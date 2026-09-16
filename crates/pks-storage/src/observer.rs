@@ -290,3 +290,165 @@ fn event_matches_filters(
     }
     true
 }
+
+#[cfg(test)]
+mod observer_system_tests {
+    use super::*;
+    use pks_common::change_event::ChangeEventType;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    fn event(table: &str, ts: u64) -> ChangeEvent {
+        ChangeEvent {
+            event_type: ChangeEventType::Insert,
+            table: table.into(),
+            id: ts as i64,
+            data: HashMap::new(),
+            timestamp: ts,
+        }
+    }
+
+    #[test]
+    fn push_mode_callback_fires_on_matching_table_only() {
+        let sys = ObserverSystem::new();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h2 = hits.clone();
+        sys.register_observer("orders", move |_| {
+            h2.fetch_add(1, Ordering::Relaxed);
+        });
+
+        sys.dispatch_event(event("orders", sys.next_event_timestamp()));
+        sys.dispatch_event(event("users", sys.next_event_timestamp()));
+        sys.dispatch_event(event("orders", sys.next_event_timestamp()));
+
+        assert_eq!(hits.load(Ordering::Relaxed), 2, "只收本表事件");
+    }
+
+    #[test]
+    fn filtered_observer_only_gets_matching_data() {
+        let sys = ObserverSystem::new();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h2 = hits.clone();
+        let filters = HashMap::from([("kind".to_string(), serde_json::json!("critical"))]);
+        sys.register_filtered_observer(
+            "t",
+            filters,
+            move |_| {
+                h2.fetch_add(1, Ordering::Relaxed);
+            },
+        );
+
+        let mut e1 = event("t", sys.next_event_timestamp());
+        e1.data.insert("kind".into(), serde_json::json!("critical"));
+        let mut e2 = event("t", sys.next_event_timestamp());
+        e2.data.insert("kind".into(), serde_json::json!("normal"));
+
+        sys.dispatch_event(e1);
+        sys.dispatch_event(e2);
+        assert_eq!(hits.load(Ordering::Relaxed), 1, "过滤器只放行匹配数据");
+    }
+
+    #[test]
+    fn unregister_stops_notifications() {
+        let sys = ObserverSystem::new();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h2 = hits.clone();
+        let id = sys.register_observer("t", move |_| {
+            h2.fetch_add(1, Ordering::Relaxed);
+        });
+
+        sys.dispatch_event(event("t", sys.next_event_timestamp()));
+        assert!(sys.unregister_observer(id), "注销成功返回 true");
+        assert!(!sys.unregister_observer(id), "重复注销 false");
+        sys.dispatch_event(event("t", sys.next_event_timestamp()));
+        assert_eq!(hits.load(Ordering::Relaxed), 1, "注销后不再触发");
+    }
+
+    #[test]
+    fn pull_events_since_and_limit() {
+        let sys = ObserverSystem::new();
+        for ts in 10..15 {
+            sys.dispatch_event(event("t", ts));
+        }
+        // since=10 → timestamp>10：4 条
+        assert_eq!(sys.pull_events("t", 10, 100).len(), 4);
+        // limit 截断
+        assert_eq!(sys.pull_events("t", 10, 2).len(), 2);
+        // since=13 → timestamp>13 严格大于：仅 {14} 1 条（14 不含自身）
+        assert_eq!(sys.pull_events("t", 13, 100).len(), 1);
+        // since=14 → 0 条
+        assert_eq!(sys.pull_events("t", 14, 100).len(), 0);
+        // 未知表空
+        assert!(sys.pull_events("nope", 0, 100).is_empty());
+    }
+
+    #[test]
+    fn event_buffer_caps_at_10000_per_table() {
+        let sys = ObserverSystem::new();
+        for i in 0..10_050u64 {
+            sys.dispatch_event(event("t", i));
+        }
+        let buffered = sys.pull_events("t", 0, usize::MAX).len();
+        assert_eq!(buffered, 10_000, "每表最多保留 10000 条");
+    }
+
+    #[test]
+    fn push_subscription_lifecycle() {
+        let sys = Arc::new(ObserverSystem::new());
+        let sub_id = sys.register_push_subscription("t", None).unwrap();
+
+        // 订阅表名反查
+        assert_eq!(sys.subscription_table(sub_id).as_deref(), Some("t"));
+        assert!(sys.subscription_table(999_999).is_none());
+
+        // 事件入队
+        sys.dispatch_event(event("t", sys.next_event_timestamp()));
+        assert_eq!(sys.has_push_events(sub_id), 1);
+
+        // drain 取出并清空
+        let drained = sys.drain_push_events(sub_id);
+        assert_eq!(drained.len(), 1);
+        assert_eq!(sys.has_push_events(sub_id), 0, "drain 后队列空");
+        assert!(sys.drain_push_events(sub_id).is_empty(), "再 drain 无事件");
+
+        // 清理后事件不再入队
+        sys.cleanup_push_subscription(sub_id);
+        sys.dispatch_event(event("t", sys.next_event_timestamp()));
+        assert_eq!(sys.has_push_events(sub_id), 0, "清理后无事件");
+        assert!(sys.subscription_table(sub_id).is_none());
+    }
+
+    #[test]
+    fn push_subscription_cap_50() {
+        let sys = Arc::new(ObserverSystem::new());
+        let mut ids = Vec::new();
+        for _ in 0..ObserverSystem::MAX_PUSH_SUBSCRIPTIONS {
+            ids.push(sys.register_push_subscription("t", None).unwrap());
+        }
+        // 第 51 个被拒（spec §10.3.4 上限）
+        let err = sys.register_push_subscription("t", None);
+        assert!(err.is_err(), "超 50 订阅拒绝");
+        // 释放一个名额后可再注册
+        sys.cleanup_push_subscription(ids[0]);
+        assert!(sys.register_push_subscription("t", None).is_ok());
+    }
+
+    #[test]
+    fn push_queue_caps_at_1000_events() {
+        let sys = Arc::new(ObserverSystem::new());
+        let sub = sys.register_push_subscription("t", None).unwrap();
+        for i in 0..1500u64 {
+            sys.dispatch_event(event("t", i));
+        }
+        assert_eq!(sys.has_push_events(sub), 1000, "push 队列上限 1000");
+    }
+
+    #[test]
+    fn next_event_timestamp_strictly_increasing() {
+        let sys = ObserverSystem::new();
+        let a = sys.next_event_timestamp();
+        let b = sys.next_event_timestamp();
+        assert!(a < b, "事件时间戳必须 fetch_add 单调递增（同水位吞事件 bug 回归）");
+    }
+}
