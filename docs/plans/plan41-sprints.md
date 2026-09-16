@@ -1553,3 +1553,10 @@ vector-search+fulltext 组合跑 grad3：baseline 阶段 audit_log::test_head_ha
 - **pax_backend/backend_helpers.rs 891 行（全仓最大零测试文件）+6**（419a1126）：apply_atomic_op 算子对象 $inc/$mul/$set 委托权威实现/字符串 $inc+除零拒绝/裸数值旧语义+降级字面值（修复史回归锁）/row_snapshot_bytes/compact_values_to_map schema 展开+截断。
 
 pks-mcp admin/ 目录（backup/cluster/config 等 8+ 文件零测试）为同事活跃 WIP 域，避让未动。auto_embed 测试仍在 stash 待 ai-native 断链修复。
+
+### §11.42 续二（2026-09-16 09:16-09:20）：graph 两收 + 误报澄清
+
+- **graph_store/csr.rs 262 行 +6**（29a40ccb）：CSR 生命周期全链路——freeze 前 build_edges/后 CSR 切片+幂等、delta 增量双区视图、墓碑软删过滤→compact 物理清除+重建、隐式 freeze、越界顶点。
+- **graph_store/pattern.rs 279 行 +6**（43002418）：Cypher 子集模式模型——PropValue 访问器/NodePattern builder 链/EdgePattern 变长判定/seed_node IndexSeek 锚点/MatchResult/FilterExpr 树。
+
+**误报澄清**：graph_rag community.rs（有 community_tests.rs）、engine.rs 家族（被 tests.rs 36 测试覆盖）、datafusion migration_executor（3 个 tokio::test）——零测试扫描需同时排除 `#[path]` 外部测试文件与 `#[tokio::test]`，实际缺口已在本夜清完。
