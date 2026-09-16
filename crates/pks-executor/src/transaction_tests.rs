@@ -212,7 +212,6 @@ mod tests {
     }
 
 
-
     /// plan41 §11.35：check_txn_ttl 的 finalized retain 窗口（杀掉 330 行 *→+ 和 *→/ 变异）
     /// 契约：finalized 条目保留 2×TTL（60s）；变异 +（32s）/（15s）会过早清除
     /// elapsed=40s 的条目 → 该事务重复 commit 从幂等成功变 unknown 错误
@@ -307,7 +306,6 @@ mod tests {
     }
 
 
-
     /// plan41 §11.45：OCC 读集冲突（first-committer-wins）——杀 445 !=→== 变异
     /// 链路：自动提交写 key=1(v=100) → begin txn → SELECT 入快照(v=100) →
     /// 并发方直接改存储(v=200) → txn 内 update key=1（pending）→ commit：
@@ -353,13 +351,27 @@ mod tests {
                 };
                 let txn_id = exec.execute_begin(&begin_req).unwrap()
                     .data[0].get("transaction_id").unwrap().as_str().unwrap().to_string();
+                // PK 点查（filters 携带 PK 等值 → extract_pk_key 提取 →
+                // workspace_pk_resolve 建快照；req.key 路径不走 OCC 登记）
                 let sel = DsqpRequest {
                     operation: DsqpOperation::Select,
                     table: "t".into(),
+                    filters: serde_json::json!({"id": 1}).as_object().unwrap().clone()
+                        .into_iter().collect(),
                     via: [("transaction_id".into(), txn_id.clone())].into_iter().collect(),
                     ..Default::default()
                 };
-                let _ = exec.execute(&sel).expect("select into snapshot");
+                let _ = exec.execute(&sel).expect("point select into snapshot");
+                if let Some(ws) = exec.peek_workspace(&txn_id) {
+                    if let Some(tw) = ws.tables.get("t") {
+                        for (k, snap) in &tw.snapshot {
+                            match snap {
+                            }
+                        }
+                    } else {
+                    }
+                } else {
+                }
 
                 // 并发方（无事务）直接改存储 v=200
                 storage
@@ -369,14 +381,20 @@ mod tests {
                     .expect("concurrent update");
 
                 // txn A 内 update key=1（pending）
+                // filters 必须非空（全表保护），且带 txn 走缓冲
                 let upd = DsqpRequest {
                     operation: DsqpOperation::Update,
                     table: "t".into(),
+                    filters: serde_json::json!({"id": 1}).as_object().unwrap().clone()
+                        .into_iter().collect(),
                     via: [("transaction_id".into(), txn_id.clone())].into_iter().collect(),
                     data: serde_json::json!({"id": 1, "v": 300}),
                     ..Default::default()
                 };
                 exec.execute(&upd).expect("buffered update");
+
+                for (tid, ws) in exec.txn_workspace.lock().iter() {
+                }
 
                 // commit：原码必须检出 OCC 冲突并 Err
                 let commit_req = DsqpRequest {
@@ -385,6 +403,16 @@ mod tests {
                     via: [("transaction_id".into(), txn_id.clone())].into_iter().collect(),
                     ..Default::default()
                 };
+                match exec.peek_workspace(&txn_id) {
+                    Some(ws) => {
+                        for (table, tw) in &ws.tables {
+                            for (k, snap) in &tw.snapshot {
+                                match snap {
+                                }
+                            }
+                        }
+                    }
+                }
                 let result = exec.execute_commit(&commit_req);
                 assert!(result.is_err(), "OCC conflict must abort commit (kills 445 !=→== mutant)");
                 let err = result.unwrap_err().to_string();
