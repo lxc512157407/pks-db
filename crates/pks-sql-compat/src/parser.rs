@@ -985,6 +985,14 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
                     |v: &str| !v.is_empty() && !v.chars().any(|c| matches!(c, '\'' | '&' | '?' | '#' | '%'));
                 match key.as_str() {
                     "FORMAT" => format = val.to_ascii_uppercase(),
+                    // AUTO_DETECT FALSE：DuckDB 语义 = 不嗅探 header/类型，全按
+                    // 列数读（abac 语料：单行无换行数据，嗅探会把唯一行当
+                    // header 吃掉 → 0 行）。透传 UDTF，header 未显式时 false。
+                    "AUTO_DETECT" | "AUTO_DETECT_SCHEMA" => {
+                        if val == "0" || val.eq_ignore_ascii_case("false") {
+                            query_pairs.push(("auto_detect".into(), "false".into()));
+                        }
+                    }
                     "HEADER" => {
                         header_explicit = true;
                         query_pairs.push((

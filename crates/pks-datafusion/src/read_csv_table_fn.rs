@@ -75,9 +75,9 @@ impl datafusion::catalog::TableFunctionImpl for SniffCsvFunc {
             .or_else(|| get("sep"))
             .and_then(|v| unescape_char(&v))
             .unwrap_or_else(|| sniff_delimiter(&content));
-        let header = match get("header").as_deref() {
-            Some("0") | Some("false") => false,
-            Some("1") | Some("true") => true,
+        let header = match get("header").as_deref().map(|v| v.trim().to_ascii_lowercase()) {
+            Some(ref v) if v == "0" || v == "false" => false,
+            Some(ref v) if v == "1" || v == "true" => true,
             _ => sniff_header(&content, delimiter),
         };
         let quote = get("quote").and_then(|v| unescape_char(&v)).unwrap_or(b'"');
@@ -342,7 +342,23 @@ fn build_csv_mem_table(
     };
 
     // 显式参数优先；无显式时按 DuckDB auto-detect 语义嗅探（',' 默认兜底）
-    let delimiter = delim_explicit.unwrap_or_else(|| sniff_delimiter(&first_content));
+    // 多字节 ASCII 分隔符（DuckDB delim 1-4 字节语义，multidelimiter 语料）：
+    // 整条 UDTF 链的分隔符是单字节——先把内容中**非引号内**的 delim 替换为
+    // 哨兵 ，此后嗅探/切分/arrow Format 全链按  走。数据自身含
+    //  或 delim 非 ASCII（>4 字节）→ 放弃，回退嗅探。
+    let delimiter_default = sniff_delimiter(&first_content);
+    // 多字节 ASCII delim（1-4 字节，DuckDB 语义）：哨兵归一化后全链单字节
+    let multi_delim_raw: Option<&str> = match raw_delim.as_deref() {
+        Some(rd) if rd.len() > 1 && rd.len() <= 4 && rd.is_ascii() => Some(rd),
+        _ => None,
+    };
+    let (first_content, delimiter) = match multi_delim_raw {
+        Some(rd) => match normalize_multibyte_delim(&first_content, rd, b'"') {
+            Some(norm) => (norm, MULTI_DELIM_SENTINEL),
+            None => (first_content, delimiter_default),
+        },
+        None => (first_content, delim_explicit.unwrap_or(delimiter_default)),
+    };
 
     // quote 策略：显式参数优先；无显式时做**引号可信度**检测——字段中间裸
     // 引号（test_auto_5250 wiki 转储实锤：DuckDB 宽容写出 `0\t"` 形态，
@@ -370,9 +386,16 @@ fn build_csv_mem_table(
 
     // header 判定：DuckDB read_csv(_auto) 嗅探——首行全字段非数值且次行有数值
     // → 首行是 header。显式 header 参数覆盖嗅探（在 normalize 后的干净内容上嗅）。
-    let header = match get("header").as_deref().map(str::trim) {
-        Some("0") | Some("false") => false,
-        Some("1") | Some("true") => true,
+    let auto_detect_off = get("auto_detect")
+        .map(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("false"))
+        .unwrap_or(false);
+    let header = match get("header").as_deref().map(|v| v.trim().to_ascii_lowercase()) {
+        Some(ref v) if v == "0" || v == "false" => false,
+        Some(ref v) if v == "1" || v == "true" => true,
+        // auto_detect=false（DuckDB COPY FROM AUTO_DETECT FALSE / read_csv
+        // 同名参数）：不嗅探 header——按数据行读（abac 语料：单行数据被
+        // header 嗅探吃掉 → 0 行）。显式 header 仍优先生效。
+        _ if auto_detect_off => false,
         _ => sniff_header(&first_content, delimiter),
     };
     let mut fmt = <Format as Default>::default()
@@ -799,6 +822,14 @@ fn build_csv_mem_table(
             first_content.clone()
         } else {
             let c = read_csv_file(f)?;
+            // 多字节分隔符哨兵归一化（首文件已在 header/delimiter 判定处
+            // 处理；后续文件同款——归一化失败按原文读，切分会自然失败报错）
+            let c = match multi_delim_raw {
+                Some(rd) => {
+                    normalize_multibyte_delim(&c, rd, b'"').unwrap_or(c)
+                }
+                None => c,
+            };
             let c = normalize_to_dominant_rows(&c, delimiter, quote_char);
             if fold_newlines {
                 fold_quoted_newlines(&c, delimiter, quote_char)
@@ -1315,6 +1346,51 @@ fn logical_lines(content: &str, delimiter: u8, quote: u8) -> Vec<String> {
 
 /// 引号感知字段切分（`"x,y"` 作为一个字段；`""` 转义还原）。
 /// 字节级扫描：UTF-8 多字节序列的高位字节不会与 ASCII 引号/分隔符混淆。
+/// 多字节分隔符哨兵字节（内容中 \/x01 视为已被归一化的 delim）
+const MULTI_DELIM_SENTINEL: u8 = 0x01;
+
+/// 多字节 ASCII 分隔符归一化：非引号内出现的 `delim` 整段替换为
+/// [`MULTI_DELIM_SENTINEL`]。引号内的 delim 保留原样（CSV 语义）。
+/// 返回 None = 不可归一化（内容已含哨兵 / delim 空）。
+fn normalize_multibyte_delim(content: &str, delim: &str, quote: u8) -> Option<String> {
+    if delim.is_empty() {
+        return None;
+    }
+    let sentinel = MULTI_DELIM_SENTINEL;
+    if content.as_bytes().contains(&sentinel) {
+        return None; // 数据自带哨兵，替换会误切
+    }
+    let d = delim.as_bytes();
+    let b = content.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0usize;
+    let mut in_q = false;
+    while i < b.len() {
+        let c = b[i];
+        if c == quote {
+            if in_q && b.get(i + 1) == Some(&quote) {
+                out.push(c);
+                out.push(b[i + 1]);
+                i += 2;
+                continue;
+            }
+            in_q = !in_q;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if !in_q && b.len() - i >= d.len() && &b[i..i + d.len()] == d {
+            out.push(sentinel);
+            i += d.len();
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    // ASCII delim 替换不触碰多字节 utf8 序列（续字节 >= 0x80），安全
+    String::from_utf8(out).ok()
+}
+
 fn split_quote_aware(line: &str, delimiter: u8) -> Vec<&str> {
     let b = line.as_bytes();
     let mut fields: Vec<&str> = Vec::new();
@@ -2353,6 +2429,11 @@ fn unescape_char(s: &str) -> Option<u8> {
         "\\n" => Some(b'\n'),
         "\\r" => Some(b'\r'),
         "" => None,
+        // 未知转义 `\\x`（如 DuckDB `delim = '\\|'`）：取被转义字符本身
+        //（many_bytes 语料：`\\|` = 字面管道）
+        other if other.len() == 2 && other.starts_with('\\') => {
+            other.as_bytes()[1].into()
+        }
         other => {
             // arrow csv 的 delimiter/quote 均为单字节：多字节字符（unicode
             // 分隔符）截断首字节会误命中多字节字符内部字节 → 切片 panic
@@ -2972,5 +3053,65 @@ mod multi_file_order_tests {
         );
         assert_eq!(bad_batches, 0, "批间行序必须严格递增");
         assert_eq!(total, 500_000);
+    }
+}
+
+/// 多字节分隔符 COPY FROM abac 复现（DELIMITER 'ABAC' + 3 列目标表）。
+#[cfg(all(test, feature = "sql-compat"))]
+mod multibyte_delim_abac_probe {
+    #[tokio::test]
+    async fn abac_copy_from_three_cols() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().unwrap());
+        let router = crate::router::PksSqlRouter::new(std::sync::Arc::clone(&db));
+        router
+            .execute("CREATE TABLE abac_tbl (a VARCHAR, b VARCHAR, c VARCHAR)")
+            .await
+            .expect("create");
+        let sql = "COPY abac_tbl FROM 'F:/datachain/pks-db/../pks-corpus/external/duckdb-data/csv/multidelimiter/abac.csv' (DELIMITER 'ABAC', AUTO_DETECT FALSE)";
+        if !std::path::Path::new(
+            "F:/datachain/pks-db/../pks-corpus/external/duckdb-data/csv/multidelimiter/abac.csv",
+        )
+        .is_file()
+        {
+            eprintln!("SKIP（语料缺失）");
+            return;
+        }
+        router.execute_rows(sql).await.expect("copy");
+        let rows = router.execute_rows("SELECT * FROM abac_tbl").await.expect("select");
+        // DuckDB 期望：AB | ABAB | NULL（3 列，哨兵切分 + auto_detect=false
+        // 不吃行）
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["a"], "AB", "{rows:?}");
+        assert_eq!(rows[0]["b"], "ABAB", "{rows:?}");
+        assert!(rows[0].get("c").map(|v| v.is_null()).unwrap_or(false), "{rows:?}");
+    }
+}
+
+/// many_bytes 复现（delim='\|' + trailing delimiter + header=false）。
+#[cfg(all(test, feature = "sql-compat"))]
+mod many_bytes_probe {
+    #[tokio::test]
+    async fn many_bytes_rows() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().unwrap());
+        let ctx = crate::datafusion::context::PksSessionContext::new(&db);
+        let sql = "FROM read_csv('F:/datachain/pks-db/../pks-corpus/external/duckdb-data/csv/multidelimiter/many_bytes.csv', delim = '\\|', header = False)";
+        if !std::path::Path::new(
+            "F:/datachain/pks-db/../pks-corpus/external/duckdb-data/csv/multidelimiter/many_bytes.csv",
+        )
+        .is_file()
+        {
+            eprintln!("SKIP");
+            return;
+        }
+        match ctx.sql(sql).await {
+            Ok(b) => {
+                let rows: usize = b.iter().map(|x| x.num_rows()).sum();
+                let cols = b.first().map(|x| x.num_columns()).unwrap_or(0);
+                // DuckDB 期望：8 行 4 列（trailing delimiter 末列 NULL；
+                // header=False 大小写不敏感，首行是数据）
+                assert_eq!((rows, cols), (8, 4), "many_bytes 行列数");
+            }
+            Err(e) => panic!("many_bytes 不应报错: {e}"),
+        }
     }
 }
