@@ -151,6 +151,137 @@ impl datafusion::catalog::TableFunctionImpl for SniffCsvFunc {
     }
 }
 
+/// 保序 MemTable（readahead 语料 2026-09-16 实锤修复）：
+///
+/// `MemTable` 内部 `MemorySourceConfig` 覆盖了 `DataSource::repartitioned`
+///（按 batch 均衡拆 N 分区）——`target_partitions=8` 时 489 个 batch 被拆
+/// 8 分区，下游 `CoalescePartitionsExec` 按完成序交错拉取 → 窗口函数前的
+/// 全局行序被打乱 → `row_number() OVER ()`（空 OVER = 读入序语义）算出
+/// 489472/500000 错位行（单文件；gzip 三文件 289760/300000 同理）。
+///
+/// DuckDB 语义：CSV 扫描保持文件读入序（read_ahead 保序设计）。本 provider
+/// 包装同一份 `MemorySourceConfig`，但 `repartitioned` 落 trait 默认
+/// `None`（不支持改分区）→ 物理计划保持单分区 → 行序天然稳定。代价是
+/// 扫描不并行（语料文件为自产小文件，可接受；与 MemTable 直读的既有
+/// 单线程全量读取路径一致，无性能回退）。
+#[derive(Debug)]
+pub struct OrderPreservingMemTable {
+    schema: Arc<datafusion::arrow::datatypes::Schema>,
+    batches: Vec<Vec<datafusion::arrow::record_batch::RecordBatch>>,
+}
+
+impl OrderPreservingMemTable {
+    pub fn try_new(
+        schema: Arc<datafusion::arrow::datatypes::Schema>,
+        batches: Vec<Vec<datafusion::arrow::record_batch::RecordBatch>>,
+    ) -> Self {
+        Self { schema, batches }
+    }
+}
+
+/// 转发 `MemorySourceConfig` 的不可拆分包装：repartitioned 落默认 None。
+#[derive(Debug)]
+struct NoRepartitionSource(Arc<dyn datafusion::datasource::source::DataSource>);
+
+impl datafusion::datasource::source::DataSource for NoRepartitionSource {
+    fn open(
+        &self,
+        partition: usize,
+        context: Arc<datafusion::execution::TaskContext>,
+    ) -> Result<datafusion::execution::SendableRecordBatchStream> {
+        self.0.open(partition, context)
+    }
+    fn fmt_as(
+        &self,
+        t: datafusion::physical_plan::DisplayFormatType,
+        f: &mut std::fmt::Formatter,
+    ) -> std::fmt::Result {
+        self.0.fmt_as(t, f)
+    }
+    fn output_partitioning(&self) -> datafusion::physical_expr::Partitioning {
+        self.0.output_partitioning()
+    }
+    fn eq_properties(&self) -> datafusion::physical_expr::EquivalenceProperties {
+        self.0.eq_properties()
+    }
+    fn try_swapping_with_projection(
+        &self,
+        projection: &datafusion::physical_plan::projection::ProjectionExprs,
+    ) -> Result<Option<Arc<dyn datafusion::datasource::source::DataSource>>> {
+        self.0.try_swapping_with_projection(projection)
+    }
+    fn apply_expressions(
+        &self,
+        f: &mut dyn FnMut(
+            &Arc<dyn datafusion::physical_expr::PhysicalExpr>,
+        ) -> Result<datafusion::common::tree_node::TreeNodeRecursion>,
+    ) -> Result<datafusion::common::tree_node::TreeNodeRecursion> {
+        self.0.apply_expressions(f)
+    }
+    fn partition_statistics(
+        &self,
+        partition: Option<usize>,
+    ) -> Result<Arc<datafusion::physical_plan::Statistics>> {
+        self.0.partition_statistics(partition)
+    }
+    fn with_fetch(
+        &self,
+        limit: Option<usize>,
+    ) -> Option<Arc<dyn datafusion::datasource::source::DataSource>> {
+        self.0.with_fetch(limit)
+    }
+    fn fetch(&self) -> Option<usize> {
+        self.0.fetch()
+    }
+    fn repartitioned(
+        &self,
+        _target_partitions: usize,
+        _repartition_file_min_size: usize,
+        _output_ordering: Option<
+            datafusion::physical_expr::LexOrdering,
+        >,
+    ) -> Result<Option<Arc<dyn datafusion::datasource::source::DataSource>>> {
+        // 关键：默认 None = 不支持 repartition（对比 MemorySourceConfig 的
+        // evenly_by_size 覆盖）——保读入序
+        Ok(None)
+    }
+}
+
+#[async_trait::async_trait]
+impl datafusion::catalog::TableProvider for OrderPreservingMemTable {
+    fn schema(&self) -> datafusion::arrow::datatypes::SchemaRef {
+        Arc::clone(&self.schema)
+    }
+    fn table_type(&self) -> datafusion::logical_expr::TableType {
+        datafusion::logical_expr::TableType::Base
+    }
+    async fn scan(
+        &self,
+        _state: &dyn datafusion::catalog::Session,
+        projection: Option<&Vec<usize>>,
+        _filters: &[datafusion::prelude::Expr],
+        limit: Option<usize>,
+    ) -> Result<Arc<dyn datafusion::physical_plan::ExecutionPlan>> {
+        // 与 MemTable::scan 等价（MemorySourceConfig 全量批 + projection +
+        // limit pushdown；MemTable 对内存源也无过滤下推），唯一差异是包一层
+        // NoRepartitionSource：DataSource::repartitioned 落默认 None，物理
+        // 优化器不会把单分区拆成 RoundRobinBatch(8)
+        let cfg = datafusion::datasource::memory::MemorySourceConfig::try_new(
+            &self.batches,
+            Arc::clone(&self.schema),
+            projection.cloned(),
+        )?;
+        use datafusion::datasource::source::DataSource as _;
+        let cfg = match cfg.with_fetch(limit) {
+            Some(c) => c,
+            None => Arc::new(cfg) as Arc<dyn datafusion::datasource::source::DataSource>,
+        };
+        Ok(datafusion::datasource::source::DataSourceExec::from_data_source(
+            NoRepartitionSource(cfg),
+        ))
+    }
+}
+
 #[derive(Debug)]
 pub struct ReadCsvFunc;
 
@@ -718,6 +849,10 @@ fn build_csv_mem_table(
         let mut seq: Vec<String> = Vec::new();
         let mut first: Option<Vec<String>> = None;
         let mut all_same = true;
+        // 列名 → 各文件推断类型（union_by_name 类型合并用：不能统一拍 Utf8——
+        // sum(j) 对全数值列并成 String 会 signature 失配，readahead 语料实锤）
+        let mut col_types: std::collections::HashMap<String, Vec<datafusion::arrow::datatypes::DataType>> =
+            std::collections::HashMap::new();
         for f in &files {
             let c = if *f == files[0] {
                 first_content.clone()
@@ -732,6 +867,9 @@ fn build_csv_mem_table(
                     ))
                 })?;
             let names: Vec<String> = fs.fields().iter().map(|fl| fl.name().clone()).collect();
+            for (fl, n) in fs.fields().iter().zip(names.iter()) {
+                col_types.entry(n.clone()).or_default().push(fl.data_type().clone());
+            }
             match &first {
                 None => first = Some(names.clone()),
                 Some(f0) => {
@@ -751,11 +889,17 @@ fn build_csv_mem_table(
                 let fields: Vec<_> = seq
                     .iter()
                     .map(|n| {
-                        datafusion::arrow::datatypes::Field::new(
-                            n.clone(),
-                            datafusion::arrow::datatypes::DataType::Utf8,
-                            true,
-                        )
+                        // 类型合并：同列各文件类型一致 → 该类型；出现分歧 →
+                        // 保守 Utf8（跨类型文件并集，值以字符串读出最稳）
+                        let ty = {
+                            let ts = col_types.get(n).map(|v| v.as_slice()).unwrap_or(&[]);
+                            if !ts.is_empty() && ts.iter().all(|t| *t == ts[0]) {
+                                ts[0].clone()
+                            } else {
+                                datafusion::arrow::datatypes::DataType::Utf8
+                            }
+                        };
+                        datafusion::arrow::datatypes::Field::new(n.clone(), ty, true)
                     })
                     .collect();
                 Some(Arc::new(datafusion::arrow::datatypes::Schema::new_with_metadata(
@@ -996,8 +1140,14 @@ fn build_csv_mem_table(
         Arc::clone(&mem_schema),
     )?;
 
-    let mem = MemTable::try_new(Arc::clone(&mem_schema), vec![all_batches])?;
-    Ok(Arc::new(mem) as Arc<dyn TableProvider>)
+    // 保序 provider（readahead 语料）：MemTable 会被 MemorySourceConfig 的
+    // repartitioned 拆 N 分区 + Coalesce 交错合并 → row_number() OVER () 读入
+    // 序语义破坏（单文件 50 万行 489472 错位实证）。OrderPreservingMemTable
+    // 屏蔽 repartition，保持单分区读入序
+    Ok(Arc::new(OrderPreservingMemTable::try_new(
+        Arc::clone(&mem_schema),
+        vec![all_batches],
+    )) as Arc<dyn TableProvider>)
 }
 
 fn read_csv_file(path: &str) -> Result<String> {
@@ -3113,5 +3263,37 @@ mod many_bytes_probe {
             }
             Err(e) => panic!("many_bytes 不应报错: {e}"),
         }
+    }
+}
+
+/// readahead 保序复现（row_number OVER () 空 OVER 应保持读入序）。
+#[cfg(all(test, feature = "sql-compat"))]
+mod readahead_order_probe {
+    #[tokio::test]
+    async fn single_file_row_number_order() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().unwrap());
+        let ctx = crate::datafusion::context::PksSessionContext::new(&db);
+        // 造 5000 行单列 csv
+        let dir = std::env::temp_dir().join("ra_probe");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("ra.csv");
+        let body: String = "i\n".to_string()
+            + &(0..500_000).map(|i| format!("{i}\n")).collect::<String>();
+        std::fs::write(&p, body).unwrap();
+        let pstr = p.to_string_lossy().replace(char::from(92), "/");
+        let sql = format!(
+            "SELECT count(*) FROM (SELECT i, row_number() OVER () AS rn FROM read_csv('{pstr}')) WHERE i + 1 <> rn"
+        );
+        let df = ctx.session_context().sql(&sql).await.expect("plan");
+        let out = ctx.sql(&sql).await.expect("run");
+        let s = out
+            .first()
+            .map(|b| {
+                use datafusion::arrow::array::Int64Array;
+                let a = b.column(0).as_any().downcast_ref::<Int64Array>().unwrap();
+                a.value(0).to_string()
+            })
+            .unwrap_or_default();
+        assert_eq!(s, "0", "空 OVER row_number 必须保持读入序");
     }
 }

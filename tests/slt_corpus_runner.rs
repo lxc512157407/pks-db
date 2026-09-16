@@ -162,6 +162,7 @@ impl AsyncDB for PksSltDb {
             .unwrap_or("")
             .to_ascii_uppercase();
         if (first_word == "SET" && !sql.to_ascii_uppercase().contains(" TRANSACTION"))
+            || first_word == "RESET"
             || first_word == "PRAGMA"
             || first_word == "INSTALL"
             || first_word == "LOAD"
