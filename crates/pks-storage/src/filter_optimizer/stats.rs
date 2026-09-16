@@ -178,3 +178,180 @@ pub fn order_by_selectivity(
     indexed.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
     indexed.into_iter().map(|(i, _)| i).collect()
 }
+
+#[cfg(test)]
+mod stats_strategy_tests {
+    use super::*;
+    use crate::filter_optimizer::conditions::FilterCondition;
+    use crate::filter_optimizer::context::TableFilterContext;
+    use pks_common::column_value::ColumnValue as CV;
+
+    fn group(conds: Vec<FilterCondition>) -> FilterGroup {
+        FilterGroup { conditions: conds }
+    }
+
+    fn eq(field: &str, v: i64) -> FilterCondition {
+        FilterCondition::Eq { field: field.into(), value: CV::I64(v) }
+    }
+
+    fn gt(field: &str, v: i64) -> FilterCondition {
+        FilterCondition::Gt { field: field.into(), value: CV::I64(v) }
+    }
+
+    fn zm(min: i64, max: i64, distinct: usize) -> ZoneMap {
+        ZoneMap {
+            min: CV::I64(min),
+            max: CV::I64(max),
+            null_count: 0,
+            distinct_count: distinct,
+        }
+    }
+
+    // ── FilterStats ──
+
+    #[test]
+    fn filter_stats_pruning_rate_bounds() {
+        let mut s = FilterStats::default();
+        assert_eq!(s.pruning_rate(), 0.0, "零块防除零");
+        s.total_blocks = 100;
+        s.final_candidates = 25;
+        assert!((s.pruning_rate() - 0.75).abs() < 1e-9);
+        // clamp 下界：候选超总块（异常态）时 1-ratio 为负，钳到 0.0
+        s.final_candidates = 200;
+        assert_eq!(s.pruning_rate(), 0.0);
+        // 全剪：候选 0 → 1.0
+        s.final_candidates = 0;
+        assert_eq!(s.pruning_rate(), 1.0);
+    }
+
+    #[test]
+    fn filter_stats_aeris_contribution() {
+        let mut s = FilterStats::default();
+        assert_eq!(s.aeris_contribution(), 0.0);
+        s.total_blocks = 100;
+        s.after_aeris = 60;
+        assert!((s.aeris_contribution() - 0.4).abs() < 1e-9);
+    }
+
+    // ── select_strategy ──
+
+    #[test]
+    fn strategy_empty_conditions_full_scan() {
+        let ctx = TableFilterContext::new(2);
+        assert_eq!(select_strategy(&group(vec![]), &ctx), FilterStrategy::FullScan);
+    }
+
+    #[test]
+    fn strategy_no_indexes_full_scan() {
+        let mut ctx = TableFilterContext::new(2);
+        let _ = &mut ctx;
+        let conds = group(vec![eq("a", 1), gt("b", 5)]);
+        assert_eq!(select_strategy(&conds, &ctx), FilterStrategy::FullScan);
+    }
+
+    #[test]
+    fn strategy_zone_map_only() {
+        let mut ctx = TableFilterContext::new(2);
+        ctx.set_block_zone_map(0, "a", zm(0, 100, 10));
+        let conds = group(vec![eq("a", 5)]);
+        assert_eq!(select_strategy(&conds, &ctx), FilterStrategy::ZoneMapOnly);
+    }
+
+    #[test]
+    fn strategy_range_only_with_aeris() {
+        let mut ctx = TableFilterContext::new(2);
+        ctx.set_aeris("b", crate::aeris_filter::AerisFilter::new());
+        let conds = group(vec![gt("b", 5)]);
+        assert_eq!(select_strategy(&conds, &ctx), FilterStrategy::RangeOnly);
+    }
+
+    #[test]
+    fn strategy_full_cascade_aeris_plus_bloom() {
+        use pks_bitcask::bloom::FieldBloomFilters;
+        let mut ctx = TableFilterContext::new(2);
+        ctx.set_aeris("b", crate::aeris_filter::AerisFilter::new());
+        let mut bloom = FieldBloomFilters::new();
+        bloom.insert("a", "5", 10);
+        ctx.set_block_bloom(0, bloom);
+        let conds = group(vec![eq("a", 5), gt("b", 1)]);
+        assert_eq!(select_strategy(&conds, &ctx), FilterStrategy::FullCascade);
+    }
+
+    #[test]
+    fn strategy_equality_only_bloom_without_aeris() {
+        use pks_bitcask::bloom::FieldBloomFilters;
+        let mut ctx = TableFilterContext::new(2);
+        let mut bloom = FieldBloomFilters::new();
+        bloom.insert("a", "5", 10);
+        ctx.set_block_bloom(0, bloom);
+        let conds = group(vec![eq("a", 5)]);
+        assert_eq!(select_strategy(&conds, &ctx), FilterStrategy::EqualityOnly);
+    }
+
+    // ── estimate_selectivity ──
+
+    #[test]
+    fn selectivity_eq_with_distinct() {
+        let c = eq("a", 1);
+        let z = zm(0, 100, 10);
+        assert!((estimate_selectivity(&c, Some(&z)) - 0.1).abs() < 1e-9);
+        // distinct=0 → 默认 0.1
+        let z0 = zm(0, 100, 0);
+        assert!((estimate_selectivity(&c, Some(&z0)) - 0.1).abs() < 1e-9);
+        // 无 ZoneMap → 默认 0.1
+        assert!((estimate_selectivity(&c, None) - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn selectivity_between_ratio() {
+        let c = FilterCondition::Between {
+            field: "v".into(),
+            low: CV::I64(25),
+            high: CV::I64(75),
+        };
+        let z = zm(0, 100, 0);
+        // (75-25)/(100-0) = 0.5
+        assert!((estimate_selectivity(&c, Some(&z)) - 0.5).abs() < 1e-9);
+        // 反向区间 → 0
+        let rev = FilterCondition::Between {
+            field: "v".into(),
+            low: CV::I64(80),
+            high: CV::I64(20),
+        };
+        assert_eq!(estimate_selectivity(&rev, Some(&z)), 0.0);
+        // 全区间 clamp 上界 1.0
+        let full = FilterCondition::Between {
+            field: "v".into(),
+            low: CV::I64(0),
+            high: CV::I64(100),
+        };
+        assert_eq!(estimate_selectivity(&full, Some(&z)), 1.0);
+    }
+
+    #[test]
+    fn selectivity_heuristic_constants() {
+        assert_eq!(estimate_selectivity(&gt("a", 1), None), 0.4);
+        assert_eq!(estimate_selectivity(&FilterCondition::Lte { field: "a".into(), value: CV::I64(1) }, None), 0.4);
+        assert_eq!(
+            estimate_selectivity(&FilterCondition::Contains { field: "s".into(), pattern: "x".into() }, None),
+            0.3
+        );
+    }
+
+    // ── order_by_selectivity ──
+
+    #[test]
+    fn order_by_selectivity_low_first() {
+        let mut ctx = TableFilterContext::new(1);
+        ctx.set_block_zone_map(0, "sel", zm(0, 100, 0));
+        // 高选择性(0.01 下限 clamp): between 窄区间；低选择性: gt(0.4)
+        let narrow = FilterCondition::Between {
+            field: "sel".into(),
+            low: CV::I64(10),
+            high: CV::I64(11),
+        };
+        let wide = gt("other", 5);
+        let order = order_by_selectivity(&[wide.clone(), narrow.clone()], &ctx);
+        assert_eq!(order, vec![1, 0], "窄区间(低选择性值)优先剪枝");
+    }
+}
