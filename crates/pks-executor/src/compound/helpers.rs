@@ -9,6 +9,20 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 impl DsqpExecutor {
+    /// LIKE 模式 → 正则：% → .*，_ → .，其余字符逐一 regex-escape。
+    /// （通配符本身不 escape，其余元字符 escape——两类字符分流是正确性关键）
+    fn like_pattern_to_regex(pattern: &str) -> String {
+        let mut out = String::with_capacity(pattern.len() * 2);
+        for c in pattern.chars() {
+            match c {
+                '%' => out.push_str(".*"),
+                '_' => out.push('.'),
+                other => out.push_str(&regex::escape(&other.to_string())),
+            }
+        }
+        out
+    }
+
     /// 从复合条件值中解析条件列表（用于 Row 级匹配）
     #[doc(hidden)]
     pub fn parse_compound_conditions(value: &Value, table: &str) -> Vec<(String, FilterOp)> {
@@ -132,15 +146,17 @@ impl DsqpExecutor {
             FilterOp::Nin(values) => !values.contains(val),
             FilterOp::Like(pattern) => {
                 let s = val.as_str().unwrap_or("");
-                // H76 修复：先转义正则元字符，再转换 LIKE 通配符，防止 ReDoS
-                let escaped = regex::escape(pattern);
-                let regex_pattern = escaped.replace('%', ".*").replace('_', ".");
+                // H76 修复：先转义正则元字符，再转换 LIKE 通配符，防止 ReDoS。
+                // bug 修复：不能 regex::escape 后再 replace('_', ".")——escape 会把
+                // _ 转义为 \_，replace 后变成 \.（字面量点），_ 通配符静默失效
+                // （与主路径 wildcard_match 的 SQL 语义不一致，测试实锤）。
+                // 正确顺序：逐字符处理，%/_ 是通配符不转义，其余字符才 escape。
+                let regex_pattern = Self::like_pattern_to_regex(pattern);
                 regex::Regex::new(&format!("^{}$", regex_pattern)).is_ok_and(|re| re.is_match(s))
             }
             FilterOp::NotLike(pattern) => {
                 let s = val.as_str().unwrap_or("");
-                let escaped = regex::escape(pattern);
-                let regex_pattern = escaped.replace('%', ".*").replace('_', ".");
+                let regex_pattern = Self::like_pattern_to_regex(pattern);
                 regex::Regex::new(&format!("^{}$", regex_pattern))
                     .map_or(true, |re| !re.is_match(s))
             }
@@ -184,5 +200,176 @@ impl DsqpExecutor {
             }
             _ => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod filter_op_semantics_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 基础比较算子全矩阵
+    #[test]
+    fn comparison_operators_matrix() {
+        let v = json!(10);
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Eq(json!(10))));
+        assert!(!DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Eq(json!(9))));
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Ne(json!(9))));
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Gt(9.0)));
+        assert!(!DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Gt(10.0)));
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Gte(10.0)));
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Lt(11.0)));
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Lte(10.0)));
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Between(5.0, 15.0)));
+        assert!(!DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Between(11.0, 20.0)));
+    }
+
+    /// In / Nin
+    #[test]
+    fn in_and_nin() {
+        let v = json!("b");
+        let set = vec![json!("a"), json!("b")];
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::In(set.clone())));
+        assert!(!DsqpExecutor::value_matches_filter_op(&json!("z"), &FilterOp::In(set.clone())));
+        assert!(DsqpExecutor::value_matches_filter_op(&json!("z"), &FilterOp::Nin(set)));
+    }
+
+    /// Like/NotLike 通配符（% 任意串 / _ 恰好 1 字符，SQL 标准语义）
+    #[test]
+    fn like_wildcards_and_notlike() {
+        let v = json!("hello_world");
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Like("hello%".into())));
+        // _ 恰好代 1 字符：hello_orld 匹配 helloXorld，不匹配 hello_world（差 2 字符）；
+        // hello__orld 双下划线才匹配。旧 bug（escape 顺序错）下 _ 变字面量点，
+        // hello_orld 连 hello.orld 都只匹配字面量——三种形态一次锁死。
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("helloxorld"), &FilterOp::Like("hello_orld".into()),
+        ));
+        assert!(!DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Like("hello_orld".into())));
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Like("hello__orld".into())));
+        assert!(!DsqpExecutor::value_matches_filter_op(&v, &FilterOp::Like("hello_orld!".into())));
+        assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::NotLike("xyz%".into())));
+        // 非字符串值：Like 走 as_str().unwrap_or("")，数字 5 匹配不上任何含字母模式
+        assert!(!DsqpExecutor::value_matches_filter_op(&json!(5), &FilterOp::Like("%abc%".into())));
+    }
+
+    /// IsNull / Exists 语义
+    #[test]
+    fn is_null_and_exists() {
+        assert!(DsqpExecutor::value_matches_filter_op(&Value::Null, &FilterOp::IsNull(true)));
+        assert!(DsqpExecutor::value_matches_filter_op(&json!(1), &FilterOp::IsNull(false)));
+        assert!(DsqpExecutor::value_matches_filter_op(&json!(1), &FilterOp::Exists(true)));
+        assert!(DsqpExecutor::value_matches_filter_op(&Value::Null, &FilterOp::Exists(false)));
+    }
+
+    /// Contains：字符串子串 + 数组元素
+    #[test]
+    fn contains_string_and_array() {
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("hello world"), &FilterOp::Contains("lo wo".into()),
+        ));
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!(["x", "y", "z"]), &FilterOp::Contains("y".into()),
+        ));
+        assert!(!DsqpExecutor::value_matches_filter_op(
+            &json!(["x", "y"]), &FilterOp::Contains("w".into()),
+        ));
+        assert!(!DsqpExecutor::value_matches_filter_op(&json!(42), &FilterOp::Contains("4".into())));
+    }
+
+    /// AllOf：同值多算子 AND（SLT commute 修复回归——不得静默丢算子）
+    #[test]
+    fn all_of_applies_every_operator() {
+        // 36 <= v < 48 两算子同时成立
+        let ops = vec![FilterOp::Gte(36.0), FilterOp::Lt(48.0)];
+        assert!(DsqpExecutor::value_matches_filter_op(&json!(40), &FilterOp::AllOf(ops.clone())));
+        // 48 只满足 gte 不满足 lt → 整体 false（旧 bug：只应用第一个 → 误 true）
+        assert!(!DsqpExecutor::value_matches_filter_op(&json!(48), &FilterOp::AllOf(ops)));
+    }
+
+    /// data_row_matches_conditions：AND 语义 + 缺字段 false
+    #[test]
+    fn data_row_and_semantics_and_missing_field() {
+        let row = HashMap::from([
+            ("age".to_string(), json!(30)),
+            ("name".to_string(), json!("alice")),
+        ]);
+        let conds = vec![
+            ("age".to_string(), FilterOp::Gt(18.0)),
+            ("name".to_string(), FilterOp::Eq(json!("alice"))),
+        ];
+        assert!(DsqpExecutor::data_row_matches_conditions(&row, &conds));
+        // 一条不满足 → false
+        let conds2 = vec![
+            ("age".to_string(), FilterOp::Gt(18.0)),
+            ("name".to_string(), FilterOp::Eq(json!("bob"))),
+        ];
+        assert!(!DsqpExecutor::data_row_matches_conditions(&row, &conds2));
+        // 缺字段 → false
+        let conds3 = vec![("missing".to_string(), FilterOp::Exists(true))];
+        assert!(!DsqpExecutor::data_row_matches_conditions(&row, &conds3));
+    }
+
+    /// 🔴-18.1 回归：嵌套逻辑算子正确求值（不得走 _ => true 跳过）
+    #[test]
+    fn nested_logical_operators_evaluate() {
+        let row = HashMap::from([
+            ("age".to_string(), json!(30)),
+            ("dept".to_string(), json!("eng")),
+        ]);
+        // (age > 18) AND (dept == eng)
+        let and_cond = FilterOp::And(vec![
+            vec![("age".to_string(), FilterOp::Gt(18.0))],
+            vec![("dept".to_string(), FilterOp::Eq(json!("eng")))],
+        ]);
+        assert!(DsqpExecutor::data_row_matches_conditions(
+            &row, &[("ignore".to_string(), and_cond)],
+        ));
+        // (age > 100) OR (dept == eng) → true
+        let or_cond = FilterOp::Or(vec![
+            vec![("age".to_string(), FilterOp::Gt(100.0))],
+            vec![("dept".to_string(), FilterOp::Eq(json!("eng")))],
+        ]);
+        assert!(DsqpExecutor::data_row_matches_conditions(
+            &row, &[("x".to_string(), or_cond)],
+        ));
+        // NOT (age > 100) → true
+        let not_cond = FilterOp::Not(vec![("age".to_string(), FilterOp::Gt(100.0))]);
+        assert!(DsqpExecutor::data_row_matches_conditions(
+            &row, &[("x".to_string(), not_cond)],
+        ));
+        // NOR：两分支都不成立 → true
+        let nor_cond = FilterOp::Nor(vec![
+            vec![("age".to_string(), FilterOp::Gt(100.0))],
+            vec![("dept".to_string(), FilterOp::Eq(json!("sales")))],
+        ]);
+        assert!(DsqpExecutor::data_row_matches_conditions(
+            &row, &[("x".to_string(), nor_cond)],
+        ));
+    }
+
+    /// parse_compound_conditions：表前缀过滤 + 无前缀键保留
+    #[test]
+    fn parse_compound_conditions_table_prefix() {
+        // key 带 "t1." 前缀且请求表是 t1 → 剥前缀；前缀是别的表 → 跳过
+        let value = json!({"t1.age": {"$gt": 18}, "t2.dept": {"$eq": "eng"}, "name": {"$eq": "x"}});
+        let conds = DsqpExecutor::parse_compound_conditions(&value, "t1");
+        let fields: Vec<&str> = conds.iter().map(|(f, _)| f.as_str()).collect();
+        assert!(fields.contains(&"age"), "t1.age 剥前缀为 age");
+        assert!(fields.contains(&"name"), "无前缀键保留");
+        assert!(!fields.contains(&"dept"), "t2 前缀键跳过");
+    }
+}
+
+#[cfg(test)]
+mod like_pattern_probe_tests {
+    use super::*;
+
+    /// 探针转正：like_pattern_to_regex 模式契约（% → .*，_ → .，其余转义）
+    #[test]
+    fn probe_pattern_output() {
+        assert_eq!(DsqpExecutor::like_pattern_to_regex("hello%"), "hello.*");
+        assert_eq!(DsqpExecutor::like_pattern_to_regex("hello_orld"), "hello.orld");
+        assert_eq!(DsqpExecutor::like_pattern_to_regex("a.b"), "a\\.b", "点必须转义");
     }
 }
