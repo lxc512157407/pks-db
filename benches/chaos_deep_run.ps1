@@ -54,10 +54,11 @@ $totalMin = [Math]::Round(($Rounds * ($LoadSecs + 90)) / 60, 1)
 Write-Host ("[chaos-deep] rounds={0} load={1}s each (~{2} min total incl. drain/reconcile)" -f $Rounds, $LoadSecs, $totalMin)
 Write-Host ("[chaos-deep] log -> {0}" -f $log)
 
-# NEMESIS_* 必须在 cmd 层 set：PowerShell $env: 经 cmd /c 中转时不继承给
-# cargo 子进程（r1 实跑验证：load_secs 每次都生效，rounds 永远是默认 2）
-# cmd 的 && 需要空格分隔，否则连写被当成长变量名
-$setEnv = "set NEMESIS_ROUNDS=$Rounds && set NEMESIS_LOAD_SECS=$LoadSecs && "
+# NEMESIS_* 双通道（r1/r2 实跑：$env: 方式 load_secs 传到但 rounds 恒为默认 2，
+# 机制不明；cmd set 无空格连写避免尾空格——"12 " 会被 u64::from_str 拒掉回落 2）
+$env:NEMESIS_ROUNDS = "$Rounds"
+$env:NEMESIS_LOAD_SECS = "$LoadSecs"
+$setEnv = "set NEMESIS_ROUNDS=$Rounds&&set NEMESIS_LOAD_SECS=$LoadSecs&& "
 
 $cmd = "cargo test --features sql-full,nemesis-faults --test chaos_nemesis_tests -- --test-threads=1 --ignored --nocapture"
 
