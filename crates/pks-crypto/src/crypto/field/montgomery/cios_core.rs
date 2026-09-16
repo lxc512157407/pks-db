@@ -319,3 +319,99 @@ pub fn from_montgomery(x: &U256, p: &U256) -> U256 {
 pub fn montgomery_sqr_cios(a: &U256, p: &U256) -> U256 {
     montgomery_mul_cios(a, a, p)
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::crypto::big_int::U256;
+
+    /// 小素数 p = 2^61 - 1（Mersenne），R = 2^256
+    fn p61() -> U256 {
+        U256::from_bytes_be(&((1u64 << 61) - 1).to_be_bytes()).expect("p")
+    }
+
+    fn u(x: u64) -> U256 {
+        U256::from_bytes_be(&x.to_be_bytes()).expect("u64")
+    }
+
+    /// 三实现一致性：baseline / blocked_experiment / asm_experiment 同输入同结果
+    #[test]
+    fn cios_three_impls_agree() {
+        let p = p61();
+        for (a, b) in [(u(12345), u(6789)), (u(0), u(99)), (u(1), u(1)), ((&u(2)).mul_mod(&u(30), &p), u(7))] {
+            let r1 = montgomery_mul_cios_rust_baseline(&a, &b, &p);
+            let r2 = montgomery_mul_cios_blocked_experiment(&a, &b, &p);
+            let r3 = montgomery_mul_cios_asm_experiment(&a, &b, &p);
+            assert_eq!(r1, r2, "blocked 与 baseline 一致");
+            assert_eq!(r1, r3, "asm 路由与 baseline 一致");
+            // 域契约：mul_cios(a,b)=abR⁻¹；roundtrip 形式 mul_cios(to(a),b)=ab mod p
+            let roundtrip = montgomery_mul_cios(&to_montgomery(&a, &p), &b, &p);
+            assert_eq!(roundtrip, a.mul_mod(&b, &p), "roundtrip = a*b mod p");
+        }
+    }
+
+    /// Montgomery 域往返：to → mul(1) → from 还原原值
+    #[test]
+    fn montgomery_roundtrip_domain() {
+        let p = p61();
+        let x = u(987654321);
+        let mr = to_montgomery(&x, &p);
+        let back = from_montgomery(&mr, &p);
+        assert_eq!(back, x, "入域出域往返还原");
+    }
+
+    /// to_montgomery 语义：xR mod p
+    #[test]
+    fn to_montgomery_is_x_times_r() {
+        let p = p61();
+        let x = u(42);
+        // R mod p = 2^256 mod (2^61-1) = 2^(256 mod 61) = 2^12（周期性）
+        // 用 mul_mod 基准直接验证
+        let expected = x.mul_mod(&to_montgomery(&U256::ONE, &p), &p);
+        assert_eq!(to_montgomery(&x, &p), expected);
+    }
+
+    /// sqr：a²R⁻¹，Montgomery 域内自乘
+    #[test]
+    fn montgomery_sqr_matches_mul() {
+        let p = p61();
+        let a = u(555);
+        assert_eq!(montgomery_sqr_cios(&a, &p), montgomery_mul_cios(&a, &a, &p));
+        // 域一致性：sqr(入域(a)) = 入域(a² mod p)
+        let ma = to_montgomery(&a, &p);
+        let sq = montgomery_sqr_cios(&ma, &p);
+        assert_eq!(from_montgomery(&sq, &p), a.mul_mod(&a, &p));
+    }
+
+    /// SM2 素数快速路径：预计算常量与通用路径一致
+    #[test]
+    fn sm2_fast_path_matches_generic() {
+        // SM2 p（GB/T 32918.5-2017）
+        let p_bytes: [u8; 32] = [
+            0xFF, 0xFF, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
+            0xFF, 0xFF, 0xFF, 0xFF,
+        ];
+        let p = U256::from_bytes_be(&p_bytes).expect("sm2 p");
+        let a = u(123456789);
+        let b = u(987654321);
+        // is_sm2_p 命中时走 SM2_N0_INV / SM2_MONT_R2 预计算（roundtrip 契约对拍）
+        let lhs = to_montgomery(&a, &p);
+        let fast = montgomery_mul_cios(&lhs, &b, &p);
+        assert_eq!(fast, a.mul_mod(&b, &p), "SM2 快速路径与基准一致");
+        let mr = to_montgomery(&a, &p);
+        assert_eq!(from_montgomery(&mr, &p), a, "SM2 域往返");
+    }
+
+    /// 边界：a=0 / b=0 / a=b=p-1
+    #[test]
+    fn cios_boundary_values() {
+        let p = p61();
+        assert_eq!(montgomery_mul_cios(&U256::ZERO, &u(5), &p), U256::ZERO);
+        assert_eq!(montgomery_mul_cios(&u(5), &U256::ZERO, &p), U256::ZERO);
+        let pm1 = (&p).sub_mod(&u(1), &p);
+        // (p-1)² mod p = 1（roundtrip 契约）
+        let m_pm1 = to_montgomery(&pm1, &p);
+        assert_eq!(montgomery_mul_cios(&m_pm1, &pm1, &p), U256::ONE);
+    }
+}

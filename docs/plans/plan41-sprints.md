@@ -1796,3 +1796,13 @@ search_adaptive_helpers(108)/vamana graph_helpers(97)、bitcask cpu_cache(103)�
 - **pks-distributed raft_log/state_store.rs（+6，266 回归绿）**：首次 load 默认 (0, None)、save/load 往返（含 voted_for None/Some）、open_for_shard 双文件名契约（shard 0 默认名/shard 5 后缀名）、save 覆盖取最新。Raft 持久化面（term/voted_for）至此有直接测试。
 
 **80-150 档余 3**（vector search_adaptive_helpers/vamana graph_helpers 为 pub(crate) 内部面、distributed shard_ops 需集群 mock 重）优先级低，挂账后续按域清偿。
+
+### §11.55 维度②公网 API 低引用扫描（2026-09-17）：typed_column + cios_core +15
+
+>150/80-150 两档行数维度清完后，新增维度②：**大文件（>300 行）pub fn ≥6 且测试引用率 <50%** 的模块扫描。TOP4：typed_column/mod.rs（9/12 未引用）、graph_rag/engine.rs（7/10）、cios_core.rs（6/7）、pax_lazy.rs（5/10）。本轮清偿 2 件：
+
+- **pks-common typed_column/mod.rs（+9，common 回归绿）**：len/is_empty/get 越界、as_i64/as_f64 切片类型匹配与不匹配、空列默认 I64 语义、column_type 枚举、六种类型化切片 I64 列全 None。**接口实锤**：from_values 签名是 `(values) -> (Self, Vec<bool> null_bitmap)`（null 位图由调用方维护），ColumnValue 变体名是 I64/F64（非 Int/Float）——与直觉命名差异大，测试锁住真实契约。
+- **pks-crypto cios_core.rs（+6，crypto-gm 703 全绿）**：三实现一致（baseline/blocked/asm 同输入同结果）、Montgomery 域往返、to_montgomery=xR 语义、sqr 与 mul 域一致性、SM2 素数快速路径（预计算常量 vs 通用路径对拍）、边界值（0/p-1）。**域语义实锤**：`montgomery_mul_cios(a,b,p)` 返回 `abR⁻¹ mod p` 而非 `ab mod p`——fp.rs 消费方式是 `mul(to(a),b)` roundtrip 两跳；初版断言按 ab 直断全红，修正为 roundtrip 契约后全绿。
+- **维度③顺带发现**：pks-crypto `--lib` 不带 `--features crypto-gm` 时测试数=0（全部测试在门后）——夜巡/CI 若有裸 `cargo test -p pks-crypto --lib` 的门，实际是空转，需核对 tasks.json 门口径。
+
+**维度②余 2**：graph_rag/engine.rs、pax_lazy.rs 挂账下轮。

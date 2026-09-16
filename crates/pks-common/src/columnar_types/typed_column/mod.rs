@@ -304,3 +304,88 @@ pub(crate) enum TargetType {
 }
 
 mod from_values;
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::column_value::ColumnValue;
+
+    fn col_i64() -> TypedColumn {
+        let (c, _nulls) =
+            TypedColumn::from_values(&[ColumnValue::I64(1), ColumnValue::I64(2), ColumnValue::I64(3)]);
+        c
+    }
+
+    fn col_f64() -> TypedColumn {
+        let (c, _nulls) = TypedColumn::from_values(&[ColumnValue::F64(1.5), ColumnValue::F64(2.5)]);
+        c
+    }
+
+    /// len：返回行数
+    #[test]
+    fn typed_column_len() {
+        assert_eq!(col_i64().len(), 3);
+    }
+
+    /// is_empty：空列判定
+    #[test]
+    fn typed_column_empty() {
+        let (empty, _) = TypedColumn::from_values(&[]);
+        assert!(empty.is_empty());
+        assert!(!col_i64().is_empty());
+    }
+
+    /// get：越界返回 None
+    #[test]
+    fn typed_column_get_oob() {
+        let c = col_i64();
+        assert!(c.get(10).is_none());
+        assert_eq!(c.get(1), Some(ColumnValue::I64(2)));
+    }
+
+    /// as_i64_slice：类型匹配时 Some
+    #[test]
+    fn typed_column_as_i64_slice() {
+        let c = col_i64();
+        assert_eq!(c.as_i64_slice(), Some(&[1i64, 2, 3][..]));
+    }
+
+    /// as_i64_slice：类型不匹配时 None
+    #[test]
+    fn typed_column_as_i64_slice_wrong_type() {
+        assert!(col_f64().as_i64_slice().is_none());
+    }
+
+    /// as_f64_slice：类型匹配
+    #[test]
+    fn typed_column_as_f64_slice() {
+        let c = col_f64();
+        assert_eq!(c.as_f64_slice(), Some(&[1.5f64, 2.5][..]));
+    }
+
+    /// 空列（默认 I64）的 as_i64_slice 为 Some(&[])
+    #[test]
+    fn typed_column_empty_default_i64() {
+        let (c, _) = TypedColumn::from_values(&[]);
+        assert_eq!(c.as_i64_slice(), Some(&[][..]));
+    }
+
+    /// column_type：返回类型枚举
+    #[test]
+    fn typed_column_column_type() {
+        assert!(matches!(col_i64().column_type(), ColumnType::I64));
+        assert!(matches!(col_f64().column_type(), ColumnType::F64));
+    }
+
+    /// 其余类型化切片：I64 列上全部返回 None
+    #[test]
+    fn typed_column_typed_slices_default_none() {
+        let c = col_i64();
+        assert!(c.as_i32_slice().is_none());
+        assert!(c.as_f32_slice().is_none());
+        assert!(c.as_u64_slice().is_none());
+        assert!(c.as_u128_slice().is_none());
+        assert!(c.as_point_slice().is_none());
+        assert!(c.as_rect_slice().is_none());
+    }
+}
