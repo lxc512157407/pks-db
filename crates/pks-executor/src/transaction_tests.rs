@@ -362,15 +362,14 @@ mod tests {
                     ..Default::default()
                 };
                 let _ = exec.execute(&sel).expect("point select into snapshot");
+                // 验证快照已入：key=1 的 Row 存在
                 if let Some(ws) = exec.peek_workspace(&txn_id) {
                     if let Some(tw) = ws.tables.get("t") {
                         for (k, snap) in &tw.snapshot {
-                            match snap {
-                            }
+                            // snap is &Option<Row>, verify it exists
+                            assert!(snap.is_some(), "snapshot should contain row for key={}", k);
                         }
-                    } else {
                     }
-                } else {
                 }
 
                 // 并发方（无事务）直接改存储 v=200
@@ -403,13 +402,11 @@ mod tests {
                     via: [("transaction_id".into(), txn_id.clone())].into_iter().collect(),
                     ..Default::default()
                 };
-                match exec.peek_workspace(&txn_id) {
-                    Some(ws) => {
-                        for (table, tw) in &ws.tables {
-                            for (k, snap) in &tw.snapshot {
-                                match snap {
-                                }
-                            }
+                if let Some(ws) = exec.peek_workspace(&txn_id) {
+                    for (table, tw) in &ws.tables {
+                        for (k, snap) in &tw.snapshot {
+                            assert!(snap.is_some(),
+                                "snapshot row must exist for table={} key={}", table, k);
                         }
                     }
                 }

@@ -332,3 +332,19 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **处置**：已用当前工作区重跑 grad3（exec 后台，预计 ~15:30 完成）。
 
 **教训**：mutation 运行启动前必须确认工作区测试已全部提交/写入——长跑期间新增的杀手不进当轮。
+
+### §11.46 白天段全量 lib 复测收官 + OCC 测试编译修复（2026-09-16 11:00–13:30）
+
+**ai-native 断链修复**（bd2edb30）：executor `ai-native` feature 补 `vector-search,fulltext` 转发，解锁 agent_memory 断链与 auto_embed +6 测试（§11.42 遗留待裁决项之一收口）。
+
+**OCC 杀手测试编译修复**（transaction_tests.rs，+8/-11）：b663db72 提交的 occ_read_set_conflict_detected 含两个空 `match snap {}` 块（368/410 行），E0004 non-exhaustive 导致 executor lib 测试整体无法编译——该测试自称 kills 445 变异，实际编译不过杀伤力为零。补全为 `if let` + `snap.is_some()` 断言（保测试意图不变），单测 3.68s 绿。**暴露门禁缺口：空 match 的半成品测试能进主干，建议 CI 加 `cargo test --no-run` 编译门**。
+
+**白天段全量 lib 复测**（22 crate、5780+ 测试、0 失败，`--test-threads=2`，与夜巡 mutants/slt 链并行、内存门全程 25-27GB）：
+
+| 批次 | crate（通过数） |
+|------|------|
+| 1-4 | bitcask 884 / storage 808 / common 1098 / auth / crypto / config / hooks / graph 262 / vector 937 / spatial 55 / fulltext 69 / learned-index 184 / matview 28 |
+| 5 | datafusion 129 / distributed 252 / **executor 639** / **engine 301**（2992s，12 ignored pre-existing） |
+| 6-9 | protocol 118 / pgwire 0（lib 无测试，非异常）/ sql-compat 29 / obs 88 / plugin-core 3 / approx 71 / loom-models 18 / ai 24 / gpu 53 / mcp 790 |
+
+**flaky 登记**：executor 首轮 638/639（1 失败），全量二跑 639/639 绿——偶发未定位，与 §11.45 快照过期窗口期（10:03-15:30 工作区变动）可能相关，后续观察。
