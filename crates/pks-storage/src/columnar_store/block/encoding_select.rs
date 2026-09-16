@@ -417,3 +417,140 @@ where
     Some(best)
 }
 
+
+#[cfg(test)]
+mod encoding_select_tests {
+    use super::*;
+
+    // ── null mask 聚合 ──
+
+    #[test]
+    fn nullmask_sums_skip_null_positions() {
+        let vals = [1.5, 2.5, 3.5, 4.5, 5.5];
+        let nulls = [false, true, false, false, true];
+        assert_eq!(sum_f64_with_nullmask(&vals, &nulls), 1.5 + 3.5 + 4.5);
+        // 无 null 走 SIMD 快路径
+        let all_valid = [false; 5];
+        assert_eq!(sum_f64_with_nullmask(&vals, &all_valid), 17.5);
+        // 空 bitmap 等价全有效
+        assert_eq!(sum_f64_with_nullmask(&vals, &[]), 17.5);
+    }
+
+    #[test]
+    fn nullmask_i64_sum_exact() {
+        let vals: Vec<i64> = (1..=1000).collect();
+        let all = [false; 1000];
+        assert_eq!(sum_i64_with_nullmask(&vals, &all), 500_500);
+        // 隔位置 null：只加奇数位
+        let nulls: Vec<bool> = (0..1000).map(|i| i % 2 == 0).collect();
+        let odd_sum: i64 = vals.iter().enumerate().filter(|(i, _)| i % 2 == 1).map(|(_, v)| v).sum();
+        assert_eq!(sum_i64_with_nullmask(&vals, &nulls), odd_sum);
+    }
+
+    #[test]
+    fn nullmask_extrema_min_max_with_nulls() {
+        let vals = [10.0, -5.0, 99.0, 3.0];
+        let nulls = [false, true, false, false]; // -5.0 被跳过
+        let min = extrema_f64(&vals, &nulls, &|a, b| a < b).unwrap();
+        let max = extrema_f64(&vals, &nulls, &|a, b| a > b).unwrap();
+        assert_eq!(min, 3.0, "null 位不参与极值");
+        assert_eq!(max, 99.0);
+        // 全 null → None
+        let all_null = [true; 4];
+        assert!(extrema_f64(&vals, &all_null, &|a, b| a < b).is_none());
+        // 无 null 快路径
+        assert_eq!(extrema_f64(&vals, &[], &|a, b| a < b), Some(-5.0));
+    }
+
+    #[test]
+    fn nullmask_i64_extrema() {
+        let vals = [5i64, -1, 42, 7];
+        let nulls = [false, false, true, false]; // 42 跳过
+        let max = extrema_i64(&vals, &nulls, &|a, b| a > b).unwrap();
+        assert_eq!(max, 7);
+        assert_eq!(extrema_i64(&vals, &[], &|a, b| a < b), Some(-1));
+    }
+
+    #[test]
+    fn scan_i64_minmax_respects_nulls() {
+        let vals = [100, -100, 50, 200, 0];
+        let nulls = [false, true, false, true, false];
+        let (mn, mx, cnt) = scan_i64_minmax_with_nulls(&vals, &nulls);
+        assert_eq!((mn, mx, cnt), (0, 100, 3));
+    }
+
+    #[test]
+    fn simd_sum_matches_scalar_for_various_lengths() {
+        // SIMD 4 路分块 + 尾部处理的长度覆盖（0/1/3/4/5/8/17）
+        for len in [0usize, 1, 3, 4, 5, 8, 17, 64] {
+            let f: Vec<f64> = (0..len).map(|i| i as f64 * 0.5).collect();
+            let expect: f64 = f.iter().sum();
+            assert!((simd_sum_f64(&f) - expect).abs() < 1e-9, "len={len}");
+            let ints: Vec<i64> = (0..len as i64).collect();
+            assert_eq!(simd_sum_i64(&ints), ints.iter().sum::<i64>(), "len={len}");
+        }
+    }
+
+    // ── value_distinct_key ──
+
+    #[test]
+    fn distinct_key_separates_types_and_values() {
+        use super::super::super::types::ColumnValue as CV;
+        // 同值不同类型 → 不同 key（tag 参与哈希）
+        assert_ne!(value_distinct_key(&CV::I64(1)), value_distinct_key(&CV::F64(1.0)));
+        assert_ne!(value_distinct_key(&CV::I32(1)), value_distinct_key(&CV::I64(1)));
+        // 同值同类型 → 稳定
+        assert_eq!(value_distinct_key(&CV::I64(42)), value_distinct_key(&CV::I64(42)));
+        assert_eq!(value_distinct_key(&CV::Str("a".into())), value_distinct_key(&CV::Str("a".into())));
+        // 不同字符串 → 不同 key
+        assert_ne!(value_distinct_key(&CV::Str("a".into())), value_distinct_key(&CV::Str("b".into())));
+        // Null 哨兵
+        assert_eq!(value_distinct_key(&CV::Null), u64::MAX);
+    }
+
+    // ── 编码决策 ──
+
+    #[test]
+    fn bit_width_computation() {
+        assert_eq!(i64_bit_width(0, 0), 1, "单值 1 位");
+        assert_eq!(i64_bit_width(0, 1), 1);
+        assert_eq!(i64_bit_width(0, 3), 2);
+        assert_eq!(i64_bit_width(0, 255), 8);
+        assert_eq!(i64_bit_width(0, 256), 9);
+        assert_eq!(i64_bit_width(-100, 100), 8);
+    }
+
+    #[test]
+    fn choose_i64_encoding_three_branches() {
+        // runs 比例低 → RLE
+        assert!(matches!(
+            choose_i64_encoding(3, 0, i64::MAX, 1000),
+            Encoding::RLE { .. }
+        ));
+        // runs 高 + 值域窄 → BitPacked
+        assert!(matches!(
+            choose_i64_encoding(900, 0, 100, 1000),
+            Encoding::BitPacked { .. }
+        ));
+        // runs 高 + 值域宽 → Plain
+        assert_eq!(
+            choose_i64_encoding(900, i64::MIN, i64::MAX, 1000),
+            Encoding::Plain
+        );
+    }
+
+    #[test]
+    fn choose_str_encoding_dict_threshold() {
+        // distinct < 32 → Dictionary
+        let (enc, dict) = choose_str_encoding(100, 31);
+        assert!(matches!(enc, Encoding::Dictionary { .. }));
+        assert_eq!(dict, 31);
+        // distinct ≥ 32 → Plain（dict_size 仍返回 distinct 数）
+        let (enc, dict) = choose_str_encoding(100, 32);
+        assert_eq!(enc, Encoding::Plain);
+        assert_eq!(dict, 32, "distinct_count 语义保留");
+        // 全 null（non_null=0）→ Plain
+        let (enc, _) = choose_str_encoding(0, 5);
+        assert_eq!(enc, Encoding::Plain);
+    }
+}
