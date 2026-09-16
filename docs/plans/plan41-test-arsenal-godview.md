@@ -314,3 +314,11 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 - storage 808/808、common 524/524 绿
 - mcp 789 通过 +1 失败（失败名待重跑定位——868s 全量二跑中）；session_lifecycle +4 绿
 - **mcp tls feature 面遇同事 WIP 断裂**：mcp_dsqp_routing_attack_tests.rs:10 引用 dsqp_test_support::dsqp_error_text（support 里存在）但 tls feature 组合下另爆 TlsSection 无 tls_min_version 字段（E0609）——同事在途编辑窗口，留痕不代修，tls 守卫 +3 挂起（测试已写好，等 WIP 收敛后 --features tls 复跑）
+
+### §11.44 并行冲突处置（2026-09-16 10:10）：双 cargo-mutants 串扰
+
+**发现**：10:03 起**两个 cargo-mutants 并行**——25152（夜巡 watch 09:23 自动启动的 default 版）+ 30424（我的 10:03 features 版），共用 `D:/pks-cache/pks-db-mutants-target`。§11.23 记录过 exe stomp race（共享 target 并行互踩）。
+
+**处置**：杀 25152（夜巡版，无 features，价值低于 features 版），保留 30424 独占。夜巡 watch 会记录该任务失败并继续下一任务。
+
+**教训**：夜间/晨间自动触发的 grad 任务与手动 mutation 运行可能撞车——mutants target 目录加时间戳隔离（如 `pks-db-mutants-target-{yyyymmdd}`），或夜巡 watch 启动前检查 cargo-mutants 进程。挂改进。
