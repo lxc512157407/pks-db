@@ -41,6 +41,8 @@ pub mod types;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod pattern_engine_tests;
 
 // 重导出公共接口
 pub use cypher_parser::{format_results, parse_cypher};
