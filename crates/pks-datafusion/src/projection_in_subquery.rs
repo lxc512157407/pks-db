@@ -28,7 +28,8 @@ use std::sync::Arc;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
 use datafusion::common::Column;
 use datafusion::common::Result;
-use datafusion::common::ScalarValue;
+use datafusion::common::{DFSchema, ScalarValue};
+use datafusion::logical_expr::expr_schema::ExprSchemable;
 use datafusion::functions_aggregate::count::count;
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::logical_expr::LogicalPlanBuilder;
@@ -95,6 +96,23 @@ impl OptimizerRule for InSubqueryProjectionRule {
                 // 单列校验：IN 子查询输出必为单列（sql 语法保证，防御性）
                 if sq.subquery.subquery.schema().fields().len() != 1 {
                     return Ok(Transformed::no(Expr::InSubquery(sq)));
+                }
+                // 跨类型不可比短路（SLT in1.test label-15..18 实锤）：SQLite/
+                // DuckDB 的 IN 对类型不可比的操作数按值语义逐个比较——不同
+                // 系（Utf8 vs Int、Binary vs 数值）永不相等，空表/任意列表
+                // 都得 false（NOT IN 得 true），不报错。DF 的 LeftMark join
+                // 在 type_coercion 期就拒绝 cast → exec error。改写期测左右
+                // 静态类型：不可比直接落常量，join/aggregation 全跳过。
+                let (sub_qual, sub_field) = sq.subquery.subquery.schema().qualified_field(0);
+                let lhs_ty = (*sq.expr).get_type(&DFSchema::empty()).ok();
+                if let Some(lt) = lhs_ty
+                    && !in_types_compatible(&lt, sub_field.data_type())
+                {
+                    let v = sq.negated; // 不可比：IN→false、NOT IN→true
+                    return Ok(Transformed::yes(Expr::Literal(
+                        ScalarValue::Boolean(Some(v)),
+                        None,
+                    )));
                 }
                 key_seq += 1;
                 let alias = config.alias_generator().next("__inproj_sq");
@@ -193,6 +211,89 @@ impl OptimizerRule for InSubqueryProjectionRule {
     }
 }
 
+/// 投影位跨类型 InSubquery 计划级短路（analyzer 前调用）：
+/// 对 LogicalPlan 顶层 Projection 的每个 InSubquery 表达式测左右静态类型，
+/// 不可比（如 `'hello'` vs Int 列）直接替换常量 false（negated → true）。
+/// 返回 Some(new_plan) 表示已改写；None 表示无可短路项（原样执行）。
+///
+/// 为何不在优化器规则里做：DF55 的 analyzer type_coercion 跑在逻辑优化器
+/// **之前**，对 InSubquery 直接抛 "expr type Binary/Utf8 can't cast to ..."
+///（in1.test label-15..18 实锤）——规则序再靠前也轮不到。此函数在
+/// `create_logical_plan` 之后、`execute` 之前调用，抢在 analyzer 前。
+pub fn fold_cross_type_in_subqueries(
+    plan: &datafusion::logical_expr::LogicalPlan,
+) -> Option<datafusion::logical_expr::LogicalPlan> {
+    use datafusion::logical_expr::LogicalPlan;
+    let LogicalPlan::Projection(proj) = plan else {
+        return None;
+    };
+    // 快速路径：无 InSubquery 不动
+    if !proj
+        .expr
+        .iter()
+        .any(|e| e.exists(|x| Ok(matches!(x, Expr::InSubquery(_)))).unwrap_or(false))
+    {
+        return None;
+    }
+    let mut changed = false;
+    let mut new_exprs = Vec::with_capacity(proj.expr.len());
+    for expr in &proj.expr {
+        let orig_name = expr.schema_name().to_string();
+        let t = expr
+            .clone()
+            .transform_up(|e| {
+                let Expr::InSubquery(sq) = e else {
+                    return Ok(Transformed::no(e));
+                };
+                if sq.subquery.subquery.schema().fields().len() != 1 {
+                    return Ok(Transformed::no(Expr::InSubquery(sq)));
+                }
+                let (_, sub_field) = sq.subquery.subquery.schema().qualified_field(0);
+                let Ok(lhs_ty) = (*sq.expr).get_type(&DFSchema::empty()) else {
+                    return Ok(Transformed::no(Expr::InSubquery(sq)));
+                };
+                if in_types_compatible(&lhs_ty, sub_field.data_type()) {
+                    return Ok(Transformed::no(Expr::InSubquery(sq)));
+                }
+                changed = true;
+                // 不可比：IN 恒 false、NOT IN 恒 true
+                let v = sq.negated;
+                Ok(Transformed::yes(Expr::Literal(
+                    ScalarValue::Boolean(Some(v)),
+                    None,
+                )))
+            })
+            .ok()?;
+        new_exprs.push(t.data.alias(orig_name));
+    }
+    if !changed {
+        return None;
+    }
+    let input = Arc::clone(&proj.input);
+    let new_proj = datafusion::logical_expr::logical_plan::Projection::try_new(new_exprs, input)
+        .ok()?;
+    Some(LogicalPlan::Projection(new_proj))
+}
+
+/// IN 操作数类型族可比性判定（SQLite/DuckDB 值语义口径）：
+/// 同系可比（数值↔数值、字符串↔字符串、布尔、时间）；跨系（数值 vs
+/// 字符串/Binary）永不相等。Null 家族与任意类型可比（NULL 比较走三值
+/// 逻辑由上层 null-aware CASE 处理，不该在此短路）。Decimal 归数值系。
+fn in_types_compatible(lhs: &datafusion::arrow::datatypes::DataType, rhs: &datafusion::arrow::datatypes::DataType) -> bool {
+    use datafusion::arrow::datatypes::DataType;
+    use std::sync::Arc;
+    let num = |t: &DataType| {
+        t.is_numeric() || matches!(t, DataType::Decimal128(_, _) | DataType::Decimal256(_, _))
+    };
+    let str_ = |t: &DataType| {
+        matches!(t, DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View)
+    };
+    match (lhs, rhs) {
+        (DataType::Null, _) | (_, DataType::Null) => true,
+        (l, r) => (num(l) && num(r)) || (str_(l) && str_(r)) || l == r,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,3 +303,52 @@ mod tests {
         assert!(InSubqueryProjectionRule.supports_rewrite());
     }
 }
+
+#[cfg(test)]
+mod in_subquery_rule_meta {
+    use super::*;
+
+    #[test]
+    fn rule_name_distinct_from_official() {
+        // 官方 decorrelate 规则不含 inproj 标记——本规则名可区分
+        let r = InSubqueryProjectionRule;
+        assert!(r.name().contains("in_subquery"), "规则名可识别: {}", r.name());
+    }
+}
+
+/// 跨类型 IN 短路端到端验收（SLT in1.test label-15..18）：
+/// `'hello' IN (SELECT * FROM t1[Int])` → 常量 false、NOT IN → true，
+/// 不再抛 simplify_expressions 的 Cast error。经完整 Router 管线验证
+/// 规则序（插在 simplify_expressions 前）真实生效。
+#[cfg(all(test, feature = "sql-compat"))]
+mod cross_type_in_e2e {
+    #[tokio::test]
+    async fn cross_type_in_subquery_constant_folds() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().unwrap());
+        let router = crate::router::PksSqlRouter::new(std::sync::Arc::clone(&db));
+        router
+            .execute("CREATE TABLE t1(x INTEGER)")
+            .await
+            .expect("create");
+        for sql_expect in [
+            ("SELECT 'hello' IN (SELECT * FROM t1)", "false"),
+            ("SELECT 'hello' NOT IN (SELECT * FROM t1)", "true"),
+            ("SELECT x'303132' IN (SELECT * FROM t1)", "false"),
+            ("SELECT x'303132' NOT IN (SELECT * FROM t1)", "true"),
+            // 同类型不短路：空表 IN → false（null-aware CASE 路径）
+            ("SELECT 1 IN (SELECT * FROM t1)", "false"),
+        ] {
+            let (sql, expect) = sql_expect;
+            let rows = router.execute_rows(sql).await.unwrap_or_else(|e| {
+                panic!("{sql} 不应报错（跨类型 IN 是值语义比较，SQLite/DuckDB 不抛 cast error）: {e}")
+            });
+            let got = rows
+                .first()
+                .and_then(|r| r.as_object().and_then(|o| o.values().next().cloned()))
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            assert_eq!(got, expect, "{sql} → {expect}");
+        }
+    }
+}
+

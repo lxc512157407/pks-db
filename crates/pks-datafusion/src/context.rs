@@ -123,9 +123,20 @@ impl PksSessionContext {
         }
         // 表尾兜底：投影位 uncorrelated IN-subquery → LeftMark join（DF55 内建
         // 解关联规则只覆盖 Filter 谓词位，SLT in1.test 48 条实证漏面）。
-        logical_rules.push(std::sync::Arc::new(
-            crate::datafusion::projection_in_subquery::InSubqueryProjectionRule,
-        ));
+        // 插在 SimplifyExpressions **之前**（队首区）：SimplifyExpressions 对
+        // InSubquery 求值时做字面量 cast，跨类型（'hello' vs Int）直接抛
+        // Cast error——本规则先短路/改写掉 InSubquery，Simplify 只见普通
+        // join/CASE（in1.test label-15..18 实锤，append 到尾部时规则序无效）。
+        let simp_at = logical_rules
+            .iter()
+            .position(|r| r.name() == "simplify_expressions")
+            .unwrap_or(logical_rules.len());
+        logical_rules.insert(
+            simp_at,
+            std::sync::Arc::new(
+                crate::datafusion::projection_in_subquery::InSubqueryProjectionRule,
+            ),
+        );
 
         builder
             .with_optimizer_rules(logical_rules)
@@ -319,7 +330,20 @@ impl PksSessionContext {
         crate::sql_compat::parser::depth_guard(&sql).map_err(datafusion::error::DataFusionError::Plan)?;
         self.register_all()?;
         self.register_foreign_all().await;
-        let df = self.ctx.sql(&sql).await?;
+        // 跨类型 IN 短路（analyzer 前拦截，in1.test label-15..18）：DF55 的
+        // analyzer type_coercion 对 InSubquery 直接抛 cast error，任何优化器
+        // 规则序都轮不到——create_logical_plan 后、执行前做计划级常量折叠
+        let df = if sql.trim_start().to_ascii_uppercase().contains(" IN ") {
+            let state = self.ctx.state();
+            let plan = state.create_logical_plan(&sql).await?;
+            match crate::datafusion::projection_in_subquery::fold_cross_type_in_subqueries(&plan)
+            {
+                Some(folded) => datafusion::dataframe::DataFrame::new(state, folded),
+                None => self.ctx.sql(&sql).await?,
+            }
+        } else {
+            self.ctx.sql(&sql).await?
+        };
 
         df.collect().await
     }
