@@ -212,14 +212,14 @@ fn may_contain_string_within_range() {
     assert!(zm.may_contain(&ColumnValue::Str("mmm".to_string())));
 }
 
-/// may_contain 字符串保守返回 true（无 as_f64）
+/// may_contain 字符串区间外保守返回 false（源码支持 Str 字典序比较）。
 #[test]
-fn may_contain_string_always_conservative() {
+fn may_contain_string_outside_range_is_false() {
     // Arrange
     let zm = make_string_zone_map("aaa", "bbb");
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Str("zzz".to_string())));
+    assert!(!zm.may_contain(&ColumnValue::Str("zzz".to_string())), "区间外应返回 false");
 }
 
 // ============================================================
