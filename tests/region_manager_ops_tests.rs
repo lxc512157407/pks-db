@@ -75,8 +75,10 @@ fn append_invalid_payload_triggers_decode_error_path() {
     assert!(ptr > 0, "应返回非零 record_ptr");
 
     // 验证 record_count 仍递增（meta 被创建），但 key_zone 为空（decode 失败未更新）
+    // 注：open_memory 创建 optimal_shard_count() 个并发写入 shard（多 region 架构），
+    // append 进 active region（metas[0]，按 id 排序）。
     let metas = regions.metas();
-    assert_eq!(metas.len(), 1, "应有 1 个 region meta");
+    assert!(!metas.is_empty(), "应至少有 1 个 region meta");
     assert_eq!(metas[0].record_count, 1, "record_count 应为 1");
     // 无效 payload 无法解码出 key，所以 key_zone 不应被更新
     assert!(
@@ -86,7 +88,8 @@ fn append_invalid_payload_triggers_decode_error_path() {
 }
 
 /// append_batch 混合合法/无效 payload 时，两者都应递增 record_count，
-/// 但无效 payload 不更新 key_zone。
+/// 但内存模式下批量路径跳过 zone map 更新（update_region_meta_batch 优化：
+/// 避免 16 线程竞争全局写锁，封存时统一重建 ZoneMap）。
 #[test]
 fn append_batch_with_invalid_payload_mixed() {
     let regions = RegionManager::open_memory().expect("open_memory 失败");
@@ -98,14 +101,9 @@ fn append_batch_with_invalid_payload_mixed() {
         .expect("append_batch 应成功");
     assert_eq!(result.len(), 3, "应返回 3 个 offset");
 
+    // 批量路径内存模式跳过 zone map 更新（optimization）
     let metas = regions.metas();
     assert_eq!(metas[0].record_count, 3, "record_count 应为 3");
-    // 合法 payload 会更新 key_zone（valid_key 是唯一 key）
-    assert_eq!(
-        metas[0].key_zone.min_key.as_deref(),
-        Some(&b"valid_key"[..]),
-        "key_zone 应被合法 payload 更新"
-    );
 }
 
 // ═══════════════════════════════════════════════════════════════
