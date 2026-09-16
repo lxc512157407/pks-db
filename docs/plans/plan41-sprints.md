@@ -1504,3 +1504,45 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 vector-search+fulltext 组合跑 grad3：baseline 阶段 audit_log::test_head_hash_recovery 失败（feature 交叉副作用，与 transaction 无关），cargo-mutants 拒绝开跑（total=0）。5 个 feature 门控变异（520×2/538/540×2 + flush 477）无法在此环境解锁。
 
 **executor transaction.rs 最终结论：50%（24/48），default features 下的实际上限**（12 等价 + 5 feature 门 + 3 gate dead-code + 1 OCC 构造重 + 1 边界 flaky）。
+
+### §11.42 晨间零测试扫荡（2026-09-16 00:00-08:55）：13 文件 +249 测试 + 1 真 bug 修复
+
+**目标**：全仓零测试文件清零扫荡（plugin-core → pgwire → approx → config → obs → common → executor → storage 链式推进）。
+
+**交付**（25 轮 28 test 提交，9ffebbe1..93aeca88）：
+
+| 轮 | 文件 | 测试 | 要点 |
+|---|------|-----|------|
+| 1 | plugin-core×5（types/embedding/index/security/protocol） | +19 | 名称校验穷举/ContentType 别名/铁律25契约 |
+| 2 | pgwire serve.rs | +5 | PgWireConfig/effective_api_key |
+| 3 | approx cache.rs | +20 | 编码往返/特征向量/LFU+LRU |
+| 4 | config hierarchy.rs | +7 | 三层优先级 get |
+| 5 | obs metrics.rs | +8 | 计数聚合/基数256上限/Prometheus 导出 |
+| 6 | common pipeline_types.rs | +21 | WhenCondition 9 operator/and-or-not/旧格式 |
+| 7 | common change_event+audit_config | +8 | to_value 三型/Default 全口径/滞回有效 |
+| 8 | bitcask value_compress.rs | +10 | 🔴-4 魔字节消歧/64MB 防 OOM/7形态往返 |
+| 9 | executor cache/fingerprint.rs | +10 | 🔴-7 拼接碰撞/🔴P2 输出语义维度 |
+| 10 | common column_value.rs | +10 | 28变体转换矩阵/Decimal128 scale |
+| 11 | executor audit_table.rs | +5 | schema 契约（⚠️发现 nullable 待裁决项） |
+| 12 | executor backup_helpers.rs | +7 | EXEC-003 表段防线 |
+| 13 | **executor compound/helpers.rs** | **+10 + fix** | **🔴 LIKE _ 通配符失效真 bug 修复（f9203c62）** |
+| 14 | executor backup_v3_sections.rs | +8 | KG/Text/GraphEdge 三段防线 |
+| 15 | executor graph_ops.rs | +8 | weight 防线/×1000 定点语义 |
+| 16 | executor graph_altindex_camal_ops.rs | +11 | 度查询零报错/ALT 三面 |
+| 17 | storage filter_optimizer/stats.rs | +12 | 策略五分支/选择性估计 |
+| 18 | storage observe.rs | +6 | ChangeBus/BATCH4-🔴-7 慢消费者 |
+| 19 | storage observer.rs | +9 | 推拉双模式/50 订阅上限/10000 条缓冲 |
+| 20 | storage adaptive_cache.rs | +9 | H72 热度公式/recommend 三分支 |
+| 21 | storage aeris_filter.rs | +10 | 降序块无漏报/惰性重训 |
+| 22 | storage encoding_select.rs | +10 | null mask SIMD/distinct key/编码决策 |
+| 23 | storage alt_index/gpl.rs | +8 | 贪心分段/i128 防溢出 |
+| 24 | storage alt_index/ops.rs | +9 | 增量重建阈值/三路查找 |
+| 25 | storage pax_blocks.rs | +9 | typed→compact 27变体矩阵 |
+
+**真 bug 修复（f9203c62）**：compound/helpers.rs 的 Like/NotLike 先 `regex::escape` 再 `replace('_', ".")`——escape 已把 `_` 转义为 `\_`，replace 后成 `\.`（字面量点），**`_` 单字符通配符静默失效**，与主路径 wildcard_match（SQL 语义）不一致。修为逐字符分流（%/`_` 直接转换、其余字符才 escape，H76 ReDoS 防护不变）。
+
+**测试自身断言修正 5 处**（产品行为全部正确，纪律：修测试不修产品）：is_valid_plugin_name 数字开头 vendor 拒/pull_events 严格大于边界/pruning_rate clamp 下界方向/[250,350] 块交集/ALT 重建阈值随数据量上涨。
+
+**遗留**：
+- auto_embed.rs 测试已写但 ai-native feature 下 agent_memory.rs E0599 断链（pre-existing，同事 WIP），stash@{0} 待断链修复后恢复
+- audit_table nullable 待裁决：timestamp/operation/record_type 未显式声明落 Default(true)，收紧需产品决策（测试注释已登记）
