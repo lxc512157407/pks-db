@@ -283,3 +283,5 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **批 FD（record_ops +2）**：无 provider 明文直通（非安全记录=不加密即不存在语义）/魔数头+缺 provider **先拒 missing provider**（fail-fast 先于格式校验——用 encode_record 产物截断构造，魔数常量私有）。**bitcask secure_record 域 5/5 绿**。
 
 **批 FE（crash_recovery 表面 +3）**：干净库空恢复 Ok/幂等二次恢复/已提交事务库恢复 Ok（终态事务不进 undo 队列）。深面（真 pending undo 回放）需 journal 物化——集成域覆盖。**bitcask 874 测试全绿面**。
+
+**批 FF（field_match +3，08:54–09:13）**：JSON 行等值命中与未中/比较算子三态（Gt/Lt/Gte f64 载荷）/幽灵字段 extract None → false。**签名实锤**：raw_field_matches_json(bytes, field, filter_cv, op) 四参（filter_cv 实为忽略参数 `_filter_cv`——匹配权威在 op 载荷）；FilterOp 变体载荷分化（Eq(Value)/Gt..Lte(f64)）；extract_field_from_json 只吃 JSON 编码字节（V3 二进制行走 binary_opt 路径）。**bitcask 880/880 全绿**（897s）。
