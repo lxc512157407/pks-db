@@ -62,8 +62,8 @@
         },
         {
           "label": "pks-crypto",
-          "_comment": "默认面 llvm-cov 0% 为 feature 门假象（§11.44 批 CL），真覆盖在 crypto-gm 面 697 测试——夜巡跑默认面轻量冒烟即可，crypto-gm 全量属重档不塞本组。",
-          "command": "cargo test --lib -p pks-crypto -- --test-threads=2"
+          "_comment": "§11.55 实锤修正：裸 --lib 实际 0 测试（全部在 crypto-gm 门后），原门空转。现改为 crypto-gm 面（~700 测试 2s 轻量，非重档），与 368 行 proptest 门互补。",
+          "command": "cargo test --lib -p pks-crypto --features crypto-gm -- --test-threads=2"
         },
         {
           "label": "mcp_api_route_matrix",
@@ -561,7 +561,8 @@
       "tasks": [
         {
           "label": "sqlsmith",
-          "command": "wsl bash scripts/wsl/sqlsmith-wrapper.sh --dry-run --max-queries=1000 2>&1; $LASTEXITCODE = 0"
+          "_comment": "sqlsmith 真执行 E2E（plan41 §11.52c，2026-09-17 升级）：Rust 侧起 pgwire server（固定端口 5433 对齐防火墙放行规则 pks-pgwire-wsl-inbound）+ WSL sqlsmith --target 真连打。分层断言锁网络/认证/版本协商三层 + server 存活；完整生成成功率门待 pg_catalog 目录面落地（挂账）。此前 --dry-run 生成模式（无 DB 对拍，对引擎零验证）已淘汰。",
+          "command": "cargo test --features pg-wire --test sqlsmith_e2e_tests -- --test-threads=1"
         },
         {
           "label": "sqlancer",

@@ -1806,3 +1806,11 @@ search_adaptive_helpers(108)/vamana graph_helpers(97)、bitcask cpu_cache(103)�
 - **维度③顺带发现**：pks-crypto `--lib` 不带 `--features crypto-gm` 时测试数=0（全部测试在门后）——夜巡/CI 若有裸 `cargo test -p pks-crypto --lib` 的门，实际是空转，需核对 tasks.json 门口径。
 
 **维度②余 2**：graph_rag/engine.rs、pax_lazy.rs 挂账下轮。
+
+### §11.56 夜巡 crypto 门空转修正（2026-09-17，§11.55 维度③发现的行动项）
+
+tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实测 **0 tests, 0 benchmarks**
+（crypto crate 全部测试模块在 `--features crypto-gm` 门后，默认 feature=[] 时零编译）。
+原 _comment 称"默认面轻量冒烟"，实为空转门（绿但什么都没测）。修正为
+`--features crypto-gm`（~703 测试 2s，仍是轻档；与 L368 proptest 门互补）。
+教训入方法论：**feature 门控 crate 的测试门必须显式带 feature 口径，"绿"不等于"测了"**。
