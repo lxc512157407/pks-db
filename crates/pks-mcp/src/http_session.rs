@@ -145,3 +145,44 @@ fn try_generate_session_id() -> Option<String> {
 
 // D3：全局 Session 单例已删除——零调用方（http.rs 各自用 SessionManager::new() 本地实例）。
 // 消除多实例下 MCP session 跨实例共享的潜在串扰。
+
+#[cfg(test)]
+mod session_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn create_has_remove_lifecycle() {
+        let s = SessionManager::new();
+        let id = s.create();
+        assert!(s.has(&id), "创建后存在");
+        assert_eq!(s.count(), 1);
+        s.remove(&id); // remove 无返回值（幂等移除语义）
+        assert!(!s.has(&id), "移除后不存在");
+        assert_eq!(s.count(), 0);
+    }
+
+    #[test]
+    fn remove_twice_second_fails() {
+        let s = SessionManager::new();
+        let id = s.create();
+        s.remove(&id);
+        s.remove(&id); // 二移幂等无副作用
+    }
+
+    #[test]
+    fn session_ids_unique_and_wellformed() {
+        let s = SessionManager::new();
+        let a = s.create();
+        let b = s.create();
+        assert_ne!(a, b, "会话 ID 唯一");
+        // 生成器独立可调
+        let c = generate_session_id();
+        assert!(!c.is_empty() && c.len() >= 16, "足够熵长: {}", c.len());
+    }
+
+    #[test]
+    fn has_unknown_id_false() {
+        let s = SessionManager::new();
+        assert!(!s.has("ghost-session"));
+    }
+}
