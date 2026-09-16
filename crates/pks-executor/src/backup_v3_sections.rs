@@ -322,3 +322,126 @@ impl DsqpExecutor {
         Ok(total)
     }
 }
+
+/// v3 扩展段防线与恢复语义测试（vector-search+graph+fulltext 全开档）。
+#[cfg(all(test, feature = "vector-search", feature = "graph", feature = "fulltext"))]
+mod v3_section_guard_tests {
+    use super::super::state::DsqpExecutor;
+    use pks_bitcask::bitcask_backend::BitcaskBackend;
+    use std::io::Cursor;
+    use std::sync::Arc;
+
+    fn exec() -> DsqpExecutor {
+        let storage = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    /// 空库 write_v3 → read 三段全零且不报错（空段往返）
+    #[test]
+    fn empty_roundtrip_across_three_sections() {
+        let ex = exec();
+        let mut buf = Vec::new();
+        let (kg, text, graph) = ex.write_v3_extra_sections(&mut buf).expect("write ok");
+        assert_eq!((kg, text, graph), (0, 0, 0), "空库统计全零");
+
+        let mut cur = Cursor::new(buf);
+        let kg2 = ex.read_kg_section(&mut cur).expect("kg read ok");
+        assert_eq!(kg2, 0);
+        let text2 = ex.rebuild_text_indexes(&mut cur).expect("text read ok");
+        assert_eq!(text2, 0);
+        let graph2 = ex.read_graph_edges(&mut cur).expect("graph read ok");
+        assert_eq!(graph2, 0);
+    }
+
+    /// EXEC-003：KG 图数超上限拒绝
+    #[test]
+    fn kg_section_rejects_oversized_graph_count() {
+        let ex = exec();
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&100_001u32.to_le_bytes());
+        let mut cur = Cursor::new(buf);
+        let err = ex.read_kg_section(&mut cur).unwrap_err();
+        assert!(err.to_string().contains("EXEC-003"));
+    }
+
+    /// EXEC-003：KG 图名超 256B 拒绝
+    #[test]
+    fn kg_section_rejects_oversized_graph_name() {
+        let ex = exec();
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&1u32.to_le_bytes()); // 图数
+        buf.extend_from_slice(&257u32.to_le_bytes()); // 名长
+        let mut cur = Cursor::new(buf);
+        assert!(ex.read_kg_section(&mut cur).is_err());
+    }
+
+    /// EXEC-003：KG JSON 超 256MB 拒绝
+    #[test]
+    fn kg_section_rejects_oversized_json() {
+        let ex = exec();
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.push(b'g');
+        buf.extend_from_slice(&(257u32 * 1024 * 1024).to_le_bytes());
+        let mut cur = Cursor::new(buf);
+        let err = ex.read_kg_section(&mut cur).unwrap_err();
+        assert!(err.to_string().contains("EXEC-003"));
+    }
+
+    /// EXEC-003：text-index 表数超上限拒绝
+    #[test]
+    fn text_section_rejects_oversized_table_count() {
+        let ex = exec();
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&100_001u32.to_le_bytes());
+        let mut cur = Cursor::new(buf);
+        assert!(ex.rebuild_text_indexes(&mut cur).is_err());
+    }
+
+    /// EXEC-003：graph edge 表数超上限拒绝
+    #[test]
+    fn graph_section_rejects_oversized_table_count() {
+        let ex = exec();
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&100_001u32.to_le_bytes());
+        let mut cur = Cursor::new(buf);
+        assert!(ex.read_graph_edges(&mut cur).is_err());
+    }
+
+    /// 截断流：首 4 字节不全即报错
+    #[test]
+    fn kg_section_truncated_stream_errors() {
+        let ex = exec();
+        let buf = vec![1u8, 2];
+        let mut cur = Cursor::new(buf);
+        assert!(ex.read_kg_section(&mut cur).is_err());
+    }
+
+    /// find_text_field 优先序：$text > content > text > body > description > title
+    #[test]
+    fn find_text_field_priority_order() {
+        use crate::storage::pks_backend::{CompactValue, Row};
+        use std::sync::Arc;
+        let mk = |names: &[&str], vals: Vec<CompactValue>| Row {
+            key: 1,
+            field_names: Arc::new(names.iter().map(|s| s.to_string()).collect()),
+            values: vals.into(),
+        };
+        // 只有 content
+        let row = mk(&["id", "content"], vec![CompactValue::I64(1), CompactValue::String("c".into())]);
+        assert_eq!(DsqpExecutor::find_text_field(&row), Some("c"));
+        // content 优先于 text
+        let row = mk(
+            &["content", "text"],
+            vec![CompactValue::String("first".into()), CompactValue::String("second".into())],
+        );
+        assert_eq!(DsqpExecutor::find_text_field(&row), Some("first"));
+        // 全空串跳过
+        let row = mk(&["content"], vec![CompactValue::String(String::new())]);
+        assert_eq!(DsqpExecutor::find_text_field(&row), None);
+        // 无文本字段
+        let row = mk(&["id"], vec![CompactValue::I64(1)]);
+        assert_eq!(DsqpExecutor::find_text_field(&row), None);
+    }
+}
