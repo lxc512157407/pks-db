@@ -306,6 +306,94 @@ mod tests {
         );
     }
 
+
+
+    /// plan41 §11.45：OCC 读集冲突（first-committer-wins）——杀 445 !=→== 变异
+    /// 链路：自动提交写 key=1(v=100) → begin txn → SELECT 入快照(v=100) →
+    /// 并发方直接改存储(v=200) → txn 内 update key=1（pending）→ commit：
+    /// 原码 snap(100)!=cur(200) → OCC 冲突 Err；变异 ==：判无冲突 → commit 成功
+    #[test]
+    fn occ_read_set_conflict_detected() {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || {
+                let storage = Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
+                let exec = DsqpExecutor::new(storage.clone()).with_authorizer(Arc::new(
+                    crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                        crate::auth::rbac::RoleRegistry::default(),
+                    )),
+                ));
+
+                exec.entity_graph.insert("t".into(), crate::entity::EntityDef {
+                    table_name: "t".into(),
+                    fields: vec![crate::entity::FieldDef {
+                        name: "id".into(),
+                        field_type: crate::entity::FieldType::I64,
+                        primary_key: true,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                });
+
+                // 自动提交写基线行 v=100
+                let pre = DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "t".into(),
+                    data: serde_json::json!({"id": 1, "v": 100}),
+                    ..Default::default()
+                };
+                exec.execute(&pre).expect("pre insert");
+
+                // begin txn A + SELECT（入快照）
+                let begin_req = DsqpRequest {
+                    operation: DsqpOperation::Begin,
+                    table: "t".into(),
+                    ..Default::default()
+                };
+                let txn_id = exec.execute_begin(&begin_req).unwrap()
+                    .data[0].get("transaction_id").unwrap().as_str().unwrap().to_string();
+                let sel = DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "t".into(),
+                    via: [("transaction_id".into(), txn_id.clone())].into_iter().collect(),
+                    ..Default::default()
+                };
+                let _ = exec.execute(&sel).expect("select into snapshot");
+
+                // 并发方（无事务）直接改存储 v=200
+                storage
+                    .update("t", 1, std::collections::HashMap::from([
+                        ("v".to_string(), serde_json::json!(200)),
+                    ]))
+                    .expect("concurrent update");
+
+                // txn A 内 update key=1（pending）
+                let upd = DsqpRequest {
+                    operation: DsqpOperation::Update,
+                    table: "t".into(),
+                    via: [("transaction_id".into(), txn_id.clone())].into_iter().collect(),
+                    data: serde_json::json!({"id": 1, "v": 300}),
+                    ..Default::default()
+                };
+                exec.execute(&upd).expect("buffered update");
+
+                // commit：原码必须检出 OCC 冲突并 Err
+                let commit_req = DsqpRequest {
+                    operation: DsqpOperation::Commit,
+                    table: "t".into(),
+                    via: [("transaction_id".into(), txn_id.clone())].into_iter().collect(),
+                    ..Default::default()
+                };
+                let result = exec.execute_commit(&commit_req);
+                assert!(result.is_err(), "OCC conflict must abort commit (kills 445 !=→== mutant)");
+                let err = result.unwrap_err().to_string();
+                assert!(err.contains("OCC") || err.contains("conflict"),
+                    "error must mention OCC conflict, got: {err}");
+            },
+        );
+    }
+
     /// plan41 §11.35：duplicate commit 幂等成功（杀掉 finalized 检查路径的 || 变异）
     #[test]
     fn duplicate_commit_is_idempotent() {
