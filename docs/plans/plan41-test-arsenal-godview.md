@@ -348,3 +348,18 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 | 6-9 | protocol 118 / pgwire 0（lib 无测试，非异常）/ sql-compat 29 / obs 88 / plugin-core 3 / approx 71 / loom-models 18 / ai 24 / gpu 53 / mcp 790 |
 
 **flaky 登记**：executor 首轮 638/639（1 失败），全量二跑 639/639 绿——偶发未定位，与 §11.45 快照过期窗口期（10:03-15:30 工作区变动）可能相关，后续观察。
+
+### §11.47 grad3 终验出账（2026-09-16 13:16–17:05）：445 翻转确认 + 3 假捕获修正
+
+**131615 轮终账**（当前工作区快照，features=vector-search,fulltext，94 项 = 基线 1 + 93 变异）：
+- 总账：Unviable 45 / **Caught 24 / Missed 24** → **score = 24/48 = 50.0%**
+- **445 翻转确认**：`transaction.rs:445:60 !=→== in validate_occ_read_set` 从 100339 missed 转 caught——occ_read_set_conflict_detected（§11.46 修复版）生效，OCC 杀手真实增益 +1
+
+**3 个"断退"实为 100339 假捕获**（242:13 error_code 字段 / 305:13 status 字段 / 340:34 `>`→`>=`）：
+- 100339 里三者的唯一失败测试均为 `audit::audit_log::tests::test_head_hash_recovery`（audit_log.rs:1563）——与 transaction.rs 零代码关联，靠 thread::sleep(100/200ms) 时序同步，并行高压下偶发 purge 计数断言挂（audit_log.rs:1602）
+- 131615 里三者 670 全过（真 missed），audit 测试基线也全过
+- **修正后 100339 真实 score = 23/48 = 47.9%**（26 caught 含 3 假）→ 131615 = 50.0%，与 +1（445）一致
+
+**flaky 判定**：test_head_hash_recovery 是 sleep 依赖时序测试，加入 flaky 观察名单（§11.46 executor 首轮 638/639 的 1 失败即此模式）。后续修法：purge 计数改确定性等待或抽掉 sleep。
+
+**结论**：transaction.rs features 版真实 score 50.0%（24/48），与 §11.43 "50% 是 default 实际上限"判断一致——features 版并未因 vector-search/fulltext 解锁更多杀手。剩余 24 missed 仍为响应字段删除（12 个 DsqpResponse status/error/error_code）+ TTL/工作区门禁运算符，杀法同前结论（协议层断言/边界构造），不再追。
