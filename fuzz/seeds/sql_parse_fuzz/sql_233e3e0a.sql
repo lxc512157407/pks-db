@@ -1,0 +1,1 @@
+CREATE SCHEMA parent.child.gc1

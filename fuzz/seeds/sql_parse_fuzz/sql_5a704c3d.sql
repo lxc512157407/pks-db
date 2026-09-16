@@ -1,0 +1,1 @@
+SELECT + 52 * + 95 AS col0 FROM tab2, tab1 AS cor0

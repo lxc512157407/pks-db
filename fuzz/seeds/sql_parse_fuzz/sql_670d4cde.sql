@@ -1,0 +1,1 @@
+COPY test (c) FROM '{DATA_DIR}/csv/test/test_default.csv'

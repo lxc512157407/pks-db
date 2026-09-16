@@ -1,0 +1,1 @@
+SELECT current_setting('read_ahead_depth')

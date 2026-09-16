@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "MERGE_DISTINCT_TARGET", "data": [{"col1": 1, "col2": "x"}]}

@@ -1,0 +1,1 @@
+SELECT (v.ms::STRUCT(b VARCHAR, a VARCHAR)).b FROM nested_variant ORDER BY v.id::BIGINT LIMIT 1

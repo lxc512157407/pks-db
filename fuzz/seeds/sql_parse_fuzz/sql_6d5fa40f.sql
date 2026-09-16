@@ -1,0 +1,1 @@
+SELECT - MIN( ALL + 37 ) col1

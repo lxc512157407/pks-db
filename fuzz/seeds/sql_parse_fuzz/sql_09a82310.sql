@@ -1,0 +1,1 @@
+SELECT ALL - MIN( + - 2 ) AS col2 FROM tab0 AS cor0

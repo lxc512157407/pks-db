@@ -1,0 +1,1 @@
+select trim(sql, chr(10)) from duckdb_views() where internal = false

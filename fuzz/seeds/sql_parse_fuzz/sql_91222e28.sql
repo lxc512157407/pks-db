@@ -1,0 +1,1 @@
+SELECT ALL 85 * + col0 col2 FROM tab1

@@ -1,0 +1,1 @@
+INSERT INTO duplicates SELECT range + 1000 FROM range(500)

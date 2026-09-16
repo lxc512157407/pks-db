@@ -1,0 +1,1 @@
+insert into t1 values (3, 'POINT(2 -2)'::GEOMETRY)

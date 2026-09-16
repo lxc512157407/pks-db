@@ -1,0 +1,1 @@
+CREATE TABLE regex_columns_partial(abc INTEGER, bcd INTEGER, def INTEGER)

@@ -1,0 +1,1 @@
+SELECT typeof(phone) FROM phone_numbers LIMIT 1

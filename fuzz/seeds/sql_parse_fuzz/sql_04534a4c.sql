@@ -1,0 +1,1 @@
+SELECT list_unique([NULL::BOOLEAN])

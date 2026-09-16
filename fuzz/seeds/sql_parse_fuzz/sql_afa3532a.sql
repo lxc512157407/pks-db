@@ -1,0 +1,1 @@
+COPY lineitem FROM '{DATA_DIR}/csv/real/lineitem_sample.csv' DELIMITER '|'

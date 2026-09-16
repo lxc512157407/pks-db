@@ -1,0 +1,1 @@
+insert into t2 values ('{"a": 42}'), ('{"a": 42.42, "b": "duck"}')

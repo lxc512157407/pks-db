@@ -1,0 +1,1 @@
+SELECT {'a': '[1, 2]'}::ROW(a JSON)

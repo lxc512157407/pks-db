@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(16,853,852.40,'cmcap',135,567.35,'pyoyo')

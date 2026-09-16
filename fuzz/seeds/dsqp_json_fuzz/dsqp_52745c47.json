@@ -1,0 +1,1 @@
+{"operation": "aggregate", "table": "PARQUET_SCAN", "filters": {}, "fields": {"*": []}, "aggregate": {"aggregates": [{"function": "count", "field": "col1"}], "group_by": ["col2"]}}

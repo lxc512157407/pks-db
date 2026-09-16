@@ -1,0 +1,1 @@
+SELECT DISTINCT + - COUNT( * ) * SUM( ALL 48 ) DIV 60 col2 FROM tab2 AS cor0 CROSS JOIN tab1 AS cor1

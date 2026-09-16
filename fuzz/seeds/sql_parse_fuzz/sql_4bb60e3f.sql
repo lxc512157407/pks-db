@@ -1,0 +1,1 @@
+SELECT try_cast(1::BIT as USMALLINT)

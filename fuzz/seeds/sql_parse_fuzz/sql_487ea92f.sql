@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT i, rowid FROM rowid_gap_dense_vacuum.t WHERE i = 2000

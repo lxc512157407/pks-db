@@ -1,0 +1,1 @@
+SELECT 89 * + CASE 39 WHEN + - 14 THEN NULL ELSE - + ( - COUNT( * ) ) - - - 28 END * - - CAST( - 86 AS SIGNED ) - - CASE + AVG ( + 89 ) WHEN - CAST( - 27 AS DECIMAL ) THEN - 76 + + CAST( NULL AS SIGNED ) + + - 31 + 22 * - 82 * + + COUNT( - + ( + - ( 29 ) ) ) ELSE - 0 END + 94

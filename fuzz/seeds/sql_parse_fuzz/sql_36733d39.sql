@@ -1,0 +1,1 @@
+create  table t as select range a, mod(range,10) b from range(2000)

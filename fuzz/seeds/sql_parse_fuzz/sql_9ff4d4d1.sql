@@ -1,0 +1,1 @@
+CREATE TABLE groups(i INTEGER, j INTEGER)

@@ -1,0 +1,1 @@
+select array_slice(blob '\x00\xF0\x9F\xA6\x86\x00', 4, 6)

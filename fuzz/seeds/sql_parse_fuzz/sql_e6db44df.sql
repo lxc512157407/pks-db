@@ -1,0 +1,1 @@
+insert into test VALUES (42)

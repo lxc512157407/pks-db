@@ -1,0 +1,1 @@
+UPDATE tbl SET (key, fruit, cost) = ADD(key, cost)

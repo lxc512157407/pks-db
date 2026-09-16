@@ -1,0 +1,1 @@
+SET debug_verify_column_bindings=true

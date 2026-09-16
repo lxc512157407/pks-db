@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "RETURNING_SCHEMA_QUAL", "data": [{"col1": 1, "col2": "x"}]}

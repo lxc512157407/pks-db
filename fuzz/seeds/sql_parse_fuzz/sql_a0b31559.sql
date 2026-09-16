@@ -1,0 +1,1 @@
+select schema_name from duckdb_schemas() where schema_name = 'foo'

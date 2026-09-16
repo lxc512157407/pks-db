@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT count(*) FROM months WHERE month(d) BETWEEN 6 AND 9

@@ -1,0 +1,1 @@
+SELECT g, SUM(i) FROM integers GROUP BY ALL ORDER BY 1

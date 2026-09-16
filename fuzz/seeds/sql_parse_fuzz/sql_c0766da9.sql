@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(10,869,431.31,'istfs',266,302.91,'slazy')

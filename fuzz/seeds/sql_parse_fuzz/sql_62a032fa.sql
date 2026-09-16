@@ -1,0 +1,1 @@
+SELECT DISTINCT 73, 21 DIV - CASE + COALESCE ( - 10, ( + + COALESCE ( 77, - 55 ) ), + COUNT( * ) + 28 ) WHEN + 82 * 44 + - 75 + - 80 DIV 98 THEN + 27 ELSE 35 END * + 41 AS col1

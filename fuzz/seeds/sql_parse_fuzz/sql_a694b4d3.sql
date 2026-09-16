@@ -1,0 +1,1 @@
+select to_json(42::VARIANT)

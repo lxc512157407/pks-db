@@ -1,0 +1,2 @@
+CREATE TYPE "ENUM" AS ENUM('ALL');
+----

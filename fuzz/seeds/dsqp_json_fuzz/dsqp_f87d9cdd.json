@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "FULL_VECTOR", "filters": {"id": {"$eq": 1}}}

@@ -1,0 +1,1 @@
+UPDATE tl SET vals = sl.vals FROM sl WHERE tl.id = sl.id

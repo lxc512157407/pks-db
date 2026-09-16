@@ -1,0 +1,1 @@
+SELECT col2 + - cor0.col1 * + 16 AS col0 FROM tab0 AS cor0

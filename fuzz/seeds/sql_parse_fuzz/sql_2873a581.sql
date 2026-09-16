@@ -1,0 +1,1 @@
+SELECT count(*), count(*) FILTER (WHERE v != 9223372036854775807.0) FROM integers

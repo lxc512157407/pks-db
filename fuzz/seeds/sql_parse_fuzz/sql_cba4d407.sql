@@ -1,0 +1,1 @@
+select approx_count_distinct(10), approx_count_distinct('hello') from range(100)

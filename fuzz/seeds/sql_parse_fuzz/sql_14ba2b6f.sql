@@ -1,0 +1,1 @@
+SELECT * FROM TBL WHERE id=1

@@ -1,0 +1,1 @@
+select json_extract('{"my_field": "duck"}', '$.my_field')

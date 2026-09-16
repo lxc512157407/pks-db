@@ -1,0 +1,1 @@
+CREATE TABLE alprd_v1_5_0.t AS SELECT round(i * 0.001, 6)::DOUBLE AS x FROM range(10000) t(i)

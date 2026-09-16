@@ -1,0 +1,1 @@
+DELETE FROM tbl WHERE i >= 2048 AND i % 2 = 0

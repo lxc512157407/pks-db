@@ -1,0 +1,1 @@
+FROM read_csv('{DATA_DIR}/csv/quoted_values_delimited.csv', ignore_errors = true)

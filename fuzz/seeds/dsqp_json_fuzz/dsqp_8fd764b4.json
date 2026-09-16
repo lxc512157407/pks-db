@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "ATTACH_NO_WAL", "data": [{"col1": 1, "col2": "x"}]}

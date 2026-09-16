@@ -1,0 +1,1 @@
+COMMENT ON COLUMN test_view.a IS 'comment-2.5'

@@ -1,0 +1,1 @@
+SELECT IF(true, 1, 10), IF(false, 1, 10), IF(NULL, 1, 10)

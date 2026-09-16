@@ -1,0 +1,1 @@
+select * from (select 42) t(a) cross join lateral (select t.a + 1)

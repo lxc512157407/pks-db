@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT count(*) FROM divide_pruning WHERE i // 1000 = 5

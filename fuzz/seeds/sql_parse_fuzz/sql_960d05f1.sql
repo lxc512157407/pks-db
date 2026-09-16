@@ -1,0 +1,1 @@
+SELECT DISTINCT + 63 AS col2, 8 FROM tab2

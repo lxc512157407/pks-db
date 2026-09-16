@@ -1,0 +1,1 @@
+FROM integers SELECT i + 1

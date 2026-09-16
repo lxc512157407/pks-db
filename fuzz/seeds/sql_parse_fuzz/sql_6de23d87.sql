@@ -1,0 +1,1 @@
+SET catalog_error_max_schemas = 0

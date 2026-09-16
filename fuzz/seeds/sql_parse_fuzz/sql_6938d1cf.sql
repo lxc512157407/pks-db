@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/persistent_attach.db'

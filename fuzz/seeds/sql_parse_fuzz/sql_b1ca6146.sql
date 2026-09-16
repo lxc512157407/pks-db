@@ -1,0 +1,1 @@
+SELECT get_bit('1010000'::BIT, 0)

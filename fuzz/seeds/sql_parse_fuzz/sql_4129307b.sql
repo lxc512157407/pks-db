@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,427,424.82,'kbmzm',656,331.0,'bszat')

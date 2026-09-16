@@ -1,0 +1,1 @@
+CREATE TABLE lists (i integer, v varchar[])

@@ -1,0 +1,1 @@
+select sum(col1) from '{TEST_DIR}/test_validate_cache.parquet'

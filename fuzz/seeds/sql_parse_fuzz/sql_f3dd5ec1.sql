@@ -1,0 +1,1 @@
+create table integers as from range(100) t(i)

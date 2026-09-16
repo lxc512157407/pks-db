@@ -1,0 +1,1 @@
+SET pivot_limit=20000

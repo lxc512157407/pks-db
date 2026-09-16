@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "DEFAULT_VERSION", "data": [{"col1": 1, "col2": "x"}]}

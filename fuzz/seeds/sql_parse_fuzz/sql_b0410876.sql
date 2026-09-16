@@ -1,0 +1,1 @@
+SELECT + + col0 + 15 FROM tab1 AS cor0

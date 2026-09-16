@@ -1,0 +1,1 @@
+CREATE INDEX t_geom_idx ON geom_no_merge.t(geom)

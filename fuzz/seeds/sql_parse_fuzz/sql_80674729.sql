@@ -1,0 +1,1 @@
+SELECT DISTINCT ( col2 ) * col0 + - ( 35 * col0 ) FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+select id, value, date, filename from parquet_scan('{DATA_DIR}/parquet-testing/hive-partitioning/different_order/*/*/test.parquet', HIVE_PARTITIONING=1, FILENAME=1) where concat(date,filename)='2013-01-01{DATA_DIR}/parquet-testing/hive-partitioning/different_order/part=b/date=2013-01-01/test.parquet'

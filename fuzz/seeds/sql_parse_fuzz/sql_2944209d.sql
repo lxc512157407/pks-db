@@ -1,0 +1,1 @@
+UPDATE t2 SET v = s2.v FROM s2 WHERE t2.id = s2.id

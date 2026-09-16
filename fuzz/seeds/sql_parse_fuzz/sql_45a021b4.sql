@@ -1,0 +1,1 @@
+select variant_exists(a, ['c']) from struct_cast_data()

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,159,151.24,'pdxij',165,173.41,'pegir')

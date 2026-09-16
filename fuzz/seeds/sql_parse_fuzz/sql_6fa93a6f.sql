@@ -1,0 +1,1 @@
+SELECT count(*) FROM strs WHERE col > 'zzzzz'::VARIANT

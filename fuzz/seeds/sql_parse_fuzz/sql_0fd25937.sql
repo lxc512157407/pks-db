@@ -1,0 +1,1 @@
+CREATE TABLE tbl (a STRUCT("id" VARCHAR), b STRUCT("id" VARCHAR))

@@ -1,0 +1,1 @@
+SELECT - 0 FROM ( tab1 cor0 CROSS JOIN tab0 AS cor1 )

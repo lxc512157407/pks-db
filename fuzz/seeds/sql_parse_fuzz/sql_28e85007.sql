@@ -1,0 +1,1 @@
+select parse_dirpath('file.csv')

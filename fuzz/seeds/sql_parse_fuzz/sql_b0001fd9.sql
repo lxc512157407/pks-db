@@ -1,0 +1,1 @@
+SELECT list_contains(array_value(1,2,3), 2)

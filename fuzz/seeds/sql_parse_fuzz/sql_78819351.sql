@@ -1,0 +1,1 @@
+ALTER VIEW vw2 RENAME TO vw3

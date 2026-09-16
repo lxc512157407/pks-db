@@ -1,0 +1,1 @@
+select comment from duckdb_views() where view_name='b'

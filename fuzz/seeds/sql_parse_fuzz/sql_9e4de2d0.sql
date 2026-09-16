@@ -1,0 +1,3 @@
+COPY (SELECT p, v FROM delayed_ordered ORDER BY v DESC)
+TO '{TEST_DIR}/delayed_ordered'
+(FORMAT PARQUET, PARTITION_BY (p), ORDER_BY (v ASC), ROW_GROUP_SIZE 32)

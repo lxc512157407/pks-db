@@ -1,0 +1,1 @@
+SET index_scan_max_count = 1

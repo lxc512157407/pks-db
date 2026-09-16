@@ -1,0 +1,1 @@
+INSERT INTO test VALUES ('ok'), ('sad'), ('anxious'), ('happy')

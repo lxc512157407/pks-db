@@ -1,0 +1,2 @@
+SELECT COUNT(a), COUNT(id)
+FROM three POSITIONAL JOIN threek

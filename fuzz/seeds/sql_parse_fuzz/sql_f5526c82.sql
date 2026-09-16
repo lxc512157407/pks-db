@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/attach_invalidation_b_{abort_mode}.db' AS b

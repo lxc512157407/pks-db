@@ -1,0 +1,1 @@
+COPY blobs FROM '{TEMP_DIR}/blob.csv'

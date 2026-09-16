@@ -1,0 +1,3 @@
+(SELECT * FROM cranlogs EXCEPT SELECT * FROM cranlogs2)
+UNION ALL
+(SELECT * FROM cranlogs2 EXCEPT SELECT * FROM cranlogs)

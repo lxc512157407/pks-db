@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(12,9601,6945.50,'nzvbn',6696,2974.66,'rcjpm')

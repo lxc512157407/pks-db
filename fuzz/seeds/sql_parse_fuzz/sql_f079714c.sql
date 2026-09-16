@@ -1,0 +1,1 @@
+select '1.23e2'::{type}

@@ -1,0 +1,1 @@
+INSERT INTO varchars VALUES ('Hello World')

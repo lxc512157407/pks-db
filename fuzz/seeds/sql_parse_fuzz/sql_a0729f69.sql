@@ -1,0 +1,1 @@
+select kurtosis_pop(k), kurtosis_pop(v), kurtosis_pop(v2) from aggr

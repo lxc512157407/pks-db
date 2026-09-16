@@ -1,0 +1,1 @@
+select d, time_bucket('3 months'::interval, d, '1970-01-04'::date) from dates

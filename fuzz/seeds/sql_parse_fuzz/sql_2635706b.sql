@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(12,506,898.83,'usubz',388,247.20,'hatjv')

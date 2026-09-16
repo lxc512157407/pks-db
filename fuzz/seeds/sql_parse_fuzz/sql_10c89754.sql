@@ -1,0 +1,1 @@
+SELECT date_trunc(s, NULL::TIMESTAMPTZ) FROM timestamps LIMIT 3

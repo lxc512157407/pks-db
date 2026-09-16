@@ -1,0 +1,1 @@
+SELECT ALL col2 * + 37 FROM tab0 AS cor0

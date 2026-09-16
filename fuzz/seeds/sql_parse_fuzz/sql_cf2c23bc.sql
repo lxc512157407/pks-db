@@ -1,0 +1,1 @@
+SELECT * FROM parquet_full_metadata('data/parquet-testing/decimal/decimal_dc.parquet')

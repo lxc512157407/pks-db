@@ -1,0 +1,1 @@
+select 1::HUGEINT << 50, 1::HUGEINT << 100

@@ -1,0 +1,1 @@
+SELECT 3 * + COUNT( * ) - MAX( - - col1 ) AS col0 FROM tab2

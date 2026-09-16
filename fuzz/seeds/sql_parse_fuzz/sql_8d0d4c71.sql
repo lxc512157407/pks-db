@@ -1,0 +1,1 @@
+CREATE TABLE long_strings AS SELECT 'duckduckgo_search' AS s FROM range(6144)

@@ -1,0 +1,1 @@
+SELECT + - SUM( + 8 ) - - 97 AS col0

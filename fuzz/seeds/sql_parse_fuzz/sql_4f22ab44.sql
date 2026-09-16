@@ -1,0 +1,1 @@
+SELECT - col1 * - + 94 AS col0 FROM tab2

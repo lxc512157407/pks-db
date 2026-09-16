@@ -1,0 +1,1 @@
+ALTER TABLE tbl RENAME TO tbl2

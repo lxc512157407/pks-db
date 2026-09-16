@@ -1,0 +1,1 @@
+CREATE INDEX data_value ON data(value)

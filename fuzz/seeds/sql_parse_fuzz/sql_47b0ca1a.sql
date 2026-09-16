@@ -1,0 +1,1 @@
+DROP PERSISTENT SECRET setup_secret FROM local_file

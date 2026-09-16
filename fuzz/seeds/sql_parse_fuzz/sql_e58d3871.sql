@@ -1,0 +1,1 @@
+SELECT json_merge_patch_diff('{"a":{"x":1},"b":2}', '{"b":2}')

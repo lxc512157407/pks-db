@@ -1,0 +1,1 @@
+CREATE TABLE test(i AS (1), j INTEGER)

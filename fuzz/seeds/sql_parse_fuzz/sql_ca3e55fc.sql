@@ -1,0 +1,1 @@
+create table l (id integer, date timestamp, item varchar)

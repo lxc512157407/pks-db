@@ -1,0 +1,1 @@
+CREATE TABLE integers AS SELECT 1 AS i FROM range(1000000) t(i)

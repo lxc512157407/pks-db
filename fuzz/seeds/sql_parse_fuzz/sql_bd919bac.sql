@@ -1,0 +1,1 @@
+CREATE TABLE issue14398 (date DATE, "group" INT, count INT, status STRING)

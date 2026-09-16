@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM test INNER JOIN test2 ON test.b=test2.b

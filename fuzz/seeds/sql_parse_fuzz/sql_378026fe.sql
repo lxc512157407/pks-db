@@ -1,0 +1,1 @@
+UPDATE strings SET a=13 WHERE a='3'

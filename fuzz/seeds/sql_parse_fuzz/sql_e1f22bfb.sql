@@ -1,0 +1,1 @@
+FROM items QUALIFY count(*) OVER(PARTITION BY category) = 1

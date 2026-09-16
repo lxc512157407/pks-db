@@ -1,0 +1,1 @@
+CREATE MACRO test(s1, s2, x) AS nextval(s1) + nextval(s2) + x

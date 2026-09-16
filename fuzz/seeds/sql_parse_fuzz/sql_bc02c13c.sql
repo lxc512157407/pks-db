@@ -1,0 +1,1 @@
+select count(distinct a) from compressed_data

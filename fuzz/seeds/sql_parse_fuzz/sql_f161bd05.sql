@@ -1,0 +1,1 @@
+SELECT * FROM tab0 WHERE + - CAST ( - col2 AS INTEGER ) IS NULL

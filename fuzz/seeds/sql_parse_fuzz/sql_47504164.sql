@@ -1,0 +1,1 @@
+select variant_keys({'a': 'goose'}::VARIANT, 'a')

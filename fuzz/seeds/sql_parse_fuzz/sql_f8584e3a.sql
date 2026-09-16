@@ -1,0 +1,1 @@
+SELECT - col1 / 22 FROM tab2

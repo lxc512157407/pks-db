@@ -1,0 +1,1 @@
+SET json_geometry_format='geojson'

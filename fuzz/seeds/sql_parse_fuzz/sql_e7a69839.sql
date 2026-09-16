@@ -1,0 +1,1 @@
+select * from read_csv_auto('{DATA_DIR}/csv/auto/glob/[0-9].csv', buffer_size=100)

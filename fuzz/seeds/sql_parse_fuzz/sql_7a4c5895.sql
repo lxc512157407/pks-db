@@ -1,0 +1,1 @@
+SELECT bitstring('x1'::BIT, 5)

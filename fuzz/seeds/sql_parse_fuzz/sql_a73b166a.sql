@@ -1,0 +1,1 @@
+SELECT date_part(NULL, d::TIMESTAMP) FROM dates

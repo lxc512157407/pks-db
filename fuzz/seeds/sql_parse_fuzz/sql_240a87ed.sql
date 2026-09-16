@@ -1,0 +1,1 @@
+SELECT count(*) FROM empty_concat_pruning WHERE '' || ('' || (s || '')) = 'p495000'

@@ -1,0 +1,1 @@
+CREATE TABLE t(table_id BIGINT, val BOOLEAN)

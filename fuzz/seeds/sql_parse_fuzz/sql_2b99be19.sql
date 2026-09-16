@@ -1,0 +1,1 @@
+COPY (FROM bigdata) TO '{TEST_DIR}/file_size_bytes_csv3' (FORMAT CSV, FILE_SIZE_BYTES '500kb')

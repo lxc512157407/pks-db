@@ -1,0 +1,1 @@
+SELECT * FROM create_external_resource('mock@local')

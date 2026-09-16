@@ -1,0 +1,1 @@
+SELECT s FROM t WHERE id % 64 = 0 ORDER BY id LIMIT 6

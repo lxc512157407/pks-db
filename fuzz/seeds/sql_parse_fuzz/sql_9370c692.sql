@@ -1,0 +1,1 @@
+SELECT + - COALESCE ( + - 3, ( + + COUNT ( * ) ) ) * - MAX ( 86 ) + - 0 AS col2

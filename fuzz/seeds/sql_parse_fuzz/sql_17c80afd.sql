@@ -1,0 +1,1 @@
+CREATE TABLE skew AS SELECT LIST(10) AS i FROM range(5) t1(i)

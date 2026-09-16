@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "REMAP_ACROSS_GAP", "filters": {"id": {"$eq": 1}}}

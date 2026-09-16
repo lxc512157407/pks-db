@@ -1,0 +1,1 @@
+SELECT - col1 AS col0, col2 * - col1 * + - col0 * - - 66 FROM tab1 AS cor0 WHERE NOT ( col2 ) * ( - - col2 ) IS NULL

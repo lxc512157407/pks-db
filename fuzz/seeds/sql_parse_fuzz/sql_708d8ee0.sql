@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,518,537.46,'fnyzm',2,103.58,'shclv')

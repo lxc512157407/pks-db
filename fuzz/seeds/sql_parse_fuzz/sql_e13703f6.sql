@@ -1,0 +1,1 @@
+SELECT variant_type(v, 'z') FROM variants ORDER BY id

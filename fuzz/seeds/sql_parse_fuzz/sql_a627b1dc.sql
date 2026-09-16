@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/large.db' (BLOCK_SIZE 262144)

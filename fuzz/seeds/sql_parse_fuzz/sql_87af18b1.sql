@@ -1,0 +1,1 @@
+DESCRIBE FROM duckdb_logs

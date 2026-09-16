@@ -1,0 +1,1 @@
+create table y (c1 integer, foreign key (c1) references x (c1))

@@ -1,0 +1,1 @@
+SELECT - + 86 AS col0

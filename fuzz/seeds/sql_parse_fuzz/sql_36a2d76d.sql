@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/geometry_wal.db' AS geo_wal

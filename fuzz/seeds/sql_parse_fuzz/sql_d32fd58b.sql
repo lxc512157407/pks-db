@@ -1,0 +1,1 @@
+SELECT i, j, k FROM tbl ORDER BY ALL

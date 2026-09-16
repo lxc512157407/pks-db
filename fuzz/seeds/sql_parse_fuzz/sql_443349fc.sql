@@ -1,0 +1,1 @@
+SELECT * FROM floats JOIN (SELECT 'inf'::{type}) tbl(f) ON (floats.f >= tbl.f) ORDER BY 1

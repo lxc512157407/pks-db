@@ -1,0 +1,1 @@
+create type enum_numstrings as enum ('1', '2', '3', '4')

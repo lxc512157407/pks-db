@@ -1,0 +1,1 @@
+PREPARE v1 AS SELECT ? + 1.0 AS a

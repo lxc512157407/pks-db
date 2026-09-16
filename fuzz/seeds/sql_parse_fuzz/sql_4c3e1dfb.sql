@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,45,69.17,'doinu',64,54.75,'slnqc')

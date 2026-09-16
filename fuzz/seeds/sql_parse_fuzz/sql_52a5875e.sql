@@ -1,0 +1,1 @@
+SELECT count(*) FROM '{DATA_DIR}/csv/comments/big.csv'

@@ -1,0 +1,1 @@
+EXPLAIN SELECT [i + 5 FOR x, i IN l IF x > 8] FROM t

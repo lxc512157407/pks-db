@@ -1,0 +1,1 @@
+select COALESCE(*COLUMNS(*)) from (select NULL, 2, 3) t(a, b, c)

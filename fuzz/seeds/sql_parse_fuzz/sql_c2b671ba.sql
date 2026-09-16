@@ -1,0 +1,1 @@
+SELECT handle, uri FROM create_external_resource('mock@local', handle := MAP {'id': 'adopted'})

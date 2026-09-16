@@ -1,0 +1,1 @@
+CREATE TABLE join_table(name VARCHAR, value INTEGER)

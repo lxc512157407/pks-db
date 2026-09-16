@@ -1,0 +1,1 @@
+SELECT DISTINCT + + 96 AS col0, + MIN( DISTINCT 50 ) AS col1

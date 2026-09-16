@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(9,56,23.25,'lrpbj',36,76.21,'owsim')

@@ -1,0 +1,2 @@
+SELECT tan('inf'::{type});
+----

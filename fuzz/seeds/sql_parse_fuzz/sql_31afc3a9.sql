@@ -1,0 +1,1 @@
+CREATE TABLE returning_wrong_schema.target (a INTEGER)

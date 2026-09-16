@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,77,44.90,'pmsir',70,84.14,'vcmyo')

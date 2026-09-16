@@ -1,0 +1,1 @@
+SELECT * FROM m WHERE m=m_2

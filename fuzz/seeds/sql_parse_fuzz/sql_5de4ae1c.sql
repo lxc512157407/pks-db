@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab0 WHERE ( + col1 ) = ( NULL )

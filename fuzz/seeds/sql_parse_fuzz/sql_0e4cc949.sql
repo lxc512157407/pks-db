@@ -1,0 +1,1 @@
+SELECT ALL + col2 + + ( + col2 ) col2 FROM tab0

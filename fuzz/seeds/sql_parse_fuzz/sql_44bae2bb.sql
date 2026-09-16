@@ -1,0 +1,1 @@
+SELECT * FROM test WHERE a IN ('a', 'b', 'c', 'd', 'e')

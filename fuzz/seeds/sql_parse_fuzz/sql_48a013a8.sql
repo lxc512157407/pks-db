@@ -1,0 +1,3 @@
+DROP TYPE mood
+----
+Dependency

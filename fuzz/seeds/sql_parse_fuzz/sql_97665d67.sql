@@ -1,0 +1,1 @@
+SELECT json_strip_nulls('{"a":{"x":1,"y":null},"b":2}')

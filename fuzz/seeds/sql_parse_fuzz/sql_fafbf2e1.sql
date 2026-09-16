@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(14,580,245.8,'dozag',284,266.76,'mmjet')

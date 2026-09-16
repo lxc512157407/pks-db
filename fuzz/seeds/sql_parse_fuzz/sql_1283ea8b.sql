@@ -1,0 +1,1 @@
+SET null_on_division_by_zero = false

@@ -1,0 +1,1 @@
+CREATE MACRO my_range(rend) AS TABLE SELECT * FROM range(rend)

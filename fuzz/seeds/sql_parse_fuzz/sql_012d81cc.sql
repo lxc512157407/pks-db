@@ -1,0 +1,1 @@
+SELECT COUNT(*) - {i}, SUM(i) FROM bigtbl

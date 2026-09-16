@@ -1,0 +1,1 @@
+create table b (a onomatopoeia, b mood)

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,51,56.10,'anmeb',48,5.54,'savce')

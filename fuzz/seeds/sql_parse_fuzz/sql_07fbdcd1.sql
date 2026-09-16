@@ -1,0 +1,1 @@
+CREATE TABLE qualified_tbl (x INTEGER[])

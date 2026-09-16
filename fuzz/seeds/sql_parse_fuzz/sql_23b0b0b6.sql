@@ -1,0 +1,1 @@
+CREATE TABLE t AS SELECT i AS k FROM range(0, 100000) t(i)

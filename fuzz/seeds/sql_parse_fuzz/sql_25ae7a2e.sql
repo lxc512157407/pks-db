@@ -1,0 +1,1 @@
+COPY (SELECT '{"type":"FeatureCollection","features":[]}' AS c) TO '{TEST_DIR}/fc_empty.geojson' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '')

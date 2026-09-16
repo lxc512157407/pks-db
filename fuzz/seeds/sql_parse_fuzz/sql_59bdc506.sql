@@ -1,0 +1,1 @@
+select [row({'amount': 21}), $$({'amount': 42})$$]

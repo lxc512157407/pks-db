@@ -1,0 +1,1 @@
+SELECT case when i%2=0 then [i] else [-i] end from range(5) tbl(i)

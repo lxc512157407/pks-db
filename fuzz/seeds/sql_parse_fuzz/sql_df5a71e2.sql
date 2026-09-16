@@ -1,0 +1,1 @@
+SELECT regexp_matches(c0, '') from t0

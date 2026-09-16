@@ -1,0 +1,1 @@
+SELECT ALL 20 * - 33 + + 80 AS col0

@@ -1,0 +1,1 @@
+DELETE FROM tf_2 WHERE d=2

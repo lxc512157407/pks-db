@@ -1,0 +1,1 @@
+{"operation": "select", "table": "PARQUET_FULL_METADATA", "filters": {}, "fields": {"*": []}}

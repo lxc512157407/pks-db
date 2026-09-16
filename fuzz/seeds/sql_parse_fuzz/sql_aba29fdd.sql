@@ -1,0 +1,1 @@
+SELECT json_array_length('{"one":[1,2,3]}')

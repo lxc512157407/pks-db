@@ -1,0 +1,1 @@
+CREATE TABLE uuids2(u UUID DEFAULT (gen_random_uuid()) NOT NULL, a INTEGER)

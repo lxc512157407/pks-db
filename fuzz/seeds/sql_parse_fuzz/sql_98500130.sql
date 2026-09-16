@@ -1,0 +1,1 @@
+CREATE VIEW v1 (j, "j2") AS SELECT i,i+1, i+2 as x FROM t1

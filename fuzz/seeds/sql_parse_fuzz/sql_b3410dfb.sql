@@ -1,0 +1,1 @@
+SELECT + col0 * - col0 + + 89 col2 FROM tab0 AS cor0

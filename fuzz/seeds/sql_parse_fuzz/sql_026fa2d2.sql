@@ -1,0 +1,1 @@
+insert into tbl as test values (2,3) on conflict (j) do update set i = excluded.j where test.i < 5

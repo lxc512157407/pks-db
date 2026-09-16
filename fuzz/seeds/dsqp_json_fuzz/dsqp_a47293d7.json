@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "UNLOGGED1", "data": [{"col1": 1, "col2": "x"}]}

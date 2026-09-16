@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,327,298.33,'xfxpi',342,984.86,'ewisd')

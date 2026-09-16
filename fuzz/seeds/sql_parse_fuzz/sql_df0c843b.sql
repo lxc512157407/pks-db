@@ -1,0 +1,1 @@
+SELECT SUM(i) FROM db1.integers

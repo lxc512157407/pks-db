@@ -1,0 +1,1 @@
+CREATE VIEW rv AS SELECT * FROM integers

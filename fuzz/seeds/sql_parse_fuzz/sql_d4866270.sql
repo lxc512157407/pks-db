@@ -1,0 +1,1 @@
+CREATE TABLE target (k INTEGER, v INTEGER)

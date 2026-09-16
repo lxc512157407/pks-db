@@ -1,0 +1,3 @@
+SELECT * from read_csv_auto('{DATA_DIR}/csv/no_opt.csv', delim = ';')
+----
+It was not possible to automatically detect the CSV parsing dialect

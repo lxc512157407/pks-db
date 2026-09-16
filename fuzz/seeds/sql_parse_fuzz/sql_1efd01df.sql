@@ -1,0 +1,1 @@
+INSERT INTO vals VALUES (0), (2), (-2), ({max}), ({min}+1), (NULL)

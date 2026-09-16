@@ -1,0 +1,1 @@
+SELECT index_name FROM duckdb_indexes WHERE index_name = 'idx1'

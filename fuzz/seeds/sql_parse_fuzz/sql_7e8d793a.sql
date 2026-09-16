@@ -1,0 +1,1 @@
+insert into t2 select st_setcrs(g, '') from t1

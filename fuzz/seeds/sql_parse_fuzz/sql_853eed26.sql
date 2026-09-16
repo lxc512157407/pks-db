@@ -1,0 +1,1 @@
+DELETE FROM tbl WHERE idx_col % 2 = 0

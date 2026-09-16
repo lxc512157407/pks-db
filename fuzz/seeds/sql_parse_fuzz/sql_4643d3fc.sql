@@ -1,0 +1,1 @@
+INSERT INTO blob_empty VALUES(''), (''::BLOB)

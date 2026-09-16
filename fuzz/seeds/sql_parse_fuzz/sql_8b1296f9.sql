@@ -1,0 +1,1 @@
+SELECT * FROM integers WHERE NULL ORDER BY 1

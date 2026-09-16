@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "ROWID_GAP_BULK_APPEND", "data": [{"col1": 1, "col2": "x"}]}

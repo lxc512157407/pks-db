@@ -1,0 +1,1 @@
+SELECT t1.a, t1.b, t2.c FROM t1 NATURAL JOIN t2

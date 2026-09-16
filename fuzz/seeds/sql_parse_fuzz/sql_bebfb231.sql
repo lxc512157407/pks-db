@@ -1,0 +1,1 @@
+CREATE TABLE step_test (i INT NOT NULL)

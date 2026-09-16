@@ -1,0 +1,1 @@
+COPY (SELECT 'TEST 1' AS groupDn, NULL AS memberDn) TO '{TEST_DIR}/json_varchar_mismatch1.json'

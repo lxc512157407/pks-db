@@ -1,0 +1,1 @@
+SELECT ALL 37 AS col2, COUNT( * ) col1

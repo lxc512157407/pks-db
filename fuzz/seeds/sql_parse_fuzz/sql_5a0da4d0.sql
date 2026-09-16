@@ -1,0 +1,1 @@
+SELECT (SELECT v FROM all_memory) <> current_setting('max_memory')

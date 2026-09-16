@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(2,40,86.4,'elppx',100,93.2,'ldxnd')

@@ -1,0 +1,1 @@
+select interval '0.00000005 MINUTE'

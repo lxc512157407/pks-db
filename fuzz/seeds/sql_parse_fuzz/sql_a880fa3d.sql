@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,833,673.65,'rtrsu',60,328.29,'dwjex')

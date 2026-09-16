@@ -1,0 +1,1 @@
+CREATE TABLE tbl (x integer, y varchar)

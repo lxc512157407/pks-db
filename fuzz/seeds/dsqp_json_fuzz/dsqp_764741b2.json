@@ -1,0 +1,1 @@
+{"operation": "select", "table": "PG_AVAILABLE_EXTENSION_VERSIONS", "filters": {}, "fields": {"*": []}}

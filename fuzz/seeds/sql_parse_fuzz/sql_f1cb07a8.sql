@@ -1,0 +1,1 @@
+SELECT ALL - 6 * + 4 * - SUM( ALL + + 28 ) * + 32 - - 60, 71 AS col1

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(8,515,525.94,'stbzl',876,230.66,'cmnuk')

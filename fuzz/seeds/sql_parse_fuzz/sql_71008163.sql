@@ -1,0 +1,1 @@
+select t::TIMESTAMPTZ_NS from tsns

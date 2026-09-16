@@ -1,0 +1,1 @@
+CALL check_peg_parser($TEST_PEG_PARSER$select * from a cross join b cross join c left join d on (a.x = d.x);$TEST_PEG_PARSER$)

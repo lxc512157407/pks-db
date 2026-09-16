@@ -1,0 +1,1 @@
+SELECT min(v)::VARCHAR, max(v)::VARCHAR FROM bit_comparison_values

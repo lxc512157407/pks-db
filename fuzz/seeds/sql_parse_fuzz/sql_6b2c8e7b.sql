@@ -1,0 +1,1 @@
+SELECT ALL - col0 + 27 AS col1 FROM tab2 cor0

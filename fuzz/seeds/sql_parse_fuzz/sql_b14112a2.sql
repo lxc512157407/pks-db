@@ -1,0 +1,1 @@
+SELECT count(*) FROM not_null_integers WHERE i IS NOT DISTINCT FROM NULL

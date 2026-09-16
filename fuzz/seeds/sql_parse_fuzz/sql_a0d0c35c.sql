@@ -1,0 +1,1 @@
+SELECT list_zip([1,2,3], [], true)

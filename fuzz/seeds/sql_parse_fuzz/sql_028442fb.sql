@@ -1,0 +1,1 @@
+SELECT count(*) FROM '{TEST_DIR}/row_groups_per_file5/*.parquet'

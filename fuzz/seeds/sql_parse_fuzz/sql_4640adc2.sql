@@ -1,0 +1,1 @@
+CREATE TABLE l_topn_dup_other(k INTEGER, s INTEGER)

@@ -1,0 +1,4 @@
+SELECT i, v, sum(v) OVER (ORDER BY i DESC RANGE BETWEEN 1 PRECEDING AND -1 PRECEDING) 
+FROM issue10855
+----
+Out of Range Error: Invalid RANGE PRECEDING value

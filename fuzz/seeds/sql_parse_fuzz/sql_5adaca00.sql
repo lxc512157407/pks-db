@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(18,5334,3869.26,'cmmaf',5919,7734.40,'uxadq')

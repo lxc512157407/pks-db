@@ -1,0 +1,1 @@
+SELECT list_sort([INTERVAL '31 days', INTERVAL '1 month'])

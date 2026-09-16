@@ -1,0 +1,1 @@
+CREATE OR REPLACE VIEW {prefix}.v1 AS SELECT * FROM {prefix}.t1

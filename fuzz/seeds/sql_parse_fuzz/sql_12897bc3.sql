@@ -1,0 +1,1 @@
+TRUNCATE human_eval_tsv

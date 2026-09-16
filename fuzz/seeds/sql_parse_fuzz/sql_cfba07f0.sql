@@ -1,0 +1,1 @@
+INSERT INTO test VALUES(1,'a','a_value','b','b_value','c','c_value')

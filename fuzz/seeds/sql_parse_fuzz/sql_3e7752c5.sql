@@ -1,0 +1,1 @@
+CREATE TABLE p2.c2.tbl(i INTEGER)

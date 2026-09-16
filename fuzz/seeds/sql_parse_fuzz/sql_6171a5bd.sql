@@ -1,0 +1,1 @@
+CREATE TABLE t_partial (id INTEGER, val INTEGER)

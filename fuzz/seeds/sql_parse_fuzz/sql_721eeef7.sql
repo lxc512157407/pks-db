@@ -1,0 +1,1 @@
+SELECT $${key"with"quote = value}$$::MAP(VARCHAR, VARCHAR)

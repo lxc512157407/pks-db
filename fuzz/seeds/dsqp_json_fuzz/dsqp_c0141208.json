@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "MYSCHEMA", "filters": {"id": {"$eq": 1}}}

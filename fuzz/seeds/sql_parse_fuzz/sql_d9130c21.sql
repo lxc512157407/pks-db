@@ -1,0 +1,1 @@
+SELECT ALL + COUNT( * ) + 62 + + 67 col0

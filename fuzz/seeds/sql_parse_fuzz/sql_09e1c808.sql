@@ -1,0 +1,1 @@
+select row_group_id, row_group_num_rows, stats_min, stats_max from parquet_metadata('{DATA_DIR}/parquet-testing/file_row_number.parquet') order by row_group_id

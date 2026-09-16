@@ -1,0 +1,1 @@
+SELECT 79 * col2 * - col0 AS col0 FROM tab0 AS cor0 WHERE col0 IS NULL

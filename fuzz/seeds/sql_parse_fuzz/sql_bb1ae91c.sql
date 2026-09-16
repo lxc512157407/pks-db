@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/board1.db' AS b1

@@ -1,0 +1,1 @@
+SELECT '1e8'::DECIMAL(9,0)

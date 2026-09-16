@@ -1,0 +1,1 @@
+SELECT DISTINCT - col2 DIV + 81 FROM tab2 AS cor0

@@ -1,0 +1,1 @@
+SELECT reduce([1, 2, 3], lambda x, y: x + y, 100)

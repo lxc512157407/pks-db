@@ -1,0 +1,1 @@
+SELECT substring(s from 1 for length) FROM strings

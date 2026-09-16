@@ -1,0 +1,1 @@
+INSERT INTO trigger_loop VALUES ('"')

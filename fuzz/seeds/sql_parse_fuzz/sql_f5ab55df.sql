@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,16,88.42,'cvmis',1,2.9,'fsqiw')

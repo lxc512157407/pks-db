@@ -1,0 +1,1 @@
+CREATE TABLE partitioned_test AS SELECT range%2 as partition_key, range val FROM range(2500)

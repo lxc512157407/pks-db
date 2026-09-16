@@ -1,0 +1,1 @@
+SELECT id FROM '{DATA_DIR}/parquet-testing/p2.parquet' offset 4968

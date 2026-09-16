@@ -1,0 +1,1 @@
+select extract(year from d), extract(month from d) from dates group by 1, 2 ORDER BY ALL

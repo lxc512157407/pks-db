@@ -1,0 +1,1 @@
+SET preserve_identifier_case TO 'uppercase'

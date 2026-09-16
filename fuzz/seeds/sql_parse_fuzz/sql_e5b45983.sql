@@ -1,0 +1,1 @@
+SELECT typeof(d)='{type}' FROM '{TEST_DIR}/unsigned.parquet' LIMIT 1

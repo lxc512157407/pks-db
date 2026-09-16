@@ -1,0 +1,3 @@
+CREATE TABLE integers AS
+    SELECT CASE WHEN range % 2048 = 0 THEN NULL ELSE range::INTEGER END AS i
+    FROM range(6144)

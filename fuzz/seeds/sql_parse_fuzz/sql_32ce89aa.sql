@@ -1,0 +1,1 @@
+CREATE INDEX n48_tbl_idx ON n48_tbl(i, k)

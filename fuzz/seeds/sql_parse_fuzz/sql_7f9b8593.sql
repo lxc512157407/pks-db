@@ -1,0 +1,1 @@
+ALTER TABLE monthly_sales ADD COLUMN status VARCHAR

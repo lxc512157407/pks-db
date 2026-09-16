@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,59,12.17,'srtxt',63,29.53,'rvfrn')

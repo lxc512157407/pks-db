@@ -1,0 +1,1 @@
+SELECT name, type, managed, state, reference FROM duckdb_external_resources(discover := true) ORDER BY reference

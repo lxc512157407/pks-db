@@ -1,0 +1,1 @@
+COPY origin_nested TO '{TEMP_DIR}/nested_union_list.parquet' (FORMAT PARQUET)

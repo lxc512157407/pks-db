@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "\\+\\ col2\\ \\+\\ 84\\ IS\\ NOT\\ NULL"}}

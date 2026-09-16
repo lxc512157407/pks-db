@@ -1,0 +1,1 @@
+SELECT ALL CAST ( - + 86 AS INTEGER ) + + - 80 AS col0

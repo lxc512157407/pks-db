@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,238,819.69,'nioox',244,501.28,'peagi')

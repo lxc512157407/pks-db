@@ -1,0 +1,1 @@
+SET variant_minimum_shredding_size=0

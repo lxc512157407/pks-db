@@ -1,0 +1,1 @@
+SELECT quantile_disc(r, 0.0) FROM quantile

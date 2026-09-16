@@ -1,0 +1,1 @@
+COPY table1 TO '{TEST_DIR}/output1.parquet' (FORMAT PARQUET)

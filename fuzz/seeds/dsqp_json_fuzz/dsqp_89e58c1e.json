@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "MINIMAL_TBL", "filters": {"id": {"$eq": 1}}}

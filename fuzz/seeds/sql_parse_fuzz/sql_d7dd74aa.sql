@@ -1,0 +1,1 @@
+SELECT contains('HELLO' COLLATE NOCASE, 'hEllO')

@@ -1,0 +1,1 @@
+COPY (SELECT * FROM range(5, 10) t(i)) TO '{TEST_DIR}/copy_to_overwrite.csv.gz' (HEADER)

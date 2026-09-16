@@ -1,0 +1,1 @@
+INSERT INTO tbl_a VALUES (2, 'y')

@@ -1,0 +1,1 @@
+SELECT BITSTRING_AGG(i) FROM tinyints

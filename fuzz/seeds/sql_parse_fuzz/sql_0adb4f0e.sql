@@ -1,0 +1,1 @@
+select columns from sniff_csv('{DATA_DIR}/csv/15473.csv')

@@ -1,0 +1,1 @@
+SELECT list_where([1::{type}], [true])

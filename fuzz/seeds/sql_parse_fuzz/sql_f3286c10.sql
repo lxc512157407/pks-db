@@ -1,0 +1,1 @@
+SELECT DISTINCT - - 65 col1 FROM tab0 AS cor0

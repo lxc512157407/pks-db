@@ -1,0 +1,1 @@
+select json_merge_patch(NULL, '3')

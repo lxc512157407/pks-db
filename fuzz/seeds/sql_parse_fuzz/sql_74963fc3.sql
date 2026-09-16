@@ -1,0 +1,1 @@
+SELECT json_merge_patch_diff('42', '{"a":1}')

@@ -1,0 +1,1 @@
+SELECT DISTINCT + COUNT ( * ) * + 19 AS col2 FROM tab2

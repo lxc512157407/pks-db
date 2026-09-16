@@ -1,0 +1,1 @@
+SELECT col::STRUCT(a VARCHAR, b FLOAT, c INT) FROM tbl3

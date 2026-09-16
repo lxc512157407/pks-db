@@ -1,0 +1,1 @@
+select variant_array_length(NULL, NULL)

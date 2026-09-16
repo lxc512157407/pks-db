@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/attach_enums.db' AS db1 (READ_ONLY)

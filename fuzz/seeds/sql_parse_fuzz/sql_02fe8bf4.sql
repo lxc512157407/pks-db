@@ -1,0 +1,1 @@
+INSERT INTO t_double VALUES (NULL, 3.0)

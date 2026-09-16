@@ -1,0 +1,1 @@
+create table tbl as select "bit" from test_all_types(), range(3)

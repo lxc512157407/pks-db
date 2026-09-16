@@ -1,0 +1,1 @@
+set checkpoint_threshold = '10mb'

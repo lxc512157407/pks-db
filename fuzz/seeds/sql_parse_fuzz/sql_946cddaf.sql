@@ -1,0 +1,1 @@
+SELECT alias(hello) FROM test

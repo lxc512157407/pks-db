@@ -1,0 +1,1 @@
+SELECT array_distance(l, [1, 2, 3]::{type}[3]) FROM arrays

@@ -1,0 +1,1 @@
+SELECT DISTINCT substring(uuid()::varchar, 15, 1) FROM range(100)

@@ -1,0 +1,1 @@
+SELECT DISTINCT - col2 AS col1, + ( - + 25 ) FROM tab0 AS cor0

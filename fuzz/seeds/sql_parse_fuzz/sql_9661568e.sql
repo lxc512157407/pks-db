@@ -1,0 +1,1 @@
+SELECT EXTRACT(doy FROM d) FROM dates

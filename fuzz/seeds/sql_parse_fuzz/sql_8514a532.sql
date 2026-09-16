@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,493,47.62,'tpiqs',831,621.64,'yrldh')

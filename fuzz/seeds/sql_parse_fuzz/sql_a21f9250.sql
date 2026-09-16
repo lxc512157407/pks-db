@@ -1,0 +1,1 @@
+SET VARIABLE my_bearer_token='hocus pocus this token is bogus'

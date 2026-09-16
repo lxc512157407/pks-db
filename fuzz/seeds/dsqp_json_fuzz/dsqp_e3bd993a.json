@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "ROWID_GAP_REMAP", "filters": {"id": {"$eq": 1}}}

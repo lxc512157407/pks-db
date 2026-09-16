@@ -1,0 +1,1 @@
+SELECT count(*) FROM coalesce_pruning WHERE coalesce(x, 0) > 5000

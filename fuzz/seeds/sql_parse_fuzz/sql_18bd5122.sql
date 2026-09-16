@@ -1,0 +1,1 @@
+CHECKPOINT smaller_block_size

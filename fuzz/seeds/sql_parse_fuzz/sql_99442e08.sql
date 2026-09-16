@@ -1,0 +1,1 @@
+SELECT ALL + ( - - ( 64 ) ) * + COUNT( * ) AS col0 FROM tab1 AS cor0

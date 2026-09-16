@@ -1,0 +1,1 @@
+prepare q123 as select $param, $other_name, $param

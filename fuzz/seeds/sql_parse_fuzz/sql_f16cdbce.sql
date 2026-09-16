@@ -1,0 +1,1 @@
+SELECT * FROM arrays WHERE id = 4

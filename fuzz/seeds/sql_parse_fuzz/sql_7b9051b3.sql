@@ -1,0 +1,1 @@
+create type another_custom_type as integer

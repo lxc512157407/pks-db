@@ -1,0 +1,1 @@
+select '2147483646'::bignum = 2147483646::bignum

@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT sum(payload) FROM s WHERE v > 'a'

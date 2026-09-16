@@ -1,0 +1,1 @@
+SELECT icu_sort_key('1', 'en')

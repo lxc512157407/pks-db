@@ -1,0 +1,1 @@
+SELECT ALL - tab2.col2 * 88 FROM tab2

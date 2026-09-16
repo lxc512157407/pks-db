@@ -1,0 +1,7 @@
+SELECT
+	c1,
+        c3,
+        c2,
+        LAG(c3, c2 ORDER BY c1, BITSTRING'010101010') OVER (PARTITION BY c1 ORDER BY c3)
+FROM issue17266
+ORDER BY c1

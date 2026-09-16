@@ -1,0 +1,1 @@
+INSERT INTO autocheckpoint_db.tbl VALUES ({i})

@@ -1,0 +1,1 @@
+SELECT i FROM s1.s2.defaults

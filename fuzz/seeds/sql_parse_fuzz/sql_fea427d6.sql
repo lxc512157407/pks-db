@@ -1,0 +1,1 @@
+CREATE TEMPORARY TABLE t1 AS SELECT gen_random_uuid() a FROM range(0, 16)

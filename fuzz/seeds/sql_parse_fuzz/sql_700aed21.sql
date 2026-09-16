@@ -1,0 +1,1 @@
+select * from A join B using(X)

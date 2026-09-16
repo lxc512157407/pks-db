@@ -1,0 +1,1 @@
+select arg_min_null(a,b), arg_max_null(a,b) from args

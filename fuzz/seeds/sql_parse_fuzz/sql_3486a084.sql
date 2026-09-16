@@ -1,0 +1,1 @@
+FROM '{TEST_DIR}/read_duckdb_top_n*.db' WHERE grp<=2 ORDER BY val DESC LIMIT 5

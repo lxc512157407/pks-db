@@ -1,0 +1,1 @@
+select variant_typeof(variant_extract(test, 'bool')) from all_types

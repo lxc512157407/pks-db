@@ -1,0 +1,1 @@
+SELECT ALL + + 28 * + 39 + col2 AS col1 FROM tab2 AS cor0

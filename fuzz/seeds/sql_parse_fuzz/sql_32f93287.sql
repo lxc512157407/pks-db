@@ -1,0 +1,1 @@
+create table partsupp as select uuid()::varchar as c5 from range(8000)

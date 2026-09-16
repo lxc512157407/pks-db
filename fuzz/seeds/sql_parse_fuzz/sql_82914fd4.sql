@@ -1,0 +1,1 @@
+CALL check_peg_parser($TEST_PEG_PARSER$CREATE EXTENSION REPOSITORY acme WITH PREFIX 'http://acme.com';$TEST_PEG_PARSER$)

@@ -1,0 +1,1 @@
+SELECT typeof(sum(1.0::DOUBLE) EXPORT_STATE)

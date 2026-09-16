@@ -1,0 +1,1 @@
+select TRANSLATE(a, 'loD', '🦆') FROM strings

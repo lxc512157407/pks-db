@@ -1,0 +1,1 @@
+SELECT 'from_catalog'::shadow.inner_schema.ty

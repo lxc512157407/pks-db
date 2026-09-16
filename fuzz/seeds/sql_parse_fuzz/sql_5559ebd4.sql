@@ -1,0 +1,1 @@
+SELECT * FROM tab2 AS cor0 WHERE + col2 NOT IN ( + ( 38 ) )

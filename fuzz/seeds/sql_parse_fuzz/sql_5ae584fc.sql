@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,382,924.45,'xjiup',50,440.71,'pdsbi')

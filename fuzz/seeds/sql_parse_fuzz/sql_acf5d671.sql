@@ -1,0 +1,1 @@
+SELECT - MAX( DISTINCT - CAST( col1 AS SIGNED ) ) FROM tab0 AS cor0

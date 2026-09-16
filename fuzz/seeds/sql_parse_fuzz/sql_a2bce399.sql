@@ -1,0 +1,1 @@
+SELECT result_types IS NULL FROM duckdb_prepared_statements() WHERE name = 'cached_scan'

@@ -1,0 +1,1 @@
+SELECT * FROM read_csv(getvariable('csv_files')) ORDER BY 1

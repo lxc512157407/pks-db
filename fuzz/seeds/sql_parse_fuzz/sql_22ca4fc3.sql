@@ -1,0 +1,2 @@
+MERGE INTO Stock USING (VALUES (10)) new_accounts(item_id) USING (item_id)
+WHEN NOT MATCHED BY SOURCE THEN DELETE

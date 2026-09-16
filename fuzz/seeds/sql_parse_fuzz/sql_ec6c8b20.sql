@@ -1,0 +1,1 @@
+SELECT instr(s,'o'),s FROM strings

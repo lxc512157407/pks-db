@@ -1,0 +1,1 @@
+create table defg."a.b.c" (x int)

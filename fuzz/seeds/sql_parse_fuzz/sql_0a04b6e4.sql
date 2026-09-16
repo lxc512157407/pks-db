@@ -1,0 +1,1 @@
+CREATE TABLE pair_nested_r(b INTEGER)

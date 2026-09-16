@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(15,927,137.59,'rilhi',389,746.22,'fdoje')

@@ -1,0 +1,1 @@
+select list_entropy(k) from aggr2

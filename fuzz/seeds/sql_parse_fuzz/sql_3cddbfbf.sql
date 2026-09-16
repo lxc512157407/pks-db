@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,402,427.54,'toqtb',406,395.78,'iiost')

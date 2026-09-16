@@ -1,0 +1,1 @@
+CREATE TABLE checkpoint_prof.tbl(id INTEGER, category INTEGER)

@@ -1,0 +1,1 @@
+SELECT can_cast_implicitly(i, NULL::BIGINT) FROM tbl LIMIT 1

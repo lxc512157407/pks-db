@@ -1,0 +1,1 @@
+SELECT * FROM left_table SEMI JOIN right_table ON (left_table.a = right_table.a)

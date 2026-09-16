@@ -1,0 +1,1 @@
+SELECT i, los FROM '{TEST_DIR}/list_of_structs.parquet' ORDER BY i

@@ -1,0 +1,1 @@
+select list_sum(val), round(list_stddev_pop(val), 1), list_min(val) from stddev_test

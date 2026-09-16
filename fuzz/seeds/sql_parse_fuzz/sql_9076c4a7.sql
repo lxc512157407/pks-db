@@ -1,0 +1,1 @@
+INSERT INTO Cities VALUES ('US', 'Seattle', 2014, 608)

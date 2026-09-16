@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM p WHERE p.pb IN (SELECT f FROM v)

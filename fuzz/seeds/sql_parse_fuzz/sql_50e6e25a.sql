@@ -1,0 +1,1 @@
+select json_transform('42', '"UBIGINT"')

@@ -1,0 +1,1 @@
+CREATE TABLE log (seq INTEGER, label VARCHAR)

@@ -1,0 +1,1 @@
+copy (SELECT * from all_types) to '{TEST_DIR}/sample_all_types.parquet' (FORMAT PARQUET)

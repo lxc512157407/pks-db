@@ -1,0 +1,1 @@
+SELECT i FROM parquet_scan('{TEST_DIR}/test_list.parquet')

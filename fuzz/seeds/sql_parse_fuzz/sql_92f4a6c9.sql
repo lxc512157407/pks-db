@@ -1,0 +1,1 @@
+SELECT id_1 FROM read_json('data/json/geojson/pseudo_columns.geojsonl') ORDER BY id_1

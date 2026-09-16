@@ -1,0 +1,1 @@
+create macro m1(a) as a+1

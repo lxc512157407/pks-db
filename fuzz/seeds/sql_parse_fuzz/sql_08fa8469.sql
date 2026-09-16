@@ -1,0 +1,1 @@
+SELECT arg_min_nulls_last(val, val, 4) FROM tbl

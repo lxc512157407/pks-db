@@ -1,0 +1,1 @@
+DELETE FROM rowid_gap_lookup_db.leading WHERE rowid < 122880

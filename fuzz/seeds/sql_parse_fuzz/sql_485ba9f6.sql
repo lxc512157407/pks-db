@@ -1,0 +1,1 @@
+explain analyze SELECT * FROM left_table NATURAL ANTI JOIN right_table

@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM "{TEMP_DIR}/logging_truncate_rewrite.csv"

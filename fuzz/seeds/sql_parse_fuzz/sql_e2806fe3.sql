@@ -1,0 +1,1 @@
+INSERT INTO f VALUES (1.5), (1.7), (2.3)

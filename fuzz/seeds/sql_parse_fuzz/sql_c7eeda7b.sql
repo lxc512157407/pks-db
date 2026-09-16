@@ -1,0 +1,1 @@
+select json_structure('{"a": "looooooooooooooooong"}')

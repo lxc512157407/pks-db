@@ -1,0 +1,1 @@
+select variant_extract_string({'a': 1, 'b': ['duck', 'goose']}::VARIANT, 'b')

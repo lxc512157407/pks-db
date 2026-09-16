@@ -1,0 +1,1 @@
+SELECT SUM(i) FROM '{TEST_DIR}/integers.parquet'

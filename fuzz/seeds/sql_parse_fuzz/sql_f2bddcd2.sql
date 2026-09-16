@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(18,616,818.47,'goprq',755,872.66,'llrwd')

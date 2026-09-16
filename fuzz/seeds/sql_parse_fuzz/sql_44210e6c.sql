@@ -1,0 +1,1 @@
+SELECT AVG(i) FROM integers WHERE i > 100

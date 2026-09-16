@@ -1,0 +1,1 @@
+CREATE TABLE accounts AS SELECT 1 id, 'Mark' AS name

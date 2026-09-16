@@ -1,0 +1,1 @@
+UPDATE test SET b=4 WHERE a=1

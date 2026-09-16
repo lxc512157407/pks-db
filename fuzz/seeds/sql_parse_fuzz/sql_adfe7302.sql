@@ -1,0 +1,1 @@
+INSERT INTO enums VALUES ('sad'),('ok'),('sad'),('happy')

@@ -1,0 +1,1 @@
+SELECT 5 AS nearest, 6 AS approx, 7 AS exact

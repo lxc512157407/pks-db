@@ -1,0 +1,1 @@
+SELECT{unicode_space}strlen(' ''{unicode_space}')>=4

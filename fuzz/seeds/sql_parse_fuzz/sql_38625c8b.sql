@@ -1,0 +1,1 @@
+COPY tmp TO '{TEST_DIR}/my_file_cba.parquet' (FORMAT PARQUET)

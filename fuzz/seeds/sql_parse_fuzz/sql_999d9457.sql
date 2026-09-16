@@ -1,0 +1,1 @@
+EXPLAIN delete from integers where i=1

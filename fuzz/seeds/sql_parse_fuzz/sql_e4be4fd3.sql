@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(12,4726,5883.79,'numnv',2360,9418.0,'lhuco')

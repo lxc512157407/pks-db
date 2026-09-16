@@ -1,0 +1,1 @@
+create table names (name string)

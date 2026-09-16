@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(9,762,512.19,'pwame',73,998.49,'lcrll')

@@ -1,0 +1,7 @@
+SELECT
+    CASE i
+        WHEN 1 THEN 100
+        WHEN 3 THEN 300
+    END
+FROM nums
+ORDER BY i

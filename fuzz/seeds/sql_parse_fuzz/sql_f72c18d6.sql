@@ -1,0 +1,2 @@
+INSERT INTO test SELECT i::VARCHAR, i::HUGEINT FROM range(0, 16) tbl(i);
+INSERT INTO test SELECT i::VARCHAR, 13371337 FROM range(0, 16) tbl(i)

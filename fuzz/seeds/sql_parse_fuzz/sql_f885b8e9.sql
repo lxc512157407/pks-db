@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,107,710.19,'lhfro',286,504.28,'kwwsg')

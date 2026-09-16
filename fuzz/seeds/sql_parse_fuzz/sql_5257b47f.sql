@@ -1,0 +1,1 @@
+SHOW SELECT i FROM integers

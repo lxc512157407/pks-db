@@ -1,0 +1,1 @@
+set temp_directory = '{TEST_DIR}/does_not_exist4'

@@ -1,0 +1,1 @@
+COMMENT ON COLUMN test_view.test_view_column IS 'very gezellige view column'

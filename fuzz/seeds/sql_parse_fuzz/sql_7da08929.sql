@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT rowid, i FROM remap_partial.t WHERE i = 200

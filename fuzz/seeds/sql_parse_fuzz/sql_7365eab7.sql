@@ -1,0 +1,1 @@
+SELECT ALL 73 * - COUNT( * )

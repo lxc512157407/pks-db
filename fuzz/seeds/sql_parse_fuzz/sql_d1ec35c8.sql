@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(13,880,266.80,'rlcdn',652,123.98,'aidkl')

@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT count(*) FROM instr_pruning WHERE 1 = instr(s, 'mmm')

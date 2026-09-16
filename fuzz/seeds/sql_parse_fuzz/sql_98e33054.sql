@@ -1,0 +1,1 @@
+select name, year_release::INT from albums_error where year_release = '2001'

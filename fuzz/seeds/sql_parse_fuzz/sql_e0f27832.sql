@@ -1,0 +1,1 @@
+SELECT array_slice('hello', off, length+off) FROM strings

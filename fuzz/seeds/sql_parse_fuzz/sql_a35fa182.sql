@@ -1,0 +1,1 @@
+insert into states values (1, NULL)

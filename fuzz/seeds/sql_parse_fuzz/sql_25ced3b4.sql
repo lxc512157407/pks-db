@@ -1,0 +1,1 @@
+INSERT INTO bp_tbl SELECT 1 FROM range(0, 10000) tbl(i)

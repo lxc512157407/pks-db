@@ -1,0 +1,1 @@
+SELECT * FROM test_vector_types(NULL::INT[], all_flat={all_flat}) t(val) ORDER BY 1

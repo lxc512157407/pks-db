@@ -1,0 +1,1 @@
+SELECT regexp_extract_all('1a 2b 14m', '\\d+', 0)

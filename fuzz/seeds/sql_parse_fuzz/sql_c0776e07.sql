@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/read_duckdb_suggested.db' AS suggested

@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT sum(i) FROM left_pruning WHERE left(s, 4) BETWEEN '0020' AND '0021'

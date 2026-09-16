@@ -1,0 +1,1 @@
+INSERT INTO animal_list VALUES ('duck'), ('goose')

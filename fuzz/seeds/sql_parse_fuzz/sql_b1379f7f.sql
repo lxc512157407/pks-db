@@ -1,0 +1,1 @@
+SELECT count(*) FROM parquet_metadata('{TEST_DIR}/rg_count_multi.parquet')

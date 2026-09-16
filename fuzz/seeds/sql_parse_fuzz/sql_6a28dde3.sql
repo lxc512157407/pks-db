@@ -1,0 +1,1 @@
+INSERT INTO right_table VALUES(42, 1)

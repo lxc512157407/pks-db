@@ -1,0 +1,1 @@
+CREATE TABLE nw.tbl(i INTEGER)

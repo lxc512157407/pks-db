@@ -1,0 +1,1 @@
+SELECT list_sort(l) FROM test_vector_types(NULL::VARCHAR[][], all_flat={flatten}) tbl(l)

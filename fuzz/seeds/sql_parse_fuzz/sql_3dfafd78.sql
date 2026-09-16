@@ -1,0 +1,1 @@
+SELECT COUNT ( * ) * 50 FROM tab1

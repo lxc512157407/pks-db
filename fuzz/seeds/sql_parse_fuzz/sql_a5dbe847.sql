@@ -1,0 +1,1 @@
+SELECT i, 1 IN (i - 1, i, i + 1) FROM integers ORDER BY i

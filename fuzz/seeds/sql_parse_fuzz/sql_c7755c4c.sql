@@ -1,0 +1,1 @@
+INSERT INTO ubn2 VALUES (3,4), (5, 6)

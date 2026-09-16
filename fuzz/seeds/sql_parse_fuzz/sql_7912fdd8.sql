@@ -1,0 +1,3 @@
+SELECT ('0.54321543215432154321543215432154321'::DECIMAL(35,35) + 10000)::VARCHAR
+----
+<REGEX>:Conversion Error.*Could not cast value.*

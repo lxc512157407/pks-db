@@ -1,0 +1,1 @@
+SELECT SUM(i) FROM integers WHERE 1 IN (SELECT * FROM integers)

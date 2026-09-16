@@ -1,0 +1,2 @@
+select constraint_name, unique_constraint_name
+from information_schema.referential_constraints

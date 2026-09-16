@@ -1,0 +1,1 @@
+SELECT ALL 57 - + CAST( NULL AS SIGNED ) + - + col2 AS col2 FROM tab0 AS cor0

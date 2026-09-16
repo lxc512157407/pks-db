@@ -1,0 +1,1 @@
+SELECT ( + CAST( + SUM( + col2 ) AS SIGNED ) ) AS col2 FROM tab1 AS cor0

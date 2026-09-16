@@ -1,0 +1,1 @@
+CREATE TABLE collate_test(s VARCHAR, str VARCHAR)

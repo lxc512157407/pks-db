@@ -1,0 +1,1 @@
+CREATE INDEX t0_idx ON t0 (b)

@@ -1,0 +1,1 @@
+SELECT DISTINCT + + 87 col1

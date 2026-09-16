@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/copy_database_simple.db' AS db1

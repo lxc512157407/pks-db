@@ -1,0 +1,1 @@
+from read_csv('{DATA_DIR}/csv/unescaped_quotes/stops.csv')

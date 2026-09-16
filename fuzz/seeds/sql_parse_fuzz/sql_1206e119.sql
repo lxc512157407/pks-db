@@ -1,0 +1,1 @@
+SELECT count(*) FROM glob('{TEST_DIR}/repo_not_autoloaded/*/*/repositories/myrepo')

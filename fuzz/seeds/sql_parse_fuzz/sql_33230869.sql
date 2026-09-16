@@ -1,0 +1,1 @@
+CREATE TABLE bt AS SELECT * FROM (VALUES (1)) AS v(id)

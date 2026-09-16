@@ -1,0 +1,1 @@
+insert into tbl SELECT {'a': []} from range(122881)

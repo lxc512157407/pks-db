@@ -1,0 +1,1 @@
+SELECT DISTINCT + 41 AS col1, + col1 - CAST ( - 79 AS INTEGER ) FROM tab0 AS cor0

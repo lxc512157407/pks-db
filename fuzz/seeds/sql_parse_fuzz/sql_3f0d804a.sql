@@ -1,0 +1,1 @@
+SELECT count(*) FROM geo_not_null WHERE g && 'POLYGON((-1 -1, 200 -1, 200 200, -1 200, -1 -1))'::GEOMETRY

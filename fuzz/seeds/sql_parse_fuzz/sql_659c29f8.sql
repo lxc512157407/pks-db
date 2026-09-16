@@ -1,0 +1,1 @@
+SELECT SUM(b) FROM booleans GROUP BY g ORDER BY g

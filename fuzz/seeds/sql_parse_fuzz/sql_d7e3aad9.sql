@@ -1,0 +1,1 @@
+SELECT ALL - 98 * - ( 70 ) * + CAST( NULL AS SIGNED ) AS col2

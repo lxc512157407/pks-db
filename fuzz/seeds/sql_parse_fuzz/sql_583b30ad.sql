@@ -1,0 +1,1 @@
+PREPARE v2 AS SELECT array_slice(?, 1, 2)

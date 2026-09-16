@@ -1,0 +1,1 @@
+CREATE TABLE ts_tz AS SELECT to_timestamp(range) AS ts FROM range(10240)

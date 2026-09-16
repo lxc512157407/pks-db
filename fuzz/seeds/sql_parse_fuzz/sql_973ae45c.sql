@@ -1,0 +1,11 @@
+COPY (
+	SELECT
+		((i % 100) * 2) * INTERVAL '1 day' AS iv,
+		i::BIGINT AS payload
+	FROM range(20480) t(i)
+) TO '{TEST_DIR}/bloom_interval.parquet' (
+	FORMAT PARQUET,
+	ROW_GROUP_SIZE 2048,
+	DICTIONARY_SIZE_LIMIT 1000,
+	BLOOM_FILTER_FALSE_POSITIVE_RATIO 0.0001
+)

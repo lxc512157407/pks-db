@@ -1,0 +1,1 @@
+select * from parquet_schema('{DATA_DIR}/parquet-testing/decimal/int64_decimal.parquet')

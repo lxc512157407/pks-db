@@ -1,0 +1,1 @@
+SELECT finalize(arg_min(a, b) EXPORT_STATE) FROM (SELECT 1 a, 1 b WHERE false) t

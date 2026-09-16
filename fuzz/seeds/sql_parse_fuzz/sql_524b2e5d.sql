@@ -1,0 +1,1 @@
+SELECT enum_range(NULL::db1.mood) AS my_enum_range

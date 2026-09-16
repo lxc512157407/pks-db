@@ -1,0 +1,1 @@
+select first(encodings) from parquet_metadata('{TEST_DIR}/dict-{type}-v1.parquet') group by encodings

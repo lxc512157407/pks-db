@@ -1,0 +1,1 @@
+SELECT i, list_contains(i, '0') from STR_TEST

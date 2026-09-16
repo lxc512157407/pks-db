@@ -1,0 +1,1 @@
+INSERT INTO collate_test VALUES ('ã'),('B'),('a'),('A')

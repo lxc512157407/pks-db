@@ -1,0 +1,1 @@
+SELECT bool_or(v) EXPORT_STATE FROM (VALUES (NULL::bool)) t(v)

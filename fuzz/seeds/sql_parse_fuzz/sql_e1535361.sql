@@ -1,0 +1,1 @@
+INSERT INTO rowid_gap_alter.t VALUES (999999, 9999990, 7)

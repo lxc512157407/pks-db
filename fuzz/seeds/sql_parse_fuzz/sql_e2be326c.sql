@@ -1,0 +1,1 @@
+CALL check_peg_parser($TEST_PEG_PARSER$INSTALL tpch FROM core;$TEST_PEG_PARSER$)

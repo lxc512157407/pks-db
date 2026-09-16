@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "REMAP_PARTIAL", "filters": {"id": {"$eq": 1}}}

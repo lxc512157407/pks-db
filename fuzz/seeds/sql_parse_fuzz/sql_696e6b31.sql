@@ -1,0 +1,1 @@
+SELECT ALL + + col1 + col2 + + col2 + col2 DIV 47 col0 FROM tab0 cor0

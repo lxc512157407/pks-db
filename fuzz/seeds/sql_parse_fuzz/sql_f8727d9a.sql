@@ -1,0 +1,1 @@
+select CONCAT(a, b) FROM strings

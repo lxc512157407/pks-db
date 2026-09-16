@@ -1,0 +1,1 @@
+with cte AS MATERIALIZED (SELECT * FROM va) SELECT * FROM cte

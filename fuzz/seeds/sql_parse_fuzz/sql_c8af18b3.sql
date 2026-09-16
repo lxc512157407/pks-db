@@ -1,0 +1,1 @@
+SELECT ALL - MAX ( DISTINCT + 22 )

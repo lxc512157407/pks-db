@@ -1,0 +1,1 @@
+SELECT variant_exists(v, ['b', 'z', 'missing']) FROM variants ORDER BY id

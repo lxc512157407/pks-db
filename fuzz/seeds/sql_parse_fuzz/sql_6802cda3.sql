@@ -1,0 +1,1 @@
+SELECT - MAX( - - col0 ) FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT l, list_transform(l, l -> l + 1) FROM l_test

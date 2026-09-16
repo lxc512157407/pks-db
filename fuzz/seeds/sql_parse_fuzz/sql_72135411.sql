@@ -1,0 +1,1 @@
+INSERT INTO t SELECT v, 'x' || v FROM range(122880) r(v)

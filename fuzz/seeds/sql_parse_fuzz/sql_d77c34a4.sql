@@ -1,0 +1,1 @@
+with recursive t as (select (select min(x) from integers) as x union all select x+1 from t where x < 3) select * from t

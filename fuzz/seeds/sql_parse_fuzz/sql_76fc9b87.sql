@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,26,57.83,'odekv',29,25.58,'duenb')

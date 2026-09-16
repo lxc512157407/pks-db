@@ -1,0 +1,1 @@
+SELECT ALL + + 32 / col1 AS col0 FROM tab0 AS cor0

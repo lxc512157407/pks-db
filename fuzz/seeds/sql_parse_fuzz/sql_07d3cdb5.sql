@@ -1,0 +1,1 @@
+CHECKPOINT no_bitpacking

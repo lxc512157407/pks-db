@@ -1,0 +1,1 @@
+SELECT (SELECT count(*) FROM db_v110.tbl), (SELECT count(*) FROM db_v120.tbl)

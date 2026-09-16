@@ -1,0 +1,1 @@
+INSERT INTO leaf_merge_2 SELECT range, range FROM range (0, 2048, 1)

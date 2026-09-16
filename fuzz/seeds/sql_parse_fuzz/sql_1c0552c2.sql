@@ -1,0 +1,1 @@
+IMPORT DATABASE '{TEST_DIR}/broken_empty_string'

@@ -1,0 +1,1 @@
+SELECT ALL 97 * - MIN ( DISTINCT - 75 ) + - COUNT ( * )

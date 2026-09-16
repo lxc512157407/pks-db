@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,1196,1179.76,'aqase',1173,1200.44,'pzhgl')

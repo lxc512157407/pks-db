@@ -1,0 +1,1 @@
+select '5.5e-1'::bigint

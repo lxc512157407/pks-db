@@ -1,0 +1,1 @@
+SELECT * FROM tab1 WHERE NOT + - col2 + CAST ( NULL AS INTEGER ) + + col0 + - col2 IN ( 50 + col2 )

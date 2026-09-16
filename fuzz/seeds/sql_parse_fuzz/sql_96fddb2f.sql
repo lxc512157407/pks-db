@@ -1,0 +1,1 @@
+INSERT INTO integers SELECT i FROM range(2, 131068, 1) t1(i)

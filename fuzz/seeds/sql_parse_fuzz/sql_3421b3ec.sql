@@ -1,0 +1,1 @@
+SELECT string_split_regex(a, '[\r\n]+') FROM test ORDER BY a

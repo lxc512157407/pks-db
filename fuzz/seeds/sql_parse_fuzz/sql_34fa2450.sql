@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,439,781.80,'pesin',977,329.45,'klmar')

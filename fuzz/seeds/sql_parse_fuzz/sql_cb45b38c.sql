@@ -1,0 +1,1 @@
+COPY (SELECT '{"id":1,"a":{"b":{"c":{"type":"Point","coordinates":[5,6]}}}}' AS c) TO '{TEST_DIR}/deep.geojsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '')

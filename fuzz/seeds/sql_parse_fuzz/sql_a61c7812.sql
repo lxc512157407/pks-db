@@ -1,0 +1,1 @@
+CALL register_external_resource_type('quack@aws:ec2', kind := 'catalog', create_function := 'quack_create')

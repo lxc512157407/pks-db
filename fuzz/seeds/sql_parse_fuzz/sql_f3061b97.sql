@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM test WHERE a IS null

@@ -1,0 +1,1 @@
+copy (select 1 as a) to '{TEST_DIR}/par.csv'

@@ -1,0 +1,1 @@
+CREATE INDEX i_index ON test(j)

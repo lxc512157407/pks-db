@@ -1,0 +1,1 @@
+SELECT quote, escape from sniff_csv('{DATA_DIR}/csv/16857.csv')

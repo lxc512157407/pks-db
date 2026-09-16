@@ -1,0 +1,1 @@
+SELECT good, truncated, with_nul FROM regress_encoding

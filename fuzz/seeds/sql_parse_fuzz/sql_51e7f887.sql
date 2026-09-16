@@ -1,0 +1,1 @@
+create table agg_data_1k as select g*10 AS g from generate_series(0, 999) g(g)

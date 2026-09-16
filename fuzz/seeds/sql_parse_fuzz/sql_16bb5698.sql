@@ -1,0 +1,1 @@
+DELETE FROM integers WHERE i < 5 RETURNING i

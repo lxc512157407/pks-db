@@ -1,0 +1,1 @@
+COPY test_lists TO '{TEMP_DIR}/test_lists.parquet' (FORMAT PARQUET)

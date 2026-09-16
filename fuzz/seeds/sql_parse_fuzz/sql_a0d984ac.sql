@@ -1,0 +1,1 @@
+FROM sniff_csv('{DATA_DIR}/csv/error/mismatch/big_bad.csv', sample_size=10000)

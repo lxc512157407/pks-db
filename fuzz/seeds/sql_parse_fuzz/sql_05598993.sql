@@ -1,0 +1,1 @@
+EXPLAIN SELECT struct_col.name.id, struct_col FROM {source}

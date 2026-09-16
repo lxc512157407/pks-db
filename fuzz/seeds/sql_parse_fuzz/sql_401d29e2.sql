@@ -1,0 +1,1 @@
+SELECT count(*) FROM read_text('{TEST_DIR}/nested_export/schema.sql') WHERE content LIKE '%CREATE TABLE s1.s2.t(%'

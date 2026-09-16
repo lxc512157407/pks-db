@@ -1,0 +1,1 @@
+create sequence my_schema.seq start 1

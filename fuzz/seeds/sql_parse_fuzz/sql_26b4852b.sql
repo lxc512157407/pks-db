@@ -1,0 +1,1 @@
+SELECT list_filter([5, NULL, 7, NULL], lambda x: x IS NOT NULL)

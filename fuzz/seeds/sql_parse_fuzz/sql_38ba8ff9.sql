@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX tbl3_idx ON tbl3(key1, key2, key3)

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(15,3632,8913.22,'xcseo',7756,2913.43,'cuder')

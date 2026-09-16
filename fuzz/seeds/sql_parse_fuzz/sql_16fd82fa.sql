@@ -1,0 +1,1 @@
+copy (select unnest(['{"c1":"val11","c2":{"k1":"val11","k2":{}}}','{"c1":"val21","c2":{"k1":"val21","k2":{}}}'])) to '{TEST_DIR}/data.ndjson' (FORMAT CSV, quote '', header 0)

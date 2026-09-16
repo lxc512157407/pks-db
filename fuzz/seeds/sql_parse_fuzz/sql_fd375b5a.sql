@@ -1,0 +1,1 @@
+SELECT COUNT ( * ) AS col2, + 39 * - + 79 * - - MIN ( - 5 ) * + 3 + + ( 45 ) + + - SUM ( ALL 32 ) AS col0

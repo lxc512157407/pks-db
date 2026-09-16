@@ -1,0 +1,1 @@
+CREATE TABLE rowid_gap_remap.t(i INTEGER, g INTEGER, n INTEGER)

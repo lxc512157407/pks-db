@@ -1,0 +1,1 @@
+explain SELECT * FROM read_csv_auto('{TEST_DIR}/hive_pushdown_bug_csv/*/*.csv', HIVE_PARTITIONING=1, HIVE_TYPES_AUTOCAST=1, names=['a','b','c']) where c=500

@@ -1,0 +1,1 @@
+insert into t1 select printf('POINT(%d %d)', i, i)::geometry, i from range(0,3000) as r(i)

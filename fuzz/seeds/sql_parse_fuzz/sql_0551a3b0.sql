@@ -1,0 +1,1 @@
+select * from (select i as j from a group by j) sq1 where j = 42

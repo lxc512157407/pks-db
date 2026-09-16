@@ -1,0 +1,1 @@
+SELECT CONCAT('hello', ' ', s) FROM strings ORDER BY s

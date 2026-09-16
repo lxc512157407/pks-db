@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,849,576.54,'wpmnm',938,98.50,'sxwxe')

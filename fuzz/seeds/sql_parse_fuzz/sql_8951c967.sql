@@ -1,0 +1,1 @@
+INSERT INTO test_star VALUES (1, 'val1', 'val2', 42)

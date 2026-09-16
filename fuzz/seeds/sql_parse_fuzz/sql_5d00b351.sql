@@ -1,0 +1,1 @@
+SELECT key, fullkey FROM json_each('{"": 1}')

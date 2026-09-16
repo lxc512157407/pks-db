@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "TBL_LIST", "data": [{"col1": 1, "col2": "x"}]}

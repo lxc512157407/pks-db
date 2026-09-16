@@ -1,0 +1,1 @@
+select variant_extract(a, 'a').variant_extract(1::UINTEGER).variant_extract('c') from struct_cast_data()

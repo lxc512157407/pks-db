@@ -1,0 +1,1 @@
+SELECT * FROM '{DATA_DIR}\csv/test/date.csv'

@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM parquet_scan('{TEST_DIR}/empty_multithread/*.parquet')

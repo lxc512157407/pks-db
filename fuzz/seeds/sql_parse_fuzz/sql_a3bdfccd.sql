@@ -1,0 +1,1 @@
+INSERT INTO floats SELECT '0'::{type} FROM range(10000)

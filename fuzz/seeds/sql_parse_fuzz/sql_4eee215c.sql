@@ -1,0 +1,1 @@
+SELECT list_transform([True, False, NULL], lambda x: x AND true)

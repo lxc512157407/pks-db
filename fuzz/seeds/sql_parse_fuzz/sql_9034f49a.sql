@@ -1,0 +1,1 @@
+SELECT name, value, input_type FROM duckdb_settings() WHERE name = 'operator_memory_limit'

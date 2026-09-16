@@ -1,0 +1,1 @@
+SELECT list_first(d), list_first(dt), list_first(t), list_first(s) FROM five_dates

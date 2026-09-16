@@ -1,0 +1,1 @@
+SELECT (-127)::TINYINT // (-1)::TINYINT

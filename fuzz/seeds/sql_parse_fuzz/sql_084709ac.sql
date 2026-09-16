@@ -1,0 +1,1 @@
+create or replace table basic_table_b as select 37 as column_a

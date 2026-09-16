@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,8,68.2,'wkzwi',9,4.40,'qmlmx')

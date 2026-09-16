@@ -1,0 +1,1 @@
+DETACH rsize_db

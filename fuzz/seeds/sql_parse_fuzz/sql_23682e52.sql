@@ -1,0 +1,1 @@
+INSERT INTO t_rows VALUES (10), (20)

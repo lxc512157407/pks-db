@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX idx_u_2_2 ON tbl ((u_2.bool))

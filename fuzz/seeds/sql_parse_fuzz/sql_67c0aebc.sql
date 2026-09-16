@@ -1,0 +1,1 @@
+SELECT $${key=with=equals = value}$$::MAP(VARCHAR, VARCHAR) a, a['key']

@@ -1,0 +1,1 @@
+SELECT cor0.col0 * + 84 FROM tab1 cor0

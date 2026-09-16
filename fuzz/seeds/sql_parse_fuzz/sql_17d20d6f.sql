@@ -1,0 +1,1 @@
+CREATE TABLE parent.child.t2(j INTEGER)

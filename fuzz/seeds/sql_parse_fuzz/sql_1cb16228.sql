@@ -1,0 +1,1 @@
+SELECT col2 + col0 * 60 + col1 FROM tab1

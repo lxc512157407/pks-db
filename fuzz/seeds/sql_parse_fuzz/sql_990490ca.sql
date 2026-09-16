@@ -1,0 +1,1 @@
+COPY test FROM '{DATA_DIR}/csv/auto/issue_811.csv' (AUTO_DETECT TRUE)

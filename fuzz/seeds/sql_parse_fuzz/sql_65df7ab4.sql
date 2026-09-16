@@ -1,0 +1,2 @@
+CREATE TRIGGER trg_pre BEFORE UPDATE ON pre_target FOR EACH STATEMENT
+    INSERT INTO pre_audit SELECT val FROM pre_target WHERE id = 1

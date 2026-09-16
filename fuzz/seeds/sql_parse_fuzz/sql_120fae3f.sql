@@ -1,0 +1,1 @@
+SELECT + 6, 39 col2

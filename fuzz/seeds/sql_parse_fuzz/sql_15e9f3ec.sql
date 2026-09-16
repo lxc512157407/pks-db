@@ -1,0 +1,1 @@
+CREATE VIEW view_path_c1.s1.v AS SELECT fn() AS result

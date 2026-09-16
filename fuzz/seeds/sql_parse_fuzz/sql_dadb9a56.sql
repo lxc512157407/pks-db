@@ -1,0 +1,1 @@
+select list_aggr([0, 0], 'stddev')

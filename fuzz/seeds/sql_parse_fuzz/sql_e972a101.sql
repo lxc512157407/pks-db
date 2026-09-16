@@ -1,0 +1,1 @@
+SELECT operator IS NOT NULL FROM metrics_output

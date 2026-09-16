@@ -1,0 +1,1 @@
+SELECT contains(s,'two ñ thr') FROM strings

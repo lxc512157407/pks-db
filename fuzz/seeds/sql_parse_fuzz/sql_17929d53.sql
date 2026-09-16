@@ -1,0 +1,1 @@
+SELECT {"age": 25, "score": 100}::MAP(VARCHAR, VARCHAR)

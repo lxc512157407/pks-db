@@ -1,0 +1,1 @@
+SET debug_verify_statement='{mode}'

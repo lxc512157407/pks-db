@@ -1,0 +1,1 @@
+SELECT year, uniquecarrier, origin, origincityname, div5longestgtime FROM ontime

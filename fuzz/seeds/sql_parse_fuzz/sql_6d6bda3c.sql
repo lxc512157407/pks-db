@@ -1,0 +1,1 @@
+UPDATE test SET a=s.q FROM (SELECT a+1 as q FROM src) s

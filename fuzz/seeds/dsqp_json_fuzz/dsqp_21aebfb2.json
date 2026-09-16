@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "TEST_STRESS_UPDATE_ISSUE_19688", "filters": {"id": {"$eq": 1}}}

@@ -1,0 +1,1 @@
+CALL enable_logging(storage_path='{TEST_DIR}/logging_call_functions')

@@ -1,0 +1,1 @@
+SELECT DISTINCT pool FROM duckdb_logs_parsed('AsyncTaskSchedule')

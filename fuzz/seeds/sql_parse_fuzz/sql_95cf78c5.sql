@@ -1,0 +1,1 @@
+create table materialized_range as select 1 a from range(102400)

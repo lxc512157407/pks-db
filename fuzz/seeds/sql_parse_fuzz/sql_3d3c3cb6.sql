@@ -1,0 +1,1 @@
+SELECT parse_path('/\\/', 'both_slash')

@@ -1,0 +1,1 @@
+SELECT (0, 0) < ANY(SELECT a, b FROM test_data)

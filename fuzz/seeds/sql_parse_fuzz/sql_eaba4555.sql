@@ -1,0 +1,1 @@
+SELECT EXTRACT(microseconds FROM i) FROM timetzs

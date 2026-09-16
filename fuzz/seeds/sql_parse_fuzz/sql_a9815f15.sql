@@ -1,0 +1,1 @@
+SELECT - CAST ( 59 AS INTEGER ) * - 90 AS col2

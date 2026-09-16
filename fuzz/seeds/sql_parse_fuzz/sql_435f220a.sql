@@ -1,0 +1,1 @@
+SELECT i, j FROM integers WHERE i = 1

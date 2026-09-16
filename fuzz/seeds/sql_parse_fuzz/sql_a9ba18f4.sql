@@ -1,0 +1,1 @@
+select json_extract('[null]', '$[0]')

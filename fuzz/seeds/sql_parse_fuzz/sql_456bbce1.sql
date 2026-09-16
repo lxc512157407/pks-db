@@ -1,0 +1,1 @@
+CREATE TABLE t.t(t ROW(t INTEGER))

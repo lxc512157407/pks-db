@@ -1,0 +1,1 @@
+SELECT count(*) FROM left_pruning WHERE left(s, 0) = ''

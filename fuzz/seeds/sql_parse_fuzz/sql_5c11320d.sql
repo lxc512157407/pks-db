@@ -1,0 +1,1 @@
+COPY FROM DATABASE v_0_10_2 TO encrypted_v2

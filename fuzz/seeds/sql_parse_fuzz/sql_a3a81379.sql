@@ -1,0 +1,1 @@
+SELECT struct_update(col, i:=10) FROM tbl

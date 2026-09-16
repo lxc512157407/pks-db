@@ -1,0 +1,1 @@
+PREPARE v1 AS COPY (SELECT 'hello world' str) TO $1

@@ -1,0 +1,1 @@
+SELECT - 32 + - col2 AS col2 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab0 WHERE ( NOT ( NULL > - 36 + col2 * + col2 ) )

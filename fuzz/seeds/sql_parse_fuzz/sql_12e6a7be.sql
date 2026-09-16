@@ -1,0 +1,1 @@
+CREATE TABLE tbl AS SELECT i FROM range(122880) t(i)

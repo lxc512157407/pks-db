@@ -1,0 +1,1 @@
+SELECT DISTINCT col2 * 26 + col0 + col0 * col0 AS col1 FROM tab1

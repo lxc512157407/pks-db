@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(2,147,114.87,'tgarj',122,139.65,'xfspm')

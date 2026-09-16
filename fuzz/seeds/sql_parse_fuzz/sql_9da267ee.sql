@@ -1,0 +1,1 @@
+COPY integers TO '{TEST_DIR}/homedir_integers1.parquet'

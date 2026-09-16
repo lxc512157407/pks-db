@@ -1,0 +1,1 @@
+SELECT f, isnan(f) FROM no_nan_nullable ORDER BY f

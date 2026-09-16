@@ -1,0 +1,1 @@
+DELETE FROM tbl_list USING range(100) t(i) RETURNING id, payload

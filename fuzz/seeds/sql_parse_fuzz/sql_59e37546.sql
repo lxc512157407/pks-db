@@ -1,0 +1,1 @@
+insert into rtest_t1 values (new.a, new.b)

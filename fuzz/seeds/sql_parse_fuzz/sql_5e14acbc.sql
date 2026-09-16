@@ -1,0 +1,5 @@
+CREATE TABLE users (
+	id BIGINT PRIMARY KEY,
+	username TEXT UNIQUE,
+	email TEXT
+)

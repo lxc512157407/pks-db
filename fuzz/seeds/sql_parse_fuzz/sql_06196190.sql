@@ -1,0 +1,1 @@
+SELECT (approx_top_k(x, 2) EXPORT_STATE)::STRUCT(k UBIGINT, "values" STRUCT("value" INTEGER, "count" UBIGINT)[], "filter" UBIGINT[])."values" FROM (VALUES (5), (5), (6)) t(x)

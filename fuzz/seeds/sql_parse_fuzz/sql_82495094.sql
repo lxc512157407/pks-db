@@ -1,0 +1,1 @@
+select "inner"['f64_field'] from parquet_scan('{DATA_DIR}/parquet-testing/struct.parquet')

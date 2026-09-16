@@ -1,0 +1,1 @@
+INSERT INTO test SELECT * FROM  read_csv('{DATA_DIR}/csv/timestamp_tz.csv', dtypes = [TIMESTAMPTZ], timestampformat = '%d/%m/%Y')

@@ -1,0 +1,1 @@
+create table tt2 (x int)

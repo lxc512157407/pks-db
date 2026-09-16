@@ -1,0 +1,1 @@
+SELECT CURRENT_SETTING('default_null_order')

@@ -1,0 +1,1 @@
+SELECT s ^@ 'h' FROM strings

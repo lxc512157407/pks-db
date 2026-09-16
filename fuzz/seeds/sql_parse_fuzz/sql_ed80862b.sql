@@ -1,0 +1,1 @@
+INSERT INTO varchars VALUES ('Another longggggg String')

@@ -1,0 +1,1 @@
+SELECT count(*) FROM (SELECT x::FLOAT AS f FROM neg) WHERE (-f) >= 0

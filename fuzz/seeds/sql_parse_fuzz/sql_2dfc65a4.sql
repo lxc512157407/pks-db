@@ -1,0 +1,1 @@
+select i, j from t_case_nullable

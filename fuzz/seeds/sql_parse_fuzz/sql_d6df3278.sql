@@ -1,0 +1,1 @@
+SELECT COUNT( + col2 ) AS col0 FROM tab0 AS cor0 WHERE + col0 IS NULL

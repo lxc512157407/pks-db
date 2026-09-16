@@ -1,0 +1,1 @@
+INSERT INTO integers BY NAME SELECT 42 AS j

@@ -1,0 +1,1 @@
+SELECT * FROM vals1 WHERE i<1 AND j>=i

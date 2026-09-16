@@ -1,0 +1,1 @@
+{"operation": "select", "table": "TABLENAME", "filters": {}, "fields": {"*": []}}

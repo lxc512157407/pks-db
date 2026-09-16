@@ -1,0 +1,2 @@
+INSERT INTO tbl VALUES
+	(5, 0)

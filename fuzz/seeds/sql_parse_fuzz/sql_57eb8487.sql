@@ -1,0 +1,1 @@
+SELECT i FROM tbl WHERE i = {val} * 10000 + 1000

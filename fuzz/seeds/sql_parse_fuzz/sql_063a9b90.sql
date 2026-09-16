@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,957,642.89,'cmfnm',918,296.51,'vhbws')

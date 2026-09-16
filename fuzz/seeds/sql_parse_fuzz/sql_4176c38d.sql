@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM read_json_auto('{TEST_DIR}/file_size_bytes_json/*.json')

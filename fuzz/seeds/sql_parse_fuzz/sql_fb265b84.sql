@@ -1,0 +1,1 @@
+CREATE TABLE pushdown_test AS SELECT i FROM range(1000000) tbl(i)

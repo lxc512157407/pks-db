@@ -1,0 +1,1 @@
+EXCEPTION WHEN reading_sql_data_not_permitted THEN END

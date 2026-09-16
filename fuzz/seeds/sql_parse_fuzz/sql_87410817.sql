@@ -1,0 +1,1 @@
+SELECT children IS NOT NULL FROM metrics_output

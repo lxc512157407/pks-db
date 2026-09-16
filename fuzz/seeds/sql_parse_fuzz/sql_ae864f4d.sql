@@ -1,0 +1,1 @@
+SELECT EXTRACT(quarter FROM i) FROM timestamps

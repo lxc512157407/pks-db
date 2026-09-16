@@ -1,0 +1,1 @@
+SELECT * FROM new_name.my_schema.my_table

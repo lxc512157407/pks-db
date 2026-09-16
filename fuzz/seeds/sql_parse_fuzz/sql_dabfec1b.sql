@@ -1,0 +1,1 @@
+CREATE TABLE table1 (column1 integer, column2 integer)

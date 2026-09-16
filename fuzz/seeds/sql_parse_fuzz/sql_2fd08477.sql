@@ -1,0 +1,1 @@
+COPY lists to '{TEST_DIR}/list_bug_test.parquet'

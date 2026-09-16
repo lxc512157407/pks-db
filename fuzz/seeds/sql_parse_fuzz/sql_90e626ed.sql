@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(9,883,872.82,'zssco',194,521.92,'fokxp')

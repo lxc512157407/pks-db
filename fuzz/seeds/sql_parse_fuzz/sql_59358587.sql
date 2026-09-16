@@ -1,0 +1,1 @@
+SELECT ALL + + 86 * - 86 + 39 + + CAST ( + 30 AS INTEGER ) * - + 28 + - - COUNT ( * ) * + + COUNT ( * )

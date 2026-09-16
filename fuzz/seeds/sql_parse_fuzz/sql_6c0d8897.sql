@@ -1,0 +1,1 @@
+select count(*) from tbl where a IS NULL

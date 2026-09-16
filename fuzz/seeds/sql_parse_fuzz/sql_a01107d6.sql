@@ -1,0 +1,1 @@
+SELECT repository_name FROM duckdb_extension_repositories() WHERE type='USER_PROVIDED' ORDER BY repository_name

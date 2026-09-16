@@ -1,0 +1,1 @@
+DELETE FROM t_drop WHERE id < 500

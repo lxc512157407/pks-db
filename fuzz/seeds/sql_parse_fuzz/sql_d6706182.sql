@@ -1,0 +1,1 @@
+SELECT g, finalize(s) FROM approx_state ORDER BY g

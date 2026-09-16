@@ -1,0 +1,1 @@
+SELECT finalize(quantile_cont(d, [0.25, 0.5, 0.75]) EXPORT_STATE) FROM dummy

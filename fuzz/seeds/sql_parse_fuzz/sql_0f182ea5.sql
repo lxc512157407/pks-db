@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,345,338.65,'gitjq',343,340.5,'tnibd')

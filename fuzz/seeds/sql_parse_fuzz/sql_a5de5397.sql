@@ -1,0 +1,1 @@
+SELECT json.duck.nested_duck.goose FROM read_json('{TEST_DIR}/nested.json', records=false)

@@ -1,0 +1,1 @@
+SELECT json_valid('{"a":55,"b":72,}')

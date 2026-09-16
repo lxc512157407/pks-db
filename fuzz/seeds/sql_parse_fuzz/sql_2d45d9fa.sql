@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab1, tab2 cor0 WHERE NOT ( NULL ) < NULL

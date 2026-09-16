@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM variant_extract_pushdown WHERE v.x = 5 OR v.y = 400

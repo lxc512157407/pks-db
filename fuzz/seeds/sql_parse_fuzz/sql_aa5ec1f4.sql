@@ -1,0 +1,1 @@
+select variant_array_length(a, []) from struct_cast_data()

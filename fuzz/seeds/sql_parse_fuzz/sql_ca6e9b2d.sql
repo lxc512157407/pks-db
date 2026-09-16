@@ -1,0 +1,1 @@
+SELECT DISTINCT + 90 col1, 64 AS col1

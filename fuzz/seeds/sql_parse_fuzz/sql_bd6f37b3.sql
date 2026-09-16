@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/db_size.db' AS db1 (READ_ONLY)

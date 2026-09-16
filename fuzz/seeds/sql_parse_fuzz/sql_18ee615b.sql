@@ -1,0 +1,1 @@
+SELECT weighted_avg(v, w) FROM (VALUES (1, 1), (2, 2)) t(v, w)

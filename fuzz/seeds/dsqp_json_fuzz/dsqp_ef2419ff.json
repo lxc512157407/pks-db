@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "PKTABLE", "filters": {"id": {"$eq": 1}}}

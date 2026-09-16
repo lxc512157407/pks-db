@@ -1,0 +1,1 @@
+SELECT + tab1.col2 DIV - tab1.col2 FROM tab1 GROUP BY tab1.col2

@@ -1,0 +1,1 @@
+SELECT ALL NULLIF ( + 44, - CAST( NULL AS SIGNED ) / + 75 ) AS col2, COUNT( * ) AS col1

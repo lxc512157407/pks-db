@@ -1,0 +1,1 @@
+SELECT j * 2 AS i FROM integer GROUP BY j * 2 ORDER BY i

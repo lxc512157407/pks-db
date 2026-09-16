@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/read_duckdb_test2.db'

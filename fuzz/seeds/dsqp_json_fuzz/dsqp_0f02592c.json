@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "INTEGERS_WITH_NULL", "data": [{"col1": 1, "col2": "x"}]}

@@ -1,0 +1,1 @@
+SELECT + CAST( NULL AS SIGNED ) * + 69 AS col0 FROM tab2 AS cor0

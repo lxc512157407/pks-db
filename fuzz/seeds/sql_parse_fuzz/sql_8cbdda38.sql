@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,2888,516.76,'gncdy',2891,2791.59,'oasom')

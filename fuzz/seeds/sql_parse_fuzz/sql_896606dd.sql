@@ -1,0 +1,1 @@
+select max(row_group_num_rows) from parquet_metadata('{TEST_DIR}/tbl.parquet')

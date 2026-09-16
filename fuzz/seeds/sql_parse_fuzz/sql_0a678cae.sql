@@ -1,0 +1,1 @@
+select count(*) from a, (SELECT 2000 AS j) b where i < j

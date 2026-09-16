@@ -1,0 +1,1 @@
+CREATE TABLE a_{type} AS SELECT range::{type} i FROM range(100)

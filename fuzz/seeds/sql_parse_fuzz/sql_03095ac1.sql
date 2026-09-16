@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(17,131,327.34,'mvanu',750,258.80,'zhgxt')

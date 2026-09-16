@@ -47,6 +47,11 @@ jobs:
             || { echo "::error::tasks.json 缺 rbac_authz_invariants 夜巡任务（plan41 §9.6）"; fail=1; }
           grep -q '"label": "psycopg_e2e"' benches/tasks.json \
             || { echo "::error::tasks.json 缺 psycopg_e2e 夜巡任务（plan41 #22，两个 wire 协议 bug 的回归防线）"; fail=1; }
+          grep -q '"label": "sqlsmith"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 sqlsmith 夜巡任务（plan41 W1 差距 5）"; fail=1; }
+          # sqlsmith 必须是真执行形态（§11.52c：--dry-run 生成模式是伪挂载，已淘汰）
+          grep -q 'sqlsmith_e2e_tests' benches/tasks.json \
+            || { echo "::error::tasks.json sqlsmith 任务不是真执行形态（须跑 sqlsmith_e2e_tests，禁回退 --dry-run）"; fail=1; }
           grep -q '"label": "isolation_matrix_v2"' benches/tasks.json \
             || { echo "::error::tasks.json 缺 isolation_matrix_v2 夜巡任务（plan41 #12）"; fail=1; }
           grep -q '"label": "query_metamorphic"' benches/tasks.json \
@@ -59,6 +64,29 @@ jobs:
           # ── CI 语料门本体存在 ──
           grep -q 'slt-corpus-gate' .github/workflows/ci.yml \
             || { echo "::error::ci.yml 缺 slt-corpus-gate job（SQLite SLT 285 万条门禁，plan41 W1）"; fail=1; }
+          # ── workspace crate 测试 CI 门（plan41 §11.52 P0.5，2026-09-17）──
+          # 背景：crates/* lib 测试此前不在任何 GitHub Actions job（cargo --all-targets
+          # 只作用根包）。此 job 落地后，fast/slow/driver-e2e 三档任一被误删 = 红。
+          grep -q 'fast-crates:' .github/workflows/workspace-tests.yml \
+            || { echo "::error::workspace-tests.yml 缺 fast-crates job（crates/* lib 测试 PR 档）"; fail=1; }
+          grep -q 'slow-crates:' .github/workflows/workspace-tests.yml \
+            || { echo "::error::workspace-tests.yml 缺 slow-crates job（慢 I/O 大户 nightly 档）"; fail=1; }
+          grep -q 'driver-e2e:' .github/workflows/workspace-tests.yml \
+            || { echo "::error::workspace-tests.yml 缺 driver-e2e job（pgwire 三生态驱动 E2E）"; fail=1; }
+          grep -q 'test psycopg_e2e_tests' .github/workflows/workspace-tests.yml \
+            || { echo "::error::workspace-tests.yml driver-e2e 缺 psycopg_e2e_tests（真驱动栈回归线）"; fail=1; }
+          grep -q 'vector-corpus:' .github/workflows/workspace-tests.yml \
+            || { echo "::error::workspace-tests.yml 缺 vector-corpus job（SIFT10K recall + pgvector 断言，plan41 §11.52c）"; fail=1; }
+          grep -q 'test_sift1m' .github/workflows/workspace-tests.yml \
+            || { echo "::error::workspace-tests.yml vector-corpus 缺 test_sift1m（SIFT 真实分布召回门）"; fail=1; }
+          # 慢 crate 全集核对：tasks.json module_tests 组内每个 crate 必须出现在
+          # workspace-tests.yml（夜巡与 CI 两防线不允许一边有一边无）。
+          # grep 模式兼容两矩阵行格式：fast 裸列表 "- pks-common # 注释" /
+          # slow include 键值 "- crate: pks-bitcask"。
+          for c in $(python3 -c "import json; d=json.load(open('benches/tasks.json')); g=[x for x in d['groups'] if x['name']=='module_tests'][0]; print(' '.join(t['label'] for t in g['tasks'] if t['label'].startswith('pks-')))"); do
+            grep -Eq "^\s+- (crate: )?$c( |$)" .github/workflows/workspace-tests.yml \
+              || { echo "::error::workspace-tests.yml 矩阵缺 $c（夜巡 module_tests 有、CI 矩阵无——两防线漂移）"; fail=1; }
+          done
           # ── fuzz 矩阵完整（磁盘 target 必须进 CI 矩阵）──
           for t in $(ls fuzz/fuzz_targets/*.rs | xargs -n1 basename | sed 's/\.rs$//'); do
             grep -q "^\s*- $t$" .github/workflows/fuzz.yml \

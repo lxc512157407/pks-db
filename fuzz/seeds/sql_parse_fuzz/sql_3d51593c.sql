@@ -1,0 +1,1 @@
+SELECT * FROM values(1)

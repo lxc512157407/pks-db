@@ -1,0 +1,1 @@
+SELECT count(*) FROM booleans WHERE (nextval('s') > 0) IS TRUE

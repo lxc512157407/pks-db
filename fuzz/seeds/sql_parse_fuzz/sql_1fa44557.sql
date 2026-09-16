@@ -1,0 +1,1 @@
+select radians(45.0)

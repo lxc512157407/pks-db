@@ -1,0 +1,1 @@
+CREATE TABLE tbl(t ROW(t INTEGER) CHECK(tbl.t.t=42))

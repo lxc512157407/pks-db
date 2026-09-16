@@ -1,0 +1,1 @@
+SET tracked_metrics = ['optimizer.total_time']

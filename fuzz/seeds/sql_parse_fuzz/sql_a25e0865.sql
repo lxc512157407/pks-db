@@ -1,0 +1,1 @@
+SET explain_output='physical_only'

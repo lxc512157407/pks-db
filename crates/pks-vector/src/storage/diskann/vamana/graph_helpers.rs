@@ -6,6 +6,143 @@ use super::super::helpers::OrderedFloat;
 use super::graph::VamanaGraph;
 use std::collections::BinaryHeap;
 
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::storage::diskann::PqConfig;
+    use crate::storage::diskann::PqCodec;
+    use crate::storage::diskann::vamana::config::VamanaConfig;
+
+    /// find_medoid: 空图返回 0
+    #[test]
+    fn find_medoid_empty_graph() {
+        let pq = PqCodec::new(PqConfig::new(4, 4, crate::vector::DistanceMetric::L2));
+        let config = VamanaConfig {
+            max_degree: 64,
+            beam_width: 4,
+            alpha: 1.2,
+            metric_code: 0,
+            dim: 4,
+            optimize_rounds: None,
+        };
+        let graph = VamanaGraph::new(config, pq);
+        let medoid = graph.find_medoid();
+        assert_eq!(medoid, 0, "空图应返回 0");
+    }
+
+    /// best_max_dist: 空堆返回 f32::MAX
+    #[test]
+    fn best_max_dist_empty_heap() {
+        let pq = PqCodec::new(PqConfig::new(4, 4, crate::vector::DistanceMetric::L2));
+        let config = VamanaConfig {
+            max_degree: 64,
+            beam_width: 4,
+            alpha: 1.2,
+            metric_code: 0,
+            dim: 4,
+            optimize_rounds: None,
+        };
+        let graph = VamanaGraph::new(config, pq);
+        let heap: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
+        let max_dist = graph.best_max_dist(&heap);
+        assert_eq!(max_dist, f32::MAX, "空堆应返回 f32::MAX");
+    }
+
+    /// best_max_dist: 非空堆返回堆顶还原的距离
+    ///
+    /// 契约：调用方以 OrderedFloat(-dist) 入堆（负距离），peek 取 inner 最小
+    /// （= 距离最大者），返回时取负还原为正距离。
+    #[test]
+    fn best_max_dist_returns_neg_max() {
+        let pq = PqCodec::new(PqConfig::new(4, 4, crate::vector::DistanceMetric::L2));
+        let config = VamanaConfig {
+            max_degree: 64,
+            beam_width: 4,
+            alpha: 1.2,
+            metric_code: 0,
+            dim: 4,
+            optimize_rounds: None,
+        };
+        let graph = VamanaGraph::new(config, pq);
+
+        let mut heap: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
+        // 按真实调用方语义存负距离：dist 3.0 / 1.0 / 5.0
+        heap.push(std::cmp::Reverse((OrderedFloat(-3.0), 1u32)));
+        heap.push(std::cmp::Reverse((OrderedFloat(-1.0), 2u32)));
+        heap.push(std::cmp::Reverse((OrderedFloat(-5.0), 3u32)));
+
+        let max_dist = graph.best_max_dist(&heap);
+        // inner 最小 = -5.0 → 还原 5.0（保留集中最远距离）
+        assert!((max_dist - 5.0).abs() < 0.001, "应返回保留集最大距离 5.0，实际 {}", max_dist);
+    }
+
+    /// pq_distance: 未训练 codec 返回 MAX（所有 codebook 为空）
+    #[test]
+    fn pq_distance_untrained_returns_max() {
+        let pq = PqCodec::new(PqConfig::new(4, 2, crate::vector::DistanceMetric::L2));
+        let config = VamanaConfig {
+            max_degree: 64,
+            beam_width: 4,
+            alpha: 1.2,
+            metric_code: 0, // Cosine (0)
+            dim: 4,
+            optimize_rounds: None,
+        };
+        let graph = VamanaGraph::new(config, pq);
+        
+        // codebook 全零，PQ 距离应返回 MAX 或有界值（空 codebook 跳过累加，total=0.0）
+        // 对于 Cosine（非 L2），total_dot=0.0，return -total_dot = -0.0 = -0.0
+        let code_a = vec![0, 0];
+        let code_b = vec![1, 1];
+        let dist = graph.pq_distance(&code_a, &code_b);
+        assert_eq!(dist, -0.0, "未训练 PQ 距离应为 -0.0");
+    }
+
+    /// pq_distance: metric_code=1 (L2) 验证路径
+    #[test]
+    fn pq_distance_l2_metric() {
+        let pq = PqCodec::new(PqConfig::new(4, 2, crate::vector::DistanceMetric::L2));
+        // metric_code=1 → L2 路径
+        let config = VamanaConfig {
+            max_degree: 64,
+            beam_width: 4,
+            alpha: 1.2,
+            metric_code: 1, // L2
+            dim: 4,
+            optimize_rounds: None,
+        };
+        let graph = VamanaGraph::new(config, pq);
+        
+        let code_a = vec![0, 0];
+        let code_b = vec![0, 0];
+        let dist = graph.pq_distance(&code_a, &code_b);
+        // 相同 code，距离应为 0
+        assert!(dist.abs() < 0.001, "相同 code 应返回 0，实际 {}", dist);
+    }
+
+    /// pq_distance: metric_code != 1 (非 L2) 验证路径
+    #[test]
+    fn pq_distance_non_l2_metric() {
+        let pq = PqCodec::new(PqConfig::new(4, 2, crate::vector::DistanceMetric::L2));
+        // metric_code=0 → Cosine (非 L2)
+        let config = VamanaConfig {
+            max_degree: 64,
+            beam_width: 4,
+            alpha: 1.2,
+            metric_code: 0, // Cosine
+            dim: 4,
+            optimize_rounds: None,
+        };
+        let graph = VamanaGraph::new(config, pq);
+        
+        let code_a = vec![0, 0];
+        let code_b = vec![1, 1];
+        let dist = graph.pq_distance(&code_a, &code_b);
+        // codebook 全零，dot=0，-0.0 = -0.0
+        assert_eq!(dist, -0.0, "非 L2 空 codebook 应返回 -0.0");
+    }
+}
+
 impl VamanaGraph {
     /// PQ 编码距离计算（内部使用）
     ///

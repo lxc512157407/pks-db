@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,199,186.70,'qrodv',216,211.14,'hapey')

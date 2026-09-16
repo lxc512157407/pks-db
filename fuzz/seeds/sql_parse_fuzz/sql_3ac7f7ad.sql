@@ -1,0 +1,1 @@
+CREATE TABLE first_cp AS SELECT storage.checkpoint_latency AS latency FROM '{TEST_DIR}/cp_first.json'

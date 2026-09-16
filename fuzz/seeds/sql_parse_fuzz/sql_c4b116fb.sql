@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/test_index_fetch_new.db' AS db_v13 (STORAGE_VERSION 'v1.3.0')

@@ -1,0 +1,1 @@
+CREATE TRIGGER keep_trigger AFTER INSERT ON t1 INSERT INTO log_table VALUES (1)

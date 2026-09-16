@@ -1,0 +1,7 @@
+MERGE INTO target3 AS t
+USING (VALUES (1, 99)) AS s(id, val)
+ON t.id = s.id
+WHEN MATCHED THEN DO NOTHING
+WHEN NOT MATCHED BY SOURCE AND s.val > 50 THEN DELETE;
+----
+not found

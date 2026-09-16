@@ -1,0 +1,1 @@
+select variant_exists(j, ['a', 'b']) from (values ({'a': 1}::VARIANT), (NULL::VARIANT)) t(j)

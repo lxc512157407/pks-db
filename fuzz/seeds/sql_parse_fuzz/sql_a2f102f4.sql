@@ -1,0 +1,1 @@
+SELECT oid FROM pg_type WHERE typname = 'uuid' AND oid IS NOT NULL

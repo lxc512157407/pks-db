@@ -1,0 +1,1 @@
+SELECT compression FROM pragma_storage_info('t') WHERE column_name='a' AND compression='Uncompressed'

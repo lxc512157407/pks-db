@@ -1,0 +1,1 @@
+CREATE TABLE aux.t(a INTEGER)

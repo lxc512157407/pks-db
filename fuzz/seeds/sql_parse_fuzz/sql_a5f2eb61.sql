@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(14,351,546.98,'eupeo',50,659.29,'nmhqz')

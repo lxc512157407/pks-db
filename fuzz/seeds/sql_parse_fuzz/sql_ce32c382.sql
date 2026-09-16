@@ -1,0 +1,1 @@
+INSERT into tbl select '127.0.0.1'::INET

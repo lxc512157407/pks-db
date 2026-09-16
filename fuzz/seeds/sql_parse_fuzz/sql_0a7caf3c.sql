@@ -1,0 +1,1 @@
+create table tbl2 (my_struct STRUCT(a mood, b doom))

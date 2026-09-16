@@ -1,0 +1,1 @@
+select t, time_bucket('11 seconds'::interval, t, '08:08:10'::time) from times

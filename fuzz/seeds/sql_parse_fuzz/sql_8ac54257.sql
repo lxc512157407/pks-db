@@ -1,0 +1,1 @@
+select rtrim(b collate noaccent, '<>') from tbl order by all

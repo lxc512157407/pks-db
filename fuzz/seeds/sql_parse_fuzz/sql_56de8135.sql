@@ -1,0 +1,1 @@
+CREATE TABLE nfcstrings (s STRING)

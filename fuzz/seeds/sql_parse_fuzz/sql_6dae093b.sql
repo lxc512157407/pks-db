@@ -1,0 +1,1 @@
+SELECT * FROM test_structs WHERE i.a IS NULL

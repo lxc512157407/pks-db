@@ -1,0 +1,1 @@
+select w, t, time_bucket(w, t) from times

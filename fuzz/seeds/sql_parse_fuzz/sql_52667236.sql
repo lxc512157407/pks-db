@@ -1,0 +1,1 @@
+select histogram(name) from names

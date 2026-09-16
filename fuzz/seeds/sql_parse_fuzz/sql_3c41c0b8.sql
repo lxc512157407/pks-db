@@ -1,0 +1,1 @@
+SELECT SUM(i)={i} FROM little_tbl

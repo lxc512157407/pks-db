@@ -1,0 +1,1 @@
+SELECT decimal_average(v) FROM prices_with_null

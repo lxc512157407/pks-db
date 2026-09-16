@@ -1,0 +1,1 @@
+SELECT SUM( + + 8 ) + + 25 col2

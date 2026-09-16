@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "DECIMAL_STATS_OVERFLOW", "data": [{"col1": 1, "col2": "x"}]}

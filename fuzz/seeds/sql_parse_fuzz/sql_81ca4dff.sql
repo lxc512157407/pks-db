@@ -1,0 +1,1 @@
+SELECT + 13 * 97 - 97 * + 0 + + 22 + - CAST( + 47 AS SIGNED ) + 6 DIV - COALESCE ( COUNT( * ), - 63 )

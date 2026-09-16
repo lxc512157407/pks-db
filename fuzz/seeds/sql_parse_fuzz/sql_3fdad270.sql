@@ -1,0 +1,1 @@
+SELECT * ILIKE 'COL%' FROM integers

@@ -1,0 +1,1 @@
+INSERT INTO v0 (v4) VALUES (2), (1)

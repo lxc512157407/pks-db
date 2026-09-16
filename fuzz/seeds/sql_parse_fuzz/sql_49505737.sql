@@ -1,0 +1,1 @@
+CALL enable_profiling()

@@ -1,0 +1,1 @@
+COPY (select 'foo'::BLOB) TO '{TEST_DIR}/test.blob.gz' (FORMAT BLOB)

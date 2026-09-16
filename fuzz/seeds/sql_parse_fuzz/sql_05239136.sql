@@ -1,0 +1,1 @@
+SELECT s.approx_unique BETWEEN 1000 AND 10000 FROM (SELECT stats(v) s FROM c LIMIT 1)

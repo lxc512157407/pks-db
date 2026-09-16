@@ -1,0 +1,1 @@
+SELECT - + 33 / - 14 AS col2

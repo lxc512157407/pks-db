@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,25,51.71,'rabue',4,25.27,'jtiwl')

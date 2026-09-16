@@ -1,0 +1,1 @@
+SELECT * FROM varchars WHERE v = 'hello'

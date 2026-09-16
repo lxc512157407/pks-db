@@ -1,0 +1,1 @@
+SELECT ALL col2 + - CAST( NULL AS DECIMAL ) AS col1 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT nextafter('inf'::{type}, 'inf'::{type})

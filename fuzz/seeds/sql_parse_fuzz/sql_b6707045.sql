@@ -1,0 +1,1 @@
+SET allow_extensions_metadata_mismatch=true

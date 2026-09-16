@@ -1,0 +1,1 @@
+COPY origin_struct TO '{TEMP_DIR}/u_struct.parquet' (FORMAT PARQUET)

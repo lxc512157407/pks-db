@@ -1,0 +1,1 @@
+CREATE TABLE Product(DaysToManufacture int, StandardCost int)

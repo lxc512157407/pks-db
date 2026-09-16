@@ -1,0 +1,3 @@
+INSERT INTO test VALUES
+	(MAP {ROW(3,3): ROW(1, 1)}),
+	(MAP {ROW(4,4): ROW(2, 2)})

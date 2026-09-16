@@ -1,0 +1,1 @@
+COPY no_newline FROM '{DATA_DIR}/csv/test/no_newline.csv'

@@ -1,0 +1,1 @@
+SELECT ST_AsText('"POINT(9 9)"'::JSON::GEOMETRY)

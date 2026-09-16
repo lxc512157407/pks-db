@@ -1,0 +1,1 @@
+SELECT + 69 * + 37 + - COUNT ( * ) col0

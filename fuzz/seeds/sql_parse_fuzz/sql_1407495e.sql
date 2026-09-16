@@ -1,0 +1,1 @@
+CREATE TABLE bits(b BIT)

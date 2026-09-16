@@ -1,0 +1,1 @@
+SELECT * FROM pragma_storage_info('bp_tbl', loaded_segments_only=true)

@@ -1,0 +1,1 @@
+INSERT INTO t VALUES (-128), (127)

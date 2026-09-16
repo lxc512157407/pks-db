@@ -1,0 +1,1 @@
+SELECT + - CASE + 73 WHEN 53 THEN + 23 - + 64 END * + 61 AS col2

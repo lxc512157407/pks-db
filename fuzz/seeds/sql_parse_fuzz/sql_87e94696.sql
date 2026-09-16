@@ -1,0 +1,1 @@
+SELECT t2.a, t2.b, t2.c FROM t1 JOIN t2 USING(a,b,c)

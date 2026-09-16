@@ -1,0 +1,7 @@
+PREPARE q3 AS SELECT ? = ANY (
+  SELECT t1.c0
+  FROM t1
+  WHERE t1.c0 = ALL (SELECT t1.c0 FROM t1 ORDER BY t1.c0 LIMIT ?)
+  ORDER BY t1.c0
+  LIMIT ?
+)

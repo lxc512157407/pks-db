@@ -1,0 +1,4 @@
+CREATE TABLE d(
+  d1 VARCHAR,
+  d2 VARCHAR,
+)

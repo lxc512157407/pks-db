@@ -1,0 +1,1 @@
+select column_name, is_generated from information_schema.columns where table_name = 't' order by ordinal_position

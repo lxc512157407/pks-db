@@ -1,0 +1,1 @@
+CREATE TEMP TABLE j1(x json)

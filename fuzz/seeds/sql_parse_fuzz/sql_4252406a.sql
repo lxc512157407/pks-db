@@ -1,0 +1,1 @@
+SELECT * FROM repeat(blob '\x00\x00hello', 2)

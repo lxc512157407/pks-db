@@ -1,0 +1,1 @@
+SELECT count(*) FROM events WHERE payload.meta.ts >= TIMESTAMP '2099-01-01'

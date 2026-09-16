@@ -1,0 +1,1 @@
+SET force_variant_shredding = getvariable('my_type')

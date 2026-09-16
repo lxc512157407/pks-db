@@ -1,0 +1,7 @@
+SELECT id, grp, ts
+FROM lm_test
+WHERE grp = 1
+  AND ts >= TIMESTAMP '2024-01-01'
+  AND ts < TIMESTAMP '2024-07-01'
+ORDER BY ts
+LIMIT 3

@@ -1,0 +1,1 @@
+SELECT typeof(NULL::INTEGER ARRAY[3][2])

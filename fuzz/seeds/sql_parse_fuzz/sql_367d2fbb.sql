@@ -1,0 +1,1 @@
+SELECT JSON_MERGE_PATCH('[1, 2]', '[true, false]')

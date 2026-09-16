@@ -1,0 +1,1 @@
+select json_structure('[true,null,false,1]')

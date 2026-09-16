@@ -1,0 +1,1 @@
+insert or replace into tbl values (5,2), (10,1)

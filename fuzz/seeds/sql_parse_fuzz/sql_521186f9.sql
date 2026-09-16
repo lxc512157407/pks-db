@@ -1,0 +1,1 @@
+SELECT * FROM decimals WHERE d='0.1'::DECIMAL(9,5)

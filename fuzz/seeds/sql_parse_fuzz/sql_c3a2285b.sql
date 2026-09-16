@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,330,205.15,'lcdsq',533,242.75,'otuhr')

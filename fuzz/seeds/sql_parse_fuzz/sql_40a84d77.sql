@@ -1,0 +1,1 @@
+SELECT MIN( 84 ) AS col2

@@ -1,0 +1,1 @@
+SELECT corr(d, d+1) FROM dummy

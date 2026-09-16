@@ -1,0 +1,1 @@
+INSERT INTO minimal_tbl VALUES (42)

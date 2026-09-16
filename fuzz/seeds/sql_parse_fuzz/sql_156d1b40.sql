@@ -1,0 +1,1 @@
+select REPLACE(b, 'Ä', '--') FROM strings

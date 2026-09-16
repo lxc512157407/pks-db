@@ -1,0 +1,1 @@
+SELECT a, __mark_join_marker FROM t1 JOIN BY (TYPE mark_join) t2 ON (a = b) ORDER BY a NULLS LAST

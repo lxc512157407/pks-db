@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM glob('{TEST_DIR}/attach_no_wal_{cipher}.db.wal')

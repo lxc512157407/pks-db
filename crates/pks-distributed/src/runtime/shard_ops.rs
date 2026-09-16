@@ -2,6 +2,163 @@ use super::DistributedRuntime;
 use crate::error::PksResult;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::distributed::TestStorage;
+    use crate::distributed::hlc::HlcClock;
+    use crate::distributed::transport::PassthroughTransport;
+    use crate::distributed::transport::ReplicationTransport;
+    use crate::distributed::types::NodeId;
+    use crate::storage::pks_backend::StorageBackend;
+
+    /// 构造无 shard_router/rpc 的单节点 Runtime（split/rebalance/merge 会报错）
+    fn runtime_no_shard_deps() -> Arc<DistributedRuntime> {
+        Arc::new(
+            DistributedRuntime::builder()
+                .config(crate::distributed::types::ClusterConfig::single_node())
+                .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+                .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+                .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+                .build(),
+        )
+    }
+
+    /// split_shards 缺少 shard_router → 错误
+    #[test]
+    fn split_shards_requires_shard_router() {
+        let rt = runtime_no_shard_deps();
+        let err = rt.split_shards(&["t1".into()]).unwrap_err();
+        assert!(
+            err.to_string().contains("shard_router"),
+            "应报 shard_router 缺失: {}",
+            err
+        );
+    }
+
+    /// split_shards 仅有 router 缺少 rpc → 错误
+    #[test]
+    fn split_shards_requires_rpc() {
+        use crate::distributed::shard_router::{ShardConfig, ShardRouter, build_default_shard_map};
+        use crate::distributed::types::NodeAddr;
+        use std::net::SocketAddr;
+
+        let nodes = vec![NodeAddr {
+            id: NodeId::new(1),
+            rpc_addr: "127.0.0.1:8001".parse::<SocketAddr>().unwrap(),
+            internal_addr: None,
+            rack_id: None,
+        }];
+        let config = Arc::new(ShardConfig::default());
+        let shard_map = build_default_shard_map(4, &nodes, 3);
+        let router = Arc::new(ShardRouter::new(config, shard_map, Vec::new()));
+
+        let rt = Arc::new(
+            DistributedRuntime::builder()
+                .config(crate::distributed::types::ClusterConfig::single_node())
+                .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+                .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+                .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+                .shard_router(router)
+                .build(),
+        );
+        let err = rt.split_shards(&["t1".into()]).unwrap_err();
+        assert!(
+            err.to_string().contains("rpc") || err.to_string().contains("需要 rpc"),
+            "应报 rpc_client 缺失: {}",
+            err
+        );
+    }
+
+    /// rebalance_shards 缺少 shard_router → 错误
+    #[test]
+    fn rebalance_requires_shard_router() {
+        let rt = runtime_no_shard_deps();
+        let err = rt.rebalance_shards(4, &["t1".into()]).unwrap_err();
+        assert!(
+            err.to_string().contains("shard_router"),
+            "应报 shard_router 缺失: {}",
+            err
+        );
+    }
+
+    /// merge_shards 缺少 shard_router → 错误
+    #[test]
+    fn merge_requires_shard_router() {
+        let rt = runtime_no_shard_deps();
+        let err = rt.merge_shards(&["t1".into()]).unwrap_err();
+        assert!(
+            err.to_string().contains("shard_router"),
+            "应报 shard_router 缺失: {}",
+            err
+        );
+    }
+
+    /// install_split_trigger: 安装后 split_trigger 不为 None
+    #[test]
+    fn split_trigger_install() {
+        use crate::distributed::shard_router::{ShardConfig, ShardRouter, build_default_shard_map};
+        use crate::distributed::types::NodeAddr;
+        use std::net::SocketAddr;
+
+        let nodes = vec![NodeAddr {
+            id: NodeId::new(1),
+            rpc_addr: "127.0.0.1:8001".parse::<SocketAddr>().unwrap(),
+            internal_addr: None,
+            rack_id: None,
+        }];
+        let config = Arc::new(ShardConfig::default());
+        let shard_map = build_default_shard_map(4, &nodes, 3);
+        let router = Arc::new(ShardRouter::new(config, shard_map, Vec::new()));
+
+        let rt = Arc::new(
+            DistributedRuntime::builder()
+                .config(crate::distributed::types::ClusterConfig::single_node())
+                .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+                .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+                .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+                .shard_router(router)
+                .build(),
+        );
+
+        assert!(rt.split_trigger.lock().is_none(), "初始 split_trigger 为 None");
+        rt.install_split_trigger();
+        assert!(rt.split_trigger.lock().is_some(), "install_split_trigger 后应为 Some");
+    }
+
+    /// install_rebalance_trigger: 安装后 rebalance_trigger 不为 None
+    #[test]
+    fn rebalance_trigger_install() {
+        use crate::distributed::shard_router::{ShardConfig, ShardRouter, build_default_shard_map};
+        use crate::distributed::types::NodeAddr;
+        use std::net::SocketAddr;
+
+        let nodes = vec![NodeAddr {
+            id: NodeId::new(1),
+            rpc_addr: "127.0.0.1:8001".parse::<SocketAddr>().unwrap(),
+            internal_addr: None,
+            rack_id: None,
+        }];
+        let config = Arc::new(ShardConfig::default());
+        let shard_map = build_default_shard_map(4, &nodes, 3);
+        let router = Arc::new(ShardRouter::new(config, shard_map, Vec::new()));
+
+        let rt = Arc::new(
+            DistributedRuntime::builder()
+                .config(crate::distributed::types::ClusterConfig::single_node())
+                .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+                .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+                .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+                .shard_router(router)
+                .build(),
+        );
+
+        assert!(rt.rebalance_trigger.lock().is_none(), "初始 rebalance_trigger 为 None");
+        rt.install_rebalance_trigger();
+        assert!(rt.rebalance_trigger.lock().is_some(), "install_rebalance_trigger 后应为 Some");
+    }
+}
+
 impl DistributedRuntime {
     // ─── 动态分片分裂/重平衡（2026-08-06 接线） ─────────────────────────
 

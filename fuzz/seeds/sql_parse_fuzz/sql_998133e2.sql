@@ -1,0 +1,1 @@
+create table aggr2(v2 decimal(10, 2)[])

@@ -1,0 +1,1 @@
+INSERT INTO table1 VALUES (1, 1, -3) RETURNING a + b + c

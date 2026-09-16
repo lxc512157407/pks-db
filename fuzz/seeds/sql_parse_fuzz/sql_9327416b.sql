@@ -1,0 +1,1 @@
+INSERT INTO store VALUES ('ought', 'Unknown', 1)

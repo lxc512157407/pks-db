@@ -1,0 +1,1 @@
+SELECT COUNT(*), SUM(x) FROM other_tbl

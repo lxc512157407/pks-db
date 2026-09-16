@@ -1,0 +1,1 @@
+select count(*) from duckdb_table_sample('integral_samples') where b NOT null

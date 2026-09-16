@@ -1,0 +1,1 @@
+{"operation": "aggregate", "table": "ITEM", "filters": {}, "fields": {"*": []}, "aggregate": {"aggregates": [{"function": "count", "field": "col1"}], "group_by": ["col2"]}}

@@ -1,0 +1,1 @@
+{"operation": "aggregate", "table": "R2L3R4L5I4I2L3V", "filters": {}, "fields": {"*": []}, "aggregate": {"aggregates": [{"function": "count", "field": "col1"}], "group_by": ["col2"]}}

@@ -1,0 +1,1 @@
+select * from tbl where str not in ('abcde')

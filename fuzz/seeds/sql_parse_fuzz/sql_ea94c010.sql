@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,95,13.11,'sqgaz',81,29.72,'svwwe')

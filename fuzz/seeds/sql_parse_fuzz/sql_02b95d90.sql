@@ -1,0 +1,1 @@
+DELETE FROM p WHERE i % 2 = 0

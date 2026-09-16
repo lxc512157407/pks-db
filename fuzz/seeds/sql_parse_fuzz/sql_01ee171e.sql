@@ -1,0 +1,1 @@
+SELECT key::VARCHAR, value::VARCHAR FROM (SELECT unnest(parquet_kv_metadata, recursive:=True) FROM parquet_full_metadata('{TEST_DIR}/kv_metadata_test.parquet'))

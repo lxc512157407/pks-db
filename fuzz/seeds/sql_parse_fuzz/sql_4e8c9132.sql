@@ -1,0 +1,1 @@
+INSERT INTO b(i) SELECT {'b': 12}

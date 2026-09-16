@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,8,13.82,'nyidc',27,38.36,'nkmhv')

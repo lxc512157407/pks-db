@@ -1,0 +1,1 @@
+CREATE TABLE test (i INTEGER, j INTEGER, d TEXT)

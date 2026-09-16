@@ -1,0 +1,188 @@
+# Workspace crate tests CI（plan41 §11.52 挂账 P0.5，2026-09-17 落地）
+#
+# 背景：ci.yml:116 `cargo test --all-targets` 只作用根包 pks-db（cargo 语义，
+# workspace 成员需 -p/--workspace），crates/* 近几轮 +2000 lib 测试不在任何
+# GitHub Actions job——回归锁挂在防线外（夜巡 module_tests 组 2026-09-17
+# 已扩到 12 crate 补了夜间防线，本 job 补 PR 即时反馈）。
+#
+# 分层（按 §11.46 实测耗时口径）：
+# - fast（PR 每 push 跑）：秒级~百秒级轻量 crate；
+# - slow（nightly 档）：慢 I/O 大户（bitcask 815s / vector 1370s 级 / mcp 628s
+#   / datafusion 1200s 级），PR 跑会拖垮流水线时长预算；
+# - driver-e2e（PR 跑）：pgwire 三生态驱动 E2E——psycopg/python runner 原生，
+#   jdbc/go 环境缺失自动 skip（测试自身环境门控），pgwire 面（encode 47 测试）
+#   需 --features pg-wire。
+name: Workspace Tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    # 每日 03:30 UTC（夜巡本机档之后的空档，避免与本机夜巡结论撞车）
+    - cron: '30 3 * * *'
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: workspace-tests-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── 轻量 crate 矩阵（PR 即时反馈档）──
+  fast-crates:
+    name: crate (${{ matrix.crate }})
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate:
+          - pks-common        # 531 测试，秒级
+          - pks-auth          # 137 默认面（crypto-gm 面 158 归 slow-crates）
+          - pks-protocol      # 118
+          - pks-hooks         # 17
+          - pks-plugin-core   # 3
+          - pks-obs           # 88
+          - pks-fulltext      # 69
+          - pks-spatial       # 55
+          - pks-matview       # 28
+          - pks-ai            # 24
+          - pks-learned-index # 184
+          - pks-approx        # 71
+          - pks-config
+          - pks-loom-models   # std 转发档（loom 枚举档在 ci.yml 独立 job）
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run lib tests
+        run: cargo test --lib -p ${{ matrix.crate }} -- --test-threads=2
+
+  # ── 慢 I/O 大户 + 重 feature 面（nightly 档；PR 只验证编译防漂移）──
+  slow-crates:
+    name: crate nightly (${{ matrix.crate }})
+    if: github.event_name == 'schedule'
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - crate: pks-bitcask        # 884 测试 815s（+crypto-gm 面 948）
+            features: ""
+          - crate: pks-storage        # 808 测试
+            features: ""
+          - crate: pks-mcp            # 790 测试 628s
+            features: ""
+          - crate: pks-datafusion     # 慢 I/O；不叠 sql-compat（同事 WIP 域口径）
+            features: ""
+          - crate: pks-sql-compat
+            features: ""
+          - crate: pks-executor       # 639 测试（12 ignored pre-existing）
+            features: ""
+          - crate: pks-engine         # 301 测试 2992s——最重，timeout 上限
+            features: ""
+          - crate: pks-distributed
+            features: ""
+          - crate: pks-crypto         # crypto-gm 全量 697
+            features: "--features crypto-gm"
+          - crate: pks-graph          # 271
+            features: ""
+          - crate: pks-pgwire         # pg-wire 面 47
+            features: "--features pg-wire"
+          - crate: pks-vector         # vector-search 面 900+
+            features: "--features vector-search"
+          - crate: pks-auth           # crypto-gm 面 158（默认面 137 已在 fast 档）
+            features: "--features crypto-gm"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run lib tests (slow I/O / feature 面)
+        run: cargo test --lib -p ${{ matrix.crate }} ${{ matrix.features }} -- --test-threads=2
+
+  # PR 档：慢 crate 只做编译验证（零漂移防线，不占时长预算）。
+  # 范围口径：--lib（根包 950 个集成测试二进制 ci.yml:116 --all-targets 已覆盖，
+  # 此处边际价值 = 成员 crate lib 面）+ --exclude pks-db-fuzz（fuzz 是 workspace
+  # 成员但 target 依赖 libfuzzer-sys/nightly 工具链，PR stable 档不编——
+  # fuzz 编译验证归 fuzz.yml setup-and-validate job）。
+  slow-crates-compile:
+    name: crate compile (PR guard)
+    if: github.event_name != 'schedule'
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compile workspace lib test targets (default)
+        run: cargo test --workspace --exclude pks-db-fuzz --lib --no-run -- --test-threads=2
+      - name: Compile feature-gated test surfaces
+        run: |
+          cargo test -p pks-bitcask --lib --no-run --features crypto-gm
+          cargo test -p pks-crypto --lib --no-run --features crypto-gm
+          cargo test -p pks-vector --lib --no-run --features vector-search
+          cargo test -p pks-pgwire --lib --no-run --features pg-wire
+
+  # ── pgwire 三生态驱动 E2E（PR 档）──
+  # psycopg（python3 + pip psycopg[binary]，runner 原生）真跑；
+  # jdbc（需 WSL JDK）/go（需宿主 Go）环境缺失自动 skip——测试自身环境门控，
+  # 不 FAIL。pgwire_dml/matrix 裸协议面顺带收编（--features pg-wire）。
+  driver-e2e:
+    name: pgwire driver E2E (psycopg/jdbc/go)
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install psycopg3
+        run: pip install "psycopg[binary]"
+      - name: psycopg E2E (真实驱动栈)
+        run: cargo test --features pg-wire --test psycopg_e2e_tests -- --test-threads=1
+      - name: JDBC E2E (环境缺失自动 skip)
+        run: cargo test --features pg-wire --test jdbc_e2e_tests -- --test-threads=1
+      - name: Go lib/pq E2E (环境缺失自动 skip)
+        run: cargo test --features pg-wire --test go_e2e_tests -- --test-threads=1
+      - name: pgwire protocol matrix (encode/dml/classify 47+)
+        run: |
+          cargo test --features pg-wire --test pgwire_dml_tests -- --test-threads=2
+          cargo test --features pg-wire --test pgwire_matrix_tests -- --test-threads=2
+
+  # ── 向量语料常驻回归（weekly 档，plan41 §11.52 P1 挂账清偿）──
+  # SIFT1M（texmex IRISA，L2 口径）真实分布召回率门 + pgvector 数值断言集。
+  # 语料 161MB tar 只含数据（非代码），runner 每次拉取（缓存不了 rust-cache）；
+  # SIFT1M_MAX_BASE=10000 截断冒烟（本地实测 3.3s，recall 100%，门 >80%——
+  # 真值过滤到截断域内，测索引质量不受截断失真）。全量 1M 档留本机 bench。
+  # pgvector_distance（已知答案 L2/IP/cosine）零数据依赖，顺带收编。
+  vector-corpus:
+    name: vector corpus gate (SIFT10K + pgvector)
+    if: github.event_name == 'schedule'
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch SIFT1M corpus (texmex ftp → https 镜像)
+        run: |
+          mkdir -p corpus-sift1m
+          # texmex ftp 无 https；用 Deep1B 官网 https 镜像同语料（ann-benchmarks SIFT1M 同源）
+          curl -fsSL --retry 3 -o sift.tar.gz \
+            https://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz \
+            || curl -fsSL --retry 3 -o sift.tar.gz \
+            "ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz"
+          tar -xzf sift.tar.gz -C corpus-sift1m --strip-components=1
+          ls -la corpus-sift1m/
+      - name: SIFT10K recall gate (HNSW recall@10 > 80%)
+        env:
+          SIFT1M_DIR: ${{ github.workspace }}/corpus-sift1m
+          SIFT1M_MAX_BASE: "10000"
+        run: cargo test -p pks-vector --features vector-search --lib test_sift1m -- --nocapture --test-threads=1
+      - name: pgvector known-answer assertions (L2/IP/cosine)
+        run: cargo test -p pks-vector --features vector-search --lib pgvector -- --test-threads=2

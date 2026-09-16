@@ -1,0 +1,1 @@
+SELECT count(*) FROM '{TEST_DIR}/list_contains_row_group_pruning.parquet' WHERE list_contains(l, 3000)

@@ -1,0 +1,1 @@
+INSERT INTO tab2 SELECT * FROM tab0

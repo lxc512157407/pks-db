@@ -1,0 +1,1 @@
+SELECT ALL - col1 + tab1.col1 * - 82 * + ( tab1.col1 ) AS col0 FROM tab1

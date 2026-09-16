@@ -1,0 +1,1 @@
+create table a (a string, b mood)

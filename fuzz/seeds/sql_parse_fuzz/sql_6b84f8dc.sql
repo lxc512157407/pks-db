@@ -1,0 +1,1 @@
+COMMENT ON COLUMN v.vi IS 'local view column comment'

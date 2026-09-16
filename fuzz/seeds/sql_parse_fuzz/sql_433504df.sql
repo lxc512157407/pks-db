@@ -1,0 +1,1 @@
+CREATE TABLE log1b(i INT)

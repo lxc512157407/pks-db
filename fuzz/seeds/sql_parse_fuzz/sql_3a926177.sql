@@ -1,0 +1,1 @@
+select a, b from tbl {table_alias}(e, c, b, d, a)

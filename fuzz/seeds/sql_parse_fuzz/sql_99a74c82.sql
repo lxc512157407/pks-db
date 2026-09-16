@@ -1,0 +1,1 @@
+INSERT INTO students VALUES (1, 'Mark', 'CS', 2017)

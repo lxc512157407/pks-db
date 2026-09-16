@@ -1,0 +1,1 @@
+CREATE TYPE "select" AS ENUM('x', 'y', 'z')

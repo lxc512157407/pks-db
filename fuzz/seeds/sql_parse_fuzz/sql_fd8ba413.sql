@@ -1,0 +1,1 @@
+SELECT median(r::decimal(10,2))::VARCHAR FROM quantile

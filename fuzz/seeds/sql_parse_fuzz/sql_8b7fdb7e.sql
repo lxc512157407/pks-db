@@ -1,0 +1,1 @@
+SELECT - CASE + 23 WHEN + - 51 THEN + 13 ELSE NULL END * 41 + - 86 * 9 + - 51 AS col0

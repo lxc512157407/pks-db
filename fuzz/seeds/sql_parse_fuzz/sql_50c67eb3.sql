@@ -1,0 +1,1 @@
+CREATE TABLE pair_right_corr_outer_l(a INTEGER)

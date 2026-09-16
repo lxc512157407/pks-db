@@ -1,0 +1,1 @@
+COPY (SELECT 1 AS id, 7 AS part) TO '{TEST_DIR}/prune_all' (FORMAT parquet, PARTITION_BY (part))

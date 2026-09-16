@@ -1,0 +1,1 @@
+SELECT COUNT(i) - (CASE WHEN {i}==7 THEN 1 ELSE 0 END) FROM t{i}

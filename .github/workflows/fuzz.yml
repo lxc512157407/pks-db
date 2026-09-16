@@ -7,6 +7,14 @@
 # - 删除 coverage-guided-fuzz job：target 同样不存在 + || true ×2，纯装饰
 # - smoke run 接上定义了但从未使用的 FUZZ_TIME（-max_total_time），避免烧满 60min job timeout
 # - 种子语料签入 fuzz/seeds/<target>/（运行前拷入 corpus），不再每次从空 corpus 冷启动
+# 2026-09-17 深跑实效化 + corpus 接力：
+# - deep-fuzz 的 -runs=100000 是执行次数上限（parser 类 target 每秒数千次，
+#   100k 次几十秒~几分钟自停），120min timeout 从未约束到它——改 -max_total_time
+#   真正吃满时间预算
+# - smoke/deep 跑前 download 上次 run 的 corpus artifact 合并（接力），不再每次
+#   只从签入 seeds 冷启动；首跑/过期时 continue-on-error 跳过
+# - deep-fuzz 独立 concurrency 组：原与 push 共组 + cancel-in-progress: true，
+#   周日深跑中途任何 push 都会把它 cancel 掉——深跑从未跑完过的第三个原因
 name: Fuzz Testing
 
 on:
@@ -23,7 +31,7 @@ env:
   CARGO_TERM_COLOR: always
   # 限制模糊测试运行时间（CI资源限制）
   FUZZ_TIME: 60  # 秒（smoke 每 target 上限）
-  FUZZ_ITERATIONS: 100000
+  DEEP_FUZZ_TIME: 5400  # 秒（周度深跑每 target：90min，job timeout 150min 含构建）
 
 concurrency:
   group: ci-${{ github.repository }}-${{ github.ref }}
@@ -108,6 +116,24 @@ jobs:
       - name: Setup fuzz environment
         run: bash scripts/setup-fuzz.sh
 
+      - name: Restore corpus from last successful run
+        # corpus 接力：下载上次 run 的 corpus artifact 合并后再跑，避免每次从
+        # seeds 冷启动重建旧覆盖。artifact 过期(7天)/首跑/无此 target 时跳过。
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p fuzz/corpus/${{ matrix.target }}
+          RUN_ID=$(gh run list --workflow fuzz.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ -n "$RUN_ID" ] && [ "$RUN_ID" != "null" ]; then
+            gh run download "$RUN_ID" --name "fuzz-corpus-${{ matrix.target }}" \
+              -D "fuzz/corpus/${{ matrix.target }}" \
+              && echo "relayed corpus: $(ls fuzz/corpus/${{ matrix.target }} | wc -l) files" \
+              || echo "no artifact in run $RUN_ID, cold start"
+          else
+            echo "no previous successful run, cold start"
+          fi
+
       - name: Seed corpus from fuzz/seeds/
         run: |
           mkdir -p fuzz/corpus/${{ matrix.target }}
@@ -138,14 +164,21 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # 周日深度模糊测试：全部 10 个真实 target × ASan（阻断级，无 || true）。
+  # 周日深度模糊测试：全部 32 个真实 target × ASan（阻断级，无 || true）。
   # 不用 MSan：Rust std 未提供 MSan-instrumented 标准库，GH runner 上不可靠。
+  # 2026-09-17 实效化修复：
+  # - 独立 concurrency 组（与 push/schedule smoke 分开），避免周日深跑中途被 push cancel
+  # - -max_total_time=90min 真正跑满 90 分钟（之前 -runs=100000 几十秒~几分钟自停）
+  # - 跑前合并上次周日深跑的 corpus artifact 接力
   deep-fuzz:
     name: Deep Fuzz (Scheduled, ASan)
     if: github.event_name == 'schedule'
-    timeout-minutes: 120
+    timeout-minutes: 150
     runs-on: ubuntu-latest
     needs: setup-and-validate
+    concurrency:
+      group: deep-fuzz-${{ github.repository }}-${{ github.run_id }}
+      cancel-in-progress: false  # 深度测试不中途打断
     strategy:
       fail-fast: false
       matrix:
@@ -196,6 +229,24 @@ jobs:
       - name: Setup fuzz environment
         run: bash scripts/setup-fuzz.sh
 
+      - name: Restore corpus from last deep-fuzz run
+        # deep-fuzz 接力：下载上次周日成功 deep-run 的 corpus artifact 合并。
+        # 首跑/无 artifact 时跳过（continue-on-error）。
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p fuzz/corpus/${{ matrix.target }}
+          RUN_ID=$(gh run list --workflow fuzz.yml --status success --json databaseId --jq '.[] | select(.name | contains("deep-fuzz")) | .databaseId' | head -1)
+          if [ -n "$RUN_ID" ]; then
+            gh run download "$RUN_ID" --name "fuzz-results-${{ matrix.target }}" \
+              -D "fuzz/corpus/${{ matrix.target }}" \
+              && echo "relayed deep corpus: $(ls fuzz/corpus/${{ matrix.target }} | wc -l) files" \
+              || echo "no deep corpus artifact in run $RUN_ID"
+          else
+            echo "no previous deep-fuzz run, cold start"
+          fi
+
       - name: Seed corpus from fuzz/seeds/
         run: |
           mkdir -p fuzz/corpus/${{ matrix.target }}
@@ -209,7 +260,7 @@ jobs:
           cargo fuzz run ${{ matrix.target }} \
             --sanitizer address \
             -timeout=30 \
-            -runs=${{ env.FUZZ_ITERATIONS }} \
+            -max_total_time=${{ env.DEEP_FUZZ_TIME }} \
             fuzz/corpus/${{ matrix.target }}
 
       - name: Upload fuzz results

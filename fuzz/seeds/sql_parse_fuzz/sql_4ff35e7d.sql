@@ -1,0 +1,1 @@
+SELECT ALL col2 * 24 / col0 + col1 * - 3 AS col2 FROM tab0

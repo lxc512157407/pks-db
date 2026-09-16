@@ -1,0 +1,1 @@
+SELECT interval 2 minutes, interval 2 minute

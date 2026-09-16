@@ -1,0 +1,1 @@
+SELECT person_mood in ('sad') FROM person_pet_den

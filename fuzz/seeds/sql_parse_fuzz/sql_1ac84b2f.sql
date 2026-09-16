@@ -1,0 +1,1 @@
+DROP TRIGGER schema_trigger ON my_schema.t2

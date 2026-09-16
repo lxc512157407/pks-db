@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/alter_column.db'

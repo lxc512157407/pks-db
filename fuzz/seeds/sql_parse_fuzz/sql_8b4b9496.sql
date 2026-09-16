@@ -1,0 +1,1 @@
+SELECT json_deep_merge('[1, 2]', '{"id": 47}')

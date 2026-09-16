@@ -1,0 +1,1 @@
+SELECT * FROM tab0 WHERE NOT - - col0 BETWEEN + col1 / col2 AND + + 84

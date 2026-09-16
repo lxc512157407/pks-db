@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT idx_col FROM tbl WHERE idx_col = 10

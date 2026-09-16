@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,802,855.92,'gibuv',29,530.2,'zaxmq')

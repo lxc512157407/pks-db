@@ -1,0 +1,1 @@
+SELECT levenshtein(s, 'hallo') FROM strings ORDER BY s

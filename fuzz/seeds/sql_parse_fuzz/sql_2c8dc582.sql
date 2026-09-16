@@ -1,0 +1,1 @@
+SELECT total_profit FROM unit

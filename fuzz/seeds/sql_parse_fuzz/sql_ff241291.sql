@@ -1,0 +1,3 @@
+CHECKPOINT
+----
+Cannot CHECKPOINT

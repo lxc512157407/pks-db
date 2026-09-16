@@ -1,0 +1,2 @@
+INSERT INTO pkt2 VALUES (101, 1000);
+----

@@ -1,0 +1,4 @@
+EXPLAIN
+SELECT i, LEAD(i, 2) OVER() AS i1
+FROM range(3000) tbl(i)
+WHERE i % 2048 = 0

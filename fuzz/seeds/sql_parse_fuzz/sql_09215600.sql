@@ -1,0 +1,1 @@
+DESCRIBE select 42 AS a

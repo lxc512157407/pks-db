@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/file.parquet' AS attached_parquet

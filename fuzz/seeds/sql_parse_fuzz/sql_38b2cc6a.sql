@@ -1,0 +1,1 @@
+INSERT INTO bigints VALUES ([-1, -2, -3])

@@ -1,0 +1,1 @@
+UPDATE album SET artistid=5, albumname='D' WHERE albumcover='B_cover'

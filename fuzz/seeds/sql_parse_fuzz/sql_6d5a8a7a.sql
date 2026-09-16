@@ -1,0 +1,1 @@
+SELECT count(n) FROM '{TEST_DIR}/all_null.parquet'

@@ -1,0 +1,1 @@
+INSERT INTO db2.s1.t SELECT c * 2 FROM db1.s1.t

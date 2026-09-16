@@ -1,0 +1,1 @@
+CREATE TABLE tag(id int, name string, subclassof int)

@@ -1,0 +1,1 @@
+SELECT a.* EXCLUDE(i) FROM test

@@ -1,0 +1,2 @@
+SELECT (SELECT s) AS c1 FROM collate_test ORDER BY c11 COLLATE NOCASE;
+----

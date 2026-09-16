@@ -1,0 +1,1 @@
+select json_contains('[1, 2]', '[]')

@@ -1,0 +1,1 @@
+CREATE TABLE t2b (id INTEGER)

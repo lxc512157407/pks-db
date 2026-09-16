@@ -1,0 +1,1 @@
+select REVERSE(a) FROM strings WHERE b IS NOT NULL

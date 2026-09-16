@@ -1,0 +1,1 @@
+select list_sort({f}(l1, l2)) from list_data

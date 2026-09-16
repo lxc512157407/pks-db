@@ -1,0 +1,1 @@
+SELECT * FROM '{TEST_DIR}/compress_level2.parquet'

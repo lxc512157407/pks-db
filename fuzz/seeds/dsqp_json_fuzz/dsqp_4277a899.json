@@ -1,0 +1,1 @@
+{"operation": "select", "table": "TEST_SLEEP_TABLE", "filters": {}, "fields": {"*": []}}

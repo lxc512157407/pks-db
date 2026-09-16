@@ -1,0 +1,1 @@
+create table test(json varchar, query varchar)

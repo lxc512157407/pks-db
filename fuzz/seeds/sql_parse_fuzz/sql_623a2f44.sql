@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,204,185.91,'qsfoj',198,190.6,'wrsgo')

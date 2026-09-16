@@ -1,0 +1,6 @@
+WITH t AS MATERIALIZED (
+	SELECT * FROM cte_order_left
+	UNION ALL
+	SELECT * FROM cte_order_right
+)
+SELECT i FROM t LIMIT 5 OFFSET 5000

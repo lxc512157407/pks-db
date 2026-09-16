@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,2155,458.4,'uzgyn',7070,3070.26,'noujm')

@@ -1,0 +1,1 @@
+SELECT 'ababac' ILIKE '%%%a%%%b%%a%b%%%%%a%c%%'

@@ -1,0 +1,1 @@
+select bar(null, 0, 10)

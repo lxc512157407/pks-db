@@ -1,0 +1,1 @@
+PREPARE v1 AS SELECT * FROM integers WHERE i = $1

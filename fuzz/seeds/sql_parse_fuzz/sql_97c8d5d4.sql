@@ -1,0 +1,5 @@
+CREATE TABLE coll (
+	g1 AS (x),
+	g2 AS (x),
+	x VARCHAR COLLATE NOCASE
+)

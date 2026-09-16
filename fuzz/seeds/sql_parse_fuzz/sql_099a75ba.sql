@@ -1,0 +1,1 @@
+INSERT INTO test SELECT case when i%25=0 then false else true end FROM range(0,10000) tbl(i)

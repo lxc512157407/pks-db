@@ -1,0 +1,1 @@
+EXPLAIN SELECT g, mode(x) AS m FROM t GROUP BY g HAVING m > 20000

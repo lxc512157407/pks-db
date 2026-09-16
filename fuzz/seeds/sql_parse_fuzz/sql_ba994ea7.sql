@@ -1,0 +1,1 @@
+SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::INT, all_flat={flatten}) t(n)

@@ -1,0 +1,1 @@
+SELECT min(NULL::varchar) EXPORT_STATE

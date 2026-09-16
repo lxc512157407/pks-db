@@ -1,0 +1,1 @@
+SELECT finalize(first(NULL::INTEGER) EXPORT_STATE)

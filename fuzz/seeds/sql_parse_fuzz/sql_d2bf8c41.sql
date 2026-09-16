@@ -1,0 +1,1 @@
+SELECT $$[escaped\\backslash, test]$$::VARCHAR[]

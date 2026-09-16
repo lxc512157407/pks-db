@@ -1,0 +1,4 @@
+CREATE TRIGGER trg_both AFTER UPDATE ON target
+REFERENCING OLD TABLE AS o NEW TABLE AS n
+FOR EACH STATEMENT
+    INSERT INTO both_audit SELECT n.id, o.val, n.val FROM o JOIN n ON o.id = n.id

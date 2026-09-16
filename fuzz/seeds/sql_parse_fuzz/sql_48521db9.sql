@@ -1,0 +1,1 @@
+SELECT AVG(y), AVG(m), AVG(v), AVG(j) FROM '{TEST_DIR}/orders_y/**/*.parquet'

@@ -1,0 +1,1 @@
+SELECT - 86 + + - col2 + + col0 AS col0 FROM tab1

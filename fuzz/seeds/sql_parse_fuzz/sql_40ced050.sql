@@ -1,0 +1,1 @@
+SELECT list_string_agg(str) from str_aggs

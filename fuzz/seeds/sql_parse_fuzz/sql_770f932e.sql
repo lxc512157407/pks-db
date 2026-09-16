@@ -1,0 +1,1 @@
+SELECT * FROM parquet_scan('{TEST_DIR}/single_struct_null.parquet')

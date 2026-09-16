@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "RETURNING_SCHEMA_QUAL", "filters": {"id": {"$eq": 1}}}

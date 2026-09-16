@@ -1,0 +1,1 @@
+select col.almost_a_number from tbl order by all

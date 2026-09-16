@@ -1,0 +1,1 @@
+SELECT list_reduce([NULL], (x, y, i) -> x + y + i)

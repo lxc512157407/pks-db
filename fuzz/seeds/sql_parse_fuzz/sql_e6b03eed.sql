@@ -1,0 +1,1 @@
+SELECT * FROM integers LEFT OUTER JOIN integers2 ON i+l=21 ORDER BY i

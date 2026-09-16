@@ -1,0 +1,1 @@
+copy (select 1 as i, 2 as j from range(100000)) to '{TEST_DIR}/issue6304_constant' (format parquet, partition_by(i), overwrite_or_ignore)

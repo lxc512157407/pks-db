@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "TIMESTAMP_MS_INFINITY", "data": [{"col1": 1, "col2": "x"}]}

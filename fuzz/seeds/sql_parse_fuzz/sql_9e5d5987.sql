@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/attach_autockpt_prop.db' AS a

@@ -1,0 +1,1 @@
+DROP INDEX geom_legacy.t_geom_idx

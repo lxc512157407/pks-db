@@ -1,0 +1,1 @@
+SELECT array_slice('🦆ab', 0, 0), array_slice('abc', 0, 0)

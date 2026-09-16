@@ -1,0 +1,1 @@
+SELECT * FROM read_json_auto('{DATA_DIR}/json/with_list.json', maximum_depth=3)

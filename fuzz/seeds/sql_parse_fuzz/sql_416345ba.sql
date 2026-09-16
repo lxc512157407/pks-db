@@ -1,0 +1,1 @@
+SELECT count(*) FROM glob('{TEST_DIR}/async_lifecycle_failed.parquet')

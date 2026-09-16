@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/unencrypted.duckdb' as unencrypted

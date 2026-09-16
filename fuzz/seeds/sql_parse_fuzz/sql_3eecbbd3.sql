@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(15,634,402.24,'pkdps',317,475.78,'kpfld')

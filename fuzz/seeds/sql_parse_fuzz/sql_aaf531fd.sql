@@ -1,0 +1,1 @@
+COPY (SELECT 'hello' FROM range(10)) TO '{TEST_DIR}/string_dict.parquet'

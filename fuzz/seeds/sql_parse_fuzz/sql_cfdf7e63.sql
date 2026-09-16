@@ -1,0 +1,1 @@
+CREATE TABLE integers AS SELECT * FROM range(100) tbl(i)

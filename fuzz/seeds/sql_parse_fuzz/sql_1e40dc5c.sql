@@ -1,0 +1,1 @@
+SELECT 17 * 51 AS col0, CASE + 21 WHEN COALESCE ( ( 36 ), + + 42 + 82 + + 73 * 21 ) THEN - + 2 * - - 44 * 32 WHEN + 4 * - 15 + 42 THEN NULL END + + - ( - 56 )

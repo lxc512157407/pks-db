@@ -1,0 +1,1 @@
+CREATE OR REPLACE TABLE vals(v {utype})

@@ -1,0 +1,1 @@
+SELECT list_reduce([1, 2, 3], (x, y) -> x * y, -1)

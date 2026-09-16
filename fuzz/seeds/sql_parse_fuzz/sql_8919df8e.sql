@@ -1,0 +1,1 @@
+INSERT INTO test_constant SELECT 1 FROM range(0, 2000) tbl(i)

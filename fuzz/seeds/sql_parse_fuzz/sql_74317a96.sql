@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(8,29,29.44,'fprov',799,754.76,'zoxub')

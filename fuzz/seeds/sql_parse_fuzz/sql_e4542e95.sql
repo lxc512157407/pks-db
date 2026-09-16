@@ -1,0 +1,1 @@
+DELETE FROM r WHERE i % 4 = 1

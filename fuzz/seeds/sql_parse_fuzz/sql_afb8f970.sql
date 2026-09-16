@@ -1,0 +1,1 @@
+COPY test FROM '{DATA_DIR}/csv/test/many_empty_lines.csv' (HEADER 0)

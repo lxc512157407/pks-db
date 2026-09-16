@@ -1,0 +1,1 @@
+create table random_float as select random()::FLOAT as data from range(1024) tbl(i)

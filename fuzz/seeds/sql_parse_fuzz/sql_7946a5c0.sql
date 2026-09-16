@@ -1,0 +1,1 @@
+SELECT * FROM tab2 WHERE NOT - + ( col0 ) * 17 * - col0 + + - col0 IS NOT NULL

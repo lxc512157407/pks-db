@@ -1,0 +1,1 @@
+CREATE TABLE strings(v VARCHAR)

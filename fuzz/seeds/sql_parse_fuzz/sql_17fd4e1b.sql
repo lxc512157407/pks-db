@@ -1,0 +1,1 @@
+SET autoinstall_known_extensions=true

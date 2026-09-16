@@ -1,0 +1,1 @@
+INSERT INTO integers SELECT * FROM integers ON CONFLICT DO UPDATE SET j = 10

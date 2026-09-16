@@ -1,0 +1,1 @@
+SELECT binom(NULL, NULL)

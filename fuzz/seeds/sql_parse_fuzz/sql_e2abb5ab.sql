@@ -1,0 +1,1 @@
+SELECT ALL - MAX ( 32 ) AS col0 FROM tab2

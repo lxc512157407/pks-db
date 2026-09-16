@@ -1,0 +1,1 @@
+select id, g::VARCHAR from t1 order by id

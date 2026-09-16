@@ -1,0 +1,1 @@
+select column_name, column_type from (describe select * from generate_series(1, 2) i)

@@ -1,0 +1,1 @@
+SELECT DISTINCT + 55 * 70 / 95 AS col1

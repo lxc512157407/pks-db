@@ -1,0 +1,1 @@
+SELECT first(amount ORDER BY date ASC, priority DESC) FROM sales

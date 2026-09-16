@@ -1,0 +1,1 @@
+SELECT string_agg(d, '|') FROM dummy WHERE FALSE

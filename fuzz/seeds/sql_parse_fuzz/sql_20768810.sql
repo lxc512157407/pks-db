@@ -1,0 +1,1 @@
+with cte1 as (Select i as j from a) select * from cte1

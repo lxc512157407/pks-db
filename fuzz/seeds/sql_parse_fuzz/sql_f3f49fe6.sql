@@ -1,0 +1,1 @@
+CREATE TABLE orders AS SELECT i AS ok, (i % 2000) * 1000 AS ck FROM range(8000) t(i)

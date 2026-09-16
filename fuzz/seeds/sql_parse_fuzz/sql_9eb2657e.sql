@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/default_size.db' (BLOCK_SIZE 262144)

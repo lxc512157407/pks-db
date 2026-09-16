@@ -1,0 +1,5 @@
+SELECT
+	SUM(v) OVER (PARTITION BY a, b) AS w_ab,
+	SUM(v) OVER (PARTITION BY a, a) AS w_aa
+FROM src
+ORDER BY b

@@ -1,0 +1,1 @@
+CREATE TABLE wal_promote.T AS (FROM range(10))

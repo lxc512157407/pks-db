@@ -1,0 +1,1 @@
+SET profiling_mode='all'

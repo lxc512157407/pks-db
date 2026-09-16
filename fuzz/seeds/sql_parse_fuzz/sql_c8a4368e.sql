@@ -1,0 +1,1 @@
+SELECT message FROM duckdb_logs_parsed('QueryLog') WHERE starts_with(message, 'SELECT 1')

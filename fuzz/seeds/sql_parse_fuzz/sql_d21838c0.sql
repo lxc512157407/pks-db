@@ -1,0 +1,1 @@
+set variable col_type = (select typeof("{col}") from test_all_types() limit 1)

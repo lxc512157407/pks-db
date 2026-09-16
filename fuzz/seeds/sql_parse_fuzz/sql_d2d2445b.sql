@@ -1,0 +1,1 @@
+SELECT ALL + 67 - 75 AS col2

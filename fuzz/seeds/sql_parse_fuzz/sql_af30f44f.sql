@@ -1,0 +1,1 @@
+INSERT INTO test VALUES (11, NULL), (NULL, 1)

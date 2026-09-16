@@ -1,0 +1,1 @@
+SELECT list_transform(['duck', 'a', 'ö'], duck -> concat(duck, 'DB'))

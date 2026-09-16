@@ -1,0 +1,10 @@
+COPY (
+	SELECT CASE i % 5
+		WHEN 0 THEN 'A'
+		WHEN 1 THEN 'A'
+		WHEN 2 THEN 'A'
+		WHEN 3 THEN 'B'
+		ELSE 'C'
+	END AS s
+	FROM range(65536) t(i)
+) TO '{TEST_DIR}/dict-three-values.parquet' (FORMAT PARQUET, WRITE_BLOOM_FILTER FALSE)

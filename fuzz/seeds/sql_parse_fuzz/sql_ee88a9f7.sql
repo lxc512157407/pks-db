@@ -1,0 +1,1 @@
+SELECT list_concat([1, 2]::{type_a}[], [3, 4]::{type_b}[])::INTEGER[]

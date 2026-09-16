@@ -1,0 +1,1 @@
+create table p (col1 timestamp, col2 int)

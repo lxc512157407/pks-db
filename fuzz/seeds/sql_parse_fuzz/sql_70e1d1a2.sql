@@ -1,0 +1,1 @@
+SELECT * FROM leading_zeros2

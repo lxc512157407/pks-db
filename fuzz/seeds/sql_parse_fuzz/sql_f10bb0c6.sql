@@ -1,0 +1,1 @@
+SELECT * FROM read_text('test/sql/table_function/files/nonexistentfile.txt') ORDER BY ALL

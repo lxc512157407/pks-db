@@ -1,0 +1,1 @@
+CREATE TABLE interval (t INTERVAL)

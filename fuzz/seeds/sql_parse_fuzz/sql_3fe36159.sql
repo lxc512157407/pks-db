@@ -1,0 +1,1 @@
+SELECT count(*) FROM j1 WHERE json_type(x) IN ('OBJECT','ARRAY')

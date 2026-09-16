@@ -1,0 +1,1 @@
+SELECT IFNULL(NULL, 'not NULL'), IFNULL('NULL', 'not NULL')

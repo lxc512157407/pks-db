@@ -1,0 +1,4 @@
+CREATE TABLE test (
+	a INTEGER,
+	b VARCHAR
+)

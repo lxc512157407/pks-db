@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,130,13.41,'rgxwm',527,652.84,'wtvhz')

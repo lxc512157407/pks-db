@@ -1,0 +1,1 @@
+CREATE TABLE list_ints (l INTEGER[])

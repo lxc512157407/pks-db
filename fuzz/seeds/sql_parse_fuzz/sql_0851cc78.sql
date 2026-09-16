@@ -1,0 +1,1 @@
+SELECT count(*) FROM array_fold_db.inputs WHERE array_inner_product(a, b) IS NOT NULL

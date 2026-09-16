@@ -1,0 +1,1 @@
+INSERT INTO t5 VALUES(832,186,734,114,697,'table tn5 row 1')

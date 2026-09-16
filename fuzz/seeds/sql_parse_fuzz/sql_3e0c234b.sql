@@ -1,0 +1,1 @@
+SELECT generate_series(timestamptz '2020-01-01', timestamptz '2020-07-01', interval '3' month)

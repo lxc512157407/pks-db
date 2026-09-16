@@ -1,0 +1,1 @@
+INSERT INTO tf_1 VALUES (1, 1, 1)

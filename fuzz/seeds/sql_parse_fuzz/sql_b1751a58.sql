@@ -1,0 +1,1 @@
+insert into null_struct values (null), ({n:null})

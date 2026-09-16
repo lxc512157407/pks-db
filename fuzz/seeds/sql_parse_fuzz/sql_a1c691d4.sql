@@ -1,0 +1,1 @@
+CREATE TABLE test2 AS SELECT * FROM repeat(1, 10*1024) t1(b)

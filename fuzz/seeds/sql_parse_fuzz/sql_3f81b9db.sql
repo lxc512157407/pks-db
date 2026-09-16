@@ -1,0 +1,1 @@
+strict immutable language internal as 'int8out'

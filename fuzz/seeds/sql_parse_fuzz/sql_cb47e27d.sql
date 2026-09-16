@@ -1,0 +1,1 @@
+select jaro_winkler_similarity('foo', 'foo')

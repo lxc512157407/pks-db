@@ -1,0 +1,1 @@
+SELECT strptime('30', '%W'), strftime('1900-07-23'::DATE, '%W')

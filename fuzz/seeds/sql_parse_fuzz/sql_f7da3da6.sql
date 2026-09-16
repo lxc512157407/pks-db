@@ -1,0 +1,1 @@
+SELECT json_extract(TX_JSON[1], 'block_hash') FROM json_tbl

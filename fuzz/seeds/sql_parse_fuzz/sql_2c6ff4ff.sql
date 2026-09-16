@@ -1,0 +1,1 @@
+SELECT 17 + 76 / - COALESCE ( 21, COUNT ( * ) )

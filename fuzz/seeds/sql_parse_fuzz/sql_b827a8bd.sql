@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM renamed_db.sample

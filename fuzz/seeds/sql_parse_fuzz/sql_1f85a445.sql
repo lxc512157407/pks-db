@@ -1,0 +1,1 @@
+SELECT [v] FROM null_byte

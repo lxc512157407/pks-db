@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(17,270,760.20,'dbevm',781,484.26,'gytlr')

@@ -1,0 +1,1 @@
+SELECT DISTINCT + 77 AS col0, 92

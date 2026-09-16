@@ -1,0 +1,3 @@
+CREATE OR REPLACE TABLE probe_hugeint AS
+SELECT i::HUGEINT AS k, (i % 7)::INTEGER AS g
+FROM range(0, 100000) t(i)

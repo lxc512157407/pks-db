@@ -1,0 +1,1 @@
+FROM read_csv('{DATA_DIR}/csv/null_terminator.csv', header = 0, escape = '')

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,967,958.61,'gnuqz',788,351.5,'ntvnp')

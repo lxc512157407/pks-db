@@ -1,0 +1,1 @@
+SELECT format_bytes(1e15::BIGINT)

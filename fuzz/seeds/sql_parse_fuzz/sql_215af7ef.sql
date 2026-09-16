@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,612,586.68,'feman',599,574.64,'wtgrh')

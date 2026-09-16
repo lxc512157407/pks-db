@@ -1,0 +1,1 @@
+SELECT instr(s,'two ñ thr') FROM strings

@@ -1,0 +1,1 @@
+CREATE TABLE a(i INT[] DEFAULT ([1, 2, 3]))

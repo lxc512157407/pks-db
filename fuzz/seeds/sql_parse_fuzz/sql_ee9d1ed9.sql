@@ -1,0 +1,1 @@
+CREATE VIEW v1 AS FROM read_csv_auto('{TEST_DIR}/projection_pushdown.csv', filename=True)

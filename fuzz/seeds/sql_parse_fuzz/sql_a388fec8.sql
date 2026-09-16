@@ -1,0 +1,1 @@
+SELECT era(ts), year(ts), ts FROM timestamps

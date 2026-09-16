@@ -1,0 +1,1 @@
+COPY (SELECT 1 AS a, 'hello' AS payload) TO '{TEST_DIR}/parenthesized_partition_by' (FORMAT CSV, PARTITION BY a, HEADER, OVERWRITE)

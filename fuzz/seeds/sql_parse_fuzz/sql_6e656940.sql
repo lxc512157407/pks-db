@@ -1,0 +1,1 @@
+SELECT CAST( NULL AS SIGNED ) AS col1, 28 * - 22

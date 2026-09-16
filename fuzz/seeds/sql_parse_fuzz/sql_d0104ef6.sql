@@ -1,0 +1,1 @@
+CREATE TABLE vals(i INTEGER)

@@ -1,0 +1,1 @@
+SELECT count(*) FROM ints WHERE col <= 10::INTEGER::VARIANT

@@ -1,0 +1,1 @@
+SELECT i FROM integers WHERE i <= ANY(SELECT i FROM integers)

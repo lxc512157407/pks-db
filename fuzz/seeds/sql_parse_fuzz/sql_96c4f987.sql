@@ -1,0 +1,1 @@
+insert into forced_case values ({'foo': 2}::variant)

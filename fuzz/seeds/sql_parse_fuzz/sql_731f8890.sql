@@ -1,0 +1,1 @@
+SELECT + COALESCE ( + - 65, - COUNT( * ) + + COALESCE ( + + 88, + + 67 ) * - NULLIF ( + 65, + ( + COALESCE ( - - 5, - 59 - 43 ) ) ) * 19 - - ( 12 ) ) - 87 AS col2

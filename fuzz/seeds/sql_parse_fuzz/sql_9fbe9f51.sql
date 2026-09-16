@@ -1,0 +1,1 @@
+INSERT INTO s1.s2.s3.tbl VALUES (42, {'a': 7})

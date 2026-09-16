@@ -1,0 +1,1 @@
+select a as "user" from test group by "user" order by "user"

@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "HUMAN_EVAL_JSONL", "filters": {"id": {"$eq": 1}}}

@@ -1,0 +1,1 @@
+select i, even(i + 0.4) from generate_series(-4,4) tbl(i)

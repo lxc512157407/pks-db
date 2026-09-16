@@ -1,0 +1,1 @@
+CREATE TABLE integers AS SELECT range::BIGINT AS x FROM range(4096)

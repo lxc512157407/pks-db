@@ -1,0 +1,1 @@
+SELECT DATEDIFF('{datepart}', startdate, enddate) FROM datetime_ns

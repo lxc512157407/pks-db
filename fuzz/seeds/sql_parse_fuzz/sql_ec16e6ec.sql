@@ -1,0 +1,1 @@
+CREATE INDEX ART_index ON idx_tbl(i)

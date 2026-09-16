@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,28,83.88,'mjtst',94,8.80,'otcdd')

@@ -1,0 +1,2 @@
+SELECT (SELECT COLUMNS(*)) FROM integers
+----

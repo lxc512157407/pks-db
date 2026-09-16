@@ -1,0 +1,1 @@
+SELECT * FROM vals WHERE v-{max}::{type}={max}::{type}

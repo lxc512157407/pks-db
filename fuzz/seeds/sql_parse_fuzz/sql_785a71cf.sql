@@ -1,0 +1,1 @@
+DELETE FROM pre_target WHERE id = 1

@@ -1,0 +1,1 @@
+SELECT list_reverse([1, 42, NULL, 2])

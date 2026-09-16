@@ -2,14 +2,19 @@
 #
 # Nightly watch runs each target 180s/300s. This script adds the deep tier:
 # picks N targets per invocation on a deterministic day-of-year rotation and
-# runs each for a long budget (default 3600s), closing the "cumulative hours"
-# gap vs 24/7 OSS-Fuzz style projects (31 targets * 180s/night is 3-4 orders
-# of magnitude behind; weekly 3600s deep slots cut that to ~1 order).
+# runs each for a long budget, closing the "cumulative hours" gap vs 24/7
+# OSS-Fuzz style projects (31 targets * 180s/night is 3-4 orders of magnitude
+# behind; deep slots cut that to ~1 order).
+#
+# 2026-09-17 default widened 2x3600 -> 4x1800 (same total wall time per
+# invocation, double the target throughput; 31 targets now covered in ~8 days
+# instead of ~16). Weekly total deep hours unchanged; tune -Count/-Seconds
+# freely.
 #
 # Usage:
 #   powershell -File benches/fuzz_deep_run.ps1 -ListOnly                 # show today's picks
-#   powershell -File benches/fuzz_deep_run.ps1                           # 2 targets x 3600s
-#   powershell -File benches/fuzz_deep_run.ps1 -Count 4 -Seconds 1800
+#   powershell -File benches/fuzz_deep_run.ps1                           # 4 targets x 1800s
+#   powershell -File benches/fuzz_deep_run.ps1 -Count 2 -Seconds 3600    # old default
 #   powershell -File benches/fuzz_deep_run.ps1 -Targets fuzz_sql_parse   # explicit
 #
 # Gates (memory discipline, user 2026-09-07 rules): free mem >= 12GB
@@ -22,8 +27,8 @@
 # deep slots on purpose - boundary exploration is the point; exit 1 expected.
 
 param(
-    [int]$Count = 2,
-    [int]$Seconds = 3600,
+    [int]$Count = 4,
+    [int]$Seconds = 1800,
     [string[]]$Targets = @(),
     [switch]$ListOnly
 )
@@ -60,17 +65,13 @@ Write-Host ("[fuzz-deep] day {0} of year -> {1} target(s), {2}s each" -f (Get-Da
 $picked | ForEach-Object { Write-Host "  - $_" }
 if ($ListOnly) { exit 0 }
 
-# 3. Gates: memory + fuzz process collision
+# 3. Gates: memory only (user 2026-09-17: "memory is enough to run in parallel").
+#    The old fuzz-process collision gate was removed - other fuzz runs (e.g.
+#    nightly watch targets) share only the fuzz/target build lock, which queues
+#    harmlessly; different targets' corpora and processes don't interfere.
 $freeGb = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
 if ($freeGb -lt 12) {
     Write-Host ("[fuzz-deep] free {0:N1}GB < 12GB gate, abort" -f $freeGb)
-    exit 1
-}
-$busy = Get-CimInstance Win32_Process | Where-Object {
-    $_.CommandLine -match 'fuzz run' -and $_.CommandLine -notmatch 'fuzz_deep_run'
-}
-if ($busy) {
-    Write-Host ("[fuzz-deep] {0} cargo fuzz process(es) already running, abort (no collision)" -f @($busy).Count)
     exit 1
 }
 

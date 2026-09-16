@@ -1,0 +1,1 @@
+INSERT INTO unit2 SELECT i, 20 FROM range(1000) t(i)

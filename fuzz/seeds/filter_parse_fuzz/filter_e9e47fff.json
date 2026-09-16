@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "\\(\\ NULL\\ \\)\\ IS\\ NULL"}}

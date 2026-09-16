@@ -1,0 +1,1 @@
+INSERT OR REPLACE INTO tbl_local VALUES (1, ['val2 payload']), (1, ['val2 payload'])

@@ -1,0 +1,1 @@
+SELECT 7::{type} // 2::{type}, 7::{type} % 2::{type}

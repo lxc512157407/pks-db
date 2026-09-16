@@ -1,0 +1,1 @@
+insert into TEST values ([2,1,3]), ([2,3,4]), ([1])

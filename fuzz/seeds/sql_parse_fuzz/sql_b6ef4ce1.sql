@@ -1,0 +1,4 @@
+SELECT c0, c1, TRY(c1 - c0)
+FROM t1
+WHERE TRY(c1 - c0) IS NOT NULL
+ORDER BY c0

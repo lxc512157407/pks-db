@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM mmap_db.t

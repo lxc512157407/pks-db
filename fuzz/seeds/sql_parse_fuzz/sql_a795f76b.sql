@@ -1,0 +1,1 @@
+set nested_loop_join_threshold = 0

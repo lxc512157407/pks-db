@@ -1,0 +1,1 @@
+INSERT INTO list_data VALUES (NULL, [1,2,3])

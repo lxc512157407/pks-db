@@ -1,0 +1,1 @@
+explain select * from t1 where a in (1, 5, 10)

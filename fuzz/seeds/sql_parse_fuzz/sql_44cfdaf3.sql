@@ -1,0 +1,1 @@
+SELECT a, column01, column12 FROM test

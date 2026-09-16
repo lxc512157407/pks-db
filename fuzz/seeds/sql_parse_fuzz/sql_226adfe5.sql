@@ -1,0 +1,10 @@
+SELECT CONTAINS('hello world', 'h'),
+       CONTAINS('hello world', 'he'),
+       CONTAINS('hello world', 'hel'),
+       CONTAINS('hello world', 'hell'),
+       CONTAINS('hello world', 'hello'),
+       CONTAINS('hello world', 'hello '),
+       CONTAINS('hello world', 'hello w'),
+       CONTAINS('hello world', 'hello wo'),
+       CONTAINS('hello world', 'hello wor'),
+       CONTAINS('hello world', 'hello worl')

@@ -1,0 +1,1 @@
+SELECT SUM ( ALL - + 83 ) FROM tab0 AS cor0 CROSS JOIN tab0 AS cor1 WHERE NOT ( 15 ) IS NULL

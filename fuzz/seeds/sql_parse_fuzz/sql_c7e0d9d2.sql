@@ -1,0 +1,1 @@
+SELECT str ILIKE pat ESCAPE '$' FROM tbl

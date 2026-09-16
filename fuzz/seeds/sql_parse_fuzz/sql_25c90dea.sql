@@ -1,0 +1,1 @@
+SELECT levenshtein('hello', 'hallo')

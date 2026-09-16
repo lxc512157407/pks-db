@@ -1,0 +1,1 @@
+SELECT + col0 * - 30 FROM tab0 AS cor0

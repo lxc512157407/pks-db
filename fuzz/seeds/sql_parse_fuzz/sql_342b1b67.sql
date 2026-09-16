@@ -1,0 +1,1 @@
+COPY string_map TO '{TEST_DIR}/string_map.parquet' (FORMAT PARQUET)

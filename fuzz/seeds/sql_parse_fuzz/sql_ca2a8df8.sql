@@ -1,0 +1,1 @@
+SELECT b || '\x5A\x5A'::BYTEA FROM blobs

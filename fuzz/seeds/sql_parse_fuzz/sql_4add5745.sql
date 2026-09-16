@@ -1,0 +1,1 @@
+SELECT * FROM read_json_auto('{DATA_DIR}/json/empty_array.json')

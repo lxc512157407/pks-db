@@ -1,0 +1,1 @@
+SELECT make_timestamptz(NULL, 12, 30, 10, 12, 4.123, 'America/New_York')

@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT count(*) FROM months WHERE week(d) = 20

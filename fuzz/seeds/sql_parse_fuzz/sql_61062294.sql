@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(16,8153,2471.62,'adofo',8561,9822.39,'dpebd')

@@ -1,0 +1,1 @@
+CREATE TABLE blobs (b BYTEA, g INTEGER)

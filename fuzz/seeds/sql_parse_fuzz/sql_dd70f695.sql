@@ -1,0 +1,1 @@
+SELECT l[3] FROM nested

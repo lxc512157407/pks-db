@@ -1,0 +1,1 @@
+SELECT array_to_string_comma_default(NULL, sep:='-')

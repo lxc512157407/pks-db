@@ -1,0 +1,1 @@
+select interval '26 days' < (interval '1 month' - interval '4 days')

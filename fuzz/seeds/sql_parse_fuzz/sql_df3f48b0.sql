@@ -1,0 +1,1 @@
+create table "d.e.f.g"."a.b.c" (x int)

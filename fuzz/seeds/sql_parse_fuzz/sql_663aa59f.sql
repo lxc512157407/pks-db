@@ -1,0 +1,1 @@
+SELECT t1.c1 FROM t1

@@ -1,0 +1,1 @@
+SELECT sha1('hello'), sha1(NULL)

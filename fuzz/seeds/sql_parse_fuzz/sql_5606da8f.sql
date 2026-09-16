@@ -1,0 +1,1 @@
+SELECT ALL col1 FROM tab0 AS cor0 GROUP BY col1 HAVING NOT col1 + + - col1 IS NOT NULL

@@ -1,0 +1,1 @@
+INSERT INTO single_update SELECT range, 'hello' FROM range(10000)

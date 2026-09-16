@@ -1,0 +1,1 @@
+SELECT DISTINCT - 17 DIV - COUNT( + - 79 ) + - 12 col1 FROM tab1

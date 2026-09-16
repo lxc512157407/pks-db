@@ -1,0 +1,1 @@
+SELECT + 86 + - cor0.col0 FROM tab0, tab0 AS cor0

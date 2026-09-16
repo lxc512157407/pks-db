@@ -1,0 +1,1 @@
+SELECT - CASE + 79 WHEN + 1 - - 6 THEN + - 77 - - 70 * + 51 + - + 3 ELSE NULL END + + 17 - - COUNT( * )

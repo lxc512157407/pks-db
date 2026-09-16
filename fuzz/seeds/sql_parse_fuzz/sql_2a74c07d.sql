@@ -1,0 +1,1 @@
+SELECT count(*) FROM rows WHERE (a, b) = (c, d)

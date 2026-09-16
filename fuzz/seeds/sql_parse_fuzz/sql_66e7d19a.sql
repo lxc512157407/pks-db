@@ -1,0 +1,1 @@
+SELECT - ( + COALESCE ( 61, + 57 ) ) + - 39 * + 8 AS col2

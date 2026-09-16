@@ -1,0 +1,1 @@
+CREATE MACRO my_filter(list) AS list_filter(list, lambda x: x > 42)

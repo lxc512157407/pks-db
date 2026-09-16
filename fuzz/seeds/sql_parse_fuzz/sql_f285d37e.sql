@@ -1,0 +1,1 @@
+SELECT id, list_reverse(list) FROM tbl ORDER BY id

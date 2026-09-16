@@ -1,0 +1,1 @@
+SELECT count(*) FROM glob('{TEST_DIR}/copy_cte_empty_consumer.csv')

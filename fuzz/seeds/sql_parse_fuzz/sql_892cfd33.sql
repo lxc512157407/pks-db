@@ -1,0 +1,1 @@
+SELECT count(*) FROM rowid_prune WHERE rowid = 245759

@@ -1,0 +1,1 @@
+select to_json(i::UNION(a varchar, b bool)) from (VALUES (null), ('test')) tbl(i)

@@ -1,0 +1,1 @@
+SELECT '{prefix}1_0'::INT

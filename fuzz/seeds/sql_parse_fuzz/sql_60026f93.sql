@@ -1,0 +1,1 @@
+with recursive t(x) as (select 1 union select x+1 from t where x < 3) select zz from t t1(zz) order by zz

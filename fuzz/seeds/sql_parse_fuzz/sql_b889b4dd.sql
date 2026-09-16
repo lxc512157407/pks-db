@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX idx_i ON tbl (i)

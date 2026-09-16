@@ -1,0 +1,1 @@
+copy (select 0.9 AS a) to '{TEST_DIR}/tiny_decimal.parquet' (format 'parquet', codec 'zstd')

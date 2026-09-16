@@ -1,0 +1,1 @@
+CREATE TABLE NULL_TABLE (n int[], i int)

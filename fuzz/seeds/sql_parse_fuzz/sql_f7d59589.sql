@@ -1,0 +1,1 @@
+select d, time_bucket('4 days'::interval, d, '6 hours'::interval) from dates

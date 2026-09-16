@@ -1,0 +1,1 @@
+SELECT decode('\xF0\x9F\xA6\x86'::BLOB)

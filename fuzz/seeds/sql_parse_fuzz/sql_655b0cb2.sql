@@ -1,0 +1,1 @@
+select grp, sum(val), round(stddev_pop(val), 1), min(val) from stddev_test group by grp order by grp

@@ -1,0 +1,1 @@
+SELECT * FROM integers WHERE i IN ((SELECT * FROM integers)) ORDER BY i

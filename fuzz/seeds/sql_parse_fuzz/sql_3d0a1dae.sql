@@ -1,0 +1,1 @@
+SELECT h, SUM(id) FROM hugeints GROUP BY h ORDER BY 1

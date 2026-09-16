@@ -1,0 +1,1 @@
+SET memory_limit='1000kb'

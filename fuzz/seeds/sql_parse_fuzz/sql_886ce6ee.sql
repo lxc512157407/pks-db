@@ -1,0 +1,1 @@
+insert into hugeints values ([5, 5, 5, 2, 2, 1, NULL])

@@ -1,0 +1,1 @@
+SELECT try_strptime('1', '%U')

@@ -1,0 +1,1 @@
+SELECT ALL - NULLIF ( 96, + 21 / + 87 ) AS col1

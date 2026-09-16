@@ -1,0 +1,1 @@
+SELECT EXTRACT(milliseconds FROM i) FROM times

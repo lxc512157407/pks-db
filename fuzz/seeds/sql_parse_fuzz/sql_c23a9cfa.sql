@@ -1,0 +1,1 @@
+DELETE FROM rowid_gap_old_storage_idx.t WHERE i >= 2048 AND i < 4096

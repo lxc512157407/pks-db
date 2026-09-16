@@ -1,0 +1,1 @@
+CREATE TABLE test2.bye(i INTEGER)

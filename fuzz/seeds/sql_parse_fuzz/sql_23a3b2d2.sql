@@ -1,0 +1,1 @@
+SELECT (SELECT table_oid FROM duckdb_tables() WHERE table_name='t2') = (SELECT id FROM oid_ref)

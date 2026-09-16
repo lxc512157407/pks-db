@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(10,798,330.96,'dpovi',688,757.12,'erujl')

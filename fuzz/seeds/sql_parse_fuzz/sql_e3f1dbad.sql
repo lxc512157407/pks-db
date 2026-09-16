@@ -1,0 +1,1 @@
+alter table tbl add column b integer default 5

@@ -1,0 +1,1 @@
+select stats(col[1]).shredding_state from tbl offset 5 limit 1

@@ -1,0 +1,1 @@
+SELECT a, b FROM test WHERE a>0 OR a IS NULL ORDER BY a

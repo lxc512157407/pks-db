@@ -1,0 +1,1 @@
+select i from '{TEST_DIR}/res2.csv' tbl(i)

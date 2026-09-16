@@ -1,0 +1,1 @@
+CREATE MACRO db1.two_x_plus_y(x, y) AS 2 * x + y

@@ -1,0 +1,1 @@
+create table fk_integers_2(k int, foreign key (k) references integers(i))

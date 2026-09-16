@@ -1,0 +1,1 @@
+INSERT INTO Scoreboard VALUES ('Simpsons', 'Homer', 1)

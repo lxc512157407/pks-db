@@ -1,0 +1,1 @@
+SELECT + col1 AS col1 FROM tab2 GROUP BY col1

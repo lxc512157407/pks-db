@@ -286,7 +286,10 @@ impl PksPgWireHandlers {
             db,
             api_key,
             max_rows,
-            server_version: format!("PKS-DB {} (pgwire v1)", pks_executor::PKS_DB_VERSION),
+            // libpq 系驱动把 server_version 开头解析为 PG 主版本号，低于 9.0 直接
+            // 拒连（sqlsmith 实测 "Unsupported server version; 9.0 is the minimum"）。
+            // 故采用兼容格式：PG 协议目标版本打头，真实产品版本留在括号内。
+            server_version: format!("16.4 (PKS-DB {} pgwire v1)", pks_executor::PKS_DB_VERSION),
         }
     }
 }

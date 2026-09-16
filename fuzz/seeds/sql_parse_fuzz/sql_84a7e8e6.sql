@@ -1,0 +1,1 @@
+select a, a <= '2147483647'::bignum from bignum_comparisons

@@ -1,0 +1,1 @@
+CREATE TABLE test_t2 AS SELECT 1 as a, 4 as d, 5 as e

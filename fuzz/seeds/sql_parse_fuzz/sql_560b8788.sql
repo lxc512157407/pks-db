@@ -1,0 +1,1 @@
+INSERT INTO cdb.fact_num_miss SELECT (i // 122880) * 2200000 - 100000 FROM range(245760) t(i)

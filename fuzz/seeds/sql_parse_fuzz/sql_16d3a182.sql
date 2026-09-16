@@ -1,0 +1,1 @@
+SELECT * FROM '{DATA_DIR}/csv/*中文.csv'

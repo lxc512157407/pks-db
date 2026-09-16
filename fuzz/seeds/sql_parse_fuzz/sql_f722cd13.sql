@@ -1,0 +1,1 @@
+DELETE FROM rowid_gap_remap.t WHERE i < 1000

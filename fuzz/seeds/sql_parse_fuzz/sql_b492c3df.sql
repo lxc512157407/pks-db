@@ -1,0 +1,1 @@
+SELECT count(*) FROM arrays WHERE a[4] IS NULL

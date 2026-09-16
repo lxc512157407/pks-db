@@ -1,0 +1,1 @@
+SELECT * FROM '{TEST_DIR}/overwrite_test/**/*.parquet'

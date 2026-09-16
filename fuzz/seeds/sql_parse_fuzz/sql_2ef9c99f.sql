@@ -1,0 +1,1 @@
+SELECT count(*) FROM latest_db.nearest_view

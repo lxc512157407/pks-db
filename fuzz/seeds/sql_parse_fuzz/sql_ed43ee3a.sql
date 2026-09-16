@@ -1,0 +1,1 @@
+SELECT x FROM pushdown_extract_multi WHERE s.a + s.b = 12 AND s.a = 1

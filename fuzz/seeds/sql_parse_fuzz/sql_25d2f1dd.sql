@@ -1,0 +1,1 @@
+SELECT COUNT(*) >= 2 f FROM GLOB('{TEST_DIR}/per_thread_output_csv/data_*.csv') ORDER BY f

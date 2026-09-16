@@ -1,0 +1,1 @@
+CREATE TABLE uint64_first (id UINT64, id2 UINT32, id3 UINT64, id4 FLOAT)

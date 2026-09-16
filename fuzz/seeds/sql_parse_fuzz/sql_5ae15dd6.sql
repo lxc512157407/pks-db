@@ -1,0 +1,1 @@
+SELECT binom(10, 1), binom(10, 5), binom(10, 10)

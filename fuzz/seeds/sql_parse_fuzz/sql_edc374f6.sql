@@ -1,0 +1,1 @@
+select extension_name, loaded from duckdb_extensions() where extension_name = 'demo'

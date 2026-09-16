@@ -1,0 +1,1 @@
+CREATE INDEX A_index ON A (A2)

@@ -1,0 +1,1 @@
+SELECT DISTINCT 43 + col2 AS col0 FROM tab2

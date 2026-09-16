@@ -1,0 +1,1 @@
+CREATE TABLE null_byte AS SELECT concat('goo', chr(0), 'se') AS v

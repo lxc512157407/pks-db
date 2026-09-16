@@ -1,0 +1,1 @@
+INSERT INTO test select 0 from range(4096)

@@ -1,0 +1,1 @@
+select md5_number_upper('hello'), md5_number_upper(NULL)

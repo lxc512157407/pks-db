@@ -1,0 +1,1 @@
+SELECT count(*) FROM duckdb_secrets() WHERE name = 's1'

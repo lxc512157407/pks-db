@@ -1,0 +1,6 @@
+CREATE TRIGGER trg_dup_new AFTER INSERT ON t
+REFERENCING NEW TABLE AS x NEW TABLE AS y
+FOR EACH STATEMENT
+    INSERT INTO t VALUES (1);
+----
+Parser Error: NEW TABLE cannot be specified multiple times in REFERENCING clause

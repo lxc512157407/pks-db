@@ -1,0 +1,1 @@
+SELECT 41 - SUM( - 7 + + 40 * + 77 ) col0 FROM tab2 cor0

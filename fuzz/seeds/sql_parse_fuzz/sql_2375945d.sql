@@ -1,0 +1,1 @@
+SELECT COUNT(DISTINCT row_group_id) FROM pragma_storage_info('remap_tasks.t')

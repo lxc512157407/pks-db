@@ -1,0 +1,1 @@
+SELECT list_filter(l, x -> x IS NOT NULL) FROM lists

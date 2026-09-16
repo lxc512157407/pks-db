@@ -1,0 +1,1 @@
+INSERT INTO a SELECT i id, -i c FROM range(-2, -250000, -1) tbl(i)

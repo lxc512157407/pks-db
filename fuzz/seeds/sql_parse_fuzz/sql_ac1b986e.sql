@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,461,479.93,'idmdh',456,464.90,'nczyk')

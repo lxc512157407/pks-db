@@ -1,0 +1,1 @@
+ATTACH ':memory:' AS sqlite_db (TYPE SQLITE)

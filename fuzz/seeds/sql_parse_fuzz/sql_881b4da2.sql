@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM db{j}.tbl where key = {i}

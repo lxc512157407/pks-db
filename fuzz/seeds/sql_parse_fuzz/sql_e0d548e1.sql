@@ -1,0 +1,1 @@
+SELECT + MIN( ALL + 71 ) * + SUM( ALL col1 ) FROM tab0

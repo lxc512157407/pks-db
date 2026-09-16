@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NOT\\ \\+\\ CAST\\(\\ NULL\\ AS\\ DECIMAL\\ \\)\\ \\*\\ \\+\\ \\+\\ 20\\ /\\ col1\\ \\+\\ \\-\\ 83\\ IS\\ NULL"}}

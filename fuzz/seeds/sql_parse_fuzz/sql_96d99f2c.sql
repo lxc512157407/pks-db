@@ -1,0 +1,1 @@
+CREATE SECURE VIEW filtered_secure_view AS SELECT * FROM integers WHERE i = 42

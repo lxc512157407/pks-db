@@ -1,0 +1,1 @@
+SELECT list_filter([1, 2, 1], (x, y) -> x >= y)

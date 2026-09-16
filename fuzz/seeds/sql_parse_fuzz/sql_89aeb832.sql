@@ -1,0 +1,1 @@
+create table date_copy_test (d date)

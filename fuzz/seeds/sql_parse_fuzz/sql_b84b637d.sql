@@ -1,0 +1,1 @@
+set external_file_cache_local_block_size=4096

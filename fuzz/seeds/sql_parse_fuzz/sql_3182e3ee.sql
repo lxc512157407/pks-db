@@ -1,0 +1,1 @@
+COPY test TO '{TEMP_DIR}/filename_as_column.parquet'

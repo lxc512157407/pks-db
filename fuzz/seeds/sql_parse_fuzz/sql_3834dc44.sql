@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(17,145,25.6,'clxfg',573,36.22,'unvnd')

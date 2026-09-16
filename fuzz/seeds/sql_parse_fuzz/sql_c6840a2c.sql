@@ -1,0 +1,1 @@
+SELECT h, COUNT(*) FROM hugeints GROUP BY h ORDER BY 2 DESC

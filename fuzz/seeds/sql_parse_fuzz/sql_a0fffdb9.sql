@@ -1,0 +1,1 @@
+SELECT DISTINCT + - 82 + + 56 / - + 27 AS col2

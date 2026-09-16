@@ -1,0 +1,1 @@
+alter table tbl alter a set default 'test'

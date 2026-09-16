@@ -1,0 +1,1 @@
+select arg_min_null(i,i) from range (100) tbl(i)

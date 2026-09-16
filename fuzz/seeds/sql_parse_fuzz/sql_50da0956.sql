@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,849,630.39,'vsvso',654,532.46,'bkvgs')

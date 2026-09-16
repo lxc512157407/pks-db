@@ -1,0 +1,1 @@
+INSERT INTO t2 VALUES(4,3,'table t2 row 4')

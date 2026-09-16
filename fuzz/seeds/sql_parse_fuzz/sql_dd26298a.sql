@@ -1,0 +1,1 @@
+COPY struct TO '{TEST_DIR}/test_struct.parquet' (FORMAT 'parquet')

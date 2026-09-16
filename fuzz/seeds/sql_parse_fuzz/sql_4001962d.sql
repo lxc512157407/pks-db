@@ -1,0 +1,1 @@
+SELECT SUM(a), COUNT(a) FROM test

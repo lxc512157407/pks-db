@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(12,835,189.32,'ssnny',526,918.56,'echra')

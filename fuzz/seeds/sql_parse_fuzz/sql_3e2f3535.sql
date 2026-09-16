@@ -1,0 +1,1 @@
+SELECT count(*) FROM prefix_pruning WHERE NOT starts_with(s, '00')

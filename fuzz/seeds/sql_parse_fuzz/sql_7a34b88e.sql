@@ -1,0 +1,1 @@
+SELECT BIT_XOR(b) FROM bits WHERE get_bit(b, 3) = 1

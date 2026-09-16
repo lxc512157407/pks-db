@@ -1,0 +1,1 @@
+insert into foo values (1, 69), (1, 420), (2, 69), (2, 420)

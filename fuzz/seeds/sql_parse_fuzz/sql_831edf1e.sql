@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,87,92.10,'uxsgf',63,57.27,'gtnez')

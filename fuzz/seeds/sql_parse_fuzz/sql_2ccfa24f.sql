@@ -1,0 +1,1 @@
+INSERT INTO floats VALUES ('NAN'), (1)

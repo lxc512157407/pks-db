@@ -1,0 +1,1 @@
+CREATE TABLE rowid_gap_bulk_append.t AS SELECT i FROM range(6144) tbl(i)

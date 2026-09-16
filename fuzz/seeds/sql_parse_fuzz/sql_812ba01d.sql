@@ -1,0 +1,1 @@
+select BIT_LENGTH(a) FROM strings WHERE b IS NOT NULL

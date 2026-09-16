@@ -1,0 +1,2 @@
+SELECT SUM(s) FROM strings GROUP BY g ORDER BY g
+----

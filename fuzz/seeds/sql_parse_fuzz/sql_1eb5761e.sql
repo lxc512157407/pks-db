@@ -1,0 +1,1 @@
+SELECT strptime('21/10/2018', '%d/%m/%Y')

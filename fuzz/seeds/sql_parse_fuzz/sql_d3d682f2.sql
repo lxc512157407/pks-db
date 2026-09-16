@@ -1,0 +1,1 @@
+select json_type('{"str": 42}')

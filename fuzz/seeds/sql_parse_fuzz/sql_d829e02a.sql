@@ -1,0 +1,1 @@
+select '255.1'::UTINYINT

@@ -1,0 +1,1 @@
+select a from tbl where b collate de like '%>o<%' order by all

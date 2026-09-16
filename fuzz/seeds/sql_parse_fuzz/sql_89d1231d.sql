@@ -1,0 +1,1 @@
+SELECT 27::HUGEINT >> 0

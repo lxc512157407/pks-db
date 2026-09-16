@@ -1,0 +1,1 @@
+SELECT DISTINCT ON (j + 1, i * 3) i, j FROM integers WHERE i <> 2

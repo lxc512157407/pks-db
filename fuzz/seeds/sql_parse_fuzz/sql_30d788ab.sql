@@ -1,0 +1,1 @@
+SELECT ALL + col2 * 79 * - - col1 - - 98 + 9 AS col0 FROM tab2 cor0

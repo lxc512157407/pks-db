@@ -1,0 +1,1 @@
+INSERT INTO database.integers SELECT * FROM range(10)

@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "OBS", "data": [{"col1": 1, "col2": "x"}]}

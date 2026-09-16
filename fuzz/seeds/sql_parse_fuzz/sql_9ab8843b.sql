@@ -1,0 +1,1 @@
+SELECT encodings FROM parquet_metadata('{TEST_DIR}/strings.parquet')

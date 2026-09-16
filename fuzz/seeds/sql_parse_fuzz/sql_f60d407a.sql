@@ -1,0 +1,1 @@
+CREATE TABLE special_char(a INT, b STRING)

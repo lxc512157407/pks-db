@@ -1,0 +1,1 @@
+CREATE TABLE cte_order_batch AS SELECT i FROM range(1000000) tbl(i)

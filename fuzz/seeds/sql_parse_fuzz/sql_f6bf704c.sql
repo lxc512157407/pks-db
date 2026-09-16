@@ -1,0 +1,1 @@
+SELECT * FROM integers WHERE 2 IN ((1+1)*2, 3, 4, 5)

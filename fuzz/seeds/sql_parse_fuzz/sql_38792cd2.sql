@@ -1,0 +1,1 @@
+select unnest(a, recursive:=true) from nested_struct limit 1

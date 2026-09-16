@@ -1,0 +1,1 @@
+SELECT + COUNT( * ) FROM tab1 WHERE ( NULL ) = NULL

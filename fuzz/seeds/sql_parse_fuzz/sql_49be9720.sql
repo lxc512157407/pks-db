@@ -1,0 +1,1 @@
+select cast(1.5::{src} as {dst}) as x

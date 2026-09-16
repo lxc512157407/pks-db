@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "TEST_NULL_OPTION", "filters": {"id": {"$eq": 1}}}

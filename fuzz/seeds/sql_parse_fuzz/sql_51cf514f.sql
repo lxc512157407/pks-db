@@ -1,0 +1,1 @@
+COPY (SELECT 42) TO '{TEMP_DIR}/name.duckdb_extension_repo.json' (FORMAT CSV)

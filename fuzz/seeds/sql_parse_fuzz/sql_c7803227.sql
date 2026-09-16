@@ -1,0 +1,1 @@
+SELECT DISTINCT + col0 + + tab1.col2 + CAST( NULL AS SIGNED ) * + 57 FROM tab1

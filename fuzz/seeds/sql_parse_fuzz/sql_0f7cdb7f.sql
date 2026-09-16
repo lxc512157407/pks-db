@@ -1,0 +1,1 @@
+CREATE TABLE rollback.tbl AS SELECT range AS i FROM range(100)

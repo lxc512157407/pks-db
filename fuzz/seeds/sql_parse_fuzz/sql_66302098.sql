@@ -1,0 +1,1 @@
+SELECT DISTINCT - 35 * - - 95 AS col0

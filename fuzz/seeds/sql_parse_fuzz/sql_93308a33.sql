@@ -1,0 +1,1 @@
+SELECT name, list_function FROM duckdb_external_resource_types() WHERE name = 'quack@disco'

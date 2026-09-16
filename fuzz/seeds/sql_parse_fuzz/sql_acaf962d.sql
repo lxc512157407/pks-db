@@ -1,0 +1,1 @@
+SELECT COUNT(bam) FROM test WHERE bam = '!'

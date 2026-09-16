@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab0, tab0 cor0, tab2 cor1

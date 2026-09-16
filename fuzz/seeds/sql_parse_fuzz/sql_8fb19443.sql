@@ -1,0 +1,1 @@
+SELECT count(i), count(s), count(d), count(dt) FROM '{TEST_DIR}/all_null_types.parquet'

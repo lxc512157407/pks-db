@@ -1,0 +1,1 @@
+COPY (SELECT 'B' || repeat('🦆', 300) as str) TO '{TEST_DIR}/test_truncate_string.parquet' (RETURN_STATS)

@@ -1,0 +1,1 @@
+SELECT ALL 35, + col2 FROM tab1

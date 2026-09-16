@@ -1,0 +1,1 @@
+CREATE TABLE buy(item_id INTEGER, volume INTEGER)

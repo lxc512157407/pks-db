@@ -1,0 +1,1 @@
+SELECT min(rowid), max(rowid), count(*) FROM rowid_gap_old_storage_dense.t

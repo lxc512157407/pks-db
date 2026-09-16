@@ -1,0 +1,1 @@
+COMMENT ON TABLE t2 IS 'very gezellige table 2'

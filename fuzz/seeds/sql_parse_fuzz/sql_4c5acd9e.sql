@@ -1,0 +1,1 @@
+CREATE TABLE key_value_pairs (key VARCHAR PRIMARY KEY, value VARCHAR)

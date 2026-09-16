@@ -1,0 +1,1 @@
+CREATE VIEW test_view2 AS SELECT a FROM test LIMIT 20 % OFFSET 1

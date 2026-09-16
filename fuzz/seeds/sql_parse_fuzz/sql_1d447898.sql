@@ -1,0 +1,1 @@
+SELECT b || NULL from x1

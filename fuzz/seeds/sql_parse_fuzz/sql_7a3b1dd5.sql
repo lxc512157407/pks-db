@@ -1,0 +1,1 @@
+COPY allow_empty_source TO '{TEST_DIR}/allow_empty.csv' (FORMAT CSV, HEADER TRUE)

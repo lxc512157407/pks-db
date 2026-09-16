@@ -1,0 +1,1 @@
+select trunc(127::{datatype}, 2), trunc(127::{datatype}, -1)

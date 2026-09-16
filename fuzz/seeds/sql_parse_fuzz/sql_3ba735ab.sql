@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(17,798,803.61,'yoynf',745,782.59,'ibeti')

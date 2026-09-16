@@ -1,0 +1,1 @@
+CREATE INDEX idx ON tbl1(i)

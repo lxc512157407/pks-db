@@ -1,0 +1,1 @@
+SELECT ALL 52 - - COUNT( * ) * - ( - + NULLIF ( 3, 97 / - 22 + - ( - - 13 ) + + 63 ) ) * 74 AS col0

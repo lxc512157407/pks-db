@@ -1,0 +1,1 @@
+INSERT INTO db.offset_boundary SELECT 1 AS i FROM range(2048)

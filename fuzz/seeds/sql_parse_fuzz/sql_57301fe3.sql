@@ -1,0 +1,1 @@
+UPDATE employee SET id = 5, managerid = 2 WHERE id = 4

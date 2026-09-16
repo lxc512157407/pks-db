@@ -1,0 +1,1 @@
+select st_crs(NULL)

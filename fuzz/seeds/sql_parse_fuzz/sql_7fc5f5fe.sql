@@ -1,0 +1,1 @@
+UPDATE integers SET i=i+1

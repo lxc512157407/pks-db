@@ -1,0 +1,1 @@
+CREATE TYPE quoted_enum AS ENUM ('a''b', 'x,y', 'semi;')

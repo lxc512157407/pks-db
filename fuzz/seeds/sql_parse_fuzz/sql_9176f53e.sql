@@ -1,0 +1,4 @@
+SELECT * 
+FROM timeseries
+ORDER BY ALL
+LIMIT 5

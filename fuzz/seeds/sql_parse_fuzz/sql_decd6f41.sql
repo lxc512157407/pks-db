@@ -1,0 +1,1 @@
+CREATE TABLE filter_t(i INTEGER)

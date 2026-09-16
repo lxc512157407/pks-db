@@ -1,0 +1,1 @@
+SELECT list_mode(i) FROM range

@@ -1,0 +1,1 @@
+INSERT INTO integers SELECT range FROM range(2, 4097, 1)

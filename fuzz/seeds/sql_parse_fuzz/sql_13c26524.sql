@@ -1,0 +1,1 @@
+SELECT array_length(array_value(array_value(1, 2, 2), array_value(3, 4, 3)), 1)

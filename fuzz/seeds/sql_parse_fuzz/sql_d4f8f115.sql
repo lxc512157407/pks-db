@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(10,5195,2091.80,'jcufr',1791,1206.4,'ueafw')

@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/no_wal_writes.db' AS no_wal_writes (RECOVERY_MODE NO_WAL_WRITES)

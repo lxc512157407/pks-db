@@ -1,0 +1,1 @@
+ALTER TABLE test_default RENAME s.a TO c

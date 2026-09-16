@@ -1,0 +1,1 @@
+SELECT DISTINCT tab0.col1 * col2 + - CAST( NULL AS SIGNED ) + col1 FROM tab0

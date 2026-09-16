@@ -1,0 +1,1 @@
+select '-infinity'::timestamptz + '1 microsecond'::interval

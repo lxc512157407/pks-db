@@ -1,0 +1,1 @@
+SELECT DISTINCT + tab2.col2 * 23 col0 FROM tab2, tab0 cor0, tab2 AS cor1

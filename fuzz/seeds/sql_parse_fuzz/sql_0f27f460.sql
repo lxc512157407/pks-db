@@ -1,0 +1,1 @@
+COPY (FROM test) TO '{TEST_DIR}/hive_partition_compress' (FORMAT parquet, COMPRESSION 'gzip', PARTITION_BY ('col0', 'col1'))

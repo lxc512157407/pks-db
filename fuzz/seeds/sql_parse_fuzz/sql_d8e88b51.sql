@@ -1,0 +1,1 @@
+CREATE TABLE test.bye(i INTEGER)

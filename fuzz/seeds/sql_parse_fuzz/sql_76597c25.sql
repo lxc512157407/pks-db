@@ -1,0 +1,1 @@
+SELECT ALL col1 AS col1, 9 FROM tab0 AS cor0

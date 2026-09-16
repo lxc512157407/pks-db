@@ -1,0 +1,1 @@
+SELECT DISTINCT - - 37 + - col0 DIV + col2 FROM tab0 AS cor0

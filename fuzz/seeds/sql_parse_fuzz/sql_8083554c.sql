@@ -1,0 +1,1 @@
+select age FROM read_csv('{DATA_DIR}/csv/null/multiple_nulls.csv',  delim=',', quote='"', escape='"',  skip=0, header=true,  nullstr = ['','none','null'])

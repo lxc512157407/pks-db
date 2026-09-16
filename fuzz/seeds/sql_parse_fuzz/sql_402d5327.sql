@@ -1,0 +1,1 @@
+SELECT * FROM more_null_bytes ORDER BY v, id

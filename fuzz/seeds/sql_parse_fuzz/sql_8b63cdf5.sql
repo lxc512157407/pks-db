@@ -1,0 +1,1 @@
+SELECT a, test.b, c FROM test INNER JOIN test2 ON test2.b = test.b and test.b = 2

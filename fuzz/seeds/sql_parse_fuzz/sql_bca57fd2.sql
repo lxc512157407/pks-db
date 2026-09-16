@@ -1,0 +1,1 @@
+DELETE FROM test WHERE a=11 AND b=22

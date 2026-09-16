@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "5\\ /\\ \\-\\ 94\\ \\+\\ \\+\\ 86\\ \\*\\ \\+\\ col2\\ NOT\\ BETWEEN\\ CAST\\ \\(\\ col1\\ AS\\ INTEGER\\ "}}

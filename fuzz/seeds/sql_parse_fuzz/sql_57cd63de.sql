@@ -1,0 +1,1 @@
+CREATE INDEX t_k_idx ON rowid_gap_live_vacuum.t(k)

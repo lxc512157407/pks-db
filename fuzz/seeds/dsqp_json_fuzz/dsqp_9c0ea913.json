@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "LSEG_TBL", "data": [{"col1": 1, "col2": "x"}]}

@@ -1,0 +1,1 @@
+delete from integers_1 where a = 3

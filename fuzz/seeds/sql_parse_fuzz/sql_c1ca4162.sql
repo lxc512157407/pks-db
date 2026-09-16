@@ -1,0 +1,1 @@
+EXPLAIN FROM services QUALIFY count(*) OVER(PARTITION BY date, train_number) > 1

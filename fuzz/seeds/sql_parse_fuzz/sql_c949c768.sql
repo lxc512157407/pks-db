@@ -1,0 +1,1 @@
+SELECT s.min, s.max FROM (SELECT stats(i) s FROM test LIMIT 1)

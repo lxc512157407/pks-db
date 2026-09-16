@@ -1,0 +1,1 @@
+INSERT INTO ✍ VALUES (1, 'Herman Melville'), (2, 'Lewis Carroll')

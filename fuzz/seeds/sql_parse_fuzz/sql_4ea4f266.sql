@@ -1,0 +1,1 @@
+SELECT count(*) FROM empty_rowid_prune WHERE rowid = 0

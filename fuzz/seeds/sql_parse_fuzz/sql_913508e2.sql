@@ -1,0 +1,1 @@
+SELECT non_generated + 42, price, amount_sold FROM read_duckdb('{TEST_DIR}/read_duckdb_generated.db')

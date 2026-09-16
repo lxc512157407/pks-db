@@ -1,0 +1,1 @@
+create table ddb as select 42 as value

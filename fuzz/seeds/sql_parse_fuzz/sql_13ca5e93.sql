@@ -1,0 +1,9 @@
+CREATE TABLE D (
+    d1 INTEGER,
+    d2 INTEGER,
+    d3 VARCHAR(1),
+    d4 VARCHAR(1),
+    payload INTEGER,
+    FOREIGN KEY (d1, d2) REFERENCES C (c1, c2),
+    FOREIGN KEY (d3, d4) REFERENCES C (c3, c4)
+)

@@ -1,0 +1,1 @@
+SELECT json_extract('{"key": false}', '$.key')::BOOLEAN

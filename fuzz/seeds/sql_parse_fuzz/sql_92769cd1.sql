@@ -1,0 +1,1 @@
+INSERT INTO tbl_list VALUES (5, ['old payload'])

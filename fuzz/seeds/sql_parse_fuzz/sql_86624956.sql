@@ -1,0 +1,1 @@
+SELECT ALL - col0 + tab2.col0 FROM tab2 WHERE NULL >= col1

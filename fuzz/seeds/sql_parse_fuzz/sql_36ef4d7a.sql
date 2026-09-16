@@ -1,0 +1,1 @@
+DELETE FROM tbl_deser_scan WHERE rowid = (SELECT MAX(id) FROM max_row_id)

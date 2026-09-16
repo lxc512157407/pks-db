@@ -1,0 +1,1 @@
+SELECT converted_type FROM parquet_schema('{DATA_DIR}/parquet-testing/binary_string.parquet')

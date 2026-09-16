@@ -1,0 +1,1 @@
+SELECT typeof(CHARACTER VARYING 'text')

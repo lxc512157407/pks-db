@@ -1,0 +1,1 @@
+SELECT ALL - SUM( + + 92 ) * 66 + + COUNT( ALL 3 )

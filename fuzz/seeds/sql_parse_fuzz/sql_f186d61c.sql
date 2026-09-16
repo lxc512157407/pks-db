@@ -1,0 +1,1 @@
+create or replace macro my_macro(a:={duck:42}) as a

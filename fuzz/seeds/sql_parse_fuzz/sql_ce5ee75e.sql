@@ -1,0 +1,1 @@
+CREATE TABLE distinct_test AS SELECT 1::BIGINT AS a FROM range(2048)

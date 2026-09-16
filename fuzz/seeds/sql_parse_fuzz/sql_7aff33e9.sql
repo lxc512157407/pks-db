@@ -1,0 +1,1 @@
+SELECT rowid, i FROM remap_collision.t WHERE g = 9 ORDER BY i

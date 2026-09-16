@@ -1,0 +1,1 @@
+SELECT ALL - cor0.col1 + ( - 26 ) * col1 + - 70 AS col0 FROM tab1 AS cor0

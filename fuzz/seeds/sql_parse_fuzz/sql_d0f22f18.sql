@@ -1,0 +1,1 @@
+SELECT geomean(x::integer) FROM numbers

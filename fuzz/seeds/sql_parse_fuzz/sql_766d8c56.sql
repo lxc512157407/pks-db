@@ -1,0 +1,1 @@
+INSERT INTO t SELECT v, 'x' || v, v + 1000000 FROM range(123000) r(v)

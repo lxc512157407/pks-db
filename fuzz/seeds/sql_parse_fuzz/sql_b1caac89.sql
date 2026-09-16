@@ -1,0 +1,1 @@
+SELECT DISTINCT - + ( ( - - CAST ( NULL AS INTEGER ) ) ) AS col1

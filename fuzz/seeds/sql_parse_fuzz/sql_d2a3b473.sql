@@ -1,0 +1,1 @@
+select 'Ab' collate nocase in (select 'Ab')

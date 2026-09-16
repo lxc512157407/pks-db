@@ -1,0 +1,1 @@
+SELECT DATE_TRUNC('millisecond', i) FROM intervals

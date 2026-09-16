@@ -1,0 +1,1 @@
+create table aggr(k int, v decimal(10,2))

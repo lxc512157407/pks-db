@@ -1,0 +1,1 @@
+FROM query('SELECT ' || repeat('(', 10000) || '1' || repeat(')', 10000))

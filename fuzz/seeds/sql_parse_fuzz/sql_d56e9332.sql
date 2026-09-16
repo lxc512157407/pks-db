@@ -1,0 +1,1 @@
+SELECT array_extract('🦆ab', 4), array_extract('abc', 4)

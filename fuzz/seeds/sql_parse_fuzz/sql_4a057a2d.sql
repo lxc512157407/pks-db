@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(15,254,53.93,'psrtc',410,485.25,'upnse')

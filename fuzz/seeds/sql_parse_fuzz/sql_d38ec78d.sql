@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,620,5977.83,'gsgir',5949,605.30,'vhsef')

@@ -1,0 +1,1 @@
+select list_resize(a, b) from tbl

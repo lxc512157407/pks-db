@@ -1,0 +1,1 @@
+alter table MY_TABLE rename to my_table

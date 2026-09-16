@@ -1,0 +1,1 @@
+SELECT mismatches('hallo', 'hallo')

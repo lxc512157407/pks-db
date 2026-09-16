@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(9,788,781.80,'kgdya',991,760.99,'yzobl')

@@ -1,0 +1,1 @@
+SELECT count(*) FROM t WHERE (x = 5 OR NULL) IS FALSE

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,39,764.50,'nfdvb',508,335.65,'ebwel')

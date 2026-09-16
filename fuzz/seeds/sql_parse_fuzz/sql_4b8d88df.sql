@@ -1,0 +1,1 @@
+SELECT (SELECT v FROM strings WHERE v='bla') FROM strings

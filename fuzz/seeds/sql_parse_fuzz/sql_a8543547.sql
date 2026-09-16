@@ -1,0 +1,1 @@
+SELECT 'abc' ~ ALL(['abc', NULL]) IS NULL

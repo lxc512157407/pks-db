@@ -1,0 +1,1 @@
+UPDATE {prefix}.integers SET i=i+1

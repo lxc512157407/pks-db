@@ -1,0 +1,1 @@
+SELECT list_position([NULL, 'BB'], 'bb' COLLATE NOCASE)

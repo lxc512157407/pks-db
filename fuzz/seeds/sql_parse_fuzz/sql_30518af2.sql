@@ -1,0 +1,1 @@
+EXPLAIN SELECT struct_col.sub_col1 FROM {source}

@@ -1,0 +1,1 @@
+SELECT * similar to 'b' FROM (select * not similar to '(a|c)' from foo)

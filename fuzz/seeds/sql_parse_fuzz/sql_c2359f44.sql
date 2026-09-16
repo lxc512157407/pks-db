@@ -1,0 +1,1 @@
+SELECT ALL MAX( ALL 11 ) AS col2 FROM tab2

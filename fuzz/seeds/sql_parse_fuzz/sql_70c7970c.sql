@@ -1,0 +1,1 @@
+SELECT used_blocks > 1 FROM pragma_database_size()

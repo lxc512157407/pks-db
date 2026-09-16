@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "FULLY_SHREDDED_ARRAYS", "data": [{"col1": 1, "col2": "x"}]}

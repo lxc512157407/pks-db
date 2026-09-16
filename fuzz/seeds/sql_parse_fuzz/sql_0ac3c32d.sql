@@ -1,0 +1,1 @@
+CREATE TABLE overflow_test (i BIGINT NOT NULL)

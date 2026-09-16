@@ -1,0 +1,1 @@
+CREATE TABLE s1.s2.chk(i INTEGER CHECK (i > 0))

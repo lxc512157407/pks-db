@@ -1,0 +1,1 @@
+INSERT INTO bit_zonemap_values VALUES ('11111111'), ('0')

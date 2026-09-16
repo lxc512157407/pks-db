@@ -1,0 +1,1 @@
+DETACH rowid_gap_append_latest

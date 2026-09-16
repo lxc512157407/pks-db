@@ -1,0 +1,1 @@
+SELECT substring(s from 15 for 7) FROM strings

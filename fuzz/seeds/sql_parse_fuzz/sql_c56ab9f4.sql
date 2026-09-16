@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(2,97,19.17,'gtogp',11,97.47,'nenep')

@@ -1,0 +1,1 @@
+CREATE VIEW v3(c, d) AS SELECT DATE '1992-01-01' a, 'hello' AS b

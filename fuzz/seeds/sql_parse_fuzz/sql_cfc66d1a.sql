@@ -1,0 +1,1 @@
+SELECT MIN('inf'::{type}), MIN('-inf'::{type}), MIN('nan'::{type})

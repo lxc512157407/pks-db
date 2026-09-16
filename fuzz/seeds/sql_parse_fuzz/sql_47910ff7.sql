@@ -1,0 +1,1 @@
+INSERT INTO drop_test SELECT range + 42 FROM range(100)

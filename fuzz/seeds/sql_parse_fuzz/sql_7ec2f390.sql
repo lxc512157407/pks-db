@@ -1,0 +1,1 @@
+SELECT DISTINCT - + MAX ( DISTINCT - + 41 ) + + - COUNT ( * ) + - + ( 75 ) AS col1

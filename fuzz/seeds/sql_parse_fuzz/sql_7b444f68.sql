@@ -1,0 +1,1 @@
+UPDATE tbl SET id = 3 WHERE id = 1

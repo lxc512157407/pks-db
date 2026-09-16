@@ -1,0 +1,1 @@
+SELECT $$["mix\ of\ special\,"chars]$$::VARCHAR[]

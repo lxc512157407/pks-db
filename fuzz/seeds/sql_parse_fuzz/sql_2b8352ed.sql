@@ -1,0 +1,1 @@
+CREATE TABLE integers(i INTEGER DEFAULT nextval('seq'), j INTEGER)

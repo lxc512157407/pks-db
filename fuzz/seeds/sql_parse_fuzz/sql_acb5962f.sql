@@ -1,0 +1,1 @@
+SELECT printf('%s', 'hello'), printf('%s: %s', 'hello', 'world')

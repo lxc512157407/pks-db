@@ -1,0 +1,1 @@
+prepare v1 as select $1[1]

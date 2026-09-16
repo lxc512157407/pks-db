@@ -1,0 +1,1 @@
+SELECT regexp_escape('https://duckdb.org')

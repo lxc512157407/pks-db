@@ -1,0 +1,1 @@
+SELECT typeof(#1) from read_csv_auto('{DATA_DIR}/csv/test/multi_column_string.csv',  COLUMN_TYPES=STRUCT_PACK(column0 := 'INTEGER')) LIMIT 1

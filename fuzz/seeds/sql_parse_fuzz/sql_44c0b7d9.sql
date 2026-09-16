@@ -1,0 +1,1 @@
+ATTACH OR REPLACE '{TEST_DIR}/attach_or_replace_new.db' AS db1

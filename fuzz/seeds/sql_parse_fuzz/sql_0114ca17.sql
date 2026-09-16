@@ -1,0 +1,1 @@
+INSERT INTO test (b) VALUES (14), (15)

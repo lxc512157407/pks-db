@@ -1,0 +1,1 @@
+select round(b, 1) from roundme

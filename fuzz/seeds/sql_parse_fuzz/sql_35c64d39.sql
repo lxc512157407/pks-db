@@ -1,0 +1,1 @@
+CREATE TABLE csp_pm_a_deletes(id BIGINT)

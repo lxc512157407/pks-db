@@ -1,0 +1,1 @@
+select list_kurtosis_pop(k) from aggr

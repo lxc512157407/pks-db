@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,345,410.35,'acfqa',397,379.46,'aqitg')

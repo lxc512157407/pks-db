@@ -1,0 +1,1 @@
+select sum(x) from (select i as x from test group by i) sq

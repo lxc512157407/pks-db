@@ -1,0 +1,1 @@
+SELECT * FROM v2 v, v2 w ORDER BY v.a, w.a

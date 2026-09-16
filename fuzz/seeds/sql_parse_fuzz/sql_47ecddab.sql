@@ -1,0 +1,1 @@
+copy venue_2 from '{DATA_DIR}/csv/venue_pipe_big.csv'

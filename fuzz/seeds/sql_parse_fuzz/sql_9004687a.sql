@@ -1,0 +1,1 @@
+errorat = substr(input, validlen + 1)

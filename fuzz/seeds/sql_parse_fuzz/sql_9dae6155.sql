@@ -1,0 +1,1 @@
+COPY (SELECT range AS i FROM range(200000, 300000)) TO '{TEST_DIR}/ord_2.parquet' (FORMAT parquet, ROW_GROUP_SIZE 2048)

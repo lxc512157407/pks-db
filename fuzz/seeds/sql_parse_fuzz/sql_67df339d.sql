@@ -1,0 +1,1 @@
+select argmin(a,b), argmax(a,b) from args group by a%2 ORDER BY argmin(a,b)

@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "PARALLEL_VACUUM_TABLE", "filters": {"id": {"$eq": 1}}}

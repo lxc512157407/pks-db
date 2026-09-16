@@ -1,0 +1,1 @@
+SELECT ALL - COUNT( * ) AS col1, + 65 AS col0 FROM tab1

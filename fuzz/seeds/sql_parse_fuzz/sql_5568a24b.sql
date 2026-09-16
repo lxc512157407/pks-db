@@ -1,0 +1,1 @@
+SELECT current_setting('regex_match_operator_semantics')

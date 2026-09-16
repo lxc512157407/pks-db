@@ -1,0 +1,1 @@
+SELECT + 93 / + CASE - 79 WHEN + 1 * + 90 - + COUNT( * ) THEN ( 73 ) - - 5 END * - 19 - - CAST( 22 AS SIGNED ) * 17 AS col2

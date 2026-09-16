@@ -1,0 +1,1 @@
+SELECT DISTINCT 71 FROM tab1, tab2, tab2 AS cor0

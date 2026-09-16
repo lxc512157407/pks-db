@@ -1,0 +1,1 @@
+SELECT 2+i=5, 5=2+i FROM integers ORDER BY i

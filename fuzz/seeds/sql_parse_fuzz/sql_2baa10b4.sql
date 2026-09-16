@@ -1,0 +1,6 @@
+SELECT 
+	i // 10 AS p,
+	i,
+	STRING_AGG(i, ',' ORDER BY i DESC) OVER(PARTITION BY p) AS c
+FROM range(20) tbl(i)
+ORDER BY ALL

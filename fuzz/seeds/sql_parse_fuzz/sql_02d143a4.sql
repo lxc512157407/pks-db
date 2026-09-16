@@ -1,0 +1,1 @@
+CREATE TABLE b (id BIGINT, name VARCHAR, created_at VARCHAR)

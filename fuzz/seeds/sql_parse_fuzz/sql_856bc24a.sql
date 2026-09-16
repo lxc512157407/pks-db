@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,409,958.17,'uyiss',175,79.35,'gxave')

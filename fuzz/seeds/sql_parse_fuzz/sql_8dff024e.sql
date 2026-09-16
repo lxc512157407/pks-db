@@ -1,0 +1,1 @@
+CREATE TABLE nation4 AS SELECT i AS nk, 'NM_' || i AS n_name FROM range(70000) t(i)

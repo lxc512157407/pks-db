@@ -1,0 +1,1 @@
+CREATE TYPE parent.child.mood AS ENUM ('happy', 'sad')

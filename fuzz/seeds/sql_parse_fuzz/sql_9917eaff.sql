@@ -1,0 +1,1 @@
+INSERT INTO g(a, b) VALUES (5, 7) RETURNING a, gen, b

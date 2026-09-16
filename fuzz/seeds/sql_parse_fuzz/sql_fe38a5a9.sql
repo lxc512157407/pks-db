@@ -1,0 +1,1 @@
+SELECT count(*), sum(v) FROM big WHERE k IN (500, 501, 502, 503, 504, 505, 506)

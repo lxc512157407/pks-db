@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM integers WHERE a<5

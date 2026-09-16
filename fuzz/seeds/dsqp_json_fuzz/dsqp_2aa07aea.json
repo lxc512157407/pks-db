@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "CUSTOMER_QUOTED_NULLS", "data": [{"col1": 1, "col2": "x"}]}

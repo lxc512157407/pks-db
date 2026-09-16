@@ -1,0 +1,1 @@
+SELECT - 64 FROM tab1, tab2 AS cor0, tab2 AS cor1

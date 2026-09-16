@@ -1,0 +1,1 @@
+SELECT DISTINCT + ( ( - 86 ) ) FROM tab0 AS cor0 CROSS JOIN tab0 AS cor1 GROUP BY cor1.col0

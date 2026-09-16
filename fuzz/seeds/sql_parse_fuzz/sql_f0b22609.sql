@@ -1,0 +1,1 @@
+SELECT regexp_extract_all('', '(a)?', ['a']) AS res

@@ -1,0 +1,1 @@
+SELECT json_deserialize_sql(json_serialize_sql('SELECT 1 + 2 FROM tbl1'))

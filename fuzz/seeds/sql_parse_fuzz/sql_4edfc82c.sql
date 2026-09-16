@@ -1,0 +1,1 @@
+COPY (SELECT 42::INTEGER AS x) TO '{TEST_DIR}/ubn22147_int_val.parquet' (FORMAT PARQUET)

@@ -1,0 +1,1 @@
+pragma force_compression='zstd'

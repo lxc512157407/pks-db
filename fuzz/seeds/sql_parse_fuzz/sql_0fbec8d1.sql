@@ -1,0 +1,1 @@
+CREATE MACRO my_reduce(list) AS list_reduce(list, (x, y) -> x + y)

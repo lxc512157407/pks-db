@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,371,418.6,'futef',404,395.25,'rwpte')

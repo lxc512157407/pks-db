@@ -1,0 +1,1 @@
+EXPLAIN SELECT * FROM impossible_secure_view

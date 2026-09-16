@@ -1,0 +1,1 @@
+COPY test TO '{TEST_DIR}/dictionary_compression_ratio_threshold.parquet'

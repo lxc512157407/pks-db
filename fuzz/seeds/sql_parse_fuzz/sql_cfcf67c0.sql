@@ -1,0 +1,1 @@
+SELECT ALL - 19 AS col1 FROM tab2 WHERE + col2 IS NOT NULL

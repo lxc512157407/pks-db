@@ -1,0 +1,1 @@
+SELECT f, isnan(f), isinf(f), isfinite(f) FROM floats ORDER BY f

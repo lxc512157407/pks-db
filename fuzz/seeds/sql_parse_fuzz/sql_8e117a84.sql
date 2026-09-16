@@ -1,0 +1,1 @@
+SELECT strftime(DATE '1992-01-01', '%% %Y %%')

@@ -1,0 +1,1 @@
+INSERT INTO test SELECT * FROM generate_series(1000, 1099)

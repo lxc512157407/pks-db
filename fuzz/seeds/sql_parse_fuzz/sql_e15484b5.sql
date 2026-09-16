@@ -1,0 +1,1 @@
+INSERT INTO table3 VALUES (1, 4, 4), (2, 6, 7), (8, 8, 8)

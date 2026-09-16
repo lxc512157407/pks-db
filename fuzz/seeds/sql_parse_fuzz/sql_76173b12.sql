@@ -1,0 +1,1 @@
+SELECT datediff('microsecond', DATE '2000-01-02', DATE '2000-01-01')

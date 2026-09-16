@@ -1,0 +1,1 @@
+INSERT INTO A VALUES (1, 1, 1)

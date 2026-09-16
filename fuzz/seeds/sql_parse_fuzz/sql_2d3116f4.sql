@@ -1,0 +1,1 @@
+EXECUTE set_stmt('$.b')

@@ -1,0 +1,2 @@
+SELECT FINALIZE(COMBINE(skewness(d) EXPORT_STATE)) FROM dummy;
+----

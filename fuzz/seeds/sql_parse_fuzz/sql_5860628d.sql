@@ -1,0 +1,1 @@
+INSERT INTO t14(c0) VALUES ((1)), ((1)), ((1))

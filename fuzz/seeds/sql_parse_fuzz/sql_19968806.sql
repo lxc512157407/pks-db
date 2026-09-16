@@ -1,0 +1,1 @@
+CREATE TABLE rd.my_tbl AS SELECT 100 i, 84 col1

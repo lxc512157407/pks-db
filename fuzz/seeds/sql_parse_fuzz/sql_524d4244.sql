@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(12,1763,4418.77,'plemx',2048,9331.99,'pkyie')

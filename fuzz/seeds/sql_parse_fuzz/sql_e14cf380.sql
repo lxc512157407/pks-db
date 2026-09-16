@@ -1,0 +1,1 @@
+CREATE INDEX idx_grp ON db.index_tbl(grp)

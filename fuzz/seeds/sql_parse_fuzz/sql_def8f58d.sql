@@ -1,0 +1,1 @@
+SELECT DISTINCT - col0 + - 80 + + col2 FROM tab1 AS cor0

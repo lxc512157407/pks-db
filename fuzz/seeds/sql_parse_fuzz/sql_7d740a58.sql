@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(10,3462,4821.56,'wvjrt',2008,9940.78,'ygmem')

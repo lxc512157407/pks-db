@@ -1,0 +1,2 @@
+SELECT sum(x) FILTER (WHERE COLUMNS(*) IS NOT NULL) OVER ()
+FROM (VALUES (1, 10, 100), (2, NULL, 200), (3, 30, NULL)) v(x, a, b)

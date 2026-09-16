@@ -1,0 +1,1 @@
+INSERT INTO test (foo) VALUES (12)

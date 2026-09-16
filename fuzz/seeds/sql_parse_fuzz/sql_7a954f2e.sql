@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,258,607.80,'eqvar',505,468.70,'fzwby')

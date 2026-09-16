@@ -1,0 +1,1 @@
+set variable u2 = uuid()

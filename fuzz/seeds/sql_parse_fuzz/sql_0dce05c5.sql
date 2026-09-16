@@ -1,0 +1,1 @@
+SELECT BIT_OR(i) FROM integers WHERE i > 100

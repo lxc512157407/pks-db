@@ -1,0 +1,1 @@
+select * from parquet_scan('{DATA_DIR}/parquet-testing/cache/cache1.parquet')

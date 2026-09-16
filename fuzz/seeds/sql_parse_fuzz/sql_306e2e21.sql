@@ -1,0 +1,1 @@
+CREATE TABLE test AS SELECT {'t': 42} t

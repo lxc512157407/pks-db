@@ -1,0 +1,1 @@
+SELECT ALL 54 + + COUNT( * ) FROM tab1 AS cor0

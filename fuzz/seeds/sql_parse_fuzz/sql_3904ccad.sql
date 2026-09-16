@@ -1,0 +1,1 @@
+SELECT s.approx_unique FROM (SELECT stats(i) s FROM test LIMIT 1)

@@ -1,0 +1,1 @@
+SELECT count(*) FROM read_text('{TEST_DIR}/export_temp_only/load.sql') WHERE content LIKE '%temp_only%'

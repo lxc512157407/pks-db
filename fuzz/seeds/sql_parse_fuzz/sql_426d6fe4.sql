@@ -1,0 +1,1 @@
+select json(from_hex('aa'))

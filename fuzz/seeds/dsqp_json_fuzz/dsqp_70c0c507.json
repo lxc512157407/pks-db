@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "GROUPED_UNNEST_STRINGS", "data": [{"col1": 1, "col2": "x"}]}

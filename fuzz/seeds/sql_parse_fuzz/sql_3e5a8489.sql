@@ -1,0 +1,1 @@
+SELECT i FROM integers i1 ORDER BY (SELECT 100-i1.i)

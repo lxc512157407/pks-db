@@ -1,0 +1,1 @@
+SELECT test_pglz_decompress('\x010f01'::bytea, 1024, false)

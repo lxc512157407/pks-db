@@ -1,0 +1,1 @@
+CREATE TABLE Stock(item_id int, balance int)

@@ -1,0 +1,1 @@
+SELECT TRY_CAST('\\xx2' AS BLOB)

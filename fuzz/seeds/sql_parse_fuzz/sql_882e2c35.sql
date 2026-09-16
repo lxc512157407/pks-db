@@ -1,0 +1,1 @@
+select b from tbl where col == {'b': 2, 'a': 2}

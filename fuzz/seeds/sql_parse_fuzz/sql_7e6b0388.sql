@@ -1,0 +1,1 @@
+SELECT AGE(t1, t2) FROM timestamp WHERE t1 > '2001-12-12'

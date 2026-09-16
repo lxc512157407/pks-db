@@ -1,0 +1,1 @@
+select d, f from tbl1_alp

@@ -1,0 +1,1 @@
+COPY tmp TO '{TEST_DIR}/my_file_a=1,b=2,c=3.parquet' (FORMAT PARQUET)

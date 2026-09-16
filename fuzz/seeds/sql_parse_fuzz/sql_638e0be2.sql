@@ -1,0 +1,1 @@
+SELECT count(*) FROM s1.child.t1

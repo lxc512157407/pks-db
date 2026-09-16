@@ -1,0 +1,1 @@
+CREATE TABLE db.strings AS SELECT CASE WHEN i = 0 THEN 'a' ELSE 'd' END AS s FROM range(2048) tbl(i)

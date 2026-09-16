@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,514,763.24,'pfqlw',832,508.55,'cicmt')

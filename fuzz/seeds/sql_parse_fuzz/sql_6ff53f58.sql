@@ -1,0 +1,1 @@
+SELECT tags['storage_version'] FROM duckdb_databases() WHERE database_name='encrypted_v1'

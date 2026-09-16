@@ -1,0 +1,1 @@
+SELECT quantile_cont(r, 1.0) FROM quantile

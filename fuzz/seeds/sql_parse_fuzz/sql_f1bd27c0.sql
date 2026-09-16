@@ -1,0 +1,1 @@
+DROP INDEX idx_u_2_1

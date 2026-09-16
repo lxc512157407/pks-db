@@ -1,0 +1,1 @@
+COPY timings FROM '{DATA_DIR}/csv/timings.csv' (HEADER, DELIMITER '|')

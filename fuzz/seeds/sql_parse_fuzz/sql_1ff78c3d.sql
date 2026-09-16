@@ -1,0 +1,2 @@
+PRAGMA tpch(-1)
+----

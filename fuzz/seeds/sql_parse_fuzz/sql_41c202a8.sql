@@ -1,0 +1,1 @@
+select columns from sniff_csv('{TEMP_DIR}/date_int.csv')

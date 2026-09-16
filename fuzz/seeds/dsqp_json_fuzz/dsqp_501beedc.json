@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "ROWID_GAP_OLD_STORAGE_DENSE", "filters": {"id": {"$eq": 1}}}

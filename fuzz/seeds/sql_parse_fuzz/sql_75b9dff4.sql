@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM bigtable RIGHT OUTER JOIN smalltable USING (a)

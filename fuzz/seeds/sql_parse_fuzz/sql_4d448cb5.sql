@@ -1,0 +1,1 @@
+select sum(f) from floats where 0 < f and f != 'nan'::DOUBLE

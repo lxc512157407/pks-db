@@ -1,0 +1,1 @@
+INSERT INTO test VALUES (repeat('a', 1000000))

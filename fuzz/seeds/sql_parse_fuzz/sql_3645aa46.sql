@@ -1,0 +1,1 @@
+ALTER TABLE unit DROP COLUMN dont_delete_me

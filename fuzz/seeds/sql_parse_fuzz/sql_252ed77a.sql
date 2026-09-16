@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/top_n_nulls_first_row_group_reorderer_edge_cases_data.duckdb' AS db (ROW_GROUP_SIZE 2048)

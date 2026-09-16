@@ -1,0 +1,1 @@
+CREATE TABLE profile_fs.tbl AS SELECT range AS id FROM range(10000)

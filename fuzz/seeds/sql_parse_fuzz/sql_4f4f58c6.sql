@@ -1,0 +1,1 @@
+SELECT DISTINCT - CAST( col2 AS SIGNED ) + + col0 AS col2 FROM tab2

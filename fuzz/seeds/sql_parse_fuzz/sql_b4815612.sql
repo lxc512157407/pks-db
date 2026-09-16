@@ -1,0 +1,1 @@
+select start, token_type, word from sql_tokenize($$select 1.5, 1e2$$)

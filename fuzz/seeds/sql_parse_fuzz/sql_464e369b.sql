@@ -1,0 +1,1 @@
+copy (select 42 where 42=84) to '{TEST_DIR}/empty.parquet' (WRITE_EMPTY_FILE false)

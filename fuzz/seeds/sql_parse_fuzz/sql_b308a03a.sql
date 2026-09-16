@@ -1,0 +1,1 @@
+DELETE FROM integers WHERE i <> i::DECIMAL(9,1)

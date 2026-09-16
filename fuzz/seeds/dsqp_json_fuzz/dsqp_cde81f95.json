@@ -1,0 +1,1 @@
+{"operation": "select", "table": "PRICES_WITH_NULL", "filters": {}, "fields": {"*": []}}

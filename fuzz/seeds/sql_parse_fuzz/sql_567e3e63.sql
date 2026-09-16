@@ -1,0 +1,1 @@
+SELECT ALL + + 97 AS col1

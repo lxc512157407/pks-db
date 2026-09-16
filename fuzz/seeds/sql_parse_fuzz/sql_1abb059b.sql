@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/first.db' (TYPE DUCKDB)

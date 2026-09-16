@@ -1,0 +1,1 @@
+SELECT to_json('POINT(1 2)'::GEOMETRY)

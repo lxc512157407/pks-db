@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM glob('{DATA_DIR}\csv\glob\*\*.csv')

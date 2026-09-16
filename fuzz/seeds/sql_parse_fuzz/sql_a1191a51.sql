@@ -1,0 +1,1 @@
+SELECT (arg_min(a, b) EXPORT_STATE)::STRUCT(arg VARCHAR, "by" VARCHAR) FROM (VALUES ('a-long-string-that-is-not-inlined', 'x')) t(a, b)

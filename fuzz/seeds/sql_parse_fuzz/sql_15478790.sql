@@ -1,0 +1,1 @@
+CREATE TABLE exprtest (a INTEGER, b INTEGER)

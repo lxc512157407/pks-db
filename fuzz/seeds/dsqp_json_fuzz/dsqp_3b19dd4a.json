@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "EMPTY_LIST_NESTED", "data": [{"col1": 1, "col2": "x"}]}

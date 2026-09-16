@@ -1,0 +1,1 @@
+EXECUTE v1('{DATA_DIR}/parquet-testing/pandas-date.parquet')

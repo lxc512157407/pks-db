@@ -1,0 +1,1 @@
+COPY (SELECT 2, 'bar') TO  '{TEST_DIR}/kv_metadata_test2.parquet' (FORMAT PARQUET, KV_METADATA {a: 'b', c: 'd'})

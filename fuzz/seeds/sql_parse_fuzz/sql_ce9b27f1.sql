@@ -1,0 +1,1 @@
+CREATE VIEW sample_view AS SELECT *, parse_filename(path) AS filename FROM sample_table

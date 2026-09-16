@@ -1,0 +1,1 @@
+select '-1e2'::{type}

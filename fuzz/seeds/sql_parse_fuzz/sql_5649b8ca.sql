@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM glob('{TEST_DIR}/other_no_wal_writes.db.wal')

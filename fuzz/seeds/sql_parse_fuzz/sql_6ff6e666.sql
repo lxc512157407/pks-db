@@ -1,0 +1,1 @@
+CREATE TABLE prices_varchar("when" TIMESTAMP, symbol VARCHAR, price INTEGER)

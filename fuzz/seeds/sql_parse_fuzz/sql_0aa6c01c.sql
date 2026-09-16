@@ -1,0 +1,1 @@
+select person.name, pets.name from person inner join pets on  (person.current_alias = pets.current_alias)

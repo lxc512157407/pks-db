@@ -1,0 +1,1 @@
+SELECT json_insert('[1,2]', '$[2]', '3')

@@ -1,0 +1,1 @@
+set enable_macro_dependencies=true

@@ -1,0 +1,1 @@
+CREATE TABLE smalltbl AS SELECT i AS low, i + 1 AS high FROM range(100) t(i)

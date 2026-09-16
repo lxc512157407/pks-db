@@ -1,0 +1,1 @@
+SELECT * FROM null_byte WHERE v=concat('goo', chr(0), 42)

@@ -1,0 +1,1 @@
+SELECT + col2 FROM tab1 GROUP BY col2 HAVING + col2 IS NULL

@@ -1,0 +1,1 @@
+SELECT ALL 48 DIV + + col1 + - - col1 FROM tab2 AS cor0

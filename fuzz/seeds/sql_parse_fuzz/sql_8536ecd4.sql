@@ -1,0 +1,1 @@
+select TRANSLATE('hacCo worcd', 'acC', 'ellaabb')

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,250,975.29,'spdsx',658,771.34,'flxfv')

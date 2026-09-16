@@ -1,0 +1,1 @@
+SELECT list_bit_and([]) FROM integers

@@ -1,0 +1,1 @@
+SELECT count(*) FROM rowid_gap_lookup_db.middle WHERE rowid = 245759

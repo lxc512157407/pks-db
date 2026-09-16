@@ -1,0 +1,1 @@
+select a from tbl where starts_with(b collate noaccent, '>>>>>o') order by all

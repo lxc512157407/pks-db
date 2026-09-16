@@ -1,0 +1,1 @@
+select l.* from test_str l anti join test_str_del r on l.k = r.pk

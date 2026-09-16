@@ -1,0 +1,1 @@
+SELECT {FUN}(s, -2147483648, 2) FROM strings

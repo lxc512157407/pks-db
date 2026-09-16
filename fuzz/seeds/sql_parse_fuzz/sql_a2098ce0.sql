@@ -1,0 +1,1 @@
+SELECT a, LAST(b) FROM tbl GROUP BY a ORDER BY a

@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/attach_quoated_base.db'

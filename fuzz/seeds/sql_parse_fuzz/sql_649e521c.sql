@@ -1,0 +1,1 @@
+SELECT part_col, value_col, value2_col FROM '{TEST_DIR}/no-part-cols2/part_col=0/value_col=*/*.parquet' ORDER BY value2_col

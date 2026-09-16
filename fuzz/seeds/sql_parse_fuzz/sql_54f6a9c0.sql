@@ -1,0 +1,1 @@
+SELECT '{"Status / SubStatus": "test"}' -> 'Status / SubStatus'

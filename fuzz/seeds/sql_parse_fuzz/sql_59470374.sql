@@ -1,0 +1,1 @@
+SELECT regexp_extract_all('ab ac a', '(a)(b)?(c)?', ['a','b','c']) AS res

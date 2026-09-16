@@ -1,0 +1,1 @@
+{"operation": "select", "table": "TBL_ONLY_INDEXED", "filters": {}, "fields": {"*": []}}

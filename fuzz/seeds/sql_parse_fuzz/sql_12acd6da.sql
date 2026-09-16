@@ -1,0 +1,1 @@
+CREATE TABLE unit (price INTEGER, amount_sold INTEGER)

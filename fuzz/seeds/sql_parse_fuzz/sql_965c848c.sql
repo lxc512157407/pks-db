@@ -1,0 +1,1 @@
+CREATE TABLE test.t (a INTEGER, b INTEGER)

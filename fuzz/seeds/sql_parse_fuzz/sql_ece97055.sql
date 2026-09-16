@@ -1,0 +1,1 @@
+explain EXECUTE v1(1)

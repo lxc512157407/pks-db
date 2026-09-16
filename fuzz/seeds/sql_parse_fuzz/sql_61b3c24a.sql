@@ -1,0 +1,1 @@
+CREATE VIEW regular_view AS SELECT * FROM integers

@@ -1,0 +1,1 @@
+SELECT ALL CAST ( 58 AS INTEGER ) + 16 + - + 56 - - - 59 + - - 55

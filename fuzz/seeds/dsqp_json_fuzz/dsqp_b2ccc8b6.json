@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "TBL_GROW_SHRINK", "filters": {"id": {"$eq": 1}}}

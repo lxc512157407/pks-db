@@ -1,0 +1,1 @@
+COPY test (a,c) TO '{TEMP_DIR}/test4.csv' (DELIMITER ',', HEADER false)

@@ -1,0 +1,1 @@
+SELECT ALL - cor0.col2 DIV cor0.col0 + col0 * - 21 FROM tab1 AS cor0

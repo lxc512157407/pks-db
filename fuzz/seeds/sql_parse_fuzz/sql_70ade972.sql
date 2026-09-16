@@ -1,0 +1,1 @@
+SELECT count(*) FROM parquet_metadata('{TEST_DIR}/encoding_stats_all_types.parquet')

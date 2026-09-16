@@ -1,0 +1,1 @@
+UPDATE memory.s1.s2.s3.tbl SET i = i + 1

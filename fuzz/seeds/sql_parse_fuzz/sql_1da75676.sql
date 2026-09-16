@@ -1,0 +1,1 @@
+SELECT entropy(i) FROM range(100) tbl(i) WHERE 1=0

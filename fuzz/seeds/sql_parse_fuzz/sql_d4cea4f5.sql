@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,818,522.28,'nfith',766,281.34,'yople')

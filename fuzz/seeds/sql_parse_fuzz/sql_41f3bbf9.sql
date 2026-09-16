@@ -1,0 +1,1 @@
+SELECT ALL + + 48 FROM tab0 cor0

@@ -1,0 +1,1 @@
+SELECT quantile_cont(r::{type}, [0.15, 0.5, 0.9]) FROM quantiles

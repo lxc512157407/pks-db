@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(15,700,792.35,'txdbu',976,622.70,'vouxh')

@@ -1,0 +1,1 @@
+INSERT INTO acp_db.tbl VALUES (1)

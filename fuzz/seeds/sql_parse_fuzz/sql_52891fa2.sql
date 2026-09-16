@@ -1,0 +1,1 @@
+SELECT 'aaa' SIMILAR TO '[a-z][a-z].*'

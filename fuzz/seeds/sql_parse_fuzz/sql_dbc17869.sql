@@ -1,0 +1,1 @@
+SET enable_external_file_cache={enabled}

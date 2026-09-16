@@ -1,0 +1,1 @@
+COPY T to '{TEST_DIR}/out.csv' (FORMAT CSV, HEADER 0, QUOTE '')

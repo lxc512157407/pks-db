@@ -1,0 +1,1 @@
+EXECUTE buffered_fanout_cte

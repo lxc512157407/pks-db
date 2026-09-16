@@ -1,0 +1,1 @@
+SELECT (2, 0) > ALL(SELECT * FROM (VALUES (1, 0), (3, 0)))

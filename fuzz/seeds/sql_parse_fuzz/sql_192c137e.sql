@@ -1,0 +1,1 @@
+INSERT INTO integers SELECT * FROM range(0, -1000, -1)

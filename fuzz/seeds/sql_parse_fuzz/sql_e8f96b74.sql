@@ -1,0 +1,1 @@
+SET streaming_buffer_size='4.0MiB'

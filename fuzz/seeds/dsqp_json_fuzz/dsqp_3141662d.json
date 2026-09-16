@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "SPGIST_POINT_TBL", "filters": {"id": {"$eq": 1}}}

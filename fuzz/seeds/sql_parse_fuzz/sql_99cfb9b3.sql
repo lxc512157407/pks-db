@@ -1,0 +1,1 @@
+select argmax(NULL,NULL)

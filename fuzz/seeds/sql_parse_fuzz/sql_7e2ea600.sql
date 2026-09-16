@@ -1,0 +1,2 @@
+SELECT CAST('e1' AS DOUBLE);
+----

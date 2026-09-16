@@ -1,0 +1,1 @@
+CALL check_peg_parser($TEST_PEG_PARSER$UPDATE EXTENSIONS (json);$TEST_PEG_PARSER$)

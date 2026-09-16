@@ -1,0 +1,1 @@
+SELECT * FROM (WITH cte AS (SELECT 42, 41 AS x) SELECT * FROM cte) v1(a)

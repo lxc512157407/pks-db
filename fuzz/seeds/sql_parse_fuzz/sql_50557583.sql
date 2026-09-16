@@ -1,0 +1,3 @@
+SELECT k, SUM(v) FROM r2l3r4l5i4i2l3v
+GROUP BY k
+ORDER BY 2

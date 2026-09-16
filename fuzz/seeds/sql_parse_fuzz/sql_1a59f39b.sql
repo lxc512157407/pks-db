@@ -1,0 +1,1 @@
+UPDATE t1 SET g = 'POINT(3 4)' WHERE id='A'

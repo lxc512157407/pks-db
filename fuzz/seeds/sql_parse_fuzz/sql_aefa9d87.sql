@@ -1,0 +1,1 @@
+COPY (SELECT 1 AS id, 'hello' AS val) TO '{TEST_DIR}/typed_val.parquet' (FORMAT PARQUET)

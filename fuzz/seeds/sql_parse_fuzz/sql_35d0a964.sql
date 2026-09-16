@@ -1,0 +1,1 @@
+SELECT DISTINCT - 42 AS col0 FROM tab2

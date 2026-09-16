@@ -1,0 +1,1 @@
+select count(*) from test WHERE a IS false

@@ -1,0 +1,1 @@
+SELECT sleep_ms(sleep_ms(50)) FROM range(1)

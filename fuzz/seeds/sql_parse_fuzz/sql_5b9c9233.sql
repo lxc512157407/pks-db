@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX t_i_idx ON remap_partial.t(i)

@@ -1,0 +1,1 @@
+SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1)))

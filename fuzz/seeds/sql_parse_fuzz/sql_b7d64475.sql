@@ -1,0 +1,1 @@
+create type schema2.foo as VARCHAR

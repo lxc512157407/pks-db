@@ -1,0 +1,1 @@
+SELECT + SUM( DISTINCT + 95 ) col0 FROM tab1

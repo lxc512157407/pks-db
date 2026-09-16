@@ -1,0 +1,1 @@
+SELECT CURRENT_TIME + interval (1) second AS TIME

@@ -1,0 +1,1 @@
+SET parquet_metadata_cache = true

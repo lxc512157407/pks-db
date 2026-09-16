@@ -1,0 +1,1 @@
+SELECT * FROM t WHERE (a=1 AND b>3) OR (a=1 AND c<5)

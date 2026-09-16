@@ -1,0 +1,1 @@
+COPY (SELECT 42 i) TO '{TEST_DIR}/f2.parquet' (FORMAT parquet)

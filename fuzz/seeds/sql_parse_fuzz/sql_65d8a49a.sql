@@ -1,0 +1,1 @@
+SELECT tags FROM duckdb_databases() WHERE database_name = 'storage_versions65'

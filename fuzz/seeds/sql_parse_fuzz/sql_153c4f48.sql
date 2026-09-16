@@ -1,0 +1,1 @@
+SELECT base64(encode('a'))

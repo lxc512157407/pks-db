@@ -1,0 +1,1 @@
+SELECT - 54 * + 93 AS col1

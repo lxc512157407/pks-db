@@ -1,0 +1,1 @@
+SELECT millennium(ts), millennium(ts::TIMESTAMP) FROM timestamps

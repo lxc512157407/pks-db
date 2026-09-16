@@ -1,0 +1,1 @@
+SELECT strftime(NULL::TIMESTAMP, NULL) FROM range(3)

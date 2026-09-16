@@ -1,0 +1,1 @@
+SELECT COUNT(*), SUM(c0), SUM(c20), SUM(c21) FROM wide_tbl

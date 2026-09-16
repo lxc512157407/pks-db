@@ -1,0 +1,1 @@
+SELECT typeof(column0), typeof(column1), typeof(column2) FROM read_csv_auto ('{TEST_DIR}/csv_file.csv', auto_type_candidates=['FLOAT','VARCHAR'])

@@ -1,0 +1,1 @@
+UPDATE tbl_only_indexed SET y = 30 WHERE y = 10

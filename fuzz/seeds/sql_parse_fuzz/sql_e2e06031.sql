@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,822,177.27,'wawsy',889,747.11,'cutmz')

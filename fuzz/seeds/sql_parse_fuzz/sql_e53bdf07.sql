@@ -1,0 +1,1 @@
+CREATE MACRO f1(x) AS (SELECT MIN(a) + x FROM integers)

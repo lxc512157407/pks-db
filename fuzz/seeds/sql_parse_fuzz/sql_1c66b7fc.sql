@@ -1,0 +1,1 @@
+SELECT * FROM t1 JOIN t2 USING (b, c) JOIN t3 USING (d, e)

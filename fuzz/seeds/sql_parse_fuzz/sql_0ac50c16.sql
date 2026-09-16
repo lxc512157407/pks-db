@@ -1,0 +1,1 @@
+SELECT + col0 * CAST ( 54 AS INTEGER ) FROM tab0

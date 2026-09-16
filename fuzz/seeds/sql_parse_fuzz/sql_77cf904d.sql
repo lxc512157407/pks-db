@@ -1,0 +1,1 @@
+SELECT count(*) FILTER (WHERE c0 <> '') FROM t

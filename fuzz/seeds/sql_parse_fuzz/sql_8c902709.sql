@@ -1,0 +1,1 @@
+select min(NULL::INT[]) from t group by b%2

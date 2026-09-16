@@ -1,0 +1,1 @@
+EXPLAIN SELECT sum(x) FROM thh HAVING sum(x) < 0

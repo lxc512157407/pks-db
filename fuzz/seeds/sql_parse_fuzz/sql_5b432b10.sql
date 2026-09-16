@@ -1,0 +1,1 @@
+SELECT $$["hello\ world", world]$$::VARCHAR[]

@@ -1,0 +1,1 @@
+SELECT * FROM tab2 AS cor0 WHERE NOT 40 + - col0 <= NULL

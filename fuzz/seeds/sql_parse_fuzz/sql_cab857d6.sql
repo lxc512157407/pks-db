@@ -1,0 +1,1 @@
+SELECT deleted_id FROM row_audit ORDER BY deleted_id

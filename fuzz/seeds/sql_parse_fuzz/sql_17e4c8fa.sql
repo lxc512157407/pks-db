@@ -1,0 +1,1 @@
+SELECT array_extract(s, -1) FROM strings

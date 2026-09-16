@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "ORIGIN_LIST_UNION", "data": [{"col1": 1, "col2": "x"}]}

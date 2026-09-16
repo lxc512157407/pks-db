@@ -1,0 +1,1 @@
+USE view_search_path

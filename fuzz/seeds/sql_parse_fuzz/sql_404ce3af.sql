@@ -1,0 +1,1 @@
+EXPLAIN SELECT sum(x) FROM t HAVING sum(x) < 0

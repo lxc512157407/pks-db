@@ -1,0 +1,2 @@
+INSERT INTO integers VALUES (DEFAULT+1, 4);
+----

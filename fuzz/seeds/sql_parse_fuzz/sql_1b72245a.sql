@@ -1,0 +1,1 @@
+SELECT s1.s2.tbl.s.a FROM s1.s2.tbl

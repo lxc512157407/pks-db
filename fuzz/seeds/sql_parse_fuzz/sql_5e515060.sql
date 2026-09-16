@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(13,413,698.76,'komlp',792,507.70,'xdbhu')

@@ -1,0 +1,6 @@
+SELECT COUNT(*) OVER (
+  ORDER BY id ROWS BETWEEN off FOLLOWING AND UNBOUNDED FOLLOWING
+)
+FROM (VALUES (1, NULL::INTEGER)) AS src(id, off);
+----
+Invalid Input Error: Window ROWS FOLLOWING expression cannot be NULL

@@ -1,0 +1,1 @@
+RESET current_dialect

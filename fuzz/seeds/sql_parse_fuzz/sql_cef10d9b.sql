@@ -1,0 +1,1 @@
+INSERT INTO strings VALUES ('hello', 0), ('world', 1), (NULL, 0), ('r', 1)

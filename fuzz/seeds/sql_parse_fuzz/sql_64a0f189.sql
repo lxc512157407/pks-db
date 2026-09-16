@@ -1,0 +1,1 @@
+INSERT INTO main_table (j) VALUES (4)

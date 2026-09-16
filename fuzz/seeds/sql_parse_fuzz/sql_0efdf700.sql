@@ -1,0 +1,1 @@
+SELECT rowid, i FROM t WHERE i = 999999

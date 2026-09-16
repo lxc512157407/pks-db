@@ -1,0 +1,1 @@
+SELECT json_pretty(NULL)

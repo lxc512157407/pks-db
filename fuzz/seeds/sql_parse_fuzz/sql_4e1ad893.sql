@@ -1,0 +1,1 @@
+CREATE TABLE empty_dim(id INTEGER PRIMARY KEY, label TEXT)

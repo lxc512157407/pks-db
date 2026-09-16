@@ -1,0 +1,1 @@
+CREATE TABLE decimals(i DECIMAL(38,1))

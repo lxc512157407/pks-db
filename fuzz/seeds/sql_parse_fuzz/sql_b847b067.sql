@@ -1,0 +1,1 @@
+INSERT INTO tbl SELECT r FROM range({i} * 10000 + 4001, {i} * 10000 + 5001) t(r)

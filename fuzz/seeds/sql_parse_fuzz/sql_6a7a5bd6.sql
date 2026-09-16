@@ -1,0 +1,9 @@
+CREATE OR REPLACE TABLE probe_with_null AS
+SELECT i::BIGINT AS k, (i % 7)::INTEGER AS g
+FROM range(0, 20480) t(i)
+UNION ALL
+SELECT NULL::BIGINT as k, (i % 7)::INTEGER AS g
+FROM range(20480, 24576) t2(i)
+UNION ALL
+SELECT i::BIGINT AS k, (i % 7)::INTEGER AS g
+FROM range(24576, 100000) t3(i)

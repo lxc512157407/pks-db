@@ -1,0 +1,1 @@
+PRAGMA force_compression='uncompressed'

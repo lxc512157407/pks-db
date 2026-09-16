@@ -1,0 +1,1 @@
+CREATE TABLE t2 AS SELECT range * 2 AS j FROM range(100000)

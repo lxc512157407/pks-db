@@ -1,0 +1,4 @@
+WITH ins AS (
+    INSERT INTO t VALUES (1, 10), (2, 20) RETURNING i
+)
+SELECT * FROM ins

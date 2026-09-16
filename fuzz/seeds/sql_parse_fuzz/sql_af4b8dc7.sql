@@ -1,0 +1,1 @@
+SELECT SUM(j) FROM v1

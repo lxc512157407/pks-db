@@ -1,0 +1,1 @@
+SELECT id, u, rowid FROM tunion_5807 WHERE id = 1

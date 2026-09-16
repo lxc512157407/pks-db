@@ -1,0 +1,1 @@
+select list_has_all(l1, l2) from list_data

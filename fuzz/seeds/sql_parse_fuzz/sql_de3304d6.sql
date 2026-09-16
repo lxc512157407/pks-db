@@ -1,0 +1,1 @@
+CREATE TABLE scheme.integers (i INTEGER)

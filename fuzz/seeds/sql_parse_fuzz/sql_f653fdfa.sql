@@ -1,0 +1,1 @@
+INSERT INTO history(id, type) VALUES ('5_create_aaaaaaaaaaa_mapping', 'sql')

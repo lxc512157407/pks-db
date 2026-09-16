@@ -1,0 +1,1 @@
+SELECT - + col0 AS col0 FROM tab2 WHERE NOT - 64 IS NULL

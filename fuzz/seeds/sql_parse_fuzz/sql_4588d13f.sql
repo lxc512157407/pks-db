@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(13,980,363.99,'maixa',2,690.62,'ltdyq')

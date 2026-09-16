@@ -1,0 +1,1 @@
+SELECT n FROM t_rows_log

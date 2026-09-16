@@ -1,0 +1,1 @@
+SELECT + 89 * - 63 AS col2

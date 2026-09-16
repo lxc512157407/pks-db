@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(14,1005,995.67,'mfbld',1001,1016.10,'vcoun')

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,755,947.64,'nycos',155,137.16,'xlhke')

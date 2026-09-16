@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(17,317,621.41,'uiqbs',181,964.38,'keswt')

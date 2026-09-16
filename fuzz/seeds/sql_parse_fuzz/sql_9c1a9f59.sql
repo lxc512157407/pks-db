@@ -1,0 +1,1 @@
+SELECT list_transform(NULL, lambda x: x + 1)

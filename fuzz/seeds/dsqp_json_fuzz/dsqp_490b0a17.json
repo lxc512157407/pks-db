@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "REBUILD_THEN_REMAP", "filters": {"id": {"$eq": 1}}}

@@ -1,0 +1,1 @@
+SELECT unnest(invoke(lambda x: invoke(lambda y: row(x, y), 3), 2))

@@ -1,0 +1,1 @@
+SELECT DISTINCT ON (i) i, j FROM integers ORDER BY j

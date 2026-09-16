@@ -1,0 +1,1 @@
+SELECT * FROM range(10, 0, 1)

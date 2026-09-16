@@ -1,0 +1,1 @@
+PRAGMA asof_loop_join_threshold = 0

@@ -1,0 +1,1 @@
+SELECT finalize(min({'a': v}) EXPORT_STATE) FROM (VALUES (3), (1), (5)) t(v)

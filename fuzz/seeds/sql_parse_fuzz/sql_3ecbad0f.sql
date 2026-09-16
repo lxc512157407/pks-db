@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,252,704.17,'jenbw',387,114.93,'utgab')

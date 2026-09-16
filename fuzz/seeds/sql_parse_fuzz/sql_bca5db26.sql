@@ -1,0 +1,1 @@
+SELECT count(*) FROM read_json('{TEST_DIR}/inferred.geojson')

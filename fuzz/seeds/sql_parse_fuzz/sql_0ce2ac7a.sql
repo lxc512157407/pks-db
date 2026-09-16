@@ -1,0 +1,1 @@
+SELECT DISTINCT + 16 + - + col2 * - CAST( NULL AS SIGNED ) + - col0 / + col1 col0 FROM tab2 AS cor0

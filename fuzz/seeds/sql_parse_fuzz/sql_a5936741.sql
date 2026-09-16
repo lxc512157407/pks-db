@@ -1,0 +1,1 @@
+COMMENT ON COLUMN temp_comment_test.x IS 'test comment'

@@ -1,0 +1,1 @@
+SELECT * FROM integers ORDER BY create_sort_key(i, 'ASC NULLS LAST')

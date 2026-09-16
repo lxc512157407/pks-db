@@ -1,0 +1,1 @@
+SELECT count(*) FROM prefix_truncated WHERE NOT starts_with(s, 'pppppppppppp')

@@ -1,0 +1,1 @@
+INSERT INTO bools SELECT LIST(True) FROM range(100) tbl(i)

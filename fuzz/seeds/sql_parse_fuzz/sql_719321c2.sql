@@ -1,0 +1,1 @@
+SELECT stats_min, stats_max, stats_min_value, stats_max_value FROM parquet_metadata('{TEST_DIR}/uuid2.parquet')

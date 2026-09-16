@@ -1,0 +1,1 @@
+select stats_min_value from parquet_metadata('{TEST_DIR}/blobs.parquet')

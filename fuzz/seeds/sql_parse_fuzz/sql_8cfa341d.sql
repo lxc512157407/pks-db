@@ -1,0 +1,1 @@
+COPY (SELECT 2::BIGINT AS c) TO '{TEST_DIR}/narrow_bigint.parquet' (FORMAT parquet)

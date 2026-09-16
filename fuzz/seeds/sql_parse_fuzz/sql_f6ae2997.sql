@@ -1,0 +1,1 @@
+SELECT sum(b) FROM tb HAVING sum(b) > 0

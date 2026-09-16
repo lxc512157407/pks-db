@@ -1,0 +1,1 @@
+SET VARIABLE fiftyInstrs=enum_range(NULL::symbols)

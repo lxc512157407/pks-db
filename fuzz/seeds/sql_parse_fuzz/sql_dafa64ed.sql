@@ -1,0 +1,1 @@
+CREATE TABLE tst(a varchar, b varchar,PRIMARY KEY(a,b))

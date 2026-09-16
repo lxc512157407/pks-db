@@ -1,0 +1,1 @@
+SELECT ALL COUNT( * ), + COUNT( * ) col1 FROM tab2 cor0

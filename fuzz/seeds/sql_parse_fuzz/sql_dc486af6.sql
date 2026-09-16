@@ -1,0 +1,1 @@
+INSERT INTO alias VALUES (20), (10)

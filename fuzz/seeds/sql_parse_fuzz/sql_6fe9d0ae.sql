@@ -1,0 +1,1 @@
+CREATE TABLE list_ints_2 (a INTEGER[], b INTEGER[])

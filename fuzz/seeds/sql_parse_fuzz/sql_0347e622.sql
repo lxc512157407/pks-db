@@ -1,0 +1,1 @@
+SELECT trigger_name, for_each, columns FROM duckdb_triggers() WHERE trigger_name = 'upd_trigger'

@@ -1,0 +1,1 @@
+SELECT EXTRACT(second FROM i) FROM timestamps

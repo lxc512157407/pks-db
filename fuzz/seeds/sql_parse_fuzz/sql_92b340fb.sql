@@ -1,0 +1,1 @@
+CREATE OR REPLACE TABLE testjson (example JSON)

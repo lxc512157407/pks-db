@@ -1,0 +1,1 @@
+SELECT ALL + 64 + - col0 AS col2 FROM tab1 AS cor0

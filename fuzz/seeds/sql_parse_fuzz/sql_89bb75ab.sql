@@ -1,0 +1,1 @@
+INSERT INTO selections VALUES  ([true, false, true]), ([false, true, false])

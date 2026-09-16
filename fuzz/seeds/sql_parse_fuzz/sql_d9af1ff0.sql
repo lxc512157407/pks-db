@@ -1,0 +1,1 @@
+SELECT DISTINCT col2 * + 47 + + col0 col0 FROM tab2

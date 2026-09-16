@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(9,7901,6286.43,'oniks',9632,5942.5,'frbfq')

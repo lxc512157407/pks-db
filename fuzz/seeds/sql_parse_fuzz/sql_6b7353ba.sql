@@ -1,0 +1,1 @@
+FROM '{DATA_DIR}/json/15601/bunch_of_key_collisions.json'

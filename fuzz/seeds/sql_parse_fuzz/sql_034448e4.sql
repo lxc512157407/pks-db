@@ -1,0 +1,1 @@
+SELECT COUNT(DISTINCT id) FROM test_stress_update_issue_19688

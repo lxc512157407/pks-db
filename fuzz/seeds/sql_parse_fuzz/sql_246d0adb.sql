@@ -1,0 +1,1 @@
+SELECT + COUNT( ALL - 84 ) + + - 67

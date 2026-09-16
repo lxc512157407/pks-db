@@ -1,0 +1,1 @@
+SELECT linenr, mixed_string, mixed_double FROM test WHERE linenr > 27000 LIMIT 3

@@ -1,0 +1,2 @@
+PREPARE dict_between AS
+SELECT id FROM dict_select WHERE s BETWEEN ?::VARCHAR AND ?::VARCHAR ORDER BY id

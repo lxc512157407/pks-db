@@ -1,0 +1,1 @@
+SELECT 'hello'[NULL:length+NULL] FROM strings

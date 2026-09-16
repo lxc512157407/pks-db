@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(16,685,454.14,'ftexb',625,417.30,'longb')

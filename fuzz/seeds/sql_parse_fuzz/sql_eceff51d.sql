@@ -1,0 +1,1 @@
+CREATE TYPE "foo.bar" AS ENUM ('a', 'b')

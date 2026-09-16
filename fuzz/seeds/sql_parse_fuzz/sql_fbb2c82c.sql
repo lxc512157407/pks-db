@@ -1,0 +1,1 @@
+ln := regexp_replace(ln, 'loops=\d+', 'loops=N')

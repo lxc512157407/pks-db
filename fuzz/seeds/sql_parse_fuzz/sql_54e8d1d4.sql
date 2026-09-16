@@ -1,0 +1,1 @@
+SELECT - 75 + - col1 * col0 * 47 FROM tab0 AS cor0

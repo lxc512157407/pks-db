@@ -1,0 +1,1 @@
+SELECT DISTINCT + 48 * - COUNT( * ) AS col2, 8 AS col0

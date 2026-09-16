@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,1167,1156.44,'xmaca',1150,1177.85,'ggpiv')

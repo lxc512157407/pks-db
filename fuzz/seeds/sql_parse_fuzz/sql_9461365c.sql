@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(12,942,721.20,'aznjf',96,505.93,'ezfce')

@@ -1,0 +1,1 @@
+SELECT * FROM abc; -- error: which table did I mean?

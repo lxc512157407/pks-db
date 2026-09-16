@@ -1,0 +1,1 @@
+SELECT a FROM indexed_strings WHERE c = 100002

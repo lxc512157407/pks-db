@@ -1,0 +1,1 @@
+SELECT is_histogram_other_bin(NULL)

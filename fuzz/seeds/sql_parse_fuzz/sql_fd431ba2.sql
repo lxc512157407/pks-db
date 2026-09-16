@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/attach_no_wal.db'

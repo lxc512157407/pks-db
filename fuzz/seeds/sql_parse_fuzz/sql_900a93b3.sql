@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,5,159.40,'nrmpl',187,180.46,'tdxvb')

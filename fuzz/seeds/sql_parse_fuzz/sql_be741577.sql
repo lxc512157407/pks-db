@@ -1,0 +1,1 @@
+EXPLAIN SELECT * FROM t1 where rowid IN (6, 9)

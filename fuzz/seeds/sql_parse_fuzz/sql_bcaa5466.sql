@@ -1,0 +1,1 @@
+CREATE FUNCTION test_function(a, b) AS a + b

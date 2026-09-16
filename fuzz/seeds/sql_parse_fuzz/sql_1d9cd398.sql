@@ -1,0 +1,1 @@
+SELECT DISTINCT + COUNT( * ) * - 48 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT + col2 + - CAST ( - 12 AS INTEGER ) AS col0 FROM tab0 AS cor0

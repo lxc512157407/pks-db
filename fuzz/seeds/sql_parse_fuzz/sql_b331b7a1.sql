@@ -1,0 +1,1 @@
+SELECT - tab2.col1 * col1 AS col2 FROM tab2

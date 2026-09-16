@@ -1,0 +1,1 @@
+COPY nested_extract TO '{TEST_DIR}/nested_extract.parquet' (FORMAT PARQUET)

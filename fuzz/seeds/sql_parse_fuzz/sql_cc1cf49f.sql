@@ -1,0 +1,1 @@
+set disable_parquet_prefetching=true

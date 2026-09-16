@@ -1,0 +1,1 @@
+SELECT abs(i), upper(s), i + 10 FROM executor_input ORDER BY rowid

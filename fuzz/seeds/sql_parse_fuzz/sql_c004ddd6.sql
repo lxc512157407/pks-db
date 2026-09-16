@@ -1,0 +1,1 @@
+COPY test TO '{TEMP_DIR}/test_star.csv' (FORCE_QUOTE *, HEADER 0)

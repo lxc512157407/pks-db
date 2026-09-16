@@ -1,0 +1,6 @@
+CREATE TRIGGER trg_both_del AFTER DELETE ON t
+REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+FOR EACH STATEMENT
+    INSERT INTO t VALUES (1);
+----
+Binder Error: REFERENCING NEW TABLE AS is not valid for AFTER DELETE triggers

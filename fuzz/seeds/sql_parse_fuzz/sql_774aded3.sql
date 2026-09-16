@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,139,130.13,'ruckx',145,158.91,'nmkfp')

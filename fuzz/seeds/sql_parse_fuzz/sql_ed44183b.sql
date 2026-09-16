@@ -1,0 +1,1 @@
+select count(*) from read_csv_auto('{DATA_DIR}/csv/borked_date.csv', header = 0)

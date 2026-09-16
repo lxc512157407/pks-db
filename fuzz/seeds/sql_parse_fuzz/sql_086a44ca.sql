@@ -1,0 +1,1 @@
+CREATE SEQUENCE recursive_anchor_pruning_sequence START 1

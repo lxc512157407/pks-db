@@ -1,0 +1,1 @@
+SELECT histogram(n::double, [10, 20, 30, 40]) FROM obs

@@ -1,0 +1,1 @@
+CREATE SCHEMA db2.a

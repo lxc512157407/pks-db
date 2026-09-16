@@ -1,0 +1,1 @@
+SELECT list_transform(['x', 'abc', 'z'], x -> x || '0')

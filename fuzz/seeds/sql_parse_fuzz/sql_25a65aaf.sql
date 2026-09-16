@@ -1,0 +1,1 @@
+INSERT INTO tinyints VALUES (1), (10)

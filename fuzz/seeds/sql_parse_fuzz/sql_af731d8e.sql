@@ -1,0 +1,1 @@
+CREATE VIEW list_view AS SELECT * FROM read_csv_auto(['{TEST_DIR}/projection_pushdown_f1.csv', '{TEST_DIR}/projection_pushdown_f2.csv', '{TEST_DIR}/projection_pushdown_f3.csv'])

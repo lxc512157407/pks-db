@@ -1,0 +1,1 @@
+create table b (i int references a)

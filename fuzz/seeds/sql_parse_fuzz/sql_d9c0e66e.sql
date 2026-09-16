@@ -1,0 +1,1 @@
+SELECT EXTRACT(century FROM i) FROM intervals

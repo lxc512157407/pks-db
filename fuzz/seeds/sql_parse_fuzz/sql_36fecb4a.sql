@@ -1,0 +1,1 @@
+select course, type, count(*) from students group by course, type order by 1, 2, 3

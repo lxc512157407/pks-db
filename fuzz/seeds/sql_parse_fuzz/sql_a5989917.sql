@@ -1,0 +1,1 @@
+SELECT DISTINCT COUNT( * ) DIV + + COUNT( * ) FROM tab2

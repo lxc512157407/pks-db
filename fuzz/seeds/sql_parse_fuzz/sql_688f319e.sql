@@ -1,0 +1,1 @@
+copy t2  to '{TEST_DIR}/null_glob_reorder_2.csv'

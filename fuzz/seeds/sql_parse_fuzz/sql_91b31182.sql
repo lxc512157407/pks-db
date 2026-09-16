@@ -1,0 +1,1 @@
+SELECT count(i) FROM integers WHERE i > 1 AND i < 3

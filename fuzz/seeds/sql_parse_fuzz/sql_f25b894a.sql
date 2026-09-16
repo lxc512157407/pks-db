@@ -1,0 +1,1 @@
+SELECT * FROM (SELECT i, i FROM range(5) tbl(i)) tbl

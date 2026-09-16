@@ -1,0 +1,1 @@
+SELECT DISTINCT - MIN( DISTINCT - col0 ) * - 30 + COUNT( * ) AS col1 FROM tab1 AS cor0 WHERE + col0 IS NOT NULL

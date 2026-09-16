@@ -1,0 +1,1 @@
+SELECT EXISTS(SELECT * FROM integers), EXISTS(SELECT * FROM integers)

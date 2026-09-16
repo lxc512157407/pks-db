@@ -1,0 +1,1 @@
+CALL check_peg_parser($TEST_PEG_PARSER$SELECT j->>'duck';$TEST_PEG_PARSER$)

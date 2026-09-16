@@ -1,0 +1,1 @@
+CREATE TABLE db2.s2.t4 AS SELECT 4 as c4

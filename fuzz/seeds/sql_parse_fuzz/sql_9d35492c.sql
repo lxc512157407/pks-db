@@ -1,0 +1,1 @@
+select k, sem(v),sem(v2)  from aggr group by k ORDER BY ALL

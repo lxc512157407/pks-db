@@ -1,0 +1,1 @@
+SELECT ( + tab2.col2 * 19 ) + ( col1 + - col2 ) * + col1 AS col1 FROM tab2

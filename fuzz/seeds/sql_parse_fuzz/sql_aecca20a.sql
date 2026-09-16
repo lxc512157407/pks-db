@@ -1,0 +1,1 @@
+INSERT INTO db1.test VALUES (42, 84, 'hello')

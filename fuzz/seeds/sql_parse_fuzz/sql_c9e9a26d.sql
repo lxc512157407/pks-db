@@ -1,0 +1,1 @@
+CREATE TABLE pair_multi_l(a INTEGER)

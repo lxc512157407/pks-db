@@ -1,0 +1,1 @@
+CREATE TABLE t_old_upd_log (id INTEGER)

@@ -1,0 +1,1 @@
+CREATE TABLE nul_escapes(str VARCHAR, pat VARCHAR, esc VARCHAR)

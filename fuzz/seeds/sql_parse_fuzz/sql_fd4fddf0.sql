@@ -1,0 +1,1 @@
+SELECT * EXCLUDE (scan_id) FROM reject_errors

@@ -1,0 +1,1 @@
+INSERT INTO roundme VALUES (42.123456, 3)

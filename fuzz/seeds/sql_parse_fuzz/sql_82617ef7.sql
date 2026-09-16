@@ -1,0 +1,3 @@
+SELECT ts, ts::TIMESTAMPTZ, date_part('timezone', ts::TIMESTAMPTZ) FROM (VALUES
+  ('2024-01-15 12:00:00'::TIMESTAMP), ('2024-07-15 12:00:00'),
+  ('1970-01-15 12:00:00'), ('1970-07-15 12:00:00')) t(ts)

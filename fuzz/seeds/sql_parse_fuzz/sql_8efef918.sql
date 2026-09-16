@@ -1,0 +1,1 @@
+SELECT - + col1 AS col0 FROM tab0 WHERE NOT - + col2 BETWEEN NULL AND + col1 * 23 + - col0 / + col1

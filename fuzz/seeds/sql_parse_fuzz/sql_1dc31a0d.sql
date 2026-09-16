@@ -1,0 +1,1 @@
+SELECT constraint_name, constraint_type FROM information_schema.table_constraints ORDER BY ALL

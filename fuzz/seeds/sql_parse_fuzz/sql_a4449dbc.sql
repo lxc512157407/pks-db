@@ -1,0 +1,1 @@
+create table string_samples as select range::Varchar a from range(204800)

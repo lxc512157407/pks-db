@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE (FORMAT mermaid) SELECT * FROM renderer_plan

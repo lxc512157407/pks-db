@@ -1,0 +1,1 @@
+SELECT array_to_string([1, 2, 3], NULL)

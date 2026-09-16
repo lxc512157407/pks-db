@@ -1,0 +1,1 @@
+SELECT * FROM blobs WHERE b = '\x00'

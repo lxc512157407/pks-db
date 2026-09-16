@@ -1,0 +1,1 @@
+select m(a := 'b', b := 'a')

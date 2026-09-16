@@ -1,0 +1,1 @@
+create table t as select (10 * power(10,i))::hugeint as i from range (0,38) t(i)

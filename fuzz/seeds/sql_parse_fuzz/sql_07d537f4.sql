@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT sum(i) FROM substring_pruning WHERE s[2:] > '495000'

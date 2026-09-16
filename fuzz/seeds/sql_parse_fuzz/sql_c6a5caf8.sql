@@ -1,0 +1,1 @@
+SELECT {function}(current_user, 'main', 'test')

@@ -1,0 +1,1 @@
+SELECT + 3 AS col2 FROM tab2 cor0

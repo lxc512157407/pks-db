@@ -1,0 +1,1 @@
+SELECT MAX( DISTINCT ( - - col0 ) ) FROM tab1

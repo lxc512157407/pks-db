@@ -1,0 +1,1 @@
+with recursive t as MATERIALIZED (select 1 as x union select x from t) select * from t

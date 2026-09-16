@@ -1,0 +1,1 @@
+select * from read_ndjson_objects('{DATA_DIR}/json/empty.ndjson')

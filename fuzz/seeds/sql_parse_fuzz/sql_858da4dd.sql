@@ -1,0 +1,1 @@
+CREATE TABLE hist_data (g INTEGER[])

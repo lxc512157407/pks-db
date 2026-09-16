@@ -1,0 +1,1 @@
+CREATE TABLE t1_{type} AS SELECT avg(range::{type}) EXPORT_STATE as state FROM range(10)

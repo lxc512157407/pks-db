@@ -1,0 +1,1 @@
+select json('{"foo": null}')['foo']

@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "ASOF_NULLS", "data": [{"col1": 1, "col2": "x"}]}

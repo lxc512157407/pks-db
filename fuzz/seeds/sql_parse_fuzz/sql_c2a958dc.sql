@@ -1,0 +1,1 @@
+select json_object('nested', map(['0', 'goose'], [42, 7]))

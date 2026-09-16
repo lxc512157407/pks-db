@@ -1,0 +1,1 @@
+create or replace table tbl (a integer primary key, b integer)

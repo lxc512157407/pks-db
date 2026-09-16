@@ -1,0 +1,1 @@
+select t, time_bucket('4 days'::interval, t, '6 hours'::interval) from timestamps_tz

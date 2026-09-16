@@ -1,0 +1,1 @@
+SELECT sum(payload) FROM long_strings WHERE v <> repeat('b', 12)

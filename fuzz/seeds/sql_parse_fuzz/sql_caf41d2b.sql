@@ -1,0 +1,2 @@
+SELECT '%' LIKE '*' ESCAPE '*';
+----

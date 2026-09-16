@@ -1,0 +1,1 @@
+SELECT + col0 * - 84 + 36 AS col0 FROM tab1 AS cor0 WHERE NOT + col1 - + col2 NOT IN ( + col2 + + col1 )

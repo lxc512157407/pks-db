@@ -1,0 +1,1 @@
+SELECT equi_width_bins(99, 101, 2, true)

@@ -1,0 +1,1 @@
+SELECT * FROM '{DATA_DIR}/parquet-testing/aws_kinesis.parquet'

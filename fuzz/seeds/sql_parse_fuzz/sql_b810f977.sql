@@ -1,0 +1,1 @@
+SELECT count(*) FROM pragma_storage_info('index_db.tbl') WHERE compression='Dictionary'

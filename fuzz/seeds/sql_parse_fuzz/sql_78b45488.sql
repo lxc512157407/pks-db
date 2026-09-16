@@ -1,0 +1,1 @@
+SELECT hex(blob '\x00\x00\x80')

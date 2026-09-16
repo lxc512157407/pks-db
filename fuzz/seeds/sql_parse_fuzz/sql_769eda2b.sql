@@ -1,0 +1,2 @@
+SELECT count(*) FROM (SELECT 1 AS a) q
+  INNER JOIN (VALUES (10),(20),(30)) NEAREST 2 BY DISTANCE abs(col0 - q.a)

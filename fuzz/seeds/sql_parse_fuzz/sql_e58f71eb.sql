@@ -1,0 +1,1 @@
+SELECT substring(truncated, 1, 4) FROM regress_encoding

@@ -1,0 +1,1 @@
+INSERT INTO t1(tr) VALUES (2)

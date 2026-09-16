@@ -1,0 +1,1 @@
+SELECT MIN(s), MAX(s) FROM structs

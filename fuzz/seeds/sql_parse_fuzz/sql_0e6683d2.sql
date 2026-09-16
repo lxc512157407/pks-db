@@ -1,0 +1,2 @@
+INSERT INTO dates VALUES ('1900a01a01')
+----

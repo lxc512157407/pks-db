@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,253,453.21,'gjccm',107,104.5,'lvunv')

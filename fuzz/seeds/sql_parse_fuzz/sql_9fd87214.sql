@@ -1,0 +1,1 @@
+select variant_group_array(s) from (values ('duck'), ('goose')) t(s)

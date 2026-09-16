@@ -1,0 +1,1 @@
+SELECT * FROM tbl WHERE col1 = 'hello'

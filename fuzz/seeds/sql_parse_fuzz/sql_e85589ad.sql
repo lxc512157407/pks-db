@@ -1,0 +1,1 @@
+SELECT - 57 col2 FROM tab0

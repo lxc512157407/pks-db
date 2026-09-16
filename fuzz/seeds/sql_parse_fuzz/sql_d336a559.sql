@@ -1,0 +1,1 @@
+SELECT typeof(avg(1.2) EXPORT_STATE)

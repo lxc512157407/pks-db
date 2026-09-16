@@ -1,0 +1,1 @@
+CREATE TABLE one_string(value VARCHAR NOT NULL)

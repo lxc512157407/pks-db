@@ -1,0 +1,1 @@
+SELECT * FROM tab0 WHERE 92 <> - col2

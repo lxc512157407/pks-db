@@ -1,0 +1,1 @@
+SELECT list_cosine_similarity([1, 2, 3]::{type}[], [1, 2, 3]::{type}[])

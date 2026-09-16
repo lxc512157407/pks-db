@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,203,160.53,'qiaaz',289,804.36,'nrpmw')

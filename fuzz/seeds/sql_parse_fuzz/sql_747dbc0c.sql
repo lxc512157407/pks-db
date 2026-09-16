@@ -1,0 +1,1 @@
+PIVOT Cities ON Year USING sum(Population)

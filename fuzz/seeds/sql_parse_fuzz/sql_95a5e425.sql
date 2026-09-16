@@ -1,0 +1,1 @@
+SELECT list_contains(['hello', 'world'], 'HELLO' COLLATE NOCASE)

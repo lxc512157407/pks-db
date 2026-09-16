@@ -1,0 +1,1 @@
+CREATE TABLE mixed_wkb(wkb BLOB)

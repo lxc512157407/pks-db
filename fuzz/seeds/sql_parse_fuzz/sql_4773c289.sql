@@ -1,0 +1,1 @@
+SELECT lower(compression)='{compression}' FROM pragma_storage_info('blobs') WHERE segment_type ILIKE 'BLOB' LIMIT 1

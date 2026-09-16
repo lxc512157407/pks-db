@@ -1,0 +1,1 @@
+SELECT UNNEST(list_distinct([True, True, False, NULL])) AS l ORDER BY l

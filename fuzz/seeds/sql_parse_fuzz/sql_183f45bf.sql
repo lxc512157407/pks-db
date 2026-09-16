@@ -1,0 +1,1 @@
+SELECT gamma(10)

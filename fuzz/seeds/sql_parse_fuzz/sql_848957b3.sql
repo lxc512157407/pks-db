@@ -1,0 +1,1 @@
+SELECT position('h' in s) FROM strings

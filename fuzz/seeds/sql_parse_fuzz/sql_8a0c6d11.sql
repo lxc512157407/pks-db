@@ -1,0 +1,1 @@
+CREATE TABLE smallints(i SMALLINT)

@@ -1,0 +1,1 @@
+IMPORT DATABASE '{TEST_DIR}/index'

@@ -1,0 +1,1 @@
+INSERT INTO t_dup VALUES (7, 'x'), (7, 'y'), (8, 'z')

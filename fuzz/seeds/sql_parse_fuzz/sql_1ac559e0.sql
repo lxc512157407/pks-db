@@ -1,0 +1,1 @@
+SELECT try_cast('00001111'::BIT as UBIGINT)

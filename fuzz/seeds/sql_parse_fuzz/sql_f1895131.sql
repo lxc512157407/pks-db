@@ -1,0 +1,1 @@
+SELECT a, b, c, d, e, f FROM tbl ORDER BY a

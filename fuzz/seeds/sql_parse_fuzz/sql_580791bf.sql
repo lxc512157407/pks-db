@@ -1,0 +1,1 @@
+select UNNEST('[NULL, , NULL]'::varchar[])

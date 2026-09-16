@@ -1,0 +1,1 @@
+CREATE TABLE parent.child.big(i INTEGER)

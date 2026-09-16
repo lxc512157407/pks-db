@@ -1,0 +1,1 @@
+SELECT AGE(TIMESTAMPTZ '2001-04-10', t2) FROM timestamps

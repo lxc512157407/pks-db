@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(8,146,329.34,'whhyf',427,633.77,'epoke')

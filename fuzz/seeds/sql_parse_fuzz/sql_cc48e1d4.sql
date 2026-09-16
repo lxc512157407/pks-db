@@ -1,0 +1,1 @@
+SELECT list_sum(i) FROM integers

@@ -1,0 +1,1 @@
+CREATE TABLE boxes (geometry GEOMETRY, bbox DOUBLE[])

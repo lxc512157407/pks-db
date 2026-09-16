@@ -1,0 +1,1 @@
+INSERT INTO Buy values(10, 1000), (30, 300), (20, 2000)

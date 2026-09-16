@@ -1,0 +1,1 @@
+select column_name, column_type from (describe select * from unnest([1, 2]) t(i))

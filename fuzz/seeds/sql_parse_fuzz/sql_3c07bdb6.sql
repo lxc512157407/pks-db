@@ -1,0 +1,1 @@
+SELECT FIRST(i ORDER BY i, i DESC, i) FROM integers

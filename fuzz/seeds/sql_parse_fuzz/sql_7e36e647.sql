@@ -1,0 +1,1 @@
+SELECT strftime(d, '%H') FROM dates ORDER BY d

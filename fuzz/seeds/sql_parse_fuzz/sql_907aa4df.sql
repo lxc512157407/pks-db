@@ -1,0 +1,1 @@
+SELECT typeof(bit_xor(1::BIGINT) EXPORT_STATE)

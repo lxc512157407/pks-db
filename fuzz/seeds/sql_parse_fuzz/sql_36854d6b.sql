@@ -1,0 +1,1 @@
+SELECT 60 * col0 AS col0 FROM tab1 AS cor0

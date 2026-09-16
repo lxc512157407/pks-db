@@ -1,0 +1,1 @@
+IMPORT DATABASE '{TEST_DIR}/export_types'

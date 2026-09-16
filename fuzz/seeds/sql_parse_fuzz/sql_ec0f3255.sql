@@ -1,0 +1,1 @@
+SELECT DISTINCT + col2 DIV + + 55 FROM tab0

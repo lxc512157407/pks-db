@@ -1,0 +1,1 @@
+SELECT * FROM read_parquet('{TEST_DIR}/copy_cte_data.parquet')

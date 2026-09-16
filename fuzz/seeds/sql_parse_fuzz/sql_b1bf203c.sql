@@ -1,0 +1,1 @@
+SELECT COUNT(DISTINCT ts) FROM timestamps

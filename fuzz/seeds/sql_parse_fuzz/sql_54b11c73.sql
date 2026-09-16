@@ -1,0 +1,1 @@
+SELECT ALL cor0.col0 * 94 AS col2 FROM tab1 AS cor0

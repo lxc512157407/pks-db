@@ -1,0 +1,1 @@
+SELECT ALL - COUNT ( * ) / ( + COUNT ( * ) ) + - 81

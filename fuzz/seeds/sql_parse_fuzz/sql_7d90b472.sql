@@ -1,0 +1,1 @@
+SELECT json_normalize('{"b":[3,1,2],"a":1}')

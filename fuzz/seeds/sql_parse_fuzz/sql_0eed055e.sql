@@ -1,0 +1,1 @@
+SELECT * FROM '{DATA_DIR}/csv/glob/f_1.csv'

@@ -1,0 +1,1 @@
+SELECT COUNT(j) FILTER (WHERE j != 0) FROM integers

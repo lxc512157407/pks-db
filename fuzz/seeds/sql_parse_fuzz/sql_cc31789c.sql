@@ -1,0 +1,2 @@
+INSERT INTO unit VALUES (1,1,1)
+----

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,313,299.74,'abflg',319,314.81,'egxxb')

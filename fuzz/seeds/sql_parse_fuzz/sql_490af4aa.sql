@@ -1,0 +1,1 @@
+set autoinstall_known_extensions=false

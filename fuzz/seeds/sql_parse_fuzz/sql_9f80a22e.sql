@@ -1,0 +1,1 @@
+SELECT [1] AS l, list_filter([1], lambda l: l > 1)

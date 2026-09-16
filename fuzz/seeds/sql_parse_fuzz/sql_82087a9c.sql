@@ -1,0 +1,1 @@
+SELECT ALL + 42 * + - ( MAX ( + 84 ) ) AS col0

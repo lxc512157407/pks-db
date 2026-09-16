@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM glob('{TEST_DIR}/empty_file_size_bytes/*.parquet')

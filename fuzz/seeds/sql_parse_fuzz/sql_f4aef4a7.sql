@@ -1,0 +1,1 @@
+CREATE TABLE CreditCardTable(id BIGINT, creditCard_number VARCHAR)

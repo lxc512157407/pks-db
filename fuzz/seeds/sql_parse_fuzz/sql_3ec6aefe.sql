@@ -1,0 +1,1 @@
+INSERT INTO issue10855 VALUES (0, 1), (1, 2), (2, 3),

@@ -1,0 +1,1 @@
+SELECT sleep_ms(1 + 1)

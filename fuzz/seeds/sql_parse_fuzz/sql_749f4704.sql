@@ -1,0 +1,1 @@
+SELECT name, weighted_avg(grade, etcs) FROM students GROUP BY name ORDER BY name

@@ -1,0 +1,1 @@
+COPY new_timestamps FROM '{TEMP_DIR}/timestampformat.csv' (HEADER 0)

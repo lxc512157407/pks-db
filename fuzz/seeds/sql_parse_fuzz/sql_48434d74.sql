@@ -1,0 +1,1 @@
+SELECT try_cast(bitstring('1', 129) as UHUGEINT)

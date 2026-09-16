@@ -1,0 +1,1 @@
+SELECT DISTINCT * FROM tab0 AS cor0 WHERE NOT + col0 * col1 IS NOT NULL AND ( NULL ) NOT BETWEEN - ( - - CAST ( + col1 AS REAL ) ) * 53 + - col2 + - col2 / + col1 * + - 14 AND NULL

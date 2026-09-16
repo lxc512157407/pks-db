@@ -1,0 +1,1 @@
+SELECT count(*) FROM (SELECT g, min(x) AS m FROM t GROUP BY g HAVING m >= 0) sub

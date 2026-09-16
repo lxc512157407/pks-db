@@ -1,0 +1,1 @@
+SELECT s ^@ 'olá mundo' FROM strings

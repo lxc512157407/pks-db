@@ -1,0 +1,1 @@
+select * from '{DATA_DIR}/parquet-testing/decimals.parquet' WHERE l{i}=-0.1

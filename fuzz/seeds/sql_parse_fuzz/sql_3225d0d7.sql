@@ -1,0 +1,1 @@
+UPDATE uhugeints SET h=100 WHERE h=42

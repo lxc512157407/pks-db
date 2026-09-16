@@ -1,0 +1,1 @@
+CREATE TABLE t_upd_of (id INTEGER, data VARCHAR)

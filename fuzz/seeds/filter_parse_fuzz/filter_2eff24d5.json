@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "\\-\\ 63\\ NOT\\ BETWEEN\\ col0\\ \\*\\ \\(\\ col1\\ \\)"}}

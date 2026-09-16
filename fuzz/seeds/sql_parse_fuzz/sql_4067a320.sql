@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT a, b, c FROM db1.test WHERE a = 42

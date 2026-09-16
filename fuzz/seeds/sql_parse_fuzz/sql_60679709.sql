@@ -1,0 +1,1 @@
+SELECT setval('myseq', 42, true)

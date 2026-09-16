@@ -1,0 +1,1 @@
+SELECT DISTINCT + + col1 + 8 AS col0 FROM tab0 WHERE NOT - CAST( NULL AS SIGNED ) * - 75 + - + col1 * + + 4 / - 38 IS NULL

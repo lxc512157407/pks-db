@@ -1,0 +1,1 @@
+SELECT ALL + 13 / + 96 AS col0, CAST ( NULL AS INTEGER )

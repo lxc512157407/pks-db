@@ -1,0 +1,1 @@
+UPDATE t SET a = 0, b = 'changed' WHERE a = 2

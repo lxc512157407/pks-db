@@ -1,0 +1,1 @@
+LOAD '{BUILD_DIRECTORY}/test/extension/explicit_extension_schema_alias.duckdb_extension' AS dedicated_schema

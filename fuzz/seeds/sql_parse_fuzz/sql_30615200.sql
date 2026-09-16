@@ -1,0 +1,1 @@
+select list_mode(v) from times

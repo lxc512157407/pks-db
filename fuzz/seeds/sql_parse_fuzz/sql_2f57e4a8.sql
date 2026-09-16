@@ -1,0 +1,1 @@
+INSERT INTO integers VALUES (1, 1), (2, NULL), (3, 3), (4, 5)

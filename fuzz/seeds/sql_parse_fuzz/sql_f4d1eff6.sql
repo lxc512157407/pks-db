@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(18,594,139.15,'pyunr',164,861.19,'iuqnp')

@@ -1,0 +1,1 @@
+CREATE TABLE idx.terms AS SELECT unnest(idx.tokenize(body)) AS term FROM documents

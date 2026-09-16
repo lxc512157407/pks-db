@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/dict_fsst_multi_segment_encrypted.db' AS encrypted (ENCRYPTION_KEY 'asdf')

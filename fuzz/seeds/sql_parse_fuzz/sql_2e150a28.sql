@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM f WHERE c IN (0.1)

@@ -1,0 +1,1 @@
+CREATE TABLE hugeints(h UHUGEINT)

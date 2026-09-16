@@ -1,0 +1,1 @@
+create table D as select 1 as "HElLo", 5 as x4

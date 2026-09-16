@@ -1,0 +1,1 @@
+SELECT + tab0.col2 + 70 * 97 FROM tab0

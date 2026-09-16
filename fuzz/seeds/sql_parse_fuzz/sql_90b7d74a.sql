@@ -1,0 +1,1 @@
+SELECT DISTINCT - + col1 * 12 FROM tab0 AS cor0

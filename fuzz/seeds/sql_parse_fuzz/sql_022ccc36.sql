@@ -1,0 +1,1 @@
+SELECT DISTINCT + - 63 - - cor0.col1 * 79 AS col1 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT array_aggr([1, 2], 'min')

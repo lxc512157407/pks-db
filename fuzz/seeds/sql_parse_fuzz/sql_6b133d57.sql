@@ -1,0 +1,1 @@
+DELETE FROM tbl WHERE i=2

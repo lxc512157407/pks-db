@@ -1,0 +1,1 @@
+SELECT DISTINCT - col0 AS col0, 97 AS col2 FROM tab1 AS cor0

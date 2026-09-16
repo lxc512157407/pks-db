@@ -1,0 +1,1 @@
+select json_value('{"foo": null}', '$.foo.bar')

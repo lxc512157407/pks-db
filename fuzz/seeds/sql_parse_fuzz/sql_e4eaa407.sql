@@ -1,0 +1,1 @@
+SELECT COUNT( ALL 11 ) + + 8 * 65

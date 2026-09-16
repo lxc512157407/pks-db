@@ -1,0 +1,1 @@
+ALTER TABLE integers ADD COLUMN newcol_{i} INTEGER

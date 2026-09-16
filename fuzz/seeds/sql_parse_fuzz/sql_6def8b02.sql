@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT count(*) FROM case_mixed WHERE upper(s) = 'V004000'

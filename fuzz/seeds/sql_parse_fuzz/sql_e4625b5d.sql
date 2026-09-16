@@ -1,0 +1,1 @@
+CREATE TABLE t1 AS SELECT 'a'::myenum AS m FROM range(10) t(i)

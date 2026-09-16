@@ -1,0 +1,1 @@
+SELECT v.x FROM variant_extract_pushdown WHERE v.x=5

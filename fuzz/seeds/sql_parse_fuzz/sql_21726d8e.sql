@@ -1,0 +1,1 @@
+SELECT * FROM hidden_db.main.tbl

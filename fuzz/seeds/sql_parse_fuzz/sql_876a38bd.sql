@@ -1,0 +1,1 @@
+INSERT INTO integers FROM range(1000,3000)

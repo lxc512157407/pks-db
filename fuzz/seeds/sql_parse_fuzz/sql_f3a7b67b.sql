@@ -1,0 +1,1 @@
+FROM read_csv_auto('{DATA_DIR}/csv/issue6764.csv', null_padding=True)

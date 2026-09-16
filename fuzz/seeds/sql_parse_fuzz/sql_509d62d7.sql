@@ -1,0 +1,1 @@
+SELECT database.schema.table.col.field FROM database.schema.table

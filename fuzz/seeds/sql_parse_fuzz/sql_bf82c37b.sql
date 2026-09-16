@@ -1,0 +1,1 @@
+CREATE VIEW myschema.v2 AS SELECT 42

@@ -1,0 +1,1 @@
+EXPLAIN (FORMAT query_tree) SELECT * FROM renderer_plan

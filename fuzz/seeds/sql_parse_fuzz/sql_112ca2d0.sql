@@ -1,0 +1,1 @@
+SELECT ALL - + 38 col0 FROM tab0, tab2, tab0 AS cor0

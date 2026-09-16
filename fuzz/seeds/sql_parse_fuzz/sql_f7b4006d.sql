@@ -1,0 +1,1 @@
+from '{DATA_DIR}/csv/inconsistent_cells.csv'

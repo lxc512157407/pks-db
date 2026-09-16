@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,395,476.79,'zshes',450,430.89,'adwic')

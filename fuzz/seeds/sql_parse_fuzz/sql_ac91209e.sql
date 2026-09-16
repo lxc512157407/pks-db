@@ -1,0 +1,1 @@
+SELECT ALL 13 * 21 AS col2

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,1118,1108.71,'rloyk',1110,1132.67,'mpdvo')

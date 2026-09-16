@@ -1,0 +1,4 @@
+SELECT lead(c0, UNNEST([1])) OVER (ROWS BETWEEN 2 PRECEDING AND 4 PRECEDING)
+FROM (VALUES (1, 2)) a(c0);
+----
+UNNEST not supported here

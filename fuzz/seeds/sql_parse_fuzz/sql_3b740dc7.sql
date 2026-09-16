@@ -1,0 +1,1 @@
+SELECT * FROM '{TEST_DIR}/part/a=9/*.parquet'

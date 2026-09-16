@@ -1,0 +1,1 @@
+select mod(a, 2) from modme

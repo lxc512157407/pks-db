@@ -1,0 +1,1 @@
+SELECT (first('a-string-that-is-not-inlined-either') EXPORT_STATE)::STRUCT(value VARCHAR)

@@ -1,0 +1,1 @@
+SELECT i FROM test WHERE (i IS NULL AND j IS NULL) OR (i=j)

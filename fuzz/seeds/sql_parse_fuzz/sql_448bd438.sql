@@ -1,0 +1,1 @@
+select printf('%x', 65535::usmallint)

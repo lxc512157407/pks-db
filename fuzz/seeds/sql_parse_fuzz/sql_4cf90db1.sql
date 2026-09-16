@@ -1,0 +1,1 @@
+SELECT regr_avgx(d, d+1) FROM dummy

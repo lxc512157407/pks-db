@@ -1,0 +1,1 @@
+CREATE TABLE rowid_prune AS SELECT range AS v FROM range(300000)

@@ -1,0 +1,1 @@
+INSERT INTO v0 (v2 ,v1 ) VALUES ('358677 4 2 1', 7), ('a%', 1)

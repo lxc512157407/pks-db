@@ -1,0 +1,1 @@
+SELECT list_reduce([NULL], lambda x, y, i: x + y + i, 100)

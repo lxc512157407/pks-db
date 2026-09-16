@@ -1,0 +1,1 @@
+UPDATE test SET b=b+1 WHERE a>0 AND a%2=0

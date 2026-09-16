@@ -1,0 +1,1 @@
+CREATE TYPE mood AS ENUM ('joy', 'ok', 'happy')

@@ -1,0 +1,1 @@
+select col, hex(col) from read_json('{TEST_DIR}/10866.json', columns={col: 'uhugeint'})

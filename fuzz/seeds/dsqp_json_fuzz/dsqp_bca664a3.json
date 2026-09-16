@@ -1,0 +1,1 @@
+{"operation": "select", "table": "DUCKDB_TABLE_SAMPLE", "filters": {}, "fields": {"*": []}}

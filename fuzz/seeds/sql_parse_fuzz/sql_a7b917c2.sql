@@ -1,0 +1,1 @@
+SELECT LIST_VALUE([1, 7], [2], [3], NULL)

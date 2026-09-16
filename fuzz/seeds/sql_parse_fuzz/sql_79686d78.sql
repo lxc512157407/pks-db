@@ -1,0 +1,1 @@
+create table integers2 as select * from generate_series(0, 9, 1)

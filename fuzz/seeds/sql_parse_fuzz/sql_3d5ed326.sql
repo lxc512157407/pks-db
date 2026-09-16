@@ -1,0 +1,1 @@
+SELECT ALL - - ( COUNT ( * ) ) FROM tab1 cor0 CROSS JOIN tab2 AS cor1

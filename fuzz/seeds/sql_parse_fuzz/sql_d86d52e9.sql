@@ -1,0 +1,1 @@
+CREATE TABLE fully_shredded_arrays(id INTEGER, v VARIANT)

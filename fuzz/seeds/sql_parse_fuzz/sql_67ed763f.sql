@@ -1,0 +1,1 @@
+SELECT [x for x in c if x IS NULL] FROM test_vector_types(NULL::INT[]) t(c)

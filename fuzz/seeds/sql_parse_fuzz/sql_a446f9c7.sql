@@ -1,0 +1,1 @@
+alter table db1.test RENAME TO blubb

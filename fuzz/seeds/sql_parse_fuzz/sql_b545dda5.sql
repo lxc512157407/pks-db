@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/interval_prune_v1_5.duckdb' AS compat

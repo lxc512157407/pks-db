@@ -1,0 +1,1 @@
+SELECT column_name, key FROM (DESCRIBE SELECT c4 FROM integers, (SELECT 84))

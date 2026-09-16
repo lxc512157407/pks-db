@@ -1,0 +1,1 @@
+UPDATE integers SET j=integers.i

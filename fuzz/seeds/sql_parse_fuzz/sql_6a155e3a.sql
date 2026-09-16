@@ -1,0 +1,1 @@
+CREATE TYPE s1.mood AS ENUM ('sad', 'ok', 'happy')

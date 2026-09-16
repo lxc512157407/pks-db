@@ -1,0 +1,1 @@
+SELECT - col2 + 4 / - col0 AS col1 FROM tab0 AS cor0

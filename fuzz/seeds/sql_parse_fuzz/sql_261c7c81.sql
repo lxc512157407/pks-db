@@ -1,0 +1,1 @@
+SELECT cast(FLOOR(n::float) as bigint) FROM numbers ORDER BY n

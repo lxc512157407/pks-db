@@ -1,0 +1,1 @@
+ALTER TABLE test RENAME COLUMN s.s2 TO x

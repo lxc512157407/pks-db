@@ -1,0 +1,1 @@
+select ('abc' between '20' and 'true')

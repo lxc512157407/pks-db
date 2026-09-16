@@ -1,0 +1,1 @@
+COPY s1.child.t1 TO '{TEST_DIR}/nested_table_dml.csv'

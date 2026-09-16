@@ -1,0 +1,1 @@
+UPDATE target SET val = 99 WHERE id = 1

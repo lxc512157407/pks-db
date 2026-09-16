@@ -1,0 +1,1 @@
+CREATE MACRO my_first_macro() AS (84)

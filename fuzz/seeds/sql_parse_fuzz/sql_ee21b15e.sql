@@ -1,0 +1,1 @@
+SELECT instr('hello' COLLATE NOCASE, 'EL')

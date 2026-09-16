@@ -1,0 +1,1 @@
+SELECT g, approx_top_k(v, 2) FROM dummy GROUP BY g ORDER BY g

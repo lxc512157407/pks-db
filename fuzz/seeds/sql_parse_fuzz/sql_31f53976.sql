@@ -1,0 +1,1 @@
+insert into t values (DATE'2021-02-09'-1),(DATE'2021-02-09'+1),(NULL)

@@ -1,0 +1,1 @@
+CREATE TABLE test AS SELECT * FROM read_csv_auto ('{DATA_DIR}/csv/auto/normalize_names_5.csv', normalize_names=TRUE)

@@ -1,0 +1,1 @@
+select * from dates_between('2021-01-01', '2021-02-04')

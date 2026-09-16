@@ -1,0 +1,1 @@
+SELECT INTERVAL '-9223372036854775807 microseconds -1 microseconds -00:00:00'

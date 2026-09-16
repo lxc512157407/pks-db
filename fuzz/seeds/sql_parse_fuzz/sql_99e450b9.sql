@@ -1,0 +1,1 @@
+CREATE VIEW test AS FROM '{TEST_DIR}/late_materialization.parquet'

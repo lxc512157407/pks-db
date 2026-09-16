@@ -1,0 +1,1 @@
+SELECT * FROM read_duckdb('{TEST_DIR}/read_duckdb_test.db', table_name='my_tbl')

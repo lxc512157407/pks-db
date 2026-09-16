@@ -1,0 +1,1 @@
+SELECT list_min(h), list_max(h), list_sum(h), list_first(h), list_last(h) FROM uhugeints

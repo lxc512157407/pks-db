@@ -1,0 +1,1 @@
+select * from '{DATA_DIR}/parquet-testing/date_stats.parquet'

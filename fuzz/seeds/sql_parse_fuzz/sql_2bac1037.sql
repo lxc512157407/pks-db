@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/alp_corrupt_exception_position.db' AS db2

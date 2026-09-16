@@ -1,0 +1,1 @@
+SELECT d + '0.1'::DECIMAL, d + 10000 FROM decimals

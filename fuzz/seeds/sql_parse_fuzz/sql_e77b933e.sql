@@ -1,0 +1,1 @@
+CREATE TABLE ta AS SELECT i::INTEGER AS k FROM range(0, 100000) t(i)

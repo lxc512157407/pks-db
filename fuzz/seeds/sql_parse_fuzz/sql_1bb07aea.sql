@@ -1,0 +1,1 @@
+INSERT INTO target6 VALUES (1, 10), (2, 20)

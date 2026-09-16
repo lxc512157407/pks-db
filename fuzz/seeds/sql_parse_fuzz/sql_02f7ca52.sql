@@ -1,0 +1,1 @@
+INSERT INTO test select 8 from range(512)

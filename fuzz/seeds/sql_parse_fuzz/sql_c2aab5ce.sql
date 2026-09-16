@@ -1,0 +1,1 @@
+EXPLAIN SELECT * FROM summary((SELECT * FROM a))

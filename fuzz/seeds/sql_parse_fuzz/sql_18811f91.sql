@@ -1,0 +1,1 @@
+SELECT min(rowid), max(rowid), count(*) FROM rowid_gap_bulk_append.t WHERE i >= 1000000

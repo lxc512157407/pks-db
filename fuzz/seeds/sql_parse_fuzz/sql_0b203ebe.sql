@@ -1,0 +1,1 @@
+SELECT json_insert('{"a":1}', '$.a', '99')

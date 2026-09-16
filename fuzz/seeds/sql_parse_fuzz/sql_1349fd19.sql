@@ -1,0 +1,2 @@
+summarize 
+from range('2024-01-01'::TIMESTAMP, '2024-04-10'::TIMESTAMP, INTERVAL 1 DAY)

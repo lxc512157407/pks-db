@@ -1,0 +1,1 @@
+SELECT + col0 + CAST ( 98 AS INTEGER ) * col1 FROM tab2 AS cor0

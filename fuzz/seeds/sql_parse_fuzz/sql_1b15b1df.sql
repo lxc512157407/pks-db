@@ -1,0 +1,1 @@
+INSERT INTO integers_with_null VALUES (3), (4), (5), (NULL)

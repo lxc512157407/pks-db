@@ -1,0 +1,1 @@
+COPY unsigned TO '{TEST_DIR}/unsigned.parquet' (FORMAT 'parquet')

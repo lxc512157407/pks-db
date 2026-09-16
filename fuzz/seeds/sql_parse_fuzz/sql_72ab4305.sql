@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM test_table USING SAMPLE 500 ROWS (system)

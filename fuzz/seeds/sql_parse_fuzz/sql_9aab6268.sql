@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(18,795,593.32,'xyons',412,932.12,'vsavx')

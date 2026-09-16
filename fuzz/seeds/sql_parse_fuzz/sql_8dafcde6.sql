@@ -1,0 +1,1 @@
+SELECT starts_with(s,'olá mundo') FROM strings

@@ -1,0 +1,1 @@
+CREATE TABLE zero_avg (v DECIMAL(10,2))

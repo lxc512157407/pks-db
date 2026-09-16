@@ -1,0 +1,1 @@
+INSERT INTO s VALUES (1, 10), (1, 20), (1, 30)

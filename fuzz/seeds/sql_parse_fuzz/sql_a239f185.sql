@@ -1,0 +1,1 @@
+select rtrim(b collate de, '<>') from tbl order by all

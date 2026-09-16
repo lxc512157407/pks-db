@@ -1,0 +1,1 @@
+select nextafter(a, 0::FLOAT) from test

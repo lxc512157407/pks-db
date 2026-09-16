@@ -1,0 +1,3 @@
+SELECT 1080863910568919040::BIGINT * 251658240::BIGINT
+----
+Out of Range Error: Overflow

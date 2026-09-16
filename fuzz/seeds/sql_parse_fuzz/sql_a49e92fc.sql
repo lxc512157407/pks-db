@@ -1,0 +1,6 @@
+WITH RECURSIVE t(i) AS (
+	SELECT 1
+	UNION ALL
+	SELECT i + 1 FROM t WHERE i < 10
+)
+SELECT max(i) FROM t

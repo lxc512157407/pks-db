@@ -1,0 +1,1 @@
+INSERT INTO tbl(s) VALUES ('default is NULL')

@@ -1,0 +1,8 @@
+WITH RECURSIVE t(x) AS
+(
+  SELECT 1
+    UNION ALL
+  SELECT t.x + 1
+  FROM   (VALUES (NULL::INTEGER)) AS v(p) RIGHT OUTER JOIN t ON t.x <= p
+  WHERE  t.x < 3
+) SELECT * FROM t ORDER BY x

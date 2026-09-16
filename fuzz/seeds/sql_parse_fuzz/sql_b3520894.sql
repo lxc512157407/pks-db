@@ -1,0 +1,1 @@
+UPDATE numbers SET b=3 WHERE b=2

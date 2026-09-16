@@ -1,0 +1,1 @@
+SELECT 'd3' GLOB '[abc0-9][abc0-9]'

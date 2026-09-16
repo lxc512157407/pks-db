@@ -1,0 +1,1 @@
+SELECT count(*) FROM string_lists WHERE list_contains(l, '3000')

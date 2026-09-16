@@ -1,0 +1,1 @@
+SELECT v * (-1)::{type} IS DISTINCT FROM ({min})::{type} FROM vals WHERE v IS NULL

@@ -1,0 +1,1 @@
+INSERT INTO people VALUES (1, 'John', 92_000.0), (2, 'Anna', 100_000.0)

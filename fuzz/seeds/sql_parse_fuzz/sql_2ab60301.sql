@@ -1,0 +1,1 @@
+select nextafter(99.0::DOUBLE, 99.0::DOUBLE) = 99

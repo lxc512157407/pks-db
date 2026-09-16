@@ -1,0 +1,1 @@
+SELECT overlay('café' placing 'X' from 4)

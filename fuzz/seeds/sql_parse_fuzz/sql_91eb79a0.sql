@@ -1,0 +1,1 @@
+PREPARE psbigint AS SELECT - ?

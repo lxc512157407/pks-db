@@ -1,0 +1,1 @@
+INSERT INTO rowid_gap_dense_vacuum.t SELECT i FROM range(1000) tbl(i)

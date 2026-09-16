@@ -1,0 +1,1 @@
+CREATE VIEW new_db.my_schema.my_view AS SELECT 84

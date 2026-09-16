@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,1204,1188.51,'myain',1182,1208.94,'exgvk')

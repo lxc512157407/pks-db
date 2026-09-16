@@ -1,0 +1,1 @@
+SELECT path_join('dir', 'subdir', 'file.txt')

@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "L_FILTER_TEST", "data": [{"col1": 1, "col2": "x"}]}

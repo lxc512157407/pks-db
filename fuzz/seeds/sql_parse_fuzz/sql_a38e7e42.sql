@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,64,114.12,'clvcm',128,137.57,'bywfe')

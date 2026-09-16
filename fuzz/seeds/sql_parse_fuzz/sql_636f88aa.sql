@@ -1,0 +1,1 @@
+SELECT table_name, constraint_type FROM duckdb_constraints() ORDER BY ALL

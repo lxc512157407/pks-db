@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX _pk_idx_t_5 ON t_5 (sIdx)

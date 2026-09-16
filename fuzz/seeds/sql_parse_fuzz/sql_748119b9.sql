@@ -1,0 +1,1 @@
+CREATE TABLE pk_integers(i INTEGER PRIMARY KEY)

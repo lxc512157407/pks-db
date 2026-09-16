@@ -1,0 +1,1 @@
+SELECT bit_count(BITSTRING_AGG(i)) FROM ints WHERE i > 20 AND i < 28

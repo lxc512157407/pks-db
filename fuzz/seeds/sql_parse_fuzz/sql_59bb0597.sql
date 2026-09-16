@@ -1,0 +1,1 @@
+SELECT date_trunc(NULL, d) FROM dates

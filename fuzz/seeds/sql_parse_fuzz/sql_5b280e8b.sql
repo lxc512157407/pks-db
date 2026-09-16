@@ -1,0 +1,1 @@
+SELECT * FROM tab0 WHERE ( 61 / + col0 ) IS NULL

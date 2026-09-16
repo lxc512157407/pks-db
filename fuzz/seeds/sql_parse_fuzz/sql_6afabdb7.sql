@@ -1,0 +1,1 @@
+SELECT finalize(quantile_disc(d, 0.5) EXPORT_STATE) FROM dummy

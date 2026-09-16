@@ -1,0 +1,1 @@
+CREATE OR REPLACE TABLE persistent.T1 (A0 int)

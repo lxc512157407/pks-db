@@ -1,0 +1,1 @@
+SELECT list_mad([1])

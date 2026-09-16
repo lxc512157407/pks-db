@@ -1,0 +1,1 @@
+explain DELETE FROM integers WHERE i=1

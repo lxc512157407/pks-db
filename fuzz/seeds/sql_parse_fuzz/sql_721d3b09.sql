@@ -1,0 +1,1 @@
+CREATE VIEW view_over_secure_view AS SELECT * FROM secure_view

@@ -1,0 +1,5 @@
+CREATE TABLE t1 (
+    t1c1 BIGINT,
+    t1c2 BIGINT,
+    PRIMARY KEY (t1c1, t1c2)
+)

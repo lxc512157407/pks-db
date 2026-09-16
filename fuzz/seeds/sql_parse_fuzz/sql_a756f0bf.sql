@@ -1,0 +1,1 @@
+INSERT INTO db1.integers VALUES (1), (2), (3), (NULL)

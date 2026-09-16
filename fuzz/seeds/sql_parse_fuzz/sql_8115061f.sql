@@ -1,0 +1,1 @@
+UPDATE rowid_gap_lookup_db.leading SET i = i WHERE rowid = 0

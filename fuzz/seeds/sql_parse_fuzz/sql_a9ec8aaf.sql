@@ -1,0 +1,1 @@
+UPDATE target SET val = val + 100 WHERE id = 1

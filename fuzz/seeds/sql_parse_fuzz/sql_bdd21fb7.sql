@@ -1,0 +1,1 @@
+EXPLAIN SELECT * from date_table dt ORDER BY d LIMIT 10

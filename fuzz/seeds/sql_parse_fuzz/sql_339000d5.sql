@@ -1,0 +1,1 @@
+INSERT INTO powerme VALUES (2.1, 3)

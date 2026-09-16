@@ -1,0 +1,1 @@
+SELECT count(*) FROM (SELECT 'EUR' AS ccy, id FROM fact) t JOIN dim d ON t.ccy = d.k

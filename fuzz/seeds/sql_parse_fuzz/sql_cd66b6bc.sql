@@ -1,0 +1,1 @@
+SELECT ANY_VALUE(i ORDER BY 5-i) FROM five

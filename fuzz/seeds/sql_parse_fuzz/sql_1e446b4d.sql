@@ -1,0 +1,1 @@
+SELECT variant_keys(v, 'obj') FROM variants ORDER BY id

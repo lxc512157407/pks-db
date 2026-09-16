@@ -1,0 +1,1 @@
+SELECT ALL - 77 * + COALESCE ( - - 64, - 79 * + NULLIF ( 85, + COUNT( * ) * + 29 ) + + 39 * + 64 )

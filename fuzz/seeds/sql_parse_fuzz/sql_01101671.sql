@@ -1,0 +1,1 @@
+insert into tbl values (42, ' hello '), (100, '   ')

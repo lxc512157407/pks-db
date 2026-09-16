@@ -1,0 +1,1 @@
+CREATE TABLE t AS SELECT i FROM range(4096) t(i)

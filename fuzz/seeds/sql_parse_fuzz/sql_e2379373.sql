@@ -1,0 +1,1 @@
+SELECT ALL - 84 * 63 / - - 50 + - 59 + - 22 + + + COUNT( * ) + - 50 * - 72 * CAST( NULL AS DECIMAL ) / - 56 AS col1

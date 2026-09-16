@@ -1,0 +1,1 @@
+SELECT 3-i<2, 2>3-i FROM integers ORDER BY i

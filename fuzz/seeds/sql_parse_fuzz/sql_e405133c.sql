@@ -1,0 +1,1 @@
+COPY (SELECT 88::INT b, 84::INT a) TO '{TEST_DIR}/evolution_2.parquet' (FORMAT PARQUET)

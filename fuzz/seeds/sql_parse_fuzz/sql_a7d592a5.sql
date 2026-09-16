@@ -1,0 +1,1 @@
+SELECT DISTINCT - 26 + + 41 * + 6, - 43 col2

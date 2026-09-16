@@ -1,0 +1,1 @@
+create or replace table aaa (id int, status varchar, flag int, starttime datetime, endtime datetime)

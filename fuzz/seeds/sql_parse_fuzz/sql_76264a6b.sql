@@ -1,0 +1,1 @@
+UPDATE test SET a=3 WHERE id != 2
