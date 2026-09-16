@@ -56,7 +56,12 @@ impl ArtNode {
                     }
                 }
                 ArtNode::Empty => {
-                    *self = ArtNode::Leaf { key, value };
+                    // i64 的 8 字节在 depth 8 时已全部消费，不同 key 不会冲突。
+                    // Empty 保持 no-op 避免创建无意义 Leaf。
+                    tracing::debug!(
+                        ?key,
+                        "ART insert: Empty at max depth=8, insert dropped as no-op"
+                    );
                 }
                 ArtNode::Inner { .. } => {
                     tracing::warn!(
