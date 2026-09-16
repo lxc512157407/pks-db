@@ -277,3 +277,99 @@ impl Default for MatchResult {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod pattern_model_tests {
+    use super::*;
+
+    #[test]
+    fn prop_value_accessors_and_display() {
+        assert_eq!(PropValue::Str("x".into()).as_str(), Some("x"));
+        assert_eq!(PropValue::Int(5).as_str(), None);
+        assert_eq!(PropValue::Int(5).as_i64(), Some(5));
+        assert_eq!(PropValue::Float(2.7).as_i64(), Some(2), "Float 截断转 i64");
+        assert_eq!(PropValue::Bool(true).as_i64(), None);
+
+        assert_eq!(PropValue::Str("a".into()).to_string(), "'a'");
+        assert_eq!(PropValue::Int(3).to_string(), "3");
+        assert_eq!(PropValue::Bool(false).to_string(), "false");
+    }
+
+    #[test]
+    fn node_pattern_builder_and_label_match() {
+        let n = NodePattern::new("a").with_label("Person").with_prop("name", PropValue::Str("张三".into()));
+        assert_eq!(n.var, "a");
+        assert_eq!(n.label.as_deref(), Some("Person"));
+        assert!(n.matches_label("Person"));
+        assert!(!n.matches_label("Company"));
+        // 无标签通配
+        assert!(NodePattern::new("b").matches_label("anything"));
+    }
+
+    #[test]
+    fn edge_pattern_one_hop_defaults_and_varlength() {
+        let e = EdgePattern::one_hop("a", "b", EdgeDir::Out);
+        assert_eq!(e.min_hops, 1);
+        assert_eq!(e.max_hops, 1);
+        assert!(!e.is_variable_length(), "固定 1 跳非变长");
+
+        let mut v = EdgePattern::one_hop("a", "b", EdgeDir::Out);
+        v.max_hops = 3;
+        assert!(v.is_variable_length(), "*1..3 变长");
+        v.max_hops = 1;
+        v.min_hops = 0;
+        assert!(v.is_variable_length(), "*0..1 变长");
+    }
+
+    #[test]
+    fn graph_pattern_find_and_seed() {
+        let mut p = GraphPattern::new();
+        p.nodes.push(NodePattern::new("a").with_label("P"));
+        p.nodes.push(NodePattern::new("b").with_prop("id", PropValue::Int(1)));
+
+        assert!(p.find_node("a").is_some());
+        assert!(p.find_node("zzz").is_none());
+        // seed = 首个带属性约束的节点（IndexSeek 优化锚点）
+        assert_eq!(p.seed_node().unwrap().var, "b");
+        // 无属性节点 → seed None
+        let mut empty = GraphPattern::new();
+        empty.nodes.push(NodePattern::new("x"));
+        assert!(empty.seed_node().is_none());
+    }
+
+    #[test]
+    fn match_result_bindings() {
+        let mut r = MatchResult::new();
+        r.bind("a", "Person");
+        r.bind("b", "Company");
+        assert_eq!(r.get("a"), Some("Person"));
+        assert_eq!(r.get("ghost"), None);
+        // 重复 bind 覆盖
+        r.bind("a", "Robot");
+        assert_eq!(r.get("a"), Some("Robot"));
+    }
+
+    #[test]
+    fn filter_expr_tree_construction() {
+        // a.age > 18 AND a.name IN ('x','y')
+        let left = FilterExpr::Compare {
+            var: "a".into(),
+            prop: "age".into(),
+            op: CompareOp::Gt,
+            value: PropValue::Int(18),
+        };
+        let right = FilterExpr::In {
+            var: "a".into(),
+            prop: "name".into(),
+            values: vec![PropValue::Str("x".into()), PropValue::Str("y".into())],
+        };
+        let tree = FilterExpr::And(Box::new(left), Box::new(right));
+        let mut p = GraphPattern::new();
+        p.where_clause = Some(tree);
+        assert!(p.where_clause.is_some());
+        assert!(matches!(p.where_clause.as_ref().unwrap(), FilterExpr::And(_, _)));
+        // LIKE 形态可构造
+        let like = FilterExpr::Like { var: "a".into(), prop: "name".into(), pattern: "Z%".into() };
+        assert!(matches!(like, FilterExpr::Like { .. }));
+    }
+}
