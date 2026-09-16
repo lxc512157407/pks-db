@@ -163,14 +163,20 @@ fn bench_pairing_mont_scalar_multiple_well_formed() {
 // 标准 Miller loop — 通过 sm9_pairing_g1 覆盖更多位模式
 // ═══════════════════════════════════════════════════════════════
 
-/// sm9_pairing_g1(P1, P1) 确定性验证 — 标准 Miller loop 完整循环。
+/// sm9_pairing_g1(13*P1, P1) 确定性验证 — 标准 Miller loop 完整循环。
+///
+/// 注：self-pairing(P, P) + curve.n 全阶循环存在固有退化（中间点 v == ±q
+/// 时垂直线零元，Fp::inv panic）。🟡-18.68 修复（零逆元静默错改 panic）
+/// 暴露了该参数组合超出标准 Miller loop 的定义域；确定性验证改用
+/// 非退化的 13*P（覆盖 add_and_line 混合位模式）。
 #[test]
 fn miller_loop_standard_self_pairing_deterministic() {
     let c = curve();
     let p = p1(&c);
+    let p13 = scalar_mul_ec(&u256(13), &p, &c);
 
-    let r1 = sm9_pairing_g1(&p, &p, &c);
-    let r2 = sm9_pairing_g1(&p, &p, &c);
+    let r1 = sm9_pairing_g1(&p13, &p, &c);
+    let r2 = sm9_pairing_g1(&p13, &p, &c);
 
     assert_eq!(r1, r2, "标准 Miller loop 确定性");
 }
