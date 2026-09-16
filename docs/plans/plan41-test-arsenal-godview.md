@@ -285,3 +285,26 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **批 FE（crash_recovery 表面 +3）**：干净库空恢复 Ok/幂等二次恢复/已提交事务库恢复 Ok（终态事务不进 undo 队列）。深面（真 pending undo 回放）需 journal 物化——集成域覆盖。**bitcask 874 测试全绿面**。
 
 **批 FF（field_match +3，08:54–09:13）**：JSON 行等值命中与未中/比较算子三态（Gt/Lt/Gte f64 载荷）/幽灵字段 extract None → false。**签名实锤**：raw_field_matches_json(bytes, field, filter_cv, op) 四参（filter_cv 实为忽略参数 `_filter_cv`——匹配权威在 op 载荷）；FilterOp 变体载荷分化（Eq(Value)/Gt..Lte(f64)）；extract_field_from_json 只吃 JSON 编码字节（V3 二进制行走 binary_opt 路径）。**bitcask 880/880 全绿**（897s）。
+
+**批 FG（secure.rs 压缩分层 +4）**：无 provider 明文透传往返/**压缩开关开高冗余数据实压**（4096AB → sealed < 原长，解压还原）/旧数据混存兼容（无 0xFF magic 原样返回）/关压缩后原样。分层顺序实锤：seal = compress→encrypt、open = decrypt→decompress。**bitcask secure 域 12/12 绿**。回归：storage 808/808、common 524/524。
+
+**批 FH（mcp http_session 生命周期 +4）**：create-has-remove 全环 + 计数/remove 幂等（void 返回无副作用）/会话 ID 唯一 + 熵长 ≥16/幽灵会话 false。**B106 容量拒创建语义已由注释实锤（超限返回空串）**。mcp 790/790 绿。
+
+### §11.43 WAL 终验启动 + 交接（2026-09-16 上午）
+
+**当前状态**：最终验证轮已启动（17 杀手测试全量版，055104 那轮是 11 测试快照 82.8%，不含 io/checkpoint/边界杀手）。预计 3-4h 完成，报告落盘 `benches/reports/mutants_grad3_pks-storage_20260916_*.md`。
+
+**预期**：estimate 18 + io 公式 ~10 + checkpoint/边界若干 → missed 从 41 降至 ~15 以下，score 82.8% → **~93%+**。
+
+**WAL 战场累计**（§11.38~§11.43）：
+- 杀手测试 17 个（group_commit_mutation_tests.rs），手动变异验证 5 个可杀
+- 发现并修复 1 个真 bug：membership 持久化缺失（E5c 空转）
+- 新增 voted_for() 访问器
+- 逐轮：42.3% → 75.6% → 83.3% → 85.9% → 89.7% → 96.2% → 97.4%（distributed）
+
+**executor 战场结论**：transaction.rs 50%（default features 实际上限），剩余 12 等价 + 5 feature 门 + 3 gate dead-code + OCC/边界构造过重。
+
+**交接清单（下一会话）**：
+1. 查看最终报告 `mutants_grad3_pks-storage_*.md`，确认 score
+2. executor profile：若需提升，给 grad3 脚本加 `vector-search,fulltext` features（需先修 audit_log 基线挂）或圈小 scope
+3. WAL 残余 missed：预计为 collect_batch 并发时序 / group_commit_loop 循环边界（难构造）
