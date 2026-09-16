@@ -1546,3 +1546,10 @@ vector-search+fulltext 组合跑 grad3：baseline 阶段 audit_log::test_head_ha
 **遗留**：
 - auto_embed.rs 测试已写但 ai-native feature 下 agent_memory.rs E0599 断链（pre-existing，同事 WIP），stash@{0} 待断链修复后恢复
 - audit_table nullable 待裁决：timestamp/operation/record_type 未显式声明落 Default(true)，收紧需产品决策（测试注释已登记）
+
+### §11.42 续（2026-09-16 09:00-09:15）：table + backend_helpers 两收
+
+- **columnar_store/table.rs 526 行 +8**（c7e94e5f）：insert_row→scan/get_row 往返/缺字段补 Null/insert_batch 跨块定位/filter_scan 全局行号/with_range 闭区间/multi_column_filter 交集。期间被同事 pks-common storage_trait.rs WIP 编译错阻断 ~4 分钟，等其落定（09:07 修完）后验证通过。
+- **pax_backend/backend_helpers.rs 891 行（全仓最大零测试文件）+6**（419a1126）：apply_atomic_op 算子对象 $inc/$mul/$set 委托权威实现/字符串 $inc+除零拒绝/裸数值旧语义+降级字面值（修复史回归锁）/row_snapshot_bytes/compact_values_to_map schema 展开+截断。
+
+pks-mcp admin/ 目录（backup/cluster/config 等 8+ 文件零测试）为同事活跃 WIP 域，避让未动。auto_embed 测试仍在 stash 待 ai-native 断链修复。
