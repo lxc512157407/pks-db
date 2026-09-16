@@ -322,3 +322,13 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **处置**：杀 25152（夜巡版，无 features，价值低于 features 版），保留 30424 独占。夜巡 watch 会记录该任务失败并继续下一任务。
 
 **教训**：夜间/晨间自动触发的 grad 任务与手动 mutation 运行可能撞车——mutants target 目录加时间戳隔离（如 `pks-db-mutants-target-{yyyymmdd}`），或夜巡 watch 启动前检查 cargo-mutants 进程。挂改进。
+
+### §11.45 快照过期发现（2026-09-16 11:30）：100339 跑分用旧工作区
+
+**发现**：445（OCC !=→==）在 features 版报 missed，但手动变异验证明确可杀（occ_read_set_conflict_detected 测试会失败）。深查 445 测试 log：669 测试里**没有 occ_read_set 测试**。
+
+**根因**：100339 运行 10:03 启动时复制的工作区快照不含 10:40 修复的 OCC 测试（filters 点查版）。cargo-mutants 从启动时工作区复制到 scratch，之后工作区的测试更新不进当轮。
+
+**处置**：已用当前工作区重跑 grad3（exec 后台，预计 ~15:30 完成）。
+
+**教训**：mutation 运行启动前必须确认工作区测试已全部提交/写入——长跑期间新增的杀手不进当轮。
