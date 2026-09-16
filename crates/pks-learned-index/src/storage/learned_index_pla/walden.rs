@@ -51,10 +51,10 @@ impl WaldenIndex {
         self.total_lookups = 0;
         self.reordered = false;
 
-        self.pla.train(keys, positions);
-        // keys.len().min(positions.len()) 已保证 i < min(keys.len, positions.len)
-        // get 防御性访问：keys/positions 可能不等长
+        // keys/positions 可能不等长（Walden 契约：忽略孤儿数据不 panic），
+        // 而 PLA::train 有等长硬 assert（BATCH15）——先按交集截断再下发。
         let min_len = keys.len().min(positions.len());
+        self.pla.train(&keys[..min_len], &positions[..min_len]);
         for i in 0..min_len {
             let key = match keys.get(i) {
                 Some(&k) => k,
