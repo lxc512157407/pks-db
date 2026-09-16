@@ -185,3 +185,37 @@ where
         ))
     }
 }
+
+#[cfg(test)]
+mod wal_handler_tests {
+    use super::*;
+    use http_body_util::{BodyExt, Full};
+    use hyper::body::Bytes;
+
+    fn server() -> McpServer {
+        McpServer::new(crate::engine::PksDb::open_memory().expect("open"))
+    }
+
+    #[tokio::test]
+    async fn get_wal_returns_envelope() {
+        let resp = handle_get_wal(&server()).expect("get wal");
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let b = BodyExt::collect(resp.into_body()).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b.to_bytes()).unwrap();
+        assert!(v["data"].is_object(), "{v}");
+    }
+
+    #[tokio::test]
+    async fn put_wal_empty_body_rejected() {
+        let req = hyper::Request::builder()
+            .method("PUT")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_put_wal(req, &server()).await.expect("handler");
+        assert!(
+            resp.status().is_client_error() || resp.status().is_server_error(),
+            "空体拒: {}",
+            resp.status()
+        );
+    }
+}

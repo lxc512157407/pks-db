@@ -1585,3 +1585,96 @@ engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rl
 **方法论沉淀**：零测试扫描必须排除三类误报——①`#[path]` 外部测试文件（aggregate_helpers/community/engine 家族/plugin 家族/rls 等 10+ 处）；②`#[tokio::test]`（migration_executor）；③集成侧消费（builder 的 3 个 tests/ 引用）。修正后全仓真正的零测试大文件已清完。
 
 **同事协作**：全程避开 3 个活跃 WIP 域（auth attrs.rs / mcp admin/ / common storage_trait.rs 短暂阻断 4 分钟自愈）。
+
+### §11.47 缺口清偿轮（2026-09-16 下午）：plan41 上帝视角缺口定向补测
+
+**缺口分析**（对照 plan41 完成度表 + 零内嵌测试大文件扫描，排除 §11.42 三类误报后锁定真缺口）：
+
+| 域 | 文件 | 行数 | 原状 |
+|---|---|---|---|
+| mcp | admin/migration.rs | 900 | 9 handler 零测试 |
+| mcp | admin/import/（task/template/foreign/upload）+ export.rs | ~2400 | 零测试 |
+| storage | pax_backend/utils/pax_io.rs | 849 | 零测试（read 侧有 pax_io_read_tests，write 侧无） |
+| storage | pax_backend/utils/pax_io_column.rs | 1370 | 仅 read 入口有 err 测试 |
+| storage | pax_backend/utils/pax_stream.rs | 532 | 零测试 |
+| distributed | replication/replicate.rs | 641 | 仅 loom 5 + tests.rs 13 基本面 |
+
+**六批补测落地（+76 测试全绿）**：
+
+- **批1 mcp/migration（+21）**：9 handler 全覆盖——verify 五种缺参/非法 source 类型/file 路径白名单拒、execute 缺参+空路径拒、schedule create/list/delete/update/trigger 缺参+幽灵 404+非法 cron、versions list/rollback 缺参与幽灵。测试模块挂 `http-server,datafusion-integration` 双 feature 门。
+- **批2 storage/pax_io（+9）**：flush_table_to_file ↔ load_table_from_file 往返——默认 LZ4/LZ4/Zstd/None 四压缩口径、空表 0 块、覆盖写语义（二次 flush 完全替换非追加）、2000 行跨块、CompressionAlgo 枚举。
+- **批3+4 storage/pax_io_column + pax_stream（+16）**：流式写入器全生命周期——create(total_rows,algo,write_idx)/push_row JSON 行/缺字段补 Null/非对象拒/blocks_written、finish 块数校验（声明 5000 写 3 行→InvalidData 拒）、idx 旁车四元组(offset,row_count,key_min,key_max)、v2 统计节（null/distinct/blocks_with_stats）、read_pax_idx 不存在 None+魔数损坏 InvalidData、read_cv_from_slice 畸形输入（未知 tag→Null 容错、截断→Err）。**实锤**：未知 CV tag 映射 Null 非报错（容错设计）；BLOCK_SIZE=1024 行/块。
+- **批5 mcp/import+export（+23）**：task create/list/detail/delete/status（缺参+幽灵+成功）、template save/list/load/delete（缺 name/target/mappings+成功+幽灵）、foreign register（缺 source_id+**SSRF 内网拦截实锤 400**）/unregister（幂等 200 实锤）/localize/stats、export table/query（缺 table/sql+幽灵表 500）、import preview/execute/foreign_copy 缺参。**实锤**：kind JSON 形态用 conn_str 字段（非 host/port 分离）；unregister 幽灵源幂等成功。
+- **批6 distributed/replicate（+7）**：AckLevel 三级别单节点语义（LeaderOnly/Parallel 与 Majority 等价分配 index）、大批量跨批 index 连续性（80 条 51..80 续接）、混合 Insert/Update/Delete 同批、decrement_next_index 幽灵节点 no-op、HLC Healthy 阴性面。独立文件 replicate_deep_tests.rs——**tests.rs 在同事 WIP 脏区，不并入**。
+
+**回归**：distributed 259/259 全绿；storage/mcp 全量后台回归中。
+
+**语义实锤新增 5 条**：SSRF conn_str 拦截/unregister 幂灵/未知 CV tag→Null/pax_stream finish 块数不符拒/kind JSON conn_str 形态。
+
+**遗留（下一轮可拉）**：mcp admin/import upload.rs 深面（multipart 构造重）、task_progress_sse（SSE 流）、distributed replicate_batch 多节点 Figure 8 路径（需多节点 fixture）。
+
+**§11.47 回归收官**：storage 833/833（168s）、distributed 259/259（10s）、mcp 默认面 790/790（1692s）全绿——三 crate 零回归，本轮 +76 测试全部落地。
+
+### §11.48 集成/E2E 视角续刀（2026-09-16 下午）：/api/* 路由矩阵 + E2E 存量盘点
+
+**问题来源**：用户追问"单测之外，集成/E2E 侧缺口呢？"——避免重复造轮子，先盘点存量再补差集。
+
+**三层存量盘点结论**：
+- **集成侧**（根 tests/，950 文件 16455 测试）：域分布 storage 1935 / protocol 1306 / crypto 1018 / executor 896…mcp 域仅 324 且 plan26/31 系列只覆盖 19 个 /api 端点（limits/wal/config/snapshot/monitoring/auth/users/sessions/audit/hooks）。
+- **路由差集**：http.rs 注册 88 个 (method,path) 组合 / 79 端点，**60 个端点集成侧零覆盖**（migration/import/export/foreign/mapping/cluster/crypto-sm/backup/storage/gpu/queries-slow/schema/transql 全族）。
+- **E2E 侧**：存量厚实无新零覆盖——release_gate 77、spec conformance 48、mixed_workload 5、三官方驱动（psycopg3/pgjdbc/go-libpq，真外部进程）、grpc/distributed control-plane、LLM E2E×3（夜巡在册）、SLT 三门（pinned/pg_regress/duckdb sweep）、tpcc/ycsb/sqlsmith/sqlancer 全在夜巡链。plan41 剩余挑战表项（跨物理机/Zilliz/Jepsen/ODBC）均为已定案低优按需项。
+
+**批7：mcp_api_route_matrix_tests.rs（+24 测试全绿，11.4s）**：
+- 走真实 handle_request 全链路（限流→认证门→路由→handler），复用 plan26_snapshot_tests 的 dispatch 模式（不重复造轮子）。
+- 断言口径 `assert_routed`：响应非路由器 404 兜底（body 带 available_endpoints 标记的是路由器不认识，区别于 handler 语义 404）——专为"路由被识别"设计。
+- 覆盖：只读 GET 族（info/health/metrics×2/cache/queries-slow/schema/storage/system-env/gpu）、cluster 六操作、crypto 读面 + SM 计算三端点（crypto-gm 门）、import/export/migration 全族（verify/execute/schedules CRUD/trigger/versions/rollback/tasks×5）、backup/restore + storage（object-store 门——default 构建正确跳过）、foreign 七操作、mapping templates 五操作、roles 写面、transql、config/reload、幽灵路径 404 兜底对照面、**认证门 401**（配 api_key 后无凭证访问必拒）。
+- **已挂夜巡**（benches/tasks.json module_tests 组 +1）：新增 /api 端点必须同步补矩阵，防路由表漂移无察觉。
+
+**§11.47+§11.48 累计**：单测 +76、集成 +24，共 +100 测试；三 crate lib 回归 + 路由矩阵全绿；E2E 侧确认无需新投资。
+
+### §11.49 E2E 差集清偿收官（2026-09-16 下午）：路由 88/88 全触达 + 2 个产品级修复
+
+**差集精确化**（§11.48 之后剩余）：
+- 路由组合 3 个未触达：GET /api/audit、GET /api/crypto/sm9、PUT /api/crypto/sign
+- SSE /api/migration/tasks/progress：分流在 serve_http 连接层（BoxBody 装不进 Full<Bytes>，http.rs 架构注释实锤），in-process handle_request **架构上打不到**——只能经真 TCP 层
+- object-store 门 5 端点（backup×3/storage×2）：测试已写但从未真跑
+
+**批9 矩阵补齐（24→28 全绿）**：audit list（plan26 只打过 status/verify 子路径）/sm9 info（双口径断言：gm 面成功 + 非 gm 面路由占位 404 是设计行为）/sign toggle/PUT foreign register + SSE in-process 版改锁**架构语义**（旁路不经 handle_request → 404 兜底，真覆盖在网络层）。
+
+**批10 SSE 真网络层（mcp_sse_network_tests.rs，4/4 全绿）**：复用 http_network_smoke 模式（free_port + spawn(serve_http) + reqwest）。缺 task_id 400 纯文本/幽灵任务 200 SSE 流 + not_found 帧后自然关闭（3s 超时上限）/认证门 401/api/info 对照面。**实锤**：SSE 终态帧后流自然终止（发送端 drop）。
+
+**🔴 产品 bug #2（已修）：ObjectStoreBlockPersistence 实例 Runtime 字段在 async 上下文 drop panic**。object-store 面真跑首次暴露：`/api/backup`（target=memory）每次调用必炸——"Cannot drop a runtime in a context where blocking is not allowed"（tokio shutdown.rs）。根因：同事 5a55e1e3 把 in_memory 改返回 Result 时，每实例持有 `rt: Runtime` 字段在 async handler 构造 → drop 时 panic。修复：改进程级 OnceLock 全局 `bridge_rt()`（永不 drop，多实例共享，无嵌套）。修复后矩阵 object-store 面 31/31 + tiered_store 回归 65/65 全绿。
+
+**救援编译错 #6**：demo_serverless_tiering.rs 两处 `.into_arc()` 漏跟 in_memory 签名变更（同 5a55e1e3 提交内漏改，git status 干净=已提交状态即断）——补 `.expect()` 解锁 object-store feature 面编译。
+
+**TLS 面确认**：传输层加密非独立端点（http.rs grep 无 tls 路由），已有 http_network_tls_tests 专项（F59）；tls feature 组合面有同事 WIP 断裂在途（§11.43 登记），不碰。
+
+**路由覆盖终态：88 组合全部有测试触达**（矩阵 28 + plan26/31 系列 19 端点 + SSE 网络层 4 + object-store 面 5 端点）。四 feature 口径回归：default 28/28、SSE 网络 4/4、object-store 31/31、tiered 65/65。
+
+**同事 WIP 交互**：read_csv_table_fn.rs 瞬态断（45s 自愈，§11.42 同款模式）；demo bin 修复属已提交断裂非 WIP。
+
+### §11.50 全仓缺口循环清偿（2026-09-16 晚）：pks-crypto/graph/executor/gpu/distributed/common/engine 七 crate +75 测试
+
+**系统性盘点**（267 个 >150 行零内嵌测试文件 → 误报排除后真缺口约 20 文件）：
+- 误报澄清 ×4：cypher cursor（parse_cypher 黑盒 19 测试覆盖）、graph query/persist（graph_store/tests.rs 27 测试覆盖）、vamana graph（diskann/tests.rs 19 测试覆盖）、auth identity_map/rbac（集成侧 3 文件覆盖）。
+- 真缺口 9 文件分五批清偿，批批编译门+测试绿。
+
+**批11 pks-crypto（+34，crypto-gm 面 697 回归绿）**：
+- sm4/mod.rs 8 测试：**GB/T 32907-2016 附录 A 标准向量**（key=plaintext → 681edf34d206965e86b3e94f536e4246）、CBC 往返/篡改填充拒/链式扩散、雪崩效应、批量常量时间路径一致性。
+- sm2/key.rs 13 测试：密钥对导出恢复往返、d=0/d=n/超长拒（**实锤：短输入右对齐宽容解析是 U256::from_bytes_be 产品语义**——31B ok/33B Err）、签名验签四路径、批量签验、ZA 确定性、8-bit comb 表 OnceLock 稳定。
+- fp12.rs 13 测试：Fp12 十三代数性质（交换/分配/逆元/共轭对合/小指数幂/Frobenius 分量保真）——SM9 配对数学基座的域公理锁。
+
+**批12 pks-graph（+9，271 回归绿）**：pattern_engine match_pattern 首覆盖 + shortest_path_by_label。**两条产品语义实锤**：①种子 IndexSeek 把 props["name"] 值当 label 查（find_vertex_by_label(name)）；②批量展开按 edge.from 绑定出发，EdgeDir::In 取 from 入邻居。cursor/query/persist 为误报（已有覆盖）。
+
+**批13 pks-executor（+10，集成侧 executor_deep_ops_tests.rs）**：集成触达图实锤 graph×4/spatial×4/subscribe 全零覆盖 → 补齐。**两条语义实锤**：graph_pagerank 幽灵表走 DSQP error 信封（Ok 载荷 + TableNotFound 码）非 Err 抛出；agent_memory subscribe 无 watch_action 默认 Pull 模式。
+
+**批14 pks-gpu（+4，gpu feature 面 69 回归绿）**：**用户确认本机有 Vulkan 设备**——测试按真设备路径写（首版无设备跳过分支作废重写）：GpuContext 构造、dim=0 前置拒、空数据快路径、buffer 池化创建 + f32 上传 + 空上传边界。教训：GPU 测试必须 --features gpu（buffer_ops/pipelined_distance 挂 pks-gpu/gpu 门）。
+
+**批15 四文件（+18）**：
+- distributed storage_impl.rs（+1）：expand_named_to_schema_width 幽灵行空 Vec no-op 契约（MockStorage 独立实现）。
+- common wal.rs（+7，531 回归绿）：from_u8 全 16 变体往返（repr(u8) 连续性锁）、is_transactional/is_update/is_ddl/is_acl 四谓词全变体语义、CRC32 校验和 new 自动算/篡改捕获（data+table 双字段）/确定性。
+- engine rls.rs（+10，339 回归绿 3697s）：RlsHook 三策略路径（AllowAll O(1)/DenyAll 短路/未认证防御拒）、OwnerEqualsPredicate 本人放行/他人拒/缺 owner 拒、批量 batch IO 一次调用契约（**实锤：before_gate_many RowPredicate 路径 principal 走 task-local，测试须 scope_with_auth_sync 包裹**）、异构批量拒绝、CompiledPolicyCache 首编/命中同 Arc/invalidate 重编、NoopResolver 语义。
+
+**§11.50 累计**：+75 测试，六 crate 回归全绿（common 531/graph 271/gpu 69/crypto 697/distributed 301/engine 339）；三轮（§11.47-50）累计 +207 测试。剩余零测试大文件：pks-mcp server/tools.rs（875 行，rpc 面由 mcp_http 系列集成覆盖）等尾部文件，ROI 递减。
+
+**方法论沉淀**：零测试文件扫描必须带"外部引用排除"（mod 声明/#[path]/集成侧 use），否则 267 → 真缺口仅 ~20，误报率 92%。

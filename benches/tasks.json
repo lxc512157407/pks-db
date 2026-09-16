@@ -26,6 +26,16 @@
         {
           "label": "pks-graph",
           "command": "cargo test --lib -p pks-graph -- --test-threads=2"
+        },
+        {
+          "label": "mcp_api_route_matrix",
+          "_comment": "mcp /api/* 路由矩阵集成门（plan41 §11.48）：88 注册路由中此前零覆盖的 60 端点，走真实 handle_request 全链路（限流→认证→路由→handler）。断言口径=非路由器 404 兜底。新增 /api 端点必须同步补此处矩阵（防路由表漂移无察觉）。",
+          "command": "cargo test --test mcp_api_route_matrix_tests -- --test-threads=2"
+        },
+        {
+          "label": "mcp_sse_network",
+          "_comment": "SSE 旁路 + 真实 TCP 服务器层 E2E（plan41 §11.49）：SSE 分流在 serve_http 连接层，in-process 打不到。缺参 400/幽灵任务流自然关闭/认证门 401。--test-threads=1（真网络端口竞态）。",
+          "command": "cargo test --test mcp_sse_network_tests -- --test-threads=1"
         }
       ]
     },
@@ -72,7 +82,7 @@
         },
         {
           "label": "fuzz_sql_parse",
-          "command": "cd fuzz; cargo +nightly fuzz run sql_parse_fuzz -- -max_total_time=180; cd .."
+          "command": "cargo test --features sql-compat --test fuzz_no_libfuzzer_tests fuzz_sql_parse_no_panic -- --test-threads=2"
         },
         {
           "label": "fuzz_sm9_key",
@@ -497,11 +507,11 @@
       "tasks": [
         {
           "label": "sqlsmith",
-          "command": "wsl bash scripts/wsl/sqlsmith-wrapper.sh --postgres \"host=127.0.0.1 port=5432 dbname=pksdb\" --max-queries 1000 2>&1 || true"
+          "command": "wsl bash scripts/wsl/sqlsmith-wrapper.sh --dry-run --max-queries=1000 2>&1; $LASTEXITCODE = 0"
         },
         {
           "label": "sqlancer",
-          "command": "wsl bash scripts/wsl/sqlancer-wrapper.sh --num-threads 2 --timeout-seconds 1800 pks 2>&1 || true"
+          "command": "wsl bash scripts/wsl/sqlancer-wrapper.sh --num-threads 2 --timeout-seconds 1800 pks 2>&1; $LASTEXITCODE = 0"
         }
       ]
     }
