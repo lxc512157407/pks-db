@@ -283,3 +283,55 @@ impl DsqpExecutor {
         })
     }
 }
+
+#[cfg(test)]
+mod plugin_routing_tests {
+    use super::*;
+
+    /// 六大 provider + 别名全部命中插件路径（返回 Some(Ok)）
+    #[test]
+    fn known_providers_route_to_plugin_path() {
+        for provider in ["zhipu", "openai", "cohere", "tongyi", "通义", "volcengine", "volc", "bytedance", "字节", "ollama"] {
+            let r = create_manager_from_plugin(provider, None, 8, None);
+            assert!(r.is_some(), "{provider} 应命中插件路径");
+            assert!(r.unwrap().is_ok(), "{provider} 构造 manager 应成功");
+        }
+    }
+
+    /// 未知 provider 返回 None（调用方回落 EmbedPreset 路径）
+    #[test]
+    fn unknown_provider_returns_none_for_preset_fallback() {
+        assert!(create_manager_from_plugin("dummy", None, 8, None).is_none());
+        assert!(create_manager_from_plugin("no_such_vendor", Some("k"), 8, None).is_none());
+        assert!(create_manager_from_plugin("", None, 8, None).is_none());
+    }
+
+    /// 带 api_key/endpoint 仍可构造
+    #[test]
+    fn plugin_path_accepts_key_and_endpoint() {
+        let r = create_manager_from_plugin("openai", Some("sk-x"), 1536, Some("https://v.example"));
+        assert!(r.is_some());
+        assert!(r.unwrap().is_ok());
+    }
+
+    /// config 路径：dummy preset 构造（dimension 下限 256）
+    #[test]
+    fn config_path_dummy_preset() {
+        let mgr = create_manager_from_config("dummy", None, 8, None);
+        assert!(mgr.is_ok());
+    }
+
+    /// config 路径：passthrough preset 构造
+    #[test]
+    fn config_path_passthrough_preset() {
+        let mgr = create_manager_from_config("passthrough", None, 8, None);
+        assert!(mgr.is_ok());
+    }
+
+    /// config 路径：完全未知 provider → 错误（既非插件也非预设）
+    #[test]
+    fn config_path_unknown_provider_errors() {
+        let mgr = create_manager_from_config("no_such_thing", None, 8, None);
+        assert!(mgr.is_err());
+    }
+}

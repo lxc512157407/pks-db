@@ -78,7 +78,7 @@ payload_formats = ["dep:arrow-ipc", "dep:arrow-array", "dep:arrow-schema"]
 # gpu：GPU 执行器路由（GpuExecutorRouter 等）——2026-09-05 pks-gpu 改 optional
 #（引用点全在 cfg(feature="gpu") 门下；ash 重依赖由 pks-gpu 内部 gpu feature 门控自降级）
 gpu = ["dep:pks-gpu", "pks-gpu/gpu"]
-ai-native = ["dep:pks-ai"]
+ai-native = ["dep:pks-ai", "vector-search", "fulltext"]
 distributed = ["dep:pks-distributed", "pks-distributed/distributed"]
 # S5 拆分遗留测试门（PksDb 级测试待迁 pks-engine；台账 docs/reports/libtests_20260830.md）
 _engine-tests-migrated = []
