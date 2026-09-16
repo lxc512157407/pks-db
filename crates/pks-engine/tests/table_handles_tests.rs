@@ -121,24 +121,20 @@ fn repeated_get_table_handle_returns_shared_arc() {
 // 重复注册覆盖
 // =========================================================================
 
-/// 对同一表名重复 create_table，新句柄应覆盖旧条目。
+/// 对同一表名重复 create_table 应被拒绝（防静默覆盖 schema 导致数据损坏）。
 #[test]
-fn create_table_with_same_name_overwrites_handle() {
+fn create_table_with_same_name_rejected() {
     // Arrange
     let db = PksDb::open_memory().expect("打开内存数据库失败");
     db.create_table(make_entity("dup")).expect("第一次创建失败");
     let original = db.get_table_handle("dup").expect("获取原始句柄失败");
 
-    // Act — 再次创建同名表（覆盖）
-    db.create_table(make_entity("dup")).expect("第二次创建失败");
-    let overwritten = db.get_table_handle("dup").expect("获取覆盖后句柄失败");
+    // Act — 再次创建同名表应报错（F7 修复：存在性检查+插入原子，拒绝覆盖）
+    let result = db.create_table(make_entity("dup"));
+    assert!(result.is_err(), "重复 create_table 应被拒绝");
 
-    // Assert — 覆盖后应为不同的 Arc 分配（旧指针不等）
-    assert!(
-        !Arc::ptr_eq(&original, &overwritten),
-        "重复注册应创建新 TableHandle 实例",
-    );
-    assert_eq!(overwritten.table_name(), "dup", "覆盖后表名仍应正确",);
+    // Assert — 原句柄不受影响
+    assert_eq!(original.table_name(), "dup", "原句柄表名仍应正确",);
 }
 
 // =========================================================================
@@ -180,19 +176,15 @@ fn table_handle_get_returns_none_for_missing_key() {
 // 边界：空字符串表名
 // =========================================================================
 
-/// 空字符串表名应能正常注册和查询（DashMap 允许空 key）。
+/// 空字符串表名应被拒绝（validate_table_name_system 防路径遍历）。
 #[test]
-fn empty_string_table_name_registers_and_retrieves() {
+fn empty_string_table_name_rejected() {
     // Arrange
     let db = PksDb::open_memory().expect("打开内存数据库失败");
-    db.create_table(make_entity("")).expect("创建空名表失败");
 
-    // Act
-    let handle = db.get_table_handle("");
-
-    // Assert
-    let handle = handle.expect("空名表应可获取");
-    assert_eq!(handle.table_name(), "", "空名表的 table_name 应为空串",);
+    // Act & Assert
+    let result = db.create_table(make_entity(""));
+    assert!(result.is_err(), "空表名应被 validate 拒绝");
 }
 
 // =========================================================================
