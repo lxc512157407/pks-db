@@ -25,6 +25,8 @@ use pks_db::storage::pks_backend::{CompactValue, Row, SmallStr};
 
 /// binary_codec 模块对外的 V2 格式常量，与 row_codec 内部用的一致
 const FORMAT_V2: u8 = 0x02;
+/// P2: schema 驱动无 tag 格式——有 schema 时省掉每 value 的 1B tag
+const FORMAT_V3: u8 = 0x03;
 
 // ════════════════════════════════════════════════════════════════════════
 // 辅助构造
@@ -65,7 +67,7 @@ fn serialize_row_non_empty_field_names_uses_v2() {
 
     let bytes = serialize_row(&row, "t");
 
-    assert_eq!(bytes[0], FORMAT_V2, "非空 schema 应使用 V2 格式");
+    assert_eq!(bytes[0], FORMAT_V3, "非空 schema 应使用 V3 格式（P2 schema 驱动无 tag）");
     let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
     assert_eq!(key, 11);
 }
@@ -97,14 +99,14 @@ fn serialize_row_safe_available_with_empty_field_names_uses_self_describing() {
     assert_eq!(bytes[0], FORMAT_BINCODE);
 }
 
-/// schema_available=true + 非空 field_names 走 V2
+/// schema_available=true + 非空 field_names 走 V3（P2 schema 驱动格式）
 #[test]
-fn serialize_row_safe_available_with_schema_uses_v2() {
+fn serialize_row_safe_available_with_schema_uses_v3() {
     let row = make_row(5, &["a"], &[CompactValue::Bool(true)]);
 
     let bytes = serialize_row_safe(&row, true);
 
-    assert_eq!(bytes[0], FORMAT_V2);
+    assert_eq!(bytes[0], FORMAT_V3);
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -353,12 +355,12 @@ fn deserialize_row_shared_self_describing_with_mismatched_shared_fn() {
 #[test]
 fn deserialize_row_shared_v2_with_shared_fn() {
     let shared: Arc<Vec<String>> = Arc::new(vec!["x".to_string(), "y".to_string()]);
-    let original = make_row(
-        33,
-        &["x", "y"],
-        &[CompactValue::I64(33), CompactValue::Null],
+    // 用 serialize_row_v2 生成 V2 字节（写侧已升级 V3，V2 仅保留读兼容）
+    let original = make_row(33, &["x", "y"], &[CompactValue::I64(33), CompactValue::Null]);
+    let bytes = serialize_row_v2(
+        &original,
+        &["x".to_string(), "y".to_string()],
     );
-    let bytes = serialize_row(&original, "t");
 
     let decoded = deserialize_row_shared(&bytes, &shared).expect("V2 + shared_fn 应解码成功");
 
@@ -434,11 +436,9 @@ fn round_trip_self_describing_preserves_all_field_types() {
 /// （空 shared_fn 时 fast_scan_values_v2 返回 0 字段行，但 key 正确）
 #[test]
 fn deserialize_row_v2_bytes_triggers_v2_branch_in_with_schema() {
-    // 构造合法 V2 字节：FORMAT_V2 + key(8) + bitmap(8) + 0 payload = 17B
-    // 注意 deserialize_row_with_schema 要求 bytes.len() > 17（严格大于），
-    // 故额外补 1B payload 占位以满足阈值
+    // 用 serialize_row_v2 生成合法 V2 字节（写侧主路径已升级 V3，V2 保留读兼容）
     let original = make_row(77, &["x"], &[CompactValue::I64(77)]);
-    let bytes = serialize_row(&original, "t");
+    let bytes = serialize_row_v2(&original, &["x".to_string()]);
 
     // 通过 deserialize_row（shared_fn 为空）调用 → 命中 V2 分支
     let decoded = deserialize_row(&bytes, "t").expect("V2 路径应解码成功");
