@@ -532,3 +532,202 @@ impl CompiledPolicyCache {
         self.inner.write().clear();
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::hooks::HookCtx;
+    use pks_common::wal::{TxnId, WalEntry, WalLsn, WalOpType};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// 固定 owner 表：key→owner 映射（lookup_many 批量契约）
+    struct FixedResolver {
+        owners: std::collections::HashMap<i64, serde_json::Value>,
+        many_calls: AtomicUsize,
+    }
+    impl FixedResolver {
+        fn new(pairs: &[(i64, &str)]) -> Self {
+            Self {
+                owners: pairs
+                    .iter()
+                    .map(|(k, v)| (*k, serde_json::Value::String(v.to_string())))
+                    .collect(),
+                many_calls: AtomicUsize::new(0),
+            }
+        }
+    }
+    impl RowOwnerResolver for FixedResolver {
+        fn lookup(&self, _table: &str, key: i64) -> Option<serde_json::Value> {
+            self.owners.get(&key).cloned()
+        }
+        fn lookup_many(
+            &self,
+            _table: &str,
+            keys: &[i64],
+        ) -> Option<Vec<Option<serde_json::Value>>> {
+            self.many_calls.fetch_add(1, Ordering::Relaxed);
+            Some(keys.iter().map(|k| self.owners.get(k).cloned()).collect())
+        }
+    }
+
+    fn alice_ctx(op: WalOpType) -> HookCtx {
+        let mut ctx = HookCtx::request(op, "t", 1);
+        ctx.principal = Some(Arc::new(crate::auth::Principal::super_admin("alice")));
+        ctx
+    }
+
+    fn entry_for(key: i64) -> WalEntry {
+        WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Update,
+            "t".into(),
+            key,
+            vec![],
+        )
+    }
+
+    /// AllowAll 策略 O(1) 放行（不经 resolver）
+    #[test]
+    fn rls_allow_all_short_circuits_continue() {
+        let hook = RlsHook::new(
+            Arc::new(FixedResolver::new(&[])),
+            Arc::new(RlsPolicy::AllowAll),
+        );
+        assert!(matches!(hook.before_gate(&alice_ctx(WalOpType::Insert)), GateAction::Continue));
+    }
+
+    /// DenyAll 策略 O(1) 短路拒绝
+    #[test]
+    fn rls_deny_all_short_circuits_denied() {
+        let hook = RlsHook::new(
+            Arc::new(FixedResolver::new(&[])),
+            Arc::new(RlsPolicy::DenyAll),
+        );
+        match hook.before_gate(&alice_ctx(WalOpType::Insert)) {
+            GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
+                assert!(msg.contains("全表拒绝"));
+            }
+            other => panic!("DenyAll 应短路拒绝，got {other:?}"),
+        }
+    }
+
+    /// 未认证请求：防御性短路（fail-closed）
+    #[test]
+    fn rls_unauthenticated_defensively_denied() {
+        let hook = RlsHook::new(
+            Arc::new(FixedResolver::new(&[])),
+            Arc::new(RlsPolicy::AllowAll),
+        );
+        let ctx = HookCtx::request(WalOpType::Insert, "t", 1); // principal=None
+        match hook.before_gate(&ctx) {
+            GateAction::ShortCircuit(Err(PksError::PermissionDenied(_))) => {}
+            other => panic!("未认证应防御拒绝，got {other:?}"),
+        }
+    }
+
+    /// 行级谓词 OwnerEqualsPredicate：本人 owner 放行、他人拒、缺 owner 拒
+    #[test]
+    fn rls_owner_equals_predicate_paths() {
+        let hook = RlsHook::new(
+            Arc::new(FixedResolver::new(&[(1, "alice"), (2, "bob")])),
+            Arc::new(RlsPolicy::RowPredicate(Arc::new(OwnerEqualsPredicate))),
+        );
+        // key=1 owner=alice=principal → 放行
+        assert!(matches!(hook.before_gate(&alice_ctx(WalOpType::Update)), GateAction::Continue));
+        // key=2 owner=bob ≠ alice → 短路拒
+        let mut ctx2 = alice_ctx(WalOpType::Update);
+        ctx2.key = 2;
+        assert!(matches!(hook.before_gate(&ctx2), GateAction::ShortCircuit(Err(_))));
+        // key=99 无 owner → 拒
+        let mut ctx3 = alice_ctx(WalOpType::Update);
+        ctx3.key = 99;
+        assert!(matches!(hook.before_gate(&ctx3), GateAction::ShortCircuit(Err(_))));
+    }
+
+    /// before_gate_many 批量：batch IO 一次 + 同表同 op 全部本人 → 放行
+    #[test]
+    fn rls_batch_same_table_all_owned_continue() {
+        let resolver = Arc::new(FixedResolver::new(&[(1, "alice"), (2, "alice")]));
+        let hook = RlsHook::new(
+            resolver.clone(),
+            Arc::new(RlsPolicy::RowPredicate(Arc::new(OwnerEqualsPredicate))),
+        );
+        let entries = vec![entry_for(1), entry_for(2)];
+        let ok = crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("alice")),
+            None,
+            || matches!(hook.before_gate_many(&entries), GateAction::Continue),
+        );
+        assert!(ok, "批量全本人应放行（task-local principal）");
+        assert_eq!(resolver.many_calls.load(Ordering::Relaxed), 1, "一次 batch IO");
+    }
+
+    /// before_gate_many 批量：任一行非本人 → 整批短路拒绝
+    #[test]
+    fn rls_batch_any_foreign_row_denies_batch() {
+        let hook = RlsHook::new(
+            Arc::new(FixedResolver::new(&[(1, "alice"), (2, "bob")])),
+            Arc::new(RlsPolicy::RowPredicate(Arc::new(OwnerEqualsPredicate))),
+        );
+        let entries = vec![entry_for(1), entry_for(2)];
+        assert!(matches!(hook.before_gate_many(&entries), GateAction::ShortCircuit(Err(_))));
+    }
+
+    /// before_gate_many 空批 → Continue
+    #[test]
+    fn rls_batch_empty_continue() {
+        let hook = RlsHook::new(
+            Arc::new(FixedResolver::new(&[])),
+            Arc::new(RlsPolicy::RowPredicate(Arc::new(OwnerEqualsPredicate))),
+        );
+        assert!(matches!(hook.before_gate_many(&[]), GateAction::Continue));
+    }
+
+    /// before_gate_many 异构批量防御：表名/操作类型不一致 → 拒绝
+    #[test]
+    fn rls_batch_heterogeneous_rejected() {
+        let hook = RlsHook::new(
+            Arc::new(FixedResolver::new(&[])),
+            Arc::new(RlsPolicy::AllowAll),
+        );
+        let mut e2 = entry_for(2);
+        e2.table = "other".into();
+        let entries = vec![entry_for(1), e2];
+        match hook.before_gate_many(&entries) {
+            GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
+                assert!(msg.contains("异构批量"));
+            }
+            other => panic!("异构批量应拒绝，got {other:?}"),
+        }
+    }
+
+    /// CompiledPolicyCache：首查编译 + 稳态命中 + invalidate 后重编
+    #[test]
+    fn compiled_policy_cache_compile_hit_invalidate() {
+        let compile_count = Arc::new(AtomicUsize::new(0));
+        let cc = Arc::clone(&compile_count);
+        let cache = CompiledPolicyCache::new(Arc::new(move |_pid, _table| {
+            cc.fetch_add(1, Ordering::Relaxed);
+            RlsPolicy::AllowAll
+        }));
+        let p1 = cache.get("alice", "t");
+        let p2 = cache.get("alice", "t");
+        assert_eq!(compile_count.load(Ordering::Relaxed), 1, "只编译一次");
+        assert!(Arc::ptr_eq(&p1, &p2), "命中返回同一 Arc");
+        cache.invalidate();
+        let _ = cache.get("alice", "t");
+        assert_eq!(compile_count.load(Ordering::Relaxed), 2, "失效后重编");
+    }
+
+    /// NoopRowOwnerResolver：lookup None / lookup_many 等长 None 列表
+    #[test]
+    fn noop_resolver_semantics() {
+        let r = NoopRowOwnerResolver;
+        assert!(r.lookup("t", 1).is_none());
+        let many = r.lookup_many("t", &[1, 2, 3]).expect("Some");
+        assert_eq!(many.len(), 3);
+        assert!(many.iter().all(|o| o.is_none()));
+    }
+}

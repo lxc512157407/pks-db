@@ -390,3 +390,34 @@ struct DistanceChunkJob<'a> {
     cmd_buf: vk::CommandBuffer,
     fence: vk::Fence,
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    /// 本机有 Vulkan 设备：GpuContext 必须构造成功（设备探测前置事实）
+    #[test]
+    fn gpu_context_available_on_host() {
+        let ctx = GpuContext::new().expect("本机应有 Vulkan 设备");
+        let _ = ctx; // 字段私有，构造成功即事实
+    }
+
+    /// dim=0 前置校验（真设备上下文）：进 Vulkan 前 drag 死零维请求
+    #[test]
+    fn pipelined_distance_dim_zero_rejected() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let r = ctx.batch_distance_l2_pipelined(&[1.0], &[1.0, 2.0], 0, 8);
+        let e = r.expect_err("dim=0 必须前置拒绝");
+        assert!(e.contains("dim must be > 0"), "错误语义: {e}");
+    }
+
+    /// 空数据集：total_count==0 快路径直接返回空 vec（不进 GPU 管线）
+    #[test]
+    fn pipelined_distance_empty_data_returns_empty() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let r = ctx
+            .batch_distance_l2_pipelined(&[1.0, 0.0, 0.0], &[], 3, 8)
+            .expect("空数据应 Ok");
+        assert!(r.is_empty(), "空数据集返回空结果");
+    }
+}
