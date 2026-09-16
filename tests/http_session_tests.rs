@@ -114,21 +114,22 @@ fn http_session_multiple_sessions_independent() {
 
 // ─── SessionManager 实例独立性 ─────────────────────────────────────────
 
-/// 多个 SessionManager 实例共享同一个全局存储（均委托给全局 DashMap）
+/// 多个 SessionManager 实例相互隔离（S-3 FIXED：实例级管理器，
+/// 各自持有独立 DashMap，替代旧的全局共享后端）
 #[test]
-fn http_session_multiple_managers_share_backend() {
+fn http_session_multiple_managers_are_isolated() {
     let mgr_a = SessionManager::new();
     let mgr_b = SessionManager::new();
 
     let id = mgr_a.create();
 
     assert!(
-        mgr_b.has(&id),
-        "mgr_b 应能查询到 mgr_a 创建的 session（共享后端）"
+        !mgr_b.has(&id),
+        "mgr_b 不应查询到 mgr_a 创建的 session（实例级隔离）"
     );
 
     mgr_b.remove(&id);
-    assert!(!mgr_a.has(&id), "mgr_b 删除后 mgr_a 也应不可查");
+    assert!(mgr_a.has(&id), "mgr_b 删除不应影响 mgr_a 自己的 session");
 }
 
 // ─── 格式验证 ──────────────────────────────────────────────────────────
@@ -143,8 +144,8 @@ fn http_session_id_format_has_prefix_and_length() {
         "session ID 必须以 'mcp-' 开头，实际为: {id}"
     );
     assert!(
-        id.len() == 35,
-        "session ID 长度应为 35（mcp- + 4×8hex + 3×分隔符），实际为: {}",
+        id.len() == 39,
+        "session ID 长度应为 39（mcp- 4B + 4×8hex 32B + 3×分隔符），实际为: {}",
         id.len()
     );
 }
