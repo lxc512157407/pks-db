@@ -265,8 +265,8 @@ fn attack_repeated_pattern_keys() {
             hashes.push(hash);
         }
 
-        // 计算方差
-        let mean = hashes.iter().sum::<u64>() as f64 / hashes.len() as f64;
+        // 计算方差（f64 累加：u64 求和 100 个均匀分布哈希必溢出）
+        let mean = hashes.iter().map(|&h| h as f64).sum::<f64>() / hashes.len() as f64;
         let variance = hashes
             .iter()
             .map(|&h| {
