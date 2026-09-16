@@ -238,3 +238,164 @@ impl DsqpExecutor {
         })
     }
 }
+
+#[cfg(test)]
+mod graph_edge_op_tests {
+    use super::*;
+    use crate::protocol::DsqpOperation;
+    use crate::storage::pks_backend::StorageBackend;
+    use pks_bitcask::bitcask_backend::BitcaskBackend;
+    use std::sync::Arc;
+
+    fn exec() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    fn req(table: &str, data: Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::GraphAddEdge,
+            table: table.to_string(),
+            data,
+            ..Default::default()
+        }
+    }
+
+    /// 正常加边：字符串端点 + 默认权重 1.0
+    #[test]
+    fn add_edge_string_endpoints_default_weight() {
+        let ex = exec();
+        let resp = ex
+            .execute_graph_add_edge(&req("g", json!({"from": "alice", "to": "bob"})))
+            .unwrap();
+        assert_eq!(resp.status, "success");
+        assert_eq!(resp.data[0]["from"], "alice");
+        assert_eq!(resp.data[0]["to"], "bob");
+        assert_eq!(resp.data[0]["weight"], 1.0);
+    }
+
+    /// 数字端点字符串化（i64/u64/f64 三形态——f64 整数形态不带小数点）
+    #[test]
+    fn add_edge_numeric_endpoints_stringified() {
+        let ex = exec();
+        // i64
+        ex.execute_graph_add_edge(&req("g", json!({"from": 1, "to": 2}))).unwrap();
+        // f64 整数形态 → "3"（非 "3.0"）
+        let resp = ex
+            .execute_graph_add_edge(&req("g", json!({"from": 3.0, "to": 4.5})))
+            .unwrap();
+        assert_eq!(resp.data[0]["from"], "3");
+        assert_eq!(resp.data[0]["to"], "4.5");
+    }
+
+    /// req.src/req.dst 兜底通道（MCP 面回填）
+    #[test]
+    fn add_edge_src_dst_fallback() {
+        let ex = exec();
+        let mut r = req("g", json!({}));
+        r.src = Some("s1".into());
+        r.dst = Some("d1".into());
+        let resp = ex.execute_graph_add_edge(&r).unwrap();
+        assert_eq!(resp.data[0]["from"], "s1");
+        assert_eq!(resp.data[0]["to"], "d1");
+    }
+
+    /// 缺 from/to / 空串拒绝（BUG-24-003）
+    #[test]
+    fn add_edge_rejects_missing_and_empty_endpoints() {
+        let ex = exec();
+        assert!(ex.execute_graph_add_edge(&req("g", json!({"to": "b"}))).is_err());
+        assert!(ex.execute_graph_add_edge(&req("g", json!({"from": "a"}))).is_err());
+        assert!(ex
+            .execute_graph_add_edge(&req("g", json!({"from": "", "to": "b"})))
+            .is_err());
+    }
+
+    /// weight 防线：负数（含 -0.0）/ 溢出全拒（BUG-24-002/004、B24）
+    /// 注：NaN/Inf 在 JSON 层不可达（serde_json 把非有限 f64 序列化为 Null →
+    /// as_f64() None → 回退默认权重 1.0），is_nan/is_infinite 检查是程序内防御。
+    #[test]
+    fn add_edge_weight_guards() {
+        let ex = exec();
+        for bad in [-1.0, -0.0, 1e19] {
+            let r = req("g", json!({"from": "a", "to": "b", "weight": bad}));
+            assert!(
+                ex.execute_graph_add_edge(&r).is_err(),
+                "weight {bad} 应被拒绝"
+            );
+        }
+        // 0.0 合法（无符号正零）
+        let ok = req("g", json!({"from": "a", "to": "b", "weight": 0.0}));
+        assert!(ex.execute_graph_add_edge(&ok).is_ok());
+        // NaN 经 JSON 变 Null → 回退默认权重 1.0（协议层天然防 NaN）
+        let nan = req("g", json!({"from": "x", "to": "y", "weight": f64::NAN}));
+        let resp = ex.execute_graph_add_edge(&nan).unwrap();
+        assert_eq!(resp.data[0]["weight"], 1.0);
+    }
+
+    /// 查边：from+to 点查返回 estimated_weight/is_heavy
+    #[test]
+    fn query_edge_pair_lookup() {
+        let ex = exec();
+        ex.execute_graph_add_edge(&req("g", json!({"from": "a", "to": "b", "weight": 2.5})))
+            .unwrap();
+        let resp = ex
+            .execute_graph_query_edge(&req("g", json!({"from": "a", "to": "b"})))
+            .unwrap();
+        assert_eq!(resp.total, Some(1));
+        assert_eq!(resp.data[0]["from"], "a");
+        // estimated_weight 是 ×1000 定点 u64（sketch 保留 3 位小数）：2.5 → 2500
+        assert_eq!(resp.data[0]["estimated_weight"], 2500);
+        assert!(resp.data[0].contains_key("is_heavy"));
+    }
+
+    /// 查边：不存在的表返回空 success（非错误）
+    #[test]
+    fn query_edge_missing_table_empty_success() {
+        let ex = exec();
+        let resp = ex
+            .execute_graph_query_edge(&req("nope", json!({"from": "a", "to": "b"})))
+            .unwrap();
+        assert_eq!(resp.status, "success");
+        assert_eq!(resp.total, Some(0));
+        assert!(resp.data.is_empty());
+    }
+
+    /// 表行耦合形态：node_type:node_id 标签 + degree 出入度
+    #[test]
+    fn query_edge_node_degree_shape() {
+        let ex = exec();
+        // user:1 → user:2, user:1 → user:3
+        ex.execute_graph_add_edge(&req("g", json!({"from": "user:1", "to": "user:2"})))
+            .unwrap();
+        ex.execute_graph_add_edge(&req("g", json!({"from": "user:1", "to": "user:3"})))
+            .unwrap();
+        ex.execute_graph_add_edge(&req("g", json!({"from": "user:9", "to": "user:1"})))
+            .unwrap();
+
+        let resp = ex
+            .execute_graph_query_edge(&req(
+                "g",
+                json!({"node_type": "user", "node_id": 1, "direction": "out"}),
+            ))
+            .unwrap();
+        assert_eq!(resp.data[0]["node"], "user:1");
+        assert_eq!(resp.data[0]["degree"], 2, "出度 2");
+
+        let resp_in = ex
+            .execute_graph_query_edge(&req(
+                "g",
+                json!({"node_type": "user", "node_id": 1, "direction": "in"}),
+            ))
+            .unwrap();
+        assert_eq!(resp_in.data[0]["degree"], 1, "入度 1");
+
+        let resp_both = ex
+            .execute_graph_query_edge(&req(
+                "g",
+                json!({"node_type": "user", "node_id": 1, "direction": "both"}),
+            ))
+            .unwrap();
+        assert_eq!(resp_both.data[0]["degree"], 3, "双向 3");
+    }
+}
