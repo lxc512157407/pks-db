@@ -1560,3 +1560,11 @@ pks-mcp admin/ 目录（backup/cluster/config 等 8+ 文件零测试）为同事
 - **graph_store/pattern.rs 279 行 +6**（43002418）：Cypher 子集模式模型——PropValue 访问器/NodePattern builder 链/EdgePattern 变长判定/seed_node IndexSeek 锚点/MatchResult/FilterExpr 树。
 
 **误报澄清**：graph_rag community.rs（有 community_tests.rs）、engine.rs 家族（被 tests.rs 36 测试覆盖）、datafusion migration_executor（3 个 tokio::test）——零测试扫描需同时排除 `#[path]` 外部测试文件与 `#[tokio::test]`，实际缺口已在本夜清完。
+
+### §11.42 续三（2026-09-16 09:21-09:32）：vector/engine 四收
+
+- **vector diskann/pq/codec.rs 250 行 +8**（9f31a13e）：PQ 量化——train→encode 合法码/三重拒绝/encode_batch 一致/B100 未训练+维度不足 MAX/查表 vs 直算一致/审计21 🔴-1 归一化后 Cosine≡IP 编码。澄清：kmeans k>n 补齐零质心使 255 码合法（产品行为）。
+- **vector diskann/index.rs 302 行 +8**（70f2e057）：build→search 升序/审计19 🔴-2 NaN+Inf 过滤/rerank 双模式（memory 精确+disk 近似截断取舍锁定）/layout_order 插入序/save-load 往返。测试数据生成器首版 i*13%17 周期碰撞（id5==id22），换 i*29%101 互异域。
+- **engine builder.rs 1449 行 +5**（bcf4007e）：PksDbBuilder 状态契约——默认态/persistent 路径/链式 setter/with_pks_config/memory build 冒烟。cluster_mode 被 distributed 门控 default 档不可测。
+
+engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rls.rs 等属外部测试文件/集成侧，误报澄清同 §11.42 续二。
