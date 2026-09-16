@@ -551,7 +551,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut u
             // 标准形态会落入 Eq(整对象) 永不匹配，且逻辑算子前置分支不命中导致
             // 行过滤静默全放行）。$or/$and/$nor 的标准形态是数组，由上方
             // parse_logical_array_op 覆盖；$not 的标准形态是单对象，仅此分支处理。
-            if key == "$not" {
+            // 非对象值（如 {"$not": "str"}）不是标准形态——走此分支会把 "$not"
+            // 误当字段名塞进 Not，应回退 match_object_operator → Eq(整对象)。
+            if key == "$not" && map.get("$not").is_some_and(Value::is_object) {
                 return FilterOp::Not(
                     map.iter()
                         .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count)))
