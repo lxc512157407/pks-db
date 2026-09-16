@@ -1678,3 +1678,25 @@ engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rl
 **§11.50 累计**：+75 测试，六 crate 回归全绿（common 531/graph 271/gpu 69/crypto 697/distributed 301/engine 339）；三轮（§11.47-50）累计 +207 测试。剩余零测试大文件：pks-mcp server/tools.rs（875 行，rpc 面由 mcp_http 系列集成覆盖）等尾部文件，ROI 递减。
 
 **方法论沉淀**：零测试文件扫描必须带"外部引用排除"（mod 声明/#[path]/集成侧 use），否则 267 → 真缺口仅 ~20，误报率 92%。
+
+### §11.51 全夜 root tests 循环扫测（2026-09-17 凌晨）：t-z 段+protocol 全套+p0_core，修复 7 处断言/源码缺陷
+
+**扫描范围**：root tests/ 953 文件的 t-z 段（tokenizer/text/tiered/transaction/turbo/txn/u256/update/wsl/zset/zone_map）+ protocol 全套 55 文件 + p0_core/p0_cluster 段 + learned_index/learner/hybrid/netguard/quake/r17/r18/mvcc/linear/response/saga/kg。
+
+**修复台账（6 提交）**：
+| 提交 | 类型 | 内容 |
+|:---|:---|:---|
+| 695f8c35 | fix 源码 | Walden train 长度不匹配按交集截断再下发 PLA（BATCH15 硬 assert 使 Walden 防御分支成死代码） |
+| 162d0c74 | test | hash_collision 均值 f64 累加（u64 sum 100 个均匀哈希必溢出） |
+| a7cc4dce | test | http_session：长度 35→39（06-27 引入日算术笔误，从未绿过）+ 多实例断言适配 S-3 FIXED 实例级隔离 |
+| 595c0b5f | test | row_codec 适配 V3 schema 驱动格式（版本断言 V2→V3；V2 读分支用 serialize_row_v2 构造） |
+| d40fecb6 | fix 源码 | is_separator 移除 '_'——07-04 proptest 全标点需求 vs 07-06 BUG-27-021/022 保留标识符需求真冲突，语义判定 '_' 是标识符字符；proptest 豁免 + lib 内断言反转，四件全绿 |
+| fc235f02 | test | wsl_two_process ctrl 端口避开 rpc+1 派生位（ctrl=rpc+1 必与 gRPC 抢端口 AddrInUse 自撞，日志实锤两行 listening 同 19112） |
+
+**语义实锤**：
+- open_memory 现创建 optimal_shard_count() 个并发写入 shard；append_batch 内存模式跳过 ZoneMap 更新（update_region_meta_batch 优化，封存时统一重建）——region_manager_ops 断言适配。
+- http_session ID 格式自始至终 mcp-(4B)+32hex+3 分隔=39B。
+
+**环境疑点登记（WSL）**：Ubuntu-22.04 VM 一小时内 4 次重启（last reboot 实锤 02:17/02:25/02:26），/tmp 反复清空导致测试内冷构建 350-370s 超预算、run 目录被毁。wsl 测试列为环境依赖型，本机不追修；自撞修复独立成立。
+
+**回归绿**：p0_core 111、protocol 55 文件全绿、tokenizer 四件（lib69/boundary31/tests18/proptest23）、region_manager_ops 8、row_codec 28、hash 13、http_session 12、zset 91、zone_map 62。
