@@ -315,3 +315,114 @@ impl AerisFilter {
         self.num_blocks
     }
 }
+
+#[cfg(test)]
+mod aeris_filter_tests {
+    use super::*;
+
+    /// 线性块序列：范围查询精确剪枝
+    #[test]
+    fn linear_blocks_exact_pruning() {
+        // 10 块，每块 100 键：[0,99],[100,199],...,[900,999]
+        let mins: Vec<i64> = (0..10).map(|i| i * 100).collect();
+        let maxs: Vec<i64> = (0..10).map(|i| i * 100 + 99).collect();
+        let f = AerisFilter::build(mins, maxs);
+
+        assert_eq!(f.num_blocks(), 10);
+        // 点查 550 → 块 5
+        assert_eq!(f.query_point(550), vec![5]);
+        // 范围 [250, 350] → 块 2([200,299])与块 3([300,399])；块 4 起 400 无交集
+        let r = f.query_range(250, 350);
+        assert_eq!(r, vec![2, 3]);
+        // 全范围 → 全块
+        assert_eq!(f.query_range(0, 999).len(), 10);
+        // 范围外 → 空
+        assert!(f.query_range(2000, 3000).is_empty());
+    }
+
+    /// BugHunt-02：反转范围返回空
+    #[test]
+    fn reversed_range_returns_empty() {
+        let f = AerisFilter::build(vec![0, 100], vec![99, 199]);
+        assert!(f.query_range(300, 100).is_empty());
+    }
+
+    /// B119：mins/maxs 长度不一致截断到短者（不 panic）
+    #[test]
+    fn inconsistent_lengths_truncate() {
+        let f = AerisFilter::build(vec![0, 100, 200], vec![99, 199]);
+        assert_eq!(f.num_blocks(), 2, "截断到较短的 maxs");
+    }
+
+    /// 无块/单块边界
+    #[test]
+    fn zero_and_single_block_boundaries() {
+        let empty = AerisFilter::build(vec![], vec![]);
+        assert_eq!(empty.num_blocks(), 0);
+        assert!(empty.query_range(0, 100).is_empty());
+
+        let single = AerisFilter::build(vec![10], vec![20]);
+        assert_eq!(single.query_point(15), vec![0]);
+        assert!(single.query_point(25).is_empty());
+    }
+
+    /// 降序块（k<0）：BUG-FIX 回归——不得漏报
+    #[test]
+    fn descending_blocks_no_false_negative() {
+        // 块键域递减：[900,999],[800,899],...
+        let mins: Vec<i64> = (0..5).map(|i| 900 - i as i64 * 100).collect();
+        let maxs: Vec<i64> = (0..5).map(|i| 999 - i as i64 * 100).collect();
+        let f = AerisFilter::build(mins, maxs);
+
+        // 点查 850 应命中块 1（[800,899]）
+        let r = f.query_point(850);
+        assert_eq!(r, vec![1], "降序块点查不漏报（k<0 扫描窗口修复）");
+    }
+
+    /// 惰性重训：add_block 置脏后查询看到含全部块的模型
+    #[test]
+    fn lazy_retrain_sees_all_blocks_after_add() {
+        let mins: Vec<i64> = (0..4).map(|i| i * 100).collect();
+        let maxs: Vec<i64> = (0..4).map(|i| i * 100 + 99).collect();
+        let mut f = AerisFilter::build(mins, maxs);
+
+        // 追加块 4: [400,499]
+        f.add_block(400, 499);
+        assert_eq!(f.num_blocks(), 5);
+
+        // 查询触发重训：550 现在无（>499），450 命中新块
+        assert!(f.query_point(550).is_empty());
+        assert_eq!(f.query_point(450), vec![4], "新增块对查询可见");
+        // 旧块仍正确
+        assert_eq!(f.query_point(150), vec![1]);
+    }
+
+    /// 重叠块键域：所有重叠块都命中（保守性）
+    #[test]
+    fn overlapping_blocks_all_reported() {
+        // 三块键域互相重叠
+        let f = AerisFilter::build(vec![0, 50, 80], vec![100, 150, 200]);
+        let r = f.query_point(90);
+        assert_eq!(r, vec![0, 1, 2], "90 落在全部三块键域内");
+    }
+
+    /// Clone 独立性：克隆后各自演化互不影响
+    #[test]
+    fn clone_is_independent() {
+        let f = AerisFilter::build(vec![0, 100], vec![99, 199]);
+        let mut c = f.clone();
+        c.add_block(200, 299);
+        assert_eq!(c.num_blocks(), 3);
+        assert_eq!(f.num_blocks(), 2, "原实例不受克隆演化影响");
+        assert_eq!(c.query_point(250), vec![2]);
+        assert!(f.query_point(250).is_empty());
+    }
+
+    /// 空实例（new）查询回退全集语义
+    #[test]
+    fn fresh_instance_queries() {
+        let f = AerisFilter::new();
+        assert_eq!(f.num_blocks(), 0);
+        assert!(f.query_range(0, 10).is_empty(), "零块模型无候选");
+    }
+}
