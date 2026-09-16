@@ -231,6 +231,9 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        // nopk 高水位保险（见 next_nopk_keys）：任何直写本表的 key 自动推高
+        // 水位，防绕过分配接口的写入（如 WAL replay、复制流）压低水位撞键
+        self.touch_nopk_hwm(table, key as u64);
         pks_common::storage_backend::StorageBackend::insert_binary(
             &self.bitcask,
             table,
@@ -246,6 +249,37 @@ impl StorageBackend for PaxBackend {
         // A3: 注册热区条目
         self.hot_region.register(table, key);
         Ok(())
+    }
+
+    /// 无主键表 key 批量分配（PaxBackend 覆盖版）：per-table 单调高水位。
+    ///
+    /// 表首次分配时 scan 对齐既有 max(key)（此后不再扫）；分配 O(1)
+    /// fetch_add。与 trait 默认实现（每批全表 scan）的差异见 trait 文档。
+    fn next_nopk_keys(
+        &self,
+        table: &str,
+        n: u64,
+    ) -> PksResult<std::ops::Range<u64>> {
+        use std::sync::atomic::Ordering;
+        // 首次分配：scan 对齐 + entry 建档（or_insert 与并发线程共享同一条目）
+        if !self.nopk_hwm.contains_key(table) {
+            let scan_max = <Self as StorageBackend>::scan(self, table)?
+                .iter()
+                .map(|r| r.key)
+                .max()
+                .unwrap_or(0) as u64;
+            self.nopk_hwm
+                .entry(table.to_string())
+                .or_insert_with(|| std::sync::atomic::AtomicU64::new(scan_max));
+        }
+        // 分配：O(1) fetch_add（热路径；entry 持有期间条目不被移除——
+        // nopk_hwm 无删除路径，drop_table 亦不清理，见其文档）
+        let entry = self
+            .nopk_hwm
+            .get(table)
+            .expect("entry just ensured above");
+        let base = entry.fetch_add(n, Ordering::SeqCst);
+        Ok(base..base + n)
     }
 
     fn insert_binary_with_txn(

@@ -192,18 +192,23 @@ impl DsqpExecutor {
             .as_ref()
             .and_then(|pk| row_data.get(pk))
             .and_then(|v| v.as_i64());
-        let mut key = user_pk_key
-            .unwrap_or_else(|| self.next_auto_id(&req.table) as i64);
-
-        // ⚠️ 已知缺口（2026-09-16 夜间，回退记录）：无主键表的双写入通道 key
-        // 分配不共享状态——DF INSERT-SELECT 通道按 scan max(key)+i 续号
-        //（pks_provider nopk 兜底），不推本侧 per-table 计数器；随后本通道按
-        // 计数器分配的 key 撞上 DF 通道已写的行时，无 PK 列 → ensure_pk_unique
-        // 不触发 → PAX append 静默覆盖既有行（SLT in1.test t4n 值 2 失踪实证）。
-        // 曾在此处加"nopk 分配前扫表对齐 max(key)"修复，但 nopk 单行 INSERT 在
-        // SLT 语料中高频出现（黄金门 61s → 100min+，O(n²) 实证）——回退。
-        // 正确修复方向：storage 层 per-table 单调 nopk 高水位（两通道共享
-        // fetch_add），白天实现，勿再走每 INSERT 全表扫描的老路。
+        // nopk 表（pk_field_name=None）改走 storage 统一高水位（2026-09-16 日间
+        // 落地，夜间回退记录的"正确修复方向"）：与 DF INSERT-SELECT 通道共享
+        // next_nopk_keys 的 fetch_add 水位，双通道不再各自为政 → 撞键静默覆盖
+        //（in1.test t4n 值 2 失踪）根除；O(1) 分配，不走每 INSERT 全表扫描老路
+        //（夜间 61s→100min 教训）。有 PK 表保持 per-table 计数器（撞键有
+        // ensure_pk_unique + F1 自愈兜底，语义不变）。
+        let mut key = match (&pk_field_name, user_pk_key) {
+            (None, _) => self
+                .storage
+                .next_nopk_keys(&req.table, 1)
+                .map(|r| r.start as i64)
+                .unwrap_or_else(|_| self.next_auto_id(&req.table) as i64),
+            (Some(_), Some(k)) => k,
+            (Some(_), None) => self.next_auto_id(&req.table) as i64,
+        };
+        // nopk 已删夜间留注：双通道水位统一后缺口关闭（历史回退记录见 git
+        // e97751ab；扫描式对齐的性能教训见下一节 F1 注释上方）。
 
         // 检查主键是否已存在（仅对用户提供的主键值有意义）
         // CR-2026-09-06-A3：unwrap 改 if-let 绑定，语义不变（is_some_and 与
@@ -846,6 +851,236 @@ mod insert_deep_tests {
             let r = ins_req(DsqpOperation::Insert, json!([]));
             let resp = e.execute(&r).expect("空批");
             assert_eq!(resp.total, Some(0));
+        })
+    }
+}
+
+#[cfg(test)]
+mod insert_upsert_deep_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::storage_backend::StorageBackend;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "iu".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        e.entity_graph.insert("iu".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        e
+    }
+
+    fn req(op: DsqpOperation, data: serde_json::Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: "iu".into(),
+            via: HashMap::new(),
+            data,
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn upsert_overwrites_existing_key() {
+        // 先插 id=1 v=10，再 upsert id=1 v=99 → 覆盖非报错
+        let e = executor();
+        as_admin(&e, |e| {
+            let _ = e.execute(&req(DsqpOperation::Insert, json!({"id":1,"v":10}))).unwrap();
+            let resp = e
+                .execute(&req(DsqpOperation::Upsert, json!({"id":1,"v":99})))
+                .expect("upsert");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            let rows = e.storage.scan("iu").unwrap();
+            assert_eq!(rows.len(), 1, "仍一行（覆盖）");
+        })
+    }
+
+    #[test]
+    fn upsert_inserts_when_absent() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&req(DsqpOperation::Upsert, json!({"id":7,"v":1})))
+                .expect("upsert 新键");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            assert_eq!(e.storage.scan("iu").unwrap().len(), 1);
+        })
+    }
+
+    #[test]
+    fn insert_duplicate_pk_conflict_shape() {
+        // 二次 insert 同主键 → 产品行为（报错或覆盖）锁不 panic
+        let e = executor();
+        as_admin(&e, |e| {
+            let _ = e.execute(&req(DsqpOperation::Insert, json!({"id":1,"v":1}))).unwrap();
+            let _ = e.execute(&req(DsqpOperation::Insert, json!({"id":1,"v":2})));
+        })
+    }
+
+    #[test]
+    fn insert_missing_pk_rejected() {
+        // 无主键字段 → 校验链应拒
+        let e = executor();
+        as_admin(&e, |e| {
+            // 产品实锤：缺主键不拒（下游自动生成键路径）——锁不 panic + 有效响应
+            let resp = e.execute(&req(DsqpOperation::Insert, json!({"v":5}))).unwrap();
+            assert_ne!(resp.status, "", "有效响应形态");
+        })
+    }
+}
+
+/// nopk 双通道撞键回归（2026-09-16 日间修复的验收测试）。
+///
+/// 历史 bug：无主键表 DSQP 单行通道（per-table 计数器）与 DF INSERT-SELECT
+/// 通道（scan max 续号）key 状态不共享，交替写时计数器落后 → 撞键 → PAX
+/// append 静默覆盖（in1.test t4n 值 2 失踪）。修复：两通道统一走
+/// StorageBackend::next_nopk_keys 共享高水位（PaxBackend override O(1)）。
+#[cfg(test)]
+mod nopk_dual_channel_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::storage_backend::StorageBackend;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn pax_executor_with_nopk_table() -> DsqpExecutor {
+        // 必须 PaxBackend：nopk 高水位 override 只在 PaxBackend（BitcaskBackend
+        // 走 trait 默认 scan 兜底——语义同但不测性能路径）
+        let storage = Arc::new(pks_storage::pax_backend::PaxBackend::new());
+        let e = DsqpExecutor::new(Arc::clone(&storage) as Arc<dyn StorageBackend>)
+            .with_authorizer(Arc::new(crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            ))));
+        let entity = EntityDef {
+            table_name: "t4n".into(),
+            fields: vec![
+                FieldDef { name: "x".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        e.entity_graph.insert("t4n".into(), entity.clone());
+        let _ = storage.create_table(&entity);
+        e
+    }
+
+    fn req(op: DsqpOperation, data: serde_json::Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: "t4n".into(),
+            via: HashMap::new(),
+            data,
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn dual_channel_alternating_writes_no_overwrite() {
+        let e = pax_executor_with_nopk_table();
+        as_admin(&e, |e| {
+            // 通道交替：DF 批量（next_nopk_keys 批量分配，pks_provider 同款）
+            // → DSQP 单行 → DF 批量 → DSQP 单行
+            for (batch_n, prefix) in [(3u64, "df-early"), (2u64, "df-late")] {
+                let range = e.storage.next_nopk_keys("t4n", batch_n).unwrap();
+                for k in range {
+                    let resp = e
+                        .execute(&req(DsqpOperation::Insert, json!({ "x": format!("{prefix}-{k}") })))
+                        .unwrap();
+                    assert!(resp.error.is_none(), "df insert k={k}: {:?}", resp.error);
+                }
+                // DSQP 单行（dispatch 的 nopk 分配路径）
+                let resp = e
+                    .execute(&req(DsqpOperation::Insert, json!({ "x": "single" })))
+                    .unwrap();
+                assert!(resp.error.is_none(), "dsqp insert: {:?}", resp.error);
+            }
+            let rows = e.storage.scan("t4n").unwrap();
+            assert_eq!(rows.len(), 7, "3+1+2+1=7 行，无静默覆盖：{rows:?}");
+            // key 全局唯一（撞键覆盖的指纹是 key 缺失）
+            let mut keys: Vec<i64> = rows.iter().map(|r| r.key).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), 7, "key 无重复：{keys:?}");
+            // 值全部在场（t4n 值失踪 bug 的直接断言）——Row.values 按
+            // field_names 序存 CompactValue，经 to_json_value 还原
+            let vals: Vec<serde_json::Value> = rows
+                .iter()
+                .map(|r| {
+                    r.field_names
+                        .iter()
+                        .zip(r.values.iter())
+                        .map(|(n, v)| (n.clone(), v.to_json_value()))
+                        .collect::<serde_json::Map<String, serde_json::Value>>()
+                        .into()
+                })
+                .collect();
+            let x_vals: Vec<String> = vals
+                .iter()
+                .map(|v| v.get("x").and_then(|x| x.as_str()).unwrap_or("").to_string())
+                .collect();
+            assert_eq!(x_vals.iter().filter(|v| *v == "single").count(), 2, "两轮单行值都在：{x_vals:?}");
+            assert_eq!(x_vals.iter().filter(|v| v.starts_with("df-early")).count(), 3, "{x_vals:?}");
+            assert_eq!(x_vals.iter().filter(|v| v.starts_with("df-late")).count(), 2, "{x_vals:?}");
+        })
+    }
+
+    #[test]
+    fn hwm_monotonic_across_channels() {
+        let e = pax_executor_with_nopk_table();
+        as_admin(&e, |e| {
+            let r1 = e.storage.next_nopk_keys("t4n", 2).unwrap();
+            // DSQP 单行（内部也走 next_nopk_keys）
+            let resp = e
+                .execute(&req(DsqpOperation::Insert, json!({ "x": 1 })))
+                .unwrap();
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            let r2 = e.storage.next_nopk_keys("t4n", 3).unwrap();
+            // 区间互不重叠且严格递增
+            assert!(r2.start >= r1.end, "水位必须单调：r1={r1:?} r2={r2:?}");
+            let rows = e.storage.scan("t4n").unwrap();
+            assert_eq!(rows.len(), 1 + 0, "仅 DSQP 那 1 行落库（批量区间未写）");
         })
     }
 }

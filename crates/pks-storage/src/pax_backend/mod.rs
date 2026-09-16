@@ -219,6 +219,12 @@ pub struct PaxBackend {
     /// 冷区再异步旋转成 PaxBlock（列存）。读取时优先查 bitcask，miss 再走 pax 列存。
     pub(crate) bitcask: BitcaskBackend,
 
+    /// 无主键表 key 分配高水位（2026-09-16 统一落点，见 StorageBackend::
+    /// next_nopk_keys 文档）：DSQP 单行通道与 DF INSERT-SELECT 通道共享，
+    /// 惰性 scan 对齐一次后 fetch_add O(1)。表首次分配时对齐，此后单调递增；
+    /// 所有已分配表的写入走 fetch_max 保险（防绕过本接口的直写压低水位）。
+    pub(crate) nopk_hwm: dashmap::DashMap<String, std::sync::atomic::AtomicU64>,
+
     /// 热区 ref+TTL 管理器——per-key 引用计数 + EWMA 学习率 + 动态 TTL。
     ///
     /// 替代原 heat_tracker（朴素计数器），提供：
@@ -266,6 +272,7 @@ impl PaxBackend {
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             timestamp_oracle: pks_common::backend_utils::TimestampOracle::new(),
             bitcask,
+            nopk_hwm: dashmap::DashMap::new(),
             hot_region: Arc::new(hot_region::HotRegionManager::new()),
             block_persistence: parking_lot::RwLock::new(None),
             lazy_sources: dashmap::DashMap::new(),
@@ -293,6 +300,7 @@ impl PaxBackend {
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             timestamp_oracle: pks_common::backend_utils::TimestampOracle::new(),
             bitcask,
+            nopk_hwm: dashmap::DashMap::new(),
             hot_region: Arc::new(hot_region::HotRegionManager::new()),
             block_persistence: parking_lot::RwLock::new(None),
             lazy_sources: dashmap::DashMap::new(),

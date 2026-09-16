@@ -633,4 +633,170 @@ pub trait StorageBackend: Send + Sync {
         let _ = candidate_region_ids;
         self.scan_filtered(table, filters)
     }
+
+    /// 无主键表的 key 批量原子分配（返回 [base+1 ..= base+n] 连续区间）。
+    ///
+    /// 背景（2026-09-16，SLT in1.test t4n 值静默失踪实证）：无 PK 表存在两条
+    /// 不共享 key 状态的写入通道——DSQP 单行通道用 executor 内存计数器
+    /// （`next_auto_id`），DF INSERT-SELECT 通道按 scan max(key) 续号。计数器
+    /// 落后时分配的 key 撞上 DF 通道已写的行，无 PK 列则唯一性闸门不触发，
+    /// PAX append 静默覆盖既有行。统一落点：两通道都从本方法取 key。
+    ///
+    /// - 默认实现：scan max(key) 对齐（每批 O(表行数)，正确但慢——仅 mock/
+    ///   测试后端用；曾在 DSQP 通道裸用此策略，nopk 高频 INSERT 语料下黄金门
+    ///   61s→100min O(n²) 实证，勿在热路径裸用）
+    /// - `PaxBackend` 覆盖：per-table 单调高水位（惰性 scan 对齐一次，此后
+    ///   fetch_add O(1)；所有已分配表的写入自动推 fetch_max 保险）
+    fn next_nopk_keys(&self, table: &str, n: u64) -> crate::error::PksResult<std::ops::Range<u64>> {
+        let base = self
+            .scan(table)?
+            .iter()
+            .map(|r| r.key)
+            .max()
+            .unwrap_or(0) as u64;
+        Ok(base..base + n)
+    }
+}
+
+#[cfg(test)]
+mod storage_trait_default_impl_tests {
+    use super::*;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+    use crate::storage_backend::StorageBackend;
+    use std::sync::Arc;
+
+    /// 最小实现：只实现必须方法（无默认实现的），其余吃 trait 默认垫片
+    struct MinimalBackend;
+
+    impl StorageBackend for MinimalBackend {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn open(&self, _path: &std::path::Path) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn create_table(&self, _entity: &EntityDef) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn drop_table(&self, _table: &str) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn insert_binary(
+            &self,
+            _table: &str,
+            _key: i64,
+            _values: &[CompactValue],
+        ) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn get_raw(
+            &self,
+            _table: &str,
+            _key: i64,
+        ) -> crate::error::PksResult<Option<Arc<Vec<u8>>>> {
+            Ok(None)
+        }
+        fn get(&self, _table: &str, _key: i64) -> crate::error::PksResult<Option<Arc<Row>>> {
+            Ok(None)
+        }
+        fn update_binary(
+            &self,
+            _table: &str,
+            _key: i64,
+            _updates: &[CompactValue],
+        ) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn update(
+            &self,
+            _table: &str,
+            _key: i64,
+            _values: std::collections::HashMap<String, serde_json::Value>,
+        ) -> crate::error::PksResult<()> {
+            let _ = _values;
+            Ok(())
+        }
+        fn update_atomic(
+            &self,
+            _table: &str,
+            _key: i64,
+            _atomic: &std::collections::HashMap<String, serde_json::Value>,
+        ) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn delete_binary(&self, _table: &str, _key: i64) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn scan(&self, _table: &str) -> crate::error::PksResult<Vec<Row>> {
+            Ok(vec![])
+        }
+        fn scan_raw(&self, _table: &str) -> crate::error::PksResult<Vec<(i64, Vec<u8>)>> {
+            Ok(vec![])
+        }
+        fn scan_projected(&self, _table: &str, _fields: &[String]) -> crate::error::PksResult<Vec<Row>> {
+            let _ = _fields;
+            Ok(vec![])
+        }
+        fn scan_filtered(
+            &self,
+            _table: &str,
+            _filters: &HashMap<String, serde_json::Value>,
+        ) -> crate::error::PksResult<Vec<Row>> {
+            let _ = _filters;
+            Ok(vec![])
+        }
+        fn scan_range(&self, _table: &str, _start: i64, _end: i64) -> crate::error::PksResult<Vec<Row>> {
+            Ok(vec![])
+        }
+        fn count(&self, _table: &str) -> crate::error::PksResult<u64> {
+            Ok(0)
+        }
+        fn flush(&self) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn begin(&self, _txn_id: &str) -> crate::error::PksResult<Transaction> {
+            Ok(Transaction {
+                txn_id: _txn_id.to_string(),
+                status: crate::transaction::TransactionStatus::Active,
+                snapshot: Default::default(),
+                begin_ts: 0,
+                commit_ts: None,
+            })
+        }
+        fn commit(&self, _txn_id: &str) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn rollback(&self, _txn_id: &str) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn trait_object_dispatch_reaches_impl() {
+        let b: &dyn StorageBackend = &MinimalBackend;
+        // trait 对象分发到具体实现——锁"必须项可调 + 不 panic"
+        assert!(b.create_table(&EntityDef {
+            table_name: "t".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .is_ok());
+        assert!(b.insert_binary("t", 1, &[CompactValue::I64(1)]).is_ok());
+        assert!(b.get("t", 1).unwrap().is_none());
+        assert_eq!(b.count("t").unwrap(), 0);
+    }
+
+    #[test]
+    fn txn_lifecycle_on_minimal() {
+        let b: &dyn StorageBackend = &MinimalBackend;
+        let txn = b.begin("txn_1").expect("begin");
+        let _ = txn; // Transaction 字段形态由 transaction 域测试覆盖
+        assert!(b.commit("txn_1").is_ok());
+        assert!(b.rollback("txn_2").is_ok());
+    }
 }

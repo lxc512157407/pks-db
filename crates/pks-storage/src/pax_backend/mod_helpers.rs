@@ -13,6 +13,16 @@ use super::utils;
 use super::{PaxBackend, PaxBlock, PaxTable};
 
 impl PaxBackend {
+    /// nopk 高水位保险：直写表的 key 自动推高水位（仅已建档的表生效——
+    /// 未走 next_nopk_keys 分配的表无 nopk 语义，不值得每写一次原子操作）。
+    /// 见 `StorageBackend::next_nopk_keys` 与 backend_impl 的 insert_binary 挂点。
+    pub(crate) fn touch_nopk_hwm(&self, table: &str, key: u64) {
+        use std::sync::atomic::Ordering;
+        if let Some(hwm) = self.nopk_hwm.get(table) {
+            hwm.fetch_max(key + 1, Ordering::SeqCst);
+        }
+    }
+
     /// 从过滤条件提取 GPU 所需的列数据
     pub(crate) fn extract_gpu_column_inputs(
         table: &PaxTable,

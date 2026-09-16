@@ -405,22 +405,25 @@ impl TableProvider for PksTableProvider {
         // "分配即身份"同语义；表有既有数据时沿用 max(key)+i 起点防撞键）。
         let pk_name: Option<String> = self.entity.primary_key().map(|f| f.name.clone());
 
-        // 3. batch → (i64 主键, HashMap 行)：有 PK 按 PK 列提取；无 PK 先扫
-        //    max(key) 再行序续号（撞键即 upsert 覆盖，与 PK 路径同语义）。
+        // 3. batch → (i64 主键, HashMap 行)：有 PK 按 PK 列提取；无 PK 从
+        //    storage 统一高水位批量取 key（next_nopk_keys：首次 scan 对齐、
+        //    此后 O(1)——与 DSQP 单行通道共享水位，防两通道撞键静默覆盖，
+        //    2026-09-16 in1.test t4n 实证修复；勿回退为裸 scan max 续号）。
         let mut rows = match &pk_name {
             Some(pk) => record_batches_to_pk_rows(&batches, pk)
                 .map_err(|e| DataFusionError::External(e.into()))?,
             None => {
+                let n: u64 = batches.iter().map(|b| b.num_rows() as u64).sum();
                 let base = self
                     .storage
-                    .scan(&self.table)
-                    .map(|rows| rows.iter().map(|r| r.key).max().unwrap_or(0))
-                    .unwrap_or(0);
+                    .next_nopk_keys(&self.table, n)
+                    .map_err(|e| DataFusionError::Execution(format!("nopk key alloc: {e}")))?
+                    .start as i64;
                 record_batches_to_pk_rows_nopk(&batches)
                     .map_err(|e| DataFusionError::External(e.into()))?
                     .into_iter()
                     .enumerate()
-                    .map(|(offset, (_ph, row))| (base + 1 + offset as i64, row))
+                    .map(|(offset, (_ph, row))| (base + offset as i64, row))
                     .collect()
             }
         };
