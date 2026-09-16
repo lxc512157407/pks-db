@@ -1447,3 +1447,55 @@ impl PksDbBuilder {
         .map_err(|e| PksError::PluginError(e.to_string()))
     }
 }
+
+#[cfg(test)]
+mod builder_state_tests {
+    use super::*;
+
+    /// memory() 默认态：engine=pax + unified_hooks + 非 lazy
+    #[test]
+    fn memory_builder_defaults() {
+        let b = PksDbBuilder::memory();
+        assert!(b.path.is_none(), "内存库无路径");
+        assert_eq!(b.engine, "pax", "默认引擎 pax");
+        assert!(!b.pax_lazy_open, "默认 eager open");
+        assert!(b.unified_hooks, "默认启用统一钩子体系");
+        assert!(!b.registry_explicit, "默认 registry 非显式");
+        assert!(!b.engine_explicit, "默认引擎非显式");
+        assert!(!b.admin_enabled, "v1.6 S3 admin 双通道默认关");
+    }
+
+    /// persistent(path) 携带路径
+    #[test]
+    fn persistent_builder_carries_path() {
+        let b = PksDbBuilder::persistent("data/testdb");
+        assert_eq!(b.path.as_deref(), Some(std::path::Path::new("data/testdb")));
+    }
+
+    /// 链式配置器 mut self 返回（链式可用性）
+    #[test]
+    fn chained_setters_return_self() {
+        let b = PksDbBuilder::memory()
+            .with_rls_mode(crate::auth::RlsMode::Off)
+            .with_admin_enabled(true)
+            .with_audit_config(crate::config::AuditConfig::default());
+        assert!(b.admin_enabled);
+        assert!(b.rls_mode_explicit, "with_rls_mode 置显式标记");
+    }
+
+    /// with_pks_config 存取
+    #[test]
+    fn with_pks_config_stored() {
+        let mut cfg = crate::config::PksConfig::default();
+        cfg.bitcask.region_size_mb = 777;
+        let b = PksDbBuilder::memory().with_pks_config(cfg);
+        assert_eq!(b.pks_config.as_ref().unwrap().bitcask.region_size_mb, 777);
+    }
+
+    /// memory() build 冒烟（轻量：默认 registry + 内存引擎可直接构建）
+    #[test]
+    fn memory_build_smoke() {
+        let db = PksDbBuilder::memory().build();
+        assert!(db.is_ok(), "内存库构建应成功: {:?}", db.err());
+    }
+}
