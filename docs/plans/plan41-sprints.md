@@ -1749,3 +1749,22 @@ engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rl
 - **pks-gpu sm_gpu.rs（+5，真设备）**：短 base 快路径、3 槽批量（k=0 置无穷远标志）、池化复用结果一致、k=0 无穷远坐标清零、SM2/SM9 共享池不冲突。**两条教训**：①精确基点断言（1·G=G）受 Gy 常量口径（BE 字节串→LE u32）耦合，手抄标准向量易错——x 全对 y 尾差 1 字即废，改用任意合法基点的契约断言；②Python re.sub 多次部分匹配把文件撑到 81 万行——**heredoc 追加为唯一可靠手段，re.sub 全文替换必须先 assert 唯一命中**。
 
 **§11.47-52 六轮累计：+241 测试、2 产品 bug 修复（Runtime drop panic + crypto 侧 1 处）、1 条 92% 误报排除方法论**。零测试大文件治理至此收口；后续新增大文件由 plan41-wiring-guard.yml 与夜巡矩阵守门。
+
+### §11.53 降阈值深挖（2026-09-17）：80-150 行档 7 真缺口首两件 + GPU topk kernel bug 挂账
+
+>150 行档归零后降阈扫描 80-150 行：120 候选 → 7 真缺口（误报排除法沿用 §11.50）。
+本轮清偿 2 件：
+
+- **pks-learned-index tiny_model.rs（+5，190 全绿）**：Xavier 初始化形状、predict 维度防御截断（input < input_dim）、train_one 权重更新、predict_class argmax 有界。
+- **pks-gpu topk_gpu.rs（+4，gpu 83 回归绿）**：空输入/k=0 快路径、返回结构契约（长度=k/索引不越界/值有限）、k>n 截断、600 元素跨 workgroup 不 panic。
+
+**🔴 GPU topk kernel bug 挂账（测试实测发现，未修）**：`topk.comp` 值-索引配对污染——
+输入 [5,1,9,3,7,2] k=3 时 CPU 真值 (1.0,idx1)(2.0,idx5)(3.0,idx3)，GPU 返回
+(1.0,idx1)(**1.0,idx1**)(3.0,idx3)：槽 1 的 (2.0,idx5) 被槽 0 内容覆盖。多 WG 场景
+600 元素 k=5 时 vals[0]=53 而非 0（局部归约 winner 未正确传递到输出槽）。
+疑点：shader L48 `if (lid < pc.k)` 用 local id 做输出槽——局部归约后非 winner 的
+线程 lid<k 时仍写自己的 (val,idx)（非归约结果），多写覆盖。当前零生产调用方
+（审计 26 ⚪-1 allow(dead_code)），修复挂账待接线时处理；测试按结构契约断言。
+
+**剩余 5 缺口**：distributed shard_ops(142)/raft_log state_store(85)、vector
+search_adaptive_helpers(108)/vamana graph_helpers(97)、bitcask cpu_cache(103)。

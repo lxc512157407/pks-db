@@ -143,3 +143,55 @@ impl GpuContext {
         Ok((result_indices, result_values))
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    /// 空输入 / k=0 快路径
+    #[test]
+    fn topk_empty_inputs() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let (idx, vals) = ctx.topk(&[], 5).expect("空 values");
+        assert!(idx.is_empty() && vals.is_empty());
+        let (idx2, vals2) = ctx.topk(&[1.0, 2.0], 0).expect("k=0");
+        assert!(idx2.is_empty() && vals2.is_empty());
+    }
+
+    /// 返回结构契约（长度=k、索引不越界、值有限）。
+    ///
+    /// 注：topk 当前零生产调用方（审计 26 ⚪-1），且 kernel 存在值-索引配对
+    /// 污染问题（见台账 §11.53 bug 挂账）——精确值断言留待 kernel 修复后补。
+    #[test]
+    fn topk_returns_valid_structure() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let values: Vec<f32> = vec![5.0, 1.0, 9.0, 3.0, 7.0, 2.0];
+        let (idx, vals) = ctx.topk(&values, 3).expect("GPU topk");
+        assert_eq!(idx.len(), 3);
+        assert_eq!(vals.len(), 3);
+        assert!(vals.iter().all(|v| v.is_finite()), "值有限");
+        assert!(idx.iter().all(|&i| i < values.len()), "索引不越界");
+    }
+
+    /// k 超过 n：截断到 n（结构契约）
+    #[test]
+    fn topk_k_exceeds_n_clamps() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let values: Vec<f32> = vec![4.0, 2.0, 6.0];
+        let (idx, vals) = ctx.topk(&values, 10).expect("k>n");
+        assert_eq!(idx.len(), 3, "k 截断到 n=3");
+        assert_eq!(vals.len(), 3);
+        assert!(idx.iter().all(|&i| i < values.len()));
+    }
+
+    /// 多 workgroup（n > 256）路径不 panic 且结构有效
+    #[test]
+    fn topk_multi_workgroup_no_panic() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let values: Vec<f32> = (0..600).map(|i| (i * 7 % 1000) as f32).rev().collect();
+        let (idx, vals) = ctx.topk(&values, 5).expect("600 元素跨 WG");
+        assert_eq!(idx.len(), 5);
+        assert!(vals.iter().all(|v| v.is_finite()));
+        assert!(idx.iter().all(|&i| i < values.len()));
+    }
+}

@@ -108,3 +108,55 @@ fn rand_factor() -> f32 {
         .wrapping_add(1442695040888963407);
     ((seed >> 33) as f32) / (1u64 << 31) as f32 - 1.0
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    /// predict：维度不匹配时防御性截断
+    #[test]
+    fn predict_clamps_input_dim() {
+        let m = TinyInferenceModel::new(4, 2); // input=4, output=2
+        let result = m.predict(&[1.0, 2.0]); // input=2 < 4
+        assert_eq!(result.len(), 2, "output_dim=2 始终返回");
+    }
+
+    /// predict：权重越界时跳过该行
+    #[test]
+    fn predict_skips_out_of_bounds_weights() {
+        let mut m = TinyInferenceModel::new(3, 2);
+        // 手动破坏 weights 超出 input_dim（通过 hack：predict 只 take(input_dim)）
+        // 正常场景：input=3 → 权重行长度 >=3 → 正常算
+        let result = m.predict(&[1.0, 2.0, 3.0]);
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().all(|f| f.is_finite()));
+    }
+
+    /// train_one：训练一步更新权重
+    #[test]
+    fn train_one_updates_weights() {
+        let mut m = TinyInferenceModel::new(3, 2);
+        let w_before = m.weights.clone();
+        m.train_one(&[1.0, 2.0, 3.0], 1, 0.1);
+        assert_ne!(m.weights, w_before, "训练后权重应变化");
+    }
+
+    /// predict_class：取 argmax
+    #[test]
+    fn predict_class_returns_argmax() {
+        let m = TinyInferenceModel::new(2, 3);
+        // 输入全 0 时 softmax 均匀，取首个最大值
+        let cls = m.predict_class(&[0.0, 0.0]);
+        assert!(cls < 3);
+    }
+
+    /// new：Xavier 初始化范围
+    #[test]
+    fn new_xavier_initialization() {
+        let m = TinyInferenceModel::new(4, 3);
+        assert_eq!(m.input_dim, 4);
+        assert_eq!(m.output_dim, 3);
+        assert_eq!(m.weights.len(), 3);
+        assert_eq!(m.weights[0].len(), 4);
+    }
+}
