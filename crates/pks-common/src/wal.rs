@@ -249,3 +249,140 @@ impl WalOpType {
         )
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    fn entry(op: WalOpType) -> WalEntry {
+        WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            op,
+            "t".into(),
+            1,
+            vec![1, 2, 3],
+        )
+    }
+
+    /// from_u8 ↔ as u8 全枚举往返（16 变体）
+    #[test]
+    fn wal_op_type_u8_roundtrip_all_variants() {
+        let all = [
+            WalOpType::Begin,
+            WalOpType::Insert,
+            WalOpType::Update,
+            WalOpType::Delete,
+            WalOpType::Commit,
+            WalOpType::Checkpoint,
+            WalOpType::CLR,
+            WalOpType::Abort,
+            WalOpType::CreateTable,
+            WalOpType::DropTable,
+            WalOpType::ColdBlockEviction,
+            WalOpType::ShardConfigChange,
+            WalOpType::CreateRole,
+            WalOpType::DropRole,
+            WalOpType::GrantPermission,
+            WalOpType::RevokePermission,
+        ];
+        for (i, op) in all.iter().enumerate() {
+            assert_eq!(*op as u8, i as u8, "repr(u8) 连续编号");
+            assert_eq!(WalOpType::from_u8(*op as u8), Some(*op), "往返 {op:?}");
+        }
+        assert_eq!(WalOpType::from_u8(16), None, "越界 tag 返回 None");
+        assert_eq!(WalOpType::from_u8(255), None);
+    }
+
+    /// is_transactional 语义：Begin/Insert/Update/Delete/CLR/Abort = true
+    #[test]
+    fn wal_is_transactional_semantics() {
+        for op in [
+            WalOpType::Begin,
+            WalOpType::Insert,
+            WalOpType::Update,
+            WalOpType::Delete,
+            WalOpType::CLR,
+            WalOpType::Abort,
+        ] {
+            assert!(op.is_transactional(), "{op:?} 应是事务性");
+        }
+        for op in [
+            WalOpType::Commit,
+            WalOpType::Checkpoint,
+            WalOpType::CreateTable,
+            WalOpType::CreateRole,
+        ] {
+            assert!(!op.is_transactional(), "{op:?} 非事务性");
+        }
+    }
+
+    /// is_update 语义：Insert/Update/Delete/CLR = true
+    #[test]
+    fn wal_is_update_semantics() {
+        for op in [
+            WalOpType::Insert,
+            WalOpType::Update,
+            WalOpType::Delete,
+            WalOpType::CLR,
+        ] {
+            assert!(op.is_update(), "{op:?} 应是更新型");
+        }
+        assert!(!WalOpType::Begin.is_update());
+        assert!(!WalOpType::Commit.is_update());
+    }
+
+    /// is_ddl 语义：仅 CreateTable/DropTable
+    #[test]
+    fn wal_is_ddl_semantics() {
+        assert!(WalOpType::CreateTable.is_ddl());
+        assert!(WalOpType::DropTable.is_ddl());
+        assert!(!WalOpType::Insert.is_ddl());
+        assert!(!WalOpType::CreateRole.is_ddl(), "ACL 不是 DDL");
+    }
+
+    /// is_acl 语义：四 ACL 变体
+    #[test]
+    fn wal_is_acl_semantics() {
+        for op in [
+            WalOpType::CreateRole,
+            WalOpType::DropRole,
+            WalOpType::GrantPermission,
+            WalOpType::RevokePermission,
+        ] {
+            assert!(op.is_acl(), "{op:?} 应是 ACL");
+        }
+        assert!(!WalOpType::CreateTable.is_acl(), "DDL 不是 ACL");
+    }
+
+    /// 校验和：new 自动计算 + verify 通过 + 篡改后失败
+    #[test]
+    fn wal_entry_checksum_verify_and_tamper() {
+        let mut e = entry(WalOpType::Insert);
+        assert!(e.verify_checksum(), "new 自动算校验和应通过");
+        // 篡改数据 → verify 失败
+        e.data.push(0xFF);
+        assert!(!e.verify_checksum(), "数据篡改必须被校验和捕获");
+        // 篡改表名字段同理
+        let mut e2 = entry(WalOpType::Update);
+        e2.table = "other".into();
+        assert!(!e2.verify_checksum(), "表名篡改必须被捕获");
+        // 重算后恢复一致
+        e2.checksum = e2.compute_checksum();
+        assert!(e2.verify_checksum());
+    }
+
+    /// 校验和字段排除自身：相同条目重算稳定（确定性）
+    #[test]
+    fn wal_entry_checksum_deterministic() {
+        let e1 = entry(WalOpType::Delete);
+        let e2 = entry(WalOpType::Delete);
+        assert_eq!(e1.checksum, e2.checksum, "同内容条目校验和一致");
+        assert_ne!(
+            entry(WalOpType::Insert).checksum,
+            e1.checksum,
+            "不同 op 校验和不同"
+        );
+    }
+}
