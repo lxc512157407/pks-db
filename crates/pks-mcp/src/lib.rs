@@ -130,6 +130,12 @@ mod mcp_server_tools_tests;
 #[cfg(test)]
 mod mcp_tools_admin_tests;
 
+#[cfg(all(test, feature = "http-server", feature = "datafusion-integration"))]
+mod mcp_tools_migration_tests;
+
+#[cfg(all(test, feature = "http-server", feature = "datafusion-integration"))]
+mod mcp_tools_import_export_tests;
+
 #[cfg(test)]
 mod mcp_tools_call_dsqp_tests;
 

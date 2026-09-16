@@ -19,6 +19,10 @@ mod filter_simd_tests;
 mod type_convert_tests;
 #[cfg(test)]
 mod pax_io_read_err_tests;
+#[cfg(test)]
+mod pax_io_write_tests;
+#[cfg(test)]
+mod pax_stream_column_tests;
 
 // 类型转换
 pub use type_convert::{
