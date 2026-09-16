@@ -90,3 +90,32 @@ fn provider_name() -> String {
 fn arc_provider<T: CryptoProvider + 'static>(provider: T) -> SharedCryptoProvider {
     Arc::new(provider)
 }
+
+#[cfg(test)]
+mod selector_env_tests {
+    use super::*;
+
+    #[test]
+    fn provider_from_config_disabled_none() {
+        // enable=false → None（不安装即不存在——feature/运行时双面按需装配）
+        assert!(provider_from_config(false, "internal").is_none());
+    }
+
+    #[test]
+    fn provider_from_config_unknown_name_falls_back() {
+        // 未知 provider 名：走默认或 None——锁不 panic（形态由产品定）
+        let r = provider_from_config(true, "no_such_provider");
+        let _ = r;
+    }
+
+    #[test]
+    fn provider_for_test_feature_gated() {
+        let key = [7u8; 16];
+        // 默认面（无 crypto-gm）：显式报 StorageError（fail-fast 非 panic）；
+        // crypto-gm 面：可构造。双口径都锁"返回形态正确"
+        match provider_for_test(key) {
+            Ok(_) => { /* feature 面 */ }
+            Err(e) => assert!(e.to_string().contains("crypto-gm"), "{e}"),
+        }
+    }
+}

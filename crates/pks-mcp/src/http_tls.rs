@@ -31,3 +31,35 @@ pub(crate) fn load_key(
         .map_err(|e| format!("解析私钥 PEM 失败 {path}: {e}"))?
         .ok_or_else(|| format!("私钥 PEM 中未找到 PRIVATE KEY 段: {path}"))
 }
+
+#[cfg(all(test, feature = "tls"))]
+mod tls_loader_guard_tests {
+    use super::*;
+
+    #[test]
+    fn empty_paths_rejected_fail_fast() {
+        // 空路径显式拒（enabled=true 时必填——fail-fast 不带病明文跑）
+        assert!(load_certs("").is_err());
+        assert!(load_key("").is_err());
+    }
+
+    #[test]
+    fn nonexistent_paths_rejected() {
+        let e = load_certs("Z:/no/cert.pem").unwrap_err();
+        assert!(e.contains("读取证书失败"), "{e}");
+        let e = load_key("Z:/no/key.pem").unwrap_err();
+        assert!(e.contains("读取私钥失败"), "{e}");
+    }
+
+    #[test]
+    fn non_pem_content_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let garbage = dir.path().join("garbage.pem");
+        std::fs::write(&garbage, b"this is not pem at all").unwrap();
+        // 证书：解析出 0 张证书（collect Ok(空) 或 Err——产品形态）不 panic 即锁
+        let _ = load_certs(garbage.to_str().unwrap());
+        // 私钥：无 PRIVATE KEY 段显式拒
+        let e = load_key(garbage.to_str().unwrap()).unwrap_err();
+        assert!(e.contains("未找到 PRIVATE KEY") || e.contains("解析"), "{e}");
+    }
+}

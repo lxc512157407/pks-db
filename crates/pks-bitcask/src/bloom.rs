@@ -351,3 +351,64 @@ impl Default for FieldBloomFilters {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod bloom_filter_tests {
+    use super::*;
+
+    #[test]
+    fn insert_then_query_no_false_negative() {
+        let mut b = BloomFilter::new(100, 0.01);
+        for i in 0..100u32 {
+            b.insert(&i.to_le_bytes());
+        }
+        assert_eq!(b.count(), 100);
+        // 零假阴性（布隆核心契约）
+        for i in 0..100u32 {
+            assert!(b.might_contain(&i.to_le_bytes()), "{i} 必命中");
+        }
+    }
+
+    #[test]
+    fn absent_keys_low_fp_rate() {
+        let mut b = BloomFilter::new(1000, 0.01);
+        for i in 0..1000u32 {
+            b.insert_str(&format!("key-{i}"));
+        }
+        let fps: usize = (2000..3000u32)
+            .filter(|i| b.might_contain_str(&format!("absent-{i}")))
+            .count();
+        // 1% 目标：1000 探测放宽到 ≤30（3 倍容差，防统计抖动）
+        assert!(fps <= 30, "假阳性 {fps}/1000 应 ≤3%");
+    }
+
+    #[test]
+    fn from_raw_constructs_valid_filter() {
+        // from_raw：手工位图（全零）+ 空计数 → 合法空过滤器
+        let num_bits = 1024u32;
+        let bits = vec![0u64; (num_bits as usize + 63) / 64];
+        let b = BloomFilter::from_raw(bits, num_bits, 3, 0);
+        assert_eq!(b.count(), 0);
+        assert!(!b.might_contain(b"anything"), "全零位图无命中");
+        assert_eq!(b.num_bits(), num_bits);
+        assert_eq!(b.num_hashes(), 3);
+    }
+
+    #[test]
+    fn metadata_accessors_sane() {
+        let b = BloomFilter::new(1000, 0.01);
+        assert!(b.num_bits() > 0);
+        assert!(b.num_hashes() >= 1);
+        assert_eq!(b.count(), 0);
+        assert!(b.estimated_fp_rate() >= 0.0);
+        assert!(b.memory_usage() > 0);
+    }
+
+    #[test]
+    fn murmur3_deterministic_and_spread() {
+        let h1 = murmur3_64(b"abc", 0);
+        assert_eq!(h1, murmur3_64(b"abc", 0), "确定性");
+        assert_ne!(h1, murmur3_64(b"abd", 0), "雪崩");
+        assert_ne!(h1, murmur3_64(b"abc", 1), "种子区分");
+    }
+}

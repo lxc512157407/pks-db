@@ -1153,6 +1153,151 @@ mod cost_routing_tests {
         assert_eq!(out.len(), 3, "expected 3 rows, got {out:?}");
     }
 
+    /// 探针 6（2026-09-15）：header 列名错位族——no_header.csv 无 header，
+    /// DuckDB 自动列名 column0/column1（0 起），arrow infer 生成 column_1
+    /// （1 起）——SELECT column0 的实际行为定位。
+    #[tokio::test]
+    async fn probe_header_column_naming() {
+        let path =
+            "F:/datachain/pks-corpus/external/duckdb-data/csv/auto/no_header.csv";
+        if !std::path::Path::new(path).is_file() {
+            eprintln!("PROBE-HCN SKIP: corpus data not found");
+            return;
+        }
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        for sql in [
+            "CREATE TABLE test AS SELECT * FROM read_csv_auto('F:/datachain/pks-corpus/external/duckdb-data/csv/auto/no_header.csv')",
+        ] {
+            let out = crate::auth::scope_principal(
+                Some(crate::auth::Principal::super_admin("probe")),
+                async { router.execute(sql).await },
+            )
+            .await;
+            eprintln!("PROBE-HCN stmt out={out:?}");
+        }
+        let rows = router
+            .execute_rows("SELECT * FROM test")
+            .await
+            .expect("select all");
+        eprintln!("PROBE-HCN select-all rows={rows:?}");
+        let by_name = router
+            .execute_rows("SELECT column0 FROM test")
+            .await;
+        eprintln!("PROBE-HCN select-column0={by_name:?}");
+        // 时间提升链实证：t 列应 Time64 → typeof TIME
+        let tpath = "F:/datachain/pks-corpus/external/duckdb-data/csv/auto/time_date_timestamp.csv";
+        if std::path::Path::new(tpath).is_file() {
+            let ctas_t = format!(
+                "CREATE TABLE td AS SELECT * FROM read_csv_auto('{tpath}')"
+            );
+            crate::auth::scope_principal(
+                Some(crate::auth::Principal::super_admin("probe")),
+                async { router.execute(&ctas_t).await },
+            )
+            .await
+            .expect("ctas td");
+            let types = router
+                .execute_rows("SELECT typeof(t), typeof(d), typeof(ts) FROM td LIMIT 1")
+                .await
+                .expect("typeof");
+            eprintln!("PROBE-HCN td-types={types:?}");
+            let vals = router
+                .execute_rows("SELECT t, d, ts FROM td ORDER BY a LIMIT 1")
+                .await
+                .expect("vals");
+            eprintln!("PROBE-HCN td-vals={vals:?}");
+        }
+        // mm-dd-yyyy 形态文件 detect 诊断
+        let mpath = "F:/datachain/pks-corpus/external/duckdb-data/csv/auto/time_date_timestamp_mm-dd-yyyy.csv";
+        if std::path::Path::new(mpath).is_file() {
+            let content = std::fs::read_to_string(mpath).unwrap();
+            let schema = datafusion::arrow::csv::reader::Format::default()
+                .with_header(true)
+                .infer_schema(std::io::Cursor::new(content.as_bytes()), None)
+                .unwrap()
+                .0;
+            eprintln!("PROBE-HCN arrow-infer-types={:?}", schema.fields().iter().map(|f| f.data_type().clone()).collect::<Vec<_>>());
+            let ctas_m = format!(
+                "CREATE TABLE tdm AS SELECT * FROM read_csv_auto('{mpath}')"
+            );
+            crate::auth::scope_principal(
+                Some(crate::auth::Principal::super_admin("probe")),
+                async { router.execute(&ctas_m).await },
+            )
+            .await
+            .expect("ctas tdm");
+            let types_m = router
+                .execute_rows("SELECT typeof(d), typeof(ts) FROM tdm LIMIT 1")
+                .await
+                .expect("typeof m");
+            eprintln!("PROBE-HCN tdm-types={types_m:?}");
+            let vals_m = router
+                .execute_rows("SELECT d, ts FROM tdm ORDER BY a LIMIT 1")
+                .await
+                .expect("vals m");
+            eprintln!("PROBE-HCN tdm-vals={vals_m:?}");
+        }
+    }
+
+    /// 探针 7（2026-09-15）：normalize_names 族——header `A,B,C` 大写列名，
+    /// SELECT a/b/c（小写）期望有值，实得全 NULL。锁 CTAS 后表列名形态。
+    #[tokio::test]
+    async fn probe_normalize_names() {
+        let path = "F:/datachain/pks-corpus/external/duckdb-data/csv/auto/normalize_names_1.csv";
+        if !std::path::Path::new(path).is_file() {
+            eprintln!("PROBE-NN SKIP: corpus data not found");
+            return;
+        }
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        let ctas = format!(
+            "CREATE TABLE test AS SELECT * FROM read_csv_auto('{path}')"
+        );
+        crate::auth::scope_principal(
+            Some(crate::auth::Principal::super_admin("probe")),
+            async { router.execute(&ctas).await },
+        )
+        .await
+        .expect("ctas");
+        let all = router
+            .execute_rows("SELECT * FROM test")
+            .await
+            .expect("select all");
+        eprintln!("PROBE-NN all={all:?}");
+        let lower = router.execute_rows("SELECT a FROM test").await;
+        eprintln!("PROBE-NN select-a={lower:?}");
+        let upper = router.execute_rows("SELECT A FROM test").await;
+        eprintln!("PROBE-NN select-A={upper:?}");
+    }
+
+    /// 探针 8（2026-09-15）：leading_zeros2——SELECT * 列序错乱（got 逆序）
+    /// 与前导零数值化定性。
+    #[tokio::test]
+    async fn probe_leading_zeros_order() {
+        let path = "F:/datachain/pks-corpus/external/duckdb-data/csv/leading_zeros2.csv";
+        if !std::path::Path::new(path).is_file() {
+            eprintln!("PROBE-LZ SKIP");
+            return;
+        }
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        let ctas = format!("CREATE TABLE lz2 AS SELECT * FROM read_csv_auto('{path}')");
+        crate::auth::scope_principal(
+            Some(crate::auth::Principal::super_admin("probe")),
+            async { router.execute(&ctas).await },
+        )
+        .await
+        .expect("ctas");
+        let all = router.execute_rows("SELECT * FROM lz2").await.expect("all");
+        eprintln!("PROBE-LZ rows={all:?}");
+        let proj = router
+            .execute_rows("SELECT comune, codice_regione FROM lz2")
+            .await
+            .expect("proj");
+        eprintln!("PROBE-LZ proj={proj:?}");
+    }
+
     #[tokio::test]
     async fn probe_inf_string_cast() {
         let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));

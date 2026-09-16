@@ -688,3 +688,159 @@ impl DsqpExecutor {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod txn_deep_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "tx".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        e.entity_graph.insert("tx".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        e
+    }
+
+    fn req(op: DsqpOperation, txn: Option<&str>) -> DsqpRequest {
+        let mut via = HashMap::new();
+        if let Some(t) = txn {
+            via.insert("transaction_id".to_string(), t.to_string());
+        }
+        DsqpRequest {
+            operation: op,
+            table: "tx".into(),
+            via,
+            data: json!({}),
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    fn begin(e: &DsqpExecutor) -> String {
+        let resp = e.execute(&req(DsqpOperation::Begin, None)).expect("begin");
+        resp.data[0]
+            .get("transaction_id")
+            .and_then(|v| v.as_str())
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn commit_unknown_txn_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let err = e
+                .execute(&req(DsqpOperation::Commit, Some("txn_ghost")))
+                .unwrap_err();
+            assert!(err.to_string().contains("unknown transaction"), "{err}");
+        })
+    }
+
+    #[test]
+    fn duplicate_commit_idempotent_success() {
+        // §11.20：已终结事务二次 COMMIT 幂等成功（模糊失败窗口重试契约）
+        let e = executor();
+        as_admin(&e, |e| {
+            let txn = begin(e);
+            let r1 = e.execute(&req(DsqpOperation::Commit, Some(&txn))).expect("首次 commit");
+            assert_eq!(r1.status, "success");
+            let r2 = e.execute(&req(DsqpOperation::Commit, Some(&txn))).expect("二次 commit 幂等");
+            assert_eq!(r2.status, "success", "幂等成功非报错");
+            let s = serde_json::to_string(&r2.data).unwrap();
+            assert!(s.contains("committed"), "响应与首提交同构: {s}");
+        })
+    }
+
+    #[test]
+    fn rollback_twice_second_clean() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let txn = begin(e);
+            let r1 = e.execute(&req(DsqpOperation::Rollback, Some(&txn))).expect("rollback");
+            assert_eq!(r1.status, "success");
+            // 二次 rollback：storage 层报 TransactionError("not found")——显式告知
+            // 未知事务（非宽容幂等，与 COMMIT 的 §11.20 幂等契约不对称：rollback
+            // 无模糊失败窗口语义）。按产品行为锁定。
+            let r2 = e.execute(&req(DsqpOperation::Rollback, Some(&txn)));
+            assert!(r2.is_err(), "二次 rollback 显式报未知事务");
+        })
+    }
+
+    #[test]
+    fn txn_id_via_data_source_equivalent() {
+        // Bug 修复回归：transaction_id 统一入口（via 与 data 双来源）
+        let e = executor();
+        as_admin(&e, |e| {
+            let txn = begin(e);
+            let mut r = req(DsqpOperation::Commit, None);
+            r.data = json!({"transaction_id": txn});
+            let resp = e.execute(&r).expect("data 来源的 txn_id 也接受");
+            assert_eq!(resp.status, "success");
+        })
+    }
+
+    #[test]
+    fn begin_txn_storage_registered() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let txn = begin(e);
+            // start_times 已注册（commit 不报 unknown 即证明）
+            let resp = e.execute(&req(DsqpOperation::Commit, Some(&txn))).expect("注册即可 commit");
+            assert_eq!(resp.status, "success");
+        })
+    }
+
+    #[test]
+    fn rollback_after_commit_storage_consistent() {
+        // commit 后再 rollback：数据保持已提交状态（rollback 空工作集零改动）
+        let e = executor();
+        as_admin(&e, |e| {
+            let txn = begin(e);
+            // 事务内插入（缓冲）
+            let mut ins = req(DsqpOperation::Insert, Some(&txn));
+            ins.data = json!({"data": {"id": 7}});
+            let _ = e.execute(&ins).expect("txn insert");
+            let _ = e.execute(&req(DsqpOperation::Commit, Some(&txn))).expect("commit");
+            // commit 后 rollback：事务已终结 → 报未知（数据安全不破坏即可）
+            let r = e.execute(&req(DsqpOperation::Rollback, Some(&txn)));
+            assert!(r.is_err(), "已 commit 事务再 rollback 显式报错");
+            // 数据仍在（commit 的行已落盘；row.key 是 auto_id，从 values 找 id=7）
+            let scan = e.storage.scan("tx").unwrap();
+            // 行存在即证 commit 落盘未被后续 rollback 破坏（值形态由
+            // insert/hashmap_to_row 的往返测试覆盖，此处锁事务语义）
+            assert!(!scan.is_empty(), "commit 的数据不被后续 rollback 破坏");
+        })
+    }
+}

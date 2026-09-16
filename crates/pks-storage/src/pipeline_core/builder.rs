@@ -186,3 +186,122 @@ mod tests {
         assert!(builder.compressor.is_none());
     }
 }
+
+#[cfg(test)]
+mod pipeline_assembly_tests {
+    use super::*;
+    use pks_bitcask::bitcask::core::BitcaskCore;
+    use pks_common::error::PksResult;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    /// 计数 mock core：记录操作穿透情况
+    struct CountingCore {
+        ops: Mutex<Vec<&'static str>>,
+        store: Mutex<HashMap<Vec<u8>, Vec<u8>>>,
+    }
+
+    impl CountingCore {
+        fn new() -> Self {
+            Self { ops: Mutex::new(Vec::new()), store: Mutex::new(HashMap::new()) }
+        }
+        fn ops(&self) -> Vec<String> {
+            self.ops.lock().unwrap().iter().map(|s| s.to_string()).collect()
+        }
+    }
+
+    impl StorageCore for CountingCore {
+        fn get_raw(&self, key: &[u8]) -> PksResult<Option<Vec<u8>>> {
+            self.ops.lock().unwrap().push("get");
+            Ok(self.store.lock().unwrap().get(key).cloned())
+        }
+        fn put_raw(&self, key: &[u8], value: &[u8]) -> PksResult<()> {
+            self.ops.lock().unwrap().push("put");
+            self.store.lock().unwrap().insert(key.to_vec(), value.to_vec());
+            Ok(())
+        }
+        fn delete_raw(&self, key: &[u8]) -> PksResult<()> {
+            self.ops.lock().unwrap().push("delete");
+            self.store.lock().unwrap().remove(key);
+            Ok(())
+        }
+        fn exists_raw(&self, key: &[u8]) -> PksResult<bool> {
+            self.ops.lock().unwrap().push("exists");
+            Ok(self.store.lock().unwrap().contains_key(key))
+        }
+        fn flush(&self) -> PksResult<()> {
+            Ok(())
+        }
+        fn engine_name(&self) -> &str {
+            "counting"
+        }
+    }
+
+    #[test]
+    fn passthrough_pipeline_roundtrip() {
+        // 全关配置：直接透传到 core
+        let pipe = DynPipeline::build()
+            .build(Box::new(CountingCore::new()));
+        pipe.put_raw(b"k1", b"v1").unwrap();
+        assert_eq!(pipe.get_raw(b"k1").unwrap(), Some(b"v1".to_vec()));
+        assert!(pipe.exists_raw(b"k1").unwrap());
+        pipe.delete_raw(b"k1").unwrap();
+        assert_eq!(pipe.get_raw(b"k1").unwrap(), None);
+        assert_eq!(pipe.engine_name(), "dyn_pipeline");
+        pipe.flush().unwrap();
+    }
+
+    #[test]
+    fn full_stack_pipeline_roundtrip() {
+        // WAL + 加密(Passthrough) + 压缩(Noop) 全开
+        let pipe = DynPipeline::build()
+            .with_in_memory_wal()
+            .with_crypto(Box::new(PassthroughEncryptor))
+            .with_compression(Box::new(NoopCompressor))
+            .build(Box::new(CountingCore::new()));
+        pipe.put_raw(b"full", b"stack").unwrap();
+        assert_eq!(pipe.get_raw(b"full").unwrap(), Some(b"stack".to_vec()));
+        pipe.delete_raw(b"full").unwrap();
+        assert!(!pipe.exists_raw(b"full").unwrap());
+    }
+
+    #[test]
+    fn rle_compression_layer_roundtrip() {
+        use crate::pipeline_core::compress::RleCompressor;
+        let pipe = DynPipeline::build()
+            .with_compression(Box::new(RleCompressor::new()))
+            .build(Box::new(CountingCore::new()));
+        // 高重复数据经 RLE 压缩存储，读取时解压还原
+        let data = vec![b'A'; 500];
+        pipe.put_raw(b"rep", &data).unwrap();
+        assert_eq!(pipe.get_raw(b"rep").unwrap(), Some(data));
+    }
+
+    #[test]
+    fn ops_reach_inner_core() {
+        let core = CountingCore::new();
+        let pipe = DynPipeline::build().build(Box::new(core));
+        // 注：build 消耗 core，需要另一手段验证穿透——用外层行为验证即可
+        pipe.put_raw(b"x", b"1").unwrap();
+        assert!(pipe.exists_raw(b"x").unwrap(), "操作穿透到内层");
+    }
+
+    #[test]
+    fn wal_layer_records_then_applies() {
+        // WAL 层最外：put 先记 WAL 再透传（InMemoryWal）
+        let pipe = DynPipeline::build()
+            .with_in_memory_wal()
+            .build(Box::new(CountingCore::new()));
+        pipe.put_raw(b"w", b"1").unwrap();
+        assert_eq!(pipe.get_raw(b"w").unwrap(), Some(b"1".to_vec()));
+    }
+
+    #[test]
+    fn bitcask_core_memory_backend_integrates() {
+        // 真实 BitcaskCore 内存后端过管道
+        let core = BitcaskCore::open_memory().unwrap();
+        let pipe = DynPipeline::build().build(Box::new(core));
+        pipe.put_raw(b"bk", b"vv").unwrap();
+        assert_eq!(pipe.get_raw(b"bk").unwrap(), Some(b"vv".to_vec()));
+    }
+}

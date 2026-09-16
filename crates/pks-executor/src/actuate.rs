@@ -551,3 +551,107 @@ break"] {
         }
     }
 }
+
+#[cfg(test)]
+mod actuate_path_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage)
+    }
+
+    fn actuate_req(action_type: &str, target: &str) -> DsqpRequest {
+        DsqpRequest {
+            operation: crate::protocol::operation::DsqpOperation::Actuate,
+            table: String::new(),
+            via: HashMap::new(),
+            data: serde_json::json!({
+                "action_type": action_type,
+                "target": target,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn actuate_missing_target_rejected() {
+        let e = executor();
+        let mut req = actuate_req("trigger", "ok");
+        req.data = serde_json::json!({"action_type": "trigger"});
+        let err = e.execute_actuate(&req);
+        assert!(err.is_err(), "缺 target 必拒");
+    }
+
+    #[test]
+    fn actuate_payload_over_10kb_rejected() {
+        let e = executor();
+        let mut req = actuate_req("trigger", "trg");
+        req.data = serde_json::json!({
+            "action_type": "trigger",
+            "target": "trg",
+            "payload": "x".repeat(11 * 1024),
+        });
+        let err = e.execute_actuate(&req).unwrap_err();
+        assert!(err.to_string().contains("10KB"), "{err}");
+    }
+
+    #[test]
+    fn actuate_notify_invalid_channel_rejected() {
+        let e = executor();
+        let req = actuate_req("notification", "fax");
+        let err = e.execute_actuate(&req).unwrap_err();
+        assert!(
+            err.to_string().contains("unsupported notification channel"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn actuate_notify_valid_channel_persists_log() {
+        let e = executor();
+        let req = actuate_req("notification", "email");
+        let resp = e.execute_actuate(&req);
+        assert!(resp.is_ok(), "email 渠道应放行: {:?}", resp.err());
+        let resp = resp.unwrap();
+        assert_eq!(resp.status, "success");
+        assert_eq!(resp.operation, "actuate");
+        // 内部日志表懒建
+        let tables = e.storage.list_tables().unwrap();
+        assert!(tables.contains(&"notification_log".to_string()), "{tables:?}");
+    }
+
+    #[test]
+    fn actuate_script_dangerous_name_rejected() {
+        let e = executor();
+        // BUG-17-2：大小写不敏感危险脚本
+        for bad in ["rm", "RM", "Shutdown", "kill"] {
+            let req = actuate_req("script", bad);
+            let err = e.execute_actuate(&req);
+            assert!(err.is_err(), "危险脚本 {bad} 必拒");
+        }
+    }
+
+    #[test]
+    fn actuate_script_illegal_chars_rejected() {
+        let e = executor();
+        for bad in ["rm -rf", "../etc", "a;b", "a|b"] {
+            // 注：; 与 | 已被 target 级校验先拒；路径遍历 .. 同理——断言任一层拒绝
+            let req = actuate_req("script", bad);
+            assert!(e.execute_actuate(&req).is_err(), "非法 script 名 {bad:?} 必拒");
+        }
+    }
+
+    #[test]
+    fn actuate_notify_legacy_alias_routes_same() {
+        let e = executor();
+        // 旧名 notify 与新名 notification 走同一处理
+        let r1 = actuate_req("notify", "push");
+        let r2 = actuate_req("notification", "push");
+        assert!(e.execute_actuate(&r1).is_ok());
+        assert!(e.execute_actuate(&r2).is_ok());
+    }
+}

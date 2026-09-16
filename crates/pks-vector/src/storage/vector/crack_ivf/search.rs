@@ -107,3 +107,70 @@ impl CrackIvfIndex {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod crack_ivf_search_tests {
+    use super::super::core::{CrackIvfConfig, CrackIvfIndex};
+    use crate::vector::distance::DistanceMetric;
+
+    fn config() -> CrackIvfConfig {
+        CrackIvfConfig {
+            dim: 2,
+            metric: DistanceMetric::L2,
+            max_partitions: 8,
+            split_threshold: 4,
+            nprobe: 2,
+            crack_threshold: 0,
+        }
+    }
+
+    fn seeded(n: usize) -> CrackIvfIndex {
+        let mut idx = CrackIvfIndex::new(config());
+        for i in 0..n as u64 {
+            let v = vec![i as f32, (i % 5) as f32];
+            idx.insert(i, v);
+        }
+        idx
+    }
+
+    #[test]
+    fn empty_search_returns_empty() {
+        let mut idx = CrackIvfIndex::new(config());
+        assert!(idx.search(&[0.0, 0.0], 3).is_empty());
+        assert!(idx.is_empty());
+        assert_eq!(idx.len(), 0);
+    }
+
+    #[test]
+    fn small_dataset_brute_force_exact() {
+        // crack_threshold=0 且 split_threshold=4：4 向量首查暴力+触发裂开
+        let mut idx = seeded(4);
+        assert_eq!(idx.len(), 4);
+        let hits = idx.search(&[0.0, 0.0], 2);
+        assert_eq!(hits.len(), 2);
+        // 最近邻：id=0（向量 [0,0]）
+        assert_eq!(hits[0].0, 0, "精确暴力首查");
+        // 首查触发计数
+        assert_eq!(idx.query_count(), 1);
+    }
+
+    #[test]
+    fn repeated_queries_crack_and_still_correct() {
+        let mut idx = seeded(8);
+        // 多次查询（首查裂开后走分区路径）
+        for _ in 0..3 {
+            let hits = idx.search(&[7.0, 2.0], 1);
+            assert_eq!(hits.len(), 1);
+            // 最近邻 id=7（向量 [7,2] 距离 0）
+            assert_eq!(hits[0].0, 7, "裂开后仍精确");
+        }
+        assert!(idx.num_partitions() >= 1);
+    }
+
+    #[test]
+    fn k_larger_than_n_returns_all() {
+        let mut idx = seeded(3);
+        let hits = idx.search(&[0.0, 0.0], 100);
+        assert_eq!(hits.len(), 3, "k 超集返回全部");
+    }
+}

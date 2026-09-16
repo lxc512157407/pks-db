@@ -1073,12 +1073,15 @@ mod typeof_udf_impl {
             DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => "VARCHAR".into(),
             DataType::Binary | DataType::LargeBinary | DataType::BinaryView => "BLOB".into(),
             DataType::Date32 | DataType::Date64 => "DATE".into(),
-            DataType::Timestamp(TimeUnit::Second, _) => "TIMESTAMP_S".into(),
-            DataType::Timestamp(TimeUnit::Millisecond, _) => "TIMESTAMP_MS".into(),
-            DataType::Timestamp(TimeUnit::Microsecond, _) | DataType::Timestamp(_, None) => {
-                "TIMESTAMP".into()
+            // MemTable 直查（read_csv UDTF 提升）路径：TIME 列 Time64(us)
+            //（CTAS 链 FieldType 无 Time 变体，落 String——引擎类型系统差距挂账）
+            DataType::Time64(TimeUnit::Microsecond) | DataType::Time32(TimeUnit::Second | TimeUnit::Millisecond) => {
+                "TIME".into()
             }
-            DataType::Timestamp(TimeUnit::Nanosecond, _) => "TIMESTAMP_NS".into(),
+            // DuckDB 推断型 timestamp 统一渲染无精度后缀（CSV 嗅探对拍实锤
+            // test_type_detection：Second 精度 DuckDB 输出 TIMESTAMP 非
+            // TIMESTAMP_S——后缀仅在显式 TIMESTAMP_S 类型声明时出现）
+            DataType::Timestamp(_, _) => "TIMESTAMP".into(),
             DataType::Decimal128(p, s) => format!("DECIMAL({p},{s})"),
             DataType::List(f) => format!("{}[]", duckdb_type_name(f.data_type())),
             DataType::LargeList(f) => format!("{}[]", duckdb_type_name(f.data_type())),

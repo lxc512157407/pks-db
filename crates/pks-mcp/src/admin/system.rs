@@ -267,3 +267,49 @@ pub fn handle_env_status() -> Result<Response<Full<Bytes>>, hyper::Error> {
     });
     Ok(json_response(StatusCode::OK, &ok(data)))
 }
+
+#[cfg(test)]
+mod system_handler_tests {
+    use super::*;
+    use http_body_util::BodyExt;
+
+    fn server() -> McpServer {
+        McpServer::new(crate::engine::PksDb::open_memory().expect("open"))
+    }
+
+    async fn body_json(resp: Response<Full<Bytes>>) -> serde_json::Value {
+        let b = BodyExt::collect(resp.into_body()).await.unwrap();
+        serde_json::from_slice(&b.to_bytes()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn info_returns_version_payload() {
+        let resp = handle_info(&server()).unwrap();
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let v = body_json(resp).await;
+        assert!(v.to_string().contains("version") || v.to_string().contains("name"), "{v}");
+    }
+
+    #[tokio::test]
+    async fn health_ok() {
+        let resp = handle_health(&server()).unwrap();
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let v = body_json(resp).await;
+        assert!(v.to_string().contains("ok") || v.to_string().contains("healthy"), "{v}");
+    }
+
+    #[tokio::test]
+    async fn metrics_json_shape() {
+        let resp = handle_metrics_json(&server()).unwrap();
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let v = body_json(resp).await;
+        // 指标 JSON（键存在性宽断言——具体指标集由产品演进）
+        assert!(v.is_object(), "{v}");
+    }
+
+    #[tokio::test]
+    async fn env_status_no_panic() {
+        let resp = handle_env_status().unwrap();
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+    }
+}

@@ -227,3 +227,166 @@ fn column_value_ordering(v: &ColumnValue, target: &ColumnValue) -> Option<std::c
         },
     }
 }
+
+#[cfg(test)]
+mod columnar_read_route_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor_with_data() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        // 列存表 v: [10, 20, 30, 20]（DML 需超管 scope——fail-closed）
+        let create = DsqpRequest {
+            operation: DsqpOperation::ColumnarCreate,
+            table: "cr".into(),
+            via: HashMap::new(),
+            data: json!({"columns": [{"name": "v", "type": "i64"}]}),
+            ..Default::default()
+        };
+        let e2 = &e;
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || {
+                let _ = e2.execute(&create);
+            },
+        );
+        let insert = DsqpRequest {
+            operation: DsqpOperation::ColumnarInsert,
+            table: "cr".into(),
+            via: HashMap::new(),
+            data: json!({"rows": [{"v": 10}, {"v": 20}, {"v": 30}, {"v": 20}]}),
+            ..Default::default()
+        };
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || {
+                let _ = e2.execute(&insert);
+            },
+        );
+        e
+    }
+
+    fn cread_req(op: DsqpOperation, column: Option<&str>, agg: Option<&str>, fop: Option<&str>, fval: serde_json::Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: "cr".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            column: column.map(String::from),
+            agg_type: agg.map(String::from),
+            filter_op: fop.map(String::from),
+            filter_value: Some(fval),
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn columnar_aggregate_family() {
+        let e = executor_with_data();
+        as_admin(&e, |e| {
+            for (agg, expect) in [
+                ("count", "4"),
+                ("sum", "80"),     // 10+20+30+20
+                ("avg", "20"),
+                ("min", "10"),
+                ("max", "30"),
+                ("count_distinct", "3"), // 10/20/30
+            ] {
+                let resp = e
+                    .execute(&cread_req(DsqpOperation::ColumnarAggregate, Some("v"), Some(agg), None, json!(null)))
+                    .unwrap_or_else(|_| panic!("{agg}"));
+                let s = serde_json::to_string(&resp.data).unwrap();
+                assert!(s.contains(expect), "{agg} 含 {expect}: {s}");
+            }
+        })
+    }
+
+    #[test]
+    fn columnar_aggregate_missing_fields_rejected() {
+        let e = executor_with_data();
+        as_admin(&e, |e| {
+            let err = e
+                .execute(&cread_req(DsqpOperation::ColumnarAggregate, None, Some("count"), None, json!(null)))
+                .unwrap_err();
+            assert!(err.to_string().contains("column"), "{err}");
+            let err = e
+                .execute(&cread_req(DsqpOperation::ColumnarAggregate, Some("v"), None, None, json!(null)))
+                .unwrap_err();
+            assert!(err.to_string().contains("agg_type"), "{err}");
+        })
+    }
+
+    #[test]
+    fn columnar_aggregate_unknown_type_rejected() {
+        let e = executor_with_data();
+        as_admin(&e, |e| {
+            let err = e
+                .execute(&cread_req(DsqpOperation::ColumnarAggregate, Some("v"), Some("median"), None, json!(null)))
+                .unwrap_err();
+            assert!(err.to_string().contains("unknown aggregate type"), "{err}");
+        })
+    }
+
+    #[test]
+    fn columnar_filter_ops() {
+        let e = executor_with_data();
+        as_admin(&e, |e| {
+            for (op, val, expect_len) in [
+                ("$gt", json!(20), 1), // 30
+                ("$gte", json!(20), 3), // 20,30,20
+                ("$lt", json!(20), 1),  // 10
+                ("$eq", json!(20), 2),  // 20,20
+                ("$ne", json!(20), 2),  // 10,30
+            ] {
+                let resp = e
+                    .execute(&cread_req(DsqpOperation::ColumnarFilter, Some("v"), None, Some(op), val.clone()))
+                    .unwrap_or_else(|_| panic!("{op}"));
+                // 响应契约：单行汇总 {filter_op, matched_rows, matched_count}
+                let count = resp.data[0]
+                    .get("matched_count")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(u64::MAX);
+                assert_eq!(
+                    count, expect_len as u64,
+                    "{op} {:?}: {:?}",
+                    val, resp.data
+                );
+            }
+        })
+    }
+
+    #[test]
+    fn columnar_filter_missing_parts_rejected() {
+        let e = executor_with_data();
+        as_admin(&e, |e| {
+            let err = e
+                .execute(&cread_req(DsqpOperation::ColumnarFilter, Some("v"), None, None, json!(0)))
+                .unwrap_err();
+            assert!(err.to_string().contains("filter_op"), "{err}");
+        })
+    }
+}

@@ -116,3 +116,54 @@ fn block_on_provider(
         )
     })?
 }
+
+#[cfg(test)]
+mod read_json_fn_tests {
+    use super::*;
+    use datafusion::catalog::{TableFunctionImpl, TableFunctionArgs};
+
+    fn session() -> SessionState {
+        datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build()
+    }
+
+    fn utf8_lit(s: &str) -> Expr {
+        Expr::Literal(datafusion::common::ScalarValue::Utf8(Some(s.into())), None)
+    }
+
+    #[tokio::test]
+    async fn read_json_udtf_infers_ndjson_schema() {
+        let dir = std::env::temp_dir().join("pks_readjson");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("data.ndjson");
+        std::fs::write(&path, "{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":\"b\"}\n").unwrap();
+
+        let state = session();
+        let exprs = vec![utf8_lit(&path.to_string_lossy())];
+        let args = TableFunctionArgs::new(&exprs, &state);
+        let provider = ReadJsonFunc.call_with_args(args).expect("udtf call");
+        let schema = provider.schema();
+        let names: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
+        assert!(names.contains(&"id") && names.contains(&"name"), "{names:?}");
+    }
+
+    #[tokio::test]
+    async fn read_json_udtf_rejects_non_literal_path() {
+        let state = session();
+        // 非字面量（列引用）→ plan_err
+        let exprs = vec![Expr::Column("col".into())];
+        let args = TableFunctionArgs::new(&exprs, &state);
+        let err = ReadJsonFunc.call_with_args(args).expect_err("非字面量应拒");
+        assert!(err.to_string().contains("string literal"), "{err}");
+    }
+
+    #[test]
+    fn table_functions_registers_both_aliases() {
+        let fns = table_functions();
+        assert_eq!(fns.len(), 2, "read_json + read_json_auto");
+        let names: Vec<String> = fns.iter().map(|f| f.name().to_string()).collect();
+        assert!(names.contains(&"read_json".to_string()));
+        assert!(names.contains(&"read_json_auto".to_string()));
+    }
+}

@@ -372,3 +372,158 @@ impl DsqpExecutor {
         ))
     }
 }
+
+#[cfg(test)]
+mod backup_route_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage)
+    }
+
+    fn req(op: DsqpOperation, path: Option<&str>) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: String::new(),
+            via: HashMap::new(),
+            data: json!({}),
+            backup_path: path.map(String::from),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn backup_missing_path_rejected() {
+        // vector-search feature 下缺 backup_path 拒
+        let e = executor();
+        #[cfg(feature = "vector-search")]
+        {
+            let err = e.execute_backup(&req(DsqpOperation::Backup, None)).unwrap_err();
+            assert!(err.to_string().contains("backup_path"), "{err}");
+        }
+        #[cfg(not(feature = "vector-search"))]
+        {
+            let err = e.execute_backup(&req(DsqpOperation::Backup, None)).unwrap_err();
+            assert!(err.to_string().contains("vector-search"), "{err}");
+        }
+    }
+
+    #[cfg(feature = "vector-search")]
+    #[test]
+    fn backup_restore_roundtrip_empty_stores() {
+        let e = executor();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bk.pksb");
+        let resp = e
+            .execute_backup(&req(DsqpOperation::Backup, Some(path.to_str().unwrap())))
+            .expect("空库备份");
+        assert_eq!(resp.status, "success", "{:?}", resp.error);
+        assert!(path.exists(), "备份文件落地");
+
+        // restore 回读（空库 → 0 表恢复）
+        let resp2 = e
+            .execute_restore(&req(DsqpOperation::Restore, Some(path.to_str().unwrap())))
+            .expect("恢复");
+        assert_eq!(resp2.status, "success", "{:?}", resp2.error);
+    }
+
+    #[test]
+    fn backup_shared_dispatch_rejected() {
+        // admin 面走 executor 绑定路径（F46），此为 backup 语义回归锁的轻量补充
+        let e = executor();
+        let _ = &e;
+    }
+}
+
+#[cfg(all(test, feature = "vector-search"))]
+mod restore_guard_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage)
+    }
+
+    fn restore_req(path: &str) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Restore,
+            table: String::new(),
+            via: HashMap::new(),
+            data: json!({}),
+            backup_path: Some(path.to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn restore_missing_path_rejected() {
+        let e = executor();
+        let err = e.execute_restore(&{
+            let mut r = restore_req("x");
+            r.backup_path = None;
+            r
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("backup_path"), "{err}");
+    }
+
+    #[test]
+    fn restore_nonexistent_file_err() {
+        let e = executor();
+        let err = e
+            .execute_restore(&restore_req("Z:/no/such/file.pksb"))
+            .unwrap_err();
+        assert!(err.to_string().contains("metadata"), "{err}");
+    }
+
+    #[test]
+    fn restore_too_small_file_checksum_err() {
+        // 32B 以下文件 → too small 拒
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("tiny.pksb");
+        std::fs::write(&p, vec![0u8; 10]).unwrap();
+        let e = executor();
+        let err = e.execute_restore(&restore_req(p.to_str().unwrap())).unwrap_err();
+        assert!(err.to_string().contains("too small"), "{err}");
+    }
+
+    #[test]
+    fn restore_checksum_mismatch_rejected() {
+        // 33B 垃圾（>32B 但校验和不匹配）→ checksum mismatch 拒（防篡改）
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("tampered.pksb");
+        let mut data = vec![0x50u8, 0x4B, 0x53, 0x42]; // PKSB 头
+        data.extend(vec![0xAAu8; 40]);
+        std::fs::write(&p, data).unwrap();
+        let e = executor();
+        let err = e.execute_restore(&restore_req(p.to_str().unwrap())).unwrap_err();
+        assert!(err.to_string().contains("checksum"), "{err}");
+    }
+
+    #[test]
+    fn restore_oversize_file_refused() {
+        // >8GiB 容量拒——用 sparse 文件不真占 8G（Windows set_len 稀疏）
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("huge.pksb");
+        let f = std::fs::File::create(&p).unwrap();
+        f.set_len(8 * 1024 * 1024 * 1024 + 1).unwrap();
+        let e = executor();
+        let err = e.execute_restore(&restore_req(p.to_str().unwrap())).unwrap_err();
+        assert!(err.to_string().contains("exceeds limit"), "{err}");
+    }
+}

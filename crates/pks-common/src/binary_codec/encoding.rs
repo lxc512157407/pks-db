@@ -8,7 +8,7 @@
 //! - 数值类型使用 XOR 编码保持排序语义
 //! - 字符串使用长度前缀 + UTF-8 字节
 
-use crate::value::CompactValue;
+use crate::value::{CompactValue, SmallStr};
 use serde_json::Value;
 use std::cmp::Ordering;
 
@@ -191,6 +191,95 @@ pub(crate) fn encode_json_value(value: &Value, buf: &mut Vec<u8>, depth: u32) {
                 buf.extend_from_slice(k.as_bytes());
                 encode_json_value(v, buf, depth + 1);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod encoding_order_tests {
+    use super::*;
+
+    fn enc(v: &CompactValue) -> Vec<u8> {
+        let mut b = Vec::new();
+        encode_value_to_bytes(v, &mut b);
+        b
+    }
+
+    #[test]
+    fn i64_ordered_encoding_preserves_sign_order() {
+        // 翻转最高位后无符号比较 = 有符号比较
+        assert!(encode_i64_ordered(i64::MIN) < encode_i64_ordered(-1));
+        assert!(encode_i64_ordered(-1) < encode_i64_ordered(0));
+        assert!(encode_i64_ordered(0) < encode_i64_ordered(1));
+        assert!(encode_i64_ordered(i64::MAX) > encode_i64_ordered(0));
+    }
+
+    #[test]
+    fn compare_encoded_numeric_orders() {
+        let a = enc(&CompactValue::I64(10));
+        let b = enc(&CompactValue::I64(20));
+        assert_eq!(compare_encoded(&a, &b), Some(Ordering::Less));
+        assert_eq!(compare_encoded(&b, &a), Some(Ordering::Greater));
+        assert_eq!(compare_encoded(&a, &a), Some(Ordering::Equal));
+        // 负数 < 正数（排序语义保持）
+        let neg = enc(&CompactValue::I64(-5));
+        assert_eq!(compare_encoded(&neg, &a), Some(Ordering::Less));
+    }
+
+    #[test]
+    fn compare_encoded_string_orders_lexicographic() {
+        let a = enc(&CompactValue::SmallStr(SmallStr::new("apple").unwrap()));
+        let b = enc(&CompactValue::SmallStr(SmallStr::new("banana").unwrap()));
+        assert_eq!(compare_encoded(&a, &b), Some(Ordering::Less));
+    }
+
+    #[test]
+    fn compare_encoded_bool_orders() {
+        let f = enc(&CompactValue::Bool(false));
+        let t = enc(&CompactValue::Bool(true));
+        assert_eq!(compare_encoded(&f, &t), Some(Ordering::Less));
+    }
+
+    #[test]
+    fn compare_encoded_malformed_returns_none() {
+        // 🔴-3 守卫：截断字节返回 None 而非 panic
+        let t = enc(&CompactValue::Bool(true));
+        let truncated = &t[..1];
+        assert_eq!(compare_encoded(truncated, &t), None);
+        assert_eq!(compare_encoded(&[], &t), None);
+    }
+
+    #[test]
+    fn eval_filter_binary_six_ops() {
+        let five = enc(&CompactValue::I64(5));
+        let ten = enc(&CompactValue::I64(10));
+        // op: 0=eq 1=ne 2=gt 3=ge 4=lt 5=le
+        assert!(eval_filter_binary(&ten, &ten, 0), "eq");
+        assert!(eval_filter_binary(&ten, &five, 1), "ne");
+        assert!(eval_filter_binary(&ten, &five, 2), "gt");
+        assert!(eval_filter_binary(&ten, &ten, 3), "ge");
+        assert!(eval_filter_binary(&five, &ten, 4), "lt");
+        assert!(eval_filter_binary(&five, &ten, 5), "le");
+        // 不成立的方向
+        assert!(!eval_filter_binary(&five, &ten, 2));
+        assert!(!eval_filter_binary(&ten, &five, 4));
+    }
+
+    #[test]
+    fn roundtrip_via_decode() {
+        use super::super::decoding::decode_value_from_bytes;
+        for v in [
+            CompactValue::Null,
+            CompactValue::Bool(true),
+            CompactValue::I64(-42),
+            CompactValue::U64(u64::MAX),
+            CompactValue::F64(3.25),
+        ] {
+            let bytes = enc(&v);
+            let (out, consumed) = decode_value_from_bytes(&bytes)
+                .unwrap_or_else(|| panic!("decode 失败: {v:?}"));
+            assert_eq!(consumed, bytes.len(), "全量消费: {v:?}");
+            assert_eq!(out, v, "往返一致: {v:?}");
         }
     }
 }

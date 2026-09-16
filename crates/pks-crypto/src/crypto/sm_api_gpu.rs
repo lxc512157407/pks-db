@@ -185,3 +185,52 @@ fn batch_sm3_hash_cpu(messages: &[u32]) -> Vec<u32> {
     result
 }
 
+
+#[cfg(all(test, feature = "crypto-gm"))]
+mod sm_api_cpu_tests {
+    use super::*;
+
+    #[test]
+    fn batch_sm2_misaligned_returns_empty() {
+        // BUG-16：scalars 非 8 对齐 → 空结果
+        let r = batch_sm2_scalar_mul(&[1u32, 2, 3], &[], &[]);
+        assert!(r.result_x.is_empty() && r.result_y.is_empty());
+        assert!(r.result_inf.is_empty());
+    }
+
+    #[test]
+    fn batch_sm3_misaligned_returns_empty() {
+        // BUG-17：messages 非 16 对齐 → 空
+        assert!(batch_sm3_hash(&[0u32; 15]).is_empty());
+    }
+
+    #[test]
+    fn batch_sm3_aligned_returns_word_hashes() {
+        // 2 块 512bit → 2×8 word 输出
+        let msgs: Vec<u32> = vec![0u32; 32];
+        let out = batch_sm3_hash(&msgs);
+        assert_eq!(out.len(), 16, "每块 8 word");
+        // 全零输入两块哈希相同
+        assert_eq!(&out[..8], &out[8..], "确定性");
+    }
+
+    #[test]
+    fn batch_sm9_zero_scalar_marks_infinity() {
+        // 零标量 → inf=1（单位元直通）
+        let scalars = vec![0u32; 8];
+        let base_x = vec![1u32; 8];
+        let base_y = vec![1u32; 8];
+        let r = batch_sm9_scalar_mul(&scalars, &base_x, &base_y);
+        assert_eq!(r.result_inf.len(), 1);
+        assert_eq!(r.result_inf[0], 1, "0×G = 无穷远点");
+    }
+
+    #[test]
+    fn batch_sm9_misaligned_truncates() {
+        // 非 8 对齐：count = len/8 向下取整
+        let scalars = vec![0u32; 9];
+        let base = vec![0u32; 8];
+        let r = batch_sm9_scalar_mul(&scalars, &base, &base);
+        assert_eq!(r.result_inf.len(), 1, "9/8=1 批");
+    }
+}

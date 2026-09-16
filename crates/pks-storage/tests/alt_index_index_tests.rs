@@ -19,8 +19,9 @@ fn test_alt_index_auto_build() {
     idx.insert(1, 100);
     idx.insert(2, 200);
     idx.insert(3, 300);
-    assert_eq!(idx.lookup(2), Some(200));
-    assert!(!idx.data.dirty);
+    // 3 < 阈值 max(3/8, 16)=16 → 不触发重建，仍 dirty
+    assert!(idx.data.dirty, "3 条 < 阈值 16，应保持 dirty");
+    assert_eq!(idx.lookup(2), Some(200), "dirty 下走 BTreeMap 兜底");
 }
 
 #[test]

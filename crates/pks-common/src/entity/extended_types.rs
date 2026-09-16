@@ -95,6 +95,21 @@ impl ExtendedValue {
         Some(naive.and_utc().timestamp())
     }
 
+    /// 时间串 "HH:MM[:SS[.ffffff]]"（兼容 12 小时 `HH:MM:SS AM/PM`）→ 当天
+    /// 微秒。Time 列写路径边界转换（schema 为 Time 的列收字符串字面量）与
+    /// read_csv 时间列提升共用（2026-09-15 type_detection TIME 实锤）。
+    /// 非法格式返回 None（调用方标 null 位，与 Date/Timestamp 列脏值同语义）。
+    pub fn time_str_to_us(s: &str) -> Option<i64> {
+        let t = s.trim();
+        let naive = chrono::NaiveTime::parse_from_str(t, "%H:%M:%S%.f")
+            .or_else(|_| chrono::NaiveTime::parse_from_str(t, "%H:%M"))
+            .or_else(|_| chrono::NaiveTime::parse_from_str(t, "%I:%M:%S %p"))
+            .or_else(|_| chrono::NaiveTime::parse_from_str(t, "%I:%M %p"))
+            .ok()?;
+        use chrono::Timelike as _;
+        Some(naive.num_seconds_from_midnight() as i64 * 1_000_000 + naive.nanosecond() as i64 / 1_000)
+    }
+
     /// 创建时间戳值（当前时间戳）
     pub fn timestamp_now() -> Self {
         use std::time::{SystemTime, UNIX_EPOCH};

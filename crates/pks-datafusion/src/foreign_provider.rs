@@ -381,3 +381,46 @@ mod tests {
         assert!(plan.schema().fields().len() == 1);
     }
 }
+
+#[cfg(test)]
+mod debug_mask_more_tests {
+    use super::*;
+
+    #[test]
+    fn debug_sqlite_and_arrow_paths_unmasked() {
+        // 本地文件源无凭证：path 明文（遮蔽只针对 conn_str）
+        let k = ExternalSourceKind::Arrow {
+            path: "/data/a.arrow".into(),
+        };
+        let d = format!("{k:?}");
+        assert!(d.contains("/data/a.arrow"), "{d}");
+        let s = ExternalSourceKind::Sqlite {
+            path: "/data/s.db".into(),
+            table: "t".into(),
+        };
+        let d = format!("{s:?}");
+        assert!(d.contains("/data/s.db") && d.contains("t"), "{d}");
+    }
+
+    #[test]
+    fn debug_generic_conn_masked() {
+        let g = ExternalSourceKind::Generic {
+            conn_str: "odbc://admin:secret@dbhost:1234/x".into(),
+            table: "t".into(),
+        };
+        let d = format!("{g:?}");
+        assert!(d.contains("***@dbhost"), "{d}");
+        assert!(!d.contains("secret"), "凭证不可泄漏: {d}");
+    }
+
+    #[test]
+    fn conn_without_at_sign() {
+        // scheme:// 无 @ → scheme://***
+        let p = ExternalSourceKind::Generic {
+            conn_str: "odbc://dsn-only".into(),
+            table: "t".into(),
+        };
+        let d = format!("{p:?}");
+        assert!(d.contains("odbc://***"), "{d}");
+    }
+}

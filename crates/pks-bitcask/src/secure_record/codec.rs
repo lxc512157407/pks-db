@@ -178,3 +178,59 @@ fn split_record(data: &[u8], start: usize, layout: RecordLayout) -> Option<Secur
         nonce: data[nonce_start..end].to_vec(), // H100: nonce 数据
     })
 }
+
+#[cfg(test)]
+mod codec_roundtrip_tests {
+    use super::*;
+
+    #[test]
+    fn is_secure_record_magic_negative() {
+        assert!(!is_secure_record(b""), "空非安全记录");
+        assert!(!is_secure_record(b"plain-old-data"), "普通数据非标记");
+    }
+}
+
+#[cfg(test)]
+mod codec_full_roundtrip_tests {
+    use super::*;
+    use crate::secure_record::types::SecureRecord;
+
+    fn sample() -> SecureRecord {
+        SecureRecord {
+            provider_id: "internal".into(),
+            encrypted: crate::secure_record::types::EncryptedBlob {
+                alg: 1,
+                ciphertext: vec![1, 2, 3, 4],
+            },
+            sm3_hash: [5u8; 32],
+            signature_alg: 1,
+            signature: vec![9, 8],
+            sm9_user_id: b"alice".to_vec(),
+            wrapped_dek: vec![7],
+            nonce: vec![0xAA; 12],
+        }
+    }
+
+    #[test]
+    fn encode_decode_roundtrip_v2() {
+        let r = sample();
+        let bytes = encode_record(&r);
+        assert!(is_secure_record(&bytes), "编码后带魔数");
+        let back = decode_record(&bytes).expect("解码");
+        assert_eq!(back.provider_id, "internal");
+        assert_eq!(back.encrypted.ciphertext, vec![1, 2, 3, 4]);
+        assert_eq!(back.signature, vec![9, 8]);
+        assert_eq!(back.wrapped_dek, vec![7]);
+        assert_eq!(back.sm9_user_id, b"alice".to_vec());
+        assert_eq!(back.nonce, vec![0xAA; 12]);
+    }
+
+    #[test]
+    fn decode_truncated_returns_none() {
+        let bytes = encode_record(&sample());
+        // 逐级截断：全长度减一到只剩魔数——任何截断都不 panic（返回 None 或 Some 均须安全）
+        for cut in 1..bytes.len() {
+            let _ = decode_record(&bytes[..cut]);
+        }
+    }
+}

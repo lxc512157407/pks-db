@@ -469,3 +469,186 @@ impl PaxTable {
         self.block_dirty.mark_block_dirty(block_idx);
     }
 }
+
+#[cfg(test)]
+mod delete_row_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    fn table() -> crate::pax_backend::PaxTable {
+        let entity = EntityDef {
+            table_name: "dt".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut t = crate::pax_backend::PaxTable::new(&entity);
+        t.insert_compact_batch(vec![
+            (1, vec![pks_common::value::CompactValue::I64(1)]),
+            (2, vec![pks_common::value::CompactValue::I64(2)]),
+        ]);
+        t.flush_buffer();
+        t
+    }
+
+    #[test]
+    fn delete_existing_row_true_and_count_drops() {
+        let mut t = table();
+        assert!(t.delete_row(1), "存在键删除 true");
+        assert_eq!(t.scan_all().len(), 1, "剩 1 行");
+        assert_eq!(t.aggregate_count(), 1);
+    }
+
+    #[test]
+    fn delete_missing_row_false() {
+        let mut t = table();
+        assert!(!t.delete_row(999), "幽灵键 false");
+        assert_eq!(t.scan_all().len(), 2, "数据未动");
+    }
+
+    #[test]
+    fn delete_twice_second_false() {
+        let mut t = table();
+        assert!(t.delete_row(1));
+        assert!(!t.delete_row(1), "二删同键 false（幂等）");
+    }
+
+    #[test]
+    fn delete_all_rows_empty_scan() {
+        let mut t = table();
+        assert!(t.delete_row(1) && t.delete_row(2));
+        assert!(t.scan_all().is_empty());
+        assert_eq!(t.aggregate_count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod update_row_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::value::CompactValue;
+
+    fn table_2col() -> crate::pax_backend::PaxTable {
+        let entity = EntityDef {
+            table_name: "ut".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let mut t = crate::pax_backend::PaxTable::new(&entity);
+        t.insert_compact_batch(vec![
+            (1, vec![CompactValue::I64(1), CompactValue::I64(10)]),
+            (2, vec![CompactValue::I64(2), CompactValue::I64(20)]),
+        ]);
+        t.flush_buffer();
+        t
+    }
+
+    fn v_of(t: &crate::pax_backend::PaxTable, key: i64) -> i64 {
+        t.scan_all()
+            .iter()
+            .find(|r| r.key == key)
+            .and_then(|r| r.values.get(1).map(|v| v.to_json_value().as_i64().unwrap_or(-1)))
+            .unwrap_or(-1)
+    }
+
+    #[test]
+    fn update_existing_buffer_hit() {
+        // buffer 命中路径（🔴-13：直改不 flush）
+        let mut t = table_2col();
+        let mut ups = std::collections::HashMap::new();
+        ups.insert("v".to_string(), serde_json::json!(99));
+        assert!(t.update_row(1, &ups), "存在键更新 true");
+        assert_eq!(v_of(&t, 1), 99, "行已更新");
+        assert_eq!(v_of(&t, 2), 20, "他行不动");
+    }
+
+    #[test]
+    fn update_missing_row_no_effect() {
+        let mut t = table_2col();
+        let mut ups = std::collections::HashMap::new();
+        ups.insert("v".to_string(), serde_json::json!(0));
+        assert!(!t.update_row(999, &ups), "幽灵键 false");
+        assert_eq!(t.scan_all().len(), 2, "幽灵键无副作用");
+    }
+
+    #[test]
+    fn update_preserves_row_count() {
+        let mut t = table_2col();
+        let mut ups = std::collections::HashMap::new();
+        ups.insert("v".to_string(), serde_json::json!(77));
+        assert!(t.update_row(2, &ups));
+        assert_eq!(t.aggregate_count(), 2, "更新不增删行");
+    }
+}
+
+#[cfg(test)]
+mod tombstone_reclaim_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::value::CompactValue;
+
+    /// 多行表（单块）：删除过半触发块回收（tombstone 惰性重建）
+    fn table_many(n: i64) -> crate::pax_backend::PaxTable {
+        let entity = EntityDef {
+            table_name: "tr".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut t = crate::pax_backend::PaxTable::new(&entity);
+        let rows: Vec<(i64, Vec<CompactValue>)> = (1..=n)
+            .map(|i| (i, vec![CompactValue::I64(i)]))
+            .collect();
+        t.insert_compact_batch(rows);
+        t.flush_buffer();
+        t
+    }
+
+    #[test]
+    fn delete_over_half_triggers_reclaim_semantics() {
+        // 10 行删 6（>50%）：存活行语义不变（回收重建对调用方透明）
+        let mut t = table_many(10);
+        for i in 1..=6 {
+            assert!(t.delete_row(i), "删 {i}");
+        }
+        // 存活 4 行仍可全量扫出，键正确
+        let rows = t.scan_all();
+        let keys: Vec<i64> = rows.iter().map(|r| r.key).collect();
+        assert_eq!(keys, vec![7, 8, 9, 10], "存活键集: {keys:?}");
+        assert_eq!(t.aggregate_count(), 4);
+    }
+
+    #[test]
+    fn delete_under_half_keeps_tombstones() {
+        // 10 行删 3（<50%）：不触发重建——行为透明（行数语义为准）
+        let mut t = table_many(10);
+        for i in 1..=3 {
+            assert!(t.delete_row(i));
+        }
+        assert_eq!(t.aggregate_count(), 7);
+        let keys: Vec<i64> = t.scan_all().iter().map(|r| r.key).collect();
+        assert_eq!(keys, (4..=10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn full_delete_then_rescan_empty() {
+        // 全删：块全空（reclaim 清壳路径）
+        let mut t = table_many(6);
+        for i in 1..=6 {
+            assert!(t.delete_row(i));
+        }
+        assert!(t.scan_all().is_empty(), "全空");
+        assert_eq!(t.aggregate_count(), 0);
+    }
+}

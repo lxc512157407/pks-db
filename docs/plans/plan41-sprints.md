@@ -1700,3 +1700,27 @@ engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rl
 **环境疑点登记（WSL）**：Ubuntu-22.04 VM 一小时内 4 次重启（last reboot 实锤 02:17/02:25/02:26），/tmp 反复清空导致测试内冷构建 350-370s 超预算、run 目录被毁。wsl 测试列为环境依赖型，本机不追修；自撞修复独立成立。
 
 **回归绿**：p0_core 111、protocol 55 文件全绿、tokenizer 四件（lib69/boundary31/tests18/proptest23）、region_manager_ops 8、row_codec 28、hash 13、http_session 12、zset 91、zone_map 62。
+
+### §11.52 挂载接线轮（2026-09-17 白天）：资产→防线闭环缺口修复 + 防失联 CI 门
+
+> 触发：用户问"plan41 测试之间是否闭环吸收了其他数据库语料、CI 是否都用到、有没有发挥最大价值"。全量审计（plan41 三文档 × 3 workflow × tasks.json × Cargo.toml 107 个 [[test]] 声明 × tests/ 953 磁盘文件）后按 P0 建议清单接线。与 §11.51（同事同日 root tests 扫测）并行，不交叉。
+
+**审计结论（锚点留存）**：
+- 语料面真实有效：SQLite SLT 是真 CI 阻断门（ci.yml slt-corpus-gate：mismatch=0 + pass_rate≥98%，ci.yml:425-444）；DuckDB 语料累计挖出 10 个真 bug，是 plan41 价值密度最高的部分；
+- **CI 缺口 1（最大）**：ci.yml:116 `cargo test --all-targets` 只作用根包 pks-db（cargo 语义，workspace 成员需 -p/--workspace），crates/* 近几轮 +2000 lib 测试不在任何 GitHub Actions job——回归锁挂在防线外的墙上（§11.46 的 22-crate 5780 测试是手工一次性复测，两次手工之间盲跑）；
+- **失联 4 资产**：linearizability_checker（§9.1）/optimizer_plan_baseline（§9.2）/rbac_authz_invariants（§9.6）/psycopg_e2e（#22）台账声称挂夜巡，tasks.json 全文零命中——plan42 表驱动重构失联模式第二例（§9.7 bitcask_opseq 先例只补了它自己一个）；
+- **伪挂载/声明不符 2 处**：sqlsmith 夜巡跑 --dry-run 生成模式（无 DB 对拍目标，对引擎零验证，wrapper 头注释自认）；slt_gate_pinned 注释称"mismatch=0 阻断"但命令未带 SLT_GATE_MISMATCH/PASS_RATE（runner 默认只出账不阻断，tests/slt_corpus_runner.rs:43-44）；
+- fuzz.yml 矩阵 31 target，磁盘 32 个，copy_rewrite_fuzz 漏挂（COPY 方言转写守护，第 42-47 轮 8 刀修复的防回归面）。
+
+**本轮接线（全部落地）**：
+1. **tasks.json 五处**（95→104 任务）：①补 4 失联任务 + psycopg_e2e（linearizability/optimizer_plan_baseline/rbac_authz_invariants/psycopg_e2e，proptest 组内 isolation_matrix_v2 之后）；②slt_gate_pinned 显式带 `SLT_GATE_MISMATCH=1 SLT_GATE_PASS_RATE=98.0`——夜巡与 CI 同门语义；③duckdb_sweep 4→10 类目（+cast/cte/index/insert/limit/window——类目名经 pks-corpus ls 实测校正，prql/string 两候选不存在已剔除）；④fuzz_sql 组注释诚实性修正（sqlsmith 定性登记为语料生成器维护档，真执行挂账）；⑤module_tests 组 3→12 crate（+bitcask/storage/common/protocol/mcp/distributed/datafusion/sql-compat/crypto；慢 I/O 大户耗时与同事 WIP 域不叠 sql-compat 均注释留痕）——CI 缺口 1 在夜巡侧补齐。
+2. **新建 `.github/workflows/plan41-wiring-guard.yml`（阻断级）**：纯 grep 断言 6 夜巡任务挂载 + SLT 门禁变量 + ci.yml slt 门本体 + **fuzz 矩阵完整性动态循环**（ls fuzz/fuzz_targets 逐一核对 fuzz.yml，磁盘 target 未挂 CI 即红）+ 5 资产文件存在性（防任务指向已删文件）。与 llm-poc-wiring-guard（quality.yml:203）同模式——新建独立文件，不碰同事 WIP 的 quality.yml。
+3. **fuzz.yml smoke+deep 两矩阵**补 copy_rewrite_fuzz。
+
+**冒烟验证**：rbac_authz_invariants 13/13 绿（隔离 target）；linearizability_checker_tests 10/10 绿（31s）；**psycopg_e2e 1/1 绿**（pg-wire 面 6m19s 编译 + 13.03s 运行，真驱动 psycopg 3.3.5 全链路）；守卫脚本本地全量预演 fail=0；tasks.json JSON 解析绿；两 workflow YAML 语法绿——新挂任务全部实证可跑，非纸面挂载。
+
+**挂账（按 ROI 顺序）**：
+- P0.5：CI workspace-tests job（crates/* lib 测试进 GitHub Actions 按 crate 拆矩阵——夜巡补齐 ≠ CI 补齐，PR 即时反馈仍缺）；
+- P1：sqlsmith 升级真执行（起库+接受率统计）或如实降级完成度；pgwire CI job（psycopg/jdbc/libpq 三驱动 + pgwire_smoke）；DuckDB sweep 剩余 63 类目夜轮换；向量语料常驻化（SIFT10K 缩样 weekly 门）；
+- P2：MySQL MTR 转换器（§5.5c native/ 分层）；PG regress 188 mismatch 清偿；
+- 机制收益：夜巡任务挂载变更今后受 wiring-guard 门保护，plan42 类重构再失联 = CI 红。

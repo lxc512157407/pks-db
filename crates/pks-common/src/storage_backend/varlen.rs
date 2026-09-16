@@ -185,3 +185,76 @@ pub fn values_to_compact(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod varlen_tests {
+    use super::*;
+
+    #[test]
+    fn push_get_roundtrip() {
+        let mut v = VarLenBuffer::with_capacity(3);
+        v.push(b"foo");
+        v.push(b"hello");
+        v.push(b"");
+        assert_eq!(v.len(), 3);
+        assert_eq!(v.get(0), Some(&b"foo"[..]));
+        assert_eq!(v.get(1), Some(&b"hello"[..]));
+        assert_eq!(v.get(2), Some(&b""[..]));
+        assert_eq!(v.get(3), None, "越界 None");
+    }
+
+    #[test]
+    fn string_helpers() {
+        let mut v = VarLenBuffer::with_capacity(4);
+        v.push_string("alpha".to_string());
+        v.push_vec(vec![1u8, 2, 3]);
+        assert_eq!(v.get_str(0), Some("alpha"));
+        assert_eq!(v.get(1), Some(&[1u8, 2, 3][..]));
+        let strs: Vec<&str> = v.iter_str().collect();
+        // 非法 UTF-8 元素以空串跳过
+        assert_eq!(strs.len(), 2);
+        assert_eq!(strs[0], "alpha");
+    }
+
+    #[test]
+    fn from_raw_invariant_checks() {
+        // 合法：首 0 单调上界
+        let ok = VarLenBuffer::from_raw(b"ab".to_vec(), vec![0, 1, 2]);
+        assert!(ok.is_some());
+        // 空 offsets 拒
+        assert!(VarLenBuffer::from_raw(b"x".to_vec(), vec![]).is_none());
+        // 首非 0 拒
+        assert!(VarLenBuffer::from_raw(b"ab".to_vec(), vec![1, 2]).is_none());
+        // 非单调拒
+        assert!(VarLenBuffer::from_raw(b"ab".to_vec(), vec![0, 2, 1]).is_none());
+        // 超上界拒
+        assert!(VarLenBuffer::from_raw(b"ab".to_vec(), vec![0, 5]).is_none());
+    }
+
+    #[test]
+    fn serde_roundtrip_preserves_invariant() {
+        let mut v = VarLenBuffer::with_capacity(4);
+        v.push_string("x".into());
+        v.push_string("yy".into());
+        let json = serde_json::to_string(&v).unwrap();
+        let back: VarLenBuffer = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, v, "serde 往返等值");
+    }
+
+    #[test]
+    fn serde_rejects_bad_offsets() {
+        // 手写 Deserialize 复用 from_raw 校验：畸形 offsets 拒
+        let bad = r#"{"bytes":[97,98],"offsets":[1,2]}"#;
+        assert!(serde_json::from_str::<VarLenBuffer>(bad).is_err());
+    }
+
+    #[test]
+    fn raw_accessors_layout() {
+        let mut v = VarLenBuffer::with_capacity(4);
+        v.push(b"foo");
+        v.push(b"hi");
+        assert_eq!(v.raw_bytes(), b"foohi");
+        assert_eq!(v.offsets(), &[0, 3, 5]);
+        assert!(!v.is_empty());
+    }
+}

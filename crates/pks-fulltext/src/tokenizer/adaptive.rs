@@ -273,3 +273,53 @@ impl AdaptiveTokenizer {
         }
     }
 }
+
+#[cfg(test)]
+mod adaptive_tokenizer_tests {
+    use super::*;
+
+    #[test]
+    fn dictionary_word_recognized() {
+        let t = AdaptiveTokenizer::new();
+        t.add_dictionary_word("数据库");
+        let toks = t.tokenize("我爱数据库");
+        assert!(toks.contains(&"数据库".to_string()), "词典词整词切出: {toks:?}");
+    }
+
+    #[test]
+    fn discovery_and_promotion_lifecycle() {
+        let t = AdaptiveTokenizer::new();
+        // 同一新词喂多次 → 发现计数达标
+        for _ in 0..5 {
+            t.feed_text("区块链技术 区块链应用");
+        }
+        // 发现粒度实锤：bigram（区块/块链）——共现统计以二字窗口为单位
+        let discovered = t.get_discovered_words(4);
+        assert!(
+            discovered.iter().any(|(w, c)| w == "区块" && *c >= 4),
+            "bigram 新词发现: {discovered:?}"
+        );
+        // 晋升词典后 bigram 可整词命中
+        t.promote_to_dictionary(4);
+        let toks = t.tokenize("区块链技术");
+        assert!(toks.iter().any(|w| w == "区块" || w == "块链"), "晋升后整词: {toks:?}");
+    }
+
+    #[test]
+    fn min_count_filters_noise() {
+        let t = AdaptiveTokenizer::new();
+        t.feed_text("偶现词");
+        assert!(
+            t.get_discovered_words(2).is_empty() || !t.get_discovered_words(2).iter().any(|(w, _)| w == "偶现词"),
+            "低频不发现"
+        );
+    }
+
+    #[test]
+    fn tokenize_empty_and_ascii() {
+        let t = AdaptiveTokenizer::new();
+        assert!(t.tokenize("").is_empty());
+        let toks = t.tokenize("hello world");
+        assert_eq!(toks, vec!["hello".to_string(), "world".to_string()], "ascii 按空格切: {toks:?}");
+    }
+}

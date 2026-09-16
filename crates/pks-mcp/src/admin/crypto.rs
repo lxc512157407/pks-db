@@ -408,3 +408,61 @@ fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod crypto_handler_tests {
+    use super::*;
+    use http_body_util::{BodyExt, Full};
+    use hyper::body::Bytes;
+
+    #[tokio::test]
+    async fn crypto_info_no_panic() {
+        let resp = handle_crypto_info().expect("info");
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let b = BodyExt::collect(resp.into_body()).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b.to_bytes()).unwrap();
+        assert!(v["data"].is_object(), "{v}");
+    }
+
+    #[tokio::test]
+    async fn sm3_empty_body_rejected() {
+        let req = hyper::Request::builder()
+            .method("POST")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_sm3(req).await.expect("handler");
+        assert!(
+            resp.status().is_client_error() || resp.status().is_server_error(),
+            "SM3 空体拒: {}",
+            resp.status()
+        );
+    }
+
+    #[tokio::test]
+    async fn sm4_empty_body_rejected() {
+        let req = hyper::Request::builder()
+            .method("POST")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_sm4(req).await.expect("handler");
+        assert!(
+            resp.status().is_client_error() || resp.status().is_server_error(),
+            "SM4 空体拒: {}",
+            resp.status()
+        );
+    }
+
+    #[tokio::test]
+    async fn sm2_empty_body_rejected() {
+        let req = hyper::Request::builder()
+            .method("POST")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_sm2(req).await.expect("handler");
+        assert!(
+            resp.status().is_client_error() || resp.status().is_server_error(),
+            "SM2 空体拒: {}",
+            resp.status()
+        );
+    }
+}

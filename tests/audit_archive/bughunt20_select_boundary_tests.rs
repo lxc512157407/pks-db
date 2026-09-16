@@ -662,6 +662,7 @@ fn bug_20_2026_select_with_sorting() {
         order_by: vec![OrderBy {
             field: "field1".to_string(),
             direction: SortDirection::Asc,
+            nulls_first: None,
         }],
         ..Default::default()
     };
@@ -687,10 +688,12 @@ fn bug_20_2027_select_with_multiple_sort_fields() {
             OrderBy {
                 field: "field1".to_string(),
                 direction: SortDirection::Asc,
+                nulls_first: None,
             },
             OrderBy {
                 field: "field2".to_string(),
                 direction: SortDirection::Desc,
+                nulls_first: None,
             },
         ],
         ..Default::default()

@@ -246,3 +246,120 @@ impl DsqpExecutor {
         (names, errors)
     }
 }
+
+#[cfg(test)]
+mod pipeline_parallel_route_tests {
+    use pks_common::pipeline_types::PipelineStep;
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "pnums".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        e.entity_graph.insert("pnums".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        e
+    }
+
+    fn step(name: &str, id: i64) -> PipelineStep {
+        PipelineStep {
+            name: name.into(),
+            operation: "insert".into(),
+            table: "pnums".into(),
+            filters: HashMap::new(),
+            data: HashMap::from([("id".to_string(), json!(id))]),
+            when: None,
+            retry: None,
+            repeat: None,
+            vector: None,
+            query_text: None,
+        }
+    }
+
+    fn par_req(steps: Vec<PipelineStep>) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Pipeline,
+            table: "pnums".into(),
+            via: HashMap::from([("pipeline_mode".to_string(), "parallel".to_string())]),
+            data: json!({}),
+            pipeline_steps_parallel: Some(
+                steps
+                    .into_iter()
+                    .map(|s| (s.name.clone(), s))
+                    .collect::<HashMap<String, PipelineStep>>(),
+            ),
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn parallel_two_inserts_both_applied() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let req = par_req(vec![step("s1", 100), step("s2", 200)]);
+            let resp = e.execute(&req).expect("parallel pipeline");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            let scan = e.storage.scan("pnums").unwrap();
+            assert_eq!(scan.len(), 2, "并行两步全生效");
+        })
+    }
+
+    #[test]
+    fn parallel_step_count_limit_enforced() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // B21：>100 步拒（BatchLimitExceeded）
+            let steps: Vec<PipelineStep> = (0..101).map(|i| step(&format!("s{}", i), i)).collect();
+            let req = par_req(steps);
+            let resp = e.execute(&req).unwrap();
+            assert_eq!(resp.status, "error");
+            assert!(resp.error.unwrap().contains("exceeds limit"));
+        })
+    }
+
+    #[test]
+    fn parallel_when_condition_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // 并行模式不支持 when 条件（无跨步上下文）
+            let mut s = step("cond", 1);
+            s.when = Some(serde_json::from_value(json!({"step": "s1"})).unwrap());
+            let req = par_req(vec![s]);
+            let resp = e.execute(&req).unwrap();
+            assert_eq!(resp.status, "error");
+            assert!(resp.error.unwrap().contains("when condition"));
+        })
+    }
+}

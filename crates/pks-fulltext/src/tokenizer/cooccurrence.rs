@@ -115,3 +115,94 @@ impl CooccurrenceEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cjk_engine() -> CooccurrenceEngine {
+        CooccurrenceEngine::new()
+    }
+
+    #[test]
+    fn feed_text_counts_unigrams_and_bigrams() {
+        let mut e = cjk_engine();
+        // 纯 CJK 连续段："中文测试" → unigrams 4 个、bigrams 3 个
+        e.feed_text("中文测试");
+        let words = e.get_discovered_words(1);
+        assert_eq!(words.len(), 3, "4 字产生 3 个二元组：{words:?}");
+        // PMI：共现对得分 > 0（强共现）
+        let pmi = e.pmi_score('中', '文');
+        assert!(pmi > 0.0, "紧邻共现 PMI 应为正：{pmi}");
+    }
+
+    #[test]
+    fn feed_text_short_input_noop() {
+        let mut e = cjk_engine();
+        e.feed_text("中"); // 单字符 < 2 → no-op
+        e.feed_text("abc"); // 非 CJK 被过滤 → 空 → no-op
+        e.feed_text(""); // 空 → no-op
+        assert!(e.get_discovered_words(1).is_empty());
+    }
+
+    #[test]
+    fn pmi_zero_for_unknown_or_missing_pair() {
+        let mut e = cjk_engine();
+        e.feed_text("中文");
+        assert_eq!(e.pmi_score('文', '中'), 0.0, "反向二元组未统计");
+        assert_eq!(e.pmi_score('x', 'y'), 0.0, "未知字符");
+    }
+
+    #[test]
+    fn mixed_script_filters_non_cjk() {
+        let mut e = cjk_engine();
+        // 拉丁与标点被**过滤删除**，剩余 CJK 字符直接相邻：
+        // "中文abc测试" → [中,文,测,试] → 3 个二元组（含跨段"文测"）
+        e.feed_text("中文abc测试");
+        let words = e.get_discovered_words(1);
+        assert_eq!(words.len(), 3, "过滤后连续统计：{words:?}");
+        let names: Vec<&String> = words.iter().map(|(s, _)| s).collect();
+        assert!(names.contains(&&"文测".to_string()), "跨段对计入：{names:?}");
+    }
+
+    #[test]
+    fn get_discovered_words_min_count_and_order() {
+        let mut e = cjk_engine();
+        for _ in 0..5 {
+            e.feed_text("中文");
+        }
+        e.feed_text("测试");
+        // min_count=2：只有"中文"（5 次）入选，"测试"（1 次）被滤
+        let words = e.get_discovered_words(2);
+        assert_eq!(words.len(), 1);
+        assert_eq!(words[0], ("中文".to_string(), 5));
+        // 按 count 降序
+        let all = e.get_discovered_words(1);
+        assert_eq!(all.len(), 2);
+        assert!(all[0].1 >= all[1].1);
+    }
+
+    #[test]
+    fn repeated_feed_accumulates() {
+        let mut e = cjk_engine();
+        for _ in 0..3 {
+            e.feed_text("自动发现");
+        }
+        let words = e.get_discovered_words(3);
+        assert_eq!(words.len(), 3, "三次同文本：3 个二元组各 3 次");
+        assert_eq!(words[0].1, 3);
+    }
+
+    #[test]
+    fn bounded_growth_eviction_does_not_panic() {
+        let mut e = cjk_engine();
+        e.max_entries = 4; // 压低上限触发淘汰路径
+        for i in 0..20 {
+            let t = format!("词{i}字{i}");
+            e.feed_text(&t);
+        }
+        // 不 panic 且规模有界（淘汰至少发生一次）
+        let total: usize = e.bigram_counts.len() + e.unigram_counts.len();
+        assert!(total <= 2 * e.max_entries + 20, "有界增长：{total}");
+    }
+}

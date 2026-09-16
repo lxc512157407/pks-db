@@ -249,3 +249,47 @@ pub(super) fn execute_search_dispatch(
         }
     }
 }
+
+#[cfg(all(test, feature = "vector-search"))]
+mod search_helpers_unit_tests {
+    use super::*;
+
+    #[test]
+    fn value_match_str_scalar_semantics() {
+        // 字符串：直等 + 存储侧带引号形态剥引号
+        assert!(value_match_str("prod", &json!("prod")));
+        assert!(value_match_str("\"prod\"", &json!("prod")), "去引号容错");
+        assert!(!value_match_str("dev", &json!("prod")));
+        // 数字：字符串数值与 JSON 数值语义相等
+        assert!(value_match_str("42", &json!(42)));
+        assert!(value_match_str("42.0", &json!(42.0)));
+        assert!(!value_match_str("42", &json!(43)));
+    }
+
+    #[test]
+    fn value_match_str_in_array_semantics() {
+        let expected = json!({"$in": ["g1", "g2"]});
+        assert!(value_match_str("g1", &expected));
+        assert!(value_match_str("\"g2\"", &expected), "带引号也能命中 $in");
+        assert!(!value_match_str("g3", &expected), "非成员拒");
+        // 非 $in 对象 → false（未知操作子）
+        assert!(!value_match_str("x", &json!({"$ne": "x"})));
+    }
+
+    #[test]
+    fn select_search_algorithm_user_override() {
+        let tuner = crate::storage::vector::self_learning::workload::WorkloadTuner::new();
+        // 显式指定优先——任何负载形态下都直通
+        assert_eq!(
+            select_search_algorithm(Some("brute_force"), 128, 10, 0, 1000, &tuner),
+            "brute_force"
+        );
+    }
+
+    #[test]
+    fn select_search_algorithm_tuner_fallback() {
+        let tuner = crate::storage::vector::self_learning::workload::WorkloadTuner::new();
+        let algo = select_search_algorithm(None, 128, 10, 0, 1000, &tuner);
+        assert!(!algo.is_empty(), "调优器必出算法名: {algo}");
+    }
+}

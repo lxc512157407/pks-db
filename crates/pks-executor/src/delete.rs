@@ -171,3 +171,119 @@ impl DsqpExecutor {
         resp
     }
 }
+
+#[cfg(test)]
+mod delete_deep_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "del".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "grp".into(), field_type: FieldType::String, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        e.entity_graph.insert("del".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        for (k, g) in [(1i64, "a"), (2, "a"), (3, "b")] {
+            let _ = e.storage.replace_binary(
+                "del",
+                k,
+                &[
+                    pks_common::value::CompactValue::I64(k),
+                    pks_common::value::CompactValue::String(g.into()),
+                ],
+            );
+        }
+        e
+    }
+
+    fn del_req(filters: HashMap<String, Value>) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: "del".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            filters,
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn delete_without_filters_rejected() {
+        // EXEC-001 + v1.6：无 filters 全表删除拒（意图闸门治理入口）
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e.execute(&del_req(HashMap::new())).unwrap();
+            assert_eq!(resp.status, "error", "全表保护拒");
+            assert_eq!(e.storage.scan("del").unwrap().len(), 3, "数据未动");
+        })
+    }
+
+    #[test]
+    fn delete_pk_point_targeted() {
+        // 主键点查短路路径
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&del_req(HashMap::from([("id".to_string(), json!(2))])))
+                .expect("点删");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            let scan = e.storage.scan("del").unwrap();
+            assert_eq!(scan.len(), 2, "只删目标行");
+        })
+    }
+
+    #[test]
+    fn delete_by_non_pk_filter() {
+        // 非主键过滤（grp=a 删 2 行）
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&del_req(HashMap::from([("grp".to_string(), json!("a"))])))
+                .expect("组删");
+            assert!(resp.error.is_none());
+            assert_eq!(e.storage.scan("del").unwrap().len(), 1, "剩 b 组");
+        })
+    }
+
+    #[test]
+    fn delete_no_match_clean() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&del_req(HashMap::from([("id".to_string(), json!(999))])))
+                .expect("无匹配删");
+            // 0 行删除不报错（幂等清理性质）
+            let _ = resp;
+            assert_eq!(e.storage.scan("del").unwrap().len(), 3, "数据未动");
+        })
+    }
+}

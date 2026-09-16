@@ -346,14 +346,18 @@ pub fn is_complex_statement(stmt: &Statement) -> bool {
 }
 
 /// 投影项是否为非裸列引用的表达式（算术/CASE/子查询/函数外的复合形态）。
-/// DSQP 转译只认裸标识符与 `*`——其余形态 extract_column_name 返回空串，
+/// DSQP 转译只认裸标识符——其余形态 extract_column_name 返回空串，
 /// 会以空列名查询导致全 NULL（见 is_complex_statement 内注释）。
+/// 🔴 契约变更（2026-09-15 用户拍板重构）：`*` 通配交 DataFusion——DSQP
+/// 出口 HashMap 键序随机，裸列投影可由 router_projection 按投影名恢复，
+/// `*` 无投影名可恢复 → SELECT * 列序随机漂移（leading_zeros2 语料实锤，
+/// 输出列序随执行轮次变化）。走 DF 按 schema 序输出，列序确定性回归。
 fn proj_has_nonsimple_expr(item: &SelectItem) -> bool {
     match item {
         SelectItem::UnnamedExpr(Expr::Identifier(_)) => false,
         SelectItem::ExprWithAlias { expr, .. } => !matches!(expr, Expr::Identifier(_)),
         SelectItem::UnnamedExpr(_) => true,
-        SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(_, _) => false,
+        SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(_, _) => true,
         SelectItem::ExprWithAliases { .. } => true, // 多别名形态 translator 返回空串
     }
 }
@@ -440,9 +444,15 @@ mod tests {
 
     #[test]
     fn test_is_complex_statement_simple() {
-        let sql = "SELECT * FROM users WHERE id = 1";
+        // 裸列投影仍是简单语句（走 DSQP）
+        let sql = "SELECT id, name FROM users WHERE id = 1";
         let stmt = parse_sql(sql).unwrap().into_iter().next().unwrap();
         assert!(!is_complex_statement(&stmt));
+        // 🔴 契约变更（2026-09-15 用户拍板重构）：`*` 投影 DSQP 出口键序随机
+        //（leading_zeros2 列序漂移实锤）→ 走 DataFusion 按 schema 序输出
+        let sql = "SELECT * FROM users WHERE id = 1";
+        let stmt = parse_sql(sql).unwrap().into_iter().next().unwrap();
+        assert!(is_complex_statement(&stmt));
     }
 
     #[test]

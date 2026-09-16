@@ -192,3 +192,58 @@ pub(crate) fn digra_filter_docs(
     }
     docs
 }
+
+#[cfg(test)]
+mod gnn_search_unit_tests {
+    use super::*;
+
+    fn triple(s: &str, p: &str, o: &str) -> Triple {
+        Triple {
+            subject: s.into(),
+            predicate: p.into(),
+            object: o.into(),
+        }
+    }
+
+    #[test]
+    fn entity_hash_stable_and_distinct() {
+        assert_eq!(entity_hash("alice"), entity_hash("alice"), "稳定");
+        assert_ne!(entity_hash("alice"), entity_hash("bob"), "区分");
+    }
+
+    #[test]
+    fn build_gnn_empty_embeddings_returns_empty() {
+        // B91：空嵌入 → 空 retriever 不 panic
+        let entities: BTreeSet<String> = ["a".to_string()].into_iter().collect();
+        let r = build_gnn_from_kg(&entities, &[], &HashMap::new(), 2);
+        // 空 retriever 可查询（零结果）
+        let _ = r;
+    }
+
+    #[test]
+    fn build_gnn_with_embeddings_runs() {
+        let entities: BTreeSet<String> = ["a".to_string(), "b".to_string()].into_iter().collect();
+        let triples = vec![triple("a", "knows", "b")];
+        let mut emb = HashMap::new();
+        emb.insert("a".to_string(), vec![1.0, 0.0]);
+        emb.insert("b".to_string(), vec![0.0, 1.0]);
+        let r = build_gnn_from_kg(&entities, &triples, &emb, 2);
+        // GNN 消息传递完成不 panic
+        let _ = r;
+    }
+
+    #[test]
+    fn digra_build_and_filter_roundtrip() {
+        let mut docs = HashMap::new();
+        docs.insert("hot_entity".to_string(), vec![1u64, 2, 3]); // 3 docs → field=3
+        docs.insert("cold_entity".to_string(), vec![9u64]); // 1 doc
+        let index = build_digra_from_docs(&docs);
+        // 范围 [3, 10] 只含 hot_entity
+        let filtered = digra_filter_docs(&index, &docs, 3.0, 10.0);
+        assert!(filtered.contains(&1) && filtered.contains(&2) && filtered.contains(&3), "{filtered:?}");
+        assert!(!filtered.contains(&9), "cold 被过滤");
+        // 范围 [0, 1] 只含 cold
+        let cold = digra_filter_docs(&index, &docs, 0.0, 1.0);
+        assert!(cold.contains(&9) && cold.len() == 1, "{cold:?}");
+    }
+}

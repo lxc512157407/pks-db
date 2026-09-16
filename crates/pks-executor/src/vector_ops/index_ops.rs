@@ -196,3 +196,66 @@ impl DsqpExecutor {
         Ok(DsqpResponse::ok("vector_stats", &req.table, data, Some(1)))
     }
 }
+
+#[cfg(all(test, feature = "vector-search"))]
+mod index_ops_guard_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ))
+    }
+
+    fn req(op: DsqpOperation, table: &str) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: table.into(),
+            via: HashMap::new(),
+            data: json!({}),
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn vector_stats_unknown_table_error_shape() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // 幽灵表：错误或空统计——锁不 panic
+            let r = e.execute(&req(DsqpOperation::VectorStats, "ghost_v"));
+            match r {
+                Ok(resp) => assert_eq!(resp.status, "error", "{:?}", resp.error),
+                Err(_) => { /* 显式 Err 也是合法产品行为 */ }
+            }
+        })
+    }
+
+    #[test]
+    fn vector_compact_unknown_table_no_panic() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let _ = e.execute(&req(DsqpOperation::VectorCompact, "ghost_v"));
+        })
+    }
+}

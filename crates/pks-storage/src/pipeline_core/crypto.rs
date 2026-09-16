@@ -165,3 +165,47 @@ impl StorageCore for CryptoLayer {
         "crypto_layer"
     }
 }
+
+#[cfg(test)]
+mod crypto_layer_tests {
+    use super::*;
+    use pks_bitcask::bitcask::core::BitcaskCore;
+
+    #[test]
+    fn passthrough_encryptor_identity() {
+        let e = PassthroughEncryptor;
+        assert_eq!(e.encrypt(b"abc").unwrap(), b"abc");
+        assert_eq!(e.decrypt(b"abc").unwrap(), b"abc");
+        assert!(e.encrypt(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn xor_encryptor_roundtrip_and_key_guard() {
+        #[allow(deprecated)]
+        let e = XorEncryptor::new(b"key123".to_vec()).unwrap();
+        let data = b"hello world";
+        let ct = e.encrypt(data).unwrap();
+        assert_ne!(ct, data, "加密改变字节");
+        assert_eq!(e.decrypt(&ct).unwrap(), data, "XOR 对称往返");
+        // 空 key 拒绝（除零守卫）
+        #[allow(deprecated)]
+        assert!(XorEncryptor::new(vec![]).is_err());
+    }
+
+    #[test]
+    fn crypto_layer_put_get_roundtrip() {
+        let layer = CryptoLayer::new(
+            Box::new(BitcaskCore::open_memory().unwrap()),
+            Box::new(PassthroughEncryptor),
+        );
+        layer.put_raw(b"k", b"secret").unwrap();
+        assert_eq!(layer.get_raw(b"k").unwrap(), Some(b"secret".to_vec()));
+        assert!(layer.exists_raw(b"k").unwrap());
+        assert_eq!(layer.engine_name(), "crypto_layer");
+        // 不存在的 key → None（不进 decrypt）
+        assert_eq!(layer.get_raw(b"nope").unwrap(), None);
+        layer.delete_raw(b"k").unwrap();
+        assert!(!layer.exists_raw(b"k").unwrap());
+        layer.flush().unwrap();
+    }
+}

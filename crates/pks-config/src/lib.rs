@@ -408,3 +408,127 @@ mod config_comprehensive_execution_tests;
 #[cfg(test)]
 #[path = "config_env_override_tests.rs"]
 mod config_env_override_tests;
+
+#[cfg(test)]
+mod diff_config_tests {
+    use super::*;
+
+    #[test]
+    fn diff_identical_configs_is_empty() {
+        let a = PksConfig::default();
+        let b = PksConfig::default();
+        assert!(diff_config_fields(&a, &b).is_empty(), "同配置零 diff");
+    }
+
+    #[test]
+    fn diff_detects_changed_leaf_with_path() {
+        let mut a = PksConfig::default();
+        let mut b = PksConfig::default();
+        a.bitcask.region_size_mb = 128;
+        b.bitcask.region_size_mb = 256;
+        let changes = diff_config_fields(&a, &b);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].field, "bitcask.region_size_mb");
+        assert_eq!(changes[0].old_value, serde_json::json!(128));
+        assert_eq!(changes[0].new_value, serde_json::json!(256));
+    }
+
+    #[test]
+    fn diff_detects_added_and_removed_fields() {
+        // 新增：b 有 a 没有的 key → old=Null；删除：反之 new=Null。
+        // PksConfig 字段固定，用 JSON 层直测 diff_json 的增删分支
+        let old = serde_json::json!({"seg": {"kept": 1, "gone": 2}});
+        let new = serde_json::json!({"seg": {"kept": 1, "added": 3}});
+        let mut out = Vec::new();
+        diff_json("", &old, &new, &mut out);
+        assert_eq!(out.len(), 2);
+        let added = out.iter().find(|c| c.field == "seg.added").unwrap();
+        assert_eq!(added.old_value, serde_json::Value::Null);
+        assert_eq!(added.new_value, serde_json::json!(3));
+        let removed = out.iter().find(|c| c.field == "seg.gone").unwrap();
+        assert_eq!(removed.old_value, serde_json::json!(2));
+        assert_eq!(removed.new_value, serde_json::Value::Null);
+    }
+
+    #[test]
+    fn diff_json_type_change_is_leaf_change() {
+        // 类型变化（对象→标量）整体记为叶子变更，不深入
+        let old = serde_json::json!({"seg": {"a": 1}});
+        let new = serde_json::json!({"seg": "scalar"});
+        let mut out = Vec::new();
+        diff_json("", &old, &new, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].field, "seg");
+        assert_eq!(out[0].new_value, serde_json::json!("scalar"));
+    }
+
+    #[test]
+    fn apply_report_serializable_shape() {
+        // admin API 透传面：serde 往返
+        let report = ConfigApplyReport {
+            applied: vec!["bitcask.region_size_mb".into()],
+            failed: vec![ConfigFieldFailure {
+                field: "hnsw.m".into(),
+                error: "out of range".into(),
+            }],
+            unwired_sections: vec!["gpu".into()],
+        };
+        let json = serde_json::to_string(&report).unwrap();
+        let back: ConfigApplyReport = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.applied, vec!["bitcask.region_size_mb".to_string()]);
+        assert_eq!(back.failed.len(), 1);
+        assert_eq!(back.unwired_sections, vec!["gpu".to_string()]);
+    }
+
+    #[test]
+    fn config_version_constant() {
+        // 迁移校验锚点：版本变更必须显式（config_migration_tests 联动）
+        assert_eq!(PKS_CONFIG_VERSION, 1);
+    }
+}
+
+#[cfg(test)]
+mod load_save_tests {
+    use super::*;
+
+    #[test]
+    fn save_then_load_without_env_roundtrip() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("pks.toml");
+
+        let mut cfg = PksConfig::default();
+        cfg.bitcask.region_size_mb = 333;
+        cfg.save(&path).expect("save 应成功");
+
+        // load_without_env：不套环境变量覆盖，值原样往返
+        let loaded = PksConfig::load_without_env(&path).expect("load 应成功");
+        assert_eq!(loaded.bitcask.region_size_mb, 333);
+    }
+
+    #[test]
+    fn load_missing_file_errors() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("nope.toml");
+        assert!(PksConfig::load(&path).is_err());
+        assert!(PksConfig::load_without_env(&path).is_err());
+    }
+
+    #[test]
+    fn load_detects_unknown_fields_without_blocking() {
+        // 未知字段：serde_ignored 忽略 + warn（不阻止启动），合法字段照常解析
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("typo.toml");
+        std::fs::write(
+            &path,
+            "[bitcask]\nregion_size_mb = 64\nregion_siz_mb = 999\n", // 拼写错误字段
+        )
+        .unwrap();
+        let cfg = PksConfig::load_without_env(&path).expect("未知字段不阻断");
+        assert_eq!(cfg.bitcask.region_size_mb, 64, "合法字段正常生效");
+    }
+
+    #[test]
+    fn validate_default_config_passes() {
+        assert!(PksConfig::default().validate().is_ok(), "默认配置必须合法");
+    }
+}

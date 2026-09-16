@@ -148,6 +148,7 @@ fn test_benchmark_dsqp() {
             order_by: vec![OrderBy {
                 field: "score".into(),
                 direction: SortDirection::Desc,
+                nulls_first: None,
             }],
             pagination: Some(Pagination {
                 offset: 0,

@@ -341,3 +341,28 @@ impl ReplicationCoordinator {
         (applied_count, skipped_uncommitted)
     }
 }
+
+#[cfg(test)]
+mod snapshot_lifecycle_tests {
+    use super::*;
+    use crate::distributed::replication::tests::make_coordinator_single;
+
+    #[test]
+    fn create_snapshot_returns_state() {
+        let coord = make_coordinator_single();
+        let snap = coord.create_snapshot().expect("快照创建");
+        // 空状态机快照：last_included 起步、data 存在（可空）
+        let _ = snap.data;
+        let _ = snap.last_included_index;
+        let _ = snap.last_included_term;
+    }
+
+    #[test]
+    fn create_snapshot_idempotent() {
+        let coord = make_coordinator_single();
+        let s1 = coord.create_snapshot().expect("首次快照");
+        let s2 = coord.create_snapshot().expect("二次快照");
+        // 幂等：不 panic，边界一致（空状态机两次快照同构）
+        assert_eq!(s1.last_included_index, s2.last_included_index);
+    }
+}

@@ -149,3 +149,78 @@ impl DigraIndex {
         self.needs_rebuild
     }
 }
+
+#[cfg(test)]
+mod digra_index_tests {
+    use super::*;
+
+    fn filter(field: &str, low: f64, high: f64) -> RangeFilter {
+        RangeFilter {
+            field: field.into(),
+            low,
+            high,
+        }
+    }
+
+    #[test]
+    fn insert_and_range_search() {
+        let mut idx = DigraIndex::new();
+        idx.insert(1, 10.0, &[2, 3]);
+        idx.insert(2, 20.0, &[1]);
+        idx.insert(3, 30.0, &[]);
+        let mut hits = idx.range_search(&filter("f", 15.0, 25.0));
+        hits.sort_unstable();
+        assert_eq!(hits, vec![2]);
+        let mut all = idx.range_search(&filter("f", 0.0, 100.0));
+        all.sort_unstable();
+        assert_eq!(all, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn bidirectional_adjacency() {
+        // insert(1, neighbors=[2]) → 2 的反向邻接也含 1
+        let mut idx = DigraIndex::new();
+        idx.insert(1, 1.0, &[2]);
+        // 通过 range 全量后 rebuild 验证连通性：不 panic 即可
+        let _ = idx.range_search(&filter("f", 0.0, 10.0));
+    }
+
+    #[test]
+    fn rebuild_for_range_filters_and_sorts() {
+        let mut idx = DigraIndex::new();
+        for (id, v) in [(1u64, 5.0), (2, 15.0), (3, 25.0), (4, 35.0)] {
+            idx.insert(id, v, &[]);
+        }
+        idx.rebuild_for_range(10.0, 30.0);
+        // 重建后范围查仍正确（2、3 在界内）
+        let mut hits = idx.range_search(&filter("f", 10.0, 30.0));
+        hits.sort_unstable();
+        assert_eq!(hits, vec![2, 3]);
+    }
+
+    #[test]
+    fn should_rebuild_after_threshold() {
+        let mut idx = DigraIndex::new();
+        assert!(!idx.should_rebuild());
+        // rebuild_threshold=1000：插入不越阈时不重建
+        for i in 0..10u64 {
+            idx.insert(i, i as f64, &[]);
+        }
+        assert!(!idx.should_rebuild());
+        let _ = idx.rebuild_for_range(0.0, 100.0);
+        // 重建后状态复位（再次不应立即重建）
+        assert!(!idx.should_rebuild());
+    }
+
+    #[test]
+    fn insert_auto_rebuild_no_panic_on_threshold_cross() {
+        // 跨过 rebuild_threshold 触发自动重建路径（B102 空集跳过分支在阈值前）
+        let mut idx = DigraIndex::new();
+        for i in 0..1001u64 {
+            idx.insert(i, (i % 100) as f64, &[]);
+        }
+        // 自动重建完成：全量范围查可达
+        let hits = idx.range_search(&filter("f", 0.0, 1000.0));
+        assert_eq!(hits.len(), 1001);
+    }
+}

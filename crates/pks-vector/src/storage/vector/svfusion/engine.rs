@@ -432,3 +432,84 @@ impl SVFusionEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod engine_tests {
+    use super::*;
+    use crate::storage::vector::svfusion::types::SVFusionConfig;
+
+    fn config(dim: usize) -> SVFusionConfig {
+        SVFusionConfig {
+            dim,
+            gpu_available: false,
+            ssd_available: false,
+            ..SVFusionConfig::default()
+        }
+    }
+
+    #[test]
+    fn new_engine_empty_state() {
+        let e = SVFusionEngine::new(config(8));
+        let s = e.stats();
+        assert_eq!(s.total_queries, 0, "初始统计全零");
+        assert_eq!(e.config().dim, 8);
+        assert!(e.store_info().is_none(), "未 init_store 无磁盘面");
+    }
+
+    #[test]
+    fn insert_accumulates_in_memory() {
+        let mut e = SVFusionEngine::new(config(4));
+        for i in 0..10u64 {
+            e.insert(VectorId::from(i), vec![i as f32; 4]);
+        }
+        // stats 或 vectors 侧应有 10 条（经 search 可见性验证）
+        let hits = e.search(&vec![1.0; 4], 5, 10);
+        assert!(!hits.is_empty(), "插入后可检索");
+    }
+
+    #[test]
+    fn search_ranking_brute_force_exact() {
+        // 内存路径是暴力扫：最近邻必然排第一
+        let mut e = SVFusionEngine::new(config(4));
+        e.insert(1u64, vec![1.0, 0.0, 0.0, 0.0]);
+        e.insert(2u64, vec![0.0, 1.0, 0.0, 0.0]);
+        e.insert(3u64, vec![0.9, 0.1, 0.0, 0.0]);
+        let hits = e.search(&[1.0, 0.0, 0.0, 0.0], 2, 10);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].0, 1u64, "精确最近邻第一");
+        assert_eq!(hits[1].0, 3u64, "次近邻第二");
+    }
+
+    #[test]
+    fn search_nan_query_does_not_poison() {
+        // 🟠-6 对齐：NaN 查询归零处理，不产 NaN 结果
+        let mut e = SVFusionEngine::new(config(4));
+        e.insert(1u64, vec![1.0, 0.0, 0.0, 0.0]);
+        let bad_query = [f32::NAN, 0.0, 0.0, 0.0];
+        let hits = e.search(&bad_query, 5, 10);
+        assert!(hits.iter().all(|(_, d)| d.is_finite()), "结果不得含 NaN：{hits:?}");
+    }
+
+    #[test]
+    fn select_device_thresholds() {
+        // gpu=false 时大候选集走 Disk（ssd=false 时回落 Cpu）
+        let mut e = SVFusionEngine::new(config(4));
+        let small = e.select_device(1);
+        let big = e.select_device(10_000);
+        let _ = (small, big);
+        // 无 GPU/SSD 配置下恒 Cpu
+        assert!(matches!(e.select_device(5), crate::storage::vector::svfusion::types::Device::Cpu));
+    }
+
+    #[test]
+    fn preprocess_zero_norm_guard() {
+        let e = SVFusionEngine::new(config(4));
+        // 全零查询：norm < 1e-10 → 返回零向量（防除零）
+        assert_eq!(e.preprocess(&[0.0; 4]), vec![0.0; 4]);
+        // NaN 查询 → 零向量（🟠-6）
+        assert_eq!(e.preprocess(&[f32::NAN; 4]), vec![0.0; 4]);
+        // 正常查询 → 归一化
+        let out = e.preprocess(&[3.0, 4.0, 0.0, 0.0]);
+        assert!((out[0] - 0.6).abs() < 1e-6 && (out[1] - 0.8).abs() < 1e-6);
+    }
+}

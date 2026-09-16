@@ -15,6 +15,9 @@ pub enum FieldType {
     // 🎯 新增：日期时间类型（P0 优先级）
     /// 日期类型（YYYY-MM-DD）
     Date,
+    /// 时间类型（HH:MM:SS[.ffffff]；存储为当天微秒整型。2026-09-15
+    /// read_csv 时间列提升链——type_detection 语料 TIME 列实锤）
+    Time,
     /// 时间戳类型（支持秒级和毫秒级）
     Timestamp,
 

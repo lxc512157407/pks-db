@@ -70,6 +70,7 @@ jobs:
           - bitcask_table_opseq_fuzz
           - compact_value_fuzz
           - config_toml_fuzz
+          - copy_rewrite_fuzz
           - distributed_parse_fuzz
           - dsqp_json_fuzz
           - entity_schema_fuzz
@@ -157,6 +158,7 @@ jobs:
           - bitcask_table_opseq_fuzz
           - compact_value_fuzz
           - config_toml_fuzz
+          - copy_rewrite_fuzz
           - distributed_parse_fuzz
           - dsqp_json_fuzz
           - entity_schema_fuzz

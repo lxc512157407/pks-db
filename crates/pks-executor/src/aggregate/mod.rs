@@ -236,3 +236,156 @@ impl DsqpExecutor {
         result_data
     }
 }
+
+#[cfg(test)]
+mod aggregate_route_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::{AggregateField, AggregateFunction, AggregateSpec, DsqpRequest};
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "agg".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "cat".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        e.entity_graph.insert("agg".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        // 数据：a 组 v=10,20；b 组 v=5
+        for (i, cat, v) in [(1i64, "a", 10i64), (2, "a", 20), (3, "b", 5)] {
+            let _ = e.storage.replace_binary(
+                "agg",
+                i,
+                &[
+                    pks_common::value::CompactValue::I64(i),
+                    pks_common::value::CompactValue::String(cat.into()),
+                    pks_common::value::CompactValue::I64(v),
+                ],
+            );
+        }
+        e
+    }
+
+    fn agg_req(spec: AggregateSpec) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Aggregate,
+            table: "agg".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            aggregate: Some(spec),
+            ..Default::default()
+        }
+    }
+
+    fn agg(func: AggregateFunction, field: Option<&str>) -> AggregateSpec {
+        AggregateSpec {
+            aggregates: vec![AggregateField {
+                function: func,
+                field: field.map(String::from),
+                alias: None,
+            }],
+            group_by: vec![],
+            having: HashMap::new(),
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    fn first_val(resp: &crate::protocol::DsqpResponse) -> serde_json::Value {
+        // 聚合响应 data[0] 的第一个数值字段
+        let row = &resp.data[0];
+        row.values()
+            .next()
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
+    }
+
+    #[test]
+    fn count_star_fast_path() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e.execute(&agg_req(agg(AggregateFunction::Count, None))).expect("count(*)");
+            assert_eq!(resp.total, Some(1));
+            let s = serde_json::to_string(&resp.data).unwrap();
+            assert!(s.contains('3'), "3 行: {s}");
+        })
+    }
+
+    #[test]
+    fn sum_and_avg_and_min_max() {
+        let e = executor();
+        as_admin(&e, |e| {
+            for (func, expect) in [
+                (AggregateFunction::Sum, "35"),    // 10+20+5
+                (AggregateFunction::Avg, "11.666"), // 35/3
+                (AggregateFunction::Min, "5"),
+                (AggregateFunction::Max, "20"),
+            ] {
+                let resp = e.execute(&agg_req(agg(func, Some("v")))).unwrap_or_else(|_| panic!("{func:?}"));
+                let s = serde_json::to_string(&resp.data).unwrap();
+                assert!(s.contains(expect), "{func:?} 含 {expect}: {s}");
+            }
+        })
+    }
+
+    #[test]
+    fn count_distinct() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&agg_req(agg(AggregateFunction::CountDistinct, Some("cat"))))
+                .expect("count distinct");
+            let s = serde_json::to_string(&resp.data).unwrap();
+            assert!(s.contains('2'), "a/b 两 distinct: {s}");
+        })
+    }
+
+    #[test]
+    fn group_by_cat() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut spec = agg(AggregateFunction::Sum, Some("v"));
+            spec.group_by = vec!["cat".into()];
+            let resp = e.execute(&agg_req(spec)).expect("group by");
+            // a=30, b=5 → 2 组
+            let s = serde_json::to_string(&resp.data).unwrap();
+            assert!(s.contains("30") && s.contains("5") && s.contains("a") && s.contains("b"), "{s}");
+        })
+    }
+
+    #[test]
+    fn missing_spec_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut r = agg_req(agg(AggregateFunction::Count, None));
+            r.aggregate = None;
+            let err = e.execute(&r).unwrap_err();
+            assert!(err.to_string().contains("aggregate spec"), "{err}");
+        })
+    }
+}

@@ -13,6 +13,12 @@ pks-protocol = { path = "../pks-protocol" }
 pks-sql-compat = { path = "../pks-sql-compat", optional = true }
 pks-obs = { path = "../pks-obs" }
 pks-auth = { path = "../pks-auth" }
+# read_csv UDTF 的 nullstr 选项（NULL 'str' → with_null_regex ^str$）
+regex = "1"
+# read_csv UDTF 的 .gz 压缩文件直读（compression_flag 语料实锤）
+flate2 = "1"
+# normalize_names 列名规范化：上标/变音 NFKD 分解（normalize_names_6 语料）
+unicode-normalization = "0.1"
 # copy_engine 迁移数据 SM4 加密（crypto-gm 门控；plan34 拆分时转发漏配——20260825 审计 🔴-1b）
 pks-crypto = { path = "../pks-crypto", optional = true }
 

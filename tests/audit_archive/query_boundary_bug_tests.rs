@@ -84,6 +84,7 @@ fn sort_correctness() {
             order_by: vec![OrderBy {
                 field: "v".to_string(),
                 direction: pks_db::protocol::SortDirection::Asc,
+                nulls_first: None,
             }],
             ..Default::default()
         })
@@ -110,6 +111,7 @@ fn sort_desc_correctness() {
             order_by: vec![OrderBy {
                 field: "v".to_string(),
                 direction: pks_db::protocol::SortDirection::Desc,
+                nulls_first: None,
             }],
             ..Default::default()
         })
@@ -230,6 +232,7 @@ fn limit_offset_combination() {
             order_by: vec![OrderBy {
                 field: "id".to_string(),
                 direction: pks_db::protocol::SortDirection::Asc,
+                nulls_first: None,
             }],
             ..Default::default()
         })
@@ -253,6 +256,7 @@ fn sort_by_nonexistent_field() {
         order_by: vec![OrderBy {
             field: "nonexistent".to_string(),
             direction: pks_db::protocol::SortDirection::Asc,
+            nulls_first: None,
         }],
         ..Default::default()
     });

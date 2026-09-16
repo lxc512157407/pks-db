@@ -183,3 +183,43 @@ impl DsqpExecutor {
         }))
     }
 }
+
+#[cfg(test)]
+mod actuate_helpers_unit_tests {
+    use super::*;
+
+    #[test]
+    fn now_secs_monotonic_nonzero() {
+        let t1 = now_secs();
+        assert!(t1 > 1_700_000_000, "Unix 秒量级: {t1}");
+        std::thread::sleep(std::time::Duration::from_millis(1050));
+        let t2 = now_secs();
+        assert!(t2 >= t1, "单调不减");
+    }
+
+    #[test]
+    fn parse_http_url_variants() {
+        // host:port/path 全形态
+        assert_eq!(
+            parse_http_url("http://api.example.com:8080/hooks/x"),
+            Some(("api.example.com".into(), 8080, "/hooks/x".into()))
+        );
+        // 无端口默认 80
+        assert_eq!(
+            parse_http_url("http://api.example.com/hook"),
+            Some(("api.example.com".into(), 80, "/hook".into()))
+        );
+        // 无路径默认 /
+        assert_eq!(
+            parse_http_url("http://api.example.com:9000"),
+            Some(("api.example.com".into(), 9000, "/".into()))
+        );
+        // 非 http 前缀 → None
+        assert_eq!(parse_http_url("https://x.com/"), None);
+        assert_eq!(parse_http_url("ftp://x.com/"), None);
+        // 空 host → None
+        assert_eq!(parse_http_url("http://:8080/x"), None);
+        // 非数字端口 → None
+        assert_eq!(parse_http_url("http://h.com:abc/x"), None);
+    }
+}

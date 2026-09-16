@@ -207,3 +207,104 @@ pub(super) fn execute_revoke_intent_label(
 }
 
 // ── DsqpExecutor 入口 ────────────────────────────────────────────────
+
+#[cfg(test)]
+mod intent_policy_action_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn storage() -> Arc<dyn crate::storage::pks_backend::StorageBackend> {
+        Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        )
+    }
+
+    #[test]
+    fn get_policy_missing_table_rejected() {
+        let s = storage();
+        let err = execute_get_intent_policy(&s, &serde_json::json!({})).unwrap_err();
+        assert!(err.to_string().contains("table"), "{err}");
+    }
+
+    #[test]
+    fn get_policy_on_unconfigured_table_returns_none() {
+        let s = storage();
+        let resp = execute_get_intent_policy(&s, &serde_json::json!({"table": "t1"})).unwrap();
+        assert_eq!(resp.status, "success");
+        // 未配置策略 → policy 为 null（data 内含 table 键）
+        let d = &resp.data[0];
+        assert!(d.contains_key("table"));
+    }
+
+    #[test]
+    fn set_then_get_policy_roundtrip() {
+        let s = storage();
+        let set = execute_set_intent_policy(
+            &s,
+            &serde_json::json!({
+                "table": "rt",
+                "policy": {"intent_labels": ["ops_deploy"], "governance_mode": "observe"}
+            }),
+        )
+        .unwrap();
+        assert_eq!(set.status, "success");
+
+        let get = execute_get_intent_policy(&s, &serde_json::json!({"table": "rt"})).unwrap();
+        let policy = get.data[0].get("policy").cloned().unwrap_or_default();
+        let labels = policy.get("intent_labels").cloned().unwrap_or_default();
+        let s = labels.to_string();
+        assert!(s.contains("ops_deploy"), "set 后 get 读回标签: {s}");
+    }
+
+    #[test]
+    fn set_policy_missing_fields_rejected() {
+        let s = storage();
+        let err = execute_set_intent_policy(&s, &serde_json::json!({"table": "t"})).unwrap_err();
+        assert!(err.to_string().contains("policy"), "{err}");
+        let err = execute_set_intent_policy(&s, &serde_json::json!({"policy": {}})).unwrap_err();
+        assert!(err.to_string().contains("table"), "{err}");
+    }
+
+    #[test]
+    fn add_label_string_and_object_forms() {
+        let s = storage();
+        // spec §2.10 双形态：字符串 / {label_id, description}
+        let r1 = execute_add_intent_label(&s, &serde_json::json!({
+            "table": "lb", "label": "backup_ok"
+        }))
+        .unwrap();
+        assert_eq!(r1.status, "success");
+        let r2 = execute_add_intent_label(&s, &serde_json::json!({
+            "table": "lb", "label": {"label_id": "deploy_v2", "description": "发布"}
+        }))
+        .unwrap();
+        assert_eq!(r2.status, "success");
+    }
+
+    #[test]
+    fn add_label_invalid_pattern_rejected() {
+        let s = storage();
+        // 违反 ^[a-z][a-z0-9_]*$ 的形态全拒
+        for bad in ["1abc", "Upper", "has-dash", "空格 x"] {
+            let r = execute_add_intent_label(
+                &s,
+                &serde_json::json!({"table": "lb", "label": bad}),
+            );
+            assert!(r.is_err(), "非法标签 {bad:?} 必拒");
+        }
+    }
+
+    #[test]
+    fn add_label_missing_rejected() {
+        let s = storage();
+        let err = execute_add_intent_label(&s, &serde_json::json!({"table": "t"})).unwrap_err();
+        assert!(err.to_string().contains("label"), "{err}");
+        // 对象形态缺 label_id 同拒
+        let err = execute_add_intent_label(
+            &s,
+            &serde_json::json!({"table": "t", "label": {"description": "no id"}}),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("label_id"), "{err}");
+    }
+}

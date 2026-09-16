@@ -323,3 +323,61 @@ impl IncrementalCheckpoint {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod incremental_checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn mark_and_query_dirty_blocks() {
+        let cp = IncrementalCheckpoint::new();
+        assert_eq!(cp.dirty_count(), 0);
+        assert!(cp.dirty_blocks().is_empty());
+        cp.mark_block_dirty(3);
+        cp.mark_block_dirty(7);
+        cp.mark_block_dirty(3); // 幂等
+        assert_eq!(cp.dirty_count(), 2, "重复标记不重复计数");
+        let mut blocks = cp.dirty_blocks();
+        blocks.sort_unstable();
+        assert_eq!(blocks, vec![3, 7]);
+    }
+
+    #[test]
+    fn mark_all_dirty() {
+        let cp = IncrementalCheckpoint::new();
+        cp.mark_all_dirty(10);
+        assert_eq!(cp.dirty_count(), 10);
+        let mut blocks = cp.dirty_blocks();
+        blocks.sort_unstable();
+        assert_eq!(blocks, (0..10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn merge_threshold_trigger() {
+        let cp = IncrementalCheckpoint::new().with_merge_threshold(3);
+        cp.mark_block_dirty(0);
+        cp.mark_block_dirty(1);
+        assert!(!cp.should_merge(), "2 < 3 不合并");
+        cp.mark_block_dirty(2);
+        assert!(cp.should_merge(), "3 >= 3 触发合并");
+    }
+
+    #[test]
+    fn reset_clears_all() {
+        let cp = IncrementalCheckpoint::new();
+        cp.mark_all_dirty(100);
+        assert_eq!(cp.dirty_count(), 100);
+        cp.reset();
+        assert_eq!(cp.dirty_count(), 0);
+        assert!(!cp.should_merge());
+    }
+
+    #[test]
+    fn default_threshold_is_64() {
+        let cp = IncrementalCheckpoint::new();
+        cp.mark_all_dirty(63);
+        assert!(!cp.should_merge(), "63 < 64");
+        cp.mark_block_dirty(100);
+        assert!(cp.should_merge(), "64 >= 64");
+    }
+}

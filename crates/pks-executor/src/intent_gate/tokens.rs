@@ -307,3 +307,122 @@ fn sha256_hex(data: &[u8]) -> String {
     s
 }
 
+
+#[cfg(test)]
+mod token_registry_tests {
+    use super::*;
+
+    fn registry() -> ConfirmTokenRegistry {
+        ConfirmTokenRegistry::new(300, 128)
+    }
+
+    #[test]
+    fn issue_and_consume_roundtrip() {
+        let r = registry();
+        let (token, _) = r.issue("alice", "fp1", json!({"rows": 10}));
+        assert!(token.starts_with("ctk_"), "token 前缀: {token}");
+        assert_eq!(
+            r.consume(&token, "alice", "fp1"),
+            ConsumeResult::Consumed,
+            "首发指纹同主体消费成功"
+        );
+        // 一次性：二次消费 AlreadyConsumed
+        assert_eq!(
+            r.consume(&token, "alice", "fp1"),
+            ConsumeResult::Rejected(TokenRejectReason::AlreadyConsumed)
+        );
+    }
+
+    #[test]
+    fn consume_fingerprint_mismatch_rejected() {
+        let r = registry();
+        let (token, _) = r.issue("alice", "fp1", Value::Null);
+        assert_eq!(
+            r.consume(&token, "alice", "fp2"),
+            ConsumeResult::Rejected(TokenRejectReason::FingerprintMismatch)
+        );
+    }
+
+    #[test]
+    fn consume_cross_subject_rejected() {
+        let r = registry();
+        let (token, _) = r.issue("alice", "fp1", Value::Null);
+        assert_eq!(
+            r.consume(&token, "bob", "fp1"),
+            ConsumeResult::Rejected(TokenRejectReason::CrossSubject)
+        );
+    }
+
+    #[test]
+    fn consume_unknown_token_rejected() {
+        let r = registry();
+        assert_eq!(
+            r.consume("ctk_nonexistent", "alice", "fp"),
+            ConsumeResult::Rejected(TokenRejectReason::Unknown)
+        );
+    }
+
+    #[test]
+    fn ttl_expiry_rejected() {
+        // TTL 下限 clamp 到 1 秒（new 的 ttl_secs.max(1) 防呆）——等待过期
+        let r = ConfirmTokenRegistry::new(1, 16);
+        assert_eq!(r.ttl_secs(), 1);
+        let (token, _) = r.issue("alice", "fp", Value::Null);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(
+            r.consume(&token, "alice", "fp"),
+            ConsumeResult::Rejected(TokenRejectReason::Expired),
+            "过期 token 拒（清扫后归因 Expired 而非 Unknown）"
+        );
+    }
+
+    #[test]
+    fn invalidate_makes_token_unknown() {
+        let r = registry();
+        let (token, _) = r.issue("alice", "fp", Value::Null);
+        r.invalidate(&token);
+        assert_eq!(
+            r.consume(&token, "alice", "fp"),
+            ConsumeResult::Rejected(TokenRejectReason::Unknown)
+        );
+    }
+
+    #[test]
+    fn impact_snapshot_and_issued_at_visibility() {
+        let r = registry();
+        let (token, _) = r.issue("alice", "fp", json!({"rows": 42}));
+        // 同主体可见
+        let snap = r.impact_snapshot(&token, "alice").unwrap();
+        assert_eq!(snap["rows"], json!(42));
+        assert!(r.issued_at_unix_of(&token, "alice").is_some());
+        // 跨主体不可见
+        assert!(r.impact_snapshot(&token, "bob").is_none());
+        assert!(r.issued_at_unix_of(&token, "bob").is_none());
+        // 消费后快照不可见（TOCTOU 基线随消费失效）
+        let _ = r.consume(&token, "alice", "fp");
+        assert!(r.impact_snapshot(&token, "alice").is_none());
+    }
+
+    #[test]
+    fn soft_cap_evicts_oldest() {
+        let r = ConfirmTokenRegistry::new(300, 3);
+        let (t1, _) = r.issue("s", "fp1", Value::Null);
+        let _ = r.issue("s", "fp2", Value::Null);
+        let _ = r.issue("s", "fp3", Value::Null);
+        let _ = r.issue("s", "fp4", Value::Null); // 触发淘汰最旧（t1）
+        assert_eq!(
+            r.consume(&t1, "s", "fp1"),
+            ConsumeResult::Rejected(TokenRejectReason::Unknown),
+            "软上限淘汰最旧 token"
+        );
+    }
+
+    #[test]
+    fn reject_reason_strings() {
+        assert_eq!(TokenRejectReason::FingerprintMismatch.as_str(), "fingerprint_mismatch");
+        assert_eq!(TokenRejectReason::AlreadyConsumed.as_str(), "already_consumed");
+        assert_eq!(TokenRejectReason::Expired.as_str(), "expired");
+        assert_eq!(TokenRejectReason::CrossSubject.as_str(), "cross_subject");
+        assert_eq!(TokenRejectReason::Unknown.as_str(), "unknown");
+    }
+}

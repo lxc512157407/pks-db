@@ -224,3 +224,96 @@ pub fn delete_entity_schema(persist_dir: &Option<std::path::PathBuf>, table: &st
     }
     // NotFound 不报错，因为不存在文件也算"已删除"
 }
+
+#[cfg(test)]
+mod entity_persist_tests {
+    use super::*;
+    use crate::entity::FieldDef;
+    use pks_common::entity::FieldType;
+    use std::sync::Arc;
+
+    fn graph_with(table: &str) -> Arc<DashMap<String, EntityDef>> {
+        let g = Arc::new(DashMap::new());
+        g.insert(
+            table.into(),
+            EntityDef {
+                table_name: table.into(),
+                fields: vec![FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        g
+    }
+
+    #[test]
+    fn save_none_dir_is_noop() {
+        let g = graph_with("t");
+        assert!(save_entity_graph(&None, &g).is_ok(), "None 持久目录跳过");
+    }
+
+    #[test]
+    fn save_load_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = graph_with("rt_table");
+        let p = Some(dir.path().to_path_buf());
+        save_entity_graph(&p, &g).unwrap();
+        assert!(dir.path().join("schemas").join("entity_graph.json").exists());
+
+        // load 填充既有 graph（3 参：dir + entity_graph + relation_graph）
+        let empty_graph = Arc::new(DashMap::new());
+        let rel = Arc::new(RelationGraph::new());
+        load_entity_graph(&p, &empty_graph, &rel).unwrap();
+        assert!(empty_graph.contains_key("rt_table"), "往返读回表定义");
+    }
+
+    #[test]
+    fn load_missing_dir_keeps_graph_empty() {
+        let ghost = Some(std::path::PathBuf::from("Z:/definitely/not/exist"));
+        let empty_graph = Arc::new(DashMap::new());
+        let rel = Arc::new(RelationGraph::new());
+        load_entity_graph(&ghost, &empty_graph, &rel).unwrap();
+        assert!(empty_graph.is_empty(), "缺目录空图不报错");
+    }
+
+    #[test]
+    fn clear_and_delete_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = graph_with("cd_table");
+        let p = Some(dir.path().to_path_buf());
+        save_entity_graph(&p, &g).unwrap();
+        // ⚠️ 语义裂缝锁定（登记台账 疑点 #9）：save/load 走
+        // schemas/entity_graph.json 单文件快照，delete 删 per-table 文件
+        // （schemas/cd_table.json）——两者路径不相交，delete 后 load 仍读回。
+        // delete_entity_schema 当前无生产调用方（仅测试引用），裂缝无实际影响。
+        delete_entity_schema(&p, "cd_table");
+        let empty_graph = Arc::new(DashMap::new());
+        let rel = Arc::new(RelationGraph::new());
+        load_entity_graph(&p, &empty_graph, &rel).unwrap();
+        assert!(empty_graph.contains_key("cd_table"), "疑点#9：快照模式下 delete 不影响 load（当前行为锁）");
+        // clear 全部
+        save_entity_graph(&p, &g).unwrap();
+        clear_entity_schemas(&p);
+        let g2 = Arc::new(DashMap::new());
+        load_entity_graph(&p, &g2, &Arc::new(RelationGraph::new())).unwrap();
+        assert!(!g2.contains_key("cd_table"), "清空后不读回");
+    }
+
+    #[test]
+    fn clear_none_dir_noop() {
+        clear_entity_schemas(&None);
+        delete_entity_schema(&None, "any");
+    }
+
+    #[test]
+    fn delete_schema_path_traversal_guarded() {
+        // 路径穿越形态被安全校验拦截（warn + no-op，不 panic）
+        for bad in ["../etc", "a/b", "a\\b", "..", ""] {
+            delete_entity_schema(&Some(std::path::PathBuf::from(".")), bad);
+        }
+    }
+}

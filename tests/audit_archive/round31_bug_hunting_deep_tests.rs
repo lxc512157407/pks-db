@@ -586,6 +586,7 @@ fn bug_hunt_sort_stability() {
         order_by: vec![OrderBy {
             field: "status".to_string(),
             direction: SortDirection::Asc,
+            nulls_first: None,
         }],
         ..Default::default()
     };

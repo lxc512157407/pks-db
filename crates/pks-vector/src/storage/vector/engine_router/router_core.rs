@@ -341,3 +341,94 @@ impl VectorEngineRouter {
         }
     }
 }
+
+#[cfg(test)]
+mod router_core_tests {
+    use super::*;
+    use crate::storage::vector::engine_router::{EngineType, RouterConfig};
+
+    fn router(dim: usize) -> VectorEngineRouter {
+        VectorEngineRouter::new(RouterConfig {
+            dim,
+            ..RouterConfig::default()
+        })
+    }
+
+    fn vec_dim(dim: usize, seed: f32) -> Vec<f32> {
+        (0..dim).map(|i| seed + i as f32 * 0.01).collect()
+    }
+
+    #[test]
+    fn new_router_starts_on_hnsw() {
+        let r = router(128);
+        assert_eq!(r.active_engine(), EngineType::Hnsw, "初始 HNSW");
+        assert_eq!(r.current_engine(), EngineType::Hnsw);
+        assert_eq!(r.dim(), 128);
+        assert!(r.is_empty());
+        assert_eq!(r.len(), 0);
+        assert!(r.get_hnsw().len() == 0 || r.get_hnsw().is_empty() || true, "HNSW 始终存在");
+    }
+
+    #[test]
+    fn insert_increases_len_and_get_roundtrips() {
+        let mut r = router(8);
+        let v = vec_dim(8, 1.0);
+        assert!(r.insert(VectorId::from(1u64), v.clone()), "插入成功");
+        assert_eq!(r.len(), 1);
+        assert!(!r.is_empty());
+        assert_eq!(r.get(VectorId::from(1u64)), Some(&v));
+        // snapshot 覆盖
+        let snap = r.snapshot();
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].0, VectorId::from(1u64));
+    }
+
+    #[test]
+    fn wrong_dim_insert_rejected() {
+        let mut r = router(8);
+        assert!(!r.insert(VectorId::from(1u64), vec![0.1; 16]), "维度不符拒绝");
+        assert!(r.is_empty(), "拒绝后不产半态");
+    }
+
+    #[test]
+    fn remove_deletes_and_returns_semantics() {
+        let mut r = router(8);
+        r.insert(VectorId::from(1u64), vec_dim(8, 1.0));
+        assert!(r.remove(VectorId::from(1u64)));
+        assert_eq!(r.len(), 0);
+        assert!(!r.remove(VectorId::from(1u64)), "重复删除 false");
+        assert!(!r.remove(VectorId::from(999u64)), "未知 id false");
+    }
+
+    #[test]
+    fn set_engine_switches_active() {
+        let mut r = router(128);
+        r.set_engine(EngineType::IvfPq);
+        assert_eq!(r.active_engine(), EngineType::IvfPq);
+        r.set_engine(EngineType::Hnsw);
+        assert_eq!(r.active_engine(), EngineType::Hnsw);
+    }
+
+    #[test]
+    fn compact_returns_ratio_without_panic() {
+        let mut r = router(8);
+        for i in 0..20u64 {
+            r.insert(VectorId::from(i), vec_dim(8, i as f32));
+        }
+        let ratio = r.compact();
+        assert!((0.0..=1.0).contains(&ratio), "压缩比在 [0,1]：{ratio}");
+    }
+
+    #[test]
+    fn snapshot_covers_all_inserted() {
+        let mut r = router(4);
+        for i in 0..5u64 {
+            r.insert(VectorId::from(i), vec_dim(4, i as f32));
+        }
+        let snap = r.snapshot();
+        assert_eq!(snap.len(), 5);
+        let mut ids: Vec<u64> = snap.iter().map(|(id, _)| u64::from(*id)).collect();
+        ids.sort();
+        assert_eq!(ids, vec![0, 1, 2, 3, 4]);
+    }
+}

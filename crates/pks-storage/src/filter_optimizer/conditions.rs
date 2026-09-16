@@ -171,3 +171,115 @@ impl FilterGroup {
         self
     }
 }
+
+#[cfg(test)]
+mod condition_tests {
+    use super::*;
+    use crate::columnar_store::ColumnValue as CV;
+
+    #[test]
+    fn field_accessor_all_variants() {
+        let cases: Vec<FilterCondition> = vec![
+            FilterCondition::Eq { field: "f".into(), value: CV::I64(1) },
+            FilterCondition::Gt { field: "f".into(), value: CV::I64(1) },
+            FilterCondition::Gte { field: "f".into(), value: CV::I64(1) },
+            FilterCondition::Lt { field: "f".into(), value: CV::I64(1) },
+            FilterCondition::Lte { field: "f".into(), value: CV::I64(1) },
+            FilterCondition::Between { field: "f".into(), low: CV::I64(0), high: CV::I64(9) },
+            FilterCondition::Contains { field: "f".into(), pattern: "x".into() },
+        ];
+        for c in &cases {
+            assert_eq!(c.field(), "f");
+        }
+        assert!(cases[0].is_equality());
+        assert!(!cases[1].is_equality());
+    }
+
+    #[test]
+    fn is_range_classification() {
+        let eq = FilterCondition::Eq { field: "f".into(), value: CV::I64(1) };
+        let gt = FilterCondition::Gt { field: "f".into(), value: CV::I64(1) };
+        let between = FilterCondition::Between { field: "f".into(), low: CV::I64(0), high: CV::I64(9) };
+        let contains = FilterCondition::Contains { field: "f".into(), pattern: "p".into() };
+        assert!(!eq.is_range() && !contains.is_range());
+        assert!(gt.is_range() && between.is_range());
+    }
+
+    #[test]
+    fn numeric_range_integer_bounds() {
+        // Gt 10 → [11, MAX]（开转闭）
+        let gt = FilterCondition::Gt { field: "f".into(), value: CV::I64(10) };
+        assert_eq!(gt.numeric_range(), Some((11, i64::MAX)));
+        // Gte 10 → [10, MAX]
+        let gte = FilterCondition::Gte { field: "f".into(), value: CV::I64(10) };
+        assert_eq!(gte.numeric_range(), Some((10, i64::MAX)));
+        // Lt 20 → [MIN, 19]
+        let lt = FilterCondition::Lt { field: "f".into(), value: CV::I64(20) };
+        assert_eq!(lt.numeric_range(), Some((i64::MIN, 19)));
+        // Lte 20 → [MIN, 20]
+        let lte = FilterCondition::Lte { field: "f".into(), value: CV::I64(20) };
+        assert_eq!(lte.numeric_range(), Some((i64::MIN, 20)));
+        // Between [3, 8]
+        let bt = FilterCondition::Between { field: "f".into(), low: CV::I64(3), high: CV::I64(8) };
+        assert_eq!(bt.numeric_range(), Some((3, 8)));
+    }
+
+    #[test]
+    fn numeric_range_float_fallback() {
+        // F64 的 as_i64() 走 as 截断（9.7→9, 9.2→9），H63 的 f64 fallback
+        // 分支只服务 as_i64 失败的类型（Str 等）——按产品真实语义断言：
+        let gt = FilterCondition::Gt { field: "f".into(), value: CV::F64(9.7) };
+        // as_i64=9, checked_add(1) = 10
+        assert_eq!(gt.numeric_range(), Some((10, i64::MAX)));
+        let gte = FilterCondition::Gte { field: "f".into(), value: CV::F64(9.2) };
+        // as_i64=9，保守下界 9（floor 语义，剪枝安全）
+        assert_eq!(gte.numeric_range(), Some((9, i64::MAX)));
+        let lt = FilterCondition::Lt { field: "f".into(), value: CV::F64(20.3) };
+        // as_i64=20, checked_sub(1) = 19
+        assert_eq!(lt.numeric_range(), Some((i64::MIN, 19)));
+        let lte = FilterCondition::Lte { field: "f".into(), value: CV::F64(20.9) };
+        // as_i64=20
+        assert_eq!(lte.numeric_range(), Some((i64::MIN, 20)));
+    }
+
+    #[test]
+    fn numeric_range_string_f64_fallback() {
+        // 真·H63 fallback：Str 数值走 as_i64 失败（非整数字符串）→ as_f64 截断
+        let gte = FilterCondition::Gte { field: "f".into(), value: CV::Str("9.2".into()) };
+        // parse::<i64>("9.2") 失败 → as_f64=9.2 → ceil=10
+        assert_eq!(gte.numeric_range(), Some((10, i64::MAX)));
+        let gt = FilterCondition::Gt { field: "f".into(), value: CV::Str("9.7".into()) };
+        // as_f64=9.7 → floor+1 = 10
+        assert_eq!(gt.numeric_range(), Some((10, i64::MAX)));
+    }
+
+    #[test]
+    fn numeric_range_invalid_variants_none() {
+        // Eq/Contains 无范围语义 → None
+        let eq = FilterCondition::Eq { field: "f".into(), value: CV::I64(1) };
+        assert_eq!(eq.numeric_range(), None);
+        let ct = FilterCondition::Contains { field: "f".into(), pattern: "p".into() };
+        assert_eq!(ct.numeric_range(), None);
+        // 倒挂区间 low > high → None
+        let bt = FilterCondition::Between { field: "f".into(), low: CV::I64(9), high: CV::I64(3) };
+        assert_eq!(bt.numeric_range(), None);
+    }
+
+    #[test]
+    fn equality_str_extracts() {
+        let eq = FilterCondition::Eq { field: "f".into(), value: CV::Str("hello".into()) };
+        assert_eq!(eq.equality_str(), Some("hello"));
+        let gt = FilterCondition::Gt { field: "f".into(), value: CV::I64(1) };
+        assert_eq!(gt.equality_str(), None, "非 Eq 条件无字符串等值");
+    }
+
+    #[test]
+    fn filter_group_builder_and() {
+        let g = FilterGroup::eq("id", CV::I64(5))
+            .and(FilterCondition::Gt { field: "age".into(), value: CV::I64(18) });
+        assert_eq!(g.conditions.len(), 2);
+        assert_eq!(g.conditions[0].field(), "id");
+        assert_eq!(g.conditions[1].field(), "age");
+        assert!(FilterGroup::new().conditions.is_empty());
+    }
+}

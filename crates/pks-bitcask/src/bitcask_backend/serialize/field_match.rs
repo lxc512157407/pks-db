@@ -224,3 +224,38 @@ fn eval_v3_typed(
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod field_match_json_tests {
+    use super::*;
+    use pks_common::value::CompactValue;
+
+    /// JSON 编码行（raw_field_matches_json 的 extract_field_from_json 面向 JSON 字节）
+    fn json_row(pairs: &[(&str, serde_json::Value)]) -> Vec<u8> {
+        let map: serde_json::Map<String, serde_json::Value> =
+            pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+        serde_json::to_vec(&serde_json::Value::Object(map)).unwrap()
+    }
+
+    #[test]
+    fn json_eq_match_and_miss() {
+        let data = json_row(&[("id", serde_json::json!(42))]);
+        assert!(raw_field_matches_json(&data, "id", &CompactValue::I64(42), &FilterOp::Eq(serde_json::json!(42))));
+        assert!(!raw_field_matches_json(&data, "id", &CompactValue::I64(43), &FilterOp::Eq(serde_json::json!(43))));
+    }
+
+    #[test]
+    fn json_compare_ordering() {
+        let data = json_row(&[("v", serde_json::json!(10))]);
+        assert!(raw_field_matches_json(&data, "v", &CompactValue::I64(5), &FilterOp::Gt(5.0)));
+        assert!(raw_field_matches_json(&data, "v", &CompactValue::I64(20), &FilterOp::Lt(20.0)));
+        assert!(raw_field_matches_json(&data, "v", &CompactValue::I64(10), &FilterOp::Gt(5.0)));
+    }
+
+    #[test]
+    fn missing_field_false() {
+        let data = json_row(&[("only", serde_json::json!(1))]);
+        // 字段不存在 → false（extract None 分支）
+        assert!(!raw_field_matches_json(&data, "ghost", &CompactValue::I64(1), &FilterOp::Eq(serde_json::json!(1))));
+    }
+}

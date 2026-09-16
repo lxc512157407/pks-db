@@ -5,7 +5,7 @@ use crate::storage::pks_backend::StorageBackend;
 use crate::storage::wal::WalOpType;
 use crate::storage::wal::{TxnId, WalEntry, WalLsn};
 
-fn make_coordinator_single() -> ReplicationCoordinator {
+pub(crate) fn make_coordinator_single() -> ReplicationCoordinator {
     let config = ClusterConfig::single_node();
     let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
     // 注意：这里用 PksDbStateMachine，但需要一个真实的 storage
@@ -585,4 +585,53 @@ fn crash_recovery_keeps_system_operations_txn_id_zero() {
     let applied = coord2.recover_from_log_store();
     // txn_id=0 不过滤，3 条全部 Apply
     assert_eq!(applied, 3, "txn_id=0 的系统操作不应被过滤");
+}
+
+// ============================================================================
+// 覆盖率补充：访问器与成员变更提案路径
+// ============================================================================
+
+#[test]
+fn accessors_report_initial_state() {
+    let coord = make_coordinator_single();
+    assert_eq!(coord.current_term(), 0);
+    assert_eq!(coord.commit_index(), 0);
+    // 单节点集群启动即 Leader
+    assert!(coord.is_leader());
+}
+
+#[test]
+fn propose_add_remove_node_on_single_node() {
+    use std::net::SocketAddr;
+    let coord = make_coordinator_single();
+    let node = crate::distributed::types::NodeAddr {
+        id: NodeId::new(99),
+        rpc_addr: "127.0.0.1:8080".parse::<SocketAddr>().unwrap(),
+        internal_addr: None,
+        rack_id: None,
+    };
+    // 单节点 Leader：提案应被接受（进入日志），具体共识走 Passthrough
+    let _ = coord.propose_add_node(node.clone());
+    let _ = coord.propose_remove_node(node.id);
+    // 无 panic + 角色不变即通过（深度共识断言由集成测试承担）
+    assert!(coord.is_leader());
+}
+
+#[test]
+fn persist_state_without_store_is_noop() {
+    // 无 log_store 构造 → persist_state 直接返回（None 分支）
+    let coord = make_coordinator_single();
+    coord.persist_state();
+}
+
+#[test]
+fn recover_log_entries_without_store_empty() {
+    let coord = make_coordinator_single();
+    assert!(coord.recover_log_entries().is_empty(), "无持久化时恢复为空");
+}
+
+#[test]
+fn shard_id_accessor_default_zero() {
+    let coord = make_coordinator_single();
+    assert_eq!(coord.shard_id().0, 0, "默认 shard=0");
 }

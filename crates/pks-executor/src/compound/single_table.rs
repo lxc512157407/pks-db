@@ -351,3 +351,166 @@ impl DsqpExecutor {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod single_table_compound_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::{DsqpRequest, OrderBy, SortDirection};
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    /// 数据集：id 1..=5，val = id*10（1:10 2:20 3:30 4:40 5:50）
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "nums".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "val".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        e.entity_graph.insert("nums".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        for i in 1..=5i64 {
+            let _ = e.storage.replace_binary(
+                "nums",
+                i,
+                &[
+                    pks_common::value::CompactValue::I64(i),
+                    pks_common::value::CompactValue::I64(i * 10),
+                ],
+            );
+        }
+        e
+    }
+
+    fn creq(filters: HashMap<String, Value>, order_by: Vec<OrderBy>) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "nums".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            filters,
+            order_by,
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    fn ids(resp: &crate::protocol::DsqpResponse) -> Vec<i64> {
+        let mut v: Vec<i64> = resp
+            .data
+            .iter()
+            .filter_map(|r| r.get("id").and_then(|x| x.as_i64()))
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn pure_or_union_semantics() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let f = HashMap::from([("$or".to_string(), json!([{"id": 1}, {"id": 4}]))]);
+            let resp = e.execute(&creq(f, vec![])).unwrap();
+            assert_eq!(ids(&resp), vec![1, 4], "纯 $or 并集");
+        })
+    }
+
+    #[test]
+    fn or_with_not_exclusion() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut f = HashMap::new();
+            f.insert("$or".to_string(), json!([{"id": 1}, {"id": 2}, {"id": 3}]));
+            f.insert("$not".to_string(), json!({"id": 2}));
+            let resp = e.execute(&creq(f, vec![])).unwrap();
+            // ⚠️ 疑点 #10（台账登记）：$or 为并集补偿语义（apply_compound_or
+            // 把 $or 匹配但不在结果集的行加回），apply 顺序 not→nor→and→or
+            // 使 $or 恒赢——$not 排除 id=2 后 $or 把 2 加回。与 Mongo 同层
+            // 隐含 AND（结果应为 {1,3}）不同，属设计取舍，按现行为锁定。
+            assert_eq!(ids(&resp), vec![1, 2, 3, 4, 5], "$or 并集补偿恒赢（疑点#10 现行为锁）");
+        })
+    }
+
+    #[test]
+    fn nor_complement_semantics() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let f = HashMap::from([("$nor".to_string(), json!([{"id": 1}, {"id": 2}]))]);
+            let resp = e.execute(&creq(f, vec![])).unwrap();
+            assert_eq!(ids(&resp), vec![3, 4, 5], "$nor 补集（非 1 且非 2）");
+        })
+    }
+
+    #[test]
+    fn and_with_range_on_second_field() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let f = HashMap::from([(
+                "$and".to_string(),
+                json!([{"id": {"$gte": 2}}, {"val": {"$lt": 40}}]),
+            )]);
+            let resp = e.execute(&creq(f, vec![])).unwrap();
+            assert_eq!(ids(&resp), vec![2, 3], "2≤id 且 val<40");
+        })
+    }
+
+    #[test]
+    fn order_by_desc_applies_after_compound() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let f = HashMap::from([("$or".to_string(), json!([{"id": 2}, {"id": 4}, {"id": 5}]))]);
+            let req = creq(
+                f,
+                vec![OrderBy {
+                    field: "id".into(),
+                    direction: SortDirection::Desc,
+                    nulls_first: None,
+                }],
+            );
+            let resp = e.execute(&req).unwrap();
+            let v: Vec<i64> = resp
+                .data
+                .iter()
+                .filter_map(|r| r.get("id").and_then(|x| x.as_i64()))
+                .collect();
+            assert_eq!(v, vec![5, 4, 2], "降序排列");
+        })
+    }
+
+    #[test]
+    fn simple_filter_with_compound_style_operators() {
+        // stf 路径：表级 filter（非 $ 前缀）+ $and 交集
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut f = HashMap::new();
+            f.insert("nums".to_string(), json!({"id": {"$gte": 3}}));
+            f.insert("$and".to_string(), json!([{"val": {"$ne": 40}}]));
+            let resp = e.execute(&creq(f, vec![])).unwrap();
+            // id≥3 且 val≠40 → 3,5（4 的 val=40 被排除）
+            assert_eq!(ids(&resp), vec![3, 5]);
+        })
+    }
+}

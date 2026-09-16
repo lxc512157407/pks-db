@@ -166,3 +166,59 @@ impl StorageCore for CompressionLayer {
         "compression_layer"
     }
 }
+
+#[cfg(test)]
+mod compress_tests {
+    use super::*;
+
+    #[test]
+    fn noop_roundtrip_identity() {
+        let c = NoopCompressor;
+        let data = b"hello pks-db".to_vec();
+        assert_eq!(c.compress(&data).unwrap(), data);
+        assert_eq!(c.decompress(&data).unwrap(), data);
+        assert_eq!(c.compress(&[]).unwrap(), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn rle_compresses_repetitive_data() {
+        let c = RleCompressor::new();
+        // 300 个 'a'（超过 u8 计数上限，分两段）+ 'b'
+        let mut data = vec![b'a'; 300];
+        data.push(b'b');
+        let compressed = c.compress(&data).unwrap();
+        assert!(compressed.len() < data.len(), "高重复数据显著压缩");
+        assert_eq!(compressed[0], 0x00, "压缩标记");
+        let restored = c.decompress(&compressed).unwrap();
+        assert_eq!(restored, data, "往返一致");
+    }
+
+    #[test]
+    fn rle_incompressible_falls_back_to_raw() {
+        let c = RleCompressor::new();
+        // 无重复数据压缩后必膨胀 → 0xFF 未压缩回退
+        let data = b"abcdefghijklmnopqrstuvwxyz".to_vec();
+        let out = c.compress(&data).unwrap();
+        assert_eq!(out[0], 0xFF, "未压缩标记");
+        assert_eq!(c.decompress(&out).unwrap(), data);
+    }
+
+    #[test]
+    fn rle_empty_input() {
+        let c = RleCompressor::new();
+        assert!(c.compress(&[]).unwrap().is_empty());
+        assert!(c.decompress(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rle_run_length_255_boundary() {
+        let c = RleCompressor::new();
+        // 恰好 255 与 256 长度游程（计数 u8 上限切分）
+        let d255 = vec![b'x'; 255];
+        let out = c.compress(&d255).unwrap();
+        assert_eq!(c.decompress(&out).unwrap(), d255);
+        let d256 = vec![b'x'; 256];
+        let out = c.compress(&d256).unwrap();
+        assert_eq!(c.decompress(&out).unwrap(), d256);
+    }
+}

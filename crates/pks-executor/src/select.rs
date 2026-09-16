@@ -262,19 +262,40 @@ impl DsqpExecutor {
             return Ok((gsi_rows, true));
         }
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        // 未引号标识符大小写不敏感（SQL 语义）：translator 产出的列名（非引号
+        // 标识符小写化）与表定义实际列名（CTAS 从外部 schema 保名，可为大写）
+        // 不一致 → scan field_index 精确匹配 miss → 投影列全 NULL（normalize_
+        // names 语料实锤：表列 `A`，SELECT a/SELECT A 双双全 NULL）。对齐到
+        // EntityDef 实际列名（精确优先，miss 时 ignore-case 回退）。
+        let entity_field_names: Option<Vec<String>> =
+            self.get_entity(&req.table).map(|ent| {
+                ent.fields.iter().map(|f| f.name.clone()).collect()
+            });
+        let align_field = |f: &str| -> String {
+            match &entity_field_names {
+                Some(names) if !names.iter().any(|n| n == f) => names
+                    .iter()
+                    .find(|n| n.eq_ignore_ascii_case(f))
+                    .cloned()
+                    .unwrap_or_else(|| f.to_string()),
+                _ => f.to_string(),
+            }
+        };
         // D6：点号项（嵌套路径，如 address.city）不下推存储层——下推按顶层
         // 列名合成会产出 null 列；只下推根字段，嵌套求值在 row_to_map。
         let pushdown_fields: Option<Vec<String>> = field_list.map(|fl| {
             let mut roots: Vec<String> = fl
                 .iter()
                 .filter(|f| !f.contains('.'))
-                .cloned()
+                .map(|f| align_field(f))
                 .collect();
             for f in fl.iter().filter(|f| f.contains('.')) {
-                if let Some(root) = f.split('.').next()
-                    && !roots.iter().any(|r| r == root) {
-                        roots.push(root.to_string());
+                if let Some(root) = f.split('.').next() {
+                    let root = align_field(root);
+                    if !roots.iter().any(|r| r == &root) {
+                        roots.push(root);
                     }
+                }
             }
             roots
         });
@@ -635,7 +656,9 @@ impl DsqpExecutor {
     /// 合并扫描结果与工作集 pending：删除已被本事务 Delete 的行，更新已 Update 的行，
     /// 添加已 Insert 的新行（pending 中不在存储结果里的 Insert/Update 行）。
     /// 首次扫描还会把全部存储行存入快照（防不可重复读 / 幻读）。
-    fn merge_workspace_rows(
+    /// `pub(super)`：update.rs 的 scan_matching_rows 同样需要 read-your-writes 合并
+    /// （显式事务内 UPDATE 匹配同事务 INSERT 的行）。
+    pub(super) fn merge_workspace_rows(
         &self,
         txn_id: &str,
         table: &str,
@@ -651,9 +674,16 @@ impl DsqpExecutor {
 
         // 首次扫描：把存储行存入快照（防不可重复读 / 幻读）。
         // 后续扫描从快照固定行集。
+        // 2026-09-15 修复：or_insert 不覆盖——此前 insert 覆盖式，PK 点查
+        // （workspace_pk_from_storage）建立的首读快照会被后续首次全表扫描
+        // 用存储当前值覆盖（lost_update 场景：T2 点查快照 100，T1 提交 101，
+        // T2 UPDATE 走 merge 首扫覆盖成 101 → OCC 校验 snap==cur 失明）。
+        // 快照语义 = 固定首读值，任何来源的首读都不许被后续读刷新。
         if !tw.scanned {
             for row in &storage_rows {
-                tw.snapshot.insert(row.key, Some(row.clone()));
+                tw.snapshot
+                    .entry(row.key)
+                    .or_insert_with(|| Some(row.clone()));
             }
             tw.scanned = true;
         }
@@ -1069,5 +1099,178 @@ mod filter_optimizer_wiring_tests {
         assert_eq!(candidates.len(), 1);
         // 候选索引 1 对应 sealed[1].region_id = 5
         assert_eq!(sealed[candidates[0]].region_id, 5);
+    }
+}
+
+#[cfg(test)]
+mod select_route_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::{DsqpRequest, OrderBy, Pagination, SortDirection};
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "sel".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        e.entity_graph.insert("sel".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        for i in 1..=5i64 {
+            let _ = e.storage.replace_binary(
+                "sel",
+                i,
+                &[
+                    pks_common::value::CompactValue::I64(i),
+                    pks_common::value::CompactValue::I64(i * 10),
+                ],
+            );
+        }
+        e
+    }
+
+    fn sel_req(filters: HashMap<String, Value>, pagination: Option<Pagination>, order_by: Vec<OrderBy>) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "sel".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            filters,
+            pagination,
+            order_by,
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    fn ids(resp: &crate::protocol::DsqpResponse) -> Vec<i64> {
+        resp.data
+            .iter()
+            .filter_map(|r| r.get("id").and_then(|v| v.as_i64()))
+            .collect()
+    }
+
+    #[test]
+    fn full_scan_returns_all() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e.execute(&sel_req(HashMap::new(), None, vec![])).expect("全表");
+            assert_eq!(resp.total, Some(5));
+        })
+    }
+
+    #[test]
+    fn pk_point_lookup_short_circuit() {
+        // P0 主键点查短路
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&sel_req(HashMap::from([("id".to_string(), json!(3))]), None, vec![]))
+                .expect("点查");
+            assert_eq!(resp.total, Some(1));
+            assert_eq!(ids(&resp), vec![3]);
+        })
+    }
+
+    #[test]
+    fn range_filter_with_operators() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&sel_req(
+                    HashMap::from([("v".to_string(), json!({"$gte": 30, "$lt": 50}))]),
+                    None,
+                    vec![],
+                ))
+                .expect("范围查");
+            assert_eq!(ids(&resp), vec![3, 4], "v∈[30,50)");
+        })
+    }
+
+    #[test]
+    fn pagination_limit_offset() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&sel_req(
+                    HashMap::new(),
+                    Some(Pagination { limit: 2, offset: 2 }),
+                    vec![OrderBy { field: "id".into(), direction: SortDirection::Asc, nulls_first: None }],
+                ))
+                .expect("分页");
+            // id 升序 offset=2 limit=2 → 3,4（total 仍是全量 5）
+            assert_eq!(resp.data.len(), 2);
+            let mut got = ids(&resp);
+            got.sort_unstable();
+            assert_eq!(got, vec![3, 4]);
+        })
+    }
+
+    #[test]
+    fn order_by_desc_full() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&sel_req(
+                    HashMap::new(),
+                    None,
+                    vec![OrderBy { field: "id".into(), direction: SortDirection::Desc, nulls_first: None }],
+                ))
+                .expect("降序");
+            assert_eq!(ids(&resp), vec![5, 4, 3, 2, 1]);
+        })
+    }
+
+    #[test]
+    fn projection_fields_subset() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut r = sel_req(HashMap::new(), None, vec![]);
+            r.fields = HashMap::from([("sel".to_string(), vec!["id".to_string()])]);
+            let resp = e.execute(&r).expect("投影");
+            assert!(!resp.data.is_empty());
+            // 只投影 id：行不含 v
+            assert!(resp.data.iter().all(|row| !row.contains_key("v")), "v 被裁剪");
+        })
+    }
+
+    #[test]
+    fn ne_operator_excludes() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&sel_req(
+                    HashMap::from([("id".to_string(), json!({"$ne": 3}))]),
+                    None,
+                    vec![],
+                ))
+                .expect("$ne");
+            assert_eq!(ids(&resp).len(), 4, "排除 id=3");
+        })
     }
 }

@@ -186,11 +186,12 @@ jobs:
           fi
       - name: Gate 5 性能基线存在
         run: |
-          # 基线演进：duckdb_compare.md（本地未入库，已清理）由 tpch_duckdb_report.md
-          # 系列（TPC-H DuckDB 外部对照，09-06 起）接任——门禁指向现役基线，
+          # 基线演进：duckdb_compare.md（本地未入库，已清理）→ tpch_duckdb_report.md
+          # → tpch_compare_sf10_20260906.md（三方对拍：DuckDB/DataFusion地板/PKS全链，
+          # 09-06 起）。本指向与 AUDIT-SOP §9 门5 行同步（SOP 为权威口径源），
           # 避免重演"门禁写死具体路径随重构腐烂"（plan47 §1 教训的门5 复刻）。
-          test -f benches/reports/tpch_duckdb_report.md || {
-            echo "::error::五债门5：benches/reports/tpch_duckdb_report.md 缺失（性能基线，AUDIT-SOP §9）"
+          test -f benches/reports/tpch_compare_sf10_20260906.md || {
+            echo "::error::五债门5：benches/reports/tpch_compare_sf10_20260906.md 缺失（性能基线，AUDIT-SOP §9）"
             exit 1
           }
 

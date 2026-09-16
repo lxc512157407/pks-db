@@ -148,3 +148,76 @@ impl DotKnobSelector {
         self.evaluated
     }
 }
+
+#[cfg(test)]
+mod dot_knob_tests {
+    use super::*;
+    use crate::vector::litune::core::TunableParam;
+
+    #[test]
+    fn default_all_params_equal_importance() {
+        let s = DotKnobSelector::new();
+        assert_eq!(s.ranked_params().len(), 4, "四参数起步");
+        // 未评估前全默认 1.0 > 0.1 阈值 → 全重要
+        assert_eq!(s.important_params().len(), 4);
+        assert!(s.unimportant_params().is_empty());
+    }
+
+    #[test]
+    fn evaluate_requires_min_observations() {
+        // <3 观测的参数跳过评估（保持默认分数）
+        let mut s = DotKnobSelector::new();
+        s.record_observation(TunableParam::EfSearch, 16, 100.0);
+        s.record_observation(TunableParam::EfSearch, 32, 90.0);
+        s.evaluate_importance();
+        // 2 观测 <3 → EfSearch 保持默认 1.0
+        assert!(s.important_params().contains(&TunableParam::EfSearch));
+    }
+
+    #[test]
+    fn high_variance_param_ranked_important() {
+        // EfSearch 不同值延迟差异巨大（16→100us vs 128→10us）→ 高方差 → 重要
+        let mut s = DotKnobSelector::new();
+        for (val, lat) in [(16usize, 100.0f32), (16, 100.0), (128, 10.0), (128, 10.0)] {
+            s.record_observation(TunableParam::EfSearch, val, lat);
+        }
+        // M 恒定延迟（同值多观测）→ 单值组 → 跳过 → 默认 1.0（仍重要）
+        for lat in [50.0f32, 51.0, 49.0] {
+            s.record_observation(TunableParam::M, 8, lat);
+        }
+        s.evaluate_importance();
+        assert!(s.important_params().contains(&TunableParam::EfSearch));
+    }
+
+    #[test]
+    fn low_variance_param_becomes_unimportant() {
+        // Nprobe 不同值延迟几乎相同 → 方差~0 → 不重要
+        let mut s = DotKnobSelector::new();
+        for (val, lat) in [(1usize, 50.0f32), (1, 50.1), (4, 50.05), (4, 49.95), (8, 50.0), (8, 50.02)] {
+            s.record_observation(TunableParam::Nprobe, val, lat);
+        }
+        s.evaluate_importance();
+        assert!(
+            s.unimportant_params().contains(&TunableParam::Nprobe),
+            "低方差参数不重要: {:?}",
+            s.ranked_params()
+        );
+    }
+
+    #[test]
+    fn ranked_params_sorted_desc() {
+        let mut s = DotKnobSelector::new();
+        // EfSearch 巨大方差；Nprobe 零方差
+        for (val, lat) in [(16usize, 1000.0f32), (16, 1000.0), (128, 1.0), (128, 1.0)] {
+            s.record_observation(TunableParam::EfSearch, val, lat);
+        }
+        for (val, lat) in [(1usize, 50.0f32), (1, 50.0), (4, 50.0), (4, 50.0)] {
+            s.record_observation(TunableParam::Nprobe, val, lat);
+        }
+        s.evaluate_importance();
+        let ranked = s.ranked_params();
+        for w in ranked.windows(2) {
+            assert!(w[0].1 >= w[1].1, "降序: {:?} vs {:?}", w[0], w[1]);
+        }
+    }
+}

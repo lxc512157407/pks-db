@@ -217,3 +217,172 @@ pub(super) fn execute_get_stats(
 }
 
 // ── intent policy 四动作 ─────────────────────────────────────────────
+
+#[cfg(test)]
+mod ddl_action_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn storage() -> Arc<dyn crate::storage::pks_backend::StorageBackend> {
+        Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        )
+    }
+
+    #[test]
+    fn create_table_minimal_and_registered() {
+        let s = storage();
+        let registered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reg_sink = Arc::clone(&registered);
+        let registrar = move |_e: &crate::entity::EntityDef| {
+            reg_sink.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        };
+        let resp = execute_create_table(
+            &s,
+            &json!({
+                "table_name": "ddl_t",
+                "fields": [
+                    {"name": "id", "field_type": "i64", "primary_key": true},
+                    {"name": "name", "field_type": "string"}
+                ]
+            }),
+            Some(&registrar),
+        )
+        .unwrap();
+        assert_eq!(resp.status, "success");
+        assert!(
+            s.list_tables().unwrap().contains(&"ddl_t".to_string()),
+            "storage 建表"
+        );
+        assert_eq!(registered.load(std::sync::atomic::Ordering::SeqCst), 1, "registrar 恰调一次");
+    }
+
+    #[test]
+    fn create_table_type_alias_matrix() {
+        let s = storage();
+        // 全别名矩阵：i64/int64/int、f64/float64/float、str、bool/boolean、bytes、json/object
+        for (i, ft) in [
+            "i64", "int64", "int", "f64", "float64", "float", "string", "str",
+            "bool", "boolean", "bytes", "binary", "json", "object",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let resp = execute_create_table(
+                &s,
+                &json!({
+                    "table_name": format!("alias_t{}", i),
+                    "fields": [{"name": "v", "field_type": ft}]
+                }),
+                None,
+            );
+            assert!(resp.is_ok(), "别名 {ft} 应接受");
+        }
+        // 大小写不敏感
+        let r = execute_create_table(
+            &s,
+            &json!({"table_name": "alias_up", "fields": [{"name": "v", "field_type": "I64"}]}),
+            None,
+        );
+        assert!(r.is_ok(), "大写类型名接受");
+    }
+
+    #[test]
+    fn create_table_unknown_type_rejected() {
+        let s = storage();
+        let err = execute_create_table(
+            &s,
+            &json!({"table_name": "bad_t", "fields": [{"name": "v", "field_type": "uuid"}]}),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("unknown field_type"), "{err}");
+    }
+
+    #[test]
+    fn create_table_missing_parts_rejected() {
+        let s = storage();
+        // 缺 table_name / 缺 fields / 字段缺 name / 缺 field_type
+        for args in [
+            json!({"fields": []}),
+            json!({"table_name": "x"}),
+            json!({"table_name": "x", "fields": [{"field_type": "i64"}]}),
+            json!({"table_name": "x", "fields": [{"name": "v"}]}),
+        ] {
+            assert!(execute_create_table(&s, &args, None).is_err(), "{args} 应拒");
+        }
+    }
+
+    #[test]
+    fn create_table_with_relation_roundtrip() {
+        let s = storage();
+        // 先建 target 表，再建带 relation 的源表（key 必须是已声明字段）
+        let _ = execute_create_table(
+            &s,
+            &json!({"table_name": "tgt", "fields": [{"name": "id", "field_type": "i64", "primary_key": true}]}),
+            None,
+        );
+        let resp = execute_create_table(
+            &s,
+            &json!({
+                "table_name": "src",
+                "fields": [
+                    {"name": "id", "field_type": "i64", "primary_key": true},
+                    {"name": "tgt_id", "field_type": "i64"}
+                ],
+                "relations": [
+                    {"target_table": "tgt", "key": "tgt_id", "target_key": "id", "access": "explicit"}
+                ]
+            }),
+            None,
+        );
+        assert!(resp.is_ok(), "{:?}", resp.err());
+    }
+
+    #[test]
+    fn create_table_relation_key_must_be_declared() {
+        let s = storage();
+        let err = execute_create_table(
+            &s,
+            &json!({
+                "table_name": "src2",
+                "fields": [{"name": "id", "field_type": "i64", "primary_key": true}],
+                "relations": [
+                    {"target_table": "tgt", "key": "ghost_field", "target_key": "id"}
+                ]
+            }),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("not a declared field"), "{err}");
+    }
+
+    #[test]
+    fn create_table_relation_bad_access_rejected() {
+        let s = storage();
+        let err = execute_create_table(
+            &s,
+            &json!({
+                "table_name": "src3",
+                "fields": [{"name": "id", "field_type": "i64"}, {"name": "k", "field_type": "i64"}],
+                "relations": [
+                    {"target_table": "t", "key": "k", "target_key": "id", "access": "whenever"}
+                ]
+            }),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("auto|explicit|private"), "{err}");
+    }
+
+    #[test]
+    fn list_tables_and_get_stats_shape() {
+        let s = storage();
+        let resp = execute_list_tables(&s).unwrap();
+        assert_eq!(resp.status, "success");
+        let stats = execute_get_stats(&s).unwrap();
+        assert_eq!(stats.status, "success");
+        let d = serde_json::to_string(&stats.data).unwrap();
+        assert!(d.contains("table_count"), "{d}");
+    }
+}

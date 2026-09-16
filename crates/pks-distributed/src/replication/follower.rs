@@ -194,6 +194,8 @@ impl ReplicationCoordinator {
         shard_id: u32,
     ) -> Option<AppendEntriesResponse> {
         let store = self.log_store.as_ref()?;
+        #[allow(unreachable_code)]
+        let store = self.log_store.as_ref()?;
         for entry in entries {
             let existing_term = store.lock().term_for_index(entry.index);
             if let Some(existing_term) = existing_term

@@ -185,3 +185,65 @@ impl DsqpErrorCode {
         }
     }
 }
+
+#[cfg(test)]
+mod error_code_tests {
+    use super::*;
+
+    #[test]
+    fn as_str_stable_names() {
+        // wire 稳定名抽查（客户端分支依据，不得漂移）
+        assert_eq!(DsqpErrorCode::TableNotFound.as_str(), "TABLE_NOT_FOUND");
+        assert_eq!(DsqpErrorCode::DuplicateKey.as_str(), "DUPLICATE_KEY");
+        assert_eq!(DsqpErrorCode::RateLimited.as_str(), "RATE_LIMITED");
+        assert_eq!(DsqpErrorCode::MetaWhyRequired.as_str(), "META_WHY_REQUIRED");
+        assert_eq!(DsqpErrorCode::ApprovalRequired.as_str(), "APPROVAL_REQUIRED");
+    }
+
+    #[test]
+    fn retryable_classification() {
+        for c in [
+            DsqpErrorCode::EngineError,
+            DsqpErrorCode::Timeout,
+            DsqpErrorCode::ServiceUnavailable,
+            DsqpErrorCode::CacheStale,
+            DsqpErrorCode::RateLimited,
+            DsqpErrorCode::TransactionConflict,
+            DsqpErrorCode::TransactionTimeout,
+        ] {
+            assert!(c.retryable(), "{:?} 应可重试", c);
+        }
+        // 4xx 不可重试
+        for c in [
+            DsqpErrorCode::TableNotFound,
+            DsqpErrorCode::DuplicateKey,
+            DsqpErrorCode::InvalidRequest,
+            DsqpErrorCode::MetaWhyRequired,
+        ] {
+            assert!(!c.retryable(), "{:?} 不应重试", c);
+        }
+    }
+
+    #[test]
+    fn serde_roundtrip_named() {
+        let c = DsqpErrorCode::RateLimited;
+        let s = serde_json::to_string(&c).unwrap();
+        assert!(s.contains("RATE_LIMITED"), "{s}");
+        let back: DsqpErrorCode = serde_json::from_str(&s).unwrap();
+        assert!(matches!(back, DsqpErrorCode::RateLimited));
+    }
+
+    #[test]
+    fn unknown_preserves_original() {
+        // PR6：未知码原值保留（不降级 InternalError）
+        let s = "\"FUTURE_CODE_V99\"";
+        let c: DsqpErrorCode = serde_json::from_str(s).unwrap();
+        match c {
+            DsqpErrorCode::Unknown(orig) => assert_eq!(orig, "FUTURE_CODE_V99"),
+            other => panic!("应 Unknown: {other:?}"),
+        }
+        // Unknown 序列化回原字符串
+        let out = serde_json::to_string(&DsqpErrorCode::Unknown("FUTURE_CODE_V99".into())).unwrap();
+        assert!(out.contains("FUTURE_CODE_V99"), "{out}");
+    }
+}

@@ -27,6 +27,7 @@ fn field_type_name(ft: &crate::entity::FieldType) -> String {
         Bytes => "bytes".into(),
         Json => "json".into(),
         Date => "date".into(),
+        Time => "time".into(),
         Timestamp => "timestamp".into(),
         Decimal { .. } => "decimal".into(),
         Enum { .. } => "enum".into(),
@@ -103,4 +104,23 @@ pub fn handle_schema_relations(server: &McpServer) -> Result<Response<Full<Bytes
 
     let data = json!({ "nodes": nodes, "edges": edges });
     Ok(json_response(StatusCode::OK, &ok(data)))
+}
+
+#[cfg(test)]
+mod schema_handler_tests {
+    use super::*;
+    use http_body_util::BodyExt;
+
+    fn server() -> McpServer {
+        McpServer::new(crate::engine::PksDb::open_memory().expect("open"))
+    }
+
+    #[tokio::test]
+    async fn schema_relations_returns_envelope() {
+        let resp = handle_schema_relations(&server()).expect("schema relations");
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let b = BodyExt::collect(resp.into_body()).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b.to_bytes()).unwrap();
+        assert!(v["data"].is_object(), "{v}");
+    }
 }

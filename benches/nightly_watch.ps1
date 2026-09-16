@@ -9,6 +9,11 @@
 # 这正是既有 perf 基线的采集口径，Setup 只设不重置，维持原状。
 
 $ErrorActionPreference='SilentlyContinue'
+# FIX 2026-09-17: 任务级日志——Run-Guarded 把每任务 stdout/stderr 落盘到 reports/task_logs/。
+# Start-Transcript 捕不到原生程序输出，秒退任务的真实报错全部流失（2026-09-17 夜 bench_dsqp
+# 编译错只能靠手工复现拿到）。transcript 保留门控/退出码骨架，细节看任务日志。
+$taskLogDir = Join-Path $PSScriptRoot 'reports\task_logs'
+New-Item -ItemType Directory -Force -Path $taskLogDir | Out-Null
 Start-Transcript -Path "$PSScriptRoot\reports\watch_session.log" -Append | Out-Null
 
 # FIX 2026-08-28: 值守必须从仓库根目录跑，否则 cargo 找不到 Cargo.toml（昨日全批次假成功的根因）
@@ -17,10 +22,24 @@ Write-Host "workdir: $(Get-Location)"
 
 # 夜间值守：若当前已过 19:00，deadline 顺延到次日 10:00（用户 2026-08-29 拍板：跑满到 10 点）
 # FIX 2026-09-06: 凌晨(00:00~09:59)启动=通宵场延续，deadline=当天 10:00（同拍板口径；此前该窗口启动会误判成当晚 19:00，白天继续跑扰同事）
-$dl = Get-Date "19:00"
-if ((Get-Date) -ge $dl) { $dl = (Get-Date "10:00").AddDays(1) }
-elseif ((Get-Date).TimeOfDay -lt (Get-Date "10:00").TimeOfDay) { $dl = Get-Date "10:00" }
-$deadline = $dl
+# FIX 2026-09-17: 环境变量 NIGHTLY_DEADLINE（格式 yyyy-MM-ddTHH:mm）显式覆盖自动推导，
+# 用于加时场/提前收场（如通宵跑到 12:00）。格式非法时 FATAL 退出，不静默回落自动推导。
+if ($env:NIGHTLY_DEADLINE) {
+    $parsed = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($env:NIGHTLY_DEADLINE, 'yyyy-MM-ddTHH:mm', $null, [System.Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+        Write-Host "FATAL: NIGHTLY_DEADLINE='$env:NIGHTLY_DEADLINE' 格式应为 yyyy-MM-ddTHH:mm"
+        Stop-Transcript | Out-Null
+        exit 1
+    }
+    $deadline = $parsed
+    Write-Host "deadline: $($deadline.ToString('yyyy-MM-dd HH:mm')) (NIGHTLY_DEADLINE override)"
+} else {
+    $dl = Get-Date "19:00"
+    if ((Get-Date) -ge $dl) { $dl = (Get-Date "10:00").AddDays(1) }
+    elseif ((Get-Date).TimeOfDay -lt (Get-Date "10:00").TimeOfDay) { $dl = Get-Date "10:00" }
+    $deadline = $dl
+    Write-Host "deadline: $($deadline.ToString('yyyy-MM-dd HH:mm')) (auto)"
+}
 
 function Wait-ForSlot {
     param($label)
@@ -62,9 +81,20 @@ function Run-Guarded {
         return 'SKIPPED'
     }
     $env:CARGO_BUILD_JOBS = 4
-    Invoke-Expression $Command
+    # FIX 2026-09-17: 任务 stdout/stderr 落盘 reports/task_logs/（transcript 捕不到原生输出，
+    # 秒退任务的真实报错全流失——2026-09-17 夜 bench_dsqp 编译错只能手工复现拿到）。
+    # ① 局部 EAP=Continue：全局 SilentlyContinue 会把原生 stderr ErrorRecord 整个吞掉，
+    #    2>&1/2> 都拿不到；函数内赋值动态作用域自动还原（已验证），Continue 不 throw 不影响流程。
+    # ② stderr 独立 2> 落盘：PS5.1 下 2>&1 进管道会丢 stderr（已验证 O/P 变体），
+    #    err 文件首行带 NativeCommandError 包装噪声属已知，内容可 grep。
+    # ③ 管道末端 cmdlet 不动 $LASTEXITCODE（已验证 exit N 语义不变，P3）。
+    # ④ Out-File -Width 400 保 criterion 长行不被控制台宽度截断。
+    $taskLog = Join-Path $taskLogDir ("{0}_{1}.log" -f $Label, (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $ErrorActionPreference='Continue'
+    Invoke-Expression $Command 2> "$taskLog.err" | Out-File -FilePath $taskLog -Width 400 -Encoding utf8
+    $ErrorActionPreference='SilentlyContinue'
     # FIX 2026-08-28: 记录退出码，秒退/失败不再伪装成 done
-    Write-Host "[$Label] exit code: $LASTEXITCODE"
+    Write-Host "[$Label] exit code: $LASTEXITCODE (log: $taskLog)"
     Write-Host "=== $Label done: $(Get-Date -Format HH:mm:ss)"
     Start-Sleep -Seconds 60
     # P3: 退出码上抛（null 兜底 0——纯 PS 命令不设 $LASTEXITCODE）
@@ -107,13 +137,18 @@ function Invoke-Report {
         $env:PKS_SERVER_API_KEY = (Get-Content $testhubKeyFile -Raw).Trim()
     }
     if (($null -ne $code) -and ($code -ne 0)) {
-        & $reportBin --run-id $runId --git-rev $gitRev --task "$($spec.kind)" --task-failed "exit code $code"
+        # FIX 2026-09-15: PS5.1 对 `--arg "value with spaces"` 有解析 bug（报"文件名太长"），
+        # 改用数组 splatting 绕过。
+        $reportArgs = @('--run-id', $runId, '--git-rev', $gitRev, '--task', "$($spec.kind)", '--task-failed', "exit code $code")
+        & $reportBin @reportArgs
         Write-Host "[$tag] report-failed exit: $LASTEXITCODE"
         return
     }
     # FIX 2026-09-06: 无 artifact 字段的 report spec（如 kind=census 纯状态上报）被 Test-Path $null 误判 artifact missing → 绿任务刷 failures 台账噪声
     if ($spec.artifact -and -not (Test-Path $spec.artifact)) {
-        & $reportBin --run-id $runId --git-rev $gitRev --task "$($spec.kind)" --task-failed "artifact missing: $($spec.artifact)" --failure-kind other
+        # FIX 2026-09-15: PS5.1 解析 bug 修复（见 line 109-113 注释）
+        $reportArgs = @('--run-id', $runId, '--git-rev', $gitRev, '--task', "$($spec.kind)", '--task-failed', "artifact missing: $($spec.artifact)", '--failure-kind', 'other')
+        & $reportBin @reportArgs
         Write-Host "[$tag] report-failed(missing) exit: $LASTEXITCODE"
         return
     }

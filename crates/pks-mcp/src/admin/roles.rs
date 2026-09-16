@@ -436,3 +436,67 @@ fn stable_key(name: &str) -> i64 {
     name.hash(&mut h);
     (h.finish() % (i64::MAX as u64)) as i64
 }
+
+#[cfg(test)]
+mod roles_handler_tests {
+    use super::*;
+    use http_body_util::{BodyExt, Full};
+    use hyper::body::Bytes;
+
+    fn server() -> McpServer {
+        McpServer::new(crate::engine::PksDb::open_memory().expect("open"))
+    }
+
+    #[tokio::test]
+    async fn list_roles_returns_builtin_envelope() {
+        let resp = handle_list_roles(&server()).expect("list roles");
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let body = BodyExt::collect(resp.into_body()).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body.to_bytes()).unwrap();
+        // ok() 信封 + roles 数组（内置角色至少 public/super_admin 存在）
+        let roles = v["data"]["roles"].as_array().expect("roles 数组");
+        let names: Vec<String> = roles
+            .iter()
+            .filter_map(|r| r["name"].as_str().map(String::from))
+            .collect();
+        assert!(names.iter().any(|n| n.contains("public")), "内置 public: {names:?}");
+    }
+
+    #[tokio::test]
+    async fn create_role_empty_body_rejected() {
+        let req = hyper::Request::builder()
+            .method("POST")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_create_role(req, &server()).await.expect("handler");
+        assert!(
+            resp.status().is_client_error() || resp.status().is_server_error(),
+            "空体拒: {}",
+            resp.status()
+        );
+    }
+
+    #[tokio::test]
+    async fn update_role_ghost_not_success() {
+        let req = hyper::Request::builder()
+            .method("PUT")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_update_role(req, "ghost_role_x", &server())
+            .await
+            .expect("handler");
+        assert!(!resp.status().is_success(), "幽灵角色更新失败");
+    }
+
+    #[tokio::test]
+    async fn delete_role_ghost_not_success() {
+        let req = hyper::Request::builder()
+            .method("DELETE")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_delete_role(req, "ghost_role_x", &server())
+            .await
+            .expect("handler");
+        assert!(!resp.status().is_success(), "幽灵角色删除非成功");
+    }
+}

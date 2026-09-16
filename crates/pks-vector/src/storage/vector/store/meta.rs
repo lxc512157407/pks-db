@@ -134,3 +134,69 @@ impl VectorStore {
 pub fn meta_lookup<'a>(data: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     super::super::meta_codec::meta_get_value(data, key)
 }
+
+#[cfg(test)]
+mod meta_tests {
+    use super::*;
+    use crate::storage::vector::VectorId;
+
+    fn store_with_meta(dim: usize) -> VectorStore {
+        let mut s = VectorStore::new(dim);
+        // id 1..=6，元数据标注 parity
+        for i in 1..=6u64 {
+            let v: Vec<f32> = (0..dim).map(|d| i as f32 + d as f32 * 0.01).collect();
+            let meta = format!("{{\"parity\":\"{}\"}}", if i % 2 == 0 { "even" } else { "odd" });
+            s.insert(VectorId::from(i), v, Some(meta));
+        }
+        s
+    }
+
+    #[test]
+    fn get_metadata_roundtrip() {
+        let s = store_with_meta(4);
+        let m = s.get_metadata(VectorId::from(2u64)).expect("id=2 有元数据");
+        assert!(m.contains("even"), "{m}");
+        assert!(s.get_metadata(VectorId::from(999u64)).is_none(), "未知 id None");
+    }
+
+    #[test]
+    fn meta_lookup_finds_key() {
+        // meta_lookup 吃 TLV 编码（meta_codec），用 encode_meta_from_json 构造
+        let data = crate::storage::vector::meta_codec::encode_meta_from_json(
+            "{\"parity\":\"even\"}",
+        )
+        .expect("合法 JSON 应可编码");
+        let v = meta_lookup(&data, b"parity").expect("key 应命中");
+        assert_eq!(v, b"\"even\"", "TLV 值保留 JSON 字符串引号");
+        assert!(meta_lookup(&data, b"missing").is_none());
+        assert!(meta_lookup(b"", b"parity").is_none(), "空数据 None");
+    }
+
+    #[test]
+    fn search_filtered_even_only() {
+        // 过滤器：只要 even 元数据的向量
+        let mut s = store_with_meta(4);
+        let q = [3.0f32, 3.01, 3.02, 3.03];
+        let hits = s.search_filtered(&q, 10, |id, meta| {
+            let meta_str = String::from_utf8_lossy(meta);
+            id % 2 == 0 && meta_str.contains("even")
+        }, 5);
+        assert!(!hits.is_empty(), "应有 even 命中：{}", hits.len());
+        assert!(hits.iter().all(|r| u64::from(r.id) % 2 == 0), "结果全为偶数 id：{hits:?}");
+    }
+
+    #[test]
+    fn search_filtered_empty_store_empty_result() {
+        let mut s = VectorStore::new(4);
+        let hits = s.search_filtered(&[1.0; 4], 10, |_, _| true, 5);
+        assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn search_filtered_all_pass_returns_all() {
+        let s = store_with_meta(4);
+        let mut s = s;
+        let hits = s.search_filtered(&[3.0f32, 3.01, 3.02, 3.03], 10, |_, _| true, 5);
+        assert_eq!(hits.len(), 6, "全通过过滤 = 无过滤语义：{}", hits.len());
+    }
+}

@@ -446,3 +446,123 @@ impl DsqpExecutor {
         }
     }
 }
+
+#[cfg(test)]
+mod pipeline_route_tests {
+    use pks_common::pipeline_types::PipelineStep;
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "nums".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        e.entity_graph.insert("nums".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        e
+    }
+
+    fn pipe_req(steps: Vec<PipelineStep>) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Pipeline,
+            table: "nums".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            pipeline_steps: steps,
+            ..Default::default()
+        }
+    }
+
+    fn step(name: &str, op: &str, table: &str, data: serde_json::Value) -> PipelineStep {
+        PipelineStep {
+            name: name.into(),
+            operation: op.into(),
+            table: table.into(),
+            filters: HashMap::new(),
+            data: serde_json::from_value(data).unwrap_or_default(),
+            when: None,
+            retry: None,
+            repeat: None,
+            vector: None,
+            query_text: None,
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn pipeline_two_inserts_both_applied() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let req = pipe_req(vec![
+                step("s1", "insert", "nums", json!({"id": 1})),
+                step("s2", "insert", "nums", json!({"id": 2})),
+            ]);
+            let resp = e.execute(&req).expect("pipeline");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            // 两步都落盘
+            let scan = e.storage.scan("nums").unwrap();
+            assert_eq!(scan.len(), 2, "两步 insert 全生效: {scan:?}");
+        })
+    }
+
+    #[test]
+    fn pipeline_empty_steps_returns_empty() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let req = pipe_req(vec![]);
+            // 空步骤链：显式校验错（防误提交空事务语义）
+            let err = e.execute(&req).unwrap_err();
+            assert!(err.to_string().contains("not be empty"), "{err}");
+        })
+    }
+
+    #[test]
+    fn pipeline_second_step_failure_failfast() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // 第二步写不存在的表 → 失败；默认 FailFast → 第一步保留（无 Abort 回滚）
+            let req = pipe_req(vec![
+                step("ok1", "insert", "nums", json!({"id": 10})),
+                step("bad2", "insert", "ghost_table", json!({"id": 11})),
+            ]);
+            let resp = e.execute(&req).expect("failfast 响应体");
+            // FailFast：第一步已执行（保留）
+            let scan = e.storage.scan("nums").unwrap();
+            assert!(
+                scan.len() >= 1,
+                "FailFast 不回滚已成功步骤: {scan:?}"
+            );
+            let _ = resp;
+        })
+    }
+}

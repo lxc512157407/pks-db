@@ -267,3 +267,92 @@ impl Default for FilterOptimizer {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod optimizer_pipeline_tests {
+    use super::*;
+    use crate::columnar_store::ColumnValue as CV;
+    use crate::zone_map::ZoneMap;
+
+    /// 4 块 × id 列 zone map：块 i 覆盖 [i*100, i*100+99]
+    fn ctx_4blocks() -> TableFilterContext {
+        let mut ctx = TableFilterContext::new(4);
+        for i in 0..4 {
+            ctx.block_metas[i].zone_maps.insert(
+                "id".to_string(),
+                ZoneMap {
+                    min: CV::I64((i * 100) as i64),
+                    max: CV::I64((i * 100 + 99) as i64),
+                    null_count: 0,
+                    distinct_count: 100,
+                },
+            );
+        }
+        ctx
+    }
+
+    fn gte(field: &str, v: i64) -> FilterCondition {
+        FilterCondition::Gte {
+            field: field.into(),
+            value: CV::I64(v),
+        }
+    }
+
+    fn eq(field: &str, v: i64) -> FilterCondition {
+        FilterCondition::Eq {
+            field: field.into(),
+            value: CV::I64(v),
+        }
+    }
+
+    #[test]
+    fn empty_conditions_return_all_blocks() {
+        let mut opt = FilterOptimizer::new();
+        let ctx = TableFilterContext::new(5);
+        let (cands, stats) = opt.filter(&FilterGroup::new(), &ctx);
+        assert_eq!(cands, vec![0, 1, 2, 3, 4], "无条件全候选");
+        assert_eq!(stats.final_candidates, 5);
+    }
+
+    #[test]
+    fn zero_blocks_short_circuit() {
+        let mut opt = FilterOptimizer::new();
+        let ctx = TableFilterContext::new(0);
+        let (cands, _) = opt.filter(&FilterGroup::eq("id", CV::I64(1)), &ctx);
+        assert!(cands.is_empty());
+    }
+
+    #[test]
+    fn range_condition_prunes_by_zone_map() {
+        // id >= 250 → 只块 3 覆盖（[300,399]）与块 2 部分（[200,299]）
+        let mut opt = FilterOptimizer::new();
+        let ctx = ctx_4blocks();
+        let group = FilterGroup::eq("id", CV::I64(250)).and(gte("id", 250));
+        let (cands, stats) = opt.filter(&group, &ctx);
+        assert!(cands.contains(&2), "块 2 [200,299] 含 250: {cands:?}");
+        assert!(!cands.contains(&0) && !cands.contains(&1), "块 0/1 被剪: {cands:?}");
+        assert!(stats.final_candidates <= 4);
+    }
+
+    #[test]
+    fn equality_on_unknown_field_keeps_all() {
+        // 未知字段无 zone map → 不剪枝（保守全候选）
+        let mut opt = FilterOptimizer::new();
+        let ctx = ctx_4blocks();
+        let (cands, _) = opt.filter(&FilterGroup::eq("ghost", CV::I64(1)), &ctx);
+        assert_eq!(cands.len(), 4, "未知字段保守保留");
+    }
+
+    #[test]
+    fn stats_and_reset_lifecycle() {
+        let mut opt = FilterOptimizer::new();
+        let ctx = ctx_4blocks();
+        let group = FilterGroup::eq("id", CV::I64(50)).and(eq("id", 50));
+        let _ = opt.filter(&group, &ctx);
+        // stats 可读（total_blocks 记账）
+        assert_eq!(opt.stats().total_blocks, 4);
+        opt.reset_stats();
+        // 复位后 query_count 清零（下一次 filter 重新计数）
+        let _ = opt.filter(&group, &ctx);
+    }
+}

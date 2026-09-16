@@ -548,12 +548,14 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut u
             }
             // 顶层 $not 标准形态：{"$not": {cond}}——key 即逻辑关键字，value 本身
             // 就是条件对象（parse_logical_object_op 只认内嵌同名键的双重嵌套形态，
-            // 标准形态会落入 Eq(整对象) 永不匹配，且逻辑算子前置分支不命中导致
+            // 标准形态会落入 Eq(整对象)；块路径对 Eq+未知键是"跳过放行"，
             // 行过滤静默全放行）。$or/$and/$nor 的标准形态是数组，由上方
             // parse_logical_array_op 覆盖；$not 的标准形态是单对象，仅此分支处理。
-            // 非对象值（如 {"$not": "str"}）不是标准形态——走此分支会把 "$not"
-            // 误当字段名塞进 Not，应回退 match_object_operator → Eq(整对象)。
-            if key == "$not" && map.get("$not").is_some_and(Value::is_object) {
+            // guard 必须是"不含同名键"：含 "$not" 键且值为对象的已由
+            // parse_logical_object_op 消费；含 "$not" 键但值为非对象的畸形输入
+            // （如 {"$not": {"$not": "str"}}）保持 Eq(整对象) 降级——若塞进 Not，
+            // row.get("$not")=None → all=false → 取反成"匹配所有行"，方向不安全。
+            if key == "$not" && !map.contains_key("$not") {
                 return FilterOp::Not(
                     map.iter()
                         .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count)))
@@ -796,6 +798,60 @@ mod tests {
         let map = json!({"$or": [{"a": null}]}).as_object().unwrap().clone();
         let op = parse_logical_object_op("$or", &map, 0, &mut cond);
         assert!(matches!(op, Some(FilterOp::Eq(Value::Null))), "Eq(Null) 传染");
+    }
+
+    // ===== 顶层 $not 三形态回归（6beb2a43 守卫写反成死代码的教训）=====
+
+    #[test]
+    fn top_level_not_standard_form_parses_to_not() {
+        // 标准形态 {"$not": {cond}}：value 即条件对象 → Not([(score, Eq(30))])
+        let op = parse_filter("$not", &json!({"score": 30}));
+        match op {
+            FilterOp::Not(conds) => {
+                assert_eq!(conds.len(), 1);
+                assert_eq!(conds[0].0, "score");
+                assert!(matches!(conds[0].1, FilterOp::Eq(ref v) if v == &json!(30)));
+            }
+            other => panic!("标准形态应产出 Not，实际 {:?}", other),
+        }
+    }
+
+    #[test]
+    fn top_level_not_with_range_cond_parses_to_not() {
+        // 标准形态 + 范围子条件：内层照常走 match_object_operator → Gte
+        let op = parse_filter("$not", &json!({"score": {"$gte": 30}}));
+        match op {
+            FilterOp::Not(conds) => {
+                assert!(matches!(conds[0].1, FilterOp::Gte(v) if v == 30.0));
+            }
+            other => panic!("标准形态(范围)应产出 Not，实际 {:?}", other),
+        }
+    }
+
+    #[test]
+    fn top_level_not_malformed_inner_stays_eq() {
+        // 畸形输入 {"$not": {"$not": "str"}}（内层同名键非对象）：
+        // parse_logical_object_op 返回 None，guard 排除 → Eq(整对象) 降级，
+        // 不得产出 Not（否则 row.get("$not")=None 取反成"匹配所有行"）
+        let op = parse_filter("$not", &json!({"$not": "str"}));
+        assert!(
+            matches!(op, FilterOp::Eq(ref v) if v == &json!({"$not": "str"})),
+            "畸形输入应保持 Eq(整对象) 降级"
+        );
+    }
+
+    #[test]
+    fn top_level_not_double_nested_object_form_still_not() {
+        // 双重嵌套对象形态（兼容路径）：仍由 parse_logical_object_op 消费
+        let op = parse_filter("$not", &json!({"$not": {"score": 30}}));
+        assert!(matches!(op, FilterOp::Not(_)), "双重嵌套对象形态应产出 Not");
+    }
+
+    #[test]
+    fn top_level_not_non_object_value_stays_eq() {
+        // 非对象值 {"$not": "str"}：不进 Object 分支 → Eq(整值)
+        let op = parse_filter("$not", &json!("str"));
+        assert!(matches!(op, FilterOp::Eq(ref v) if v == &json!("str")));
     }
 
     #[test]

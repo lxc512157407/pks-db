@@ -322,3 +322,72 @@ impl Sm9Signature {
             .collect()
     }
 }
+
+#[cfg(all(test, feature = "crypto-gm"))]
+mod sm9_sign_roundtrip_tests {
+    use super::*;
+    use crate::crypto::sm9::key::Sm9MasterKey;
+
+    #[test]
+    fn sign_verify_roundtrip() {
+        let master = Sm9MasterKey::generate().expect("主密钥生成");
+        let user = master.generate_user_key(b"alice@example.com").expect("用户密钥");
+        let msg = b"sm9 sign roundtrip probe";
+        let sig = Sm9Signature::sign(&user, msg).expect("签名");
+        assert!(Sm9Signature::verify(&master.master_public, b"alice@example.com", msg, &sig), "验证通过");
+    }
+
+    #[test]
+    fn verify_rejects_wrong_message() {
+        let master = Sm9MasterKey::generate().expect("主密钥");
+        let user = master.generate_user_key(b"bob").expect("用户密钥");
+        let sig = Sm9Signature::sign(&user, b"original").expect("签名");
+        assert!(
+            !Sm9Signature::verify(&master.master_public, b"bob", b"tampered", &sig),
+            "篡改消息验证失败"
+        );
+    }
+
+    #[test]
+    fn verify_rejects_wrong_id() {
+        let master = Sm9MasterKey::generate().expect("主密钥");
+        let user = master.generate_user_key(b"real_id").expect("用户密钥");
+        let sig = Sm9Signature::sign(&user, b"msg").expect("签名");
+        assert!(
+            !Sm9Signature::verify(&master.master_public, b"other_id", b"msg", &sig),
+            "冒充身份验证失败"
+        );
+    }
+
+    #[test]
+    fn signature_bytes_roundtrip() {
+        let master = Sm9MasterKey::generate().expect("主密钥");
+        let user = master.generate_user_key(b"carol").expect("用户密钥");
+        let sig = Sm9Signature::sign(&user, b"bytes probe").expect("签名");
+        let bytes = sig.to_bytes();
+        let restored = Sm9Signature::from_bytes(&bytes).expect("字节恢复");
+        assert!(
+            Sm9Signature::verify(&master.master_public, b"carol", b"bytes probe", &restored),
+            "恢复后签名仍有效"
+        );
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn batch_verify_all_valid() {
+        let master = Sm9MasterKey::generate().expect("主密钥");
+        let ids: Vec<&[u8]> = vec![b"u1", b"u2", b"u3"];
+        let mut sigs = Vec::new();
+        let mut keys = Vec::new();
+        for &id in &ids {
+            let uk = master.generate_user_key(id).expect("用户密钥");
+            sigs.push(Sm9Signature::sign(&uk, b"batch msg").expect("签名"));
+            keys.push(uk);
+        }
+        let _ = keys;
+        // batch_verify 是自由函数，messages 为切片数组，返回逐条 bool
+        let msgs: Vec<&[u8]> = vec![b"batch msg"; ids.len()];
+        let results = batch_verify(&master.master_public, &ids, &msgs, &sigs);
+        assert!(results.len() == 3 && results.iter().all(|&ok| ok), "全有效批量验证通过: {results:?}");
+    }
+}

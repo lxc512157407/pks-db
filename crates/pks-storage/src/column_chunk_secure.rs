@@ -155,3 +155,46 @@ mod tests {
         assert_eq!(opened, raw);
     }
 }
+
+#[cfg(test)]
+mod insecure_path_tests {
+    use super::*;
+
+    #[test]
+    fn magic_detection() {
+        assert!(!is_column_chunk_secure(b"PKSX...."), "魔数不符");
+        assert!(!is_column_chunk_secure(b""), "空数据");
+        assert!(!is_column_chunk_secure(b"PKS"), "长度不足");
+        let mut sealed_like = COLUMN_CHUNK_MAGIC.to_vec();
+        sealed_like.extend_from_slice(&0u32.to_le_bytes());
+        assert!(is_column_chunk_secure(&sealed_like), "魔数匹配");
+    }
+
+    #[test]
+    fn open_plain_data_passthrough() {
+        // 非 secure 数据直接透传（无需 provider）
+        let raw = b"plain column bytes".to_vec();
+        let out = open_column_chunk(None, &raw).unwrap();
+        assert_eq!(out, raw);
+    }
+
+    #[test]
+    fn open_truncated_payload_errors() {
+        // 魔数对但 payload 声称 100 字节而实际只有 2 字节 → StorageError
+        let mut data = COLUMN_CHUNK_MAGIC.to_vec();
+        data.extend_from_slice(&100u32.to_le_bytes());
+        data.extend_from_slice(b"ab");
+        let err = open_column_chunk(None, &data);
+        assert!(err.is_err(), "截断 payload 报错");
+    }
+
+    #[test]
+    fn read_payload_len_guards() {
+        // 头部截断 → UnexpectedEof
+        assert!(read_payload_len(&COLUMN_CHUNK_MAGIC[..]).is_err());
+        // 完整头部正常解析
+        let mut data = COLUMN_CHUNK_MAGIC.to_vec();
+        data.extend_from_slice(&42u32.to_le_bytes());
+        assert_eq!(read_payload_len(&data).unwrap(), 42);
+    }
+}

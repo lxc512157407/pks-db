@@ -56,7 +56,7 @@ fn seal_encrypted(
     provider: &dyn CryptoProvider,
     plaintext: &[u8],
     hash: &[u8; 32],
-) -> PksResult<(super::types::EncryptedBlob, Vec<u8>, Vec<u8>)> {
+) -> PksResult<(crate::secure_record::types::EncryptedBlob, Vec<u8>, Vec<u8>)> {
     match provider.sm9_wrap_dek(DEK_LEN) {
         Ok((dek, wrapped, user_id)) => {
             let key = dek_to_key(&dek)?;
@@ -113,4 +113,39 @@ fn verify_plaintext(
         return Err(PksError::StorageError("SecureRecord SM2 signature verification failed".into()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod record_ops_guard_tests {
+    use super::*;
+
+    #[test]
+    fn open_plaintext_passthrough_without_provider() {
+        // 非安全记录（无魔数）+ 无 provider → 明文直通（不加密即不存在）
+        let plain = b"plain-data-no-magic";
+        assert!(!is_secure_record(plain));
+        let out = open_record(None, plain).expect("明文直通");
+        assert_eq!(out, plain.to_vec());
+    }
+
+    #[test]
+    fn open_secure_record_without_provider_rejected() {
+        // 带魔数的记录但无 provider → 显式错（fail-fast，不静默明文）。
+        // 魔数常量私有：encode_record 产物自带魔数（codec 测试已证），截取前缀
+        // 保留"魔数开头 + 格式不完整"形态——锁 missing provider 分支先于格式校验。
+        let rec = SecureRecord {
+            provider_id: "x".into(),
+            encrypted: crate::secure_record::types::EncryptedBlob { alg: 1, ciphertext: vec![1] },
+            sm3_hash: [0u8; 32],
+            signature_alg: 0,
+            signature: vec![],
+            sm9_user_id: vec![],
+            wrapped_dek: vec![],
+            nonce: vec![],
+        };
+        let full = super::encode_record(&rec);
+        let head = &full[..full.len().min(24)]; // 魔数开头、截断不完整
+        let err = open_record(None, head).unwrap_err();
+        assert!(err.to_string().contains("provider"), "先拒缺 provider: {err}");
+    }
 }

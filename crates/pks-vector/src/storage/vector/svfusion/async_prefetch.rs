@@ -268,3 +268,4 @@ mod tests {
         assert_eq!(stats.cache_hit_count, 0);
     }
 }
+

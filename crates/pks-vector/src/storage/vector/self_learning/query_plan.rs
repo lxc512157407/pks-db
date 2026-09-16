@@ -196,3 +196,68 @@ impl QueryPlanLearner {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod query_plan_learner_tests {
+    use super::*;
+
+    #[test]
+    fn fingerprint_deterministic_and_distinct() {
+        let a = QueryPlanLearner::fingerprint_query(128, 10, false, 0);
+        assert_eq!(a, QueryPlanLearner::fingerprint_query(128, 10, false, 0), "稳定");
+        assert_ne!(a, QueryPlanLearner::fingerprint_query(256, 10, false, 0), "dim 区分");
+        assert_ne!(a, QueryPlanLearner::fingerprint_query(128, 20, false, 0), "k 区分");
+        assert_ne!(
+            QueryPlanLearner::fingerprint_query(128, 10, true, 5),
+            QueryPlanLearner::fingerprint_query(128, 10, false, 5),
+            "has_filter 区分"
+        );
+    }
+
+    #[test]
+    fn recommend_picks_fastest_strategy() {
+        let mut l = QueryPlanLearner::new();
+        let fp = QueryPlanLearner::fingerprint_query(64, 5, false, 0);
+        l.record_execution(fp, "hnsw", 1000, 5);
+        l.record_execution(fp, "brute", 100, 5);
+        let (best, _) = l.recommend_strategy(fp).expect("已有学习");
+        assert_eq!(best, "brute", "均值最快者胜出");
+    }
+
+    #[test]
+    fn recommend_unknown_fingerprint_none() {
+        let l = QueryPlanLearner::new();
+        assert!(l.recommend_strategy(999).is_none());
+    }
+
+    #[test]
+    fn ewma_prefers_recent_improvement() {
+        // hnsw 先慢后快（EWMA 捕捉趋势）vs brute 恒中速
+        let mut l = QueryPlanLearner::new();
+        let fp = QueryPlanLearner::fingerprint_query(64, 5, false, 0);
+        l.record_execution(fp, "hnsw", 2000, 5);
+        // 多次 100us 观测让 EWMA 收敛（α 权重下单次观测不足以抹平初值 2000）
+        for _ in 0..10 {
+            l.record_execution(fp, "hnsw", 100, 5);
+        }
+        l.record_execution(fp, "brute", 500, 5);
+        l.record_execution(fp, "brute", 500, 5);
+        // recommend_strategy 按 best_latency（历史最佳）：hnsw 曾达 100us → 胜出
+        let (best_best, best_lat) = l.recommend_strategy(fp).unwrap();
+        assert_eq!(best_best, "hnsw", "历史最佳口径");
+        assert_eq!(best_lat, 100);
+        // EWMA：hnsw 近期 100us 占主导 → 反超 brute（EWMA 捕捉近期趋势的设计目的）
+        let (ewma_best, _) = l.recommend_strategy_ewma(fp).unwrap();
+        assert_eq!(ewma_best, "hnsw", "EWMA 近期趋势口径");
+    }
+
+    #[test]
+    fn comparison_lists_all_strategies() {
+        let mut l = QueryPlanLearner::new();
+        let fp = QueryPlanLearner::fingerprint_query(64, 5, false, 0);
+        l.record_execution(fp, "s1", 100, 1);
+        l.record_execution(fp, "s2", 200, 1);
+        let cmp = l.get_strategy_comparison(fp);
+        assert_eq!(cmp.len(), 2, "两策略并列");
+    }
+}

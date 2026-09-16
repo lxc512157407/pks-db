@@ -162,3 +162,19 @@ pub fn handle_effective_config(server: &McpServer) -> Result<Response<Full<Bytes
 
     Ok(json_response(StatusCode::OK, &ok(data)))
 }
+
+#[cfg(test)]
+mod effective_handler_tests {
+    use super::*;
+    use http_body_util::BodyExt;
+
+    #[tokio::test]
+    async fn effective_config_returns_object() {
+        let server = McpServer::new(crate::engine::PksDb::open_memory().expect("open"));
+        let resp = handle_effective_config(&server).expect("effective");
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let b = BodyExt::collect(resp.into_body()).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b.to_bytes()).unwrap();
+        assert!(v["data"].is_object(), "{v}");
+    }
+}

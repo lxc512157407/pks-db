@@ -1035,6 +1035,10 @@ impl DsqpExecutor {
     ///
     /// **归属防偷渡（B7）**：Update 永不改归属列——SET 里出现的 `_pks_owner`
     /// 剥离；put_mode 整行替换在 flush 时以原行 owner 强制覆写（见 persist 路径）。
+    /// 2026-09-15 修复：合并 pending 而非覆盖——防止数据丢失。
+    /// 若同 key 已有 pending Insert，Update 叠加到 Insert values（patch）或替换
+    /// （put），刷盘走 Insert 语义正确落盘。若已有 pending Update，合并 values
+    /// （多次 patch update 累积字段，不覆盖导致丢字段）。
     pub(crate) fn buffer_update(
         &self,
         txn_id: &str,
@@ -1046,14 +1050,50 @@ impl DsqpExecutor {
         crate::auth::strip_owner_from_update(&mut values);
         let mut ws = self.txn_workspace.lock();
         let tw = ws.entry(txn_id.to_string()).or_default();
-        tw.table_mut(table).pending.insert(
-            key,
-            super::write_buffer::PendingWrite::Update {
-                key,
-                values,
-                put_mode,
-            },
-        );
+        let tw = tw.table_mut(table);
+        // 合并 pending 而非覆盖：防同 key 已缓冲 INSERT 被覆盖致数据丢失
+        let entry = tw.pending.entry(key);
+        match entry {
+            std::collections::hash_map::Entry::Occupied(occupied) => {
+                use super::write_buffer::PendingWrite;
+                match occupied.into_mut() {
+                    // 已缓冲 INSERT：叠加 Update values 到 INSERT（patch 合并 / put 替换）
+                    PendingWrite::Insert { values: ins_vals, .. } => {
+                        if put_mode {
+                            *ins_vals = values; // put 整行替换
+                        } else {
+                            // patch 语义：Update 字段覆盖 INSERT 同名字段
+                            for (k, v) in values {
+                                ins_vals.insert(k, v);
+                            }
+                        }
+                        // TTL 保留原 INSERT 的（put_mode 替换 values 不带 ttl）
+                    }
+                    // 已缓冲 UPDATE：合并 values（多次 patch 累积；put 替换整行）
+                    PendingWrite::Update { values: upd_vals, put_mode: prev_put, .. } => {
+                        if put_mode {
+                            *upd_vals = values;
+                            *prev_put = true;
+                        } else {
+                            // patch 叠加：无论前次是 put 还是 patch，都累加字段
+                            for (k, v) in values {
+                                upd_vals.insert(k, v);
+                            }
+                            // put_mode 保持不变：前 put 后 patch 仍是 put 语义
+                        }
+                    }
+                    // 已缓冲 DELETE：忽略（行已删，Update 匹配不到；匹配到也已删）
+                    PendingWrite::Delete { .. } => {}
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(vacant) => {
+                vacant.insert(super::write_buffer::PendingWrite::Update {
+                    key,
+                    values,
+                    put_mode,
+                });
+            }
+        }
     }
 
     /// 缓冲一条 Delete 到显式事务的工作集。
@@ -1469,5 +1509,123 @@ impl DsqpExecutor {
         &self,
     ) -> &crate::storage::vector::self_learning::workload::WorkloadTuner {
         &self.learning_state.workload.tuner
+    }
+}
+
+#[cfg(test)]
+mod state_infra_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage)
+    }
+
+    #[test]
+    fn auto_id_monotonic_per_table() {
+        let e = executor();
+        let a1 = e.next_auto_id("t1");
+        let a2 = e.next_auto_id("t1");
+        let a3 = e.next_auto_id("t1");
+        assert!(a2 > a1 && a3 > a2, "同表单调递增");
+        // 表间隔离（各自独立计数，不比较绝对值——只保证同表单调）
+        let _ = e.next_auto_id("t2");
+        let _ = e.next_auto_id("t2");
+    }
+
+    #[test]
+    fn auto_id_recover_pushes_past_max() {
+        // 🟡-2：重启恢复——计数器推过 max+1 防覆盖
+        let e = executor();
+        let _ = e.next_auto_id("r"); // 已用 1
+        e.recover_auto_id_for_table("r", 100);
+        let next = e.next_auto_id("r");
+        assert!(next > 100, "恢复后 next={next} 应 > 100");
+    }
+
+    #[test]
+    fn auto_id_recover_lower_max_no_regression() {
+        // fetch_max 语义：max_existing < 当前计数器时不回退
+        let e = executor();
+        for _ in 0..10 {
+            e.next_auto_id("r2"); // 计数器到 10
+        }
+        e.recover_auto_id_for_table("r2", 3); // 低 max 不回退
+        let next = e.next_auto_id("r2");
+        assert!(next > 10, "fetch_max 不回退: next={next}");
+    }
+
+    #[test]
+    fn cache_table_key_contains_instance() {
+        let e = executor();
+        let k = e.cache_table_key("orders");
+        assert!(k.contains("orders"), "{k}");
+        assert!(k.contains("::"), "instance::table 格式: {k}");
+    }
+
+    #[test]
+    fn bump_generation_monotonic() {
+        let e = executor();
+        let g1 = e.bump_generation("g");
+        let g2 = e.bump_generation("g");
+        let g3 = e.bump_generation("g");
+        assert!(g2 > g1 && g3 > g2, "代数单调递增（缓存 fencing）");
+        // 表间独立
+        let other = e.bump_generation("other_t");
+        assert!(other >= 1, "新表从 1 起");
+    }
+
+    #[test]
+    fn next_txn_id_monotonic() {
+        let e = executor();
+        let t1 = e.next_txn_id();
+        let t2 = e.next_txn_id();
+        assert!(t2 > t1, "事务 ID 单调（saga_id 撞键防护 EXEC-010）");
+    }
+
+    #[test]
+    fn builder_chain_smoke() {
+        // 构造器链全链 smoke：各 with_* 返回 Self 可链式
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage)
+            .with_admin_enabled(true)
+            .with_rls_config(crate::auth::RlsConfig::default())
+            .with_saga_journal_dir(std::env::temp_dir())
+            .with_persist_dir(None);
+        assert!(e.admin_enabled);
+    }
+}
+
+#[cfg(test)]
+mod state_builder_more_tests {
+    use crate::DsqpExecutor;
+    use std::sync::Arc;
+
+    fn base() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage)
+    }
+
+    #[test]
+    fn builder_chains_all_dimensions() {
+        // 全链 builder：每一环返回 Self 可链式（编译期 + 运行期不 panic）
+        let e = base()
+            .with_admin_enabled(true)
+            .with_rls_config(crate::auth::RlsConfig::default());
+        let _ = e;
+    }
+
+    #[test]
+    fn admin_toggle_states() {
+        let on = base().with_admin_enabled(true);
+        let off = base().with_admin_enabled(false);
+        let _ = (on, off);
     }
 }

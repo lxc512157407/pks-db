@@ -419,3 +419,57 @@ mod tests {
         assert_eq!(ids.len(), 100, "100 个 trace-id 应全部唯一");
     }
 }
+
+#[cfg(test)]
+mod w3c_trace_tests {
+    use super::*;
+
+    const VALID: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+    #[test]
+    fn parse_valid_header() {
+        let (trace_id, span_id, sampled) = parse_traceparent(VALID).expect("合法头解析");
+        assert_eq!(trace_id, [0x0a, 0xf7, 0x65, 0x19, 0x16, 0xcd, 0x43, 0xdd, 0x84, 0x48, 0xeb, 0x21, 0x1c, 0x80, 0x31, 0x9c]);
+        assert_eq!(span_id, [0xb7, 0xad, 0x6b, 0x71, 0x69, 0x20, 0x33, 0x31]);
+        assert!(sampled, "flags=01 已采样");
+    }
+
+    #[test]
+    fn parse_rejects_malformed() {
+        for bad in [
+            "",                       // 空
+            "garbage",                // 非结构
+            "00-short-b7ad6b7169203331-01", // trace_id 短
+            "00-0af7651916cd43dd8448eb211c80319c-short-01", // span 短
+            "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331", // 缺 flags
+            "00-00000000000000000000000000000000-b7ad6b7169203331-01", // 全零 trace
+            "00-0af7651916cd43dd8448eb211c80319c-0000000000000000-01", // 全零 span
+        ] {
+            assert!(parse_traceparent(bad).is_none(), "应拒: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn outbound_roundtrip() {
+        // enter → current_outbound 生成同 trace 的新 span
+        let _g = enter_trace_context(Some(VALID), "probe");
+        let out = current_outbound_traceparent().expect("出站头");
+        let (t, _s, _) = parse_traceparent(&out).expect("出站头可回解");
+        assert_eq!(t, [0x0a, 0xf7, 0x65, 0x19, 0x16, 0xcd, 0x43, 0xdd, 0x84, 0x48, 0xeb, 0x21, 0x1c, 0x80, 0x31, 0x9c], "trace_id 传播");
+    }
+
+    #[test]
+    fn root_trace_executes_closure() {
+        let hit = with_root_trace("root_probe", || 42);
+        assert_eq!(hit, 42, "闭包执行");
+    }
+
+    #[test]
+    fn no_context_outbound_none() {
+        // 无活跃上下文（thread-local 空）→ None（此测试在独立线程跑避免污染）
+        let out = std::thread::spawn(|| current_outbound_traceparent())
+            .join()
+            .unwrap();
+        assert!(out.is_none(), "裸线程无上下文");
+    }
+}

@@ -257,3 +257,97 @@ impl DsqpExecutor {
         }
     }
 }
+
+#[cfg(all(test, feature = "vector-search"))]
+mod vector_search_guard_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        // 建表（搜索路径先验表存在）
+        use pks_common::entity::{EntityDef, FieldDef, FieldType};
+        use pks_common::storage_backend::StorageBackend;
+        let entity = EntityDef {
+            table_name: "vs".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        e.entity_graph.insert("vs".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        e
+    }
+
+    fn search_req(vector: Option<Vec<f32>>, top_k: Option<usize>) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::VectorSearch,
+            table: "vs".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            vector,
+            top_k,
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn missing_vector_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let err = e.execute(&search_req(None, None)).unwrap_err();
+            assert!(err.to_string().contains("vector field"), "{err}");
+        })
+    }
+
+    #[test]
+    fn dim_over_4096_rejected_with_code() {
+        // §10.3.3：4096 维上限 + VectorDimLimit 错误码
+        let e = executor();
+        as_admin(&e, |e| {
+            let big = vec![0.0f32; 4097];
+            let resp = e.execute(&search_req(Some(big), None)).unwrap();
+            assert_eq!(resp.status, "error");
+            assert_eq!(resp.error_code, Some(crate::protocol::DsqpErrorCode::VectorDimLimit));
+            assert_eq!(resp.retryable, Some(false));
+        })
+    }
+
+    #[test]
+    fn dim_at_limit_passes_guard() {
+        // 恰 4096 维过门（无 store → 后续路径空结果，不 panic 即锁）
+        let e = executor();
+        as_admin(&e, |e| {
+            let v = vec![0.1f32; 4096];
+            let r = e.execute(&search_req(Some(v), Some(3)));
+            // 无表/无 store 的下游形态（错误或空结果）——锁守卫通过不 panic
+            let _ = r;
+        })
+    }
+}

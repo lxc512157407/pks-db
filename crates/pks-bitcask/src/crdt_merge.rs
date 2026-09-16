@@ -142,3 +142,86 @@ impl OrSet {
         self.tombstones.len()
     }
 }
+
+#[cfg(test)]
+mod merge_data_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn numbers_take_max_gcounter_semantics() {
+        // B90: 数字取大（u64 精度路径）
+        let mut local = json!({"cnt": 5});
+        let remote = json!({"cnt": 9});
+        let out = merge_data(&mut local, &remote, "A");
+        assert_eq!(out["cnt"], json!(9));
+
+        // local 更大 → 保留 local
+        let mut local = json!({"cnt": 100});
+        let remote = json!({"cnt": 3});
+        let out = merge_data(&mut local, &remote, "A");
+        assert_eq!(out["cnt"], json!(100));
+    }
+
+    #[test]
+    fn float_numbers_fallback_compare() {
+        // 非整数走 f64 回退比较
+        let mut local = json!({"x": 1.5});
+        let remote = json!({"x": 2.7});
+        let out = merge_data(&mut local, &remote, "A");
+        assert_eq!(out["x"], json!(2.7));
+    }
+
+    #[test]
+    fn strings_lww_remote_wins() {
+        let mut local = json!({"name": "old"});
+        let remote = json!({"name": "new"});
+        let out = merge_data(&mut local, &remote, "A");
+        assert_eq!(out["name"], json!("new"));
+    }
+
+    #[test]
+    fn nested_objects_merge_recursively() {
+        let mut local = json!({"a": {"x": 1, "y": "old"}});
+        let remote = json!({"a": {"x": 5, "z": true}});
+        let out = merge_data(&mut local, &remote, "A");
+        assert_eq!(out["a"]["x"], json!(5), "嵌套数字取大");
+        assert_eq!(out["a"]["y"], json!("old"), "local 独有键保留");
+        assert_eq!(out["a"]["z"], json!(true), "remote 独有键合入");
+    }
+
+    #[test]
+    fn remote_only_keys_added() {
+        let mut local = json!({"a": 1});
+        let remote = json!({"a": 1, "b": 2});
+        let out = merge_data(&mut local, &remote, "A");
+        assert_eq!(out["b"], json!(2));
+    }
+
+    #[test]
+    fn non_object_returns_remote() {
+        // 两侧非 Object（标量/数组）→ remote 整体覆盖
+        let mut local = json!([1, 2]);
+        let remote = json!([3]);
+        let out = merge_data(&mut local, &remote, "A");
+        assert_eq!(out, json!([3]));
+
+        let mut local = json!(1);
+        let remote = json!("s");
+        let out = merge_data(&mut local, &remote, "A");
+        assert_eq!(out, json!("s"));
+    }
+
+    #[test]
+    fn deep_nesting_hits_depth_limit() {
+        // 33 层嵌套触发 max_depth=32 上限 → remote 整体覆盖
+        let mut deep_local = serde_json::Value::Null;
+        let mut deep_remote = serde_json::Value::Null;
+        for _ in 0..40 {
+            deep_local = json!({ "k": deep_local });
+            deep_remote = json!({ "k": deep_remote });
+        }
+        let out = merge_data(&mut deep_local, &deep_remote, "A");
+        assert_eq!(out, deep_remote, "超深直接 remote 覆盖");
+    }
+}

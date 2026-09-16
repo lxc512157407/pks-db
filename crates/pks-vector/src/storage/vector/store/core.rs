@@ -371,3 +371,105 @@ impl VectorStore {
         self.router.set_engine(engine);
     }
 }
+
+#[cfg(test)]
+mod core_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn insert_nan_vector_rejected() {
+        // 🔴-2 审计回归锚：NaN 分量毒化召回率，必须拒绝
+        let mut s = VectorStore::new(4);
+        let bad = vec![0.0, f32::NAN, 0.0, 0.0];
+        assert!(!s.insert(1, bad, None), "NaN 向量拒插");
+        assert!(s.is_empty(), "拒插后零残留");
+        assert!(!s.insert(2, vec![f32::INFINITY, 0.0, 0.0, 0.0], None), "Inf 同拒");
+    }
+
+    #[test]
+    fn insert_dim_mismatch_rejected() {
+        let mut s = VectorStore::new(4);
+        assert!(!s.insert(1, vec![0.1; 8], None));
+        assert!(s.is_empty());
+    }
+
+    #[test]
+    fn insert_invalid_json_clears_old_metadata() {
+        // store_metadata_if_present：编码失败 → remove 旧元数据
+        let mut s = VectorStore::new(4);
+        s.insert(1, vec![0.1; 4], Some("{\"a\":1}".into()));
+        assert!(s.metadata.contains_key(&1));
+        // 非法 JSON 编码失败 → 清掉旧条目
+        s.insert(1, vec![0.1; 4], Some("not-json{{".into()));
+        assert!(!s.metadata.contains_key(&1), "非法元数据清旧条目");
+    }
+
+    #[test]
+    fn insert_raw_meta_stores_bytes() {
+        let mut s = VectorStore::new(4);
+        let meta = crate::storage::vector::meta_codec::encode_meta_from_json("{\"k\":\"v\"}").unwrap();
+        assert!(s.insert_raw_meta(5, vec![0.5; 4], Some(meta.clone())));
+        assert_eq!(s.metadata.get(&5), Some(&meta));
+        assert_eq!(s.len(), 1);
+        // None 元数据不写条目
+        assert!(s.insert_raw_meta(6, vec![0.5; 4], None));
+        assert!(!s.metadata.contains_key(&6));
+        // 维度不符拒绝
+        assert!(!s.insert_raw_meta(7, vec![0.5; 8], None));
+    }
+
+    #[test]
+    fn new_featured_activates_all_optimizations() {
+        let s = VectorStore::new_featured(8);
+        assert!(s.bloom_filter.is_some(), "bloom 激活");
+        assert!(s.turbo_quantizer.is_some(), "turboquant 激活");
+        assert!(s.pdx_store.is_some(), "pdx 激活");
+        assert!(s.gptuner.is_some(), "gptuner 激活");
+        assert!(s.graph_vector.is_some(), "graphvector 激活");
+        assert!(s.ivf2.is_some(), "ivf2 激活");
+        assert!(s.svfusion.is_some(), "svfusion 激活");
+        // 全家桶插入→检索仍工作
+        let mut s = s;
+        assert!(s.insert(1, vec![0.2; 8], Some("{\"t\":1}".into())));
+        let hits = s.search(&[0.2; 8], 3);
+        assert_eq!(hits.first().map(|r| r.id), Some(1));
+    }
+
+    #[test]
+    fn with_config_and_router_config_constructors() {
+        let cfg = HnswConfig {
+            dim: 6,
+            metric: crate::storage::vector::distance::DistanceMetric::L2,
+            ..HnswConfig::default()
+        };
+        let s = VectorStore::with_config(cfg);
+        assert_eq!(s.dim(), 6);
+        assert_eq!(s.engine_type(), EngineType::Hnsw);
+
+        let s2 = VectorStore::with_router_config(RouterConfig {
+            dim: 5,
+            ..RouterConfig::default()
+        });
+        assert_eq!(s2.dim(), 5);
+    }
+
+    #[test]
+    fn config_accessor_reflects_metric() {
+        let cfg = HnswConfig {
+            dim: 4,
+            metric: crate::storage::vector::distance::DistanceMetric::InnerProduct,
+            ..HnswConfig::default()
+        };
+        let s = VectorStore::with_config(cfg);
+        assert_eq!(s.config().metric, crate::storage::vector::distance::DistanceMetric::InnerProduct);
+    }
+
+    #[test]
+    fn remove_clears_metadata_too() {
+        let mut s = VectorStore::new(4);
+        s.insert(1, vec![0.1; 4], Some("{\"a\":1}".into()));
+        assert!(s.remove(1));
+        assert!(!s.metadata.contains_key(&1), "删除连元数据一起清");
+        assert!(s.is_empty());
+    }
+}

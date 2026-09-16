@@ -249,9 +249,21 @@ impl IntentPolicyStore {
         policy: &IntentPolicy,
         updated_by: &str,
     ) -> PksResult<()> {
-        // 缺表（scan 报错且非"行级空"）→ 建表；已存在 → create_table 幂等跳过
+        // 缺表 → 建表；已存在 → create_table 幂等跳过。
+        // 🟠-IP1 修复（2026-09-15 覆盖率补测实锤）：原条件
+        // `scan(SYS_INTENT_POLICY).is_err()` 在 BitcaskBackend 上恒假——
+        // 缺表时 scan 返回 Ok(空)（宽容语义），系统表永不创建；后续
+        // replace_binary 经 ensure_namespace 把行写进无 entity 注册的
+        // 孤儿 namespace，scan 反序列化丢行——set 后跨 store 实例 get
+        // 恒 None，admin set_intent_policy 配置静默失效。改以 storage 的
+        // 表清单为准（create_table 幂等：已注册时无副作用）。
         let entity = intent_policy_entity_def();
-        if self.storage.scan(SYS_INTENT_POLICY).is_err() {
+        let table_registered = self
+            .storage
+            .list_tables()?
+            .iter()
+            .any(|t| t == SYS_INTENT_POLICY);
+        if !table_registered {
             self.storage.create_table(&entity)?;
         }
         let policy_json = serde_json::to_value(policy)

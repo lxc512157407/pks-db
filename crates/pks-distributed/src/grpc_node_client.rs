@@ -603,3 +603,51 @@ mod tests {
         assert_eq!(client.peer_addrs.len(), 1);
     }
 }
+
+#[cfg(all(test, feature = "distributed"))]
+mod node_client_hop_tests {
+    use super::*;
+
+    #[test]
+    fn hop_parse_from_body() {
+        assert_eq!(parse_hop_from_body(r#"{"pks_fwd_hop": 3}"#), 3);
+        assert_eq!(parse_hop_from_body(r#"{"other": 1}"#), 0, "无字段=0");
+        assert_eq!(parse_hop_from_body("not json"), 0, "坏 JSON=0");
+    }
+
+    #[test]
+    fn thread_hops_guard_restores() {
+        // 裸线程 0
+        assert_eq!(
+            std::thread::spawn(current_forward_hops).join().unwrap(),
+            0,
+            "裸线程首跳"
+        );
+        // guard 作用域内可见，离开恢复
+        {
+            let _g = set_thread_hops(5);
+            assert_eq!(current_forward_hops(), 5);
+        }
+        assert_eq!(current_forward_hops(), 0, "guard 离开复位");
+    }
+
+    #[test]
+    fn thread_hops_nesting_drop_clears_to_zero() {
+        // 产品实锤：guard Drop 直接清 0（非 save/restore）——嵌套 scope 离开
+        // 内层后归 0。设计前提：DSQP handler 入口只包一层，不嵌套。
+        let _outer = set_thread_hops(2);
+        {
+            let _inner = set_thread_hops(7);
+            assert_eq!(current_forward_hops(), 7, "内层覆盖可见");
+        }
+        assert_eq!(current_forward_hops(), 0, "guard Drop 清 0（非 restore 语义）");
+    }
+
+    #[tokio::test]
+    async fn scope_forward_hops_task_local() {
+        let out = scope_forward_hops(4, async { current_forward_hops() }).await;
+        assert_eq!(out, 4, "task-local 生效");
+        // scope 外回落 thread-local（0）
+        assert_eq!(current_forward_hops(), 0);
+    }
+}

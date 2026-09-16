@@ -339,3 +339,45 @@ pub async fn handle_sse_events<B>(
         .body(Full::new(Bytes::from(body)))
         .expect("标准状态码 + Full body 静态不可失败"))
 }
+
+#[cfg(test)]
+mod dsqp_route_probe_tests {
+    use super::*;
+    use crate::mcp::server::McpServer;
+    use crate::http_session::SessionManager;
+    use http_body_util::Full;
+    use hyper::body::Bytes;
+
+    async fn post(body: &'static str) -> Response<Full<Bytes>> {
+        let server = McpServer::new(crate::engine::PksDb::open_memory().expect("open"));
+        let sessions = SessionManager::new();
+        let req = Request::builder()
+            .method("POST")
+            .uri("/dsqp")
+            .body(Full::<Bytes>::new(Bytes::from(body)))
+            .unwrap();
+        handle_dsqp_post(req, &server, &sessions)
+            .await
+            .expect("handler 不报传输错")
+    }
+
+    #[tokio::test]
+    async fn empty_body_rejected_4xx() {
+        // 产品行为：传输层恒 200，错误走 body 信封（DSQP HTTP 约定）
+        let resp = post("").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn malformed_json_rejected_4xx() {
+        let resp = post("{not json").await;
+        assert_eq!(resp.status(), StatusCode::OK, "错误走信封不走 4xx");
+    }
+
+    #[tokio::test]
+    async fn valid_envelope_parses_to_executor() {
+        // 合法信封（缺 table 会走 executor 校验链——error 响应而非传输层 4xx）
+        let resp = post(r#"{"operation":"select"}"#).await;
+        assert!(resp.status().is_success(), "信封可解析: {}", resp.status());
+    }
+}

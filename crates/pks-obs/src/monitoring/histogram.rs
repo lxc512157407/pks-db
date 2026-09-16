@@ -290,3 +290,106 @@ mod tests {
         assert!(p50.is_some() && p50.unwrap() > 400 && p50.unwrap() < 600);
     }
 }
+
+#[cfg(test)]
+mod histogram_edge_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn latency_histogram_buckets_and_clear() {
+        let lh = LatencyHistogram::new(
+            "lat".into(),
+            100,
+            vec![0.5, 0.95],
+            vec![0.001, 0.01, 0.1],
+        );
+        // 0.5ms→桶0；5ms→桶1；50ms→桶2；500ms→超界不计
+        lh.record_latency(Duration::from_micros(500));
+        lh.record_latency(Duration::from_millis(5));
+        lh.record_latency(Duration::from_millis(50));
+        lh.record_latency(Duration::from_millis(500));
+        let ps = lh.percentiles();
+        assert_eq!(ps.len(), 2, "默认百分位 0.5/0.95");
+        lh.clear();
+        assert_eq!(lh.percentiles().len(), 0, "clear 后窗口空");
+    }
+
+    #[test]
+    fn empty_histogram_returns_none_for_all_stats() {
+        let h = Histogram::new("h".into(), 10);
+        assert_eq!(h.percentile(0.5), None);
+        assert_eq!(h.max(), None);
+        assert_eq!(h.min(), None);
+        assert_eq!(h.mean(), None);
+        assert_eq!(h.sample_count(), 0);
+    }
+
+    #[test]
+    fn min_max_mean_single_sample() {
+        let h = Histogram::new("h".into(), 10);
+        h.record(Duration::from_millis(5));
+        assert_eq!(h.min(), Some(Duration::from_millis(5)));
+        assert_eq!(h.max(), Some(Duration::from_millis(5)));
+        assert_eq!(h.mean(), Some(Duration::from_millis(5)));
+    }
+
+    #[test]
+    fn min_max_multi_sample() {
+        let h = Histogram::new("h".into(), 10);
+        for ms in [10u64, 1, 50, 25] {
+            h.record(Duration::from_millis(ms));
+        }
+        assert_eq!(h.min(), Some(Duration::from_millis(1)));
+        assert_eq!(h.max(), Some(Duration::from_millis(50)));
+        assert_eq!(h.sample_count(), 4);
+        // mean = (10+1+50+25)/4 = 21.5ms
+        let mean = h.mean().unwrap();
+        assert!(mean > Duration::from_millis(21) && mean < Duration::from_millis(22));
+    }
+
+    #[test]
+    fn sliding_window_overwrites_old_samples() {
+        // max_samples=3：第 4 个样本覆盖最旧槽位（循环缓冲）
+        let h = Histogram::new("h".into(), 3);
+        h.record(Duration::from_millis(100));
+        h.record(Duration::from_millis(200));
+        h.record(Duration::from_millis(300));
+        h.record(Duration::from_millis(1)); // 覆盖槽 0（原 100ms）
+        // 窗口内只剩 [1, 200, 300]——p100（max）窗口内 300，但全生命周期 max 也是 300；
+        // 用 p0 验证：窗口 min=1ms；若非滑动窗口（保留全量）min 一样……
+        // 关键区分：p50 窗口内 = 200（[1,200,300] 中位），全量则 = 150
+        let p50 = h.percentile(0.5).unwrap();
+        assert_eq!(p50, Duration::from_millis(200), "滑动窗口剔除最旧");
+    }
+
+    #[test]
+    fn percentile_bounds() {
+        let h = Histogram::new("h".into(), 10);
+        for ms in [10u64, 20, 30, 40, 50] {
+            h.record(Duration::from_millis(ms));
+        }
+        let p0 = h.percentile(0.0).unwrap();
+        assert_eq!(p0, Duration::from_millis(10), "p0 = min");
+        // 边界 quirk（登记）：index = floor(len × pct)，pct=1.0 → index=len 越界
+        // → None 而非 max。p99 恰好命中末元素。
+        assert_eq!(h.percentile(1.0), None, "pct=1.0 越界 None（实现边界）");
+        assert_eq!(
+            h.percentile(0.99).unwrap(),
+            Duration::from_millis(50),
+            "p99 命中 max"
+        );
+        // 越界 pct 不 panic
+        let _ = h.percentile(-0.5);
+        let _ = h.percentile(1.5);
+    }
+
+    #[test]
+    fn sample_count_counts_all_observations() {
+        let h = Histogram::new("h".into(), 3);
+        for _ in 0..10 {
+            h.record(Duration::from_millis(1));
+        }
+        assert_eq!(h.sample_count(), 10, "计数全生命周期，窗口只留 3");
+    }
+}

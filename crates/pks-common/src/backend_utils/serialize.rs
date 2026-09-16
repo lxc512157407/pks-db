@@ -93,3 +93,45 @@ pub fn deserialize_row_from_bytes(key: i64, data: &[u8]) -> Row {
         values,
     }
 }
+
+#[cfg(test)]
+mod serialize_roundtrip_tests {
+    use super::*;
+    use crate::value::CompactValue;
+    use std::sync::Arc;
+
+    fn row(key: i64, values: Vec<CompactValue>) -> Row {
+        Row {
+            key,
+            field_names: Arc::new(vec!["a".to_string(), "b".to_string()]),
+            values: values.into(),
+        }
+    }
+
+    #[test]
+    fn json_bytes_roundtrip() {
+        let r = row(7, vec![CompactValue::I64(1), CompactValue::Bool(true)]);
+        let bytes = row_to_json_bytes(&r);
+        assert!(!bytes.is_empty());
+        let back = deserialize_row_json(&bytes).expect("JSON 反序列化");
+        assert_eq!(back.key, 7);
+        assert_eq!(back.values.len(), 2);
+    }
+
+    #[test]
+    fn deserialize_row_json_malformed_returns_none() {
+        assert!(deserialize_row_json(b"not json").is_none());
+        assert!(deserialize_row_json(b"").is_none());
+        // 合法 JSON 但结构不含 key/values
+        assert!(deserialize_row_json(b"{\"x\":1}").is_none());
+    }
+
+    #[test]
+    fn binary_bytes_array_roundtrip() {
+        let r = row(9, vec![CompactValue::I64(5), CompactValue::Bool(false)]);
+        let bytes = row_to_json_bytes(&r);
+        let back = deserialize_row_from_bytes(9, &bytes);
+        // JSON 序列化路径产物喂二进制反序列化：tag 0x05/String 或 0x07/Object 不匹配 Array → 空 values（不 panic 即守卫生效）
+        assert_eq!(back.key, 9);
+    }
+}

@@ -395,3 +395,47 @@ impl EmbeddingProvider for RemoteProvider {
         }
     }
 }
+
+#[cfg(test)]
+mod dummy_provider_determinism_tests {
+    use super::*;
+
+    #[test]
+    fn fnv1a_known_vector_and_snowball() {
+        // FNV-1a 64 位标准测试向量：空串 = offset basis
+        assert_eq!(DummyProvider::fnv1a_hash(b""), 0xCBF2_9CE4_8422_2325);
+        assert_eq!(DummyProvider::fnv1a_hash(b"a"), 0xAF63_DC4C_8601_EC8C);
+        assert_ne!(
+            DummyProvider::fnv1a_hash(b"abc"),
+            DummyProvider::fnv1a_hash(b"abd"),
+            "雪崩"
+        );
+    }
+
+    #[test]
+    fn same_text_same_vector_across_instances() {
+        // 🔴-2：固定 salt——跨实例确定性（重启后持久化向量仍可比）
+        let a = DummyProvider::new(8);
+        let b = DummyProvider::new(8);
+        let va = a.embed("hello").unwrap();
+        let vb = b.embed("hello").unwrap();
+        assert_eq!(va, vb, "跨实例同文本同向量");
+    }
+
+    #[test]
+    fn different_text_different_vector() {
+        let p = DummyProvider::new(16);
+        let v1 = p.embed("alpha").unwrap();
+        let v2 = p.embed("beta").unwrap();
+        assert_ne!(v1, v2, "文本区分度");
+    }
+
+    #[test]
+    fn embed_dimension_and_normalized() {
+        let p = DummyProvider::new(12);
+        let v = p.embed("norm probe").unwrap();
+        assert_eq!(v.len(), 12);
+        let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-4, "归一化: {norm}");
+    }
+}

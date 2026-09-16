@@ -1,0 +1,73 @@
+# Plan 41 测试资产挂载守卫（2026-09-17 审计新增）
+#
+# 背景：plan41 多个资产在台账中声称"挂夜巡"，实际因 plan42 表驱动重构
+# （nightly_watch.ps1 内联 → benches/tasks.json）时丢失挂载——linearizability/
+# optimizer_plan_baseline/rbac_authz_invariants 三资产失联数轮未被发现
+# （bitcask_opseq 失联先例 §9.7 只补了它自己一个）。本 job 用纯 grep 断言
+# "台账声称在役的资产必须在 tasks.json 有任务"，把"文档说有、实际没有"
+# 从人肉发现变成 CI 红。与 quality.yml 的 llm-poc-wiring-guard 同模式。
+#
+# 各断言与源文件锚点（防漂移）：
+#   - tests/linearizability_checker_tests.rs     （plan41 §9.1 #15）
+#   - tests/optimizer_plan_baseline_tests.rs     （plan41 §9.2 #13）
+#   - crates/pks-auth/tests/rbac_authz_invariants.rs （plan41 §9.6 #17）
+#   - tests/psycopg_e2e_tests.rs                 （plan41 #22 驱动 E2E）
+#   - tests/slt_corpus_runner.rs 门禁环境变量    （mismatch=0 门，夜巡须与 CI 同语义）
+#   - fuzz/fuzz_targets/copy_rewrite_fuzz.rs     （COPY 方言转写守护）
+name: Plan41 Asset Wiring Guard
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: plan41-wiring-guard-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan41-asset-wiring-guard:
+    name: Plan41 Asset Wiring Guard (anti-drift, blocking)
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 断言 plan41 台账在役资产挂载齐全
+        run: |
+          fail=0
+          # ── 夜巡任务挂载（benches/tasks.json）──
+          grep -q '"label": "linearizability_checker"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 linearizability_checker 夜巡任务（plan41 §9.1，plan42 重构失联先例 §9.7）"; fail=1; }
+          grep -q '"label": "optimizer_plan_baseline"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 optimizer_plan_baseline 夜巡任务（plan41 §9.2）"; fail=1; }
+          grep -q '"label": "rbac_authz_invariants"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 rbac_authz_invariants 夜巡任务（plan41 §9.6）"; fail=1; }
+          grep -q '"label": "psycopg_e2e"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 psycopg_e2e 夜巡任务（plan41 #22，两个 wire 协议 bug 的回归防线）"; fail=1; }
+          grep -q '"label": "isolation_matrix_v2"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 isolation_matrix_v2 夜巡任务（plan41 #12）"; fail=1; }
+          grep -q '"label": "query_metamorphic"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 query_metamorphic 夜巡任务（plan41 #10 蜕变族）"; fail=1; }
+          # ── SLT 门禁语义（夜巡须与 CI slt-corpus-gate 同门）──
+          grep -q 'SLT_GATE_MISMATCH=1' benches/tasks.json \
+            || { echo "::error::tasks.json 的 slt_gate_pinned 缺 SLT_GATE_MISMATCH=1（夜巡须与 CI 门禁同语义）"; fail=1; }
+          grep -q 'SLT_GATE_PASS_RATE' benches/tasks.json \
+            || { echo "::error::tasks.json 的 slt_gate_pinned 缺 SLT_GATE_PASS_RATE（通过率门）"; fail=1; }
+          # ── CI 语料门本体存在 ──
+          grep -q 'slt-corpus-gate' .github/workflows/ci.yml \
+            || { echo "::error::ci.yml 缺 slt-corpus-gate job（SQLite SLT 285 万条门禁，plan41 W1）"; fail=1; }
+          # ── fuzz 矩阵完整（磁盘 target 必须进 CI 矩阵）──
+          for t in $(ls fuzz/fuzz_targets/*.rs | xargs -n1 basename | sed 's/\.rs$//'); do
+            grep -q "^\s*- $t$" .github/workflows/fuzz.yml \
+              || { echo "::error::fuzz.yml 矩阵缺 $t（磁盘 target 未挂 CI）"; fail=1; }
+          done
+          # ── 资产文件本体存在（防任务指向已删文件）──
+          for f in tests/linearizability_checker_tests.rs tests/optimizer_plan_baseline_tests.rs \
+                   tests/psycopg_e2e_tests.rs crates/pks-auth/tests/rbac_authz_invariants.rs \
+                   fuzz/fuzz_targets/copy_rewrite_fuzz.rs; do
+            test -f "$f" || { echo "::error::资产文件缺失：$f（任务在挂、文件已删——二选一收口）"; fail=1; }
+          done
+          exit $fail

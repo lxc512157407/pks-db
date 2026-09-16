@@ -385,3 +385,67 @@ fn fill_results_to_k_excluding(
         }
     }
 }
+
+#[cfg(test)]
+mod search_smoke_tests {
+    use super::*;
+    use crate::storage::vector::VectorId;
+
+    fn store(dim: usize) -> VectorStore {
+        VectorStore::new(dim)
+    }
+
+    #[test]
+    fn search_dimension_mismatch_returns_empty() {
+        // BATCH14-🟠-4 回归锚：维度不匹配返回空而非错误距离
+        let mut s = store(8);
+        s.insert(VectorId::from(1u64), vec![0.1; 8], None);
+        let hits = s.search(&[0.1; 16], 10); // 16 维查询查 8 维库
+        assert!(hits.is_empty(), "维度不匹配应返回空：{hits:?}");
+    }
+
+    #[test]
+    fn search_finds_inserted_vector_first() {
+        let mut s = store(4);
+        s.insert(VectorId::from(1u64), vec![1.0, 0.0, 0.0, 0.0], None);
+        s.insert(VectorId::from(2u64), vec![0.0, 1.0, 0.0, 0.0], None);
+        let hits = s.search(&[1.0, 0.0, 0.0, 0.0], 2);
+        assert!(!hits.is_empty());
+        assert_eq!(hits[0].id, VectorId::from(1u64), "最近邻排第一");
+        // Cosine 度量下 score = 距离（越小越近），结果按距离升序
+        assert!(hits[0].score <= hits[1].score, "距离升序");
+    }
+
+    #[test]
+    fn search_empty_store_returns_empty() {
+        let mut s = store(4);
+        assert!(s.search(&[1.0, 0.0, 0.0, 0.0], 10).is_empty());
+    }
+
+    #[test]
+    fn search_k_truncates_results() {
+        let mut s = store(4);
+        for i in 0..5u64 {
+            s.insert(VectorId::from(i), vec![i as f32; 4], None);
+        }
+        let hits = s.search(&[2.0, 2.0, 2.0, 2.0], 3);
+        assert_eq!(hits.len(), 3, "k=3 截断：{}", hits.len());
+    }
+
+    #[test]
+    fn remove_then_search_misses_deleted() {
+        let mut s = store(4);
+        s.insert(VectorId::from(1u64), vec![1.0, 0.0, 0.0, 0.0], None);
+        s.remove(VectorId::from(1u64));
+        assert!(s.search(&[1.0, 0.0, 0.0, 0.0], 10).is_empty(), "删除后不可检索");
+    }
+
+    #[test]
+    fn insert_with_meta_stored() {
+        // meta 路径：带元数据插入不破坏检索
+        let mut s = store(4);
+        assert!(s.insert(VectorId::from(7u64), vec![0.5; 4], Some("{\"tag\":\"x\"}".into())));
+        let hits = s.search(&[0.5, 0.5, 0.5, 0.5], 5);
+        assert_eq!(hits.first().map(|r| r.id), Some(VectorId::from(7u64)));
+    }
+}

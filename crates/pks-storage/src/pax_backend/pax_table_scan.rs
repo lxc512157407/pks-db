@@ -1090,3 +1090,150 @@ fn gather_f64<T: Copy>(
         nulls: nulls.into(),
     }
 }
+
+#[cfg(test)]
+mod pax_scan_route_tests {
+    use crate::pax_backend::PaxTable;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::value::CompactValue;
+    use serde_json::json;
+
+    fn table_3rows() -> PaxTable {
+        let entity = EntityDef {
+            table_name: "scan_t".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let mut t = PaxTable::new(&entity);
+        t.insert_compact_batch(vec![
+            (1, vec![CompactValue::I64(1), CompactValue::String("a".into())]),
+            (2, vec![CompactValue::I64(2), CompactValue::String("b".into())]),
+            (3, vec![CompactValue::I64(3), CompactValue::String("c".into())]),
+        ]);
+        t
+    }
+
+    #[test]
+    fn scan_all_returns_buffer_rows() {
+        let t = table_3rows();
+        let rows = t.scan_all();
+        assert_eq!(rows.len(), 3);
+        let keys: Vec<i64> = rows.iter().map(|r| r.key).collect();
+        assert_eq!(keys, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn scan_projected_subset_columns() {
+        let t = table_3rows();
+        let rows = t.scan_projected(&["name".to_string()]);
+        assert_eq!(rows.len(), 3);
+        // 只含 name 列
+        assert!(rows.iter().all(|r| r.field_names.as_ref().len() == 1));
+        assert!(rows.iter().all(|r| r.field_names[0] == "name"));
+    }
+
+    #[test]
+    fn scan_filtered_by_field() {
+        let t = table_3rows();
+        let filters: std::collections::HashMap<String, serde_json::Value> =
+            std::collections::HashMap::from([("id".to_string(), json!(2))]);
+        let rows = t.scan_filtered(&filters);
+        assert_eq!(rows.len(), 1, "单行命中");
+        assert_eq!(rows[0].key, 2);
+    }
+
+    #[test]
+    fn scan_filtered_no_match_empty() {
+        let t = table_3rows();
+        let filters: std::collections::HashMap<String, serde_json::Value> =
+            std::collections::HashMap::from([("id".to_string(), json!(999))]);
+        assert!(t.scan_filtered(&filters).is_empty());
+    }
+
+    #[test]
+    fn scan_filtered_projected_combo() {
+        let t = table_3rows();
+        let filters: std::collections::HashMap<String, serde_json::Value> =
+            std::collections::HashMap::from([("name".to_string(), json!("a"))]);
+        let rows = t.scan_filtered_projected(&filters, &["id".to_string()]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key, 1);
+    }
+}
+
+#[cfg(test)]
+mod scan_columns_deep_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::value::CompactValue;
+
+    fn table() -> crate::pax_backend::PaxTable {
+        let entity = EntityDef {
+            table_name: "sc".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let mut t = crate::pax_backend::PaxTable::new(&entity);
+        t.insert_compact_batch(vec![
+            (1, vec![CompactValue::I64(1), CompactValue::I64(10)]),
+            (2, vec![CompactValue::I64(2), CompactValue::I64(20)]),
+            (3, vec![CompactValue::I64(3), CompactValue::I64(30)]),
+        ]);
+        t.flush_buffer();
+        t
+    }
+
+    #[test]
+    fn scan_columns_subset_projection() {
+        let t = table();
+        let chunks = t.scan_columns(&["v".to_string()], &Default::default());
+        let total: usize = chunks.iter().map(|c| c.keys.len()).sum();
+        assert_eq!(total, 3, "行数全量");
+        assert!(chunks.iter().all(|c| c.field_names == vec!["v".to_string()]), "单列投影");
+    }
+
+    #[test]
+    fn scan_columns_excludes_keys() {
+        let t = table();
+        let excl = std::collections::HashSet::from([1i64]);
+        let chunks = t.scan_columns(&["id".to_string()], &excl);
+        let keys: Vec<i64> = chunks.iter().flat_map(|c| c.keys.iter().copied()).collect();
+        assert!(!keys.contains(&1) && keys.contains(&2), "排除键生效: {keys:?}");
+    }
+
+    #[test]
+    fn scan_keys_pruned_keys_only_shape() {
+        // plan32 W2.5：仅键扫描——columns/field_names 恒空
+        let t = table();
+        let chunks = t.scan_keys_pruned(&Default::default(), &Default::default());
+        let total: usize = chunks.iter().map(|c| c.keys.len()).sum();
+        assert_eq!(total, 3);
+        assert!(
+            chunks.iter().all(|c| c.columns.is_empty() && c.field_names.is_empty()),
+            "零列 chunk"
+        );
+    }
+
+    #[test]
+    fn scan_columns_pruned_hint_unknown_column_passthrough() {
+        // 未知 hint 列 = 保守放行（多扫不算错）
+        let t = table();
+        let mut hints = std::collections::HashMap::new();
+        hints.insert(
+            "ghost".to_string(),
+            pks_common::storage_backend::RangeHint {
+                low: Some(pks_common::storage_backend::RangeBound::Inclusive(pks_common::storage_backend::NumericOrStr::I64(100))),
+                high: Some(pks_common::storage_backend::RangeBound::Inclusive(pks_common::storage_backend::NumericOrStr::I64(200))),
+            },
+        );
+        let chunks = t.scan_columns_pruned(&["id".to_string()], &Default::default(), &hints);
+        let total: usize = chunks.iter().map(|c| c.keys.len()).sum();
+        assert_eq!(total, 3, "未知列 hint 恒放行");
+    }
+}

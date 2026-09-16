@@ -346,3 +346,46 @@ pub fn handle_drift(server: &McpServer) -> BoxRes {
     });
     Ok(json_response(StatusCode::OK, &ok(data)))
 }
+
+#[cfg(test)]
+mod snapshot_handler_tests {
+    use super::*;
+    use http_body_util::{BodyExt, Full};
+    use hyper::body::Bytes;
+
+    fn server() -> McpServer {
+        McpServer::new(crate::engine::PksDb::open_memory().expect("open"))
+    }
+
+    #[tokio::test]
+    async fn get_snapshot_returns_envelope() {
+        let resp = handle_get_snapshot(&server()).expect("get snapshot");
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let b = BodyExt::collect(resp.into_body()).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b.to_bytes()).unwrap();
+        assert!(v["data"].is_object(), "{v}");
+    }
+
+    #[tokio::test]
+    async fn drift_returns_envelope() {
+        let resp = handle_drift(&server()).expect("drift");
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let b = BodyExt::collect(resp.into_body()).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b.to_bytes()).unwrap();
+        assert!(v["data"].is_object(), "{v}");
+    }
+
+    #[tokio::test]
+    async fn post_snapshot_empty_body_rejected() {
+        let req = hyper::Request::builder()
+            .method("POST")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_post_snapshot(req, &server()).await.expect("handler");
+        assert!(
+            resp.status().is_client_error() || resp.status().is_server_error(),
+            "空体拒: {}",
+            resp.status()
+        );
+    }
+}

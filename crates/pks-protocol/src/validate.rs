@@ -501,3 +501,65 @@ mod tests {
         assert!(validate_backup_path("backup\0data").is_err());
     }
 }
+
+#[cfg(test)]
+mod validate_data_arrow_tests {
+    use super::*;
+    use pks_common::protocol_types::operation::DsqpOperation;
+    use pks_common::protocol_types::request::DsqpRequest;
+
+    fn req(op: DsqpOperation, data_arrow: Option<String>) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: "t".into(),
+            data_arrow,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn data_arrow_only_for_bulk_insert() {
+        // Insert 单条携带 → 拒（fail-closed 防载荷混淆）
+        let r = req(DsqpOperation::Insert, Some("AAAA".into()));
+        let err = validate_request_default(&r).unwrap_err();
+        assert!(err.to_string().contains("only allowed for bulk_insert"), "{err}");
+        // BulkInsert 携带 → 放行（4 字节 base64 远低于 64MB 门）
+        let r = req(DsqpOperation::BulkInsert, Some("AAAA".into()));
+        assert!(validate_request_default(&r).is_ok());
+        // 无 data_arrow → 任何操作不受影响
+        let r = req(DsqpOperation::Select, None);
+        assert!(validate_request_default(&r).is_ok());
+    }
+
+    #[test]
+    fn data_arrow_oversize_rejected() {
+        // base64 长度超 64MiB×1.37 → 拒
+        let huge = "A".repeat(64 * 1024 * 1024 * 137 / 100 + 1);
+        let r = req(DsqpOperation::BulkInsert, Some(huge));
+        let err = validate_request_default(&r).unwrap_err();
+        assert!(err.to_string().contains("exceeds estimated limit"), "{err}");
+    }
+
+    #[test]
+    fn credential_sensitive_table_rejected() {
+        // plan31 2.1：__pks_users 等凭证表拒一切外部 DSQP（含 Select）
+        for t in ["__pks_users", "__pks_credentials", "__pks_roles"] {
+            let mut r = req(DsqpOperation::Select, None);
+            r.table = t.into();
+            let err = validate_request_default(&r).unwrap_err();
+            assert!(err.to_string().contains("credential material"), "{t}: {err}");
+        }
+    }
+
+    #[test]
+    fn immutable_table_write_rejected_read_allowed() {
+        // __audit_log：Select 放行 / Delete 拒
+        let mut sel = req(DsqpOperation::Select, None);
+        sel.table = "__audit_log".into();
+        assert!(validate_request_default(&sel).is_ok(), "审计表可读");
+        let mut del = req(DsqpOperation::Delete, None);
+        del.table = "__audit_log".into();
+        let err = validate_request_default(&del).unwrap_err();
+        assert!(err.to_string().contains("不可变系统表"), "{}", err);
+    }
+}

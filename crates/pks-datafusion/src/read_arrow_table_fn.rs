@@ -105,3 +105,27 @@ fn block_on_provider(
         )
     })?
 }
+
+#[cfg(test)]
+mod read_arrow_fn_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn table_functions_register_two_aliases() {
+        let fns = table_functions();
+        assert!(!fns.is_empty() && fns[0].name() == "read_arrow", "别名形态: {:?}", fns.iter().map(|f| f.name().to_string()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn non_literal_path_rejected() {
+        // 首参须路径字面量（与 read_parquet/read_json 同款守卫）
+        let state = datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build();
+        let exprs = vec![datafusion::prelude::Expr::Column("col".into())];
+        let args = TableFunctionArgs::new(&exprs, &state);
+        let err = ReadArrowFunc.call_with_args(args).expect_err("非字面量应拒");
+        assert!(err.to_string().contains("string literal"), "{err}");
+    }
+}

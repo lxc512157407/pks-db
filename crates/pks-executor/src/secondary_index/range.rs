@@ -193,3 +193,82 @@ impl Default for RangeIndex {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod range_index_tests {
+    use super::*;
+
+    fn seeded() -> RangeIndex {
+        let mut idx = RangeIndex::new();
+        // score 字段：ptr 100→10.0, 101→20.0, 102→30.0, 103→20.0（同值双 ptr）
+        for (ptr, sk) in [(100u64, 10.0f64), (101, 20.0), (102, 30.0), (103, 20.0)] {
+            idx.insert("score", sk, ptr);
+        }
+        idx
+    }
+
+    fn sorted(mut v: Vec<RecordPtr>) -> Vec<RecordPtr> {
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn ordered_float_nan_semantics() {
+        let nan = OrderedFloat(f64::NAN);
+        let one = OrderedFloat(1.0);
+        assert!(nan < one, "NaN 视为最小");
+        assert!(one > nan);
+        assert_eq!(nan, OrderedFloat(f64::NAN), "NaN == NaN（包装语义）");
+        assert!(OrderedFloat(2.0) > OrderedFloat(1.0));
+    }
+
+    #[test]
+    fn range_lookup_inclusive_bounds() {
+        let idx = seeded();
+        assert_eq!(sorted(idx.lookup_range("score", 10.0, 20.0)), vec![100, 101, 103]);
+        assert_eq!(sorted(idx.lookup_range("score", 15.0, 25.0)), vec![101, 103]);
+        assert!(idx.lookup_range("score", 40.0, 50.0).is_empty());
+    }
+
+    #[test]
+    fn range_lookup_invalid_and_unknown_field() {
+        let idx = seeded();
+        // Guard：low > high 返回空不 panic
+        assert!(idx.lookup_range("score", 30.0, 10.0).is_empty());
+        assert!(idx.lookup_range("no_field", 0.0, 9.0).is_empty());
+    }
+
+    #[test]
+    fn gt_gte_lt_lte_semantics() {
+        let idx = seeded();
+        // > 20：排除 20 本身与以下
+        assert_eq!(sorted(idx.lookup_gt("score", 20.0)), vec![102]);
+        // >= 20
+        assert_eq!(sorted(idx.lookup_gte("score", 20.0)), vec![101, 102, 103]);
+        // < 20
+        assert_eq!(sorted(idx.lookup_lt("score", 20.0)), vec![100]);
+        // <= 20
+        assert_eq!(sorted(idx.lookup_lte("score", 20.0)), vec![100, 101, 103]);
+        // 未知字段各操作空
+        for r in [
+            idx.lookup_gt("ghost", 0.0),
+            idx.lookup_gte("ghost", 0.0),
+            idx.lookup_lt("ghost", 0.0),
+            idx.lookup_lte("ghost", 0.0),
+        ] {
+            assert!(r.is_empty());
+        }
+    }
+
+    #[test]
+    fn remove_ptr_clears_all_fields() {
+        let mut idx = seeded();
+        // 同 ptr 双字段：score + temp
+        idx.insert("temp", 99.0, 100);
+        idx.remove_ptr(100);
+        assert!(idx.lookup_range("score", 0.0, 1000.0).iter().all(|&p| p != 100));
+        assert!(idx.lookup_range("temp", 0.0, 1000.0).is_empty(), "反向索引连带清理");
+        // 其余 ptr 不受影响
+        assert_eq!(sorted(idx.lookup_range("score", 0.0, 1000.0)), vec![101, 102, 103]);
+    }
+}

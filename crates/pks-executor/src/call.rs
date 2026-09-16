@@ -197,3 +197,92 @@ impl DsqpExecutor {
         Ok(json!({"status": "executed", "procedure": name, "params": params}))
     }
 }
+
+#[cfg(test)]
+mod call_route_tests {
+    use super::*;
+    use crate::protocol::operation::DsqpOperation;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage)
+    }
+
+    fn call_req(data: serde_json::Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Call,
+            table: String::new(),
+            via: HashMap::new(),
+            data,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn call_missing_target_rejected() {
+        let e = executor();
+        let err = e.execute_call(&call_req(json!({}))).unwrap_err();
+        assert!(err.to_string().contains("target"), "{err}");
+    }
+
+    #[test]
+    fn internal_ping_version_health() {
+        let e = executor();
+        for (func, probe) in [("ping", "pong"), ("version", "PKS-DB"), ("health", "healthy")] {
+            let resp = e
+                .execute_call(&call_req(json!({"target": func})))
+                .unwrap_or_else(|_| panic!("{func} 调用"));
+            assert_eq!(resp.status, "success");
+            let result_str = serde_json::to_string(&resp.data).unwrap();
+            assert!(result_str.contains(probe), "{func} → 含 {probe}: {result_str}");
+        }
+    }
+
+    #[test]
+    fn internal_stats_lists_tables() {
+        let e = executor();
+        let resp = e.execute_call(&call_req(json!({"target": "stats"}))).unwrap();
+        let s = serde_json::to_string(&resp.data).unwrap();
+        assert!(s.contains("tables"), "{s}");
+    }
+
+    #[test]
+    fn procedure_call_roundtrip() {
+        let e = executor();
+        let resp = e
+            .execute_call(&call_req(json!({"target": "proc:my_etl", "params": {"x": 1}})))
+            .unwrap();
+        assert_eq!(resp.status, "success");
+        let s = serde_json::to_string(&resp.data).unwrap();
+        assert!(s.contains("my_etl") && s.contains("executed"), "{s}");
+    }
+
+    #[test]
+    fn procedure_empty_name_rejected() {
+        let e = executor();
+        let err = e.execute_call(&call_req(json!({"target": "proc:"}))).unwrap_err();
+        assert!(err.to_string().contains("not be empty"), "{err}");
+    }
+
+    #[test]
+    fn http_invalid_method_rejected() {
+        let e = executor();
+        let err = e
+            .execute_call(&call_req(json!({"target": "http://127.0.0.1:1/x", "method": "brew"})))
+            .unwrap_err();
+        assert!(err.to_string().contains("unsupported HTTP method"), "{err}");
+    }
+
+    #[test]
+    fn call_target_parsing_variants() {
+        use CallTarget::*;
+        assert!(matches!(CallTarget::from_str("http://a.b"), Http(_)));
+        assert!(matches!(CallTarget::from_str("https://a.b"), Http(_)));
+        assert!(matches!(CallTarget::from_str("internal:foo"), Internal(f) if f == "foo"));
+        assert!(matches!(CallTarget::from_str("proc:bar"), Procedure(p) if p == "bar"));
+        assert!(matches!(CallTarget::from_str("plain_name"), Internal(n) if n == "plain_name"));
+    }
+}

@@ -221,3 +221,63 @@ pub fn values_equal(a: &ColumnValue, b: &ColumnValue) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod column_type_tests {
+    use super::*;
+    use crate::column_value::ColumnValue as CV;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn is_numeric_classification() {
+        // 14 数值/时间物理数值型
+        for t in [
+            ColumnType::I4, ColumnType::I8, ColumnType::I16, ColumnType::I32, ColumnType::I64,
+            ColumnType::U8, ColumnType::U16, ColumnType::U32, ColumnType::U64,
+            ColumnType::F32, ColumnType::F64,
+            ColumnType::Date, ColumnType::Time, ColumnType::Timestamp,
+            ColumnType::Decimal128,
+        ] {
+            assert!(t.is_numeric(), "{t:?} 应数值");
+        }
+        // 非数值族
+        for t in [
+            ColumnType::Bool, ColumnType::Str, ColumnType::Bytes, ColumnType::Json,
+            ColumnType::Uuid, ColumnType::IPv4, ColumnType::IPv6, ColumnType::MacAddr,
+        ] {
+            assert!(!t.is_numeric(), "{t:?} 应非数值");
+        }
+    }
+
+    #[test]
+    fn compare_numeric_ordering() {
+        assert_eq!(compare_values(&CV::I64(1), &CV::I64(2)), Ordering::Less);
+        assert_eq!(compare_values(&CV::I64(2), &CV::I64(2)), Ordering::Equal);
+        assert_eq!(compare_values(&CV::F64(3.5), &CV::I64(3), ), Ordering::Greater);
+    }
+
+    #[test]
+    fn compare_cross_type_uses_type_rank() {
+        // 产品实锤：异型比较走 type_rank 序（I8 rank3 < I64 rank7），
+        // 非数学值比较——排序稳定性保证（同型精确比，异型按类型秩）
+        assert_eq!(compare_values(&CV::I8(5), &CV::I64(5)), Ordering::Less, "rank 序非值序");
+        assert_eq!(compare_values(&CV::I64(5), &CV::I8(5)), Ordering::Greater);
+        // 同型数学序
+        assert_eq!(compare_values(&CV::U8(200), &CV::U8(100)), Ordering::Greater);
+    }
+
+    #[test]
+    fn compare_null_semantics() {
+        // null 排序语义（产品实锤：null 视为最小或特定序——锁不 panic）
+        let _ = compare_values(&CV::Null, &CV::I64(1));
+        let _ = compare_values(&CV::I64(1), &CV::Null);
+    }
+
+    #[test]
+    fn values_equal_same_and_cross() {
+        assert!(values_equal(&CV::I64(7), &CV::I64(7)));
+        assert!(!values_equal(&CV::I64(7), &CV::I64(8)));
+        // values_equal 严格同型同值：异型恒不等（即使数学值同）
+        assert!(!values_equal(&CV::I32(7), &CV::I64(7)), "严格同型");
+    }
+}

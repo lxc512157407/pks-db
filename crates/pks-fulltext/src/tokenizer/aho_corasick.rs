@@ -182,3 +182,51 @@ impl AhoCorasick {
         results
     }
 }
+
+#[cfg(test)]
+mod aho_more_tests {
+    use super::*;
+
+    fn built(words: &[&str]) -> AhoCorasick {
+        let mut ac = AhoCorasick::new();
+        for w in words {
+            ac.add_word(w);
+        }
+        ac.build_fail_links();
+        ac
+    }
+
+    #[test]
+    fn longest_match_prefers_longer_word() {
+        let ac = built(&["数据", "数据库"]);
+        let hits = ac.match_longest(&"数据库管理".chars().collect::<Vec<_>>());
+        // 位置 0 应命中"数据库"（最长优先）而非"数据"
+        assert!(
+            hits.iter().any(|(s, e, w)| *s == 0 && *e == 3 && w == "数据库"),
+            "最长优先: {hits:?}"
+        );
+    }
+
+    #[test]
+    fn multiple_hits_across_text() {
+        let ac = built(&["苹果", "香蕉"]);
+        let hits = ac.match_longest(&"苹果和香蕉".chars().collect::<Vec<_>>());
+        assert_eq!(hits.len(), 2, "两词命中: {hits:?}");
+    }
+
+    #[test]
+    fn no_match_empty_result() {
+        let ac = built(&["词典词"]);
+        assert!(ac.match_longest(&"无关文本".chars().collect::<Vec<_>>()).is_empty());
+    }
+
+    #[test]
+    fn build_twice_idempotent_semantics() {
+        // fail_links 重复构建：匹配结果不变（幂等）
+        let mut ac = built(&["数据库"]);
+        ac.build_fail_links();
+        let hits = ac.match_longest(&"查数据库".chars().collect::<Vec<_>>());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].2, "数据库");
+    }
+}

@@ -645,3 +645,76 @@ fn kick_sessions(user_id: &str) {
         store.invalidate_all_for(user_id);
     }
 }
+
+#[cfg(test)]
+mod users_handler_tests {
+    use super::*;
+
+    /// handle_list_users 走全局注册表——测试进程内注册表状态可变，
+    /// 断言用"包含新创建用户"而非精确计数（并行测试隔离）。
+    #[tokio::test]
+    async fn list_users_reflects_registry() {
+        let server = McpServer::new(
+            crate::engine::PksDb::open_memory().expect("open"),
+        );
+        let resp = handle_list_users(&server).expect("list 不报传输错");
+        assert_eq!(resp.status(), StatusCode::OK);
+        // 响应体可反序列化为 { users: [...] } 形态
+        let body = http_body_util::BodyExt::collect(resp.into_body())
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body.to_bytes()).unwrap();
+        assert!(v["data"]["users"].as_array().is_some(), "ok() 信封下 users 数组: {v}");
+    }
+
+    #[tokio::test]
+    async fn create_user_requires_body() {
+        // 空请求体 → 4xx 错误响应（不 panic）
+        let server = McpServer::new(
+            crate::engine::PksDb::open_memory().expect("open"),
+        );
+        let req = hyper::Request::builder()
+            .method("POST")
+            .body(http_body_util::Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_create_user(req, &server)
+            .await
+            .expect("handler 不报传输错");
+        assert!(
+            resp.status().is_client_error() || resp.status().is_server_error(),
+            "空体拒: {}",
+            resp.status()
+        );
+    }
+
+    #[tokio::test]
+    async fn update_user_missing_target_404ish() {
+        let server = McpServer::new(
+            crate::engine::PksDb::open_memory().expect("open"),
+        );
+        let req = hyper::Request::builder()
+            .method("PUT")
+            .uri("/admin/users/ghost_user_no_such")
+            .body(http_body_util::Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_update_user(req, "ghost_user_no_such", &server)
+            .await
+            .expect("handler 不报传输错");
+        assert!(!resp.status().is_success(), "幽灵用户更新应失败");
+    }
+
+    #[tokio::test]
+    async fn delete_user_missing_not_success() {
+        let server = McpServer::new(
+            crate::engine::PksDb::open_memory().expect("open"),
+        );
+        let req = hyper::Request::builder()
+            .method("DELETE")
+            .body(http_body_util::Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_delete_user(req, "no_such_uid_x", &server)
+            .await
+            .expect("handler 不报传输错");
+        assert!(!resp.status().is_success(), "删幽灵用户非成功态");
+    }
+}

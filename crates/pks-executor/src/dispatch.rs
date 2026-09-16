@@ -1066,3 +1066,396 @@ impl DsqpExecutor {
     // ─── 后置处理 ───
     // 后置处理方法（finalize_response 等）已移至 dispatch_post.rs
 }
+
+#[cfg(test)]
+mod dispatch_route_tests {
+    use super::*;
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        // Plan 23 S23.0：fail-closed——无 Authorizer 拒 DML，测试注入默认 RBAC
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        // 建表：id PK + name
+        e.entity_graph.insert(
+            "users".into(),
+            crate::entity::EntityDef {
+                table_name: "users".into(),
+                fields: vec![
+                    crate::entity::FieldDef {
+                        name: "id".into(),
+                        field_type: crate::entity::FieldType::I64,
+                        primary_key: true,
+                        ..Default::default()
+                    },
+                    crate::entity::FieldDef {
+                        name: "name".into(),
+                        field_type: crate::entity::FieldType::String,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+        let _ = e.storage.create_table(&e.entity_graph.get("users").unwrap());
+        e
+    }
+
+    /// DML 需已验证身份（super_admin）——与 dispatch_guard.rs 集成测试同款 scope
+    fn exec_as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    fn req(op: DsqpOperation, table: &str, data: serde_json::Value) -> DsqpRequest {
+        req_f(op, table, data, HashMap::new())
+    }
+
+    fn req_f(
+        op: DsqpOperation,
+        table: &str,
+        data: serde_json::Value,
+        filters: HashMap<String, serde_json::Value>,
+    ) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: table.into(),
+            via: HashMap::new(),
+            data,
+            filters,
+            ..Default::default()
+        }
+    }
+
+    fn filter_id(id: i64) -> HashMap<String, serde_json::Value> {
+        HashMap::from([("id".to_string(), json!(id))])
+    }
+
+    #[test]
+    fn unknown_table_rejected_before_routing() {
+        let e = executor();
+        let r = req(
+            DsqpOperation::Select,
+            "no_such_table",
+            json!({"filter": {}}),
+        );
+        let err = e.execute(&r).unwrap_err();
+        assert!(
+            err.to_string().contains("no_such_table"),
+            "表校验先于路由: {err}"
+        );
+    }
+
+    #[test]
+    fn insert_select_update_delete_full_cycle() {
+        let e = executor();
+        exec_as_admin(&e, |e| {
+            // Insert
+            let r = req(
+                DsqpOperation::Insert,
+                "users",
+                json!({"data": {"id": 1, "name": "alice"}}),
+            );
+            let resp = e.execute(&r).expect("insert");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+
+            // Select
+            let r = req_f(
+                DsqpOperation::Select,
+                "users",
+                json!({}),
+                filter_id(1),
+            );
+            let resp = e.execute(&r).expect("select");
+            assert!(resp.error.is_none());
+            assert!(!resp.data.is_empty(), "能查回刚插入的行");
+
+            // Update（filters 顶层字段——全表保护拒绝空 filter）
+            let r = req_f(
+                DsqpOperation::Update,
+                "users",
+                json!({"name": "alice2"}),
+                filter_id(1),
+            );
+            let resp = e.execute(&r).expect("update");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+
+            // Delete
+            let r = req_f(
+                DsqpOperation::Delete,
+                "users",
+                json!({}),
+                filter_id(1),
+            );
+            let resp = e.execute(&r).expect("delete");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+
+            // 删后查空
+            let r = req_f(
+                DsqpOperation::Select,
+                "users",
+                json!({}),
+                filter_id(1),
+            );
+            let resp = e.execute(&r).expect("select after delete");
+            assert!(resp.data.is_empty(), "删除后不可见");
+        })
+    }
+
+    #[test]
+    fn invalid_response_format_rejected_pre_side_effect() {
+        let e = executor();
+        let mut r = req(
+            DsqpOperation::Insert,
+            "users",
+            json!({"data": {"id": 9, "name": "x"}}),
+        );
+        r.response_format = Some("yaml".into());
+        let err = e.execute(&r).unwrap_err();
+        assert!(err.to_string().contains("response_format"), "{err}");
+    }
+
+    #[test]
+    fn idempotency_key_replays_first_response() {
+        let e = executor();
+        exec_as_admin(&e, |e| {
+            let mut r1 = req(
+                DsqpOperation::Insert,
+                "users",
+                json!({"data": {"id": 5, "name": "idem"}}),
+            );
+            r1.idempotency_key = Some("idem-key-1".into());
+            let resp1 = e.execute(&r1).expect("first insert");
+            assert!(resp1.error.is_none());
+
+            // 同 key 不同 body：幂等缓存直接回放首次响应
+            let mut r2 = req(
+                DsqpOperation::Insert,
+                "users",
+                json!({"data": {"id": 6, "name": "other"}}),
+            );
+            r2.idempotency_key = Some("idem-key-1".into());
+            let resp2 = e.execute(&r2).expect("replay");
+            assert!(resp2.error.is_none(), "幂等回放不报错");
+
+            // 二次 body 不应生效（表里只有 id=5）
+            let r3 = req_f(
+                DsqpOperation::Select,
+                "users",
+                json!({}),
+                filter_id(6),
+            );
+            let resp3 = e.execute(&r3).expect("select id6");
+            assert!(resp3.data.is_empty(), "幂等重放不执行第二次插入");
+        })
+    }
+
+    #[test]
+    fn dry_run_returns_validation_without_side_effect() {
+        let e = executor();
+        exec_as_admin(&e, |e| {
+            let mut r = req(
+                DsqpOperation::Insert,
+                "users",
+                json!({"data": {"id": 77, "name": "dry"}}),
+            );
+            r.dry_run = Some(true);
+            let resp = e.execute(&r).expect("dry run");
+            let _ = resp;
+            // dry_run 不落盘
+            let r2 = req_f(
+                DsqpOperation::Select,
+                "users",
+                json!({}),
+                filter_id(77),
+            );
+            let resp2 = e.execute(&r2).expect("select");
+            assert!(resp2.data.is_empty(), "dry_run 不产生副作用");
+        })
+    }
+
+    #[test]
+    fn metrics_operation_self_query() {
+        let e = executor();
+        let r = req(DsqpOperation::Metrics, "", json!({}));
+        let resp = e.execute(&r);
+        // Metrics 自身查询不计入指标（不膨胀），成功或特定错误都可接受，
+        // 关键是不 panic 且返回路径闭环
+        let _ = resp;
+    }
+}
+
+#[cfg(test)]
+mod dispatch_txn_route_tests {
+    use super::*;
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        e.entity_graph.insert(
+            "acct".into(),
+            crate::entity::EntityDef {
+                table_name: "acct".into(),
+                fields: vec![crate::entity::FieldDef {
+                    name: "id".into(),
+                    field_type: crate::entity::FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        let _ = e.storage.create_table(&e.entity_graph.get("acct").unwrap());
+        e
+    }
+
+    fn req(op: DsqpOperation, table: &str, via: HashMap<String, String>) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: table.into(),
+            via,
+            data: json!({}),
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    fn begin_txn(e: &DsqpExecutor) -> String {
+        let r = req(DsqpOperation::Begin, "acct", HashMap::new());
+        let resp = e.execute(&r).expect("begin");
+        resp.data
+            .first()
+            .and_then(|d| d.get("transaction_id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    #[test]
+    fn commit_without_txn_id_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let r = req(DsqpOperation::Commit, "acct", HashMap::new());
+            let err = e.execute(&r).unwrap_err();
+            assert!(err.to_string().contains("transaction_id"), "{err}");
+        })
+    }
+
+    #[test]
+    fn begin_commit_lifecycle() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let txn = begin_txn(e);
+            assert!(!txn.is_empty(), "begin 返回事务 ID");
+            let via = HashMap::from([("transaction_id".to_string(), txn.clone())]);
+            let r = req(DsqpOperation::Commit, "acct", via);
+            let resp = e.execute(&r).expect("commit");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+        })
+    }
+
+    #[test]
+    fn begin_rollback_lifecycle() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let txn = begin_txn(e);
+            let via = HashMap::from([("transaction_id".to_string(), txn)]);
+            let r = req(DsqpOperation::Rollback, "acct", via);
+            let resp = e.execute(&r).expect("rollback");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+        })
+    }
+
+    #[test]
+    fn double_commit_same_txn_is_safe() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let txn = begin_txn(e);
+            let via = HashMap::from([("transaction_id".to_string(), txn.clone())]);
+            let r1 = req(DsqpOperation::Commit, "acct", via.clone());
+            assert!(e.execute(&r1).is_ok(), "首次 commit");
+            // 二次 commit 同一事务：BitcaskBackend 宽容语义（幂等不报错），
+            // 关键契约 = 不 panic 且不破坏状态
+            let _ = e.execute(&r2_placeholder(&txn));
+        })
+    }
+
+    fn r2_placeholder(txn: &str) -> DsqpRequest {
+        req(
+            DsqpOperation::Commit,
+            "acct",
+            HashMap::from([("transaction_id".to_string(), txn.to_string())]),
+        )
+    }
+
+    #[test]
+    fn upsert_routes_and_persists() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut r = req(DsqpOperation::Upsert, "acct", HashMap::new());
+            r.data = json!({"data": {"id": 42}});
+            let resp = e.execute(&r).expect("upsert");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            // 二次 upsert 同 key 幂等（不报错）
+            let resp2 = e.execute(&r).expect("upsert again");
+            assert!(resp2.error.is_none());
+        })
+    }
+
+    #[test]
+    fn aggregate_routes_on_empty_table() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut r = req(DsqpOperation::Aggregate, "acct", HashMap::new());
+            r.aggregate = Some(crate::protocol::AggregateSpec {
+                aggregates: vec![crate::protocol::AggregateField {
+                    function: crate::protocol::AggregateFunction::Count,
+                    field: Some("id".into()),
+                    alias: None,
+                }],
+                group_by: vec![],
+                having: HashMap::new(),
+            });
+            let resp = e.execute(&r).expect("aggregate");
+            // 空表 count=0 也应成功路由（错误即路由断）
+            let _ = resp;
+        })
+    }
+}

@@ -129,3 +129,75 @@ impl SmartCacheManager {
         1.0 - avg_sim
     }
 }
+
+#[cfg(test)]
+mod vcache_smart_cache_tests {
+    use super::*;
+
+    #[test]
+    fn threshold_adjust_accept_lower_reject_higher() {
+        let m = VCacheThresholdManager::new();
+        let d = m.default_threshold();
+        assert_eq!(d, 0.85);
+        // 接受 → 阈值降（放宽命中）
+        assert!((m.adjust_threshold(0.85, true) - 0.83).abs() < 1e-6);
+        // 拒绝 → 阈值升（收紧）
+        assert!((m.adjust_threshold(0.85, false) - 0.87).abs() < 1e-6);
+    }
+
+    #[test]
+    fn threshold_bounds_clamped() {
+        let m = VCacheThresholdManager::new();
+        // 下界 0.5 / 上界 0.99
+        assert_eq!(m.adjust_threshold(0.5, true), 0.5, "下界钳制");
+        assert_eq!(m.adjust_threshold(0.99, false), 0.99, "上界钳制");
+    }
+
+    #[test]
+    fn context_window_fifo_cap() {
+        let mut m = SmartCacheManager::new();
+        for i in 0..8 {
+            m.push_context(&[i as f32]);
+        }
+        assert_eq!(m.context_window.len(), 5, "窗口容量 5（FIFO 淘汰）");
+        // 最旧保留的是 i=3
+        assert_eq!(m.context_window.front().unwrap()[0], 3.0);
+    }
+
+    #[test]
+    fn context_aware_score_bonus_decays_with_age() {
+        let m = SmartCacheManager::new();
+        let s0 = m.context_aware_score(0.8, 0);
+        let s2 = m.context_aware_score(0.8, 2);
+        let s5 = m.context_aware_score(0.8, 5);
+        assert!(s0 > s2, "年龄越大加成越小");
+        assert!((s5 - 0.8).abs() < 1e-6, "age>=window 无加成");
+        // age=0 加成 = context_weight=0.3
+        assert!((s0 - 1.1).abs() < 1e-6, "s0={s0}");
+    }
+
+    #[test]
+    fn semantic_isolation_singleton_zero() {
+        let m = SmartCacheManager::new();
+        assert_eq!(m.semantic_isolation(&[1.0, 0.0], &[vec![1.0, 0.0]]), 0.0, "单条目无隔离度");
+    }
+
+    #[test]
+    fn semantic_isolation_orthogonal_max() {
+        let m = SmartCacheManager::new();
+        // 正交基向量集：彼此相似度 0 → 隔离度最大
+        let entries = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        let iso = m.semantic_isolation(&entries[0], &entries);
+        // 平均相似度（含自身=1）= 0.5 → 隔离度 1-0.5=0.5
+        assert!((iso - 0.5).abs() < 1e-5, "iso={iso}");
+    }
+
+    #[test]
+    fn rand_epsilon_bounds_semantics() {
+        // epsilon=0 恒 false；epsilon=1 恒 true（[0,1) 归一化下）
+        for _ in 0..50 {
+            assert!(!rand_epsilon(0.0));
+            assert!(rand_epsilon(1.0));
+        }
+    }
+}

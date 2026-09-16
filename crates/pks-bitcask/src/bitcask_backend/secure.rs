@@ -307,3 +307,52 @@ use pks_common::storage_backend::StorageBackend;
         assert_eq!(opened, small);
     }
 }
+
+#[cfg(test)]
+mod secure_compress_layering_tests {
+    use super::*;
+    use crate::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend as _;
+
+    #[test]
+    fn seal_without_provider_passthrough() {
+        // 无 provider：明文透传（不加密即不存在）
+        let b = BitcaskBackend::open_memory().unwrap();
+        let sealed = b.seal_value_bytes(b"plain").unwrap();
+        assert_eq!(sealed, b"plain".to_vec());
+        let opened = b.open_value_bytes(&sealed).unwrap();
+        assert_eq!(opened, b"plain".to_vec(), "无压缩无加密往返");
+    }
+
+    #[test]
+    fn compression_roundtrip_without_provider() {
+        // 压缩开关开 + 无 provider：compress → seal 透传 → open → decompress
+        let b = BitcaskBackend::open_memory().unwrap();
+        b.set_compression(true).unwrap();
+        let big = vec![0xABu8; 4096]; // 高冗余可压
+        let sealed = b.seal_value_bytes(&big).unwrap();
+        assert!(sealed.len() < big.len(), "压缩生效: {} < {}", sealed.len(), big.len());
+        let opened = b.open_value_bytes(&sealed).unwrap();
+        assert_eq!(opened, big, "解压还原");
+    }
+
+    #[test]
+    fn decompress_plain_data_compat() {
+        // 旧数据混存兼容：非压缩数据（无 0xFF magic）原样返回
+        let b = BitcaskBackend::open_memory().unwrap();
+        b.set_compression(true).unwrap();
+        let legacy = b"legacy-plain-no-magic".to_vec();
+        let opened = b.open_value_bytes(&legacy).unwrap();
+        assert_eq!(opened, legacy);
+    }
+
+    #[test]
+    fn compression_toggle_off_seals_raw() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        b.set_compression(true).unwrap();
+        b.set_compression(false).unwrap();
+        let data = vec![0xCDu8; 8192];
+        let sealed = b.seal_value_bytes(&data).unwrap();
+        assert_eq!(sealed.len(), data.len(), "关压缩后原样");
+    }
+}

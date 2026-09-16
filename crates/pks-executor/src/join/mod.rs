@@ -244,3 +244,135 @@ impl DsqpExecutor {
         match_and_merge_rows(main_rows, &target_map, &null_row, join_key, is_left_join)
     }
 }
+
+#[cfg(test)]
+mod join_route_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType, RelationDef, AccessLevel, register_entity};
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    /// 主表 orders(user_id → users.id) 单跳 JOIN 环境
+    fn joined_env() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+
+        let users = EntityDef {
+            table_name: "users".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let orders = EntityDef {
+            table_name: "orders".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "user_id".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+            ],
+            relations: HashMap::from([(
+                "buyer".to_string(),
+                RelationDef {
+                    target_table: "users".into(),
+                    key: "user_id".into(),
+                    target_key: "id".into(),
+                    access: AccessLevel::Auto,
+                },
+            )]),
+            ..Default::default()
+        };
+        register_entity(&e.entity_graph, &e.relation_graph, users);
+        register_entity(&e.entity_graph, &e.relation_graph, orders);
+        let _ = e.storage.create_table(&e.entity_graph.get("users").unwrap());
+        let _ = e.storage.create_table(&e.entity_graph.get("orders").unwrap());
+        e
+    }
+
+    fn join_req(table: &str, join_tables: &str) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: table.into(),
+            via: HashMap::from([("join_tables".to_string(), join_tables.to_string())]),
+            data: json!({}),
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn inner_join_returns_matched_rows() {
+        let e = joined_env();
+        as_admin(&e, |e| {
+            // users: {1: u1, 2: u2}; orders: {10: user 1, 11: user 1, 12: user 99 无匹配}
+            for (k, uid) in [(1i64, 1i64), (2, 2)] {
+                let _ = e.storage.replace_binary("users", k, &[pks_common::value::CompactValue::I64(uid)]);
+            }
+            for (k, uid) in [(10i64, 1i64), (11, 1), (12, 99)] {
+                let _ = e.storage.replace_binary(
+                    "orders",
+                    k,
+                    &[
+                        pks_common::value::CompactValue::I64(k),
+                        pks_common::value::CompactValue::I64(uid),
+                    ],
+                );
+            }
+
+            let req = join_req("orders", "users");
+            let rows = e.execute_select_joined(&req, &["users".to_string()]);
+            assert!(rows.is_ok(), "{:?}", rows.err());
+            let resp = rows.unwrap();
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            // INNER：12 号单（user 99）不出现 → total ≤ 2
+            assert!(
+                resp.total.unwrap_or(0) <= 2,
+                "无匹配行不出现: total={:?}",
+                resp.total
+            );
+        })
+    }
+
+    #[test]
+    fn join_without_relation_path_rejected() {
+        let e = joined_env();
+        as_admin(&e, |e| {
+            // orders → ghost 无关系边
+            let req = join_req("orders", "ghost");
+            let err = e
+                .execute_select_joined(&req, &["ghost".to_string()])
+                .unwrap_err();
+            assert!(err.to_string().contains("no association path"), "{err}");
+        })
+    }
+}

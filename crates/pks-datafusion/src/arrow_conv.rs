@@ -9,8 +9,9 @@ use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::decimal::parse_decimal_to_i128;
 use crate::storage::pks_backend::{ChunkColumn, ColumnarChunk, CompactValue, NullMask, Row};
 use datafusion::arrow::array::{
-    Array, ArrayDataBuilder, ArrayRef, BinaryArray, BooleanArray, Decimal128Array, Float32Array,
-    Float64Array, Int64Array, StringArray, make_array,
+    Array, ArrayDataBuilder, ArrayRef, BinaryArray, BooleanArray, Date32Array, Decimal128Array,
+    Float32Array, Float64Array, Int64Array, StringArray, Time64MicrosecondArray,
+    TimestampMicrosecondArray, make_array,
 };
 use datafusion::arrow::buffer::{BooleanBuffer, Buffer, NullBuffer};
 use datafusion::arrow::datatypes::{DataType, Field, Fields, Schema, SchemaRef};
@@ -32,6 +33,7 @@ pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
 
         // 🎯 新增类型的 Arrow 映射
         FieldType::Date => DataType::Date32, // Date 类型映射到 Arrow Date32
+        FieldType::Time => DataType::Time64(datafusion::arrow::datatypes::TimeUnit::Microsecond),
         FieldType::Timestamp => {
             DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Second, None)
         } // 秒级时间戳
@@ -1375,6 +1377,23 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
                 .collect();
             Arc::new(datafusion::arrow::array::Date32Array::from(v))
         }
+        FieldType::Time => {
+            // Time 类型作为 Int64 当天微秒存储。字符串形态（'HH:MM:SS[.fff]'、
+            // 12h AM/PM）按 read_csv 提升链同款规则解析——字符串非法 → null。
+            let v: Vec<Option<i64>> = values
+                .iter()
+                .map(|opt| {
+                    opt.and_then(|c| match c {
+                        CompactValue::I64(x) => Some(*x),
+                        CompactValue::U64(x) => Some(*x as i64),
+                        CompactValue::String(s) => pks_common::entity::extended_types::ExtendedValue::time_str_to_us(s),
+                        CompactValue::SmallStr(s) => pks_common::entity::extended_types::ExtendedValue::time_str_to_us(s.as_str()),
+                        _ => None,
+                    })
+                })
+                .collect();
+            Arc::new(datafusion::arrow::array::Time64MicrosecondArray::from(v))
+        }
         FieldType::Timestamp => {
             // Timestamp 类型作为 Int64 存储。字符串形态同 Date 分支（ISO → secs）。
             let v: Vec<Option<i64>> = values
@@ -1462,6 +1481,30 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
 
 /// 把 `RecordBatch` 列表转为 JSON 对象行（与 `rows_to_record_batch` 互逆）。
 /// 支持基础标量类型（Int64/Float64/Utf8/Boolean/Binary）+ null；未知类型取字符串形式。
+/// epoch 天数 → (年, 月, 日)（Hinnant civil_from_days，iso_to_days 的逆变换）。
+fn civil_from_days(z: i32) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// 当天微秒 → (时, 分, 秒, 微秒)。
+fn time_parts_from_us(us: i64) -> (u32, u32, u32, u32) {
+    let total = us.rem_euclid(86_400_000_000) as u64;
+    let h = (total / 3_600_000_000) as u32;
+    let m = (total / 60_000_000 % 60) as u32;
+    let s = (total / 1_000_000 % 60) as u32;
+    let frac = (total % 1_000_000) as u32;
+    (h, m, s, frac)
+}
+
 pub fn record_batches_to_rows(batches: &[RecordBatch]) -> Vec<serde_json::Value> {
     let mut rows = Vec::new();
     for batch in batches {
@@ -1609,6 +1652,34 @@ fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Value {
         let raw = a.value(i);
         let scale = a.scale();
         serde_json::json!(format_decimal_from_i128(raw, scale))
+    } else if let Some(a) = any.downcast_ref::<Date32Array>() {
+        // 日期 → ISO "YYYY-MM-DD"（DuckDB pinned 口径；civil_from_days 逆变换）
+        let (y, m, d) = civil_from_days(a.value(i));
+        serde_json::json!(format!("{y:04}-{m:02}-{d:02}"))
+    } else if let Some(a) = any.downcast_ref::<Time64MicrosecondArray>() {
+        // 时间 → "HH:MM:SS[.ffffff]"（DuckDB TIME 口径：零微秒省略小数）
+        let us = a.value(i);
+        let (h, m, s, frac) = time_parts_from_us(us);
+        if frac == 0 {
+            serde_json::json!(format!("{h:02}:{m:02}:{s:02}"))
+        } else {
+            serde_json::json!(format!("{h:02}:{m:02}:{s:02}.{frac:06}"))
+        }
+    } else if let Some(a) = any.downcast_ref::<TimestampMicrosecondArray>(
+    ) {
+        // 时间戳 → "YYYY-MM-DD HH:MM:SS[.ffffff]"（秒精度省略小数）
+        let us = a.value(i);
+        let days = (us.div_euclid(86_400_000_000)) as i32;
+        let day_us = us.rem_euclid(86_400_000_000);
+        let (y, m, d) = civil_from_days(days);
+        let (h, mi, s, frac) = time_parts_from_us(day_us);
+        if frac == 0 {
+            serde_json::json!(format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}"))
+        } else {
+            serde_json::json!(format!(
+                "{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}.{frac:06}"
+            ))
+        }
     } else {
         // 未覆盖的类型（Date32/TimestampSecond/Enum/List/Struct 等）：
         // 兜底用 DataType 的 Debug 字符串，避免丢列。
@@ -1945,5 +2016,93 @@ mod tests {
         assert_eq!(decimal_arr.value(1), 5);
         assert!(decimal_arr.is_null(2));
         assert_eq!(decimal_arr.value(3), -9999);
+    }
+}
+
+#[cfg(test)]
+mod type_mapping_roundtrip_tests {
+    use super::*;
+    use pks_common::entity::{FieldDef, FieldType};
+
+    fn fd(name: &str, ft: FieldType) -> FieldDef {
+        FieldDef {
+            name: name.into(),
+            field_type: ft,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn field_type_mapping_full_table() {
+        assert_eq!(field_type_to_arrow(&FieldType::I64), DataType::Int64);
+        assert_eq!(field_type_to_arrow(&FieldType::F64), DataType::Float64);
+        assert_eq!(field_type_to_arrow(&FieldType::String), DataType::Utf8);
+        assert_eq!(field_type_to_arrow(&FieldType::Bool), DataType::Boolean);
+        assert_eq!(field_type_to_arrow(&FieldType::Bytes), DataType::Binary);
+        assert_eq!(field_type_to_arrow(&FieldType::Json), DataType::Utf8);
+        assert_eq!(field_type_to_arrow(&FieldType::Date), DataType::Date32);
+        assert_eq!(field_type_to_arrow(&FieldType::Serial), DataType::Int64);
+        assert_eq!(
+            field_type_to_arrow(&FieldType::Uuid),
+            DataType::FixedSizeBinary(16)
+        );
+        assert_eq!(
+            field_type_to_arrow(&FieldType::Decimal { precision: 38, scale: 10 }),
+            DataType::Decimal128(38, 10)
+        );
+    }
+
+    #[test]
+    fn hidden_field_excluded_from_schema() {
+        let fields = vec![
+            fd("id", FieldType::I64),
+            FieldDef {
+                name: "secret".into(),
+                field_type: FieldType::String,
+                hidden: true,
+                ..Default::default()
+            },
+        ];
+        let schema = fields_to_schema(&fields);
+        assert_eq!(schema.fields().len(), 1, "hidden 排除");
+        assert_eq!(schema.field(0).name(), "id");
+    }
+
+    #[test]
+    fn arrow_to_pks_inverse_basic() {
+        // 基础类型往返：FieldType → Arrow → FieldType 等值
+        for ft in [FieldType::I64, FieldType::F64, FieldType::String, FieldType::Bool] {
+            let a = field_type_to_arrow(&ft);
+            let back = arrow_to_pks(&a);
+            assert!(
+                matches!((&ft, &back), (FieldType::I64, FieldType::I64)
+                    | (FieldType::F64, FieldType::F64)
+                    | (FieldType::String, FieldType::String)
+                    | (FieldType::Bool, FieldType::Bool)),
+                "{ft:?} → {a:?} → {back:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod iso_date_tests {
+    use super::*;
+
+    #[test]
+    fn iso_to_days_valid() {
+        // epoch 日
+        assert_eq!(iso_to_days("1970-01-01"), Some(0));
+        assert_eq!(iso_to_days("1971-01-01"), Some(365));
+        assert_eq!(iso_to_days("2000-03-01"), Some(11017));
+    }
+
+    #[test]
+    fn iso_to_days_invalid_forms() {
+        assert_eq!(iso_to_days(""), None);
+        assert_eq!(iso_to_days("not-a-date"), None);
+        assert_eq!(iso_to_days("1970-13-01"), None, "月越界");
+        assert_eq!(iso_to_days("1970-00-10"), None, "月零");
+        assert_eq!(iso_to_days("1970-01-32"), None, "日越界");
     }
 }

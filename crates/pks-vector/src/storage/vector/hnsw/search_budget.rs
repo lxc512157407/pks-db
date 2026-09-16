@@ -13,7 +13,7 @@
 //! 预算估算：ef * 平均邻居数（M=16 → 每节点访问 ~16 邻居）
 //! 默认预算 = ef_search * M * 4（4 倍冗余，保证召回率）
 
-use super::types::{HnswIndex, VectorId};
+use super::types::{HnswConfig, HnswIndex, VectorId};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// 搜索预算控制器
@@ -143,5 +143,57 @@ impl HnswIndex {
         result.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         result.truncate(k);
         result
+    }
+}
+
+#[cfg(test)]
+mod search_budget_tests {
+    use super::*;
+
+    #[test]
+    fn budget_new_consume_exhaust_flow() {
+        let b = SearchBudget::new(10);
+        assert!(!b.exhausted());
+        assert_eq!(b.remaining(), 10);
+        assert!(b.consume(3), "扣 3 成功");
+        assert_eq!(b.remaining(), 7);
+        // consume 返回 next>0：扣到恰好归零返回 false（无余额续行）
+        assert!(!b.consume(7), "扣到 0 即无续行");
+        assert!(!b.consume(1), "耗尽后再扣 false");
+        assert!(b.exhausted());
+    }
+
+    #[test]
+    fn budget_zero_cost_semantics() {
+        let b = SearchBudget::new(5);
+        // cost=0：不扣但检查是否耗尽
+        assert!(b.consume(0));
+        assert_eq!(b.remaining(), 5, "零成本不扣减");
+        let dead = SearchBudget::new(0);
+        assert!(!dead.consume(0), "零预算耗尽");
+        assert!(dead.exhausted());
+    }
+
+    #[test]
+    fn budget_saturating_over_consume() {
+        let b = SearchBudget::new(3);
+        // 扣超预算：saturating_sub 到 0
+        let _ = b.consume(100);
+        assert_eq!(b.remaining(), 0);
+        assert!(b.exhausted());
+    }
+
+    #[test]
+    fn auto_budget_empty_index_is_zero() {
+        let idx = HnswIndex::new(HnswConfig::default());
+        let b = SearchBudget::auto(64, &idx);
+        assert!(b.exhausted(), "空索引零预算");
+    }
+
+    #[test]
+    fn search_with_budget_empty_index_no_panic() {
+        let idx = HnswIndex::new(HnswConfig::default());
+        let out = idx.search_with_budget(&[1.0, 0.0], 5, None);
+        assert!(out.is_empty(), "无入口点返回空");
     }
 }

@@ -328,3 +328,123 @@ impl DsqpExecutor {
         }
     }
 }
+
+#[cfg(test)]
+mod dry_run_explain_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "dv".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        e.entity_graph.insert("dv".into(), entity);
+        e
+    }
+
+    fn req(op: DsqpOperation, filters: HashMap<String, serde_json::Value>, data: serde_json::Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: "dv".into(),
+            via: HashMap::new(),
+            data,
+            filters,
+            dry_run: Some(true),
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn dry_run_valid_request_passes() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let r = req(
+                DsqpOperation::Select,
+                HashMap::from([("id".to_string(), json!(1))]),
+                json!({}),
+            );
+            let resp = e.execute(&r).expect("dry run");
+            assert!(resp.error.is_none());
+            // 契约：valid 时 data 空 + status=success（errors 才走 data 行）
+            assert_eq!(resp.status, "success");
+            assert!(resp.data.is_empty(), "无错误 → 空 errors");
+            assert!(e.storage.scan("dv").unwrap().is_empty(), "无副作用");
+        })
+    }
+
+    #[test]
+    fn dry_run_unknown_filter_field_flagged() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let r = req(
+                DsqpOperation::Select,
+                HashMap::from([("ghost_col".to_string(), json!(1))]),
+                json!({}),
+            );
+            let resp = e.execute(&r).expect("dry run");
+            let s = serde_json::to_string(&resp.data).unwrap();
+            assert!(s.contains("FIELD_NOT_FOUND"), "未知字段标记: {s}");
+            assert!(s.contains("ghost_col"), "{s}");
+            assert_eq!(resp.status, "error", "invalid → error 态");
+        })
+    }
+
+    #[test]
+    fn dry_run_insert_missing_data_flagged() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let r = req(DsqpOperation::Insert, HashMap::new(), json!({}));
+            let resp = e.execute(&r).expect("dry run");
+            // 操作必填项校验（insert 缺 data → data 行承载 issue + error 态）
+            assert_eq!(resp.status, "error", "valid=false");
+            assert!(resp.data.iter().any(|row| serde_json::to_string(row).unwrap().contains("data is empty")),
+                "data 必填提示: {:?}", resp.data);
+        })
+    }
+
+    #[test]
+    fn explain_returns_plan_shape() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut r = req(DsqpOperation::Select, HashMap::new(), json!({}));
+            r.dry_run = Some(false);
+            r.explain = Some(true);
+            let resp = e.execute(&r).expect("explain");
+            assert!(resp.error.is_none());
+            // 契约：plan 走 resp.explain 字段（data 恒空）
+            let plan = resp.explain.expect("plan 载体");
+            let s = serde_json::to_string(&plan).unwrap();
+            assert!(s.contains("engine"), "含引擎选择: {s}");
+            assert!(s.contains("scan_strategy"), "{s}");
+        })
+    }
+}

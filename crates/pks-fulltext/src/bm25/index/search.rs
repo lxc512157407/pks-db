@@ -297,3 +297,138 @@ impl Default for TextPostingIndex {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    use crate::bm25::index::types::{Bm25Variant, set_runtime_b, set_runtime_k1, effective_b, effective_k1};
+
+    /// RAII：还原运行时 k1/b 覆盖（全局静态防串扰）
+    struct ParamsGuard;
+    impl ParamsGuard {
+        fn new() -> Self {
+            set_runtime_k1(0.0);
+            set_runtime_b(-1.0);
+            ParamsGuard
+        }
+    }
+    impl Drop for ParamsGuard {
+        fn drop(&mut self) {
+            set_runtime_k1(0.0);
+            set_runtime_b(-1.0);
+        }
+    }
+
+    fn sample_index() -> TextPostingIndex {
+        let mut idx = TextPostingIndex::new();
+        idx.insert_doc(1, "the quick brown fox");
+        idx.insert_doc(2, "the lazy dog sleeps");
+        idx.insert_doc(3, "quick fox runs fast");
+        idx
+    }
+
+    #[test]
+    fn new_index_empty_search() {
+        let idx = TextPostingIndex::new();
+        assert_eq!(idx.doc_count(), 0);
+        assert!(idx.search("anything", 10).is_empty());
+    }
+
+    #[test]
+    fn insert_and_search_finds_matching_docs() {
+        let idx = sample_index();
+        assert_eq!(idx.doc_count(), 3);
+        let hits = idx.search("quick", 10);
+        assert_eq!(hits.len(), 2, "quick 在 doc1/doc3");
+        assert!(hits[0].1 >= hits[1].1, "按分数降序");
+    }
+
+    #[test]
+    fn search_unknown_term_empty() {
+        let idx = sample_index();
+        assert!(idx.search("zzz-not-exist", 10).is_empty());
+    }
+
+    #[test]
+    fn remove_doc_updates_stats_and_search() {
+        let mut idx = sample_index();
+        idx.remove_doc(1);
+        assert_eq!(idx.doc_count(), 2);
+        let hits = idx.search("quick", 10);
+        assert_eq!(hits.len(), 1, "doc1 已删");
+        assert_eq!(hits[0].0, 3);
+        // 删不存在 doc 幂等
+        idx.remove_doc(999);
+        assert_eq!(idx.doc_count(), 2);
+        // 删空索引不 panic
+        let mut empty = TextPostingIndex::new();
+        empty.remove_doc(1);
+        assert_eq!(empty.doc_count(), 0);
+    }
+
+    #[test]
+    fn variants_all_rank_relevant_docs() {
+        // 三变体对"quick"都应把 doc1/doc3 排在前面（相关性语义不因变体翻转）
+        for variant in [Bm25Variant::Classic, Bm25Variant::BM25L, Bm25Variant::BM25Plus] {
+            let params = Bm25Params { variant, ..Default::default() };
+            let mut idx = TextPostingIndex::with_params(params);
+            idx.insert_doc(1, "the quick brown fox");
+            idx.insert_doc(2, "the lazy dog sleeps");
+            let hits = idx.search("quick", 10);
+            assert_eq!(hits.len(), 1, "{variant:?}: quick 只在 doc1");
+            assert_eq!(hits[0].0, 1, "{variant:?}");
+        }
+    }
+
+    #[test]
+    fn runtime_overrides_take_precedence() {
+        let _g = ParamsGuard::new();
+        // 未覆盖 → 回落构建期
+        let cfg_k1 = 1.5;
+        assert_eq!(effective_k1(cfg_k1), cfg_k1);
+        // 覆盖 k1=2.0 → 生效 2.0
+        set_runtime_k1(2.0);
+        assert_eq!(effective_k1(cfg_k1), 2.0);
+        // k1<=0 清除
+        set_runtime_k1(0.0);
+        assert_eq!(effective_k1(cfg_k1), cfg_k1);
+
+        // b 同款
+        assert_eq!(effective_b(0.75), 0.75);
+        set_runtime_b(0.5);
+        assert!((effective_b(0.75) - 0.5).abs() < 1e-6);
+        set_runtime_b(2.0); // 越界 → 清除
+        assert_eq!(effective_b(0.75), 0.75);
+    }
+
+    #[test]
+    fn insert_duplicate_doc_is_noop() {
+        let mut idx = TextPostingIndex::new();
+        idx.insert_doc(1, "hello world");
+        let before = idx.doc_count();
+        idx.insert_doc(1, "different content"); // 重复 doc_id
+        assert_eq!(idx.doc_count(), before, "重复插入跳过");
+    }
+
+    #[test]
+    fn insert_doc_fields_bm25f_path_works() {
+        let mut idx = TextPostingIndex::new();
+        let mut fields = std::collections::HashMap::new();
+        fields.insert("title".to_string(), "quick guide".to_string());
+        fields.insert("body".to_string(), "slow details".to_string());
+        idx.insert_doc_fields(10, &fields);
+        assert_eq!(idx.doc_count(), 1);
+        let hits = idx.search("quick", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, 10);
+    }
+
+    #[test]
+    fn search_empty_query_or_empty_index() {
+        let idx = sample_index();
+        assert!(idx.search("", 10).is_empty(), "空查询");
+        let mut idx2 = TextPostingIndex::new();
+        idx2.insert_doc(1, "words here");
+        assert!(idx2.search("", 5).is_empty());
+    }
+}

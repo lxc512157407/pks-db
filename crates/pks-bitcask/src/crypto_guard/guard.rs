@@ -374,3 +374,29 @@ impl CryptoGuard {
         self.sign_enabled = enabled;
     }
 }
+
+#[cfg(test)]
+mod crypto_guard_seed_tests {
+    use super::*;
+
+    #[test]
+    fn from_seed_deterministic_identity() {
+        let a = CryptoGuard::from_seed(b"seed-material-A").expect("种子里建");
+        let b = CryptoGuard::from_seed(b"seed-material-A").expect("同种子重建");
+        // 同种子 → 同哈希行为（确定性派生）
+        assert_eq!(a.hash_data(b"probe"), b.hash_data(b"probe"), "同种子同哈希");
+        let c = CryptoGuard::from_seed(b"other-seed").expect("异种子");
+        // SM3 对同数据哈希与 guard 无关（纯哈希）——hash_data 稳定
+        assert_eq!(a.hash_data(b"probe"), c.hash_data(b"probe"), "SM3 确定性");
+    }
+
+    #[test]
+    fn batch_hash_matches_single() {
+        let g = CryptoGuard::from_seed(b"s").unwrap();
+        let items: Vec<&[u8]> = vec![b"x", b"y", b"z"];
+        let batch = g.batch_hash(&items);
+        assert_eq!(batch.len(), 3);
+        assert_eq!(batch[0], g.hash_data(b"x"), "批量=逐个");
+        assert_eq!(batch[2], g.hash_data(b"z"));
+    }
+}

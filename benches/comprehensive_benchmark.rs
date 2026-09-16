@@ -669,6 +669,7 @@ fn main() {
                 order_by: vec![pks_db::protocol::OrderBy {
                     field: "age".into(),
                     direction: pks_db::protocol::SortDirection::Desc,
+                    nulls_first: None,
                 }],
                 pagination: Some(pks_db::protocol::Pagination {
                     limit: 10,
@@ -686,6 +687,7 @@ fn main() {
                 order_by: vec![pks_db::protocol::OrderBy {
                     field: "age".into(),
                     direction: pks_db::protocol::SortDirection::Desc,
+                    nulls_first: None,
                 }],
                 pagination: Some(pks_db::protocol::Pagination {
                     limit: 10,

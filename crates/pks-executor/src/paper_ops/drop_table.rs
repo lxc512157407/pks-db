@@ -245,3 +245,150 @@ impl crate::executor::DsqpExecutor {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod drop_table_route_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{
+        AccessLevel, EntityDef, FieldDef, FieldType, RelationDef, register_entity,
+    };
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ))
+    }
+
+    fn entity(name: &str) -> EntityDef {
+        EntityDef {
+            table_name: name.into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn drop_req(table: &str) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::DropTable,
+            table: table.into(),
+            via: HashMap::new(),
+            data: json!({}),
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    fn setup_table(e: &DsqpExecutor, name: &str) {
+        let def = entity(name);
+        register_entity(&e.entity_graph, &e.relation_graph, def.clone());
+        let _ = e.storage.create_table(&def);
+    }
+
+    #[test]
+    fn drop_empty_name_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e.execute_drop_table(&drop_req("")).unwrap();
+            assert_eq!(resp.status, "error");
+            assert!(resp.error.unwrap().contains("not be empty"));
+        })
+    }
+
+    #[test]
+    fn drop_unknown_table_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e.execute_drop_table(&drop_req("ghost")).unwrap();
+            assert_eq!(resp.status, "error");
+            assert!(resp.error.unwrap().contains("not found"));
+        })
+    }
+
+    #[test]
+    fn drop_existing_table_succeeds_and_cleans_registry() {
+        let e = executor();
+        as_admin(&e, |e| {
+            setup_table(e, "gone");
+            let resp = e.execute_drop_table(&drop_req("gone")).unwrap();
+            assert_eq!(resp.status, "success", "{:?}", resp.error);
+            assert!(resp.data[0].get("dropped").and_then(|v| v.as_bool()) == Some(true));
+            // entity_graph 同步清理（remove_entity）；
+            // storage 层 namespace 数据由 GC 异步回收（backend scan.rs 注释明示），
+            // list_tables 可能仍含已删表——不在此断言
+            assert!(e.entity_graph.get("gone").is_none(), "schema 注册表已清");
+        })
+    }
+
+    #[test]
+    fn drop_referenced_table_rejected_with_dependency_list() {
+        let e = executor();
+        as_admin(&e, |e| {
+            setup_table(e, "parent");
+            setup_table(e, "child");
+            // child.relations → parent（ForeignKey 依赖）
+            let mut child = entity("child");
+            child.relations.insert(
+                "ref".into(),
+                RelationDef {
+                    target_table: "parent".into(),
+                    key: "pid".into(),
+                    target_key: "id".into(),
+                    access: AccessLevel::Auto,
+                },
+            );
+            register_entity(&e.entity_graph, &e.relation_graph, child);
+
+            let resp = e.execute_drop_table(&drop_req("parent")).unwrap();
+            assert_eq!(resp.status, "error");
+            let err = resp.error.unwrap();
+            assert!(err.contains("child"), "错误消息列依赖方: {err}");
+            // suggestion 提示先删关系
+            assert!(resp.suggestion.is_some(), "附纠正建议");
+            // 被引用表仍在
+            assert!(e.entity_graph.get("parent").is_some());
+        })
+    }
+
+    #[test]
+    fn drop_row_count_reported() {
+        let e = executor();
+        as_admin(&e, |e| {
+            setup_table(e, "cnt");
+            for i in 1..=3i64 {
+                let _ = e.storage.replace_binary(
+                    "cnt",
+                    i,
+                    &[pks_common::value::CompactValue::I64(i)],
+                );
+            }
+            let resp = e.execute_drop_table(&drop_req("cnt")).unwrap();
+            let rows = resp.data[0].get("rows_deleted").and_then(|v| v.as_i64());
+            assert_eq!(rows, Some(3), "报告删除行数");
+        })
+    }
+}

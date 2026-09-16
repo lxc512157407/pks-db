@@ -2439,3 +2439,192 @@ impl super::PaxTable {
         live
     }
 }
+
+#[cfg(test)]
+mod pax_write_buffer_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    fn table_with_rows(n: i64) -> crate::pax_backend::PaxTable {
+        let entity = EntityDef {
+            table_name: "w".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let mut t = crate::pax_backend::PaxTable::new(&entity);
+        let rows: Vec<(i64, Vec<CompactValue>)> = (1..=n)
+            .map(|i| (i, vec![CompactValue::I64(i), CompactValue::I64(i * 10)]))
+            .collect();
+        t.insert_compact_batch(rows);
+        t
+    }
+
+    #[test]
+    fn flush_buffer_moves_rows_to_blocks() {
+        let mut t = table_with_rows(50);
+        assert!(!t.buffer.is_empty() || t.blocks.is_empty(), "插入后行在 buffer");
+        t.flush_buffer();
+        // flush 后行进块（小批量可能并块）
+        assert!(t.scan_all().len() >= 50, "flush 不丢行");
+    }
+
+    #[test]
+    fn flush_empty_buffer_noop() {
+        let mut t = table_with_rows(3);
+        t.flush_buffer();
+        let before = t.blocks.len();
+        t.flush_buffer(); // 二次 flush：空 buffer 无操作
+        assert_eq!(t.blocks.len(), before);
+    }
+
+    #[test]
+    fn recluster_without_key_zero() {
+        // 无 cluster_by：返回 0 无操作
+        let mut t = table_with_rows(5);
+        t.flush_buffer();
+        assert_eq!(t.recluster_sorted(), 0, "无键 0");
+    }
+
+    #[test]
+    fn insert_flush_roundtrip_count() {
+        let mut t = table_with_rows(100);
+        t.flush_buffer();
+        assert_eq!(t.scan_all().len(), 100, "百行往返");
+        assert_eq!(t.aggregate_count(), 100);
+    }
+}
+
+#[cfg(test)]
+mod pax_write_block_build_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    fn schema() -> (Vec<String>, Vec<FieldType>) {
+        (
+            vec!["id".to_string(), "v".to_string()],
+            vec![FieldType::I64, FieldType::F64],
+        )
+    }
+
+    #[test]
+    fn build_block_only_shapes() {
+        let (names, types) = schema();
+        let rows = vec![
+            (1, vec![CompactValue::I64(1), CompactValue::F64(1.5)]),
+            (2, vec![CompactValue::I64(2), CompactValue::F64(2.5)]),
+        ];
+        let b = crate::pax_backend::PaxTable::build_block_only(rows, &names, &types);
+        assert_eq!(b.row_count, 2);
+        assert_eq!(b.keys, vec![1, 2]);
+        assert!(b.deleted.iter().all(|d| !d));
+    }
+
+    #[test]
+    fn build_block_empty_rows_ok() {
+        let (names, types) = schema();
+        let b = crate::pax_backend::PaxTable::build_block_only(vec![], &names, &types);
+        assert_eq!(b.row_count, 0);
+        assert!(b.keys.is_empty());
+    }
+
+    #[test]
+    fn v3_roundtrip_via_raw() {
+        // v3（raw LE）与 v2（tag+XOR）双格式：块内数据可读回
+        let (names, types) = schema();
+        let rows: Vec<(i64, Vec<CompactValue>)> = (1..=5)
+            .map(|i| (i, vec![CompactValue::I64(i), CompactValue::F64(i as f64)]))
+            .collect();
+        let b = crate::pax_backend::PaxTable::build_block_only(rows, &names, &types);
+        assert_eq!(b.row_count, 5);
+        // scan_rows 全行读回（覆盖 build 正确性）
+        let back = b.scan_rows(&names);
+        assert_eq!(back.len(), 5);
+        assert_eq!(back[0].key, 1);
+        assert_eq!(back[4].key, 5);
+    }
+
+    #[test]
+    fn flush_buffer_compact_noop_on_empty() {
+        let entity = EntityDef {
+            table_name: "fc".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut t = crate::pax_backend::PaxTable::new(&entity);
+        t.flush_buffer_compact(); // 空 compact buffer：无操作不 panic
+        assert!(t.scan_all().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod pax_recluster_with_key_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    fn clustered_table() -> crate::pax_backend::PaxTable {
+        let entity = EntityDef {
+            table_name: "rc".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "k".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let mut t = crate::pax_backend::PaxTable::new(&entity);
+        // 乱序插入：k 列 5,1,4,2,3
+        let rows: Vec<(i64, Vec<CompactValue>)> = vec![
+            (1, vec![CompactValue::I64(1), CompactValue::I64(5)]),
+            (2, vec![CompactValue::I64(2), CompactValue::I64(1)]),
+            (3, vec![CompactValue::I64(3), CompactValue::I64(4)]),
+            (4, vec![CompactValue::I64(4), CompactValue::I64(2)]),
+            (5, vec![CompactValue::I64(5), CompactValue::I64(3)]),
+        ];
+        t.insert_compact_batch(rows);
+        t.flush_buffer();
+        // 设聚类键（pub 字段直设）
+        t.cluster_by = Some("k".to_string());
+        t
+    }
+
+    #[test]
+    fn recluster_sorts_by_cluster_key() {
+        let mut t = clustered_table();
+        let alive = t.recluster_sorted();
+        assert_eq!(alive, 5, "全存活");
+        // 重排后按 k 列升序扫描
+        let rows = t.scan_all();
+        let ks: Vec<i64> = rows
+            .iter()
+            .map(|r| r.values[1].to_json_value().as_i64().unwrap_or(-1))
+            .collect();
+        let mut sorted = ks.clone();
+        sorted.sort();
+        assert_eq!(ks, sorted, "k 列聚簇序: {ks:?}");
+    }
+
+    #[test]
+    fn recluster_preserves_row_count_and_keys() {
+        let mut t = clustered_table();
+        let _ = t.recluster_sorted();
+        let rows = t.scan_all();
+        assert_eq!(rows.len(), 5);
+        let mut keys: Vec<i64> = rows.iter().map(|r| r.key).collect();
+        keys.sort();
+        assert_eq!(keys, vec![1, 2, 3, 4, 5], "键集不变（只重排不丢行）");
+    }
+
+    #[test]
+    fn recluster_unknown_key_zero() {
+        let mut t = clustered_table();
+        t.cluster_by = Some("ghost_col".to_string());
+        assert_eq!(t.recluster_sorted(), 0, "未知键 0 无操作");
+    }
+}

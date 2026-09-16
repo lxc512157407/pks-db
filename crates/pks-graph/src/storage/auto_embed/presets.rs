@@ -404,3 +404,95 @@ impl EmbedGlobalConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+
+    #[test]
+    fn parse_all_names_and_aliases() {
+        use std::str::FromStr;
+        // 英文名全矩阵
+        for (s, expect) in [
+            ("dummy", EmbedPreset::Dummy),
+            ("passthrough", EmbedPreset::Passthrough),
+            ("zhipu", EmbedPreset::Zhipu),
+            ("tongyi", EmbedPreset::Tongyi),
+            ("volcengine", EmbedPreset::VolcEngine),
+            ("qwen", EmbedPreset::Qwen),
+            ("moonshot", EmbedPreset::Moonshot),
+            ("baidu", EmbedPreset::Baidu),
+            ("openai", EmbedPreset::OpenAI),
+            ("cohere", EmbedPreset::Cohere),
+        ] {
+            assert_eq!(EmbedPreset::from_str(s).unwrap(), expect, "{s}");
+        }
+        // 中文别名 + 短别名
+        assert_eq!(EmbedPreset::from_str("智谱").unwrap(), EmbedPreset::Zhipu);
+        assert_eq!(EmbedPreset::from_str("千问").unwrap(), EmbedPreset::Qwen);
+        assert_eq!(EmbedPreset::from_str("kimi").unwrap(), EmbedPreset::Moonshot);
+        assert_eq!(EmbedPreset::from_str("wenxin").unwrap(), EmbedPreset::Baidu);
+        assert_eq!(EmbedPreset::from_str("volc").unwrap(), EmbedPreset::VolcEngine);
+        // 大小写不敏感
+        assert_eq!(EmbedPreset::from_str("ZHIPU").unwrap(), EmbedPreset::Zhipu);
+        // 未知报错
+        assert!(EmbedPreset::from_str("no_such").is_err());
+    }
+
+    #[test]
+    fn dimensions_matrix() {
+        let p = EmbedPreset::Dummy;
+        assert_eq!(p.default_dimension(), 256);
+        assert_eq!(EmbedPreset::Zhipu.default_dimension(), 2048);
+        assert_eq!(EmbedPreset::Tongyi.default_dimension(), 1024);
+        assert_eq!(EmbedPreset::Ollama.default_dimension(), 768);
+        assert_eq!(EmbedPreset::OpenAI.default_dimension(), 1536);
+        // Passthrough 无维度语义 → 0
+        assert_eq!(EmbedPreset::Passthrough.default_dimension(), 0);
+    }
+
+    #[test]
+    fn remote_local_classification() {
+        assert!(EmbedPreset::Zhipu.is_remote());
+        assert!(EmbedPreset::Cohere.is_remote());
+        assert!(!EmbedPreset::Dummy.is_remote());
+        assert!(!EmbedPreset::Ollama.is_remote(), "Ollama 本地");
+        assert!(EmbedPreset::Ollama.is_local());
+        assert!(EmbedPreset::LocalAI.is_local());
+        assert!(!EmbedPreset::OpenAI.is_local(), "OpenAI 远程");
+    }
+
+    #[test]
+    fn remote_presets_have_config() {
+        for p in [
+            EmbedPreset::Zhipu,
+            EmbedPreset::Tongyi,
+            EmbedPreset::VolcEngine,
+            EmbedPreset::Qwen,
+            EmbedPreset::Moonshot,
+            EmbedPreset::Baidu,
+        ] {
+            let cfg = p.default_config().unwrap_or_else(|| panic!("{p:?} 应有默认配置"));
+            assert!(!cfg.endpoint.is_empty(), "{p:?} endpoint 非空");
+            assert!(cfg.endpoint.starts_with("https://"), "{p:?} HTTPS endpoint");
+            assert!(!cfg.model.is_empty());
+            assert!(cfg.dimension > 0);
+            // api_key 起步为空（部署时注入）
+            assert!(cfg.api_key.is_empty());
+        }
+        // Dummy/Passthrough 无配置；Ollama/LocalAI 有本地 HTTP 端点配置
+        assert!(EmbedPreset::Dummy.default_config().is_none());
+        assert!(EmbedPreset::Passthrough.default_config().is_none());
+        let ollama = EmbedPreset::Ollama.default_config().unwrap();
+        assert!(ollama.endpoint.starts_with("http://localhost"), "本地端点: {}", ollama.endpoint);
+    }
+
+    #[test]
+    fn config_dimension_consistent_with_preset() {
+        // default_config 的 dimension 与 default_dimension 一致
+        for p in [EmbedPreset::Zhipu, EmbedPreset::Tongyi, EmbedPreset::Moonshot, EmbedPreset::Baidu] {
+            let cfg = p.default_config().unwrap();
+            assert_eq!(cfg.dimension, p.default_dimension(), "{p:?} 维度一致");
+        }
+    }
+}

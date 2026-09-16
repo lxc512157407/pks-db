@@ -380,3 +380,103 @@ pub fn rebuild_hnsw_from_vectors_with_config(
     }
     index
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::vector::{HnswIndex, VectorId};
+
+    fn sample_vectors(dim: usize) -> Vec<(u64, Vec<f32>)> {
+        (0..10u64)
+            .map(|i| (i, (0..dim).map(|d| i as f32 * 10.0 + d as f32 * 0.1).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn save_load_vectors_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("vectors.vec");
+        let vectors = sample_vectors(8);
+        save_vectors(&vectors, 8, DistanceMetric::Cosine, &path).expect("save 应成功");
+
+        let (loaded, dim, metric) = load_vectors(&path).expect("load 应成功");
+        assert_eq!(dim, 8);
+        assert_eq!(metric, DistanceMetric::Cosine);
+        assert_eq!(loaded.len(), 10);
+        assert_eq!(loaded[0].0, 0);
+        assert_eq!(loaded[0].1, vectors[0].1, "向量值逐元素往返");
+    }
+
+    #[test]
+    fn load_bad_magic_rejected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("bad.vec");
+        std::fs::write(&path, b"XXXXgarbage-not-vec0-format").unwrap();
+        let err = load_vectors(&path).expect_err("坏 magic 应拒");
+        assert!(err.to_string().contains("magic"), "{err}");
+    }
+
+    #[test]
+    fn save_load_with_config_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("vectors_cfg.vec");
+        let config = HnswConfig {
+            dim: 4,
+            metric: DistanceMetric::L2,
+            m: 12,
+            m0: 24,
+            ef_construction: 128,
+            ef_search: 64,
+            ..HnswConfig::default()
+        };
+        let vectors = sample_vectors(4);
+        save_vectors_with_config(&vectors, &config, &path).expect("save cfg 应成功");
+
+        // with_config 版加载应还原配置
+        let loaded = load_vectors_with_config(&path).expect("load cfg 应成功");
+        let (vectors2, _) = loaded;
+        let _ = vectors2;
+        // 基础版也能读 config 版文件（版本分支）——不 panic 即可
+        let _ = load_vectors(&path);
+    }
+
+    #[test]
+    fn save_load_hnsw_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("index.hnsw");
+
+        let config = HnswConfig {
+            dim: 4,
+            metric: DistanceMetric::Cosine,
+            m: 8,
+            m0: 16,
+            ef_construction: 64,
+            ef_search: 32,
+            ..HnswConfig::default()
+        };
+        let mut index = HnswIndex::new(config);
+        for i in 0..20u64 {
+            let v: Vec<f32> = (0..4).map(|d| (i as f32) * 0.5 + d as f32).collect();
+            index.insert(VectorId::from(i), v);
+        }
+        save_hnsw(&index, &path).expect("save index 应成功");
+
+        let loaded = load_hnsw(&path).expect("load index 应成功");
+        assert_eq!(loaded.len(), 20, "节点数往返保留");
+    }
+
+    #[test]
+    fn load_hnsw_missing_file_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("nope.hnsw");
+        assert!(load_hnsw(&path).is_err());
+    }
+
+    #[test]
+    fn rebuild_hnsw_from_vectors_searchable() {
+        let dim = 4;
+        let vectors = sample_vectors(dim);
+        let idx = rebuild_hnsw_from_vectors(&vectors, dim, DistanceMetric::Cosine);
+        assert_eq!(idx.len(), 10, "重建后节点数一致");
+    }
+}

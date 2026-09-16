@@ -422,3 +422,201 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod saga_route_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::saga_types::SagaStep;
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        // saga_journal_dir=None → cwd；测试用 tempdir 避免 cwd 污染
+        let entity = EntityDef {
+            table_name: "sg".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        e.entity_graph.insert("sg".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        e
+    }
+
+    fn saga_step(name: &str, op: &str, table: &str, id: i64) -> SagaStep {
+        SagaStep {
+            name: name.into(),
+            operation: op.into(),
+            table: table.into(),
+            filters: HashMap::new(),
+            data: HashMap::from([("id".to_string(), json!(id))]),
+            vector: None,
+            query_text: None,
+        }
+    }
+
+    fn saga_req(steps: Vec<SagaStep>) -> DsqpRequest {
+        saga_req_comp(steps, HashMap::new())
+    }
+
+    fn saga_req_comp(
+        steps: Vec<SagaStep>,
+        compensations: HashMap<String, SagaStep>,
+    ) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Saga,
+            table: "sg".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            steps,
+            compensations,
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn saga_two_inserts_both_applied() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let req = saga_req(vec![
+                saga_step("s1", "insert", "sg", 1),
+                saga_step("s2", "insert", "sg", 2),
+            ]);
+            let resp = e.execute(&req).expect("saga");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            assert_eq!(e.storage.scan("sg").unwrap().len(), 2, "两步全落盘");
+        })
+    }
+
+    #[test]
+    fn saga_empty_steps_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let err = e.execute(&saga_req(vec![])).unwrap_err();
+            assert!(err.to_string().contains("not be empty"), "{err}");
+        })
+    }
+
+    #[test]
+    fn saga_step_limit_enforced() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // §10.3.4：>20 步拒
+            let steps: Vec<SagaStep> = (0..21).map(|i| saga_step(&format!("s{}", i), "insert", "sg", i)).collect();
+            let resp = e.execute(&saga_req(steps)).unwrap();
+            assert_eq!(resp.status, "error");
+            assert!(resp.error.unwrap().contains("exceeds limit"));
+        })
+    }
+
+    #[test]
+    fn saga_failed_step_runs_declared_compensation() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // insert 补偿须业务显式声明（无快照分支，自动逆向不猜 insert 的 delete）
+            let mut bad = saga_step("bad", "insert", "ghost_tbl", 9);
+            bad.data = HashMap::new();
+            let comp = SagaStep {
+                name: "comp_ok1".into(),
+                operation: "delete".into(),
+                table: "sg".into(),
+                filters: HashMap::from([("id".to_string(), json!(100))]),
+                data: HashMap::new(),
+                vector: None,
+                query_text: None,
+            };
+            let req = saga_req_comp(
+                vec![saga_step("ok1", "insert", "sg", 100), bad],
+                HashMap::from([("ok1".to_string(), comp)]),
+            );
+            let resp = e.execute(&req).expect("saga 失败也返回响应体");
+            let scan = e.storage.scan("sg").unwrap();
+            assert!(
+                scan.iter().all(|r| r.key != 100),
+                "显式补偿回滚: keys={:?}",
+                scan.iter().map(|r| r.key).collect::<Vec<_>>()
+            );
+            let _ = resp;
+        })
+    }
+
+    #[test]
+    fn saga_failed_step_without_compensation_skips_rollback() {
+        // 无快照无补偿定义 → 补偿跳过（设计语义：不瞎猜 insert 逆操作）
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut bad = saga_step("bad", "insert", "ghost_tbl", 9);
+            bad.data = HashMap::new();
+            let req = saga_req(vec![saga_step("keep", "insert", "sg", 300), bad]);
+            let resp = e.execute(&req).expect("saga 响应体");
+            let scan = e.storage.scan("sg").unwrap();
+            assert!(scan.iter().any(|r| r.key == 300), "无补偿定义不回滚");
+            let _ = resp;
+        })
+    }
+
+    #[test]
+    fn parse_operation_known_and_unknown() {
+        // B13：未知操作报错而非静默 Select
+        assert!(DsqpExecutor::parse_operation("insert").is_ok());
+        assert!(DsqpExecutor::parse_operation("select").is_ok());
+        assert!(DsqpExecutor::parse_operation("no_such_op").is_err());
+    }
+
+    #[test]
+    fn reverse_operation_matrix() {
+        use DsqpOperation::*;
+        assert_eq!(DsqpExecutor::reverse_operation("insert"), Delete);
+        assert_eq!(DsqpExecutor::reverse_operation("delete"), Insert);
+        assert_eq!(DsqpExecutor::reverse_operation("update"), Update);
+        assert_eq!(DsqpExecutor::reverse_operation("upsert"), Delete);
+        // 未知默认 Delete（保守删除可能产生的数据）
+        assert_eq!(DsqpExecutor::reverse_operation("whatever"), Delete);
+        // 大小写不敏感
+        assert_eq!(DsqpExecutor::reverse_operation("INSERT"), Delete);
+    }
+
+    #[test]
+    fn saga_unknown_operation_returns_failure_response() {
+        // 解析失败走统一失败路径（非提前 ? 返回——僵尸 journal 防护）
+        let e = executor();
+        as_admin(&e, |e| {
+            let req = saga_req(vec![
+                saga_step("ok1", "insert", "sg", 200),
+                saga_step("weird", "frobnicate", "sg", 201),
+            ]);
+            let resp = e.execute(&req).expect("未知操作也返回响应体（失败路径）");
+            // 响应含失败步骤明细（step_results 序列化含 weird）
+            let s = serde_json::to_string(&resp).unwrap();
+            assert!(s.contains("weird") || s.contains("error"), "失败明细在响应: {s}");
+            let _ = Value::Null;
+        })
+    }
+}

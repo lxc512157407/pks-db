@@ -102,3 +102,73 @@ impl DsqpExecutor {
         }
     }
 }
+
+#[cfg(test)]
+mod dedup_route_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage)
+    }
+
+    fn dedup_req(op: DsqpOperation, query_text: Option<&str>) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: "docs".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            query_text: query_text.map(String::from),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dedup_check_missing_text_rejected() {
+        let e = executor();
+        let err = e.execute_dedup_check(&dedup_req(DsqpOperation::DedupCheck, None)).unwrap_err();
+        assert!(err.to_string().contains("query_text"), "{err}");
+    }
+
+    #[test]
+    fn dedup_check_duplicate_detection() {
+        let e = executor();
+        let text = "one permutation hashing near duplicate detection sample";
+        let r1 = e.execute_dedup_check(&dedup_req(DsqpOperation::DedupCheck, Some(text))).unwrap();
+        assert_eq!(r1.status, "success");
+        let s1 = serde_json::to_string(&r1.data).unwrap();
+        assert!(s1.contains("false"), "首查非重复: {s1}");
+
+        // 同文本二查 → duplicate
+        let r2 = e.execute_dedup_check(&dedup_req(DsqpOperation::DedupCheck, Some(text))).unwrap();
+        let s2 = serde_json::to_string(&r2.data).unwrap();
+        assert!(s2.contains("true"), "重复文本检出: {s2}");
+    }
+
+    #[test]
+    fn dedup_find_on_indexed_table() {
+        let e = executor();
+        let text = "vector database indexing for similarity search";
+        let _ = e.execute_dedup_check(&dedup_req(DsqpOperation::DedupCheck, Some(text))).unwrap();
+        let r = e.execute_dedup_find(&dedup_req(DsqpOperation::DedupFind, Some(text))).unwrap();
+        assert_eq!(r.status, "success");
+        let s = serde_json::to_string(&r.data).unwrap();
+        assert!(s.contains("count"), "{s}");
+    }
+
+    #[test]
+    fn dedup_find_on_unknown_table_returns_zero() {
+        let e = executor();
+        let mut r = dedup_req(DsqpOperation::DedupFind, Some("any"));
+        r.table = "never_indexed".into();
+        let resp = e.execute_dedup_find(&r).unwrap();
+        assert_eq!(resp.total, Some(0), "无索引表 count=0");
+    }
+}

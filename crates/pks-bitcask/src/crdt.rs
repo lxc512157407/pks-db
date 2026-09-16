@@ -328,3 +328,125 @@ impl OrSet {
 /// `merge_data` 实现已移至 `crdt_merge` 模块，此处重新导出以保持
 /// `pks_db::storage::crdt::merge_data` 调用路径不变。
 pub use crate::crdt_merge::merge_data;
+
+#[cfg(test)]
+mod crdt_tests {
+    use super::*;
+
+    // VectorClock 公理
+    #[test]
+    fn vector_clock_increment_monotonic() {
+        let mut vc = VectorClock::new();
+        let v1 = vc.increment("A");
+        let v2 = vc.increment("A");
+        assert!(v2 > v1, "同 replica 递增");
+        // increment 返回 per-replica 计数：新 replica 从 1 起步
+        assert_eq!(vc.increment("B"), 1, "不同 replica 各自独立计数");
+    }
+
+    #[test]
+    fn vector_clock_merge_commutative() {
+        let mut vc1 = VectorClock::new();
+        vc1.increment("A");
+        let mut vc2 = VectorClock::new();
+        vc2.increment("B");
+        let mut copy1 = vc1.clone();
+        copy1.merge(&vc2);
+        let mut copy2 = vc2.clone();
+        copy2.merge(&vc1);
+        assert!(!copy1.happens_before(&copy2) && !copy2.happens_before(&copy1), "并发可交换");
+    }
+
+    #[test]
+    fn vector_clock_concurrent_detect() {
+        let mut vc1 = VectorClock::new();
+        vc1.increment("A");
+        let mut vc2 = VectorClock::new();
+        vc2.increment("B");
+        assert!(vc1.is_concurrent(&vc2), "不同分支必并发");
+    }
+
+    // GCounter 公理
+    #[test]
+    fn gcounter_merge_takes_max() {
+        let mut gc1 = GCounter::new();
+        gc1.increment("A");
+        gc1.increment("A");
+        let mut gc2 = GCounter::new();
+        gc2.increment("B");
+        gc1.merge(&gc2);
+        assert_eq!(gc1.value(), 3, "A=2 + B=1 = 3");
+    }
+
+    // LwwRegister 公理
+    #[test]
+    fn lww_register_merge_timestamp_wins() {
+        let mut r1 = LwwRegister::new("v1".into(), 10, "A");
+        let r2 = LwwRegister::new("v2".into(), 20, "A");
+        r1.merge(&r2);
+        assert_eq!(r1.value, "v2");
+        assert_eq!(r1.timestamp, 20);
+    }
+
+    #[test]
+    fn lww_register_merge_tie_breaks_by_replica_id() {
+        let mut r1 = LwwRegister::new("v1".into(), 10, "A");
+        let r2 = LwwRegister::new("v2".into(), 10, "B");
+        r1.merge(&r2);
+        assert_eq!(r1.value, "v2", "时间戳相同，replica_id B > A 胜");
+    }
+
+    // OrSet 公理
+    #[test]
+    fn orset_add_and_contains() {
+        let mut os = OrSet::new();
+        os.add("x", "tag1");
+        assert!(os.contains("x"));
+    }
+
+    #[test]
+    fn orset_remove_marks_tombstone() {
+        let mut os = OrSet::new();
+        os.add("x", "tag1");
+        os.remove("x");
+        assert!(!os.contains("x"), "删除后不存在");
+        assert!(os.tombstone_count() > 0, "墓碑数 > 0");
+    }
+
+    #[test]
+    fn orset_merge_converges() {
+        // 两副本独立操作后合并，应收敛到相同状态
+        let mut os1 = OrSet::new();
+        os1.add("a", "1");
+        os1.add("b", "2");
+        let mut os2 = OrSet::new();
+        os2.add("c", "3");
+        os2.add("a", "4");
+        // A: a,b ; B: a,c → merge 后 a,b,c
+        os1.merge(&os2);
+        let mut os2b = OrSet::new();
+        os2b.add("c", "3");
+        os2b.add("a", "4");
+        let mut os1b = OrSet::new();
+        os1b.add("a", "1");
+        os1b.add("b", "2");
+        os2b.merge(&os1b);
+        assert!(os1.contains("a") && os1.contains("b") && os1.contains("c"), "A→B merge 收敛");
+        assert!(os2b.contains("a") && os2b.contains("b") && os2b.contains("c"), "B→A merge 收敛");
+    }
+
+    #[test]
+    fn orset_gc_tombstones_limit() {
+        let mut os = OrSet::new();
+        os.max_tombstones = 3;
+        // 加 5 个元素再删光 → remove 内部自动触发 GC（第 4 次删除时超限）
+        for i in 0..5 {
+            os.add(&format!("x{}", i), &format!("t{}", i));
+            os.remove(&format!("x{}", i));
+        }
+        // 内部自动 GC 后墓碑数不会超限
+        assert!(os.tombstone_count() <= 3, "自动 GC 使墓碑数受控");
+        os.gc_tombstones(1);  // 手动压到 1
+        assert!(os.tombstone_count() <= 1, "手动 GC 生效");
+    }
+}

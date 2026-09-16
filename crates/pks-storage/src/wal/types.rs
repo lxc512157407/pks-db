@@ -72,3 +72,45 @@ impl WalConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod wal_config_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn default_config_values() {
+        let cfg = WalConfig::new("/tmp/wal");
+        assert_eq!(cfg.max_batch_size, 64);
+        assert_eq!(cfg.max_batch_wait, Duration::from_millis(1));
+        assert_eq!(cfg.max_file_size, 256 * 1024 * 1024);
+        assert_eq!(cfg.flush_bytes_threshold, 4096);
+    }
+
+    #[test]
+    fn high_throughput_config() {
+        let cfg = WalConfig::high_throughput("/tmp/wal");
+        assert_eq!(cfg.max_batch_size, 256);
+        assert_eq!(cfg.max_batch_wait, Duration::from_millis(2));
+        assert_eq!(cfg.max_file_size, 1024 * 1024 * 1024);
+        assert_eq!(cfg.flush_bytes_threshold, 16 * 1024);
+    }
+
+    #[test]
+    fn embedded_emmc_config() {
+        let cfg = WalConfig::embedded_emmc("/tmp/wal");
+        assert_eq!(cfg.max_batch_size, 128);
+        assert_eq!(cfg.max_batch_wait, Duration::from_millis(100));
+        assert_eq!(cfg.max_file_size, 64 * 1024 * 1024);
+        assert_eq!(cfg.flush_bytes_threshold, 4096);
+    }
+
+    #[test]
+    fn path_persists_across_configs() {
+        let cfg1 = WalConfig::new("/data/wal");
+        let cfg2 = WalConfig::high_throughput("/data/wal");
+        let cfg3 = WalConfig::embedded_emmc("/data/wal");
+        assert_eq!(cfg1.path, cfg2.path);
+        assert_eq!(cfg2.path, cfg3.path);
+    }
+}

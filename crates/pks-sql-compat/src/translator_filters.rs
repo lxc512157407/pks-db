@@ -382,9 +382,10 @@ mod tests {
         assert!(where_filters("name IS NULL").is_err());
         assert!(where_filters("name LIKE 'a%'").is_err());
         assert!(where_filters("NOT (age > 5)").is_err());
-        // 算术左侧：column 提取为空串但比较本身支持 → 静默插入 "" 列（实际行为）
-        let f = where_filters("age + 1 > 5").unwrap();
-        assert_eq!(f.get(""), Some(&json!({"$gt": 5})));
+        // 算术左侧：column 提取为空串 → 显式 Err 交 DataFusion（SLT 修复⑦同族：
+        // 静默插入 "" 列曾致空列名全 NULL 行为，已废弃）
+        let err = where_filters("age + 1 > 5").expect_err("非列引用左值应显式拒绝");
+        assert!(err.contains("DataFusion") || err.contains("列引用"), "{err}");
         assert!(where_filters("name IS NOT NULL").is_err());
     }
 

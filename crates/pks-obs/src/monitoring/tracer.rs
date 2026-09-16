@@ -162,3 +162,56 @@ mod tests {
         assert_eq!(child.parent_id, Some(parent.trace_id));
     }
 }
+
+#[cfg(test)]
+mod tracer_tests {
+    use super::*;
+
+    #[test]
+    fn context_new_has_trace_id_and_query() {
+        let ctx = TraceContext::new("SELECT 1".into());
+        assert!(!ctx.trace_id.is_empty());
+        assert!(ctx.parent_id.is_none(), "根上下文无父");
+        assert_eq!(ctx.query, "SELECT 1");
+    }
+
+    #[test]
+    fn with_tag_chains() {
+        let ctx = TraceContext::new("q".into())
+            .with_tag("table".into(), "t1".into())
+            .with_tag("op".into(), "select".into());
+        assert_eq!(ctx.tags.len(), 2);
+        assert_eq!(ctx.tags[0], ("table".into(), "t1".into()));
+    }
+
+    #[test]
+    fn child_context_inherits_trace_id_sets_parent() {
+        let parent = TraceContext::new("parent-query".into());
+        let child = parent.child_context("child-op".into());
+        assert_eq!(child.trace_id, parent.trace_id, "同一 trace 链");
+        assert_eq!(child.parent_id, Some(parent.trace_id.clone()), "父指针指向父 trace_id");
+        assert_eq!(child.query, "child-op");
+    }
+
+    #[test]
+    fn complete_returns_nonnegative_duration() {
+        let ctx = TraceContext::new("q".into());
+        let us = ctx.complete();
+        // 刚创建即 complete → 0 或极小正值（saturating 防回拨）
+        assert!(us < 1_000_000, "微秒级合理：{us}");
+    }
+
+    #[test]
+    fn tracer_enable_disable_gate() {
+        let mut t = QueryTracer::new();
+        assert!(t.is_enabled());
+        assert!(t.create_context("q").is_some(), "启用时产上下文");
+
+        t.disable();
+        assert!(!t.is_enabled());
+        assert!(t.create_context("q").is_none(), "禁用返回 None 避免开销");
+
+        t.enable();
+        assert!(t.create_context("q").is_some());
+    }
+}

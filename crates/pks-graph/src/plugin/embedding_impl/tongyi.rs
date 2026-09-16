@@ -285,3 +285,17 @@ impl TongyiEmbeddingPlugin {
         }
     }
 }
+
+#[cfg(test)]
+mod tongyi_meta_tests {
+    use super::*;
+    use pks_plugin_core::embedding::EmbeddingPluginConfig;
+
+    #[test]
+    fn plugin_identity_metadata() {
+        let cfg = EmbeddingPluginConfig::default();
+        let p = TongyiEmbeddingPlugin::from_config(&cfg);
+        assert_eq!(p.name(), "embedding:tongyi.dashscope");
+        assert!(matches!(p.category(), PluginCategory::Embedding));
+    }
+}

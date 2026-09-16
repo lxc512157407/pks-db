@@ -433,3 +433,149 @@ fn fingerprint_prefix(fp: &str) -> String {
 #[allow(unused_imports)]
 use AuditInput as _AuditInputPlaceholder;
 
+
+#[cfg(test)]
+mod gate_route_tests {
+    use super::*;
+    use crate::protocol::operation::DsqpOperation;
+
+    fn gate_req(op: DsqpOperation, table: &str, meta_why: Option<&str>) -> GateRequest<'static> {
+        // 借静态化绕过生命周期：测试内构造 'static 请求（leak 可接受——测试进程短命）
+        let req: &'static DsqpRequest = Box::leak(Box::new(DsqpRequest {
+            operation: op,
+            table: table.into(),
+            meta: Some(crate::protocol::RequestMeta {
+                why: meta_why.map(String::from),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+        GateRequest {
+            req,
+            subject: "admin_root".into(),
+            destructive: true,
+            estimated_rows: 100,
+            audit: None,
+        }
+    }
+
+    #[test]
+    fn non_destructive_passes_zero_cost() {
+        let gate = IntentGate::new();
+        let mut g = gate_req(DsqpOperation::Delete, "t", None);
+        g.destructive = false;
+        match gate.check(&g, None) {
+            GateOutcome::Pass { .. } => {}
+            other => panic!("非毁灭应直通"),
+        }
+    }
+
+    #[test]
+    fn destructive_without_why_rejected() {
+        let gate = IntentGate::new();
+        let g = gate_req(DsqpOperation::Delete, "t", None);
+        match gate.check(&g, None) {
+            GateOutcome::Reject { code, .. } => {
+                assert_eq!(code, crate::protocol::DsqpErrorCode::MetaWhyRequired);
+            }
+            other => panic!("缺 why 应拒"),
+        }
+    }
+
+    #[test]
+    fn invalid_label_format_rejected() {
+        let gate = IntentGate::new();
+        for bad in ["1abc", "Upper", "has-dash"] {
+            let g = gate_req(DsqpOperation::Delete, "t", Some(bad));
+            match gate.check(&g, None) {
+                GateOutcome::Reject { code, .. } => {
+                    assert_eq!(code, crate::protocol::DsqpErrorCode::MetaWhyRequired, "{bad}");
+                }
+                other => {
+                    let _ = other;
+                    panic!("非法标签 {bad} 应拒");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn observe_mode_issues_pending_token() {
+        // D8：无策略 = observe 档 → 标签不匹配也走 pending（观察不拦截）
+        let gate = IntentGate::new();
+        let g = gate_req(DsqpOperation::Delete, "t", Some("ops_purge"));
+        match gate.check(&g, None) {
+            GateOutcome::Pending { token, impact, .. } => {
+                assert!(!token.is_empty(), "签发确认 token");
+                assert_eq!(impact.estimated_rows, 100);
+                assert_eq!(impact.table, "t");
+            }
+            other => panic!("observe 档应 pending"),
+        }
+    }
+
+    #[test]
+    fn enforce_mode_mismatched_label_rejected() {
+        let gate = IntentGate::new();
+        let policy = IntentPolicy {
+            intent_labels: vec!["allowed_label".into()],
+            governance_mode: GovernanceMode::Enforce,
+            ..Default::default()
+        };
+        let g = gate_req(DsqpOperation::Delete, "t", Some("not_in_policy"));
+        match gate.check(&g, Some(&policy)) {
+            GateOutcome::Reject { code, message } => {
+                assert_eq!(code, crate::protocol::DsqpErrorCode::IntentMismatch);
+                assert!(message.contains("not_in_policy"), "{message}");
+            }
+            other => panic!("enforce 不匹配应拒"),
+        }
+    }
+
+    #[test]
+    fn enforce_mode_matched_label_pends() {
+        let gate = IntentGate::new();
+        let policy = IntentPolicy {
+            intent_labels: vec!["ops_purge".into()],
+            governance_mode: GovernanceMode::Enforce,
+            ..Default::default()
+        };
+        let g = gate_req(DsqpOperation::Delete, "t", Some("ops_purge"));
+        match gate.check(&g, Some(&policy)) {
+            GateOutcome::Pending { .. } => {}
+            other => panic!("enforce 匹配标签应进入挑战"),
+        }
+    }
+
+    #[test]
+    fn token_confirmation_roundtrip() {
+        // 首发取 token → 同 why 重放放行
+        let gate = IntentGate::new();
+        let g = gate_req(DsqpOperation::Delete, "t", Some("ops_purge"));
+        let GateOutcome::Pending { token, .. } = gate.check(&g, None) else {
+            panic!("首发应 pending");
+        };
+        // 重放请求：带 confirm_token + 同 why
+        let req2: &'static DsqpRequest = Box::leak(Box::new(DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: "t".into(),
+            meta: Some(crate::protocol::RequestMeta {
+                why: Some("ops_purge".into()),
+                confirm_token: Some(token),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+        let g2 = GateRequest {
+            req: req2,
+            subject: "admin_root".into(),
+            destructive: true,
+            estimated_rows: 100,
+            audit: None,
+        };
+        match gate.check(&g2, None) {
+            GateOutcome::Pass { .. } => {}
+            other => panic!("确认重放应放行"),
+        }
+    }
+}

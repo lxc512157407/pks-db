@@ -270,3 +270,62 @@ mod encode_proptests {
         assert_eq!(rows.len(), 2);
     }
 }
+
+#[cfg(test)]
+mod encode_type_mapping_tests {
+    use super::*;
+
+    #[test]
+    fn numeric_family_mapping() {
+        assert_eq!(arrow_type_to_pg(&DataType::Boolean), PgType::BOOL);
+        assert_eq!(arrow_type_to_pg(&DataType::Int8), PgType::INT2);
+        assert_eq!(arrow_type_to_pg(&DataType::Int16), PgType::INT2);
+        assert_eq!(arrow_type_to_pg(&DataType::Int32), PgType::INT4);
+        assert_eq!(arrow_type_to_pg(&DataType::Int64), PgType::INT8);
+        assert_eq!(arrow_type_to_pg(&DataType::UInt32), PgType::OID);
+        assert_eq!(arrow_type_to_pg(&DataType::UInt64), PgType::NUMERIC);
+        assert_eq!(arrow_type_to_pg(&DataType::Float32), PgType::FLOAT4);
+        assert_eq!(arrow_type_to_pg(&DataType::Float64), PgType::FLOAT8);
+    }
+
+    #[test]
+    fn temporal_and_binary_mapping() {
+        assert_eq!(arrow_type_to_pg(&DataType::Utf8), PgType::TEXT);
+        assert_eq!(arrow_type_to_pg(&DataType::LargeUtf8), PgType::TEXT);
+        assert_eq!(arrow_type_to_pg(&DataType::Binary), PgType::BYTEA);
+        assert_eq!(arrow_type_to_pg(&DataType::Date32), PgType::DATE);
+        assert_eq!(arrow_type_to_pg(&DataType::Time64(arrow::datatypes::TimeUnit::Microsecond)), PgType::TIME);
+    }
+
+    #[test]
+    fn containers_fallback_to_text() {
+        // 保守降级：容器类型 TEXT（驱动强解码崩溃防护）
+        let list = DataType::List(std::sync::Arc::new(arrow::datatypes::Field::new("item", DataType::Int32, true)));
+        assert_eq!(arrow_type_to_pg(&list), PgType::TEXT, "List 降 TEXT");
+        let struct_t = DataType::Struct(arrow::datatypes::Fields::from(vec![
+            arrow::datatypes::Field::new("a", DataType::Int32, true),
+        ]));
+        assert_eq!(arrow_type_to_pg(&struct_t), PgType::TEXT, "Struct 降 TEXT");
+    }
+
+    #[test]
+    fn decimal_maps_numeric() {
+        assert_eq!(
+            arrow_type_to_pg(&DataType::Decimal128(38, 10)),
+            PgType::NUMERIC
+        );
+    }
+
+    #[test]
+    fn schema_to_field_infos_names_and_types() {
+        use arrow::datatypes::{Field, Schema};
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("name", DataType::Utf8, true),
+        ]));
+        let infos = schema_to_field_infos(&schema);
+        assert_eq!(infos.len(), 2);
+        assert_eq!(infos[0].name(), "id");
+        assert_eq!(infos[1].name(), "name");
+    }
+}

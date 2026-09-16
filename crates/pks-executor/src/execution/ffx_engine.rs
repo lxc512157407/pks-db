@@ -293,3 +293,107 @@ pub fn batch_evaluate_hashmap(
     }
     bitmap
 }
+
+#[cfg(test)]
+mod ffx_bitmap_tests {
+    use super::*;
+
+    #[test]
+    fn new_all_set_and_new_false() {
+        let b = Bitmap::new(100);
+        assert_eq!(b.len(), 100);
+        assert_eq!(b.count(), 100);
+        assert!(b.is_set(0) && b.is_set(63) && b.is_set(99));
+
+        let f = Bitmap::new_false(100);
+        assert_eq!(f.count(), 0);
+        assert!(!f.is_set(0));
+        assert!(Bitmap::new(0).is_empty());
+    }
+
+    #[test]
+    fn set_and_clear_updates_count() {
+        let mut b = Bitmap::new_false(65); // 跨 word 边界（64+1）
+        b.set(3, true);
+        b.set(64, true); // 第二个 word 的第 0 位
+        // 越界静默忽略（B33）
+        b.set(999, true);
+        assert_eq!(b.count(), 2);
+        b.set(3, false);
+        assert_eq!(b.count(), 1);
+        b.set(3, false); // 重复清不重复减
+        assert_eq!(b.count(), 1);
+        // 越界 get 恒 false
+        assert!(!b.is_set(9999));
+    }
+
+    #[test]
+    fn and_intersection_min_len_semantics() {
+        // BATCH10-🟠-2：AND 结果 = min 长度，self 超长部分清零
+        let mut a = Bitmap::new(100); // 全 1
+        let mut b = Bitmap::new_false(100);
+        b.set(0, true);
+        b.set(64, true);
+        a.and(&b);
+        assert_eq!(a.count(), 2, "交集只剩 b 的 1 位");
+        assert!(a.is_set(0) && a.is_set(64));
+        assert!(!a.is_set(1));
+    }
+
+    #[test]
+    fn or_union_extends_length() {
+        let mut a = Bitmap::new_false(64);
+        a.set(1, true);
+        let mut b = Bitmap::new_false(128);
+        b.set(65, true);
+        a.or(&b);
+        assert_eq!(a.len(), 128, "or 扩展长度");
+        assert!(a.is_set(1) && a.is_set(65));
+        assert_eq!(a.count(), 2);
+    }
+
+    #[test]
+    fn count_ones_matches_count() {
+        let mut b = Bitmap::new_false(200);
+        for i in [0, 63, 64, 127, 128, 199] {
+            b.set(i, true);
+        }
+        assert_eq!(b.count_ones(), 6);
+        assert_eq!(b.count(), 6);
+    }
+
+    #[test]
+    fn materialize_rows_filters_by_bitmap() {
+        let mut b = Bitmap::new_false(4);
+        b.set(1, true);
+        b.set(3, true);
+        let rows: Vec<_> = (0..4)
+            .map(|i| crate::storage::pks_backend::Row {
+                key: i,
+                field_names: std::sync::Arc::new(Vec::new()),
+                values: Default::default(),
+            })
+            .collect();
+        let out = b.materialize_rows(rows);
+        let keys: Vec<i64> = out.iter().map(|r| r.key).collect();
+        assert_eq!(keys, vec![1, 3]);
+    }
+
+    #[test]
+    fn materialize_hashmap_rows_filters() {
+        let mut b = Bitmap::new_false(3);
+        b.set(2, true);
+        let rows: Vec<std::collections::HashMap<String, serde_json::Value>> = (0..3)
+            .map(|i| {
+                [("k".to_string(), serde_json::json!(i))]
+                    .into_iter()
+                    .collect()
+            })
+            .collect();
+        let out = b.materialize_hashmap_rows(&rows);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["k"], serde_json::json!(2));
+    }
+}
+// 台账勘误（批 BF）：test_head_hash_recovery 为时序敏感 flaky（共享固定临时目录
+// + 异步 audit writer），见 plan41 台账——非 FFX 相关，此处注释仅防误删批 BF 记录。

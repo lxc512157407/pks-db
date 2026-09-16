@@ -430,3 +430,123 @@ impl QuotientFilter {
         base_fpr * self.load_factor()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(n: u64) -> Vec<u8> {
+        format!("key-{n}").into_bytes()
+    }
+
+    #[test]
+    fn new_empty_filter_basics() {
+        let qf = QuotientFilter::new(8, 8);
+        assert_eq!(qf.count(), 0);
+        assert_eq!(qf.capacity(), 1 << 8);
+        assert!(qf.load_factor() == 0.0);
+        assert!(!qf.contains(b"anything"), "空过滤器恒 false");
+    }
+
+    #[test]
+    fn quotient_bits_clamped_against_overflow() {
+        // BUG-11/审计21：极端位宽 clamp 防 OOM/UB
+        let qf = QuotientFilter::new(64, 128);
+        assert!(qf.capacity() <= 1 << 24, "quotient_bits 上限 24：{}", qf.capacity());
+        assert_eq!(qf.capacity(), 1 << 24);
+    }
+
+    #[test]
+    fn insert_then_contains_roundtrip() {
+        let mut qf = QuotientFilter::with_capacity(64);
+        for n in 0..64u64 {
+            qf.insert(&key(n));
+        }
+        assert_eq!(qf.count(), 64);
+        for n in 0..64u64 {
+            assert!(qf.contains(&key(n)), "key-{n} 应命中");
+        }
+    }
+
+    #[test]
+    fn contains_unknown_key_mostly_false() {
+        let mut qf = QuotientFilter::with_capacity(1024);
+        for n in 0..100u64 {
+            qf.insert(&key(n));
+        }
+        // 未知键绝大多数不命中（假阳性允许，但 100 个探查里全中必有诈）
+        let hits = (200..300u64).filter(|n| qf.contains(&key(*n))).count();
+        assert!(hits < 50, "假阳性率异常：100 探查命中 {hits}");
+    }
+
+    #[test]
+    fn delete_removes_and_returns_semantics() {
+        let mut qf = QuotientFilter::with_capacity(128);
+        qf.insert(&key(1));
+        qf.insert(&key(2));
+        assert!(qf.delete(&key(1)), "存在则删返回 true");
+        assert_eq!(qf.count(), 1);
+        assert!(!qf.contains(&key(1)), "删后不命中");
+        assert!(qf.contains(&key(2)), "他键不受影响");
+
+        // 不存在 → false
+        assert!(!qf.delete(&key(999)));
+        assert!(!qf.delete(&key(1)), "重复删除 false");
+        assert_eq!(qf.count(), 1);
+    }
+
+    #[test]
+    fn delete_then_reinsert_works() {
+        let mut qf = QuotientFilter::with_capacity(64);
+        qf.insert(&key(42));
+        qf.delete(&key(42));
+        qf.insert(&key(42));
+        assert!(qf.contains(&key(42)), "删后重插应可命中");
+        assert_eq!(qf.count(), 1);
+    }
+
+    #[test]
+    fn load_factor_tracks_insertions() {
+        let mut qf = QuotientFilter::with_capacity(64);
+        for n in 0..16u64 {
+            qf.insert(&key(n));
+        }
+        let lf = qf.load_factor();
+        assert!(lf > 0.0 && lf <= 1.0, "负载因子 (0,1]：{lf}");
+    }
+
+    #[test]
+    fn with_capacity_sane_defaults() {
+        // 期望数推导商位并 clamp(4,24)
+        let small = QuotientFilter::with_capacity(1);
+        assert!(small.capacity() >= 16, "下限 2^4");
+        let big = QuotientFilter::with_capacity(usize::MAX);
+        assert!(big.capacity() <= 1 << 24, "上限 2^24");
+    }
+
+    #[test]
+    fn false_positive_rate_reasonable() {
+        let mut qf = QuotientFilter::with_capacity(1000);
+        for n in 0..500u64 {
+            qf.insert(&key(n));
+        }
+        let fpr = qf.false_positive_rate();
+        assert!(fpr >= 0.0 && fpr < 0.5, "FPR 应在合理范围：{fpr}");
+    }
+
+    #[test]
+    fn stress_insert_delete_mixed() {
+        // 插删交错压力：守恒 count 一致性
+        let mut qf = QuotientFilter::with_capacity(256);
+        for n in 0..100u64 {
+            qf.insert(&key(n));
+            if n % 2 == 0 {
+                assert!(qf.delete(&key(n)), "偶数键立即删除应成功");
+            }
+        }
+        assert_eq!(qf.count(), 50, "奇数键存活：{}", qf.count());
+        for n in (1..100u64).step_by(2) {
+            assert!(qf.contains(&key(n)), "奇数键 {n} 应存活");
+        }
+    }
+}

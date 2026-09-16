@@ -321,3 +321,42 @@ pub use scheme::{Sm9Credential, build_sm9_credential, is_sm9_authorization, pars
 mod scheme;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod sm9_auth_unit_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_request_deterministic_and_distinct() {
+        let a = canonical_request("POST", "/dsqp", 100, "n1", b"body");
+        let b = canonical_request("POST", "/dsqp", 100, "n1", b"body");
+        assert_eq!(a, b, "同输入同规范形");
+        // 任一要素变化 → 不同
+        assert_ne!(a, canonical_request("GET", "/dsqp", 100, "n1", b"body"));
+        assert_ne!(a, canonical_request("POST", "/other", 100, "n1", b"body"));
+        assert_ne!(a, canonical_request("POST", "/dsqp", 101, "n1", b"body"));
+        assert_ne!(a, canonical_request("POST", "/dsqp", 100, "n2", b"body"));
+        assert_ne!(a, canonical_request("POST", "/dsqp", 100, "n1", b"diff"));
+    }
+
+    #[test]
+    fn replay_window_timestamp_skew() {
+        let w = ReplayWindow::new(300);
+        let now = now_secs();
+        assert!(w.check_timestamp(now).is_ok(), "当前时刻通过");
+        assert!(w.check_timestamp(now + 100).is_ok(), "窗口内未来");
+        assert!(w.check_timestamp(now - 100).is_ok(), "窗口内过去");
+        assert!(w.check_timestamp(now + 301).is_err(), "超窗拒");
+        assert!(w.check_timestamp(now - 301).is_err(), "超窗拒");
+    }
+
+    #[test]
+    fn replay_window_nonce_dedup() {
+        let w = ReplayWindow::default();
+        let now = now_secs();
+        assert!(w.check_and_remember("nonce_a", now).is_ok(), "首见通过");
+        let dup = w.check_and_remember("nonce_a", now);
+        assert!(dup.is_err(), "重复 nonce 拒（防重放）");
+        assert!(w.check_and_remember("nonce_b", now).is_ok(), "不同 nonce 通过");
+    }
+}

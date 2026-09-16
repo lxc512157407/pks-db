@@ -370,3 +370,92 @@ impl SemanticCacheOptimizer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> SemanticCacheConfig {
+        SemanticCacheConfig::default()
+    }
+
+    fn vec_of(base: f32) -> Vec<f32> {
+        vec![base, base + 0.1, base + 0.2]
+    }
+
+    #[test]
+    fn empty_optimizer_lookup_miss() {
+        let mut opt = SemanticCacheOptimizer::new(config());
+        assert!(opt.lookup(&vec_of(1.0)).is_none());
+        let stats = opt.stats();
+        assert_eq!(stats.total_entries, 0);
+        assert_eq!(stats.total_hits, 0);
+    }
+
+    #[test]
+    fn insert_then_lookup_exact_hit() {
+        let mut opt = SemanticCacheOptimizer::new(config());
+        let results = vec![(1u64, 0.9f32), (2, 0.8)];
+        opt.insert(&vec_of(1.0), results.clone());
+        let got = opt.lookup(&vec_of(1.0)).expect("同向量应命中");
+        assert_eq!(got, results, "命中返回缓存结果");
+        let stats = opt.stats();
+        assert_eq!(stats.total_entries, 1);
+        assert_eq!(stats.total_hits, 1);
+    }
+
+    #[test]
+    fn clear_empties_cache() {
+        let mut opt = SemanticCacheOptimizer::new(config());
+        opt.insert(&vec_of(1.0), vec![(1, 0.9)]);
+        opt.clear();
+        assert!(opt.lookup(&vec_of(1.0)).is_none(), "清空后不命中");
+        assert_eq!(opt.stats().total_entries, 0);
+    }
+
+    #[test]
+    fn set_max_entries_zero_ignored() {
+        let mut opt = SemanticCacheOptimizer::new(config());
+        opt.set_max_entries(0); // 非法值忽略
+        assert_eq!(opt.config.max_entries, config().max_entries);
+        opt.set_max_entries(500);
+        assert_eq!(opt.config.max_entries, 500);
+    }
+
+    #[test]
+    fn lookup_after_insert_other_vector_miss() {
+        let mut opt = SemanticCacheOptimizer::new(config());
+        opt.insert(&vec_of(1.0), vec![(1, 0.9)]);
+        // 距离远（阈值 0.02 余弦距离）的向量不命中
+        let far: Vec<f32> = vec![100.0, -50.0, 3.3];
+        assert!(opt.lookup(&far).is_none(), "远向量应 miss");
+    }
+
+    #[test]
+    fn retrieval_params_default_and_reward_update() {
+        let mut opt = SemanticCacheOptimizer::new(config());
+        assert_eq!(opt.get_retrieval_params(), (100, 8), "初始 ef=100 nprobe=8");
+        // 正奖励反馈不 panic 且参数在合法域
+        opt.update_retrieval_reward(1.0);
+        opt.update_retrieval_reward(-0.5);
+        let (ef, nprobe) = opt.get_retrieval_params();
+        assert!(ef >= 1 && nprobe >= 1);
+    }
+
+    #[test]
+    fn effective_max_entries_runtime_override() {
+        // 全局静态：先确认未设置时回落 configured（测试进程内通常未设；
+        // 若并行测试设置了运行时值，此断言按回落语义放宽）
+        let fallback = 7777;
+        let eff = effective_max_entries(fallback);
+        assert!(eff == fallback || eff > 0, "未覆盖回落 configured：{eff}");
+    }
+
+    #[test]
+    fn hash_vector_stable_and_distinct() {
+        let opt = SemanticCacheOptimizer::new(config());
+        let v = vec_of(1.0);
+        assert_eq!(opt.hash_vector(&v), opt.hash_vector(&v), "同向量同桶");
+        assert_ne!(opt.hash_vector(&v), opt.hash_vector(&vec_of(9.0)), "异向量异桶");
+    }
+}

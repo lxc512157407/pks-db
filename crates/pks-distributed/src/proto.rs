@@ -632,3 +632,59 @@ mod tests {
         assert!(restored.install_ok);
     }
 }
+
+#[cfg(all(test, feature = "distributed"))]
+mod proto_roundtrip_tests {
+    use super::*;
+    use crate::storage::wal::{TxnId, WalOpType};
+
+    fn wal_entry() -> WalEntry {
+        use pks_common::wal::WalLsn;
+        WalEntry {
+            lsn: WalLsn(100),
+            txn_id: TxnId(777),
+            prev_lsn: WalLsn(99),
+            op_type: WalOpType::Insert,
+            table: "t".to_string(),
+            key: 7,
+            data: vec![1, 2, 3],
+            checksum: 42,
+        }
+    }
+
+    #[test]
+    fn wal_entry_proto_roundtrip() {
+        let orig = wal_entry();
+        let proto = WalEntryProto::from(&orig);
+        let back: WalEntry = proto.try_into().expect("回转");
+        assert_eq!(back.lsn, orig.lsn);
+        assert_eq!(back.txn_id, orig.txn_id); // TxnId 数值型
+        assert_eq!(back.table, orig.table);
+        assert_eq!(back.key, orig.key);
+        assert_eq!(back.data, orig.data);
+        assert_eq!(back.op_type, orig.op_type);
+    }
+
+    #[test]
+    fn raft_log_entry_proto_roundtrip() {
+        let orig = crate::distributed::types::RaftLogEntry::new(3, 42, wal_entry());
+        let proto = RaftLogEntryProto::from(&orig);
+        let back: crate::distributed::types::RaftLogEntry = proto.try_into().expect("回转");
+        assert_eq!(back.index, orig.index);
+        assert_eq!(back.term, orig.term);
+        assert_eq!(back.wal_entry.key, orig.wal_entry.key);
+        assert!(back.membership.is_none(), "普通数据条目无成员变更");
+    }
+
+    #[test]
+    fn prost_message_encode_decode_wire() {
+        // prost Message trait：编码-解码 wire 兼容
+        use prost::Message;
+        let proto = WalEntryProto::from(&wal_entry());
+        let mut buf = Vec::new();
+        proto.encode(&mut buf).expect("encode");
+        assert!(!buf.is_empty());
+        let back = WalEntryProto::decode(buf.as_slice()).expect("decode");
+        assert_eq!(back, proto, "wire 往返等值");
+    }
+}

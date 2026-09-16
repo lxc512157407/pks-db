@@ -21,7 +21,8 @@ case "${TARGET}" in
     pks-executor)
         # §11.20 idempotent-commit contract (txn_finalized guard rework) +
         # P2x failed-commit cleanup + txn_flush_workspace injection.
-        FEATURES=""
+        # §11.45：加 vector-search/fulltext 解锁 table_needs_aux_index 5 个门控变异
+        FEATURES="vector-search,fulltext"
         TEST_FILTER=""
         FILES=(-f '**/transaction.rs')
         ;;
@@ -34,8 +35,18 @@ case "${TARGET}" in
         TEST_FILTER=""
         FILES=(-f '**/replication/follower.rs' -f '**/replication/snapshot.rs')
         ;;
+    pks-storage-wal)
+        # §11.38 WAL group_commit family (LSN reseeding / pre-enqueue
+        # validation / hot-tune sentinels / byte-formula batching).
+        # 注意：TARGET 同时用作 crates/${TARGET} 目录名与 -p 包名，故此处
+        # 别名展开为真实包名 pks-storage。
+        FEATURES=""
+        TEST_FILTER=""
+        FILES=(-f '**/wal/group_commit.rs' -f '**/wal/group_commit_batch.rs' -f '**/wal/group_commit_io.rs' -f '**/wal/reader.rs' -f '**/wal/types.rs')
+        TARGET=pks-storage
+        ;;
     *)
-        echo "unknown MUTANTS_TARGET=${TARGET} (expected pks-executor | pks-distributed)"; exit 2 ;;
+        echo "unknown MUTANTS_TARGET=${TARGET} (expected pks-executor | pks-distributed | pks-storage-wal)"; exit 2 ;;
 esac
 
 REPORT_DIR="$(pwd)/benches/reports"
@@ -76,7 +87,12 @@ set +e
     --build-timeout 900 \
     "${JOBS_ARGS[@]}" \
     "${FILES[@]}" \
-    --output "${REPORT%.md}.json") 2>&1 | tail -20
+    --output "${REPORT%.md}.json" \
+    -- --lib) 2>&1 | tail -20
+# -- --lib（§11.23 修正补记二）：①跳过 doctest——pre-existing 文档示例失效
+#   （shard_router/background 等 4 个）会挂掉基线；②跳过集成 tests 面构建——
+#   aggregate_proptest 等大 exe 每个 mutant 全量重链（executor profile 3.5h
+#   无产出的主因）。杀手测试全在 lib 内嵌（§11.19 failpoint_tests 等）。
 MUTANTS_EXIT=$?
 set -e
 

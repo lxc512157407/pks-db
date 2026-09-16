@@ -368,3 +368,124 @@ impl DsqpExecutor {
         })
     }
 }
+
+#[cfg(test)]
+mod admin_route_tests {
+    use super::*;
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn admin_executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage).with_admin_enabled(true)
+    }
+
+    fn admin_req(action: &str) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Admin,
+            table: String::new(),
+            via: HashMap::new(),
+            data: json!({}),
+            action: Some(action.into()),
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn admin_disabled_returns_operation_not_supported() {
+        let e = {
+            let storage = Arc::new(
+                pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+            );
+            DsqpExecutor::new(storage) // 默认 admin_enabled=false
+        };
+        as_admin(&e, |e| {
+            let resp = e.execute_admin(&admin_req("list_tables")).unwrap();
+            assert_eq!(resp.status, "error");
+            assert!(resp.error.unwrap().contains("disabled"), "未启用 admin");
+        })
+    }
+
+    #[test]
+    fn admin_missing_action_rejected() {
+        let e = admin_executor();
+        as_admin(&e, |e| {
+            let mut r = admin_req("list_tables");
+            r.action = None;
+            let err = e.execute_admin(&r).unwrap_err();
+            assert!(err.to_string().contains("action"), "{err}");
+        })
+    }
+
+    #[test]
+    fn admin_non_super_user_denied() {
+        let e = admin_executor();
+        // anonymous 非 super_admin → ActionNotAllowed
+        let resp = e.execute_admin(&admin_req("list_tables")).unwrap();
+        assert_eq!(resp.status, "error");
+        assert_eq!(
+            resp.error_code,
+            Some(crate::protocol::DsqpErrorCode::ActionNotAllowed)
+        );
+    }
+
+    #[test]
+    fn admin_list_tables_roundtrip() {
+        let e = admin_executor();
+        as_admin(&e, |e| {
+            let resp = e.execute_admin(&admin_req("list_tables")).unwrap();
+            assert_eq!(resp.status, "success", "{:?}", resp.error);
+        })
+    }
+
+    #[test]
+    fn admin_stats_action_alias() {
+        let e = admin_executor();
+        as_admin(&e, |e| {
+            // "stats" spec 名与 "get_stats" 历史名双形态
+            let r1 = e.execute_admin(&admin_req("stats"));
+            let r2 = e.execute_admin(&admin_req("get_stats"));
+            assert!(r1.is_ok() && r2.is_ok(), "双名同路由");
+        })
+    }
+
+    #[test]
+    fn admin_unknown_action_rejected() {
+        let e = admin_executor();
+        as_admin(&e, |e| {
+            // unknown action → ValidationError（含全部合法 action 清单供自愈）
+            let err = e.execute_admin(&admin_req("no_such_action")).unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("unknown admin action"), "{msg}");
+            assert!(msg.contains("create_table"), "提示合法集: {msg}");
+        })
+    }
+
+    #[test]
+    fn admin_backup_via_shared_dispatch_rejected() {
+        // F46：共享分发层收到 backup → 显式报错指回 executor 绑定路径
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        ) as Arc<dyn crate::storage::pks_backend::StorageBackend>;
+        let err = dispatch_admin_action(&storage, "backup", &json!({}), None);
+        assert!(err.is_err(), "backup 必须走 executor 绑定路径");
+        let err = dispatch_admin_action(&storage, "restore", &json!({}), None);
+        assert!(err.is_err(), "restore 同上");
+    }
+}

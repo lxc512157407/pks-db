@@ -423,3 +423,57 @@ where
         })),
     ))
 }
+
+#[cfg(test)]
+mod cluster_handler_tests {
+    use super::*;
+    use http_body_util::{BodyExt, Full};
+    use hyper::body::Bytes;
+
+    fn server() -> McpServer {
+        McpServer::new(crate::engine::PksDb::open_memory().expect("open"))
+    }
+
+    #[tokio::test]
+    async fn cluster_info_returns_payload() {
+        let resp = handle_cluster_info(&server()).expect("info");
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        let b = BodyExt::collect(resp.into_body()).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b.to_bytes()).unwrap();
+        assert!(v["data"].is_object(), "{v}");
+    }
+
+    #[tokio::test]
+    async fn cluster_nodes_returns_list() {
+        let resp = handle_cluster_nodes(&server()).expect("nodes");
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn scale_empty_body_rejected() {
+        let req = hyper::Request::builder()
+            .method("POST")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_cluster_scale(req, &server()).await.expect("handler");
+        assert!(
+            resp.status().is_client_error() || resp.status().is_server_error(),
+            "空体拒: {}",
+            resp.status()
+        );
+    }
+
+    #[tokio::test]
+    async fn drain_empty_body_rejected() {
+        let req = hyper::Request::builder()
+            .method("POST")
+            .body(Full::<Bytes>::new(Bytes::new()))
+            .unwrap();
+        let resp = handle_cluster_drain(req, &server()).await.expect("handler");
+        assert!(
+            resp.status().is_client_error() || resp.status().is_server_error(),
+            "空体拒: {}",
+            resp.status()
+        );
+    }
+}

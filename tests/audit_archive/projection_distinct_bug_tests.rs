@@ -186,6 +186,7 @@ fn sort_with_null_values() {
         order_by: vec![OrderBy {
             field: "age".to_string(),
             direction: SortDirection::Asc,
+            nulls_first: None,
         }],
         ..Default::default()
     });

@@ -147,3 +147,97 @@ impl SandboxRegistry {
         self.sandboxes.get(agent_id).map(|s| s.query_count)
     }
 }
+
+#[cfg(test)]
+mod sandbox_registry_tests {
+    use super::*;
+
+    fn policy(agent: &str, ops: &[&str], tables: &[&str], qps: u64) -> SandboxPolicy {
+        SandboxPolicy {
+            agent_id: agent.into(),
+            allowed_operations: ops.iter().map(|s| s.to_string()).collect(),
+            allowed_tables: tables.iter().map(|s| s.to_string()).collect(),
+            max_qps: qps,
+            row_filter: None,
+        }
+    }
+
+    #[test]
+    fn check_unregistered_agent_denied() {
+        let mut reg = SandboxRegistry::new();
+        let r = reg.check("ghost", "select", "t");
+        assert!(!r.allowed);
+        assert!(r.reason.contains("unregistered"));
+    }
+
+    #[test]
+    fn check_operation_whitelist() {
+        let mut reg = SandboxRegistry::new();
+        reg.register(policy("a1", &["select"], &[], 0));
+        assert!(reg.check("a1", "select", "any").allowed, "白名单内放行");
+        let r = reg.check("a1", "delete", "any");
+        assert!(!r.allowed && r.reason.contains("not whitelisted"));
+    }
+
+    #[test]
+    fn check_empty_whitelist_allows_all() {
+        // 空白名单 = 允许所有（空列表语义）
+        let mut reg = SandboxRegistry::new();
+        reg.register(policy("a1", &[], &[], 0));
+        assert!(reg.check("a1", "anything", "any").allowed);
+    }
+
+    #[test]
+    fn check_table_authorization() {
+        let mut reg = SandboxRegistry::new();
+        reg.register(policy("a1", &[], &["mem"], 0));
+        assert!(reg.check("a1", "select", "mem").allowed);
+        let r = reg.check("a1", "select", "secret");
+        assert!(!r.allowed && r.reason.contains("not authorized"));
+    }
+
+    #[test]
+    fn check_qps_sliding_window_limit() {
+        // H70：滑动窗口——max_qps=2 时第 3 次连续请求被拒
+        let mut reg = SandboxRegistry::new();
+        reg.register(policy("a1", &[], &[], 2));
+        assert!(reg.check("a1", "select", "t").allowed);
+        assert!(reg.check("a1", "select", "t").allowed);
+        let r = reg.check("a1", "select", "t");
+        assert!(!r.allowed && r.reason.contains("QPS limit"));
+        assert_eq!(reg.query_count_of("a1"), Some(2), "被拒请求不计数");
+    }
+
+    #[test]
+    fn qps_zero_means_unlimited() {
+        let mut reg = SandboxRegistry::new();
+        reg.register(policy("a1", &[], &[], 0));
+        for _ in 0..50 {
+            assert!(reg.check("a1", "select", "t").allowed);
+        }
+    }
+
+    #[test]
+    fn get_unregister_list_lifecycle() {
+        let mut reg = SandboxRegistry::new();
+        reg.register(policy("a1", &["select"], &[], 0));
+        reg.register(policy("a2", &["insert"], &[], 0));
+        assert_eq!(reg.list().len(), 2);
+        assert_eq!(reg.get_policy("a1").unwrap().allowed_operations, vec!["select".to_string()]);
+        assert!(reg.unregister("a1"));
+        assert!(!reg.unregister("a1"), "二次注销 false");
+        assert!(reg.get_policy("a1").is_none());
+        assert_eq!(reg.list().len(), 1);
+    }
+
+    #[test]
+    fn reregister_resets_state() {
+        let mut reg = SandboxRegistry::new();
+        reg.register(policy("a1", &[], &[], 1));
+        assert!(reg.check("a1", "select", "t").allowed);
+        // 重新注册重置 QPS 窗口与计数
+        reg.register(policy("a1", &[], &[], 1));
+        assert_eq!(reg.query_count_of("a1"), Some(0));
+        assert!(reg.check("a1", "select", "t").allowed);
+    }
+}

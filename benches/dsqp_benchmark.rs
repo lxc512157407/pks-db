@@ -156,6 +156,7 @@ fn bench_select_with_sort(c: &mut Criterion) {
                 order_by: vec![OrderBy {
                     field: "age".into(),
                     direction: SortDirection::Desc,
+                    nulls_first: None,
                 }],
                 pagination: Some(pks_db::protocol::Pagination {
                     limit: 10,

@@ -321,3 +321,85 @@ pub fn build_dedup_find_response(table: &str, results: &[(u64, f64)]) -> serde_j
         "table": table,
     })
 }
+
+#[cfg(test)]
+mod text_dedup_tests {
+    use super::*;
+
+    fn cfg(threshold: f64) -> OphConfig {
+        OphConfig { num_bins: 64, shingle_size: 3, threshold }
+    }
+
+    #[test]
+    fn identical_text_detected_as_duplicate() {
+        let mut idx = TextDedupIndex::new(cfg(0.8));
+        let (id1, dup1, _) = idx.insert("hello world this is a test document");
+        assert!(!dup1);
+        let (id2, dup2, dup_of) = idx.insert("hello world this is a test document");
+        assert!(dup2, "完全相同文本判重");
+        assert_eq!(dup_of, Some(id1));
+        assert_ne!(id1, id2);
+        assert_eq!(idx.len(), 1, "重复文本不入库");
+    }
+
+    #[test]
+    fn distinct_text_not_duplicate() {
+        let mut idx = TextDedupIndex::new(cfg(0.95));
+        idx.insert("the quick brown fox jumps over the lazy dog");
+        let (_, dup, _) = idx.insert("database systems query optimization index structures");
+        assert!(!dup, "语义无关文本不判重");
+    }
+
+    #[test]
+    fn near_duplicate_finds_similar() {
+        let mut idx = TextDedupIndex::new(cfg(0.5));
+        idx.insert("one permutation hashing for near duplicate detection");
+        let hits = idx.find_near_duplicates("one permutation hashing for near duplicate detection", 0.5, 5);
+        assert!(!hits.is_empty(), "同文本自查询命中");
+        assert!(hits[0].1 >= 0.5);
+    }
+
+    #[test]
+    fn find_near_duplicates_empty_index() {
+        let idx = TextDedupIndex::new(cfg(0.5));
+        assert!(idx.find_near_duplicates("anything", 0.5, 5).is_empty());
+    }
+
+    #[test]
+    fn remove_and_is_empty_lifecycle() {
+        let mut idx = TextDedupIndex::new(cfg(0.8));
+        let (id, _, _) = idx.insert("some text here");
+        assert!(!idx.is_empty());
+        assert!(idx.remove(id));
+        assert!(!idx.remove(id), "二次删除 false");
+        assert!(idx.is_empty());
+    }
+
+    #[test]
+    fn zero_bins_no_panic() {
+        // 🔴-8 守卫：num_bins=0 不除零 panic
+        let mut idx = TextDedupIndex::new(OphConfig { num_bins: 0, shingle_size: 3, threshold: 0.8 });
+        let (_, dup, _) = idx.insert("any text");
+        assert!(!dup);
+        assert_eq!(idx.len(), 1);
+    }
+
+    #[test]
+    fn jaccard_similarity_length_mismatch_returns_zero() {
+        let a = OphSketch::new(64, 1);
+        let b = OphSketch::new(128, 2);
+        assert_eq!(a.jaccard_similarity(&b), 0.0);
+        // 双空 sketch（全 u64::MAX）→ total=0 → 0.0
+        let c = OphSketch::new(64, 3);
+        assert_eq!(a.jaccard_similarity(&c), 0.0);
+    }
+
+    #[test]
+    fn densify_fills_empty_bins() {
+        let mut s = OphSketch::from_text("ab", &OphConfig { num_bins: 64, shingle_size: 3, threshold: 0.8 }, 1);
+        // 短文本只有 1 个 shingle，绝大多数 bin 为空
+        assert!(s.bins.iter().filter(|&&v| v == u64::MAX).count() > 50);
+        s.densify();
+        assert!(s.bins.iter().filter(|&&v| v == u64::MAX).count() <= 1, "densify 后几乎无空 bin");
+    }
+}

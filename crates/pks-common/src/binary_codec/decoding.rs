@@ -256,3 +256,62 @@ pub fn encode_compact_values(values: &[CompactValue]) -> Vec<u8> {
     }
     buf
 }
+
+#[cfg(test)]
+mod decoding_roundtrip_tests {
+    use super::*;
+    use crate::value::CompactValue;
+
+    #[test]
+    fn decode_null_and_bool() {
+        let (v, n) = decode_value_from_bytes(&[0x00]).unwrap();
+        assert_eq!(v, CompactValue::Null);
+        assert_eq!(n, 1);
+        let (v, n) = decode_value_from_bytes(&[0x01, 1]).unwrap();
+        assert_eq!(v, CompactValue::Bool(true));
+        assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn decode_truncated_returns_none() {
+        // i64 需要 9 字节（tag+8），只给 5 → None
+        assert!(decode_value_from_bytes(&[0x02, 0, 0, 0, 0]).is_none());
+        // 未知 tag → None
+        assert!(decode_value_from_bytes(&[0xFF, 1, 2]).is_none());
+        // 空输入 → None
+        assert!(decode_value_from_bytes(&[]).is_none());
+    }
+
+    #[test]
+    fn skip_value_matches_decode_width() {
+        // skip 与 decode 消费宽度必须一致（批量扫描对齐依赖）
+        for bytes in [
+            vec![0x00u8],
+            vec![0x01, 1],
+            vec![0x02].iter().chain(8u64.to_le_bytes().iter()).cloned().collect(),
+        ] {
+            let dec_n = decode_value_from_bytes(&bytes).map(|(_, n)| n);
+            let skip_n = skip_value(&bytes);
+            assert_eq!(dec_n, skip_n, "宽度一致: {bytes:?}");
+        }
+    }
+
+    #[test]
+    fn compact_values_batch_roundtrip() {
+        let vals = vec![
+            CompactValue::I64(1),
+            CompactValue::I64(-2),
+            CompactValue::Bool(false),
+            CompactValue::Null,
+            CompactValue::U64(77),
+        ];
+        let data = encode_compact_values(&vals);
+        let out = decode_compact_values(&data);
+        assert_eq!(out, vals, "批量编解码往返");
+    }
+
+    #[test]
+    fn decode_compact_values_empty() {
+        assert!(decode_compact_values(&[]).is_empty());
+    }
+}

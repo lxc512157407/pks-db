@@ -307,3 +307,55 @@ impl BitcaskBackend {
         }
     }
 }
+
+#[cfg(test)]
+mod crash_recovery_surface_tests {
+    use super::*;
+    use crate::bitcask_backend::BitcaskBackend;
+    use std::sync::Arc;
+
+    fn backend() -> BitcaskBackend {
+        BitcaskBackend::open_memory().expect("内存库")
+    }
+
+    #[test]
+    fn recover_on_fresh_backend_noop() {
+        // 干净库（无 pending 事务）：恢复无操作成功
+        let b = backend();
+        b.recover_pending_txns().expect("空恢复 Ok");
+    }
+
+    #[test]
+    fn recover_idempotent_on_clean_state() {
+        let b = backend();
+        b.recover_pending_txns().unwrap();
+        b.recover_pending_txns().unwrap();
+        // 二次恢复仍成功（幂等——无 pending 即空操作）
+    }
+
+    #[test]
+    fn recover_after_commit_clean() {
+        // 已提交事务的库：undo 队列空 → 恢复空操作（终态事务不进 undo）
+        let b = backend();
+        use pks_common::storage_backend::StorageBackend;
+        b.create_table(&entity()).unwrap();
+        b.begin("txn_ok").unwrap();
+        b.insert_binary("cr_t", 1, &[pks_common::value::CompactValue::I64(1)]).unwrap();
+        b.commit("txn_ok").unwrap();
+        b.recover_pending_txns().expect("已提交库恢复 Ok");
+    }
+
+    fn entity() -> pks_common::entity::EntityDef {
+        use pks_common::entity::{EntityDef, FieldDef, FieldType};
+        EntityDef {
+            table_name: "cr_t".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+}

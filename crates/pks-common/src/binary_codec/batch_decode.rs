@@ -57,3 +57,70 @@ pub fn decode_batch_f64(bytes: &[u8], results: &mut Vec<f64>) {
         results.push(f64::from_bits(bits));
     }
 }
+
+#[cfg(test)]
+mod batch_decode_tests {
+    use super::*;
+
+    #[test]
+    fn decode_batch_i64_roundtrip() {
+        let vals = vec![i64::MIN, -100, 0, 42, i64::MAX];
+        // 手动编码
+        let mut bytes = Vec::new();
+        for v in &vals {
+            let enc = (*v as u64) ^ 0x8000000000000000;
+            bytes.extend_from_slice(&enc.to_le_bytes());
+        }
+        let mut out = Vec::new();
+        decode_batch_i64(&bytes, &mut out);
+        assert_eq!(out, vals, "i64 批量往返");
+    }
+
+    #[test]
+    fn decode_batch_f64_roundtrip() {
+        let vals = vec![f64::MIN, -1.5, -0.0, 0.0, 1.5, f64::MAX, f64::NAN];
+        // 手动编码：翻转最高位
+        let mut bytes = Vec::new();
+        for v in &vals {
+            let bits = v.to_bits();
+            let signed_bits = bits ^ (((bits >> 63) * 0xFFFFFFFFFFFFFFFF) | (1u64 << 63));
+            bytes.extend_from_slice(&signed_bits.to_le_bytes());
+        }
+        let mut out = Vec::new();
+        decode_batch_f64(&bytes, &mut out);
+        // NaN 比较恒 false，用 bits 验证
+        for (a, b) in vals.iter().zip(out.iter()) {
+            if a.is_nan() {
+                assert!(b.is_nan(), "NaN 往返");
+            } else {
+                assert_eq!(a, b, "f64 往返: {a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn decode_batch_handles_odd_length() {
+        // 奇数长度：截断多余字节
+        let vals = vec![1i64, 2, 3];
+        let mut bytes = Vec::new();
+        for v in &vals {
+            let enc = (*v as u64) ^ 0x8000000000000000;
+            bytes.extend_from_slice(&enc.to_le_bytes());
+        }
+        bytes.push(99); // 多余字节
+        let mut out = Vec::new();
+        decode_batch_i64(&bytes, &mut out);
+        assert_eq!(out, vals, "多余字节截断");
+    }
+
+    #[test]
+    fn decode_batch_empty_input() {
+        let mut out_i64 = Vec::new();
+        decode_batch_i64(&[], &mut out_i64);
+        assert!(out_i64.is_empty());
+
+        let mut out_f64 = Vec::new();
+        decode_batch_f64(&[], &mut out_f64);
+        assert!(out_f64.is_empty());
+    }
+}

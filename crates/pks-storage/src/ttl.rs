@@ -151,3 +151,102 @@ impl TtlManager {
         // no-op: cleanup 已改为惰性触发，无需全局 shutdown 信号
     }
 }
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::*;
+
+    #[test]
+    fn register_zero_ttl_skips() {
+        let m = TtlManager::new();
+        m.register("t", 1, 0);
+        assert!(!m.has_ttl("t", 1), "ttl=0 不注册");
+        assert!(m.is_empty());
+    }
+
+    #[test]
+    fn register_overflow_fallback_to_100_years() {
+        let m = TtlManager::new();
+        // u64::MAX 秒会溢出，fallback 到 100 年
+        m.register("t", 1, u64::MAX);
+        assert!(m.has_ttl("t", 1));
+        assert!(!m.is_expired("t", 1), "100 年不会过期");
+    }
+
+    #[test]
+    fn is_alive_three_states() {
+        let m = TtlManager::new();
+        // 未注册
+        assert!(!m.is_alive("t", 1));
+        // 注册 1 秒后仍存活
+        m.register("t", 2, 1);
+        assert!(m.is_alive("t", 2));
+        // 等待 2 秒（超过 1 秒 TTL）后应过期
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert!(!m.is_alive("t", 2), "TTL 过期后不再 alive");
+    }
+
+    #[test]
+    fn is_expired_complement_of_is_alive() {
+        let m = TtlManager::new();
+        m.register("t", 1, 1);
+        assert!(!m.is_expired("t", 1));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert!(m.is_expired("t", 1));
+        // 未注册的 key 不算过期
+        assert!(!m.is_expired("t", 999));
+    }
+
+    #[test]
+    fn has_table_ttl() {
+        let m = TtlManager::new();
+        assert!(!m.has_table_ttl("t"));
+        m.register("t", 1, 10);
+        assert!(m.has_table_ttl("t"));
+        m.invalidate_table("t");
+        assert!(!m.has_table_ttl("t"));
+    }
+
+    #[test]
+    fn remove_deletes_ttl() {
+        let m = TtlManager::new();
+        m.register("t", 1, 10);
+        assert!(m.has_ttl("t", 1));
+        m.remove("t", 1);
+        assert!(!m.has_ttl("t", 1));
+    }
+
+    #[test]
+    fn invalidate_table_clears_all() {
+        let m = TtlManager::new();
+        m.register("t", 1, 10);
+        m.register("t", 2, 10);
+        m.register("other", 1, 10);
+        assert_eq!(m.len(), 3);
+        m.invalidate_table("t");
+        assert_eq!(m.len(), 1);
+        assert!(m.has_ttl("other", 1));
+    }
+
+    #[test]
+    fn cleanup_expired_removes_only_expired() {
+        let m = TtlManager::new();
+        m.register("t", 1, 1);  // 1 秒后过期
+        m.register("t", 2, 100); // 不过期
+        assert_eq!(m.len(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        m.cleanup_expired();
+        assert_eq!(m.len(), 1);
+        assert!(m.has_ttl("t", 2));
+    }
+
+    #[test]
+    fn len_and_is_empty() {
+        let m = TtlManager::new();
+        assert!(m.is_empty());
+        assert_eq!(m.len(), 0);
+        m.register("t", 1, 10);
+        assert!(!m.is_empty());
+        assert_eq!(m.len(), 1);
+    }
+}

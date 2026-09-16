@@ -1461,3 +1461,38 @@ mod engine_backup_restore_failpoints_tests;
 #[cfg(test)]
 #[path = "round34_engine_boundary_tests.rs"]
 mod round34_engine_boundary_tests;
+
+#[cfg(test)]
+mod engine_surface_tests {
+    use super::*;
+
+    #[test]
+    fn open_memory_basic_surface() {
+        let db = PksDb::open_memory().expect("内存库");
+        #[cfg(feature = "distributed")]
+        {
+            assert!(!db.is_distributed(), "嵌入式形态非分布式");
+            assert!(db.distributed().is_none());
+        }
+        let _ = &db;
+    }
+
+    #[cfg(feature = "distributed")]
+    #[test]
+    fn shard_ops_require_distributed() {
+        let db = PksDb::open_memory().expect("内存库");
+        assert!(db.split_shards(&["t".into()]).is_err(), "嵌入式拒 split");
+        assert!(db.rebalance_shards(2, &["t".into()]).is_err());
+        assert!(db.merge_shards(&["t".into()]).is_err());
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn sql_txn_registry_slot_same_lock() {
+        let db = PksDb::open_memory().expect("内存库");
+        // 两次访问返回同一 OnceLock 地址（访问器语义锁）
+        let s1 = db.sql_txn_registry_slot() as *const _;
+        let s2 = db.sql_txn_registry_slot() as *const _;
+        assert_eq!(s1, s2);
+    }
+}

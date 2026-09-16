@@ -285,3 +285,88 @@ impl DsqpExecutor {
         }
     }
 }
+
+#[cfg(test)]
+mod camal_route_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        DsqpExecutor::new(storage)
+    }
+
+    fn camal_req(op: DsqpOperation, table: &str, data: serde_json::Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: table.into(),
+            via: HashMap::new(),
+            data,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn camal_tune_defaults_and_returns_params() {
+        let e = executor();
+        let req = camal_req(DsqpOperation::CamalTune, "t1", json!({}));
+        let resp = e.execute_camal_tune(&req).expect("tune");
+        assert_eq!(resp.status, "success");
+        let s = serde_json::to_string(&resp.data).unwrap();
+        // 返回调优参数摘要（region/gc/batch/flush 字段族）
+        assert!(s.contains("region") || s.contains("params"), "{s}");
+    }
+
+    #[test]
+    fn camal_tune_custom_workload_profile() {
+        let e = executor();
+        let req = camal_req(
+            DsqpOperation::CamalTune,
+            "t2",
+            json!({
+                "write_ratio": 0.8, "read_ratio": 0.15, "range_ratio": 0.05,
+                "data_size": 8589934592i64, "key_size": 32, "value_size": 1024
+            }),
+        );
+        let resp = e.execute_camal_tune(&req).expect("tune custom");
+        assert_eq!(resp.status, "success");
+    }
+
+    #[test]
+    fn camal_tune_retune_reconfigures() {
+        // 🟠-18.10：同表二次 tune 应 reconfigure（复用 tuner 而非陈旧 profile）
+        let e = executor();
+        let r1 = camal_req(DsqpOperation::CamalTune, "t3", json!({"write_ratio": 0.1}));
+        assert!(e.execute_camal_tune(&r1).is_ok());
+        let r2 = camal_req(DsqpOperation::CamalTune, "t3", json!({"write_ratio": 0.9}));
+        let resp = e.execute_camal_tune(&r2).expect("retune");
+        assert_eq!(resp.status, "success", "二次 tune 复用 tuner 重建 profile");
+    }
+
+    #[test]
+    fn camal_status_after_tune_reports_summary() {
+        let e = executor();
+        let tune = camal_req(DsqpOperation::CamalTune, "t4", json!({}));
+        e.execute_camal_tune(&tune).unwrap();
+        let status = camal_req(DsqpOperation::CamalStatus, "t4", json!({}));
+        let resp = e.execute_camal_status(&status).unwrap();
+        assert_eq!(resp.status, "success");
+        let s = serde_json::to_string(&resp.data).unwrap();
+        assert!(s.contains("best_cost"), "{s}");
+    }
+
+    #[test]
+    fn camal_status_untuned_table_hint() {
+        let e = executor();
+        let status = camal_req(DsqpOperation::CamalStatus, "never_tuned", json!({}));
+        let resp = e.execute_camal_status(&status).unwrap();
+        // 未 tune 的表：提示先 tune（错误响应或 0 轮摘要——锁不 panic）
+        let _ = resp;
+    }
+}
