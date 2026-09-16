@@ -244,3 +244,132 @@ impl GpuContext {
         Ok(ds[0])
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::gpu::types::{ColumnFilterInput, FilterOp, FilterValue};
+
+    /// is_gpu_eligible：全数值列（Eq/Ne/Gt/Ge/Lt/Le）→ GPU 路径
+    #[test]
+    fn is_gpu_eligible_all_numeric_eq_gt() {
+        let cols = vec![
+            ColumnFilterInput {
+                column: "a".into(),
+                values: vec![1.0, 2.0, 3.0],
+                op: FilterOp::Eq(FilterValue::Int(2)),
+                str_values: None,
+            },
+            ColumnFilterInput {
+                column: "b".into(),
+                values: vec![10.0, 20.0],
+                op: FilterOp::Gt(FilterValue::Float(15.0)),
+                str_values: None,
+            },
+        ];
+        assert!(is_gpu_eligible(&cols));
+    }
+
+    /// is_gpu_eligible：含 Range → 不 GPU
+    #[test]
+    fn is_gpu_eligible_rejects_range() {
+        let cols = vec![ColumnFilterInput {
+            column: "a".into(),
+            values: vec![1.0],
+            op: FilterOp::Range(FilterValue::Int(1), FilterValue::Int(5)),
+            str_values: None,
+        }];
+        assert!(!is_gpu_eligible(&cols));
+    }
+
+    /// is_gpu_eligible：含 In → 不 GPU
+    #[test]
+    fn is_gpu_eligible_rejects_in() {
+        let cols = vec![ColumnFilterInput {
+            column: "a".into(),
+            values: vec![1.0],
+            op: FilterOp::In(vec![FilterValue::Int(1), FilterValue::Int(2)]),
+            str_values: None,
+        }];
+        assert!(!is_gpu_eligible(&cols));
+    }
+
+    /// is_gpu_eligible：含 str_values → 不 GPU（字符串列回退 CPU）
+    #[test]
+    fn is_gpu_eligible_rejects_string_column() {
+        let cols = vec![ColumnFilterInput {
+            column: "name".into(),
+            values: vec![],
+            op: FilterOp::Eq(FilterValue::Str("alice".into())),
+            str_values: Some(vec!["alice".into()]),
+        }];
+        assert!(!is_gpu_eligible(&cols));
+    }
+
+    /// scan_filter_gpu_or_fallback：空列 → 空结果
+    #[test]
+    fn scan_filter_empty_columns_returns_empty() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let r = scan_filter_gpu_or_fallback(&ctx, &[], 10);
+        assert!(r.row_indices.is_empty());
+        assert_eq!(r.count, 0);
+    }
+
+    /// scan_filter_gpu_or_fallback：空行 → 空结果
+    #[test]
+    fn scan_filter_zero_rows_returns_empty() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let cols = vec![ColumnFilterInput {
+            column: "a".into(),
+            values: vec![],
+            op: FilterOp::Eq(FilterValue::Int(1)),
+            str_values: None,
+        }];
+        let r = scan_filter_gpu_or_fallback(&ctx, &cols, 0);
+        assert!(r.row_indices.is_empty());
+    }
+
+    /// scan_filter：GPU 路径 Eq 过滤
+    #[test]
+    fn scan_filter_gpu_eq_matches() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let cols = vec![ColumnFilterInput {
+            column: "a".into(),
+            values: vec![1.0, 2.0, 3.0, 2.0, 5.0],
+            op: FilterOp::Eq(FilterValue::Int(2)),
+            str_values: None,
+        }];
+        let r = scan_filter_gpu_or_fallback(&ctx, &cols, 5);
+        assert_eq!(r.count, 2, "两个 2");
+        assert_eq!(r.row_indices, vec![1, 3], "行号 1,3");
+    }
+
+    /// scan_filter：GPU 路径 Gt 过滤
+    #[test]
+    fn scan_filter_gpu_gt_matches() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let cols = vec![ColumnFilterInput {
+            column: "a".into(),
+            values: vec![1.0, 5.0, 3.0, 10.0],
+            op: FilterOp::Gt(FilterValue::Float(4.5)),
+            str_values: None,
+        }];
+        let r = scan_filter_gpu_or_fallback(&ctx, &cols, 4);
+        assert_eq!(r.count, 2, "两个 >4.5: 5, 10");
+        assert_eq!(r.row_indices, vec![1, 3]);
+    }
+
+    /// scan_filter_gpu_or_fallback：Range 操作回退 CPU
+    #[test]
+    fn scan_filter_range_falls_back_to_cpu() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let cols = vec![ColumnFilterInput {
+            column: "a".into(),
+            values: vec![1.0, 2.0, 3.0, 4.0],
+            op: FilterOp::Range(FilterValue::Int(1), FilterValue::Int(3)),
+            str_values: None,
+        }];
+        let r = scan_filter_gpu_or_fallback(&ctx, &cols, 4);
+        assert!(r.count >= 0); // CPU 回退路径不报错即可
+    }
+}

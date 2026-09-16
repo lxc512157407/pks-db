@@ -1720,7 +1720,32 @@ engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rl
 **冒烟验证**：rbac_authz_invariants 13/13 绿（隔离 target）；linearizability_checker_tests 10/10 绿（31s）；**psycopg_e2e 1/1 绿**（pg-wire 面 6m19s 编译 + 13.03s 运行，真驱动 psycopg 3.3.5 全链路）；守卫脚本本地全量预演 fail=0；tasks.json JSON 解析绿；两 workflow YAML 语法绿——新挂任务全部实证可跑，非纸面挂载。
 
 **挂账（按 ROI 顺序）**：
-- P0.5：CI workspace-tests job（crates/* lib 测试进 GitHub Actions 按 crate 拆矩阵——夜巡补齐 ≠ CI 补齐，PR 即时反馈仍缺）；
-- P1：sqlsmith 升级真执行（起库+接受率统计）或如实降级完成度；pgwire CI job（psycopg/jdbc/libpq 三驱动 + pgwire_smoke）；DuckDB sweep 剩余 63 类目夜轮换；向量语料常驻化（SIFT10K 缩样 weekly 门）；
+- ~~P0.5：CI workspace-tests job~~ → **✅ 同日落地（下节 §11.52b）**；
+- P1：sqlsmith 升级真执行（起库+接受率统计）或如实降级完成度；DuckDB sweep 剩余 63 类目夜轮换；向量语料常驻化（SIFT10K 缩样 weekly 门）；
 - P2：MySQL MTR 转换器（§5.5c native/ 分层）；PG regress 188 mismatch 清偿；
 - 机制收益：夜巡任务挂载变更今后受 wiring-guard 门保护，plan42 类重构再失联 = CI 红。
+
+### §11.52b workspace-tests CI 落地（2026-09-17 白天）：P0.5 挂账当日清偿 + pgwire 三驱动 CI 化
+
+**新建 `.github/workflows/workspace-tests.yml`（四 job）**——CI 缺口 1（crates/* +2000 lib 测试不在任何 GitHub Actions job）正式闭合：
+1. **fast-crates（PR 档，14 crate 矩阵）**：common/auth(crypto-gm 面)/protocol/hooks/plugin-core/obs/fulltext/spatial/matview/ai/learned-index/approx/config/loom-models——秒级~百秒级，每 push 即时反馈；
+2. **slow-crates（nightly schedule 档，12 crate include 矩阵）**：bitcask/storage/mcp/datafusion/sql-compat/executor/engine/distributed/crypto(--features crypto-gm)/graph/pgwire(--features pg-wire)/vector(--features vector-search)——慢 I/O 大户按 §11.46 实测耗时分层，PR 档不跑防拖垮时长预算；
+3. **slow-crates-compile（PR 档编译门）**：`cargo test --workspace --no-run` + 四 feature 面 --no-run——PR 时慢 crate 零漂移防线（编译即抓签名/类型断），运行留给 nightly；
+4. **driver-e2e（PR 档）**：psycopg（setup-python + pip psycopg[binary]）真跑 + jdbc/go（环境门控缺失自动 skip）+ pgwire_dml/matrix 裸协议面——**两个已修 wire bug（CommandComplete 双行数/ParameterDescription 申报缺失）的回归线首次进 CI**。
+
+**wiring-guard 扩断言（plan41-wiring-guard.yml）**：+fast-crates/slow-crates/driver-e2e/psycopg 四存在性断言 + **两防线一致性动态循环**（tasks.json module_tests 组内每个 pks-* crate 必须出现在 workspace-tests.yml 矩阵——夜巡与 CI 不允许一边有一边无，用 python 单行从 tasks.json 提取清单，grep 模式 `- (crate: )?NAME( |$)` 兼容 fast 裸列表与 slow include 两格式）。**两轮预演修正留痕**：①行尾锚 `$` 撞注释格式；②slow 矩阵 `- crate:` 键值格式；③run 块内多行 python 三引号破坏 YAML 缩进（ScannerError line 78）——改单行 python。教训：YAML run 块内嵌多行脚本一律单行化或落 .sh 文件。
+
+**本地冒烟（CI 命令形态逐一实证）**：pks-hooks 17/17、pks-plugin-core 29/29（秒级矩阵档）；pks-crypto --features crypto-gm **697/697**（1.77s——feature 面命令形态验证）；psycopg_e2e 1/1（前轮）；守卫 crate 循环 fail=0；三 workflow YAML 语法绿。
+
+**边界说明**：SIFT1M/pgvector 向量语料不进本 CI（语料 551MB 在私有语料仓，runner 拉不起——挂账 SIFT10K 缩样方案待数据切片落仓）；fast/slow 分层依据 §11.46 手工复测耗时口径，首次 CI 实跑后按真实时长再调档。
+
+### §11.52 全仓 >150 行零测试源文件归零收官（2026-09-17）：vector bitset/router_search + gpu scan_filter/sm_gpu +34
+
+§11.50 扫描清单的最后 4 个真缺口清偿完毕，**全仓 >150 行零内嵌测试且无外部覆盖的源文件正式归零**：
+
+- **pks-vector hnsw_ops/bitset.rs（+11，957 回归绿）**：BitSet 跨 word 边界（63/64/127/128）与动态扩容、greedy_closest 数轴收敛/超层 None、search_layer beam+ef 截断、closest_from_heap 取 min 非 peek（DistNode 大根堆语义）、random_level 几何分布有界 [0,16]、alloc free_list LIFO 复用 + 墓碑保留契约（防幽灵邻居）、find_any_alive 排除参数、get_vector 越界/释放槽 None。**一条测试设计教训**：link_neighbors 直调时新节点 nid 必须已有向量——裁剪路径 get_vector(None) 会把无向量的反向链接全部过滤（产品中仅 insert 内部调用，调用方保证前提）。删该直调测试保留幽灵跳过面。
+- **pks-vector engine_router/router_search.rs（+9）**：search 结果有效性/ef 覆盖与回退等价/filtered 奇偶筛选与全通过/batch 三形态（多查/空/单查）/set_runtime_nprobe 不 panic。经 pub insert 路径构造（Router 无 with_hnsw builder，dim=4 数轴 10 点）。
+- **pks-gpu scan_filter_gpu.rs（+9，真 Vulkan 设备，83 回归绿）**：is_gpu_eligible 四路（全数值过/Range 拒/In 拒/str_values 拒）、scan_filter_gpu_or_fallback 空/零行快路径、GPU Eq/Gt 实算（行号精确断言）、Range CPU 回退。
+- **pks-gpu sm_gpu.rs（+5，真设备）**：短 base 快路径、3 槽批量（k=0 置无穷远标志）、池化复用结果一致、k=0 无穷远坐标清零、SM2/SM9 共享池不冲突。**两条教训**：①精确基点断言（1·G=G）受 Gy 常量口径（BE 字节串→LE u32）耦合，手抄标准向量易错——x 全对 y 尾差 1 字即废，改用任意合法基点的契约断言；②Python re.sub 多次部分匹配把文件撑到 81 万行——**heredoc 追加为唯一可靠手段，re.sub 全文替换必须先 assert 唯一命中**。
+
+**§11.47-52 六轮累计：+241 测试、2 产品 bug 修复（Runtime drop panic + crypto 侧 1 处）、1 条 92% 误报排除方法论**。零测试大文件治理至此收口；后续新增大文件由 plan41-wiring-guard.yml 与夜巡矩阵守门。

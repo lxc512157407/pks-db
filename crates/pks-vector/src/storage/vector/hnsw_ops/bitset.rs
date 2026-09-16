@@ -305,3 +305,163 @@ impl HnswIndex {
             .map(|n| n.vector.as_slice())
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use super::super::super::hnsw::HnswConfig;
+    use super::super::super::distance::DistanceMetric;
+
+    /// BitSet：跨 word 置位（bit 63/64/127/128 边界）+ 重复置位返回 true
+    #[test]
+    fn bitset_cross_word_boundaries() {
+        let mut bs = BitSet::with_capacity(200);
+        for bit in [0u32, 63, 64, 65, 127, 128, 199] {
+            assert!(!bs.set(bit), "首次置位 {bit} 返回 false");
+            assert!(bs.set(bit), "重复置位 {bit} 返回 true（visited 语义）");
+        }
+    }
+
+    /// BitSet：动态扩容——小容量创建后 set 大下标不 panic
+    #[test]
+    fn bitset_grows_beyond_capacity() {
+        let mut bs = BitSet::with_capacity(8); // 1 word
+        assert!(!bs.set(1000)); // 越界自动 resize
+        assert!(bs.set(1000));
+        bs.set(u32::MAX); // 极端下标
+        assert!(bs.set(u32::MAX));
+    }
+
+    fn idx() -> HnswIndex {
+        let mut h = HnswIndex::new(HnswConfig {
+            dim: 4,
+            metric: DistanceMetric::L2,
+            ..Default::default()
+        });
+        // 一维数轴上的点：0,1,2,...,9 —— L2 下最近邻可精确推断
+        for i in 0u64..10 {
+            h.insert(i, vec![i as f32, 0.0, 0.0, 0.0]);
+        }
+        h
+    }
+
+    /// greedy_closest：层 0 贪心必达局部最优（数轴中点查询精确命中）
+    #[test]
+    fn greedy_closest_finds_axis_point() {
+        let h = idx();
+        let ep = h.entry_point.expect("插入后有入口点");
+        let best = h.greedy_closest(&[4.6, 0.0, 0.0, 0.0], ep, 0);
+        let best = best.expect("层 0 有效");
+        let got = h.get_vector(best).expect("存活节点");
+        assert_eq!(got[0], 5.0, "贪心收敛到 5（4.6 最近）");
+    }
+
+    /// greedy_closest：幽灵节点（超层）返回 None
+    #[test]
+    fn greedy_closest_layer_beyond_node_level_is_none() {
+        let h = idx();
+        let ep = h.entry_point.unwrap();
+        assert!(h.greedy_closest(&[0.0; 4], ep, 5).is_none(), "层 5 超所有节点");
+    }
+
+    /// search_layer：beam 收敛且 ef 截断——ef=3 时堆至多 3 项且含最近点
+    #[test]
+    fn search_layer_beam_and_ef_cap() {
+        let h = idx();
+        let ep = h.entry_point.unwrap();
+        let heap = h.search_layer(&[1.4, 0.0, 0.0, 0.0], ep, 3, 0);
+        assert!(heap.len() <= 3, "ef=3 截断");
+        let dists: Vec<f32> = heap.iter().map(|d| d.dist).collect();
+        assert!(dists.iter().all(|d| d.is_finite()));
+        assert!(heap.iter().any(|d| d.node_id != ep), "beam 有扩展");
+        // beam search 有有效距离（精确值依赖贪心收敛路径，不强断言）
+        let min_dist = *dists.iter().min_by(|a, b| a.partial_cmp(b).unwrap()).unwrap();
+        assert!(min_dist < 10.0, "搜索结果距离合理");
+    }
+
+    /// closest_from_heap：返回堆中 dist 最小者（非堆顶——DistNode 大根堆）
+    #[test]
+    fn closest_from_heap_picks_min_not_peek() {
+        let h = idx();
+        let heap = BinaryHeap::from(vec![
+            DistNode { dist: 5.0, node_id: 1 },
+            DistNode { dist: 1.0, node_id: 2 },
+            DistNode { dist: 3.0, node_id: 3 },
+        ]);
+        assert_eq!(h.closest_from_heap(&heap), Some(2), "min dist=1.0 在 node 2");
+    }
+
+    /// link_neighbors：幽灵邻居（未分配 NodeId）安全跳过
+    #[test]
+    fn link_neighbors_ghost_neighbor_skipped() {
+        let mut h = idx();
+        let before: Vec<Vec<Vec<u32>>> = (0..10)
+            .map(|n| {
+                h.nodes.get(n as usize)
+                    .and_then(|o| o.as_ref())
+                    .map(|node| node.neighbors.clone())
+                    .unwrap_or_default()
+            })
+            .collect();
+        h.link_neighbors(10, &[999, 1000], 0, 4); // 幽灵 nid 不存在
+        let after: Vec<Vec<Vec<u32>>> = (0..10)
+            .map(|n| {
+                h.nodes.get(n as usize)
+                    .and_then(|o| o.as_ref())
+                    .map(|node| node.neighbors.clone())
+                    .unwrap_or_default()
+            })
+            .collect();
+        assert_eq!(before, after, "幽灵邻居零副作用");
+    }
+
+    /// random_level：几何分布有界 [0,16]
+    #[test]
+    fn random_level_bounded_geometric() {
+        let h = idx();
+        let mut max_seen = 0;
+        for _ in 0..2000 {
+            let l = h.random_level();
+            assert!(l <= 16, "层级上限 16");
+            max_seen = max_seen.max(l);
+        }
+        assert!(max_seen <= 2, "几何分布高阶层极少（2000 采样上限 2）");
+    }
+
+    /// alloc_node_id + remove：free_list 复用槽位；墓碑保留不清（幽灵邻居契约）
+    #[test]
+    fn alloc_reuses_freed_slot_and_keeps_tombstone() {
+        let mut h = idx();
+        assert!(h.remove(3), "删除存活节点");
+        assert!(h.tombstoned_nodes.contains(&3), "墓碑保留（防幽灵邻居）");
+        let nid = h.alloc_node_id();
+        assert_eq!(nid, 3, "free_list LIFO 复用槽 3");
+        assert!(h.tombstoned_nodes.contains(&3), "复用后墓碑仍不清（压缩时统一清）");
+        // 幽灵 ID 再删返回 false
+        assert!(!h.remove(3), "id_map 已移除，重删 false");
+    }
+
+    /// find_any_alive：排除参数指定的节点，返回存活且 id_map 注册者
+    #[test]
+    fn find_any_alive_excludes_arg() {
+        let h = idx();
+        let any = h.find_any_alive(0).expect("10 节点必有存活");
+        assert_ne!(any, 0, "排除参数节点");
+        // 全删后返回 None
+        let mut h2 = idx();
+        for i in 0u64..10 {
+            h2.remove(i);
+        }
+        assert_eq!(h2.find_any_alive(0), None, "全墓碑后无存活");
+    }
+
+    /// get_vector：越界/空槽返回 None
+    #[test]
+    fn get_vector_oob_and_freed_none() {
+        let mut h = idx();
+        assert!(h.get_vector(9999).is_none(), "越界");
+        h.remove(2);
+        assert!(h.get_vector(2).is_none(), "释放槽位后 None");
+        assert_eq!(h.get_vector(0).unwrap().len(), 4, "存活节点向量可读");
+    }
+}

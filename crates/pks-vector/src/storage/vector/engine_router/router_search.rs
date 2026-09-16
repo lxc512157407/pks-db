@@ -281,3 +281,116 @@ impl VectorEngineRouter {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::storage::vector::engine_router::RouterConfig;
+
+    /// 构造最小 Router：dim=4 + 数轴 10 点，走 pub insert 路径
+    fn build_router() -> VectorEngineRouter {
+        let mut r = VectorEngineRouter::new(RouterConfig {
+            dim: 4,
+            metric: crate::storage::vector::distance::DistanceMetric::L2,
+            ..Default::default()
+        });
+        for i in 0u64..10 {
+            r.insert(i, vec![i as f32, 0.0, 0.0, 0.0]);
+        }
+        r
+    }
+
+    /// search：返回结果非空、k 截断
+    #[test]
+    fn router_search_returns_valid_results() {
+        let r = build_router();
+        let results = r.search(&[3.5, 0.0, 0.0, 0.0], 3);
+        assert!(!results.is_empty());
+        assert!(results.len() <= 3);
+        for (id, dist) in &results {
+            assert!(*id < 10);
+            assert!(*dist >= 0.0);
+        }
+    }
+
+    /// search_with_ef：Some(ef) 覆盖搜索
+    #[test]
+    fn router_search_with_ef_override() {
+        let r = build_router();
+        let results = r.search_with_ef(&[3.5, 0.0, 0.0, 0.0], 3, Some(50));
+        assert!(!results.is_empty());
+        // ef=50 > default ef_search，理论上召回更准
+        assert!(results.len() <= 3);
+    }
+
+    /// search_with_ef：ef=0 或 None 回退到 search
+    #[test]
+    fn router_search_with_ef_fallback() {
+        let r = build_router();
+        let r1 = r.search_with_ef(&[3.5, 0.0, 0.0, 0.0], 3, None);
+        let r2 = r.search_with_ef(&[3.5, 0.0, 0.0, 0.0], 3, Some(0));
+        // 回退路径等价
+        assert_eq!(r1.len(), r2.len());
+    }
+
+    /// search_filtered：filter 筛选返回子集
+    #[test]
+    fn router_search_filtered_odd_ids() {
+        let r = build_router();
+        // 只保留奇数 id
+        let results = r.search_filtered(&[3.5, 0.0, 0.0, 0.0], 5, |id| id % 2 == 1);
+        for (id, _) in &results {
+            assert_eq!(*id % 2, 1, "结果应全为奇数 id");
+        }
+        assert!(results.len() <= 5);
+    }
+
+    /// search_filtered：空 filter 返回全部
+    #[test]
+    fn router_search_filtered_all_pass() {
+        let r = build_router();
+        let results = r.search_filtered(&[3.5, 0.0, 0.0, 0.0], 5, |_| true);
+        assert!(!results.is_empty());
+        assert!(results.len() <= 5);
+    }
+
+    /// batch_search：单查询返回结果向量
+    #[test]
+    fn router_batch_search_returns_queries() {
+        let r = build_router();
+        let queries = vec![
+            vec![3.5, 0.0, 0.0, 0.0],
+            vec![1.0, 0.0, 0.0, 0.0],
+        ];
+        let results = r.batch_search(&queries, 3);
+        assert_eq!(results.len(), 2, "每个 query 一个结果集");
+        for rs in &results {
+            assert!(rs.len() <= 3);
+        }
+    }
+
+    /// batch_search：空查询返回空向量
+    #[test]
+    fn router_batch_search_empty_input() {
+        let r = build_router();
+        let results: Vec<Vec<(VectorId, f32)>> = r.batch_search(&[], 3);
+        assert!(results.is_empty());
+    }
+
+    /// batch_search：单查询也返回正确结构
+    #[test]
+    fn router_batch_search_single_query() {
+        let r = build_router();
+        let results = r.batch_search(&[vec![3.5, 0.0, 0.0, 0.0]], 3);
+        assert_eq!(results.len(), 1);
+        assert!(!results[0].is_empty());
+    }
+
+    /// 运行时 nprobe 更新（HNSW 引擎忽略，IVF-PQ 生效）
+    #[test]
+    fn router_set_runtime_nprobe_no_panic() {
+        let mut r = build_router();
+        r.set_runtime_nprobe(16);
+        r.set_runtime_nprobe(0);
+    }
+}

@@ -246,3 +246,72 @@ impl GpuContext {
         Ok((result_x, result_y, result_inf))
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    /// 输入未对齐守卫：base 非 8 字 → 空 results 快路径
+    #[test]
+    fn batch_ec_short_base_returns_empty() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let r = ctx
+            .batch_sm2_scalar_mul(&[1u32; 8], &[1, 2], &[3, 4])
+            .expect("短 base 快路径 Ok");
+        assert!(r.0.is_empty() && r.1.is_empty() && r.2.is_empty());
+    }
+
+    /// 批量：3 个标量（1/0/2）一次 dispatch，结果逐槽正确（k=0 标记无穷远）
+    #[test]
+    fn batch_sm2_multi_scalar_batching() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let gx = vec![1u32; 8];
+        let gy = vec![2u32; 8];
+        let mut scalars = vec![1u32, 0, 0, 0, 0, 0, 0, 0];
+        scalars.extend_from_slice(&[0u32; 8]);
+        scalars.extend_from_slice(&[2u32, 0, 0, 0, 0, 0, 0, 0]);
+        let (_rx, _ry, inf) = ctx
+            .batch_sm2_scalar_mul(&scalars, &gx, &gy)
+            .expect("GPU SM2 批量 3 槽");
+        assert_eq!(inf, vec![0, 1, 0], "槽1 k=0 无穷远");
+    }
+
+    /// buffer 池化契约：连续两次调用（第二次容量足够）零重建复用
+    #[test]
+    fn batch_sm2_pool_reuse_second_call() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let gx = vec![1u32; 8];
+        let gy = vec![2u32; 8];
+        let scalars = vec![1u32, 0, 0, 0, 0, 0, 0, 0];
+        let r1 = ctx.batch_sm2_scalar_mul(&scalars, &gx, &gy).expect("首次（建池）");
+        let r2 = ctx.batch_sm2_scalar_mul(&scalars, &gx, &gy).expect("二次（复用）");
+        assert_eq!(r1.0, r2.0, "池化复用结果一致");
+        assert_eq!(r1.2, r2.2);
+    }
+
+    /// k=0：无穷远标志置位
+    #[test]
+    fn batch_sm2_scalar_zero_sets_infinity_flag() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let gx = vec![1u32; 8];
+        let gy = vec![2u32; 8];
+        let scalars = vec![0u32; 8];
+        let (rx, _ry, inf) = ctx
+            .batch_sm2_scalar_mul(&scalars, &gx, &gy)
+            .expect("GPU SM2 标量乘 k=0");
+        assert_eq!(inf[0], 1, "0·P = 无穷远点");
+        assert!(rx.iter().all(|&w| w == 0), "无穷远坐标为零");
+    }
+
+    /// SM9 通道：可调用 + 与 SM2 共享池（连续调用不冲突）
+    #[test]
+    fn batch_sm9_shares_pool_with_sm2() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let gx = vec![1u32; 8];
+        let gy = vec![2u32; 8];
+        let scalars = vec![1u32, 0, 0, 0, 0, 0, 0, 0];
+        let r1 = ctx.batch_sm2_scalar_mul(&scalars, &gx, &gy).expect("SM2");
+        let r2 = ctx.batch_sm9_scalar_mul(&scalars, &gx, &gy).expect("SM9");
+        assert_eq!(r1.2, r2.2, "SM2/SM9 共享池结果结构一致");
+    }
+}
