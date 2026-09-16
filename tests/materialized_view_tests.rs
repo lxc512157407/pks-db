@@ -247,7 +247,8 @@ fn test_materialized_view_manager_query_aggregate_view_empty() {
     match result.unwrap() {
         ViewQueryResult::Aggregate(data) => {
             assert_eq!(data["count"], 0);
-            assert_eq!(data["sum"], 0);
+            // sum 语义是 f64（支持小数聚合），空视图返回 Number(0.0)
+            assert_eq!(data["sum"], 0.0);
         }
         _ => panic!("Expected Aggregate result"),
     }
