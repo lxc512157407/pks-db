@@ -183,8 +183,8 @@ fn two_process_election_and_replication() {
     let run_id = format!("run{}", std::process::id());
 
     // 端口段 191xx（19101/19103 Raft，19102/19104 控制）
-    let n1 = NodeProc { id: 1, rpc_port: 19101, ctrl_port: 19102, wal_tag: "n1" };
-    let n2 = NodeProc { id: 2, rpc_port: 19103, ctrl_port: 19104, wal_tag: "n2" };
+    let n1 = NodeProc { id: 1, rpc_port: 19101, ctrl_port: 19105, wal_tag: "n1" };
+    let n2 = NodeProc { id: 2, rpc_port: 19103, ctrl_port: 19107, wal_tag: "n2" };
 
     // 清残留（上次异常退出的同名进程）
     let _ = wsl_ok(&format!(
@@ -228,8 +228,8 @@ fn killed_process_leader_survives() {
     let Some(bin) = ensure_env_and_bin() else { return };
     let run_id = format!("run{}", std::process::id());
 
-    let n1 = NodeProc { id: 1, rpc_port: 19111, ctrl_port: 19112, wal_tag: "n1" };
-    let n2 = NodeProc { id: 2, rpc_port: 19113, ctrl_port: 19114, wal_tag: "n2" };
+    let n1 = NodeProc { id: 1, rpc_port: 19111, ctrl_port: 19115, wal_tag: "n1" };
+    let n2 = NodeProc { id: 2, rpc_port: 19113, ctrl_port: 19117, wal_tag: "n2" };
 
     let _ = wsl_ok(&format!(
         "pkill -f 'raft-node.*{run_id}' 2>/dev/null; rm -rf /tmp/pks-raft-wsl/{run_id}; true"
@@ -269,8 +269,8 @@ fn killed_process_restart_recovers() {
     let Some(bin) = ensure_env_and_bin() else { return };
     let run_id = format!("run{}", std::process::id());
 
-    let n1 = NodeProc { id: 1, rpc_port: 19121, ctrl_port: 19122, wal_tag: "n1" };
-    let n2 = NodeProc { id: 2, rpc_port: 19123, ctrl_port: 19124, wal_tag: "n2" };
+    let n1 = NodeProc { id: 1, rpc_port: 19121, ctrl_port: 19125, wal_tag: "n1" };
+    let n2 = NodeProc { id: 2, rpc_port: 19123, ctrl_port: 19127, wal_tag: "n2" };
 
     let _ = wsl_ok(&format!(
         "pkill -f 'raft-node.*{run_id}' 2>/dev/null; rm -rf /tmp/pks-raft-wsl/{run_id}; true"
