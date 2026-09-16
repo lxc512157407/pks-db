@@ -273,3 +273,13 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **产品语义实锤库新增 30+ 条**（type_rank 序/🟠-2 salt/bigram 粒度/🔴-13 双路径/DSQP 恒 200/Windows 白名单失效/recommend=best_latency/零列 chunk……）。
 
 **纪律零违例**：同事 WIP 4 处留痕不代修；全量测试独占；每批编译门；llvm-cov 卡死 2 次主动杀；内存门全程 ≥22GB。
+
+**批 FA（pax tombstone 回收 +3，08:26 恢复作业）**：删除过半触发惰性重建（存活键集 7-10 精确断言，重建透明）/删除未半保持墓碑（行数语义为准）/全删清壳空扫。**storage 712/712 全绿**。
+
+**批 FB（block_persistence 注入链 +2）**：inject→has 往返（默认无→注入有）/builder 式 with_block_persistence/空表补注入不 panic（open_path 时序修复入口）。trait 实锤：BlockPersistence 三必须方法（write_block 返回 BlockHandle/read_block Option<WarmBlock>/delete_block）+ lsn_for/list_blocks 默认实现。**storage 714/714 全绿**。
+
+**批 FC（crypto_guard +2，crypto-gm feature 面）**：**from_seed 确定性派生**（KDF 域分隔 sm2/sm9 双私钥——同种子同 SM3 行为）/batch_hash 与逐个 hash 等值。guard.rs 371 行的门控说明：crypto-guard feature。**bitcask(crypto-gm) 948/948 全绿**。
+
+**批 FD（record_ops +2）**：无 provider 明文直通（非安全记录=不加密即不存在语义）/魔数头+缺 provider **先拒 missing provider**（fail-fast 先于格式校验——用 encode_record 产物截断构造，魔数常量私有）。**bitcask secure_record 域 5/5 绿**。
+
+**批 FE（crash_recovery 表面 +3）**：干净库空恢复 Ok/幂等二次恢复/已提交事务库恢复 Ok（终态事务不进 undo 队列）。深面（真 pending undo 回放）需 journal 物化——集成域覆盖。**bitcask 874 测试全绿面**。
