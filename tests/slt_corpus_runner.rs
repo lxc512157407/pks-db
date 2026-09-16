@@ -106,14 +106,39 @@ impl PksSltDb {
 
 /// 是否按"查询"处理（返回结果集）——首词启发式，经典 SLT 语料足够。
 fn is_query_sql(sql: &str) -> bool {
-    matches!(
-        sql.trim_start()
-            .split_whitespace()
-            .next()
-            .map(|w| w.to_ascii_uppercase())
-            .as_deref(),
-        Some("SELECT") | Some("WITH") | Some("VALUES") | Some("EXPLAIN") | Some("TABLE")
-    )
+    let head = sql.trim_start();
+    let first = head
+        .split_whitespace()
+        .next()
+        .map(|w| w.to_ascii_uppercase());
+    match first.as_deref() {
+        // DuckDB 直查文件形态（`FROM 'x.csv' SELECT ...`，转写层 rewrite_bare_from
+        // 处理后仍以 FROM 开头）——read_csv UDTF 查询，有结果集
+        Some("FROM") => true,
+        // COPY 双向都返回计数行（DuckDB 语义）：COPY FROM → 导入行数（引擎
+        // 转写 INSERT INTO ... SELECT，DF 通道 insert_into 返回单行 count
+        // plan）；COPY TO → 写出行数（CopyEngine 侧同样有计数结果集）
+        Some("COPY") => true,
+        // DESCRIBE / DESC 返回表或查询的 schema 行（DuckDB DESCRIBE FROM
+        // read_csv(...) 语料形态）
+        Some("DESCRIBE") | Some("DESC") => true,
+        // INSERT ... SELECT / INSERT ... VALUES 作为 query 记录：DuckDB INSERT
+        // 返回受影响行数（DF 通道 insert_into 已返回单行 count plan；DSQP 单行
+        // INSERT 走 resp.data 行数渲染）。REPLACE/UPSERT 同理（DuckDB 口径）。
+        // 但仅当带 SELECT/VALUES 子句（多行 INSERT）才常见为 query 记录；
+        // 简单单行 INSERT 语料里多为 statement 记录，放行不影响其路径。
+        Some("INSERT") | Some("REPLACE") | Some("UPSERT") => {
+            let up = sql.to_ascii_uppercase();
+            up.contains("SELECT") || up.contains("VALUES")
+        }
+        Some("SELECT") | Some("WITH") | Some("VALUES") | Some("EXPLAIN") | Some("TABLE") => true,
+        _ => {
+            // 括号开头复合查询（`(SELECT ... EXCEPT ...) UNION ALL ...` /
+            // `((SELECT ...))`——首词非 SELECT 但确有结果集；按首个非空白
+            // 字符判定，多级括号嵌套同样命中）
+            head.starts_with('(')
+        }
+    }
 }
 
 #[async_trait]
