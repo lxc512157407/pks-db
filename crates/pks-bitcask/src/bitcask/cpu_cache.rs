@@ -101,3 +101,49 @@ pub fn optimal_workset_per_thread() -> usize {
     let l3_share = CACHE.l3_bytes / logical;
     l3_share.min(CACHE.l2_bytes).max(256 * 1024) // 下限 256KB
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    /// CACHE 静态量：三级缓存均非零（探测成功或回退默认）
+    #[test]
+    fn cache_levels_nonzero() {
+        assert!(CACHE.l1_bytes > 0, "L1 非零");
+        assert!(CACHE.l2_bytes > 0, "L2 非零");
+        assert!(CACHE.l3_bytes > 0, "L3 非零");
+        // x86_64 实机探测值或默认值都在合理量级区间
+        assert!(CACHE.l1_bytes >= 16 * 1024 && CACHE.l1_bytes <= 1024 * 1024);
+        assert!(CACHE.l2_bytes >= 64 * 1024 && CACHE.l2_bytes <= 64 * 1024 * 1024);
+        assert!(CACHE.l3_bytes >= 1024 * 1024 && CACHE.l3_bytes <= 1024 * 1024 * 1024);
+    }
+
+    /// 默认回退常量：64KB / 1MB / 32MB（文档契约）
+    #[test]
+    fn default_fallback_constants() {
+        assert_eq!(CacheInfo::DEFAULT.l1_bytes, 64 * 1024);
+        assert_eq!(CacheInfo::DEFAULT.l2_bytes, 1024 * 1024);
+        assert_eq!(CacheInfo::DEFAULT.l3_bytes, 32 * 1024 * 1024);
+    }
+
+    /// 工作集策略：min(L2, L3/核数) 且下限 256KB
+    #[test]
+    fn optimal_workset_respects_floor_and_formula() {
+        let ws = optimal_workset_per_thread();
+        assert!(ws >= 256 * 1024, "下限 256KB，got {}KB", ws / 1024);
+        let logical = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(8);
+        let expected = (CACHE.l3_bytes / logical).min(CACHE.l2_bytes).max(256 * 1024);
+        assert_eq!(ws, expected, "与公式 min(L3/n, L2).max(256KB) 一致");
+    }
+
+    /// CacheInfo：Copy/Clone/Debug 派生可用（消费方依赖）
+    #[test]
+    fn cache_info_derives_copy_debug() {
+        let a = *CACHE;
+        let b = a; // Copy
+        assert_eq!(a.l1_bytes, b.l1_bytes);
+        let _s = format!("{a:?}"); // Debug
+    }
+}

@@ -1768,3 +1768,31 @@ engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rl
 
 **剩余 5 缺口**：distributed shard_ops(142)/raft_log state_store(85)、vector
 search_adaptive_helpers(108)/vamana graph_helpers(97)、bitcask cpu_cache(103)。
+
+### §11.52c P1 清偿轮（2026-09-17 夜）：sqlsmith 真执行闭环 + vector-corpus CI 门 + server_version 真 bug
+
+> 承 §11.52/§11.52b 挂账清单，P1 三项当日清偿（用户授权全自主跑完）。
+
+**① sqlsmith 真执行 E2E（伪挂载 → 真对打）**：
+- 新增 `tests/sqlsmith_e2e_tests.rs`（pg-wire 门）：Rust 起 pgwire server（psycopg 同款骨架）+ WSL sqlsmith `--target` 真连打。**分层断言**锁四层：网络（WSL→宿主可达）/认证（密码）/版本协商/执行层；server 存活 TCP 探测兜底。5.85s 绿。
+- **连通链五层排障实录**（全部实测分叉定位，供复用）：WSL2 NAT 下 ①127.0.0.1≠宿主→默认网关 `ip route show default`（resolv.conf nameserver 是 DNS 不是宿主）；②server 绑 127.0.0.1→改 0.0.0.0；③Hyper-V 防火墙 VMSetting 默认 Block→Allow（机器级一次性）；④**入站按 LocalPort 精确匹配**——历史规则 `pks-pgwire-wsl-inbound` 只放行 5433（sqlsmith-wrapper 对打注释同款端口），随机高位端口全超时（PS 监听"通"是 Query User 弹窗授权进程的假阳性）；⑤libpq 解析 server_version 开头数字 <9.0 拒连。
+- **真 bug #11（已修）**：server_version 报 `PKS-DB 0.9.2 (pgwire v1)`，libpq 家族（sqlsmith/任意 PG 工具）握手即拒 "Unsupported server version; 9.0 is the minimum"。修：`handlers.rs` 版本串改 `16.4 (PKS-DB 0.9.2 pgwire v1)` 兼容格式。**回归门全绿**：pgwire lib 47 + dml 4 + matrix 8（首跑 2 红为双测试进程并发瞬态，复跑 8/8 绿，§11.46 flaky 同款）+ psycopg 1/1 + sqlsmith 1/1。
+- 挂夜巡替换 --dry-run 伪任务（tasks.json fuzz_sql 组）；wiring-guard 扩断言：sqlsmith 任务必须真执行形态，禁回退 dry-run。
+- **挂账**：sqlsmith 完整生成成功率门待 **pg_catalog 目录面**（pg_type/pg_proc/pg_namespace 查询被 classify_sql 拒 "v1.1 allows Query/DML/DDL only"）——这是下一个真功能项，落地后 sqlsmith 即完整对打。
+
+**② vector-corpus CI 门（向量语料常驻化）**：workspace-tests.yml 新 job（schedule 档）：runner 拉 texmex sift.tar.gz + `SIFT1M_MAX_BASE=10000` 截断冒烟（**本地实测 3.33s，recall@10=100%**，门 >80%——真值过滤到截断域不受失真）+ pgvector 已知答案断言（本地 5/5 绿）。wiring-guard 扩 vector-corpus/test_sift1m 断言。
+
+**③ workspace-tests 修正**：`--workspace --no-run` 会连编 pks-db-fuzz（workspace 成员，依赖 nightly/libfuzzer）→ 改 `--exclude pks-db-fuzz --lib`；pks-auth 双面拆分（fast 档默认面 137 实测 + slow 档 crypto-gm 面 158）。编译门命令本地全量冒烟 exit 0。
+
+**④ DuckDB sweep 扩面冒烟**：夜巡 duckdb_sweep 新增 6 类目（cast/cte/index/insert/limit/window）真实命令本机后台验证中（结果见下批补记）。
+
+**本轮净效果**：sqlsmith 从"零验证生成器"变"四层连通性回归线"+挖出修掉 server_version 真 bug；向量语料从"一次性手工验证"变 weekly 常驻门；CI workspace 编译门命令实测安全化。
+
+**④ 补记（DuckDB 扩面冒烟出账）**：6 类目（cast/cte/index/insert/limit/window）真实命令本机全量跑完：**exit 0 / 12 测试全绿 / 2943.66s**（约 49 分钟，含 slt_ext 11 预处理单测）——夜巡挂载实证可跑，无翻车。耗时口径：原 4 类目约 120s，扩到 10 类目后单任务 ~49min（window 472/index 116 文件是大头），在夜巡 slt_corpus 组 30min 时间门边缘——**挂账微调**：若夜巡时间门触发跳过，把 duckdb_sweep 拆两任务（heavy: window+index+copy；light: 其余）或提 min_minutes_left 到 60。
+
+### §11.54 80-150 行档续清（2026-09-17）：cpu_cache + raft state_store +10，档位仅剩 3
+
+- **pks-bitcask cpu_cache.rs（+4，888 回归绿）**：CPUID 探测三级缓存非零且量级区间合理、默认回退常量契约（64KB/1MB/32MB）、optimal_workset_per_thread 与公式 min(L3/核数, L2).max(256KB) 一致、Copy/Debug 派生可用。
+- **pks-distributed raft_log/state_store.rs（+6，266 回归绿）**：首次 load 默认 (0, None)、save/load 往返（含 voted_for None/Some）、open_for_shard 双文件名契约（shard 0 默认名/shard 5 后缀名）、save 覆盖取最新。Raft 持久化面（term/voted_for）至此有直接测试。
+
+**80-150 档余 3**（vector search_adaptive_helpers/vamana graph_helpers 为 pub(crate) 内部面、distributed shard_ops 需集群 mock 重）优先级低，挂账后续按域清偿。
