@@ -300,3 +300,129 @@ pub struct AlayaLayoutStats {
     /// 估计的延迟改善比例（0.0-1.0）
     pub estimated_latency_improvement: f64,
 }
+
+#[cfg(test)]
+mod diskann_index_tests {
+    use super::*;
+    use pks_common::types::DistanceMetric;
+
+    fn config(dim: usize) -> VamanaConfig {
+        VamanaConfig::new(dim, 16, 4, 1.2, DistanceMetric::L2)
+    }
+
+    fn dataset(n: u64, dim: usize) -> Vec<(u64, Vec<f32>)> {
+        (0..n)
+            .map(|i| (i, (0..dim).map(|j| ((i as usize * 29 + j * 3) % 101) as f32).collect()))
+            .collect()
+    }
+
+    /// build → search 基本回路（近邻返回且按距离升序）
+    #[test]
+    fn build_then_search_returns_sorted_neighbors() {
+        let dim = 8;
+        let mut idx = DiskAnnIndex::new_in_memory(config(dim));
+        idx.build(&dataset(50, dim));
+
+        assert_eq!(idx.len(), 50);
+        assert!(!idx.is_empty());
+
+        let q: Vec<f32> = dataset(50, dim)[0].1.clone();
+        let hits = idx.search(&q, 5);
+        assert!(!hits.is_empty(), "搜索应有结果");
+        assert!(hits.len() <= 5);
+        // 距离升序
+        assert!(
+            hits.windows(2).all(|w| w[0].1 <= w[1].1),
+            "结果按距离升序"
+        );
+    }
+
+    /// 审计19 🔴-2：NaN/Inf 分量向量被过滤（宽松语义）
+    #[test]
+    fn build_filters_nonfinite_vectors() {
+        let dim = 8;
+        let mut idx = DiskAnnIndex::new_in_memory(config(dim));
+        let mut data = dataset(10, dim);
+        data.push((99, vec![f32::NAN; dim]));
+        data.push((100, vec![1.0, f32::INFINITY, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+
+        idx.build(&data);
+        assert_eq!(idx.len(), 10, "非有限向量被过滤");
+        assert!(idx.search(&vec![0.0; dim], 3).iter().all(|(id, _)| *id < 99));
+    }
+
+    /// 空数据集 build 不 panic、len 0
+    #[test]
+    fn build_empty_dataset_noop() {
+        let mut idx = DiskAnnIndex::new_in_memory(config(8));
+        idx.build(&[]);
+        assert!(idx.is_empty());
+    }
+
+    /// search_and_rerank 精确重排（memory 模式）：查自身返回距离 0
+    #[test]
+    fn rerank_memory_mode_exact_self_match() {
+        let dim = 8;
+        let mut idx = DiskAnnIndex::new_in_memory(config(dim));
+        let data = dataset(30, dim);
+        idx.build(&data);
+
+        let q = data[5].1.clone();
+        let hits = idx.search_and_rerank(&q, 1, 4);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, 5, "查自身应排第一");
+        assert!(hits[0].1.abs() < 1e-5, "自身距离≈0");
+    }
+
+    /// disk 模式：rerank 退化为近似截断（设计取舍锁定）
+    #[test]
+    fn rerank_disk_mode_falls_back_to_approximate() {
+        let dim = 8;
+        let mut idx = DiskAnnIndex::new_disk(config(dim));
+        idx.build(&dataset(30, dim));
+        let hits = idx.search_and_rerank(&vec![0.0; dim], 3, 4);
+        assert!(hits.len() <= 3, "disk 模式截断近似结果");
+    }
+
+    /// layout_order 保留插入顺序（A-56：HashMap 迭代序不可依赖）
+    #[test]
+    fn layout_order_preserves_insertion_sequence() {
+        let dim = 8;
+        let mut idx = DiskAnnIndex::new_in_memory(config(dim));
+        idx.build(&dataset(20, dim));
+        let order = idx.layout_order();
+        assert_eq!(order.len(), 20);
+        assert_eq!(order[0], 0);
+        assert_eq!(order[19], 19, "布局顺序 == 插入顺序");
+    }
+
+    /// 内存/压缩比统计口径
+    #[test]
+    fn stats_accessors() {
+        let dim = 8;
+        let mut idx = DiskAnnIndex::new_in_memory(config(dim));
+        assert_eq!(idx.memory_usage(), 0, "空索引零内存");
+        idx.build(&dataset(10, dim));
+        assert!(idx.memory_usage() > 0);
+        assert!(idx.compression_ratio() > 0.0);
+    }
+
+    /// save/load 往返（序列化完整性）
+    #[test]
+    fn save_load_roundtrip() {
+        let dim = 8;
+        let mut idx = DiskAnnIndex::new_in_memory(config(dim));
+        idx.build(&dataset(20, dim));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("diskann.idx");
+        idx.save(&path).expect("save");
+
+        let loaded = DiskAnnIndex::load(&path).expect("load");
+        assert_eq!(loaded.len(), 20);
+        // 加载后仍可搜索
+        let q = dataset(20, dim)[3].1.clone();
+        let hits = loaded.search(&q, 3);
+        assert!(!hits.is_empty());
+    }
+}
