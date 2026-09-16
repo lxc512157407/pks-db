@@ -25,6 +25,13 @@ impl DsqpExecutor {
         // 1. 解析参数
         // BATCH12-🔴-8 修复：空字符串字段也必须拒绝（原 as_deref().ok_or_else 只拒绝 None）。
         // 测试注释一直期望空 subject/predicate/object 被拒绝，但实现漏了空字符串校验。
+        // BUG-19-422：空表名同语义拒绝——KG 图按表名隔离，get_or_create("")
+        // 会静默创建无名图（协议层不拦：DSQP spec 图操作 requires_table()=false）。
+        if req.table.is_empty() {
+            return Err(PksError::ValidationError(
+                "the table field must not be empty".into(),
+            ));
+        }
         let subject = req
             .subject
             .as_deref()
