@@ -236,8 +236,13 @@ fn main() {
     // 1. 构造两个 BlockPersistence
     //    primary: 模拟本地热存储（内存）
     //    cold:    模拟 S3 冷存储（内存 InMemory，生产换 ObjectStore）
-    let primary = ObjectStoreBlockPersistence::in_memory("primary").into_arc();
-    let cold = ObjectStoreBlockPersistence::in_memory("s3-cold").into_arc();
+    // in_memory 返回 Result（InMemory 构造无失败路径，demo 直接 expect）
+    let primary = ObjectStoreBlockPersistence::in_memory("primary")
+        .expect("primary in_memory")
+        .into_arc();
+    let cold = ObjectStoreBlockPersistence::in_memory("s3-cold")
+        .expect("cold in_memory")
+        .into_arc();
 
     println!("\n🔧 存储后端初始化完成");
     println!("   primary = ObjectStoreBlockPersistence::in_memory(\"primary\")");

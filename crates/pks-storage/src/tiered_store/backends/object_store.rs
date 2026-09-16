@@ -43,6 +43,16 @@ fn sanitize_table(table: &str) -> String {
         .collect()
 }
 
+/// 进程级专用 block_on runtime（plan41 §11.49 修复：原为每实例 `rt: Runtime` 字段，
+/// 在 async 上下文（如 MCP handler）中构造的后端 drop 时触发 tokio panic
+/// "Cannot drop a runtime in a context where blocking is not allowed"——
+/// `/api/backup` target=memory 路径每次调用必炸。改为全局 OnceLock 单例：
+/// 永不 drop（进程生命周期），多后端实例共享同一桥接 runtime，无嵌套。
+fn bridge_rt() -> &'static Runtime {
+    static RT: std::sync::OnceLock<Runtime> = std::sync::OnceLock::new();
+    RT.get_or_init(|| Runtime::new().expect("bridge runtime start"))
+}
+
 /// 对象存储冷层后端。
 ///
 /// BATCH6-🟡-3.5 审计（确认，低风险）：ObjectStoreBlockPersistence 持有专用 tokio
@@ -52,8 +62,6 @@ fn sanitize_table(table: &str) -> String {
 /// 包裹 async 块并转 Err。
 pub struct ObjectStoreBlockPersistence {
     store: Arc<dyn ObjectStore>,
-    /// 专用 runtime（block_on 桥接 async→sync）
-    rt: Runtime,
     /// object key 前缀
     prefix: String,
     /// (table, block_idx) → object key，避免重复拼接 + 快速删除
@@ -63,10 +71,8 @@ pub struct ObjectStoreBlockPersistence {
 impl ObjectStoreBlockPersistence {
     /// 用已构造的 ObjectStore + 前缀构造（注入测试用 InMemoryStore）。
     pub fn with_store(store: Arc<dyn ObjectStore>, prefix: impl Into<String>) -> Result<Self, String> {
-        let rt = Runtime::new().map_err(|e| format!("starting tokio runtime: {e}"))?;
         Ok(Self {
             store,
-            rt,
             prefix: prefix.into(),
             index: Mutex::new(std::collections::HashMap::new()),
         })
@@ -142,7 +148,7 @@ impl BlockPersistence for ObjectStoreBlockPersistence {
         let path: object_store::path::Path = key.as_str().into();
         let store = Arc::clone(&self.store);
         let payload = object_store::PutPayload::from_bytes(bytes::Bytes::from(bytes));
-        self.rt
+        bridge_rt()
             .block_on(async move { store.put(&path, payload).await })
             .map_err(|e| format!("object_store put {key}: {e}"))?;
 
@@ -167,8 +173,7 @@ impl BlockPersistence for ObjectStoreBlockPersistence {
         };
         let path: object_store::path::Path = key.as_str().into();
         let store = Arc::clone(&self.store);
-        let bytes = self
-            .rt
+        let bytes = bridge_rt()
             .block_on(async move {
                 use object_store::GetResult;
                 match store.get(&path).await {
@@ -205,7 +210,7 @@ impl BlockPersistence for ObjectStoreBlockPersistence {
         if let Some(k) = key {
             let path: object_store::path::Path = k.as_str().into();
             let store = Arc::clone(&self.store);
-            self.rt
+            bridge_rt()
                 .block_on(async move { store.delete(&path).await })
                 .map_err(|e| format!("object_store delete: {e}"))?;
         }
