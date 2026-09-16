@@ -281,3 +281,181 @@ impl DsqpExecutor {
         }
     }
 }
+
+#[cfg(all(test, feature = "graph", feature = "learned-index"))]
+mod graph_alt_ops_tests {
+    use super::super::super::state::DsqpExecutor;
+    use crate::protocol::{DsqpOperation, DsqpRequest};
+    use crate::storage::pks_backend::StorageBackend;
+    use pks_bitcask::bitcask_backend::BitcaskBackend;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn exec() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    fn req(table: &str, data: serde_json::Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::GraphAddEdge,
+            table: table.to_string(),
+            data,
+            ..Default::default()
+        }
+    }
+
+    // ── GraphQueryDegree ──
+
+    #[test]
+    fn degree_query_unknown_node_returns_zero_not_error() {
+        let ex = exec();
+        let mut r = req("ghost_table", json!({}));
+        r.node = Some("n1".into());
+        let resp = ex.execute_graph_query_degree(&r).unwrap();
+        // spec §3.3 零报错策略：未建图 = 空关系 degree 0
+        assert_eq!(resp.status, "success");
+        assert_eq!(resp.data[0]["degree"], 0);
+        assert_eq!(resp.data[0]["exists"], false);
+    }
+
+    #[test]
+    fn degree_query_missing_node_param_errors() {
+        let ex = exec();
+        let resp = ex.execute_graph_query_degree(&req("t", json!({})));
+        assert!(resp.is_err(), "缺 node 参数应 ValidationError");
+    }
+
+    #[test]
+    fn degree_query_after_add_edge() {
+        let ex = exec();
+        ex.execute_graph_add_edge(&req("g", json!({"from": "a", "to": "b"})))
+            .unwrap();
+        ex.execute_graph_add_edge(&req("g", json!({"from": "a", "to": "c"})))
+            .unwrap();
+        let mut r = req("g", json!({}));
+        r.node = Some("a".into());
+        let resp = ex.execute_graph_query_degree(&r).unwrap();
+        // 已建图路径字段名来自 build_degree_query_response（out_degree/in_degree）
+        assert_eq!(resp.data[0]["out_degree"], 2, "a 出度 2");
+        assert_eq!(resp.data[0]["in_degree"], 0);
+        assert_eq!(resp.data[0]["node"], "a");
+    }
+
+    // ── GraphTopNodes ──
+
+    #[test]
+    fn top_nodes_missing_index_errors() {
+        let ex = exec();
+        let resp = ex.execute_graph_top_nodes(&req("nope", json!({})));
+        let resp = resp.unwrap();
+        assert_eq!(resp.status, "error");
+        assert_eq!(resp.total, Some(0));
+    }
+
+    #[test]
+    fn top_nodes_returns_ranked_nodes() {
+        let ex = exec();
+        // a 出度 3、b 出度 1
+        for to in ["b", "c", "d"] {
+            ex.execute_graph_add_edge(&req("g", json!({"from": "a", "to": to})))
+                .unwrap();
+        }
+        ex.execute_graph_add_edge(&req("g", json!({"from": "b", "to": "c"})))
+            .unwrap();
+        let mut r = req("g", json!({}));
+        r.top_k = Some(2);
+        let resp = ex.execute_graph_top_nodes(&r).unwrap();
+        assert_eq!(resp.status, "success");
+        assert_eq!(resp.total, Some(2));
+    }
+
+    // ── AltIndex build/lookup/stats ──
+
+    fn build_req(table: &str, entries: serde_json::Value) -> DsqpRequest {
+        let mut r = req(table, json!({}));
+        r.data = json!({ "entries": entries });
+        r
+    }
+
+    #[test]
+    fn alt_index_build_and_lookup_roundtrip() {
+        let ex = exec();
+        let entries = json!([
+            {"key": 1, "value": 100},
+            {"key": 2, "value": 200},
+            {"key": 3, "value": 300},
+        ]);
+        let resp = ex.execute_alt_index_build(&build_req("t", entries)).unwrap();
+        assert_eq!(resp.status, "success");
+        assert_eq!(resp.data[0]["keys"], 3);
+        assert_eq!(resp.data[0]["dropped"], 0);
+
+        let mut lr = req("t", json!({}));
+        lr.key = Some(2);
+        let lookup = ex.execute_alt_index_lookup(&lr).unwrap();
+        assert_eq!(lookup.status, "success");
+        assert_eq!(lookup.data[0]["key"], 2);
+        assert_eq!(lookup.data[0]["value"], 200);
+    }
+
+    #[test]
+    fn alt_index_drops_malformed_entries_and_reports() {
+        let ex = exec();
+        let entries = json!([
+            {"key": 1, "value": 10},
+            {"key": "bad", "value": 20},        // key 非 i64
+            {"key": 3},                          // 缺 value
+            "not_an_object",                     // 非对象
+        ]);
+        let resp = ex.execute_alt_index_build(&build_req("t", entries)).unwrap();
+        assert_eq!(resp.data[0]["dropped"], 3, "🟡-18.15 非法条目计数入账");
+        assert_eq!(resp.data[0]["keys"], 1);
+    }
+
+    #[test]
+    fn alt_index_build_rejects_oversized_entries() {
+        let ex = exec();
+        let big: Vec<_> = (0..100_001).map(|i| json!({"key": i, "value": i})).collect();
+        let resp = ex.execute_alt_index_build(&build_req("t", json!(big))).unwrap();
+        assert_eq!(resp.status, "error", "entries >100K 拒绝");
+    }
+
+    #[test]
+    fn alt_index_lookup_missing_key_param_errors() {
+        let ex = exec();
+        assert!(ex.execute_alt_index_lookup(&req("t", json!({}))).is_err());
+    }
+
+    #[test]
+    fn alt_index_lookup_absent_index_and_absent_key() {
+        let ex = exec();
+        // 索引不存在
+        let mut r = req("nope", json!({}));
+        r.key = Some(1);
+        let resp = ex.execute_alt_index_lookup(&r).unwrap();
+        assert_eq!(resp.status, "error");
+        // 索引存在但 key 不存在
+        ex.execute_alt_index_build(&build_req("t", json!([{"key": 1, "value": 10}])))
+            .unwrap();
+        let mut r2 = req("t", json!({}));
+        r2.key = Some(99);
+        let resp2 = ex.execute_alt_index_lookup(&r2).unwrap();
+        assert_eq!(resp2.status, "error");
+        assert!(resp2.error.as_deref().unwrap().contains("99"));
+    }
+
+    #[test]
+    fn alt_index_stats_after_build() {
+        let ex = exec();
+        let entries = json!([{"key": 1, "value": 10}, {"key": 2, "value": 20}]);
+        ex.execute_alt_index_build(&build_req("t", entries)).unwrap();
+        let resp = ex.execute_alt_index_stats(&req("t", json!({}))).unwrap();
+        assert_eq!(resp.status, "success");
+        assert_eq!(resp.data[0]["num_keys"], 2);
+        assert!(resp.data[0].contains_key("learned_ratio"));
+        // stats 未建表
+        let miss = ex.execute_alt_index_stats(&req("nope", json!({}))).unwrap();
+        assert_eq!(miss.status, "error");
+    }
+}
