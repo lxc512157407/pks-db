@@ -308,3 +308,9 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 1. 查看最终报告 `mutants_grad3_pks-storage_*.md`，确认 score
 2. executor profile：若需提升，给 grad3 脚本加 `vector-search,fulltext` features（需先修 audit_log 基线挂）或圈小 scope
 3. WAL 残余 missed：预计为 collect_batch 并发时序 / group_commit_loop 循环边界（难构造）
+
+**批 FI（上午段回归收口，09:32–09:52）**：
+- bitcask **884/884 全绿**（815s，含 field_match +3 与 secure 压缩 +4 增量）
+- storage 808/808、common 524/524 绿
+- mcp 789 通过 +1 失败（失败名待重跑定位——868s 全量二跑中）；session_lifecycle +4 绿
+- **mcp tls feature 面遇同事 WIP 断裂**：mcp_dsqp_routing_attack_tests.rs:10 引用 dsqp_test_support::dsqp_error_text（support 里存在）但 tls feature 组合下另爆 TlsSection 无 tls_min_version 字段（E0609）——同事在途编辑窗口，留痕不代修，tls 守卫 +3 挂起（测试已写好，等 WIP 收敛后 --features tls 复跑）
