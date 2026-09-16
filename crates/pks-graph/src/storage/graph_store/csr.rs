@@ -260,3 +260,112 @@ impl CsrAdjacency {
         self.frozen
     }
 }
+
+#[cfg(test)]
+mod csr_adjacency_tests {
+    use super::*;
+
+    fn edge(dst: u64, edge_id: u64) -> EdgeTarget {
+        EdgeTarget { dst, edge_id }
+    }
+
+    /// freeze 前后邻居可见性（build_edges → CSR）
+    #[test]
+    fn freeze_makes_neighbors_visible_via_csr() {
+        let mut csr = CsrAdjacency::new();
+        csr.add_edge(0, edge(1, 100));
+        csr.add_edge(0, edge(2, 101));
+        csr.add_edge(1, edge(0, 102));
+
+        // freeze 前：build_edges 扫描可见
+        assert_eq!(csr.neighbors_vec(0).len(), 2);
+        assert!(!csr.is_frozen());
+
+        csr.freeze(3);
+        assert!(csr.is_frozen());
+        assert_eq!(csr.neighbors_slice(0).len(), 2, "CSR 切片");
+        assert_eq!(csr.degree(0), 2);
+        assert_eq!(csr.degree(1), 1);
+        assert_eq!(csr.degree(2), 0, "孤立点度 0");
+        // freeze 幂等
+        csr.freeze(3);
+        assert_eq!(csr.degree(0), 2);
+    }
+
+    /// 冻结后新增边走 delta 区，neighbors_vec 合并两区
+    #[test]
+    fn post_freeze_delta_edges_merge_in_view() {
+        let mut csr = CsrAdjacency::new();
+        csr.add_edge(0, edge(1, 1));
+        csr.freeze(2);
+
+        csr.add_edge(0, edge(5, 2)); // delta
+        assert_eq!(csr.delta_len(), 1);
+        // neighbors_slice 只含 CSR；neighbors_vec 合并
+        assert_eq!(csr.neighbors_slice(0).len(), 1);
+        assert_eq!(csr.neighbors_vec(0).len(), 2, "CSR+delta 合并视图");
+        assert_eq!(csr.degree(0), 2);
+    }
+
+    /// 墓碑软删除：过滤视图 + compact 物理清除
+    #[test]
+    fn tombstones_filter_then_compact_purges() {
+        let mut csr = CsrAdjacency::new();
+        csr.add_edge(0, edge(1, 10));
+        csr.add_edge(0, edge(2, 11));
+        csr.freeze(3);
+        csr.add_edge(0, edge(3, 12)); // delta
+
+        csr.remove_edge(11); // 软删 CSR 边
+        csr.remove_edge(12); // 软删 delta 边
+
+        assert_eq!(csr.tombstone_count(), 2);
+        assert_eq!(csr.degree(0), 1, "墓碑边不可见");
+        assert_eq!(csr.neighbors_vec(0), vec![edge(1, 10)]);
+
+        // compact：物理清除墓碑 + 合并 delta
+        csr.compact(3);
+        assert_eq!(csr.tombstone_count(), 0, "compact 清墓碑");
+        assert_eq!(csr.delta_len(), 0, "compact 清 delta");
+        assert_eq!(csr.degree(0), 1);
+        assert_eq!(csr.neighbors_slice(0).len(), 1, "重建后 CSR 含存活边");
+    }
+
+    /// compact 未 freeze 时自动 freeze
+    #[test]
+    fn compact_before_freeze_freezes() {
+        let mut csr = CsrAdjacency::new();
+        csr.add_edge(0, edge(1, 1));
+        csr.compact(2);
+        assert!(csr.is_frozen(), "compact 隐式 freeze");
+        assert_eq!(csr.degree(0), 1);
+    }
+
+    /// 边界：越界顶点/空图
+    #[test]
+    fn boundary_vertices_and_empty() {
+        let mut csr = CsrAdjacency::new();
+        csr.freeze(0); // 空图
+        assert_eq!(csr.degree(0), 0);
+        assert!(csr.neighbors_slice(0).is_empty());
+
+        let mut csr2 = CsrAdjacency::new();
+        csr2.add_edge(0, edge(1, 1));
+        csr2.freeze(1); // 顶点数 1，src=0 合法
+        assert_eq!(csr2.degree(0), 1);
+        assert_eq!(csr2.degree(99), 0, "越界顶点度 0");
+        assert!(csr2.neighbors_slice(99).is_empty());
+    }
+
+    /// freeze 前墓碑同样过滤 build_edges 视图
+    #[test]
+    fn pre_freeze_tombstone_filters_build_edges() {
+        let mut csr = CsrAdjacency::new();
+        csr.add_edge(0, edge(1, 1));
+        csr.add_edge(0, edge(2, 2));
+        csr.remove_edge(1);
+        assert_eq!(csr.degree(0), 1, "freeze 前墓碑生效");
+        csr.freeze(2);
+        assert_eq!(csr.degree(0), 1, "freeze 后仍过滤");
+    }
+}
