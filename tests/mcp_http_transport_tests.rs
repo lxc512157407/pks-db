@@ -128,8 +128,10 @@ mod http_helpers_tests {
     }
 
     #[test]
-    fn test_json_response_has_cors_headers() {
+    fn test_json_response_content_type() {
         // Arrange & Act
+        // CORS header 由外层 apply_cors_policy 统一注入（http.rs 处理链，
+        // A1 白名单回显），helpers 层只保证 Content-Type。
         let body = json!({"test": "data"});
         let response = json_response(StatusCode::OK, &body);
 
@@ -143,21 +145,6 @@ mod http_helpers_tests {
                 .to_str()
                 .unwrap(),
             "application/json"
-        );
-        assert_eq!(
-            response
-                .headers()
-                .get("Access-Control-Allow-Origin")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "*"
-        );
-        assert!(
-            response
-                .headers()
-                .get("Access-Control-Allow-Methods")
-                .is_some()
         );
     }
 
