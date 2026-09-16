@@ -127,7 +127,9 @@ impl datafusion::catalog::TableFunctionImpl for SniffCsvFunc {
                 } else {
                     f.name().clone()
                 };
-                format!("{{'name': {}, 'type': {}}}", name, duck_name(f.data_type()))
+                // DuckDB STRUCT 渲染：字面字段名 name / 'type'（保留字带引号），
+                // 值不加引号（14512/test_sniffer_tab 对拍格式）
+                format!("{{name: {}, 'type': {}}}", name, duck_name(f.data_type()))
             })
             .collect();
         let rendered = format!("[{}]", items.join(", "));
