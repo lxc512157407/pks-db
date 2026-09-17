@@ -38,8 +38,17 @@ pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
             DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Second, None)
         } // 秒级时间戳
         FieldType::Decimal { precision, scale } => {
-            // Decimal 类型映射到 Arrow Decimal128
-            DataType::Decimal128(*precision, *scale as i8)
+            // Decimal 类型映射到 Arrow Decimal128。
+            // 边界（§11.55 PG 语料实锤）：PG numeric 允许 precision 到 1000，而
+            // Decimal128 上限 38——外部 DDL 解析路径的 FieldType 不保证域内
+            // （构造校验不变量对外来 schema 为假）。超域降级 Utf8 文本保真
+            // （i128 也装不下 210 位数字，数值化必然失真），与数组构建侧
+            // 同规则降级，schema/数组两侧类型一致。
+            if *precision > 38 {
+                DataType::Utf8
+            } else {
+                DataType::Decimal128(*precision, *scale as i8)
+            }
         }
         FieldType::Enum { .. } => DataType::Utf8, // Enum 作为字符串存储
         FieldType::Array { .. } => DataType::List(
@@ -1417,15 +1426,27 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
             // 需解析为 i128 unscaled integer（去掉小数点，按 scale 补齐位数），
             // 再构建 Decimal128Array，与 schema 声明的 DataType::Decimal128(p, s) 对齐。
             // 注意：Arrow 的 scale 参数是 i8（可负，虽然 TPC-H 不用），需从 u8 转换。
+            //
+            // 超域降级（§11.55 PG 语料实锤）：外部 DDL 的 numeric(210,2) 让
+            // "构造校验恒在域内"不变量为假——旧代码 unwrap 直接炸掉整个 sweep
+            // 进程（ledger 都没写出）。p>38 与 schema 侧同规则降级 Utf8 文本保真。
+            if *precision > 38 {
+                let v: StringArray = values
+                    .iter()
+                    .map(|opt| opt.map(|c| c.to_string()))
+                    .collect();
+                return Arc::new(v);
+            }
             let p = *precision;
             let s_i8: i8 = *scale as i8;
             let v: Vec<Option<i128>> = values
                 .iter()
                 .map(|opt| opt.and_then(|c| parse_decimal_to_i128(&c.to_string(), *scale)))
                 .collect();
-            // 真不变量：p/s 已由 FieldType::Decimal 构造校验，恒在 Decimal128 域内
-            #[allow(clippy::unwrap_used)] // 真不变量：p/s 已由 FieldType::Decimal 构造校验
-            let arr = Decimal128Array::from(v).with_precision_and_scale(p, s_i8).unwrap();
+            // p≤38 已由上方边界保证（构造校验+外来 schema 双路径在此收敛）
+            let arr = Decimal128Array::from(v)
+                .with_precision_and_scale(p, s_i8)
+                .unwrap_or_else(|e| panic!("Decimal128(p={p}) 域内构建失败: {e}"));
             Arc::new(arr)
         }
         FieldType::Enum { .. } => {
