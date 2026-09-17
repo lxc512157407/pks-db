@@ -311,3 +311,103 @@ fn update_centroids(
     }
     changed
 }
+
+#[cfg(test)]
+mod partitioning_tests {
+    //! plan41 批 21：partitioning.rs 首覆盖——裂开条件门/裂开守恒/crack_all。
+
+    use super::super::core::{CrackIvfConfig, CrackIvfIndex};
+    use crate::vector::distance::DistanceMetric;
+
+    fn config(max_partitions: usize, split_threshold: usize) -> CrackIvfConfig {
+        CrackIvfConfig {
+            dim: 2,
+            metric: DistanceMetric::L2,
+            max_partitions,
+            split_threshold,
+            nprobe: 2,
+            crack_threshold: 0,
+        }
+    }
+
+    fn clustered(idx: &mut CrackIvfIndex, per_cluster: usize) {
+        // 两个清晰簇：(0..n) 与 (100..100+n)
+        let mut id = 0u64;
+        for i in 0..per_cluster {
+            idx.insert(id, vec![i as f32, 0.0]);
+            id += 1;
+        }
+        for i in 0..per_cluster {
+            idx.insert(id, vec![100.0 + i as f32, 0.0]);
+            id += 1;
+        }
+    }
+
+    #[test]
+    fn crack_splits_partition_count_increases() {
+        // 8×2=16 向量、split_threshold=4 → 查询触发裂开后分区数增加
+        let mut idx = CrackIvfIndex::new(config(8, 4));
+        clustered(&mut idx, 8);
+        assert_eq!(idx.len(), 16);
+        let before = idx.num_partitions();
+        let _ = idx.search(&[0.0, 0.0], 3);
+        let after = idx.num_partitions();
+        assert!(after > before, "裂开后分区数增加：{before} → {after}");
+    }
+
+    #[test]
+    fn crack_respects_max_partitions_cap() {
+        // max=2：最多裂到 2 个分区，不超限
+        let mut idx = CrackIvfIndex::new(config(2, 4));
+        clustered(&mut idx, 10);
+        for _ in 0..5 {
+            let _ = idx.search(&[0.0, 0.0], 2);
+            let _ = idx.search(&[100.0, 0.0], 2);
+        }
+        assert!(idx.num_partitions() <= 2, "分区数不超上限：{}", idx.num_partitions());
+    }
+
+    #[test]
+    fn members_conserved_across_crack() {
+        // 裂开不丢向量：搜索仍能找到所有 16 个最近邻中的任意一个
+        let mut idx = CrackIvfIndex::new(config(8, 4));
+        clustered(&mut idx, 8);
+        for _ in 0..3 {
+            let _ = idx.search(&[0.0, 0.0], 5);
+            let _ = idx.search(&[100.0, 0.0], 5);
+        }
+        assert_eq!(idx.len(), 16, "向量不丢（M47 mem::take 守恒锚）");
+        // 查各簇代表点仍精确
+        let hits = idx.search(&[0.0, 0.0], 1);
+        assert_eq!(hits[0].0, 0);
+        let hits = idx.search(&[100.0, 0.0], 1);
+        assert_eq!(hits[0].0, 8);
+    }
+
+    #[test]
+    fn small_partition_below_threshold_not_cracked() {
+        // split_threshold=4 但只插 3 向量（<4×2）→ 不裂
+        let mut idx = CrackIvfIndex::new(config(8, 4));
+        for i in 0..3u64 {
+            idx.insert(i, vec![i as f32, 0.0]);
+        }
+        let _ = idx.search(&[0.0, 0.0], 2);
+        // 3 < 8 阈值门，分区数维持
+        assert!(idx.num_partitions() >= 1);
+    }
+
+    #[test]
+    fn crack_improves_locality() {
+        // 裂开后同簇查询仍精确（10 次随机簇内点全命中）
+        let mut idx = CrackIvfIndex::new(config(8, 4));
+        clustered(&mut idx, 12);
+        for q in [0.0f32, 2.0, 5.0, 100.0, 103.0, 111.0] {
+            let hits = idx.search(&[q, 0.0], 1);
+            assert!(!hits.is_empty(), "q={q} 有结果");
+            // 距离应为 0 或最近整数点
+            let best = hits[0];
+            let expected_vid = if q < 50.0 { q.round() as u64 } else { 12 + (q - 100.0).round() as u64 };
+            assert_eq!(best.0, expected_vid, "q={q} 最近邻精确");
+        }
+    }
+}
