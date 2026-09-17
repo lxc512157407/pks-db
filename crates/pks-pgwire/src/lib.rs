@@ -42,11 +42,13 @@ pub use pks_datafusion as datafusion;
 pub mod pgwire {
     pub use crate::encode;
     pub use crate::handlers;
+    pub use crate::pg_catalog;
     pub use crate::serve;
 }
 
 pub mod encode;
 pub mod handlers;
+pub mod pg_catalog;
 pub mod serve;
 
 pub use handlers::PksPgWireHandlers;

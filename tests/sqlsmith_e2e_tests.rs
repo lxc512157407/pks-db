@@ -198,10 +198,10 @@ fn sqlsmith_real_execution_e2e() {
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    eprintln!("[sqlsmith-e2e] exit={:?}\n--- stdout (head) ---\n{}\n--- stderr (head) ---\n{}",
+    eprintln!("[sqlsmith-e2e] exit={:?}\n--- stdout (full) ---\n{}\n--- stderr (head) ---\n{}",
         out.status.code(),
-        &stdout.chars().take(4000).collect::<String>(),
-        &stderr.chars().take(2000).collect::<String>());
+        &stdout.chars().take(12000).collect::<String>(),
+        &stderr.chars().take(3000).collect::<String>());
 
     // 1) sqlsmith 正常退出（0=完成配额；非零也允许——目录查询失败会退出非零，
     //    但不能是被 signal 杀死 None）
@@ -213,24 +213,36 @@ fn sqlsmith_real_execution_e2e() {
         "sqlsmith 零输出——未到达连接阶段，环境异常"
     );
 
-    // 3) 阶段定性（连接链路逐层验证，2026-09-17 打通记录）：
-    //    - "Connection refused/timed out" = 网络层断（本测试的底线——不允许出现）
-    //    - "no password supplied" = 认证参数层断（连接串固定带密码，不允许出现）
-    //    - "Unsupported server version" = 版本协商层断（已修 handlers.rs 16.4 格式）
-    //    - "unsupported statement" = **已达执行层**：sqlsmith 的 pg_catalog 目录查询
-    //      被 classify_sql 拒——这是已知能力边界（pg_catalog 面未实现），挂账
-    //      plan41 §11.52c；此形态算"连接面全通"，测试通过。
-    //    - 无 error 且有 "Generating queries" = 完整生成（pg_catalog 兜底后才会出现）
+    // 3) 阶段定性（连接链路逐层验证，2026-09-17 打通实录）：
+    //    - 网络层断（refused/timed out）= 防火墙规则/绑定问题，不允许
+    //    - 认证/版本协商层断，不允许
+    //    - 目录加载（"Loading types...done" 等八阶段）= pg_catalog 网关工作
+    //    - 生成执行（ERROR: plan/execute failed 行）= sqlsmith 真生成查询打
+    //      到执行层——错误是 DataFusion 对随机 SQL 的正常拒绝（别名解析/
+    //      函数缺失），这正是对打价值：错误分布即能力测绘数据
     let combined = format!("{stdout}{stderr}");
     assert!(!combined.contains("Connection refused"), "网络层断：WSL→宿主不可达（防火墙规则/绑定问题）");
     assert!(!combined.contains("Connection timed out"), "网络层断：WSL→宿主超时");
     assert!(!combined.contains("no password supplied"), "认证参数层断");
     assert!(!combined.contains("Unsupported server version"), "版本协商层断（server_version 兼容格式回归）");
-    if combined.contains("unsupported statement") {
-        eprintln!("[sqlsmith-e2e] 定性：连接/认证/版本全通，卡在 pg_catalog 目录面（已挂账）");
+
+    // 4) 目录加载门：八阶段全部 done（types/tables/columns/operators/
+    //    routines/routine params/aggregates/aggregate params + indexes）
+    for stage in ["Loading types...done", "Loading tables...done", "Loading operators...done", "Generating indexes...done"] {
+        assert!(combined.contains(stage), "目录加载阶段缺失：{stage}（pg_catalog 网关回归）");
     }
 
-    // 4) server 存活性：连接/断开/半包后 server 线程仍在（ADDR_SLOT 未被清，
+    // 5) 生成执行门：sqlsmith 生成的查询真打到了执行层（错误行计数 ≥ 5，
+    //    --max-queries=200 下实测数百；全绿不可能——随机 SQL 大部分被
+    //    DataFusion 拒是预期行为，零 ERROR 反而说明没在生成）
+    let executed = combined.matches("ERROR:").count();
+    assert!(
+        executed >= 5,
+        "sqlsmith 未到达生成执行阶段（ERROR 行 {executed} < 5）——目录加载后应真生成查询"
+    );
+    eprintln!("[sqlsmith-e2e] 生成执行规模：{executed} 条查询到达执行层");
+
+    // 6) server 存活性：连接/断开/半包后 server 线程仍在（ADDR_SLOT 未被清，
     //    serve_listener 循环不退出）。真验证=TCP 探测端口仍接受连接。
     let port_n: u16 = port.parse().unwrap();
     let probe = std::net::TcpStream::connect(("127.0.0.1", port_n));

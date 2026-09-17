@@ -349,20 +349,22 @@ async fn extended_query_dml_roundtrip() {
     assert_eq!(rows[0], (10, Some("dave2".into()), Some(6.0)));
 }
 
-/// 仍然拒绝的面：EXPLAIN / SHOW / BEGIN（v1.1 放行面=Query/DML/DDL 三类，其余不敞开）
+/// 仍然拒绝的面：EXPLAIN / SHOW（v1.2 起事务命令 BEGIN/COMMIT/ROLLBACK 与
+/// SET 协议面兼容接受——sqlsmith/pqxx 生态门，见 handlers.rs is_session_command；
+/// EXPLAIN/SHOW 仍拒：v1 无执行计划面/无会话变量系统）
 #[tokio::test]
 async fn unsupported_statements_still_rejected() {
     let addr = spawn_server().await;
     let mut c = PgClient::connect(&addr, "postgres", API_KEY).await;
 
-    for sql in ["BEGIN", "EXPLAIN SELECT 1", "SHOW server_version"] {
+    for sql in ["EXPLAIN SELECT 1", "SHOW server_version", "SET search_path TO public"] {
         let msgs = c.simple_query(sql).await;
         // 诊断输出：消息 tag 序列（'C'=CommandComplete 成功收尾 'E'=ErrorResponse）
         let tags: String = msgs.iter().map(|m| m.tag as char).collect();
         let err = msgs.iter().find(|m| m.tag == b'E');
         assert!(
             err.is_some(),
-            "{sql} 应被拒绝（v1.1 放行面不含事务/EXPLAIN/SHOW），实际消息序列：{tags}"
+            "{sql} 应被拒绝（v1 放行面不含 EXPLAIN/SHOW/SET search_path），实际消息序列：{tags}"
         );
     }
 }
