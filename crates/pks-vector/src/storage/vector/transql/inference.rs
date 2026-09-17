@@ -307,3 +307,119 @@ impl TransqlEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 23：transql/inference.rs 首覆盖——TranSQL+ 四推理面闭环。
+
+    use super::*;
+    use super::super::intent::{QueryFeatures, QueryIntent, TransqlConfig};
+
+    fn features(top_k: usize, filter_count: usize) -> QueryFeatures {
+        QueryFeatures {
+            query_norm: 1.0,
+            filter_count,
+            top_k,
+            dataset_size: 100_000,
+            dimensions: 64,
+        }
+    }
+
+    #[test]
+    fn classify_returns_valid_intent_and_counts() {
+        let mut e = TransqlEngine::new(TransqlConfig::default());
+        let it = e.classify_query(&features(5, 0));
+        // 三值之一（不 panic + 合法域）
+        assert!(matches!(it, QueryIntent::Exact | QueryIntent::Fuzzy | QueryIntent::Exploratory));
+        let s = e.stats();
+        assert_eq!(s.inference_count, 1);
+        assert_eq!(s.classifier_stats.values().sum::<usize>(), 1, "分类计数入账");
+    }
+
+    #[test]
+    fn feedback_intent_reinforces_learning_loop() {
+        let mut e = TransqlEngine::new(TransqlConfig::default());
+        // 多轮反馈不 panic（feedback_intent 不计推理数——只有四推理面递增）
+        for _ in 0..10 {
+            e.feedback_intent(&features(1, 0), QueryIntent::Exact, 100);
+        }
+        // 反馈后分类器仍可用（在线学习闭环）
+        let _ = e.classify_query(&features(1, 0));
+        assert_eq!(e.stats().inference_count, 1, "反馈不占推理计数，classify 计 1");
+    }
+
+    #[test]
+    fn judge_similarity_threshold_semantics() {
+        let mut e = TransqlEngine::new(TransqlConfig::default());
+        // 阈值默认 0.7：同向向量 cos=1 ≥ 0.7 → true
+        assert!(e.judge_similarity(&[1.0, 0.0], &[1.0, 0.0]), "同向过阈");
+        // 正交 cos=0 < 0.7 → false
+        assert!(!e.judge_similarity(&[1.0, 0.0], &[0.0, 1.0]), "正交拒");
+        // 零向量 → 判否（防除零）
+        assert!(!e.judge_similarity(&[0.0, 0.0], &[1.0, 0.0]), "零向量判否");
+        assert!(!e.judge_similarity(&[1.0, 0.0], &[0.0, 0.0]), "零结果判否");
+        // 反向 cos=-1 → false
+        assert!(!e.judge_similarity(&[1.0, 0.0], &[-1.0, 0.0]));
+    }
+
+    #[test]
+    fn rerank_orders_by_combined_score() {
+        let mut e = TransqlEngine::new(TransqlConfig::default());
+        let results = vec![(1u64, 0.5f32), (2u64, 0.9f32), (3u64, 0.1f32)];
+        let empty_map = HashMap::new();
+        let r = e.rerank(&results, &empty_map);
+        assert_eq!(r.len(), 3);
+        // 降序
+        for w in r.windows(2) {
+            assert!(w[0].1 >= w[1].1, "重排降序");
+        }
+        // 三 id 保留
+        let ids: Vec<u64> = r.iter().map(|(id, _)| *id).collect();
+        assert!(ids.contains(&1) && ids.contains(&2) && ids.contains(&3));
+    }
+
+    #[test]
+    fn ensemble_vote_majority_first() {
+        let mut e = TransqlEngine::new(TransqlConfig::default());
+        let e1 = vec![(1u64, 0.1f32), (2u64, 0.5f32)];
+        let e2 = vec![(1u64, 0.2f32), (3u64, 0.4f32)];
+        let e3 = vec![(1u64, 0.3f32), (2u64, 0.6f32)];
+        let r = e.ensemble_vote(&[e1, e2, e3]);
+        // id=1 三引擎全票居首
+        assert_eq!(r[0].0, 1, "全票居首");
+        assert_eq!(r[0].2, 3, "票数=3");
+        // id=2 两票次之
+        assert_eq!(r[1].0, 2);
+        assert_eq!(r[1].2, 2);
+        // id=3 一票垫底
+        assert_eq!(r[2].0, 3);
+        assert_eq!(r[2].2, 1);
+    }
+
+    #[test]
+    fn intent_to_params_and_feedback_params_loop() {
+        let mut e = TransqlEngine::new(TransqlConfig::default());
+        let p = e.intent_to_params(QueryIntent::Exact);
+        let p2 = e.intent_to_params(QueryIntent::Exploratory);
+        // 不同意图产生不同参数组合（宽松锚：至少一个字段差异）
+        assert!(
+            p.ef_multiplier != p2.ef_multiplier
+                || p.nprobe_multiplier != p2.nprobe_multiplier
+                || p.rerank_enabled != p2.rerank_enabled,
+            "意图映射差异化参数"
+        );
+        // 反馈闭环不 panic（六字段参数簇）
+        e.feedback_params(
+            QueryIntent::Exact,
+            0.8,
+            QueryFeedback {
+                dim: 64,
+                k: 5,
+                total_vectors: 100_000,
+                has_filter: false,
+                filter_count: 0,
+                latency_us: 1000,
+            },
+        );
+    }
+}
