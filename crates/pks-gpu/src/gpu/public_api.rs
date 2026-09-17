@@ -144,3 +144,26 @@ pub fn batch_bm25_score_gpu(
     // GPU BM25 pipeline 留作后续优化，当前回退 CPU
     Ok(batch_bm25_score_cpu(input, params))
 }
+
+// ========================================================================
+// TOP-K 选择（§11.58 接线）
+// ========================================================================
+
+/// GPU TOP-K 阈值：低于此元素量的选择走调用方 CPU 路径（dispatch 开销不划算）
+pub const TOPK_GPU_MIN_ELEMENTS: usize = 4096;
+
+/// GPU 最小 k 选择（smallest-k by value，升序返回 (原始下标, 值)）。
+///
+/// GPU 可用且 `values.len()` 达 [`TOPK_GPU_MIN_ELEMENTS`] 时返回 `Some`；
+/// GPU 不可用 / 低于阈值 / kernel 失败 / k>256（双调排序容量）返回 `None`，
+/// 调用方回退自身 CPU 排序路径。
+///
+/// 值-索引配对由 kernel 保证（topk.comp 双调排序携带索引）；NaN 值的序
+/// 在双调网络中不定——调用方须保证输入有限（svfusion 接线点有 finite 预检）。
+#[cfg(feature = "gpu")]
+pub fn topk_min_k(values: &[f32], k: usize) -> Option<(Vec<usize>, Vec<f32>)> {
+    if values.len() < TOPK_GPU_MIN_ELEMENTS || k == 0 {
+        return None;
+    }
+    with_gpu_lock(|ctx| ctx.topk(values, k).ok()).flatten()
+}

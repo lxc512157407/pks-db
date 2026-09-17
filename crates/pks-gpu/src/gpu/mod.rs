@@ -70,6 +70,8 @@ pub use types::GpuContext;
 
 // 公共 API 函数
 pub use public_api::{batch_bm25_score, batch_distance};
+#[cfg(feature = "gpu")]
+pub use public_api::{topk_min_k, TOPK_GPU_MIN_ELEMENTS};
 
 #[cfg(feature = "gpu")]
 pub use public_api::batch_bm25_score_gpu;

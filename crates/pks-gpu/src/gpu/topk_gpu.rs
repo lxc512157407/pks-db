@@ -88,15 +88,26 @@ impl GpuContext {
 
     /// GPU TOP-K 选择（返回最小的 k 个元素的索引和值）
     ///
-    /// 审计 26 ⚪-1：当前零生产调用方（GPU TOP-K 尚未接线），标注
-    /// `allow(dead_code)` 避免编译警告；保留实现供未来 GPU 路径启用。
-    #[allow(dead_code)]
+    /// 已接线：`public_api::topk_min_k` → `svfusion::engine::merge_results`
+    /// （§11.58，`allow(dead_code)` 移除）。
+    ///
+    /// 边界契约：
+    /// - `k` 上限 256：双调排序在单 workgroup 256 槽内完成，`lid < pc.k`
+    ///   只写前 min(k,256) 槽——k>256 时槽 256..k 为未初始化显存（§11.53
+    ///   复盘复盘确认的静默错），显式拒绝，调用方分块或降 k。
+    /// - `n` 上限 2^24（16,777,216）：索引经 f32 编码上传（A-62 既有决定），
+    ///   超过 f32 整数精确表示上限后索引失真——生产输入超限时须分块。
     pub fn topk(&self, values: &[f32], k: usize) -> Result<(Vec<usize>, Vec<f32>), String> {
         let n = values.len();
         if n == 0 || k == 0 {
             return Ok((vec![], vec![]));
         }
         let k_clamped = k.min(n);
+        if k_clamped > 256 {
+            return Err(format!(
+                "topk: k={k_clamped} 超过单 workgroup 双调排序容量 256——请分块选择或降低 k"
+            ));
+        }
         self.wait_fence()?;
         let (v_buf, i_buf, ti_buf, tv_buf, ti_bytes, tv_bytes) =
             self.create_topk_buffers(n, k_clamped)?;
@@ -152,6 +163,20 @@ impl GpuContext {
 #[cfg(test)]
 mod coverage_tests {
     use super::*;
+
+    /// k>256：显式拒绝（双调排序单 workgroup 容量边界，§11.58 硬化）
+    #[test]
+    fn topk_k_over_256_rejected() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let values: Vec<f32> = (0..300).map(|i| i as f32).collect();
+        let err = ctx.topk(&values, 280).expect_err("k=280 > 256 必须显式拒绝");
+        assert!(err.contains("256"), "错误语义含容量说明: {err}");
+        // k 恰等于 256：边界内放行
+        let values256: Vec<f32> = (0..256).map(|i| (255 - i) as f32).collect();
+        let (idx, vals) = ctx.topk(&values256, 256).expect("k=256 边界放行");
+        assert_eq!(vals[0], 0.0);
+        assert_eq!(idx[0], 255);
+    }
 
     /// 空输入 / k=0 快路径
     #[test]
