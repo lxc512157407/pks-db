@@ -387,3 +387,84 @@ impl Default for Sm3Hash {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 19：sm3/hash.rs 首覆盖——标准向量/批量等价/边界长度。
+    //! （tests/crypto_proptest.rs 已测流式不变式/确定性/雪花效应的属性面，
+    //! 本批补确定性标准向量锚 + 批量路径与标量等价。）
+
+    use super::*;
+
+    /// GB/T 32905-2016 标准测试向量
+    #[test]
+    fn standard_test_vectors() {
+        // "abc"
+        let d = Sm3Hash::hash(b"abc");
+        assert_eq!(
+            hex(&d),
+            "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"
+        );
+        // 空串
+        let d = Sm3Hash::hash(b"");
+        assert_eq!(
+            hex(&d),
+            "1ab21d8355cfa17f8e61194831e81a8f22bec8c728fefb747ed035eb5082aa2b"
+        );
+    }
+
+    #[test]
+    fn batch_hash_equivalent_to_scalar() {
+        let msgs: Vec<Vec<u8>> = (0..17).map(|i| (0..i * 7).map(|j| (i * 31 + j) as u8).collect()).collect();
+        let refs: Vec<&[u8]> = msgs.iter().map(|m| m.as_slice()).collect();
+
+        let batched = Sm3Hash::batch_hash(&refs);
+        let scalar: Vec<[u8; 32]> = refs.iter().map(|m| Sm3Hash::hash(m)).collect();
+        assert_eq!(batched, scalar, "批量路径（含 AVX2 ≥8 触发与尾部标量回退）与逐个等价");
+    }
+
+    #[test]
+    fn batch_hash_empty_and_single() {
+        assert!(Sm3Hash::batch_hash(&[]).is_empty());
+        let one = Sm3Hash::batch_hash(&[b"x"]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0], Sm3Hash::hash(b"x"));
+    }
+
+    #[test]
+    fn smart_batch_hash_matches_scalar() {
+        // 小批量走 CPU 路径（GPU 阈值之上才切 GPU）——语义上无论路径结果必须一致
+        let msgs: Vec<Vec<u8>> = (0..5).map(|i| vec![i as u8; 100]).collect();
+        let refs: Vec<&[u8]> = msgs.iter().map(|m| m.as_slice()).collect();
+        let smart = Sm3Hash::smart_batch_hash(&refs);
+        let scalar: Vec<[u8; 32]> = refs.iter().map(|m| Sm3Hash::hash(m)).collect();
+        assert_eq!(smart, scalar);
+        assert!(Sm3Hash::smart_batch_hash(&[]).is_empty());
+    }
+
+    #[test]
+    fn padding_boundary_lengths() {
+        // 55/56/63/64/65 覆盖 SM3 padding 边界族（单块/双块切换）
+        for len in [0usize, 1, 55, 56, 63, 64, 65, 119, 120, 128] {
+            let data = vec![0xA5u8; len];
+            let d = Sm3Hash::hash(&data);
+            // 确定性：两次一致
+            assert_eq!(d, Sm3Hash::hash(&data), "len={len} 确定性");
+            assert_eq!(d.len(), 32);
+        }
+    }
+
+    #[test]
+    fn streaming_multi_update_equals_one_shot() {
+        let data: Vec<u8> = (0..200u8).collect();
+        let mut h = Sm3Hash::new();
+        for chunk in data.chunks(7) {
+            h.update(chunk);
+        }
+        assert_eq!(h.finalize(), Sm3Hash::hash(&data));
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
