@@ -363,3 +363,31 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **flaky 判定**：test_head_hash_recovery 是 sleep 依赖时序测试，加入 flaky 观察名单（§11.46 executor 首轮 638/639 的 1 失败即此模式）。后续修法：purge 计数改确定性等待或抽掉 sleep。
 
 **结论**：transaction.rs features 版真实 score 50.0%（24/48），与 §11.43 "50% 是 default 实际上限"判断一致——features 版并未因 vector-search/fulltext 解锁更多杀手。剩余 24 missed 仍为响应字段删除（12 个 DsqpResponse status/error/error_code）+ TTL/工作区门禁运算符，杀法同前结论（协议层断言/边界构造），不再追。
+
+### §11.48 grad3 WAL 终验轮（2026-09-17 00:41–09:29）：$not 块路径修复 + 82.8%
+
+**背景**：parser.rs:556 守卫写反致顶层 $not 标准形态 `{"$not":{"field":value}}` 落入 Eq(整对象)，块路径对未知键"跳过放行"导致全表 6 行全部返回。
+
+**根因**：`map.get("$not").is_some_and(Value::is_object)` 守卫逻辑写反。标准形态递归进来时 `map` 已是 `{"score":30}`，不含 `"$not"` 键，守卫恒 false → 死代码。
+
+**修复**：守卫改为 `!map.contains_key("$not")`，含同名键但值非对象的畸形输入保持 Eq 降级（若塞进 Not，`row.get("$not")=None` 取反成"匹配所有行"，方向不安全）。补 5 个 parser 级回归测试钉死四条路径。
+
+**scope**：`-f **/wal/group_commit.rs -f **/wal/group_commit_batch.rs -f **/wal/group_commit_io.rs -f **/wal/reader.rs -f **/wal/types.rs`，262 mutants。
+
+**结果**：197 caught / 41 missed / 20 unviable / 4 timeout，score 82.8%（197/(197+41)）。上轮 90.2%（75/83）同口径——上轮只测 83 个中途截停，本轮全集 262 个，新扩 reader.rs 暴露出更多测试盲区。
+
+| 文件 | Caught | Missed | Unviable | Timeout |
+|:---|:---:|:---:|:---:|:---:|
+| group_commit.rs | 38 | 4 | 2 | 0 |
+| group_commit_batch.rs | 38 | 11 | 7 | 0 |
+| group_commit_io.rs | 47 | 22 | 2 | 0 |
+| reader.rs | 64 | 4 | 7 | 4 |
+| types.rs | 10 | 0 | 2 | 0 |
+
+**4 timeout 都在 reader.rs**：`read_record_len` / `Iterator::next` 的比较符变异导致测试无限循环（测试设计问题，非源码 bug）。下轮可对这些特定 mutant 加 `--test-threads=1 --timeout 30` 或测试内加 loop 检测。
+
+**missed 41 分布**：22 在 group_commit_io.rs（write_records_batch 算术变异）、11 在 group_commit_batch.rs（collect_batch/fsync_writer 变异）、4 在 group_commit.rs（release_flush_bytes_override/write_batch_async）、4 在 reader.rs（边界条件）。与上轮 15 missed 完全一致的上位 15 个——说明核心测试盲区稳定，新 miss 是新 scope 带来的。
+
+**验证**：cargo check -p pks-storage --lib 过；5 个新测试过；原 4 个逻辑算子块路径测试 4/4 过；pks-storage lib 833 全绿（原 832+1 败）；pks-common lib 536 全绿；executor filter 70 过；sql-compat 3 过。
+
+**脚本教训**：前两轮 baseline 失败是因为手敲命令漏了 `-- --lib` 后缀（库脚本 `scripts/run-mutants-grad3.sh` 已带），导致跑全部测试 target 撞上 `crypto-gm` feature 关闭的 `column_chunk_secure_tests` panic。改用仓库标准脚本解决。
