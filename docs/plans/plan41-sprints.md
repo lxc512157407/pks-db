@@ -2008,3 +2008,28 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **pks-common storage_config.rs（+6，575 全绿）**：BitcaskConfig 默认值锚点（64MB/4/10ms/256KB/gmcrypto）、serde 往返、**#[serde(default)] 部分补全契约**（显式字段生效+缺省回默认）、CamalParamsCache store/get 往返+多表隔离+同表覆盖、**H64 确定性回归锁**（latest = 最后写入表，写 alpha 翻转）、default≡new。
 
 **漏斗二轮剩余**：mcp admin/import 三件（需 MCP server 测试位）、value_reader（需 PksEngine 内部位）、distance_gpu/pipeline 剩余函数（设备绑定面已由真设备测试覆盖主路径）、其余 50-57% 档为部分覆盖非真空。纯逻辑真空档基本清零，后续转 feature 面（sql-compat/pg-wire 夜巡矩阵扩面）与集成档。
+
+**§11.55 补（2026-09-17 傍晚）：四项验证补跑出账 + numeric panic 二次实证**
+- **duckdb_b 批样张冒烟 EXIT 0**：alter+create 两类目（truefalse 口径），129 文件/111 查询 pass 25/mismatch 27/exec_err 56——B 批命令形态+口径验证通，夜巡可安全跑全 31 类目。
+- **mysql_mtr_sweep 冒烟 EXIT 0 + 文件清单修正**：原 5 代表文件中 3 个转换时被丢弃（type_mysql_json/strings/select 不在库）——夜巡任务会部分 skip。改按实测在库体量分位挑 5 文件（sp-destruct/myisam_explain_non_select_none/flush_table/ctype_utf16_uca/archive），冒烟 1612 语句 168 ok/1434 err（MySQL DDL 方言语法，能力测绘账符合预期，转换器防腐化目的达成）。
+- **tf @all 全量水位账两次中断定性**：①首次 387s 崩=numeric(210) panic（已修，见 §11.53 后补真 bug）；②修复后重跑 135 CPU 分钟/28.6GB WS 仍未完（PG numeric 大件逐值文本处理+CPU 单线程）——主动杀掉释放内存给同事。**关键验证已达成**：修复后 sweep 越过原崩溃点持续 2 小时+（panic 修复野外实证）；全量水位账挂账待独立窗口分片跑（numeric 大件单列）。教训：@all 水位账与长任务内存门冲突时，"越过崩溃点"即是最小充分验证。
+
+### §11.64 批 7：位打包/Quake 分区/意图策略仓（2026-09-17 收官段续）
+
+> 漏斗清单再消化 3 文件 +22（vector 1044 面 / executor 671 全绿；避开同事 bitcask 测试窗口选域）。
+
+- **pks-vector id_compression/bitpack.rs（+6，1044 面）**：7-bit 跨 word 边界全解包+O(1) 随机访问+范围切片三方一致（63 值 441 bit 跨 7 words，含恰落 word 边界的索引 9）、超掩码截断、越读补 0 守卫（全解包/随机/范围三入口）、#31 反向范围下溢回归锁、64 位满宽 safe_mask 特判、bits=0/空输入。boundary_tests 既有面（1/63/64 位往返）互补不重复。
+- **pks-vector quake_adaptive/partition.rs（+7）**：record/update 计数与最新 tick、decide_actions 三分支矩阵+双条件边界（大而冷 Keep/小而热 Keep）、hottest 过滤小分区（查询再多非候选）+全小返回 None（降级分支可达性）、coldest 小分区选最冷、空管理器全 None。
+- **pks-executor intent_gate/policy.rs（+9，含 store 集成面）**：IntentPolicy 默认值锚点（手写 Default label_cap=20）、serde 命名契约（governance 小写/approval snake_case）、effective_labels 过期滤除三态、matches 四语义（None→false/命中/未命中/过期即不命中）、table_name_key FNV 确定性、entity_def 结构（table_name PK）、is_table_missing 三文案矩阵、**store set/get 往返**（BitcaskBackend::open_memory——🟠-IP1 list_tables 建表路径+双写缓存立即可读+invalidate 后系统表回源）。
+
+**批 7 教训**：bitunpack_range 越界段断言写错切片起点（ends_with 定位不稳），改前缀锚定+全量谓词。
+
+### §11.65 bitcask heisenbug 观察账 + D 盘治理 + LocalDumps 布防（2026-09-17 晚，上帝视角）
+
+- **现象归档**：pks-bitcast --lib 间歇性 `exit code 0xffffffff` 异常终止（无 FAILED/panicked 行，测试二进制整体蒸发）。当日 8 跑：4 崩 4 绿。崩点漂移（182 测试后 / 60 测试后 / 55 测试后 / insert 域后），串行 threads=1 同样崩（55 测试后）——非并发压力型。崩前最后完成测试各不相同，无单一可疑测试；单测独跑全过。
+- **D 盘治理**：D: 97% 满（余 29.8GB）定性为独立风险项先行处置。target/debug 390GB 解剖：PDB 调试符号 129.7GB（3445 个，Windows debuginfo 产物）+ deps 191.5 + incremental 85.7 + build 82.2。**删除全部 profile 的 .pdb 回收 132.5GB（29.8→156.1GB）**——PDB 仅服务调试器符号解析，删之不影响增量编译/链接/测试，零破坏。deps 无 7 天未读大文件（增量状态活跃，不动）。
+- **磁盘假设证伪**：清盘后首轮即崩（182 测试后）——磁盘紧张非诱因（相关性排除，第 5 跑第 3 崩）。
+- **LocalDumps 布防**：HKLM WER LocalDumps 注册 pks_bitcask 全部 5 个历史 hash 映像名（DumpFolder=D:\pks-cache\crashdumps / DumpType=2 全量 / DumpCount=3）+ 父键默认值。 WerSvc Manual 启动（按需拉起，正常）。下崩必留全量 dump，可直接 windbg 定异常码与崩点栈。
+- **清盘后 4 连绿**：hunt3/4/5/6 连续四轮全量（各 946 passed 3 ignored，threads=2，单轮 1443-2703s）。工作区 HEAD（66c6c55b 归档后）运行时稳定。4 连绿与清盘的因果不可证（本就 50% 崩率，4 连绿概率 6.25%）——**定性：持续观察，不结案**；再崩时 dump 兜底。
+- **同事第四轮 WIP 观察**：归档后工作区再脏 12 文件（bitcask update.rs +167 / common timestamp / storage_trait / datafusion migration / executor dispatch_post·intent_gate / protocol system_tables / vector bitpack·partition——与账本 §11.64 批 7 描述吻合，系其覆盖率收敛轮 C），cargo/rustc 7 进程活跃编译中，20:02 仍有 mtime。不归档不碰，等其自行提交（§11.57 先例：其会话会带并行更新一并入库）。
+- **内存事实更正**：崩轮与绿轮机器内存余量均充裕（28.5GB avail / 39% load），内存压力假设同样无证据支撑。
