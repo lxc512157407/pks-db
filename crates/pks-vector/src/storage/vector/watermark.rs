@@ -311,3 +311,120 @@ impl VectorWatermark {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 20：watermark.rs 首覆盖——邻居排列编码水印的嵌入/验证闭环。
+
+    use super::*;
+    use crate::storage::vector::hnsw::{HnswConfig, HnswIndex};
+
+    fn build_index(n: usize) -> HnswIndex {
+        let config = HnswConfig {
+            dim: 2,
+            ..Default::default()
+        };
+        let mut index = HnswIndex::new(config);
+        for i in 0..n {
+            let angle = i as f32 * 0.7;
+            index.insert(i as crate::vector::VectorId, vec![angle.cos(), angle.sin()]);
+        }
+        index
+    }
+
+    #[test]
+    fn embed_rejects_empty_data() {
+        let mut index = build_index(8);
+        let mut wm = VectorWatermark::new(WatermarkConfig::default(), None);
+        assert!(wm.embed(&mut index, b"").is_err(), "空水印数据拒绝");
+    }
+
+    #[test]
+    fn embed_then_verify_roundtrip() {
+        let mut index = build_index(16);
+        let mut wm = VectorWatermark::new(WatermarkConfig::default(), None);
+        let bits = wm.embed(&mut index, b"PKS41").expect("16 节点应可嵌入");
+        assert!(bits >= 8, "至少嵌一字节：{bits}");
+
+        // 验证：同索引同数据 → 高置信度检出
+        let r = wm.verify(&index, b"PKS41");
+        assert!(r.detected, "嵌入后验证应检出：confidence={}", r.confidence);
+        assert!(r.confidence > 0.99, "无损索引逐位匹配：{}", r.confidence);
+        assert_eq!(r.total_bits, bits);
+    }
+
+    #[test]
+    fn verify_wrong_data_low_confidence() {
+        let mut index = build_index(16);
+        let mut wm = VectorWatermark::new(WatermarkConfig::default(), None);
+        wm.embed(&mut index, b"AAAA").unwrap();
+
+        // 错误预期数据 → 置信度应显著低于正确数据
+        let wrong = wm.verify(&index, b"ZZZZ");
+        let right = wm.verify(&index, b"AAAA");
+        assert!(wrong.confidence < right.confidence, "错误数据置信度更低");
+    }
+
+    #[test]
+    fn query_frequency_controls_transparency() {
+        let mut index = build_index(8);
+        let mut wm = VectorWatermark::new(WatermarkConfig::default(), None);
+        // 全部节点查询 100 次（超阈值 10）→ 无透明节点 → 嵌入失败
+        for nid in 0..8 {
+            for _ in 0..100 {
+                wm.record_query(nid as super::NodeId);
+            }
+        }
+        assert!(wm.embed(&mut index, b"x").is_err(), "无透明节点时嵌入失败");
+    }
+
+    #[test]
+    fn stats_reflects_embedding() {
+        let mut index = build_index(12);
+        let mut wm = VectorWatermark::new(WatermarkConfig::default(), None);
+        let s0 = wm.stats();
+        assert_eq!(s0.embedded_nodes, 0);
+        assert_eq!(s0.watermark_size, 0);
+
+        wm.embed(&mut index, b"wm").unwrap();
+        let s1 = wm.stats();
+        assert!(s1.embedded_nodes > 0, "嵌入节点数 > 0");
+        assert_eq!(s1.watermark_size, 2);
+        assert_eq!(s1.capacity, WatermarkConfig::default().capacity);
+    }
+
+    #[test]
+    fn state_persistence_roundtrip_across_instances() {
+        // M54: 状态落盘后新实例（模拟重启）能恢复并验证
+        let dir = std::env::temp_dir().join(format!("pks-wm-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let state = dir.join("wm_state.json");
+
+        let mut index = build_index(16);
+        {
+            let mut wm = VectorWatermark::new(WatermarkConfig::default(), Some(state.clone()));
+            wm.embed(&mut index, b"persist").expect("嵌入");
+        } // drop：状态已存
+
+        // "重启"：新实例从文件恢复
+        let wm2 = VectorWatermark::new(WatermarkConfig::default(), Some(state));
+        let r = wm2.verify(&index, b"persist");
+        assert!(r.detected, "跨实例恢复后仍可验证：{}", r.confidence);
+
+        let _ = std::fs::remove_file(dir.join("wm_state.json"));
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn capacity_limits_embedded_bits() {
+        // capacity=4 → 最多嵌 4 bits
+        let mut index = build_index(16);
+        let cfg = WatermarkConfig {
+            capacity: 4,
+            ..Default::default()
+        };
+        let mut wm = VectorWatermark::new(cfg, None);
+        let bits = wm.embed(&mut index, b"long-watermark-data").unwrap();
+        assert_eq!(bits, 4, "容量上限截断：{bits}");
+    }
+}
