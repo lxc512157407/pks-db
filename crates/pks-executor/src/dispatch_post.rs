@@ -101,7 +101,8 @@ mod tests {
         let batch = reader.next().unwrap().unwrap();
 
         // 验证 schema 列名与类型
-        let fields: Vec<_> = batch.schema().fields().iter().map(|f| f.name()).collect();
+        let schema = batch.schema();
+        let fields: Vec<_> = schema.fields().iter().map(|f| f.name()).collect();
         assert_eq!(fields, vec!["id", "name", "score", "active"]);
 
         // 验证行数据还原
