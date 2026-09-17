@@ -149,8 +149,13 @@ impl MaterializedViewManager {
             data: initial_data,
         };
 
-        if let Ok(mut views) = self.views.write() {
-            views.insert(view_name.clone(), state);
+        // 同名重建防泄漏：insert 覆盖前先注销旧 state 的 observer，
+        // 否则旧 observer_id 丢失后永久泄漏（还在监听源表往同一视图名更新）。
+        {
+            let mut views = self.views.write().map_err(|e| e.to_string())?;
+            if let Some(old) = views.insert(view_name.clone(), state) {
+                observers.unregister_change_observer(old.observer_id);
+            }
         }
 
         Ok(format!(
@@ -654,7 +659,7 @@ mod tests {
         }
     }
 
-    // === 同名重建视图：旧 observer 应被替换语义登记（防泄漏挂账观察）===
+    // === 同名重建视图：旧 observer 在覆盖前注销（泄漏修复后的契约）===
 
     #[test]
     fn manager_recreate_same_name_replaces_view() {
@@ -671,10 +676,14 @@ mod tests {
 
         // 语义：HashMap insert 覆盖同名 state（视图仍唯一）
         assert_eq!(mgr.list_views().len(), 1, "同名重建后视图数应仍为 1");
-        // observer 注册了两次（旧 observer_id 被覆盖——泄漏面，挂账待修）
+        // observer 注册了两次（同名重建注册新 observer）
         assert_eq!(notifier.registered.lock().unwrap().len(), 2);
-        // drop 只能注销最后一次登记的 observer_id
+        // 覆盖时旧 observer 已被注销（防泄漏：insert 覆盖前 unregister 旧 id）
+        assert_eq!(notifier.unregistered.lock().unwrap().len(), 1,
+            "重建覆盖时旧 observer 应已注销，不泄漏");
+        // drop 注销当前 observer
         assert!(mgr.drop_view(&notifier, "vdup"));
-        assert_eq!(notifier.unregistered.lock().unwrap().len(), 1);
+        assert_eq!(notifier.unregistered.lock().unwrap().len(), 2,
+            "drop 后全部 observer 均已注销");
     }
 }
