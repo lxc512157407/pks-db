@@ -160,8 +160,13 @@ impl KnowledgeGraph {
 
         if let Some(eid) = edge_to_remove {
             self.graph.remove_edge(eid);
-            if let Some(eids) = self.predicate_to_eids.get_mut(&triple.predicate) {
-                eids.remove(&eid);
+            // 倒排集合清空时连同键删除：否则谓词最后一条边删除后
+            // predicates()/num_predicates 永久残留空条目（2026-09-18 批 17 测试实测发现）。
+            if let Some(eids) = self.predicate_to_eids.get_mut(&triple.predicate)
+                && eids.remove(&eid)
+                && eids.is_empty()
+            {
+                self.predicate_to_eids.remove(&triple.predicate);
             }
             if self.triple_count > 0 {
                 self.triple_count -= 1;
@@ -305,5 +310,166 @@ impl KnowledgeGraph {
     /// 批量导入三元组后冻结 CSR（推荐导入 >100 条后调用）
     pub fn freeze_after_batch(&mut self) {
         self.graph.freeze();
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 17：kg_reasoner/graph.rs 首覆盖——KnowledgeGraph 核心面：
+    //! 三元组增删幂等/谓词倒排/邻居双向/度数/统计/重复边防重。
+
+    use super::*;
+    use super::super::types::Triple;
+
+    #[test]
+    fn add_triple_dedup_same_predicate() {
+        let mut kg = KnowledgeGraph::new();
+        assert!(kg.add_triple(Triple::new("a", "knows", "b")));
+        assert!(!kg.add_triple(Triple::new("a", "knows", "b")), "重复三元组拒收");
+        assert_eq!(kg.stats().num_triples, 1);
+
+        // 同端点不同谓词 = 不同三元组
+        assert!(kg.add_triple(Triple::new("a", "likes", "b")));
+        assert_eq!(kg.stats().num_triples, 2);
+        // 反向 = 不同三元组
+        assert!(kg.add_triple(Triple::new("b", "knows", "a")));
+        assert_eq!(kg.stats().num_triples, 3);
+    }
+
+    #[test]
+    fn remove_triple_semantics() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "knows", "b"));
+        assert!(kg.remove_triple(&Triple::new("a", "knows", "b")));
+        assert_eq!(kg.stats().num_triples, 0);
+        // 再删 false（已不存在）
+        assert!(!kg.remove_triple(&Triple::new("a", "knows", "b")));
+        // 谓词不匹配删不掉
+        kg.add_triple(Triple::new("a", "knows", "b"));
+        assert!(!kg.remove_triple(&Triple::new("a", "likes", "b")));
+        // 未知实体删 false 不 panic
+        assert!(!kg.remove_triple(&Triple::new("x", "knows", "y")));
+    }
+
+    #[test]
+    fn remove_updates_predicate_inverted_index() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "p1", "b"));
+        kg.remove_triple(&Triple::new("a", "p1", "b"));
+        // 谓词集合随删除收缩
+        assert!(!kg.predicates().contains("p1"));
+        assert_eq!(kg.stats().num_predicates, 0);
+    }
+
+    #[test]
+    fn entities_and_predicates_sets() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("alice", "knows", "bob"));
+        kg.add_triple(Triple::new("bob", "likes", "carol"));
+
+        let ents = kg.entities();
+        assert!(ents.contains("alice") && ents.contains("bob") && ents.contains("carol"));
+        assert_eq!(ents.len(), 3);
+
+        let preds = kg.predicates();
+        assert!(preds.contains("knows") && preds.contains("likes"));
+        assert_eq!(preds.len(), 2);
+    }
+
+    #[test]
+    fn find_neighbors_bidirectional() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "out1", "x"));
+        kg.add_triple(Triple::new("y", "in1", "a"));
+        kg.add_triple(Triple::new("a", "out2", "z"));
+
+        let nbs = kg.find_neighbors("a");
+        assert_eq!(nbs.len(), 3, "出 2 + 入 1");
+
+        // 出边：a 是 subject
+        let outs: Vec<&Triple> = nbs.iter().filter(|t| t.subject == "a").collect();
+        assert_eq!(outs.len(), 2);
+        assert!(outs.iter().any(|t| t.predicate == "out1" && t.object == "x"));
+        assert!(outs.iter().any(|t| t.predicate == "out2" && t.object == "z"));
+
+        // 入边：a 是 object
+        let ins: Vec<&Triple> = nbs.iter().filter(|t| t.object == "a").collect();
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].subject, "y");
+
+        // 未知实体空
+        assert!(kg.find_neighbors("ghost").is_empty());
+    }
+
+    #[test]
+    fn neighbor_entities_fast_path() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "p", "b"));
+        kg.add_triple(Triple::new("c", "q", "a"));
+
+        let nbs = kg.neighbor_entities("a");
+        assert_eq!(nbs.len(), 2);
+        assert!(nbs.contains(&"b".to_string()));
+        assert!(nbs.contains(&"c".to_string()));
+        assert!(kg.neighbor_entities("ghost").is_empty());
+    }
+
+    #[test]
+    fn degree_sums_out_and_in() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("hub", "p", "x"));
+        kg.add_triple(Triple::new("hub", "p", "y"));
+        kg.add_triple(Triple::new("z", "p", "hub"));
+
+        assert_eq!(kg.degree("hub"), 3, "出 2 + 入 1");
+        assert_eq!(kg.degree("x"), 1);
+        assert_eq!(kg.degree("ghost"), 0);
+    }
+
+    #[test]
+    fn all_triples_reconstructs_all() {
+        let mut kg = KnowledgeGraph::new();
+        let input = vec![
+            Triple::new("a", "p", "b"),
+            Triple::new("b", "q", "c"),
+            Triple::new("c", "r", "a"),
+        ];
+        for t in &input {
+            kg.add_triple(t.clone());
+        }
+        let mut all = kg.all_triples();
+        all.sort_by(|x, y| (&x.subject, &x.predicate, &x.object).cmp(&(&y.subject, &y.predicate, &y.object)));
+        assert_eq!(all.len(), 3);
+        for t in &all {
+            assert!(input.contains(t), "重建三元组 {t:?} 应在输入集合");
+        }
+    }
+
+    #[test]
+    fn stats_counts_consistent() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "p", "b"));
+        kg.add_triple(Triple::new("b", "p", "c"));
+        let s = kg.stats();
+        assert_eq!(s.num_triples, 2);
+        assert_eq!(s.num_entities, 3);
+        assert_eq!(s.num_predicates, 1);
+        assert_eq!(s.num_rules, 0);
+        assert_eq!(s.num_derived, 0);
+    }
+
+    #[test]
+    fn freeze_compact_lifecycle_no_break() {
+        // freeze → delta 插入 → compact 全生命周期不断裂
+        let mut kg = KnowledgeGraph::new();
+        for i in 0..20 {
+            kg.add_triple(Triple::new(format!("e{i}"), "p", "hub"));
+        }
+        kg.freeze();
+        kg.add_triple(Triple::new("late", "p", "hub")); // delta 区
+        assert_eq!(kg.degree("hub"), 21);
+        kg.compact();
+        assert_eq!(kg.degree("hub"), 21, "compact 后度数不丢");
+        assert_eq!(kg.stats().num_triples, 21);
     }
 }
