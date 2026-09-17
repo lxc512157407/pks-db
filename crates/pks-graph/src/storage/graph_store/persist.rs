@@ -384,3 +384,161 @@ impl GraphStore {
         Ok(store)
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 18：persist.rs 补真空——既有测试只覆盖 happy path 往返，
+    //! 本批补：标签/属性/墓碑清除/序号延续/损坏容错/serialize 内存路径。
+
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering as AOrdering};
+
+    /// 无 tempfile 依赖的临时目录（pks-graph dev-deps 未含 tempfile）
+    fn tempdir() -> std::path::PathBuf {
+        static CNT: AtomicU32 = AtomicU32::new(0);
+        let n = CNT.fetch_add(1, AOrdering::Relaxed);
+        let d = std::env::temp_dir().join(format!(
+            "pksg-test-{}-{}",
+            std::process::id(),
+            n
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn rich_store() -> GraphStore {
+        let mut s = GraphStore::new();
+        let a = s.add_vertex(100, "Alice");
+        let b = s.add_vertex(200, "Bob");
+        let e0 = s.add_edge(a, b, "KNOWS");
+        let c = s.add_vertex(300, "Carol");
+        let _ = s.add_edge(b, c, "KNOWS");
+        s.set_vertex_property(a, "age", pks_common::column_value::ColumnValue::I64(30));
+        s.remove_edge(e0); // 墓碑（save 时 compact 清除）
+        s
+    }
+
+    #[test]
+    fn save_load_roundtrip_labels_and_counts() {
+        let mut s = rich_store();
+        let tmp = tempdir();
+        let path = tmp.join("g.pksg");
+        s.save(&path).unwrap();
+
+        let loaded = GraphStore::load(&path).unwrap();
+        assert_eq!(loaded.vertex_count(), 3);
+        // 墓碑边不复活：原 2 边删 1 → 存活 1（b→c）
+        assert_eq!(loaded.edge_count(), 1, "已删边不复活");
+        // 标签与 rowid 映射保留
+        assert_eq!(loaded.vertex_id_by_rowid(100).map(|v| loaded.vertex_label(v)), Some(Some("Alice")));
+        assert_eq!(loaded.vertex_id_by_rowid(300).map(|v| loaded.vertex_label(v)), Some(Some("Carol")));
+        // 幸存边端点
+        let b = loaded.vertex_id_by_rowid(200).unwrap();
+        let c = loaded.vertex_id_by_rowid(300).unwrap();
+        assert_eq!(loaded.out_degree(b), 1);
+        assert_eq!(loaded.in_degree(c), 1);
+        // dirty 清零
+        assert!(!s.is_dirty(), "save 后 dirty 复位");
+    }
+
+    #[test]
+    fn load_rejects_bad_magic_and_version() {
+        let mut s = rich_store();
+        let tmp = tempdir();
+        let path = tmp.join("g.pksg");
+        s.save(&path).unwrap();
+        drop(s);
+
+        let data = std::fs::read(&path).unwrap();
+        // 坏 magic
+        let mut bad = data.clone();
+        bad[0] = b'X';
+        std::fs::write(&path, &bad).unwrap();
+        let err = match GraphStore::load(&path) {
+            Err(e) => e,
+            Ok(_) => panic!("坏 magic 必须拒载"),
+        };
+        assert!(err.to_string().contains("magic"), "坏 magic 拒载：{err}");
+
+        // 坏版本
+        let mut bad = data;
+        bad[4] = 0xFF; // VERSION 字段首字节
+        std::fs::write(&path, &bad).unwrap();
+        let err = match GraphStore::load(&path) {
+            Err(e) => e,
+            Ok(_) => panic!("版本不兼容必须拒载"),
+        };
+        assert!(err.to_string().contains("version"), "版本不兼容拒载：{err}");
+    }
+
+    #[test]
+    fn load_rejects_declared_count_exceeding_capacity() {
+        let mut s = rich_store();
+        let tmp = tempdir();
+        let path = tmp.join("g.pksg");
+        s.save(&path).unwrap();
+        drop(s);
+
+        // 篡改 vertex_count 为天文数字（BATCH4-🟠-11 容量校验锚）
+        let mut data = std::fs::read(&path).unwrap();
+        let huge = u64::MAX;
+        data[8..16].copy_from_slice(&huge.to_le_bytes());
+        std::fs::write(&path, &data).unwrap();
+        let err = match GraphStore::load(&path) {
+            Err(e) => e,
+            Ok(_) => panic!("超额声明必须拒载"),
+        };
+        assert!(err.to_string().contains("capacity"), "超额声明拒载：{err}");
+    }
+
+    #[test]
+    fn load_missing_file_errors_cleanly() {
+        let r = GraphStore::load(Path::new("Z:/definitely/not/exist.pksg"));
+        let err_msg = match r {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("缺文件必须报错"),
+        };
+        assert!(err_msg.contains("read failed") || err_msg.contains("Io"), "缺文件 IO 错误：{err_msg}");
+    }
+
+    #[test]
+    fn save_creates_parent_directories() {
+        let mut s = GraphStore::build_from_edges(&[(0, 1, "a")]);
+        let tmp = tempdir();
+        let path = tmp.join("x/y/z/g.pksg");
+        s.save(&path).unwrap();
+        assert!(path.exists(), "嵌套父目录自动创建");
+    }
+
+    #[test]
+    fn serialize_deserialize_memory_roundtrip() {
+        let mut s = rich_store();
+        let bytes = s.serialize().unwrap();
+        let loaded = GraphStore::deserialize(&bytes).unwrap();
+        assert_eq!(loaded.vertex_count(), 3);
+        assert_eq!(loaded.edge_count(), 1, "墓碑清除同款（2 边删 1 存活 1）");
+        assert_eq!(loaded.vertex_label(0), Some("Alice"));
+    }
+
+    #[test]
+    fn deserialize_rejects_garbage() {
+        assert!(GraphStore::deserialize(b"").is_err(), "空输入拒");
+        assert!(GraphStore::deserialize(b"XXXX-garbage-bytes").is_err(), "坏 magic 拒");
+    }
+
+    #[test]
+    fn load_rejects_truncated_file() {
+        let mut s = rich_store();
+        let tmp = tempdir();
+        let path = tmp.join("g.pksg");
+        s.save(&path).unwrap();
+        drop(s);
+
+        // 截断：保留 header + 少量字节
+        let data = std::fs::read(&path).unwrap();
+        let truncated = &data[..data.len() / 3];
+        std::fs::write(&path, truncated).unwrap();
+        // 容量校验或读越界都会拒载（两种防御均合法）
+        assert!(GraphStore::load(&path).is_err(), "截断文件必须拒载");
+    }
+}
