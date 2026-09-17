@@ -307,3 +307,100 @@ fn load_pq_section<R: std::io::Read>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 23：persist.rs 首覆盖——.pksv 二进制格式往返/损坏容错/PQ 段标记。
+
+    use super::*;
+
+    fn tmp_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "pksv-{}-{}.pksv",
+            std::process::id(),
+            tag
+        ))
+    }
+
+    fn seeded() -> VectorStore {
+        let mut s = VectorStore::new(4);
+        s.insert(1, vec![1.0, 0.0, 0.0, 0.0], Some(r#"{"k":"v1"}"#.into()));
+        s.insert(2, vec![0.0, 1.0, 0.0, 0.0], None);
+        s.insert(3, vec![0.0, 0.0, 1.0, 1.0], Some(r#"{"k":"v3"}"#.into()));
+        s
+    }
+
+    #[test]
+    fn save_load_roundtrip_vectors_and_meta() {
+        let path = tmp_path("roundtrip");
+        let store = seeded();
+        let info = save_store(&store, &path).unwrap();
+        assert_eq!(info.vectors_saved, 3);
+        assert!(path.exists());
+
+        let loaded = load_store(&path).unwrap();
+        assert_eq!(loaded.dim(), 4);
+        assert_eq!(loaded.len(), 3);
+        // 元数据往返
+        assert_eq!(loaded.get_metadata(1).as_deref(), Some(r#"{"k":"v1"}"#));
+        assert_eq!(loaded.get_metadata(2), None);
+        assert_eq!(loaded.get_metadata(3).as_deref(), Some(r#"{"k":"v3"}"#));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn search_after_roundtrip_still_exact() {
+        let path = tmp_path("search");
+        let store = seeded();
+        save_store(&store, &path).unwrap();
+        let mut loaded = load_store(&path).unwrap();
+        let hits = loaded.search(&[1.0, 0.0, 0.0, 0.0], 1);
+        assert!(!hits.is_empty());
+        assert_eq!(hits[0].id, 1, "加载后最近邻仍精确");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_rejects_bad_magic() {
+        let path = tmp_path("badmagic");
+        let mut store = seeded();
+        save_store(&store, &path).unwrap();
+        drop(store);
+        // 篡改 magic
+        let mut data = std::fs::read(&path).unwrap();
+        data[0] = b'X';
+        std::fs::write(&path, &data).unwrap();
+        assert!(load_store(&path).is_err(), "坏 magic 拒载");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_rejects_truncated_file() {
+        let path = tmp_path("trunc");
+        let mut store = seeded();
+        save_store(&store, &path).unwrap();
+        drop(store);
+        let data = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &data[..data.len() / 2]).unwrap();
+        assert!(load_store(&path).is_err(), "截断文件拒载");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn save_empty_store_roundtrip() {
+        let path = tmp_path("empty");
+        let store = VectorStore::new(8);
+        let info = save_store(&store, &path).unwrap();
+        assert_eq!(info.vectors_saved, 0);
+        let loaded = load_store(&path).unwrap();
+        assert_eq!(loaded.len(), 0);
+        assert_eq!(loaded.dim(), 8);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_missing_file_io_error() {
+        let r = load_store(Path::new("Z:/no/such/file.pksv"));
+        assert!(r.is_err(), "缺文件报 IO 错");
+    }
+}
