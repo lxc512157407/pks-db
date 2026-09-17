@@ -318,3 +318,193 @@ impl KnowledgeGraph {
         true
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 17：kg_reasoner/reasoning.rs 首覆盖——前向推理规则应用/
+    //! 路径查询谓词链/传递闭包 BFS/反向链。
+
+    use super::*;
+    use super::super::types::{InferenceRule, Triple, TriplePattern};
+
+    fn pattern(s: Option<&str>, p: Option<&str>, o: Option<&str>) -> TriplePattern {
+        TriplePattern {
+            subject: s.map(String::from),
+            predicate: p.map(String::from),
+            object: o.map(String::from),
+        }
+    }
+
+    #[test]
+    fn forward_reason_derives_transitive_rule() {
+        // 经典传递规则：?a ancestor ?b ∧ ?b ancestor ?c → ?a ancestor ?c
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("tom", "ancestor", "bob"));
+        kg.add_triple(Triple::new("bob", "ancestor", "alice"));
+
+        kg.add_rule(InferenceRule::new(
+            "transitive",
+            vec![
+                pattern(Some("?a"), Some("ancestor"), Some("?b")),
+                pattern(Some("?b"), Some("ancestor"), Some("?c")),
+            ],
+            pattern(Some("?a"), Some("ancestor"), Some("?c")),
+            1.0,
+        ));
+
+        let derived = kg.forward_reason();
+        assert!(derived >= 1, "至少推出 tom→alice");
+        assert!(kg.contains_triple(&Triple::new("tom", "ancestor", "alice")));
+
+        // 幂等：再推理不再新增
+        let again = kg.forward_reason();
+        assert_eq!(again, 0, "闭包后无新三元组");
+    }
+
+    #[test]
+    fn forward_reason_no_premises_no_derivation() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "p", "b"));
+        // 空前提规则：不推导（防全图通配）
+        kg.add_rule(InferenceRule::new(
+            "empty",
+            vec![],
+            pattern(Some("?x"), Some("q"), Some("?y")),
+            1.0,
+        ));
+        assert_eq!(kg.forward_reason(), 0);
+    }
+
+    #[test]
+    fn forward_reason_premise_unmatched_no_derivation() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "p", "b"));
+        kg.add_rule(InferenceRule::new(
+            "r",
+            vec![pattern(Some("?x"), Some("nonexistent"), Some("?y"))],
+            pattern(Some("?x"), Some("q"), Some("?y")),
+            1.0,
+        ));
+        assert_eq!(kg.forward_reason(), 0);
+    }
+
+    #[test]
+    fn path_query_predicate_chain() {
+        let mut kg = KnowledgeGraph::new();
+        // a -p-> b -q-> c ；a -p-> x -q-> y
+        kg.add_triple(Triple::new("a", "p", "b"));
+        kg.add_triple(Triple::new("b", "q", "c"));
+        kg.add_triple(Triple::new("a", "p", "x"));
+        kg.add_triple(Triple::new("x", "q", "y"));
+        kg.add_triple(Triple::new("a", "wrong", "z")); // 谓词不符
+
+        let mut reached = kg.path_query("a", &["p".to_string(), "q".to_string()]);
+        reached.sort();
+        assert_eq!(reached, vec!["c".to_string(), "y".to_string()]);
+
+        // 单跳
+        let one = kg.path_query("a", &["p".to_string()]);
+        assert!(one.contains(&"b".to_string()) && one.contains(&"x".to_string()));
+
+        // 空谓词 → {start}
+        assert_eq!(kg.path_query("a", &[]), vec!["a".to_string()]);
+        // 未知起点 → 空
+        assert!(kg.path_query("ghost", &["p".to_string()]).is_empty());
+        // 中断链（谓词无后续）→ 空
+        assert!(kg.path_query("a", &["p".to_string(), "p".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn transitive_closure_bfs_depth_bounded() {
+        let mut kg = KnowledgeGraph::new();
+        // 链 a→b→c→d（谓词 k）
+        kg.add_triple(Triple::new("a", "k", "b"));
+        kg.add_triple(Triple::new("b", "k", "c"));
+        kg.add_triple(Triple::new("c", "k", "d"));
+
+        // depth 1：只 b
+        let c1 = kg.transitive_closure("a", "k", 1);
+        assert_eq!(c1.len(), 1);
+        assert!(c1.contains("b"));
+
+        // depth 2：b,c
+        let c2 = kg.transitive_closure("a", "k", 2);
+        assert_eq!(c2.len(), 2);
+        assert!(c2.contains("b") && c2.contains("c"));
+
+        // depth 10：b,c,d（不含 start）
+        let c10 = kg.transitive_closure("a", "k", 10);
+        assert_eq!(c10.len(), 3);
+        assert!(!c10.contains("a"), "起点被移除");
+
+        // depth 0 → 空（语义锚）
+        assert!(kg.transitive_closure("a", "k", 0).is_empty());
+        // 谓词过滤
+        let none = kg.transitive_closure("a", "other", 10);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn transitive_closure_cycle_terminates() {
+        // 环 a→b→a：visited 集防死循环
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "k", "b"));
+        kg.add_triple(Triple::new("b", "k", "a"));
+        let c = kg.transitive_closure("a", "k", 100);
+        assert_eq!(c.len(), 1, "环上仅 b 可达（a 是起点被移除）");
+        assert!(c.contains("b"));
+    }
+
+    #[test]
+    fn backward_chain_direct_plus_derived() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("tom", "ancestor", "bob"));
+        kg.add_triple(Triple::new("bob", "ancestor", "alice"));
+        kg.add_rule(InferenceRule::new(
+            "transitive",
+            vec![
+                pattern(Some("?a"), Some("ancestor"), Some("?b")),
+                pattern(Some("?b"), Some("ancestor"), Some("?c")),
+            ],
+            pattern(Some("?a"), Some("ancestor"), Some("?c")),
+            1.0,
+        ));
+
+        // 目标：?x ancestor alice
+        let target = pattern(Some("?x"), Some("ancestor"), Some("alice"));
+        let results = kg.backward_chain(&target, 5);
+        // 直接三元组 bob→alice + 推导 tom→alice
+        let subs: Vec<&str> = results.iter().map(|t| t.subject.as_str()).collect();
+        assert!(subs.contains(&"bob"), "直接匹配包含");
+        assert!(subs.contains(&"tom"), "推理结果包含");
+        // 不含无关三元组
+        assert!(results.iter().all(|t| t.object == "alice"));
+    }
+
+    #[test]
+    fn backward_chain_predicate_mismatch_skips_rule() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "p", "b"));
+        // 规则结论谓词与目标不同 → 跳过
+        kg.add_rule(InferenceRule::new(
+            "r",
+            vec![pattern(Some("?x"), Some("p"), Some("?y"))],
+            pattern(Some("?x"), Some("q"), Some("?y")),
+            1.0,
+        ));
+        let target = pattern(Some("?x"), Some("r"), Some("?y"));
+        let results = kg.backward_chain(&target, 3);
+        assert!(results.is_empty(), "谓词不匹配无结果");
+    }
+
+    #[test]
+    fn query_count_increments_with_reasoning_queries() {
+        let mut kg = KnowledgeGraph::new();
+        kg.add_triple(Triple::new("a", "k", "b"));
+        let before = kg.stats().queries_processed;
+        kg.path_query("a", &["k".to_string()]);
+        kg.transitive_closure("a", "k", 2);
+        let after = kg.stats().queries_processed;
+        assert!(after >= before + 2, "推理查询计数递增");
+    }
+}
