@@ -226,3 +226,138 @@ impl SharedWal for PalfWal {
         *self.leader_addr.lock()
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 16：palf.rs 首覆盖——纯内存模式全链（append LSN 单调分配/
+    //! checksum 重算/read_from 边界/truncate 单调不回退/leader 门禁）。
+
+    use super::*;
+    use crate::distributed::types::AckLevel;
+    use crate::storage::wal::{TxnId, WalOpType};
+
+    fn wal_entry(key: i64) -> WalEntry {
+        WalEntry::new(
+            WalLsn(0), // 占位：PalfWal 分配权威 LSN
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t1".into(),
+            key,
+            vec![key as u8],
+        )
+    }
+
+    #[test]
+    fn append_assigns_monotonic_lsns_and_stamps_checksum() {
+        let palf = PalfWal::new(1, true);
+        let lsns = palf
+            .append(&[wal_entry(1), wal_entry(2), wal_entry(3)], AckLevel::LeaderOnly)
+            .unwrap();
+        assert_eq!(lsns, vec![1, 2, 3], "LSN 从 1 起单调递增");
+        assert_eq!(palf.last_lsn(), 3);
+
+        // 读回校验 checksum（LSN 重分配后必须重算，否则 read 侧 verify 必败）
+        let read = palf.read_from(1).unwrap();
+        assert_eq!(read.len(), 3);
+        for e in &read {
+            assert!(e.verify_checksum(), "重分配 LSN 后 checksum 须重算通过");
+        }
+    }
+
+    #[test]
+    fn append_rejects_non_leader() {
+        let palf = PalfWal::new(2, false);
+        let err = palf
+            .append(&[wal_entry(1)], AckLevel::LeaderOnly)
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("只有 Leader"),
+            "非 Leader 追加应拒：{err}"
+        );
+
+        // 切换 Leader 后恢复
+        palf.set_leader(true);
+        assert!(palf.append(&[wal_entry(1)], AckLevel::LeaderOnly).is_ok());
+    }
+
+    #[test]
+    fn read_from_respects_truncate_point() {
+        let palf = PalfWal::new(1, true);
+        palf.append(&[wal_entry(1), wal_entry(2), wal_entry(3)], AckLevel::LeaderOnly)
+            .unwrap();
+
+        // 截断 LSN < 3 的条目
+        palf.truncate(3).unwrap();
+        assert_eq!(palf.read_from(1).unwrap().len(), 1, "truncate 后起点读只回 3");
+        assert_eq!(palf.read_from(3).unwrap().len(), 1);
+        // 起点高于尾部 → 空
+        assert!(palf.read_from(4).unwrap().is_empty());
+    }
+
+    #[test]
+    fn truncate_point_never_regresses() {
+        let palf = PalfWal::new(1, true);
+        palf.append(&[wal_entry(1), wal_entry(2)], AckLevel::LeaderOnly)
+            .unwrap();
+
+        palf.truncate(2).unwrap();
+        // 试图截断回更低的 LSN → truncate_point 取 max 不回退
+        palf.truncate(1).unwrap();
+        let read = palf.read_from(0).unwrap();
+        assert_eq!(read.len(), 1, "truncate_point=2 不因 truncate(1) 回退");
+    }
+
+    #[test]
+    fn read_last_tail_semantics() {
+        let palf = PalfWal::new(1, true);
+        palf.append(
+            &[wal_entry(1), wal_entry(2), wal_entry(3), wal_entry(4)],
+            AckLevel::LeaderOnly,
+        )
+        .unwrap();
+
+        let last2 = palf.read_last(2).unwrap();
+        assert_eq!(last2.len(), 2);
+        assert_eq!(last2[0].key, 3, "read_last(2) 返回倒数两条");
+        assert_eq!(last2[1].key, 4);
+
+        // n 超过总量 → 全量
+        assert_eq!(palf.read_last(10).unwrap().len(), 4);
+
+        // 空日志
+        let empty = PalfWal::new(1, true);
+        assert!(empty.read_last(3).unwrap().is_empty());
+    }
+
+    #[test]
+    fn leader_addr_roundtrip() {
+        use std::net::SocketAddr;
+        let palf = PalfWal::new(1, true);
+        assert!(palf.leader_addr().is_none(), "初始无 Leader 地址");
+
+        let addr: SocketAddr = "10.0.0.5:9090".parse().unwrap();
+        palf.set_leader_addr(Some(addr));
+        assert_eq!(palf.leader_addr(), Some(addr), "重定向地址往返");
+
+        palf.set_leader_addr(None);
+        assert!(palf.leader_addr().is_none());
+    }
+
+    #[test]
+    fn empty_append_returns_empty_lsns() {
+        let palf = PalfWal::new(1, true);
+        let lsns = palf.append(&[], AckLevel::LeaderOnly).unwrap();
+        assert!(lsns.is_empty());
+        assert_eq!(palf.last_lsn(), 0, "无追加时 last_lsn=0（saturating_sub 语义）");
+    }
+
+    #[test]
+    fn palf_log_entry_constructor_fields() {
+        let e = PalfLogEntry::new(7, wal_entry(9), 3, 12345);
+        assert_eq!(e.global_lsn, 7);
+        assert_eq!(e.origin_node, 3);
+        assert_eq!(e.write_ts, 12345);
+        assert_eq!(e.wal_entry.key, 9);
+    }
+}
