@@ -2424,7 +2424,7 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - pks-gpu 84/84 ✓
 - pks-config 184/184 ✓
 - pks-crypto（crypto-gm 门）791/791 ✓
-- pks-vector（vector-search 门）[后台跑收口时补录]
+- pks-vector（vector-search 门）**1122/1122 ✓**（994.56s，含批 20/21/23 全部新增）
 
 **夜档终账（01:45-07:10）**：Phase 0 六笔收口 + 批 16~24 九批连击——**10 域 33 文件 +271 测试 + 3 产品修复**（谓词倒排残留/无边 WHERE 忽略/Jacobian add 同点），三修复全部"测试实测发现→探针定性→修源码→回归零破坏"链路。假象核验 17 靶点剔除（含 learned-index 整域/gpu 硬件门）。机器全程 free 31~36GB。
 
