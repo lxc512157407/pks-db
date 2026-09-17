@@ -6,6 +6,7 @@
 #[cfg(all(test, feature = "learned-index"))]
 mod tests {
     use super::record_lai_query;
+    use super::DsqpExecutor;
     use crate::entity::EntityDef;
     use crate::protocol::response::DsqpResponse;
     use crate::storage::learned_index::AdaptiveRouter;
