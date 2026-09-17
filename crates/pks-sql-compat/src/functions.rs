@@ -115,3 +115,37 @@ pub fn create_array_contains_udf() -> Result<ScalarUDF, String> {
 pub fn create_generate_uuid_udf() -> Result<ScalarUDF, String> {
     Ok(array_enum_uuid_functions::generate_uuid_udf())
 }
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod coverage_tests {
+    //! plan41 批 22：functions.rs 首覆盖——UDF 工厂全员构造与命名。
+
+    use super::*;
+    use datafusion::logical_expr::ScalarUDFImpl;
+
+    #[test]
+    fn all_udf_factories_construct_with_names() {
+        let cases: Vec<(fn() -> Result<ScalarUDF, String>, &str)> = vec![
+            (create_date_add_udf, "date_add"),
+            (create_date_sub_udf, "date_sub"),
+            (create_date_format_udf, "date_format"),
+            (create_now_udf, "now"),
+            (create_current_date_udf, "current_date"),
+            (create_decimal_add_udf, "decimal_add"),
+            (create_decimal_sub_udf, "decimal_sub"),
+            (create_decimal_mul_udf, "decimal_mul"),
+            (create_decimal_div_udf, "decimal_div"),
+            (create_round_udf, "round"),
+            (create_typeof_udf, "typeof"),
+            (create_is_valid_enum_udf, "is_valid_enum"),
+            (create_array_length_udf, "array_length"),
+            (create_array_get_udf, "array_get"),
+            (create_array_contains_udf, "array_contains"),
+            (create_generate_uuid_udf, "generate_uuid"),
+        ];
+        for (factory, expected_name) in cases {
+            let udf = factory().unwrap_or_else(|e| panic!("{expected_name} 构造失败: {e}"));
+            assert_eq!(udf.name(), expected_name, "UDF 命名契约");
+        }
+    }
+}
