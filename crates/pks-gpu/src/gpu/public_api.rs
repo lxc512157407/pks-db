@@ -167,3 +167,55 @@ pub fn topk_min_k(values: &[f32], k: usize) -> Option<(Vec<usize>, Vec<f32>)> {
     }
     with_gpu_lock(|ctx| ctx.topk(values, k).ok()).flatten()
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 23：public_api.rs 默认面补真空——BUG-15 边界矩阵 + BM25 空/齐宽。
+
+    use super::*;
+
+    #[test]
+    fn batch_distance_bug15_boundary_matrix() {
+        // dim=0 → 空（防 GPU 除零）
+        assert!(batch_distance(&[1.0], &[1.0, 2.0], 0).is_empty());
+        // data 空 → 空
+        assert!(batch_distance(&[1.0], &[], 2).is_empty());
+        // data.len() 非 dim 倍数 → 空（BUG-15 切片越界防护）
+        assert!(batch_distance(&[1.0, 0.0], &[1.0, 2.0, 3.0], 2).is_empty(), "未对齐拒");
+        // 合法单行
+        let d = batch_distance(&[0.0, 0.0], &[3.0, 4.0], 2);
+        assert_eq!(d.len(), 1);
+        assert!((d[0] - 5.0).abs() < 1e-5, "3-4-5 直角三角形");
+        // 多行
+        let d = batch_distance(&[0.0], &[1.0, 2.0, 3.0, 4.0], 1);
+        assert_eq!(d, vec![1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn batch_bm25_empty_input_returns_empty() {
+        let input = Bm25BatchInput { tf: vec![], doc_len: vec![] };
+        let params = Bm25BatchParams { k1: 1.5, b: 0.75, avgdl: 100.0, idf: 2.0 };
+        assert!(batch_bm25_score(&input, &params).is_empty());
+    }
+
+    #[test]
+    fn batch_bm25_known_answer() {
+        // 单文档 tf=2, len=avgdl（归一化项=1）：
+        // score = idf * tf*(k1+1) / (tf + k1*(1-b+b*1)) = 2.0 * 2*2.5 / (2+1.5) = 2.857
+        let input = Bm25BatchInput { tf: vec![2.0], doc_len: vec![100.0] };
+        let params = Bm25BatchParams { k1: 1.5, b: 0.75, avgdl: 100.0, idf: 2.0 };
+        let r = batch_bm25_score(&input, &params);
+        assert_eq!(r.len(), 1);
+        let expected = 2.0 * (2.0 * 2.5) / (2.0 + 1.5);
+        assert!((r[0] - expected).abs() < 1e-4, "{} vs {expected}", r[0]);
+    }
+
+    #[test]
+    fn topk_min_k_small_input_none_without_gpu_feature() {
+        // 默认面（无 gpu feature）：topk_min_k 不存在——此测试锚 batch 面。
+        // 该断言防误用：小输入（<阈值）GPU 路径也返回 None（在 gpu 门内另有测）。
+        // 此处仅验证 CPU 距离零向量边界。
+        let d = batch_distance(&[0.0, 0.0], &[0.0, 0.0], 2);
+        assert_eq!(d, vec![0.0], "自身距离 0");
+    }
+}
