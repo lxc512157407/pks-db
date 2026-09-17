@@ -237,24 +237,17 @@ fn walden_empty_train_lookup_fallback_to_pla() {
 #[test]
 fn walden_keys_longer_than_positions_truncates_gracefully() {
     let mut idx = WaldenIndex::new(8);
-    // OrphanResurrection 契约更新：不等长 train 现为硬拒（pla.rs BATCH15
-    // 长度断言）——断链前"截断到 min 优雅处理"已演进为 fail-fast（截断
-    // 掩盖调用方数据构造错误）。
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        idx.train(&[1.0, 2.0, 3.0, 4.0, 5.0], &[0, 10, 20])
-    }));
-    assert!(r.is_err(), "不等长 train 应被拒绝（fail-fast）");
+    // Walden 契约（695f8c35）：train 容忍长度不匹配——按交集截断后下发
+    // PLA（walden 层截断使 pla.rs BATCH15 硬断言不达）。不 panic 即契约。
+    idx.train(&[1.0, 2.0, 3.0, 4.0, 5.0], &[0, 10, 20]);
 }
 
 /// positions 长度 > keys 长度 → train 截断到 min，不 panic
 #[test]
 fn walden_positions_longer_than_keys_truncates_gracefully() {
     let mut idx = WaldenIndex::new(8);
-    // 同上：不等长 train 硬拒（fail-fast）
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        idx.train(&[1.0, 2.0, 3.0], &[0, 10, 20, 30, 40])
-    }));
-    assert!(r.is_err(), "不等长 train 应被拒绝（fail-fast）");
+    // 同上：按交集截断（min(3,5)=3），不 panic
+    idx.train(&[1.0, 2.0, 3.0], &[0, 10, 20, 30, 40]);
 }
 
 /// 重复 train → 状态完全清理（exact_map/access_count/weighted_keys/clear）

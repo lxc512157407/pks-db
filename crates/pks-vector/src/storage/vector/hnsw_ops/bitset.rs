@@ -415,17 +415,22 @@ mod coverage_tests {
         assert_eq!(before, after, "幽灵邻居零副作用");
     }
 
-    /// random_level：几何分布有界 [0,16]
+    /// random_level：硬边界 [0,16] + 0 层必然出现
+    ///
+    /// §11.58 修正：原分布分位数断言（max_seen<=2 @ 2000 采样）理论翻车率
+    /// ~39%（P(≥3)=16⁻³，期望 0.49 次/2000）——且全局 static SEED 被其他
+    /// insert 测试消耗，采样窗口随运行漂移。只锁两个稳定不变量：
+    /// 硬上限 16 与 P(0)=15/16 的必然命中（2000 全非 0 概率 16⁻²⁰⁰⁰≈0）。
     #[test]
     fn random_level_bounded_geometric() {
         let h = idx();
-        let mut max_seen = 0;
+        let mut saw_zero = false;
         for _ in 0..2000 {
             let l = h.random_level();
-            assert!(l <= 16, "层级上限 16");
-            max_seen = max_seen.max(l);
+            assert!(l <= 16, "层级硬上限 16");
+            saw_zero |= l == 0;
         }
-        assert!(max_seen <= 2, "几何分布高阶层极少（2000 采样上限 2）");
+        assert!(saw_zero, "2000 采样必含 0 层（几何分布主体）");
     }
 
     /// alloc_node_id + remove：free_list 复用槽位；墓碑保留不清（幽灵邻居契约）
