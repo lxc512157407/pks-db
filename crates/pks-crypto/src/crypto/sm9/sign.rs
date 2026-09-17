@@ -387,7 +387,7 @@ mod sm9_sign_roundtrip_tests {
         let _ = keys;
         // batch_verify 是自由函数，messages 为切片数组，返回逐条 bool
         let msgs: Vec<&[u8]> = vec![b"batch msg"; ids.len()];
-        let results = batch_verify(&master.master_public, &ids, &msgs, &sigs);
+        let results = Sm9Signature::batch_verify(&master.master_public, &ids, &msgs, &sigs);
         assert!(results.len() == 3 && results.iter().all(|&ok| ok), "全有效批量验证通过: {results:?}");
     }
 }
