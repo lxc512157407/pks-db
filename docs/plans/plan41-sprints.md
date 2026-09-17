@@ -2054,3 +2054,7 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **shard_config_hook 全链路**：install_shard_config_hook（router + tempdir）→ apply ShardConfigChange（op=11, JSON 元组）→ 断言 router config 4→8 切换 + map 2 placements + shard_map.json 落盘存在。
 - 排障链教训（同函数陷阱再现）：`encode_compact_values` 在 **decoding.rs**（不在 encoding.rs）；StorageBackend trait 全 20+ 方法（别手写内联 mock，用 TestStorage）；`gen` 是 Rust 2024 保留字；hook 字段私有不可直读——端到端 apply 才是唯一正路。
 - 回归：pks-distributed lib **284/284 全绿**（279→284）。
+
+### §11.67 matview observer 泄漏清偿（2026-09-17 晚续三）
+
+**§11.63 matview 挂账"observer 泄漏面"正式清偿（475d506f）**：create_view 同名重建时 HashMap insert 直接覆盖旧 state，旧 observer_id 丢失 → observer 永久泄漏（还在监听源表往同一视图名更新， unregister 不可达）。修复 = insert 覆盖前先 `unregister_change_observer(old.observer_id)`（`views.insert()` 返回值的 Some(old) 分支）。测试断言从"泄漏现状登记"（unregistered=1）升级为"防泄漏契约"（重建时注销旧 id=1 + drop 后=2）。32/32 全绿。这是"测试是产品行为契约"的正向案例：原测试注释"泄漏面挂账待修"锁的是缺陷现状，修复后断言反映正确语义——非为过测试改测试。
