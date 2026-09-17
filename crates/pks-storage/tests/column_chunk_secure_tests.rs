@@ -10,13 +10,17 @@
 //!
 //! 测试策略：每个函数覆盖正常路径 + 边界 + 错误路径。
 //!
-//! provider_for_test 在 crypto-gm feature 关闭时返回 StorageError（fail-fast
-//! 非降级，selector.rs 设计），本文件大部分用例依赖它构造 Provider，故整文件
-//! feature 门控：无 crypto-gm 时空编译（先例：pks-crypto/tests/crypto_proptest.rs）。
-//! 免疫 baseline 全 target 跑动（如 cargo-mutants 漏 --lib 时）被打红。
-#![cfg(feature = "crypto-gm")]
+//! 双面运行（§11.48 审计修正：原文件级 cfg 曾把 10 个不依赖 provider 的
+//! 纯函数测试一并关闭，而 CI 无 pks-storage 的 crypto-gm 面 job，覆盖丢失）：
+//! - 依赖 provider_for_test 的用例逐个 `#[cfg(feature = "crypto-gm")]`——
+//!   provider_for_test 在该 feature 关闭时返回 StorageError（fail-fast 非
+//!   降级，selector.rs 设计），默认面跑必 panic。
+//! - 纯函数 / env 开关 / 无 provider 错误路径用例双面运行。
+//! - seal_if_enabled_no_provider_returns_error 移至独立文件：本文件的
+//!   full_roundtrip 会固化 PAX_PROVIDER 进程缓存，缓存命中时不查环境变量。
 
 use pks_storage::column_chunk_secure::*;
+#[cfg(feature = "crypto-gm")]
 use pks_bitcask::secure_record::provider_for_test;
 use serial_test::serial;
 
@@ -40,6 +44,7 @@ fn is_secure_wrong_magic_returns_false() {
 
 /// 正确 magic 且长度 >= 8 应返回 true。
 #[test]
+#[cfg(feature = "crypto-gm")]
 fn is_secure_correct_magic_returns_true() {
     let provider = provider_for_test([1u8; 16]).expect("创建 test provider 失败");
     let sealed = seal_column_chunk(provider.as_ref(), b"payload").expect("封装失败");
@@ -82,6 +87,7 @@ fn secure_pax_disabled_when_env_not_one() {
 
 /// 正常数据 seal→open 应还原原始字节。
 #[test]
+#[cfg(feature = "crypto-gm")]
 fn seal_open_roundtrip_normal_data() {
     let provider = provider_for_test([2u8; 16]).expect("创建 provider 失败");
     let raw = b"hello column chunk";
@@ -93,6 +99,7 @@ fn seal_open_roundtrip_normal_data() {
 
 /// 空数据 seal→open 应正确往返。
 #[test]
+#[cfg(feature = "crypto-gm")]
 fn seal_open_roundtrip_empty_data() {
     let provider = provider_for_test([3u8; 16]).expect("创建 provider 失败");
     let raw = b"";
@@ -104,6 +111,7 @@ fn seal_open_roundtrip_empty_data() {
 
 /// 二进制数据（含 0x00）seal→open 应正确往返。
 #[test]
+#[cfg(feature = "crypto-gm")]
 fn seal_open_roundtrip_binary_data() {
     let provider = provider_for_test([4u8; 16]).expect("创建 provider 失败");
     let raw: Vec<u8> = (0..=255).collect();
@@ -114,6 +122,7 @@ fn seal_open_roundtrip_binary_data() {
 
 /// seal 后的数据应包含 magic header "PKSC" 和扩展的长度。
 #[test]
+#[cfg(feature = "crypto-gm")]
 fn seal_produces_valid_format() {
     let provider = provider_for_test([5u8; 16]).expect("创建 provider 失败");
     let raw = b"test payload data";
@@ -137,6 +146,7 @@ fn open_non_secure_data_passthrough() {
 
 /// open 截断的 secure 数据（header 声明的 payload_len 超过实际长度）应返回错误。
 #[test]
+#[cfg(feature = "crypto-gm")]
 fn open_truncated_secure_data_returns_error() {
     let provider = provider_for_test([6u8; 16]).expect("创建 provider 失败");
     let raw = b"some data";
@@ -161,20 +171,10 @@ fn seal_if_enabled_disabled_returns_raw() {
     assert_eq!(result, raw);
 }
 
-/// 启用 secure_pax 但缺少 SecureRecord provider 时应返回错误。
-#[test]
-#[serial]
-fn seal_if_enabled_no_provider_returns_error() {
-    unsafe { std::env::set_var("PKSDB_SECURE_PAX", "1") };
-    unsafe { std::env::remove_var("PKSDB_SECURE_RECORD") };
-    let result = seal_column_chunk_if_enabled(b"data");
-    assert!(result.is_err(), "缺少 provider 应返回错误");
-    unsafe { std::env::remove_var("PKSDB_SECURE_PAX") };
-}
-
 /// 完整启用 secure_pax + secure_record + SM4 key 时应成功封装并解封。
 /// 覆盖 seal_column_chunk_if_enabled 和 open_column_chunk_if_secure 的启用路径。
 #[test]
+#[cfg(feature = "crypto-gm")]
 #[serial]
 fn seal_and_open_if_enabled_full_roundtrip() {
     // Arrange：配置完整环境（SM4 key = 16 字节十六进制 = 32 字符）
@@ -220,6 +220,7 @@ fn open_if_secure_non_secure_returns_none() {
 
 /// 截断的 secure 数据（payload_len 指向不存在的字节）应返回错误。
 #[test]
+#[cfg(feature = "crypto-gm")]
 fn open_if_secure_truncated_returns_error() {
     let provider = provider_for_test([7u8; 16]).expect("创建 provider 失败");
     let sealed = seal_column_chunk(provider.as_ref(), b"data").expect("封装失败");

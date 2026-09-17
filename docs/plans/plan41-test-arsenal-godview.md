@@ -393,6 +393,18 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **脚本教训**：前两轮 baseline 失败是因为手敲命令漏了 `-- --lib` 后缀（库脚本 `scripts/run-mutants-grad3.sh` 已带），导致跑全部测试 target 撞上 `crypto-gm` feature 关闭的 `column_chunk_secure_tests` panic。改用仓库标准脚本解决。
 
 **防复发三件套（当日落地）**：
-1. **仓库级配置兜底**：`.cargo/mutants.toml` 写 `additional_cargo_test_args = ["--lib"]`（字段名对标 cargo-mutants 27.1.0 src/config.rs，deny_unknown_fields——初版误用 `cargo_test_arg`/`timeout` 等 CLI 名全被拒）——手敲 cargo mutants 从此自动继承 `--lib`，与脚本的 `-- --lib` 叠加无害。
-2. **源码排雷**：`column_chunk_secure_tests.rs` 加 `#![cfg(feature = "crypto-gm")]` 文件门控（先例 crypto_proptest.rs 同款）——依赖 provider_for_test 的用例只在该 feature 下编译，默认面空壳 `0 tests`。即使将来有人真跑了全 target baseline 也不会再撞这颗雷。crypto-gm 面 17/18 过（1 败 = seal_if_enabled_no_provider_returns_error 环境依赖问题，原有非本次引入，挂观察）。
+1. **仓库级配置兜底**：`.cargo/mutants.toml` 写 `additional_cargo_test_args = ["--lib"]`（字段名对标 cargo-mutants 27.1.0 src/config.rs，deny_unknown_fields——初版误用 `cargo_test_arg`/`timeout` 等 CLI 名全被拒）——手敲 cargo mutants 从此自动继承 `--lib`，与脚本的 `-- --lib` 叠加无害。端到端实证：00:41 成功轮 baseline log 命令行 `cargo.exe test --verbose --package=pks-storage@0.9.2 --lib`（手敲无后缀，--lib 来自 config）。
+2. **源码排雷**：`column_chunk_secure_tests.rs` feature 门控——依赖 provider_for_test 的用例只在该 feature 下编译，默认面不再 panic。**审计修正（§11.49）**：首版文件级 `#![cfg]` 过度——把 10 个不依赖 provider 的纯函数测试一并关闭，而 CI 无 pks-storage 的 crypto-gm 面 job（workspace-tests.yml 只列 pks-bitcask/crypto/auth），覆盖悄然丢失。已改函数级：8 个 provider 依赖用例逐个 `#[cfg(feature = "crypto-gm")]`，纯函数/env 开关用例双面运行。
 3. **脚本头部警告**：run-mutants-grad3.sh 注释块补"防复发双保险"说明，指明手敲命令也应走脚本（三层 precheck + 统一 target + 报告归档）。
+
+### §11.49 上帝视角审计修正（2026-09-17）：首版三件套两处实锤缺陷
+
+**审计方法**：把 527d3bd3 当别人的 PR 审——列"声称的验证 vs 实际的验证"差距清单，逐条查证。
+
+**缺陷 1（覆盖丢失，已修）**：文件级 `#![cfg(feature = "crypto-gm")]` 把 18 个测试中的 10 个纯函数测试（is_column_chunk_secure 边界 / secure_pax_enabled env 三态 / passthrough / 无 provider 错误路径）也关了；CI 的 workspace-tests.yml 没有 pks-storage 的 crypto-gm 面 job，这 10 个测试从此无人执行。证据：023000 失败轮 baseline `10 passed; 8 failed`——10 个默认面本来绿。修正：函数级逐个门控 8 个 provider 依赖用例，默认面恢复 10 测试全绿。
+
+**缺陷 2（假绿测试，已修）**：`seal_if_enabled_no_provider_returns_error` 在 crypto-gm 面必败被当作"原有环境依赖问题挂观察"——审计发现根因是 **PAX_PROVIDER 进程级缓存固化**（column_chunk_secure.rs:35 fast path 不查环境变量，注释明示有意设计）：同文件 full_roundtrip 按字母序先跑成功构造 provider 写入静态缓存，no_provider 后跑时缓存命中直接返回 Some，断言必败。源码判定正确（生产配置不中途消失），测试设计错在同一进程内先成功再测失败。修正：移独立文件 column_chunk_secure_no_provider_tests.rs（集成测试每文件独立进程，天然隔离缓存），双面 1/1 绿。
+
+**修正后验证**：默认面 `--test column_chunk_secure_tests --test column_chunk_secure_no_provider_tests` = 9+1 全绿；crypto-gm 面 17+1 全绿（含首版"挂观察"的那颗）。
+
+**审计留痕的教训**：①"挂观察"必须有清单落点，口头挂=没挂；②文件级 cfg 前先数清楚门内门外各多少测试、CI 哪面跑它；③端到端验证失败（磁盘满）时降级为"读源码推断"要标注置信度差异，能用历史成功轮的 baseline log 补证就补（本次用 00:41 轮补上）。
