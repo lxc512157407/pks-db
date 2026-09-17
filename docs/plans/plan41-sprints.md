@@ -2396,3 +2396,10 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **vector/transql/inference.rs（+7，TranSQL+ 推理引擎首覆盖）**：四推理面——意图分类合法域（三值枚举）+分类计数入账/feedback_intent 在线学习闭环（**反馈不占推理计数语义锚**——只有 classify/rerank/judge/ensemble 四面递增）/judge_similarity 阈值四态（同向 cos=1 过 0.7 阈/正交拒/零向量判否防除零/反向拒）/rerank 降序保 id/ensemble_vote 全票居首+票数逐位锚（3/2/1）/intent_to_params 意图差异化参数/feedback_params 六字段参数簇闭环。
 
 **回归**：gpu 默认面 4/4、vector transql 21/21 模块级全绿。
+
+### §11.81 批 23 续：vector persist/search_extra（2026-09-18 清晨档续二）
+
+- **vector/persist.rs（+6，.pksv 持久化首覆盖）**：save/load 往返（向量+JSON 元数据逐条）/加载后搜索仍精确（最近邻 id 锚）/坏 magic 拒载/截断文件拒载/空 store 往返（dim 保留）/缺文件 IO 错。🔴-1 sync_all 落盘审计修复（b78f59c7）随行锚定。
+- **store/search_extra.rs（+6，多搜索形态首覆盖）**：暴力搜索精确+距离升序+空 store/近重复检测阈值双向（宽松 0.1 命中 id=0 距离≈0、极小 1e-9 不命中）/自适应搜索 topk 最近邻精确/元数据过滤搜索（filter 闭包排除语义）/PDX 空态。**教训**：构造测试数据先验唯一性——`i % dim` 独热构造在 i=0 与 i=4 撞同向量（0%4=4%4=0），最近邻断言 0 实得 4 翻车，改双维偏移构造。
+
+**回归**：vector 模块级（persist 6/search_extra 6）全绿。
