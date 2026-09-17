@@ -2288,3 +2288,13 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **gptuner.rs（+6，294 行首覆盖）**：经验模型——数据量四档分级（5K→ef=50、2M→ef 更大）/高维(>128) M 增大 50%/内存受限(<512MB) M 减半/RL 反馈闭环（好差观测均不 panic）/best_params 跟踪最近推荐/**initialized 仅 RL 启用路径置位**（语义锚：经验模型路径无 RL 状态）。
 
 **回归**：vector 域模块级全绿（watermark 7/q_learning 8/gptuner 29）。vector-search 门内运行。
+
+### §11.78 批 21：vector 域续三件 + self_learning 假象核验（2026-09-18 凌晨夜档续五）
+
+> self_learning/core.rs（438 行）核验为外部配套假象（core/ 目录 #[path] 外挂 22 测试）——矩阵扫描漏检 `mod core_tests;` 目录形态，从靶点剔除；query_plan/core_helpers 同理有内嵌。真缺口三件 +18。
+
+- **self_learning/workload.rs（+7，λ-Tune 首覆盖）**：五类工作负载分类（HighThroughput/HeavyFilter/LargeScale/Batch/Standard 全锚）/冷启动规则推荐带理由/同画像二次查询命中历史（reason 锚 "similar workload history"）/桶量化（dim÷32, k÷10）/滑窗驱逐后索引重建不损坏（max_history=5 压满 10 条）/SL4 Default ef_search>0 锚（0 值推荐被 compute_search_params 丢弃的坑）。
+- **crack_ivf/partitioning.rs（+5，裂开逻辑首覆盖）**：双簇数据查询触发裂开分区数增加/max_partitions 上限钳制/成员守恒（M47 mem::take 移动不丢——16 向量裂开后 len 不变+双簇代表点精确回查）/低于 split_threshold×2 不裂/裂开后 6 查询点局部性全精确。
+- **hnsw/pq.rs（+6，PQ 压缩首覆盖）**：启用门三态（m=0 拒/dim 不整除拒/正常启用——280 向量 4 簇 8 维训练）/样本 <256 不训练（静默降级锚）/编码长度=m/ADC 距离有限非负+自身编码 ≤ 任意码/坏输入拒绝（短 query/短 code）/pq_memory_savings>0/重排搜索 top-k 升序。
+
+**回归**：vector 域模块级全绿（workload 7/partitioning 5+既有 4/pq 6）。
