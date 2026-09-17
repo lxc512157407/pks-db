@@ -2280,3 +2280,11 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **sm4/gcm.rs（+7）**：坏 nonce 长度拒（11 字节/空）/空明文+AAD 仍认证（GHASH 只覆盖 AAD）+换 AAD 拒/跨块长度族 1..100 往返（密文等长 CTR 流密码锚）/密文与 tag 单 bit 翻转拒/nonce 演化密文变化+错误 nonce 解密拒/随机 nonce 封装往返+不重用。
 
 **批 19 终账**：crypto 五件 +45（sm3/hash +6、u256 +12、ec +8、fp +12、sm2/sign +7、gcm +7——实际六件），**pks-crypto lib（crypto-gm 门）783/783 全绿**（731→783）。教训集：Fp2 扩张 u²=−2 域约定先读源码注释；sign_deterministic 四参签名（keypair/msg/k/id）核对后调用。
+
+### §11.77 批 20：vector 域首攻三件（2026-09-18 凌晨夜档续四）
+
+- **vector/watermark.rs（+7，313 行首覆盖）**：HNSW 邻居排列编码水印闭环——嵌入后无损索引逐位验证置信度>0.99/错误数据置信度显著更低/查询频率烧透明节点（全节点 100 次查询超阈值→无透明节点嵌入失败）/stats 反映嵌入/跨实例状态文件恢复验证（M54 持久化）/capacity=4 截断锚。
+- **litune/q_learning.rs（+8，300 行首覆盖）**：Q 学习调优器——初始参数三键/双向钳位（超 max=500 与低于 min=10）/训练累计奖励+Q 表增长/epsilon 衰减到下限不穿底/**零延迟目标奖励有限（BugHunt-12 NaN 修复回归锚）**/warmup 填充/100 步训练后参数全在范围（动作不越界）/重要性排名非空。
+- **gptuner.rs（+6，294 行首覆盖）**：经验模型——数据量四档分级（5K→ef=50、2M→ef 更大）/高维(>128) M 增大 50%/内存受限(<512MB) M 减半/RL 反馈闭环（好差观测均不 panic）/best_params 跟踪最近推荐/**initialized 仅 RL 启用路径置位**（语义锚：经验模型路径无 RL 状态）。
+
+**回归**：vector 域模块级全绿（watermark 7/q_learning 8/gptuner 29）。vector-search 门内运行。
