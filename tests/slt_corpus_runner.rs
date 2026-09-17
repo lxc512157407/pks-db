@@ -213,13 +213,55 @@ impl AsyncDB for PksSltDb {
 
 /// serde_json 单元格 → SLT 文本协议：
 /// - null → `NULL`（SQLite 口径）
-/// - bool → `1`/`0`（SQLite 无布尔，pinned 语料按整数渲染）
+/// - bool → 按语料源分流（SLT_BOOL_STYLE）：`1`/`0`（默认，SQLite 无布尔，
+///   pinned 语料按整数渲染）/ `t`/`f`（PG regress pinned）/ `true`/`false`
+///   （DuckDB pinned）——同引擎真值，三源期望渲染口径不同
 /// - 整数 → 十进制；浮点 → SQLite %!.15g 仿真
+fn bool_style() -> BoolStyle {
+    match env_or("SLT_BOOL_STYLE", "01").as_str() {
+        "tf" => BoolStyle::Tf,
+        "truefalse" => BoolStyle::TrueFalse,
+        _ => BoolStyle::ZeroOne,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum BoolStyle {
+    /// 1/0（SQLite pinned 口径，默认）
+    ZeroOne,
+    /// t/f（PG regress pinned 口径）
+    Tf,
+    /// true/false（DuckDB pinned 口径）
+    TrueFalse,
+}
+
 fn json_cell(v: &serde_json::Value) -> String {
     use serde_json::Value;
     match v {
         Value::Null => "NULL".to_string(),
-        Value::Bool(b) => if *b { "1" } else { "0" }.to_string(),
+        Value::Bool(b) => match bool_style() {
+            BoolStyle::Tf => {
+                if *b {
+                    "t".to_string()
+                } else {
+                    "f".to_string()
+                }
+            }
+            BoolStyle::TrueFalse => {
+                if *b {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            BoolStyle::ZeroOne => {
+                if *b {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                }
+            }
+        },
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 i.to_string()
@@ -308,13 +350,23 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                 DataType::Boolean => {
                     use arrow_array::cast::as_boolean_array;
                     let arr = as_boolean_array(col.as_ref());
+                    let style = bool_style();
                     for i in 0..arr.len() {
                         let cell = if arr.is_null(i) {
                             "NULL".to_string()
-                        } else if arr.value(i) {
-                            "1".to_string()
                         } else {
-                            "0".to_string()
+                            let v = arr.value(i);
+                            match style {
+                                BoolStyle::Tf => {
+                                    if v { "t" } else { "f" }.to_string()
+                                }
+                                BoolStyle::TrueFalse => {
+                                    if v { "true" } else { "false" }.to_string()
+                                }
+                                BoolStyle::ZeroOne => {
+                                    if v { "1" } else { "0" }.to_string()
+                                }
+                            }
                         };
                         rows[base + i].push(cell);
                     }
