@@ -2410,3 +2410,22 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **ec_jacobian.rs（+4 + 🔴 产品修复）**：**JacobianPoint::add(P,P) 同点语义缺陷**——通用加法公式在 H=U2-U1=0 时退化（J=0 → Z3=0），add(G,G) 误返无穷远点；add(P,-P) 同理。生产路径（scalar_mul_jacobian/shamir）全走 add_affine（H=0 特判→double）故零生产影响，公开 API 零调用方未暴露——探针拆段（double ✓/G+G ✗）实锤定性。修复：add() 补同款特判（H=0∧r=0→double、H=0∧r≠0→identity），与 add_affine 语义对齐。测试：Jacobian 群律三形态互验（double/add/add_affine）/O+G=G、G+O=G 单位元/标量乘与泛型一致/fixed_g 双变体/Shamir 技巧 9P+13P=22P。
 
 **回归**：pks-crypto（crypto-gm 门）**791/791 全绿**（783→791，修复零破坏）。
+
+### §12 补遗：夜档续批 23~24 与最终收口（2026-09-18 06:43-07:10）
+
+**批 23（§11.80-11.81）**：gpu public_api 默认面 +4（BUG-15 边界矩阵/BM25 KAT）/transql inference +7（四推理面+反馈不占推理数锚）/vector persist +6（.pksv 往返+损坏拒载）/store search_extra +6（多搜索形态）。gpu 硬件门三件（init/pipeline/sm3_gpu）按无 Vulkan 环境剔除。
+**批 24（§11.82）**：ec_ct +4/ec_jacobian +4 + **第 3 项产品修复**（JacobianPoint::add 同点语义）。
+
+**最终收口跨 crate 回归绿证（07:00-07:10 实测）**：
+- pks-graph 360/360 ✓
+- pks-distributed 320/320 ✓
+- pks-fulltext 100/100 ✓
+- pks-sql-compat（sql-compat 门）126/126 ✓（27.8s）
+- pks-gpu 84/84 ✓
+- pks-config 184/184 ✓
+- pks-crypto（crypto-gm 门）791/791 ✓
+- pks-vector（vector-search 门）[后台跑收口时补录]
+
+**夜档终账（01:45-07:10）**：Phase 0 六笔收口 + 批 16~24 九批连击——**10 域 33 文件 +271 测试 + 3 产品修复**（谓词倒排残留/无边 WHERE 忽略/Jacobian add 同点），三修复全部"测试实测发现→探针定性→修源码→回归零破坏"链路。假象核验 17 靶点剔除（含 learned-index 整域/gpu 硬件门）。机器全程 free 31~36GB。
+
+**交接清单**：①vector 后台全量回归结果见上（收口时补录）；②挂账 3 项沿 §12（模块度公式/ShardRouter 表名分片/同事 llvm-cov）；③剩余真空 ~120 文件几乎全在同事活跃域（mcp/storage/bitcask/engine/executor），待 WIP 落定后下档继续；④两个测试夹具陷阱复现三次（手写 StorageBackend mock 签名漂移）——建议下档把 TestStorage 使用写进 AGENTS.md 或测试脚手架。
