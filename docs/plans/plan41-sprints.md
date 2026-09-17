@@ -2058,3 +2058,72 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 ### §11.67 matview observer 泄漏清偿（2026-09-17 晚续三）
 
 **§11.63 matview 挂账"observer 泄漏面"正式清偿（475d506f）**：create_view 同名重建时 HashMap insert 直接覆盖旧 state，旧 observer_id 丢失 → observer 永久泄漏（还在监听源表往同一视图名更新， unregister 不可达）。修复 = insert 覆盖前先 `unregister_change_observer(old.observer_id)`（`views.insert()` 返回值的 Some(old) 分支）。测试断言从"泄漏现状登记"（unregistered=1）升级为"防泄漏契约"（重建时注销旧 id=1 + drop 后=2）。32/32 全绿。这是"测试是产品行为契约"的正向案例：原测试注释"泄漏面挂账待修"锁的是缺陷现状，修复后断言反映正确语义——非为过测试改测试。
+
+### §11.66 批 9：幂等缓存/锁工具/编解码（2026-09-17 夜档）
+
+> llvm-cov workspace 期间见缝插针。
+
+- **pks-protocol idempotency_cache_tests.rs（+6，19/19）**：check_or_reserve 三态生命周期（Miss→Pending→Hit→Miss 循环）、remove_pending 只清 Pending 不清 Completed、IdempotencySentinelGuard RAII 语义（mark_cleaned 保留 vs drop 自动清理 + None 无操作不 panic）、insert 只缓存 success（error 响应走 Miss 路径）、finalize 二次覆盖以最后为准、invalidate 后回到 Miss。
+- **pks-common lock_util.rs（+5，零测试模块首覆盖）**：lock_or_recover 正常路径 + 中毒恢复（降级运行）、read_or_recover 中毒、write_or_recover 中毒、lock_err 统一错误映射（铁律 22）。
+- **pks-common pks_codec.rs（+6，零测试模块首覆盖）**：serialize/deserialize 结构体往返、varint 紧凑性（u32=5 单字节）、坏字节报错、deserialize_from_cursor 单值+消费字节数、流式连续读两值（saga journal 场景）、空输入报错。
+
+**批 9 教训**：lock_util 中毒锁构造需返回 Arc<RwLock<..>> 而非原始锁（Rust deref coercion 让 Arc 当 &Mutex 用）。
+
+### §11.67 批 10：AckLevel/字段安全/ZoneMap 三零测试模块（2026-09-17 夜档）
+
+> 23 个零测试文件盘点后首批消化（零测试文件清单：types/value_impl/pax_double_buffer/pax_parallel/zone_map/zset_view/config_holder/engine_config/table_handles/vector_persist/agent_memory/column_security_hook/diskann_ops/field_security/graph_query/graph_rag/hybrid_search/kg_ops/kg_reasoning/learning/utils/vector_search/tiered_rpc）。
+
+- **pks-common types.rs（+5）**：stricter 全组合矩阵（Majority 最严/Parallel 次/LeaderOnly 最宽）、needs_sync_fsync 三态、needs_majority_ack 三态、Default=Majority + DistanceMetric serde 往返。
+- **pks-executor field_security.rs（+8）**：mask_value 五类掩码（手机 138****5678/身份证 110101****1234/邮箱 u****@domain/通用首尾/短串全掩）+ 非字符串透传、from_table schema+请求层合并 + 未知表空策略、**NFC 规范化防 NFD 绕过**（"cafe\u{0301}" 命中 NFC "café" 的 hidden 标记——安全语义锁）、apply 三路（hidden→None/sensitive→掩码/普通→原值）。
+- **pks-storage zone_map.rs（+8）**：may_contain 闭区间端点/外剪枝、null_count 保守、NaN 保守（BUG-13）、浮点 epsilon（0.1+0.2 vs 0.3）、字符串字典序区间（含区间外双向）、Bool 跨家族保守、overlaps_range 矩阵 + NaN。
+
+**批 10 教训**：字典序断言笔误——azure 在 apple..orange 区间内（a<o），首版断言写成区间外且消息自相矛盾；区间端点先想清楚再写。
+
+### §11.68 批 11：零测试文件清单全清（2026-09-17 深夜档）
+
+> 23 个零测试文件盘点后两批清完（18 文件 +56；tiered_rpc/value_impl 已有外挂测试跳过，engine_config/table_handles/graph_query 等带 feature 门控）。
+
+**Batch A（storage/engine，+32）：**
+- **storage/pax_double_buffer.rs（+9）**：DirtyBitmap 单列/全列脏标记、dirty_columns 列表、write_count 递增、reset 清零、CheckpointPolicy default/embedded/server 三档、BufferState 相等。
+- **storage/pax_parallel.rs（+5）**：单线程阈值降级、空候选、available_parallelism ≥1、adaptive_threshold、BlockScan trait object。
+- **storage/zset_view.rs（+12）**：ZSet zero/from_iter/singleton/add_weight 累计/归零清理、neg/sub、positive_keys、integrate；ZSetView apply_change Insert/Delete 对消、snapshot。
+- **engine/config_holder.rs（+5）**：ArcSwap 快照语义——clone 共享热切换源（store 经 clone 互通 + 指针断言）、旧快照跨 store 稳定。
+- **engine/table_handles.rs（+1）**：未知表 None。
+
+**Batch B（executor/engine，+24）：**
+- **executor/hybrid_search.rs（+4，fulltext 门）**：RRF 双命中居首、空输入、top_k 截断、oversample 饱和。
+- **executor/utils.rs（+5）**：extract 单表/多表格式、$ 键排除、已知表名 Object 排除；has_compound_filters 四操作符。
+- **executor/column_security_hook.rs（+2）**：未认证零过滤、name 固定。
+- **executor/learning.rs（+1，vector-search 门）**：TransqlEngineState new/Default。
+- **executor/kg_ops.rs（+4，graph 门）**：BATCH12-🔴-8/BUG-19-422 校验——空表名/空 subject/predicate/object（含空字符串）全拒。
+- **executor/kg_reasoning.rs（+3）**：path_query 缺双参、transitive_closure 空参、kg_stats 未知图不 panic。
+- **executor/graph_query.rs（+3）**：缺 query_text ValidationError、未知图 error 响应（TableNotFound）、khop 缺参。
+- **executor/graph_rag.rs（+2）**：insert 缺 content 不静默、search 未知图不 panic。
+- **executor/diskann_ops.rs（+2，vector-search 门）**：空 vector 拒、无索引不 panic。
+- **executor/vector_search.rs（+2）**：缺 vector/缺 score_threshold 双拒。
+- **executor/agent_memory.rs（+2，ai-native 门）**：remember 缺 content 拒、observe 返回 subscription_id。
+- **engine/engine_config.rs（+3）**：revert_failed_fields 单字段回退/成功字段保留/复合成组回退（encryption+provider 对）。
+- **engine/vector_persist.rs（+2，vector-search 门）**：None 目录早退、空存储建目录 Ok。
+
+**批 11 教训**：executor 模块门控矩阵——graph 系（graph_query/graph_rag/kg_ops/kg_reasoning）、vector-search 系（diskann/vector_search/learning/engine vector_persist）、ai-native（agent_memory）、fulltext（hybrid_search）；过滤词带 `_tests` 后缀在部分 cargo 版本匹配不到（换模块名前缀过滤解决）。
+
+### §11.69 批 12：子目录深扫首批 8 文件（2026-09-17 夜档续）
+
+> 子目录级扫描出 205 零测试文件（顶层 23 个只是冰山一角），过滤外挂测试后真空 158 个，首批消化 8 个小纯文件 +44。
+
+- **common/columnar_types/i4_buffer.rs（+4）**：len/buf 往返、empty、len=0 与 packed 字节解耦语义。教训：from_packed 有 debug_assert(len ≤ buf.len()*2)，构造非法输入 debug 构建 panic——写测试前必须读前置不变式。
+- **common/storage_backend/nullmask.rs（+4）**：null_count 统计、bits 透出、extend 追加。
+- **common/protocol_types/response_warning.rs（+3）**：ambiguous_field 消息含字段名 + fields 含 "table.field" 限定名列表、result_truncated 含 limit、两类警告 code 区分。
+- **common/protocol_types/response_error.rs（+5）**：new/with_detail/with_suggestion(DsqpSuggestion 结构体)/Display "code: message" 格式/retryable 委托错误码。
+- **storage/field_index/bitmap.rs（+9）**：set/get 跨 word 边界、MAX_BITMAP_BITS 越界静默（#33）、count、and/or/not（尾字截断）、iter_set、word_count/is_empty。
+- **storage/pax_compress/types.rs（+6）**：CompressConfig default/disabled/embedded 三档锚点、CompressStats::from_results 空/混合 Some-None 计数与 best/avg ratio。
+- **storage/pax_incremental/stats.rs（+6）**：record_incremental 计数+io_saved=(1-dirty/total)*100、total=0 防除零、record_full 不动 dirty、record_merge 不计 checkpoint。
+- **vector/quake_adaptive/predictor.rs（+5，vector-search 门）**：空 predict→None、window_size 滚动淘汰（25 条后旧 5 条滚出）、**BugHunt-12 EWMA 权重反转回归锁**（最新数据最大权重，预测偏 >50）、check_prediction 重叠命中、accuracy 零分母保护。
+
+**批 12 教训**：①heredoc 中 Python raw string 处理 Rust `\u{0301}` 转义（改 Write 工具写文件）；②DsqpWarning/DsqpError 字段名先读结构体再写断言（fields 而非 message 含表名）；③error range loop 上限用 usize 非 f32；④debug_assert 前置不变式必须读源码。
+
+### §11.68 hunt7 绿样 + 采集观察账（2026-09-18 凌晨）
+
+**① bitcask hunt7（同事改动态下的行为观察轮）**：23:59 窗口空（覆盖率采集 23:36 收工，进程查空两次 12s 间隔确认 + 内存 33.6GB 过门）起跑 `cargo test -p pks-bitcask --lib -- --test-threads=2`。**952/952 全绿（0 failed / 3 ignored），2794.88s（46.6min），crashdumps=0（LocalDumps 陷阱未触发）**。定性：update.rs 仍在同事 WIP（72 脏文件）内，非干净基线——但连同白天两轮 workspace 采集（累计 ~3h、数千 case）零 dump，heisenbug 在当前树上连续未再现。样本账（§11.65 起）：hunt1-6 历史混合，hunt7 绿（WIP 态）。干净基线复跑等 update.rs 落定后补。
+
+**② 覆盖率采集观察（同事任务，仅记录）**：第一轮 21:32-23:36（143min）结束但 `F:/pks-cov-target/cov-ws.json` 未落盘（llvm-cov-target/ 仅 profraw 中间产物，末两个 profraw 时间戳 22:00/23:36）；00:14 同命令重启第二轮。两轮均无 json 输出——可能输出路径参数或中途异常，属同事域内待核事项，不动。
