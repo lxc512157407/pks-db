@@ -2387,3 +2387,12 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **挂账移交**：①模块度公式口径（community.rs expected 项有向计数偏保守，正值断言待 Louvain 完整实现）；②ShardRouter 表名分片语义（§11.72 沿挂）；③同事 llvm-cov 采集两轮无 json 输出（§11.68 沿挂，同事域）。
 
 **剩余真空盘点（下档参考）**：约 150+ 零测文件在同事活跃域（mcp 25/storage 67 大部/bitcask 59/engine 14/executor 15），须待 WIP 落定；干净域剩 mcp src 深层件/gpu 域 4 件/plugin-core 声明件（碎）。
+
+### §11.80 批 23：gpu/transql 深层（2026-09-18 清晨档续）
+
+> gpu 域核验：init.rs(323)/pipeline.rs(127)/sm3_gpu.rs(88) 三件全在 gpu feature 门下的 Vulkan 硬件路径（无 GPU 环境不可测真初始化）——按硬件依赖件剔除，只测默认面。
+
+- **gpu/public_api.rs（+4，默认面补真空）**：BUG-15 边界矩阵（dim=0/空 data/data 未对齐 dim 倍数拒——切片越界防护）/3-4-5 直角三角形 KAT/多行距离/BM25 空输入/单文档 BM25 KAT（公式手工核算 idf·tf·(k1+1)/(tf+k1·(1-b+b·len/avgdl))=2.857）/零向量自身距离。
+- **vector/transql/inference.rs（+7，TranSQL+ 推理引擎首覆盖）**：四推理面——意图分类合法域（三值枚举）+分类计数入账/feedback_intent 在线学习闭环（**反馈不占推理计数语义锚**——只有 classify/rerank/judge/ensemble 四面递增）/judge_similarity 阈值四态（同向 cos=1 过 0.7 阈/正交拒/零向量判否防除零/反向拒）/rerank 降序保 id/ensemble_vote 全票居首+票数逐位锚（3/2/1）/intent_to_params 意图差异化参数/feedback_params 六字段参数簇闭环。
+
+**回归**：gpu 默认面 4/4、vector transql 21/21 模块级全绿。
