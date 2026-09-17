@@ -193,3 +193,119 @@ pub fn build_degree_query_response(table: &str, result: &DegreeQueryResult) -> V
         "total_weight": result.total_weight,
     })
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 17：graph_stream/index.rs 首覆盖——GraphStreamIndex 双写架构：
+    //! GraphStore(CSR 精确结构) + HourglassSketch(近似权重)。
+
+    use super::*;
+
+    #[test]
+    fn add_edge_dual_write_structure_and_weight() {
+        let mut idx = GraphStreamIndex::with_default();
+        idx.add_edge("a", "b", 5);
+        idx.add_edge("a", "b", 3); // 重复边：sketch 累加权重
+
+        // 结构侧：node_count 精确（2 顶点）
+        assert_eq!(idx.node_count(), 2);
+        // 权重侧：sketch 累加
+        assert_eq!(idx.query_edge("a", "b").estimated_weight, 8);
+        // 边计数走 sketch（流式重复计数语义）
+        assert_eq!(idx.edge_count(), 2);
+    }
+
+    #[test]
+    fn query_degree_exact_structure_approx_weight() {
+        let mut idx = GraphStreamIndex::with_default();
+        idx.add_edge("a", "b", 10);
+        idx.add_edge("a", "c", 20);
+        idx.add_edge("d", "a", 5);
+
+        let deg = idx.query_degree("a");
+        // 度数走 CSR 精确：出 2 入 1
+        assert_eq!(deg.out_degree, 2);
+        assert_eq!(deg.in_degree, 1);
+        // 权重走 sketch：10+20+5=35
+        assert_eq!(deg.total_weight, 35);
+
+        // 未知节点兜底 sketch（全零）
+        let ghost = idx.query_degree("ghost");
+        assert_eq!(ghost.out_degree + ghost.in_degree + ghost.total_weight, 0);
+    }
+
+    #[test]
+    fn freeze_compact_no_degree_loss() {
+        let mut idx = GraphStreamIndex::with_default();
+        for i in 0..10 {
+            idx.add_edge(&format!("n{i}"), "hub", 1);
+        }
+        idx.freeze();
+        idx.add_edge("late", "hub", 1); // delta
+        let d = idx.query_degree("hub");
+        assert_eq!(d.in_degree, 11);
+        idx.compact();
+        let d = idx.query_degree("hub");
+        assert_eq!(d.in_degree, 11, "compact 后度数不丢");
+    }
+
+    #[test]
+    fn heavy_edges_via_sketch() {
+        let mut idx = GraphStreamIndex::new(HourglassConfig {
+            rows: 4, cols: 1024, heavy_rows: 2, heavy_cols: 64, heavy_threshold: 10,
+        });
+        idx.add_edge("x", "y", 50); // 过阈值
+        let heavies = idx.heavy_edges();
+        assert_eq!(heavies.len(), 1);
+        assert_eq!(heavies[0].weight, 50);
+    }
+
+    #[test]
+    fn top_nodes_via_sketch() {
+        let mut idx = GraphStreamIndex::with_default();
+        idx.add_edge("hot", "x", 100);
+        idx.add_edge("cold", "y", 1);
+        let top = idx.top_nodes(1);
+        assert!(!top.is_empty());
+        assert!(top[0].total_weight >= 100, "热点节点居首");
+    }
+
+    #[test]
+    fn store_ref_exposes_graph_structure() {
+        let mut idx = GraphStreamIndex::with_default();
+        idx.add_edge("a", "b", 1);
+        let store = idx.store();
+        assert_eq!(store.vertex_count(), 2);
+        assert_eq!(store.edge_count(), 1);
+        // 内部边标签固定 "stream"
+        let e = store.edge_endpoints(0).unwrap();
+        assert_eq!(e, (0, 1));
+        assert_eq!(store.edge_label(0), Some("stream"));
+    }
+
+    #[test]
+    fn response_builders_shape() {
+        let r = build_add_edge_response("t", "s", "d", 7);
+        assert_eq!(r["action"], "edge_added");
+        assert_eq!(r["table"], "t");
+        assert_eq!(r["src"], "s");
+        assert_eq!(r["dst"], "d");
+        assert_eq!(r["weight"], 7);
+
+        let eq = EdgeQueryResult {
+            src: "s".into(), dst: "d".into(),
+            estimated_weight: 9, is_heavy: true,
+        };
+        let r = build_edge_query_response("t", &eq);
+        assert_eq!(r["estimated_weight"], 9);
+        assert_eq!(r["is_heavy"], true);
+
+        let dq = DegreeQueryResult {
+            node: "n".into(), out_degree: 1, in_degree: 2, total_weight: 3,
+        };
+        let r = build_degree_query_response("t", &dq);
+        assert_eq!(r["out_degree"], 1);
+        assert_eq!(r["in_degree"], 2);
+        assert_eq!(r["total_weight"], 3);
+    }
+}
