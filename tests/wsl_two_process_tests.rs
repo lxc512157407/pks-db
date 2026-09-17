@@ -24,7 +24,12 @@
 //!
 //! 环境门控：WSL2 Ubuntu-22.04 + 仓内 cargo（缺失即 skip，不算失败——
 //! 与 psycopg/jdbc/go 三生态 E2E 同范式）。WSL 侧首次 build 较慢（独立
-//! target 目录 /tmp/pks-wsl-target，Linux 工具链），后续增量。
+//! target 目录 ~/pks-wsl-target，Linux 工具链），后续增量。
+//!
+//! 落位 home 不落 /tmp：WSL 末次会话退出后 distro 用户态终止重启
+//! （VM 不死、uptime 连续，2026-09-17 标记实验实锤），引导时 /tmp 被
+//! 清空——/tmp 存 target 会导致每次全量冷构建 350-370s，且测试中
+//! 空闲窗口（等健康探针/选主）足以触发清理毁掉 run 目录。
 //!
 //! 运行：cargo test --test wsl_two_process_tests --features distributed -- --test-threads=1
 
@@ -32,7 +37,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const DISTRO: &str = "Ubuntu-22.04";
-const WSL_TARGET: &str = "/tmp/pks-wsl-target";
+const WSL_TARGET: &str = "/root/pks-wsl-target";
+/// run 工作区（WAL/日志/pid）——同样落 home，理由同上
+const WSL_RUN_DIR: &str = "/root/pks-raft-wsl";
 /// Windows 侧看到的仓库路径 → WSL 侧路径（F:\datachain\pks-db → /mnt/f/...）
 const REPO_WIN: &str = r"F:\datachain\pks-db";
 
@@ -71,7 +78,7 @@ fn ensure_env_and_bin() -> Option<String> {
     // 2. 构建 raft-node（WSL 侧独立 target，不与 Windows 互扰）
     let repo = repo_wsl();
     let build_cmd = format!(
-        "cd {repo} && CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR={WSL_TARGET} \
+        "cd {repo} && mkdir -p {WSL_TARGET} && CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR={WSL_TARGET} \
          cargo build --bin raft-node --features distributed --quiet 2>&1 | tail -3"
     );
     let started = Instant::now();
@@ -95,28 +102,37 @@ struct NodeProc {
 
 impl NodeProc {
     fn wal_dir(&self, run_id: &str) -> String {
-        format!("/tmp/pks-raft-wsl/{run_id}/n{}", self.id)
+        format!("{WSL_RUN_DIR}/{run_id}/n{}", self.id)
     }
 
+    /// 启动 raft-node。会话内 sleep 等待节点过初始化：WSL 的 bash -lc 会话
+    /// 退出时，仍在初始化阶段的后台子进程会被终止（连重定向日志都来不及
+    /// 落盘）——runT7 实验实锤 sleep 4 后退出的进程可存活并监听端口。
     fn start(&self, bin: &str, run_id: &str, peers: &str) -> bool {
+        wsl_ok(&format!("mkdir -p {WSL_RUN_DIR}/{run_id}"));
         let cmd = format!(
-            "nohup {bin} --id {} --rpc-port {} --ctrl-port {} --wal-dir {} --peer '{}' \
-             > /tmp/pks-raft-wsl/{run_id}/n{}.log 2>&1 & echo $! > /tmp/pks-raft-wsl/{run_id}/n{}.pid",
-            self.id, self.rpc_port, self.ctrl_port, self.wal_dir(run_id), peers, self.id, self.id
+            "setsid {bin} --id {} --rpc-port {} --ctrl-port {} --wal-dir {} --peer '{}' \
+             > {WSL_RUN_DIR}/{run_id}/n{}.log 2>&1 < /dev/null & sleep 4",
+            self.id, self.rpc_port, self.ctrl_port, self.wal_dir(run_id), peers, self.id
         );
-        wsl_ok(&format!("mkdir -p /tmp/pks-raft-wsl/{run_id}")) && wsl_ok(&cmd)
+        wsl_ok(&cmd)
     }
 
+    /// 基于 run_id 特征查找 PID（bash -lc 下无法用 $!；命令行顺序 --id 在 --wal-dir 前）。
     fn pid_of(&self, run_id: &str) -> Option<u32> {
-        let out = wsl(&format!("cat /tmp/pks-raft-wsl/{run_id}/n{}.pid 2>/dev/null", self.id))?;
+        let out = wsl(&format!(
+            "pgrep -f 'raft-node --id {} .*{run_id}' 2>/dev/null | head -1",
+            self.id
+        ))?;
         out.trim().parse().ok()
     }
 
     fn alive(&self, run_id: &str) -> bool {
-        match self.pid_of(run_id) {
-            Some(pid) => wsl_ok(&format!("kill -0 {pid} 2>/dev/null")),
-            None => false,
-        }
+        // 基于 ctrl 端口监听判断（比 pid 文件更可靠）
+        wsl_ok(&format!(
+            "ss -tln 2>/dev/null | grep -q ':{} '",
+            self.ctrl_port
+        ))
     }
 
     /// 控制 HTTP（在 WSL 内 curl——绕开 Windows→WSL 端口代理的跨向不确定性）。
@@ -141,16 +157,14 @@ impl NodeProc {
         false
     }
 
+    /// 基于 run_id 特征 pkill（不依赖 PID 文件；命令行顺序 --id 在 --wal-dir 前）。
     fn kill9(&self, run_id: &str) -> bool {
-        match self.pid_of(run_id) {
-            Some(pid) => wsl_ok(&format!("kill -9 {pid}")),
-            None => false,
-        }
+        wsl_ok(&format!("pkill -9 -f 'raft-node --id {} .*{run_id}'", self.id))
     }
 
     fn log_tail(&self, run_id: &str) -> String {
         wsl(&format!(
-            "tail -15 /tmp/pks-raft-wsl/{run_id}/n{}.log 2>/dev/null",
+            "tail -15 {WSL_RUN_DIR}/{run_id}/n{}.log 2>/dev/null",
             self.id
         ))
         .unwrap_or_default()
@@ -186,9 +200,12 @@ fn two_process_election_and_replication() {
     let n1 = NodeProc { id: 1, rpc_port: 19101, ctrl_port: 19105, wal_tag: "n1" };
     let n2 = NodeProc { id: 2, rpc_port: 19103, ctrl_port: 19107, wal_tag: "n2" };
 
-    // 清残留（上次异常退出的同名进程）
+    // 清所有 raft-node 残留（忽略 run_id——panic 后残留进程 run_id 可能不同）
+    let _ = wsl_ok("pkill -9 -f 'raft-node' 2>/dev/null; true");
+
+    // 清本次目录
     let _ = wsl_ok(&format!(
-        "pkill -f 'raft-node.*{run_id}' 2>/dev/null; rm -rf /tmp/pks-raft-wsl/{run_id}; true"
+        "rm -rf {WSL_RUN_DIR}/{run_id} 2>/dev/null; true"
     ));
 
     let peers = format!("2:{}", n2.rpc_port);
@@ -232,7 +249,7 @@ fn killed_process_leader_survives() {
     let n2 = NodeProc { id: 2, rpc_port: 19113, ctrl_port: 19117, wal_tag: "n2" };
 
     let _ = wsl_ok(&format!(
-        "pkill -f 'raft-node.*{run_id}' 2>/dev/null; rm -rf /tmp/pks-raft-wsl/{run_id}; true"
+        "pkill -9 -f 'raft-node' 2>/dev/null; rm -rf {WSL_RUN_DIR}/{run_id}; true"
     ));
     let peers = format!("2:{}", n2.rpc_port);
     assert!(n1.start(&bin, &run_id, &peers));
@@ -273,7 +290,7 @@ fn killed_process_restart_recovers() {
     let n2 = NodeProc { id: 2, rpc_port: 19123, ctrl_port: 19127, wal_tag: "n2" };
 
     let _ = wsl_ok(&format!(
-        "pkill -f 'raft-node.*{run_id}' 2>/dev/null; rm -rf /tmp/pks-raft-wsl/{run_id}; true"
+        "pkill -9 -f 'raft-node' 2>/dev/null; rm -rf {WSL_RUN_DIR}/{run_id}; true"
     ));
     let peers = format!("2:{}", n2.rpc_port);
     assert!(n1.start(&bin, &run_id, &peers));
