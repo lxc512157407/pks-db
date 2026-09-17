@@ -96,7 +96,7 @@ mod tests {
 
         // 解码 base64 → Arrow IPC stream
         let bytes = base64::engine::general_purpose::STANDARD.decode(&b64).unwrap();
-        let mut reader = arrow_ipc::reader::StreamReader::try_new(bytes.as_slice()).unwrap();
+        let mut reader = arrow_ipc::reader::StreamReader::try_new(bytes.as_slice(), None).unwrap();
         let batch = reader.next().unwrap().unwrap();
 
         // 验证 schema 列名与类型
@@ -116,7 +116,7 @@ mod tests {
                         }
                         arrow_schema::DataType::Float64 => {
                             let arr = col.as_any().downcast_ref::<arrow_array::Float64Array>().unwrap();
-                            Value::Number(if arr.is_null(i) { 0.0.into() } else { serde_json::Number::from_f64(arr.value(i)).unwrap() })
+                            Value::Number(serde_json::Number::from_f64(if arr.is_null(i) { 0.0 } else { arr.value(i) }).expect("f64 非 NaN/inf 必可转 Number"))
                         }
                         arrow_schema::DataType::Boolean => {
                             let arr = col.as_any().downcast_ref::<arrow_array::BooleanArray>().unwrap();
