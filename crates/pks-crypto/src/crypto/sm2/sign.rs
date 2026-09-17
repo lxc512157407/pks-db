@@ -380,3 +380,92 @@ impl Sm2Signature {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 19：sm2/sign.rs 首覆盖——签名验签往返/确定性签名/序列化/篡改拒绝。
+
+    use super::*;
+    use crate::crypto::sm2::key::Sm2KeyPair;
+
+    #[test]
+    fn sign_verify_roundtrip() {
+        let kp = Sm2KeyPair::generate().unwrap();
+        let msg = b"plan41 batch19 sm2 sign roundtrip";
+        let sig = Sm2Signature::sign(&kp, msg).unwrap();
+        assert!(Sm2Signature::verify(&kp.public_key, msg, &sig), "正确签名验证通过");
+    }
+
+    #[test]
+    fn verify_rejects_tampered_message() {
+        let kp = Sm2KeyPair::generate().unwrap();
+        let sig = Sm2Signature::sign(&kp, b"original").unwrap();
+        assert!(!Sm2Signature::verify(&kp.public_key, b"tampered", &sig), "篡改消息拒绝");
+    }
+
+    #[test]
+    fn verify_rejects_wrong_key() {
+        let kp1 = Sm2KeyPair::generate().unwrap();
+        let kp2 = Sm2KeyPair::generate().unwrap();
+        let sig = Sm2Signature::sign(&kp1, b"msg").unwrap();
+        assert!(!Sm2Signature::verify(&kp2.public_key, b"msg", &sig), "他人公钥拒绝");
+    }
+
+    #[test]
+    fn sign_with_id_custom_id_changes_signature() {
+        let kp = Sm2KeyPair::generate().unwrap();
+        let msg = b"msg";
+        let sig_default = Sm2Signature::sign_with_id(&kp, msg, b"1234567812345678").unwrap();
+        assert!(Sm2Signature::verify_with_id(&kp.public_key, msg, &sig_default, b"1234567812345678"));
+        // 换 ID 验证失败（ID 参与 ZA 计算）
+        assert!(
+            !Sm2Signature::verify_with_id(&kp.public_key, msg, &sig_default, b"8888888888888888"),
+            "不同 ID 验证拒绝"
+        );
+    }
+
+    #[test]
+    fn deterministic_signature_same_input_same_output() {
+        let kp = Sm2KeyPair::generate().unwrap();
+        let msg = b"deterministic test";
+        let fixed_k = U256::new(0x1234567890abcdef, 42, 7, 0xfeedface);
+        let s1 = Sm2Signature::sign_deterministic(&kp, msg, &fixed_k, b"1234567812345678").unwrap();
+        let s2 = Sm2Signature::sign_deterministic(&kp, msg, &fixed_k, b"1234567812345678").unwrap();
+        assert_eq!(s1.to_bytes(), s2.to_bytes(), "RFC 6979 式确定性签名：同输入同输出");
+        assert!(Sm2Signature::verify(&kp.public_key, msg, &s1));
+    }
+
+    #[test]
+    fn signature_bytes_roundtrip() {
+        let kp = Sm2KeyPair::generate().unwrap();
+        let sig = Sm2Signature::sign(&kp, b"serial").unwrap();
+        let bytes = sig.to_bytes();
+        assert_eq!(bytes.len(), 64, "r||s 各 32 字节");
+        let back = Sm2Signature::from_bytes(&bytes).unwrap();
+        assert_eq!(back.to_bytes(), bytes, "序列化往返");
+        assert!(Sm2Signature::verify(&kp.public_key, b"serial", &back), "往返后仍可验证");
+    }
+
+    #[test]
+    fn batch_verify_cpu_matches_individual() {
+        let kps: Vec<Sm2KeyPair> = (0..4).map(|_| Sm2KeyPair::generate().unwrap()).collect();
+        let msgs: Vec<&[u8]> = vec![b"m0", b"m1", b"m2", b"m3"];
+        let sigs: Vec<Sm2Signature> = kps
+            .iter()
+            .zip(&msgs)
+            .map(|(kp, m)| Sm2Signature::sign(kp, m).unwrap())
+            .collect();
+        let pks: Vec<EcPoint> = kps.iter().map(|kp| kp.public_key).collect();
+        let results = Sm2Signature::batch_verify_signatures_cpu(&pks, &msgs, &sigs);
+        assert!(results.iter().all(|&r| r), "批量验证与逐个一致全过");
+
+        // 篡改一条 → 该条 false
+        let bad_pks: Vec<EcPoint> = {
+            let mut v = pks.clone();
+            v[1] = Sm2KeyPair::generate().unwrap().public_key;
+            v
+        };
+        let results = Sm2Signature::batch_verify_signatures_cpu(&bad_pks, &msgs, &sigs);
+        assert!(results[0] && !results[1] && results[2] && results[3], "仅篡改项失败");
+    }
+}
