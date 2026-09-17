@@ -381,3 +381,140 @@ fn read_varchar_str(data: &[u8], pos: &mut usize, ctx: &str) -> io::Result<Strin
 fn eof_err(ctx: &str) -> io::Error {
     io::Error::new(io::ErrorKind::UnexpectedEof, ctx)
 }
+
+#[cfg(test)]
+mod codec_value_tests {
+    //! 28 变体序列化往返（按列类型分族）+ 归一化语义钉死 + 截断容错。
+    //! 契约前提：ColumnBlock::from_values 做列内类型归一化（TypedColumn
+    //! from_values.rs 规则），异质变体不共享一个 block——混型语义单独钉。
+    use super::*;
+    use crate::columnar_store::ColumnBlock;
+    use pks_common::column_value::ColumnValue as Cv;
+
+    /// 单族往返辅助：同类型值成一列，逐值相等。
+    fn rt(values: Vec<Cv>) {
+        let block = ColumnBlock::from_values(values.clone());
+        let bytes = serialize_column(&block);
+        let decoded = deserialize_column(&bytes).expect("decode fail");
+        assert_eq!(decoded.len(), values.len(), "往返行数一致");
+        for (i, (s, d)) in values.iter().zip(decoded.iter()).enumerate() {
+            assert_eq!(s, d, "row #{i}: {s:?} -> {d:?}");
+        }
+    }
+
+    /// 整数有符号族往返（I4/I8/I16/I32/I64 各自成列保原宽度）。
+    #[test]
+    fn roundtrip_signed_int_families() {
+        rt(vec![Cv::I4(-8), Cv::I4(7), Cv::I4(0)]);
+        rt(vec![Cv::I8(-128), Cv::I8(127)]);
+        rt(vec![Cv::I16(-32768), Cv::I16(32767)]);
+        rt(vec![Cv::I32(i32::MIN), Cv::I32(i32::MAX)]);
+        rt(vec![Cv::I64(i64::MIN), Cv::I64(0), Cv::I64(i64::MAX)]);
+    }
+
+    /// 无符号 + 浮点族往返。
+    #[test]
+    fn roundtrip_unsigned_and_float_families() {
+        rt(vec![Cv::U8(0), Cv::U8(255)]);
+        rt(vec![Cv::U16(65535)]);
+        rt(vec![Cv::U32(u32::MAX)]);
+        rt(vec![Cv::U64(u64::MAX)]);
+        rt(vec![Cv::F32(-2.5), Cv::F32(3.5)]);
+        rt(vec![Cv::F64(f64::MIN), Cv::F64(0.0), Cv::F64(f64::MAX)]);
+    }
+
+    /// 时间/布尔/字符串/二进制族往返。
+    #[test]
+    fn roundtrip_time_bool_str_bytes_families() {
+        rt(vec![Cv::Date(0), Cv::Date(19000), Cv::Date(i32::MAX)]);
+        rt(vec![Cv::Time(1), Cv::Time(86_399_999_999_999)]);
+        rt(vec![Cv::Timestamp(1_700_000_000_000_000), Cv::Timestamp(0)]);
+        rt(vec![Cv::Bool(true), Cv::Bool(false)]);
+        rt(vec![Cv::Str(String::new()), Cv::Str("hello".into()), Cv::Str("你好🎉".into())]);
+        rt(vec![Cv::Bytes(vec![]), Cv::Bytes(vec![1, 2, 3, 255])]);
+        rt(vec![Cv::Json(br#"{"k":1}"#.to_vec())]);
+    }
+
+    /// 标识符/网络/几何定长族往返（各自成列；Decimal128 读回 scale=0 占位，
+    /// scale 权威在 schema——R1 语义实锤同款）。
+    #[test]
+    fn roundtrip_id_net_geo_families() {
+        rt(vec![Cv::Uuid(0x12345678_9abc_def0_1111_2222_3333_4444)]);
+        rt(vec![Cv::IPv4(0xC0A80101), Cv::IPv4(0)]);
+        rt(vec![Cv::IPv6(u128::MAX)]);
+        rt(vec![Cv::MacAddr(0x0011_2233_4455)]);
+        rt(vec![Cv::Point(116.397128, 39.916527), Cv::Point(0.0, 0.0)]);
+        rt(vec![Cv::Rect(0.0, 0.0, 100.5, 200.25)]);
+        // Decimal128：i128 本体往返，scale 占位 0
+        let block = ColumnBlock::from_values(vec![Cv::Decimal128(-12345678901234567890123456789, 8)]);
+        let decoded = deserialize_column(&serialize_column(&block)).unwrap();
+        assert_eq!(decoded[0], Cv::Decimal128(-12345678901234567890123456789, 0));
+    }
+
+    /// 变长语义标记归一化：Xml 物理归一到 Str、Wkb 归一到 Bytes（往返后变体改变，
+    /// 值内容保留——detect_target_type 的显式规则）。
+    #[test]
+    fn xml_wkb_normalize_to_str_bytes() {
+        let block = ColumnBlock::from_values(vec![Cv::Xml("<a><b/></a>".into())]);
+        let decoded = deserialize_column(&serialize_column(&block)).unwrap();
+        assert_eq!(decoded[0], Cv::Str("<a><b/></a>".into()), "Xml 往返归一为 Str");
+
+        let wkb = vec![0x01u8, 0x01, 0x00, 0x00, 0x00];
+        let block = ColumnBlock::from_values(vec![Cv::Wkb(wkb.clone())]);
+        let decoded = deserialize_column(&serialize_column(&block)).unwrap();
+        assert_eq!(decoded[0], Cv::Bytes(wkb), "Wkb 往返归一为 Bytes");
+    }
+
+    /// 归一化语义钉死（from_values.rs 写入时提升规则）：
+    /// 纯数字字符串 parse 成数值；异质列提升 Str（保底不丢数据）。
+    #[test]
+    fn normalization_pins() {
+        // Str("123") 单列 → I64
+        let block = ColumnBlock::from_values(vec![Cv::Str("123".into()), Cv::Str("-45".into())]);
+        let d = deserialize_column(&serialize_column(&block)).unwrap();
+        assert_eq!(d, vec![Cv::I64(123), Cv::I64(-45)], "数字字符串列 parse 为 I64");
+        // I64 + 非数字 Str 混列 → 整列提升 Str
+        let block = ColumnBlock::from_values(vec![Cv::I64(1), Cv::Str("x".into())]);
+        let d = deserialize_column(&serialize_column(&block)).unwrap();
+        assert_eq!(d, vec![Cv::Str("1".into()), Cv::Str("x".into())], "混型列提升 Str");
+        // 窄整数字宽 widen：I8 + I64 → I64
+        let block = ColumnBlock::from_values(vec![Cv::I8(-1), Cv::I64(2)]);
+        let d = deserialize_column(&serialize_column(&block)).unwrap();
+        assert_eq!(d, vec![Cv::I64(-1), Cv::I64(2)], "I8+I64 混列 widen 到 I64");
+    }
+
+    /// 空列往返。
+    #[test]
+    fn roundtrip_empty_column() {
+        let block = ColumnBlock::from_values(vec![]);
+        let bytes = serialize_column(&block);
+        let decoded = deserialize_column(&bytes).expect("decode fail");
+        assert!(decoded.is_empty());
+    }
+
+    /// Null 穿透（null_bitmap 语义，往返保持 Null）。
+    #[test]
+    fn roundtrip_nulls_interleaved() {
+        rt(vec![Cv::Null, Cv::I64(1), Cv::Null, Cv::I64(2), Cv::Null]);
+        rt(vec![Cv::Null, Cv::Str("a".into()), Cv::Null]);
+    }
+
+    /// 截断容错：I64 半截 payload → UnexpectedEof（不 panic）。
+    #[test]
+    fn truncated_i64_payload_err() {
+        let block = ColumnBlock::from_values(vec![Cv::I64(42)]);
+        let bytes = serialize_column(&block);
+        let truncated = &bytes[..5]; // tag(1) + 4 字节（不足 8）
+        let err = deserialize_column(truncated).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    /// 截断容错：字符串长度声明超出 payload → Err。
+    #[test]
+    fn truncated_str_len_exceeds_payload_err() {
+        let block = ColumnBlock::from_values(vec![Cv::Str("abcdef".into())]);
+        let bytes = serialize_column(&block);
+        let truncated = &bytes[..1 + 4 + 2]; // tag + len 头 + 2 字节数据
+        assert!(deserialize_column(truncated).is_err());
+    }
+}

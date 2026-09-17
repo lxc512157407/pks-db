@@ -262,6 +262,96 @@ mod tests {
 
     /// 锁定默认 feature 下全部变体的错误码唯一性与格式。
     /// （datafusion-integration 门控变体的码在 i18n S4 CI 门禁中全覆盖。）
+    /// DuplicateKey 错误码契约（此前唯一性矩阵漏列该变体）：
+    /// 码 = PKS-VALIDATION-0003，与 ValidationError(0001)/InvalidFilter(0002) 不同码。
+    #[test]
+    fn duplicate_key_has_distinct_code() {
+        assert_eq!(PksError::DuplicateKey("k".into()).code(), "PKS-VALIDATION-0003");
+        assert_ne!(
+            PksError::DuplicateKey("k".into()).code(),
+            PksError::ValidationError("k".into()).code()
+        );
+        assert_ne!(
+            PksError::DuplicateKey("k".into()).code(),
+            PksError::InvalidFilter("k".into()).code()
+        );
+    }
+
+    /// is_transient 瞬态矩阵（true 侧）：IO/容量/事务/存储/引擎/Internal/
+    /// 序列化/加密/插件——重试可能成功，幂等缓存不得缓存其错误响应。
+    #[test]
+    fn is_transient_true_variants() {
+        let transient: Vec<PksError> = vec![
+            PksError::IoError("disk".into()),
+            PksError::Io(std::io::Error::other("x")),
+            PksError::IoContext { context: "ctx".into(), source: std::io::Error::other("y") },
+            PksError::CapacityExceeded("full".into()),
+            PksError::TransactionError("conflict".into()),
+            PksError::StorageError("jitter".into()),
+            PksError::DatabaseError("db".into()),
+            PksError::Internal("misc".into()),
+            PksError::BitcaskEngine(Box::new(std::io::Error::other("engine"))),
+            PksError::PluginError("plugin".into()),
+            PksError::JsonError("bad json".into()),
+            PksError::Json(serde_json::from_str::<i32>("\"x\"").unwrap_err()),
+            PksError::Postcard(postcard::from_bytes::<u32>(&[]).unwrap_err()),
+            PksError::CryptoError("mac".into()),
+        ];
+        for e in &transient {
+            assert!(e.is_transient(), "{:?} 应为瞬态", e);
+        }
+    }
+
+    /// is_transient 确定性矩阵（false 侧）：请求校验/缺表缺字段/类型不匹配/
+    /// 权限/配置/NotImplemented——重试一万次结果相同，幂等缓存可缓存错误响应。
+    #[test]
+    fn is_transient_false_variants() {
+        let deterministic: Vec<PksError> = vec![
+            PksError::InvalidOperation("op".into()),
+            PksError::ValidationError("bad".into()),
+            PksError::DuplicateKey("dup".into()),
+            PksError::InvalidFilter("filter".into()),
+            PksError::ConfigError("cfg".into()),
+            PksError::ConfigParse(toml::from_str::<toml::Table>("a = =").unwrap_err()),
+            PksError::ConfigSerialize(toml::to_string(&toml::Value::Float(f64::NAN)).unwrap_err()),
+            PksError::TableNotFound("t".into()),
+            PksError::FieldNotFound("f".into()),
+            PksError::TableDefinitionError("def".into()),
+            PksError::TypeMismatch { field: "f".into(), expected: "i64".into(), actual: "str".into() },
+            PksError::PermissionDenied("denied".into()),
+            PksError::NotImplemented("todo".into()),
+        ];
+        for e in &deterministic {
+            assert!(!e.is_transient(), "{:?} 应为确定性（可缓存错误）", e);
+        }
+    }
+
+    /// 铁律 19：包装型变体保留 source 链（Io/IoContext/BitcaskEngine）。
+    #[test]
+    fn wrapped_variants_preserve_source_chain() {
+        use std::error::Error as _;
+
+        let io = PksError::Io(std::io::Error::other("root"));
+        assert!(io.source().is_some(), "Io 保留 source");
+
+        let ctx = PksError::IoContext {
+            context: "write wal".into(),
+            source: std::io::Error::other("root"),
+        };
+        assert!(ctx.source().is_some(), "IoContext 保留 source");
+        assert!(
+            ctx.to_string().contains("write wal"),
+            "IoContext Display 含 context: {ctx}"
+        );
+
+        let eng = PksError::BitcaskEngine(Box::new(std::io::Error::other("engine root")));
+        assert!(eng.source().is_some(), "BitcaskEngine 保留 source");
+
+        // 纯 String 叶子变体无 source（叶子错误语义）
+        let leaf = PksError::StorageError("leaf".into());
+        assert!(leaf.source().is_none(), "String 叶子变体无 source");
+    }
+
     #[test]
     fn error_codes_are_unique_and_prefixed() {
         let io_err = std::io::Error::new(std::io::ErrorKind::Other, "test");

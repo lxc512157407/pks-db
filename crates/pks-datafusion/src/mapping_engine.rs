@@ -1251,7 +1251,11 @@ fn row_to_template(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datafusion::arrow::datatypes::Schema;
+    use datafusion::arrow::array::{
+        AsArray as _, BooleanArray, Float64Array, Int32Array, Int64Array, StringArray,
+        TimestampSecondArray,
+    };
+    use datafusion::arrow::datatypes::{Float64Type, Int32Type, Int64Type, Schema};
     use std::sync::Arc;
 
     // --- normalize_name ---
@@ -1900,5 +1904,287 @@ mod tests {
         assert_eq!(out2[0].num_rows(), 1);
         let name_col2 = out2[0].column(1).as_string::<i32>();
         assert_eq!(name_col2.value(0), "charl"); // Truncate(5) → "charl"
+    }
+
+    // ===== 缺口测试：transform 执行面 =====
+
+    /// ParseInt：解析失败 → null（不抛错，保留行但值为 null）
+    #[test]
+    fn transform_parse_int_failure_yields_null() {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Utf8, true)]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(StringArray::from(vec![
+                Some("123"),
+                Some("abc"),     // 解析失败 → null
+                Some("456"),
+                Some(""),       // 空串解析失败 → null
+                None,           // 原本 null
+            ]))],
+        )
+        .unwrap();
+
+        let mappings = vec![FieldMapping {
+            source_field: "v".into(),
+            target_field: "v".into(),
+            source_type: "Utf8".into(),
+            target_type: FieldType::I64,
+            transform: TransformRule::ParseInt,
+            risk: None,
+        }];
+        let target_schema = build_target_schema(&mappings);
+        let out = apply_mapping_with_defaults(&[batch], &mappings, target_schema).unwrap();
+        let col = out[0].column(0).as_primitive::<Int64Type>();
+
+        assert_eq!(col.value(0), 123);
+        assert!(col.is_null(1)); // "abc" → null
+        assert_eq!(col.value(2), 456);
+        assert!(col.is_null(3)); // "" → null
+        assert!(col.is_null(4)); // 原 null
+    }
+
+    /// ToMillis：Timestamp(Second) → Int64（秒转毫秒）
+    #[test]
+    fn transform_to_millis() {
+        let schema = Arc::new(Schema::new(vec![Field::new("ts", DataType::Timestamp(TimeUnit::Second, None), true)]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(TimestampSecondArray::from(vec![
+                Some(1700000000),  // 2023-11-14 22:13:20
+                None,
+            ]))],
+        )
+        .unwrap();
+
+        let mappings = vec![FieldMapping {
+            source_field: "ts".into(),
+            target_field: "ts_ms".into(),
+            source_type: "Timestamp(Second)".into(),
+            target_type: FieldType::I64,
+            transform: TransformRule::ToMillis,
+            risk: None,
+        }];
+        let target_schema = build_target_schema(&mappings);
+        let out = apply_mapping_with_defaults(&[batch], &mappings, target_schema).unwrap();
+        let col = out[0].column(0).as_primitive::<Int64Type>();
+
+        assert_eq!(col.value(0), 1700000000 * 1000);
+        assert!(col.is_null(1));
+    }
+
+    /// Round：Float64 四舍五入到指定小数位
+    #[test]
+    fn transform_round() {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Float64, true)]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(Float64Array::from(vec![
+                Some(3.1415926),
+                Some(2.999),
+                Some(-1.456),
+                None,
+            ]))],
+        )
+        .unwrap();
+
+        let mappings = vec![FieldMapping {
+            source_field: "v".into(),
+            target_field: "v".into(),
+            source_type: "Float64".into(),
+            target_type: FieldType::F64,
+            transform: TransformRule::Round(2),
+            risk: None,
+        }];
+        let target_schema = build_target_schema(&mappings);
+        let out = apply_mapping_with_defaults(&[batch], &mappings, target_schema).unwrap();
+        let col = out[0].column(0).as_primitive::<Float64Type>();
+
+        assert!((col.value(0) - 3.14).abs() < 1e-6);
+        assert!((col.value(1) - 3.0).abs() < 1e-6);
+        assert!((col.value(2) - (-1.46)).abs() < 1e-6);
+        assert!(col.is_null(3));
+    }
+
+    /// Truncate：按字符截断（非字节，中文按字符计量）
+    #[test]
+    fn transform_truncate_chinese_by_char() {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Utf8, true)]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(StringArray::from(vec![
+                Some("你好世界"),     // 4 字符
+                Some("AB"),           // 2 字符
+                Some("这是一个测试"), // 5 字符
+            ]))],
+        )
+        .unwrap();
+
+        let mappings = vec![FieldMapping {
+            source_field: "v".into(),
+            target_field: "v".into(),
+            source_type: "Utf8".into(),
+            target_type: FieldType::String,
+            transform: TransformRule::Truncate(3),
+            risk: None,
+        }];
+        let target_schema = build_target_schema(&mappings);
+        let out = apply_mapping_with_defaults(&[batch], &mappings, target_schema).unwrap();
+        let col = out[0].column(0).as_string::<i32>();
+
+        assert_eq!(col.value(0), "你好世");       // 截前 3 字符
+        assert_eq!(col.value(1), "AB");           // 不超过，不截断
+        assert_eq!(col.value(2), "这是一");        // 截前 3 字符
+    }
+
+    // ===== 缺口测试：fill_default 类型矩阵 =====
+
+    /// fill_default：Int64 → null 填充默认值
+    #[test]
+    fn fill_default_int64() {
+        let arr: Arc<dyn Array> = Arc::new(Int64Array::from(vec![Some(1), None, Some(3)]));
+        let filled = fill_default(&arr, &serde_json::json!(42));
+
+        let col = filled.as_primitive::<Int64Type>();
+        assert_eq!(col.value(0), 1);
+        assert_eq!(col.value(1), 42); // null 被填充
+        assert_eq!(col.value(2), 3);
+    }
+
+    /// fill_default：Float64 → null 填充默认值
+    #[test]
+    fn fill_default_float64() {
+        let arr: Arc<dyn Array> = Arc::new(Float64Array::from(vec![Some(1.5), None, Some(3.5)]));
+        let filled = fill_default(&arr, &serde_json::json!(2.5));
+
+        let col = filled.as_primitive::<Float64Type>();
+        assert!((col.value(0) - 1.5).abs() < 1e-6);
+        assert!((col.value(1) - 2.5).abs() < 1e-6);
+        assert!((col.value(2) - 3.5).abs() < 1e-6);
+    }
+
+    /// fill_default：Utf8 → null 填充默认值
+    #[test]
+    fn fill_default_utf8() {
+        let arr: Arc<dyn Array> = Arc::new(StringArray::from(vec![Some("a"), None, Some("c")]));
+        let filled = fill_default(&arr, &serde_json::json!("b"));
+
+        let col = filled.as_string::<i32>();
+        assert_eq!(col.value(0), "a");
+        assert_eq!(col.value(1), "b");
+        assert_eq!(col.value(2), "c");
+    }
+
+    /// fill_default：Boolean → null 填充默认值
+    #[test]
+    fn fill_default_boolean() {
+        let arr: Arc<dyn Array> = Arc::new(BooleanArray::from(vec![Some(true), None, Some(false)]));
+        let filled = fill_default(&arr, &serde_json::json!(true));
+
+        let col = filled.as_boolean();
+        assert_eq!(col.value(0), true);
+        assert_eq!(col.value(1), true);
+        assert_eq!(col.value(2), false);
+    }
+
+    /// fill_default：类型不符时回退（json 是字符串但目标是 Int64 → 默认为 0）
+    #[test]
+    fn fill_default_type_mismatch_fallback() {
+        let arr: Arc<dyn Array> = Arc::new(Int64Array::from(vec![Some(1), None]));
+        let filled = fill_default(&arr, &serde_json::json!("not_a_number"));
+
+        let col = filled.as_primitive::<Int64Type>();
+        assert_eq!(col.value(0), 1);
+        assert_eq!(col.value(1), 0); // 解析失败默认为 0
+    }
+
+    /// fill_default：不支持的类型透传（不做填充）
+    #[test]
+    fn fill_default_unsupported_type_passthrough() {
+        let arr: Arc<dyn Array> = Arc::new(Int32Array::from(vec![1, 2, 3]));
+        let filled = fill_default(&arr, &serde_json::json!(0));
+
+        // Int32 不在支持列表，应透传原数组
+        assert_eq!(filled.as_primitive::<Int32Type>().value(0), 1);
+        assert_eq!(filled.as_primitive::<Int32Type>().value(1), 2);
+        assert_eq!(filled.as_primitive::<Int32Type>().value(2), 3);
+    }
+
+    // ===== 缺口测试：sample_column_max_lengths 中文字符计量 =====
+
+    /// sample_column_max_lengths：中文字符按字符计数（不按字节）
+    #[test]
+    fn sample_column_max_lengths_chinese_chars() {
+        let schema = Arc::new(Schema::new(vec![Field::new("name", DataType::Utf8, true)]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(StringArray::from(vec![
+                Some("你好"),             // 2 字符
+                Some("世界"),             // 2 字符
+                Some("北京"),             // 2 字符
+                Some("上海"),             // 2 字符
+                Some("你好世界"),        // 4 字符
+            ]))],
+        )
+        .unwrap();
+
+        let schema_ref = batch.schema();
+        let max_lens = sample_column_max_lengths(&[batch], &schema_ref);
+        assert_eq!(max_lens.get("name"), Some(&4), "中文字符应按字符计量，非字节");
+    }
+
+    /// sample_column_max_lengths：混排中英文字符数
+    #[test]
+    fn sample_column_max_lengths_mixed_chars() {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Utf8, true)]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(StringArray::from(vec![
+                Some("Hello"),        // 5 字符
+                Some("你好"),          // 2 字符
+                Some("Hello你好"),   // 7 字符
+            ]))],
+        )
+        .unwrap();
+
+        let schema_ref = batch.schema();
+        let max_lens = sample_column_max_lengths(&[batch], &schema_ref);
+        assert_eq!(max_lens.get("v"), Some(&7));
+    }
+
+    // ===== 缺口测试：is_table_missing 三形态 =====
+
+    /// is_table_missing：TableNotFound 形态
+    #[test]
+    fn is_table_missing_table_not_found() {
+        let err = crate::error::PksError::TableNotFound("t".into());
+        assert!(is_table_missing(&err));
+    }
+
+    /// is_table_missing：StorageError "namespace not found" 形态（bitcask 路径）
+    #[test]
+    fn is_table_missing_namespace_not_found() {
+        let err = crate::error::PksError::StorageError("namespace not found: my_ns".into());
+        assert!(is_table_missing(&err));
+    }
+
+    /// is_table_missing：StorageError "table X not found" 形态（PaxBackend do_scan）
+    #[test]
+    fn is_table_missing_table_not_found_storage_error() {
+        let err = crate::error::PksError::StorageError("table t not found".into());
+        assert!(is_table_missing(&err));
+    }
+
+    /// is_table_missing：StorageError 其他错误（非表缺失）→ false
+    #[test]
+    fn is_table_missing_other_storage_error() {
+        let err = crate::error::PksError::StorageError("disk full".into());
+        assert!(!is_table_missing(&err));
+    }
+
+    /// is_table_missing：ValidationError（非表缺失）→ false
+    #[test]
+    fn is_table_missing_validation_error() {
+        let err = crate::error::PksError::ValidationError("invalid query".into());
+        assert!(!is_table_missing(&err));
     }
 }
