@@ -298,3 +298,112 @@ impl LiTuneOptimizer {
         self.dot_selector.ranked_params()
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 20：litune/q_learning.rs 首覆盖——Q 学习调优器训练闭环。
+
+    use super::*;
+    use super::super::core::{QueryObservation, TunableParam};
+
+    fn obs(latency_us: f32, recall: f32) -> QueryObservation {
+        QueryObservation { latency_us, recall, query_count: 10 }
+    }
+
+    #[test]
+    fn initial_params_defaults() {
+        let opt = LiTuneOptimizer::new(LiTuneConfig::default());
+        assert_eq!(opt.get_param(TunableParam::EfSearch), 100);
+        assert_eq!(opt.get_param(TunableParam::M), 16);
+        assert_eq!(opt.get_param(TunableParam::Nprobe), 8);
+        assert_eq!(opt.get_param(TunableParam::PqM), 0, "未初始化参数返回 0");
+    }
+
+    #[test]
+    fn set_param_clamps_to_range() {
+        let mut opt = LiTuneOptimizer::new(LiTuneConfig::default());
+        opt.set_param(TunableParam::EfSearch, 999999); // 超 max=500
+        assert_eq!(opt.get_param(TunableParam::EfSearch), 500, "钳位到上限");
+        opt.set_param(TunableParam::EfSearch, 1); // 低于 min=10
+        assert_eq!(opt.get_param(TunableParam::EfSearch), 10, "钳位到下限");
+        opt.set_param(TunableParam::EfSearch, 200);
+        assert_eq!(opt.get_param(TunableParam::EfSearch), 200);
+    }
+
+    #[test]
+    fn training_accumulates_reward_and_steps() {
+        let mut opt = LiTuneOptimizer::new(LiTuneConfig::default());
+        let s0 = opt.stats();
+        assert_eq!(s0.training_steps, 0);
+
+        for i in 0..20 {
+            opt.observe_and_update(obs(50.0 + i as f32, 0.9));
+        }
+        let s1 = opt.stats();
+        assert_eq!(s1.training_steps, 20, "每观测一步训练");
+        assert!(s1.total_reward > 0.0, "正奖励累计");
+        assert!(s1.q_table_size > 0, "Q 表有条目");
+    }
+
+    #[test]
+    fn epsilon_decays_but_floored() {
+        let mut opt = LiTuneOptimizer::new(LiTuneConfig::default());
+        for _ in 0..500 {
+            opt.observe_and_update(obs(80.0, 0.85));
+        }
+        let s = opt.stats();
+        assert!(s.epsilon >= opt.config.min_epsilon, "衰减不低于下限：{}", s.epsilon);
+        assert!(s.epsilon <= opt.config.initial_epsilon, "单调不增");
+    }
+
+    #[test]
+    fn zero_target_latency_no_nan_reward() {
+        // BugHunt-12 FIX 回归锚：target_latency_us=0 时 reward 不得 NaN
+        let mut cfg = LiTuneConfig::default();
+        cfg.target_latency_us = 0.0;
+        let mut opt = LiTuneOptimizer::new(cfg);
+        for _ in 0..10 {
+            opt.observe_and_update(obs(123.0, 0.8));
+        }
+        let s = opt.stats();
+        assert!(s.total_reward.is_finite(), "零延迟目标下奖励有限（BugHunt-12）");
+        assert!(s.avg_reward.is_finite());
+    }
+
+    #[test]
+    fn warmup_populates_q_table() {
+        let mut opt = LiTuneOptimizer::new(LiTuneConfig::default());
+        opt.warmup(30);
+        let s = opt.stats();
+        assert!(s.training_steps >= 30, "warmup 至少训练 30 步");
+        assert!(s.q_table_size > 0);
+    }
+
+    #[test]
+    fn params_stay_in_range_after_training() {
+        // 训练后所有参数仍在配置范围内（Increase/Decrease 不越界）
+        let cfg = LiTuneConfig::default();
+        let mut opt = LiTuneOptimizer::new(cfg.clone());
+        for i in 0..100 {
+            opt.observe_and_update(obs(30.0 + (i % 50) as f32, 0.7 + (i % 3) as f32 * 0.1));
+        }
+        for (param, range) in &cfg.param_ranges {
+            let v = opt.get_param(*param);
+            assert!(
+                range.min <= v && v <= range.max,
+                "{param:?}={v} 越界 [{}, {}]",
+                range.min, range.max
+            );
+        }
+    }
+
+    #[test]
+    fn param_importance_ranked() {
+        let mut opt = LiTuneOptimizer::new(LiTuneConfig::default());
+        opt.warmup(20);
+        let imp = opt.param_importance();
+        assert!(!imp.is_empty(), "重要性排名非空");
+        // 至少包含已初始化的参数之一
+        assert!(imp.iter().any(|(p, _)| *p == TunableParam::EfSearch || *p == TunableParam::M || *p == TunableParam::Nprobe));
+    }
+}
