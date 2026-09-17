@@ -371,3 +371,113 @@ impl HnswIndex {
         count * (dim * 4 - pq_m)
     }
 }
+
+#[cfg(test)]
+mod pq_coverage_tests {
+    //! plan41 批 21：hnsw/pq.rs 首覆盖——PQ 压缩启用门/编码/ADC 距离/重排。
+
+    use super::super::types::{HnswConfig, HnswIndex};
+
+    /// 256+ 个可聚类向量（4 簇，PQ 训练需要 ≥256 样本）
+    fn big_index() -> HnswIndex {
+        let config = HnswConfig { dim: 8, ..Default::default() };
+        let mut index = HnswIndex::new(config);
+        let mut id = 0u64;
+        for cluster in 0..4u32 {
+            for i in 0..70 {
+                let base = cluster as f32 * 10.0;
+                let v: Vec<f32> = (0..8).map(|d| base + (i % 7) as f32 * 0.1 + d as f32 * 0.01).collect();
+                index.insert(id, v);
+                id += 1;
+            }
+        }
+        index
+    }
+
+    #[test]
+    fn enable_pq_gates() {
+        // pq_m=0 → 不启用
+        let mut idx = big_index();
+        idx.enable_pq(0);
+        assert!(!idx.is_pq_enabled(), "m=0 拒绝");
+
+        // dim 不整除 m → 不启用
+        let mut idx = big_index();
+        idx.enable_pq(3); // dim=8 不整除 3
+        assert!(!idx.is_pq_enabled(), "不整除拒绝");
+
+        // 正常启用
+        let mut idx = big_index();
+        idx.enable_pq(4); // dim=8 / m=4 = sub_dim 2
+        assert!(idx.is_pq_enabled(), "整除且样本足 → 启用");
+    }
+
+    #[test]
+    fn insufficient_samples_no_enable() {
+        // <256 向量 → 码本不训练（静默不启用）
+        let config = HnswConfig { dim: 8, ..Default::default() };
+        let mut idx = HnswIndex::new(config);
+        for i in 0..100u64 {
+            let v: Vec<f32> = (0..8).map(|d| i as f32 + d as f32 * 0.1).collect();
+            idx.insert(i, v);
+        }
+        idx.enable_pq(2);
+        assert!(!idx.is_pq_enabled(), "样本 <256 不训练");
+    }
+
+    #[test]
+    fn pq_encode_and_distance_consistency() {
+        let mut idx = big_index();
+        idx.enable_pq(4);
+        assert!(idx.is_pq_enabled());
+
+        // 编码长度 = pq_m
+        let some_vec: Vec<f32> = (0..8).map(|d| 5.0 + d as f32 * 0.1).collect();
+        let code = idx.encode_pq(&some_vec).expect("码本已训练可编码");
+        assert_eq!(code.len(), 4, "编码长度 = m");
+
+        // ADC 距离有限非负
+        let d = idx.pq_distance(&some_vec, &code).expect("ADC 可算");
+        assert!(d.is_finite() && d >= 0.0, "ADC 距离有限非负：{d}");
+
+        // 自身编码距离应为最小之一（量化误差下与全零码比较更小）
+        let zero_code = vec![0u8; 4];
+        let d_zero = idx.pq_distance(&some_vec, &zero_code);
+        if let Some(dz) = d_zero {
+            assert!(d <= dz, "自身编码距离 ≤ 任意其他码：{d} vs {dz}");
+        }
+    }
+
+    #[test]
+    fn pq_distance_rejects_bad_inputs() {
+        let mut idx = big_index();
+        idx.enable_pq(4);
+        // 错误维度 query
+        assert!(idx.pq_distance(&[1.0, 2.0], &[0, 0, 0, 0]).is_none(), "短 query 拒绝");
+        // 短 code
+        let some_vec: Vec<f32> = vec![1.0; 8];
+        assert!(idx.pq_distance(&some_vec, &[0, 0]).is_none(), "短 code 拒绝");
+    }
+
+    #[test]
+    fn pq_memory_savings_positive() {
+        let mut idx = big_index();
+        idx.enable_pq(4);
+        // 280 向量 × 8 维 × 4B = 8960B 原始 → 280×4B = 1120B 压缩
+        let saved = idx.pq_memory_savings();
+        assert!(saved > 0, "内存节省 > 0：{saved}");
+    }
+
+    #[test]
+    fn search_with_rerank_returns_topk() {
+        let mut idx = big_index();
+        idx.enable_pq(4);
+        let q: Vec<f32> = vec![0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
+        let hits = idx.search_with_rerank(&q, 5);
+        assert_eq!(hits.len(), 5, "重排搜索返回 top-5");
+        // 距离升序
+        for w in hits.windows(2) {
+            assert!(w[0].1 <= w[1].1, "结果按距离升序");
+        }
+    }
+}
