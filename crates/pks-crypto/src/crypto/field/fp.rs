@@ -306,3 +306,138 @@ impl Fp2 {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 19：field/fp.rs 首覆盖——素域 Fp 与扩域 Fp2 的域公理。
+
+    use super::*;
+
+    /// 小素数模（可手工核算）
+    fn small_p() -> U256 {
+        U256::new(1_000_000_007, 0, 0, 0)
+    }
+
+    fn fp(v: u64) -> Fp {
+        Fp::new(U256::new(v, 0, 0, 0), small_p())
+    }
+
+    #[test]
+    fn fp_constants() {
+        assert!(Fp::zero(small_p()).is_zero());
+        assert!(!Fp::one(small_p()).is_zero());
+    }
+
+    #[test]
+    fn fp_add_sub_modulo_wraps() {
+        // (p-1) + 2 ≡ 1 (mod p)
+        let pm1 = Fp::new(small_p().sub_mod256(&U256::ONE), small_p());
+        let sum = pm1.add(&fp(2));
+        assert_eq!(sum, fp(1), "(p-1)+2 ≡ 1");
+
+        // 1 - 2 ≡ p-1
+        let diff = fp(1).sub(&fp(2));
+        assert_eq!(diff, pm1, "1-2 ≡ p-1");
+    }
+
+    #[test]
+    fn fp_mul_known_answer() {
+        assert_eq!(fp(3).mul(&fp(4)), fp(12));
+        // 大数：999999999 × 999999999 mod p 手工核算 = 999999981
+        let a = 999_999_999u64;
+        let expected = (a as u128 * a as u128 % 1_000_000_007u128) as u64;
+        assert_eq!(fp(a).mul(&fp(a)), fp(expected), "平方积模核算");
+    }
+
+    #[test]
+    fn fp_sqr_equals_mul_self() {
+        assert_eq!(fp(123456).sqr(), fp(123456).mul(&fp(123456)));
+    }
+
+    #[test]
+    fn fp_inverse_law() {
+        // a · a⁻¹ ≡ 1
+        let a = fp(987654321);
+        let ainv = a.inv();
+        assert_eq!(a.mul(&ainv), Fp::one(small_p()));
+        // (a⁻¹)⁻¹ = a
+        assert_eq!(ainv.inv(), a);
+    }
+
+    #[test]
+    fn fp_neg_law() {
+        // a + (-a) ≡ 0
+        let a = fp(555);
+        assert!(a.add(&a.neg()).is_zero());
+        // -0 = 0
+        assert!(Fp::zero(small_p()).neg().is_zero());
+    }
+
+    #[test]
+    fn fp_distributivity() {
+        let a = fp(111);
+        let b = fp(222);
+        let c = fp(333);
+        assert_eq!(a.mul(&b.add(&c)), a.mul(&b).add(&a.mul(&c)), "分配律");
+    }
+
+    #[test]
+    fn fp2_constants_and_arithmetic_closure() {
+        let z = Fp2::zero(small_p());
+        assert!(z.is_zero());
+        // (a+bi) + (c+di) = (a+c) + (b+d)i
+        let x = Fp2::new(fp(1), fp(2));
+        let y = Fp2::new(fp(3), fp(4));
+        let sum = x.add(&y);
+        assert_eq!(sum.a, fp(4));
+        assert_eq!(sum.b, fp(6));
+        // 减法逆运算
+        let back = sum.sub(&y);
+        assert_eq!(back.a, x.a);
+        assert_eq!(back.b, x.b);
+    }
+
+    #[test]
+    fn fp2_mul_distributes_over_add() {
+        let a = Fp2::new(fp(5), fp(6));
+        let b = Fp2::new(fp(7), fp(8));
+        let c = Fp2::new(fp(9), fp(10));
+        let lhs = a.mul(&b.add(&c));
+        let rhs = a.mul(&b).add(&a.mul(&c));
+        assert_eq!(lhs.a, rhs.a, "Fp2 分配律实部");
+        assert_eq!(lhs.b, rhs.b, "Fp2 分配律虚部");
+    }
+
+    #[test]
+    fn fp2_sqr_equals_mul_self() {
+        let a = Fp2::new(fp(11), fp(12));
+        assert_eq!(a.sqr().a, a.mul(&a).a);
+        assert_eq!(a.sqr().b, a.mul(&a).b);
+    }
+
+    #[test]
+    fn fp2_inverse_law() {
+        let a = Fp2::new(fp(13), fp(14));
+        let ainv = a.inv();
+        let prod = a.mul(&ainv);
+        assert_eq!(prod.a, Fp::one(small_p()), "Fp2 逆元实部=1");
+        assert!(prod.b.is_zero(), "Fp2 逆元虚部=0");
+    }
+
+    #[test]
+    fn fp2_neg_and_conj_and_mul_by_i() {
+        let a = Fp2::new(fp(3), fp(4));
+        // neg：a + (-a) = 0
+        let n = a.add(&a.neg());
+        assert!(n.a.is_zero() && n.b.is_zero());
+        // conj：u²=-2 扩张下范数 = a² + 2b²（非 -1 扩张的 a²+b²）
+        // (3+4u)(3-4u) = 9 - 16u² = 9 + 32 = 41
+        let prod = a.mul(&a.conj());
+        assert!(prod.b.is_zero(), "共轭积虚部为零");
+        assert_eq!(prod.a, fp(3).sqr().add(&fp(4).sqr().add(&fp(4).sqr())), "范数 a²+2b²=41");
+        // mul_by_i：u²=-2（SM9 扩张约定）→ u·(a+bu) = -2b + a·u
+        let by_i = a.mul_by_i();
+        assert_eq!(by_i.a, fp(4).neg().add(&fp(4).neg()), "u²=-2 实部=-2b");
+        assert_eq!(by_i.b, fp(3), "虚部=a");
+    }
+}
