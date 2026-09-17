@@ -2327,7 +2327,7 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 > plan41.1 §5 P0 行（storage 洼地）三交付物：单元测试 + mutation 深靶点（wal_codec/pax_compress）。
 > 执行环境：并行会话（executor/vector/graph/crypto 车道）全程同机作业，夜档无空窗，全部验证以定向模块跑 + 内存门控共存完成。
 
-- **llvm-cov 真实基线修正**：storage 默认面 lib 行覆盖 **77.51%**（21,727 可测行，测试文件已剥口径）——矩阵 57.08% 系 9/17 旧锚点，R1~R14 累积批产后已大幅抬升。Top 洼地（missed 行）：pax_io_column 533 / pax_table_write 529 / backend_impl 462 / pax_backend mod.rs 431 / pax_table_scan 420（区间级清单工具 scripts 化：parse/dump uncovered 两脚本落 F:/pks-cov-target）。
+- **llvm-cov 真实基线修正**：storage 默认面 lib 行覆盖本轮起点 **77.51%**（21,727 可测行，测试文件已剥口径）——矩阵 57.08% 系 9/17 旧锚点，R1~R14 累积批产后已大幅抬升；深靶批产后终测 **78.47%**（17,062/21,742，pax_io_column 两阶段路径打穿 missed 528→470）。Top 洼地（missed 行）：pax_table_write 529 / pax_io_column 470 / backend_impl 462 / pax_table_scan 420 / pax_backend mod.rs 383（区间级清单工具：parse/dump uncovered 两脚本落 F:/pks-cov-target）。
 - **深靶测试 +57（lib）+ 28（mutation 专用轻量 target）**：
   - **compress_deep_tests（+13）**：门矩阵（enabled/row_count=0/min_size/ratio）/ push 未 finalize 块 row_count 权威行数回归锁（真数据丢失压缩修复锚）/ 解压上限+尺寸失配 / **损坏契约两分**（帧头损坏→Err 确定性；熵区中部损坏 zstd 无内容校验和可"成功"解出同长度乱数据——完整性归上层 pax_io CRC32，本轮实证钉死防误改）/ serde 往返 / min_size 严格小于边界（16 行×16B=256B 语料）+ 解压上限等值放行边界（均 mutation 杀活面）。
   - **wal_codec（+13）**：bool false 零字节/非零字节语义 / u64 溢出走 F64 tag / f64 特殊值往返 / 脏 op·值 tag 双路 / JSON 体 UTF-8·解析双错 / 截断边界矩阵 / **STORAGE-009 65536 字段钳制**（u16 计数回环防线首测）/ 空名空串 / 2 字节输入分段 / tbl·key·op 三段守卫边界矩阵 / 变长段深边界 4 态（len 头半截、声明越界、恰好收尾、数组体越界）——错误消息分段钉死比较符语义（`<` vs `<=`、`>` vs `>=`、`+` vs `*` 全部可观测）。
@@ -2336,10 +2336,10 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
   - **incremental_checkpoint（+9）**：write/read_delta 闭环 / 无脏块不落盘 / too small / 坏魔数 / MAX_DIRTY_BLOCKS 防畸形头 OOM / payload_len==0 拒绝 / 体截断 / over-read / 块头截断 break / delta_path 契约+remove 幂等——18-🔴-1 原子写与 18-🔴-3 加固路径首测。
   - **tiered estimate_column_size 全变体矩阵（+1）**：24 变体精确字节锚（Xml/Wkb 专属臂走 push 路径命中；from_values 归一化语义再实锤）。
   - **reopen 闭环（+4）**：全闭环（create_table 落 schema→DML 记 WAL→save 落 .pax→drop→open_path 三路恢复）/ **WAL-replay 自动建表**（表有 schema 无 .pax 的崩溃恢复分支）/ open_path_lazy 语义对称 / insert_many_typed 批量 WAL 守恒。
-  - **两阶段列读（+3）**：LZ4/Zstd COMP_TAG(4/5) 写读往返（legacy 帧经 Decimal128 罕见变体可达 v4 回退路径）/ projected 投影剪枝空占位契约（ColumnBlock::empty() row_count=0 零拷贝槽位）。
+  - **两阶段列读（+4）**：LZ4/Zstd COMP_TAG(4/5) 写读往返 ×2 / **两阶段读路径真踩中**（首版 Decimal128 探针被 v4 fixed 帧收编未踩中——llvm-cov 行级回验抓出；改 I8 窄整型列：v4 fixed/forbp/字典/变长四档全拒 → legacy cv 流 → COMP_TAG 帧真达 ColumnParseTask::Lz4）/ **legacy 兼容契约钉死**（write_cv_to_vec 对 v4 外变体统一 CV_STRING+Debug 格式化，读回 Str("I8(-64)")——"暂用" 注释的既定语义）/ projected 投影剪枝空占位契约（ColumnBlock::empty() row_count=0 零拷贝槽位）。
   - **tests/deep_targets_mutation_tests.rs（28 测，0.02s）**：mutation 专用轻量面，断言与 src 深靶同源、全走 pub API。
-- **🔴 产品修复：saga journal_write_lock 键分裂（并发撕裂实锤）**：原实现直接 `canonicalize(journal_path)`——**文件不存在时 canonicalize(NotFound) 失败回落原始路径，文件一经创建其余线程拿到 canonical 化键（Windows `\?\` 前缀）——同一文件两套锁键→两把锁→并发 append 交错 write_all 撕裂帧**（🔴-18.123 防撕裂被键分裂击穿，plan41-R21 并发测试首轮红实锤：Postcard(DeserializeUnexpectedEnd)）。修复=锁键改 canonicalize 父目录（写路径父目录必存在，键与文件存在性解耦）+拼接文件名。修复后 4 线程×25 写并发回归绿（saga 16/16）。
-- **mutation 深靶首跑（cargo-mutants 27.1.0，4 文件 381 mutants）**：首轮 **271 caught / 29 missed / 81 unviable = score 90.3%**（排除 unviable）。missed 全归类：**23 可杀**（21 已写边界钉死测试锁进 tiny target：Xml/Wkb 臂、min_size 严格小于、上限等值、MAX_DECOMPRESS_SIZE 字面量、engine_name 锚、wal_codec 6 处守卫边界、变长段 4 态；2 个环形防御同源）+ **6 真不可杀**（2×Vec::with_capacity 容量估算性能中性 / ratio==0.85 浮点精确等值不可构造 / CompressConfig::embedded 冗余字段删除等价 / 2×STORAGE-009 log-only 分支）。杀活终态 score 以复跑台账为准。
+- **🔴 产品修复：saga journal_write_lock 键分裂（并发撕裂实锤）**：原实现直接 `canonicalize(journal_path)`——**文件不存在时 canonicalize(NotFound) 失败回落原始路径，文件一经创建其余线程拿到 canonical 化键（Windows `\\?\` 前缀）——同一文件两套锁键→两把锁→并发 append 交错 write_all 撕裂帧**（🔴-18.123 防撕裂被键分裂击穿，plan41-R21 并发测试首轮红实锤：Postcard(DeserializeUnexpectedEnd)）。修复=锁键改 canonicalize 父目录（写路径父目录必存在，键与文件存在性解耦）+拼接文件名。修复后 4 线程×25 写并发回归绿（saga 16/16）。
+- **mutation 深靶终跑（cargo-mutants 27.1.0，4 文件 381 mutants，两轮）**：首轮 271 caught / 29 missed / 81 unviable = 90.3% → 20 个 missed 逐一写边界钉死测试锁进 tiny target（Xml/Wkb 专属 tag、min_size 严格小于、解压上限等值、MAX_DECOMPRESS_SIZE 字面量、engine_name 锚、wal_codec 9 处守卫边界/分段消息、变长段深边界）→ 终轮 **290 caught / 9 missed / 82 unviable = score 97.0%**（排除 unviable 口径；全含 290/381=76.1%）。终轮 9 missed 全数人工复核为功能不可杀：2×Vec::with_capacity 容量估算（`*12`→`+12`/`/12` 行为等价）/ ratio==0.85 浮点精确等值不可构造 / CompressConfig::embedded 冗余字段删除等价 / 3×STORAGE-009 log-only 分支（tracing! 无可观测面）/ 2×decode_value 变长守卫 `+→*·-` 在可达输入域内行为等价（pos≥14 使 pos*4 与 pos+4 同越界）。
 - **工程坑（§722 三重坑两次复现+一变体，配方定型）**：①机器级 `CARGO_TARGET_DIR=D:\pks-cache` 被 scratch 继承→变异产物写进**共享 target**，per-mutant "Fresh"（陈旧产物）假 missed/假 caught 全部失真，且污染同事构建面——处置=杀跑+`cargo clean -p pks-storage` 清共享 target（级联 13.5GiB 下游产物，同事侧下次构建需重编，共担成本披露）；②env 删除后仓库 `.cargo/config.toml` 的 `build.target-dir` 仍生效（优先级 env>config——须 env **显式覆盖**而非 `-u` 删除）；③被杀 mutants 的 scratch 专用 target 残留最后一个已编译变异→下一轮 baseline "Fresh" 假失败（§11.42 同款）——**每次杀跑后必须 `cargo clean -p <crate>` 专用 target**。**定型配方：专用 CARGO_TARGET_DIR env 显式覆盖 + 串行 + 每次杀跑后 clean -p + baseline 失败先疑陈旧产物**。
 - **环境注记**：本批全程与同机并行会话共存（llvm-cov/mutants/miri/多 crate lib test 长期在跑，无空窗）——模块级回归与 mutation 跑批在内存门控（free ≥30GB 恒定）下窄口共存，未复现 fork/内存事故。
 
@@ -2403,3 +2403,10 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **store/search_extra.rs（+6，多搜索形态首覆盖）**：暴力搜索精确+距离升序+空 store/近重复检测阈值双向（宽松 0.1 命中 id=0 距离≈0、极小 1e-9 不命中）/自适应搜索 topk 最近邻精确/元数据过滤搜索（filter 闭包排除语义）/PDX 空态。**教训**：构造测试数据先验唯一性——`i % dim` 独热构造在 i=0 与 i=4 撞同向量（0%4=4%4=0），最近邻断言 0 实得 4 翻车，改双维偏移构造。
 
 **回归**：vector 模块级（persist 6/search_extra 6）全绿。
+
+### §11.82 批 24：crypto 常量时间层 + Jacobian 语义修复（2026-09-18 清晨档续三）
+
+- **ec_ct.rs（+4，常量时间标量乘首覆盖）**：Jacobian CT 与仿射一致/单位元与小平标量（0=O、1=P、2=2P）/8bit 表驱动+线性扫描双实现与泛型三算一致/k=0 表驱动无穷远。
+- **ec_jacobian.rs（+4 + 🔴 产品修复）**：**JacobianPoint::add(P,P) 同点语义缺陷**——通用加法公式在 H=U2-U1=0 时退化（J=0 → Z3=0），add(G,G) 误返无穷远点；add(P,-P) 同理。生产路径（scalar_mul_jacobian/shamir）全走 add_affine（H=0 特判→double）故零生产影响，公开 API 零调用方未暴露——探针拆段（double ✓/G+G ✗）实锤定性。修复：add() 补同款特判（H=0∧r=0→double、H=0∧r≠0→identity），与 add_affine 语义对齐。测试：Jacobian 群律三形态互验（double/add/add_affine）/O+G=G、G+O=G 单位元/标量乘与泛型一致/fixed_g 双变体/Shamir 技巧 9P+13P=22P。
+
+**回归**：pks-crypto（crypto-gm 门）**791/791 全绿**（783→791，修复零破坏）。
