@@ -233,3 +233,154 @@ impl CommitLog {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 16：two_phase/types.rs 首覆盖——CommitLog 崩溃恢复语义
+    //! （in-doubt 判定 / truncate 重写 / 畸形行容错）+ LogEntry 编解码往返。
+
+    use super::*;
+
+    #[test]
+    fn commit_log_in_doubt_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = CommitLog::open(dir.path().join("c.log")).unwrap();
+
+        // txn-a: Prepare 无 Decision → in-doubt
+        log.log_prepare("txn-a", ShardId::new(0)).unwrap();
+        // txn-b: Prepare + Commit → 已决
+        log.log_prepare("txn-b", ShardId::new(1)).unwrap();
+        log.log_decision("txn-b", true).unwrap();
+        // txn-c: Prepare + Abort → 已决
+        log.log_prepare("txn-c", ShardId::new(2)).unwrap();
+        log.log_decision("txn-c", false).unwrap();
+
+        let in_doubt = log.find_in_doubt().unwrap();
+        assert_eq!(in_doubt, vec!["txn-a".to_string()], "只有 txn-a 是 in-doubt");
+    }
+
+    #[test]
+    fn commit_log_empty_file_no_in_doubt() {
+        let dir = tempfile::tempdir().unwrap();
+        // 只 open 不写任何记录
+        let log = CommitLog::open(dir.path().join("empty.log")).unwrap();
+        assert!(log.find_in_doubt().unwrap().is_empty(), "空日志无 in-doubt");
+    }
+
+    #[test]
+    fn commit_log_truncate_removes_txn_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = CommitLog::open(dir.path().join("c.log")).unwrap();
+
+        log.log_prepare("txn-1", ShardId::new(0)).unwrap();
+        log.log_decision("txn-1", true).unwrap();
+        log.log_prepare("txn-2", ShardId::new(1)).unwrap();
+
+        // 清理 txn-1（恢复完成后）
+        log.truncate("txn-1").unwrap();
+
+        // txn-1 记录被清除，txn-2 仍在
+        let in_doubt = log.find_in_doubt().unwrap();
+        assert_eq!(in_doubt, vec!["txn-2".to_string()], "truncate 只清目标事务");
+
+        // 再清理 txn-2 → 空
+        log.truncate("txn-2").unwrap();
+        assert!(log.find_in_doubt().unwrap().is_empty());
+    }
+
+    #[test]
+    fn commit_log_truncate_nonexistent_txn_noop() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = CommitLog::open(dir.path().join("c.log")).unwrap();
+        log.log_prepare("txn-1", ShardId::new(0)).unwrap();
+        // 清理不存在的事务 → 无操作不 panic
+        log.truncate("ghost").unwrap();
+        let in_doubt = log.find_in_doubt().unwrap();
+        assert_eq!(in_doubt, vec!["txn-1".to_string()]);
+    }
+
+    #[test]
+    fn commit_log_malformed_lines_tolerated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.log");
+        let log = CommitLog::open(&path).unwrap();
+        log.log_prepare("txn-good", ShardId::new(0)).unwrap();
+        drop(log); // 释放句柄
+
+        // 追加畸形行（损坏模拟）：字段不足 / 未知 tag / 非法 shard id / 非法决策词
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        use std::io::Write;
+        writeln!(f, "GARBAGE").unwrap();
+        writeln!(f, "PREPARE only-two-fields").unwrap();
+        writeln!(f, "PREPARE txn-x not-a-number").unwrap();
+        writeln!(f, "DECISION txn-y NOT_A_WORD").unwrap();
+        drop(f);
+
+        // 重开（Follower 崩溃恢复路径）：畸形行被跳过，好记录照常解析
+        let log = CommitLog::open(&path).unwrap();
+        let in_doubt = log.find_in_doubt().unwrap();
+        assert_eq!(in_doubt, vec!["txn-good".to_string()], "畸形行跳过、好记录保留");
+    }
+
+    #[test]
+    fn commit_log_decision_overrides_prepare_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = CommitLog::open(dir.path().join("c.log")).unwrap();
+
+        // 同一 txn 多次 Prepare（多 shard 参与者）+ 一次 Decision
+        log.log_prepare("txn-m", ShardId::new(0)).unwrap();
+        log.log_prepare("txn-m", ShardId::new(3)).unwrap();
+        log.log_prepare("txn-m", ShardId::new(7)).unwrap();
+        log.log_decision("txn-m", true).unwrap();
+
+        // Decision 语义覆盖：多 Prepare 不影响已决判定
+        assert!(log.find_in_doubt().unwrap().is_empty());
+    }
+
+    #[test]
+    fn log_entry_encode_decode_roundtrip() {
+        // Prepare 往返
+        let p = LogEntry::Prepare {
+            txn_id: "t-1".into(),
+            shard: ShardId::new(42),
+        };
+        let line = p.encode();
+        assert!(line.starts_with("PREPARE t-1 42"));
+        assert_eq!(LogEntry::decode(line.trim()), Some(p));
+
+        // Decision 双形态往返
+        let d_commit = LogEntry::Decision {
+            txn_id: "t-2".into(),
+            committed: true,
+        };
+        assert_eq!(
+            LogEntry::decode(d_commit.encode().trim()),
+            Some(d_commit)
+        );
+        let d_abort = LogEntry::Decision {
+            txn_id: "t-3".into(),
+            committed: false,
+        };
+        assert_eq!(LogEntry::decode(d_abort.encode().trim()), Some(d_abort));
+    }
+
+    #[test]
+    fn log_entry_decode_rejects_malformed() {
+        // 空行 / 字段不足 / 未知 tag / 非法数字 / 非法决策词
+        assert_eq!(LogEntry::decode(""), None);
+        assert_eq!(LogEntry::decode("PREPARE t1"), None);
+        assert_eq!(LogEntry::decode("UNKNOWN a b"), None);
+        assert_eq!(LogEntry::decode("PREPARE t1 xyz"), None);
+        assert_eq!(LogEntry::decode("DECISION t1 MAYBE"), None);
+    }
+
+    #[test]
+    fn commit_log_open_creates_parent_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        // 嵌套目录不存在 → open 应自动创建
+        let path = dir.path().join("a/b/c/commit.log");
+        let log = CommitLog::open(&path).unwrap();
+        log.log_prepare("txn-p", ShardId::new(0)).unwrap();
+        assert!(path.exists(), "父目录自动创建且文件落盘");
+    }
+}
