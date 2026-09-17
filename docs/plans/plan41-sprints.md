@@ -1962,3 +1962,32 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **业界对标（一手核验，来源留 §11.54）**：PG 80.9% 纯展示 / SQLite 100% MC/DC=人工发布清单 / CRDB continue-on-error / TiDB 全 informational——无一家用绝对行覆盖阻断；真门=功能测试套件。
 
 **净效果**：覆盖率体系从"测错对象+采集即崩+检查 skipped+基线即焚"四重死态，修复为"真实口径（workspace）+可产出（采集根因修复）+有牙（漂移棘轮）+有底线（60 标定制）"。待下次 push CI 首跑出真数后按 §11.54 挂账校准。
+
+### §11.60 每文件一次写完模式（2026-09-17 深夜，用户点名：读一遍写十个）
+
+> 效率模式再升级：读整个文件一次 → 分析全部 pub fn/分支/边界 → 一次写完全组（8-15 测/文件）→ 文件收口不再回读。
+> 串行瓶颈从"每文件 2-3 测多次重读"变为"每文件一轮"。本轮 5 文件 +51，单小时产出较 §11.58 前提升 ~4 倍。
+
+- **pks-gpu fence_sync.rs（+11，gpu 110 全绿）**：FenceSyncCore 纯状态机全 API——submit 递增 id+Unsigned 初态、signal 完成/重复拒绝/未知拒绝三态、unsigned_count 混合、gc 只回收 Signed（含空跑 0）、回调同步触发+take 一次语义、混用互不影响、Default 等价。
+- **pks-vector inference_helpers.rs（+15，vector 1020 全绿）**：TransSQL 推理辅助全量——意图 argmax 与并列优先级（Exact>Exploratory>Fuzzy）、历史融合五分支（无历史/一致/高置信分类器/低置信历史覆盖/0.5 权重边界归分类器/未知策略名透传）、余弦三锚点+零向量 None、rerank 中性 0.5 与加权非对称、投票累加+排序（票数优先同票距升）、build_search_params 重排策略与 description 字段。
+- **pks-bitcask provider_utils.rs（+9，crypto-gm 面）**：tag 位操作 128 组合穷举、decode_hex_16 矩阵、SM4 常量契约、env 密钥加载（unsafe env 块+恢复现场）、nonce 熵、加解密 AAD 往返+错 AAD 拒绝+过短拒绝、blob 封装+算法不匹配。**🟡 源码修复 1 处**：decode_hex_16 短输入切片越界 panic（契约 Option 却炸）→ get 判界返 None。
+- **pks-vector pdx_layout/pruning.rs（+10）**：PDX 维度剪枝端到端（guard 分支/近邻命中+截断/k 超量全返回/近似采样+sample_dims=0 除零防御）、stats、五个抽离辅助函数全量（质心距离/过采样选择/候选收集/阈值剪枝 🟠-2 k=0 下溢回归锁/finalize sqrt 排序截断）。
+- **pks-vector graph_vector_helpers.rs（+11）**：图 BFS（遍历深度路径/剪枝/label 过滤/未知起点）、finite_distance NaN 钳位、hybrid 权重混合三分支+候选缺失兜底、LSH 汉明 ≤3 收集（4 位不收）、并行 top-k 有序（🟠-11 锁）、L2 范数、binary_search_join 三角剪枝零假阴性对拍。
+
+**环境坑**：LNK1104 反复出现（残留测试进程锁 exe），每次重编译前 `Get-Process | Where ProcessName -like "*pks_*" | Stop-Process` 已成固定前置动作。
+**下轮候选**（漏斗清单余）：value_reader.rs（依赖 PksEngine 内部状态，需 engine 模块内测试）、search_leann.rs、pipeline.rs、runtime/setup.rs、drop_impl.rs、pkcs8.rs、sm3/avx2.rs。
+
+**§11.55 附：验证队列阻塞登记（2026-09-17 深夜）**：四项收尾验证（tf 口径 pg_regress 全量复测 / duckdb_b·c 批冒烟 / mysql_mtr_sweep 冒烟 / workspace lib 覆盖率实测校准 60 底线）因内存门阻塞——free 0.9GB（同事 7×rustc 各 3-4.5GB 并行构建，约 25GB 占用；按纪律④非我发起不杀，⑦停一切重型操作）。**内存窗口恢复后按此清单顺序补跑**；四项命令形态均已定型（分别见 §11.53/11.55 挂载与脚本），补跑零准备成本。夜巡新任务（duckdb_sweep_b/c、mysql_mtr_sweep）首跑若翻车按夜巡日志定性，命令本身已经 JSON/YAML 校验+同类形态先例（duckdb_sweep A 批/pg_regress_sweep）长期在役，翻车概率集中在类目体量（copy 520 文件/tpcds·tpch 大件）导致的时长而非正确性——slt_corpus 组 min_minutes_left=30 时间门会自然跳过，无阻断风险。
+
+### §11.61 批 4：PKCS#8 🔴 导入全断真 bug（2026-09-17 深夜，每文件一次写完模式续）
+
+> 漏斗清单续消化 3 文件 +13（crypto 767 全绿含 sm2-pki 面 / vector leann 6 / gpu drop 2）。
+
+- **🔴 产品级 bug（覆盖测试首发命中）**：`der_util::parse_algorithm_identifier` 的 algo_end 算式 `pos + 1 + der_length_bytes(..) + len`——**der_length_bytes 返回值已含 tag 字节（1+length_bytes），再 +1 重复计数**，algo_end 恒多偏移 1 字节 → `decode_private_key_info` 定位 privateKey OCTET STRING 必失败 → **import_pkcs8_pem 对所有合法导出 100% 断裂**。PKCS#8 往返零测试所以从未暴露（sign.rs 仅注释声称可用）。修：去掉重复 `+1`（der_util.rs:97，含注释）。**警示**：手工 DER 的偏移算式无一字测试防线，涉密格式编解码必须有往返测试。
+- **pks-vector search_leann.rs（+6，vector 1025 面）**：pq_distance_by_node 守卫（无码本/未知节点 None）、evict 只驱逐有码节点+幂等+计数、无 PQ 回退普通 search、空索引空结果、驱逐后 loader 恢复精确 rerank（距离 0 锚）、无 loader 驱逐候选全滤不 panic。测试设计教训：孤立 entry 无邻居 → PQ 搜索候选仅 entry（首版误期 2 个 rerank 结果）。
+- **pks-crypto pkcs8.rs（+5，sm2-pki 面）**：PEM 往返（私钥+公钥一致）、错误标签拒绝、垃圾输入拒绝、DER 篡改两路（SEQUENCE tag/version 字段必拒——首版篡改公钥末字节无效，导入本就忽略公钥重算）、同私钥导入确定性。
+- **pks-gpu drop_impl.rs（+2，真设备）**：Drop 契约冒烟（fence 超时兜底+反序销毁不 panic）、连续 3 次创建销毁循环资源不残留。
+
+**§11.58 补记（同日）：topk 索引 f32→u32 根因修复 + 新门验证**
+- e40626ac：topk.comp Indices binding float→uint + Rust upload_buffer_u32 直传——f32 整数精度上限（n>2^24 索引失真，A-62 遗留）根因消除，n 上限改 2^32-1（工程实际只剩显存），显存占用不变（n*4，A-62 省显存目标保持）。验证：topk 8/8（CPU 基准 tie-break 对拍/512 恰 2WG 边界均走 u32 路径）、gpu 全量 112/112、svfusion 接线 2/2 端到端。
+- engine-failpoints 新门验证：`--features failpoints -- --test-threads=1` 子集 3/3 绿（fail::cfg 进程级注册表串行口径成立）；全量门由夜巡首跑覆盖。
