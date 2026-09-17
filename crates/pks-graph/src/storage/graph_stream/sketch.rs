@@ -287,3 +287,178 @@ impl HourglassSketch {
         self.degree_summary.len()
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 17：graph_stream/sketch.rs 首覆盖——HourglassSketch 两阶段结构：
+    //! CM Sketch 估计上界（min-of-rows）/重量级提升 Stage 2 精确计数/度数汇总/Top-K。
+
+    use super::*;
+    use super::super::types::HourglassConfig;
+
+    fn small_config() -> HourglassConfig {
+        HourglassConfig {
+            rows: 4,
+            cols: 64,
+            heavy_rows: 2,
+            heavy_cols: 16,
+            heavy_threshold: 10,
+        }
+    }
+
+    #[test]
+    fn query_unseen_edge_returns_zero() {
+        let sk = HourglassSketch::with_default();
+        assert_eq!(sk.query_edge_weight("a", "b"), 0);
+        let r = sk.query_edge("a", "b");
+        assert_eq!(r.estimated_weight, 0);
+        assert!(!r.is_heavy);
+    }
+
+    #[test]
+    fn single_edge_estimated_accurately_no_collision() {
+        // 大 cols 下单边无碰撞：Stage1 min-of-rows = 精确值
+        let mut sk = HourglassSketch::with_default();
+        sk.add_edge("a", "b", 3);
+        assert_eq!(sk.query_edge_weight("a", "b"), 3);
+        // 累加
+        sk.add_edge("a", "b", 4);
+        assert_eq!(sk.query_edge_weight("a", "b"), 7);
+        assert_eq!(sk.edge_count(), 2);
+    }
+
+    #[test]
+    fn cm_sketch_min_of_rows_is_upper_bound() {
+        // 碰撞场景：小 cols 强制大量碰撞，min-of-rows ≥ 真实权重（CM 上界性）
+        let mut sk = HourglassSketch::new(HourglassConfig {
+            rows: 3,
+            cols: 2, // 极小 → 必碰撞
+            heavy_rows: 1,
+            heavy_cols: 1,
+            heavy_threshold: u64::MAX, // 关闭 Stage2 干扰
+        });
+        sk.add_edge("x", "y", 5);
+        sk.add_edge("u", "v", 100);
+        let est = sk.query_edge_weight("x", "y");
+        assert!(est >= 5, "CM 估计是上界：est={est} ≥ 真实 5");
+    }
+
+    #[test]
+    fn heavy_edge_promoted_to_stage2_exact() {
+        let mut sk = HourglassSketch::new(small_config());
+        // 权重 12 ≥ 阈值 10 → 提升精确层
+        sk.add_edge("heavy-src", "heavy-dst", 12);
+        let r = sk.query_edge("heavy-src", "heavy-dst");
+        assert!(r.is_heavy, "过阈值边应标记 heavy");
+        assert_eq!(r.estimated_weight, 12, "Stage2 精确计数");
+
+        // 继续累加仍精确
+        sk.add_edge("heavy-src", "heavy-dst", 8);
+        let r = sk.query_edge("heavy-src", "heavy-dst");
+        assert_eq!(r.estimated_weight, 20);
+        assert!(r.is_heavy);
+    }
+
+    #[test]
+    fn light_edge_not_promoted() {
+        let mut sk = HourglassSketch::new(small_config());
+        sk.add_edge("s", "d", 9); // 9 < 10 阈值
+        let r = sk.query_edge("s", "d");
+        assert!(!r.is_heavy, "未过阈值不提升");
+        assert_eq!(r.estimated_weight, 9, "走 Stage1 估计（无碰撞=精确）");
+    }
+
+    #[test]
+    fn degree_summary_out_in_split() {
+        let mut sk = HourglassSketch::with_default();
+        sk.add_edge("a", "b", 5);
+        sk.add_edge("a", "c", 7);
+        sk.add_edge("b", "c", 2);
+
+        let a = sk.query_degree("a");
+        assert_eq!(a.out_degree, 2, "a 出度 2");
+        assert_eq!(a.in_degree, 0);
+        assert_eq!(a.total_weight, 12);
+
+        let c = sk.query_degree("c");
+        assert_eq!(c.in_degree, 2, "c 入度 2");
+        assert_eq!(c.out_degree, 0);
+        assert_eq!(c.total_weight, 9);
+
+        // b 双向：出 1 入 1
+        let b = sk.query_degree("b");
+        assert_eq!(b.out_degree, 1);
+        assert_eq!(b.in_degree, 1);
+        assert_eq!(b.total_weight, 7);
+
+        // 未见过节点全零
+        let ghost = sk.query_degree("ghost");
+        assert_eq!(ghost.out_degree + ghost.in_degree + ghost.total_weight, 0);
+
+        assert_eq!(sk.node_count(), 3);
+    }
+
+    #[test]
+    fn top_nodes_ordered_by_total_weight_desc() {
+        let mut sk = HourglassSketch::with_default();
+        sk.add_edge("small", "x", 1);
+        sk.add_edge("big", "y", 50);
+        sk.add_edge("mid", "z", 10);
+
+        let top = sk.top_nodes(2);
+        assert_eq!(top.len(), 2);
+        // big(50) 与 y(50) 并列第一梯队，mid(10) 第三——断言集合与边界而非同权重内序
+        assert!(top.iter().all(|t| t.total_weight >= 10), "截断后无低权重节点");
+        let third = sk.top_nodes(3)[2].clone();
+        assert_eq!(third.node, "mid", "第三名是 mid(10)");
+        assert_eq!(third.total_weight, 10);
+        // 全量排名：6 节点（small/x/big/y/mid/z）
+        assert_eq!(sk.top_nodes(10).len(), 6);
+    }
+
+    #[test]
+    fn heavy_edges_deduped_across_rows() {
+        let mut sk = HourglassSketch::new(small_config());
+        sk.add_edge("h1", "h1-dst", 20);
+        sk.add_edge("h2", "h2-dst", 30);
+        let heavies = sk.heavy_edges();
+        assert_eq!(heavies.len(), 2, "两条重量级边");
+        // 权重核对（不依赖顺序）
+        let w: Vec<u64> = heavies.iter().map(|e| e.weight).collect();
+        assert!(w.contains(&20) && w.contains(&30));
+    }
+
+    #[test]
+    fn edge_key_disambiguates_prefix_strings() {
+        // edge_key 编码 len 前缀：("ab","c") 与 ("a","bc") 必须是不同 key
+        let mut sk = HourglassSketch::with_default();
+        sk.add_edge("ab", "c", 5);
+        sk.add_edge("a", "bc", 9);
+        assert_eq!(sk.query_edge_weight("ab", "c"), 5, "前缀对不串扰");
+        assert_eq!(sk.query_edge_weight("a", "bc"), 9);
+    }
+
+    #[test]
+    fn zero_config_clamped_to_minimum() {
+        // 全零配置被 clamp 到 ≥1：不 panic
+        let mut sk = HourglassSketch::new(HourglassConfig {
+            rows: 0,
+            cols: 0,
+            heavy_rows: 0,
+            heavy_cols: 0,
+            heavy_threshold: 1,
+        });
+        sk.add_edge("a", "b", 3);
+        assert_eq!(sk.query_edge_weight("a", "b"), 3);
+    }
+
+    #[test]
+    fn weight_saturating_no_overflow_panic() {
+        let mut sk = HourglassSketch::new(small_config());
+        sk.add_edge("a", "b", u64::MAX);
+        sk.add_edge("a", "b", u64::MAX); // 饱和加法不 panic
+        let r = sk.query_edge("a", "b");
+        assert!(r.is_heavy);
+        assert_eq!(r.estimated_weight, u64::MAX, "饱和在 u64::MAX");
+    }
+}
