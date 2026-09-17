@@ -73,6 +73,8 @@ pub use pairing::sm9_pairing_g1;
 /// 最终幂指数 Montgomery 域版本（测试可见，铁律17 方案2）
 #[doc(hidden)]
 pub use pairing::{final_exponentiation_from_mont, gt_pow_mont};
+pub use pairing::final_exp_mont::final_exponentiation_mont;
+pub use pairing::miller_loop::miller_loop_r_ate;
 /// G1 固定基标量乘与生成元（测试可见，铁律17 方案2）
 #[doc(hidden)]
 pub use pairing::{g1_generator, scalar_mul_p1_public, scalar_mul_p1_secret_window};

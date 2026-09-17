@@ -25,11 +25,7 @@ fuzz_target!(|data: &[u8]| {
                 op,
                 display
             );
-            assert_eq!(
-                roundtrip.unwrap(),
-                op,
-                "Display→FromStr 往返值不同"
-            );
+            assert_eq!(roundtrip.unwrap(), op, "Display→FromStr 往返值不同");
         }
     }
 });

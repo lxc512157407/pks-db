@@ -525,4 +525,156 @@ mod tests {
         let def: ViewDefinition = serde_json::from_str(json).expect("旧格式应可反序列化");
         assert_eq!(def.primary_key, "id");
     }
+
+    // === Filter 视图端到端（helpers 有单测，Manager 全链路无覆盖）===
+
+    #[test]
+    fn manager_filter_view_end_to_end() {
+        let mgr = MaterializedViewManager::new();
+        let notifier = MockNotifier::new();
+        mgr.create_view(
+            &notifier,
+            ViewDefinition {
+                name: "vf".into(),
+                source_table: "orders".into(),
+                view_type: ViewType::Filter {
+                    condition: serde_json::from_value(serde_json::json!({"status": "active"}))
+                        .expect("condition 是 JSON 对象"),
+                },
+                primary_key: "id".into(),
+            },
+        )
+        .expect("create should succeed");
+
+        // 匹配行进视图，不匹配行被过滤
+        notifier.fire(&event(ChangeEventType::Insert, 1, serde_json::json!({"id": 1, "status": "active", "amt": 10})));
+        notifier.fire(&event(ChangeEventType::Insert, 2, serde_json::json!({"id": 2, "status": "inactive", "amt": 20})));
+        match mgr.query_view("vf") {
+            Some(ViewQueryResult::Rows(rows)) => {
+                assert_eq!(rows.len(), 1, "只应有匹配行");
+                assert_eq!(rows[0].get("id").and_then(|v| v.as_i64()), Some(1));
+                // Filter 保留全字段（与 Projection 的字段裁剪相对）
+                assert!(rows[0].contains_key("amt"), "Filter 视图保留非条件字段");
+            }
+            other => panic!("期望 Rows，实际 {other:?}"),
+        }
+
+        // Update 使行不再匹配 → 从视图移除（B109 (false,true) 分支）
+        notifier.fire(&event(ChangeEventType::Update, 1, serde_json::json!({"id": 1, "status": "inactive"})));
+        match mgr.query_view("vf") {
+            Some(ViewQueryResult::Rows(rows)) => assert_eq!(rows.len(), 0, "不再匹配应移除"),
+            other => panic!("期望 Rows，实际 {other:?}"),
+        }
+
+        // Update 使行从不在视图到匹配 → 插入（B109 (true,false) 分支）
+        notifier.fire(&event(ChangeEventType::Update, 2, serde_json::json!({"id": 2, "status": "active"})));
+        match mgr.query_view("vf") {
+            Some(ViewQueryResult::Rows(rows)) => {
+                assert_eq!(rows.len(), 1, "变为匹配应插入");
+                assert_eq!(rows[0].get("id").and_then(|v| v.as_i64()), Some(2));
+            }
+            other => panic!("期望 Rows，实际 {other:?}"),
+        }
+    }
+
+    // === AggFn::Avg 端到端（仅 Sum 有端到端）===
+
+    #[test]
+    fn manager_aggregate_avg_function() {
+        let mgr = MaterializedViewManager::new();
+        let notifier = MockNotifier::new();
+        mgr.create_view(
+            &notifier,
+            ViewDefinition {
+                name: "vavg".into(),
+                source_table: "orders".into(),
+                view_type: ViewType::Aggregate {
+                    field: "amount".into(),
+                    function: AggFn::Avg,
+                },
+                primary_key: "id".into(),
+            },
+        )
+        .expect("create should succeed");
+
+        // 插入 [10, 20, 45] → sum=75, count=3, avg=25
+        for (i, amt) in [(1, 10.0), (2, 20.0), (3, 45.0)] {
+            notifier.fire(&event(
+                ChangeEventType::Insert,
+                i,
+                serde_json::json!({"id": i, "amount": amt}),
+            ));
+        }
+        match mgr.query_view("vavg") {
+            Some(ViewQueryResult::Aggregate(map)) => {
+                let avg = map.get("avg").and_then(|v| v.as_f64())
+                    .expect("count>0 时应有 avg");
+                assert!((avg - 25.0).abs() < 1e-9, "avg 应为 25，实际 {avg}");
+            }
+            other => panic!("期望 Aggregate，实际 {other:?}"),
+        }
+
+        // 删 20 → avg = 55/2 = 27.5
+        notifier.fire(&event(ChangeEventType::Delete, 2, serde_json::json!({"id": 2})));
+        match mgr.query_view("vavg") {
+            Some(ViewQueryResult::Aggregate(map)) => {
+                let avg = map.get("avg").and_then(|v| v.as_f64()).unwrap();
+                assert!((avg - 27.5).abs() < 1e-9, "删后 avg 应为 27.5，实际 {avg}");
+            }
+            other => panic!("期望 Aggregate，实际 {other:?}"),
+        }
+    }
+
+    // === 聚合视图空态：count=0 时无 avg 键 ===
+
+    #[test]
+    fn manager_aggregate_empty_has_no_avg() {
+        let mgr = MaterializedViewManager::new();
+        let notifier = MockNotifier::new();
+        mgr.create_view(
+            &notifier,
+            ViewDefinition {
+                name: "vempty".into(),
+                source_table: "orders".into(),
+                view_type: ViewType::Aggregate {
+                    field: "amount".into(),
+                    function: AggFn::Sum,
+                },
+                primary_key: "id".into(),
+            },
+        )
+        .expect("create should succeed");
+
+        match mgr.query_view("vempty") {
+            Some(ViewQueryResult::Aggregate(map)) => {
+                assert_eq!(map.get("count").and_then(|v| v.as_u64()), Some(0));
+                assert!(!map.contains_key("avg"), "count=0 时不应输出 avg（除零防御）");
+            }
+            other => panic!("期望 Aggregate，实际 {other:?}"),
+        }
+    }
+
+    // === 同名重建视图：旧 observer 应被替换语义登记（防泄漏挂账观察）===
+
+    #[test]
+    fn manager_recreate_same_name_replaces_view() {
+        let mgr = MaterializedViewManager::new();
+        let notifier = MockNotifier::new();
+        let def = ViewDefinition {
+            name: "vdup".into(),
+            source_table: "orders".into(),
+            view_type: ViewType::Projection { fields: vec!["id".into()] },
+            primary_key: "id".into(),
+        };
+        mgr.create_view(&notifier, def.clone()).expect("first create");
+        mgr.create_view(&notifier, def).expect("second create");
+
+        // 语义：HashMap insert 覆盖同名 state（视图仍唯一）
+        assert_eq!(mgr.list_views().len(), 1, "同名重建后视图数应仍为 1");
+        // observer 注册了两次（旧 observer_id 被覆盖——泄漏面，挂账待修）
+        assert_eq!(notifier.registered.lock().unwrap().len(), 2);
+        // drop 只能注销最后一次登记的 observer_id
+        assert!(mgr.drop_view(&notifier, "vdup"));
+        assert_eq!(notifier.unregistered.lock().unwrap().len(), 1);
+    }
 }

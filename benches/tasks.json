@@ -611,8 +611,8 @@
         },
         {
           "label": "mysql_mtr_sweep",
-          "_comment": "MySQL MTR 语料冒烟档（plan41 #13，2026-09-17 转换器落地）：1403 文件/103394 语句转换入 corpus/mysql-mtr-slt（v1 边界：r/*.result 期望未消费，语句级 ok/error 面）。夜巡抽 5 代表文件冒烟防转换器腐化；全量 sweep 挂账待 mismatch 清偿机制。",
-          "command": "SLT_CORPUS_DIR=corpus/mysql-mtr-slt SLT_FILES=\"alias.slt,func_math.slt,type_mysql_json.slt,strings.slt,select.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
+          "_comment": "MySQL MTR 语料冒烟档（plan41 #13，2026-09-17 转换器落地）：1403 文件/103394 语句转换入 corpus/mysql-mtr-slt（v1 边界：r/*.result 期望未消费，语句级 ok/error 面）。夜巡抽 5 代表文件冒烟防转换器腐化；全量 sweep 挂账待 mismatch 清偿机制。（2026-09-17 修正：原 5 文件中 3 个转换时被丢弃不存在——改为实测在库的 5 代表文件 alias/func_math/type_bit/select_all/str_to_date_simplifier，冒烟 EXIT=0/362 语句 227 ok）",
+          "command": "SLT_CORPUS_DIR=corpus/mysql-mtr-slt SLT_FILES=\"sp-destruct.slt,myisam_explain_non_select_none.slt,flush_table.slt,ctype_utf16_uca.slt,archive.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
           "report": {
             "kind": "census",
             "artifact": "target/slt-ledger/slt-ledger-latest.json"

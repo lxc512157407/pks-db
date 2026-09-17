@@ -22,11 +22,11 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use pks_auth::column_security::{ColumnSecurity, ColumnSecurityPolicy};
 use pks_auth::rbac::{
-    AuthorizationContext, Privilege, Resource, Role, RoleRegistry, RbacAuthorizer, Authorizer,
+    AuthorizationContext, Authorizer, Privilege, RbacAuthorizer, Resource, Role, RoleRegistry,
 };
 use pks_auth::rls::RlsConfig;
-use pks_auth::column_security::{ColumnSecurity, ColumnSecurityPolicy};
 use pks_auth::Principal;
 use pks_common::principal::BUILTIN_SUPER_ADMIN;
 use pks_common::protocol_types::DsqpOperation;
@@ -114,13 +114,11 @@ fuzz_target!(|data: &[u8]| {
     for i in 0..3 {
         let role = Role {
             name: format!("role_{}", i),
-            permissions: vec![
-                pks_auth::rbac::Permission {
-                    privilege: priv_from_byte(byte_or(data, 2, i as u8)),
-                    resource: res_from_byte(byte_or(data, 3, i as u8)),
-                    grantable: true, // allow 规则
-                },
-            ],
+            permissions: vec![pks_auth::rbac::Permission {
+                privilege: priv_from_byte(byte_or(data, 2, i as u8)),
+                resource: res_from_byte(byte_or(data, 3, i as u8)),
+                grantable: true, // allow 规则
+            }],
             is_builtin: false,
         };
         role_registry.register(role);
@@ -129,13 +127,11 @@ fuzz_target!(|data: &[u8]| {
     // 添加 deny 规则角色（grantable=false）
     let deny_role = Role {
         name: "role_deny".to_string(),
-        permissions: vec![
-            pks_auth::rbac::Permission {
-                privilege: Privilege::Select,
-                resource: Resource::Cluster,
-                grantable: false, // deny 规则
-            },
-        ],
+        permissions: vec![pks_auth::rbac::Permission {
+            privilege: Privilege::Select,
+            resource: Resource::Cluster,
+            grantable: false, // deny 规则
+        }],
         is_builtin: false,
     };
     role_registry.register(deny_role);
@@ -157,7 +153,7 @@ fuzz_target!(|data: &[u8]| {
         row_keys: Vec::new(),
         row_owner_values: Vec::new(),
     };
-    
+
     let decision = authorizer.authorize(&disabled_principal, &ctx);
     // disabled 主体必须返回 Deny（panic = bug）
     assert!(decision.is_ok(), "disabled 主体授权不应 panic");
@@ -216,10 +212,14 @@ fuzz_target!(|data: &[u8]| {
     };
     let d1 = authorizer.authorize(&principal, &ctx);
     let d2 = authorize(&authorizer, &principal, &ctx); // 重复调用
-    // 决策确定性：同输入重复求值结果一致
+                                                       // 决策确定性：同输入重复求值结果一致
     match (&d1, &d2) {
         (Ok(a), Ok(b)) => assert_eq!(a, b, "I5: 决策必须确定性"),
-        (Err(e1), Err(e2)) => assert_eq!(format!("{:?}", e1), format!("{:?}", e2), "I5: 错误必须确定性"),
+        (Err(e1), Err(e2)) => assert_eq!(
+            format!("{:?}", e1),
+            format!("{:?}", e2),
+            "I5: 错误必须确定性"
+        ),
         _ => panic!("I5: 决策结果类型必须一致"),
     }
 
@@ -227,7 +227,7 @@ fuzz_target!(|data: &[u8]| {
 
     let mut rls_config = RlsConfig::new();
     rls_config = rls_config.enable("orders", "tenant_id");
-    
+
     assert_eq!(
         rls_config.column_for("orders"),
         Some("tenant_id"),
@@ -269,10 +269,7 @@ fuzz_target!(|data: &[u8]| {
         removed2.contains(&"secret_col".to_string()),
         "I9: 无权限用户必须被过滤 secret_col"
     );
-    assert!(
-        row2.contains_key("public_col"),
-        "I9: public_col 必须保留"
-    );
+    assert!(row2.contains_key("public_col"), "I9: public_col 必须保留");
 });
 
 // 辅助函数（避免 macro 解析冲突）

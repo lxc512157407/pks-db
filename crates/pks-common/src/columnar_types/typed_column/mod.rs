@@ -389,3 +389,74 @@ mod coverage_tests {
         assert!(c.as_rect_slice().is_none());
     }
 }
+
+// ═══ 深面批（plan41 洼地收敛轮 B）：from_values 归一化 / 切片访问器族 /
+// column_type 分类 / get 越界 ═══
+#[cfg(test)]
+mod typed_column_deep_tests {
+    use super::*;
+
+    #[test]
+    fn from_values_normalizes_i64_family() {
+        // 异质整型归一化为 I64（from_values 契约）
+        let (c, nulls) = TypedColumn::from_values(&[ColumnValue::I64(1), ColumnValue::I64(2)]);
+        assert!(nulls.iter().all(|n| !n));
+        assert_eq!(c.len(), 2);
+        assert_eq!(c.as_i64_slice().map(|s| s.to_vec()), Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn from_values_f64_and_empty() {
+        let (c, _) = TypedColumn::from_values(&[ColumnValue::F64(1.5), ColumnValue::F64(2.5)]);
+        assert_eq!(c.as_f64_slice().map(|s| s.to_vec()), Some(vec![1.5, 2.5]));
+        // 空输入默认 I64 语义
+        let (c, nulls) = TypedColumn::from_values(&[]);
+        assert!(c.is_empty());
+        assert!(nulls.is_empty());
+        assert_eq!(c.column_type(), ColumnType::I64, "空列默认 I64");
+    }
+
+    #[test]
+    fn from_values_null_bitmap() {
+        let (c, nulls) = TypedColumn::from_values(&[ColumnValue::I64(1), ColumnValue::Null, ColumnValue::I64(3)]);
+        assert_eq!(nulls, vec![false, true, false]);
+        assert_eq!(c.len(), 3);
+    }
+
+    #[test]
+    fn get_returns_null_or_value() {
+        let (c, _) = TypedColumn::from_values(&[ColumnValue::I64(7)]);
+        assert_eq!(c.get(0), Some(ColumnValue::I64(7)));
+        assert_eq!(c.get(1), None, "越界 None");
+    }
+
+    #[test]
+    fn slice_accessors_type_mismatch_none() {
+        let (c, _) = TypedColumn::from_values(&[ColumnValue::F64(1.0)]);
+        assert!(c.as_i64_slice().is_none(), "F64 列取 i64 切片 None");
+        let (c, _) = TypedColumn::from_values(&[ColumnValue::I64(1)]);
+        assert!(c.as_f64_slice().is_none(), "I64 列取 f64 切片 None");
+    }
+
+    #[test]
+    fn str_column_and_misc_accessors() {
+        let (c, _) = TypedColumn::from_values(&[ColumnValue::Str("a".into()), ColumnValue::Str("b".into())]);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c.get(0), Some(ColumnValue::Str("a".into())));
+    }
+
+    #[test]
+    fn bool_column_roundtrip() {
+        let (c, _) = TypedColumn::from_values(&[ColumnValue::Bool(true), ColumnValue::Bool(false)]);
+        assert_eq!(c.get(1), Some(ColumnValue::Bool(false)));
+        assert_eq!(c.column_type(), ColumnType::Bool);
+    }
+
+    #[test]
+    fn column_type_enum_mapping() {
+        let (c, _) = TypedColumn::from_values(&[ColumnValue::F64(1.0)]);
+        assert_eq!(c.column_type(), ColumnType::F64);
+        let (c, _) = TypedColumn::from_values(&[ColumnValue::Str("s".into())]);
+        assert_eq!(c.column_type(), ColumnType::Str);
+    }
+}

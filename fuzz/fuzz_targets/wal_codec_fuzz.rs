@@ -37,8 +37,7 @@ fuzz_target!(|data: &[u8]| {
             op,
         };
         let encoded = entry.encode();
-        let decoded = PaxWalEntry::decode(&encoded)
-            .expect("合法 entry 解码必须成功");
+        let decoded = PaxWalEntry::decode(&encoded).expect("合法 entry 解码必须成功");
         assert_eq!(decoded.table, table, "table 往返不一致");
         assert_eq!(decoded.key, key, "key 往返不一致");
         match (&decoded.op, &entry.op) {

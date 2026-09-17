@@ -23,8 +23,7 @@ use pks_storage::wal::reader::WalReader;
 ///   + table_len(u16) + table + key(8) + data_len(u32) + data + crc(u32)
 fn encode_record(entry: &WalEntry) -> Vec<u8> {
     let tb = entry.table.as_bytes();
-    let total_len =
-        8usize + 8 + 8 + 1 + 2 + tb.len() + 8 + 4 + entry.data.len() + 4;
+    let total_len = 8usize + 8 + 8 + 1 + 2 + tb.len() + 8 + 4 + entry.data.len() + 4;
     let mut buf = Vec::with_capacity(total_len + 4);
     buf.extend_from_slice(&(total_len as u32).to_le_bytes());
     buf.extend_from_slice(&entry.lsn.0.to_le_bytes());
@@ -63,7 +62,11 @@ fuzz_target!(|data: &[u8]| {
         };
         let table = String::from_utf8_lossy(&data[1..]).to_string();
         let key = i64::from_le_bytes(
-            data.iter().take(8).copied().chain([0u8; 8]).collect::<Vec<_>>()[..8]
+            data.iter()
+                .take(8)
+                .copied()
+                .chain([0u8; 8])
+                .collect::<Vec<_>>()[..8]
                 .try_into()
                 .unwrap(),
         );

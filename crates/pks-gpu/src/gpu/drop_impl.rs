@@ -186,3 +186,27 @@ impl GpuContext {
         }
     }
 }
+
+// ────────────────── Drop 冒烟（真设备）─────────────────────────
+
+#[cfg(all(test, feature = "gpu"))]
+mod drop_smoke_tests {
+    use super::super::types::GpuContext;
+
+    /// Drop 契约：构造后立即 drop，资源按依赖反序销毁且不 panic（B45 fence 超时兜底）
+    #[test]
+    fn drop_releases_resources_without_panic() {
+        let ctx = GpuContext::new().expect("本机 Vulkan 设备");
+        drop(ctx); // 触发 Drop::drop（fence 等待 + 全量 destroy 链）
+        // 无 panic 即过；二次验证：drop 后不能再用（编译期所有权已保证）
+    }
+
+    /// 连续创建销毁 3 次：资源不残留（实例/设备级重建可行）
+    #[test]
+    fn repeated_create_drop_cycles() {
+        for i in 0..3 {
+            let ctx = GpuContext::new().expect("第 {i} 次构建设备");
+            drop(ctx);
+        }
+    }
+}

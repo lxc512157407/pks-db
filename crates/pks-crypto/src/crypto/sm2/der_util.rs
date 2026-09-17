@@ -94,7 +94,11 @@ pub(super) fn parse_algorithm_identifier(data: &[u8], pos: usize) -> Option<(usi
     }
     // AlgorithmIdentifier 应是 SEQUENCE (tag 0x30)
     let algo_inner = der_field_content_bounded(data, pos, 0x30)?;
-    let algo_end = pos + 1 + der_length_bytes(data, pos) + algo_inner.len();
+    // 🔴 修复（2026-09-17 覆盖测试实测发现）：der_length_bytes 返回值已含 tag 字节
+    // （1 + length_bytes），此处再 +1 导致 algo_end 多偏移 1 字节——
+    // 后续 privateKey OCTET STRING 定位必失败，PKCS#8 导入对所有合法导出均断。
+    // 原式 `pos + 1 + der_length_bytes(..) + len` 重复计 tag，改为直接累加。
+    let algo_end = pos + der_length_bytes(data, pos) + algo_inner.len();
 
     // 第一个字段是 OID (tag 0x06)
     let oid_tlv = first_tlv(algo_inner, 0x06)?;

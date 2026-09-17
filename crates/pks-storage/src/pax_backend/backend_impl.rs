@@ -768,7 +768,26 @@ impl StorageBackend for PaxBackend {
             // 但 buffer/buffer_compact 未旋转的行不在 key_index 中，需补上
             let compact_unflushed = t.buffer_compact.len();
             let json_unflushed = t.buffer.len();
-            return Ok((t.key_index.len() + compact_unflushed + json_unflushed) as u64);
+            let base = t.key_index.len() + compact_unflushed + json_unflushed;
+            // 热区补偿（2026-09-17 R2 发现即修）：insert_binary/replace_binary
+            // 直写 bitcask 热区，不进 PaxTable——原 Q1 公式漏计热区行（scan
+            // 合并可见而 count 不可见，两写路径计数口径分裂；statistics/CBO
+            // 拿到的行数低估热区数据）。热区空 = 二元通道未用 → 保持 O(1)
+            // 快路径；非空才付精确键集并集的钱（热区行 × key_index O(1) 查
+            // + 未旋转 buffer 线性扫——buffer < BLOCK_SIZE 有界）。
+            // 键冲突去重：热区键若已属 pax（key_index/buffer）不重复计数
+            // （scan 的 merge_rows_by_key 同语义：同键一行）。
+            let hot = self.scan_bitcask(table).unwrap_or_default();
+            if hot.is_empty() {
+                return Ok(base as u64);
+            }
+            let in_unflushed =
+                |k: i64| t.buffer.iter().any(|(bk, _)| *bk == k) || t.buffer_compact.iter().any(|(bk, _)| *bk == k);
+            let hot_extra = hot
+                .iter()
+                .filter(|r| t.key_index.get(r.key).is_none() && !in_unflushed(r.key))
+                .count();
+            return Ok((base + hot_extra) as u64);
         }
         // 表不在 pax_tables，回退 bitcask
         let hot_rows = self.scan_bitcask(table)?;

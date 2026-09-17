@@ -470,6 +470,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn time_str_to_us_four_forms_and_dirty_values() {
+        // 24h 带秒
+        assert_eq!(ExtendedValue::time_str_to_us("00:00:00"), Some(0));
+        assert_eq!(ExtendedValue::time_str_to_us("12:34:56"), Some(45_296_000_000));
+        assert_eq!(ExtendedValue::time_str_to_us("23:59:59"), Some(86_399_000_000));
+        // 24h 带秒 + 小数微秒（%.f）
+        assert_eq!(ExtendedValue::time_str_to_us("01:02:03.500"), Some(3_723_500_000));
+        // 24h 不带秒（HH:MM）
+        assert_eq!(ExtendedValue::time_str_to_us("12:34"), Some(45_240_000_000));
+        // 12h 带秒 AM/PM
+        assert_eq!(ExtendedValue::time_str_to_us("01:23:45 PM"), Some(48_225_000_000), "13:23:45");
+        assert_eq!(ExtendedValue::time_str_to_us("12:00:00 AM"), Some(0), "12 AM = 零点");
+        assert_eq!(ExtendedValue::time_str_to_us("12:00:00 PM"), Some(43_200_000_000), "12 PM = 正午");
+        // 12h 不带秒
+        assert_eq!(ExtendedValue::time_str_to_us("01:23 PM"), Some(48_180_000_000), "13:23:00");
+        // 首尾空白容错（trim）
+        assert_eq!(ExtendedValue::time_str_to_us("  09:08:07  "), Some(32_887_000_000));
+        // 脏值 → None（调用方标 null 位）
+        assert_eq!(ExtendedValue::time_str_to_us("24:00:00"), None, "24 点非法");
+        assert_eq!(ExtendedValue::time_str_to_us("12:60:00"), None, "60 分非法");
+        assert_eq!(ExtendedValue::time_str_to_us("not-a-time"), None);
+        assert_eq!(ExtendedValue::time_str_to_us(""), None);
+        assert_eq!(ExtendedValue::time_str_to_us("1970-01-01"), None, "日期串不落时间通道");
+    }
+
+    #[test]
     fn iso_date_to_days_matches_epoch_semantics() {
         // 与 Arrow Date32 / ExtendedValue::date 同构：days since 1970-01-01
         assert_eq!(ExtendedValue::iso_date_to_days("1970-01-01"), Some(0));

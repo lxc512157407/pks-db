@@ -10,8 +10,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pks_common::entity::FieldType;
 use pks_bitcask::bitcask_backend::serialize::fast_scan::fast_scan_values_v3;
+use pks_common::entity::FieldType;
 use std::sync::Arc;
 
 fuzz_target!(|data: &[u8]| {
@@ -20,7 +20,12 @@ fuzz_target!(|data: &[u8]| {
         &[FieldType::String, FieldType::I64, FieldType::F64],
         &[FieldType::I64, FieldType::I64],
         &[FieldType::String],
-        &[FieldType::Bool, FieldType::I64, FieldType::String, FieldType::F64],
+        &[
+            FieldType::Bool,
+            FieldType::I64,
+            FieldType::String,
+            FieldType::F64,
+        ],
     ];
 
     for field_types in schemas {

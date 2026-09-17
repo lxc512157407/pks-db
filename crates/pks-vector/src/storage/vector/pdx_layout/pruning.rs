@@ -280,3 +280,152 @@ pub(crate) fn pdx_finalize_results(
     results.truncate(k);
     results
 }
+
+// ────────────────── 覆盖测试（端到端 + 辅助函数全量）──────────────────
+
+#[cfg(test)]
+mod pruning_tests {
+    use super::*;
+    use crate::storage::vector::pdx_layout::layout::PdxStore;
+
+    /// 构造确定性 store：8 向量 dim=4，id=向量首元素（便于预测近邻）
+    fn make_store() -> PdxStore {
+        let mut store = PdxStore::new(4);
+        let vectors: Vec<(u64, Vec<f32>)> = (0..8)
+            .map(|i| {
+                let f = i as f32;
+                (i, vec![f, f * 2.0, f * 0.5, 1.0])
+            })
+            .collect();
+        store.insert_batch(&vectors);
+        store
+    }
+
+    /// search：空 store / 维度不匹配 → 空
+    #[test]
+    fn search_guard_clauses() {
+        let empty = PdxStore::new(4);
+        assert!(empty.search(&[0.0; 4], 3).is_empty(), "空 store");
+
+        let store = make_store();
+        assert!(store.search(&[0.0; 3], 3).is_empty(), "维度不匹配");
+        assert!(store.search(&[0.0; 5], 3).is_empty(), "维度不匹配（超）");
+    }
+
+    /// search：最近邻正确（query=id3 向量 → id3 距离 0 排第一）且 k 截断
+    #[test]
+    fn search_nearest_neighbor_and_truncation() {
+        let store = make_store();
+        let query = [3.0f32, 6.0, 1.5, 1.0]; // == id3 数据
+        let hits = store.search(&query, 3);
+        assert_eq!(hits.len(), 3, "k 截断");
+        assert_eq!(hits[0].id, 3, "自查询距离 0 居首");
+        assert!(hits[0].distance < 1e-5, "自距离≈0，实际 {}", hits[0].distance);
+        // 距离单调
+        assert!(hits[0].distance <= hits[1].distance && hits[1].distance <= hits[2].distance);
+    }
+
+    /// search：k > 总数 → 全量返回
+    #[test]
+    fn search_k_exceeds_returns_all() {
+        let store = make_store();
+        let hits = store.search(&[0.0, 0.0, 0.0, 1.0], 100);
+        assert_eq!(hits.len(), 8, "k 超总量返回全部");
+    }
+
+    /// search_approx：维度采样近似近邻 + sample_dims=0 不 panic 且空结果
+    #[test]
+    fn search_approx_sampling_and_zero_dims() {
+        let store = make_store();
+        let query = [3.0f32, 6.0, 1.5, 1.0];
+
+        let hits = store.search_approx(&query, 3, 2);
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].id, 3, "2 维采样近邻仍应命中自向量");
+
+        // sample_dims=0 → L43 除零防御分支（warn+跳过）→ 空结果不 panic
+        let hits0 = store.search_approx(&query, 3, 0);
+        assert!(hits0.is_empty(), "sample_dims=0 应跳过搜索");
+
+        // dims 截断：sample_dims > dimensions 用满维度
+        let hits_full = store.search_approx(&query, 3, 100);
+        assert_eq!(hits_full[0].id, 3, "全维采样 = 精确");
+    }
+
+    /// stats：计数与平均块大小
+    #[test]
+    fn stats_counts_and_avg_block_size() {
+        let store = make_store();
+        let st = store.stats();
+        assert_eq!(st.total_vectors, 8);
+        assert_eq!(st.dimensions, 4);
+        assert!(st.block_count >= 1);
+        assert!(st.avg_block_size > 0.0);
+        assert!(!st.top_variance_dims.is_empty(), "方差维度序非空");
+    }
+
+    /// 辅助：质心距离逐块计算（单块 store 质心即全体均值）
+    #[test]
+    fn centroid_dists_single_block() {
+        let store = make_store();
+        let query = [0.0f32, 0.0, 0.0, 0.0];
+        let dists = pdx_calculate_block_centroid_dists(&store, &query);
+        assert_eq!(dists.len(), store.blocks.len());
+        // 全部有限非负
+        assert!(dists.iter().all(|(_, d)| d.is_finite() && *d >= 0.0));
+    }
+
+    /// 辅助：active blocks 至少 1 个且累计向量数 ≥ 3k（或耗尽）
+    #[test]
+    fn select_active_blocks_oversampling() {
+        let store = make_store();
+        let dists = pdx_calculate_block_centroid_dists(&store, &[0.0; 4]);
+        for k in [1usize, 2, 5] {
+            let active = pdx_select_active_blocks(&store, &dists, k);
+            assert!(!active.is_empty(), "k={k} 至少 1 block");
+            let accumulated: usize = active.iter().map(|&i| store.blocks[i].num_vectors).sum();
+            assert!(
+                accumulated >= k * 3 || accumulated == store.len(),
+                "k={k} 过采样累计 {accumulated} ≥ {} 或全量",
+                k * 3
+            );
+        }
+    }
+
+    /// 辅助：collect candidates 全 0 距离占位
+    #[test]
+    fn collect_candidates_placeholders() {
+        let store = make_store();
+        let dists = pdx_calculate_block_centroid_dists(&store, &[0.0; 4]);
+        let active = pdx_select_active_blocks(&store, &dists, 3);
+        let cands = pdx_collect_candidates(&store, &active);
+        assert_eq!(cands.len(), store.len(), "候选覆盖全部 active 向量");
+        assert!(cands.iter().all(|(_, d)| *d == 0.0), "占位距离 0");
+    }
+
+    /// 辅助：阈值剪枝 k=0 与小候选集早退（🟠-2 下溢修复回归锁）
+    #[test]
+    fn threshold_prune_guard_clauses() {
+        let mut pruned = vec![false; 3];
+        // k=0 早退（防 usize 下溢 panic）
+        let cands = vec![(1u64, 1.0f32), (2, 2.0), (3, 3.0)];
+        pdx_apply_threshold_prune(&cands, &mut pruned, 0);
+        assert!(pruned.iter().all(|p| !*p), "k=0 无剪枝");
+        // 候选 ≤ 2k 早退
+        pdx_apply_threshold_prune(&cands, &mut pruned, 2);
+        assert!(pruned.iter().all(|p| !*p), "3 ≤ 2*2 无剪枝");
+    }
+
+    /// 辅助：finalize 排序 + sqrt + 截断
+    #[test]
+    fn finalize_sorts_sqrt_truncates() {
+        let cands = vec![(1u64, 9.0f32), (2, 4.0), (3, 16.0), (4, 1.0)];
+        let out = pdx_finalize_results(cands, 2);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].id, 4, "距 1.0 → sqrt 1 最小居首");
+        assert_eq!(out[1].id, 2, "sqrt(4)=2 次席");
+        assert!((out[0].distance - 1.0).abs() < 1e-6, "已开方");
+        // k=0 空
+        assert!(pdx_finalize_results(vec![(1u64, 1.0)], 0).is_empty());
+    }
+}

@@ -77,9 +77,7 @@ impl State {
 
     /// 插入时清除墓碑（对应 insert.rs:106）
     fn insert(&mut self, table: &str, key: i64, values: HashMap<String, Value>) {
-        self.tombstones
-            .get_mut(table)
-            .map(|t| t.remove(&key));
+        self.tombstones.get_mut(table).map(|t| t.remove(&key));
         self.data
             .entry(table.to_string())
             .or_default()
@@ -118,12 +116,7 @@ impl State {
     /// 不存在且 key 存在时 apply 更新。
     /// 不存在且 key 不存在时：upsert 建模——全 Null 空行 + apply 更新 + 写入镜像
     /// （对应 update.rs:77-87；注意 id 字段是 Null——Row.key 是内部键，不回填 id 列）
-    fn update(
-        &mut self,
-        table: &str,
-        key: i64,
-        updates: &HashMap<String, Value>,
-    ) -> bool {
+    fn update(&mut self, table: &str, key: i64, updates: &HashMap<String, Value>) -> bool {
         // 墓碑存在：update 被吞，返回 false
         if self.has_tombstone(table, key) {
             return false;
@@ -194,7 +187,10 @@ const FIELD_NAMES: [&str; 3] = ["id", "name", "age"];
 fn gen_values(key: i64, salt: usize) -> HashMap<String, Value> {
     let mut m = HashMap::new();
     m.insert("id".into(), Value::Number(key.into()));
-    m.insert("name".into(), Value::String(format!("n{}_{}", salt % 97, salt % 7)));
+    m.insert(
+        "name".into(),
+        Value::String(format!("n{}_{}", salt % 97, salt % 7)),
+    );
     m.insert("age".into(), Value::Number(((salt % 120) as i64).into()));
     m
 }
@@ -209,14 +205,11 @@ fn row_json(row: &pks_common::value::Row) -> HashMap<String, Value> {
 }
 
 /// T2/T4 点查一致断言：backend.get(table,k) 与镜像严格一致（存在性+行值）
-fn assert_get_matches(
-    backend: &BitcaskBackend,
-    state: &State,
-    table: &str,
-    key: i64,
-    ctx: &str,
-) {
-    match (backend.get(table, key).ok().flatten(), state.get(table, key)) {
+fn assert_get_matches(backend: &BitcaskBackend, state: &State, table: &str, key: i64, ctx: &str) {
+    match (
+        backend.get(table, key).ok().flatten(),
+        state.get(table, key),
+    ) {
         (Some(row), Some(mirror)) => {
             assert_eq!(row.key, key, "{ctx}: Row.key 回带不一致（期望 {key}）");
             let got = row_json(&row);
@@ -283,9 +276,7 @@ fuzz_target!(|data: &[u8]| {
         let table = table_from_idx(table_idx);
 
         // 表未注册时先建表（Insert 前置依赖）
-        if !state.tables.contains(&table)
-            && backend.create_table(&make_entity(&table)).is_ok()
-        {
+        if !state.tables.contains(&table) && backend.create_table(&make_entity(&table)).is_ok() {
             state.create_table(&table);
         }
 
@@ -353,7 +344,9 @@ fuzz_target!(|data: &[u8]| {
                 assert!(
                     engine_count >= state_count,
                     "T5: engine count {} < state count {} (table={})",
-                    engine_count, state_count, table
+                    engine_count,
+                    state_count,
+                    table
                 );
             }
             // EvictCache（T3）：淘汰后全表数据仍精确可读。
@@ -379,7 +372,9 @@ fuzz_target!(|data: &[u8]| {
         assert!(
             engine_count >= state_count,
             "终检: engine count {} < state count {} (table={})",
-            engine_count, state_count, table
+            engine_count,
+            state_count,
+            table
         );
         if let Some(rows) = state.data.get(table) {
             for k in rows.keys() {

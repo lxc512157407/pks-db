@@ -130,6 +130,37 @@ fn test_adaptive_mixed_cjk_english() {
     assert!(tokens.contains(&"test".to_string()));
 }
 
+// -------- 全角字母小写归一（方案 A 2026-09-17） --------
+
+/// 全角字母（U+FF00 区）走 CJK 分支也必须小写归一，与 latin 分支行为
+/// 对齐——全文检索大小写不敏感（主流惯例：ES/Solr/FTS5 均归一）。
+/// 回归来源：fulltext_tokenize_fuzz 实跑 panic，token "Ｑ8a" 含原文
+/// lowercase 字符集外的 'Ｑ'（fuzz target 曾按"token ⊆ 原文小写集"断言）。
+#[test]
+fn test_fullwidth_letters_normalized_to_lowercase() {
+    let mut tokenizer = AdaptiveTokenizer::new();
+    // "Ｑ8a"：全角大写 Q + ASCII——AC 无匹配走 bigram 回退，token 不得残留大写全角
+    let tokens = tokenizer.tokenize("Ｑ8a");
+    for tok in &tokens {
+        assert!(
+            tok.chars().all(|c| !c.is_uppercase()),
+            "token {tok:?} 残留大写字符（CJK 分支未小写归一）"
+        );
+    }
+}
+
+/// 大小写不敏感检索：全角大写与全角小写形式的文本产出相同 token 流
+#[test]
+fn test_fullwidth_case_insensitive_token_stream() {
+    let mut tokenizer = AdaptiveTokenizer::new();
+    let upper = tokenizer.tokenize("ＤＡＴＡ库");
+    let lower = tokenizer.tokenize("ｄａｔａ库");
+    assert_eq!(
+        upper, lower,
+        "全角大小写形式必须产出相同 token 流（大小写不敏感检索）"
+    );
+}
+
 // -------- 空字符串和边界 --------
 
 #[test]
@@ -145,20 +176,23 @@ fn test_adaptive_only_punctuation() {
 }
 
 // -------- 原有测试用例（必须全部通过） --------
+// 2026-09-17 断言修正（tests.rs 死文件复活时发现陈旧）：
+// - english："this/is/a" 在 STOP_WORDS 中被过滤（停用词是设计行为）
+// - chinese_pure："人工智能" 已入 CJK_DICTIONARY 整词，AC 最长匹配输出
+//   整词单 token（test_longest_match_greedy 验证的行为）
 
 #[test]
 fn test_tokenize_english() {
     let tokens = tokenize("Hello, World! This is a test.");
-    assert_eq!(tokens, vec!["hello", "world", "this", "is", "a", "test"]);
+    assert_eq!(tokens, vec!["hello", "world", "test"]);
 }
 
 #[test]
 fn test_tokenize_chinese_pure() {
     let tokens = tokenize("人工智能");
     eprintln!("chinese tokens: {:?}", tokens);
-    assert!(tokens.len() >= 2);
-    assert!(tokens.contains(&"人工".to_string()));
-    assert!(tokens.contains(&"智能".to_string()));
+    // 词典整词最长匹配：单 token "人工智能"
+    assert!(tokens.contains(&"人工智能".to_string()));
 }
 
 #[test]

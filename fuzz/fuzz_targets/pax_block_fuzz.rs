@@ -17,8 +17,7 @@
 use libfuzzer_sys::fuzz_target;
 use pks_common::column_value::ColumnValue;
 use pks_storage::pax_backend::utils::{
-    CompressionAlgo, read_pax_block_from_slice, read_pax_block_v3_from_slice,
-    write_pax_block_with,
+    read_pax_block_from_slice, read_pax_block_v3_from_slice, write_pax_block_with, CompressionAlgo,
 };
 use pks_storage::pax_backend::PaxBlock;
 
@@ -85,7 +84,11 @@ fuzz_target!(|data: &[u8]| {
     for algo in [CompressionAlgo::None, CompressionAlgo::Lz4] {
         let mut buf: Vec<u8> = Vec::new();
         write_pax_block_with(&mut buf, &block, algo).expect("内存写入不应失败");
-        assert!(buf.len() > 4, "v3 帧至少含 CRC 前缀，实得 {} 字节", buf.len());
+        assert!(
+            buf.len() > 4,
+            "v3 帧至少含 CRC 前缀，实得 {} 字节",
+            buf.len()
+        );
 
         // 不变式 A：CRC 校验必须通过（写侧算的 CRC 读侧必须认）
         let (decoded, consumed) =
@@ -100,12 +103,8 @@ fuzz_target!(|data: &[u8]| {
         for (ci, col) in decoded.columns.iter().enumerate() {
             let orig_vals: Vec<Option<ColumnValue>> =
                 (0..row_count).map(|i| block.columns[ci].get(i)).collect();
-            let dec_vals: Vec<Option<ColumnValue>> =
-                (0..row_count).map(|i| col.get(i)).collect();
-            assert_eq!(
-                orig_vals, dec_vals,
-                "列 {ci} 在 {algo:?} 下往返不一致"
-            );
+            let dec_vals: Vec<Option<ColumnValue>> = (0..row_count).map(|i| col.get(i)).collect();
+            assert_eq!(orig_vals, dec_vals, "列 {ci} 在 {algo:?} 下往返不一致");
         }
     }
 });

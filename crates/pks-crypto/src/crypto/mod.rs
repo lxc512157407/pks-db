@@ -124,6 +124,15 @@ mod crypto_sm4_gcm_tests;
 mod crypto_sm9_frobenius_tests;
 
 #[cfg(all(test, feature = "crypto-gm"))]
+mod crypto_ec_jacobian_tests;
+
+#[cfg(all(test, feature = "crypto-gm"))]
+mod crypto_ec_ct_tests;
+
+#[cfg(all(test, feature = "crypto-gm"))]
+mod crypto_sm9_pairing_correctness_tests;
+
+#[cfg(all(test, feature = "crypto-gm"))]
 mod crypto_sm9_hash_hardening_tests;
 
 #[cfg(all(test, feature = "crypto-gm"))]

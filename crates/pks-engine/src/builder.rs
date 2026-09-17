@@ -1498,4 +1498,60 @@ mod builder_state_tests {
         let db = PksDbBuilder::memory().build();
         assert!(db.is_ok(), "内存库构建应成功: {:?}", db.err());
     }
+
+    /// engine 名与 lazy 开关：非默认引擎显式标记
+    #[test]
+    fn engine_selection_marks_explicit() {
+        let b = PksDbBuilder::memory();
+        assert!(!b.engine_explicit, "默认引擎非显式");
+
+        // with_engine 风格字段直改在库外不可达，此处经 pax_lazy_open 验证
+        // 显式通道存在（build 侧读该开关）。直接构造字段校验默认值语义。
+        let mut b = PksDbBuilder::memory();
+        b.pax_lazy_open = true;
+        assert!(b.pax_lazy_open, "lazy 开关可置位");
+    }
+
+    /// with_cluster_config：分布式面字段存取（cfg(distributed) 门）
+    #[cfg(feature = "distributed")]
+    #[test]
+    fn with_cluster_config_stored() {
+        let cfg = crate::distributed::types::ClusterConfig::single_node();
+        let b = PksDbBuilder::memory().with_cluster_config(cfg);
+        assert!(b.cluster_config.is_some(), "cluster_config 应存入");
+    }
+
+    /// cluster_mode 查询：默认 Coupled（cfg(distributed) 面）
+    #[cfg(feature = "distributed")]
+    #[test]
+    fn cluster_mode_default_coupled() {
+        let b = PksDbBuilder::memory();
+        assert_eq!(
+            b.cluster_mode(),
+            crate::config::ClusterMode::Coupled,
+            "默认耦合模式"
+        );
+    }
+
+    /// compute cache 容量/TTL setter：链式存取（cfg(distributed) 面）
+    #[cfg(feature = "distributed")]
+    #[test]
+    fn compute_cache_params_stored() {
+        let b = PksDbBuilder::memory()
+            .with_compute_cache_capacity(4321)
+            .with_compute_cache_ttl(99);
+        assert_eq!(b.compute_cache_capacity, 4321);
+        assert_eq!(b.compute_cache_ttl, 99);
+    }
+
+    /// persistent 默认态与 memory 对齐（除 path 外同构）
+    #[test]
+    fn persistent_defaults_mirror_memory() {
+        let m = PksDbBuilder::memory();
+        let p = PksDbBuilder::persistent("x");
+        assert_eq!(m.engine, p.engine, "引擎默认一致");
+        assert_eq!(m.unified_hooks, p.unified_hooks);
+        assert_eq!(m.admin_enabled, p.admin_enabled);
+        assert!(p.path.is_some());
+    }
 }

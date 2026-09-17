@@ -125,10 +125,22 @@ impl RTreeIndex {
         let snapshot: RTreeSnapshot =
             postcard::from_bytes(payload).map_err(|e| format!("deserialization failed: {e}"))?;
 
-        // 重建 RTreeIndex
+        // FIX 2026-09-17: 槽位向量内存预算门（fuzz_spatial_pksr 发现的 OOM——BUG）
+        // max_id 来自损坏文件，取值可达 u32::MAX；`vec![None; max_id+1]` 会试图
+        // 分配 max_id * size_of::<Option<RTreeNode>>()（~56B/槽）→ 2^31 槽 ≈ 119GB。
+        // 门按字节预算（256MB）而非槽位数：语义是"加载一个索引不许吃超过 256MB 的槽位内存"，
+        // 与 RTreeNode 结构未来增减字段解耦。合法树不受影响（100 万节点也只占 ~56MB 槽位）。
         let max_id = snapshot.nodes.iter().map(|(id, _)| *id).max().unwrap_or(0);
-        let mut nodes: Vec<Option<RTreeNode>> =
-            vec![None; (max_id as usize) + 1];
+        let slot_count = max_id as usize + 1;
+        let slots_bytes = slot_count.saturating_mul(std::mem::size_of::<Option<RTreeNode>>());
+        const MAX_SLOTS_BYTES: usize = 256 * 1024 * 1024;
+        if slots_bytes > MAX_SLOTS_BYTES {
+            return Err(format!(
+                "corrupt .pksr: node id {max_id} implies {slots_bytes} bytes of node slots, \
+                 exceeding the {MAX_SLOTS_BYTES}-byte load budget"
+            ));
+        }
+        let mut nodes: Vec<Option<RTreeNode>> = vec![None; slot_count];
         let mut free_list: Vec<NodeId> = Vec::new();
 
         for (id, node) in &snapshot.nodes {
@@ -255,6 +267,34 @@ mod tests {
         let err = result.unwrap_err();
         assert!(
             err.contains("too short") || err.contains("过短"),
+            "实际错误消息: {err}"
+        );
+    }
+
+    #[test]
+    fn test_load_corrupt_huge_node_id_rejected_not_oom() {
+        // FIX 2026-09-17 回归：畸形快照携带 u32 级 NodeId 时必须结构化 Err，
+        // 不得 OOM/abort（fuzz_spatial_pksr libFuzzer malloc(2.3GB) 的根因）。
+        let snapshot = RTreeSnapshot {
+            nodes: vec![(u32::MAX, RTreeNode::new_leaf())],
+            root: Some(u32::MAX),
+            config: RTreeConfig::default(),
+            tombstoned: HashSet::new(),
+            height: 1,
+            count: 0,
+        };
+        let payload = postcard::to_allocvec(&snapshot).unwrap();
+        let mut file = Vec::with_capacity(MAGIC.len() + 1 + payload.len());
+        file.extend_from_slice(MAGIC);
+        file.push(FORMAT_VERSION);
+        file.extend_from_slice(&payload);
+
+        let tmp = NamedTempFile::new().unwrap();
+        std::fs::write(tmp.path(), &file).unwrap();
+        let result = RTreeIndex::load_from_path(tmp.path());
+        let err = result.expect_err("巨大 NodeId 必须被内存预算门拒绝");
+        assert!(
+            err.contains("load budget"),
             "实际错误消息: {err}"
         );
     }

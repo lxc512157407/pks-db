@@ -780,8 +780,10 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
     // 错误形态：COPY (SELECT ...) FROM ...
     let from_keyword = match upper.find(" FROM '") {
         Some(pos) => {
-            // FROM 前面必须是表名（字母数字下划线），不能是右括号
-            if pos < 5 {
+            // 修复 2026-09-17: pos 来自大写字符串的字节偏移，但切片用原始 sql。
+            // 如果 sql 含有多字节字符（如中文、希腊字符），大写后字节位置不再对齐。
+            // 必须验证字符边界，否则切在多字节字符中间会 panic。
+            if !sql.is_char_boundary(pos) || pos == 0 || !sql.is_char_boundary(pos - 1) {
                 return sql.to_string();
             }
             let before_from = &sql[pos - 1..pos];

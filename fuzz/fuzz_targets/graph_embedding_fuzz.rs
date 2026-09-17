@@ -26,10 +26,7 @@ fuzz_target!(|data: &[u8]| {
             if let Ok(vec) = result {
                 // 不变式：嵌入向量元素必须有限——NaN/Inf 会污染距离计算
                 for (i, x) in vec.iter().enumerate() {
-                    assert!(
-                        x.is_finite(),
-                        "{vendor} 嵌入向量第 {i} 个元素非有限值: {x}"
-                    );
+                    assert!(x.is_finite(), "{vendor} 嵌入向量第 {i} 个元素非有限值: {x}");
                 }
             }
         }

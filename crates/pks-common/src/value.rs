@@ -353,3 +353,159 @@ pub struct Row {
 #[cfg(test)]
 #[path = "value_tests.rs"]
 mod tests;
+
+// ═══ 深面批（plan41 洼地收敛轮 B）：SmallStr 边界 / CompactValue 转换矩阵 /
+// eq_json 跨型语义 / from_json_value 分派 ═══
+#[cfg(test)]
+mod value_deep_tests {
+    use super::*;
+
+    #[test]
+    fn small_str_boundary_lengths() {
+        assert!(SmallStr::new("a").is_some());
+        let s22 = "x".repeat(22);
+        assert!(SmallStr::new(&s22).is_some(), "恰 22 字节");
+        let s23 = "x".repeat(23);
+        assert!(SmallStr::new(&s23).is_none(), "23 字节超限");
+        assert!(SmallStr::new("").is_some(), "空串合法");
+        let e = SmallStr::new("").unwrap();
+        assert_eq!(e.as_str(), "");
+    }
+
+    #[test]
+    fn small_str_utf8_content_intact() {
+        let cjk = "数据库测试"; // 15 字节
+        let s = SmallStr::new(cjk).unwrap();
+        assert_eq!(s.as_str(), cjk);
+        assert_eq!(s.as_bytes().len(), 15);
+    }
+
+    #[test]
+    fn small_str_from_bytes_validates() {
+        assert!(SmallStr::from_bytes(b"abc").is_some());
+        assert!(SmallStr::from_bytes(&[0xFF, 0xFE]).is_none(), "非法 UTF-8 拒");
+        let long = vec![b'a'; 23];
+        assert!(SmallStr::from_bytes(&long).is_none());
+    }
+
+    #[test]
+    fn small_str_equality_and_display() {
+        let a = SmallStr::new("hello").unwrap();
+        let b = SmallStr::new("hello").unwrap();
+        let c = SmallStr::new("world").unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a.to_string(), "hello");
+    }
+
+    #[test]
+    fn compact_to_json_number_family() {
+        assert_eq!(CompactValue::I64(-5).to_json_value(), serde_json::json!(-5));
+        assert_eq!(CompactValue::U64(u64::MAX).to_json_value().as_u64(), Some(u64::MAX));
+        assert_eq!(CompactValue::F64(2.5).to_json_value(), serde_json::json!(2.5));
+        assert_eq!(CompactValue::Bool(true).to_json_value(), serde_json::json!(true));
+        assert_eq!(CompactValue::Null.to_json_value(), serde_json::Value::Null);
+    }
+
+    #[test]
+    fn compact_to_json_nonfinite_string_canonical() {
+        // ±inf/NaN 落 canonical 字符串（serde_json Number 不承载非有限浮点）
+        assert_eq!(CompactValue::F64(f64::INFINITY).to_json_value(), serde_json::json!("inf"));
+        assert_eq!(CompactValue::F64(f64::NEG_INFINITY).to_json_value(), serde_json::json!("-inf"));
+        assert_eq!(CompactValue::F64(f64::NAN).to_json_value(), serde_json::json!("NaN"));
+    }
+
+    #[test]
+    fn compact_to_json_decimal_scale_preserved() {
+        assert_eq!(
+            CompactValue::Decimal128(123456, 2).to_json_value(),
+            serde_json::json!("1234.56"),
+            "canonical 字符串保尾零与 scale"
+        );
+        assert_eq!(CompactValue::Decimal128(25000, 2).to_json_value(), serde_json::json!("250.00"));
+    }
+
+    #[test]
+    fn as_f64_string_number_coercion() {
+        // DSQP §7.1：字符串数字 → 数值
+        let s = CompactValue::SmallStr(SmallStr::new("31").unwrap());
+        assert_eq!(s.as_f64(), Some(31.0));
+        let s = CompactValue::String("2.5".into());
+        assert_eq!(s.as_f64(), Some(2.5));
+        let bad = CompactValue::String("not-num".into());
+        assert_eq!(bad.as_f64(), None);
+    }
+
+    #[test]
+    fn as_f64_decimal_scale_aware() {
+        // 裸 unscaled 会放大 10^scale——scale 感知除法
+        assert_eq!(CompactValue::Decimal128(123456, 2).as_f64(), Some(1234.56));
+    }
+
+    #[test]
+    fn as_i64_u64_overflow_none() {
+        // BUG-2 回归锚：u64 > i64::MAX 不静默 wrap
+        assert_eq!(CompactValue::U64(u64::MAX).as_i64(), None);
+        assert_eq!(CompactValue::U64(i64::MAX as u64).as_i64(), Some(i64::MAX));
+        assert_eq!(CompactValue::I64(-1).as_i64(), Some(-1));
+        assert_eq!(CompactValue::F64(1.5).as_i64(), None, "F64 不走 as_i64");
+    }
+
+    #[test]
+    fn as_accessors_type_strict() {
+        assert_eq!(CompactValue::Bool(true).as_bool(), Some(true));
+        assert_eq!(CompactValue::I64(1).as_bool(), None);
+        let ss = CompactValue::SmallStr(SmallStr::new("hi").unwrap());
+        assert_eq!(ss.as_str(), Some("hi"));
+        assert_eq!(CompactValue::I64(1).as_str(), None);
+        assert!(CompactValue::Null.is_null());
+        assert!(!CompactValue::I64(0).is_null());
+    }
+
+    #[test]
+    fn from_json_value_dispatch() {
+        assert!(matches!(CompactValue::from_json_value(serde_json::json!(null)), CompactValue::Null));
+        assert!(matches!(CompactValue::from_json_value(serde_json::json!(true)), CompactValue::Bool(true)));
+        assert!(matches!(CompactValue::from_json_value(serde_json::json!(42)), CompactValue::I64(42)));
+        // 短串 SmallStr / 长串 String
+        assert!(matches!(CompactValue::from_json_value(serde_json::json!("short")), CompactValue::SmallStr(_)));
+        let long = "y".repeat(30);
+        assert!(matches!(CompactValue::from_json_value(serde_json::json!(long)), CompactValue::String(_)));
+        // 数组/对象落 Json
+        assert!(matches!(CompactValue::from_json_value(serde_json::json!([1,2])), CompactValue::Json(_)));
+        assert!(matches!(CompactValue::from_json_value(serde_json::json!({"a":1})), CompactValue::Json(_)));
+    }
+
+    #[test]
+    fn eq_json_cross_type_semantics() {
+        // 同型
+        assert!(CompactValue::I64(5).eq_json(&serde_json::json!(5)));
+        assert!(!CompactValue::I64(5).eq_json(&serde_json::json!(6)));
+        assert!(CompactValue::Null.eq_json(&serde_json::Value::Null));
+        // 字符串数字 vs 数值探针（§7.1）
+        let s = CompactValue::SmallStr(SmallStr::new("31").unwrap());
+        assert!(s.eq_json(&serde_json::json!(31)), "字符串数字列 vs 数值探针相等");
+        // 数值列 vs canonical 字符串探针（inf 路径）
+        assert!(CompactValue::F64(f64::INFINITY).eq_json(&serde_json::json!("inf")));
+        assert!(!CompactValue::F64(1.0).eq_json(&serde_json::json!("2.0")));
+        // 类型不匹配
+        assert!(!CompactValue::Bool(true).eq_json(&serde_json::json!(1)));
+        assert!(!CompactValue::I64(1).eq_json(&serde_json::json!("x")));
+    }
+
+    #[test]
+    fn json_roundtrip_stability() {
+        // from_json → to_json 往返：标量族闭合
+        for v in [serde_json::json!(1), serde_json::json!(-2.5), serde_json::json!("txt"), serde_json::json!(true), serde_json::json!(null)] {
+            let cv = CompactValue::from_json_value(v.clone());
+            assert_eq!(cv.to_json_value(), v, "{v} 往返闭合");
+        }
+    }
+
+    #[test]
+    fn encoded_size_hint_positive() {
+        let ss = CompactValue::SmallStr(SmallStr::new("abc").unwrap());
+        assert!(ss.encoded_size_hint() > 0);
+        assert!(CompactValue::I64(1).encoded_size_hint() > 0);
+    }
+}

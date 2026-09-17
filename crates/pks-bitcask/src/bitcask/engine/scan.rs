@@ -414,3 +414,121 @@ impl super::PksEngine {
         self.scan_kv_pairs(ns_name, key_predicate)
     }
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// R4 全量批（plan41-coverage-closure，2026-09-17）：iter/iter_values/
+// iter_where 谓词扫描 / for_each_value 回调 / query_by_field 倒排+未知 ns。
+// ═══════════════════════════════════════════════════════════════════════
+#[cfg(test)]
+mod engine_scan_deep_tests {
+    use super::*;
+    use crate::bitcask::engine::PksEngine;
+
+    fn engine() -> PksEngine {
+        PksEngine::open_memory().unwrap()
+    }
+    fn key(k: i64) -> Vec<u8> {
+        k.to_le_bytes().to_vec()
+    }
+    fn seeded() -> PksEngine {
+        let e = engine();
+        e.create_namespace("sc").unwrap();
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> =
+            (1..=10).map(|i| (key(i), format!("val-{i}").into_bytes())).collect();
+        e.insert_many("sc", &pairs).unwrap();
+        e
+    }
+
+    #[test]
+    fn iter_returns_all_live_pairs() {
+        let e = seeded();
+        let all = e.iter("sc").unwrap();
+        assert_eq!(all.len(), 10);
+        // 值与 key 对应
+        for (k, v) in &all {
+            let ki = i64::from_le_bytes(k[..].try_into().unwrap());
+            assert_eq!(v.as_slice(), format!("val-{ki}").into_bytes().as_slice());
+        }
+    }
+
+    #[test]
+    fn iter_values_projects_values_only() {
+        let e = seeded();
+        let vals = e.iter_values("sc").unwrap();
+        assert_eq!(vals.len(), 10);
+        assert!(vals.iter().any(|v| v == b"val-7"));
+    }
+
+    #[test]
+    fn iter_where_key_predicate_filters() {
+        let e = seeded();
+        // 偶数 key
+        let evens = e
+            .iter_where("sc", |k| {
+                i64::from_le_bytes(k[..].try_into().unwrap()) % 2 == 0
+            })
+            .unwrap();
+        assert_eq!(evens.len(), 5, "偶数 key 5 个");
+        // 谓词恒假 → 空
+        let none = e.iter_where("sc", |_| false).unwrap();
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn iter_values_where_projection() {
+        let e = seeded();
+        let vals = e
+            .iter_values_where("sc", |k| {
+                i64::from_le_bytes(k[..].try_into().unwrap()) > 8
+            })
+            .unwrap();
+        assert_eq!(vals.len(), 2, "key 9,10");
+    }
+
+    #[test]
+    fn for_each_value_visits_all_rows() {
+        let e = seeded();
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        e.for_each_value("sc", |_v| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })
+        .unwrap();
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 10);
+    }
+
+    #[test]
+    fn iter_unknown_namespace_err() {
+        let e = engine();
+        assert!(e.iter("ghost").is_err());
+        assert!(e.iter_values("ghost").is_err());
+        assert!(e.query_by_field("ghost", "f", &serde_json::json!(1)).is_err());
+    }
+
+    #[test]
+    fn query_by_field_empty_result_paths() {
+        // 带字段索引的 ns：未命中值 → 空结果（不 panic）
+        let e = engine();
+        e.create_namespace_with_index("qf", &["v".to_string()]).unwrap();
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = (1..=5)
+            .map(|i| (key(i), format!(r#"{{"id":{i},"v":{i}}}"#).into_bytes()))
+            .collect();
+        e.insert_many("qf", &pairs).unwrap();
+        // 未命中值 → 空
+        let miss = e.query_by_field("qf", "v", &serde_json::json!(999)).unwrap();
+        assert!(miss.is_empty(), "未命中空集");
+    }
+
+    #[test]
+    fn query_by_field_after_bulk_import_dirty_fallback() {
+        // 大批量（>2048）导入置 dirty → query 走 full-scan 降级重建索引
+        let e = engine();
+        e.create_namespace_with_index("qd", &["v".to_string()]).unwrap();
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = (1..=2100i64)
+            .map(|i| (key(i), format!(r#"{{"id":{i},"v":{i}}}"#).into_bytes()))
+            .collect();
+        e.insert_many("qd", &pairs).unwrap();
+        let hit = e.query_by_field("qd", "v", &serde_json::json!(2048)).unwrap();
+        assert_eq!(hit.len(), 1, "dirty 降级全扫描仍命中");
+        assert_eq!(hit[0].0, key(2048));
+    }
+}

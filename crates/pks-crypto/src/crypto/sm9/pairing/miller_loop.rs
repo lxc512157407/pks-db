@@ -118,7 +118,7 @@ fn for_each_bit_after_top<F: FnMut(usize, bool)>(n: &U256, mut f: F) {
 /// R-ate Miller loop（不做最终幂）。
 ///
 /// 计算 f = MillerLoop(Q, P)，其中 Q ∈ G2（倍乘），P ∈ G1（求值点）。
-pub(super) fn miller_loop_r_ate(q: &EcPoint2, p: &EcPoint, curve: &Sm9Curve) -> Fp12 {
+pub fn miller_loop_r_ate(q: &EcPoint2, p: &EcPoint, curve: &Sm9Curve) -> Fp12 {
     let p_val = curve.p;
     let mut t = super::jacobian::G2Jacobian::from_affine(q);
     let mut f = Fp12::one(p_val);

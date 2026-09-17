@@ -382,9 +382,19 @@ fn match_field(field: &str, min: i32, max: i32) -> Result<Vec<i32>, String> {
         }
         return Ok((min..=max).step_by(step as usize).collect());
     }
-    // 范围：N-M
+    // 范围：N-M 或 N-M/S（带步进——注释口径的缺失实现，2026-09-17 补齐）
     if field.contains('-') {
-        let parts: Vec<&str> = field.splitn(2, '-').collect();
+        let (range_part, step) = match field.split_once('/') {
+            Some((r, s)) => {
+                let step: i32 = s.parse().map_err(|_| format!("invalid step: {field}"))?;
+                if step <= 0 {
+                    return Err(format!("step must be > 0: {field}"));
+                }
+                (r, step as usize)
+            }
+            None => (field, 1),
+        };
+        let parts: Vec<&str> = range_part.splitn(2, '-').collect();
         if parts.len() != 2 {
             return Err(format!("invalid range: {field}"));
         }
@@ -396,7 +406,10 @@ fn match_field(field: &str, min: i32, max: i32) -> Result<Vec<i32>, String> {
             .get(1)
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| format!("invalid range end: {field}"))?;
-        return Ok((start..=end).collect());
+        if start > end {
+            return Err(format!("range start {start} > end {end}: {field}"));
+        }
+        return Ok((start..=end).step_by(step).collect());
     }
     // 任意值
     if field == "*" {
@@ -757,6 +770,54 @@ mod tests {
             cron_match("*/0 * * * *", &Utc::now()).is_err(),
             "步进 0 应报错"
         );
+        // 6 字段同样报错（5 字段 cron 契约）
+        assert!(cron_match("* * * * * *", &Utc::now()).is_err());
+        // 反向范围报错（原实现静默空集=永不匹配，2026-09-17 改为显式错误）
+        assert!(cron_match("50-10 * * * *", &Utc::now()).is_err(), "反向范围应报错");
+        // 范围带步进 0 报错
+        assert!(cron_match("0-30/0 * * * *", &Utc::now()).is_err(), "范围步进 0 应报错");
+    }
+
+    /// 范围+步进组合（N-M/S）：注释口径的实现补齐回归锁
+    #[test]
+    fn cron_range_with_step() {
+        // 分钟 0-30/15 → {0, 15, 30}
+        let base = "2026-9-17T10:0:0Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(cron_match("0-30/15 * * * *", &base).unwrap(), "分 0 命中集合 0/15/30");
+        let m15 = "2026-9-17T10:15:0Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(cron_match("0-30/15 * * * *", &m15).unwrap(), "分 15 命中");
+        let m30 = "2026-9-17T10:30:0Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(cron_match("0-30/15 * * * *", &m30).unwrap(), "分 30 命中");
+        let m45 = "2026-9-17T10:45:0Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(!cron_match("0-30/15 * * * *", &m45).unwrap(), "分 45 不在步进集合");
+        let m5 = "2026-9-17T10:5:0Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(!cron_match("0-30/15 * * * *", &m5).unwrap(), "分 5 不在步进集合");
+    }
+
+    /// weekday 语义：0=周日（num_days_from_sunday），1=周一
+    #[test]
+    fn cron_weekday_sunday_zero() {
+        // 2026-09-13 是周日，2026-09-14 是周一
+        let sunday = "2026-9-13T12:0:0Z".parse::<DateTime<Utc>>().unwrap();
+        let monday = "2026-9-14T12:0:0Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(cron_match("* * * * 0", &sunday).unwrap(), "周日命中 weekday=0");
+        assert!(!cron_match("* * * * 0", &monday).unwrap(), "周一不命中 weekday=0");
+        assert!(cron_match("* * * * 1", &monday).unwrap(), "周一命中 weekday=1");
+        // weekday 越界（7）报错——合法域 [0,6]
+        assert!(cron_match("* * * * 7", &monday).is_err());
+    }
+
+    /// 多字段组合：全中才匹配，单字段不中即整体不中
+    #[test]
+    fn cron_field_conjunction() {
+        // 2026-09-17 10:30:00（周四 weekday=4）
+        let dt = "2026-9-17T10:30:0Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(cron_match("30 10 17 9 4", &dt).unwrap(), "五字段全中");
+        assert!(!cron_match("31 10 17 9 4", &dt).unwrap(), "分钟不中");
+        assert!(!cron_match("30 11 17 9 4", &dt).unwrap(), "小时不中");
+        assert!(!cron_match("30 10 18 9 4", &dt).unwrap(), "日不中");
+        assert!(!cron_match("30 10 17 10 4", &dt).unwrap(), "月不中");
+        assert!(!cron_match("30 10 17 9 5", &dt).unwrap(), "weekday 不中");
     }
 
     #[test]

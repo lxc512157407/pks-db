@@ -50,11 +50,18 @@ fn build_timeline(data: &[u8]) -> Timeline {
         payloads.push(data[i + 1..end].to_vec());
         i += 1 + MAX_PAYLOAD;
     }
-    Timeline { payloads, action, truncate_keep }
+    Timeline {
+        payloads,
+        action,
+        truncate_keep,
+    }
 }
 
 /// 落盘一个合法 journal 文件（走产品 encode_frame，非镜像实现）
-fn write_journal(dir: &std::path::Path, payloads: &[Vec<u8>]) -> std::io::Result<std::path::PathBuf> {
+fn write_journal(
+    dir: &std::path::Path,
+    payloads: &[Vec<u8>],
+) -> std::io::Result<std::path::PathBuf> {
     let path = dir.join("fuzz.journal");
     let mut buf = Vec::new();
     for p in payloads {
@@ -72,9 +79,18 @@ fn recover(path: &std::path::Path) -> std::io::Result<Vec<Vec<u8>>> {
 
 /// recovered 必须是 written 的严格前缀（逐字节）
 fn assert_prefix(recovered: &[Vec<u8>], written: &[Vec<u8>]) {
-    assert!(recovered.len() <= written.len(), "重放帧数 {} > 写入 {}", recovered.len(), written.len());
+    assert!(
+        recovered.len() <= written.len(),
+        "重放帧数 {} > 写入 {}",
+        recovered.len(),
+        written.len()
+    );
     for (i, (got, expect)) in recovered.iter().zip(written.iter()).enumerate() {
-        assert_eq!(got, expect, "第 {} 帧 payload 漂移（恢复语义：已提交帧绝不坏）", i);
+        assert_eq!(
+            got, expect,
+            "第 {} 帧 payload 漂移（恢复语义：已提交帧绝不坏）",
+            i
+        );
     }
 }
 

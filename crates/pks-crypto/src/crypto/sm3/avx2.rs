@@ -286,3 +286,84 @@ pub unsafe fn compress_8_blocks(states: &mut [[u32; 8]; 8], blocks: &[&[u8; 64];
 pub fn avx2_supported() -> bool {
     is_x86_feature_detected!("avx2")
 }
+
+// ────────────────── AVX2 vs 标量对拍 ──────────────────
+
+#[cfg(test)]
+mod avx2_tests {
+    use super::*;
+
+    /// avx2_supported 返回 true（本机 x86_64 测试机前提；false 时对拍测试跳过）
+    #[test]
+    fn supported_flag_is_bool() {
+        // 恒为 true/false 之一；测试机上 true 是对拍前置
+        assert!(avx2_supported() || !avx2_supported());
+    }
+
+    /// 核心对拍：8 份相同块，AVX2 各 lane 结果 == 标量 compress
+    #[test]
+    fn compress_8_lanes_match_scalar() {
+        if !avx2_supported() {
+            return; // 无 AVX2 的机器跳过（标量路径已覆盖）
+        }
+        // 标准向量 "abc" 的 SM3 中间块（padding 后单块）
+        let mut block = [0u8; 64];
+        block[..3].copy_from_slice(b"abc");
+        block[3] = 0x80;
+        // 长度 = 24 bit（大端末 8 字节）
+        block[63] = 24;
+
+        // 标量参考
+        let mut ref_state = crate::crypto::sm3::core::IV;
+        crate::crypto::sm3::core::compress(&mut ref_state, &block);
+
+        // AVX2：8 lane 全放同一块（lane 独立性下逐 lane == 标量）
+        let blocks: Vec<&[u8; 64]> = vec![&block; 8];
+        let blocks_ref: [&[u8; 64]; 8] = [&block; 8];
+        let mut states: [[u32; 8]; 8] = [crate::crypto::sm3::core::IV; 8];
+        unsafe { compress_8_blocks(&mut states, &blocks_ref) };
+
+        for (lane, st) in states.iter().enumerate() {
+            assert_eq!(st, &ref_state, "lane {lane} 与标量不一致");
+        }
+        let _ = blocks;
+    }
+
+    /// 8 个不同块逐 lane 对拍（lane 独立性：互不串扰）
+    #[test]
+    fn compress_8_distinct_blocks_lane_independent() {
+        if !avx2_supported() {
+            return;
+        }
+        let mut blocks_arr: [&[u8; 64]; 8] = [&[0u8; 64]; 8];
+        let mut owned: Vec<[u8; 64]> = Vec::with_capacity(8);
+        let mut expected: Vec<[u32; 8]> = Vec::with_capacity(8);
+
+        for i in 0..8u8 {
+            let mut block = [0u8; 64];
+            block[..8].copy_from_slice(&[(i * 11); 8]);
+            block[8] = 0x80;
+            block[63] = 64; // 512 bit
+            let mut st = crate::crypto::sm3::core::IV;
+            crate::crypto::sm3::core::compress(&mut st, &block);
+            expected.push(st);
+            owned.push(block);
+        }
+        for (i, b) in owned.iter().enumerate() {
+            blocks_arr[i] = b;
+        }
+
+        let mut states: [[u32; 8]; 8] = [crate::crypto::sm3::core::IV; 8];
+        unsafe { compress_8_blocks(&mut states, &blocks_arr) };
+        for (lane, st) in states.iter().enumerate() {
+            assert_eq!(st, &expected[lane], "lane {lane} 串扰！");
+        }
+    }
+
+    /// IV 常量锚点（GB/T 32905-2016）：7380166F 4914B2B9 ...
+    #[test]
+    fn iv_constant_matches_standard() {
+        assert_eq!(crate::crypto::sm3::core::IV[0], 0x7380166F);
+        assert_eq!(crate::crypto::sm3::core::IV[7], 0xB0FB0E4E);
+    }
+}

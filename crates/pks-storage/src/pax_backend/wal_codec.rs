@@ -310,3 +310,135 @@ fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Value> {
         )),
     }
 }
+
+// ═══ R1（plan41-coverage-closure）：PaxWalEntry 编解码矩阵——三操作 × 值类型
+// 全谱（含 H110 Array/Object 专用 tag）× 截断/脏值容错 ═══
+#[cfg(test)]
+mod wal_codec_deep_tests {
+    use super::*;
+
+    fn roundtrip(e: PaxWalEntry) -> PaxWalEntry {
+        let bytes = e.encode();
+        PaxWalEntry::decode(&bytes).expect("解码")
+    }
+
+    #[test]
+    fn insert_all_value_types_roundtrip() {
+        let fields: HashMap<String, serde_json::Value> = [
+            ("n", serde_json::json!(-42)),
+            ("f", serde_json::json!(2.5)),
+            ("s", serde_json::json!("txt")),
+            ("b", serde_json::json!(true)),
+            ("z", serde_json::Value::Null),
+            ("arr", serde_json::json!([1, "a", null])),
+            ("obj", serde_json::json!({"k": "v"})),
+            ("unicode", serde_json::json!("数据库")),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let back = roundtrip(PaxWalEntry {
+            table: "t1".into(),
+            key: i64::MAX,
+            op: PaxWalOp::Insert(fields.clone()),
+        });
+        assert_eq!(back.table, "t1");
+        assert_eq!(back.key, i64::MAX);
+        match back.op {
+            PaxWalOp::Insert(f) => {
+                assert_eq!(f.len(), fields.len(), "字段数守恒");
+                assert_eq!(f["n"], serde_json::json!(-42));
+                assert_eq!(f["f"], serde_json::json!(2.5));
+                assert_eq!(f["s"], serde_json::json!("txt"));
+                assert_eq!(f["b"], serde_json::json!(true));
+                assert_eq!(f["z"], serde_json::Value::Null);
+                // H110：Array/Object 专用 tag 保结构（不落字符串启发式）
+                assert!(f["arr"].is_array(), "数组保数组");
+                assert_eq!(f["arr"][0], serde_json::json!(1));
+                assert!(f["obj"].is_object(), "对象保对象");
+                assert_eq!(f["unicode"], serde_json::json!("数据库"));
+            }
+            other => panic!("op 类型错: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn update_partial_fields_roundtrip() {
+        let fields: HashMap<String, serde_json::Value> =
+            [("v".to_string(), serde_json::json!(99))].into_iter().collect();
+        let back = roundtrip(PaxWalEntry {
+            table: "u".into(),
+            key: -7,
+            op: PaxWalOp::Update(fields),
+        });
+        match back.op {
+            PaxWalOp::Update(f) => assert_eq!(f["v"], serde_json::json!(99)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn delete_no_payload_roundtrip() {
+        let e = PaxWalEntry { table: "d".into(), key: 5, op: PaxWalOp::Delete };
+        let bytes = e.encode();
+        // Delete 无负载：编码就是头（2+len+8+1 tag）——最小帧
+        assert!(bytes.len() < 20, "Delete 帧无字段负载");
+        let back = roundtrip(e);
+        assert!(matches!(back.op, PaxWalOp::Delete));
+    }
+
+    #[test]
+    fn empty_table_name_and_empty_fields() {
+        let back = roundtrip(PaxWalEntry {
+            table: String::new(),
+            key: 0,
+            op: PaxWalOp::Insert(HashMap::new()),
+        });
+        assert_eq!(back.table, "");
+        match back.op {
+            PaxWalOp::Insert(f) => assert!(f.is_empty()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn decode_truncated_errors_not_panics() {
+        let full = PaxWalEntry {
+            table: "tt".into(),
+            key: 1,
+            op: PaxWalOp::Insert([("a".to_string(), serde_json::json!(1))].into_iter().collect()),
+        }
+        .encode();
+        // 逐级截断：1..len 全部要么 Err 要么成功解码，绝不 panic
+        for cut in 0..full.len() {
+            let r = PaxWalEntry::decode(&full[..cut]);
+            // 空/近空输入：Err（UnexpectedEof 家族）
+            if cut < 3 {
+                assert!(r.is_err(), "cut={cut} 应 Err");
+            }
+            let _ = r; // 关键断言：不 panic
+        }
+        assert!(PaxWalEntry::decode(&[]).is_err());
+    }
+
+    #[test]
+    fn decode_garbage_tail_ignored_or_err() {
+        // 合法帧 + 垃圾尾巴：解码器行为锁定（不 panic 是底线）
+        let mut bytes = PaxWalEntry {
+            table: "g".into(),
+            key: 1,
+            op: PaxWalOp::Delete,
+        }
+        .encode();
+        bytes.extend_from_slice(&[0xFF; 8]);
+        let _ = PaxWalEntry::decode(&bytes); // 不 panic 即可
+    }
+
+    #[test]
+    fn op_tag_constants_stable() {
+        // wire 稳定性：操作/类型 tag 是磁盘契约
+        assert_eq!(OP_INSERT, 0x01);
+        assert_eq!(OP_UPDATE, 0x02);
+        assert_eq!(OP_DELETE, 0x03);
+    }
+}

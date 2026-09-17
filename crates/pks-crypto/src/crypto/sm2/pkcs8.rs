@@ -158,3 +158,73 @@ fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
 
     Ok(priv_raw.to_vec())
 }
+
+// ────────────────── PKCS#8 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod pkcs8_tests {
+    use super::*;
+    use crate::crypto::sm2::key::Sm2KeyPair;
+
+    /// 导出/导入往返：私钥字节一致
+    #[test]
+    fn pkcs8_roundtrip() {
+        let kp = Sm2KeyPair::generate().expect("生成密钥");
+        let pem_str = export_pkcs8_pem(&kp).expect("导出");
+        assert!(pem_str.starts_with("-----BEGIN PRIVATE KEY-----"), "PEM 标签");
+        assert!(pem_str.contains("-----END PRIVATE KEY-----"));
+
+        let back = import_pkcs8_pem(&pem_str).expect("导入");
+        assert_eq!(
+            back.export_private_key().as_slice(),
+            kp.export_private_key().as_slice(),
+            "私钥往返一致"
+        );
+        assert_eq!(back.export_public_key(), kp.export_public_key(), "公钥一致");
+    }
+
+    /// 错误 PEM 标签拒绝（RSA PRIVATE KEY 等）
+    #[test]
+    fn pkcs8_wrong_label_rejected() {
+        let kp = Sm2KeyPair::generate().expect("生成");
+        let pem_str = export_pkcs8_pem(&kp).expect("导出");
+        let swapped = pem_str.replace("PRIVATE KEY", "RSA PRIVATE KEY");
+        assert!(import_pkcs8_pem(&swapped).is_err(), "标签不符拒绝");
+    }
+
+    /// 非 PEM 垃圾输入拒绝（parse 失败）
+    #[test]
+    fn pkcs8_garbage_rejected() {
+        assert!(import_pkcs8_pem("not a pem at all").is_err());
+        assert!(import_pkcs8_pem("").is_err());
+    }
+
+    /// 篡改 DER 内容（翻转 payload 字节）→ 导入失败或产出不同密钥
+    #[test]
+    fn pkcs8_tampered_payload_detected() {
+        let kp = Sm2KeyPair::generate().expect("生成");
+        let pem_str = export_pkcs8_pem(&kp).expect("导出");
+        // 篡改 SEQUENCE tag（首字节 0x30 → 0x31）→ 解析器必须拒绝畸形结构
+        let parsed = pem::parse(&pem_str).expect("pem 可解");
+        let mut der = parsed.contents().to_vec();
+        der[0] = 0x31;
+        let tampered = pem::encode(&pem::Pem::new("PRIVATE KEY", der));
+        assert!(import_pkcs8_pem(&tampered).is_err(), "非 SEQUENCE tag 必拒");
+        // 篡改版本字段（02 01 00 → 02 01 01）→ version 解析拒绝
+        let parsed2 = pem::parse(&pem_str).expect("pem 可解");
+        let mut der2 = parsed2.contents().to_vec();
+        der2[2] = 0x01;
+        let tampered2 = pem::encode(&pem::Pem::new("PRIVATE KEY", der2));
+        assert!(import_pkcs8_pem(&tampered2).is_err(), "version=1 必拒（PKCS#8 应为 0）");
+    }
+
+    /// from_private_key 确定性：同一私钥字节导入两次产出一致密钥对
+    #[test]
+    fn import_deterministic() {
+        let kp = Sm2KeyPair::generate().expect("生成");
+        let priv_bytes = kp.export_private_key();
+        let a = Sm2KeyPair::from_private_key(priv_bytes.as_slice()).expect("导入 a");
+        let b = Sm2KeyPair::from_private_key(priv_bytes.as_slice()).expect("导入 b");
+        assert_eq!(a.export_public_key(), b.export_public_key(), "同私钥同公钥");
+    }
+}

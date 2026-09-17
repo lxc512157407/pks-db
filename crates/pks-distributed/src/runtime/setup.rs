@@ -225,3 +225,52 @@ pub(super) fn maybe_attach_cdc(
         None => hook,
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod setup_tests {
+    use super::*;
+
+    /// open_persistence：None → 纯内存 (None, None)
+    #[test]
+    fn open_persistence_none_is_memory_mode() {
+        let (ls, ss) = open_persistence(&None);
+        assert!(ls.is_none() && ss.is_none(), "无 raft_dir 退回内存模式");
+    }
+
+    /// open_persistence：合法临时目录 → 双 Some（日志+任期落盘接通）
+    #[test]
+    fn open_persistence_valid_dir() {
+        let td = tempfile::tempdir().unwrap();
+        let (ls, ss) = open_persistence(&Some(td.path().to_path_buf()));
+        assert!(ls.is_some(), "RaftLogStore 打开成功");
+        assert!(ss.is_some(), "RaftStateStore 打开成功");
+    }
+
+    /// build_cdc_callback：未注入 manager → None
+    #[test]
+    fn cdc_callback_none_without_manager() {
+        assert!(build_cdc_callback(None, NodeId::new(1)).is_none());
+    }
+
+    /// build_cdc_callback：注入后返回 Some，回调对 DML 事件映射 ChangeEventType
+    #[test]
+    fn cdc_callback_maps_dml_events() {
+        let mgr = std::sync::Arc::new(crate::distributed::cdc::DistributedCdcManager::new(NodeId::new(7)));
+        let cb = build_cdc_callback(Some(&mgr), NodeId::new(7)).expect("有 manager 应 Some");
+
+        let mk = |op: WalOpType, table: &str, key: i64, lsn: u64| {
+            WalEntry::new(crate::storage::wal::WalLsn(lsn), crate::storage::wal::TxnId(0),
+                          crate::storage::wal::WalLsn(0), op, table.into(), key, vec![])
+        };
+        let entries = vec![
+            mk(WalOpType::Insert, "t1", 1, 10),
+            mk(WalOpType::Update, "t1", 2, 11),
+            mk(WalOpType::Delete, "t2", 3, 12),
+        ];
+        // 回调不 panic（fan-out 到 manager 内部通道）；DDL 等非 DML 已被过滤不报错
+        cb(&entries);
+        cb(&[]); // 空批次直接 return 分支
+    }
+}

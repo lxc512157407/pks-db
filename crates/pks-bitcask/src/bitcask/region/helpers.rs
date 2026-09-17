@@ -234,3 +234,101 @@ pub fn build_sorted_indexes(
 
     (sorted_indexes, field_zone, field_zones_by_ns)
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod helpers_tests {
+    use super::*;
+    use crate::bitcask::region::types::OFFSET_MASK;
+
+    /// pack/unpack 往返：边界 region/offset 组合无损
+    #[test]
+    fn record_ptr_roundtrip_boundaries() {
+        for (rid, off) in [
+            (0u16, 0u64),
+            (1, 1),
+            (u16::MAX, OFFSET_MASK),
+            (u16::MAX, 0),
+            (0, OFFSET_MASK),
+            (42, 1 << 47), // 恰在掩码内的最高位
+        ] {
+            let packed = pack_record_ptr(rid, off);
+            let (r, o) = unpack_record_ptr(packed);
+            assert_eq!((r, o), (rid, off), "往返无损 rid={rid} off={off}");
+        }
+        // 超掩码 offset 被截断（pack 契约：仅保留低 48 位）
+        let truncated = pack_record_ptr(7, OFFSET_MASK + 1);
+        assert_eq!(unpack_record_ptr(truncated).1, 0, "offset 溢出位被掩掉");
+    }
+
+    /// region_path：region 0 返回 base 本身；region N 命名格式锁定
+    #[test]
+    fn region_path_naming_contract() {
+        let base = std::path::Path::new("/tmp/data/pksdb.journal");
+        assert_eq!(region_path(base, 0), base.to_path_buf(), "region 0 = 主 journal");
+
+        let p = region_path(base, 1);
+        assert_eq!(
+            p.file_name().unwrap().to_str().unwrap(),
+            "pksdb.journal.r000001.journal",
+            "命名格式 <base文件名>.r六位.journal"
+        );
+
+        let p65535 = region_path(base, 65535);
+        assert_eq!(
+            p65535.file_name().unwrap().to_str().unwrap(),
+            "pksdb.journal.r065535.journal",
+            "65535 六位格式"
+        );
+        // 根路径（file_name() = None）回退默认名 pksdb
+        let bare = std::path::Path::new("/");
+        let p2 = region_path(bare, 2);
+        assert!(
+            p2.file_name().unwrap().to_str().unwrap() == "pksdb.r000002.journal",
+            "file_name=None 时回退 pksdb 默认：{p2:?}"
+        );
+    }
+
+    /// discover_region_ids：主文件 + region 文件发现、非 journal 忽略、坏编号忽略
+    #[test]
+    fn discover_regions_scans_and_parses() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("db.journal");
+
+        // base 不存在且无 region 文件 → 空
+        assert!(discover_region_ids(&base).unwrap().is_empty());
+
+        // 造主文件 + 2 个 region + 干扰文件
+        std::fs::write(&base, b"x").unwrap();
+        // region 文件命名契约：<base文件名>.r六位.journal，前缀 = "db.journal.r"
+        std::fs::write(dir.path().join("db.journal.r000001.journal"), b"x").unwrap();
+        std::fs::write(dir.path().join("db.journal.r000042.journal"), b"x").unwrap();
+        std::fs::write(dir.path().join("db.journal.rXXXXXX.journal"), b"x").unwrap(); // 坏编号
+        std::fs::write(dir.path().join("db.journal.r000003.txt"), b"x").unwrap(); // 非 journal
+        std::fs::write(dir.path().join("other.r000004.journal"), b"x").unwrap(); // 前缀不匹配
+
+        let mut ids = discover_region_ids(&base).unwrap();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![0, 1, 42], "主 0 + 命名 region，坏编号/异前缀/异后缀忽略");
+    }
+
+    /// parse_value_to_json 遗留 JSON 分支：首字节非格式字节（非 0x01/0x02）走 serde_json
+    #[test]
+    fn parse_value_json_fallback_branch() {
+        let json = br#"{"age": 30, "name": "alice"}"#;
+        let v = parse_value_to_json(json, None).expect("裸 JSON 应解析");
+        assert_eq!(v.get("name").and_then(|x| x.as_str()), Some("alice"));
+        assert_eq!(v.get("age").and_then(|x| x.as_i64()), Some(30));
+
+        // 短 payload（<=9 字节）走 JSON 回退分支
+        let tiny = b"[1,2]";
+        let v2 = parse_value_to_json(tiny, None).expect("短数组 JSON");
+        assert!(v2.is_array());
+
+        // 非法 JSON → None（warn 日志，静默排除出 ZoneMap）
+        assert!(parse_value_to_json(b"not-json{{", None).is_none());
+        // 空输入 → None
+        assert!(parse_value_to_json(b"", None).is_none());
+    }
+}

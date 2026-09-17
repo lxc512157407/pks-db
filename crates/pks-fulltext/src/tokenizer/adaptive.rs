@@ -93,8 +93,10 @@ impl AdaptiveTokenizer {
     /// 添加词典词到 AC 自动机
     pub fn add_dictionary_word(&self, word: &str) {
         // B109: unified lock recovery, consistent with tokenize()
+        // 词典与查询同域（小写，方案 A 2026-09-17 用户拍板）：tokenize() 在
+        // 小写域匹配 CJK 段，词典侧必须同步小写，否则全角字母词匹配不上
         let mut ac = pks_common::lock_util::write_or_recover(&self.ac);
-        ac.add_word(word);
+        ac.add_word(&word.to_lowercase());
         self.dirty.store(true, Ordering::Release);
     }
 
@@ -133,7 +135,8 @@ impl AdaptiveTokenizer {
             let chars: Vec<char> = word.chars().collect();
             if let [a, b] = chars.as_slice() {
                 if cooc.pmi_score(*a, *b) >= threshold {
-                    ac.add_word(&word);
+                    // 自动发现的词也需小写化（方案 A：词典与查询同小写域）
+                    ac.add_word(&word.to_lowercase());
                     self.dirty.store(true, Ordering::Release);
                 }
             }
@@ -178,13 +181,18 @@ impl AdaptiveTokenizer {
             if c.is_whitespace() || is_separator(c) {
                 i += 1;
             } else if is_cjk(c) {
-                // 收集连续 CJK 段并分词
+                // 收集连续 CJK 段并分词（含全角区字符）
                 let start = i;
                 while chars.get(i).is_some_and(|&c| is_cjk(c) && !is_separator(c)) {
                     i += 1;
                 }
                 if let Some(seg) = chars.get(start..i) {
-                    tokens.extend(Self::tokenize_cjk_with_ac(&ac, seg));
+                    // 小写域匹配（方案 A 2026-09-17 用户拍板）：与 latin 分支
+                    // 行为对齐——全角字母（Ａ-Ｚ a-z）与 CJK 汉字统一 lowercase。
+                    // 汉字无大小写零影响；全角字母 token 归一后全文检索大小写不敏感
+                    let lowered: Vec<char> =
+                        seg.iter().flat_map(|c| c.to_lowercase()).collect();
+                    tokens.extend(Self::tokenize_cjk_with_ac(&ac, &lowered));
                 }
             } else {
                 // 拉丁/其他：按空白和标点拆分

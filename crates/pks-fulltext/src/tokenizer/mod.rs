@@ -3,8 +3,14 @@
 //! 策略：
 //! - 英文/数字：按空白符和标点拆分，转小写
 //! - 中文：Aho-Corasick 自动机最长匹配 + 单字回退
+//! - 全角字母（A1-FE 区）：同 CJK 路径处理，小写归一（2026-09-17 方案 A）
 //! - 共现统计：Church & Hanks 1990，自动发现高频二元组并提升为词典词
 //! - 全局状态：LazyLock<AdaptiveTokenizer> 跨调用持久化
+//!
+//! # 兼容性提示
+//! 2026-09-17 方案 A：CJK 分支统一小写归一，与 latin 分支行为对齐。
+//! 若存量全文索引里有全角大写 token（如 'ＡＢＣ'），升级后查询需 REINDEX
+//! 才能匹配（查询词 'abc' 会被小写归一，与索引中未归一的 token 不匹配）。
 //!
 //! H101 真正修复：使用读写锁分离
 //! - tokenize() 使用 read() 锁，支持并发分词
@@ -14,6 +20,9 @@ mod adaptive;
 mod aho_corasick;
 pub mod char_util; // 公开以支持集成测试（铁律 17 §4）
 mod cooccurrence;
+// 2026-09-17：tests.rs 此前无 mod 声明从未被编译——死测试文件复活
+#[cfg(test)]
+mod tests;
 
 use std::sync::LazyLock;
 

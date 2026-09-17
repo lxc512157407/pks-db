@@ -424,4 +424,35 @@ mod tests {
             );
         }
     }
+
+    /// count_alive：初始计数 = 插入数，删除后递减。
+    ///
+    /// delete 是惰性墓碑语义：**任何** rowid 首次删除都返回 true 并递减 count
+    /// （不校验存在性——R-Tree O(1) 惰性删除的设计权衡，search 侧靠墓碑过滤）。
+    /// 重复删同一 rowid 才返回 false。本测试把该契约固化。
+    #[test]
+    fn test_count_alive_tracks_delete() {
+        let mut tree = build_test_tree();
+        let initial = tree.count_alive();
+        assert!(initial > 0, "预置树应有存活条目");
+
+        // 删一条已存在的 → 计数递减
+        assert!(tree.delete(0));
+        assert_eq!(tree.count_alive(), initial - 1, "删除后 count_alive 应递减");
+
+        // 重复删同一 rowid → false（墓碑已存在），计数不再变
+        assert!(!tree.delete(0));
+        assert_eq!(tree.count_alive(), initial - 1, "重复删除不应二次递减");
+
+        // 首次删"从未存在"的 rowid → true 且计数递减（宽松墓碑语义）
+        assert!(tree.delete(9999), "首次删除任意 rowid 均成功（墓碑语义）");
+        assert_eq!(tree.count_alive(), initial - 2, "墓碑语义下计数仍递减");
+    }
+
+    /// 空树 count_alive = 0
+    #[test]
+    fn test_count_alive_empty_tree() {
+        let tree = RTreeIndex::new(RTreeConfig::default());
+        assert_eq!(tree.count_alive(), 0);
+    }
 }

@@ -148,7 +148,10 @@ pub fn clear_encrypted_tag(tag: u8) -> u8 {
 fn decode_hex_16(hex: &str) -> Option<[u8; SM4_KEY_SIZE]> {
     let mut out = [0u8; SM4_KEY_SIZE];
     for i in 0..SM4_KEY_SIZE {
-        out[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+        // 🟡 修复（2026-09-17 覆盖测试实测发现）：短输入切片越界 panic——
+        // 契约是 Option（调用方按 None 处理），改 get 判界防 panic
+        let pair = hex.get(i * 2..i * 2 + 2)?;
+        out[i] = u8::from_str_radix(pair, 16).ok()?;
     }
     Some(out)
 }
@@ -178,4 +181,141 @@ fn fill_os_random(buf: &mut [u8]) -> Result<(), ()> {
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(buf))
         .map_err(|_| ())
+}
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod provider_utils_tests {
+    use super::*;
+
+    // ── tag 位操作（无 feature 门）──
+
+    /// set/clear/is 三方一致：bit7 置位清除往返，低 7 位保持
+    #[test]
+    fn encrypted_tag_bit_ops() {
+        // 纯记录：低 7 位全组合
+        for low in 0u8..0x80 {
+            let tagged = set_encrypted_tag(low);
+            assert_eq!(tagged, low | 0x80);
+            assert!(is_encrypted(tagged));
+            assert_eq!(clear_encrypted_tag(tagged), low, "clear 恢复原低 7 位");
+            assert!(!is_encrypted(low), "低 7 位本身不加密");
+        }
+    }
+
+    /// decode_hex_16：合法 32 hex → 16 字节；奇数长/非 hex/长度错 → None
+    #[test]
+    fn decode_hex_16_matrix() {
+        let good = "000102030405060708090a0B0C0D0E0F";
+        let key = decode_hex_16(good).expect("大小写混合合法 hex");
+        assert_eq!(key[0], 0x00);
+        assert_eq!(key[15], 0x0F);
+
+        assert!(decode_hex_16("00").is_none(), "长度不足（修复后 None 不 panic）");
+        // 超长：外层 env 已查 32，decode 宽松取前 16 字节对（契约锁定）
+        let overlong = decode_hex_16(&"ab".repeat(17)).expect("超长取前缀");
+        assert_eq!(overlong[0], 0xAB);
+        assert!(decode_hex_16(&"zz".repeat(16)).is_none(), "非 hex 字符");
+    }
+
+    /// SM4 常量契约：nonce 12 / tag 16 / overhead 28
+    #[test]
+    fn sm4_size_constants() {
+        assert_eq!(SM4_KEY_SIZE, 16);
+        assert_eq!(SM4_NONCE_SIZE, 12);
+        assert_eq!(SM4_TAG_SIZE, 16);
+        assert_eq!(SM4_OVERHEAD, 28);
+    }
+
+    /// load_sm4_key_from_env：设置后可读、污染后 None、未设 None（恢复环境避免污染兄弟测试）
+    #[test]
+    fn load_sm4_key_from_env_roundtrip() {
+        // 2024 edition 起 env 变更函数为 unsafe（多线程 UB 面），测试内显式块
+        unsafe { std::env::remove_var("PKSDB_SM4_KEY") };
+        assert!(load_sm4_key_from_env().is_none(), "未设置 → None");
+
+        unsafe { std::env::set_var("PKSDB_SM4_KEY", "00112233445566778899aabbccddeeff") };
+        let key = load_sm4_key_from_env().expect("合法 32 hex 应解析");
+        assert_eq!(key[0], 0x00);
+        assert_eq!(key[15], 0xFF);
+
+        unsafe { std::env::set_var("PKSDB_SM4_KEY", "short") };
+        assert!(load_sm4_key_from_env().is_none(), "长度非 32 → None");
+
+        unsafe { std::env::remove_var("PKSDB_SM4_KEY") };
+    }
+
+    // ── SM4-GCM 加解密（crypto-gm 面）──
+
+    #[cfg(feature = "crypto-gm")]
+    fn key16(seed: u8) -> [u8; 16] {
+        [seed; 16]
+    }
+
+    /// generate_nonce：非零熵（两次不同 + 非全零）
+    #[cfg(feature = "crypto-gm")]
+    #[test]
+    fn generate_nonce_random_and_distinct() {
+        let n1 = generate_nonce().expect("OS 随机源");
+        let n2 = generate_nonce().expect("OS 随机源");
+        assert_eq!(n1.len(), SM4_NONCE_SIZE);
+        assert!(n1.iter().any(|&b| b != 0), "nonce 非全零");
+        assert_ne!(n1, n2, "两次随机应不同（2^96 碰撞概率忽略）");
+    }
+
+    /// encrypt/decrypt 往返（含 AAD 绑定）
+    #[cfg(feature = "crypto-gm")]
+    #[test]
+    fn sm4_gcm_roundtrip_with_aad() {
+        let key = key16(7);
+        let pt = b"hello pks-db secret payload";
+        let aad = b"table:users";
+
+        let ct = sm4_gcm_encrypt(&key, pt, aad).expect("加密");
+        assert_eq!(ct.len(), SM4_OVERHEAD + pt.len(), "密文 = nonce+tag+明文长");
+        // nonce 不复用：两次加密密文不同
+        let ct2 = sm4_gcm_encrypt(&key, pt, aad).expect("加密");
+        assert_ne!(ct, ct2, "随机 nonce 下相同明文密文不同");
+
+        let back = sm4_gcm_decrypt(&key, aad, &ct).expect("解密");
+        assert_eq!(back, pt);
+    }
+
+    /// AAD 不匹配 → 解密失败（认证失败）
+    #[cfg(feature = "crypto-gm")]
+    #[test]
+    fn sm4_gcm_wrong_aad_fails() {
+        let key = key16(9);
+        let ct = sm4_gcm_encrypt(&key, b"data", b"aad-correct").expect("加密");
+        let r = sm4_gcm_decrypt(&key, b"aad-wrong", &ct);
+        assert!(r.is_err(), "AAD 绑定校验失败必须拒绝");
+    }
+
+    /// 过短密文 → 显式错误（短于 overhead）
+    #[cfg(feature = "crypto-gm")]
+    #[test]
+    fn sm4_gcm_too_short_rejected() {
+        let key = key16(1);
+        assert!(sm4_gcm_decrypt(&key, b"", &[0u8; 10]).is_err(), "10 < 28 overhead");
+        // 恰等 overhead（空明文）→ 合法结构（认证决定成败）
+        let ct = sm4_gcm_encrypt(&key, b"", b"").expect("空明文可加密");
+        assert_eq!(ct.len(), SM4_OVERHEAD);
+    }
+
+    /// blob 封装往返 + 算法标识不匹配拒绝
+    #[cfg(feature = "crypto-gm")]
+    #[test]
+    fn blob_roundtrip_and_alg_mismatch() {
+        let key = key16(3);
+        let blob = sm4_gcm_encrypt_blob(&key, b"payload", b"aad").expect("blob 加密");
+        assert_eq!(blob.alg, ENC_SM4_GCM, "算法标识 SM4-GCM");
+
+        let back = sm4_gcm_decrypt_blob(&key, &blob, b"aad").expect("blob 解密");
+        assert_eq!(back, b"payload");
+
+        let mut wrong_alg = blob.clone();
+        wrong_alg.alg = 0xFF;
+        assert!(sm4_gcm_decrypt_blob(&key, &wrong_alg, b"aad").is_err(), "未知算法拒绝");
+    }
 }

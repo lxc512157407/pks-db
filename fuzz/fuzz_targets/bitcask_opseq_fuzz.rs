@@ -28,7 +28,7 @@ use std::collections::HashMap;
 
 const MAX_OPS: usize = 64; // 单次 fuzz 执行最多操作数
 const MAX_KEYS: usize = 16; // 最多 key 数
-const MAX_NS: usize = 4;    // 最多 namespace 数
+const MAX_NS: usize = 4; // 最多 namespace 数
 
 // ── 字节驱动生成 ───────────────────────────────────────────────────
 
@@ -88,10 +88,7 @@ impl State {
             .or_default()
             .insert(key.clone(), value);
         if !self.live_keys.entry(ns.into()).or_default().contains(&key) {
-            self.live_keys
-                .entry(ns.into())
-                .or_default()
-                .push(key);
+            self.live_keys.entry(ns.into()).or_default().push(key);
         }
     }
 
@@ -178,9 +175,11 @@ fuzz_target!(|data: &[u8]| {
                 let engine_val = engine.get(&ns, &key).ok().flatten();
                 let state_val = state.get(&ns, &key);
                 assert_eq!(
-                    engine_val, state_val,
+                    engine_val,
+                    state_val,
                     "Get 结果必须与状态一致: ns={}, key={:?}",
-                    ns, String::from_utf8_lossy(&key)
+                    ns,
+                    String::from_utf8_lossy(&key)
                 );
             }
             Op::Remove => {
@@ -195,10 +194,7 @@ fuzz_target!(|data: &[u8]| {
                         "删除存在的 key 必须返回 true"
                     );
                     let read = engine.get(&ns, &key).ok().flatten();
-                    assert!(
-                        read.is_none(),
-                        "I2: remove 后 get 必须返回 None"
-                    );
+                    assert!(read.is_none(), "I2: remove 后 get 必须返回 None");
                 }
             }
             Op::Count => {
@@ -210,7 +206,9 @@ fuzz_target!(|data: &[u8]| {
                 assert!(
                     engine_count >= state_count,
                     "I3: engine count {} < state count {} (ns={})",
-                    engine_count, state_count, ns
+                    engine_count,
+                    state_count,
+                    ns
                 );
             }
             Op::Compact => {
@@ -229,10 +227,7 @@ fuzz_target!(|data: &[u8]| {
                         let before_val = state.get(ns_name, k);
                         if let Some(expected) = before_val {
                             let after_val = engine.get(ns_name, k).ok().flatten();
-                            assert_eq!(
-                                after_val, Some(expected),
-                                "I5: compact 后数据必须保留"
-                            );
+                            assert_eq!(after_val, Some(expected), "I5: compact 后数据必须保留");
                         }
                     }
                 }
@@ -254,7 +249,8 @@ fuzz_target!(|data: &[u8]| {
         assert!(
             engine_count >= state_count,
             "最终校验: engine count {} < state count {}",
-            engine_count, state_count
+            engine_count,
+            state_count
         );
     }
 });

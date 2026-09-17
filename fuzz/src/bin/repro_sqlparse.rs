@@ -4,7 +4,9 @@
 //! 退出码: 0=无 panic（ParseError/Ok 都是干净路径）；2=无 sanitizer 下 panic 复现（真 bug）。
 
 fn main() {
-    let path = std::env::args().nth(1).expect("usage: repro_sqlparse <input-file>");
+    let path = std::env::args()
+        .nth(1)
+        .expect("usage: repro_sqlparse <input-file>");
     let bytes = std::fs::read(&path).expect("read input");
     let s = String::from_utf8(bytes).expect("input not utf8");
     let result = std::panic::catch_unwind(|| pks_sql_compat::parser::parse_sql(&s));

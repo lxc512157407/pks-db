@@ -505,4 +505,175 @@ mod tests {
         assert!(policy.allowed_roles("t", "b").is_none());
         assert!(policy.is_empty(), "空角色批量注册不应产生任何规则");
     }
+
+    // ── plan38 S3 条件脱敏（ConditionalMask/MaskAction/row_matches）──
+
+    fn cond_rule(when: serde_json::Value, action: MaskAction) -> ConditionalMask {
+        ConditionalMask {
+            table: "employees".into(),
+            column: "salary".into(),
+            when: serde_json::from_value(when).expect("when 是 JSON 对象"),
+            action,
+        }
+    }
+
+    /// MaskAction::apply 三动作：Mask 占位 / Partial 前缀保留 / Partial 对短串与非字符串
+    #[test]
+    fn mask_action_apply_semantics() {
+        // Mask → 固定 "***"
+        assert_eq!(MaskAction::Mask.apply(&Value::String("secret".into())), Value::String("***".into()));
+        assert_eq!(MaskAction::Mask.apply(&Value::Number(42.into())), Value::String("***".into()), "Mask 不挑类型");
+
+        // Partial(2)：保留前 2 字符
+        assert_eq!(
+            MaskAction::Partial(2).apply(&Value::String("hello".into())),
+            Value::String("he***".into())
+        );
+        // 契约：len()>n 才保留前缀，等于/小于全掩码
+        assert_eq!(
+            MaskAction::Partial(5).apply(&Value::String("hello".into())),
+            Value::String("***".into()),
+            "len==n 走全掩码分支（契约锁定）"
+        );
+        // Partial 对非字符串 → "***"
+        assert_eq!(MaskAction::Partial(2).apply(&Value::Number(7.into())), Value::String("***".into()));
+        // Remove 在 apply 中 clone（实际移除由 filter_row 处理）
+        assert_eq!(MaskAction::Remove.apply(&Value::Number(1.into())), Value::Number(1.into()));
+    }
+
+    /// row_matches 谓词矩阵：裸值 $eq / $ne / $in / 数值与字符串比较 / 未知操作子保守拒绝 / 字段缺失不命中
+    #[test]
+    fn row_matches_predicate_matrix() {
+        let row: HashMap<String, Value> = serde_json::from_value(serde_json::json!({
+            "dept": "eng", "level": 5, "name": "alice"
+        }))
+        .unwrap();
+
+        let m = |when: Value| -> bool {
+            row_matches(&row, &serde_json::from_value::<HashMap<String, Value>>(when).unwrap())
+        };
+
+        // 裸值 = $eq
+        assert!(m(serde_json::json!({"dept": "eng"})));
+        assert!(!m(serde_json::json!({"dept": "ops"})));
+        // $ne
+        assert!(m(serde_json::json!({"dept": {"$ne": "ops"}})));
+        // $in
+        assert!(m(serde_json::json!({"dept": {"$in": ["eng", "ops"]}})));
+        assert!(!m(serde_json::json!({"dept": {"$in": ["hr"]}})));
+        // 数值比较
+        assert!(m(serde_json::json!({"level": {"$gte": 5}})));
+        assert!(!m(serde_json::json!({"level": {"$gt": 5}})));
+        assert!(m(serde_json::json!({"level": {"$lt": 6}})));
+        // 字符串比较（字典序）
+        assert!(m(serde_json::json!({"name": {"$gt": "al"}})));
+        assert!(m(serde_json::json!({"name": {"$lt": "b"}})));
+        // 未知操作子 → 保守不命中
+        assert!(!m(serde_json::json!({"dept": {"$regex": ".*"}})));
+        // 字段缺失 → 规则不成立（fail-open on predicate 契约）
+        assert!(!m(serde_json::json!({"ghost_field": "x"})));
+        // 多条件 AND
+        assert!(m(serde_json::json!({"dept": "eng", "level": {"$gte": 5}})));
+        assert!(!m(serde_json::json!({"dept": "eng", "level": {"$lt": 5}})));
+    }
+
+    /// filter_row 条件脱敏端到端：Remove 记入 removed / 谓词不命中不动
+    #[test]
+    fn filter_row_conditional_remove_end_to_end() {
+        // dept=ops 时 salary Remove
+        let policy = ColumnSecurityPolicy::new()
+            .with_conditional(cond_rule(serde_json::json!({"dept": "ops"}), MaskAction::Remove));
+        let security = ColumnSecurity::new(policy);
+
+        let mut hit: HashMap<String, Value> = serde_json::from_value(serde_json::json!({
+            "id": 1, "dept": "ops", "salary": 100
+        }))
+        .unwrap();
+        let removed = security.filter_row(&mut hit, "employees", &make_principal(&[]));
+        assert_eq!(removed, vec!["salary".to_string()], "Remove 动作应记入 removed");
+        assert!(!hit.contains_key("salary"), "命中行 salary 应被移除");
+
+        let mut miss: HashMap<String, Value> = serde_json::from_value(serde_json::json!({
+            "id": 2, "dept": "eng", "salary": 100
+        }))
+        .unwrap();
+        let removed = security.filter_row(&mut miss, "employees", &make_principal(&[]));
+        assert!(removed.is_empty(), "谓词不命中不脱敏");
+        assert_eq!(miss.get("salary"), Some(&Value::Number(100.into())), "未命中行 salary 原样");
+    }
+
+    /// Mask 动作：列仍在、值变形；条件规则只对指定表生效
+    #[test]
+    fn filter_row_mask_action_keeps_column_with_masked_value() {
+        let policy = ColumnSecurityPolicy::new()
+            .with_conditional(cond_rule(serde_json::json!({}), MaskAction::Mask));
+        let security = ColumnSecurity::new(policy);
+
+        let mut row: HashMap<String, Value> = serde_json::from_value(serde_json::json!({
+            "id": 1, "salary": 250
+        }))
+        .unwrap();
+        let removed = security.filter_row(&mut row, "employees", &make_principal(&[]));
+        assert!(removed.is_empty(), "Mask 不是 Remove，不进 removed 审计");
+        assert_eq!(row.get("salary"), Some(&Value::String("***".into())), "列在值变形");
+        assert!(row.contains_key("id"), "其他列不动");
+
+        // 另一张表：条件规则不适用
+        let mut other: HashMap<String, Value> = serde_json::from_value(serde_json::json!({
+            "salary": 250
+        }))
+        .unwrap();
+        security.filter_row(&mut other, "contractors", &make_principal(&[]));
+        assert_eq!(other.get("salary"), Some(&Value::Number(250.into())), "他表不受规则影响");
+    }
+
+    /// 角色门优先于条件规则：不可见列直接移除，条件规则只在放行后叠加
+    #[test]
+    fn role_gate_takes_precedence_over_conditional() {
+        // salary 仅 hr 可见；附加条件规则 dept=eng 时 Partial(1)
+        let policy = ColumnSecurityPolicy::new()
+            .allow_role("employees", "salary", "hr")
+            .with_conditional(
+                ConditionalMask {
+                    table: "employees".into(),
+                    column: "salary".into(),
+                    when: serde_json::from_value(serde_json::json!({"dept": "eng"})).unwrap(),
+                    action: MaskAction::Partial(1),
+                },
+            );
+        let security = ColumnSecurity::new(policy);
+
+        // 非 hr 主体：角色门直接移除（条件规则无论命中与否都看不到列）
+        let mut row: HashMap<String, Value> = serde_json::from_value(serde_json::json!({
+            "dept": "eng", "salary": 999
+        }))
+        .unwrap();
+        let removed = security.filter_row(&mut row, "employees", &make_principal(&[]));
+        assert_eq!(removed, vec!["salary".to_string()], "角色门先移除");
+        assert!(!row.contains_key("salary"));
+
+        // hr 主体 + 条件命中：角色门放行后条件脱敏 Partial(1) 叠加
+        let mut row: HashMap<String, Value> = serde_json::from_value(serde_json::json!({
+            "dept": "eng", "salary": " confidential"
+        }))
+        .unwrap();
+        let removed = security.filter_row(&mut row, "employees", &make_principal(&["hr"]));
+        assert!(removed.is_empty(), "角色放行不进 removed");
+        assert_eq!(
+            row.get("salary"),
+            Some(&Value::String(" ************".into())),
+            "Partial(1) 保留首字符其余掩码（13 字符=1+12 星）"
+        );
+    }
+
+    /// with_conditional 使非空策略 is_empty=false（conditional 计入判空）
+    #[test]
+    fn is_empty_counts_conditional_rules() {
+        let p0 = ColumnSecurityPolicy::new();
+        assert!(p0.is_empty());
+
+        let p1 = p0.clone().with_conditional(cond_rule(serde_json::json!({}), MaskAction::Mask));
+        assert!(!p1.is_empty(), "仅 conditional 规则也应判非空");
+        assert!(p1.allowed_roles("employees", "salary").is_none(), "角色规则确无");
+    }
 }

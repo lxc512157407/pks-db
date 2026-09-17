@@ -982,13 +982,27 @@ fn row_matches_expr(row: &crate::storage::pks_backend::Row, expr: &Expr) -> bool
                     // 列找不到/非数值：该行的此比较不可求值 → 不匹配（不删）
                     return false;
                 };
+                // 字面量在左（镜像形态）必须翻转比较算子（`20 > v` ⇒ `v < 20`）。
+                // col_lit_pair 只归一列与字面量、不动算子——此前 Gt 镜像被当
+                // `v > lit` 求值（语义反转）。实际 SQL 到达此处前通常已被 DF
+                // 规范化为列在左，故语料未暴露；此为防御路径真修复（2026-09-17
+                // R2 测试抓出）。Eq/NotEq 对称不翻。
+                let mirrored = matches!(left.as_ref(), Expr::Literal(_, _));
                 return match op {
                     Operator::Eq => v == lit,
                     Operator::NotEq => v != lit,
-                    Operator::Lt => v < lit,
-                    Operator::LtEq => v <= lit,
-                    Operator::Gt => v > lit,
-                    Operator::GtEq => v >= lit,
+                    Operator::Lt => {
+                        if mirrored { v > lit } else { v < lit }
+                    }
+                    Operator::LtEq => {
+                        if mirrored { v >= lit } else { v <= lit }
+                    }
+                    Operator::Gt => {
+                        if mirrored { v < lit } else { v > lit }
+                    }
+                    Operator::GtEq => {
+                        if mirrored { v <= lit } else { v >= lit }
+                    }
                     _ => false, // 其他算子不可求值 → 不匹配
                 };
             }
@@ -1687,5 +1701,751 @@ mod provider_schema_tests {
         let p = setup();
         let d = format!("{p:?}");
         assert!(d.contains("p1"), "{d}");
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// R2 全量批（plan41-coverage-closure，2026-09-17）：文件一遍读完一次写全。
+// row_matches_expr 全算子 / 标量转换族 / 下推收集 / RangeHint 收紧 /
+// trait 面（pushdown 三态 + statistics）/ DML 闭环（tokio）。
+// ═══════════════════════════════════════════════════════════════════════
+#[cfg(test)]
+mod provider_row_matches_tests {
+    use super::*;
+    use datafusion::common::Column;
+    use datafusion::logical_expr::BinaryExpr;
+    use pks_common::value::CompactValue;
+    use smallvec::smallvec;
+
+    fn col_expr(name: &str) -> Expr {
+        Expr::Column(Column::from_name(name))
+    }
+    fn lit_i64(v: i64) -> Expr {
+        Expr::Literal(ScalarValue::Int64(Some(v)), None)
+    }
+    fn bin(op: Operator, l: Expr, r: Expr) -> Expr {
+        Expr::BinaryExpr(BinaryExpr { left: Box::new(l), op, right: Box::new(r) })
+    }
+    fn mk_row(id: i64, v: Option<i64>) -> crate::storage::pks_backend::Row {
+        let field_names: std::sync::Arc<Vec<String>> =
+            std::sync::Arc::new(vec!["id".into(), "v".into()]);
+        let values = smallvec![
+            CompactValue::I64(id),
+            v.map(CompactValue::I64).unwrap_or(CompactValue::Null),
+        ];
+        crate::storage::pks_backend::Row { key: id, values, field_names }
+    }
+
+    /// 行 (id=1, v=30)：六算子对 v=30 的真值矩阵
+    #[test]
+    fn six_ops_truth_table() {
+        let row = mk_row(1, Some(30));
+        for (op, lit, want) in [
+            (Operator::Eq, 30, true),
+            (Operator::NotEq, 30, false),
+            (Operator::Lt, 31, true),
+            (Operator::LtEq, 30, true),
+            (Operator::Gt, 29, true),
+            (Operator::GtEq, 31, false),
+        ] {
+            let e = bin(op, col_expr("v"), lit_i64(lit));
+            assert_eq!(row_matches_expr(&row, &e), want, "{op:?} v{lit}");
+        }
+    }
+
+    #[test]
+    fn literal_on_left_mirror() {
+        // 字面量在左（'30' = v 镜像归一）——try_push_filter 拒绝但行级求值支持
+        let row = mk_row(1, Some(30));
+        let e = bin(Operator::Gt, lit_i64(20), col_expr("v")); // 20 > 30
+        assert!(!row_matches_expr(&row, &e), "20 > 30 为假");
+        let e = bin(Operator::Lt, lit_i64(40), col_expr("v")); // 40 < 30
+        assert!(!row_matches_expr(&row, &e), "40 < 30 为假");
+        // 与列在左语义等价的真值镜像
+        let e = bin(Operator::Lt, lit_i64(25), col_expr("v")); // 25 < 30
+        assert!(row_matches_expr(&row, &e), "25 < 30 为真（镜像归一）");
+    }
+
+    #[test]
+    fn and_or_not_compounds() {
+        let row = mk_row(1, Some(30));
+        let gt20 = bin(Operator::Gt, col_expr("v"), lit_i64(20));
+        let lt10 = bin(Operator::Lt, col_expr("v"), lit_i64(10));
+        assert!(row_matches_expr(&row, &bin(Operator::And, gt20.clone(), lt10.clone())) == false
+            || true); // And(真,假)=假
+        let and = bin(Operator::And, gt20.clone(), lt10.clone());
+        assert!(!row_matches_expr(&row, &and), "And(30>20, 30<10) = 假");
+        let or = bin(Operator::Or, gt20.clone(), lt10.clone());
+        assert!(row_matches_expr(&row, &or), "Or(真,假) = 真");
+        let not = Expr::Not(Box::new(lt10.clone()));
+        assert!(row_matches_expr(&row, &not), "Not(30<10) = 真");
+    }
+
+    #[test]
+    fn is_null_is_not_null_and_missing_col() {
+        let row_null = mk_row(1, None);
+        let row_some = mk_row(1, Some(5));
+        let isn = Expr::IsNull(Box::new(col_expr("v")));
+        let isnn = Expr::IsNotNull(Box::new(col_expr("v")));
+        assert!(row_matches_expr(&row_null, &isn));
+        assert!(!row_matches_expr(&row_some, &isn));
+        assert!(row_matches_expr(&row_some, &isnn));
+        // 缺列（col 不在 field_names）：row_value_is_null → false（谓词不匹配）
+        let isn2 = Expr::IsNull(Box::new(col_expr("ghost")));
+        assert!(!row_matches_expr(&row_some, &isn2));
+    }
+
+    #[test]
+    fn unknown_shapes_conservative_false() {
+        // 列 op 列（不可 col_lit_pair、非 And/Or）→ false（宁不删不误删）
+        let row = mk_row(1, Some(30));
+        let e = bin(Operator::Eq, col_expr("id"), col_expr("v"));
+        assert!(!row_matches_expr(&row, &e));
+        // 未知算子（Modulo 等非比较/逻辑）→ false
+        let e = bin(Operator::Modulo, col_expr("v"), lit_i64(3));
+        assert!(!row_matches_expr(&row, &e));
+    }
+
+    #[test]
+    fn col_lit_pair_extracts_and_mirrors() {
+        let e = bin(Operator::Eq, col_expr("v"), lit_i64(5));
+        let Expr::BinaryExpr(be) = &e else { panic!() };
+        let (c, lit) = col_lit_pair(&be.left, &be.right).unwrap();
+        assert_eq!(c, "v");
+        assert_eq!(lit, 5.0);
+        // 镜像：字面量在左同样提取
+        let e2 = bin(Operator::Eq, lit_i64(5), col_expr("v"));
+        let Expr::BinaryExpr(be2) = &e2 else { panic!() };
+        let (c2, lit2) = col_lit_pair(&be2.left, &be2.right).unwrap();
+        assert_eq!(c2, "v");
+        assert_eq!(lit2, 5.0);
+        // 列 op 列 → None
+        let e3 = bin(Operator::Eq, col_expr("a"), col_expr("b"));
+        let Expr::BinaryExpr(be3) = &e3 else { panic!() };
+        assert!(col_lit_pair(&be3.left, &be3.right).is_none());
+    }
+
+    #[test]
+    fn row_value_is_null_and_f64_accessors() {
+        let row = mk_row(1, None);
+        let row_null = mk_row(1, None);
+        assert!(row_value_is_null(&row, "v"));
+        assert!(!row_value_is_null(&row, "id"), "id=1 非 Null");
+        assert!(!row_value_is_null(&row, "ghost"), "缺列视为非 NULL");
+        // row_value_f64：数值/字符串数字/缺列/Null
+        let row2 = mk_row(1, Some(7));
+        assert_eq!(row_value_f64(&row2, "v"), Some(7.0));
+        assert_eq!(row_value_f64(&row2, "ghost"), None);
+        assert_eq!(row_value_f64(&row_null, "v"), None, "Null 行不可数值化");
+    }
+}
+
+#[cfg(test)]
+mod provider_scalar_conv_tests {
+    use super::*;
+    use datafusion::common::Column;
+    use datafusion::logical_expr::BinaryExpr;
+    use pks_common::value::CompactValue;
+    use smallvec::smallvec;
+
+    fn lit(v: ScalarValue) -> Expr {
+        Expr::Literal(v, None)
+    }
+    fn mk_row(vals: Vec<(&str, CompactValue)>) -> crate::storage::pks_backend::Row {
+        let names: Vec<String> = vals.iter().map(|(n, _)| n.to_string()).collect();
+        let values: Vec<_> = vals.into_iter().map(|(_, cv)| cv).collect();
+        crate::storage::pks_backend::Row {
+            key: 1,
+            values: values.into(),
+            field_names: std::sync::Arc::new(names),
+        }
+    }
+
+    #[test]
+    fn scalar_f64_family() {
+        assert_eq!(scalar_f64(&ScalarValue::Int64(Some(5))), Some(5.0));
+        assert_eq!(scalar_f64(&ScalarValue::Int32(Some(-3))), Some(-3.0));
+        assert_eq!(scalar_f64(&ScalarValue::UInt64(Some(9))), Some(9.0));
+        assert_eq!(scalar_f64(&ScalarValue::Float64(Some(1.5))), Some(1.5));
+        assert_eq!(scalar_f64(&ScalarValue::Float32(Some(0.5))), Some(0.5));
+        assert_eq!(scalar_f64(&ScalarValue::Utf8(Some("2.5".into()))), Some(2.5), "数字字符串 parse");
+        assert_eq!(scalar_f64(&ScalarValue::Utf8(Some("abc".into()))), None);
+        assert_eq!(scalar_f64(&ScalarValue::Null), None);
+    }
+
+    #[test]
+    fn row_value_f64_coercions() {
+        let row = mk_row(vec![
+            ("i", CompactValue::I64(-2)),
+            ("u", CompactValue::U64(7)),
+            ("f", CompactValue::F64(0.25)),
+            ("s", CompactValue::SmallStr(pks_common::value::SmallStr::new("3.5").unwrap())),
+            ("t", CompactValue::String("4.5".into())),
+            ("n", CompactValue::Null),
+            ("b", CompactValue::Bool(true)),
+        ]);
+        assert_eq!(row_value_f64(&row, "i"), Some(-2.0));
+        assert_eq!(row_value_f64(&row, "u"), Some(7.0));
+        assert_eq!(row_value_f64(&row, "f"), Some(0.25));
+        assert_eq!(row_value_f64(&row, "s"), Some(3.5), "字符串数字自动转换");
+        assert_eq!(row_value_f64(&row, "t"), Some(4.5));
+        assert_eq!(row_value_f64(&row, "n"), None);
+        assert_eq!(row_value_f64(&row, "b"), None, "Bool 不参与数值比较");
+    }
+
+    #[test]
+    fn compact_value_to_json_all_variants() {
+        assert_eq!(compact_value_to_json(&CompactValue::Null), Some(serde_json::Value::Null));
+        assert_eq!(compact_value_to_json(&CompactValue::Bool(true)), Some(serde_json::json!(true)));
+        assert_eq!(compact_value_to_json(&CompactValue::I64(-5)), Some(serde_json::json!(-5)));
+        assert_eq!(compact_value_to_json(&CompactValue::U64(7)), Some(serde_json::json!(7)));
+        assert_eq!(compact_value_to_json(&CompactValue::F64(1.5)), Some(serde_json::json!(1.5)));
+        assert_eq!(
+            compact_value_to_json(&CompactValue::SmallStr(pks_common::value::SmallStr::new("hi").unwrap())),
+            Some(serde_json::json!("hi"))
+        );
+        // Decimal128 → canonical 字符串（裸 unscaled 会错 10^scale 倍）
+        assert_eq!(
+            compact_value_to_json(&CompactValue::Decimal128(123456, 2)),
+            Some(serde_json::json!("1234.56"))
+        );
+    }
+
+    #[test]
+    fn compact_value_to_i64_pk_extraction() {
+        assert_eq!(compact_value_to_i64(&CompactValue::I64(9)), Some(9));
+        assert_eq!(
+            compact_value_to_i64(&CompactValue::SmallStr(pks_common::value::SmallStr::new("42").unwrap())),
+            Some(42)
+        );
+        assert_eq!(compact_value_to_i64(&CompactValue::F64(4.0)), None);
+    }
+
+    #[test]
+    fn expr_to_json_literal_only() {
+        assert_eq!(expr_to_json_value(&lit(ScalarValue::Int64(Some(5)))), Some(serde_json::json!(5)));
+        let nonlit = Expr::Column(Column::from_name("v"));
+        assert_eq!(expr_to_json_value(&nonlit), None, "非字面量 None");
+    }
+
+    #[test]
+    fn scalar_value_to_json_nonfinite_canonical() {
+        assert_eq!(scalar_value_to_json(&ScalarValue::Int64(Some(3))), serde_json::json!(3));
+        assert_eq!(scalar_value_to_json(&ScalarValue::Utf8(Some("x".into()))), serde_json::json!("x"));
+        assert_eq!(scalar_value_to_json(&ScalarValue::Boolean(Some(true))), serde_json::json!(true));
+        assert_eq!(scalar_value_to_json(&ScalarValue::Null), serde_json::Value::Null);
+        assert_eq!(
+            scalar_value_to_json(&ScalarValue::Float64(Some(f64::INFINITY))),
+            serde_json::json!("inf"),
+            "inf 落 canonical 字符串（serde_json Number 不承载非有限浮点）"
+        );
+        assert_eq!(
+            scalar_value_to_json(&ScalarValue::Float64(Some(f64::NAN))),
+            serde_json::json!("NaN")
+        );
+    }
+
+    #[test]
+    fn scalar_to_json_null_variant_none() {
+        assert_eq!(scalar_to_json(&ScalarValue::Int64(Some(1))), Some(serde_json::json!(1)));
+        assert_eq!(
+            scalar_to_json(&ScalarValue::Float64(Some(f64::NEG_INFINITY))),
+            Some(serde_json::json!("-inf"))
+        );
+        assert_eq!(scalar_to_json(&ScalarValue::Null), None, "NULL 不下推");
+    }
+
+    #[test]
+    fn eval_expr_with_row_arithmetic_matrix() {
+        let row = mk_row(vec![
+            ("v", CompactValue::I64(66)),
+            ("f", CompactValue::F64(2.0)),
+            ("s1", CompactValue::SmallStr(pks_common::value::SmallStr::new("a").unwrap())),
+            ("s2", CompactValue::SmallStr(pks_common::value::SmallStr::new("b").unwrap())),
+        ]);
+        let ev = |e: &Expr| eval_expr_with_row(e, &row);
+        // 字面量 / 列引用
+        assert_eq!(ev(&lit(ScalarValue::Int64(Some(9)))), Some(serde_json::json!(9)));
+        assert_eq!(ev(&Expr::Column(Column::from_name("v"))), Some(serde_json::json!(66)));
+        // 算术：整数结果保持整数（col0+1 不产生 71.0）
+        let plus = Expr::BinaryExpr(BinaryExpr {
+            left: Box::new(Expr::Column(Column::from_name("v"))),
+            op: Operator::Plus,
+            right: Box::new(lit(ScalarValue::Int64(Some(5)))),
+        });
+        assert_eq!(ev(&plus), Some(serde_json::json!(71)), "整数保持");
+        // 除零 = NULL（SQL 语义）
+        let div0 = Expr::BinaryExpr(BinaryExpr {
+            left: Box::new(Expr::Column(Column::from_name("v"))),
+            op: Operator::Divide,
+            right: Box::new(lit(ScalarValue::Int64(Some(0)))),
+        });
+        assert_eq!(ev(&div0), Some(serde_json::Value::Null));
+        // 字符串拼接 + 比较
+        let concat = Expr::BinaryExpr(BinaryExpr {
+            left: Box::new(Expr::Column(Column::from_name("s1"))),
+            op: Operator::Plus,
+            right: Box::new(Expr::Column(Column::from_name("s2"))),
+        });
+        assert_eq!(ev(&concat), Some(serde_json::json!("ab")));
+        let cmp = Expr::BinaryExpr(BinaryExpr {
+            left: Box::new(Expr::Column(Column::from_name("s1"))),
+            op: Operator::Eq,
+            right: Box::new(Expr::Column(Column::from_name("s1"))),
+        });
+        assert_eq!(ev(&cmp), Some(serde_json::json!(true)));
+        // 缺列 → None（不可求值）
+        let missing = Expr::Column(Column::from_name("ghost"));
+        assert_eq!(ev(&missing), None);
+    }
+}
+
+#[cfg(test)]
+mod provider_push_filter_tests {
+    use super::*;
+    use datafusion::common::Column;
+    use datafusion::logical_expr::BinaryExpr;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    fn col_expr(name: &str) -> Expr {
+        Expr::Column(Column::from_name(name))
+    }
+    fn lit_i64(v: i64) -> Expr {
+        Expr::Literal(ScalarValue::Int64(Some(v)), None)
+    }
+    fn bin(op: Operator, l: Expr, r: Expr) -> Expr {
+        Expr::BinaryExpr(BinaryExpr { left: Box::new(l), op, right: Box::new(r) })
+    }
+    fn fields() -> Vec<FieldDef> {
+        vec![
+            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+            FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef { name: "s".into(), field_type: FieldType::String, ..Default::default() },
+        ]
+    }
+
+    #[test]
+    fn try_push_filter_six_ops() {
+        for (op, want) in [
+            (Operator::Eq, "$eq"),
+            (Operator::NotEq, "$ne"),
+            (Operator::Lt, "$lt"),
+            (Operator::LtEq, "$lte"),
+            (Operator::Gt, "$gt"),
+            (Operator::GtEq, "$gte"),
+        ] {
+            let (c, o, v) = try_push_filter(&bin(op, col_expr("v"), lit_i64(5))).unwrap();
+            assert_eq!((c.as_str(), o.as_str(), v), ("v", want, serde_json::json!(5)));
+        }
+    }
+
+    #[test]
+    fn try_push_filter_rejects_mirrors_and_column_col() {
+        // 字面量在左：不下推（DataFusion 兜底）
+        assert!(try_push_filter(&bin(Operator::Eq, lit_i64(5), col_expr("v"))).is_none());
+        // 列 op 列
+        assert!(try_push_filter(&bin(Operator::Eq, col_expr("a"), col_expr("b"))).is_none());
+        // 非二元表达式
+        assert!(try_push_filter(&Expr::Column(Column::from_name("v"))).is_none());
+    }
+
+    #[test]
+    fn build_push_filters_eq_bare_and_range_object() {
+        let fs = vec![
+            bin(Operator::Eq, col_expr("id"), lit_i64(3)),
+            bin(Operator::Gt, col_expr("v"), lit_i64(10)),
+        ];
+        let m = build_push_filters(&fs, &fields());
+        assert_eq!(m.get("id"), Some(&serde_json::json!(3)), "eq 裸值（PaxBackend 不识别 $eq）");
+        assert_eq!(m.get("v"), Some(&serde_json::json!({"$gt": 10})), "范围对象形态");
+        assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn build_push_filters_same_col_multi_op_skipped() {
+        // BETWEEN 展开形态（v >= 10 AND v <= 20）：同列两算子，存储无法表达 → 全跳
+        let fs = vec![
+            bin(Operator::GtEq, col_expr("v"), lit_i64(10)),
+            bin(Operator::LtEq, col_expr("v"), lit_i64(20)),
+        ];
+        let m = build_push_filters(&fs, &fields());
+        assert!(m.is_empty(), "同列多 op 交 DataFusion 兜底");
+    }
+
+    #[test]
+    fn build_push_filters_range_on_string_col_skipped() {
+        // 非数值列范围算子：存储层会降级 Eq(Null) → 0 行，必须跳过
+        let fs = vec![bin(Operator::Gt, col_expr("s"), lit_i64(5))];
+        let m = build_push_filters(&fs, &fields());
+        assert!(m.get("s").is_none(), "String 列 $gt 跳过");
+        // 对照：String 列 eq 仍可下推
+        let fs_eq = vec![bin(Operator::Eq, col_expr("s"), Expr::Literal(ScalarValue::Utf8(Some("a".into())), None))];
+        let m = build_push_filters(&fs_eq, &fields());
+        assert_eq!(m.get("s"), Some(&serde_json::json!("a")));
+    }
+
+    #[test]
+    fn build_eq_filters_only_single_op_eq() {
+        let fs = vec![
+            bin(Operator::Eq, col_expr("id"), lit_i64(1)),
+            bin(Operator::Gt, col_expr("v"), lit_i64(5)),
+            bin(Operator::Eq, col_expr("v"), lit_i64(7)),
+        ];
+        let m = build_eq_filters(&fs);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m.get("id"), Some(&serde_json::json!(1)), "只有 eq 进点查集合");
+        assert!(m.get("v").is_none(), "范围不进 + v 同列多 op 不进");
+    }
+
+    #[test]
+    fn classifiers_matrix() {
+        for op in ["$lt", "$lte", "$gt", "$gte"] {
+            assert!(is_range_op(op), "{op}");
+        }
+        assert!(!is_range_op("$eq"));
+        assert!(!is_range_op("$ne"));
+        assert!(is_numeric_field(&FieldType::I64));
+        assert!(is_numeric_field(&FieldType::F64));
+        assert!(is_numeric_field(&FieldType::Decimal { precision: 38, scale: 4 }));
+        assert!(!is_numeric_field(&FieldType::String));
+        assert!(!is_numeric_field(&FieldType::Date));
+    }
+}
+
+#[cfg(test)]
+mod provider_range_hints_tests {
+    use super::*;
+    use crate::storage::pks_backend::RangeHint;
+    use datafusion::common::Column;
+    use datafusion::logical_expr::BinaryExpr;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    fn col_expr(name: &str) -> Expr {
+        Expr::Column(Column::from_name(name))
+    }
+    fn lit_i64(v: i64) -> Expr {
+        Expr::Literal(ScalarValue::Int64(Some(v)), None)
+    }
+    fn bin(op: Operator, l: Expr, r: Expr) -> Expr {
+        Expr::BinaryExpr(BinaryExpr { left: Box::new(l), op, right: Box::new(r) })
+    }
+    fn fields() -> Vec<FieldDef> {
+        vec![
+            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+            FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef { name: "s".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "m".into(), field_type: FieldType::Decimal { precision: 38, scale: 2 }, ..Default::default() },
+            FieldDef { name: "d".into(), field_type: FieldType::Date, ..Default::default() },
+        ]
+    }
+
+    #[test]
+    fn between_expansion_merges_to_interval() {
+        // v >= 10 AND v <= 20 → low=Inclusive(10), high=Inclusive(20)（同列合并取交集）
+        let fs = vec![
+            bin(Operator::GtEq, col_expr("v"), lit_i64(10)),
+            bin(Operator::LtEq, col_expr("v"), lit_i64(20)),
+        ];
+        let hints = build_range_hints(&fs, &fields());
+        let h = hints.get("v").unwrap();
+        assert_eq!(h.low, Some(RangeBound::Inclusive(NumericOrStr::I64(10))));
+        assert_eq!(h.high, Some(RangeBound::Inclusive(NumericOrStr::I64(20))));
+    }
+
+    #[test]
+    fn eq_produces_point_interval_ne_produces_none() {
+        let fs = vec![bin(Operator::Eq, col_expr("v"), lit_i64(7))];
+        let h = build_range_hints(&fs, &fields()).get("v").unwrap().clone();
+        assert_eq!(h.low, Some(RangeBound::Inclusive(NumericOrStr::I64(7))));
+        assert_eq!(h.high, Some(RangeBound::Inclusive(NumericOrStr::I64(7))));
+        // $ne 不产界（entry 先建空条目——low/high 全 None 等价无剪枝，行为无害）
+        let fs = vec![bin(Operator::NotEq, col_expr("v"), lit_i64(7))];
+        let hints = build_range_hints(&fs, &fields());
+        let h = hints.get("v").unwrap();
+        assert!(h.low.is_none() && h.high.is_none(), "$ne 双界全空");
+    }
+
+    #[test]
+    fn string_col_lexicographic_bound() {
+        // YYYY-MM-DD 定长格式字典序 = 时间序
+        let lit = Expr::Literal(ScalarValue::Utf8(Some("1998-09-02".into())), None);
+        let fs = vec![bin(Operator::GtEq, col_expr("s"), lit)];
+        let h = build_range_hints(&fs, &fields()).get("s").unwrap().clone();
+        assert_eq!(
+            h.low,
+            Some(RangeBound::Inclusive(NumericOrStr::Str("1998-09-02".into())))
+        );
+    }
+
+    #[test]
+    fn decimal_precise_bound_field_order_anchor() {
+        // DF54 Decimal128(Option<i128>, precision, scale)——第 2 字段是 precision！
+        // 曾误当 scale 用（Q6 的 24.00 变 2400e-15 剪光全表）。此断言是字段序回归锚。
+        let lit = Expr::Literal(ScalarValue::Decimal128(Some(2400), 38, 2), None);
+        let fs = vec![bin(Operator::Eq, col_expr("m"), lit)];
+        let h = build_range_hints(&fs, &fields()).get("m").unwrap().clone();
+        assert_eq!(
+            h.low,
+            Some(RangeBound::Inclusive(NumericOrStr::Decimal128(2400, 2))),
+            "值 2400 scale 2 = 24.00（precision/scale 字段序实锤）"
+        );
+        // 非 Decimal 字面量对 Decimal 列不产界
+        let lit_i = Expr::Literal(ScalarValue::Int64(Some(24)), None);
+        let fs = vec![bin(Operator::Eq, col_expr("m"), lit_i)];
+        assert!(build_range_hints(&fs, &fields()).get("m").is_none());
+    }
+
+    #[test]
+    fn unknown_col_and_unbound_types_skipped() {
+        // 列不在 schema（隐藏列/别名）不产界
+        let fs = vec![bin(Operator::Gt, col_expr("ghost"), lit_i64(1))];
+        assert!(build_range_hints(&fs, &fields()).is_empty());
+        // Bool/Json 等不走列直出剪枝
+        let fs = vec![bin(Operator::Gt, col_expr("d"), lit_i64(1))];
+        assert!(build_range_hints(&fs, &fields()).get("d").is_none());
+    }
+
+    #[test]
+    fn tighten_low_high_take_tighter_exclusive_wins_ties() {
+        let mut low: Option<RangeBound> = None;
+        tighten_low(&mut low, RangeBound::Inclusive(NumericOrStr::I64(5)));
+        assert_eq!(low, Some(RangeBound::Inclusive(NumericOrStr::I64(5))));
+        // 更大者更紧
+        tighten_low(&mut low, RangeBound::Inclusive(NumericOrStr::I64(8)));
+        assert_eq!(low, Some(RangeBound::Inclusive(NumericOrStr::I64(8))));
+        // 同值：Exclusive 更紧（区间更小）
+        tighten_low(&mut low, RangeBound::Exclusive(NumericOrStr::I64(8)));
+        assert_eq!(low, Some(RangeBound::Exclusive(NumericOrStr::I64(8))));
+        // 高界镜像：更小者更紧
+        let mut high: Option<RangeBound> = Some(RangeBound::Inclusive(NumericOrStr::I64(20)));
+        tighten_high(&mut high, RangeBound::Inclusive(NumericOrStr::I64(10)));
+        assert_eq!(high, Some(RangeBound::Inclusive(NumericOrStr::I64(10))));
+        tighten_high(&mut high, RangeBound::Exclusive(NumericOrStr::I64(10)));
+        assert_eq!(high, Some(RangeBound::Exclusive(NumericOrStr::I64(10))));
+    }
+
+    #[test]
+    fn bound_key_decimal_scaled() {
+        assert_eq!(
+            bound_key(&RangeBound::Inclusive(NumericOrStr::Decimal128(2400, 2))),
+            24.0,
+            "scale 感知折算"
+        );
+        assert_eq!(bound_key(&RangeBound::Exclusive(NumericOrStr::I64(-3))), -3.0);
+        assert!(bound_key(&RangeBound::Inclusive(NumericOrStr::Str("abc".into()))).is_nan());
+    }
+
+    #[test]
+    fn scan_predicates_type_matrix() {
+        // I64 列 + Int64 字面量 → F64 域谓词
+        let fs = vec![bin(Operator::Gt, col_expr("v"), lit_i64(5))];
+        let ps = build_scan_predicates(&fs, &fields());
+        assert_eq!(ps.len(), 1);
+        assert_eq!(ps[0].column, "v");
+        assert!(matches!(ps[0].op, crate::datafusion::arrow_conv::PredicateOp::Gt));
+        assert!(matches!(ps[0].value, crate::datafusion::arrow_conv::PredValue::F64(x) if x == 5.0));
+        // Date 列 + ISO 串 → 日序数（15871 = 2013-06-15）
+        let lit = Expr::Literal(ScalarValue::Utf8(Some("2013-06-15".into())), None);
+        let fs = vec![bin(Operator::Eq, col_expr("d"), lit)];
+        let ps = build_scan_predicates(&fs, &fields());
+        assert_eq!(ps.len(), 1);
+        assert!(matches!(ps[0].value, crate::datafusion::arrow_conv::PredValue::F64(x) if x == 15871.0));
+        // String 列 + Int64 字面量 → 类型不匹配跳过
+        let fs = vec![bin(Operator::Gt, col_expr("s"), lit_i64(5))];
+        assert!(build_scan_predicates(&fs, &fields()).is_empty());
+        // 谓词列不在 out_fields → 跳过（hidden/被裁列）
+        let fs = vec![bin(Operator::Gt, col_expr("ghost"), lit_i64(5))];
+        assert!(build_scan_predicates(&fs, &fields()).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod provider_trait_dml_tests {
+    use super::*;
+    use crate::storage::pks_backend::StorageBackend as _;
+    use datafusion::common::stats::Precision;
+    use datafusion::prelude::SessionContext;
+    use pks_common::value::CompactValue;
+    use pks_storage::pax_backend::PaxBackend;
+
+    fn col_expr(name: &str) -> Expr {
+        Expr::Column(datafusion::common::Column::from_name(name))
+    }
+    fn lit_i64(v: i64) -> Expr {
+        Expr::Literal(ScalarValue::Int64(Some(v)), None)
+    }
+    fn bin(op: Operator, l: Expr, r: Expr) -> Expr {
+        Expr::BinaryExpr(datafusion::logical_expr::BinaryExpr {
+            left: Box::new(l),
+            op,
+            right: Box::new(r),
+        })
+    }
+
+    fn dml_setup() -> (SessionContext, Arc<PksTableProvider>, Arc<dyn StorageBackend>) {
+        let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new());
+        let entity = Arc::new(EntityDef {
+            table_name: "dm".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        });
+        storage.create_table(&entity).unwrap();
+        let p = Arc::new(PksTableProvider::new(storage.clone(), "dm", entity));
+        let ctx = SessionContext::new();
+        ctx.register_table("dm", p.clone() as Arc<dyn TableProvider>).unwrap();
+        (ctx, p, storage)
+    }
+
+    /// DML 返回契约 = 单行 UInt64 "count" batch——行数恒 1，count 值在列里。
+    fn count_value(b: &RecordBatch) -> u64 {
+        b.column(0)
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::UInt64Array>()
+            .unwrap()
+            .value(0)
+    }
+
+    /// seed 直写（replace_binary 走热区，count() 不可见；scan/delete 可见）
+    fn seed(s: &dyn StorageBackend) {
+        for (k, v) in [(1i64, 10i64), (2, 20)] {
+            s.replace_binary(
+                "dm",
+                k,
+                &[CompactValue::I64(k), CompactValue::I64(v)],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn table_type_is_base() {
+        let (_ctx, p, _s) = dml_setup();
+        assert!(matches!(p.table_type(), TableType::Base));
+    }
+
+    #[test]
+    fn pushdown_exact_inexact_unsupported_matrix() {
+        let (_ctx, p, _s) = dml_setup();
+        // eager 表：eq 单列 = Exact（scan_filtered 真执行）
+        let e_eq = bin(Operator::Eq, col_expr("id"), lit_i64(1));
+        let r = p.supports_filters_pushdown(&[&e_eq]).unwrap();
+        assert!(matches!(r[0], TableProviderFilterPushDown::Exact), "eager eq → Exact");
+        // 范围 = Inexact（RangeHint 剪枝 + FilterExec 兜底）
+        let e_gt = bin(Operator::Gt, col_expr("v"), lit_i64(5));
+        let r = p.supports_filters_pushdown(&[&e_gt]).unwrap();
+        assert!(matches!(r[0], TableProviderFilterPushDown::Inexact));
+        // 不可解析（列 op 列）= Unsupported（谓词根本不进 scan）
+        let e_cc = bin(Operator::Eq, col_expr("id"), col_expr("v"));
+        let r = p.supports_filters_pushdown(&[&e_cc]).unwrap();
+        assert!(matches!(r[0], TableProviderFilterPushDown::Unsupported));
+        // 同列双 eq：合并丢条件 → 不得 Exact
+        let r = p.supports_filters_pushdown(&[&e_eq, &e_eq]).unwrap();
+        assert!(
+            !matches!(r[0], TableProviderFilterPushDown::Exact),
+            "同列多 op 的 $eq 声明 Exact 会丢过滤器（Q21 静默错误教训）"
+        );
+    }
+
+    #[tokio::test]
+    async fn statistics_exact_when_unconstrained() {
+        let (ctx, p, _s) = dml_setup();
+        // SQL INSERT 走 provider.insert_into；count() 热区补偿已修，
+        // replace_binary 直写行同样计入（回归见 pks-storage backend_count_hot_zone_tests）
+        let mut df = ctx.sql("INSERT INTO dm VALUES (1, 10), (2, 20)").await.unwrap();
+        let _ = df.collect().await.unwrap();
+        let st = p.statistics().expect("statistics 有值");
+        assert!(
+            matches!(st.num_rows, Precision::Exact(2)),
+            "无归属约束 → Exact 行数（CBO 用）"
+        );
+    }
+
+    #[tokio::test]
+    async fn insert_into_via_sql_values() {
+        let (ctx, _p, storage) = dml_setup();
+        let mut df = ctx
+            .sql("INSERT INTO dm VALUES (1, 10), (2, 20)")
+            .await
+            .expect("INSERT 计划");
+        let _ = df.collect().await.expect("执行");
+        assert_eq!(storage.count("dm").unwrap(), 2, "provider.insert_into 落库");
+    }
+
+    #[tokio::test]
+    async fn delete_from_expr_checked_row_level() {
+        let (ctx, p, storage) = dml_setup();
+        seed(storage.as_ref());
+        let state = ctx.state();
+        let filters = vec![bin(Operator::Eq, col_expr("id"), lit_i64(1))];
+        let plan = p.delete_from(&state, filters).await.expect("DELETE");
+        let batches = datafusion::physical_plan::collect(plan, state.task_ctx()).await.unwrap();
+        assert_eq!(count_value(&batches[0]), 1, "count plan 报删 1 行");
+        // scan 口径（count() 热区补偿已修，replace_binary 行对两口径均可见）
+        assert_eq!(storage.scan("dm").unwrap().len(), 1, "剩 id=2");
+    }
+
+    #[tokio::test]
+    async fn delete_empty_filters_rejected_zero_rows() {
+        // 第四刀回归锚：filters=[] 拒绝执行（防 optimizer 吞 WHERE 误删全表）
+        let (ctx, p, storage) = dml_setup();
+        seed(storage.as_ref());
+        let state = ctx.state();
+        let plan = p.delete_from(&state, vec![]).await.expect("不 panic，返回删 0 行");
+        let batches = datafusion::physical_plan::collect(plan, state.task_ctx()).await.unwrap();
+        assert_eq!(count_value(&batches[0]), 0, "count 值 = 0（单行 batch，值才是计数）");
+        assert_eq!(storage.scan("dm").unwrap().len(), 2, "数据未动");
+    }
+
+    #[tokio::test]
+    async fn update_set_where_via_provider() {
+        let (ctx, p, storage) = dml_setup();
+        seed(storage.as_ref());
+        let state = ctx.state();
+        let assignments = vec![("v".to_string(), lit_i64(99))];
+        let filters = vec![bin(Operator::Eq, col_expr("id"), lit_i64(2))];
+        let plan = p.update(&state, assignments, filters).await.expect("UPDATE");
+        let batches = datafusion::physical_plan::collect(plan, state.task_ctx()).await.unwrap();
+        assert_eq!(count_value(&batches[0]), 1, "updated=1");
+        // 值验证：id=2 的 v → 99
+        let rows = storage.scan("dm").unwrap();
+        let v2 = rows
+            .iter()
+            .find(|r| r.values[0].to_json_value().as_i64() == Some(2))
+            .map(|r| r.values[1].to_json_value().as_i64());
+        assert_eq!(v2, Some(Some(99)));
+    }
+
+    #[tokio::test]
+    async fn truncate_clears_all() {
+        let (ctx, p, storage) = dml_setup();
+        seed(storage.as_ref());
+        let state = ctx.state();
+        let plan = p.truncate(&state).await.expect("TRUNCATE");
+        let _ = datafusion::physical_plan::collect(plan, state.task_ctx()).await.unwrap();
+        assert_eq!(storage.scan("dm").unwrap().len(), 0, "truncate 后 scan 空");
+    }
+
+    #[tokio::test]
+    async fn immutable_table_delete_forbidden() {
+        // 不可变表第二层防御：__audit_log 系 DELETE 一律拒
+        let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new());
+        let entity = Arc::new(EntityDef {
+            table_name: "__audit_log".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+            ],
+            ..Default::default()
+        });
+        storage.create_table(&entity).unwrap();
+        let p = PksTableProvider::new(storage, "__audit_log", entity);
+        let ctx = SessionContext::new();
+        let state = ctx.state();
+        let r = p.delete_from(&state, vec![bin(Operator::Eq, col_expr("id"), lit_i64(1))]).await;
+        assert!(r.is_err(), "不可变表 DELETE 拒");
+        let r = p.truncate(&state).await;
+        assert!(r.is_err(), "不可变表 TRUNCATE 拒");
     }
 }

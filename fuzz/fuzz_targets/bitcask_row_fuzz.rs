@@ -21,11 +21,7 @@ fuzz_target!(|data: &[u8]| {
     // 1. VLogRef 定长解码：>=10B 必须成功，往返无损；<10B 必须 None 不 panic
     if data.len() >= 10 {
         if let Some(r) = VLogRef::decode(data) {
-            assert_eq!(
-                r.encode(),
-                &data[..10],
-                "VLogRef decode→encode 非无损"
-            );
+            assert_eq!(r.encode(), &data[..10], "VLogRef decode→encode 非无损");
         } else {
             panic!("VLogRef::decode 对 {} 字节输入返回 None", data.len());
         }

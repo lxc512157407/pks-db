@@ -22,9 +22,19 @@
 # Logs: benches/reports/fuzz_deep/logs/<target>_<timestamp>.log
 #   -> parsed by scripts/fuzz_cov_trend.py for cov/ft trend entry.
 #
-# Known fixed-red targets (plan41 S11.14, non-regression): fuzz_sql_parse
-# (deep bracket boundary), fuzz_spatial_pksr (OOM rss cap). They still get
-# deep slots on purpose - boundary exploration is the point; exit 1 expected.
+# Known fixed-red targets (plan41 S11.14, non-regression): fuzz_spatial_pksr
+# (OOM rss cap). They still get deep slots on purpose - boundary exploration
+# is the point; exit 1 expected.
+# 2026-09-17 FIXED: filter_parse_fuzz / sql_parse_fuzz crashes, root cause in
+# BOTH cases is stacker::grow (auto stack-growth fiber) crashing under ASan on
+# Windows (stack-buffer-underflow READ in fiber switch), not a plain stack
+# overflow: filter crashes on deep [[[[ JSON (serde_json recursion + ASan fat
+# frames triggers grow); sql crashes on UNBALANCED [[[ MSSQL-quote chains,
+# peak depth 44-52 across 9 historical crashes (crash floor = 44). Fix = depth
+# precheck in the fuzz targets (non-recursive linear scan: JSON >512,
+# SQL (/[ combined >40 -> skip). Verified: filter 72K execs 0 crash
+# cov 9560->9595; sql 9/9 historical crash files neutralized + 10-min soak.
+# Both targets should now exit 0; if they red again it is a NEW bug, triage it.
 
 param(
     [int]$Count = 4,

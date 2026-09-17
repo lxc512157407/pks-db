@@ -283,3 +283,93 @@ pub(crate) fn nearest_centroid(
         .map(|(i, _)| i)
         .unwrap_or(0)
 }
+
+// ────────────────── k-means 辅助函数覆盖 ──────────────────
+
+#[cfg(test)]
+mod train_helpers_tests {
+    use super::*;
+
+    /// validate_config 矩阵：nlist=0 / dim 不整除 m / 数据不足 / 合法
+    #[test]
+    fn validate_config_matrix() {
+        // nlist=0（BugHunt-10 回归锁）
+        assert!(!kmeans_validate_config(4, 2, 100, 0));
+        // dim 不整除 m
+        assert!(!kmeans_validate_config(7, 3, 100, 2));
+        // 数据不足（< nlist）
+        assert!(!kmeans_validate_config(4, 2, 1, 4));
+        // 恰好等于 nlist → 合法
+        assert!(kmeans_validate_config(4, 2, 4, 4));
+        // 常规合法
+        assert!(kmeans_validate_config(128, 8, 1000, 16));
+    }
+
+    /// init_centroids：均匀步长采样恰好 k 个且来自数据集
+    #[test]
+    fn init_centroids_strided_sampling() {
+        let data: Vec<Vec<f32>> = (0..10).map(|i| vec![i as f32; 2]).collect();
+        let cents = kmeans_init_centroids(&data, 3);
+        assert_eq!(cents.len(), 3);
+        // stride=3 → data[0], data[3], data[6]
+        assert_eq!(cents[0], vec![0.0, 0.0]);
+        assert_eq!(cents[1], vec![3.0, 3.0]);
+        assert_eq!(cents[2], vec![6.0, 6.0]);
+        // k > n：取模回绕不 panic
+        let wrapped = kmeans_init_centroids(&data, 15);
+        assert_eq!(wrapped.len(), 15);
+    }
+
+    /// batch_params：阈值两侧（≤10k 全量 / >10k mini-batch 1024）
+    #[test]
+    fn batch_params_threshold_sides() {
+        // 小数据：不启用 mini-batch
+        let (use_mb, bs, stride) = kmeans_calculate_batch_params(5_000);
+        assert!(!use_mb);
+        assert_eq!(bs, 5_000);
+        assert_eq!(stride, 1);
+
+        // 大数据：启用，batch 1024，stride = n/1024
+        let (use_mb, bs, stride) = kmeans_calculate_batch_params(100_000);
+        assert!(use_mb);
+        assert_eq!(bs, 1_024);
+        assert_eq!(stride, 100_000 / 1_024);
+
+        // 边界：恰 10_000 → 不启用（> 阈值才启用）
+        let (use_mb, bs, _) = kmeans_calculate_batch_params(10_000);
+        assert!(!use_mb);
+        assert_eq!(bs, 10_000);
+    }
+
+    /// assign_batch：采样掩码生效（mini-batch 模式下仅 stride 命中的样本参与分配）
+    #[test]
+    fn assign_batch_stride_sampling() {
+        // 简单场景：2 个数据点、2 个质心（各与一点重合）
+        let data = vec![vec![0.0f32], vec![10.0f32]];
+        let centroids = vec![vec![0.0f32], vec![10.0f32]];
+        let mut assignments = vec![usize::MAX; 2];
+        let changed = kmeans_assign_batch(
+            &data, &centroids, DistanceMetric::L2, &mut assignments, false, 1, 2,
+        );
+        assert!(changed, "首次分配应有变化");
+        assert_eq!(assignments, vec![0, 1], "各归最近质心");
+
+        // 再跑一轮无变化（已收敛）
+        let changed2 = kmeans_assign_batch(
+            &data, &centroids, DistanceMetric::L2, &mut assignments, false, 1, 2,
+        );
+        assert!(!changed2, "收敛后再跑无变化");
+    }
+
+    /// kmeans 聚类分配：两簇线性可分数据收敛到正确分组
+    #[test]
+    fn assign_clusters_separable_data() {
+        let data: Vec<Vec<f32>> = (0..5).map(|i| vec![i as f32, 0.0])
+            .chain((100..105).map(|i| vec![i as f32, 0.0]))
+            .collect();
+        let centroids = vec![vec![2.0f32], vec![102.0f32]];
+        let clusters = kmeans_assign_clusters(&data, &centroids, 2, DistanceMetric::L2);
+        assert_eq!(clusters[0].len(), 5, "低簇 5 个");
+        assert_eq!(clusters[1].len(), 5, "高簇 5 个");
+    }
+}

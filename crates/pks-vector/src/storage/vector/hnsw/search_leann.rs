@@ -250,3 +250,150 @@ impl HnswIndex {
         self.leann_evicted_count
     }
 }
+
+// ────────────────── LEANN 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod search_leann_tests {
+    use super::super::types::{HnswConfig, HnswIndex, HnswNode};
+    use super::*;
+
+    /// 构造带节点与 PQ 结构的最小索引（手动布线，不经 enable_pq 的 256 样本门槛）
+    fn make_index_with_pq() -> HnswIndex {
+        let config = HnswConfig {
+            m: 4,
+            m0: 8,
+            ef_construction: 32,
+            ef_search: 8,
+            level_mult: 1.0 / (4.0f64).ln(),
+            metric: crate::storage::vector::distance::DistanceMetric::L2,
+            dim: 4,
+            pq_m: 2,
+            search_patience: 3,
+        };
+        let mut idx = HnswIndex::new(config);
+
+        // 两个节点：向量 + PQ 码（[0,1]）
+        for (vid, vec) in [(0u64, vec![1.0f32, 1.0, 1.0, 1.0]), (1u64, vec![5.0, 5.0, 5.0, 5.0])] {
+            let node = HnswNode {
+                id: vid,
+                vector: vec.clone(),
+                pq_code: Some(vec![0u8, 1u8]),
+                neighbors: vec![vec![]],
+                level: 0,
+                neighbors_compressed: false,
+            };
+            idx.nodes.push(Some(node));
+            idx.id_map.insert(vid, vid as u32);
+        }
+        idx.entry_point = Some(0);
+        idx.max_level = 0;
+
+        // 2 子空间 × 2 中心，全零中心（距离可预期）
+        idx.pq_codebooks = Some(vec![
+            vec![vec![0.0, 0.0], vec![0.0, 0.0]],
+            vec![vec![0.0, 0.0], vec![0.0, 0.0]],
+        ]);
+        idx
+    }
+
+    /// pq_distance_by_node：无码本 None / 有码本有码 Some 有限
+    #[test]
+    fn pq_distance_by_node_guards() {
+        let mut idx = make_index_with_pq();
+        let q = [1.0f32, 1.0, 1.0, 1.0];
+
+        let d = idx.pq_distance_by_node(0, &q).expect("有码本有码");
+        assert!(d.is_finite() && d >= 0.0);
+
+        idx.pq_codebooks = None;
+        assert!(idx.pq_distance_by_node(0, &q).is_none(), "无码本 None");
+        assert!(idx.pq_distance_by_node(99, &q).is_none(), "未知节点 None");
+    }
+
+    /// leann_evict_vectors：有 PQ 码的驱逐+计数；空码/无码不驱逐
+    #[test]
+    fn evict_only_pq_coded_nodes() {
+        let mut idx = make_index_with_pq();
+        // 追加一个无 PQ 码节点
+        let plain = HnswNode {
+            id: 9,
+            vector: vec![2.0, 2.0, 2.0, 2.0],
+            pq_code: None,
+            neighbors: vec![vec![]],
+            level: 0,
+            neighbors_compressed: false,
+        };
+        idx.nodes.push(Some(plain));
+
+        let evicted = idx.leann_evict_vectors();
+        assert_eq!(evicted, 2, "仅 2 个有码节点被驱逐");
+        assert_eq!(idx.leann_evicted_count(), 2, "累计计数");
+        assert!(idx.nodes[0].as_ref().unwrap().vector.is_empty(), "节点 0 向量已清");
+        assert!(!idx.nodes[2].as_ref().unwrap().vector.is_empty(), "无码节点保留向量");
+
+        // 再跑一遍：已驱逐（空向量）不再计入
+        assert_eq!(idx.leann_evict_vectors(), 0, "幂等");
+        assert_eq!(idx.leann_evicted_count(), 2);
+    }
+
+    /// search_leann：无 PQ 码本回退普通 search（不 panic 且有结果）
+    #[test]
+    fn search_leann_fallback_without_pq() {
+        let mut idx = make_index_with_pq();
+        idx.pq_codebooks = None;
+        let r = idx.search_leann(&[1.0, 1.0, 1.0, 1.0], 2);
+        assert!(!r.is_empty(), "回退普通 search 有结果");
+    }
+
+    /// search_leann：空索引（无入口点）→ 空
+    #[test]
+    fn search_leann_empty_index() {
+        let config = HnswConfig {
+            m: 4, m0: 8, ef_construction: 32, ef_search: 8,
+            level_mult: 1.0, metric: crate::storage::vector::distance::DistanceMetric::L2,
+            dim: 4, pq_m: 2, search_patience: 3,
+        };
+        let mut idx = HnswIndex::new(config);
+        idx.pq_codebooks = Some(vec![]);
+        assert!(idx.search_leann(&[1.0, 1.0, 1.0, 1.0], 2).is_empty());
+    }
+
+    /// vector_loader 注入：驱逐后 rerank 经 loader 恢复精确距离
+    #[test]
+    fn evicted_vector_rerank_via_loader() {
+        let mut idx = make_index_with_pq();
+        let original: Vec<Vec<f32>> = idx
+            .nodes
+            .iter()
+            .filter_map(|n| n.as_ref().map(|n| n.vector.clone()))
+            .collect();
+
+        idx.leann_evict_vectors();
+
+        // loader 按 id 返回原向量
+        let orig0 = original[0].clone();
+        let orig1 = original[1].clone();
+        idx.set_vector_loader(move |vid| match vid {
+            0 => Some(orig0.clone()),
+            1 => Some(orig1.clone()),
+            _ => None,
+        });
+
+        // 查询与节点 0 相同 → entry（孤立无邻居）是唯一候选，rerank 距离≈0
+        let r = idx.search_leann(&[1.0, 1.0, 1.0, 1.0], 2);
+        assert_eq!(r.len(), 1, "孤立 entry 是唯一候选（无邻居可扩展）");
+        assert_eq!(r[0].0, 0, "entry 居首");
+        assert!(r[0].1 < 1e-5, "自距离≈0（loader 恢复生效），实际 {}", r[0].1);
+    }
+
+    /// loader 返回 None（驱逐且不可恢复）→ 该候选被过滤不 panic
+    #[test]
+    fn evicted_without_loader_falls_out() {
+        let mut idx = make_index_with_pq();
+        idx.leann_evict_vectors();
+        // 不设 loader → 全部候选恢复失败 → 空结果
+        let r = idx.search_leann(&[1.0, 1.0, 1.0, 1.0], 2);
+        assert!(r.is_empty(), "驱逐+无 loader → rerank 全滤");
+    }
+}

@@ -287,3 +287,179 @@ mod delete_deep_tests {
         })
     }
 }
+
+// ═══ 深面批 2（plan41 洼地收敛轮 B）：delete operator 面（$in/$ne/$gt 范围）+
+// 多轮删幂等 + 删后插不复活 ═══
+#[cfg(test)]
+mod delete_deep2_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "d2".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        e.entity_graph.insert("d2".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        for i in 1..=5i64 {
+            let _ = e.storage.replace_binary(
+                "d2",
+                i,
+                &[
+                    pks_common::value::CompactValue::I64(i),
+                    pks_common::value::CompactValue::I64(i * 10),
+                ],
+            );
+        }
+        e
+    }
+
+    fn del(filters: HashMap<String, Value>) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: "d2".into(),
+            via: HashMap::new(),
+            data: json!({}),
+            filters,
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    fn count(e: &DsqpExecutor) -> usize {
+        e.storage.scan("d2").unwrap().len()
+    }
+
+    #[test]
+    fn delete_in_operator_set() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&del(HashMap::from([(
+                    "id".to_string(),
+                    json!({"$in": [1, 3, 5]}),
+                )])))
+                .expect("$in 删");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            assert_eq!(count(e), 2, "删 3 行剩 2");
+        })
+    }
+
+    #[test]
+    fn delete_ne_operator_complement() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&del(HashMap::from([(
+                    "v".to_string(),
+                    json!({"$ne": 30}),
+                )])))
+                .expect("$ne 删");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            assert_eq!(count(e), 1, "删非 30 的 4 行");
+        })
+    }
+
+    #[test]
+    fn delete_range_window() {
+        // 10 <= v <= 40 命中 id 1-4
+        let e = executor();
+        as_admin(&e, |e| {
+            let resp = e
+                .execute(&del(HashMap::from([(
+                    "v".to_string(),
+                    json!({"$gte": 10, "$lte": 40}),
+                )])))
+                .expect("范围删");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            assert_eq!(count(e), 1, "剩 id=5");
+        })
+    }
+
+    #[test]
+    fn delete_then_reinsert_no_ghost() {
+        // 删后重插同 key：不出现幻影双行
+        let e = executor();
+        as_admin(&e, |e| {
+            let _ = e.execute(&del(HashMap::from([("id".to_string(), json!(2))]))).unwrap();
+            assert_eq!(count(e), 4);
+            let _ = e.storage.replace_binary(
+                "d2",
+                2,
+                &[
+                    pks_common::value::CompactValue::I64(2),
+                    pks_common::value::CompactValue::I64(99),
+                ],
+            );
+            assert_eq!(count(e), 5, "重插后恰 5 行（无幻影）");
+        })
+    }
+
+    #[test]
+    fn delete_all_via_filters_then_count_zero() {
+        // 非空 filters 逐组删空（与空 filters 全表保护对照）
+        let e = executor();
+        as_admin(&e, |e| {
+            for g in ["$gte 0"] {
+                let _ = g; // 占位避免 clippy
+            }
+            let _ = e.execute(&del(HashMap::from([(
+                "v".to_string(),
+                json!({"$gt": 0}),
+            )]))).expect("全删");
+            assert_eq!(count(e), 0, "谓词全删（显式条件不触发全表保护）");
+        })
+    }
+
+    #[test]
+    fn double_delete_idempotent_data_intact() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let f = HashMap::from([("id".to_string(), json!(1))]);
+            let _ = e.execute(&del(f.clone())).expect("首删");
+            assert_eq!(count(e), 4);
+            let _ = e.execute(&del(f)).expect("二删幂等");
+            assert_eq!(count(e), 4, "重复删不动数据");
+        })
+    }
+
+    #[test]
+    fn delete_unknown_table_error_not_panic() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let mut r = del(HashMap::from([("id".to_string(), json!(1))]));
+            r.table = "ghost".into();
+            // 产品契约：未知表 Err(TableNotFound)，非 error 响应
+            let err = e.execute(&r).expect_err("未知表 Err");
+            assert!(format!("{err}").contains("ghost"), "TableNotFound: {err}");
+        })
+    }
+}

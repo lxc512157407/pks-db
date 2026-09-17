@@ -32,9 +32,9 @@ use std::collections::{HashMap, HashSet};
 
 // ── 常量 ───────────────────────────────────────────────────────────────
 
-const MAX_OPS: usize = 96;       // 操作阶段上限
+const MAX_OPS: usize = 96; // 操作阶段上限
 const CHURN_DELETES: usize = 521; // 同单表版
-const NUM_TABLES: usize = 3;     // 多表数量
+const NUM_TABLES: usize = 3; // 多表数量
 const SHARED_KEY_SPACE: i64 = 2048; // 键域宽度（重叠用）
 
 // ── Schema 工厂 ───────────────────────────────────────────────────────
@@ -43,9 +43,22 @@ fn make_schema_3fields() -> EntityDef {
     EntityDef {
         table_name: "t3".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "x".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "y".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "x".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "y".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         relations: HashMap::new(),
         mode: Default::default(),
@@ -56,11 +69,32 @@ fn make_schema_5fields() -> EntityDef {
     EntityDef {
         table_name: "t5".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "a".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "b".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "c".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "d".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "a".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "b".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "c".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "d".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         relations: HashMap::new(),
         mode: Default::default(),
@@ -71,13 +105,42 @@ fn make_schema_7fields() -> EntityDef {
     EntityDef {
         table_name: "t7".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "p".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "q".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "r".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "s".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "t".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "u".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "p".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "q".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "r".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "s".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "t".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "u".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         relations: HashMap::new(),
         mode: Default::default(),
@@ -129,20 +192,36 @@ fn gen_values_7(data: &[u8], salt: usize) -> Vec<CompactValue> {
 
 fn vals_to_json_3(vals: &[CompactValue]) -> HashMap<String, Value> {
     let names = ["id", "x", "y"];
-    names.iter().zip(vals.iter()).map(|(n, v)| (n.to_string(), v.to_json_value())).collect()
+    names
+        .iter()
+        .zip(vals.iter())
+        .map(|(n, v)| (n.to_string(), v.to_json_value()))
+        .collect()
 }
 fn vals_to_json_5(vals: &[CompactValue]) -> HashMap<String, Value> {
     let names = ["id", "a", "b", "c", "d"];
-    names.iter().zip(vals.iter()).map(|(n, v)| (n.to_string(), v.to_json_value())).collect()
+    names
+        .iter()
+        .zip(vals.iter())
+        .map(|(n, v)| (n.to_string(), v.to_json_value()))
+        .collect()
 }
 fn vals_to_json_7(vals: &[CompactValue]) -> HashMap<String, Value> {
     let names = ["id", "p", "q", "r", "s", "t", "u"];
-    names.iter().zip(vals.iter()).map(|(n, v)| (n.to_string(), v.to_json_value())).collect()
+    names
+        .iter()
+        .zip(vals.iter())
+        .map(|(n, v)| (n.to_string(), v.to_json_value()))
+        .collect()
 }
 
 fn row_matches(row: &Row, vals: &[CompactValue]) -> bool {
     row.values.len() == vals.len()
-        && row.values.iter().zip(vals.iter()).all(|(a, b)| a.to_json_value() == b.to_json_value())
+        && row
+            .values
+            .iter()
+            .zip(vals.iter())
+            .all(|(a, b)| a.to_json_value() == b.to_json_value())
 }
 
 // P2/P3 断言（表隔离版）
@@ -167,7 +246,9 @@ fn assert_table_get(
 // ── Fuzz 目标 ─────────────────────────────────────────────────────────
 
 fuzz_target!(|data: &[u8]| {
-    if data.len() < 16 { return; }
+    if data.len() < 16 {
+        return;
+    }
 
     // ── 初始化 3 张表 ─────────────────────────────────────────────
     let mut tables = vec![
@@ -175,11 +256,8 @@ fuzz_target!(|data: &[u8]| {
         PaxTable::new(&make_schema_5fields()),
         PaxTable::new(&make_schema_7fields()),
     ];
-    let mut mirrors: Vec<HashMap<i64, Vec<CompactValue>>> = vec![
-        HashMap::new(),
-        HashMap::new(),
-        HashMap::new(),
-    ];
+    let mut mirrors: Vec<HashMap<i64, Vec<CompactValue>>> =
+        vec![HashMap::new(), HashMap::new(), HashMap::new()];
     let mut all_seen: Vec<HashSet<i64>> = vec![HashSet::new(), HashSet::new(), HashSet::new()];
 
     // ── 阶段 0：每表灌数据（强制旋转 + 键域重叠设计）────────────
@@ -267,7 +345,9 @@ fuzz_target!(|data: &[u8]| {
                     let fnum = (pay_byte as usize + f + tbl_idx) % 3;
                     let v = match fnum {
                         0 => Value::Number(((pay_byte as i64) * 11 + f as i64 - 50).into()),
-                        1 => Value::Number(serde_json::Number::from_f64(pay_byte as f64 * 0.25 + 0.125).unwrap()),
+                        1 => Value::Number(
+                            serde_json::Number::from_f64(pay_byte as f64 * 0.25 + 0.125).unwrap(),
+                        ),
                         _ => Value::String(format!("u{}", f)),
                     };
                     // 三表字段名数组长度不同（3/5/7），match 臂无法统一数组类型，
@@ -277,17 +357,19 @@ fuzz_target!(|data: &[u8]| {
                         1 => &["a", "b", "c", "d", "id"],
                         _ => &["p", "q", "r", "s", "t", "u", "id"],
                     };
-                    updates.insert(
-                        field_names[fnum % field_names.len()].to_string(),
-                        v,
-                    );
+                    updates.insert(field_names[fnum % field_names.len()].to_string(), v);
                 }
                 let _ = table.update_row(key, &updates);
                 if let Some(vals) = mirror.get_mut(&key) {
                     for (fname, v) in &updates {
                         let idx = match fname.as_str() {
-                            "id" => 0, "x" | "a" | "p" => 1, "y" | "b" | "q" => 2,
-                            "c" | "r" => 3, "d" | "s" => 4, "t" => 5, "u" => 6,
+                            "id" => 0,
+                            "x" | "a" | "p" => 1,
+                            "y" | "b" | "q" => 2,
+                            "c" | "r" => 3,
+                            "d" | "s" => 4,
+                            "t" => 5,
+                            "u" => 6,
                             _ => continue,
                         };
                         if idx < vals.len() {
@@ -302,7 +384,12 @@ fuzz_target!(|data: &[u8]| {
                 let got = table.delete_row(key);
                 assert_eq!(got, existed, "t{}[{}] delete 返回值不一致", tbl_idx, key);
                 if existed {
-                    assert!(table.get(key).is_none(), "t{}[{}] 删除后仍可见", tbl_idx, key);
+                    assert!(
+                        table.get(key).is_none(),
+                        "t{}[{}] 删除后仍可见",
+                        tbl_idx,
+                        key
+                    );
                 }
             }
         }
@@ -312,8 +399,19 @@ fuzz_target!(|data: &[u8]| {
     for tbl_idx in 0..NUM_TABLES {
         for key in &all_seen[tbl_idx] {
             match mirrors[tbl_idx].get(key) {
-                Some(_) => assert_table_get(&tables[tbl_idx], &mirrors[tbl_idx], *key, tbl_idx, "final-live"),
-                None => assert!(tables[tbl_idx].get(*key).is_none(), "t{}[{}] final: 已删 key 仍可见", tbl_idx, key),
+                Some(_) => assert_table_get(
+                    &tables[tbl_idx],
+                    &mirrors[tbl_idx],
+                    *key,
+                    tbl_idx,
+                    "final-live",
+                ),
+                None => assert!(
+                    tables[tbl_idx].get(*key).is_none(),
+                    "t{}[{}] final: 已删 key 仍可见",
+                    tbl_idx,
+                    key
+                ),
             }
         }
     }

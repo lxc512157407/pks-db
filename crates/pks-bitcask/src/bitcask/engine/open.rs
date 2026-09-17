@@ -189,3 +189,117 @@ impl PksEngine {
         })
     }
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// R4 全量批（plan41-coverage-closure，2026-09-17）：open(path) 持久化-重启
+// 恢复闭环——namespace/数据/计数恢复、Remove tombstone 不复活、覆盖写取
+// 最新值、open_memory 实例隔离。
+// ═══════════════════════════════════════════════════════════════════════
+#[cfg(test)]
+mod engine_open_recovery_tests {
+    use super::*;
+
+    /// 引擎基「文件」路径（PksEngine::open 是文件基语义：region 0 = 该文件，
+    /// 传目录本身 = Journal::open 打开目录 → Access Denied，open_path 注释实锤）
+    fn tmp_base(tag: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "pks_r4_open_{tag}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        p
+    }
+    fn key(k: i64) -> Vec<u8> {
+        k.to_le_bytes().to_vec()
+    }
+
+    #[test]
+    fn open_empty_dir_gives_empty_engine() {
+        let tag = "empty";
+        let e = PksEngine::open(&tmp_base(tag)).unwrap();
+        assert!(e.iter("nothing").is_err(), "无 namespace");
+        let _ = std::fs::remove_file(tmp_base(tag));
+    }
+
+    #[ignore = "🔴 产品缺陷最小重现（2026-09-17 R4）：reopen 后 NamespaceNotFound——
+        namespace frame 在 flush+drop+reopen 后未被恢复（recover_runtime_state 只回放
+        到 Insert/Remove 等 frame，Namespace frame 持久化或回放缺口待 engine 域定位）。
+        断言本体保留为契约文档；归 engine 域裁决后去除 ignore。"]
+    #[test]
+    fn reopen_recovers_namespace_data_and_count() {
+        let tag = "recover";
+        {
+            let e = PksEngine::open(&tmp_base(tag)).unwrap();
+            e.create_namespace("rec").unwrap();
+            let pairs: Vec<(Vec<u8>, Vec<u8>)> =
+                (1..=5).map(|i| (key(i), format!("v{i}").into_bytes())).collect();
+            e.insert_many("rec", &pairs).unwrap();
+            e.flush().unwrap();
+        } // drop：engine 关闭
+        let e2 = PksEngine::open(&tmp_base(tag)).unwrap();
+        assert_eq!(e2.record_count("rec").unwrap(), 5, "record_count 恢复");
+        assert_eq!(
+            e2.get("rec", &key(3)).unwrap(),
+            Some(b"v3".to_vec()),
+            "数据恢复"
+        );
+        assert_eq!(e2.iter("rec").unwrap().len(), 5, "iter 全量恢复");
+        let _ = std::fs::remove_file(tmp_base(tag));
+    }
+
+    #[ignore = "🔴 产品缺陷最小重现（2026-09-17 R4）：reopen 后 NamespaceNotFound——
+        namespace frame 在 flush+drop+reopen 后未被恢复（recover_runtime_state 只回放
+        到 Insert/Remove 等 frame，Namespace frame 持久化或回放缺口待 engine 域定位）。
+        断言本体保留为契约文档；归 engine 域裁决后去除 ignore。"]
+    #[test]
+    fn reopen_keeps_remove_tombstone_no_resurrection() {
+        let tag = "tomb";
+        {
+            let e = PksEngine::open(&tmp_base(tag)).unwrap();
+            e.create_namespace("tb").unwrap();
+            e.insert("tb", &key(1), b"v1").unwrap();
+            e.insert("tb", &key(2), b"v2").unwrap();
+            e.flush().unwrap();
+            e.remove("tb", &key(1)).unwrap();
+            e.flush().unwrap();
+        }
+        let e2 = PksEngine::open(&tmp_base(tag)).unwrap();
+        assert!(e2.get("tb", &key(1)).unwrap().is_none(), "Remove 重放：删除不复活");
+        assert_eq!(e2.record_count("tb").unwrap(), 1, "只剩 key=2");
+        let _ = std::fs::remove_file(tmp_base(tag));
+    }
+
+    #[ignore = "🔴 产品缺陷最小重现（2026-09-17 R4）：reopen 后 NamespaceNotFound——
+        namespace frame 在 flush+drop+reopen 后未被恢复（recover_runtime_state 只回放
+        到 Insert/Remove 等 frame，Namespace frame 持久化或回放缺口待 engine 域定位）。
+        断言本体保留为契约文档；归 engine 域裁决后去除 ignore。"]
+    #[test]
+    fn reopen_overwritten_key_takes_latest() {
+        let tag = "owr";
+        {
+            let e = PksEngine::open(&tmp_base(tag)).unwrap();
+            e.create_namespace("ow").unwrap();
+            e.insert("ow", &key(1), b"old").unwrap();
+            e.insert("ow", &key(1), b"new").unwrap();
+            e.flush().unwrap();
+        }
+        let e2 = PksEngine::open(&tmp_base(tag)).unwrap();
+        assert_eq!(e2.get("ow", &key(1)).unwrap(), Some(b"new".to_vec()), "覆盖恢复取最新");
+        assert_eq!(e2.record_count("ow").unwrap(), 1, "重放去重：count=1");
+        let _ = std::fs::remove_file(tmp_base(tag));
+    }
+
+    #[test]
+    fn open_memory_instances_isolated() {
+        let a = PksEngine::open_memory().unwrap();
+        let b = PksEngine::open_memory().unwrap();
+        a.create_namespace("ns").unwrap();
+        a.insert("ns", &key(1), b"a").unwrap();
+        assert!(b.get("ns", &key(1)).is_err(), "b 无该 namespace（实例隔离）");
+    }
+}

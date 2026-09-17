@@ -420,4 +420,73 @@ mod coverage_tests {
             .expect("空数据应 Ok");
         assert!(r.is_empty(), "空数据集返回空结果");
     }
+
+    /// L2 数值正确性：GPU 结果与 CPU 对拍（单 chunk，10 向量 dim=4）
+    #[test]
+    fn pipelined_distance_matches_cpu_single_chunk() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let dim = 4usize;
+        let query = [1.0f32, 2.0, 3.0, 4.0];
+        // 10 个数据向量（含与 query 相同的向量 → 距离 0）
+        let mut data = Vec::new();
+        for i in 0..10i32 {
+            for d in 0..dim {
+                data.push((i * (d as i32 + 1)) as f32 % 7.0);
+            }
+        }
+        data[0..dim].copy_from_slice(&query); // 首向量 = query → 0 距离
+
+        let gpu = ctx
+            .batch_distance_l2_pipelined(&query, &data, dim, 8)
+            .expect("真设备计算应 Ok");
+        assert_eq!(gpu.len(), 10, "结果向量数 = total_count");
+
+        for (i, g) in gpu.iter().enumerate() {
+            let cpu: f32 = query
+                .iter()
+                .zip(&data[i * dim..(i + 1) * dim])
+                .map(|(q, d)| (q - d).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            assert!(
+                (g - cpu).abs() < 1e-3,
+                "向量 {i}: GPU={g} CPU={cpu} 偏差超阈"
+            );
+        }
+        assert!(gpu[0].abs() < 1e-6, "首向量=query 距离应为 0");
+    }
+
+    /// 多 chunk 流水线：chunk_size 小于总量时跨 chunk 结果拼接正确
+    #[test]
+    fn pipelined_distance_multi_chunk_concat() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let dim = 2usize;
+        let query = [0.0f32, 0.0];
+        // 10 向量，chunk_size=3 → 4 chunks（3+3+3+1），验证双缓冲槽复用
+        let data: Vec<f32> = (0..10).flat_map(|i| [i as f32, i as f32]).collect();
+        let gpu = ctx
+            .batch_distance_l2_pipelined(&query, &data, dim, 3)
+            .expect("多 chunk 应 Ok");
+        assert_eq!(gpu.len(), 10);
+        for (i, g) in gpu.iter().enumerate() {
+            let f = i as f32;
+            let cpu = (f * f + f * f).sqrt();
+            assert!((g - cpu).abs() < 1e-3, "向量 {i}: GPU={g} CPU={cpu}");
+        }
+    }
+
+    /// 尾部不完整向量截断语义：data.len() 非 dim 整数倍时静默丢弃尾部
+    #[test]
+    fn pipelined_distance_truncates_partial_tail_vector() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let dim = 3usize;
+        let query = [1.0f32, 1.0, 1.0];
+        // 2 个完整向量（6 元素）+ 2 个孤儿元素 → total_count = 2
+        let data = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 9.9, 9.9];
+        let gpu = ctx
+            .batch_distance_l2_pipelined(&query, &data, dim, 8)
+            .expect("非整除输入应 Ok（截断语义）");
+        assert_eq!(gpu.len(), 2, "total_count=data.len()/dim 向下取整，尾部丢弃");
+        assert!(gpu[0].abs() < 1e-3 || (gpu[0] - 3f32.sqrt()).abs() < 1e-3);
+    }
 }

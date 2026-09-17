@@ -206,3 +206,145 @@ impl Default for FenceSync {
         }
     }
 }
+
+// ────────────────── FenceSyncCore 状态机覆盖（纯 Rust，无 Vulkan）──────────────────
+
+#[cfg(test)]
+mod fence_sync_core_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// 初始态：零 pending、零完成、首 op_id = 0
+    #[test]
+    fn new_starts_empty() {
+        let core = FenceSyncCore::new();
+        assert_eq!(core.pending_count(), 0);
+        assert_eq!(core.completed_count(), 0);
+        assert_eq!(core.unsigned_count(), 0);
+        assert!(core.op_state(0).is_none());
+    }
+
+    /// submit 分配递增 op_id，初始状态 Unsigned
+    #[test]
+    fn submit_assigns_monotonic_ids() {
+        let mut core = FenceSyncCore::new();
+        let a = core.submit(None);
+        let b = core.submit(None);
+        assert_eq!(a, 0);
+        assert_eq!(b, 1);
+        assert_eq!(core.op_state(a), Some(FenceState::Unsigned));
+        assert_eq!(core.op_state(b), Some(FenceState::Unsigned));
+        assert_eq!(core.pending_count(), 2);
+    }
+
+    /// signal_complete：Unsigned→Signed，返回 true，完成计数 +1
+    #[test]
+    fn signal_completes_unsigned() {
+        let mut core = FenceSyncCore::new();
+        let id = core.submit(None);
+        assert!(core.signal_complete(id));
+        assert_eq!(core.op_state(id), Some(FenceState::Signed));
+        assert_eq!(core.completed_count(), 1);
+        assert_eq!(core.unsigned_count(), 0);
+    }
+
+    /// 重复 signal 已 Signed 的 op → false 且不重复计数
+    #[test]
+    fn signal_twice_returns_false() {
+        let mut core = FenceSyncCore::new();
+        let id = core.submit(None);
+        assert!(core.signal_complete(id));
+        assert!(!core.signal_complete(id), "二次 signal 应 false");
+        assert_eq!(core.completed_count(), 1, "不重复计数");
+    }
+
+    /// signal 未知 op_id → false
+    #[test]
+    fn signal_unknown_id_false() {
+        let mut core = FenceSyncCore::new();
+        assert!(!core.signal_complete(999));
+    }
+
+    /// unsigned_count 混合状态只数 Unsigned
+    #[test]
+    fn unsigned_count_mixed_states() {
+        let mut core = FenceSyncCore::new();
+        let a = core.submit(None);
+        let _b = core.submit(None);
+        let c = core.submit(None);
+        core.signal_complete(a);
+        core.signal_complete(c);
+        assert_eq!(core.unsigned_count(), 1, "仅中间一个未完成");
+        assert_eq!(core.pending_count(), 3);
+        assert_eq!(core.completed_count(), 2);
+    }
+
+    /// op_state 未知 → None
+    #[test]
+    fn op_state_unknown_none() {
+        let core = FenceSyncCore::new();
+        assert_eq!(core.op_state(42), None);
+    }
+
+    /// gc_completed：回收全部 Signed、保留 Unsigned，返回回收数
+    #[test]
+    fn gc_completed_reclaims_signed_only() {
+        let mut core = FenceSyncCore::new();
+        let a = core.submit(None);
+        let b = core.submit(None);
+        let _c = core.submit(None);
+        core.signal_complete(a);
+        core.signal_complete(b);
+
+        let reclaimed = core.gc_completed();
+        assert_eq!(reclaimed, 2, "回收两个已完成");
+        assert_eq!(core.pending_count(), 1);
+        assert_eq!(core.unsigned_count(), 1);
+        assert_eq!(core.op_state(a), None, "已回收的 op 查无状态");
+        // 空 GC 再跑 → 0
+        assert_eq!(core.gc_completed(), 0);
+    }
+
+    /// 完成回调在 signal 时同步触发（带 Ok）
+    #[test]
+    fn completion_callback_fires_on_signal() {
+        let fired = Arc::new(AtomicUsize::new(0));
+        let f2 = fired.clone();
+        let mut core = FenceSyncCore::new();
+        let id = core.submit(Some(Box::new(move |_r| {
+            f2.fetch_add(1, Ordering::SeqCst);
+        })));
+        assert_eq!(fired.load(Ordering::SeqCst), 0, "submit 不触发");
+        core.signal_complete(id);
+        assert_eq!(fired.load(Ordering::SeqCst), 1, "signal 触发回调");
+        // 回调只触发一次（take 语义）
+        core.signal_complete(id);
+        assert_eq!(fired.load(Ordering::SeqCst), 1);
+    }
+
+    /// 无回调 op 与有回调 op 混用互不影响
+    #[test]
+    fn mixed_callback_and_none_ops() {
+        let fired = Arc::new(AtomicUsize::new(0));
+        let f2 = fired.clone();
+        let mut core = FenceSyncCore::new();
+        let with_cb = core.submit(Some(Box::new(move |_r| {
+            f2.fetch_add(1, Ordering::SeqCst);
+        })));
+        let no_cb = core.submit(None);
+        core.signal_complete(no_cb);
+        assert_eq!(fired.load(Ordering::SeqCst), 0);
+        core.signal_complete(with_cb);
+        assert_eq!(fired.load(Ordering::SeqCst), 1);
+        assert_eq!(core.completed_count(), 2);
+    }
+
+    /// Default 与 new 等价
+    #[test]
+    fn default_equals_new() {
+        let d = FenceSyncCore::default();
+        assert_eq!(d.pending_count(), 0);
+        assert_eq!(d.completed_count(), 0);
+    }
+}

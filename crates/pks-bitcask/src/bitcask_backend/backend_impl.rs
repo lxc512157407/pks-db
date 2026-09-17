@@ -492,3 +492,162 @@ impl StorageBackend for BitcaskBackend {
         self.rollback_impl(txn_id)
     }
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// R3 全量批（plan41-coverage-closure，2026-09-17）：trait 转发层的独立行为面
+// ——建表幂等拒 / drop 清理 / 配置 setter 族 / 溢出防护 / 加密开关 / 空批 Ok。
+// ═══════════════════════════════════════════════════════════════════════
+#[cfg(test)]
+mod backend_impl_deep_tests {
+    use super::*;
+    use pks_common::entity::FieldDef;
+    use pks_common::storage_backend::StorageBackend as _;
+
+    fn backend() -> BitcaskBackend {
+        BitcaskBackend::open_memory().unwrap()
+    }
+
+    fn entity(name: &str) -> EntityDef {
+        EntityDef {
+            table_name: name.into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: pks_common::entity::FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: pks_common::entity::FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn trait_open_unavailable_with_guidance() {
+        let b = backend();
+        let err = b.open(Path::new("/tmp/x")).expect_err("trait open 拒绝");
+        let msg = format!("{err}");
+        assert!(msg.contains("open_path"), "错误指引用真实 API：{msg}");
+    }
+
+    #[test]
+    fn create_table_registers_and_lists() {
+        let b = backend();
+        b.create_table(&entity("t1")).unwrap();
+        let tables = b.list_tables().unwrap();
+        assert!(tables.contains(&"t1".to_string()));
+        assert!(!tables.contains(&"nope".to_string()));
+    }
+
+    #[test]
+    fn create_table_duplicate_rejected_no_silent_overwrite() {
+        // Bug 修复回归锚：重复 create_table 报错（防旧数据与新 schema 不一致）
+        let b = backend();
+        b.create_table(&entity("dup")).unwrap();
+        let err = b.create_table(&entity("dup")).expect_err("重复建表拒");
+        assert!(format!("{err}").contains("already exists"));
+    }
+
+    #[test]
+    fn drop_table_unregisters_and_cleans() {
+        let b = backend();
+        b.create_table(&entity("gone")).unwrap();
+        b.insert_binary("gone", 1, &[CompactValue::I64(1), CompactValue::I64(5)]).unwrap();
+        assert!(b.table_has_field("gone", "v"));
+        b.drop_table("gone").unwrap();
+        // 语义实锤（2026-09-17 R3）：drop_table 清 entity_graph + record_cache +
+        // 数据 tombstone，但【不清 engine namespace】——list_tables（engine 视角）
+        // 仍列表名。双源不一致登记挂账（注销 ns 影响 tombstone 持久化语义，归
+        // storage 域裁决）；schema 查询视角的清理是确定契约。
+        assert!(
+            !b.table_has_field("gone", "v"),
+            "schema 查询随 drop 失效（entity_graph 清理）"
+        );
+    }
+
+    #[test]
+    fn table_has_field_semantics() {
+        let b = backend();
+        b.create_table(&entity("hf")).unwrap();
+        assert!(b.table_has_field("hf", "id"));
+        assert!(b.table_has_field("hf", "v"));
+        assert!(!b.table_has_field("hf", "ghost"), "未知字段 false");
+        assert!(!b.table_has_field("no_table", "id"), "未知表 false");
+    }
+
+    #[test]
+    fn insert_many_empty_ok() {
+        let b = backend();
+        b.create_table(&entity("ie")).unwrap();
+        b.insert_many("ie", &[]).unwrap();
+        b.insert_many_binary("ie", &[]).unwrap();
+        b.insert_many_with_txn("ie", &[], None).unwrap();
+        assert_eq!(b.count("ie").unwrap(), 0);
+    }
+
+    #[test]
+    fn region_size_mb_roundtrip_and_overflow_guard() {
+        // STORAGE-016：mb*1024*1024 溢出防护
+        let b = backend();
+        b.set_region_size_mb(64).unwrap();
+        assert_eq!(b.get_region_size_mb(), 64);
+        let big = u64::MAX;
+        let err = b.set_region_size_mb(big).expect_err("溢出拒绝");
+        assert!(format!("{err}").contains("overflows"), "{err}");
+    }
+
+    #[test]
+    fn config_setters_roundtrip() {
+        let b = backend();
+        b.set_gc_threshold(500).unwrap();
+        assert_eq!(b.get_gc_threshold(), 500);
+        b.set_flush_interval_ms(250).unwrap();
+        assert_eq!(b.get_flush_interval_ms(), 250);
+        b.set_compression(false).unwrap();
+        assert!(!b.get_compression_enabled());
+        b.set_compression(true).unwrap();
+        assert!(b.get_compression_enabled());
+        b.set_batch_buffer_kb(128).unwrap();
+    }
+
+    #[test]
+    fn encryption_toggle_off_disables() {
+        let b = backend();
+        // 默认无 provider
+        let before = b.get_encryption_enabled();
+        // 显式关闭：provider 置 None
+        b.set_encryption(false, "none").unwrap();
+        assert!(!b.get_encryption_enabled(), "enable=false → 无 provider");
+        let _ = before; // 默认值不锁（依赖环境变量）
+    }
+
+    #[test]
+    fn txn_lifecycle_via_trait() {
+        let b = backend();
+        b.create_table(&entity("tx")).unwrap();
+        let txn = b.begin("txn-r3-1").unwrap();
+        assert_eq!(txn.txn_id, "txn-r3-1");
+        b.insert_with_txn(
+            "tx",
+            1,
+            HashMap::from([("id".to_string(), serde_json::json!(1)), ("v".to_string(), serde_json::json!(10))]),
+            Some("txn-r3-1"),
+        )
+        .unwrap();
+        // 语义实锤：storage 层无 MVCC——insert_with_txn 即时可见（隔离在
+        // executor 层，storage txn 的价值 = undo journal 支持 rollback 还原）
+        let visible = b.get("tx", 1).unwrap();
+        assert!(visible.is_some(), "写入即时可见（无 MVCC）");
+        // rollback 路径：undo journal 还原（幻影行删除契约）
+        b.rollback("txn-r3-1").unwrap();
+        let rolled_back = b.get("tx", 1).unwrap();
+        assert!(rolled_back.is_none(), "rollback 撤销 insert（undo 契约）");
+        // 对照：commit 路径不撤销
+        b.begin("txn-r3-2").unwrap();
+        b.insert_with_txn(
+            "tx",
+            2,
+            HashMap::from([("id".to_string(), serde_json::json!(2)), ("v".to_string(), serde_json::json!(20))]),
+            Some("txn-r3-2"),
+        )
+        .unwrap();
+        b.commit("txn-r3-2").unwrap();
+        assert!(b.get("tx", 2).unwrap().is_some(), "commit 后行存活");
+    }
+}

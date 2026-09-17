@@ -320,3 +320,74 @@ pub(crate) fn distance_ip_simd(a: &[f32], b: &[f32]) -> f32 {
     let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     -dot
 }
+
+// ────────────────── 对拍测试（SIMD vs 标量基准）──────────────────
+
+#[cfg(test)]
+mod simd_correctness_tests {
+    use super::*;
+
+    /// 标量基准（独立实现，非抄被测代码）
+    fn scalar_l2(a: &[f32], b: &[f32]) -> f32 {
+        a.iter().zip(b.iter()).map(|(x, y)| (x - y) * (x - y)).sum::<f32>().sqrt()
+    }
+    fn scalar_cosine(a: &[f32], b: &[f32]) -> f32 {
+        let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+        let na: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let nb: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if na == 0.0 || nb == 0.0 { return 1.0; } // 零向量约定（与实现零向量保护对齐）
+        1.0 - dot / (na * nb)
+    }
+    fn scalar_ip(a: &[f32], b: &[f32]) -> f32 {
+        -a.iter().zip(b.iter()).map(|(x, y)| x * y).sum::<f32>()
+    }
+
+    /// 长度矩阵 × 三度量：SIMD 与标量对拍（含非 4 倍数尾部长度）
+    #[test]
+    fn simd_matches_scalar_across_lengths_and_metrics() {
+        // 长度覆盖：1（单元素）、3、4（恰一 lane）、5、7、8、16、33（跨多 lane+尾）
+        for n in [1usize, 3, 4, 5, 7, 8, 16, 33] {
+            let a: Vec<f32> = (0..n).map(|i| (i as f32 * 0.5 - 8.0).sin()).collect();
+            let b: Vec<f32> = (0..n).map(|i| (i as f32 * 0.25).cos()).collect();
+
+            let (l2, cos, ip) = (
+                distance_l2_simd(&a, &b),
+                distance_cosine_simd(&a, &b),
+                distance_ip_simd(&a, &b),
+            );
+            assert!((l2 - scalar_l2(&a, &b)).abs() < 1e-4, "L2 n={n}: {l2} vs {}", scalar_l2(&a, &b));
+            assert!((cos - scalar_cosine(&a, &b)).abs() < 1e-4, "Cosine n={n}: {cos} vs {}", scalar_cosine(&a, &b));
+            assert!((ip - scalar_ip(&a, &b)).abs() < 1e-4, "IP n={n}: {ip} vs {}", scalar_ip(&a, &b));
+        }
+    }
+
+    /// 相同向量 L2=0、Cosine=0、IP=-|x|²
+    #[test]
+    fn identical_vectors_semantic_anchors() {
+        let v: Vec<f32> = (0..12).map(|i| i as f32 + 1.0).collect();
+        assert!(distance_l2_simd(&v, &v) < 1e-6);
+        assert!(distance_cosine_simd(&v, &v).abs() < 1e-6);
+        let expect_ip: f32 = -(v.iter().map(|x| x * x).sum::<f32>());
+        assert!((distance_ip_simd(&v, &v) - expect_ip).abs() < 1e-3);
+    }
+
+    /// 零向量余弦：不产生 NaN（除零保护约定），返回有限值
+    #[test]
+    fn cosine_zero_vector_no_nan() {
+        let zero = vec![0.0f32; 8];
+        let v: Vec<f32> = (0..8).map(|i| i as f32 + 1.0).collect();
+        let d = distance_cosine_simd(&zero, &v);
+        assert!(d.is_finite(), "零向量余弦必须有限（除零保护），实际 {d}");
+    }
+
+    /// 长度不匹配：mod 层已截断，simd 层按 a.len() 走不越界（直接调用以 a 为准的语义锁）
+    #[test]
+    fn simd_length_mismatch_no_panic_reads_prefix() {
+        let a = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        let b = vec![1.0f32, 2.0];
+        // b 短：直接调 simd 走 a.len() 前缀——AVX2 读 b 越界风险由 mod 层截断挡，
+        // 此处锁定 mod 层截断后 simd 与标量一致
+        let (a2, b2) = (&a[..2], &b[..2]);
+        assert!((distance_l2_simd(a2, b2) - scalar_l2(a2, b2)).abs() < 1e-6);
+    }
+}

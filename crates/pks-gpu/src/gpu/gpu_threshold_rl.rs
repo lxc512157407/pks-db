@@ -255,6 +255,89 @@ pub fn current_best_thresholds() -> (usize, usize, usize) {
 mod tests {
     use super::*;
 
+    /// ucb_score：零 pulls 的 arm 返回 f64::MAX（优先探索）
+    #[test]
+    fn ucb_unexplored_arm_returns_max() {
+        let arm = ThresholdArm::new(64);
+        assert_eq!(arm.ucb_score(100), f64::MAX, "未探索 arm 应优先探索");
+
+        // 有 pulls 后回落到 avg + exploration
+        let mut arm = ThresholdArm::new(64);
+        arm.total_reward = 0.5;
+        arm.pulls = 1;
+        let score = arm.ucb_score(10);
+        // avg=0.5 + sqrt(2*ln(10)/1) ≈ 0.5 + 2.146
+        assert!((score - (0.5 + (2.0 * 10f64.ln()).sqrt())).abs() < 1e-12, "UCB1 公式");
+        assert!(score.is_finite(), "已探索 arm 分数应有界");
+    }
+
+    /// avg_reward：零 pulls 返回 0.0 不除零
+    #[test]
+    fn avg_reward_zero_pulls_safe() {
+        let arm = ThresholdArm::new(32);
+        assert_eq!(arm.avg_reward(), 0.0);
+
+        let mut arm = ThresholdArm::new(32);
+        arm.total_reward = 1.5;
+        arm.pulls = 3;
+        assert!((arm.avg_reward() - 0.5).abs() < 1e-12);
+    }
+
+    /// reward 归一化：clamp 到 [0,1]（100k ops/s 上限）
+    #[test]
+    fn reward_normalizes_and_clamps() {
+        let mut agent = CryptoThresholdAgent::new(CryptoOp::Sm2Verify);
+        agent.select(); // current_arm 确定
+        let idx = agent.current_arm;
+
+        // 超上限 → clamp 1.0
+        agent.reward(1_000_000.0);
+        assert_eq!(agent.arms[idx].pulls, 1);
+        assert!((agent.arms[idx].total_reward - 1.0).abs() < 1e-12, "超上限归一为 1.0");
+
+        // 负吞吐 → clamp 0.0（不产生负奖励）
+        agent.reward(-5.0);
+        assert!((agent.arms[idx].total_reward - 1.0).abs() < 1e-12, "负值 clamp 0 不累加");
+        assert_eq!(agent.arms[idx].pulls, 2, "pulls 仍计数");
+
+        // 常规值：50k → 0.5
+        agent.reward(50_000.0);
+        assert!((agent.arms[idx].total_reward - 1.5).abs() < 1e-12, "50k 归一 0.5");
+    }
+
+    /// best_threshold：无任何奖励时回退默认 64；平均奖励最高者胜出
+    #[test]
+    fn best_threshold_defaults_and_picks_best_avg() {
+        let agent = CryptoThresholdAgent::new(CryptoOp::Sm2Verify);
+        // 全零 pulls：avg 全 0 平局，Iterator::max_by 平局取最后元素 → 256
+        let t = agent.best_threshold();
+        assert_eq!(t, 256, "全未探索时平局取末位候选（max_by 语义）");
+
+        // 手工构造：阈值 128 平均奖励最高
+        let mut agent = CryptoThresholdAgent::new(CryptoOp::Sm2Verify);
+        for arm in agent.arms.iter_mut() {
+            if arm.threshold == 128 {
+                arm.total_reward = 0.9;
+                arm.pulls = 1;
+            } else if arm.threshold == 16 {
+                arm.total_reward = 0.1;
+                arm.pulls = 1;
+            }
+        }
+        assert_eq!(agent.best_threshold(), 128, "平均奖励最高者胜出");
+    }
+
+    /// 三操作候选阈值表：与文档口径一致
+    #[test]
+    fn candidate_thresholds_per_op() {
+        let sm2: Vec<usize> = CryptoThresholdAgent::new(CryptoOp::Sm2Verify).arms.iter().map(|a| a.threshold).collect();
+        let sm3: Vec<usize> = CryptoThresholdAgent::new(CryptoOp::Sm3Hash).arms.iter().map(|a| a.threshold).collect();
+        let sm9: Vec<usize> = CryptoThresholdAgent::new(CryptoOp::Sm9Verify).arms.iter().map(|a| a.threshold).collect();
+        assert_eq!(sm2, vec![16, 32, 64, 128, 256], "SM2 候选");
+        assert_eq!(sm3, vec![64, 128, 256, 512, 1024], "SM3 候选（哈希轻量大批量）");
+        assert_eq!(sm9, vec![8, 16, 32, 64, 128], "SM9 候选（配对重小批量）");
+    }
+
     #[test]
     fn ucb1_converges_to_high_throughput_arm() {
         // 模拟：阈值 32 时吞吐最高（10000），其他较低

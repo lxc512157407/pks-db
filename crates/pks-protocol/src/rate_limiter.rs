@@ -259,6 +259,51 @@ mod tests {
         assert!(!limiter.check("client1"), "超过限制的请求应该被拒绝");
     }
 
+    /// 运行时热调参数：effective_config 反映覆盖值，check 按新上限生效
+    #[test]
+    fn test_runtime_params_override_effective_config() {
+        let limiter = RateLimiter::new(RateLimitConfig {
+            window_secs: 60,
+            max_requests: 100,
+            ..Default::default()
+        });
+
+        // 初始 effective_config = 构造配置
+        let cfg = limiter.effective_config();
+        assert_eq!(cfg.window_secs, 60);
+        assert_eq!(cfg.max_requests, 100);
+
+        // 热调：窗口 300s / 上限 3
+        limiter.set_runtime_params(300, 3);
+        let cfg = limiter.effective_config();
+        assert_eq!(cfg.window_secs, 300, "运行时窗口覆盖应生效");
+        assert_eq!(cfg.max_requests, 3, "运行时上限覆盖应生效");
+        // max_clients / cleanup_interval 不受热调影响
+        assert_eq!(cfg.max_clients, limiter.effective_config().max_clients);
+
+        // 新客户端按热调后上限 3 计数
+        let c = format!("hot-{}", std::process::id());
+        assert!(limiter.check(&c), "第 1 次应通过");
+        assert!(limiter.check(&c), "第 2 次应通过");
+        assert!(limiter.check(&c), "第 3 次应通过");
+        assert!(!limiter.check(&c), "第 4 次超热调上限 3 应拒绝");
+    }
+
+    /// cache_stats 与 client_count 一致性：注册客户端后统计可见
+    #[test]
+    fn test_cache_stats_tracks_clients() {
+        let limiter = RateLimiter::with_defaults();
+        let before = limiter.client_count();
+        limiter.check("stats-client-a");
+        limiter.check("stats-client-b");
+        limiter.cleanup_expired_clients();
+        let after = limiter.client_count();
+        assert_eq!(after, before + 2, "两个新客户端应计入统计");
+
+        let (entries, _weighted) = limiter.cache_stats();
+        assert_eq!(entries, limiter.client_count(), "cache_stats 条目数与 client_count 一致");
+    }
+
     #[test]
     fn test_rate_limit_window_reset() {
         let limiter = RateLimiter::new(RateLimitConfig {

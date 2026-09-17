@@ -302,3 +302,88 @@ fn raft_commit_le_match() {
         t2.join().unwrap();
     });
 }
+
+// ─────────────────────────────────────────────────────────────────
+// 模型 6：advance_commit_index 拒绝分支——new_commit ≤ commit 不回退不重推进
+//（方法语义测试：独立实例，无跨线程顺序依赖）
+// ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn raft_commit_no_regression_on_stale_proposal() {
+    // 场景 1：stale 提案（new_commit ≤ 当前）同 term → 拒绝，commit 不动
+    let mut m = RaftModel::new_two_node();
+    m.advance_commit_index(5, 2, 2);
+    assert_eq!(m.commit_index, 5);
+    let old = m.commit_index;
+    m.advance_commit_index(3, 2, 2);
+    assert!(m.inv_commit_monotonic(old), "stale 提案不得回退 commit");
+    assert_eq!(m.commit_index, 5, "new_commit ≤ 当前值时不应改写");
+
+    // 场景 2：等值提案（new_commit == 当前）→ 同样不动
+    m.advance_commit_index(5, 2, 2);
+    assert_eq!(m.commit_index, 5, "等值提案不应触发任何改写");
+
+    // 场景 3：合法向前提案（term 匹配）→ 推进且单调
+    let old = m.commit_index;
+    m.advance_commit_index(6, 2, 2);
+    assert!(m.inv_commit_monotonic(old), "合法推进后单调不变量保持");
+    assert_eq!(m.commit_index, 6);
+
+    // 场景 4：更高 new_commit 但 term 不匹配 → 仍拒绝（Figure 8 补充面）
+    let old = m.commit_index;
+    m.advance_commit_index(9, 3, 2);
+    assert_eq!(m.commit_index, 6, "旧 term 高位提案也必须拒绝");
+    assert!(m.inv_commit_monotonic(old));
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 模型 7：update_match_index 拒绝分支——ni ≤ last_index 时 mi 不动
+//（方法语义测试：独立实例）
+// ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn raft_update_match_rejects_when_next_not_past_last() {
+    let peer_id = 2u64;
+
+    // 场景 1：ni=3 ≤ last=5 → 拒绝，mi 保持 0
+    let mut m = RaftModel::new_two_node();
+    m.peers.get_mut(&peer_id).unwrap().next_index = 3;
+    m.update_match_index(peer_id, 5);
+    assert_eq!(m.peers[&peer_id].match_index, 0, "ni ≤ last_index 时 mi 不应推进");
+
+    // 场景 2：ni=7 > last=5 → 精确推进 mi=5，且 mi ≤ ni-1
+    let mut m = RaftModel::new_two_node();
+    m.peers.get_mut(&peer_id).unwrap().next_index = 7;
+    m.update_match_index(peer_id, 5);
+    assert_eq!(m.peers[&peer_id].match_index, 5, "ni > last_index 时 mi 应精确推进到 last");
+    assert!(m.inv_match_le_next(), "推进后 mi ≤ ni-1");
+
+    // 场景 3：stale 低位响应（last < 当前 mi）→ max 语义保持 mi 不回退
+    m.peers.get_mut(&peer_id).unwrap().next_index = 9;
+    m.update_match_index(peer_id, 2);
+    assert_eq!(m.peers[&peer_id].match_index, 5, "低位 last 不得回退已推进的 mi");
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 模型 8：advance_next_index_after_ack 的 max 语义——低 mi ACK 不拖回 ni
+//（方法语义测试：独立实例）
+// ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn raft_ack_advance_never_lowers_next_index() {
+    let peer_id = 2u64;
+
+    // 场景 1：ni=8 高水位，mi=2 低 ACK → ni=max(8, 3)=8 不回退
+    let mut m = RaftModel::new_two_node();
+    m.peers.get_mut(&peer_id).unwrap().next_index = 8;
+    m.peers.get_mut(&peer_id).unwrap().match_index = 2;
+    m.advance_next_index_after_ack(peer_id);
+    assert_eq!(m.peers[&peer_id].next_index, 8, "低 mi ACK 不得拖回高 ni（max 语义）");
+
+    // 场景 2：mi=9 高 ACK → ni=mi+1=10 向前推进
+    let mut m = RaftModel::new_two_node();
+    m.peers.get_mut(&peer_id).unwrap().match_index = 9;
+    m.advance_next_index_after_ack(peer_id);
+    assert_eq!(m.peers[&peer_id].next_index, 10, "高 mi ACK 应推进 ni=mi+1");
+    assert!(m.inv_match_le_next());
+}

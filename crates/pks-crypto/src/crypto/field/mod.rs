@@ -80,3 +80,6 @@ pub use fp6::Fp6;
 pub use fp12::Fp12;
 /// 配对线函数稀疏表示
 pub use fp12::LineEval;
+
+#[cfg(test)]
+mod sm2_solinas_tests;

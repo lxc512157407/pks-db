@@ -242,3 +242,91 @@ impl Default for ObjectStoreConfig {
         }
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod storage_config_tests {
+    use super::*;
+
+    fn params(region_mb: u64) -> BitcaskConfig {
+        BitcaskConfig { region_size_mb: region_mb, ..Default::default() }
+    }
+
+    /// BitcaskConfig 默认值锚点（文档契约）
+    #[test]
+    fn bitcask_config_defaults() {
+        let c = BitcaskConfig::default();
+        assert_eq!(c.region_size_mb, 64);
+        assert_eq!(c.gc_threshold_regions, 4);
+        assert_eq!(c.flush_interval_ms, 10);
+        assert_eq!(c.batch_buffer_kb, 256);
+        assert!(!c.enable_encryption);
+        assert_eq!(c.crypto_provider, "gmcrypto");
+        assert!(!c.enable_compression);
+    }
+
+    /// serde 往返
+    #[test]
+    fn bitcask_config_serde_roundtrip() {
+        let c = params(999);
+        let json = serde_json::to_string(&c).expect("序列化");
+        let back: BitcaskConfig = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, c);
+    }
+
+    /// serde default 补全：缺字段用 Default 填（#[serde(default)] 契约）
+    #[test]
+    fn bitcask_config_serde_partial_fill() {
+        let back: BitcaskConfig = serde_json::from_str(r#"{"region_size_mb": 128}"#).expect("部分 JSON");
+        assert_eq!(back.region_size_mb, 128, "显式字段生效");
+        assert_eq!(back.gc_threshold_regions, 4, "缺省字段回默认");
+        assert_eq!(back.flush_interval_ms, 10);
+    }
+
+    /// CamalParamsCache：store/get 往返 + 多表隔离
+    #[test]
+    fn camal_cache_store_get() {
+        let cache = CamalParamsCache::new();
+        assert!(cache.get_camal_params("orders").is_none(), "空缓存 None");
+
+        cache.store_camal_params("orders", params(128));
+        cache.store_camal_params("users", params(256));
+        assert_eq!(cache.get_camal_params("orders").unwrap().region_size_mb, 128);
+        assert_eq!(cache.get_camal_params("users").unwrap().region_size_mb, 256);
+        assert!(cache.get_camal_params("ghost").is_none(), "未知表 None");
+
+        // 同表覆盖
+        cache.store_camal_params("orders", params(512));
+        assert_eq!(cache.get_camal_params("orders").unwrap().region_size_mb, 512);
+    }
+
+    /// H64 回归锁：get_latest 返回最后写入的表（非 HashMap 迭代序）
+    #[test]
+    fn camal_cache_latest_is_deterministic() {
+        let cache = CamalParamsCache::new();
+        assert!(cache.get_latest_camal_params().is_none(), "空缓存 latest None");
+
+        cache.store_camal_params("alpha", params(11));
+        cache.store_camal_params("beta", params(22));
+        cache.store_camal_params("gamma", params(33));
+        // 最后写 gamma → latest = gamma 的参数
+        assert_eq!(
+            cache.get_latest_camal_params().unwrap().region_size_mb,
+            33,
+            "latest = 最后写入表（H64 确定性）"
+        );
+
+        // 再写 alpha → latest 翻转
+        cache.store_camal_params("alpha", params(44));
+        assert_eq!(cache.get_latest_camal_params().unwrap().region_size_mb, 44);
+    }
+
+    /// CamalParamsCache::default 等价 new
+    #[test]
+    fn camal_cache_default_equals_new() {
+        let d = CamalParamsCache::default();
+        assert!(d.get_latest_camal_params().is_none());
+        assert!(d.get_camal_params("any").is_none());
+    }
+}

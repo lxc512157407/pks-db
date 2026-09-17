@@ -1999,3 +1999,12 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **pks-gpu pipeline.rs（+7，纯 Rust 无设备）**：PipelineCore 双线程流水线全契约——dim=0 拒绝、空数据/chunk=0 空 Ok、单 chunk 内容、多 chunk FIFO 有序、尾部不完整块 min(len) 封顶、compute 错误上抛（首版测试数据全 1 永不触发分支——分支触发条件须代入验证）、**chunk_size 无关性对拍**（1/3/5/24/100 五种切分结果恒等逐向量直算）。
 - **pks-distributed runtime/setup.rs（+4）**：open_persistence 三态（None 内存模式/合法目录双 Some）、CDC 回调 None/Some 与 DML 事件映射 fan-out 不 panic（空批次直接 return 分支）。install_shard_config_hook/install_invalidate_hook 依赖 PksDbStateMachine 重构造面，挂账后续集成轮。
 - **pks-crypto sm3/avx2.rs（+4）**：**AVX2 multi-buffer vs 标量逐 lane 对拍**——8 份同块逐 lane==标量 compress、8 个不同块 lane 独立性（互不串扰）、IV 常量锚点。**教训**：IV[7] 首版误写 0xB8AA177C（SHA-256 的 H7 串门），SM3 GB/T 标准是 0xB0FB0E4E——密码学常量断言必须查标准原文禁凭记忆。
+
+### §11.63 批 6：常量时间原语 + 调优缓存（2026-09-17 收官段）
+
+> 漏斗二轮再消化 2 文件 +14（crypto 731 全绿 / common 575 全绿）。
+
+- **pks-crypto ec_ct.rs（+8，731 全绿）**：常量时间原语全语义——z_is_zero_mask 两态、ct_select_fp/Jacobian 分支、ct_swap bit 双态、ct_eq_usize、16 项表查（含 0 号无穷远）、scalar_mul_jacobian_ct 小标量 0/1/5 + on-curve、**三路 CT 实现等价**（8bit_ct ≡ 4bit_ct ≡ plain fixed_g，随机标量 3 发）。**⚠️ 语义陷阱发现**：`ct_select_*` 与 `EcPoint::select` 的 mask 语义**相反**（前者 mask=全1 返 b，后者返 a）——首版断言踩坑，已在测试注释中显式标注防后续误用。
+- **pks-common storage_config.rs（+6，575 全绿）**：BitcaskConfig 默认值锚点（64MB/4/10ms/256KB/gmcrypto）、serde 往返、**#[serde(default)] 部分补全契约**（显式字段生效+缺省回默认）、CamalParamsCache store/get 往返+多表隔离+同表覆盖、**H64 确定性回归锁**（latest = 最后写入表，写 alpha 翻转）、default≡new。
+
+**漏斗二轮剩余**：mcp admin/import 三件（需 MCP server 测试位）、value_reader（需 PksEngine 内部位）、distance_gpu/pipeline 剩余函数（设备绑定面已由真设备测试覆盖主路径）、其余 50-57% 档为部分覆盖非真空。纯逻辑真空档基本清零，后续转 feature 面（sql-compat/pg-wire 夜巡矩阵扩面）与集成档。

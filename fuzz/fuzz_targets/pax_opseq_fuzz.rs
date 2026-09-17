@@ -104,11 +104,11 @@ fn make_entity() -> EntityDef {
 fn gen_values(data: &[u8], salt: usize) -> Vec<CompactValue> {
     let b = |off: usize| -> u64 { data[(salt.wrapping_mul(5) + off) % data.len()] as u64 };
     vec![
-        CompactValue::I64((b(0) as i64) * 17 - 1000),             // id
-        CompactValue::String(format!("n{}_{}", b(1), salt % 97)),  // name（短串）
-        CompactValue::I64((b(2) % 200) as i64),                    // age
-        CompactValue::F64(b(3) as f64 * 0.25 + 0.125),             // salary（恒带小数）
-        CompactValue::String(format!("s{}", b(4) % 7)),            // status（短串）
+        CompactValue::I64((b(0) as i64) * 17 - 1000), // id
+        CompactValue::String(format!("n{}_{}", b(1), salt % 97)), // name（短串）
+        CompactValue::I64((b(2) % 200) as i64),       // age
+        CompactValue::F64(b(3) as f64 * 0.25 + 0.125), // salary（恒带小数）
+        CompactValue::String(format!("s{}", b(4) % 7)), // status（短串）
     ]
 }
 
@@ -272,9 +272,7 @@ fuzz_target!(|data: &[u8]| {
                 for f in 0..n_fields {
                     let fi = (pay_byte as usize + f * 2 + i) % FIELD_NAMES.len();
                     let v = match fi {
-                        0 | 2 => {
-                            Value::Number(((pay_byte as i64) * 11 + f as i64 * 3 - 50).into())
-                        }
+                        0 | 2 => Value::Number(((pay_byte as i64) * 11 + f as i64 * 3 - 50).into()),
                         3 => Value::Number(
                             serde_json::Number::from_f64(pay_byte as f64 * 0.25 + 0.125)
                                 .expect("有限 f64 恒可构造"),
@@ -293,7 +291,8 @@ fuzz_target!(|data: &[u8]| {
                             vals[fi] = CompactValue::from_json_value(v.clone());
                         }
                     }
-                    assert_get_matches(&table, &mirror, key, "op-update(post)"); // P4 更新后读回
+                    assert_get_matches(&table, &mirror, key, "op-update(post)");
+                    // P4 更新后读回
                 }
             }
             _ => {
