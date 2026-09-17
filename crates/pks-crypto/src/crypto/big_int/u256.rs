@@ -306,3 +306,138 @@ impl U256 {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 19：u256.rs 首覆盖——SM2/SM9 底座算术的代数不变式。
+
+    use super::*;
+
+    fn small(a: u64) -> U256 {
+        U256::new(a, 0, 0, 0)
+    }
+
+    #[test]
+    fn constants_and_predicates() {
+        assert!(U256::ZERO.is_zero());
+        assert!(!U256::ONE.is_zero());
+        assert!(U256::ONE.is_odd());
+        assert!(!U256::ZERO.is_odd());
+        assert!(!small(2).is_odd());
+    }
+
+    #[test]
+    fn bitwise_ops() {
+        let a = U256::new(0xFF00FF00FF00FF00, 0, 0, 0);
+        let b = U256::new(0x0F0F0F0F0F0F0F0F, 0, 0, 0);
+        let x = a.xor(&b);
+        assert_eq!(x.words[0], 0xFF00FF00FF00FF00 ^ 0x0F0F0F0F0F0F0F0F);
+        let an = a.and(&b);
+        assert_eq!(an.words[0], 0xFF00FF00FF00FF00 & 0x0F0F0F0F0F0F0F0F);
+    }
+
+    #[test]
+    fn rotl32_known_answer() {
+        assert_eq!(U256::rotl32(0x00000001, 0), 0x00000001);
+        assert_eq!(U256::rotl32(0x00000001, 1), 0x00000002);
+        assert_eq!(U256::rotl32(0x80000000, 1), 0x00000001, "循环左移回绕");
+        assert_eq!(U256::rotl32(0x12345678, 32), 0x12345678, "满轮恒等");
+    }
+
+    #[test]
+    fn add_mod256_wraps_at_2pow256() {
+        let max = U256::new(u64::MAX, u64::MAX, u64::MAX, u64::MAX);
+        let sum = max.add_mod256(&U256::ONE);
+        assert!(sum.is_zero(), "2^256-1 + 1 ≡ 0 (mod 2^256)");
+        assert_eq!(small(5).add_mod256(&small(7)), small(12));
+    }
+
+    #[test]
+    fn sub_mod256_wraps() {
+        let diff = U256::ZERO.sub_mod256(&U256::ONE);
+        assert_eq!(diff, U256::new(u64::MAX, u64::MAX, u64::MAX, u64::MAX), "0-1 回绕到最大值");
+        assert_eq!(small(10).sub_mod256(&small(4)), small(6));
+        // a - a = 0
+        let a = U256::new(123, 456, 789, 1011);
+        assert!(a.sub_mod256(&a).is_zero());
+    }
+
+    #[test]
+    fn ordering_lt_le() {
+        assert!(small(1).lt(&small(2)));
+        assert!(!small(2).lt(&small(1)));
+        assert!(!small(2).lt(&small(2)));
+        assert!(small(2).le(&small(2)));
+        // 高位字决定大小
+        let hi = U256::new(0, 1, 0, 0);
+        let lo_max = U256::new(u64::MAX, 0, 0, 0);
+        assert!(lo_max.lt(&hi), "高位 1 > 低位 u64::MAX");
+    }
+
+    #[test]
+    fn modular_add_sub_ring_law() {
+        // (a + b) mod p 与 (a - (p - b)) mod p 等价（环自洽性）
+        let p = U256::new(1000000007, 0, 0, 0); // 素数模（示意）
+        let a = U256::new(600000000, 0, 0, 0);
+        let b = U256::new(700000000, 0, 0, 0);
+        let lhs = a.add_mod(&b, &p);
+        let neg_b = p.sub_mod(&b, &p); // p - b
+        let rhs = a.sub_mod(&neg_b, &p);
+        assert_eq!(lhs, rhs, "(a+b) ≡ a-(p-b) (mod p)");
+    }
+
+    #[test]
+    fn mul_wide_matches_discrete_math() {
+        // (2^64-1) × (2^64-1) = 2^128 - 2^65 + 1
+        let m = small(u64::MAX);
+        let w = m.mul_wide(&m);
+        // U512.words 小端：(2^64-1)^2 = 2^128 - 2^65 + 1 → [1, MAX-1, 0, ...]
+        assert_eq!(w.words[0], 1);
+        assert_eq!(w.words[1], u64::MAX - 1);
+        assert_eq!(w.words[2], 0, "平方未溢出 128 位");
+    }
+
+    #[test]
+    fn sqr_wide_equals_mul_wide_self() {
+        let a = U256::new(0x123456789abcdef0, 0x0fedcba987654321, 42, 7);
+        assert_eq!(a.sqr_wide(), a.mul_wide(&a), "sqr_wide 与自乘一致");
+    }
+
+    #[test]
+    fn mul_mod_distributes_over_add_mod() {
+        // a*(b+c) ≡ a*b + a*c (mod p)
+        let p = U256::new(0xffffffff_00000001, 0, 0, 0); // Goldilocks 型模数
+        let a = U256::new(123456789, 987654321, 555, 777);
+        let b = U256::new(111111, 222222, 333333, 444444);
+        let c = U256::new(5555555, 6666666, 7777777, 8888888);
+
+        let lhs = a.mul_mod(&b.add_mod(&c, &p), &p);
+        let rhs = a.mul_mod(&b, &p).add_mod(&a.mul_mod(&c, &p), &p);
+        assert_eq!(lhs, rhs, "乘法分配律 (mod p)");
+    }
+
+    #[test]
+    fn bytes_be_roundtrip_and_helpers() {
+        let a = U256::new(0x0102030405060708, 0x1112131415161718, 0x2122232425262728, 0x3132333435363738);
+        let be = a.to_bytes_be();
+        let back = U256::from_bytes_be(&be).unwrap();
+        assert_eq!(a, back, "大端字节序往返");
+
+        // hex 往返
+        let h = a.to_hex();
+        assert_eq!(h.len(), 64, "256bit = 64 hex 字符");
+
+        // u32 切片往返
+        let mut out = [0u32; 8];
+        a.to_u32_slice(&mut out).unwrap();
+        let back2 = U256::from_u32_slice(&out).unwrap();
+        assert_eq!(a, back2);
+    }
+
+    #[test]
+    fn zeroize_clears_words() {
+        let mut a = U256::new(0xdeadbeef, 0xcafebabe, 1, 2);
+        a.zeroize();
+        assert!(a.is_zero(), "S2.15 私钥清零语义");
+    }
+}
