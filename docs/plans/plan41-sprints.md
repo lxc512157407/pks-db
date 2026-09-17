@@ -2255,3 +2255,11 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **回归**：pks-graph lib **336/336 全绿**（310→336，两跑稳定）。产品修复 1 项（谓词倒排残留）。
 
 **方法教训**：①Top-K/排名类断言遇同权重并列时只断言梯队与边界，不断言同梯队内序（HashMap 迭代序随机，首版 mid(10) 断言两跑后翻车）；②模块度这类公式口径存疑的量，测行为锚（对称性/有限性）+ 挂账，不硬凹正值断言。
+
+### §11.75 批 18：graph 域续——cursor/pattern_engine/persist 深靶（2026-09-18 凌晨夜档续二）
+
+- **cypher_parser cursor.rs 错误路径+方言矩阵（+8，追加到既有 tests.rs）**：缺 MATCH/未闭合括号报错/MATCHX 词边界拒（match_keyword 词边界语义锚）/属性值四类型（str/int/float/bool）/变长 range 三形态（固定*2/半开*1../闭*1..3）/比较算子+IN 列表+**<> 方言边界拒**（方言是 `!=`，错误消息明示 supported: = != > < >= <= IN LIKE）/无向+左向边/裸节点。教训：写 WHERE 断言前先读 parse_comparison 的方言定义，`<>` 首版臆断翻车。
+- **pattern_engine.rs（+17 + 🔴 产品修复）**：**无边 WHERE 静默忽略修复**——`MATCH (a) WHERE a.age > 28 RETURN a` 此前返回全图节点（match_nodes_only 只按 label/props 过滤、不走 where_clause，WHERE 被静默吞掉）。两探针实锤定性：带边路径（apply_filters→eval_filter）数值过滤正常、无边路径缺失。修源码：match_nodes_only 补 where_clause 以 vid 绑定求值。测试：数值比较矩阵/AND-OR 合取析取/IN 列表（含 name 特殊 label 路径）/LIKE 三态/浮点属性约束/属性缺失不匹配不 panic/最短路径两跳+不可达+未知标签/like_match 单元矩阵 10 锚。教训：①测试断言先手工核算数据（AND 边界 24<25<32 首版把 Bob 漏算）；②调试探针先写对数据摆放（age=30 设在 x 侧却断言 y 侧——探针自身逻辑错会误导定性）。
+- **graph_store/persist.rs（+8）**：save/load 往返（标签/rowid 映射/墓碑不复活/dirty 复位）/坏 magic+坏版本拒载/超额声明容量校验（BATCH4-🟠-11 防篡改锚）/截断文件拒载/嵌套父目录自建/serialize-deserialize 内存往返/垃圾输入拒。教训：①pks-graph dev-deps 无 tempfile——std::env::temp_dir+pid+计数器替代，不为此引新依赖；②GraphStore 无 derive(Debug)——unwrap_err 编译不过，用 match 判定；③自构造夹具的边数先数清（2 边删 1 存活 1，首版按 3-1=2 臆断）。
+
+**回归**：pks-graph lib **360/360 全绿**（336→360）。产品修复累计 2 项（谓词倒排残留 + 无边 WHERE 忽略）。
