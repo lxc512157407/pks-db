@@ -155,4 +155,136 @@ fn test_env_override_whitespace_value() {
 
     let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_ok() || result.is_err(), "空白值应该被处理");
+
+// ─── plan41 批 22：真空面补齐——security/bm25/semantic_cache/learning/plugin section + metric 枚举 ───
+
+use crate::config::env_override::apply_env_overrides_with;
+use pks_common::types::DistanceMetric;
+
+#[test]
+fn env_override_hnsw_metric_enum_three_forms() {
+    let mut config = PksConfig::default();
+    let mut env = MockEnv::new();
+    env.set("PKS_HNSW_METRIC", "cosine");
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert_eq!(config.hnsw.metric, DistanceMetric::Cosine);
+
+    let mut env = MockEnv::new();
+    env.set("PKS_HNSW_METRIC", "euclidean"); // 别名
+    let mut config = PksConfig::default();
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert_eq!(config.hnsw.metric, DistanceMetric::L2, "别名 euclidean→L2");
+
+    let mut env = MockEnv::new();
+    env.set("PKS_HNSW_METRIC", "dot");
+    let mut config = PksConfig::default();
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert_eq!(config.hnsw.metric, DistanceMetric::InnerProduct, "别名 dot→InnerProduct");
+
+    // 非法值报错不静默
+    let mut env = MockEnv::new();
+    env.set("PKS_HNSW_METRIC", "manhattan");
+    let mut config = PksConfig::default();
+    assert!(apply_env_overrides_with(&mut config, &env).is_err(), "非法 metric 拒绝");
+}
+
+#[test]
+fn env_override_security_section() {
+    let mut config = PksConfig::default();
+    let mut env = MockEnv::new();
+    env.set("PKS_SECURITY_TLS_MIN_VERSION", "1.2");
+    env.set("PKS_SECURITY_KEY_ZEROIZE", "false");
+    env.set("PKS_SECURITY_RLS_MODE", "strict");
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert_eq!(config.security.tls_min_version, "1.2");
+    assert!(!config.security.key_zeroize);
+    assert_eq!(config.security.rls_mode, "strict");
+}
+
+#[test]
+fn env_override_security_actuate_whitelist_formats() {
+    // 合法字符集（含 🟠-5 放宽的 :/@）
+    let mut config = PksConfig::default();
+    let mut env = MockEnv::new();
+    env.set("PKS_SECURITY_ACTUATE_WHITELIST", "http:module,api/v1,notify@prod");
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert_eq!(config.security.actuate_whitelist, "http:module,api/v1,notify@prod");
+
+    // shell 元字符拒绝（B75 双层防护第一层）
+    let mut env = MockEnv::new();
+    env.set("PKS_SECURITY_ACTUATE_WHITELIST", "evil;rm");
+    let mut config = PksConfig::default();
+    assert!(apply_env_overrides_with(&mut config, &env).is_err(), "shell 元字符拒绝");
+}
+
+#[test]
+fn env_override_bm25_section() {
+    let mut config = PksConfig::default();
+    let mut env = MockEnv::new();
+    env.set("PKS_BM25_K1", "1.5");
+    env.set("PKS_BM25_B", "0.75");
+    env.set("PKS_BM25_VARIANT", "bm25l");
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert_eq!(config.bm25.k1, 1.5);
+    assert_eq!(config.bm25.b, 0.75);
+    assert_eq!(config.bm25.variant, crate::config::Bm25Variant::Bm25L);
+}
+
+#[test]
+fn env_override_semantic_cache_section() {
+    let mut config = PksConfig::default();
+    let mut env = MockEnv::new();
+    env.set("PKS_SEMANTIC_CACHE_MAX_ENTRIES", "2048");
+    env.set("PKS_SEMANTIC_CACHE_SIMILARITY_THRESHOLD", "0.92");
+    env.set("PKS_SEMANTIC_CACHE_METRIC", "l2");
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert_eq!(config.semantic_cache.max_entries, 2048);
+    assert!((config.semantic_cache.similarity_threshold - 0.92).abs() < 1e-6);
+    assert_eq!(config.semantic_cache.metric, DistanceMetric::L2);
+}
+
+#[test]
+fn env_override_learning_section() {
+    let mut config = PksConfig::default();
+    let mut env = MockEnv::new();
+    env.set("PKS_LEARNING_UNIFIED_LEARNING_RATE", "0.05");
+    env.set("PKS_LEARNING_LITUNE_LEARNING_RATE", "0.2");
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert!((config.learning.unified_learning_rate - 0.05).abs() < 1e-9);
+    assert!((config.learning.litune_learning_rate - 0.2).abs() < 1e-9);
+}
+
+#[test]
+fn env_override_plugin_section_toggles() {
+    let mut config = PksConfig::default();
+    let mut env = MockEnv::new();
+    env.set("PKS_PLUGIN_DSQP_ENABLED", "false");
+    env.set("PKS_PLUGIN_CRYPTO_ENABLED", "false");
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert!(!config.plugins.dsqp_enabled);
+    assert!(config.plugins.bitcask_enabled, "未设置字段保持默认");
+    assert!(!config.plugins.crypto_enabled);
+}
+
+#[test]
+fn env_override_empty_env_keeps_defaults() {
+    // 空环境 → 全部默认值不变
+    let config = PksConfig::default();
+    let env = MockEnv::new();
+    let mut c2 = PksConfig::default();
+    apply_env_overrides_with(&mut c2, &env).unwrap();
+    assert_eq!(config, c2, "空环境零改动");
+}
+
+#[test]
+fn env_override_unrelated_vars_ignored() {
+    // 非 PKS_ 前缀 / 未知字段的环境变量被忽略
+    let mut config = PksConfig::default();
+    let mut env = MockEnv::new();
+    env.set("HOME", "/root");
+    env.set("PKS_UNKNOWN_SECTION_FIELD", "42");
+    env.set("PKS_BITCASK_NOT_A_FIELD", "1");
+    apply_env_overrides_with(&mut config, &env).unwrap();
+    assert_eq!(config, PksConfig::default(), "未知变量零影响");
+}
 }
