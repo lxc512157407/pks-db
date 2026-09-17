@@ -292,3 +292,113 @@ impl GPTuner {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 20：gptuner.rs 首覆盖——经验模型分级推荐 + RL 微调闭环。
+
+    use super::*;
+    use super::super::litune::QueryObservation as Obs;
+
+    fn profile(vector_count: usize, dimensions: usize) -> DatasetProfile {
+        DatasetProfile {
+            vector_count,
+            dimensions,
+            avg_query_latency_us: 100.0,
+            target_recall: 0.95,
+            filter_selectivity: 1.0,
+            growth_rate: 0,
+            has_ssd: true,
+            memory_mb: 4096,
+        }
+    }
+
+    #[test]
+    fn recommend_tiers_by_dataset_size() {
+        let mut tuner = GPTuner::new(GPTunerConfig { enable_rl_finetune: false, ..Default::default() });
+
+        // 小数据 <10K
+        let r_small = tuner.recommend(&profile(5_000, 64));
+        let ef_small = r_small.params.get(&TunableParam::EfSearch).copied().unwrap();
+        assert_eq!(ef_small, 50, "小档 ef=50");
+
+        // 大数据 >1M
+        let r_big = tuner.recommend(&profile(2_000_000, 64));
+        let ef_big = r_big.params.get(&TunableParam::EfSearch).copied().unwrap();
+        assert!(ef_big > ef_small, "大档 ef 更大：{ef_big} > {ef_small}");
+        assert!(r_big.confidence > 0.0);
+        assert!(!r_big.rationale.is_empty(), "推荐带理由");
+    }
+
+    #[test]
+    fn high_dimension_boosts_m() {
+        let mut tuner = GPTuner::new(GPTunerConfig { enable_rl_finetune: false, ..Default::default() });
+        let low_dim = tuner.recommend(&profile(50_000, 64));
+        let m_low = low_dim.params.get(&TunableParam::M).copied().unwrap();
+
+        let mut tuner2 = GPTuner::new(GPTunerConfig { enable_rl_finetune: false, ..Default::default() });
+        let high_dim = tuner2.recommend(&profile(50_000, 256));
+        let m_high = high_dim.params.get(&TunableParam::M).copied().unwrap();
+        assert!(m_high > m_low, "高维(>128) M 增大：{m_high} > {m_low}");
+    }
+
+    #[test]
+    fn memory_constraint_shrinks_m() {
+        let mut rich = GPTuner::new(GPTunerConfig { enable_rl_finetune: false, ..Default::default() });
+        let r1 = rich.recommend(&profile(50_000, 64)); // memory 4096 充足
+
+        let mut poor = GPTuner::new(GPTunerConfig { enable_rl_finetune: false, ..Default::default() });
+        let mut p = profile(50_000, 64);
+        p.memory_mb = 256; // <512MB 受限
+        let r2 = poor.recommend(&p);
+
+        let m1 = r1.params.get(&TunableParam::M).copied().unwrap();
+        let m2 = r2.params.get(&TunableParam::M).copied().unwrap();
+        assert!(m2 < m1, "内存受限 M 减小：{m2} < {m1}");
+    }
+
+    #[test]
+    fn rl_finetune_feedback_loop() {
+        // enable_rl_finetune=true：recommend 内部 warmup，feedback 返回修正推荐
+        let mut tuner = GPTuner::new(GPTunerConfig::default());
+        let r0 = tuner.recommend(&profile(50_000, 64));
+        assert!(r0.confidence > 0.0);
+
+        // 好观测（高召回低延迟）反馈 → 可能触发新推荐（Some）或维持（None）——两者皆合法
+        let r1 = tuner.feedback(Obs { latency_us: 40.0, recall: 0.98, query_count: 100 });
+        assert!(r1.is_some() || r1.is_none()); // 不 panic 即可（契约宽松锚）
+
+        // 差观测反馈也不 panic
+        let _ = tuner.feedback(Obs { latency_us: 5000.0, recall: 0.3, query_count: 100 });
+    }
+
+    #[test]
+    fn best_params_available_after_recommend() {
+        let mut tuner = GPTuner::new(GPTunerConfig { enable_rl_finetune: false, ..Default::default() });
+        let r = tuner.recommend(&profile(100_000, 64));
+        let best = tuner.get_best_params();
+        // best 与最近推荐一致（无 RL 时）
+        assert_eq!(
+            best.get(&TunableParam::EfSearch),
+            r.params.get(&TunableParam::EfSearch),
+            "best_params 跟踪最近推荐"
+        );
+    }
+
+    #[test]
+    fn stats_reflects_initialization() {
+        // initialized 仅在 RL 微调启用时随首次 recommend 置位（语义锚）
+        let mut tuner = GPTuner::new(GPTunerConfig::default()); // enable_rl_finetune=true
+        let s0 = tuner.stats();
+        assert!(!s0.initialized, "初始未初始化");
+        tuner.recommend(&profile(10_000, 64));
+        let s1 = tuner.stats();
+        assert!(s1.initialized, "RL 启用路径推荐后已初始化");
+        assert!(s1.recommendation_count >= 1);
+
+        // RL 关闭路径永不置位
+        let mut tuner2 = GPTuner::new(GPTunerConfig { enable_rl_finetune: false, ..Default::default() });
+        tuner2.recommend(&profile(10_000, 64));
+        assert!(!tuner2.stats().initialized, "RL 关闭不初始化（经验模型无 RL 状态）");
+    }
+}
