@@ -58,7 +58,13 @@
         },
         {
           "label": "pks-sql-compat",
-          "command": "cargo test --lib -p pks-sql-compat -- --test-threads=2"
+          "_comment": "§11.57 口径修正：裸 --lib 仅 3 测试（主体在 sql-compat feature 门后 121 个，与 pks-crypto 空转门同型）。",
+          "command": "cargo test --lib -p pks-sql-compat --features sql-compat -- --test-threads=2"
+        },
+        {
+          "label": "pks-pgwire",
+          "_comment": "§11.57 新增：pgwire 47 测试此前完全不在夜巡矩阵（且全在 pg-wire feature 门后，裸跑同样为 0）。",
+          "command": "cargo test --lib -p pks-pgwire --features pg-wire -- --test-threads=2"
         },
         {
           "label": "pks-crypto",

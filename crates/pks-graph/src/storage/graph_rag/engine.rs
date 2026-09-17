@@ -308,3 +308,94 @@ pub(crate) fn entity_hash(entity: &str) -> u64 {
 
 // 注：build_entity_community_map / build_graph_rag_search_response / build_communities_response
 // 已拆至 engine_build.rs
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::storage::kg_reasoner::Triple;
+
+    /// new：初始状态干净
+    #[test]
+    fn new_engine_initial_state() {
+        let e = GraphRagEngine::new(64);
+        assert_eq!(e.entity_count(), 0);
+        assert!(!e.is_gnn_enabled());
+        assert!(e.get_communities().is_empty());
+    }
+
+    /// with_shared_kg：注入共享 KG 后 entity_count 反映共享实例
+    #[test]
+    fn shared_kg_constructor_shares_data() {
+        let kg = Arc::new(RwLock::new(KnowledgeGraph::new()));
+        {
+            let mut g = kg.write().unwrap();
+            // 直接加一个实体（经三元组写入）
+            g.add_triple(Triple::new("alice", "knows", "bob"));
+        }
+        let e = GraphRagEngine::with_shared_kg(64, kg.clone());
+        assert!(e.entity_count() >= 2, "alice+bob 可见（共享而非私有副本）");
+    }
+
+    /// insert_doc → entity_count / search 端到端（dummy embed）
+    #[test]
+    fn insert_doc_then_search_roundtrip() {
+        let mut e = GraphRagEngine::new(64);
+        let triples = e.insert_doc(1, "Alice knows Bob. Bob knows Charlie.").unwrap();
+        assert!(!triples.is_empty(), "抽取到三元组");
+        assert!(e.entity_count() >= 2, "KG 有实体");
+        // 搜索不 panic、返回 ≤k 条结果
+        let results = e.search("Alice", 3).unwrap();
+        assert!(results.len() <= 3);
+    }
+
+    /// enable_gnn_rag：开关翻转 + 二次启用幂等
+    #[test]
+    fn enable_gnn_rag_toggles_flag() {
+        let mut e = GraphRagEngine::new(8);
+        e.insert_doc(1, "Alice knows Bob.").unwrap();
+        assert!(!e.is_gnn_enabled());
+        e.enable_gnn_rag(2).unwrap();
+        assert!(e.is_gnn_enabled());
+        // 再启用一次（覆盖路径）不 panic
+        e.enable_gnn_rag(2).unwrap();
+        assert!(e.is_gnn_enabled());
+        // GNN 后 search 仍可用
+        let _ = e.search("Alice", 2).unwrap();
+    }
+
+    /// feedback_search：未启用 GNN 时 no-op、启用后不 panic
+    #[test]
+    fn feedback_search_safe_paths() {
+        let mut e = GraphRagEngine::new(8);
+        e.insert_doc(1, "Alice knows Bob.").unwrap();
+        // 未启用 diff_retriever：静默 no-op
+        e.feedback_search(&[1], true);
+        e.enable_gnn_rag(2).unwrap();
+        e.feedback_search(&[1], false);
+        e.feedback_search(&[1, 2, 3], true);
+    }
+
+    /// set_embed_manager：维度取 max（不缩回）
+    #[test]
+    fn set_embed_manager_keeps_max_dim() {
+        let mut e = GraphRagEngine::new(128);
+        let small = AutoEmbedManager::new_dummy(64);
+        e.set_embed_manager(small);
+        assert_eq!(e.dim, 128, "小维度 manager 不缩回");
+        let big = AutoEmbedManager::new_dummy(256);
+        e.set_embed_manager(big);
+        assert_eq!(e.dim, 256, "大维度 manager 生效");
+    }
+
+    /// mark_communities_dirty：脏标记后 get_communities 重算
+    #[test]
+    fn communities_dirty_marking() {
+        let mut e = GraphRagEngine::new(64);
+        e.insert_doc(1, "Alice knows Bob. Bob knows Charlie.").unwrap();
+        let c1 = e.get_communities();
+        // 无新数据时重算结果一致（不 panic）
+        e.mark_communities_dirty();
+        let c2 = e.get_communities();
+        assert_eq!(c1.len(), c2.len(), "同数据重算社区数一致");
+    }
+}

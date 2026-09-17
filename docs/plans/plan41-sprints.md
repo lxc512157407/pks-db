@@ -1814,3 +1814,19 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 原 _comment 称"默认面轻量冒烟"，实为空转门（绿但什么都没测）。修正为
 `--features crypto-gm`（~703 测试 2s，仍是轻档；与 L368 proptest 门互补）。
 教训入方法论：**feature 门控 crate 的测试门必须显式带 feature 口径，"绿"不等于"测了"**。
+
+### §11.57 topk kernel 挂账清偿 + 维度②余 2 件 + feature 门三连修（2026-09-17）
+
+**① GPU topk kernel 修复（e1b2dffa，§11.53 挂账正式清偿）**——root cause 两条：
+- 旧"蝴蝶归约"直接读全局内存且无人写回：每线程各自折叠 xor 可达同伴得局部 min，`lid<k` 的线程把互不相干的局部结果写进输出槽——[5,1,9,3,7,2] k=3 → [1,1,3]/idx[1,1,3] 的形态完全吻合（thread0/1 都收敛到 1.0）。
+- Rust 侧 `topk_count=(n/256+1)*k` 与 dispatch `ceil(n/256)` 组数不符：n=512 时下载 3k 槽但只写 2k，k 槽未初始化显存垃圾混入 merge（n 恰 256 倍数时必现）。
+修复：kernel 重写为 shared 内存双调排序（升序携索引，pad 槽 +inf/0xFFFFFFFF 与 Rust 端 u32::MAX 过滤对齐；naga 无 memoryBarrierShared，barrier() 一致控制流同 reduce.comp 口径）；buffer 尺寸/下载统一 div_ceil 口径。**验证：7/7 精确断言**（bug 形态复现例、600 元素 CPU 基准对拍含 tie-break、多 WG 合并、512 恰 2WG 边界、负数/全等值），gpu 90/90 零回归。
+
+**② 维度②余 2 件清偿（+13）**：
+- graph_rag/engine.rs（+7，graph 278 全绿）：new/with_shared_kg 共享 KG 可见性（双图漂移修复的行为锁）、insert_doc→search 端到端、enable_gnn_rag 开关+幂等、feedback_search 未启用 no-op、set_embed_manager 维度 max 契约、社区脏标记重算一致。
+- pax_lazy.rs（+6，storage 839 全绿）：块元数据单调性（块间键不重叠）、read_block 越界 None、key_range 剪枝精确计数、投影列数保持+幂等、iter_blocks/owned 行数守恒、坏魔数 InvalidData。外部差分门（pax_lazy_tests.rs 14 测）与内嵌块级契约互补。
+
+**③ feature 门三连修（035e8554 同型第二/三例）**：
+- pks-sql-compat 门：裸 `--lib` 仅 3 测试 → `--features sql-compat` 121 面。
+- pks-pgwire：47 测试此前**完全不在夜巡矩阵**，新增门（`--features pg-wire`）。
+- 与 §11.56 crypto 门合计三例，规律固化：**feature 门控 crate 的夜巡门必须显式带 feature，逐 crate 过一遍 Cargo.toml default=[] 清单是唯一可靠口径**。
