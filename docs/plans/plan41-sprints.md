@@ -2298,3 +2298,92 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **hnsw/pq.rs（+6，PQ 压缩首覆盖）**：启用门三态（m=0 拒/dim 不整除拒/正常启用——280 向量 4 簇 8 维训练）/样本 <256 不训练（静默降级锚）/编码长度=m/ADC 距离有限非负+自身编码 ≤ 任意码/坏输入拒绝（短 query/短 code）/pq_memory_savings>0/重排搜索 top-k 升序。
 
 **回归**：vector 域模块级全绿（workload 7/partitioning 5+既有 4/pq 6）。
+
+### §11.79 批 22：pks-executor P0 洼地攻坚——事务状态机 failpoint + 零测试文件清偿 + F4 批量事务产品修复（2026-09-18 凌晨夜档，plan41.1 §5 P0）
+
+> plan41.1-crate-cov.md §5 P0 行（executor 29.25%→90%）三交付物：单元测试 + 事务状态机 failpoint + 表达式求值面 fuzz。执行环境：并行会话（vector/common/datafusion/fuzz 车道）全程同机作业，cargo 锁与 CPU 竞争下全部验证以定向模块跑完成。
+
+- **批次A 事务状态机 failpoint 套件（transaction_state_fp_tests，9 测全绿，`--features failpoints`）**：①`txn_flush_workspace` 注入 → COMMIT 报 Err + 完整清偿四联断言（take_workspace 空/start_times 清/scan 空/二次 commit unknown）②注入关闭后新事务全流程恢复 ③**P2x 反死锁主契约**（flush 失败后第二事务同表 insert+commit 立即成功——锁泄漏则卡 TABLE_LOCK_TIMEOUT 5s）④清偿后僵尸 rollback 显式报错 ⑤**新注入点 `txn_commit_storage`**（transaction.rs，fail::eval 值注入）——刷盘完成后 commit 失败走 undo 清偿 ⑥中毒锁 B76 传播（scoped thread 持写锁 panic 毒化，guard 须在 catch_unwind 闭包内）⑦TOCTOU 闸门拒绝（DenyBatchGateHook 只 override before_gate_many 精准命中 COMMIT 重过面；拒绝后 peek 不取走 + ROLLBACK 出口 + 数据不落盘）⑧OCC abort 清偿对称性（workspace 空/start_times 清/并发方 v=200 不被过期快照覆盖/锁释放）。
+  - **教训（fail-rs 语义坑）**：`fail_point!` 宏是**提前 return 语义**——首版把注入放进 let 块导致 execute_commit 裸返回绕过 P2x 清理（测试自抓自身 bug），改用 `fail::eval(name, |_task| ...)` 值注入流入清理分支。
+- **批次C 零测试文件清偿（+46 测全绿）**：gsi_cov_tests 9（equality 正反排联动/remove_ptr 空桶回收/region GC 高 16 位/range 开闭区间边界/GSI 双索引落位/初始化标记生命周期/drop 清空）、select_gsi_cov_tests 9（G3 负 key 不索引/48 位掩码/id,_id 跳过/数值双形态/**冷启动 ensure 全表重建**/短路路径）、trace_id_cov_tests 4（UUID v4 形态/纳秒唯一性/实例隔离段）、ttl_bridge_cov_tests 3（ttl_secs=0 不注册语义）、planner types_cov_tests 4（QueryPlan serde 往返/fast_path/Bitmap 组装）、columnar_write_cov_tests 8（create 类型别名解析/insert 原子性 🟠-18.9/未知列 H3a/NOT NULL 缺失 H3c/**ColumnValue↔JSON 全 28 变体矩阵**/value_type_matches 含 Null×nullable）、text_hybrid_cov_tests 7（query_text 守卫/空索引空结果/search_mode 三态分流/top_k+rrf_k 默认）、pipeline_ops_cov_tests 5（空步骤拒/串行 20 步上限 Err 响应/并行 21 步不撞串行上限/混合模式并行优先）。
+- **批次D state.rs 补测（+14 测全绿）+ 产品修复**：auto_id 恢复下限不回卷/generation fencing 单调隔离/2PL 包装 hold-release/mark-unmark 簿记/工作集缓冲合并语义（insert+patch 叠加、put 替换、patch 累积不丢字段、delete 覆盖、update-after-delete 忽略、B7 _pks_owner 剥离）/execute_batch 错误收集/F4 execute_batch_transaction 四分支。
+  - **🔴 产品修复（F4 批量事务数据丢失 + 锁泄漏）**：写路径对带 transaction_id 的 op 一律工作集缓冲（insert.rs persist_insert_batch H5 语义），而 execute_batch_transaction 注入 txn_batch_* 后只调 storage.commit——**缓冲行静默丢失（响应 success 但 0 行落盘）且表写锁挂在 txn_batch_* 名下永不释放（P2x 同款，该表后续写全卡 5s 超时）**。修复：state.rs ①COMMIT 前刷工作集（复用 execute_commit 同一管线，transaction.rs flush_workspace_to_storage 收窄放宽 pub(crate)）②全部退出路径（2PC+单分片 × reject/Err/resp.error/flush 失败/commit 失败/成功）补 release_all_write_locks + take_workspace 丢弃。engine 侧 execute_batch_transaction_async 文档契约（"原子性保证，全成功提交，任一失败回滚"）由此兑现。**回归：executor 全量 lib 775/775 全绿（default+failpoints，51min）**。
+  - 夹具教训：无 authorizer 的 executor 写路径 fail-closed 拒绝（只读模式）——三个测试文件的 executor() 均须 with_authorizer；entity schema 未声明的字段被 insert 投影丢弃（status 字段首次全绿后 lookup 空的根因）。
+- **批次F intent_gate 补缺（+5 测全绿）**：RecordOnlyVerifier 三分支/StaticTicketVerifier admin 面（upsert 覆盖语义/revoke 幂等/**一次性消费即移除**/枚举不回显 token）/operation_fingerprint 六成分绑定稳定性（含 meta.why 原值——ADR-039）/canonicalize 递归键排序数组保序幂等/DEFAULT_TOKEN_TTL=300 spec 锚。
+- **批次B 表达式求值面 fuzz（plan41.1 三交付物之三，完整注册）**：fuzz_targets/compound_eval_fuzz.rs——parse_compound_conditions 两口径 × 任意行（≤16 字段）求值不 panic + **代数不变式断言**（Not 严格取反/双重否定还原/Nor 对偶 Or/And 单分支等价/AllOf 单元素等价/Like-NotLike 互补）+ 512 深度预检（filter_parse_fuzz 同款）。fuzz/Cargo.toml pks-executor dep + [[bin]]；tasks.json fuzz 组挂 fuzz_compound_eval（max_total_time=180）。**37 targets**。
+- **假象核验（零测试清单再证 50%+ 假象率）**：audit_log（内嵌 15+ 测：WORM/GC/链验证/头哈希恢复）、uid（7 测）、entity_persist（6 测）、call（7 测）、tokens（9 测）、impact（5 测全覆盖）、approval（单测已含五维拒绝+ADR-039）、compound helpers/filter_plan/cache 族——均从靶点剔除。
+- **覆盖率终测受阻（环境）**：llvm-cov 单 crate 两轮（--output-file 参数笔误 1 轮；重跑轮测试二进制被同机并行会话 mutants/miri/双 llvm-cov 挤压 3.5h 未完成，主动杀保机器——§11.68 采集观察账同款环境病）。29.25%→目标值的实测锚点待机器空闲补测（命令就绪：`cargo llvm-cov -p pks-executor --lib --json --output-path F:/pks-cov-target/executor_cov_r1.json --ignore-filename-regex "..." -- --test-threads=2`）。
+
+**回归总账**：本轮 +79 测试（A 9 + C 46 + D 14 + F 5 + fp 注入点 1 + fuzz target 1），executor 全量 lib **775/775 全绿**（default+failpoints 双口径，cargo check --tests 双绿）。
+
+### §11.79 补记（同夜续）：agent_memory_helpers +10（ai-native 门）+ text_hybrid_ops workspace 红修复
+
+- **agent_memory_helpers_cov_tests +10**（模块挂 `#[cfg(feature = "ai-native")]` 门下，`--features ai-native` 验证 16/16 绿）：watch push 数字/字符串 subscription_id 双形态 + filters 兜底 + drain 清队 + 缺参拒绝；watch stop 清理契约——**钉死行为：`cancelled` 标志按 observer_id 键查询传入 subscription_id 恒 false，真实清理走 cleanup_push_subscription（stop 后事件不入队 + 表名反查清除）**；subscribe pull 游标回传=最大 timestamp/since 过滤/limit 收窄/spec §2.8 无表反查/change_event_to_row 三态映射。
+- **text_hybrid_ops.rs:208 workspace 红修复**：R15 环境注记所记"同事在途 WIP"（dense_search match 臂 `None => vec![]` 缺 Ok 包裹，ai-native/vector 门下 E0308）本轮实证并修复为 `None => Ok(vec![])`——**单 crate 默认面绿、feature 合一面红**的口径差异是它隐蔽的原因；修复后 ai-native,failpoints 16/16 + vector-search,fulltext,failpoints 7/7 双门全绿。hybrid_search 未供向量测试按双档语义放宽断言（text_only_fallback ∨ hybrid_auto_embed，绝不 "hybrid"）。
+- **feature 门教训**：本批 4 套件分属三个 feature 门（ai-native 的 agent_memory/auto_embed、vector-search+fulltext 的 text_hybrid、failpoints 的 fp 套件）——零测试文件清偿的验证口径必须逐门核对，单一口径全绿≠全域绿。
+
+### §11.80 批 23：pks-storage P0 深靶攻坚——wal_codec/pax_compress mutation + llvm-cov 真实基线修正（2026-09-18 凌晨夜档，plan41.1 §5 P0）
+
+> plan41.1 §5 P0 行（storage 洼地）三交付物：单元测试 + mutation 深靶点（wal_codec/pax_compress）。
+> 执行环境：并行会话（executor/vector/graph/crypto 车道）全程同机作业，夜档无空窗，全部验证以定向模块跑 + 内存门控共存完成。
+
+- **llvm-cov 真实基线修正**：storage 默认面 lib 行覆盖 **77.51%**（21,727 可测行，测试文件已剥口径）——矩阵 57.08% 系 9/17 旧锚点，R1~R14 累积批产后已大幅抬升。Top 洼地（missed 行）：pax_io_column 533 / pax_table_write 529 / backend_impl 462 / pax_backend mod.rs 431 / pax_table_scan 420（区间级清单工具 scripts 化：parse/dump uncovered 两脚本落 F:/pks-cov-target）。
+- **深靶测试 +57（lib）+ 28（mutation 专用轻量 target）**：
+  - **compress_deep_tests（+13）**：门矩阵（enabled/row_count=0/min_size/ratio）/ push 未 finalize 块 row_count 权威行数回归锁（真数据丢失压缩修复锚）/ 解压上限+尺寸失配 / **损坏契约两分**（帧头损坏→Err 确定性；熵区中部损坏 zstd 无内容校验和可"成功"解出同长度乱数据——完整性归上层 pax_io CRC32，本轮实证钉死防误改）/ serde 往返 / min_size 严格小于边界（16 行×16B=256B 语料）+ 解压上限等值放行边界（均 mutation 杀活面）。
+  - **wal_codec（+13）**：bool false 零字节/非零字节语义 / u64 溢出走 F64 tag / f64 特殊值往返 / 脏 op·值 tag 双路 / JSON 体 UTF-8·解析双错 / 截断边界矩阵 / **STORAGE-009 65536 字段钳制**（u16 计数回环防线首测）/ 空名空串 / 2 字节输入分段 / tbl·key·op 三段守卫边界矩阵 / 变长段深边界 4 态（len 头半截、声明越界、恰好收尾、数组体越界）——错误消息分段钉死比较符语义（`<` vs `<=`、`>` vs `>=`、`+` vs `*` 全部可观测）。
+  - **pax_compress/codec（+9）**：未知 tag / bool 非零 / lossy UTF-8 / 变长边界 3 态 / Point 半截 / serialize_column_values 助手 / **Xml·Wkb 专属 tag pending 路径**（0x1A/0x1B 保变体往返——from_values 归一化使这两臂唯一可达路径是 push 未 finalize，首轮 mutation 实锤 miss 后补杀）。
+  - **saga（+5）**：撕裂长度前缀 / 撕裂记录体（恢复期显式报错不静默截断双锁）/ SagaExecutor::success·failure_with_compensation 构造器形状 / **🔴-18.123 并发 append 帧原子性**。
+  - **incremental_checkpoint（+9）**：write/read_delta 闭环 / 无脏块不落盘 / too small / 坏魔数 / MAX_DIRTY_BLOCKS 防畸形头 OOM / payload_len==0 拒绝 / 体截断 / over-read / 块头截断 break / delta_path 契约+remove 幂等——18-🔴-1 原子写与 18-🔴-3 加固路径首测。
+  - **tiered estimate_column_size 全变体矩阵（+1）**：24 变体精确字节锚（Xml/Wkb 专属臂走 push 路径命中；from_values 归一化语义再实锤）。
+  - **reopen 闭环（+4）**：全闭环（create_table 落 schema→DML 记 WAL→save 落 .pax→drop→open_path 三路恢复）/ **WAL-replay 自动建表**（表有 schema 无 .pax 的崩溃恢复分支）/ open_path_lazy 语义对称 / insert_many_typed 批量 WAL 守恒。
+  - **两阶段列读（+3）**：LZ4/Zstd COMP_TAG(4/5) 写读往返（legacy 帧经 Decimal128 罕见变体可达 v4 回退路径）/ projected 投影剪枝空占位契约（ColumnBlock::empty() row_count=0 零拷贝槽位）。
+  - **tests/deep_targets_mutation_tests.rs（28 测，0.02s）**：mutation 专用轻量面，断言与 src 深靶同源、全走 pub API。
+- **🔴 产品修复：saga journal_write_lock 键分裂（并发撕裂实锤）**：原实现直接 `canonicalize(journal_path)`——**文件不存在时 canonicalize(NotFound) 失败回落原始路径，文件一经创建其余线程拿到 canonical 化键（Windows `\?\` 前缀）——同一文件两套锁键→两把锁→并发 append 交错 write_all 撕裂帧**（🔴-18.123 防撕裂被键分裂击穿，plan41-R21 并发测试首轮红实锤：Postcard(DeserializeUnexpectedEnd)）。修复=锁键改 canonicalize 父目录（写路径父目录必存在，键与文件存在性解耦）+拼接文件名。修复后 4 线程×25 写并发回归绿（saga 16/16）。
+- **mutation 深靶首跑（cargo-mutants 27.1.0，4 文件 381 mutants）**：首轮 **271 caught / 29 missed / 81 unviable = score 90.3%**（排除 unviable）。missed 全归类：**23 可杀**（21 已写边界钉死测试锁进 tiny target：Xml/Wkb 臂、min_size 严格小于、上限等值、MAX_DECOMPRESS_SIZE 字面量、engine_name 锚、wal_codec 6 处守卫边界、变长段 4 态；2 个环形防御同源）+ **6 真不可杀**（2×Vec::with_capacity 容量估算性能中性 / ratio==0.85 浮点精确等值不可构造 / CompressConfig::embedded 冗余字段删除等价 / 2×STORAGE-009 log-only 分支）。杀活终态 score 以复跑台账为准。
+- **工程坑（§722 三重坑两次复现+一变体，配方定型）**：①机器级 `CARGO_TARGET_DIR=D:\pks-cache` 被 scratch 继承→变异产物写进**共享 target**，per-mutant "Fresh"（陈旧产物）假 missed/假 caught 全部失真，且污染同事构建面——处置=杀跑+`cargo clean -p pks-storage` 清共享 target（级联 13.5GiB 下游产物，同事侧下次构建需重编，共担成本披露）；②env 删除后仓库 `.cargo/config.toml` 的 `build.target-dir` 仍生效（优先级 env>config——须 env **显式覆盖**而非 `-u` 删除）；③被杀 mutants 的 scratch 专用 target 残留最后一个已编译变异→下一轮 baseline "Fresh" 假失败（§11.42 同款）——**每次杀跑后必须 `cargo clean -p <crate>` 专用 target**。**定型配方：专用 CARGO_TARGET_DIR env 显式覆盖 + 串行 + 每次杀跑后 clean -p + baseline 失败先疑陈旧产物**。
+- **环境注记**：本批全程与同机并行会话共存（llvm-cov/mutants/miri/多 crate lib test 长期在跑，无空窗）——模块级回归与 mutation 跑批在内存门控（free ≥30GB 恒定）下窄口共存，未复现 fork/内存事故。
+
+**回归总账**：storage lib **1060 测全绿**（全量 572s 零破坏验收）+ mutation 轻量 target 28 绿 + reopen/lazy/two_phase/saga/incremental 定向全绿；本轮 +57 lib 测 + 28 集成测 + 1 产品修复 + 覆盖率工具链 2 脚本。
+
+### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
+
+> **假象核验两笔**：①learned-index 全域 7 零测件均为外部配套假象（mod.rs 集中 `mod xxx_tests;` 目录形态，矩阵扫描漏检）——整域剔除；②plugin-core 四件（ext/storage_engine/observability/optimizer）为 12~31 行纯 trait 声明件——按太碎件原则剔除。fulltext types/index_ops 真空面窄（search.rs 已带 ParamsGuard 测 runtime/删除面）。
+
+- **config env_override（+10，追加既有 config_env_override_tests.rs）**：hnsw metric 枚举三别名（cosine/euclidean→L2/dot→InnerProduct）+非法值拒（语义缓存 metric 同款双锚）/security section（tls 版本/零化开关/rls 模式）/**actuate 白名单合法字符集（🟠-5 放宽的 :/@）与 shell 元字符拒**（B75 双层防护第一层）/bm25 section（k1/b/variant 枚举）/semantic_cache section/learning 双速率/plugin 开关（未设字段保持默认）/空环境零改动/未知变量（HOME/PKS_ 未知字段）零影响。既有测试只覆盖 bitcask/hnsw 基础字段——本批补齐 B57 五 section。
+- **sql-compat math_functions.rs（+4，round UDF 首覆盖）**：常规两位/零位舍入委托内置（Int64 字面量经 i32 修复路径）/正向超域（places=1000>308）透传原值——**DF54 powi 溢出→NaN 缺陷修复锚**（PG/DuckDB 同语义）/负向超域归零/元数据。教训：DF55 ScalarFunctionArgs 无 input_exprs 字段、Field 无 Default、ReturnFieldArgs 无 get_external_type——invoke 测试的参数构造以本仓实际 API 为准，先例抄 array_enum_uuid_functions 的直调 impl 路线。
+- **sql-compat functions.rs（+1，UDF 工厂全员）**：16 工厂构造成功+命名契约（date 系 5/decimal 系 4/round/typeof/enum/array 系 3/uuid）——首版漏 array_contains/generate_uuid 两厂，grep 全量工厂后补齐。
+- **fulltext bm25/index/types.rs（+3）**：运行时 k1 覆盖/回落/清除三态、b 覆盖边界（<0/>1 清除）+u8 百分位量化精度（0.01 锚）、Bm25Params 默认值——RAII guard 清全局静态防串扰（与 search.rs ParamsGuard 同款纪律）。
+
+**回归**：pks-config 184/184、pks-sql-compat（sql-compat 门）模块级、pks-fulltext 模块级全绿。
+
+---
+
+## §12 夜档总账（2026-09-18 01:45-07:00 自主档收口）
+
+**用户授权**：夜间全自主跑批至 10:00 接手。本档完成 Phase 0 收口 + 批 16~22 七批。
+
+**Phase 0（01:45-02:10）——未提交资产收口 6 笔**：批 12~15/R7~R13/批 9~11 的 ~95 文件 +8300 行测试逐文件 diff 定性（susp=0/dels≤1 验纯）后分批提交；`compress_deep_tests.rs` mod 接线先提本体后提的树断裂即补（2da4d837）；shard_split 悬空注释头清除。同事 WIP（bitcask/datafusion/executor/pgwire/fuzz 域）全程零接触。
+
+**批 16~22 战果**：
+| 批 | 域 | 文件 | 新测试 | 产品修复 |
+|----|----|------|--------|----------|
+| 16 | distributed | follower/two_phase types/palf | +22 | — |
+| 17 | graph | types/sketch/community/kg graph/index/reasoning | +58 | 🔴 谓词倒排空键残留 |
+| 18 | graph 续 | cursor/pattern_engine/persist | +33 | 🔴 无边 WHERE 静默忽略 |
+| 19 | crypto | sm3/u256/ec/fp/sm2 sign/sm4 gcm | +52 | — |
+| 20 | vector | watermark/q_learning/gptuner | +21 | — |
+| 21 | vector 续 | workload/crack_ivf partitioning/hnsw pq | +18 | — |
+| 22 | config/sql-compat/fulltext | env_override/math_functions/functions/types | +18 | — |
+| **计** | **7 域** | **22 文件** | **+222** | **2 修复** |
+
+**全量回归绿证**：pks-distributed 320/320、pks-graph 360/360、pks-crypto（crypto-gm）783/783、pks-vector（vector-search）1086/1086（988s）、pks-config 184/184。
+
+**假象核验台账（防重扫浪费）**：runtime builder+background（runtime/tests.rs 28 测）、election（4 外部 tests）、shard_split executor（tests.rs 全链 2 测）、self_learning core（#[path] 外挂 22 测）、**learned-index 全域 7 件**（mod.rs 目录形态集中外挂）、plugin-core 四 trait 声明件、fulltext index_ops 大部（search.rs 已测）——共 14+ 靶点从零测清单剔除，真清单进一步收敛。
+
+**方法教训汇总（本档新增）**：①#[path]/目录形态外挂测试是矩阵扫描盲区第三形态（前两种：tests/ 目录、内嵌 mod）——重扫须把 `mod xxx_tests;` 的同名目录/文件都算覆盖；②Fp2 扩张 u²=−2 域约定先读源码注释再写范数断言；③同权重 Top-K 只断梯队不断序（HashMap 迭代序）；④DF55 invoke 测试参数构造以本仓 API 实测为准；⑤测试断言先手工核算数据（AND 边界/Bob 边数两案）；⑥全局静态测试必须 RAII guard 清覆盖。
+
+**机器健康**：全程 free 31~36GB 稳定（内存门全过），零 fork 报错，零 segfault。同事 WIP 从 107 脏文件演变（bitcask/datafusion/executor/pgwire 活跃域持续让行，storage 域后段也让行）。
+
+**挂账移交**：①模块度公式口径（community.rs expected 项有向计数偏保守，正值断言待 Louvain 完整实现）；②ShardRouter 表名分片语义（§11.72 沿挂）；③同事 llvm-cov 采集两轮无 json 输出（§11.68 沿挂，同事域）。
+
+**剩余真空盘点（下档参考）**：约 150+ 零测文件在同事活跃域（mcp 25/storage 67 大部/bitcask 59/engine 14/executor 15），须待 WIP 落定；干净域剩 mcp src 深层件/gpu 域 4 件/plugin-core 声明件（碎）。
