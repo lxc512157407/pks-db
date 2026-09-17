@@ -125,3 +125,83 @@ mod round_udf_impl {
         }
     }
 }
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod coverage_tests {
+    //! plan41 批 22：math_functions.rs 首覆盖——round UDF 溢出修复语义
+    //! （2026-09-08 DuckDB 语料实锤的 DF54 powi 溢出缺陷修复锚）。
+
+    use super::round_udf;
+    use datafusion::arrow::datatypes::{DataType, Field};
+    use datafusion::common::ScalarValue;
+    use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl};
+    use std::sync::Arc;
+
+    fn invoke_round(value: ScalarValue, places: ScalarValue) -> ColumnarValue {
+        let udf = round_udf();
+        let dtypes = vec![value.data_type(), places.data_type()];
+        let ret_field = Arc::new(Field::new("r", DataType::Float64, true));
+        udf.invoke_with_args(ScalarFunctionArgs {
+            args: vec![ColumnarValue::Scalar(value), ColumnarValue::Scalar(places)],
+            arg_fields: dtypes
+                .iter()
+                .map(|t| Arc::new(Field::new("c", t.clone(), true)))
+                .collect(),
+            number_rows: 1,
+            return_field: ret_field,
+            config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+        })
+        .unwrap()
+    }
+
+    fn f64_of(cv: ColumnarValue) -> f64 {
+        match cv {
+            ColumnarValue::Scalar(ScalarValue::Float64(Some(v))) => v,
+            other => panic!("期望 Float64 标量，得 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn round_normal_cases_delegate_to_builtin() {
+        // 常规两位舍入（安全域内委托 DF 内置；Int64 字面量经 i32 修复路径）
+        let r = invoke_round(
+            ScalarValue::Float64(Some(42.126)),
+            ScalarValue::Int64(Some(2)),
+        );
+        let v = f64_of(r);
+        assert!((v - 42.13).abs() < 1e-9, "{v}");
+
+        // 零位舍入
+        let r = invoke_round(ScalarValue::Float64(Some(3.7)), ScalarValue::Int64(Some(0)));
+        let v = f64_of(r);
+        assert!((v - 4.0).abs() < 1e-9, "{v}");
+    }
+
+    #[test]
+    fn round_huge_positive_scale_passes_through() {
+        // DF54 缺陷锚：scale=1000 时 10^1000=inf → 旧实现 NaN。
+        // 修复语义：places > 308 → 浮点输入透传原值（PG/DuckDB 同语义）
+        let original = 42.12345;
+        let r = invoke_round(
+            ScalarValue::Float64(Some(original)),
+            ScalarValue::Int64(Some(1000)),
+        );
+        assert_eq!(f64_of(r), original, "超精度 scale 舍位无操作，透传原值（非 NaN）");
+    }
+
+    #[test]
+    fn round_huge_negative_scale_returns_zero() {
+        // 负向溢出：因子 10^-1000=0 → x*0 取整恒 0（实现语义）
+        let r = invoke_round(
+            ScalarValue::Float64(Some(42.12345)),
+            ScalarValue::Int64(Some(-1000)),
+        );
+        assert_eq!(f64_of(r), 0.0, "负向超域 → 0");
+    }
+
+    #[test]
+    fn round_udf_metadata() {
+        let udf = round_udf();
+        assert_eq!(udf.name(), "round");
+    }
+}
