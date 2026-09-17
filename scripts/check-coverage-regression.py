@@ -151,9 +151,11 @@ def main():
     # 综合判断：两个条件都必须满足
     passed = absolute_passed and regression_passed
 
-    # 如果检测通过且没有旧基线，保存新基线
-    if passed and old_percent == 0:
-        print(f"\n💾 保存新覆盖率基线: {new_percent:.2f}%")
+    # baseline ratchet（2026-09-17 修复：旧逻辑仅 old==0 首跑保存，基线永久
+    # 冻结，回归检测退化为一次性）。现语义：检测通过即滚动更新到当前值
+    # （codecov project 漂移门同款）；失败不更新=棘轮不下移。
+    if passed:
+        print(f"\n💾 滚动更新覆盖率基线: {new_percent:.2f}%")
         Path('scripts/.coverage-baseline').write_text(f"{new_percent:.2f}")
 
     # 返回结果
