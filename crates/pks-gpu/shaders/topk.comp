@@ -23,30 +23,58 @@ layout(push_constant) uniform PushConstants {
     uint k;
 } pc;
 
+// 2026-09-17 重写（§11.53 挂账清偿）：原实现的"蝴蝶归约"直接读全局内存且无人写回，
+// 每线程只折叠各自 xor 可达的部分最小值，lid<k 的线程把各不相干的局部 min 写进
+// 输出槽——值-索引配对污染的根因（实测 [5,1,9,3,7,2] k=3 返回 [1,1,3]）。
+//
+// 正确做法：shared 内存内做双调排序（升序），排序同时携带索引；
+// 尾部不足 256 的槽位 pad +inf（浮点序最大），排序后自然沉底；
+// pad 槽索引写 0xFFFFFFFF，与 Rust 端 merge_topk_results 的 u32::MAX 过滤约定对齐。
+shared float s_val[256];
+shared uint s_idx[256];
+
 void main() {
-    uint gid = gl_GlobalInvocationID.x;
     uint lid = gl_LocalInvocationID.x;
     uint wid = gl_WorkGroupID.x;
+    uint gid = gl_GlobalInvocationID.x;
 
-    if (gid >= pc.n) {
-        return;
+    // 载入（pad 槽 +inf / 0xFFFFFFFF）。不早退——barrier 须在一致控制流内。
+    if (gid < pc.n) {
+        s_val[lid] = values[gid];
+        s_idx[lid] = uint(indices[gid]);
+    } else {
+        s_val[lid] = uintBitsToFloat(0x7f800000u); // +inf
+        s_idx[lid] = 0xffffffffu;
     }
+    // naga 无 memoryBarrierShared；barrier() 自带 shared 可见性（同 reduce.comp 口径）
+    barrier();
 
-    float val = values[gid];
-    uint idx = uint(indices[gid]);
-
-    for (uint offset = 1; offset < 256; offset *= 2) {
-        float other_val = values[gid ^ offset];
-        uint other_idx = uint(indices[gid ^ offset]);
-
-        if ((gid ^ offset) < pc.n && other_val < val) {
-            val = other_val;
-            idx = other_idx;
+    // 经典双调排序网络（256 = 2^8 全长排序，升序）：
+    // dir 位 (lid & kk)==0 的元素处于升序段，应持有较小值。
+    for (uint kk = 2; kk <= 256; kk <<= 1) {
+        for (uint jj = kk >> 1; jj > 0; jj >>= 1) {
+            uint partner = lid ^ jj;
+            if (partner > lid) {
+                bool asc = (lid & kk) == 0u;
+                float vi = s_val[lid];
+                float vp = s_val[partner];
+                bool swap_needed = asc ? (vp < vi) : (vi < vp);
+                if (swap_needed) {
+                    s_val[lid] = vp;
+                    s_val[partner] = vi;
+                    uint ti = s_idx[lid];
+                    s_idx[lid] = s_idx[partner];
+                    s_idx[partner] = ti;
+                }
+            }
+            barrier();
         }
     }
 
+    // 排序后前 k 个即本 workgroup 的局部 top-k（升序）
     if (lid < pc.k) {
-        topk_indices[wid * pc.k + lid] = idx;
-        topk_values[wid * pc.k + lid] = val;
+        uint slot = wid * pc.k + lid;
+        topk_indices[slot] = s_idx[lid];
+        topk_values[slot] = s_val[lid];
     }
 }

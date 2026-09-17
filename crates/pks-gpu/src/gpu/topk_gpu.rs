@@ -58,8 +58,12 @@ impl GpuContext {
         // A-62 修复：indices 在 upload_topk_inputs 中以 f32 上传（见 indices_data: Vec<f32>），
         // shader 端也声明为 float，故分配应与 values 一致使用 n*4，原先 n*8（u64）浪费 50% 显存。
         let indices_bytes = (n * 4) as u64;
-        let topk_idx_bytes = ((n / 256 + 1) * k_clamped * 4) as u64;
-        let topk_val_bytes = ((n / 256 + 1) * k_clamped * 4) as u64;
+        // 工作组数 = ceil(n/256)，每组写 k 槽；须与 dispatch 的 wg 一致。
+        // §11.57 修复：原 (n/256+1) 在 n 恰为 256 倍数时多算一组（下载 n%256==0
+        // 时多 k 槽未初始化垃圾），且 n>256 非整除时又少算（下载数少于写入数）。
+        let wg_count = n.div_ceil(256);
+        let topk_idx_bytes = (wg_count * k_clamped * 4) as u64;
+        let topk_val_bytes = (wg_count * k_clamped * 4) as u64;
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let transfer = vk::BufferUsageFlags::TRANSFER_SRC;
         let v_buf = self.create_buffer(values_bytes, storage)?;
@@ -113,7 +117,8 @@ impl GpuContext {
             wg,
         )?;
         self.submit_and_wait()?;
-        let topk_count = (n / 256 + 1) * k_clamped;
+        // 与 create_topk_buffers / dispatch 同口径：ceil(n/256) 组 × k 槽
+        let topk_count = n.div_ceil(256) * k_clamped;
         let topk_indices = self.download_buffer_u32(ti_buf, topk_count)?;
         let topk_values = self.download_buffer(tv_buf, topk_count)?;
         self.destroy_buffer(v_buf);
@@ -158,40 +163,93 @@ mod coverage_tests {
         assert!(idx2.is_empty() && vals2.is_empty());
     }
 
-    /// 返回结构契约（长度=k、索引不越界、值有限）。
-    ///
-    /// 注：topk 当前零生产调用方（审计 26 ⚪-1），且 kernel 存在值-索引配对
-    /// 污染问题（见台账 §11.53 bug 挂账）——精确值断言留待 kernel 修复后补。
+    /// 精确断言（§11.57 kernel 修复后解锁）：最小 k 个的值与索引配对
     #[test]
-    fn topk_returns_valid_structure() {
+    fn topk_returns_smallest_k_exact() {
         let ctx = GpuContext::new().expect("Vulkan 设备");
         let values: Vec<f32> = vec![5.0, 1.0, 9.0, 3.0, 7.0, 2.0];
         let (idx, vals) = ctx.topk(&values, 3).expect("GPU topk");
-        assert_eq!(idx.len(), 3);
-        assert_eq!(vals.len(), 3);
-        assert!(vals.iter().all(|v| v.is_finite()), "值有限");
-        assert!(idx.iter().all(|&i| i < values.len()), "索引不越界");
+        assert_eq!(vals, vec![1.0, 2.0, 3.0], "最小三个升序");
+        assert_eq!(idx, vec![1, 5, 3], "索引与值配对");
     }
 
-    /// k 超过 n：截断到 n（结构契约）
+    /// CPU 基准对拍（随机 600 元素跨多 workgroup，含重复值）
+    #[test]
+    fn topk_matches_cpu_baseline() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        // 确定性伪随机（LCG），值域 0..1000 有重复
+        let mut seed = 0x2F6E2B1u64;
+        let values: Vec<f32> = (0..600)
+            .map(|_| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                ((seed >> 33) % 1000) as f32
+            })
+            .collect();
+        let k = 8;
+        let (gpu_idx, gpu_vals) = ctx.topk(&values, k).expect("GPU topk");
+        // CPU 基准：值-索引对排序取前 k
+        let mut cpu: Vec<(f32, usize)> =
+            values.iter().cloned().enumerate().map(|(i, v)| (v, i)).collect();
+        cpu.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        cpu.truncate(k);
+        let cpu_vals: Vec<f32> = cpu.iter().map(|(v, _)| *v).collect();
+        let cpu_idx: Vec<usize> = cpu.iter().map(|(_, i)| *i).collect();
+        assert_eq!(gpu_vals, cpu_vals, "值序列与 CPU 一致");
+        assert_eq!(gpu_idx, cpu_idx, "索引序列与 CPU 一致（含重复值 tie-break）");
+    }
+
+    /// k 超过 n：截断到 n（精确断言）
     #[test]
     fn topk_k_exceeds_n_clamps() {
         let ctx = GpuContext::new().expect("Vulkan 设备");
         let values: Vec<f32> = vec![4.0, 2.0, 6.0];
         let (idx, vals) = ctx.topk(&values, 10).expect("k>n");
-        assert_eq!(idx.len(), 3, "k 截断到 n=3");
-        assert_eq!(vals.len(), 3);
-        assert!(idx.iter().all(|&i| i < values.len()));
+        assert_eq!(vals, vec![2.0, 4.0, 6.0], "全量升序");
+        assert_eq!(idx, vec![1, 0, 2]);
     }
 
-    /// 多 workgroup（n > 256）路径不 panic 且结构有效
+    /// 多 workgroup 合并：600 元素（3 WG）精确最小 5 个
     #[test]
-    fn topk_multi_workgroup_no_panic() {
+    fn topk_multi_workgroup_merge_exact() {
         let ctx = GpuContext::new().expect("Vulkan 设备");
         let values: Vec<f32> = (0..600).map(|i| (i * 7 % 1000) as f32).rev().collect();
         let (idx, vals) = ctx.topk(&values, 5).expect("600 元素跨 WG");
-        assert_eq!(idx.len(), 5);
-        assert!(vals.iter().all(|v| v.is_finite()));
-        assert!(idx.iter().all(|&i| i < values.len()));
+        // values[j] = ((599-j)*7)%1000：最小 5 值 0,1,2,3,4（7k 模 1000 的环绕）
+        assert_eq!(vals, vec![0.0, 1.0, 2.0, 3.0, 4.0]);
+        // 值 v=7k mod 1000 的位置 j 满足 (599-j)*7 ≡ v (mod 1000)
+        let expect_idx: Vec<usize> = [0usize, 1, 2, 3, 4]
+            .iter()
+            .map(|&v| 599 - ((v * 143) % 1000)) // 7⁻¹ mod 1000 = 143
+            .collect();
+        assert_eq!(idx, expect_idx);
+    }
+
+    /// 256 倍数边界：n=512 恰 2 WG（原 bug 在此下载 3k 垃圾槽）
+    #[test]
+    fn topk_exact_256_multiple_boundary() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let values: Vec<f32> = (0..512).map(|i| (i * 31 % 997) as f32).collect();
+        let (idx, vals) = ctx.topk(&values, 6).expect("512 恰 2 WG");
+        let mut cpu: Vec<(f32, usize)> =
+            values.iter().cloned().enumerate().map(|(i, v)| (v, i)).collect();
+        cpu.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        cpu.truncate(6);
+        assert_eq!(vals, cpu.iter().map(|(v, _)| *v).collect::<Vec<_>>());
+        assert_eq!(idx, cpu.iter().map(|(_, i)| *i).collect::<Vec<_>>());
+    }
+
+    /// 负数与重复值：全 -1 时任意 3 个（值全同，索引升序 tie-break）
+    #[test]
+    fn topk_negatives_and_all_equal() {
+        let ctx = GpuContext::new().expect("Vulkan 设备");
+        let values: Vec<f32> = vec![-5.0, -1.0, -9.0, -1.0, -3.0, -1.0];
+        let (idx, vals) = ctx.topk(&values, 3).expect("负数域");
+        assert_eq!(vals, vec![-9.0, -5.0, -3.0]);
+        assert_eq!(idx, vec![2, 0, 4]);
+        // 全等值：返回任意 3 个索引，值必须全等
+        let same = vec![7.0f32; 300];
+        let (idx2, vals2) = ctx.topk(&same, 3).expect("全等");
+        assert!(vals2.iter().all(|&v| v == 7.0));
+        assert!(idx2.iter().all(|&i| i < 300));
     }
 }
