@@ -1697,7 +1697,7 @@ engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rl
 - open_memory 现创建 optimal_shard_count() 个并发写入 shard；append_batch 内存模式跳过 ZoneMap 更新（update_region_meta_batch 优化，封存时统一重建）——region_manager_ops 断言适配。
 - http_session ID 格式自始至终 mcp-(4B)+32hex+3 分隔=39B。
 
-**环境疑点登记（WSL）**：Ubuntu-22.04 VM 一小时内 4 次重启（last reboot 实锤 02:17/02:25/02:26），/tmp 反复清空导致测试内冷构建 350-370s 超预算、run 目录被毁。wsl 测试列为环境依赖型，本机不追修；自撞修复独立成立。
+**环境疑点登记（WSL，09-17 上午已定位修复，撤销"不追修"）**：标记实验实锤两个独立机制——①WSL 末次会话退出后 distro 用户态终止重启（VM 不死、/proc/uptime 连续），引导清 /tmp；②bash -lc 下后台进程 $! 恒空且会话退出时初始化中的后台进程被杀（连重定向日志都不落盘）。修复：target/run 目录迁 /root；setsid+sleep4 启动；测试开头 pkill -9 全清残留。回归 2/3（election/killed_leader 过），restart 测试剩余 Raft 链路时序疑点挂下轮。
 
 **回归绿**：p0_core 111、protocol 55 文件全绿、tokenizer 四件（lib69/boundary31/tests18/proptest23）、region_manager_ops 8、row_codec 28、hash 13、http_session 12、zset 91、zone_map 62。
 
@@ -1830,3 +1830,24 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - pks-sql-compat 门：裸 `--lib` 仅 3 测试 → `--features sql-compat` 121 面。
 - pks-pgwire：47 测试此前**完全不在夜巡矩阵**，新增门（`--features pg-wire`）。
 - 与 §11.56 crypto 门合计三例，规律固化：**feature 门控 crate 的夜巡门必须显式带 feature，逐 crate 过一遍 Cargo.toml default=[] 清单是唯一可靠口径**。
+
+### §11.58 全 crate 弱项循环第二轮（2026-09-17 深夜，用户授权全自主）：七 crate +19，语义契约固化 2 处
+
+> §11.53/§11.54 五缺口清零后，按行/测试比扫描全仓 crate 弱项，逐 crate 循环补测。
+> 本轮 +19（matview +4 / loom +3 / spatial +2 / obs +2 / protocol +2 / common +1 / gpu +5），
+> 另前轮 +24（distributed shard_ops +6 / vector search_adaptive_helpers +12 / vamana graph_helpers +6）。
+
+- **matview materialized_view.rs（+4，32 全绿）**：Filter 视图端到端（helpers 有单测但 Manager 全链路零覆盖——B109 四象限中 (false,true)/(true,false) 两分支端到端补齐）、AggFn::Avg 端到端（含 Delete 后 avg 联动）、聚合空态 count=0 无 avg 键（除零防御）、同名重建语义（HashMap insert 覆盖 + observer 泄漏面挂账：旧 observer_id 被覆盖无法注销，见 test 注释）。
+- **loom-models raft_replication.rs（+3，21 全绿）**：advance_commit_index 拒绝分支矩阵（stale/等值/合法向前/旧 term 高位四场景——figure8 原测只盖 term 拒绝面）、update_match_index 拒绝分支（ni≤last 不动 + 低位 last 不回退 max 语义）、ack 推进 max 语义（低 mi 不拖回高 ni）。首版误写成共享状态跨线程顺序敏感断言（std 冒烟档必 flaky），改独立实例方法语义测试——loom 档方法语义与并发枚举互补。
+- **spatial rtree/search.rs（+2，57 全绿）**：count_alive 删后递减 + **墓碑语义契约固化**——delete 对任意 rowid（含从未存在）首次均 true 且 count 递减（R-Tree O(1) 惰性删除设计权衡，非 bug），重复删才 false；空树零计数。
+- **obs monitoring/metrics.rs（+2，120 全绿）**：health_status 阈值矩阵（零流量 Healthy / 错误率>5% Critical / 恰 5% 边界内 / 平均延迟>1s Warning——三档判定线此前零测试）、cache_hit_rate 口径（3h1m=0.75，无流量 0.0）。
+- **protocol rate_limiter.rs（+2，15 全绿）**：set_runtime_params 热调（effective_config 反映覆盖值 + check 按新上限 3 计数）、cache_stats 与 client_count 一致性。
+- **common entity/extended_types.rs（+1，entity 190 全绿）**：time_str_to_us 四解析形态矩阵（24h 带秒/带微秒/不带秒、12h AM/PM 两形态、12AM=零点 12PM=正午、trim 容错、24:00 与 60 分脏值 None、日期串不落时间通道）——该函数为 storage 写路径与 read_csv 时间提升共用边界，此前零测试。教训：12h 制换算脑算两错（13:23=48180s 非 48060/48225），实现正确测试错，数值断言必须逐步列竖式。
+- **gpu gpu_threshold_rl.rs（+5，7 全绿，纯逻辑无设备）**：ucb_score 未探索 MAX/公式精确值、avg_reward 零 pulls 防除零、reward 归一化 clamp 三档（100k 上限/负值/50k 半值）、best_threshold 平局语义（Iterator::max_by 平局取最后元素——全零 pulls 得 256 非首个候选，Rust 标准库语义固化）、三操作候选阈值表（SM2 16-256/SM3 64-1024/SM9 8-128 文档口径锁）。
+
+**未动**：同事 WIP 文件（fulltext tokenizer 三件、graph_rag engine、spatial persist.rs、benches/tasks.json 等 git status 脏文件）零接触。
+**下轮候选**：datafusion migration_tasks.rs（1580 行 7 测）/read_csv_table_fn.rs（3299 行 6 测，多数设备绑定）、gpu pipelined_distance.rs（423 行 3 测）、buffer_ops.rs（510 行 1 测）。
+
+**§11.58 续（同夜）**：gpu +8 / datafusion +3 且修 1 源码缺陷，两 crate 回归绿。
+- gpu pipelined_distance.rs（+3，真 Vulkan 设备，98 全绿）：L2 数值 CPU 对拍（10 向量含零距离锚点）、多 chunk 双缓冲拼接（chunk=3×10 向量跨 4 chunk）、尾部不完整向量截断语义（data.len()%dim≠0 丢弃孤儿元素）。教训：pipelined_distance 测试在 `gpu` feature 门后，裸 `--lib` 0 tests——§11.56/§11.57 feature 门规律第四例。
+- datafusion migration_scheduler.rs（+3，132 全绿）：N-M/S 范围步进、weekday 周日=0 语义（含越界 7 拒绝）、五字段合取。**🔴 源码修复 1 处**：`match_field` 注释声称支持 `N-M/S` 步进但 range 分支实现缺失（"0-30/15" 解析为 range end "20/5" 报错）——补 split_once('/') 步进支持；反向范围 "50-10" 原静默空集（永不匹配的哑规则）改显式 Err。两处陷阱实录：chrono 老版本无 `Utc.with_ymd_and_hms`（改 ISO 串 parse）；断言消息里写 `{0,15,30}` 被 rust format 当占位符（invalid format string）——测试消息禁用裸花括号集合字面量。
