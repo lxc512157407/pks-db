@@ -2225,3 +2225,18 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **验证口径**：pks-vector 属性 16/16 绿（vector-search 门）；pks-pgwire 全量 61/61 绿（pg-wire 门，既有 50 零回归）；fuzz target `cargo +nightly check` 过。fuzz 运行冒烟未完成——sanitizer 编译峰值 ~29GB 与同事双 cargo 并发把 free 压到 5.7GB，按 Cargo 双门纪律④主动杀自己的让位；夜巡首跑自动补全（corpus 目录空，180s 预算内纯编译+短跑）。
 
 **教训**：①proptest! 的 fn 形态要求每测试至少一个 `in` 策略参数，无参测试须加 `_ in 0u8..1` 哑参或移出宏块；②量化属性测试的界断言先读模块头契约注释（"误差 (max-min)/256"）再定容差公式，凭直觉写 (max-min)/256 会因 decode 的 range/255 量化级+浮点累积差一步而误判；③**属性测试先跑再收**：pq 属性 5 首版 dim=2 被 clamp 出 0 成功反例（minimal failing input 直接指明 PqConfig clamp 语义），这正是属性测试的价值。
+
+### §11.73 批 16：集成档 distributed 域——follower/2PC CommitLog/PalfWal（2026-09-18 凌晨夜档）
+
+> 夜间自主档（用户 10:00 接手）。Phase 0 先收口 6 笔提交（批12~15 + R7~R13 + 批9~11 尾巴，~95 文件 +8300 行，逐文件 diff 定性 susp=0/dels≤1 验纯后提交；bitcask/datafusion/executor/pgwire/fuzz 同事活跃 WIP 全让行，mod 接线未提本体的断裂上笔 e605cbe9 已补交修复 2da4d837）。Phase 1 重扫真空：gen_file_test_matrix.py 全仓 341 零测文件 → 过滤 mod.rs/同事域/太碎件后 204 候选。
+
+**假象核验（3 个大靶点剔除）**：runtime/builder.rs(446行) + background.rs(300行)——runtime/tests.rs 28 测试已覆盖 build panic 路径（CR-2026-09-08 上线条件① should_panic）/start_background_tasks 启动；election.rs(389行)——4 个外部 tests 配套（reconciliation/three_node/two_node/wal_divergence）；shard_split/executor.rs(241行)——tests.rs 372/416 行 executor_split/merge_preserves_all_data 全链覆盖。
+
+**真缺口三件（+22 测试）**：
+- **replication/follower.rs（+5，326 行首覆盖）**：handle_append_entries 全路径——过时 term 拒绝（resp.term 回传本地 term）/term 推进转 Follower+current_term 更新/空心跳（prev_log_index=0 空日志匹配）/批量 entries 写入+leader_commit 推进 commit_index；check_prev_log_match 纯函数矩阵（规则1 prev=0 true/规则2 ≤commit true/内存模式规则3 <next true、≥next 空洞 false）。教训：①心跳测试首版 prev_log_index=1 撞空日志 next=1 空洞拒绝——prev=0 才是合法心跳锚；②StorageBackend mock 手写第三次翻车（update 签名 4 参 HashMap），改用 TestStorage 一行构造（台账 §11.55 教训再现：别手写 20+ 方法 mock）。
+- **two_phase/types.rs（+9，CommitLog 崩溃恢复语义首覆盖）**：in-doubt 判定（Prepare 无 Decision）/truncate 定向清理不误伤/truncate 不存在事务 noop/畸形行容错 6 类（GARBAGE/字段不足/非法 shard id/非法决策词——Follower 崩溃恢复损坏日志场景）/多 shard Prepare+单 Decision 覆盖语义/LogEntry 编解码往返+6 类畸形拒绝/open 父目录自建。
+- **shared_wal/palf.rs（+8，Phase 3 骨架首覆盖）**：纯内存模式全链——LSN 从 1 单调分配+**LSN 重分配后 checksum 重算验证**（verify_checksum 读回锚，🔴 双重分配修复的回归锁）/非 Leader 拒写+set_leader 切换恢复/truncate_point 单调不回退（max 语义）/read_from 尊重截断点/read_last 尾部语义（n 超量全量/空日志）/leader_addr 往返/PalfLogEntry 构造字段。
+
+**回归**：replication 域 27/27、two_phase/palf 模块 17/17、**pks-distributed lib 320/320 全绿**（6.97s，test-threads=2）。内存全程 32-34GB 稳定。
+
+**方法教训**：①AckLevel 无 Leader 变体（实为 LeaderOnly）——写断言前先 grep enum 定义；②AppendEntriesRequest 无 Default derive——结构体字面量必须全字段展开；③集成档构造面复用清单扩充：TestStorage(make coordinator)/InMemoryRpc+build_test_env(shard_split)/PassthroughTransport(runtime)。
