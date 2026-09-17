@@ -27,7 +27,8 @@ pub fn jwks_key_count() -> usize {
     JWKS.read().len()
 }
 
-fn select_key(kid: Option<&str>) -> Option<JwksKey> {
+/// 按 kid 选验签密钥（auth.rs 兄弟模块用；不 pub 到模块外，密钥细节不出 jwt_oauth）。
+pub(super) fn select_key(kid: Option<&str>) -> Option<JwksKey> {
     let keys = JWKS.read();
     match kid {
         // token 带 kid：精确匹配；不带 kid：单密钥部署才可定位。

@@ -38,3 +38,5 @@ mod tests;
 mod codec_roundtrip_tests;
 #[cfg(test)]
 mod codec_proptests;
+#[cfg(test)]
+mod compress_deep_tests;

@@ -917,3 +917,58 @@ mod routing_tests {
         assert!(matches!(err, crate::error::PksError::Internal(_)), "应为 Internal，实际 {:?}", err);
     }
 }
+
+// ═══════════════════════════════════════════════════════════════
+// Plan41 R9 补测：读路由判定矩阵（should_read_locally 三态 / 
+// should_read_table_locally 三级先决 / read_redirect_target 自机兜底）
+// ═══════════════════════════════════════════════════════════════
+
+mod read_routing_tests {
+    use super::*;
+
+    /// should_read_locally：单节点（无 decider + 非 stateless）→ 本地读。
+    #[test]
+    fn read_locally_single_node_true() {
+        let backend = RemoteShardBackend::single_node(Arc::new(MockStorage::new()));
+        assert!(backend.should_read_locally(), "单节点无 decider → 本地读");
+        assert!(
+            backend.should_read_table_locally("any_table", 1),
+            "单节点表级判定同样本地读"
+        );
+    }
+
+    /// stateless_mode 强制远程读（一级先决，压过一切）：
+    /// 即使本机是 Leader 认知上的目标也不本地读（local 是 EmptyStorageBackend）。
+    #[test]
+    fn read_locally_stateless_forced_remote() {
+        let backend =
+            RemoteShardBackend::single_node(Arc::new(MockStorage::new())).with_stateless_mode(true);
+        assert!(!backend.should_read_locally(), "stateless → 强制远程");
+        assert!(
+            !backend.should_read_table_locally("any_table", 1),
+            "stateless 表级判定同样强制远程（一级先决压过 is_target_leader）"
+        );
+    }
+
+    /// 内部表（__ 前缀）每节点本地表：should_read_table_locally 短路 true。
+    #[test]
+    fn read_table_locally_internal_table_short_circuit() {
+        let backend = RemoteShardBackend::single_node(Arc::new(MockStorage::new()));
+        assert!(
+            backend.should_read_table_locally("__audit_log", 1),
+            "__ 前缀内部表恒本地读（P13/P24：不参与 lease 转发）"
+        );
+    }
+
+    /// read_redirect_target：目标解析为本机时返回 None（自机兜底——
+    /// 调用方应退回本地读而非自转发形成环）。
+    #[test]
+    fn read_redirect_target_self_is_none() {
+        // 单节点：route_target 解析为本机 → None
+        let backend = RemoteShardBackend::single_node(Arc::new(MockStorage::new()));
+        assert!(
+            backend.read_redirect_target("t", 1).is_none(),
+            "目标=本机 → None（防自转发环）"
+        );
+    }
+}

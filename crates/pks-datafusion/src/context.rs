@@ -1008,7 +1008,11 @@ impl PksSessionContext {
 /// 返回的 map 键名与 datafusion-table-providers 约定一致：
 /// `host` / `user` / `pass` / `db` / `port`（PG 用 `port`，MySQL 用 `tcp_port`）。
 /// 同时写入 `tcp_port` 以兼容 MySQL 连接池。
-#[cfg(feature = "external-tables")]
+// 门放宽为 datafusion-integration（默认启用）：本函数是纯字符串解析、零
+// table-providers 依赖，仅消费方在 external-tables 门下——门过宽曾使解析/
+// 脱敏契约测试被 external-tables 编译断连坐（table-providers 0.13 钉 DF54）。
+#[cfg(feature = "datafusion-integration")]
+#[allow(dead_code)]
 fn parse_conn_str_params(
     conn_str: &str,
 ) -> std::collections::HashMap<String, secrecy::SecretString> {
@@ -1074,7 +1078,7 @@ fn parse_conn_str_params(
 // cfg 门与被测函数对齐：parse_conn_str_params 在 external-tables 门后，
 // 单测也须同门（原 datafusion-integration 门导致 lib test 在该组合下编译炸，
 // E0432 unresolved import——pre-existing，随 2026-09-07 sweep 回归一起修）。
-#[cfg(all(test, feature = "external-tables"))]
+#[cfg(all(test, feature = "datafusion-integration"))]
 mod conn_str_tests {
     use super::parse_conn_str_params;
     use secrecy::ExposeSecret;
@@ -1123,7 +1127,10 @@ struct LocalizationState {
 ///
 /// 部分数据库驱动在连接失败的错误消息中会回显连接串（含密码），
 /// 此函数把 `user:password@` 段替换为 `user:***@`。
-#[cfg(feature = "external-tables")] // 仅 external-tables 连接测试路径消费
+// 门放宽为 datafusion-integration：纯字符串脱敏函数零 external 依赖（理由同
+// parse_conn_str_params）——安全契约（密码不出现在 API 错误消息）须默认面可测。
+#[cfg(feature = "datafusion-integration")]
+#[allow(dead_code)]
 fn mask_error(msg: &str) -> String {
     if !msg.contains("://") {
         return msg.to_string();
@@ -1523,5 +1530,47 @@ mod context_foreign_meta_tests {
     fn session_context_available() {
         let c = ctx();
         let _ = c.session_context();
+    }
+}
+
+/// Plan41 R10：mask_error 密码脱敏安全语义（external-tables 门与被测函数对齐）。
+/// 驱动回显连接串（含明文密码）时必须替换为 ***——防密码外泄到 API 响应。
+/// （R13 门放宽：函数为纯字符串零依赖，门从 external-tables 收窄到
+/// datafusion-integration，摆脱该 feature 的依赖冲突连坐——默认面即可跑。）
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod mask_error_tests {
+    use super::mask_error;
+
+    /// 标准 scheme://user:password@host 形态：密码段替换 ***。
+    #[test]
+    fn masks_password_in_conn_str() {
+        let msg = "PostgreSQL connection failed: postgres://admin:s3cret@db.host:5432/erp";
+        let masked = mask_error(msg);
+        assert!(
+            !masked.contains("s3cret"),
+            "明文密码不得外泄: {masked}"
+        );
+        assert!(masked.contains("admin:***@"), "密码段替换为 ***: {masked}");
+    }
+
+    /// 无连接串消息原样透传（不含 :// 时零处理）。
+    #[test]
+    fn plain_message_passthrough() {
+        assert_eq!(mask_error("io error: disk full"), "io error: disk full");
+    }
+
+    /// 连接串无密码（user@host）：冒号不存在，不替换不 panic。
+    #[test]
+    fn no_password_unchanged() {
+        let msg = "failed: mysql://root@10.0.0.1:3306/logs";
+        assert_eq!(mask_error(msg), msg, "无 user:pass 段保持原样");
+    }
+
+    /// 非 ASCII 密码同样脱敏（字节区间替换，UTF-8 安全）。
+    #[test]
+    fn non_ascii_password_masked() {
+        let msg = "err: postgres://u:密码明文@h/db";
+        let masked = mask_error(msg);
+        assert!(!masked.contains("密码明文"), "非 ASCII 密码同样脱敏");
     }
 }

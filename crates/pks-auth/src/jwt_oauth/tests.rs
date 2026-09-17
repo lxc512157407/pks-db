@@ -3,11 +3,17 @@
 use super::*;
 use crate::user_registry::{RegistryData, UserEntry};
 use serde_json::json;
+use std::sync::{Mutex, MutexGuard};
+
+/// 本模块测试共享进程级全局单例（JWKS / audience / 映射注册表 / 用户目录），
+/// 并行跑会互相污染（如清空密钥的 fail-closed 用例撞上灌密钥的 setup）。
+/// 经此锁串行：guard 挂在测试栈上，测试结束自动释放。
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// RS256 test key pair（一次性生成的测试向量，仅供单测；生产密钥走
 /// set_jwks_keys 注入）。
-const TEST_PRIV_PEM: &str = include_str!("jwt_test_rsa_private.pem");
-const TEST_PUB_PEM: &str = include_str!("jwt_test_rsa_public.pem");
+const TEST_PRIV_PEM: &str = include_str!("../jwt_test_rsa_private.pem");
+const TEST_PUB_PEM: &str = include_str!("../jwt_test_rsa_public.pem");
 
 fn admin_ctx<T>(f: impl FnOnce() -> T) -> T {
     crate::principal_context::scope_with_auth_sync(
@@ -44,7 +50,9 @@ fn make_token(claims: serde_json::Value, kid: Option<&str>) -> String {
     jsonwebtoken::encode(&header, &claims, &enc).unwrap()
 }
 
-fn setup() {
+/// 初始化测试环境并返回锁 guard（挂在测试栈上，测试结束自动释放，串行化本模块全部测试）。
+fn setup() -> MutexGuard<'static, ()> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     set_jwks_keys(vec![JwksKey {
         kid: Some("k1".into()),
         pem: TEST_PUB_PEM.into(),
@@ -60,6 +68,7 @@ fn setup() {
         kid: "k1".into(),
     });
     seed_directory("alice", "acme-dir"); // 目录租户 ≠ 映射租户——映射覆盖
+    guard
 }
 
 fn now_claims() -> serde_json::Value {
@@ -74,7 +83,7 @@ fn now_claims() -> serde_json::Value {
 
 #[test]
 fn valid_token_maps_to_local_principal_with_local_roles_only() {
-    setup();
+    let _guard = setup();
     let p = authenticate_bearer(&make_token(now_claims(), Some("k1"))).expect("should auth");
     assert_eq!(p.id, "alice");
     // 租户以映射表为准（覆盖目录默认值 acme-dir）
@@ -85,7 +94,7 @@ fn valid_token_maps_to_local_principal_with_local_roles_only() {
 
 #[test]
 fn alg_none_downgrade_rejected() {
-    setup();
+    let _guard = setup();
     // alg=none 手工拼 token（header.payload.空签名）
     use base64::Engine as _;
     let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
@@ -100,7 +109,7 @@ fn alg_none_downgrade_rejected() {
 
 #[test]
 fn expired_token_rejected() {
-    setup();
+    let _guard = setup();
     let old = json!({
         "iss": "https://idp.example", "sub": "user-42",
         "aud": ["pks-db-test"], "exp": 1_000_000_000, "nbf": 900_000_000
@@ -113,7 +122,7 @@ fn expired_token_rejected() {
 
 #[test]
 fn audience_mismatch_rejected() {
-    setup();
+    let _guard = setup();
     let wrong_aud = json!({
         "iss": "https://idp.example", "sub": "user-42",
         "aud": ["other-service"], "exp": chrono::Utc::now().timestamp() + 300
@@ -126,7 +135,7 @@ fn audience_mismatch_rejected() {
 
 #[test]
 fn unmapped_subject_rejected_and_cross_tenant_tenant_isolated_by_mapping() {
-    setup();
+    let _guard = setup();
     // 未注册 subject：同一 IdP 下别的人
     let stranger = json!({
         "iss": "https://idp.example", "sub": "intruder",
@@ -140,7 +149,7 @@ fn unmapped_subject_rejected_and_cross_tenant_tenant_isolated_by_mapping() {
 
 #[test]
 fn revoked_mapping_rejects_fresh_valid_token() {
-    setup();
+    let _guard = setup();
     global_map_registry().revoke("https://idp.example", "user-42");
     assert!(matches!(
         authenticate_bearer(&make_token(now_claims(), Some("k1"))),
@@ -150,7 +159,7 @@ fn revoked_mapping_rejects_fresh_valid_token() {
 
 #[test]
 fn wrong_kid_rejected() {
-    setup();
+    let _guard = setup();
     assert!(matches!(
         authenticate_bearer(&make_token(now_claims(), Some("rogue-kid"))),
         Err(JwtAuthError::InvalidToken)
@@ -159,6 +168,7 @@ fn wrong_kid_rejected() {
 
 #[test]
 fn no_keys_configured_fails_closed() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     set_jwks_keys(vec![]);
     assert!(matches!(
         authenticate_bearer(&make_token(now_claims(), None)),

@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 /// 外部身份映射系统表名（双下划线前缀 = 内部表）。
 pub const SYS_IDENTITY_MAP: &str = "__pks_identity_map";
 
-pub use auth::{JwtAuthError, TrustedClaims, authenticate_bearer, set_expected_audience};
+pub use auth::{JwtAuthError, authenticate_bearer, set_expected_audience};
 pub use identity_map::{
     IdentityMapEntry, IdentityMapRegistry, ensure_identity_map_table, global_map_registry,
     identity_map_entity_def, revoke_identity, upsert_identity_mapping,

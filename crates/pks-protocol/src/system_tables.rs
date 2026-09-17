@@ -64,10 +64,15 @@ pub const SYSTEM_TABLES: &[&str] = &[
     // plan38 S2：link 属性表（identity_group.rs EAV：validity 时间窗 +
     // 业务键透传）。超管 DML 面，协议面不可直访。
     "__pks_identity_attrs",
-    // datafusion 迁移域两系统表（migration_tasks.rs / migration_scheduler.rs
+    // datafusion 迁移域三系统表（migration_tasks.rs / migration_scheduler.rs
     // 的内部 ensure 路径建表）：任务与调度元数据，B9 精确表名放行。
+    // __migration_versions 于 2026-09-17 R6 补登记：rollback_version →
+    // create_version → ensure_versions_table 的 ensure 建表路径此前被用户
+    // 表名校验拒绝（ValidationError: system-reserved prefix）——版本回滚
+    // 功能生产不可用（表已存在时可绕过），属白名单遗漏而非设计豁免。
     "__migration_tasks",
     "__migration_schedules",
+    "__migration_versions",
     // plan31 2.1：用户目录三系统表（src/auth/user_registry.rs）。进白名单 =
     // 双重效果：storage 层放行建表 + 协议层 validate 拒绝一切外部 DSQP 访问
     // （含 Select）——key_hash（SM3/argon2 PHC）结构性不可读，管理面走内部

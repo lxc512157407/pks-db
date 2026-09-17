@@ -693,10 +693,10 @@ mod storage_trait_default_impl_tests {
             &self,
             _table: &str,
             _key: i64,
-        ) -> crate::error::PksResult<Option<Arc<Vec<u8>>>> {
+        ) -> crate::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
             Ok(None)
         }
-        fn get(&self, _table: &str, _key: i64) -> crate::error::PksResult<Option<Arc<Row>>> {
+        fn get(&self, _table: &str, _key: i64) -> crate::error::PksResult<Option<std::sync::Arc<Row>>> {
             Ok(None)
         }
         fn update_binary(
@@ -798,5 +798,213 @@ mod storage_trait_default_impl_tests {
         let _ = txn; // Transaction 字段形态由 transaction 域测试覆盖
         assert!(b.commit("txn_1").is_ok());
         assert!(b.rollback("txn_2").is_ok());
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// R5 全量批（plan41-coverage-closure，2026-09-17）：默认委托垫片转发矩阵——
+// replace→insert / insert_with_txn→insert / insert_many→逐条 / update 族→
+// update_binary/update / update_atomic_with_txn→update_atomic / replace_many→
+// 逐条 / delete→delete_binary / 表配置 setter 垫片。RecordingBackend 记录
+// 每次转发的落点方法与参数，锁"垫片转发到正确终点"契约。
+// ═══════════════════════════════════════════════════════════════════════
+#[cfg(test)]
+mod storage_trait_delegation_matrix_tests {
+    use super::*;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    /// 记录型最小后端：把每次"终点方法"调用记为字符串事件
+    struct RecordingBackend {
+        log: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl RecordingBackend {
+        fn new() -> Self {
+            Self { log: std::sync::Mutex::new(Vec::new()) }
+        }
+        fn events(&self) -> Vec<String> {
+            self.log.lock().unwrap().clone()
+        }
+    }
+
+    impl StorageBackend for RecordingBackend {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn open(&self, _p: &std::path::Path) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn create_table(&self, _e: &EntityDef) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn drop_table(&self, _t: &str) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn insert_binary(&self, _t: &str, key: i64, _v: &[CompactValue]) -> crate::error::PksResult<()> {
+            self.log.lock().unwrap().push(format!("insert_binary:{key}"));
+            Ok(())
+        }
+        fn get_raw(&self, _t: &str, _k: i64) -> crate::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
+            Ok(None)
+        }
+        fn get(&self, _t: &str, _k: i64) -> crate::error::PksResult<Option<std::sync::Arc<Row>>> {
+            Ok(None)
+        }
+        fn update_binary(&self, _t: &str, key: i64, _u: &[CompactValue]) -> crate::error::PksResult<()> {
+            self.log.lock().unwrap().push(format!("update_binary:{key}"));
+            Ok(())
+        }
+        fn update(&self, _t: &str, key: i64, _v: HashMap<String, serde_json::Value>) -> crate::error::PksResult<()> {
+            self.log.lock().unwrap().push(format!("update:{key}"));
+            Ok(())
+        }
+        fn update_atomic(&self, _t: &str, key: i64, _d: &HashMap<String, serde_json::Value>) -> crate::error::PksResult<()> {
+            self.log.lock().unwrap().push(format!("update_atomic:{key}"));
+            Ok(())
+        }
+        fn delete_binary(&self, _t: &str, key: i64) -> crate::error::PksResult<()> {
+            self.log.lock().unwrap().push(format!("delete_binary:{key}"));
+            Ok(())
+        }
+        fn scan(&self, _t: &str) -> crate::error::PksResult<Vec<Row>> {
+            Ok(Vec::new())
+        }
+        fn scan_raw(&self, _t: &str) -> crate::error::PksResult<Vec<(i64, Vec<u8>)>> {
+            Ok(Vec::new())
+        }
+        fn scan_projected(&self, _t: &str, _f: &[String]) -> crate::error::PksResult<Vec<Row>> {
+            Ok(Vec::new())
+        }
+        fn scan_range(&self, _t: &str, _s: i64, _e: i64) -> crate::error::PksResult<Vec<Row>> {
+            Ok(Vec::new())
+        }
+        fn scan_filtered(
+            &self,
+            _t: &str,
+            _f: &std::collections::HashMap<String, serde_json::Value>,
+        ) -> crate::error::PksResult<Vec<Row>> {
+            Ok(Vec::new())
+        }
+        fn count(&self, _t: &str) -> crate::error::PksResult<u64> {
+            Ok(0)
+        }
+        fn flush(&self) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn begin(&self, id: &str) -> crate::error::PksResult<Transaction> {
+            Ok(Transaction {
+                txn_id: id.into(),
+                status: crate::backend_utils::TransactionStatus::Active,
+                snapshot: HashMap::new(),
+                begin_ts: 0,
+                commit_ts: None,
+            })
+        }
+        fn commit(&self, _id: &str) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn rollback(&self, _id: &str) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+    }
+
+    fn row_pair(key: i64) -> (i64, HashMap<String, serde_json::Value>) {
+        (
+            key,
+            HashMap::from([("id".to_string(), serde_json::json!(key))]),
+        )
+    }
+
+    #[test]
+    fn replace_binary_delegates_to_insert_binary() {
+        let b = RecordingBackend::new();
+        b.replace_binary("t", 5, &[CompactValue::I64(5)]).unwrap();
+        assert_eq!(b.events(), vec!["insert_binary:5"], "replace→insert 垫片");
+    }
+
+    #[test]
+    fn insert_json_delegates_to_insert_binary() {
+        let b = RecordingBackend::new();
+        let (k, vals) = row_pair(7);
+        b.insert("t", k, vals).unwrap();
+        assert_eq!(b.events(), vec!["insert_binary:7"]);
+        // replace 同点
+        let (k2, vals2) = row_pair(8);
+        b.replace("t", k2, vals2).unwrap();
+        assert_eq!(b.events(), vec!["insert_binary:7", "insert_binary:8"]);
+    }
+
+    #[test]
+    fn with_txn_defaults_forward_without_txn() {
+        let b = RecordingBackend::new();
+        let (k, vals) = row_pair(1);
+        b.insert_with_txn("t", k, vals, Some("tx")).unwrap();
+        let (k2, vals2) = row_pair(2);
+        b.replace_with_txn("t", k2, vals2, None).unwrap();
+        b.update_with_txn("t", 3, HashMap::from([("a".to_string(), serde_json::json!(1))]), Some("tx")).unwrap();
+        b.update_atomic_with_txn("t", 4, &HashMap::new(), Some("tx")).unwrap();
+        b.delete_with_txn("t", 5, None).unwrap();
+        assert_eq!(
+            b.events(),
+            vec!["insert_binary:1", "insert_binary:2", "update:3", "update_atomic:4", "delete_binary:5"],
+            "with_txn 族垫片转发（txn 参数被垫片丢弃，归属语义由覆盖方提供）"
+        );
+    }
+
+    #[test]
+    fn insert_many_default_loops_insert_binary() {
+        let b = RecordingBackend::new();
+        let rows = vec![row_pair(1), row_pair(2), row_pair(3)];
+        b.insert_many("t", &rows).unwrap();
+        assert_eq!(b.events(), vec!["insert_binary:1", "insert_binary:2", "insert_binary:3"], "逐条垫片");
+    }
+
+    #[test]
+    fn update_many_default_loops_update_with_txn() {
+        let b = RecordingBackend::new();
+        let vals = HashMap::from([("v".to_string(), serde_json::json!(1))]);
+        b.update_many_with_txn("t", &[1, 2], &vals, None).unwrap();
+        assert_eq!(b.events(), vec!["update:1", "update:2"], "update_many 逐条垫片");
+    }
+
+    #[test]
+    fn replace_many_default_loops_replace() {
+        let b = RecordingBackend::new();
+        let rows = vec![row_pair(9), row_pair(10)];
+        b.replace_many("t", &rows).unwrap();
+        assert_eq!(b.events(), vec!["insert_binary:9", "insert_binary:10"]);
+    }
+
+    #[test]
+    fn delete_delegates_to_delete_binary() {
+        let b = RecordingBackend::new();
+        b.delete("t", 42).unwrap();
+        assert_eq!(b.events(), vec!["delete_binary:42"]);
+    }
+
+    #[test]
+    fn config_shim_setters_silent_ok() {
+        let b = RecordingBackend::new();
+        // 默认垫片：set 系 Ok 空操作、get 系返回安全默认
+        b.set_region_size(1024).unwrap();
+        b.set_gc_threshold(10).unwrap();
+        b.set_compression(true).unwrap();
+        b.set_flush_interval_ms(100).unwrap();
+        assert!(!b.get_encryption_enabled(), "默认无加密");
+        assert!(b.list_tables().unwrap().is_empty(), "默认空表清单");
+        assert!(b.table_has_field("t", "f") == false, "默认无字段");
+        assert!(!b.needs_two_phase(&[]).unwrap(), "默认单阶段提交");
+    }
+
+    #[test]
+    fn insert_many_binary_default_via_replace_binary_chain() {
+        // insert_many_binary 默认：转 (key, values) 逐条走 insert_binary
+        let b = RecordingBackend::new();
+        let vals = [CompactValue::I64(1)];
+        let rows = [(1i64, &vals[..])];
+        b.insert_many_binary("t", &rows).unwrap();
+        assert_eq!(b.events(), vec!["insert_binary:1"]);
     }
 }

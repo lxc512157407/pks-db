@@ -157,3 +157,63 @@ mod range_scan_tests {
         assert!(tables.contains(&"table_b".to_string()));
     }
 }
+
+mod row_codec_json_fallback_tests {
+    //! row_codec JSON 回退路径（deserialize_row_json）：B70 key 契约 +
+    //! H95 字段序确定性 + JSON 值类型映射。
+    use crate::bitcask_backend::serialize::row_codec::deserialize_row_json;
+    use pks_common::value::CompactValue;
+
+    /// 合法 JSON 行回退解码：key 提取 + 字段字母序 + 值类型映射。
+    #[test]
+    fn json_fallback_key_and_sorted_fields() {
+        // 故意乱序写（zeta 在前）——H95 要求解回字母序稳定
+        let json = br#"{"zeta":1,"key":42,"alpha":"a","flag":true,"ratio":2.5}"#;
+        let row = deserialize_row_json(json).expect("valid json row");
+        assert_eq!(row.key, 42, "key 字段提取为行主键");
+        assert_eq!(
+            row.field_names.as_slice(),
+            ["alpha", "flag", "key", "ratio", "zeta"],
+            "H95: 字段名字母序确定"
+        );
+        assert!(matches!(row.values[0], CompactValue::SmallStr(_) | CompactValue::String(_)), "JSON 字符串映射为字符串变体");
+        assert_eq!(row.values[1], CompactValue::Bool(true));
+        assert_eq!(row.values[3], CompactValue::F64(2.5));
+    }
+
+    /// B70：无 key 字段 → None（不静默用 0 造成 key 碰撞）。
+    #[test]
+    fn json_fallback_missing_key_is_none() {
+        let json = br#"{"a":1}"#;
+        assert!(deserialize_row_json(json).is_none(), "缺 key 字段必须拒绝");
+    }
+
+    /// B70：key 非数值（字符串）→ None。
+    #[test]
+    fn json_fallback_non_numeric_key_is_none() {
+        let json = br#"{"key":"not-a-number","a":1}"#;
+        assert!(deserialize_row_json(json).is_none(), "非数值 key 必须拒绝");
+    }
+
+    /// 非 JSON 字节 → None（最后防线不 panic）。
+    #[test]
+    fn json_fallback_non_json_bytes_is_none() {
+        assert!(deserialize_row_json(&[0xAB, 0xCD, 0xEF]).is_none());
+        assert!(deserialize_row_json(b"").is_none());
+    }
+
+    /// JSON 数组（非对象）→ None。
+    #[test]
+    fn json_fallback_array_is_none() {
+        assert!(deserialize_row_json(br#"[1,2,3]"#).is_none());
+    }
+
+    /// null 值字段 → CompactValue::Null（不丢行不丢列）。
+    #[test]
+    fn json_fallback_null_values_kept() {
+        let json = br#"{"key":7,"a":null,"b":1}"#;
+        let row = deserialize_row_json(json).expect("decode");
+        assert_eq!(row.values[0], CompactValue::Null);
+        assert_eq!(row.values[1], CompactValue::I64(1));
+    }
+}

@@ -889,4 +889,28 @@ mod tests {
         assert_eq!(st.row_count(SYS_ROLES), 0);
         delete_role_row(&st, "temp").unwrap(); // 幂等
     }
+
+    /// is_table_missing 判定矩阵（严匹配口径，与 mapping_engine 宽匹配刻意不同）：
+    /// 本副本要求 `"table " ∧ " not found"` 双条件，避免 "key not found" 等
+    /// 非缺表错误误判（mapping_engine 的单 `contains("not found")` 会判 true）。
+    #[test]
+    fn is_table_missing_strict_matrix() {
+        // 变体直判
+        assert!(is_table_missing(&PksError::TableNotFound("t".into())));
+        // StorageError 拍平口径
+        assert!(is_table_missing(&PksError::StorageError(
+            "namespace not found: x".into()
+        )));
+        assert!(is_table_missing(&PksError::StorageError("表 t 不存在".into())));
+        assert!(is_table_missing(&PksError::StorageError(
+            "table t not found".into()
+        )));
+        // 严匹配反例：单有 " not found" 无 "table " 前缀 → 不判缺表
+        assert!(!is_table_missing(&PksError::StorageError(
+            "key not found".into()
+        )));
+        // 非缺表错误
+        assert!(!is_table_missing(&PksError::StorageError("disk full".into())));
+        assert!(!is_table_missing(&PksError::ValidationError("v".into())));
+    }
 }

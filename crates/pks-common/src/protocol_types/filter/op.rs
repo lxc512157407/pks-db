@@ -55,3 +55,96 @@ pub const MAX_FILTER_DEPTH: usize = 32;
 
 /// PR4 修复：最大总条件数上限，防止宽而浅的过滤器导致内存/CPU 耗尽
 pub const MAX_TOTAL_CONDITIONS: usize = 10_000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── 防护常量契约（parser 与执行面共同依赖，漂移即安全事故）──
+
+    #[test]
+    fn max_filter_depth_pins_defense_line() {
+        // 防恶意深嵌套 JSON 的递归深度闸；下调会拒合法过滤器，
+        // 上调会放大栈溢出面。当前安全线钉死 32。
+        assert_eq!(MAX_FILTER_DEPTH, 32);
+    }
+
+    #[test]
+    fn max_total_conditions_pins_defense_line() {
+        // 防"宽而浅"过滤器 CPU/内存耗尽；PR4 修复的一部分。
+        assert_eq!(MAX_TOTAL_CONDITIONS, 10_000);
+    }
+
+    // ── FilterOp 基础语义 ───────────────────────────────────────
+
+    #[test]
+    fn filter_op_is_debug_and_clone() {
+        let ops = vec![
+            FilterOp::Eq(Value::String("a".into())),
+            FilterOp::Ne(Value::Null),
+            FilterOp::Gt(1.0),
+            FilterOp::Gte(2.0),
+            FilterOp::Lt(3.0),
+            FilterOp::Lte(4.0),
+            FilterOp::In(vec![Value::from(1)]),
+            FilterOp::Nin(vec![Value::from(2)]),
+            FilterOp::Like("%x%".into()),
+            FilterOp::NotLike("y%".into()),
+            FilterOp::IsNull(true),
+            FilterOp::Exists(false),
+            FilterOp::Regex("^a".into()),
+            FilterOp::Between(1.0, 2.0),
+            FilterOp::Contains("sub".into()),
+            FilterOp::Nor(vec![]),
+            FilterOp::Type("string".into()),
+            FilterOp::All(vec![]),
+            FilterOp::Size(3),
+            FilterOp::Not(vec![]),
+            FilterOp::Or(vec![]),
+            FilterOp::And(vec![]),
+            FilterOp::AllOf(vec![FilterOp::Gt(0.0), FilterOp::Lt(9.0)]),
+            FilterOp::Within(0.0, 0.0, 1.0, 1.0),
+            FilterOp::Intersects(0.0, 0.0, 1.0, 1.0),
+            FilterOp::Near(0.0, 0.0, 5),
+        ];
+        for op in ops {
+            // Debug 可格式化且 clone 后结构保留
+            let cloned = op.clone();
+            assert!(format!("{:?}", cloned).len() > 0);
+        }
+    }
+
+    #[test]
+    fn filter_op_nested_variants_hold_structure() {
+        // AllOf：同一字段多算子 AND（SLT commute 修复语义载体）
+        let all_of = FilterOp::AllOf(vec![FilterOp::Gte(36.0), FilterOp::Lt(48.0)]);
+        if let FilterOp::AllOf(inner) = &all_of {
+            assert_eq!(inner.len(), 2);
+        } else {
+            panic!("AllOf 结构破坏");
+        }
+
+        // 空间谓词四元组参数有序：(xmin, ymin, xmax, ymax)
+        if let FilterOp::Within(xmin, ymin, xmax, ymax) = FilterOp::Within(1.0, 2.0, 3.0, 4.0) {
+            assert_eq!((xmin, ymin, xmax, ymax), (1.0, 2.0, 3.0, 4.0));
+        } else {
+            panic!("Within 结构破坏");
+        }
+
+        // Near：(x, y, k)，k 为 usize
+        if let FilterOp::Near(x, y, k) = FilterOp::Near(5.0, 6.0, 10) {
+            assert_eq!((x, y, k), (5.0, 6.0, 10));
+        } else {
+            panic!("Near 结构破坏");
+        }
+    }
+
+    #[test]
+    fn filter_op_between_bounds_are_ordered_pair() {
+        if let FilterOp::Between(lo, hi) = FilterOp::Between(-2.5, 7.5) {
+            assert!(lo < hi, "Between 语义要求 lo < hi 由调用方保证");
+        } else {
+            panic!("Between 结构破坏");
+        }
+    }
+}

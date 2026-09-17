@@ -884,3 +884,100 @@ proptest! {
         // 返回 Ok 或 Err 均合法，关键是不 panic
     }
 }
+
+// ===========================================================================
+// Plan41 R8 补测：relation_graph 注册序无关 / remove_table 反向边清除 / via 消歧
+// ===========================================================================
+
+/// 注册序无关性：被指向表先注册、指向方后注册，反向边不被正向空边覆盖
+/// （register_entity 全量重建修复的注册序依赖 bug——prop_register_preserves_
+/// structure 场景的定向复现）。
+#[test]
+fn graph_reverse_edge_survives_late_registration() {
+    let (eg, rg) = empty_registry();
+    // users 先注册（无 relations）——此时 orders 尚未注册，users 无反向边
+    registry::register_entity(&eg, &rg, entity_with_pk("users"));
+    // orders 后注册（指向 users）
+    registry::register_entity(&eg, &rg, entity_with_relation("orders", "users"));
+
+    // 旧实现：users 先注册时邻接空，orders 注册写反向边靠 rebuild——若实现
+    // 回退为直接覆盖，users 的反向边会在自身注册时丢失。验证双向均可达：
+    assert!(
+        find_join_path(&rg, "orders", "users", None).is_some(),
+        "正向 orders→users 可达"
+    );
+    assert!(
+        find_join_path(&rg, "users", "orders", None).is_some(),
+        "反向 users→orders 可达（§3.3 反向边推断，注册序无关）"
+    );
+}
+
+/// remove_table 后反向边清除：删除指向方（orders）后，被指向方（users）
+/// 邻接里的反向边必须随事实源消失（relations_raw 全量重建语义）。
+#[test]
+fn graph_remove_table_clears_reverse_edges_from_survivors() {
+    let (eg, rg) = empty_registry();
+    registry::register_entity(&eg, &rg, entity_with_pk("users"));
+    registry::register_entity(&eg, &rg, entity_with_relation("orders", "users"));
+    assert!(find_join_path(&rg, "users", "orders", None).is_some());
+
+    registry::remove_entity(&eg, &rg, "orders");
+
+    assert!(
+        find_join_path(&rg, "users", "orders", None).is_none(),
+        "删除 orders 后 users 的反向边（users→orders）必须清除"
+    );
+    // 幂等：再删一次不 panic
+    registry::remove_entity(&eg, &rg, "orders");
+}
+
+/// via 消歧：多路径可达时 via 指定 key 优先；via 不匹配时 fallback 仍返回
+/// 可达路径（classify_path 的 preferred 分流 + 出队兜底——注释点名的 Bug 修复路径）。
+#[test]
+fn graph_via_disambiguation_prefers_matching_key_and_falls_back() {
+    // orders 以不同 key 双连 users：id→users.id 与 code→users.code
+    let mut relations = HashMap::new();
+    relations.insert(
+        "by_id".to_string(),
+        RelationDef {
+            target_table: "users".to_string(),
+            key: "id".to_string(),
+            target_key: "uid".to_string(),
+            access: AccessLevel::Auto,
+        },
+    );
+    relations.insert(
+        "by_code".to_string(),
+        RelationDef {
+            target_table: "users".to_string(),
+            key: "code".to_string(),
+            target_key: "ucode".to_string(),
+            access: AccessLevel::Auto,
+        },
+    );
+    let (eg, rg) = empty_registry();
+    registry::register_entity(
+        &eg,
+        &rg,
+        EntityDef {
+            table_name: "orders".to_string(),
+            relations,
+            ..Default::default()
+        },
+    );
+    registry::register_entity(&eg, &rg, entity_with_pk("users"));
+
+    // via 匹配 code：路径首跳 source_key 应为 code
+    let mut via = HashMap::new();
+    via.insert("orders".to_string(), "code".to_string());
+    let path = find_join_path(&rg, "orders", "users", Some(&via)).expect("via 匹配路径可达");
+    assert_eq!(path[0].source_key, "code", "via 指定 code 时优先 by_code 边");
+    assert_eq!(path[0].target_key, "ucode");
+
+    // via 不存在的 key：fallback 兜底仍返回可达路径（不丢弃）
+    let mut via_bad = HashMap::new();
+    via_bad.insert("orders".to_string(), "nonexistent_key".to_string());
+    let path = find_join_path(&rg, "orders", "users", Some(&via_bad))
+        .expect("via 不匹配时 fallback 仍可达");
+    assert_eq!(path.len(), 1, "fallback 单跳路径");
+}

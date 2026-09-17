@@ -316,10 +316,60 @@ pub fn revoke_identity(
 
 /// task-local 超管校验（DML 门；link_identity 同款语义）。
 fn require_super_admin() -> pks_common::error::PksResult<()> {
-    match super::principal_context::current() {
+    match crate::principal_context::current() {
         Some(p) if p.is_super_admin() => Ok(()),
         _ => Err(pks_common::error::PksError::PermissionDenied(
             "身份映射管理仅超管可用（外部身份信任根不能自证）".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::jwt_oauth::identity_map::{is_table_missing, stable_pair_key};
+
+    /// is_table_missing 判定矩阵（本副本含第四形态 BitcaskEngine 包装）：
+    /// bitcask 懒建表路径下 NamespaceNotFound 经 `From<EngineError>` 包成
+    /// `PksError::BitcaskEngine(Box<dyn Error>)`，靠 Display 消息识别。
+    #[test]
+    fn is_table_missing_matrix_incl_bitcask() {
+        use pks_common::error::PksError;
+        // 变体直判
+        assert!(is_table_missing(&PksError::TableNotFound("t".into())));
+        // StorageError 宽匹配口径（本副本单 contains(" not found")）
+        assert!(is_table_missing(&PksError::StorageError(
+            "table t not found".into()
+        )));
+        assert!(is_table_missing(&PksError::StorageError(
+            "namespace not found: x".into()
+        )));
+        // 第四形态：BitcaskEngine 包装（NamespaceNotFound 的 Display）
+        let engine_err = std::io::Error::other("namespace not found: __pks_identity_map");
+        assert!(is_table_missing(&PksError::BitcaskEngine(Box::new(engine_err))));
+        // 中文形态
+        assert!(is_table_missing(&PksError::StorageError("表 t 不存在".into())));
+        // 非缺表错误
+        assert!(!is_table_missing(&PksError::StorageError("disk full".into())));
+        assert!(!is_table_missing(&PksError::ValidationError("v".into())));
+        // BitcaskEngine 包装的非缺表错误（如 IO）→ false
+        let io_err = std::io::Error::other("IO: permission denied");
+        assert!(!is_table_missing(&PksError::BitcaskEngine(Box::new(io_err))));
+    }
+
+    /// stable_pair_key：确定性 + 不同 (issuer, subject) 不碰撞。
+    #[test]
+    fn stable_pair_key_deterministic_and_distinct() {
+        assert_eq!(
+            stable_pair_key("iss-a", "sub-1"),
+            stable_pair_key("iss-a", "sub-1")
+        );
+        assert_ne!(
+            stable_pair_key("iss-a", "sub-1"),
+            stable_pair_key("iss-a", "sub-2")
+        );
+        assert_ne!(
+            stable_pair_key("iss-a", "sub-1"),
+            stable_pair_key("iss-b", "sub-1")
+        );
     }
 }

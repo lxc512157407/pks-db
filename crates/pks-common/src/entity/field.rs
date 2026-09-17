@@ -164,3 +164,203 @@ impl Default for FieldDef {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── FieldType serde rename 契约 ─────────────────────────────
+
+    #[test]
+    fn scalar_field_types_serde_names() {
+        let cases = [
+            (FieldType::I64, "\"i64\""),
+            (FieldType::F64, "\"f64\""),
+            (FieldType::String, "\"string\""),
+            (FieldType::Bool, "\"bool\""),
+            (FieldType::Bytes, "\"bytes\""),
+            (FieldType::Json, "\"json\""),
+            (FieldType::Date, "\"date\""),
+            (FieldType::Time, "\"time\""),
+            (FieldType::Timestamp, "\"timestamp\""),
+            (FieldType::Uuid, "\"uuid\""),
+            (FieldType::Serial, "\"serial\""),
+        ];
+        for (ft, expected) in cases {
+            let json = serde_json::to_string(&ft).unwrap();
+            assert_eq!(json, expected, "{:?} 的 wire 名应为 {}", ft, expected);
+            let back: FieldType = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, ft);
+        }
+    }
+
+    #[test]
+    fn decimal_field_type_serde_rename_and_payload() {
+        let ft = FieldType::Decimal { precision: 38, scale: 4 };
+        let v: serde_json::Value = serde_json::to_value(&ft).unwrap();
+        assert!(
+            v.get("decimal").is_some(),
+            "decimal 必须 rename 为小写对象键，实际: {}",
+            v
+        );
+        assert_eq!(v["decimal"]["precision"], 38);
+        assert_eq!(v["decimal"]["scale"], 4);
+
+        let back: FieldType = serde_json::from_value(v).unwrap();
+        assert_eq!(back, ft);
+    }
+
+    #[test]
+    fn enum_field_type_serde_roundtrip() {
+        let ft = FieldType::Enum { values: vec!["low".into(), "high".into()] };
+        let v: serde_json::Value = serde_json::to_value(&ft).unwrap();
+        assert!(v.get("enum").is_some());
+        assert_eq!(v["enum"]["values"], serde_json::json!(["low", "high"]));
+        let back: FieldType = serde_json::from_value(v).unwrap();
+        assert_eq!(back, ft);
+    }
+
+    #[test]
+    fn array_field_type_serde_roundtrip() {
+        let ft = FieldType::Array {
+            element_type: Box::new(FieldType::F64),
+            length: Some(3),
+        };
+        let v: serde_json::Value = serde_json::to_value(&ft).unwrap();
+        assert_eq!(v["array"]["length"], 3);
+        let back: FieldType = serde_json::from_value(v).unwrap();
+        assert_eq!(back, ft);
+
+        // length 是可选的
+        let no_len = FieldType::Array { element_type: Box::new(FieldType::I64), length: None };
+        let back: FieldType = serde_json::from_value(serde_json::to_value(&no_len).unwrap()).unwrap();
+        assert_eq!(back, no_len);
+    }
+
+    #[test]
+    fn struct_field_type_serde_roundtrip() {
+        let ft = FieldType::Struct {
+            fields: vec![
+                FieldDef { name: "x".into(), field_type: FieldType::F64, ..Default::default() },
+                FieldDef { name: "y".into(), field_type: FieldType::F64, ..Default::default() },
+            ],
+        };
+        let v: serde_json::Value = serde_json::to_value(&ft).unwrap();
+        assert!(v.get("struct").is_some());
+        let back: FieldType = serde_json::from_value(v).unwrap();
+        assert_eq!(back, ft);
+    }
+
+    // ── FieldType PartialEq 语义 ────────────────────────────────
+
+    #[test]
+    fn decimal_eq_requires_precision_and_scale_match() {
+        assert_eq!(
+            FieldType::Decimal { precision: 38, scale: 4 },
+            FieldType::Decimal { precision: 38, scale: 4 }
+        );
+        assert_ne!(
+            FieldType::Decimal { precision: 38, scale: 4 },
+            FieldType::Decimal { precision: 38, scale: 2 },
+            "scale 不同必须不等（金融精度语义）"
+        );
+        assert_ne!(
+            FieldType::Decimal { precision: 10, scale: 4 },
+            FieldType::Decimal { precision: 38, scale: 4 }
+        );
+    }
+
+    #[test]
+    fn enum_eq_is_order_sensitive() {
+        let a = FieldType::Enum { values: vec!["low".into(), "high".into()] };
+        let b = FieldType::Enum { values: vec!["high".into(), "low".into()] };
+        assert_ne!(a, b, "枚举值集合按序比较（zip 语义）");
+
+        let c = FieldType::Enum { values: vec!["low".into(), "high".into(), "mid".into()] };
+        assert_ne!(a, c, "长度不同必须不等");
+    }
+
+    #[test]
+    fn struct_eq_compares_name_and_type_only() {
+        // 简化比较契约：只比字段数量+名称+类型，忽略 nullable 等修饰
+        let a = FieldType::Struct {
+            fields: vec![
+                FieldDef { name: "x".into(), field_type: FieldType::F64, nullable: true, ..Default::default() },
+            ],
+        };
+        let b = FieldType::Struct {
+            fields: vec![
+                FieldDef { name: "x".into(), field_type: FieldType::F64, nullable: false, ..Default::default() },
+            ],
+        };
+        assert_eq!(a, b, "Struct 比较忽略 nullable 修饰（简化比较契约）");
+
+        let c = FieldType::Struct {
+            fields: vec![
+                FieldDef { name: "z".into(), field_type: FieldType::F64, ..Default::default() },
+            ],
+        };
+        assert_ne!(a, c, "字段名不同必须不等");
+    }
+
+    #[test]
+    fn cross_variant_types_never_equal() {
+        assert_ne!(FieldType::I64, FieldType::F64);
+        assert_ne!(FieldType::Date, FieldType::Timestamp, "语义独立类型不得混等");
+        assert_ne!(FieldType::Uuid, FieldType::Serial);
+        assert_ne!(FieldType::String, FieldType::Bytes);
+    }
+
+    // ── FieldDef 默认值与 serde default 契约 ────────────────────
+
+    #[test]
+    fn field_def_defaults() {
+        let d = FieldDef::default();
+        assert!(d.name.is_empty());
+        assert_eq!(d.field_type, FieldType::String);
+        assert!(!d.primary_key);
+        assert!(d.nullable, "默认可空");
+        assert!(!d.sensitive);
+        assert!(!d.hidden);
+        assert!(d.default.is_none());
+        assert!(!d.indexed);
+        assert!(!d.zone_map);
+        assert!(!d.embed);
+        assert!(d.max_length.is_none());
+    }
+
+    #[test]
+    fn field_def_optional_flags_default_on_deserialize() {
+        // 最小 JSON：只给 name/field_type，其余 serde(default) 兜底
+        let json = serde_json::json!({"name": "age", "field_type": "i64"});
+        let f: FieldDef = serde_json::from_value(json).unwrap();
+        assert_eq!(f.name, "age");
+        assert_eq!(f.field_type, FieldType::I64);
+        assert!(!f.primary_key);
+        assert!(f.nullable);
+        assert!(f.max_length.is_none());
+    }
+
+    #[test]
+    fn field_def_flags_roundtrip() {
+        let f = FieldDef {
+            name: "phone".into(),
+            field_type: FieldType::String,
+            primary_key: false,
+            nullable: false,
+            sensitive: true,
+            hidden: false,
+            default: None,
+            indexed: true,
+            zone_map: false,
+            embed: false,
+            max_length: Some(11),
+        };
+        let v = serde_json::to_value(&f).unwrap();
+        let back: FieldDef = serde_json::from_value(v).unwrap();
+        assert!(back.sensitive, "sensitive 必须往返保留");
+        assert!(back.indexed, "indexed 必须往返保留");
+        assert_eq!(back.max_length, Some(11));
+        assert!(!back.nullable);
+    }
+}

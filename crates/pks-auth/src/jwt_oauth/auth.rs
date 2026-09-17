@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::identity_map::global_map_registry;
-use super::jwks::select_key;
+use super::jwks::{jwks_key_count, select_key};
 
 // ── JWT Claims（只信任字段最小集）───────────────────────────────────────
 
@@ -39,10 +39,7 @@ impl AudClaim {
     }
 }
 
-// ── 内存映射注册表 ──────────────────────────────────────────────────────
-
-/// 外部身份→本地 principal 映射条目。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+// ── 认证错误 ──────────────────────────────────────────────────────────
 
 /// 认证错误（路由层据此回 401；信息面只给原因类别不给细节防探测）。
 #[derive(Debug, thiserror::Error)]
