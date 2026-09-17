@@ -1991,3 +1991,11 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **§11.58 补记（同日）：topk 索引 f32→u32 根因修复 + 新门验证**
 - e40626ac：topk.comp Indices binding float→uint + Rust upload_buffer_u32 直传——f32 整数精度上限（n>2^24 索引失真，A-62 遗留）根因消除，n 上限改 2^32-1（工程实际只剩显存），显存占用不变（n*4，A-62 省显存目标保持）。验证：topk 8/8（CPU 基准 tie-break 对拍/512 恰 2WG 边界均走 u32 路径）、gpu 全量 112/112、svfusion 接线 2/2 端到端。
 - engine-failpoints 新门验证：`--features failpoints -- --test-threads=1` 子集 3/3 绿（fail::cfg 进程级注册表串行口径成立）；全量门由夜巡首跑覆盖。
+
+### §11.62 批 5：GPU 流水线 + Raft 装配 + SM3 AVX2 对拍（2026-09-17 续）
+
+> 漏斗清单再消化 3 文件 +15（gpu 117 / distributed 276 / crypto 719 面全绿）。
+
+- **pks-gpu pipeline.rs（+7，纯 Rust 无设备）**：PipelineCore 双线程流水线全契约——dim=0 拒绝、空数据/chunk=0 空 Ok、单 chunk 内容、多 chunk FIFO 有序、尾部不完整块 min(len) 封顶、compute 错误上抛（首版测试数据全 1 永不触发分支——分支触发条件须代入验证）、**chunk_size 无关性对拍**（1/3/5/24/100 五种切分结果恒等逐向量直算）。
+- **pks-distributed runtime/setup.rs（+4）**：open_persistence 三态（None 内存模式/合法目录双 Some）、CDC 回调 None/Some 与 DML 事件映射 fan-out 不 panic（空批次直接 return 分支）。install_shard_config_hook/install_invalidate_hook 依赖 PksDbStateMachine 重构造面，挂账后续集成轮。
+- **pks-crypto sm3/avx2.rs（+4）**：**AVX2 multi-buffer vs 标量逐 lane 对拍**——8 份同块逐 lane==标量 compress、8 个不同块 lane 独立性（互不串扰）、IV 常量锚点。**教训**：IV[7] 首版误写 0xB8AA177C（SHA-256 的 H7 串门），SM3 GB/T 标准是 0xB0FB0E4E——密码学常量断言必须查标准原文禁凭记忆。
