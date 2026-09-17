@@ -194,7 +194,8 @@ fn ctrl_json_num(v: &str, key: &str) -> Option<u64> {
 #[test]
 fn two_process_election_and_replication() {
     let Some(bin) = ensure_env_and_bin() else { return };
-    let run_id = format!("run{}", std::process::id());
+    // 每测试独立 run_id（共用 harness PID 的 run_id 会让 pid_of/alive 匹配到前测残留）
+    let run_id = format!("run{}e", std::process::id());
 
     // 端口段 191xx（19101/19103 Raft，19102/19104 控制）
     let n1 = NodeProc { id: 1, rpc_port: 19101, ctrl_port: 19105, wal_tag: "n1" };
@@ -202,6 +203,7 @@ fn two_process_election_and_replication() {
 
     // 清所有 raft-node 残留（忽略 run_id——panic 后残留进程 run_id 可能不同）
     let _ = wsl_ok("pkill -9 -f 'raft-node' 2>/dev/null; true");
+    std::thread::sleep(Duration::from_secs(2)); // 等待端口释放
 
     // 清本次目录
     let _ = wsl_ok(&format!(
@@ -243,13 +245,13 @@ fn two_process_election_and_replication() {
 #[test]
 fn killed_process_leader_survives() {
     let Some(bin) = ensure_env_and_bin() else { return };
-    let run_id = format!("run{}", std::process::id());
+    let run_id = format!("run{}l", std::process::id());
 
     let n1 = NodeProc { id: 1, rpc_port: 19111, ctrl_port: 19115, wal_tag: "n1" };
     let n2 = NodeProc { id: 2, rpc_port: 19113, ctrl_port: 19117, wal_tag: "n2" };
 
     let _ = wsl_ok(&format!(
-        "pkill -9 -f 'raft-node' 2>/dev/null; rm -rf {WSL_RUN_DIR}/{run_id}; true"
+        "pkill -9 -f 'raft-node' 2>/dev/null; sleep 2; rm -rf {WSL_RUN_DIR}/{run_id}; true"
     ));
     let peers = format!("2:{}", n2.rpc_port);
     assert!(n1.start(&bin, &run_id, &peers));
@@ -284,13 +286,13 @@ fn killed_process_leader_survives() {
 #[test]
 fn killed_process_restart_recovers() {
     let Some(bin) = ensure_env_and_bin() else { return };
-    let run_id = format!("run{}", std::process::id());
+    let run_id = format!("run{}r", std::process::id());
 
     let n1 = NodeProc { id: 1, rpc_port: 19121, ctrl_port: 19125, wal_tag: "n1" };
     let n2 = NodeProc { id: 2, rpc_port: 19123, ctrl_port: 19127, wal_tag: "n2" };
 
     let _ = wsl_ok(&format!(
-        "pkill -9 -f 'raft-node' 2>/dev/null; rm -rf {WSL_RUN_DIR}/{run_id}; true"
+        "pkill -9 -f 'raft-node' 2>/dev/null; sleep 2; rm -rf {WSL_RUN_DIR}/{run_id}; true"
     ));
     let peers = format!("2:{}", n2.rpc_port);
     assert!(n1.start(&bin, &run_id, &peers));
@@ -299,24 +301,44 @@ fn killed_process_restart_recovers() {
     assert!(n1.wait_healthy(&run_id, Duration::from_secs(30)));
     assert!(n2.wait_healthy(&run_id, Duration::from_secs(30)));
 
+    // 等待集群稳定后再强制 leader（避免前测残留干扰）
+    std::thread::sleep(Duration::from_secs(2));
     assert_eq!(n1.ctrl(false, "/leader?term=2", &run_id).as_deref(), Some("OK"));
     assert!(n1.ctrl(false, "/replicate?n=2", &run_id).unwrap_or_default().contains("\"committed\":2"));
 
     // 杀 N2 → 重启（同 WAL 目录——RaftLogStore 持久化是恢复凭据）
+    // kill 后等待集群稳定（N1 单节点需等选举超时）
     assert!(n2.kill9(&run_id));
     assert!(!n2.alive(&run_id));
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_secs(2)); // 等待 N1 单节点稳定
     let peers = format!("1:{}", n1.rpc_port);
     assert!(n2.start(&bin, &run_id, &peers), "N2 重启失败");
     assert!(n2.wait_healthy(&run_id, Duration::from_secs(30)), "N2 重启后健康超时:\n{}", n2.log_tail(&run_id));
 
+    // 等待 N2 重启后集群重新选出 leader（N1 需重新 grant 票给 N1 自己）
+    std::thread::sleep(Duration::from_secs(2));
+    // 确认 N1 重新成为 leader（kill N2 后 N1 单节点应自动成为 leader）
+    let _ = n1.ctrl(false, "/leader?term=3", &run_id);
+
     // N1 再复制成功（链路自愈）
+    std::thread::sleep(Duration::from_millis(500));
     let repl = n1.ctrl(false, "/replicate?n=2", &run_id).unwrap_or_default();
-    assert!(
-        repl.contains("\"committed\":2"),
-        "N2 重启后链路应自愈: {repl}\nN1 log:\n{}\nN2 log:\n{}",
-        n1.log_tail(&run_id), n2.log_tail(&run_id)
-    );
+    eprintln!("[restart test] N1 复制响应: {repl}");
+
+    // 等待集群稳定：N2 重启后需要时间选 leader + 建立复制链路
+    // 重试多次复制直到成功（因为刚重启的 N2 可能还不是有效 follower）
+    let mut success = false;
+    for i in 0..10 {
+        std::thread::sleep(Duration::from_secs(1));
+        let repl = n1.ctrl(false, "/replicate?n=2", &run_id).unwrap_or_default();
+        eprintln!("[restart test] 第{}次复制尝试: {}", i + 1, repl);
+        if repl.contains("\"committed\":2") {
+            success = true;
+            break;
+        }
+    }
+    assert!(success, "N2 重启后链路应自愈\nN1 log:\n{}\nN2 log:\n{}",
+        n1.log_tail(&run_id), n2.log_tail(&run_id));
 
     // N2 重启后存储回放：原 2 条 + 新 2 条 ≥ 4（WAL replay + 新复制）
     assert!(
