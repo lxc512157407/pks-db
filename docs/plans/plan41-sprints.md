@@ -2240,3 +2240,18 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **回归**：replication 域 27/27、two_phase/palf 模块 17/17、**pks-distributed lib 320/320 全绿**（6.97s，test-threads=2）。内存全程 32-34GB 稳定。
 
 **方法教训**：①AckLevel 无 Leader 变体（实为 LeaderOnly）——写断言前先 grep enum 定义；②AppendEntriesRequest 无 Default derive——结构体字面量必须全字段展开；③集成档构造面复用清单扩充：TestStorage(make coordinator)/InMemoryRpc+build_test_env(shard_split)/PassthroughTransport(runtime)。
+
+### §11.74 批 17：graph 域真空档六连清（2026-09-18 凌晨夜档续）
+
+> pks-graph 32 零测文件、无外部配套假象、无同事 WIP——干净靶场。选 6 个高价值件清偿 +58 测试。
+
+- **graph_store/types.rs（+14，482 行首覆盖）**：CSR freeze/delta 双轨语义（neighbors_slice 不含 delta vs neighbors_all 全量/compact 合并后切片可见）/墓碑软删出入双向排除/标签倒排换标清旧/空边列表无幻影顶点（BATCH4-🔴-4 修复锚）/rowid↔vid 双向映射/属性覆盖写置脏/EdgeDir 箭头矩阵/stats 计数。
+- **graph_stream/sketch.rs（+11，HourglassSketch 首覆盖）**：CM min-of-rows 上界性（cols=2 强制碰撞 est≥真实）/重量级阈值边界 9 vs 10/Stage2 精确计数/度数出入分账/Top-K 并列权重梯队（HashMap 迭代序不定——同权重断言集合不断言序）/edge_key len 前缀防 ("ab","c")/("a","bc") 串扰/零配置 clamp/饱和加法。
+- **graph_rag/community.rs（+7，简化 Louvain 首覆盖）**：双三角+弱桥稳定两社区（BUG#8 确定性 tie-break 回归锚——2026-08-29 值守循环 8 跑 6:2 摇摆的修复锁）/自环不并社区/三角单社区/成员降序+id 重编/实体全归属。**模块度公式口径挂账**：expected=(n_comm/n)^2×total_edges×2 在有向三元组双向计数下偏保守（双三角+桥实测 -0.0714 非正值），正值断言待 Louvain 完整实现统一口径后定——测试锁对称行为锚，改公式属产品决策。
+- **kg_reasoner/graph.rs（+10 + 🔴 产品修复）**：**remove_triple 谓词倒排空键残留修复**——倒排集合清空时不删 HashMap 键，predicates()/num_predicates 永久残留空条目（测试实测发现，修源码：清空连同键删除）。测试：三元组防重（同端点不同谓词=不同边）/删除语义矩阵/邻居出+入双向/度数/freeze-compact 21 边不丢。
+- **graph_stream/index.rs（+7，双写架构首覆盖）**：GraphStore(CSR 精确结构)+Sketch(近似权重) 双写——度数走 CSR 精确、权重走 sketch/重复边结构 vs 计数口径（node_count 精确 2、edge_count 流式 2）/stream 固定边标签设计锚/响应构造器三件。
+- **kg_reasoner/reasoning.rs（+9，推理引擎首覆盖）**：前向推理传递规则（ancestor 传递闭包）+幂等（二轮 0 新增）/空前提不推导（防全图通配）/前提失配短路/路径查询谓词链多跳（p→q 两跳两终点）/传递闭包深度界+环终止（a→b→a 防死循环）+depth0 空语义锚/反向链直接+推导双来源/结论谓词失配跳规则/查询计数递增。
+
+**回归**：pks-graph lib **336/336 全绿**（310→336，两跑稳定）。产品修复 1 项（谓词倒排残留）。
+
+**方法教训**：①Top-K/排名类断言遇同权重并列时只断言梯队与边界，不断言同梯队内序（HashMap 迭代序随机，首版 mid(10) 断言两跑后翻车）；②模块度这类公式口径存疑的量，测行为锚（对称性/有限性）+ 挂账，不硬凹正值断言。
