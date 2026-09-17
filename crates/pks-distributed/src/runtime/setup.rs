@@ -273,4 +273,83 @@ mod setup_tests {
         cb(&entries);
         cb(&[]); // 空批次直接 return 分支
     }
+
+    /// ShardRouter + invalidate hook 端到端验证（使用 TestStorage 走真实 apply 路径）
+    #[test]
+    fn sharding_and_invalidate_hook_e2e() {
+        use crate::distributed::shard_router::{ShardConfig, ShardMap, ShardRouter, ShardStrategy, ShardId, ShardPlacement};
+        use crate::distributed::state_machine::{PksDbStateMachine, RaftStateMachine};
+        use crate::distributed::types::{NodeId, RaftLogEntry};
+        use crate::storage::wal::{WalEntry, WalLsn, TxnId, WalOpType};
+        use crate::integration_tests::TestStorage;
+        use crate::storage::binary_codec::decoding::encode_compact_values;
+        use crate::storage::pks_backend::CompactValue;
+        use std::sync::Arc;
+
+        // 构造状态机 + Router
+        let storage = Arc::new(TestStorage::new());
+        let sm = Arc::new(PksDbStateMachine::new(storage.clone() as Arc<dyn crate::storage::pks_backend::StorageBackend>));
+
+        // 注入 ShardRouter（模拟 install_shard_config_hook 后的状态）
+        let config = Arc::new(ShardConfig { shard_count: 4, shard_key: "id".into(), strategy: ShardStrategy::Hash, replication_factor: 3 });
+        let mut map = ShardMap::default();
+        map.placements.insert(ShardId(0), ShardPlacement::new(ShardId(0), NodeId(0), vec![]));
+        let router = Arc::new(ShardRouter::new(config.clone(), map.clone(), vec![]));
+        
+        // 验证初始 Router 状态
+        assert_eq!(router.config().shard_count, 4);
+
+        // 注入 invalidate hook（install_invalidate_hook 真实路径：MockCache 记录失效键）
+        use crate::distributed::runtime::CacheInvalidator;
+        use dashmap::DashMap;
+        use std::sync::atomic::AtomicU64;
+        #[derive(Clone)]
+        struct MockCache { invalidated: Arc<std::sync::Mutex<Vec<String>>> }
+        impl CacheInvalidator for MockCache {
+            fn invalidate_table(&self, cache_key: &str) {
+                self.invalidated.lock().unwrap().push(cache_key.to_string());
+            }
+        }
+        let cache = Arc::new(MockCache { invalidated: Arc::new(std::sync::Mutex::new(vec![])) });
+        let gens: Arc<DashMap<String, Arc<AtomicU64>>> = Arc::new(DashMap::new());
+        gens.insert("t1".into(), Arc::new(AtomicU64::new(5)));
+        install_invalidate_hook(&sm, &Some(cache.clone() as Arc<dyn CacheInvalidator>), &Some(gens.clone()), Some(42));
+
+        // 模拟 DML apply → invalidate_hook（走真实 apply_wal_entry 路径）
+        let values = encode_compact_values(&[CompactValue::Null]);
+        let entry = WalEntry::new(
+            WalLsn(1), TxnId(1), WalLsn(0),
+            WalOpType::Insert, "t1".into(), 1, values
+        );
+        let raft_entry = RaftLogEntry::new(1, 1, entry);
+        sm.apply(&raft_entry).expect("apply 应成功");
+
+        // 验证 DML 已写入 storage（经 trait 的 scan 验证 t1 有数据）
+        use crate::storage::pks_backend::StorageBackend;
+        let rows = storage.scan("t1").expect("scan 应成功");
+        assert_eq!(rows.len(), 1, "DML 已写入 t1 一行");
+
+        // 验证 invalidate hook 真正被 DML apply 触发：cache_key 命名空间 + generation 推进
+        let inv = cache.invalidated.lock().unwrap();
+        assert!(inv.iter().any(|k| k == "42::t1"), "cache_key 应为 instance_id::table（实际 {inv:?}）");
+        drop(inv);
+        let gen_now = gens.get("t1").unwrap().load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(gen_now, 6, "generation 应从 5 推进到 6");
+
+        // 注入 shard_config_hook（真实 install 路径）后 apply ShardConfigChange → router 切换 + 落盘
+        let td = tempfile::tempdir().unwrap();
+        install_shard_config_hook(&sm, &Some(router.clone()), &Some(td.path().to_path_buf()));
+        let new_config = ShardConfig { shard_count: 8, shard_key: "id".into(), strategy: ShardStrategy::Hash, replication_factor: 3 };
+        let mut new_map = ShardMap::default();
+        new_map.placements.insert(ShardId(0), ShardPlacement::new(ShardId(0), NodeId(0), vec![]));
+        new_map.placements.insert(ShardId(1), ShardPlacement::new(ShardId(1), NodeId(1), vec![]));
+        let data = serde_json::to_vec(&(new_config, new_map)).unwrap();
+        let sc_entry = RaftLogEntry::new(1, 2, WalEntry::new(
+            WalLsn(2), TxnId(2), WalLsn(0), WalOpType::ShardConfigChange, "meta".into(), 0, data
+        ));
+        sm.apply(&sc_entry).expect("ShardConfigChange apply 应成功");
+        assert_eq!(router.config().shard_count, 8, "router config 应已切换到 8 分片");
+        assert_eq!(router.shard_map_snapshot().placements.len(), 2, "router map 应已更新");
+        assert!(td.path().join("shard_map.json").exists(), "shard_map.json 应已持久化");
+    }
 }

@@ -2033,3 +2033,24 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **清盘后 4 连绿**：hunt3/4/5/6 连续四轮全量（各 946 passed 3 ignored，threads=2，单轮 1443-2703s）。工作区 HEAD（66c6c55b 归档后）运行时稳定。4 连绿与清盘的因果不可证（本就 50% 崩率，4 连绿概率 6.25%）——**定性：持续观察，不结案**；再崩时 dump 兜底。
 - **同事第四轮 WIP 观察**：归档后工作区再脏 12 文件（bitcask update.rs +167 / common timestamp / storage_trait / datafusion migration / executor dispatch_post·intent_gate / protocol system_tables / vector bitpack·partition——与账本 §11.64 批 7 描述吻合，系其覆盖率收敛轮 C），cargo/rustc 7 进程活跃编译中，20:02 仍有 mtime。不归档不碰，等其自行提交（§11.57 先例：其会话会带并行更新一并入库）。
 - **内存事实更正**：崩轮与绿轮机器内存余量均充裕（28.5GB avail / 39% load），内存压力假设同样无证据支撑。
+
+### §11.65 批 8：GPU 距离计算/阈值路由/RaftLog 存储（2026-09-17 收官）
+
+> 避开同事 pks-engine + pks-bitcask 测试窗口选域。
+
+- **pks-gpu distance_gpu.rs（+5，真设备 panic→skip）**：L2 距离 basic（1,0,0 vs 3 向量 0/√2/√2）、dim=0 拒绝、query<dim 拒绝（🟠-18.147）、余弦 basic（正交→1/相同→0）、chunked 与 non-chunked 一致性（100 vectors 分 30→4 chunks）。
+- **pks-gpu executor.rs（+4）**：batch_distance 阈值路由 CPU 路径（<1000）、GPU 路径（≥1000）、scan_filter 小数据量 CPU（estimated_bytes <40KB）、大数据量 GPU 路径。
+- **pks-distributed raft_log store.rs（+7）**：空 append 返回、空目录 next_index=1、shard_id → 不同文件名（raft_log_{id}.dat）、未写入 index→None、快照边界内返回快照 term、快照持久化到 raft_snapshot_meta.dat、recover_all_entries 恢复全部、config.update 生效。
+
+**教训**：GPU types 签名不符（FilterOp::Gt 构造器 vs FilterOp::Gt(value)、ColumnFilterInput.value→values、ScanFilterResult.matching_rows→row_indices+count）——写前未核对 types.rs；RaftLogConfig.sync_batch_size → max_batch_size。
+
+### §11.66 挂账全量盘点 + setup.rs 双 hook 端到端清偿（2026-09-17 晚续）
+
+**挂账盘点（87 处"挂账"标记逐类核销）**：sqlsmith pg_catalog 目录面（ec0e4529 已清偿）、维度②余 2 graph_rag/pax_lazy（2692f5e7 已清偿）、LIKE DoS（§11.25 已清偿）、FAULT_POINTS 扩容（2→3 已接线 + 分布式点走 wsl 集成定案）。**真正未清的**：executor flush_workspace（同事 WIP 区）、Derived 判定（同事 WIP 区）、wal_group_fsync 幂等重试（需事务幂等键大功能）、SIFT10K 缩样（语料仓外部依赖）、tf @all 水位账（需 28GB 内存窗口）。当日可独立推进仅 L2000。
+
+**L2000 清偿：install_shard_config_hook / install_invalidate_hook 端到端测试**（§11.63 挂账"依赖 PksDbStateMachine 重构造面，挂账后续集成轮"）：
+- 突破口 = `TestStorage`（integration_tests.rs `pub(crate) use` 先例）构造真实状态机，走 `RaftStateMachine::apply` 真实路径（非 mock 回调直调）。
+- **invalidate hook 全链路**：install_invalidate_hook（MockCache + gens(5) + instance 42）→ apply Insert → 断言 cache_key `42::t1` 命名空间正确 + generation 5→6 推进 + 数据真写入（scan 1 行）。
+- **shard_config_hook 全链路**：install_shard_config_hook（router + tempdir）→ apply ShardConfigChange（op=11, JSON 元组）→ 断言 router config 4→8 切换 + map 2 placements + shard_map.json 落盘存在。
+- 排障链教训（同函数陷阱再现）：`encode_compact_values` 在 **decoding.rs**（不在 encoding.rs）；StorageBackend trait 全 20+ 方法（别手写内联 mock，用 TestStorage）；`gen` 是 Rust 2024 保留字；hook 字段私有不可直读——端到端 apply 才是唯一正路。
+- 回归：pks-distributed lib **284/284 全绿**（279→284）。
