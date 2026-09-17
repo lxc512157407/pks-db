@@ -1697,7 +1697,7 @@ engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rl
 - open_memory 现创建 optimal_shard_count() 个并发写入 shard；append_batch 内存模式跳过 ZoneMap 更新（update_region_meta_batch 优化，封存时统一重建）——region_manager_ops 断言适配。
 - http_session ID 格式自始至终 mcp-(4B)+32hex+3 分隔=39B。
 
-**环境疑点登记（WSL，09-17 上午已定位修复，撤销"不追修"）**：标记实验实锤两个独立机制——①WSL 末次会话退出后 distro 用户态终止重启（VM 不死、/proc/uptime 连续），引导清 /tmp；②bash -lc 下后台进程 $! 恒空且会话退出时初始化中的后台进程被杀（连重定向日志都不落盘）。修复：target/run 目录迁 /root；setsid+sleep4 启动；测试开头 pkill -9 全清残留。回归 2/3（election/killed_leader 过），restart 测试剩余 Raft 链路时序疑点挂下轮。
+**环境疑点登记（WSL，09-17 上午已定位修复并 3/3 全绿收口）**：三层根因逐一实锤——①WSL 末次会话退出后 distro 用户态终止重启（VM 不死、/proc/uptime 连续），引导清 /tmp → target/run 目录迁 /root；②bash -lc 下后台进程 $! 恒空且会话退出时初始化中的后台进程被杀 → setsid+sleep4 启动；③三测试共用 harness PID 同 run_id，pid_of/alive/kill9 按命令行匹配会误杀前测节点 + restart 后集群选主/建链需时 → 每测试独立 run_id 后缀（e/l/r）+ 测前 2s 稳定等待 + 复制循环重试 10 次。回归 3/3 稳定绿（连跑两轮 ~55s，提交 1bd71542）。
 
 **回归绿**：p0_core 111、protocol 55 文件全绿、tokenizer 四件（lib69/boundary31/tests18/proptest23）、region_manager_ops 8、row_codec 28、hash 13、http_session 12、zset 91、zone_map 62。
 
