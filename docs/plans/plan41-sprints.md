@@ -2274,3 +2274,9 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **field/fp.rs（+12）**：Fp 域公理（加减回绕/乘法 KAT 999999999² mod p 核算/逆元双边律/分配律）+ Fp2 扩域（逆元实 1 虚 0/共轭/mul_by_i）。**教训**：Fp2 扩张约定 u²=−2（SM9 特定）非复数 u²=−1——首版共轭范数按 a²+b² 断言翻车，实测 41=9+32 实锤 **a²+2b²**；写扩域断言前先读扩张定义注释。
 
 **回归**：pks-crypto lib（crypto-gm 门）**757/757 全绿**（731→757）。
+
+**批 19 收尾补两件（02:34-02:36）**：
+- **sm2/sign.rs（+7）**：签名验签往返/篡改消息拒/错误公钥拒/自定义 ID 验证（ZA 参与计算——不同 ID 拒）/固定 nonce 确定性签名（同输入同输出）/64 字节 r||s 序列化往返+往返后仍可验/批量验证与逐个一致+单点篡改定位（结果数组按位标记）。
+- **sm4/gcm.rs（+7）**：坏 nonce 长度拒（11 字节/空）/空明文+AAD 仍认证（GHASH 只覆盖 AAD）+换 AAD 拒/跨块长度族 1..100 往返（密文等长 CTR 流密码锚）/密文与 tag 单 bit 翻转拒/nonce 演化密文变化+错误 nonce 解密拒/随机 nonce 封装往返+不重用。
+
+**批 19 终账**：crypto 五件 +45（sm3/hash +6、u256 +12、ec +8、fp +12、sm2/sign +7、gcm +7——实际六件），**pks-crypto lib（crypto-gm 门）783/783 全绿**（731→783）。教训集：Fp2 扩张 u²=−2 域约定先读源码注释；sign_deterministic 四参签名（keypair/msg/k/id）核对后调用。
