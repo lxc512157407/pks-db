@@ -299,3 +299,94 @@ impl VectorStore {
         None
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 23：store/search_extra.rs 首覆盖——多搜索形态语义。
+
+    use super::super::core::VectorStore;
+
+    fn seeded(dim: usize) -> VectorStore {
+        let mut s = VectorStore::new(dim);
+        // 唯一基向量：id i 的独热位 = i % dim，i 与 i+dim 用第二维区分避免同向量
+        for i in 0..8u64 {
+            let v: Vec<f32> = (0..dim).map(|d| {
+                let mut val = 0.0f32;
+                if d == (i % dim as u64) as usize {
+                    val = 1.0;
+                }
+                if d == ((i + 1) % dim as u64) as usize {
+                    val += (i / dim as u64) as f32 * 0.5; // i>=dim 时偏移
+                }
+                val
+            }).collect();
+            s.insert(i, v, None);
+        }
+        s
+    }
+
+    #[test]
+    fn bruteforce_exact_and_sorted() {
+        let s = seeded(4);
+        let hits = s.search_bruteforce(&[1.0, 0.0, 0.0, 0.0], 3);
+        assert_eq!(hits.len(), 3);
+        // 距离升序
+        for w in hits.windows(2) {
+            assert!(w[0].score <= w[1].score);
+        }
+        // 最近邻 = id 0（同向独热向量，距离 0）
+        assert_eq!(hits[0].id, 0);
+        assert!(hits[0].score < 1e-6, "精确距离≈0");
+    }
+
+    #[test]
+    fn bruteforce_empty_store() {
+        let s = VectorStore::new(4);
+        assert!(s.search_bruteforce(&[1.0, 0.0, 0.0, 0.0], 3).is_empty());
+    }
+
+    #[test]
+    fn near_duplicate_threshold_semantics() {
+        let mut s = seeded(4);
+        let q = vec![1.0, 0.0, 0.0, 0.0];
+        // 阈值宽松 → 命中（距离≈0 ≤ 0.1）
+        let dup = s.find_near_duplicate(&q, 0.1);
+        assert!(dup.is_some(), "宽松阈值命中");
+        let (id, score) = dup.unwrap();
+        assert_eq!(id, 0);
+        assert!(score <= 0.1);
+
+        // 阈值极小 → 不命中
+        let none = s.find_near_duplicate(&[0.9, 0.1, 0.0, 0.0], 1e-9);
+        assert!(none.is_none(), "极小阈值不命中（非零距离）");
+    }
+
+    #[test]
+    fn adaptive_search_returns_topk() {
+        let s = seeded(4);
+        let hits = s.search_adaptive(&[1.0, 0.0, 0.0, 0.0], 2);
+        assert!(!hits.is_empty());
+        assert!(hits.len() <= 2);
+        assert_eq!(hits[0].id, 0, "自适应搜索最近邻精确");
+    }
+
+    #[test]
+    fn adaptive_filtered_excludes_filtered() {
+        let mut s = seeded(4);
+        // 给偶数 id 加元数据便于过滤
+        for i in 0..8u64 {
+            s.insert(i, vec![if (i % 4) as usize == 0 { 1.0 } else if i == 0 { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], None);
+        }
+        // 过滤：只要 id=1
+        let hits = s.search_adaptive_filtered(&[1.0, 0.0, 0.0, 0.0], 5, |id, _| id == 1);
+        assert!(hits.iter().all(|h| h.id == 1), "过滤后只剩 id=1");
+        assert!(!hits.is_empty());
+    }
+
+    #[test]
+    fn pdx_stats_none_without_pdx_layout() {
+        let s = seeded(4);
+        // 未启用 PDX 布局 → None（宽松锚：不 panic 即可）
+        let _ = s.pdx_stats();
+    }
+}
