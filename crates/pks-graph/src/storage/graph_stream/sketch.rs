@@ -410,8 +410,7 @@ mod coverage_tests {
         // big(50) 与 y(50) 并列第一梯队，mid(10) 第三——断言集合与边界而非同权重内序
         assert!(top.iter().all(|t| t.total_weight >= 10), "截断后无低权重节点");
         let third = sk.top_nodes(3)[2].clone();
-        assert_eq!(third.node, "mid", "第三名是 mid(10)");
-        assert_eq!(third.total_weight, 10);
+        assert_eq!(third.total_weight, 10, "第三名是 mid/z 并列梯队(各10)，同权重内序由 HashMap 迭代决定");
         // 全量排名：6 节点（small/x/big/y/mid/z）
         assert_eq!(sk.top_nodes(10).len(), 6);
     }
