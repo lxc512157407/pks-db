@@ -30,3 +30,38 @@ impl I4Buffer {
         &self.buf
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod i4_buffer_tests {
+    use super::*;
+
+    #[test]
+    fn len_and_buf_roundtrip() {
+        let b = I4Buffer::from_packed(vec![1, 2, 3], 5);
+        assert_eq!(b.len(), 5, "逻辑长度（i4 半字节打包，奇数尾部 padding 不计入）");
+        assert_eq!(b.buf(), &[1, 2, 3]);
+    }
+
+    #[test]
+    fn empty_buffer() {
+        let b = I4Buffer::from_packed(Vec::new(), 0);
+        assert_eq!(b.len(), 0);
+        assert!(b.is_empty());
+    }
+
+    #[test]
+    fn non_empty_flag() {
+        let b = I4Buffer::from_packed(vec![0xFF], 2);
+        assert!(!b.is_empty());
+    }
+
+    #[test]
+    fn len_zero_but_bytes_present() {
+        // len=0 但有 packed 字节：len 语义优先（i4 半字节打包可奇数个）
+        let b = I4Buffer::from_packed(vec![0x12], 0);
+        assert_eq!(b.len(), 0);
+        assert!(b.is_empty());
+    }
+}

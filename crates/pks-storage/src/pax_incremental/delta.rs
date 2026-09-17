@@ -284,3 +284,69 @@ fn encoded_run_length_size(runs: &[RunLength]) -> usize {
     }
     size
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod delta_tests {
+    use super::*;
+
+    /// BitFlip diff/apply：多字节多 bit 翻转往返
+    #[test]
+    fn bitpatch_diff_apply_roundtrip() {
+        let base = [0u8, 0xFF, 0x0F, 0x55];
+        let target = [1u8, 0x0F, 0xF0, 0xAA];
+        let d = BitPatch::diff(&base, &target).expect("等长 diff");
+        assert!(!d.flips.is_empty());
+        let applied = d.apply(&base).expect("apply");
+        assert_eq!(applied, target);
+    }
+
+    /// BitFlip：不等长 → None
+    #[test]
+    fn bitpatch_diff_unequal_len_none() {
+        assert!(BitPatch::diff(&[1, 2], &[1, 2, 3]).is_none());
+    }
+
+    /// BitFlip：apply 时 base 长度不符 → None
+    #[test]
+    fn bitpatch_apply_len_guard() {
+        let d = BitPatch::diff(&[1, 2, 3, 4], &[9, 9, 9, 9]).unwrap();
+        assert!(d.apply(&[1, 2]).is_none());
+    }
+
+    /// 无差异 → 空 flips、apply 返回原数据
+    #[test]
+    fn bitpatch_identical_empty_flips() {
+        let base = [7u8; 16];
+        let d = BitPatch::diff(&base, &base).unwrap();
+        assert!(d.flips.is_empty());
+        assert_eq!(d.apply(&base).unwrap(), base);
+    }
+
+    /// encode/decode 往返：普通数据
+    #[test]
+    fn payload_roundtrip_normal() {
+        let raw = b"hello incremental world".to_vec();
+        let stored = encode_delta_payload(&raw);
+        assert_eq!(decode_delta_payload(&stored).unwrap(), raw);
+    }
+
+    /// raw 以 MAGIC 开头：必须走 delta 格式防 silent corruption（强制 fall-through 分支）
+    #[test]
+    fn payload_magic_prefix_forces_delta() {
+        let raw = b"PDR2fake payload".to_vec(); // 真实 MAGIC 前缀（b"PDR2"）
+        let stored = encode_delta_payload(&raw);
+        assert!(stored.starts_with(DELTA_PAYLOAD_MAGIC), "编码后以 MAGIC 开头");
+        assert_eq!(decode_delta_payload(&stored).unwrap(), raw, "往返无损");
+    }
+
+    /// 重复数据 RLE 更省：Repeat run 编码小于原始
+    #[test]
+    fn payload_repetitive_compression() {
+        let raw = vec![7u8; 100];
+        let stored = encode_delta_payload(&raw);
+        assert!(stored.len() < raw.len(), "RLE 应压缩重复数据：{} vs 100", stored.len());
+        assert_eq!(decode_delta_payload(&stored).unwrap(), raw);
+    }
+}

@@ -102,3 +102,42 @@ pub struct TieredStats {
     /// 累计节省的内存（字节）
     pub memory_saved: usize,
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod tiered_config_tests {
+    use super::*;
+
+    #[test]
+    fn defaults_anchor() {
+        let c = TieredConfig::default();
+        assert_eq!(c.hot_budget, 64 * 1024 * 1024);
+        assert_eq!(c.warm_budget, 256 * 1024 * 1024);
+        assert!(c.cold_gc_enabled);
+        assert_eq!(c.cold_gc_interval_secs, 3600);
+        assert_eq!(c.cold_retention_days, 7);
+    }
+
+    #[test]
+    fn embedded_smaller_budgets() {
+        let c = TieredConfig::embedded();
+        assert_eq!(c.hot_budget, 8 * 1024 * 1024);
+        assert_eq!(c.warm_budget, 32 * 1024 * 1024);
+        assert_eq!(c.cold_retention_days, 3);
+    }
+
+    #[test]
+    fn server_larger_budgets() {
+        let c = TieredConfig::server();
+        assert_eq!(c.hot_budget, 512 * 1024 * 1024);
+        assert_eq!(c.warm_budget, 2 * 1024 * 1024 * 1024);
+        assert_eq!(c.cold_retention_days, 14);
+    }
+
+    #[test]
+    fn tier_variants_distinct() {
+        assert_ne!(Tier::Hot, Tier::Warm);
+        assert_ne!(Tier::Warm, Tier::Cold);
+    }
+}

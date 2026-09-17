@@ -35,3 +35,34 @@ impl DsqpWarning {
         }
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod response_warning_tests {
+    use super::*;
+
+    #[test]
+    fn ambiguous_field_message() {
+        let w = DsqpWarning::ambiguous_field("id", &["users", "orders"]);
+        assert!(w.message.contains("id"), "含字段名：{}", w.message);
+        let fields = w.fields.expect("歧义字段列表");
+        assert!(
+            fields.contains(&"users.id".to_string()) && fields.contains(&"orders.id".to_string()),
+            "fields 含限定名：{fields:?}"
+        );
+    }
+
+    #[test]
+    fn result_truncated_message() {
+        let w = DsqpWarning::result_truncated(500);
+        assert!(w.message.contains("500"), "含 limit：{}", w.message);
+    }
+
+    #[test]
+    fn distinct_codes() {
+        let a = DsqpWarning::ambiguous_field("f", &["t1"]);
+        let b = DsqpWarning::result_truncated(1);
+        assert_ne!(a.code, b.code, "两类警告不同 code");
+    }
+}

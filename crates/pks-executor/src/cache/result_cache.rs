@@ -124,3 +124,76 @@ impl ResultCache {
         }
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod result_cache_tests {
+    use super::*;
+    use crate::protocol::DsqpResponse;
+    use serde_json::json;
+
+    fn resp(v: &str) -> DsqpResponse {
+        DsqpResponse {
+            status: "success".into(),
+            data: vec![json!({"v": v}).as_object().unwrap().clone().into_iter().collect()],
+            ..Default::default()
+        }
+    }
+
+    /// put/get 往返：Arc 共享同一响应
+    #[test]
+    fn put_get_roundtrip() {
+        let c = ResultCache::new(60);
+        let fp = c.put("fp1".to_string(), resp("r1"), "users");
+        let hit = c.get("fp1").expect("命中");
+        assert_eq!(hit.data[0].get("v"), Some(&json!("r1")));
+        assert_eq!(Arc::as_ptr(&fp), Arc::as_ptr(&hit), "put 返回 Arc 与缓存同源");
+    }
+
+    /// 未命中 → None
+    #[test]
+    fn miss_returns_none() {
+        let c = ResultCache::new(60);
+        assert!(c.get("ghost").is_none());
+    }
+
+    /// invalidate_table：按表批量失效（同表其他 fp 失效，跨表不受影响）
+    #[test]
+    fn invalidate_table_scopes() {
+        let c = ResultCache::new(60);
+        c.put("fp_users_1".to_string(), resp("u1"), "users");
+        c.put("fp_users_2".to_string(), resp("u2"), "users");
+        c.put("fp_orders_1".to_string(), resp("o1"), "orders");
+
+        c.invalidate_table("users");
+
+        assert!(c.get("fp_users_1").is_none(), "users fp1 失效");
+        assert!(c.get("fp_users_2").is_none(), "users fp2 失效");
+        assert!(c.get("fp_orders_1").is_some(), "orders 不受影响");
+    }
+
+    /// clear 全清
+    #[test]
+    fn clear_empties() {
+        let c = ResultCache::new(60);
+        c.put("fp_a".to_string(), resp("a"), "t");
+        c.clear();
+        assert!(c.get("fp_a").is_none());
+        // clear 后 invalidate_table 仍可用（mapping 已清）
+        c.invalidate_table("t");
+    }
+
+    /// hit_count：命中累加
+    #[test]
+    fn hit_count_accumulates() {
+        let c = ResultCache::new(60);
+        c.put("fp".to_string(), resp("x"), "t");
+        let st = c.stats();
+        assert_eq!(st.total_hits, 0, "put 不计命中");
+        let _ = c.get("fp");
+        let st2 = c.stats();
+        assert_eq!(st2.total_hits, 1, "一次 get 命中");
+    }
+}

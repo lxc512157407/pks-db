@@ -81,3 +81,57 @@ impl std::fmt::Display for DsqpError {
         write!(f, "{}: {}", self.code.as_str(), self.message)
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod response_error_tests {
+    use super::*;
+    use crate::protocol_types::DsqpErrorCode;
+
+    #[test]
+    fn new_basic() {
+        let e = DsqpError::new(DsqpErrorCode::TableNotFound, "table t missing");
+        assert_eq!(e.code, DsqpErrorCode::TableNotFound);
+        assert_eq!(e.message, "table t missing");
+        assert!(e.detail.is_none());
+        assert!(e.suggestion.is_none());
+    }
+
+    #[test]
+    fn with_detail_keeps_suggestion_none() {
+        let e = DsqpError::with_detail(
+            DsqpErrorCode::InvalidFilter,
+            "bad",
+            serde_json::json!({"field": "age"}),
+        );
+        assert!(e.detail.is_some());
+        assert!(e.suggestion.is_none());
+    }
+
+    #[test]
+    fn with_suggestion_full() {
+        let sug = DsqpSuggestion {
+            message: "check age range".into(),
+            corrected_query: Some(serde_json::json!({"age": 1})),
+        };
+        let e = DsqpError::with_suggestion(DsqpErrorCode::InvalidFilter, "bad", sug);
+        let s = e.suggestion.expect("suggestion set");
+        assert_eq!(s.message, "check age range");
+        assert!(s.corrected_query.is_some());
+    }
+
+    #[test]
+    fn display_code_colon_message() {
+        let e = DsqpError::new(DsqpErrorCode::TableNotFound, "t missing");
+        let text = e.to_string();
+        assert!(text.contains(": "), "Display = code: message —— {text}");
+        assert!(text.contains("t missing"));
+    }
+
+    #[test]
+    fn retryable_delegates_to_code() {
+        let e = DsqpError::new(DsqpErrorCode::RateLimited, "c");
+        assert_eq!(e.retryable(), DsqpErrorCode::RateLimited.retryable(), "retryable 委托错误码");
+    }
+}

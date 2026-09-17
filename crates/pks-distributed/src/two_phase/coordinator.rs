@@ -453,3 +453,164 @@ impl TwoPhaseCoordinator {
         &self.commit_log
     }
 }
+
+
+// ────────────────── 覆盖测试（构造：CommitLog::open + 自实现 backend）──────────────────
+
+#[cfg(test)]
+mod coordinator_tests {
+    use super::*;
+    use crate::distributed::shard_router::ShardRouter;
+    use crate::distributed::types::NodeAddr;
+    use crate::two_phase::types::{TxnOp, TxnOpType};
+    use std::net::SocketAddr;
+
+    /// 捕获型本地后端：记录 prepare/commit/rollback 调用序
+    struct CapturingBackend {
+        calls: std::sync::Mutex<Vec<String>>,
+        prepare_vote: bool,
+    }
+    impl RemoteBackendHandle for CapturingBackend {
+        fn prepare_commit(&self, _txn_id: &str, _ops: &[TxnOp]) -> PksResult<bool> {
+            self.calls.lock().unwrap().push("prepare".into());
+            Ok(self.prepare_vote)
+        }
+        fn commit(&self, _txn_id: &str) -> PksResult<()> {
+            self.calls.lock().unwrap().push("commit".into());
+            Ok(())
+        }
+        fn rollback(&self, _txn_id: &str) -> PksResult<()> {
+            self.calls.lock().unwrap().push("rollback".into());
+            Ok(())
+        }
+    }
+
+    /// PassthroughRpc：现成 NodeRpcClient 实现（构造面仅需类型满足）
+
+    fn router() -> Arc<ShardRouter> {
+        let cfg = Arc::new(crate::distributed::shard_router::ShardConfig::default());
+        let nodes = vec![NodeAddr {
+            id: NodeId::new(1),
+            rpc_addr: "127.0.0.1:19001".parse::<SocketAddr>().unwrap(),
+            internal_addr: None,
+            rack_id: None,
+        }];
+        let map = crate::distributed::shard_router::build_default_shard_map(4, &nodes, 3);
+        Arc::new(ShardRouter::new(cfg, map, Vec::new()))
+    }
+
+    fn coordinator(
+        backend: Arc<dyn RemoteBackendHandle>,
+    ) -> (TwoPhaseCoordinator, tempfile::TempDir) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let log = CommitLog::open(dir.path().join("commit.log")).expect("commit log");
+        let c = TwoPhaseCoordinator::new(
+            Arc::new(log),
+            router(),
+            NodeId::new(1),
+            Arc::new(crate::distributed::remote_backend::PassthroughRpc),
+            backend,
+        );
+        (c, dir)
+    }
+
+    fn op(table: &str, key: i64) -> TxnOp {
+        TxnOp { table: table.into(), key, op_type: TxnOpType::Insert, values: vec![] }
+    }
+
+    /// needs_two_phase：≤1 op → false（单操作无需 2PC）
+    #[test]
+    fn needs_two_phase_single_op_false() {
+        let (_c, _dir) = { let b = CapturingBackend { calls: Default::default(), prepare_vote: true }; let (c, dir) = coordinator(Arc::new(b)); (c, dir) };
+        // 走独立实例
+        let backend = CapturingBackend { calls: Default::default(), prepare_vote: true };
+        let (c, _d) = coordinator(Arc::new(backend));
+        assert!(!c.needs_two_phase(&[("t".into(), 1)]).unwrap(), "单操作 false");
+        assert!(!c.needs_two_phase(&[]).unwrap(), "空操作 false");
+    }
+
+    /// needs_two_phase：多 key 分布在 ≥2 shard → true
+    #[test]
+    fn needs_two_phase_multi_shard_true() {
+        let backend = CapturingBackend { calls: Default::default(), prepare_vote: true };
+        let (c, _d) = coordinator(Arc::new(backend));
+        // 🔑 真实语义（源码实锤）：compute_shard_id 只按**表名** FNV 哈希分片，
+        // key 不参与路由——同表多 key 恒同 shard（needs_two_phase=false）。
+        // 跨 shard 需不同表名：采样表名对直到 FNV%4 落不同 shard。
+        let mut found = false;
+        'outer: for a in 0..8u32 {
+            for b in 0..8u32 {
+                if a == b { continue; }
+                let ta = format!("tbl_a{}", a);
+                let tb = format!("tbl_b{}", b);
+                let ops = vec![(ta.clone(), 1), (tb.clone(), 1)];
+                if c.needs_two_phase(&ops).unwrap() {
+                    found = true;
+                    break 'outer;
+                }
+            }
+        }
+        assert!(found, "跨表采样应找到跨 shard 组合（FNV 分片 4 桶）");
+    }
+
+    /// group_by_shard：同 key 同 shard，分组键集 ≤ shard 数
+    #[test]
+    fn group_by_shard_partitions() {
+        let backend = CapturingBackend { calls: Default::default(), prepare_vote: true };
+        let (c, _d) = coordinator(Arc::new(backend));
+        let ops = vec![op("t", 1), op("t", 1), op("t", 2)];
+        let groups = c.group_by_shard(&ops).expect("group");
+        let total: usize = groups.values().map(|v| v.len()).sum();
+        assert_eq!(total, 3, "分组不丢操作");
+        assert!(groups.len() <= 4, "分组数 ≤ shard 数");
+    }
+
+    /// execute 成功路径：prepare→commit 写入 CommitLog，backend 收到调用序
+    #[test]
+    fn execute_success_prepare_then_commit() {
+        let backend = std::sync::Arc::new(CapturingBackend {
+            calls: Default::default(),
+            prepare_vote: true,
+        });
+        let (c, dir) = coordinator(std::sync::Arc::clone(&backend) as Arc<dyn RemoteBackendHandle>);
+        let ops = vec![op("t", 1), op("t", 2)];
+        c.execute("txn_ok", &ops).expect("execute 成功");
+        let calls = backend.calls.lock().unwrap().clone();
+        assert!(calls.contains(&"prepare".to_string()));
+        assert!(calls.contains(&"commit".to_string()));
+        // CommitLog 落盘：目录里有文件
+        assert!(dir.path().join("commit.log").exists());
+    }
+
+    /// prepare 投反对票 → rollback 路径
+    #[test]
+    fn execute_prepare_no_vote_rolls_back() {
+        let backend = std::sync::Arc::new(CapturingBackend {
+            calls: Default::default(),
+            prepare_vote: false,
+        });
+        let (c, _dir) = coordinator(std::sync::Arc::clone(&backend) as Arc<dyn RemoteBackendHandle>);
+        let ops = vec![op("t", 1), op("t", 2)];
+        assert!(c.execute("txn_no", &ops).is_err(), "prepare 否决 → Err");
+        let calls = backend.calls.lock().unwrap().clone();
+        assert!(calls.contains(&"rollback".to_string()), "否决后走 rollback：{:?}", calls);
+    }
+
+    /// evict_stale：新事务不被清扫
+    #[test]
+    fn evict_stale_keeps_recent() {
+        let backend = CapturingBackend { calls: Default::default(), prepare_vote: true };
+        let (c, _d) = coordinator(Arc::new(backend));
+        // 未 prepare 任何事务 → evict 返回空
+        let evicted = c.evict_stale(std::time::Duration::from_secs(1));
+        assert!(evicted.is_empty());
+    }
+
+    /// cleanup：未知 txn_id 幂等不 panic
+    #[test]
+    fn cleanup_unknown_idempotent() {
+        let backend = CapturingBackend { calls: Default::default(), prepare_vote: true };
+        let (c, _d) = coordinator(Arc::new(backend));
+        c.cleanup("ghost_txn").unwrap();
+    }
+}

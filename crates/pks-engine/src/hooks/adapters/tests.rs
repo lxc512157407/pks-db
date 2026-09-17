@@ -837,3 +837,137 @@ fn alert_hook_disabled_when_url_empty() {
         "disabled hook must not count"
     );
 }
+
+// ── 批 14 B 段：hot_region / access_log / audit leader / util 纯函数 ──
+
+/// HotRegionHook：DML after_wal 注册热区，DDL 跳过
+#[test]
+fn hot_region_hook_registers_dml_skips_ddl() {
+    use crate::storage::pax_backend::hot_region::HotRegionManager;
+    let mgr = std::sync::Arc::new(HotRegionManager::new());
+    let hook = HotRegionHook::new(std::sync::Arc::clone(&mgr));
+
+    // DML：注册热区（entry 存在 → is_evictable=false，ref=0 且未过期）
+    let mut dml_ctx = HookCtx::request(WalOpType::Delete, "hot_t", 1);
+    dml_ctx.table = "hot_t".into();
+    hook.after_wal(&dml_ctx);
+    assert!(!mgr.is_evictable("hot_t", 1), "DML 注册后 entry 在位");
+
+    // DDL：CreateTable 跳过（无 entry → is_evictable=true 因无条目）
+    let ddl_ctx = HookCtx::request(WalOpType::CreateTable, "ddl_t", 1);
+    hook.after_wal(&ddl_ctx);
+    assert!(mgr.is_evictable("ddl_t", 1), "DDL 不注册热区");
+}
+
+/// AccessLogHook：未 attach storage 时 record 静默丢弃（fail-open），attempt/success 均不 panic
+#[test]
+fn access_log_hook_fail_open_without_storage() {
+    use crate::protocol::audit_log::AuditLogManager;
+    let hook = AccessLogHook::new(std::sync::Arc::new(AuditLogManager::new()));
+    for result in [
+        crate::hooks::AccessResult::Attempt,
+        crate::hooks::AccessResult::AuthFailed,
+        crate::hooks::AccessResult::Success,
+    ] {
+        let ctx = super::AccessCtx {
+            method: "POST".into(),
+            path: "/dsqp".into(),
+            agent_id: "agent-1".into(),
+            ip: Some("127.0.0.1".into()),
+            principal_id: None,
+            credential: String::new(),
+        };
+        hook.on_access(&ctx, result);
+    }
+}
+
+/// 捕获型 WriteLogger：记录 LogContext 供断言
+struct CapturingLogger {
+    log: std::sync::Arc<std::sync::Mutex<Vec<crate::hooks::write_logger::LogContext>>>,
+}
+impl crate::hooks::write_logger::WriteLogger for CapturingLogger {
+    fn log_write(&self, ctx: &crate::hooks::write_logger::LogContext) {
+        self.log.lock().unwrap().push(crate::hooks::write_logger::LogContext {
+            agent_id: ctx.agent_id.clone(),
+            operation: ctx.operation.clone(),
+            table: ctx.table.clone(),
+            filters: std::collections::HashMap::new(),
+            result: ctx.result.clone(),
+            rows_affected: ctx.rows_affected,
+            trace_id: None,
+            ip: None,
+            extend: None,
+        });
+    }
+}
+
+/// AuditLeaderHook：DML after_gate 记日志（agent 兜底 system），DDL 跳过
+#[test]
+fn audit_leader_dml_logged_ddl_skipped() {
+    use crate::hooks::adapters::AuditLeaderHook as ALH;
+    use crate::hooks::write_logger::WriteLogger;
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hook = crate::hooks::adapters::AuditLeaderHook::new(vec![std::sync::Arc::new(
+        CapturingLogger { log: std::sync::Arc::clone(&log) },
+    )]);
+
+    // Delete（DML）→ 记录，principal=None → agent_id="system"
+    let mut ctx = HookCtx::request(WalOpType::Delete, "orders", 5);
+    ctx.table = "orders".into();
+    hook.after_gate(&ctx);
+    {
+        let captured = log.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert_eq!(captured[0].operation, "delete");
+        assert_eq!(captured[0].agent_id, "system");
+        assert_eq!(captured[0].table, "orders");
+    }
+
+    // CreateTable（DDL）→ 跳过
+    let ddl_ctx = HookCtx::request(WalOpType::CreateTable, "new_t", 0);
+    hook.after_gate(&ddl_ctx);
+    assert_eq!(log.lock().unwrap().len(), 1, "DDL 不走请求层审计");
+}
+
+/// util::map_wal_op_to_dsqp 全映射矩阵
+#[test]
+fn map_wal_op_to_dsqp_matrix() {
+    use crate::protocol::DsqpOperation;
+    use crate::storage::wal::WalOpType;
+    assert_eq!(
+        super::util::map_wal_op_to_dsqp(&WalOpType::Insert),
+        Some(DsqpOperation::Insert)
+    );
+    assert_eq!(
+        super::util::map_wal_op_to_dsqp(&WalOpType::Update),
+        Some(DsqpOperation::Update)
+    );
+    assert_eq!(
+        super::util::map_wal_op_to_dsqp(&WalOpType::Delete),
+        Some(DsqpOperation::Delete)
+    );
+    assert_eq!(
+        super::util::map_wal_op_to_dsqp(&WalOpType::DropTable),
+        Some(DsqpOperation::DropTable)
+    );
+    assert_eq!(
+        super::util::map_wal_op_to_dsqp(&WalOpType::CreateTable),
+        Some(DsqpOperation::ColumnarCreate),
+        "CreateTable → ColumnarCreate（DDL 闸门 P0 修复锚）"
+    );
+    // 非用户操作 → None（AuthzHook fail-closed 防护面）
+    assert_eq!(super::util::map_wal_op_to_dsqp(&WalOpType::Begin), None);
+}
+
+/// util::wal_op_to_audit_str 映射 + freshness_now_secs 非负
+#[test]
+fn wal_op_to_audit_str_matrix() {
+    use crate::storage::wal::WalOpType;
+    assert_eq!(super::util::wal_op_to_audit_str(&WalOpType::Insert), "insert");
+    assert_eq!(super::util::wal_op_to_audit_str(&WalOpType::Update), "update");
+    assert_eq!(super::util::wal_op_to_audit_str(&WalOpType::Delete), "delete");
+    assert_eq!(super::util::wal_op_to_audit_str(&WalOpType::CreateTable), "create_table");
+    assert_eq!(super::util::wal_op_to_audit_str(&WalOpType::DropTable), "drop_table");
+    assert_eq!(super::util::wal_op_to_audit_str(&WalOpType::Begin), "", "非用户操作空串");
+    assert!(super::util::freshness_now_secs() > 0);
+}

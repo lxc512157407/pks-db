@@ -122,3 +122,65 @@ impl<T: Clone> DoubleBuffer<T> {
         self.state.store(true, Ordering::Release);
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod double_buffer_tests {
+    use super::*;
+
+    #[test]
+    fn read_write_roundtrip() {
+        let db = DoubleBuffer::new(vec![1, 2, 3]);
+        let r = db.read(|d| d.clone());
+        assert_eq!(r, vec![1, 2, 3]);
+        db.write(|d| d.push(4));
+        let r2 = db.read(|d| d.len());
+        assert_eq!(r2, 4);
+    }
+
+    #[test]
+    fn checkpoint_lifecycle() {
+        let db = DoubleBuffer::new(vec![1]);
+        assert_eq!(db.state(), DoubleBufferState::Normal);
+        let snapshot = db.begin_checkpoint();
+        assert_eq!(snapshot, vec![1]);
+        assert_eq!(db.state(), DoubleBufferState::Checkpointing);
+        db.end_checkpoint();
+        assert_eq!(db.state(), DoubleBufferState::Normal);
+        assert_eq!(db.checkpoint_count(), 1);
+    }
+
+    #[test]
+    fn write_during_checkpoint_visible_after_end() {
+        let db = DoubleBuffer::new(vec![1]);
+        let _snap = db.begin_checkpoint();
+        db.write(|d| d.push(2));
+        db.end_checkpoint();
+        assert_eq!(db.read(|d| d.clone()), vec![1, 2]);
+    }
+
+    #[test]
+    fn checkpoint_count_accumulates() {
+        let db = DoubleBuffer::new(0);
+        for _ in 0..3 {
+            let _ = db.begin_checkpoint();
+            db.end_checkpoint();
+        }
+        assert_eq!(db.checkpoint_count(), 3);
+    }
+
+    #[test]
+    fn initial_state_normal() {
+        let db = DoubleBuffer::new("data");
+        assert_eq!(db.state(), DoubleBufferState::Normal);
+        assert_eq!(db.checkpoint_count(), 0);
+    }
+
+    #[test]
+    fn read_closure_sees_data() {
+        let db = DoubleBuffer::new(String::from("hello"));
+        let len = db.read(|s| s.len());
+        assert_eq!(len, 5);
+    }
+}

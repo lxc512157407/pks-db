@@ -159,3 +159,71 @@ impl BlockDirtyMap {
         }
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod block_dirty_map_tests {
+    use super::*;
+
+    #[test]
+    fn mark_and_check() {
+        let m = BlockDirtyMap::new();
+        m.mark_block_dirty(5);
+        assert!(m.is_dirty(5));
+        assert!(!m.is_dirty(6));
+    }
+
+    #[test]
+    fn mark_all_then_count() {
+        let m = BlockDirtyMap::new();
+        m.mark_all_dirty(20);
+        assert_eq!(m.dirty_count(), 20);
+        assert!(m.has_dirty());
+    }
+
+    #[test]
+    fn dirty_blocks_list() {
+        let m = BlockDirtyMap::new();
+        m.mark_block_dirty(3);
+        m.mark_block_dirty(17);
+        let list = m.dirty_blocks();
+        assert!(list.contains(&3) && list.contains(&17));
+    }
+
+    #[test]
+    fn clear_block_selective() {
+        let m = BlockDirtyMap::new();
+        m.mark_block_dirty(1);
+        m.mark_block_dirty(2);
+        m.clear_block(1);
+        assert!(!m.is_dirty(1));
+        assert!(m.is_dirty(2));
+    }
+
+    #[test]
+    fn reset_clears_everything() {
+        let m = BlockDirtyMap::new();
+        m.mark_all_dirty(50);
+        m.reset();
+        assert!(!m.has_dirty());
+        assert_eq!(m.dirty_count(), 0);
+    }
+
+    #[test]
+    fn empty_map_no_dirty() {
+        let m = BlockDirtyMap::new();
+        assert!(!m.has_dirty());
+        assert!(m.dirty_blocks().is_empty());
+        assert_eq!(m.dirty_count(), 0);
+    }
+
+    /// 重复 mark 同一块不重复计数（幂等）
+    #[test]
+    fn mark_duplicate_idempotent() {
+        let m = BlockDirtyMap::new();
+        m.mark_block_dirty(7);
+        m.mark_block_dirty(7);
+        assert_eq!(m.dirty_count(), 1);
+    }
+}

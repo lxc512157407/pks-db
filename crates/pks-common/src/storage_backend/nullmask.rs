@@ -45,3 +45,38 @@ impl From<Vec<bool>> for NullMask {
         Self::new(bits)
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod nullmask_tests {
+    use super::*;
+
+    #[test]
+    fn new_counts_nulls() {
+        let m = NullMask::new(vec![false, true, false, true, true]);
+        assert_eq!(m.null_count(), 3);
+        assert_eq!(m.bits(), &[false, true, false, true, true]);
+    }
+
+    #[test]
+    fn empty_mask_zero_count() {
+        let m = NullMask::new(Vec::new());
+        assert_eq!(m.null_count(), 0);
+    }
+
+    #[test]
+    fn extend_appends() {
+        let mut m = NullMask::new(vec![true]);
+        m.extend_from_slice(&[false, true]);
+        assert_eq!(m.bits().len(), 3);
+        assert_eq!(m.null_count(), 2);
+    }
+
+    #[test]
+    fn extend_empty_slice_noop() {
+        let mut m = NullMask::new(vec![true]);
+        m.extend_from_slice(&[]);
+        assert_eq!(m.null_count(), 1);
+    }
+}

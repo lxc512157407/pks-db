@@ -214,3 +214,55 @@ impl SharedWal for LocalSharedWal {
         self.hook.leader_addr()
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod local_shared_wal_tests {
+    use super::*;
+    use crate::storage::wal::GroupCommitWal;
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    /// single_node 构造：inner() 返回底层 WAL，ack 默认 LeaderOnly 语义
+    #[test]
+    fn single_node_construction() {
+        let dir = TempDir::new().unwrap();
+        let wal = Arc::new(GroupCommitWal::new(
+            crate::storage::wal::WalConfig::new(dir.path().join("wal.log")),
+        ).expect("wal"));
+        let local = LocalSharedWal::single_node(Arc::clone(&wal), dir.path().join("wal.log"));
+        // inner() 与构造传入的是同一 WAL
+        assert!(std::sync::Arc::ptr_eq(&wal, local.inner()));
+    }
+
+    /// with_hook_registry：builder 链式返回 Self（注册后 inner 仍可用）
+    #[test]
+    fn with_hook_registry_chain() {
+        let dir = TempDir::new().unwrap();
+        let wal = Arc::new(GroupCommitWal::new(
+            crate::storage::wal::WalConfig::new(dir.path().join("wal.log")),
+        ).expect("wal"));
+        let reg = Arc::new(crate::hooks::HookRegistry::new());
+        let local = LocalSharedWal::single_node(Arc::clone(&wal), dir.path().join("wal.log"))
+            .with_hook_registry(reg);
+        assert!(std::sync::Arc::ptr_eq(&wal, local.inner()));
+    }
+
+    /// new 全参构造：自定义 hook + ack level
+    #[test]
+    fn full_construction_with_custom_hook() {
+        let dir = TempDir::new().unwrap();
+        let wal = Arc::new(GroupCommitWal::new(
+            crate::storage::wal::WalConfig::new(dir.path().join("wal.log")),
+        ).expect("wal"));
+        let hook = Arc::new(crate::distributed::wal_hook::NoopReplicationHook);
+        let local = LocalSharedWal::new(
+            Arc::clone(&wal),
+            hook,
+            crate::distributed::types::AckLevel::Majority,
+            dir.path().join("wal.log"),
+        );
+        assert!(std::sync::Arc::ptr_eq(&wal, local.inner()));
+    }
+}

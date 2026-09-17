@@ -61,3 +61,67 @@ pub fn clear_entities(entity_graph: &DashMap<String, EntityDef>, relation_graph:
 pub fn list_entities(entity_graph: &DashMap<String, EntityDef>) -> Vec<String> {
     entity_graph.iter().map(|r| r.key().clone()).collect()
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+    use crate::entity::EntityDef;
+    use std::sync::Arc;
+    use dashmap::DashMap;
+
+    fn entity(name: &str) -> EntityDef {
+        EntityDef {
+            table_name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn register_get_remove_cycle() {
+        let graph = DashMap::new();
+        let rg = Arc::new(RelationGraph::new());
+        register_entity(&graph, &rg, entity("users"));
+        assert!(get_entity(&graph, "users").is_some());
+        assert_eq!(list_entities(&graph), vec!["users".to_string()]);
+        remove_entity(&graph, &rg, "users");
+        assert!(get_entity(&graph, "users").is_none());
+    }
+
+    #[test]
+    fn get_missing_none() {
+        let graph = DashMap::new();
+        let _rg = Arc::new(RelationGraph::new());
+        assert!(get_entity(&graph, "ghost").is_none());
+    }
+
+    #[test]
+    fn remove_missing_noop_no_panic() {
+        let graph = DashMap::new();
+        let rg = Arc::new(RelationGraph::new());
+        remove_entity(&graph, &rg, "ghost"); // 幂等不 panic
+        assert!(list_entities(&graph).is_empty());
+    }
+
+    #[test]
+    fn clear_empties_all() {
+        let graph = DashMap::new();
+        let rg = Arc::new(RelationGraph::new());
+        register_entity(&graph, &rg, entity("a"));
+        register_entity(&graph, &rg, entity("b"));
+        assert_eq!(list_entities(&graph).len(), 2);
+        clear_entities(&graph, &rg);
+        assert!(list_entities(&graph).is_empty());
+    }
+
+    #[test]
+    fn overwrite_same_name_replaces() {
+        let graph = DashMap::new();
+        let rg = Arc::new(RelationGraph::new());
+        register_entity(&graph, &rg, entity("t"));
+        register_entity(&graph, &rg, entity("t"));
+        assert_eq!(list_entities(&graph).len(), 1, "同名覆盖不重复");
+    }
+}

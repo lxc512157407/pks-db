@@ -72,3 +72,70 @@ pub fn recheck(snapshot_rows: u64, actual_rows: u64, tol: &TocTouTolerance) -> R
     }
 }
 
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod impact_tests {
+    use super::*;
+
+    /// Impact::to_json 四字段
+    #[test]
+    fn impact_to_json_fields() {
+        let imp = Impact {
+            table: "orders".into(),
+            estimated_rows: 12345,
+            reversibility: "irreversible",
+            delete_mode: true,
+        };
+        let j = imp.to_json();
+        assert_eq!(j["table"], "orders");
+        assert_eq!(j["estimated_rows"], 12345);
+        assert_eq!(j["reversibility"], "irreversible");
+        assert_eq!(j["delete_mode"], true);
+    }
+
+    /// recheck：actual ≤ snapshot → Within
+    #[test]
+    fn recheck_within_when_shrunk() {
+        let tol = TocTouTolerance::default();
+        assert!(matches!(
+            recheck(100, 50, &tol),
+            RecheckVerdict::Within
+        ));
+    }
+
+    /// recheck：超出但在容差内 → WithinTolerance
+    #[test]
+    fn recheck_within_tolerance() {
+        let tol = TocTouTolerance::default(); // ratio=0.1, min_rows=1
+        // snapshot=100：allowed = ceil(10)=10；delta=5 ≤ 10
+        assert!(matches!(
+            recheck(100, 105, &tol),
+            RecheckVerdict::WithinTolerance
+        ));
+    }
+
+    /// recheck：小快照绝对容差保底（min_rows=1）
+    #[test]
+    fn recheck_min_rows_floor() {
+        let tol = TocTouTolerance::default();
+        // snapshot=5：ceil(0.5)=0 → allowed=max(0,1)=1；delta=1 ≤ 1
+        assert!(matches!(
+            recheck(5, 6, &tol),
+            RecheckVerdict::WithinTolerance
+        ));
+    }
+
+    /// recheck：超出容差 → Exceeded
+    #[test]
+    fn recheck_exceeded() {
+        let tol = TocTouTolerance::default();
+        // snapshot=100：allowed=10；delta=50 > 10
+        assert!(matches!(
+            recheck(100, 150, &tol),
+            RecheckVerdict::Exceeded
+        ));
+    }
+}

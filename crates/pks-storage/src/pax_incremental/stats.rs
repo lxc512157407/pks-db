@@ -43,3 +43,55 @@ impl IncrementalStats {
         self.merges += 1;
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod incremental_stats_tests {
+    use super::*;
+
+    /// record_incremental：计数累加 + io_saved 计算
+    #[test]
+    fn incremental_counts_and_io_saved() {
+        let mut st = IncrementalStats::default();
+        st.record_incremental(10, 100);
+        assert_eq!(st.incremental_checkpoints, 1);
+        assert_eq!(st.total_checkpoints, 1);
+        assert_eq!(st.total_dirty_blocks, 10);
+        assert_eq!(st.total_blocks, 100);
+        // 节省 = (1 - 10/100) * 100 = 90
+        assert!((st.io_saved_percent - 90.0).abs() < 1e-9);
+    }
+
+    /// io_saved_percent：total=0 防除零（保持上一次值，不更新）
+    #[test]
+    fn incremental_total_zero_guard() {
+        let mut st = IncrementalStats::default();
+        st.record_incremental(0, 0);
+        assert_eq!(st.total_checkpoints, 1);
+        assert_eq!(st.io_saved_percent, 0.0, "total=0 不更新 io_saved");
+    }
+
+    /// record_full：只加全量计数，不动 dirty
+    #[test]
+    fn full_checkpoint_counts() {
+        let mut st = IncrementalStats::default();
+        st.record_full(200);
+        assert_eq!(st.full_checkpoints, 1);
+        assert_eq!(st.total_checkpoints, 1);
+        assert_eq!(st.total_blocks, 200);
+        assert_eq!(st.total_dirty_blocks, 0, "全量不走 dirty 记账");
+        assert_eq!(st.merges, 0);
+    }
+
+    /// record_merge 与生命周期混合累加
+    #[test]
+    fn merges_accumulate() {
+        let mut st = IncrementalStats::default();
+        st.record_merge();
+        st.record_merge();
+        st.record_incremental(5, 50);
+        assert_eq!(st.merges, 2);
+        assert_eq!(st.total_checkpoints, 1, "merge 不计 checkpoint");
+    }
+}

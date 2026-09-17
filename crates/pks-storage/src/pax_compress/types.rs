@@ -106,3 +106,71 @@ impl CompressStats {
         }
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod compress_types_tests {
+    use super::*;
+
+    fn col(orig: usize, comp: usize) -> Option<CompressedColumn> {
+        Some(CompressedColumn {
+            data: Vec::new(),
+            row_count: 100,
+            original_size: orig,
+            compressed_size: comp,
+            ratio: orig as f64 / comp.max(1) as f64,
+        })
+    }
+
+    /// CompressConfig 默认值锚点
+    #[test]
+    fn config_defaults_anchor() {
+        let c = CompressConfig::default();
+        assert_eq!(c.min_size, 256);
+        assert!((c.min_ratio - 0.85).abs() < 1e-9);
+        assert!(c.enabled);
+        assert_eq!(c.compression_level, DEFAULT_COMPRESSION_LEVEL);
+        assert_eq!(c.max_decompress_size, MAX_DECOMPRESS_SIZE);
+    }
+
+    /// disabled：仅关 enabled，其余继承默认
+    #[test]
+    fn config_disabled() {
+        let c = CompressConfig::disabled();
+        assert!(!c.enabled);
+        assert_eq!(c.min_size, 256, "其余继承默认");
+    }
+
+    /// embedded：更低阈值更激进
+    #[test]
+    fn config_embedded() {
+        let c = CompressConfig::embedded();
+        assert_eq!(c.min_size, 128);
+        assert!(c.min_ratio > 0.85, "更高压缩比门槛");
+    }
+
+    /// from_results：空切片
+    #[test]
+    fn stats_empty_results() {
+        let st = CompressStats::from_results(&[]);
+        assert_eq!(st.total_columns, 0);
+        assert_eq!(st.compressed_columns, 0);
+        assert!((st.avg_ratio - 1.0).abs() < 1e-9, "无压缩列 avg_ratio=1.0");
+    }
+
+    /// from_results：混合 Some/None 计数与字节累加
+    #[test]
+    fn stats_mixed_columns() {
+        let results = vec![col(1000, 400), None, col(2000, 1000)];
+        let st = CompressStats::from_results(&results);
+        assert_eq!(st.total_columns, 3);
+        assert_eq!(st.compressed_columns, 2);
+        assert_eq!(st.original_bytes, 3000);
+        assert_eq!(st.compressed_bytes, 1400);
+        // best_ratio = min(2.5, 2.0) = 2.0
+        assert!((st.best_ratio - 2.0).abs() < 1e-9);
+        // avg_ratio = 1400/3000
+        assert!((st.avg_ratio - 1400.0 / 3000.0).abs() < 1e-9);
+    }
+}

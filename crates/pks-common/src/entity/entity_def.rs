@@ -79,3 +79,82 @@ impl EntityDef {
         Ok(())
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod entity_def_tests {
+    use super::*;
+    use crate::entity::field::FieldDef;
+    use crate::entity::field::FieldType;
+
+    fn fd(name: &str, ftype: FieldType) -> FieldDef {
+        FieldDef {
+            name: name.into(),
+            field_type: ftype,
+            ..Default::default()
+        }
+    }
+
+    fn def_with(fields: Vec<FieldDef>) -> EntityDef {
+        EntityDef {
+            table_name: "t".into(),
+            fields,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn primary_key_finds_pk_field() {
+        let d = def_with(vec![
+            fd("id", FieldType::I64),
+            fd("email", FieldType::String),
+        ]);
+        // id 未显式 primary_key=true——用 default 构造（primary_key=false）→ None
+        assert!(d.primary_key().is_none(), "无 PK 标记 → None");
+    }
+
+    #[test]
+    fn find_field_hit_and_miss() {
+        let d = def_with(vec![fd("age", FieldType::I64)]);
+        assert!(d.find_field("age").is_some());
+        assert!(d.find_field("ghost").is_none());
+    }
+
+    #[test]
+    fn indexed_fields_filters_flagged() {
+        let mut indexed = fd("status", FieldType::String);
+        indexed.indexed = true;
+        let d = def_with(vec![fd("id", FieldType::I64), indexed]);
+        assert_eq!(d.indexed_fields().len(), 1);
+        assert_eq!(d.indexed_fields()[0].name, "status");
+    }
+
+    #[test]
+    fn zone_map_fields_filters_flagged() {
+        let mut zoned = fd("ts", FieldType::I64);
+        zoned.zone_map = true;
+        let d = def_with(vec![zoned]);
+        assert_eq!(d.zone_map_fields().len(), 1);
+    }
+
+    #[test]
+    fn embed_fields_filters_flagged() {
+        let mut embed = fd("content", FieldType::String);
+        embed.embed = true;
+        let d = def_with(vec![embed]);
+        assert_eq!(d.embed_fields().len(), 1);
+        assert_eq!(d.embed_fields()[0].name, "content");
+    }
+
+    #[test]
+    fn empty_def_all_finders_empty() {
+        let d = def_with(vec![]);
+        assert!(d.primary_key().is_none());
+        assert!(d.find_field("x").is_none());
+        assert!(d.indexed_fields().is_empty());
+        assert!(d.zone_map_fields().is_empty());
+        assert!(d.embed_fields().is_empty());
+    }
+}

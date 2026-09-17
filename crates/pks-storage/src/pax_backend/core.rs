@@ -73,3 +73,55 @@ impl PaxCore {
             .collect())
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod pax_core_tests {
+    use super::*;
+
+    /// put/get 往返
+    #[test]
+    fn put_get_roundtrip() {
+        let core = PaxCore::new();
+        core.put_raw(b"k1", b"v1").unwrap();
+        assert_eq!(core.get_raw(b"k1").unwrap(), Some(b"v1".to_vec()));
+    }
+
+    /// get 未命中 → None
+    #[test]
+    fn get_missing_none() {
+        let core = PaxCore::new();
+        assert_eq!(core.get_raw(b"ghost").unwrap(), None);
+    }
+
+    /// delete 移除
+    #[test]
+    fn delete_removes() {
+        let core = PaxCore::new();
+        core.put_raw(b"k", b"v").unwrap();
+        core.delete_raw(b"k").unwrap();
+        assert_eq!(core.get_raw(b"k").unwrap(), None);
+    }
+
+    /// delete 不存在键 → Ok（幂等）
+    #[test]
+    fn delete_missing_ok() {
+        let core = PaxCore::new();
+        core.delete_raw(b"ghost").unwrap();
+    }
+
+    /// scan_raw 全量列举 + update 语义（同 key 覆盖）
+    #[test]
+    fn scan_and_overwrite() {
+        let core = PaxCore::new();
+        core.put_raw(b"a", b"1").unwrap();
+        core.put_raw(b"b", b"2").unwrap();
+        core.put_raw(b"a", b"9").unwrap();
+        let all = core.scan_raw().unwrap();
+        assert_eq!(all.len(), 2, "同 key 覆盖不重复");
+        let a_pair = all.iter().find(|(k, _)| k == b"a").unwrap();
+        assert_eq!(a_pair.1, b"9");
+    }
+}

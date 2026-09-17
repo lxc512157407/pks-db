@@ -72,3 +72,52 @@ impl PqCodec {
         self.trained
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod pq_config_tests {
+    use super::*;
+    use crate::storage::vector::distance::DistanceMetric;
+
+    /// new：metric_code 映射 + 均分 dim
+    #[test]
+    fn new_maps_metric_and_splits_dim() {
+        let c = PqConfig::new(128, 8, DistanceMetric::L2);
+        assert_eq!(c.dim, 128);
+        assert_eq!(c.num_subspaces, 8);
+        assert_eq!(c.sub_dim(), 16);
+        assert_eq!(c.code_size(), 8, "每子空间 1 字节（256 中心）");
+    }
+
+    /// compression_ratio：dim/code_size
+    #[test]
+    fn compression_ratio_dim_over_code_size() {
+        let c = PqConfig::new(128, 8, DistanceMetric::L2);
+        // 语义：原始 fp32 字节（dim*4）÷ 压缩后字节 = 128*4/8 = 64x
+        assert!((c.compression_ratio() - 64.0).abs() < 1e-9, "128*4/8=64x");
+    }
+
+    /// Cosine 与 L2 的 metric_code 不同（判定面锁定）
+    #[test]
+    fn metric_codes_differ() {
+        let l2 = PqConfig::new(64, 4, DistanceMetric::L2);
+        let cos = PqConfig::new(64, 4, DistanceMetric::Cosine);
+        assert_ne!(l2.metric_code, cos.metric_code);
+    }
+
+    /// sub_dim：dim 不能整除时向下取整语义锁
+    #[test]
+    fn sub_dim_floor_semantics() {
+        let c = PqConfig::new(10, 4, DistanceMetric::L2);
+        assert_eq!(c.sub_dim(), 2, "10/4 向下取整 2");
+    }
+
+    /// code_size：num_subspaces 即字节数
+    #[test]
+    fn code_size_equals_subspaces() {
+        let c = PqConfig::new(64, 16, DistanceMetric::L2);
+        assert_eq!(c.code_size(), 16);
+    }
+}

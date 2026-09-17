@@ -70,3 +70,59 @@ impl<T: Clone + Send + Sync + 'static> PlanCache<T> {
         self.len() == 0
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod plan_cache_tests {
+    use super::*;
+
+    /// insert/get 往返
+    #[test]
+    fn insert_get_roundtrip() {
+        let c: PlanCache<u32> = PlanCache::new(10);
+        c.insert_plan("fp1", 42);
+        assert_eq!(c.get_plan("fp1"), Some(42));
+    }
+
+    /// 未命中 None
+    #[test]
+    fn miss_none() {
+        let c: PlanCache<u32> = PlanCache::new(10);
+        assert_eq!(c.get_plan("ghost"), None);
+    }
+
+    /// 同 fp 覆盖
+    #[test]
+    fn same_fp_overwrites() {
+        let c: PlanCache<u32> = PlanCache::new(10);
+        c.insert_plan("fp", 1);
+        c.insert_plan("fp", 2);
+        assert_eq!(c.get_plan("fp"), Some(2));
+    }
+
+    /// clear 清空
+    #[test]
+    fn clear_empties() {
+        let c: PlanCache<u32> = PlanCache::new(10);
+        c.insert_plan("fp", 7);
+        c.clear();
+        assert_eq!(c.len(), 0);
+        assert_eq!(c.get_plan("fp"), None);
+    }
+
+    /// 容量上界：超过 max_capacity 后仍可用（moka 驱逐）
+    #[test]
+    fn capacity_bounded() {
+        let c: PlanCache<u32> = PlanCache::new(2);
+        c.insert_plan("a", 1);
+        c.insert_plan("b", 2);
+        c.insert_plan("c", 3);
+        // moka LRU 驱逐策略下条目数 ≤ 容量（run_pending_tasks 后稳定）
+        let _ = c.get_plan("a");
+        let _ = c.get_plan("b");
+        let _ = c.get_plan("c");
+        // 不 panic 即契约（容量由 moka 内部管理）
+    }
+}

@@ -113,3 +113,65 @@ impl QueryWorkloadPredictor {
         self.prediction_hits as f32 / self.total_predictions as f32
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod predictor_tests {
+    use super::*;
+
+    fn qr(low: f32, high: f32) -> QueryRange { QueryRange { low, high } }
+
+    /// 空记录 predict → None
+    #[test]
+    fn predict_empty_none() {
+        let mut p = QueryWorkloadPredictor::new();
+        assert!(p.predict().is_none());
+    }
+
+    /// window_size=20 滚动淘汰：25 条入列后 recent 只留 20
+    #[test]
+    fn record_query_rolls_window() {
+        let mut p = QueryWorkloadPredictor::new();
+        for i in 0..25usize {
+            p.record_query(qr(i as f32, i as f32 + 1.0));
+        }
+        // 旧数据 [0..5) 被淘汰 → 预测偏向 [5..25] 区段
+        if let Some(r) = p.predict() {
+            assert!(r.low >= 4.9, "最旧 5 条已滚出窗口，low 不应贴近 0：{r:?}");
+        } else {
+            panic!("25 条记录后 predict 应有值");
+        }
+    }
+
+    /// BugHunt-12 回归锁：EWMA 最新数据最大权重——最新 3 条 [0,0] [50,50] [100,100]
+    /// 预测值应偏向 100（而非对称均值 50）
+    #[test]
+    fn ewma_weights_newest_heaviest() {
+        let mut p = QueryWorkloadPredictor::new();
+        p.record_query(qr(0.0, 0.0));
+        p.record_query(qr(50.0, 50.0));
+        p.record_query(qr(100.0, 100.0));
+        let r = p.predict().expect("predict");
+        // w(new)=0.3, w(mid)=0.21, w(old)=0.147 → pred=(30+10.5+0)/0.657≈61.6 > 50
+        assert!(r.low > 50.0, "EWMA 最新权重最大，预测 {r:?} 应偏 >50");
+    }
+
+    /// check_prediction：区间重叠命中计数
+    #[test]
+    fn check_prediction_overlap_hit() {
+        let mut p = QueryWorkloadPredictor::new();
+        p.record_query(qr(10.0, 20.0));
+        let pred = p.predict().expect("predict");
+        p.check_prediction(qr(pred.low, pred.high)); // 完全重叠
+        let acc = p.accuracy();
+        assert!(acc > 0.99, "完全重叠应命中，accuracy={acc}");
+    }
+
+    /// accuracy：零预测分母保护
+    #[test]
+    fn accuracy_zero_denominator_safe() {
+        let p = QueryWorkloadPredictor::new();
+        assert_eq!(p.accuracy(), 0.0, "未预测时 accuracy=0");
+    }
+}

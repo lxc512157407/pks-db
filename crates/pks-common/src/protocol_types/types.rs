@@ -100,3 +100,34 @@ pub struct AggregateSpec {
     #[serde(default)]
     pub having: HashMap<String, Value>,
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod pagination_tests {
+    use super::*;
+
+    /// from_page：1 起 page → offset 推导
+    #[test]
+    fn from_page_computes_offset() {
+        let p = Pagination::from_page(3, 10);
+        assert_eq!(p.limit, 10);
+        assert_eq!(p.offset, 20, "第 3 页 → offset (3-1)*10=20");
+    }
+
+    /// page=0 钳到 1
+    #[test]
+    fn from_page_zero_clamps() {
+        let p = Pagination::from_page(0, 10);
+        assert_eq!(p.offset, 0, "page 0 → 首页");
+    }
+
+    /// page_size=0 钳到 1
+    #[test]
+    fn from_page_size_zero_clamps() {
+        let p = Pagination::from_page(5, 0);
+        assert_eq!(p.limit, 1);
+        assert_eq!(p.offset, 4);
+    }
+}
