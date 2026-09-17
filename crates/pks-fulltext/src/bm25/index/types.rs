@@ -100,3 +100,64 @@ pub(crate) struct IndexData {
     /// 字段权重（BM25F）
     pub(crate) field_weights: HashMap<String, f32>,
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 22：types.rs 首覆盖——运行时 k1/b 覆盖的生效/回落/清除语义。
+    //! 全局静态：RAII guard 清覆盖防串扰（与 search.rs ParamsGuard 同款纪律）。
+
+    use super::*;
+
+    struct RuntimeGuard;
+    impl RuntimeGuard {
+        fn new() -> Self {
+            set_runtime_k1(0.0);
+            set_runtime_b(-1.0);
+            RuntimeGuard
+        }
+    }
+    impl Drop for RuntimeGuard {
+        fn drop(&mut self) {
+            set_runtime_k1(0.0);
+            set_runtime_b(-1.0);
+        }
+    }
+
+    #[test]
+    fn effective_k1_runtime_override_and_fallback() {
+        let _g = RuntimeGuard::new();
+        // 未设置 → 回落构建期
+        assert_eq!(effective_k1(1.5), 1.5);
+        // 设置 → 覆盖
+        set_runtime_k1(2.0);
+        assert_eq!(effective_k1(1.5), 2.0);
+        // 清除（k1<=0）→ 回落
+        set_runtime_k1(0.0);
+        assert_eq!(effective_k1(1.5), 1.5);
+    }
+
+    #[test]
+    fn effective_b_runtime_override_bounds_and_fallback() {
+        let _g = RuntimeGuard::new();
+        assert_eq!(effective_b(0.75), 0.75);
+        set_runtime_b(0.5);
+        assert_eq!(effective_b(0.75), 0.5);
+        // 越界清除（<0 / >1）
+        set_runtime_b(1.5);
+        assert_eq!(effective_b(0.75), 0.75, "b>1 清除覆盖");
+        set_runtime_b(-0.1);
+        assert_eq!(effective_b(0.75), 0.75, "b<0 清除覆盖");
+        // 边界值合法（0.0 会存 0 被当哨兵清除——量化 u8 语义锚）
+        set_runtime_b(0.01);
+        assert!((effective_b(0.75) - 0.01).abs() < 1e-9, "量化 u8 百分位精度");
+    }
+
+    #[test]
+    fn bm25_params_defaults() {
+        let p = Bm25Params::default();
+        assert!((p.k1 - 1.5).abs() < 1e-9);
+        assert!((p.b - 0.75).abs() < 1e-9);
+        assert_eq!(p.delta, 1.0);
+        assert_eq!(p.variant, Bm25Variant::Classic);
+    }
+}
