@@ -324,3 +324,165 @@ impl ReplicationCoordinator {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! plan41 批 16: replication follower 集成档测试
+    //! 覆盖: handle_append_entries 核心路径 + check_prev_log_match 矩阵 + term/role 状态转换
+    
+    use super::*;
+    use crate::distributed::transport::{AppendEntriesRequest, AppendEntriesResponse};
+    use crate::distributed::types::{NodeRole, RaftLogEntry};
+    use crate::storage::wal::{WalEntry, WalLsn, WalOpType, TxnId};
+
+    /// 复用已有 TestStorage（lib.rs pub(crate) 导出，勿手写内联 mock——trait 20+ 方法）
+    fn make_test_coordinator() -> ReplicationCoordinator {
+        use crate::distributed::transport::PassthroughTransport;
+        use crate::distributed::state_machine::PksDbStateMachine;
+        use crate::integration_tests::TestStorage;
+        use std::sync::Arc;
+
+        let config = crate::ClusterConfig::single_node();
+        let transport = Arc::new(PassthroughTransport) as Arc<dyn crate::distributed::transport::ReplicationTransport>;
+        let sm = Arc::new(PksDbStateMachine::new(Arc::new(TestStorage::new())));
+        let hlc = Arc::new(crate::HlcClock::new(crate::distributed::types::NodeId::new(1)));
+
+        // 单机模式：不需要 log_store（纯内存）
+        ReplicationCoordinator::new(config, transport, sm, hlc)
+    }
+
+    fn make_entry(term: u64, index: u64) -> RaftLogEntry {
+        let wal = WalEntry::new(
+            WalLsn(index),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t1".into(),
+            index as i64,
+            vec![index as u8],
+        );
+        RaftLogEntry::new(term, index, wal)
+    }
+
+    /// handle_append_entries: term 过时 → 拒绝
+    #[test]
+    fn append_entries_term_outdated_rejected() {
+        let coord = make_test_coordinator();
+        // 先推进 term 到 5
+        let req = AppendEntriesRequest {
+            shard_id: 0,
+            term: 5,
+            leader_id: crate::distributed::types::NodeId::new(2),
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![],
+            leader_commit: 0,
+            leader_hlc_ts: 0,
+        };
+        let resp = coord.handle_append_entries(req);
+        assert!(resp.success, "term 5 > 0 应接受");
+        
+        // 再发过时 term
+        let req = AppendEntriesRequest {
+            shard_id: 0,
+            term: 3,  // 过时
+            leader_id: crate::distributed::types::NodeId::new(3),
+            prev_log_index: 1,
+            prev_log_term: 5,
+            entries: vec![make_entry(5, 2)],
+            leader_commit: 2,
+            leader_hlc_ts: 0,
+        };
+        let resp = coord.handle_append_entries(req);
+        assert!(!resp.success, "term 3 < 5 应拒绝");
+        assert_eq!(resp.term, 5, "响应 term 应回传 5");
+    }
+
+    /// handle_append_entries: term 更新 → 角色切换 Follower
+    #[test]
+    fn append_entries_term_update_switches_to_follower() {
+        let coord = make_test_coordinator();
+        assert_eq!(coord.role(), NodeRole::Leader, "单机模式默认 Leader");
+        
+        // 发更高 term
+        let req = AppendEntriesRequest {
+            shard_id: 0,
+            term: 10,
+            leader_id: crate::distributed::types::NodeId::new(2),
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![],
+            leader_commit: 0,
+            leader_hlc_ts: 0,
+        };
+        let resp = coord.handle_append_entries(req);
+        assert!(resp.success);
+        assert_eq!(coord.role(), NodeRole::Follower, "term 更新后应变为 Follower");
+        assert_eq!(coord.current_term(), 10, "term 应更新到 10");
+    }
+
+    /// check_prev_log_match: 纯函数矩阵（零依赖测试）
+    #[test]
+    fn check_prev_log_match_matrix() {
+        use crate::distributed::replication::follower::ReplicationCoordinator;
+        use std::sync::Arc;
+        use parking_lot::Mutex;
+        
+        // 空 log_store = 内存模式
+        let store: Option<Mutex<crate::distributed::raft_log::RaftLogStore>> = None;
+        
+        // 规则 1: prev_log_index == 0 → true
+        assert!(ReplicationCoordinator::check_prev_log_match(0, 100, 5, 10, &store));
+        
+        // 规则 2: prev_log_index <= commit_index → true
+        assert!(ReplicationCoordinator::check_prev_log_match(3, 5, 5, 10, &store));
+        
+        // 规则 3 内存模式: prev_log_index < next_log_index → true
+        assert!(ReplicationCoordinator::check_prev_log_match(8, 5, 5, 10, &store));
+        
+        // 规则 3 内存模式: prev_log_index >= next_log_index → false (空洞)
+        assert!(!ReplicationCoordinator::check_prev_log_match(10, 5, 5, 10, &store));
+        assert!(!ReplicationCoordinator::check_prev_log_match(11, 5, 5, 10, &store));
+    }
+
+    /// handle_append_entries: 空 entries = 心跳（prev_log_index=0 空日志匹配）
+    #[test]
+    fn append_entries_heartbeat_succeeds() {
+        let coord = make_test_coordinator();
+        
+        let req = AppendEntriesRequest {
+            shard_id: 0,
+            term: 5,
+            leader_id: crate::distributed::types::NodeId::new(2),
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![],  // 空 = 心跳
+            leader_commit: 0,
+            leader_hlc_ts: 0,
+        };
+        let resp = coord.handle_append_entries(req);
+        assert!(resp.success, "空日志心跳（prev_log_index=0）应成功");
+        assert_eq!(resp.term, 5);
+    }
+
+    /// handle_append_entries: entries 批量写入
+    #[test]
+    fn append_entries_batch_entries() {
+        let coord = make_test_coordinator();
+        
+        let entries = vec![make_entry(1, 1), make_entry(1, 2), make_entry(1, 3)];
+        let req = AppendEntriesRequest {
+            shard_id: 0,
+            term: 1,
+            leader_id: crate::distributed::types::NodeId::new(2),
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries,
+            leader_commit: 3,
+            leader_hlc_ts: 0,
+        };
+        let resp = coord.handle_append_entries(req);
+        assert!(resp.success);
+        assert_eq!(coord.commit_index(), 3, "leader_commit=3 应推进 commit_index");
+    }
+}
