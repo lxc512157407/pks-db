@@ -225,3 +225,74 @@ fn test_config_presets() {
     let server = TieredConfig::server();
     assert_eq!(server.hot_budget, 512 * 1024 * 1024);
 }
+
+/// estimate_column_size 全变体字节矩阵（mutation 深靶）：
+/// 每变体 2 行非 Null → 期望 = 2×单元字节 + 2(null_bitmap) + 64(overhead)。
+/// Xml/Wkb 会被 from_values 归一化为 Str/Bytes，其专属臂走 push 未 finalize 路径命中。
+#[test]
+fn estimate_column_size_full_variant_matrix() {
+    use crate::columnar_store::ColumnBlock;
+
+    // (构造值对, 期望总字节)——单元字节注释在断言后
+    let from_values_cases: Vec<(Vec<ColumnValue>, usize)> = vec![
+        (vec![ColumnValue::Null, ColumnValue::Null], 68),        // 1×2
+        (vec![ColumnValue::I64(-5), ColumnValue::I64(9)], 84),   // 9×2
+        (vec![ColumnValue::F64(1.5), ColumnValue::F64(-2.5)], 84),
+        (vec![ColumnValue::Bool(true), ColumnValue::Bool(false)], 70), // 2×2
+        (vec![ColumnValue::Str("ab".into()), ColumnValue::Str("cd".into())], 76), // (3+2)×2
+        (vec![ColumnValue::I4(-8), ColumnValue::I4(7)], 70),     // 2×2
+        (vec![ColumnValue::I8(-128), ColumnValue::I8(127)], 70),
+        (vec![ColumnValue::U8(0), ColumnValue::U8(255)], 70),
+        (vec![ColumnValue::I16(-32768), ColumnValue::I16(32767)], 72), // 3×2
+        (vec![ColumnValue::U16(0), ColumnValue::U16(65535)], 72),
+        (vec![ColumnValue::I32(i32::MIN), ColumnValue::I32(i32::MAX)], 76), // 5×2
+        (vec![ColumnValue::U32(0), ColumnValue::U32(u32::MAX)], 76),
+        (vec![ColumnValue::Date(19000), ColumnValue::Date(0)], 76),
+        (vec![ColumnValue::U64(u64::MAX), ColumnValue::U64(0)], 84), // 9×2
+        (vec![ColumnValue::Time(1), ColumnValue::Time(2)], 84),
+        (vec![ColumnValue::Timestamp(7), ColumnValue::Timestamp(9)], 84),
+        (vec![ColumnValue::F32(-2.5), ColumnValue::F32(3.5)], 76), // 5×2
+        (vec![ColumnValue::Uuid(0x11), ColumnValue::Uuid(0x22)], 100), // 17×2
+        (vec![ColumnValue::IPv4(0xC0A80101), ColumnValue::IPv4(1)], 76), // 5×2
+        (vec![ColumnValue::IPv6(u128::MAX), ColumnValue::IPv6(1)], 100),
+        (vec![ColumnValue::MacAddr(0x0011), ColumnValue::MacAddr(0x0022)], 84), // 9×2
+        (vec![ColumnValue::Point(1.0, 2.0), ColumnValue::Point(3.0, 4.0)], 100), // 17×2
+        (vec![ColumnValue::Rect(0.0, 0.0, 1.0, 2.0), ColumnValue::Rect(2.0, 3.0, 4.0, 5.0)], 132), // 33×2
+        (vec![ColumnValue::Decimal128(42, 2), ColumnValue::Decimal128(-7, 0)], 100), // 17×2
+    ];
+    for (values, expected) in from_values_cases {
+        let col = ColumnBlock::from_values(values.clone());
+        assert_eq!(
+            estimate_column_size(&col),
+            expected,
+            "变体 {values:?} 字节估算失配"
+        );
+    }
+
+    // Bytes/Json from_values 臂（5+3 字节/行）
+    for v in [
+        vec![ColumnValue::Bytes(vec![1, 2, 3]), ColumnValue::Bytes(vec![4, 5, 6])],
+        vec![ColumnValue::Json(br#"{"k":1}"#.to_vec()), ColumnValue::Json(b"[]".to_vec())],
+    ] {
+        let col = ColumnBlock::from_values(v.clone());
+        assert_eq!(estimate_column_size(&col), 80, "变体 {v:?} 字节估算失配");
+    }
+
+    // Xml/Wkb 专属臂：push 未 finalize（pending 保留原变体不被归一化）
+    let mut xml_col = ColumnBlock::new();
+    xml_col.push(ColumnValue::Xml("<a/>".into()));
+    xml_col.push(ColumnValue::Xml("<b/>".into()));
+    assert_eq!(estimate_column_size(&xml_col), 78, "Xml 臂 (3+4)×2+2+64");
+
+    let mut wkb_col = ColumnBlock::new();
+    wkb_col.push(ColumnValue::Wkb(vec![1, 2, 3]));
+    wkb_col.push(ColumnValue::Wkb(vec![4, 5, 6]));
+    assert_eq!(estimate_column_size(&wkb_col), 80, "Wkb 臂 (5+3)×2+2+64");
+
+    // estimate_blocks_size 求和
+    let cols = vec![
+        ColumnBlock::from_values(vec![ColumnValue::I64(1), ColumnValue::I64(2)]),
+        ColumnBlock::from_values(vec![ColumnValue::Null, ColumnValue::Null]),
+    ];
+    assert_eq!(estimate_blocks_size(&cols), 84 + 68);
+}

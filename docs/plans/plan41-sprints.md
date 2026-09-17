@@ -2127,3 +2127,101 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **① bitcask hunt7（同事改动态下的行为观察轮）**：23:59 窗口空（覆盖率采集 23:36 收工，进程查空两次 12s 间隔确认 + 内存 33.6GB 过门）起跑 `cargo test -p pks-bitcask --lib -- --test-threads=2`。**952/952 全绿（0 failed / 3 ignored），2794.88s（46.6min），crashdumps=0（LocalDumps 陷阱未触发）**。定性：update.rs 仍在同事 WIP（72 脏文件）内，非干净基线——但连同白天两轮 workspace 采集（累计 ~3h、数千 case）零 dump，heisenbug 在当前树上连续未再现。样本账（§11.65 起）：hunt1-6 历史混合，hunt7 绿（WIP 态）。干净基线复跑等 update.rs 落定后补。
 
 **② 覆盖率采集观察（同事任务，仅记录）**：第一轮 21:32-23:36（143min）结束但 `F:/pks-cov-target/cov-ws.json` 未落盘（llvm-cov-target/ 仅 profraw 中间产物，末两个 profraw 时间戳 22:00/23:36）；00:14 同命令重启第二轮。两轮均无 json 输出——可能输出路径参数或中途异常，属同事域内待核事项，不动。
+
+### §11.70 批 13：子目录纯逻辑件第二批 9 文件（2026-09-17 深夜）
+
+- **common/entity/registry.rs（+5）**：register/get/remove/clear/list 全周期、remove 幂等、同名覆盖。remove_entity 带 relation_graph 参数（首版漏参编译暴露）。
+- **common/entity/entity_def.rs（+6）**：primary_key 无标记→None、find_field 命中/miss、indexed/zone_map/embed 三过滤器旗标、空 def 全空。
+- **common/protocol_types/types.rs（+3）**：Pagination::from_page offset 推导 + page=0/page_size=0 双钳位（ADR-010）。
+- **executor/cache/result_cache.rs（+5）**：put/get Arc 同源指针、invalidate_table 按表作用域（跨表不误伤）、clear、hit_count 计数（stats() 返回 CacheStats 结构体非 tuple——首版按 idempotency 的 tuple 记忆写错）。
+- **executor/cache/plan_cache.rs（+5）**：泛型 PlanCache<T> insert/get/覆盖/clear/容量上界。
+- **executor/intent_gate/impact.rs（+5）**：Impact::to_json 四字段、recheck 三态矩阵（Within/WithinTolerance/Exceeded）+ min_rows=1 绝对容差保底（小快照 ceil=0 场景）。
+- **storage/pax_backend/core.rs（+5）**：StorageCore put/get/delete/scan_raw 往返 + 同 key 覆盖。
+- **vector/diskann/pq/config.rs（+5）**：metric_code 差异锁定、sub_dim 整除、code_size=subspaces、**compression_ratio = dim*4/subspaces（fp32 原始字节语义，首版按 dim/subspaces 断言错）**。
+
+回归：pks-vector hnsw 337 全绿、pks-common 641 全绿。剩余子目录真空档为集成档（需 DsqpExecutor/PksEngine/Journal 重构造面），单文件纯逻辑档已尽。
+
+### §11.71 R7-R13 覆盖收敛七轮：+84 测试 + 两处 feature 修复（2026-09-17/18）
+
+> plan41-coverage-closure.md R7~R13 轮次台账的 sprint 面摘要。全部纯叠加、零同事 WIP 冲突，验证口径逐轮见 closure 台账。
+
+**新增测试（默认面在役 84 + spatial 门 10）**：
+- **mapping_engine.rs（+16，R7）**：transform 执行面 4（ParseInt 失败→null 不丢行/ToMillis 秒×1000/Round 负数/Truncate 中文按字符）；fill_default 类型矩阵 6（四类型 + json 类型不符回退零值 + Int32 透传）；sample_column_max_lengths 中文 chars().count() 2；is_table_missing 三形态 5。35/35 全绿。
+- **pks-auth 副本（+3，R7）**：persist.rs 严匹配矩阵（`"key not found"` 反例钉住与正主宽匹配的刻意差异）；identity_map.rs 四形态（含 BitcaskEngine 包装第四形态）+ stable_pair_key。
+- **pax_compress/codec.rs（+10，R8）**：28 变体分族往返（整数/浮点/时间/字符串/二进制/定长 id-net-geo 各族逐值相等）；Decimal128 读回 scale=0 占位；Xml→Str/Wkb→Bytes 归一化；数字字符串 parse/混型提升 Str/I8+I64 widen 三钉；截断容错。
+- **row_codec JSON 回退（+6，R8）**：B70 无 key/非数值 key 拒绝（不静默 0 碰撞）；H95 字段名字母序确定；非 JSON 字节/数组 None；null 值保留。
+- **RelationGraph（+3，R8）**：注册序无关（反向边不被晚注册覆盖）/remove_table 幸存者反向边清除+幂等/via 消歧优先+不匹配 fallback 兜底。
+- **读路由判定（+4，R9）**：单节点无 decider→本地读/stateless 一级先决强制远程/`__` 内部表短路（P13/P24 lease 转发免疫）/read_redirect_target 自机→None 防自转发环。
+- **auto_id 持久化（+5，R9）**：save→load 往返不回卷/旧单值格式迁移 _default/文件缺失 false/坏格式 false 不 panic/空计数器往返。
+- **CSV 嗅探纯函数族（+19，R10）**：此前零测试引用的 9 函数（sniff_delimiter 四候选+首关拒绝/sniff_header 六形态含 ncvoter 剥引号/split_quote_aware 转义双引号/quoted_field_count/unescape_char 多字节拒绝/percent_decode UTF-8/split_path_params 三态/normalize_column_name DuckDB 五锚/parse_time_str_to_us）。
+- **error.rs（+4，R13）**：is_transient 瞬态 14 变体/确定性 13 变体双矩阵（幂等缓存错误分类契约）；DuplicateKey 码 PKS-VALIDATION-0003（既有唯一性矩阵漏列）；铁律 19 source 链（包装变体有 source/String 叶子无）。
+- **spatial_ops/ops.rs（+10，--features spatial，R12）**：空间算子闭环 build Point/Rect 分支/search 窗口排除/KNN top_k+距离升序/persist .pksr 往返 + 请求校验矩阵。
+- **mask_error/conn_str（+7，R13 门收窄转默认在役）**：密码脱敏四态 + 连接串解析三态——函数为纯字符串零 table-providers 依赖，门从 external-tables（编译断）收窄到 datafusion-integration。
+
+**源码/基建修复**：
+- **🔴 auth-oauth feature 编译全断 7 处（已修源码）**：第二十四拆平移机械错误——auth.rs 孤儿 derive（E0119 Debug 冲突）+ 缺 jwks_key_count 导入；mod.rs re-export 私有 TrustedClaims；jwks.rs select_key 缺 pub(super)；identity_map.rs super::→crate::；tests.rs PEM include_str! 缺 ../。修复后 jwt_oauth 10/10。
+- **jwt_oauth 并行竞态护栏（断言零改动）**：TEST_LOCK Mutex + setup() 返回 guard 挂测试栈。教训：`setup();` 语句式调用 guard 立即 drop，锁形同虚设（并行 3 挂非确定性暴露）——guard 必须绑定栈变量。
+- **mask_error/parse_conn_str_params 门收窄**：纯函数零 external 依赖，从编译断的 external-tables 门放宽到默认面（#[allow(dead_code)] 注记消费方位置）。
+
+**语义实锤**：is_table_missing 四副本分层（宽匹配/严匹配/BitcaskEngine 形态/死代码旧版——测试分别钉死防误统一）；ColumnBlock 列内归一化契约（特殊定长互斥混列降 Str）；auto_id 恢复后 next > 已分配值不回卷；sniff_delimiter 打分语义（首行>1 ∧ 逐行全等 ∧ 最高分——语料构造须脚本模拟）；sniff 假象率结论（内嵌/外部配套口径假象率 50%+，真清单须 llvm-cov）。
+
+**方法论教训**：①heredoc 截断第三次实证（spatial 测试追加命令超长被截）——大块写入必须用 Write 工具 + python 拼接；②并行会话改同一文档行后 replace 断言会失配——先 grep 现势再精修（crate-cov 矩阵行被并行更新过）；③写嗅探类测试前先脚本模拟候选打分。
+
+### §11.71 批 14 续：pks-storage 增量/WAL 域 + pks-engine hooks 域（2026-09-17 深夜收官）
+
+**Batch 14A（pks-storage，+58）：**
+- **pax_incremental/delta.rs（+7）**：BitPatch diff/apply 位翻转差分往返、不等长 None、长度守卫、恒等空 flips、payload encode/decode 往返、**MAGIC 前缀强制 delta 分支**（silent corruption 修复回归锁：raw 以 "PDR2" 开头时禁用 literal 透传）、RLE 压缩率。
+- **pax_incremental/block_dirty_map.rs（+7）**：mark/check、全量计数、列表、选择性 clear、reset、空图、重复 mark 幂等。
+- **pax_incremental/double_buffer.rs（+12）**：read/write 闭包、checkpoint 生命周期（Normal→Checkpointing→Normal + count 累加）、checkpoint 期间写入 end 后可见、初始态。
+- **field_index/index.rs（+9）**：add/get_eq、空字段名拒（BATCH10-🟠-3）、get_ne 补集、indexed_fields/values（HashMap 键序→排序断言）、memory_usage、region_id。
+- **tiered_store/config.rs（+9）**：default/embedded/server 三档预算锚点 + Tier 变体。
+
+**Batch 14B（pks-engine hooks 域，+5，distributed 门）：**
+- **hooks/adapters 追加至既有 tests.rs（+5）**：①hot_region after_wal DML 注册/DDL 跳过（is_evictable 观察锚）；②access_log 未 attach storage fail-open 三结果不 panic；③audit_leader DML 记录（agent 兜底 system）+ DDL 跳过（CapturingLogger 捕获）；④util::map_wal_op_to_dsqp 六映射矩阵（CreateTable→ColumnarCreate P0 修复锚 + 非用户操作 None）；⑤wal_op_to_audit_str 五映射 + freshness_now_secs。
+
+**批 14 教训**：①DELTA_PAYLOAD_MAGIC 实值 b"PDR2" 非臆测字符串；②HashMap 键序断言必须排序；③hooks/adapters 在 `--features distributed` 门后（裸 lib 324 测试不含 22 个既有 hooks 测试——**又一个 feature 门盲区实锤**）；④`pub(super)` 项在兄弟模块 tests 里须经 `super::util::` 全路径访问（pub(super) 可见性 ≠ 父模块命名空间 re-export）。
+
+**§11.56 编译断裂修复批次（workspace 验证暴露）**
+- **dispatch_post.rs 测试模块连环断裂**：自 35dfd419 DSQP v1.6 S5 Arrow 提交起，learned-index+payload_formats 组合从未编译过，逐层暴露：
+  - 第1层:tests 模块缺 `use super::DsqpExecutor`（E0433）→ 8aea6468 漏网 → 后补
+  - 第2层:`StreamReader::try_new` 双参（arrow-ipc 59 新签名）→ 8aea6468
+  - 第3层:`serde_json::Number::from_f64` 无 `From<f64>` impl → 8aea6468
+  - 第4层:`batch.schema()` 临时值 E0716 → 9cb9cc1a
+- **pks-crypto sm9/sign.rs:390**：gpu+workspace 组合下 `batch_verify` 裸调用缺路径限定（E0425）
+- **教训**：feature 组合面验证必须覆盖全部 2^N 可行组合，提交时只用默认/常用组合无法发现——plan41-wiring-guard 守卫正是拦截此类半成品
+
+### §11.72 批 15：集成档首攻 2PC/shared_wal（2026-09-17 收官段）
+
+> "重构造面"澄清：非重构产品代码，而是测试需构造真实对象——构造先例已齐（BitcaskBackend::open_memory/CommitLog::open/PassthroughRpc/build_default_shard_map），可测。
+
+- **distributed/two_phase/coordinator.rs（+7，两阶段提交协调器）**：needs_two_phase（空/单操作 false）、group_by_shard 分组不丢操作、**execute 成功全链**（prepare→commit + CapturingBackend 调用序断言 + CommitLog 落盘验证）、**prepare 否决→rollback 路径**、evict_stale 空清扫、cleanup 幂等。构造：CommitLog::open(tempdir) + 自实现 CapturingBackend(RemoteBackendHandle) + 现成 PassthroughRpc。
+- **distributed/shared_wal/local.rs（+3）**：single_node 构造 inner() 指针同源、with_hook_registry 链式、全参 new 自定义 hook+ack。
+
+**🔴 重要语义发现（测试实测，非缺陷——设计如此但文档未载）**：`ShardRouter::compute_shard_id` **只按表名 FNV 哈希分片，key 不参与路由**（`_key` 参数被忽略）。推论：①同一张表的任意多 key 操作恒落同一 shard，`needs_two_phase` 对同表批量写恒 false（2PC 短路）；②跨 shard 事务只可能来自跨表写。首版测试用同表双 key 采样跨 shard 组合——5 对全失败才发现此语义。**影响面**：`count_distinct_shards`/`needs_two_phase` 的文档与调用方若假设"按 key 分片"则全部不成立；同表海量并发写永远不会触发 2PC 开销（可能是有意优化，需产品侧确认）。测试已按真实语义锁定。
+- shard_split/manager.rs：追加的 plan_split/merge/rebalance 测试与既有 shard_split/tests.rs（13 测试）重复，已删除——**落码前 grep 外挂测试必须执行**。
+
+回归：shard_split 13 全绿。批 15 净 +10（去重后）。
+
+### §11.69 P2 双清偿：vector 量化往返属性 + pgwire 协议帧 proptest/fuzz（2026-09-18 夜）
+
+> plan41.1 §5 两个 P2 行清偿（pks-vector / pks-pgwire）。
+
+**pks-vector（Proptest 🔴→🟢，+16 属性）**：
+- **sq.rs::sq_proptests（6）**：训练集内往返误差有界（range/255 + f32 容差，锚定模块头"误差 (max-min)/256"契约）；code 形状守恒（len==dim、值域 ≤255）；encode_batch 与逐条一致；常量维度（scale=0）encode 落 127/decode 恒回常量；未训练拒 encode/decode（L29）；max_error==0.5/scales。
+- **turbo_quant/quantizer.rs::quantizer_proptests（5）**：quantize 码恒落 codebook [0,8)（#100 生产端防御属性化）；近零向量（norm<1e-10）→全零码+0 范数（NaN/Inf 防御分支，scale 上界 2e-11 保证 16 维内 norm 不破阈值）；往返形状守恒+值有限；非法码（≥8）dequantize 映射 0.0 不 panic 且 asymmetric_distance→MAX（BugHunt-10+B100）；自身码距离有限非负+维度错配→MAX（B101）。
+- **diskann/pq/codec.rs::pq_proptests（5）**：encode 形状（len==num_subspaces、码 < centroids）；自身编码 asymmetric_distance 有限非负；distance_table 查表与直算一致（<1e-4）；未训练/空训练/短向量守卫；**codebook 截短（模拟持久化损坏）越界码→f32::MAX**（B100 真实可连性：kmeans 恒补 256 质心，正常路径 u8 码不可能越界，唯一可达路径是损坏）。
+- 测试用例坑：PqConfig::new 会把 num_subspaces clamp 到 dim——dim<4 时 4 子空间断言失效（exp 下界修 2）；proptest `vec(...)` 函数与 `vec!` 宏冲突须写全 `proptest::collection::vec`。
+
+**pks-pgwire（Proptest 🔴→🟢 +11 属性；Fuzz ⚫→🟢 新 target）**：
+- **handlers.rs::pgwire_frame_proptests（11）**：占位符计数（连续 $1..$n）；**恶意超长数字占位符封顶 65535**；文本替换后无残留 $；引号翻倍（内部单引号计数恒偶）；反序替换防 $1/$11 前缀污染；int8 大端往返；bool 0x00/0x01 PG 约定；任意 8 字节解码不 panic 且产出可解析字面量/引号文本；**i64::MIN/MAX 边界**；classify_sql 九语句分型矩阵；字符串字面量内 $N 忽略。
+- **fuzz/pgwire_frame_fuzz.rs（新 target，第 34 个）**：count_placeholders（UTF-8 面）+ substitute_placeholders（文本+二进制双模式）+ decode_binary_literal（0~16 全长度）畸形字节不 panic。
+- **随带修 2 处 wire 可达源码缺陷**（测试拦住即修源码，非改测试）：
+  1. `count_placeholders`：`n*10+d` 无封顶——恶意 Parse 帧 21 位数字占位符溢出 usize（debug panic/release 畸变后 `vec![PgType::TEXT; n]` 巨额分配）。修：min(65535) 封顶（Bind 帧 Int16 参数计数协议上限）。
+  2. `decode_binary_literal`：8 字节 `0x8000...00`（i64::MIN）时 `v.abs()` 溢出 panic（Bind 二进制参数直接可达）。修：saturating_abs。
+- 暴露面：count_placeholders/substitute_placeholders/decode_binary_literal 提 pub(#[doc(hidden)])，同 kmeans.rs 先例。
+
+**夜巡挂载（benches/tasks.json）**：proptest 组 +2（proptest_vector_quant / proptest_pgwire，均带 feature 门口径）+ fuzz 组 +1（fuzz_pgwire_frame）。
+
+**验证口径**：pks-vector 属性 16/16 绿（vector-search 门）；pks-pgwire 全量 61/61 绿（pg-wire 门，既有 50 零回归）；fuzz target `cargo +nightly check` 过。fuzz 运行冒烟未完成——sanitizer 编译峰值 ~29GB 与同事双 cargo 并发把 free 压到 5.7GB，按 Cargo 双门纪律④主动杀自己的让位；夜巡首跑自动补全（corpus 目录空，180s 预算内纯编译+短跑）。
+
+**教训**：①proptest! 的 fn 形态要求每测试至少一个 `in` 策略参数，无参测试须加 `_ in 0u8..1` 哑参或移出宏块；②量化属性测试的界断言先读模块头契约注释（"误差 (max-min)/256"）再定容差公式，凭直觉写 (max-min)/256 会因 decode 的 range/255 量化级+浮点累积差一步而误判；③**属性测试先跑再收**：pq 属性 5 首版 dim=2 被 clamp 出 0 成功反例（minimal failing input 直接指明 PqConfig clamp 语义），这正是属性测试的价值。
