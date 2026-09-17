@@ -12,6 +12,14 @@
 # Inherits all grad2 infrastructure lessons: hard 3-layer precheck (compile /
 # tests runnable / mutant count), workspace-relative glob shapes (`**/x.rs`),
 # dedicated persistent target dir, FORCED serial (-j 1, exe stomp race 2026-09-13).
+#
+# §11.48 防复发双保险：
+#   ① 本脚本 "-- --lib" 后缀（§11.23 补记二：跳过 doctest + 集成 tests 面重链）
+#   ② 仓库级 .cargo/mutants.toml 的 additional_cargo_test_args=["--lib"]——
+#      手敲 cargo mutants 命令（不经本脚本）也自动继承 --lib。
+#   教训：漏 --lib 会跑全部测试 target，撞上 feature 门控测试（如
+#   column_chunk_secure_tests 依赖 crypto-gm）把 baseline 打红——2026-09-17
+#   曾因此白烧两轮（00:41 前 023000/004124 两轮 baseline 失败重跑）。
 set -euo pipefail
 
 TARGET="${MUTANTS_TARGET:-pks-executor}"

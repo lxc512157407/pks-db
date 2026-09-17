@@ -391,3 +391,8 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **验证**：cargo check -p pks-storage --lib 过；5 个新测试过；原 4 个逻辑算子块路径测试 4/4 过；pks-storage lib 833 全绿（原 832+1 败）；pks-common lib 536 全绿；executor filter 70 过；sql-compat 3 过。
 
 **脚本教训**：前两轮 baseline 失败是因为手敲命令漏了 `-- --lib` 后缀（库脚本 `scripts/run-mutants-grad3.sh` 已带），导致跑全部测试 target 撞上 `crypto-gm` feature 关闭的 `column_chunk_secure_tests` panic。改用仓库标准脚本解决。
+
+**防复发三件套（当日落地）**：
+1. **仓库级配置兜底**：`.cargo/mutants.toml` 写 `additional_cargo_test_args = ["--lib"]`（字段名对标 cargo-mutants 27.1.0 src/config.rs，deny_unknown_fields——初版误用 `cargo_test_arg`/`timeout` 等 CLI 名全被拒）——手敲 cargo mutants 从此自动继承 `--lib`，与脚本的 `-- --lib` 叠加无害。
+2. **源码排雷**：`column_chunk_secure_tests.rs` 加 `#![cfg(feature = "crypto-gm")]` 文件门控（先例 crypto_proptest.rs 同款）——依赖 provider_for_test 的用例只在该 feature 下编译，默认面空壳 `0 tests`。即使将来有人真跑了全 target baseline 也不会再撞这颗雷。crypto-gm 面 17/18 过（1 败 = seal_if_enabled_no_provider_returns_error 环境依赖问题，原有非本次引入，挂观察）。
+3. **脚本头部警告**：run-mutants-grad3.sh 注释块补"防复发双保险"说明，指明手敲命令也应走脚本（三层 precheck + 统一 target + 报告归档）。

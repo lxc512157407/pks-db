@@ -9,6 +9,12 @@
 //! - open_column_chunk(provider, data)：使用指定 Provider 解封列块
 //!
 //! 测试策略：每个函数覆盖正常路径 + 边界 + 错误路径。
+//!
+//! provider_for_test 在 crypto-gm feature 关闭时返回 StorageError（fail-fast
+//! 非降级，selector.rs 设计），本文件大部分用例依赖它构造 Provider，故整文件
+//! feature 门控：无 crypto-gm 时空编译（先例：pks-crypto/tests/crypto_proptest.rs）。
+//! 免疫 baseline 全 target 跑动（如 cargo-mutants 漏 --lib 时）被打红。
+#![cfg(feature = "crypto-gm")]
 
 use pks_storage::column_chunk_secure::*;
 use pks_bitcask::secure_record::provider_for_test;
