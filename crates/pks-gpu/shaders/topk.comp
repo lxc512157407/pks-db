@@ -7,7 +7,7 @@ layout(set = 0, binding = 0) buffer Input {
 };
 
 layout(set = 0, binding = 1) buffer Indices {
-    float indices[];
+    uint indices[];
 };
 
 layout(set = 0, binding = 2) buffer Output {
@@ -41,7 +41,7 @@ void main() {
     // 载入（pad 槽 +inf / 0xFFFFFFFF）。不早退——barrier 须在一致控制流内。
     if (gid < pc.n) {
         s_val[lid] = values[gid];
-        s_idx[lid] = uint(indices[gid]);
+        s_idx[lid] = indices[gid];
     } else {
         s_val[lid] = uintBitsToFloat(0x7f800000u); // +inf
         s_idx[lid] = 0xffffffffu;

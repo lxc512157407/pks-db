@@ -55,8 +55,7 @@ impl GpuContext {
         k_clamped: usize,
     ) -> Result<(vk::Buffer, vk::Buffer, vk::Buffer, vk::Buffer, u64, u64), String> {
         let values_bytes = (n * 4) as u64;
-        // A-62 修复：indices 在 upload_topk_inputs 中以 f32 上传（见 indices_data: Vec<f32>），
-        // shader 端也声明为 float，故分配应与 values 一致使用 n*4，原先 n*8（u64）浪费 50% 显存。
+        // A-62：分配与 values 一致用 n*4（§11.58 起索引 u32 直传，精确至 2^32-1）。
         let indices_bytes = (n * 4) as u64;
         // 工作组数 = ceil(n/256)，每组写 k 槽；须与 dispatch 的 wg 一致。
         // §11.57 修复：原 (n/256+1) 在 n 恰为 256 倍数时多算一组（下载 n%256==0
@@ -74,6 +73,10 @@ impl GpuContext {
     }
 
     /// 上传 TOP-K 输入数据
+    ///
+    /// §11.58 根因修复：索引原以 f32 编码上传（A-62），n > 2^24（f32 整数
+    /// 精确表示上限）后索引失真——shader 侧 Indices binding 同步改 uint，
+    /// u32 直传精确至 2^32-1，显存占用不变（n*4）。
     fn upload_topk_inputs(
         &self,
         values_buf: vk::Buffer,
@@ -82,8 +85,8 @@ impl GpuContext {
         n: usize,
     ) -> Result<(), String> {
         self.upload_buffer(values_buf, values)?;
-        let indices_data: Vec<f32> = (0..n as u32).map(|x| x as f32).collect();
-        self.upload_buffer(indices_buf, &indices_data)
+        let indices_data: Vec<u32> = (0..n as u32).collect();
+        self.upload_buffer_u32(indices_buf, &indices_data)
     }
 
     /// GPU TOP-K 选择（返回最小的 k 个元素的索引和值）
@@ -95,8 +98,8 @@ impl GpuContext {
     /// - `k` 上限 256：双调排序在单 workgroup 256 槽内完成，`lid < pc.k`
     ///   只写前 min(k,256) 槽——k>256 时槽 256..k 为未初始化显存（§11.53
     ///   复盘复盘确认的静默错），显式拒绝，调用方分块或降 k。
-    /// - `n` 上限 2^24（16,777,216）：索引经 f32 编码上传（A-62 既有决定），
-    ///   超过 f32 整数精确表示上限后索引失真——生产输入超限时须分块。
+    /// - `n` 上限 2^32-1：索引 u32 直传（§11.58 根因修复，原 f32 编码在
+    ///   n>2^24 后失真）——工程实际上限只剩显存容量。
     pub fn topk(&self, values: &[f32], k: usize) -> Result<(Vec<usize>, Vec<f32>), String> {
         let n = values.len();
         if n == 0 || k == 0 {
@@ -115,7 +118,7 @@ impl GpuContext {
         // 为输出 buffer 绑定内存（GPU 写入前必须 bind）
         self.bind_buffer_memory_default(ti_buf)?;
         self.bind_buffer_memory_default(tv_buf)?;
-        // A-62 修复：descriptor range 与 indices buffer 实际大小（n*4）保持一致
+        // A-62：descriptor range 与 indices buffer 实际大小（n*4）保持一致
         let ranges = [(n * 4) as u64, (n * 4) as u64, ti_bytes, tv_bytes];
         let ds = self.allocate_topk_descriptors([v_buf, i_buf, ti_buf, tv_buf], ranges)?;
         let push = [(n as u32).to_le_bytes(), (k_clamped as u32).to_le_bytes()].concat();
