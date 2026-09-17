@@ -393,3 +393,65 @@ pub fn scalar_mul_fixed_g_8bit_ct_linear(k: &U256) -> EcPoint {
         .to_affine()
         .unwrap_or_else(|| EcPoint::infinity(modulus))
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 24：ec_ct.rs 首覆盖——常量时间标量乘一致性。
+
+    use super::*;
+    use crate::crypto::ec::{EcPoint, Sm2Curve};
+    use crate::crypto::field::fp::Fp;
+    use crate::crypto::big_int::U256;
+
+    #[test]
+    fn jacobian_ct_matches_affine_scalar_mul() {
+        let c = Sm2Curve::params();
+        let g = c.generator();
+        let k = U256::new(0x13579BDF2468ACE0, 0x0FEDCBA987654321, 77, 88);
+        let ct = scalar_mul_jacobian_ct(&k, &g, c.p);
+        let affine = c.scalar_mul(&k, &g);
+        assert_eq!(ct.x, affine.x, "Jacobian 常量时间与仿射一致（x）");
+        assert_eq!(ct.y, affine.y, "一致（y）");
+    }
+
+    #[test]
+    fn jacobian_ct_identity_and_small_scalars() {
+        let c = Sm2Curve::params();
+        let g = c.generator();
+        // k=0 → 无穷远点
+        let r = scalar_mul_jacobian_ct(&U256::ZERO, &g, c.p);
+        assert!(r.is_infinity(), "0·P = O");
+        // k=1 → P
+        let r = scalar_mul_jacobian_ct(&U256::ONE, &g, c.p);
+        assert_eq!(r.x, g.x);
+        assert_eq!(r.y, g.y);
+        // k=2 → double
+        let r = scalar_mul_jacobian_ct(&U256::new(2, 0, 0, 0), &g, c.p);
+        let d = c.double(&g);
+        assert_eq!(r.x, d.x);
+    }
+
+    #[test]
+    fn fixed_g_8bit_variants_agree_with_generic() {
+        let c = Sm2Curve::params();
+        let g = c.generator();
+        let k = U256::new(0x2468ACE013579BDF, 0x1234567890ABCDEF, 999, 1);
+        let expect = c.scalar_mul(&k, &g);
+        // 表驱动
+        let tab = scalar_mul_fixed_g_8bit_ct(&k);
+        assert_eq!(tab.x, expect.x, "8bit 表驱动一致");
+        assert_eq!(tab.y, expect.y);
+        // 线性扫描版
+        let lin = scalar_mul_fixed_g_8bit_ct_linear(&k);
+        assert_eq!(lin.x, expect.x, "8bit 线性扫描一致");
+        assert_eq!(lin.y, expect.y);
+    }
+
+    #[test]
+    fn zero_scalar_fixed_tables_yield_infinity() {
+        let r = scalar_mul_fixed_g_8bit_ct(&U256::ZERO);
+        assert!(r.is_infinity(), "k=0 → O（表驱动）");
+        let r = scalar_mul_fixed_g_8bit_ct_linear(&U256::ZERO);
+        assert!(r.is_infinity(), "k=0 → O（线性）");
+    }
+}
