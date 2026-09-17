@@ -244,4 +244,101 @@ mod tests {
         let results = store.match_pattern(&pattern);
         assert_eq!(results.len(), 0);
     }
+
+    // ─── plan41 批 18：cursor.rs 错误路径 + 值类型矩阵（补真空） ───
+
+    #[test]
+    fn test_parse_error_missing_match_keyword() {
+        assert!(parse_cypher("SELECT (a)").is_err(), "缺 MATCH 关键字报错");
+        assert!(parse_cypher("").is_err(), "空输入报错");
+    }
+
+    #[test]
+    fn test_parse_error_unterminated_node() {
+        assert!(parse_cypher("MATCH (a:Person").is_err(), "节点括号未闭合");
+        assert!(parse_cypher("MATCH (a)-[:KNOWS").is_err(), "边括号未闭合");
+    }
+
+    #[test]
+    fn test_parse_keyword_case_insensitive_and_word_boundary() {
+        // 小写 match 也接受（大小写不敏感）
+        let p = parse_cypher("match (a) return a").unwrap();
+        assert_eq!(p.nodes.len(), 1);
+        // 词边界：MATCHX 不是 MATCH
+        assert!(parse_cypher("MATCHX (a)").is_err());
+    }
+
+    #[test]
+    fn test_parse_prop_value_types_matrix() {
+        // 字符串
+        let p = parse_cypher("MATCH (a {s:'str'}) RETURN a").unwrap();
+        let props = &p.nodes[0].props;
+        assert!(props.contains_key("s"));
+        // 数字（整数）
+        let p = parse_cypher("MATCH (a {n:42}) RETURN a").unwrap();
+        assert!(p.nodes[0].props.contains_key("n"));
+        // 数字（浮点）
+        let p = parse_cypher("MATCH (a {f:3.14}) RETURN a").unwrap();
+        assert!(p.nodes[0].props.contains_key("f"));
+        // 布尔
+        let p = parse_cypher("MATCH (a {b:true}) RETURN a").unwrap();
+        assert!(p.nodes[0].props.contains_key("b"));
+    }
+
+    #[test]
+    fn test_parse_range_fixed_and_open_upper() {
+        // 固定跳数 *2
+        let p = parse_cypher("MATCH (a)-[:K*2]->(b) RETURN b").unwrap();
+        assert_eq!(p.edges.len(), 1);
+        // 半开区间 *1..
+        let p = parse_cypher("MATCH (a)-[:K*1..]->(b) RETURN b").unwrap();
+        assert_eq!(p.edges.len(), 1);
+        // 闭区间 *1..3
+        let p = parse_cypher("MATCH (a)-[:K*1..3]->(b) RETURN b").unwrap();
+        assert_eq!(p.edges.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_where_comparison_operators() {
+        // > 比较算子
+        let p = parse_cypher("MATCH (a) WHERE a.age > 30 RETURN a").unwrap();
+        assert!(p.where_clause.is_some());
+        // <= 
+        let p = parse_cypher("MATCH (a) WHERE a.age <= 30 RETURN a").unwrap();
+        assert!(p.where_clause.is_some());
+        // != 不等（方言：不支持 <>，错误消息明示 supported: = != > < >= <= IN LIKE）
+        let p = parse_cypher("MATCH (a) WHERE a.name != 'x' RETURN a").unwrap();
+        assert!(p.where_clause.is_some());
+        // <> 不等价形式被拒（方言边界锚）
+        assert!(parse_cypher("MATCH (a) WHERE a.name <> 'x' RETURN a").is_err());
+        // IN 列表
+        let p = parse_cypher("MATCH (a) WHERE a.age IN (20, 30) RETURN a").unwrap();
+        assert!(p.where_clause.is_some());
+        // AND 合取
+        let p = parse_cypher("MATCH (a) WHERE a.age > 20 AND a.age < 40 RETURN a").unwrap();
+        assert!(p.where_clause.is_some());
+        // OR 析取
+        let p = parse_cypher("MATCH (a) WHERE a.age = 20 OR a.age = 30 RETURN a").unwrap();
+        assert!(p.where_clause.is_some());
+    }
+
+    #[test]
+    fn test_parse_undirected_edge_both_directions() {
+        // 无箭头 = 双向
+        let p = parse_cypher("MATCH (a)-[:K]-(b) RETURN b").unwrap();
+        assert_eq!(p.edges.len(), 1);
+        // 左箭头 = In
+        let p = parse_cypher("MATCH (a)<-[:K]-(b) RETURN b").unwrap();
+        assert_eq!(p.edges.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_bare_node_no_label_no_props() {
+        let p = parse_cypher("MATCH (a) RETURN a").unwrap();
+        assert_eq!(p.nodes.len(), 1);
+        assert!(p.nodes[0].label.is_none());
+        assert!(p.nodes[0].props.is_empty());
+        // 返回列表
+        assert!(!p.returns.is_empty());
+    }
 }
