@@ -173,3 +173,89 @@ impl CheckpointPolicy {
         }
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod double_buffer_tests {
+    use super::*;
+
+    fn db(num_cols: usize) -> DirtyBitmap { DirtyBitmap::new(num_cols) }
+
+    #[test]
+    fn mark_single_dirty() {
+        let b = db(10);
+        b.mark_dirty(5);
+        assert!(b.is_dirty(5));
+        assert!(!b.is_dirty(0));
+    }
+
+    #[test]
+    fn mark_all_dirty() {
+        let b = db(128);
+        b.mark_all_dirty();
+        assert!(b.has_dirty());
+        assert!(b.is_dirty(0));
+        assert!(b.is_dirty(63));
+        assert!(b.is_dirty(127));
+    }
+
+    #[test]
+    fn dirty_columns_list() {
+        let b = db(200);
+        b.mark_dirty(3);
+        b.mark_dirty(150);
+        let dirty = b.dirty_columns();
+        assert!(dirty.contains(&3));
+        assert!(dirty.contains(&150));
+    }
+
+    #[test]
+    fn write_count_increments() {
+        let b = db(10);
+        assert_eq!(b.write_count(), 0);
+        b.mark_dirty(1);
+        assert_eq!(b.write_count(), 1);
+        b.mark_all_dirty();
+        assert!(b.write_count() > 1);
+    }
+
+    #[test]
+    fn reset_clears_all() {
+        let b = db(64);
+        b.mark_dirty(10);
+        b.mark_dirty(50);
+        b.reset();
+        assert!(!b.has_dirty());
+        assert_eq!(b.write_count(), 0);
+    }
+
+    #[test]
+    fn checkpoint_policy_defaults() {
+        let p = CheckpointPolicy::default();
+        assert_eq!(p.min_writes, 1000);
+        assert_eq!(p.interval_ms, 5000);
+        assert!(p.columnar_checkpoint);
+    }
+
+    #[test]
+    fn checkpoint_policy_embedded() {
+        let p = CheckpointPolicy::embedded();
+        assert_eq!(p.min_writes, 5000);
+        assert!(p.interval_ms > 1000);
+    }
+
+    #[test]
+    fn checkpoint_policy_server() {
+        let p = CheckpointPolicy::server();
+        assert_eq!(p.min_writes, 500);
+        assert!(p.columnar_checkpoint);
+    }
+
+    #[test]
+    fn buffer_state_variants() {
+        assert_ne!(BufferState::Normal, BufferState::Checkpointing);
+        assert_eq!(BufferState::Normal, BufferState::Normal);
+    }
+}

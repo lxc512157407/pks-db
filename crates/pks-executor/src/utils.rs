@@ -250,3 +250,76 @@ impl DsqpExecutor {
         }
     }
 }
+
+// ────────────────── 覆盖测试（独立纯函数面）──────────────────
+
+#[cfg(test)]
+mod utils_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn graph() -> DashMap<String, EntityDef> {
+        DashMap::new()
+    }
+
+    /// 单表格式：字段名为 key 全保留
+    #[test]
+    fn extract_single_table_format() {
+        let mut filters = HashMap::new();
+        filters.insert("age".to_string(), json!(30));
+        filters.insert("name".to_string(), json!("bob"));
+        let out = extract_table_filters(&filters, "users", &graph());
+        assert_eq!(out.len(), 2);
+    }
+
+    /// 多表格式：filters[table] 为 Object 时取内层
+    #[test]
+    fn extract_multi_table_format() {
+        let mut filters = HashMap::new();
+        let mut inner = HashMap::new();
+        inner.insert("age".to_string(), json!(30));
+        filters.insert("users".to_string(), json!({"age": 30}));
+        filters.insert("orders".to_string(), json!({"id": 1}));
+        let out = extract_table_filters(&filters, "users", &graph());
+        assert_eq!(out.get("age"), Some(&json!(30)), "只取 users 内层");
+        assert!(!out.contains_key("orders"));
+    }
+
+    /// $ 操作符前缀键排除
+    #[test]
+    fn extract_excludes_dollar_keys() {
+        let mut filters = HashMap::new();
+        filters.insert("$or".to_string(), json!([]));
+        filters.insert("age".to_string(), json!(1));
+        let out = extract_table_filters(&filters, "t", &graph());
+        assert!(!out.contains_key("$or"));
+        assert!(out.contains_key("age"));
+    }
+
+    /// 已知表名（entity_graph 内）且值为 Object 的键不进单表 filters
+    #[test]
+    fn extract_excludes_known_table_objects() {
+        let g = graph();
+        g.insert("orders".into(), EntityDef::default());
+        let mut filters = HashMap::new();
+        filters.insert("orders".to_string(), json!({"x": 1}));
+        filters.insert("age".to_string(), json!(5));
+        let out = extract_table_filters(&filters, "users", &g);
+        // 查 users 时 orders 是表名键不进（留给 join 路径）
+        assert!(!out.contains_key("orders"), "orders 在 graph 且值是 Object");
+        assert!(out.contains_key("age"));
+    }
+
+    /// has_compound_filters 四操作符
+    #[test]
+    fn compound_filter_detection() {
+        for key in ["$or", "$and", "$not", "$nor"] {
+            let mut f = HashMap::new();
+            f.insert(key.to_string(), json!([]));
+            assert!(has_compound_filters(&f), "{key} 应检出");
+        }
+        let mut plain = HashMap::new();
+        plain.insert("age".to_string(), json!(1));
+        assert!(!has_compound_filters(&plain));
+    }
+}

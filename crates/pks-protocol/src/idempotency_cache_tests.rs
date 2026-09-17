@@ -267,4 +267,159 @@ mod idempotency_cache_tests {
         assert!(entry_count > 0, "缓存应该有条目");
         assert!(entry_count <= 3, "最多应该有3个不同的键");
     }
+
+
+    // ────────────────── 并发去重核心面（dispatch.rs 生产路径对齐）──────────────────
+
+    /// check_or_reserve 三态生命周期：Miss（插入 sentinel）→ Pending（同 key 第二请求）→ finalize 后 Hit
+    #[test]
+    fn check_or_reserve_three_states_lifecycle() {
+        let cache = IdempotencyCache::with_defaults();
+
+        // Miss：首次未命中，sentinel 已插入
+        match cache.check_or_reserve("lifecycle") {
+            crate::IdempotencyHit::Miss => {}
+            _ => panic!("首次应 Miss"),
+        }
+        // Pending：同 key 并发第二请求命中 sentinel
+        match cache.check_or_reserve("lifecycle") {
+            crate::IdempotencyHit::Pending => {}
+            _ => panic!("sentinel 在位时应 Pending"),
+        }
+        // finalize 替换 sentinel 为真实响应
+        cache.finalize("lifecycle", &DsqpResponse {
+            status: "success".into(),
+            data: vec![json!({"n": 1}).as_object().unwrap().clone().into_iter().collect()],
+            ..Default::default()
+        });
+        // Hit：后续请求直接命中缓存响应
+        match cache.check_or_reserve("lifecycle") {
+            crate::IdempotencyHit::Hit(resp) => assert_eq!(resp.status, "success"),
+            _ => panic!("finalize 后应 Hit"),
+        }
+    }
+
+    /// remove_pending：sentinel 状态下移除；已完成条目不受影响（只清 Pending）
+    #[test]
+    fn remove_pending_only_removes_sentinel() {
+        let cache = IdempotencyCache::with_defaults();
+
+        // Pending key：remove_pending 生效
+        cache.check_or_reserve("pending_key"); // → Miss + sentinel
+        cache.remove_pending("pending_key");
+        // 再查应重新 Miss（sentinel 已清）
+        match cache.check_or_reserve("pending_key") {
+            crate::IdempotencyHit::Miss => {}
+            _ => panic!("remove_pending 后应重新 Miss"),
+        }
+
+        // Completed key：remove_pending 不动已完成条目
+        cache.finalize("done_key", &DsqpResponse {
+            status: "success".into(),
+            ..Default::default()
+        });
+        cache.remove_pending("done_key");
+        match cache.check_or_reserve("done_key") {
+            crate::IdempotencyHit::Hit(_) => {}
+            _ => panic!("remove_pending 不应清除已完成条目"),
+        }
+    }
+
+    /// IdempotencySentinelGuard RAII：drop 未 mark_cleaned → 清 sentinel；mark_cleaned → 保留
+    #[test]
+    fn sentinel_guard_raii_semantics() {
+        use crate::idempotency_cache::IdempotencySentinelGuard;
+
+        // 未 mark_cleaned：drop 时清 sentinel
+        {
+            let cache = IdempotencyCache::with_defaults();
+            cache.check_or_reserve("raii_key"); // Miss + sentinel
+            {
+                let mut g = IdempotencySentinelGuard::new(&cache, Some("raii_key"));
+                g.mark_cleaned(); // finalize 已接管，drop 不清
+            }
+            match cache.check_or_reserve("raii_key") {
+                crate::IdempotencyHit::Pending => {} // sentinel 仍在
+                _ => panic!("mark_cleaned 后 drop 不应清 sentinel"),
+            }
+        }
+        {
+            let cache = IdempotencyCache::with_defaults();
+            cache.check_or_reserve("raii_key2"); // Miss + sentinel
+            {
+                let _g = IdempotencySentinelGuard::new(&cache, Some("raii_key2"));
+                // 不 mark_cleaned——模拟错误路径
+            }
+            match cache.check_or_reserve("raii_key2") {
+                crate::IdempotencyHit::Miss => {} // drop 已清，重新可执行
+                crate::IdempotencyHit::Pending => panic!("未 mark_cleaned 的 drop 应清 sentinel"),
+                crate::IdempotencyHit::Hit(_) => panic!("不应 Hit"),
+            }
+        }
+
+        // key=None：drop 无操作不 panic
+        {
+            let cache = IdempotencyCache::with_defaults();
+            let _g = IdempotencySentinelGuard::new(&cache, None);
+        }
+    }
+
+    /// insert 只缓存 success：error 响应 insert 后仍 Miss（保守不缓存错误）
+    #[test]
+    fn insert_error_response_not_cached() {
+        let cache = IdempotencyCache::with_defaults();
+        cache.insert("err_key", &DsqpResponse {
+            status: "error".into(),
+            error: Some("boom".into()),
+            ..Default::default()
+        });
+        match cache.check_or_reserve("err_key") {
+            crate::IdempotencyHit::Miss => {} // 未缓存
+            _ => panic!("insert error 响应不应入缓存"),
+        }
+        // success 响应 insert 后可命中
+        cache.insert("ok_key", &DsqpResponse {
+            status: "success".into(),
+            ..Default::default()
+        });
+        match cache.check_or_reserve("ok_key") {
+            crate::IdempotencyHit::Hit(_) => {}
+            _ => panic!("insert success 响应应可命中"),
+        }
+    }
+
+    /// finalize 覆盖语义：同 key 二次 finalize 以最后为准
+    #[test]
+    fn finalize_last_write_wins() {
+        let cache = IdempotencyCache::with_defaults();
+        cache.finalize("k", &DsqpResponse {
+            status: "success".into(),
+            data: vec![json!({"v": 1}).as_object().unwrap().clone().into_iter().collect()],
+            ..Default::default()
+        });
+        cache.finalize("k", &DsqpResponse {
+            status: "success".into(),
+            data: vec![json!({"v": 2}).as_object().unwrap().clone().into_iter().collect()],
+            ..Default::default()
+        });
+        match cache.check_or_reserve("k") {
+            crate::IdempotencyHit::Hit(resp) => {
+                assert_eq!(resp.data[0].get("v"), Some(&json!(2)), "二次 finalize 后为准")
+            }
+            _ => panic!("应 Hit"),
+        }
+    }
+
+    /// invalidate 后回到 Miss（可重新执行）
+    #[test]
+    fn invalidate_returns_to_miss() {
+        let cache = IdempotencyCache::with_defaults();
+        cache.finalize("inv", &DsqpResponse { status: "success".into(), ..Default::default() });
+        cache.invalidate("inv");
+        match cache.check_or_reserve("inv") {
+            crate::IdempotencyHit::Miss => {}
+            _ => panic!("invalidate 后应 Miss"),
+        }
+    }
 }
+

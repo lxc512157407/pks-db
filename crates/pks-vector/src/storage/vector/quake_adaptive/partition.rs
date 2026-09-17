@@ -149,3 +149,116 @@ impl QuakePartitionManager {
             .collect()
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod partition_tests {
+    use super::*;
+
+    /// record_query/update_size：计数与最近访问时间推进
+    #[test]
+    fn record_and_size_tracking() {
+        let mut m = QuakePartitionManager::new();
+        m.record_query(1, 100);
+        m.record_query(1, 200);
+        m.update_size(1, 500);
+
+        let st = m.partition_stats();
+        assert_eq!(st.len(), 1);
+        assert_eq!(st[0].query_count, 2);
+        assert_eq!(st[0].last_query_time, 200, "last_access 取最新 tick");
+        assert_eq!(st[0].vector_count, 500);
+    }
+
+    /// decide_actions 三分支矩阵：大而热 Split / 小而冷 Merge / 中间 Keep
+    #[test]
+    fn decide_actions_matrix() {
+        let mut m = QuakePartitionManager::new();
+        // Split：vector_count > 10000 且 query_count > 10
+        m.update_size(0, 20000);
+        for _ in 0..11 {
+            m.record_query(0, 1);
+        }
+        // Merge：vector_count < 100 且 query_count < 5
+        m.update_size(1, 50);
+        m.record_query(1, 1);
+        // Keep：中间态
+        m.update_size(2, 5000);
+        for _ in 0..8 {
+            m.record_query(2, 1);
+        }
+
+        let actions: HashMap<usize, PartitionAction> = m.decide_actions().into_iter().collect();
+        assert_eq!(actions[&0], PartitionAction::Split);
+        assert_eq!(actions[&1], PartitionAction::Merge);
+        assert_eq!(actions[&2], PartitionAction::Keep);
+    }
+
+    /// decide_actions 边界：大但冷 → Keep（拆分需双条件）；小但热 → Keep（合并需双条件）
+    #[test]
+    fn decide_actions_requires_both_conditions() {
+        let mut m = QuakePartitionManager::new();
+        // 大但冷（query=1 ≤ 10）
+        m.update_size(0, 50000);
+        m.record_query(0, 1);
+        // 小但热（query=5 不 < 5）
+        m.update_size(1, 10);
+        for _ in 0..5 {
+            m.record_query(1, 1);
+        }
+        let actions: HashMap<usize, PartitionAction> = m.decide_actions().into_iter().collect();
+        assert_eq!(actions[&0], PartitionAction::Keep, "大而冷不拆");
+        assert_eq!(actions[&1], PartitionAction::Keep, "小而热不合并");
+    }
+
+    /// hottest：只在大分区（≥ merge 阈值）中选查询最多者
+    #[test]
+    fn hottest_ignores_small_partitions() {
+        let mut m = QuakePartitionManager::new();
+        m.update_size(1, 50); // 小分区
+        for _ in 0..100 {
+            m.record_query(1, 1);
+        }
+        m.update_size(2, 500); // 大分区
+        for _ in 0..3 {
+            m.record_query(2, 1);
+        }
+        assert_eq!(m.hottest_partition(), Some(2), "小分区查询再多也不是热分区候选");
+    }
+
+    /// hottest：全小分区 → None（冷分区降级分支可达性）
+    #[test]
+    fn hottest_none_when_all_small() {
+        let mut m = QuakePartitionManager::new();
+        m.update_size(1, 10);
+        m.record_query(1, 1);
+        assert_eq!(m.hottest_partition(), None);
+    }
+
+    /// coldest：只在小分区中选查询最少者
+    #[test]
+    fn coldest_picks_min_query_small_partition() {
+        let mut m = QuakePartitionManager::new();
+        m.update_size(1, 10);
+        m.record_query(1, 1);
+        m.record_query(1, 1);
+        m.update_size(2, 20);
+        m.record_query(2, 1); // 1 次 → 最冷
+        m.update_size(3, 500); // 大分区不参与
+        for _ in 0..50 {
+            m.record_query(3, 1);
+        }
+        assert_eq!(m.coldest_partition(), Some(2));
+    }
+
+    /// 空管理器：hottest/coldest 均 None
+    #[test]
+    fn empty_manager_none() {
+        let m = QuakePartitionManager::new();
+        assert_eq!(m.hottest_partition(), None);
+        assert_eq!(m.coldest_partition(), None);
+        assert!(m.decide_actions().is_empty());
+        assert!(m.partition_stats().is_empty());
+    }
+}

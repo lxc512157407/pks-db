@@ -115,3 +115,34 @@ pub fn load_vector_stores(persist_dir: &Option<std::path::PathBuf>, executor: &D
         }
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod vector_persist_tests {
+    use super::*;
+    use crate::executor::DsqpExecutor;
+    use crate::storage::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use std::sync::Arc;
+
+    fn make_executor() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    /// persist_dir=None → 早退 Ok（零 IO）
+    #[test]
+    fn none_dir_noop() {
+        let exec = make_executor();
+        assert!(save_vector_stores(&None, &exec).is_ok());
+    }
+
+    /// 空存储 + 有目录：目录创建成功且 Ok
+    #[test]
+    fn empty_stores_saves_ok() {
+        let exec = make_executor();
+        let tmp = tempfile::TempDir::new().unwrap();
+        assert!(save_vector_stores(&Some(tmp.path().to_path_buf()), &exec).is_ok());
+    }
+}

@@ -52,3 +52,86 @@ pub fn lock_err<T>(
 ) -> impl FnOnce(std::sync::PoisonError<T>) -> crate::error::PksError {
     move |e| crate::error::PksError::Internal(format!("failed to acquire {}: {}", ctx, e))
 }
+
+// ────────────────── 覆盖测试（原零测试模块）──────────────────
+
+#[cfg(test)]
+mod lock_util_tests {
+    use super::*;
+
+    /// 构造中毒锁：起线程持锁 panic，join 吞掉 panic 结果（Arc 经 deref coercion 当 &Mutex 用）
+    fn poison_mutex() -> std::sync::Arc<Mutex<Vec<i32>>> {
+        let m = std::sync::Arc::new(Mutex::new(vec![1, 2, 3]));
+        let inner = std::sync::Arc::clone(&m);
+        let _ = std::thread::spawn(move || {
+            let _g = inner.lock().unwrap();
+            panic!("poison the lock");
+        })
+        .join();
+        m
+    }
+
+    fn poison_rwlock() -> std::sync::Arc<RwLock<Vec<i32>>> {
+        let m = std::sync::Arc::new(RwLock::new(vec![1, 2, 3]));
+        let inner = std::sync::Arc::clone(&m);
+        let _ = std::thread::spawn(move || {
+            let _g = inner.write().unwrap();
+            panic!("poison the rwlock");
+        })
+        .join();
+        m
+    }
+
+    /// lock_or_recover 正常路径：未中毒直接加锁
+    #[test]
+    fn lock_or_recover_normal_path() {
+        let m = Mutex::new(42);
+        let mut g = lock_or_recover(&m);
+        assert_eq!(*g, 42);
+        *g += 1;
+        assert_eq!(*g, 43);
+    }
+
+    /// lock_or_recover 中毒恢复：guard 可用且数据保持（降级运行）
+    #[test]
+    fn lock_or_recover_poisoned_recovers() {
+        let m = poison_mutex();
+        {
+            let mut g = lock_or_recover(&m);
+            g.push(4);
+        }
+        // 二次加锁也正常（中毒状态不级联 panic）
+        let g = lock_or_recover(&m);
+        assert_eq!(*g, vec![1, 2, 3, 4]);
+    }
+
+    /// read_or_recover 中毒恢复
+    #[test]
+    fn read_or_recover_poisoned() {
+        let m = poison_rwlock();
+        let g = read_or_recover(&m);
+        assert_eq!(*g, vec![1, 2, 3]);
+    }
+
+    /// write_or_recover 中毒恢复
+    #[test]
+    fn write_or_recover_poisoned() {
+        let m = poison_rwlock();
+        let mut g = write_or_recover(&m);
+        g.push(9);
+        assert_eq!(*g, vec![1, 2, 3, 9]);
+    }
+
+    /// lock_err：统一错误映射（铁律 22——ctx 进消息、PoisonError 链保持）
+    #[test]
+    fn lock_err_maps_to_internal() {
+        let m = poison_mutex();
+        let err = m.lock().map_err(lock_err("图索引锁")).unwrap_err();
+        match err {
+            crate::error::PksError::Internal(msg) => {
+                assert!(msg.contains("failed to acquire 图索引锁"), "消息含 ctx: {msg}");
+            }
+            other => panic!("应为 Internal，实际 {other:?}"),
+        }
+    }
+}

@@ -155,3 +155,126 @@ impl FieldSecurity {
         Some(value.clone())
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod field_security_tests {
+    use super::*;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+    use dashmap::DashMap;
+    use serde_json::json;
+
+    fn field(name: &str, hidden: bool, sensitive: bool) -> FieldDef {
+        FieldDef {
+            name: name.into(),
+            field_type: FieldType::String,
+            hidden,
+            sensitive,
+            ..Default::default()
+        }
+    }
+
+    /// mask_value：手机号 11 位 → 前三后四
+    #[test]
+    fn mask_phone() {
+        assert_eq!(mask_value(&json!("13812345678")), json!("138****5678"));
+    }
+
+    /// mask_value：身份证 18 位 → 前六后四
+    #[test]
+    fn mask_id_card() {
+        assert_eq!(mask_value(&json!("110101199001011234")), json!("110101****1234"));
+    }
+
+    /// mask_value：邮箱 → 首 char + domain
+    #[test]
+    fn mask_email() {
+        assert_eq!(mask_value(&json!("user@example.com")), json!("u****@example.com"));
+        assert_eq!(mask_value(&json!("ab@x.y")), json!("a****@x.y"));
+    }
+
+    /// mask_value：通用串首尾保留 / 短串全掩
+    #[test]
+    fn mask_generic_string() {
+        assert_eq!(mask_value(&json!("secret1")), json!("s****1"));
+        assert_eq!(mask_value(&json!("ab")), json!("****"));
+        assert_eq!(mask_value(&json!("a")), json!("****"));
+    }
+
+    /// mask_value：非字符串透传
+    #[test]
+    fn mask_non_string_passthrough() {
+        assert_eq!(mask_value(&json!(42)), json!(42));
+        assert_eq!(mask_value(&json!(true)), json!(true));
+        assert_eq!(mask_value(&json!(null)), json!(null));
+    }
+
+    /// from_table：schema hidden/sensitive + 请求层合并 + 未知表空策略
+    #[test]
+    fn from_table_merges_schema_and_request() {
+        let graph = DashMap::new();
+        graph.insert(
+            "users".into(),
+            EntityDef {
+                table_name: "users".into(),
+                fields: vec![field("password", true, false), field("phone", false, true)],
+                ..Default::default()
+            },
+        );
+
+        let fs = FieldSecurity::from_table("users", &[], &graph);
+        assert!(fs.is_hidden("password"));
+        assert!(fs.is_sensitive("phone"));
+        assert!(!fs.is_hidden("name"));
+        assert!(!fs.is_sensitive("name"));
+        assert!(!fs.is_empty());
+
+        // 请求层动态隐藏
+        let fs2 = FieldSecurity::from_table("users", &["token".to_string()], &graph);
+        assert!(fs2.is_hidden("token"), "请求层 sensitive 列表并入 hidden");
+
+        // 未知表：无策略
+        let fs3 = FieldSecurity::from_table("ghost", &[], &graph);
+        assert!(fs3.is_empty());
+    }
+
+    /// NFC 规范化：NFD 编码的敏感字段名不绕过 hidden 标记
+    #[test]
+    fn nfc_normalization_blocks_nfd_bypass() {
+        let graph = DashMap::new();
+        graph.insert(
+            "t".into(),
+            EntityDef {
+                table_name: "t".into(),
+                // NFC 预编码 é (U+00E9)
+                fields: vec![field("café", true, false)],
+                ..Default::default()
+            },
+        );
+        let fs = FieldSecurity::from_table("t", &[], &graph);
+        // NFD 分解形式（e + U+0301）也应命中 hidden
+        let nfd = "cafe\u{0301}";
+        assert!(fs.is_hidden(nfd), "NFD 变体不得绕过 NFC hidden 标记");
+        assert!(fs.is_hidden("café"), "NFC 原名命中");
+    }
+
+    /// apply：hidden → None / sensitive → 掩码 / 普通字段 → 原值
+    #[test]
+    fn apply_three_way() {
+        let graph = DashMap::new();
+        graph.insert(
+            "t".into(),
+            EntityDef {
+                table_name: "t".into(),
+                fields: vec![field("secret", true, false), field("phone", false, true)],
+                ..Default::default()
+            },
+        );
+        let fs = FieldSecurity::from_table("t", &[], &graph);
+
+        assert_eq!(fs.apply("secret", &json!("abc")), None, "hidden 移除");
+        assert_eq!(fs.apply("phone", &json!("13812345678")), Some(json!("138****5678")));
+        assert_eq!(fs.apply("name", &json!("Bob")), Some(json!("Bob")));
+    }
+}

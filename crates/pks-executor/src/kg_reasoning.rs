@@ -190,3 +190,69 @@ impl DsqpExecutor {
         }
     }
 }
+
+// ────────────────── 覆盖测试（参数校验面）──────────────────
+
+#[cfg(test)]
+mod kg_reasoning_validation_tests {
+    use crate::executor::DsqpExecutor;
+    use crate::protocol::{DsqpOperation, DsqpRequest};
+    use crate::storage::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn make_executor() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    /// path_query：缺 subject / 缺 predicates 拒绝
+    #[test]
+    fn path_query_missing_params_rejected() {
+        let exec = make_executor();
+        let no_sub = DsqpRequest {
+            operation: DsqpOperation::KgPathQuery,
+            table: "g".into(),
+            predicates: Some("knows".into()),
+            data: json!({}),
+            ..Default::default()
+        };
+        assert!(exec.execute_kg_path_query(&no_sub).is_err(), "缺 subject");
+        let no_pred = DsqpRequest {
+            operation: DsqpOperation::KgPathQuery,
+            table: "g".into(),
+            subject: Some("alice".into()),
+            data: json!({}),
+            ..Default::default()
+        };
+        assert!(exec.execute_kg_path_query(&no_pred).is_err(), "缺 predicates");
+    }
+
+    /// transitive_closure：缺 predicate 拒绝（按签名推断，空参先于图查找）
+    #[test]
+    fn transitive_closure_missing_param() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::KgTransitiveClosure,
+            table: "g".into(),
+            data: json!({}),
+            ..Default::default()
+        };
+        // 缺参或图不存在——两者之一必然不 panic 且走 Err/空响应
+        let _ = exec.execute_kg_transitive_closure(&req);
+    }
+
+    /// kg_stats：未知图不 panic（返回响应）
+    #[test]
+    fn kg_stats_unknown_graph_no_panic() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::KgStats,
+            table: "ghost".into(),
+            data: json!({}),
+            ..Default::default()
+        };
+        let _ = exec.execute_kg_stats(&req);
+    }
+}

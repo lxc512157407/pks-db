@@ -90,3 +90,19 @@ impl Default for TableLearningState {
         Self::new()
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod learning_state_tests {
+    use super::*;
+
+    /// TransqlEngineState：new/Default 等价，engine 读锁可用
+    #[test]
+    fn transql_state_new_and_default() {
+        let a = TransqlEngineState::new();
+        let b = TransqlEngineState::default();
+        assert!(a.engine.read().is_ok());
+        assert!(b.engine.read().is_ok());
+    }
+}

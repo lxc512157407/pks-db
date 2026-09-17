@@ -114,3 +114,176 @@ pub(crate) unsafe fn decode_batch_f64_simd(bytes: &[u8], results: &mut Vec<f64>)
         }
     }
 }
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod tests {
+    use super::*;
+
+    /// AVX2 不可用时跳过（测试机护栏，与 safe wrapper 的运行时检测同口径）
+    fn avx2_available() -> bool {
+        std::arch::is_x86_feature_detected!("avx2")
+    }
+
+    /// 镜像 encode_i64_ordered（encoding.rs）：XOR 符号位做有序编码
+    fn encode_i64(v: i64) -> [u8; 8] {
+        ((v as u64) ^ 0x8000000000000000u64).to_le_bytes()
+    }
+
+    /// 镜像 batch_decode.rs:86 的 f64 有序编码逆运算
+    fn encode_f64(v: f64) -> [u8; 8] {
+        let bits = v.to_bits();
+        let signed_bits = bits ^ (((bits >> 63) * 0xFFFF_FFFF_FFFF_FFFF) | (1u64 << 63));
+        signed_bits.to_le_bytes()
+    }
+
+    // ── i64 SIMD 解码 ───────────────────────────────────────────
+
+    #[test]
+    fn simd_i64_decodes_full_vector_lanes() {
+        if !avx2_available() {
+            return;
+        }
+        // 8 个元素：向量 lane 与尾部标量混合覆盖（循环条件按 8 元素窗口对齐）
+        let values: Vec<i64> = vec![0, 1, -1, i64::MIN, i64::MAX, 42, -42, 1 << 40];
+        let mut bytes = Vec::new();
+        for v in &values {
+            bytes.extend_from_slice(&encode_i64(*v));
+        }
+
+        let mut results = Vec::new();
+        unsafe { decode_batch_i64_simd(&bytes, &mut results) };
+        assert_eq!(results.len(), values.len(), "8 元素输入必须产出 8 个解码值");
+        assert_eq!(results, values, "XOR 有序编码往返必须精确恢复（含 i64::MIN/MAX）");
+    }
+
+    #[test]
+    fn simd_i64_tail_scalar_path_matches_vector_path() {
+        if !avx2_available() {
+            return;
+        }
+        // 6 个元素：4 个走向量 lane，2 个走尾部标量循环
+        let values: Vec<i64> = vec![5, -6, 1 << 62, -(1 << 62), 7, -8];
+        let mut bytes = Vec::new();
+        for v in &values {
+            bytes.extend_from_slice(&encode_i64(*v));
+        }
+
+        let mut results = Vec::new();
+        unsafe { decode_batch_i64_simd(&bytes, &mut results) };
+        assert_eq!(results, values, "尾部标量路径与向量路径结果必须一致");
+    }
+
+    #[test]
+    fn simd_i64_rejects_trailing_partial_element() {
+        if !avx2_available() {
+            return;
+        }
+        // 8 字节 = 1 个完整元素 + 3 字节残尾：残尾必须被丢弃（n = bytes.len()/8）
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&encode_i64(99));
+        bytes.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
+
+        let mut results = Vec::new();
+        unsafe { decode_batch_i64_simd(&bytes, &mut results) };
+        assert_eq!(results, vec![99], "残尾 3 字节不得产出垃圾值");
+    }
+
+    #[test]
+    fn simd_i64_empty_input_yields_empty() {
+        if !avx2_available() {
+            return;
+        }
+        let mut results = Vec::new();
+        unsafe { decode_batch_i64_simd(&[], &mut results) };
+        assert!(results.is_empty());
+    }
+
+    // ── f64 SIMD 解码 ───────────────────────────────────────────
+
+    #[test]
+    fn simd_f64_decodes_full_vector_lanes() {
+        if !avx2_available() {
+            return;
+        }
+        // 4 个元素 = 1 个 256 位寄存器；正负混合覆盖两个掩码分支
+        let values: Vec<f64> = vec![1.5, -2.5, 0.0, -0.5];
+        let mut bytes = Vec::new();
+        for v in &values {
+            bytes.extend_from_slice(&encode_f64(*v));
+        }
+
+        let mut results = Vec::new();
+        unsafe { decode_batch_f64_simd(&bytes, &mut results) };
+        assert_eq!(results.len(), 4);
+        for (got, want) in results.iter().zip(values.iter()) {
+            assert_eq!(got.to_bits(), want.to_bits(), "f64 往返必须位精确（±0 语义保留）");
+        }
+    }
+
+    #[test]
+    fn simd_f64_extremes_roundtrip_bit_exact() {
+        if !avx2_available() {
+            return;
+        }
+        let values: Vec<f64> = vec![f64::MAX, f64::MIN, f64::INFINITY, f64::NEG_INFINITY];
+        let mut bytes = Vec::new();
+        for v in &values {
+            bytes.extend_from_slice(&encode_f64(*v));
+        }
+
+        let mut results = Vec::new();
+        unsafe { decode_batch_f64_simd(&bytes, &mut results) };
+        for (got, want) in results.iter().zip(values.iter()) {
+            assert_eq!(got.to_bits(), want.to_bits(), "极值/无穷必须位精确往返");
+        }
+    }
+
+    #[test]
+    fn simd_f64_tail_scalar_path_matches_vector_path() {
+        if !avx2_available() {
+            return;
+        }
+        // 6 个元素：4 走向量 + 2 走尾部标量
+        let values: Vec<f64> = vec![1.0, -1.0, 3.14159, -2.71828, 1e300, -1e-300];
+        let mut bytes = Vec::new();
+        for v in &values {
+            bytes.extend_from_slice(&encode_f64(*v));
+        }
+
+        let mut results = Vec::new();
+        unsafe { decode_batch_f64_simd(&bytes, &mut results) };
+        assert_eq!(results.len(), 6);
+        for (got, want) in results.iter().zip(values.iter()) {
+            assert_eq!(got.to_bits(), want.to_bits());
+        }
+    }
+
+    #[test]
+    fn simd_f64_decode_preserves_total_order() {
+        if !avx2_available() {
+            return;
+        }
+        // 有序编码的核心契约：解码结果的 f64 总序与编码输入的总序一致
+        let values: Vec<f64> = vec![-100.0, -1.5, 0.0, 2.5, 77.0];
+        let mut bytes = Vec::new();
+        for v in &values {
+            bytes.extend_from_slice(&encode_f64(*v));
+        }
+
+        let mut results = Vec::new();
+        unsafe { decode_batch_f64_simd(&bytes, &mut results) };
+        for w in results.windows(2) {
+            assert!(w[0] <= w[1], "有序编码解码后必须保持升序: {} <= {}", w[0], w[1]);
+        }
+    }
+
+    #[test]
+    fn simd_f64_empty_input_yields_empty() {
+        if !avx2_available() {
+            return;
+        }
+        let mut results = Vec::new();
+        unsafe { decode_batch_f64_simd(&[], &mut results) };
+        assert!(results.is_empty());
+    }
+}

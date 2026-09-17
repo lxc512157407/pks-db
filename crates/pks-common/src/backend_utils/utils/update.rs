@@ -105,3 +105,202 @@ pub fn parse_snapshot_key(key: &str) -> (&str, i64) {
     }
     ("", 0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // ── Set / Unset ─────────────────────────────────────────────
+
+    #[test]
+    fn set_replaces_value_from_json() {
+        let mut v = CompactValue::I64(1);
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Set(json!("hello"))).unwrap();
+        assert_eq!(v.as_str(), Some("hello"));
+    }
+
+    #[test]
+    fn unset_yields_null() {
+        let mut v = json_num(CompactValue::I64(1));
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Unset).unwrap();
+        assert!(v.is_null());
+    }
+
+    // ── 数值算子：类型保持契约（I2 修复语义）───────────────────
+
+    #[test]
+    fn add_keeps_i64_when_result_is_integer() {
+        let mut v = CompactValue::from_json_value(json!(5));
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(2.0)).unwrap();
+        assert_eq!(v, CompactValue::I64(7), "整数+整数必须保持 I64，禁止污染为 F64");
+    }
+
+    #[test]
+    fn add_on_f64_stays_f64() {
+        let mut v = CompactValue::F64(5.5);
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap();
+        assert_eq!(v, CompactValue::F64(6.5));
+    }
+
+    #[test]
+    fn add_fractional_result_demotes_i64_to_f64() {
+        let mut v = CompactValue::I64(5);
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(0.5)).unwrap();
+        assert_eq!(v, CompactValue::F64(5.5), "非精确整数结果降级 F64");
+    }
+
+    #[test]
+    fn u64_type_preserved_for_non_negative_integer_result() {
+        let mut v = CompactValue::U64(10);
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Sub(4.0)).unwrap();
+        assert_eq!(v, CompactValue::U64(6));
+    }
+
+    #[test]
+    fn sub_producing_negative_is_rejected() {
+        let mut v = CompactValue::I64(3);
+        let err = apply_update_operation_to_value(&mut v, &UpdateOperation::Sub(5.0)).unwrap_err();
+        assert!(
+            err.to_string().contains("must not be negative"),
+            "负结果必须拒绝，实际: {err}"
+        );
+        assert_eq!(v, CompactValue::I64(3), "失败算子不得修改原值");
+    }
+
+    #[test]
+    fn mul_works_across_types() {
+        let mut vi = CompactValue::I64(6);
+        apply_update_operation_to_value(&mut vi, &UpdateOperation::Mul(2.0)).unwrap();
+        assert_eq!(vi, CompactValue::I64(12));
+
+        let mut vf = CompactValue::F64(1.5);
+        apply_update_operation_to_value(&mut vf, &UpdateOperation::Mul(2.0)).unwrap();
+        assert_eq!(vf, CompactValue::F64(3.0));
+    }
+
+    #[test]
+    fn div_by_zero_rejected() {
+        let mut v = CompactValue::F64(10.0);
+        let err = apply_update_operation_to_value(&mut v, &UpdateOperation::Div(0.0)).unwrap_err();
+        assert!(err.to_string().contains("zero"), "除零必须拒绝，实际: {err}");
+    }
+
+    #[test]
+    fn div_exact_keeps_i64_fractional_demotes() {
+        let mut vi = CompactValue::I64(10);
+        apply_update_operation_to_value(&mut vi, &UpdateOperation::Div(2.0)).unwrap();
+        assert_eq!(vi, CompactValue::I64(5));
+
+        let mut vf = CompactValue::I64(10);
+        apply_update_operation_to_value(&mut vf, &UpdateOperation::Div(4.0)).unwrap();
+        assert_eq!(vf, CompactValue::F64(2.5));
+    }
+
+    #[test]
+    fn inc_dec_step_by_one() {
+        let mut v = CompactValue::I64(5);
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Inc).unwrap();
+        assert_eq!(v, CompactValue::I64(6));
+
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Dec).unwrap();
+        assert_eq!(v, CompactValue::I64(5));
+    }
+
+    #[test]
+    fn dec_at_zero_rejected() {
+        let mut v = CompactValue::I64(0);
+        let err = apply_update_operation_to_value(&mut v, &UpdateOperation::Dec).unwrap_err();
+        assert!(err.to_string().contains("must not be negative"));
+        assert_eq!(v, CompactValue::I64(0));
+    }
+
+    // ── 边界与拒绝面 ────────────────────────────────────────────
+
+    #[test]
+    fn i64_overflow_falls_back_to_f64_instead_of_saturating() {
+        // I2 修复：i64::MAX+1 不得静默饱和为 i64::MAX，应落 F64
+        let mut v = CompactValue::I64(i64::MAX);
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap();
+        assert!(
+            matches!(v, CompactValue::F64(_)),
+            "越界整数结果必须降级 F64，实际: {v:?}"
+        );
+    }
+
+    #[test]
+    fn u64_overflow_falls_back_to_f64() {
+        let mut v = CompactValue::U64(u64::MAX);
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap();
+        assert!(matches!(v, CompactValue::F64(_)));
+    }
+
+    #[test]
+    fn non_numeric_value_rejected() {
+        let mut v = CompactValue::from_json_value(json!("abc"));
+        let err =
+            apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap_err();
+        assert!(
+            err.to_string().contains("unsupported atomic operation type"),
+            "非数值必须拒绝，实际: {err}"
+        );
+    }
+
+    #[test]
+    fn numeric_string_coerced_via_as_f64_semantics() {
+        // DSQP §7.1：字符串数字走 as_f64 自动转换；结果为 F64（字符串不保类型）
+        let mut v = CompactValue::from_json_value(json!("5"));
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap();
+        assert_eq!(v, CompactValue::F64(6.0));
+    }
+
+    #[test]
+    fn decimal128_uses_scale_aware_f64() {
+        // 250 @ scale 2 = 2.5；+1 = 3.5
+        let mut v = CompactValue::Decimal128(250, 2);
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap();
+        assert_eq!(v, CompactValue::F64(3.5));
+    }
+
+    // ── parse_snapshot_key ──────────────────────────────────────
+
+    #[test]
+    fn snapshot_key_region_key_extra_parts() {
+        let (region, k) = parse_snapshot_key("region:42:extra");
+        assert_eq!(region, "region");
+        assert_eq!(k, 42);
+    }
+
+    #[test]
+    fn snapshot_key_two_parts() {
+        let (region, k) = parse_snapshot_key("t:7");
+        assert_eq!(region, "t");
+        assert_eq!(k, 7);
+    }
+
+    #[test]
+    fn snapshot_key_non_numeric_middle_returns_zeroed() {
+        let (region, k) = parse_snapshot_key("t:abc");
+        assert_eq!(region, "");
+        assert_eq!(k, 0);
+    }
+
+    #[test]
+    fn snapshot_key_no_separator_returns_zeroed() {
+        assert_eq!(parse_snapshot_key("onlyone"), ("", 0));
+        assert_eq!(parse_snapshot_key(""), ("", 0));
+    }
+
+    #[test]
+    fn snapshot_key_empty_region_but_numeric_key() {
+        let (region, k) = parse_snapshot_key(":42");
+        assert_eq!(region, "");
+        assert_eq!(k, 42);
+    }
+
+    #[test]
+    fn snapshot_key_negative_key_supported() {
+        let (_, k) = parse_snapshot_key("t:-5");
+        assert_eq!(k, -5);
+    }
+}

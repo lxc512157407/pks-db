@@ -63,3 +63,50 @@ impl AckLevel {
         matches!(self, Self::Majority | Self::Parallel)
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod ack_level_tests {
+    use super::*;
+
+    #[test]
+    fn stricter_majority_wins() {
+        assert_eq!(AckLevel::Majority.stricter(AckLevel::Majority), AckLevel::Majority);
+        assert_eq!(AckLevel::Majority.stricter(AckLevel::LeaderOnly), AckLevel::Majority);
+        assert_eq!(AckLevel::Majority.stricter(AckLevel::Parallel), AckLevel::Majority);
+    }
+
+    #[test]
+    fn stricter_parallel_over_leader_only() {
+        assert_eq!(AckLevel::LeaderOnly.stricter(AckLevel::Parallel), AckLevel::Parallel);
+        assert_eq!(AckLevel::LeaderOnly.stricter(AckLevel::LeaderOnly), AckLevel::LeaderOnly);
+        assert_eq!(AckLevel::Parallel.stricter(AckLevel::Parallel), AckLevel::Parallel);
+        assert_eq!(AckLevel::Parallel.stricter(AckLevel::Majority), AckLevel::Majority);
+        assert_eq!(AckLevel::Parallel.stricter(AckLevel::LeaderOnly), AckLevel::Parallel);
+    }
+
+    #[test]
+    fn needs_sync_fsync_matrix() {
+        assert!(AckLevel::Majority.needs_sync_fsync());
+        assert!(AckLevel::LeaderOnly.needs_sync_fsync());
+        assert!(!AckLevel::Parallel.needs_sync_fsync(), "Parallel 等 majority 不强制本地 fsync");
+    }
+
+    #[test]
+    fn needs_majority_ack_matrix() {
+        assert!(AckLevel::Majority.needs_majority_ack());
+        assert!(AckLevel::Parallel.needs_majority_ack());
+        assert!(!AckLevel::LeaderOnly.needs_majority_ack(), "LeaderOnly 只等本地");
+    }
+
+    #[test]
+    fn default_is_majority_and_serde_roundtrip() {
+        assert_eq!(AckLevel::default(), AckLevel::Majority);
+        let m = crate::types::DistanceMetric::L2;
+        let json = serde_json::to_string(&m).expect("serde ser");
+        let back: crate::types::DistanceMetric = serde_json::from_str(&json).expect("serde de");
+        assert_eq!(back, DistanceMetric::L2);
+    }
+}

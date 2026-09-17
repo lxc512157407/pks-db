@@ -339,3 +339,173 @@ pub fn find_join_paths(
 ) -> HashMap<String, Vec<JoinHop>> {
     relation_graph.find_paths(source, targets, via)
 }
+
+#[cfg(test)]
+mod tests {
+    // 本模块与伴生测试文件（entity_graph_boundary_tests.rs 等）的分工：
+    // remove_table/clear/register_entity 是 pub(super)，伴生文件在集成侧
+    // 只能走公共 API；这里从模块内部直接驱动，并覆盖自环语义。
+    use super::*;
+    use crate::entity::relation::AccessLevel;
+
+    fn entity_with_relations(table: &str, relations: Vec<(&str, &str, &str, &str)>) -> EntityDef {
+        let mut def = EntityDef {
+            table_name: table.to_string(),
+            ..Default::default()
+        };
+        for (name, target, key, target_key) in relations {
+            def.relations.insert(
+                name.to_string(),
+                RelationDef {
+                    target_table: target.to_string(),
+                    key: key.to_string(),
+                    target_key: target_key.to_string(),
+                    access: AccessLevel::Auto,
+                },
+            );
+        }
+        def
+    }
+
+    fn out_edges(g: &RelationGraph, table: &str) -> Vec<RelationEdge> {
+        g.adjacency.read().get(table).cloned().unwrap_or_default()
+    }
+
+    // ── register_entity ─────────────────────────────────────────
+
+    #[test]
+    fn register_adds_forward_and_reverse_edges() {
+        let g = RelationGraph::new();
+        g.register_entity(&entity_with_relations("users", vec![("orders", "orders", "id", "user_id")]));
+        g.register_entity(&entity_with_relations("orders", vec![]));
+
+        assert!(
+            out_edges(&g, "users").iter().any(|e| e.target_table == "orders"),
+            "users 必须有指向 orders 的正向边"
+        );
+        assert!(
+            out_edges(&g, "orders").iter().any(|e| e.target_table == "users"),
+            "orders 必须有来自 users 声明的反向边"
+        );
+    }
+
+    #[test]
+    fn register_reverse_edge_swaps_keys() {
+        let g = RelationGraph::new();
+        g.register_entity(&entity_with_relations("users", vec![("orders", "orders", "id", "user_id")]));
+        g.register_entity(&entity_with_relations("orders", vec![]));
+
+        let back = out_edges(&g, "orders")
+            .into_iter()
+            .find(|e| e.target_table == "users")
+            .expect("反向边必须存在");
+        assert_eq!(back.source_key, "user_id", "反向边 source_key 必须换用 target_key");
+        assert_eq!(back.target_key, "id", "反向边 target_key 必须换用 key");
+    }
+
+    #[test]
+    fn self_loop_yields_forward_plus_back_self_edge() {
+        let g = RelationGraph::new();
+        g.register_entity(&entity_with_relations(
+            "tree",
+            vec![("parent", "tree", "id", "parent_id")],
+        ));
+
+        let edges = out_edges(&g, "tree");
+        assert_eq!(
+            edges.len(),
+            2,
+            "自环按 §3.3 生成正向 1 条 + 反向自边 1 条，实际: {edges:?}"
+        );
+    }
+
+    #[test]
+    fn duplicate_reverse_contribution_deduplicated() {
+        // 同一实体重注册：其反向边贡献按事实源全量重建，不得翻倍
+        let g = RelationGraph::new();
+        let def = entity_with_relations("a", vec![("r", "b", "id", "a_id")]);
+        g.register_entity(&def);
+        g.register_entity(&entity_with_relations("b", vec![]));
+        let before = out_edges(&g, "b").len();
+
+        g.register_entity(&def); // 重注册同一实体
+        assert_eq!(out_edges(&g, "b").len(), before, "重注册不得使反向边翻倍");
+    }
+
+    // ── remove_table ────────────────────────────────────────────
+
+    #[test]
+    fn remove_table_deletes_node_and_reverse_edges() {
+        let g = RelationGraph::new();
+        g.register_entity(&entity_with_relations("users", vec![("orders", "orders", "id", "user_id")]));
+        g.register_entity(&entity_with_relations("orders", vec![]));
+
+        g.remove_table("users");
+        assert!(
+            out_edges(&g, "users").is_empty(),
+            "被删表节点必须消失（entry 不存在或为空）"
+        );
+        assert!(
+            !out_edges(&g, "orders").iter().any(|e| e.target_table == "users"),
+            "指向被删表的反向边必须随事实源消失"
+        );
+    }
+
+    #[test]
+    fn remove_table_missing_is_noop() {
+        let g = RelationGraph::new();
+        g.register_entity(&entity_with_relations("a", vec![]));
+        g.remove_table("ghost"); // 不得 panic
+        assert_eq!(out_edges(&g, "a").len(), 0);
+    }
+
+    #[test]
+    fn removed_declarer_breaks_path_to_target() {
+        let g = RelationGraph::new();
+        g.register_entity(&entity_with_relations("a", vec![("r", "b", "id", "a_id")]));
+        g.register_entity(&entity_with_relations("b", vec![]));
+        assert!(find_join_path(&g, "a", "b", None).is_some());
+
+        // 删除声明方 a：a 的节点与其正向边随事实源消失，b 的反向边被重建剔除
+        g.remove_table("a");
+        assert!(
+            find_join_path(&g, "a", "b", None).is_none(),
+            "源节点删除后必须不可达（无出边 entry）"
+        );
+        assert!(
+            !out_edges(&g, "b").iter().any(|e| e.target_table == "a"),
+            "b 的反向边必须随声明方删除而消失"
+        );
+    }
+
+    #[test]
+    fn remove_middle_node_breaks_chain() {
+        let g = RelationGraph::new();
+        g.register_entity(&entity_with_relations("a", vec![("r1", "b", "id", "a_id")]));
+        g.register_entity(&entity_with_relations("b", vec![("r2", "c", "id", "b_id")]));
+        g.register_entity(&entity_with_relations("c", vec![]));
+        assert!(find_join_path(&g, "a", "c", None).is_some(), "a→b→c 前置可达");
+
+        g.remove_table("b");
+        assert!(
+            find_join_path(&g, "a", "c", None).is_none(),
+            "中间节点删除后两跳链必须断"
+        );
+    }
+
+    // ── clear ───────────────────────────────────────────────────
+
+    #[test]
+    fn clear_empties_all_state() {
+        let g = RelationGraph::new();
+        g.register_entity(&entity_with_relations("a", vec![("r", "b", "id", "a_id")]));
+        g.register_entity(&entity_with_relations("b", vec![]));
+
+        g.clear();
+        assert!(g.adjacency.read().is_empty(), "adjacency 必须清空");
+        assert!(find_join_path(&g, "a", "b", None).is_none());
+        // 清空后可重新注册（事实源同步清空，无残留）
+        g.register_entity(&entity_with_relations("a", vec![("r", "b", "id", "a_id")]));
+        assert!(find_join_path(&g, "a", "b", None).is_some(), "clear 后重注册必须恢复完整结构");
+    }
+}

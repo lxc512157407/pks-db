@@ -42,3 +42,36 @@ impl PksHook for ColumnSecurityHook {
         }
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod column_security_hook_tests {
+    use super::*;
+    use crate::hooks::QueryCtx;
+
+    /// 未认证路径（无 principal）：on_result 零操作（行原样保留）
+    #[test]
+    fn unauthenticated_passthrough() {
+        let hook = ColumnSecurityHook::new(crate::auth::ColumnSecurity::permissive());
+        let ctx = QueryCtx {
+            statement: "SELECT * FROM t".into(),
+            tables: vec!["t".into()],
+            principal_id: None,
+        };
+        let mut rows = vec![{
+            let mut m = HashMap::new();
+            m.insert("secret".to_string(), serde_json::json!("v"));
+            m
+        }];
+        hook.on_result(&ctx, &mut rows);
+        assert_eq!(rows[0].get("secret"), Some(&serde_json::json!("v")), "无 principal 不过滤");
+    }
+
+    /// 钩子元数据：name 固定
+    #[test]
+    fn hook_name() {
+        let hook = ColumnSecurityHook::new(crate::auth::ColumnSecurity::permissive());
+        assert_eq!(hook.name(), "column_security");
+    }
+}

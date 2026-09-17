@@ -89,3 +89,48 @@ pub fn adaptive_threshold() -> usize {
         _ => 2,
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod pax_parallel_tests {
+    use super::*;
+
+    #[test]
+    fn parallel_scan_blocks_single_thread() {
+        let results = parallel_scan_blocks(2, |_| vec![]);
+        assert_eq!(results.len(), 0);
+    }
+
+    #[test]
+    fn parallel_scan_filtered_blocks_empty() {
+        let results = parallel_scan_filtered_blocks(&[], |_| vec![]);
+        assert!(results.is_empty());
+    }
+
+    #[test]
+    fn available_parallelism_at_least_one() {
+        let n = available_parallelism();
+        assert!(n >= 1);
+    }
+
+    #[test]
+    fn adaptive_threshold_1_core() {
+        // unavailable → 1
+        let t = adaptive_threshold();
+        assert!(t >= 1);
+    }
+
+    #[test]
+    fn block_scan_trait_object() {
+        struct DummyScan;
+        impl BlockScan for DummyScan {
+            fn scan_all_rows(&self, _: &[String]) -> Vec<Row> { vec![] }
+            fn scan_projected_rows(&self, _: &[usize], _: &[String]) -> Vec<Row> { vec![] }
+            fn scan_filtered_rows(&self, _: &HashMap<String, Value>, _: &HashMap<String, usize>, _: &[String]) -> Vec<Row> { vec![] }
+        }
+        let scan = DummyScan;
+        assert!(scan.scan_all_rows(&[]).is_empty());
+    }
+}

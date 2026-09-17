@@ -126,3 +126,184 @@ fn is_special_type(t: TargetType) -> bool {
             | TargetType::Rect
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detect(values: Vec<ColumnValue>) -> TargetType {
+        detect_target_type(&values)
+    }
+
+    // ── 空输入 / 全 Null ────────────────────────────────────────
+
+    #[test]
+    fn empty_input_defaults_to_i64() {
+        assert_eq!(detect(vec![]), TargetType::I64, "空列默认 I64（最常见整数列）");
+    }
+
+    #[test]
+    fn all_null_input_defaults_to_i64() {
+        assert_eq!(detect(vec![ColumnValue::Null, ColumnValue::Null]), TargetType::I64);
+    }
+
+    #[test]
+    fn null_is_skipped_not_promoting() {
+        // Null 不得把列类型抬到任何宽度
+        assert_eq!(detect(vec![ColumnValue::Null, ColumnValue::I4(3)]), TargetType::I4);
+    }
+
+    // ── 单值直推 ────────────────────────────────────────────────
+
+    #[test]
+    fn single_value_direct_mapping() {
+        assert_eq!(detect(vec![ColumnValue::Bool(true)]), TargetType::Bool);
+        assert_eq!(detect(vec![ColumnValue::I4(1)]), TargetType::I4);
+        assert_eq!(detect(vec![ColumnValue::I8(1)]), TargetType::I8);
+        assert_eq!(detect(vec![ColumnValue::I16(1)]), TargetType::I16);
+        assert_eq!(detect(vec![ColumnValue::I32(1)]), TargetType::I32);
+        assert_eq!(detect(vec![ColumnValue::Date(10)]), TargetType::Date);
+        assert_eq!(detect(vec![ColumnValue::I64(1)]), TargetType::I64);
+        assert_eq!(detect(vec![ColumnValue::Time(1)]), TargetType::Time);
+        assert_eq!(detect(vec![ColumnValue::Timestamp(1)]), TargetType::Timestamp);
+        assert_eq!(detect(vec![ColumnValue::U8(1)]), TargetType::U8);
+        assert_eq!(detect(vec![ColumnValue::U16(1)]), TargetType::U16);
+        assert_eq!(detect(vec![ColumnValue::U32(1)]), TargetType::U32);
+        assert_eq!(detect(vec![ColumnValue::U64(1)]), TargetType::U64);
+        assert_eq!(detect(vec![ColumnValue::F32(1.0)]), TargetType::F32);
+        assert_eq!(detect(vec![ColumnValue::F64(1.0)]), TargetType::F64);
+        assert_eq!(detect(vec![ColumnValue::Decimal128(1, 0)]), TargetType::Decimal128);
+        assert_eq!(detect(vec![ColumnValue::Bytes(vec![1])]), TargetType::Bytes);
+        assert_eq!(detect(vec![ColumnValue::Json(vec![b'{', b'}'])]), TargetType::Json);
+        assert_eq!(detect(vec![ColumnValue::Uuid(42)]), TargetType::Uuid);
+        assert_eq!(detect(vec![ColumnValue::IPv4(1)]), TargetType::IPv4);
+        assert_eq!(detect(vec![ColumnValue::IPv6(1)]), TargetType::IPv6);
+        assert_eq!(detect(vec![ColumnValue::MacAddr(1)]), TargetType::MacAddr);
+        assert_eq!(detect(vec![ColumnValue::Str("x".into())]), TargetType::Str);
+    }
+
+    // ── 提升链（rank 单调升）────────────────────────────────────
+
+    #[test]
+    fn promotion_i4_to_i64_to_f64() {
+        assert_eq!(detect(vec![ColumnValue::I4(1), ColumnValue::I64(2)]), TargetType::I64);
+        assert_eq!(
+            detect(vec![ColumnValue::I4(1), ColumnValue::I64(2), ColumnValue::F64(3.0)]),
+            TargetType::F64
+        );
+    }
+
+    #[test]
+    fn promotion_order_independent() {
+        let a = detect(vec![ColumnValue::I4(1), ColumnValue::F64(1.0)]);
+        let b = detect(vec![ColumnValue::F64(1.0), ColumnValue::I4(1)]);
+        assert_eq!(a, b, "检测必须与输入顺序无关");
+        assert_eq!(a, TargetType::F64);
+    }
+
+    #[test]
+    fn u64_wider_than_f64_rank_so_promotes() {
+        // rank: U64(12) > F64(14)? 不——F64 rank 14 > U64 12；F64 在后保持 F64
+        assert_eq!(detect(vec![ColumnValue::U64(1), ColumnValue::F64(1.0)]), TargetType::F64);
+        // U64 在后：rank U64(12) < F64(14)，不回退
+        assert_eq!(detect(vec![ColumnValue::F64(1.0), ColumnValue::U64(1)]), TargetType::F64);
+    }
+
+    #[test]
+    fn time_family_mixes_promote_to_timestamp() {
+        // Date(5) < Timestamp(8)：混入时间戳提升
+        assert_eq!(
+            detect(vec![ColumnValue::Date(1), ColumnValue::Timestamp(2)]),
+            TargetType::Timestamp
+        );
+    }
+
+    #[test]
+    fn decimal_promotes_over_ints() {
+        assert_eq!(
+            detect(vec![ColumnValue::I64(1), ColumnValue::Decimal128(250, 2)]),
+            TargetType::Decimal128
+        );
+    }
+
+    // ── Str 数字嗅探 ────────────────────────────────────────────
+
+    #[test]
+    fn numeric_string_with_int_first_promotes_no_further_than_i64() {
+        // "42" parse i64 成功 → I64 候选；I64 rank 6 > I4 rank 1
+        assert_eq!(
+            detect(vec![ColumnValue::I4(1), ColumnValue::Str("42".into())]),
+            TargetType::I64
+        );
+    }
+
+    #[test]
+    fn float_string_promotes_to_f64() {
+        assert_eq!(detect(vec![ColumnValue::Str("2.5".into())]), TargetType::F64);
+    }
+
+    #[test]
+    fn non_numeric_string_wins_over_numbers() {
+        // 混入非数字字符串 → Str 保底（rank 22 高于全部数值）
+        assert_eq!(
+            detect(vec![ColumnValue::I64(1), ColumnValue::Str("abc".into())]),
+            TargetType::Str
+        );
+    }
+
+    #[test]
+    fn str_rank_below_bytes_and_json() {
+        assert_eq!(
+            detect(vec![ColumnValue::Str("x".into()), ColumnValue::Bytes(vec![1])]),
+            TargetType::Bytes
+        );
+        assert_eq!(
+            detect(vec![ColumnValue::Str("x".into()), ColumnValue::Json(vec![])]),
+            TargetType::Json
+        );
+    }
+
+    // ── 特殊定长类型互斥 ────────────────────────────────────────
+
+    #[test]
+    fn same_special_type_stays_special() {
+        assert_eq!(
+            detect(vec![ColumnValue::Uuid(1), ColumnValue::Uuid(2)]),
+            TargetType::Uuid
+        );
+    }
+
+    #[test]
+    fn different_special_types_fall_back_to_str() {
+        assert_eq!(
+            detect(vec![ColumnValue::Uuid(1), ColumnValue::IPv4(2)]),
+            TargetType::Str,
+            "两种特殊定长类型混合必须 Str 保底"
+        );
+        assert_eq!(
+            detect(vec![ColumnValue::Point(1.0, 2.0), ColumnValue::Rect(0.0, 0.0, 1.0, 1.0)]),
+            TargetType::Str
+        );
+    }
+
+    #[test]
+    fn special_then_higher_rank_still_promotes() {
+        // Bytes rank 23 > Uuid rank 16 → Bytes
+        assert_eq!(
+            detect(vec![ColumnValue::Uuid(1), ColumnValue::Bytes(vec![1])]),
+            TargetType::Bytes
+        );
+    }
+
+    // ── 语义标记变体物理归一化 ──────────────────────────────────
+
+    #[test]
+    fn xml_maps_to_str() {
+        assert_eq!(detect(vec![ColumnValue::Xml("<a/>".into())]), TargetType::Str);
+    }
+
+    #[test]
+    fn wkb_maps_to_bytes() {
+        assert_eq!(detect(vec![ColumnValue::Wkb(vec![1, 2])]), TargetType::Bytes);
+    }
+}

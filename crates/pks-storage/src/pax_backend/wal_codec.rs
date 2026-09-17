@@ -441,4 +441,230 @@ mod wal_codec_deep_tests {
         assert_eq!(OP_UPDATE, 0x02);
         assert_eq!(OP_DELETE, 0x03);
     }
+
+    // ─── 深靶补测（mutation 前置）：字节级语义与脏数据双路 ───
+
+    /// bool false 编码字节 0（true→1 已在往返矩阵覆盖，false 分支单独钉）。
+    #[test]
+    fn bool_false_encodes_zero_byte() {
+        let e = PaxWalEntry {
+            table: "t".into(),
+            key: 1,
+            op: PaxWalOp::Insert([("b".to_string(), serde_json::json!(false))]
+                .into_iter()
+                .collect()),
+        };
+        let bytes = e.encode();
+        // 值段最后一个字节是 bool payload = 0
+        assert_eq!(*bytes.last().unwrap(), 0, "false 编码为 0 字节");
+        let back = PaxWalEntry::decode(&bytes).unwrap();
+        match back.op {
+            PaxWalOp::Insert(f) => assert_eq!(f["b"], serde_json::json!(false)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// bool 解码非零字节语义：0x07 ≠ 0 → true（磁盘容错口径，非严格 0/1 校验）。
+    #[test]
+    fn bool_nonzero_byte_decodes_true() {
+        let mut bytes = PaxWalEntry {
+            table: "t".into(),
+            key: 1,
+            op: PaxWalOp::Insert([("b".to_string(), serde_json::json!(true))]
+                .into_iter()
+                .collect()),
+        }
+        .encode();
+        let n = bytes.len();
+        bytes[n - 1] = 0x07;
+        let back = PaxWalEntry::decode(&bytes).unwrap();
+        match back.op {
+            PaxWalOp::Insert(f) => assert_eq!(f["b"], serde_json::json!(true)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// u64 超出 i64 域：encode_value 走 as_f64 分支（TAG_F64），解回 f64 近似值不丢 tag。
+    #[test]
+    fn u64_beyond_i64_falls_to_f64() {
+        let big = 18_446_744_073_709_551_615u64;
+        let e = PaxWalEntry {
+            table: "t".into(),
+            key: 1,
+            op: PaxWalOp::Insert([("n".to_string(), serde_json::json!(big))]
+                .into_iter()
+                .collect()),
+        };
+        let bytes = e.encode();
+        // 落在 F64 tag（0x03）：i64 分支装不下，f64 分支兜底
+        let value_tag_pos = bytes.len() - 9; // f64 payload 8 字节前的 tag
+        assert_eq!(bytes[value_tag_pos], 0x03, "u64 溢出走 F64 tag");
+        let back = PaxWalEntry::decode(&bytes).unwrap();
+        match back.op {
+            PaxWalOp::Insert(f) => {
+                assert_eq!(f["n"].as_f64().unwrap(), 18_446_744_073_709_551_615.0);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// f64 负零与极值往返（from_f64 全保真域）。
+    #[test]
+    fn f64_specials_roundtrip() {
+        let fields: HashMap<String, serde_json::Value> = [
+            ("a", serde_json::json!(-0.0)),
+            ("b", serde_json::json!(f64::MAX)),
+            ("c", serde_json::json!(-f64::MIN)),
+            ("d", serde_json::json!(f64::MIN_POSITIVE)),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let back = roundtrip(PaxWalEntry {
+            table: "t".into(),
+            key: 0,
+            op: PaxWalOp::Insert(fields),
+        });
+        match back.op {
+            PaxWalOp::Insert(f) => {
+                assert_eq!(f["a"].as_f64().unwrap(), -0.0);
+                assert_eq!(f["b"].as_f64().unwrap(), f64::MAX);
+                assert_eq!(f["c"].as_f64().unwrap(), -f64::MIN);
+                assert!(f["d"].as_f64().unwrap() > 0.0);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 未知 op tag → InvalidData（不是 UnexpectedEof）。
+    #[test]
+    fn bad_op_tag_invalid_data() {
+        let mut bytes = vec![];
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(b"t");
+        bytes.extend_from_slice(&0i64.to_le_bytes());
+        bytes.push(0x7F);
+        let err = PaxWalEntry::decode(&bytes).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("bad op"));
+    }
+
+    /// 未知值 tag → InvalidData "bad tag"（值域脏数据双路之二）。
+    #[test]
+    fn bad_value_tag_invalid_data() {
+        let mut bytes = vec![];
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(b"t");
+        bytes.extend_from_slice(&0i64.to_le_bytes());
+        bytes.push(OP_INSERT);
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // 1 字段
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // 名长 1
+        bytes.push(b'v');
+        bytes.push(0x99); // 未知值 tag
+        let err = PaxWalEntry::decode(&bytes).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("bad tag"));
+    }
+
+    /// Array 体非法 UTF-8 → InvalidData "json utf8"。
+    #[test]
+    fn array_body_invalid_utf8_err() {
+        let mut bytes = vec![];
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(b"t");
+        bytes.extend_from_slice(&0i64.to_le_bytes());
+        bytes.push(OP_INSERT);
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.push(b'v');
+        bytes.push(0x05); // TAG_ARRAY
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&[0xFF, 0xFE]); // 非 UTF-8
+        let err = PaxWalEntry::decode(&bytes).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("utf8"));
+    }
+
+    /// Array 体合法 UTF-8 但非法 JSON → InvalidData "json decode"。
+    #[test]
+    fn array_body_invalid_json_err() {
+        let mut bytes = vec![];
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(b"t");
+        bytes.extend_from_slice(&0i64.to_le_bytes());
+        bytes.push(OP_INSERT);
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.push(b'v');
+        bytes.push(0x05);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(b'x'); // 合法 UTF-8、非法 JSON
+        let err = PaxWalEntry::decode(&bytes).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("json"));
+    }
+
+    /// 截断边界矩阵：缺 op tag / 缺 key 尾字节 / 缺表名尾字节 各自 Err 不 panic。
+    #[test]
+    fn truncation_boundary_matrix_err() {
+        let full = PaxWalEntry {
+            table: "tb".into(),
+            key: 9,
+            op: PaxWalOp::Insert([("a".to_string(), serde_json::json!(1))]
+                .into_iter()
+                .collect()),
+        }
+        .encode();
+        // 结构头 = 2(tlen) + 2(table) + 8(key) + 1(op) = 13
+        assert!(full.len() > 13);
+        for cut in [1, 2, 9, 10, 12, 13, 14, full.len() - 1] {
+            let r = PaxWalEntry::decode(&full[..cut]);
+            if cut < full.len() {
+                assert!(r.is_err(), "cut={cut} 帧不完整应 Err");
+            }
+        }
+    }
+
+    /// STORAGE-009 回归锁：字段数 65536+ 编码钳到 u16::MAX，解码守恒 65535 不错位。
+    #[test]
+    fn field_count_beyond_u16_clamped() {
+        let fields: HashMap<String, serde_json::Value> = (0..65_536u32)
+            .map(|i| (format!("f{i}"), serde_json::json!(i)))
+            .collect();
+        let bytes = PaxWalEntry {
+            table: "wide".into(),
+            key: 1,
+            op: PaxWalOp::Insert(fields),
+        }
+        .encode();
+        let back = PaxWalEntry::decode(&bytes).expect("钳制后帧应可解码");
+        match back.op {
+            PaxWalOp::Insert(f) => assert_eq!(f.len(), 65_535, "钳到 u16::MAX"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 空名与空串值：零长变长段不 panic 且往返守恒。
+    #[test]
+    fn empty_name_and_empty_string_value() {
+        let e = PaxWalEntry {
+            table: "t".into(),
+            key: 3,
+            op: PaxWalOp::Insert([
+                (String::new(), serde_json::json!("")),
+                ("x".to_string(), serde_json::json!("")),
+            ]
+            .into_iter()
+            .collect()),
+        };
+        let back = roundtrip(e);
+        match back.op {
+            PaxWalOp::Insert(f) => {
+                assert_eq!(f.len(), 2);
+                assert_eq!(f[""], serde_json::json!(""));
+                assert_eq!(f["x"], serde_json::json!(""));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 }

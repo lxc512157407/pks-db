@@ -259,3 +259,107 @@ impl Default for ZSetView {
         Self::new()
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod zset_view_tests {
+    use super::*;
+
+    #[test]
+    fn zset_zero_empty() {
+        let z: ZSet<i32> = ZSet::zero();
+        assert!(z.is_zero());
+        assert!(z.is_empty());
+    }
+
+    #[test]
+    fn zset_from_iter() {
+        let z = ZSet::from_iter(vec![1, 2, 3]);
+        assert_eq!(z.len(), 3);
+        assert!(z.weight(&1) > 0);
+    }
+
+    #[test]
+    fn zset_singleton() {
+        let z = ZSet::singleton(42);
+        assert_eq!(z.weight(&42), 1);
+    }
+
+    #[test]
+    fn zset_add_weight_accumulates() {
+        let mut z = ZSet::zero();
+        z.add_weight(1, 5);
+        assert_eq!(z.weight(&1), 5);
+        z.add_weight(1, -3);
+        assert_eq!(z.weight(&1), 2);
+    }
+
+    #[test]
+    fn zset_add_weight_removes_zero() {
+        let mut z = ZSet::zero();
+        z.add_weight(1, 1);
+        assert!(z.len() == 1);
+        z.add_weight(1, -1);
+        assert!(z.is_zero());
+    }
+
+    #[test]
+    fn zset_neg() {
+        let z = ZSet::from_iter(vec![1, 2]);
+        let neg = z.neg();
+        assert_eq!(neg.weight(&1), -1);
+    }
+
+    #[test]
+    fn zset_sub() {
+        let a = ZSet::from_iter(vec![1, 2]);
+        let b = ZSet::singleton(1);
+        let diff = a.sub(&b);
+        assert_eq!(diff.weight(&1), 0);
+        assert_eq!(diff.weight(&2), 1);
+    }
+
+    #[test]
+    fn zset_positive_keys() {
+        let mut z = ZSet::zero();
+        z.add_weight(1, 1);
+        z.add_weight(2, -1);
+        z.add_weight(3, 2);
+        let pos = z.positive_keys();
+        assert!(pos.contains(&&1));
+        assert!(pos.contains(&&3));
+    }
+
+    #[test]
+    fn zset_integrate_equals_add() {
+        let base = ZSet::from_iter(vec![1, 2]);
+        let delta = ZSet::singleton(3);
+        let integrated = base.integrate(&delta);
+        assert_eq!(integrated.len(), 3);
+    }
+
+    #[test]
+    fn zset_view_new_empty() {
+        let view = ZSetView::new();
+        assert_eq!(view.cardinality("t"), 0);
+    }
+
+    #[test]
+    fn zset_view_apply_change_insert_delete() {
+        let mut view = ZSetView::new();
+        view.apply_change("t", b"k1", crate::observe::ChangeOp::Insert);
+        assert!(view.contains("t", b"k1"));
+        view.apply_change("t", b"k1", crate::observe::ChangeOp::Delete);
+        assert!(!view.contains("t", b"k1"));
+    }
+
+    #[test]
+    fn zset_view_snapshot() {
+        let mut view = ZSetView::new();
+        view.apply_change("t", b"k1", crate::observe::ChangeOp::Insert);
+        let snap = view.snapshot("t");
+        assert!(!snap.is_zero());
+    }
+}

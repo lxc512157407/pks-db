@@ -242,3 +242,127 @@ mod tests {
         assert_eq!(codes[0].len(), 4);
     }
 }
+
+// ============================================================================
+// plan41.1 §3.2 P2：量化往返属性测试（proptest）
+//
+// 属性面（标量量化数学契约，模块头注释承诺"误差 (max-min)/256 以内"）：
+// 1. 训练集内向量 encode→decode 往返误差有界（range/255 截断误差 + f32 容差）
+// 2. 编码形状守恒：code 长度 == dim，值域 [0,255]
+// 3. encode_batch 与逐条 encode 逐字节一致
+// 4. 常量维度（range=0）decode 恒返回该常量
+// 5. 未训练 codec 拒绝一切操作（L29 契约）
+// 6. max_error 与 scales 反推一致（0.5/scale）
+// ============================================================================
+#[cfg(test)]
+mod sq_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// 有界 f32 策略：有限值、量级适中（避开 NaN/Inf 污染 min/max 统计）
+    fn vec_strategy(dim: usize) -> impl Strategy<Value = Vec<f32>> {
+        proptest::collection::vec(-1000.0f32..1000.0, dim)
+    }
+
+    /// dim + 训练集（≥2 条保证 min/max 大概率不重合；常量维度由属性 4 单独覆盖）
+    fn dim_and_train() -> impl Strategy<Value = (usize, Vec<Vec<f32>>)> {
+        (1usize..=32).prop_flat_map(|dim| {
+            let train = proptest::collection::vec(vec_strategy(dim), 2..16);
+            (Just(dim), train)
+        })
+    }
+
+    /// 训练一个 codec 并返回它
+    fn trained_codec(dim: usize, train: &[Vec<f32>]) -> SqCodec {
+        let mut codec = SqCodec::new(SqConfig::new(dim, DistanceMetric::L2));
+        codec.train(train);
+        codec
+    }
+
+    proptest! {
+        /// 属性 1：训练集内向量往返误差有界。
+        /// encode 截断到整数 code 误差 < 1 级，decode 反映射放大 range/255，
+        /// 加 f32 乘除累积容差。
+        #[test]
+        fn prop_sq_roundtrip_error_bounded((dim, train) in dim_and_train()) {
+            let codec = trained_codec(dim, &train);
+            prop_assert!(codec.is_trained());
+
+            for v in &train {
+                let code = codec.encode(v).unwrap();
+                let decoded = codec.decode(&code).unwrap();
+                for i in 0..dim {
+                    let range = codec.maxs[i] - codec.mins[i];
+                    // 训练集向量每维必在 [min,max] 内（min/max 即由它们统计）
+                    let bound = range / 255.0 + 1e-3 * range.max(1.0);
+                    let err = (v[i] - decoded[i]).abs();
+                    prop_assert!(err <= bound,
+                        "dim={dim} i={i} v={} decoded={} err={err} bound={bound}",
+                        v[i], decoded[i]);
+                }
+            }
+        }
+
+        /// 属性 2：编码形状守恒——code 长度 == dim 且值域 [0,255]
+        #[test]
+        fn prop_sq_code_shape((dim, train) in dim_and_train()) {
+            let codec = trained_codec(dim, &train);
+            for v in &train {
+                let code = codec.encode(v).unwrap();
+                prop_assert_eq!(code.len(), dim);
+                for &c in &code {
+                    prop_assert!(c <= 255);
+                }
+            }
+        }
+
+        /// 属性 3：encode_batch 与逐条 encode 逐字节一致
+        #[test]
+        fn prop_sq_batch_consistent((dim, train) in dim_and_train()) {
+            let codec = trained_codec(dim, &train);
+            let batch = codec.encode_batch(&train).unwrap();
+            prop_assert_eq!(batch.len(), train.len());
+            for (v, c) in train.iter().zip(batch.iter()) {
+                prop_assert_eq!(c, &codec.encode(v).unwrap());
+            }
+        }
+
+        /// 属性 5：未训练 codec 拒绝 encode/decode（L29：返回 Err 不 panic）
+        #[test]
+        fn prop_sq_untrained_rejects(dim in 1usize..=32) {
+            let codec = SqCodec::new(SqConfig::new(dim, DistanceMetric::L2));
+            prop_assert!(!codec.is_trained());
+            prop_assert!(codec.encode(&vec![0.0; dim]).is_err());
+            prop_assert!(codec.decode(&vec![0u8; dim]).is_err());
+        }
+
+        /// 属性 6：max_error[i] == 0.5/scales[i]（scales=0 的常量维度映射 0.0）
+        #[test]
+        fn prop_sq_max_error_matches_scales((dim, train) in dim_and_train()) {
+            let codec = trained_codec(dim, &train);
+            let errs = codec.max_error();
+            prop_assert_eq!(errs.len(), dim);
+            for i in 0..dim {
+                let expected = if codec.scales[i] > 0.0 { 0.5 / codec.scales[i] } else { 0.0 };
+                prop_assert!((errs[i] - expected).abs() < 1e-4,
+                    "max_error[{}]={} expected={expected}", i, errs[i]);
+            }
+        }
+    }
+
+    /// 属性 4：常量维度（max==min → scale=0）——encode 落中值 127、decode 恒回常量
+    #[test]
+    fn prop_sq_constant_dimension_roundtrip() {
+        proptest!(|(dim in 1usize..=16, val in -100.0f32..100.0, n in 2usize..8)| {
+            let train: Vec<Vec<f32>> = vec![vec![val; dim]; n];
+            let mut codec = SqCodec::new(SqConfig::new(dim, DistanceMetric::L2));
+            codec.train(&train);
+            let code = codec.encode(&vec![val; dim]).unwrap();
+            let decoded = codec.decode(&code).unwrap();
+            for (&c, &d) in code.iter().zip(decoded.iter()) {
+                proptest::prop_assert_eq!(c, 127, "常量维度映射中值");
+                proptest::prop_assert!((d - val).abs() < 1e-5, "decode 恒回常量");
+            }
+        });
+    }
+}

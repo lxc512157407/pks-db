@@ -286,3 +286,69 @@ fn write_insert_header(buf: &mut Vec<u8>, input: &BatchInsertInput) {
         buf.extend_from_slice(col_bytes);
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod executor_threshold_tests {
+    use super::*;
+    use crate::gpu::types::{ColumnFilterInput, FilterOp, FilterValue};
+    use std::sync::atomic::Ordering;
+
+    /// 阈值路由：count < threshold → CPU
+    #[test]
+    fn batch_distance_threshold_cpu_route() {
+        let router = GpuExecutorRouter::new();
+        let query = vec![1.0f32; 128];
+        let data = vec![0.0f32; 128 * 10]; // 10 vectors < 默认阈值 1000
+        let result = router.batch_distance_with_threshold(&query, &data, 128);
+        assert_eq!(result.len(), 10);
+    }
+
+    /// 阈值路由：count >= threshold → GPU（如果可用）或 CPU 回退
+    #[test]
+    fn batch_distance_threshold_gpu_route() {
+        let router = GpuExecutorRouter::new();
+        // 临时调低阈值强制 GPU 路径（如果有 GPU）
+        let old = GPU_DISTANCE_THRESHOLD.load(Ordering::Relaxed);
+        GPU_DISTANCE_THRESHOLD.store(1, Ordering::Relaxed);
+        let query = vec![1.0f32; 64];
+        let data = vec![0.0f32; 64 * 10];
+        let result = router.batch_distance_with_threshold(&query, &data, 64);
+        assert_eq!(result.len(), 10);
+        GPU_DISTANCE_THRESHOLD.store(old, Ordering::Relaxed);
+    }
+
+    /// scan_filter_with_threshold：小数据量走 CPU（estimated_bytes < byte_threshold）
+    #[test]
+    fn scan_filter_small_rows_cpu() {
+        let router = GpuExecutorRouter::new();
+        let cols = vec![ColumnFilterInput {
+            column: "age".into(),
+            values: vec![10.0, 20.0, 40.0, 50.0],
+            op: FilterOp::Gt(FilterValue::Float(30.0)),
+            str_values: None,
+        }];
+        // 4 行 × 1 列 × 8 byte = 32 byte < 默认 40KB
+        let result = router.scan_filter_with_threshold(&cols, 4);
+        assert_eq!(result.count, 2, "40/50 > 30");
+        assert_eq!(result.row_indices, vec![2, 3]);
+    }
+
+    /// scan_filter_with_threshold：大数据量走 GPU（estimated_bytes >= byte_threshold）
+    #[test]
+    fn scan_filter_large_rows_gpu() {
+        let router = GpuExecutorRouter::new();
+        let values: Vec<f64> = (0..10000).map(|i| i as f64).collect();
+        let cols = vec![ColumnFilterInput {
+            column: "id".into(),
+            values,
+            op: FilterOp::Eq(FilterValue::Float(42.0)),
+            str_values: None,
+        }];
+        // 10000 行 × 1 列 × 8 byte = 80KB > 40KB
+        let result = router.scan_filter_with_threshold(&cols, 10000);
+        assert_eq!(result.count, 1);
+        assert_eq!(result.row_indices, vec![42]);
+    }
+}

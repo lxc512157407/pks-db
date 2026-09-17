@@ -222,3 +222,87 @@ impl GpuContext {
         Ok(all_distances)
     }
 }
+
+// ────────────────── 覆盖测试（真设备 panic → skip）──────────────────
+
+#[cfg(test)]
+mod distance_gpu_tests {
+    use super::*;
+
+    /// L2 距离：query=[1,0,0] 与 data=[1,0,0]/[0,1,0]/[0,0,1] → 0/√2/√2
+    #[test]
+    fn batch_distance_l2_basic() {
+        let ctx = match GpuContext::new() {
+            Ok(c) => c,
+            Err(_) => return, // skip on no GPU
+        };
+        let query = vec![1.0, 0.0, 0.0];
+        let data = vec![
+            1.0, 0.0, 0.0, // 距离 0
+            0.0, 1.0, 0.0, // 距离 √2
+            0.0, 0.0, 1.0, // 距离 √2
+        ];
+        let result = ctx.batch_distance_l2(&query, &data, 3).expect("GPU L2");
+        assert!((result[0] - 0.0).abs() < 0.001);
+        assert!((result[1] - 2.0f32.sqrt()).abs() < 0.001);
+        assert!((result[2] - 2.0f32.sqrt()).abs() < 0.001);
+    }
+
+    /// dim=0 → Err
+    #[test]
+    fn l2_rejects_zero_dim() {
+        let ctx = match GpuContext::new() {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let err = ctx.batch_distance_l2(&[1.0], &[], 0).expect_err("dim=0 must error");
+        assert!(err.contains("dim must be > 0"));
+    }
+
+    /// query.len() < dim → Err（🟠-18.147 防护）
+    #[test]
+    fn l2_rejects_query_shorter_than_dim() {
+        let ctx = match GpuContext::new() {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let err = ctx.batch_distance_l2(&[1.0, 2.0], &[], 4).expect_err("query too short");
+        assert!(err.contains("query length 2 < dim 4"));
+    }
+
+    /// 余弦距离：query=[1,0] 与 data=[1,0]/[0,1] → 0/1
+    #[test]
+    fn cosine_basic() {
+        let ctx = match GpuContext::new() {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let query = vec![1.0, 0.0];
+        let data = vec![
+            1.0, 0.0, // 完全相同 → cos=1 → 距离 0
+            0.0, 1.0, // 正交 → cos=0 → 距离 1
+        ];
+        let result = ctx.batch_distance_cosine(&query, &data, 2).expect("GPU cosine");
+        assert!((result[0] - 0.0).abs() < 0.001);
+        assert!((result[1] - 1.0).abs() < 0.001);
+    }
+
+    /// 分块计算：100 vectors 逐块 30 → 4 chunks → 与整体一致
+    #[test]
+    fn chunked_matches_non_chunked() {
+        let ctx = match GpuContext::new() {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let dim = 16;
+        let count = 100;
+        let query = vec![0.5f32; dim];
+        let data: Vec<f32> = (0..count).flat_map(|_| (0..dim).map(|j| (j as f32) * 0.1)).collect();
+        let single = ctx.batch_distance_l2(&query, &data, dim).expect("single");
+        let chunked = ctx.batch_distance_l2_chunked(&query, &data, dim, 30).expect("chunked");
+        assert_eq!(single.len(), chunked.len());
+        for (a, b) in single.iter().zip(chunked.iter()) {
+            assert!((a - b).abs() < 0.001, "chunk {} vs single {}", a, b);
+        }
+    }
+}

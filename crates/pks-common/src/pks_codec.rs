@@ -47,3 +47,75 @@ pub fn deserialize_from_cursor<T: DeserializeOwned>(bytes: &[u8]) -> PksResult<(
     let consumed = bytes.len() - rest.len();
     Ok((value, consumed))
 }
+
+// ────────────────── 覆盖测试（原零测试模块）──────────────────
+
+#[cfg(test)]
+mod pks_codec_tests {
+    use super::*;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, Serialize, Deserialize, PartialEq)]
+    struct Point {
+        x: i32,
+        y: i32,
+        tag: String,
+    }
+
+    /// serialize/deserialize 往返
+    #[test]
+    fn roundtrip_struct() {
+        let p = Point { x: -7, y: 1024, tag: "锚点".into() };
+        let bytes = serialize(&p).expect("serialize");
+        let back: Point = deserialize(&bytes).expect("deserialize");
+        assert_eq!(back, p);
+    }
+
+    /// varint 紧凑性：小整数占 1 字节（i32=5 → varint 1B + 字符串）
+    #[test]
+    fn varint_compact_encoding() {
+        let bytes = serialize(&5u32).expect("serialize");
+        assert_eq!(bytes.len(), 1, "varint 小值单字节");
+        assert_eq!(deserialize::<u32>(&bytes).unwrap(), 5);
+    }
+
+    /// deserialize 坏字节报错（不上抛 panic）
+    #[test]
+    fn deserialize_garbage_errors() {
+        let result: PksResult<Point> = deserialize(&[0xFF, 0xFF, 0xFF]);
+        assert!(result.is_err(), "坏输入应 Err 而非 panic");
+    }
+
+    /// deserialize_from_cursor：单值 + 消费字节数
+    #[test]
+    fn cursor_single_value_consumed() {
+        let bytes = serialize(&300u32).unwrap();
+        let (v, consumed): (u32, usize) = deserialize_from_cursor(&bytes).unwrap();
+        assert_eq!(v, 300);
+        assert_eq!(consumed, bytes.len(), "单值全消费");
+    }
+
+    /// deserialize_from_cursor：流式连续读两值（saga journal 长度前缀场景）
+    #[test]
+    fn cursor_streams_two_values() {
+        let a = serialize(&7u16).unwrap();
+        let b = serialize(&"后续".to_string()).unwrap();
+        let mut buf = a.clone();
+        buf.extend_from_slice(&b);
+
+        let (v1, c1): (u16, usize) = deserialize_from_cursor(&buf).unwrap();
+        assert_eq!(v1, 7);
+        assert_eq!(c1, a.len());
+
+        let (v2, c2): (String, usize) = deserialize_from_cursor(&buf[c1..]).unwrap();
+        assert_eq!(v2, "后续");
+        assert_eq!(c1 + c2, buf.len(), "两值消费恰为总长");
+    }
+
+    /// 空输入 cursor 报错
+    #[test]
+    fn cursor_empty_input_errors() {
+        let r: PksResult<(u32, usize)> = deserialize_from_cursor(&[]);
+        assert!(r.is_err());
+    }
+}

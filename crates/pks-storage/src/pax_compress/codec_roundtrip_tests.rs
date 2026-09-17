@@ -89,4 +89,77 @@ mod compress_codec_tests {
             let _ = deserialize_column(&bytes[..bytes.len() - 1]);
         }
     }
+
+    // ─── 深靶补测（mutation 前置）：脏 tag/字节语义/变长边界 ───
+
+    /// 未知 tag → InvalidData（枚举外值域拒绝，不静默吞）。
+    #[test]
+    fn unknown_tag_invalid_data() {
+        let err = deserialize_column(&[0xFC]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("Unknown column value tag"));
+    }
+
+    /// Bool 解码非零字节 → true（0/1 域外容错口径）。
+    #[test]
+    fn bool_nonzero_byte_true() {
+        let back = deserialize_column(&[0x04, 0x07]).unwrap();
+        assert_eq!(back, vec![ColumnValue::Bool(true)]);
+        let back = deserialize_column(&[0x04, 0x00]).unwrap();
+        assert_eq!(back, vec![ColumnValue::Bool(false)]);
+    }
+
+    /// Str 体非法 UTF-8：lossy 转换不 panic（替换符），变长段长度守恒。
+    #[test]
+    fn lossy_utf8_str_no_panic() {
+        let bytes = [0x03, 0x02, 0x00, 0x00, 0x00, 0xFF, 0xFE];
+        let back = deserialize_column(&bytes).unwrap();
+        assert_eq!(back.len(), 1);
+        match &back[0] {
+            ColumnValue::Str(s) => assert_eq!(s.chars().count(), 2, "两字节各替换一符"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 变长段只有长度头、payload 全缺 → UnexpectedEof（长度声明越界）。
+    #[test]
+    fn varchar_len_without_payload_eof() {
+        let err = deserialize_column(&[0x03, 0x05, 0x00, 0x00, 0x00]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    /// 长度头本身不完整 → UnexpectedEof。
+    #[test]
+    fn varchar_len_header_truncated_eof() {
+        let err = deserialize_column(&[0x03, 0x01, 0x00]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    /// 空串/空 Bytes：零长 payload 合法。
+    #[test]
+    fn zero_len_varchar_ok() {
+        let back = deserialize_column(&[0x03, 0, 0, 0, 0, 0x11, 0, 0, 0, 0]).unwrap();
+        assert_eq!(back[0], ColumnValue::Str(String::new()));
+        assert_eq!(back[1], ColumnValue::Bytes(Vec::new()));
+    }
+
+    /// Point 值体半截（只 1 个 f64）→ UnexpectedEof（定长序列第二段越界）。
+    #[test]
+    fn point_second_coord_truncated_eof() {
+        let err = deserialize_column(&[0x18, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    /// serialize_column_values 助手（mod.rs）：&[ColumnValue] 直入字节域，
+    /// 单类型族往返逐值相等（与 serialize_column 同构验证）。
+    #[test]
+    fn serialize_column_values_helper_roundtrip() {
+        let vals: Vec<ColumnValue> = (0..50).map(|i| ColumnValue::I64(i * 7 - 3)).collect();
+        let bytes = crate::pax_compress::serialize_column_values(&vals);
+        let back = deserialize_column(&bytes).unwrap();
+        assert_eq!(back, vals);
+        // 空切片 → 空字节 → 空列
+        let bytes = crate::pax_compress::serialize_column_values(&[]);
+        assert!(deserialize_column(&bytes).unwrap().is_empty());
+    }
 }

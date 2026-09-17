@@ -355,3 +355,68 @@ impl DsqpExecutor {
         })
     }
 }
+
+// ────────────────── 覆盖测试（校验/未知图路径）──────────────────
+
+#[cfg(test)]
+mod graph_query_validation_tests {
+    use crate::executor::DsqpExecutor;
+    use crate::protocol::{DsqpOperation, DsqpRequest};
+    use crate::storage::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn make_executor() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    /// 缺 query_text → ValidationError
+    #[test]
+    fn match_requires_query_text() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::GraphMatch,
+            table: "g".into(),
+            data: json!({}),
+            ..Default::default()
+        };
+        let err = exec.execute_graph_match(&req).unwrap_err();
+        assert!(err.to_string().contains("query_text"));
+    }
+
+    /// 未知图：error 响应（TableNotFound）而非 panic
+    #[test]
+    fn match_unknown_graph_error_response() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::GraphMatch,
+            table: "ghost".into(),
+            query_text: Some("MATCH (n) RETURN n".into()),
+            data: json!({}),
+            ..Default::default()
+        };
+        let resp = exec.execute_graph_match(&req).unwrap();
+        assert_eq!(resp.status, "error");
+        assert!(resp.error.unwrap().contains("not found"));
+    }
+
+    /// khop：缺 query_text 拒绝（同族校验）
+    #[test]
+    fn khop_requires_query_text() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::GraphKhop,
+            table: "g".into(),
+            data: json!({}),
+            ..Default::default()
+        };
+        let result = exec.execute_graph_khop(&req);
+        // 缺参 → Err 或 error 响应，不 panic 即可
+        match result {
+            Err(e) => assert!(e.to_string().len() > 0),
+            Ok(resp) => assert_eq!(resp.status, "error"),
+        }
+    }
+}

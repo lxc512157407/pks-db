@@ -158,3 +158,64 @@ impl DsqpExecutor {
         }
     }
 }
+
+// ────────────────── 覆盖测试（BATCH12-🔴-8 / BUG-19-422 校验面）──────────────────
+
+#[cfg(test)]
+mod kg_ops_validation_tests {
+    use crate::executor::DsqpExecutor;
+    use crate::protocol::{DsqpOperation, DsqpRequest};
+    use crate::storage::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn make_executor() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    fn kg_req(table: &str, subject: Option<&str>, predicate: Option<&str>, object: Option<&str>) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::KgAddTriple,
+            table: table.to_string(),
+            subject: subject.map(|s| s.to_string()),
+            predicate: predicate.map(|s| s.to_string()),
+            object: object.map(|s| s.to_string()),
+            data: json!({}),
+            ..Default::default()
+        }
+    }
+
+    /// BUG-19-422：空表名拒绝
+    #[test]
+    fn empty_table_rejected() {
+        let exec = make_executor();
+        let err = exec.execute_kg_add_triple(&kg_req("", Some("s"), Some("p"), Some("o"))).unwrap_err();
+        assert!(err.to_string().contains("table"), "空表名：{err}");
+    }
+
+    /// 空 subject 拒绝（含空字符串）
+    #[test]
+    fn empty_subject_rejected() {
+        let exec = make_executor();
+        assert!(exec.execute_kg_add_triple(&kg_req("g", None, Some("p"), Some("o"))).is_err());
+        assert!(exec.execute_kg_add_triple(&kg_req("g", Some(""), Some("p"), Some("o"))).is_err(), "空字符串也拒");
+    }
+
+    /// 空 predicate 拒绝
+    #[test]
+    fn empty_predicate_rejected() {
+        let exec = make_executor();
+        assert!(exec.execute_kg_add_triple(&kg_req("g", Some("s"), None, Some("o"))).is_err());
+        assert!(exec.execute_kg_add_triple(&kg_req("g", Some("s"), Some(""), Some("o"))).is_err());
+    }
+
+    /// 空 object 拒绝
+    #[test]
+    fn empty_object_rejected() {
+        let exec = make_executor();
+        assert!(exec.execute_kg_add_triple(&kg_req("g", Some("s"), Some("p"), None)).is_err());
+        assert!(exec.execute_kg_add_triple(&kg_req("g", Some("s"), Some("p"), Some(""))).is_err());
+    }
+}

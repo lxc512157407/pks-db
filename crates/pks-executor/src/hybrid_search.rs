@@ -67,3 +67,46 @@ pub fn fuse_rrf(
 pub fn oversample_count(k: usize, oversample: usize) -> usize {
     k.saturating_mul(oversample)
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod hybrid_search_tests {
+    use super::*;
+
+    /// RRF 融合：双列表共有 id 得分高于单列表
+    #[test]
+    fn rrf_both_lists_rank_higher() {
+        let sparse = vec![(1u64, 0.9f32), (2, 0.8)];
+        let dense = vec![(2u64, 0.95f32), (3, 0.7)];
+        let out = fuse_rrf(&sparse, &dense, &HybridSearchParams::default());
+        assert!(!out.is_empty());
+        // id=2 出现在两列表 → 融合后应排第一
+        assert_eq!(out[0].id, 2, "双命中 id 应居首");
+        // 分数 = 1/(k+1) + 1/(k+1) > 单列表任意项
+        assert!(out[0].score > out[1].score);
+    }
+
+    /// RRF 空输入 → 空输出
+    #[test]
+    fn rrf_empty_inputs() {
+        let out = fuse_rrf(&[], &[], &HybridSearchParams::default());
+        assert!(out.is_empty());
+    }
+
+    /// top_k 截断
+    #[test]
+    fn rrf_top_k_truncates() {
+        let sparse: Vec<(u64, f32)> = (0..20).map(|i| (i, 1.0 - i as f32 * 0.01)).collect();
+        let out = fuse_rrf(&sparse, &[], &HybridSearchParams { top_k: 5, ..Default::default() });
+        assert_eq!(out.len(), 5);
+    }
+
+    /// oversample_count：乘积 + saturating
+    #[test]
+    fn oversample_count_mul() {
+        assert_eq!(oversample_count(10, 3), 30);
+        assert_eq!(oversample_count(0, 3), 0);
+        assert_eq!(oversample_count(usize::MAX, 2), usize::MAX, "饱和不溢出");
+    }
+}

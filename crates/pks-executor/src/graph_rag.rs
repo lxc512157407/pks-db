@@ -266,3 +266,50 @@ impl DsqpExecutor {
         })
     }
 }
+
+// ────────────────── 覆盖测试（校验路径）──────────────────
+
+#[cfg(test)]
+mod graph_rag_validation_tests {
+    use crate::executor::DsqpExecutor;
+    use crate::protocol::{DsqpOperation, DsqpRequest};
+    use crate::storage::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn make_executor() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    /// insert：缺 content/text 参数 → Err 或 error 响应，不 panic
+    #[test]
+    fn insert_missing_content_no_panic() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::GraphRagInsert,
+            table: "g".into(),
+            data: json!({}),
+            ..Default::default()
+        };
+        match exec.execute_graph_rag_insert(&req) {
+            Err(_) => {}
+            Ok(resp) => assert_eq!(resp.status, "error", "缺参应报错不静默"),
+        }
+    }
+
+    /// search：未知图 + 缺参 → error 响应/Err，不 panic
+    #[test]
+    fn search_unknown_graph_no_panic() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::GraphRagSearch,
+            table: "ghost".into(),
+            query_text: Some("test query".into()),
+            data: json!({}),
+            ..Default::default()
+        };
+        let _ = exec.execute_graph_rag_search(&req);
+    }
+}

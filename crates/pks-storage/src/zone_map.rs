@@ -111,3 +111,88 @@ impl ZoneMap {
         true
     }
 }
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod zone_map_tests {
+    use super::*;
+    use crate::columnar_store::ColumnValue;
+
+    fn i(v: i64) -> ColumnValue { ColumnValue::I64(v) }
+    fn f(v: f64) -> ColumnValue { ColumnValue::F64(v) }
+    fn s(v: &str) -> ColumnValue { ColumnValue::Str(v.into()) }
+    fn b(v: bool) -> ColumnValue { ColumnValue::Bool(v) }
+
+    fn int_map(lo: i64, hi: i64) -> ZoneMap {
+        ZoneMap { min: i(lo), max: i(hi), null_count: 0, distinct_count: 10 }
+    }
+
+    /// may_contain：闭区间边界含端点
+    #[test]
+    fn may_contain_int_closed_interval() {
+        let zm = int_map(10, 100);
+        assert!(zm.may_contain(&i(50)));
+        assert!(zm.may_contain(&i(10)), "下端点含");
+        assert!(zm.may_contain(&i(100)), "上端点含");
+        assert!(!zm.may_contain(&i(9)), "下界外剪枝");
+        assert!(!zm.may_contain(&i(101)), "上界外剪枝");
+    }
+
+    /// may_contain：null_count>0 且查询 null → true
+    #[test]
+    fn may_contain_null_when_zone_has_nulls() {
+        let zm = ZoneMap { min: i(10), max: i(100), null_count: 3, distinct_count: 10 };
+        assert!(zm.may_contain(&ColumnValue::Null));
+    }
+
+    /// may_contain：NaN 保守 true（BUG-13）
+    #[test]
+    fn may_contain_nan_conservative() {
+        let zm = ZoneMap { min: f(0.0), max: f(1.0), null_count: 0, distinct_count: 5 };
+        assert!(zm.may_contain(&f(f64::NAN)));
+    }
+
+    /// may_contain：浮点 epsilon 容差（0.1+0.2 vs 0.3）
+    #[test]
+    fn may_contain_float_epsilon() {
+        let zm = ZoneMap { min: f(0.1 + 0.2), max: f(1.0), null_count: 0, distinct_count: 5 };
+        assert!(zm.may_contain(&f(0.3)), "epsilon 容差防假阴性误剪");
+    }
+
+    /// may_contain：字符串字典序区间
+    #[test]
+    fn may_contain_string_lexicographic() {
+        let zm = ZoneMap { min: s("apple"), max: s("orange"), null_count: 0, distinct_count: 5 };
+        assert!(zm.may_contain(&s("banana")));
+        assert!(zm.may_contain(&s("apple")));
+        assert!(zm.may_contain(&s("azure")), "apple < azure < orange 字典序区间内");
+        assert!(!zm.may_contain(&s("pear")), "pear > orange 区间外");
+        assert!(!zm.may_contain(&s("ant")), "ant < apple 区间外");
+    }
+
+    /// may_contain：Bool 保守 true（跨家族不剪枝）
+    #[test]
+    fn may_contain_bool_conservative() {
+        let zm = ZoneMap { min: b(false), max: b(true), null_count: 0, distinct_count: 2 };
+        assert!(zm.may_contain(&b(true)));
+    }
+
+    /// overlaps_range：交集判定矩阵
+    #[test]
+    fn overlaps_range_matrix() {
+        let zm = int_map(10, 50);
+        assert!(zm.overlaps_range(&i(30), &i(70)), "右延相交");
+        assert!(zm.overlaps_range(&i(5), &i(20)), "左延相交");
+        assert!(zm.overlaps_range(&i(10), &i(50)), "完全包含");
+        assert!(!zm.overlaps_range(&i(60), &i(100)), "右侧不相交");
+        assert!(!zm.overlaps_range(&i(1), &i(5)), "左侧不相交");
+    }
+
+    /// overlaps_range：NaN 边界保守 true
+    #[test]
+    fn overlaps_range_nan_conservative() {
+        let zm = ZoneMap { min: f(0.0), max: f(10.0), null_count: 0, distinct_count: 5 };
+        assert!(zm.overlaps_range(&f(f64::NAN), &f(5.0)));
+    }
+}

@@ -123,3 +123,50 @@ impl DsqpExecutor {
         }
     }
 }
+
+// ────────────────── 覆盖测试（校验路径）──────────────────
+
+#[cfg(test)]
+mod vector_search_validation_tests {
+    use crate::executor::DsqpExecutor;
+    use crate::protocol::{DsqpOperation, DsqpRequest};
+    use crate::storage::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn make_executor() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    /// 缺 vector → ValidationError
+    #[test]
+    fn range_search_requires_vector() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::VectorRangeSearch,
+            table: "t".into(),
+            score_threshold: Some(0.5),
+            data: json!({}),
+            ..Default::default()
+        };
+        let err = exec.execute_vector_range_search(&req).unwrap_err();
+        assert!(err.to_string().contains("vector"), "{err}");
+    }
+
+    /// 缺 score_threshold → ValidationError
+    #[test]
+    fn range_search_requires_radius() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::VectorRangeSearch,
+            table: "t".into(),
+            vector: Some(vec![1.0, 0.0]),
+            data: json!({}),
+            ..Default::default()
+        };
+        let err = exec.execute_vector_range_search(&req).unwrap_err();
+        assert!(err.to_string().contains("score_threshold"), "{err}");
+    }
+}

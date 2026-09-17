@@ -54,3 +54,60 @@ impl Default for ConfigHolder {
         Self::new(PksConfig::default())
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod config_holder_tests {
+    use super::*;
+
+    /// new/load 基础往返：Arc 快照可读
+    #[test]
+    fn new_and_load() {
+        let h = ConfigHolder::new(PksConfig::default());
+        let _cfg = h.load(); // Arc<PksConfig>，读不 panic 即契约
+    }
+
+    /// store 原子替换：load 拿到新快照
+    #[test]
+    fn store_replaces_snapshot() {
+        let h = ConfigHolder::default();
+        h.store(PksConfig::default());
+        let _ = h.load();
+    }
+
+    /// clone 共享同一配置源（CR-2026-09-08）：h1 store 后 h2 立即可见
+    /// ——克隆若是独立 ArcSwap 则不互通（本测试锁死共享语义）
+    #[test]
+    fn clone_shares_hot_swap_source() {
+        let h1 = ConfigHolder::default();
+        let h2 = h1.clone();
+        let a1 = Arc::as_ptr(&h1.load()) as usize;
+        let a2 = Arc::as_ptr(&h2.load()) as usize;
+        assert_eq!(a1, a2, "clone 后未 store 前 load 同一快照");
+        // store 后两 holder 都能看到新快照
+        h1.store(PksConfig::default());
+        let b1 = Arc::as_ptr(&h1.load()) as usize;
+        let b2 = Arc::as_ptr(&h2.load()) as usize;
+        assert_eq!(b1, b2, "热切换经 clone 互通");
+        assert_ne!(a1, b1, "store 后快照指针应更换");
+    }
+
+    /// load 返回的 Arc 快照在 store 后仍稳定（旧快照不被回收/篡改）
+    #[test]
+    fn old_snapshot_stable_across_store() {
+        let h = ConfigHolder::default();
+        let old_snap = h.load();
+        let old_ptr = Arc::as_ptr(&old_snap) as usize;
+        h.store(PksConfig::default());
+        assert_eq!(Arc::as_ptr(&old_snap) as usize, old_ptr, "旧快照指针稳定");
+    }
+
+    /// Default = new(PksConfig::default())
+    #[test]
+    fn default_equivalent_to_new_default() {
+        let h = ConfigHolder::default();
+        let _ = h.load();
+    }
+}

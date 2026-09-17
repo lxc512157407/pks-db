@@ -354,3 +354,49 @@ impl DsqpExecutor {
         }
     }
 }
+
+// ────────────────── 覆盖测试（校验路径）──────────────────
+
+#[cfg(test)]
+mod agent_memory_validation_tests {
+    use crate::executor::DsqpExecutor;
+    use crate::protocol::{DsqpOperation, DsqpRequest};
+    use crate::storage::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn make_executor() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    /// remember 缺 content → ValidationError
+    #[test]
+    fn remember_requires_content() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::Remember,
+            table: String::new(),
+            data: json!({}),
+            ..Default::default()
+        };
+        let err = exec.execute_remember(&req).unwrap_err();
+        assert!(err.to_string().contains("content"), "{err}");
+    }
+
+    /// observe：无过滤条件注册成功并返回 subscription_id
+    #[test]
+    fn observe_returns_subscription() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::Observe,
+            table: "t".into(),
+            data: json!({}),
+            ..Default::default()
+        };
+        let resp = exec.execute_observe(&req).unwrap();
+        assert_eq!(resp.status, "success");
+        assert!(resp.data[0].contains_key("subscription_id"));
+    }
+}

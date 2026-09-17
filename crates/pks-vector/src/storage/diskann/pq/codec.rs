@@ -381,3 +381,133 @@ mod pq_codec_tests {
         assert_eq!(cos.encode(&v), ip.encode(&v), "归一化后 Cosine 编码 == IP 编码");
     }
 }
+
+// ============================================================================
+// plan41.1 §3.2 P2：PQ 编码属性测试（proptest）
+//
+// 属性面（PQ K-Means 量化契约）：
+// 1. encode 产出码长度 == num_subspaces，值域 [0, centroids_per_subspace)
+// 2. 自身编码的 asymmetric_distance 有限非负
+// 3. distance_table 与 direct asymmetric_distance 逐点一致
+// 4. 未训练/维度不足 → 空码/f32::MAX
+// 5. 非法码（≥ codebook）→ f32::MAX（B100 防御）
+// ============================================================================
+#[cfg(test)]
+mod pq_proptests {
+    use super::*;
+    use crate::storage::diskann::pq::config::PqConfig;
+    use pks_common::types::DistanceMetric;
+    use proptest::prelude::*;
+
+    fn pq_config_strategy() -> impl Strategy<Value = PqConfig> {
+        // dim 2^n (便于 sub_dim 整除)，num_subspaces 2~8，centroids 2~16
+        (1usize..=5) // dim exponent: 2^1=2 .. 2^5=32
+            .prop_flat_map(|exp| {
+                let dim = 1usize << exp;
+                let num_sub = (2usize..=8).prop_filter("sub_dim > 0", move |&n| dim % n == 0);
+                (Just(dim), num_sub)
+            })
+            .prop_map(|(dim, num_sub)| PqConfig::new(dim, num_sub, DistanceMetric::L2))
+    }
+
+    fn trained_codec(cfg: PqConfig, train_size: usize) -> PqCodec {
+        let mut codec = PqCodec::new(cfg);
+        let train: Vec<Vec<f32>> = (0..train_size)
+            .map(|i| (0..codec.config.dim).map(|j| ((i * 7 + j * 3) % 17) as f32).collect())
+            .collect();
+        codec.train(&train);
+        codec
+    }
+
+    proptest! {
+        /// 属性 1：编码形状守恒
+        #[test]
+        fn prop_pq_code_shape(cfg in pq_config_strategy(), train_size in 10usize..=50) {
+            let codec = trained_codec(cfg.clone(), train_size);
+            prop_assume!(codec.is_trained());
+            let v: Vec<f32> = (0..cfg.dim).map(|i| i as f32).collect();
+            let code = codec.encode(&v);
+            prop_assert_eq!(code.len(), cfg.num_subspaces);
+            for &c in &code {
+                prop_assert!((c as usize) < cfg.centroids_per_subspace);
+            }
+        }
+
+        /// 属性 2：自身编码的 asymmetric_distance 有限非负
+        #[test]
+        fn prop_pq_self_distance_nonnegative(cfg in pq_config_strategy(), train_size in 10usize..=50) {
+            let codec = trained_codec(cfg.clone(), train_size);
+            prop_assume!(codec.is_trained());
+            let v: Vec<f32> = (0..cfg.dim).map(|i| (i % 7) as f32).collect();
+            let code = codec.encode(&v);
+            if code.len() == cfg.num_subspaces {
+                let d = codec.asymmetric_distance(&v, &code);
+                prop_assert!(d.is_finite() && d >= 0.0);
+            }
+        }
+
+        /// 属性 3：查表法与直接法一致
+        #[test]
+        fn prop_pq_distance_table_consistent(cfg in pq_config_strategy(), train_size in 10usize..=50) {
+            let codec = trained_codec(cfg.clone(), train_size);
+            prop_assume!(codec.is_trained());
+            let q: Vec<f32> = (0..cfg.dim).map(|i| (i * 3 % 11) as f32).collect();
+            let v: Vec<f32> = (0..cfg.dim).map(|i| (i * 5 % 13) as f32).collect();
+            let code = codec.encode(&v);
+            if code.len() == cfg.num_subspaces {
+                let table = codec.distance_table(&q);
+                let via_table = PqCodec::distance_with_table(&table, &code);
+                let direct = codec.asymmetric_distance(&q, &code);
+                prop_assert!((via_table - direct).abs() < 1e-4);
+            }
+        }
+
+        /// 属性 4：未训练/维度不足防御
+        #[test]
+        fn prop_pq_guards(cfg in pq_config_strategy()) {
+            let mut codec = PqCodec::new(cfg.clone());
+            // 未训练
+            let v = vec![0.0; cfg.dim];
+            prop_assert!(codec.encode(&v).is_empty());
+            prop_assert_eq!(codec.asymmetric_distance(&v, &vec![0; cfg.num_subspaces]), f32::MAX);
+
+            // 训练空集
+            codec.train(&[]);
+            prop_assert!(!codec.is_trained());
+        }
+    }
+
+    /// 属性 5：codebook 损坏（截短）时越界码 → f32::MAX（B100 防御）
+    ///
+    /// kmeans 恒补齐 256 质心，正常路径 u8 码不可能越界——本属性模拟持久化损坏：
+    /// 手工截短某子空间 codebook 后，越界码必须被排除出近邻排序（MAX）而非静默 0 距离。
+    /// 另锁短码契约：只算部分距离、不 panic（与 pq_codec_tests 同口径）。
+    ///
+    /// exp ≥ 2 保证 dim ≥ 4：PqConfig::new 会把 num_subspaces clamp 到 dim，
+    /// dim < 4 时 4 个子空间会被截短，idx=2/3 的受检范围断言失效。
+    #[test]
+    fn prop_pq_illegal_code_returns_max() {
+        proptest!(|(exp in 2usize..=4, shrink_to in 1usize..200, idx in 0usize..4)| {
+            let dim = 1usize << exp;
+            let num_sub = 4;
+            let mut codec = PqCodec::new(PqConfig::new(dim, num_sub, DistanceMetric::L2));
+            let train: Vec<Vec<f32>> = (0..20)
+                .map(|i| (0..dim).map(|j| (i + j) as f32).collect())
+                .collect();
+            codec.train(&train);
+            proptest::prop_assert!(codec.is_trained());
+
+            if let Some(book) = codec.codebooks.get_mut(idx) {
+                book.truncate(shrink_to);
+            }
+            // 码值 == 截短后长度即越界（合法索引 0..shrink_to-1）
+            let mut code = vec![0u8; num_sub];
+            code[idx] = shrink_to as u8;
+            let d = codec.asymmetric_distance(&vec![0.0; dim], &code);
+            proptest::prop_assert_eq!(d, f32::MAX, "B100: 越界码必须返回 MAX 排除出近邻");
+
+            // 短码：部分距离语义，不 panic
+            let _ = codec.asymmetric_distance(&vec![0.0; dim], &[0u8]);
+        });
+    }
+}

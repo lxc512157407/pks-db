@@ -179,3 +179,91 @@ impl TurboQuantizer {
         original / compressed
     }
 }
+
+// ============================================================================
+// plan41.1 §3.2 P2：TurboQuant 量化属性测试（proptest）
+//
+// 属性面（3-bit 数据无关量化契约）：
+// 1. quantize 产出码全部落在 codebook 范围 [0, 8)（#100 生产端防御的属性化）
+// 2. norm 非负有限；零/近零向量 → 全零码 + 0 范数
+// 3. dequantize(quantize(v)) 长度守恒 == dim 且值有限（[Partial] 近似性不保范数）
+// 4. 非法码（≥ codebook len）dequantize 映射 0.0 不 panic（BugHunt-10）
+// 5. asymmetric_distance：维度匹配时有限非负；维度不匹配 → f32::MAX（B101）
+// ============================================================================
+#[cfg(test)]
+mod quantizer_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn vec_strategy(dim: usize) -> impl Strategy<Value = Vec<f32>> {
+        proptest::collection::vec(-10.0f32..10.0, dim)
+    }
+
+    fn dim_and_vec() -> impl Strategy<Value = (usize, Vec<f32>)> {
+        // 2 幂（Hadamard 严格正交）与非 2 幂（近似旋转）都覆盖
+        (1usize..=17).prop_flat_map(|dim| (Just(dim), vec_strategy(dim)))
+    }
+
+    proptest! {
+        /// 属性 1：合法向量量化码恒在 codebook 范围内
+        #[test]
+        fn prop_tq_codes_within_codebook((dim, v) in dim_and_vec()) {
+            let q = TurboQuantizer::new(dim);
+            let (codes, norm) = q.quantize(&v);
+            prop_assert_eq!(codes.len(), dim);
+            for &c in &codes {
+                prop_assert!((c as usize) < q.codebook.len(),
+                    "code {c} outside codebook len {}", q.codebook.len());
+            }
+            prop_assert!(norm.is_finite() && norm >= 0.0, "norm {norm}");
+        }
+
+        /// 属性 3：往返长度守恒 + 值有限（不保范数——[Partial] 近似性）
+        #[test]
+        fn prop_tq_roundtrip_shape_and_finiteness((dim, v) in dim_and_vec()) {
+            let q = TurboQuantizer::new(dim);
+            let (codes, norm) = q.quantize(&v);
+            let recon = q.dequantize(&codes, norm);
+            prop_assert_eq!(recon.len(), dim);
+            for &x in &recon {
+                prop_assert!(x.is_finite(), "reconstructed value {x}");
+            }
+        }
+
+        /// 属性 5：自身码距离有限非负；维度错配 → f32::MAX（B101）
+        #[test]
+        fn prop_tq_asymmetric_distance_bounded((dim, v) in dim_and_vec()) {
+            let q = TurboQuantizer::new(dim);
+            let (codes, norm) = q.quantize(&v);
+            let d = q.asymmetric_distance(&v, &codes, norm);
+            prop_assert!(d.is_finite() && d >= 0.0, "self distance {d}");
+
+            let mismatched = q.asymmetric_distance(&vec![0.0; dim + 1], &codes, norm);
+            prop_assert_eq!(mismatched, f32::MAX, "B101 dimension mismatch");
+        }
+    }
+
+    /// 属性 2：零向量/近零向量 → 全零码 + 0 范数（NaN/Inf 防御分支）
+    /// scale 上界取 1e-10/√16=2.5e-11：保证 norm=scale·√dim < 1e-10 阈值
+    #[test]
+    fn prop_tq_zero_vector_maps_to_zero_code() {
+        proptest!(|(dim in 1usize..=16, scale in 0f32..2e-11)| {
+            let q = TurboQuantizer::new(dim);
+            let (codes, norm) = q.quantize(&vec![scale; dim]);
+            proptest::prop_assert!(codes.iter().all(|&c| c == 0));
+            proptest::prop_assert_eq!(norm, 0.0);
+        });
+    }
+
+    /// 属性 4：非法码 dequantize 映射 0.0 不 panic（BugHunt-10 契约）
+    #[test]
+    fn prop_tq_illegal_code_maps_zero() {
+        proptest!(|(dim in 1usize..=8, bad in 8u8..=255)| {
+            let q = TurboQuantizer::new(dim);
+            let recon = q.dequantize(&vec![bad; dim], 1.0);
+            proptest::prop_assert!(recon.iter().all(|x| *x == 0.0));
+            // 非法码 → asymmetric_distance f32::MAX（B100）
+            proptest::prop_assert_eq!(q.asymmetric_distance(&vec![0.0; dim], &vec![bad; dim], 1.0), f32::MAX);
+        });
+    }
+}

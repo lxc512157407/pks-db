@@ -34,3 +34,31 @@ impl PksDb {
         self.table_handles.remove(table);
     }
 }
+
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod table_handles_tests {
+    use super::*;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+
+    fn make_entity(name: &str) -> EntityDef {
+        EntityDef {
+            table_name: name.into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn get_table_handle_missing_returns_none() {
+        let db = PksDb::open_memory().unwrap();
+        assert!(db.get_table_handle("nonexistent").is_none());
+    }
+}

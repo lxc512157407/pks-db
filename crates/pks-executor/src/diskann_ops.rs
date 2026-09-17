@@ -121,3 +121,48 @@ impl DsqpExecutor {
         index.build(&vectors);
     }
 }
+
+// ────────────────── 覆盖测试（校验路径）──────────────────
+
+#[cfg(test)]
+mod diskann_validation_tests {
+    use crate::executor::DsqpExecutor;
+    use crate::protocol::{DsqpOperation, DsqpRequest};
+    use crate::storage::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn make_executor() -> DsqpExecutor {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        DsqpExecutor::new(storage)
+    }
+
+    /// 空 vector → ValidationError
+    #[test]
+    fn empty_vector_rejected() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::DiskAnnSearch,
+            table: "t".into(),
+            data: json!({}),
+            ..Default::default()
+        };
+        let err = exec.execute_diskann_search(&req).unwrap_err();
+        assert!(err.to_string().contains("vector"), "{err}");
+    }
+
+    /// 有 vector 但无索引：不 panic（空结果或自动建）
+    #[test]
+    fn no_index_no_panic() {
+        let exec = make_executor();
+        let req = DsqpRequest {
+            operation: DsqpOperation::DiskAnnSearch,
+            table: "t".into(),
+            vector: Some(vec![0.1, 0.2, 0.3]),
+            data: json!({"dim": 3}),
+            ..Default::default()
+        };
+        let _ = exec.execute_diskann_search(&req);
+    }
+}

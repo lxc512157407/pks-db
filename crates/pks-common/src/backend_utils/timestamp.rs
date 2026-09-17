@@ -126,3 +126,56 @@ mod tests {
         assert_eq!(oracle.active_count(), 1);
     }
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// R6 补缺批（plan41-coverage-closure，2026-09-17）：commit 单调分配 /
+// 全清后 min_active=MAX / 🟠-3 原子登记锚 / 混合生命周期计数归零。
+// ═══════════════════════════════════════════════════════════════════════
+#[cfg(test)]
+mod timestamp_deep_tests {
+    use super::*;
+
+    #[test]
+    fn commit_ts_also_monotonic_and_distinct() {
+        let o = TimestampOracle::new();
+        let t1 = o.begin();
+        let t2 = o.begin();
+        let c1 = o.commit(t1);
+        let c2 = o.commit(t2);
+        assert!(c1 > t2, "commit_ts 在 begin 之后分配");
+        assert!(c2 > c1, "commit_ts 单调");
+        assert_eq!(o.active_count(), 0, "全部终态后活跃清零");
+    }
+
+    #[test]
+    fn min_active_ts_empty_is_max() {
+        let o = TimestampOracle::new();
+        assert_eq!(o.min_active_ts(), u64::MAX, "无活跃事务 = 全可回收（GC 语义）");
+        let ts = o.begin();
+        assert_eq!(o.min_active_ts(), ts);
+        o.rollback(ts);
+        assert_eq!(o.min_active_ts(), u64::MAX);
+    }
+
+    #[test]
+    fn begin_registers_atomically_visible_immediately() {
+        // 🟠-3 锚：begin 返回即 is_active（fetch_add+insert 同锁，无窗口）
+        let o = TimestampOracle::new();
+        let ts = o.begin();
+        assert!(o.is_active(ts), "begin 返回即登记（无 GC 误回收窗口）");
+        assert_eq!(o.min_active_ts(), ts);
+    }
+
+    #[test]
+    fn mixed_lifecycle_count_math() {
+        let o = TimestampOracle::new();
+        let a = o.begin();
+        let b = o.begin();
+        let c = o.begin();
+        o.commit(a);
+        o.rollback(b);
+        assert_eq!(o.active_count(), 1);
+        assert!(o.is_active(c));
+        assert!(!o.is_active(a) && !o.is_active(b));
+    }
+}
