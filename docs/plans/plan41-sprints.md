@@ -1851,3 +1851,114 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **§11.58 续（同夜）**：gpu +8 / datafusion +3 且修 1 源码缺陷，两 crate 回归绿。
 - gpu pipelined_distance.rs（+3，真 Vulkan 设备，98 全绿）：L2 数值 CPU 对拍（10 向量含零距离锚点）、多 chunk 双缓冲拼接（chunk=3×10 向量跨 4 chunk）、尾部不完整向量截断语义（data.len()%dim≠0 丢弃孤儿元素）。教训：pipelined_distance 测试在 `gpu` feature 门后，裸 `--lib` 0 tests——§11.56/§11.57 feature 门规律第四例。
 - datafusion migration_scheduler.rs（+3，132 全绿）：N-M/S 范围步进、weekday 周日=0 语义（含越界 7 拒绝）、五字段合取。**🔴 源码修复 1 处**：`match_field` 注释声称支持 `N-M/S` 步进但 range 分支实现缺失（"0-30/15" 解析为 range end "20/5" 报错）——补 split_once('/') 步进支持；反向范围 "50-10" 原静默空集（永不匹配的哑规则）改显式 Err。两处陷阱实录：chrono 老版本无 `Utc.with_ymd_and_hms`（改 ISO 串 parse）；断言消息里写 `{0,15,30}` 被 rust format 当占位符（invalid format string）——测试消息禁用裸花括号集合字面量。
+
+**§11.58 终（同夜续）**：auth +6 / engine +2，auth 回归绿、engine 受影响面收口绿。
+- auth column_security.rs（+6，13 全绿）：**plan38 S3 条件脱敏面此前零测试**（既有 7 测全是角色门语义）——MaskAction 三动作语义（Mask 占位/Partial 前缀保留/len==n 全掩码契约/非字符串）、row_matches 谓词矩阵（裸值 $eq/$ne/$in/数值与字典序比较/未知操作子保守拒绝/字段缺失 fail-open/多条件 AND）、filter_row 端到端（Remove 记审计/Mask 列在值变形/他表不越权/角色门优先于条件规则叠加 Partial）、is_empty 计入 conditional。教训：$gt 是严格大于且方向是 actual vs operand，写断言时三连算错方向与字符数（测试错实现对），数值/字符串比较断言必须代入验算。
+- engine builder.rs（+2，builder_state_tests 7/7 + engine_config_holder_tests 10/10 收口绿）：engine 显式标记与 lazy 开关、persistent 默认态与 memory 同构对照。ClusterMode 默认是 Coupled 非 Single（首版断言错）。**回归策略修正**：builder 纯测试新增零生产改动，315 测试全量回归跑 90 分钟（CPU 持续增长无卡死，但验证的是"没改过的东西"）——杀掉改跑受影响面（改动模块 + 相邻模块 + check 编译门）即收口。**误报排除**：engine_config.rs 912 行零内嵌测试系误报——tests/plan26_config_apply_tests.rs 8+ 集成测试覆盖 update_config/export/revert 全语义。
+
+### §11.58 上帝视角复盘补本 + topk 生产接线（2026-09-17）：五项全落地
+
+**复盘发现（实证核查自己此前的修复，不轻信提交时的说法）**：
+- 夜巡门修复只修了撞见的三例，系统性口径（逐 crate 对照 default=[]）写进台账但没执行——补查实锤还剩 5 处缺口；
+- wiring-guard 不守门的 feature 口径，修好的门可被人改回而无 CI 红——根因防线缺位；
+- topk k>256 仍静默错（shader `lid<pc.k` 每 WG 只写 256 槽，stride k 的 256..k-1 槽为未初始化显存）——修复时测试最大 k=10 根本没探到该区间；
+- f32 索引精度上限（n>2^24 时 `x as f32` 失真，A-62 既有决定）未挂账；
+- 自引入风险：bitset random_level 分布分位数断言（≤2 @ 2000 采样）理论翻车率 ~39%（P(≥3)=16⁻³，期望 0.49 次），且全局 SEED 被其他 insert 测试消耗使窗口漂移——8 连绿是运气偏好。
+
+**五项补本全落地**：
+
+1. **门补齐（tasks.json）**：新增 pks-vector（`--features vector-search`，957 测试/19min 慢档——原 L16 注释声称"已含"实际无门，wiring-guard"台账说有实际没有"同型实锤）、pks-gpu（`--features gpu`，90 测试，本机 Vulkan 专属）、pks-learned-index（默认面 190）、pks-auth（`--features crypto-gm`，158——auth lib 门此前完全缺席，仅 proptest 两门）、pks-engine-failpoints（`--features failpoints -- --test-threads=1`，fail::cfg 进程级注册表要求串行；engine 主门保持裸 threads=2 并注释分工）。L16 撒谎注释同步修正。
+2. **wiring-guard 硬断言**：六对 crate:feature 白名单（crypto-gm/sql-compat/pg-wire/vector-search/gpu/auth-crypto-gm）逐对断言门的 command 含 `--features <feat>`；engine-failpoints 门的 threads=1 口径单独断言；learned-index 门存在断言。**本地全绿验证后才提交**。新 feature 门控 crate 入场时必须同步扩白名单（注释写明）。
+3. **topk k≤256 硬化**：`GpuContext::topk` 对 k_clamped>256 显式 Err（错误信息含容量说明），测试锁 k=280 拒 + k=256 边界放行；fn doc 补 f32 索引 2^24 上限（A-62 既有决定，生产输入超限须分块）。
+4. **random_level 断言稳定化**：改为两个真正稳定的不变量——硬上限 16 + 2000 采样必含 0 层（P(全非0)=16⁻²⁰⁰⁰≈0）；分布分位数断言在全局种子漂移下不可靠的教训写进测试注释。
+5. **topk 生产接线（"接入"做完整）**：`public_api::topk_min_k`（GPU 可用 + n≥4096 阈值 → Some，否则 None 回退调用方 CPU 路径，k>256 的 Err 也归 None 回退）→ **svfusion::engine::merge_results 接线**：候选 ≥4096 且距离全有限时走 GPU 最小 k 选择替代全量排序（search() 仅 take(k)，语义等价；NaN/Inf 保持 CPU 路径——双调网络对非有限值序不定）。`allow(dead_code)` 移除，topk 正式在役。接线验证 2 测试：≥4096 候选 GPU 路径 vs 数学期望全等（数轴精确值域消歧义）、<4096 回退路径结构契约（导航采样非暴力扫，不锁精确 id——首个版本假设暴力扫被实测纠偏）。
+
+**回归**：gpu 99/99（+8 新测试）、auth crypto-gm 164/164、learned-index 189/189（+2 矛盾契约修正）、svfusion 接线 2/2、vector 全量后台回归中。
+
+**额外收获——walden 矛盾契约修正（+2 测试修复）**：learned-index 全量回归暴露 2 个失败——`494b8632` 断链复归的测试期望"不等长 train 硬拒"，但产品 `walden.rs` 是有意截断（`695f8c35` 专门修复，注释明说"Walden 契约：忽略孤儿数据不 panic"；walden 层先截断使 pla.rs 的 BATCH15 硬断言根本不可达）。测试名都叫 truncates_gracefully、断言体却写反——修断言对齐产品真实契约，189/189 全绿。
+
+### §11.53 三清偿轮（2026-09-17 深夜）：pg_catalog 目录面 + MTR 转换器/bool 口径 + DuckDB 全类目 + 覆盖率门复核
+
+> 承 §11.52c 挂账三项全部开工（用户拍板）。期间 pqxx 握手链六层排障实录见下。
+
+**① pg_catalog 目录面（sqlsmith 完整生成门达成）**：
+- 新增 `crates/pks-pgwire/src/pg_catalog.rs`（+3 单测，pgwire lib 50/50）：从 entity_graph（真表，`__` 前缀内部表过滤）+ PG 官方 OID 基础类型目录（bool=16…jsonb=3802，含 sqlsmith 断言四件套 internal/event_trigger/trigger/opaque）+ 静态算子/函数目录构建 8 张目录视图 RecordBatch（pg_type/pg_namespace/pg_class/pg_attribute/pg_operator/pg_proc/information_schema.tables/columns），**列序对齐 sqlsmith SELECT 位置语义**（pqxx 按位置取值）。
+- **网关架构**（插件优先：目录是 pgwire 协议面组成，非查询引擎能力）：`route_and_execute` 前置 `try_catalog_gateway`（is_catalog_query 粗筛 → 主句 FROM 表判定（rsplit 防子查询误拿）→ 快照整表直出）；`select version()`/`SHOW server_version_num` 直出；**SET/事务面**：SET 白名单（statement_timeout/client_min_messages/application_name/standard_conforming_strings/datestyle/intervalstyle——参数名按空白或 `=` 双分隔，pqxx 无空格形态 `SET k='v'` 实锤）；BEGIN/COMMIT/ROLLBACK 回框架 `Response::TransactionStart/End`（ReadyForQuery TxnStatus 'T'/'I' 自动推断）；**Parse 阶段同步放行**（PksQueryParser.parse_sql 对目录/会话命令返回空列集——扩展协议客户端 Parse 拒就到不了执行层）。
+- **pqxx 握手六层排障实录**（每层实证）：①`select version()` 缺→补；②SET 被拒→白名单；③`BEGIN` 被拒→事务面；④pg_type 列序错位（pqxx "Could not convert string to integer: 'bool'"）→列序重排；⑤internal 类型断言（schema.cc:59 assert）→补四件套；⑥`SET application_name='...'` 无空格 = 白名单失配→双分隔修。**终态：八阶段 Loading 全 done + Generating indexes done + 114 条生成查询真到达执行层**（错误分布=DataFusion 对随机 SQL 的正常拒绝面：别名解析/函数缺失/parse error——对打价值即能力测绘数据）。
+- e2e 断言升级：目录加载门（四阶段 done 字样）+ **生成执行门（ERROR 行 ≥5——零 ERROR 反而说明没在生成）**+ server 存活 TCP 探测。回归：pgwire lib 50/dml 4/matrix 8/psycopg 1/sqlsmith 1 全绿。
+- **matrix 回归处置（诚实链）**：BEGIN 协议兼容后 `txn_rollback_discards_writes` 暴露真缺口——ROLLBACK 不撤写（autocommit 内核）。不动断言，扩 skip 门（幻影行仍在→登记方言缺口，与 BEGIN 门同款模式）；`pgwire_dml_tests::unsupported_statements_still_rejected` 断言跟进 v1.2 契约（BEGIN/SET 接受，EXPLAIN/SHOW/search_path 仍拒——**产品行为有据变更**，非测试适配）。
+
+**② MySQL MTR 转换器落地**：新增 `scripts/mysql_mtr_to_slt.py` v1：MTR 指令剥离/`--error ER_xxx`→statement error/DELIMITER 块状态机/MySQL 方言 SKIP_LINE（SHOW 面/HANDLER/LOAD/XA/BINLOG/复制面/存储过程）/表选项尾剥（ENGINE=AUTO_INCREMENT=CHARSET…）。**实测出账：1543 源文件 → 1403 转换 / 103394 语句**（70 全 skip 如实丢弃；r/*.result 期望未消费=v1 边界，query 期望值对比缺失由 runner hash 降级路径兜）。三坑实录：MySQL `#` 注释当语句（+剥离）；**dst 目录未清旧产物残留**（改前 rm -rf）；**SLT 记录分隔=空行**（规范细节，缺了 runner 把整文件读成一条语句）。冒烟：alias/func_math/type_mysql_json 三文件 362 语句 227 ok/133 err（MySQL 方言语法，能力测绘账）。夜巡挂 `mysql_mtr_sweep` 冒烟档（5 代表文件防转换器腐化）。
+
+**③ bool 渲染三态分流（SLT_BOOL_STYLE）**：runner 的 bool 渲染（json_cell + arrow RecordBatch 双路径）接语料源分流——`01`（默认，SQLite pinned）/`tf`（PG regress）/`truefalse`（DuckDB）。同引擎真值三源期望口径不同是 mismatch 系统性根因之一。**验证**：boolean.slt tf 口径 mismatch 40→**5**（残余=pg_input_is_valid 等函数缺失类，能力账）；SQLite select1 默认口径 660 pass/**0 mismatch 零误伤**；slt_corpus_runner 12/12 绿。夜巡接线：pg_regress_sweep 带 tf、duckdb_sweep 带 truefalse。
+
+**④ DuckDB 全 73 类目夜覆盖**：轮换 B 批（31 类目 alter…overflow）+ C 批（32 类目 parallelism…vector_types 含 tpcds/tpch 大件）挂夜巡 slt_corpus 组（与 A 批现行 10 类合成全类目）；三 sweep 任务均 truefalse 口径。
+
+**⑤ 覆盖率门复核（③b，证据链完整，数字调整留用户拍板）**：
+- **回归检测半边=构造性死代码**：`scripts/.coverage-baseline` 空占位入库（5e46e200）→脚本 float('') ValueError→old=0→跳回归检测→存当前值→**GitHub runner 临时工作区，job 结束 baseline 即焚**→每次运行等价首跑。回归检测从未真实工作。
+- **98% 绝对门与现实脱节**：2026-06-19 --lib 口径实测整体 src/ **34.52%**（docs/reports/coverage-baseline-2026-06-19.md；含铁律 13 三次纠错记录）；此后无任何达成 98% 的证据沉淀。现口径（根包+集成测试+测试文件 regex 排除）下 98% 仍极不可能。
+- **口径错位**：coverage job 只测根包（cargo llvm-cov 无 --workspace），crates/* 的 plan41 资产不在分母。
+- **处置建议（未动脚本，待拍板）**：A=绝对门降至现实水位+baseline 提交入库或 artifact 缓存恢复（回归门复活）；B=降 advisory（continue-on-error: true+诚实标注）。
+
+**⑥ 附带修复**：F:/pks-smoke-target 陈旧 rlib LNK1120（pks-vector anon 符号，sql-full 组合）——换 target 目录绕开，根因=同事 vector WIP 期间增量缓存断裂；pgwire Unsupported 分支加 `PKS_PGWIRE_DEBUG` 诊断开关（零默认开销）。
+
+**净效果**：sqlsmith 从"连接面通"到"114 查询真对打"；MTR 第三语料（10.3 万语句）入库+转换器防腐化档；PG/双源语料布尔口径对齐（boolean mismatch -87%）；DuckDB 夜覆盖 10→73 类目；覆盖率门双死点证据链完整挂牌。
+
+### §11.59 符号级覆盖漏斗 + 密码学/位编码批量补测（2026-09-17 深夜续，用户点名提速）
+
+**方法论升级（效率瓶颈归因）**：前几轮"单文件小批+等编译"串行，净速 ~10 测/时。本轮改两招：
+①**符号级漏斗**（tmp_cover_funnel.py 已删，逻辑：零内嵌测试文件的 pub fn 提取 → 全仓测试内容子串匹配 → 覆盖率 <50% 排序）一次筛完全仓，替代逐文件人工核查——单文件"#test 计数"误报率高（ec.rs/gcm/self_learning/profile/cursor/aggregate_helpers 六件均被外部 tests 文件覆盖），漏斗直接输出真缺口清单。
+②**按 crate 批写批跑**：一次读 6 文件签名 → 批量写 → 每 crate 单次编译。
+
+**本轮 +20（三 crate 全绿）**：
+- **pks-crypto +16（719 全绿）**：
+  - `crypto_sm9_pairing_correctness_tests.rs`（+7，**重建丢失文件**——sign.rs 注释声称"sm9_pairing_correctness_tests 8/8"但文件不存在，注释撒谎实锤）：双线性 e(2P,Q)=e(P,2Q)=e(P,Q)² 与标量形式 e(kP,Q)=e(P,Q)^k、非退化 e(G1,G2)≠1、阶性质 g^n=1、gt_pow 往返、miller+final_exp 组合等价、miller 原始值非退化。**两处产品可见性修正**：miller_loop_r_ate pub(super)→pub + sm9/mod.rs 补两行 re-export（纯数学函数导出面扩展，无逻辑变更）。**测试设计教训**：G1 自配对 e(P,P) 通道退化触发 Fp::inv 零元素 panic——R-ate 配对自配对本就退化，锚点测试须避开退化输入。
+  - `field/sm2_solinas_tests.rs`（+4）：fused modmul 已知答案（0/1/(p-1)²≡1/(p-1)·2/p·x≡0）、sqr≡mul(a,a) 七边界、fast_reduce 宽值边界与融合路径一致性、交换律。
+  - `crypto_ec_jacobian_tests.rs`（+5）：仿射↔Jacobian 往返+单位元无仿射表示、J-double≡仿射 2G、mixed-add≡仿射 3G、小标量乘 0/1/5 一致+on-curve、固定基三实现等价（fixed_g/fixed_g_ct/参考）。**契约教训**：通用 Jacobian add 不处理 P==Q（调用方须走 double），违约测试已删。
+- **pks-bitcask +4（896 面）**：region/helpers.rs——pack/unrecord_ptr 48 位掩码往返+溢出截断、region_path 命名契约（`<base文件名>.r%06d.journal`，region 0=主文件，file_name=None 回退 pksdb）、discover_region_ids（主文件+编号解析+坏编号/异前缀/异后缀忽略——**前缀是 base 文件名含 .journal**，首版测试造错文件名）、parse_value_to_json 遗留 JSON 回退分支+短 payload+脏值 None。
+- **pks-vector +4（980 面）**：distance_simd——三度量×8 长度（1/3/4/5/7/8/16/33，尾部长度矩阵）SIMD vs 独立标量基准对拍、相同向量语义锚（L2=0/Cos=0/IP=-|x|²）、零向量余弦有限值（除零保护）、mod 层截断语义锁。
+
+**环境坑实录**：①被杀测试进程锁 test exe → linker LNK1104，Get-Process 停 pks_vector* 即解；②Windows 路径断言禁字符串比较（`\` vs `/`），用 file_name() 提取；③Path::new("/tmp").file_name() 是 Some("tmp") 非 None，根路径 `/` 才触发 pksdb 回退分支。
+
+### §11.54 覆盖率门重定案（2026-09-17 深夜）：98% 幻门拆解 + 业界对标混合方案落地
+
+> 承 §11.53 ⑤挂账，用户授权按业界实况定案。在线核验一手来源（环境网络已恢复）。
+
+**业界对标实况（全部一手核验，2026-09-17）**：
+| 项目 | 水位 | 门禁性质 | 来源 |
+|---|---|---|---|
+| PostgreSQL | 后端 80.9% 行覆盖（550,808 行中 445,579 命中；executor 91.1%/parser 90.5%） | **纯信息展示**，LCOV 报告无任何合并阻断 | coverage.postgresql.org 实测 |
+| SQLite | 100% branch + MC/DC（TH3，240 万测试实例） | **工程标准+发布前人工 checklist**（文档明言"not automated: keep a human in the loop"）；日常提交=开发者自跑 veryquick | sqlite.org/testing.html |
+| CockroachDB | — | PR 触发但 **`continue-on-error: true`**，产物只进 Reviewable 评审视图 | code-cover-gen.yml 实测 |
+| TiDB | range 65–90（展示参考） | codecov **全 informational**：`project: off`/`patch: off`/`github_checks: false`，threshold 0.2 被注释从未启用 | .codecov.yml 实测 |
+| ClickHouse | — | 覆盖率数据库用于**挑选改动行测试**（test selection），报告非门禁 | CI 文档 |
+
+**定案结论**：没有任何数据库用绝对行覆盖阈值阻断合并；业界的"门"=功能测试套件（SLT/MTR/roachtest）+漂移检测（codecov project threshold）。SQLite 的 100% 是二十年工程标准+人工发布清单，不是 CI 数字。
+
+**本仓落地（混合 A 机制+B 姿态=TiDB 同款）**：
+1. **绝对门 98%→50%**（ci.yml coverage job）：防塌方底线非质量目标；50 保首跑必绿（真实水位无实测——2026-06 --lib 口径 34.52% 已过时但方向性参考；集成测试会大幅拉高），台账挂账首次 CI 采集后按实数校准回 60-70；
+2. **回归半边复活**：baseline 从"写完即焚"改 **actions/cache 持久化**（`cache/restore` restore-keys 前缀取最新→对比→`cache/save` run_id 新键滚动覆盖）；
+3. **脚本 ratchet 修复**（check-coverage-regression.py）：旧逻辑仅 old==0 首跑保存=基线永久冻结；新语义**通过即滚动更新，失败不更新（棘轮不下移）**；
+4. **五态行为验证**：首跑存基线 75.50/同值过/超阈 -1.3% 拒且棘轮保持/-0.5% 阈内过且棘轮下移 75.00/破 50 底线拒——全对。
+5. 姿态声明写入 job 注释：覆盖率门=防回归信号，非质量承诺；真质量门=SLT mismatch=0 + 测试套件。
+
+**净效果**：覆盖率门从"双死点幻门（绝对门永不过+回归半边永不工作）"变为"50 底线+1% 漂移棘轮"的真实防线，与 TiDB/RisingWave codecov 形态同级。
+
+### §11.55 覆盖率门终定案（2026-09-17 深夜）：采集根因修复 + 门面真相 + 60 标定制
+
+> 承 §11.54，用户质疑"50 是不是太低了"→ 追查数据来源时连环挖出三层真相，全部实证。
+
+**真相一：coverage 采集在 CI 上从未成功过**。gh 实测最近 CI run（35044941447）：coverage job 挂在 **Collect coverage (JSON)** 步骤，98% 检查步骤状态=**skipped**——检查从未执行过判断。根因（日志实锤）：`.cargo/config.toml` 的 Windows target-dir（`D:/pks-cache/pks-db/target`）泄漏进 Linux runner，cargo-llvm-cov 拼进 `LD_LIBRARY_PATH`，路径含 `:`（LD_LIBRARY_PATH 分隔符）→ `failed to join paths from $LD_LIBRARY_PATH` exit 101。**修复**：coverage job 加 `env: CARGO_TARGET_DIR: /home/runner/coverage-target`（env 级优先于 config target-dir）。
+
+**真相二：根包 src/ 经 plan34 拆分后只剩 398 行门面**。本地 llvm-cov --lib 实测（F:/pks-cov-target）：根包 src/ 仅 **4 文件 398 行**（lib.rs 53 行门面/i18n 33 行/ffi/cli），行覆盖 33/398=**8.3%**——旧 coverage job 测的是这 398 行门面，98% 门对着 8.3% 的分母，**从头到尾测错了对象**（真实产品码全在 crates/*）。
+
+**真相三：真实水位只能由 CI 首跑标定**。workspace 实测因同事任务挤压内存（free 2.2GB 触发纪律⑦停手）未跑成；CI 侧采集修复后下次 push 即出真数。
+
+**最终定案（ci.yml coverage job 三改）**：
+1. **范围**：根包门面 → `--workspace --exclude pks-db-fuzz --lib`（真实产品码，内嵌单测口径与 §11.46 各 crate 台账同源）；
+2. **底线**：50 → **60**（workspace lib 面；业界锚点 PG 80.9%/TiDB 展示区间 65-90 下沿；**首跑低于 60 则校准到 实数-5**——一次性标定信号非噪声，此后回归检测才是真防线）；
+3. **机制**（承 §11.54）：baseline cache 持久化 + 脚本 ratchet（通过即滚动更新/失败不下移），五态行为验证已绿。
+
+**业界对标（一手核验，来源留 §11.54）**：PG 80.9% 纯展示 / SQLite 100% MC/DC=人工发布清单 / CRDB continue-on-error / TiDB 全 informational——无一家用绝对行覆盖阻断；真门=功能测试套件。
+
+**净效果**：覆盖率体系从"测错对象+采集即崩+检查 skipped+基线即焚"四重死态，修复为"真实口径（workspace）+可产出（采集根因修复）+有牙（漂移棘轮）+有底线（60 标定制）"。待下次 push CI 首跑出真数后按 §11.54 挂账校准。
