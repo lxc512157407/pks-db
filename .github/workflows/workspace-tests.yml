@@ -40,6 +40,7 @@ jobs:
       matrix:
         crate:
           - pks-common        # 531 测试，秒级
+          - pks-learned-index # ~190 默认面（tiny_model/PLA/HIRE）
           - pks-auth          # 137 默认面（crypto-gm 面 158 归 slow-crates）
           - pks-protocol      # 118
           - pks-hooks         # 17
@@ -125,6 +126,7 @@ jobs:
           cargo test -p pks-crypto --lib --no-run --features crypto-gm
           cargo test -p pks-vector --lib --no-run --features vector-search
           cargo test -p pks-pgwire --lib --no-run --features pg-wire
+          cargo test -p pks-gpu --lib --no-run --features gpu
 
   # ── pgwire 三生态驱动 E2E（PR 档）──
   # psycopg（python3 + pip psycopg[binary]，runner 原生）真跑；

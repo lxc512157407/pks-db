@@ -13,11 +13,17 @@
   "groups": [
     {
       "name": "module_tests",
-      "_comment": "Round 2: module tests。2026-09-17 审计扩面：此前仅 engine/executor/graph 三 crate 在夜巡，pks-bitcask/storage/common/mcp/datafusion/protocol 等近几轮 +2000 测试的 crate 全在防线外（§11.46 的 22-crate 5780 测试是手工一次性复测）——本轮把 CI 缺口 1（crates/* lib 测试不在任何自动防线）在夜巡侧补齐；CI 侧 workspace-tests job 挂账（runner 时长预算另议）。注意 pks-vector/pks-datafusion 慢 I/O 大户（900+ 测试 1370s/1200s 级）与 pks-bitcask（884 测试 815s）已含，勿再重复跑同 crate。",
+      "_comment": "Round 2: module tests。2026-09-17 审计扩面：此前仅 engine/executor/graph 三 crate 在夜巡，pks-bitcask/storage/common/mcp/datafusion/protocol 等近几轮 +2000 测试的 crate 全在防线外（§11.46 的 22-crate 5780 测试是手工一次性复测）——本轮把 CI 缺口 1（crates/* lib 测试不在任何自动防线）在夜巡侧补齐；CI 侧 workspace-tests job 挂账（runner 时长预算另议）。注意 pks-vector（957 测试/19min）与 pks-bitcask（884/815s）为慢档已含——§11.58 修正：pks-vector 此前注释声称已含但实际无门（wiring-guard 抓的\"台账说有实际没有\"同型），本轮补真门（必须带 vector-search feature，裸 --lib 为 0 测试）。",
       "tasks": [
         {
+          "label": "pks-auth",
+          "_comment": "§11.58 补缺门：auth lib 门此前完全不在夜巡（仅 proptest 两门）。crypto-gm 面 158 测试（默认面 137）。",
+          "command": "cargo test --lib -p pks-auth --features crypto-gm -- --test-threads=2"
+        },
+        {
           "label": "pks-engine",
-          "command": "cargo test --lib -p pks-engine -- --test-threads=2"
+          "command": "cargo test --lib -p pks-engine -- --test-threads=2",
+          "_comment": "默认面 356 测试。failpoints 面（~52）需 --test-threads=1（fail::cfg 进程级注册表），由 failpoints 组的 pks-engine-failpoints 门单独覆盖。"
         },
         {
           "label": "pks-executor",
@@ -80,6 +86,21 @@
           "label": "mcp_sse_network",
           "_comment": "SSE 旁路 + 真实 TCP 服务器层 E2E（plan41 §11.49）：SSE 分流在 serve_http 连接层，in-process 打不到。缺参 400/幽灵任务流自然关闭/认证门 401。--test-threads=1（真网络端口竞态）。",
           "command": "cargo test --test mcp_sse_network_tests -- --test-threads=1"
+        },
+        {
+          "label": "pks-vector",
+          "_comment": "§11.58 补缺门：vector 全部测试在 vector-search feature 后（裸 --lib=0 测试），957 测试/19min 慢档。原 L16 注释声称已含但无实门。",
+          "command": "cargo test --lib -p pks-vector --features vector-search -- --test-threads=2"
+        },
+        {
+          "label": "pks-gpu",
+          "_comment": "§11.58 补缺门：gpu 面 90 测试在 gpu feature 后；需本机 Vulkan（CI runner 无 GPU，夜巡是唯一可跑点）。",
+          "command": "cargo test --lib -p pks-gpu --features gpu -- --test-threads=2"
+        },
+        {
+          "label": "pks-learned-index",
+          "_comment": "§11.58 补缺门：默认面 190 测试（tiny_model/PLA 等无 feature 门）。",
+          "command": "cargo test --lib -p pks-learned-index -- --test-threads=2"
         }
       ]
     },
@@ -235,6 +256,11 @@
           "label": "chaos_nemesis",
           "command": "$env:NEMESIS_ROUNDS='2'; $env:NEMESIS_LOAD_SECS='30'; cargo test --features sql-full,nemesis-faults --test chaos_nemesis_tests -- --test-threads=1 --ignored --nocapture; Remove-Item Env:NEMESIS_ROUNDS; Remove-Item Env:NEMESIS_LOAD_SECS",
           "_comment": "plan41 第37轮 宽度1：混沌 nemesis v1（负载+故障+守恒律三合一，对标 TiPocket/Jepsen 单机最小版）。故障面=pax 检查点双腿注入（pax_block_write 全量/pax_delta_write 增量，nemesis-faults feature 转发）；守恒律违例/flush 恢复失败=非零退出。约 2 分钟"
+        },
+        {
+          "label": "pks-engine-failpoints",
+          "_comment": "§11.58 补缺门：engine failpoints 面 ~52 测试，fail::cfg 进程级注册表要求 threads=1。",
+          "command": "cargo test --lib -p pks-engine --features failpoints -- --test-threads=1"
         }
       ]
     },
@@ -437,12 +463,22 @@
           }
         },
         {
-          "label": "tpch_perf_gate",
-          "command": "python scripts/check-tpch-perf-regression.py benches/reports/tpch_report.md --update-baseline"
-        },
-        {
           "label": "tpch_diff",
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,sql-full --bench diff_engine -- --nocapture; Remove-Item Env:CARGO_TARGET_DIR"
+        }
+      ]
+    },
+    {
+      "name": "tpch_gate",
+      "_comment": "FIX 2026-09-17: perf gate 从 tpch 组拆出独立组。原因：mutants 抢 CPU 时 22 项均匀慢 2~8 倍，gate 全量假阳性刷红台账（2026-09-17 夜实锤）；skip_if_process 是组级门，混在 tpch 组里会连坐跳过 tpch_sf05/tpch_diff 两个真任务。mutants 进程名实测口径：cargo-mutants（Get-Process 通配符匹配 ProcessName，无 .exe 后缀）。",
+      "gate": {
+        "skip_if_process": "cargo-mutants*",
+        "process_skip_message": "perf gate skipped: cargo-mutants running, CPU contention would fake-fail all 22 checks"
+      },
+      "tasks": [
+        {
+          "label": "tpch_perf_gate",
+          "command": "python scripts/check-tpch-perf-regression.py benches/reports/tpch_report.md --update-baseline"
         }
       ]
     },
@@ -541,7 +577,7 @@
         },
         {
           "label": "pg_regress_sweep",
-          "command": "SLT_CORPUS_DIR=corpus/pg-regress-slt SLT_FILES=\"int2.slt,int4.slt,int8.slt,boolean.slt,float4.slt,float8.slt,numeric.slt,char.slt,text.slt,varchar.slt,date.slt,time.slt,timestamp.slt,interval.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
+          "command": "SLT_CORPUS_DIR=corpus/pg-regress-slt SLT_BOOL_STYLE=tf SLT_FILES=\"int2.slt,int4.slt,int8.slt,boolean.slt,float4.slt,float8.slt,numeric.slt,char.slt,text.slt,varchar.slt,date.slt,time.slt,timestamp.slt,interval.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
           "report": {
             "kind": "census",
             "artifact": "target/slt-ledger/slt-ledger-latest.json"
@@ -549,7 +585,34 @@
         },
         {
           "label": "duckdb_sweep",
-          "command": "SLT_CORPUS_DIR=../pks-corpus/external/duckdb-slt SLT_FILES=\"select,join,aggregate,types,cast,cte,index,insert,limit,window\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
+          "command": "SLT_CORPUS_DIR=../pks-corpus/external/duckdb-slt SLT_BOOL_STYLE=truefalse SLT_FILES=\"select,join,aggregate,types,cast,cte,index,insert,limit,window\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "duckdb_sweep_b",
+          "_comment": "DuckDB 轮换 B 批（plan41 §11.53，2026-09-17）：31 类目（alter…overflow），与 A/C 批合成全 73 类目夜覆盖。truefalse 口径（DuckDB pinned 布尔渲染）。",
+          "command": "SLT_CORPUS_DIR=../pks-corpus/external/duckdb-slt SLT_BOOL_STYLE=truefalse SLT_FILES=\"alter,aoc24,append,attach,binder,catalog,collate,conjunction,connect,constraints,copy,copy_database,create,delete,detailed_profiler,error,explain,export,extensions,filter,function,generated_columns,json,keywords,logging,merge,optimizer,order,ordinality,outofcore,overflow\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "duckdb_sweep_c",
+          "_comment": "DuckDB 轮换 C 批：32 类目（parallelism…vector_types，含 tpcds/tpch 大件）。truefalse 口径。",
+          "command": "SLT_CORPUS_DIR=../pks-corpus/external/duckdb-slt SLT_BOOL_STYLE=truefalse SLT_FILES=\"parallelism,parser,peg_parser,pg_catalog,pivot,pragma,prepared,progress_bar,projection,returning,sample,secrets,setops,settings,show_select,storage,storage_version,subquery,table_function,timezone,topn,tpcds,tpch,transactions,trigger,udf_function,update,upsert,vacuum,variables,variant,vector_types\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "mysql_mtr_sweep",
+          "_comment": "MySQL MTR 语料冒烟档（plan41 #13，2026-09-17 转换器落地）：1403 文件/103394 语句转换入 corpus/mysql-mtr-slt（v1 边界：r/*.result 期望未消费，语句级 ok/error 面）。夜巡抽 5 代表文件冒烟防转换器腐化；全量 sweep 挂账待 mismatch 清偿机制。",
+          "command": "SLT_CORPUS_DIR=corpus/mysql-mtr-slt SLT_FILES=\"alias.slt,func_math.slt,type_mysql_json.slt,strings.slt,select.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
           "report": {
             "kind": "census",
             "artifact": "target/slt-ledger/slt-ledger-latest.json"

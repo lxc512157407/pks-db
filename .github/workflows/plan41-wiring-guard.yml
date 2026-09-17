@@ -54,6 +54,16 @@ jobs:
             || { echo "::error::tasks.json sqlsmith 任务不是真执行形态（须跑 sqlsmith_e2e_tests，禁回退 --dry-run）"; fail=1; }
           grep -q '"label": "isolation_matrix_v2"' benches/tasks.json \
             || { echo "::error::tasks.json 缺 isolation_matrix_v2 夜巡任务（plan41 #12）"; fail=1; }
+          grep -q '"label": "duckdb_sweep_b"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 duckdb_sweep_b（DuckDB 轮换 B 批 31 类目，§11.53）"; fail=1; }
+          grep -q '"label": "duckdb_sweep_c"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 duckdb_sweep_c（DuckDB 轮换 C 批 32 类目，§11.53）"; fail=1; }
+          grep -q '"label": "mysql_mtr_sweep"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 mysql_mtr_sweep（MySQL MTR 语料冒烟档，防转换器腐化，§11.53）"; fail=1; }
+          grep -q 'SLT_BOOL_STYLE=tf' benches/tasks.json \
+            || { echo "::error::tasks.json pg_regress_sweep 缺 SLT_BOOL_STYLE=tf（PG pinned 布尔口径，§11.53）"; fail=1; }
+          grep -q 'SLT_BOOL_STYLE=truefalse' benches/tasks.json \
+            || { echo "::error::tasks.json duckdb_sweep 缺 SLT_BOOL_STYLE=truefalse（DuckDB pinned 布尔口径，§11.53）"; fail=1; }
           grep -q '"label": "query_metamorphic"' benches/tasks.json \
             || { echo "::error::tasks.json 缺 query_metamorphic 夜巡任务（plan41 #10 蜕变族）"; fail=1; }
           # ── SLT 门禁语义（夜巡须与 CI slt-corpus-gate 同门）──
@@ -87,6 +97,16 @@ jobs:
             grep -Eq "^\s+- (crate: )?$c( |$)" .github/workflows/workspace-tests.yml \
               || { echo "::error::workspace-tests.yml 矩阵缺 $c（夜巡 module_tests 有、CI 矩阵无——两防线漂移）"; fail=1; }
           done
+          # ── feature 门空转防护（§11.55-58 四例同型：default=[] crate 的门
+          #    缺 feature = 0 测试空转，绿但没测任何东西）──
+          #    白名单口径：测试主体在 feature 后的 crate，门必须带足 feature；
+          #    新增 feature 门控 crate 时须同步扩此白名单。
+          for pair in "pks-crypto:crypto-gm" "pks-sql-compat:sql-compat" "pks-pgwire:pg-wire" "pks-vector:vector-search" "pks-gpu:gpu" "pks-auth:crypto-gm"; do
+            crate="${pair%%:*}"; feat="${pair##*:}"
+            grep -q -- "-p $crate --features $feat" benches/tasks.json               || { echo "::error::tasks.json 的 $crate 门缺 --features $feat（裸门=0 测试空转，§11.55-56 同型）"; fail=1; }
+          done
+          grep -q -- '-p pks-engine --features failpoints -- --test-threads=1' benches/tasks.json             || { echo "::error::tasks.json 缺 pks-engine-failpoints 门（threads=1：fail::cfg 进程级注册表）"; fail=1; }
+          grep -q -- '-p pks-learned-index' benches/tasks.json             || { echo "::error::tasks.json 缺 pks-learned-index 夜巡门"; fail=1; }
           # ── fuzz 矩阵完整（磁盘 target 必须进 CI 矩阵）──
           for t in $(ls fuzz/fuzz_targets/*.rs | xargs -n1 basename | sed 's/\.rs$//'); do
             grep -q "^\s*- $t$" .github/workflows/fuzz.yml \
