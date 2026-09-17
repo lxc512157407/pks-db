@@ -2263,3 +2263,14 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **graph_store/persist.rs（+8）**：save/load 往返（标签/rowid 映射/墓碑不复活/dirty 复位）/坏 magic+坏版本拒载/超额声明容量校验（BATCH4-🟠-11 防篡改锚）/截断文件拒载/嵌套父目录自建/serialize-deserialize 内存往返/垃圾输入拒。教训：①pks-graph dev-deps 无 tempfile——std::env::temp_dir+pid+计数器替代，不为此引新依赖；②GraphStore 无 derive(Debug)——unwrap_err 编译不过，用 match 判定；③自构造夹具的边数先数清（2 边删 1 存活 1，首版按 3-1=2 臆断）。
 
 **回归**：pks-graph lib **360/360 全绿**（336→360）。产品修复累计 2 项（谓词倒排残留 + 无边 WHERE 忽略）。
+
+### §11.76 批 19：crypto 域首攻四件（2026-09-18 凌晨夜档续三）
+
+> pks-crypto 49 零测文件（矩阵扫描口径；proptest 属性面已覆盖 sm3/sm4-gcm 的不变式）。选 4 个底座高价值件 +38。
+
+- **sm3/hash.rs（+6）**：GB/T 32905-2016 标准向量（"abc"/空串 hex 锚）/批量与标量等价（17 条含 AVX2 ≥8 触发+尾部标量回退）/smart 路由 CPU 路径等价/padding 边界族 10 长度（55/56/63/64/65 单双块切换）/流式多段 update==一次性。
+- **big_int/u256.rs（+12）**：加/减 mod 2^256 回绕/大小序高位字优先/环自洽 (a+b)≡a-(p-b)（mod p）/mul_wide KAT（(2^64-1)²=2^128-2^65+1 逐字断言）/sqr_wide==自乘/乘法分配律（Goldilocks 模数）/字节-hex-u32 三路往返/rotl32 回绕/S2.15 zeroize 私钥清零语义。
+- **ec.rs（+8）**：SM2 曲线群律——生成元满足曲线方程（y²=x³+ax+b mod p）/无穷远点单位元律 4 形态/**n·G=O 群阶正确性**/标量乘分配律 (k1+k2)G=k1G+k2G/**四种标量乘实现一致**（affine/ct/8bit 表/8bit 线性——S14.2 RCB 回退后的一致性锚）/65 字节未压缩往返+坏前缀坏长度拒/select 无分支选择。
+- **field/fp.rs（+12）**：Fp 域公理（加减回绕/乘法 KAT 999999999² mod p 核算/逆元双边律/分配律）+ Fp2 扩域（逆元实 1 虚 0/共轭/mul_by_i）。**教训**：Fp2 扩张约定 u²=−2（SM9 特定）非复数 u²=−1——首版共轭范数按 a²+b² 断言翻车，实测 41=9+32 实锤 **a²+2b²**；写扩域断言前先读扩张定义注释。
+
+**回归**：pks-crypto lib（crypto-gm 门）**757/757 全绿**（731→757）。
