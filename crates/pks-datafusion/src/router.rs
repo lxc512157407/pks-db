@@ -109,8 +109,12 @@ pub fn mask_conn_str(conn_str: &str) -> String {
             return format!("{}{}{}", scheme, userinfo, host_part);
         }
     }
-    // 无 @（异常格式），原样返回
-    conn_str.to_string()
+    // 无 @：ODBC DSN（odbc://dsn-only）等无 userinfo 形态。保守整段掩码——
+    // 分号式凭证串（odbc://dsn;uid=sa;pwd=x）同样无 @，原样返回会把明文凭证
+    // 泄进日志/panic。与 foreign_provider 的降级遮蔽版语义对齐：Debug 掩码
+    // 宁多掩不漏掩，且两实现不得因 feature 组合不同而输出分歧
+    // （conn_without_at_sign 曾因此呈现"假 flaky"）。
+    format!("{scheme}***")
 }
 
 impl PksSqlRouter {
@@ -1111,9 +1115,12 @@ mod cost_routing_tests {
         // DuckDB COPY TO 默认写 header（write_header_default.test pinned：a,1,2,NULL
         // 4 行——header a 作为数据行 + 1, 2 + NULL 空行）
         assert_eq!(out.len(), 4, "expected 4 rows (header a + 1, 2 + NULL)");
+        // 列名对齐 DuckDB 无 header 自动命名：column0（0 基，read_csv_table_fn.rs
+        // 命名规则注释——arrow infer 旧 1 基 column_1 已改）。JSON 值序列化：
+        // 字符串带引号，NULL → null。
         assert_eq!(
             out.iter()
-                .map(|r| r.get("column_1").map(|v| v.to_string()).unwrap_or_default())
+                .map(|r| r.get("column0").map(|v| v.to_string()).unwrap_or_default())
                 .collect::<Vec<_>>(),
             vec!["\"a\"", "\"1\"", "\"2\"", "null"],
             "read should return 4 rows: a, 1, 2, null (header as data)"
@@ -1649,9 +1656,11 @@ mod foreign_table_routing_tests {
             .register_mem_external_table("ext_data", make_mem_table(), true)
             .expect("register_mem");
 
-        // 查询已本地化外部表 → 应走 DSQP 路径（查 PKS 本地数据）
+        // 查询已本地化外部表 → 应走 DSQP 路径（查 PKS 本地数据）。
+        // 裸列投影：`*` 通配自 2026-09-15 契约变更（proj_has_nonsimple_expr）起
+        // 判复杂交 DataFusion——本测试验证 localized 路由决策，非投影形态。
         let result = router
-            .execute("SELECT * FROM ext_data WHERE id = 1")
+            .execute("SELECT id, val FROM ext_data WHERE id = 1")
             .await
             .unwrap();
         match result {
@@ -1688,9 +1697,10 @@ mod foreign_table_routing_tests {
 
         let router = PksSqlRouter::new(db);
 
-        // 查询纯本地表 → DSQP（简单查询 + PK 等值）
+        // 查询纯本地表 → DSQP（简单查询 + PK 等值）。
+        // 裸列投影：`*` 通配自 2026-09-15 契约变更起判复杂交 DataFusion。
         let result = router
-            .execute("SELECT * FROM local_tbl WHERE id = 42")
+            .execute("SELECT id FROM local_tbl WHERE id = 42")
             .await
             .unwrap();
         match result {
