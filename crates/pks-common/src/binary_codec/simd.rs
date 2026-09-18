@@ -72,9 +72,13 @@ pub(crate) unsafe fn decode_batch_f64_simd(bytes: &[u8], results: &mut Vec<f64>)
 
             // 逆编码掩码：MSB=1 的 lane 仅翻转符号位（原正数），
             // MSB=0 的 lane 翻转所有位（原负数）
-            // mask = !sign | 0x8000000000000000，其中 sign = arith_shift(chunk, 63)
+            // mask = !sign | 0x8000000000000000，其中 sign = chunk < 0 的全 1 掩码。
+            // sign 掩码用 VPCMPGTQ（0 > chunk）构造——纯 AVX2 指令；
+            // 不可用 _mm256_srai_epi64：那是 AVX-512VL intrinsic（VPSRAQ），
+            // AVX2 检测通过但无 AVX-512 的 CPU 上执行即 SIGILL（CI runner 实锤）。
+            // 语义等价：srai(chunk,63) 负数→全 1 / 非负→全 0 == cmpgt(0,chunk)。
             let all_ones = _mm256_set1_epi64x(!0u64 as i64);
-            let sign = _mm256_srai_epi64(chunk, 63);
+            let sign = _mm256_cmpgt_epi64(_mm256_setzero_si256(), chunk);
             let not_sign = _mm256_xor_si256(sign, all_ones);
             let sign_bit = _mm256_set1_epi64x(0x8000000000000000u64 as i64);
             let mask = _mm256_or_si256(not_sign, sign_bit);
@@ -121,7 +125,7 @@ mod tests {
 
     /// AVX2 不可用时跳过（测试机护栏，与 safe wrapper 的运行时检测同口径）
     fn avx2_available() -> bool {
-        std::arch::is_x86_feature_detected!("avx2")
+        is_x86_feature_detected!("avx2")
     }
 
     /// 镜像 encode_i64_ordered（encoding.rs）：XOR 符号位做有序编码
