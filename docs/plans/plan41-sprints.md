@@ -2341,18 +2341,19 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **工程坑（§722 三重坑两次复现+一变体，配方定型）**：①机器级 `CARGO_TARGET_DIR=D:\pks-cache` 被 scratch 继承→变异产物写进**共享 target**，per-mutant "Fresh"（陈旧产物）假 missed/假 caught 全部失真，且污染同事构建面——处置=杀跑+`cargo clean -p pks-storage` 清共享 target（级联 13.5GiB 下游产物，同事侧下次构建需重编，共担成本披露）；②env 删除后仓库 `.cargo/config.toml` 的 `build.target-dir` 仍生效（优先级 env>config——须 env **显式覆盖**而非 `-u` 删除）；③被杀 mutants 的 scratch 专用 target 残留最后一个已编译变异→下一轮 baseline "Fresh" 假失败（§11.42 同款）——**每次杀跑后必须 `cargo clean -p <crate>` 专用 target**。**定型配方：专用 CARGO_TARGET_DIR env 显式覆盖 + 串行 + 每次杀跑后 clean -p + baseline 失败先疑陈旧产物**。
 - **环境注记**：本批全程与同机并行会话共存（llvm-cov/mutants/miri/多 crate lib test 长期在跑，无空窗）——模块级回归与 mutation 跑批在内存门控（free ≥30GB 恒定）下窄口共存，未复现 fork/内存事故。
 
-#### §11.80 续（2026-09-18 上午档）：+21 测，行覆盖 78.47%→**81.38%**（破 80 线；四轮续档 +42 测：backend API 10 / pax_io_column 守卫 12 / normalize 2 / zstd·rotate 端到端 9 / write 慢路径 5 / scan facade 4；backend_impl 61.4%→70.4%、pax_io_column 57%→71.4%、pax_table_write 75.4%→77.9%、scan 54.2%→58.6%、helpers 73.4%→84.1%）
+#### §11.80 续（2026-09-18 上午档）：+21 测，行覆盖 78.47%→**81.82%**（破 80 线；五轮续档 +43 测：backend API 10 / pax_io_column 守卫 12 / normalize 2 / zstd·rotate 端到端 9 / write 慢路径 5 / scan facade 4 / mod 表面 1 回归锁；backend_impl 61.4%→70.4%、mod.rs 54.5%→70.3%、pax_table_write 75.4%→77.9%、scan 54.2%→58.6%、helpers 73.4%→84.1%）
 
 - **pax_io_column 守卫/分支批（+12）**：MAX_COL_DATA 直读/跳列双守卫 / LZ4 raw_size 超界 / ZSTD 尺寸失配 / 跳列 v4 frame_len 非法 / **v4 fixed 各 PHYS 臂**（I32/U32/U64/Date/Time/Timestamp/Bool 经真实写路径生成帧切片回读——手搓帧必错位）/ **字典帧低 NDV 往返** / 变长 Bytes 臂 / 跳列压缩臂 / **legacy 臂逐值跳过** / Lz4·Zstd 列帧直读 / **F32 legacy Debug 字符串化契约**（v4 无此变体，write_cv_to_vec "暂用" 兼容语义）。**布局坑：v3 块帧前有 4B CRC**（two_phase 记得跳，guards 首版忘了——hexdump 探针破案）。
 - **两阶段 Zstd 对偶探针（+1）**：I8+Zstd → COMP_TAG_ZSTD(5) enqueue+execute 双臂（与 Lz4 探针对偶）。
 - **backend_impl 生产 API 面（+6）**：trait 层 `open()`（open_path 的孪生三路恢复）/ drop_table 物理删除（.pax+schema json 同删+NotFound 幂等）/ update_atomic $inc / table_has_field / scan_columns 列直出（行数守恒）/ scan_columns_pruned 带提示（**交空保守放行契约钉死**：热区行块 zone map 缺失必须放整块——"漏扫才是错"，权威过滤在 FilterExec）。
 - **encoding/codec 截断守卫矩阵（+4）**：全编码（Rle/Delta/BitPack/Dictionary/Fsst/Raw）逐级截断 decode 不 panic + 未知 tag 拒绝 + Fsst 亏本回退标签改写。**🔴 伴随产品修复：delta 极端 i64 列溢出 panic**（choose_encoding 与 encode_delta 裸减法，debug-assertions 构建必炸）——模 2^64 差值与 i8 低 8 位 delta 模加端到端自洽，双处改 wrapping_sub 灭 panic 且往返无损；encoding/codec 68%→74.09%。
 - **pax_table_scan 归一化纯函数（+2）**：normalize_f64_string_row（±inf/小数直转、非法保留、已 F64 不动）/ normalize_decimal_row 六分支（I64/U64/F64/字符串/Null/已 Decimal）。**坑：CompactValue 手写 PartialEq 无 Decimal128 臂（恒 false）**——须解构比较，assert_eq 表面相等仍挂。
+- **🔴×2 增量检查点数据丢失双断点修复（2026-09-18 实锤链）**：新增回归锁 save_incremental_delta_branch_recovers（3 测模块）。断点① `save_incremental` 增量分支 write_delta 消费 **backend 级** `self.incremental.block_dirty` 而脏标记全在 **table 级** `table.block_dirty`——两图从未同步，write_delta 恒空集 no-op（.pax_delta 永不生成），随后 table 级 reset 清证据 + wal_checkpoint 轮转 WAL（.old 下次 checkpoint 一并清除）→ **增量保存的数据重启后永久丢失且调用方拿到 Ok**。修复：表脏块镜像进 backend 图（backend 级不 reset——累积计数正是 should_merge 的合并触发依据）。断点② `apply_incremental_delta` 用**无 CRC** 的 `read_pax_block_parallel` 解 `write_pax_block` 写的 **v3 帧（[crc32:4][payload]）**——CRC 四字节被当 row_count（垃圾值超 MAX_ROWS）→ 回放恒 Err → warn 静默降级保留基线，**18-🔴-2 的增量恢复从未真正生效**。修复：改 `read_pax_block_v3_parallel` 剥 CRC。诊断法：最小三段式（full 保存→重开+insert+增量保存→二重开点查）+ 分层探针（文件在否→read_delta 手动解析→块字节逐层 parse）逐段定位；修复前 key100=false、修复后 b3 恢复 2 块 2 行。全量回归 1101/0 绿。
 - **scan facade（+4）**：scan_filtered_projected 三合一（AERIS 剪枝+过滤+投影组装解耦，SELECT a,b WHERE c=5 形态）/ buffer 投影（JSON+CompactValue 双路径 + Decimal 归一按投影列号映射）/ scan_columns 投影含未知字段 → 全 Null 占位列 / 空投影退化全列过滤。
 - **write 慢路径四族（+5）**：F64 slow（I64/U64 宽化+zone map 数值域）/ I64 slow（**U64 宽化入列（TPCH B 轮实锤）；Str/F64 混入标 null 不清零**（2026-08-24 复查注释的既定契约））/ temporal 字符串字面量（'2019-01-02'→epoch days，DuckDB SLT 同款）/ Decimal 字符串→i128@scale 数值 zone map / Bool 混合列（Null 标记；非 bool 既有契约 push(false) 不标 null）。
 - **终测**：llvm-cov **80.39%**（17,478/21,742），pax_io_column 71.39% / backend_impl 61.35% / pax_table_scan 57.21%；全量套件 EXIT 0 零破坏。剩余洼地：pax_table_write 529 / pax_table_scan 392 / mod.rs 383 / backend_impl 349 / pax_io_column 313 / encoding codec 166（合计 ~2.1K 行，90% 线还需 +2.1K）。
 
-**回归总账**：storage lib **1102 测全绿**（llvm-cov 终测 EXIT 0 零破坏）+ mutation 轻量 target 28 绿 + reopen/lazy/two_phase/saga/incremental 定向全绿；本轮 +57 lib 测 + 28 集成测 + 1 产品修复 + 覆盖率工具链 2 脚本。
+**回归总账**：storage lib **1105 测全绿**（llvm-cov 终测 EXIT 0 零破坏；全量回归 1101 通过/0 失败/4 忽略 810s）+ mutation 轻量 target 28 绿 + reopen/lazy/two_phase/saga/incremental 定向全绿；本轮 +57 lib 测 + 28 集成测 + 1 产品修复 + 覆盖率工具链 2 脚本。
 
 ### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
 
@@ -2512,3 +2513,16 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
   - **未达 4 crate**：crypto 0%（**已知陷阱非真实**——683 测试全在 crypto-gm 门后默认口径实跑 0 条，§943 同型，解门口径另行）；sql-compat 2.32%（同类门控疑点待核）；vector 14.04%（vector-search 门后 834 测试，§943 已实证解门全绿）；gpu 43.58%（真设备测试需硬件，CI 口径天然低）。
 - **底线结论**：**默认口径 60 底线实际达标 19/23 可测 crate（83%）**；4 个未达全是"门控测试默认口径全灭"或"硬件依赖"的工具口径问题，非测试债。真实洼地是 datafusion 69.93 与 distributed 60.81（贴线）。
 - **后续挂账**：①门控 crate 覆盖率口径标准化（crypto-gm/vector-search 解门采集并入基线）；②pks-engine/executor 重跑（锁残留清理后）；③router.rs 路由 bug 修复（§11.84 续二）。
+
+### §11.79 补记四：批次J（dispatch E2E 深臂）+ r4 终测 85.42%（2026-09-18 晚间档）
+
+- **批次J +6 测全绿（dispatch_cov_tests）**：①PITR 时间旅行 E2E——`wal_current_lsn()` 是"下一条"游标（ins1 后=2，首条实际 LSN=1，WAL 帧 dump 实锤 lsn=1,2 正常），AS OF 时刻 t 取 current-1；WAL 回放口径（lsn ≤ as_of）正确复现 t0 状态 ②AS OF 非 Select 拒（须带 filters+why 先过意图闸门才抵达 as_of 分支）③intent gate dispatch 预检——enforce 档毁灭 delete 缺 why 拒（`MetaWhyRequired`）④observe 档 L1 不匹配仍放行 + **毁灭缺 why 对 observe/enforce 一致拒**（why 是毁灭性专属最小声明，档位只改标签不匹配的处置——产品语义澄清，此前误读为 observe 放宽 why）⑤enforce 非法标签拒 ⑥pipeline 整链预检——危险步骤（空 filters delete）外层缺 why 拒（select 步骤不触发预检）。
+- **r4 终测**：**85.42%**（14919/17465，插桩下 820 测零失败）。dispatch.rs 79.7%（未覆盖 167）。
+- **90% 尾段（差 800 行）**：select 253 / dispatch 167 / state 171 / join 115 / insert 134 / saga 108 / dispatch_validate 97——批次J 消化 dispatch 后剩余全部为编排器内部臂（select 的 JOIN/聚合编排、state 的并发路径、join 需 E2E 双表夹具），单批产出继续收敛，属长期持续面。
+
+**§11.85 挂账三件套清偿①③：mask_conn_str 源码修复 + 路由测试考古修正（2026-09-18 晚档，cf66f68b）**
+
+- **conn_without_at_sign"假 flaky"翻案**：非并发 flaky，是 **mask_conn_str 双实现语义分歧**——降级版（foreign_provider 内联，无 sql-compat 时）无 @ 输出 `scheme://***`，真身版（router.rs，sql-compat）无 @ 注释"异常格式"原样返回。测试随 feature 组合时好时坏：默认 feature 走降级版绿、workspace 统一 sql-compat 走真身版红。**源码修复**（cf66f68b）：真身版无 @ 改保守掩码 `{scheme}***`——ODBC DSN/分号凭证串（`odbc://dsn;uid=sa;pwd=x`）无 @，原样返回会把明文凭证泄进日志/panic，违背 Debug 掩码不变量；宁多掩不漏掩。验证：sql-compat+crypto-gm 438/438、默认 feature 掩码族 6/6。
+- **路由 2 测试考古翻案**：`route_localized_external_to_dsqp`/`route_pure_local_table_to_dsqp` 失败非产品路由 bug——两测试用 `SELECT *`，2026-09-15 `proj_has_nonsimple_expr` 契约变更（通配交 DataFusion 防 HashMap 键序列漂移，router_utils.rs 注释用户拍板）晚于测试引入（2026-08-25 93d15e7e），断言过时。改裸列投影（`SELECT id, val`/`SELECT id`），验证目标（localized 路由决策）不变，6/6 绿。**"B2 回归嫌疑"撤销**。
+- **header_chain 列名翻案**：`column_1`→`column0`——read_csv_table_fn.rs:589 无 header 命名已对齐 DuckDB（0 基+按列数补零，header_detection 语料实锤），arrow infer 1 基旧名是历史形态。断言修正后绿。
+- **file_reader_r15d 2 失败定性（同事 WIP，不碰）**：`validate_import_path_whitelist_via_env_var` 用 `unsafe set_var` 改全局环境变量，与并行测试互踩（默认 feature 全量两轮复现 FAILED、单线程 18/18、模块域 12/12、单独跑全绿）；preview_file 同域连带。登记待同事自修（测试内注释声称"测试域串行执行无并发读"与 cargo test 默认多线程事实不符）。
