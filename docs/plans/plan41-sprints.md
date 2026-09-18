@@ -2614,3 +2614,16 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **adapters 域真洼地排名（测试全跑，数字真实，下轮主攻弹药）**：write_logger 9.62%（5/52，AccessLogHook 底座）< query_hooks 0%（0/23，plan40 P0 读路径钩子）≤ cdc 0%（0/45，tests.rs 有 cdc_manager 测试但未驱动此文件——驱动面在别处待考古）< freshness 27.69%（18/65）< audit 32.11%（35/109）< authz 42.47%（31/73，**表级权限闸门核心**）< util 45%（27/60）。对比已达区：access_log 82.35 / raft_flow 80 / hot_region 76.92 / alert_webhook 70.68。
 - **builder.rs/engine_config.rs 补测前置修正**：§11.86 "builder 1557 行 26 pub 入口黑洞"需按覆盖数据重校——builder.rs 既有内联测试（1451-1557，约 10 测）已盖 setter 主面；engine_config 主路径在 engine_config_tests.rs（ignore 面）有测试驱动（生产行照计覆盖，rls.rs 案例 同型）。真实未覆盖行清单待全测试集采集后出，勿按源码行数盲攻。
 - 采集产物：F:/pks-cov-target-engine-rls/rls_cov_20260919.json（53MB）。
+
+### §11.90 adapters 洼地五文件清偿：42→93 / 0→95 / 0→97 / 45→95 / 9.6→98.8（2026-09-19 凌晨档续二）
+
+- **补测 10 个（四文件内联 mod + 共享夹具），hooks:: 域 63 测全绿零回归**：
+  - `query_hooks.rs` 3 测——QueryAuditHook 恒 Allow（只记不拦语义钉死）；MaskingHook 命中列掩 "***"/未配置列保留/空配置与空行集早退。0%→**96.72%**（59/61）。
+  - `authz.rs` 3 测——**内部表 `__` 前缀无 principal 放行**（CR-2026-09-08-P14 关键豁免，分布式 build ensure 面命脉）/未知 op 拒/deny 文案含主体表/Err 透传（PksError 无 Clone，mock 按 Display 重建）；批量矩阵：空批/内部表豁免**零 RBAC 查询**/未认证拒/deny 行数文案/**批量 allow 恰 1 次 RBAC**（表级批量零成本契约断言）/Err 透传。42.47%→**93.37%**（169/181）。
+  - `cdc.rs` 1 测（全矩阵）——Insert 事件 data=col_N 包装+lsn 时间戳/Delete 的 after 取被删行 Old Value（storage 预置行）+lsn None 系统时间兜底/Checkpoint DDL 早退零事件；连带 util.rs `capture_old_new` 驱动。0%→**94.74%**（90/95）；util.rs 45%→**95%**（57/60）。
+  - `write_logger.rs` 2 测——敏感度分级全矩阵（DML→Write/DDL→Schema/Begin/Commit/Checkpoint/CLR/Abort→None）；NoopWriteLogger+LogContext Clone/Debug。9.62%→**98.84%**（85/86，余 1 行为 audit Err 分支 logging）。
+  - `tests.rs` 追加 `pub(crate) StorageGetMock`（MinimalBackend 必实现集 get 垫片，fail_get 瞬态开关）——跨内联 mod 共享。
+- **★ 口径事实（补测数字解释必读）**：llvm-cov 的 ignore regex 只按**文件名**过滤，**内联 `#[cfg(test)]` mod 的行计入分母**（authz 分母 73→181、write_logger 52→86 的原因）——CI 同口径，各 crate 公平，但"覆盖率"含测试行非纯生产行。
+- **★ 采集过滤词教训**：write_logger.rs 在 `hooks::` 根不在 `hooks::adapters`——r2 采集过滤词 `hooks::adapters` 漏跑其测试（分母涨 covered 不涨的假象），r3 改 `hooks::` 修正。
+- **余留**：freshness.rs 27.69%（IntentDefenseHook 五臂需 intent_gate 策略行格式考古）、audit.rs 32.11%（AuditLeader/NodeHook 深臂）为 adapters 仅剩两洼地，下轮攻。builder/engine_config/lib 的 0% 仍是测试过滤假象（§11.89 已警示）。
+- 产物：F:/pks-cov-target-engine-rls/adapters_cov_20260919_r3.json（终态）。

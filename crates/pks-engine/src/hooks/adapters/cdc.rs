@@ -76,3 +76,87 @@ impl PksHook for CdcHook {
         self.cdc_manager.dispatch_local(event);
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::distributed::cdc::DistributedCdcManager;
+    use crate::distributed::types::NodeId;
+    use crate::hooks::HookCtx;
+    use crate::protocol::event::ChangeEventType;
+    use crate::storage::observer::ObserverSystem;
+    use crate::storage::pks_backend::types::SmallStr;
+    use crate::storage::pks_backend::{CompactValue, Row};
+    use crate::storage::wal::WalOpType;
+    use std::collections::HashMap;
+
+    /// DML 三型事件分发 + Delete 的 after=Old Value + DDL 早退 + lsn 兜底。
+    #[test]
+    fn cdc_hook_dispatch_matrix() {
+        let mgr = Arc::new(DistributedCdcManager::new(NodeId::new(1)));
+        let obs = Arc::new(ObserverSystem::new());
+        mgr.set_local_observer(Arc::clone(&obs));
+        assert_eq!(hook_name(), "cdc");
+
+        // Insert：data 来自 ctx.values（col_N 包装），timestamp 用 ctx.lsn
+        let storage = super::super::tests::StorageGetMock::empty();
+        let hook = CdcHook::new(Arc::clone(&mgr), storage);
+        let mut c = HookCtx::request(WalOpType::Insert, "users", 7);
+        c.values = Some(vec![CompactValue::SmallStr(SmallStr::new("v").unwrap())]);
+        c.lsn = Some(100);
+        hook.after_wal(&c);
+        let buffered = obs.pull_events("users", 0, 10);
+        assert_eq!(buffered.len(), 1, "Insert 应投递 1 条事件");
+        assert!(matches!(buffered[0].event_type, ChangeEventType::Insert));
+        assert_eq!(buffered[0].id, 7);
+        assert_eq!(buffered[0].timestamp, 100);
+        assert_eq!(buffered[0].data["col_0"], serde_json::json!("v"));
+
+        // Delete：无新值，data 用 Old Value（storage 预置被删行）
+        let fields: Arc<Vec<String>> = Arc::new(vec!["id".into(), "name".into()]);
+        let row = Row::with_shared_fields(
+            7,
+            fields,
+            vec![
+                CompactValue::I64(7),
+                CompactValue::SmallStr(SmallStr::new("alice").unwrap()),
+            ]
+            .into(),
+        );
+        let mut rows = HashMap::new();
+        rows.insert(("users".to_string(), 7), Arc::new(row));
+        let storage = Arc::new(super::super::tests::StorageGetMock {
+            rows,
+            fail_get: false,
+        });
+        let hook = CdcHook::new(Arc::clone(&mgr), storage);
+        let c = HookCtx::request(WalOpType::Delete, "users", 7); // lsn=None
+        hook.after_wal(&c);
+        let buffered = obs.pull_events("users", 0, 10);
+        assert_eq!(buffered.len(), 2, "Delete 应投递第 2 条事件");
+        assert!(matches!(buffered[1].event_type, ChangeEventType::Delete));
+        assert_eq!(
+            buffered[1].data["name"], serde_json::json!("alice"),
+            "Delete 的 after 应取被删行 Old Value"
+        );
+        assert!(
+            buffered[1].timestamp > 0,
+            "lsn None 应兜底系统时间戳"
+        );
+
+        // Checkpoint（DDL/事务控制）：早退零事件
+        let hook = CdcHook::new(Arc::clone(&mgr), super::super::tests::StorageGetMock::empty());
+        hook.after_wal(&HookCtx::request(WalOpType::Checkpoint, "users", 1));
+        assert_eq!(
+            obs.pull_events("users", 0, 10).len(),
+            2,
+            "DDL 早退不应产生新事件"
+        );
+    }
+
+    fn hook_name() -> &'static str {
+        let storage = super::super::tests::StorageGetMock::empty();
+        let mgr = Arc::new(DistributedCdcManager::new(NodeId::new(1)));
+        CdcHook::new(mgr, storage).name()
+    }
+}

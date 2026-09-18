@@ -128,3 +128,176 @@ impl PksHook for AuthzHook {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::auth::rbac::AuthzDecision;
+    use crate::error::PksResult;
+    use pks_common::wal::{TxnId, WalEntry, WalLsn, WalOpType};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// 可控行为授权器：预设决策/错误 + 调用计数（批量零成本契约断言用）
+    struct MockAuthorizer {
+        outcome: Result<AuthzDecision, PksError>,
+        calls: AtomicUsize,
+    }
+    impl MockAuthorizer {
+        fn allow() -> Self {
+            Self {
+                outcome: Ok(AuthzDecision::Allow),
+                calls: AtomicUsize::new(0),
+            }
+        }
+        fn deny() -> Self {
+            Self {
+                outcome: Ok(AuthzDecision::Deny),
+                calls: AtomicUsize::new(0),
+            }
+        }
+        fn err() -> Self {
+            Self {
+                outcome: Err(PksError::InvalidOperation("rbac backend down".into())),
+                calls: AtomicUsize::new(0),
+            }
+        }
+    }
+    impl Authorizer for MockAuthorizer {
+        fn authorize(
+            &self,
+            _p: &crate::auth::Principal,
+            _ctx: &AuthorizationContext,
+        ) -> PksResult<AuthzDecision> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            // PksError 无 Clone：决策 Copy 直返，错误按 Display 重建等价实例
+            match &self.outcome {
+                Ok(d) => Ok(*d),
+                Err(e) => Err(PksError::InvalidOperation(format!("{e}"))),
+            }
+        }
+    }
+
+    fn authed_ctx(op: WalOpType, table: &str) -> HookCtx {
+        let mut c = HookCtx::request(op, table, 1);
+        c.principal = Some(Arc::new(crate::auth::Principal::super_admin("alice")));
+        c
+    }
+
+    fn entry(op: WalOpType, table: &str, key: i64) -> WalEntry {
+        WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0), op, table.into(), key, vec![])
+    }
+
+    /// 内部表（`__` 前缀）节点内部写：无 principal 也放行
+    /// （CR-2026-09-08-P14，分布式 build ensure 面的关键豁免）。
+    #[test]
+    fn authz_internal_table_write_without_principal_continues() {
+        let hook = AuthzHook::new(Arc::new(MockAuthorizer::allow()));
+        let c = HookCtx::request(WalOpType::Insert, "__audit_log", 1); // principal=None
+        assert!(matches!(hook.before_gate(&c), GateAction::Continue));
+    }
+
+    /// 未知操作类型（map_wal_op_to_dsqp → None）→ 拒（fail-closed）
+    #[test]
+    fn authz_unknown_op_rejected() {
+        let hook = AuthzHook::new(Arc::new(MockAuthorizer::allow()));
+        match hook.before_gate(&authed_ctx(WalOpType::Checkpoint, "t")) {
+            GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
+                assert!(msg.contains("未知操作类型"), "{msg}");
+            }
+            other => panic!("未知 op 应拒，got {other:?}"),
+        }
+    }
+
+    /// Ok(Deny) 拒文案含主体与表；Err 原样透传（不吞错不降级放行）
+    #[test]
+    fn authz_deny_message_and_error_passthrough() {
+        let hook = AuthzHook::new(Arc::new(MockAuthorizer::deny()));
+        match hook.before_gate(&authed_ctx(WalOpType::Update, "orders")) {
+            GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
+                assert!(msg.contains("alice"), "{msg}");
+                assert!(msg.contains("orders"), "{msg}");
+            }
+            other => panic!("deny 应短路，got {other:?}"),
+        }
+        let hook = AuthzHook::new(Arc::new(MockAuthorizer::err()));
+        match hook.before_gate(&authed_ctx(WalOpType::Update, "orders")) {
+            GateAction::ShortCircuit(Err(PksError::InvalidOperation(m))) => {
+                assert!(m.contains("rbac backend down"), "{m}");
+            }
+            other => panic!("Err 应透传，got {other:?}"),
+        }
+    }
+
+    /// 批量矩阵：空批 / 内部表豁免零 RBAC 查询 / 未认证拒 / deny 行数文案 /
+    /// allow 恰一次 RBAC（表级批量零成本契约）/ Err 透传。
+    #[test]
+    fn authz_batch_matrix() {
+        let a = Arc::new(MockAuthorizer::allow());
+        let hook = AuthzHook::new(a.clone());
+        assert!(matches!(hook.before_gate_many(&[]), GateAction::Continue));
+        // 内部表豁免：放行且不触 authorizer
+        assert!(matches!(
+            hook.before_gate_many(&[entry(WalOpType::Insert, "__cdc", 1)]),
+            GateAction::Continue
+        ));
+        assert_eq!(a.calls.load(Ordering::Relaxed), 0, "内部表豁免不应查 RBAC");
+
+        // 批量未认证拒（无 task-local principal）
+        let hook = AuthzHook::new(Arc::new(MockAuthorizer::allow()));
+        match hook.before_gate_many(&[entry(WalOpType::Insert, "t", 1)]) {
+            GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
+                assert!(msg.contains("批量未认证"), "{msg}");
+            }
+            other => panic!("批量未认证应拒，got {other:?}"),
+        }
+
+        // 批量 deny：文案含行数
+        let hook = AuthzHook::new(Arc::new(MockAuthorizer::deny()));
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("alice")),
+            None,
+            || {
+                match hook.before_gate_many(&[
+                    entry(WalOpType::Insert, "t", 1),
+                    entry(WalOpType::Insert, "t", 2),
+                ]) {
+                    GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
+                        assert!(msg.contains("2 行"), "{msg}");
+                    }
+                    other => panic!("批量 deny 应拒，got {other:?}"),
+                }
+            },
+        );
+
+        // 批量 allow：2 行只跑 1 次 RBAC（78-79 行零成本契约）
+        let a = Arc::new(MockAuthorizer::allow());
+        let hook = AuthzHook::new(a.clone());
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("alice")),
+            None,
+            || {
+                assert!(matches!(
+                    hook.before_gate_many(&[
+                        entry(WalOpType::Insert, "t", 1),
+                        entry(WalOpType::Insert, "t", 2),
+                    ]),
+                    GateAction::Continue
+                ));
+            },
+        );
+        assert_eq!(a.calls.load(Ordering::Relaxed), 1, "批量只查 1 次 RBAC");
+
+        // 批量 Err 透传
+        let hook = AuthzHook::new(Arc::new(MockAuthorizer::err()));
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("alice")),
+            None,
+            || {
+                assert!(matches!(
+                    hook.before_gate_many(&[entry(WalOpType::Insert, "t", 1)]),
+                    GateAction::ShortCircuit(Err(PksError::InvalidOperation(_)))
+                ));
+            },
+        );
+    }
+}

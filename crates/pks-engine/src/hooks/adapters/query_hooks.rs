@@ -70,3 +70,58 @@ impl PksHook for MaskingHook {
 /// 本处仅转发类型（保 `pks_db::engine::hooks::adapters::ColumnSecurityHook`
 /// 路径不断链），不再持有第二份定义。
 pub use pks_executor::column_security_hook::ColumnSecurityHook;
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::hooks::{QueryAction, QueryCtx};
+
+    fn ctx(tables: &[&str]) -> QueryCtx {
+        QueryCtx {
+            statement: "SELECT 1".into(),
+            tables: tables.iter().map(|s| s.to_string()).collect(),
+            principal_id: Some("alice".into()),
+        }
+    }
+
+    /// on_query 只记不拦：恒 Allow（P0 示例语义钉死）
+    #[test]
+    fn query_audit_hook_allows_and_names() {
+        let h = QueryAuditHook;
+        assert_eq!(h.name(), "query_audit");
+        assert!(matches!(h.on_query(&ctx(&["t"])), QueryAction::Allow));
+    }
+
+    /// on_result 掩码：命中列替换 "***"，未配置列原值保留
+    #[test]
+    fn masking_hook_masks_configured_columns_only() {
+        let h = MaskingHook {
+            masked_columns: ["phone".to_string()].into(),
+        };
+        assert_eq!(h.name(), "masking");
+        let mut row: HashMap<String, serde_json::Value> = HashMap::new();
+        row.insert("id".into(), serde_json::json!(1));
+        row.insert("phone".into(), serde_json::json!("13800000000"));
+        let mut rows = vec![row];
+        h.on_result(&ctx(&["t"]), &mut rows);
+        assert_eq!(rows[0]["phone"], serde_json::json!("***"), "命中列应掩码");
+        assert_eq!(rows[0]["id"], serde_json::json!(1), "未配置列不应被改写");
+    }
+
+    /// 早退臂：空配置 / 空行集（O(1) 零成本契约）
+    #[test]
+    fn masking_hook_early_returns() {
+        let h = MaskingHook {
+            masked_columns: Default::default(),
+        };
+        let mut rows = vec![HashMap::new()];
+        h.on_result(&ctx(&["t"]), &mut rows);
+        assert!(rows[0].is_empty(), "空配置不应改写任何行");
+        let h2 = MaskingHook {
+            masked_columns: ["v".to_string()].into(),
+        };
+        let mut empty: Vec<HashMap<String, serde_json::Value>> = vec![];
+        h2.on_result(&ctx(&["t"]), &mut empty);
+        assert!(empty.is_empty());
+    }
+}

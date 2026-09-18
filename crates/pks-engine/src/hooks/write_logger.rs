@@ -160,3 +160,53 @@ mod tests {
         assert_eq!(map_wal_op_to_sensitivity(&WalOpType::Checkpoint), None);
     }
 }
+
+#[cfg(test)]
+mod coverage_deep_tests {
+    use super::*;
+    use crate::auth::session::OpSensitivity;
+
+    /// 敏感度分级全矩阵：DML→Write / DDL→Schema / 事务控制与系统操作→None
+    #[test]
+    fn map_wal_op_to_sensitivity_full_matrix() {
+        for op in [WalOpType::Insert, WalOpType::Update, WalOpType::Delete] {
+            assert_eq!(map_wal_op_to_sensitivity(&op), Some(OpSensitivity::Write));
+        }
+        for op in [WalOpType::CreateTable, WalOpType::DropTable] {
+            assert_eq!(map_wal_op_to_sensitivity(&op), Some(OpSensitivity::Schema));
+        }
+        // 事务控制 / 检查点 / CLR / Abort：非用户破坏性写，不强制新鲜度
+        for op in [
+            WalOpType::Begin,
+            WalOpType::Commit,
+            WalOpType::Checkpoint,
+            WalOpType::CLR,
+            WalOpType::Abort,
+        ] {
+            assert_eq!(map_wal_op_to_sensitivity(&op), None, "{op:?} 应为 None");
+        }
+    }
+
+    /// NoopWriteLogger 消费任意 LogContext 不 panic；LogContext Clone/Debug 派生可用
+    #[test]
+    fn noop_logger_consumes_log_context() {
+        let ctx = LogContext {
+            agent_id: "u1".into(),
+            operation: "delete".into(),
+            table: "orders".into(),
+            filters: {
+                let mut m = HashMap::new();
+                m.insert("id".to_string(), serde_json::json!(7));
+                m
+            },
+            result: "success".into(),
+            rows_affected: 1,
+            trace_id: Some("tr-1".into()),
+            ip: Some("127.0.0.1".into()),
+            extend: Some(serde_json::json!({"via": "test"})),
+        };
+        let cloned = ctx.clone();
+        assert!(format!("{cloned:?}").contains("orders"), "Debug 派生应可用");
+        NoopWriteLogger.log_write(&ctx);
+    }
+}

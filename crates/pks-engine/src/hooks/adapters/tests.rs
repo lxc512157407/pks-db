@@ -972,3 +972,153 @@ fn wal_op_to_audit_str_matrix() {
     assert_eq!(super::util::wal_op_to_audit_str(&WalOpType::Begin), "", "非用户操作空串");
     assert!(super::util::freshness_now_secs() > 0);
 }
+
+// ── 跨内联 mod 共享夹具（§11.90）：最小 get 存储垫片 ────────────────────
+// cdc.rs 等内联覆盖测试复用；签名对齐 storage_trait.rs MinimalBackend 必实现集。
+
+/// 最小带状态后端：只为 get 服务（其余方法吃 trait 垫片）；
+/// fail_get 开关模拟存储瞬态。
+pub(crate) struct StorageGetMock {
+    pub rows: std::collections::HashMap<(String, i64), std::sync::Arc<crate::storage::pks_backend::Row>>,
+    pub fail_get: bool,
+}
+
+impl StorageGetMock {
+    /// 空库构造（new_value 路径测试用）
+    pub fn empty() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            rows: std::collections::HashMap::new(),
+            fail_get: false,
+        })
+    }
+}
+
+impl crate::storage::pks_backend::StorageBackend for StorageGetMock {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn open(&self, _path: &std::path::Path) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn create_table(
+        &self,
+        _entity: &crate::entity::EntityDef,
+    ) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn drop_table(&self, _table: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn insert_binary(
+        &self,
+        _table: &str,
+        _key: i64,
+        _values: &[crate::storage::pks_backend::CompactValue],
+    ) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn get_raw(
+        &self,
+        _table: &str,
+        _key: i64,
+    ) -> crate::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
+        Ok(None)
+    }
+    fn get(
+        &self,
+        table: &str,
+        key: i64,
+    ) -> crate::error::PksResult<Option<std::sync::Arc<crate::storage::pks_backend::Row>>> {
+        if self.fail_get {
+            return Err(crate::error::PksError::InvalidOperation(
+                "storage transient".into(),
+            ));
+        }
+        Ok(self
+            .rows
+            .get(&(table.to_string(), key))
+            .cloned())
+    }
+    fn update_binary(
+        &self,
+        _table: &str,
+        _key: i64,
+        _updates: &[crate::storage::pks_backend::CompactValue],
+    ) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn update(
+        &self,
+        _table: &str,
+        _key: i64,
+        _values: std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn update_atomic(
+        &self,
+        _table: &str,
+        _key: i64,
+        _atomic: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn delete_binary(&self, _table: &str, _key: i64) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn scan(
+        &self,
+        _table: &str,
+    ) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+        Ok(vec![])
+    }
+    fn scan_raw(&self, _table: &str) -> crate::error::PksResult<Vec<(i64, Vec<u8>)>> {
+        Ok(vec![])
+    }
+    fn scan_projected(
+        &self,
+        _table: &str,
+        _fields: &[String],
+    ) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+        Ok(vec![])
+    }
+    fn scan_filtered(
+        &self,
+        _table: &str,
+        _filters: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+        Ok(vec![])
+    }
+    fn scan_range(
+        &self,
+        _table: &str,
+        _start: i64,
+        _end: i64,
+    ) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+        Ok(vec![])
+    }
+    fn count(&self, _table: &str) -> crate::error::PksResult<u64> {
+        Ok(0)
+    }
+    fn flush(&self) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn begin(
+        &self,
+        _txn_id: &str,
+    ) -> crate::error::PksResult<pks_common::transaction::Transaction> {
+        Ok(pks_common::transaction::Transaction {
+            txn_id: _txn_id.to_string(),
+            status: pks_common::transaction::TransactionStatus::Active,
+            snapshot: Default::default(),
+            begin_ts: 0,
+            commit_ts: None,
+        })
+    }
+    fn commit(&self, _txn_id: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn rollback(&self, _txn_id: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+}
