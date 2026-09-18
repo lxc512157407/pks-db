@@ -2358,6 +2358,17 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 **回归总账**：storage lib **1113+4 集成测全绿**（llvm-cov 终测 EXIT 0 零破坏）+ mutation 轻量 target 28 绿 + reopen/lazy/two_phase/saga/incremental 定向全绿；本轮 +57 lib 测 + 28 集成测 + 1 产品修复 + 覆盖率工具链 2 脚本。
 
+#### §11.81（2026-09-18 夜档，第十一批/R19）：+22 内嵌测，行覆盖 84.32%→**86.03%**（30,095/34,984；2206 测插桩零失败；backend_impl 70.4%→**92.2%**、pax_io_column 71.5%→**85.3%**、pax_table_write 90.5%→**94.5%**、mod.rs 70.3%→**76.9%**、scan 78.9%→**81.8%**）
+
+- **靶图法先导**：离线解析同行 def12 llvm-cov JSON（总量与批次10口径逐文件吻合）导出逐行未覆盖地图（零计数 region 区间展开−有覆盖区间，segment 重复行去重）——按簇定点替代盲扫，靶区消缺逐行验证（forbp 旧靶区 1160-1260 共 100 行清零）。
+- **lazy 路由正向面（最大连片，backend_impl+scan 双吃）**：`PaxStreamTableWriter` 流式落盘（.pax+.pax.idx）→ `open_path_lazy` 注册 lazy_sources → 子投影流/keys-only 零列/`lazy_scan_all_rows` 全行/lazy O(1) count/delta 尾块并入流/`scan_columns_iter` Some 臂 + 热区尾块三兄弟（scan_columns/pruned/keys_pruned 热区行+尾块追加臂）+ update_atomic 位点 + RMW 回退（热区 LWW 覆盖读回 hot 值）+ count bitcask 回退 + `inject_entity_graph`。**坑①：save→flush_table_to_file 不产 idx**——.pax.idx 只在流式物化路径产出，save+open_path_lazy 恒降级 eager（lazy_sources 空注册失败实锤）；**契约②：key_range 剪枝是整块粒度**（"多扫不算错、漏扫才是错"——块 key 区间与窗口相交则整块返回；窗外整块剪掉，delta 尾行仍受 key_range 行过滤）。
+- **v4/v5 帧矩阵内嵌（pax_io_column）**：v4-fixed 全 PHYS/v4-var Str·Bytes/v4-dict 低 NDV/skip O(1)/zstd region 臂 lib 内嵌复刻——**认知修正：--lib 口径下 tests/ 集成面不进测量**（R18 五测回归价值不变、测量零贡献）；v5 forbp 全 fused 车道（批解包 n>32 整批+尾批/bw=0 恒值/bw=41 滚动累加器/跨零补码位模式/null 行 validity）+ `forbp_vals_to_typed` 直调（**Ok 臂经 reader 不可达**：fused 快路径吃掉全部合法 (phys,width) 组合，泛型兜底只剩 Err 契约，直调钉死变体构造+越宽校验）+ 帧头损坏守卫五连（frame_len/width/bit_width/packed 尺寸/数据区过小）+ 罕见 phys 泛型 u128 解包臂。
+- **慢解码直调（pax_table_write）**：decode_slow_i64/f64/bool/str 全臂（V3 raw/V2 tagged/canonical CV 回退/截断 null/异型 null/类型不匹配早退）。**发现①：V2 特例 tag 0x01/0x02/0x04 与 canonical CV tag 同源**——回退 payload 必须用裸 canonical 编码（手拼前缀字节必错位）；**发现②：sign-flip 编码器非对合**（负数全翻、正数翻符号位——解码侧 mask 依赖输入自身符号位）。
+- **mod.rs 杂臂**：TableHeat 判热契约（age 哨兵/saturating touch/30s×10 阈值）/gpu_scan_filtered <5000 阈值短路/冷块 GC（delete_cold_block Ok·Err 双桩臂+空过期短路）/WAL replay 三臂 reopen（schema 自动建表+Insert/Update/Delete 终态守恒）/drop_table 目录桩显式报错双臂/create_table schemas 文件桩吞错/pitr as_of 过滤+Delete LSN 生效+撕裂尾帧截停。
+- **终测与洼地换血**：llvm-cov 86.03%（30,095/34,984；跨轮分母含内嵌测试行与同事 bitcask 新增测试，pp 不可直接比，逐文件口径为准）。剩余洼地 ~1.2K：pax_io_column 202/mod.rs 221/scan 167/write 128/codec 135/backend_helpers 116/pax_scan_filter 111/block mod 106。
+
+**回归总账（R19）**：storage lib 1156 全绿（+22 本批）+ bitcask 1050 同测程零破坏；本批纯测试零产品改动。
+
 ### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
 
 > **假象核验两笔**：①learned-index 全域 7 零测件均为外部配套假象（mod.rs 集中 `mod xxx_tests;` 目录形态，矩阵扫描漏检）——整域剔除；②plugin-core 四件（ext/storage_engine/observability/optimizer）为 12~31 行纯 trait 声明件——按太碎件原则剔除。fulltext types/index_ops 真空面窄（search.rs 已带 ParamsGuard 测 runtime/删除面）。
@@ -2594,3 +2605,12 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **验证**：`cargo test -p pks-engine --lib --features distributed -- hooks::adapters --test-threads=2` **51/51 全绿零回归**（tests.rs 32 + rls 内联 19）；默认口径 `cargo check --lib` 绿。覆盖率数字提升待下次 distributed 口径例行 llvm-cov 采集确认（本轮插桩采集因夜巡占用让路）。
 - **过程坑**：默认 target 目录 pks_engine exe 与另一会话 `update_export` 慢测试（862s/轮）撞锁 LNK1104 两连（Windows 运行中 exe 锁死链接器），独立 `CARGO_TARGET_DIR` 绕行后回归默认目录。
 - **后续**：builder.rs/engine_config.rs 补测待同事 sha 验伪 WIP 落地后接续（同 distributed 口径）。
+
+### §11.89 rls.rs 覆盖实锤 79.42% + adapters 域真洼地浮出（2026-09-19 凌晨档续）
+
+- **采集**：`cargo llvm-cov -p pks-engine --lib --features distributed`（ignore regex 与 CI 一致，测试过滤 `hooks::adapters`，51 测全绿）。首坑复现+规避：llvm-cov 输出目录须**预先 mkdir**（不自动建父目录，报错发生在测试跑完后的 report 阶段——补 `cargo llvm-cov report` 从已有 profdata 出报告会 files=0 假象（§11.84 同族），必须完整重跑采集）。
+- **rls.rs 首个 distributed 口径基线：79.42%（579/729 可执行行）**——§11.88 的 9 补测把该文件从"默认口径分母不存在"变为实数。剩余 150 行为 judge/lookup 深臂，可后续攻 90%。
+- **★ 假象警示（防误导）**：本次同报告里 builder.rs 0%(0/882)、engine_config.rs 0%(0/430)、lib.rs 0%(0/764) 为**测试过滤假象**——`-- hooks::adapters` 过滤使其测试未运行，非真黑洞；下次 distributed 口径采集须跑全测试集（勿过滤）才有全 crate 数字。
+- **adapters 域真洼地排名（测试全跑，数字真实，下轮主攻弹药）**：write_logger 9.62%（5/52，AccessLogHook 底座）< query_hooks 0%（0/23，plan40 P0 读路径钩子）≤ cdc 0%（0/45，tests.rs 有 cdc_manager 测试但未驱动此文件——驱动面在别处待考古）< freshness 27.69%（18/65）< audit 32.11%（35/109）< authz 42.47%（31/73，**表级权限闸门核心**）< util 45%（27/60）。对比已达区：access_log 82.35 / raft_flow 80 / hot_region 76.92 / alert_webhook 70.68。
+- **builder.rs/engine_config.rs 补测前置修正**：§11.86 "builder 1557 行 26 pub 入口黑洞"需按覆盖数据重校——builder.rs 既有内联测试（1451-1557，约 10 测）已盖 setter 主面；engine_config 主路径在 engine_config_tests.rs（ignore 面）有测试驱动（生产行照计覆盖，rls.rs 案例 同型）。真实未覆盖行清单待全测试集采集后出，勿按源码行数盲攻。
+- 采集产物：F:/pks-cov-target-engine-rls/rls_cov_20260919.json（53MB）。
