@@ -177,6 +177,28 @@
       ]
     },
     {
+      "name": "mutation_auth",
+      "gate": {
+        "skip_if_process": "cargo-mutants*",
+        "process_skip_message": "mutation_auth skipped: cargo-mutants already running (mutation_fulltext first)",
+        "min_minutes_left": 90,
+        "time_skip_message": "mutation_auth skipped, less than 90 min left",
+        "min_free_gb": 15,
+        "mem_skip_message": "mutation_auth skipped: free {free_gb} GB under 15GB"
+      },
+      "tasks": [
+        {
+          "label": "pks-auth_mutations",
+          "_comment": "plan41.1 R17 补缺：auth mutation（192 lib 测试，默认面 137+crypto-gm 面 158）。WIP 仅为注释级 sha 验伪标注（column_security/rbac/model 三文件 2026-09-18 核验），不影响 mutation 语义（scratch 拷贝上变异）。§722 配方同 mutation_fulltext。",
+          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-auth'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-auth -j 1 --gitignore true -o 'F:/pks-tmp/mutants-auth-out'; $ec=$LASTEXITCODE; cargo clean -p pks-auth --target-dir 'F:/pks-tmp/mutants-auth' 2>$null; exit $ec",
+          "report": {
+            "kind": "mutants",
+            "artifact": "F:/pks-tmp/mutants-auth-out/mutants.out"
+          }
+        }
+      ]
+    },
+    {
       "name": "fuzz",
       "_comment": "Fuzz targets (each self-stops after max_total_time)。cargo fuzz 需在 fuzz/ 目录用 nightly 跑；-c 指定 nightly 免依赖默认工具链。fuzz 批整体 best-effort：失败不拖垮夜巡（2026-08-29 护栏）。",
       "setup": "fuzz_env",
@@ -186,8 +208,14 @@
       },
       "tasks": [
         {
+          "label": "fuzz_seed_refresh",
+          "_comment": "2026-09-18 新增：SLT 语料→fuzz 种子夜间刷新（slt_to_fuzz_seeds.py，纯标准库幂等）。语料源 pks-corpus/external（sqlite-slt 622 文件+pg-regress+duckdb-slt），产出 fuzz/seeds/<target>/。此前 2026-09-17 一次性生成后从未刷新。best-effort。",
+          "command": "python scripts/slt_to_fuzz_seeds.py || true"
+        },
+        {
           "label": "fuzz_dsqp_json",
-          "command": "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -max_total_time=180; cd .."
+          "command": "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -dict=../dsqp.dict -max_total_time=180; cd ..",
+          "_comment": ""
         },
         {
           "label": "fuzz_wal_decode",
@@ -199,7 +227,8 @@
         },
         {
           "label": "fuzz_filter_parse",
-          "command": "cd fuzz; cargo +nightly fuzz run filter_parse_fuzz -- -max_total_time=180; cd .."
+          "command": "cd fuzz; cargo +nightly fuzz run filter_parse_fuzz -- -dict=../dsqp.dict -max_total_time=180; cd ..",
+          "_comment": ""
         },
         {
           "label": "fuzz_compact_value",
@@ -220,6 +249,11 @@
         {
           "label": "fuzz_sql_parse",
           "command": "cargo test --features sql-compat --test fuzz_no_libfuzzer_tests fuzz_sql_parse_no_panic -- --test-threads=2"
+        },
+        {
+          "label": "fuzz_sql_parse_libfuzzer",
+          "_comment": "2026-09-18 新增：sql_parse_fuzz 真 libfuzzer 档（此前夜巡只跑 proptest fallback，libfuzzer target 从未接线）。sql.dict 同日合入 SQLite/DuckDB 外部词表 196 条（此前从未以 -dict= 生效过）；corpus/sql_parse_fuzz 已含 SLT 抽取种子 13635 条（slt_to_fuzz_seeds.py 产物）。深度预检 MAX_SQL_DEPTH_PRECHECK=40 已挡 [[[ 族 ASan 崩溃（2026-09-17 r3）。 双 corpus：corpus/（可写增量）+ seeds/（SLT 抽取只读源，libFuzzer 自动合并探索）。",
+          "command": "cd fuzz; cargo +nightly fuzz run sql_parse_fuzz corpus/sql_parse_fuzz seeds/sql_parse_fuzz -- -dict=../sql.dict -max_total_time=180; cd .."
         },
         {
           "label": "fuzz_sm9_key",
@@ -500,6 +534,11 @@
         {
           "label": "proptest_field_index",
           "command": "cargo test -p pks-bitcask --test field_index_proptest"
+        },
+        {
+          "label": "proptest_engine_config_expand",
+          "_comment": "§3.2 Proptest 清偿（plan41.1 R17）：engine config 扩面 roundtrip（batch_buffer_kb + 组合稳定性）+ engine_config_tests 3 proptest（32 cases）",
+          "command": "cargo test -p pks-engine --test engine_config_expand_tests -- --test-threads=2"
         },
         {
           "label": "proptest_crypto",
