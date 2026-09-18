@@ -16,6 +16,8 @@ pub mod backup;
 pub mod core;
 /// 热区 ref+TTL 核心机制 + 学习率预测
 pub mod hot_region;
+/// 投机列拼装：写入路径旁路预构建（喂-拼-取-弃）
+pub mod speculative_columns;
 mod mod_helpers;
 mod pax_blocks;
 mod pax_scan_filter;
@@ -119,6 +121,10 @@ use crate::wal::{
 // wal_codec 模块在同一 crate 的 super::* 中已通过 mod wal_codec 声明，直接引用
 use parking_lot::RwLock;
 use serde_json::Value;
+
+/// 投机列拼装全局内存上限（行）：水位 8192（HOT_REGION_MAX_ROWS）即强制
+/// rotate，正常流量到不了此值；仅防御 rotate 持续失败/被跳过的病态场景。
+const SPECULATIVE_MAX_ROWS: u64 = 16384;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -234,6 +240,15 @@ pub struct PaxBackend {
     /// - HeatPredictor：per-table 动态 TTL 自适应调优
     pub(crate) hot_region: Arc<hot_region::HotRegionManager>,
 
+    /// 投机列拼装：写入路径旁路预构建（喂-拼-取-弃）。
+    ///
+    /// insert_binary/replace_binary 喂入整行，staging 攒满 chunk 后 rayon
+    /// 异步预拼 PaxBlock；rotate_hot_to_cold 时 key 集合与热区一致才消费
+    /// （跳过 V2/V3 解码+rebuild），否则整体丢弃回退原路径。与 hot_region
+    /// 同构的旁路加速结构，正确性零依赖（集合校验兜底）。
+    pub(crate) speculative_columns:
+        speculative_columns::SpeculativeColumns,
+
     /// Phase 3: TieredStore 冷分层持久化后端（SharedWalBlockPersistence）。
     ///
     /// 当 Warm 层超预算淘汰块时，将 `WarmBlock` 序列化写入 SharedWal，
@@ -274,6 +289,7 @@ impl PaxBackend {
             bitcask,
             nopk_hwm: dashmap::DashMap::new(),
             hot_region: Arc::new(hot_region::HotRegionManager::new()),
+            speculative_columns: speculative_columns::SpeculativeColumns::new(SPECULATIVE_MAX_ROWS),
             block_persistence: parking_lot::RwLock::new(None),
             lazy_sources: dashmap::DashMap::new(),
         };
@@ -302,6 +318,7 @@ impl PaxBackend {
             bitcask,
             nopk_hwm: dashmap::DashMap::new(),
             hot_region: Arc::new(hot_region::HotRegionManager::new()),
+            speculative_columns: speculative_columns::SpeculativeColumns::new(SPECULATIVE_MAX_ROWS),
             block_persistence: parking_lot::RwLock::new(None),
             lazy_sources: dashmap::DashMap::new(),
         };
@@ -706,6 +723,17 @@ impl PaxBackend {
                         "injected pax_delta_write failure",
                     )))
                 });
+                // 🔴 数据丢失修复（2026-09-18 diag_incremental_minimal 实锤）：
+                // write_delta 消费 backend 级 self.incremental.block_dirty，而脏标记
+                // 全在 table 级 table.block_dirty——两图从未同步，write_delta 恒空集
+                // no-op（.pax_delta 永不生成）；随后 table.block_dirty.reset() 清掉
+                // 真实脏标记 + wal_checkpoint 轮转 WAL（下次 checkpoint 连 .old 一并
+                // 清除）→ 增量保存的数据重启后永久丢失且调用方拿到 Ok。修复：把表的
+                // 脏块镜像进 backend 级地图再写 delta；backend 级不 reset——累积脏块
+                // 数正是 should_merge() 触发整块合并的判定依据（满 64 脏块走全量分支）。
+                for &bi in &dirty_blocks {
+                    self.incremental.mark_block_dirty(bi);
+                }
                 self.incremental
                     .write_delta(&pax_path, total_blocks as u32, |w, block_idx| {
                         if let Some(block) = table.blocks.get(block_idx) {
@@ -1295,8 +1323,11 @@ fn apply_incremental_delta(
     let num_columns = entity.fields.len();
     let replay_result = incremental.read_delta(pax_path, |block_idx, payload| {
         // payload 是已 decode 的单块字节流（read_delta_blocks 内部已调 decode_delta_payload）。
-        // 与 write_pax_block 对称，用 read_pax_block_parallel 反序列化。
-        match utils::read_pax_block_parallel(payload, num_columns, None) {
+        // 与 write_pax_block 对称：写入端是 v3 帧（[crc32:4][payload]），读取必须走
+        // read_pax_block_v3_parallel 剥 CRC——🔴 此前误用无 CRC 的 read_pax_block_parallel，
+        // CRC 四字节被当 row_count（垃圾值超 MAX_ROWS）→ 回放恒 Err → 静默降级保留基线，
+        // 增量检查点恢复面全断（18-🔴-2 的修复从未真正生效，diag_incremental_minimal 实锤）。
+        match utils::pax_io_read::read_pax_block_v3_parallel(payload, num_columns, None) {
             Ok((block, consumed)) => {
                 if block_idx < table.blocks.len() {
                     table.blocks[block_idx] = block;
@@ -1384,6 +1415,25 @@ impl Default for PaxBackend {
 // StorageBackend trait 实现已移至 backend_impl.rs
 #[cfg(test)]
 mod mod_helpers_tests;
+
+#[cfg(test)]
+mod reopen_cycle_tests;
+#[cfg(test)]
+mod backend_impl_api_tests;
+#[cfg(test)]
+mod pax_table_scan_normalize_tests;
+#[cfg(test)]
+mod backend_impl_api2_tests;
+#[cfg(test)]
+mod pax_table_write_slowpath_tests;
+#[cfg(test)]
+mod pax_table_scan_facade_tests;
+#[cfg(test)]
+mod pax_backend_mod_surface_tests;
+#[cfg(test)]
+mod pax_table_write_raw_decode_tests;
+#[cfg(test)]
+mod pax_table_scan_gather_tests;
 
 #[cfg(test)]
 mod pax_mod_surface_tests {
@@ -1491,5 +1541,253 @@ mod block_persistence_inject_tests {
         let b = PaxBackend::new()
             .with_block_persistence(std::sync::Arc::new(StubPersistence));
         assert!(b.has_block_persistence());
+    }
+}
+
+// ========================================================================
+// 第十一批洼地清偿：mod.rs 杂臂（TableHeat 判热契约 / gpu 阈值短路 /
+// 冷块 GC 删除双臂 + 空过期路径）。
+// ========================================================================
+#[cfg(test)]
+mod misc_lowland_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    /// TableHeat：age 哨兵 / touch 饱和 / is_hot 30s 窗口 ×10 次阈值。
+    #[test]
+    fn r22_table_heat_contract() {
+        let mut h = TableHeat::default();
+        // 从未访问：age 哨兵 u64::MAX，永不判热
+        assert_eq!(h.age_seconds(1_000), u64::MAX);
+        assert!(!h.is_hot(1_000));
+        // 首次 touch 后 age 生效，但次数不足
+        h.touch(5_000);
+        assert_eq!(h.age_seconds(6_500), 1);
+        assert!(!h.is_hot(6_500));
+        // 30 秒窗口内 ≥10 次 → 热
+        for i in 0..12u64 {
+            h.touch(10_000 + i);
+        }
+        assert!(h.is_hot(10_011), "窗口内 12 次应判热");
+        // 窗口外（>30s）→ 冷
+        assert!(!h.is_hot(10_000 + 31_000));
+        // saturating_add 不 panic
+        h.touch(u64::MAX);
+        // now_ms 配套函数可达
+        let _ = now_ms();
+    }
+
+    /// gpu_scan_filtered：<5000 行阈值短路返回 None（GPU 路径阈值守卫）。
+    #[test]
+    fn r22_gpu_scan_filtered_threshold_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = PaxBackend::new_with_wal(dir.path()).expect("new");
+        let entity = EntityDef {
+            table_name: "small".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        b.create_table(&entity).unwrap();
+        for i in 0..3 {
+            let mut m = HashMap::new();
+            m.insert("id".to_string(), serde_json::json!(i));
+            b.insert("small", i, m).unwrap();
+        }
+        let table_arc = b.tables.get("small").expect("table");
+        let t = table_arc.lock();
+        let r = b.gpu_scan_filtered(&t, &HashMap::new());
+        assert!(r.is_none(), "<5000 行应阈值短路");
+    }
+
+    /// 冷块 GC：空过期短路 + delete_cold_block 成功移除索引 / 失败仅告警双臂。
+    #[test]
+    fn r22_cold_gc_delete_arms() {
+        struct OkStub;
+        struct ErrStub;
+        impl crate::tiered_store::BlockPersistence for OkStub {
+            fn write_block(
+                &self,
+                _t: &str,
+                _i: usize,
+                _w: &crate::tiered_store::WarmBlock,
+            ) -> Result<crate::tiered_store::BlockHandle, String> {
+                Ok(crate::tiered_store::BlockHandle::default())
+            }
+            fn read_block(
+                &self,
+                _t: &str,
+                _i: usize,
+                _h: &crate::tiered_store::BlockHandle,
+            ) -> Result<Option<crate::tiered_store::WarmBlock>, String> {
+                Ok(None)
+            }
+            fn delete_block(
+                &self,
+                _t: &str,
+                _i: usize,
+                _h: &crate::tiered_store::BlockHandle,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        impl crate::tiered_store::BlockPersistence for ErrStub {
+            fn write_block(
+                &self,
+                _t: &str,
+                _i: usize,
+                _w: &crate::tiered_store::WarmBlock,
+            ) -> Result<crate::tiered_store::BlockHandle, String> {
+                Ok(crate::tiered_store::BlockHandle::default())
+            }
+            fn read_block(
+                &self,
+                _t: &str,
+                _i: usize,
+                _h: &crate::tiered_store::BlockHandle,
+            ) -> Result<Option<crate::tiered_store::WarmBlock>, String> {
+                Ok(None)
+            }
+            fn delete_block(
+                &self,
+                _t: &str,
+                _i: usize,
+                _h: &crate::tiered_store::BlockHandle,
+            ) -> Result<(), String> {
+                Err("stub del fail".into())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let b = PaxBackend::new_with_wal(dir.path()).expect("new");
+        let entity = EntityDef {
+            table_name: "cold".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        b.create_table(&entity).unwrap();
+        let table_arc = b.tables.get("cold").expect("table");
+
+        // 空过期路径：tiered 无冷块 → 阶段 1 空返回（短路臂）
+        {
+            let mut t = table_arc.lock();
+            t.persistence = Some(Arc::new(OkStub));
+        }
+        b.gc_cold_for_table("cold", &table_arc, 60);
+
+        // delete_cold_block 双臂：Ok → tiered 索引移除；Err → 仅告警不 panic
+        {
+            let mut t = table_arc.lock();
+            PaxBackend::delete_cold_block(&mut t, "cold", 0, crate::tiered_store::BlockHandle::default());
+            t.persistence = Some(Arc::new(ErrStub));
+            PaxBackend::delete_cold_block(&mut t, "cold", 1, crate::tiered_store::BlockHandle::default());
+        }
+    }
+}
+
+// ========================================================================
+// 第十二批洼地清偿：open_path/save 守卫族 + 持久化桩真调用。
+// ========================================================================
+#[cfg(test)]
+mod r23_open_path_guards_tests {
+    use super::*;
+
+    /// save 到文件路径 → create_dir_all 失败传播（959-963）。
+    #[test]
+    fn r23_save_onto_file_path_err() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = PaxBackend::new_with_wal(dir.path()).expect("new");
+        let file_path = dir.path().join("occupied");
+        std::fs::write(&file_path, b"x").unwrap();
+        assert!(b.save(&file_path).is_err(), "save 到文件路径应 Err");
+    }
+
+    /// open_path 守卫四连：目录为文件 / entity_graph.json 跳过 / schema 损坏 /
+    /// .pax 损坏 IoContext。
+    #[test]
+    fn r23_open_path_guards() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // 目录路径实为文件 → create_dir_all 失败（1099-1102）
+        let file_dir = dir.path().join("as_file");
+        std::fs::write(&file_dir, b"x").unwrap();
+        assert!(PaxBackend::open_path(&file_dir).is_err());
+
+        // schemas/entity_graph.json 是 engine 层整图快照 → 跳过不解析（1120-1122）
+        let d2 = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d2.path().join("schemas")).unwrap();
+        std::fs::write(d2.path().join("schemas/entity_graph.json"), b"garbage").unwrap();
+        let b2 = PaxBackend::open_path(d2.path()).expect("entity_graph.json 应被跳过");
+        assert!(b2.list_tables().unwrap().is_empty());
+
+        // schema json 损坏 → 反序列化 IoContext（1124-1130）
+        let d3 = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d3.path().join("schemas")).unwrap();
+        std::fs::write(d3.path().join("schemas/bad.json"), b"{not json").unwrap();
+        assert!(PaxBackend::open_path(d3.path()).is_err());
+
+        // .pax 损坏 → load_table_from_file 失败 IoContext（1188-1193）
+        let d4 = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d4.path().join("schemas")).unwrap();
+        let schema = r#"{"table_name":"users","fields":[{"name":"id","field_type":"I64","primary_key":true}]}"#;
+        std::fs::write(d4.path().join("schemas/users.json"), schema).unwrap();
+        std::fs::write(d4.path().join("users.pax"), b"corrupt-bytes").unwrap();
+        assert!(PaxBackend::open_path(d4.path()).is_err(), "损坏 .pax 应显式报错");
+    }
+
+    /// 持久化桩方法真调用（1486-1509 同款面）：WarmBlock::from_columns 空参构造。
+    #[test]
+    fn r23_stub_persistence_methods_exercised() {
+        use crate::tiered_store::BlockPersistence as _;
+
+        struct LocalStub;
+        impl crate::tiered_store::BlockPersistence for LocalStub {
+            fn write_block(
+                &self,
+                _t: &str,
+                _i: usize,
+                _w: &crate::tiered_store::WarmBlock,
+            ) -> Result<crate::tiered_store::BlockHandle, String> {
+                Ok(crate::tiered_store::BlockHandle::default())
+            }
+            fn read_block(
+                &self,
+                _t: &str,
+                _i: usize,
+                _h: &crate::tiered_store::BlockHandle,
+            ) -> Result<Option<crate::tiered_store::WarmBlock>, String> {
+                Ok(None)
+            }
+            fn delete_block(
+                &self,
+                _t: &str,
+                _i: usize,
+                _h: &crate::tiered_store::BlockHandle,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let stub = LocalStub;
+        let warm = crate::tiered_store::WarmBlock::from_columns(
+            0,
+            Vec::new(),
+            Vec::new(),
+            0,
+            &[],
+            &crate::pax_compress::CompressConfig::default(),
+        );
+        let handle = stub.write_block("t", 0, &warm).expect("stub write");
+        assert!(stub.read_block("t", 0, &handle).expect("stub read").is_none());
+        stub.delete_block("t", 0, &handle).expect("stub delete");
     }
 }

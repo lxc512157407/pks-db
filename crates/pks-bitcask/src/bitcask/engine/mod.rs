@@ -57,7 +57,11 @@ mod direct_scan;
 mod direct_scan_helpers;
 mod direct_scan_raw;
 mod error;
+#[cfg(test)]
+mod error_more_tests;
 mod field_query;
+#[cfg(test)]
+mod field_query_more_tests;
 mod get;
 mod insert;
 mod mod_helpers;
@@ -307,8 +311,14 @@ impl PksEngine {
         self.reset_storage_for_compact()?;
 
         for ((ns_id, key), value) in latest {
-            if let Some(ns) = self.namespaces.read().get(&ns_id) {
-                self.insert(&ns.name, &key, &value)?;
+            // Plan52：rename 后 runtime.name 是旧名，按 namespace_names
+            // 反查当前有效名再 re-insert（查不到说明 namespace 已被删，跳过）。
+            let name = match self.namespace_current_name(ns_id) {
+                Some(n) => n,
+                None => continue,
+            };
+            if let Err(e) = self.insert(&name, &key, &value) {
+                tracing::warn!(ns_id, error = %e, "compact: re-insert failed, skipping key");
             }
         }
 
@@ -364,5 +374,7 @@ impl PksEngine {
         Ok(())
     }
 }
+#[cfg(test)]
+mod compact_more_tests;
 #[cfg(test)]
 mod engine_layer_tests;

@@ -92,6 +92,25 @@ impl StorageBackend for BitcaskBackend {
         Ok(())
     }
 
+    fn rename_table(&self, old: &str, new: &str) -> PksResult<()> {
+        // bitcask engine 层的 namespace rename（元数据操作，无数据迁移）
+        self.engine.rename_namespace(old, new)?;
+        // entity_graph 由 engine 层处理
+        Ok(())
+    }
+
+    fn alter_rename_column(&self, _table: &str, _old: &str, _new: &str) -> PksResult<()> {
+        // bitcask 层是 L0 行缓冲，schema 由 PaxBackend 维护
+        // rename column 只改 PaxTable 的 field_names，不涉及 bitcask 层
+        Ok(())
+    }
+
+    fn alter_add_column(&self, _table: &str, _field: &pks_common::entity::FieldDef) -> PksResult<()> {
+        // bitcask 层是 L0 行缓冲，schema 由 PaxBackend 维护
+        // add column 只改 PaxTable 的 field_names，不涉及 bitcask 层
+        Ok(())
+    }
+
     /// P4.R1：接收 PksDb 创建的 entity_graph Arc，替换自身空 DashMap。
     ///
     /// 使 storage 层的 schema 查询（get_field_names/deserialize_row_with_graph）

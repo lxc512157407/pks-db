@@ -193,7 +193,10 @@ fn delta_encoding(non_null: &[i64]) -> Option<ColumnEncoding> {
     let mut max_delta = 0i64;
     let mut min_delta = 0i64;
     for i in 1..non_null.len() {
-        let delta = non_null[i] - non_null[i - 1];
+        // wrapping：极端 i64 列（跨 i64::MIN/MAX）相邻差会溢出——模 2^64 差值
+        // 与 encode_delta 的 wrapping 链路自洽（i8 delta 存低 8 位，解码模加还原），
+        // debug 构建不再 panic；差值超 i8 域时照常拒绝 Delta 落 Raw。
+        let delta = non_null[i].wrapping_sub(non_null[i - 1]);
         if delta > max_delta {
             max_delta = delta;
         }
@@ -243,3 +246,5 @@ pub use codec::{decode_column, encode_column};
 mod codec;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod codec_guard_tests;

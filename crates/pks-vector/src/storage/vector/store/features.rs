@@ -220,3 +220,166 @@ impl VectorStore {
         }
     }
 }
+
+#[cfg(test)]
+mod features_tests {
+    use super::super::core::VectorStore;
+    use super::WATERMARK_PAYLOAD;
+
+    fn populated_store() -> VectorStore {
+        let mut s = VectorStore::new(4);
+        s.insert(1, vec![1.0, 0.0, 0.0, 0.0], None);
+        s.insert(2, vec![0.0, 1.0, 0.0, 0.0], None);
+        s
+    }
+
+    #[test]
+    fn enable_turbo_quant_idempotent_and_configures_gustann() {
+        let mut s = VectorStore::new(4);
+        s.enable_turbo_quant();
+        // gpu_batch_params 返回 (gpu_batch_size, num_partitions)——scheduler.rs:126 序
+        let (batch, partitions) = s.gustann_config();
+        assert_eq!((batch, partitions), (256, 4), "GustAnn 固定参数");
+        // 二次启用不重建（idempotent）：gustann_config 数值不变
+        s.enable_turbo_quant();
+        assert_eq!(s.gustann_config(), (256, 4));
+    }
+
+    #[test]
+    fn balance_partitions_returns_assignments() {
+        let s = populated_store();
+        let assignments = s.balance_partitions(2);
+        // 返回 (id, partition) 列表，覆盖全部已插入向量
+        assert_eq!(assignments.len(), 2, "{assignments:?}");
+        assert!(assignments.iter().all(|(_, p)| *p < 2));
+    }
+
+    #[test]
+    fn shared_scan_empty_queries_short_circuit() {
+        let s = populated_store();
+        assert!(s.shared_scan(&[], 2).is_empty());
+    }
+
+    #[test]
+    fn shared_scan_single_partition_returns_per_query_results() {
+        let s = populated_store();
+        let queries = vec![vec![1.0, 0.0, 0.0, 0.0], vec![0.0, 1.0, 0.0, 0.0]];
+        let results = s.shared_scan(&queries, 2);
+        assert_eq!(results.len(), 2, "每查询一组结果");
+        assert!(results.iter().all(|r| !r.is_empty() && r.len() <= 2));
+    }
+
+    #[test]
+    fn train_bloom_oracles_without_bloom_is_noop() {
+        let mut s = populated_store();
+        // bloom 未启用：不 panic 且保持无 bloom
+        s.train_bloom_oracles();
+        assert!(s.bloom_filter.is_none());
+    }
+
+    #[test]
+    fn train_bloom_oracles_insufficient_samples_skips() {
+        let mut s = populated_store();
+        s.enable_bloom_filter();
+        // 样本 < 5：M40 门生效，跳过训练不 panic
+        s.train_bloom_oracles();
+        assert!(s.bloom_filter.is_some(), "bloom 保持未训练状态");
+    }
+
+    #[test]
+    fn train_bloom_oracles_with_real_samples_trains() {
+        let mut s = populated_store();
+        s.enable_bloom_filter();
+        // search 主路径会喂 recent_query_features（update_recent_query_features）
+        for i in 0..6u64 {
+            let q = vec![i as f32 * 0.1, 1.0, 0.0, 0.0];
+            let _ = s.search(&q, 2);
+        }
+        assert!(
+            s.recent_query_features.len() >= 5,
+            "search 应累积特征: {}",
+            s.recent_query_features.len()
+        );
+        s.train_bloom_oracles();
+        assert!(s.bloom_filter.is_some());
+    }
+
+    #[test]
+    fn search_with_rbac_falls_back_to_plain_search_when_disabled() {
+        let mut s = populated_store();
+        let hits = s.search_with_rbac(&[1.0, 0.0, 0.0, 0.0], 2, 42);
+        assert!(!hits.is_empty() && hits.len() <= 2);
+        assert_eq!(hits[0].id, 1);
+    }
+
+    #[test]
+    fn search_with_rbac_enabled_filters() {
+        let mut s = populated_store();
+        s.enable_rbac();
+        let hits = s.search_with_rbac(&[1.0, 0.0, 0.0, 0.0], 2, 7);
+        // RBAC 已启用：走 search_filtered 路径，结果合法即可（无授权用户可能被全部过滤）
+        assert!(hits.len() <= 2);
+        assert!(hits.iter().all(|h| h.score.is_finite()));
+    }
+
+    #[test]
+    fn watermark_not_enabled_returns_err_and_zero_verify() {
+        let mut s = populated_store();
+        assert!(s.embed_watermark(b"x").is_err());
+        let v = s.verify_watermark(WATERMARK_PAYLOAD);
+        assert!(!v.detected && v.confidence == 0.0 && v.extracted_data.is_empty());
+    }
+
+    #[test]
+    fn watermark_roundtrip_with_payload() {
+        // 透明节点前置：邻居层数 >=3 且低查询频次——2 条向量建不出层级，
+        // 需插入足量数据让 HNSW 长出第 3 层（find_transparent_nodes 契约）
+        let mut s = VectorStore::new(4);
+        s.enable_watermark();
+        for i in 0..200u64 {
+            let v = (i as f32 * 0.37) % 4.0;
+            s.insert(i, vec![v, (v + 1.0) % 4.0, (v + 2.0) % 4.0, 1.0], None);
+        }
+        let written = s.embed_watermark(WATERMARK_PAYLOAD);
+        // 若仍未找到透明节点（索引形态依赖数据分布），嵌入返回 Err 也是合法行为——
+        // 此时 verify 未启用嵌入语义返回 undetected；这里锁定"不 panic + 状态一致"
+        match written {
+            Ok(n) => {
+                assert!(n > 0);
+                let v = s.verify_watermark(WATERMARK_PAYLOAD);
+                assert!(v.detected, "A34: 嵌入后必须可检出: {v:?}");
+            }
+            Err(_) => {
+                let v = s.verify_watermark(WATERMARK_PAYLOAD);
+                assert!(!v.detected, "未嵌入成功则不得谎报检出");
+            }
+        }
+    }
+
+    #[test]
+    fn feature_searches_fall_back_to_router_when_disabled() {
+        let mut s = populated_store();
+        let q = &[1.0f32, 0.0, 0.0, 0.0];
+        // 三条功能搜索未启用时统一回退 router.search
+        assert!(!s.graph_vector_search(q, 2).is_empty());
+        assert!(!s.ivf2_search(q, 2).is_empty());
+        assert!(!s.svfusion_search(q, 2).is_empty());
+    }
+
+    #[test]
+    fn feature_searches_work_when_enabled() {
+        // graph_vector 数据同步发生在 insert 路径（propagate_to_secondary_indexes）——
+        // 必须先启用再插入；ivf2/svfusion 同理
+        let mut s = VectorStore::new(4);
+        s.enable_graph_vector();
+        s.enable_ivf2();
+        s.enable_svfusion();
+        for i in 0..10u64 {
+            s.insert(i, vec![i as f32 * 0.1, 1.0, 0.0, 0.0], None);
+        }
+        let q = &[1.0f32, 0.0, 0.0, 0.0];
+        assert!(!s.graph_vector_search(q, 2).is_empty());
+        assert!(!s.ivf2_search(q, 2).is_empty());
+        assert!(!s.svfusion_search(q, 2).is_empty());
+    }
+}

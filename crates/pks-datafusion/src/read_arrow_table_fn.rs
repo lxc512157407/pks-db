@@ -129,3 +129,90 @@ mod read_arrow_fn_tests {
         assert!(err.to_string().contains("string literal"), "{err}");
     }
 }
+
+/// R15c 补缺：真实 IPC 文件路径（Utf8/LargeUtf8 字面量双形态 + .feather
+/// 扩展名对齐分支 + 不存在路径拒绝）。
+#[cfg(test)]
+mod read_arrow_fn_real_file_tests {
+    use super::*;
+    use datafusion::arrow::array::Int64Array;
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::arrow::record_batch::RecordBatch;
+
+    fn write_ipc_file(path: &std::path::Path) {
+        let schema = Arc::new(Schema::new(vec![Field::new("x", DataType::Int64, false)]));
+        let batch = RecordBatch::try_new(
+            Arc::clone(&schema),
+            vec![Arc::new(Int64Array::from(vec![1, 2]))],
+        )
+        .unwrap();
+        let file = std::fs::File::create(path).unwrap();
+        let mut writer =
+            datafusion::arrow::ipc::writer::FileWriter::try_new(file, schema.as_ref()).unwrap();
+        writer.write(&batch).unwrap();
+        writer.finish().unwrap();
+    }
+
+    fn session() -> SessionState {
+        datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build()
+    }
+
+    #[test]
+    fn reads_arrow_ipc_file_via_utf8_literal() {
+        let dir = std::env::temp_dir().join(format!("pks_r15c_arrow_u8_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("data.arrow");
+        write_ipc_file(&path);
+
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(path.to_string_lossy().to_string())),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        let provider = ReadArrowFunc.call_with_args(args).expect("IPC 文件可读");
+        assert_eq!(provider.schema().field(0).name(), "x");
+        assert_eq!(provider.schema().field(0).data_type(), &DataType::Int64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_feather_extension_aligned() {
+        // ListingTableUrl 按 file_extension 过滤：.feather 需显式对齐（注释实锤）
+        let dir = std::env::temp_dir().join(format!("pks_r15c_arrow_fe_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("data.feather");
+        write_ipc_file(&path);
+
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::LargeUtf8(Some(path.to_string_lossy().to_string())),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        let provider = ReadArrowFunc.call_with_args(args).expect(".feather 可读（LargeUtf8 双形态）");
+        assert_eq!(provider.schema().field(0).name(), "x");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nonexistent_path_rejected() {
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(
+                std::env::temp_dir()
+                    .join(format!("pks_r15c_no_such_{}.arrow", std::process::id()))
+                    .to_string_lossy()
+                    .to_string(),
+            )),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        assert!(
+            ReadArrowFunc.call_with_args(args).is_err(),
+            "不存在的路径必须报错（No files found / infer 失败）"
+        );
+    }
+}

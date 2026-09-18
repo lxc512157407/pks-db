@@ -565,7 +565,7 @@ impl PksDbBuilder {
         // F1 修复：构造提前到分布式 runtime 之前，同一实例注入三处消费点——
         // RemoteShardBackend（③闸门/单节点 after_wal，构造点注入）、executor
         // （dispatch 写路径闸门 + on_access）、PksDb.hook_registry（HTTP/mcp 访问
-        // 记录② + StateMachine 节点钩子）。47c1fd78 拆旧接线后三个 setter 无人调用，
+        // 记录② + StateMachine 节点钩子）。47c1fd78〔sha 验伪 2026-09-18〕 拆旧接线后三个 setter 无人调用，
         // 本行恢复"构造即注入"闭环。
         // 钩子内部持有 local_storage（原始引擎后端）：OwnershipGate/ValueAudit/CDC 的
         // old-value 读在 Leader 本地即可满足；HotRegionHook 的 PaxBackend downcast 若

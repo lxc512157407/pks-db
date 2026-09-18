@@ -314,4 +314,168 @@ mod decoding_roundtrip_tests {
     fn decode_compact_values_empty() {
         assert!(decode_compact_values(&[]).is_empty());
     }
+
+    // ── 以下为 R15 覆盖率实测补缺（解码 String/Array/Object + skip 守卫）──
+
+    fn enc(v: &CompactValue) -> Vec<u8> {
+        let mut b = Vec::new();
+        crate::binary_codec::encode_value_to_bytes(v, &mut b);
+        b
+    }
+
+    #[test]
+    fn decode_u64_and_f64_roundtrip() {
+        for v in [CompactValue::U64(0), CompactValue::U64(u64::MAX)] {
+            let bytes = enc(&v);
+            let (back, n) = decode_value_from_bytes(&bytes).unwrap();
+            assert_eq!(back, v);
+            assert_eq!(n, 9);
+        }
+        for v in [CompactValue::F64(1.5), CompactValue::F64(-2.5)] {
+            let bytes = enc(&v);
+            let (back, n) = decode_value_from_bytes(&bytes).unwrap();
+            assert_eq!(back.to_json_value(), v.to_json_value());
+            assert_eq!(n, 9);
+        }
+    }
+
+    #[test]
+    fn decode_string_small_inline_uses_smallstr() {
+        let bytes = enc(&CompactValue::from("hi"));
+        let (v, n) = decode_value_from_bytes(&bytes).unwrap();
+        assert!(matches!(v, CompactValue::SmallStr(_)), "短串解码走 SmallStr inline");
+        assert_eq!(v.as_str(), Some("hi"));
+        assert_eq!(n, 5 + 2);
+    }
+
+    #[test]
+    fn decode_string_long_falls_to_heap_string() {
+        let long = "x".repeat(64);
+        let bytes = enc(&CompactValue::from(long.as_str()));
+        let (v, n) = decode_value_from_bytes(&bytes).unwrap();
+        assert!(matches!(v, CompactValue::String(_)), "超 22 字节解码落堆 String");
+        assert_eq!(v.as_str(), Some(long.as_str()));
+        assert_eq!(n, 5 + 64);
+    }
+
+    #[test]
+    fn decode_string_invalid_utf8_lossy_replacement() {
+        // 手工构造非法 UTF-8 载荷：tag 0x05 + len=2 + [0xFF, 0xFE]
+        let mut bytes = vec![0x05];
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&[0xFF, 0xFE]);
+        let (v, n) = decode_value_from_bytes(&bytes).unwrap();
+        assert_eq!(n, 7);
+        assert_eq!(v.as_str(), Some("\u{FFFD}\u{FFFD}"), "非法 UTF-8 走 lossy 替换");
+    }
+
+    #[test]
+    fn decode_array_roundtrip_and_count_guard() {
+        let json = serde_json::json!([1, "a", true, null]);
+        let bytes = enc(&CompactValue::Json(json.clone()));
+        let (v, n) = decode_value_from_bytes(&bytes).unwrap();
+        assert_eq!(n, bytes.len(), "数组解码必须消费全部字节");
+        assert_eq!(v.to_json_value(), json);
+
+        // 声明 count 超过剩余字节 → None（OOM 防御，实测 60GB 分配事故的闸）
+        let mut evil = vec![0x06];
+        evil.extend_from_slice(&10u32.to_le_bytes());
+        assert!(decode_value_from_bytes(&evil).is_none());
+    }
+
+    #[test]
+    fn decode_object_roundtrip_and_rejections() {
+        let json = serde_json::json!({"k": 1, "flag": true});
+        let bytes = enc(&CompactValue::Json(json.clone()));
+        let (v, n) = decode_value_from_bytes(&bytes).unwrap();
+        assert_eq!(n, bytes.len());
+        assert_eq!(v.to_json_value(), json);
+
+        // 键 tag 非 0x05 → None
+        let mut evil = vec![0x07];
+        evil.extend_from_slice(&1u32.to_le_bytes());
+        evil.push(0x01); // 非 0x05 键 tag
+        evil.extend_from_slice(&0u32.to_le_bytes());
+        assert!(decode_value_from_bytes(&evil).is_none());
+
+        // 声明 count 超过剩余字节 → None（对称防御）
+        let mut evil2 = vec![0x07];
+        evil2.extend_from_slice(&9u32.to_le_bytes());
+        assert!(decode_value_from_bytes(&evil2).is_none());
+    }
+
+    #[test]
+    fn skip_value_guards_reject_truncated() {
+        // Bool 截断（1 字节）
+        assert!(skip_value(&[0x01]).is_none());
+        // Numeric 截断（< 9 字节）
+        assert!(skip_value(&[0x02, 0, 0, 0]).is_none());
+        // String 声明长度越界
+        let mut s = vec![0x05];
+        s.extend_from_slice(&100u32.to_le_bytes());
+        s.extend_from_slice(b"ab");
+        assert!(skip_value(&s).is_none());
+        // Array 声明 count 超过剩余字节
+        let mut a = vec![0x06];
+        a.extend_from_slice(&10u32.to_le_bytes());
+        assert!(skip_value(&a).is_none());
+        // Object 键 tag 非法
+        let mut o = vec![0x07];
+        o.extend_from_slice(&1u32.to_le_bytes());
+        o.push(0x02);
+        assert!(skip_value(&o).is_none());
+        // 未知 tag
+        assert!(skip_value(&[0xAB]).is_none());
+    }
+
+    #[test]
+    fn skip_array_and_object_nested_widths() {
+        // [1, "ab"] 嵌套结构：skip 与 decode 宽度一致
+        let json = serde_json::json!([1, "ab"]);
+        let bytes = enc(&CompactValue::Json(json));
+        let skip_n = skip_value(&bytes).unwrap();
+        let dec_n = decode_value_from_bytes(&bytes).unwrap().1;
+        assert_eq!(skip_n, dec_n);
+
+        // {"k": [true, null]} 对象嵌套
+        let json2 = serde_json::json!({"k": [true, null]});
+        let bytes2 = enc(&CompactValue::Json(json2));
+        assert_eq!(
+            skip_value(&bytes2).unwrap(),
+            decode_value_from_bytes(&bytes2).unwrap().1
+        );
+    }
+
+    #[test]
+    fn decode_depth_guard_rejects_over_128_nesting() {
+        // 构造 depth+1 层嵌套数组（内层 [null]）：>128 层 → None（栈溢出守卫）
+        let mut bytes = vec![0x06];
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(0x00); // 最内层 [null] 的 null
+        let mut nested = bytes.clone();
+        for _ in 0..135 {
+            let mut wrapper = vec![0x06];
+            wrapper.extend_from_slice(&1u32.to_le_bytes());
+            wrapper.extend_from_slice(&nested);
+            nested = wrapper;
+        }
+        assert!(
+            decode_value_from_bytes(&nested).is_none(),
+            "超 MAX_DECODE_DEPTH(128) 的嵌套必须拒绝"
+        );
+        // 浅层照常解码
+        let mut shallow = vec![0x06];
+        shallow.extend_from_slice(&1u32.to_le_bytes());
+        shallow.extend_from_slice(&bytes);
+        assert!(decode_value_from_bytes(&shallow).is_some(), "10 层内正常解码");
+    }
+
+    #[test]
+    fn decode_stream_stops_at_garbage_tail() {
+        let mut data = enc(&CompactValue::I64(7));
+        data.push(0xFF); // 垃圾尾
+        let out = decode_compact_values(&data);
+        assert_eq!(out.len(), 1, "垃圾尾处停止解码（None → break）");
+        assert_eq!(out[0], CompactValue::I64(7));
+    }
 }

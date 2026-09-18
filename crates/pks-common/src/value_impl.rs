@@ -26,6 +26,12 @@ impl PartialEq for CompactValue {
             (CompactValue::SmallStr(a), CompactValue::String(b)) => a.as_str() == b.as_str(),
             (CompactValue::String(a), CompactValue::SmallStr(b)) => a.as_str() == b.as_str(),
             (CompactValue::Json(a), CompactValue::Json(b)) => a == b,
+            // R15 修复：Decimal128 自等比较缺失——(Decimal128,Decimal128) 落
+            // `_ => false` 恒不等（与 Time 漏臂同族）。scale 是身份的一部分
+            // （尾零承载 scale 语义，见 to_json_value canonical 字符串策略）。
+            (CompactValue::Decimal128(a, sa), CompactValue::Decimal128(b, sb)) => {
+                a == b && sa == sb
+            }
             // A-75 修复：I64 与 U64 跨类型比较时，负数永远不等于无符号数。
             // 原先 `*a as u64 == *b` 会把 I64(-1) 的补码 0xFFFF_FFFF_FFFF_FFFF
             // 视为等于 U64(u64::MAX)，数学上 -1 != 18446744073709551615。

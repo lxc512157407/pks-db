@@ -62,6 +62,44 @@ pub fn simd_filter_i64_eq(column: &ColumnBlock, target: i64) -> Vec<usize> {
     simd_filter_i64(column, target, SimdCmp::Eq)
 }
 
+// ========================================================================
+// 第十三批洼地清偿：非 I64 backing 的逐行回退臂 + 标量比较六分支。
+// ========================================================================
+#[cfg(test)]
+mod r24_simd_fallback_tests {
+    use super::*;
+    use crate::columnar_store::types::TypedColumn;
+    use std::sync::Arc;
+
+    fn i32_col(vals: Vec<i32>) -> ColumnBlock {
+        let n = vals.len();
+        ColumnBlock {
+            data: TypedColumn::I32(Arc::new(vals)),
+            pending: Vec::new(),
+            null_bitmap: vec![false; n],
+            zone_map: None,
+            encoding: crate::columnar_store::Encoding::Plain,
+            row_count: n,
+        }
+    }
+
+    /// 非 I64 backing → 逐行解包回退臂（44-57）+ simd_cmp_i64 六比较（67-75）。
+    #[test]
+    fn r24_fallback_and_cmp_matrix() {
+        let col = i32_col(vec![1, -5, 3]);
+        assert_eq!(simd_filter_i64(&col, 3, SimdCmp::Eq), vec![2]);
+        assert_eq!(simd_filter_i64(&col, 3, SimdCmp::Ne), vec![0, 1]);
+        assert_eq!(simd_filter_i64(&col, 0, SimdCmp::Gt), vec![0, 2]);
+        assert_eq!(simd_filter_i64(&col, 1, SimdCmp::Gte), vec![0, 2]);
+        assert_eq!(simd_filter_i64(&col, 0, SimdCmp::Lt), vec![1]);
+        assert_eq!(simd_filter_i64(&col, 1, SimdCmp::Lte), vec![0, 1]);
+        // 向后兼容包装器
+        assert_eq!(simd_filter_i64_eq(&col, -5), vec![1]);
+        // 空 I32 列回退
+        assert!(simd_filter_i64(&i32_col(vec![]), 1, SimdCmp::Eq).is_empty());
+    }
+}
+
 /// 标量比较（供回退路径和测试使用）
 #[inline]
 pub fn simd_cmp_i64(v: i64, target: i64, cmp: SimdCmp) -> bool {

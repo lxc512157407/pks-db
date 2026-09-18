@@ -10,6 +10,8 @@
 //! 格式：[value_len:u32][value:N][padding_to_8byte_alignment]
 
 mod manager;
+#[cfg(test)]
+mod manager_more_tests;
 mod segment;
 #[cfg(test)]
 mod segment_tests;

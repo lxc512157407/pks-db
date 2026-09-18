@@ -27,13 +27,14 @@ impl CrackIvfIndex {
 
         self.query_count += 1;
 
-        if self.partitions.len() <= 1
-            && self
-                .partitions
-                .first()
-                .is_none_or(|p| p.members.len() < self.config.split_threshold)
-        {
-            // 全局暴力搜索（尚未裂开）
+        if self.partitions.len() <= 1 {
+            // 全局暴力搜索（尚未裂开）。
+            // 门条件刻意不含 `members.len() < split_threshold`：单分区时
+            // members == vectors.len()（所有向量都在唯一分区里），若外层加
+            // `members < split_threshold` 而内层裂开门要求 `vectors >=
+            // split_threshold`，两条件在单分区上恒矛盾——crack_all 结构性
+            // 不可达（2026-09-18 覆盖率攻坚 round4 考古实锤，唯一调用点
+            // 从未执行）。裂开时机由内层门统一控制。
             let mut results: Vec<(crate::vector::hnsw::VectorId, f32)> = self
                 .vectors
                 .iter()

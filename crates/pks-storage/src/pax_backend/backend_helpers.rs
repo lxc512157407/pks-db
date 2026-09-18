@@ -406,6 +406,47 @@ impl PaxBackend {
         }
         let count = raw_rows.len();
 
+        // 1.5 投机列拼装消费：尝试用预拼好的 blocks 跳过 V2/V3 处理
+        //    集合校验：keys(投机器) == keys(热区) → 命中白捡；不等 → 丢弃回退
+        let raw_keys: std::collections::HashSet<i64> = raw_rows.iter().map(|(k, _, _)| *k).collect();
+        if let Some((mut spec_blocks, staging)) = self.speculative_columns.take(table) {
+            let spec_keys: std::collections::HashSet<i64> = spec_blocks
+                .iter()
+                .flat_map(|b| b.keys.iter().copied())
+                .chain(staging.iter().map(|(k, _)| *k))
+                .collect();
+            if spec_keys == raw_keys && !spec_keys.is_empty() {
+                use rayon::prelude::*;
+                let Some(table_arc) = self.tables.get(table) else {
+                    return Err(PksError::TableNotFound(table.to_string()));
+                };
+                let mut t = table_arc.lock();
+                // staging 剩余行（未攒满 chunk）也要拼成 block——遗漏即数据丢失
+                if !staging.is_empty() {
+                    let tail_block = super::PaxTable::build_block_generic(
+                        &staging,
+                        &t.field_names,
+                        &t.field_types,
+                    );
+                    spec_blocks.push(tail_block);
+                }
+                // 命中：直接注册投机器的 blocks，跳过 V2/V3 扫描+解码+rebuild
+                t.dirty.mark_all_dirty();
+                let base_idx = t.blocks.len();
+                t.key_index.reserve(spec_keys.len());
+                let key_index = &t.key_index;
+                spec_blocks.par_iter().enumerate().for_each(|(i, block)| {
+                    key_index.insert_block_keys(&block.keys, base_idx + i);
+                });
+                t.register_blocks_batch(spec_blocks);
+                drop(t);
+                // 热区清理（命中路径同样要清理 bitcask 热区行）
+                self.spawn_hot_region_cleanup(table, &raw_rows);
+                return Ok(count);
+            }
+            // 集合不等：投机器数据失效，丢弃走原路径（死时间产物，不亏）
+        }
+
         // 2. 分离 V2/V3 行和 fallback 行
         let (v2_rows, v3_rows, fallback_keys) = Self::split_raw_rows_by_fmt(&raw_rows, FORMAT_V2);
 

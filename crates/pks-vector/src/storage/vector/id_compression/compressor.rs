@@ -292,3 +292,125 @@ impl Iterator for CompressedIdIter<'_> {
         Some(val)
     }
 }
+
+#[cfg(test)]
+mod id_compression_tests {
+    use super::*;
+
+    #[test]
+    fn compress_decompress_roundtrip_sorted() {
+        let ids = vec![100u64, 5, 300, 42, 7];
+        let c = CompressedIdList::compress(&ids);
+        assert_eq!(c.decompress(), vec![5, 7, 42, 100, 300], "排序无关性：输出升序");
+        assert_eq!(c.len(), 5);
+        assert!(!c.is_empty());
+    }
+
+    #[test]
+    fn compress_empty() {
+        let c = CompressedIdList::compress(&[]);
+        assert!(c.is_empty());
+        assert_eq!(c.len(), 0);
+        assert!(c.decompress().is_empty());
+        assert!(c.get(0).is_none(), "空列表越界 None");
+        assert_eq!(c.compression_ratio(), 1.0);
+    }
+
+    #[test]
+    fn identical_ids_zero_bits_path() {
+        // 全同 ID：max_delta=0 → bits=0 特殊路径（vec![base; n]）
+        let c = CompressedIdList::compress(&[9u64, 9, 9, 9]);
+        assert_eq!(c.decompress(), vec![9, 9, 9, 9]);
+        assert_eq!(c.get(2), Some(9), "bits=0 路径 get");
+        assert_eq!(c.get_range(1, 3), vec![9, 9], "bits=0 路径 get_range");
+    }
+
+    #[test]
+    fn single_id() {
+        let c = CompressedIdList::compress(&[12345u64]);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c.get(0), Some(12345));
+        assert_eq!(c.decompress(), vec![12345]);
+    }
+
+    #[test]
+    fn get_oob_returns_none() {
+        // 🟡-6 契约：越界 None 而非 0
+        let c = CompressedIdList::compress(&[1u64, 2, 3]);
+        assert_eq!(c.get(3), None);
+        assert_eq!(c.get(usize::MAX), None);
+    }
+
+    #[test]
+    fn get_matches_decompress_all_positions() {
+        let ids: Vec<u64> = (0..50).map(|i| i * 37 + (i % 3)).collect();
+        let c = CompressedIdList::compress(&ids);
+        let full = c.decompress();
+        for (i, expect) in full.iter().enumerate() {
+            assert_eq!(c.get(i), Some(*expect), "pos {i}");
+        }
+    }
+
+    #[test]
+    fn get_range_semantics() {
+        let ids: Vec<u64> = (0..20).map(|i| 10 + i * 5).collect();
+        let c = CompressedIdList::compress(&ids);
+        let full = c.decompress();
+        // 中段
+        assert_eq!(c.get_range(3, 8), full[3..8].to_vec());
+        // end 超 len 截断
+        assert_eq!(c.get_range(15, 99), full[15..].to_vec());
+        // start >= end 空
+        assert!(c.get_range(5, 5).is_empty());
+        assert!(c.get_range(9, 3).is_empty());
+    }
+
+    #[test]
+    fn iter_yields_sorted_ids() {
+        let c = CompressedIdList::compress(&[8u64, 3, 100]);
+        let collected: Vec<u64> = c.iter().collect();
+        assert_eq!(collected, vec![3, 8, 100]);
+    }
+
+    #[test]
+    fn iter_empty_short_circuits() {
+        let c = CompressedIdList::compress(&[]);
+        assert_eq!(c.iter().count(), 0);
+    }
+
+    #[test]
+    fn prefix_sum_index_get_and_len() {
+        let ids: Vec<u64> = (0..10).map(|i| 100 + i * 3).collect();
+        let c = CompressedIdList::compress(&ids);
+        // A31: build_prefix_sum 显式构建（bits>0 且非空）
+        let ps = c.build_prefix_sum().expect("非平凡列表应有前缀和");
+        assert_eq!(ps.len(), 10);
+        assert!(!ps.is_empty());
+        let full = c.decompress();
+        for (i, expect) in full.iter().enumerate() {
+            assert_eq!(ps.get(i), Some(*expect), "ps pos {i}");
+        }
+        assert_eq!(ps.get(10), None, "越界 None");
+    }
+
+    #[test]
+    fn build_prefix_sum_none_for_trivial() {
+        // 空 / 全同（bits=0）→ None
+        assert!(CompressedIdList::compress(&[]).build_prefix_sum().is_none());
+        assert!(CompressedIdList::compress(&[5u64, 5, 5]).build_prefix_sum().is_none());
+    }
+
+    #[test]
+    fn sizes_and_ratio_sane() {
+        let ids: Vec<u64> = (0..1000).map(|i| 50_000 + i).collect();
+        let c = CompressedIdList::compress(&ids);
+        // 紧凑 ID：压缩后应显著小于原始 8000B
+        assert!(
+            c.compressed_size() < c.original_size(),
+            "{} vs {}",
+            c.compressed_size(),
+            c.original_size()
+        );
+        assert!(c.compression_ratio() > 1.0);
+    }
+}

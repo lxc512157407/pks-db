@@ -297,10 +297,195 @@ fn in_types_compatible(lhs: &datafusion::arrow::datatypes::DataType, rhs: &dataf
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datafusion::arrow::datatypes::DataType;
 
     #[test]
     fn rule_supports_rewrite() {
         assert!(InSubqueryProjectionRule.supports_rewrite());
+    }
+
+    // ── in_types_compatible 判定矩阵（SQLite/DuckDB 值语义口径）──
+
+    #[test]
+    fn numeric_family_is_mutually_compatible() {
+        assert!(in_types_compatible(&DataType::Int64, &DataType::Float64));
+        assert!(in_types_compatible(&DataType::Float32, &DataType::Int8));
+        assert!(in_types_compatible(
+            &DataType::Decimal128(38, 4),
+            &DataType::Int64
+        ));
+        assert!(in_types_compatible(
+            &DataType::Decimal256(38, 4),
+            &DataType::Float64
+        ));
+    }
+
+    #[test]
+    fn string_family_is_mutually_compatible() {
+        assert!(in_types_compatible(&DataType::Utf8, &DataType::LargeUtf8));
+        assert!(in_types_compatible(&DataType::Utf8View, &DataType::Utf8));
+    }
+
+    #[test]
+    fn cross_family_incompatible() {
+        // 数值 vs 字符串：永不相等（SLT in1 label-15..18 实锤链的判定根基）
+        assert!(!in_types_compatible(&DataType::Int64, &DataType::Utf8));
+        assert!(!in_types_compatible(&DataType::Utf8, &DataType::Float64));
+        // Binary 不入字符串族（二进制 vs 文本永不相等）
+        assert!(!in_types_compatible(&DataType::Utf8, &DataType::Binary));
+    }
+
+    #[test]
+    fn null_type_compatible_with_everything() {
+        assert!(in_types_compatible(&DataType::Null, &DataType::Int64));
+        assert!(in_types_compatible(&DataType::Utf8, &DataType::Null));
+    }
+
+    #[test]
+    fn identical_types_compatible_even_outside_families() {
+        // 同系判定兜底 l == r：布尔、时间戳、Binary 同型可比
+        assert!(in_types_compatible(&DataType::Boolean, &DataType::Boolean));
+        assert!(in_types_compatible(
+            &DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Microsecond, None),
+            &DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Microsecond, None)
+        ));
+        assert!(in_types_compatible(&DataType::Binary, &DataType::Binary));
+    }
+
+    #[test]
+    fn boolean_vs_numeric_incompatible() {
+        assert!(!in_types_compatible(&DataType::Boolean, &DataType::Int64));
+    }
+
+    // ── fold_cross_type_in_subqueries（默认面纯函数矩阵）────────
+
+    use datafusion::arrow::datatypes::{Field, Schema};
+    use datafusion::logical_expr::builder::LogicalTableSource;
+    use datafusion::logical_expr::logical_plan::Projection;
+    use datafusion::logical_expr::{in_subquery, not_in_subquery};
+    use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder};
+    use datafusion::scalar::ScalarValue;
+    use std::sync::Arc as StdArc;
+
+    /// 单列 typed 扫描（子查询/外层输入的最小构造）
+    fn typed_scan(name: &str, col: &str, dt: DataType) -> LogicalPlan {
+        let source = StdArc::new(LogicalTableSource::new(StdArc::new(Schema::new(vec![Field::new(
+            col, dt, false,
+        )]))));
+        LogicalPlanBuilder::scan(name, source, None)
+            .unwrap()
+            .build()
+            .unwrap()
+    }
+
+    /// `SELECT <lhs> IN (SELECT col FROM sub) AS r FROM src` 形态
+    fn in_subquery_projection(lhs: Expr, sub: LogicalPlan, negated: bool) -> LogicalPlan {
+        let e = if negated {
+            not_in_subquery(lhs, StdArc::new(sub))
+        } else {
+            in_subquery(lhs, StdArc::new(sub))
+        };
+        let input = StdArc::new(typed_scan("src", "a", DataType::Int64));
+        LogicalPlan::Projection(
+            Projection::try_new(vec![e.alias("r")], input).expect("projection 构造"),
+        )
+    }
+
+    fn folded_literal(plan: LogicalPlan) -> Option<ScalarValue> {
+        let LogicalPlan::Projection(p) = &plan else {
+            return None;
+        };
+        // 折叠产物 = Alias(Literal)（fold 以 schema_name 再别名，可能双层 Alias）
+        let mut inner: &Expr = p.expr.first()?;
+        while let Expr::Alias(a) = inner {
+            inner = a.expr.as_ref();
+        }
+        match inner {
+            Expr::Literal(sv, _) => Some(sv.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn fold_no_in_subquery_returns_none() {
+        let scan = typed_scan("src", "a", DataType::Int64);
+        let plan = LogicalPlan::Projection(
+            Projection::try_new(vec![col("a").alias("r")], StdArc::new(scan)).unwrap(),
+        );
+        assert!(fold_cross_type_in_subqueries(&plan).is_none(), "无 IN 子查询不动");
+    }
+
+    #[test]
+    fn fold_non_projection_root_returns_none() {
+        let plan = typed_scan("src", "a", DataType::Int64);
+        assert!(fold_cross_type_in_subqueries(&plan).is_none(), "非 Projection 根不动");
+    }
+
+    #[test]
+    fn fold_string_vs_int_folds_to_false() {
+        // 'hello' IN (SELECT x FROM t[Int])：跨系 → 常量 false（in1 label-15..18 契约）
+        let sub = typed_scan("t", "x", DataType::Int64);
+        let plan = in_subquery_projection(lit("hello"), sub, false);
+        let out = fold_cross_type_in_subqueries(&plan).expect("跨类型必须折叠");
+        assert_eq!(
+            folded_literal(out),
+            Some(ScalarValue::Boolean(Some(false))),
+            "IN 跨类型折叠为 false"
+        );
+    }
+
+    #[test]
+    fn fold_negated_folds_to_true() {
+        // 'hello' NOT IN (SELECT x[Int]) → true
+        let sub = typed_scan("t", "x", DataType::Int64);
+        let plan = in_subquery_projection(lit("hello"), sub, true);
+        let out = fold_cross_type_in_subqueries(&plan).expect("NOT IN 跨类型同样折叠");
+        assert_eq!(folded_literal(out), Some(ScalarValue::Boolean(Some(true))));
+    }
+
+    #[test]
+    fn fold_binary_vs_int_folds_to_false() {
+        // x'31' IN (SELECT x[Int])：Binary 不入数值系 → false
+        let sub = typed_scan("t", "x", DataType::Int64);
+        let lhs = Expr::Literal(ScalarValue::Binary(Some(vec![0x31])), None);
+        let plan = in_subquery_projection(lhs, sub, false);
+        let out = fold_cross_type_in_subqueries(&plan).expect("Binary×数值跨系折叠");
+        assert_eq!(folded_literal(out), Some(ScalarValue::Boolean(Some(false))));
+    }
+
+    #[test]
+    fn fold_comparable_types_left_untouched() {
+        // 数值 × 数值：可比 → 不折叠（交给原优化器）
+        let sub = typed_scan("t", "x", DataType::Int64);
+        let plan = in_subquery_projection(lit(1_i64), sub, false);
+        assert!(fold_cross_type_in_subqueries(&plan).is_none(), "同系可比不折叠");
+    }
+
+    #[test]
+    fn fold_null_lhs_left_untouched() {
+        // Null 家族与任意类型可比 → 不折叠
+        let sub = typed_scan("t", "x", DataType::Int64);
+        let plan = in_subquery_projection(
+            Expr::Literal(ScalarValue::Null, None),
+            sub,
+            false,
+        );
+        assert!(fold_cross_type_in_subqueries(&plan).is_none());
+    }
+
+    #[test]
+    fn fold_multi_column_subquery_ignored() {
+        // 子查询非单列：结构性不满足 → 不动
+        let source = StdArc::new(LogicalTableSource::new(StdArc::new(Schema::new(vec![
+            Field::new("x", DataType::Int64, false),
+            Field::new("y", DataType::Int64, false),
+        ]))));
+        let sub = LogicalPlanBuilder::scan("t", source, None)
+            .unwrap()
+            .build()
+            .unwrap();
+        let plan = in_subquery_projection(lit("hello"), sub, false);
+        assert!(fold_cross_type_in_subqueries(&plan).is_none(), "多列子查询不折叠");
     }
 }
 

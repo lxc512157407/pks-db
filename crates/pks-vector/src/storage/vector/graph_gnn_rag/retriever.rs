@@ -217,3 +217,161 @@ pub(crate) fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
         0.0
     }
 }
+
+#[cfg(test)]
+mod retriever_tests {
+    use super::*;
+
+    fn node(id: u64, emb: &[f32], label: &str) -> GraphNode {
+        GraphNode {
+            id,
+            embedding: emb.to_vec(),
+            label: label.into(),
+        }
+    }
+
+    fn edge(source: u64, target: u64, relation: &str, weight: f32) -> GraphEdge {
+        GraphEdge {
+            source,
+            target,
+            relation: relation.into(),
+            weight,
+        }
+    }
+
+    #[test]
+    fn gnn_forward_message_passing_normalizes() {
+        let mut layer = GnnLayer::new();
+        let mut embs = HashMap::new();
+        embs.insert(1u64, vec![1.0, 0.0]);
+        embs.insert(2u64, vec![0.0, 1.0]);
+        let edges = [edge(1, 2, "rel", 1.0)];
+
+        layer.forward(&mut embs, &edges);
+
+        // 节点 2 收到节点 1 的消息后仍应保持单位范数（forward 内部 L2 归一化）
+        let emb2 = &embs[&2];
+        let norm: f32 = emb2.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-5, "norm={norm}");
+    }
+
+    #[test]
+    fn gnn_forward_zero_norm_no_nan() {
+        // 全零嵌入 + 自环边：归一化分支 norm<=1e-10 必须跳过除法，不得产生 NaN
+        let mut layer = GnnLayer::new();
+        let mut embs = HashMap::new();
+        embs.insert(7u64, vec![0.0, 0.0, 0.0]);
+        let edges = [edge(7, 7, "self", 2.0)];
+
+        layer.forward(&mut embs, &edges);
+
+        assert!(embs[&7].iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn gnn_forward_missing_source_node_noop() {
+        // 边指向不存在的源节点：消息被丢弃，目标嵌入不变
+        let mut layer = GnnLayer::new();
+        let mut embs = HashMap::new();
+        embs.insert(2u64, vec![0.6, 0.8]);
+        let edges = [edge(99, 2, "dangling", 1.0)];
+
+        layer.forward(&mut embs, &edges);
+
+        assert_eq!(embs[&2], vec![0.6, 0.8]);
+    }
+
+    #[test]
+    fn run_gnn_importance_scores_degree_weighted() {
+        let mut r = GnnRagRetriever::new(2);
+        r.add_node(node(1, &[1.0, 0.0], "a"));
+        r.add_node(node(2, &[0.0, 1.0], "b"));
+        r.add_node(node(3, &[1.0, 1.0], "c"));
+        r.add_edge(edge(1, 2, "r1", 1.0));
+        r.add_edge(edge(1, 3, "r2", 1.0));
+        r.add_edge(edge(2, 3, "r3", 1.0));
+
+        r.run_gnn();
+
+        // 度越高的节点重要性越高：node1/node3 度 2，node2 度 2——三节点成环则度相等，
+        // 改用非对称图：node1 度 2（两条出边），node2/node3 度 1
+        let mut r2 = GnnRagRetriever::new(1);
+        r2.add_node(node(1, &[1.0, 0.0], "a"));
+        r2.add_node(node(2, &[0.0, 1.0], "b"));
+        r2.add_node(node(3, &[1.0, 1.0], "c"));
+        r2.add_edge(edge(1, 2, "r1", 1.0));
+        r2.add_edge(edge(1, 3, "r2", 1.0));
+        r2.run_gnn();
+
+        let imp = &r2.importance_scores;
+        assert!(imp.contains_key(&1) && imp.contains_key(&2) && imp.contains_key(&3));
+        assert!(
+            imp[&1] > imp[&2] && imp[&1] > imp[&3],
+            "degree-2 node must outrank degree-1: {imp:?}"
+        );
+    }
+
+    #[test]
+    fn retrieve_ranks_by_similarity_times_importance() {
+        let mut r = GnnRagRetriever::new(1);
+        r.add_node(node(1, &[1.0, 0.0], "near"));
+        r.add_node(node(2, &[0.0, 1.0], "far"));
+        r.add_edge(edge(1, 2, "r", 1.0));
+        r.run_gnn();
+
+        let hits = r.retrieve(&[1.0, 0.0], 2);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].0, 1, "query parallel to node1 must rank first: {hits:?}");
+    }
+
+    #[test]
+    fn retrieve_skips_dimension_mismatch_node() {
+        // BATCH16-🔴-9 契约：维度不匹配节点被跳过（不进结果集），不是相似度置 0
+        let mut r = GnnRagRetriever::new(1);
+        r.add_node(node(1, &[1.0, 0.0], "ok"));
+        r.add_node(node(2, &[1.0, 0.0, 0.0], "dim3"));
+        r.run_gnn();
+
+        let hits = r.retrieve(&[1.0, 0.0], 10);
+        assert_eq!(hits.len(), 1, "mismatched node must be excluded: {hits:?}");
+        assert_eq!(hits[0].0, 1);
+    }
+
+    #[test]
+    fn retrieve_empty_graph_returns_empty() {
+        let r = GnnRagRetriever::new(3);
+        assert!(r.retrieve(&[1.0], 5).is_empty());
+    }
+
+    #[test]
+    fn retrieve_top_k_truncates() {
+        let mut r = GnnRagRetriever::new(1);
+        for i in 0..8u64 {
+            r.add_node(node(i, &[i as f32, 1.0], "n"));
+        }
+        r.run_gnn();
+
+        let hits = r.retrieve(&[8.0, 1.0], 3);
+        assert_eq!(hits.len(), 3);
+    }
+
+    #[test]
+    fn cosine_similarity_contract() {
+        let _ = GnnLayer::default();
+        assert!((cosine_similarity(&[1.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-6);
+        assert!((cosine_similarity(&[1.0, 0.0], &[0.0, 1.0])).abs() < 1e-6);
+        assert!((cosine_similarity(&[1.0, 0.0], &[-1.0, 0.0]) + 1.0).abs() < 1e-6);
+        // 零向量保护：norm<=0 返回 0 不除零
+        assert_eq!(cosine_similarity(&[0.0, 0.0], &[1.0, 1.0]), 0.0);
+        assert_eq!(cosine_similarity(&[1.0, 1.0], &[0.0, 0.0]), 0.0);
+    }
+
+    #[test]
+    fn default_retriever_two_layers() {
+        let d = GnnRagRetriever::default();
+        assert_eq!(d.num_layers, 2);
+        assert_eq!(d.layers.len(), 2);
+        assert!(d.node_embeddings.is_empty() && d.edges.is_empty());
+        assert!(d.importance_scores.is_empty() && d.node_labels.is_empty());
+    }
+}

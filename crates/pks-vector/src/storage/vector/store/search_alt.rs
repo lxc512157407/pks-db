@@ -86,3 +86,61 @@ impl VectorStore {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod search_alt_tests {
+    use super::super::core::VectorStore;
+
+    fn populated_store() -> VectorStore {
+        let mut s = VectorStore::new(4);
+        s.insert(1, vec![1.0, 0.0, 0.0, 0.0], None);
+        s.insert(2, vec![0.0, 1.0, 0.0, 0.0], None);
+        s.insert(3, vec![0.9, 0.1, 0.0, 0.0], None);
+        s
+    }
+
+    #[test]
+    fn search_leann_returns_ranked_results() {
+        let mut s = populated_store();
+        let hits = s.search_leann(&[1.0, 0.0, 0.0, 0.0], 2);
+        assert!(!hits.is_empty() && hits.len() <= 2, "{hits:?}");
+        // 与查询向量平行的 id=1 必须排第一
+        assert_eq!(hits[0].id, 1, "{hits:?}");
+        assert!(hits[0].score.is_finite());
+    }
+
+    #[test]
+    fn search_leann_empty_store_no_panic() {
+        let mut s = VectorStore::new(4);
+        assert!(s.search_leann(&[1.0, 0.0, 0.0, 0.0], 3).is_empty());
+    }
+
+    #[test]
+    fn search_shg_returns_ranked_results() {
+        let mut s = populated_store();
+        let hits = s.search_shg(&[0.0, 1.0, 0.0, 0.0], 2);
+        assert!(!hits.is_empty() && hits.len() <= 2, "{hits:?}");
+        assert_eq!(hits[0].id, 2, "{hits:?}");
+    }
+
+    #[test]
+    fn search_shg_empty_store_no_panic() {
+        let mut s = VectorStore::new(4);
+        assert!(s.search_shg(&[0.0, 1.0, 0.0, 0.0], 3).is_empty());
+    }
+
+    #[test]
+    fn search_crack_ivf_returns_results_cold_start() {
+        // 冷启动语义：零索引初始化、查询驱动裂变——首查即须有结果不 panic
+        let mut s = populated_store();
+        let hits = s.search_crack_ivf(&[0.9, 0.1, 0.0, 0.0], 3);
+        assert!(!hits.is_empty() && hits.len() <= 3, "{hits:?}");
+        assert!(hits.iter().all(|h| h.score.is_finite()));
+    }
+
+    #[test]
+    fn search_crack_ivf_empty_store_no_panic() {
+        let mut s = VectorStore::new(4);
+        assert!(s.search_crack_ivf(&[1.0, 0.0, 0.0, 0.0], 2).is_empty());
+    }
+}

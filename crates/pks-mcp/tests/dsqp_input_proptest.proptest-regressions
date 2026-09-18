@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 62cd4cecd0fc1bfa94b62260b4b48a1a136c33c7560619ffa9a27ee0db478d26 # shrinks to has_data = true, has_filters = true
+cc 8bc25fca02fcbcd829ced44fc3b0b84baff778d4b2c960b26221982d8cebb582 # shrinks to data = Some(Bool(false))

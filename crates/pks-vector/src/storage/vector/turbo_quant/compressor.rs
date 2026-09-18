@@ -115,3 +115,91 @@ impl MultiVectorCompressor {
             .sqrt()
     }
 }
+
+#[cfg(test)]
+mod compressor_tests {
+    use super::*;
+
+    #[test]
+    fn train_empty_patches_is_noop() {
+        let mut c = MultiVectorCompressor::new();
+        c.train(&[]);
+        assert!(!c.trained);
+        assert!(c.centroids.is_empty());
+    }
+
+    #[test]
+    fn train_all_zero_dim_is_noop() {
+        // 全部 patch 维度 0（空向量）：min dim=0 → 早退，不训练
+        let mut c = MultiVectorCompressor::new();
+        c.train(&[vec![], vec![]]);
+        assert!(!c.trained);
+    }
+
+    #[test]
+    fn train_skips_short_patches_no_oob() {
+        // 维度口径 = min(所有 patch 维度)（compressor.rs:43）：[2,2,1] → dim=1，
+        // 码本 1 维；训练循环内 filter(len>=dim) 保证不越界（不 panic 即契约达成）
+        let mut c = MultiVectorCompressor::new();
+        c.n_centroids = 4;
+        c.train(&[vec![1.0, 2.0], vec![3.0, 4.0], vec![5.0]]);
+        assert!(c.trained);
+        assert_eq!(c.centroids.len(), 4);
+        assert!(c.centroids.iter().all(|v| v.len() == 1));
+        assert!(c.centroids.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn train_converges_to_patch_cluster() {
+        // 两个紧致簇 + n_centroids=2：训练后码本应覆盖两个簇中心附近
+        let mut c = MultiVectorCompressor::new();
+        c.n_centroids = 2;
+        let cluster_a = vec![vec![0.0, 0.0], vec![0.1, 0.0], vec![0.0, 0.1]];
+        let cluster_b = vec![vec![10.0, 10.0], vec![10.1, 10.0], vec![10.0, 10.1]];
+        let mut patches = cluster_a;
+        patches.extend(cluster_b);
+        c.train(&patches);
+        assert!(c.trained);
+
+        // 压缩后：距两簇中心最近的 patch 得分应高于中距离 patch
+        let scored = c.compress(&[vec![0.05, 0.05], vec![5.0, 5.0]]);
+        assert!(!scored.is_empty());
+        assert!(scored[0].1 >= scored[scored.len() - 1].1, "按得分降序");
+    }
+
+    #[test]
+    fn compress_untrained_returns_all_identity() {
+        let c = MultiVectorCompressor::new();
+        let scored = c.compress(&[vec![1.0], vec![2.0], vec![3.0]]);
+        assert_eq!(scored.len(), 3);
+        assert!(scored.iter().all(|&(i, s)| s == 1.0 && i < 3));
+    }
+
+    #[test]
+    fn compress_prunes_by_ratio() {
+        let mut c = MultiVectorCompressor::new();
+        c.n_centroids = 2;
+        c.train(&[vec![0.0], vec![1.0], vec![10.0], vec![11.0]]);
+        c.prune_ratio = 0.5;
+
+        let scored = c.compress(&[vec![0.1], vec![0.2], vec![10.1], vec![10.2]]);
+        // 4 patch × 0.5 = 2 保留
+        assert_eq!(scored.len(), 2, "prune_ratio=0.5 保留一半: {scored:?}");
+    }
+
+    #[test]
+    fn compress_empty_patches_returns_empty() {
+        let mut c = MultiVectorCompressor::new();
+        c.train(&[vec![1.0, 1.0]]);
+        assert!(c.compress(&[]).is_empty());
+    }
+
+    #[test]
+    fn default_config_values() {
+        let c = MultiVectorCompressor::default();
+        assert_eq!(c.n_centroids, 256);
+        assert!((c.prune_ratio - 0.7).abs() < 1e-6);
+        assert!(!c.trained);
+        let _ = MultiVectorCompressor::new();
+    }
+}

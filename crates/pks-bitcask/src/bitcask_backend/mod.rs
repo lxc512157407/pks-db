@@ -26,5 +26,9 @@ pub mod txn_journal;
 mod update;
 mod update_helpers;
 mod utils;
+#[cfg(test)]
+mod crash_recovery_replay_tests;
+#[cfg(test)]
+mod utils_more_tests;
 
 pub use open::BitcaskBackend;

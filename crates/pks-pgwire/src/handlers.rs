@@ -767,7 +767,17 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
 
 /// 统计 SQL 里的 `$N` 占位符个数（= 最大 N；PG 规定占位符编号从 1 连续）。
 /// 字符串字面量内的 `$` 不算（'...' 跳过）。
-fn count_placeholders(sql: &str) -> usize {
+///
+/// 暴露为 pub 以供 fuzz target 直接验证（同 kmeans.rs 先例）。
+///
+/// 数字串解析在 65535 处封顶（Bind 帧参数计数是 Int16，PG 协议上限）：
+/// 恶意客户端 Parse 帧带超长数字占位符（如 21 个 9）时，无封顶的
+/// `n*10+d` 会溢出 usize（debug panic / release 畸变后
+/// `vec![PgType::TEXT; n]` 巨额分配）——wire 可达面必须防御。
+#[doc(hidden)]
+pub fn count_placeholders(sql: &str) -> usize {
+    /// Bind 帧参数计数协议上限（Int16 无符号域）
+    const MAX_PLACEHOLDERS: usize = 65535;
     let mut max = 0usize;
     let mut in_str = false;
     let bytes: Vec<char> = sql.chars().collect();
@@ -780,7 +790,8 @@ fn count_placeholders(sql: &str) -> usize {
                 let mut j = i + 1;
                 let mut n = 0usize;
                 while j < bytes.len() && bytes[j].is_ascii_digit() {
-                    n = n * 10 + bytes[j].to_digit(10).unwrap() as usize;
+                    // 封顶后 n ≤ 65535，n*10+9 ≤ 655359 恒不溢出；继续消费数字防截断误读
+                    n = (n * 10 + bytes[j].to_digit(10).unwrap() as usize).min(MAX_PLACEHOLDERS);
                     j += 1;
                 }
                 max = max.max(n);
@@ -809,7 +820,10 @@ fn count_placeholders(sql: &str) -> usize {
 /// 依赖长度启发式——pgwire 0.40 的 get_parameter_types 返回空（v1 限制），
 /// 无法拿到 OID 做精确解码，长度启发式覆盖 int2/int4/int8/float4/float8/bool/
 /// text 的 PG 标准二进制宽度。
-fn substitute_placeholders(
+///
+/// 暴露为 pub 以供 fuzz target 直接验证（同 kmeans.rs 先例）。
+#[doc(hidden)]
+pub fn substitute_placeholders(
     sql: &str,
     params: &[Option<::bytes::Bytes>],
     binary: bool,
@@ -835,7 +849,10 @@ fn substitute_placeholders(
 }
 
 /// PG 二进制格式参数 → SQL 字面量（长度启发式，见 substitute_placeholders 文档）。
-fn decode_binary_literal(b: &[u8]) -> String {
+///
+/// 暴露为 pub 以供 fuzz target 直接验证（同 kmeans.rs 先例）。
+#[doc(hidden)]
+pub fn decode_binary_literal(b: &[u8]) -> String {
     match b.len() {
         // bool：单字节 0x01/0x00（PG 二进制 bool）
         1 if b[0] == 0 || b[0] == 1 => (b[0] == 1).to_string(),
@@ -852,8 +869,10 @@ fn decode_binary_literal(b: &[u8]) -> String {
             let v = i64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
             let f = f64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
             // float8 的有限域若解释成 i64 超出 ±2^53 之外且 float 解释是"整齐"值
-            //（如 1.5/-0.125），优先 float 字面量
-            if v.abs() > (1i64 << 53) && f.is_finite() && f != 0.0 && (f * 1e6).fract() == 0.0 {
+            //（如 1.5/-0.125），优先 float 字面量。
+            // v.abs() 在 i64::MIN 溢出 panic（wire 可达：Bind 二进制参数 0x8000..00），
+            // 用无溢出比较（saturating_abs）
+            if v.saturating_abs() > (1i64 << 53) && f.is_finite() && f != 0.0 && (f * 1e6).fract() == 0.0 {
                 format!("{f}")
             } else {
                 v.to_string()
@@ -1187,5 +1206,147 @@ mod classify_sql_tests {
             classify_sql("SELECT 1; SELECT 2").unwrap(),
             SqlCategory::Unsupported
         ));
+    }
+}
+
+// ============================================================================
+// plan41.1 §3.2 P2：PG wire 协议帧属性测试（proptest）
+//
+// 属性面（协议帧处理契约）：
+// 1. count_placeholders：字符串感知 + 最大编号连续（$3 $1 $3 → 3）
+// 2. substitute_placeholders 文本模式：占位符替换 + 引号转义 + 从大到小防前缀冲突
+// 3. substitute_placeholders 二进制模式：int2/int4/int8/float8/bool 解码 + text 回退
+// 4. decode_binary_literal：边界值安全（i64::MIN / float8 特殊字节）
+// 5. classify_sql：语句分型正确性（Query/Dml/Ddl/Unsupported）
+// ============================================================================
+#[cfg(test)]
+mod pgwire_frame_proptests {
+    use super::*;
+    use bytes::Bytes;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// 属性 1：count_placeholders 正确统计最大编号
+        #[test]
+        fn prop_placeholder_count(n in 1usize..=20) {
+            let mut sql = "SELECT * FROM t".to_string();
+            for i in 1..=n {
+                sql.push_str(&format!(" AND c{i} = ${i}"));
+            }
+            prop_assert_eq!(count_placeholders(&sql), n);
+        }
+
+        /// 属性 1b：恶意超长数字占位符被封顶（Bind 帧 Int16 上限 65535）
+        #[test]
+        fn prop_placeholder_overflow_capped(digit_len in 5usize..=40) {
+            let sql = format!("SELECT * FROM t WHERE a = ${}", "9".repeat(digit_len));
+            let n = count_placeholders(&sql);
+            prop_assert!(n <= 65535, "占位符计数必须封顶 65535，实际 {}", n);
+        }
+
+        /// 属性 2a：文本模式占位符替换后无残留占位符
+        #[test]
+        fn prop_text_substitute_no_placeholder_left(n in 1usize..=10) {
+            let sql = "SELECT $1";
+            let params: Vec<Option<Bytes>> = (0..n)
+                .map(|i| Some(Bytes::copy_from_slice(format!("v{i}").as_bytes())))
+                .collect();
+            let out = substitute_placeholders(sql, &params, false);
+            prop_assert!(!out.contains('$'), "替换后不应残留 $：{}", out);
+        }
+
+        /// 属性 2b：文本模式引号转义正确（单引号翻倍、首尾引号包裹）
+        #[test]
+        fn prop_text_escaping_preserves_content(s in "[^']{0,30}") {
+            let params = [Some(Bytes::copy_from_slice(s.as_bytes()))];
+            let out = substitute_placeholders("SELECT $1", &params, false);
+            prop_assert!(out.starts_with("SELECT '") && out.ends_with('\''),
+                "文本参数必须被引号包裹：{}", out);
+            // 内部单引号已翻倍
+            let inner = &out["SELECT '".len()..out.len() - 1];
+            prop_assert!(inner.chars().filter(|c| *c == '\'').count() % 2 == 0,
+                "单引号必须翻倍：{}", out);
+        }
+
+        /// 属性 2c：反向替换防前缀冲突（$1 不吃 $11 前缀）
+        #[test]
+        fn prop_reverse_order_no_collision(_once in 0u8..1) {
+            let params: Vec<Option<Bytes>> = std::iter::once(Some(Bytes::from("a")))
+                .chain(std::iter::repeat(None).take(9))
+                .chain(std::iter::once(Some(Bytes::from("eleventh"))))
+                .collect();
+            let out = substitute_placeholders("SELECT $11, $1", &params, false);
+            prop_assert!(out.contains("'eleventh'") && out.contains("'a'"),
+                "$11 与 $1 不得互相污染：{}", out);
+        }
+
+        /// 属性 3a：二进制 int8 往返（大端 i64 → 十进制文本）
+        #[test]
+        fn prop_binary_int8_roundtrip(v in -1_000_000i64..=1_000_000) {
+            let b = v.to_be_bytes();
+            let out = substitute_placeholders("SELECT $1", &[Some(Bytes::copy_from_slice(&b))], true);
+            prop_assert!(out.contains(&v.to_string()), "{} 未出现在 {}", v, out);
+        }
+
+        /// 属性 3b：二进制 bool PG 约定（0x00/0x01 → true/false）
+        #[test]
+        fn prop_binary_bool_pg_convention(v in proptest::bool::ANY) {
+            let b = [if v { 1u8 } else { 0u8 }];
+            prop_assert_eq!(decode_binary_literal(&b), v.to_string());
+        }
+
+        /// 属性 3c：任意 8 字节输入不 panic 且产出可解析字面量或文本
+        #[test]
+        fn prop_binary_any_bytes_safe(b in proptest::collection::vec(0u8..=255, 8)) {
+            let bytes: [u8; 8] = b.clone().try_into().unwrap();
+            let out = decode_binary_literal(&bytes);
+            prop_assert!(out.parse::<i64>().is_ok() || out.parse::<f64>().is_ok() || out.starts_with('\''),
+                "产出必须是数值字面量或引号文本：{}", out);
+        }
+
+        /// 属性 4：i64::MIN / i64::MAX 边界安全（saturating_abs 防 panic）
+        #[test]
+        fn prop_i64_bounds_no_panic(_once in 0u8..1) {
+            let out = decode_binary_literal(&i64::MIN.to_be_bytes());
+            prop_assert_eq!(out, i64::MIN.to_string());
+            let out = decode_binary_literal(&i64::MAX.to_be_bytes());
+            prop_assert_eq!(out, i64::MAX.to_string());
+        }
+
+        /// 属性 5：classify_sql 语句分型
+        #[test]
+        fn prop_classify_all_categories(_once in 0u8..1) {
+            for (sql, is_q, is_dml, is_ddl) in [
+                ("SELECT 1", true, false, false),
+                ("WITH c AS (SELECT 1) SELECT * FROM c", true, false, false),
+                ("INSERT INTO t VALUES (1)", false, true, false),
+                ("UPDATE t SET a = 1", false, true, false),
+                ("DELETE FROM t", false, true, false),
+                ("CREATE TABLE t (id int)", false, false, true),
+                ("DROP TABLE t", false, false, true),
+                ("BEGIN", false, false, false),
+                ("EXPLAIN SELECT 1", false, false, false),
+            ] {
+                let cat = classify_sql(sql).unwrap();
+                let got_q = matches!(cat, SqlCategory::Query);
+                let got_dml = matches!(cat, SqlCategory::Dml);
+                let got_ddl = matches!(cat, SqlCategory::Ddl);
+                prop_assert!((got_q, got_dml, got_ddl) == (is_q, is_dml, is_ddl),
+                    "{} 期望 (q={}, dml={}, ddl={}) 实际 (q={}, dml={}, ddl={})",
+                    sql, is_q, is_dml, is_ddl, got_q, got_dml, got_ddl);
+            }
+        }
+
+        /// 属性 6：字符串字面量内的 $N 不是占位符
+        #[test]
+        fn prop_placeholder_in_string_ignored(_once in 0u8..1) {
+            for (sql, expect) in [
+                ("SELECT '$1' , $2", 2),
+                ("SELECT 'foo$99bar' , $1", 1),
+                ("SELECT '$1' || '$2'", 0),
+            ] {
+                prop_assert_eq!(count_placeholders(sql), expect, "sql={}", sql);
+            }
+        }
     }
 }

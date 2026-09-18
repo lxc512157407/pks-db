@@ -362,7 +362,7 @@ mod tests {
 
     /// 测试专用放行 Authorizer。
     ///
-    /// 背景：🔴-18.99（2026-08-11, 614c28b0）起 dispatch_guard 无 Authorizer 时
+    /// 背景：🔴-18.99（2026-08-11, 614c28b0〔sha 验伪 2026-09-18〕）起 dispatch_guard 无 Authorizer 时
     /// 对 DML fail-closed——本模块测试的 Insert 前置数据写入需要显式授权。
     /// 列安全测试只测 Select 列裁剪，授权语义与测试目标正交，全放行即可。
     struct TestAllowAllAuthorizer;

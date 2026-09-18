@@ -392,25 +392,36 @@ pub fn expr_has_function(e: &Expr) -> bool {
     }
 }
 
-/// 从 SELECT 语句中提取 WHERE 条件字符串（用于联邦查询按需本地化）。
-///
-/// 仅处理简单单表 SELECT；复杂查询（JOIN/子查询等）返回 None。
-/// 返回的字符串可直接用于 `CopyEngine::copy_where` 的 condition 参数。
-pub fn extract_where_clause(sql: &str) -> Option<String> {
-    let stmts = crate::sql_compat::parser::parse_sql(sql).ok()?;
-    let stmt = stmts.into_iter().next()?;
-    let Statement::Query(query) = stmt else {
-        return None;
-    };
-    let SetExpr::Select(select) = &*query.body else {
-        return None;
-    };
-    // 仅单表查询才按需复制（多表 JOIN 无法简单映射 condition）
-    if select.from.len() != 1 {
-        return None;
+    /// 从 SELECT 语句中提取 WHERE 条件字符串（用于联邦查询按需本地化）。
+    ///
+    /// 仅处理简单单表 SELECT；复杂查询（JOIN/子查询等）返回 None。
+    /// 返回的字符串可直接用于 `CopyEngine::copy_where` 的 condition 参数。
+    pub fn extract_where_clause(sql: &str) -> Option<String> {
+        let stmts = crate::sql_compat::parser::parse_sql(sql).ok()?;
+        let stmt = stmts.into_iter().next()?;
+        let Statement::Query(query) = stmt else {
+            return None;
+        };
+        let SetExpr::Select(select) = &*query.body else {
+            return None;
+        };
+        // 仅单表查询才按需复制（多表 JOIN 无法简单映射 condition）
+        if select.from.len() != 1 {
+            return None;
+        }
+        // R14 修复（文档契约兑现）：sqlparser 把 JOIN 折进单个 TableWithJoins、
+        // 派生表是 TableFactor::Derived——两者 from.len() 都是 1，原判定放行。
+        // 唯一调用方（spawn_background_localization）有 tables.len()==1 上游护栏
+        // 故未成活 bug，但函数自身的单表契约必须自洽，不得依赖调用方兜底。
+        let only = select.from.first()?;
+        if !only.joins.is_empty() {
+            return None;
+        }
+        if !matches!(only.relation, TableFactor::Table { .. }) {
+            return None;
+        }
+        select.selection.as_ref().map(|expr| expr.to_string())
     }
-    select.selection.as_ref().map(|expr| expr.to_string())
-}
 
 #[cfg(test)]
 mod tests {
@@ -535,5 +546,168 @@ mod tests {
         assert!(scope("COPYRIGHTED_TABLE").is_none());
         // 无方向词不猜
         assert!(scope("COPY t 'x.csv'").is_none());
+    }
+
+    // ── leaf_name / collect_table（schema 前缀剥离）─────────────
+
+    #[test]
+    fn test_leaf_name_strips_schema_prefix() {
+        let sql = "SELECT * FROM myschema.mytable";
+        let stmt = parse_sql(sql).unwrap().pop().unwrap();
+        assert_eq!(statement_table_names(&stmt), vec!["mytable"]);
+
+        let sql = "SELECT * FROM a.b.c";
+        let stmt = parse_sql(sql).unwrap().pop().unwrap();
+        assert_eq!(statement_table_names(&stmt), vec!["c"], "多级前缀只留叶子");
+    }
+
+    #[test]
+    fn test_statement_table_names_multi_from_comma() {
+        let sql = "SELECT * FROM t1, t2";
+        let stmt = parse_sql(sql).unwrap().pop().unwrap();
+        let tables = statement_table_names(&stmt);
+        assert_eq!(tables.len(), 2, "逗号多表 FROM 也要收集（缓存按表失效依赖）");
+    }
+
+    #[test]
+    fn test_statement_table_names_non_query_returns_empty() {
+        let stmt = parse_sql("INSERT INTO t VALUES (1)").unwrap().pop().unwrap();
+        assert!(statement_table_names(&stmt).is_empty(), "非 SELECT 语句返回空");
+    }
+
+    // ── extract_pitr_version（时间旅行 LSN 提取）────────────────
+
+    #[test]
+    fn test_pitr_system_time_as_of_numeric() {
+        let sql = "SELECT * FROM t FOR SYSTEM_TIME AS OF 42";
+        let stmt = parse_sql(sql).unwrap().pop().unwrap();
+        assert_eq!(extract_pitr_version(&stmt), Some(("t".to_string(), 42)));
+    }
+
+    #[test]
+    fn test_pitr_no_version_returns_none() {
+        let sql = "SELECT * FROM t";
+        let stmt = parse_sql(sql).unwrap().pop().unwrap();
+        assert!(extract_pitr_version(&stmt).is_none());
+    }
+
+    #[test]
+    fn test_pitr_non_query_returns_none() {
+        let stmt = parse_sql("INSERT INTO t VALUES (1)").unwrap().pop().unwrap();
+        assert!(extract_pitr_version(&stmt).is_none());
+    }
+
+    // ── normalize_ident（大小写折叠与引号语义）──────────────────
+
+    #[test]
+    fn test_normalize_ident_folds_case_when_unquoted() {
+        let id = sqlparser::ast::Ident::new("ABC");
+        assert_eq!(normalize_ident(&id), "abc");
+    }
+
+    #[test]
+    fn test_normalize_ident_preserves_quoted() {
+        let id = sqlparser::ast::Ident::with_quote('"', "HElLo");
+        assert_eq!(normalize_ident(&id), "HElLo", "引号=大小写敏感，保留原样");
+    }
+
+    // ── write_invalidation_for_stmt 全分支矩阵 ──────────────────
+
+    #[test]
+    fn test_invalidation_insert_update_delete_target_tables() {
+        let cases = [
+            ("INSERT INTO t VALUES (1)", "t"),
+            ("UPDATE t SET a = 1", "t"),
+            ("DELETE FROM t", "t"),
+        ];
+        for (sql, table) in cases {
+            let stmt = parse_sql(sql).unwrap().pop().unwrap();
+            let scope = write_invalidation_for_stmt(&stmt)
+                .unwrap_or_else(|| panic!("{sql} 应有失效范围"));
+            assert!(
+                matches!(scope, InvalidationScope::Tables(ref t) if t == &vec![table.to_string()]),
+                "{sql} 应按表 [{table}] 失效"
+            );
+        }
+    }
+
+    #[test]
+    fn test_invalidation_ddl_and_truncate_all() {
+        let cases = [
+            "CREATE TABLE t (a INT)",
+            "DROP TABLE t",
+            "TRUNCATE TABLE t",
+        ];
+        for sql in cases {
+            let stmt = parse_sql(sql).unwrap().pop().unwrap();
+            assert!(
+                matches!(write_invalidation_for_stmt(&stmt), Some(InvalidationScope::All)),
+                "{sql} 必须 ALL 失效"
+            );
+        }
+    }
+
+    // ── is_complex_statement 判定矩阵（DSQP 兜底路由契约）───────
+
+    #[test]
+    fn test_is_complex_matrix() {
+        let complex = [
+            "SELECT DISTINCT a FROM t",
+            "SELECT a FROM t HAVING COUNT(*) > 1",
+            "SELECT a FROM t QUALIFY RANK() OVER (ORDER BY a) = 1",
+            "WITH c AS (SELECT 1) SELECT * FROM c",
+            "SELECT * FROM (SELECT 1) sub",
+            "SELECT a FROM t WHERE a IN (SELECT b FROM u)",
+            "SELECT a FROM t UNION SELECT b FROM u",
+            "SELECT a + 1 FROM t",
+            "SELECT COUNT(*) FROM t",
+        ];
+        for sql in complex {
+            let stmt = parse_sql(sql).unwrap().pop().unwrap();
+            assert!(is_complex_statement(&stmt), "应判复杂: {sql}");
+        }
+
+        let simple = [
+            "SELECT a, b FROM t WHERE a = 1",
+            "SELECT a FROM t ORDER BY a",
+            "SELECT a FROM t LIMIT 5",
+        ];
+        for sql in simple {
+            let stmt = parse_sql(sql).unwrap().pop().unwrap();
+            assert!(!is_complex_statement(&stmt), "应判简单: {sql}");
+        }
+    }
+
+    #[test]
+    fn test_is_complex_statement_non_query_false() {
+        let stmt = parse_sql("INSERT INTO t VALUES (1)").unwrap().pop().unwrap();
+        assert!(!is_complex_statement(&stmt), "DML 不走复杂度判定（转译器处理）");
+    }
+
+    // ── extract_where_clause（联邦查询按需本地化）───────────────
+
+    #[test]
+    fn test_extract_where_clause_simple_select() {
+        let cond = extract_where_clause("SELECT a FROM t WHERE a > 5 AND b < 3").unwrap();
+        assert_eq!(cond, "a > 5 AND b < 3");
+    }
+
+    #[test]
+    fn test_extract_where_clause_no_where_returns_none() {
+        assert!(extract_where_clause("SELECT a FROM t").is_none());
+    }
+
+    #[test]
+    fn test_extract_where_clause_join_returns_none() {
+        assert!(extract_where_clause(
+            "SELECT * FROM t JOIN u ON t.id = u.id WHERE t.a > 1"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn test_extract_where_clause_non_select_returns_none() {
+        assert!(extract_where_clause("DELETE FROM t").is_none());
+        assert!(extract_where_clause("NOT A SQL").is_none());
     }
 }

@@ -165,3 +165,12 @@ fn from_i64_makes_i64() {
     let cv = CompactValue::from(42_i64);
     assert!(matches!(cv, CompactValue::I64(42)));
 }
+
+/// R15 回归：Decimal128 自等比较曾漏出手工 PartialEq（落 `_ => false` 恒不等，
+/// 与 Time 漏臂同族）。scale 是身份一部分（尾零承载 scale 语义）。
+#[test]
+fn decimal128_equality_including_scale_identity() {
+    assert_eq!(CompactValue::Decimal128(250, 2), CompactValue::Decimal128(250, 2));
+    assert_ne!(CompactValue::Decimal128(250, 2), CompactValue::Decimal128(250, 0));
+    assert_ne!(CompactValue::Decimal128(250, 2), CompactValue::Decimal128(251, 2));
+}

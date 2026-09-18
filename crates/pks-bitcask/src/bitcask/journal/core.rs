@@ -718,3 +718,7 @@ mod journal_core_main_path_tests {
         assert!(j.path().to_string_lossy().contains("pksdb-mem-"), "内存模式临时路径");
     }
 }
+
+#[cfg(test)]
+#[path = "core_policy_tests.rs"]
+mod policy_tests;

@@ -1497,3 +1497,422 @@ mod pax_io_column_r1_tests {
         assert!(read_pax_block_parallel(&zero, 1, None).is_err());
     }
 }
+
+// ========================================================================
+// 第十一批洼地清偿：v4/v5 帧读写矩阵的 lib 内嵌面
+//
+// llvm-cov --lib 口径只跑 lib 测试——tests/ 集成面的 v4 矩阵与 v5 forbp
+// 用例不进测量，read_v4_*/read_v5_forbp_column/forbp_vals_to_typed 在
+// lib 口径下整片未覆盖。本模块把同构矩阵内嵌进 lib：写侧
+// write_pax_block_with 产帧 → 读侧分发逐臂消费，另加帧头损坏守卫与
+// forbp_vals_to_typed 直调（Ok 臂经 reader 不可达——fused 快路径吃掉
+// 全部合法 (phys,width) 组合，泛型兜底只剩 Err 契约，直调钉死）。
+// ========================================================================
+#[cfg(test)]
+mod v4v5_lib_matrix_tests {
+    use super::*;
+    use crate::columnar_store::types::TypedColumn;
+    use crate::columnar_store::{ColumnBlock, ColumnValue, Encoding};
+    use crate::pax_backend::utils::{write_pax_block_with, CompressionAlgo};
+    use crate::pax_backend::PaxBlock;
+    use std::sync::Arc;
+
+    fn fixed_col(data: TypedColumn, n: usize) -> ColumnBlock {
+        ColumnBlock {
+            data,
+            pending: Vec::new(),
+            null_bitmap: vec![false; n],
+            zone_map: None,
+            encoding: Encoding::Plain,
+            row_count: n,
+        }
+    }
+
+    fn block_with(col: ColumnBlock, n: usize) -> Vec<u8> {
+        let block = PaxBlock {
+            keys: (1..=n as i64).collect(),
+            columns: vec![col],
+            deleted: vec![false; n],
+            row_count: n,
+            bloom: None,
+            evicted: false,
+            estimated_size: 0,
+        };
+        let mut buf = Vec::new();
+        write_pax_block_with(&mut buf, &block, CompressionAlgo::None).expect("write block");
+        buf
+    }
+
+    /// v3 块 = [crc:4][row_count:4][keys:8n][deleted:n][col_frame]
+    fn col_frame(buf: &[u8], n: usize) -> &[u8] {
+        &buf[8 + 9 * n..]
+    }
+
+    fn enc_tag_of(buf: &[u8], n: usize) -> u32 {
+        let frame = col_frame(buf, n);
+        u32::from_le_bytes(frame[4..8].try_into().unwrap())
+    }
+
+    fn roundtrip_fixed(data: TypedColumn, n: usize) -> ColumnBlock {
+        let buf = block_with(fixed_col(data, n), n);
+        let (col, _) = read_column_block_from_slice(col_frame(&buf, n)).expect("read back");
+        col
+    }
+
+    /// v4-fixed 六 PHYS 变体（lib 口径）：U64/U32/Date/Time/Bool/Dec128。
+    #[test]
+    fn r22_v4_fixed_phys_variants_roundtrip() {
+        let u64s: Vec<u64> = (0..16).map(|i| (i as u64) << 56 | 0xFF).collect();
+        match roundtrip_fixed(TypedColumn::U64(Arc::new(u64s.clone())), 16).data {
+            TypedColumn::U64(v) => assert_eq!(v.as_ref(), &u64s),
+            other => panic!("U64 读回变体错: {other:?}"),
+        }
+        let u32s: Vec<u32> = (0..16).map(|i| 0xF000_0000 + i as u32).collect();
+        match roundtrip_fixed(TypedColumn::U32(u32s.clone()), 16).data {
+            TypedColumn::U32(v) => assert_eq!(v.as_ref() as &[_], &u32s as &[_]),
+            other => panic!("U32 读回变体错: {other:?}"),
+        }
+        let dates: Vec<i32> = (0..16).map(|i| 19_000 + i * 7 - 3).collect();
+        match roundtrip_fixed(TypedColumn::Date(Arc::new(dates.clone())), 16).data {
+            TypedColumn::Date(v) => assert_eq!(v.as_ref(), &dates),
+            other => panic!("Date 读回变体错: {other:?}"),
+        }
+        let times: Vec<i64> = (0..16).map(|i| 86_399_000_000i64 + i).collect();
+        match roundtrip_fixed(TypedColumn::Time(Arc::new(times.clone())), 16).data {
+            TypedColumn::Time(v) => assert_eq!(v.as_ref(), &times),
+            other => panic!("Time 读回变体错: {other:?}"),
+        }
+        let bools: Vec<bool> = (0..16).map(|i| i % 3 == 0).collect();
+        match roundtrip_fixed(TypedColumn::Bool(Arc::new(bools.clone())), 16).data {
+            TypedColumn::Bool(v) => assert_eq!(v.as_ref(), &bools),
+            other => panic!("Bool 读回变体错: {other:?}"),
+        }
+        let decs: Vec<i128> = (0..16).map(|i| (i as i128) * 1_000_000_000_000 - 7).collect();
+        match roundtrip_fixed(TypedColumn::Decimal128(Arc::new(decs.clone()), 0), 16).data {
+            TypedColumn::Decimal128(v, _) => assert_eq!(v.as_ref(), &decs),
+            other => panic!("Dec128 读回变体错: {other:?}"),
+        }
+    }
+
+    /// v4-var：Str 原文 + Bytes hex 语义（变长 offsets 差分解码臂）。
+    #[test]
+    fn r22_v4_var_str_bytes_roundtrip() {
+        let strs: Vec<String> = vec![
+            "alpha".into(),
+            String::new(),
+            "a much longer straw of text for the var region".into(),
+            "δ".into(),
+        ];
+        let col = ColumnBlock::from_values(strs.iter().cloned().map(ColumnValue::Str).collect());
+        let buf = block_with(col, 4);
+        let (rb, _) = read_column_block_from_slice(col_frame(&buf, 4)).expect("read str");
+        for (i, want) in strs.iter().enumerate() {
+            assert_eq!(rb.get(i), Some(ColumnValue::Str(want.clone())), "row {i}");
+        }
+
+        let vals: Vec<Vec<u8>> = vec![vec![1], vec![2, 2, 2], vec![], vec![4; 40]];
+        let col = ColumnBlock::from_values(
+            vals.iter().cloned().map(ColumnValue::Bytes).collect(),
+        );
+        let buf = block_with(col, 4);
+        let (rb, _) = read_column_block_from_slice(col_frame(&buf, 4)).expect("read bytes");
+        match rb.data {
+            TypedColumn::Bytes(vlb) => {
+                for (i, want) in vals.iter().enumerate() {
+                    assert_eq!(vlb.get_str(i).unwrap_or("?").as_bytes(), want.as_slice());
+                }
+            }
+            other => panic!("Bytes 读回变体错: {other:?}"),
+        }
+    }
+
+    /// v4-dict：低 NDV 长串（码本体积优势）→ 码本+码流臂。
+    #[test]
+    fn r22_v4_dict_low_ndv_roundtrip() {
+        let long_a = "alpha_dict_candidate_with_padding__A".repeat(2);
+        let long_b = "beta_dict_candidate_with_padding___B".repeat(2);
+        let vals: Vec<ColumnValue> = (0..128)
+            .map(|i| {
+                if i % 2 == 0 {
+                    ColumnValue::Str(long_a.clone())
+                } else {
+                    ColumnValue::Str(long_b.clone())
+                }
+            })
+            .collect();
+        let col = ColumnBlock::from_values(vals);
+        let buf = block_with(col, 128);
+        let tag = enc_tag_of(&buf, 128);
+        let (rb, _) = read_column_block_from_slice(col_frame(&buf, 128)).expect("read dict");
+        for i in 0..128 {
+            let want = if i % 2 == 0 { &long_a } else { &long_b };
+            assert_eq!(rb.get(i), Some(ColumnValue::Str(want.clone())), "row {i}");
+        }
+        assert!(
+            tag == ENC_TAG_V4_DICT || tag == ENC_TAG_V4_VAR,
+            "低 NDV 串列应落 dict（或保守 var），实际 enc_tag={tag}"
+        );
+    }
+
+    /// skip O(1) 跳帧：v4-fixed 与 v5-forbp 帧均消费恰好整帧。
+    #[test]
+    fn r22_skip_v4_and_v5_frames_o1() {
+        let decs: Vec<i128> = (0..16).map(|i| i as i128 * 99).collect();
+        let buf = block_with(fixed_col(TypedColumn::Decimal128(Arc::new(decs), 0), 16), 16);
+        let frame = col_frame(&buf, 16);
+        assert_eq!(
+            skip_column_block_from_slice(frame).expect("v4 skip"),
+            frame.len()
+        );
+
+        let i64s: Vec<i64> = (0..40).map(|i| i as i64 * 3).collect();
+        let buf = block_with(fixed_col(TypedColumn::I64(Arc::new(i64s)), 40), 40);
+        let frame = col_frame(&buf, 40);
+        assert_eq!(enc_tag_of(&buf, 40), ENC_TAG_V5_FORBP, "窄域 I64 应落 forbp");
+        assert_eq!(
+            skip_column_block_from_slice(frame).expect("v5 skip"),
+            frame.len()
+        );
+    }
+
+    /// region 压缩臂：256×8B 数据 region ≥1024B 阈值 → is_comp=1 zstd 往返。
+    /// 值取最大跨度（0/i64::MAX 交错）——FOR 位宽 63>56 回落 v4-fixed。
+    #[test]
+    fn r22_zstd_region_roundtrip() {
+        let i64s: Vec<i64> = (0..256)
+            .map(|i| if i % 2 == 0 { 0 } else { i64::MAX })
+            .collect();
+        let buf = block_with(fixed_col(TypedColumn::I64(Arc::new(i64s.clone())), 256), 256);
+        assert_eq!(enc_tag_of(&buf, 256), ENC_TAG_V4_FIXED, "宽值域回落 v4-fixed");
+        let (col, _) = read_column_block_from_slice(col_frame(&buf, 256)).expect("read zstd");
+        match col.data {
+            TypedColumn::I64(v) => assert_eq!(v.as_ref(), &i64s, "zstd region 解压往返"),
+            other => panic!("I64 读回变体错: {other:?}"),
+        }
+    }
+
+    /// v5-forbp 全 fused 车道：逐 PHYS 窄域往返 + bw=0 + 宽列滚动累加器 + null 行。
+    #[test]
+    fn r22_v5_forbp_fused_lanes_roundtrip() {
+        // I64 批解包（n=40 > 32：整批 + 尾批 scalar 兜底）
+        let v: Vec<i64> = (0..40).collect();
+        match roundtrip_fixed(TypedColumn::I64(Arc::new(v.clone())), 40).data {
+            TypedColumn::I64(got) => assert_eq!(got.as_ref(), &v),
+            other => panic!("forbp I64 读回错: {other:?}"),
+        }
+        // bw=0（全同值）臂
+        let v: Vec<i64> = vec![42; 40];
+        match roundtrip_fixed(TypedColumn::I64(Arc::new(v.clone())), 40).data {
+            TypedColumn::I64(got) => assert_eq!(got.as_ref(), &v),
+            other => panic!("forbp bw=0 读回错: {other:?}"),
+        }
+        // 滚动累加器臂（bw=41，>32bit 宽列）
+        let v: Vec<u64> = (0..20)
+            .map(|i| if i % 2 == 0 { 0 } else { 1u64 << 40 })
+            .collect();
+        match roundtrip_fixed(TypedColumn::U64(Arc::new(v.clone())), 20).data {
+            TypedColumn::U64(got) => assert_eq!(got.as_ref(), &v),
+            other => panic!("forbp 宽列读回错: {other:?}"),
+        }
+        // 跨零有符号 I32（补码位模式经 mod 2^width 还原）
+        let v: Vec<i32> = (-50..=49).collect();
+        match roundtrip_fixed(TypedColumn::I32(Arc::new(v.clone())), 100).data {
+            TypedColumn::I32(got) => assert_eq!(got.as_ref(), &v),
+            other => panic!("forbp I32 读回错: {other:?}"),
+        }
+        // U32 / Date / Time / Timestamp / Dec128 车道
+        let v: Vec<u32> = (0..70).map(|i| i * 11).collect();
+        match roundtrip_fixed(TypedColumn::U32(v.clone()), 70).data {
+            TypedColumn::U32(got) => assert_eq!(got.as_ref() as &[_], &v as &[_]),
+            other => panic!("forbp U32 读回错: {other:?}"),
+        }
+        let v: Vec<i32> = (19_000..19_070).collect();
+        match roundtrip_fixed(TypedColumn::Date(Arc::new(v.clone())), 70).data {
+            TypedColumn::Date(got) => assert_eq!(got.as_ref(), &v),
+            other => panic!("forbp Date 读回错: {other:?}"),
+        }
+        let v: Vec<i64> = (86_399_000_000i64..86_399_000_070).collect();
+        match roundtrip_fixed(TypedColumn::Time(Arc::new(v.clone())), 70).data {
+            TypedColumn::Time(got) => assert_eq!(got.as_ref(), &v),
+            other => panic!("forbp Time 读回错: {other:?}"),
+        }
+        let v: Vec<i64> = (1_700_000_000_000i64..1_700_000_000_070).collect();
+        match roundtrip_fixed(TypedColumn::Timestamp(Arc::new(v.clone())), 70).data {
+            TypedColumn::Timestamp(got) => assert_eq!(got.as_ref(), &v),
+            other => panic!("forbp Timestamp 读回错: {other:?}"),
+        }
+        let v: Vec<i128> = (0..70).map(|i| i as i128 * 1000).collect();
+        match roundtrip_fixed(TypedColumn::Decimal128(Arc::new(v.clone()), 0), 70).data {
+            TypedColumn::Decimal128(got, _) => assert_eq!(got.as_ref(), &v),
+            other => panic!("forbp Dec128 读回错: {other:?}"),
+        }
+    }
+
+    /// v5 forbp null 行：validity 位图管 null（差值位无意义），读回逐行对位。
+    #[test]
+    fn r22_v5_forbp_null_rows_roundtrip() {
+        let n = 24usize;
+        let mut col = fixed_col(
+            TypedColumn::I64(Arc::new((0..n as i64).collect())),
+            n,
+        );
+        col.null_bitmap = (0..n).map(|i| i % 5 == 0).collect();
+        let buf = block_with(col, n);
+        assert_eq!(enc_tag_of(&buf, n), ENC_TAG_V5_FORBP);
+        let (rb, _) = read_column_block_from_slice(col_frame(&buf, n)).expect("read nulls");
+        assert_eq!(rb.null_bitmap, (0..n).map(|i| i % 5 == 0).collect::<Vec<_>>());
+        for i in 0..n {
+            if i % 5 != 0 {
+                assert_eq!(rb.get(i), Some(ColumnValue::I64(i as i64)), "row {i}");
+            }
+        }
+    }
+
+    /// 手拼 v5 帧的损坏守卫：frame_len/width/bit_width/packed 尺寸/数据区过小
+    /// 逐臂确定性报错；罕见 phys 走泛型 u128 解包臂后落 unknown-phys Err。
+    #[test]
+    fn r22_v5_frame_guards() {
+        fn region_bytes(payload: &[u8]) -> Vec<u8> {
+            let mut r = Vec::with_capacity(payload.len() + 9);
+            r.push(0u8);
+            r.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            r.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            r.extend_from_slice(payload);
+            r
+        }
+        fn v5_frame(n: u32, phys: u8, width: u8, validity: &[u8], data: &[u8]) -> Vec<u8> {
+            let mut body = Vec::new();
+            body.push(phys);
+            body.push(width);
+            body.extend_from_slice(&region_bytes(validity));
+            body.extend_from_slice(&region_bytes(data));
+            body.push(0u8); // zone_map flag = 无
+            let mut f = Vec::new();
+            f.extend_from_slice(&n.to_le_bytes());
+            f.extend_from_slice(&ENC_TAG_V5_FORBP.to_le_bytes());
+            f.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            f.extend_from_slice(&body);
+            f
+        }
+        let valid = |phys: u8, width: u8, n: u32, bw: u8, packed: &[u8]| {
+            let validity = vec![0u8; ((n as usize) + 7) / 8];
+            let mut data = vec![0u8; width as usize];
+            if width > 0 {
+                data[0] = 7;
+            }
+            data.push(bw);
+            data.extend_from_slice(packed);
+            v5_frame(n, phys, width, &validity, &data)
+        };
+
+        // frame_len 非法（<2）
+        let mut f = valid(PHYS_I64, 8, 4, 8, &[0, 0, 0, 0]);
+        f[8..12].copy_from_slice(&1u32.to_le_bytes());
+        assert!(read_column_block_from_slice(&f).is_err(), "frame_len=1 应拒");
+        // width 非法（0 / >16）
+        assert!(read_column_block_from_slice(&valid(PHYS_I64, 0, 4, 8, &[0; 4])).is_err());
+        assert!(read_column_block_from_slice(&valid(PHYS_I64, 17, 4, 8, &[0; 4])).is_err());
+        // bit_width >56
+        assert!(read_column_block_from_slice(&valid(PHYS_I64, 8, 1, 57, &[0; 8])).is_err());
+        // packed 尺寸不匹配（bw=8 n=4 需 4B，给 1B）
+        assert!(read_column_block_from_slice(&valid(PHYS_I64, 8, 4, 8, &[0])).is_err());
+        // data region 过小（base+bit_width 缺失）
+        let validity = vec![0u8; 1];
+        let f = v5_frame(4, PHYS_I64, 8, &validity, &[]);
+        assert!(read_column_block_from_slice(&f).is_err());
+        // 罕见 phys（PHYS_BOOL）→ 泛型 u128 解包臂 → forbp_vals_to_typed unknown-phys Err
+        let f = valid(PHYS_BOOL, 1, 8, 1, &[0b1010_1010]);
+        let err = match read_column_block_from_slice(&f) {
+            Err(e) => e,
+            Ok(_) => panic!("罕见 phys 应 Err"),
+        };
+        assert!(
+            err.to_string().contains("unknown phys"),
+            "应报 unknown phys，实际: {err}"
+        );
+    }
+
+    /// forbp_vals_to_typed 直调：Ok 臂经 reader 不可达（fused 快路径吃掉全部
+    /// 合法组合），此处钉死值域回宽校验与变体构造契约。
+    #[test]
+    fn r22_forbp_vals_to_typed_direct() {
+        let fits_err = |phys: u8, width: u8, vals: Vec<u128>| {
+            let r = forbp_vals_to_typed(phys, width, &vals, vals.len());
+            assert!(r.is_err(), "phys={phys} width={width} 越宽应 Err");
+        };
+        let ok = |phys: u8, width: u8, vals: Vec<u128>| {
+            forbp_vals_to_typed(phys, width, &vals, vals.len()).expect("合法值应 Ok")
+        };
+
+        // 越宽校验（逐类型钉错误消息语义）
+        fits_err(PHYS_I64, 8, vec![1u128 << 64]);
+        fits_err(PHYS_I32, 4, vec![1u128 << 32]);
+        fits_err(PHYS_U64, 8, vec![1u128 << 64]);
+        fits_err(PHYS_U32, 4, vec![1u128 << 32]);
+        fits_err(PHYS_DATE, 4, vec![1u128 << 32]);
+        fits_err(PHYS_TIME, 8, vec![1u128 << 64]);
+        fits_err(PHYS_TIMESTAMP, 8, vec![1u128 << 64]);
+
+        // 逐变体构造臂
+        assert!(matches!(ok(PHYS_I64, 8, vec![1, 2]), TypedColumn::I64(_)));
+        assert!(matches!(ok(PHYS_I32, 4, vec![1, 2]), TypedColumn::I32(_)));
+        assert!(matches!(ok(PHYS_U64, 8, vec![1, 2]), TypedColumn::U64(_)));
+        assert!(matches!(ok(PHYS_U32, 4, vec![1, 2]), TypedColumn::U32(_)));
+        assert!(matches!(ok(PHYS_DATE, 4, vec![1, 2]), TypedColumn::Date(_)));
+        assert!(matches!(ok(PHYS_TIME, 8, vec![1, 2]), TypedColumn::Time(_)));
+        assert!(
+            matches!(ok(PHYS_TIMESTAMP, 8, vec![1, 2]), TypedColumn::Timestamp(_)),
+            "Time|Timestamp 分支的 Timestamp 侧"
+        );
+        assert!(matches!(
+            ok(PHYS_DEC128, 16, vec![1, 2]),
+            TypedColumn::Decimal128(_, 0)
+        ));
+        // 未知 phys/width 组合
+        let r = forbp_vals_to_typed(99, 8, &[1], 1);
+        assert!(r.is_err());
+        let r = forbp_vals_to_typed(PHYS_I64, 2, &[1], 1);
+        assert!(r.is_err());
+    }
+
+    /// v4-fixed 帧守卫：data region 尺寸失配（551-554）+ 罕见 phys `_`（624-627）。
+    #[test]
+    fn r23_v4_frame_guards() {
+        fn region_bytes(payload: &[u8]) -> Vec<u8> {
+            let mut r = Vec::with_capacity(payload.len() + 9);
+            r.push(0u8);
+            r.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            r.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            r.extend_from_slice(payload);
+            r
+        }
+        fn v4_fixed_frame(n: u32, phys: u8, width: u8, validity: &[u8], data: &[u8]) -> Vec<u8> {
+            let mut body = Vec::new();
+            body.push(phys);
+            body.push(width);
+            body.extend_from_slice(&region_bytes(validity));
+            body.extend_from_slice(&region_bytes(data));
+            body.push(0u8); // zone_map flag = 无
+            let mut f = Vec::new();
+            f.extend_from_slice(&n.to_le_bytes());
+            f.extend_from_slice(&ENC_TAG_V4_FIXED.to_le_bytes());
+            f.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            f.extend_from_slice(&body);
+            f
+        }
+        // 尺寸失配：n=4 宽 8 只给 8B（期望 32B）
+        let f = v4_fixed_frame(4, PHYS_I64, 8, &[0], &vec![0u8; 8]);
+        let err = match read_column_block_from_slice(&f) {
+            Err(e) => e,
+            Ok(_) => panic!("尺寸失配应 Err"),
+        };
+        assert!(err.to_string().contains("size mismatch"), "实际: {err}");
+        // 罕见 phys（BOOL+width 2）→ `_` unknown-phys
+        let f = v4_fixed_frame(2, PHYS_BOOL, 2, &[0], &vec![0u8; 4]);
+        let err = match read_column_block_from_slice(&f) {
+            Err(e) => e,
+            Ok(_) => panic!("罕见 phys 应 Err"),
+        };
+        assert!(err.to_string().contains("unknown phys"), "实际: {err}");
+    }
+}

@@ -9,4 +9,7 @@ mod core;
 pub mod ops;
 mod rotate;
 
+#[cfg(test)]
+mod manager_tests;
+
 pub use core::RegionManager;

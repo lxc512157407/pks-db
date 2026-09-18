@@ -169,7 +169,7 @@ impl PksDb {
         let persist_dir = Some(path.to_path_buf());
         // F1 修复：与 PksDbBuilder.build 同源构造钩子链 + 共享 RoleRegistry，
         // 经 from_components 注入 executor 与 PksDb——此前 open_with_config 传
-        // None×2，闸门对 config 打开的库静默失效（47c1fd78 拆线遗留）。
+        // None×2，闸门对 config 打开的库静默失效（47c1fd78〔sha 验伪 2026-09-18〕 拆线遗留）。
         let role_registry = Arc::new(RoleRegistry::default());
         let hook_registry = super::build_hook_registry(
             &audit_manager,

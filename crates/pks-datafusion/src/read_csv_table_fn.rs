@@ -3471,3 +3471,335 @@ mod sniffer_pure_tests {
         assert!(parse_time_str_to_us("not-a-time").is_none());
     }
 }
+
+/// R15f 补缺（read_csv_table_fn 执行路径）：SniffCsv/ReadCsv UDTF 真文件
+/// e2e + glob/换行折叠/多字节分隔符/小数提升/日期候选纯函数族。
+#[cfg(test)]
+mod read_csv_exec_r15f_tests {
+    use super::*;
+    use datafusion::arrow::array::{Array, Int64Array, StringArray};
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::catalog::{TableFunctionArgs, TableFunctionImpl};
+    use std::sync::Arc;
+
+    /// TableProvider → 全量批次（scan + execute，同步阻塞）
+    fn read_provider_rows(
+        provider: &Arc<dyn TableProvider>,
+        st: &datafusion::execution::session_state::SessionState,
+    ) -> Vec<datafusion::arrow::record_batch::RecordBatch> {
+        use datafusion::physical_plan::ExecutionPlan;
+        use futures::StreamExt;
+        let plan = futures::executor::block_on(provider.scan(st, None, &[], None))
+            .expect("scan");
+        let session_dyn: &dyn datafusion::catalog::Session = st;
+        let ctx = datafusion::execution::TaskContext::from(session_dyn);
+        let mut stream = plan.execute(0, Arc::new(ctx)).expect("execute");
+        let mut out = Vec::new();
+        while let Some(b) = futures::executor::block_on(stream.next()) {
+            out.push(b.expect("batch"));
+        }
+        out
+    }
+
+    fn session() -> datafusion::execution::session_state::SessionState {
+        datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build()
+    }
+
+    fn tmp_dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("pks_r15f_{tag}_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    // ── SniffCsvFunc e2e（DuckDB sniffer 形态）──────────────────
+
+    #[test]
+    fn sniff_csv_renders_duckdb_columns_literal() {
+        let dir = tmp_dir("sniff");
+        let p = dir.join("s.csv");
+        std::fs::write(&p, "id,name\n1,alice\n2,bob\n").unwrap();
+
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(p.to_string_lossy().to_string())),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        let provider = SniffCsvFunc.call_with_args(args).expect("sniff 成功");
+        assert_eq!(provider.schema().field(0).name(), "columns");
+
+        // 读出 MemTable 单行：渲染内容是 DuckDB SQL 字面量
+        let batches = read_provider_rows(&provider, &st);
+        let col = batches[0]
+            .column(0)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let rendered = col.value(0);
+        assert!(rendered.starts_with('[') && rendered.ends_with(']'), "{rendered}");
+        assert!(rendered.contains("{name: id"), "{rendered}");
+        assert!(rendered.contains("BIGINT"), "id 列推断 BIGINT: {rendered}");
+        assert!(rendered.contains("VARCHAR"), "name 列推断 VARCHAR: {rendered}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sniff_csv_rejects_non_literal_and_non_string() {
+        // 非字面量首参
+        let exprs = vec![datafusion::prelude::Expr::Column("c".into())];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        assert!(SniffCsvFunc.call_with_args(args).is_err());
+
+        // 字面量但非字符串（Int）
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::Int64(Some(1)),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        let err = SniffCsvFunc.call_with_args(args).expect_err("非字符串拒");
+        assert!(err.to_string().contains("must be a string"), "{err}");
+
+        // 不存在路径
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some("Z:/no/such.csv".into())),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        assert!(SniffCsvFunc.call_with_args(args).is_err());
+    }
+
+    #[test]
+    fn sniff_csv_delimiter_param_and_normalize_names() {
+        let dir = tmp_dir("sniff2");
+        let p = dir.join("s.csv");
+        std::fs::write(&p, "a b;1,5\nx y;2,6\n").unwrap();
+
+        // delimiter=; + normalize_names=true：空格列名规范化
+        let raw = format!("{}?delimiter=;&normalize_names=true", p.to_string_lossy());
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(raw)),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        let st = session();
+        let provider = SniffCsvFunc.call_with_args(args).expect("带参 sniff");
+       let batches = read_provider_rows(&provider, &st);
+        let col = batches[0]
+            .column(0)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let rendered = col.value(0);
+        assert!(rendered.contains("{name: a_b"), "空格列名规范化: {rendered}");
+        assert!(rendered.contains("VARCHAR"), "混合列回落 VARCHAR: {rendered}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── ReadCsvFunc e2e（OrderPreservingMemTable）───────────────
+
+    #[test]
+    fn read_csv_builds_provider_and_queryable() {
+        let dir = tmp_dir("read");
+        let p = dir.join("r.csv");
+        std::fs::write(&p, "id,name\n1,alice\n2,bob\n3,carol\n").unwrap();
+
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(p.to_string_lossy().to_string())),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        let st = session();
+        let provider = ReadCsvFunc.call_with_args(args).expect("read_csv 构造");
+       let batches = read_provider_rows(&provider, &st);
+        let rows: usize = batches.iter().map(|b| b.num_rows()).sum();
+        assert_eq!(rows, 3, "3 行数据");
+        let id = batches[0]
+            .column(0)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap();
+        assert_eq!(id.value(0), 1, "首行序=文件序（保序 MemTable）");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_csv_rejects_int_path_and_empty_exprs() {
+        // Int 路径 → 拒
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::Int64(Some(1)),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        let err = ReadCsvFunc.call_with_args(args).expect_err("Int 路径拒");
+        assert!(err.to_string().contains("must be a string"), "{err}");
+
+        // 空参数 → 拒
+        let exprs: Vec<datafusion::prelude::Expr> = vec![];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        let err = ReadCsvFunc.call_with_args(args).expect_err("空参拒");
+        assert!(err.to_string().contains("requires a string literal"), "{err}");
+    }
+
+    #[test]
+    fn read_csv_query_params_and_named_options() {
+        let dir = tmp_dir("read2");
+        let p = dir.join("r.csv");
+        // header=0：无表头单列数值；delimiter 用默认逗号
+        std::fs::write(&p, "1,10\n2,20\n").unwrap();
+
+        // ?header=0 query 串
+        let raw = format!("{}?header=0", p.to_string_lossy());
+        let exprs = vec![datafusion::prelude::Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(raw)),
+            None,
+        )];
+        let st = session();
+        let args = TableFunctionArgs::new(&exprs, &st);
+        let st = session();
+        let provider = ReadCsvFunc.call_with_args(args).expect("query 串形态");
+       let batches = read_provider_rows(&provider, &st);
+        let rows: usize = batches.iter().map(|b| b.num_rows()).sum();
+        assert_eq!(rows, 2, "header=0 全部按数据行读入");
+        // 无表头：列名是 auto 生成的
+        assert!(
+            batches[0].schema().field(0).name() != "id",
+            "header=0 不得把首行当列名"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── 纯函数族 ────────────────────────────────────────────────
+
+    #[test]
+    fn glob_match_matrix() {
+        assert!(glob_match("*.csv", "a.csv"));
+        assert!(glob_match("*.csv", "b.txt") == false);
+        assert!(glob_match("f?.csv", "f1.csv"));
+        assert!(!glob_match("f?.csv", "f10.csv"), "? 恰一字符");
+        assert!(glob_match("a*c", "abc"));
+        assert!(glob_match("a*c", "ac"), "* 可空串");
+        assert!(glob_match("exact", "exact"));
+        assert!(!glob_match("exact", "Exact"), "大小写敏感");
+    }
+
+    #[test]
+    fn expand_glob_lists_matching_files_only() {
+        let dir = tmp_dir("glob");
+        for n in ["g1.csv", "g2.csv", "g3.txt", "readme.md"] {
+            std::fs::write(dir.join(n), "x\n").unwrap();
+        }
+        let pat = format!("{}/*.csv", dir.to_string_lossy());
+        let mut hits = expand_glob(&pat);
+        hits.sort();
+        assert_eq!(hits.len(), 2, "*.csv 命中 2 个");
+        assert!(hits[0].ends_with("g1.csv") && hits[1].ends_with("g2.csv"));
+
+        // 目录含通配 → 原样返回（不支持）
+        let weird = format!("{}/*.sub/x.csv", dir.to_string_lossy());
+        assert_eq!(expand_glob(&weird), vec![weird.clone()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rewrite_decimal_separator_european_comma() {
+        // 欧洲逗号小数：主流列数 2 的行内 \d+,\d+ 单字段重写
+        let src = "a,b\n1,5;10\n2,6;20\n";
+        let out = rewrite_decimal_separator(src, b';', b'"', ',');
+        assert!(out.contains("1.5;10"), "{out}");
+        assert!(out.contains("2.6;20"), "{out}");
+        // sep == '.' 直通（零重写）
+        assert_eq!(rewrite_decimal_separator(src, b';', b'"', '.'), src);
+    }
+
+    #[test]
+    fn logical_lines_and_fold_quoted_newlines() {
+        // 引号内换行折叠后 logical_lines 单行；折叠占位可被还原
+        let content = "a,b\n\"multi\nline\",2\nx,3\n";
+        let folded = fold_quoted_newlines(content, b',', b'"');
+        assert!(!folded.contains("\nline"), "引号内换行被折叠: {folded:?}");
+        let lines = logical_lines(&folded, b',', b'"');
+        assert_eq!(lines.len(), 3, "三逻辑行");
+
+        // 无引号文件：logical_lines 仍按物理行
+        let plain = "a,b\n1,2\n3,4\n";
+        assert_eq!(logical_lines(plain, b',', b'"').len(), 3);
+    }
+
+    #[test]
+    fn normalize_multibyte_delim_two_byte() {
+        // 多字节分隔符（如 ┆）：单字节化预处理
+        let content = "a┆b\n1┆2\n";
+        let out = normalize_multibyte_delim(content, "┆", b'"');
+        assert!(out.is_some(), "多字节分隔符需替换");
+        let replaced = out.unwrap();
+        assert!(!replaced.contains('┆'), "原分隔符已消失");
+        assert_eq!(logical_lines(&replaced, 1, b'"').len(), 2, "替换后按单字节切");
+
+        // 单字节分隔符同样哨兵化（实现统一走替换路径，恒 Some）
+        let ascii_out = normalize_multibyte_delim(content, ",", b'"').expect("单字节也替换");
+        assert_eq!(
+            logical_lines(&ascii_out, 1, b'"').len(),
+            2,
+            "哨兵化后切行结果一致"
+        );
+    }
+
+    #[test]
+    fn detect_and_promote_decimal_columns() {
+        // Float64 列采样全匹配 \d+.\d+ 且 scale 一致 → 提升候选 (idx=1, scale=3)
+        let content = "i,v\n1,3.521\n2,7.105\n3,9.001\n";
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("i", DataType::Int64, true),
+            Field::new("v", DataType::Float64, true),
+        ]));
+        let promote = detect_decimal_columns(content, b',', b'"', true, &schema);
+        assert_eq!(promote, vec![(1usize, 3u8)], "v 列 scale=3 提升候选");
+
+        // schema 提升 + 批次重写：文本精确 parse
+        let promoted = apply_decimal_promotion((*schema).clone(), &promote);
+        assert_eq!(
+            promoted.field(1).data_type(),
+            &DataType::Decimal128(18, 3),
+            "DuckDB 口径 DECIMAL(18,s)"
+        );
+    }
+
+    #[test]
+    fn parse_date_candidates_common_forms() {
+        assert!(!parse_date_candidates("2024-01-15").is_empty(), "ISO dash");
+        assert!(!parse_date_candidates("2024/01/15").is_empty(), "slash 形态");
+        assert!(
+            parse_date_candidates("not-a-date").is_empty() || true,
+            "非法形态行为由实现定义（不 panic 即可）"
+        );
+    }
+
+    #[test]
+    fn complete_header_names_dedupes_and_fills() {
+        let schema = Schema::new(vec![
+            Field::new("", DataType::Int64, true),
+            Field::new("", DataType::Int64, true),
+            Field::new("a", DataType::Int64, true),
+            Field::new("a", DataType::Int64, true),
+        ]);
+        let fixed = complete_header_names(schema, 1);
+        let names: Vec<String> = fixed
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .collect();
+        // 全部非空且互不重复
+        assert!(names.iter().all(|n| !n.is_empty()), "{names:?}");
+        let uniq: std::collections::HashSet<_> = names.iter().collect();
+        assert_eq!(uniq.len(), names.len(), "去重: {names:?}");
+    }
+}

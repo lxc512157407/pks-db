@@ -16,3 +16,5 @@ pub use types::{AllocatedOffset, BatchResult, DurableOffset, Journal, MmapState,
 mod reader_tests;
 #[cfg(test)]
 mod core_swap_tests;
+#[cfg(test)]
+mod types_more_tests;

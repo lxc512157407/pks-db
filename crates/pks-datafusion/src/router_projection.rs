@@ -230,4 +230,115 @@ mod tests {
         let keys: Vec<&String> = out[0].keys().collect();
         assert_eq!(keys.len(), 2);
     }
+
+    #[test]
+    fn reorder_empty_data_returns_none() {
+        assert!(reorder_rows_by_projection("SELECT a FROM t", &[]).is_none());
+    }
+
+    #[test]
+    fn reorder_unresolvable_projection_returns_none() {
+        // 投影 2 列但行只有 1 键：对位失败 → None（调用方保留原序）
+        let mut row = HashMap::new();
+        row.insert("a".to_string(), serde_json::json!(1));
+        assert!(reorder_rows_by_projection("SELECT a, b FROM t", &[row]).is_none());
+    }
+
+    #[test]
+    fn reorder_falls_back_to_case_insensitive_match() {
+        // 行键大写、投影小写 → 大小写不敏感对位
+        let mut row = HashMap::new();
+        row.insert("NAME".to_string(), serde_json::json!("bob"));
+        let out = reorder_rows_by_projection("SELECT name FROM users", &[row]).unwrap();
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn reorder_qualified_projection_matches_leaf_key() {
+        // 投影 `t.name` → 行键 "name" 尾段对位
+        let mut row = HashMap::new();
+        row.insert("name".to_string(), serde_json::json!("carol"));
+        let out = reorder_rows_by_projection("SELECT t.name FROM users t", &[row]).unwrap();
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn reorder_multiple_rows_each_reordered() {
+        let mk = |k: &str, v: i64| {
+            let mut m = HashMap::new();
+            m.insert(k.to_string(), serde_json::json!(v));
+            m
+        };
+        let data = vec![mk("a", 1), mk("a", 2), mk("a", 3)];
+        let out = reorder_rows_by_projection("SELECT a FROM t", &data).unwrap();
+        assert_eq!(out.len(), 3, "全部行重排，不得丢行");
+    }
+
+    // ── simple_projection 提取面（列序恢复的解析根基）───────────
+
+    #[test]
+    fn simple_projection_distinct_and_all_prefixes() {
+        assert_eq!(
+            simple_projection("SELECT DISTINCT a, b FROM t"),
+            Some(vec!["a".into(), "b".into()])
+        );
+        assert_eq!(
+            simple_projection("SELECT ALL a FROM t"),
+            Some(vec!["a".into()])
+        );
+    }
+
+    #[test]
+    fn simple_projection_trailing_semicolon_and_case() {
+        assert_eq!(
+            simple_projection("select a from t;"),
+            Some(vec!["a".into()])
+        );
+    }
+
+    #[test]
+    fn simple_projection_qualified_two_part() {
+        assert_eq!(
+            simple_projection("SELECT t.a FROM t"),
+            Some(vec!["a".into()]),
+            "限定名取尾段"
+        );
+    }
+
+    #[test]
+    fn simple_projection_three_part_or_bad_ident_rejected() {
+        // parts > 2 拒绝
+        assert_eq!(simple_projection("SELECT a.b.c FROM t"), None);
+        // 首字符数字拒绝
+        assert_eq!(simple_projection("SELECT 1a FROM t"), None);
+    }
+
+    #[test]
+    fn simple_projection_from_inside_parens_not_splitting() {
+        // 函数调用内含 FROM 词：顶层深度 0 判定不得误切
+        assert_eq!(
+            simple_projection("SELECT f(a, FROM_like) FROM t"),
+            None,
+            "非裸列投影（函数）整体回退"
+        );
+        assert_eq!(simple_projection("SELECT"), None, "无投影列表");
+    }
+
+    #[test]
+    fn simple_projection_as_requires_full_word() {
+        // "b ASK"：AS 后界非空白（K）→ 不当别名切分；"b ASK" 又非合法标识符
+        // → 整体回退 None（词界检测的回归锁，旧版把 ASK 误切会产出垃圾名）
+        assert_eq!(simple_projection("SELECT a AS n, b ASK FROM t"), None);
+        // 真别名正常工作
+        assert_eq!(
+            simple_projection("SELECT a AS n FROM t"),
+            Some(vec!["n".into()])
+        );
+    }
+
+    #[test]
+    fn simple_projection_non_select_none() {
+        assert_eq!(simple_projection("UPDATE t SET a = 1"), None);
+        assert_eq!(simple_projection(""), None);
+    }
 }

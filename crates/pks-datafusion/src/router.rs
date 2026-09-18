@@ -502,15 +502,150 @@ impl PksSqlRouter {
                 return Ok(RouteResult::DataFusion(vec![]));
             }
 
-            // ALTER TABLE → 明确报错（#15 修复）。引擎层零列级改表能力，原先丢给 DataFusion
-            // 只会静默失败或误导用户（sql_compat plugin 分支曾返回 success:true 空响应）。
-            // 诚实化：返回明确"不支持"，引导用户通过 DSQP schema API 管理表结构。
-            if let Statement::AlterTable(..) = stmt {
-                return Err(RouterError::DataFusion(
-                    datafusion::common::DataFusionError::NotImplemented(
-                        "ALTER TABLE not supported yet: the PKS-DB kernel has no column-level DDL; manage schema via the DSQP schema API".into(),
-                    ),
-                ));
+            // ALTER TABLE → Plan52 实现（RENAME TABLE / RENAME COLUMN / ADD COLUMN）
+            if let Statement::AlterTable(alter) = stmt {
+                use sqlparser::ast::AlterTableOperation::*;
+                let table = leaf_name(&alter.name);
+                
+                for op in &alter.operations {
+                    match op {
+                        // 标准语法：ALTER TABLE t RENAME TO t2
+                        RenameTable { table_name } => {
+                            let new_name = match table_name {
+                                sqlparser::ast::RenameTableNameKind::To(new)
+                                | sqlparser::ast::RenameTableNameKind::As(new) => leaf_name(new),
+                            };
+                            tracing::info!(from = %table, to = %new_name, "ALTER TABLE RENAME TO");
+                            self.db.alter_table(pks_engine::alter::AlterOp::RenameTable {
+                                old: table.clone(),
+                                new: new_name.clone(),
+                            })?;
+                            // DF catalog 同步：摘除旧 provider（stale schema 快照），
+                            // 注册新 provider——与 DropTable 分支同款模式（router Drop
+                            // 后同名 CREATE 曾因 stale 注册打到旧 provider）。
+                            if let Err(e) =
+                                self.ctx.session_context().deregister_table(table.clone())
+                            {
+                                tracing::warn!(error = %e, "alter rename: deregister old table failed");
+                            }
+                            if let Some(entity) = self.db.entity_graph.get(&new_name) {
+                                let entity = std::sync::Arc::new(entity.value().clone());
+                                if let Err(e) = self.ctx.register_table(&new_name, entity) {
+                                    tracing::warn!(error = %e, "alter rename: register new table failed");
+                                }
+                            }
+                            // 缓存失效
+                            self.apply_invalidation(Some(InvalidationScope::All));
+                        }
+                        // 标准语法：ALTER TABLE t RENAME COLUMN a TO b
+                        RenameColumn { old_column_name, new_column_name } => {
+                            let old = super::router_utils::normalize_ident(old_column_name);
+                            let new = super::router_utils::normalize_ident(new_column_name);
+                            tracing::info!(table = %table, from = %old, to = %new, "ALTER TABLE RENAME COLUMN");
+                            self.db.alter_table(pks_engine::alter::AlterOp::RenameColumn {
+                                table: table.clone(),
+                                old,
+                                new,
+                            })?;
+                            // 缓存失效
+                            self.apply_invalidation(Some(InvalidationScope::All));
+                        }
+                        // 标准语法：ALTER TABLE t ADD COLUMN c INT
+                        AddColumn { column_def, if_not_exists: _, .. } => {
+                            // 列解析（复用 CreateTable 的类型转换）
+                            use crate::sql_compat::translator::sql_data_type_to_field_type;
+                            let col_name = super::router_utils::normalize_ident(&column_def.name);
+                            let field_type = match sql_data_type_to_field_type(&column_def.data_type) {
+                                Ok(ft) => ft,
+                                Err(e) => {
+                                    return Err(RouterError::Dsqp(crate::error::PksError::Internal(
+                                        format!("ADD COLUMN: failed to parse type of column '{}': {}", col_name, e),
+                                    )));
+                                }
+                            };
+                            // 解析列选项（NOT NULL / DEFAULT 等）
+                            let mut nullable = true;
+                            let mut default_value: Option<serde_json::Value> = None;
+                            for opt in &column_def.options {
+                                use sqlparser::ast::ColumnOption::*;
+                                match &opt.option {
+                                    NotNull => nullable = false,
+                                    Null => nullable = true,
+                                    Default(expr) => {
+                                        default_value = crate::sql_compat::translator_filters::extract_expr_value(expr)
+                                            .ok()
+                                            .flatten();
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            let field = crate::entity::FieldDef {
+                                name: col_name.clone(),
+                                field_type,
+                                nullable,
+                                default: default_value,
+                                ..Default::default()
+                            };
+                            tracing::info!(table = %table, column = %col_name, "ALTER TABLE ADD COLUMN");
+                            self.db.alter_table(pks_engine::alter::AlterOp::AddColumn {
+                                table: table.clone(),
+                                field,
+                            })?;
+                            // 缓存失效
+                            self.apply_invalidation(Some(InvalidationScope::All));
+                        }
+                        // DROP COLUMN / CHANGE COLUMN：诚实化报错
+                        DropColumn { .. } => {
+                            return Err(RouterError::DataFusion(
+                                datafusion::common::DataFusionError::NotImplemented(
+                                    "ALTER TABLE DROP COLUMN not supported yet (Plan53)".into(),
+                                ),
+                            ));
+                        }
+                        ChangeColumn { .. } | ModifyColumn { .. } => {
+                            return Err(RouterError::DataFusion(
+                                datafusion::common::DataFusionError::NotImplemented(
+                                    "ALTER TABLE CHANGE/MODIFY COLUMN not supported yet (Plan53)".into(),
+                                ),
+                            ));
+                        }
+                        // 其余 ALTER 操作暂不支持
+                        _ => {
+                            return Err(RouterError::DataFusion(
+                                datafusion::common::DataFusionError::NotImplemented(
+                                    format!("ALTER TABLE {:?} not supported yet", op).into(),
+                                ),
+                            ));
+                        }
+                    }
+                }
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+
+            // MySQL 语法：RENAME TABLE a TO b, c TO d → 循环调用 RenameTable
+            if let Statement::RenameTable(renames) = stmt {
+                for r in renames {
+                    let old = leaf_name(&r.old_name);
+                    let new = leaf_name(&r.new_name);
+                    tracing::info!(from = %old, to = %new, "RENAME TABLE");
+                    self.db.alter_table(pks_engine::alter::AlterOp::RenameTable {
+                        old: old.clone(),
+                        new: new.clone(),
+                    })?;
+                    // DF catalog 同步（与 ALTER RENAME TO 同款：摘旧 + 注册新）
+                    if let Err(e) = self.ctx.session_context().deregister_table(old.clone()) {
+                        tracing::warn!(error = %e, "rename table: deregister failed");
+                    }
+                    if let Some(entity) = self.db.entity_graph.get(&new) {
+                        let entity = std::sync::Arc::new(entity.value().clone());
+                        if let Err(e) = self.ctx.register_table(&new, entity) {
+                            tracing::warn!(error = %e, "rename table: register new failed");
+                        }
+                    }
+                }
+                // 全量缓存失效（RENAME 跨表）
+                self.apply_invalidation(Some(InvalidationScope::All));
+                return Ok(RouteResult::DataFusion(vec![]));
             }
 
             // CREATE TABLE → 接通内核 PksDb::create_table（#16 类型 DDL）。
@@ -1456,7 +1591,7 @@ mod cost_routing_tests {
     #[tokio::test]
     async fn should_route_pk_hit_to_dsqp() {
         let db = setup().await;
-        let router = PksSqlRouter::new(db);
+        let router = PksSqlRouter::new(Arc::clone(&db));
 
         // 命中 PK 等值 → DSQP（即使表行数 > ROW_THRESHOLD）
         let req = DsqpRequest {
@@ -1531,7 +1666,7 @@ mod cost_routing_tests {
     #[tokio::test]
     async fn should_route_indexed_hit_to_dsqp() {
         let db = setup().await;
-        let router = PksSqlRouter::new(db);
+        let router = PksSqlRouter::new(Arc::clone(&db));
 
         // 命中 indexed 等值 → DSQP
         let req = DsqpRequest {
@@ -1549,7 +1684,7 @@ mod cost_routing_tests {
     #[tokio::test]
     async fn should_route_small_table_to_dsqp() {
         let db = setup().await;
-        let router = PksSqlRouter::new(db);
+        let router = PksSqlRouter::new(Arc::clone(&db));
 
         // 小表（count < ROW_THRESHOLD）+ 非索引过滤 → DSQP
         let req = DsqpRequest {
@@ -1597,7 +1732,7 @@ mod foreign_table_routing_tests {
     #[tokio::test]
     async fn route_unlocalized_external_to_datafusion() {
         let db = Arc::new(PksDb::open_memory().expect("open_memory"));
-        let router = PksSqlRouter::new(db);
+        let router = PksSqlRouter::new(Arc::clone(&db));
 
         // 注册**未本地化**外部表（MemTable）
         router
@@ -1648,7 +1783,7 @@ mod foreign_table_routing_tests {
         data.insert("val".to_string(), json!("local"));
         db.storage().insert("ext_data", 1, data).expect("insert");
 
-        let router = PksSqlRouter::new(db);
+        let router = PksSqlRouter::new(Arc::clone(&db));
 
         // 注册**已本地化**外部表（MemTable 有 2 行，但本地 PKS 表只有 1 行）
         router
@@ -1695,7 +1830,7 @@ mod foreign_table_routing_tests {
         data.insert("id".to_string(), json!(42));
         db.storage().insert("local_tbl", 42, data).expect("insert");
 
-        let router = PksSqlRouter::new(db);
+        let router = PksSqlRouter::new(Arc::clone(&db));
 
         // 查询纯本地表 → DSQP（简单查询 + PK 等值）。
         // 裸列投影：`*` 通配自 2026-09-15 契约变更起判复杂交 DataFusion。
@@ -1715,7 +1850,7 @@ mod foreign_table_routing_tests {
     #[tokio::test]
     async fn route_localized_flag_checked_correctly() {
         let db = Arc::new(PksDb::open_memory().expect("open_memory"));
-        let router = PksSqlRouter::new(db);
+        let router = PksSqlRouter::new(Arc::clone(&db));
 
         // 注册外部表
         router
@@ -1735,7 +1870,7 @@ mod foreign_table_routing_tests {
         assert!(meta.read().unwrap().localized, "修改后应为已本地化");
     }
 
-    // 注：原 extract_sql_pattern_folds_string_literals 测试已随 495d077b
+    // 注：原 extract_sql_pattern_folds_string_literals 测试已随 495d077b〔sha 验伪 2026-09-18〕
     // 删除 extract_sql_pattern() 一并移除——AST 缓存键已改为原始 SQL 全文
     // （修复同形不同值 SQL 串值复放），字面量折叠语义不复存在。
 
@@ -1843,6 +1978,167 @@ mod foreign_table_routing_tests {
                 }
             }
         }
+    }
+}
+
+/// Plan52：ALTER TABLE 执行能力测试（RENAME TABLE / RENAME COLUMN / ADD COLUMN）。
+/// 照 foreign_table_routing_tests 的直写模式（权限门不在回归范围）。
+#[cfg(test)]
+mod alter_table_tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    /// 建表 + 直写 1 行 (a=11, b=1)
+    async fn setup_with_row(router: &PksSqlRouter, db: &Arc<PksDb>, table: &str) {
+        router
+            .execute(&format!("CREATE TABLE {table} (a INTEGER, b INTEGER)"))
+            .await
+            .expect("create");
+        let mut v = HashMap::new();
+        v.insert("a".to_string(), json!(11));
+        v.insert("b".to_string(), json!(1));
+        db.storage().insert(table, 11, v).expect("insert");
+    }
+
+    #[tokio::test]
+    async fn alter_rename_table_basic() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        setup_with_row(&router, &db, "t_alt_a").await;
+
+        // 先扫一次让 provider 落 catalog（stale 复现前提，同 drop_recreate 测试）
+        router.execute("SELECT * FROM t_alt_a").await.expect("scan old");
+
+        router
+            .execute("ALTER TABLE t_alt_a RENAME TO t_alt_b")
+            .await
+            .expect("rename");
+
+        // 新名可查且数据完整
+        let result = router.execute("SELECT * FROM t_alt_b").await.expect("scan new");
+        let rows = match &result {
+            RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => {
+                b.iter().map(|x| x.num_rows()).sum::<usize>()
+            }
+            RouteResult::Dsqp(resp) => resp.data.len(),
+        };
+        assert_eq!(rows, 1, "rename 后数据必须完整（1 行）");
+
+        // 旧名不可查
+        let old = router.execute("SELECT * FROM t_alt_a").await;
+        assert!(old.is_err(), "旧表名 rename 后必须不可查");
+    }
+
+    #[tokio::test]
+    async fn alter_rename_table_mysql_syntax() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        setup_with_row(&router, &db, "t_my_a").await;
+
+        router
+            .execute("RENAME TABLE t_my_a TO t_my_b")
+            .await
+            .expect("mysql rename");
+
+        assert!(router.execute("SELECT * FROM t_my_b").await.is_ok());
+        assert!(router.execute("SELECT * FROM t_my_a").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn alter_rename_table_missing_fails() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        let r = router.execute("ALTER TABLE ghost TO nowhere").await;
+        assert!(r.is_err(), "rename 不存在的表必须报错");
+    }
+
+    #[tokio::test]
+    async fn alter_rename_column() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        setup_with_row(&router, &db, "t_rc").await;
+
+        router
+            .execute("ALTER TABLE t_rc RENAME COLUMN a TO a2")
+            .await
+            .expect("rename column");
+
+        // 新列名可查（WHERE 走新名），数据完整
+        let result = router
+            .execute("SELECT a2 FROM t_rc WHERE a2 = 11")
+            .await
+            .expect("scan new col");
+        let rows = match &result {
+            RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => {
+                b.iter().map(|x| x.num_rows()).sum::<usize>()
+            }
+            RouteResult::Dsqp(resp) => resp.data.len(),
+        };
+        assert_eq!(rows, 1, "rename column 后数据必须保留");
+    }
+
+    #[tokio::test]
+    async fn alter_rename_column_system_rejected() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        setup_with_row(&router, &db, "t_syscol").await;
+
+        let r = router
+            .execute("ALTER TABLE t_syscol RENAME COLUMN _pks_uid TO evil")
+            .await;
+        assert!(r.is_err(), "系统列 rename 必须被拒绝");
+    }
+
+    #[tokio::test]
+    async fn alter_add_column_old_rows_null() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        setup_with_row(&router, &db, "t_addcol").await;
+
+        router
+            .execute("ALTER TABLE t_addcol ADD COLUMN c INTEGER")
+            .await
+            .expect("add column");
+
+        // 旧行新列 = Null；查询不炸
+        let result = router
+            .execute("SELECT a, c FROM t_addcol")
+            .await
+            .expect("scan after add");
+        match &result {
+            RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => {
+                assert!(!b.is_empty(), "应有结果 batch");
+                assert_eq!(b[0].num_rows(), 1, "旧行保留");
+            }
+            RouteResult::Dsqp(resp) => {
+                assert_eq!(resp.data.len(), 1, "旧行保留");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn alter_add_column_duplicate_rejected() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        setup_with_row(&router, &db, "t_dup").await;
+
+        let r = router
+            .execute("ALTER TABLE t_dup ADD COLUMN a INTEGER")
+            .await;
+        assert!(r.is_err(), "重复列名必须被拒绝");
+    }
+
+    #[tokio::test]
+    async fn alter_drop_column_not_yet() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        setup_with_row(&router, &db, "t_dropcol").await;
+
+        let r = router
+            .execute("ALTER TABLE t_dropcol DROP COLUMN b")
+            .await;
+        assert!(r.is_err(), "DROP COLUMN 本期应明确报错（Plan53）");
     }
 }
 

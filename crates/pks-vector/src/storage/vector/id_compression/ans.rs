@@ -161,3 +161,97 @@ impl CompressedInvertedList {
         self.ids.len() * (8 + self.code_len)
     }
 }
+
+#[cfg(test)]
+mod ans_struct_tests {
+    use super::*;
+
+    #[test]
+    fn neighbor_list_roundtrip_multilayer() {
+        let layers = vec![
+            vec![3u32, 1, 4, 1, 5],
+            vec![9u32, 2, 6],
+            vec![42u32],
+        ];
+        let c = CompressedNeighborList::compress_neighbors(&layers);
+        assert_eq!(c.num_layers(), 3);
+        for (i, layer) in layers.iter().enumerate() {
+            let mut expect = layer.clone();
+            expect.sort_unstable();
+            expect.dedup(); // 同层重复 ID 差分后不可区分，压缩语义即去重排序
+            // 注意：CompressedIdList 排序但不去重——同值差分=0 可还原
+            let mut want = layer.clone();
+            want.sort_unstable();
+            assert_eq!(c.decompress_layer(i), want, "layer {i}");
+            assert_eq!(c.layer_len(i), want.len());
+        }
+        // 越界层返回空
+        assert!(c.decompress_layer(99).is_empty());
+        assert_eq!(c.layer_len(99), 0);
+        assert!(c.compressed_size() > 0);
+        assert!(c.original_size() > 0);
+    }
+
+    #[test]
+    fn neighbor_list_empty() {
+        let c = CompressedNeighborList::compress_neighbors(&[]);
+        assert_eq!(c.num_layers(), 0);
+        assert_eq!(c.compressed_size(), 0);
+        assert_eq!(c.original_size(), 0);
+        let c2 = CompressedNeighborList::compress_neighbors(&[vec![], vec![]]);
+        assert_eq!(c2.num_layers(), 2);
+        assert!(c2.decompress_layer(0).is_empty());
+    }
+
+    #[test]
+    fn inverted_list_roundtrip() {
+        let entries = vec![
+            (100u64, vec![1u8, 2, 3]),
+            (200u64, vec![4, 5, 6]),
+            (300u64, vec![7, 8, 9]),
+        ];
+        let c = CompressedInvertedList::compress(&entries);
+        assert_eq!(c.len(), 3);
+        assert!(!c.is_empty());
+
+        let back = c.decompress();
+        assert_eq!(back.len(), 3);
+        // ID 升序 + 码对位
+        assert_eq!(back[0], (100, vec![1, 2, 3]));
+        assert_eq!(back[1], (200, vec![4, 5, 6]));
+        assert_eq!(back[2], (300, vec![7, 8, 9]));
+
+        // 随机访问
+        assert_eq!(c.get_id(1), Some(200));
+        assert_eq!(c.get_id(3), None, "🟡-6 越界 None");
+        assert_eq!(c.get_code(2), &[7u8, 8, 9]);
+        assert!(c.get_code(99).is_empty());
+        assert!(c.compressed_size() > 0);
+        assert!(c.original_size() > 0);
+    }
+
+    #[test]
+    fn inverted_list_ragged_codes_padded() {
+        // BugHunt-10 契约：code_len 取首条码长（=4），后续条目截断/补零对齐到 4
+        let entries = vec![
+            (1u64, vec![9u8, 9, 9, 9]), // 首条定基准 code_len=4，原样保留
+            (2u64, vec![1u8]),           // 短码补零到 4
+            (3u64, vec![7u8, 7, 7, 7, 7, 7]), // 超长码截断到 4
+        ];
+        let c = CompressedInvertedList::compress(&entries);
+        let back = c.decompress();
+        assert_eq!(back[0], (1, vec![9, 9, 9, 9]), "首条定基准不截断");
+        assert_eq!(back[1], (2, vec![1, 0, 0, 0]), "短码补零");
+        assert_eq!(back[2], (3, vec![7, 7, 7, 7]), "超长截断");
+    }
+
+    #[test]
+    fn inverted_list_empty() {
+        let c = CompressedInvertedList::compress(&[]);
+        assert!(c.is_empty());
+        assert_eq!(c.len(), 0);
+        assert!(c.decompress().is_empty());
+        assert_eq!(c.get_id(0), None);
+        assert!(c.get_code(0).is_empty());
+    }
+}

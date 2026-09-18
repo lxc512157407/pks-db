@@ -56,7 +56,11 @@ impl PksEngine {
                     num_shards,
                 ));
                 self.namespaces.write().insert(ns_id, Arc::clone(&rt));
-                self.namespace_names.write().insert(rt.name.clone(), ns_id);
+                // Plan52：同 ns_id 后续 frame（rename 追加）到达时，先清掉
+                // 旧 frame 建立的旧名映射，保证 reopen 后只有新名有效。
+                let mut names = self.namespace_names.write();
+                names.retain(|_, &mut id| id != ns_id);
+                names.insert(rt.name.clone(), ns_id);
                 self.next_ns_id
                     .fetch_max(ns_id as u64 + 1, Ordering::AcqRel);
             }

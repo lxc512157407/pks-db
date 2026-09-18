@@ -141,4 +141,47 @@ impl super::PksEngine {
             .cloned()
             .ok_or_else(|| EngineError::NamespaceNotFound(name.to_string()))
     }
+
+    /// namespace 改名（Plan52 RENAME TABLE）。
+    ///
+    /// ns_id 与全部数据不动，仅改 name→ns_id 映射并追加新 Namespace frame
+    /// 持久化。runtime.name 保留旧名（Arc 共享不可变）——compact 路径的
+    /// re-insert 已改为按 namespace_names 反查当前名，不再依赖 runtime.name。
+    /// 恢复侧 open.rs 遇同 ns_id 的后续 frame 时先清旧名映射再插入新名，
+    /// 保证 reopen 后只有新名有效。
+    pub fn rename_namespace(&self, old: &str, new: &str) -> EngineResult<()> {
+        let ns_id = self.namespace_id(old)?;
+        if old != new && self.namespace_names.read().contains_key(new) {
+            return Err(EngineError::NamespaceExists(new.to_string()));
+        }
+
+        // 追加新 frame：恢复时按 ns_id 建立新名映射（旧 frame 的旧名
+        // 映射由恢复侧的同 ns_id 去重逻辑清除）。
+        let indexed_fields = self
+            .namespaces
+            .read()
+            .get(&ns_id)
+            .map(|rt| rt.indexed_fields.clone())
+            .unwrap_or_default();
+        let payload = format::encode_namespace_payload(ns_id, new.as_bytes(), &indexed_fields)?;
+        self.regions.append(&payload)?;
+
+        // 内存映射原子切换：单一写锁内 remove(old)+insert(new)，
+        // 与并发 namespace_id(old) 查询互斥。
+        let mut names = self.namespace_names.write();
+        names.remove(old);
+        names.insert(new.to_string(), ns_id);
+        Ok(())
+    }
+
+    /// ns_id → 当前有效名（compact re-insert 用）。
+    /// 遍历 namespace_names 反查而非读 runtime.name：rename 后
+    /// runtime.name 是旧名，namespace_names 才是权威映射。
+    pub fn namespace_current_name(&self, ns_id: u16) -> Option<String> {
+        let names = self.namespace_names.read();
+        names
+            .iter()
+            .find(|(_, id)| **id == ns_id)
+            .map(|(name, _)| name.clone())
+    }
 }

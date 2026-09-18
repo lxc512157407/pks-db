@@ -204,7 +204,6 @@ mod encoding_order_tests {
         encode_value_to_bytes(v, &mut b);
         b
     }
-
     #[test]
     fn i64_ordered_encoding_preserves_sign_order() {
         // 翻转最高位后无符号比较 = 有符号比较
@@ -281,5 +280,129 @@ mod encoding_order_tests {
             assert_eq!(consumed, bytes.len(), "全量消费: {v:?}");
             assert_eq!(out, v, "往返一致: {v:?}");
         }
+    }
+
+    // ── 以下为 R15 覆盖率实测补缺（比较分支 + 变长/Decimal/JSON 编码臂）──
+
+    #[test]
+    fn compare_encoded_tag_order_and_null_equal() {
+        // 不同 tag 按 tag 值排序：Bool(0x01) < I64(0x02)
+        let b = enc(&CompactValue::Bool(true));
+        let i = enc(&CompactValue::I64(0));
+        assert_eq!(compare_encoded(&b, &i), Some(Ordering::Less));
+        assert_eq!(compare_encoded(&i, &b), Some(Ordering::Greater));
+
+        // 同 tag 0x00（Null）→ Equal（equal 分支）
+        let nul = enc(&CompactValue::Null);
+        assert_eq!(compare_encoded(&nul, &nul), Some(Ordering::Equal));
+    }
+
+    #[test]
+    fn compare_encoded_numeric_value_order_not_lexicographic() {
+        // L136 修复语义：LE 字节序数值比较，非字典序
+        let neg = enc(&CompactValue::I64(-1));
+        let zero = enc(&CompactValue::I64(0));
+        let one = enc(&CompactValue::I64(1));
+        assert_eq!(compare_encoded(&neg, &zero), Some(Ordering::Less));
+        assert_eq!(compare_encoded(&zero, &one), Some(Ordering::Less));
+        assert_eq!(compare_encoded(&one, &one), Some(Ordering::Equal));
+    }
+
+    #[test]
+    fn compare_encoded_string_branch_including_unknown_tag_none() {
+        let sa = enc(&CompactValue::from("a"));
+        let sb = enc(&CompactValue::from("b"));
+        assert_eq!(compare_encoded(&sa, &sb), Some(Ordering::Less));
+
+        // 前缀串："ab" < "abc"（len+bytes 比较）
+        let sab = enc(&CompactValue::from("ab"));
+        let sabc = enc(&CompactValue::from("abc"));
+        assert_eq!(compare_encoded(&sab, &sabc), Some(Ordering::Less));
+
+        // 未知 tag → None（`_ => None` 分支）
+        assert_eq!(compare_encoded(&[0x77], &[0x77]), None);
+    }
+
+    #[test]
+    fn eval_filter_binary_incomparable_and_unknown_op() {
+        let five = enc(&CompactValue::I64(5));
+        // 不可比较（None）→ false：给 Bool 截断字节
+        assert!(!eval_filter_binary(&[0x01], &five, 0));
+        // 未知 op → false
+        assert!(!eval_filter_binary(&five, &five, 9));
+    }
+
+    #[test]
+    fn encode_heap_string_and_decimal_canonical() {
+        // 堆 String 臂（>22 字节）
+        let long = "y".repeat(40);
+        let bytes = enc(&CompactValue::String(long.clone()));
+        assert_eq!(bytes[0], 0x05);
+        assert_eq!(&bytes[5..], long.as_bytes());
+
+        // Decimal128 按 canonical 字符串编码（plan28：tag 0x05 + "250.00"）
+        let bytes = enc(&CompactValue::Decimal128(25_000, 2));
+        assert_eq!(bytes[0], 0x05);
+        let len = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[5..5 + len], b"250.00", "canonical 字符串带 scale 语义");
+    }
+
+    #[test]
+    fn encode_json_all_value_kinds_roundtrip() {
+        use super::super::decoding::decode_value_from_bytes;
+        let json = serde_json::json!({
+            "nul": null,
+            "b": true,
+            "i": -7,
+            "u": 18446744073709551615u64,
+            "f": 2.5,
+            "neg_f": -2.5,
+            "s": "text",
+            "arr": [1, "two"],
+            "obj": {"inner": false}
+        });
+        let bytes = enc(&CompactValue::Json(json.clone()));
+        let (out, consumed) = decode_value_from_bytes(&bytes).unwrap();
+        assert_eq!(consumed, bytes.len());
+        assert_eq!(out.to_json_value(), json, "JSON 全类型编码解码往返");
+    }
+
+    #[test]
+    fn encode_json_negative_float_sorts_before_positive() {
+        // BugHunt-R3 修复语义：JSON Number 浮点分支的 total order 公式与 F64 臂一致
+        let neg = enc(&CompactValue::Json(serde_json::json!(-1.5)));
+        let pos = enc(&CompactValue::Json(serde_json::json!(1.5)));
+        assert_eq!(
+            compare_encoded(&neg, &pos),
+            Some(Ordering::Less),
+            "负浮点必须排在正浮点前（符号位翻转公式一致性）"
+        );
+    }
+
+    #[test]
+    fn encode_json_depth_cap_degrades_to_null() {
+        // 自内向外构造 135 层嵌套数组（> MAX_RECURSION_DEPTH=128）
+        let mut v = serde_json::Value::Array(vec![serde_json::Value::Null]);
+        for _ in 0..135 {
+            v = serde_json::Value::Array(vec![v]);
+        }
+        let mut buf = Vec::new();
+        encode_value_to_bytes(&CompactValue::Json(v), &mut buf);
+        assert_eq!(buf[0], 0x06, "超深编码不栈溢出，顶层保持数组帧");
+        assert!(
+            super::super::decoding::decode_value_from_bytes(&buf).is_none(),
+            "超深产物被解码器对称守卫（MAX_DECODE_DEPTH=128）拒绝——双向防御一致"
+        );
+
+        // 双守卫之内（100 层）完整往返
+        let mut v = serde_json::Value::Array(vec![serde_json::Value::Null]);
+        for _ in 0..100 {
+            v = serde_json::Value::Array(vec![v]);
+        }
+        let mut buf2 = Vec::new();
+        encode_value_to_bytes(&CompactValue::Json(v.clone()), &mut buf2);
+        let (out, n) = super::super::decoding::decode_value_from_bytes(&buf2).unwrap();
+        assert_eq!(n, buf2.len());
+        assert_eq!(out.to_json_value(), v);
     }
 }

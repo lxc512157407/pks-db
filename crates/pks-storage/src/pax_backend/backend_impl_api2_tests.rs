@@ -1,0 +1,215 @@
+//! backend_impl API 面第二轮（R21 洼地定点续）：
+//! get_raw pax 回退（值二进制化）/ next_nopk_keys 首扫对齐 + O(1) 单调 /
+//! scan_keys_pruned 仅键扫描 / insert_binary_with_txn·replace_binary WAL 记账。
+
+use super::*;
+use pks_common::entity::{EntityDef, FieldDef, FieldType};
+use pks_common::storage_backend::StorageBackend;
+use std::collections::HashMap;
+
+fn api_entity() -> EntityDef {
+    EntityDef {
+        table_name: "users".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+        ],
+        relations: HashMap::new(),
+        mode: Default::default(),
+    }
+}
+
+fn row(id: i64, name: &str) -> HashMap<String, serde_json::Value> {
+    let mut m = HashMap::new();
+    m.insert("id".into(), serde_json::json!(id));
+    m.insert("name".into(), serde_json::json!(name));
+    m
+}
+
+/// get_raw 双臂：bitcask 热区命中（touch 学习率）→ miss 落 pax 列存
+/// （get_with_promote + encode_value_to_bytes 二进制化）。
+#[test]
+fn get_raw_hot_hit_then_pax_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+
+    // pax 路径行（insert 不进 bitcask 热区）→ get_raw 走 pax 回退臂
+    b.insert("users", 7, row(7, "pax_row")).unwrap();
+    let raw = StorageBackend::get_raw(&b, "users", 7).unwrap();
+    assert!(raw.is_some(), "pax 行 get_raw 应回退命中");
+
+    // 不存在 key → None
+    assert!(StorageBackend::get_raw(&b, "users", 999).unwrap().is_none());
+}
+
+/// next_nopk_keys：首扫对齐既有 max(key)，后续 O(1) 单调递增不回卷。
+#[test]
+fn next_nopk_keys_scan_aligned_monotonic() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+    b.insert("users", 5, row(5, "a")).unwrap();
+    b.insert("users", 100, row(100, "b")).unwrap();
+
+    let r1 = StorageBackend::next_nopk_keys(&b, "users", 10).expect("首次分配");
+    assert!(r1.start >= 100, "首扫对齐 max(key)=100，实际 start={}", r1.start);
+    assert_eq!(r1.end - r1.start, 10);
+
+    let r2 = StorageBackend::next_nopk_keys(&b, "users", 5).expect("二次分配");
+    assert!(r2.start >= r1.end, "单调不回卷：r2.start={} r1.end={}", r2.start, r1.end);
+}
+
+/// insert_binary_with_txn（无事务 = autocommit 语义）+ replace_binary：均写 WAL
+/// （J4：replace 不记账则 checkpoint 后崩溃丢行）且点查可见。
+#[test]
+fn insert_binary_with_txn_and_replace_visible() {
+    use pks_common::value::CompactValue;
+    let dir = tempfile::tempdir().unwrap();
+    let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+
+    // insert_binary_with_txn：值序按 schema（id, name）
+    StorageBackend::insert_binary_with_txn(
+        &b,
+        "users",
+        1,
+        &[CompactValue::I64(1), CompactValue::String("v1".into())],
+        None,
+    )
+    .expect("insert_binary_with_txn");
+    assert!(
+        StorageBackend::get(&b, "users", 1).unwrap().is_some(),
+        "autocommit 语义立即可见"
+    );
+
+    // replace_binary：同 key 整行替换
+    StorageBackend::replace_binary(
+        &b,
+        "users",
+        1,
+        &[CompactValue::I64(1), CompactValue::String("v2".into())],
+    )
+    .expect("replace_binary");
+    let r = StorageBackend::get(&b, "users", 1).unwrap().unwrap();
+    assert_eq!(r.get("name").unwrap().as_str(), Some("v2"), "替换生效");
+}
+
+/// scan_keys_pruned：仅键扫描（count(*) 形态）——键集守恒 + 交空保守放行。
+#[test]
+fn scan_keys_pruned_key_set_preserved() {
+    use pks_common::storage_backend::{NumericOrStr, RangeBound, RangeHint};
+    let dir = tempfile::tempdir().unwrap();
+    let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+    for i in 0..10 {
+        b.insert("users", i, row(i, &format!("u{i}"))).unwrap();
+    }
+
+    let empty_hints = std::collections::HashMap::new();
+    let chunks = StorageBackend::scan_keys_pruned(&b, "users", &empty_hints).expect("仅键扫描");
+    let mut keys: Vec<i64> = chunks.iter().flat_map(|c| c.keys.iter().copied()).collect();
+    keys.sort();
+    assert_eq!(keys, (0..10).collect::<Vec<_>>(), "键集守恒");
+
+    // 交空 hints：与 scan_columns_pruned 同款保守放行（zone map 缺失不剪）
+    let mut out_hints = std::collections::HashMap::new();
+    out_hints.insert(
+        "id".to_string(),
+        RangeHint {
+            low: Some(RangeBound::Inclusive(NumericOrStr::I64(1000))),
+            high: Some(RangeBound::Inclusive(NumericOrStr::I64(2000))),
+        },
+    );
+    let chunks = StorageBackend::scan_keys_pruned(&b, "users", &out_hints).expect("交空保守");
+    let total: usize = chunks.iter().map(|c| c.keys.len()).sum();
+    assert!(total <= 10, "保守放行不放大键数");
+}
+
+/// TypedColumnSlice 全变体 slice + len（写路径批量分型切片面）。
+#[test]
+fn typed_column_slice_all_variants() {
+    let i64s = vec![1i64, 2, 3, 4, 5];
+    let f64s = vec![1.0f64, 2.0, 3.0, 4.0, 5.0];
+    let bools = vec![true, false, true, false, true];
+    let strs = vec!["a", "b", "c", "d", "e"];
+    let all = vec![
+        TypedColumnSlice::I64(&i64s),
+        TypedColumnSlice::F64(&f64s),
+        TypedColumnSlice::Bool(&bools),
+        TypedColumnSlice::Str(&strs),
+    ];
+    for v in &all {
+        assert_eq!(v.len(), 5);
+        assert!(!v.is_empty());
+        let mid = v.slice(1, 4);
+        assert_eq!(mid.len(), 3);
+        // 首元素切片语义：I64(2) / F64(2.0) / Bool(false) / Str("b")
+        match mid {
+            TypedColumnSlice::I64(d) => assert_eq!(d[0], 2),
+            TypedColumnSlice::F64(d) => assert_eq!(d[0], 2.0),
+            TypedColumnSlice::Bool(d) => assert!(!d[0]),
+            TypedColumnSlice::Str(d) => assert_eq!(d[0], "b"),
+        }
+    }
+}
+
+/// rotate_hot_to_cold 旋转闭环：热区行旋转出 → 扫描 force 回提 → 数据不丢。
+#[test]
+fn rotate_hot_to_cold_then_scan_recovers() {
+    use pks_common::value::CompactValue;
+    let dir = tempfile::tempdir().unwrap();
+    let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+    // 旋转对象 = bitcask 热区行（insert_binary 路径）
+    for i in 0..50 {
+        StorageBackend::insert_binary(
+            &b,
+            "users",
+            i,
+            &[CompactValue::I64(i), CompactValue::String(format!("u{i}"))],
+        )
+        .unwrap();
+    }
+    let rotated = b.rotate_hot_to_cold("users").expect("旋转");
+    assert!(rotated > 0, "有行可旋");
+
+    // 旋转后扫描：force 回提恢复全部行
+    let rows = StorageBackend::scan(&b, "users").expect("旋转后扫描");
+    assert_eq!(rows.len(), 50, "旋转不丢行");
+    let names: std::collections::HashSet<String> = rows
+        .iter()
+        .map(|r| r.get("name").unwrap().as_str().unwrap_or("").to_string())
+        .collect();
+    assert!(names.contains("u0") && names.contains("u49"));
+}
+
+/// save_incremental：脏块落增量文件 → remove 清理（原子写 18-🔴-1 端到端）。
+#[test]
+fn save_incremental_writes_and_removes() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir_path = dir.path().to_path_buf();
+    let b = PaxBackend::new_with_wal(&dir_path).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+    for i in 0..20 {
+        b.insert("users", i, row(i, &format!("u{i}"))).unwrap();
+    }
+    b.save(&dir_path).unwrap();
+    // 追加一行制造新脏块
+    b.insert("users", 100, row(100, "dirty")).unwrap();
+    // save_incremental 走 PaxBackend::save_incremental（仅脏块）
+    b.save_incremental(&dir_path.join("users.pax")).ok(); // 无脏块时 Ok 短路
+
+    // 端到端重开仍一致（增量 + 全量合并恢复）
+    let b2 = PaxBackend::open_path(&dir_path).expect("重开");
+    assert!(StorageBackend::get(&b2, "users", 100).unwrap().is_some());
+}

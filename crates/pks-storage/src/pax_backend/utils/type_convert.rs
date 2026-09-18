@@ -91,3 +91,71 @@ pub fn compact_slice_to_row(key: i64, cvs: &[CompactValue], field_names: &Arc<Ve
         values: row_values,
     }
 }
+
+/// R16 补缺（type_convert.rs 51.6%→）：互转矩阵——JSON/ColumnValue/Compact/Row。
+#[cfg(test)]
+mod type_convert_r16_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn json_to_column_value_matrix() {
+        assert!(matches!(json_to_column_value(&json!(null)), ColumnValue::Null));
+        assert!(matches!(json_to_column_value(&json!(true)), ColumnValue::Bool(true)));
+        assert!(matches!(json_to_column_value(&json!(5)), ColumnValue::I64(5)));
+        assert!(matches!(json_to_column_value(&json!(2.5)), ColumnValue::F64(f) if f == 2.5));
+        assert!(matches!(json_to_column_value(&json!("s")), ColumnValue::Str(ref x) if x == "s"));
+        // 大整数超 i64 → as_i64 失败落 as_f64
+        assert!(matches!(json_to_column_value(&json!(1e300)), ColumnValue::F64(_)));
+        // 数组/对象 → 序列化字符串
+        assert!(matches!(json_to_column_value(&json!([1, 2])), ColumnValue::Str(_)));
+        assert!(matches!(json_to_column_value(&json!({"k": 1})), ColumnValue::Str(_)));
+    }
+
+    #[test]
+    fn column_value_to_compact_str_split_and_decimal_identity() {
+        // 短串 → SmallStr
+        assert!(matches!(
+            column_value_to_compact(&ColumnValue::Str("hi".into())),
+            CompactValue::SmallStr(_)
+        ));
+        // 长串 → String
+        let long = "x".repeat(40);
+        assert!(matches!(
+            column_value_to_compact(&ColumnValue::Str(long.clone())),
+            CompactValue::String(ref s) if s == &long
+        ));
+        // Decimal128 恒等（plan28：Q10 实锤修复——不得落 Debug 字符串 catch-all）
+        assert_eq!(
+            column_value_to_compact(&ColumnValue::Decimal128(3200, 2)),
+            CompactValue::Decimal128(3200, 2)
+        );
+        // 基础族
+        assert_eq!(column_value_to_compact(&ColumnValue::Null), CompactValue::Null);
+        assert_eq!(column_value_to_compact(&ColumnValue::Bool(true)), CompactValue::Bool(true));
+        assert_eq!(column_value_to_compact(&ColumnValue::I64(-7)), CompactValue::I64(-7));
+        assert_eq!(column_value_to_compact(&ColumnValue::F64(1.5)), CompactValue::F64(1.5));
+    }
+
+    #[test]
+    fn values_to_row_null_fills_missing_fields() {
+        let mut m = std::collections::HashMap::new();
+        m.insert("a".to_string(), json!(1));
+        let row = values_to_row(9, &m, &["a".to_string(), "missing".to_string()]);
+        assert_eq!(row.key, 9);
+        assert_eq!(row.get("a"), Some(&CompactValue::I64(1)));
+        assert_eq!(row.get("missing"), Some(&CompactValue::Null), "缺字段补 Null");
+    }
+
+    #[test]
+    fn vec_and_compact_slice_to_row() {
+        let names = Arc::new(vec!["x".to_string(), "y".to_string()]);
+        let r1 = vec_values_to_row(1, &[json!(true), json!("s")], &["x".to_string(), "y".to_string()]);
+        assert_eq!(r1.get("x"), Some(&CompactValue::Bool(true)));
+        assert_eq!(r1.get("y"), Some(&CompactValue::from("s")));
+
+        let r2 = compact_slice_to_row(2, &[CompactValue::I64(5)], &names);
+        assert_eq!(r2.get("x"), Some(&CompactValue::I64(5)));
+        assert_eq!(r2.get("y"), Some(&CompactValue::Null), "cvs 短于字段表 → Null 齐宽");
+    }
+}

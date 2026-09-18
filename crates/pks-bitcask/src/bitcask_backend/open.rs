@@ -389,6 +389,27 @@ impl BitcaskBackend {
         Ok(())
     }
 
+    /// 更新 namespace 的 schema（Plan52 RENAME/ADD COLUMN 用）：
+    /// 当 PaxTable 的 field_names/types 变更时，同步 bitcask 热区的 schema 注册。
+    pub fn update_ns_schema(&self, table: &str) -> PksResult<()> {
+        let eg = self.entity_graph_arc();
+        let ent = eg
+            .get(table)
+            .ok_or_else(|| PksError::TableNotFound(table.to_string()))?;
+        let ns_id = self
+            .engine
+            .namespace_id(table)
+            .map_err(|e| PksError::BitcaskEngine(Box::new(e)))?;
+        let field_names: Vec<String> = ent.fields.iter().map(|f| f.name.clone()).collect();
+        let field_types: Vec<pks_common::entity::FieldType> =
+            ent.fields.iter().map(|f| f.field_type.clone()).collect();
+        drop(ent);
+        self.engine
+            .regions
+            .register_ns_schema(ns_id, field_names, field_types);
+        Ok(())
+    }
+
     /// 🟠-24：热切换加密 provider（供 Dashboard 配置驱动）。
     ///
     /// 传入 None 关闭加密（后续写入明文），传入 Some(provider) 启用加密。

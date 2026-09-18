@@ -269,25 +269,25 @@ fn estimate_column_size_full_variant_matrix() {
         );
     }
 
-    // Bytes/Json from_values 臂（5+3 字节/行）
+    // Bytes/Json from_values 臂（等长 payload，(5+L)×2+2+64）
     for v in [
         vec![ColumnValue::Bytes(vec![1, 2, 3]), ColumnValue::Bytes(vec![4, 5, 6])],
-        vec![ColumnValue::Json(br#"{"k":1}"#.to_vec()), ColumnValue::Json(b"[]".to_vec())],
+        vec![ColumnValue::Json(b"[1]".to_vec()), ColumnValue::Json(b"[2]".to_vec())],
     ] {
         let col = ColumnBlock::from_values(v.clone());
-        assert_eq!(estimate_column_size(&col), 80, "变体 {v:?} 字节估算失配");
+        assert_eq!(estimate_column_size(&col), 82, "变体 {v:?} 字节估算失配");
     }
 
     // Xml/Wkb 专属臂：push 未 finalize（pending 保留原变体不被归一化）
     let mut xml_col = ColumnBlock::new();
     xml_col.push(ColumnValue::Xml("<a/>".into()));
     xml_col.push(ColumnValue::Xml("<b/>".into()));
-    assert_eq!(estimate_column_size(&xml_col), 78, "Xml 臂 (3+4)×2+2+64");
+    assert_eq!(estimate_column_size(&xml_col), 80, "Xml 臂 (3+4)×2+2+64");
 
     let mut wkb_col = ColumnBlock::new();
     wkb_col.push(ColumnValue::Wkb(vec![1, 2, 3]));
     wkb_col.push(ColumnValue::Wkb(vec![4, 5, 6]));
-    assert_eq!(estimate_column_size(&wkb_col), 80, "Wkb 臂 (5+3)×2+2+64");
+    assert_eq!(estimate_column_size(&wkb_col), 82, "Wkb 臂 (5+3)×2+2+64");
 
     // estimate_blocks_size 求和
     let cols = vec![

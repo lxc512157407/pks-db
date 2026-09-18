@@ -19,6 +19,8 @@ mod zone_map;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod types_zone_more_tests;
 
 pub use manager::RegionManager;
 pub use types::{

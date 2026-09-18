@@ -124,6 +124,49 @@ impl RelationGraph {
         }
     }
 
+    /// 表改名（Plan52 ALTER TABLE RENAME）：
+    /// relations_raw 是事实源——key 改名 + 所有 target_table 引用级联，
+    /// adjacency 以 raw 全量重建（与 remove_table 同模式，序无关）。
+    pub fn rename_table(&self, old: &str, new: &str) {
+        let mut raw = self.relations_raw.write();
+        if let Some(rels) = raw.remove(old) {
+            raw.insert(new.to_string(), rels);
+        }
+        for rels in raw.values_mut() {
+            for r in rels.iter_mut() {
+                if r.target_table == old {
+                    r.target_table = new.to_string();
+                }
+            }
+        }
+        drop(raw);
+        let mut adj = self.adjacency.write();
+        adj.remove(old);
+        let tables: Vec<String> = adj.keys().cloned().collect();
+        for t in &tables {
+            self.rebuild_entry(&mut adj, t);
+        }
+        // renamed-in 表自身无其他表时（单表库），new 的 entry 也要建（如自环声明）
+        if tables.is_empty() {
+            self.rebuild_entry(&mut adj, new);
+        }
+    }
+
+    /// 列是否被任一关系声明引用（本表 key / 指向本表的 target_key）。
+    /// RENAME COLUMN 前检查：被引用的列改名会断 JOIN 路径，拒绝。
+    pub fn is_column_referenced(&self, table: &str, column: &str) -> bool {
+        let raw = self.relations_raw.read();
+        if let Some(rels) = raw.get(table) {
+            if rels.iter().any(|r| r.key == column) {
+                return true;
+            }
+        }
+        raw.values().any(|rels| {
+            rels.iter()
+                .any(|r| r.target_table == table && r.target_key == column)
+        })
+    }
+
     /// 清空所有边
     pub(super) fn clear(&self) {
         self.adjacency.write().clear();

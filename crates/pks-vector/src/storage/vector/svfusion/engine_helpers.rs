@@ -155,3 +155,109 @@ fn take_sorted(results: &mut [(VectorId, f32)], k: usize) -> Vec<(VectorId, f32)
     results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
     results.iter().copied().take(k).collect()
 }
+
+#[cfg(test)]
+mod engine_helpers_tests {
+    use super::super::engine::SVFusionEngine;
+    use super::super::types::SVFusionConfig;
+
+    fn config(dim: usize) -> SVFusionConfig {
+        SVFusionConfig {
+            dim,
+            gpu_available: false,
+            ssd_available: false,
+            ..SVFusionConfig::default()
+        }
+    }
+
+    fn populated(dim: usize, n: u64) -> SVFusionEngine {
+        let mut e = SVFusionEngine::new(config(dim));
+        for i in 0..n {
+            e.insert(i, vec![i as f32, 0.0, 0.0, 1.0]);
+        }
+        e
+    }
+
+    #[test]
+    fn batch_search_cpu_small_candidates() {
+        let mut e = populated(4, 20);
+        let queries = vec![vec![0.0, 0.0, 0.0, 1.0], vec![19.0, 0.0, 0.0, 1.0]];
+        let results = e.batch_search(&queries, 3, 20);
+        assert_eq!(results.len(), 2);
+        // 每查询取 ≤3 且距离升序；id=0/19 分别精确最近
+        assert_eq!(results[0][0].0, 0u64, "{:?}", results[0]);
+        assert_eq!(results[1][0].0, 19u64, "{:?}", results[1]);
+        let s = e.stats();
+        assert_eq!(s.cpu_distance_count, 40, "20 候选 × 2 查询");
+        assert_eq!(s.total_queries, 2);
+    }
+
+    #[test]
+    fn batch_search_huge_candidates_ssd_disk_branch() {
+        let mut cfg = config(4);
+        cfg.ssd_available = true;
+        let mut e = SVFusionEngine::new(cfg);
+        for i in 0..2200u64 {
+            e.insert(i, vec![i as f32, 0.0, 0.0, 1.0]);
+        }
+        let queries = vec![vec![0.0, 0.0, 0.0, 1.0]];
+        let results = e.batch_search(&queries, 2, 2200);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].len(), 2);
+        assert_eq!(results[0][0].0, 0u64);
+        assert!(e.stats().disk_prefetch_count >= 2200);
+    }
+
+    #[test]
+    fn batch_search_gpu_flag_huge_candidates_gpu_branch() {
+        // gpu_available=true 且总候选量 > gpu_batch_size/4 → batch_search_gpu 路径
+        // （无 gpu feature 时 gpu_distance 标量公式与 CPU 数值等价）
+        let mut cfg = config(4);
+        cfg.gpu_available = true;
+        let mut e = SVFusionEngine::new(cfg);
+        for i in 0..300u64 {
+            e.insert(i, vec![i as f32, 0.0, 0.0, 1.0]);
+        }
+        let queries = vec![vec![0.0, 0.0, 0.0, 1.0]];
+        let results = e.batch_search(&queries, 2, 300);
+        assert_eq!(results[0][0].0, 0u64, "{:?}", results[0]);
+        assert!(results[0].windows(2).all(|w| w[0].1 <= w[1].1));
+    }
+
+    #[test]
+    fn batch_search_empty_queries_zero_cost() {
+        let mut e = populated(4, 5);
+        let results = e.batch_search(&[], 3, 5);
+        assert!(results.is_empty());
+        // BUG-8 契约：n=0 跳过统计更新，avg 不被 Inf 污染
+        let s = e.stats();
+        assert_eq!(s.total_queries, 0);
+        assert!(s.avg_latency_us.is_finite());
+    }
+
+    #[test]
+    fn batch_search_nan_query_neutralized() {
+        let mut e = populated(4, 5);
+        let queries = vec![vec![f32::NAN, 0.0, 0.0, 1.0]];
+        let results = e.batch_search(&queries, 2, 5);
+        assert_eq!(results.len(), 1);
+        assert!(results[0].iter().all(|(_, d)| d.is_finite()), "NaN 查询归零防毒");
+    }
+
+    #[test]
+    fn batch_search_k_exceeds_candidates_returns_all() {
+        let mut e = populated(4, 3);
+        let queries = vec![vec![0.0, 0.0, 0.0, 1.0]];
+        let results = e.batch_search(&queries, 10, 5);
+        assert_eq!(results[0].len(), 3, "k > 候选数时返回全部");
+    }
+
+    #[test]
+    fn pipeline_utilization_zero_ops_is_zero() {
+        let mut e = SVFusionEngine::new(config(4));
+        e.batch_search(&[], 1, 0);
+        // 无任何距离操作时 utilization 必须为 0（不是 NaN）
+        let s = e.stats();
+        assert!((s.pipeline_utilization - 0.0).abs() < 1e-9);
+    }
+}

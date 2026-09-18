@@ -16,6 +16,38 @@ pub trait StorageBackend: Send + Sync {
     fn create_table(&self, entity: &crate::entity::EntityDef) -> crate::error::PksResult<()>;
     fn drop_table(&self, table: &str) -> crate::error::PksResult<()>;
 
+    /// 表改名（Plan52 ALTER TABLE RENAME TABLE）。
+    /// 默认 NotImplemented：仅 PaxBackend 覆盖；测试 mock 与分布式
+    /// backend 继承默认（分布式 ALTER 走 Raft 是 plan53 范围）。
+    fn rename_table(&self, _old: &str, _new: &str) -> crate::error::PksResult<()> {
+        Err(crate::error::PksError::NotImplemented(
+            "rename_table not supported by this storage backend".into(),
+        ))
+    }
+
+    /// 列重命名（Plan52 ALTER TABLE RENAME COLUMN）。默认同上。
+    fn alter_rename_column(
+        &self,
+        _table: &str,
+        _old: &str,
+        _new: &str,
+    ) -> crate::error::PksResult<()> {
+        Err(crate::error::PksError::NotImplemented(
+            "alter_rename_column not supported by this storage backend".into(),
+        ))
+    }
+
+    /// 尾追加列（Plan52 ALTER TABLE ADD COLUMN）。默认同上。
+    fn alter_add_column(
+        &self,
+        _table: &str,
+        _field: &crate::entity::FieldDef,
+    ) -> crate::error::PksResult<()> {
+        Err(crate::error::PksError::NotImplemented(
+            "alter_add_column not supported by this storage backend".into(),
+        ))
+    }
+
     /// 全二进制写入（核心接口）
     fn insert_binary(
         &self,

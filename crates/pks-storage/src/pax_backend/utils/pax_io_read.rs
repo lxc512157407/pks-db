@@ -199,3 +199,114 @@ pub fn read_pax_block_v3_parallel(
     }
     Ok((block, consumed + 4))
 }
+
+// ========================================================================
+// 第十三批洼地清偿：块读取守卫族（串行 + v3 CRC + 并行 + 投影跳帧）。
+// ========================================================================
+#[cfg(test)]
+mod r24_read_guards_tests {
+    use super::*;
+    use crate::columnar_store::{ColumnBlock, ColumnValue};
+    use crate::pax_backend::PaxBlock;
+    use crate::pax_backend::utils::{write_pax_block_with, CompressionAlgo};
+
+    /// 双列块 → v3 帧字节（[crc:4][payload]）。
+    fn two_col_v3() -> Vec<u8> {
+        let b = PaxBlock {
+            keys: vec![1, 2],
+            columns: vec![
+                ColumnBlock::from_values(vec![ColumnValue::I64(10), ColumnValue::I64(20)]),
+                ColumnBlock::from_values(vec![
+                    ColumnValue::Str("a".into()),
+                    ColumnValue::Str("b".into()),
+                ]),
+            ],
+            deleted: vec![false, false],
+            row_count: 2,
+            bloom: None,
+            evicted: false,
+            estimated_size: 0,
+        };
+        let mut buf = Vec::new();
+        write_pax_block_with(&mut buf, &b, CompressionAlgo::None).expect("write block");
+        buf
+    }
+
+    /// 帧过小（缺 CRC 前缀）：串行与并行双入口（20-24 / 178-181）。
+    #[test]
+    fn r24_v3_too_small() {
+        assert!(read_pax_block_v3_from_slice(&[1, 2], 1, None).is_err());
+        assert!(read_pax_block_v3_parallel(&[1], 1, None).is_err());
+    }
+
+    /// CRC 损坏响亮报错：串行（34-43）与并行（193-198）双入口。
+    #[test]
+    fn r24_v3_crc_mismatch() {
+        let mut bad = two_col_v3();
+        bad[1] ^= 0xFF;
+        let e = match read_pax_block_v3_from_slice(&bad, 2, None) {
+            Err(e) => e,
+            Ok(_) => panic!("串行应拒"),
+        };
+        assert!(e.to_string().contains("CRC mismatch"), "实际: {e}");
+        assert!(read_pax_block_v3_parallel(&bad, 2, None).is_err(), "并行应拒");
+    }
+
+    /// row_count 不可信头双守卫：超 MAX_ROWS（66-70）与零行（76-81）。
+    #[test]
+    fn r24_row_count_guards() {
+        let huge = [0xFFu8; 8];
+        let e = match read_pax_block_from_slice(&huge, 1, None) {
+            Err(e) => e,
+            Ok(_) => panic!("超界应拒"),
+        };
+        assert!(e.to_string().contains("MAX_ROWS"), "实际: {e}");
+        let zero = [0u8; 8];
+        let e = match read_pax_block_from_slice(&zero, 1, None) {
+            Err(e) => e,
+            Ok(_) => panic!("零行应拒"),
+        };
+        assert!(e.to_string().contains("row_count 0"), "实际: {e}");
+    }
+
+    /// keys/deleted 段截断（84-89 / 119 / 146-149）。
+    #[test]
+    fn r24_keys_deleted_truncated() {
+        let mut keys_only = 2u32.to_le_bytes().to_vec();
+        keys_only.extend_from_slice(&[0u8; 4]); // 需 16B 只给 4B
+        let e = match read_pax_block_from_slice(&keys_only, 1, None) {
+            Err(e) => e,
+            Ok(_) => panic!("keys 截断应拒"),
+        };
+        assert!(e.to_string().contains("keys truncated"), "实际: {e}");
+        let mut no_deleted = 1u32.to_le_bytes().to_vec();
+        no_deleted.extend_from_slice(&0i64.to_le_bytes()); // keys 齐，deleted 缺
+        let e = match read_pax_block_from_slice(&no_deleted, 1, None) {
+            Err(e) => e,
+            Ok(_) => panic!("deleted 截断应拒"),
+        };
+        assert!(e.to_string().contains("deleted truncated"), "实际: {e}");
+    }
+
+    /// 串行读 Ok 路径（101-112）+ 投影懒解压跳帧臂（89-94）：
+    /// 非投影列空占位保持列序，投影列数据完好。
+    #[test]
+    fn r24_serial_roundtrip_and_projected_skip() {
+        let v = two_col_v3();
+        let payload = &v[4..];
+
+        // 全列
+        let (blk, consumed) = read_pax_block_from_slice(payload, 2, None).expect("全列读");
+        assert_eq!(blk.keys, vec![1, 2]);
+        assert_eq!(blk.columns.len(), 2);
+        assert_eq!(blk.columns[0].row_count, 2);
+        assert_eq!(consumed + 4, v.len(), "消费恰好整帧");
+
+        // 投影 [0]：列 1 跳帧空占位
+        let (blk, consumed) = read_pax_block_from_slice(payload, 2, Some(&[0])).expect("投影读");
+        assert_eq!(blk.keys, vec![1, 2]);
+        assert_eq!(blk.columns[0].row_count, 2, "投影列完好");
+        assert_eq!(blk.columns[1].row_count, 0, "非投影列空占位");
+        assert_eq!(consumed + 4, v.len());
+    }
+}

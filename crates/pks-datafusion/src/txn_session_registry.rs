@@ -191,3 +191,77 @@ mod tests {
         assert_eq!(reg.len(), 0);
     }
 }
+
+/// R15e 补缺（txn_session_registry 56%→）：BEGIN/GET/REMOVE 全生命周期 +
+/// registry_for 槽位幂等 + 计数器递增（txn_id 唯一性）。
+#[cfg(test)]
+mod txn_registry_r15e_tests {
+    use super::*;
+    use crate::engine::PksDbBuilder;
+    use std::sync::Arc;
+
+    fn db() -> Arc<crate::engine::PksDb> {
+        Arc::new(PksDbBuilder::memory().build().expect("memory db"))
+    }
+
+    #[test]
+    fn begin_get_remove_lifecycle() {
+        let reg = TxnSessionRegistry::new();
+        let d = db();
+        assert!(reg.is_empty(), "初始空");
+
+        let (txn_id, ctx0) = reg.begin(&d).expect("begin");
+        assert!(txn_id.starts_with("txn_sql_"), "id 形态: {txn_id}");
+        assert_eq!(reg.len(), 1);
+
+        // get 取回同一 context（Arc 同源）
+        let got = reg.get(&txn_id).expect("在册");
+        assert!(Arc::ptr_eq(&ctx0, &got), "get 必须取回同一 Arc<PksSessionContext>");
+
+        // remove 注销并归还 context；二次 remove/get → None
+        let removed = reg.remove(&txn_id).expect("remove 归还");
+        assert!(Arc::ptr_eq(&ctx0, &removed));
+        assert!(reg.get(&txn_id).is_none(), "注销后不可再取");
+        assert!(reg.remove(&txn_id).is_none(), "重复 remove 无害返 None");
+        assert!(reg.is_empty());
+    }
+
+    #[test]
+    fn begin_ids_increment_never_collide() {
+        let reg = TxnSessionRegistry::new();
+        let d = db();
+        let mut ids = Vec::new();
+        for _ in 0..5 {
+            let (id, _) = reg.begin(&d).expect("begin");
+            ids.push(id);
+        }
+        assert_eq!(reg.len(), 5);
+        let unique: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(unique.len(), 5, "txn_id 必须唯一（计数器递增）");
+    }
+
+    #[test]
+    fn registry_for_slot_is_idempotent() {
+        // 同一 PksDb 多次调用返回同一注册表实例（类型擦除槽 get_or_init 语义）
+        let d = db();
+        let a = registry_for(&d) as *const _;
+        let b = registry_for(&d) as *const _;
+        assert_eq!(a, b, "槽位幂等：同 db 同注册表");
+
+        // 不同 db 各自独立槽位
+        let d2 = db();
+        let c = registry_for(&d2) as *const _;
+        assert_ne!(a, c, "不同 db 的注册表相互独立");
+    }
+
+    #[test]
+    fn begin_on_registry_for_uses_same_slot() {
+        // registry_for 建的注册表 begin 的事务，对同槽 registry_for 可见
+        let d = db();
+        let reg = registry_for(&d);
+        let (txn_id, _) = reg.begin(&d).expect("begin via registry_for");
+        assert_eq!(registry_for(&d).len(), 1, "槽位共享：begin 对后续 get_or_init 可见");
+        registry_for(&d).remove(&txn_id);
+        assert!(registry_for(&d).is_empty());
+    }
+}

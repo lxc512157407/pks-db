@@ -410,4 +410,142 @@ mod partitioning_tests {
             assert_eq!(best.0, expected_vid, "q={q} 最近邻精确");
         }
     }
+
+    #[test]
+    fn reinsert_id_moves_between_partitions() {
+        // 🟠-18.62 契约：同 id 重新 insert 到远端位置，旧分区 members 清理 +
+        // 中心更新，向量不重复评分、len 不变
+        let mut idx = CrackIvfIndex::new(config(8, 4));
+        clustered(&mut idx, 8); // id 0-7 近原点，id 8-15 近 100
+        assert_eq!(idx.len(), 16);
+
+        // id=0（原点簇）挪到 50（远离 clustered(8) 的 100-107 范围，避免任何 tie）
+        idx.insert(0u64, vec![50.0, 0.0]);
+        assert_eq!(idx.len(), 16, "re-insert 不增加向量数");
+
+        // 最近邻查询核验迁移成功：查 50 → id 0 唯一最近
+        let hits = idx.search(&[50.0, 0.0], 1);
+        assert_eq!(hits[0].0, 0u64, "{hits:?}");
+        // 查原点 → 不再是 id 0
+        let hits = idx.search(&[0.0, 0.0], 2);
+        assert_ne!(hits[0].0, 0u64, "{hits:?}");
+    }
+
+    #[test]
+    fn insert_wrong_dim_is_ignored() {
+        let mut idx = CrackIvfIndex::new(config(8, 4));
+        idx.insert(1u64, vec![1.0, 2.0, 3.0]); // dim=2 但给 3 维
+        assert_eq!(idx.len(), 0, "维度不符拒收");
+    }
+
+    #[test]
+    fn crack_all_with_tiny_split_threshold() {
+        // 🟠-7 契约：split_threshold=0 时 safe=max(1) 不除零，仍完成初始化裂开
+        let mut idx = CrackIvfIndex::new(config(8, 0));
+        clustered(&mut idx, 6);
+        // 触发 crack_all（首次查询）
+        let _ = idx.search(&[0.0, 0.0], 2);
+        assert!(idx.num_partitions() >= 1);
+        assert_eq!(idx.len(), 12, "裂开不丢向量");
+    }
+
+    #[test]
+    fn crack_all_with_single_vector() {
+        // 单向量：n==0/k 采样边界 + 空分区移除路径
+        let mut idx = CrackIvfIndex::new(config(4, 1));
+        idx.insert(42u64, vec![3.0, 4.0]);
+        let hits = idx.search(&[3.0, 4.0], 1);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, 42u64);
+    }
+
+    #[test]
+    fn empty_index_search_returns_empty() {
+        let mut idx = CrackIvfIndex::new(config(4, 2));
+        assert!(idx.is_empty());
+        assert!(idx.search(&[1.0, 0.0], 3).is_empty());
+        assert_eq!(idx.query_count(), 0);
+    }
+
+    #[test]
+    fn repeated_cracks_stay_exact_on_both_clusters() {
+        // 反复查询交替触发两侧裂开：bisect_kmeans/kmeans/assign_to_nearest/
+        // update_centroids 全链路多次迭代后仍精确
+        let mut idx = CrackIvfIndex::new(config(16, 2));
+        clustered(&mut idx, 20);
+        for round in 0..6 {
+            let _ = idx.search(&[0.0, 0.0], 3);
+            let _ = idx.search(&[110.0, 0.0], 3);
+            // 每轮抽验双簇代表点
+            let near_origin = idx.search(&[0.0, 0.0], 1);
+            assert_eq!(near_origin[0].0, 0, "round {round} 原点簇代表精确");
+            let far = idx.search(&[119.0, 0.0], 1);
+            assert_eq!(far[0].0, 39, "round {round} 远簇代表精确");
+        }
+    }
+
+    #[test]
+    fn crack_all_direct_call_partitions_and_conserves() {
+        // 直调 crack_all（pub(super)）：函数级验证聚类+分配+守恒；
+        // search 路径的触发见 crack_all_triggered_by_first_search
+        let mut idx = CrackIvfIndex::new(config(8, 4));
+        clustered(&mut idx, 10); // 两簇 20 向量
+        assert_eq!(idx.num_partitions(), 1);
+
+        idx.crack_all();
+
+        assert!(idx.num_partitions() > 1, "裂成多分区: {}", idx.num_partitions());
+        assert_eq!(idx.len(), 20, "向量不丢");
+        let total_members: usize = idx.partitions.iter().map(|p| p.members.len()).sum();
+        assert_eq!(total_members, 20, "成员守恒");
+        assert!(idx.partitions.iter().all(|p| !p.members.is_empty()), "空分区已滤除");
+        // 裂开后查询仍精确
+        let hits = idx.search(&[0.0, 0.0], 1);
+        assert_eq!(hits[0].0, 0);
+        let hits = idx.search(&[109.0, 0.0], 1);
+        assert_eq!(hits[0].0, 19);
+    }
+
+    #[test]
+    fn crack_all_triggered_by_first_search() {
+        // 2026-09-18 门矛盾修复（search.rs 外层删 members < split_threshold 子条件）
+        // 后：首查即触发初始全局裂开——vectors >= split_threshold 时第二次查询
+        // 就应看到多分区（不再走全局暴力分支）
+        let mut idx = CrackIvfIndex::new(config(8, 4));
+        clustered(&mut idx, 10); // 20 向量 >= split_threshold=4
+        assert_eq!(idx.num_partitions(), 1);
+
+        let _ = idx.search(&[0.0, 0.0], 1); // 首查：暴力 + crack_all
+        assert!(
+            idx.num_partitions() > 1,
+            "首查后初始裂开生效: {}",
+            idx.num_partitions()
+        );
+        // 二查走分区路径仍精确
+        let hits = idx.search(&[109.0, 0.0], 1);
+        assert_eq!(hits[0].0, 19);
+    }
+
+    #[test]
+    fn crack_all_not_triggered_below_split_threshold() {
+        // split_threshold 高于向量数：首查后仍单分区（延迟裂开语义保持）
+        let mut idx = CrackIvfIndex::new(config(8, 100));
+        clustered(&mut idx, 4); // 8 向量 < 100
+        let _ = idx.search(&[0.0, 0.0], 1);
+        assert_eq!(idx.num_partitions(), 1, "未达阈值不裂开");
+        // 结果仍正确（全局暴力路径）
+        let hits = idx.search(&[103.0, 0.0], 1);
+        assert_eq!(hits[0].0, 7);
+    }
+
+    #[test]
+    fn crack_all_single_vector_zero_kmeans_data() {
+        // kmeans 小数据防御分支 + 单向量裂开不 panic
+        let mut idx = CrackIvfIndex::new(config(4, 1));
+        idx.insert(7u64, vec![1.0, 2.0]);
+        idx.crack_all();
+        assert_eq!(idx.len(), 1);
+        let hits = idx.search(&[1.0, 2.0], 1);
+        assert_eq!(hits[0].0, 7u64);
+    }
 }

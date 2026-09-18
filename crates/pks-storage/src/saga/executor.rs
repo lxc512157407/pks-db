@@ -29,14 +29,25 @@ static JOURNAL_WRITE_LOCKS: Mutex<Option<HashMap<std::path::PathBuf, std::sync::
 
 /// 获取（惰性创建）指定 journal 路径的进程内写互斥锁
 fn journal_write_lock(journal_path: &Path) -> std::sync::Arc<Mutex<()>> {
-    let canonical = journal_path
-        .canonicalize()
-        .unwrap_or_else(|_| journal_path.to_path_buf());
+    // 键身份稳定性：不能直接 canonicalize(journal_path)——首次写入时文件尚不存在，
+    // canonicalize(NotFound) 失败回落原始路径；文件一经创建，后续线程拿到的是
+    // canonical 化路径（Windows 形如 \\?\C:\...）。同一文件两套键 → 两把锁 →
+    // 并发 append 交错 write_all 撕裂帧（🔴-18.123 防撕裂被键分裂击穿，
+    // plan41-R21 并发测试实证）。改 canonicalize 父目录（写路径的父目录必已
+    // 存在，键与文件存在性解耦）后拼接文件名。
+    let key: std::path::PathBuf = match journal_path
+        .parent()
+        .and_then(|p| p.canonicalize().ok())
+        .zip(journal_path.file_name())
+    {
+        Some((parent, name)) => parent.join(name),
+        None => journal_path.to_path_buf(),
+    };
     let mut guard = JOURNAL_WRITE_LOCKS
         .lock()
         .unwrap_or_else(|p| p.into_inner());
     let map = guard.get_or_insert_with(HashMap::new);
-    map.entry(canonical)
+    map.entry(key)
         .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
         .clone()
 }

@@ -124,6 +124,7 @@ pub fn me(auth_source: &str) -> BoxRes {
 mod tests {
     use super::*;
     use crate::auth::principal_context;
+    use serial_test::serial;
 
     /// 等时路径：未知用户走 dummy PHC 不 panic、返回 401 统一响应。
     #[test]
@@ -134,7 +135,12 @@ mod tests {
     }
 
     /// 已知用户 + 正确密码 → 签发会话；错误密码 → 401。
+    ///
+    /// #[serial]：本测试 attach_storage + reload 进程级全局 user registry，
+    /// 与其他触碰 global() 的测试并行会互踩（R17 矩阵脚本 --test-threads=2
+    /// 实测 alice 被并发 reload 冲掉 → 401 假红），必须串行。
     #[test]
+    #[serial]
     fn login_roundtrip() {
         let db = crate::engine::PksDb::open_memory().expect("db");
         user_registry::ensure_user_tables(db.storage().as_ref(), &db.entity_graph())

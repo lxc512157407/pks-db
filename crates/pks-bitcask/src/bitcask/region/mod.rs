@@ -7,6 +7,8 @@ pub mod helpers;
 pub mod manager;
 pub mod types;
 #[cfg(test)]
+mod helpers_parse_tests;
+#[cfg(test)]
 mod types_tests;
 pub mod zone_map_pruner;
 

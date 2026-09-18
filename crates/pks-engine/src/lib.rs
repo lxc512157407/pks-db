@@ -136,6 +136,7 @@ mod builder;
 mod engine_config;
 mod config_holder;
 mod table_handles;
+pub mod alter;
 pub mod learner;
 pub use learner::{NoopUnifiedLearner, TableStatsSnapshot, UnifiedLearner};
 /// plan45 S4a：全局内存仲裁记账骨架（零降级，只可观测；S4b/c 分期接降级）。
@@ -327,7 +328,7 @@ impl PksDb {
         // F1 修复（🔴-17.6/18.116 收尾）：builder 构造的 HookRegistry 注入 executor
         // dispatch 写路径——AuthzHook/FreshnessHook/OwnershipGateHook 在 WAL 前
         // 闸门触发 + on_access 访问记录。非分布式形态此前 registry 建而不接
-        // （47c1fd78 拆线遗留），闸门对嵌入式/C/S 写路径静默失效。
+        // （47c1fd78〔sha 验伪 2026-09-18〕 拆线遗留），闸门对嵌入式/C/S 写路径静默失效。
         let executor = match &hook_registry {
             Some(reg) => executor.with_hook_registry(Arc::clone(reg)),
             None => executor,
@@ -1280,7 +1281,7 @@ impl Drop for PksDb {
 ///
 /// F1 修复提取为引擎层自由函数：PksDbBuilder.build 与 PksDb::open_with_config
 /// 两条生产装配路径共用同一份钩子链（此前 open_with_config 建 hook_registry
-/// 传 None——闸门对 config 打开的库静默失效，47c1fd78 拆线遗留的另一半）。
+/// 传 None——闸门对 config 打开的库静默失效，47c1fd78〔sha 验伪 2026-09-18〕 拆线遗留的另一半）。
 pub(crate) fn build_hook_registry(
     audit_manager: &Arc<crate::protocol::audit_log::AuditLogManager>,
     final_storage: &Arc<dyn StorageBackend>,

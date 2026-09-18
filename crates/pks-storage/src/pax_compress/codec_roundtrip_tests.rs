@@ -162,4 +162,28 @@ mod compress_codec_tests {
         let bytes = crate::pax_compress::serialize_column_values(&[]);
         assert!(deserialize_column(&bytes).unwrap().is_empty());
     }
+
+    /// Xml/Wkb 专属 tag（0x1A/0x1B）序列化臂：from_values 会把 Xml/Wkb 归一化为
+    /// Str/Bytes，唯一可达路径 = push 未 finalize（pending 保留原变体）。
+    /// 逐值往返：Xml→Str、Wkb→Bytes（读侧归一化契约）。
+    #[test]
+    fn xml_wkb_dedicated_tags_via_pending() {
+        use crate::columnar_store::ColumnBlock;
+        let mut col = ColumnBlock::new();
+        col.push(ColumnValue::Xml("<a><b/></a>".into()));
+        col.push(ColumnValue::Wkb(vec![0x01, 0x01, 0x00, 0x00, 0x00]));
+        assert_eq!(col.row_count, 2);
+        let bytes = serialize_column(&col);
+        // tag 序列：0x1A(Xml) + len + body + 0x1B(Wkb) + len + body
+        assert!(bytes.contains(&0x1A), "Xml 专属 tag 必须落盘");
+        assert!(bytes.contains(&0x1B), "Wkb 专属 tag 必须落盘");
+        let back = deserialize_column(&bytes).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0], ColumnValue::Xml("<a><b/></a>".into()), "Xml 专属 tag 保变体往返");
+        assert_eq!(
+            back[1],
+            ColumnValue::Wkb(vec![0x01, 0x01, 0x00, 0x00, 0x00]),
+            "Wkb 专属 tag 保变体往返"
+        );
+    }
 }

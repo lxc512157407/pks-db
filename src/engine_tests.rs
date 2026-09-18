@@ -44,7 +44,7 @@ where
 }
 
 /// 以超管身份执行 DSQP（测试侧身份注入）。
-/// 614c28b0 起 public 角色 fail-closed（匿名仅 Select），engine_tests 的
+/// 614c28b0〔sha 验伪 2026-09-18〕 起 public 角色 fail-closed（匿名仅 Select），engine_tests 的
 /// DML 断言是 RBAC 之前写的——不注入身份则 anonymous lacks permission。
 /// 产品语义不动（匿名仍受 RBAC 拘束），这里只是让测试表达"授权主体"。
 fn exec_as_admin(

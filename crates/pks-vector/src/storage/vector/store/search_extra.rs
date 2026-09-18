@@ -389,4 +389,100 @@ mod coverage_tests {
         // 未启用 PDX 布局 → None（宽松锚：不 panic 即可）
         let _ = s.pdx_stats();
     }
+
+    #[test]
+    fn search_radius_filters_by_distance() {
+        // 范围搜索：半径内命中、半径外排除（seeded 独热向量间距离可控）
+        let mut s = seeded(4);
+        let q = vec![1.0, 0.0, 0.0, 0.0];
+        // 宽松半径应至少含精确命中
+        let wide = s.search_radius(&q, 1.5);
+        assert!(!wide.is_empty(), "宽半径有结果");
+        assert!(wide.iter().all(|r| r.score <= 1.5), "结果全在半径内");
+        // 极窄半径只含精确命中（距离≈0）
+        let tight = s.search_radius(&q, 1e-3);
+        assert!(!tight.is_empty(), "精确命中必在");
+        assert!(tight.iter().all(|r| r.score < 1e-3));
+    }
+
+    #[test]
+    fn search_radius_empty_store_no_panic() {
+        let mut s = VectorStore::new(4);
+        assert!(s.search_radius(&[1.0, 0.0, 0.0, 0.0], 1.0).is_empty());
+    }
+
+    #[test]
+    fn search_pdx_approx_without_pdx_returns_empty() {
+        // 未启用 pdx_store → 空结果分支
+        let s = seeded(4);
+        assert!(s.search_pdx_approx(&[1.0, 0.0, 0.0, 0.0], 3, 2).is_empty());
+    }
+
+    #[test]
+    fn search_pdx_approx_with_pdx_enabled() {
+        // 启用后插入向量（insert 路径同步 pdx）→ 近似搜索有结果
+        let mut s = VectorStore::new(4);
+        s.enable_pdx();
+        for i in 0..8u64 {
+            let mut v = vec![0.0; 4];
+            v[(i % 4) as usize] = 1.0;
+            s.insert(i, v, None);
+        }
+        let hits = s.search_pdx_approx(&[1.0, 0.0, 0.0, 0.0], 3, 2);
+        assert!(!hits.is_empty(), "启用后应有近似结果");
+        assert!(hits.len() <= 3);
+        // pdx_stats 有值
+        assert!(s.pdx_stats().is_some());
+    }
+
+    #[test]
+    fn search_navi_x_filtered_semantics() {
+        let s = seeded(4);
+        // 过滤只剩偶数 id
+        let hits = s.search_navi_x(&[1.0, 0.0, 0.0, 0.0], 4, |id, _| id % 2 == 0);
+        assert!(!hits.is_empty());
+        assert!(hits.iter().all(|h| h.id % 2 == 0), "只剩偶数: {:?}", hits);
+    }
+
+    #[test]
+    fn search_mips_returns_finite_scores() {
+        let s = seeded(4);
+        let hits = s.search_mips(&[1.0, 0.0, 0.0, 0.0], 3);
+        assert!(!hits.is_empty());
+        assert!(hits.iter().all(|h| h.score.is_finite()));
+    }
+
+    #[test]
+    fn search_cached_roundtrip_cache_hit_consistent() {
+        // 首查走底层 + 写缓存；同查询再查应命中 A20 语义缓存路径
+        let mut s = seeded(4);
+        let q = vec![1.0, 0.0, 0.0, 0.0];
+        let first = s.search_cached(&q.clone(), 3);
+        assert!(!first.is_empty());
+        let second = s.search_cached(&q, 3);
+        assert_eq!(second.len(), first.len(), "缓存命中结果数一致");
+        // 分数也一致（缓存保真）
+        for (a, b) in first.iter().zip(second.iter()) {
+            assert_eq!(a.id, b.id);
+            assert!((a.score - b.score).abs() < 1e-6, "缓存保真");
+        }
+    }
+
+    #[test]
+    fn feedback_cache_adjusts_threshold_directionally() {
+        let mut s = seeded(4);
+        let t0 = s.feedback_threshold;
+        let t_accept = s.feedback_cache(true);
+        let t_reject = s.feedback_cache(false);
+        // 方向锚：接受放宽（阈值降），拒绝收紧（阈值升）
+        assert!(t_accept <= t0, "接受降阈值: {t0} -> {t_accept}");
+        assert!(t_reject >= t_accept, "拒绝升阈值: {t_accept} -> {t_reject}");
+    }
+
+    #[test]
+    fn pq_approx_distance_none_without_pq_code() {
+        // 普通 insert 不产生 pq_code → None
+        let s = seeded(4);
+        assert!(s.pq_approx_distance(&[1.0, 0.0, 0.0, 0.0], 0).is_none());
+    }
 }

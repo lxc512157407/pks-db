@@ -9,6 +9,14 @@
 //! Revisiting PG Construction（VLDB 2025, CUHK）：
 //! - RNG 遮挡检测 + 双向连接优先
 //! - 构建速度提升 5.6x
+//!
+//! 分支可达性契约（2026-09-18 覆盖率攻坚考古）：insert 正向选边
+//! （select_neighbors_heuristic 截 max_conn）与 link_neighbors 反向链接
+//! （超 cap 即重剪）双重保证**纯 insert 构建的图每层邻居数恒 ≤ cap**，
+//! 因此本文件的剪枝分支对"插入后直接 optimize"的结构性输入不触发
+//! （stats 全零是正常返回，不是 bug）。剪枝臂的真实输入是外部导入/
+//! 迁移/历史版本图——测试需直改 `nodes` 注入超 cap 邻居模拟（参见
+//! hnsw_litune_quake_tests.rs 的 overload_node0_layer0 惯例）。
 
 use super::types::{FastHnswStats, HnswIndex, NodeId, RevisitingPgStats};
 

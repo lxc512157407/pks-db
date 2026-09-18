@@ -24,3 +24,6 @@ pub mod region;
 pub mod secure_record;
 pub mod storage_strategy;
 pub mod value_compress;
+
+#[cfg(test)]
+mod bloom_more_tests;

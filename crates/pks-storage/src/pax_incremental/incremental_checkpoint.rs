@@ -380,4 +380,185 @@ mod incremental_checkpoint_tests {
         cp.mark_block_dirty(100);
         assert!(cp.should_merge(), "64 >= 64");
     }
+
+    // ─── 深靶补测（mutation 前置）：增量文件读写闭环 + 加固错误路径 ───
+    // DeltaFileHeader 布局（packed）：magic[6]+version u32+num_dirty u32+total u32+reserved[10]=28B
+    // DeltaBlockHeader 布局（packed）：block_index u32+payload_len u32=8B
+
+    fn craft_header(num_dirty: u32, total: u32) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"PDELTA");
+        b.extend_from_slice(&1u32.to_le_bytes());
+        b.extend_from_slice(&num_dirty.to_le_bytes());
+        b.extend_from_slice(&total.to_le_bytes());
+        b.extend_from_slice(&[0u8; 10]);
+        b
+    }
+
+    /// 写读闭环：脏块 payload 经 encode/decode 往返，read_block_fn 收到原始字节。
+    #[test]
+    fn write_read_delta_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("t.pax");
+        let cp = IncrementalCheckpoint::new();
+        cp.mark_block_dirty(3);
+        cp.mark_block_dirty(9);
+
+        let written = std::sync::Mutex::new(Vec::new());
+        cp.write_delta(&pax, 10, |buf, idx| {
+            let raw = format!("blk{idx}-payload").into_bytes();
+            buf.extend_from_slice(&raw);
+            written.lock().unwrap().push(idx);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(*written.lock().unwrap(), vec![3, 9], "按脏块序写入");
+        assert!(cp.has_delta_file(&pax));
+
+        let recovered = std::sync::Mutex::new(Vec::new());
+        let idxs = cp
+            .read_delta(&pax, |idx, payload| {
+                assert_eq!(payload, format!("blk{idx}-payload").as_bytes(), "读回原始字节");
+                recovered.lock().unwrap().push(idx);
+                Ok(payload.len())
+            })
+            .unwrap();
+        assert_eq!(idxs, vec![3, 9], "脏块索引守恒");
+        assert_eq!(*recovered.lock().unwrap(), vec![3, 9]);
+    }
+
+    /// 无脏块 write_delta 直接 Ok 且不产生文件（空增量不落盘）。
+    #[test]
+    fn write_delta_no_dirty_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("clean.pax");
+        let cp = IncrementalCheckpoint::new();
+        cp.write_delta(&pax, 10, |_, _| Ok(())).unwrap();
+        assert!(!cp.has_delta_file(&pax), "无脏块不落盘");
+        // 读侧：无文件 → 空
+        let idxs = cp.read_delta(&pax, |_, _| Ok(0)).unwrap();
+        assert!(idxs.is_empty());
+    }
+
+    /// 文件过小（< 头大小）→ InvalidData "too small"。
+    #[test]
+    fn delta_file_too_small_err() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("tiny.pax");
+        let cp = IncrementalCheckpoint::new();
+        std::fs::write(cp.delta_path(&pax), &[1u8; 4]).unwrap();
+        let err = cp.read_delta(&pax, |_, _| Ok(0)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("too small"));
+    }
+
+    /// 坏魔数 → InvalidData "Invalid delta magic"。
+    #[test]
+    fn delta_bad_magic_err() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("badmagic.pax");
+        let cp = IncrementalCheckpoint::new();
+        let mut b = craft_header(0, 0);
+        b[0] = b'X';
+        std::fs::write(cp.delta_path(&pax), &b).unwrap();
+        let err = cp.read_delta(&pax, |_, _| Ok(0)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("magic"));
+    }
+
+    /// 18-🔴-3 加固锁：num_dirty_blocks 超 1M 上界 → 拒绝（防畸形头 OOM）。
+    #[test]
+    fn delta_max_dirty_blocks_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("huge.pax");
+        let cp = IncrementalCheckpoint::new();
+        let b = craft_header(2_000_000, 1);
+        std::fs::write(cp.delta_path(&pax), &b).unwrap();
+        let err = cp.read_delta(&pax, |_, _| Ok(0)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("MAX_DIRTY_BLOCKS"));
+    }
+
+    /// 18-🔴-3 加固锁：payload_len==0 拒绝（写入端总产生非空 payload）。
+    #[test]
+    fn delta_zero_payload_len_err() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("zerolen.pax");
+        let cp = IncrementalCheckpoint::new();
+        let mut b = craft_header(1, 1);
+        b.extend_from_slice(&7u32.to_le_bytes()); // block_index
+        b.extend_from_slice(&0u32.to_le_bytes()); // payload_len = 0
+        std::fs::write(cp.delta_path(&pax), &b).unwrap();
+        let err = cp.read_delta(&pax, |_, _| Ok(0)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("payload_len == 0"));
+    }
+
+    /// 块头后 payload 截断 → InvalidData "payload truncated"。
+    #[test]
+    fn delta_truncated_payload_err() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("trunc.pax");
+        let cp = IncrementalCheckpoint::new();
+        let mut b = craft_header(1, 1);
+        b.extend_from_slice(&7u32.to_le_bytes());
+        b.extend_from_slice(&100u32.to_le_bytes()); // 宣称 100 字节
+        b.extend_from_slice(&[0xAA; 10]); // 只给 10 字节
+        std::fs::write(cp.delta_path(&pax), &b).unwrap();
+        let err = cp.read_delta(&pax, |_, _| Ok(0)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("truncated"));
+    }
+
+    /// 回调声明消费超 payload 上界 → InvalidData "over-read"。
+    #[test]
+    fn delta_over_read_err() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("over.pax");
+        let cp = IncrementalCheckpoint::new();
+        cp.mark_block_dirty(1);
+        cp.write_delta(&pax, 2, |buf, idx| {
+            buf.extend_from_slice(format!("p{idx}").as_bytes());
+            Ok(())
+        })
+        .unwrap();
+        let err = cp
+            .read_delta(&pax, |_idx, payload| Ok(payload.len() + 1))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("over-read"));
+    }
+
+    /// 块头尾部截断（pos+bh_size 越界）→ 静默 break 返回已解析部分。
+    #[test]
+    fn delta_truncated_block_header_breaks() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("bhtrunc.pax");
+        let cp = IncrementalCheckpoint::new();
+        let mut b = craft_header(1, 1);
+        b.extend_from_slice(&[0x01, 0x02]); // 2 字节残缺块头
+        std::fs::write(cp.delta_path(&pax), &b).unwrap();
+        let idxs = cp.read_delta(&pax, |_, _| Ok(0)).unwrap();
+        assert!(idxs.is_empty(), "残缺块头 break 不推进");
+    }
+
+    /// delta_path 命名契约 + remove_delta 幂等清理。
+    #[test]
+    fn delta_path_contract_and_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("table.pax");
+        let cp = IncrementalCheckpoint::new();
+        assert_eq!(cp.delta_path(&pax), dir.path().join("table.pax_delta"));
+
+        cp.mark_block_dirty(0);
+        cp.write_delta(&pax, 1, |buf, _| {
+            buf.extend_from_slice(b"x");
+            Ok(())
+        })
+        .unwrap();
+        assert!(cp.has_delta_file(&pax));
+        cp.remove_delta(&pax).unwrap();
+        assert!(!cp.has_delta_file(&pax));
+        cp.remove_delta(&pax).unwrap(); // 幂等
+    }
 }

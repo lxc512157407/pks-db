@@ -133,3 +133,66 @@ impl ArtNode {
         }
     }
 }
+
+/// R16 补缺（--lib 口径下 art.rs 48%——既有 8 测全在 tests/ 集成目录，
+/// llvm-cov --lib 不执行外部测试文件）：核心行为内嵌版。
+#[cfg(test)]
+mod art_inline_r16_tests {
+    use super::*;
+
+    #[test]
+    fn insert_lookup_split_overwrite_inline() {
+        let mut art = ArtNode::new();
+        art.insert(1, 10, 0);
+        assert_eq!(art.lookup(1, 0), Some(10));
+
+        // 共享高字节键 → Inner 分裂
+        art.insert(256, 20, 0); // be_bytes [0,0,0,0,0,0,1,0] vs [0,...,1] 在低段分歧
+        assert_eq!(art.lookup(1, 0), Some(10));
+        assert_eq!(art.lookup(256, 0), Some(20));
+
+        // 同 key 覆盖
+        art.insert(1, 11, 0);
+        assert_eq!(art.lookup(1, 0), Some(11));
+
+        // miss
+        assert_eq!(art.lookup(999, 0), None);
+        assert_eq!(ArtNode::new().lookup(1, 0), None);
+    }
+
+    #[test]
+    fn negative_and_extreme_keys_inline() {
+        let mut art = ArtNode::new();
+        for (k, v) in [(-1, 1usize), (i64::MIN, 2), (i64::MAX, 3), (0, 4)] {
+            art.insert(k, v, 0);
+        }
+        assert_eq!(art.lookup(-1, 0), Some(1));
+        assert_eq!(art.lookup(i64::MIN, 0), Some(2));
+        assert_eq!(art.lookup(i64::MAX, 0), Some(3));
+        assert_eq!(art.lookup(0, 0), Some(4));
+    }
+
+    #[test]
+    fn depth_eight_paths_inline() {
+        // depth>=8：同 key Leaf 更新、异 key no-op（🟠-3 修复语义）
+        let mut leaf = ArtNode::Leaf { key: 7, value: 1 };
+        leaf.insert(7, 2, 8);
+        assert_eq!(leaf.lookup(7, 8), Some(2), "同 key 深度 8 更新");
+        leaf.insert(8, 3, 8); // 异 key：warn + 丢弃
+        assert_eq!(leaf.lookup(8, 8), None, "异 key 不得写入");
+
+        let mut empty = ArtNode::new();
+        empty.insert(7, 1, 8); // Empty at depth 8：no-op
+        assert_eq!(empty.lookup(7, 8), None);
+    }
+
+    #[test]
+    fn clone_semantics_inline() {
+        let mut a = ArtNode::new();
+        a.insert(1, 1, 0);
+        let mut b = a.clone();
+        b.insert(2, 2, 0);
+        assert_eq!(a.lookup(2, 0), None, "clone 独立：原树不见新键");
+        assert_eq!(b.lookup(1, 0), Some(1));
+    }
+}

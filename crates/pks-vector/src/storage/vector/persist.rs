@@ -95,8 +95,9 @@ pub fn save_store(store: &VectorStore, path: &Path) -> std::io::Result<PersistIn
     }
 
     w.flush()?;
-    // 🔴-1 审计（已修复 b78f59c7）：原实现仅 flush BufWriter 到 File handle，
-    // 不 sync_all → 断电 .pksv 文件可能 0 字节。已补 sync_all 保证向量索引落盘。
+    // 落盘保证：flush 后 sync_all 确保 .pksv 全部落盘，断电不留 0 字节/半写文件。
+    // sync_all 自 crate 诞生（de85cc54）即在，从未缺失；本行上方旧注释曾引用
+    // 不存在的 commit b78f59c7（git cat-file 验伪），2026-09-18 审计定性时更正。
     w.get_ref().sync_all()?;
 
     Ok(PersistInfo {

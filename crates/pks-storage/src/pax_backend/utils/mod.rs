@@ -23,6 +23,10 @@ mod pax_io_read_err_tests;
 mod pax_io_write_tests;
 #[cfg(test)]
 mod pax_stream_column_tests;
+#[cfg(test)]
+mod two_phase_roundtrip_tests;
+#[cfg(test)]
+mod pax_io_column_guards_tests;
 
 // 类型转换
 pub use type_convert::{

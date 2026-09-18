@@ -213,3 +213,213 @@ impl WalReader {
         Ok(data)
     }
 }
+
+/// R16 补缺（wal/reader.rs 8.92%→）：手工编码字节直喂解析器——正常往返、
+/// 多 entry、全字段截断矩阵、checksum 错、非法 op、坏 UTF-8 表名、残尾。
+/// 编码序（read_entry 契约）：lsn(8) txn(8) prev(8) op(1) table_len(2)+table
+/// key(8) data_len(4)+data checksum(4)；record_len 前导 4B 不计入自身。
+#[cfg(test)]
+mod wal_reader_direct_r16_tests {
+    use crate::wal::reader::{crc32, WalReader};
+    use crate::wal::types::{TxnId, WalEntry, WalLsn, WalOpType};
+    use std::io::Read;
+
+    /// 按线格式编码一条 WAL 记录（含前导 4B record_len）
+    fn encode_entry(
+        lsn: u64,
+        txn: u64,
+        prev: u64,
+        op: WalOpType,
+        table: &str,
+        key: i64,
+        data: &[u8],
+        corrupt_checksum: bool,
+    ) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&lsn.to_le_bytes());
+        body.extend_from_slice(&txn.to_le_bytes());
+        body.extend_from_slice(&prev.to_le_bytes());
+        body.push(op as u8);
+        body.extend_from_slice(&(table.len() as u16).to_le_bytes());
+        body.extend_from_slice(table.as_bytes());
+        body.extend_from_slice(&key.to_le_bytes());
+        body.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        body.extend_from_slice(data);
+        // checksum 域与 validate_checksum_full 一致：lsn/txn/prev/op/table
+        // 字节/key/data——**不含** table_len/data_len 长度字段
+        let mut hashed = Vec::new();
+        hashed.extend_from_slice(&lsn.to_le_bytes());
+        hashed.extend_from_slice(&txn.to_le_bytes());
+        hashed.extend_from_slice(&prev.to_le_bytes());
+        hashed.push(op as u8);
+        hashed.extend_from_slice(table.as_bytes());
+        hashed.extend_from_slice(&key.to_le_bytes());
+        hashed.extend_from_slice(data);
+        let checksum = if corrupt_checksum {
+            crc32(&hashed) ^ 0xFFFF_FFFF
+        } else {
+            crc32(&hashed)
+        };
+        // record_len 语义 = body + 末尾 checksum(4B)——reader 的 end 边界
+        // 覆盖 checksum 自身（read_u32(end) 读取）
+        let mut out = ((body.len() + 4) as u32).to_le_bytes().to_vec();
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&checksum.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn crc32_deterministic() {
+        assert_eq!(crc32(b"abc"), crc32(b"abc"));
+        assert_ne!(crc32(b"abc"), crc32(b"abd"));
+    }
+
+    #[test]
+    fn roundtrip_single_entry_all_fields() {
+        let bytes = encode_entry(
+            7,
+            9,
+            6,
+            WalOpType::Update,
+            "orders",
+            -42,
+            b"payload-bytes",
+            false,
+        );
+        let mut reader = WalReader::from_bytes(bytes);
+        let e = reader.next().unwrap().expect("正常 entry");
+        assert_eq!(e.lsn, WalLsn(7));
+        assert_eq!(e.txn_id, TxnId(9));
+        assert_eq!(e.prev_lsn, WalLsn(6));
+        assert_eq!(e.op_type, WalOpType::Update);
+        assert_eq!(e.table, "orders");
+        assert_eq!(e.key, -42);
+        assert_eq!(e.data, b"payload-bytes");
+        assert!(reader.next().is_none(), "单条读完即尽");
+    }
+
+    #[test]
+    fn multiple_entries_iterate_in_order() {
+        let mut bytes = Vec::new();
+        for i in 0..5u64 {
+            bytes.extend_from_slice(&encode_entry(
+                i + 1,
+                i,
+                i.saturating_sub(1),
+                if i % 2 == 0 { WalOpType::Insert } else { WalOpType::Delete },
+                "t",
+                i as i64,
+                format!("d{i}").into_bytes().as_slice(),
+                false,
+            ));
+        }
+        let mut reader = WalReader::from_bytes(bytes);
+        let mut lsns = Vec::new();
+        for e in &mut reader {
+            lsns.push(e.expect("顺序 entry").lsn);
+        }
+        assert_eq!(lsns, (1..=5).map(WalLsn).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn empty_buffer_and_trailing_runt_yield_none() {
+        assert!(WalReader::from_bytes(Vec::new()).next().is_none(), "空输入");
+        // 残尾 2 字节（不足 record_len 前导）→ None（静默结束，不报错）
+        assert!(WalReader::from_bytes(vec![0x01, 0x02]).next().is_none());
+    }
+
+    #[test]
+    fn truncated_record_length_reports_eof_error() {
+        // 声明 record_len=64 但只有前导 4B + 10B
+        let mut bytes = 64u32.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&[0u8; 10]);
+        let err = WalReader::from_bytes(bytes).next().unwrap().unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn truncated_body_fields_report_eof_error() {
+        // record_len 够长但 body 在 table 段截断
+        let mut bytes = 64u32.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&7u64.to_le_bytes()); // lsn
+        bytes.extend_from_slice(&1u64.to_le_bytes()); // txn
+        bytes.extend_from_slice(&0u64.to_le_bytes()); // prev
+        bytes.push(WalOpType::Insert as u8);
+        bytes.extend_from_slice(&50u16.to_le_bytes()); // table_len 谎报 50
+        let err = WalReader::from_bytes(bytes).next().unwrap().unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn checksum_mismatch_rejected() {
+        let bytes = encode_entry(1, 1, 0, WalOpType::Insert, "t", 1, b"x", true);
+        let err = WalReader::from_bytes(bytes).next().unwrap().unwrap_err();
+        assert!(
+            err.to_string().contains("checksum mismatch"),
+            "坏 checksum 必须拒绝: {err}"
+        );
+    }
+
+    #[test]
+    fn invalid_op_type_rejected() {
+        let mut bytes = encode_entry(1, 1, 0, WalOpType::Insert, "t", 1, b"x", false);
+        // op 字节位于 body 偏移 24（8+8+8），前导 4B 之后
+        bytes[4 + 24] = 0xEE;
+        // 重算 record_len 不变，checksum 不再匹配（op 参与校验）→ 先 checksum 拒
+        let err = WalReader::from_bytes(bytes).next().unwrap().unwrap_err();
+        assert!(
+            err.to_string().contains("checksum mismatch") || err.to_string().contains("invalid op"),
+            "非法 op 被任一防线拦截: {err}"
+        );
+    }
+
+    #[test]
+    fn invalid_table_utf8_rejected() {
+        // 表名段填非法 UTF-8（0xFF 0xFE），checksum 重新计算以越过 checksum 防线
+        let table_bad = [0xFFu8, 0xFE];
+        let mut body = Vec::new();
+        body.extend_from_slice(&1u64.to_le_bytes());
+        body.extend_from_slice(&1u64.to_le_bytes());
+        body.extend_from_slice(&0u64.to_le_bytes());
+        body.push(WalOpType::Insert as u8);
+        body.extend_from_slice(&(table_bad.len() as u16).to_le_bytes());
+        body.extend_from_slice(&table_bad);
+        body.extend_from_slice(&1i64.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes()); // data_len=0
+        let mut bytes = (body.len() as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&body);
+        bytes.extend_from_slice(&crc32(&body).to_le_bytes());
+
+        let err = WalReader::from_bytes(bytes).next().unwrap().unwrap_err();
+        assert!(
+            err.to_string().contains("invalid UTF-8"),
+            "坏 UTF-8 表名必须拒绝: {err}"
+        );
+    }
+
+    #[test]
+    fn open_missing_file_is_os_error() {
+        let ghost = std::env::temp_dir().join(format!("pks_r16_wal_ghost_{}.wal", std::process::id()));
+        let err = match WalReader::open(&ghost) {
+            Ok(_) => panic!("不存在文件不应打开成功"),
+            Err(e) => e,
+        };
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn wal_entry_new_sets_checksum_contract() {
+        // WalEntry::new 的 checksum 是全字段 crc32（与 reader 校验口径一致）
+        let e = WalEntry::new(
+            WalLsn(3),
+            TxnId(2),
+            WalLsn(1),
+            WalOpType::Commit,
+            "t3".to_string(),
+            99,
+            vec![9, 9],
+        );
+        assert_eq!(e.lsn, WalLsn(3));
+        assert_eq!(e.data, vec![9, 9]);
+    }
+}

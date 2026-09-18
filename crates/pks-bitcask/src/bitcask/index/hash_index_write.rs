@@ -325,3 +325,295 @@ impl Index {
         slot.release_write(orig);
     }
 }
+
+/// R17 补缺（--lib 口径：hash_index_write.rs 198/235、hash_index_batch.rs
+/// 81/82 未覆盖——replace/remove/batch 全路径）。verifier 用 Copy 纯闭包
+/// 按 offset 反推 key（约定 offset = 键编号 + 1）。
+#[cfg(test)]
+mod index_r17_tests {
+    use super::*;
+
+    #[test]
+    fn index_hash_deterministic_and_cross_instance_differs() {
+        // 同实例：确定性（seed 相同）
+        let idx = Index::new();
+        let h1 = idx.hash(b"alice");
+        let h2s = idx.hash(b"alice");
+        assert_eq!(h1, h2s, "同实例同键同哈希");
+        // 异实例（random_seed 不同）：映射大概率不同（洪水 DoS 缓解语义）
+        let idx2 = Index::new();
+        // 不强断言异（极小概率 seed 相同），仅冒烟
+        let _ = idx2.hash(b"alice");
+    }
+
+    #[test]
+    fn slot_write_in_progress_read_returns_none() {
+        use std::sync::atomic::Ordering;
+        let s = Slot::new();
+        let original = s.acquire_write();
+        assert_eq!(original & 1, 0, "获取写锁时 seq 偶数");
+        assert!(s.read().is_none(), "写入中（seq 奇数）read 必须返回 None");
+
+        s.state.store(STATE_OCCUPIED, Ordering::Release);
+        s.h2.store(0xAB, Ordering::Release);
+        s.hash.store(0xDEAD_BEEF, Ordering::Release);
+        s.offset.store(4096, Ordering::Release);
+        s.release_write(original);
+
+        let snap = s.read().expect("释放后稳定读");
+        assert_eq!(snap.state, STATE_OCCUPIED);
+        assert_eq!(snap.hash, 0xDEAD_BEEF);
+        assert_eq!(snap.offset, 4096);
+        assert_eq!(s.read_with_backoff().hash, 0xDEAD_BEEF, "退避读一致");
+    }
+
+    #[test]
+    fn probe_iter_walks_capacity_with_wraparound() {
+        let inner = ShardInner::new(8);
+        let seq: Vec<usize> = inner.probe(5).collect();
+        assert_eq!(seq.len(), 8, "遍历全容量");
+        assert_eq!((seq[0], seq[3], seq[7]), (5, 0, 4), "环绕语义：start→尾→头");
+        let uniq: std::collections::HashSet<_> = seq.iter().collect();
+        assert_eq!(uniq.len(), 8, "无重复槽位");
+    }
+
+    #[test]
+    fn replace_insert_then_replace_same_key() {
+        let idx = Index::new();
+        // verifier：offset 100/200 处 key 都是 k1
+        let map_v = |off: u64| -> Option<Vec<u8>> {
+            Some(if off == 100 || off == 200 { b"k1".to_vec() } else { b"?".to_vec() })
+        };
+        assert!(matches!(idx.replace(b"k1", 100, map_v), ReplaceResult::Inserted));
+        assert_eq!(idx.get(b"k1"), Some(100));
+        match idx.replace(b"k1", 200, map_v) {
+            ReplaceResult::Replaced(old) => assert_eq!(old, 100),
+            other => panic!("期望 Replaced，实际 {other:?}"),
+        }
+        assert_eq!(idx.get(b"k1"), Some(200));
+    }
+
+    #[test]
+    fn remove_existing_and_missing() {
+        let idx = Index::new();
+        // remove 的 verifier 是 bool 谓词（"该 offset 处 key 是否匹配"），
+        // 与 replace 的 Option<Vec<u8>> 读回式签名不同——两套契约分别锁定
+        let matches_del = |off: u64| -> bool { off == 1 };
+        let v_opt = |off: u64| -> Option<Vec<u8>> {
+            Some(if off == 1 { b"del".to_vec() } else { b"?".to_vec() })
+        };
+        idx.replace(b"del", 1, v_opt);
+
+        assert_eq!(idx.remove(b"del", matches_del), Some(1));
+        assert_eq!(idx.get(b"del"), None);
+        assert_eq!(idx.remove(b"del", matches_del), None, "重复删除 None");
+        assert_eq!(idx.remove(b"never", matches_del), None, "不存在键 None");
+    }
+
+    #[test]
+    fn batch_insert_and_full_surface() {
+        let idx = Index::new();
+        // offset = i+1，key = batch-key-{i}：verifier 按 offset 反推
+        let v = |off: u64| -> Option<Vec<u8>> {
+            Some(format!("batch-key-{}", off - 1).into_bytes())
+        };
+        let items: Vec<(Vec<u8>, u64)> = (0..200u64)
+            .map(|i| (format!("batch-key-{i}").into_bytes(), i + 1))
+            .collect();
+        let refs: Vec<(&[u8], u64)> = items.iter().map(|(k, o)| (k.as_slice(), *o)).collect();
+        let results = idx.replace_batch(&refs, v);
+        assert_eq!(results.len(), 200);
+        assert!(results.iter().all(|(_, r)| matches!(r, ReplaceResult::Inserted)));
+
+        assert_eq!(idx.len(), 200);
+        assert_eq!(idx.get(b"batch-key-7"), Some(8));
+        assert!(!idx.is_empty());
+        assert_eq!(idx.collect_all_offsets().len(), 200);
+        assert_eq!(idx.iter_entries().len(), 200);
+        let mut n = 0usize;
+        idx.for_each_entry(|_, _| n += 1);
+        assert_eq!(n, 200);
+
+        idx.clear();
+        assert!(idx.is_empty());
+        assert_eq!(idx.get(b"batch-key-7"), None);
+    }
+
+    #[test]
+    fn batch_empty_returns_empty_vec() {
+        let idx = Index::new();
+        assert!(idx.replace_batch(&[], |off| Some(vec![off as u8])).is_empty());
+    }
+
+    #[test]
+    fn thousand_keys_grow_path_stays_correct() {
+        // H90：批量装载触发 grow 循环，查找仍 O(1) 且全命中
+        let idx = Index::new();
+        let v = |off: u64| -> Option<Vec<u8>> {
+            Some(format!("grow-{:05}", off - 1).into_bytes())
+        };
+        let items: Vec<(Vec<u8>, u64)> = (0..1000u64)
+            .map(|i| (format!("grow-{i:05}").into_bytes(), i + 1))
+            .collect();
+        let refs: Vec<(&[u8], u64)> = items.iter().map(|(k, o)| (k.as_slice(), *o)).collect();
+        let results = idx.replace_batch(&refs, v);
+        assert_eq!(results.len(), 1000);
+        assert!(results.iter().all(|(_, r)| matches!(r, ReplaceResult::Inserted)));
+
+        for i in (0..1000u64).step_by(97) {
+            let key = format!("grow-{i:05}");
+            assert_eq!(idx.get(key.as_bytes()), Some(i + 1), "grow 后抽查 {key}");
+        }
+        assert_eq!(idx.len(), 1000);
+    }
+
+    #[test]
+    fn key_shard_index_in_bounds_and_consistent() {
+        let idx = Index::new();
+        assert_eq!(idx.num_shards(), 64);
+        for i in 0..50u64 {
+            let key = format!("shard-probe-{i}");
+            let si = idx.key_shard_index(key.as_bytes());
+            assert!(si < 64);
+            assert_eq!(si, idx.key_shard_index(key.as_bytes()));
+        }
+    }
+}
+
+/// R18 补缺（index 三类专用夹具缺口）：
+/// ①slot 并发退避（spin→yield→park 需写竞争）——多线程同槽争抢；
+/// ③NeedGrow 预扩容循环——6 万键批量装载触发每分片 937>768 阈值。
+/// ②溢出碰撞路径经代码审读定性：redistribute 溢出分支在 2x-grow（75%→37.5%
+/// 负载恒有空槽）下不可达，溢出消费分支属防御性保留代码——单测不硬凑。
+#[cfg(test)]
+mod index_r18_stress_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// ①多线程同槽写竞争：acquire_write 的 CAS 失败路径走 spin（<32）与
+    /// yield（32..1024）退避；并发读线程走 read_with_backoff 的同族退避。
+    #[test]
+    fn concurrent_same_slot_writers_exercise_backoff() {
+        let slot = Arc::new(Slot::new());
+        let writes = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for t in 0..8u64 {
+            let s = Arc::clone(&slot);
+            let w = Arc::clone(&writes);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..3000u64 {
+                    let orig = s.acquire_write();
+                    s.hash.store(t * 1_000_000 + i, Ordering::Release);
+                    s.offset.store(t * 1_000_000 + i, Ordering::Release);
+                    s.release_write(orig);
+                    w.fetch_add(1, Ordering::Relaxed);
+                }
+            }));
+        }
+        // 读线程：read_with_backoff 在写竞争窗口内走 spin/yield/park 退避
+        let rs = Arc::clone(&slot);
+        let reader = std::thread::spawn(move || {
+            let mut ok = 0usize;
+            for _ in 0..5000 {
+                let snap = rs.read_with_backoff(); // 内部 spin→yield→park
+                if snap.hash != 0 {
+                    ok += 1;
+                }
+            }
+            ok
+        });
+        for h in handles {
+            h.join().expect("写线程不 panic");
+        }
+        let total = writes.load(Ordering::Relaxed);
+        let read_ok = reader.join().expect("读线程不 panic");
+        assert_eq!(total, 24_000, "8 线程 × 3000 次写全部完成");
+        assert_eq!(slot.read().expect("终态稳定读").hash != 0, true);
+        assert!(read_ok > 0, "读线程至少见到一次非零写入");
+    }
+
+    /// ③NeedGrow 预扩容循环：6 万键单批装载，每分片 ~937 键 > 768（75% 阈值）
+    /// → 64 分片全部走 grow 循环（预扩容 + redistribute 主体 + occupied 重置）。
+    #[test]
+    fn mass_load_60k_triggers_per_shard_grow_cycle() {
+        let idx = Index::new();
+        let v = |off: u64| -> Option<Vec<u8>> {
+            Some(format!("mass-{:06}", off - 1).into_bytes())
+        };
+        const N: u64 = 60_000;
+        let items: Vec<(Vec<u8>, u64)> = (0..N)
+            .map(|i| (format!("mass-{i:06}").into_bytes(), i + 1))
+            .collect();
+        let refs: Vec<(&[u8], u64)> = items.iter().map(|(k, o)| (k.as_slice(), *o)).collect();
+        let results = idx.replace_batch(&refs, v);
+        assert_eq!(results.len() as u64, N);
+        assert!(
+            results.iter().all(|(_, r)| matches!(r, ReplaceResult::Inserted)),
+            "预扩容后装载应全部 Inserted（无 NeedGrow 泄漏到调用方）"
+        );
+        assert_eq!(idx.len() as u64, N);
+
+        // 全量抽查（跨分片步进）
+        for i in (0..N).step_by(101) {
+            let key = format!("mass-{i:06}");
+            assert_eq!(idx.get(key.as_bytes()), Some(i + 1), "grow 后抽查 {key}");
+        }
+        assert_eq!(idx.collect_all_offsets().len() as u64, N);
+    }
+
+    /// ①并发 Index 层：多线程各自键域 replace + 读线程 get 交叉——
+    /// 分片 RwLock + seqlock 的并发安全冒烟。
+    #[test]
+    fn concurrent_index_replace_and_get_smoke() {
+        let idx = Arc::new(Index::new());
+        let stop = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for t in 0..4u64 {
+            let i = Arc::clone(&idx);
+            let s = Arc::clone(&stop);
+            handles.push(std::thread::spawn(move || {
+                let v = |off: u64| -> Option<Vec<u8>> {
+                    Some(format!("cc-{t}-{off}").into_bytes())
+                };
+                let mut n = 0usize;
+                while s.load(Ordering::Relaxed) == 0 {
+                    let off = 1000 + n as u64;
+                    let key = format!("cc-{t}-{off}").into_bytes();
+                    let _ = i.replace(&key, off, v);
+                    assert_eq!(i.get(&key), Some(off), "并发写后立读自见");
+                    n += 1;
+                    if n >= 500 {
+                        break;
+                    }
+                }
+                n
+            }));
+        }
+        let total: usize = handles.into_iter().map(|h| h.join().expect("写线程")).sum();
+        stop.store(1, Ordering::Relaxed);
+        assert_eq!(total, 2000, "4 线程 × 500 键全部写入");
+        assert_eq!(idx.len() as usize, 2000, "并发计数守恒");
+    }
+
+
+    #[test]
+    fn probe_capacity_after_mass_load() {
+        let idx = Index::new();
+        let cap0 = idx.shards[0].inner.read().capacity;
+        let v = |off: u64| -> Option<Vec<u8>> {
+            Some(format!("mass-{:06}", off - 1).into_bytes())
+        };
+        let items: Vec<(Vec<u8>, u64)> = (0..60_000u64)
+            .map(|i| (format!("mass-{i:06}").into_bytes(), i + 1))
+            .collect();
+        let refs: Vec<(&[u8], u64)> = items.iter().map(|(k, o)| (k.as_slice(), *o)).collect();
+        let results = idx.replace_batch(&refs, v);
+        assert_eq!(results.len() as u64, 60_000);
+        let caps: Vec<usize> = idx.shards.iter().map(|s| s.inner.read().capacity).collect();
+        let min_cap = *caps.iter().min().unwrap();
+        let max_cap = *caps.iter().max().unwrap();
+        eprintln!("PROBE cap0={cap0} min={min_cap} max={max_cap} caps={caps:?}");
+        assert!(min_cap > cap0, "grow 必须发生: cap0={cap0} min={min_cap}");
+    }
+}

@@ -81,7 +81,7 @@ fn bughunt_r10_hnsw_pq_rerank_short_query_returns_empty_instead_of_panic() {
     let result = index.search_with_rerank(&[1.0, 2.0], 10);
 
     // 原 PASSED 语义是"短 query 返回空"（PQ 表构建失败直接 vec![]）。
-    // 078529ba BATCH16-🔴-3 将其改为降级精确搜索保证可用性（此后本测试
+    // 078529ba〔sha 验伪 2026-09-18〕 BATCH16-🔴-3 将其改为降级精确搜索保证可用性（此后本测试
     // 出生即红：search 无维度闸门，短 query 仍贪心遍历返回结果）。
     // 新既定语义 = 不 panic 且返回有限距离的有效结果。
     assert!(

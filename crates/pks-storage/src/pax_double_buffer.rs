@@ -111,6 +111,19 @@ impl DirtyBitmap {
         }
         self.write_count.store(0, Ordering::Relaxed);
     }
+
+    /// 尾追加新列后扩展位图（Plan52 ADD COLUMN）
+    pub fn push(&mut self) {
+        let new_col_idx = self.num_columns;
+        self.num_columns += 1;
+        // 64 位对齐：新列落在新 word 或现有 word 的空闲 bit
+        let word_idx = new_col_idx / 64;
+        let bit_idx = new_col_idx % 64;
+        if word_idx >= self.bits.len() {
+            self.bits.push(AtomicU64::new(0));
+        }
+        // 新列初始为 clean（bit = 0），无需标记 dirty
+    }
 }
 
 /// 双缓冲状态

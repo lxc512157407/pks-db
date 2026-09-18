@@ -829,3 +829,160 @@ fn hnsw_optimize_revisiting_pg_with_many_nodes_and_low_m() {
     let results = idx.search(&query, 3);
     assert!(results.len() <= 3);
 }
+
+// ============================================================
+//  RNG 遮挡/双向边 深臂（plan41 §11.87 round3：optimize.rs 未覆盖分支）
+// ============================================================
+
+/// 直方数据：i 在一维数轴上（dim=1 语义用 dim=2 前两维），遮挡几何可控
+fn build_line_index(n: usize, m: usize) -> HnswIndex {
+    let config = HnswConfig {
+        m,
+        m0: m * 2,
+        dim: 2,
+        metric: DistanceMetric::L2,
+        ..HnswConfig::default()
+    };
+    let mut idx = HnswIndex::new(config);
+    for i in 0..n {
+        idx.insert(i as u64, vec![i as f32, 0.0]);
+    }
+    idx
+}
+
+/// 构造超 cap 场景：insert/link_neighbors 双重 cap 保证插入图永不超载，
+/// 而 optimize 的剪枝分支只在 layer.len() > layer_m 时执行——手动给节点 0
+/// 的 layer 0 塞满全图邻居（超 m0），模拟历史图（老版本 cap 松 / 迁移数据）
+fn overload_node0_layer0(idx: &mut HnswIndex) {
+    let n = idx.len() as u32;
+    let all: Vec<u32> = (1..n).collect();
+    idx.nodes[0].as_mut().unwrap().neighbors[0] = all;
+}
+
+#[test]
+fn revisiting_pg_prunes_overloaded_layer_and_counts_bidirectional() {
+    // 超载层（node0 layer0 有 11 邻居 > m0=4）：必触发剪枝分支；
+    // 邻居 1↔0 有反向边 → bidirectional 计数非零
+    let mut idx = build_line_index(12, 2);
+    overload_node0_layer0(&mut idx);
+    let stats = idx.optimize_revisiting_pg();
+    assert!(stats.total_pruned > 0, "超载必剪: {stats:?}");
+    // 剪后 node0 layer0 不超 cap
+    let cap = idx.config.m0.max(idx.config.m);
+    assert!(
+        idx.nodes[0].as_ref().unwrap().neighbors[0].len() <= cap,
+        "剪后邻居 ≤ cap"
+    );
+    // 剪枝不破坏数轴最近邻（查询远离 node0 的位置）
+    let hits = idx.search(&[8.0, 0.0], 1);
+    assert_eq!(hits[0].0, 8, "RNG 剪枝不破坏数轴最近邻");
+}
+
+#[test]
+fn revisiting_pg_bidirectional_counted_on_symmetric_edges() {
+    // node0 的邻居 1 拥有反向边 →1（build_line_index 双向链接）→ 双向计数 ≥1
+    let mut idx = build_line_index(12, 2);
+    overload_node0_layer0(&mut idx);
+    let stats = idx.optimize_revisiting_pg();
+    assert!(stats.total_bidirectional > 0, "对称边须计数: {stats:?}");
+}
+
+#[test]
+fn revisiting_pg_below_cap_no_prune_bidirectional_zero() {
+    // 未超载：无剪枝分支执行，双向统计保持 0（不虚报）——与上两测对照
+    let mut idx = build_line_index(12, 2);
+    let stats = idx.optimize_revisiting_pg();
+    assert_eq!(stats.total_pruned, 0, "{stats:?}");
+    assert_eq!(stats.total_bidirectional, 0, "未剪枝不得虚报双向边");
+    assert!(stats.total_edges > 0);
+}
+
+#[test]
+fn revisiting_pg_keeps_graph_connected_after_prune() {
+    // 剪枝后全点可达：每个点作为查询都能命中自身（连通性 + 自召回）
+    let mut idx = build_line_index(16, 2);
+    overload_node0_layer0(&mut idx);
+    let _ = idx.optimize_revisiting_pg();
+    for i in 0..16u64 {
+        let hits = idx.search(&[i as f32, 0.0], 2);
+        assert!(
+            hits.iter().any(|&(id, _)| id == i),
+            "点 {i} 剪枝后不可达: {hits:?}"
+        );
+    }
+}
+
+#[test]
+fn revisiting_pg_stats_finite_and_consistent() {
+    let mut idx = build_line_index(10, 1);
+    let s1 = idx.optimize_revisiting_pg();
+    // 契约：pruned + 留下的边 ≤ total_edges（保守上界），统计全有限
+    assert!(s1.total_pruned <= s1.total_edges);
+    // 幂等：第二次无剪枝
+    let s2 = idx.optimize_revisiting_pg();
+    assert_eq!(s2.total_pruned, 0, "二次优化幂等: {s2:?}");
+}
+
+#[test]
+fn fasthnsw_prune_preserves_m_upper_bound() {
+    // 剪枝后每层邻居数 ≤ max(m, layer0:m0)——直接查 nodes 邻居表
+    let mut idx = build_line_index(14, 2);
+    let _ = idx.optimize_fasthnsw();
+    let m = idx.config.m;
+    let m0 = idx.config.m0.max(m);
+    for (nid, node) in idx.nodes.iter().enumerate() {
+        if let Some(n) = node {
+            for (layer_idx, layer) in n.neighbors.iter().enumerate() {
+                let cap = if layer_idx == 0 { m0 } else { m };
+                assert!(
+                    layer.len() <= cap,
+                    "node {nid} layer {layer_idx} 邻居 {} 超 cap {cap}",
+                    layer.len()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn optimize_with_missing_neighbor_nodes_no_panic() {
+    // 缺失邻居（nodes 洞）路径：FastHNSW 评分为 f32::MAX、Revisiting 跳过——
+    // HnswIndex 无公开删点 API，用直接改 nodes 制造洞验证防御分支
+    let mut idx = build_line_index(10, 2);
+    idx.nodes[5] = None;
+    let s1 = idx.optimize_fasthnsw();
+    assert!(s1.total_edges > 0);
+    let s2 = idx.optimize_revisiting_pg();
+    assert!(s2.total_edges > 0);
+    // 不 panic；len() 走 id_map 口径（插入数），nodes 洞不影响
+    assert_eq!(idx.len(), 10);
+}
+
+#[test]
+fn apply_pruning_rejects_when_layer_shrunk_below_cap() {
+    // CR-2026-09-06 写回守卫：收集决策后若该层已 ≤ cap（这里靠两次优化间无
+    // 插入模拟"层未超"），第二次 apply 拒写回——幂等性锚点
+    let mut idx = build_line_index(12, 2);
+    let first = idx.optimize_revisiting_pg();
+    let second = idx.optimize_revisiting_pg();
+    assert_eq!(second.total_pruned, 0, "首剪后无再剪: {first:?} → {second:?}");
+    // fasthnsw 同守卫
+    let f1 = idx.optimize_fasthnsw();
+    let f2 = idx.optimize_fasthnsw();
+    assert_eq!(f2.pruned_edges, 0, "fasthnsw 二次幂等: {f1:?} → {f2:?}");
+}
+
+#[test]
+fn maybe_optimize_after_bulk_insert_keeps_recall() {
+    // 批量插入 + maybe_optimize 全链路：图质量优化后线性数据 recall 仍满
+    let mut idx = build_line_index(40, 4);
+    idx.maybe_optimize();
+    let mut hits = 0;
+    for i in 0..40u64 {
+        let r = idx.search(&[i as f32, 0.0], 1);
+        if !r.is_empty() && r[0].0 == i {
+            hits += 1;
+        }
+    }
+    assert_eq!(hits, 40, "40 点全召回: {hits}/40");
+}

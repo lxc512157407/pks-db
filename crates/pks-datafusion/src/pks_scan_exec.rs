@@ -1205,3 +1205,122 @@ mod scan_exec_deep_tests {
         assert_eq!(last_v, Some(30), "v = id*10 尾值");
     }
 }
+
+/// R15d 补缺（pks_scan_exec 64%→）：FilterPushdown 协议两方法的默认面行为。
+/// handle_child_pushdown_result 的动态过滤挂载分支需 PKS_DYN_FILTER=1 环境门
+/// + DynamicFilterPhysicalExpr 构造（DF 内部 API 面），不在默认面单测范围；
+/// 此处钉死空 dyn filter / env 未开时的 all_unsupported 直通契约。
+#[cfg(test)]
+mod scan_exec_pushdown_r15d_tests {
+    use super::*;
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::common::config::ConfigOptions;
+    use datafusion::physical_plan::ExecutionPlan;
+    use datafusion::physical_plan::filter_pushdown::PushedDown;
+    use pks_common::storage_backend::ColumnarChunk;
+    use std::sync::Arc;
+
+    fn schema1() -> SchemaRef {
+        Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]))
+    }
+
+    fn id_field() -> FieldDef {
+        FieldDef {
+            name: "id".into(),
+            field_type: pks_common::entity::FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }
+    }
+
+    fn exec() -> Arc<PksScanExec> {
+        Arc::new(PksScanExec::new(
+            vec![ColumnarChunk {
+                keys: vec![1],
+                columns: vec![],
+                field_names: vec!["id".to_string()],
+            }],
+            vec![id_field()],
+            schema1(),
+        ))
+    }
+
+    #[test]
+    fn gather_filters_reports_all_unsupported() {
+        // PksScanExec 是叶子：parent_filters 一律报 unsupported（FilterExec 兜底）
+        let exec = exec();
+        let cfg = ConfigOptions::new();
+        let filters: Vec<Arc<dyn datafusion::physical_expr::PhysicalExpr>> = vec![
+            datafusion::physical_plan::expressions::lit(datafusion::scalar::ScalarValue::Int64(
+                Some(1),
+            )),
+        ];
+        let desc = exec
+            .gather_filters_for_pushdown(
+                datafusion::physical_plan::filter_pushdown::FilterPushdownPhase::Pre,
+                filters,
+                &cfg,
+            )
+            .expect("gather 协议返回");
+        // 叶子单 child：唯一 child 的 parent_filters 全报 No
+        //（公开访问器 parent_filters() → Vec<Vec<PushedDownPredicate>>）
+        // scan 的 children() 与构造入参一致（new 不挂 child → 空）：
+        // all_unsupported 按 children.len() 展开 → 无 child 时描述为空 vec。
+        // 协议事实：parent_filters 是"每 child 每谓词"的矩阵，无 child 即无行。
+        let per_child = desc.parent_filters();
+        assert!(
+            per_child.iter().all(|row| {
+                row.iter().all(|pd| matches!(pd.discriminant, PushedDown::No))
+            }),
+            "有 child 行内必须全 No（chunk_live_rows 自行下推）"
+        );
+        assert_eq!(
+            per_child.len(),
+            exec.children().len(),
+            "描述行数与 children 数一致（本构造为 0）"
+        );
+    }
+
+    #[test]
+    fn handle_child_pushdown_without_dyn_filters_passthrough() {
+        // env 未开（默认）：动态过滤挂载关闭 → all_unsupported 直通
+        let exec = exec();
+        let cfg = ConfigOptions::new();
+        // 普通（非动态）parent filter：downcast 不出 DynamicFilter → dyn_filters 空
+        let child_result = datafusion::physical_plan::filter_pushdown::ChildPushdownResult {
+            parent_filters: vec![datafusion::physical_plan::filter_pushdown::ChildFilterPushdownResult {
+                filter: datafusion::physical_plan::expressions::lit(
+                    datafusion::scalar::ScalarValue::Int64(Some(1)),
+                ),
+                child_results: vec![PushedDown::No],
+            }],
+            self_filters: vec![],
+        };
+        let prop = exec
+            .handle_child_pushdown_result(
+                datafusion::physical_plan::filter_pushdown::FilterPushdownPhase::Pre,
+                child_result,
+                &cfg,
+            )
+            .expect("handle 协议返回");
+        assert!(
+            prop.updated_node.is_none(),
+            "普通 filter 不挂载：节点不替换（env 门默认关）"
+        );
+    }
+
+    #[test]
+    fn apply_expressions_walks_without_dyn_filters() {
+        use datafusion::common::tree_node::TreeNodeRecursion;
+        let exec = exec();
+        let visited = std::cell::Cell::new(0usize);
+        let rec = exec
+            .apply_expressions(&mut |_e| {
+                visited.set(visited.get() + 1);
+                Ok(TreeNodeRecursion::Continue)
+            })
+            .expect("apply_expressions 遍历");
+        assert_eq!(rec, TreeNodeRecursion::Continue);
+        assert_eq!(visited.get(), 0, "默认构造无 dyn filters：表达式集为空");
+    }
+}

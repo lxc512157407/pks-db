@@ -14,7 +14,7 @@ pub mod metrics;
 pub mod tracer;
 
 // Plan34 S1 随迁复活：原根包 src/monitoring/metrics_tests.rs 为无挂载死文件
-// （e326611c 测试重构遗留），随域迁入后补声明为本 crate 内嵌测试。
+// （e326611c〔sha 验伪 2026-09-18〕 测试重构遗留），随域迁入后补声明为本 crate 内嵌测试。
 #[cfg(test)]
 mod metrics_tests;
 

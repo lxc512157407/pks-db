@@ -265,7 +265,7 @@ impl Role {
 /// 内置角色的 allow 权限构造器。
 ///
 /// `grantable: true` = allow 规则（evaluate_permissions 约定：`!grantable` 是 deny）。
-/// e4fdecfd 引入 deny-before-allow 求值时未同步本 helper——内置角色（READ_ONLY/
+/// e4fdecfd〔sha 验伪 2026-09-18〕 引入 deny-before-allow 求值时未同步本 helper——内置角色（READ_ONLY/
 /// READ_WRITE/DBA…）的 allow 权限曾被整体误判为 deny，字面语义完全反转
 /// （READ_ONLY 连 Select 都被拒）。此修复只改数据不改求值框架。
 fn perm(p: Privilege, r: Resource) -> Permission {

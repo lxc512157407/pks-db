@@ -644,6 +644,33 @@ mod wal_codec_deep_tests {
         }
     }
 
+
+    /// decode 分段守卫边界矩阵：pos+tlen==len 不触发 tbl 段（> 严格）、
+    /// pos+8==len 不触发 key 段——错误消息分段钉死比较符语义。
+    #[test]
+    fn decode_guard_boundary_matrix() {
+        // [tlen=4]["abcd"] 恰 6 字节：tlen 段不触发 → Err "key"（杀 `>=`/`*` 变异）
+        let err = PaxWalEntry::decode(&[0x04, 0x00, b'a', b'b', b'c', b'd']).unwrap_err();
+        assert!(err.to_string().contains("key"), "实际: {}", err);
+
+        // [tlen=1]["t"][8B key] 恰 11 字节：key 段不触发 → Err "op"（杀 `>=` 变异）
+        let mut bytes = vec![0x01, 0x00, b't'];
+        bytes.extend_from_slice(&0i64.to_le_bytes());
+        let err = PaxWalEntry::decode(&bytes).unwrap_err();
+        assert!(err.to_string().contains("op"), "实际: {}", err);
+    }
+
+    /// 2 字节输入（恰含 tlen 字段）：守卫 `data.len() < 2` 不触发（len==2 时 false），
+    /// 错误应来自后续 key 段（"key"）而非 tlen 守卫——钉死 `<` 严格小于语义。
+    #[test]
+    fn two_byte_input_errors_at_key_stage() {
+        let err = PaxWalEntry::decode(&[0x00, 0x00]).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+        let msg = err.to_string();
+        assert!(msg.contains("key"), "实际消息: {msg}");
+        assert!(!msg.contains("tlen"), "len==2 不应命中 tlen 守卫: {msg}");
+    }
+
     /// 空名与空串值：零长变长段不 panic 且往返守恒。
     #[test]
     fn empty_name_and_empty_string_value() {

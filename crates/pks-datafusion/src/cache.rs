@@ -221,4 +221,118 @@ mod tests {
         );
         assert!(cache.get_execution("Q2").is_some(), "Q2 涉及 orders 应保留");
     }
+
+    #[test]
+    fn invalidate_table_unknown_table_is_noop() {
+        let cache = DataFusionCache::new();
+        cache.put_execution("Q1", Arc::new(vec![dummy_batch(1)]), &["users".to_string()]);
+        cache.invalidate_table("ghost");
+        assert!(cache.get_execution("Q1").is_some(), "未知表失效必须零影响");
+    }
+
+    #[test]
+    fn invalidate_table_clears_reverse_map_entry() {
+        // 失效后重复调用必须幂等（table_keys 条目已移除）
+        let cache = DataFusionCache::new();
+        cache.put_execution("Q1", Arc::new(vec![dummy_batch(1)]), &["users".to_string()]);
+        cache.invalidate_table("users");
+        cache.invalidate_table("users");
+        assert!(cache.get_execution("Q1").is_none());
+    }
+
+    #[test]
+    fn invalidate_all_clears_execution_and_reverse_map() {
+        let cache = DataFusionCache::new();
+        cache.put_execution("Q1", Arc::new(vec![dummy_batch(1)]), &["users".to_string()]);
+        cache.put_execution("Q2", Arc::new(vec![dummy_batch(2)]), &["orders".to_string()]);
+        cache.invalidate_all();
+        assert!(cache.get_execution("Q1").is_none());
+        assert!(cache.get_execution("Q2").is_none());
+        // 反查映射已清：再失效单表不再有可删条目（无 panic 即可）
+        cache.invalidate_table("users");
+    }
+
+    #[test]
+    fn multi_table_entry_invalidated_by_any_involved_table() {
+        let cache = DataFusionCache::new();
+        cache.put_execution(
+            "Q1",
+            Arc::new(vec![dummy_batch(1)]),
+            &["a".to_string(), "b".to_string()],
+        );
+        cache.invalidate_table("b");
+        assert!(
+            cache.get_execution("Q1").is_none(),
+            "多表涉及的条目按任一表失效"
+        );
+    }
+
+    #[test]
+    fn capacity_config_accepted_and_hot_key_roundtrips() {
+        // 容量语义归 moka（淘汰是最终一致的，本侧不锁第三方面）；
+        // 这里锁 with_config 的容量参数可接受 + 容量内的热键往返
+        let cache = DataFusionCache::with_config(DEFAULT_TTL_SECS, 1);
+        cache.put_execution("Q1", Arc::new(vec![dummy_batch(1)]), &[]);
+        assert!(cache.get_execution("Q1").is_some(), "容量内热键必须命中");
+    }
+
+    #[test]
+    fn ttl_zero_config_accepted() {
+        // ttl=0 边界：构造不 panic（moka 语义：立即过期）
+        let cache = DataFusionCache::with_config(0, 16);
+        cache.put_execution("Q1", Arc::new(vec![dummy_batch(1)]), &[]);
+        let _ = cache.get_execution("Q1");
+    }
+
+    #[test]
+    fn stats_are_additive() {
+        let cache = DataFusionCache::new();
+        let _ = cache.get_execution("A"); // miss
+        let _ = cache.get_execution("B"); // miss
+        cache.put_execution("C", Arc::new(vec![dummy_batch(3)]), &[]);
+        let _ = cache.get_execution("C"); // hit
+        let _ = cache.get_execution("C"); // hit
+        let s = cache.stats();
+        assert_eq!((s.hits, s.misses), (2, 2));
+    }
+
+    #[test]
+    fn reverse_map_fifo_cap_enforced() {
+        // MAX_TABLE_KEYS_PER_TABLE 上限：超出丢最旧（不 panic、不无界增长）
+        let cache = DataFusionCache::new();
+        let table = "hot".to_string();
+        for i in 0..(MAX_TABLE_KEYS_PER_TABLE + 10) {
+            cache.put_execution(
+                &format!("Q{i}"),
+                Arc::new(vec![dummy_batch(i as i64)]),
+                &[table.clone()],
+            );
+        }
+        // 容量以上条目已淘汰，get 全 miss；关键是不 panic 且 map 截断
+        cache.invalidate_table(&table);
+    }
+
+    #[cfg(feature = "sql-compat")]
+    #[test]
+    fn ast_pattern_cache_roundtrip_and_stats() {
+        use crate::sql_compat::parser::parse_sql;
+        let cache = DataFusionCache::new();
+        assert!(cache.get_ast_pattern("SELECT 1").is_none(), "初始未命中");
+        let stmt = parse_sql("SELECT 1").unwrap().pop().unwrap();
+        cache.put_ast_pattern("SELECT 1".to_string(), Arc::new(stmt));
+        assert!(cache.get_ast_pattern("SELECT 1").is_some());
+        let s = cache.stats();
+        assert_eq!(s.ast_hits, 1, "AST 命中必须计入 ast_hits");
+    }
+
+    #[cfg(feature = "sql-compat")]
+    #[test]
+    fn ast_pattern_invalidated_by_invalidate_all() {
+        use crate::sql_compat::parser::parse_sql;
+        let cache = DataFusionCache::new();
+        let stmt = parse_sql("SELECT 2").unwrap().pop().unwrap();
+        cache.put_ast_pattern("SELECT 2".to_string(), Arc::new(stmt));
+        cache.invalidate_all();
+        assert!(cache.get_ast_pattern("SELECT 2").is_none(), "ALL 失效必须含模式缓存");
+    }
 }

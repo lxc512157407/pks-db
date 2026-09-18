@@ -149,4 +149,28 @@ mod semi_join_helper_tests {
         assert_eq!(rule.name(), "SemiJoinBuildSideRule");
         assert!(!rule.schema_check(), "无 schema 变换");
     }
+
+    #[test]
+    fn subtree_has_aggregate_false_on_aggregate_free_tree() {
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        use datafusion::physical_plan::empty::EmptyExec;
+        // EmptyExec：name 非 AggregateExec、children() 为空——递归基例
+        let leaf = Arc::new(EmptyExec::new(Arc::new(Schema::new(vec![Field::new(
+            "a",
+            DataType::Int64,
+            false,
+        )]))));
+        assert!(!subtree_has_aggregate(&(leaf as Arc<dyn ExecutionPlan>)));
+    }
+
+    #[test]
+    fn plan_rows_on_empty_exec_returns_absent() {
+        use datafusion::arrow::datatypes::Schema;
+        use datafusion::physical_plan::empty::EmptyExec;
+        // DF55 现实：EmptyExec 行数统计 Absent——plan_rows 拿 None。
+        // 这正是"判据一（结构）为主判据"的根因：基数统计在 DataFusion
+        // 经常 Absent，等不到（plan41.1 R14 钉死，防后人误改为 Some(0)）
+        let plan = Arc::new(EmptyExec::new(Arc::new(Schema::empty())));
+        assert_eq!(plan_rows(&(plan as Arc<dyn ExecutionPlan>)), None);
+    }
 }

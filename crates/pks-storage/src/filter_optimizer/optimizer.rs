@@ -355,4 +355,98 @@ mod optimizer_pipeline_tests {
         // 复位后 query_count 清零（下一次 filter 重新计数）
         let _ = opt.filter(&group, &ctx);
     }
+
+    // ── 第十三批（R24）：全比较符 zone map + Bloom 层 + Aeris 层 + Default ──
+
+    use crate::aeris_filter::AerisFilter;
+    use pks_bitcask::bloom::FieldBloomFilters;
+
+    fn gt(field: &str, v: i64) -> FilterCondition {
+        FilterCondition::Gt {
+            field: field.into(),
+            value: CV::I64(v),
+        }
+    }
+    fn lt(field: &str, v: i64) -> FilterCondition {
+        FilterCondition::Lt {
+            field: field.into(),
+            value: CV::I64(v),
+        }
+    }
+    fn between(field: &str, lo: i64, hi: i64) -> FilterCondition {
+        FilterCondition::Between {
+            field: field.into(),
+            low: CV::I64(lo),
+            high: CV::I64(hi),
+        }
+    }
+    fn contains(field: &str, pat: &str) -> FilterCondition {
+        FilterCondition::Contains {
+            field: field.into(),
+            pattern: pat.into(),
+        }
+    }
+    fn eq_str(field: &str, s: &str) -> FilterCondition {
+        FilterCondition::Eq {
+            field: field.into(),
+            value: CV::Str(s.into()),
+        }
+    }
+
+    /// zone map 全比较符臂：Gt/Lt/Between（191-219）与 Contains 放行（220）。
+    #[test]
+    fn r24_zone_map_all_comparison_arms() {
+        let mut opt = FilterOptimizer::new();
+        let ctx = ctx_4blocks();
+        // Gt: max > 250 → 块 2 [200,299]、块 3 [300,399]
+        let (c, _) = opt.filter(&FilterGroup::new().and(gt("id", 250)), &ctx);
+        assert_eq!(c, vec![2, 3], "Gt 臂: {c:?}");
+        // Lt: min < 150 → 块 0、块 1
+        let (c, _) = opt.filter(&FilterGroup::new().and(lt("id", 150)), &ctx);
+        assert_eq!(c, vec![0, 1], "Lt 臂: {c:?}");
+        // Between: 与 [150,250] 相交 → 块 1/2/3
+        let (c, _) = opt.filter(&FilterGroup::new().and(between("id", 150, 250)), &ctx);
+        assert!(c.contains(&1) && c.contains(&2), "Between 臂: {c:?}");
+        assert!(!c.contains(&0), "块 0 [0,99] 与 [150,250] 不相交");
+        // Contains：zone map 无法判断 → 保守全放行
+        let (c, _) = opt.filter(&FilterGroup::new().and(contains("name", "x")), &ctx);
+        assert_eq!(c.len(), 4, "Contains 臂应全放行");
+    }
+
+    /// Bloom 层（225-251）：等值串命中不排除 / 未命中排除 / 无 bloom 放行。
+    #[test]
+    fn r24_bloom_layer_arms() {
+        let mut ctx = TableFilterContext::new(4);
+        let mut bf = FieldBloomFilters::new();
+        bf.insert("name", "alice", 8);
+        ctx.block_metas[1].bloom = Some(bf);
+        let mut opt = FilterOptimizer::new();
+
+        let (c, _) = opt.filter(&FilterGroup::new().and(eq_str("name", "ghost")), &ctx);
+        assert!(!c.contains(&1), "bloom 未命中应排除块 1: {c:?}");
+        assert_eq!(c.len(), 3);
+        let (c, _) = opt.filter(&FilterGroup::new().and(eq_str("name", "alice")), &ctx);
+        assert_eq!(c.len(), 4, "bloom 命中应放行");
+    }
+
+    /// Aeris 层（125-149）：范围条件查空 aeris → 全排除；非范围条件 continue。
+    #[test]
+    fn r24_aeris_layer_arms() {
+        let mut ctx = TableFilterContext::new(2);
+        ctx.set_aeris("id", AerisFilter::new());
+        let mut opt = FilterOptimizer::new();
+        let group = FilterGroup::new()
+            .and(gt("id", 1))
+            .and(eq("ghost", 1));
+        let (c, _) = opt.filter(&group, &ctx);
+        assert!(c.is_empty(), "空 aeris 对范围条件应全排除: {c:?}");
+    }
+
+    /// Default 构造（266-268）。
+    #[test]
+    fn r24_optimizer_default() {
+        let mut opt = FilterOptimizer::default();
+        let (c, _) = opt.filter(&FilterGroup::eq("id", CV::I64(1)), &TableFilterContext::new(1));
+        assert_eq!(c, vec![0]);
+    }
 }
