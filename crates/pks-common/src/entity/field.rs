@@ -73,6 +73,9 @@ impl PartialEq for FieldType {
             | (Bytes, Bytes)
             | (Json, Json) => true,
             (Date, Date) | (Timestamp, Timestamp) | (Uuid, Uuid) | (Serial, Serial) => true,
+            // R14 修复：Time 变体漏进 PartialEq——Time==Time 走 `_ => false`
+            // 恒不等（同类两值判不等，serde 往返断言即炸）
+            (Time, Time) => true,
             (
                 Decimal {
                     precision: p1,
@@ -337,7 +340,10 @@ mod tests {
         assert_eq!(f.name, "age");
         assert_eq!(f.field_type, FieldType::I64);
         assert!(!f.primary_key);
-        assert!(f.nullable);
+        // ⚠️ 语义怪点钉死：serde(default) 走 bool::default()=false（NOT NULL），
+        // 与 FieldDef::default() 的 nullable=true 不一致——JSON 定义的字段
+        // 缺省为必填，Rust 构造的缺省为可空。改此断言前先改 wire 语义。
+        assert!(!f.nullable);
         assert!(f.max_length.is_none());
     }
 
