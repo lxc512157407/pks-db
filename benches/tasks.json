@@ -155,6 +155,28 @@
       ]
     },
     {
+      "name": "mutation_fulltext",
+      "gate": {
+        "skip_if_process": "cargo-mutants*",
+        "process_skip_message": "mutation_fulltext skipped: cargo-mutants already running",
+        "min_minutes_left": 90,
+        "time_skip_message": "mutation_fulltext skipped, less than 90 min left",
+        "min_free_gb": 15,
+        "mem_skip_message": "mutation_fulltext skipped: free {free_gb} GB under 15GB"
+      },
+      "tasks": [
+        {
+          "label": "pks-fulltext_mutations",
+          "_comment": "plan41.1 R17 补缺：fulltext 首次 mutation 测试，§722 配方：专用 CARGO_TARGET_DIR + 串行 + 跑后 clean。基线 pks-fulltext 100 lib 测试秒级，mutants 规模预计 ~200 变异体 10~30min。",
+          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-fulltext'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-fulltext -j 1 --gitignore true -o 'F:/pks-tmp/mutants-fulltext-out'; $ec=$LASTEXITCODE; cargo clean -p pks-fulltext --target-dir 'F:/pks-tmp/mutants-fulltext' 2>$null; exit $ec",
+          "report": {
+            "kind": "mutants",
+            "artifact": "F:/pks-tmp/mutants-fulltext-out/mutants.out"
+          }
+        }
+      ]
+    },
+    {
       "name": "fuzz",
       "_comment": "Fuzz targets (each self-stops after max_total_time)。cargo fuzz 需在 fuzz/ 目录用 nightly 跑；-c 指定 nightly 免依赖默认工具链。fuzz 批整体 best-effort：失败不拖垮夜巡（2026-08-29 护栏）。",
       "setup": "fuzz_env",
