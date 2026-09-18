@@ -27,8 +27,12 @@ env:
   # .cargo/config.toml 的 Windows target-dir（D:/pks-cache/…）泄漏进 Linux
   # runner——cargo 把它拼进 LD_LIBRARY_PATH，路径含 ':' 使 join_paths 必炸
   # （ci.yml coverage job §11.54 同款；本文件 2026-09-17 新增时漏带，首跑实锤）。
-  # env 级 CARGO_TARGET_DIR 优先于 config target-dir，绕开 Windows 路径。
-  CARGO_TARGET_DIR: /home/runner/ws-tests-target
+  # 指回 workspace 默认位置（而非独立目录）：rust-cache 按此路径 save/restore，
+  # 独立目录会让缓存失效 + 双份存储叠加爆盘（首跑 ld SIGBUS 实锤）。
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  # 调试信息占 debug 产物体积大头（~2/3）：本 workflow 的 job 只需 pass/fail，
+  # 全量 workspace + 多 bin 的链接在 14GB runner 盘上必须关调试信息才放得下。
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 concurrency:
   group: workspace-tests-${{ github.repository }}-${{ github.ref }}
