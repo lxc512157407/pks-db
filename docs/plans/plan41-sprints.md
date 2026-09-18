@@ -2648,3 +2648,7 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **hooks 域终态（distributed 口径 r5，域合计 85.19% = 1473/1729）**：write_logger 98.84 / audit 98.21 / query_hooks 96.72 / util 95 / cdc 94.79 / authz 93.37 / freshness 86.61 / access_log 82.35 / raft_flow 80 / rls 79.42 / hot_region 76.92 / alert_webhook 70.68。
 - **本轮（§11.88-11.92）hooks 域洼地清偿总账**：+26 测，八文件从 0-45% 拉入 76-99% 区间；engine distributed 口径的 hooks 安全面（权限/审计/RLS/CDC/意图防线/脱敏）语义矩阵全数钉死。余留深臂：freshness Expired 防御臂、rls 残 150 行、alert_webhook 70.68（reqwest 网络臂）——边际收益递减，转常态维护。
 - 产物：adapters_cov_20260919_r5.json（终态锚点）。
+
+- **归属澄清（§11.92 文末）**：本节 audit.rs 三测与上文 §11.92 正文曾于 add→commit 窗口被并发会话的 f81a0861（§14 推送账）误收提交——内容完好已验证（67 测全绿，r5 采集 audit 98.21%），特此注记防审计歧义。多会话共享工作区 add→commit 须原子紧凑。
+
+**§14 补正（00:35）——f81a0861 误夹声明与事实不符项**：该笔 `git add docs/plan41-sprints.md` 时暂存区残留了同事 WIP 文件 `crates/pks-engine/src/hooks/adapters/audit.rs`（+97 行）随之入库并推送——"同事 WIP 零接触"声明仅对工作区未提交部分成立，已提交部分含此一件。定性：纯测试追加（#[cfg(test)] mod coverage_tests + 3 #[test]，零逻辑行零删除），check --tests 编译绿（运行验证被同事 engine 测试 exe 占用 LNK1104 阻塞，待释放后补跑）；内容无害但流程违规。教训：①提交前必须 `git status` 复核暂存区而非只看命令行 add 的路径；②事故不 revert（已推送双远程，改写历史风险大于保留无害测试）。
