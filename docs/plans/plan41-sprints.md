@@ -2771,3 +2771,7 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **验证**：五层 `cargo check --lib` 零错误；**alter_table_tests 8/8 绿**（rename table basic/mysql 语法/missing 拒绝、rename column/系统列拒绝、add column 旧行 Null/重复列拒绝、drop column 诚实报错）；graph 9/9 + bitcask namespace 60 + compact 10 回归全绿（恢复/compact 改动无破坏）；MTR 5 文件基准集 **err 50→48**，v1.5 错误榜 ALTER 拦截类清零（RENAME 语句真执行，剩余 48 为 DF 规划器/性能_schema 缺表/CHANGE-MODIFY 明确 Plan53 报错等其他类别）。
 - **边界与挂账**：①DROP COLUMN/CHANGE COLUMN（类型变更）→ Plan53（V3 列位绑定禁中间删列错位；类型变更 V3 typeless 编码需全表重写，风险最高）；②分布式 ALTER 未接 Raft（WalOpType 无 AlterTable 变体）——单机先行；③rename column 被 relation 引用列拒绝（级联改 relations 字段名挂后续）；④bitcask rename 后 runtime.name 保留旧名（Arc 不可变）——compact 已改反查，残余风险：诊断输出 namespace_name() 仍返回旧名。
 - **多会话工作区实录**：pks-storage 验证门一度被同事 WIP speculative_columns.rs 语法错误挡门（02:37 写入观察 20s 稳定后 8 分钟又变）——按纪律不碰他人 WIP，等其自愈后过门。
+
+### §11.94 补记：commit 归属澄清（2026-09-19 晨档）
+
+- 7da0d8e3（§11.94 台账）在 add→commit 窗口误收并发会话 staged 的 3 个 docs 文件（GOVERNANCE.md / plan41.1-night-watch.md / ghost-sha-audit-20260918.md）——§11.92 同款多会话坑再现。内容经查均为并发会话的 docs 增量、完好无冲突，不做回滚（禁 reset 纪律），特此注记防审计歧义。源码改动（Plan52 五层）尚未提交，留待用户验收后一并 commit。
