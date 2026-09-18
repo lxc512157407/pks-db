@@ -2181,14 +2181,6 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 **批 14 教训**：①DELTA_PAYLOAD_MAGIC 实值 b"PDR2" 非臆测字符串；②HashMap 键序断言必须排序；③hooks/adapters 在 `--features distributed` 门后（裸 lib 324 测试不含 22 个既有 hooks 测试——**又一个 feature 门盲区实锤**）；④`pub(super)` 项在兄弟模块 tests 里须经 `super::util::` 全路径访问（pub(super) 可见性 ≠ 父模块命名空间 re-export）。
 
-**§11.56 编译断裂修复批次（workspace 验证暴露）**
-- **dispatch_post.rs 测试模块连环断裂**：自 35dfd419 DSQP v1.6 S5 Arrow 提交起，learned-index+payload_formats 组合从未编译过，逐层暴露：
-  - 第1层:tests 模块缺 `use super::DsqpExecutor`（E0433）→ 8aea6468 漏网 → 后补
-  - 第2层:`StreamReader::try_new` 双参（arrow-ipc 59 新签名）→ 8aea6468
-  - 第3层:`serde_json::Number::from_f64` 无 `From<f64>` impl → 8aea6468
-  - 第4层:`batch.schema()` 临时值 E0716 → 9cb9cc1a
-- **pks-crypto sm9/sign.rs:390**：gpu+workspace 组合下 `batch_verify` 裸调用缺路径限定（E0425）
-- **教训**：feature 组合面验证必须覆盖全部 2^N 可行组合，提交时只用默认/常用组合无法发现——plan41-wiring-guard 守卫正是拦截此类半成品
 
 ### §11.72 批 15：集成档首攻 2PC/shared_wal（2026-09-17 收官段）
 
@@ -2343,7 +2335,16 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **工程坑（§722 三重坑两次复现+一变体，配方定型）**：①机器级 `CARGO_TARGET_DIR=D:\pks-cache` 被 scratch 继承→变异产物写进**共享 target**，per-mutant "Fresh"（陈旧产物）假 missed/假 caught 全部失真，且污染同事构建面——处置=杀跑+`cargo clean -p pks-storage` 清共享 target（级联 13.5GiB 下游产物，同事侧下次构建需重编，共担成本披露）；②env 删除后仓库 `.cargo/config.toml` 的 `build.target-dir` 仍生效（优先级 env>config——须 env **显式覆盖**而非 `-u` 删除）；③被杀 mutants 的 scratch 专用 target 残留最后一个已编译变异→下一轮 baseline "Fresh" 假失败（§11.42 同款）——**每次杀跑后必须 `cargo clean -p <crate>` 专用 target**。**定型配方：专用 CARGO_TARGET_DIR env 显式覆盖 + 串行 + 每次杀跑后 clean -p + baseline 失败先疑陈旧产物**。
 - **环境注记**：本批全程与同机并行会话共存（llvm-cov/mutants/miri/多 crate lib test 长期在跑，无空窗）——模块级回归与 mutation 跑批在内存门控（free ≥30GB 恒定）下窄口共存，未复现 fork/内存事故。
 
-**回归总账**：storage lib **1060 测全绿**（全量 572s 零破坏验收）+ mutation 轻量 target 28 绿 + reopen/lazy/two_phase/saga/incremental 定向全绿；本轮 +57 lib 测 + 28 集成测 + 1 产品修复 + 覆盖率工具链 2 脚本。
+#### §11.80 续（2026-09-18 上午档）：+21 测，行覆盖 78.47%→**80.39%**（破 80 线；+25 测）
+
+- **pax_io_column 守卫/分支批（+12）**：MAX_COL_DATA 直读/跳列双守卫 / LZ4 raw_size 超界 / ZSTD 尺寸失配 / 跳列 v4 frame_len 非法 / **v4 fixed 各 PHYS 臂**（I32/U32/U64/Date/Time/Timestamp/Bool 经真实写路径生成帧切片回读——手搓帧必错位）/ **字典帧低 NDV 往返** / 变长 Bytes 臂 / 跳列压缩臂 / **legacy 臂逐值跳过** / Lz4·Zstd 列帧直读 / **F32 legacy Debug 字符串化契约**（v4 无此变体，write_cv_to_vec "暂用" 兼容语义）。**布局坑：v3 块帧前有 4B CRC**（two_phase 记得跳，guards 首版忘了——hexdump 探针破案）。
+- **两阶段 Zstd 对偶探针（+1）**：I8+Zstd → COMP_TAG_ZSTD(5) enqueue+execute 双臂（与 Lz4 探针对偶）。
+- **backend_impl 生产 API 面（+6）**：trait 层 `open()`（open_path 的孪生三路恢复）/ drop_table 物理删除（.pax+schema json 同删+NotFound 幂等）/ update_atomic $inc / table_has_field / scan_columns 列直出（行数守恒）/ scan_columns_pruned 带提示（**交空保守放行契约钉死**：热区行块 zone map 缺失必须放整块——"漏扫才是错"，权威过滤在 FilterExec）。
+- **encoding/codec 截断守卫矩阵（+4）**：全编码（Rle/Delta/BitPack/Dictionary/Fsst/Raw）逐级截断 decode 不 panic + 未知 tag 拒绝 + Fsst 亏本回退标签改写。**🔴 伴随产品修复：delta 极端 i64 列溢出 panic**（choose_encoding 与 encode_delta 裸减法，debug-assertions 构建必炸）——模 2^64 差值与 i8 低 8 位 delta 模加端到端自洽，双处改 wrapping_sub 灭 panic 且往返无损；encoding/codec 68%→74.09%。
+- **pax_table_scan 归一化纯函数（+2）**：normalize_f64_string_row（±inf/小数直转、非法保留、已 F64 不动）/ normalize_decimal_row 六分支（I64/U64/F64/字符串/Null/已 Decimal）。**坑：CompactValue 手写 PartialEq 无 Decimal128 臂（恒 false）**——须解构比较，assert_eq 表面相等仍挂。
+- **终测**：llvm-cov **80.39%**（17,478/21,742），pax_io_column 71.39% / backend_impl 61.35% / pax_table_scan 57.21%；全量套件 EXIT 0 零破坏。剩余洼地：pax_table_write 529 / pax_table_scan 392 / mod.rs 383 / backend_impl 349 / pax_io_column 313 / encoding codec 166（合计 ~2.1K 行，90% 线还需 +2.1K）。
+
+**回归总账**：storage lib **1086 测全绿**（llvm-cov 终测 EXIT 0 零破坏）+ mutation 轻量 target 28 绿 + reopen/lazy/two_phase/saga/incremental 定向全绿；本轮 +57 lib 测 + 28 集成测 + 1 产品修复 + 覆盖率工具链 2 脚本。
 
 ### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
 
@@ -2452,3 +2453,14 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **subconfigs.rs（+8）**：八配置段默认值锚——HNSW 参数非零 + m0≥m/BM25 k1∈(0,2] b∈[0,1]/**语义缓存 similarity_threshold=0.02（L2 距离阈值口径，越小越严格——首版按余弦相似度臆断 (0.5,1.0) 翻车，§13 教训"断言前读默认值语义"再实证）**/学习率量级域/TLS1.3+私钥零化开+RLS off 安全默认组合/插件默认全开/StorageConfig toml 往返。
 
 **用户追问复核账（§13 遗留项清偿）**：①孤儿修复 f1b7a53f 在 HEAD、env_override_security_section 单跑 1 passed 在役 ✓；②根目录 .watch_mem.py 未复活、/tmp 隔离件在档 ✓；③台账 §13 更正段在位 ✓；④subconfigs 失败测试已按真实语义修正并三级验证（点名/模块/全量 201/201）✓。四项全清。
+
+### §11.84 编译断裂修复批次（workspace 全量验证暴露，2026-09-18）
+- **dispatch_post.rs 测试模块连环断裂**：自 35dfd419 DSQP v1.6 S5 Arrow 提交起，learned-index+payload_formats 组合从未编译过，逐层暴露：
+  - 第1层:tests 模块缺 `use super::DsqpExecutor`（E0433）→ 8aea6468 漏网 → 后补
+  - 第2层:`StreamReader::try_new` 双参（arrow-ipc 59 新签名）→ 8aea6468
+  - 第3层:`serde_json::Number::from_f64` 无 `From<f64>` impl → 8aea6468
+  - 第4层:`batch.schema()` 临时值 E0716 → 9cb9cc1a
+- **pks-crypto sm9/sign.rs:390**：gpu+workspace 组合下 `batch_verify` 裸调用缺路径限定（E0425）
+- **教训**：feature 组合面验证必须覆盖全部 2^N 可行组合，提交时只用默认/常用组合无法发现——plan41-wiring-guard 守卫正是拦截此类半成品
+
+**覆盖率采集补记（§11.84 续）**：完整 workspace 两段式采集五轮受阻——①单 flaky（txn_journal_begin_undo_race 并发挂/独立×4 过）；②同事 WIP 两度阻断编译（update.rs json_num、bitcask 新测试 3 错，均随后被同事自修）；③report 子命令不支持 --workspace/--lib/--exclude 旗标（旧 profdata 398 行假象）；④--no-report 后 profraw 仍被失败清理；⑤pks-datafusion 链接 LNK1104（Windows 链接命令行过长）。结论：Windows 全量 workspace 覆盖率采集需基础设施改进（分 crate 采集合并/nextest），挂账基础设施域。本轮 5 个编译修复 commit（8aea6468/4196a13b/9cb9cc1a/52b6ccfb + 台账）已独立验证（cargo check --lib/--tests 0 错）。
