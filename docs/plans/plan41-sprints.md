@@ -2446,3 +2446,9 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 4. **教训入账**：①python 脚本改测试文件后必须"单跑点名一个新测试函数"验收（非只跑模块通配）；②插入锚点用"mod 声明行"而非括号匹配；③统计口径统一用 git diff 实数，声明数只作参考。
 
 **夜档更正终账**：54 commits / +242 测试（git diff 实数，其中 233 已验证在役、9 为孤儿已接线后入役）/ 3 产品修复 / 8 crate 绿证复现。
+
+### §11.83 批 26：subconfigs 默认值锚 + 收尾核验（2026-09-18 上午档）
+
+- **subconfigs.rs（+8）**：八配置段默认值锚——HNSW 参数非零 + m0≥m/BM25 k1∈(0,2] b∈[0,1]/**语义缓存 similarity_threshold=0.02（L2 距离阈值口径，越小越严格——首版按余弦相似度臆断 (0.5,1.0) 翻车，§13 教训"断言前读默认值语义"再实证）**/学习率量级域/TLS1.3+私钥零化开+RLS off 安全默认组合/插件默认全开/StorageConfig toml 往返。
+
+**用户追问复核账（§13 遗留项清偿）**：①孤儿修复 f1b7a53f 在 HEAD、env_override_security_section 单跑 1 passed 在役 ✓；②根目录 .watch_mem.py 未复活、/tmp 隔离件在档 ✓；③台账 §13 更正段在位 ✓；④subconfigs 失败测试已按真实语义修正并三级验证（点名/模块/全量 201/201）✓。四项全清。
