@@ -156,3 +156,94 @@ impl PksHook for IntentDefenseHook {
         ))))
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::hooks::adapters::tests::StorageGetMock;
+    use crate::storage::pks_backend::types::SmallStr;
+    use crate::storage::pks_backend::{CompactValue, Row};
+    use crate::storage::wal::WalOpType;
+    use pks_executor::intent_gate::{stamp_intent_pass, GovernanceMode};
+
+    /// 造 `__pks_intent_policy` 策略行（policy 列走 String 形态 JSON——
+    /// V3 往返兼容解析分支同被驱动）。
+    fn policy_row(table: &str, mode: GovernanceMode) -> Row {
+        let mode_str = match mode {
+            GovernanceMode::Enforce => "enforce",
+            GovernanceMode::Observe => "observe",
+        };
+        let policy = serde_json::json!({
+            "intent_labels": ["cleanup"],
+            "governance_mode": mode_str,
+        });
+        let fields: Arc<Vec<String>> =
+            Arc::new(vec!["table_name".into(), "policy".into()]);
+        Row::with_shared_fields(
+            1,
+            fields,
+            vec![
+                CompactValue::SmallStr(SmallStr::new(table).unwrap()),
+                CompactValue::String(policy.to_string()),
+            ]
+            .into(),
+        )
+    }
+
+    fn hook_with(scan_rows: Vec<Row>) -> IntentDefenseHook {
+        IntentDefenseHook::new(Arc::new(StorageGetMock {
+            rows: std::collections::HashMap::new(),
+            fail_get: false,
+            scan_rows,
+        }))
+    }
+
+    /// 五臂矩阵：非写零约束 / 无策略放行 / observe 放行 / enforce 缺戳拒 /
+    /// enforce 持戳放行（task-local RAII 盖章）。
+    #[test]
+    fn intent_defense_five_arms() {
+        assert_eq!(IntentDefenseHook::new(StorageGetMock::empty()).name(), "intent_defense");
+
+        // 1. 非写操作（Checkpoint）→ Continue，不查策略
+        let hook = hook_with(vec![policy_row(
+            "orders",
+            GovernanceMode::Enforce,
+        )]);
+        assert!(matches!(
+            hook.before_gate(&HookCtx::request(WalOpType::Checkpoint, "orders", 1)),
+            GateAction::Continue
+        ));
+
+        // 2. 表无策略 → Continue（D8：无策略 = observe 语义，防线不管）
+        let hook = hook_with(vec![]);
+        assert!(matches!(
+            hook.before_gate(&HookCtx::request(WalOpType::Delete, "plain", 1)),
+            GateAction::Continue
+        ));
+
+        // 3. observe 档 → Continue（防线只针对 enforce）
+        let hook = hook_with(vec![policy_row("orders", GovernanceMode::Observe)]);
+        assert!(matches!(
+            hook.before_gate(&HookCtx::request(WalOpType::Delete, "orders", 1)),
+            GateAction::Continue
+        ));
+
+        // 4. enforce 档 + 缺戳 → 拒（fail-closed，文案含表名）
+        let hook = hook_with(vec![policy_row("orders", GovernanceMode::Enforce)]);
+        match hook.before_gate(&HookCtx::request(WalOpType::Delete, "orders", 1)) {
+            GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
+                assert!(msg.contains("intent defense"), "{msg}");
+                assert!(msg.contains("orders"), "{msg}");
+            }
+            other => panic!("enforce 缺戳应拒，got {other:?}"),
+        }
+
+        // 5. enforce 档 + 持戳（主闸门盖章 RAII）→ Continue
+        let hook = hook_with(vec![policy_row("orders", GovernanceMode::Enforce)]);
+        let _guard = stamp_intent_pass();
+        assert!(matches!(
+            hook.before_gate(&HookCtx::request(WalOpType::Delete, "orders", 1)),
+            GateAction::Continue
+        ));
+    }
+}

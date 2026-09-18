@@ -128,6 +128,7 @@ mod coverage_tests {
         let storage = Arc::new(super::super::tests::StorageGetMock {
             rows,
             fail_get: false,
+            scan_rows: vec![],
         });
         let hook = CdcHook::new(Arc::clone(&mgr), storage);
         let c = HookCtx::request(WalOpType::Delete, "users", 7); // lsn=None

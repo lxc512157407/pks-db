@@ -2627,3 +2627,10 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **★ 采集过滤词教训**：write_logger.rs 在 `hooks::` 根不在 `hooks::adapters`——r2 采集过滤词 `hooks::adapters` 漏跑其测试（分母涨 covered 不涨的假象），r3 改 `hooks::` 修正。
 - **余留**：freshness.rs 27.69%（IntentDefenseHook 五臂需 intent_gate 策略行格式考古）、audit.rs 32.11%（AuditLeader/NodeHook 深臂）为 adapters 仅剩两洼地，下轮攻。builder/engine_config/lib 的 0% 仍是测试过滤假象（§11.89 已警示）。
 - 产物：F:/pks-cov-target-engine-rls/adapters_cov_20260919_r3.json（终态）。
+
+### §11.91 freshness 补收 86.61%：IntentDefenseHook 五臂矩阵（2026-09-19 凌晨档续三）
+
+- **+1 测**（freshness.rs 内联 mod）：IntentDefenseHook 五臂——①非写操作（Checkpoint）零约束不查策略 ②表无策略放行（D8：无策略=observe）③observe 档放行 ④**enforce 缺戳拒**（fail-closed，文案含表名）⑤**enforce 持戳放行**（`stamp_intent_pass()` RAII task-local 盖章）。64 测全绿零回归。
+- **考古联动**：policy Row 经 `load_from_table` 真路径解析——policy 列用 **String 形态 JSON 文本**构造，V3 往返兼容解析分支（policy.rs:313-316）顺带驱动；StorageGetMock 扩展 `scan_rows` 字段（`__pks_intent_policy` scan 面专用，与 get 的 rows 语义分离）。
+- **freshness.rs 27.69%→86.61%**（97/112）。FreshnessHook 的 Expired"理论不可达"防御臂（需构造过期 AuthSnapshot）未攻，成本/收益比低，挂账。
+- **adapters 全域终态（distributed 口径 r4）**：query_hooks 96.72 / write_logger 98.84 / util 95 / cdc 94.79 / authz 93.37 / freshness 86.61 / rls 79.42 / raft_flow 80 / access_log 82.35 / hot_region 76.92 / alert_webhook 70.68——**仅剩 audit.rs 32.11%**（AuditLeader/NodeHook 深臂，AuditLogManager 落盘链，下轮攻）。产物：adapters_cov_20260919_r4.json。

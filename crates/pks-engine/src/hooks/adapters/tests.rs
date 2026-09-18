@@ -981,6 +981,8 @@ fn wal_op_to_audit_str_matrix() {
 pub(crate) struct StorageGetMock {
     pub rows: std::collections::HashMap<(String, i64), std::sync::Arc<crate::storage::pks_backend::Row>>,
     pub fail_get: bool,
+    /// scan 返回的预置行集（IntentPolicyStore::load_from_table 等扫描面用）
+    pub scan_rows: Vec<crate::storage::pks_backend::Row>,
 }
 
 impl StorageGetMock {
@@ -989,6 +991,7 @@ impl StorageGetMock {
         std::sync::Arc::new(Self {
             rows: std::collections::HashMap::new(),
             fail_get: false,
+            scan_rows: vec![],
         })
     }
 }
@@ -1068,9 +1071,14 @@ impl crate::storage::pks_backend::StorageBackend for StorageGetMock {
     }
     fn scan(
         &self,
-        _table: &str,
+        table: &str,
     ) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
-        Ok(vec![])
+        // 策略系统表走预置行集；其余表空（与 get 的 rows 语义分离）
+        if table == "__pks_intent_policy" {
+            Ok(self.scan_rows.clone())
+        } else {
+            Ok(vec![])
+        }
     }
     fn scan_raw(&self, _table: &str) -> crate::error::PksResult<Vec<(i64, Vec<u8>)>> {
         Ok(vec![])
