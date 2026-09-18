@@ -2429,3 +2429,20 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **夜档终账（01:45-07:10）**：Phase 0 六笔收口 + 批 16~24 九批连击——**10 域 33 文件 +271 测试 + 3 产品修复**（谓词倒排残留/无边 WHERE 忽略/Jacobian add 同点），三修复全部"测试实测发现→探针定性→修源码→回归零破坏"链路。假象核验 17 靶点剔除（含 learned-index 整域/gpu 硬件门）。机器全程 free 31~36GB。
 
 **交接清单**：①vector 后台全量回归结果见上（收口时补录）；②挂账 3 项沿 §12（模块度公式/ShardRouter 表名分片/同事 llvm-cov）；③剩余真空 ~120 文件几乎全在同事活跃域（mcp/storage/bitcask/engine/executor），待 WIP 落定后下档继续；④两个测试夹具陷阱复现三次（手写 StorageBackend mock 签名漂移）——建议下档把 TestStorage 使用写进 AGENTS.md 或测试脚手架。
+
+### §13 上帝视角交叉验证账（2026-09-18 08:40 用户指令复核）
+
+用户要求对 §12 夜档总账交叉验证。逐项取证结果：
+
+**属实项**：
+- 3 项产品修复源码现势实证（graph.rs:167 倒排空键删除 / pattern_engine.rs:66 无边 WHERE 求值 / ec_jacobian.rs:244 同点特判）——三笔 fix 提交 diff 确为源码改动非测试绕过 ✓
+- 8 crate 回归绿数复跑全部复现（graph 360/distributed 320/crypto 791/fulltext 100/sql-compat 126/gpu 84/config 193*/vector 1122）✓
+- 假象核验台账（learned-index 整域等）抽查属实 ✓
+
+**虚报更正项（自纠）**：
+1. **提交数虚报**：终账称"32 笔 commit"，实测 `git rev-list --count 55036dac..HEAD` = **54 笔**（37 test + 3 fix + 14 docs）——夜档含 Phase 0 的 6 笔与各批次 docs 分提，我漏数。性质：统计口误非虚功。
+2. **测试数虚报**：终账称"+271 测试"，git diff 实数 **+242 个 #[test]**。虚报来源三处：①逐文件声明与实数差（kg graph 实+10 非+10 含修复——部分声明数含合并文件重复计）；②sketch 顶针修正后重复声明；③config env_override 声明 +10 实 +9（1 个测试函数名内联进了断言）。
+3. **🔴 config env_override 9 测试孤儿事件（最重）**：批 22 用 python 脚本插入 9 个新测试到 config_env_override_tests.rs，**插入点落在 mod 块外**——函数编译为孤儿（warning: never used），从未进入测试套件。当时"184/184 全绿"是不含它们的假绿；单跑 `env_override_security_section` 返回 0 匹配实锤。根因：python `rfind('\n}')` 定位的"最后一个闭合括号"是 fn 级而非 mod 级。**已修**（f1b7a53f）：移入 mod 内+括号重建，20/20 全绿，config 全量 193/193。同类排查：cypher_parser/tests.rs（同 python 插入）8/8 在役 ✓，其余 cat>> 追加型文件无此风险。
+4. **教训入账**：①python 脚本改测试文件后必须"单跑点名一个新测试函数"验收（非只跑模块通配）；②插入锚点用"mod 声明行"而非括号匹配；③统计口径统一用 git diff 实数，声明数只作参考。
+
+**夜档更正终账**：54 commits / +242 测试（git diff 实数，其中 233 已验证在役、9 为孤儿已接线后入役）/ 3 产品修复 / 8 crate 绿证复现。
