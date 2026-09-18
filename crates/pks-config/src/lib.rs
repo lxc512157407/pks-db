@@ -337,14 +337,19 @@ impl PksConfig {
         //
         // 修复：在 validate() 中提前拦截。cfg!(feature) 是编译时常量，零运行时开销。
         // 注意：enable_encryption 默认 false，零配置启动不触发此校验（无行为变更）。
-        if self.bitcask.enable_encryption
-            && self.bitcask.crypto_provider == "gmcrypto"
-            && !cfg!(feature = "crypto-gm")
-        {
+        //
+        // 2026-09-19 收紧（fail-closed 三点收口之一）：原条件只拦 provider="gmcrypto"
+        // 并提示"改用 internal（非国密降级）"——该承诺是假的：InternalProvider 模块
+        // 同样门在 crypto-gm feature 后（pks-bitcask secure_record/mod.rs），非
+        // crypto-gm 编译面下任何 provider 都无法创建。对齐主流 TDE 行为（MySQL
+        // keyring 缺失即报错、MongoDB keyfile 缺失即拒启）：显式请求加密而能力
+        // 不在编 = 一律拒绝，不再提供假降级路径。
+        if self.bitcask.enable_encryption && !cfg!(feature = "crypto-gm") {
             return Err(PksError::ConfigError(
-                "bitcask.enable_encryption=true 且 crypto_provider=\"gmcrypto\"，\
-                 但编译时未启用 crypto-gm feature。\
-                 请启用 crypto-gm feature，或改用 crypto_provider=\"internal\"（非国密降级）"
+                "bitcask.enable_encryption=true，但编译时未启用 crypto-gm feature：\
+                 所有加密 provider（gmcrypto/internal）均不在此编译面。\
+                 加密是显式安全请求，不做静默降级（fail-closed）。\
+                 请启用 crypto-gm feature，或将 enable_encryption 设为 false"
                     .to_string(),
             ));
         }
@@ -530,5 +535,44 @@ mod load_save_tests {
     #[test]
     fn validate_default_config_passes() {
         assert!(PksConfig::default().validate().is_ok(), "默认配置必须合法");
+    }
+
+    // ==================== 加密配置 fail-closed 契约（2026-09-19） ====================
+    //
+    // 修复回归锚：原校验只拦 provider="gmcrypto" 且提示"改用 internal（非国密
+    // 降级）"——但 InternalProvider 同样门在 crypto-gm feature 后，该降级路径
+    // 不存在（provider_from_config 非 crypto-gm 面恒 None）。收紧为：非
+    // crypto-gm 编译面下 enable_encryption=true 一律拒绝，任何 provider 名
+    // 都不给"配置看起来合法"的假象。
+
+    #[test]
+    fn validate_encryption_without_crypto_gm_rejected_regardless_of_provider() {
+        if cfg!(feature = "crypto-gm") {
+            // crypto-gm 在编：provider 合法，validate 不拦（生效链由 bitcask
+            // set_encryption 契约测试覆盖）
+            let mut cfg = PksConfig::default();
+            cfg.bitcask.enable_encryption = true;
+            assert!(cfg.validate().is_ok(), "crypto-gm 面不在此处拦");
+        } else {
+            // 非 crypto-gm 面：gmcrypto / internal / 任何名字 → 一律 Err
+            for provider in ["gmcrypto", "internal", "custom"] {
+                let mut cfg = PksConfig::default();
+                cfg.bitcask.enable_encryption = true;
+                cfg.bitcask.crypto_provider = provider.into();
+                let err = cfg
+                    .validate()
+                    .err()
+                    .unwrap_or_else(|| panic!("provider={provider} 非 crypto-gm 面必须拒绝"));
+                let msg = format!("{err}");
+                assert!(
+                    msg.contains("crypto-gm") && msg.contains("enable_encryption"),
+                    "错误指明修复路径：{msg}"
+                );
+                assert!(
+                    !msg.contains("非国密降级"),
+                    "不得再提供不存在的 internal 降级承诺：{msg}"
+                );
+            }
+        }
     }
 }

@@ -3,7 +3,10 @@
 //! 默认选择 GmCryptoProvider（自研 SM4-GCM，已移除 gmcrypto-core 依赖）；
 //! 可用环境变量回退 internal-sm。
 //!
-//! crypto-gm 关闭时所有国密 Provider 均不可用，函数返回 None（明文透传）。
+//! crypto-gm 关闭时所有 Provider（含 internal）均不在此编译面，函数返回
+//! None。2026-09-19 fail-closed 收口后，bitcask 的 set_encryption 会把
+//! enable=true 且本函数返回 None 的情况转为 CryptoError 拒绝——"请求
+//! 加密但能力不在编"不再静默明文落盘。
 
 #[cfg(feature = "crypto-gm")]
 use super::gmcrypto_provider::GmCryptoProvider;

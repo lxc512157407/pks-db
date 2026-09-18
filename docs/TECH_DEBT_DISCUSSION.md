@@ -47,6 +47,15 @@
 - **决策**：#72 插件体系同步解决，插件注册时声明所需操作权限
 - **当前**：默认行为维持不变，标注为技术债
 
+### #SEC-ENC-1 — set_encryption 静默降级（已修复 2026-09-19）
+
+- **位置**：三处接受点——[backend_impl.rs](../crates/pks-bitcask/src/bitcask_backend/backend_impl.rs) `BitcaskBackend::set_encryption`（恒 Ok）、[storage_trait.rs](../crates/pks-common/src/storage_backend/storage_trait.rs) `StorageBackend::set_encryption` 默认实现（恒 Ok）、[lib.rs](../crates/pks-config/src/lib.rs) `validate()`（提示"改用 internal（非国密降级）"但 InternalProvider 同样门在 crypto-gm feature 后，承诺不存在）
+- **问题**：非 crypto-gm 编译面下 `enable_encryption=true` 静默成功（`Ok(())` + provider 落 None），用户请求加密实际明文落盘；`get_encryption_enabled()` 回读 false（roundtrip 断裂）。违反安全控制 fail-closed 铁律（对照主流 TDE：MySQL keyring 缺失即报错、MongoDB keyfile 缺失即拒启）
+- **发现路径**：plan41 §3.2 engine config 扩面测试（2210acbb）首跑暴露 export 回读断裂 → 逐层定性到三处接受点
+- **修复（三点收口）**：① bitcask 实现失败即 `Err(CryptoError)` 且**不动现有 provider**（热切换失败不降级正在保护的会话）；② trait 默认实现 `enable=true` 一律拒绝（不支持加密的后端不再静默接受）；③ validate 非 crypto-gm 面 `enable_encryption=true` 一律拒绝（任何 provider 名），错误提示删除不存在的 internal 降级路径
+- **回归锚**：`backend_impl_deep_tests::encryption_enable_unavailable_fails_closed` / `encryption_enable_failure_preserves_existing_provider`（双 feature 口径）、`load_save_tests::validate_encryption_without_crypto_gm_rejected_regardless_of_provider`
+- **状态**：✅ 已修复（对齐 OWASP fail-closed；错误经 `engine_config.rs` 的 `record_outcome` 落 `report.failed`，不再静默）
+
 ---
 
 ## 三、算法/精度类

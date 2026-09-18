@@ -429,9 +429,25 @@ impl StorageBackend for BitcaskBackend {
     }
 
     /// 🟠-24：热切换加密开关——从配置创建 provider 并替换 secure_provider。
+    ///
+    /// fail-closed：`enable=true` 但 provider 创建失败（crypto-gm 未编译 /
+    /// provider 环境变量缺失）时返回 Err 且**不动现有 provider**——此前恒
+    /// Ok(()) 静默落 None，用户请求加密实际明文落盘（get_encryption_enabled
+    /// 回读 false 的 roundtrip 断裂，2026-09-19 定性）。enable=false 保持
+    /// 无条件 Ok + 清空（关闭无害，旧密文仍可经 open_record 读取）。
     fn set_encryption(&self, enable: bool, provider_name: &str) -> PksResult<()> {
-        let provider = crate::secure_record::provider_from_config(enable, provider_name);
-        *self.secure_provider.write() = provider;
+        if enable {
+            let provider = crate::secure_record::provider_from_config(enable, provider_name)
+                .ok_or_else(|| {
+                    pks_common::error::PksError::CryptoError(format!(
+                        "encryption requested (provider={provider_name}) but no crypto provider \
+                         available: enable the crypto-gm feature or set provider env vars"
+                    ))
+                })?;
+            *self.secure_provider.write() = Some(provider);
+        } else {
+            *self.secure_provider.write() = None;
+        }
         Ok(())
     }
 
@@ -649,5 +665,72 @@ mod backend_impl_deep_tests {
         .unwrap();
         b.commit("txn-r3-2").unwrap();
         assert!(b.get("tx", 2).unwrap().is_some(), "commit 后行存活");
+    }
+
+    // ==================== set_encryption fail-closed 契约（2026-09-19） ====================
+    //
+    // 修复回归锚：此前 enable=true + provider 创建失败时恒 Ok(()) 静默落 None，
+    // 用户请求加密实际明文落盘（export 回读 false 的 roundtrip 断裂）。现契约：
+    // - enable=true 且 provider 不可得 → Err(CryptoError)，现有 provider 不动
+    // - enable=true 且 provider 可得（crypto-gm 面 + env 就绪）→ Ok + 生效
+    // - enable=false → 无条件 Ok + 清空（关闭无害）
+
+    #[test]
+    fn encryption_enable_unavailable_fails_closed() {
+        let b = backend();
+        // 非 crypto-gm 编译面：任何 provider 名都不可得 → 必须显式 Err
+        #[cfg(not(feature = "crypto-gm"))]
+        {
+            let err = b
+                .set_encryption(true, "internal")
+                .expect_err("非 crypto-gm 面 enable=true 必须拒绝");
+            assert!(
+                format!("{err}").contains("no crypto provider"),
+                "错误消息应指明 provider 不可得：{err}"
+            );
+            assert!(!b.get_encryption_enabled(), "拒绝后不得有 provider");
+        }
+        // crypto-gm 编译面：provider 名存在但 env 未配（InternalProvider::from_env
+        // 读 PKSDB_TEST_KEY 之类 env）→ 同样 fail-closed。env 命名以 from_env 实现为准，
+        // 用未配置的 env 语境断言；若测试环境恰好配了 env，则该面退化为 Ok 断言
+        //（双口径都不允许 panic/静默 None+Ok 组合）。
+        #[cfg(feature = "crypto-gm")]
+        {
+            let r = b.set_encryption(true, "internal");
+            match r {
+                Ok(()) => assert!(b.get_encryption_enabled(), "Ok 路径必须真生效"),
+                Err(e) => assert!(
+                    format!("{e}").contains("no crypto provider"),
+                    "Err 路径消息指明根因：{e}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn encryption_enable_failure_preserves_existing_provider() {
+        let b = backend();
+        // crypto-gm 面：先真开一个 provider（test 通道）再请求一个必然失败的
+        // enable——现有 provider 必须保持（热切换失败不降级正在保护的会话）。
+        #[cfg(feature = "crypto-gm")]
+        {
+            let key = [7u8; 16];
+            if let Ok(p) = crate::secure_record::provider_for_test(key) {
+                *b.secure_provider.write() = Some(p);
+                assert!(b.get_encryption_enabled());
+                // unknown provider 名经 GmCryptoProvider::from_env——env 缺失
+                // 时 None → Err；即使 from_env 意外成功也不得清掉旧 provider
+                let _ = b.set_encryption(true, "no_such_provider_x");
+                assert!(
+                    b.get_encryption_enabled(),
+                    "失败的 enable 不得清掉现有 provider"
+                );
+            }
+        }
+        // 非 crypto-gm 面无 provider 概念，本测试退化为占位（语义由上一测试锁）
+        #[cfg(not(feature = "crypto-gm"))]
+        {
+            assert!(!b.get_encryption_enabled());
+        }
     }
 }

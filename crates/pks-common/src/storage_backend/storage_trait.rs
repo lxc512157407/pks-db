@@ -470,9 +470,19 @@ pub trait StorageBackend: Send + Sync {
     ///
     /// - `enable=true` + `provider_name`：启用 SecureRecord 加密
     /// - `enable=false`：关闭加密，后续写入明文（旧密文仍可读取）
-    /// - 默认空实现（不支持加密的后端忽略）
-    fn set_encryption(&self, _enable: bool, _provider_name: &str) -> crate::error::PksResult<()> {
-        Ok(())
+    /// - 默认实现 fail-closed：`enable=true`（用户显式要求加密）一律拒绝——
+    ///   安全控制不得静默降级明文（对齐主流 TDE 行为：MySQL keyring 缺失即
+    ///   报错、MongoDB keyfile 缺失即拒启）；`enable=false` 保持 Ok（关闭
+    ///   本就未启用的能力无害）。engine_config 的 record_outcome 会把该
+    ///   Err 落进 report.failed，不会静默丢失。
+    fn set_encryption(&self, enable: bool, _provider_name: &str) -> crate::error::PksResult<()> {
+        if enable {
+            Err(crate::error::PksError::CryptoError(
+                "backend does not support encryption".to_string(),
+            ))
+        } else {
+            Ok(())
+        }
     }
 
     /// 🟠-24：读取当前加密是否启用（供 export_config 导出实际生效值）

@@ -2369,6 +2369,27 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 **回归总账（R19）**：storage lib 1156 全绿（+22 本批）+ bitcask 1050 同测程零破坏；本批纯测试零产品改动。
 
+#### §11.83（2026-09-18 深夜档，第十二批/R20；编号避让同事 crypto §11.82）：+20 内嵌测，行覆盖 86.03%→**86.91%**（30,891/35,544；2229 测插桩零失败；pax_scan_filter 70.0%→**96.3%**、codec 74.1%→**89.2%**、pax_table_scan 81.8%→**88.2%**、mod.rs 76.9%→**79.5%**、pax_io_column 85.3%→86.1%）
+
+- **codec 错误/降级矩阵（+7）**：RLE/Delta/BitPack/Dictionary/FSST 五编码器的损坏守卫（run·count·dict_size·mask_len·index_count 超界）、单值五类型截断 EOF、退化映射臂（非 I64→0、非 Str→""、未知 tag/Date→Null tag）、BitPack 大跨度 raw 回退、FSST compress 截断串重建。**坑：Bool 有专属 0x04 臂**——`_` 退化臂吃的是 Date/I8 族，首版拿 Bool 打 `_` 实锤打空。
+- **scan_filter 直调矩阵（+6，本批之最 +26.3pp）**：bloom 缺位短路 + `FieldBloomFilters::insert(field, value, expected)` 三参装配下的 $in 全排除/OR 语义/非串元素按不在计/非 $in 对象不排除 + SIMD 单条件快路径与 op 分派（六比较/fract 非整数回退/In 不支持/**Decimal128 列 i64 SIMD 错 10^scale 倍回退 scalar**）+ 标量缺列逐行 false + 逻辑路径 $or+投影输出 + deleted 短表 get 兜底。直调配方：`parse_filter` 构造 FilterOp、手拼 PaxBlock（keys/columns/deleted/bloom）。
+- **lazy_block_chunk 直打（+5）**：手拼多样化 backing 块直调 pub 入口——I4 nibble 符号扩展（-8~7 全域）/缺投影列全 Null/exclude 非空 live 路径/Uuid 回退 Compact/I64 shared 快路径。**坑：VarStr 也在 shared 五臂**——空 exclude 的 Str 块被 shared 截走（批10 gather 矩阵未吃满的答案），须 exclude 非空绕行。
+- **mod.rs open_path/save 守卫族（+4）**：save 到文件路径 create_dir_all Err / open_path 目录为文件 Err / entity_graph.json 整图快照跳过 / 损坏 schema Err / 损坏 .pax IoContext / 持久化桩真调用（`WarmBlock::from_columns` 空参 + `CompressConfig::default()`——上批 WarmBlock 无 Default 让步回收；另 **StubPersistence 是 mod 私有类型跨 mod 不可见**，局部重定义桩）。
+- **pax_io_column v4-fixed 帧守卫（+1）**：手拼 v4 帧打尺寸失配与罕见 phys `_`（与 v5 帧构造器同构）。
+- **终测与长尾化**：llvm-cov 86.91%（30,891/35,544）。洼地单文件全部 <210 行转入长尾：mod.rs 209/pax_io_column 196/helpers 146/write 128/scan 121/block mod 106/**filter.rs 94（名单外新增）**/backend_impl 89/aggregate 82/**tiered 81（45.6% 全仓最低）**/optimizer 71——下批 ROI 转向 tiered/filter.rs/aggregate 等新面孔 + 长尾清扫。
+
+**回归总账（R20）**：storage lib 1176 全绿（+20 本批）+ bitcask 1053 同测程零破坏；本批纯测试零产品改动。
+
+#### §11.93（2026-09-19 凌晨档，第十三批/R21；编号跳至 .93——.84~.92 已被同事批次占用）：+15 内嵌测，行覆盖 86.91%→**87.49%**（31,389/35,876；2247 测插桩零失败；pax_table_tiered 45.6%→**87.3%** 全程之最 +41.7pp、pax_io_read 62.3%→**93.6%**、optimizer 68.7%→**95.0%**、utils/filter 68.8%→74.9%）
+
+- **tiered 全链路（+5，最大单文件收益）**：估算三臂（缓存命中——**register_block 会重算 estimated_size，缓存臂须注册后手工注入验证**/现场估算/越界 0）+ 预算拧 0 驱动 maybe_rebalance 全环（**config 是 pub(crate) 字段，crate 内测试可直接改 hot_budget/warm_budget**）→ 降级空壳 → 淘汰入冷+真实 handle 记账 → ensure_block_hot_force 冷恢复回环（MemPersistence 桩用 WarmBlock Clone 存表，读回真数据）→ 键/行数守恒断言；淘汰写失败回滚臂（ErrPersistence）；无持久化冷壳守卫（不伪造还原）；只降 warm 的晋升回环。
+- **pax_io_read 块读守卫族（+5）**：帧过小（串行+并行双入口）/CRC 损坏响亮报错（双入口）/row_count 不可信头双守卫（超 MAX_ROWS+零行结构拒绝）/keys·deleted 截断/串行读 Ok 路径+投影懒解压跳帧（非投影列空占位保持列序、消费恰好整帧）。**坑：PaxBlock 无 Debug——expect_err 不可用，match 手解**。
+- **optimizer 管线补层（+4）**：zone map 全比较符（Gt/Lt/Between 方向性+Contains 保守放行）/Bloom 层（等值串命中放行·未命中排除·无 bloom 放行）/Aeris 层（空表+范围条件全排除、非范围条件 continue）/Default 构造。复用既有 ctx_4blocks 夹具；**FilterGroup::eq 直收 i64 非 ColumnValue**。
+- **utils/filter SIMD 回退（+1）**：非 I64 backing 逐行解包臂 + simd_cmp_i64 六比较矩阵 + 空列（SSE2 臂为机器级死代码——本机 AVX2 恒走快车道，不追）。
+- **终测与长尾**：llvm-cov 87.49%（31,389/35,876）。≥60 行洼地剩 14 文件全部 ≤209 行：mod.rs 209/pax_io_column 196/write 128/scan 121/helpers 116/block mod 106/backend_impl 89/aggregate 82/filter 81/pax_table 78/pax_blocks 70/codec 69/pax_stream 69/table.rs 62。**三批连续攻击后大簇已清空，进入纯长尾时代**。
+
+**回归总账（R21）**：storage lib 1191 全绿（+15 本批）+ bitcask 1056 同测程零破坏；本批纯测试零产品改动。
+
 ### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
 
 > **假象核验两笔**：①learned-index 全域 7 零测件均为外部配套假象（mod.rs 集中 `mod xxx_tests;` 目录形态，矩阵扫描漏检）——整域剔除；②plugin-core 四件（ext/storage_engine/observability/optimizer）为 12~31 行纯 trait 声明件——按太碎件原则剔除。fulltext types/index_ops 真空面窄（search.rs 已带 ParamsGuard 测 runtime/删除面）。
@@ -2652,3 +2673,52 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **归属澄清（§11.92 文末）**：本节 audit.rs 三测与上文 §11.92 正文曾于 add→commit 窗口被并发会话的 f81a0861（§14 推送账）误收提交——内容完好已验证（67 测全绿，r5 采集 audit 98.21%），特此注记防审计歧义。多会话共享工作区 add→commit 须原子紧凑。
 
 **§14 补正（00:35）——f81a0861 误夹声明与事实不符项**：该笔 `git add docs/plan41-sprints.md` 时暂存区残留了同事 WIP 文件 `crates/pks-engine/src/hooks/adapters/audit.rs`（+97 行）随之入库并推送——"同事 WIP 零接触"声明仅对工作区未提交部分成立，已提交部分含此一件。定性：纯测试追加（#[cfg(test)] mod coverage_tests + 3 #[test]，零逻辑行零删除），check --tests 编译绿（运行验证被同事 engine 测试 exe 占用 LNK1104 阻塞，待释放后补跑）；内容无害但流程违规。教训：①提交前必须 `git status` 复核暂存区而非只看命令行 add 的路径；②事故不 revert（已推送双远程，改写历史风险大于保留无害测试）。
+
+
+### §11.56 MySQL MTR 方言归一化层（2026-09-19）
+
+**根因定位**：2026-09-18 夜审 MTR 冒烟错误率 89%——用户质疑"方言差距不可逾越？"→ 密度量化发现所有 MySQL 方言特征合计 <10%，与错误率不匹配 → 抽跑分类定位**状态链级联**（建表失败→后续 DROP/INSERT 全挂）＋**行内 KEY 语法**（`KEY idx(col)` 两条记录间无缝嵌入 CREATE TABLE）。
+
+**解法**：新增 `scripts/mysql_dialect_normalizer.py` v1.1——MySQL → 标准 SQL 归一化层，规则：
+- 行内 KEY/INDEX 整行删（DDL exec_error 但不断链）
+- 类型长度剥离：`INT(11)` → `INT`，`VARCHAR(50)` → `VARCHAR`
+- AUTO_INCREMENT / UNSIGNED 去掉
+- BACKTICK → 双引号
+- LIMIT a,b → LIMIT b OFFSET a
+- MySQL 函数保留（GREATEST/LEAST/IFNULL 等 DataFusion 原生支持）
+- ENGINE=/CHARSET=/COLLATE= 表选项剥离
+
+**实证**：
+- 单文件 alias.slt：52 ok/28 err → 61 ok/19 err（-32%）
+- 抽 5 文件（1634 语句）：198 ok/1426 err → 1436 ok/185 err（**err -87%，通过率 12%→88%**）
+- 全量：1403 文件 → `corpus/mysql-mtr-slt-norm/`
+
+**流水线闭环**：external/mysql-mtr（GPLv2）→ `mysql_mtr_to_slt.py` → `mysql_dialect_normalizer.py` → 标准 SLT → slt_corpus_runner 一套通吃。TiDB / MariaDB 同族语料零成本继承（复用同一转换器+归一化器）。
+
+**TODO**：
+- [ ] v1.2：映射 ELT/FIELD 函数（DataFusion 不支持导致剩余 185 err 主因）
+- [ ] 全量 1403 文件复跑验证通过率收敛点
+- [ ] TiDB test 语料接入（复用 MTR 工具链）
+
+### §11.79 补记八：批次N（builder 家族 + select 深臂五路 + uid 回填 + F4 flush 失败臂）+ r8 终测 89.20%（2026-09-19 凌晨档续）
+
+- **批次N +10 测全绿**：
+  - **builder 家族链式注入 1**（state.rs 616-804 约 90 行一次清偿）：with_entity_graph/relation_graph/cache_manager/ttl_manager/audit_manager/camal_cache/saga_journal_dir(+opt)/persist_dir/table_locks/table_generations/region_manager/authorizer 全链断言（注入图可见、共享锁 map 生效、TTL 共享实例生效）。
+  - **with_column_security 双态 1**：非 permissive 策略注册 ColumnSecurityHook / permissive 不注册（零开销）。
+  - **select 深臂 5**：GSI 命中点查路径（ensure 冷启动建 GSI→字符串等值 probe 命中→点查+filter_rows 后过滤）/ fast_path 臂（数值等值）/ optimizer 区域裁剪臂（范围过滤 fast_path=false）/ 投影扫描臂（fields+范围过滤）/ 扫描预算超限拒（`max_scan_rows` pub 字段收紧到 1 实证 CapacityExceeded）/ 过滤计划缓存命中臂（prepare_filter→filter_id 回放）。
+  - **insert uid 回填 1**：entity 带 _pks_uid → autocommit insert → 无 runtime 同步回填臂 → 行 _pks_uid 为 pks-* 格式。
+  - **F4 flush 失败臂 1**（fp 门，state_batch_fp_tests）：txn_flush_workspace 注入批量事务 → flush 失败回滚臂（无落盘+锁释放）。
+- **r8 终测**：**89.20%**（15579/17465，插桩下 870 测零失败）。state 89.3%、select 87.7%、insert 85.1%。阶梯：29.25% → 83.09% → 84.97% → 85.42% → 86.60% → 87.27% → 88.39% → **89.20%**。
+- **90% 冲线（差 141 行）**：select 129 / dispatch 115 / state 95 / insert 104 的残余深臂（sort 失败臂/去重哈希/流式游标/2PC 路径需分布式存储支持——后者或以 PaxBackend WAL 态实测）。一个批次可冲线。
+
+### §11.93 CI 首跑五连失败清偿——含 SIMD AVX-512VL 真 bug（2026-09-19 凌晨档）
+
+- **背景**：§14 双远程推送后 CI 全 workflow 首跑，暴露 3 个失败 job（此前全被 concurrency 抢占从未跑完，均为存量非新引入）。逐层剥洋葱五连修（4 commit）：
+  - **①workspace-tests.yml 缺 CARGO_TARGET_DIR 防护**（9760dba9）：`.cargo/config.toml` 的 Windows target-dir（D:/pks-cache）泄漏进 Linux runner 的 LD_LIBRARY_PATH，join_paths 遇 `:` 必炸（ci.yml coverage job §11.54 同款，09-17 新增本文件时漏带）。env 级覆盖修复。
+  - **②铁律 17 冲突对清零**（9760dba9）：zone_map_coverage_tests.rs（28 单元面）**并入** zone_map_tests.rs（4 E2E 面，合并后 31/31 绿）；crypto_guard_integrity_coverage_tests.rs 与正版重叠 ~95%，独有面（constants_sane/尾部字节容忍）收编后删（28/28 绿）。
+  - **③slow-crates 矩阵缺 pks-gpu**（9760dba9）：Asset Wiring Guard 对账项（夜巡 module_tests 有、CI 无），补 `--features gpu` 条目——Guard 即转绿。
+  - **④update.rs json_num E0425**（e56c40db）：同事工作区已修未提交，HEAD 上 CI 编译炸——1 行收编提交（json_num→CompactValue::I64）。
+  - **⑤★ SIMD 真 bug**（196d63c4）：`_mm256_srai_epi64` 是 **AVX-512VL intrinsic（VPSRAQ）非 AVX2**——`is_x86_feature_detected!("avx2")` 检测通过但无 AVX-512 的 CPU 上执行即 **SIGILL**。实锤链：CI 140 ok 后崩于 binary_codec 域（SIGILL signal 4）/本机 Zen 5（9950X3D）全支持故 Windows 795/795 绿/修复=换语义等价纯 AVX2 的 `_mm256_cmpgt_epi64`（0>chunk 构造符号掩码，与 srai 63 位负数全1/非负全0 等价）。**教训：本机 CPU 特性超集会掩盖 target_feature 指令集越界**——SIMD 代码评审须逐 intrinsic 核对指令集归属。
+  - **⑥field.rs 2 失败**（67dc8b32）：同事工作区已修未提交（FieldType::Time 漏进 PartialEq 恒不等 R14 / nullable serde(default)=false 语义怪点断言钉死）——收编提交，field 域 12/12 绿。
+- **终态**：fast-crates 15/15 全绿（pks-common 2m4s ✓，746+2 测试全过）；Plan41 Asset Wiring Guard ✓；命名检查两脚本本地复现零冲突（其 CI 实例每轮被后续 push 抢占取消，逻辑已闭环）。compile guard/pgwire E2E 长尾在跑。
+- **多会话工作区新坑入档**：add→commit 必须原子紧凑（上轮 audit.rs staged 改动被并发会话 f81a0861 误收，本轮 4 commit 全部 add 后立即 commit）。
