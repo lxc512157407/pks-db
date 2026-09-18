@@ -155,6 +155,7 @@ fn test_env_override_whitespace_value() {
 
     let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_ok() || result.is_err(), "空白值应该被处理");
+}
 
 // ─── plan41 批 22：真空面补齐——security/bm25/semantic_cache/learning/plugin section + metric 枚举 ───
 
@@ -286,5 +287,4 @@ fn env_override_unrelated_vars_ignored() {
     env.set("PKS_BITCASK_NOT_A_FIELD", "1");
     apply_env_overrides_with(&mut config, &env).unwrap();
     assert_eq!(config, PksConfig::default(), "未知变量零影响");
-}
 }
