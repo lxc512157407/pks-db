@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn unset_yields_null() {
-        let mut v = json_num(CompactValue::I64(1));
+        let mut v = CompactValue::I64(1);
         apply_update_operation_to_value(&mut v, &UpdateOperation::Unset).unwrap();
         assert!(v.is_null());
     }
