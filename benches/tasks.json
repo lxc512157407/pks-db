@@ -514,6 +514,16 @@
           "label": "proptest_graph",
           "_comment": "§3.2 Proptest 补缺（plan41.1 R17）：CSR 结构一致性/守恒/往返 + match_pattern 金标准对照；曾逮 remove_edge 双删扣减 edge_count 真 bug（已修）",
           "command": "cargo test -p pks-graph --test graph_proptests"
+        },
+        {
+          "label": "proptest_pla",
+          "_comment": "§3.2 Proptest 补缺（plan41.1 R17）：PLA 段覆盖完备/predict 误差界/增量守恒/serde 往返/退化输入 5 不变式；serde_json dev-dep 开 float_roundtrip（默认 f64 解析差 1 ULP，from_str 实锤）",
+          "command": "cargo test -p pks-learned-index --test pla_proptests"
+        },
+        {
+          "label": "proptest_gpu_threshold_rl",
+          "_comment": "§3.2 Proptest 补缺（plan41.1 R17）：UCB1 探索优先/探索项随自身拉取递减/守恒/合法臂/选择一致性 5 性质（无 feature 门纯逻辑面）",
+          "command": "cargo test -p pks-gpu --test gpu_threshold_rl_proptests"
         }
       ]
     },
