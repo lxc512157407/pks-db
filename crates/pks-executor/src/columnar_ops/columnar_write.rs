@@ -297,3 +297,8 @@ impl DsqpExecutor {
         }
     }
 }
+
+// plan41.1 P0 批次C：create/insert 编排 + 校验矩阵 + 全变体 JSON 转换
+#[cfg(test)]
+#[path = "columnar_write_cov_tests.rs"]
+mod columnar_write_cov_tests;

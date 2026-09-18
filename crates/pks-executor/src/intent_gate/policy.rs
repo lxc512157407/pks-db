@@ -347,3 +347,151 @@ fn rfc3339_now() -> String {
     format!("{}", unix_now())
 }
 
+
+// ────────────────── 覆盖测试 ──────────────────
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    /// IntentPolicy 默认值锚点（label_cap 20 手写 Default——serde default 只在反序列化生效）
+    #[test]
+    fn intent_policy_defaults() {
+        let p = IntentPolicy::default();
+        assert!(p.intent_labels.is_empty());
+        assert!(p.label_expires.is_empty());
+        assert_eq!(p.governance_mode, GovernanceMode::Observe);
+        assert!(!p.approval_required);
+        assert_eq!(p.approval_mode, ApprovalMode::RecordOnly);
+        assert_eq!(p.row_threshold, 0);
+        assert_eq!(p.label_cap, 20);
+    }
+
+    /// serde 命名契约：governance 小写 / approval snake_case
+    #[test]
+    fn serde_naming_contract() {
+        assert_eq!(
+            serde_json::to_value(GovernanceMode::Enforce).unwrap(),
+            serde_json::json!("enforce")
+        );
+        assert_eq!(
+            serde_json::to_value(ApprovalMode::RecordOnly).unwrap(),
+            serde_json::json!("record_only")
+        );
+        assert_eq!(
+            serde_json::to_value(ApprovalMode::Verify).unwrap(),
+            serde_json::json!("verify")
+        );
+    }
+
+    /// effective_labels：永久标签保留 / 有效临时保留 / 过期滤除
+    #[test]
+    fn effective_labels_expiry_filtering() {
+        let policy = IntentPolicy {
+            intent_labels: vec!["forever".into(), "temp_valid".into(), "temp_gone".into()],
+            label_expires: [
+                ("temp_valid".to_string(), 2000u64),
+                ("temp_gone".to_string(), 1000u64),
+            ]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        let got = policy.effective_labels(1500);
+        assert!(got.contains(&"forever".to_string()), "无到期记录 = 永久");
+        assert!(got.contains(&"temp_valid".to_string()), "未过期保留");
+        assert!(!got.contains(&"temp_gone".to_string()), "过期滤除");
+    }
+
+    /// matches：None → false（无 why 不命中）/ 命中生效标签 / 未命中 / 过期标签不命中
+    #[test]
+    fn matches_semantics() {
+        let policy = IntentPolicy {
+            intent_labels: vec!["pii_read".into()],
+            label_expires: [("pii_read".to_string(), 100u64)].into_iter().collect(),
+            ..Default::default()
+        };
+        assert!(!policy.matches(None, 50), "无 why → false");
+        assert!(policy.matches(Some("pii_read"), 50), "未过期命中");
+        assert!(!policy.matches(Some("pii_read"), 200), "过期即不命中");
+        assert!(!policy.matches(Some("other"), 50), "非标签集成员");
+    }
+
+    /// table_name_key（FNV-1a）：确定性 + 异表异键 + 非负
+    #[test]
+    fn table_key_deterministic() {
+        let a1 = table_name_key("orders");
+        let a2 = table_name_key("orders");
+        assert_eq!(a1, a2);
+        assert_ne!(a1, table_name_key("orderz"));
+        assert!(a1 >= 0, "abs 保证非负");
+    }
+
+    /// entity_def：表名 + 四字段 + table_name 主键
+    #[test]
+    fn entity_def_shape() {
+        let def = intent_policy_entity_def();
+        assert_eq!(def.table_name, SYS_INTENT_POLICY);
+        let names: Vec<&str> = def.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["table_name", "policy", "updated_at", "updated_by"]
+        );
+        assert!(def.fields[0].primary_key, "table_name 为主键");
+    }
+
+    /// is_table_missing：TableNotFound / "table X not found" 文案 / 其他错误不误判
+    #[test]
+    fn is_table_missing_matrix() {
+        assert!(is_table_missing(&crate::error::PksError::TableNotFound("x".into())));
+        assert!(is_table_missing(&crate::error::PksError::StorageError(
+            "table foo not found".into()
+        )));
+        assert!(is_table_missing(&crate::error::PksError::StorageError(
+            "namespace not found".into()
+        )));
+        assert!(!is_table_missing(&crate::error::PksError::StorageError(
+            "disk full".into()
+        )));
+        assert!(!is_table_missing(&crate::error::PksError::ValidationError("x".into())));
+    }
+
+    /// store set/get 往返（BitcaskBackend::open_memory；🟠-IP1 list_tables 建表路径）
+    #[test]
+    fn store_set_get_roundtrip() {
+        use crate::storage::bitcask_backend::BitcaskBackend;
+        use pks_common::storage_backend::StorageBackend;
+        use std::sync::Arc;
+
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().unwrap());
+        let store = IntentPolicyStore::new(Arc::clone(&storage));
+
+        // 未 ensure 的空库：get → None（表缺失静默无策略）
+        assert!(store.get("orders").unwrap().is_none());
+
+        let policy = IntentPolicy {
+            intent_labels: vec!["pii_read".into()],
+            governance_mode: GovernanceMode::Enforce,
+            ..Default::default()
+        };
+        store.set("orders", &policy, "tester").expect("set 应自建表");
+
+        let back = store.get("orders").unwrap().expect("set 后立即可读（双写缓存）");
+        assert_eq!(back.governance_mode, GovernanceMode::Enforce);
+        assert_eq!(back.intent_labels, vec!["pii_read".to_string()]);
+
+        // invalidate 后仍可从系统表回源（跨实例一致性契约）
+        store.invalidate_cache("orders");
+        let reloaded = store.get("orders").unwrap().expect("回源命中");
+        assert_eq!(reloaded.governance_mode, GovernanceMode::Enforce);
+
+        // 未设置表 → None
+        assert!(store.get("ghost").unwrap().is_none());
+    }
+
+    /// label 超过 label_cap 由调用侧校验（policy 自身不设防——契约面在 create_table 门）
+    #[test]
+    fn default_ttl_constant() {
+        assert_eq!(DEFAULT_LABEL_TTL_SECS, 7 * 24 * 3600);
+    }
+}

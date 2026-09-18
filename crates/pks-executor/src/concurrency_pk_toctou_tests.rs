@@ -18,7 +18,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// F1 后 RBAC fail-closed：DML 需行级身份（与 saga 8303822c 同模式）。
+/// F1 后 RBAC fail-closed：DML 需行级身份（与 saga 8303822c〔sha 验伪 2026-09-18〕 同模式）。
 /// 主线程与每个并发插入线程都要建 scope——task-local 不跨线程传播。
 fn with_super_admin<F: FnOnce()>(f: F) {
     scope_with_auth_sync(Some(Principal::super_admin("pk-toctou-test")), None, f)

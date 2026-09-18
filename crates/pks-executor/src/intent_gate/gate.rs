@@ -433,6 +433,12 @@ fn fingerprint_prefix(fp: &str) -> String {
 #[allow(unused_imports)]
 use AuditInput as _AuditInputPlaceholder;
 
+// plan41.1 P0 批次I：确认重放全分支（TOCTOU 双臂/双消费/跨主体/缺 why）+
+// L3 审批三分支
+#[cfg(test)]
+#[path = "gate_confirm_cov_tests.rs"]
+mod gate_confirm_cov_tests;
+
 
 #[cfg(test)]
 mod gate_route_tests {

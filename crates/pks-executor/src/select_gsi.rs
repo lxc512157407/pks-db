@@ -93,3 +93,8 @@ impl DsqpExecutor {
         Ok(())
     }
 }
+
+// plan41.1 P0 批次C：gsi_record_ptr 编码契约 + 行提取 + executor 级生命周期
+#[cfg(test)]
+#[path = "select_gsi_cov_tests.rs"]
+mod select_gsi_cov_tests;

@@ -393,6 +393,20 @@ impl DsqpExecutor {
     }
 
     /// 写入存储：显式事务缓冲到工作集（COMMIT 时刷盘），自动提交直接写存储。
+    ///
+    /// plan51 P1 自动提交直灌：HashMap 行 → CompactValue 列序 → `insert_many_binary`。
+    /// 相比原 `insert_many_with_txn`（trait 默认 = 逐行 insert_with_txn，每行一次
+    /// get + 单行 WAL + 热区注册），二进制批量路径让后端走真正的批量写入：
+    /// PaxBackend ≥8192 行且无活跃事务时直灌列存（backend_impl.rs BULK_THRESHOLD
+    /// 窗口，自带 WAL 批量 + fsync 屏障）；BitcaskBackend 走 L3 自适应分批的
+    /// 批量 journal。安全关卡（RLS/归属章/行数门）在 execute_insert_locked 上游
+    /// 已对行完成，本函数只替换"行 → 存储"最后一段。
+    ///
+    /// 批内重复 key 显式拒绝（对齐 PostgreSQL COPY FROM 默认语义：duplicate key
+    /// 报错而非静默覆盖）。上层 ensure_pk_unique 只查"键 vs 既有存储/工作集"，
+    /// 批内两行同 key 时两次检查都放行——原路径靠 bitcask replace_batch 的
+    /// 后写覆盖兜底，语义未定义；直灌列存路径 bulk_insert_columnar 会注册两个
+    /// block（scan 平铺不去重），把未定义行为变成静默数据重复，故在此显式设卡。
     fn persist_insert_batch(
         &self,
         req: &DsqpRequest,
@@ -405,8 +419,38 @@ impl DsqpExecutor {
                 self.buffer_insert(txn_id, &req.table, *key, values.clone(), ttl_secs)?;
             }
         } else {
-            self.storage
-                .insert_many_with_txn(&req.table, batch_refs, None)?;
+            // 批内重复 key 检查（O(n) 一次 HashSet，相对每行序列化成本可忽略）
+            let mut seen = std::collections::HashSet::with_capacity(batch_refs.len());
+            for (key, _) in batch_refs {
+                if !seen.insert(*key) {
+                    return Err(PksError::DuplicateKey(format!(
+                        "batch contains duplicate primary key {} ({} rows)",
+                        key,
+                        req.table
+                    )));
+                }
+            }
+            // HashMap 行 → CompactValue 列序（按 entity 字段序，缺失填 Null——
+            // 与 select.rs build_row_from_values 同一转换）
+            let field_names: Vec<String> = self
+                .get_entity(&req.table)
+                .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+                .unwrap_or_default();
+            let binary_rows: Vec<(i64, Vec<crate::storage::pks_backend::CompactValue>)> =
+                batch_refs
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            *k,
+                            pks_common::storage_backend::values_to_compact(v, &field_names),
+                        )
+                    })
+                    .collect();
+            let refs: Vec<(i64, &[crate::storage::pks_backend::CompactValue])> = binary_rows
+                .iter()
+                .map(|(k, v)| (*k, v.as_slice()))
+                .collect();
+            self.storage.insert_many_binary(&req.table, &refs)?;
         }
         Ok(())
     }
@@ -853,6 +897,91 @@ mod insert_deep_tests {
             assert_eq!(resp.total, Some(0));
         })
     }
+
+    // ── plan51 P1：自动提交直灌 insert_many_binary ────────────────────
+
+    /// 批内重复 key 显式拒绝（对齐 PG COPY FROM 默认语义）。
+    /// 构造手法：表无主键列 → prepare_row_for_insert 走 next_nopk_keys 恒新键，
+    /// 无法制造批内撞键；故走有 PK 表 + 两行同 id——ensure_pk_unique 只查
+    /// "键 vs 既有存储"，批内两行同 key 两次都放行，检查点落在
+    /// persist_insert_batch 的批内查重。
+    #[test]
+    fn p1_batch_duplicate_key_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let r = ins_req(
+                DsqpOperation::Insert,
+                json!([{"id": 5, "v": 1}, {"id": 5, "v": 2}]),
+            );
+            let err = e.execute(&r).unwrap_err();
+            assert!(
+                err.to_string().contains("duplicate primary key 5"),
+                "应报批内重复主键，实得：{err}"
+            );
+            // 整批拒绝：0 行落盘
+            assert_eq!(e.storage.scan("ins").unwrap().len(), 0);
+        })
+    }
+
+    /// 直灌路径正常写入 + 读回等价（值/行数与 JSON 路径一致）。
+    #[test]
+    fn p1_columnar_insert_roundtrip() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let r = ins_req(
+                DsqpOperation::Insert,
+                json!([
+                    {"id": 1, "v": 10},
+                    {"id": 2, "v": 20},
+                    {"id": 3, "v": 30}
+                ]),
+            );
+            let resp = e.execute(&r).expect("批量写入");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            let rows = e.storage.scan("ins").unwrap();
+            assert_eq!(rows.len(), 3);
+            let mut by_key: Vec<(i64, i64)> = rows
+                .iter()
+                .map(|row| {
+                    let v = row
+                        .values
+                        .iter()
+                        .zip(row.field_names.iter())
+                        .find(|(_, n)| n.as_str() == "v")
+                        .and_then(|(cv, _)| match cv {
+                            crate::storage::pks_backend::CompactValue::I64(i) => Some(*i),
+                            _ => None,
+                        })
+                        .unwrap_or(-1);
+                    (row.key, v)
+                })
+                .collect();
+            by_key.sort();
+            assert_eq!(by_key, vec![(1, 10), (2, 20), (3, 30)]);
+        })
+    }
+
+    /// 对既有 key 的重复 insert 仍被 ensure_pk_unique 拒（上游关卡不受直灌影响）。
+    #[test]
+    fn p1_existing_key_still_rejected() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let _ = e
+                .execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 10})))
+                .unwrap();
+            let err = e
+                .execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 99})))
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("already exists"),
+                "既有 key 应被 ensure_pk_unique 拒，实得：{err}"
+            );
+            assert_eq!(e.storage.scan("ins").unwrap().len(), 1);
+        })
+    }
+
+    // 显式事务分支（buffer_insert 工作集缓冲）代码未动，
+    // 既有 insert_txn / OCC 深测覆盖，不重复造测试。
 }
 
 #[cfg(test)]
@@ -1084,3 +1213,8 @@ mod nopk_dual_channel_tests {
         })
     }
 }
+
+// plan41.1 P0 批次O 续：B8 归属覆写拒 + TTL 过期点查
+#[cfg(test)]
+#[path = "insert_b8_ttl_cov_tests.rs"]
+mod insert_b8_ttl_cov_tests;

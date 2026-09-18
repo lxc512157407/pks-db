@@ -3,8 +3,25 @@
 //! 将 `Vec<HashMap<String, Value>>` 编码为 Arrow IPC stream 的 base64。
 //! 返回 None 表示数据为空（语义 = 空结果集，不触发编码）。
 
+/// plan51 A' 出口字节门：编码产物 base64 长度上限，与入口侧
+/// `pks-protocol validate.rs` 的 `MAX_DATA_ARROW_B64_LEN`（64MB×1.37）
+/// 同值对称——两门之间 wire 契约一致，任一侧超限都不产生"半合法"载荷。
+/// 超限时出口回退 JSON（`data_arrow` 缺省），入口直接拒绝。
+/// 字面量须带 u64 后缀：裸整数字面量按 i32 推断，64MiB×137 在 const 求值期溢出（E0080）。
+pub const MAX_DATA_ARROW_B64_LEN: usize = (64u64 * 1024 * 1024 * 137 / 100) as usize;
 
-
+/// plan51 A' 出口字节门包装：编码后检查 base64 长度，超限返回 None
+/// （调用方回退 JSON 路径——`data_arrow` 缺省、`data` 保持原行）。
+/// 阈值参数化是**为可测性**：单测用小阈值验证门行为，生产调用点传
+/// [`MAX_DATA_ARROW_B64_LEN`]。
+#[cfg(feature = "payload_formats")]
+pub fn encode_data_arrow_bounded(
+    data: &[std::collections::HashMap<String, serde_json::Value>],
+    max_b64_len: usize,
+) -> Option<String> {
+    let b64 = encode_data_arrow(data)?;
+    (b64.len() <= max_b64_len).then_some(b64)
+}
 
 #[cfg(feature = "payload_formats")]
 pub fn encode_data_arrow(
@@ -149,7 +166,6 @@ pub fn decode_data_arrow(
     b64: &str,
 ) -> Result<Vec<std::collections::HashMap<String, serde_json::Value>>, String> {
     use arrow_array::ArrayRef;
-    use arrow_array::RecordBatch;
     use arrow_ipc::reader::StreamReader;
     use base64::Engine;
 

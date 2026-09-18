@@ -1284,6 +1284,7 @@ impl DsqpExecutor {
                     DsqpOperation::Begin | DsqpOperation::Commit | DsqpOperation::Rollback
                 ) {
                     let _ = self.storage.rollback_two_phase(&txn_id);
+                    self.discard_batch_txn_buffers(&txn_id);
                     self.remove_batch_txn_start(&txn_id);
                     return Err(PksError::InvalidOperation(format!(
                         "batch transactions must not contain Begin/Commit/Rollback operations (the transaction is managed implicitly by the batch); offending op: {}",
@@ -1297,6 +1298,7 @@ impl DsqpExecutor {
                     Err(e) => {
                         tracing::warn!(txn_id = %txn_id, error = %e, "2PC DML execution failed, triggering rollback");
                         let _ = self.storage.rollback_two_phase(&txn_id);
+                        self.discard_batch_txn_buffers(&txn_id);
                         self.remove_batch_txn_start(&txn_id);
                         return Err(e);
                     }
@@ -1304,6 +1306,7 @@ impl DsqpExecutor {
                 if resp.error.is_some() {
                     tracing::warn!(txn_id = %txn_id, "2PC operation returned an error status, triggering rollback");
                     let _ = self.storage.rollback_two_phase(&txn_id);
+                    self.discard_batch_txn_buffers(&txn_id);
                     self.remove_batch_txn_start(&txn_id);
                     return Ok(vec![resp]);
                 }
@@ -1311,7 +1314,18 @@ impl DsqpExecutor {
             }
 
             // 3. Commit 阶段（向所有参与者发送提交决定）
+            // plan41.1 批次D：写路径对显式事务是工作集缓冲——COMMIT 决定前必须
+            // 刷盘，否则缓冲行静默丢失（与单分片路径同一补偿）。
+            if let Some(ws) = self.take_workspace(&txn_id) {
+                if let Err(fe) = self.flush_workspace_to_storage(&txn_id, ws) {
+                    let _ = self.storage.rollback_two_phase(&txn_id);
+                    self.release_all_write_locks(&txn_id);
+                    self.remove_batch_txn_start(&txn_id);
+                    return Err(fe);
+                }
+            }
             self.storage.commit_two_phase(&txn_id)?;
+            self.release_all_write_locks(&txn_id);
             self.remove_batch_txn_start(&txn_id);
             return Ok(responses);
         }
@@ -1333,6 +1347,7 @@ impl DsqpExecutor {
                 DsqpOperation::Begin | DsqpOperation::Commit | DsqpOperation::Rollback
             ) {
                 let _ = self.storage.rollback(&txn_id);
+                self.discard_batch_txn_buffers(&txn_id);
                 self.remove_batch_txn_start(&txn_id);
                 return Err(PksError::InvalidOperation(format!(
                     "batch transactions must not contain Begin/Commit/Rollback operations (the transaction is managed implicitly by the batch); offending op: {}",
@@ -1354,6 +1369,7 @@ impl DsqpExecutor {
                             "F4: batch transaction rollback failed; KV data may be inconsistent (index rollback was already limited)"
                         );
                     }
+                    self.discard_batch_txn_buffers(&txn_id);
                     self.remove_batch_txn_start(&txn_id);
                     return Err(e);
                 }
@@ -1367,6 +1383,7 @@ impl DsqpExecutor {
                         "F4: batch transaction rollback failed; KV data may be inconsistent (index rollback was already limited)"
                     );
                 }
+                self.discard_batch_txn_buffers(&txn_id);
                 self.remove_batch_txn_start(&txn_id);
                 return Ok(vec![resp]);
             }
@@ -1375,6 +1392,27 @@ impl DsqpExecutor {
 
         // 全部成功 → 提交。commit 本身也可能失败（存储 flush 错误），此时必须回滚 +
         // 清理，否则会泄漏事务快照与 txn_start_times 记录，且数据停留在半提交状态。
+        //
+        // plan41.1 批次D（数据丢失修复）：写路径对显式事务一律工作集缓冲
+        // （insert.rs persist_insert_batch H5 语义），批量事务注入的 txn_batch_*
+        // 也不例外。COMMIT 前必须把工作集刷入存储（与 execute_commit 同一管线：
+        // 逐条 txn_journal undo 快照 + 索引收尾），否则 storage.commit 只提交
+        // 空存储事务——响应 success 而缓冲行静默丢失。此前该缺陷同时泄漏表写锁
+        // （锁挂 txn_batch_* 名下永不释放，该表后续写全部卡 TABLE_LOCK_TIMEOUT）。
+        if let Some(ws) = self.take_workspace(&txn_id) {
+            if let Err(fe) = self.flush_workspace_to_storage(&txn_id, ws) {
+                tracing::error!(txn_id = %txn_id, error = %fe, "F4: batch workspace flush failed, rolling back");
+                if let Err(re) = self.storage.rollback(&txn_id) {
+                    tracing::error!(
+                        txn_id = %txn_id, error = %re,
+                        "F4: rollback also failed after flush failure; KV data may be inconsistent"
+                    );
+                }
+                self.release_all_write_locks(&txn_id);
+                self.remove_batch_txn_start(&txn_id);
+                return Err(fe);
+            }
+        }
         if let Err(e) = self.storage.commit(&txn_id) {
             tracing::error!(txn_id = %txn_id, error = %e, "F4: batch transaction commit failed, rolling back");
             if let Err(re) = self.storage.rollback(&txn_id) {
@@ -1383,9 +1421,11 @@ impl DsqpExecutor {
                     "F4: rollback also failed after commit failure; KV data may be inconsistent"
                 );
             }
+            self.release_all_write_locks(&txn_id);
             self.remove_batch_txn_start(&txn_id);
             return Err(e);
         }
+        self.release_all_write_locks(&txn_id);
         self.remove_batch_txn_start(&txn_id);
         Ok(responses)
     }
@@ -1401,6 +1441,17 @@ impl DsqpExecutor {
                 tracing::error!(txn_id = %txn_id, error = %e, "F4: failed to clean up batch transaction start time");
             }
         }
+    }
+
+    /// F4 收尾清理（plan41.1 批次D 补偿）：丢弃工作集缓冲 + 释放表写锁。
+    ///
+    /// 写路径对带 transaction_id 的 op 一律工作集缓冲（insert.rs H5 语义），
+    /// 批量事务注入的 txn_batch_* 也不例外。错误/拒绝路径必须丢弃缓冲并
+    /// 释放表写锁——否则缓冲行泄漏 + 该表后续所有写卡 TABLE_LOCK_TIMEOUT
+    /// （P2x 同款锁泄漏）。
+    fn discard_batch_txn_buffers(&self, txn_id: &str) {
+        let _ = self.take_workspace(txn_id);
+        self.release_all_write_locks(txn_id);
     }
 
     /// Phase 2: 检测操作是否需要跨分片 2PC
@@ -1629,3 +1680,18 @@ mod state_builder_more_tests {
         let _ = (on, off);
     }
 }
+
+// plan41.1 P0 批次D：auto_id 恢复 / generation / 2PL 包装 / 缓冲合并 / F4 批量事务
+#[cfg(test)]
+#[path = "state_cov_tests.rs"]
+mod state_cov_tests;
+
+// plan41.1 P0 批次N：builder 家族 + select 深臂 + uid 回填
+#[cfg(test)]
+#[path = "state_select_cov_tests.rs"]
+mod state_select_cov_tests;
+
+// plan41.1 P0 批次N：F4 批量事务 flush 失败臂（failpoints 门）
+#[cfg(all(test, feature = "failpoints"))]
+#[path = "state_batch_fp_tests.rs"]
+mod state_batch_fp_tests;

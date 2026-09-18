@@ -1481,3 +1481,13 @@ mod select_deep_tests {
         })
     }
 }
+
+// plan41.1 P0 批次L：事务内读融合 read-your-writes + 读钩子三挂载点 + insert 协议臂
+#[cfg(test)]
+#[path = "select_insert_cov_tests.rs"]
+mod select_insert_cov_tests;
+
+// plan41.1 P0 批次O：复合/JOIN 路径 on_result + 重复主键
+#[cfg(test)]
+#[path = "select_hooks_cov_tests.rs"]
+mod select_hooks_cov_tests;

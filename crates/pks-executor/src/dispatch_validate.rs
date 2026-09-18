@@ -448,3 +448,8 @@ mod dry_run_explain_tests {
         })
     }
 }
+
+// plan41.1 P0 批次K：dry_run 校验矩阵 + explain 执行计划全臂
+#[cfg(test)]
+#[path = "dispatch_validate_cov_tests.rs"]
+mod dispatch_validate_cov_tests;

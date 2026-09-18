@@ -200,3 +200,8 @@ mod compound_route_tests {
         })
     }
 }
+
+// plan41.1 P0 批次K：双表复合查询全链路（JOIN 检测→路径发现→四算子→排序分页）
+#[cfg(test)]
+#[path = "join_e2e_cov_tests.rs"]
+mod join_e2e_cov_tests;

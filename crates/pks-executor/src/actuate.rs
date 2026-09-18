@@ -655,3 +655,8 @@ mod actuate_path_tests {
         assert!(e.execute_actuate(&r2).is_ok());
     }
 }
+
+// plan41.1 P0 批次I：trigger/script 执行与懒建表面
+#[cfg(test)]
+#[path = "actuate_cov_tests.rs"]
+mod actuate_cov_tests;

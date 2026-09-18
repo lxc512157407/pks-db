@@ -65,3 +65,8 @@ impl DsqpExecutor {
         self.execute_pipeline_serial(req)
     }
 }
+
+// plan41.1 P0 批次C：空步骤拒绝 / 串行 20 步上限 / 并行委托分流
+#[cfg(test)]
+#[path = "pipeline_ops_cov_tests.rs"]
+mod pipeline_ops_cov_tests;

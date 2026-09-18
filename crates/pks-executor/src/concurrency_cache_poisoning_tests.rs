@@ -13,7 +13,7 @@ use crate::protocol::{DsqpOperation, DsqpRequest};
 use crate::auth::{Principal, principal_context::scope_with_auth_sync};
 use serde_json::json;
 
-/// F1 后 RBAC fail-closed：DML 需行级身份。与 saga 测试（8303822c）同模式，
+/// F1 后 RBAC fail-closed：DML 需行级身份。与 saga 测试（8303822c〔sha 验伪 2026-09-18〕）同模式，
 /// super_admin 包裹整个测试体（含建表与全部 DML/Select）。
 fn with_super_admin<F: FnOnce(&PksDb)>(f: F) {
     scope_with_auth_sync(Some(Principal::super_admin("cache-poisoning-test")), None, || {

@@ -1459,3 +1459,13 @@ mod dispatch_txn_route_tests {
         })
     }
 }
+
+// plan41.1 P0 批次J：PITR as_of 分支 + intent gate dispatch 预检双档 + pipeline enforce 拒绝
+#[cfg(test)]
+#[path = "dispatch_cov_tests.rs"]
+mod dispatch_cov_tests;
+
+// plan41.1 P0 批次M：意图闸门主路径 pending/幂等 + 无条件危险集 + DropTable
+#[cfg(test)]
+#[path = "dispatch_m_cov_tests.rs"]
+mod dispatch_m_cov_tests;

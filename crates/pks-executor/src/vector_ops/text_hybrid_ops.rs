@@ -209,3 +209,8 @@ impl DsqpExecutor {
         }
     }
 }
+
+// plan41.1 P0 批次C：入参守卫 + 无索引降级路径 + search_mode 三态分流
+#[cfg(test)]
+#[path = "text_hybrid_cov_tests.rs"]
+mod text_hybrid_cov_tests;

@@ -620,3 +620,8 @@ mod saga_route_tests {
         })
     }
 }
+
+// plan41.1 P0 批次M：快照补偿全链路 + 僵尸 journal 防护回归
+#[cfg(test)]
+#[path = "saga_comp_cov_tests.rs"]
+mod saga_comp_cov_tests;

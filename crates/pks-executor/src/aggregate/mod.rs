@@ -389,3 +389,8 @@ mod aggregate_route_tests {
         })
     }
 }
+
+// plan41.1 P0 批次M：JOIN 聚合路由 + count(*) 快速路径 + GROUP BY/HAVING
+#[cfg(test)]
+#[path = "aggregate_join_cov_tests.rs"]
+mod aggregate_join_cov_tests;

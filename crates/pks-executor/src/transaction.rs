@@ -204,7 +204,22 @@ impl DsqpExecutor {
 
         // 2. 调用存储后端提交事务
         // P2x：commit 失败同 flush 失败——完整清理防锁泄漏/半提交。
-        if let Err(commit_err) = self.storage.commit(txn_id) {
+        // plan41.1 P0：COMMIT 存储提交失败注入点——刷盘完成后 commit 失败，
+        // 验证 cleanup_failed_commit 走 undo（txn_journal 已刷盘部分被回滚）。
+        // 用 fail::eval（值注入）而非 fail_point!（提前 return 语义）——注入
+        // 错误必须流入下方清理分支，不得绕过 P2x 清偿。
+        #[cfg(feature = "failpoints")]
+        let commit_result: PksResult<()> = match fail::eval("txn_commit_storage", |_task| {
+            PksError::Internal(format!(
+                "injected txn_commit_storage failure (txn {txn_id})"
+            ))
+        }) {
+            Some(injected) => Err(injected),
+            None => self.storage.commit(txn_id),
+        };
+        #[cfg(not(feature = "failpoints"))]
+        let commit_result: PksResult<()> = self.storage.commit(txn_id);
+        if let Err(commit_err) = commit_result {
             self.cleanup_failed_commit(txn_id, &touched_tables);
             return Err(commit_err);
         }
@@ -456,7 +471,10 @@ impl DsqpExecutor {
 
     /// 存储后端（BitcaskBackend）在写时同步记 txn_journal undo 快照。
     /// 若刷盘中途崩溃，recover_pending_txns 会回滚已写入的部分。
-    fn flush_workspace_to_storage(
+    ///
+    /// plan41.1 批次D：F4 批量事务 COMMIT 前同样需要刷工作集（写路径对
+    /// 显式事务一律工作集缓冲），pub(crate) 供 state.rs 复用同一管线。
+    pub(crate) fn flush_workspace_to_storage(
         &self,
         txn_id: &str,
         workspace: super::write_buffer::TxnWorkspace,
@@ -688,6 +706,18 @@ impl DsqpExecutor {
         Ok(())
     }
 }
+
+// plan41.1 P0 批次H：显式事务 Update 双语义 / Delete 刷盘 / OCC 删行冲突臂 /
+// H5 TTL 补注册 / embed 索引重建 / B76 begin-rollback 中毒全口
+#[cfg(test)]
+#[path = "transaction_txn_writes_tests.rs"]
+mod transaction_txn_writes_tests;
+
+// plan41.1 P0：事务状态机 failpoint 套件（flush/commit 注入清偿契约 + B76 中毒锁 +
+// TOCTOU 闸门拒绝 + OCC abort 对称性）。failpoints feature 门下编译。
+#[cfg(all(test, feature = "failpoints"))]
+#[path = "transaction_state_fp_tests.rs"]
+mod transaction_state_fp_tests;
 
 #[cfg(test)]
 mod txn_deep_tests {

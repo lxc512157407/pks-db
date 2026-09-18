@@ -28,3 +28,8 @@ pub use stamp::{
     intent_gate_passed, intent_match_result, stamp_intent_pass, IntentPassGuard, INTENT_PASS_STAMP,
 };
 pub use tokens::{operation_fingerprint, ConfirmTokenRegistry};
+
+// plan41.1 P0 批次F：RecordOnly 档 / 工单 admin 面 / 指纹与规范化纯函数
+#[cfg(test)]
+#[path = "intent_gate_cov_tests.rs"]
+mod intent_gate_cov_tests;

@@ -25,3 +25,8 @@ pub(crate) fn generate_trace_id(instance_id: u64, req_mix: u16) -> String {
         nanos & 0xffff_ffff_ffff
     )
 }
+
+// plan41.1 P0 批次C：UUID 形态契约 + 唯一性 + 实例隔离
+#[cfg(test)]
+#[path = "trace_id_cov_tests.rs"]
+mod trace_id_cov_tests;

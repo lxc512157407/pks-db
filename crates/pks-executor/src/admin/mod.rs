@@ -26,6 +26,11 @@ use intent_policy::{
 
 mod ddl;
 mod intent_policy;
+
+// plan41.1 P0 批次H：metrics + 工单管理 + 共享动作层分发矩阵
+#[cfg(test)]
+#[path = "admin_cov_tests.rs"]
+mod admin_cov_tests;
 impl DsqpExecutor {
     /// 执行 metrics 查询，返回实例级监控快照
     pub fn execute_metrics(&self, _req: &DsqpRequest) -> PksResult<DsqpResponse> {

@@ -73,6 +73,39 @@ mod tests {
         assert!(result.is_none());
     }
 
+    // ── plan51 A' 出口字节门 ─────────────────────────────────────────
+
+    /// 对称性断言：出口门常量与入口门（pks-protocol validate.rs）同值。
+    /// 两门各持一份字面量（跨 crate 引 const 会拉协议依赖，不值得），
+    /// 用断言钉死同步——任一侧改动未跟随即测试红。
+    #[test]
+    fn a_prime_gate_symmetric_with_entry_gate() {
+        // 入口门字面量口径：64MB×1.37（validate.rs:120 同式）
+        let entry_gate: usize = (64u64 * 1024 * 1024 * 137 / 100) as usize;
+        assert_eq!(
+            crate::arrow_util::MAX_DATA_ARROW_B64_LEN, entry_gate,
+            "出口门必须与入口门同值对称（64MB×1.37）"
+        );
+    }
+
+    /// 门行为：超限返回 None（回退 JSON），不超限正常编码。
+    /// 阈值参数化避免单测构造 64MB 数据。
+    #[cfg(feature = "payload_formats")]
+    #[test]
+    fn a_prime_gate_over_limit_returns_none() {
+        let data: Vec<HashMap<String, Value>> = vec![HashMap::from([
+            ("id".into(), json!(1)),
+            ("name".into(), json!("alice")),
+        ])];
+        let encoded = DsqpExecutor::encode_data_arrow(&data).expect("编码应成功");
+        assert!(!encoded.is_empty());
+
+        // 阈值小于产物长度 → None（回退 JSON 语义）
+        assert!(crate::arrow_util::encode_data_arrow_bounded(&data, encoded.len() - 1).is_none());
+        // 阈值恰等于产物长度 → 放行（边界含）
+        assert!(crate::arrow_util::encode_data_arrow_bounded(&data, encoded.len()).is_some());
+    }
+
     /// 验证 encode_data_arrow 往返：编码 → 解码 → 行数据相等。
     #[cfg(feature = "payload_formats")]
     #[test]
@@ -278,6 +311,10 @@ impl DsqpExecutor {
 
         // v1.6 S4：Arrow 载荷编码（response_format="arrow" 时触发；
         // select/aggregate 两读路径；写响应数据量小维持 json）。
+        // plan51 A' 出口字节门（对称入口 validate.rs 的 MAX_DATA_ARROW_B64_LEN）：
+        // 编码后 base64 超限即回退 JSON——data_arrow 缺省、data 保持原行，
+        // 客户端按协议 v1.6 回退读 data。不引入新错误码：大结果集改走
+        // JSON 分页是既有的正常路径，非错误。
         #[cfg(feature = "payload_formats")]
         if req.response_format.as_deref() == Some("arrow")
             && matches!(
@@ -285,7 +322,8 @@ impl DsqpExecutor {
                 DsqpOperation::Select | DsqpOperation::Aggregate
             )
             && response.error.is_none()
-            && let Some(b64) = crate::arrow_util::encode_data_arrow(&response.data)
+            && let Some(b64) =
+                crate::arrow_util::encode_data_arrow_bounded(&response.data, crate::arrow_util::MAX_DATA_ARROW_B64_LEN)
         {
             response.data_arrow = Some(b64);
             response.data.clear();

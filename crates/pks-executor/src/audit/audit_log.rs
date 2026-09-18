@@ -660,7 +660,12 @@ impl AuditLogManager {
         // 校验起点：head_hash（retention GC 删除头部记录后的锚点）。
         // 无 retention 时为全零（从表首条记录开始校验）。
         let mut prev: [u8; 32] = *self.head_hash.lock();
-        let mut cursor: i64 = i64::MIN;
+        // plan41.1 R16 修复：游标原从 i64::MIN 起步、固定 +BATCH 推进——审计 key
+        // 全为正数，负区间 scan_range 永远返回空（实测探针：负区间 0 行/正区间
+        // 2 行），整个校验空转恒 Ok（SM3 防篡改链形同虚设）。key 由 next_key
+        // 计数器分配（0 起），从 0 起扫即可全覆盖；GC 删除的头部由 head_hash
+        // 锚点承担（prev 起点），无需负游标。
+        let mut cursor: i64 = 0;
         loop {
             let batch_end = cursor.saturating_add(BATCH);
             let rows = storage
@@ -1024,8 +1029,19 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
     let agent_id = get(fields::AGENT_ID)?.as_str()?.to_string();
     let operation = get(fields::OPERATION)?.as_str()?.to_string();
     let table = get(fields::TABLE)?.as_str()?.to_string();
+    // plan41.1 R16 修复：filters/extend/old_value/new_value 为对象/数组时，
+    // entry_to_row_values 经 CompactValue::from_json_value 写入、to_json_value
+    // 读回会退化为 JSON 字符串（"{}"）——哈希链对合法写入的数据必报断裂
+    // （SM3 对 serde 序列化形态敏感）。读回时把字符串形态的 JSON 还原为结构化
+    // 值；非 JSON 字符串保持原样。
+    let json_from_compact = |v: &crate::storage::pks_backend::CompactValue| -> Value {
+        match v.to_json_value() {
+            Value::String(s) => serde_json::from_str(&s).unwrap_or(Value::String(s)),
+            other => other,
+        }
+    };
     let filters = get(fields::FILTERS)
-        .map(|v| v.to_json_value())
+        .map(json_from_compact)
         .unwrap_or(Value::Null);
     let result = get(fields::RESULT)?.as_str()?.to_string();
     let rows_affected = get(fields::ROWS_AFFECTED)
@@ -1049,7 +1065,7 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
         if v.is_null() {
             None
         } else {
-            let val = v.to_json_value();
+            let val = json_from_compact(v);
             if val.is_null() { None } else { Some(val) }
         }
     });
@@ -1058,14 +1074,14 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
         if v.is_null() {
             None
         } else {
-            Some(v.to_json_value())
+            Some(json_from_compact(v))
         }
     });
     let new_value = get(fields::NEW_VALUE).and_then(|v| {
         if v.is_null() {
             None
         } else {
-            Some(v.to_json_value())
+            Some(json_from_compact(v))
         }
     });
     // 向后兼容：旧数据无 record_type 字段，默认视为 "audit"
@@ -1358,7 +1374,7 @@ mod tests {
     // ── retention GC 测试 ──────────────────────────────────────────────
 
     /// 测试辅助：创建内存 PaxBackend + 已 attach 的 AuditLogManager。
-    fn setup_manager_with_storage() -> (
+    pub(super) fn setup_manager_with_storage() -> (
         AuditLogManager,
         Arc<dyn StorageBackend>,
         Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
@@ -1378,7 +1394,7 @@ mod tests {
 
     /// 测试辅助：直接通过 storage 插入带指定 timestamp 的审计行（不经 audit()）。
     /// 使用正确的 SM3 链（逐条计算），模拟真实写入。
-    fn insert_audit_rows_with_ts(
+    pub(super) fn insert_audit_rows_with_ts(
         storage: &Arc<dyn StorageBackend>,
         timestamps: &[&str],
     ) -> Vec<i64> {
@@ -1759,3 +1775,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
     }
 }
+
+// plan41.1 P0 批次I：record_access/config_change/query/count/verify 经真实 writer 全链路
+#[cfg(test)]
+#[path = "audit_log_cov_tests.rs"]
+mod audit_log_cov_tests;

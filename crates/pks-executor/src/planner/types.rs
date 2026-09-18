@@ -37,3 +37,8 @@ pub struct IndexLookupResult {
     /// Number of records that passed the index filter.
     pub matched_count: u32,
 }
+
+// plan41.1 P0 批次C：QueryPlan/JoinStep serde 往返 + IndexLookupResult 组装
+#[cfg(test)]
+#[path = "types_cov_tests.rs"]
+mod types_cov_tests;

@@ -205,3 +205,8 @@ impl DsqpExecutor {
         Some(manager.create_stream(consumer))
     }
 }
+
+// plan41.1 P0 批次G：watch push/stop/pull 分支 + ChangeEvent 三态映射
+#[cfg(test)]
+#[path = "agent_memory_helpers_cov_tests.rs"]
+mod agent_memory_helpers_cov_tests;

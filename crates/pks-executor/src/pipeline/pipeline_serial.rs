@@ -566,3 +566,8 @@ mod pipeline_route_tests {
         })
     }
 }
+
+// plan41.1 P0 批次H：ErrorPolicy 三策略 / when 跳过与放行 / retry 尝试计数
+#[cfg(test)]
+#[path = "pipeline_serial_cov_tests.rs"]
+mod pipeline_serial_cov_tests;

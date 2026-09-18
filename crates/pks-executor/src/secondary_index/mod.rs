@@ -52,3 +52,8 @@ macro_rules! impl_secondary_index_meta_methods {
         }
     };
 }
+
+// plan41.1 P0 批次C：三件套（equality/range/global）零内嵌测试清偿
+#[cfg(test)]
+#[path = "gsi_cov_tests.rs"]
+mod gsi_cov_tests;
