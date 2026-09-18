@@ -24,6 +24,11 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # .cargo/config.toml 的 Windows target-dir（D:/pks-cache/…）泄漏进 Linux
+  # runner——cargo 把它拼进 LD_LIBRARY_PATH，路径含 ':' 使 join_paths 必炸
+  # （ci.yml coverage job §11.54 同款；本文件 2026-09-17 新增时漏带，首跑实锤）。
+  # env 级 CARGO_TARGET_DIR 优先于 config target-dir，绕开 Windows 路径。
+  CARGO_TARGET_DIR: /home/runner/ws-tests-target
 
 concurrency:
   group: workspace-tests-${{ github.repository }}-${{ github.ref }}
@@ -95,6 +100,8 @@ jobs:
             features: "--features pg-wire"
           - crate: pks-vector         # vector-search 面 900+
             features: "--features vector-search"
+          - crate: pks-gpu            # gpu feature 面（夜巡 module_tests 同口径；Asset Wiring Guard 对账项）
+            features: "--features gpu"
           - crate: pks-auth           # crypto-gm 面 158（默认面 137 已在 fast 档）
             features: "--features crypto-gm"
     steps:

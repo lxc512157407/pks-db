@@ -256,3 +256,26 @@ fn sm9_kdf_single_byte_z() {
     let key = sm9_kdf(&[0x42], 32);
     assert_eq!(key.len(), 32);
 }
+
+
+// ═══════════════════════════════════════════════════════════════════
+// 合并自 crypto_guard_integrity_coverage_tests.rs（2026-09-19 铁律 17
+// 冲突清偿：coverage 版与正版语义重叠 ~95%，独有面收编于此）
+// ═══════════════════════════════════════════════════════════════════
+
+/// 常量健全性（SM3 32B / SM2 签名 64B——协议层依赖的硬约束）
+#[test]
+fn integrity_constants_sane() {
+    assert_eq!(SM3_HASH_SIZE, 32);
+    assert_eq!(SM2_SIG_SIZE, 64);
+}
+
+/// from_bytes 尾部多余字节容忍（取前 N 字节语义，不校验精确长度）
+#[test]
+fn integrity_from_bytes_tolerates_trailing_bytes() {
+    let rec = IntegrityRecord::new([0x5A; SM3_HASH_SIZE], Some([0x77; SM2_SIG_SIZE]));
+    let mut padded = rec.to_bytes();
+    padded.push(0);
+    let r = IntegrityRecord::from_bytes(&padded).unwrap();
+    assert_eq!(r.hash, rec.hash);
+}
