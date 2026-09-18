@@ -2402,6 +2402,13 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 **回归总账（R22 Wave-A）**：storage lib 1212 全绿（+21 本批）+ bitcask 1056 同测程零破坏；纯测试零产品改动。**Wave-B 待清（8 文件 ~850 行）**：mod.rs 195/pax_io_column 156/write 125/scan 106/helpers 109/impl 74/filter 76/pax_stream 52。
 
+#### §11.95（2026-09-19 午档，第十四批 Wave-B 首波/R22 续）：+9 内嵌测，覆盖行数净增 338（filter 74.9%→**84.9%**、pax_stream 85.4%→**87.8%**）；总量 88.23%→87.85% 系分母效应——**同事 WIP 落进 pks-storage（backend_impl 单文件 +294 行新代码，该文件未覆盖 74→146）**，非我方覆盖退步
+
+- **filter.rs 解析矩阵（+3 测）**：extract_key_range 六臂（等值双界/$gt·$lte 开区间收拢±1/$gte·$lt/未知操作符/非 key 字段/非数值值）+ column_value_to_f64（Null/Bool/I64/F64/**Str 31 进制滚动哈希 "ab"=3105 实测钉死**）/ parse_filter_op 全臂（Int 优先 Float 回退/Str/布尔 None/$gt·$gte·$lt·$lte·$ne 七操作符/$in 空数组 None+混合类型/未知操作符/$gt 布尔 None）。**坑：parse_filter_op 返回 pks_gpu::FilterOp 非 protocol_types——同 crate 两套 FilterOp 类型并存**。SSE2 全臂机器级死代码（本机 AVX2 恒走快车道）不追。
+- **pax_stream idx 守卫族（+1 测）**：read_pax_idx 缺失 Ok(None)/坏魔数/坏版本/条目数长度失配/最小合法 v1 零条目五臂。
+- **终测口径注**：31,972→32,310 covered 净增 338 行；denominator 36,238→36,777（同事新增）。storage lib 1221 全绿（+9）；累积回归 283/283 绿。
+- **Wave-B 剩余（下轮续）**：mod.rs 208/pax_io_column 196/helpers 149/write 128/scan 121/impl 146（含同事新增 ~220 行待其落定后再打）/block mod 98/pax_stream stats 节 61。
+
 ### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
 
 > **假象核验两笔**：①learned-index 全域 7 零测件均为外部配套假象（mod.rs 集中 `mod xxx_tests;` 目录形态，矩阵扫描漏检）——整域剔除；②plugin-core 四件（ext/storage_engine/observability/optimizer）为 12~31 行纯 trait 声明件——按太碎件原则剔除。fulltext types/index_ops 真空面窄（search.rs 已带 ParamsGuard 测 runtime/删除面）。
@@ -2583,10 +2590,10 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **pks-vector 攻坚 round3-4 终达 90%**：88.3%→**90.54% ✓**（line 口径 15402/17012，+37 测试，全量回归 1191/1191 零回归）。round3（+32）：svfusion engine/helpers +16（设备三分支真臂 GPU/Disk/CPU、init_store/persist_all/get_batch 磁盘 roundtrip、EMA 统计、BUG-8 n=0 门）；crack_ivf +7（🟠-18.62 re-insert 跨分区迁移/维度拒收/split_threshold=0 防护）；hnsw optimize +9 深臂（**考古：insert 正向 + link_neighbors 反向双重 cap 保证插入图永不超 cap——optimize 剪枝分支对纯插入图结构性不可达**，旧测"pruned>0"实为 or 逃生；直改 `pub(crate) nodes` 注入超载邻居才真触发 RNG 遮挡/双向统计/写回守卫）。round4（+5）：**crack_all 结构性死代码考古**——search.rs:57 触发门 `members < split_threshold && vectors >= split_threshold`，单分区 members==vectors 恒矛盾，唯一调用点不可达；直调 `pub(super)` 验证聚类+守恒（源码不动，门逻辑待产品侧定夺）；engine disk 真分支 2 测（prefetch_batch 真 I/O 臂；`block_in_place` 须 `#[tokio::test(flavor="multi_thread")]`，默认 current_thread panic）。终态：partitioning 97.8%/engine_helpers 100%/search_alt 100%/turbo compressor 100%/features 97.5%/svfusion engine 82.4%（余 96 行 GPU feature 门）。
 
 **pks-vector round4 后续 + round5（2026-09-18 深夜档）**：
-- **crack_all 门矛盾修源码定案**（原"待产品定夺"升级为修复）：删 search.rs 外层暴力分支的 `members < split_threshold` 子条件——单分区 members==vectors 与内层 `vectors >= split_threshold` 恒矛盾是笔误级 bug，初始全局裂开优化从未生效（try_crack 兜底掩盖无正确性事故）。修复后 +3 测：首查触发裂开（`crack_all_triggered_by_first_search`）/未达阈值不裂（负例）/直调保留。**连带考古**：`reinsert_id_moves_between_partitions` 原 fixture id=13 位于 (105,0) 与迁移点重合——距离 0 tie 排序不稳，修复后分区路径暴露；迁移点改 106 避 tie（断言宽容化非改源码）。
+- **crack_all 门矛盾修源码定案**（原"待产品定夺"升级为修复）：删 search.rs 外层暴力分支的 `members < split_threshold` 子条件——单分区 members==vectors 与内层 `vectors >= split_threshold` 恒矛盾是笔误级 bug，初始全局裂开优化从未生效（try_crack 兜底掩盖无正确性事故）。修复后 +3 测：首查触发裂开（`crack_all_triggered_by_first_search`）/未达阈值不裂（负例）/直调保留。**reinsert tie 三段考古终落定**：原 fixture id=13 占 (105,0) 与迁移点 105 重合（首轮发现）；改 106 后长跑仍败——clustered(8) 的 **id=14 恰好占 (106,0)**（id 8-15 映射 100-107 连续占位），二次重合；终改迁 50（范围外）8/8 稳。教训：clustered fixture 的远簇是**连续整数占位**，避 tie 须跳出 [100,107] 整段而非逐点避让。
 - **optimize.rs 分支契约注释**（不改逻辑）：模块头注明剪枝臂真实输入是外部导入/迁移图，纯插入图结构性不触发，stats 全零是正常返回。
 - **round5 +35 测全绿**（全量回归 1232/1232，threads=2）：①search_extra +9——search_radius 半径语义（宽/窄半径）、pdx_approx 启用/未启用双臂、navi_x 过滤、mips 有限分、search_cached 首查+缓存命中保真 roundtrip、feedback_cache 接受降/拒绝升方向锚、pq_approx 无码 None；②self_learning/drift +9——四检测臂（accuracy 降 RetrainClassifier/灾难降 FullRetrain、latency 飙 Performance、data 变 RetrainIndex、方差漂 Workload）+稳定无漂+历史不足 None+环形裁剪+variance 边界。**裁剪机制胎教**：record_* 每条 push 后 `len > window*2` 即 drain 前 50——持续喂同值段会把整窗洗成均匀分布（200 条喂完 old/new 同均值），漂移构造必须**恰喂 100 条**（old 50 + new 50 两分布，不触发裁剪）；③id_compression +17（compressor 12 + ans 5）——排序无关 roundtrip、空/单条/全同（bits=0 路径）、🟡-6 越界 None、get/get_range 全位对齐、iter、prefix_sum A31、压缩比；ans：多层邻居 roundtrip、空列表、IVF roundtrip+随机访问、BugHunt-10 参差码对齐。**考古**：`CompressedInvertedList::code_len` 取**首条**码长（非最短）——首条定基准不截断、后续截断/补零。
-- **llvm-cov 采集 heisenbug 观察账**：round5 终采两次失败（①profdata merge "no profile can be merged"；②2621s 长跑 1231/1232 单败致 exit 101 无报告）——插桩 builds 测试时长 17→44min 漂移+随机单测挂（与 §11.65 bitcask heisenbug 同型：8跑4崩）。round5 覆盖率数字暂缺，以 cov4 90.54% 为有效口径（round5 三文件缺口 search_extra 84/drift 71/id_compression 117 行全数补测，理论 +270 行 → 预计 92%±，待下次稳定采集窗口实锚）。
+- **llvm-cov 采集 heisenbug 观察账**：round5 终采四次失败（①profdata merge "no profile can be merged"；②~43min 长跑 1231/1232 单败 exit 101 无报告；③④同型）——插桩 builds 测试时长 17→43min 漂移+随机单测挂。**判别证据**：普通模式（threads=2）全量 **1232/1232 绿**——失败是插桩编译时序问题非代码 bug（③④ 的单败即 reinsert tie，fixture 修正后普通模式复绿）。round5 覆盖率数字暂缺，以 cov4 90.54% 为有效口径；理论增量：+35 测试覆盖约 270 行（search_extra 84/drift 71/id_compression 117）→ 预计 **92%±**，待下次稳定采集窗口实锚。
 
 ### §11.79 补记五：批次K（validate 矩阵 + join E2E）+ r5 终测 86.60%（2026-09-18 深夜档）
 
@@ -2782,3 +2789,16 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **★ 测量质量教训（重要，防后人踩坑）**：本轮 v3-v5 探针数据（open 7.6→44→61s "逐轮递增"、"drop 后暴涨 19s"）**全部作废**——事后核对机器负载，另一会话 llvm-cov/测试批全程并行（CPU 76-100% 满载），open_memory 是纯 CPU 构造，排队效应制造了完美假递增曲线。v5 分层二分实锤佐证：`PaxBackend::new()`（纯内存构造零 I/O）单测 7-35s 无规律抖动——构造代码本身是毫秒级，慢的全是排队。**perf 测量前置检查 = 机器负载 <20% 且无并行 cargo，否则数据无效**。
 - **遗留疑点（待干净复测）**：v2 半空窗口"持有实例稳定 4s / drop 全部后 19s"的跳变是真是假（drop 级联清理 vs 恰逢对方 llvm-cov 进入测试阶段，无法区分）。
 - **工具就位**：`crates/pks-engine/examples/prof_open_memory.rs`（v5 分层二分探针：bitcask/PaxBackend/open_memory 三层逐轮计时）+ pks-engine dev-deps 补 tracing-subscriber。**机器空闲后跑 `cargo run -p pks-engine --example prof_open_memory -- 6` 拿干净分层数据**，若 bitcask 层即占大头则深入 RegionManager/VLogManager 构造。
+
+### §11.95 builder.rs 补测解锁首攻：build 语义分支 6 测（2026-09-19 晨档续）
+
+- **解锁**：同事 sha 验伪 WIP 经 e7721afb 落地，builder.rs/engine_config.rs 转干净——§11.88 三主攻的最后一块（builder 882 行 + engine_config 430 行）开工。
+- **+6 测**（builder.rs 内联 builder_semantics_tests，默认面 4/4 + distributed 面 6/6 绿）：
+  - `pks_toml_pax_disabled_falls_back_to_bitcask`——persistent + pks.toml `[plugins] pax_enabled=false` 真 E2E：load_pks_toml_if_needed → registry 重建 → **引擎回退 bitcask**（build() 顶部回退分支首测，storage downcast 断言）。
+  - `pks_toml_rls_mode_owner_propagates`（distributed 门）——pks.toml `[security] rls_mode="owner"` → 全局模式传播链（RLS_TEST_LOCK 共享锁 + 显式恢复 off）。
+  - `memory_build_wires_unified_hooks_registry`（distributed 门）——默认 unified_hooks=true → hook_registry Some + authz/ownership/freshness 三钩子在位（names() 断言）。
+  - `audit_disabled_build_query_path_alive`——audit.enabled=false 建表不启 writer，query_audit_log/audit_log_count 空集语义。
+  - `persistent_lazy_open_build_smoke`——with_pax_lazy_open → open_path_lazy 直连臂（plan36 S2），产物仍 PaxBackend。
+  - `with_engine_bitcask_memory_explicit`——显式引擎直选（engine_explicit 分支，与回退测试互补）。
+- **工程细节**：①`load_pks_toml_if_needed` 在 memory()（无 path）直接 return——plugin config 只走 persistent+pks.toml 文件路径，回退测试因此必须是真文件 E2E；②build_hook_registry 默认面返回 None（适配器 distributed 门）——hooks 接线测试随门同启；③adapters::tests mod 提升 pub(crate)（builder 测试复用共享 RLS 锁；rls.rs 能直访是因子树可见性，builder 不在子树）；④pks-engine dev-deps 补 tempfile。
+- **余量**：builder 尚有 with_transport/with_rpc_client/with_shared_wal/with_stateless_compute/with_cxl_pool/with_cdc_manager 等重组件 setter 未盖（需分布式夹具，性价比次优）；engine_config.rs 的 export/update_config 主路径已有 engine_config_tests.rs 驱动（生产行照计覆盖）。待机器空闲跑全量 distributed llvm-cov 出真实分母。

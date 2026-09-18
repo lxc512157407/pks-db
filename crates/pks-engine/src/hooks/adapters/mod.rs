@@ -63,4 +63,4 @@ pub(crate) use util::freshness_now_secs;
 use crate::distributed::types::AckLevel;
 use crate::hooks::{AccessCtx, AccessResult, QueryAction, QueryCtx};
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

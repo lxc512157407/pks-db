@@ -5932,6 +5932,7 @@ dependencies = [
  "dashmap 7.0.0-rc2",
  "datafusion 55.0.0",
  "datafusion-table-providers",
+ "fail",
  "flate2",
  "futures",
  "moka",
@@ -6100,6 +6101,7 @@ dependencies = [
  "pks-executor",
  "pks-fulltext",
  "pks-graph",
+ "pks-mcp",
  "pks-pgwire",
  "pks-protocol",
  "pks-spatial",
@@ -6181,6 +6183,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
