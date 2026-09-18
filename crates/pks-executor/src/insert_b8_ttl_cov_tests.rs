@@ -1,5 +1,6 @@
-//! insert.rs TTL 过期点查深臂测试（plan41.1 P0 批次O 续）。
-//! select TTL：点查命中过期行 → 空响应（过期不可见）。
+//! insert.rs B8 归属覆写 + TTL 过期点查深臂测试（plan41.1 P0 批次O 续）。
+//! B8：受保护表（_pks_owner）+ RLS Owner 档下跨组撞键 → DENY_OR_MISSING
+//!（Err 形态，不泄露存在性）。select TTL：过期行点查 → 空。
 //!
 //! 注意：set_rls_mode 是进程级全局态——测试尾部还原为 Off（隔离不依赖
 //! 执行顺序）。
@@ -75,10 +76,36 @@ fn insert_doc(owner: &str, v: i64) -> DsqpRequest {
     r
 }
 
-// 钉死挂账：B8 跨组归属冲突 DENY_OR_MISSING 臂需 RBAC 表级授权夹具
-// （非超管 insert 需 read_write 角色对目标表的表级 Insert 授权——
-// RoleRegistry::default 的 Cluster 级授权在本表路由被拒，需表级 grant），
-// 留待 RBAC 夹具轮次补测。
+#[test]
+fn insert_cross_group_owner_conflict_denied() {
+    // RLS Owner 档（进程级全局态，测试尾部还原）
+    set_rls_mode(RlsMode::Owner);
+    let e = protected_executor();
+    // alice（read_write）建行：非超管 → 显式 owner 剥离，盖章 owner=alice
+    as_user(&e, "alice", |e| {
+        let own = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "doc".into(),
+            data: json!({"id": 1, "v": 1}),
+            ..Default::default()
+        };
+        e.execute(&own).expect("seed");
+    });
+    // bob 撞同 PK：盖章 owner=bob，现有行 owner=alice → 跨组 DENY_OR_MISSING
+    //（Err 形态，不泄露存在性——insert.rs B8 臂）
+    as_user(&e, "bob", |e| {
+        let err = e
+            .execute(&insert_doc("alice", 2))
+            .expect_err("跨组撞键 → DENY_OR_MISSING");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("无权限") || msg.contains("denied"),
+            "不泄露存在性: {msg}"
+        );
+    });
+    set_rls_mode(RlsMode::Off);
+}
+
 #[test]
 fn select_expired_pk_point_lookup_returns_empty() {
     let storage = Arc::new(
