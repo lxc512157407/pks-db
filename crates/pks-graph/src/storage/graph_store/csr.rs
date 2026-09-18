@@ -64,9 +64,9 @@ impl CsrAdjacency {
         }
     }
 
-    /// 软删除边（墓碑标记）
-    pub fn remove_edge(&mut self, edge_id: u64) {
-        self.tombstones.insert(edge_id);
+    /// 软删除边（墓碑标记）。返回是否为首次标记（重复标记返回 false）。
+    pub fn remove_edge(&mut self, edge_id: u64) -> bool {
+        self.tombstones.insert(edge_id)
     }
 
     /// 构建 CSR（从 build_edges 批量构建）

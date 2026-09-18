@@ -309,13 +309,19 @@ impl GraphStore {
     }
 
     /// 删除边（软删除 — 墓碑标记，compact 时物理清除）
-    pub fn remove_edge(&mut self, edge_id: EdgeId) {
-        self.out_edges.remove_edge(edge_id);
+    ///
+    /// 返回是否发生了实际删除（首次墓碑）。重复删除 / 幻影 id 不再扣减
+    /// edge_count——墓碑集合幂等但计数原先无条件递减，双删路径下
+    /// edge_count 相对活边数持续漂移（R17 graph_proptests B1 最小反例实锤：
+    /// 5 边双删 1 条 → edge_count=3 vs 活边 4），stats / 序列化随之失真。
+    pub fn remove_edge(&mut self, edge_id: EdgeId) -> bool {
+        let newly_removed = self.out_edges.remove_edge(edge_id);
         self.in_edges.remove_edge(edge_id);
-        if self.edge_count > 0 {
+        if newly_removed && edge_id < self.next_edge_id && self.edge_count > 0 {
             self.edge_count -= 1;
         }
         self.dirty = true;
+        newly_removed
     }
 
     // ──────────────────────────────────────────────────────────
