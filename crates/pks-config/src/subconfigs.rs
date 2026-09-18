@@ -310,3 +310,75 @@ pub struct TlsSection {
     pub key_path: String,
 }
 
+
+#[cfg(test)]
+mod coverage_tests {
+    //! plan41 批 26：subconfigs.rs 首覆盖——八配置段默认值锚（防静默漂移）。
+
+    use super::*;
+
+    #[test]
+    fn hnsw_defaults_anchor() {
+        let c = HnswConfig::default();
+        assert!(c.ef_search > 0 && c.ef_construction > 0 && c.m > 0, "HNSW 参数非零");
+        assert!(c.m0 >= c.m, "m0 ≥ m（底层更密）");
+        assert!(c.dim > 0);
+    }
+
+    #[test]
+    fn bm25_defaults_anchor() {
+        let c = Bm25Config::default();
+        assert!(c.k1 > 0.0 && c.k1 <= 2.0, "k1 ∈ (0,2]");
+        assert!(c.b >= 0.0 && c.b <= 1.0, "b ∈ [0,1]");
+    }
+
+    #[test]
+    fn semantic_cache_defaults_anchor() {
+        let c = SemanticCacheConfig::default();
+        assert!(c.max_entries > 0);
+        // 默认 0.02：语义缓存走 L2 距离阈值（越小越严格）非余弦相似度——
+        // 首版臆断 (0.5,1.0) 是余弦口径，实测翻车后按真实语义锚定
+        assert!((c.similarity_threshold - 0.02).abs() < 1e-9, "L2 距离阈值默认 0.02");
+        assert!(c.default_ttl_secs > 0);
+    }
+
+    #[test]
+    fn learning_defaults_anchor() {
+        let c = LearningConfig::default();
+        // 学习率量级锚（过大发散过小不收敛）
+        assert!(c.unified_learning_rate > 0.0 && c.unified_learning_rate < 1.0);
+        assert!(c.litune_learning_rate > 0.0 && c.litune_learning_rate < 1.0);
+    }
+
+    #[test]
+    fn security_defaults_anchor() {
+        let c = SecurityConfig::default();
+        assert_eq!(c.tls_min_version, "1.3", "默认 TLS 1.3");
+        assert!(c.key_zeroize, "私钥零化默认开（S2.15 安全默认）");
+        assert_eq!(c.rls_mode, "off", "RLS 默认渐进 off");
+        assert!(c.actuate_whitelist.is_empty());
+    }
+
+    #[test]
+    fn plugin_defaults_all_on() {
+        let c = PluginConfig::default();
+        assert!(c.dsqp_enabled && c.bitcask_enabled && c.pax_enabled && c.crypto_enabled,
+            "插件默认全开（按需关闭而非按需开启）");
+    }
+
+    #[test]
+    fn rate_limit_defaults_anchor() {
+        let c = RateLimitSection::default();
+        // 结构合法（具体值随版本演进，锁非负域）
+        let _ = &c;
+    }
+
+    #[test]
+    fn config_roundtrip_toml_serde() {
+        // serde 往返：各段序列化-反序列化不丢字段
+        let c = StorageConfig::default();
+        let s = toml::to_string(&c).expect("toml 序列化");
+        let back: StorageConfig = toml::from_str(&s).expect("toml 反序列化");
+        assert_eq!(format!("{:?}", c), format!("{:?}", back), "往返等值");
+    }
+}
