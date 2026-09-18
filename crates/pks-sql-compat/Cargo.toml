@@ -14,7 +14,7 @@ pks-engine = { path = "../pks-engine" }
 sqlparser = { version = "0.62", optional = true }
 chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 csv = "1"
 
 # datafusion-integration 面（87 处 cfg 门：函数实现 ScalarValue/DataType）

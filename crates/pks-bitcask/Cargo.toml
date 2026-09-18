@@ -30,7 +30,7 @@ pks-common = { path = "../pks-common" }
 # learned_index_pla 门控依赖（region/types/sorted_index.rs；根包同款 cfg 门控）
 pks-learned-index = { path = "../pks-learned-index", optional = true }
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 parking_lot = "0.12"
 smallvec = "1"
 lz4_flex = "0.11"

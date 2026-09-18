@@ -25,7 +25,7 @@ pks-auth = { path = "../pks-auth" }
 pks-crypto = { path = "../pks-crypto" }
 pks-obs = { path = "../pks-obs" }
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 # 对账摘要降级口径（crypto-gm 关 = crc32 链防意外损坏；开 = pks-crypto Sm3Hash）
 crc32fast = "1"
 parking_lot = "0.12"

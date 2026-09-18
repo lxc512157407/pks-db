@@ -18,7 +18,7 @@ description = "PKS-DB approximate query engine + cache"
 pks-common = { path = "../pks-common" }
 # 规格与根包逐字一致
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 tracing = "0.1"
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）

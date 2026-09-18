@@ -23,7 +23,7 @@ excel-import = ["dep:calamine"]
 [dependencies]
 thiserror = "2"
 toml = "0.8"
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 # 共享类型 serde derive（DistanceMetric 等，批 A 起）
 # "rc"：protocol_types::request.rs 的 Option<Arc<str>> filter_id（OPT-7）需 Arc 反序列化（根包同款）
 serde = { version = "1", features = ["derive", "rc"] }

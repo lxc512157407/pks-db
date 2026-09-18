@@ -15,7 +15,7 @@ description = "PKS-DB DSQP wire-protocol runtime (validation, rate limiting, ide
 [dependencies]
 pks-common = { path = "../pks-common" }
 # validate.rs 校验 filter 值 / idempotency_cache.rs 负载（规格与根包一致）
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 # idempotency_cache 的并发缓存（规格与根包一致）
 moka = { version = "0.12", features = ["sync"] }
 # idempotency_cache 命中/未命中日志（规格与根包一致）

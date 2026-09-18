@@ -282,7 +282,7 @@ nemesis-faults = ["pks-bitcask/failpoints", "pks-storage/failpoints", "pks-engin
 
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 # Plan34 S1-3：契约 crate（error 核心；后续 entity/codec/线上类型分批迁入）
 pks-common = { path = "crates/pks-common" }
 pks-hooks = { path = "crates/pks-hooks" }

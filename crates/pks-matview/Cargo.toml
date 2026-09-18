@@ -19,7 +19,7 @@ pks-common = { path = "../pks-common" }
 pks-approx = { path = "../pks-approx" }
 # 规格与根包逐字一致
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 tracing = "0.1"
 # GLOBAL_VIEW_MANAGER 测试兼容 shim 的 Lazy 静态
 once_cell = "1"
