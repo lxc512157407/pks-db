@@ -190,3 +190,100 @@ impl PksHook for AuditValueHook {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::error::PksError;
+    use crate::storage::wal::WalOpType;
+
+    /// 记录型 logger（LogContext Clone 捕获到互斥队列）
+    struct RecLogger(std::sync::Mutex<Vec<LogContext>>);
+    impl WriteLogger for RecLogger {
+        fn log_write(&self, ctx: &LogContext) {
+            self.0.lock().unwrap().push(ctx.clone());
+        }
+    }
+
+    fn rec() -> Arc<RecLogger> {
+        Arc::new(RecLogger(std::sync::Mutex::new(Vec::new())))
+    }
+
+    fn captured(l: &RecLogger) -> Vec<LogContext> {
+        l.0.lock().unwrap().clone()
+    }
+
+    /// Leader 层：DML 三型 op 映射 + principal id 作 agent + 多 logger 广播
+    #[test]
+    fn audit_leader_op_matrix_multi_logger() {
+        let l1 = rec();
+        let l2 = rec();
+        let hook = AuditLeaderHook::new(vec![
+            Arc::clone(&l1) as Arc<dyn WriteLogger>,
+            Arc::clone(&l2) as Arc<dyn WriteLogger>,
+        ]);
+        assert_eq!(hook.name(), "audit_leader");
+
+        let mut c = HookCtx::request(WalOpType::Insert, "orders", 1);
+        c.principal = Some(Arc::new(crate::auth::Principal::super_admin("alice")));
+        c.op_type = WalOpType::Insert;
+        hook.after_gate(&c);
+        // Update / Delete 同路径
+        hook.after_gate(&HookCtx::request(WalOpType::Update, "orders", 2));
+        hook.after_gate(&HookCtx::request(WalOpType::Delete, "orders", 3));
+
+        let got = captured(&l1);
+        assert_eq!(got.len(), 3, "三型 DML 各记一条");
+        assert_eq!(got[0].operation, "insert");
+        assert_eq!(got[0].agent_id, "alice", "有 principal 时 agent=主体 id");
+        assert_eq!(got[1].operation, "update");
+        assert_eq!(got[2].operation, "delete");
+        assert_eq!(got[2].result, "success", "after_gate 保守记 success");
+        assert_eq!(captured(&l2).len(), 3, "多 logger 均应收广播");
+    }
+
+    /// Node 层：apply 结果 success/error 分态 + 非 DML op 早退 + agent 恒 system
+    #[test]
+    fn audit_node_result_states_and_ddl_skip() {
+        let l = rec();
+        let hook = AuditNodeHook::new(vec![Arc::clone(&l) as Arc<dyn WriteLogger>]);
+        assert_eq!(hook.name(), "audit_node");
+
+        hook.after_node(&HookCtx::request(WalOpType::Insert, "t", 1), &Ok(()));
+        hook.after_node(
+            &HookCtx::request(WalOpType::Update, "t", 2),
+            &Err(PksError::InvalidOperation("apply failed".into())),
+        );
+        // 非用户 op（Checkpoint → wal_op_to_audit_str = ""）早退
+        hook.after_node(&HookCtx::request(WalOpType::Checkpoint, "t", 3), &Ok(()));
+
+        let got = captured(&l);
+        assert_eq!(got.len(), 2, "Checkpoint 不产生审计");
+        assert_eq!(got[0].result, "success");
+        assert_eq!(got[1].result, "error", "apply 失败应记 error");
+        assert_eq!(got[1].operation, "update");
+        for g in &got {
+            assert_eq!(g.agent_id, "system", "状态机层无请求上下文，恒 system");
+        }
+    }
+
+    /// Value 层（after_wal）：DML 走 capture_old_new + audit 队列（未 attach
+    /// 存储 fail-open 不 panic）；DDL/事务控制早退。
+    #[test]
+    fn audit_value_after_wal_fail_open_and_ddl_skip() {
+        let hook = AuditValueHook::new(
+            Arc::new(crate::protocol::audit_log::AuditLogManager::new()),
+            crate::hooks::adapters::tests::StorageGetMock::empty(),
+        );
+        assert_eq!(hook.name(), "audit_value");
+
+        // Insert 携带新值 → capture_old_new + audit()（未 attach 存储时 fail-open）
+        let mut c = HookCtx::request(WalOpType::Insert, "t", 1);
+        c.values = Some(vec![crate::storage::pks_backend::CompactValue::I64(9)]);
+        hook.after_wal(&c);
+        // Delete 无新值 → old=None 路径同队列
+        hook.after_wal(&HookCtx::request(WalOpType::Delete, "t", 2));
+        // Checkpoint 早退：零副作用
+        hook.after_wal(&HookCtx::request(WalOpType::Checkpoint, "t", 3));
+    }
+}

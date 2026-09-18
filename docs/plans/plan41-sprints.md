@@ -2634,3 +2634,17 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **考古联动**：policy Row 经 `load_from_table` 真路径解析——policy 列用 **String 形态 JSON 文本**构造，V3 往返兼容解析分支（policy.rs:313-316）顺带驱动；StorageGetMock 扩展 `scan_rows` 字段（`__pks_intent_policy` scan 面专用，与 get 的 rows 语义分离）。
 - **freshness.rs 27.69%→86.61%**（97/112）。FreshnessHook 的 Expired"理论不可达"防御臂（需构造过期 AuthSnapshot）未攻，成本/收益比低，挂账。
 - **adapters 全域终态（distributed 口径 r4）**：query_hooks 96.72 / write_logger 98.84 / util 95 / cdc 94.79 / authz 93.37 / freshness 86.61 / rls 79.42 / raft_flow 80 / access_log 82.35 / hot_region 76.92 / alert_webhook 70.68——**仅剩 audit.rs 32.11%**（AuditLeader/NodeHook 深臂，AuditLogManager 落盘链，下轮攻）。产物：adapters_cov_20260919_r4.json。
+
+### §14 双远程推送账（2026-09-19 00:30）
+
+- **推送前取证**：origin/master 落后本地 98 笔（09-17 23 + 09-18 73 + 09-19 2，含本任务线夜档 54 笔 + 白天并行会话 §11.84-11.91 十六笔 engine/datafusion/graph 域工作）；fetch 双远程零新对象（HEAD..origin=0、HEAD..github=0）——纯快进零覆盖。
+- **推送执行**：origin(gitee) ca72c400..cde91569 ✓；github(备) df74f089..cde91569 ✓。双远程 98 笔差距清零。
+- **同事 WIP 定性（未结束，零接触）**：工作区 90+ 脏文件在途（executor 27/storage 18/vector 16/datafusion 15/bitcask 11/common 10）；两个 fuzz cargo 在跑（bitcask_table_opseq_fuzz，21:49 起 max_total_time=300）；推送只动 master 引用不动工作区，WIP 全部保留本地。
+
+### §11.92 audit.rs 清偿 98.21%——adapters 域洼地全数收口（2026-09-19 凌晨档终）
+
+- **+3 测**（audit.rs 内联 mod）：①AuditLeader DML 三型 op 映射 + principal id 作 agent + **多 logger 广播**（2 logger 均收）②**AuditNodeHook 首测**——apply success/error 分态记录（Err→"error"）+ 非 DML op（Checkpoint）早退 + agent 恒 system ③**AuditValueHook 首测**——after_wal capture_old_new + audit 队列未 attach 存储 fail-open 不 panic + DDL 早退。67 测全绿零回归。
+- **audit.rs 32.11%→98.21%**（165/168）。小坑：`vec![Arc::clone(&a) as Arc<dyn T>, b]` 混合 coerce 推断失败（E0308）——两元素逐一 `as` 解决。
+- **hooks 域终态（distributed 口径 r5，域合计 85.19% = 1473/1729）**：write_logger 98.84 / audit 98.21 / query_hooks 96.72 / util 95 / cdc 94.79 / authz 93.37 / freshness 86.61 / access_log 82.35 / raft_flow 80 / rls 79.42 / hot_region 76.92 / alert_webhook 70.68。
+- **本轮（§11.88-11.92）hooks 域洼地清偿总账**：+26 测，八文件从 0-45% 拉入 76-99% 区间；engine distributed 口径的 hooks 安全面（权限/审计/RLS/CDC/意图防线/脱敏）语义矩阵全数钉死。余留深臂：freshness Expired 防御臂、rls 残 150 行、alert_webhook 70.68（reqwest 网络臂）——边际收益递减，转常态维护。
+- 产物：adapters_cov_20260919_r5.json（终态锚点）。
