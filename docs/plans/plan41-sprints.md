@@ -2390,6 +2390,18 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 **回归总账（R21）**：storage lib 1191 全绿（+15 本批）+ bitcask 1056 同测程零破坏；本批纯测试零产品改动。
 
+#### §11.94（2026-09-19 晨档，第十四批 Wave-A/R22）：+21 内嵌测，行覆盖 87.49%→**88.23%**（31,972/36,238；2268 测插桩零失败；pax_blocks 85.2%→**99.1%**、aggregate 82.0%→**94.0%**、pax_table 81.1%→**92.0%**、codec 89.2%→**91.7%**、block/mod 81.2%→85.0%）
+
+- **十四文件长尾全清计划启动**（用户拍板：洼地全做完再转 mutation）：batch13-cov.json 逐行靶图（剔除 assert panic 分支假阳性后真实靶 ~1.2K 行），Wave-A 落地六文件。
+- **typed_get_compact 27 变体矩阵（pax_blocks +5 测）**：I4 nibble 符号扩展/时间布尔族 OOB Null/变长族（Json 合法解析+坏 JSON 回退串）/标识网络几何字符串化/Decimal128 原生变体/pending 未 finalize 回退臂。
+- **ColumnBlock 生命周期 + fused 三车道（block/mod +6 测）**：push→finalize 幂等（null_bitmap 保留臂）/空列 zone map 早退/全 Null zone map/**fused i64 编码三决策实测钉死：RLE（runs<0.3）→BitPack（窄域，位宽 41 实测仍 BitPack）→Plain（位宽 63 实测）——阈值介于 41~63，两侧行为各自锚定**；auto_encode 只做编码不产 zone map（实测修正）。
+- **insert_batch_compact 并行批写（table.rs +2 测）**：空批早退/越界值忽略/多 chunk 转置按列重归类合并/跨 chunk 行数守恒。
+- **聚合内部辅助直调（aggregate +4 测）**：sum/sum_count 跳 deleted+null 四象限/scan_block_max 极值臂/pick_smaller 四象限/block_has_deleted。
+- **pax_table 生命周期（+3 测）**：with_persistence builder/F64 串值矫正端到端（**"INF" 经串通道读侧 F64(inf)——非有限值端到端保真实测钉死**）/死行回收三臂（**delete_row 内部自带稀疏回收：删至 live*2<rc 且 dead≥rc/2 即原地重建快照，后续删除只打标——49 行快照实测钉死，块数不增殖不变式**）。
+- **codec fsst 早返族（+1 测）**：空输入/mask 字截断/mask_len 超界/blob_len 读失败/垃圾 blob。
+
+**回归总账（R22 Wave-A）**：storage lib 1212 全绿（+21 本批）+ bitcask 1056 同测程零破坏；纯测试零产品改动。**Wave-B 待清（8 文件 ~850 行）**：mod.rs 195/pax_io_column 156/write 125/scan 106/helpers 109/impl 74/filter 76/pax_stream 52。
+
 ### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
 
 > **假象核验两笔**：①learned-index 全域 7 零测件均为外部配套假象（mod.rs 集中 `mod xxx_tests;` 目录形态，矩阵扫描漏检）——整域剔除；②plugin-core 四件（ext/storage_engine/observability/optimizer）为 12~31 行纯 trait 声明件——按太碎件原则剔除。fulltext types/index_ops 真空面窄（search.rs 已带 ParamsGuard 测 runtime/删除面）。
@@ -2734,3 +2746,10 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **pgwire E2E/compile guard 失败根因**：`ld terminated with signal 7 [Bus error]`——debug 全量 workspace + 多巨型 bin（pks-db/demo/raft-node/sm2_solinas_bench）的调试信息撑爆 runner 14GB 盘；且我首设的独立 target 目录（/home/runner/ws-tests-target）使 rust-cache 失效 + 双份存储叠加，雪上加霜。修复（630668c3）：CARGO_TARGET_DIR 指回 `${{ github.workspace }}/target`（rust-cache 可管理复用）+ `CARGO_PROFILE_DEV_DEBUG=0`（调试信息占 debug 产物 ~2/3，pass/fail job 不需要）。
 - **验证中断**：修复推送后 CI 全 job 秒拒——GitHub Actions **账号配额/支付问题**（"recent account payments have failed or your spending limit needs to be increased"），非代码问题。本轮 CI 清偿验证止步于 fast-crates 15/15 绿 + Asset Wiring 绿 + 命名检查本地零冲突；磁盘修复待配额恢复后首跑确认（若仍爆盘，下一步是 compile guard 拆 --lib 与 bin 面或加 disk-cleanup step）。
 - **教训入档**：①给 CI 设独立 CARGO_TARGET_DIR 前先核对 rust-cache 的缓存路径约定——独立目录 = 缓存全 miss + 双份存储；②全 workspace debug 编译 job 一律 `CARGO_PROFILE_DEV_DEBUG=0` 起步。
+
+### §11.79 补记九：批次O 续（TTL 过期点查）+ B8 归属冲突臂挂账 + r9 终测 89.34%（2026-09-19 凌晨档终）
+
+- **批次O 续 +1 测绿**：select TTL 过期点查——insert ttl=1 → 1.1s 后点查命中过期行 → 空响应 total=0（过期不可见，select.rs 436-439 区清偿）。
+- **B8 归属冲突臂挂账**：insert 撞键时跨组 owner 冲突 → DENY_OR_MISSING 臂需非超管 insert 主体——RBAC 表级授权夹具（RoleRegistry::default 的 Cluster 级授权在表路由被拒，需表级 grant）超出本轮单测范围，挂账 RBAC 夹具轮次补测。B8 臂（insert.rs 326-343 约 17 行）暂不计入可达面。
+- **r9 终测**：**89.34%**（15604/17465，插桩下 871 测零失败）。select 89.6%（批次O on_result 双路径清偿）。阶梯：29.25% → 83.09% → 84.97% → 85.42% → 86.60% → 87.27% → 88.39% → 89.20% → **89.34%**。
+- **90% 冲线剩余（差 115 行）**：state 95（2PC 路径需 RemoteShardBackend——分布式 crate 夹具；F4 commit 失败臂需故障注入后端）/ select 109（sort 失败臂/去重哈希内部态）/ insert 104（B8 17 行挂账 + heal_auto_id 竞态臂）/ dispatch 115（feature 门控臂）。**可达面已基本清偿**——剩余多为需跨 crate 基础设施（分布式后端/RBAC 表级授权/故障注入存储）的集成测试面，单 crate 单测口径下 90% 的边际成本陡增，建议后续轮次以集成测试口径（llvm-cov 含 tests/ 或 engine 夹具）继续推进。

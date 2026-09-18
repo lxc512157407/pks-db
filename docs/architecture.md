@@ -133,7 +133,7 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 │       └ L0 热区: bitcask 行缓冲 (写快, 旋成列)               │
 ├─────────────────────────────────────────────────────────────┤
 │  L0  Hook System — 统一横切面                                 │
-│       — 10 个钩子挂载点，默认全 noop                          │
+│       — 13 个钩子挂载点（写路径 10 + 读路径 3），默认全 noop   │
 │       — 审计/热区/加密/监控 均横向插入，不打断主流程          │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -184,15 +184,17 @@ root `src/` 各域目录（storage/executor/crypto/…）现在是**薄转发层
 
 ### 完整数据流
 
-> **二进制管道原则**：只有入口（① 客户端请求）和出口（返回客户端）是序列化边界（JSON/DSQP/SQL ⇄ 二进制）。在入口和出口之间的所有操作——WAL、bitcask、PaxBlock、磁盘写入——全部是二进制数据。因此处理函数可以插入到管道的**任意位置**，不关心序列化边界。
+> **二进制管道原则**：只有入口（① 客户端请求）和出口（返回客户端）是序列化边界（JSON/DSQP/SQL ⇄ 二进制；可选 Arrow IPC：请求侧 `data_arrow` 字段承载 Arrow IPC base64，出口 `response_format=arrow` 响应 `data_arrow` 字段）。在入口和出口之间的所有操作——WAL、bitcask、PaxBlock、磁盘写入——全部是二进制数据。因此处理函数可以插入到管道的**任意位置**，不关心序列化边界。
 >
 > **写路径**：REQ → ACCESS → GATE → WAL →（批量快路径 / 并发攒批）→ 节点组装 → 列写/行写 → COLD → ANODE → RSP
 >
 > **读路径**：REQ → ACCESS → GATE →（热区命中 / 冷区穿透）→ RSP
 >
+> **Arrow 载荷现状（v1.6，feature `payload_formats` 默认关）**：出入口各有一条可选 Arrow 通道——请求侧 `bulk_insert` 可用 `data_arrow` 字段承载 Arrow IPC stream 的 base64（内部 CTAS 直灌已走此通道，2026-09-15 起替代 NDJSON 中转，四层往返已消除）；响应侧 Select/Aggregate 可协商 `response_format=arrow`，成功响应由 `data_arrow` 承载。协议规范见 [`dsqp.md` 载荷格式协商](dsqp.md)；未编译该 feature 时按非法值拒绝（fail-closed）。
+>
 > 下面 mermaid 图以**写路径**为主，读路径是简化版（跳过 WAL/攒批/节点组装/冷区写入）。
 
-一个写请求从客户端到落盘，经过 ①~⑤。**关键：WAL 在 ④ 就分流——批量 vs 并发**。批量（数量已知，一次 N 行）**根本不进攒批窗口**：直接组装、组装好就写（本就齐了，等窗口纯属拖时间）。并发（N 个单写撞进 1ms（默认，可配 max_batch_wait）group commit 窗口）才进 ⑤ 攒批，并在**窗口等待的空闲里异步提前拼列**（提前组装 / speculative column build）。窗口关闭（`on_batch`）时手里已有两份：行数组 + 投机拼好的列；达到列写阈值就直接用这列（命中，白捡），未达阈值就用行写同时丢掉投机列（未中，但那是死时间里做的，不亏）。**当前代码状态**：投机列拼装逻辑**未实现**（`group_commit_batch.rs` 仅做行数组攒批，无列格式异步拼装）；批量快路径（直接组装写）是当前实际行为。钩子的输出 = 节点边界：节点接到的**永远是批量**（数量多少而已），节点内不再攒、不再等窗口，直接判断行写还是列写。全链路有插桩钩子（虚框），用于调试和性能排查：
+一个写请求从客户端到落盘，经过 ①~⑤。**关键：WAL 在 ④ 就分流——批量 vs 并发**。批量（数量已知，一次 N 行）**根本不进攒批窗口**：直接组装、组装好就写（本就齐了，等窗口纯属拖时间）。并发（N 个单写撞进 1ms（默认，可配 max_batch_wait）group commit 窗口）才进 ⑤ 攒批，并在**窗口等待的空闲里异步提前拼列**（提前组装 / speculative column build）。窗口关闭（`on_batch`）时手里已有两份：行数组 + 投机拼好的列；达到列写阈值就直接用这列（命中，白捡），未达阈值就用行写同时丢掉投机列（未中，但那是死时间里做的，不亏）。**当前代码状态（2026-09-19 更新）**：投机列拼装**已实现**——形态为存储层旁路（`SpeculativeColumns`，喂-拼-取-弃）：insert/replace 单行写入时喂入 staging，攒满 chunk 由 rayon 异步预拼 PaxBlock；`rotate_hot_to_cold` 时 key 集合与热区一致才消费（跳过 V2/V3 解码+rebuild），否则丢弃回退原路径。落位存储层而非 WAL 窗口的原因：after_wal 钩子仅单节点分布式路径携带行数据（`HookCtx::from_entry` values=None），存储层入口覆盖全部部署形态。批量快路径（直接组装写）不变。钩子的输出 = 节点边界：节点接到的**永远是批量**（数量多少而已），节点内不再攒、不再等窗口，直接判断行写还是列写。全链路有插桩钩子（虚框），用于调试和性能排查：
 
 ```mermaid
 flowchart TD
@@ -202,7 +204,7 @@ flowchart TD
     WAL["④ WAL 写日志 — 原子落盘(崩溃不丢)<br/>= 权限的写记录<br/>★此处分流: 批量 or 并发<br/>★二进制域：无序列化<br/>钩子: after_wal"]
     DECB{"批量?<br/>(数量已知)"}
     FAST["批量快路径<br/>直接组装, 组装好就写<br/>★不经攒批窗口(本就齐了, 等什么)"]
-    WIN["⑤ 并发攒批窗口（默认 1ms，可配 max_batch_wait）<br/>逐条来 → 行数组<br/>★异步投机拼列（规划中未实现）<br/>钩子: before_batch / on_batch / after_batch<br/>多节点 on_batch 发 Raft flow, 单节点跳过"]
+    WIN["⑤ 并发攒批窗口（默认 1ms，可配 max_batch_wait）<br/>逐条来 → 行数组<br/>★异步投机拼列（已实现：存储层 SpeculativeColumns 旁路，rotate 消费）<br/>钩子: before_batch / on_batch / after_batch<br/>多节点 on_batch 发 Raft flow, 单节点跳过"]
     HOT["热区注册 — after_wal 钩子(和WAL同级)<br/>★写入瞬间注册, 读路径直接命中不穿透<br/>★二进制域：无序列化<br/>淘汰: TTL + 引用计数 (EWMA 热度预测)"]
     ACAP["审计取值 — after_wal 钩子(同步)<br/>★二进制域：无序列化<br/>★此刻数据未覆盖, 读Old+组New<br/>组装好的记录扔异步队列"]
 
@@ -210,14 +212,14 @@ flowchart TD
         direction TB
         BNODE["── before_node ──<br/>★二进制域：无序列化<br/>Leader+Follower都触发(观测/计时起点)"]
         DEC{"这批达到列写阈值?"}
-        COL["达到 → 列写 PAX<br/>★二进制域：无序列化<br/>(批量=直接组装 / 并发=投机拼的列, 命中白捡)"]
-        ROW["未达 → 行写旋转<br/>★二进制域：无序列化<br/>并发还要丢掉投机列(未中, 死时间里白做不亏)<br/>(行缓冲→转置成列)"]
+        COL["达到 → 列写 PAX<br/>★二进制域：无序列化<br/>(批量=直接组装 / 并发=投机命中白捡: SpeculativeColumns)"]
+        ROW["未达 → 行写旋转<br/>★二进制域：无序列化<br/>并发投机未中(死时间里白做不亏)<br/>(行缓冲→转置成列)"]
         COLD["冷区 — 可插拔, 异步写<br/>★二进制域：无序列化<br/>本地盘 / 远程机器 / 对象存储"]
-        AUDIT["审计落盘 — 冷区层异步(WORM)<br/>★二进制域：无序列化<br/>★不阻塞主路径 + SM3 哈希链防篡改<br/>只写不删（retention_days 归档为规划项，未实现）"]
+        AUDIT["审计落盘 — 冷区层异步(WORM)<br/>★二进制域：无序列化<br/>★不阻塞主路径 + SM3 哈希链防篡改<br/>★retention_days>0 启动 GC 线程（超期先归档 WORM 再删）"]
         CDC["CDC 事件捕获 — after_wal 钩子<br/>★二进制域：无序列化<br/>(CdcHook 复用 capture_old_new)"]
         OBSERVER["ObserverSystem 分发<br/>★二进制域：无序列化<br/>(watch/subscribe 消费事件)"]
         ANODE["── after_node ──<br/>★二进制域：无序列化<br/>Leader+Follower都触发(观测/计时终点)"]
-        RSP["⑧ 返回匹配数据<br/>★序列化边界：二进制 ⇄ JSON/DSQP"]
+        RSP["⑧ 返回匹配数据<br/>★序列化边界：二进制 ⇄ JSON/DSQP（可选 Arrow IPC）"]
     end
 
     REQ --> ACCESS --> GATE
@@ -323,6 +325,8 @@ flowchart LR
   - **达到列写阈值** → 投机命中，列直接用，拼装成本白捡。
   - **未达阈值** → 投机未中，用行写旋转，同时丢掉投机列。
 
+> **实现注记（2026-09-19）**：投机列拼装已落地为存储层旁路形态（`pax_backend/speculative_columns.rs`，SpeculativeColumns 喂-拼-取-弃）：拼列时机从"WAL 窗口 idle"移至"写入即喂 + rayon 异步拼"，消费时机从"窗口关闭判阈值"移至"rotate_hot_to_cold 集合校验"。语义等价（命中白捡/未中不亏），落位差异的原因见上文"当前代码状态"。
+
 为什么这是净赚：拼列的活塞进**本来就在死等的 group commit 窗口**里，不是额外开销。命中=白赚一段拼装时间；未中=窗口本就是死的，丢掉的是死时间里的产物，不拖慢主路径。经典的 speculative execution。**批量不投机**——数量一开始就知道，拼完窗口多半还没关，投机的期望收益低。
 
 **全链路插桩钩子（用于调试和性能排查）**：每个环节都 `before_x`/`after_x` 成对，默认全 noop，可随时加探针——
@@ -335,7 +339,7 @@ flowchart LR
 
 图中虚框 `before_node` / `after_node` 是节点前/后的观测点。要测"闸门到节点总延迟"就 `before_gate` + `after_node`，不用改 trait。命名一律 `before_x`/`after_x`（动词在前），禁 `x_before`/`x_after`——IDE 里输入 `before_`/`after_` 即列出全部前后置钩子。详见下节「钩子体系」。
 
-**统一 Hook trait 已落地（旧 trait 已全删）**：`crates/pks-hooks/src/lib.rs`（root `src/hooks/mod.rs` 转发）定义统一 `PksHook` trait（10 挂载点：`on_access`(②) + before_gate/after_gate/before_wal/after_wal/before_batch/on_batch/after_batch/before_node/after_node，默认全 noop）+ `HookCtx`/`AccessCtx` + `HookRegistry`。`crates/pks-engine/src/hooks/adapters/`（按插件分文件）把横切能力直接实现为 `PksHook`（首批 9 插件：Authz/Freshness/AuditLeader/AuditNode/RaftFlow + AccessLogHook(on_access 访问记录)、HotRegionHook(after_wal 热区注册)、AuditValueHook(after_wal 审计取值)、CdcHook(after_wal CDC 事件捕获)；后续增补 Jwt/Rls/OwnershipGate/IntentDefense/AlertWebhook 与查询侧 QueryAudit/Masking/ColumnSecurity，全量清册 `grep -rn "impl PksHook for" crates/pks-engine/src/hooks/adapters/`），逻辑内联不再委托旧 impl。`HookRegistry` 存入 `PksDb.hook_registry`（入口层共享），HTTP/mcp 层和分布式层共同触发。详见 [`docs/deep-dive/hook-system-design.md`]。旧 4 trait（`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook` + `HookManager`）已删；仅留 `WriteLogger`（审计 logger trait，被审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装）。
+**统一 Hook trait 已落地（旧 trait 已全删）**：`crates/pks-hooks/src/lib.rs`（root `src/hooks/mod.rs` 转发）定义统一 `PksHook` trait（13 挂载点（写 10+读 3）：`on_access`(②) + before_gate/after_gate/before_wal/after_wal/before_batch/on_batch/after_batch/before_node/after_node + 读路径 on_query/before_scan/on_result（plan40 P0），默认全 noop）+ `HookCtx`/`AccessCtx` + `HookRegistry`。`crates/pks-engine/src/hooks/adapters/`（按插件分文件）把横切能力直接实现为 `PksHook`（现有 16 个适配器：Authz/Freshness/IntentDefense/AuditLeader/AuditNode/AuditValueHook/RaftFlow + AccessLogHook(on_access 访问记录)、HotRegionHook(after_wal 热区注册)、CdcHook(after_wal CDC 事件捕获)、JwtAuthHook、RlsHook、OwnershipGateHook、AlertWebhookHook、QueryAuditHook/MaskingHook/ColumnSecurityHook(读路径 on_query/on_result)；全量清册 `grep -rn "impl PksHook for" crates/pks-engine/src/hooks/adapters/`），逻辑内联不再委托旧 impl。`HookRegistry` 存入 `PksDb.hook_registry`（入口层共享），HTTP/mcp 层和分布式层共同触发。详见 [`docs/deep-dive/hook-system-design.md`]。旧 4 trait（`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook` + `HookManager`）已删；仅留 `WriteLogger`（审计 logger trait，被审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装）。
 
 **挂载点接入状态（9/10 已接入主路径）**：on_access（sm9_auth_middleware 5处）/ before_gate·after_gate（remote_backend 闸门短路+单/多节点后置）/ before_wal·after_wal（shared_wal WAL写前后 + remote_backend 单节点）/ before_batch·after_batch（shared_wal 攒批前后）/ before_node·after_node（state_machine apply 前后）。**唯一例外 `on_batch`（Raft flow）仍走 `WalReplicationHook::on_batch_flushed`**——这是有意的：Raft 复制是关键路径，不冒风险接管，`RaftFlowHook` 适配器预留给后续全量迁移。
 
@@ -388,7 +392,7 @@ flowchart LR
 - **WORM（Write Once Read Many）**：只写不删，运行时无 DELETE/TRUNCATE 命令（连 super_admin 都不能删）
 - **防篡改**：SM3 哈希链（每条含前一条 hash），断裂即告警
 - **记值变更**：Old Value + New Value + 影响行数 + 实际条件 + 操作人
-- **生命周期**：不靠运行时 DELETE，属未来规划项（`pks.toml` 拟引入 `audit.retention_days` 配置 + 后台归档/轮转；当前 `AuditConfig` 无此字段，审计表持续追加）
+- **生命周期**：`pks.toml` 配置 `audit.retention_days>0` 启动后台 GC 线程（超期记录先归档到 WORM 文件保留完整 SM3 链，再 FIFO 驱逐）；`AuditConfig.retention_days` 字段存在（默认 0 禁用）；`start_retention_gc`（audit_log.rs:730）实现完整
 
 > 这是 Plan 23 S23.5 的范围（数据审计层），与当前 SM9 认证接线是独立的规划项。
 
@@ -799,13 +803,13 @@ pub trait WriteLogger: Send + Sync {
 | 组件 / 能力 | 架构目标 | 当前代码状态 | 代码锚点 | 缺口类型 |
 |:---|:---|:---|:---|:---|
 | **访问记录（②）** | 认证之前记录所有到达请求（含认证失败/权限拒绝），凡到即记 | **已实现（钩子化）**。`on_access` 挂载点（PksHook，认证之前触发）+ `AccessLogHook`（钩子实现，调 `record_access`）。SM9 路径 `dispatch_sm9` 在各阶段经 `hook_registry.run_on_access` 触发（attempt→auth_failed/rate_limited/success）；API Key 路径直接调（行为等价） | `crates/pks-hooks/src/lib.rs`（on_access）/ `crates/pks-engine/src/hooks/adapters/access_log.rs`（AccessLogHook）/ `crates/pks-mcp/src/sm9_auth_middleware.rs:214` | 已落地 |
-| **投机列拼装** | 并发攒批窗口空闲时异步拼列，窗口关闭时手里已有行数组 + 列两份，达阈值直接用列 | **未实现**。当前 `GroupCommitWal` 仅攒行数组，无异步拼列逻辑 | `crates/pks-storage/src/wal/group_commit_batch.rs` | 未实现 |
+| **投机列拼装** | 并发写入路径旁路异步拼列，rotate 时命中即跳过 V2/V3 解码+rebuild | **已实现（存储层旁路形态）**。`SpeculativeColumns`（喂-拼-取-弃）：insert/replace 写入时喂入 staging，攒满 256 行 rayon 异步预拼 PaxBlock（复用 build_block_generic）；rotate_hot_to_cold 时 key 集合与热区一致才消费（跳过解码 rebuild），不一致/DDL 漂移/update/delete 失效则丢弃回退原路径。与 HotRegionManager 同构的旁路加速结构（喂入点并排），正确性零依赖（集合校验兜底）。注：实现形态与最初专利构想（WAL 窗口内拼列）不同——侦察发现 after_wal 钩子仅 1/3 路径有行数据（from_entry values=None），故落位存储层写入入口（全形态覆盖）+ rotate 消费点 | `crates/pks-storage/src/pax_backend/speculative_columns.rs`（核心）/ `backend_impl.rs`（喂入+失效）/ `backend_helpers.rs`（rotate 消费） | 已落地 |
 | **批量快路径** | 批量（数量已知）直接组装写，不经攒批窗口 | **已实现**。当前批量直接走组装写路径 | `crates/pks-storage/src/wal/group_commit_batch.rs` | — |
 | **审计 Old/New Value 同步取值** | `after_wal` 钩子同步读旧值 + 组装新值，时机正确（数据未覆盖） | **已实现**。`AuditEntry` 有 `old_value`/`new_value` 字段（audit_log.rs:82/85），executor 捕获；`AuditValueHook`（PksHook）在 `after_wal` 叠加触发 | `crates/pks-executor/src/audit/audit_log.rs:82` / `crates/pks-engine/src/hooks/adapters/audit.rs`（AuditValueHook） | 已落地 |
 | **审计 SM3 哈希链** | 每条审计记录含前一条 hash，断裂告警，WORM | **已实现**。`AuditEntry.prev_hash` + `flush_batch` 链式 SM3 + `attach_storage` 恢复 last_hash 续链 + `verify_audit_chain()` 校验 | `crates/pks-executor/src/audit/audit_log.rs` / `crates/pks-crypto/src/crypto/sm3` | 已落地 |
 | **RLS 行过滤** | 按 principal.tenant_id 注入 WHERE 条件，限制用户只能读写本租户的行 | **已实现**。`auth/rls.rs`（`RlsConfig` + `apply_rls_filters`）在 executor `extract_table_filters` 自动注入；select/update/delete 三路覆盖；越权（传别人 tenant_id）拒绝。注意：`FieldSecurity`（select.rs:230）是**列脱敏**非行过滤，两者互补 | `crates/pks-auth/src/rls.rs` / `crates/pks-executor/src/utils.rs:52` | 已落地 |
 | **列级权限** | 等保/GDPR 场景下控制用户可见列 | **已实现**。`ColumnSecurityPolicy` 注册 `(table,column)→allowed_roles`；`ColumnSecurity::filter_response` 在 SELECT 响应构建时按当前 Principal 角色移除不可见列；`DsqpExecutor::with_column_security` 注入；super_admin 始终可见 | `crates/pks-auth/src/column_security.rs` / `crates/pks-executor/src/select.rs:263` / `crates/pks-executor/src/state.rs:218` | 已落地 |
-| **统一 Hook trait** | 全链路 `before_x`/`after_x` 钩子，默认 noop，横切面插入 | **已落地（旧 trait 已全删，统一为 PksHook）**。`crates/pks-hooks/src/lib.rs` 定义 `PksHook` trait（**10 挂载点**默认全 noop：`on_access`+`before_gate/after_gate/before_wal/after_wal/before_batch/on_batch/after_batch/before_node/after_node`）+ `HookCtx`/`AccessCtx` + `HookRegistry`；`crates/pks-engine/src/hooks/adapters/`（按插件分文件）有 **9 个首批插件实现**（Authz/Freshness/AuditLeader/AuditNode/RaftFlow + AccessLogHook/HotRegionHook/AuditValueHook/CdcHook，均直接 `impl PksHook` 不再委托旧 impl；后续增补至 17 个，全量清册 `grep -rn "impl PksHook for" crates/pks-engine/src/hooks/adapters/`）。挂载点 9/10 接入主路径（`on_batch` 有意走旧 Raft flow）；`builder.enable_unified_hooks()` 注入。旧 4 trait（`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook` + `HookManager`）已删，逻辑内联进适配器；仅留 `WriteLogger`（审计 logger trait，被审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装） | `crates/pks-hooks/src/lib.rs` / `crates/pks-engine/src/hooks/adapters/` | 已落地 |
+| **统一 Hook trait** | 全链路 `before_x`/`after_x` 钩子，默认 noop，横切面插入 | **已落地（旧 trait 已全删，统一为 PksHook）**。`crates/pks-hooks/src/lib.rs` 定义 `PksHook` trait（**13 挂载点**（写 10+读 3）默认全 noop：`on_access`+`before_gate/after_gate/before_wal/after_wal/before_batch/on_batch/after_batch/before_node/after_node + on_query/before_scan/on_result`）+ `HookCtx`/`AccessCtx` + `HookRegistry`；`crates/pks-engine/src/hooks/adapters/`（按插件分文件）有 **16 个适配器**（Authz/Freshness/IntentDefense/AuditLeader/AuditNode/RaftFlow + AccessLogHook/HotRegionHook/AuditValueHook/CdcHook/JwtAuthHook/RlsHook/OwnershipGateHook/AlertWebhookHook/QueryAuditHook/MaskingHook/ColumnSecurityHook，均直接 `impl PksHook` 不再委托旧 impl；全量清册 `grep -rn "impl PksHook for" crates/pks-engine/src/hooks/adapters/`）。挂载点 12/13 接入主路径（写路径 9/10：`on_batch` 有意走旧 Raft flow；读路径 3/3 全接：select.rs run_on_query/run_before_scan/run_on_result）；`builder.enable_unified_hooks()` 注入。旧 4 trait（`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook` + `HookManager`）已删，逻辑内联进适配器；仅留 `WriteLogger`（审计 logger trait，被审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装） | `crates/pks-hooks/src/lib.rs` / `crates/pks-engine/src/hooks/adapters/` | 已落地 |
 | **热区注册位置** | `after_wal` 钩子（和 WAL 同级），写入瞬间注册，读路径直接命中 | **已提至 after_wal**。`HotRegionHook`（PksHook）在 `after_wal` 叠加触发注册；PaxBackend 深处的 `register` 调用保留（幂等）。`hot_region` 字段改为 `Arc<HotRegionManager>` 供钩子共享 | `crates/pks-engine/src/hooks/adapters/hot_region.rs`（HotRegionHook）/ `crates/pks-storage/src/pax_backend/mod.rs:183` | 已落地 |
 | **filter_optimizer/** | 四级瀑布框架，决定扫哪些 Block，减少 IO | **已接线**。`scan_filtered_optimized`（`select.rs:207`）在非 fast_path 且有 filters 时自动触发裁剪 | `crates/pks-executor/src/select.rs:704`（FilterOptimizer::new 实例化）/ `crates/pks-executor/src/select.rs:913`（测试端到端裁剪），含完整单测 | 已落地 |
 | **pipeline_core/** | 装饰器栈统一管理 IO 加密 + 异步批处理 | **不接线（降级为原语库）**。`BitcaskBackend.pipeline` 字段（恒 None）+ `init_pipeline` + 启动探针 + `BitcaskEngineCore` + `SecureRecordEncryptor` 适配器已删除；生产加密/压缩/WAL 由 `seal_value_bytes` + 入口 `GroupCommitWal` 担纲 | `pipeline_core/{crypto,compress,wal}.rs` 保留原语 | 不接线（架构已标准化为单 WAL 入口） |
@@ -822,7 +826,7 @@ pub trait WriteLogger: Send + Sync {
 
 **按 AUDIT-SOP 定级**：
 - ✅ **合规红线（已全部闭合）**：访问记录（已实现 `record_access`）、审计 Old/New Value（已实现 `AuditValueHook` + dispatch_post 双线互补）、审计 SM3 链（已实现 `prev_hash` + `flush_batch` 链式 + `verify_audit_chain`）
-- 🟠 **应该修**：投机列拼装（**规划中未实现**，需先有负载证据）
+- ✅ **投机列拼装已落地（2026-09-19，存储层旁路形态）**：`SpeculativeColumns` 喂-拼-取-弃，rotate 命中跳过 V2/V3 解码+rebuild（见上表）
 - ✅ **过滤+投影组合扫描已落地**：`scan_filtered_projected` 将投影下推到过滤路径，WHERE 过滤命中的行只组装投影列（`pax_scan_filter.rs` ProjectionSpec）
 - ✅ **列级权限已落地**：`ColumnSecurity` 独立策略注册表，SELECT 响应按角色移除不可见列（`auth/column_security.rs`）
 - ✅ **监控可观测性增强**：trace_id 传播 + 慢查询检测（`monitoring/metrics.rs` record_query_detailed + `logger.rs` log_query_with_trace）

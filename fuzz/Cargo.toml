@@ -15,6 +15,8 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 serde_json = "1"
 tempfile = "3"
+# plan41.1 §3.2 P2：pgwire_frame_fuzz 的 Bind 参数切片用（与 pks-pgwire 同版本）
+bytes = "1"
 pks-common = { path = "../crates/pks-common" }
 pks-protocol = { path = "../crates/pks-protocol" }
 pks-storage = { path = "../crates/pks-storage" }
@@ -29,6 +31,13 @@ pks-fulltext = { path = "../crates/pks-fulltext" }
 pks-spatial = { path = "../crates/pks-spatial" }
 pks-graph = { path = "../crates/pks-graph" }
 pks-approx = { path = "../crates/pks-approx" }
+# plan41.1 §5 P1：mapping_plan_fuzz 的映射引擎纯函数面（FieldMapping serde / build_target_schema / stable_str_key）
+pks-datafusion = { path = "../crates/pks-datafusion" }
+# plan41.1 §3.2 P2：pgwire 协议帧 fuzz（pg-wire feature 门后是 handlers 纯函数面）
+pks-pgwire = { path = "../crates/pks-pgwire", features = ["pg-wire"] }
+# plan41.1 §5 P0 pks-executor 表达式求值面 fuzz（2026-09-18）：
+# parse_compound_conditions × 任意行求值不 panic + 求值器代数不变式（Not/Nor/AllOf/Like 互补）
+pks-executor = { path = "../crates/pks-executor" }
 
 [[bin]]
 name = "dsqp_json_fuzz"
@@ -232,5 +241,45 @@ doc = false
 [[bin]]
 name = "copy_rewrite_fuzz"
 path = "fuzz_targets/copy_rewrite_fuzz.rs"
+test = false
+doc = false
+
+# plan41.1 §3.2 P2：pgwire 协议帧 fuzz——Bind 参数代入路径的纯函数面
+# （count_placeholders 溢出防御 / substitute_placeholders 文本+二进制 / decode_binary_literal 边界）
+[[bin]]
+name = "pgwire_frame_fuzz"
+path = "fuzz_targets/pgwire_frame_fuzz.rs"
+test = false
+doc = false
+
+# plan41.1 §5 P1 pks-common fuzz 扩容（2026-09-18）：DSQP 更新算子解析/应用
+# （八算子守卫：类型保持/越界降级/负值拒绝/除零拒绝）+ 快照键解析
+[[bin]]
+name = "update_op_fuzz"
+path = "fuzz_targets/update_op_fuzz.rs"
+test = false
+doc = false
+
+# plan41.1 §5 P1 pks-common fuzz 扩容（2026-09-18）：批量二进制解码
+# （SIMD 向量 lane + 尾部标量双路径不 panic + len/8 产出契约 + 确定性）
+[[bin]]
+name = "batch_decode_fuzz"
+path = "fuzz_targets/batch_decode_fuzz.rs"
+test = false
+doc = false
+
+# plan41.1 §5 P1 pks-datafusion mapping/plan fuzz（2026-09-18）：
+# 映射模板 JSON（Vec<FieldMapping> serde）→ 目标 Schema 构建 → 风险消费 + stable_str_key
+[[bin]]
+name = "mapping_plan_fuzz"
+path = "fuzz_targets/mapping_plan_fuzz.rs"
+test = false
+doc = false
+
+# plan41.1 §5 P0 pks-executor 表达式求值面 fuzz（2026-09-18）：
+# parse_compound_conditions × 任意行求值不 panic + 代数不变式（Not/Nor/AllOf/Like 互补）
+[[bin]]
+name = "compound_eval_fuzz"
+path = "fuzz_targets/compound_eval_fuzz.rs"
 test = false
 doc = false

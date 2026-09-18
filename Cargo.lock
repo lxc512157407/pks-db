@@ -6087,6 +6087,7 @@ dependencies = [
 name = "pks-db-fuzz"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "libfuzzer-sys",
  "pks-approx",
  "pks-auth",
@@ -6094,9 +6095,12 @@ dependencies = [
  "pks-common",
  "pks-config",
  "pks-crypto",
+ "pks-datafusion",
  "pks-distributed",
+ "pks-executor",
  "pks-fulltext",
  "pks-graph",
+ "pks-pgwire",
  "pks-protocol",
  "pks-spatial",
  "pks-sql-compat",

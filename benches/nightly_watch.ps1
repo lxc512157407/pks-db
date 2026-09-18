@@ -120,6 +120,35 @@ if (-not $gitRev) { $gitRev = 'unknown' }
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 $reportBin = Join-Path $targetDir 'debug/testhub-report.exe'
 $testhubKeyFile = 'F:/datachain/testhub-data/api_key.txt'
+
+# FIX 2026-09-18: 断点续跑——夜巡被杀重启（如 RestartOnFailure）后跳过本轮已完成任务，
+# 不再从头白跑 module_tests 两小时。状态=已完成任务标签集合（113 标签全局唯一已验证；
+# 不用线性 group/task 索引——组门跳过的组未跑任何任务，线性索引会把它误标成已完成）。
+# 语义边界：状态只在进程启动时消费一次（首轮），同进程后续轮次照常全量重跑（watch 语义不变）；
+# 本轮全部跑完后状态文件停在"全完成"，重启后全跳过→立即进入下一轮全量，行为等价。
+$stateFile = Join-Path $PSScriptRoot 'reports\nightly_state.json'
+function Load-State {
+    if (Test-Path $stateFile) {
+        try {
+            $s = Get-Content $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $done = @($s.completed)
+            Write-Host "[resume] state: $($done.Count) tasks completed this round (last: $($s.timestamp))"
+            return $done
+        } catch {
+            Write-Host "[resume] state file corrupt, starting fresh"
+        }
+    }
+    return @()
+}
+function Save-State {
+    param($completed)
+    @{ completed = $completed; timestamp = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss') } |
+        ConvertTo-Json | Out-File -FilePath $stateFile -Encoding utf8
+}
+# 启动时消费一次；首轮结束后置空，后续轮次全量（watch 语义）。
+# FIX 2026-09-18b: @(Load-State) 强制数组收集——PS 函数 return 数组经管道逐元素解包，
+# 空数组→$null、单元素→标量，随后 += 沦为字符串拼接（实锤：state 文件出现 "pks-authpks-engine"）。
+$script:resumeCompleted = @(Load-State)
 function Invoke-Report {
     # P3: $code=Run-Guarded 返回值——'SKIPPED' 不上报（防陈旧产物冒名）；
     # 非零=任务失败，落表 failures 台账（kind=exec）；0=正常产物上报；
@@ -216,6 +245,17 @@ function Invoke-GroupSetup {
             # 覆盖（CARGO_PROFILE_RELEASE_LTO=false），已实测 v3_scan_fuzz 15.8万 runs ✓
             $env:CARGO_PROFILE_RELEASE_LTO = "false"
             $env:CARGO_PROFILE_RELEASE_STRIP = "none"
+            # FIX 2026-09-18: 补第三件 CODEGEN_UNITS=16（根 profile 为 1）——三件套完整等效
+            # cargo 默认 release（=挂靠前独立包语义）。手动会话同配方实测：approx_cache_fuzz
+            # 全量重编 20m52s EXIT=0 零 COMDAT/LNK 错；pgwire_frame_fuzz 冒烟 11 万 runs 零崩溃。
+            # 注：真实 env 参与 cargo 自身 profile 解析（优先级高于根 [profile.release]），
+            # fuzz/.cargo/config.toml [env] 表只注入子进程、对 profile 解析无效——手动复跑
+            # 务必带真实 env，勿只依赖 [env] 表。
+            $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16"
+            # FIX 2026-09-18b: ASan DLL 查找兜底——fuzz exe 实际落在 build/<hash>/out/ 深处，
+            # 上方复制到 release/ 根对加载期 DLL 解析不可达（实测 STATUS_DLL_NOT_FOUND）；
+            # VS Hostx64/x64 追加（非前置，防遮蔽后续任务工具解析）进 PATH 最稳。
+            $env:PATH = "$env:PATH;C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64"
         }
         default { Write-Host "[$($group.name)] unknown setup: $($group.setup) (ignored)" }
     }
@@ -225,16 +265,46 @@ while ((Get-Date) -lt $deadline) {
     Write-Host ""
     Write-Host "===== loop start: $(Get-Date -Format HH:mm:ss)"
 
+    # FIX 2026-09-18c: roundFinished 反向标志——默认 true（本轮完整跑完），
+    # 任何打断（deadline 组间 break / Run-Guarded 返回 SKIPPED）置 false。
+    # true=自然跑完→清空状态，同进程下一轮全量（watch 语义）；
+    # false=被打断→保留状态，次日触发 Load-State 断点续跑（SKIPPED 任务未记 completed，次日重试）。
+    # 组门跳过（Test-GroupBlocked）不算打断：该组无标签入 state，下一轮过门重试即可。
+    $script:roundFinished = $true
     foreach ($group in $manifest.groups) {
-        if ((Get-Date) -ge $deadline) { break }
+        if ((Get-Date) -ge $deadline) { $script:roundFinished = $false; break }
         if (Test-GroupBlocked $group) { continue }
         Invoke-GroupSetup $group
         foreach ($task in $group.tasks) {
+            # FIX 2026-09-18: 断点续跑——若任务标签在 resumeCompleted 集合中则跳过
+            if ($script:resumeCompleted -and $script:resumeCompleted -contains $task.label) {
+                Write-Host "[$($task.label)] skip (completed in previous run)"
+                continue
+            }
             $code = Run-Guarded $task.label $task.command
+            # 任务真正执行过（非 SKIPPED）才记 completed——单任务被内存门/deadline
+            # 跳过的没跑成，重启后必须重试，不能冒名已完成
+            if ($code -eq 'SKIPPED') { $script:roundFinished = $false }
+            if ($code -ne 'SKIPPED' -and $script:resumeCompleted -notcontains $task.label) {
+                $script:resumeCompleted += $task.label
+                Save-State $script:resumeCompleted
+            }
             if ($task.report) { Invoke-Report $task.report $task.label $code }
         }
         if ($group.report_after) { Invoke-Report $group.report_after $group.name }
     }
+
+    # FIX 2026-09-18c: 只有本轮自然跑完（所有组走完且未到 deadline）才清空状态让下一轮全量；
+    # deadline 到点被打断的轮次保留状态——进程退出不清空，次日触发 Load-State 续跑断点。
+    # 判据：foreach 正常结束未被 break（用标志位区分，break 跳出时不设标志）
+    if ($script:roundFinished) {
+        $script:resumeCompleted = @()
+        Save-State $script:resumeCompleted
+        Write-Host "[round] state cleared, next loop will run all tasks"
+    } else {
+        Write-Host "[round] interrupted by deadline, state kept for next-run resume"
+    }
+    $script:roundFinished = $false
 
     if ((Get-Date) -lt $deadline) {
         Write-Host "===== loop end, rest 5min: $(Get-Date -Format HH:mm:ss)"
