@@ -205,9 +205,15 @@ fn apply_config_chain_all_three_setters_applied() {
 
 // ====================================================================
 // Invariants (proptest)
+//
+// 每 case 都 PksDb::open_memory()（engine 全套 hook/plugin/UserRegistry
+// 初始化）——默认 256 case × 全套启动在 llvm-cov 插桩下单 proptest 实测
+// 1109s（update_export_gc_threshold_roundtrip，§11.86）。roundtrip 语义
+// 纯配置读写，32 case 足以锁住不变量；降 case 后预期 ~140s。
 // ====================================================================
 
 proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(32))]
     /// Any legal region_size_mb in [1,1024] round-trips update_config -> export_config.
     #[test]
     fn update_export_region_size_roundtrip(region in 1u64..1024) {
