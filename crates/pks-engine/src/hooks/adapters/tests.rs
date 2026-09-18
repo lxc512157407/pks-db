@@ -407,17 +407,18 @@ fn ownership_hook(resolver: Arc<TriStateResolver>) -> OwnershipGateHook {
 /// RLS 模式复位 guard（全局态测试隔离：离开作用域恢复 off）。
 /// 同时持有全局互斥锁——RLS_MODE 是进程级全局，并行测试下（--test-threads>1）
 /// 须序列化所有触模式的测试，否则跨线程模式竞态（间歇性 FAILED）。
-struct RlsModeGuard(parking_lot::MutexGuard<'static, ()>);
+pub(crate) struct RlsModeGuard(parking_lot::MutexGuard<'static, ()>);
 impl Drop for RlsModeGuard {
     fn drop(&mut self) {
         set_rls_mode(RlsMode::Off);
     }
 }
 
-/// 进程级序列化锁（惰性初始化）。
-static RLS_TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+/// 进程级序列化锁（惰性初始化）。rls.rs 内联覆盖测试同享此锁，
+/// 与本文件触模式测试互斥（两处测试并行时防 RLS_MODE 竞态）。
+pub(crate) static RLS_TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-fn owner_mode() -> RlsModeGuard {
+pub(crate) fn owner_mode() -> RlsModeGuard {
     let guard = RLS_TEST_LOCK.lock();
     set_rls_mode(RlsMode::Owner);
     RlsModeGuard(guard)

@@ -2565,3 +2565,32 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 **§11.87 perf 债与 ci 校准收尾（2026-09-18）**
 - **config roundtrip proptest 256→32 case**（engine_config_tests.rs 块级 `Config::with_cases(32)`）：每 case PksDb::open_memory() 全套初始化，llvm-cov 插桩下单 proptest 1109s 阻断覆盖率采集。32 case 对纯配置 roundtrip 不变量锁足够。实测 3 测试 96 case 862s——剩余瓶颈 open_memory 单次 ~9s（debug+插桩），**open_memory 深层 perf 挂账**（hook/plugin/UserRegistry 全启动链路 profiling）。
 - **ci.yml 60 底线注释按实测校准**：19/23 可测 crate 达标（§11.84 终三）+ 聚合预估 65-75% 写入注释；60 底线数值维持（有逐 crate 实测背书）。首跑低于 60 的校准条款保留。
+
+### §11.79 补记七：批次M（saga 快照补偿 + aggregate JOIN 聚合 + dispatch 闸门主路径）+ r7 终测 88.39%（2026-09-19 凌晨档）
+
+- **批次M +18 测全绿**：
+  - **saga_comp_cov_tests 5**：reverse_operation 矩阵（含默认 delete 宁删勿留）/ update 快照捕获→失败→补偿恢复原值（捕获 SELECT → reverse update 逐行恢复）/ 全成功无补偿 / **解析失败统一路径**（失败步骤→补偿→mark_complete，后续 saga 不被僵尸 journal 防护拒绝——回归锚）/ 用户补偿消费。**语义钉死**：insert 无快照 → 补偿需用户 compensations 提供，未提供则行保留（撤销责任在补偿定义方）。
+  - **aggregate_join_cov_tests 5**：count(*) 快速路径 / GROUP BY + SUM + HAVING / **JOIN 聚合路由**（users←orders 按 name 分组 count，carol inner join 无行）/ 缺 spec 拒 / Sum+Min+Max。**聚合值统一 f64**（Sum/Min/Max 浮点，Count 整型）。
+  - **dispatch_m_cov_tests 8**：毁灭 delete pending 挑战（token + impact）/ **pending × 幂等缓存规则 1**（同键重试同 token 不换发，换 why 也被缓存吞）/ Backup ∈ 无条件危险集缺 why 拒 / DropTable 空 filters 毁灭性闸门前置拒 / VectorCompact 两步挑战-响应抵达 B80 兜底臂 / 非法协议版本拒 / Metrics 免表路由。
+- **r7 终测**：**88.39%**（15437/17465，插桩下 869 测零失败）。saga 93.1%、dispatch 86.0%、aggregate 87.7% 达标。阶梯：29.25% → 83.09% → 84.97% → 85.42% → 86.60% → 87.27% → **88.39%**。
+- **90% 尾段（差 281 行）**：state 170（并发深臂）/ select 159（流式游标）/ insert 114 / saga 32 / dispatch 115→已消化大半。剩余为 state.rs 的 workspace/锁深臂与 select 流式臂，1-2 个批次可达 90%。
+
+### §11.88 engine 洼地补测开攻①：rls.rs 深面 9 测 + distributed 口径坑实证（2026-09-19 凌晨档）
+
+- **主攻次序说明**：§11.86 三主攻（builder/engine_config/rls）中 builder.rs/engine_config.rs/lib.rs 正值同事 sha 验伪注释 WIP（`47c1fd78〔sha 验伪〕`标记，脏文件纪律不碰），本轮先攻唯一干净的 **rls.rs（733 行）**。
+- **★ 口径坑实锤（重要，影响一切 engine hooks/adapters 覆盖率数字）**：`hooks/mod.rs:13` `#[cfg(feature = "distributed")] pub mod adapters;`——**hooks/adapters 整模块（rls.rs/tests.rs 全部 16 hook 适配器 + 51 测试）只在 distributed feature 下编译**。默认口径 324 测试与 35.90% 覆盖率分母**均不含 rls.rs**（--list 实证：默认产物 grep rls 零命中）。RLS 安全关键路径的测试与覆盖必须在 `--features distributed` 口径下看；CI 的 `cargo llvm-cov --workspace --lib`（无 feature）同样采不到 adapters 面。§11.86 "rls.rs 733 行黑洞"实为源码行数口径混排，非默认 cov 分母成分。
+- **补测 9 个（rls.rs 内联 coverage_tests，19 测全绿）**：
+  - `rls_batch_predicate_denies_foreign_row_with_position`——批量谓词拒 + "第 2/2 行"行号定位。**考古**：既有 `rls_batch_any_foreign_row_denies_batch` 无 task-local principal，实际走的是"批量未认证拒"分支（109-113），谓词批量拒路径（123-139）此前零驱动——测试名与实际路径不符首例。
+  - `rls_batch_resolver_unavailable_fails_open`——lookup_many→None 整批 fail-open（119-121 产品语义钉死：fail-open 仅限 owner 解析不可用）。
+  - `rls_batch_heterogeneous_op_type_rejected`——同表不同 op 异构拒（86 分支，既有异构测试只盖 table 维度）。
+  - `rls_batch_unauthenticated_denied_before_owner_io`——批量未认证拒在 owner 批量 IO **之前**（lookup_many 零调用计数断言）。
+  - `ownership_gate_batch_empty_heterogeneous_orphan_position`——归属闸门批量三臂：空批 Continue / 异构裸 DENY_OR_MISSING / 批量孤儿行拒 + "存量行无归属" + 行号定位（319-330 既有测试仅单条驱动）。
+  - `rls_policy_debug_clone_tri_state`——手写 Debug 三态标签（谓词态不泄露内部结构）+ Clone 谓词 Arc 共享。
+  - `default_lookup_row_delegates_lookup`——trait 默认 lookup_row 两分支（Some→Owner/None→Missing），NoopRowOwnerResolver 走默认实现。
+  - `compiled_policy_cache_key_isolation_and_concurrent_compile_once`——键隔离（三键各编各的策略）+ 8 线程 × 50 次同键并发 get 编译恰一次（double-check 分支正确性压测）。
+  - `storage_resolver_lookup_row_three_states_via_backend`——OwnerBackend（MinimalBackend 必实现集式 mock，约 120 行垫片）驱动 storage.get 真路径：命中→Some(Owner)/未命中→None/Err→None；连带 lookup/lookup_many 委托。
+- **考古修正 2 条**：①`StorageRowOwnerResolver::lookup_row` 的 `.ok().flatten()` 语义——未命中与存储 Err **均收敛 None**（非 `Some(Missing)`）；judge 的 `None | Missing` 同属放行等价类，模块头注释"按 Missing 收敛"是语义等价而非字面返回值，测试锁定字面行为。②内联夹具 `entry_for` 表名恒 "t"，schema_probe 闭包必须与之对齐，否则 has_col=false → Skip 假阴性（首版 probe 写 "orders" 假阴性实锤）。
+- **tests.rs 共享锁提升**：`RLS_TEST_LOCK`/`owner_mode`/`RlsModeGuard` 提升 `pub(crate)`——rls.rs 内联 mod 与 tests.rs 触模式测试同进程并行时共用同一把序列化锁（跨模块不共享锁 = RLS_MODE 竞态复发，tests.rs 现有注释同款教训）。
+- **验证**：`cargo test -p pks-engine --lib --features distributed -- hooks::adapters --test-threads=2` **51/51 全绿零回归**（tests.rs 32 + rls 内联 19）；默认口径 `cargo check --lib` 绿。覆盖率数字提升待下次 distributed 口径例行 llvm-cov 采集确认（本轮插桩采集因夜巡占用让路）。
+- **过程坑**：默认 target 目录 pks_engine exe 与另一会话 `update_export` 慢测试（862s/轮）撞锁 LNK1104 两连（Windows 运行中 exe 锁死链接器），独立 `CARGO_TARGET_DIR` 绕行后回归默认目录。
+- **后续**：builder.rs/engine_config.rs 补测待同事 sha 验伪 WIP 落地后接续（同 distributed 口径）。
