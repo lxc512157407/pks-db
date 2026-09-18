@@ -2753,3 +2753,21 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **B8 归属冲突臂挂账**：insert 撞键时跨组 owner 冲突 → DENY_OR_MISSING 臂需非超管 insert 主体——RBAC 表级授权夹具（RoleRegistry::default 的 Cluster 级授权在表路由被拒，需表级 grant）超出本轮单测范围，挂账 RBAC 夹具轮次补测。B8 臂（insert.rs 326-343 约 17 行）暂不计入可达面。
 - **r9 终测**：**89.34%**（15604/17465，插桩下 871 测零失败）。select 89.6%（批次O on_result 双路径清偿）。阶梯：29.25% → 83.09% → 84.97% → 85.42% → 86.60% → 87.27% → 88.39% → 89.20% → **89.34%**。
 - **90% 冲线剩余（差 115 行）**：state 95（2PC 路径需 RemoteShardBackend——分布式 crate 夹具；F4 commit 失败臂需故障注入后端）/ select 109（sort 失败臂/去重哈希内部态）/ insert 104（B8 17 行挂账 + heal_auto_id 竞态臂）/ dispatch 115（feature 门控臂）。**可达面已基本清偿**——剩余多为需跨 crate 基础设施（分布式后端/RBAC 表级授权/故障注入存储）的集成测试面，单 crate 单测口径下 90% 的边际成本陡增，建议后续轮次以集成测试口径（llvm-cov 含 tests/ 或 engine 夹具）继续推进。
+
+### §11.79 补记十：B8 归属冲突臂冲线（2026-09-19 晨档）
+
+- **B8 跨组归属冲突 DENY_OR_MISSING 臂清偿**（insert_b8_ttl_cov_tests 恢复并全绿）：此前误判"需 RBAC 表级授权夹具"——实锤是**断言形态错误**：B8 臂走 `Err(PermissionDenied(DENY_OR_MISSING))` 而非 `Ok(error response)`；夹具要点 = 非超管主体（Principal 结构体字面量，roles=["read_write"]，Cluster 级 Insert 即覆盖表）+ `set_rls_mode(RlsMode::Owner)`（进程级全局态，测试尾部还原 Off）。读回 denied 文案断言"无权限"，不泄露存在性。
+- **r9 口径更新**：B8 臂（insert.rs 326-343 约 17 行）清偿后 insert.rs 预计 85.1%→~87.6%，全 crate 预计 ~89.4%+。90% 冲线剩余 ≤100 行（select sort 失败臂/state 2PC 需分布式后端）。
+
+### §11.94 Plan52：ALTER TABLE 执行能力落地——RENAME TABLE/RENAME COLUMN/ADD COLUMN 三操作全链路（2026-09-19 晨档）
+
+- **背景定性（用户拍板）**：router.rs 一刀切拦截 `ALTER TABLE`（"not supported yet"）是把**短板 bug** 说成"不支持"——标准 SQL 能力必须在 SQL 路径支持。DSQP 是优先路径（简单可描述走 DSQP），复杂/DSQP 描述不了的走 DataFusion 兜底；DF55 无 ALTER 执行（DdlStatement 无变体、statement.rs 兜底报错），故 PKS 自建执行，"站在巨人肩膀上"仅借 sqlparser 解析 + DF catalog register/deregister 原语。
+- **五层实现**（约 +500 行）：
+  1. **pks-common**：`RelationGraph::rename_table`（relations_raw 事实源改名 + adjacency 全量重建，与 remove_table 同模式）+ `is_column_referenced`（relation key 列改名拒绝）；`StorageBackend` trait 新增 `rename_table`/`alter_rename_column`/`alter_add_column` 三方法（默认 NotImplemented，仅 PaxBackend 覆盖——9+ 测试 mock 自动继承）。
+  2. **pks-bitcask**：`PksEngine::rename_namespace`——**零数据迁移**：ns_id 不动，仅 name→ns_id 映射切换 + journal 追加新 Namespace frame；`namespace_current_name`（ns_id 反查当前名）；**compact 路径修复**（re-insert 改按映射反查，原 `ns.name` 在 rename 后是旧名会炸）；**恢复侧去重**（open.rs 同 ns_id 后续 frame 先清旧名映射，保证 reopen 后仅新名有效）。
+  3. **pks-storage**：PaxTable::rename_column（锁内重建 field_names/field_index，数据零改动——列身份在数据文件是位置序，列名纯元数据）/ add_column（尾追加 + DirtyBitmap.push 扩位，V3 短行旧行补 Null）；PaxBackend 三方法（rename_table：.pax+schema.json 物理 rename + tables/entity_graph 键迁移；alter 两方法：表级 Mutex 内改元数据 + bitcask update_ns_schema 同步）。
+  4. **pks-engine**：`alter.rs` 新文件——`AlterOp` enum + `alter_table()` 照抄 create/drop_table DDL 八连（schema_lock→校验（系统列/不可变表/存在性/relation 引用）→storage→entity_graph→relation_graph→table_handle→双缓存失效（instance::table 键）→save_entity_graph→审计（ADD COLUMN 强制 nullable 降级入 extend 留痕））。
+  5. **pks-datafusion**：router.rs 拦截改分发——`Statement::AlterTable` 按 operation 分发（RenameTable 含 RenameTableNameKind::To/As；RenameColumn；AddColumn 复用 sql_data_type_to_field_type + 列选项解析；DropColumn/ChangeColumn 诚实报错 Plan53）+ `Statement::RenameTable`（MySQL 多表语法循环）+ DF catalog 摘旧注新（deregister_table + register_table，防 stale provider）。
+- **验证**：五层 `cargo check --lib` 零错误；**alter_table_tests 8/8 绿**（rename table basic/mysql 语法/missing 拒绝、rename column/系统列拒绝、add column 旧行 Null/重复列拒绝、drop column 诚实报错）；graph 9/9 + bitcask namespace 60 + compact 10 回归全绿（恢复/compact 改动无破坏）；MTR 5 文件基准集 **err 50→48**，v1.5 错误榜 ALTER 拦截类清零（RENAME 语句真执行，剩余 48 为 DF 规划器/性能_schema 缺表/CHANGE-MODIFY 明确 Plan53 报错等其他类别）。
+- **边界与挂账**：①DROP COLUMN/CHANGE COLUMN（类型变更）→ Plan53（V3 列位绑定禁中间删列错位；类型变更 V3 typeless 编码需全表重写，风险最高）；②分布式 ALTER 未接 Raft（WalOpType 无 AlterTable 变体）——单机先行；③rename column 被 relation 引用列拒绝（级联改 relations 字段名挂后续）；④bitcask rename 后 runtime.name 保留旧名（Arc 不可变）——compact 已改反查，残余风险：诊断输出 namespace_name() 仍返回旧名。
+- **多会话工作区实录**：pks-storage 验证门一度被同事 WIP speculative_columns.rs 语法错误挡门（02:37 写入观察 20s 稳定后 8 分钟又变）——按纪律不碰他人 WIP，等其自愈后过门。

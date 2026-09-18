@@ -214,3 +214,11 @@
 - **graph 修复静态复验（ced54446，不跑 cargo 的独立复核）**：remove_edge 幽灵修复**定性为真 bug 真修复**——①双删路径：HashSet::insert 返回值天然幂等信号 ✓；②幻影 id：新增 `edge_id < next_edge_id` 门 ✓；③叙事数学实锤：旧码 5 边双删 1 → count=3 vs 活边 4，漂移精确吻合 ✓；④签名 `()`→bool 变更随提交编译门闭环。修复最小且正确
 - **tasks.json 新增（只读记录）**：夜巡补缺门 +6 crate（pks-ai 24/approx 71/config 201/fulltext 100/hooks 17/matview 32）+ fuzz env 三件套修正叙事（[env] 表对 cargo 无效须真实 env；LTO=false/STRIP=none/CODEGEN_UNITS=16 还原默认 release 语义）
 - **矩阵 307 → 299（-8，首降）**：同事攒批测试文件开始入库，补强生效实证
+
+## 03:3x 接手续作（续五）：pks-graph 实测落锤（用户拍板内存门判据）
+
+- **验证门重判**：用户拍板"内存够就直接跑"——free 26.1GB >> 单 crate 测试需求 2-4GB + 3GB 余量，内存门过；起跑（独立 target 目录 `F:/pks-cache/test-target-graph`，不占同事默认 target 锁，`--test-threads=2`）
+- **结果：graph_proptests 6/6 全绿**（编译 51.83s + 执行 0.00s）——ced54446 remove_edge 双删/幻影删修复**实测闭环**，与 21:2x 静态复验互证
+  - nodes_only_where_equals_bruteforce / build_from_edges_matches_sequential / out_in_mirror_consistent / one_hop_pattern_equals_bruteforce / **remove_then_compact_conservation**（B1 反例所在不变式）/ serialize_deserialize_roundtrip
+- 编译告警观察：pks-common 11 + pks-graph 5 unused imports（均同事 WIP 域 pre-existing，非本次引入，不动）
+- **plan41.1 验证链闭环**：graph 修复（静态背书 + 实测绿）✓；矩阵 360→288 ✓；幽灵 sha 15 标记入库 ✓——值班三线全部收口
