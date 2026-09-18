@@ -74,6 +74,7 @@ remote-embed = ["dep:reqwest"]
 
 [dev-dependencies]
 proptest = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]

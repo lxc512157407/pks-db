@@ -2775,3 +2775,10 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 ### §11.94 补记：commit 归属澄清（2026-09-19 晨档）
 
 - 7da0d8e3（§11.94 台账）在 add→commit 窗口误收并发会话 staged 的 3 个 docs 文件（GOVERNANCE.md / plan41.1-night-watch.md / ghost-sha-audit-20260918.md）——§11.92 同款多会话坑再现。内容经查均为并发会话的 docs 增量、完好无冲突，不做回滚（禁 reset 纪律），特此注记防审计歧义。源码改动（Plan52 五层）尚未提交，留待用户验收后一并 commit。
+
+### §11.94 open_memory perf 债初查：测量口径修正 + 分层探针就位（2026-09-19 晨档）
+
+- **§11.87 挂账复查结论（口径修正）**：open_memory "~9s" 为 **llvm-cov 插桩口径**；本轮非插桩 debug 探针（机器半空窗口）实测**稳定 4-6s/次**——插桩放大约 1.5-2x，与挂账注释吻合。
+- **★ 测量质量教训（重要，防后人踩坑）**：本轮 v3-v5 探针数据（open 7.6→44→61s "逐轮递增"、"drop 后暴涨 19s"）**全部作废**——事后核对机器负载，另一会话 llvm-cov/测试批全程并行（CPU 76-100% 满载），open_memory 是纯 CPU 构造，排队效应制造了完美假递增曲线。v5 分层二分实锤佐证：`PaxBackend::new()`（纯内存构造零 I/O）单测 7-35s 无规律抖动——构造代码本身是毫秒级，慢的全是排队。**perf 测量前置检查 = 机器负载 <20% 且无并行 cargo，否则数据无效**。
+- **遗留疑点（待干净复测）**：v2 半空窗口"持有实例稳定 4s / drop 全部后 19s"的跳变是真是假（drop 级联清理 vs 恰逢对方 llvm-cov 进入测试阶段，无法区分）。
+- **工具就位**：`crates/pks-engine/examples/prof_open_memory.rs`（v5 分层二分探针：bitcask/PaxBackend/open_memory 三层逐轮计时）+ pks-engine dev-deps 补 tracing-subscriber。**机器空闲后跑 `cargo run -p pks-engine --example prof_open_memory -- 6` 拿干净分层数据**，若 bitcask 层即占大头则深入 RegionManager/VLogManager 构造。
