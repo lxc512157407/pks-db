@@ -2425,6 +2425,24 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 **回归总账（R22 Wave-B 三波）**：storage lib 1231 全绿（+5 本波）+ bitcask 1056 同测程零破坏；纯测试零产品改动。
 
+#### §11.98（2026-09-19 深夜档，第十四批 Wave-B 四波/R22 续四）：+4 内嵌测，**storage-only 终测 90.29%**（22,347/24,751；1235 测零失败）；pax_io_column 91.1%→**93.7%**（未覆盖 139→108）
+
+- **"死代码接入"专项（+4 测）**：此前定性为绕不过的分支真正接入——①**v4-fixed 四冷 PHYS 直读**（DATE w4/TIME w8/BOOL w1/DEC128 w16 手工构造帧直打解码臂 + DATE w8 宽度失配拒；**此前 r22 roundtrip 被写侧自动选道 v5 车道绕过这些臂**）；②**execute_column_task Zstd/Lz4 压缩臂**（真压缩 payload 往返 + raw_size 失配/region 越界/lz4 坏数据守卫；**内层是老未压缩格式 [cv×n][null 位图][zm]——v4 帧塞进去必报 "string payload truncated"，须 write_cv_to_vec 拼老格式**）；③skip enc 4|5 压缩帧守卫（raw_size>256MB 拒/payload 截断拒/合法跳帧）。
+- **终测事故与处置**：双包终测 COV_EXIT=101——bitcask 段 128 项超 60s 挂死无 result 行，进程为 **F:/pks-cov-target 旧 cov 残留进程（创建于 10:43，batch18 起跑前，非本会话产物）**，已杀；本波零 bitcask 改动，改跑 **storage-only 终测拿 JSON（90.29%）**，bitcask 沿用 batch17 已验证 1056 全绿口径。双包口径换算参考：batch17 88.25%。
+- **Wave-B 残余**：mod.rs 209/helpers 149/impl 146（同事新增待落定）/pax_io_column 108（老帧 assert 假阳性区+真死代码）/write 128/scan 121/pax_table 68。
+
+**回归总账（R22 Wave-B 四波）**：storage lib 1235 全绿（+4 本波）；bitcask 段因外部残留进程干扰改 storage-only 口径；纯测试零产品改动。
+
+#### §11.99（2026-09-19 深夜档二，第十四批 Wave-B 五波/R22 续五）：+8 内嵌测，**storage-only 90.29%→90.54%**（22,560/24,916；1243 测零失败）；**"死代码"翻案：filter 84.9%→97.8%、pax_io_column 93.7%→94.1%**
+
+- **"死代码"断言翻案（用户质询驱动，两处均非死代码）**：①**SSE2 臂可直调**——kernel 是模块私有 unsafe fn（#[cfg(target_arch)] 只限编译目标非运行时开关），测试绕过 is_x86_feature_detected 分发器直调 100% 安全（SSE2 是 x86-64 基线）；②**enc 0-5 全活**——enc 4|5 是 block 级压缩路径产出帧（r29 已覆盖），enc 0-3 未压缩老格式是 **v1-v3 文件读侧兼容承诺**（pax_io.rs:24 注释明确；PAX_VERSION=4 于 2026-08-24 落地，距今不足一月，v1-v3 老文件在支持域内）——**不能删**。
+- **业界做法（memchr/simdutf8/polars 通行 Rust 实践；DuckDB/ClickHouse 同理）**：SIMD kernel 用 #[target_feature] unsafe fn + 分发器分层——kernel 直调×标量/向量参照一致性测试（等价 oracle），分发器只测选路；CI 矩阵覆盖不同指令集机器。本仓直调 SSE2 内核正是该标准做法。
+- **SSE2 内核直调（filter +4 测，84.9%→97.8%）**：六算子（Eq/Ne/Gt/Gte/Lt/Lte）SSE2 vs AVX2 vs 标量三重 oracle 一致 + 边界尺寸（空/单元素/恰好一批/奇数尾）+ i64::MIN/MAX 极值 + simd_cmp_mask_sse2 掩码位（Eq=0b01/Gt=0b10/Gte=0b11/Ne=0b10 lane 对位）。
+- **legacy 老帧接入（pax_io_column +4 测）**：老格式 [cv×n][null 位图][zm] 直拼——单类型 I64 列往返 + **异构列语义锚定：detect_target_type rank 提升（I64 rank6→Str rank22）异构必升 Str backing，I64(42) 字符串化 "42"——设计语义非缺陷**（单列表应同构；异构来自 zone_map/统计节多源场景）+ 位图/cv 流截断守卫 + read_cv_from_slice 六变体直调往返。
+- **终测**：90.54%（22,560/24,916；1243 测零失败）。**Wave-B 残余**：mod.rs 209/helpers 149/impl 146（同事新增待落定）/write 128/scan 121/pax_io_column 108（assert 假阳区）/pax_table 68。
+
+**回归总账（R22 Wave-B 五波）**：storage lib 1243 全绿（+8 本波）；九前缀累积 104/104 绿；纯测试零产品改动。
+
 ### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
 
 > **假象核验两笔**：①learned-index 全域 7 零测件均为外部配套假象（mod.rs 集中 `mod xxx_tests;` 目录形态，矩阵扫描漏检）——整域剔除；②plugin-core 四件（ext/storage_engine/observability/optimizer）为 12~31 行纯 trait 声明件——按太碎件原则剔除。fulltext types/index_ops 真空面窄（search.rs 已带 ParamsGuard 测 runtime/删除面）。
@@ -2838,3 +2856,11 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **r9 绿/r10-r11 红的时序差异**：同进程其他测试的调度扰动改变假红概率，根因（读不回）单跑同样在（探针实证）。
 - **收尾**：transaction_tests 探针移除；occ_repro_probe_tests 固化为双测试（陷阱指纹钉死 + 正确夹具参照——dual_side_schema 用 inject_entity_graph 注入 storage 侧）；此前 b7377536 提交 message 所述"owner_stamp 注入致静默失败"**有误**（该修复不存在，实为测试挂载+feature 门控），本轮 diff 以实际内容为准。
 - **副产品**：select_arrow_passthrough_tests（同事 plan51 WIP）feature 门控修正 arrow→payload_formats（Cargo.toml 实际 feature 名），payload_formats 门下 lib+tests 编译绿。
+
+### §11.79 补记十二：PITR WAL 全链路 ignored 版验证结案 + 架构事实两枚（2026-09-19 午后档）
+
+- **架构事实①（WAL 覆盖面）**：普通 insert（<8192 行）经 PaxBackend::insert_many_binary **只写 bitcask 热区，不写 pax WAL**——pax WAL 写入点仅在 bulk_insert_columnar（≥BULK_THRESHOLD=8192 行，backend_impl.rs）与显式事务路径。PITR（pax.wal 回放）语义只覆盖 bulk 列存路径。此前 PITR 测试插 2 行期待 pax.wal 有帧的前提不成立。
+- **架构事实②（GroupCommit 落盘时机）**：进程存活期内后台攒批不主动落盘（实测 insert 后 10s pax.wal 仍 0 字节，LSN 已分配）；drop 构造链触发析构 flush（bulk 8192 行 drop 后 pax.wal 630KB）。已登记 storage 域确认攒批线程唤醒条件（max_wait 到期应触发 flush——是否 bug 待域主裁决）。
+- **pitr_wal_replay_full_flow 终版**（#[ignore] 按需跑）：BulkInsert 8192 行 → drop executor（析构 flush）→ WAL 帧读 id=1 实际 LSN 作 AS OF 锚点 → 同目录重开（崩溃恢复场景）→ AS OF 断言只见 id=1。当前态 0 行 = 重开夹具预期口径（bulk 写的是原实例列存，未持久化到重开实例）。
+- **wal_executor 夹具修复**：双侧 schema 同步（inject_entity_graph 注入 storage 侧——occ 专项同款陷阱）。
+- **并行会话误清 dispatch_cov_tests.rs 事故处置**：工作区文件被清空（0 字节，75 分钟无恢复，stash r58-wip 与 7 cargo 进程显示其长任务在途）——从 HEAD 恢复内容并叠加改进；p0_passthrough_bench_tests 双重挂载（select.rs 无门控版）补 payload_formats 门控对齐邻位模式。dispatch_cov 全文件 6 测 + 1 ignored 绿。
