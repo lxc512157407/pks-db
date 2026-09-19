@@ -109,6 +109,14 @@ impl PksSessionContext {
             std::sync::Arc::new(crate::datafusion::semi_join_build_side::SemiJoinBuildSideRule),
         );
 
+        // 挂账②（Plan52 §2.4）：WITH RECURSIVE 深度上限守卫（队尾追加——
+        // 包裹动作不改子树结构，与内建规则无顺序耦合）。对齐 MySQL
+        // cte_max_recursion_depth=1000：恒真谓词无限递归在 1000 轮熔断报错，
+        // 而非同步物化循环卡死整进程（TiDB executor_cte.slt 实证 12min 满核）。
+        rules.push(std::sync::Arc::new(
+            crate::datafusion::recursive_depth_guard::RecursiveDepthLimitRule::default(),
+        ));
+
         // SLT index/delete/10 深水区根因（2026-09-09）：默认 CommonSubexprEliminate
         // 把 DML Filter 谓词的重复子表达式改写成 __common_expr_N 占位列，
         // delete_from 行级复核不可求值 → 少删。替换为 DML 子树跳过的安全版

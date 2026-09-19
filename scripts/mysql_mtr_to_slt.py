@@ -136,8 +136,11 @@ def convert_file(src: Path) -> str | None:
             expect_error = True
             continue
 
-        # MTR 其他指令行 → 剥离
+        # MTR 其他指令行 → 剥离（新增：eval 变量展开命令）
         if line.lstrip().startswith("--"):
+            continue
+        # eval $stmt; 是 mysqltest 客户端命令，不是 SQL
+        if line.strip().lower().startswith("eval ") or line.strip().lower() == "eval":
             continue
 
         # MySQL # 注释行（-- 与 /* */ 之外第三种注释形态）

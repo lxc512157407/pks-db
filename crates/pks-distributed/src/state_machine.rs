@@ -1031,6 +1031,192 @@ mod tests {
         fn rollback(&self, _txn_id: &str) -> PksResult<()> {
             Ok(())
         }
+        fn rename_table(&self, _old_name: &str, _new_name: &str) -> PksResult<()> {
+            Ok(())
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // apply_wal_entry 分支覆盖补强（345→目标 70%+）
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    /// 测试 Commit 分支
+    #[test]
+    fn state_machine_apply_commit() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entry = WalEntry::new(
+            WalLsn(1),
+            TxnId(100),
+            WalLsn(0),
+            WalOpType::Commit,
+            "test".into(),
+            0,
+            vec![],
+        );
+        let raft_entry = RaftLogEntry::new(1, 1, entry);
+        sm.apply(&raft_entry).unwrap();
+    }
+
+    /// 测试 Abort 分支
+    #[test]
+    fn state_machine_apply_abort() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entry = WalEntry::new(
+            WalLsn(1),
+            TxnId(100),
+            WalLsn(0),
+            WalOpType::Abort,
+            "test".into(),
+            0,
+            vec![],
+        );
+        let raft_entry = RaftLogEntry::new(1, 1, entry);
+        sm.apply(&raft_entry).unwrap();
+    }
+
+    /// 测试 Begin 分支
+    #[test]
+    fn state_machine_apply_begin() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entry = WalEntry::new(
+            WalLsn(1),
+            TxnId(100),
+            WalLsn(0),
+            WalOpType::Begin,
+            "test".into(),
+            0,
+            vec![],
+        );
+        let raft_entry = RaftLogEntry::new(1, 1, entry);
+        sm.apply(&raft_entry).unwrap();
+    }
+
+    /// 测试 CreateTable 分支
+    #[test]
+    fn state_machine_apply_create_table() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entity = crate::entity::EntityDef {
+            table_name: "test_table".into(),
+            ..Default::default()
+        };
+        let entity_json = serde_json::to_vec(&entity).unwrap();
+        let entry = WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::CreateTable,
+            "test_table".into(),
+            0,
+            entity_json,
+        );
+        let raft_entry = RaftLogEntry::new(1, 1, entry);
+        sm.apply(&raft_entry).unwrap();
+    }
+
+    /// 测试 DropTable 分支（普通表）
+    #[test]
+    fn state_machine_apply_drop_table() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entry = WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::DropTable,
+            "test_table".into(),
+            0,
+            vec![],
+        );
+        let raft_entry = RaftLogEntry::new(1, 1, entry);
+        sm.apply(&raft_entry).unwrap();
+    }
+
+    /// 测试 Checkpoint 分支（应跳过）
+    #[test]
+    fn state_machine_apply_checkpoint() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entry = WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Checkpoint,
+            "".into(),
+            0,
+            vec![],
+        );
+        let raft_entry = RaftLogEntry::new(1, 1, entry);
+        sm.apply(&raft_entry).unwrap();
+    }
+
+    /// 测试 ColdBlockEviction 分支（应跳过）
+    #[test]
+    fn state_machine_apply_cold_block_eviction() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entry = WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::ColdBlockEviction,
+            "".into(),
+            0,
+            vec![],
+        );
+        let raft_entry = RaftLogEntry::new(1, 1, entry);
+        sm.apply(&raft_entry).unwrap();
+    }
+
+    /// 测试 recover_from_wal_entries 重放路径
+    #[test]
+    fn state_machine_recover_from_wal_entries() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entries = vec![
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "t1".into(),
+                1,
+                vec![],
+            ),
+            WalEntry::new(
+                WalLsn(2),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "t2".into(),
+                2,
+                vec![],
+            ),
+            // Checkpoint 应被跳过
+            WalEntry::new(
+                WalLsn(3),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Checkpoint,
+                "".into(),
+                0,
+                vec![],
+            ),
+        ];
+        let count = sm.recover_from_wal_entries(&entries);
+        assert_eq!(count, 2, "应跳过 Checkpoint");
+        assert_eq!(sm.last_applied().index, 2);
     }
 
     #[test]
@@ -1273,5 +1459,238 @@ mod tests {
 
         assert_eq!(applier.applied_position().index, 5);
         assert_eq!(applier.pending_len(), 0);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // ACL apply 分支 + setter/hook 注入路径补强
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    fn acl_entry(op: WalOpType, table: &str, data: Vec<u8>) -> RaftLogEntry {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let idx = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        RaftLogEntry::new(
+            1,
+            idx,
+            WalEntry::new(WalLsn(idx), TxnId(0), WalLsn(0), op, table.into(), 0, data),
+        )
+    }
+
+    /// CreateRole → RoleRegistry.create_role（注入 registry 后生效）
+    #[test]
+    fn state_machine_apply_create_role_with_registry() {
+        use crate::auth::rbac::{Role, RoleRegistry};
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+        let registry = Arc::new(RoleRegistry::default());
+        sm.set_role_registry(registry.clone());
+
+        let role = Role {
+            name: "writer".into(),
+            permissions: vec![],
+            is_builtin: false,
+        };
+        let data = serde_json::to_vec(&role).unwrap();
+        sm.apply(&acl_entry(WalOpType::CreateRole, "", data)).unwrap();
+        assert!(registry.get("writer").is_some(), "CreateRole apply 后角色应注册");
+    }
+
+    /// CreateRole 无 registry → 跳过（Ok，不报错）
+    #[test]
+    fn state_machine_apply_create_role_no_registry_skip() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        use crate::auth::rbac::Role;
+        let role = Role {
+            name: "writer".into(),
+            permissions: vec![],
+            is_builtin: false,
+        };
+        let data = serde_json::to_vec(&role).unwrap();
+        sm.apply(&acl_entry(WalOpType::CreateRole, "", data)).unwrap();
+    }
+
+    /// DropRole → registry.drop_role
+    #[test]
+    fn state_machine_apply_drop_role_with_registry() {
+        use crate::auth::rbac::{Role, RoleRegistry};
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+        let registry = Arc::new(RoleRegistry::default());
+        sm.set_role_registry(registry.clone());
+
+        registry
+            .create_role(Role {
+                name: "temp".into(),
+                permissions: vec![],
+                is_builtin: false,
+            })
+            .unwrap();
+        sm.apply(&acl_entry(WalOpType::DropRole, "", b"temp".to_vec()))
+            .unwrap();
+        assert!(registry.get("temp").is_none(), "DropRole apply 后角色应移除");
+    }
+
+    /// GrantPermission / RevokePermission → registry 授权链
+    #[test]
+    fn state_machine_apply_grant_revoke_permission() {
+        use crate::auth::rbac::{Permission, Privilege, Resource, Role, RoleRegistry};
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+        let registry = Arc::new(RoleRegistry::default());
+        sm.set_role_registry(registry.clone());
+
+        registry
+            .create_role(Role {
+                name: "app".into(),
+                permissions: vec![],
+                is_builtin: false,
+            })
+            .unwrap();
+
+        // Grant：(role_name, Permission)
+        let perm = Permission {
+            privilege: Privilege::Select,
+            resource: Resource::Table("t1".into()),
+            grantable: false,
+        };
+        let grant_data = serde_json::to_vec(&("app".to_string(), perm)).unwrap();
+        sm.apply(&acl_entry(WalOpType::GrantPermission, "", grant_data))
+            .unwrap();
+        let granted = registry.get("app").unwrap();
+        assert_eq!(granted.permissions.len(), 1, "Grant apply 后应有 1 条权限");
+
+        // Revoke：(role_name, Privilege, Resource)
+        let revoke_data =
+            serde_json::to_vec(&("app".to_string(), Privilege::Select, Resource::Table("t1".into())))
+                .unwrap();
+        sm.apply(&acl_entry(WalOpType::RevokePermission, "", revoke_data))
+            .unwrap();
+        let revoked = registry.get("app").unwrap();
+        assert_eq!(revoked.permissions.len(), 0, "Revoke apply 后权限应收回");
+    }
+
+    /// ShardConfigChange → shard_config_hook 回调（注入后生效；未注入仅 warn）
+    #[test]
+    fn state_machine_apply_shard_config_change() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        // 未注入 hook：不 panic、路由未切换（warn 分支）
+        let bad = acl_entry(WalOpType::ShardConfigChange, "", vec![0xFF; 8]);
+        sm.apply(&bad).unwrap(); // 反序列化失败 → warn 跳过
+
+        // 注入 hook + 合法 payload：回调应触发
+        let fired = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let fired2 = fired.clone();
+        sm.set_shard_config_hook(move |_cfg, _map| {
+            fired2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+
+        let config = super::super::shard_router::ShardConfig::default();
+        let map = super::super::shard_router::ShardMap::default();
+        let data = serde_json::to_vec(&(config, map)).unwrap();
+        sm.apply(&acl_entry(WalOpType::ShardConfigChange, "", data))
+            .unwrap();
+        assert_eq!(
+            fired.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "ShardConfigChange apply 应触发 hook 回调"
+        );
+    }
+
+    /// entity_graph 注册/注销（CreateTable/DropTable 联动）
+    #[test]
+    fn state_machine_apply_ddl_entity_graph_sync() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+        let graph: Arc<dashmap::DashMap<String, crate::entity::EntityDef>> =
+            Arc::new(dashmap::DashMap::new());
+        sm.set_entity_graph(graph.clone());
+
+        let entity = crate::entity::EntityDef {
+            table_name: "graph_t".into(),
+            ..Default::default()
+        };
+        let data = serde_json::to_vec(&entity).unwrap();
+        sm.apply(&acl_entry(WalOpType::CreateTable, "graph_t", data))
+            .unwrap();
+        assert!(graph.contains_key("graph_t"), "CreateTable apply 后 graph 应注册");
+
+        sm.apply(&acl_entry(WalOpType::DropTable, "graph_t", vec![]))
+            .unwrap();
+        assert!(
+            !graph.contains_key("graph_t"),
+            "DropTable apply 后 graph 应注销"
+        );
+    }
+
+    /// apply_hook_registry 注入：before_node/after_node 挂载点触发
+    #[test]
+    fn state_machine_apply_with_hook_registry() {
+        use crate::hooks::HookRegistry;
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+        sm.set_apply_hook_registry(Arc::new(HookRegistry::new()));
+
+        let entry = RaftLogEntry::new(
+            1,
+            1,
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "t".into(),
+                1,
+                vec![],
+            ),
+        );
+        sm.apply(&entry).unwrap();
+    }
+
+    /// ParallelApplier trait 方法透传（restore_snapshot / recover_from_wal）
+    #[test]
+    fn parallel_applier_trait_passthrough() {
+        use super::RaftStateMachine;
+        let applier = make_parallel_applier();
+
+        // create_snapshot / last_applied 经 trait 直调
+        let snap = applier.create_snapshot().unwrap();
+        applier.restore_snapshot(&snap).unwrap();
+        assert_eq!(applier.last_applied().index, snap.last_included_index);
+
+        // recover_from_wal 透传 inner
+        let entries = vec![WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t".into(),
+            1,
+            vec![],
+        )];
+        let n = applier.recover_from_wal(&entries);
+        assert_eq!(n, 0, "inner MockStorage 状态机 recover 语义：无 WAL 可恢复");
+    }
+
+    /// set_invalidate_hook：DML apply 后缓存失效回调触发
+    #[test]
+    fn state_machine_dml_invalidates_cache_via_hook() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+        let invalidated = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let sink = invalidated.clone();
+        sm.set_invalidate_hook(move |table: &str| {
+            sink.lock().push(table.to_string());
+        });
+
+        sm.apply(&acl_entry(WalOpType::Insert, "cache_t", vec![])).unwrap();
+        sm.apply(&acl_entry(WalOpType::Delete, "cache_t", vec![])).unwrap();
+        assert_eq!(
+            *invalidated.lock(),
+            vec!["cache_t".to_string(), "cache_t".to_string()],
+            "Insert/Delete apply 都应触发失效回调"
+        );
     }
 }

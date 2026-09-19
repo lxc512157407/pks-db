@@ -66,6 +66,7 @@ pub mod migration_tasks;
 pub mod pks_provider;
 pub mod pks_scan_exec;
 pub mod dml_safe_cse;
+pub mod recursive_depth_guard;
 pub mod semi_join_build_side;
 pub mod projection_in_subquery;
 pub mod read_csv_table_fn;

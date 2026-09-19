@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 pks-common = { path = "../pks-common" }
 pks-engine = { path = "../pks-engine" }
+# fail-rs 故障注入（仅 failpoints feature；与 pks-storage/pks-engine 同款门控，R21）
+fail = { version = "0.5", optional = true }
 pks-storage = { path = "../pks-storage" }
 pks-protocol = { path = "../pks-protocol" }
 pks-sql-compat = { path = "../pks-sql-compat", optional = true }
@@ -61,6 +63,8 @@ datafusion-integration = [
     "pks-common/datafusion-integration",
     "pks-engine/datafusion-integration",
 ]
+# fail-rs 故障注入（仅 failpoints feature；copy_engine 批次写入中途断注入面，R21）
+failpoints = ["dep:fail", "fail/failpoints"]
 # Excel 导入/读取（.xlsx/.xls/.ods）—— dashboard 迁移/传统 DB 形态；embedded 核心 SQL 不需要
 # pks-common 的 PksError::Calamine 变体也在其 excel-import feature 后
 # （2026-09-05 拆分时漏配透传，file_reader.rs 的 map_err 编译断链）

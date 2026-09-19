@@ -57,6 +57,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use std::time::Duration;
+
 use arrow_array::{Array, RecordBatch};
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
 use arrow_schema::DataType;
@@ -411,13 +413,17 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     }
                 }
                 _ => {
-                    let fmt = ArrayFormatter::try_new(col.as_ref(), &opts)
-                        .expect("ArrayFormatter 构造失败");
+                    // 毒类型防线：Timestamp(tz="%Y-%m-%d") 等非法 tz 会让 ArrayFormatter
+                    // 构造直接失败；此处不允许 panic 整路死掉，逐值回退 Debug 格式
+                    let fmt = ArrayFormatter::try_new(col.as_ref(), &opts).ok();
                     for i in 0..col.len() {
                         let cell = if col.is_null(i) {
                             "NULL".to_string()
+                        } else if let Some(f) = fmt.as_ref() {
+                            f.value(i).to_string()
                         } else {
-                            fmt.value(i).to_string()
+                            // 回退：Display trait bound 不满足时用类型名占位（毒类型本身就该记 diff）
+                            format!("<unformattable:{}>", col.data_type())
                         };
                         rows[base + i].push(cell);
                     }
@@ -1220,6 +1226,45 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
             } => {
                 pending_conds.clear(); // parser 已把条件挂进记录本体
                 stats.stmts += 1;
+                // 语句级内存熔断（2026-09-19 TiDB cte.slt:143 事故）：
+                // 无限递归 CTE 在 DF RecursiveQuery 无深度上限下指数涨行。
+                // 双守卫：①timeout 60s 取消永不返回的毒语句（drop future 停止
+                // 执行释放中间结果）；②执行后内存检查（6GB 阈值）拦已完成但
+                // 吃掉大量内存的黑洞语句，中断本文件防雪上加霜。
+                let out = match tokio::time::timeout(
+                    Duration::from_secs(STMT_TIMEOUT_SECS),
+                    runner.apply_record(rec.clone()),
+                )
+                .await
+                {
+                    Ok(out) => out,
+                    Err(_) => {
+                        stats.stmts_err += 1;
+                        ledger.add(
+                            rel,
+                            loc.line(),
+                            "stmt_timeout",
+                            sql,
+                            format!("语句执行超过 {}s 被取消（疑似无限递归 CTE）", STMT_TIMEOUT_SECS),
+                        );
+                        ledger.bump("stmt_timeout");
+                        continue;
+                    }
+                };
+                if is_commit_exhausted(STMT_OOM_GUARD_MB) {
+                    ledger.add(
+                        rel,
+                        loc.line(),
+                        "oom_guard_skip",
+                        sql,
+                        format!(
+                            "语句执行后可用内存低于 {}MB（疑似无限递归 CTE 等内存黑洞），本文件中断",
+                            STMT_OOM_GUARD_MB
+                        ),
+                    );
+                    ledger.bump("oom_guard_halt");
+                    break;
+                }
                 // （毒化机制已移除 2026-09-08）失败语句只记自身 stmts_err，
                 // 后续语句/查询照常真实执行：依赖失败对象的自然报错（exec_err），
                 // 不依赖的该 pass 就 pass——不再"一颗老鼠屎坏一锅汤"。
@@ -1333,7 +1378,41 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
             } => {
                 pending_conds.clear(); // parser 已把条件挂进记录本体
                 stats.queries += 1;
-                let out = runner.apply_record(rec.clone()).await;
+                // 语句级内存熔断：同 Statement 分支双守卫（timeout + 执行后内存检查）
+                let out = match tokio::time::timeout(
+                    Duration::from_secs(STMT_TIMEOUT_SECS),
+                    runner.apply_record(rec.clone()),
+                )
+                .await
+                {
+                    Ok(out) => out,
+                    Err(_) => {
+                        stats.queries_exec_err += 1;
+                        ledger.add(
+                            rel,
+                            loc.line(),
+                            "query_timeout",
+                            sql,
+                            format!("查询执行超过 {}s 被取消（疑似无限递归 CTE）", STMT_TIMEOUT_SECS),
+                        );
+                        ledger.bump("query_timeout");
+                        continue;
+                    }
+                };
+                if is_commit_exhausted(STMT_OOM_GUARD_MB) {
+                    ledger.add(
+                        rel,
+                        loc.line(),
+                        "oom_guard_skip",
+                        sql,
+                        format!(
+                            "查询执行后可用内存低于 {}MB（疑似内存黑洞），本文件中断",
+                            STMT_OOM_GUARD_MB
+                        ),
+                    );
+                    ledger.bump("oom_guard_halt");
+                    break;
+                }
                 match out {
                     // 条件跳过：不计入查询总数
                     RecordOutput::Nothing => {
@@ -1485,6 +1564,19 @@ fn env_or(name: &str, default: &str) -> String {
 /// （上限 59GB = 47GB RAM + 12GB 固定 pagefile），Event 2004 资源耗尽 →
 /// Kernel-Power 41 黑屏两次。起跑前检查挡不住执行中爬升，故每个文件边界复查。
 #[cfg(target_os = "windows")]
+/// 语句级 OOM 守卫阈值（2026-09-19 TiDB cte.slt:143 无限递归 CTE 事故）：
+/// 单条语句执行前检查，比文件边界 watchdog（默认 8GB 起，可 env 覆盖）更早介入。
+/// 取 6GB：机器 47GB/干净基线 free ~38GB，单条语料语句正常峰值远低于此；
+/// 触发即中断本文件（毒语句已把内存吃掉，剩余语句无幸免理由）。
+const STMT_OOM_GUARD_MB: u64 = 6144;
+
+/// 单条语句执行超时（秒）：无限递归 CTE 毒语句永不返回——执行中指数涨行直到
+/// Windows commit limit，Rust allocation failure 直接 abort（不可恢复，黑屏）。
+/// 执行后内存检查拦不住"永不返回"的场景，必须超时取消：tokio::time::timeout
+/// drop future 即停止 DF 协作式执行并释放中间结果。60s 对正常语料语句（毫秒级）
+/// 宽裕 3 个数量级，不误杀。
+const STMT_TIMEOUT_SECS: u64 = 60;
+
 fn is_commit_exhausted(threshold_mb: u64) -> bool {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut ms: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
@@ -1583,6 +1675,27 @@ fn expand_file_list(spec: &str, corpus_root: &Path) -> Vec<PathBuf> {
     }
     out.sort();
     out.dedup();
+    // 毒文件排除（SLT_SKIP_FILES=逗号分隔的相对路径文件名）：
+    // 用于跳过已知会同步死循环/卡死的文件（tokio timeout 打不断同步物化）
+    let skip: Vec<String> = std::env::var("SLT_SKIP_FILES")
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !skip.is_empty() {
+        let before = out.len();
+        out.retain(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+            !skip.contains(&name)
+        });
+        eprintln!(
+            "[slt-corpus] SLT_SKIP_FILES 排除 {} 个文件（{} → {}）",
+            before - out.len(),
+            before,
+            out.len()
+        );
+    }
     out
 }
 

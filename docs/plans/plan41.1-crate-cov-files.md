@@ -80,7 +80,7 @@
 
 ## pks-bitcask
 
-> fuzz targets: bitcask_opseq, bitcask_record, bitcask_row, bitcask_table_opseq*, journal_replay, secure_record, v3_scan* ｜ 夜巡: module_tests / failpoints / fuzz ｜ src 文件 177（🔴零测试 59）｜ tests/ 文件 6
+> fuzz targets: bitcask_opseq, bitcask_record, bitcask_row, bitcask_table_opseq*, journal_replay, secure_record, v3_scan* ｜ 夜巡: module_tests / failpoints / fuzz ｜ src 文件 177（🔴零测试 58）｜ tests/ 文件 6
 
 **src/ 内嵌**
 
@@ -104,7 +104,6 @@
 | src/bitcask/index/hash.rs |  |  |  |  | 🔴 |
 | src/bitcask/index/hash_index.rs |  |  |  |  | 🔴 |
 | src/bitcask/index/hash_index_batch.rs |  |  |  |  | 🔴 |
-| src/bitcask/index/hash_index_write.rs |  |  |  |  | 🔴 |
 | src/bitcask/index/hash_index_write_helpers.rs |  |  |  |  | 🔴 |
 | src/bitcask/index/partitioned.rs |  |  |  |  | 🔴 |
 | src/bitcask/index/shard.rs |  |  |  |  | 🔴 |
@@ -192,6 +191,7 @@
 | src/bitcask/format/tests_extended.rs | 17 |  |  |  | 🟢 |
 | src/bitcask/format/tests_frame.rs | 8 |  |  |  | 🟡 |
 | src/bitcask/index/direct_index.rs | 4 |  |  |  | 🟡 |
+| src/bitcask/index/hash_index_write.rs | 13 |  |  |  | 🟢 |
 | src/bitcask/index/partitioned_tests.rs | 7 |  |  |  | 🟡 |
 | src/bitcask/index/slot_shard_tests.rs | 7 |  |  |  | 🟡 |
 | src/bitcask/index/tests_direct.rs | 14 |  |  |  | 🟢 |
@@ -221,7 +221,7 @@
 | src/bitcask/vlog/segment_tests.rs | 4 |  |  |  | 🟡 |
 | src/bitcask/vlog/types.rs | 3 |  |  |  | 🟡 |
 | src/bitcask_backend/backend_helpers.rs | 1 |  |  |  | 🟡 |
-| src/bitcask_backend/backend_impl.rs | 10 |  |  |  | 🟢 |
+| src/bitcask_backend/backend_impl.rs | 12 |  |  |  | 🟢 |
 | src/bitcask_backend/backend_impl_tests.rs | 12 |  |  |  | 🟢 |
 | src/bitcask_backend/crash_recovery.rs | 3 |  |  |  | 🟡 |
 | src/bitcask_backend/crash_recovery_replay_tests.rs | 6 |  |  |  | 🟡 |
@@ -370,7 +370,7 @@
 | src/config_migration_tests.rs | 16 |  |  |  | 🟢 |
 | src/config_override_tests.rs | 10 |  |  |  | 🟢 |
 | src/hierarchy.rs | 6 |  |  |  | 🟡 |
-| src/lib.rs | 10 |  |  |  | 🟢 |
+| src/lib.rs | 11 |  |  |  | 🟢 |
 | src/round26_config_boundary_tests.rs | 36 |  |  |  | 🟢 |
 | src/subconfigs.rs | 8 |  |  |  | 🟡 |
 
@@ -526,7 +526,7 @@
 | src/read_csv_table_fn.rs | 39 | 13 |  |  | 🟢 |
 | src/read_json_table_fn.rs | 1 | 2 |  |  | 🟡 |
 | src/read_parquet_table_fn.rs | 1 | 2 |  |  | 🟡 |
-| src/router.rs | 5 | 19 |  |  | 🟢 |
+| src/router.rs | 5 | 27 |  |  | 🟢 |
 | src/router_projection.rs | 14 |  |  |  | 🟢 |
 | src/router_utils.rs | 23 |  |  |  | 🟢 |
 | src/semi_join_build_side.rs | 5 |  |  |  | 🟡 |
@@ -629,20 +629,16 @@
 
 ## pks-engine
 
-> fuzz targets: — ｜ 夜巡: module_tests / failpoints ｜ src 文件 42（🔴零测试 14）｜ tests/ 文件 2
+> fuzz targets: — ｜ 夜巡: module_tests / failpoints ｜ src 文件 43（🔴零测试 10）｜ tests/ 文件 3
 
 **src/ 内嵌**
 
 | 文件 | #[test] | tokio::test | proptest! | fail_point! | 状态 |
 |------|---------|-------------|-----------|-------------|------|
+| src/alter.rs |  |  |  |  | 🔴 |
 | src/hooks/adapters/access_log.rs |  |  |  |  | 🔴 |
-| src/hooks/adapters/audit.rs |  |  |  |  | 🔴 |
-| src/hooks/adapters/authz.rs |  |  |  |  | 🔴 |
-| src/hooks/adapters/cdc.rs |  |  |  |  | 🔴 |
-| src/hooks/adapters/freshness.rs |  |  |  |  | 🔴 |
 | src/hooks/adapters/hot_region.rs |  |  |  |  | 🔴 |
 | src/hooks/adapters/jwt.rs |  |  |  |  | 🔴 |
-| src/hooks/adapters/query_hooks.rs |  |  |  |  | 🔴 |
 | src/hooks/adapters/raft_flow.rs |  |  |  |  | 🔴 |
 | src/hooks/adapters/util.rs |  |  |  |  | 🔴 |
 | src/learner.rs |  |  |  |  | 🔴 |
@@ -659,9 +655,14 @@
 | src/engine_entity_persist_tests.rs | 20 |  |  |  | 🟢 |
 | src/ffx_engine_boundary_tests.rs | 52 |  |  |  | 🟢 |
 | src/hooks/adapters/alert_webhook.rs | 3 |  |  |  | 🟡 |
-| src/hooks/adapters/rls.rs | 10 |  |  |  | 🟢 |
+| src/hooks/adapters/audit.rs | 3 |  |  |  | 🟡 |
+| src/hooks/adapters/authz.rs | 4 |  |  |  | 🟡 |
+| src/hooks/adapters/cdc.rs | 1 |  |  |  | 🟡 |
+| src/hooks/adapters/freshness.rs | 1 |  |  |  | 🟡 |
+| src/hooks/adapters/query_hooks.rs | 3 |  |  |  | 🟡 |
+| src/hooks/adapters/rls.rs | 19 |  |  |  | 🟢 |
 | src/hooks/adapters/tests.rs | 27 | 2 |  |  | 🟢 |
-| src/hooks/write_logger.rs | 2 |  |  |  | 🟡 |
+| src/hooks/write_logger.rs | 4 |  |  |  | 🟡 |
 | src/lib.rs | 3 |  |  | 2 | 🟡 |
 | src/memory_arbiter.rs | 3 |  |  |  | 🟡 |
 | src/plugin/tests/embedding_plugin_boundary_tests.rs | 9 |  |  |  | 🟡 |
@@ -683,11 +684,12 @@
 | 文件 | 用例数 | 状态 |
 |------|--------|------|
 | tests/distributed_sql_e2e.rs | 1 | 🟡 |
+| tests/engine_config_expand_tests.rs | 2 | 🟡 |
 | tests/table_handles_tests.rs | 9 | 🟡 |
 
 ## pks-executor
 
-> fuzz targets: — ｜ 夜巡: module_tests / proptest ｜ src 文件 157（🔴零测试 15）｜ tests/ 文件 2
+> fuzz targets: — ｜ 夜巡: module_tests / proptest ｜ src 文件 164（🔴零测试 15）｜ tests/ 文件 2
 
 **src/ 内嵌**
 
@@ -718,6 +720,7 @@
 | src/agent_memory.rs | 2 |  |  |  | 🟡 |
 | src/agent_memory_helpers_cov_tests.rs | 9 |  |  |  | 🟡 |
 | src/aggregate/aggregate_helpers_tests.rs | 20 |  |  |  | 🟢 |
+| src/aggregate/aggregate_join_cov_tests.rs | 5 |  |  |  | 🟡 |
 | src/aggregate/mod.rs | 5 |  |  |  | 🟡 |
 | src/arrow_util.rs | 2 |  |  |  | 🟡 |
 | src/audit/audit_log.rs | 13 |  |  |  | 🟢 |
@@ -770,7 +773,8 @@
 | src/dispatch.rs | 12 |  |  |  | 🟢 |
 | src/dispatch_cov_tests.rs | 6 |  |  |  | 🟡 |
 | src/dispatch_guard.rs | 2 |  |  |  | 🟡 |
-| src/dispatch_post.rs | 4 |  |  |  | 🟡 |
+| src/dispatch_m_cov_tests.rs | 8 |  |  |  | 🟡 |
+| src/dispatch_post.rs | 6 |  |  |  | 🟡 |
 | src/dispatch_validate.rs | 4 |  |  |  | 🟡 |
 | src/dispatch_validate_cov_tests.rs | 9 |  |  |  | 🟡 |
 | src/dsqp_vector_e2e_tests.rs | 1 |  |  |  | 🟡 |
@@ -792,7 +796,8 @@
 | src/graph_query.rs | 3 |  |  |  | 🟡 |
 | src/graph_rag.rs | 2 |  |  |  | 🟡 |
 | src/hybrid_search.rs | 4 |  |  |  | 🟡 |
-| src/insert.rs | 13 |  |  |  | 🟢 |
+| src/insert.rs | 16 |  |  |  | 🟢 |
+| src/insert_b8_ttl_cov_tests.rs | 3 |  |  |  | 🟡 |
 | src/intent_gate/approval.rs | 1 |  |  |  | 🟡 |
 | src/intent_gate/gate.rs | 7 |  |  |  | 🟡 |
 | src/intent_gate/gate_confirm_cov_tests.rs | 8 |  |  |  | 🟡 |
@@ -816,6 +821,7 @@
 | src/pipeline/pipeline_result.rs | 9 |  |  |  | 🟡 |
 | src/pipeline/pipeline_serial.rs | 3 |  |  |  | 🟡 |
 | src/pipeline/pipeline_serial_cov_tests.rs | 6 |  |  |  | 🟡 |
+| src/pipeline/saga_comp_cov_tests.rs | 5 |  |  |  | 🟡 |
 | src/pipeline/saga_ops.rs | 10 |  |  |  | 🟢 |
 | src/pipeline/saga_ops_helpers.rs | 1 |  |  |  | 🟡 |
 | src/planner/planner_core.rs | 2 |  |  |  | 🟡 |
@@ -830,11 +836,14 @@
 | src/secondary_index/range.rs | 5 |  |  |  | 🟡 |
 | src/select.rs | 20 |  |  |  | 🟢 |
 | src/select_gsi_cov_tests.rs | 10 |  |  |  | 🟢 |
+| src/select_hooks_cov_tests.rs | 3 |  |  |  | 🟡 |
 | src/select_insert_cov_tests.rs | 17 |  |  |  | 🟢 |
 | src/select_postprocess.rs | 9 |  |  |  | 🟡 |
 | src/spatial_ops/ops.rs | 10 |  |  |  | 🟢 |
 | src/state.rs | 9 |  |  |  | 🟡 |
+| src/state_batch_fp_tests.rs | 1 |  |  |  | 🟡 |
 | src/state_cov_tests.rs | 14 |  |  |  | 🟢 |
+| src/state_select_cov_tests.rs | 8 |  |  |  | 🟡 |
 | src/table_lock.rs | 7 |  |  |  | 🟡 |
 | src/trace_id_cov_tests.rs | 4 |  |  |  | 🟡 |
 | src/transaction.rs | 6 |  |  | 2 | 🟡 |
@@ -1277,7 +1286,7 @@
 
 ## pks-storage
 
-> fuzz targets: pax_block*, pax_compress*, pax_multitable_opseq*, pax_opseq*, persist_codec*, wal_codec, wal_decode* ｜ 夜巡: module_tests / proptest / failpoints / fuzz ｜ src 文件 173（🔴零测试 29）｜ tests/ 文件 50
+> fuzz targets: pax_block*, pax_compress*, pax_multitable_opseq*, pax_opseq*, persist_codec*, wal_codec, wal_decode* ｜ 夜巡: module_tests / proptest / failpoints / fuzz ｜ src 文件 175（🔴零测试 26）｜ tests/ 文件 51
 
 **src/ 内嵌**
 
@@ -1293,12 +1302,9 @@
 | src/pax_backend/mod_helpers.rs |  |  |  |  | 🔴 |
 | src/pax_backend/pax_block_cache.rs |  |  |  |  | 🔴 |
 | src/pax_backend/pax_lazy_stream.rs |  |  |  |  | 🔴 |
-| src/pax_backend/pax_table_tiered.rs |  |  |  |  | 🔴 |
 | src/pax_backend/sharded_key_index.rs |  |  |  |  | 🔴 |
-| src/pax_backend/utils/pax_io_read.rs |  |  |  |  | 🔴 |
 | src/pax_backend/utils/pax_io_table.rs |  |  |  |  | 🔴 |
 | src/pax_compress/compress.rs |  |  |  |  | 🔴 |
-| src/pax_compress/encoding/codec.rs |  |  |  |  | 🔴 |
 | src/pipeline_core/wal.rs |  |  |  |  | 🔴 |
 | src/saga/executor.rs |  |  |  |  | 🔴 |
 | src/saga/types.rs |  |  |  |  | 🔴 |
@@ -1330,10 +1336,11 @@
 | src/columnar_store/block/block_more_tests.rs | 7 |  |  |  | 🟡 |
 | src/columnar_store/block/encoding_select.rs | 10 |  |  |  | 🟢 |
 | src/columnar_store/block/encoding_select_tests.rs | 11 |  |  |  | 🟢 |
+| src/columnar_store/block/mod.rs | 6 |  |  |  | 🟡 |
 | src/columnar_store/block/tests.rs | 11 |  |  |  | 🟢 |
 | src/columnar_store/block_tests.rs | 8 |  |  |  | 🟡 |
 | src/columnar_store/manager_table_tests.rs | 7 |  |  |  | 🟡 |
-| src/columnar_store/table.rs | 8 |  |  |  | 🟡 |
+| src/columnar_store/table.rs | 10 |  |  |  | 🟢 |
 | src/columnar_store/tests.rs | 32 |  |  |  | 🟢 |
 | src/columnar_store/zero_copy_tests.rs | 4 |  |  |  | 🟡 |
 | src/field_index/bitmap.rs | 8 |  |  |  | 🟡 |
@@ -1342,7 +1349,7 @@
 | src/field_index/tests.rs | 8 |  |  |  | 🟡 |
 | src/filter_optimizer/conditions.rs | 8 |  |  |  | 🟡 |
 | src/filter_optimizer/context.rs | 10 |  |  |  | 🟢 |
-| src/filter_optimizer/optimizer.rs | 5 |  |  |  | 🟡 |
+| src/filter_optimizer/optimizer.rs | 9 |  |  |  | 🟡 |
 | src/filter_optimizer/region_bridge.rs | 4 |  |  |  | 🟡 |
 | src/filter_optimizer/scalar_tests.rs | 6 |  |  |  | 🟡 |
 | src/filter_optimizer/stats.rs | 12 |  |  |  | 🟢 |
@@ -1354,7 +1361,7 @@
 | src/observer_tests.rs | 4 |  |  |  | 🟡 |
 | src/pax_backend/backend_helper_more_tests.rs | 4 |  |  |  | 🟡 |
 | src/pax_backend/backend_helpers.rs | 6 |  |  |  | 🟡 |
-| src/pax_backend/backend_impl.rs | 3 |  |  |  | 🟡 |
+| src/pax_backend/backend_impl.rs | 9 |  |  |  | 🟡 |
 | src/pax_backend/backend_impl_api2_tests.rs | 7 |  |  |  | 🟡 |
 | src/pax_backend/backend_impl_api_tests.rs | 6 |  |  |  | 🟡 |
 | src/pax_backend/backend_impl_deep_tests.rs | 7 |  |  |  | 🟡 |
@@ -1364,22 +1371,23 @@
 | src/pax_backend/hot_region.rs | 7 |  |  |  | 🟡 |
 | src/pax_backend/lazy_stream_tests.rs | 4 |  |  |  | 🟡 |
 | src/pax_backend/low_coverage_tests.rs | 11 |  |  |  | 🟢 |
-| src/pax_backend/mod.rs | 8 |  |  | 1 | 🟡 |
+| src/pax_backend/mod.rs | 14 |  |  | 1 | 🟢 |
 | src/pax_backend/mod_helpers_tests.rs | 12 |  |  |  | 🟢 |
 | src/pax_backend/mod_tests.rs | 7 |  |  |  | 🟡 |
 | src/pax_backend/pax_backend_mod_surface_tests.rs | 3 |  |  |  | 🟡 |
-| src/pax_backend/pax_blocks.rs | 20 |  |  |  | 🟢 |
+| src/pax_backend/pax_blocks.rs | 25 |  |  |  | 🟢 |
 | src/pax_backend/pax_blocks_tests.rs | 6 |  |  |  | 🟡 |
-| src/pax_backend/pax_scan_filter.rs | 4 |  |  |  | 🟡 |
+| src/pax_backend/pax_scan_filter.rs | 9 |  |  |  | 🟡 |
 | src/pax_backend/pax_scan_more_tests.rs | 5 |  |  |  | 🟡 |
-| src/pax_backend/pax_table.rs | 10 |  |  |  | 🟢 |
-| src/pax_backend/pax_table_aggregate.rs | 17 |  |  |  | 🟢 |
+| src/pax_backend/pax_table.rs | 13 |  |  |  | 🟢 |
+| src/pax_backend/pax_table_aggregate.rs | 21 |  |  |  | 🟢 |
 | src/pax_backend/pax_table_lifecycle_tests.rs | 6 |  |  |  | 🟡 |
-| src/pax_backend/pax_table_scan.rs | 9 |  |  |  | 🟡 |
+| src/pax_backend/pax_table_scan.rs | 14 |  |  |  | 🟢 |
 | src/pax_backend/pax_table_scan_facade_tests.rs | 4 |  |  |  | 🟡 |
 | src/pax_backend/pax_table_scan_gather_tests.rs | 6 |  |  |  | 🟡 |
 | src/pax_backend/pax_table_scan_normalize_tests.rs | 2 |  |  |  | 🟡 |
-| src/pax_backend/pax_table_write.rs | 23 |  |  |  | 🟢 |
+| src/pax_backend/pax_table_tiered.rs | 5 |  |  |  | 🟡 |
+| src/pax_backend/pax_table_write.rs | 27 |  |  |  | 🟢 |
 | src/pax_backend/pax_table_write_raw_decode_tests.rs | 8 |  |  |  | 🟡 |
 | src/pax_backend/pax_table_write_slowpath_tests.rs | 5 |  |  |  | 🟡 |
 | src/pax_backend/pax_write_tests.rs | 8 |  |  |  | 🟡 |
@@ -1387,17 +1395,19 @@
 | src/pax_backend/rotation_cluster.rs | 6 |  |  |  | 🟡 |
 | src/pax_backend/scan_filter_tests.rs | 9 |  |  |  | 🟡 |
 | src/pax_backend/sharded_key_index_tests.rs | 6 |  |  |  | 🟡 |
+| src/pax_backend/speculative_columns.rs | 5 |  |  |  | 🟡 |
 | src/pax_backend/tests.rs | 27 |  |  |  | 🟢 |
-| src/pax_backend/utils/filter.rs | 8 |  |  |  | 🟡 |
+| src/pax_backend/utils/filter.rs | 12 |  |  |  | 🟢 |
 | src/pax_backend/utils/filter_simd_tests.rs | 7 |  |  |  | 🟡 |
 | src/pax_backend/utils/pax_io.rs | 6 |  |  | 2 | 🟡 |
-| src/pax_backend/utils/pax_io_column.rs | 8 |  |  |  | 🟡 |
+| src/pax_backend/utils/pax_io_column.rs | 18 |  |  |  | 🟢 |
 | src/pax_backend/utils/pax_io_column_guards_tests.rs | 12 |  |  |  | 🟢 |
+| src/pax_backend/utils/pax_io_read.rs | 5 |  |  |  | 🟡 |
 | src/pax_backend/utils/pax_io_read_err_tests.rs | 3 |  |  |  | 🟡 |
 | src/pax_backend/utils/pax_io_read_tests.rs | 4 |  |  |  | 🟡 |
 | src/pax_backend/utils/pax_io_write_tests.rs | 9 |  |  |  | 🟡 |
 | src/pax_backend/utils/pax_lazy.rs | 6 |  |  |  | 🟡 |
-| src/pax_backend/utils/pax_stream.rs | 7 |  |  |  | 🟡 |
+| src/pax_backend/utils/pax_stream.rs | 8 |  |  |  | 🟡 |
 | src/pax_backend/utils/pax_stream_column_tests.rs | 16 |  |  |  | 🟢 |
 | src/pax_backend/utils/two_phase_roundtrip_tests.rs | 5 |  |  |  | 🟡 |
 | src/pax_backend/utils/type_convert.rs | 4 |  |  |  | 🟡 |
@@ -1410,6 +1420,7 @@
 | src/pax_compress/codec_proptests.rs | 3 |  | 1 |  | 🟡 |
 | src/pax_compress/codec_roundtrip_tests.rs | 16 |  |  |  | 🟢 |
 | src/pax_compress/compress_deep_tests.rs | 13 |  |  |  | 🟢 |
+| src/pax_compress/encoding/codec.rs | 7 |  |  |  | 🟡 |
 | src/pax_compress/encoding/codec_guard_tests.rs | 4 |  |  |  | 🟡 |
 | src/pax_compress/encoding/tests.rs | 16 |  |  |  | 🟢 |
 | src/pax_compress/tests.rs | 5 |  |  |  | 🟡 |
@@ -1490,6 +1501,7 @@
 | tests/pax_failpoints_tests.rs | 3 | 🟡 |
 | tests/pax_format_fuzz_tests.rs | 2 | 🟡 |
 | tests/pax_incremental_tests.rs | 12 | 🟢 |
+| tests/pax_io_column_v4_matrix_tests.rs | 5 | 🟡 |
 | tests/pax_lazy_tests.rs | 14 | 🟢 |
 | tests/pax_parallel_tests.rs | 3 | 🟡 |
 | tests/pax_roundtrip_proptest.rs | 3 | 🟡 |
@@ -1514,7 +1526,7 @@
 
 ## pks-vector
 
-> fuzz targets: vector_quant, vector_vec0 ｜ 夜巡: module_tests / proptest / fuzz ｜ src 文件 161（🔴零测试 52）｜ tests/ 文件 0
+> fuzz targets: vector_quant, vector_vec0 ｜ 夜巡: module_tests / proptest / fuzz ｜ src 文件 161（🔴零测试 49）｜ tests/ 文件 0
 
 **src/ 内嵌**
 
@@ -1544,8 +1556,6 @@
 | src/storage/vector/hnsw_ops/compact.rs |  |  |  |  | 🔴 |
 | src/storage/vector/hybrid_optimizer/optimizer.rs |  |  |  |  | 🔴 |
 | src/storage/vector/hybrid_optimizer/scan.rs |  |  |  |  | 🔴 |
-| src/storage/vector/id_compression/ans.rs |  |  |  |  | 🔴 |
-| src/storage/vector/id_compression/compressor.rs |  |  |  |  | 🔴 |
 | src/storage/vector/ivf2_helpers.rs |  |  |  |  | 🔴 |
 | src/storage/vector/ivf_pq/core.rs |  |  |  |  | 🔴 |
 | src/storage/vector/ivf_pq/public.rs |  |  |  |  | 🔴 |
@@ -1558,7 +1568,6 @@
 | src/storage/vector/quake_adaptive/selector.rs |  |  |  |  | 🔴 |
 | src/storage/vector/rbac.rs |  |  |  |  | 🔴 |
 | src/storage/vector/self_learning/core.rs |  |  |  |  | 🔴 |
-| src/storage/vector/self_learning/drift.rs |  |  |  |  | 🔴 |
 | src/storage/vector/self_learning/drift_adwin.rs |  |  |  |  | 🔴 |
 | src/storage/vector/self_learning/es_tune.rs |  |  |  |  | 🔴 |
 | src/storage/vector/self_learning/few_shot.rs |  |  |  |  | 🔴 |
@@ -1582,7 +1591,7 @@
 | src/storage/quotient_filter.rs | 10 |  |  |  | 🟢 |
 | src/storage/quotient_filter/quotient_filter_helpers.rs | 9 |  |  |  | 🟡 |
 | src/storage/vector/bitpack_boundary_tests.rs | 13 |  |  |  | 🟢 |
-| src/storage/vector/crack_ivf/partitioning.rs | 11 |  |  |  | 🟢 |
+| src/storage/vector/crack_ivf/partitioning.rs | 15 |  |  |  | 🟢 |
 | src/storage/vector/crack_ivf/search.rs | 4 |  |  |  | 🟡 |
 | src/storage/vector/diskann_boundary_tests.rs | 20 |  |  |  | 🟢 |
 | src/storage/vector/distance/distance_simd.rs | 4 |  |  |  | 🟡 |
@@ -1615,7 +1624,9 @@
 | src/storage/vector/hybrid_optimizer/partition.rs | 17 |  |  |  | 🟢 |
 | src/storage/vector/hybrid_optimizer/scan_tests.rs | 7 |  |  |  | 🟡 |
 | src/storage/vector/hybrid_optimizer/tests.rs | 3 |  |  |  | 🟡 |
+| src/storage/vector/id_compression/ans.rs | 5 |  |  |  | 🟡 |
 | src/storage/vector/id_compression/bitpack.rs | 6 |  |  |  | 🟡 |
+| src/storage/vector/id_compression/compressor.rs | 12 |  |  |  | 🟢 |
 | src/storage/vector/ivf2.rs | 3 |  |  |  | 🟡 |
 | src/storage/vector/ivf_pq/train.rs | 5 |  |  |  | 🟡 |
 | src/storage/vector/litune/q_learning.rs | 8 |  |  |  | 🟡 |
@@ -1634,6 +1645,7 @@
 | src/storage/vector/quake_adaptive/predictor.rs | 5 |  |  |  | 🟡 |
 | src/storage/vector/self_learning/core/core_tests.rs | 22 |  |  |  | 🟢 |
 | src/storage/vector/self_learning/core_helpers.rs | 13 |  |  |  | 🟢 |
+| src/storage/vector/self_learning/drift.rs | 9 |  |  |  | 🟡 |
 | src/storage/vector/self_learning/query_plan.rs | 5 |  |  |  | 🟡 |
 | src/storage/vector/self_learning/workload.rs | 7 |  |  |  | 🟡 |
 | src/storage/vector/semantic_cache/cache_core.rs | 8 |  |  |  | 🟡 |
@@ -1650,7 +1662,7 @@
 | src/storage/vector/store/meta.rs | 5 |  |  |  | 🟡 |
 | src/storage/vector/store/search.rs | 6 |  |  |  | 🟡 |
 | src/storage/vector/store/search_alt.rs | 6 |  |  |  | 🟡 |
-| src/storage/vector/store/search_extra.rs | 6 |  |  |  | 🟡 |
+| src/storage/vector/store/search_extra.rs | 15 |  |  |  | 🟢 |
 | src/storage/vector/svfusion/async_prefetch.rs |  | 5 |  |  | 🟡 |
 | src/storage/vector/svfusion/engine.rs | 14 | 4 |  |  | 🟢 |
 | src/storage/vector/svfusion/engine_helpers.rs | 7 |  |  |  | 🟡 |
@@ -1684,6 +1696,6 @@
 
 ---
 
-> 全仓 src 零测试文件（不含 lib.rs/mod.rs）合计：299 个；其中 >300 行（原始行数口径）的见各 crate 分节。
+> 全仓 src 零测试文件（不含 lib.rs/mod.rs）合计：288 个；其中 >300 行（原始行数口径）的见各 crate 分节。
 > 注意与 plan41-coverage-closure.md「38 个 >300 行零内嵌测试文件」数字不可直接对表——对方口径按 R1-R9 后余量/有效代码行统计，本清单为原始行数全仓扫描，两套数字各自内部自洽。
 > 零测试文件 Top3：pks-vector / pks-bitcask / pks-crypto——与 crate 级覆盖率排名（executor 最低）不同维度：executor 是「测过的文件不够深」，vector/bitcask 是「没测的文件多」。

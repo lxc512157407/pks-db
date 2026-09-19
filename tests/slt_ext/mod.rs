@@ -531,6 +531,7 @@ mod tests {
         let (out, _) = preprocess_ext(src, &root()).unwrap();
         assert!(out.contains("SELECT INT"), "out={out}");
     }
+
 }
 
 /// DuckDB 专有 DDL 识别（方言吞吐判定）：
@@ -553,3 +554,4 @@ fn is_duckdb_dialect_ddl(sql: &str) -> bool {
         || upper.starts_with("DROP FUNCTION")
         || (upper.starts_with("CREATE SCHEMA ") && s.contains('.'))
 }
+
