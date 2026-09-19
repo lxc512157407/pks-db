@@ -13,6 +13,13 @@ pub struct EntityDef {
     /// 存储模式：Region（默认）或 Legacy。
     #[serde(default)]
     pub mode: NamespaceMode,
+    /// 聚类键声明（plan46 v1.13 裁决：表级语义归 EntityDef，盘上文件不再存——
+    /// 原 v4 聚类 TLV 尾段随 v5 终结，写侧 rotation/recluster 从此处取键）。
+    /// serde(default) 必须保留：存量 schema json（benches/tpch_data 等 182 个）
+    /// 无此键，缺失时反序列化须落 None 而非报错（backend_impl 加载点静默跳过，
+    /// 报错 = 全部表静默消失）。
+    #[serde(default)]
+    pub cluster_by: Option<String>,
 }
 
 impl Default for EntityDef {
@@ -22,6 +29,7 @@ impl Default for EntityDef {
             fields: Vec::new(),
             relations: HashMap::new(),
             mode: NamespaceMode::Region,
+            cluster_by: None,
         }
     }
 }
@@ -156,5 +164,26 @@ mod entity_def_tests {
         assert!(d.indexed_fields().is_empty());
         assert!(d.zone_map_fields().is_empty());
         assert!(d.embed_fields().is_empty());
+    }
+
+    /// plan46 v1.13：存量 schema json 无 cluster_by 键，缺字段必须落 None 而非报错
+    /// （防 backend_impl 加载点静默跳过 → 全部表消失）。
+    #[test]
+    fn cluster_by_missing_key_deserializes_to_none() {
+        // v1.13 之前的 json 形态（四键，无 cluster_by）
+        let legacy = r#"{"table_name":"t","fields":[],"relations":{},"mode":"region"}"#;
+        let d: EntityDef = serde_json::from_str(legacy).expect("存量 json 反序列化必须成功");
+        assert_eq!(d.cluster_by, None);
+
+        // 新形态：带 cluster_by 键
+        let with_key =
+            r#"{"table_name":"t","fields":[],"cluster_by":"ts"}"#;
+        let d2: EntityDef = serde_json::from_str(with_key).expect("带 cluster_by 的 json 必须成功");
+        assert_eq!(d2.cluster_by.as_deref(), Some("ts"));
+
+        // postcard 路径（serialize_entity 同一结构）roundtrip
+        let bytes = crate::entity::schema::serialize_entity(&d2).expect("序列化成功");
+        let back = crate::entity::schema::deserialize_entity(&bytes).expect("反序列化成功");
+        assert_eq!(back.cluster_by.as_deref(), Some("ts"));
     }
 }

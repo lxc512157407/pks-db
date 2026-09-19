@@ -60,6 +60,7 @@ mod tests {
                 },
             )]),
             mode: crate::entity::relation::NamespaceMode::Region,
+            cluster_by: Some("id".into()),
         }
     }
 

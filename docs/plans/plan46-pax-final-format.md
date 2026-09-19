@@ -1,7 +1,7 @@
 # PKS 存储格式最终规格（plan46）
 
-> 版本：v1.10（第十一轮终验——文字层封卷）  
-> 状态：**文字层封卷；冻结待 §7.9 代码级从零解析器验收（batch-1 前），通过即冻结**  
+> 版本：v1.11（重开封卷——嵌套原生支持 + 冻结后演进政策 + region CRC 位预留并入）  
+> 状态：**v1.12 格式冻结——§7.9 代码级从零解析器演练通过（crates/pks-format 29 测试全绿，13 项发现全处置，见附录 G v1.12）；batch-1 解除阻塞**  
 > 目标：一步集大成，零包袱快速超车，开源即冻结  
 
 ---
@@ -132,7 +132,7 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 | v2 (~08中) | 1 | 6 | 4 | 2 | 6 | 2 | 5 | 4 | 0 | 0 | 7 | 3 | **40** |
 | v3 (08-26) | 6 | 6 | 5 | 3 | 6 | 2 | 6 | 7 | 0 | 0 | 7 | 3 | **51** |
 | v4 (08-28) | 6 | 8 | 8 | 6 | 7 | 3 | 5 | 9 | 0 | 0 | 8 | 3 | **63** |
-| **v5 设计** | **8** | **9** | **9** | **8** | **7** | **7** | **8** | **9** | **1** | **7** | **9** | **5** | **87** |
+| **v5 设计** | **9** | **9** | **9** | **8** | **7** | **7** | **8** | **9** | **1** | **7** | **9** | **5** | **88** |
 | DuckDB | 9 | 10 | 9 | 8 | 8 | 6 | 9 | 8 | 8 | 4 | 10 | 6 | **95** |
 | Parquet | 8 | 8 | 8 | 9 | 6 | 4 | 9 | 10 | 10 | 6 | 7 | 9 | **94** |
 | ClickHouse | 8 | 9 | 10 | 9 | 10 | 7 | 7 | 7 | 7 | 7 | 4 | 6 | **91** |
@@ -143,20 +143,20 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 > - v5 为**设计分**（每项含实现漂移风险），其余为**生产实测分**
 > - "生态互操作"评分指存储格式本身的能力，架构层面通过 Arrow 进出口已解决（见 2.2 节）
 > - 评分口径：10 分 = 该维度业界最佳，1 分 = 严重缺陷或缺失
-> - **总分为 12 维逐格加总**（v1.1 修正：v1.0 版 v1/v2/v3/v4/v5/DuckDB/CH/Iceberg 总分均有算术错误，已重算——v4 实际 63 分，比 v1.0 显示的更强，对标结论不翻转）
+> - **总分为 12 维逐格加总**（v1.1 修正：v1.0 版 v1/v2/v3/v4/v5/DuckDB/CH/Iceberg 总分均有算术错误，已重算——v4 实际 63 分，比 v1.0 显示的更强，对标结论不翻转；v1.11：嵌套帧 enc 13/14 入 spec，完整性 8→9、总分 87→88，口径仍为设计分）
 
 ### 3.2 评分依据
 
 | 维度 | 依据 |
 |---|---|
-| 完整性 | v1/v2 无校验（位翻转静默错值），v3 块 CRC，v5 头+idx CRC |
+| 完整性 | v1/v2 无校验（位翻转静默错值），v3 块 CRC，v5 头+idx CRC；v1.11 嵌套帧 enc 13/14 入 spec（§4.3.4/§4.3.5），类型完整性缺口闭合（设计分，实现排 batch-4） |
 | 压缩率 | v1 裸，v2 LZ4/ZSTD，v4 去 tag+FORBP+字典，v5 + FLOAT_XOR+FSST+u16 字典 |
 | 扫描吞吐 | v1 逐值 tag，v4 O(1) 跳帧 + 8 块 rayon，v5 大行组 |
 | 点查/剪枝 | v4 idx key 剪枝（无 bloom 落盘），v5 bloom 持久化 |
 | 写入吞吐 | v4 自适应编码，v5 行组变大 delta 粒度粗化（通过配置缓解） |
 | 删除/更新 | deleted 字节 → 块帧位图（唯一源）+ 内存层删除集 + WAL delta_keys（三层合并，见 §4.4.1；v1.9 修正——v1.0 旧设计"稀疏 DV"残留至评分依据表，v1.1 已砍 idx DV 节，依据表述与正文矛盾） |
 | 元数据效率 | v4 1024 行 idx 条目多，v5 分级行组自适应 |
-| 演进/兼容 | v4 帧族已验证二次挂载（enc 8/9），v5 继承 |
+| 演进/兼容 | v4 帧族已验证二次挂载（enc 8/9），v5 继承；冻结后 enc 挂载政策成文化（§4.7，v1.11 新增） |
 | 生态互操作 | 存储格式本身 1 分，架构层面 Arrow 进出口已解决 |
 | AI 原生 | v5 向量帧 enc12 |
 | 嵌入式 | v5 分级行组（嵌入式默认 8192 行） |
@@ -182,15 +182,19 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 | f8 量化召回率 | 低 | - | per-column 精度配置 + 召回率基线文档 |
 | 无 snapshot/时间旅行 | 低 | - | 明确：云原生形态需要时走 manifest 化（v6 触发条件），v5 只留 seq 挂点 |
 | 设计分 vs 实测分 | 低 | - | 评分矩阵标注口径：v5 为设计分，每项含实现漂移风险 |
+| 嵌套递归解析复杂度 | 中 | - | 深度上限 32（写侧超限响亮报错，读侧计数超限响亮报错）；frame_len 逐级可跳过，不理解嵌套语义的消费者可整帧跳过（v1.11 随 enc 13/14 引入） |
+| 嵌套帧无 zone_map | 低 | - | 嵌套帧恒 has_stats=0，不参与剪枝（ offsets 本身无统计语义）；叶字段级统计/剪枝是 batch-4+ 可能增量，非承诺（v1.11） |
+| 嵌套 enc 与 13-15 保留位冲突 | 低 | - | enc 13=LIST / 14=STRUCT 已占用（原 13-15 保留），15 仍保留；冻结后新增 enc 走 §4.7 政策（v1.11） |
 
 ### 3.5 差距分析与超车路径
 
-- **当前**：v5 设计 87/120（v1.1 重算修正——v1.0 总分存在算术错误）
-- **目标**：DuckDB 95（差 8 分），Parquet/Lance/Iceberg 94（差 7 分）
+- **当前**：v5 设计 88/120（v1.11 嵌套入 spec：完整性 8→9；v1.1 曾重算修正 v1.0 总分算术错误）
+- **目标**：DuckDB 95（差 7 分），Parquet/Lance/Iceberg 94（差 6 分）
 - **差距根因与修复**：
   1. **生态互操作 -9 → 架构层面解决**：Arrow 进出口承担互操作职责，存储格式本身得分保持 1 分但总分已不受影响
   2. **idx 原子性 -1**：seq 戳对可修复
   3. **AI 原生落地 -3**：f8 召回率文档 + 实测可修复
+  4. **嵌套缺口已闭合（v1.11）**：enc 13/14 偏移模型入 spec（§4.3.4/§4.3.5），实现排 batch-4（§8.1）
 
 ### 3.5.1 分层预期与超车路径（能否超过 97）
 
@@ -198,10 +202,10 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 
 | 档位 | 分数 | 条件 |
 |---|---|---|
-| 设计分（当前） | 87 | 全部实现漂移风险未兑付（v1.1 重算） |
+| 设计分（当前） | 88 | 全部实现漂移风险未兑付（v1.11 嵌套入 spec；v1.1 重算基数） |
 | spec 兑现 | 92-94 | batch-1~3 落地，bloom/vector/seq/桥全兑现 |
 | **+ 四超车项** | **96-98** | 矩阵内反超 DuckDB 的 95 |
-| 剔除互操作 11 维口径 | DuckDB 87/110 vs v5 86/110 → 含超车项 91~92/110 | 明细：DuckDB 95-8=87；v5 87-1=86；超车项增益 = 完整性+1、点查+1~2、删更+2、元数据+1（v1.0 的"~96/110"无推导依据，已修正） |
+| 剔除互操作 11 维口径 | DuckDB 87/110 vs v5 87/110 → 含超车项 92~93/110 | 明细：DuckDB 95-8=87；v5 88-1=87（v1.11 同步嵌套加分）；超车项增益 = 完整性+1、点查+1~2、删更+2、元数据+1（v1.0 的"~96/110"无推导依据，已修正） |
 
 **路径一：四个超车项（spec 外增量，建议 batch-3 后按实测数据排优先级）**
 
@@ -262,6 +266,7 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 - **.pax 头完整性（v1.7 走查锚点①发现——八轮评审未抓）**：.pax 头 40B 本身无 CRC（idx 头有 header_crc32 而主文件没有，不对称）。**裁决：接受**——兜底链 = 头字段错翻（如 version/num_blocks 翻转）会在后续解析中必然触发块级 CRC 失配或 idx 配对校验失败，响亮报错不静默；不为此加头部 CRC（40B 头的 CRC 覆盖收益 < 头部开销与写路径复杂度）。
 - **version=5** 标识 v5 格式。读侧行为（v1.3 统一，与 4.6 对齐）：**version=4 仅 batch-1 过渡期支持（迁移完成即删）；version<4 响亮报错**（指向迁移工具）。v1.1 的"version<5 报错"与本条矛盾，作废
 - **seq**：扩展到 u64（seq_low+seq_high），与 idx v3 的 u64 seq 对齐。v5 写 seq_low=seq，seq_high=0；**v5 seq 计数器逻辑上 u32，达到 2^32-1 时写入侧响亮报错强制全量重写重置（v1.5 写死——不做回绕不做自动 bump seq_high；零包袱政策下溢出前应已演进 v6，此为兜底）**。
+- **头预读规则（v1.12 补——§7.9 代码级演练发现 F1）**：version 在偏移 4-7，分流前解析器只能保证 32B 可读——**预读长度不得写死 40B**（v4 文件只有 32B 头，写死 40B 会误拒合法 v4 文件）；正确顺序 = 读 32B → 按 version 分流 → version=5 再扩读至 40B。
 
 ### 4.1.1 块边界算法（v1.1 新增——消除双阈值歧义）
 
@@ -291,10 +296,10 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 [CRC32:u4][block_len:u4][row_count:u4][keys × n × i64][deleted 位图][列帧 × num_columns]
 ```
 
-- **CRC32**：块级校验；**覆盖范围 = block_len 字段起至块尾**（不含 CRC 自身 4B；与 v3/v4 口径一致）
+- **CRC32**：块级校验；**覆盖范围 = block_len 字段起至块尾**（不含 CRC 自身 4B；与 v3/v4 口径一致）。**算法参数组（v1.12 钉死——§7.9 代码级演练发现 F10：原文只写"CRC32"未指定变体，不同实现可能算出不同 CRC 而互相拒收）**：IEEE 802.3 反射参数组 = 多项式 0xEDB88320（reflected）、初值 0xFFFFFFFF、终异或 0xFFFFFFFF、输入输出均反射（即 zlib/PNG 同款）；标准检验向量 `crc32("123456789") = 0xCBF43926`，实现须以该向量自检
 - **block_len**：块总长度（自描述，便于跳过；**口径 = block_len 字段自身起至块尾**，即 `块尾 = 块首 + 4 + block_len`——v1.4 修正 v1.3 的 +8 算术错：block_len 字段在偏移 4，从字段首量到块尾只需 +4；idx 基表条目 block_len 同此口径）
 - **row_count**：行数
-- **keys**：**排序键（i64），数据必须按此键升序排列，不允许 null**。key_min = keys[0]、key_max = keys[n-1]（直接取首尾，不做公式推导——变长块下公式不成立）。**键来源规则（v1.3 补全）**：①表有单列 i64 主键 → 用主键值；②无 i64 主键（含复合键/字符串/UUID 键）→ 用**全局连续行号**填充，此时 key 区间退化为行号段——点查剪枝对行号无意义，**复合/字符串/UUID 主键的检索走 batch-4 稀疏主键索引旁车（键样本旁车），不进 .pax keys 字段**
+- **keys**：**排序键（i64），数据必须按此键升序排列，不允许 null**。key_min = keys[0]、key_max = keys[n-1]（直接取首尾，不做公式推导——变长块下公式不成立）。**键来源规则（v1.3 补全）**：①表有单列 i64 主键 → 用主键值；②无 i64 主键（含复合键/字符串/UUID 键）→ 用**全局连续行号**填充，此时 key 区间退化为行号段——点查剪枝对行号无意义，**复合/字符串/UUID 主键的检索走 batch-4 稀疏主键索引旁车（键样本旁车），不进 .pax keys 字段**。**嵌套列（enc 13/14）禁止作为键来源（v1.11）**：嵌套值无全序，keys 字段遇到嵌套列声明为主键时建表侧响亮报错
 - **排序保证（v1.3 补全——块内与块间两层）**：
   - **块内**：keys **非递减**（keys[i] ≤ keys[i+1]，写侧切块前排序保证；同键重复值允许——主键语义由上层唯一性约束承担，格式层不查重。v1.8 修正术语：v1.3 起"严格升序"与"同键重复值允许"同句矛盾——严格升序=不允许相等，按其实现二分查找会误判重复键块）
   - **块间**：**不要求全局有序，只承诺块间 key 区间不重叠**（区间重叠 = 剪枝失效）。实现路径：①批量物化（tpch 类）写侧全局排序后切块，天然既有序又不重叠；②增量追加（热区 rotate 产生的新块）key 区间与既有块**可能重叠**——处置 = 该块 idx 条目 `overlaps=true`（基表条目 block_len bit31，见 4.4），读侧剪枝遇 overlaps 块**不跳过**（保守放行，与 plan30"剪枝是提示不是承诺，多扫不算错"同语义）；重叠消除由 batch-4/5 异步 compaction 归并排序完成
@@ -313,7 +318,9 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 | 10 | **FLOAT_XOR** | `[公共头][base][leading_width][validity?][xorpacked][zone_map]` | DuckDB Chimp |
 | 11 | **FSST** | `[公共头][sym_count][symbols][ref_stream][zone_map]`（`symbols` = 重复 sym_count 次 `[sym_len: u8][sym_bytes]`；**无 validity——null 由 0xFF 哨兵表达，flags.bit0 恒 0**） | DuckDB/FSST 论文 |
 | 12 | **VECTOR** | `[公共头][dim][scalar_type][quant(f8)?][validity?][payload][ivf?][zone_map]`（quant 仅 scalar_type=2 时存在） | Lance v2/USearch |
-| 13-15 | 保留 | - | 未来扩展 |
+| 13 | **LIST** | `[公共头][list_offsets][validity?][子列帧×1][zone_map]` | Arrow offset 模型 |
+| 14 | **STRUCT** | `[公共头][field_count][字段名节][validity?][子列帧×field_count][zone_map]` | Arrow/帧内自描述 |
+| 15 | 保留 | - | 未来扩展 |
 
 > 公共头 = 4.3.0a 的 11B 定长（enc_tag/data_count/frame_len/phys/flags），所有帧统一开头；`?` = 由公共头 flags 位控制存在与否，不在帧体重复声明（v1.4 统一——原表各帧展开头字段与公共头重复/顺序不一致）。
 >
@@ -325,7 +332,7 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 >
 > **forbp packed 位打包（v1.5 写死）**：`base`（phys 定宽 LE）+ `bit_width: u8`（每值有效位宽 0-64）+ `packed` 位流 = 每值取低 bit_width 位、LSB-first 连续排列、跨字节不补齐、总长 = n × bit_width 位向上取整到字节。
 >
-> **dict codes 宽度与 null（v1.5 写死）**：`distinct ≤ 256 → u8`、`≤ 65536 → u16`、否则 u32（宽度由 distinct 决定，读侧先解 codebook 即知）；null 行占位码 = 0（codebook 的 0 号保留给 null，真实符号从 1 号编起）；validity 存在时 null 行码 = 0 且不参与 codebook 构建。
+> **dict codes 宽度与 null（v1.5 写死，v1.12 修边界）**：`distinct ≤ 255 → u8`、`≤ 65535 → u16`、否则 u32（宽度由 distinct 决定，读侧先解 codebook 即知。**v1.12 修——§7.9 代码级演练发现 F6：原文 "≤256→u8 / ≤65536→u16" 是 off-by-one，码值最大 = distinct（真实符号 1~distinct），distinct=256 时码 256 装不进 u8**）；null 行占位码 = 0（codebook 的 0 号保留给 null，真实符号从 1 号编起）；validity 存在时 null 行码 = 0 且不参与 codebook 构建。
 
 #### 4.3.0a 列帧公共头（v1.3 补全——v1.1 遗漏，冻结阻断项；所有列帧以此开头，帧布局表中的 `[...]` 即本头）
 
@@ -336,7 +343,7 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 [data_count: u32]    # 本帧值数 = 块行数（含 null 占位；变长帧 = offset 数 - 1）
 [frame_len: u32]     # 帧总长（含公共头自身，从 enc_tag 起至 zone_map 尾；读侧可整帧跳过）
 [phys: u8]           # 物理类型（附录 C 空间；解析器按此解释后续字段宽度）
-[flags: u8]          # bit0=有 validity（0=全非 null 省略位图）；bit1=有 ivf（VECTOR 专用）；bit2-7 保留（0）
+[flags: u8]          # bit0=有 validity（0=全非 null 省略位图）；bit1=有 ivf（VECTOR 专用）；bit2=有 region CRC 节（§4.3.6，v1.11 预留位定义，位于数据后 zone_map 前）；bit3-7 保留（0）
 ```
 
 - 公共头固定 **11B**（1+4+4+1+1），后接各 enc 特有字段 → validity（若 flags.bit0）→ 数据 → zone_map
@@ -351,7 +358,7 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 |---|---|---|
 | **validity** | `[is_null: u8 × ⌈n/8⌉]` | 位图，bit=1 表示 null；bit 序与行号对应 |
 | **zone_map** | `[has_stats: u8][if has_stats: min(16B)][max(16B)][null_count: u32][distinct_count: u32]` 固定 41B（has_stats=0 时仅 1B，其后整节不存在）。min/max 各 16B：定宽类型左对齐 LE 有符号、高位补零；f32/f64 **按 IEEE 位模式的无符号序**存储原值 4/8B（**NaN 不参与 min/max——v1.5 统一约定：zone_map 只统计非 NaN 值的范围，NaN 行数计入 null_count 之外的正常行数**；与 FLOAT_XOR 帧同一约定，v1.4 旧文"只参与 max"作废）；varlen 取字典序前 16B（不足补零，截断只降剪枝精度不损正确性——剪枝是提示不是承诺）。null_count/distinct_count 用 u32（块内行数上限 u32，u64 浪费） | v1.3 写死逐字节布局（v1.1 版"统一 16B"语义含糊） |
-| **offsets** (var) | `[base: u32][deltas: varint × (n-1)]` | 差分编码：首值原样，后续 varint(delta)；varint = 变长 u32（每字节 7 位数据 + 1 位继续位） |
+| **offsets** (var) | `[base: u32][deltas: varint × data_count]`（共 data_count+1 个 offset；**v1.12 统一记法——§7.9 代码级演练发现 F5：原 "deltas × (n-1)" 的 n 指 offset 数、§4.3.4 LIST 的 n 指 data_count，两处记法冲突，统一后 deltas 数 = data_count，n+1 个 offset 与 LIST 同款 Arrow 模型**） | 差分编码：首值原样，后续 varint(delta)；varint = 变长 u32（每字节 7 位数据 + 1 位继续位，**继续位 = bit7（0x80），低位字节组在前（LEB128 惯例），v1.12 钉死——演练确认原文未写继续位位置**；超过 5 字节仍无终止 = 溢出 u32，读侧响亮报错） |
 | **codebook** (dict) | `[distinct: u32][每条: len(u8) × bytes]` | 按出现顺序编码；**0 号保留给 null，真实符号 1~distinct 映射**（v1.6 同步 4.3 表 null 占位规则，旧文"0~distinct-1"作废） |
 | **bitmap** (帧内大位图封装) | `[is_comp: u8][raw_len: u32][comp_len: u32][payload]` | is_comp=1 时 zstd L3 压缩；is_comp=0 时原样（comp_len==raw_len）。**v1.6 裁决保留**：消费者 = 大位图载荷（deleted 位图 >4KB 时、bloom 落盘位图可选压缩）；validity 小位图（≤⌈n/8⌉ 直接存）与 fixed 小 deleted 位图不用此封装，避免每帧固定开销 |
 
@@ -362,7 +369,7 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
   ```
   [公共头 11B]                         # enc=10, data_count, frame_len, phys (0/1), flags
   [base: 8B 或 4B]                     # 第一个值原样（按 phys 宽度）
-  [leading_width: u8]                  # 全局统一位宽（v1.6 写死：本帧所有值的前导零计数都用 leading_width 位存储——非每值自带计数；0 值特殊码 = 计数全 1 + meaningful 长度 0）
+  [leading_width: u8]                  # 全局统一位宽（v1.6 写死：本帧所有值的前导零计数都用 leading_width 位存储——非每值自带计数；0 值特殊码 = 计数全 1 + meaningful 长度 0。**v1.12 补值域——§7.9 代码级演练发现 F8：f64 帧 leading_width ≤ 63、f32 帧 ≤ 31（前导零计数上限 = 64/32 减 1，63 是合法计数故不能借全 1 位型）；leading_width = 0 仅允许单值帧（count=1，位流为空）；越界读侧响亮报错**）
   [validity?]                           # 若 flags.bit0=1（v1.7 补——v1.6 漏写，导致含 null 浮点列无法解析）
   [xorpacked: bytes]                   # 位流：每值 [前导零计数(leading_width 位)][meaningful bits 长度(6 位)][meaningful bits(变长，LE 位序，跨字节连续)]
   [zone_map]                           # 同公共格式
@@ -387,17 +394,17 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 - **适用**：高重复字符串（分类字段、JSON 路径、URL）
 - **实现**：引入 `fsst` crate（Apache-2.0）做符号表构建，**序列化格式用我们的帧体**（fsst crate 的符号表内存布局不直接落盘，适配层负责转换）
 - **预期压缩比**：70-80%（vs UTF-8）
-- **roundtrip**：decode(encode(x)) == x 逐字节相等；ref_stream 长度 = data_count（值数，含 null 占位；**无 validity——null 仅 0xFF 哨兵，v1.6 删旧句"按 validity 对齐"**）
+- **roundtrip**：decode(encode(x)) == x **逐位相等**（含 NaN payload——实现侧警告（§7.9 代码级演练 F10 抓获）：位重解释必须 `from_bits/to_bits`，`as f64` 是数值转换会毁 payload）；ref_stream 值数 = data_count（含 null 占位；**无 validity——null 仅 0xFF 哨兵，v1.6 删旧句"按 validity 对齐"**）。**v1.12 修"长度 = data_count"矛盾——§7.9 代码级演练发现 F3：0x00 转义后跟 1 原文字节使该值占 2B，流字节数 = data_count + 转义数（变长），"长度 = data_count"仅在无转义时成立；读侧必须按"解出 data_count 个值"消费而非按 data_count 字节定长跳过，否则转义值错位**。每值恰一个引用（符号 ≤8B 或转义字面量 1B）——**多符号长值（URL/JSON 路径场景）本帧体不覆盖，长值走 enc 7/9；若 batch-2 实测需要多符号值，以 idx 同款演进通道补 [值 offsets 节] 再议（v1.12 记录边界，不阻塞冻结）**
 
 #### 4.3.3 enc_tag 12 VECTOR 详细
 
 - **原理**：列式存储向量 + 可选 IVF 索引旁车（v1.1 修正：HNSW **不入格式**——运行时内存索引，重启重建；持久化向量索引只有 IVF）
 - **帧体**（v1.4 修正：删除重复的 validity，按公共头 + 帧体特有字段展开）：
   ```
-  [公共头 11B]                         # enc=12, data_count, frame_len, phys, flags (bit0=has_validity, bit1=has_ivf)
+  [公共头 11B]                         # enc=12, data_count, frame_len, phys, flags (bit0=has_validity, bit1=has_ivf)。**v1.12 钉死 phys 值——§7.9 代码级演练发现 F9：附录 C 无 VECTOR PHYS 编号，原文未定义本帧 phys 字节填什么；裁决：VECTOR 帧 phys 恒 0（占位，向量元素类型由帧内 scalar_type 表达），读侧不校验该字节、写侧恒写 0**
   [dim: u16]                          # 向量维度
   [scalar_type: u8]                   # 0=f32, 1=f16, 2=f8
-  [quant: 8B × dim]                   # 仅 f8：per-dim scale+zero_point；f32/f16 省略
+  [quant: 8B × dim]                   # 仅 f8：per-dim 参数（**v1.12 钉死拆分——§7.9 代码级演练发现 F4：每 dim 8B = [scale: f32 LE][zero_point: f32 LE] 交替 × dim**；f32/f16 省略）
   [validity?]                          # 若 flags.bit0=1，按 §4.3.0a 统一规则（v1.7 统一措辞——原"payload 前接 validity"易误读为 validity 属于 payload）
   [payload: bytes]                    # 平铺向量数据（不含 validity）
   [ivf: 可选节]                       # 若 flags.bit1=1：
@@ -410,6 +417,52 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 - **精度配置**：per-column scalar_type；f8 依赖 quant 参数精确反量化，召回率基线见 7.5
 - **per-column 索引开关**：IVF 存在与否由**列帧头 flag 位**表达（帧头 1 bit），不用文件级 flags——不同向量列可独立建/不建索引
 - **预期**：与 Lance v2 对标，存储减半、检索同速
+- **混合检索一致性（v1.11 新增，batch-3 验收场景）**：向量检索 + 结构化谓词的组合查询，执行顺序契约 = **先结构化剪枝（zone_map/bloom/键区间）→ 再 IVF 桶选择 → 最后扫描层三层删除合并（§4.4.1 公式对向量列同样适用）**。这保证 pre/post-filter 两难题在 PKS 的答案是结构性的：谓词先剪块，剪剩的块才进桶选择，删除一致性由扫描层统一兜底。带谓词召回口径进 §7.5 召回率基线（"带谓词的召回率"单列，不带谓词的召回率不能代表混合场景）
+
+#### 4.3.4 enc_tag 13 LIST 详细（v1.11 新增——嵌套类型之一）
+
+- **原理**：Arrow offset 模型——变长列表 = 每行一个 offset 对 + 子值连续平铺。**不用 Parquet D/R repetition/definition levels**（那套机制与"帧自描述 + 可跳过"原则冲突：读单个子值需要全局 levels 上下文；offset 模型读侧只需本帧 offset 数组）。
+- **帧体**：
+  ```
+  [公共头 11B]                     # enc=13, data_count, frame_len, phys=25(NESTED), flags（bit0=有 validity；嵌套帧无 ivf 无 region CRC，bit1/bit2 恒 0）
+  [list_offsets]                   # 4.3.0b varlen offsets 同款：[base: u32][deltas: varint × n]——n+1 个 offset（data_count+1 个），第 i 行列表 = 子列帧值域 [offsets[i], offsets[i+1])；空列表 = offsets[i]==offsets[i+1]；null 行（validity=1）offset 对内容未定义，读侧必须跳过不解释
+  [validity?]                      # 若 flags.bit0=1（行级 null：整个列表缺失，区别于空列表）
+  [子列帧 × 1]                     # 一个完整列帧（enc 6-14 任意，含公共头+frame_len）——子列帧 data_count = offsets[n]（= 所有列表长度之和），**子列帧可以是 LIST/STRUCT（递归嵌套）**
+  [zone_map]                       # 恒 has_stats=0（1B）——列表无统计语义，不参与剪枝
+  ```
+- **递归深度上限 32**：写侧超限响亮报错；读侧深度计数超限响亮报错（防恶意文件栈溢出/内存炸弹）。**每个子帧自带 frame_len，递归解析在任意层可整体跳过**——不理解嵌套的消费者（如只投影标量列的扫描器）按 frame_len 一步跨过整棵子树，零递归成本
+- **null 单源原则（继承 §4.3.0a）**：行级 null 只用 validity 表达；子值级 null 在子列帧自己的 validity/哨兵表达；offset 对内容不承担 null 语义
+- **roundtrip 要求**：decode(encode(x)) == x 结构相等（逐层 offset、逐子值）；null 行/空列表/嵌套 null 三态必须可区分
+- **适用**：ARRAY、JSON 数组、多值标签、时序多维通道
+
+#### 4.3.5 enc_tag 14 STRUCT 详细（v1.11 新增——嵌套类型之二）
+
+- **原理**：帧内字段名节 + 定长子列帧并排——STRUCT 自描述到"不看 schema 也能枚举字段名与每字段类型"（帧自描述原则贯穿到嵌套层）。**MAP = LIST of STRUCT（key/value 两字段），不设独立 MAP 帧**——映射损失为零（Arrow List<Struct> 同构），少一个帧类型少一分解析器负担。
+- **帧体**：
+  ```
+  [公共头 11B]                     # enc=14, data_count, frame_len, phys=25(NESTED), flags（bit0=有 validity；bit1/bit2 恒 0）
+  [field_count: u16]               # 字段数（≥1；=0 响亮报错——空 STRUCT 用 SQL 层类型表达，格式不承载）
+  [字段名节]                       # 4.1.2 同款：[len: u32][name: utf8] × field_count；字段名唯一（重复响亮报错）
+  [validity?]                      # 若 flags.bit0=1（行级 null：整个 STRUCT 缺失）
+  [子列帧 × field_count]           # 每字段一个完整列帧（enc 6-14 任意，递归允许）——**所有子列帧 data_count 恒等 = 本帧 data_count**（STRUCT 每行同构，与 LIST 的变长 offsets 本质不同），读侧校验不等响亮报错
+  [zone_map]                       # 恒 has_stats=0
+  ```
+- **递归深度上限 32**：同 LIST
+- **null 单源原则**：行级 null 只用 validity；字段级 null 在各子列帧自己的 null 表示里；STRUCT 层无哨兵
+- **roundtrip 要求**：decode(encode(x)) == x 结构相等（字段名/字段序/逐字段值）；null 行/全 null 字段区分可保
+- **适用**：STRUCT 列、JSON 对象、复合事件、MAP（经 LIST of STRUCT）
+
+#### 4.3.6 region CRC 节（v1.11 预留位定义——完整性超车项的格式占位）
+
+- **是什么**：列帧内各数据 region 的独立校验节——Parquet 页级 CRC 的同粒度对应物，把"块级 CRC 损坏定位粗"（§3.4 已知权衡）细化为"帧内 region 级"。
+- **格式（flags.bit2=1 时存在，位于数据载荷之后、zone_map 之前——遵从 §4.3.0a 帧内段序总规则的"可选节"位置）**：
+  ```
+  [region_count: u16]
+  [region_entry × region_count]    # 每条：[region_offset: u32][region_len: u32][crc32: u32]——offset 相对数据载荷首字节
+  ```
+- **定位是占位不是承诺**：本节只冻结 bit2 语义与节布局，**实现排 batch-4+，按 batch-1~3 实测的损坏定位需求决定做否**（超车项纪律：实测数据决定取舍）。写侧 v5 恒写 bit2=0；读侧遇 bit2=1 按本节布局解析（前向兼容由冻结时点保证——开源后读到 bit2=1 的文件必然出自实现本节的后续版本）
+- **与块级 CRC 的关系**：region CRC 命中失败 → 定位到帧内 region；块 CRC 失败但 region 全过 → 头部/固定字段损坏。两层互补不互替
+
 
 ### 4.4 idx v3（索引文件）
 
@@ -422,9 +475,17 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 [基表条目 × num_blocks]  # 每条 28B: offset u64 + block_len u32 + key_min i64 + key_max i64；条目数 = idx 头 num_blocks（idx 自包含；open 时与 .pax 头配对校验，不等=响亮报错——v1.9 同步 v1.7 入头语义，旧注"= .pax 头"不精确）
                          # block_len bit31 = overlaps 标志（idx 读侧跳块前 mask 0x7FFF_FFFF；块帧内 block_len 恒不置 bit31）
                          # key_min/key_max 为纯键值无复用位
-[统计节头]               # 仅 stats_mode=3：[num_indexed_columns: u32][indexed_col_ids: u32 × num_indexed]——**索引列在此显式列出**（v1.6 写死：索引列 = 建表时 schema 标记 indexed 的列，缺省为主键列；条目展开依赖 num_indexed，其位置在统计条目之前，无循环）。**indexed_col_ids 值域 = 列序号 ∈ [0, num_columns-1]（闭区间，共 num_columns 个合法值；v1.9 改闭区间记法——Rust `0..n-1` 是左闭右开漏末列；与列名节/列帧同序；读侧遇越界值响亮报错）**
+[统计节头]               # 仅 stats_mode=3：[num_indexed_columns: u32][indexed_col_ids: u32 × num_indexed]——**索引列在此显式列出**（v1.6 写死：索引列 = 建表时 schema 标记 indexed 的列，缺省为主键列；条目展开依赖 num_indexed，其位置在统计条目之前，无循环）。**indexed_col_ids 值域 = 列序号 ∈ [0, num_columns-1]（闭区间，共 num_columns 个合法值；v1.9 改闭区间记法——Rust `0..n-1` 是左闭右开漏末列；与列名节/列帧同序；读侧遇越界值响亮报错）**。**v1.11：索引列限定为标量列（enc 6-12）——嵌套列（enc 13/14）与 VECTOR 列禁止入 bloom（嵌套无标量语义，VECTOR 已有 ivf），写侧遇嵌套列标记 indexed 响亮报错；读侧遇嵌套列 id 出现在统计节头响亮报错**
 [统计条目 × num_blocks × num_indexed_columns]  # bloom 条目：每块每索引列 [is_present: u8][若在: bitmap_len: u32][bytes]——**条目自带长度**（v1.6 走查抓错：v1.3-v1.5 写"num_bits = row_count × bits_per_key"，但 v1.4 基表条目 row_count 已换 block_len，idx 内无 row_count，位图长度实际依赖块帧数据=跨文件依赖；改为 bitmap_len 显式入盘后每条目自描述，写侧按 row_count×bits_per_key/8 算，读侧不依赖任何外部字段）
+[列统计节]               # 仅 stats_mode=3（v1.13 扩——吸收 idx v2 PXS1 统计节语义，LazyPaxSource 免解压聚合依赖）：[stat_cols: u32][每列 × stat_cols: 每块 × num_blocks 条 [null_count: u32][distinct_count: u32]]——**列序 = .pax 列名节同序（stat_cols 恒 = num_columns，open 配对时校验，不等=响亮报错）；字节推进自包含（stat_cols 先行声明），条目数 = stat_cols × num_blocks**。u32 口径（块行数上限 u32，distinct ≤ 行数——v2 的 u64 收缩一半，值域无损）。列统计先于/后于 bloom 条目的歧义：**本节恒在 bloom 条目之后**（文件尾），读侧两节顺序由布局表固定。mode=0 时无本节（LazyPaxSource 回归解压聚合，写侧恒写 mode=3）。
+                         #
+                         # v1.13 补（行业对照后的关系定义）：
+                         # ① **与 zone_map 的关系 = 同一写时事实的两个投影，非第二真相源**。zone_map（帧尾 41B，含 min/max/null/distinct）服务**扫描期**剪枝（读帧顺带，O(1) 帧尾）；本节服务**规划期**跨文件聚合（idx 单文件顺序读，规划期不打开 .pax 数据——Iceberg manifest 同构设计：DataFile 携带 value_counts/null_value_counts/lower_bounds/upper_bounds，"planning without opening data files"）。§4.4.1 砍 idx DV 的裁决理由（可变删除状态的第二真相源）**不适用于不可变派生统计**——两处同源同写，compaction 重写块时按 §4.4.1 既有义务同步更新。
+                         # ② **全列覆盖语义**：本节覆盖嵌套（enc 13/14）与向量列（它们 zone_map 恒 has_stats=0 无统计，但 null_count 在本节有效）；嵌套列 distinct_count = 行级值 distinct（整个列表/结构体为一个值参与计数）——恰好补上嵌套列规划期统计空缺。
+                         # ③ **Parquet 对照与场景差异**：Parquet 统计全在数据文件 footer（Statistics struct：min/max/null_count/distinct_count），无旁车——单文件场景 footer 一次 seek 足够；且其 distinct_count 实践中通常 unset（精确计数贵，多数 writer 只填 null_count+min/max）。PKS 是多文件物化（tpch 120 文件）+ 规划期跨文件聚合 → 旁车收益真实（v2 PXS1 已验证）。两种模式都是行业正解，按场景选择。PKS distinct 保持写时精确实算（v2 同源，LazyPaxSource 依赖）
 ```
+
+> **v1.13 勘误说明（冻结封卷勘误窗口——batch-1 写盘前修正，idx v3 零落盘文件零实现，此变更不构成格式演进）**：原 v1.12 冻结版 idx v3 无列统计节，直接落盘会使 LazyPaxSource 免解压聚合失效（Q2/Q19 实测 15~25ms 统计税回归，plan44 W1 优化成果丢失）。用户拍板"冻结声明晚没事，性能提升优先"——列统计节并入 v3 布局如上。此后 idx v3 若再变 = 真版本演进（bump idx version 4，§4.7.1 通道三）。
 
 - **idx version 独立演进（v1.5 写死）**：idx version 与 .pax version 是**两个独立版本空间**；v5 格式读写只接受 idx version=3，其他值响亮报错。未来 idx 独立演进（如 bloom 参数扩展）→ bump idx version 并在 .pax 不变的前提下由读侧分发
 - **seq**：与 .pax 文件头 seq 对齐，open 时校验配对，不配对响亮报错（.pax 40B 头 seq_low+seq_high 拼为 u64 与本字段全等比较）
@@ -443,6 +504,8 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 ```
 可见行 = ¬(块帧位图 ∪ 热区删除集 ∪ WAL delta_keys 重放集)   # v1.5 修正公式（v1.3 版"块帧位图 ∪ ¬…"混合极性易误读：三者都是删除集，可见行 = 删除并集的补）
 ```
+
+> **合并的行号对齐前提（v1.12 补——§7.9 代码级演练发现 F2）**：公式三项不同空间——块帧位图按**行号**，热区/WAL 按 **key**。实现必须先做 key→row 解析（keys 块内有序可二分；key 命中 → 对应行置删，同键重复值全删；key 不在本块 → 无操作非报错，删除集是表级的）再取并集，直接按位并集是错的。
 
 | 层 | 载体 | 生命周期 | 格式 |
 |---|---|---|---|
@@ -483,6 +546,7 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 
 - **定位**：生态互操作逃生门
 - **语义**："交换走 Parquet，引擎内走 PAX"
+- **嵌套类型映射（v1.11）**：enc 13 LIST → Arrow List（offset 模型 1:1 同构，零转换）；enc 14 STRUCT → Arrow Struct（字段名节 1:1）；MAP（LIST of STRUCT）→ Arrow Map。Parquet 侧经 Arrow→Parquet 转换（arrow-rs 承担 List/Struct/FixSizeBinary 的 Parquet 表达）；**LIST 元素为 VECTOR 帧的组合**（List<Vector>）导出时降级为 Arrow FixedSizeList<f32>——f8 量化向量先反量化再导出，量化参数不进 Parquet（Parquet 无对应表达）
 
 ### 4.6 兼容政策（v1.1 统一——消除 4.1/4.6/batch-1 三处矛盾）
 
@@ -498,6 +562,40 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 **明确否决的旧承诺**（v1.0 文档 4.6 节"读取 v3 文件"条款作废——与零包袱政策矛盾，DeepSeek 评审确认）：
 - ❌ ~~读取 v3 文件：version=3 时忽略 seq/flags/bloom，块 CRC 校验~~ → v3 走迁移工具，不走读路径
 - ❌ ~~迁移工具支持双向（v5→v4 降级）~~ → **不支持**，零包袱 = 不维护 v4 写路径；回滚 = 回退到迁移前备份，不是格式降级
+
+### 4.7 冻结后演进政策（v1.11 新增——把零包袱速度制度化带过冻结点）
+
+> 本节回答："开源冻结后，格式还能不能长？" 答案：**能，且必须有序**。三条演进通道 + 一条边界声明。
+
+#### 4.7.1 三条演进通道（都不需要 bump .pax version=5）
+
+| 通道 | 载体 | 机制 | 已有先例 |
+|---|---|---|---|
+| **新 enc 挂载** | .pax 列帧 enc_tag | enc 15+（13/14 已用于 LIST/STRUCT）：新编码器以新 enc 号挂载，旧文件零迁移 | enc 8/9（FORBP/字典帧）零版本变更落地 |
+| **新 PHYS 挂载** | .pax 列帧头 phys 字段 | PHYS 26+：新物理类型（如未来 INTERVAL、I256），编号冻结后不可复用 | PHYS 12-24（Phase A 扩容） |
+| **idx version bump** | .idx 文件 version 字段 | 稀疏主键旁车、idx delta 编码、bloom 参数扩展 → idx version 4/5/…，.pax 不动 | §4.4"idx version 独立演进"（v1.5 写死） |
+
+#### 4.7.2 新 enc/PHYS 挂载规则（写死，防"变成下一个 Parquet"）
+
+1. **读侧**：遇未知 enc/PHYS → **响亮报错**（错误消息含 enc/PHYS 值 + 建议升级提示），禁止静默跳过、禁止按猜测布局解析
+2. **写侧**：新 enc/PHYS **默认关闭**，建表 DDL/表级配置显式 opt-in 才启用——旧版本写出的文件永远可被旧读侧完整消费
+3. **帧自描述不变式**：新 enc/PHYS 的帧必须携带公共头 11B（enc_tag/data_count/frame_len/phys/flags）——**不理解新 enc 的消费者仍可按 frame_len 整帧跳过**，这是嵌套帧/超车项能增量落地的结构前提
+4. **挂载登记**：新 enc/PHYS 号进附录 B/C 表（含帧布局/出处/roundtrip 要求），编号一经分配不可复用不可重定义
+
+#### 4.7.3 格式边界声明（plan46 与 plan54 的分界线）
+
+plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语义归 plan54（PKS 类型系统规格）**：
+
+| 归 plan46（本文档） | 归 plan54（类型系统规格） |
+|---|---|
+| PHYS 集合与帧布局（附录 C） | PHYS→SQL 类型映射（I64→BIGINT？STR→VARCHAR？） |
+| 排序序与 zone_map 比较语义（附录 D——盘上 min/max 怎么算） | collation / Unicode 归一化 / 大小写规则 |
+| bloom 哈希输入字节口径（附录 D——跨实现同位图承诺的输入侧） | NULL 三值逻辑 / 聚合 NULL 处理 / ORDER BY NULL 位置 |
+| 类型-编码适配矩阵（附录 E——非法组合读侧报错） | 隐式/显式转换矩阵 / CAST 语义 / 精度舍入 |
+| PHYS→Arrow/Parquet 映射（附录 F——导出桥交付物） | 类型修饰符（VARCHAR(n)/DECIMAL(p,s)）/ UDT / DOMAIN |
+| 嵌套帧结构与深度上限 | 嵌套的 SQL 语法（`->`/`[]` 存取）与查询语义 |
+
+> **一句话边界**：改了会影响"另一个进程读同一文件得到不同结果"的 → plan46；只影响"本进程怎么算"的 → plan54。两层文档通过附录 C（PHYS 清单）与附录 D/E/F（字节口径）交接，plan54 不得定义与 plan46 冲突的存储行为。
 
 ---
 
@@ -527,6 +625,7 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 | **内存占用** | MB/百万行 | 45 MB | 40 MB↓ | RSS 监控 |
 | **写入放大** | 写入/原始 | 1.8x | 1.5x↓ | delta 覆盖写实验 |
 | **Arrow 进出口税** | 相对 plan51 基线 | - | batch-1 后同基座复测 P0/P1，**不退化 >10%**（v1.5 改口径：原"<5ms 绝对值"与 §2.4 的相对提升实测口径不一致；格式换代改的是存储层，判据应为基线保持而非绝对延迟） | dsqp_e2e_bench 复测 |
+| **嵌套帧 roundtrip** | 结构相等率 | N/A（新能力） | 100%（含 null 行/空列表/嵌套 null 三态、深度 32 边界、非法深度 33 拒绝） | batch-4 交付，逐帧锚定（§7.3 纪律） |
 
 > ↑ 表示相对基线提升，↓ 表示降低
 
@@ -575,6 +674,7 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 | 稀疏索引 | ClickHouse (marks) | idx key_min/key_max 剪枝 | 点查/剪枝基准 |
 | 分区裁剪 | Iceberg (manifest) | flags 控制可选节 | 元数据效率 +1 |
 | Parquet 导出桥 | DuckDB (Parquet 桥) | COPY TO parquet | 生态互操作 +1 |
+| 嵌套帧（offset 模型） | Arrow offset 模型（非 Parquet D/R levels） | enc 13 LIST / enc 14 STRUCT，帧内递归（v1.11） | 完整性 +1 |
 
 ---
 
@@ -628,7 +728,7 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 
 - **教训**（plan51 2026-09-19 实锤）：bitcask 序列化 encode 按运行时类型写裸字节、decode 按 schema 读——类型不匹配（String 写 I64 列）时布局错位静默损坏（`row_codec.rs encode_v3_value` vs `fast_scan.rs decode_v3_typed`）
 - **v5 结构性免疫的根因**：列帧 PHYS 在帧头自描述（每列一次 1B），读侧按帧头解释、不依赖外部 schema——这正是帧自描述的设计价值
-- **纪律**：v5 全部 enc 帧的 roundtrip 测试必须含**类型错配注入用例**（写入方类型与 schema 不符时的行为断言：拒绝或显式降级，禁止静默错位）；迁移工具同要求（7.1 的 roundtrip 自测必须跨类型验证）
+- **纪律**：v5 全部 enc 帧的 roundtrip 测试必须含**类型错配注入用例**（写入方类型与 schema 不符时的行为断言：拒绝或显式降级，禁止静默错位）；迁移工具同要求（7.1 的 roundtrip 自测必须跨类型验证）。**嵌套帧追加（v1.11）：①子帧 enc/PHYS 与父帧语义错配注入（如 LIST 子帧声明为 enc 12 VECTOR 但父帧 offsets 语义不符）；②深度 33 注入（写侧必须拒绝）；③null 行 offset 内容垃圾注入（读侧必须跳过不解释）；④STRUCT 子列帧 data_count 不等注入（读侧必须响亮报错）**
 - **同类隐患提示**：直连 BitcaskBackend 自行构造 CompactValue 的调用方（如 audit_log.rs:439）仍暴露在该 pre-existing 面下——存储层 encode/decode 同源化根治另行立项，不属本计划范围
 
 ### 7.8 处置注释与文档回写纪律（v1.2 新增——引 AUDIT-SOP 铁律 9 / plan51 回写惯例）
@@ -645,6 +745,8 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 
 **演练要求**：冻结前，**必须有一人从零写一个最小可解析器**（不要求完整实现，只验证所有路径可解析），走查以下锚点：
 
+> **v1.12 措辞修订（用户拍板："一份资产两用"）**：从零解析器**不是可丢弃的验证工具，是生产解析器骨架的最小版本——保留并扩展，不另起炉灶**。落地位置 = 独立生产 crate `crates/pks-format`（零外部依赖，入 workspace；分层定位遵 §4.7.3——只描述盘上字节，写算分离后计算节点只依赖它即可读 PAX 文件，不背 PaxBackend 写路径依赖树）。**"从零"约束的是实现依据（只看本文本、不 import 生产代码），不是代码寿命**；spec 字节级示例直接转为单元测试（规范的可执行契约），enc/PHYS/flags 常量单源定义于此 crate，batch-1~3 在同一份代码上长大（batch-1 加写路径与 idx 对拍、batch-2/3 补编码器、§8.3 的 pax-reader 开源即本 crate）。
+
 1. **文件级**：magic+version 分流 → version=4 按 32B 头解析 / version=5 按 40B 头解析 → seq 配对校验
 2. **块级**：遍历 idx 基表条目 → 按 offset/block_len 跳块 → 读 block_len 字段 + mask 0x7FFF_FFFF 后跳过块
 3. **列帧级**：逐帧读公共头 11B → 按 enc_tag 分发 → 按 flags 决定 validity 存在性 → 按帧类型走不同解析分支 → 校验 frame_len 一致性
@@ -656,6 +758,12 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 6. **错误路径**：每步遇格式错误必须**响亮报错**（非静默跳过）
 
 **通过标准**：上述 1~6 步每步都有**至少一个字节级示例**（手工写出每步的输入十六进制与解析结果），无歧义、无循环依赖、无跨文件数据依赖。
+
+**v1.11 锚点 7 扩展（嵌套帧解析）**：
+1. **LIST 帧**：公共头 11B → flags.bit0? → list_offsets 解析（base+deltas） → 子列帧递归解析 → zone_map（恒 0）→ 深度计数 +1，校验 ≤32
+2. **STRUCT 帧**：公共头 → field_count → 字段名节逐条解析 → validity? → 子列帧递归解析 → zone_map → 深度计数 +1，校验 ≤32
+3. **递归跳过**：不理解嵌套的消费者（只投影标量列），按 frame_len 一步跳过整个子树
+4. **错误路径**：深度超限 32 → 响亮报错；LIST offsets 长度 ≠ data_count+1 → 报错；STRUCT 子列帧 data_count 不等 → 报错；未知 enc 13/14 → 报错
 
 **未通过后果**：发现任何歧义或依赖，则该锚点**打回 4.x 重写**，不进入冻结。
 
@@ -674,6 +782,20 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 
 走查结论：**文字层依赖链全部打通，无循环、无跨文件数据依赖残留**。剩余风险 = 文字推演覆盖不到的实现层歧义（位流边界、UTF-8 截断等），由 batch-1 前的代码级演练（从零写 Rust 解析器）关闭——**那才是 §7.9 的正式验收，本轮仅为文字预演**。
 
+**代码级演练结果（v1.12 当场执行——正式验收通过，见附录 G v1.12）**：从零解析器落地 `crates/pks-format`（零依赖、入 workspace、API 按生产读侧设计），29 测试全绿（七锚点字节级示例 + NaN roundtrip + 错误路径全覆盖 + 32 层嵌套边界 + 端到端两块两列 + idx 对拍）。
+
+| 锚点 | 结果 | 代码级新发现（文字层 12 轮全漏） |
+|---|---|---|
+| ① 文件级 | ✅ | F1：预读长度不能写死 40B——v4 只有 32B 头，version 分流前只能保证 32B |
+| ② 跳块/idx | ✅ | F11：idx 节顺序（参数节→**基表**→统计节头→bloom 条目）实现写反被字节级测试当场抓获；F13：Block::parse 返回值口径（块总长 vs 列帧区起点）——多块跳块错位，单块测试掩盖 |
+| ③ 列帧 | ✅ | F5：offsets deltas 记法两处冲突（已统一）；F6：dict 码宽判据 off-by-one（已修） |
+| ④ 特殊帧 | ✅ | F3：FSST "长度 = data_count" 与转义 2B 矛盾（已修）；F4：VECTOR quant 8B 拆分未写死（已钉死）；F8：FLOAT_XOR leading_width 值域未写死（已补）；**F10：`as f64` 数值转换 vs `f64::from_bits` 位重解释——NaN payload 全毁，NaN roundtrip 测试关闭** |
+| ⑤ 删除合并 | ✅ | F2：key 集合与行号位图直接并集是错的，key→row 映射步 spec 未写明（已补） |
+| ⑥ 错误路径 | ✅ | 全部响亮报错逐条测试覆盖（retired/未知 enc/矩阵拒绝/CRC/配对/UTF-8/varint 溢出） |
+| ⑦ 嵌套帧 | ✅ | F12：递归 depth 参数在 parse 重入时丢失——深度上限防护失效，恶意文件可绕过（已修，parse 拆 parse_at(depth)） |
+
+**代码级演练结论**：13 项发现（F1-F13）全部处置完毕——4 项 spec 矛盾/缺口当版修复（F3/F5/F6/F9）、4 项边界补写死（F2/F4/F8/CRC32 参数组钉死为 IEEE 802.3）、5 项实现层 bug 由测试抓获并修复（F1/F10/F11/F12/F13，含 1 项会导致数据损坏的 NaN 转换 bug）。**§7.9 正式验收通过，格式冻结。**
+
 ---
 
 ## 8. 实施路线
@@ -684,17 +806,72 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 |---|---|---|---|
 | **batch-1** | 头 40B/idx 原子对 + 行组分级 + bloom + deleted 位图 + u16 字典 + **v4 读路径删除（过渡期先保留，迁移完成即删）** | 全量迁移工具 + 120 文件全 v5 + 性能基线（SF=10 对拍更新 + SF=0.5 惯例）+ **文档回写三处**（architecture.md 存储格式节 / roadmap.md 版本行注"PAX 格式版本 5" / 本文件实测分回填，见 §7.8） | Phase A（v4 收敛） |
 | **batch-2** | FLOAT_XOR + FSST | 编码 roundtrip 测试 + 压缩率对比报告 | batch-1 |
-| **batch-3** | VECTOR 帧 | 向量 roundtrip 测试 + 召回率基线 | batch-2 |
+| **batch-3** | VECTOR 帧 | 向量 roundtrip 测试 + **带谓词召回率基线**（pre-filter/post-filter 两场景） | batch-2 |
+| **batch-4** | **LIST + STRUCT 帧** + 稀疏主键旁车（骑 idx v4）+ region CRC（可选，按 batch-1~3 损坏定位需求决定） | 嵌套帧 roundtrip 测试 + 嵌套深度 32 边界测试 + 键样本旁车 roundtrip + **类型-编码矩阵 roundtrip**（附录 E） | batch-3 |
 
-### 8.2 Phase A：v4 收敛手术（当前会话待完成）
+### 8.2 Phase A：v4 收敛手术（2026-09-19 本会话完成）
 
-> 当前会话已写入 r31 覆盖集钉死矩阵，编译错误已修复待跑。以下为 Phase A 完整清单：
+> Phase A 五步已全部落地，验收全绿。处置记录（中性陈述，防审核重复统计）：
 
-1. **r31 覆盖集钉死矩阵跑绿**：`cargo test -p pks-storage --lib r31_`
-2. **扩 v4 覆盖集**：13 回退变体入帧（新 PHYS 12-24：I4/I8/I16/U8/U16/F32/UUID/IPv4/IPv6/MAC/POINT/RECT/JSON）
-3. **存量迁移**：备份 tpch_data → tpch_data.bak/；load+flush 按原压缩算法重写 32 个 v2/v3 文件
-4. **删旧**：写侧回退道/optimize_column_encoding（死功能）；读侧 `_` 臂/enc 4|5 任务臂/parse_uncompressed/try_write_compressed
-5. **验收**：cargo check --lib 零错误 + 九前缀回归 + llvm-cov + 台账三处
+1. **r31 覆盖集钉死矩阵跑绿** ✅：`cargo test -p pks-storage --lib r31_` 3 测全绿。
+   首跑 `r31_v4_family_pins` 假红（I64/U64/Time/Timestamp 四项误配窄域数据却断言
+   FIXED——窄域 FORBP 优先是 plan38 S1 设计行为），修法 = 宽域数据钉 FIXED 车道 +
+   窄域补钉 FORBP 车道（8 个 FORBP 候选类型双车道全钉）。
+2. **扩 v4 覆盖集** ✅：13 回退变体入帧（PHYS 12-24 与附录 C 逐一对齐）。写侧
+   `typed_fixed_raw`（12 定宽）+ `typed_var_raw`（Json）；读侧 `fixed_raw_to_typed`
+   + `read_v4_var_column` 对称扩臂。I4 盘上 1B i8 值流、读回重打包 I4Buffer
+   （nibble 语义与 pks-common pack_i4 同源）。交付 `r31_new_variants_roundtrip`
+   （13 变体写读 roundtrip，plan46 §7.3 帧布局锚定）。
+3. **存量迁移** ✅：备份 `benches/tpch_data.bak/`（2.1GB）；`pax_transcode` 逐文件
+   重写 32 个 v2/v3 文件（按目录惯例传 lz4/zstd 参数——**注：v4 帧列的 region 级
+   压缩恒走 write_region 的 zstd L3，algo 参数对 v4 帧输出无影响，目录名的算法
+   后缀自此仅是历史惯例标记**），逐文件 `pax_v2_v4_diff` 值级对拍全等后才原子
+   替换。终态 120/120 全 v4。
+4. **删旧** ✅（两轮：写侧 A-4 + 读侧 A-6，用户拍板"该删的删"——旧读臂不保留）：
+   - 写侧（A-4）：`optimize_column_encoding`（死功能：重建 encoding 恒 Plain、编码从不
+     落盘）已删；写侧回退道（legacy cv 流 + try_write_compressed + COMP_TAG 常量
+     + LZ4 三死常量）已删，覆盖缺口改为**响亮报错**（新变体必须显式扩 PHYS 空间
+     + 改 r31 断言，禁止静默降级）。
+   - 读侧（A-6，推翻 A-4 时"保留 v2/v3 读臂"的裁决）：enc 4/5 解压臂
+     （read_lz4/read_zstd_column）、ColumnParseTask 两阶段机制、parse_uncompressed
+     两函数、skip 的 enc 4/5 与 legacy cv 臂全部删除，退役格式（enc 0-5）在读与
+     跳帧两条入口统一响亮报错"retired format"。裁决依据：①盘上 120/120 全 v4，
+     生产零暴露；②回滚语义 = git revert 代码 + 恢复备份（§8.4，磁盘格式与代码
+     一起回退），当前代码无需背旧读能力；③A-4 时"迁移工具依赖"论据不成立——
+     块帧层（read_pax_block_from_slice/v3，CRC 层）是现役路径且未动，工具依赖的
+     是块帧层而非列帧层旧臂。
+   - **v5 验证链（用户约束"数据要留着 v5 校验"的落地方案）**：ground truth =
+     benches/tpch_data/ 120 个 v4 文件（从 v2/v3 值级对拍全等迁移而来）；batch-1
+     验证模式 = v4 读 → 写 v5 → v5 读回 → 与 v4 读出值对拍（pax_v2_v4_diff 骨架
+     改造成 pax_v4_v5_diff）。依赖项全就位：v4 读路径（enc 6-9，plan46 §4.6
+     过渡期政策保留至 batch-1 迁移完成）+ 两个迁移工具（保留并重定位，
+     pax_transcode 已补语义边界注释：v2 源恢复走 git revert 旧代码）。
+   - 连带测试更新：A-4 轮 7 处（r31-🔴-1~7）+ A-6 轮删除 12 个死路径测试
+     （r29 两臂测 / r30 三测 / guards 五测 / two_phase 两 I8 探针）、保活迁移
+     3 个（r30_read_cv → r29 模块；two_phase 三测改名为 block_roundtrip 族），
+     新增退役拒绝钉死测 r29_retired_enc_tags_rejected（enc 0-5/13/99 双入口
+     必须报 "retired format"）。
+5. **验收** ✅：cargo check --lib 零错误（pks-storage + workspace 全 lib，pks-storage
+   无新增死码警告）；回归全绿——pax 域 682（A-6 后，删 12 死路径测 +1 退役钉死测）
+   + lazy 28 + reopen_cycle 4 + write 族 52 + zone_map 45 + scan 94。llvm-cov 与
+   文档回写三处归 batch-1 交付物（本阶段是 Phase A，格式 version 未动——仍写 4；
+   v5 头 40B/idx v3 属 batch-1）。
+
+### 8.2.1 batch-1 施工图（v1.12 只读侦察——零改动侦察产物，batch-1 新窗口直接施工）
+
+> 现行代码 = `crates/pks-storage/src/pax_backend/utils/{pax_io,pax_stream,pax_io_column}.rs` + `columnar_store/block/mod.rs`。**施工前置约束：这些文件有同事活跃 WIP（git 脏区），batch-1 开工前必须确认其提交落地。**
+
+| # | 侦察发现 | batch-1 施工动作 |
+|---|---|---|
+| 1 | v4 头 32B（`PaxFileHeader`，字段 `block_size` 单阈值 = 行数 1024，`PAX_VERSION=4`） | 新增 v5 头 40B 写臂：`block_rows`+`block_bytes` 双阈值（v4 迁移映射 rows=block_size、bytes=默认 8MB）；版本常量拆 `PAX_VERSION_V4/V5` |
+| 2 | **plan33 聚类 TLV 尾段**（文件尾 `[0x01][len][key]`，头 reserved[0] 标志）——v5 头无此机制 | **已裁决（v1.13，吸收行业模式）**：尾段随 v4 终结，cluster_by 迁 EntityDef 表级承载（**EntityDef 现无此字段——batch-1 加 `#[serde(default)] pub cluster_by: Option<String>`。注意：这不是兼容层，是 serde 缺省字段标注——存量 182 个 schema json（含 4 个安全系统表）无此键，backend_impl 加载点 if-let 静默吞错，不加 default = 升级后全部表静默消失；同时暴露连带修复项：加载点静默跳过应改响亮报错或显式计数日志**）；文件级排序事实由既有 keys/zone_map/idx 键范围承载。行业对照：Iceberg 表级排序声明在 table metadata、数据文件只在 manifest 带 sort_order_id 引用（"files are the unit of sorting, not the table"）；Parquet 行组 SortingColumns 是文件级事实、表级 CLUSTER BY 在 catalog（Snowflake/Dremio）；SQLite/PG/CH 数据页零表级声明。**没有一家把聚类键塞进数据文件**。v4 读侧尾段解析保留至迁移完成，pax_transcode 迁移时转写 EntityDef |
+| 3 | 现行 idx = PXI1 **v2**（28B/块基表 + PXS1 统计节 null/distinct per block per col，供 LazyPaxSource 免解压聚合） | **已裁决（v1.13，行业对照后维持）**：列统计节并入 idx v3（bloom 条目后追加，§4.4 v1.13 勘误段），LazyPaxSource 零回归；batch-1 写 idx v3 时同步实现本节。对照：Iceberg manifest 的 DataFile 携带 per-file 列统计（value_counts/null_value_counts/lower/upper bounds）做"planning without opening data files"——PKS idx 列统计节与之同构；Parquet 统计在数据文件 footer 无旁车（单文件场景 footer 一次 seek 足够）。PKS 多文件物化 + 规划期跨文件聚合 → 旁车模式正确。与 zone_map 的关系 = 同一写时事实的两个投影（扫描期 vs 规划期），非 DV 式第二真相源（§4.4 布局注 ①③） |
+| 4 | `PaxStreamTableWriter` 流式写（push_row 攒满落块、num_blocks 预计算、`next_offset` 记账） | v5 化：头 40B + idx v3（含列统计节）同步记账；seq 从表级计数器出 |
+| 5 | PHYS 常量在 pax_io.rs 与 pks-format/constants.rs **双份同值定义** | 挂靠常量单源：pks-storage 改 import pks-format（去重复定义）；v4 帧 region 封装（is_comp 三元组）读侧保留至迁移完成 |
+| 6 | 值级对拍骨架 = `examples/pax_transcode.rs`（v2→v4 已用过，同事 WIP 脏区） | 改造 `pax_v4_v5_diff`：v4 读（现行 pks-storage）→ v5 写（pks-format 常量）→ v5 读回（**crates/pks-format 参考读侧**）→ 三方值对拍 |
+| 7 | `BLOCK_SIZE=1024`（columnar_store/block/mod.rs），spec 默认 8192 | 头字段化后按表配置出（嵌入式可继续 1024，tpch 物化 122880 现状对齐 §4.1.1） |
+
+**验收锚（§8.1 batch-1 交付物）**：120 文件全 v5（tpch 目录）+ `pax_v4_v5_diff` 全等 + pks-format 参考读侧可独立读完 120 文件（**格式冻结的可执行证明**）+ idx v3 列统计节与 v2 PXS1 值级对拍（null/distinct 全等，LazyPaxSource 零回归证明）+ 性能基线 + 文档回写三处（architecture.md 存储格式节 / roadmap.md 版本行注 / 本文件实测分）。
 
 ### 8.3 开源 checklist（格式冻结时触发）
 
@@ -703,6 +880,9 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 - [ ] deprecation 政策文档
 - [ ] Parquet 导出桥接口稳定
 - [ ] 性能基线文档
+- [ ] **v1.11 新增**：PksTableProvider（DataFusion 数据源）接口稳定化、文档化——**PKS 生态互操作的核心资产**，不只是一等公民
+- [ ] **v1.11 新增**：pax-reader（§7.9 代码级从零解析器的产出）开源，作为**参考读侧实现 + fuzzing 载体 + 活格式文档**
+- [ ] **v1.11 新增**：plan54 类型系统规格立项（边界声明已在 §4.7.3）
 
 ### 8.4 回滚预案（v1.1 对齐零包袱政策）
 
@@ -751,7 +931,9 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 10    : FLOAT_XOR
 11    : FSST
 12    : VECTOR
-13-15 : 保留（未来扩展）
+13    : LIST（v1.11 挂载，§4.3.4）
+14    : STRUCT（v1.11 挂载，§4.3.5）
+15+   : 保留（冻结后挂载走 §4.7.2 政策）
 ```
 
 ## 附录 C：PHYS 物理类型空间（v1.1 新增——Phase A 扩容后全集，冻结必档）
@@ -765,9 +947,9 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 | 4 | U32 | 4 | 定宽 |
 | 5 | DATE | 4 | 定宽 |
 | 6 | TIME | 8 | 定宽 |
-| 7 | TIMESTAMP | 8 | 定宽 |
+| 7 | TIMESTAMP | 8 | 定宽（**v1.11 补：存储口径 = UTC 微秒 i64（UTC 唯一存储口径，无本地时区入盘）；时区解释/显示/转换语义归 plan54，格式层不存时区**） |
 | 8 | BOOL | 1 | 定宽 |
-| 9 | DEC128 | 16 | 定宽（v1.4 写死布局：数据区 = `[scale: u8][value × n: 16B]`——每帧一个 scale 前置于整个数据区，非每值重复；scale 不参与 zone_map（zone_map 只存原始 16B 位模式的 min/max）；**v1.6 补：同列所有块 scale 必须一致（建表时定死），读侧遇同列不同 scale 响亮报错——否则跨块 zone_map 位模式比较无意义。v1.3 修正——原"从 schema 回填"违反帧自描述原则**） |
+| 9 | DEC128 | 16 | 定宽（v1.4 写死布局：数据区 = `[scale: u8][value × n: 16B]`——每帧一个 scale 前置于整个数据区，非每值重复；scale 不参与 zone_map（zone_map 只存原始 16B 位模式的 min/max）；**v1.6 补：同列所有块 scale 必须一致（建表时定死），读侧遇同列不同 scale 响亮报错——否则跨块 zone_map 位模式比较无意义。v1.3 修正——原"从 schema 回填"违反帧自描述原则；v1.11 补：scale 值域 0~38（DEC128 有效十进制位上限 38，i128 满精度），越界写侧报错；溢出/舍入语义归 plan54**） |
 | 10 | STR | var | 变长/字典/FSST |
 | 11 | BYTES | var | 变长 |
 | 12 | I4 | 1 | 定宽（-8..7 恰好 i8 存储） |
@@ -783,21 +965,169 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 | 22 | POINT | 16 | 定宽（[f64;2] 平铺） |
 | 23 | RECT | 32 | 定宽（[f64;4] 平铺） |
 | 24 | JSON | var | 变长 |
-| 25+ | 保留 | - | VECTOR 走 enc12 帧（dim/scalar 在帧内声明） |
+| 25 | NESTED | var | 嵌套容器（v1.11 新增——**仅与 enc 13/14 配对出现**；本身不承载叶子值，结构由 enc 定义；enc 6-12 遇 phys=25 为非法组合，读侧响亮报错，见附录 E） |
+| 26+ | 保留 | - | 冻结后挂载走 §4.7.2 政策；VECTOR 走 enc12 帧（dim/scalar 在帧内声明） |
 
-> PHYS 12-24 为 Phase A 扩覆盖集产物（原 13 个回退道变体全部入帧）；编号一旦冻结不可复用。
+> PHYS 12-24 为 Phase A 扩覆盖集产物（原 13 个回退道变体全部入帧）；编号一旦冻结不可复用。PHYS 25 为 v1.11 嵌套容器引入。
+
+## 附录 D：排序序与哈希输入口径（v1.11 新增——盘上比较语义，冻结义务）
+
+> **为什么进 plan46**：zone_map min/max 与 keys 剪枝的正确性、bloom“同数据+同 seed→同位图”承诺（§4.4），都依赖跨实现一致的比较/哈希口径。口径错了，另一个实现读同一文件会得出不同剪枝结果——这是格式正确性，不是查询语义（查询层的 collation/等值比较归 plan54）。
+
+### D.1 排序序（zone_map 与 keys 比较的唯一口径）
+
+| PHYS | 排序序 | 说明 |
+|---|---|---|
+| I64/I32/I16/I8/I4 | 有符号数值序 | 标准补码比较 |
+| U64/U32/U16/U8 | 无符号数值序 | 标准比较 |
+| F32/F64 | **IEEE 位模式无符号序**（zone_map 存储口径，§4.3.0b 已定） | 查询语义序（NaN/-0 处理）归 plan54 |
+| BOOL | false < true | 单字节比较 |
+| DATE/TIME/TIMESTAMP | 数值序（UTC 微秒，附录 C PHYS 7） | - |
+| DEC128 | **原始 128 位位模式序**（scale 不参与比较，v1.6 已定） | 同列 scale 恒等（建表死），位模式序 = 数值序 |
+| STR/BYTES/JSON | **字节序列字典序（byte-wise，无 collation）** | zone_map 截断 16B（§4.3.0b）；**collation 排序是查询层概念，不进盘上 min/max**——collation 查询用 zone_map 时按“byte-wise min/max ⊆ collation 序”做保守剪枝（可能多扫不算错，plan30 语义） |
+| UUID/IPv4/IPv6/MAC | 字节序（大端网络序解读为无符号整数比较） | 定宽字节比较 |
+| POINT/RECT | 不参与排序/zone_map（恒 has_stats=0） | 空间类型无全序 |
+| VECTOR | 不参与排序/zone_map（恒 has_stats=0） | 向量无全序 |
+| NESTED (25) | 不参与排序/zone_map（恒 has_stats=0） | 嵌套无全序 |
+
+### D.2 bloom 哈希输入口径（跨实现同位图承诺的输入侧）
+
+§4.4 bloom 参数节已定 hash_seed/algo（SipHash-1-3 双哈希）；本节钉死**进哈希的字节**：
+
+| PHYS | 哈希输入字节 | 说明 |
+|---|---|---|
+| 定宽类（I64…MAC/DEC128/UUID） | **帧内存储字节原样**（LE 定宽；DEC128 含 16B 位模式不含 scale） | 零规范化成本 |
+| F32/F64 | IEEE 位模式 4/8B；**NaN 统一规范化为 quiet NaN 位模式（0x7FF8…）再入哈希**；**-0.0 与 +0.0 保持原位模式（不合并）** | NaN payload 多样性会导致同值不同位模式漏 bloom——规范化堵这个洞；-0/+0 合并与否归 plan54 相等性，盘上不合并 |
+| STR/BYTES/JSON | 原始字节（STR 不含长度前缀，按 offsets 切出的值字节） | 无 collation、无归一化 |
+| POINT/RECT/VECTOR/NESTED | **禁止入 bloom**（§4.4 已定，附录 E 互相印证） | - |
+
+## 附录 E：类型-编码适配矩阵（v1.11 新增——非法组合 = 格式错误）
+
+> 读侧遇非法组合响亮报错；写侧按本矩阵选择编码（自适应编码器在合法集内选）。**“—” = 非法组合。**
+
+| PHYS \ enc | 6 fixed | 7 var | 8 forbp | 9 dict | 10 FLOAT_XOR | 11 FSST | 12 VECTOR | 13 LIST | 14 STRUCT |
+|---|---|---|---|---|---|---|---|---|---|
+| I4/I8/I16/I32/I64/U8/U16/U32/U64 | ✅ | — | ✅ | ✅ | — | — | — | — | — |
+| F32/F64 | ✅ | — | — | ✅ | ✅ | — | — | — | — |
+| BOOL | ✅ | — | ✅ | ✅ | — | — | — | — | — |
+| DATE/TIME/TIMESTAMP | ✅ | — | ✅ | ✅ | — | — | — | — | — |
+| DEC128 | ✅ | — | — | ✅ | — | — | — | — | — |
+| STR | — | ✅ | — | ✅ | — | ✅ | — | — | — |
+| BYTES | — | ✅ | — | ✅ | — | — | — | — | — |
+| UUID/IPv4/IPv6/MAC | ✅ | — | ✅ | ✅ | — | — | — | — | — |
+| POINT/RECT | ✅ | — | — | ✅ | — | — | — | — | — |
+| JSON | — | ✅ | — | ✅ | — | — | — | — | — |
+| VECTOR (enc12 帧内声明) | — | — | — | — | — | — | ✅ | — | — |
+| NESTED (25) | — | — | — | — | — | — | — | ✅ | ✅ |
+
+> 关键裁决：**FLOAT_XOR 只收 F32/F64**（forbp 不收浮点——bit-packing 对 IEEE 位模式无意义）；**FSST 只收 STR**（符号表语义只对 UTF-8 文本）；**VECTOR/NESTED 与其他 enc 互斥**（容器帧独占）；POINT/RECT 定宽平铺可 forbp（每 f64 分量不能独立 bit-pack，但整 16B/32B 可视为 u128/u256 定宽参与——**裁决：不做，POINT/RECT 只走 fixed/dict**，空间类型 forbp 收益场景未证实，超车项纪律：实测说话再扩）。
+
+## 附录 F：PHYS→Arrow/Parquet 映射（v1.11 新增——导出桥交付物）
+
+> §4.5 导出桥与 PksTableProvider（DataFusion 数据源）共用的映射表；防实现漂移的锚。**Parquet 经 Arrow→Parquet（arrow-rs）落地，本表只钉 Arrow 侧。**
+
+| PHYS | Arrow 类型 | Parquet 表达（经 arrow-rs） | 备注 |
+|---|---|---|---|
+| I4..U64 (2,4,12-16,3,0) | Int8/16/32/64（对应宽度，有/无符号） | INT32/INT64/FIXED_LEN_BYTE_ARRAY(窄宽) | Arrow 无 Int4——I4 提升为 Int8 |
+| F32/F64 | Float/Double | FLOAT/DOUBLE | - |
+| BOOL | Boolean | BOOLEAN | - |
+| DATE | Date32 | DATE | - |
+| TIME | Time64(µs) | TIME（µs） | - |
+| TIMESTAMP | Timestamp(Microsecond, **UTC**) | TIMESTAMP(MICROS, isAdjustedToUTC=true) | 附录 C PHYS 7 口径 |
+| DEC128 | Decimal128(scale) | DECIMAL(38, scale) | scale 帧内自带 |
+| STR | Utf8 | BYTE_ARRAY(STRING) | - |
+| BYTES | Binary | BYTE_ARRAY | - |
+| UUID | FixedSizeBinary(16) | FIXED_LEN_BYTE_ARRAY(16) | - |
+| IPv4/IPv6/MAC | FixedSizeBinary(4/16/8) | FIXED_LEN_BYTE_ARRAY | 语义标注在 schema metadata |
+| POINT | FixedSizeList<Float64>(2) | 无原生 → FIXED_LEN_BYTE_ARRAY(16) | 导出降级为二进制，metadata 标注 |
+| RECT | FixedSizeList<Float64>(4) | 无原生 → FIXED_LEN_BYTE_ARRAY(32) | 同上 |
+| JSON | Utf8（JSON 文本） | BYTE_ARRAY(STRING) | Parquet 无 JSON 逻辑类型，文本承载 |
+| VECTOR | FixedSizeList<f32>（f8 先反量化） | 无原生 → FIXED_LEN_BYTE_ARRAY | §4.5 已定 |
+| NESTED-13 LIST | List | LIST | offset 1:1 |
+| NESTED-14 STRUCT | Struct | 无 group 映射 → 递归展开 | §4.5 已定；Parquet group 天然对应 |
 
 ---
 
-*文档版本：v1.10*  
+*文档版本：v1.13*  
 *创建日期：2026-09-19*  
-*评审状态：v1.10 十二轮评审终验，文字层封卷；冻结待 §7.9 代码级演练通过*  
-*当前会话状态：r31 钉死矩阵已写入待跑，编译错误已修复，Phase A 待完成*  
-*实施批次：batch-1 待 Phase A 完成后在新窗口执行*
+*评审状态：**冻结（v1.12）+ 封卷勘误（v1.13：idx v3 列统计节 + 聚类尾段裁决，batch-1 写盘前修正）**——§7.9 代码级从零解析器演练通过（crates/pks-format，29 测试全绿，13 项发现全处置）*  
+*当前会话状态：Phase A 完成（120/120 全 v4）；§7.9 正式验收通过；batch-1 施工图 §8.2.1 拍板项清零*  
+*实施批次：batch-1 待同事 pks-storage WIP 提交落地后启动（读 v5 写 v5 对拍 + 全量迁移 + 文档回写三处）；嵌套帧实现排 batch-4（§8.1）*  
 
 ---
 
-## 附录 D：修订记录
+## 附录 G：修订记录
+
+### v1.13（2026-09-19，batch-1 拍板项裁决——冻结封卷勘误窗口，idx v3 零落盘文件零实现，不构成格式演进）
+
+**勘误窗口合法性**：v1.12 冻结的语义 = 格式承诺给外部消费者。idx v3 与 v5 写侧当时**零实现、零落盘文件、未开源**——写盘前修正属封卷勘误；batch-1 落盘后再变才是真版本演进。用户拍板授权："冻结声明晚没事，只要有性能提升就好"。
+
+**裁决 1（拍板项：聚类 TLV 尾段）——吸收行业模式，尾段随 v4 终结，cluster_by 迁 EntityDef 表级承载**：
+
+| 系统 | 表级排序/聚类声明在哪 | 数据文件里有什么 |
+|---|---|---|
+| Apache Iceberg | table metadata（sort-orders 全量 + default-sort-order-id） | manifest entry 仅带 `sort_order_id` **引用**——"files are the unit of sorting, not the table" |
+| Parquet（+Snowflake/Dremio 生态） | catalog 层（CLUSTER BY/SORTED BY） | 行组 footer `SortingColumns` = **文件级事实**（该行组实际排序），非表级声明 |
+| SQLite / PostgreSQL / ClickHouse | sqlite_master / pg_class / metadata | 数据页/数据文件**零表级声明** |
+
+**没有一家把聚类键塞进数据文件**。PKS 映射：EntityDef = table metadata 角色；文件级排序事实已由 keys + zone_map + idx 键范围承载（功能强于 Parquet 的 ID 引用——PKS 存显式键值）。实测依据：cluster_by 读侧零消费（pax_io_column/pax_lazy 均不读），写侧消费点（rotation/recluster）可从 EntityDef 取键。落地：EntityDef 加 `#[serde(default)] pub cluster_by: Option<String>`（旧定义反序列化兼容）；v4 读侧尾段解析保留至迁移完成；pax_transcode 迁移时尾段 → EntityDef 转写。
+
+**裁决 2（拍板项：idx v3 统计延续）——列统计节并入 idx v3**（§4.4 布局已扩）：bloom 条目后追加 `[stat_cols: u32][每列 × num_blocks × [null_count: u32][distinct_count: u32]]`，stats_mode=3 语义扩为 bloom+列统计。LazyPaxSource 免解压聚合零回归（plan44 W1 的 Q2/Q19 15~25ms 优化保留）；u64→u32 收缩无损（distinct ≤ 块行数 ≤ u32 上限）。**行业对照后维持并精确化**：① Iceberg manifest 的 DataFile 携带 per-file 列统计（value_counts/null_value_counts/lower/upper bounds）实现"planning without opening data files"——idx 列统计节与之同构；Parquet 统计在数据文件 footer（Statistics struct）且 distinct_count 实践中通常 unset——PKS 多文件物化场景旁车正确，distinct 保持写时精确实算。② 与 zone_map 的关系 = 同一写时事实的两个投影（zone_map 服务扫描期帧内剪枝、本节服务规划期跨文件聚合），非 §4.4.1 砍 DV 时那种可变状态第二真相源——不可变派生统计两处同写无一致性风险，compaction 同步义务已由 §4.4.1 覆盖。③ 全列覆盖（含嵌套/向量列的 null_count；嵌套 distinct = 行级值 distinct），补上嵌套列规划期统计空缺。
+
+**版本状态**：冻结保持（v1.13 为勘误，非演进）；batch-1 施工图两处待拍板项清零，开工条件仅剩"同事 pks-storage WIP 提交落地"。
+
+### v1.12（2026-09-19，§7.9 代码级从零解析器演练——正式验收通过，格式冻结）
+
+**演练载体**：`crates/pks-format`（独立生产 crate，零外部依赖，入 workspace）。从零实现——只依据本文本、不 import 生产代码；按"一份资产两用"拍板（§7.9 措辞已修订）保留为生产读侧骨架：API 按生产设计（PaxFile/Block/ColumnFrame 分层），spec 字节级示例全部转为单元测试（规范的可执行契约），enc/PHYS/flags 常量单源。**29 测试全绿**：锚点①~⑦字节级示例、FLOAT_XOR NaN payload roundtrip（位级）、FSST 转义流、VECTOR+ivf、32 层嵌套边界、错误路径逐条断言错误变体、端到端两块两列 + idx 基表对拍。
+
+**演练产出 13 项发现（F1-F13），全部处置**（产出可追溯要求 §7.9 v1.8 条款兑现）：
+
+| # | 锚点 | 发现 | 处置 |
+|---|---|---|---|
+| F1 | ① | 预读长度写死 40B 会误拒合法 v4 文件（version 分流前只能保证 32B） | §4.1 补"头预读规则"；实现按 32B→分流→扩读 |
+| F2 | ⑤ | 三层删除合并把 key 集合与行号位图直接并集——key→row 映射步未写明 | §4.4.1 补"行号对齐前提" |
+| F3 | ④ | FSST "ref_stream 长度 = data_count" 与 0x00 转义后跟原文字节矛盾（转义值占 2B，流变长） | **当版修复** §4.3.2：字节数 = data_count + 转义数，读侧按值数消费 |
+| F4 | ④ | VECTOR quant 8B/dim 内部拆分未写死 | **当版修复** §4.3.3：[scale:f32][zero_point:f32] 交替 |
+| F5 | ③ | §4.3.0b offsets "deltas × (n-1)" 与 §4.3.4 "× n" 记法冲突 | **当版修复**：统一 deltas = data_count、共 n+1 个 offset |
+| F6 | ③ | dict 码宽判据 off-by-one（distinct=256 码 256 装不进 u8） | **当版修复** §4.3.0b：≤255→u8 / ≤65535→u16 |
+| F7 | ② | （并入 F13）块帧 CRC/跳块口径实现陷阱 | 见 F13 |
+| F8 | ④ | FLOAT_XOR leading_width 值域未写死（f64 ≤63/f32 ≤31，=0 仅单值帧） | **当版修复** §4.3.1 补值域 |
+| F9 | ③ | VECTOR 帧 phys 字段值未定义（附录 C 无 VECTOR PHYS） | **当版修复** §4.3.3：phys 恒 0 占位，读侧不校验 |
+| F10 | ④ | CRC32 变体未指定——跨实现可能算出不同 CRC 互相拒收 | **当版修复** §4.2：钉死 IEEE 802.3（poly 0xEDB88320 reflected，检验向量 0xCBF43926） |
+| F11 | ④ | **实现层真 bug**：NaN roundtrip 抓获 `as f64` 数值转换 vs `from_bits` 位重解释——payload 全毁 | 测试关闭；§4.3.2 补实现侧警告 |
+| F12 | ② | **实现层真 bug**：idx 节顺序写反（统计节头插在基表前）——字节级测试当场抓获 | 测试关闭 |
+| F13 | ②⑦ | **实现层真 bug ×3**：递归 depth 参数重入丢失（深度上限可被恶意文件绕过）；Block::parse 返回值口径错（多块跳块错位，单块测试掩盖）；列帧区未截止块尾 | 测试关闭 |
+
+**演练方法论结论**：12 轮文字评审抓不到的 4 类问题（位重解释、节顺序、递归状态丢失、多块跳位）在代码级全部现形——**"文字打补丁边际收益为负"的最终解药就是这一步**。问题构成：spec 层 8 项（矛盾 4 + 边界 4）全部当版修复，实现层 5 项全部由测试关闭，无一项打回 4.x 重写、无一项遗留。
+
+**版本状态变更**：**格式冻结（v5 spec v1.12）**。§8.3 开源 checklist 的 pax-reader 条目 = crates/pks-format（冻结时开源）。batch-1 解除阻塞，可启动。
+
+### v1.11（2026-09-19，重开封卷——嵌套原生支持 + 冻结后演进政策 + region CRC 位预留 + 类型系统边界声明）
+
+**本版交付**：nested 原生支持不是意图占位，而是完整帧级设计 + 格式边界声明 + 类型系统分层决策。
+
+**核心新增（6 项）**：
+1. **enc 13/14 嵌套帧**：LIST（offset 模型）+ STRUCT（帧内自描述）详细逐字节布局（§4.3.4/§4.3.5），递归深度 32 上限 + frame_len 可跳过（不理解嵌套的消费者可整帧跨过）
+2. **flags bit2 预留 region CRC**：节布局写入但实现排 batch-4+（§4.3.6）
+3. **冻结后演进政策成文化**（§4.7）：enc 挂载规则（读侧遇未知 enc 响亮报错 + 写侧默认关闭 + 帧自描述不变式）+ idx 独立演进 + 格式边界声明（plan46 只管盘上字节，进程内语义归 plan54）
+4. **附录 D 新增**：排序序与 bloom 哈希输入口径（zone_map/keys/bloom 的比较/哈希语义统一钉死）
+5. **附录 E 新增**：类型-编码适配矩阵（非法组合读侧报错，写侧只能选合法组合）
+6. **附录 F 新增**：PHYS→Arrow/Parquet 映射表（导出桥 + DataFusion Provider 共用锚）
+7. **batch-4 立项**：嵌套帧实现 + 稀疏主键旁车 + 类型-编码矩阵 roundtrip（§8.1）
+8. **plan54 立项**：类型系统规格承接机制层（NULL 语义/collation/转换矩阵/PHYS→SQL 映射等），§8.3 checklist 已列入
+
+**评分影响**：完整性 8→9（嵌套入 spec），总分 87→88。
+
+**锚点扩展**：§7.9 新增锚点 7（嵌套帧解析走查：LIST→offsets→子帧递归、STRUCT→field_count→子帧递归、递归跳过、深度计数 32 上限）。
+
+**风险与权衡**：
+- 嵌套递归解析复杂度 → 深度上限 32 + 读侧响亮报错（防栈溢出/内存炸弹）
+- 嵌套帧无 zone_map → 恒 has_stats=0（列表无统计语义，叶子级剪枝是 batch-4+ 可能增量，非承诺）
+- 嵌套 enc 与 13-15 保留位冲突 → 13/14 已占，15 仍保留（冻结后新增 enc 走 §4.7 政策）
+
+**边界声明**：plan46 与 plan54 的分界线——改动会影响"另一个进程读同一文件得到不同结果"的进 plan46（排序序/bloom 口径/类型-编码矩阵/映射表），只影响"本进程怎么算"的进 plan54（NULL 三值逻辑/collation/转换矩阵/PHYS→SQL 映射）。两层通过附录 C（PHYS 清单）/D/E/F 交接。
+
+**本轮修订未涉及遗留**：v1.10 文字层已封卷，v1.11 只做增补不修旧遗留。
 
 ### v1.10（2026-09-19，第十一轮评审——终验轮，文字层封卷；v1.10b 补：第十二轮终验抓出版本号笔误 v1.11→v1.10 已修，其余零问题——十二轮终局）
 
@@ -805,7 +1135,7 @@ pub fn import_from_parquet(path: &Path, schema: &Schema) -> Result<PaxTable> {
 1. 走查表"+ num_blocks"记法语义重复（num_blocks 已在 28B 头内，不再单列读取步骤）
 2. §7.9 结果表 v1.7 旧记法加演进注记（v1.7 补 0..n-1 → v1.9 闭区间，现行以 v1.9 为准）
 
-**文字层就此封卷**。十一轮轨迹：v1.0 初版 → v1.5 致命级高发（循环依赖/跨文件依赖/自引入 bug）→ v1.6 立 §7.9 演练门 → v1.7-1.9 双轨收敛 → v1.10 终验零阻断。问题量级单调下降（20 → 12 → 4 → 3 → 2 项），v1.10 剩余项为纯记法。**下一步唯一动作：batch-1 前代码级从零解析器（§7.9 正式验收）——位流边界、UTF-8 截断、varint 溢出、NaN payload 保真等实现层歧义在该步关闭，通过即冻结即开源。**
+**文字层就此封卷**。十一轮轨迹：v1.0 初版 → v1.5 致命级高发（循环依赖/跨文件依赖/自引入 bug）→ v1.6 立 §7.9 演练门 → v1.7-1.9 双轨收敛 → v1.10 终验零阻断。问题量级单调下降（20 → 12 → 4 → 3 → 2 项），v1.10 剩余项为纯记法。**下一步唯一动作：batch-1 前代码级从零解析器（§7.9 正式验收）——位流边界、UTF-8 截断、varint 溢出、NaN payload 保真等实现层歧义在该步关闭，通过即冻结即开源。**（v1.12 注记：该步已执行通过，见附录 G v1.12）
 
 ### v1.9（2026-09-19，第十轮评审——文字层收敛终点轮）
 

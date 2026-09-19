@@ -23,6 +23,7 @@ fn entity_of(fields: Vec<(&str, FieldType)>) -> EntityDef {
             .collect(),
         relations: HashMap::new(),
         mode: Default::default(),
+        cluster_by: None,
     }
 }
 

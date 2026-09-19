@@ -2870,3 +2870,16 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **failpoints_executor_txn_state 门**：8/8 绿（--test-threads=2 口径与 tasks.json 定义一致）。
 - **compound_eval_fuzz 首跑绿：2,766,566 runs / 181s 零崩溃**（-max_total_time=180 口径）。
 - **三件套陷阱复现实证**：手动复跑 fuzz 不带真实 env（CARGO_PROFILE_RELEASE_LTO=false / STRIP=none / CODEGEN_UNITS=16）→ 根 profile lto=true 渗入 → nightly LLVM COMDAT 断言（ Associative COMDAT symbol ... write_str is not a key），崩点在 bin 最终链接（deps 539/540 全过）；换干净 CARGO_TARGET_DIR 无效（排除缓存假设）；pgwire_frame_fuzz 鉴别诊断同炸（与 target 无关的环境性）。带三件套重跑即绿。台账既有警告（"手动复跑务必带真实 env，勿只依赖 [env] 表"）再次实证——建议后续把三件套前置写进 fuzz/Cargo.toml 注释或 README 首行。
+
+### §11.96 engine 全量 llvm-cov 真实分母（2026-09-19 夜档）
+
+- **执行**：守望器等到窗口后跑 `cargo llvm-cov -p pks-engine --lib --features distributed`（389 测 → 388 绿 / 12 ignored / 0 失败，27 分钟）。
+- **实测行覆盖率**：68.0%（3025 行覆盖 / 4449 行总）——**替换 ci.yml 注释的"聚合预估 65-75%"**。
+- **文件分值**（22 文件）：
+  - 100%：config_holder / access_log / hot_region / util / storage（5）
+  - 95%+：cdc / authz / audit / mod / query_hooks（5）
+  - 70-90%：memory_arbiter / freshness / rls / alert_webhook / engine_config / table_handles（6）
+  - 54-68%：lib / builder / learner / alter（4，**alter 零覆盖**）
+  - 0%：alter.rs 206 行零覆盖——**下轮主攻缺口**
+- **hook 域五轮补测计入**：本轮 llvm-cov 是 hooks 补测全部落地后的首次全量采集，分母是真实的（builder 6 测 + engine_config F1 专测全部计入）。
+- **engine_config 缺口结论**：行覆盖 67.9%（301/443）——缺口在 export/update 往返的存储层回调未全走、with_pks_config 等冷路径 setter 未覆盖（性价比次优），**真实剩余待下轮 alt er.rs 0% 主攻后再评估**（避免盲目填坑）。
