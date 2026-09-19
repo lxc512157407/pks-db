@@ -278,6 +278,7 @@ pub enum DecodedColumn {
     I64(Vec<Option<i64>>),
     F64(Vec<Option<f64>>),
     F32(Vec<Option<f32>>),
+    Bool(Vec<Option<bool>>),
     Str(Vec<Option<String>>),
     Bytes(Vec<Option<Vec<u8>>>),
     /// DEC128（scale 帧内自带，值 16B i128 位模式）
@@ -342,8 +343,10 @@ impl ColumnFrame {
             (5..=7, 6 | 8 | 9) => true,
             // F32/F64：fixed/dict/FLOAT_XOR
             (1 | 17, 6 | 9 | 10) => true,
-            // DEC128：fixed/dict
-            (9, 6 | 9) => true,
+            // DEC128：fixed/forbp/dict（v1.13 修——plan38 S1 实测收益锚
+            // l_discount 16B→≤4bit、Q1 解压成本 84% 为大头；跨 crate 对拍首跑
+            // 抓到附录 E 漏标与现网实现冲突，以实测为准放开）
+            (9, 6 | 8 | 9) => true,
             // STR：var/dict/FSST
             (10, 7 | 9 | 11) => true,
             // BYTES：var/dict
@@ -444,6 +447,35 @@ impl ColumnFrame {
             return Ok(DecodedColumn::Bytes(result));
         }
 
+        // 浮点 phys 先分流（F32/F64 的 IEEE 位模式保真——NaN payload roundtrip 依赖）
+        if phys == PHYS_F64 {
+            let mut result: Vec<Option<f64>> = Vec::with_capacity(count as usize);
+            for i in 0..count as usize {
+                let is_null = has_validity && (validity.as_ref().unwrap()[i / 8] & (1 << (i % 8))) != 0;
+                result.push(if is_null { None } else {
+                    Some(f64::from_bits(u64::from_le_bytes(data[pos + i*8..pos + i*8 + 8].try_into().unwrap())))
+                });
+            }
+            return Ok(DecodedColumn::F64(result));
+        }
+        if phys == PHYS_F32 {
+            let mut result: Vec<Option<f32>> = Vec::with_capacity(count as usize);
+            for i in 0..count as usize {
+                let is_null = has_validity && (validity.as_ref().unwrap()[i / 8] & (1 << (i % 8))) != 0;
+                result.push(if is_null { None } else {
+                    Some(f32::from_bits(u32::from_le_bytes(data[pos + i*4..pos + i*4 + 4].try_into().unwrap())))
+                });
+            }
+            return Ok(DecodedColumn::F32(result));
+        }
+        if phys == PHYS_BOOL {
+            let mut result: Vec<Option<bool>> = Vec::with_capacity(count as usize);
+            for i in 0..count as usize {
+                let is_null = has_validity && (validity.as_ref().unwrap()[i / 8] & (1 << (i % 8))) != 0;
+                result.push(if is_null { None } else { Some(data[pos + i] != 0) });
+            }
+            return Ok(DecodedColumn::Bool(result));
+        }
         let mut result: Vec<Option<i64>> = Vec::with_capacity(count as usize);
         // 有符号 phys 符号扩展；无符号 phys 零扩展（位模式保真进 i64）
         let signed = matches!(phys, PHYS_I64 | PHYS_I32 | PHYS_I16 | PHYS_I8 | PHYS_I4);
@@ -527,34 +559,54 @@ impl ColumnFrame {
     }
 
     fn decode_forbp(data: &[u8], phys: u8, flags: u8, count: u32) -> PaxResult<DecodedColumn> {
-        // base（phys 名义宽度 LE）+ bit_width(1) + validity? + packed
+        // base（phys 名义宽度 LE，最大 16B u128——DEC128×forbp v1.13 放开后
+        // base 突破 u64，修复 shift overflow）+ bit_width(1) + validity? + packed
         let base_w = phys_width(phys).ok_or_else(|| PaxError::FormatViolation(format!(
             "forbp phys {} has no nominal width", phys)))? as usize;
         if data.len() < base_w + 1 { return Err(PaxError::UnexpectedEof { context: "forbp base" }); }
-        let mut base_raw = 0u64;
+        let mut base: u128 = 0;
         for (i, &b) in data[..base_w].iter().enumerate() {
-            base_raw |= (b as u64) << (8 * i);
+            base |= (b as u128) << (8 * i);
         }
-        let base = base_raw as i64; // 定宽位模式进 i64（含符号语义）
         let bit_width = data[base_w];
-        if bit_width > 64 {
-            return Err(PaxError::FormatViolation(format!("forbp bit_width {} > 64", bit_width)));
+        if bit_width as usize > base_w * 8 {
+            return Err(PaxError::FormatViolation(format!(
+                "forbp bit_width {} exceeds phys width {} bits", bit_width, base_w * 8)));
         }
         let mut pos = base_w + 1;
 
         let has_validity = flags & FLAG_HAS_VALIDITY != 0;
-        if has_validity {
-            pos += (count as usize + 7) / 8;
-        }
+        let vbitmap = if has_validity {
+            let vlen = (count as usize + 7) / 8;
+            if pos + vlen > data.len() { return Err(PaxError::UnexpectedEof { context: "forbp validity" }); }
+            let v = data[pos..pos + vlen].to_vec();
+            pos += vlen;
+            Some(v)
+        } else { None };
 
         // packed 位流：每值低 bit_width 位，LSB-first 跨字节连续，总长 ⌈n×bw/8⌉
         let packed_len = (count as usize * bit_width as usize + 7) / 8;
         if pos + packed_len > data.len() { return Err(PaxError::UnexpectedEof { context: "forbp packed" }); }
         let mut br = BitReader::new(&data[pos..pos + packed_len]);
+
+        let is_null = |i: usize| vbitmap.as_ref().map_or(false, |v| v[i / 8] & (1 << (i % 8)) != 0);
+        // DEC128（16B base）：值 = base+delta 为 128 位补码位模式 → Decimal
+        //（scale 帧内不携带——DEC128×forbp 的 scale 由 schema 层承载，P2x 回填，
+        //  v1.13 勘误注；与 fixed 帧的帧内 scale 槽不同）
+        if base_w == 16 {
+            let mut values: Vec<Option<i128>> = Vec::with_capacity(count as usize);
+            for i in 0..count as usize {
+                if is_null(i) { values.push(None); continue; }
+                let d = if bit_width == 0 { 0u128 } else { br.read_bits(bit_width)? as u128 };
+                values.push(Some(base.wrapping_add(d) as i128));
+            }
+            return Ok(DecodedColumn::Decimal { scale: 0, values });
+        }
         let mut result: Vec<Option<i64>> = Vec::with_capacity(count as usize);
-        for _ in 0..count as usize {
-            let bits = if bit_width == 0 { 0 } else { br.read_bits(bit_width)? };
-            result.push(Some(base.wrapping_add(bits as i64)));
+        for i in 0..count as usize {
+            if is_null(i) { result.push(None); continue; }
+            let d = if bit_width == 0 { 0u64 } else { br.read_bits(bit_width)? };
+            result.push(Some((base as u64).wrapping_add(d) as i64));
         }
         Ok(DecodedColumn::I64(result))
     }

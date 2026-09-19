@@ -120,6 +120,32 @@ pub fn read_varint_u32(cur: &mut Cursor) -> IoResult<u32> {
     ))
 }
 
+/// varint 编码（写侧）：u32 → 1-5 字节 LE 组（每字节 7 位数据 + bit7 继续位）。
+/// 与 [`read_varint_u32`] 严格互逆；`varint_len` 可预估缓冲容量。
+pub fn write_varint_u32(out: &mut Vec<u8>, v: u32) {
+    let mut v = v;
+    loop {
+        let b = (v & 0x7F) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(b);
+            break;
+        }
+        out.push(b | 0x80);
+    }
+}
+
+/// varint 编码字节数（1-5）
+pub fn varint_len(v: u32) -> usize {
+    let mut n = 1;
+    let mut v = v >> 7;
+    while v != 0 {
+        n += 1;
+        v >>= 7;
+    }
+    n
+}
+
 /// 切片版 varint：返回 (值, 消费字节数)——调用方需要推进自身偏移时用这个
 pub fn varint_u32_from_slice(data: &[u8]) -> IoResult<(u32, usize)> {
     let mut result = 0u32;

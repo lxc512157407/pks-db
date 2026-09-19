@@ -1011,7 +1011,7 @@ plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语�
 | F32/F64 | ✅ | — | — | ✅ | ✅ | — | — | — | — |
 | BOOL | ✅ | — | ✅ | ✅ | — | — | — | — | — |
 | DATE/TIME/TIMESTAMP | ✅ | — | ✅ | ✅ | — | — | — | — | — |
-| DEC128 | ✅ | — | — | ✅ | — | — | — | — | — |
+| DEC128 | ✅ | — | ✅（v1.13） | ✅ | — | — | — | — | — |
 | STR | — | ✅ | — | ✅ | — | ✅ | — | — | — |
 | BYTES | — | ✅ | — | ✅ | — | — | — | — | — |
 | UUID/IPv4/IPv6/MAC | ✅ | — | ✅ | ✅ | — | — | — | — | — |
@@ -1020,7 +1020,7 @@ plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语�
 | VECTOR (enc12 帧内声明) | — | — | — | — | — | — | ✅ | — | — |
 | NESTED (25) | — | — | — | — | — | — | — | ✅ | ✅ |
 
-> 关键裁决：**FLOAT_XOR 只收 F32/F64**（forbp 不收浮点——bit-packing 对 IEEE 位模式无意义）；**FSST 只收 STR**（符号表语义只对 UTF-8 文本）；**VECTOR/NESTED 与其他 enc 互斥**（容器帧独占）；POINT/RECT 定宽平铺可 forbp（每 f64 分量不能独立 bit-pack，但整 16B/32B 可视为 u128/u256 定宽参与——**裁决：不做，POINT/RECT 只走 fixed/dict**，空间类型 forbp 收益场景未证实，超车项纪律：实测说话再扩）。
+> 关键裁决：**FLOAT_XOR 只收 F32/F64**（forbp 不收浮点——bit-packing 对 IEEE 位模式无意义）；**DEC128×forbp v1.13 放开**（原矩阵漏标——plan38 S1 实测收益锚：TPC-H Decimal(15,2) 实际值域 unscaled ≤1000 即 ≤10bit，16B→≤2B，Q1 解压成本 84% 为大头；跨 crate 对拍首跑抓到矩阵与现网实现冲突，以实测为准，v1.13 勘误）；**FSST 只收 STR**（符号表语义只对 UTF-8 文本）；**VECTOR/NESTED 与其他 enc 互斥**（容器帧独占）；POINT/RECT 定宽平铺可 forbp（每 f64 分量不能独立 bit-pack，但整 16B/32B 可视为 u128/u256 定宽参与——**裁决：不做，POINT/RECT 只走 fixed/dict**，空间类型 forbp 收益场景未证实，超车项纪律：实测说话再扩）。
 
 ## 附录 F：PHYS→Arrow/Parquet 映射（v1.11 新增——导出桥交付物）
 
