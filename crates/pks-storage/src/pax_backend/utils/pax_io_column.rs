@@ -669,7 +669,10 @@ fn read_v4_dict_column(
     let mut distinct_pos = 0usize;
     let distinct = read_u32_from(&codebook_raw, &mut distinct_pos, "v4 dict codebook too short")?
         as usize;
-    if distinct == 0 || distinct > 256 {
+    // distinct=0 合法（全 null 串列：try_dict_raw 可产出空码本——写读闭环
+    // 修复：原校验拒绝 v4 写侧可达的合法态，nation.pax 迁移对拍实证）。
+    // 非 null 行码 ∈ 0..distinct-1 仍由下方码值界校验兜底。
+    if distinct > 256 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("v4 dict distinct out of range: {distinct}"),

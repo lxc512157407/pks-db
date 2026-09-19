@@ -61,3 +61,8 @@ pub(crate) use pax_io::write_cv_to_vec;
 
 // PAX 持久化 - 表级加载
 pub use pax_io_table::load_table_from_file;
+// batch-1：v5 编解码公开面（迁移工具 pax_v4_v5_diff 消费）
+pub use pax_io_v5::{
+    read_header_any, read_pax_block_v5_from_slice, write_header_v5, write_pax_block_v5,
+    BLOCK_BYTES_DEFAULT,
+};

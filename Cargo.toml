@@ -511,6 +511,7 @@ rustc-hash = "2.0"
 # 当前插件 crate 以独立方式存在：cargo build --manifest-path plugins/sec-xinchuang/Cargo.toml
 
 [dev-dependencies]
+pks-format = { path = "crates/pks-format" }
 criterion = { version = "0.5", features = ["html_reports"] }
 # fail-rs：chaos_nemesis_tests 的 fail::cfg 动态开关面（plan41 第 36 轮）。
 # 注入点本体在各子 crate 的 failpoints feature（fail_point! 宏），本依赖只提供
@@ -751,6 +752,11 @@ required-features = ["manual-bench", "datafusion-integration"]
 [[example]]
 name = "pax_transcode"
 path = "examples/pax_transcode.rs"
+
+# batch-1：PAX v4→v5 全量迁移 + 值级对拍（plan46 §8.2.1 #6）
+[[example]]
+name = "pax_v4_v5_diff"
+path = "examples/pax_v4_v5_diff.rs"
 required-features = ["manual-bench"]
 
 # plan37 后续②：PAX v2→v4 值级对拍（逐块逐列逐值，格式迁移终局门）
