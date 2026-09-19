@@ -103,7 +103,21 @@ fn migrate_one(path: &Path) -> Result<(u64, u64), String> {
         .map(|p| p.join("schemas"))
         .ok_or("无父目录")?;
     let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("非法文件名")?;
-    let schema_path = schemas_dir.join(format!("{stem}.json"));
+    let mut schema_path = schemas_dir.join(format!("{stem}.json"));
+    // 变体目录（50_lz4/50_zstd 等）无 schemas 副本——回退同级基准目录的 schemas
+    if !schema_path.exists() {
+        if let Some(root) = path.parent().and_then(|p| p.parent()) {
+            if let Ok(entries) = std::fs::read_dir(root) {
+                for e in entries.flatten() {
+                    let cand = e.path().join("schemas").join(format!("{stem}.json"));
+                    if cand.exists() {
+                        schema_path = cand;
+                        break;
+                    }
+                }
+            }
+        }
+    }
     let entity: EntityDef = serde_json::from_str(
         &std::fs::read_to_string(&schema_path)
             .map_err(|e| format!("读 schema {}: {e}", schema_path.display()))?,
@@ -150,6 +164,16 @@ fn migrate_one(path: &Path) -> Result<(u64, u64), String> {
     //（每列每块 zone_map null/distinct——idx v3 列统计节数据源，避免
     //  rebuild 时 load 全表：SF=300 lineitem 全表 load 是内存炸弹）──
     let mut col_stats: Vec<Vec<(u32, u32)>> = vec![Vec::new(); num_columns];
+    let tmp_path = path.with_extension("pax.v5tmp");
+    // 空表（0 块）：直接产 v5 头+字段名节 + 空 idx v3（§4.1.1 空块禁令约束
+    // 的是块内行数，0 块空表是合法文件形态）
+    if src_entries.is_empty() {
+        std::fs::write(&tmp_path, &out).map_err(|e| format!("写 tmp: {e}"))?;
+        let empty_stats: Vec<Vec<(u32, u32)>> = vec![Vec::new(); num_columns];
+        std::fs::rename(&tmp_path, path).map_err(|e| format!("rename: {e}"))?;
+        rebuild_idx_v5(path, &empty_stats, &names)?;
+        return Ok((src_len, src_len));
+    }
     let mut cursor = src_entries[0].0 as usize;
     for (i, e) in src_entries.iter().enumerate() {
         let (block, consumed) =
@@ -168,7 +192,6 @@ fn migrate_one(path: &Path) -> Result<(u64, u64), String> {
             eprintln!("  pass1 {}/{} 块", i + 1, src_entries.len());
         }
     }
-    let tmp_path = path.with_extension("pax.v5tmp");
     std::fs::write(&tmp_path, &out).map_err(|e| format!("写 tmp: {e}"))?;
     drop(out);
 
