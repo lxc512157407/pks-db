@@ -6498,6 +6498,7 @@ dependencies = [
  "pks-bitcask",
  "pks-common",
  "pks-crypto",
+ "pks-format",
  "pks-gpu",
  "pks-plugin-core",
  "pks-protocol",
