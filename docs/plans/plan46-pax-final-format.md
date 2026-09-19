@@ -873,6 +873,8 @@ plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语�
 
 **验收锚（§8.1 batch-1 交付物）**：120 文件全 v5（tpch 目录）+ `pax_v4_v5_diff` 全等 + pks-format 参考读侧可独立读完 120 文件（**格式冻结的可执行证明**）+ idx v3 列统计节与 v2 PXS1 值级对拍（null/distinct 全等，LazyPaxSource 零回归证明）+ 性能基线 + 文档回写三处（architecture.md 存储格式节 / roadmap.md 版本行注 / 本文件实测分）。
 
+**执行进度（v1.13）**：v5 写读全链路入库（pax_io_v5 + flush/load 分流 + PaxTable.seq）；idx v3 写臂 + pax_stream 流式物化 v5 + LazyPaxSource v5 适配（1238 测绿）；跨 crate 对拍绿（pks-storage 写 → pks-format 独立解析，10000 行×4 列值级全对含 NaN payload 逐位）——对拍首跑抓到附录 E DEC128×forbp 漏标（v1.13 勘误，plan38 S1 实测收益背书）；迁移对拍工具 `pax_v4_v5_diff`（两遍流式，内存界=单块，幂等）落地，连带实证 v4 dict 读侧 distinct=0 过度校验（全 null 列合法态，已修）；0/0_zstd 目录 16 文件迁移成功，**全量 120 文件迁移进行中**（后台，两遍流式对拍每文件）。尾项：bloom 位图实生成（bloom 构建器，条目布局已就绪恒 absent）/ 120 文件终验 / 性能基线。
+
 ### 8.3 开源 checklist（格式冻结时触发）
 
 - [ ] 迁移工具公开源码

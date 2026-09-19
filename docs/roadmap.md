@@ -1034,6 +1034,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v4.x** | DiskANN 十亿级 + 多 GPU 批量配对 | PathWeaver, CMANNS | 📋 远期规划（分布式 Multi-Raft 已在 v5.8-v5.11 完成） |
 
 > **当前版本**: v5.13（2026-08-09 确认 — 五形态全栈交付：嵌入式 / 传统 C/S / 分布式 Multi-Raft / AI 原生 / 云原生存算分离）。
+> **版本注记（batch-1 回写）**：上表版本号为**产品版本**；存储层的 **PAX 盘上格式版本 5**（plan46 冻结 v1.13，batch-1 落地）是独立版本空间——产品 v5.x 与格式 version=5 撞名属巧合，格式演进走 plan46 §4.7 三通道（enc 挂载/PHYS 挂载/idx version bump），不随产品版本变化。
 > **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）。
 
 ## Plan 10 完成总结（2026-06-21，Tier 1 收尾）

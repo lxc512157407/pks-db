@@ -930,6 +930,26 @@ value 是 CompactValue 自描述二进制（非 JSON）
 │ keys[i64]×N │ columns[列0..列M]    │ deleted[N]    │ bloom(可选)  │
 │ 主键数组     │ 每列一个 ColumnBlock  │ 删除标记位图  │ 块级布隆过滤 │
 └─────────────┴──────────────────────┴───────────────┴──────────────┘
+
+**盘上格式 = PAX v5（plan46 冻结，batch-1 落地）**。与内存 PaxBlock 的对应：
+
+```
+.pax 文件（v5）：
+[头 40B：magic+version=5+num_blocks+num_columns+block_rows+block_bytes
+ +reserved+seq u64（写代际，与 idx 配对）+flags]
+[字段名表：[len u32][utf8] × num_columns]
+[块帧 × num_blocks]：
+  [crc32][block_len（自描述跳块）][row_count][keys i64×N]
+  [deleted 位图 ⌈N/8⌉（删除信息唯一源）]
+  [列帧 × num_columns]：
+    [公共头 11B：enc_tag u8 + data_count + frame_len + phys + flags]
+    [enc 特有字段][validity?（裸位图）][数据（裸）][zone_map 41B]
+```
+
+- 车道（enc_tag）：6 fixed / 7 var / 8 forbp / 9 dict / 10 FLOAT_XOR / 11 FSST / 12 VECTOR / 13 LIST / 14 STRUCT（batch-2/3/4 逐批落地）
+- 旁车 `.pax.idx` v3：头 28B（seq/num_blocks/header_crc32）→ bloom 参数 → 基表（offset/block_len/key_min/key_max，bit31=overlaps）→ bloom 条目 → 列统计节（每列每块 null/distinct，LazyPaxSource 免解压聚合）
+- 兼容：读侧支持 v4（32B 头）过渡至全量迁移完成，v<4 响亮报错走迁移工具；写入恒 v5
+- 完整字节规格 = `docs/plans/plan46-pax-final-format.md`（冻结 v1.13）；参考读侧 = `crates/pks-format`（零依赖，跨实现对拍锚）
 ★ 零拷贝：内存布局 = 磁盘布局 = 传输布局（无 Serialize），只在请求边界序列化
 ★ 列裁剪：读时只取目标列 + zone_map 跳过不匹配块，延迟物化。过滤+投影组合扫描（`scan_filtered_projected`）将投影下推到过滤路径——WHERE 过滤后命中的行只组装投影列，不读无关列（`pax_scan_filter.rs` ProjectionSpec + `select.rs` fetch_rows 调度）
 ★ 块级范围剪枝（plan30）：列直出路径 `scan_columns_pruned` 接收 DataFusion 下推的 RangeHint（provider 从 WHERE 谓词提取，范围算子声明 Inexact——谓词进 scan 但 FilterExec 保留过滤兜底），块 zone map 与区间交空则整块跳过不 gather。剪枝是提示不是承诺：多扫不算错，漏扫才是错。I64/F64 数值比、Decimal128 跨 scale rescale i128 精确比、Str 字典序（`YYYY-MM-DD` 定长日期字典序=时间序）、跨族保守放行（`utils/zone_map.rs`）。热区 buffer 尾块无 zone map 恒全量
