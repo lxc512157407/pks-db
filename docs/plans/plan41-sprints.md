@@ -2818,3 +2818,5 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **批次P +5 测收编**（insert_b8_ttl 3 + select_insert 2 增补）：B8 同组（identity link → 提示性 DuplicateKey）/跨组（DENY_OR_MISSING Err 形态）双分支 + Drop 守卫原子还原（panic 不残留全局态）；事务 PK 点查三态（缓冲 Insert 可见 / snapshot repeatable read 并发不穿透 / 2PL 缓冲写持锁期并发写排队实证）；过滤计划缓存 miss 臂。
 - **PITR 确定性化**：AS OF 锚点从 wal_current_lsn 共享游标改为 **WAL 帧实际 LSN**（全量并行下 GlobalLsn 被其他测试推进，游标读数不可靠——r11 实锤 1→1）；GroupCommit 刷盘时序依赖的 WAL 全链路版转 `#[ignore]` 按需跑（轮询 pax.wal 非空 10s 上限）；bitcask 内存后端 Err 传播版常态跑。
 - **occ 假红诊断放宽**：transaction_tests occ_read_set_conflict_detected 的两处中间诊断 assert（snapshot 条目 is_some）在全量并行负载下假红（r10/r11 两轮同签名），放宽为不 assert 观察——**OCC 契约断言（commit 冲突 Err）保留为门**，快照 None 条目根因挂账 R16 补8 专项轮次。
+
+- **§11.95 续（engine_config.rs 首测）**：`open_with_config_wires_hook_registry_f1`（distributed 门，1/1 绿）——锁定 F1 修复"两条生产装配路径共用同一钩子链"的另一半（open_with_config 此前传 None×2 闸门静默失效，engine_config_tests.rs 的路径快照测试未覆盖此语义）。engine_config.rs 其余主路径（export/update 往返、非法不突变、revert）已由 engine_config_tests.rs + proptest 驱动，真实剩余缺口待全量 llvm-cov 数据出后定。

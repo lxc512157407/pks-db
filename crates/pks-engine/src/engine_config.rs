@@ -958,3 +958,28 @@ mod revert_failed_fields_tests {
         assert_eq!(new.bitcask.crypto_provider, "sm4", "provider 成对回退");
     }
 }
+
+// ── §11.95 续：open_with_config 装配路径的 F1 钩子接线专测 ──────────────
+// （builder 路径的 memory 版见 builder_state_tests；本测锁定"两条生产装配
+// 路径共用同一份钩子链"的另一半——open_with_config 此前传 None 闸门静默失效。）
+
+#[cfg(all(test, feature = "distributed"))]
+mod open_with_config_f1_tests {
+    use super::*;
+
+    /// open_with_config 装配路径：hook_registry 必须接线（F1 修复另一半）。
+    #[test]
+    fn open_with_config_wires_hook_registry_f1() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = crate::PksDb::open_with_config(dir.path(), PksConfig::default())
+            .expect("open_with_config 应成功");
+        let registry = db
+            .hook_registry
+            .as_ref()
+            .expect("F1：open_with_config 应接线钩子链（此前传 None 闸门静默失效）");
+        let names = registry.names();
+        assert!(names.contains(&"authz"), "权限闸门应在位: {names:?}");
+        assert!(names.contains(&"ownership"), "归属闸门应在位: {names:?}");
+        drop(db);
+    }
+}
