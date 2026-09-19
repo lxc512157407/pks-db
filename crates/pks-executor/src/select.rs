@@ -48,6 +48,14 @@ impl DsqpExecutor {
         } else {
             self.acquire_read_lock(&req.table, req.transaction_id())?
         };
+        // plan51 P0 存储列式直通：全表裸 select + arrow 出口的零绕路快路径
+        //（ColumnarChunk 直组 Arrow，省行旋转 + HashMap 中间态）。任何非裸
+        // select 特性（过滤/排序/去重/分页/事务/投影/TTL）或改写型 on_result
+        // 钩子在座时守卫不命中，走下方原路径——语义零变化。
+        #[cfg(feature = "payload_formats")]
+        if let Some(resp) = self.try_arrow_passthrough(req) {
+            return Ok(resp);
+        }
         // 1. 复合查询检测（$or/$and/$not）
         if self.has_compound_filters(&req.filters) {
             let mut resp = self.execute_compound_query(req)?;
@@ -337,6 +345,82 @@ impl DsqpExecutor {
             }
             _ => Ok((self.execute_filtered_scan(req)?, true)),
         }
+    }
+
+    /// plan51 P0：Arrow 出口列式直通守卫（仅裸全表 select）。
+    ///
+    /// 守卫全过才走直通（任一不满足返回 None 走原路径）：
+    /// 1. `response_format=arrow` 且 Select 操作（出口侧才有收益）
+    /// 2. 裸查询：无 filters / order_by / distinct / pagination / 投影 fields /
+    ///    显式事务（直通不过 OCC 工作集合并与 TTL 逐行过滤，语义不保）
+    /// 3. 表无 TTL 注册（TTL 过滤是行级语义，直通不承载）
+    /// 4. 无改写型 on_result 钩子（钩子消费 HashMap 行；未声明 `mutates_result`
+    ///    的新钩子按改写型处理——fail-closed）
+    /// 5. entity 所有字段类型在 Arrow 直通白名单内（I64/F64/Bool/String；
+    ///    其余类型老路径经 JSON 物化为字符串，直通原生类型即漂移）
+    ///
+    /// 命中后 `scan_columns` → `chunks_to_arrow_b64` 直接产出 `data_arrow`，
+    /// `data` 置空（协议 v1.6 语义）。行数上限沿用 `max_limit`（与原路径
+    /// 分页缺省一致——超限按原路径分页截断语义降级，不静默截断）。
+    #[cfg(feature = "payload_formats")]
+    fn try_arrow_passthrough(&self, req: &DsqpRequest) -> Option<DsqpResponse> {
+        use crate::protocol::operation::DsqpOperation;
+        if req.operation != DsqpOperation::Select
+            || req.response_format.as_deref() != Some("arrow")
+            || !req.filters.is_empty()
+            || !req.order_by.is_empty()
+            || req.distinct
+            || req.pagination.is_some()
+            || !req.fields.is_empty()
+            || req.transaction_id().is_some()
+            || self.ttl_manager.has_table_ttl(&req.table)
+        {
+            return None;
+        }
+        // 改写型 on_result 钩子在座（含未声明 mutates_result 的钩子——默认
+        // true fail-closed）→ 不直通。只读观测型（如 QueryAuditHook，挂
+        // on_query 且声明 mutates_result=false）不拦直通（plan51 P0-b）
+        if let Some(registry) = self.hook_registry.as_ref()
+            && registry.any_result_mutator()
+        {
+            return None;
+        }
+        // entity 字段类型白名单（含主键列——scan_columns 输出含主键）
+        let entity = self.get_entity(&req.table)?;
+        if !entity
+            .fields
+            .iter()
+            .all(|f| crate::arrow_util::arrow_passthrough_type(&f.field_type))
+        {
+            return None;
+        }
+        // 行数预算：全表行数超 max_limit 时原路径走分页截断（offset=0,
+        // limit=max_limit），直通不截断即语义漂移 → 降级原路径
+        let total = self.storage.count(&req.table).ok()?;
+        if total > self.max_limit {
+            return None;
+        }
+        let chunks = self.storage.scan_columns(&req.table, &[]).ok()?;
+        // None = 组装层降级（Compact 尾块/混型/空 chunk），走原路径
+        let b64 = crate::arrow_util::chunks_to_arrow_b64(chunks, &entity).ok()??;
+        // plan51 A' 出口字节门（与 dispatch_post 编码点同阈值对称）：直通产物
+        // 超限同样回退原路径（老路径编码后也会被 A' 门拦下转 JSON——两路口径一致）
+        if b64.len() > crate::arrow_util::MAX_DATA_ARROW_B64_LEN {
+            return None;
+        }
+        let total = total as u64;
+        Some(DsqpResponse {
+            status: "success".into(),
+            total: Some(total),
+            data: vec![], // 协议 v1.6：arrow 时 data 空，行在 data_arrow
+            operation: "select".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            data_arrow: Some(b64),
+            response_format: Some("arrow".into()),
+            ..Default::default()
+        })
     }
 
     /// 后处理：排序 → 投影/安全过滤 → distinct 去重 → 分页 → 构建响应。
@@ -1491,3 +1575,8 @@ mod select_insert_cov_tests;
 #[cfg(test)]
 #[path = "select_hooks_cov_tests.rs"]
 mod select_hooks_cov_tests;
+
+// plan51 P0：Arrow 列式直通测试（裸全表 select + arrow 出口）
+#[cfg(all(test, feature = "arrow"))]
+#[path = "select_arrow_passthrough_tests.rs"]
+mod select_arrow_passthrough_tests;

@@ -1277,3 +1277,8 @@ mod nopk_dual_channel_tests {
 #[cfg(test)]
 #[path = "insert_b8_ttl_cov_tests.rs"]
 mod insert_b8_ttl_cov_tests;
+
+// plan41.1 R16 补8：occ 快照 None 假红根因压力复现专项
+#[cfg(test)]
+#[path = "occ_repro_probe_tests.rs"]
+mod occ_repro_probe_tests;
