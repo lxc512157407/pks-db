@@ -2046,7 +2046,7 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 ### §11.66 挂账全量盘点 + setup.rs 双 hook 端到端清偿（2026-09-17 晚续）
 
-**挂账盘点（87 处"挂账"标记逐类核销）**：sqlsmith pg_catalog 目录面（ec0e4529 已清偿）、维度②余 2 graph_rag/pax_lazy（2692f5e7 已清偿）、LIKE DoS（§11.25 已清偿）、FAULT_POINTS 扩容（2→3 已接线 + 分布式点走 wsl 集成定案）。**真正未清的**：executor flush_workspace（同事 WIP 区）、Derived 判定（同事 WIP 区）、wal_group_fsync 幂等重试（需事务幂等键大功能）、SIFT10K 缩样（语料仓外部依赖）、tf @all 水位账（需 28GB 内存窗口）。当日可独立推进仅 L2000。
+**挂账盘点（87 处"挂账"标记逐类核销）**：sqlsmith pg_catalog 目录面（ec0e4529 已清偿）、维度②余 2 graph_rag/pax_lazy（2692f5e7 已清偿）、LIKE DoS（§11.25 已清偿）、FAULT_POINTS 扩容（2→3 已接线 + 分布式点走 wsl 集成定案）。**真正未清的**：~~executor flush_workspace（同事 WIP 区）、Derived 判定（同事 WIP 区）~~（**2026-09-19 核销：实为已清偿 @e1d7dd29 09-15，§11.20 产出四 + Derived 路由判定同提交进库，本盘点文案当时未同步**；代码证据 router_utils.rs Derived 分支 + transaction.rs `txn_flush_workspace` 注入点均在）、wal_group_fsync 幂等重试（需事务幂等键大功能）、SIFT10K 缩样（语料仓外部依赖）、tf @all 水位账（需 28GB 内存窗口）。当日可独立推进仅 L2000。
 
 **L2000 清偿：install_shard_config_hook / install_invalidate_hook 端到端测试**（§11.63 挂账"依赖 PksDbStateMachine 重构造面，挂账后续集成轮"）：
 - 突破口 = `TestStorage`（integration_tests.rs `pub(crate) use` 先例）构造真实状态机，走 `RaftStateMachine::apply` 真实路径（非 mock 回调直调）。
