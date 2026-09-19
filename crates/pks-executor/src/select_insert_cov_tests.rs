@@ -552,3 +552,61 @@ fn on_result_hook_rewrites_rows_single_and_join() {
         );
     })
 }
+
+// ===== 批次P：过滤计划缓存 miss 臂 + 事务内 PK 点查三态 =====
+
+#[test]
+fn select_filter_plan_cache_miss_compiles() {
+    let e = tx_executor();
+    seed_two_rows(&e);
+    as_admin(&e, |e| {
+        // filter_id 携带但缓存无此计划 → miss 臂：正常解析并编译缓存
+        let mut r = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "tx".into(),
+            ..Default::default()
+        };
+        r.filters = json!({"v": 100}).as_object().unwrap().clone().into_iter().collect();
+        r.filter_id = Some("ghost-fid-not-prepared".into());
+        let resp = e.execute(&r).expect("cache miss select");
+        assert_eq!(resp.data.len(), 1, "miss 臂结果正确: {:?}", resp.data);
+    })
+}
+
+#[test]
+fn txn_pk_point_select_read_your_writes_and_snapshot() {
+    let e = tx_executor();
+    seed_two_rows(&e);
+    as_admin(&e, |e| {
+        let txn = {
+            let resp = e.execute(&req(DsqpOperation::Begin, None)).expect("begin");
+            resp.data[0].get("transaction_id").unwrap().as_str().unwrap().to_string()
+        };
+        // ① PK 点查建快照（v=100）
+        let mut sel1 = req(DsqpOperation::Select, Some(&txn));
+        sel1.filters = json!({"id": 1}).as_object().unwrap().clone().into_iter().collect();
+        let r1 = e.execute(&sel1).expect("PK 点查 id=1");
+        assert_eq!(r1.data[0].get("v"), Some(&json!(100)));
+        // ② 并发自动提交改写 id=1 → 777（此刻事务无缓冲写、未持写锁，可行）
+        let mut upd = req(DsqpOperation::Update, None);
+        upd.filters = json!({"id": 1}).as_object().unwrap().clone().into_iter().collect();
+        upd.data = json!({"v": 777});
+        e.execute(&upd).expect("concurrent update");
+        // ③ 事务内 PK 点查再读：snapshot 命中（repeatable read at PK）——777 不穿透
+        let r1b = e.execute(&sel1).expect("PK 点查再读");
+        assert_eq!(
+            r1b.data[0].get("v"),
+            Some(&json!(100)),
+            "PK 快照 repeatable read：并发提交不穿透点查"
+        );
+        // ④ 缓冲 Insert id=3（此后事务持 tx 写锁至提交——2PL）→ PK 点查可见
+        let mut ins = req(DsqpOperation::Insert, Some(&txn));
+        ins.data = json!({"id": 3, "v": 5});
+        e.execute(&ins).expect("buffered insert");
+        let mut sel3 = req(DsqpOperation::Select, Some(&txn));
+        sel3.filters = json!({"id": 3}).as_object().unwrap().clone().into_iter().collect();
+        let resp3 = e.execute(&sel3).expect("PK 点查缓冲行");
+        assert_eq!(resp3.data.len(), 1, "workspace PK resolve：缓冲 Insert 可见");
+        assert_eq!(resp3.data[0].get("id"), Some(&json!(3)));
+    })
+}

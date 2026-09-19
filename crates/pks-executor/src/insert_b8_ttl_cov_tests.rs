@@ -76,10 +76,33 @@ fn insert_doc(owner: &str, v: i64) -> DsqpRequest {
     r
 }
 
+/// 进程级全局态守卫：drop 时还原 RLS Off + 解除测试注册的身份 link
+/// （panic/断言失败也不残留，防污染并行测试）。
+struct RlsOwnerGuard {
+    linked: Option<(&'static str, &'static str)>,
+}
+impl RlsOwnerGuard {
+    fn new() -> Self {
+        set_rls_mode(RlsMode::Owner);
+        Self { linked: None }
+    }
+    fn link_test_pair(&mut self, agent: &'static str, user: &'static str) {
+        crate::auth::identity_group::global_registry().link(agent, user);
+        self.linked = Some((agent, user));
+    }
+}
+impl Drop for RlsOwnerGuard {
+    fn drop(&mut self) {
+        if let Some((agent, _)) = self.linked {
+            crate::auth::identity_group::global_registry().unlink(agent);
+        }
+        set_rls_mode(RlsMode::Off);
+    }
+}
+
 #[test]
 fn insert_cross_group_owner_conflict_denied() {
-    // RLS Owner 档（进程级全局态，测试尾部还原）
-    set_rls_mode(RlsMode::Owner);
+    let mut guard = RlsOwnerGuard::new();
     let e = protected_executor();
     // alice（read_write）建行：非超管 → 显式 owner 剥离，盖章 owner=alice
     as_user(&e, "alice", |e| {
@@ -149,4 +172,30 @@ fn select_expired_pk_point_lookup_returns_empty() {
         let resp = e.execute(&sel).expect("expired select");
         assert_eq!(resp.total, Some(0), "过期行不可见: {:?}", resp.data);
     })
+}
+
+#[test]
+fn insert_same_group_owner_conflict_duplicate_hint() {
+    // 身份组：bob 为 alice 的 agent（link 全局注册）→ 同组撞键走提示性
+    // DuplicateKey（非 DENY_OR_MISSING——同组 = 自己的数据语义）
+    set_rls_mode(RlsMode::Owner);
+    let mut guard = RlsOwnerGuard::new();
+    guard.link_test_pair("bob", "alice");
+    let e = protected_executor();
+    as_user(&e, "alice", |e| {
+        let own = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "doc".into(),
+            data: json!({"id": 1, "v": 1}),
+            ..Default::default()
+        };
+        e.execute(&own).expect("seed");
+    });
+    as_user(&e, "bob", |e| {
+        let err = e
+            .execute(&insert_doc("alice", 2))
+            .expect_err("同组撞键 → 提示性 DuplicateKey");
+        assert!(err.to_string().contains("Duplicate"), "{err}");
+    });
+    set_rls_mode(RlsMode::Off);
 }

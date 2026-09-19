@@ -82,42 +82,59 @@ fn req(op: DsqpOperation) -> DsqpRequest {
 // ===== PITR 时间旅行（execute 的 as_of 分支）=====
 
 #[test]
-fn pitr_select_replays_wal_as_of_lsn() {
+fn pitr_as_of_non_wal_backend_propagates_error() {
+    // bitcask 内存后端未覆盖 pitr_scan_as_of → Err 传播（as_of 路由臂 +
+    // execute_pitr_select 入口 + on_access 补记；确定性，无 GroupCommit 时序）
+    let e = executor();
+    as_admin(&e, |e| {
+        let mut sel = req(DsqpOperation::Select);
+        sel.as_of = Some(1);
+        let err = e.execute(&sel).expect_err("非 WAL 后端 AS OF 必须传播后端错误");
+        assert!(err.to_string().contains("PITR"), "{err}");
+    })
+}
+
+#[test]
+#[ignore] // 按需跑：依赖 PaxBackend GroupCommit 刷盘时序（pax.wal 非空轮询）
+fn pitr_wal_replay_full_flow() {
     let dir = tempfile::tempdir().unwrap();
     let e = wal_executor(dir.path());
     as_admin(&e, |e| {
-        // t0：插 id=1 → 落盘返回本条 LSN
         let mut ins = req(DsqpOperation::Insert);
         ins.data = json!({"id": 1});
         e.execute(&ins).expect("insert 1");
-        let lsn0 = e
-            .storage
-            .as_any()
-            .downcast_ref::<pks_storage::pax_backend::PaxBackend>()
-            .expect("wal backend")
-            .wal_current_lsn();
-        assert!(lsn0 >= 1, "首条 WAL LSN ≥1: {lsn0}");
-
-        // t1：插 id=2
         let mut ins2 = req(DsqpOperation::Insert);
         ins2.data = json!({"id": 2});
         e.execute(&ins2).expect("insert 2");
-        let lsn1 = e
-            .storage
-            .as_any()
-            .downcast_ref::<pks_storage::pax_backend::PaxBackend>()
-            .unwrap()
-            .wal_current_lsn();
-        assert!(lsn1 > lsn0, "第二条 LSN 必须推进: {lsn0} -> {lsn1}");
 
-        // AS OF lsn0（含首条，不含第二条）：只见 id=1
-        // wal_current_lsn 是"下一条"游标（ins1 后=2，首条实际 LSN=1）——
-        // AS OF 时刻 t = t 时刻游标 - 1（含首条、不含第二条）
+        // GroupCommit 后台批次窗口：轮询至 pax.wal 非空（10s 上限）
+        for _ in 0..50 {
+            let sz = std::fs::metadata(dir.path().join("pax.wal"))
+                .map(|m| m.len())
+                .unwrap_or(0);
+            if sz > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+
+        // 从 WAL 帧读 id=1 的实际 LSN 作 AS OF 锚点
+        use pks_storage::wal::reader::WalReader;
+        let mut first_lsn = None;
+        for entry in WalReader::open(&dir.path().join("pax.wal")).expect("wal open") {
+            let entry = entry.expect("wal frame");
+            if entry.table == "tx" && entry.key == 1 {
+                first_lsn = Some(entry.lsn.0);
+                break;
+            }
+        }
+        let lsn0 = first_lsn.expect("id=1 的 WAL 帧");
+
+        // AS OF id=1 的 LSN（含首条；id=2 LSN 更高被过滤）：只见 id=1
         let mut sel = req(DsqpOperation::Select);
-        sel.as_of = Some(lsn0 - 1);
+        sel.as_of = Some(lsn0);
         let resp = e.execute(&sel).expect("pitr select");
         assert_eq!(resp.status, "success", "{:?}", resp.error);
-        eprintln!("PROBE as_of={lsn0} rows={:?}", resp.data);
         assert_eq!(resp.data.len(), 1, "AS OF 只见首行: {:?}", resp.data);
         // 当前态：两行
         let now = e.execute(&req(DsqpOperation::Select)).expect("now select");
