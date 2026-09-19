@@ -2897,3 +2897,20 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 - **结论**：三层几乎等耗时——**bitcask 构造本身就是 ~4.6s 的大头**，PaxBackend/open_memory 增量仅 ~0.5s。与污染轮（open_memory 4.3~18.9s 剧烈波动）对比确证：§11.94 假数据根因是负载干扰而非代码回归。
 - **归因指向**：瓶颈在 bitcask 初始化路径（region/journal/vlog 构造链），不在 engine 装配层。perf 债（§11.87 open_memory ~9s/次口径）的深层 profiling 应聚焦 bitcask 构造链——下轮 perf 主攻方向。
+
+### §11.98 open_memory 4.6s 瓶颈源码级定位（2026-09-20 凌晨，§11.87 perf 债推进）
+
+§11.97 探针结论（bitcask 构造是大头）的源码归因，三层证据链：
+
+1. **`PksEngine::open_memory`**（engine/open.rs:177-194）：仅 RegionManager + VLogManager 两调用 + 若干锁原子量初始化——装配层无热点。
+2. **`RegionManager::open_memory`**（region/manager/core.rs:155-179）：循环 `optimal_shard_count()` 个 shard（32 逻辑核 → 64，MIN 8 / MAX 64），每个 shard 调 `Journal::open_memory`。
+3. **`Journal::open_memory`**（journal/core.rs:134-147）：**不是纯内存**——临时目录创建真实文件（`pksdb-mem-<pid>-<nanos>`），走 `Journal::open` 完整链（CreateFile+append / metadata / 空文件 tempfile 占位 mmap / ArcSwap），drop 时再删除。VLogManager::open_memory 同款临时文件模式但仅 1 个 segment。
+
+**推算**：64 shards × (创建+mmap+删除) ≈ 4.6s，单 shard ≈ 72ms——Windows NTFS 元数据事务 + Defender 实时扫描新文件量级吻合；round1-5 稳定 4.6s（非仅冷启）说明每次全量付费，非首次扫描缓存效应。
+
+**v6 探针**（examples/prof_open_memory_v6.rs，已编译待窗口）：分项计时 RegionManager / VLogManager / 全链，确证分摊比例。跑后回填本节。
+
+**候选优化方向**（v6 确证后评估，勿先动手）：
+- ① shard 惰性初始化：open_memory 只建 1 个，按写压扩到 64（改 region 分配逻辑）
+- ② 内存模式跳过 mmap：journal 空文件本就零数据，占位 mmap 纯属浪费（需审 ensure_mmap 首读路径）
+- ③ shard 池复用：进程级 once 池，跨 open_memory 复用（需审隔离语义——测试隔离会受影响）
