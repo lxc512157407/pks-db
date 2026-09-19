@@ -5,7 +5,6 @@
 use pks_common::error::{PksError, PksResult};
 use crate::bitcask_backend::open::BitcaskBackend;
 use crate::bitcask_backend::serialize::deserialize_row_with_graph;
-use crate::bitcask_backend::utils::get_field_names;
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
 use smallvec::SmallVec;
@@ -175,7 +174,7 @@ impl BitcaskBackend {
         updates: &[CompactValue],
         old_bytes: &Option<Vec<u8>>,
     ) -> PksResult<(Row, Vec<u8>)> {
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
         let mut row = if let Some(bytes) = old_bytes {
             deserialize_row_with_graph(bytes, table, &self.entity_graph_arc()).unwrap_or_else(
                 || Row {

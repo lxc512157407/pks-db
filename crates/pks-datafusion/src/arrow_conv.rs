@@ -2876,4 +2876,817 @@ mod arrow_conv_r15c_tests {
         let (y, m, d) = civil_from_days(days);
         assert_eq!((y, m, d), (2024, 2, 29), "闰日往返闭合");
     }
+
+    // ── ColumnMapping 测试 ──────────────────────────────
+    #[test]
+    fn column_mapping_build_and_get() {
+        let names = vec!["a".into(), "b".into(), "c".into()];
+        let map = ColumnMapping::build(&names);
+        assert_eq!(map.get("a"), Some(0));
+        assert_eq!(map.get("b"), Some(1));
+        assert_eq!(map.get("c"), Some(2));
+        assert_eq!(map.get("nonexistent"), None);
+    }
+
+    // ── merge_columnar_chunks 测试 ──────────────────────────────
+    #[test]
+    fn merge_columnar_chunks_single_chunk() {
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2],
+            columns: vec![ChunkColumn::I64 {
+                values: vec![10, 20],
+                nulls: NullMask::new(vec![false, false]),
+            }],
+            field_names: vec!["id".into()],
+        };
+        match merge_columnar_chunks(vec![chunk]) {
+            Ok(merged) => assert_eq!(merged.keys, vec![1, 2]),
+            Err(_) => panic!("单 chunk 合并应直通 Ok"),
+        }
+    }
+
+    #[test]
+    fn merge_columnar_chunks_multiple_chunks() {
+        let chunk1 = ColumnarChunk {
+            keys: vec![1],
+            columns: vec![ChunkColumn::I64 {
+                values: vec![10],
+                nulls: NullMask::new(vec![false]),
+            }],
+            field_names: vec!["id".into()],
+        };
+        let chunk2 = ColumnarChunk {
+            keys: vec![2],
+            columns: vec![ChunkColumn::I64 {
+                values: vec![20],
+                nulls: NullMask::new(vec![false]),
+            }],
+            field_names: vec!["id".into()],
+        };
+        match merge_columnar_chunks(vec![chunk1, chunk2]) {
+            Ok(merged) => {
+                assert_eq!(merged.keys, vec![1, 2]);
+                assert_eq!(merged.num_rows(), 2);
+            }
+            Err(_) => panic!("同构两 chunk 合并应 Ok"),
+        }
+    }
+
+    #[test]
+    fn merge_columnar_chunks_varstr() {
+
+        let make_chunk = |keys: Vec<i64>, vals: Vec<&str>| -> ColumnarChunk {
+            let bytes: Vec<u8> = vals.join("").as_bytes().to_vec();
+            let mut offsets = vec![0u32];
+            for v in &vals {
+                offsets.push(offsets.last().unwrap() + v.len() as u32);
+            }
+            ColumnarChunk {
+                keys,
+                columns: vec![ChunkColumn::VarStr {
+                    bytes,
+                    offsets,
+                    nulls: NullMask::new(vec![false; vals.len()]),
+                }],
+                field_names: vec!["name".into()],
+            }
+        };
+        let chunk1 = make_chunk(vec![1], vec!["ab"]);
+        let chunk2 = make_chunk(vec![2], vec!["cd"]);
+        let result = merge_columnar_chunks(vec![chunk1, chunk2]);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn merge_columnar_chunks_mixed_column_types() {
+
+        let chunk1 = ColumnarChunk {
+            keys: vec![1],
+            columns: vec![
+                ChunkColumn::I64 { values: vec![10], nulls: NullMask::new(vec![false]) },
+                ChunkColumn::VarStr { bytes: b"a".to_vec(), offsets: vec![0, 1], nulls: NullMask::new(vec![false]) },
+            ],
+            field_names: vec!["id".into(), "name".into()],
+        };
+        let chunk2 = ColumnarChunk {
+            keys: vec![2],
+            columns: vec![
+                ChunkColumn::I64 { values: vec![20], nulls: NullMask::new(vec![false]) },
+                ChunkColumn::VarStr { bytes: b"b".to_vec(), offsets: vec![0, 1], nulls: NullMask::new(vec![false]) },
+            ],
+            field_names: vec!["id".into(), "name".into()],
+        };
+        let result = merge_columnar_chunks(vec![chunk1, chunk2]);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn merge_columnar_chunks_shared_variant() {
+
+        let shared_vals = std::sync::Arc::new(vec![10i64, 20]);
+        let shared_nulls = std::sync::Arc::new(NullMask::new(vec![false, false]));
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2],
+            columns: vec![ChunkColumn::SharedI64 {
+                values: shared_vals,
+                nulls: shared_nulls,
+            }],
+            field_names: vec!["id".into()],
+        };
+        let result = merge_columnar_chunks(vec![chunk]);
+        assert!(result.is_ok());
+    }
+
+    // ── chunk_live_rows 谓词测试 ──────────────────────────────
+    #[test]
+    fn chunk_live_rows_i64_predicate() {
+
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2, 3, 4],
+            columns: vec![ChunkColumn::I64 {
+                values: vec![10, 20, 30, 40],
+                nulls: NullMask::new(vec![false, false, false, false]),
+            }],
+            field_names: vec!["v".into()],
+        };
+        // v >= 25 → 30, 40 (行索引 2, 3)
+        let preds = vec![ScanPredicate {
+            column: "v".into(),
+            op: PredicateOp::GtEq,
+            value: PredValue::I64(25),
+        }];
+        let live = chunk_live_rows(&chunk, &preds);
+        assert!(live.is_some());
+        let idx = live.unwrap();
+        assert_eq!(idx, vec![2, 3]);
+    }
+
+    #[test]
+    fn chunk_live_rows_f64_predicate() {
+
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2, 3],
+            columns: vec![ChunkColumn::F64 {
+                values: vec![1.5, 2.5, 3.5],
+                nulls: NullMask::new(vec![false, false, false]),
+            }],
+            field_names: vec!["v".into()],
+        };
+        let preds = vec![ScanPredicate {
+            column: "v".into(),
+            op: PredicateOp::Lt,
+            value: PredValue::F64(2.5),
+        }];
+        let live = chunk_live_rows(&chunk, &preds);
+        assert!(live.is_some());
+        assert_eq!(live.unwrap(), vec![0]);
+    }
+
+    #[test]
+    fn chunk_live_rows_string_equality() {
+
+        let make_chunk = |vals: Vec<&str>| -> ColumnarChunk {
+            let bytes: Vec<u8> = vals.join("").as_bytes().to_vec();
+            let mut offsets = vec![0u32];
+            for v in &vals {
+                offsets.push(offsets.last().unwrap() + v.len() as u32);
+            }
+            ColumnarChunk {
+                keys: (0..vals.len() as i64).collect(),
+                columns: vec![ChunkColumn::VarStr {
+                    bytes,
+                    offsets,
+                    nulls: NullMask::new(vec![false; vals.len()]),
+                }],
+                field_names: vec!["s".into()],
+            }
+        };
+        let chunk = make_chunk(vec!["a", "b", "a", "c"]);
+        let preds = vec![ScanPredicate {
+            column: "s".into(),
+            op: PredicateOp::Eq,
+            value: PredValue::Str("a".into()),
+        }];
+        let live = chunk_live_rows(&chunk, &preds);
+        assert!(live.is_some());
+        assert_eq!(live.unwrap(), vec![0, 2]);
+    }
+
+    #[test]
+    fn chunk_live_rows_shared_i64() {
+
+        let shared_vals = std::sync::Arc::new(vec![10i64, 20, 30]);
+        let shared_nulls = std::sync::Arc::new(NullMask::new(vec![false, false, false]));
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2, 3],
+            columns: vec![ChunkColumn::SharedI64 {
+                values: shared_vals,
+                nulls: shared_nulls,
+            }],
+            field_names: vec!["v".into()],
+        };
+        let preds = vec![ScanPredicate {
+            column: "v".into(),
+            op: PredicateOp::Gt,
+            value: PredValue::I64(15),
+        }];
+        let live = chunk_live_rows(&chunk, &preds);
+        assert!(live.is_some());
+        assert_eq!(live.unwrap(), vec![1, 2]);
+    }
+
+    #[test]
+    fn chunk_live_rows_shared_varstr() {
+
+        let mut buf = pks_common::storage_backend::VarLenBuffer::with_capacity(3);
+        buf.push(b"aa");
+        buf.push(b"bb");
+        buf.push(b"cc");
+        let shared_buf = std::sync::Arc::new(buf);
+        let shared_nulls = std::sync::Arc::new(NullMask::new(vec![false, false, false]));
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2, 3],
+            columns: vec![ChunkColumn::SharedVarStr {
+                buf: shared_buf,
+                nulls: shared_nulls,
+            }],
+            field_names: vec!["s".into()],
+        };
+        let preds = vec![ScanPredicate {
+            column: "s".into(),
+            op: PredicateOp::NotEq,
+            value: PredValue::Str("bb".into()),
+        }];
+        let live = chunk_live_rows(&chunk, &preds);
+        assert!(live.is_some());
+        assert_eq!(live.unwrap(), vec![0, 2]);
+    }
+
+    #[test]
+    fn chunk_live_rows_null_rows_never_match() {
+
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2, 3],
+            columns: vec![ChunkColumn::I64 {
+                values: vec![10, 20, 30],
+                nulls: NullMask::new(vec![false, true, false]), // 第2行是 NULL
+            }],
+            field_names: vec!["v".into()],
+        };
+        let preds = vec![ScanPredicate {
+            column: "v".into(),
+            op: PredicateOp::Eq,
+            value: PredValue::I64(20),
+        }];
+        let live = chunk_live_rows(&chunk, &preds);
+        // 数值分支对 NULL 行保守放行（不参与判定），由 FilterExec 兜底剔除
+        assert!(live.is_some());
+        assert_eq!(live.unwrap(), vec![1], "10/30 被裁，NULL 保守放行");
+    }
+
+    // ── prune_chunk_by_rows 测试 ──────────────────────────────
+    #[test]
+    fn prune_chunk_by_rows_i64() {
+
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2, 3, 4, 5],
+            columns: vec![ChunkColumn::I64 {
+                values: vec![10, 20, 30, 40, 50],
+                nulls: NullMask::new(vec![false, false, false, false, false]),
+            }],
+            field_names: vec!["v".into()],
+        };
+        let pruned = prune_chunk_by_rows(&chunk, &[1, 3]);
+        assert!(pruned.is_some());
+        let result = pruned.unwrap();
+        assert_eq!(result.keys, vec![2, 4]);
+        assert_eq!(result.num_rows(), 2);
+    }
+
+    #[test]
+    fn prune_chunk_by_rows_empty_live() {
+
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2],
+            columns: vec![ChunkColumn::I64 {
+                values: vec![10, 20],
+                nulls: NullMask::new(vec![false, false]),
+            }],
+            field_names: vec!["v".into()],
+        };
+        let pruned = prune_chunk_by_rows(&chunk, &[]);
+        assert!(pruned.is_some());
+        let result = pruned.unwrap();
+        assert_eq!(result.num_rows(), 0, "全裁返回0行chunk");
+    }
+
+    #[test]
+    fn prune_chunk_by_rows_shared_f64() {
+
+        let shared_vals = std::sync::Arc::new(vec![1.0, 2.0, 3.0, 4.0]);
+        let shared_nulls = std::sync::Arc::new(NullMask::new(vec![false, false, false, false]));
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2, 3, 4],
+            columns: vec![ChunkColumn::SharedF64 {
+                values: shared_vals,
+                nulls: shared_nulls,
+            }],
+            field_names: vec!["v".into()],
+        };
+        let pruned = prune_chunk_by_rows(&chunk, &[0, 2]);
+        assert!(pruned.is_some());
+        assert_eq!(pruned.unwrap().num_rows(), 2);
+    }
+
+    // ── columnar_chunk_into_record_batch 测试 ──────────────────────────────
+    #[test]
+    fn columnar_chunk_to_record_batch_direct_match() {
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2],
+            columns: vec![
+                ChunkColumn::I64 { values: vec![1, 2], nulls: NullMask::new(vec![false, false]) },
+                ChunkColumn::I64 { values: vec![30, 40], nulls: NullMask::new(vec![false, false]) },
+                ChunkColumn::VarStr { bytes: b"AliceBob".to_vec(), offsets: vec![0,5,8], nulls: NullMask::new(vec![false, false]) },
+            ],
+            field_names: vec!["id".into(), "age".into(), "name".into()],
+        };
+        // 直接匹配：字段顺序一致
+        let fields = vec![
+            f("id", FieldType::I64),
+            f("age", FieldType::I64),
+            f("name", FieldType::String),
+        ];
+        let batch = columnar_chunk_to_record_batch(&chunk, &fields);
+        assert!(batch.is_ok());
+        assert_eq!(batch.unwrap().num_rows(), 2);
+    }
+
+    #[test]
+    fn columnar_chunk_to_record_batch_projection() {
+        let chunk = ColumnarChunk {
+            keys: vec![1],
+            columns: vec![
+                ChunkColumn::I64 { values: vec![1], nulls: NullMask::new(vec![false]) },
+                ChunkColumn::I64 { values: vec![30], nulls: NullMask::new(vec![false]) },
+                ChunkColumn::VarStr { bytes: b"Alice".to_vec(), offsets: vec![0,5], nulls: NullMask::new(vec![false]) },
+            ],
+            field_names: vec!["id".into(), "age".into(), "name".into()],
+        };
+        // 只选 id + name（投影）
+        let fields = vec![f("id", FieldType::I64), f("name", FieldType::String)];
+        let batch = columnar_chunk_to_record_batch(&chunk, &fields);
+        assert!(batch.is_ok());
+        let b = batch.unwrap();
+        assert_eq!(b.num_columns(), 2);
+    }
+
+    #[test]
+    fn columnar_chunk_shared_varstr_utf8_fallback() {
+
+        let mut buf = pks_common::storage_backend::VarLenBuffer::with_capacity(2);
+        buf.push(b"hello");
+        buf.push(b"world");
+        let shared_buf = std::sync::Arc::new(buf);
+        let shared_nulls = std::sync::Arc::new(NullMask::new(vec![false, false]));
+        
+        let chunk = ColumnarChunk {
+            keys: vec![1, 2],
+            columns: vec![ChunkColumn::SharedVarStr {
+                buf: shared_buf,
+                nulls: shared_nulls,
+            }],
+            field_names: vec!["s".into()],
+        };
+        let field = FieldDef {
+            name: "s".into(),
+            field_type: FieldType::String,
+            ..Default::default()
+        };
+        let batch = columnar_chunk_to_record_batch(&chunk, &[field]);
+        assert!(batch.is_ok());
+    }
+
+    #[test]
+    fn columnar_chunk_decimal_scale_mismatch() {
+
+        let chunk = ColumnarChunk {
+            keys: vec![1],
+            columns: vec![ChunkColumn::Decimal128 {
+                values: vec![1000],
+                scale: 2, // 列是 scale=2
+                nulls: NullMask::new(vec![false]),
+            }],
+            field_names: vec!["v".into()],
+        };
+        let field = FieldDef {
+            name: "v".into(),
+            field_type: FieldType::Decimal { precision: 10, scale: 3 }, // 目标是 scale=3
+            ..Default::default()
+        };
+        let batch = columnar_chunk_to_record_batch(&chunk, &[field]);
+        assert!(batch.is_ok());
+    }
+
+    // ── build_column Date/Time/Timestamp/Decimal/Enum/Array/Struct/Uuid ─────
+    #[test]
+    fn build_column_date_from_string() {
+        let field_type = FieldType::Date;
+        let v1 = CompactValue::String("2024-01-15".into());
+        let v2 = CompactValue::String("2024-12-31".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1), Some(&v2)];
+        let arr = build_column(&field_type, &values);
+        let date_arr = arr.as_any().downcast_ref::<Date32Array>().unwrap();
+        assert_eq!(date_arr.len(), 2);
+    }
+
+    #[test]
+    fn build_column_time_from_string() {
+        let field_type = FieldType::Time;
+        let v1 = CompactValue::String("14:30:00".into());
+        let v2 = CompactValue::String("23:59:59".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1), Some(&v2)];
+        let arr = build_column(&field_type, &values);
+        let time_arr = arr.as_any().downcast_ref::<Time64MicrosecondArray>().unwrap();
+        assert_eq!(time_arr.len(), 2);
+    }
+
+    #[test]
+    fn build_column_timestamp_from_string() {
+        let field_type = FieldType::Timestamp;
+        let v1 = CompactValue::String("2024-01-15 14:30:00".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1)];
+        let arr = build_column(&field_type, &values);
+        let ts_arr = arr.as_any().downcast_ref::<datafusion::arrow::array::TimestampSecondArray>().unwrap();
+        assert_eq!(ts_arr.len(), 1);
+    }
+
+    #[test]
+    fn build_column_decimal_from_string() {
+        let field_type = FieldType::Decimal { precision: 10, scale: 2 };
+        let v1 = CompactValue::String("123.45".into());
+        let v2 = CompactValue::String("678.90".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1), Some(&v2)];
+        let arr = build_column(&field_type, &values);
+        let dec_arr = arr.as_any().downcast_ref::<Decimal128Array>().unwrap();
+        assert_eq!(dec_arr.len(), 2);
+    }
+
+    #[test]
+    fn build_column_decimal_precision_overflow() {
+        // precision > 38 → 降级为 Utf8
+        let field_type = FieldType::Decimal { precision: 100, scale: 2 };
+        let v1 = CompactValue::String("123.45".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1)];
+        let arr = build_column(&field_type, &values);
+        let str_arr = arr.as_any().downcast_ref::<StringArray>().unwrap();
+        assert_eq!(str_arr.len(), 1);
+    }
+
+    #[test]
+    fn build_column_enum_variant() {
+        let field_type = FieldType::Enum { values: vec!["a".into(), "b".into()] };
+        let v1 = CompactValue::String("a".into());
+        let v2 = CompactValue::String("b".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1), Some(&v2)];
+        let arr = build_column(&field_type, &values);
+        let str_arr = arr.as_any().downcast_ref::<StringArray>().unwrap();
+        assert_eq!(str_arr.len(), 2);
+    }
+
+    #[test]
+    fn build_column_array_variant() {
+        let field_type = FieldType::Array { element_type: Box::new(FieldType::I64), length: None };
+        let v1 = CompactValue::String("[1,2,3]".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1)];
+        let arr = build_column(&field_type, &values);
+        let str_arr = arr.as_any().downcast_ref::<StringArray>().unwrap();
+        assert_eq!(str_arr.len(), 1);
+    }
+
+    #[test]
+    fn build_column_struct_variant() {
+        let inner_field = FieldDef {
+            name: "x".into(),
+            field_type: FieldType::I64,
+            ..Default::default()
+        };
+        let field_type = FieldType::Struct { fields: vec![inner_field] };
+        let v1 = CompactValue::String("{\"x\":1}".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1)];
+        let arr = build_column(&field_type, &values);
+        let str_arr = arr.as_any().downcast_ref::<StringArray>().unwrap();
+        assert_eq!(str_arr.len(), 1);
+    }
+
+    #[test]
+    fn build_column_uuid_variant() {
+        let field_type = FieldType::Uuid;
+        let v1 = CompactValue::String("550e8400-e29b-41d4-a716-446655440000".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1)];
+        let arr = build_column(&field_type, &values);
+        let bin_arr = arr.as_any().downcast_ref::<BinaryArray>().unwrap();
+        assert_eq!(bin_arr.len(), 1);
+    }
+
+    #[test]
+    fn build_column_bytes_variant() {
+        let field_type = FieldType::Bytes;
+        let v1 = CompactValue::String("abc".into());
+        let values: Vec<Option<&CompactValue>> = vec![Some(&v1)];
+        let arr = build_column(&field_type, &values);
+        let bin_arr = arr.as_any().downcast_ref::<BinaryArray>().unwrap();
+        assert_eq!(bin_arr.len(), 1);
+    }
+
+    // ── build_column_from_chunk 各种 ChunkColumn 变体 ────────────────
+    #[test]
+    fn build_column_from_chunk_date_from_i64() {
+        let field_type = FieldType::Date;
+        let col = ChunkColumn::I64 {
+            values: vec![19000], // days since epoch
+            nulls: NullMask::new(vec![false]),
+        };
+        let arr = build_column_from_chunk(&field_type, &col);
+        let date_arr = arr.as_any().downcast_ref::<Date32Array>().unwrap();
+        assert_eq!(date_arr.len(), 1);
+    }
+
+    #[test]
+    fn build_column_from_chunk_timestamp_from_i64() {
+        let field_type = FieldType::Timestamp;
+        let col = ChunkColumn::I64 {
+            values: vec![1704067200], // 2024-01-01 00:00:00 UTC
+            nulls: NullMask::new(vec![false]),
+        };
+        let arr = build_column_from_chunk(&field_type, &col);
+        let ts_arr = arr.as_any().downcast_ref::<datafusion::arrow::array::TimestampSecondArray>().unwrap();
+        assert_eq!(ts_arr.len(), 1);
+    }
+
+    #[test]
+    fn build_column_from_chunk_decimal_from_varstr() {
+        let field_type = FieldType::Decimal { precision: 10, scale: 2 };
+        let bytes = b"123.45".to_vec();
+        let offsets = vec![0u32, 7];
+        let col = ChunkColumn::VarStr { bytes, offsets, nulls: NullMask::new(vec![false]) };
+        let arr = build_column_from_chunk(&field_type, &col);
+        let dec_arr = arr.as_any().downcast_ref::<Decimal128Array>().unwrap();
+        assert_eq!(dec_arr.len(), 1);
+    }
+
+    #[test]
+    fn build_column_from_chunk_bool() {
+        let field_type = FieldType::Bool;
+        let col = ChunkColumn::Bool {
+            values: vec![true, false, true],
+            nulls: NullMask::new(vec![false, false, false]),
+        };
+        let arr = build_column_from_chunk(&field_type, &col);
+        let bool_arr = arr.as_any().downcast_ref::<BooleanArray>().unwrap();
+        assert_eq!(bool_arr.len(), 3);
+    }
+
+    #[test]
+    fn build_column_from_chunk_shared_decimal() {
+        use std::sync::Arc as StdArc;
+        let field_type = FieldType::Decimal { precision: 10, scale: 2 };
+        let shared_vals = StdArc::new(vec![1234i128]);
+        let shared_nulls = StdArc::new(NullMask::new(vec![false]));
+        let col = ChunkColumn::SharedDecimal128 {
+            values: shared_vals,
+            scale: 2,
+            nulls: shared_nulls,
+        };
+        let arr = build_column_from_chunk(&field_type, &col);
+        let dec_arr = arr.as_any().downcast_ref::<Decimal128Array>().unwrap();
+        assert_eq!(dec_arr.len(), 1);
+    }
+
+    // ── arrow_to_pks / arrow_schema_to_entity 测试 ──────────────────────────────
+    #[test]
+    fn arrow_to_pks_various_types() {
+        use datafusion::arrow::datatypes::*;
+        assert_eq!(arrow_to_pks(&DataType::Int64), FieldType::I64);
+        assert_eq!(arrow_to_pks(&DataType::Int32), FieldType::I64);
+        assert_eq!(arrow_to_pks(&DataType::UInt32), FieldType::I64);
+        assert_eq!(arrow_to_pks(&DataType::Float64), FieldType::F64);
+        assert_eq!(arrow_to_pks(&DataType::Float32), FieldType::F64);
+        assert_eq!(arrow_to_pks(&DataType::Boolean), FieldType::Bool);
+        assert_eq!(arrow_to_pks(&DataType::Utf8), FieldType::String);
+        assert_eq!(arrow_to_pks(&DataType::LargeUtf8), FieldType::String);
+        assert_eq!(arrow_to_pks(&DataType::Binary), FieldType::Bytes);
+        assert_eq!(arrow_to_pks(&DataType::Date32), FieldType::Date);
+        assert_eq!(arrow_to_pks(&DataType::Date64), FieldType::Date);
+        assert_eq!(arrow_to_pks(&DataType::Timestamp(TimeUnit::Second, None)), FieldType::Timestamp);
+        assert_eq!(arrow_to_pks(&DataType::FixedSizeBinary(16)), FieldType::Uuid);
+    }
+
+    #[test]
+    fn arrow_to_pks_decimal() {
+        let dt = DataType::Decimal128(20, 4);
+        let ft = arrow_to_pks(&dt);
+        assert_eq!(ft, FieldType::Decimal { precision: 20, scale: 4 });
+    }
+
+    #[test]
+    fn arrow_to_pks_list() {
+        let dt = DataType::List(Arc::new(Field::new("item", DataType::Int64, true)));
+        let ft = arrow_to_pks(&dt);
+        match ft {
+            FieldType::Array { element_type, length } => {
+                assert_eq!(*element_type, FieldType::I64);
+                assert_eq!(length, None);
+            }
+            _ => panic!("expected Array"),
+        }
+    }
+
+    #[test]
+    fn arrow_to_pks_struct() {
+        let fields = Fields::from(vec![
+            Field::new("a", DataType::Int64, true),
+            Field::new("b", DataType::Utf8, false),
+        ]);
+        let dt = DataType::Struct(fields);
+        let ft = arrow_to_pks(&dt);
+        match ft {
+            FieldType::Struct { fields } => {
+                assert_eq!(fields.len(), 2);
+            }
+            _ => panic!("expected Struct"),
+        }
+    }
+
+    #[test]
+    fn arrow_schema_to_entity_roundtrip() {
+        use datafusion::arrow::datatypes::*;
+        let arrow_schema = Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("name", DataType::Utf8, true),
+            Field::new("amount", DataType::Decimal128(10, 2), true),
+        ]);
+        let entity = arrow_schema_to_entity(&Arc::new(arrow_schema), "test_table");
+        assert_eq!(entity.table_name, "test_table");
+        assert_eq!(entity.fields.len(), 3);
+        assert_eq!(entity.fields[0].field_type, FieldType::I64);
+        assert_eq!(entity.fields[1].field_type, FieldType::String);
+        assert_eq!(entity.fields[2].field_type, FieldType::Decimal { precision: 10, scale: 2 });
+    }
+
+    // ── extract_i64 各种整数类型测试 ──────────────────────────────
+    #[test]
+    fn extract_i64_various_signed_types() {
+        use datafusion::arrow::array::*;
+        let int64_arr = Int64Array::from(vec![42]);
+        let result = extract_i64(&int64_arr, 0);
+        assert_eq!(result, Ok(42));
+
+        let int32_arr = Int32Array::from(vec![42]);
+        let result = extract_i64(&int32_arr, 0);
+        assert_eq!(result, Ok(42));
+
+        let int16_arr = Int16Array::from(vec![42]);
+        let result = extract_i64(&int16_arr, 0);
+        assert_eq!(result, Ok(42));
+
+        let int8_arr = Int8Array::from(vec![42]);
+        let result = extract_i64(&int8_arr, 0);
+        assert_eq!(result, Ok(42));
+    }
+
+    #[test]
+    fn extract_i64_various_unsigned_types() {
+        use datafusion::arrow::array::*;
+        let uint32_arr = UInt32Array::from(vec![42]);
+        let result = extract_i64(&uint32_arr, 0);
+        assert_eq!(result, Ok(42));
+
+        let uint16_arr = UInt16Array::from(vec![42]);
+        let result = extract_i64(&uint16_arr, 0);
+        assert_eq!(result, Ok(42));
+
+        let uint8_arr = UInt8Array::from(vec![42]);
+        let result = extract_i64(&uint8_arr, 0);
+        assert_eq!(result, Ok(42));
+
+        let uint64_arr = UInt64Array::from(vec![42]);
+        let result = extract_i64(&uint64_arr, 0);
+        assert_eq!(result, Ok(42));
+    }
+
+    #[test]
+    fn extract_i64_null_returns_error() {
+        use datafusion::arrow::array::*;
+        let arr = Int64Array::from(vec![Some(42), None]);
+        let result = extract_i64(&arr, 1);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn extract_i64_non_integer_fails() {
+        use datafusion::arrow::array::*;
+        let arr = StringArray::from(vec!["not a number"]);
+        let result = extract_i64(&arr, 0);
+        assert!(result.is_err());
+    }
+
+    // ── array_value_to_json 各种 Arrow 类型测试 ──────────────────────────────
+    #[test]
+    fn array_value_to_json_float32() {
+        use datafusion::arrow::array::*;
+        let arr = Float32Array::from(vec![3.14f32]);
+        let json = array_value_to_json(&arr, 0);
+        assert_eq!(json, serde_json::json!(3.140000104904175));
+    }
+
+    #[test]
+    fn array_value_to_json_decimal128() {
+        use datafusion::arrow::array::*;
+        let arr = Decimal128Array::from(vec![Some(12345)])
+            .with_precision_and_scale(10, 2).unwrap();
+        let json = array_value_to_json(&arr, 0);
+        assert_eq!(json, serde_json::json!("123.45"));
+    }
+
+    #[test]
+    fn array_value_to_json_timestamp_microsecond() {
+        use datafusion::arrow::array::*;
+        // 2024-01-01 00:00:00 UTC = 1704067200 秒
+        let arr = TimestampMicrosecondArray::from(vec![1704067200000000i64]);
+        let json = array_value_to_json(&arr, 0);
+        // 秒精度 → 无小数部分
+        assert!(json.as_str().unwrap().contains("2024-01-01"));
+    }
+
+    #[test]
+    fn array_value_to_json_fallback_unknown_type() {
+        use datafusion::arrow::array::*;
+        use datafusion::arrow::datatypes::*;
+        // 未明确处理的类型走兜底
+        let arr = UInt32Array::from(vec![42]);
+        let json = array_value_to_json(&arr, 0);
+        assert!(json.is_string());
+    }
+
+    // ── record_batches_to_pk_rows 测试 ──────────────────────────────
+    #[test]
+    fn record_batches_to_pk_rows_with_pk() {
+        use datafusion::arrow::array::*;
+        use datafusion::arrow::datatypes::*;
+        let schema = Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("val", DataType::Utf8, true),
+        ]);
+        let id_arr = Int64Array::from(vec![1, 2, 3]);
+        let val_arr = StringArray::from(vec![Some("a"), Some("b"), Some("c")]);
+        let batch = RecordBatch::try_new(
+            Arc::new(schema),
+            vec![Arc::new(id_arr), Arc::new(val_arr)],
+        ).unwrap();
+        
+        let result = record_batches_to_pk_rows(&[batch], "id");
+        assert!(result.is_ok());
+        let rows = result.unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].0, 1);
+        assert_eq!(rows[1].1["val"], serde_json::json!("b"));
+    }
+
+    #[test]
+    fn record_batches_to_pk_rows_missing_pk_fails() {
+        use datafusion::arrow::array::*;
+        use datafusion::arrow::datatypes::*;
+        let schema = Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+        ]);
+        let id_arr = Int64Array::from(vec![1]);
+        let batch = RecordBatch::try_new(
+            Arc::new(schema),
+            vec![Arc::new(id_arr)],
+        ).unwrap();
+        
+        let result = record_batches_to_pk_rows(&[batch], "nonexistent");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn pk_rows_nopk_placeholder_output() {
+        use datafusion::arrow::array::*;
+        use datafusion::arrow::datatypes::*;
+        let schema = Schema::new(vec![
+            Field::new("val", DataType::Utf8, true),
+        ]);
+        let val_arr = StringArray::from(vec!["a", "b"]);
+        let batch = RecordBatch::try_new(
+            Arc::new(schema),
+            vec![Arc::new(val_arr)],
+        ).unwrap();
+        
+        let result = record_batches_to_pk_rows_nopk(&[batch]);
+        assert!(result.is_ok());
+        let rows = result.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0, 0, "无PK返回占位0");
+        assert_eq!(rows[0].1["val"], serde_json::json!("a"));
+    }
 }

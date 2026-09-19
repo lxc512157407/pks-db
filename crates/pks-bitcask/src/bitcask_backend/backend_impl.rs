@@ -1,7 +1,7 @@
 use pks_common::entity::EntityDef;
 use pks_common::error::{PksError, PksResult};
 use crate::bitcask_backend::open::BitcaskBackend;
-use crate::bitcask_backend::utils::{get_field_names, get_field_types, hashmap_to_row};
+use crate::bitcask_backend::utils::hashmap_to_row;
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
 use pks_common::storage_backend::StorageBackend;
@@ -39,6 +39,8 @@ impl StorageBackend for BitcaskBackend {
         // 注册到 entity_graph（storage 层也需要维护 entity 注册表）
         eg.insert(entity.table_name.clone(), entity.clone());
         drop(eg);
+        // plan51 §5.2：schema 变更，全量失效
+        self.invalidate_schema_cache();
 
         // 🟠-22：注册完整字段名+类型列表，供 append 路径解码 V2/V3 格式更新 ZoneMap。
         // ensure_namespace 在 entity_graph.insert 之前执行，此时 schema 尚未注册，
@@ -89,6 +91,8 @@ impl StorageBackend for BitcaskBackend {
         self.entity_graph.read().remove(table);
         // 清理行缓存，防止已删除表的残留查询
         self.record_cache.write().remove(table);
+        // plan51 §5.2：schema 变更，全量失效
+        self.invalidate_schema_cache();
         Ok(())
     }
 
@@ -120,6 +124,8 @@ impl StorageBackend for BitcaskBackend {
         entity_graph: std::sync::Arc<dashmap::DashMap<String, EntityDef>>,
     ) {
         *self.entity_graph.write() = entity_graph;
+        // plan51 §5.2：换图后旧缓存全部失效（全量清空）
+        self.invalidate_schema_cache();
     }
 
     /// 归属章/RLS 判定：查实例级 entity_graph（注入后与 PksDb 同一份）。
@@ -139,7 +145,7 @@ impl StorageBackend for BitcaskBackend {
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
         let row = Row {
             key,
             field_names: field_names.clone(),
@@ -156,7 +162,7 @@ impl StorageBackend for BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
         let row = Row {
             key,
             field_names: field_names.clone(),
@@ -187,8 +193,8 @@ impl StorageBackend for BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table, &self.entity_graph_arc());
-        let field_types = get_field_types(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
+        let field_types = self.cached_field_types(table);
         let row = hashmap_to_row(key, &values, &field_names, &field_types);
         BitcaskBackend::insert_row_with_txn_impl(self, table, &row, txn_id)
     }
@@ -198,8 +204,8 @@ impl StorageBackend for BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = get_field_names(table, &self.entity_graph_arc());
-        let field_types = get_field_types(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
+        let field_types = self.cached_field_types(table);
         let binary_rows: Vec<_> = rows
             .iter()
             .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names, &field_types)))
@@ -218,8 +224,8 @@ impl StorageBackend for BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = get_field_names(table, &self.entity_graph_arc());
-        let field_types = get_field_types(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
+        let field_types = self.cached_field_types(table);
         let binary_rows: Vec<_> = rows
             .iter()
             .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names, &field_types)))
@@ -284,7 +290,7 @@ impl StorageBackend for BitcaskBackend {
 
     fn replace_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
         let row = Row {
             key,
             field_names: field_names.clone(),
@@ -313,8 +319,8 @@ impl StorageBackend for BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table, &self.entity_graph_arc());
-        let field_types = get_field_types(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
+        let field_types = self.cached_field_types(table);
         let row = hashmap_to_row(key, &values, &field_names, &field_types);
         BitcaskBackend::replace_row_with_txn_impl(self, table, &row, txn_id)
     }
@@ -333,8 +339,8 @@ impl StorageBackend for BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = get_field_names(table, &self.entity_graph_arc());
-        let field_types = get_field_types(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
+        let field_types = self.cached_field_types(table);
         let binary_rows: Vec<_> = rows
             .iter()
             .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names, &field_types)))

@@ -67,6 +67,14 @@ pub struct BitcaskBackend {
     /// 将同一份 Arc 注入到此处，使 storage 层与 PksDb 共享 schema 注册表。
     pub(crate) entity_graph:
         parking_lot::RwLock<Arc<dashmap::DashMap<String, pks_common::entity::EntityDef>>>,
+    /// plan51 §5.2 SchemaCache：表名 → (field_names, field_types) 的 Arc 缓存。
+    ///
+    /// `get_field_names/get_field_types`（utils.rs）原每次调用全量克隆
+    /// entity 的字段名字符串（每 insert 请求 ≥2 次：names+types）——schema
+    /// 查询税。本缓存建一次复用 Arc；**失效 = DDL 全量清空**（plan51 三轮
+    /// 修订口径：DDL 频率低，第一版不做细粒度失效；create_table/drop_table/
+    /// inject_entity_graph 时 `clear`）。DML 不动 schema，无需失效。
+    pub(crate) schema_cache: parking_lot::RwLock<HashMap<String, Arc<crate::bitcask_backend::utils::CachedSchema>>>,
     /// Bug修复（I1）：per-key 原子操作分片锁表。
     /// update_atomic_with_txn_impl 的 Read-Modify-Write 必须对同一 (table, key) 串行化，
     /// 否则并发 $inc 等原子操作会丢失更新（实测 10 线程并发丢失 83% 更新）。
@@ -158,6 +166,7 @@ impl BitcaskBackend {
             timestamp_oracle,
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
+            schema_cache: parking_lot::RwLock::new(HashMap::new()),
             key_locks: (0..KEY_LOCK_SHARDS)
                 .map(|_| Arc::new(parking_lot::Mutex::new(())))
                 .collect(),
@@ -246,6 +255,7 @@ impl BitcaskBackend {
             timestamp_oracle,
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
+            schema_cache: parking_lot::RwLock::new(HashMap::new()),
             key_locks: (0..KEY_LOCK_SHARDS)
                 .map(|_| Arc::new(parking_lot::Mutex::new(())))
                 .collect(),

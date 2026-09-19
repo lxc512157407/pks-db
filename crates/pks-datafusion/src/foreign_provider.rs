@@ -585,4 +585,49 @@ mod foreign_provider_deep_tests {
         // current_inner 不 panic 即达成）
         assert!(Arc::strong_count(&inner_for_poison) >= 1);
     }
+
+    // ── 四轮补测：Debug 全变体分支 ──────────────────────────────
+
+    #[test]
+    fn debug_json_parquet_csv_variants() {
+        let j = ExternalSourceKind::Json { path: "/d/a.json".into() };
+        let d = format!("{j:?}");
+        assert!(d.contains("Json") && d.contains("/d/a.json"), "{d}");
+        let p = ExternalSourceKind::Parquet { path: "/d/a.parquet".into() };
+        let d = format!("{p:?}");
+        assert!(d.contains("Parquet") && d.contains("/d/a.parquet"), "{d}");
+        let c = ExternalSourceKind::Csv { path: "/d/a.csv".into() };
+        let d = format!("{c:?}");
+        assert!(d.contains("Csv") && d.contains("/d/a.csv"), "{d}");
+    }
+
+    #[test]
+    fn debug_postgres_mysql_conn_masked() {
+        let pg = ExternalSourceKind::Postgres {
+            conn_str: "postgres://u:topsecret@pg:5432/db".into(),
+            schema: "public".into(),
+            table: "t".into(),
+        };
+        let d = format!("{pg:?}");
+        assert!(d.contains("Postgres") && d.contains("***@pg"), "{d}");
+        assert!(!d.contains("topsecret"), "Postgres 凭证不可泄漏: {d}");
+        assert!(d.contains("public") && d.contains("t"), "schema/table 明文: {d}");
+
+        let my = ExternalSourceKind::MySql {
+            conn_str: "mysql://u:pw@my:3306/db".into(),
+            schema: "db".into(),
+            table: "t2".into(),
+        };
+        let d = format!("{my:?}");
+        assert!(d.contains("MySql") && d.contains("***@my"), "{d}");
+        assert!(!d.contains("pw"), "MySql 凭证不可泄漏: {d}");
+    }
+
+    #[test]
+    fn provider_debug_shows_source_table() {
+        let p = ForeignTableProvider::new(dummy_mem_table(), meta("dbg_src"));
+        let d = format!("{p:?}");
+        assert!(d.contains("ForeignTableProvider"), "{d}");
+        assert!(d.contains("dbg_src"), "source_table 应进 Debug: {d}");
+    }
 }

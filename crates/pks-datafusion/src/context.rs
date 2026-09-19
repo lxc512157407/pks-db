@@ -1805,4 +1805,40 @@ mod context_foreign_lifecycle_r15e_tests {
         assert!(ok3, "{msg3}");
         assert!(msg3.contains("SQLite"), "{msg3}");
     }
+
+    // ── 四轮补测：register_table / new_with_runtime ────────────────
+
+    #[test]
+    fn register_table_idempotent_and_queryable() {
+        use crate::entity::{EntityDef, FieldDef, FieldType};
+        let db = PksDbBuilder::memory().build().expect("memory db");
+        let c = ctx();
+        let entity = Arc::new(EntityDef {
+            table_name: "reg_t".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        });
+        // 首次注册 + 幂等重注册（table_exist 分支）
+        c.register_table("reg_t", Arc::clone(&entity)).expect("首次注册");
+        c.register_table("reg_t", entity).expect("重复注册幂等");
+        // 注册后 catalog 可见
+        assert!(
+            c.session_context().table_exist("reg_t").unwrap(),
+            "注册表应在 catalog 中"
+        );
+        let _ = db;
+    }
+
+    #[test]
+    fn new_with_runtime_builds_functional_context() {
+        use datafusion::execution::runtime_env::RuntimeEnv;
+        let db = PksDbBuilder::memory().build().expect("memory db");
+        let rt = Arc::new(RuntimeEnv::default());
+        let c = PksSessionContext::new_with_runtime(&db, rt);
+        // 自定义 runtime 通道构造的上下文 SQL 可用
+        assert!(c.session_context().table_exist("__nope__").is_ok(), "session 可响应查询");
+    }
 }

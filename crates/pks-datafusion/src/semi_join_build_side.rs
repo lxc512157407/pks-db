@@ -173,4 +173,140 @@ mod semi_join_helper_tests {
         let plan = Arc::new(EmptyExec::new(Arc::new(Schema::empty())));
         assert_eq!(plan_rows(&(plan as Arc<dyn ExecutionPlan>)), None);
     }
+
+    // ── optimize 主链路：构造真实 HashJoinExec 走 swap/不 swap 判定 ──
+
+    /// 构建两列 (k INT64, v INT64) schema 的空执行节点。
+    fn kv_schema() -> Arc<datafusion::arrow::datatypes::Schema> {
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        Arc::new(Schema::new(vec![
+            Field::new("k", DataType::Int64, false),
+            Field::new("v", DataType::Int64, false),
+        ]))
+    }
+
+    /// 构造右侧含 AggregateExec 的 LeftSemi HashJoin（Partitioned 模式）——
+    /// plan38 S7 规则的目标形态（IN 子查询解关联产物）。
+    fn semi_join_with_agg_right() -> Arc<dyn ExecutionPlan> {
+        use datafusion::common::JoinType;
+        use datafusion::functions_aggregate::count::count_udaf;
+        use datafusion::physical_expr::aggregate::AggregateExprBuilder;
+        use datafusion::physical_expr::expressions::col;
+        use datafusion::physical_plan::aggregates::{AggregateExec, AggregateMode, PhysicalGroupBy};
+        use datafusion::physical_plan::empty::EmptyExec;
+        use datafusion::physical_plan::joins::{HashJoinExec, PartitionMode};
+
+        let schema = kv_schema();
+        let left = Arc::new(EmptyExec::new(Arc::clone(&schema)));
+
+        // count(v) GROUP BY k 的聚合（空输入即可——规则只看结构不执行）
+        let count_expr = AggregateExprBuilder::new(
+            count_udaf(),
+            vec![col("v", schema.as_ref()).unwrap()],
+        )
+        .schema(Arc::clone(&schema))
+        .alias("count(v)")
+        .build()
+        .unwrap();
+        let right = AggregateExec::try_new(
+            AggregateMode::Final,
+            PhysicalGroupBy::new_single(vec![(col("k", schema.as_ref()).unwrap(), "k".into())]),
+            vec![Arc::new(count_expr)],
+            vec![None],
+            left.clone(),
+            Arc::clone(&schema),
+        )
+        .unwrap();
+
+        let on = vec![(
+            col("k", schema.as_ref()).unwrap() as Arc<dyn datafusion::physical_expr::PhysicalExpr>,
+            col("k", schema.as_ref()).unwrap() as Arc<dyn datafusion::physical_expr::PhysicalExpr>,
+        )];
+        Arc::new(HashJoinExec::try_new(
+            left,
+            Arc::new(right),
+            on,
+            None,
+            &JoinType::LeftSemi,
+            None,
+            PartitionMode::Partitioned,
+            datafusion::common::NullEquality::NullEqualsNothing,
+            false,
+        )
+        .unwrap())
+    }
+
+    #[test]
+    fn optimize_swaps_semi_join_with_agg_on_right() {
+        use datafusion::common::JoinType;
+        use datafusion::config::ConfigOptions;
+        use datafusion::physical_plan::joins::HashJoinExec;
+
+        let plan = semi_join_with_agg_right();
+        let rule = SemiJoinBuildSideRule;
+        let optimized = rule.optimize(plan, &ConfigOptions::new()).unwrap();
+        // 判据一命中：右侧含聚合、左侧不含 → swap，LeftSemi 翻转 RightSemi
+        let hj = optimized
+            .downcast_ref::<HashJoinExec>()
+            .expect("swap 后仍是 HashJoinExec");
+        assert_eq!(
+            *hj.join_type(),
+            JoinType::RightSemi,
+            "LeftSemi+右侧聚合 应换边为 RightSemi"
+        );
+        // 换边后右侧（原左）不应含聚合——结构判据可复验
+        assert!(!subtree_has_aggregate(hj.right()));
+        assert!(subtree_has_aggregate(hj.left()));
+    }
+
+    #[test]
+    fn optimize_keeps_plan_without_hash_join() {
+        use datafusion::config::ConfigOptions;
+        use datafusion::physical_plan::empty::EmptyExec;
+        // 非 HashJoin 节点直通（transform_up no-op 分支）
+        let plan: Arc<dyn ExecutionPlan> =
+            Arc::new(EmptyExec::new(kv_schema()));
+        let rule = SemiJoinBuildSideRule;
+        let optimized = rule.optimize(plan, &ConfigOptions::new()).unwrap();
+        assert_eq!(optimized.name(), "EmptyExec");
+    }
+
+    #[test]
+    fn optimize_noop_when_both_sides_have_aggregate() {
+        use datafusion::common::JoinType;
+        use datafusion::config::ConfigOptions;
+        use datafusion::physical_plan::joins::HashJoinExec;
+
+        // 双侧都含聚合 → 判据一不命中；双侧行数统计 Absent → 判据二不命中 → 不换边
+        let plan = semi_join_with_agg_right();
+        let hj = plan.downcast_ref::<HashJoinExec>().unwrap();
+        // 复制一个同构右侧作左侧：两侧均含 AggregateExec
+        let left2 = hj.right().clone();
+        let on = vec![(
+            hj.on().first().unwrap().0.clone(),
+            hj.on().first().unwrap().1.clone(),
+        )];
+        let both = HashJoinExec::try_new(
+            left2,
+            hj.right().clone(),
+            on,
+            None,
+            &JoinType::LeftSemi,
+            None,
+            *hj.partition_mode(),
+            datafusion::common::NullEquality::NullEqualsNothing,
+            false,
+        )
+        .unwrap();
+        let rule = SemiJoinBuildSideRule;
+        let optimized = rule
+            .optimize(Arc::new(both) as Arc<dyn ExecutionPlan>, &ConfigOptions::new())
+            .unwrap();
+        let hj2 = optimized.downcast_ref::<HashJoinExec>().unwrap();
+        assert_eq!(
+            *hj2.join_type(),
+            JoinType::LeftSemi,
+            "双侧同构（均含聚合）不满足结构判据，保持原边"
+        );
+    }
 }

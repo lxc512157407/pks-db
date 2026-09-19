@@ -2,7 +2,6 @@
 use pks_common::error::PksResult;
 use crate::bitcask_backend::open::BitcaskBackend;
 use crate::bitcask_backend::serialize::deserialize_row_with_graph;
-use crate::bitcask_backend::utils::get_field_names;
 use pks_common::value::Row;
 
 #[allow(dead_code)]
@@ -25,7 +24,7 @@ impl BitcaskBackend {
         // 原 deserialize_row_shared 只认 V2/BINCODE/JSON，V3 行被静默丢弃 →
         // schema 表范围扫描恒返回空。改用 get_impl 同款的 graph 路径（V3 typeless
         // decode 依赖 schema 字段类型表，graph 版内部自动取）。
-        let shared_fn = get_field_names(table, &self.entity_graph_arc());
+        let shared_fn = self.cached_field_names(table);
         let mut rows: Vec<Row> = Vec::with_capacity(values.len());
         for value_bytes in &values {
             let plain = self.open_value_bytes(value_bytes)?;

@@ -27,3 +27,7 @@ pub mod value_compress;
 
 #[cfg(test)]
 mod bloom_more_tests;
+
+// plan51 §5.2 SchemaCache release 基准（--ignored 手动跑）
+#[cfg(test)]
+mod schema_cache_bench_tests;

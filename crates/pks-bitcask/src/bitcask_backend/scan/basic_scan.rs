@@ -4,7 +4,6 @@ use crate::bitcask_backend::open::BitcaskBackend;
 use crate::bitcask_backend::serialize::{
     deserialize_row_prepared, deserialize_row_projected_opt,
 };
-use crate::bitcask_backend::utils::get_field_names;
 use pks_common::value::Row;
 use std::sync::Arc;
 
@@ -20,13 +19,11 @@ impl BitcaskBackend {
         // T4 修复：schema（字段名+field_types）在此处取一次，行循环内复用。
         // 原实现每行调 deserialize_row_with_graph → 每行 get_field_names（Arc 新建
         // + N 个 String 克隆）+ field_types 全量克隆，60 万行 = 60 万次 schema 重建。
-        let graph = self.entity_graph_arc();
-        let shared_fn = get_field_names(table, &graph);
-        let field_types: Vec<pks_common::entity::FieldType> =
-            pks_common::entity::registry::get_entity(&graph, table)
-                .map(|e| e.fields.iter().map(|f| f.field_type.clone()).collect())
-                .unwrap_or_default();
-        drop(graph);
+        // plan51 §5.2：缓存版 schema 快照（一次 Arc 复用，DDL 失效）
+        let snap = self.cached_schema(table);
+        let shared_fn = snap.field_names.clone();
+        let field_types: Vec<pks_common::entity::FieldType> = snap.field_types.as_ref().clone();
+        drop(snap);
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
             return Ok(Vec::new());
@@ -63,7 +60,7 @@ impl BitcaskBackend {
         if fields.is_empty() {
             return self.scan_impl(table);
         }
-        let shared_fn = get_field_names(table, &self.entity_graph_arc());
+        let shared_fn = self.cached_field_names(table);
         let field_indices: Vec<usize> = fields
             .iter()
             .filter_map(|f| shared_fn.iter().position(|s| s == f))

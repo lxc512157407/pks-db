@@ -487,6 +487,120 @@ mod tests {
         let plan = in_subquery_projection(lit("hello"), sub, false);
         assert!(fold_cross_type_in_subqueries(&plan).is_none(), "多列子查询不折叠");
     }
+
+    // ── OptimizerRule::rewrite 主链路（LeftMark join 改写）─────────
+
+    /// plan 树内是否残留 InSubquery 表达式
+    fn plan_has_in_subquery(plan: &LogicalPlan) -> bool {
+        plan.exists(|p| {
+            Ok(p
+                .expressions()
+                .iter()
+                .any(|e| e.exists(|x| Ok(matches!(x, Expr::InSubquery(_)))).unwrap_or(false)))
+        })
+        .unwrap_or(false)
+    }
+
+    #[test]
+    fn rewrite_non_projection_passes_through() {
+        let scan = typed_scan("src", "a", DataType::Int64);
+        let ctx = datafusion::optimizer::OptimizerContext::new();
+        let out = InSubqueryProjectionRule
+            .rewrite(scan, &ctx)
+            .expect("非 Projection 根应原样通过");
+        assert!(!out.transformed, "无改写");
+    }
+
+    #[test]
+    fn rewrite_projection_without_in_subquery_noop() {
+        let scan = typed_scan("src", "a", DataType::Int64);
+        let plan = LogicalPlan::Projection(
+            Projection::try_new(vec![col("a").alias("r")], StdArc::new(scan)).unwrap(),
+        );
+        let ctx = datafusion::optimizer::OptimizerContext::new();
+        let out = InSubqueryProjectionRule
+            .rewrite(plan, &ctx)
+            .expect("无 InSubquery 直通");
+        assert!(!out.transformed, "无 InSubquery 不改写");
+    }
+
+    #[test]
+    fn rewrite_uncorrelated_in_subquery_to_mark_join() {
+        // SELECT 1 IN (SELECT x FROM t) AS r FROM src：同系可比 → 完整改写
+        let sub = typed_scan("t", "x", DataType::Int64);
+        let plan = in_subquery_projection(lit(1_i64), sub, false);
+        let ctx = datafusion::optimizer::OptimizerContext::new();
+        let out = InSubqueryProjectionRule
+            .rewrite(plan, &ctx)
+            .expect("uncorrelated IN 投影位应可改写");
+        assert!(out.transformed, "必须发生改写");
+        assert!(
+            !plan_has_in_subquery(&out.data),
+            "改写后 plan 树不应残留 InSubquery"
+        );
+        // 结构断言：改写产物含 LeftMark join（挂在 Projection 输入链上）
+        let has_mark = out
+            .data
+            .exists(|p| {
+                Ok(matches!(
+                    p,
+                    LogicalPlan::Join(j) if j.join_type == JoinType::LeftMark
+                ))
+            })
+            .unwrap_or(false);
+        assert!(has_mark, "产物应含 LeftMark join");
+        // schema 逐位不变：投影输出仍 1 列、名为 r
+        assert_eq!(out.data.schema().fields().len(), 1);
+        assert_eq!(out.data.schema().field(0).name(), "r");
+    }
+
+    #[test]
+    fn rewrite_negated_wraps_not() {
+        // SELECT 1 NOT IN (SELECT x FROM t) AS r FROM src：CASE 外再套 NOT
+        let sub = typed_scan("t", "x", DataType::Int64);
+        let plan = in_subquery_projection(lit(1_i64), sub, true);
+        let ctx = datafusion::optimizer::OptimizerContext::new();
+        let out = InSubqueryProjectionRule
+            .rewrite(plan, &ctx)
+            .expect("NOT IN 投影位应可改写");
+        assert!(out.transformed);
+        assert!(!plan_has_in_subquery(&out.data));
+    }
+
+    #[test]
+    fn rewrite_cross_type_folds_constant_in_rule() {
+        // 'hello' IN (Int 列)：rewrite 内的跨类型短路（常量 false 分支，
+        // 与 fold_cross_type 同判据但在优化器规则内生效）
+        let sub = typed_scan("t", "x", DataType::Int64);
+        let plan = in_subquery_projection(lit("hello"), sub, false);
+        let ctx = datafusion::optimizer::OptimizerContext::new();
+        let out = InSubqueryProjectionRule
+            .rewrite(plan, &ctx)
+            .expect("跨类型短路应成功");
+        assert!(out.transformed);
+        assert!(!plan_has_in_subquery(&out.data));
+        assert_eq!(folded_literal(out.data), Some(ScalarValue::Boolean(Some(false))));
+    }
+
+    #[test]
+    fn rewrite_multiple_in_subqueries_get_unique_keys() {
+        // 两个 IN 子查询同投影：key_seq 递增，两处都改写
+        let sub1 = typed_scan("t1", "x", DataType::Int64);
+        let sub2 = typed_scan("t2", "x", DataType::Int64);
+        let e1 = in_subquery(lit(1_i64), StdArc::new(sub1)).alias("r1");
+        let e2 = in_subquery(lit(2_i64), StdArc::new(sub2)).alias("r2");
+        let input = StdArc::new(typed_scan("src", "a", DataType::Int64));
+        let plan = LogicalPlan::Projection(
+            Projection::try_new(vec![e1, e2], input).expect("projection"),
+        );
+        let ctx = datafusion::optimizer::OptimizerContext::new();
+        let out = InSubqueryProjectionRule
+            .rewrite(plan, &ctx)
+            .expect("多 IN 子查询改写");
+        assert!(out.transformed);
+        assert!(!plan_has_in_subquery(&out.data));
+        assert_eq!(out.data.schema().fields().len(), 2, "双列 schema 保持");
+    }
 }
 
 #[cfg(test)]

@@ -5,10 +5,20 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// plan51 §5.2：表级 schema 快照（字段名 + 类型序），Arc 共享零重复克隆。
+#[derive(Clone)]
+pub(crate) struct CachedSchema {
+    pub field_names: Arc<Vec<String>>,
+    pub field_types: Arc<Vec<pks_common::entity::FieldType>>,
+}
+
 /// 从实例级 entity 注册表获取表的字段名顺序
 ///
 /// P4.R1：显式接收 entity_graph（替代原全局 ENTITY_GRAPH 查询）。
 /// 调用方（impl BitcaskBackend 的方法）传入 `&self.entity_graph`。
+///
+/// plan51 §5.2：保留原签名（跨模块调用方/测试兼容），语义 = 全量克隆
+/// （不走缓存）。BitcaskBackend 内部热路径请用 `cached_field_names`。
 pub(crate) fn get_field_names(
     table: &str,
     entity_graph: &dashmap::DashMap<String, pks_common::entity::EntityDef>,
@@ -31,6 +41,47 @@ pub(crate) fn get_field_types(
             .map(|e| e.fields.iter().map(|f| f.field_type.clone()).collect())
             .unwrap_or_default(),
     )
+}
+
+impl crate::bitcask_backend::BitcaskBackend {
+    /// plan51 §5.2 缓存版 schema 快照：首查构建并缓存，后续请求复用同一
+    /// Arc（消除每次 insert/get/scan 的全量字段名克隆）。失效由
+    /// `invalidate_schema_cache`（DDL 时全量清空）负责。
+    pub(crate) fn cached_schema(
+        &self,
+        table: &str,
+    ) -> std::sync::Arc<CachedSchema> {
+        if let Some(hit) = self.schema_cache.read().get(table) {
+            return std::sync::Arc::clone(hit);
+        }
+        let graph = self.entity_graph_arc();
+        let snap = std::sync::Arc::new(CachedSchema {
+            field_names: get_field_names(table, &graph),
+            field_types: get_field_types(table, &graph),
+        });
+        drop(graph);
+        let mut w = self.schema_cache.write();
+        // 双检：并发首查可能已被同伴插入（彼份等价，任取一份）
+        w.entry(table.to_string())
+            .or_insert_with(|| std::sync::Arc::clone(&snap));
+        std::sync::Arc::clone(w.get(table).unwrap_or(&snap))
+    }
+
+    /// 缓存版字段名序（热路径入口）
+    pub(crate) fn cached_field_names(&self, table: &str) -> Arc<Vec<String>> {
+        std::sync::Arc::clone(&self.cached_schema(table).field_names)
+    }
+
+    /// 缓存版字段类型序（热路径入口）
+    pub(crate) fn cached_field_types(&self, table: &str) -> Arc<Vec<pks_common::entity::FieldType>> {
+        std::sync::Arc::clone(&self.cached_schema(table).field_types)
+    }
+
+    /// plan51 §5.2 失效：DDL 全量清空（create_table/drop_table 后调用；
+    /// inject_entity_graph 换图后同样调用）。DDL 低频，全量清空成本可忽略。
+    pub(crate) fn invalidate_schema_cache(&self) {
+        self.schema_cache.write().clear();
+    }
 }
 
 /// 从 HashMap 构造 Row。`field_types` 与 `field_names` 一一对应（来自同一
@@ -99,4 +150,69 @@ pub(crate) fn hashmap_to_row(
 pub(crate) fn extract_field_from_json(json_bytes: &[u8], field: &str) -> Option<Value> {
     let value: Value = serde_json::from_slice(json_bytes).ok()?;
     value.as_object()?.get(field).cloned()
+}
+
+// ── plan51 §5.2 SchemaCache 测试 ──────────────────────────────────────
+#[cfg(test)]
+mod schema_cache_tests {
+    use crate::bitcask_backend::BitcaskBackend;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::storage_backend::StorageBackend;
+
+    fn entity(name: &str) -> EntityDef {
+        EntityDef {
+            table_name: name.into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "v".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// 缓存命中：两次查询返回同一 Arc（指针相等 = 零克隆）
+    #[test]
+    fn schema_cache_hits_same_arc() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        b.create_table(&entity("sc1")).unwrap();
+        let a1 = b.cached_field_names("sc1");
+        let a2 = b.cached_field_names("sc1");
+        assert!(
+            std::sync::Arc::ptr_eq(&a1, &a2),
+            "同表两次查询应命中同一 Arc（零克隆）"
+        );
+        assert_eq!(a1.as_ref(), &vec!["id".to_string(), "v".to_string()]);
+    }
+
+    /// DDL 失效：drop_table 后缓存清空；重建同名表 schema 不同则拿到新 Arc
+    #[test]
+    fn schema_cache_invalidated_on_ddl() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        b.create_table(&entity("sc2")).unwrap();
+        let a1 = b.cached_field_names("sc2");
+        b.drop_table("sc2").unwrap();
+        // 换 schema 重建（v 列改名 w）
+        let mut e2 = entity("sc2");
+        e2.fields[1].name = "w".into();
+        b.create_table(&e2).unwrap();
+        let a2 = b.cached_field_names("sc2");
+        assert_ne!(a1.as_ref(), a2.as_ref(), "DDL 后必须拿到新 schema");
+        assert_eq!(a2.as_ref()[1], "w");
+    }
+
+    /// 未建表查询：空 schema（与原 get_field_names 空 Vec 语义一致）
+    #[test]
+    fn schema_cache_missing_table_empty() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        assert!(b.cached_field_names("ghost").is_empty());
+    }
 }

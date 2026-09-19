@@ -9,7 +9,6 @@ use pks_common::error::PksResult;
 use pks_common::protocol_types::parse_update_operation;
 use crate::bitcask_backend::open::BitcaskBackend;
 use crate::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row_safe};
-use crate::bitcask_backend::utils::get_field_names;
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
 use pks_common::backend_utils::apply_update_operation_to_value;
@@ -70,14 +69,14 @@ impl BitcaskBackend {
             deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).unwrap_or_else(
                 || Row {
                     key,
-                    field_names: get_field_names(table, &self.entity_graph_arc()),
+                    field_names: self.cached_field_names(table),
                     values: SmallVec::new(),
                 },
             )
         } else {
             // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
             // 否则后续 Row::set 会按 field 索引写入 values 导致越界 panic。
-            let names = get_field_names(table, &self.entity_graph_arc());
+            let names = self.cached_field_names(table);
             let values = names.iter().map(|_| CompactValue::Null).collect();
             Row {
                 key,
@@ -128,7 +127,7 @@ impl BitcaskBackend {
             return Ok(());
         }
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
         let schema_available = self.is_schema_registered(table);
 
         // 阶段1：批量读取旧行 + 应用更新 + 序列化
@@ -398,14 +397,14 @@ impl BitcaskBackend {
             deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).unwrap_or_else(
                 || Row {
                     key,
-                    field_names: get_field_names(table, &self.entity_graph_arc()),
+                    field_names: self.cached_field_names(table),
                     values: SmallVec::new(),
                 },
             )
         } else {
             // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
             // 否则后续 Row::set/Row::get_mut 按索引访问 values 会越界 panic。
-            let names = get_field_names(table, &self.entity_graph_arc());
+            let names = self.cached_field_names(table);
             let values = names.iter().map(|_| CompactValue::Null).collect();
             Row {
                 key,

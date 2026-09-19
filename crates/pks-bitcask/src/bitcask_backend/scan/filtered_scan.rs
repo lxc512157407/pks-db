@@ -5,7 +5,6 @@ use crate::bitcask_backend::open::BitcaskBackend;
 use crate::bitcask_backend::serialize::{
     deserialize_row_shared, deserialize_row_with_graph, raw_field_matches_binary,
 };
-use crate::bitcask_backend::utils::{get_field_names, get_field_types};
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
 use pks_common::backend_utils::filter_rows;
@@ -63,8 +62,8 @@ impl BitcaskBackend {
             return self.scan_impl(table);
         }
 
-        let shared_fn = get_field_names(table, &self.entity_graph_arc());
-        let field_types = get_field_types(table, &self.entity_graph_arc());
+        let shared_fn = self.cached_field_names(table);
+        let field_types = self.cached_field_types(table);
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         // Bug修复：并发下 record_count 虚高可能触发 capacity overflow，限制预分配上限。
         let safe_capacity = capacity.min(1_048_576);

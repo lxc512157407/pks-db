@@ -212,3 +212,8 @@ crates/pks-datafusion/target/
 # 环境变量占位符未展开的事故产物：测试把字面量 {TEMP_DIR} 当路径建目录塞 fixture
 tests/fixtures/{TEMP_DIR}/
 {DATA_DIR}/
+# 并行任务独立 target 目录（Cargo 双门内存门控的正确用法：不同任务用
+# CARGO_TARGET_DIR 隔离；根目录出现即铁律 28 非法文件——运行期目录不可
+# 归位，忽略之，目录随任务结束自行清理）
+target_drill/
+target_fmt/

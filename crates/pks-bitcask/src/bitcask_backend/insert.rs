@@ -4,7 +4,6 @@ use pks_common::error::PksResult;
 use crate::bitcask::cpu_cache::optimal_workset_per_thread;
 use crate::bitcask_backend::open::BitcaskBackend;
 use crate::bitcask_backend::serialize::{serialize_row_safe, serialize_values_safe};
-use crate::bitcask_backend::utils::get_field_names;
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
 use smallvec::SmallVec;
@@ -227,7 +226,7 @@ impl BitcaskBackend {
             if from_schema > 0 {
                 from_schema
             } else if !rows.is_empty() {
-                let field_names = get_field_names(table, &self.entity_graph_arc());
+                let field_names = self.cached_field_names(table);
                 let sample =
                     serialize_values_safe(rows[0].0, &field_names, rows[0].1, schema_available);
                 sample.len() + 8
@@ -255,7 +254,7 @@ impl BitcaskBackend {
             return Ok(());
         }
         let schema_available = self.is_schema_registered(table);
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
 
         // 零 clone 快路径：直接序列化 CompactValue → bytes，跳过 Row 构造
         let pairs: Vec<(Vec<u8>, Vec<u8>)> = rows
@@ -290,7 +289,7 @@ impl BitcaskBackend {
             return Ok(0);
         }
         let schema_available = self.is_schema_registered(table);
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
         // 零 clone 快路径：直接序列化，跳过 Row 构造
         let pairs: Vec<(Vec<u8>, Vec<u8>)> = rows
             .iter()
@@ -377,7 +376,7 @@ impl BitcaskBackend {
             return Ok(());
         }
         let schema_available = self.is_schema_registered(table);
-        let _field_names = get_field_names(table, &self.entity_graph_arc());
+        let _field_names = self.cached_field_names(table);
 
         // 阶段1：批量序列化 + 保存事务快照
         let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(rows.len());
@@ -437,7 +436,7 @@ impl BitcaskBackend {
 
         let target_workset = optimal_workset_per_thread();
         let schema_available = self.is_schema_registered(table);
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
 
         let avg_record_size = {
             let from_schema = estimate_record_size_from_schema(table, &self.entity_graph_arc());
@@ -473,7 +472,7 @@ impl BitcaskBackend {
             return Ok(());
         }
         let schema_available = self.is_schema_registered(table);
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_names = self.cached_field_names(table);
 
         // 零 clone 快路径：直接序列化 CompactValue → bytes，跳过 Row 构造
         let pairs: Vec<(Vec<u8>, Vec<u8>)> = rows
