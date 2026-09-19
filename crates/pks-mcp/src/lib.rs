@@ -183,3 +183,7 @@ mod http_attack_tests;
 
 #[cfg(all(test, feature = "http-server"))]
 mod round05_http_security_tests;
+
+// plan51 §四 simd-json 选型基准（--ignored 手动跑，不进常规回归）
+#[cfg(test)]
+mod simd_json_bench_tests;

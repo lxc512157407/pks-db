@@ -400,12 +400,9 @@ impl DsqpExecutor {
         if total > self.max_limit {
             return None;
         }
-        let __t_pt = std::time::Instant::now();
         let chunks = self.storage.scan_columns(&req.table, &[]).ok()?;
-        let __t_scan = __t_pt.elapsed();
         // None = 组装层降级（Compact 尾块/混型/空 chunk），走原路径
         let b64 = crate::arrow_util::chunks_to_arrow_b64(chunks, &entity).ok()??;
-        eprintln!("[pt] scan={:?} after_assemble_total={:?}", __t_scan, __t_pt.elapsed());
         // plan51 A' 出口字节门（与 dispatch_post 编码点同阈值对称）：直通产物
         // 超限同样回退原路径（老路径编码后也会被 A' 门拦下转 JSON——两路口径一致）
         if b64.len() > crate::arrow_util::MAX_DATA_ARROW_B64_LEN {

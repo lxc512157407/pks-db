@@ -286,12 +286,23 @@ pub trait PksHook: Send + Sync {
     ///
     /// ⚠️ **同步阻塞语义**：装了插件意味着每个返回 batch 都要过插件，
     /// 插件慢路径 = 用户可见延迟。未安装 = registry 空查 O(1) 零回退。
-    /// 插件实现禁持锁跨 batch（batch 粒度局部状态，`rows` 是单次批次切片）。
+    /// 插件实现禁持锁跨 batch（batch 粯度局部状态，`rows` 是单次批次切片）。
     fn on_result(
         &self,
         _ctx: &QueryCtx,
         _rows: &mut [std::collections::HashMap<String, serde_json::Value>],
     ) {
+    }
+
+    /// 本钩子的 `on_result` 是否改写结果集（plan51 P0-b 能力标记）。
+    ///
+    /// **默认 true（fail-closed）**：未显式声明只读的新钩子一律视为改写型——
+    /// Arrow 列式直通（`select.rs try_arrow_passthrough`）对其退避到 JSON
+    /// 物化路径，保证"忘声明 → 安全退避"而非"忘声明 → 改写被跳过"的
+    /// fail-open 安全洞。只读观测型钩子（只记录不改行）显式 override 为
+    /// `false` 后不再拖垮直通。
+    fn mutates_result(&self) -> bool {
+        true
     }
 
     // ── Raft 路由查询（非事件钩子，保留默认）──────────────────────
@@ -515,6 +526,18 @@ impl HookRegistry {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.on_result(ctx, rows);
         }
+    }
+
+    /// 是否存在任一改写型 on_result 钩子（plan51 P0-b；registry 空时 false）。
+    /// 供 Arrow 列式直通守卫做 fail-closed 判定：任一钩子未显式声明
+    /// `mutates_result() == false` 即视为改写型 → 直通退避（见 trait 方法文档）。
+    pub fn any_result_mutator(&self) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        pks_common::lock_util::read_or_recover(&self.hooks)
+            .iter()
+            .any(|h| h.mutates_result())
     }
 }
 

@@ -23,6 +23,12 @@ impl PksHook for QueryAuditHook {
         );
         super::QueryAction::Allow
     }
+
+    /// 只读观测型：只记日志不改结果集（plan51 P0-b）——显式声明 false，
+    /// 不拖垮 Arrow 列式直通（默认 true 是 fail-closed，见 PksHook 文档）。
+    fn mutates_result(&self) -> bool {
+        false
+    }
 }
 
 /// 出口脱敏钩子（`on_result`）：结果返回前对配置列做掩码替换。

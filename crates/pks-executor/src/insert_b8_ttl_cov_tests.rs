@@ -6,6 +6,7 @@
 //! 执行顺序）。
 
 use crate::auth::{set_rls_mode, RlsMode};
+use serial_test::serial;
 use crate::protocol::operation::DsqpOperation;
 use crate::protocol::DsqpRequest;
 use crate::DsqpExecutor;
@@ -101,6 +102,7 @@ impl Drop for RlsOwnerGuard {
 }
 
 #[test]
+#[serial]
 fn insert_cross_group_owner_conflict_denied() {
     let mut guard = RlsOwnerGuard::new();
     let e = protected_executor();
@@ -175,6 +177,7 @@ fn select_expired_pk_point_lookup_returns_empty() {
 }
 
 #[test]
+#[serial]
 fn insert_same_group_owner_conflict_duplicate_hint() {
     // 身份组：bob 为 alice 的 agent（link 全局注册）→ 同组撞键走提示性
     // DuplicateKey（非 DENY_OR_MISSING——同组 = 自己的数据语义）

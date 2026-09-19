@@ -1700,7 +1700,10 @@ fn extract_session_id(body_str: &str) -> Option<String> {
 /// -32700，批量转发链路同款静默丢结果；且 JSON-RPC batch 规范语义（jsonrpc
 /// 字段回显/notification 过滤）不是 /dsqp（原生 DSQP 协议）的职责，这里只做
 /// 数组解包 + 数量上限 + 逐条业务分发，错误形状沿用 error 对象透传给调用方。
-pub(super) fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Value {
+/// [`doc(hidden)`] pub：/dsqp batch 信封处理的 fuzz 面外暴露（铁律 17 方案 2，
+/// ArtNode 先例）——业务调用方仍走 handle_request 内部路径。
+#[doc(hidden)]
+pub fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Value {
     let requests: Vec<serde_json::Value> = match serde_json::from_str(body_str) {
         Ok(arr) => arr,
         Err(e) => {
