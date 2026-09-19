@@ -1113,3 +1113,84 @@ mod v5_crosscheck_tests {
         si.1.len() as u32
     }
 }
+
+// ============================================================================
+// idx v3 跨 crate 对拍：pax_stream 物化产 v3 idx → pks-format IdxFile 解析 +
+// check_pairing + 基表/列统计值级对拍（§8.2.1 验收锚）
+// ============================================================================
+#[cfg(test)]
+mod v5_idx_crosscheck_tests {
+    use super::*;
+    use crate::pax_backend::pax_table::PaxTable;
+    use crate::pax_backend::utils::pax_io::CompressionAlgo;
+    use pks_format::pax::check_pairing;
+    use crate::pax_backend::utils::pax_stream::PaxStreamTableWriter;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::value::CompactValue;
+
+    fn entity() -> EntityDef {
+        EntityDef {
+            table_name: "idx_xchk".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn v3_idx_written_by_stream_parses_in_pks_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("idx_xchk.pax");
+        let rows = 2500i64; // 3 块（1024/块）
+
+        {
+            let mut w = PaxStreamTableWriter::create(&path, &entity(), rows as u64, CompressionAlgo::Zstd, true).unwrap();
+            for i in 1..=rows {
+                w.push_row(i, serde_json::json!({"id": i, "name": format!("n{i}")})).unwrap();
+            }
+            w.finish().unwrap();
+        }
+
+        // pks-format 独立解析 .pax + .idx
+        let pax_bytes = std::fs::read(&path).unwrap();
+        let pf = pks_format::pax::PaxFile::parse_pax(&pax_bytes).expect("pks-format parse v5");
+        assert_eq!(pf.header.num_blocks, 3);
+        assert_eq!(pf.header.seq_u64(), 1);
+
+        let idx_bytes = std::fs::read(path.with_extension("pax.idx")).unwrap();
+        let ix = pks_format::idx::IdxFile::parse(&idx_bytes).expect("pks-format parse idx v3");
+        assert_eq!(ix.header.seq, 1);
+        assert_eq!(ix.header.num_blocks, 3);
+
+        // 配对校验（seq/num_blocks/stat_cols）
+        check_pairing(&pf.header, &ix).expect("pairing must hold");
+
+        // 基表对拍：offset 落在 .pax 内、block_len>0、key 范围一致
+        let e = entity();
+        for (i, entry) in ix.base_entries.iter().enumerate() {
+            assert!(entry.offset as usize >= 40 + (4 + 2) + (4 + 4), "基表 offset 应在列名节之后");
+            assert!(entry.block_len & 0x7FFF_FFFF > 0);
+            assert!(!entry.overlaps, "流式物化新块恒不重叠");
+            let rc_off = entry.offset as usize + 8;
+            let rc = u32::from_le_bytes(pax_bytes[rc_off..rc_off + 4].try_into().unwrap());
+            assert!(rc >= 1 && rc <= 1024, "块 {i} row_count {rc} 合法域");
+            let _ = &e;
+        }
+
+        // 列统计节对拍：2 列 × 3 块
+        let s = ix.stats.as_ref().unwrap();
+        assert_eq!(s.column_stats.len(), 2);
+        assert_eq!(s.column_stats[0].entries.len(), 3);
+        // id 列无 null，distinct=行数
+        let total_rows: u32 = s.column_stats[0].entries.iter().map(|(n, _)| n).sum::<u32>();
+        assert_eq!(total_rows, 0, "id 列无 null");
+        let total_distinct: u32 = s.column_stats[0].entries.iter().map(|(_, d)| d).sum();
+        assert_eq!(total_distinct as i64, rows);
+
+        // LazyPaxSource 也应能打开（v3 idx 读分支 + v5 块读）
+        let lazy = crate::pax_backend::utils::pax_lazy::LazyPaxSource::open(&path, &entity()).unwrap();
+        assert_eq!(lazy.total_rows(), rows as u64);
+    }
+}
