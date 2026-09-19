@@ -2883,3 +2883,17 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
   - 0%：alter.rs 206 行零覆盖——**下轮主攻缺口**
 - **hook 域五轮补测计入**：本轮 llvm-cov 是 hooks 补测全部落地后的首次全量采集，分母是真实的（builder 6 测 + engine_config F1 专测全部计入）。
 - **engine_config 缺口结论**：行覆盖 67.9%（301/443）——缺口在 export/update 往返的存储层回调未全走、with_pks_config 等冷路径 setter 未覆盖（性价比次优），**真实剩余待下轮 alt er.rs 0% 主攻后再评估**（避免盲目填坑）。
+
+### §11.97 open_memory ~4.6s 探针干净复测（2026-09-19 夜，§11.87 挂账清偿）
+
+- **窗口**：23:44 守望器第 158 次轮询命中（cargo=0 且 CPU<20%），双查确认（10s 间隔二次 cargo=0 CPU=5%）——干净环境。
+- **v5 分层二分 6 轮**（prof_open_memory 6）：
+
+| 层 | 6 轮均值 | 波动 |
+|---|---|---|
+| bitcask 构造 | ~4.61s | 4.54-5.77（round0 冷启偏高） |
+| pax（+PaxBackend） | ~4.61s | 4.53-4.68 |
+| open_memory 全链 | ~5.15s | 4.67-5.40 |
+
+- **结论**：三层几乎等耗时——**bitcask 构造本身就是 ~4.6s 的大头**，PaxBackend/open_memory 增量仅 ~0.5s。与污染轮（open_memory 4.3~18.9s 剧烈波动）对比确证：§11.94 假数据根因是负载干扰而非代码回归。
+- **归因指向**：瓶颈在 bitcask 初始化路径（region/journal/vlog 构造链），不在 engine 装配层。perf 债（§11.87 open_memory ~9s/次口径）的深层 profiling 应聚焦 bitcask 构造链——下轮 perf 主攻方向。
