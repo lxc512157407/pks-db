@@ -346,6 +346,12 @@
           "_comment": "plan41.1 §5 P1 pks-common fuzz 扩容（2026-09-18）：批量二进制解码 SIMD/标量双路径 len/8 契约"
         },
         {
+          "label": "fuzz_mcp_batch",
+          "command": "cd fuzz; CARGO_PROFILE_RELEASE_LTO=false cargo +nightly fuzz run mcp_batch_fuzz -- -max_total_time=180; cd ..",
+          "_comment2_lto_pin": "CARGO_PROFILE_RELEASE_LTO=false 必须走进程环境变量——fuzz/.cargo/config.toml 的 [env] 段只注入子进程环境、不影响 cargo 自身 profile 解析（root lto=true 仍生效 → LLVM COMDAT 断言）。pgwire_frame_fuzz 未触发是符号集幸运，mcp 批量帧依赖 pks-mcp 后必踩",
+          "_comment": "plan41.1 §3.2 pks-mcp JSON-RPC 批量帧信封 fuzz（2026-09-18）：handle_batch 三错误码契约（-32700/-32600/-32603）+ 响应数组 ≤ MAX_BATCH_COUNT + call_dsqp 业务分派不 panic"
+        },
+        {
           "label": "fuzz_mapping_plan",
           "command": "cd fuzz; cargo +nightly fuzz run mapping_plan_fuzz -- -max_total_time=180; cd ..",
           "_comment": "plan41.1 §5 P1 pks-datafusion mapping/plan fuzz 新建（2026-09-18）：映射模板 serde→Schema 构建→风险消费+stable_str_key"
@@ -392,6 +398,11 @@
           "label": "chaos_nemesis",
           "command": "$env:NEMESIS_ROUNDS='2'; $env:NEMESIS_LOAD_SECS='30'; cargo test --features sql-full,nemesis-faults --test chaos_nemesis_tests -- --test-threads=1 --ignored --nocapture; Remove-Item Env:NEMESIS_ROUNDS; Remove-Item Env:NEMESIS_LOAD_SECS",
           "_comment": "plan41 第37轮 宽度1：混沌 nemesis v1（负载+故障+守恒律三合一，对标 TiPocket/Jepsen 单机最小版）。故障面=pax 检查点双腿注入（pax_block_write 全量/pax_delta_write 增量，nemesis-faults feature 转发）；守恒律违例/flush 恢复失败=非零退出。约 2 分钟"
+        },
+        {
+          "label": "failpoints_copy_engine",
+          "command": "cargo test --lib -p pks-datafusion --features failpoints -- --test-threads=2 copy_batch_fp",
+          "_comment": "plan41.1 §3.2 Failpoints 清偿（R21）：copy_engine 批次写入注入（copy_batch_write failpoint）——中途断语义（已提交批次不回滚）+ off 态零影响"
         },
         {
           "label": "pks-engine-failpoints",
@@ -506,7 +517,8 @@
         },
         {
           "label": "proptest_regression_gate",
-          "command": "python scripts/proptest_regression_gate.py --continue-on-fail",
+          "command": "python scripts/proptest_regression_gate.py --continue-on-fail --timeout 10800",
+          "_comment": "FIX 2026-09-19: --timeout 10800（3h）——bitcask_delete_boundary_tests 种子重放实测 8312s（17 测试全绿但单目标 2.3h），默认 3600 会假阳性进 failures。gate 脚本同日修复：taskkill /F /T 杀全树（旧 shell=True 超时只杀 cmd.exe，孙进程占管道挂 4h50m 实锤）+ errors=replace 解码（测试输出含 GBK 字节曾崩 UnicodeDecodeError，failures.txt 停在 09-15 未写）。",
           "report": {
             "kind": "census"
           }

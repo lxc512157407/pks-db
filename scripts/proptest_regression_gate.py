@@ -99,7 +99,7 @@ def count_seed_lines(seed_file: Path) -> int:
 
 import time
 
-def run_test(target: TestTarget, verbose: bool = False) -> Dict:
+def run_test(target: TestTarget, verbose: bool = False, timeout: int = 3600) -> Dict:
     """运行单个测试，返回结果"""
     print(f"\n{'='*60}")
     print(f"Running: {target.cmd}")
@@ -107,37 +107,49 @@ def run_test(target: TestTarget, verbose: bool = False) -> Dict:
 
     start = time.time()
     try:
-        result = subprocess.run(
+        # FIX 2026-09-19a: shell=True 下超时 kill 只能杀 cmd.exe，孙进程（cargo/测试二进制）
+        # 存活并占住 stdout 管道，communicate 阻塞到孙进程自然退出——09-19 实锤：bitcask_delete
+        # 超时后测试二进制独跑 4h50m 才放管道。改 Popen + taskkill /F /T 杀全树后收管道。
+        # FIX 2026-09-19b: text=True 默认 strict 解码，测试输出含非 UTF-8 字节（GBK 字符）时
+        # reader 线程抛 UnicodeDecodeError 传回主线程直接崩 gate——09-19 实锤：死在 [2/42]，
+        # failures.txt 未写（mtime 停在 09-15）。errors='replace' 容忍杂字节。
+        proc = subprocess.Popen(
             target.cmd,
             shell=True,
             cwd=REPO_ROOT,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=600  # 10 分钟超时
+            encoding="utf-8",
+            errors="replace",
         )
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            subprocess.run(f"taskkill /F /T /PID {proc.pid}", capture_output=True)
+            stdout, stderr = proc.communicate()
+            return {
+                "name": target.name,
+                "crate": target.crate,
+                "success": False,
+                "elapsed": time.time() - start,
+                "returncode": -1,
+                "error": "timeout"
+            }
         elapsed = time.time() - start
-        success = result.returncode == 0
+        success = proc.returncode == 0
 
         if verbose or not success:
-            print(f"STDOUT:\n{result.stdout[-2000:]}")
-            if result.stderr:
-                print(f"STDERR:\n{result.stderr[-2000:]}")
+            print(f"STDOUT:\n{stdout[-2000:]}")
+            if stderr:
+                print(f"STDERR:\n{stderr[-2000:]}")
 
         return {
             "name": target.name,
             "crate": target.crate,
             "success": success,
             "elapsed": elapsed,
-            "returncode": result.returncode
-        }
-    except subprocess.TimeoutExpired:
-        return {
-            "name": target.name,
-            "crate": target.crate,
-            "success": False,
-            "elapsed": 600,
-            "returncode": -1,
-            "error": "timeout"
+            "returncode": proc.returncode
         }
     except Exception as e:
         return {
@@ -156,6 +168,9 @@ def main():
     parser.add_argument("--continue-on-fail", action="store_true", help="失败后继续跑剩余测试")
     parser.add_argument("--verbose", "-v", action="store_true", help="打印所有输出")
     parser.add_argument("--min-seeds", type=int, default=1, help="最少种子数门槛（0=跑全部，即使从未失败过）")
+    # FIX 2026-09-19c: 原硬编码 600s 在高负载下假阳性（IO 重型 seed 重放单目标可跑 1-5 小时，
+    # 09-19 夜 28 目标全超时刷 failures）。默认提到 3600s 并留 CLI 覆盖口。
+    parser.add_argument("--timeout", type=int, default=3600, help="单目标超时秒数（默认 3600）")
     args = parser.parse_args()
 
     print(f"Scanning for proptest regression seeds...")
@@ -185,7 +200,7 @@ def main():
     failed = []
     for i, target in enumerate(targets, 1):
         print(f"\n[{i}/{len(targets)}] {target.name}" + (f" ({target.crate})" if target.crate else ""))
-        result = run_test(target, args.verbose)
+        result = run_test(target, args.verbose, args.timeout)
         results.append(result)
 
         if not result["success"]:
@@ -206,6 +221,9 @@ def main():
     print(f"Failed: {total - passed}")
 
     # 失败清单每次运行覆盖写（含空态清空）——旧清单残留会让上次失败冒名本次 exit 1
+    # FIX 2026-09-19d: 清单内容原样保留 target.name（无下游消费者，grep 已核），但 exit 前
+    # 强制 print 一次汇总——09-19 教训：进程半路崩（UnicodeDecodeError）时清单根本没写，
+    # 旧文件冒名当日结果。现在无论正常/异常路径，跑过几个目标一目了然。
     fail_file = REPO_ROOT / "target" / "proptest_regression_failures.txt"
     fail_file.parent.mkdir(parents=True, exist_ok=True)
     fail_file.write_text("\n".join(failed))
