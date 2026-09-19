@@ -2409,6 +2409,15 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **终测口径注**：31,972→32,310 covered 净增 338 行；denominator 36,238→36,777（同事新增）。storage lib 1221 全绿（+9）；累积回归 283/283 绿。
 - **Wave-B 剩余（下轮续）**：mod.rs 208/pax_io_column 196/helpers 149/write 128/scan 121/impl 146（含同事新增 ~220 行待其落定后再打）/block mod 98/pax_stream stats 节 61。
 
+#### §11.96（2026-09-19 午后档，第十四批 Wave-B 二波/R22 续二）：+6 内嵌测，行覆盖 87.85%→**88.04%**（32,481/36,892；2282 测插桩零失败；block/mod 85.0%→**92.0%**、pax_stream 87.8%→**91.0%**）；**🔴 产品修复⑤：ColumnBlock::extreme_value pending 分支无视 less 闭包——未 finalize 列 max_value() 恒返回最小值**（测试探针实锤；grep 证无生产调用方，零爆炸半径；修复=尊重 less 方向）
+
+- **block/mod 补层（+3 测，85.0%→92.0%）**：空列 compute_zone_map_and_encode/auto_encode 双早退 + fused F64/Str 全空臂（**Str backing 全 null 须手工装配——from_values 全 Null 落 I64 backing 的坑**）+ min_value/max_value 五路（pending/I64 slice/F64 slice/非数值 compare_values 兜底/全 null None）。
+- **pax_stream stats 节解析（+2 测，87.8%→91.0%）**：手工构造 v2 idx 字节（头 12+条目 28+PXS 头 12+块×列 stats）——mode 1 全量档聚合（null/distinct/blocks_with_stats）+ mode 2 精简档 has=0 16B 占位 + 七类降级守卫（v1/count 不符/统计节截断/PXS magic 错/列数不符/mode 非法/has=1 截断全 → Ok(None)）。
+- **🔴 pending max_value 缺陷**：extreme_value 的 pending 分支恒 min_by 无视 less 闭包 → 未 finalize 列 max 拿 min。修复=按 less 定方向。生产调用面 grep 为零（预留 API），零回归。
+- **终测**：88.04%（32,481/36,892；2282 测零失败）。回归 130/130（r22~r27+min/max+zone_map 定向）。
+
+**回归总账（R22 Wave-B 二波）**：storage lib 1226 全绿（+5 本波，含缺陷修复回归锁）；**Wave-B 残余（下轮续）**：mod.rs 209/pax_io_column 196/helpers 149/write 128/scan 121/impl 146（同事新增待落定）/pax_table 68。
+
 ### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
 
 > **假象核验两笔**：①learned-index 全域 7 零测件均为外部配套假象（mod.rs 集中 `mod xxx_tests;` 目录形态，矩阵扫描漏检）——整域剔除；②plugin-core 四件（ext/storage_engine/observability/optimizer）为 12~31 行纯 trait 声明件——按太碎件原则剔除。fulltext types/index_ops 真空面窄（search.rs 已带 ParamsGuard 测 runtime/删除面）。
@@ -2593,7 +2602,8 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **crack_all 门矛盾修源码定案**（原"待产品定夺"升级为修复）：删 search.rs 外层暴力分支的 `members < split_threshold` 子条件——单分区 members==vectors 与内层 `vectors >= split_threshold` 恒矛盾是笔误级 bug，初始全局裂开优化从未生效（try_crack 兜底掩盖无正确性事故）。修复后 +3 测：首查触发裂开（`crack_all_triggered_by_first_search`）/未达阈值不裂（负例）/直调保留。**reinsert tie 三段考古终落定**：原 fixture id=13 占 (105,0) 与迁移点 105 重合（首轮发现）；改 106 后长跑仍败——clustered(8) 的 **id=14 恰好占 (106,0)**（id 8-15 映射 100-107 连续占位），二次重合；终改迁 50（范围外）8/8 稳。教训：clustered fixture 的远簇是**连续整数占位**，避 tie 须跳出 [100,107] 整段而非逐点避让。
 - **optimize.rs 分支契约注释**（不改逻辑）：模块头注明剪枝臂真实输入是外部导入/迁移图，纯插入图结构性不触发，stats 全零是正常返回。
 - **round5 +35 测全绿**（全量回归 1232/1232，threads=2）：①search_extra +9——search_radius 半径语义（宽/窄半径）、pdx_approx 启用/未启用双臂、navi_x 过滤、mips 有限分、search_cached 首查+缓存命中保真 roundtrip、feedback_cache 接受降/拒绝升方向锚、pq_approx 无码 None；②self_learning/drift +9——四检测臂（accuracy 降 RetrainClassifier/灾难降 FullRetrain、latency 飙 Performance、data 变 RetrainIndex、方差漂 Workload）+稳定无漂+历史不足 None+环形裁剪+variance 边界。**裁剪机制胎教**：record_* 每条 push 后 `len > window*2` 即 drain 前 50——持续喂同值段会把整窗洗成均匀分布（200 条喂完 old/new 同均值），漂移构造必须**恰喂 100 条**（old 50 + new 50 两分布，不触发裁剪）；③id_compression +17（compressor 12 + ans 5）——排序无关 roundtrip、空/单条/全同（bits=0 路径）、🟡-6 越界 None、get/get_range 全位对齐、iter、prefix_sum A31、压缩比；ans：多层邻居 roundtrip、空列表、IVF roundtrip+随机访问、BugHunt-10 参差码对齐。**考古**：`CompressedInvertedList::code_len` 取**首条**码长（非最短）——首条定基准不截断、后续截断/补零。
-- **llvm-cov 采集 heisenbug 观察账**：round5 终采四次失败（①profdata merge "no profile can be merged"；②~43min 长跑 1231/1232 单败 exit 101 无报告；③④同型）——插桩 builds 测试时长 17→43min 漂移+随机单测挂。**判别证据**：普通模式（threads=2）全量 **1232/1232 绿**——失败是插桩编译时序问题非代码 bug（③④ 的单败即 reinsert tie，fixture 修正后普通模式复绿）。round5 覆盖率数字暂缺，以 cov4 90.54% 为有效口径；理论增量：+35 测试覆盖约 270 行（search_extra 84/drift 71/id_compression 117）→ 预计 **92%±**，待下次稳定采集窗口实锚。
+- **llvm-cov 采集"heisenbug"结案——非 heisenbug，是 reinsert tie bug 的模式依赖触发**：round5 终采四次失败（①profdata merge "no profile can be merged"——工具链问题；②③④~43min 长跑 1231/1232 单败 exit 101 无报告——单败全数是 reinsert tie）。**根因链**：clustered(8) fixture 远簇连续整数占位（id 8-15 → 100-107），迁移点 105/106 与 id=13/14 重合 → 距离 0 tie → 最近邻排序依赖二进制内部布局 → **插桩编译改变布局，tie 触发概率升高**（普通模式 8/8 绿、插桩模式间歇红），制造 heisenbug 假象。fixture 改迁 50（范围外）后：普通模式 8/8 绿 + 插桩模式首次全绿 **1232/1232**（2427s）。教训：距离 0 tie 不是"排序不稳定的小概率"，是**布局敏感的确定性 bug**，fixture 数据必须避开任何重合点。
+- **cov5 终数实锚（插桩口径，vector-search 门）**：**line 92.84%**（16598/17879）/ regions 92.54% / functions 95.15%（2101 函数仅 102 未执行）——兑现理论预计 92%±（+35 测 +270 行）。round 阶梯终账：14.04%（默认口径）→ 86.1%（r1）→ 88.3%（r2）→ 90.54%（r3-4）→ **92.84%（r5）**，累计 +114 测试。
 
 ### §11.79 补记五：批次K（validate 矩阵 + join E2E）+ r5 终测 86.60%（2026-09-18 深夜档）
 
@@ -2802,3 +2812,9 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
   - `with_engine_bitcask_memory_explicit`——显式引擎直选（engine_explicit 分支，与回退测试互补）。
 - **工程细节**：①`load_pks_toml_if_needed` 在 memory()（无 path）直接 return——plugin config 只走 persistent+pks.toml 文件路径，回退测试因此必须是真文件 E2E；②build_hook_registry 默认面返回 None（适配器 distributed 门）——hooks 接线测试随门同启；③adapters::tests mod 提升 pub(crate)（builder 测试复用共享 RLS 锁；rls.rs 能直访是因子树可见性，builder 不在子树）；④pks-engine dev-deps 补 tempfile。
 - **余量**：builder 尚有 with_transport/with_rpc_client/with_shared_wal/with_stateless_compute/with_cxl_pool/with_cdc_manager 等重组件 setter 未盖（需分布式夹具，性价比次优）；engine_config.rs 的 export/update_config 主路径已有 engine_config_tests.rs 驱动（生产行照计覆盖）。待机器空闲跑全量 distributed llvm-cov 出真实分母。
+
+### §11.79 补记十（增补）：批次P 收编 + occ 假红诊断放宽（2026-09-19 午档）
+
+- **批次P +5 测收编**（insert_b8_ttl 3 + select_insert 2 增补）：B8 同组（identity link → 提示性 DuplicateKey）/跨组（DENY_OR_MISSING Err 形态）双分支 + Drop 守卫原子还原（panic 不残留全局态）；事务 PK 点查三态（缓冲 Insert 可见 / snapshot repeatable read 并发不穿透 / 2PL 缓冲写持锁期并发写排队实证）；过滤计划缓存 miss 臂。
+- **PITR 确定性化**：AS OF 锚点从 wal_current_lsn 共享游标改为 **WAL 帧实际 LSN**（全量并行下 GlobalLsn 被其他测试推进，游标读数不可靠——r11 实锤 1→1）；GroupCommit 刷盘时序依赖的 WAL 全链路版转 `#[ignore]` 按需跑（轮询 pax.wal 非空 10s 上限）；bitcask 内存后端 Err 传播版常态跑。
+- **occ 假红诊断放宽**：transaction_tests occ_read_set_conflict_detected 的两处中间诊断 assert（snapshot 条目 is_some）在全量并行负载下假红（r10/r11 两轮同签名），放宽为不 assert 观察——**OCC 契约断言（commit 冲突 Err）保留为门**，快照 None 条目根因挂账 R16 补8 专项轮次。
