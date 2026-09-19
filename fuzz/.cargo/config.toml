@@ -11,3 +11,14 @@ target-dir = "target"
 # 详见 fuzz/Cargo.toml profile 段留档注释（commit c251e2d7）。
 CARGO_PROFILE_RELEASE_LTO = "false"
 CARGO_PROFILE_RELEASE_STRIP = "none"
+
+# ⚠️ 2026-09-18/19 两次实证（benches/tasks.json _setup_semantics + plan41 §11.79
+# 补记十三）：本 [env] 表只注入 cargo 的**子进程**，对 cargo 自身 profile 解析
+# 无效——根 profile(lto=true/cgu=1) 仍会渗入 fuzz 构建，触发 COMDAT 断言
+# （崩点=bin 最终链接，deps 全过，换干净 target 无效）。
+# 手动复跑 cargo fuzz 务必带真实 env 三件套：
+#   CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_STRIP=none \
+#   CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+# （第三件=根 profile codegen-units=1 渗入同症；夜巡 nightly_watch.ps1
+#   Invoke-GroupSetup 已内置，手动会话照抄。）实证：approx_cache 20m52s 绿 /
+# compound_eval 276 万 runs 绿 vs 不带三件套双 target 同炸。
