@@ -315,7 +315,7 @@ fn read_region(data: &[u8], pos: &mut usize, what: &str) -> io::Result<Vec<u8>> 
 }
 
 /// validity 位图（bit=1 null）→ Vec<bool>（与老格式 null_bitmap true=null 同义）
-fn bitmap_to_nulls(bitmap: &[u8], n: usize) -> Vec<bool> {
+pub(crate) fn bitmap_to_nulls(bitmap: &[u8], n: usize) -> Vec<bool> {
     (0..n)
         .map(|i| bitmap.get(i / 8).is_some_and(|b| (b >> (i % 8)) & 1 == 1))
         .collect()
@@ -325,7 +325,7 @@ fn bitmap_to_nulls(bitmap: &[u8], n: usize) -> Vec<bool> {
 /// FieldType 穿透——与老路径 Decimal128 读回占位 scale=0 同语义）。
 /// 复杂度来自 10+ 种物理变体的逐宽度构造分支。
 #[allow(clippy::cognitive_complexity)]
-fn fixed_raw_to_typed(phys: u8, width: u8, raw: &[u8], n: usize) -> io::Result<TypedColumn> {
+pub(crate) fn fixed_raw_to_typed(phys: u8, width: u8, raw: &[u8], n: usize) -> io::Result<TypedColumn> {
     let expect = n
         .checked_mul(width as usize)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "v4 width overflow"))?;

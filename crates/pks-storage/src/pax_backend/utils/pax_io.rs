@@ -134,7 +134,7 @@ fn write_region(out: &mut Vec<u8>, raw: &[u8]) -> io::Result<()> {
 }
 
 /// 定宽变体 → (phys, width, 裸 LE 字节数组)；None = 不在 v4 覆盖集。
-fn typed_fixed_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8, u8, Vec<u8>)> {
+pub(crate) fn typed_fixed_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8, u8, Vec<u8>)> {
     use crate::columnar_store::types::TypedColumn;
     let raw: Vec<u8> = match data {
         TypedColumn::I64(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
@@ -234,7 +234,7 @@ fn typed_fixed_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(
 ///
 /// FOR+bitpack 探测内核：宽度探测 + 差值编码 + null 位图装配的穷举分支。
 #[allow(clippy::cognitive_complexity)]
-fn try_forbp_raw(
+pub(crate) fn try_forbp_raw(
     data: &crate::columnar_store::types::TypedColumn,
 ) -> Option<(u8, u8, u128, u8, Vec<u8>)> {
     use crate::columnar_store::types::TypedColumn;
@@ -367,7 +367,7 @@ fn try_forbp_raw(
 /// offsets 区为**相邻差分（delta）编码**（plan37 后续①）：单调递增的绝对
 /// 偏移高字节变化频繁、zstd 压不动；差分值即串长（小值），高 3 字节恒 0，
 /// 压缩率大幅提升（SF=50 lineitem 实测文件膨胀 1.58x 的主因就是 offsets 区）。
-fn typed_var_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8, Vec<u8>, Vec<u8>)> {    use crate::columnar_store::types::TypedColumn;
+pub(crate) fn typed_var_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8, Vec<u8>, Vec<u8>)> {    use crate::columnar_store::types::TypedColumn;
     let (phys, vlb) = match data {
         TypedColumn::Str(v) => (PHYS_STR, v.as_ref()),
         TypedColumn::Bytes(v) => (PHYS_BYTES, v),
@@ -392,7 +392,7 @@ fn typed_var_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8
 /// 码本 region 布局：[distinct:u32][每条 [len:u32][bytes]]（首现序编号）；
 /// 码流 = n×u8（null 行按 validity 屏蔽，码位填 0 占位）。null 行串值不进
 /// 码本（写侧跳过），读侧不查表直接置 null——与 v4 族 validity 语义一致。
-fn try_dict_raw(
+pub(crate) fn try_dict_raw(
     data: &crate::columnar_store::types::TypedColumn,
     null_bitmap: &[bool],
 ) -> Option<(u8, Vec<u8>, Vec<u8>)> {
@@ -571,7 +571,11 @@ pub fn flush_table_to_file_with(
     // 崩溃 → 目标路径留下 0 字节/torn 文件，重启时 load_table_from_file 读到损坏数据
     // 而 WAL 可能已轮转不再重放 → 检查点数据丢失。临时文件 + rename 保证目标路径
     // 要么是完整的旧文件、要么是完整的新文件，绝不出现中间态。
-    pks_common::io_util::pks_atomic_write_stream(path, |w| {
+    // batch-1：写侧切 v5（plan46 §4.6 兼容政策——写入永远 version=5；v4 读臂
+    // 仅过渡期保留至全量迁移完成）。seq 每次 flush bump = 新写代际（与 idx v3 配对）。
+    let new_seq = table.seq + 1;
+    let mut flushed_seq = table.seq;
+    let result = pks_common::io_util::pks_atomic_write_stream(path, |w| {
         // 故障注入（failpoints feature）：写路径 IO 失败必须干净上抛，
         // 目标文件保持原状（原子性）+ tmp 清理（io_util 错误路径）。
         #[cfg(feature = "failpoints")]
@@ -581,7 +585,14 @@ pub fn flush_table_to_file_with(
                 "injected pax_flush_write failure",
             ))
         });
-        write_header(w, table, field_names)?;
+        super::pax_io_v5::write_header_v5(
+            w,
+            table.blocks.len() as u32,
+            field_names.len() as u32,
+            BLOCK_SIZE as u32,
+            super::pax_io_v5::BLOCK_BYTES_DEFAULT,
+            new_seq,
+        )?;
         write_field_names(w, field_names)?;
         for block in &table.blocks {
             #[cfg(feature = "failpoints")]
@@ -591,13 +602,17 @@ pub fn flush_table_to_file_with(
                     "injected pax_block_write failure",
                 ))
             });
-            write_pax_block_with(w, block, algo)?;
+            super::pax_io_v5::write_pax_block_v5(w, block)?;
         }
-        // plan33：尾部聚类键 TLV（reserved[0] 标志有段；v2 读侧见标志不识
-        // 也无碍——它根本不读尾段）
-        write_cluster_trailer(w, &table.cluster_by)?;
+        // v1.13 裁决：聚类 TLV 尾段随 v5 终结——cluster_by 迁 EntityDef 表级
+        // 承载，盘上文件不再写尾段（v4 读臂的尾段解析保留至迁移完成）。
+        flushed_seq = new_seq;
         Ok(())
-    })
+    });
+    if result.is_ok() {
+        table.seq = flushed_seq;
+    }
+    result
 }
 
 /// 同步父目录，保证文件 create/rename 的目录项更新落盘（POSIX 耐久性要求）。

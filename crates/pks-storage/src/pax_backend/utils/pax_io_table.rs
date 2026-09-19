@@ -20,7 +20,9 @@ pub fn load_table_from_file(
     let data = &mmap[..];
     let mut pos = 0;
 
-    validate_header(data, &mut pos)?;
+    // v1.12 头预读规则：version 分流前只能保证 32B（v4 32B / v5 40B）
+    let (version, hdr_size) = super::pax_io_v5::read_header_any(data)?;
+    pos += hdr_size;
 
     // 跳过 flush_table_to_file 写入的字段名列表 ([len:u32][bytes] × N)
     for _ in 0..entity.fields.len() {
@@ -47,7 +49,16 @@ pub fn load_table_from_file(
     let mut table = super::super::pax_table::PaxTable::new(entity);
     let num_columns = field_names.len();
 
-    load_blocks(data, &mut pos, &mut table, num_columns)?;
+    if version == 5 {
+        load_blocks_v5(data, &mut pos, &mut table, num_columns)?;
+        // v1.13 裁决：v5 盘上无聚类尾段——cluster_by 从 EntityDef 表级恢复
+        table.cluster_by = entity.cluster_by.clone();
+        // v5 头 seq 回填（写代际，后续 flush 从此 bump）
+        let hdr = super::pax_io_v5::read_header_v5(data)?;
+        table.seq = hdr.seq;
+    } else {
+        load_blocks(data, &mut pos, &mut table, num_columns)?;
+    }
 
     // P2x：Decimal128 scale 回填。pax_io 读侧构造 TypedColumn::Decimal128 时
     // scale 占位 0（schema 才是 scale 权威，见 pax_io_column v4 定宽与 v1-v3
@@ -70,18 +81,45 @@ pub fn load_table_from_file(
         }
     }
 
-    // plan33：尾部聚类键 TLV 段（reserved[0]==1 才有）。v2 文件无段 → None。
-    // 尾段短/截断/非 UTF-8 = 数据损坏，容忍降级 None（聚类只是优化，键读
-    // 不回不该让整表不可用——与"排序失败 ≠ 错误"同款铁律）
-    let header = read_header(data)?;
-    if header.reserved[0] == 1 && pos < data.len() {
-        match read_cluster_trailer(&data[pos..]) {
-            Some(key) => table.cluster_by = Some(key),
-            None => table.cluster_by = None,
+    // v4 路径：plan33 尾部聚类键 TLV 段（reserved[0]==1 才有；v5 不写尾段，
+    // cluster_by 从 entity 恢复——v1.13 裁决）。尾段短/截断容忍降级 None。
+    if version < 5 {
+        let header = read_header(data)?;
+        if header.reserved[0] == 1 && pos < data.len() {
+            table.cluster_by = read_cluster_trailer(&data[pos..]);
         }
     }
 
     Ok(table)
+}
+
+/// v5 块序列加载（read_header_any 分流后）
+fn load_blocks_v5(
+    data: &[u8],
+    pos: &mut usize,
+    table: &mut super::super::pax_table::PaxTable,
+    num_columns: usize,
+) -> io::Result<()> {
+    use super::pax_io_v5::read_pax_block_v5_from_slice;
+    let header = super::pax_io_v5::read_header_v5(data)?;
+    for _ in 0..header.num_blocks {
+        if *pos + 8 > data.len() {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "v5 block truncated"));
+        }
+        let (block, consumed) = read_pax_block_v5_from_slice(&data[*pos..], num_columns, None)?;
+        *pos += consumed;
+        let block_idx = table.blocks.len();
+        for (offset, &key) in block.keys.iter().enumerate() {
+            table.key_index.insert(key, (block_idx, offset));
+        }
+        if let (Some(&min_key), Some(&max_key)) = (block.keys.iter().min(), block.keys.iter().max())
+        {
+            table.aeris.add_block(min_key, max_key);
+        }
+        table.total_rows += block.row_count;
+        table.blocks.push(block);
+    }
+    Ok(())
 }
 
 /// 读尾部聚类键 TLV：`[u8 flag][u32 len][bytes]`。

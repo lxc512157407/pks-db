@@ -54,8 +54,12 @@ pub struct PaxTable {
     pub persistence: Option<Arc<dyn BlockPersistence + Send + Sync>>,
     /// 聚类键列名（plan33 W1）：旋转时按此列排序使块 zone map 收缩。
     /// None = 不聚类（默认）。v1 唯一设键通道 = `recluster_table`；
-    /// 持久化在 .pax v3 尾 TLV 段（v2 文件读回 None）。
+    /// **v5 起盘上不再持久化（v1.13 裁决：TLV 尾段终结，cluster_by 迁
+    /// EntityDef 表级承载，load 时从 entity 恢复）**——本字段保留为内存态。
     pub cluster_by: Option<String>,
+    /// 写代际 seq（plan46 §4.1：v5 头原子性 seq，与 idx v3 配对校验）。
+    /// 每次 flush 成功 bump；v4 文件加载后从 0 起（首个 v5 flush = 1）。
+    pub seq: u64,
 }
 
 impl PaxTable {
@@ -87,6 +91,7 @@ impl PaxTable {
             tiered: TieredStore::with_default(),
             persistence: None,
             cluster_by: None,
+            seq: 0,
         }
     }
 

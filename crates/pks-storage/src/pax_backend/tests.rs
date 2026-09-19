@@ -812,11 +812,24 @@ fn test_recluster_cluster_by_persists_across_save_load() {
         .unwrap();
     }
 
+    // v1.13 裁决：v5 盘上不再持久化聚类键（TLV 尾段终结）——cluster_by 由
+    // EntityDef 表级承载，load 从 entity 恢复。此处 entity 未带 cluster_by
+    // （模拟旧 schema），load 后内存态 cluster_by 应为 None 而非读盘。
     let entity = make_test_entity();
     let t = crate::pax_backend::utils::load_table_from_file(&path, &entity).unwrap();
-    assert_eq!(t.cluster_by.as_deref(), Some("age"), "v3 尾 TLV 应往返存活");
-    // 数据也在
+    assert_eq!(t.cluster_by, None, "v5 无尾段——cluster_by 不再读盘");
+    // 数据也在（尾段终结不影响数据完整性）
     assert_eq!(t.total_rows, 2000);
+
+    // EntityDef 承载路径：schema 带 cluster_by → load 恢复
+    let mut entity2 = make_test_entity();
+    entity2.cluster_by = Some("age".into());
+    let t2 = crate::pax_backend::utils::load_table_from_file(&path, &entity2).unwrap();
+    assert_eq!(
+        t2.cluster_by.as_deref(),
+        Some("age"),
+        "v5 的 cluster_by 由 EntityDef 表级承载，load 从 schema 恢复"
+    );
 }
 
 /// plan33 tiered 重置门：重排前有块被淘汰到 warm 层，重排后新块不得

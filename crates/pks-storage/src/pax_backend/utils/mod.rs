@@ -5,6 +5,7 @@ pub mod pax_lazy;
 mod pax_io;
 mod pax_io_column;
 pub mod pax_io_read;
+pub mod pax_io_v5;
 #[cfg(test)]
 mod pax_io_read_tests;
 mod pax_io_table;

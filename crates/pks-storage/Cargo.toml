@@ -6,6 +6,7 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
+pks-format = { path = "../pks-format" }
 fail = { version = "0.5", optional = true }
 pks-common = { path = "../pks-common" }
 pks-bitcask = { path = "../pks-bitcask" }
