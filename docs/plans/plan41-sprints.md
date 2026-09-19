@@ -2914,3 +2914,21 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - ① shard 惰性初始化：open_memory 只建 1 个，按写压扩到 64（改 region 分配逻辑）
 - ② 内存模式跳过 mmap：journal 空文件本就零数据，占位 mmap 纯属浪费（需审 ensure_mmap 首读路径）
 - ③ shard 池复用：进程级 once 池，跨 open_memory 复用（需审隔离语义——测试隔离会受影响）
+
+### §11.99 v6 分项计时确证：RegionManager 独占 84%（2026-09-20 凌晨，§11.98 闭环）
+
+- **窗口**：00:32 真窗口（poll 29 初查 cargo=0 CPU=13%，10s 双查 cargo=0 CPU=18%）——干净。
+- **v6 六轮分项**（examples/prof_open_memory_v6.exe）：
+
+| 分项 | 均值 | 占 full 比 |
+|---|---|---|
+| RegionManager::open_memory（64 shards） | **~4.19s** | **~84%** |
+| VLogManager::open_memory（1 segment） | ~0.95s | ~19% |
+| PksDb::open_memory 全链 | ~4.99s | 100% |
+
+- **确证**：64 shards × 65ms/shard（创建+metadata+占位 mmap+drop 删除）与 §11.98 推算（72ms/shard）吻合；§11.87 挂账的 open_memory ~9s/次（现测 ~5.0s，口径差为当初负载噪声）根因锁定 **RegionManager::open_memory 的 64 个 Journal shard 临时文件链**。
+- **意外发现**：VLogManager 单 segment 也 ~0.95s——临时文件链单次成本 ~1s 级（vlog segment 可能含预分配），修 regions 后 vlog 成为次级瓶颈。
+- **优化决策**（按收益排序，动 bitcask 前过内存门+对照 Plan25 所有权分区）：
+  1. **① shard 惰性初始化**（主攻）：open_memory 建少量 shard（如 1-8），写压扩容到 64——预期 regions 4.19s → <0.5s，全链 ~5s → ~2s
+  2. **② 空文件跳过占位 mmap**：Option<Mmap> lazy init（ensure_mmap 本就 lazy，启动占位纯浪费）——与①叠加可再省
+  3. **③ vlog 惰性化**：regions 修后 vlog(~1s) 成新瓶颈，同思路处理
