@@ -73,39 +73,6 @@ mod tests {
         assert!(result.is_none());
     }
 
-    // ── plan51 A' 出口字节门 ─────────────────────────────────────────
-
-    /// 对称性断言：出口门常量与入口门（pks-protocol validate.rs）同值。
-    /// 两门各持一份字面量（跨 crate 引 const 会拉协议依赖，不值得），
-    /// 用断言钉死同步——任一侧改动未跟随即测试红。
-    #[test]
-    fn a_prime_gate_symmetric_with_entry_gate() {
-        // 入口门字面量口径：64MB×1.37（validate.rs:120 同式）
-        let entry_gate: usize = (64u64 * 1024 * 1024 * 137 / 100) as usize;
-        assert_eq!(
-            crate::arrow_util::MAX_DATA_ARROW_B64_LEN, entry_gate,
-            "出口门必须与入口门同值对称（64MB×1.37）"
-        );
-    }
-
-    /// 门行为：超限返回 None（回退 JSON），不超限正常编码。
-    /// 阈值参数化避免单测构造 64MB 数据。
-    #[cfg(feature = "payload_formats")]
-    #[test]
-    fn a_prime_gate_over_limit_returns_none() {
-        let data: Vec<HashMap<String, Value>> = vec![HashMap::from([
-            ("id".into(), json!(1)),
-            ("name".into(), json!("alice")),
-        ])];
-        let encoded = DsqpExecutor::encode_data_arrow(&data).expect("编码应成功");
-        assert!(!encoded.is_empty());
-
-        // 阈值小于产物长度 → None（回退 JSON 语义）
-        assert!(crate::arrow_util::encode_data_arrow_bounded(&data, encoded.len() - 1).is_none());
-        // 阈值恰等于产物长度 → 放行（边界含）
-        assert!(crate::arrow_util::encode_data_arrow_bounded(&data, encoded.len()).is_some());
-    }
-
     /// 验证 encode_data_arrow 往返：编码 → 解码 → 行数据相等。
     #[cfg(feature = "payload_formats")]
     #[test]
@@ -315,6 +282,11 @@ impl DsqpExecutor {
         // 编码后 base64 超限即回退 JSON——data_arrow 缺省、data 保持原行，
         // 客户端按协议 v1.6 回退读 data。不引入新错误码：大结果集改走
         // JSON 分页是既有的正常路径，非错误。
+        // plan51 §5.3 小结果下限（MIN_ARROW_ROWS）：行数低于阈值时小结果
+        // 走 arrow 反而付 IPC schema/base64 固定成本（可能比查询本身还贵），
+        // 回退 JSON 同 A' 语义。初值 32 为保守结构阈值（IPC 帧头+schema+
+        // base64 膨胀在小结果的占比量级），P0 直通 release 基准后按实测
+        // 交叉点校准（dsqp_e2e_bench 宽表用例对比直通 vs JSON 延迟即得）。
         #[cfg(feature = "payload_formats")]
         if req.response_format.as_deref() == Some("arrow")
             && matches!(
@@ -322,6 +294,7 @@ impl DsqpExecutor {
                 DsqpOperation::Select | DsqpOperation::Aggregate
             )
             && response.error.is_none()
+            && response.data.len() >= crate::arrow_util::MIN_ARROW_ROWS
             && let Some(b64) =
                 crate::arrow_util::encode_data_arrow_bounded(&response.data, crate::arrow_util::MAX_DATA_ARROW_B64_LEN)
         {
@@ -775,5 +748,44 @@ impl DsqpExecutor {
         b64: &str,
     ) -> Result<Vec<HashMap<String, Value>>, String> {
         crate::arrow_util::decode_data_arrow(b64)
+    }
+}
+
+// ── plan51 A' 出口字节门（独立模块：不依赖 learned-index feature 门，
+//    该门仅服务上方 LAI 测试模块）───────────────────────────────────
+#[cfg(test)]
+mod a_prime_gate_tests {
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    /// 对称性断言：出口门常量与入口门（pks-protocol validate.rs）同值。
+    /// 两门各持一份字面量（跨 crate 引 const 会拉协议依赖，不值得），
+    /// 用断言钉死同步——任一侧改动未跟随即测试红。
+    #[test]
+    fn a_prime_gate_symmetric_with_entry_gate() {
+        // 入口门字面量口径：64MB×1.37（validate.rs 同式）
+        let entry_gate: usize = (64u64 * 1024 * 1024 * 137 / 100) as usize;
+        assert_eq!(
+            crate::arrow_util::MAX_DATA_ARROW_B64_LEN, entry_gate,
+            "出口门必须与入口门同值对称（64MB×1.37）"
+        );
+    }
+
+    /// 门行为：超限返回 None（回退 JSON），不超限正常编码。
+    /// 阈值参数化避免单测构造 64MB 数据。
+    #[cfg(feature = "payload_formats")]
+    #[test]
+    fn a_prime_gate_over_limit_returns_none() {
+        let data: Vec<HashMap<String, serde_json::Value>> = vec![HashMap::from([
+            ("id".into(), json!(1)),
+            ("name".into(), json!("alice")),
+        ])];
+        let encoded = crate::arrow_util::encode_data_arrow(&data).expect("编码应成功");
+        assert!(!encoded.is_empty());
+
+        // 阈值小于产物长度 → None（回退 JSON 语义）
+        assert!(crate::arrow_util::encode_data_arrow_bounded(&data, encoded.len() - 1).is_none());
+        // 阈值恰等于产物长度 → 放行（边界含）
+        assert!(crate::arrow_util::encode_data_arrow_bounded(&data, encoded.len()).is_some());
     }
 }
