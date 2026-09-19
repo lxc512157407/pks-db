@@ -1454,6 +1454,8 @@ DSQP 架构中存在两层缓存，功能不同：
 
 > admin DDL 操作成功后，Rust 高速服务层会主动通知缓存模块刷新受影响表的指纹。
 
+> **实现注记**：当前指纹缓存实现位于 Rust executor 层（`dispatch.rs:397` `cache_manager.get_result(&fp)`），命中时跳过**整个查询执行**直接返回缓存结果，而非本节描述的"Python 模板层"生成路径。指纹计算由 `cache/fingerprint.rs` 实现。
+
 #### 并发防护：互斥锁
 
 同一指纹的并发请求可能同时触发 Python 生成（缓存击穿）：
