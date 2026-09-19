@@ -91,3 +91,7 @@ mod approx_notifier_impl {
         }
     }
 }
+
+// plan51 P1 直灌 release 基准（--ignored 手动跑）
+#[cfg(test)]
+mod p1_insert_bench_tests;

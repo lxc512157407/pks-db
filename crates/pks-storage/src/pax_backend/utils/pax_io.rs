@@ -46,16 +46,13 @@ pub(crate) const CV_STRING: u8 = 3;
 pub(crate) const CV_BOOL: u8 = 4;
 pub(crate) const CV_DECIMAL128: u8 = 5;
 
-/// LZ4 列压缩阈值
-const LZ4_COMPRESS_THRESHOLD: usize = 512;
-/// 压缩最小收益比
-const LZ4_MIN_RATIO: f64 = 0.85;
+// BATCH1-🔴-3（续）：LZ4_COMPRESS_THRESHOLD/LZ4_MIN_RATIO/ZSTD_MIN_RATIO 随
+// try_write_compressed 删除（写侧 legacy 压缩帧无调用方）。ZSTD 两常量保留
+// ——write_region（v4 帧 region 级压缩）仍在用。
 /// ZSTD 列压缩阈值
 const ZSTD_COMPRESS_THRESHOLD: usize = 1024;
 /// ZSTD 压缩级别（1=最快，22=最高压缩比；3 是 zstd 默认值，平衡点）
 const ZSTD_LEVEL: i32 = 3;
-/// ZSTD 压缩最小收益比（更严格，因为 ZSTD 较慢）
-const ZSTD_MIN_RATIO: f64 = 0.75;
 
 // ========================================================================
 // plan37 ④b：v4 定宽帧——值流去 tag（类型信 schema、结构信帧头）
@@ -84,6 +81,21 @@ pub(crate) const PHYS_BOOL: u8 = 8;
 pub(crate) const PHYS_DEC128: u8 = 9;
 pub(crate) const PHYS_STR: u8 = 10;
 pub(crate) const PHYS_BYTES: u8 = 11;
+// plan46 Phase A-2：13 回退变体入帧——PHYS 12-24 与 plan46 附录 C 逐一对齐
+// （编号一旦冻结不可复用；读侧 pax_io_column.rs 同步扩臂）。
+pub(crate) const PHYS_I4: u8 = 12;
+pub(crate) const PHYS_I8: u8 = 13;
+pub(crate) const PHYS_I16: u8 = 14;
+pub(crate) const PHYS_U8: u8 = 15;
+pub(crate) const PHYS_U16: u8 = 16;
+pub(crate) const PHYS_F32: u8 = 17;
+pub(crate) const PHYS_UUID: u8 = 18;
+pub(crate) const PHYS_IPV4: u8 = 19;
+pub(crate) const PHYS_IPV6: u8 = 20;
+pub(crate) const PHYS_MAC: u8 = 21;
+pub(crate) const PHYS_POINT: u8 = 22;
+pub(crate) const PHYS_RECT: u8 = 23;
+pub(crate) const PHYS_JSON: u8 = 24;
 
 /// v4 帧 enc_tag（复用列帧 enc_tag 空间；6/7 未被老格式占用）
 pub(crate) const ENC_TAG_V4_FIXED: u32 = 6;
@@ -135,6 +147,49 @@ fn typed_fixed_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(
         TypedColumn::Timestamp(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
         TypedColumn::Bool(v) => v.iter().map(|b| *b as u8).collect(),
         TypedColumn::Decimal128(v, _) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        // ── Phase A-2 扩容：13 回退变体入帧（plan46 附录 C PHYS 12-24）──
+        // I4 半字节解包为 i8 流落盘（每值 1B，宽于内存 nibble 布局——盘格式
+        // 统一 1B 值流，读侧重打包回 I4Buffer；-8..7 值域恒合法）。
+        TypedColumn::I4(i4) => {
+            let n = i4.len();
+            let buf = i4.buf();
+            (0..n)
+                .map(|i| {
+                    let packed = buf[i / 2];
+                    let nibble = if i % 2 == 0 {
+                        (packed >> 4) & 0x0F
+                    } else {
+                        packed & 0x0F
+                    };
+                    // 半字节有符号扩展（与 TypedColumn::get 同语义）
+                    if nibble >= 8 {
+                        (nibble as i8) - 16
+                    } else {
+                        nibble as i8
+                    }
+                })
+                .flat_map(|x| x.to_le_bytes())
+                .collect()
+        }
+        TypedColumn::I8(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::I16(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::U8(v) => v.clone(),
+        TypedColumn::U16(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::F32(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::Uuid(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::IPv4(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::IPv6(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::MacAddr(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        // Point/Rect：f64 平铺（[f64;2] → 16B、[f64;4] → 32B，plan46 附录 C）
+        TypedColumn::Point(v) => v
+            .iter()
+            .flat_map(|p| p.iter().flat_map(|x| x.to_le_bytes()))
+            .collect(),
+        TypedColumn::Rect(v) => v
+            .iter()
+            .flat_map(|r| r.iter().flat_map(|x| x.to_le_bytes()))
+            .collect(),
+        // Json 是变长（走 typed_var_raw），Str/Bytes 同理
         _ => return None,
     };
     let (phys, width): (u8, u8) = match data {
@@ -148,6 +203,18 @@ fn typed_fixed_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(
         TypedColumn::Timestamp(_) => (PHYS_TIMESTAMP, 8),
         TypedColumn::Bool(_) => (PHYS_BOOL, 1),
         TypedColumn::Decimal128(_, _) => (PHYS_DEC128, 16),
+        TypedColumn::I4(_) => (PHYS_I4, 1),
+        TypedColumn::I8(_) => (PHYS_I8, 1),
+        TypedColumn::I16(_) => (PHYS_I16, 2),
+        TypedColumn::U8(_) => (PHYS_U8, 1),
+        TypedColumn::U16(_) => (PHYS_U16, 2),
+        TypedColumn::F32(_) => (PHYS_F32, 4),
+        TypedColumn::Uuid(_) => (PHYS_UUID, 16),
+        TypedColumn::IPv4(_) => (PHYS_IPV4, 4),
+        TypedColumn::IPv6(_) => (PHYS_IPV6, 16),
+        TypedColumn::MacAddr(_) => (PHYS_MAC, 8),
+        TypedColumn::Point(_) => (PHYS_POINT, 16),
+        TypedColumn::Rect(_) => (PHYS_RECT, 32),
         _ => unreachable!(),
     };
     Some((phys, width, raw))
@@ -304,6 +371,8 @@ fn typed_var_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8
     let (phys, vlb) = match data {
         TypedColumn::Str(v) => (PHYS_STR, v.as_ref()),
         TypedColumn::Bytes(v) => (PHYS_BYTES, v),
+        // Phase A-2：Json 入变长车道（Arrow Binary 布局同 Str/Bytes）
+        TypedColumn::Json(v) => (PHYS_JSON, v),
         _ => return None,
     };
     let offs = vlb.offsets();
@@ -617,11 +686,14 @@ pub fn write_pax_block_with<W: PaxBlockWriter>(
         payload.push(d as u8);
     }
     for col in &block.columns {
-        // B2: 写盘前自动选择最优列编码（RLE/Delta/BitPack/Dictionary）
-        // 原 analyze_encoding 从未被调用，encoding 恒为 Plain。
-        // 现在在写盘路径用 choose_encoding 决定编码，压缩率提升 3-5×。
-        let optimized = optimize_column_encoding(col);
-        write_column_block_with(&mut payload, &optimized, algo)?;
+        // BATCH1-🔴-1 修复:原问题——写盘路径逐列调 optimize_column_encoding
+        // （B2 per-column 编码：choose_encoding→encode_column→decode_column
+        // 重建 ColumnBlock）。该函数是死功能：重建的 encoding 字段恒为
+        // Plain（encode_column 输出从不落盘），除 RLE/Delta/BitPack 白烧
+        // CPU 外还有 row_count 与 decoded 长度错位隐患；且值域探测与 v4 帧
+        // 的 FORBP/字典自适应重复。现改为直写列块，编码决策全权归
+        // try_build_v4_frame。
+        write_column_block_with(&mut payload, col, algo)?;
     }
     let crc = crc32fast::hash(&payload);
     w.write_all(&crc.to_le_bytes())?;
@@ -629,91 +701,39 @@ pub fn write_pax_block_with<W: PaxBlockWriter>(
     Ok(())
 }
 
-/// B2: 对列块做 per-column 编码优化
+/// 写一个列块（v4 帧全覆盖）
 ///
-/// 读取列数据 → choose_encoding 决定最优编码 → 重建 ColumnBlock
-/// 如果最优编码是 Raw（无收益），返回原列块（零拷贝）。
-fn optimize_column_encoding(col: &ColumnBlock) -> ColumnBlock {
-    if col.row_count < 8 {
-        return col.clone(); // 数据太少，不值得编码
-    }
-
-    // 收集列值供 choose_encoding 分析
-    let values: Vec<_> = (0..col.row_count).filter_map(|i| col.get(i)).collect();
-    let best = crate::pax_compress::choose_encoding(&values);
-
-    match best {
-        crate::pax_compress::ColumnEncoding::Raw => col.clone(),
-        _ => {
-            // 用 per-column encoding 编码 + 解码重建（确保 encoding tag 正确写入）
-            let encoded = crate::pax_compress::encode_column(&values);
-            // 解码回来验证一致性（开发期校验，生产可跳过）
-            if let Ok(decoded) = crate::pax_compress::decode_column(&encoded)
-                && decoded.len() == values.len()
-            {
-                // 重建 ColumnBlock，保留原始 zone_map/null_bitmap
-                let mut new_col = ColumnBlock::from_values(decoded);
-                new_col.zone_map = col.zone_map.clone();
-                new_col.null_bitmap = col.null_bitmap.clone();
-                // 标记 encoding tag（写入时会用）
-                // 注：ColumnBlock.encoding 字段已存在，但现有 build_generic 不设。
-                // encode_column 输出的 [type:u8][data] 格式与现有 cv_buf 不同，
-                // 这里通过 data_count=0 + 特殊 enc_tag 标记来区分。
-                // 更简洁的做法：直接用 encode_column 输出替换 cv_buf。
-                return new_col;
-            }
-            col.clone() // 编解码不一致，回退原始
-        }
-    }
-}
-
-/// 写一个列块（含压缩尝试，P5：支持 None/LZ4/ZSTD）
+/// BATCH1-🔴-2 修复:原问题——v4 帧构建失败时回退老 tag 流路径（enc_tag 0-3
+/// cv 流 + COMP_TAG 4/5 压缩帧）。Phase A-2 覆盖集扩容后 TypedColumn 全部
+/// 25 变体都在 v4 帧覆盖集内（定宽 22 + 变长 3），回退道已无生产类型可达；
+/// 保留它只会让"新变体漏登记 typed_fixed_raw/typed_var_raw"静默降级成
+/// Debug 字符串化写盘（数据类型损坏）。现改为不可达即响亮报错——新变体
+/// 必须显式扩 PHYS 空间与覆盖集（改 r31 钉死矩阵 + 台账），禁止静默回退。
 fn write_column_block_with<W: PaxBlockWriter>(
     w: &mut W,
     col: &ColumnBlock,
-    algo: CompressionAlgo,
+    // BATCH1-🔴-5:algo 自 plan37 ④b 起对 v4 帧列无效果（region 级恒走
+    // write_region 的 zstd L3），Phase A-2 覆盖集扩容 + A-4 删回退道后全列
+    // 必走 v4 帧，该参数彻底死透。签名保留（pub API write_pax_block_with
+    // 的参数面不变，batch-1 v5 region 压缩策略可能复用此开关），叶子侧
+    // 改 _algo 消除 unused 警告。
+    _algo: CompressionAlgo,
 ) -> io::Result<()> {
-    // plan37 ④b：v4 帧优先（核心变体去 tag 定宽编码，值流不逐值写类型）；
-    // 罕见变体回退老 tag 流路径。加密封装在帧外（seal 语义不变）。
-    if let Some(frame) = try_build_v4_frame(col) {
-        let sealed = seal_column_chunk_if_enabled(&frame)?;
-        return w.write_all(&sealed);
-    }
-
-    // data_count 并入 payload —— seal 时整列一起封（PKSC 头在列首部），
-    // 与 reader 的 open_column_chunk_if_secure（列首找 PKSC）对称。
-    // 若 data_count 留在 seal 外（旧布局），读取端会把密文当明文 data_count
-    // 解析出随机巨值（test_pax_secure_column_chunk_persist_and_load 曾失败于此）。
-    let data_count = col.data.len() as u32;
-
-    // 构建 payload（enc_tag + values + null_bitmap + zone_map）
-    let enc_tag: u32 = match &col.encoding {
-        crate::columnar_store::Encoding::Plain => 0,
-        crate::columnar_store::Encoding::BitPacked { .. } => 1,
-        crate::columnar_store::Encoding::RLE { .. } => 2,
-        crate::columnar_store::Encoding::Dictionary { .. } => 3,
-    };
-
-    let mut payload = Vec::new();
-    payload.extend_from_slice(&data_count.to_le_bytes());
-    payload.extend_from_slice(&enc_tag.to_le_bytes());
-
-    let mut cv_buf: Vec<u8> = Vec::with_capacity(col.row_count * 12);
-    for i in 0..col.row_count {
-        if let Some(cv) = col.get(i) {
-            write_cv_to_vec(&mut cv_buf, &cv);
-        }
-    }
-    payload.extend_from_slice(&cv_buf);
-
-    for &b in &col.null_bitmap {
-        payload.push(b as u8);
-    }
-
-    write_zone_map_to_vec(&mut payload, &col.zone_map)?;
-
-    // 根据压缩算法写入
-    try_write_compressed(w, algo, &payload)
+    // plan37 ④b：v4 帧（核心变体去 tag 定宽编码，值流不逐值写类型）。
+    // 加密封装在帧外（seal 语义不变）。
+    let frame = try_build_v4_frame(col).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "v4 frame coverage gap: TypedColumn variant {:?} not in typed_fixed_raw/\
+                 typed_var_raw coverage set——新变体须扩 PHYS 空间（plan46 附录 C）\
+                 并同步 r31 钉死矩阵，禁止静默回退 legacy cv 流",
+                col.data.column_type()
+            ),
+        )
+    })?;
+    let sealed = seal_column_chunk_if_enabled(&frame)?;
+    w.write_all(&sealed)
 }
 
 /// 写 zone_map 到字节缓冲
@@ -733,84 +753,10 @@ fn write_zone_map_to_vec(buf: &mut Vec<u8>, zm: &Option<ZoneMap>) -> io::Result<
     Ok(())
 }
 
-/// 压缩标记常量（enc_tag 位置的值）
-const COMP_TAG_LZ4: u32 = 4;
-const COMP_TAG_ZSTD: u32 = 5;
-
-/// 按指定算法压缩写入（P5：支持 None/LZ4/ZSTD）
-///
-/// 写入格式：若压缩，输出 `[enc_tag:u32][orig_len:u32][comp_len:u32][compressed]`；
-/// 若不压缩，输出 `payload` 原样（enc_tag 0-3 已在 payload 头部）。
-fn try_write_compressed<W: PaxBlockWriter>(
-    w: &mut W,
-    algo: CompressionAlgo,
-    payload: &[u8],
-) -> io::Result<()> {
-    let stored = match algo {
-        CompressionAlgo::None => {
-            // 直接写 payload（enc_tag 0-3 已在 payload 头部）
-            let sealed = seal_column_chunk_if_enabled(payload)?;
-            return w.write_all(&sealed);
-        }
-        CompressionAlgo::Lz4 => {
-            if payload.len() >= LZ4_COMPRESS_THRESHOLD {
-                // 帧对齐修复（pre-existing 断裂）：payload =
-                // [data_count][enc_tag][cv_buf][null_bitmap][zone_map]，而读侧
-                // （pax_io_column::read_column_block_from_slice）期望压缩帧为
-                // [data_count][COMP_TAG][raw_size][comp_size][compressed(body)]，
-                // body = 去头 8B 的 cv_buf+null_bitmap+zone_map（解压后 parse
-                // 直接从 CV 值开始）。旧实现缺外层 data_count 且压缩体含 8B
-                // 头 → 读侧把 COMP_TAG 当 data_count、orig_len 当 enc_tag，
-                // 错位读出随机巨值（明文 LZ4 save→load 自 P5 起即不可用）。
-                let data_count =
-                    u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
-                let body = &payload[8..];
-                let compressed = lz4_flex::compress(body);
-                let ratio = compressed.len() as f64 / body.len() as f64;
-                if ratio < LZ4_MIN_RATIO {
-                    let mut out = Vec::with_capacity(16 + compressed.len());
-                    out.extend_from_slice(&data_count.to_le_bytes());
-                    out.extend_from_slice(&COMP_TAG_LZ4.to_le_bytes());
-                    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-                    out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-                    out.extend_from_slice(&compressed);
-                    out
-                } else {
-                    payload.to_vec()
-                }
-            } else {
-                payload.to_vec()
-            }
-        }
-        CompressionAlgo::Zstd => {
-            if payload.len() >= ZSTD_COMPRESS_THRESHOLD {
-                // 帧对齐修复：同 LZ4 分支（读侧期望 data_count 在压缩帧头部、
-                // 压缩体不含 [data_count][enc_tag] 8B 头）。
-                let data_count =
-                    u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
-                let body = &payload[8..];
-                let compressed =
-                    zstd::stream::encode_all(body, ZSTD_LEVEL).map_err(io::Error::other)?;
-                let ratio = compressed.len() as f64 / body.len() as f64;
-                if ratio < ZSTD_MIN_RATIO {
-                    let mut out = Vec::with_capacity(16 + compressed.len());
-                    out.extend_from_slice(&data_count.to_le_bytes());
-                    out.extend_from_slice(&COMP_TAG_ZSTD.to_le_bytes());
-                    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-                    out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-                    out.extend_from_slice(&compressed);
-                    out
-                } else {
-                    payload.to_vec()
-                }
-            } else {
-                payload.to_vec()
-            }
-        }
-    };
-    let sealed = seal_column_chunk_if_enabled(&stored)?;
-    w.write_all(&sealed)
-}
+// BATCH1-🔴-3 修复:原问题——COMP_TAG_LZ4/ZSTD 常量与 try_write_compressed
+// （写侧 legacy 压缩帧路径）随 Phase A-2 覆盖集扩容失去全部生产调用方
+// （v4 帧内 region 级自带压缩，write_region zstd L3）——已删除。读侧
+// enc 4/5 解压臂保留（v2/v3 存量文件与迁移工具依赖，pax_io_read.rs 链路）。
 
 /// 写 ColumnValue 到 Vec<u8>（pub(crate)：idx v2 统计节复用同一 cv 编码）
 pub(crate) fn write_cv_to_vec(buf: &mut Vec<u8>, cv: &ColumnValue) {

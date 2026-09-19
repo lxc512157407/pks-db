@@ -182,6 +182,66 @@ mod r25_column_block_lifecycle_tests {
         assert!(combo.zone_map.is_some());
         assert_eq!(combo.get(0), Some(ColumnValue::I64(4)));
     }
+
+    /// 空列早退：compute_zone_map_and_encode（331）与 auto_encode（357-360）。
+    #[test]
+    fn r25_empty_column_early_returns() {
+        let mut c = ColumnBlock::from_values(vec![]);
+        c.compute_zone_map_and_encode();
+        assert!(c.zone_map.is_none());
+        c.auto_encode();
+        assert!(c.zone_map.is_none());
+    }
+
+    /// fused F64/Str 全空臂（479-486 / 549-562）：手工 Str backing + 全 null 位图。
+    #[test]
+    fn r25_fused_all_null_f64_and_str() {
+        // F64 全空
+        let mut f = ColumnBlock::from_values(vec![ColumnValue::Null; 3]);
+        f.compute_zone_map_and_encode();
+        let zm = f.zone_map.expect("全空 f64 也应有 zone map");
+        assert_eq!(zm.min, ColumnValue::Null);
+        assert_eq!(f.encoding, Encoding::Plain);
+        // Str backing + 全 null（from_values 全 Null 会落 I64 backing，须手工装）
+        let mut s = ColumnBlock::new();
+        for _ in 0..3 {
+            s.push(ColumnValue::Str("x".into()));
+        }
+        s.null_bitmap = vec![true; 3];
+        s.row_count = 3;
+        s.finalize();
+        s.compute_zone_map_and_encode();
+        let zm = s.zone_map.expect("全空 str 应有 zone map");
+        assert_eq!(zm.min, ColumnValue::Null);
+        assert_eq!(zm.distinct_count, 0);
+    }
+
+    /// min_value/max_value 五路：pending / I64 slice / F64 slice / 非数值回退 / 全 null。
+    #[test]
+    fn r25_min_max_value_paths() {
+        // pending 未 finalize 路径
+        let mut p = ColumnBlock::new();
+        p.push(ColumnValue::I64(2));
+        p.push(ColumnValue::I64(1));
+        assert_eq!(p.min_value(), Some(ColumnValue::I64(1)));
+        assert_eq!(p.max_value(), Some(ColumnValue::I64(2)));
+        // I64 slice 快路径
+        let i = ColumnBlock::from_values(vec![ColumnValue::I64(3), ColumnValue::I64(-2)]);
+        assert_eq!(i.min_value(), Some(ColumnValue::I64(-2)));
+        assert_eq!(i.max_value(), Some(ColumnValue::I64(3)));
+        // F64 slice 快路径
+        let f = ColumnBlock::from_values(vec![ColumnValue::F64(1.5), ColumnValue::F64(0.5)]);
+        assert_eq!(f.min_value(), Some(ColumnValue::F64(0.5)));
+        assert_eq!(f.max_value(), Some(ColumnValue::F64(1.5)));
+        // 非数值列 → compare_values 兜底
+        let s = ColumnBlock::from_values(vec![ColumnValue::Str("b".into()), ColumnValue::Str("a".into())]);
+        assert_eq!(s.min_value(), Some(ColumnValue::Str("a".into())));
+        assert_eq!(s.max_value(), Some(ColumnValue::Str("b".into())));
+        // 全 null → None
+        let n = ColumnBlock::from_values(vec![ColumnValue::Null, ColumnValue::Null]);
+        assert_eq!(n.min_value(), None);
+        assert_eq!(n.max_value(), None);
+    }
 }
 
 impl ColumnBlock {
@@ -880,7 +940,8 @@ impl ColumnBlock {
     where
         F: Fn(f64, f64) -> bool,
     {
-        // 未 finalize：遍历 pending
+        // 未 finalize：遍历 pending（尊重 less 方向——此前恒 min_by，
+        // pending 列的 max_value() 错拿最小值，测试探针实锤）
         if !self.pending.is_empty() {
             return self
                 .pending
@@ -891,7 +952,11 @@ impl ColumnBlock {
                         a.as_f64().unwrap_or(f64::NAN),
                         b.as_f64().unwrap_or(f64::NAN),
                     );
-                    fa.partial_cmp(&fb).unwrap_or(std::cmp::Ordering::Equal)
+                    if less(fa, fb) {
+                        std::cmp::Ordering::Less
+                    } else {
+                        std::cmp::Ordering::Greater
+                    }
                 })
                 .cloned();
         }

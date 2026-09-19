@@ -183,92 +183,11 @@ fn v4_var_bytes_roundtrip() {
     }
 }
 
-/// 跳列压缩臂：投影 [I8-Lz4, I64] 的第 2 列 → 第 1 列走 enc_tag 4/5 帧头跳过。
-#[test]
-fn skip_compressed_column_arm() {
-    let mut block = PaxBlock::new(2);
-    block.row_count = 300;
-    block.keys = (0..300i64).collect();
-    block.deleted = vec![false; 300];
-    block.columns = vec![
-        ColumnBlock::from_values(
-            (0..300i32).map(|i| ColumnValue::I8((i % 128 - 64) as i8)).collect(),
-        ),
-        ColumnBlock::from_values((0..300i64).map(ColumnValue::I64).collect()),
-    ];
-    let mut bytes = Vec::new();
-    write_pax_block_with(&mut bytes, &block, CompressionAlgo::Lz4).expect("写块");
-
-    // 列 1 起点未知（列 0 帧长可变）——直接用 read_pax_block_parallel 投影语义等价验证：
-    // 此处改为直测 skip：取列 0 帧起点 = 4 + 8*300 + 300
-    let col0 = &bytes[4 + 8 * 300 + 300..];
-    let skipped = skip_column_block_from_slice(col0).expect("压缩列跳过");
-    assert!(skipped > 0 && skipped <= col0.len());
-}
-
-/// 跳列 legacy 臂：algo=None 的 I8 列（enc_tag 0 legacy cv 流）→ 逐值跳过 + bitmap + zone map。
-#[test]
-fn skip_legacy_column_arm() {
-    let bytes = write_one_col(
-        (0..40i32).map(|i| ColumnValue::I8((i % 64) as i8)).collect(),
-        CompressionAlgo::None,
-    );
-    let col0 = column_frame(&bytes, 40);
-    let skipped = skip_column_block_from_slice(col0).expect("legacy 列跳过");
-    assert!(skipped > 0 && skipped <= col0.len());
-}
-
-/// 直读压缩列：Lz4/Zstd 列帧经 read_column_block_from_slice（非两阶段任务路径）。
-#[test]
-fn read_compressed_columns_direct() {
-    // Lz4 列帧直读
-    let lz4_bytes = write_one_col(
-        (0..300i32).map(|i| ColumnValue::I8((i % 128 - 64) as i8)).collect(),
-        CompressionAlgo::Lz4,
-    );
-    let lz4_frame = column_frame(&lz4_bytes, 300);
-    let (col, _) = read_column_block_from_slice(lz4_frame).expect("Lz4 列直读");
-    assert_eq!(col.get(0), Some(ColumnValue::Str("I8(-64)".into())));
-
-    // Zstd 列帧直读
-    let zstd_bytes = write_one_col(
-        (0..400i32).map(|i| ColumnValue::I8((i % 200 - 100) as i8)).collect(),
-        CompressionAlgo::Zstd,
-    );
-    let zstd_frame = column_frame(&zstd_bytes, 400);
-    let (col, _) = read_column_block_from_slice(zstd_frame).expect("Zstd 列直读");
-    assert_eq!(col.get(199), Some(ColumnValue::Str("I8(99)".into())));
-}
-
-/// ZSTD 尺寸失配守卫：raw_size 篡改 → "size mismatch"。
-#[test]
-fn read_zstd_size_mismatch_guard() {
-    let zstd_bytes = write_one_col(
-        (0..400i32).map(|i| ColumnValue::I8((i % 200 - 100) as i8)).collect(),
-        CompressionAlgo::Zstd,
-    );
-    let mut frame = column_frame(&zstd_bytes, 400).to_vec();
-    // 布局 [dc:4][enc:4][raw_size:4][comp:4][body]——raw_size 在偏移 8
-    frame[8] ^= 0x01;
-    let err = read_column_block_from_slice(&frame).map(|_| 0usize).unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    let msg = err.to_string();
-    assert!(msg.contains("mismatch") || msg.contains("Invalid") || msg.contains("decompress"),
-        "实际: {msg}");
-}
-
-/// LZ4 raw_size 超界守卫：raw_size > 256MB → Err "too large"。
-#[test]
-fn read_lz4_raw_size_guard() {
-    let mut frame = Vec::new();
-    frame.extend_from_slice(&1u32.to_le_bytes()); // data_count
-    frame.extend_from_slice(&4u32.to_le_bytes()); // enc_tag LZ4
-    frame.extend_from_slice(&(1u32 << 29).to_le_bytes()); // raw_size = 512MB
-    frame.extend_from_slice(&0u32.to_le_bytes()); // comp_size
-    let err = read_column_block_from_slice(&frame).map(|_| 0usize).unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    assert!(err.to_string().contains("too large"));
-}
+// BATCH1-🔴-6（测试面）：五个 enc 4/5 与 legacy cv 流路径测试随被测读臂删除
+// ——skip_compressed_column_arm / skip_legacy_column_arm /
+// read_compressed_columns_direct / read_zstd_size_mismatch_guard /
+// read_lz4_raw_size_guard。退役格式拒绝行为由 pax_io_column.rs 的
+// r29_retired_enc_tags_rejected 统一钉死，此处不重复。
 
 /// 跳列 v4 帧长非法守卫：frame_len=0 → Err "invalid"。
 #[test]
@@ -282,10 +201,15 @@ fn skip_v4_frame_len_invalid_guard() {
     assert!(err.to_string().contains("invalid"));
 }
 
-/// F32 无 v4 fixed/forbp 变体 → legacy CV_STRING Debug 字符串化往返（write_cv_to_vec
-/// "暂用" 兼容契约），顺带覆盖 legacy 解析臂（parse_uncompressed_column_from_pos）。
+/// F32 类型保真往返。
+/// r31-🔴-5 修复:原测试钉 legacy CV_STRING Debug 字符串化降级（F32 走
+/// write_cv_to_vec "暂用" 臂）——Phase A-2 后 F32 入 v4-fixed 帧（PHYS 17），
+/// 类型保真往返。legacy 解析臂（parse_uncompressed_column_from_pos）的
+/// 覆盖由 v2/v3 存量文件迁移期与 A-4 删除决策共同处置。
+/// r31-🔴-8 补记:函数名同步改名（legacy_f32_debug_stringify_roundtrip →
+/// f32_type_faithful_roundtrip）——原名的"debug_stringify"语义已死。
 #[test]
-fn legacy_f32_debug_stringify_roundtrip() {
+fn f32_type_faithful_roundtrip() {
     let values: Vec<ColumnValue> = vec![
         ColumnValue::F32(0.5),
         ColumnValue::F32(-1.5),
@@ -295,8 +219,12 @@ fn legacy_f32_debug_stringify_roundtrip() {
     ];
     let bytes = write_one_col(values, CompressionAlgo::None);
     let frame = column_frame(&bytes, 5);
-    let (col, _) = read_column_block_from_slice(frame).expect("legacy F32 列读回");
-    assert_eq!(col.get(0), Some(ColumnValue::Str("F32(0.5)".into())));
-    assert_eq!(col.get(1), Some(ColumnValue::Str("F32(-1.5)".into())));
+    let (col, _) = read_column_block_from_slice(frame).expect("F32 列读回");
+    // Phase A-2 契约：F32 类型保真（原 Debug 字符串化降级已消灭）
+    assert_eq!(col.get(0), Some(ColumnValue::F32(0.5)));
+    assert_eq!(col.get(1), Some(ColumnValue::F32(-1.5)));
+    assert_eq!(col.get(2), Some(ColumnValue::F32(2.25)));
+    assert_eq!(col.get(3), Some(ColumnValue::F32(3.0)));
+    assert_eq!(col.get(4), Some(ColumnValue::F32(-4.0)));
 }
 

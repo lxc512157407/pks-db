@@ -548,3 +548,217 @@ mod tests {
         assert!(m.is_empty());
     }
 }
+
+// ========================================================================
+// 第十四批 Wave-B：过滤条件解析矩阵（extract_key_range / parse_filter_op /
+// column_value_to_f64 直调）。
+// ========================================================================
+#[cfg(test)]
+mod r26_filter_parse_tests {
+    use super::*;
+
+    #[test]
+    fn r26_extract_key_range_arms() {
+        // 等值：双界同值
+        let (lo, hi) = extract_key_range(&HashMap::from([("id".to_string(), serde_json::json!(5))]));
+        assert_eq!((lo, hi), (Some(5), Some(5)));
+        // $gt/$lte：开区间收拢（+1/-1）
+        let (lo, hi) = extract_key_range(&HashMap::from([(
+            "id".to_string(),
+            serde_json::json!({"$gt": 3, "$lte": 9}),
+        )]));
+        assert_eq!((lo, hi), (Some(4), Some(9)));
+        // $gte/$lt（key 字段名别名）
+        let (lo, hi) = extract_key_range(&HashMap::from([(
+            "key".to_string(),
+            serde_json::json!({"$gte": 2, "$lt": 8}),
+        )]));
+        assert_eq!((lo, hi), (Some(2), Some(7)));
+        // 未知操作符跳过
+        let (lo, hi) = extract_key_range(&HashMap::from([(
+            "id".to_string(),
+            serde_json::json!({"$ne": 1}),
+        )]));
+        assert_eq!((lo, hi), (None, None));
+        // 非 key 字段跳过
+        let (lo, hi) = extract_key_range(&HashMap::from([(
+            "name".to_string(),
+            serde_json::json!(1),
+        )]));
+        assert_eq!((lo, hi), (None, None));
+        // 非数值值跳过
+        let (lo, hi) = extract_key_range(&HashMap::from([("id".to_string(), serde_json::json!("x"))]));
+        assert_eq!((lo, hi), (None, None));
+    }
+
+    #[test]
+    fn r26_column_value_to_f64_matrix() {
+        assert_eq!(column_value_to_f64(&ColumnValue::Null), 0.0);
+        assert_eq!(column_value_to_f64(&ColumnValue::Bool(true)), 1.0);
+        assert_eq!(column_value_to_f64(&ColumnValue::Bool(false)), 0.0);
+        assert_eq!(column_value_to_f64(&ColumnValue::I64(-7)), -7.0);
+        assert_eq!(column_value_to_f64(&ColumnValue::F64(2.5)), 2.5);
+        // Str → 31 进制滚动哈希："ab" = 97*31 + 98 = 3105
+        assert_eq!(column_value_to_f64(&ColumnValue::Str("ab".into())), 3105.0);
+    }
+
+    #[test]
+    fn r26_parse_filter_op_matrix() {
+        // FilterOp/FilterValue 属 pks_gpu（经 super::* 继承作用域）
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!(5)),
+            Some(FilterOp::Eq(FilterValue::Int(5)))
+        ));
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!(1.5)),
+            Some(FilterOp::Eq(FilterValue::Float(f))) if f == 1.5
+        ));
+        // 字符串 / 布尔（None）
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!("s")),
+            Some(FilterOp::Eq(FilterValue::Str(_)))
+        ));
+        assert!(parse_filter_op(&serde_json::json!(true)).is_none());
+        // 对象操作符七臂
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!({"$gt": 3})),
+            Some(FilterOp::Gt(FilterValue::Int(3)))
+        ));
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!({"$gte": 2})),
+            Some(FilterOp::Ge(FilterValue::Int(2)))
+        ));
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!({"$lt": 1.5})),
+            Some(FilterOp::Lt(FilterValue::Float(f))) if f == 1.5
+        ));
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!({"$lte": 9})),
+            Some(FilterOp::Le(FilterValue::Int(9)))
+        ));
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!({"$ne": 7})),
+            Some(FilterOp::Ne(FilterValue::Int(7)))
+        ));
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!({"$in": [1, 2, 3]})),
+            Some(FilterOp::In(_))
+        ));
+        // $in 空数组 → None；混合类型可用；未知操作符 → None；$gt 布尔 → None
+        assert!(parse_filter_op(&serde_json::json!({"$in": []})).is_none());
+        assert!(matches!(
+            parse_filter_op(&serde_json::json!({"$in": [1, "a"]})),
+            Some(FilterOp::In(_))
+        ));
+        assert!(parse_filter_op(&serde_json::json!({"$bogus": 1})).is_none());
+        assert!(parse_filter_op(&serde_json::json!({"$gt": true})).is_none());
+    }
+}
+
+// ========================================================================
+// 第十四批 Wave-B 五波：SSE2 内核直调（kernel 是模块私有 unsafe fn，
+// 测试可绕过 is_x86_feature_detected 分发器直调——SSE2 是 x86-64 基线
+// 指令集，直调零风险。业界通行：kernel 直调×标量/向量参照一致性，
+// 分发器只测选路。本机 AVX2 恒走快道不构成不可测理由）。
+// ========================================================================
+#[cfg(test)]
+#[cfg(target_arch = "x86_64")]
+mod r30_sse2_kernel_direct_tests {
+    use super::*;
+
+    /// 1..=9 与奇偶混合数据：SSE2 内核 vs AVX2 内核逐算子一致（等价测试 oracle）。
+    #[test]
+    fn r30_sse2_kernel_matches_avx2_all_ops() {
+        let data: Vec<i64> = vec![-9, -3, 0, 1, 2, 2, 7, 8, 15, 42, -1, 3];
+        let target = 2i64;
+        for cmp in [
+            SimdCmp::Eq,
+            SimdCmp::Ne,
+            SimdCmp::Gt,
+            SimdCmp::Gte,
+            SimdCmp::Lt,
+            SimdCmp::Lte,
+        ] {
+            let mut sse2_hits = Vec::new();
+            let mut avx2_hits = Vec::new();
+            unsafe {
+                simd_filter_i64_sse2(&data, target, cmp, &mut sse2_hits);
+                simd_filter_i64_avx2(&data, target, cmp, &mut avx2_hits);
+            }
+            assert_eq!(sse2_hits, avx2_hits, "SSE2/AVX2 内核不一致");
+            // 标量参照（第三重 oracle）
+            let scalar: Vec<usize> = data
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| simd_cmp_i64(**v, target, cmp))
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(sse2_hits, scalar, "SSE2 内核与标量参照不一致");
+        }
+    }
+
+    /// 边界尺寸：奇数长（SSE2 尾部标量处理 1 个）/空/恰好偶数。
+    #[test]
+    fn r30_sse2_kernel_tail_and_edges() {
+        let cases: Vec<Vec<i64>> = vec![
+            vec![],                 // 空
+            vec![5],                // 单元素（纯尾部）
+            vec![5, 5],             // 恰好 1 批
+            vec![5, 5, 5],          // 1 批 + 1 尾
+            (0..7).map(|i| i - 3).collect(), // 奇数长混合
+        ];
+        for data in cases {
+            let target = 2i64;
+            for cmp in [SimdCmp::Eq, SimdCmp::Gt, SimdCmp::Lte] {
+                let mut sse2_hits = Vec::new();
+                let mut avx2_hits = Vec::new();
+                unsafe {
+                    simd_filter_i64_sse2(&data, target, cmp, &mut sse2_hits);
+                    simd_filter_i64_avx2(&data, target, cmp, &mut avx2_hits);
+                }
+                assert_eq!(sse2_hits, avx2_hits, "边界尺寸不一致");
+            }
+        }
+    }
+
+    /// 极值：i64::MIN/MAX 与目标相等/比较不越界。
+    #[test]
+    fn r30_sse2_kernel_extremes() {
+        let data: Vec<i64> = vec![i64::MIN, i64::MAX, 0, -1, 1];
+        let mut sse2_hits = Vec::new();
+        let mut avx2_hits = Vec::new();
+        unsafe {
+            simd_filter_i64_sse2(&data, i64::MIN, SimdCmp::Eq, &mut sse2_hits);
+            simd_filter_i64_avx2(&data, i64::MIN, SimdCmp::Eq, &mut avx2_hits);
+        }
+        assert_eq!(sse2_hits, vec![0usize]);
+        assert_eq!(sse2_hits, avx2_hits);
+        let mut sse2_hits = Vec::new();
+        let mut avx2_hits = Vec::new();
+        unsafe {
+            simd_filter_i64_sse2(&data, i64::MAX, SimdCmp::Gt, &mut sse2_hits);
+            simd_filter_i64_avx2(&data, i64::MAX, SimdCmp::Gt, &mut avx2_hits);
+        }
+        assert!(sse2_hits.is_empty(), "无值可大于 MAX");
+        assert_eq!(sse2_hits, avx2_hits);
+    }
+
+    /// simd_cmp_mask_sse2 掩码位提取（低 2 位 lane mask）。
+    #[test]
+    fn r30_sse2_mask_bits() {
+        use std::arch::x86_64::*;
+        unsafe {
+            let a = _mm_set_epi64x(5, 3);
+            let b = _mm_set1_epi64x(3);
+            // lane0=3 == 3 → bit0；lane1=5 > 3 → bit1
+            let eq = simd_cmp_mask_sse2(a, b, SimdCmp::Eq);
+            assert_eq!(eq, 0b01, "Eq 只 lane0");
+            let gt = simd_cmp_mask_sse2(a, b, SimdCmp::Gt);
+            assert_eq!(gt, 0b10, "Gt 只 lane1");
+            let gte = simd_cmp_mask_sse2(a, b, SimdCmp::Gte);
+            assert_eq!(gte, 0b11, "Gte 双 lane");
+            let ne = simd_cmp_mask_sse2(a, b, SimdCmp::Ne);
+            assert_eq!(ne, 0b10, "Ne 只 lane1");
+        }
+    }
+}

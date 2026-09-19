@@ -4,6 +4,12 @@
 //! → write_pax_block_with 以目标算法重编码 → 重建 .pax.idx（v1 旁车）。
 //! 行数据零接触（keys/columns 原样搬运，仅列压缩层重编码）。
 //!
+//! BATCH1-🔴-6 后语义边界：源文件必须是 v3/v4（列帧 enc 6-9）——v2 源的
+//! enc 4/5 COMP 列帧已随退役格式在读侧响亮报错；v2 备份
+//! （benches/tpch_data.bak/50_lz4）的灾难恢复走 git revert 旧代码后运行
+//! 本工具（plan46 §8.4：磁盘格式与代码版本一起回退）。
+//! batch-1 计划：本工具骨架改造为 pax_v4_v5_transcode（v4→v5 迁移）。
+//!
 //! 用法：cargo run --release --features manual-bench --example pax_transcode -- <src.pax> <dst.pax> <lz4|zstd>
 //! 例：  pax_transcode benches/tpch_data/50/lineitem.pax benches/tpch_data/50_lz4/lineitem.pax lz4
 
