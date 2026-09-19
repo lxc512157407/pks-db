@@ -1577,6 +1577,6 @@ mod select_insert_cov_tests;
 mod select_hooks_cov_tests;
 
 // plan51 P0：Arrow 列式直通测试（裸全表 select + arrow 出口）
-#[cfg(all(test, feature = "arrow"))]
+#[cfg(all(test, feature = "payload_formats"))]
 #[path = "select_arrow_passthrough_tests.rs"]
 mod select_arrow_passthrough_tests;

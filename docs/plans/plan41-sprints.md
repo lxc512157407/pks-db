@@ -2418,6 +2418,13 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 **回归总账（R22 Wave-B 二波）**：storage lib 1226 全绿（+5 本波，含缺陷修复回归锁）；**Wave-B 残余（下轮续）**：mod.rs 209/pax_io_column 196/helpers 149/write 128/scan 121/impl 146（同事新增待落定）/pax_table 68。
 
+#### §11.97（2026-09-19 晚档，第十四批 Wave-B 三波/R22 续三）：+5 内嵌测，行覆盖 88.04%→**88.25%**（32,691/37,043；2287 测插桩零失败；pax_io_column 86.1%→**91.1%**，未覆盖 156→139）
+
+- **v4-var / v4-dict 帧守卫矩阵（pax_io_column +5 测）**：手工构造两帧全布局（[frame_len][phys][width=0][validity region][offsets/码本/码流 region][zm]）——①var 往返（**offsets 差分 u32 数组还原**：["a","bb",""] 绝对 [0,1,3,3]→差分 [0,1,2,0]）+ skip O(1)；②var 守卫四连（frame_len=0/offsets 尺寸失配/from_raw 不变量尾偏移≠字节数/未知 phys——**变长只认 STR/BYTES，且空 bytes 会先撞 from_raw 不变量，须合法内容只错 phys 位**）；③dict 往返（validity bit=1 null 行码位占位跳查表）+ skip；④dict 守卫八连（码本<4B/distinct=0 与>256/条目头截断/条目>16MB/条目截断/码流尺寸失配/码越界/dict 只认 STR 未知 phys）；⑤region is_comp=2 非法值拒。**坑：offsets region 是 (n+1)×u32——手拼差分必须 LE 展开，字节串直传必撞尺寸失配**。
+- **终测**：88.25%（32,691/37,043；2287 测零失败）。**Wave-B 残余**：mod.rs 209/helpers 149/impl 146（同事新增待落定）/pax_io_column 139（剩余为 legacy enc 1-5 老帧臂+死代码）/write 128/scan 121/pax_table 68。
+
+**回归总账（R22 Wave-B 三波）**：storage lib 1231 全绿（+5 本波）+ bitcask 1056 同测程零破坏；纯测试零产品改动。
+
 ### §11.79 批 22：config/sql-compat/fulltext 三小域 + 假象核验收官（2026-09-18 清晨档）
 
 > **假象核验两笔**：①learned-index 全域 7 零测件均为外部配套假象（mod.rs 集中 `mod xxx_tests;` 目录形态，矩阵扫描漏检）——整域剔除；②plugin-core 四件（ext/storage_engine/observability/optimizer）为 12~31 行纯 trait 声明件——按太碎件原则剔除。fulltext types/index_ops 真空面窄（search.rs 已带 ParamsGuard 测 runtime/删除面）。
@@ -2820,3 +2827,14 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **occ 假红诊断放宽**：transaction_tests occ_read_set_conflict_detected 的两处中间诊断 assert（snapshot 条目 is_some）在全量并行负载下假红（r10/r11 两轮同签名），放宽为不 assert 观察——**OCC 契约断言（commit 冲突 Err）保留为门**，快照 None 条目根因挂账 R16 补8 专项轮次。
 
 - **§11.95 续（engine_config.rs 首测）**：`open_with_config_wires_hook_registry_f1`（distributed 门，1/1 绿）——锁定 F1 修复"两条生产装配路径共用同一钩子链"的另一半（open_with_config 此前传 None×2 闸门静默失效，engine_config_tests.rs 的路径快照测试未覆盖此语义）。engine_config.rs 其余主路径（export/update 往返、非法不突变、revert）已由 engine_config_tests.rs + proptest 驱动，真实剩余缺口待全量 llvm-cov 数据出后定。
+
+### §11.79 补记十一：occ 快照 None 假红根因结案（R16 补8 清偿，2026-09-19 午后档）
+
+- **根因链实锤**（occ_repro_probe_tests 两个钉死测试 + 原测试内探针三轮）：
+  1. **夹具陷阱**：executor 测试只注册 executor 侧 entity_graph，未注入 storage（bitcask）侧——生产由 PksDb 双侧同步，测试夹具漏 storage 侧；
+  2. K9 批量直灌（executor 侧 v3_layout_compatible 判定通过 → insert_many_binary 写 V3 typeless 布局）；
+  3. **读不回**：get/scan 反序列化需 storage 侧 schema（fast_scan_values_v3）→ 无 schema → get=None / scan 静默丢行；**count 走 engine key 计数不受影响**——`count=1 + get=None` 是决定性指纹（原 occ 测试单跑探针实测 get=false count=1）；
+  4. occ 假红机制：显式事务点查用 storage.get 建 OCC 快照 → None 条目 → 诊断断言假红；**OCC 契约本身不受影响**（first-committer-wins 在 commit 校验，与快照建点无关）。
+- **r9 绿/r10-r11 红的时序差异**：同进程其他测试的调度扰动改变假红概率，根因（读不回）单跑同样在（探针实证）。
+- **收尾**：transaction_tests 探针移除；occ_repro_probe_tests 固化为双测试（陷阱指纹钉死 + 正确夹具参照——dual_side_schema 用 inject_entity_graph 注入 storage 侧）；此前 b7377536 提交 message 所述"owner_stamp 注入致静默失败"**有误**（该修复不存在，实为测试挂载+feature 门控），本轮 diff 以实际内容为准。
+- **副产品**：select_arrow_passthrough_tests（同事 plan51 WIP）feature 门控修正 arrow→payload_formats（Cargo.toml 实际 feature 名），payload_formats 门下 lib+tests 编译绿。
