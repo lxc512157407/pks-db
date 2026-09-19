@@ -730,3 +730,318 @@ fn test_unicode_table_names_operations() {
         let _ = tables;
     }
 }
+
+// ===================== ALTER TABLE 边界（Plan52，§11.96 零覆盖主攻）=====================
+// alter.rs 206 行 0% 覆盖：三操作（RenameTable/RenameColumn/AddColumn）×
+// DDL 八连模板。此组按 round34 惯例：断言错误类型/状态而非具体消息，不 panic。
+
+use crate::alter::AlterOp;
+
+/// 建表辅助：单列 id I64 PK（round34 既有构造模板）。
+fn mk_entity(name: &str) -> crate::entity::EntityDef {
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+    EntityDef {
+        table_name: name.to_string(),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+            max_length: None,
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn test_alter_rename_table_success() {
+    let db = PksDb::open_memory().unwrap();
+    db.create_table(mk_entity("t_old")).unwrap();
+
+    db.alter_table(AlterOp::RenameTable {
+        old: "t_old".into(),
+        new: "t_new".into(),
+    })
+    .expect("合法改名应成功");
+
+    // 旧名消失、新名出现（user_tables 过滤 __ 前缀系统表）
+    let tables = user_tables(&db);
+    assert!(!tables.contains(&"t_old".to_string()), "旧表名应消失");
+    assert!(tables.contains(&"t_new".to_string()), "新表名应存在");
+}
+
+#[test]
+fn test_alter_rename_table_nonexistent_source() {
+    let db = PksDb::open_memory().unwrap();
+    let r = db.alter_table(AlterOp::RenameTable {
+        old: "no_such".into(),
+        new: "t_x".into(),
+    });
+    assert!(r.is_err(), "源表不存在应报错");
+}
+
+#[test]
+fn test_alter_rename_table_target_exists() {
+    let db = PksDb::open_memory().unwrap();
+    db.create_table(mk_entity("t_a")).unwrap();
+    db.create_table(mk_entity("t_b")).unwrap();
+
+    let r = db.alter_table(AlterOp::RenameTable {
+        old: "t_a".into(),
+        new: "t_b".into(),
+    });
+    assert!(r.is_err(), "目标名已占用应报错");
+}
+
+#[test]
+fn test_alter_rename_table_invalid_target_name() {
+    let db = PksDb::open_memory().unwrap();
+    db.create_table(mk_entity("t_src")).unwrap();
+
+    // 非法新名（路径遍历）应被 validate_table_name_system 拒绝
+    let r = db.alter_table(AlterOp::RenameTable {
+        old: "t_src".into(),
+        new: "../evil".into(),
+    });
+    assert!(r.is_err(), "路径遍历新名应被拒绝");
+}
+
+#[test]
+fn test_alter_rename_column_success() {
+    let db = PksDb::open_memory().unwrap();
+    let mut e = mk_entity("t_col");
+    use crate::entity::{FieldDef, FieldType};
+    e.fields.push(FieldDef {
+        name: "memo".to_string(),
+        field_type: FieldType::String,
+        primary_key: false,
+        nullable: true,
+        sensitive: false,
+        hidden: false,
+        default: None,
+        indexed: false,
+        zone_map: false,
+        embed: false,
+        max_length: None,
+    });
+    db.create_table(e).unwrap();
+
+    db.alter_table(AlterOp::RenameColumn {
+        table: "t_col".into(),
+        old: "memo".into(),
+        new: "remark".into(),
+    })
+    .expect("合法列改名应成功");
+
+    let entity = db.get_entity("t_col").expect("表应存在");
+    let names: Vec<&str> = entity.fields.iter().map(|f| f.name.as_str()).collect();
+    assert!(names.contains(&"remark"), "新列名应存在: {names:?}");
+    assert!(!names.contains(&"memo"), "旧列名应消失: {names:?}");
+}
+
+#[test]
+fn test_alter_rename_column_system_column_forbidden() {
+    let db = PksDb::open_memory().unwrap();
+    db.create_table(mk_entity("t_sys")).unwrap();
+
+    let r = db.alter_table(AlterOp::RenameColumn {
+        table: "t_sys".into(),
+        old: "_pks_uid".into(),
+        new: "uid2".into(),
+    });
+    assert!(r.is_err(), "系统列改名应被拒绝");
+}
+
+#[test]
+fn test_alter_rename_column_nonexistent() {
+    let db = PksDb::open_memory().unwrap();
+    db.create_table(mk_entity("t_nc")).unwrap();
+
+    let r = db.alter_table(AlterOp::RenameColumn {
+        table: "t_nc".into(),
+        old: "no_col".into(),
+        new: "x".into(),
+    });
+    assert!(r.is_err(), "列不存在应报错");
+}
+
+#[test]
+fn test_alter_rename_column_target_conflict() {
+    let db = PksDb::open_memory().unwrap();
+    let mut e = mk_entity("t_dup");
+    use crate::entity::{FieldDef, FieldType};
+    e.fields.push(FieldDef {
+        name: "a".to_string(),
+        field_type: FieldType::String,
+        primary_key: false,
+        nullable: true,
+        sensitive: false,
+        hidden: false,
+        default: None,
+        indexed: false,
+        zone_map: false,
+        embed: false,
+        max_length: None,
+    });
+    e.fields.push(FieldDef {
+        name: "b".to_string(),
+        field_type: FieldType::String,
+        primary_key: false,
+        nullable: true,
+        sensitive: false,
+        hidden: false,
+        default: None,
+        indexed: false,
+        zone_map: false,
+        embed: false,
+        max_length: None,
+    });
+    db.create_table(e).unwrap();
+
+    let r = db.alter_table(AlterOp::RenameColumn {
+        table: "t_dup".into(),
+        old: "a".into(),
+        new: "b".into(),
+    });
+    assert!(r.is_err(), "新列名与既有列冲突应报错");
+}
+
+#[test]
+fn test_alter_add_column_success() {
+    let db = PksDb::open_memory().unwrap();
+    db.create_table(mk_entity("t_add")).unwrap();
+
+    use crate::entity::{FieldDef, FieldType};
+    db.alter_table(AlterOp::AddColumn {
+        table: "t_add".into(),
+        field: FieldDef {
+            name: "score".to_string(),
+            field_type: FieldType::F64,
+            primary_key: false,
+            nullable: true,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+            max_length: None,
+        },
+    })
+    .expect("合法加列应成功");
+
+    let entity = db.get_entity("t_add").expect("表应存在");
+    assert!(
+        entity.fields.iter().any(|f| f.name == "score"),
+        "新列应存在"
+    );
+}
+
+#[test]
+fn test_alter_add_column_duplicate_name() {
+    let db = PksDb::open_memory().unwrap();
+    db.create_table(mk_entity("t_dupcol")).unwrap();
+
+    use crate::entity::{FieldDef, FieldType};
+    let r = db.alter_table(AlterOp::AddColumn {
+        table: "t_dupcol".into(),
+        field: FieldDef {
+            name: "id".to_string(), // 与 PK 同名
+            field_type: FieldType::I64,
+            primary_key: false,
+            nullable: true,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+            max_length: None,
+        },
+    });
+    assert!(r.is_err(), "重复列名应报错");
+}
+
+#[test]
+fn test_alter_add_column_system_name_forbidden() {
+    let db = PksDb::open_memory().unwrap();
+    db.create_table(mk_entity("t_sysadd")).unwrap();
+
+    use crate::entity::{FieldDef, FieldType};
+    let r = db.alter_table(AlterOp::AddColumn {
+        table: "t_sysadd".into(),
+        field: FieldDef {
+            name: "_pks_owner".to_string(),
+            field_type: FieldType::String,
+            primary_key: false,
+            nullable: true,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+            max_length: None,
+        },
+    });
+    assert!(r.is_err(), "系统列名保留应被拒绝");
+}
+
+#[test]
+fn test_alter_add_column_not_null_forced_nullable() {
+    let db = PksDb::open_memory().unwrap();
+    db.create_table(mk_entity("t_nn")).unwrap();
+
+    // NOT NULL 无 DEFAULT → 强制 nullable（V3 兼容降级，不报错）
+    use crate::entity::{FieldDef, FieldType};
+    db.alter_table(AlterOp::AddColumn {
+        table: "t_nn".into(),
+        field: FieldDef {
+            name: "tag".to_string(),
+            field_type: FieldType::String,
+            primary_key: false,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+            max_length: None,
+        },
+    })
+    .expect("NOT NULL 无 DEFAULT 应降级成功而非报错");
+
+    let entity = db.get_entity("t_nn").unwrap();
+    let f = entity.fields.iter().find(|f| f.name == "tag").unwrap();
+    assert!(f.nullable, "应被强制 nullable: {:?}", f);
+}
+
+#[test]
+fn test_alter_add_column_nonexistent_table() {
+    let db = PksDb::open_memory().unwrap();
+    use crate::entity::{FieldDef, FieldType};
+    let r = db.alter_table(AlterOp::AddColumn {
+        table: "no_table".into(),
+        field: FieldDef {
+            name: "x".to_string(),
+            field_type: FieldType::String,
+            primary_key: false,
+            nullable: true,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+            max_length: None,
+        },
+    });
+    assert!(r.is_err(), "表不存在应报错");
+}
