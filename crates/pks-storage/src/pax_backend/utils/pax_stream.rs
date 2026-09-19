@@ -66,6 +66,10 @@ pub struct PaxStreamTableWriter {
     num_columns: usize,
     /// 统计节临时文件路径组（finish 时清理）
     stats_tmp_paths: Vec<std::path::PathBuf>,
+    /// idx v3 bloom 条目流（按块序 [bitmap_len u32][bitmap]；索引列=主键）
+    bloom_tmp: Option<BufWriter<File>>,
+    /// bloom 临时文件路径
+    bloom_tmp_path: std::path::PathBuf,
 }
 
 impl PaxStreamTableWriter {
@@ -81,11 +85,6 @@ impl PaxStreamTableWriter {
     ) -> io::Result<Self> {
         let expected_blocks = total_rows.div_ceil(BLOCK_SIZE as u64) as u32;
         let num_columns = entity.fields.len() as u32;
-
-        // idx v2 统计节：块数阈值决定落全量档还是精简档
-        // plan44 W1：大 SF 只留 null/distinct，idx 体量可控（SF=300 45MB vs 162MB）
-        const STATS_FULL_THRESHOLD: u32 = 100_000; // 100K 块以下落全量，以上落精简
-        let stats_mode = if expected_blocks <= STATS_FULL_THRESHOLD { 1u8 } else { 2u8 };
 
         let mut w = BufWriter::new(File::create(path)?);
         // batch-1：流式物化切 v5（写入恒 version=5，§4.6）；头 40B 含 seq
@@ -149,12 +148,16 @@ impl PaxStreamTableWriter {
         // idx v3 列统计节临时文件组：每列一个（列优先布局，流式按块写分流）
         let mut stats_tmp = Vec::new();
         let mut stats_tmp_paths = Vec::new();
+        let mut bloom_tmp: Option<BufWriter<File>> = None;
         if write_idx {
             for ci in 0..num_columns {
                 let sp = path.with_extension(format!("pax.idx.stat{ci}.tmp"));
                 stats_tmp.push(BufWriter::new(File::create(&sp)?));
                 stats_tmp_paths.push(sp);
             }
+            bloom_tmp = Some(BufWriter::new(File::create(
+                path.with_extension("pax.idx.bloom.tmp"),
+            )?));
         }
 
         let names_bytes: usize = entity.fields.iter().map(|f| 4 + f.name.len()).sum();
@@ -172,6 +175,8 @@ impl PaxStreamTableWriter {
             stats_tmp,
             num_columns: num_columns as usize,
             stats_tmp_paths,
+            bloom_tmp,
+            bloom_tmp_path: path.with_extension("pax.idx.bloom.tmp"),
         })
     }
 
@@ -233,6 +238,20 @@ impl PaxStreamTableWriter {
         self.w.flush()?; // 块边界 flush：stream_position 反映真实文件偏移（idx 记账依赖）
         let end = self.w.stream_position()?;
 
+        // idx v3 bloom 条目：索引列（主键 col0）非 null 值 → 位图
+        //（附录 D.2 输入口径：I64 定宽 LE 原样；10bit/key、k=7、seed=0）
+        if let Some(bt) = self.bloom_tmp.as_mut() {
+            let key_items: Vec<Vec<u8>> = block
+                .keys
+                .iter()
+                .map(|k| k.to_le_bytes().to_vec())
+                .collect();
+            let refs: Vec<&[u8]> = key_items.iter().map(|v| v.as_slice()).collect();
+            let bitmap = pks_format::bloom::build_bloom_bitmap(&refs, 10, 0);
+            bt.write_all(&(bitmap.len() as u32).to_le_bytes())?;
+            bt.write_all(&bitmap)?;
+        }
+
         // idx v3 基表条目：[offset u64][block_len u32（bit31=overlaps，流式新块恒 0）]
         // [key_min i64][key_max i64]——v2 的 row_count 换 block_len（spec §4.4：
         // idx 内无 row_count，跳块靠 block_len；row_count 读侧从块帧头 O(1) 取）
@@ -280,10 +299,31 @@ impl PaxStreamTableWriter {
             // 缺省索引列 = 主键列（spec §4.4 v1.6）；物化路径恒主键第 0 列
             idx.write_all(&1u32.to_le_bytes())?;
             idx.write_all(&0u32.to_le_bytes())?;
-            // bloom 条目：num_blocks × num_indexed 恒 absent（is_present=0；
-            // bloom 位图实生成待 bloom 构建器交付，布局/读侧语义已就绪）
-            for _ in 0..self.blocks_written {
-                idx.write_all(&[0u8])?;
+            // bloom 条目：num_blocks × num_indexed——索引列（主键）位图实生成
+            //（SipHash-1-3 双哈希 KM，10bit/key，附录 D.2 口径）
+            if let Some(mut bt) = self.bloom_tmp.take() {
+                bt.flush()?;
+                bt.get_ref().sync_data()?;
+                drop(bt);
+                let bloom_bytes = std::fs::read(&self.bloom_tmp_path).unwrap_or_default();
+                let mut rp = 0usize; // 顺序读游标（块序）
+                for _ in 0..self.blocks_written {
+                    if bloom_bytes.len() >= rp + 4 {
+                        let blen = u32::from_le_bytes(
+                            bloom_bytes[rp..rp + 4].try_into().unwrap(),
+                        ) as usize;
+                        idx.write_all(&[1u8])?;
+                        idx.write_all(&(blen as u32).to_le_bytes())?;
+                        idx.write_all(&bloom_bytes[rp + 4..rp + 4 + blen])?;
+                        rp += 4 + blen;
+                    } else {
+                        idx.write_all(&[0u8])?; // 无位图兜底（降级 absent）
+                    }
+                }
+            } else {
+                for _ in 0..self.blocks_written {
+                    idx.write_all(&[0u8])?;
+                }
             }
             // 列统计节：[stat_cols u32][每列 num_blocks × [null u32][distinct u32]]
             idx.write_all(&(self.num_columns as u32).to_le_bytes())?;

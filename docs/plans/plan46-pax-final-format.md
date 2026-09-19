@@ -994,7 +994,12 @@ plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语�
 
 ### D.2 bloom 哈希输入口径（跨实现同位图承诺的输入侧）
 
-§4.4 bloom 参数节已定 hash_seed/algo（SipHash-1-3 双哈希）；本节钉死**进哈希的字节**：
+§4.4 bloom 参数节已定 hash_seed/algo（SipHash-1-3 双哈希）；本节钉死**进哈希的字节**。**v1.13 钉死哈希计算细节（batch-1 实现口径，spec 原文未定义处）**：
+- **seed→key 映射**：h1 = SipHash-1-3(k0=seed, k1=0)、h2 = SipHash-1-3(k0=!seed, k1=0xFFFF_FFFF_FFFF_FFFF)
+- **双哈希组合**：Kirsch-Mitzenmacher 双模拟，位索引 i_k = (h1 + k·h2) mod total_bits（k ∈ 0..7）
+- **hash 函数个数 k = 7**（ln2 × bits_per_key=10 ≈ 6.93 取整；原文未写死）
+- **位序**：位图 LSB-first（全格式口径）；total_bits = bitmap_len × 8
+- 对拍锚：SipHash-1-3 实现与 Rust std DefaultHasher（同算法 key=0）交叉验证（8 组向量含空串/整块/全字节域）
 
 | PHYS | 哈希输入字节 | 说明 |
 |---|---|---|

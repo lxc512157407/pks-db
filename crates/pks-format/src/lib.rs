@@ -6,10 +6,12 @@
 //! 生产解析器骨架的最小版本（保留并扩展，非一次性工具）。
 //! 零外部依赖：CRC32 等自实现，不引第三方 crate（fuzzing 载体 + 开源前置）。
 
+pub mod bloom;
 pub mod constants;
 pub mod error;
 pub mod idx;
 pub mod pax;
+pub mod siphash;
 
 pub use error::{PaxError, PaxResult};
 
