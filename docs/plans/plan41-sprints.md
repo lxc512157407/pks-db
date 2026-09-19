@@ -2864,3 +2864,9 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 - **pitr_wal_replay_full_flow 终版**（#[ignore] 按需跑）：BulkInsert 8192 行 → drop executor（析构 flush）→ WAL 帧读 id=1 实际 LSN 作 AS OF 锚点 → 同目录重开（崩溃恢复场景）→ AS OF 断言只见 id=1。当前态 0 行 = 重开夹具预期口径（bulk 写的是原实例列存，未持久化到重开实例）。
 - **wal_executor 夹具修复**：双侧 schema 同步（inject_entity_graph 注入 storage 侧——occ 专项同款陷阱）。
 - **并行会话误清 dispatch_cov_tests.rs 事故处置**：工作区文件被清空（0 字节，75 分钟无恢复，stash r58-wip 与 7 cargo 进程显示其长任务在途）——从 HEAD 恢复内容并叠加改进；p0_passthrough_bench_tests 双重挂载（select.rs 无门控版）补 payload_formats 门控对齐邻位模式。dispatch_cov 全文件 6 测 + 1 ignored 绿。
+
+### §11.79 补记十三：夜巡三任务首跑验证 + fuzz 手动复跑三件套陷阱复现实证（2026-09-19 午后档）
+
+- **failpoints_executor_txn_state 门**：8/8 绿（--test-threads=2 口径与 tasks.json 定义一致）。
+- **compound_eval_fuzz 首跑绿：2,766,566 runs / 181s 零崩溃**（-max_total_time=180 口径）。
+- **三件套陷阱复现实证**：手动复跑 fuzz 不带真实 env（CARGO_PROFILE_RELEASE_LTO=false / STRIP=none / CODEGEN_UNITS=16）→ 根 profile lto=true 渗入 → nightly LLVM COMDAT 断言（ Associative COMDAT symbol ... write_str is not a key），崩点在 bin 最终链接（deps 539/540 全过）；换干净 CARGO_TARGET_DIR 无效（排除缓存假设）；pgwire_frame_fuzz 鉴别诊断同炸（与 target 无关的环境性）。带三件套重跑即绿。台账既有警告（"手动复跑务必带真实 env，勿只依赖 [env] 表"）再次实证——建议后续把三件套前置写进 fuzz/Cargo.toml 注释或 README 首行。
