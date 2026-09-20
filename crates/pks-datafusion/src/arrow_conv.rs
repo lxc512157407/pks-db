@@ -30,6 +30,11 @@ pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
         FieldType::Bool => DataType::Boolean,
         FieldType::Bytes => DataType::Binary,
         FieldType::Json => DataType::Utf8, // JSON 序列化为字符串存储
+        // batch-3：向量 → Arrow FixedSizeList<Float32>（DataFusion 向量检索标准形态）
+        FieldType::Vector { dim } => DataType::FixedSizeList(
+            Arc::new(datafusion::arrow::datatypes::Field::new("item", DataType::Float32, true)),
+            *dim as i32,
+        ),
 
         // 🎯 新增类型的 Arrow 映射
         FieldType::Date => DataType::Date32, // Date 类型映射到 Arrow Date32
@@ -1472,6 +1477,55 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
                 .map(|opt| opt.map(|c| c.to_string()))
                 .collect();
             Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Vector { dim } => {
+            // batch-3：向量 → FixedSizeList<Float32>。值承载双形态兼容：
+            // CompactValue::Vector（batch-3 起）或 JSON 数组字符串（存量行）；
+            // 维度不符/解析失败按 null 行处理（null 占位保持 FixedSizeList 定长）
+            let rows: Vec<Option<Vec<f32>>> = values
+                .iter()
+                .map(|opt| {
+                    opt.and_then(|c| {
+                        if let Some(f) = c.as_vector() {
+                            return Some(f);
+                        }
+                        serde_json::from_str::<Vec<f32>>(&c.to_string()).ok()
+                    })
+                })
+                .collect();
+            let dim_i = *dim as i32;
+            let mut flat: Vec<f32> = Vec::with_capacity(rows.len() * dim_i as usize);
+            let mut validity: Vec<bool> = Vec::with_capacity(rows.len());
+            for row in &rows {
+                match row {
+                    Some(vals) if vals.len() == dim_i as usize => {
+                        flat.extend_from_slice(vals);
+                        validity.push(true);
+                    }
+                    _ => {
+                        flat.extend(std::iter::repeat(0.0f32).take(dim_i as usize));
+                        validity.push(false);
+                    }
+                }
+            }
+            let values_arr = datafusion::arrow::array::Float32Array::from(flat);
+            let validity_buf =
+                datafusion::arrow::buffer::NullBuffer::from_iter(validity.into_iter());
+            Arc::new(
+                datafusion::arrow::array::FixedSizeListArray::new(
+                    {
+                        let f = datafusion::arrow::datatypes::Field::new(
+                            "item",
+                            datafusion::arrow::datatypes::DataType::Float32,
+                            true,
+                        );
+                        Arc::new(f)
+                    },
+                    dim_i,
+                    Arc::new(values_arr),
+                    Some(validity_buf),
+                ),
+            )
         }
         FieldType::Uuid => {
             // UUID 类型作为 16字节固定二进制存储

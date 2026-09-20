@@ -35,6 +35,7 @@ fn field_type_name(ft: &crate::entity::FieldType) -> String {
         Struct { .. } => "struct".into(),
         Uuid => "uuid".into(),
         Serial => "serial".into(),
+        Vector { dim } => format!("vector({dim})"),
     }
 }
 

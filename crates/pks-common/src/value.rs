@@ -115,6 +115,9 @@ pub enum CompactValue {
     /// 供过滤/聚合/排序按数值语义消费；buffer 落盘与 gRPC 序列化统一编码为
     /// canonical 字符串（"250.00"），线格式与 Str 完全一致。
     Decimal128(i128, u8),
+    /// 定维 f32 向量（batch-3，AI 原生形态）——Box<[f32]> 紧凑承载，
+    /// dim 由列 schema（FieldType::Vector）权威表达，值内不冗余
+    Vector(Box<[f32]>),
 }
 
 impl CompactValue {
@@ -132,6 +135,7 @@ impl CompactValue {
             CompactValue::Json(v) => 5 + v.to_string().len(), // 上界估计
             // 线格式 = canonical 字符串；上界：符号 1 + 整数位 ≤39 + 小数点 1 + scale 位
             CompactValue::Decimal128(_, scale) => 5 + 1 + 40 + *scale as usize,
+            CompactValue::Vector(v) => 5 + 4 + v.len() * 4,
         }
     }
 }
@@ -150,6 +154,7 @@ impl std::fmt::Debug for CompactValue {
             CompactValue::Decimal128(v, s) => {
                 f.debug_tuple("Decimal128").field(v).field(s).finish()
             }
+            CompactValue::Vector(v) => f.debug_tuple("Vector").field(v).finish(),
         }
     }
 }
@@ -170,6 +175,11 @@ impl std::fmt::Display for CompactValue {
                 "{}",
                 crate::decimal::format_decimal_i128(*v, *scale)
             ),
+            // 向量 → JSON 数组文本（存量 JSON 承载/arrow_conv 字符串回退同口径）
+            CompactValue::Vector(v) => {
+                let items: Vec<String> = v.iter().map(|f| format!("{f}")).collect();
+                write!(f, "[{}]", items.join(","))
+            }
         }
     }
 }
@@ -199,6 +209,15 @@ impl CompactValue {
             // 且尾零（"250.00"）承载 scale 语义，序列化为 number 会丢失
             CompactValue::Decimal128(v, scale) => Value::String(
                 crate::decimal::format_decimal_i128(*v, *scale),
+            ),
+            CompactValue::Vector(v) => Value::Array(
+                v.iter()
+                    .map(|f| {
+                        serde_json::Number::from_f64(*f as f64)
+                            .map(Value::Number)
+                            .unwrap_or(Value::Null)
+                    })
+                    .collect(),
             ),
         }
     }
@@ -235,6 +254,14 @@ impl CompactValue {
 
     /// 提取 i64 值
     #[inline]
+    /// 向量访问器（batch-3）——仅 Vector 变体 Some
+    pub fn as_vector(&self) -> Option<Vec<f32>> {
+        match self {
+            CompactValue::Vector(v) => Some(v.to_vec()),
+            _ => None,
+        }
+    }
+
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             CompactValue::I64(v) => Some(*v),

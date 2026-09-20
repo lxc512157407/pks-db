@@ -59,6 +59,12 @@ pub enum FieldType {
     // 🎯 新增：序列类型（P3 优先级）
     /// 序列类型（自增 ID，声明式）
     Serial,
+
+    // 🎯 batch-3：向量类型（AI 原生形态）
+    /// 向量类型（定维 f32 元素序列；dim 由参数携带——enc 12 VECTOR 帧的
+    /// scalar_type 首版恒 f32，f16/f8 量化后续按 §4.3.3 增量）
+    #[serde(rename = "vector")]
+    Vector { dim: u16 },
 }
 
 // 手动实现 PartialEq，因为包含 Vec<FieldDef> 的变体
@@ -107,6 +113,7 @@ impl PartialEq for FieldType {
                         .zip(f2.iter())
                         .all(|(a, b)| a.name == b.name && a.field_type == b.field_type)
             }
+            (Vector { dim: d1 }, Vector { dim: d2 }) => d1 == d2,
             _ => false,
         }
     }

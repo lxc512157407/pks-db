@@ -128,6 +128,15 @@ pub fn encode_value_to_bytes(value: &CompactValue, buf: &mut Vec<u8>) {
             buf.extend_from_slice(s.as_bytes());
         }
         CompactValue::Json(j) => encode_json_value(j, buf, 0),
+        // batch-3：向量 = tag 0x08 + len(4B, 元素数) + f32 LE 平铺
+        //（独立 tag 而非借 0x05 字符串——解码无需 schema 即可还原 f32 流）
+        CompactValue::Vector(v) => {
+            buf.push(0x08);
+            buf.extend_from_slice(&(v.len() as u32).to_le_bytes());
+            for f in v.iter() {
+                buf.extend_from_slice(&f.to_le_bytes());
+            }
+        }
     }
 }
 

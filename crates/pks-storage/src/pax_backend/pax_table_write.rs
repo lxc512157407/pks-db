@@ -752,6 +752,11 @@ impl super::PaxTable {
                         pks_common::decimal::format_decimal_i128(*v, *scale),
                     ),
                 ),
+                // batch-3：Str 列收到向量 → JSON 数组文本（Display 同口径）
+                CompactValue::Vector(v) => {
+                    let items: Vec<String> = v.iter().map(|f| format!("{f}")).collect();
+                    as_str = Some(std::borrow::Cow::Owned(format!("[{}]", items.join(","))))
+                }
             }
             match as_str {
                 Some(s) => {

@@ -59,6 +59,8 @@ fn decode_value_depth(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)>
         }
         // String（长度前缀）
         0x05 => decode_string_value(bytes),
+        // batch-3：向量 = tag 0x08 + len(4B) + f32 LE 平铺
+        0x08 => decode_vector_value(bytes),
         // Array
         0x06 => decode_array_value(bytes, depth + 1),
         // Object
@@ -68,6 +70,29 @@ fn decode_value_depth(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)>
 }
 
 /// 解码字符串值
+/// 向量值解码：tag 0x08 + len(4B, 元素数) + f32 LE 平铺（batch-3）
+fn decode_vector_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
+    if bytes.len() < 5 {
+        return None;
+    }
+    let n = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
+    // 元素守卫：f32 流上界 1M 元素（4MB）——畸形 len 防大分配
+    if n > (1 << 20) {
+        return None;
+    }
+    let need = 5 + n * 4;
+    if bytes.len() < need {
+        return None;
+    }
+    let mut vals = Vec::with_capacity(n);
+    for i in 0..n {
+        let off = 5 + i * 4;
+        let bits = u32::from_le_bytes(bytes[off..off + 4].try_into().ok()?);
+        vals.push(f32::from_bits(bits));
+    }
+    Some((CompactValue::Vector(vals.into_boxed_slice()), need))
+}
+
 fn decode_string_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
     let len = u32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?) as usize;
     let raw = bytes.get(5..5 + len)?;

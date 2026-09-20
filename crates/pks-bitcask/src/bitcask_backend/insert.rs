@@ -71,6 +71,8 @@ fn field_type_value_size(ft: &FieldType) -> usize {
                 .sum();
             1 + inner
         }
+        // batch-3：向量 = tag + u32 len + dim×4B（f32 平铺）
+        FieldType::Vector { dim } => 1 + 4 + *dim as usize * 4,
     }
 }
 

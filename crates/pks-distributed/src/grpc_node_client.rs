@@ -541,6 +541,16 @@ fn compact_value_to_json(v: &CompactValue) -> serde_json::Value {
         CompactValue::Decimal128(v, scale) => serde_json::Value::String(
             crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale),
         ),
+        // batch-3：向量 → JSON 数组（对端 JSON 承载口径）
+        CompactValue::Vector(v) => serde_json::Value::Array(
+            v.iter()
+                .map(|f| {
+                    serde_json::Number::from_f64(*f as f64)
+                        .map(serde_json::Value::Number)
+                        .unwrap_or(serde_json::Value::Null)
+                })
+                .collect(),
+        ),
     }
 }
 

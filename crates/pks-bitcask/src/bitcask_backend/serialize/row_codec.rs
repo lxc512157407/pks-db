@@ -172,6 +172,13 @@ fn encode_v3_value(val: &CompactValue, data: &mut Vec<u8>) {
             data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
             data.extend_from_slice(bytes);
         }
+        // batch-3：向量 = len(4B, 字节数) + f32 LE 平铺（buffer 线格式与
+        // Str/Bytes 同构 len+payload，ColKind::Bytes 解码回字节流）
+        CompactValue::Vector(v) => {
+            let bytes: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
+            data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            data.extend_from_slice(&bytes);
+        }
         CompactValue::Null => {}
     }
 }
