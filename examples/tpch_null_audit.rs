@@ -138,6 +138,16 @@ fn main() {
             }
         }
         let dup_total: usize = key_seen.values().filter(|&&c| c > 1).map(|&c| c - 1).sum();
+        // r4 判别：紧接第二次全列 scan——若重复大降 = 热区 stale 被异步清理
+        // （真 pax×热区）；不变 = pax 双块活（注册路径漏防护）。末位块行数特征
+        // 另打（热区 from_rows 行数无 4096 对齐特征）。
+        let mut dup2_total = 0usize;
+        if dup_total > 0 {
+            let chunks2 = db.storage().scan_columns(name, &names).expect("scan_columns #2");
+            let mut seen2: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+            for ch in chunks2.iter() { for k in &ch.keys { *seen2.entry(*k).or_insert(0) += 1; } }
+            dup2_total = seen2.values().filter(|&&c| c > 1).map(|&c| c - 1).sum();
+        }
         if dup_total > 0 {
             let mut dups: Vec<i64> = key_seen.iter().filter(|&(_, &c)| c > 1).map(|(k, _)| *k).collect();
             dups.sort_unstable();
@@ -148,7 +158,28 @@ fn main() {
             let mut top: Vec<(i64, usize)> = buckets.into_iter().collect();
             top.sort_unstable_by(|a, b| b.1.cmp(&a.1));
             let top_fmt = top.iter().take(5).map(|(b, c)| format!("批{}×{}", b, c)).collect::<Vec<_>>().join(",");
-            bad.push(format!("{name}: 重复 key {dup_total} 个（{span}；首块行数={:?}；重复集中段 {top_fmt}）", chunk_rows.first().unwrap_or(&0)));
+            // 重复定位三分类（8-🔴-3 残余竞态诊断）：scan_columns 输出 = pax chunks
+            // + 热区 chunk（恒追加在末位，热区空则无）。按重复 key 所在 chunk 序号分类：
+            //   pax×pax = pax 两块双活（防护漏盖的注册路径）
+            //   pax×热区 = 热区 stale 行未清理 + pax 活行未被 hot_keys 剔除（剔除机制失效）
+            //   热区内 = 热区自身同 key 多版本（bitcask 层问题）
+            let n_chunks = chunks.len();
+            let last = n_chunks.wrapping_sub(1);
+            let mut key_chunks: std::collections::HashMap<i64, Vec<usize>> = std::collections::HashMap::new();
+            for (ci, ch) in chunks.iter().enumerate() {
+                for k in &ch.keys { key_chunks.entry(*k).or_default().push(ci); }
+            }
+            let (mut c_pax_pax, mut c_pax_hot, mut c_hot_multi) = (0usize, 0usize, 0usize);
+            for k in &dups {
+                let cs = &key_chunks[k];
+                let pax_cnt = cs.iter().filter(|&&c| c != last).count();
+                if pax_cnt >= 2 { c_pax_pax += 1; }
+                else if cs.contains(&last) && pax_cnt >= 1 { c_pax_hot += 1; }
+                else if cs.iter().filter(|&&c| c == last).count() >= 2 { c_hot_multi += 1; }
+            }
+            let sample: Vec<String> = dups.iter().take(3)
+                .map(|k| format!("key{k}@{:?}", key_chunks[k])).collect();
+            bad.push(format!("{name}: 重复 key {dup_total} 个（{span}；首块行数={:?}；末位块行数={:?}；二扫重复={dup2_total}；重复集中段 {top_fmt}）\n    定位: pax内部双活={c_pax_pax} pax×热区={c_pax_hot} 热区内自重={c_hot_multi} 总chunk={n_chunks} 样本[{}]（末位chunk=热区追加）", chunk_rows.first().unwrap_or(&0), chunk_rows.last().unwrap_or(&0), sample.join(" ")));
         }
         for (ci_label, ch) in chunks.iter().enumerate() {
             got += ch.num_rows();
