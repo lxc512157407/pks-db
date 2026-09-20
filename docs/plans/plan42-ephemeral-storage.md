@@ -97,11 +97,26 @@
 3. **RocksDB**：memtable 可禁但 WAL 必开 → 说明“持久化语义”需显式控制
 4. **DuckDB**：内存优先成为默认 → 2026 趋势：嵌入式数据库不应先考虑磁盘
 
-### 3.3 本计划定位
+### 3.3 本计划定位与形态路线图（2026-09-20 修正）
 
-- **不做 Redis**（分布式场景不同）
-- **不做 RocksDB**（PKS 已有 WAL 在上游 GroupCommitWal）
-- **对标 SQLite**：同一引擎，backend 可选； ephemeral = 纯内存 + 可选持久化
+> 初版曾写"不做 Redis（分布式场景不同）/不做 RocksDB"——**表述错误**：PKS 本有分布式形态（Raft），
+> 且 bitcask L0 本就是内存优先 KV、PAX+bitcask 分层本质是 LSM 变体。正确表述是路线图，不是排除项。
+
+plan42 的 ephemeral backend 是**内存级能力的地基**，不是形态的终点：
+
+| 目标场景 | 所需组合 | 现状 | 路线 |
+|----------|----------|------|------|
+| SQLite :memory: 对标 | ephemeral backend | plan42 本计划 | M1-M4 |
+| Redis 场景（内存 KV 服务） | ephemeral + RESP 协议层 + 数据结构插件（Hash/List/Set/ZSet）+ TTL | bitcask L0 已是内存优先 KV；协议/数据结构/TTL 待建 | plan4x 后续 |
+| RocksDB 场景（嵌入式引擎） | 嵌入形态 + 持久化 backend + 嵌入 API 打磨 | PaxBackend+bitcask 分层即 LSM 变体；五形态已含嵌入式 | 持续产品化 |
+
+**PKS 的结构性优势**：已有 Raft 强一致复制。Redis 主从是异步复制（failover 可丢数据）；
+PKS 分布式形态下的内存 KV 可做成**强一致**——这是 Redis cluster/哨兵架构做不到的。
+
+**先例**：微软 Garnet（FASTER 内核 + RESP 协议）证明"新存储内核 + 兼容协议"路线可行且性能反超 Redis；
+PKS 的 psycopg3/pgjdbc/libpq 三生态兼容是同款路线的已验证实践。
+
+顺序逻辑：没有 µs 级纯内存 backend（plan42），Redis 形态无从谈起——地基先行，形态组合随后。
 
 ## 四、2026 前沿方向（诚实标注）
 
