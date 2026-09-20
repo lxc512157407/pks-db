@@ -1,0 +1,18 @@
+[package]
+name = "pks-resp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+# 内存 KV 内核：ephemeral backend（plan42 d8433cab）承载 RESP 命令面
+pks-bitcask = { path = "../pks-bitcask" }
+tokio = { version = "1", features = ["net", "io-util", "rt", "macros"] }
+tracing = "0.1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "io-util", "rt", "rt-multi-thread", "macros", "time"] }

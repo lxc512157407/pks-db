@@ -29,7 +29,7 @@ all-features = true
 # 的 target 目录约定（fuzz/target/）在挂靠后会重定向到 workspace 根 target，
 # 且本机 nightly 缺 rustc 组件无法端到端验证（pre-existing），未验证变更不入库。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-format", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-mcp", "crates/pks-loom-models", "plugins/obs-prometheus", "plugins/sec-xinchuang", "plugins/sec-pqc",
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-format", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-resp", "crates/pks-mcp", "crates/pks-loom-models", "plugins/obs-prometheus", "plugins/sec-xinchuang", "plugins/sec-pqc",
     "scripts/gen_data", "fuzz"]
 exclude = [
     "fuzz",
@@ -553,7 +553,7 @@ coverage-helper = "0.2"  # 覆盖率测试辅助宏
 quickcheck = "1.0"  # 传统的QuickCheck实现（补充proptest）
 # 静态分析辅助
 static_assertions = "1.1"  # 编译时断言
-# sqllogictest 差分测试引擎（tests/sqllogictest_runner.rs + tests/slt/*.slt）
+# sqllogictest 差分测试引擎（tests/sqllogictest_runner.rs + corpus/pks-native/*.slt）
 sqllogictest = "0.29.1"
 # S7 SLT 搬运器 hash 折叠比对（与 crate 同实现 md-5 0.10，口型一致）
 md-5 = "0.10"

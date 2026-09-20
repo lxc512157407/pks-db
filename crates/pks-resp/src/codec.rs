@@ -1,0 +1,319 @@
+//! RESP2 编解码（手写——5 种帧型纯文本协议，见 lib.rs 定位说明）
+//!
+//! 帧型（Redis 客户端实际使用的子集）：
+//! - 请求：`*N\r\n$len\r\n...` Array of Bulk String（redis-cli 路径）
+//! - 请求：`PING\r\n` inline（telnet 手测路径）
+//! - 响应：`+OK\r\n` Simple / `-ERR ...\r\n` Error / `:123\r\n` Integer /
+//!   `$5\r\nhello\r\n` Bulk（`$-1\r\n` = nil）/ `*N\r\n...` Array（`*-1\r\n` = nil）
+
+use std::io;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// 单条命令最大字节数（64KB——redis-cli 命令远小于此，防恶意分配）
+pub const MAX_COMMAND_BYTES: u32 = 64 * 1024;
+/// 单个 bulk 元素最大字节数（32KB——P1 是 String KV 面，大 value 走 PAX 列存形态）
+pub const MAX_BULK_BYTES: u32 = 32 * 1024;
+
+/// 解码后的命令（参数按到达顺序，全为字节串——命令名小写化由 handlers 做）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    pub args: Vec<Vec<u8>>,
+}
+
+impl Command {
+    /// 命令名（首参数，已小写）；空命令返回空串
+    pub fn name(&self) -> String {
+        self.args
+            .first()
+            .map(|a| String::from_utf8_lossy(a).to_lowercase())
+            .unwrap_or_default()
+    }
+}
+
+/// 读一条完整命令（Array 或 inline）。流关闭返回 `Ok(None)`。
+pub async fn read_command<R: AsyncReadExt + Unpin>(r: &mut R) -> io::Result<Option<Command>> {
+    // 偷看首字节判断帧型（peek 语义：读 1 字节，inline 路径将其回填缓冲）
+    let mut first = [0u8; 1];
+    match r.read(&mut first).await {
+        Ok(0) => return Ok(None),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    if first[0] == b'*' {
+        read_array_command(r).await.map(Some)
+    } else {
+        read_inline_command(r, first[0]).await.map(Some)
+    }
+}
+
+/// `*N\r\n$len\r\n...\r\n` ... Array of Bulk String
+async fn read_array_command<R: AsyncReadExt + Unpin>(r: &mut R) -> io::Result<Command> {
+    let n = read_int_line(r).await?;
+    // 上限防炸：64K 参数 / 负数非法
+    if n < 0 || n > 1024 {
+        return Err(proto_err("invalid array length"));
+    }
+    let mut args = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let mut tag = [0u8; 1];
+        r.read_exact(&mut tag).await?;
+        if tag[0] != b'$' {
+            return Err(proto_err("expecting bulk '$' in array"));
+        }
+        let len = read_int_line(r).await?;
+        if len < 0 || len > MAX_BULK_BYTES as i64 {
+            return Err(proto_err("bulk length out of range"));
+        }
+        let mut buf = vec![0u8; len as usize];
+        r.read_exact(&mut buf).await?;
+        expect_crlf(r).await?;
+        args.push(buf);
+    }
+    Ok(Command { args })
+}
+
+/// inline：读到行尾，按空白切分（redis-cli 不用；telnet/压测脚本用）
+async fn read_inline_command<R: AsyncReadExt + Unpin>(
+    r: &mut R,
+    first: u8,
+) -> io::Result<Command> {
+    let mut line = Vec::with_capacity(128);
+    line.push(first);
+    read_until_crlf(r, &mut line, MAX_COMMAND_BYTES as usize).await?;
+    let args = line
+        .split(|&b| b == b' ' || b == b'\t')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_vec())
+        .collect();
+    Ok(Command { args })
+}
+
+/// 响应编码：写端不再做零拷贝优化（P1 冒烟量级），统一 Vec 拼装
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    Simple(String),
+    Error(String),
+    Integer(i64),
+    Bulk(Option<Vec<u8>>),
+    Array(Vec<Reply>),
+}
+
+impl Reply {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(64);
+        self.encode_into(&mut out);
+        out
+    }
+
+    fn encode_into(&self, out: &mut Vec<u8>) {
+        match self {
+            Reply::Simple(s) => {
+                out.push(b'+');
+                out.extend_from_slice(s.as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+            Reply::Error(s) => {
+                out.push(b'-');
+                out.extend_from_slice(s.as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+            Reply::Integer(i) => {
+                out.push(b':');
+                out.extend_from_slice(i.to_string().as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+            Reply::Bulk(None) => out.extend_from_slice(b"$-1\r\n"),
+            Reply::Bulk(Some(b)) => {
+                out.push(b'$');
+                out.extend_from_slice(b.len().to_string().as_bytes());
+                out.extend_from_slice(b"\r\n");
+                out.extend_from_slice(b);
+                out.extend_from_slice(b"\r\n");
+            }
+            Reply::Array(items) => {
+                out.push(b'*');
+                out.extend_from_slice(items.len().to_string().as_bytes());
+                out.extend_from_slice(b"\r\n");
+                for item in items {
+                    item.encode_into(out);
+                }
+            }
+        }
+    }
+
+    pub fn ok() -> Self {
+        Reply::Simple("OK".into())
+    }
+
+    pub fn err(msg: impl Into<String>) -> Self {
+        Reply::Error(format!("ERR {}", msg.into()))
+    }
+}
+
+/// 写响应并 flush
+pub async fn write_reply<W: AsyncWriteExt + Unpin>(
+    w: &mut W,
+    reply: &Reply,
+) -> io::Result<()> {
+    w.write_all(&reply.encode()).await?;
+    w.flush().await
+}
+
+// ── 内部：行读取辅助 ─────────────────────────────────────────────────
+
+fn proto_err(msg: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("RESP protocol: {msg}"))
+}
+
+/// 读 `\r\n` 结尾的整数字符串行（长度头），返回 i64
+async fn read_int_line<R: AsyncReadExt + Unpin>(r: &mut R) -> io::Result<i64> {
+    let mut line = Vec::with_capacity(12);
+    read_until_crlf(r, &mut line, 32).await?;
+    let s = std::str::from_utf8(&line).map_err(|_| proto_err("non-utf8 length line"))?;
+    s.parse::<i64>().map_err(|_| proto_err("invalid integer line"))
+}
+
+/// 读到 `\r\n`（不含），越界（> max）报协议错——防无界内存
+async fn read_until_crlf<R: AsyncReadExt + Unpin>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> io::Result<()> {
+    loop {
+        let mut byte = [0u8; 1];
+        r.read_exact(&mut byte).await?;
+        if byte[0] == b'\r' {
+            let mut lf = [0u8; 1];
+            r.read_exact(&mut lf).await?;
+            if lf[0] != b'\n' {
+                return Err(proto_err("expecting LF after CR"));
+            }
+            return Ok(());
+        }
+        buf.push(byte[0]);
+        if buf.len() > max {
+            return Err(proto_err("line too long"));
+        }
+    }
+}
+
+/// bulk 数据体后的 `\r\n`
+async fn expect_crlf<R: AsyncReadExt + Unpin>(r: &mut R) -> io::Result<()> {
+    let mut crlf = [0u8; 2];
+    r.read_exact(&mut crlf).await?;
+    if &crlf != b"\r\n" {
+        return Err(proto_err("expecting CRLF after bulk payload"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::BufReader;
+
+    async fn decode(input: &[u8]) -> Option<Command> {
+        let mut r = BufReader::new(input);
+        read_command(&mut r).await.unwrap()
+    }
+
+    /// Array of Bulk：redis-cli 主路径
+    #[tokio::test]
+    async fn array_command_ping() {
+        let cmd = decode(b"*1\r\n$4\r\nPING\r\n").await.unwrap();
+        assert_eq!(cmd.args, vec![b"PING".to_vec()]);
+        assert_eq!(cmd.name(), "ping");
+    }
+
+    #[tokio::test]
+    async fn array_command_get() {
+        let cmd = decode(b"*2\r\n$3\r\nGET\r\n$3\r\nfoo\r\n").await.unwrap();
+        assert_eq!(cmd.args, vec![b"GET".to_vec(), b"foo".to_vec()]);
+        assert_eq!(cmd.name(), "get");
+    }
+
+    /// inline：telnet 手测路径
+    #[tokio::test]
+    async fn inline_command() {
+        let cmd = decode(b"PING\r\n").await.unwrap();
+        assert_eq!(cmd.args, vec![b"PING".to_vec()]);
+    }
+
+    #[tokio::test]
+    async fn inline_multi_args_split_by_space() {
+        let cmd = decode(b"SET key value\r\n").await.unwrap();
+        assert_eq!(
+            cmd.args,
+            vec![b"SET".to_vec(), b"key".to_vec(), b"value".to_vec()]
+        );
+    }
+
+    /// 空参数（Array 0 元素）不 panic
+    #[tokio::test]
+    async fn empty_array() {
+        let cmd = decode(b"*0\r\n").await.unwrap();
+        assert!(cmd.args.is_empty());
+        assert_eq!(cmd.name(), "");
+    }
+
+    /// 流关闭 = None
+    #[tokio::test]
+    async fn eof_returns_none() {
+        assert!(decode(b"").await.is_none());
+    }
+
+    /// 长度头非法（非数字）→ 协议错
+    #[tokio::test]
+    async fn bad_int_line_rejected() {
+        let mut r = BufReader::new(&b"*x\r\n"[..]);
+        assert!(read_command(&mut r).await.is_err());
+    }
+
+    /// bulk 缺 CRLF → 协议错
+    #[tokio::test]
+    async fn bulk_missing_crlf_rejected() {
+        let mut r = BufReader::new(&b"*1\r\n$4\r\nPINX"[..]);
+        assert!(read_command(&mut r).await.is_err());
+    }
+
+    // ── 响应编码 ──────────────────────────────────────────────────
+
+    #[test]
+    fn reply_simple_ok() {
+        assert_eq!(Reply::ok().encode(), b"+OK\r\n");
+    }
+
+    #[test]
+    fn reply_error() {
+        assert_eq!(Reply::err("unknown command").encode(), b"-ERR unknown command\r\n");
+    }
+
+    #[test]
+    fn reply_integer() {
+        assert_eq!(Reply::Integer(42).encode(), b":42\r\n");
+        assert_eq!(Reply::Integer(-1).encode(), b":-1\r\n");
+    }
+
+    #[test]
+    fn reply_bulk_some_none() {
+        assert_eq!(Reply::Bulk(Some(b"hello".to_vec())).encode(), b"$5\r\nhello\r\n");
+        assert_eq!(Reply::Bulk(None).encode(), b"$-1\r\n");
+    }
+
+    #[test]
+    fn reply_array_nested() {
+        let r = Reply::Array(vec![Reply::Bulk(Some(b"a".into())), Reply::Bulk(None)]);
+        assert_eq!(r.encode(), b"*2\r\n$1\r\na\r\n$-1\r\n");
+    }
+
+    /// SCAN 响应形态：Array[游标 Bulk, Array[Bulk...]]
+    #[test]
+    fn reply_scan_shape() {
+        let r = Reply::Array(vec![
+            Reply::Bulk(Some(b"0".to_vec())),
+            Reply::Array(vec![Reply::Bulk(Some(b"k1".to_vec()))]),
+        ]);
+        assert_eq!(r.encode(), b"*2\r\n$1\r\n0\r\n*1\r\n$2\r\nk1\r\n");
+    }
+}

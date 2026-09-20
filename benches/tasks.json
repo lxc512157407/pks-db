@@ -156,6 +156,11 @@
           "label": "pks-bitcask-ephemeral",
           "_comment": "plan42 ephemeral 存储模式契约（d8433cab）：journal 6 + vlog 5 + engine 8——append/read 往返、vlog 分离、双实例隔离、swap_file Unsupported、全链无文件后端架构断言。挂夜巡防文件路径回归殃及 ephemeral 分支。",
           "command": "cargo test --lib -p pks-bitcask ephemeral -- --test-threads=2"
+        },
+        {
+          "label": "pks-resp",
+          "_comment": "plan43 P1 RESP2 协议面：codec 15 + handlers 16 + serve/P1 验收 2（33 项全命令面，in-proc TCP）。外部生态客户端冒烟 example 见 examples/resp_p1_smoke.rs（Git Bash 会话 loopback 有环境级拦截，跨进程验收需 PowerShell 原生终端）。",
+          "command": "cargo test --lib -p pks-resp -- --test-threads=2"
         }
       ]
     },
