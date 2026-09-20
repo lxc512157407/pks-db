@@ -31,7 +31,7 @@ use crate::columnar_store::BLOCK_SIZE;
 use crate::pax_backend::pax_table::PaxTable;
 use pks_common::entity::EntityDef;
 
-use super::pax_io::{PAX_MAGIC, PAX_VERSION, CompressionAlgo, write_pax_block_with};
+use super::pax_io::{PAX_MAGIC, CompressionAlgo};
 use super::pax_io_v5::{write_header_v5, write_pax_block_v5};
 
 const PXI_MAGIC: &[u8; 4] = b"PXI1";

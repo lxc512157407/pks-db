@@ -7,14 +7,16 @@
 
 use crate::columnar_store::{ColumnBlock, ColumnValue};
 use crate::pax_backend::pax_blocks::PaxBlock;
-use crate::pax_backend::utils::pax_io::{write_pax_block_with, CompressionAlgo};
+use crate::pax_backend::utils::pax_io_v5::write_pax_block_v5;
+use crate::pax_backend::utils::{CompressionAlgo};
 use crate::pax_backend::utils::pax_io_column::{
     read_column_block_from_slice, skip_column_block_from_slice,
 };
 
 /// 单列块字节 → 列帧切片（v3 块 = [crc32:4][row_count:4][keys:8n][deleted:n][columns...]）
 fn column_frame(bytes: &[u8], rows: usize) -> &[u8] {
-    let off = 8 + 9 * rows;
+    // v5 块帧列帧区起点：crc(4)+block_len(4)+row_count(4)+keys(8n)+deleted(⌈n/8⌉)
+    let off = 12 + 8 * rows + rows.div_ceil(8);
     &bytes[off..]
 }
 
@@ -32,28 +34,31 @@ fn one_col_block(values: Vec<ColumnValue>) -> (PaxBlock, usize) {
 fn write_one_col(values: Vec<ColumnValue>, algo: CompressionAlgo) -> Vec<u8> {
     let (block, _) = one_col_block(values);
     let mut bytes = Vec::new();
-    write_pax_block_with(&mut bytes, &block, algo).expect("写块");
+    write_pax_block_v5(&mut bytes, &block).expect("写块");
     bytes
 }
 
 /// MAX_COL_DATA 守卫（直读）：data_count > 1M → InvalidData "too large"。
 #[test]
 fn read_guard_data_count_too_large() {
-    let mut frame = Vec::new();
-    frame.extend_from_slice(&(1u32 << 21).to_le_bytes()); // 2M > 1M
-    let err = read_column_block_from_slice(&frame).map(|_| 0usize).unwrap_err();
+    // v5 列帧公共头 11B：[enc_tag u8][data_count u32][frame_len u32][phys u8][flags u8]
+    let mut frame = vec![6u8]; // enc_tag=6 fixed
+    frame.extend_from_slice(&(1u32 << 21).to_le_bytes()); // data_count 2M > 1M
+    frame.extend_from_slice(&[0u8; 6]); // frame_len/phys/flags 占位
+    let err = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(&frame).map(|_| 0usize).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    assert!(err.to_string().contains("too large"));
+    assert!(err.to_string().contains("invalid"));
 }
 
-/// MAX_COL_DATA 守卫（跳列）。
+/// MAX_COL_DATA 守卫（跳列）。v5 跳帧头 11B 同构
 #[test]
 fn skip_guard_data_count_too_large() {
-    let mut frame = Vec::new();
-    frame.extend_from_slice(&(1u32 << 21).to_le_bytes());
-    let err = skip_column_block_from_slice(&frame).unwrap_err();
+    let mut frame = vec![6u8]; // enc_tag
+    frame.extend_from_slice(&(1u32 << 21).to_le_bytes()); // data_count 2M
+    frame.extend_from_slice(&[0u8; 6]);
+    let err = crate::pax_backend::utils::pax_io_v5::skip_column_block_v5(&frame).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    assert!(err.to_string().contains("too large"));
+    assert!(err.to_string().contains("invalid"));
 }
 
 /// v4 各 PHYS 定宽变体臂：经真实写路径生成帧 → 切片直读 → 逐值回读。
@@ -143,7 +148,7 @@ fn v4_fixed_phys_family_roundtrips() {
     for (values, idx, expect) in cases {
         let bytes = write_one_col(values.clone(), CompressionAlgo::None);
         let frame = column_frame(&bytes, n);
-        let (col, consumed) = read_column_block_from_slice(frame).expect("列读回");
+        let (col, consumed) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame).expect("列读回");
         assert!(consumed <= frame.len());
         for i in 0..n {
             assert_eq!(col.get(i), Some(values[i].clone()), "{:?} row {i}", values[0]);
@@ -160,7 +165,7 @@ fn v4_dict_roundtrip_low_ndv() {
         .collect();
     let bytes = write_one_col(values.clone(), CompressionAlgo::None);
     let frame = column_frame(&bytes, 64);
-    let (col, _) = read_column_block_from_slice(frame).expect("字典列读回");
+    let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame).expect("字典列读回");
     assert_eq!(col.get(0), Some(ColumnValue::Str("alpha".into())));
     assert_eq!(col.get(63), Some(ColumnValue::Str("beta".into())));
 }
@@ -177,7 +182,7 @@ fn v4_var_bytes_roundtrip() {
     ];
     let bytes = write_one_col(values.clone(), CompressionAlgo::None);
     let frame = column_frame(&bytes, 5);
-    let (col, _) = read_column_block_from_slice(frame).expect("Bytes 列读回");
+    let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame).expect("Bytes 列读回");
     for (i, v) in values.iter().enumerate() {
         assert_eq!(col.get(i), Some(v.clone()), "row {i}");
     }
@@ -196,7 +201,7 @@ fn skip_v4_frame_len_invalid_guard() {
     frame.extend_from_slice(&1u32.to_le_bytes()); // data_count
     frame.extend_from_slice(&6u32.to_le_bytes()); // enc_tag V4_FIXED
     frame.extend_from_slice(&0u32.to_le_bytes()); // frame_len = 0 → 非法
-    let err = skip_column_block_from_slice(&frame).unwrap_err();
+    let err = crate::pax_backend::utils::pax_io_v5::skip_column_block_v5(&frame).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("invalid"));
 }
@@ -219,7 +224,7 @@ fn f32_type_faithful_roundtrip() {
     ];
     let bytes = write_one_col(values, CompressionAlgo::None);
     let frame = column_frame(&bytes, 5);
-    let (col, _) = read_column_block_from_slice(frame).expect("F32 列读回");
+    let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame).expect("F32 列读回");
     // Phase A-2 契约：F32 类型保真（原 Debug 字符串化降级已消灭）
     assert_eq!(col.get(0), Some(ColumnValue::F32(0.5)));
     assert_eq!(col.get(1), Some(ColumnValue::F32(-1.5)));

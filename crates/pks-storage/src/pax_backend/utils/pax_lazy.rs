@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use memmap2::Mmap;
 
-use super::pax_io_read::{read_pax_block_parallel, read_pax_block_v3_parallel};
+
 use super::pax_stream::{read_pax_idx, read_pax_idx_stats, IdxColumnStats};
 use crate::pax_backend::pax_blocks::PaxBlock;
 use pks_common::entity::EntityDef;
@@ -32,9 +32,8 @@ pub struct LazyPaxSource {
     /// 数据块区起始偏移（header + 字段名表之后）
     #[allow(dead_code)] // 块偏移表已绝对化；保留作格式文档锚点
     data_start: usize,
-    /// v3 起块帧带 CRC32 前缀（v1/v2 无——读侧按版本选路）；v5 另有独立布局
-    block_crc: bool,
-    /// v5 格式标记（batch-1：头 40B + 块帧 block_len/deleted 位图 + 无聚类尾段）
+    /// v5 格式标记（batch-1：头 40B + 块帧 block_len/deleted 位图 + 无聚类尾段）。
+    /// v4 读分支已删（120/120 全量迁移完成，plan46 §4.6 迁移完成即删）
     format_v5: bool,
     num_columns: usize,
     entity: EntityDef,
@@ -88,7 +87,6 @@ impl LazyPaxSource {
                     std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "lazy: 截断的版本号")
                 })?,
         );
-        let block_crc = version >= 3;
         let format_v5 = version == 5;
 
         // 跳过字段名表（与 load_table_from_file 同款遍历——校验长度防越界）。
@@ -151,7 +149,6 @@ impl LazyPaxSource {
             mmap,
             blocks,
             data_start,
-            block_crc,
             format_v5,
             num_columns,
             entity: entity.clone(),
@@ -240,10 +237,11 @@ impl LazyPaxSource {
         let slice = &self.mmap[start..end];
         let (block, _consumed) = if self.format_v5 {
             super::pax_io_v5::read_pax_block_v5_from_slice(slice, self.num_columns, projected)?
-        } else if self.block_crc {
-            read_pax_block_v3_parallel(slice, self.num_columns, projected)?
         } else {
-            read_pax_block_parallel(slice, self.num_columns, projected)?
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "lazy: PAX version <5 已退出生产读路径（120/120 全量迁移完成，plan46 §4.6）",
+            ));
         };
         // estimated_size 归零的旧块（未走 register 估算路径）按行×列近似计费
         let mut block = block;
@@ -257,13 +255,9 @@ impl LazyPaxSource {
         Ok(Some(block))
     }
 
-    /// 数据区末尾：v5 无聚类尾段（v1.13）= 文件尾；v4 尾部 TLV 1 字节
+    /// 数据区末尾 = 文件尾（v5 无聚类尾段——v1.13 裁决）
     fn block_region_end(&self) -> usize {
-        if self.format_v5 {
-            self.mmap.len()
-        } else {
-            self.mmap.len().saturating_sub(1)
-        }
+        self.mmap.len()
     }
 
     /// 迭代全部块（key_range 剪枝可选）——扫描方的流式消费入口。

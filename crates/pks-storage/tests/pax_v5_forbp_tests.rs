@@ -8,7 +8,7 @@ use pks_storage::columnar_store::types::TypedColumn;
 use pks_storage::columnar_store::ColumnBlock;
 use pks_storage::pax_backend::PaxBlock;
 use pks_storage::pax_backend::utils::{
-    read_column_block_from_slice, read_pax_block_v3_parallel, write_pax_block_with, CompressionAlgo,
+    read_column_block_from_slice, read_pax_block_v5_from_slice, write_pax_block_v5, CompressionAlgo,
 };
 use std::sync::Arc;
 
@@ -25,10 +25,10 @@ fn roundtrip_block(col: ColumnBlock, n: usize) -> ColumnBlock {
         estimated_size: 0,
     };
     let mut buf = Vec::new();
-    write_pax_block_with(&mut buf, &block, CompressionAlgo::None).expect("write block");
+    write_pax_block_v5(&mut buf, &block).expect("write block");
     // 读回整块（v3 帧带 CRC，走 read_pax_block_parallel 的 enc_tag 分发）
     let (rb, _) =
-        read_pax_block_v3_parallel(&buf, 1, None)
+        read_pax_block_v5_from_slice(&buf, 1, None)
             .expect("read block");
     assert_eq!(rb.columns.len(), 1);
     rb.columns.into_iter().next().unwrap()
@@ -49,11 +49,11 @@ fn assert_encoded_as_v5(col: &ColumnBlock) {
         estimated_size: 0,
     };
     let mut buf = Vec::new();
-    write_pax_block_with(&mut buf, &block, CompressionAlgo::None).expect("write");
-    // 定位列帧起点：4(crc)+4(row_count)+n*8(keys)+n(deleted)
+    write_pax_block_v5(&mut buf, &block).expect("write");
+    // 定位列帧起点（v5 块帧）：4(crc)+4(block_len)+4(row_count)+n*8(keys)+⌈n/8⌉(deleted 位图)
     let n = col.row_count;
-    let mut off = 4 + 4 + n * 8 + n;
-    let enc_tag = u32::from_le_bytes(buf[off + 4..off + 8].try_into().unwrap());
+    let mut off = 12 + n * 8 + n.div_ceil(8);
+    let enc_tag = buf[off] as u32;
     assert_eq!(
         enc_tag, 8,
         "列未走 FORBP 编码（enc_tag={enc_tag}，期望 8）——检查写侧适用判定"
@@ -218,7 +218,7 @@ fn forbp_wide_range_falls_back_to_v4() {
         estimated_size: 0,
     };
     let mut buf = Vec::new();
-    write_pax_block_with(&mut buf, &block, CompressionAlgo::None).expect("write");
+    write_pax_block_v5(&mut buf, &block).expect("write");
     let mut off = 4 + 4 + 500 * 8 + 500;
     let enc_tag = u32::from_le_bytes(buf[off + 4..off + 8].try_into().unwrap());
     // 宽值域可能仍满足 <0.75 门槛（乘法散列 span 极大，必然不满足）——
@@ -226,7 +226,7 @@ fn forbp_wide_range_falls_back_to_v4() {
     assert_ne!(enc_tag, 8, "宽值域不应走 FORBP");
     // 值仍要读对
     let (rb, _) =
-        read_pax_block_v3_parallel(&buf, 1, None)
+        read_pax_block_v5_from_slice(&buf, 1, None)
             .expect("read");
     match &rb.columns[0].data {
         TypedColumn::I64(v) => assert_eq!(v.as_ref(), &vals),
@@ -290,11 +290,11 @@ fn forbp_single_column_frame_direct_read() {
         estimated_size: 0,
     };
     let mut buf = Vec::new();
-    write_pax_block_with(&mut buf, &block, CompressionAlgo::None).expect("write");
+    write_pax_block_v5(&mut buf, &block).expect("write");
     // 单列帧起点
-    let mut off = 4 + 4 + 64 * 8 + 64;
+    let mut off = 12 + 64 * 8 + 64usize.div_ceil(8);
     let (rb_col, consumed) =
-        read_column_block_from_slice(&buf[off..]).expect("direct column read");
+        pks_storage::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(&buf[off..]).expect("direct column read");
     match rb_col.data {
         TypedColumn::Decimal128(v, _) => assert_eq!(v.as_ref(), &vals),
         other => panic!("读回变体错: {other:?}"),

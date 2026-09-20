@@ -394,6 +394,11 @@ fn rebuild_dict_v5(
         return None;
     }
     let distinct = u32::from_le_bytes(codebook_v4[0..4].try_into().unwrap()) as usize;
+    // v5 码域 1..=distinct（0 号保留 null）需 u8 装下 → distinct ≤ 255；
+    // v4 上限 256，256 distinct 时本车道不适用 → 回落 var
+    if distinct > 255 {
+        return None;
+    }
     let mut pos = 4usize;
     let mut out = Vec::with_capacity(codebook_v4.len());
     out.extend_from_slice(&(distinct as u32).to_le_bytes());
@@ -588,7 +593,7 @@ fn cv_to_16b(cv: &ColumnValue) -> [u8; 16] {
 // ============================================================================
 
 /// 跳过一列 v5 帧（公共头 frame_len O(1)，不解 region 不读 zone_map）
-pub(crate) fn skip_column_block_v5(data: &[u8]) -> io::Result<usize> {
+pub fn skip_column_block_v5(data: &[u8]) -> io::Result<usize> {
     // 加密封装帧（v4 起兼容的帧外 seal）按外层帧长跳
     if let Some((_opened, consumed)) =
         crate::column_chunk_secure::open_column_chunk_if_secure(data)?
@@ -614,7 +619,7 @@ pub(crate) fn skip_column_block_v5(data: &[u8]) -> io::Result<usize> {
 
 /// 解析一列 v5 帧 → ColumnBlock。
 /// 布局：公共头 11B → enc 特有 → validity?（裸）→ 数据（裸）→ zone_map 41B。
-pub(crate) fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)> {
+pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)> {
     // 加密封装：帧外 seal 与布局正交，解封后递归走 v5 解析
     if let Some((opened, consumed)) = crate::column_chunk_secure::open_column_chunk_if_secure(data)?
     {
@@ -1112,6 +1117,7 @@ mod v5_crosscheck_tests {
     fn pr_ref_len(si: &(Vec<i64>, Vec<bool>, Vec<Vec<ColumnValue>>)) -> u32 {
         si.1.len() as u32
     }
+
 }
 
 // ============================================================================
@@ -1177,6 +1183,30 @@ mod v5_idx_crosscheck_tests {
             let rc = u32::from_le_bytes(pax_bytes[rc_off..rc_off + 4].try_into().unwrap());
             assert!(rc >= 1 && rc <= 1024, "块 {i} row_count {rc} 合法域");
             let _ = &e;
+        }
+
+        // bloom 条目逐块对拍：bloom_entries[i] = 块 i 主键位图——块内 keys 全命中（零漏检）
+        let s = ix.stats.as_ref().unwrap();
+        assert_eq!(s.bloom_entries.len(), 3);
+        let pf_blocks: Vec<_> = pf
+            .iter_blocks()
+            .into_iter()
+            .enumerate()
+            .map(|(bi, br)| {
+                let mut bb = br.expect("idx 对拍块解析");
+                bb.parse_columns(2).expect("列帧解析");
+                bb
+            })
+            .collect();
+        for (bi, entry) in s.bloom_entries.iter().enumerate() {
+            assert!(entry.is_present, "块 {bi} bloom 必在");
+            assert_eq!(entry.column_idx, 0);
+            for k in &pf_blocks[bi].keys {
+                assert!(
+                    pks_format::bloom::bloom_contains(&entry.bitmap, &k.to_le_bytes(), 10, 0),
+                    "块 {bi} bloom 漏检 key {k}"
+                );
+            }
         }
 
         // 列统计节对拍：2 列 × 3 块

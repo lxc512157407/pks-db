@@ -1320,33 +1320,38 @@ mod pax_io_column_r1_tests {
         col.compute_zone_map();
         block.columns[0] = col;
         let mut data: Vec<u8> = Vec::new();
-        crate::pax_backend::utils::pax_io::write_pax_block_with(
-            &mut data,
-            &block,
-            crate::pax_backend::utils::pax_io::CompressionAlgo::None,
-        )
-        .expect("块编码");
+        crate::pax_backend::utils::pax_io_v5::write_pax_block_v5(&mut data, &block)
+            .expect("块编码");
         // v3 帧 [crc32:u32][payload]——并行读器吃裸 payload，跳过 4B CRC 头
-        let (back, consumed) = read_pax_block_parallel(&data[4..], 1, None).expect("并行读");
+        let (back, consumed) = crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&data, 1, None).expect("并行读");
         assert_eq!(back.row_count, 3);
         assert_eq!(back.keys, vec![1, 2, 3]);
-        assert_eq!(consumed, data.len() - 4, "消费 payload 全部字节");
+        assert_eq!(consumed, data.len(), "消费全部字节（v5 全帧口径）");
         // 投影空集：0 列但行数保持
-        let (proj, _) = read_pax_block_parallel(&data[4..], 1, Some(&[])).expect("投影读");
+        let (proj, _) = crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&data, 1, Some(&[])).expect("投影读");
         assert_eq!(proj.row_count, 3);
     }
 
     #[test]
     fn read_block_corrupt_row_count_rejected() {
-        // row_count 超 MAX_ROWS（1<<20）→ InvalidData 拒（损坏防护）
-        let mut bad = vec![0u8; 8];
-        bad[0..4].copy_from_slice(&((1u32 << 20) + 1).to_le_bytes());
-        let r = read_pax_block_parallel(&bad, 1, None);
-        assert!(r.is_err());
-        // row_count 0 → InvalidData
-        let mut zero = vec![0u8; 8];
-        zero[0..4].copy_from_slice(&0u32.to_le_bytes());
-        assert!(read_pax_block_parallel(&zero, 1, None).is_err());
+        // v5 块帧：[crc][block_len][row_count]——row_count 守卫在 CRC 校验之后，
+        // 构造"合法 CRC + 坏 row_count"帧来精确命中 row_count 守卫
+        // row_count 超 MAX_ROWS（1<<20）
+        let mut body: Vec<u8> = Vec::new();
+        body.extend_from_slice(&8u32.to_le_bytes()); // block_len 占位
+        body.extend_from_slice(&((1u32 << 20) + 1).to_le_bytes()); // 坏 row_count
+        let crc = crc32fast::hash(&body);
+        let mut bad = crc.to_le_bytes().to_vec();
+        bad.extend_from_slice(&body);
+        assert!(crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&bad, 1, None).is_err());
+        // row_count 0 → InvalidData（空块禁令 §4.1.1）
+        let mut body0: Vec<u8> = Vec::new();
+        body0.extend_from_slice(&8u32.to_le_bytes());
+        body0.extend_from_slice(&0u32.to_le_bytes());
+        let crc0 = crc32fast::hash(&body0);
+        let mut zero = crc0.to_le_bytes().to_vec();
+        zero.extend_from_slice(&body0);
+        assert!(crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&zero, 1, None).is_err());
     }
 }
 
@@ -1365,7 +1370,8 @@ mod v4v5_lib_matrix_tests {
     use super::*;
     use crate::columnar_store::types::TypedColumn;
     use crate::columnar_store::{ColumnBlock, ColumnValue, Encoding};
-    use crate::pax_backend::utils::{write_pax_block_with, CompressionAlgo};
+    use crate::pax_backend::utils::pax_io_v5::{read_pax_block_v5_from_slice, write_pax_block_v5};
+    use crate::pax_backend::utils::CompressionAlgo;
     use crate::pax_backend::PaxBlock;
     use std::sync::Arc;
 
@@ -1391,23 +1397,25 @@ mod v4v5_lib_matrix_tests {
             estimated_size: 0,
         };
         let mut buf = Vec::new();
-        write_pax_block_with(&mut buf, &block, CompressionAlgo::None).expect("write block");
+        write_pax_block_v5(&mut buf, &block).expect("write block");
         buf
     }
 
     /// v3 块 = [crc:4][row_count:4][keys:8n][deleted:n][col_frame]
     fn col_frame(buf: &[u8], n: usize) -> &[u8] {
-        &buf[8 + 9 * n..]
+        // v5 块帧列帧区起点：crc(4)+block_len(4)+row_count(4)+keys(8n)+deleted(⌈n/8⌉)
+        &buf[12 + 8 * n + n.div_ceil(8)..]
     }
 
     fn enc_tag_of(buf: &[u8], n: usize) -> u32 {
+        // v5 列帧公共头 enc_tag u8 在第 0 字节
         let frame = col_frame(buf, n);
-        u32::from_le_bytes(frame[4..8].try_into().unwrap())
+        frame[0] as u32
     }
 
     fn roundtrip_fixed(data: TypedColumn, n: usize) -> ColumnBlock {
         let buf = block_with(fixed_col(data, n), n);
-        let (col, _) = read_column_block_from_slice(col_frame(&buf, n)).expect("read back");
+        let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(col_frame(&buf, n)).expect("read back");
         col
     }
 
@@ -1457,7 +1465,7 @@ mod v4v5_lib_matrix_tests {
         ];
         let col = ColumnBlock::from_values(strs.iter().cloned().map(ColumnValue::Str).collect());
         let buf = block_with(col, 4);
-        let (rb, _) = read_column_block_from_slice(col_frame(&buf, 4)).expect("read str");
+        let (rb, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(col_frame(&buf, 4)).expect("read str");
         for (i, want) in strs.iter().enumerate() {
             assert_eq!(rb.get(i), Some(ColumnValue::Str(want.clone())), "row {i}");
         }
@@ -1467,7 +1475,7 @@ mod v4v5_lib_matrix_tests {
             vals.iter().cloned().map(ColumnValue::Bytes).collect(),
         );
         let buf = block_with(col, 4);
-        let (rb, _) = read_column_block_from_slice(col_frame(&buf, 4)).expect("read bytes");
+        let (rb, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(col_frame(&buf, 4)).expect("read bytes");
         match rb.data {
             TypedColumn::Bytes(vlb) => {
                 for (i, want) in vals.iter().enumerate() {
@@ -1495,7 +1503,7 @@ mod v4v5_lib_matrix_tests {
         let col = ColumnBlock::from_values(vals);
         let buf = block_with(col, 128);
         let tag = enc_tag_of(&buf, 128);
-        let (rb, _) = read_column_block_from_slice(col_frame(&buf, 128)).expect("read dict");
+        let (rb, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(col_frame(&buf, 128)).expect("read dict");
         for i in 0..128 {
             let want = if i % 2 == 0 { &long_a } else { &long_b };
             assert_eq!(rb.get(i), Some(ColumnValue::Str(want.clone())), "row {i}");
@@ -1513,7 +1521,7 @@ mod v4v5_lib_matrix_tests {
         let buf = block_with(fixed_col(TypedColumn::Decimal128(Arc::new(decs), 0), 16), 16);
         let frame = col_frame(&buf, 16);
         assert_eq!(
-            skip_column_block_from_slice(frame).expect("v4 skip"),
+            crate::pax_backend::utils::pax_io_v5::skip_column_block_v5(frame).expect("dec fixed skip"),
             frame.len()
         );
 
@@ -1522,7 +1530,7 @@ mod v4v5_lib_matrix_tests {
         let frame = col_frame(&buf, 40);
         assert_eq!(enc_tag_of(&buf, 40), ENC_TAG_V5_FORBP, "窄域 I64 应落 forbp");
         assert_eq!(
-            skip_column_block_from_slice(frame).expect("v5 skip"),
+            crate::pax_backend::utils::pax_io_v5::skip_column_block_v5(frame).expect("forbp skip"),
             frame.len()
         );
     }
@@ -1536,7 +1544,7 @@ mod v4v5_lib_matrix_tests {
             .collect();
         let buf = block_with(fixed_col(TypedColumn::I64(Arc::new(i64s.clone())), 256), 256);
         assert_eq!(enc_tag_of(&buf, 256), ENC_TAG_V4_FIXED, "宽值域回落 v4-fixed");
-        let (col, _) = read_column_block_from_slice(col_frame(&buf, 256)).expect("read zstd");
+        let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(col_frame(&buf, 256)).expect("read zstd");
         match col.data {
             TypedColumn::I64(v) => assert_eq!(v.as_ref(), &i64s, "zstd region 解压往返"),
             other => panic!("I64 读回变体错: {other:?}"),
@@ -1611,7 +1619,7 @@ mod v4v5_lib_matrix_tests {
         col.null_bitmap = (0..n).map(|i| i % 5 == 0).collect();
         let buf = block_with(col, n);
         assert_eq!(enc_tag_of(&buf, n), ENC_TAG_V5_FORBP);
-        let (rb, _) = read_column_block_from_slice(col_frame(&buf, n)).expect("read nulls");
+        let (rb, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(col_frame(&buf, n)).expect("read nulls");
         assert_eq!(rb.null_bitmap, (0..n).map(|i| i % 5 == 0).collect::<Vec<_>>());
         for i in 0..n {
             if i % 5 != 0 {
@@ -1920,10 +1928,14 @@ mod r28_v4_var_dict_guards_tests {
         // 码本 <4B
         let f = v4_dict_frame(1, PHYS_STR, &validity, &[1, 2, 3], &[0]);
         assert!(read_err(&f, "码本过短").to_string().contains("codebook too short"));
-        // distinct=0
+        // distinct=0：v1.13 合法化（全 null 串列 try_dict_raw 可产出——nation.pax
+        // 迁移对拍实证写读不一致后放宽）。全 null 列 validity 应全 1
+        //（原构造 validity 全 0 = 非 null 行却无码本 = 非法组合）
         let mut cb = 0u32.to_le_bytes().to_vec();
-        let f = v4_dict_frame(1, PHYS_STR, &validity, &cb, &[0]);
-        assert!(read_err(&f, "distinct=0").to_string().contains("distinct out of range"));
+        let all_null_validity = [0b1u8; 1];
+        let f = v4_dict_frame(1, PHYS_STR, &all_null_validity, &cb, &[0]);
+        assert!(crate::pax_backend::utils::pax_io_column::read_column_block_from_slice(&f).is_ok(),
+            "distinct=0（全 null 列）应合法");
         // distinct=257
         cb.clear();
         cb.extend_from_slice(&257u32.to_le_bytes());
@@ -2157,26 +2169,16 @@ mod r31_v4_coverage_set_pin_tests {
     use crate::columnar_store::types::TypedColumn;
     use std::sync::Arc;
 
-    /// 单列块写盘 → 读回帧头 enc_tag（data_count[4B] + enc_tag[4B]）。
-    fn enc_tag_of_block(col: ColumnBlock) -> u32 {
+    /// 单列块写盘 → 读回列帧头 enc_tag。
+    /// v5 块帧：[crc][block_len][row_count][keys n×8][deleted ⌈n/8⌉][列帧...]；
+    /// 列帧公共头 enc_tag u8 在列帧起始（= 12 + n×8 + ⌈n/8⌉ 处）。
+    fn enc_tag_of_block(col: &ColumnBlock) -> u32 {
         let mut buf: Vec<u8> = Vec::new();
-        crate::pax_backend::utils::pax_io::write_pax_block_with(
-            &mut buf,
-            &block_of(col),
-            crate::pax_backend::utils::pax_io::CompressionAlgo::None,
-        )
-        .expect("写块");
-        // 块帧：[crc32:u32][row_count:u32][keys×n][deleted×n][列帧...]
-        // None 压缩列帧头：[data_count:u32][enc_tag:u32]
-        let mut p = 4usize; // 跳 crc
-        let _rows = u32::from_le_bytes(buf[p..p + 4].try_into().unwrap());
-        p += 4;
-        // keys 是 i64×rows？——直接扫前 64 字节找合法 enc_tag 更稳：
-        // 帧头紧随 row_count 之后是 keys 数组（i64 each）+ deleted（u8 each）+ 列帧。
-        // 用公式：pos = 4(crc)+4(rows)+rows*8(keys)+rows*1(deleted)
-        let rows = _rows as usize;
-        p += rows * 8 + rows;
-        u32::from_le_bytes(buf[p + 4..p + 8].try_into().unwrap())
+        crate::pax_backend::utils::pax_io_v5::write_pax_block_v5(&mut buf, &block_of(col.clone()))
+            .expect("写块");
+        let n = col.row_count;
+        let p = 12 + n * 8 + n.div_ceil(8);
+        buf[p] as u32
     }
 
     fn block_of(col: ColumnBlock) -> crate::pax_backend::pax_blocks::PaxBlock {
@@ -2225,7 +2227,7 @@ mod r31_v4_coverage_set_pin_tests {
             ("Timestamp·窄域", cb(TypedColumn::Timestamp(Arc::new((1_700_000_000_000i64..1_700_000_000_000 + n as i64).collect()))), ENC_TAG_V5_FORBP),
         ];
         for (name, col, expect) in cases {
-            let tag = enc_tag_of_block(col);
+            let tag = enc_tag_of_block(&col);
             assert_eq!(tag, expect, "{name} 覆盖集漂移：期望 enc {expect} 实得 {tag}");
         }
     }
@@ -2254,7 +2256,7 @@ mod r31_v4_coverage_set_pin_tests {
             ("Json", cb_vals((0..n).map(|i| crate::columnar_store::ColumnValue::Json(format!("{{\"k\":{i}}}").into_bytes())).collect()), ENC_TAG_V4_VAR),
         ];
         for (name, col, expect) in cases {
-            let tag = enc_tag_of_block(col);
+            let tag = enc_tag_of_block(&col);
             assert_eq!(tag, expect, "{name} 覆盖集漂移：期望 enc {expect} 实得 {tag}");
         }
     }
@@ -2318,14 +2320,9 @@ mod r31_v4_coverage_set_pin_tests {
         let n = 25usize; // 奇数：I4 尾部 padding 路径必踩
         let roundtrip = |col: ColumnBlock| -> ColumnBlock {
             let mut buf: Vec<u8> = Vec::new();
-            crate::pax_backend::utils::pax_io::write_pax_block_with(
-                &mut buf,
-                &block_of(col),
-                crate::pax_backend::utils::pax_io::CompressionAlgo::None,
-            )
+            crate::pax_backend::utils::pax_io_v5::write_pax_block_v5(&mut buf, &block_of(col))
             .expect("写块");
-            let payload = &buf[4..]; // 跳 CRC
-            let (back, _) = read_pax_block_parallel(payload, 1, None).expect("读回");
+            let (back, _) = crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
             back.columns.into_iter().next().unwrap()
         };
 

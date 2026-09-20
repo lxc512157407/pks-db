@@ -1,17 +1,21 @@
 //! PAX 持久化：PaxBlock 读取与反序列化
+//!
+//! batch-1 v4 读臂删除（plan46 §4.6 迁移完成即删）后的存量：
+//! - [`read_pax_block_v3_from_slice`]：v3/v4 块帧读（迁移工具 pax_v4_v5_diff
+//!   的源侧依赖——120/120 迁移已完成，生产读路径不再使用；工具保留供
+//!   后续数据集迁移/开源 checklist §8.3"迁移工具公开源码"）
+//! - [`read_keys_from_slice`]：v5 块帧 keys 段读取（pax_io_v5 消费）
+//! - v1/v2 块帧读、v4 列级并行读、delta v3 读等生产臂已删除——v5 读臂
+//!   在 `pax_io_v5.rs`（块帧/列帧/zone_map 41B 全新布局）
 
 use crate::columnar_store::ColumnBlock;
 use crate::pax_backend::pax_blocks::PaxBlock;
 use std::io::{self};
 
-// ========================================================================
-// 读取（反序列化）— 基于字节切片
-// ========================================================================
-
-/// 从字节切片解析 PaxBlock（生产路径：pax_io_table.rs::load_blocks 调用）
-/// v3 块帧：`[crc32:u32][payload]`——解析 payload 后校验 CRC，损坏响亮报错。
-/// v1/v2 文件（无 CRC）走 [`read_pax_block_from_slice`]（调用方按文件版本选路）。
-/// `projected` 见 [`read_pax_block_from_slice`]。
+/// 从字节切片解析 v3/v4 块帧：`[crc32:u32][payload]`——解析 payload 后校验
+/// CRC，损坏响亮报错。**迁移工具（pax_v4_v5_diff）专用**——生产读路径
+/// （load/lazy）已全走 v5（`pax_io_v5::read_pax_block_v5_from_slice`）。
+/// `projected: Some(&[col_idx])` = 投影懒解压：只解投影列，非投影列跳帧。
 pub fn read_pax_block_v3_from_slice(
     data: &[u8],
     num_columns: usize,
@@ -61,7 +65,6 @@ pub fn read_pax_block_from_slice(
     let row_count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
     // 18-🟠-1: row_count 来自不可信磁盘头，u32 可达 4G。若不加界，
     // read_keys_from_slice 会 Vec::with_capacity(4G) → OOM。
-    // 单块真实行数远小于 1<<20，超出即判损坏。
     const MAX_ROWS: usize = 1 << 20;
     if row_count > MAX_ROWS {
         return Err(io::Error::new(
@@ -69,10 +72,7 @@ pub fn read_pax_block_from_slice(
             format!("row_count {row_count} exceeds MAX_ROWS {MAX_ROWS} (possible corruption)"),
         ));
     }
-    // 校验体系补课 ⑤（fuzz 实证）：row_count == 0 不是合法块——合法块恒
-    // ≥1 行（rotation 只在 buffer 满时产块）。零行块的 payload 为空、
-    // CRC32(空) = 0，会让"偏移指向文件零字节区"的畸形 idx 静默读成
-    // 空块（静默丢行）——结构性拒绝，不依赖校验和。
+    // 校验体系补课 ⑤（fuzz 实证）：row_count == 0 不是合法块。
     if row_count == 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -112,7 +112,7 @@ pub fn read_pax_block_from_slice(
     ))
 }
 
-/// 从字节切片读 keys
+/// 从字节切片读 keys（v5 块帧 keys 段——pax_io_v5 消费）
 pub fn read_keys_from_slice(data: &[u8], pos: &mut usize, row_count: usize) -> io::Result<Vec<i64>> {
     let keys_size = row_count * 8;
     if data.len() < *pos + keys_size {
@@ -136,7 +136,7 @@ pub fn read_keys_from_slice(data: &[u8], pos: &mut usize, row_count: usize) -> i
     Ok(keys)
 }
 
-/// 从字节切片读 deleted 标记
+/// 从字节切片读 deleted 标记（v3/v4 每行 1B——迁移工具路径）
 pub fn read_deleted_from_slice(
     data: &[u8],
     pos: &mut usize,
@@ -151,162 +151,4 @@ pub fn read_deleted_from_slice(
     let deleted: Vec<bool> = (0..row_count).map(|i| data[*pos + i] != 0).collect();
     *pos += row_count;
     Ok(deleted)
-}
-
-// ========================================================================
-// plan37 P0：列级并行读块封装（调用 pax_io_column 两阶段实现）
-// ========================================================================
-
-/// 列级并行读块（v1/v2 文件，无 CRC）。与 `read_pax_block_from_slice` 同入口，
-/// 内部走两阶段 rayon 列并行解压。`projected` 同 [`read_pax_block_from_slice`]。
-pub fn read_pax_block_parallel(
-    data: &[u8],
-    num_columns: usize,
-    projected: Option<&[usize]>,
-) -> io::Result<(PaxBlock, usize)> {
-    super::pax_io_column::read_pax_block_parallel(data, num_columns, projected)
-}
-
-/// 列级并行读块（v3 文件，带 CRC 前缀）。与 `read_pax_block_v3_from_slice` 同入口，
-/// 内部走两阶段 rayon 列并行解压。`projected` 同 [`read_pax_block_from_slice`]。
-pub fn read_pax_block_v3_parallel(
-    data: &[u8],
-    num_columns: usize,
-    projected: Option<&[usize]>,
-) -> io::Result<(PaxBlock, usize)> {
-    if data.len() < 4 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "v3 block too small (missing CRC prefix)",
-        ));
-    }
-    let expect = u32::from_le_bytes(
-        data.get(0..4)
-            .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "v3 block CRC prefix truncated")
-            })?,
-    );
-    let (block, consumed) = read_pax_block_parallel(&data[4..], num_columns, projected)?;
-    let actual = crc32fast::hash(&data[4..4 + consumed]);
-    if actual != expect {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "block CRC mismatch: stored {expect:#010x} computed {actual:#010x} (possible corruption)"
-            ),
-        ));
-    }
-    Ok((block, consumed + 4))
-}
-
-// ========================================================================
-// 第十三批洼地清偿：块读取守卫族（串行 + v3 CRC + 并行 + 投影跳帧）。
-// ========================================================================
-#[cfg(test)]
-mod r24_read_guards_tests {
-    use super::*;
-    use crate::columnar_store::{ColumnBlock, ColumnValue};
-    use crate::pax_backend::PaxBlock;
-    use crate::pax_backend::utils::{write_pax_block_with, CompressionAlgo};
-
-    /// 双列块 → v3 帧字节（[crc:4][payload]）。
-    fn two_col_v3() -> Vec<u8> {
-        let b = PaxBlock {
-            keys: vec![1, 2],
-            columns: vec![
-                ColumnBlock::from_values(vec![ColumnValue::I64(10), ColumnValue::I64(20)]),
-                ColumnBlock::from_values(vec![
-                    ColumnValue::Str("a".into()),
-                    ColumnValue::Str("b".into()),
-                ]),
-            ],
-            deleted: vec![false, false],
-            row_count: 2,
-            bloom: None,
-            evicted: false,
-            estimated_size: 0,
-        };
-        let mut buf = Vec::new();
-        write_pax_block_with(&mut buf, &b, CompressionAlgo::None).expect("write block");
-        buf
-    }
-
-    /// 帧过小（缺 CRC 前缀）：串行与并行双入口（20-24 / 178-181）。
-    #[test]
-    fn r24_v3_too_small() {
-        assert!(read_pax_block_v3_from_slice(&[1, 2], 1, None).is_err());
-        assert!(read_pax_block_v3_parallel(&[1], 1, None).is_err());
-    }
-
-    /// CRC 损坏响亮报错：串行（34-43）与并行（193-198）双入口。
-    #[test]
-    fn r24_v3_crc_mismatch() {
-        let mut bad = two_col_v3();
-        bad[1] ^= 0xFF;
-        let e = match read_pax_block_v3_from_slice(&bad, 2, None) {
-            Err(e) => e,
-            Ok(_) => panic!("串行应拒"),
-        };
-        assert!(e.to_string().contains("CRC mismatch"), "实际: {e}");
-        assert!(read_pax_block_v3_parallel(&bad, 2, None).is_err(), "并行应拒");
-    }
-
-    /// row_count 不可信头双守卫：超 MAX_ROWS（66-70）与零行（76-81）。
-    #[test]
-    fn r24_row_count_guards() {
-        let huge = [0xFFu8; 8];
-        let e = match read_pax_block_from_slice(&huge, 1, None) {
-            Err(e) => e,
-            Ok(_) => panic!("超界应拒"),
-        };
-        assert!(e.to_string().contains("MAX_ROWS"), "实际: {e}");
-        let zero = [0u8; 8];
-        let e = match read_pax_block_from_slice(&zero, 1, None) {
-            Err(e) => e,
-            Ok(_) => panic!("零行应拒"),
-        };
-        assert!(e.to_string().contains("row_count 0"), "实际: {e}");
-    }
-
-    /// keys/deleted 段截断（84-89 / 119 / 146-149）。
-    #[test]
-    fn r24_keys_deleted_truncated() {
-        let mut keys_only = 2u32.to_le_bytes().to_vec();
-        keys_only.extend_from_slice(&[0u8; 4]); // 需 16B 只给 4B
-        let e = match read_pax_block_from_slice(&keys_only, 1, None) {
-            Err(e) => e,
-            Ok(_) => panic!("keys 截断应拒"),
-        };
-        assert!(e.to_string().contains("keys truncated"), "实际: {e}");
-        let mut no_deleted = 1u32.to_le_bytes().to_vec();
-        no_deleted.extend_from_slice(&0i64.to_le_bytes()); // keys 齐，deleted 缺
-        let e = match read_pax_block_from_slice(&no_deleted, 1, None) {
-            Err(e) => e,
-            Ok(_) => panic!("deleted 截断应拒"),
-        };
-        assert!(e.to_string().contains("deleted truncated"), "实际: {e}");
-    }
-
-    /// 串行读 Ok 路径（101-112）+ 投影懒解压跳帧臂（89-94）：
-    /// 非投影列空占位保持列序，投影列数据完好。
-    #[test]
-    fn r24_serial_roundtrip_and_projected_skip() {
-        let v = two_col_v3();
-        let payload = &v[4..];
-
-        // 全列
-        let (blk, consumed) = read_pax_block_from_slice(payload, 2, None).expect("全列读");
-        assert_eq!(blk.keys, vec![1, 2]);
-        assert_eq!(blk.columns.len(), 2);
-        assert_eq!(blk.columns[0].row_count, 2);
-        assert_eq!(consumed + 4, v.len(), "消费恰好整帧");
-
-        // 投影 [0]：列 1 跳帧空占位
-        let (blk, consumed) = read_pax_block_from_slice(payload, 2, Some(&[0])).expect("投影读");
-        assert_eq!(blk.keys, vec![1, 2]);
-        assert_eq!(blk.columns[0].row_count, 2, "投影列完好");
-        assert_eq!(blk.columns[1].row_count, 0, "非投影列空占位");
-        assert_eq!(consumed + 4, v.len());
-    }
 }

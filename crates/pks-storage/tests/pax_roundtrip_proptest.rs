@@ -16,7 +16,7 @@
 use pks_common::column_value::ColumnValue;
 use pks_storage::pax_backend::{
     PaxBlock,
-    utils::{CompressionAlgo, read_pax_block_from_slice, read_pax_block_v3_from_slice, write_pax_block_with},
+    utils::{CompressionAlgo, read_pax_block_v3_from_slice, read_pax_block_v5_from_slice, write_pax_block_v5},
 };
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -73,11 +73,12 @@ proptest! {
         }
         let original = block_snapshot(&block);
 
-        for algo in [CompressionAlgo::None, CompressionAlgo::Lz4, CompressionAlgo::Zstd] {
+        {
+            // v5 写侧 region 压缩策略内建（zstd L3），无 algo 参数
             let mut buf = Vec::new();
-            write_pax_block_with(&mut buf, &block, algo).expect("encode");
+            write_pax_block_v5(&mut buf, &block).expect("encode");
 
-            let (decoded, _consumed) = read_pax_block_v3_from_slice(&buf, block.columns.len(), None)
+            let (decoded, _consumed) = read_pax_block_v5_from_slice(&buf, block.columns.len(), None)
                 .expect("decode must succeed");
             prop_assert_eq!(&decoded.keys, &block.keys, "keys");
             prop_assert_eq!(decoded.row_count, block.row_count, "row_count");
@@ -94,8 +95,8 @@ proptest! {
             return Ok(());
         }
         let mut buf = Vec::new();
-        write_pax_block_with(&mut buf, &block, CompressionAlgo::Lz4).expect("encode v3");
-        let (decoded, _consumed) = read_pax_block_v3_from_slice(&buf, block.columns.len(), None)
+        write_pax_block_v5(&mut buf, &block).expect("encode v3");
+        let (decoded, _consumed) = read_pax_block_v5_from_slice(&buf, block.columns.len(), None)
             .expect("v3 decode must succeed (CRC valid)");
         prop_assert_eq!(&decoded.keys, &block.keys);
         prop_assert_eq!(decoded.row_count, block.row_count);
@@ -109,12 +110,12 @@ proptest! {
             return Ok(());
         }
         let mut buf1 = Vec::new();
-        write_pax_block_with(&mut buf1, &block, CompressionAlgo::Zstd).expect("encode #1");
-        let (d1, _) = read_pax_block_v3_from_slice(&buf1, block.columns.len(), None).expect("decode #1");
+        write_pax_block_v5(&mut buf1, &block).expect("encode #1");
+        let (d1, _) = read_pax_block_v5_from_slice(&buf1, block.columns.len(), None).expect("decode #1");
 
         let mut buf2 = Vec::new();
-        write_pax_block_with(&mut buf2, &d1, CompressionAlgo::Zstd).expect("encode #2");
-        let (d2, _) = read_pax_block_v3_from_slice(&buf2, block.columns.len(), None).expect("decode #2");
+        write_pax_block_v5(&mut buf2, &d1).expect("encode #2");
+        let (d2, _) = read_pax_block_v5_from_slice(&buf2, block.columns.len(), None).expect("decode #2");
 
         prop_assert_eq!(&d2.keys, &block.keys, "keys 幂等");
         prop_assert_eq!(d2.row_count, block.row_count, "row_count 幂等");

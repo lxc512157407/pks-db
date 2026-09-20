@@ -45,14 +45,10 @@ pub use filter::{
 };
 
 // PAX 持久化 - 写入（write_pax_block 仅供 crate 内部使用）
-pub(crate) use pax_io::write_pax_block;
-pub use pax_io::{CompressionAlgo, PaxBlockWriter, flush_table_to_file, flush_table_to_file_with, write_pax_block_with};
+pub use pax_io::{CompressionAlgo, PaxBlockWriter, flush_table_to_file, flush_table_to_file_with};
 
 // PAX 持久化 - 块级读取
-pub use pax_io_read::{
-    read_pax_block_from_slice, read_pax_block_v3_from_slice, read_pax_block_parallel,
-    read_pax_block_v3_parallel,
-};
+pub use pax_io_read::read_pax_block_v3_from_slice;
 
 // PAX 持久化 - 列级读取
 pub use pax_io_column::{read_column_block_from_slice, read_cv_from_slice, skip_column_block_from_slice};
@@ -61,7 +57,7 @@ pub(crate) use pax_io::write_cv_to_vec;
 
 // PAX 持久化 - 表级加载
 pub use pax_io_table::load_table_from_file;
-// batch-1：v5 编解码公开面（迁移工具 pax_v4_v5_diff 消费）
+// batch-1：v5 编解码公开面（迁移工具/增量检查点 delta 消费）
 pub use pax_io_v5::{
     read_header_any, read_pax_block_v5_from_slice, write_header_v5, write_pax_block_v5,
     BLOCK_BYTES_DEFAULT,

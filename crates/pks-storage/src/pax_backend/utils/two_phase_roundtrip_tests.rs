@@ -11,8 +11,9 @@
 
 use crate::columnar_store::{ColumnBlock, ColumnValue};
 use crate::pax_backend::pax_blocks::PaxBlock;
-use crate::pax_backend::utils::pax_io::{write_pax_block_with, CompressionAlgo};
-use crate::pax_backend::utils::pax_io_column::read_pax_block_parallel;
+use crate::pax_backend::utils::pax_io_v5::write_pax_block_v5;
+use crate::pax_backend::utils::CompressionAlgo;
+use crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice;
 
 fn make_block(rows: usize) -> PaxBlock {
     let mut block = PaxBlock::new(1);
@@ -27,11 +28,10 @@ fn make_block(rows: usize) -> PaxBlock {
 }
 
 fn verify_roundtrip(bytes: &[u8], rows: usize) {
-    // v3+ 块帧 = [crc32:u32][payload]——read_pax_block_parallel 吃裸 payload，跳 4B CRC
-    let payload = &bytes[4..];
+    // v5 块帧整帧读：[crc][block_len][row_count][...]
     let (block, consumed) =
-        read_pax_block_parallel(payload, 1, None).expect("块读回");
-    assert!(consumed <= payload.len());
+        read_pax_block_v5_from_slice(bytes, 1, None).expect("块读回");
+    assert_eq!(consumed, bytes.len(), "消费整帧");
     assert_eq!(block.row_count, rows, "行数守恒");
     assert_eq!(block.keys, (0..rows as i64).collect::<Vec<_>>(), "keys 守恒");
     let col = block.columns.first().expect("列存在");
@@ -47,7 +47,7 @@ fn verify_roundtrip(bytes: &[u8], rows: usize) {
 fn block_roundtrip_algo_lz4() {
     let block = make_block(64);
     let mut bytes = Vec::new();
-    write_pax_block_with(&mut bytes, &block, CompressionAlgo::Lz4).expect("写块");
+    write_pax_block_v5(&mut bytes, &block).expect("写块");
     assert!(bytes.len() > 4);
     verify_roundtrip(&bytes, 64);
 }
@@ -57,7 +57,7 @@ fn block_roundtrip_algo_lz4() {
 fn block_roundtrip_algo_zstd() {
     let block = make_block(96);
     let mut bytes = Vec::new();
-    write_pax_block_with(&mut bytes, &block, CompressionAlgo::Zstd).expect("写块");
+    write_pax_block_v5(&mut bytes, &block).expect("写块");
     verify_roundtrip(&bytes, 96);
 }
 
@@ -75,11 +75,10 @@ fn projected_skips_non_projected() {
         ColumnBlock::from_values((0..64i64).map(ColumnValue::I64).collect()),
     ];
     let mut bytes = Vec::new();
-    write_pax_block_with(&mut bytes, &block, CompressionAlgo::Zstd).expect("写块");
+    write_pax_block_v5(&mut bytes, &block).expect("写块");
 
-    let payload = &bytes[4..];
     let (block, _) =
-        read_pax_block_parallel(payload, 2, Some(&[0])).expect("投影读回");
+        read_pax_block_v5_from_slice(&bytes, 2, Some(&[0])).expect("投影读回");
     assert_eq!(block.row_count, 64);
     // 列 0 完整解出
     assert_eq!(

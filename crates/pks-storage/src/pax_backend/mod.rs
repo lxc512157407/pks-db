@@ -737,7 +737,9 @@ impl PaxBackend {
                 self.incremental
                     .write_delta(&pax_path, total_blocks as u32, |w, block_idx| {
                         if let Some(block) = table.blocks.get(block_idx) {
-                            utils::write_pax_block(w, block)
+                            // batch-1：delta 块切 v5 块帧（与 .pax 主体同格式；
+                            // 旧 v3 delta 残留由回放失败静默降级兜底——基线+WAL 可恢复）
+                            super::pax_backend::utils::pax_io_v5::write_pax_block_v5(w, block)
                         } else {
                             Ok(())
                         }
@@ -1323,11 +1325,10 @@ fn apply_incremental_delta(
     let num_columns = entity.fields.len();
     let replay_result = incremental.read_delta(pax_path, |block_idx, payload| {
         // payload 是已 decode 的单块字节流（read_delta_blocks 内部已调 decode_delta_payload）。
-        // 与 write_pax_block 对称：写入端是 v3 帧（[crc32:4][payload]），读取必须走
-        // read_pax_block_v3_parallel 剥 CRC——🔴 此前误用无 CRC 的 read_pax_block_parallel，
-        // CRC 四字节被当 row_count（垃圾值超 MAX_ROWS）→ 回放恒 Err → 静默降级保留基线，
-        // 增量检查点恢复面全断（18-🔴-2 的修复从未真正生效，diag_incremental_minimal 实锤）。
-        match utils::pax_io_read::read_pax_block_v3_parallel(payload, num_columns, None) {
+        // batch-1：delta 块切 v5 块帧（[crc][block_len][...]），读取走 read_pax_block_v5_from_slice
+        //（v1.13 历史注释：🔴 18-🔴-2 曾误用无 CRC 的 read_pax_block_parallel 导致回放全断——
+        //  v5 读函数自带 CRC/长度校验，语义覆盖）。
+        match super::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(payload, num_columns, None) {
             Ok((block, consumed)) => {
                 if block_idx < table.blocks.len() {
                     table.blocks[block_idx] = block;

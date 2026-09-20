@@ -8,7 +8,7 @@ use pks_storage::columnar_store::types::TypedColumn;
 use pks_storage::columnar_store::{ColumnBlock, Encoding};
 use pks_storage::pax_backend::PaxBlock;
 use pks_storage::pax_backend::utils::{
-    read_pax_block_v3_parallel, skip_column_block_from_slice, write_pax_block_with,
+    read_pax_block_v5_from_slice, skip_column_block_from_slice, write_pax_block_v5,
     CompressionAlgo,
 };
 use std::sync::Arc;
@@ -52,14 +52,14 @@ fn make_block(col: ColumnBlock) -> (Vec<u8>, usize) {
         estimated_size: 0,
     };
     let mut buf = Vec::new();
-    write_pax_block_with(&mut buf, &block, CompressionAlgo::None).expect("write block");
+    write_pax_block_v5(&mut buf, &block).expect("write block");
     (buf, n)
 }
 
 /// 整块写→读 roundtrip，返回读回的唯一列。
 fn roundtrip(col: ColumnBlock) -> ColumnBlock {
     let (buf, _) = make_block(col);
-    let (rb, _) = read_pax_block_v3_parallel(&buf, 1, None).expect("read block");
+    let (rb, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("read block");
     assert_eq!(rb.columns.len(), 1);
     rb.columns.into_iter().next().unwrap()
 }
@@ -67,8 +67,8 @@ fn roundtrip(col: ColumnBlock) -> ColumnBlock {
 /// 断言写侧选择的 enc_tag（定位到列帧首部读第 5..9 字节）。
 fn encoded_tag(col: ColumnBlock) -> u32 {
     let (buf, n) = make_block(col);
-    let off = 4 + 4 + n * 8 + n; // crc + row_count + keys + deleted
-    u32::from_le_bytes(buf[off + 4..off + 8].try_into().unwrap())
+    let off = 12 + n * 8 + n.div_ceil(8); // crc + block_len + row_count + keys + deleted 位图
+    buf[off] as u32
 }
 
 fn assert_str_roundtrip(back: &ColumnBlock, expect: Vec<Option<&str>>) {
@@ -142,7 +142,8 @@ fn dict_distinct_boundary() {
     };
     let v256 = mk_vals(256);
     let r256: Vec<Option<&str>> = v256.iter().map(|o| o.as_deref()).collect();
-    assert_eq!(encoded_tag(str_col(r256.clone())), 9, "256 distinct 应仍字典化");
+    // v5：码域 1..=distinct 需 u8（≤255）——256 distinct 回落 VAR（v1.13 口径）
+    assert_eq!(encoded_tag(str_col(r256.clone())), 7, "256 distinct 回落 V4_VAR（v5 码域 u8 上限）");
     let back = roundtrip(str_col(r256.clone()));
     assert_str_roundtrip(&back, r256);
 
@@ -180,9 +181,8 @@ fn dict_skip_matches_read_consumed() {
     let vals: Vec<Option<&str>> =
         (0..400).map(|i| Some(brands[i % brands.len()])).collect();
     let (buf, n) = make_block(str_col(vals));
-    let off = 4 + 4 + n * 8 + n;
-    let skipped = skip_column_block_from_slice(&buf[off..]).expect("skip");
-    let expect = u32::from_le_bytes(buf[off + 8..off + 12].try_into().unwrap()) as usize
-        + 12; // data_count + enc_tag + frame_len 头 + body
-    assert_eq!(skipped, expect, "skip 前进量应等于帧头 12B + frame_len");
+    let off = 12 + n * 8 + n.div_ceil(8); // v5 块帧偏移
+    let skipped = pks_storage::pax_backend::utils::pax_io_v5::skip_column_block_v5(&buf[off..]).expect("skip");
+    let expect = u32::from_le_bytes(buf[off + 5..off + 9].try_into().unwrap()) as usize; // frame_len @ 公共头 5..9
+    assert_eq!(skipped, expect, "skip 前进量应等于 frame_len（帧自描述）");
 }

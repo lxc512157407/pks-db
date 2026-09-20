@@ -456,69 +456,7 @@ pub(crate) fn try_dict_raw(
 
 /// 尝试把列块编码成 v4 帧（定宽/变长）。None = 不在覆盖集（罕见变体回退
 /// 老 tag 流路径）。
-fn try_build_v4_frame(col: &ColumnBlock) -> Option<Vec<u8>> {
-    let n = col.data.len();
-    // validity 位图：bit=1 表示 null（与老格式 null_bitmap true=null 同义）
-    let mut bitmap = vec![0u8; n.div_ceil(8)];
-    for i in 0..n {
-        if col.null_bitmap.get(i).copied().unwrap_or(false) {
-            bitmap[i / 8] |= 1 << (i % 8);
-        }
-    }
-
-    let mut regions: Vec<Vec<u8>> = Vec::with_capacity(3);
-    regions.push(bitmap);
-    // plan38 S1：定宽列先试 FOR+bitpack（值域窄 = 位宽 < 原宽×0.75），
-    // 不适用再回落 v4-fixed 裸 LE。收益大头 = Decimal128(16B 存 2 位小数)
-    // 与低基整数字族。判定单遍 min/max（null 行跳过，base 取 min）。
-    let (enc_tag, phys, width): (u32, u8, u8) =
-        if let Some((phys, width, base, bit_width, packed)) = try_forbp_raw(&col.data) {
-            // data region = [base:width][bit_width:u8][packed]
-            let mut region = Vec::with_capacity(width as usize + 1 + packed.len());
-            region.extend_from_slice(&base.to_le_bytes()[..width as usize]);
-            region.push(bit_width);
-            region.extend_from_slice(&packed);
-            regions.push(region);
-            (ENC_TAG_V5_FORBP, phys, width)
-        } else if let Some((phys, width, raw)) = typed_fixed_raw(&col.data) {
-            regions.push(raw);
-            (ENC_TAG_V4_FIXED, phys, width)
-        } else if let Some((phys, codebook, codes)) = try_dict_raw(&col.data, &col.null_bitmap) {
-            // plan43 E3：低 NDV 串列先试字典帧（体积占优才启用），不适用回落 V4_VAR
-            regions.push(codebook);
-            regions.push(codes);
-            (ENC_TAG_V4_DICT, phys, 0)
-        } else if let Some((phys, offsets_raw, bytes_raw)) = typed_var_raw(&col.data) {
-            regions.push(offsets_raw);
-            regions.push(bytes_raw);
-            (ENC_TAG_V4_VAR, phys, 0)
-        } else {
-            return None;
-        };
-
-    // 帧体：phys/width + 各 region + zone_map（老格式）
-    let mut body = Vec::new();
-    body.push(phys);
-    body.push(width);
-    for r in &regions {
-        if write_region(&mut body, r).is_err() {
-            return None;
-        }
-    }
-    if write_zone_map_to_vec(&mut body, &col.zone_map).is_err() {
-        return None;
-    }
-
-    // 完整帧：[data_count][enc_tag][frame_len][body]
-    let mut frame = Vec::with_capacity(12 + body.len());
-    frame.extend_from_slice(&(n as u32).to_le_bytes());
-    frame.extend_from_slice(&enc_tag.to_le_bytes());
-    frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    frame.extend_from_slice(&body);
-    Some(frame)
-}
-
-/// P5: 列压缩算法
+// P5: 列压缩算法
 ///
 /// - `None`：不压缩（写入原始字节，写入吞吐最高）
 /// - `Lz4`：LZ4 压缩（解压 ~4GB/s+，"热数据"首选）
@@ -624,50 +562,6 @@ pub(crate) fn sync_parent_dir(path: &Path) {
     }
 }
 
-/// 写文件头（逐字段写入，避免 packed struct 引用 UB）
-fn write_header(
-    w: &mut BufWriter<File>,
-    table: &super::super::pax_table::PaxTable,
-    field_names: &[String],
-) -> io::Result<()> {
-    let header = PaxFileHeader {
-        magic: *PAX_MAGIC,
-        version: PAX_VERSION,
-        num_blocks: table.blocks.len() as u32,
-        num_columns: field_names.len() as u32,
-        block_size: BLOCK_SIZE as u32,
-        // plan33：reserved[0] = 尾部聚类键 TLV 段标志（v2 读侧忽略 reserved，
-        // 旧版本可读 v3 数据块但丢键声明——降级安全）
-        reserved: [
-            if table.cluster_by.is_some() { 1 } else { 0 },
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        ],
-    };
-    // 逐字段写入，避免对 packed struct 取引用
-    w.write_all(&header.magic)?;
-    w.write_all(&header.version.to_le_bytes())?;
-    w.write_all(&header.num_blocks.to_le_bytes())?;
-    w.write_all(&header.num_columns.to_le_bytes())?;
-    w.write_all(&header.block_size.to_le_bytes())?;
-    w.write_all(&header.reserved)?;
-    Ok(())
-}
-
-/// plan33：尾部聚类键 TLV 段——`[u8 0x01][u32 len][key bytes]`。
-/// v2 文件（reserved[0]==0）无此段；flag 0x00 = 显式无键（防尾段歧义）。
-fn write_cluster_trailer(w: &mut BufWriter<File>, cluster_by: &Option<String>) -> io::Result<()> {
-    match cluster_by {
-        Some(key) => {
-            let kb = key.as_bytes();
-            w.write_all(&[0x01])?;
-            w.write_all(&(kb.len() as u32).to_le_bytes())?;
-            w.write_all(kb)?;
-        }
-        None => w.write_all(&[0x00])?,
-    }
-    Ok(())
-}
-
 /// 写字段名列表
 fn write_field_names(w: &mut BufWriter<File>, field_names: &[String]) -> io::Result<()> {
     for name in field_names {
@@ -676,79 +570,6 @@ fn write_field_names(w: &mut BufWriter<File>, field_names: &[String]) -> io::Res
         w.write_all(nb)?;
     }
     Ok(())
-}
-
-/// 写一个 PaxBlock 到文件（默认 LZ4）
-pub(crate) fn write_pax_block<W: PaxBlockWriter>(w: &mut W, block: &PaxBlock) -> io::Result<()> {
-    write_pax_block_with(w, block, CompressionAlgo::default())
-}
-
-/// 写一个 PaxBlock 到文件（指定压缩算法，P5）。pub：转码工具（pax_transcode）
-/// 需要块级重编码；帧格式仍单份实现（write_pax_block 同源）。
-pub fn write_pax_block_with<W: PaxBlockWriter>(
-    w: &mut W,
-    block: &PaxBlock,
-    algo: CompressionAlgo,
-) -> io::Result<()> {
-    // v3 帧：[crc32:u32][payload]。先组 payload 到临时缓冲（块 ~100KB 级，
-    // 缓冲代价可忽略）算 CRC——流式直写无法回填校验和。
-    let mut payload: Vec<u8> = Vec::with_capacity(block.row_count * 12);
-    payload.extend_from_slice(&(block.row_count as u32).to_le_bytes());
-    for &key in &block.keys {
-        payload.extend_from_slice(&key.to_le_bytes());
-    }
-    for &d in &block.deleted {
-        payload.push(d as u8);
-    }
-    for col in &block.columns {
-        // BATCH1-🔴-1 修复:原问题——写盘路径逐列调 optimize_column_encoding
-        // （B2 per-column 编码：choose_encoding→encode_column→decode_column
-        // 重建 ColumnBlock）。该函数是死功能：重建的 encoding 字段恒为
-        // Plain（encode_column 输出从不落盘），除 RLE/Delta/BitPack 白烧
-        // CPU 外还有 row_count 与 decoded 长度错位隐患；且值域探测与 v4 帧
-        // 的 FORBP/字典自适应重复。现改为直写列块，编码决策全权归
-        // try_build_v4_frame。
-        write_column_block_with(&mut payload, col, algo)?;
-    }
-    let crc = crc32fast::hash(&payload);
-    w.write_all(&crc.to_le_bytes())?;
-    w.write_all(&payload)?;
-    Ok(())
-}
-
-/// 写一个列块（v4 帧全覆盖）
-///
-/// BATCH1-🔴-2 修复:原问题——v4 帧构建失败时回退老 tag 流路径（enc_tag 0-3
-/// cv 流 + COMP_TAG 4/5 压缩帧）。Phase A-2 覆盖集扩容后 TypedColumn 全部
-/// 25 变体都在 v4 帧覆盖集内（定宽 22 + 变长 3），回退道已无生产类型可达；
-/// 保留它只会让"新变体漏登记 typed_fixed_raw/typed_var_raw"静默降级成
-/// Debug 字符串化写盘（数据类型损坏）。现改为不可达即响亮报错——新变体
-/// 必须显式扩 PHYS 空间与覆盖集（改 r31 钉死矩阵 + 台账），禁止静默回退。
-fn write_column_block_with<W: PaxBlockWriter>(
-    w: &mut W,
-    col: &ColumnBlock,
-    // BATCH1-🔴-5:algo 自 plan37 ④b 起对 v4 帧列无效果（region 级恒走
-    // write_region 的 zstd L3），Phase A-2 覆盖集扩容 + A-4 删回退道后全列
-    // 必走 v4 帧，该参数彻底死透。签名保留（pub API write_pax_block_with
-    // 的参数面不变，batch-1 v5 region 压缩策略可能复用此开关），叶子侧
-    // 改 _algo 消除 unused 警告。
-    _algo: CompressionAlgo,
-) -> io::Result<()> {
-    // plan37 ④b：v4 帧（核心变体去 tag 定宽编码，值流不逐值写类型）。
-    // 加密封装在帧外（seal 语义不变）。
-    let frame = try_build_v4_frame(col).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "v4 frame coverage gap: TypedColumn variant {:?} not in typed_fixed_raw/\
-                 typed_var_raw coverage set——新变体须扩 PHYS 空间（plan46 附录 C）\
-                 并同步 r31 钉死矩阵，禁止静默回退 legacy cv 流",
-                col.data.column_type()
-            ),
-        )
-    })?;
-    let sealed = seal_column_chunk_if_enabled(&frame)?;
-    w.write_all(&sealed)
 }
 
 /// 写 zone_map 到字节缓冲

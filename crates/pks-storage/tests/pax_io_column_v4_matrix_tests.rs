@@ -7,8 +7,9 @@ use pks_storage::columnar_store::types::TypedColumn;
 use pks_storage::columnar_store::{ColumnBlock, ColumnValue};
 use pks_storage::pax_backend::PaxBlock;
 use pks_storage::pax_backend::utils::{
-    read_column_block_from_slice, read_pax_block_v3_parallel, skip_column_block_from_slice,
-    write_pax_block_with, CompressionAlgo,
+    pax_io_v5::{read_column_block_v5_from_slice, skip_column_block_v5},
+    read_pax_block_v5_from_slice,
+    write_pax_block_v5, CompressionAlgo,
 };
 use std::sync::Arc;
 
@@ -34,18 +35,18 @@ fn block_with(col: ColumnBlock, n: usize) -> Vec<u8> {
         estimated_size: 0,
     };
     let mut buf = Vec::new();
-    write_pax_block_with(&mut buf, &block, CompressionAlgo::None).expect("write block");
+    write_pax_block_v5(&mut buf, &block).expect("write block");
     buf
 }
 
 fn col_frame(buf: &[u8], n: usize) -> &[u8] {
-    // v3 块 = [crc:4][row_count:4][keys:8n][deleted:n][col_frame]
-    &buf[8 + 9 * n..]
+    // v5 块帧 = [crc:4][block_len:4][row_count:4][keys:8n][deleted 位图:⌈n/8⌉][col_frame]
+    &buf[12 + 8 * n + n.div_ceil(8)..]
 }
 
 fn enc_tag_of(buf: &[u8], n: usize) -> u32 {
-    let frame = col_frame(buf, n);
-    u32::from_le_bytes(frame[4..8].try_into().unwrap())
+    // v5 列帧公共头：enc_tag u8 前置（第 0 字节）
+    col_frame(buf, n)[0] as u32
 }
 
 /// v4-fixed 六 PHYS 变体（U64/U32/Date/Time/Bool/Dec128）写读对称：
@@ -56,7 +57,7 @@ fn v4_fixed_six_phys_variants_roundtrip() {
     let u64s: Vec<u64> = (0..16).map(|i| (i as u64) << 56 | 0xFF).collect();
     let buf = block_with(fixed_col(TypedColumn::U64(Arc::new(u64s.clone())), 16), 16);
     assert_eq!(enc_tag_of(&buf, 16), 6, "U64 应落 v4-fixed");
-    let (col, _) = read_column_block_from_slice(col_frame(&buf, 16)).unwrap();
+    let (col, _) = read_column_block_v5_from_slice(col_frame(&buf, 16)).unwrap();
     match col.data {
         TypedColumn::U64(v) => assert_eq!(v.as_ref(), &u64s),
         other => panic!("U64 读回变体错: {other:?}"),
@@ -65,7 +66,7 @@ fn v4_fixed_six_phys_variants_roundtrip() {
     // U32（4B）
     let u32s: Vec<u32> = (0..16).map(|i| 0xF000_0000 + i as u32).collect();
     let buf = block_with(fixed_col(TypedColumn::U32(u32s.clone()), 16), 16);
-    let (col, _) = read_column_block_from_slice(col_frame(&buf, 16)).unwrap();
+    let (col, _) = read_column_block_v5_from_slice(col_frame(&buf, 16)).unwrap();
     match col.data {
         TypedColumn::U32(v) => assert_eq!(v.as_ref() as &[_], &u32s as &[_]),
         other => panic!("U32 读回变体错 (非 U32 backing)"),
@@ -75,7 +76,7 @@ fn v4_fixed_six_phys_variants_roundtrip() {
     let dates: Vec<i32> = [0, 1, 19000, -1, i32::MAX, 100, 200, 300,
         400, 500, 600, 700, 800, 900, 1000, 1100].to_vec();
     let buf = block_with(fixed_col(TypedColumn::Date(Arc::new(dates.clone())), 16), 16);
-    let (col, _) = read_column_block_from_slice(col_frame(&buf, 16)).unwrap();
+    let (col, _) = read_column_block_v5_from_slice(col_frame(&buf, 16)).unwrap();
     match col.data {
         TypedColumn::Date(v) => assert_eq!(v.as_ref(), &dates),
         other => panic!("Date 读回变体错: {other:?}"),
@@ -84,7 +85,7 @@ fn v4_fixed_six_phys_variants_roundtrip() {
     // Time（8B，i64 us）
     let times: Vec<i64> = (0..16).map(|i| 86_399_000_000 + i as i64).collect();
     let buf = block_with(fixed_col(TypedColumn::Time(Arc::new(times.clone())), 16), 16);
-    let (col, _) = read_column_block_from_slice(col_frame(&buf, 16)).unwrap();
+    let (col, _) = read_column_block_v5_from_slice(col_frame(&buf, 16)).unwrap();
     match col.data {
         TypedColumn::Time(v) => assert_eq!(v.as_ref(), &times),
         other => panic!("Time 读回变体错: {other:?}"),
@@ -93,7 +94,7 @@ fn v4_fixed_six_phys_variants_roundtrip() {
     // Bool（1B）
     let bools: Vec<bool> = (0..16).map(|i| i % 3 == 0).collect();
     let buf = block_with(fixed_col(TypedColumn::Bool(Arc::new(bools.clone())), 16), 16);
-    let (col, _) = read_column_block_from_slice(col_frame(&buf, 16)).unwrap();
+    let (col, _) = read_column_block_v5_from_slice(col_frame(&buf, 16)).unwrap();
     match col.data {
         TypedColumn::Bool(v) => assert_eq!(v.as_ref(), &bools),
         other => panic!("Bool 读回变体错: {other:?}"),
@@ -102,7 +103,7 @@ fn v4_fixed_six_phys_variants_roundtrip() {
     // Dec128（16B，宽 i128 值域）
     let decs: Vec<i128> = (0..16).map(|i| (i as i128) * 1_000_000_000_000 - 7).collect();
     let buf = block_with(fixed_col(TypedColumn::Decimal128(Arc::new(decs.clone()), 0), 16), 16);
-    let (col, _) = read_column_block_from_slice(col_frame(&buf, 16)).unwrap();
+    let (col, _) = read_column_block_v5_from_slice(col_frame(&buf, 16)).unwrap();
     match col.data {
         TypedColumn::Decimal128(v, _) => assert_eq!(v.as_ref(), &decs),
         other => panic!("Dec128 读回变体错: {other:?}"),
@@ -126,7 +127,7 @@ fn v4_var_bytes_roundtrip() {
     );
     let buf = block_with(col, 4);
     assert_eq!(enc_tag_of(&buf, 4), 7, "Bytes 应落 v4-var");
-    let (rb, _) = read_column_block_from_slice(col_frame(&buf, 4)).unwrap();
+    let (rb, _) = read_column_block_v5_from_slice(col_frame(&buf, 4)).unwrap();
     match rb.data {
         TypedColumn::Bytes(vlb) => {
             for (i, want) in vals.iter().enumerate() {
@@ -164,7 +165,7 @@ fn v4_dict_roundtrip_low_ndv() {
     let _ = col; // 占位说明
     let buf = block_with(col2, 64);
     // 低 NDV 不保证 dict：仅要求读回逐值相等（dict 或 var 均可）
-    let (rb, _) = read_column_block_from_slice(col_frame(&buf, 64)).unwrap();
+    let (rb, _) = read_column_block_v5_from_slice(col_frame(&buf, 64)).unwrap();
     for (i, want) in vals.iter().enumerate() {
         assert_eq!(rb.get(i), Some(ColumnValue::Str(want.clone())), "row {i}");
     }
@@ -176,7 +177,7 @@ fn skip_v4_frame_o1() {
     let vals: Vec<i128> = (0..16).map(|i| i as i128 * 99).collect();
     let buf = block_with(fixed_col(TypedColumn::Decimal128(Arc::new(vals), 0), 16), 16);
     let frame = col_frame(&buf, 16);
-    let consumed = skip_column_block_from_slice(frame).expect("v4 skip");
+    let consumed = skip_column_block_v5(frame).expect("v4 skip");
     assert_eq!(consumed, frame.len(), "O(1) 跳帧消费恰好整帧");
 }
 
@@ -187,7 +188,7 @@ fn v4_fixed_region_zstd_compression_arm() {
     // 64×8B = 512B < 1024 阈值 → is_comp=0。做 256 行（2048B ≥ 1024）触发压缩。
     let i64s: Vec<i64> = (0..256).map(|i| (i as i64).wrapping_mul(0x2545_F491)).collect();
     let buf = block_with(fixed_col(TypedColumn::I64(Arc::new(i64s.clone())), 256), 256);
-    let (col, _) = read_column_block_from_slice(col_frame(&buf, 256)).unwrap();
+    let (col, _) = read_column_block_v5_from_slice(col_frame(&buf, 256)).unwrap();
     match col.data {
         TypedColumn::I64(v) => assert_eq!(v.as_ref(), &i64s, "zstd region 解压往返"),
         other => panic!("I64 读回变体错: {other:?}"),

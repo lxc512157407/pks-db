@@ -748,11 +748,6 @@ name = "q1_q6_phase_timing"
 path = "examples/q1_q6_phase_timing.rs"
 required-features = ["manual-bench", "datafusion-integration"]
 
-# plan37 ①：PAX 数据集压缩转码（Zstd↔LZ4 对照实验）
-[[example]]
-name = "pax_transcode"
-path = "examples/pax_transcode.rs"
-
 # batch-1：PAX v4→v5 全量迁移 + 值级对拍（plan46 §8.2.1 #6）
 [[example]]
 name = "pax_v4_v5_diff"
