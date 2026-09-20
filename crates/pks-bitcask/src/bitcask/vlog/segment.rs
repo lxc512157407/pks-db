@@ -191,7 +191,7 @@ pub(super) fn vlog_segment_path(base_path: &Path, segment_id: u16) -> PathBuf {
     let file_name = base_path
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("pksdb");
+        .unwrap_or("vlog-seg");
     base_path.with_file_name(format!("{}.v{:04}.vlog", file_name, segment_id))
 }
 

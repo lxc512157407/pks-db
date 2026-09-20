@@ -266,18 +266,12 @@ impl VLogManager {
 
 impl Drop for VLogManager {
     fn drop(&mut self) {
-        if self.memory
-            && let Some(parent) = self.base_path.parent()
-            && let Some(prefix) = self.base_path.file_name().and_then(|n| n.to_str())
-            && let Ok(entries) = fs::read_dir(parent)
-        {
-            for entry in entries.flatten() {
-                if let Some(name) = entry.file_name().to_str()
-                    && name.starts_with(prefix)
-                    && name.ends_with(".vlog")
-                {
-                    let _ = fs::remove_file(entry.path());
-                }
+        if self.memory {
+            // §11.102: segment 路径按 id 单调递增构造（vlog_segment_path），
+            // 按 id 精准删除即可；遍历整个 TEMP 目录实测 ~640ms（TEMP 可能很大）
+            let next_id = *self.next_segment_id.lock();
+            for id in 0..next_id {
+                let _ = fs::remove_file(vlog_segment_path(&self.base_path, id));
             }
         }
     }
