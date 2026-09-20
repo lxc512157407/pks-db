@@ -2988,3 +2988,11 @@ runner 双跑守卫（写语句二跑短路，见 slt_corpus_runner.rs 工作区
   - 全链（含 drop）: 4.99s → 675ms（-86.5%）
 - **剩余瓶颈**：vlog drop 遍历 TEMP 目录删 .vlog 文件导致 640ms（可优化为精准删单文件）
 - **待验证**：bitcask lib 测试回归（1080/1080）
+
+### §11.103 VLogManager::drop 精准删除（2026-09-20 续）
+
+- **改动**：Drop 从遍历 TEMP 目录删 .vlog 文件 → 按 segment id 精准构造路径删除（O(segments) 而非 O(TEMP entries)）
+- **收益**：vlog drop 640ms → μs 级，**全链 4.99s → 40ms（-99.2%）**
+- **附加**：fallback 文件名 pksdb → vlog-seg（同步去除扫描前缀）
+- **回归**：bitcask lib 1080/1080 绿
+- **提交**：0daff7d0
