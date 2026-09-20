@@ -101,7 +101,8 @@ fn dict_roundtrip_low_ndv() {
     let vals: Vec<Option<&str>> =
         (0..512).map(|i| Some(brands[i % brands.len()])).collect();
     let col = str_col(vals.clone());
-    assert_eq!(encoded_tag(col), 9, "低 NDV 串列应走字典帧");
+    // 短串(≤8B) 低 NDV → FSST 胜出（batch-2：码本 u8 计数比 dict 小 3B）
+    assert_eq!(encoded_tag(col), 11, "短串低 NDV 应走 FSST");
     let back = roundtrip(str_col(vals.clone()));
     assert_str_roundtrip(&back, vals);
 }
@@ -128,7 +129,8 @@ fn dict_with_nulls() {
         .map(|i| if i % 7 == 3 { None } else { Some(["ALPHA", "BETA", "GAMMA"][i % 3]) })
         .collect();
     let col = str_col(vals.clone());
-    assert_eq!(encoded_tag(col), 9);
+    // ALPHA/BETA/GAMMA 均 ≤8B → FSST（null 走 0xFF 哨兵保真）
+    assert_eq!(encoded_tag(col), 11);
     let back = roundtrip(str_col(vals.clone()));
     assert_str_roundtrip(&back, vals);
 }
@@ -165,11 +167,18 @@ fn dict_empty_and_single() {
     let back = roundtrip(str_col(vals.clone()));
     assert_str_roundtrip(&back, vals);
 
-    // 50 行同值：dict = 4+4+9+50=67 < var = 51*4+9*50=654 → 字典化
+    // 50 行同值：8B 以内 → FSST（batch-2）；dict 车道用 >8B 长串验证
     //（E3-2 极低基数回落曾短暂改为断言 7，2026-09-06 SF=10 A/B 证伪后回滚）
     let vals: Vec<Option<&str>> = vec![Some("constant"); 50];
     let col = str_col(vals.clone());
-    assert_eq!(encoded_tag(col), 9, "多行单 distinct 应字典化");
+    assert_eq!(encoded_tag(col), 11, "8B 同值串应走 FSST");
+    let back = roundtrip(str_col(vals.clone()));
+    assert_str_roundtrip(&back, vals);
+
+    // >8B 长串：FSST 不适用 → dict 胜出
+    let vals: Vec<Option<&str>> = vec![Some("constant-long-value"); 50];
+    let col = str_col(vals.clone());
+    assert_eq!(encoded_tag(col), 9, "长串多行单 distinct 应字典化");
     let back = roundtrip(str_col(vals.clone()));
     assert_str_roundtrip(&back, vals);
 }

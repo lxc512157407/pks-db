@@ -2219,7 +2219,8 @@ mod r31_v4_coverage_set_pin_tests {
             ("Timestamp", cb(TypedColumn::Timestamp(Arc::new((0..n as i64).map(|i| 1_700_000_000_000i64 + i * wide_t).collect()))), ENC_TAG_V4_FIXED),
             ("Bool", cb(TypedColumn::Bool(Arc::new((0..n).map(|i| i % 2 == 0).collect()))), ENC_TAG_V4_FIXED),
             ("Dec128", cb(TypedColumn::Decimal128(Arc::new((0..n as i128).map(|i| i * 1000).collect()), 0)), ENC_TAG_V5_FORBP),
-            ("Str", cb_str(vec!["aa"; n]), ENC_TAG_V4_DICT),
+            // Str 短重复串(≤8B) → FSST 胜出（batch-2 车道顺序：FSST 先于 dict）
+            ("Str", cb_str(vec!["aa"; n]), 11),
             ("Bytes", cb_bytes(n), ENC_TAG_V4_VAR),
             // 窄域补钉：同为 I64/U64/Time/Timestamp，span 位宽 < 阈值时 FORBP 必须胜出
             ("I64·窄域", cb(TypedColumn::I64(Arc::new((0..n as i64).collect()))), ENC_TAG_V5_FORBP),

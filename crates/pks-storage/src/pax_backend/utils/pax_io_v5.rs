@@ -41,6 +41,8 @@ const ENC_V5_FORBP: u8 = 8;
 const ENC_V5_DICT: u8 = 9;
 /// FLOAT_XOR 车道（batch-2；§4.3.1 Chimp 简化——F64/F32 浮点 XOR 前导零）
 const ENC_V5_FLOAT_XOR: u8 = 10;
+/// FSST 车道（batch-2；§4.3.2 段级符号表——plan46 简化语义：一 ref = 一行值）
+const ENC_V5_FSST: u8 = 11;
 /// 公共头 flags：bit0 = 有 validity 位图（全非 null 省略）
 const FLAG_HAS_VALIDITY: u8 = 0x01;
 
@@ -486,6 +488,12 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
         } else if let Some((phys, width, raw)) = typed_fixed_raw(&col.data) {
             // fixed enc 特有：[width u8]；数据：裸 LE 值流
             (ENC_V5_FIXED, phys, width, vec![width], raw)
+        } else if let Some((codebook, refs)) =
+            try_fsst_raw(&col.data, &col.null_bitmap)
+        {
+            // FSST 车道（batch-2，§4.3.2）：短重复串（≤8B）符号表——码本比 dict
+            // 天然小 3B（u8 计数 vs u32）+ 引用流同宽，短串场景恒优先 dict
+            (ENC_V5_FSST, PHYS_STR_LOCAL, 0, codebook, refs)
         } else if let Some((phys, codebook_v4, codes_v4)) = try_dict_raw(&col.data, &col.null_bitmap) {
             // v5 dict 重编：码本条目 len 收窄 u32→u8（条目 >255B 时本车道不适用），
             // 码流按 null_bitmap 重编——真实符号 1..=distinct（v4 首现序 0 起 +1），
@@ -529,11 +537,15 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
     // body = enc 特有 + validity? + 数据 + zone_map 41B
     let mut body = Vec::with_capacity(enc_specific.len() + vlen + data.len() + 41);
     body.extend_from_slice(&enc_specific);
-    if has_null {
+    // FSST：null 编在引用流（0xFF），恒无 validity 位图
+    if has_null && enc_tag != ENC_V5_FSST {
         body.extend_from_slice(&bitmap);
     }
     body.extend_from_slice(&data);
     write_zone_map_v5(&mut body, &col.zone_map)?;
+
+    // FSST 帧强制 flags=0（null 走 0xFF 哨兵，无 validity 位图——§4.3.2）
+    let flags = if enc_tag == ENC_V5_FSST { 0 } else { flags };
 
     // frame_len 含公共头自身 11B（spec：从 enc_tag 起至 zone_map 尾）
     let frame_len = (11 + body.len()) as u32;
@@ -1046,6 +1058,71 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let nulls = bitmap_to_nulls(&vbitmap, data_count);
             (typed, nulls, zm)
         }
+        ENC_V5_FSST => {
+            // FSST 读臂（batch-2）：[sym_count u8][len+bytes]×n [ref_stream]
+            // 一 ref = 一行值（符号 1..=sym_count）；0xFF=null；0x00=转义+1B
+            if pos >= frame_end {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_count missing"));
+            }
+            let sym_count = data[pos] as usize;
+            pos += 1;
+            if sym_count > 254 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_count >254"));
+            }
+            let mut symbols: Vec<Vec<u8>> = Vec::with_capacity(sym_count);
+            for _ in 0..sym_count {
+                if pos >= frame_end {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_len missing"));
+                }
+                let len = data[pos] as usize;
+                pos += 1;
+                if len == 0 || len > 8 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_len invalid"));
+                }
+                if pos + len > frame_end {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym bytes truncated"));
+                }
+                symbols.push(data[pos..pos + len].to_vec());
+                pos += len;
+            }
+            let mut bytes: Vec<u8> = Vec::new();
+            let mut offsets = Vec::with_capacity(data_count + 1);
+            let mut null_bitmap_out = vec![false; data_count];
+            offsets.push(0u32);
+            let mut decoded = 0usize;
+            while decoded < data_count && pos < frame_end {
+                let b = data[pos];
+                pos += 1;
+                if b == 0xFF {
+                    null_bitmap_out[decoded] = true;
+                    offsets.push(bytes.len() as u32);
+                } else if b == 0x00 {
+                    if pos >= frame_end {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst escape truncated"));
+                    }
+                    bytes.push(data[pos]);
+                    pos += 1;
+                    offsets.push(bytes.len() as u32);
+                } else {
+                    let idx = b as usize;
+                    let sym = symbols.get(idx - 1).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "v5 fsst ref out of range")
+                    })?;
+                    bytes.extend_from_slice(sym);
+                    offsets.push(bytes.len() as u32);
+                }
+                decoded += 1;
+            }
+            if decoded < data_count {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst ref_stream short"));
+            }
+            let vlb = VarLenBuffer::from_raw(bytes, offsets).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "v5 fsst offsets invariant failed")
+            })?;
+            let typed = TypedColumn::Str(std::sync::Arc::new(vlb));
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            (typed, null_bitmap_out, zm)
+        }
         t => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -1393,6 +1470,72 @@ impl<'a> BitReaderV5<'a> {
     }
 }
 
+// ============================================================================
+// FSST 车道（batch-2，§4.3.2）：段级符号表 + 引用流
+//
+// plan46 简化语义（与 pks-format 参考读侧 decode_fsst 对齐）：
+// - 一 ref = 一行完整值：符号 1..=sym_count（len 1-8B）
+// - null 行 = 0xFF 哨兵（不查符号表）；转义 = 0x00 + 原文 1 字节
+// - 符号表：[sym_count u8][len u8 + bytes]×sym_count（编号 1 起）
+// - flags.bit0 恒 0（null 由 0xFF 承载，无 validity 位图）
+//
+// 适用：短重复串（分类字段/URL 前缀/枚举）。长串（>8B）无法单符号表示 →
+// 车道不适用回落 var/dict。
+// ============================================================================
+
+/// FSST 编码：返回 (enc_specific=码本段, data=引用流)。
+/// None = 不适用（非 Str / distinct 超 254 / 无收益）。
+pub(crate) fn try_fsst_raw(
+    t: &crate::columnar_store::types::TypedColumn,
+    null_bitmap: &[bool],
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    use crate::columnar_store::types::TypedColumn;
+    let TypedColumn::Str(vlb) = t else { return None };
+    let n = vlb.len();
+
+    // distinct 值收集（≤8B 才可作符号；>254 超码域）
+    let mut symbols: Vec<Vec<u8>> = Vec::new();
+    let mut sym_index: std::collections::HashMap<Vec<u8>, u8> = std::collections::HashMap::new();
+    let mut refs: Vec<u8> = Vec::with_capacity(n);
+    for i in 0..n {
+        if null_bitmap.get(i).copied().unwrap_or(false) {
+            refs.push(0xFF);
+            continue;
+        }
+        let val: &[u8] = vlb.get(i)?;
+        if val.is_empty() || val.len() > 8 {
+            return None; // 空串/长串无法单符号表示（空串无字节可表）
+        }
+        if !sym_index.contains_key(val) {
+            if symbols.len() >= 254 {
+                return None; // 码域满
+            }
+            sym_index.insert(val.to_vec(), (symbols.len() + 1) as u8); // 1-indexed
+            symbols.push(val.to_vec());
+        }
+        let idx = sym_index[val];
+        // 首字节为 0x00/0xFF 的值与转义/null 哨兵撞码——不能直接引用，
+        // 需走转义路径（0x00 + 原文 1B，仅 1B 值可行）
+        if val.len() == 1 && (val[0] == 0x00 || val[0] == 0xFF) {
+            return None; // 1B 值撞码且转义也撞（0x00 开头）——不适用
+        }
+        refs.push(idx);
+    }
+    // 收益判定：码本 + 引用流 vs var 车道粗估（offsets varint ~1-2B/值 + 原文）
+    let mut codebook: Vec<u8> = Vec::new();
+    codebook.push(symbols.len() as u8);
+    for s in &symbols {
+        codebook.push(s.len() as u8);
+        codebook.extend_from_slice(s);
+    }
+    let fsst_size = codebook.len() + refs.len();
+    let var_est = n.saturating_mul(2) + symbols.iter().map(|s| s.len()).sum::<usize>() * (n / symbols.len().max(1));
+    if fsst_size >= var_est {
+        return None; // 无收益（高 distinct 场景 dict/var 更优）
+    }
+    Some((codebook, refs))
+}
+
 /// FLOAT_XOR 帧的 phys → 位宽（附录 B：F64=1/8B、F32=17/4B）
 fn phys_width_for_xor(phys: u8) -> io::Result<u8> {
     match phys {
@@ -1577,6 +1720,170 @@ mod float_xor_tests {
             "压缩比 {total}/{raw} = {:.3} 应 < 0.75（spec 预期 50-70%，含帧头余量）",
             total as f64 / raw as f64
         );
+    }
+}
+
+// ============================================================================
+// FSST 车道对拍（batch-2）：pks-storage 写 → 本 crate 读臂 + pks-format 参考读侧
+// ============================================================================
+
+#[cfg(test)]
+mod fsst_tests {
+    use super::*;
+    use crate::columnar_store::ColumnValue;
+    use crate::columnar_store::ColumnBlock;
+
+    fn str_col(vals: Vec<Option<&str>>) -> ColumnBlock {
+        let mut col = ColumnBlock::from_values(
+            vals.iter()
+                .map(|v| match v {
+                    Some(s) => ColumnValue::Str((*s).into()),
+                    None => ColumnValue::Null,
+                })
+                .collect(),
+        );
+        col.finalize();
+        col.compute_zone_map();
+        col
+    }
+
+    fn block_of(col: ColumnBlock) -> crate::pax_backend::pax_blocks::PaxBlock {
+        let n = col.row_count;
+        crate::pax_backend::pax_blocks::PaxBlock {
+            keys: (0..n as i64).collect(),
+            deleted: vec![false; n],
+            columns: vec![col],
+            row_count: n,
+            bloom: None,
+            evicted: false,
+            estimated_size: 0,
+        }
+    }
+
+    /// 块帧 enc_tag（v5 帧第 12+8n+⌈n/8⌉ 字节）
+    fn lane_of(buf: &[u8], n: usize) -> u8 {
+        buf[12 + 8 * n + n.div_ceil(8)]
+    }
+
+    #[test]
+    fn fsst_lane_and_roundtrip_local() {
+        // 短重复串（分类字段形态）：FSST 应胜出 dict/var
+        let kinds = ["alpha", "beta", "gamma", "delta"];
+        let vals: Vec<Option<&str>> =
+            (0..500).map(|i| Some(kinds[i % kinds.len()])).collect();
+        let block = block_of(str_col(vals.clone()));
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        assert_eq!(lane_of(&buf, 500), 11, "短重复串应落 FSST");
+
+        // 本 crate 读臂 roundtrip
+        let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
+        for (i, want) in vals.iter().enumerate() {
+            match want {
+                Some(s) => assert_eq!(back.columns[0].get(i), Some(ColumnValue::Str((*s).into())), "row {i}"),
+                None => assert_eq!(back.columns[0].get(i), Some(ColumnValue::Null), "row {i}"),
+            }
+        }
+    }
+
+    #[test]
+    fn fsst_null_rows_via_sentinel() {
+        // null 行走 0xFF 哨兵（帧 flags=0 无 validity）
+        let vals: Vec<Option<&str>> = (0..200)
+            .map(|i| if i % 5 == 0 { None } else { Some("enum_val") })
+            .collect();
+        let block = block_of(str_col(vals.clone()));
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        assert_eq!(lane_of(&buf, 200), 11);
+        // 列帧 flags 位（公共头第 11 字节）应恒 0
+        let off = 12 + 8 * 200 + 200usize.div_ceil(8);
+        assert_eq!(buf[off + 10], 0, "FSST 帧 flags 恒 0");
+        let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
+        for (i, want) in vals.iter().enumerate() {
+            let got = back.columns[0].get(i);
+            match want {
+                Some(s) => assert_eq!(got, Some(ColumnValue::Str((*s).into())), "row {i}"),
+                None => assert!(matches!(got, Some(ColumnValue::Null)) || back.columns[0].null_bitmap.get(i).copied().unwrap_or(false), "row {i} 应 null"),
+            }
+        }
+    }
+
+    #[test]
+    fn fsst_long_strings_fall_back() {
+        // 长串（>8B 无法单符号）→ 回落 dict/var 车道
+        let vals: Vec<Option<&str>> =
+            (0..300).map(|i| Some("this-is-a-long-string-value")).collect();
+        let block = block_of(str_col(vals));
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        let lane = lane_of(&buf, 300);
+        assert_ne!(lane, 11, "长串不应落 FSST（实得 {lane}）");
+    }
+
+    #[test]
+    fn fsst_high_distinct_falls_back() {
+        // 高 distinct 短串（>254）→ 码域满回落
+        let owned: Vec<String> = (0..300).map(|i| format!("v{i:03}")).collect();
+        let vals: Vec<Option<&str>> = owned.iter().map(|s| Some(s.as_str())).collect();
+        let block = block_of(str_col(vals));
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        let lane = lane_of(&buf, 300);
+        assert_ne!(lane, 11, "高 distinct 不应落 FSST（实得 {lane}）");
+    }
+
+    /// pks-format 参考读侧独立解码对拍
+    #[test]
+    fn fsst_crosscheck_reference_reader() {
+        use pks_common::entity::{EntityDef, FieldDef, FieldType};
+        let kinds = ["/api/v1/users", "/api/v1/orders", "/api/v2/items", "/health"];
+        let vals: Vec<Option<&str>> =
+            (0..400).map(|i| if i % 9 == 0 { None } else { Some(kinds[i % kinds.len()]) }).collect();
+        let block = block_of(str_col(vals.clone()));
+        let dir = std::env::temp_dir().join(format!(
+            "fsst_{:?}",
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.pax");
+        let entity = EntityDef {
+            table_name: "t".into(),
+            fields: vec![FieldDef {
+                name: "c0".into(),
+                field_type: FieldType::String,
+                nullable: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut w = crate::pax_backend::utils::pax_stream::PaxStreamTableWriter::create(
+            &path,
+            &entity,
+            block.row_count as u64,
+            crate::pax_backend::utils::CompressionAlgo::Zstd,
+            false,
+        )
+        .expect("流创建");
+        w.write_block(block.clone()).expect("写块");
+        w.finish().expect("finish");
+        let bytes = std::fs::read(&path).expect("读回");
+
+        let pf = pks_format::pax::PaxFile::parse_pax(&bytes).expect("pks-format 解析");
+        let mut blk = pf.iter_blocks().remove(0).expect("块解析");
+        blk.parse_columns(1).expect("列帧解析");
+        if let pks_format::pax::DecodedColumn::Str(v) = &blk.column_frames[0].decoded {
+            assert_eq!(v.len(), vals.len());
+            for (i, (got, want)) in v.iter().zip(vals.iter()).enumerate() {
+                match want {
+                    Some(s) => assert_eq!(got.as_deref(), Some(*s), "row {i}"),
+                    None => assert!(got.is_none(), "row {i} 应 null"),
+                }
+            }
+        } else {
+            panic!("参考读侧应解出 Str");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
