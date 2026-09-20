@@ -2977,3 +2977,14 @@ runner 双跑守卫（写语句二跑短路，见 slt_corpus_runner.rs 工作区
 - **固定成本发现**：8 shards 仍有 2.26s，说明存在 ~2s 固定开销（与 shard 数无关），预期收益上限约 -36%
 - **v7 探针**：已编译好，待干净窗口跑（拆首调 vs 边际成本）
 - **待验证**：v7 探针归因固定成本来源（Journal / VLogManager / tempfile / mmap 逐次计时）
+
+### §11.102 临时文件名触发安全软件扫描（2026-09-20 续）
+
+- **根因定位**：pksdb-* 前缀触发腾讯电脑管家/Windows Defender minifilter 同步扫描，每次 OpenOptions::open 卡 280ms
+- **方案**：代码改名（pksdb-mem- → tmp-journal-，pksdb-vlog- → tmp-vlog-）
+- **收益**：
+  - regions: 4.19s → 11ms（-99.7%）
+  - vlog open: 950ms → 360µs（-99.96%）
+  - 全链（含 drop）: 4.99s → 675ms（-86.5%）
+- **剩余瓶颈**：vlog drop 遍历 TEMP 目录删 .vlog 文件导致 640ms（可优化为精准删单文件）
+- **待验证**：bitcask lib 测试回归（1080/1080）
