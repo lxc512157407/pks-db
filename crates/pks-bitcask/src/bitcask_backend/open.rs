@@ -99,9 +99,19 @@ pub(crate) const KEY_LOCK_SHARDS: usize = 1 << 16;
 
 impl BitcaskBackend {
     pub fn open_memory() -> PksResult<Self> {
-        let engine =
-            Arc::new(PksEngine::open_memory()?);
+        Self::open_with_engine(Arc::new(PksEngine::open_memory()?))
+    }
 
+    /// ephemeral 模式（Plan 42：纯内存引擎，µs 级打开，关闭即丢）
+    ///
+    /// 与 open_memory 同款 GC/MVCC 装配——GC 对 ephemeral 同样必要
+    ///（region 只增不减的 OOM 面与存储 backend 无关）。
+    pub fn open_ephemeral() -> PksResult<Self> {
+        Self::open_with_engine(Arc::new(PksEngine::open_ephemeral()?))
+    }
+
+    /// 内存族公共装配：GC worker + MVCC oracle + 锁分片（open_memory/open_ephemeral 共用）
+    fn open_with_engine(engine: Arc<PksEngine>) -> PksResult<Self> {
         // H15/BT2 修复：内存模式也启用后台 GC，避免 region 只增不减导致内存泄漏
         // 复用 open_path 中的 GcWorker 启动逻辑，保证一致行为
         // BATCH14-🟠-5 排除备注：内存模式启用 GC 是 H15/BT2 的刻意修复，

@@ -72,6 +72,8 @@ mod direct_scan_more_tests;
 #[cfg(test)]
 mod open_recovery_tests;
 #[cfg(test)]
+mod open_ephemeral_tests;
+#[cfg(test)]
 mod namespace_mgmt_tests;
 #[cfg(test)]
 mod scan_iter_tests;

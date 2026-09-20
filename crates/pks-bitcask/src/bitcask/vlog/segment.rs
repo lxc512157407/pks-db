@@ -33,7 +33,8 @@ pub(super) const VLOG_ENTRY_HEADER: usize = 4; // value_len: u32
 /// 单个 vLog segment
 pub(super) struct VLogSegment {
     pub(super) id: u16,
-    pub(super) file: File,
+    /// 写入后端：File = 持久化，Mem = ephemeral（Plan 42，复用 journal::WriteBackend）
+    pub(super) backend: crate::bitcask::journal::WriteBackend,
     pub(super) write_pos: u64,
     pub(super) mmap_state: ArcSwap<Mmap>,
     pub(super) mmap_lock: std::sync::Mutex<()>,
@@ -76,7 +77,7 @@ impl VLogSegment {
 
         Ok(Self {
             id,
-            file,
+            backend: crate::bitcask::journal::WriteBackend::File(file),
             write_pos,
             mmap_state: ArcSwap::from_pointee(mmap),
             mmap_lock: std::sync::Mutex::new(()),
@@ -86,6 +87,20 @@ impl VLogSegment {
     /// 内存模式（使用临时文件）
     pub(super) fn open_memory(path: &Path) -> std::io::Result<Self> {
         Self::open(path)
+    }
+
+    /// ephemeral 模式（Plan 42：纯内存，无文件 I/O）
+    ///
+    /// mmap_state 用 0 字节占位映射；读路径 is_mem() 分支直接从 Vec 切片。
+    pub(super) fn open_ephemeral(id: u16) -> std::io::Result<Self> {
+        let placeholder = unsafe { Mmap::map(&tempfile::tempfile()?)? };
+        Ok(Self {
+            id,
+            backend: crate::bitcask::journal::WriteBackend::Mem(Vec::with_capacity(64 * 1024)),
+            write_pos: 0,
+            mmap_state: ArcSwap::from_pointee(placeholder),
+            mmap_lock: std::sync::Mutex::new(()),
+        })
     }
 
     /// 追加写入 value，返回写入偏移
@@ -110,14 +125,18 @@ impl VLogSegment {
         let mut buf = Vec::with_capacity(VLOG_ENTRY_HEADER + value.len());
         buf.extend_from_slice(&value_len.to_le_bytes());
         buf.extend_from_slice(value);
-        self.file.write_all(&buf)?;
-        self.file.sync_data()?;
+        self.backend.write_all(&buf)?;
+        self.backend.sync_data()?;
         self.write_pos = new_write_pos;
         Ok(offset)
     }
 
     /// 确保 mmap 覆盖到指定偏移
     pub(super) fn ensure_mmap(&self, needed_end: usize) -> std::io::Result<()> {
+        // Plan 42: ephemeral 模式无 mmap——数据已在内存
+        if self.backend.is_mem() {
+            return Ok(());
+        }
         let mmap = self.mmap_state.load();
         if mmap.len() >= needed_end {
             return Ok(());
@@ -132,7 +151,12 @@ impl VLogSegment {
         if mmap.len() >= needed_end {
             return Ok(());
         }
-        let new_mmap = unsafe { Mmap::map(&self.file)? };
+        let new_mmap = match &self.backend {
+            crate::bitcask::journal::WriteBackend::File(f) => unsafe { Mmap::map(f)? },
+            crate::bitcask::journal::WriteBackend::Mem(_) => {
+                unreachable!("ephemeral 已在函数开头短路")
+            }
+        };
         self.mmap_state.store(Arc::new(new_mmap));
         Ok(())
     }
@@ -141,6 +165,22 @@ impl VLogSegment {
     pub(super) fn read(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
         let start = offset as usize + VLOG_ENTRY_HEADER;
         let end = start + len;
+
+        // Plan 42: ephemeral 读路径——直接从 Vec 切片
+        if self.backend.is_mem() {
+            let bytes = match &self.backend {
+                crate::bitcask::journal::WriteBackend::Mem(v) => v,
+                _ => unreachable!("is_mem 为真时必为 Mem"),
+            };
+            if end > bytes.len() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "vlog ephemeral read out of bounds",
+                ));
+            }
+            return Ok(bytes[start..end].to_vec());
+        }
+
         self.ensure_mmap(end)?;
 
         let mmap = self.mmap_state.load();

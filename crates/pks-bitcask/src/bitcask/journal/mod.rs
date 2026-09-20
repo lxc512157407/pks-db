@@ -10,8 +10,8 @@ mod core;
 mod reader;
 mod types;
 
-// 重导出所有被外部引用的公共类型
-pub use types::{AllocatedOffset, BatchResult, DurableOffset, Journal, MmapState, SyncPolicy};
+// 重导出所有被外部引用的公共类型（WriteBackend 供 vlog 复用——Plan 42 统一后端枚举）
+pub use types::{AllocatedOffset, BatchResult, DurableOffset, Journal, MmapState, SyncPolicy, WriteBackend};
 #[cfg(test)]
 mod reader_tests;
 #[cfg(test)]

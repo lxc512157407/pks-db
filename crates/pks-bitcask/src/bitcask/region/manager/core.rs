@@ -187,6 +187,36 @@ impl RegionManager {
         })
     }
 
+    /// 打开 ephemeral 模式（Plan 42：纯内存，无临时文件 I/O）
+    ///
+    /// 与 open_memory 的区别：journal 是 WriteBackend::Mem（Vec）——
+    /// 无临时文件创建/mmap/drop 清理，打开成本 µs 级。关闭即丢，无崩溃恢复语义。
+    pub fn open_ephemeral() -> std::io::Result<Self> {
+        let initial_shards = MIN_SHARDS;
+        let mut regions = HashMap::new();
+        let mut metas = HashMap::new();
+        for id in 0..initial_shards as u16 {
+            let journal = Arc::new(Journal::open_ephemeral()?);
+            metas.insert(
+                id,
+                RegionMeta::new(id, RegionState::Open, journal.file_size()),
+            );
+            regions.insert(id, journal);
+        }
+        Ok(Self {
+            base_path: PathBuf::from(":ephemeral:"),
+            regions: parking_lot::RwLock::new(regions),
+            metas: parking_lot::RwLock::new(metas),
+            active_region: AtomicU64::new(0),
+            sync_policy: SyncPolicy::OnFlush,
+            max_region_bytes: AtomicU64::new(DEFAULT_MAX_REGION_BYTES),
+            memory: true,
+            write_shards: initial_shards,
+            camal_cache: std::sync::OnceLock::new(),
+            ns_schemas: parking_lot::RwLock::new(HashMap::new()),
+        })
+    }
+
     pub(crate) fn get_region(&self, region_id: u16) -> std::io::Result<Arc<Journal>> {
         self.regions.read().get(&region_id).cloned().ok_or_else(|| {
             std::io::Error::new(

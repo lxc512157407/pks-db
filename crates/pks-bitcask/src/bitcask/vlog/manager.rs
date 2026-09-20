@@ -35,6 +35,8 @@ pub struct VLogManager {
     max_segment_bytes: u64,
     /// 是否内存模式
     memory: bool,
+    /// 是否 ephemeral 模式（Plan 42：纯内存，不轮转、Drop 不清理文件）
+    ephemeral: bool,
 }
 
 /// B48: sealed_mmaps LRU 淘汰上限——最多保留 N 个 mmap 映射
@@ -57,6 +59,7 @@ impl VLogManager {
             hot_cache: Cache::new(1024),
             max_segment_bytes: 256 * 1024 * 1024,
             memory: false,
+            ephemeral: false,
         })
     }
 
@@ -81,6 +84,25 @@ impl VLogManager {
             hot_cache: Cache::new(1024),
             max_segment_bytes: 256 * 1024 * 1024,
             memory: true,
+            ephemeral: false,
+        })
+    }
+
+    /// ephemeral 模式（Plan 42：纯内存 segment，无文件 I/O，µs 级打开）
+    ///
+    /// Drop 无文件清理；轮转时新 segment 同样纯内存。
+    pub fn open_ephemeral() -> std::io::Result<Self> {
+        let segment = VLogSegment::open_ephemeral(0)?;
+
+        Ok(Self {
+            base_path: PathBuf::from("<ephemeral-vlog>"),
+            active_segment: Mutex::new(segment),
+            next_segment_id: Mutex::new(1),
+            sealed_mmaps: Mutex::new(HashMap::new()),
+            hot_cache: Cache::new(1024),
+            max_segment_bytes: 256 * 1024 * 1024,
+            memory: false,
+            ephemeral: true, // Drop 不做任何文件清理
         })
     }
 
@@ -93,7 +115,9 @@ impl VLogManager {
     pub fn append(&self, value: &[u8]) -> std::io::Result<VLogRef> {
         let mut segment = self.active_segment.lock();
 
-        if segment.write_pos >= self.max_segment_bytes {
+        // Plan 42: ephemeral 不轮转——256MB 分段是为文件寻址设计的，
+        // 内存场景单 Vec 无段上限；轮转反而会丢数据（旧 Vec drop + 占位 mmap 缓存无数据）
+        if !self.ephemeral && segment.write_pos >= self.max_segment_bytes {
             let new_id = {
                 let mut next = self.next_segment_id.lock();
                 let id = *next;
@@ -106,7 +130,7 @@ impl VLogManager {
             let old_segment_id = segment.id;
             // 🔴-18.27 修复：sealed segment 在被替换（drop 文件句柄）前必须 fsync。
             // 原实现只缓存 mmap 不 sync——region journal 持久化了但引用的 vlog 数据可能不在磁盘上。
-            let _ = segment.file.sync_data();
+            let _ = segment.backend.sync_data();
             let old_mmap = segment.mmap_state.load_full();
             let mut sealed = self.sealed_mmaps.lock();
             sealed.insert(old_segment_id, old_mmap);
@@ -188,8 +212,8 @@ impl VLogManager {
 
     /// 刷盘
     pub fn sync(&self) -> std::io::Result<()> {
-        let segment = self.active_segment.lock();
-        segment.file.sync_data()
+        let mut segment = self.active_segment.lock();
+        segment.backend.sync_data()
     }
 
     /// OPT-1: 对活跃 segment 设置 mmap 预取策略（eMMC 读优化）
@@ -198,6 +222,11 @@ impl VLogManager {
     pub fn advise_access_pattern(&self, mode: super::segment::ScanMode) -> std::io::Result<()> {
         let segment = self.active_segment.lock();
         segment.advise_access_pattern(mode)
+    }
+
+    /// 是否 ephemeral 模式（Plan 42：纯内存 segment，无文件后端）
+    pub fn is_ephemeral(&self) -> bool {
+        self.ephemeral
     }
 
     /// 是否应该分离此 value

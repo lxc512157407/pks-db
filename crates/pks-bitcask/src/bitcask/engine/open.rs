@@ -192,6 +192,28 @@ impl PksEngine {
             compact_lock: std::sync::Mutex::new(()),
         })
     }
+
+    /// ephemeral 模式（Plan 42：全链纯内存，打开 µs 级）
+    ///
+    /// region journal + vlog 均为 WriteBackend::Mem——无临时文件、无 mmap、
+    /// 无杀软扫描面、Drop 零清理。适用于测试 fixture、临时计算、缓存场景。
+    /// 语义：关闭即丢，无崩溃恢复。
+    pub fn open_ephemeral() -> EngineResult<Self> {
+        let regions = RegionManager::open_ephemeral()?;
+        let vlog = VLogManager::open_ephemeral()?;
+        let namespaces = Arc::new(RwLock::new(HashMap::new()));
+        Ok(Self {
+            regions,
+            vlog,
+            namespaces,
+            namespace_names: RwLock::new(HashMap::new()),
+            next_ns_id: AtomicU64::new(1),
+            zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
+            zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
+            camal_cache: std::sync::OnceLock::new(),
+            compact_lock: std::sync::Mutex::new(()),
+        })
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════

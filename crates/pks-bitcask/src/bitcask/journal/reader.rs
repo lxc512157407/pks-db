@@ -12,6 +12,11 @@ impl Journal {
     /// 确保 mmap 覆盖到指定偏移，返回 mmap 引用
     #[inline]
     pub fn ensure_mmap(&self, needed_offset: u64) -> std::io::Result<()> {
+        // Plan 42: ephemeral 模式无 mmap——数据已在内存，直接满足
+        if self.is_ephemeral() {
+            return Ok(());
+        }
+
         let state = self.mmap_state.load();
         if needed_offset < state.len {
             return Ok(());
@@ -21,9 +26,12 @@ impl Journal {
         // parking_lot::Mutex::lock 不返回 Result（不会中毒），直接获取 guard
         let mut writer = self.writer.lock();
         writer.flush_batch()?;
-        let file_len = writer.file.metadata()?.len();
+        let file_len = writer.backend.data_len();
 
-        let new_mmap = unsafe { memmap2::Mmap::map(&writer.file)? };
+        let new_mmap = match &writer.backend {
+            super::types::WriteBackend::File(f) => unsafe { memmap2::Mmap::map(f)? },
+            super::types::WriteBackend::Mem(_) => unreachable!("ephemeral 已在函数开头短路"),
+        };
         drop(writer);
 
         self.mmap_state.store(Arc::new(MmapState {
@@ -35,6 +43,34 @@ impl Journal {
 
     /// 从 mmap 读取指定范围的字节
     pub fn read_at(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
+        // Plan 42: ephemeral 读路径——锁 writer 从 Vec 切片（读写串行，测试场景可接受）
+        if self.is_ephemeral() {
+            let mut writer = self.writer.lock();
+            // 先 flush 批缓冲，保证 offset 对齐到已"落盘"（进 Vec）数据
+            writer.flush_batch()?;
+            return match &writer.backend {
+                super::types::WriteBackend::Mem(v) => {
+                    let start = offset as usize;
+                    let end = start.checked_add(len).ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "ephemeral read len overflow",
+                        )
+                    })?;
+                    if end > v.len() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            format!("ephemeral read out of bounds: {start}..{end} > {}", v.len()),
+                        ));
+                    }
+                    Ok(v[start..end].to_vec())
+                }
+                super::types::WriteBackend::File(_) => {
+                    unreachable!("is_ephemeral 为真时 backend 必为 Mem")
+                }
+            };
+        }
+
         // 防止 offset + len 溢出：checked_add 失败时直接返回越界错误
         let needed = offset.checked_add(len as u64).ok_or_else(|| {
             std::io::Error::new(
@@ -72,6 +108,37 @@ impl Journal {
     where
         F: FnOnce(&[u8]) -> R,
     {
+        // Plan 42: ephemeral 读路径——锁 writer 从 Vec 切片。
+        // "零拷贝"语义在 Mem 模式下退化为引用切片（回调内仍是零拷贝，但需持锁）
+        if self.is_ephemeral() {
+            let mut writer = self.writer.lock();
+            writer.flush_batch()?;
+            return match &writer.backend {
+                super::types::WriteBackend::Mem(v) => {
+                    let start = offset as usize;
+                    let end = start.checked_add(len).ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "ephemeral read_zero_copy len overflow",
+                        )
+                    })?;
+                    if end > v.len() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            format!(
+                                "ephemeral read_zero_copy out of bounds: {start}..{end} > {}",
+                                v.len()
+                            ),
+                        ));
+                    }
+                    Ok(f(&v[start..end]))
+                }
+                super::types::WriteBackend::File(_) => {
+                    unreachable!("is_ephemeral 为真时 backend 必为 Mem")
+                }
+            };
+        }
+
         let state = self.mmap_state.load();
         let start = offset as usize;
         // 快速路径：offset 在当前 mmap 范围内
@@ -135,6 +202,41 @@ impl Journal {
     ///
     /// JRNL5 修复：遇到 CRC 错误时记录日志，方便排查数据损坏问题
     pub fn recovery_scan(&self) -> std::io::Result<Vec<(Vec<u8>, AllocatedOffset)>> {
+        // Plan 42: ephemeral 模式无文件——直接从内存 Vec 解帧
+        if self.is_ephemeral() {
+            let mut writer = self.writer.lock();
+            writer.flush_batch()?;
+            let bytes = match &writer.backend {
+                super::types::WriteBackend::Mem(v) => v.clone(),
+                super::types::WriteBackend::File(_) => {
+                    unreachable!("is_ephemeral 为真时 backend 必为 Mem")
+                }
+            };
+            drop(writer);
+            // read_frame 接受任意 Read——直接从内存字节流解帧（CRC 校验免费复用）
+            let mut cursor = std::io::Cursor::new(&bytes);
+            let mut results = Vec::new();
+            let mut offset = 0u64;
+            loop {
+                match format::read_frame(&mut cursor, &mut offset) {
+                    Ok(Some((payload, payload_offset))) => {
+                        results.push((payload, AllocatedOffset::new(payload_offset)));
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        tracing::warn!(
+                            offset,
+                            error = %e,
+                            "ephemeral recovery_scan hit corruption ({} valid records)",
+                            results.len()
+                        );
+                        break;
+                    }
+                }
+            }
+            return Ok(results);
+        }
+
         let file = File::open(&self.path)?;
         let mut reader = BufReader::new(file);
         let mut results = Vec::new();

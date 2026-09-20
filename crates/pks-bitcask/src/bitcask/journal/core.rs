@@ -5,7 +5,7 @@
 
 use super::types::{
     AllocatedOffset, AsyncIoWorker, AsyncTask, BatchResult, Journal, JournalWriter, MmapState,
-    SyncPolicy,
+    SyncPolicy, WriteBackend,
 };
 use crate::bitcask::format;
 use crate::bitcask::vlog::ScanMode;
@@ -13,7 +13,7 @@ use arc_swap::ArcSwap;
 use memmap2::Mmap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -146,6 +146,34 @@ impl Journal {
         Ok(journal)
     }
 
+    /// 创建 ephemeral 日志（Plan 42：纯内存，无文件 I/O）
+    ///
+    /// - 无临时文件、无 mmap、无目录遍历——打开成本 µs 级
+    /// - sync 为天然 no-op（内存即"持久"，无崩溃恢复语义——关闭即丢）
+    /// - swap_file 返回 Unsupported（compact 走内存重建）
+    /// - 读路径（read_at/read_zero_copy）锁 writer 从 Vec 切片
+    /// - path 为虚拟路径 "<ephemeral>"（访问器不返回错误，保持 API 兼容）
+    pub fn open_ephemeral() -> std::io::Result<Self> {
+        Ok(Self {
+            path: PathBuf::from("<ephemeral>"),
+            writer: parking_lot::Mutex::new(JournalWriter::new_ephemeral()),
+            // ephemeral 无 mmap；MmapState 需要占位——空 Vec 无法转 Mmap，
+            // 用 tempfile 0 字节占位映射（一次性的，µs 后即被读路径绕过）
+            mmap_state: ArcSwap::from_pointee(MmapState {
+                mmap: unsafe { Mmap::map(&tempfile::tempfile()?)? },
+                len: 0,
+            }),
+            sync_policy: SyncPolicy::OnFlush,
+            delete_on_drop: false,
+            async_io: None,
+        })
+    }
+
+    /// 是否 ephemeral（纯内存）模式
+    pub fn is_ephemeral(&self) -> bool {
+        self.writer.lock().backend.is_mem()
+    }
+
     /// 追加写入单条记录，返回 payload 在文件中的偏移（AllocatedOffset，数据可能尚未落盘）。
     ///
     /// Group commit 模式下：先编码到 batch_buf，达到阈值后一次性 write_all + fsync。
@@ -219,9 +247,9 @@ impl Journal {
                     "L29: bitcask journal write_pos overflow",
                 )
             })?;
-        writer.file.write_all(&frame_buf)?;
+        writer.backend.write_all(&frame_buf)?;
         writer.write_pos = new_write_pos;
-        writer.file.sync_data()?;
+        writer.backend.sync_data()?;
         Ok(AllocatedOffset::new(payload_offset))
     }
 
@@ -310,9 +338,9 @@ impl Journal {
                     "L29: bitcask journal write_pos overflow",
                 )
             })?;
-        writer.file.write_all(&frame_buf)?;
+        writer.backend.write_all(&frame_buf)?;
         writer.write_pos = new_write_pos;
-        writer.file.sync_data()?;
+        writer.backend.sync_data()?;
         Ok(BatchResult { offsets })
     }
 
@@ -434,7 +462,7 @@ impl Journal {
         } else {
             let mut writer = self.writer.lock();
             writer.flush_batch()?;
-            writer.file.sync_data()?;
+            writer.backend.sync_data()?;
         }
 
         // ── 故障注入点（crash 注入测试）──
@@ -455,6 +483,13 @@ impl Journal {
     /// AsyncFlush 模式下：先排空后台队列（所有 pending Write 落盘），
     /// 替换文件后通知后台线程切换到新的文件句柄。
     pub fn swap_file(&self, replacement_path: &Path) -> std::io::Result<()> {
+        // ephemeral 模式无文件语义，compact 走内存重建（不落盘）
+        if self.is_ephemeral() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "swap_file: ephemeral journal has no file to swap",
+            ));
+        }
         // ── 故障注入点（crash 注入测试）──
         // compact 原子替换入口：注入失败验证"替换前旧文件完整、替换后新文件
         // 完整、绝无中间态"的原子性语义（2026-08-28 补，混沌收尾）。
@@ -489,7 +524,7 @@ impl Journal {
             .create(true)
             .truncate(true)
             .open(self.path.with_extension("tmp_swap"))?;
-        writer.file = dummy;
+        writer.backend = WriteBackend::File(dummy);
         writer.write_pos = 0;
 
         // BATCH13-🟠-7: swap_file 文件残留分析。
@@ -529,14 +564,14 @@ impl Journal {
             len: new_len,
         }));
 
-        writer.file = new_file;
+        writer.backend = WriteBackend::File(new_file);
         writer.write_pos = new_len;
 
         // 5. AsyncFlush：通知后台线程切换到新文件句柄
         if matches!(self.sync_policy, SyncPolicy::AsyncFlush)
             && let Some(ref aio) = self.async_io
         {
-            match writer.file.try_clone() {
+            match writer.backend.try_clone_file() {
                 Ok(bg_clone) => {
                     Self::wait_io_task(&aio.tx, |ack| AsyncTask::UpdateFile(bg_clone, ack))?;
                 }
@@ -635,8 +670,8 @@ impl Drop for Journal {
                 let mut writer = self.writer.lock();
                 let _ = writer.flush_batch();
                 // flush_batch 只刷到 OS page cache，Drop 必须额外调用 sync_data
-                // 确保进程异常终止时数据不丢失
-                let _ = writer.file.sync_data();
+                // 确保进程异常终止时数据不丢失（ephemeral 后端为 no-op）
+                let _ = writer.backend.sync_data();
             }
         }
         // 仅内存模式删除临时文件
@@ -722,3 +757,72 @@ mod journal_core_main_path_tests {
 #[cfg(test)]
 #[path = "core_policy_tests.rs"]
 mod policy_tests;
+
+#[cfg(test)]
+mod ephemeral_tests {
+    use super::*;
+
+    /// M1 契约：open_ephemeral 打开 µs 级 + append/read_at 读回原文
+    #[test]
+    fn ephemeral_append_read_roundtrip() {
+        let j = Journal::open_ephemeral().unwrap();
+        assert!(j.is_ephemeral());
+        let payload = b"hello ephemeral";
+        let alloc = j.append(payload).unwrap();
+        let data = j.read_at(alloc.get(), payload.len()).unwrap();
+        assert_eq!(data, payload);
+    }
+
+    /// M1 契约：批量 append offsets 连续 + 逐个读回
+    #[test]
+    fn ephemeral_append_batch_offsets() {
+        let j = Journal::open_ephemeral().unwrap();
+        let payloads: Vec<&[u8]> = vec![b"aaa", b"bbbb", b"cc"];
+        let br = j.append_batch(&payloads).unwrap();
+        assert_eq!(br.offsets.len(), 3);
+        for (i, p) in payloads.iter().enumerate() {
+            let data = j.read_at(br.offsets[i].get(), p.len()).unwrap();
+            assert_eq!(&data, p);
+        }
+    }
+
+    /// M1 契约：sync 为 no-op 不报错；recovery_scan 从内存解帧
+    #[test]
+    fn ephemeral_sync_noop_and_recovery() {
+        let j = Journal::open_ephemeral().unwrap();
+        j.append(b"r1").unwrap();
+        j.append(b"r2").unwrap();
+        j.sync().unwrap(); // no-op 不报错
+        let recs = j.recovery_scan().unwrap();
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0].0, b"r1");
+        assert_eq!(recs[1].0, b"r2");
+    }
+
+    /// M1 契约：swap_file 明确拒绝（ephemeral 无文件语义）
+    #[test]
+    fn ephemeral_swap_file_unsupported() {
+        let j = Journal::open_ephemeral().unwrap();
+        let err = j.swap_file(Path::new("x")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+    }
+
+    /// M1 契约：read_zero_copy 回调路径
+    #[test]
+    fn ephemeral_read_zero_copy() {
+        let j = Journal::open_ephemeral().unwrap();
+        let alloc = j.append(b"zero-copy-data").unwrap();
+        let len = j
+            .read_zero_copy(alloc.get(), 14, |s| s.len())
+            .unwrap();
+        assert_eq!(len, 14);
+    }
+
+    /// M1 性能冒烟：open_ephemeral 应 µs 级（宽松断言 <10ms，防 CI 抖动）
+    #[test]
+    fn ephemeral_open_latency_smoke() {
+        let t = std::time::Instant::now();
+        let _j = Journal::open_ephemeral().unwrap();
+        assert!(t.elapsed().as_millis() < 10, "open_ephemeral 应 <10ms");
+    }
+}

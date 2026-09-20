@@ -164,11 +164,83 @@ pub enum SyncPolicy {
     AsyncFlush,
 }
 
+// ── Ephemeral 后端 ───────────────────────────────────────────────────────
+// Plan 42: 内存优先的组合能力。WriteBackend 决定数据存储位置：
+// - File: 持久化模式（现有逻辑）
+// - Mem:  ephemeral 模式（无文件 I/O，µs 级打开延迟）
+//
+// 读路径设计简化（相对 plan42 初稿）：ephemeral 模式不复制 mmap_state/ArcSwap 读栈——
+// ArcSwap 存 immutable 共享，与"写入即增长的可变 Vec"存在同步悖论（每次 flush 需 O(n)
+// clone 重发布）。ephemeral 读直接锁 writer 从 Vec 切片，读写串行化对测试/临时场景
+// 完全可接受。故无需 ReadBackend 枚举。
+
+/// 写入后端（File = 持久化，Mem = 纯内存）
+pub enum WriteBackend {
+    /// 持久化到文件（现有逻辑）
+    File(File),
+    /// 纯内存模式（无文件 I/O，适合测试/临时数据）
+    Mem(Vec<u8>),
+}
+
+impl WriteBackend {
+    /// 当前数据长度（File 取 metadata，Mem 取 Vec 长度）
+    pub fn data_len(&self) -> u64 {
+        match self {
+            Self::File(f) => f.metadata().map(|m| m.len()).unwrap_or(0),
+            Self::Mem(v) => v.len() as u64,
+        }
+    }
+
+    /// 追加写入（Mem 变体无 I/O）
+    pub fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        match self {
+            Self::File(f) => std::io::Write::write_all(f, buf),
+            Self::Mem(v) => {
+                v.extend_from_slice(buf);
+                Ok(())
+            }
+        }
+    }
+
+    /// flush（Mem 变体 no-op）
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::File(f) => std::io::Write::flush(f),
+            Self::Mem(_) => Ok(()),
+        }
+    }
+
+    /// fsync（Mem 变体 no-op——内存即持久，无崩溃恢复语义）
+    pub fn sync_data(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::File(f) => f.sync_data(),
+            Self::Mem(_) => Ok(()),
+        }
+    }
+
+    /// 是否纯内存后端
+    pub fn is_mem(&self) -> bool {
+        matches!(self, Self::Mem(_))
+    }
+
+    /// clone 文件句柄（仅 File 变体；Mem 返回 Unsupported——ephemeral 无后台 IO 线程）
+    pub fn try_clone_file(&self) -> std::io::Result<File> {
+        match self {
+            Self::File(f) => f.try_clone(),
+            Self::Mem(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "try_clone_file: ephemeral backend has no file",
+            )),
+        }
+    }
+}
+
 // ── 内部写入器 ──────────────────────────────────────────────────────────
 
 pub(crate) struct JournalWriter {
-    pub file: File,
-    /// 当前写入位置（文件末尾）
+    /// 写入后端：File = 持久化（现有），Mem = ephemeral（Plan 42）
+    pub backend: WriteBackend,
+    /// 当前写入位置（数据末尾）
     pub write_pos: u64,
     /// group commit 缓冲：多条记录攒在一起，单次 write_all + fsync
     pub batch_buf: Vec<u8>,
@@ -185,11 +257,20 @@ pub(crate) struct JournalWriter {
 }
 
 impl JournalWriter {
-    /// 创建新的写入器
+    /// 创建新的写入器（持久化文件后端）
     pub fn new(file: File) -> Self {
         let write_pos = file.metadata().map(|m| m.len()).unwrap_or(0);
+        Self::with_backend(WriteBackend::File(file), write_pos)
+    }
+
+    /// 创建 ephemeral 写入器（纯内存，µs 级）
+    pub fn new_ephemeral() -> Self {
+        Self::with_backend(WriteBackend::Mem(Vec::with_capacity(64 * 1024)), 0)
+    }
+
+    fn with_backend(backend: WriteBackend, write_pos: u64) -> Self {
         Self {
-            file,
+            backend,
             write_pos,
             batch_buf: Vec::with_capacity(256 * 1024),
             batch_count: 0,
@@ -223,10 +304,10 @@ impl JournalWriter {
                 "L29: bitcask journal write_pos overflow",
             )
         })?;
-        self.file.write_all(&self.batch_buf)?;
+        self.backend.write_all(&self.batch_buf)?;
         self.write_pos = new_write_pos;
 
-        self.file.flush()?;
+        self.backend.flush()?;
 
         self.batch_buf.clear();
         self.batch_count = 0;

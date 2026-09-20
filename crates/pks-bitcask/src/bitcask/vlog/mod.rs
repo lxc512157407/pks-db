@@ -12,6 +12,8 @@
 mod manager;
 #[cfg(test)]
 mod manager_more_tests;
+#[cfg(test)]
+mod manager_ephemeral_tests;
 mod segment;
 #[cfg(test)]
 mod segment_tests;
