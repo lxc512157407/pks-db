@@ -883,6 +883,8 @@ plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语�
 
 **执行进度（batch-4c-3 兼容性闭环，2026-09-20）**：矩阵对拍遗留的 DEC128 scale 事故闭环（v1.14 修订记录全文）——120 存量迁移文件恢复可读（24 文件结构终验 + lineitem SUM(l_quantity) 值级 probe 双绿），pks-format 消歧契约测试 2 例入库（lib 9 + spec_drill 27 全绿）。
 
+**执行进度（batch-4c-4：SF=10 首跑 + bloom 缺口修复，2026-09-20）**：SF=10 三方对拍首跑（[tpch_v5_sf10_20260920.md]）——v5 2021ms / 地板 983ms / DuckDB 419ms，vs v4 基线（1413ms/683.8ms）**双回归：耗时 1.4~1.7x、体积 1.77x（Q6 纯扫描锚 2.4~3.1x）**。定性：非实现 bug（对拍全绿值级无损），是冻结 spec 裁掉 region zstd 第二层（帧布局'数据裸'）的 design bet 被 §227 实测否定——TPC-H 高熵字符串列 enc 车道单层补不回 zstd 压缩比。'region zstd 双层'（§220 路径二）从可选超车项升格为必做回归项，格式演进待拍板（§4.7.1 通道）。附带：点查裁决探针实证迁移工具 idx bloom 条目恒 absent（5860 块 0 在位，与 pax_stream 物化路径不同构）——Pass 1 实生成位图（keys 在手零额外 IO）+ PKS_REBUILD_IDX_BLOOM=1 重扫模式修复，SF=10 目录 8 文件补齐。§227 稀疏主键判据实测闭环：无缝行号键域区间剪枝 60,314 QPS 远超门槛，**维持不做**；bloom 真实价值域 = overlaps 块与稀疏/复合键。次级观察：bloom_prunable_blocks 全集 Vec 物化开销（API 改进项，非阻塞）。
+
 ### 8.3 开源 checklist（格式冻结时触发）
 
 - [ ] 迁移工具公开源码

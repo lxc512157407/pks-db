@@ -126,13 +126,6 @@ fn migrate_one(path: &Path) -> Result<(u64, u64), String> {
 
     let src_bytes = std::fs::read(path).map_err(|e| format!("读源: {e}"))?;
     let src_len = src_bytes.len() as u64;
-    // 幂等：已是 v5 的文件跳过（重跑安全）
-    if let Ok((v, _)) = read_header_any(&src_bytes) {
-        if v == 5 {
-            eprintln!("  已是 v5，跳过");
-            return Ok((src_len, src_len));
-        }
-    }
     let names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
     let num_columns = names.len();
 
@@ -141,6 +134,55 @@ fn migrate_one(path: &Path) -> Result<(u64, u64), String> {
     let src_entries = pks_db::storage::pax_backend::utils::pax_stream::read_pax_idx(&src_idx_path)
         .map_err(|e| format!("读源 idx: {e}"))?
         .ok_or("源缺 .pax.idx")?;
+    // 幂等：已是 v5 的文件跳过（重跑安全）。PKS_REBUILD_IDX_BLOOM=1 例外：
+    // 4c-3 前迁移的文件 idx bloom 条目恒 absent——此模式只重扫块重建 idx
+    // （keys → bloom 位图 + zone_map → 列统计，顺带块 CRC 终验），不动 .pax。
+    let mut already_v5 = false;
+    if let Ok((v, _)) = read_header_any(&src_bytes) {
+        if v == 5 {
+            already_v5 = true;
+        }
+    }
+    if already_v5 && std::env::var("PKS_REBUILD_IDX_BLOOM").is_err() {
+        eprintln!("  已是 v5，跳过");
+        return Ok((src_len, src_len));
+    }
+    if already_v5 {
+        let src_idx_path = path.with_extension("pax.idx");
+        let src_entries = pks_db::storage::pax_backend::utils::pax_stream::read_pax_idx(
+            &src_idx_path,
+        )
+        .map_err(|e| format!("读 idx: {e}"))?
+        .ok_or("缺 .pax.idx")?;
+        let mut pos = 40usize;
+        for f in &names {
+            let nl = u32::from_le_bytes(src_bytes[pos..pos + 4].try_into().unwrap()) as usize;
+            pos += 4 + nl;
+        }
+        let mut col_stats: Vec<Vec<(u32, u32)>> = vec![Vec::new(); num_columns];
+        let mut bloom_bitmaps: Vec<Vec<u8>> = Vec::with_capacity(src_entries.len());
+        for (i, _e) in src_entries.iter().enumerate() {
+            let (block, consumed) =
+                read_pax_block_v5_from_slice(&src_bytes[pos..], num_columns, None)
+                    .map_err(|e| format!("v5 重扫块 {i}: {e}"))?;
+            pos += consumed;
+            for (ci, col) in block.columns.iter().enumerate() {
+                let (nc, dc) = match &col.zone_map {
+                    Some(zm) => (zm.null_count as u32, zm.distinct_count as u32),
+                    None => (block.row_count as u32, 0),
+                };
+                col_stats[ci].push((nc, dc));
+            }
+            let key_items: Vec<Vec<u8>> =
+                block.keys.iter().map(|k| k.to_le_bytes().to_vec()).collect();
+            let refs: Vec<&[u8]> = key_items.iter().map(|v| v.as_slice()).collect();
+            bloom_bitmaps.push(pks_format::bloom::build_bloom_bitmap(&refs, 10, 0));
+        }
+        rebuild_idx_v5(path, &col_stats, &names, &bloom_bitmaps)?;
+        eprintln!("  idx 重扫重建（bloom 补齐，{} 块）", src_entries.len());
+        return Ok((src_len, src_len));
+    }
+
 
     // v5 头（num_blocks 预计算）+ 字段名表
     let mut head: Vec<u8> = Vec::new();
@@ -164,6 +206,8 @@ fn migrate_one(path: &Path) -> Result<(u64, u64), String> {
     //（每列每块 zone_map null/distinct——idx v3 列统计节数据源，避免
     //  rebuild 时 load 全表：SF=300 lineitem 全表 load 是内存炸弹）──
     let mut col_stats: Vec<Vec<(u32, u32)>> = vec![Vec::new(); num_columns];
+    // 逐块主键 bloom 位图（idx v3 bloom 条目数据源——补 4c-3 前恒 absent 的缺口）
+    let mut bloom_bitmaps: Vec<Vec<u8>> = Vec::with_capacity(src_entries.len());
     let tmp_path = path.with_extension("pax.v5tmp");
     // 空表（0 块）：直接产 v5 头+字段名节 + 空 idx v3（§4.1.1 空块禁令约束
     // 的是块内行数，0 块空表是合法文件形态）
@@ -171,7 +215,7 @@ fn migrate_one(path: &Path) -> Result<(u64, u64), String> {
         std::fs::write(&tmp_path, &out).map_err(|e| format!("写 tmp: {e}"))?;
         let empty_stats: Vec<Vec<(u32, u32)>> = vec![Vec::new(); num_columns];
         std::fs::rename(&tmp_path, path).map_err(|e| format!("rename: {e}"))?;
-        rebuild_idx_v5(path, &empty_stats, &names)?;
+        rebuild_idx_v5(path, &empty_stats, &names, &[])?;
         return Ok((src_len, src_len));
     }
     let mut cursor = src_entries[0].0 as usize;
@@ -187,6 +231,12 @@ fn migrate_one(path: &Path) -> Result<(u64, u64), String> {
             };
             col_stats[ci].push((nc, dc));
         }
+        // bloom 输入集（主键 col0 非 null 值 LE 原样——附录 D.2 口径）：
+        // 与 pax_stream 物化路径同源，迁移文件与物化文件 idx 同构
+        let key_items: Vec<Vec<u8>> = block.keys.iter().map(|k| k.to_le_bytes().to_vec()).collect();
+        let refs: Vec<&[u8]> = key_items.iter().map(|v| v.as_slice()).collect();
+        let bitmap = pks_format::bloom::build_bloom_bitmap(&refs, 10, 0);
+        bloom_bitmaps.push(bitmap);
         write_pax_block_v5(&mut out, &block).map_err(|e| format!("v5 写块 {i}: {e}"))?;
         if (i + 1) % 5000 == 0 {
             eprintln!("  pass1 {}/{} 块", i + 1, src_entries.len());
@@ -268,7 +318,7 @@ fn migrate_one(path: &Path) -> Result<(u64, u64), String> {
 
     // ── 对拍通过：原子替换 + idx v3 重建 ──
     std::fs::rename(&tmp_path, path).map_err(|e| format!("rename: {e}"))?;
-    rebuild_idx_v5(path, &col_stats, &names)?;
+    rebuild_idx_v5(path, &col_stats, &names, &bloom_bitmaps)?;
 
     let dst_len = std::fs::metadata(path).map_err(|e| format!("meta: {e}"))?.len();
     Ok((src_len, dst_len))
@@ -390,7 +440,12 @@ fn check(
 }
 
 /// v5 文件重建 idx v3：块偏移扫描（顺带 CRC 终验）+ 基表 + 列统计节。
-fn rebuild_idx_v5(path: &Path, col_stats: &[Vec<(u32, u32)>], names: &[String]) -> Result<(), String> {
+fn rebuild_idx_v5(
+    path: &Path,
+    col_stats: &[Vec<(u32, u32)>],
+    names: &[String],
+    bloom_bitmaps: &[Vec<u8>],
+) -> Result<(), String> {
     let raw = std::fs::read(path).map_err(|e| format!("读 v5: {e}"))?;
     let (version, _hdr) = read_header_any(&raw)
         .map_err(|e| format!("{e}"))?;
@@ -441,8 +496,16 @@ fn rebuild_idx_v5(path: &Path, col_stats: &[Vec<(u32, u32)>], names: &[String]) 
     // 统计节头：缺省索引列 = 主键第 0 列
     out.extend_from_slice(&1u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
-    for _ in 0..nb {
-        out.push(0u8); // bloom 条目恒 absent
+    for bi in 0..nb as usize {
+        // bloom 条目：迁移 Pass 1 实生成位图（与 pax_stream 物化同源同构）
+        match bloom_bitmaps.get(bi) {
+            Some(bm) if !bm.is_empty() => {
+                out.push(1u8);
+                out.extend_from_slice(&(bm.len() as u32).to_le_bytes());
+                out.extend_from_slice(bm);
+            }
+            _ => out.push(0u8), // 无位图兜底（absent → 读侧恒不剪枝降级）
+        }
     }
     // 列统计节：Pass 1 收集的 zone_map 统计（列优先，不 load 全表——
     // SF=300 lineitem 全表 load 是内存炸弹）
