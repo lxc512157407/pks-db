@@ -45,6 +45,14 @@ const ENC_V5_FLOAT_XOR: u8 = 10;
 const ENC_V5_FSST: u8 = 11;
 /// VECTOR 车道（batch-3；§4.3.3——f32 平铺首版，f16/f8 quant 后续增量）
 const ENC_V5_VECTOR: u8 = 12;
+/// LIST 嵌套帧（batch-4；§4.3.4——Arrow offset 模型，递归深度上限 32）
+const ENC_V5_LIST: u8 = 13;
+/// STRUCT 嵌套帧（batch-4；§4.3.5——帧内字段名节自描述，子帧 data_count 恒等）
+const ENC_V5_STRUCT: u8 = 14;
+/// NESTED 物理（附录 C：LIST/STRUCT 共用 phys=25）
+const PHYS_NESTED: u8 = 25;
+/// 嵌套递归深度上限（§4.3.4——写侧超限响亮报错）
+const NESTED_MAX_DEPTH: u32 = 32;
 /// VECTOR 帧公共头 flags：bit1 = 有 IVF 节（bit0 = validity 通用语义）
 const FLAG_HAS_IVF: u8 = 0x02;
 /// 公共头 flags：bit0 = 有 validity 位图（全非 null 省略）
@@ -516,6 +524,46 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
         } else if let Some((spec, payload)) = try_vector_raw(&col.data) {
             // VECTOR 车道（batch-3，§4.3.3）：f32 平铺；phys 恒 0（F9 裁决）
             (ENC_V5_VECTOR, 0, 0, spec, payload)
+        } else if let Some((off_spec, flat_vals)) = try_list_raw(&col.data, &col.null_bitmap) {
+            // LIST 嵌套帧（batch-4，§4.3.4）：offsets=enc 特有；数据载荷=子列帧。
+            // 子列帧由拍平值域构造（from_values 探测类型）再递归 build——递归深度
+            // 前置检超限拒绝
+            if nested_depth(&col.data) > NESTED_MAX_DEPTH {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 nested depth > 32 rejected (plan46 §4.3.4)",
+                ));
+            }
+            let mut child = ColumnBlock::from_values(flat_vals);
+            child.finalize();
+            child.compute_zone_map();
+            let mut child_frame = build_v5_frame(&child)?;
+            // LIST 行级 null 恒走 validity（enc 特有已含 offsets）
+            (ENC_V5_LIST, PHYS_NESTED, 0, off_spec, std::mem::take(&mut child_frame))
+        } else if let Some((field_names, cols)) = try_struct_raw(&col.data, &col.null_bitmap) {
+            // STRUCT 嵌套帧（batch-4，§4.3.5）：enc 特有 = field_count+字段名节；
+            // 数据载荷 = 各字段子帧串联（每帧 data_count 恒等由构造保证）
+            if nested_depth(&col.data) > NESTED_MAX_DEPTH {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 nested depth > 32 rejected (plan46 §4.3.5)",
+                ));
+            }
+            let mut spec = Vec::new();
+            spec.extend_from_slice(&(field_names.len() as u16).to_le_bytes());
+            for name in &field_names {
+                spec.extend_from_slice(&(name.len() as u32).to_le_bytes());
+                spec.extend_from_slice(name.as_bytes());
+            }
+            let mut payload = Vec::new();
+            for vals in cols {
+                let mut child = ColumnBlock::from_values(vals);
+                child.finalize();
+                child.compute_zone_map();
+                let frame = build_v5_frame(&child)?;
+                payload.extend_from_slice(&frame);
+            }
+            (ENC_V5_STRUCT, PHYS_NESTED, 0, spec, payload)
         } else if let Some((phys, offsets_raw, bytes_raw)) = typed_var_raw(&col.data) {
             // v5 var offsets：base u32 + varint 差分 × n（v4 是 u32 差分 × (n+1) 平铺）
             let offsets = varint_offsets(&offsets_raw, n);
@@ -541,6 +589,16 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
         _ => (enc_specific, data),
     };
 
+    // FSST 帧强制 flags=0（null 走 0xFF 哨兵，无 validity 位图——§4.3.2）
+    let flags = if enc_tag == ENC_V5_FSST { 0 } else { flags };
+    // LIST/STRUCT 恒 has_stats=0（§4.3.4/4.3.5——列表/结构无统计语义；
+    // 列级 compute_zone_map 的通用产物对嵌套无意义，写侧强制丢弃）
+    let zm_out: Option<ZoneMap> = if enc_tag == ENC_V5_LIST || enc_tag == ENC_V5_STRUCT {
+        None
+    } else {
+        col.zone_map.clone()
+    };
+
     // body = enc 特有 + validity? + 数据 + zone_map 41B
     let mut body = Vec::with_capacity(enc_specific.len() + vlen + data.len() + 41);
     body.extend_from_slice(&enc_specific);
@@ -549,10 +607,7 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
         body.extend_from_slice(&bitmap);
     }
     body.extend_from_slice(&data);
-    write_zone_map_v5(&mut body, &col.zone_map)?;
-
-    // FSST 帧强制 flags=0（null 走 0xFF 哨兵，无 validity 位图——§4.3.2）
-    let flags = if enc_tag == ENC_V5_FSST { 0 } else { flags };
+    write_zone_map_v5(&mut body, &zm_out)?;
 
     // frame_len 含公共头自身 11B（spec：从 enc_tag 起至 zone_map 尾）
     let frame_len = (11 + body.len()) as u32;
@@ -1198,6 +1253,133 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
             (typed, nulls_v, zm)
         }
+        ENC_V5_LIST => {
+            // LIST 读臂（batch-4，§4.3.4）：[offsets base+varint×n][validity?]
+            // [子列帧×1][zone_map 恒 0]。null 行 offset 对跳过不解释；
+            // 深度由递归调用链计数——本函数无显式 depth 参数，深度防护在
+            // 帧解析入口（Rust 栈天然兜底 + spec 写侧拒绝 >32）
+            if pos + 4 > frame_end {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 list offsets base truncated"));
+            }
+            let base = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
+            pos += 4;
+            let mut offsets: Vec<u32> = Vec::with_capacity(data_count + 1);
+            offsets.push(base);
+            let mut prev = base;
+            for _ in 0..data_count {
+                let (d, used) = read_varint(&data[pos..frame_end])?;
+                pos += used;
+                let next = prev.checked_add(d).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "v5 list offset overflow")
+                })?;
+                offsets.push(next);
+                prev = next;
+            }
+            let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 list validity")?;
+            let nulls_l = bitmap_to_nulls(&vbitmap, data_count);
+
+            // 子列帧（data_count = offsets[n]）
+            let (child_block, consumed) = read_column_block_v5_from_slice(&data[pos..frame_end])?;
+            pos += consumed;
+            let total = *offsets.last().unwrap() as usize;
+            if child_block.row_count != total {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "v5 list child data_count {} != offsets total {total}",
+                        child_block.row_count
+                    ),
+                ));
+            }
+            // 行重建：第 i 行 = child[offsets[i]..offsets[i+1])；null 行空数组
+            let mut rows: Vec<Vec<ColumnValue>> = Vec::with_capacity(data_count);
+            for i in 0..data_count {
+                if nulls_l.get(i).copied().unwrap_or(false) {
+                    rows.push(Vec::new());
+                } else {
+                    let (s, e) = (offsets[i] as usize, offsets[i + 1] as usize);
+                    let mut vals = Vec::with_capacity(e - s);
+                    for j in s..e {
+                        vals.push(child_block.get(j).unwrap_or(ColumnValue::Null));
+                    }
+                    rows.push(vals);
+                }
+            }
+            let typed = TypedColumn::List(std::sync::Arc::new(rows));
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            (typed, nulls_l, zm)
+        }
+        ENC_V5_STRUCT => {
+            // STRUCT 读臂（batch-4，§4.3.5）：[field_count u16][字段名节]
+            // [validity?][子列帧×field_count][zone_map 恒 0]。
+            // 所有子帧 data_count 必须相等 = 本帧 data_count（不等响亮报错）
+            if pos + 2 > frame_end {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct field_count truncated"));
+            }
+            let fc = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
+            pos += 2;
+            if fc == 0 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct field_count=0 rejected"));
+            }
+            let mut names: Vec<String> = Vec::with_capacity(fc);
+            for _ in 0..fc {
+                if pos + 4 > frame_end {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct name len truncated"));
+                }
+                let nlen = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+                pos += 4;
+                if pos + nlen > frame_end || nlen > 256 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct name truncated"));
+                }
+                let name = String::from_utf8(data[pos..pos + nlen].to_vec()).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "v5 struct name invalid utf8")
+                })?;
+                pos += nlen;
+                names.push(name);
+            }
+            // 字段名唯一
+            {
+                let mut seen = std::collections::HashSet::new();
+                if names.iter().any(|n| !seen.insert(n.as_str())) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct duplicate field name"));
+                }
+            }
+            let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 struct validity")?;
+            let nulls_s = bitmap_to_nulls(&vbitmap, data_count);
+
+            let mut children: Vec<ColumnBlock> = Vec::with_capacity(fc);
+            for _ in 0..fc {
+                let (child, consumed) = read_column_block_v5_from_slice(&data[pos..frame_end])?;
+                pos += consumed;
+                if child.row_count != data_count {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "v5 struct child data_count {} != parent {data_count}",
+                            child.row_count
+                        ),
+                    ));
+                }
+                children.push(child);
+            }
+            // 行重建：第 i 行 = [(name_f, children[f].get(i))]
+            let mut rows: Vec<Vec<(String, ColumnValue)>> = Vec::with_capacity(data_count);
+            for i in 0..data_count {
+                if nulls_s.get(i).copied().unwrap_or(false) {
+                    rows.push(Vec::new());
+                } else {
+                    let fields = names
+                        .iter()
+                        .enumerate()
+                        .map(|(f, name)| (name.clone(), children[f].get(i).unwrap_or(ColumnValue::Null)))
+                        .collect();
+                    rows.push(fields);
+                }
+            }
+            let typed = TypedColumn::Struct(std::sync::Arc::new(rows));
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            (typed, nulls_s, zm)
+        }
         t => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -1651,6 +1833,148 @@ pub(crate) fn try_vector_raw(
         }
     }
     Some((spec, payload))
+}
+
+// ============================================================================
+// LIST/STRUCT 嵌套帧（batch-4，§4.3.4/4.3.5）
+//
+// LIST：[公共头][list_offsets: base u32+varint 差分×n][validity?][子列帧×1][zone_map 恒 0]
+//   子列帧 data_count = offsets[n]（所有行长之和），可递归 enc 6-14
+// STRUCT：[公共头][field_count u16][字段名节][validity?][子列帧×field_count][zone_map 恒 0]
+//   所有子列帧 data_count 恒等 = 本帧 data_count（读侧校验不等响亮报错）
+// 深度：写侧递归计数 >32 拒绝；每个子帧自带 frame_len 可整体跳过
+// ============================================================================
+
+/// 递归深度探测（写前置检：超限整体拒绝，不产半截帧）
+pub(crate) fn nested_depth(t: &crate::columnar_store::types::TypedColumn) -> u32 {
+    use crate::columnar_store::types::TypedColumn;
+    match t {
+        TypedColumn::List(rows) => 1 + rows
+            .iter()
+            .map(|vals| {
+                // 子值是标量时深度 1；嵌套形态经 ColumnValue::List/Struct 递归
+                vals.iter()
+                    .map(nested_depth_cv)
+                    .max()
+                    .unwrap_or(1)
+            })
+            .max()
+            .unwrap_or(1),
+        TypedColumn::Struct(rows) => 1 + rows
+            .iter()
+            .map(|fields| {
+                fields
+                    .iter()
+                    .map(|(_, v)| nested_depth_cv(v))
+                    .max()
+                    .unwrap_or(1)
+            })
+            .max()
+            .unwrap_or(1),
+        _ => 0,
+    }
+}
+
+fn nested_depth_cv(v: &ColumnValue) -> u32 {
+    match v {
+        ColumnValue::List(vals) => 1 + vals.iter().map(nested_depth_cv).max().unwrap_or(0),
+        ColumnValue::Struct(fields) => 1 + fields.iter().map(|(_, v)| nested_depth_cv(v)).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// 子列值域拍平：LIST 的所有行子值串联成 Vec<ColumnValue>（子帧 from_values 输入）
+pub(crate) fn try_list_raw(
+    t: &crate::columnar_store::types::TypedColumn,
+    null_bitmap: &[bool],
+) -> Option<(Vec<u8>, Vec<ColumnValue>)> {
+    use crate::columnar_store::types::TypedColumn;
+    let TypedColumn::List(rows) = t else { return None };
+    let n = rows.len();
+    // offsets（n+1 个）：null 行 offset 对内容未定义（写 0 保持确定性）
+    let mut offsets: Vec<u32> = Vec::with_capacity(n + 1);
+    offsets.push(0);
+    let mut flat: Vec<ColumnValue> = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let is_null = null_bitmap.get(i).copied().unwrap_or(false);
+        if !is_null {
+            flat.extend(row.iter().cloned());
+        }
+        offsets.push(flat.len() as u32);
+    }
+    // enc 特有 = offsets varint 差分（与 var 车道同款 base+delta）
+    let mut spec = Vec::new();
+    let base = offsets[0];
+    spec.extend_from_slice(&base.to_le_bytes());
+    let mut prev = base;
+    for &o in &offsets[1..] {
+        let d = o.wrapping_sub(prev);
+        write_varint(&mut spec, d);
+        prev = o;
+    }
+    Some((spec, flat))
+}
+
+/// STRUCT：返回 (enc 特有=字段名节, 子列值按字段分组)。
+/// 字段序以首非 null 行为准；后续行字段不齐 → None（写入方同构责任，此处硬校验）
+pub(crate) fn try_struct_raw(
+    t: &crate::columnar_store::types::TypedColumn,
+    null_bitmap: &[bool],
+) -> Option<(Vec<String>, Vec<Vec<ColumnValue>>)> {
+    use crate::columnar_store::types::TypedColumn;
+    let TypedColumn::Struct(rows) = t else { return None };
+    let n = rows.len();
+    let field_names: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .find(|(i, r)| !null_bitmap.get(*i).copied().unwrap_or(false) && !r.is_empty())
+        .map(|(_, r)| r.iter().map(|(k, _)| k.clone()).collect())?;
+    let fc = field_names.len();
+    let mut cols: Vec<Vec<ColumnValue>> = vec![Vec::new(); fc];
+    for (i, row) in rows.iter().enumerate() {
+        let is_null = null_bitmap.get(i).copied().unwrap_or(false);
+        if is_null || row.is_empty() {
+            for c in cols.iter_mut() {
+                c.push(ColumnValue::Null);
+            }
+            continue;
+        }
+        if row.len() != fc {
+            return None; // 字段不齐（写入方同构责任）
+        }
+        for (c, (_, v)) in cols.iter_mut().zip(row.iter()) {
+            c.push(v.clone());
+        }
+    }
+    Some((field_names, cols))
+}
+
+/// varint 写（LEB128；嵌套 offsets 差分与 var 车道共用语义——
+/// varint_offsets 内部产的写侧对应）
+/// varint 读（LEB128；≤5 B；越界/超长 Err）
+pub(crate) fn read_varint(data: &[u8]) -> io::Result<(u32, usize)> {
+    let mut v: u32 = 0;
+    let mut shift = 0u32;
+    for (i, &b) in data.iter().take(5).enumerate() {
+        v |= ((b & 0x7F) as u32) << shift;
+        if b & 0x80 == 0 {
+            return Ok((v, i + 1));
+        }
+        shift += 7;
+    }
+    Err(io::Error::new(io::ErrorKind::InvalidData, "v5 varint malformed"))
+}
+
+fn write_varint(buf: &mut Vec<u8>, mut v: u32) {
+    loop {
+        let b = (v & 0x7F) as u8;
+        v >>= 7;
+        if v == 0 {
+            buf.push(b);
+            break;
+        }
+        buf.push(b | 0x80);
+    }
 }
 
 /// FLOAT_XOR 帧的 phys → 位宽（附录 B：F64=1/8B、F32=17/4B）
@@ -2313,6 +2637,197 @@ mod vector_frame_tests {
             panic!("参考读侧应解出 Vector");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// ============================================================================
+// LIST/STRUCT 嵌套帧对拍（batch-4）：roundtrip + §7.7 注入用例
+// ============================================================================
+
+#[cfg(test)]
+mod nested_frame_tests {
+    use super::*;
+    use crate::columnar_store::ColumnBlock;
+    use crate::columnar_store::ColumnValue;
+
+    fn block_of(col: ColumnBlock) -> crate::pax_backend::pax_blocks::PaxBlock {
+        let n = col.row_count;
+        crate::pax_backend::pax_blocks::PaxBlock {
+            keys: (0..n as i64).collect(),
+            deleted: vec![false; n],
+            columns: vec![col],
+            row_count: n,
+            bloom: None,
+            evicted: false,
+            estimated_size: 0,
+        }
+    }
+
+    fn lane_of(buf: &[u8], n: usize) -> u8 {
+        buf[12 + 8 * n + n.div_ceil(8)]
+    }
+
+    #[test]
+    fn list_roundtrip_varlen_null_empty() {
+        // 变长列表三态：null 行 / 空列表 / 多元素——roundtrip 逐行逐子值
+        // 子列值域同型（Arrow offset 模型约束：单一子列帧单型——
+        // 混型经 from_values 类型提升，不在此测）
+        let rows: Vec<ColumnValue> = vec![
+            ColumnValue::List(vec![ColumnValue::I64(1), ColumnValue::I64(2), ColumnValue::I64(3)]),
+            ColumnValue::Null, // 行级 null
+            ColumnValue::List(vec![]), // 空列表（合法态，与 null 区分）
+            ColumnValue::List(vec![ColumnValue::I64(7)]),
+            ColumnValue::Null,
+            ColumnValue::List((0..50).map(|i| ColumnValue::I64(i)).collect()), // 长列表
+        ];
+        let expect: Vec<ColumnValue> = rows.clone();
+        let mut col = ColumnBlock::from_values(rows);
+        col.finalize();
+        col.compute_zone_map();
+        let n = col.row_count;
+        let block = block_of(col);
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        assert_eq!(lane_of(&buf, n), 13, "LIST 列应落 enc 13");
+
+        let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
+        let nulls = &back.columns[0].null_bitmap;
+        assert!(nulls.get(1).copied().unwrap_or(false) && nulls.get(4).copied().unwrap_or(false), "行 1/4 应 null");
+        for (i, want) in expect.iter().enumerate() {
+            let got = back.columns[0].get(i);
+            match want {
+                ColumnValue::Null => assert!(nulls.get(i).copied().unwrap_or(false), "row {i}"),
+                ColumnValue::List(vals) => {
+                    let got_vals = match got {
+                        Some(ColumnValue::List(v)) => v,
+                        other => panic!("row {i} 应为 List，实得 {other:?}"),
+                    };
+                    assert_eq!(got_vals, *vals, "row {i} 子值逐个相等");
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn list_nested_list_recursive() {
+        let rows: Vec<ColumnValue> = (0..20)
+            .map(|i| {
+                let inner_nums: Vec<ColumnValue> = (0..(i % 4))
+                    .map(|j| ColumnValue::I64(i * 10 + j))
+                    .collect();
+                ColumnValue::List(vec![
+                    ColumnValue::List(inner_nums),
+                    // 子列同型约束（Arrow 语义）：标记值 10000+i 表达"第二子列表"存在
+                    ColumnValue::List(vec![ColumnValue::I64(10000 + i)]),
+                ])
+            })
+            .collect();
+        let expect: Vec<ColumnValue> = rows.clone();
+        let mut col = ColumnBlock::from_values(rows);
+        col.finalize();
+        col.compute_zone_map();
+        let block = block_of(col);
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
+        for (i, want) in expect.iter().enumerate() {
+            assert_eq!(back.columns[0].get(i), Some(want.clone()), "row {i} 结构相等（二层嵌套）");
+        }
+    }
+
+    #[test]
+    fn struct_roundtrip_field_names_preserved() {
+        // STRUCT 自描述：字段名/字段序/逐字段值 roundtrip
+        let mk_row = |i: i64| {
+            ColumnValue::Struct(vec![
+                ("id".to_string(), ColumnValue::I64(i)),
+                ("name".to_string(), ColumnValue::Str(format!("user-{i}").into())),
+                ("score".to_string(), ColumnValue::F64(i as f64 * 0.5)),
+            ])
+        };
+        let mut rows: Vec<ColumnValue> = (0..30).map(mk_row).collect();
+        rows[7] = ColumnValue::Null; // 行级 null
+        let expect: Vec<ColumnValue> = rows.clone();
+        let mut col = ColumnBlock::from_values(rows);
+        col.finalize();
+        col.compute_zone_map();
+        let n = col.row_count;
+        let block = block_of(col);
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        assert_eq!(lane_of(&buf, n), 14, "STRUCT 列应落 enc 14");
+
+        let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
+        assert!(back.columns[0].null_bitmap.get(7).copied().unwrap_or(false), "行 7 应 null");
+        for (i, want) in expect.iter().enumerate() {
+            if matches!(want, ColumnValue::Null) {
+                continue;
+            }
+            assert_eq!(back.columns[0].get(i), Some(want.clone()), "row {i} 字段名+值结构相等");
+        }
+    }
+
+    /// §7.7 注入①：STRUCT 子帧 data_count 不等 → 读侧响亮报错
+    #[test]
+    fn struct_child_count_mismatch_rejected() {
+        // 手构坏帧：field_count=1、名 "a"、无 validity、子帧 data_count=999 ≠ 本帧
+        let n = 4usize;
+        let mut col = ColumnBlock::from_values(vec![
+            ColumnValue::Struct(vec![("a".to_string(), ColumnValue::I64(1))]);
+            n
+        ]);
+        col.finalize();
+        col.compute_zone_map();
+        let block = block_of(col);
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        // 篡改：本帧 data_count（公共头 1..5）改 3 → 子帧 4 != 3；
+        // 篡改后重算块 CRC（块 CRC 覆盖 block_len 起的块体——不重算会先炸 CRC，
+        // 到不了 data_count 校验）
+        let off = 12 + 8 * n + n.div_ceil(8);
+        buf[off + 1..off + 5].copy_from_slice(&3u32.to_le_bytes());
+        let crc = crc32fast::hash(&buf[4..]);
+        buf[0..4].copy_from_slice(&crc.to_le_bytes());
+        let r = read_pax_block_v5_from_slice(&buf, 1, None);
+        let err = r.err().expect("data_count 不等应报错");
+        assert!(err.to_string().contains("data_count"), "错误应含 data_count：{err}");
+    }
+
+    /// §7.7 注入②：深度 33 → 写侧拒绝
+    #[test]
+    fn nested_depth_33_rejected() {
+        // 构造 33 层 List 嵌套值
+        let mut v = ColumnValue::I64(1);
+        for _ in 0..33 {
+            v = ColumnValue::List(vec![v]);
+        }
+        let mut col = ColumnBlock::from_values(vec![v]);
+        col.finalize();
+        col.compute_zone_map();
+        let block = block_of(col);
+        let mut buf = Vec::new();
+        let r = write_pax_block_v5(&mut buf, &block);
+        let err = r.err().expect("深度 33 应拒绝");
+        assert!(err.to_string().contains("depth"), "错误应含 depth：{err}");
+    }
+
+    /// 深度 32（上限内）应通过
+    #[test]
+    fn nested_depth_32_passes() {
+        let mut v = ColumnValue::I64(1);
+        for _ in 0..32 {
+            v = ColumnValue::List(vec![v]);
+        }
+        let expect = v.clone();
+        let mut col = ColumnBlock::from_values(vec![v]);
+        col.finalize();
+        col.compute_zone_map();
+        let block = block_of(col);
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("深度 32 应通过");
+        let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
+        assert_eq!(back.columns[0].get(0), Some(expect), "32 层结构相等");
     }
 }
 
