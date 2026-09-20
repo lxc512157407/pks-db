@@ -194,6 +194,58 @@ fn rotate_hot_to_cold_then_scan_recovers() {
     assert!(names.contains("u0") && names.contains("u49"));
 }
 
+/// 审计 AUDIT-2026-09-20-BATCH8-8.3 回归锚点：rotate 重扫未删净行不得重复注册。
+///
+/// 根因场景：spawn_hot_region_cleanup 的 engine.remove 是 rayon 异步，删除滞后
+/// 期间下一次 rotate 会重扫到同一批行——无防护时 register_block 追加重复块，
+/// 行数膨胀（TPC-H SF=10 lineitem 实测 +242%）。修复 = 注册前查 key_index，
+/// key 已在列存则软删新块行。本测试确定性复刻：旋转后把同批行重写回 bitcask
+/// （等效"异步删除从未发生"），再旋转一次，断言行数与 key 集合不膨胀。
+#[test]
+fn rotate_rescan_unremoved_rows_no_dup_registration() {
+    use pks_common::value::CompactValue;
+    let dir = tempfile::tempdir().unwrap();
+    let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+
+    let write_batch = |lo: i64, hi: i64| {
+        for i in lo..hi {
+            StorageBackend::insert_binary(
+                &b,
+                "users",
+                i,
+                &[CompactValue::I64(i), CompactValue::String(format!("u{i}"))],
+            )
+            .unwrap();
+        }
+    };
+
+    // 第一次旋转：0..50 进列存
+    write_batch(0, 50);
+    b.rotate_hot_to_cold_force("users").expect("首次旋转");
+    let rows = StorageBackend::scan(&b, "users").expect("首次旋转后扫描");
+    assert_eq!(rows.len(), 50, "基线 50 行");
+
+    // 等待 rayon 异步删除窗口 + 追加新行 50..80，随后再旋转——
+    // 若上批删除滞后，scan 会重扫到 0..50 旧行 + 50..80 新行
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    write_batch(50, 80);
+    b.rotate_hot_to_cold_force("users").expect("第二次旋转");
+
+    let rows = StorageBackend::scan(&b, "users").expect("二次旋转后扫描");
+    assert_eq!(rows.len(), 80, "重复注册防护：行数不得膨胀（80 而非 130）");
+    let keys: std::collections::HashSet<i64> = rows.iter().map(|r| r.key).collect();
+    assert_eq!(keys.len(), 80, "key 不得重复");
+
+    // 第三次确定性复刻：把已旋转的 0..50 重写回 bitcask（等效异步删除从未发生）
+    write_batch(0, 50);
+    b.rotate_hot_to_cold_force("users").expect("重扫旋转");
+    let rows = StorageBackend::scan(&b, "users").expect("重扫后扫描");
+    assert_eq!(rows.len(), 80, "重扫未删净行不得重复注册（仍 80）");
+    let keys: std::collections::HashSet<i64> = rows.iter().map(|r| r.key).collect();
+    assert_eq!(keys.len(), 80, "重扫后 key 仍唯一");
+}
+
 /// save_incremental：脏块落增量文件 → remove 清理（原子写 18-🔴-1 端到端）。
 #[test]
 fn save_incremental_writes_and_removes() {
