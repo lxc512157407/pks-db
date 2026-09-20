@@ -22,6 +22,10 @@ const MAX_SHARDS: usize = 64;
 /// - shard >> 物理核：数据分散，page cache 碎片化，batch 有效大小下降
 ///
 /// 结果必须是 2 的幂（与 hash 对齐），范围 [8, 64]。
+///
+/// §11.99 v1 后暂未被 open_memory 调用（惰性 shard 起步量 4），保留供
+/// v2 懒创建上限使用；加 allow 防 dead_code 告警。
+#[allow(dead_code)]
 fn optimal_shard_count() -> usize {
     // 压测结论（零 clone 版本）：
     //   8核机器 → 8 shards 最优
@@ -152,11 +156,16 @@ impl RegionManager {
     }
 
     /// 打开纯内存模式（创建多个并发写入 region）
+    ///
+    /// §11.99 惰性 shard 优化（v1）：open_memory 固定创建 8 个 shard
+    /// （契约下限，替代 optimal_shard_count 的 32 核→64），省 56/60 次临时
+    /// 文件创建链（§11.99 实测单 shard ~65ms）。写压扩展的懒创建留 v2。
     pub fn open_memory() -> std::io::Result<Self> {
-        let shard_count = optimal_shard_count();
+        let initial_shards = MIN_SHARDS;
+        let target_shards = initial_shards;
         let mut regions = HashMap::new();
         let mut metas = HashMap::new();
-        for id in 0..shard_count as u16 {
+        for id in 0..initial_shards as u16 {
             let journal = Arc::new(Journal::open_memory()?);
             metas.insert(
                 id,
@@ -172,7 +181,7 @@ impl RegionManager {
             sync_policy: SyncPolicy::OnFlush,
             max_region_bytes: AtomicU64::new(DEFAULT_MAX_REGION_BYTES),
             memory: true,
-            write_shards: shard_count,
+            write_shards: target_shards,
             camal_cache: std::sync::OnceLock::new(),
             ns_schemas: parking_lot::RwLock::new(HashMap::new()),
         })
