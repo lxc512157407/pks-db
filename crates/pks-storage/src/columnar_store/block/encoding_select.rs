@@ -326,6 +326,22 @@ pub fn value_distinct_key(v: &ColumnValue) -> u64 {
             }
             h
         }
+        // batch-4：嵌套 distinct key——Debug 文本哈希（结构相等 = 文本相等；
+        // 嵌套列 distinct 统计本身仅弱参考）
+        ColumnValue::List(v) => {
+            let mut h = 26u64 << 56;
+            for b in format!("{v:?}").bytes() {
+                h = (h ^ b as u64).wrapping_mul(0x100000001B3);
+            }
+            h
+        }
+        ColumnValue::Struct(v) => {
+            let mut h = 27u64 << 56;
+            for b in format!("{v:?}").bytes() {
+                h = (h ^ b as u64).wrapping_mul(0x100000001B3);
+            }
+            h
+        }
         ColumnValue::Xml(s) => {
             let mut h = 25u64 << 56;
             for b in s.bytes() {

@@ -65,6 +65,11 @@ pub enum ColumnValue {
     Wkb(Vec<u8>),
     // ── 向量（batch-3，AI 原生；dim 由列 schema 权威表达）──
     Vector(Box<[f32]>),
+    // ── 嵌套（batch-4，§4.3.4/4.3.5——递归形态，深度上限 32 帧层校验）──
+    /// 变长列表（每行子值数可变；子值递归 ColumnValue）
+    List(Vec<ColumnValue>),
+    /// 结构体行（字段名+值序偶；字段序稳定）
+    Struct(Vec<(String, ColumnValue)>),
     // ── 空值 ──
     Null,
 }
@@ -105,6 +110,8 @@ impl ColumnValue {
             ColumnValue::Bytes(_)
             | ColumnValue::Json(_)
             | ColumnValue::Vector(_)
+            | ColumnValue::List(_)
+            | ColumnValue::Struct(_)
             | ColumnValue::Xml(_)
             | ColumnValue::Wkb(_)
             | ColumnValue::Uuid(_)

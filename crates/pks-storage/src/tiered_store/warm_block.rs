@@ -30,6 +30,9 @@ pub(crate) fn estimate_column_size(col: &ColumnBlock) -> usize {
                 ColumnValue::Rect(..) => 33,
                 // batch-3：向量（tag+len+元素×4B；下界按 8 维估）
                 ColumnValue::Vector(v) => 5 + v.len() * 4,
+                // batch-4：嵌套粗估（子值均值 12B）
+                ColumnValue::List(v) => 5 + v.len() * 12,
+                ColumnValue::Struct(v) => 5 + v.len() * 20,
                 ColumnValue::Decimal128(_, _) => 17,
                 ColumnValue::I4(_) => 2,
                 ColumnValue::I8(_) | ColumnValue::U8(_) => 2,

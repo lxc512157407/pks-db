@@ -66,6 +66,12 @@ pub enum TypedColumn {
     /// schema（FieldType::Vector）权威表达，列内不冗余；定维保证由
     /// from_values 入口校验（维度不齐响亮报错，不静默填充）
     Vector(Arc<Vec<Box<[f32]>>>),
+    /// LIST 嵌套列（batch-4，§4.3.4）：每行 = 子值数组（行级 null 由
+    /// ColumnBlock.null_bitmap 承载——空数组的行）；子列值递归 ColumnValue
+    List(Arc<Vec<Vec<ColumnValue>>>),
+    /// STRUCT 嵌套列（batch-4，§4.3.5）：每行 = (字段名, 值) 序偶数组
+    ///（行级 null 同上；字段序稳定，字段名行行同构由写入方保证）
+    Struct(Arc<Vec<Vec<(String, ColumnValue)>>>),
 }
 
 impl TypedColumn {
@@ -98,7 +104,11 @@ impl TypedColumn {
             TypedColumn::Point(v) => v.len(),
             TypedColumn::Rect(v) => v.len(),
             TypedColumn::Vector(v) => v.len(),
+            TypedColumn::List(v) => v.len(),
+            TypedColumn::Struct(v) => v.len(),
             TypedColumn::Vector(v) => v.len(),
+            TypedColumn::List(v) => v.len(),
+            TypedColumn::Struct(v) => v.len(),
         }
     }
 
@@ -165,6 +175,12 @@ impl TypedColumn {
             TypedColumn::Vector(v) => v
                 .get(row)
                 .map(|vec| ColumnValue::Vector(vec.clone())),
+            TypedColumn::List(v) => v
+                .get(row)
+                .map(|vals| ColumnValue::List(vals.clone())),
+            TypedColumn::Struct(v) => v
+                .get(row)
+                .map(|fields| ColumnValue::Struct(fields.clone())),
         }
     }
 
@@ -275,6 +291,8 @@ impl TypedColumn {
             TypedColumn::Point(_) => ColumnType::Point,
             TypedColumn::Rect(_) => ColumnType::Rect,
             TypedColumn::Vector(_) => ColumnType::Vector,
+            TypedColumn::List(_) => ColumnType::List,
+            TypedColumn::Struct(_) => ColumnType::Struct,
         }
     }
 }
@@ -321,6 +339,8 @@ pub(crate) enum TargetType {
     Bytes,
     Json,
     Vector,
+    List,
+    Struct,
 }
 
 mod from_values;

@@ -179,6 +179,16 @@ pub(crate) fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue 
             .get(row)
             .map(|vec| CompactValue::Vector(vec.clone()))
             .unwrap_or(CompactValue::Null),
+        // batch-4：嵌套直读（CompactValue 无嵌套变体——Json 文本中转，
+        // 帧层 roundtrip 由 enc 13/14 承担；通用行读消费 JSON）
+        TypedColumn::List(v) => v
+            .get(row)
+            .map(|vals| CompactValue::Json(serde_json::Value::String(format!("{vals:?}"))))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::Struct(v) => v
+            .get(row)
+            .map(|fields| CompactValue::Json(serde_json::Value::String(format!("{fields:?}"))))
+            .unwrap_or(CompactValue::Null),
     }
 }
 

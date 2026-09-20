@@ -34,6 +34,8 @@ pub enum ColumnType {
     Point,
     Rect,
     Vector,
+    List,
+    Struct,
 }
 
 impl ColumnType {
@@ -184,6 +186,8 @@ fn type_rank(v: &ColumnValue) -> u8 {
         ColumnValue::Xml(_) => 26,
         ColumnValue::Wkb(_) => 27,
         ColumnValue::Vector(_) => 28,
+        ColumnValue::List(_) => 29,
+        ColumnValue::Struct(_) => 30,
     }
 }
 

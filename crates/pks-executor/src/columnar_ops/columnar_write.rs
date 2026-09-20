@@ -293,6 +293,17 @@ impl DsqpExecutor {
             ColumnValue::Rect(xmin, ymin, xmax, ymax) => json!([xmin, ymin, xmax, ymax]),
             // batch-3：向量 → JSON 数组（MCP/DSQP 出口口径）
             ColumnValue::Vector(v) => json!(v.iter().map(|f| *f as f64).collect::<Vec<_>>()),
+            // batch-4：嵌套 → JSON 递归（子值经 column_value_to_json）
+            ColumnValue::List(vals) => json!(
+                vals.iter().map(Self::column_value_to_json).collect::<Vec<_>>()
+            ),
+            ColumnValue::Struct(fields) => {
+                let m: serde_json::Map<String, serde_json::Value> = fields
+                    .iter()
+                    .map(|(k, v)| (k.clone(), Self::column_value_to_json(v)))
+                    .collect();
+                serde_json::Value::Object(m)
+            }
             ColumnValue::Bytes(b) | ColumnValue::Json(b) | ColumnValue::Wkb(b) => {
                 json!(b.iter().map(|x| format!("{:02x}", x)).collect::<String>())
             }

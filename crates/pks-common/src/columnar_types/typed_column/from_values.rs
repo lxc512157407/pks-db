@@ -112,6 +112,8 @@ impl TypedColumn {
             TargetType::Point => Self::fill_point(values, &mut null_bitmap),
             TargetType::Rect => Self::fill_rect(values, &mut null_bitmap),
             TargetType::Vector => Self::fill_vector(values, &mut null_bitmap),
+            TargetType::List => Self::fill_list(values, &mut null_bitmap),
+            TargetType::Struct => Self::fill_struct(values, &mut null_bitmap),
         };
 
         (col, null_bitmap)
@@ -318,6 +320,9 @@ impl TypedColumn {
                     let items: Vec<String> = vec.iter().map(|f| format!("{f}")).collect();
                     v.push_string(format!("[{}]", items.join(",")));
                 }
+                // batch-4：嵌套 → Debug 文本（Str 列兜底；语义出口走专用 JSON 路径）
+                ColumnValue::List(vals) => v.push_string(format!("{vals:?}")),
+                ColumnValue::Struct(fields) => v.push_string(format!("{fields:?}")),
                 // 数值/时间/布尔/标识符：显式 to_string（I64+Str 混合归一化路径依赖此）
                 ColumnValue::I4(x) => v.push_string(x.to_string()),
                 ColumnValue::I8(x) => v.push_string(x.to_string()),
@@ -544,6 +549,45 @@ impl TypedColumn {
             }
         }
         TypedColumn::Vector(Arc::new(rows))
+    }
+
+    /// from_values 辅助：List（batch-4，§4.3.4）。行 = 子值数组；
+    /// ColumnValue::Null 行级 null（null_bitmap），空数组 = 空列表（合法态）；
+    /// 其他变体值混入 → 单元素列表（宽进；上游 schema 负责窄出）
+    fn fill_list(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut rows: Vec<Vec<ColumnValue>> = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                        *slot = true;
+                    }
+                    rows.push(Vec::new());
+                }
+                ColumnValue::List(vals) => rows.push(vals.clone()),
+                other => rows.push(vec![other.clone()]),
+            }
+        }
+        TypedColumn::List(Arc::new(rows))
+    }
+
+    /// from_values 辅助：Struct（batch-4，§4.3.5）。行 = (名, 值) 序偶；
+    /// 字段名同构不在此校验（写入方/schema 责任——帧写侧 data_count 校验兜底）
+    fn fill_struct(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut rows: Vec<Vec<(String, ColumnValue)>> = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                        *slot = true;
+                    }
+                    rows.push(Vec::new());
+                }
+                ColumnValue::Struct(fields) => rows.push(fields.clone()),
+                other => rows.push(vec![("value".to_string(), other.clone())]),
+            }
+        }
+        TypedColumn::Struct(Arc::new(rows))
     }
 }
 

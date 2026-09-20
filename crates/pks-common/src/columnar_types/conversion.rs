@@ -30,6 +30,8 @@ impl TargetType {
             TargetType::Point => 20,
             TargetType::Rect => 21,
             TargetType::Vector => 22,
+            TargetType::List => 23,
+            TargetType::Struct => 24,
             // ── 变长保底 ──
             TargetType::Str => 22,
             TargetType::Bytes => 23,
@@ -89,6 +91,8 @@ pub(super) fn detect_target_type(values: &[ColumnValue]) -> TargetType {
             ColumnValue::Point(..) => TargetType::Point,
             ColumnValue::Rect(..) => TargetType::Rect,
             ColumnValue::Vector(..) => TargetType::Vector,
+            ColumnValue::List(..) => TargetType::List,
+            ColumnValue::Struct(..) => TargetType::Struct,
             // ── 变长语义标记（物理归一化到 Str/Bytes）──
             ColumnValue::Xml(_) => TargetType::Str,
             ColumnValue::Wkb(_) => TargetType::Bytes,

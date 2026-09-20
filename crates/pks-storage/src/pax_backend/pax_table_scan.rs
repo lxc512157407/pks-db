@@ -737,7 +737,10 @@ fn shared_chunk_column(
         | TC::Point(_)
         | TC::Rect(_)
         // batch-3：向量不进通用 chunk（ANN 专用路径消费）
-        | TC::Vector(_) => return None,
+        | TC::Vector(_)
+        // batch-4：嵌套同裁决（专用 JSON 路径）
+        | TC::List(_)
+        | TC::Struct(_) => return None,
     })
 }
 
@@ -858,7 +861,8 @@ fn gather_typed_column(
         | TC::Point(_)
         | TC::Rect(_)
         // batch-3：向量 gather 走 JSON 文本占位（通用行读兼容；ANN 专用路径不经过此处）
-        | TC::Vector(_)) => {
+        // batch-4：嵌套同口径（typed_get_compact Json 文本）
+        | TC::Vector(_) | TC::List(_) | TC::Struct(_)) => {
             let mut col = Vec::with_capacity(n);
             for &o in live {
                 if null_bitmap.get(o).copied().unwrap_or(true) {

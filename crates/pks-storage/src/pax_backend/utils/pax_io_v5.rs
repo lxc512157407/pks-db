@@ -773,7 +773,7 @@ fn cv_to_16b(cv: &ColumnValue) -> [u8; 16] {
         // RECT 32B 超 zone_map 16B——附录 D：POINT/RECT 恒 has_stats=0，
         // 不会走到此分支；兜底全零（写侧已强制 None）。
         // VECTOR（batch-3）同裁决：向量无标量 min/max，enc 12 帧恒 has_stats=0
-        ColumnValue::Rect(..) | ColumnValue::Vector(..) | ColumnValue::Null => {}
+        ColumnValue::Rect(..) | ColumnValue::Vector(..) | ColumnValue::List(..) | ColumnValue::Struct(..) | ColumnValue::Null => {}
     }
     out
 }

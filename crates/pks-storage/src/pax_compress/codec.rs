@@ -45,6 +45,15 @@ pub fn serialize_column(column: &ColumnBlock) -> Vec<u8> {
                     let bytes: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
                     write_varchar(&mut buf, &bytes);
                 }
+                // batch-4：嵌套 = tag 0x03 文本（codec 域为行缓冲兜底，语义帧走 enc 13/14）
+                ColumnValue::List(vals) => {
+                    buf.push(0x03);
+                    write_varchar(&mut buf, format!("{vals:?}").into_bytes().as_slice());
+                }
+                ColumnValue::Struct(fields) => {
+                    buf.push(0x03);
+                    write_varchar(&mut buf, format!("{fields:?}").into_bytes().as_slice());
+                }
                 ColumnValue::Bool(b) => {
                     buf.push(0x04);
                     buf.push(if b { 1 } else { 0 });
