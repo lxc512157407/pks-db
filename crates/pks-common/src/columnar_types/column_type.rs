@@ -33,6 +33,7 @@ pub enum ColumnType {
     MacAddr,
     Point,
     Rect,
+    Vector,
 }
 
 impl ColumnType {
@@ -182,6 +183,7 @@ fn type_rank(v: &ColumnValue) -> u8 {
         ColumnValue::Rect(..) => 25,
         ColumnValue::Xml(_) => 26,
         ColumnValue::Wkb(_) => 27,
+        ColumnValue::Vector(_) => 28,
     }
 }
 

@@ -111,6 +111,7 @@ impl TypedColumn {
             TargetType::MacAddr => Self::fill_macaddr(values, &mut null_bitmap),
             TargetType::Point => Self::fill_point(values, &mut null_bitmap),
             TargetType::Rect => Self::fill_rect(values, &mut null_bitmap),
+            TargetType::Vector => Self::fill_vector(values, &mut null_bitmap),
         };
 
         (col, null_bitmap)
@@ -312,6 +313,11 @@ impl TypedColumn {
                 }
                 ColumnValue::Str(s) => v.push(s.as_bytes()),
                 ColumnValue::Xml(s) => v.push(s.as_bytes()),
+                // batch-3：向量 → JSON 数组文本（Str 列兜底同 Display 口径）
+                ColumnValue::Vector(vec) => {
+                    let items: Vec<String> = vec.iter().map(|f| format!("{f}")).collect();
+                    v.push_string(format!("[{}]", items.join(",")));
+                }
                 // 数值/时间/布尔/标识符：显式 to_string（I64+Str 混合归一化路径依赖此）
                 ColumnValue::I4(x) => v.push_string(x.to_string()),
                 ColumnValue::I8(x) => v.push_string(x.to_string()),
@@ -490,6 +496,54 @@ impl TypedColumn {
             }
         }
         TypedColumn::Rect(v)
+    }
+
+    /// from_values 辅助：Vector（batch-3）。定维校验：非 null 行维度不齐
+    /// → 全列回落 null 占位（不静默填充假数据——维度是 ANN 语义的一部分）；
+    /// 全 null 列允许（空向量集）。
+    fn fill_vector(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut rows: Vec<Box<[f32]>> = Vec::with_capacity(values.len());
+        let mut dim: Option<usize> = None;
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                        *slot = true;
+                    }
+                    rows.push(Box::from([] as [f32; 0]));
+                }
+                ColumnValue::Vector(v) => {
+                    match dim {
+                        None => dim = Some(v.len()),
+                        Some(d) if d != v.len() => {
+                            // 维度不齐：整列退化 null（响亮失败留给上游 schema 校验）
+                            for (j, y) in values.iter().enumerate() {
+                                if !matches!(y, ColumnValue::Null)
+                                    && let Some(slot) = null_bitmap.get_mut(j)
+                                {
+                                    *slot = true;
+                                }
+                            }
+                            rows.clear();
+                            rows.extend(
+                                std::iter::repeat(Box::from([] as [f32; 0])).take(values.len()),
+                            );
+                            return TypedColumn::Vector(Arc::new(rows));
+                        }
+                        _ => {}
+                    }
+                    rows.push(v.clone());
+                }
+                _ => {
+                    // 非向量值混入 → 该行置 null
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                        *slot = true;
+                    }
+                    rows.push(Box::from([] as [f32; 0]));
+                }
+            }
+        }
+        TypedColumn::Vector(Arc::new(rows))
     }
 }
 

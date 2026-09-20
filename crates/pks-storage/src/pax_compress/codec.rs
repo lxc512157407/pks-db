@@ -39,6 +39,12 @@ pub fn serialize_column(column: &ColumnBlock) -> Vec<u8> {
                     buf.push(0x03);
                     write_varchar(&mut buf, s.as_bytes());
                 }
+                // batch-3：向量 = tag 0x04 + var(字节数) + f32 LE 平铺
+                ColumnValue::Vector(v) => {
+                    buf.push(0x04);
+                    let bytes: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
+                    write_varchar(&mut buf, &bytes);
+                }
                 ColumnValue::Bool(b) => {
                     buf.push(0x04);
                     buf.push(if b { 1 } else { 0 });

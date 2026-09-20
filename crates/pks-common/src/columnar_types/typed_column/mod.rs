@@ -62,6 +62,10 @@ pub enum TypedColumn {
     Point(Vec<[f64; 2]>),
     /// 矩形 MBR [xmin, ymin, xmax, ymax]，R-Tree 节点
     Rect(Vec<[f64; 4]>),
+    /// 定维 f32 向量（batch-3，AI 原生）——行数 = 外层 Vec；dim 由
+    /// schema（FieldType::Vector）权威表达，列内不冗余；定维保证由
+    /// from_values 入口校验（维度不齐响亮报错，不静默填充）
+    Vector(Arc<Vec<Box<[f32]>>>),
 }
 
 impl TypedColumn {
@@ -93,6 +97,8 @@ impl TypedColumn {
             TypedColumn::MacAddr(v) => v.len(),
             TypedColumn::Point(v) => v.len(),
             TypedColumn::Rect(v) => v.len(),
+            TypedColumn::Vector(v) => v.len(),
+            TypedColumn::Vector(v) => v.len(),
         }
     }
 
@@ -156,6 +162,9 @@ impl TypedColumn {
                 .get(row)
                 .copied()
                 .map(|r| ColumnValue::Rect(r[0], r[1], r[2], r[3])),
+            TypedColumn::Vector(v) => v
+                .get(row)
+                .map(|vec| ColumnValue::Vector(vec.clone())),
         }
     }
 
@@ -228,6 +237,15 @@ impl TypedColumn {
         }
     }
 
+    /// 当列底层是 Vector 时，返回逐行 `&[Box<[f32]>]`（batch-3——
+    /// enc 12 帧写侧/ANN 扫描消费；dim 需调用方从 schema 携带）
+    pub fn as_vector_rows(&self) -> Option<&[Box<[f32]>]> {
+        match self {
+            TypedColumn::Vector(v) => Some(v.as_slice()),
+            _ => None,
+        }
+    }
+
     /// 推断列类型 tag
     pub fn column_type(&self) -> ColumnType {
         match self {
@@ -256,6 +274,7 @@ impl TypedColumn {
             TypedColumn::MacAddr(_) => ColumnType::MacAddr,
             TypedColumn::Point(_) => ColumnType::Point,
             TypedColumn::Rect(_) => ColumnType::Rect,
+            TypedColumn::Vector(_) => ColumnType::Vector,
         }
     }
 }
@@ -301,6 +320,7 @@ pub(crate) enum TargetType {
     Str,
     Bytes,
     Json,
+    Vector,
 }
 
 mod from_values;

@@ -174,6 +174,11 @@ pub(crate) fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue 
             .get(row)
             .map(|r| str_to_compact(&format!("{},{},{},{}", r[0], r[1], r[2], r[3])))
             .unwrap_or(CompactValue::Null),
+        // batch-3：向量直读（CompactValue::Vector 原生承载——不再经 JSON 字符串）
+        TypedColumn::Vector(v) => v
+            .get(row)
+            .map(|vec| CompactValue::Vector(vec.clone()))
+            .unwrap_or(CompactValue::Null),
     }
 }
 

@@ -291,6 +291,8 @@ impl DsqpExecutor {
             ColumnValue::Uuid(v) | ColumnValue::IPv6(v) => json!(format!("{:032x}", v)),
             ColumnValue::Point(lng, lat) => json!([lng, lat]),
             ColumnValue::Rect(xmin, ymin, xmax, ymax) => json!([xmin, ymin, xmax, ymax]),
+            // batch-3：向量 → JSON 数组（MCP/DSQP 出口口径）
+            ColumnValue::Vector(v) => json!(v.iter().map(|f| *f as f64).collect::<Vec<_>>()),
             ColumnValue::Bytes(b) | ColumnValue::Json(b) | ColumnValue::Wkb(b) => {
                 json!(b.iter().map(|x| format!("{:02x}", x)).collect::<String>())
             }

@@ -63,6 +63,8 @@ pub enum ColumnValue {
     Xml(String),
     /// WKB 几何（Well-Known Binary，物理同 Bytes，Polygon/Path 等变长几何）
     Wkb(Vec<u8>),
+    // ── 向量（batch-3，AI 原生；dim 由列 schema 权威表达）──
+    Vector(Box<[f32]>),
     // ── 空值 ──
     Null,
 }
@@ -102,6 +104,7 @@ impl ColumnValue {
             ColumnValue::Str(s) => s.parse::<i64>().ok(),
             ColumnValue::Bytes(_)
             | ColumnValue::Json(_)
+            | ColumnValue::Vector(_)
             | ColumnValue::Xml(_)
             | ColumnValue::Wkb(_)
             | ColumnValue::Uuid(_)

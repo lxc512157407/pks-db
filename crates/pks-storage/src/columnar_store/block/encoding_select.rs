@@ -317,6 +317,15 @@ pub fn value_distinct_key(v: &ColumnValue) -> u64 {
                 ^ c.to_bits().rotate_left(32)
                 ^ d.to_bits().rotate_left(48)
         }
+        // batch-3：向量 distinct key——全元素位模式折叠（FNV-ish；dim 由列
+        // schema 定，同列内 distinct 语义 = 整向量相等）
+        ColumnValue::Vector(v) => {
+            let mut h = 25u64 << 56;
+            for (i, f) in v.iter().enumerate() {
+                h ^= (f.to_bits() as u64).rotate_left(((i * 13) % 64) as u32);
+            }
+            h
+        }
         ColumnValue::Xml(s) => {
             let mut h = 25u64 << 56;
             for b in s.bytes() {
