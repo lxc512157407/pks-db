@@ -313,7 +313,7 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 |---|---|---|---|
 | 6 | v4-fixed | `[公共头][width][validity?][data][zone_map]`（width = 值字节宽度 1/2/4/8/16，u8——与 phys 配合决定定宽布局） | v4 遗产 |
 | 7 | v4-var | `[公共头][offsets][validity?][bytes][zone_map]` | v4 遗产 |
-| 8 | forbp | `[公共头][base][bit_width][validity?][packed][zone_map]` | plan38 S1 |
+| 8 | forbp | `[公共头][base][bit_width][DEC128 scale u8?][validity?][packed][zone_map]`（DEC128×forbp v1.13 随批勘误：数据区前置 scale u8 与 fixed 同规则——类型-编码矩阵对拍实证写侧已产读侧漏认致位流错位） | plan38 S1 |
 | 9 | dict | `[公共头][codebook][validity?][codes][zone_map]` | plan43 E3 |
 | 10 | **FLOAT_XOR** | `[公共头][base][leading_width][validity?][xorpacked][zone_map]` | DuckDB Chimp |
 | 11 | **FSST** | `[公共头][sym_count][symbols][ref_stream][zone_map]`（`symbols` = 重复 sym_count 次 `[sym_len: u8][sym_bytes]`；**无 validity——null 由 0xFF 哨兵表达，flags.bit0 恒 0**） | DuckDB/FSST 论文 |
@@ -872,6 +872,8 @@ plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语�
 | 7 | `BLOCK_SIZE=1024`（columnar_store/block/mod.rs），spec 默认 8192 | 头字段化后按表配置出（嵌入式可继续 1024，tpch 物化 122880 现状对齐 §4.1.1） |
 
 **验收锚（§8.1 batch-1 交付物）**：120 文件全 v5（tpch 目录）+ `pax_v4_v5_diff` 全等 + pks-format 参考读侧可独立读完 120 文件（**格式冻结的可执行证明**）+ idx v3 列统计节与 v2 PXS1 值级对拍（null/distinct 全等，LazyPaxSource 零回归证明）+ 性能基线 + 文档回写三处（architecture.md 存储格式节 / roadmap.md 版本行注 / 本文件实测分）。
+
+**执行进度（batch-4 收官，2026-09-20）**：LIST/STRUCT（enc 13/14）全链路 + bloom 读侧消费链闭合 + 类型-编码矩阵 roundtrip（附录 E 验收）全绿。嵌套内存类型链先行（ColumnValue/TypedColumn List/Struct 两变体，12 文件穷尽面）+ 帧写读（offset 模型/字段名节自描述/深度 32 上限/§7.7 四类注入用例）；bloom 侦察实证写侧实生成早已就位而读侧零消费——补 read_pax_idx_blooms + LazyPaxSource.bloom_prunable_blocks 点查剪枝（无假阴性契约 + v1 降级）；矩阵对拍抓 2 个真违约：DEC128×fixed/forbp scale 前置帧自描述缺失（fixed/forbp/参考读侧三处同步修，v1.13 随批勘误回写 §4.3 表）+ POINT/RECT zone_map 附录 D 恒 0 写侧未强制。超车项裁决（§227 判据）：稀疏主键旁车**不做**（bloom 链路已闭合点查剪枝，idx v3 键区间+bloom 双层足够；后续点查实测不达标再立项）；region CRC **不做**（batch-1~4 无损坏定位需求实证，块级 CRC 已覆盖）。enc 6..=14 全就位——**v5 帧族完整收官**。
 
 **执行进度（batch-3 收官，2026-09-20）**：VECTOR 帧（enc 12）全链路入库——内存类型链两层先行（CompactValue::Vector/FieldType::Vector/ColumnValue::Vector/TypedColumn::Vector，9 crate 穷尽面收敛）+ 帧写读（f32 平铺首版，null 行占位零填充与参考读侧定长切片口径对齐，phys 恒 0=F9，f16/f8 读臂响亮报错未实现，IVF bit1 跳过语义预留）+ 带谓词召回基线（pre/post-filter 两场景，brute-force 真值对拍 1.0 锚——为 f16/f8 量化与 IVF 后续增量提供对照）。对拍抓到 1 个语义分歧（null 行 payload 占位）。enc 6..=12 全就位；LIST/STRUCT（13/14）+ 稀疏主键旁车排 batch-4。
 

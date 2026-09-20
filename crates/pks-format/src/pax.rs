@@ -575,6 +575,16 @@ impl ColumnFrame {
         }
         let mut pos = base_w + 1;
 
+        // DEC128×forbp（v1.13 放开随批勘误）：数据区前置 scale u8——与
+        // fixed 同规则（跨实现对拍实证：写侧已产 scale，读侧漏认致位流错位）
+        let dec_scale: u8 = if phys == PHYS_DEC128 {
+            if pos >= data.len() { return Err(PaxError::UnexpectedEof { context: "forbp dec128 scale" }); }
+            let s = data[pos];
+            if s > 38 { return Err(PaxError::FormatViolation(format!("DEC128 scale {} > 38", s))); }
+            pos += 1;
+            s
+        } else { 0 };
+
         let has_validity = flags & FLAG_HAS_VALIDITY != 0;
         let vbitmap = if has_validity {
             let vlen = (count as usize + 7) / 8;
@@ -600,7 +610,7 @@ impl ColumnFrame {
                 let d = if bit_width == 0 { 0u128 } else { br.read_bits(bit_width)? as u128 };
                 values.push(Some(base.wrapping_add(d) as i128));
             }
-            return Ok(DecodedColumn::Decimal { scale: 0, values });
+            return Ok(DecodedColumn::Decimal { scale: dec_scale, values });
         }
         let mut result: Vec<Option<i64>> = Vec::with_capacity(count as usize);
         for i in 0..count as usize {
