@@ -1090,3 +1090,97 @@ fn bitreader_lsb_first_cross_byte() {
 fn crc32_standard_vector() {
     assert_eq!(Crc32::new().checksum(b"123456789"), 0xCBF43926);
 }
+
+// ============================================================================
+// batch-4c-3 兼容性修复契约：DEC128 scale 前置【新旧格式歧义消解】
+// （flen 字节账目唯一可判：两解释 zm 尾段恰差 1，{1,41} 无相邻对）
+// ============================================================================
+
+#[test]
+fn dec128_forbp_legacy_no_scale_and_new_scale() {
+    // legacy 帧（2025-09 批量迁移文件实况：无 scale 字节）：base=100, bw=4，
+    // 值 = 100,101,102 → packed [0x10, 0x02]，zm 1B
+    let mut f = frame_header(ENC_FORBP, 3, 0, PHYS_DEC128, 0);
+    let base: i128 = 100;
+    f.extend_from_slice(&base.to_le_bytes()[..16]);
+    f.push(4); // bit_width
+    f.extend_from_slice(&[0x10, 0x02]);
+    f.extend_from_slice(&zone_empty());
+    set_len(&mut f);
+    let (cf, used) = ColumnFrame::parse(&f, 3).unwrap();
+    assert_eq!(used, f.len());
+    match cf.decoded {
+        DecodedColumn::Decimal { scale, values } => {
+            assert_eq!(scale, 0, "legacy 帧帧内无 scale，落 0（schema 层权威）");
+            assert_eq!(values, vec![Some(100i128), Some(101), Some(102)]);
+        }
+        other => panic!("expected Decimal, got {:?}", std::mem::discriminant(&other)),
+    }
+
+    // 新格式帧（batch-4c-2 后写侧产出）：同值 + scale=2 前置，zm 1B
+    let mut g = frame_header(ENC_FORBP, 3, 0, PHYS_DEC128, 0);
+    g.extend_from_slice(&base.to_le_bytes()[..16]);
+    g.push(4);
+    g.push(2); // scale
+    g.extend_from_slice(&[0x10, 0x02]);
+    g.extend_from_slice(&zone_empty());
+    set_len(&mut g);
+    let (cg, _) = ColumnFrame::parse(&g, 3).unwrap();
+    match cg.decoded {
+        DecodedColumn::Decimal { scale, values } => {
+            assert_eq!(scale, 2, "新格式 scale 前置被读出");
+            assert_eq!(values, vec![Some(100i128), Some(101), Some(102)]);
+        }
+        other => panic!("expected Decimal, got {:?}", std::mem::discriminant(&other)),
+    }
+}
+
+#[test]
+fn dec128_fixed_legacy_no_scale_and_new_scale() {
+    // legacy fixed：width=16 + 值流（无 scale）+ zm 1B
+    let mut f = frame_header(ENC_V4_FIXED, 2, 0, PHYS_DEC128, 0);
+    f.push(16); // width
+    f.extend_from_slice(&1234i128.to_le_bytes());
+    f.extend_from_slice(&(-5678i128).to_le_bytes());
+    f.extend_from_slice(&zone_empty());
+    set_len(&mut f);
+    let (cf, used) = ColumnFrame::parse(&f, 2).unwrap();
+    assert_eq!(used, f.len());
+    match cf.decoded {
+        DecodedColumn::Decimal { scale, values } => {
+            assert_eq!(scale, 0, "legacy 帧帧内无 scale，落 0");
+            assert_eq!(values, vec![Some(1234i128), Some(-5678)]);
+        }
+        other => panic!("expected Decimal, got {:?}", std::mem::discriminant(&other)),
+    }
+
+    // 新格式 fixed：width=16 + scale=3 + 值流 + zm 41B（覆盖 has_stats 路径）
+    let mut g = frame_header(ENC_V4_FIXED, 2, 0, PHYS_DEC128, 0);
+    g.push(16);
+    g.push(3); // scale
+    g.extend_from_slice(&1234i128.to_le_bytes());
+    g.extend_from_slice(&(-5678i128).to_le_bytes());
+    // zm 41B：flag(has_stats=1) + 40B 统计体（占位）
+    g.push(1);
+    g.extend_from_slice(&[0u8; 40]);
+    set_len(&mut g);
+    let (cg, _) = ColumnFrame::parse(&g, 2).unwrap();
+    match cg.decoded {
+        DecodedColumn::Decimal { scale, values } => {
+            assert_eq!(scale, 3, "新格式 scale 前置被读出（zm 41B 路径）");
+            assert_eq!(values, vec![Some(1234i128), Some(-5678)]);
+        }
+        other => panic!("expected Decimal, got {:?}", std::mem::discriminant(&other)),
+    }
+
+    // 双解释均不合法 → 响亮报错（帧损坏防护）
+    let mut h = frame_header(ENC_V4_FIXED, 2, 0, PHYS_DEC128, 0);
+    h.push(16);
+    h.extend_from_slice(&1234i128.to_le_bytes());
+    h.extend_from_slice(&(-5678i128).to_le_bytes());
+    h.extend_from_slice(&[0x07, 0x09]); // 尾段 2B：旧解释 zm=2 非法；新解释
+    // zm=1 合法但 scale=值流首字节 0xD2=210 > 38 也非法——两路均封死，必须响亮报错
+    set_len(&mut h);
+    let err = ColumnFrame::parse(&h, 2).unwrap_err();
+    assert!(matches!(err, PaxError::FormatViolation(_)), "got: {err:?}");
+}

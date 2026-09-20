@@ -929,25 +929,40 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             }
             let width = data[pos];
             pos += 1;
-            // DEC128（附录 C #9）：数据区前置 scale u8（v1.4 写死；帧自描述）
-            let dec_scale: Option<u8> = if phys == 9 {
-                if pos + 1 > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fixed dec128 scale truncated"));
-                }
-                let s = data[pos];
-                if s > 38 {
+            // DEC128（附录 C #9）scale 前置的【新旧格式歧义消解】（batch-4c-2
+            // 修复引入"新格式含 scale"后，存量 120 迁移文件为旧格式无 scale——
+            // flen 字节账目唯一可判：新旧两解释的 zone_map 尺寸恰差 1，
+            // 而 {1,41} 无相邻对 → 至多一个合法，歧义可证消解）。
+            // legacy 帧 scale 落 0（旧读臂同语义：schema 层回填权威）
+            let vlen_d = if has_validity { (data_count + 7) / 8 } else { 0 };
+            let data_len = data_count * width as usize;
+            let (dec_scale, scale_skip): (Option<u8>, usize) = if phys == 9 && width == 16 {
+                let zm_new = frame_end.saturating_sub(pos + 1 + vlen_d + data_len);
+                let zm_old = frame_end.saturating_sub(pos + vlen_d + data_len);
+                let ok = |z: usize| z == 1 || z == 41;
+                if ok(zm_new) && !ok(zm_old) {
+                    if data[pos] > 38 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("v5 dec128 scale {} > 38 invalid (v1.11 值域)", data[pos]),
+                        ));
+                    }
+                    (Some(data[pos]), 1)
+                } else if ok(zm_old) && !ok(zm_new) {
+                    (None, 0)
+                } else {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("v5 dec128 scale {s} > 38 invalid (v1.11 值域)"),
+                        format!(
+                            "v5 dec128 帧尾账目双解释均不合法 (zm_new={zm_new}, zm_old={zm_old})——帧损坏"
+                        ),
                     ));
                 }
-                pos += 1;
-                Some(s)
             } else {
-                None
+                (None, 0)
             };
+            pos += scale_skip;
             let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 fixed validity")?;
-            let data_len = data_count * width as usize;
             if pos + data_len > frame_end {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fixed data truncated"));
             }
@@ -976,25 +991,39 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             pos += w;
             let bit_width = data[pos];
             pos += 1;
-            // DEC128×forbp：数据区前置 scale u8（与 fixed 同规则——v1.13 勘误随批）
-            let dec_scale: Option<u8> = if phys == 9 {
-                if pos + 1 > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 forbp dec128 scale truncated"));
-                }
-                let s = data[pos];
-                if s > 38 {
+            // DEC128×forbp scale 前置【新旧格式歧义消解】（与 fixed 分支同款——
+            // 存量 120 迁移文件为无 scale 旧格式；flen 字节账目唯一可判：
+            // 两解释 zone_map 尺寸恰差 1，{1,41} 无相邻对 → 至多一个合法。
+            // legacy 帧 scale 落 0，加载后 P2x 链路从 schema 回填权威）
+            let packed_len_c = (data_count * bit_width as usize).div_ceil(8);
+            let (dec_scale, scale_skip): (Option<u8>, usize) = if phys == 9 {
+                let zm_new = frame_end.saturating_sub(pos + 1 + vlen + packed_len_c);
+                let zm_old = frame_end.saturating_sub(pos + vlen + packed_len_c);
+                let ok = |z: usize| z == 1 || z == 41;
+                if ok(zm_new) && !ok(zm_old) {
+                    if data[pos] > 38 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("v5 dec128 scale {} > 38 invalid (v1.11 值域)", data[pos]),
+                        ));
+                    }
+                    (Some(data[pos]), 1)
+                } else if ok(zm_old) && !ok(zm_new) {
+                    (None, 0)
+                } else {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("v5 dec128 scale {s} > 38 invalid (v1.11 值域)"),
+                        format!(
+                            "v5 dec128 forbp 帧尾账目双解释均不合法 (zm_new={zm_new}, zm_old={zm_old})——帧损坏"
+                        ),
                     ));
                 }
-                pos += 1;
-                Some(s)
             } else {
-                None
+                (None, 0)
             };
+            pos += scale_skip;
             let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 forbp validity")?;
-            let packed_len = (data_count * bit_width as usize).div_ceil(8);
+            let packed_len = packed_len_c;
             if pos + packed_len > frame_end {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 forbp packed truncated"));
             }

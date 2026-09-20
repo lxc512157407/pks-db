@@ -311,9 +311,9 @@ v1 (06-09) ──▶ v2 (~08中) ──▶ v3 (08-26) ──▶ v4 (08-28) ─�
 
 | enc_tag | 名称 | 帧布局 | 出处 |
 |---|---|---|---|
-| 6 | v4-fixed | `[公共头][width][validity?][data][zone_map]`（width = 值字节宽度 1/2/4/8/16，u8——与 phys 配合决定定宽布局） | v4 遗产 |
+| 6 | v4-fixed | `[公共头][width][validity?][data][zone_map]`（width = 值字节宽度 1/2/4/8/16，u8——与 phys 配合决定定宽布局；DEC128 特例：数据区前置 scale u8，布局权威在附录 C #9；v1.14 读侧消歧兼容存量无 scale 工件，见修订记录） | v4 遗产 |
 | 7 | v4-var | `[公共头][offsets][validity?][bytes][zone_map]` | v4 遗产 |
-| 8 | forbp | `[公共头][base][bit_width][DEC128 scale u8?][validity?][packed][zone_map]`（DEC128×forbp v1.13 随批勘误：数据区前置 scale u8 与 fixed 同规则——类型-编码矩阵对拍实证写侧已产读侧漏认致位流错位） | plan38 S1 |
+| 8 | forbp | `[公共头][base][bit_width][DEC128 scale u8?][validity?][packed][zone_map]`（DEC128×forbp v1.13 随批勘误：数据区前置 scale u8 与 fixed 同规则——类型-编码矩阵对拍实证写侧已产读侧漏认致位流错位）；v1.14 读侧消歧兼容存量无 scale 工件——flen 字节账目唯一判定（两解释 zm 尺寸恰差 1、{1,41} 无相邻对），legacy 帧帧内 scale 落 0 由 schema 层回填，见修订记录） | plan38 S1 |
 | 9 | dict | `[公共头][codebook][validity?][codes][zone_map]` | plan43 E3 |
 | 10 | **FLOAT_XOR** | `[公共头][base][leading_width][validity?][xorpacked][zone_map]` | DuckDB Chimp |
 | 11 | **FSST** | `[公共头][sym_count][symbols][ref_stream][zone_map]`（`symbols` = 重复 sym_count 次 `[sym_len: u8][sym_bytes]`；**无 validity——null 由 0xFF 哨兵表达，flags.bit0 恒 0**） | DuckDB/FSST 论文 |
@@ -881,6 +881,8 @@ plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语�
 
 **执行进度（v1.13）**：v5 写读全链路入库（pax_io_v5 + flush/load 分流 + PaxTable.seq）；idx v3 写臂 + pax_stream 流式物化 v5 + LazyPaxSource v5 适配（1238 测绿）；跨 crate 对拍绿（pks-storage 写 → pks-format 独立解析，10000 行×4 列值级全对含 NaN payload 逐位）——对拍首跑抓到附录 E DEC128×forbp 漏标（v1.13 勘误，plan38 S1 实测收益背书）；迁移对拍工具 `pax_v4_v5_diff`（两遍流式，内存界=单块，幂等）落地，连带实证 v4 dict 读侧 distinct=0 过度校验（全 null 列合法态，已修）；0/0_zstd 目录 16 文件迁移成功，**全量 120 文件迁移进行中**（后台，两遍流式对拍每文件）。尾项：bloom 位图实生成（bloom 构建器，条目布局已就绪恒 absent）/ 120 文件终验 / 性能基线。
 
+**执行进度（batch-4c-3 兼容性闭环，2026-09-20）**：矩阵对拍遗留的 DEC128 scale 事故闭环（v1.14 修订记录全文）——120 存量迁移文件恢复可读（24 文件结构终验 + lineitem SUM(l_quantity) 值级 probe 双绿），pks-format 消歧契约测试 2 例入库（lib 9 + spec_drill 27 全绿）。
+
 ### 8.3 开源 checklist（格式冻结时触发）
 
 - [ ] 迁移工具公开源码
@@ -1061,15 +1063,25 @@ plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语�
 
 ---
 
-*文档版本：v1.13*  
+*文档版本：v1.14*  
 *创建日期：2026-09-19*  
-*评审状态：**冻结（v1.12）+ 封卷勘误（v1.13：idx v3 列统计节 + 聚类尾段裁决，batch-1 写盘前修正）**——§7.9 代码级从零解析器演练通过（crates/pks-format，29 测试全绿，13 项发现全处置）*  
+*评审状态：**冻结（v1.12）+ 封卷勘误（v1.13：idx v3 列统计节 + 聚类尾段裁决）+ 读侧消歧（v1.14：DEC128 存量工件兼容，格式布局零变更）**——§7.9 代码级从零解析器演练通过（crates/pks-format，29 测试全绿，13 项发现全处置）*  
 *当前会话状态：Phase A 完成（120/120 全 v4）；§7.9 正式验收通过；batch-1 施工图 §8.2.1 拍板项清零*  
 *实施批次：batch-1 待同事 pks-storage WIP 提交落地后启动（读 v5 写 v5 对拍 + 全量迁移 + 文档回写三处）；嵌套帧实现排 batch-4（§8.1）*  
 
 ---
 
 ## 附录 G：修订记录
+
+### v1.14（2026-09-20，batch-4c-3——DEC128 scale 前置新旧格式歧义消解：兼容性事故闭环）
+
+**事故定性**：batch-4c-2 修复 DEC128 scale 帧自描述缺失时（矩阵对拍发现，v1.13 随批勘误），新读臂按附录 C #9 v1.4 写死布局（数据区前置 `[scale u8]`）无条件消费 scale 字节——但 **batch-1~4c-1 期间写侧产出的 120 个迁移 v5 文件全部无 scale 前置**（迁移工具从 v3/v4 直转时未按 v1.4 布局加 scale = 写侧违反已冻结规则的批量违规工件）。后果双重：pks-storage 读臂多吃 1B → 位流错位 → "v5 zone_map 41B truncated" 硬失败（lazy 扫描实证）；pks-format 参考读侧更隐蔽——zm 不参与其解析，值流整体错位 1B 仍界内通过 = **静默错值**。迁移工具幂等（"已是 v5 跳过"）无法自愈。
+
+**修复（读侧消歧，spec 布局零变更）**：DEC128×fixed/forbp 读侧四处（pks-storage `read_column_block_v5_from_slice` 两分支 + pks-format `decode_fixed`/`decode_forbp`）改 **flen 字节账目消歧**——新旧两解释的帧尾 zone_map 尺寸恰差 1，而 zm 合法尺寸集 {1,41} 无相邻对 → 至多一个合法，**歧义可证唯一**。判定 legacy（无 scale）帧：帧内 scale 落 0，由既有 P2x 链路从 schema 回填权威（与 v4 读臂同语义）；新格式帧按 scale 前置消费；双解释均不合法 → 响亮报错（帧损坏防护）。
+
+**验证**：① 24 文件生产结构终验复跑绿（pax_v5_migrated_verify）；② 值级证据——lazy probe 对实证事故文件（benches/tpch_data/0/lineitem.pax，286088B，flen 账目字节级吻合无 scale 解释）跑 `SUM(l_quantity) GROUP BY l_returnflag` 正常返回（修复前同查询硬失败；若位流仍错位，SUM 必产出天文数字级垃圾）；③ pks-format 全测试绿（lib 9 + spec_drill 27，含新增 2 例消歧契约测试：legacy/新格式双解释 + 帧损坏报错路径）。
+
+**语义边界**：不构成格式演进——spec 布局保持 v1.4 写死的 scale 前置；消歧是读侧对存量违规工件的迁移期兼容，新写侧恒产 scale 前置、新文件不受影响。遗留运维项：120 文件重物化消除 legacy 形态（非阻塞）。
 
 ### v1.13（2026-09-19，batch-1 拍板项裁决——冻结封卷勘误窗口，idx v3 零落盘文件零实现，不构成格式演进）
 

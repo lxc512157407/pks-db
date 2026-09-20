@@ -422,11 +422,26 @@ impl ColumnFrame {
         // DEC128 特例（附录 C PHYS 9）：数据区首 1B scale 前置，值 16B i128
         if width >= 16 {
             if phys == PHYS_DEC128 {
-                if pos >= data.len() { return Err(PaxError::UnexpectedEof { context: "dec128 scale" }); }
-                let scale = data[pos];
-                if scale > 38 { return Err(PaxError::FormatViolation(format!("DEC128 scale {} > 38", scale))); }
-                pos += 1;
-                let vbytes = count as usize * 16;
+                // scale 前置【新旧格式歧义消解】（与 pks-storage 读臂同款）：
+                // 存量迁移文件为无 scale 旧格式，flen 字节账目唯一可判——
+                // 两解释的 zone_map 尾段尺寸恰差 1，{1,41} 无相邻对 → 至多一个
+                // 合法。legacy 帧帧内无 scale，落 0（scale 权威在 schema 层）。
+                let vals_len = count as usize * 16;
+                let zm_new = data.len().saturating_sub(pos + 1 + vals_len);
+                let zm_old = data.len().saturating_sub(pos + vals_len);
+                let ok = |z: usize| z == 1 || z == 41;
+                let (scale, scale_skip): (u8, usize) = if ok(zm_new) && !ok(zm_old) {
+                    let s = data[pos];
+                    if s > 38 { return Err(PaxError::FormatViolation(format!("DEC128 scale {} > 38", s))); }
+                    (s, 1)
+                } else if ok(zm_old) && !ok(zm_new) {
+                    (0, 0)
+                } else {
+                    return Err(PaxError::FormatViolation(format!(
+                        "DEC128 帧尾账目双解释均不合法 (zm_new={zm_new}, zm_old={zm_old})——帧损坏")));
+                };
+                pos += scale_skip;
+                let vbytes = vals_len;
                 if pos + vbytes > data.len() { return Err(PaxError::UnexpectedEof { context: "dec128 values" }); }
                 let mut values: Vec<Option<i128>> = Vec::with_capacity(count as usize);
                 for i in 0..count as usize {
@@ -575,27 +590,40 @@ impl ColumnFrame {
         }
         let mut pos = base_w + 1;
 
-        // DEC128×forbp（v1.13 放开随批勘误）：数据区前置 scale u8——与
-        // fixed 同规则（跨实现对拍实证：写侧已产 scale，读侧漏认致位流错位）
-        let dec_scale: u8 = if phys == PHYS_DEC128 {
-            if pos >= data.len() { return Err(PaxError::UnexpectedEof { context: "forbp dec128 scale" }); }
-            let s = data[pos];
-            if s > 38 { return Err(PaxError::FormatViolation(format!("DEC128 scale {} > 38", s))); }
-            pos += 1;
-            s
-        } else { 0 };
-
         let has_validity = flags & FLAG_HAS_VALIDITY != 0;
+        let vlen_c = if has_validity { (count as usize + 7) / 8 } else { 0 };
+        let packed_len_c = (count as usize * bit_width as usize + 7) / 8;
+
+        // DEC128×forbp scale 前置【新旧格式歧义消解】（与 pks-storage 读臂同款）：
+        // 存量迁移文件为无 scale 旧格式——flen 字节账目唯一可判，两解释的
+        // zone_map 尾段尺寸恰差 1，{1,41} 无相邻对 → 至多一个合法。
+        // legacy 帧帧内无 scale，落 0（scale 权威在 schema 层，P2x 回填）。
+        let (dec_scale, scale_skip): (u8, usize) = if phys == PHYS_DEC128 {
+            let zm_new = data.len().saturating_sub(pos + 1 + vlen_c + packed_len_c);
+            let zm_old = data.len().saturating_sub(pos + vlen_c + packed_len_c);
+            let ok = |z: usize| z == 1 || z == 41;
+            if ok(zm_new) && !ok(zm_old) {
+                let s = data[pos];
+                if s > 38 { return Err(PaxError::FormatViolation(format!("DEC128 scale {} > 38", s))); }
+                (s, 1)
+            } else if ok(zm_old) && !ok(zm_new) {
+                (0, 0)
+            } else {
+                return Err(PaxError::FormatViolation(format!(
+                    "DEC128 forbp 帧尾账目双解释均不合法 (zm_new={zm_new}, zm_old={zm_old})——帧损坏")));
+            }
+        } else { (0, 0) };
+        pos += scale_skip;
+
         let vbitmap = if has_validity {
-            let vlen = (count as usize + 7) / 8;
-            if pos + vlen > data.len() { return Err(PaxError::UnexpectedEof { context: "forbp validity" }); }
-            let v = data[pos..pos + vlen].to_vec();
-            pos += vlen;
+            if pos + vlen_c > data.len() { return Err(PaxError::UnexpectedEof { context: "forbp validity" }); }
+            let v = data[pos..pos + vlen_c].to_vec();
+            pos += vlen_c;
             Some(v)
         } else { None };
 
         // packed 位流：每值低 bit_width 位，LSB-first 跨字节连续，总长 ⌈n×bw/8⌉
-        let packed_len = (count as usize * bit_width as usize + 7) / 8;
+        let packed_len = packed_len_c;
         if pos + packed_len > data.len() { return Err(PaxError::UnexpectedEof { context: "forbp packed" }); }
         let mut br = BitReader::new(&data[pos..pos + packed_len]);
 
