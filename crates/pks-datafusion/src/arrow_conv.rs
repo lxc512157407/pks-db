@@ -11,7 +11,7 @@ use crate::storage::pks_backend::{ChunkColumn, ColumnarChunk, CompactValue, Null
 use datafusion::arrow::array::{
     Array, ArrayDataBuilder, ArrayRef, BinaryArray, BooleanArray, Date32Array, Decimal128Array,
     Float32Array, Float64Array, Int64Array, StringArray, Time64MicrosecondArray,
-    TimestampMicrosecondArray, make_array,
+    TimestampMicrosecondArray, UInt16Array, UInt32Array, UInt64Array, UInt8Array, make_array,
 };
 use datafusion::arrow::buffer::{BooleanBuffer, Buffer, NullBuffer};
 use datafusion::arrow::datatypes::{DataType, Field, Fields, Schema, SchemaRef};
@@ -1715,6 +1715,18 @@ fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Value {
     } else if let Some(a) = any.downcast_ref::<Float32Array>() {
         // Float32 此前落兜底分支输出类型名字符串 "Float32"（2026-09-13
         // infinity_test 'inf'::FLOAT 探针实锤）——DF 原生 cast 值是 inf。
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<UInt64Array>() {
+        // UInt64 无分支时落兜底输出类型名字符串 "UInt64"（2026-09-20
+        // plan55 Phase 4b 生成器 R6 对拍实锤：DF 55 窗口函数家族
+        // ROW_NUMBER/COUNT OVER 返回 UInt64，整列被渲染成 "UInt64"）。
+        // u64 超 i64 上限时仍可作 JSON number（serde_json 内部存 f64/字符串兼容）。
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<UInt32Array>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<UInt16Array>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<UInt8Array>() {
         serde_json::json!(a.value(i))
     } else if let Some(a) = any.downcast_ref::<StringArray>() {
         serde_json::json!(a.value(i))

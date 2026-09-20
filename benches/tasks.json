@@ -811,6 +811,15 @@
             "kind": "census",
             "artifact": "target/slt-ledger/slt-ledger-latest.json"
           }
+        },
+        {
+          "label": "slt_pks_native",
+          "_comment": "pks-native 自研语料全量门禁（plan55 收口，2026-09-20 接线）：v4 基线 106/106=100% 作回归锚点——含 variant/pairs 变体对（51 对等价对拍语料，曾抓出 GSI 跨表污染 7-🔴-1 与投影 NULL 窜值 7-🔴-4）。门禁双闸与 CI 同语义：MISMATCH=1（正确性回归翻红即阻断）+ PASS_RATE=100.0（基线即全绿，任何掉绿阻断）。台账独立目录 target/slt-ledger-pks-native（与外部语料台账隔离，对账读该目录的 slt-ledger-latest.json，file:line 归因）。语料格式合规另由 scripts/check_slt_corpus_format.py 管（spec v3.5，sweep 绿≠格式合规）。",
+          "command": "SLT_CORPUS_DIR=corpus/pks-native SLT_FILES=@all SLT_LEDGER_DIR=target/slt-ledger-pks-native SLT_GATE_MISMATCH=1 SLT_GATE_PASS_RATE=100.0 cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger-pks-native/slt-ledger-latest.json"
+          }
         }
       ]
     },

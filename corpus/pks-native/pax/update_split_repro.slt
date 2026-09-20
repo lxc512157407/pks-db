@@ -1,0 +1,51 @@
+# 回归锚点：UPDATE 表达式 SET 后，DF 路径 vs DSQP 路径读值必须一致
+# （双源不一致曾实锤：storage 新值、executor result_cache 回放旧值）
+# - 查询A（别名投影，拒绝 DSQP → 必走 DataFusion）
+# - 查询B（简单投影，小表 → 走 DSQP）
+# ---
+# id: pks-native/pax/update_split_repro
+# anchors:
+#   - tests/update_expr_multi_row_repro_tests.rs（缓存失效根因，2026-09-20 修复）
+# retire_when: 无（模式 A 对拍常驻面；路径漂移守卫见 spec §4.1）
+# notes: spec §4.1 模式 A 范本——对拍断言恒整值（§1.4 双通道叠加禁令）
+# ---
+
+statement ok
+DROP TABLE IF EXISTS upd_split
+
+statement ok
+CREATE TABLE upd_split (id BIGINT PRIMARY KEY, grp VARCHAR, val BIGINT)
+
+statement ok
+INSERT INTO upd_split VALUES (1, 'a', 10), (2, 'b', 20), (3, 'b', 30)
+
+# UPDATE 前：DF 路径基准（别名 v0）
+query TI rowsort
+SELECT id, val + 0 AS v0 FROM upd_split WHERE grp = 'b'
+----
+2 20
+3 30
+
+# 多行表达式 UPDATE（转译拒绝 → fallback DF）
+statement ok
+UPDATE upd_split SET val = val + 100 WHERE grp = 'b'
+
+# 查询A：DF 路径看新值还是旧值？
+query TI rowsort
+SELECT id, val + 0 AS v1 FROM upd_split WHERE grp = 'b'
+----
+2 120
+3 130
+
+# 查询B：DSQP 路径（简单投影）
+query II rowsort
+SELECT id, val FROM upd_split WHERE grp = 'b'
+----
+2 120
+3 130
+
+# 聚合（必走 DF）
+query I
+SELECT SUM(val) FROM upd_split
+----
+260

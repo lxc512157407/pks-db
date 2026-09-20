@@ -1,0 +1,44 @@
+# 回归锚点：多行表达式 UPDATE（grp 谓词）静默 no-op 双根因修复
+# （row_matches_json 双轨 + DF DML 后 executor 缓存失效，2026-09-20）
+# ---
+# id: pks-native/pax/update_multi_repro
+# anchors:
+#   - tests/update_expr_multi_row_repro_tests.rs（双根因，2026-09-20 修复）
+# retire_when: 无（多行 UPDATE 常驻回归面）
+# notes: 4 行表多行命中面；最小 2 行面见 update_min_repro.slt
+# ---
+statement ok
+DROP TABLE IF EXISTS upd_multi
+
+statement ok
+CREATE TABLE upd_multi (id BIGINT PRIMARY KEY, grp VARCHAR, val BIGINT)
+
+statement ok
+INSERT INTO upd_multi VALUES (1, 'a', 10), (2, 'a', 20), (3, 'b', 30), (4, 'b', 40)
+
+# 查分组
+query TTR rowsort
+SELECT id, grp, val FROM upd_multi ORDER BY id
+----
+1 a 10
+2 a 20
+3 b 30
+4 b 40
+
+# WHERE 过滤
+query II rowsort
+SELECT id, val FROM upd_multi WHERE grp = 'b'
+----
+3 30
+4 40
+
+# 多行 UPDATE
+statement ok
+UPDATE upd_multi SET val = val + 100 WHERE grp = 'b'
+
+# 验证
+query II rowsort
+SELECT id, val FROM upd_multi WHERE grp = 'b'
+----
+3 130
+4 140

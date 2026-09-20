@@ -1,0 +1,347 @@
+# plan55 自动生成变体对语料（CODDTest 规则版）。
+# 生成器：examples/codd_variant_pairs.rs EMIT_SLT 模式
+# 册：v2 = Phase 4b 扩面（R4 JOIN / R5 子查询 / R6 窗口 / R7 字符串 + hetero_t/child_t 异构面）（39 对）
+# 期望值 = 引擎真实输出（生成时基线全绿）。
+# 记录格式：query <类型串> rowsort（类型串按 A 侧值推导，spec §4.4——裸 rowsort 会被上游消费为标签）
+# 再生成（引擎语义演进后刷新期望）：EMIT_SLT=corpus/pks-native/variant \
+#   cargo run --example codd_variant_pairs --features sql-full
+
+statement ok
+CREATE TABLE users (id BIGINT PRIMARY KEY, name VARCHAR, age BIGINT)
+
+statement ok
+INSERT INTO users VALUES (1, 'alice', 30), (2, 'bob', 25), (3, 'carol', 35)
+
+statement ok
+CREATE TABLE types_t (id BIGINT PRIMARY KEY, ti BIGINT, tf DOUBLE, ts VARCHAR, tb BOOLEAN)
+
+statement ok
+INSERT INTO types_t VALUES (1, 100, 1.5, 'hello', true)
+
+statement ok
+INSERT INTO types_t VALUES (2, -200, -2.25, 'world', false)
+
+statement ok
+INSERT INTO types_t VALUES (3, 0, 0.0, '', NULL)
+
+statement ok
+INSERT INTO types_t VALUES (4, NULL, NULL, NULL, true)
+
+statement ok
+CREATE TABLE upd_t (id BIGINT PRIMARY KEY, grp VARCHAR, val BIGINT)
+
+statement ok
+INSERT INTO upd_t VALUES (1, 'a', 10), (2, 'b', 20), (3, 'b', 30)
+
+statement ok
+CREATE TABLE upd_split (id BIGINT PRIMARY KEY, grp VARCHAR, val BIGINT, val2 BIGINT)
+
+statement ok
+INSERT INTO upd_split VALUES (1, 'a', 10, 10), (2, 'b', 20, 20), (3, 'b', 30, 30), (4, 'a', 20, 20)
+
+statement ok
+INSERT INTO upd_split VALUES (5, 'c', NULL, NULL), (6, 'c', 40, 40)
+
+statement ok
+CREATE TABLE hetero_t (code VARCHAR PRIMARY KEY, qty BIGINT, qty2 BIGINT, tag VARCHAR)
+
+statement ok
+INSERT INTO hetero_t VALUES ('k9', -5, -5, 'x'), ('k2', 10, 10, 'y'), ('k7', -3, -3, NULL)
+
+statement ok
+INSERT INTO hetero_t VALUES ('k4', 0, 0, 'z'), ('k1', 25, 25, 'w')
+
+statement ok
+CREATE TABLE child_t (id BIGINT PRIMARY KEY, uid BIGINT, score BIGINT)
+
+statement ok
+INSERT INTO child_t VALUES (1, 1, 85), (2, 1, 92), (3, 2, 60), (4, 3, 78)
+
+statement ok
+INSERT INTO child_t VALUES (5, 9, 55), (6, NULL, 70)
+
+# R4 — INNER JOIN ↔ 逗号等值（跨表投影，孤儿/NULL 外键不进内连接）
+query TI rowsort
+SELECT u.name AS n, c.score AS s FROM child_t c JOIN users u ON c.uid = u.id WHERE c.score >= 80
+----
+alice 85
+alice 92
+
+# R4 — 半连接计数：JOIN ↔ 逗号（4 行命中，孤儿 uid=9 与 NULL uid 排除）
+query I rowsort
+SELECT COUNT(*) AS c FROM child_t c JOIN users u ON c.uid = u.id
+----
+4
+
+# R4 — LEFT JOIN ↔ LEFT OUTER JOIN（OUTER 冗余关键字；孤儿与 NULL 外键行 n=NULL）
+query IT rowsort
+SELECT c.id AS cid, u.name AS n FROM child_t c LEFT JOIN users u ON c.uid = u.id
+----
+1 alice
+2 alice
+3 bob
+4 carol
+5 NULL
+6 NULL
+
+# R4 — INNER JOIN 的 ON 附加条件 ↔ WHERE（仅内连接可交换，3 行命中）
+query II rowsort
+SELECT u.id AS uid, c.id AS cid FROM users u JOIN child_t c ON u.id = c.uid AND c.score > 70
+----
+1 1
+1 2
+3 4
+
+# R4 — JOIN + GROUP BY 聚合 ↔ 逗号形态（alice 2 / bob 1 / carol 1）
+query TI rowsort
+SELECT u.name AS n, COUNT(c.id) AS c FROM users u JOIN child_t c ON u.id = c.uid GROUP BY u.name
+----
+alice 2
+bob 1
+carol 1
+
+# R4 — 异构表自连接：恒等列对做连接键（qty 域内无重复 → 恰 5）
+query I rowsort
+SELECT COUNT(*) AS c FROM hetero_t a JOIN hetero_t b ON a.qty = b.qty2
+----
+5
+
+# R4 — 跨域等值连接：异构 BIGINT 域 ∩ users.age（仅 25 命中 carol）
+query TT rowsort
+SELECT h.code AS hc, u.name AS n FROM hetero_t h JOIN users u ON h.qty = u.age
+----
+k1 bob
+
+# R4 — 非等值连接条件 ↔ 逗号 WHERE（笛卡尔过滤形态 2×3=6）
+query I rowsort
+SELECT COUNT(*) AS c FROM hetero_t h JOIN users u ON h.qty > 0 AND u.age > 0
+----
+6
+
+# R5 — IN 子查询 ↔ 派生表半连接（去重语义：uid=1 两行高分只算一次）
+query I rowsort
+SELECT id FROM users WHERE id IN (SELECT uid FROM child_t WHERE score >= 80)
+----
+1
+
+# R5 — 空子查询 NOT IN ≡ 恒真（三值逻辑：NOT IN ∅ = TRUE，全 3 行）
+query I rowsort
+SELECT id FROM users WHERE id NOT IN (SELECT uid FROM child_t WHERE score > 1000)
+----
+1
+2
+3
+
+# R5 — 含 NULL 子查询的 NOT IN ≡ 恒假（x NOT IN (…,NULL) 永不为 TRUE，双空集）
+query T rowsort
+SELECT id FROM users WHERE id NOT IN (SELECT uid FROM child_t)
+----
+
+# R5 — EXISTS 相关 ↔ IN 半连接（1/2/3）
+query I rowsort
+SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM child_t c WHERE c.uid = u.id)
+----
+1
+2
+3
+
+# R5 — 反向 EXISTS ↔ IN（NULL uid 行不命中，1-4）
+query I rowsort
+SELECT id FROM child_t c WHERE EXISTS (SELECT 1 FROM users u WHERE u.id = c.uid)
+----
+1
+2
+3
+4
+
+# R5 — 相关标量子查询 ↔ LEFT JOIN + GROUP BY（每用户子行计数 2/1/1）
+query II rowsort
+SELECT u.id AS id, (SELECT COUNT(*) FROM child_t c WHERE c.uid = u.id) AS c FROM users u
+----
+1 2
+2 1
+3 1
+
+# R5 — 标量子查询求值 ↔ 常量折叠（孤儿域 MAX=55，5 行过线）
+query I rowsort
+SELECT COUNT(*) AS c FROM child_t WHERE score > (SELECT MAX(score) FROM child_t WHERE uid = 9)
+----
+5
+
+# R5 — 跨表 IN 子查询 ↔ 域常量 OR 展开（upd_t val 域 ∩ qty → k2）
+query T rowsort
+SELECT code FROM hetero_t WHERE qty IN (SELECT val FROM upd_t)
+----
+k2
+
+# R5 — 嵌套 IN ↔ 单层域常量（age>26 → {1,3}，双层求值 1/3）
+query I rowsort
+SELECT id FROM users WHERE id IN (SELECT uid FROM child_t WHERE uid IN (SELECT id FROM users WHERE age > 26))
+----
+1
+3
+
+# R6 — COUNT OVER 分区 ↔ 分区聚合派生表回连（NULL 分区行：窗口 NULL 同区，等值键需 IS NULL 显式）
+query II rowsort
+SELECT id, COUNT(*) OVER (PARTITION BY uid) AS c FROM child_t
+----
+1 2
+2 2
+3 1
+4 1
+5 1
+6 1
+
+# R6 — SUM OVER 分区 ↔ 分区聚合派生表回连（分区和恒整值：177/60/78/55/70）
+query II rowsort
+SELECT id, SUM(score) OVER (PARTITION BY uid) AS c FROM child_t
+----
+1 177
+2 177
+3 60
+4 78
+5 55
+6 70
+
+# R6 — MAX OVER 分区 ↔ 分区聚合派生表回连（uid=1 分区 max=92）
+query II rowsort
+SELECT id, MAX(score) OVER (PARTITION BY uid) AS c FROM child_t
+----
+1 92
+2 92
+3 60
+4 78
+5 55
+6 70
+
+# R6 — 全表序 ROW_NUMBER ↔ 非等值 LEFT JOIN 严格小于计数+1（qty 互异：-5/-3/0/10/25 → 1..5；算术包裹标量子查询 DF 未实现，故用 JOIN 形态）
+query TI rowsort
+SELECT code, ROW_NUMBER() OVER (ORDER BY qty) AS rn FROM hetero_t
+----
+k1 5
+k2 4
+k4 3
+k7 2
+k9 1
+
+# R6 — 空 OVER() 全表分区 ↔ 单行聚合派生表交叉连接（每行 3）
+query II rowsort
+SELECT id, COUNT(*) OVER () AS c FROM users
+----
+1 3
+2 3
+3 3
+
+# R7 — UPPER 幂等（UPPER∘UPPER=UPPER）+ 常量折叠；NULL tag 行两种形态都不命中
+query T rowsort
+SELECT code FROM hetero_t WHERE UPPER(tag) = 'X'
+----
+k9
+
+# R7 — LENGTH=0 ↔ 空串等值（空串非 NULL；id=3）
+query I rowsort
+SELECT id FROM types_t WHERE LENGTH(ts) = 0
+----
+3
+
+# R7 — LENGTH=5 ↔ 域内全部 5 字符值 OR 展开（'hello'/'world' 双命中——域论证以数据为准）
+query I rowsort
+SELECT id FROM types_t WHERE LENGTH(ts) = 5
+----
+1
+2
+
+# R7 — TRIM 无空域恒等（tag 值均无首尾空格，TRIM=幂等）
+query T rowsort
+SELECT code FROM hetero_t WHERE TRIM(tag) = 'x'
+----
+k9
+
+# R7 — CONCAT 空串右单位元（非 NULL 域上 concat(x,'')=x 恒真，4 行）
+query T rowsort
+SELECT code FROM hetero_t WHERE tag IS NOT NULL AND concat(tag, '') = tag
+----
+k1
+k2
+k4
+k9
+
+# R7 — 大写比较 ↔ 原值比较（域内 name 全小写，UPPER 可逆）
+query I rowsort
+SELECT id FROM users WHERE UPPER(name) = 'ALICE'
+----
+1
+
+# R7 — 小写幂等（域内 name 已小写，LOWER=恒等）
+query I rowsort
+SELECT id FROM users WHERE LOWER(name) = 'bob'
+----
+2
+
+# R7 — 前缀 SUBSTRING ↔ 全值等值（域内仅 hello 以 hell 为前 4 字符）
+query I rowsort
+SELECT id FROM types_t WHERE SUBSTRING(ts, 1, 4) = 'hell'
+----
+1
+
+# R1 — 异构恒等列谓词 ↔ 域谓词（qty 域无 NULL，全 5 行）
+query T rowsort
+SELECT code FROM hetero_t WHERE qty = qty2 AND qty IS NOT NULL
+----
+k1
+k2
+k4
+k7
+k9
+
+# R1 — 负数常量在恒等列对间互换（k7）
+query T rowsort
+SELECT code FROM hetero_t WHERE qty = -3
+----
+k7
+
+# R1 — 非负计数：恒等列 + 非 NULL 显式化（含零 0 → 3）
+query I rowsort
+SELECT COUNT(*) AS c FROM hetero_t WHERE qty >= 0
+----
+3
+
+# R1 — 异构恒等列表达式侧常量化（k1）
+query T rowsort
+SELECT code FROM hetero_t WHERE qty2 + 0 = 25
+----
+k1
+
+# R2 — VARCHAR 主键表负数域双通道（DSQP vs DF）
+query TI rowsort
+SELECT code, qty FROM hetero_t WHERE qty < 0
+----
+k7 -3
+k9 -5
+
+# R2 — VARCHAR 主键点查 vs || 拼接空串（表达式强制 DF）
+query T rowsort
+SELECT code FROM hetero_t WHERE code = 'k4'
+----
+k4
+
+# R3 — IS NULL ↔ NOT(IS NOT NULL)（De Morgan；k7）
+query T rowsort
+SELECT code FROM hetero_t WHERE tag IS NULL
+----
+k7
+
+# R3 — 含负数与零的三值 IN ↔ OR 展开（k9/k4/k1）
+query T rowsort
+SELECT code FROM hetero_t WHERE qty IN (-5, 0, 25)
+----
+k1
+k4
+k9
+
+# R3 — COUNT(*) ≡ COUNT(非空 VARCHAR 主键)（5）
+query I rowsort
+SELECT COUNT(*) AS c FROM hetero_t
+----
+5
+

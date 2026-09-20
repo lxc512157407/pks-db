@@ -1,0 +1,86 @@
+# PKS-DB 自研语料：UPDATE/DELETE 语义专项。
+# 覆盖：带谓词更新/删除、多行变更、变更后计数、边界（无命中行）、PK 更新。
+# 规范依据：docs/PKS_SLT_CORPUS_SPEC.md。
+# ---
+# id: pks-native/pax/update_delete
+# anchors:
+#   - tests/update_expr_multi_row_repro_tests.rs（多行表达式 UPDATE 双根因，2026-09-20 修复）
+#   - docs/audit/BATCH-7.md 7-🟠-5（runner 吞 DSQP status=error，2026-09-20 修复）
+# retire_when: UPDATE SET 主键真实现（删旧插新）落地后，PK 更新两条改回 statement ok
+# notes: 多行 UPDATE 走 COUNT 复核（statement count 对 DML 恒 0，见 spec §1.1）
+# ---
+
+statement ok
+DROP TABLE IF EXISTS upd_t
+
+statement ok
+CREATE TABLE upd_t (id BIGINT PRIMARY KEY, grp VARCHAR, val BIGINT)
+
+statement ok
+INSERT INTO upd_t VALUES (1, 'a', 10), (2, 'a', 20), (3, 'b', 30), (4, 'b', 40), (5, 'c', 50)
+
+# 单行更新
+statement ok
+UPDATE upd_t SET val = 11 WHERE id = 1
+
+query TI rowsort
+SELECT id, val FROM upd_t WHERE grp = 'a'
+----
+1 11
+2 20
+
+# 多行表达式 UPDATE（grp='b' 谓词，非主键 WHERE）
+statement ok
+UPDATE upd_t SET val = val + 100 WHERE grp = 'b'
+
+query II rowsort
+SELECT id, val FROM upd_t WHERE grp = 'b'
+----
+3 130
+4 140
+
+# 无命中行更新：引擎契约 = status=error（OrphanResurrection 收紧，
+# executor_core_coverage_supplement_tests 锚定；7-🟠-5 修复前被 runner 吞成 ok）
+statement error records matched
+UPDATE upd_t SET val = 999 WHERE id = 999
+
+query I
+SELECT COUNT(*) FROM upd_t WHERE val = 999
+----
+0
+
+# 谓词删除（VARCHAR 谓词，delete_from 行级复核同款路径）
+statement ok
+DELETE FROM upd_t WHERE grp = 'c'
+
+query I
+SELECT COUNT(*) FROM upd_t
+----
+4
+
+# 无命中删除
+statement ok
+DELETE FROM upd_t WHERE id = 999
+
+query I
+SELECT COUNT(*) FROM upd_t
+----
+4
+
+# 更新后聚合一致性（11 + 20 + 130 + 140）
+query I
+SELECT SUM(val) FROM upd_t
+----
+301
+
+# 更新主键列（PK 换值 = 行身份变更）：引擎显式拒绝（BATCH-7 7-🟠-5——
+# 7-🟠-5 runner 层曾吞掉 DSQP status=error；真实现=删旧插新，落地后本条
+# 改回 statement ok + 正常断言）。锚定子串取实际文案稳定部分。
+statement error not allowed
+UPDATE upd_t SET id = 50 WHERE id = 4
+
+# 拒绝后数据完好（id=4 行原样保留）
+query TI rowsort
+SELECT id, grp FROM upd_t WHERE id > 3
+----
+4 b

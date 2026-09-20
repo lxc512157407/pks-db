@@ -1,0 +1,44 @@
+# PKS-DB 自研语料：事务语句行为面（受限子集，如实记录）。
+#
+# ⚠️ 引擎行为事实（非缺陷，2026-09-20 SLT 冒烟实锤）：
+# SQL 层单语句自动提交模式下（PksSqlRouter::new 的 ctx），BEGIN/COMMIT/
+# ROLLBACK 被 DataFusion 拒绝（Unsupported）——跨语句事务依赖 HTTP 层
+# TxnSessionRegistry 的 txn_id 会话粘连（crates/pks-datafusion/src/
+# txn_session_registry.rs，行为契约见 tests/sql_cross_request_txn_tests.rs）。
+# 本文件固定该行为：事务语句在无 txn 上下文时 statement error（诚实面），
+# 自动提交模式下每条 DML 独立生效。跨语句 ROLLBACK 语义不在 SLT 层覆盖，
+# 待 harness 支持事务上下文粘连后再扩展。
+
+statement ok
+DROP TABLE IF EXISTS txn_t
+
+statement ok
+CREATE TABLE txn_t (id BIGINT PRIMARY KEY, val BIGINT)
+
+# 事务控制语句在无 txn_id 上下文的自动提交通道上被拒（引擎诚实行为）
+statement error
+BEGIN
+
+statement error
+COMMIT
+
+statement error
+ROLLBACK
+
+# 自动提交可见性：无事务包裹的 DML 即时生效
+statement ok
+INSERT INTO txn_t VALUES (1, 10)
+
+query I
+SELECT COUNT(*) FROM txn_t
+----
+1
+
+statement ok
+INSERT INTO txn_t VALUES (2, 20)
+
+query II rowsort
+SELECT id, val FROM txn_t
+----
+1 10
+2 20

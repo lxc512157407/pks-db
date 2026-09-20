@@ -190,10 +190,14 @@ mutants.out.*/
 
 # S7 SLT 外部语料（gregrahn/sqllogictest tarball ~115MB 解压 1.1GB，不入库；
 # 拉取通道见 tests/slt_corpus_runner.rs 文件头注释）
-/corpus/
+# 注意：用 /* 而非 / ——目录本身被排除后 git 不再下钻，后方 ! 例外永远无效
+# （pg-regress-slt 历史上实际靠 git add -f 入库，例外规则从未生效过）
+/corpus/*
 # plan41 W1-2d PG regress 转换语料（210 文件 4.9MB，转换器 scripts/pg_regress_to_slt.py 可重建）
-# 例外规则放行 pg-regress-slt/（需在 /corpus/ 之后才能生效）
 !/corpus/pg-regress-slt/
+# plan55 自研语料（行为契约与回归锚点，规范 docs/PKS_SLT_CORPUS_SPEC.md 管辖；
+# 手写+生成器产物全量入库——CI fresh clone 轻量门与夜巡 slt_pks_native 门依赖它）
+!/corpus/pks-native/
 
 # E3 A/B 数据集（SF=0.5 字典帧重物化，1.28GB，不入库；用 benches/tpch_gen_e3.sh 重建）
 /benches/tpch_data_e3/

@@ -1,0 +1,105 @@
+# PKS-DB 自研语料：端到端集成专项（多表 JOIN / 子查询 / CTE / UNION）。
+# 全部走 DataFusion 路径（JOIN/CTE 是 complex statement，router 直落 DF）。
+# 规范依据：docs/PKS_SLT_CORPUS_SPEC.md。
+
+statement ok
+DROP TABLE IF EXISTS dept
+
+statement ok
+DROP TABLE IF EXISTS emp
+
+statement ok
+CREATE TABLE dept (id BIGINT PRIMARY KEY, name VARCHAR)
+
+statement ok
+CREATE TABLE emp (id BIGINT PRIMARY KEY, name VARCHAR, dept_id BIGINT, salary BIGINT)
+
+statement ok
+INSERT INTO dept VALUES (1, 'eng'), (2, 'sales'), (3, 'hr')
+
+statement ok
+INSERT INTO emp VALUES
+  (1, 'alice', 1, 100),
+  (2, 'bob', 1, 90),
+  (3, 'carol', 2, 80),
+  (4, 'dave', 2, 70)
+
+# INNER JOIN + 投影跨表
+query TT rowsort
+SELECT e.name, d.name FROM emp e JOIN dept d ON e.dept_id = d.id
+----
+alice eng
+bob eng
+carol sales
+dave sales
+
+# LEFT JOIN（无匹配行的 hr 部门）
+query TI rowsort
+SELECT d.name, e.id FROM dept d LEFT JOIN emp e ON e.dept_id = d.id
+----
+eng 1
+eng 2
+hr NULL
+sales 3
+sales 4
+
+# JOIN + GROUP BY 聚合
+query TI rowsort
+SELECT d.name, COUNT(e.id) FROM dept d LEFT JOIN emp e ON e.dept_id = d.id GROUP BY d.name
+----
+eng 2
+hr 0
+sales 2
+
+# JOIN + HAVING（SUM 整值逐 case 论证：eng 薪资 100+90=190，BIGINT 和无溢出，
+# 标签数与投影列数一致 TI，spec §1.2/§1.4）
+query TI
+SELECT d.name, SUM(e.salary) AS total FROM emp e JOIN dept d ON e.dept_id = d.id
+GROUP BY d.name HAVING SUM(e.salary) > 150
+----
+eng 190
+
+# 标量子查询
+query TI rowsort
+SELECT name, salary FROM emp WHERE salary > (SELECT AVG(salary) FROM emp)
+----
+alice 100
+bob 90
+
+# IN 子查询
+query T rowsort
+SELECT name FROM emp WHERE dept_id IN (SELECT id FROM dept WHERE name = 'eng')
+----
+alice
+bob
+
+# CTE（WITH）
+query TI rowsort
+WITH high AS (SELECT name, salary FROM emp WHERE salary >= 80)
+SELECT name, salary FROM high ORDER BY salary DESC
+----
+alice 100
+bob 90
+carol 80
+
+# UNION 去重
+query T rowsort
+SELECT name FROM emp WHERE salary > 85 UNION SELECT name FROM emp WHERE dept_id = 2
+----
+alice
+bob
+carol
+dave
+
+# UNION ALL 保留重复
+query I
+SELECT COUNT(*) FROM (SELECT dept_id FROM emp WHERE salary > 85 UNION ALL SELECT dept_id FROM emp WHERE dept_id = 2) t
+----
+4
+
+# 相关子查询（EXISTS）
+query T rowsort
+SELECT d.name FROM dept d WHERE EXISTS (SELECT 1 FROM emp e WHERE e.dept_id = d.id)
+----
+eng
+sales

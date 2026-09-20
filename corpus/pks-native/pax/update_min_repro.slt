@@ -1,0 +1,52 @@
+# 回归锚点：UPDATE 三形态语义（常量 SET / 表达式 SET / 主键 SET）
+# 形态1: SET 常量（basis 已验证 ✓）
+# 形态2: SET 列=表达式（val = val + 100）
+# 形态3: SET 主键列（id = 50）
+# ---
+# id: pks-native/pax/update_min_repro
+# anchors:
+#   - tests/update_expr_multi_row_repro_tests.rs（表达式 SET，2026-09-20 修复）
+#   - docs/audit/BATCH-7.md 7-🟠-5（PK SET 拒绝 + runner 吞错修复，2026-09-20）
+# retire_when: UPDATE SET 主键真实现落地后，形态3 改回 statement ok + 正常断言
+# notes: 最小复现版（2 行表）；完整多行面见 update_delete.slt
+# ---
+
+statement ok
+DROP TABLE IF EXISTS upd_min
+
+statement ok
+CREATE TABLE upd_min (id BIGINT PRIMARY KEY, grp VARCHAR, val BIGINT)
+
+statement ok
+INSERT INTO upd_min VALUES (1, 'a', 10), (2, 'b', 20)
+
+# 形态1: 常量 SET —— basis.slt 已证明生效
+statement ok
+UPDATE upd_min SET val = 11 WHERE id = 1
+
+query II rowsort
+SELECT id, val FROM upd_min
+----
+1 11
+2 20
+
+# 形态2: 表达式 SET
+statement ok
+UPDATE upd_min SET val = val + 100 WHERE id = 2
+
+query II rowsort
+SELECT id, val FROM upd_min
+----
+1 11
+2 120
+
+# 形态3: 主键 SET —— 引擎显式拒绝（BATCH-7 7-🟠-5：主键即行身份，
+# 换值=删旧插新待实现；runner 层吞 status=error 的洞已修；拒绝后原行数据必须完好）
+statement error not allowed
+UPDATE upd_min SET id = 50 WHERE id = 2
+
+query II rowsort
+SELECT id, val FROM upd_min
+----
+1 11
+2 120

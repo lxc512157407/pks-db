@@ -1,0 +1,68 @@
+# PKS-DB 自研语料：聚合语义专项。
+# 覆盖：COUNT/SUM/AVG/MIN/MAX/GROUP BY/HAVING/窗口函数。
+# 规范依据：docs/PKS_SLT_CORPUS_SPEC.md。
+
+statement ok
+DROP TABLE IF EXISTS agg_t
+
+statement ok
+CREATE TABLE agg_t (
+  id BIGINT PRIMARY KEY,
+  cat VARCHAR,
+  val BIGINT
+)
+
+statement ok
+INSERT INTO agg_t VALUES 
+  (1, 'a', 10), (2, 'a', 20), (3, 'a', NULL),
+  (4, 'b', 30), (5, 'b', 40), (6, 'b', 50),
+  (7, 'c', NULL), (8, 'c', NULL)
+
+# 聚合函数忽略 NULL（SUM 整值逐 case 论证：10+20+30+40+50=150，BIGINT 和无溢出，spec §1.4）
+query I
+SELECT SUM(val) FROM agg_t
+----
+150
+
+query I
+SELECT COUNT(val) FROM agg_t
+----
+5
+
+# COUNT(*) vs COUNT(col) 差异
+query II
+SELECT COUNT(*), COUNT(val) FROM agg_t
+----
+8 5
+
+# GROUP BY + 聚合（SUM 整值逐 case 论证：a=10+20、b=30+40+50、c=NULL，spec §1.4）
+query IT rowsort
+SELECT cat, SUM(val) FROM agg_t GROUP BY cat
+----
+a 30
+b 120
+c NULL
+
+# HAVING 过滤
+query T
+SELECT cat FROM agg_t GROUP BY cat HAVING SUM(val) > 50
+----
+b
+
+# MIN/MAX（标签数与投影列数一致：两列 II，spec §1.2）
+query II
+SELECT MIN(val), MAX(val) FROM agg_t
+----
+10 50
+
+# 多列聚合（AVG 整值逐 case 论证：cat='a' 域 {10,20,NULL}，AVG=(10+20)/2=15，spec §1.4）
+query IIII
+SELECT COUNT(*), COUNT(val), SUM(val), AVG(val) FROM agg_t WHERE cat = 'a'
+----
+3 2 30 15
+
+# 空结果集
+query I
+SELECT SUM(val) FROM agg_t WHERE cat = 'nonexist'
+----
+NULL

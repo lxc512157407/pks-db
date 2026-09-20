@@ -71,6 +71,11 @@ jobs:
             || { echo "::error::tasks.json 的 slt_gate_pinned 缺 SLT_GATE_MISMATCH=1（夜巡须与 CI 门禁同语义）"; fail=1; }
           grep -q 'SLT_GATE_PASS_RATE' benches/tasks.json \
             || { echo "::error::tasks.json 的 slt_gate_pinned 缺 SLT_GATE_PASS_RATE（通过率门）"; fail=1; }
+          # ── pks-native 自研语料夜巡接线（plan55 收口，2026-09-20）──
+          grep -q '"label": "slt_pks_native"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 slt_pks_native（pks-native 全量门禁 100% 基线，plan55）"; fail=1; }
+          grep -q 'SLT_LEDGER_DIR=target/slt-ledger-pks-native' benches/tasks.json \
+            || { echo "::error::tasks.json 的 slt_pks_native 缺独立台账目录 slt-ledger-pks-native"; fail=1; }
           # ── CI 语料门本体存在 ──
           grep -q 'slt-corpus-gate' .github/workflows/ci.yml \
             || { echo "::error::ci.yml 缺 slt-corpus-gate job（SQLite SLT 285 万条门禁，plan41 W1）"; fail=1; }
