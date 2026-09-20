@@ -576,6 +576,51 @@ pub struct IdxColumnStats {
 /// mode=2（精简）: count × num_columns × `[has u8][null u64][distinct u64]`
 /// 统计节逐块解析：嵌套循环按块×列聚合，复杂度来自分支数（截断/占位/模式）。
 #[allow(clippy::cognitive_complexity, clippy::type_complexity)]
+/// 读 idx v3 bloom 条目：返回逐块位图（None = v1/无 bloom/损坏——降级恒不剪枝）。
+/// 布局：头(28+11) → 基表 nb×28 → [num_indexed u32][col_ids] → bloom 条目
+/// [present u8][len u32][bitmap]? × (nb×num_indexed)——只消费首索引列（主键）
+pub fn read_pax_idx_blooms(path: &Path) -> Option<Vec<Vec<u8>>> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() < 28 || bytes.get(0..4) != Some(PXI_MAGIC) {
+        return None;
+    }
+    let version = u32::from_le_bytes(bytes[4..8].try_into().ok()?) ;
+    if version != 3 {
+        return None;
+    }
+    let nb = u32::from_le_bytes(bytes[20..24].try_into().ok()?) as usize;
+    let stats_mode = bytes[16];
+    if stats_mode != 3 {
+        return None;
+    }
+    let mut pos = 28 + 11 + nb * 28;
+    let num_indexed = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
+    pos += 4 + num_indexed * 4;
+    let mut out = Vec::with_capacity(nb);
+    for _ in 0..nb {
+        // 首索引列（主键）的条目；其余索引列跳过（当前写侧恒单列）
+        for ci in 0..num_indexed {
+            let present = *bytes.get(pos)?;
+            pos += 1;
+            if present != 0 {
+                let blen = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
+                pos += 4;
+                let bm = bytes.get(pos..pos + blen)?.to_vec();
+                pos += blen;
+                if ci == 0 {
+                    out.push(bm);
+                }
+            } else if ci == 0 {
+                out.push(Vec::new()); // absent → 恒不剪枝占位
+            }
+        }
+    }
+    if out.len() != nb {
+        return None;
+    }
+    Some(out)
+}
+
 pub fn read_pax_idx_stats(
     path: &Path,
     num_blocks: usize,
