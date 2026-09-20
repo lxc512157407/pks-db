@@ -9,6 +9,7 @@ fn debug_vector_insert_then_search() {
     let db = PksDb::open_memory().expect("创建失败");
     db.create_table(EntityDef {
         table_name: "vec_debug".into(),
+        cluster_by: None,
         ..Default::default()
     })
     .expect("建表失败");

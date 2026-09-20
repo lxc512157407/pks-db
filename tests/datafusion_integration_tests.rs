@@ -534,6 +534,7 @@ async fn pax_backend_smoke_with_datafusion() {
     scope_with_auth_sync(Some(Principal::super_admin("df-test")), None, || {
         db.create_table(EntityDef {
             table_name: "users".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),
@@ -1408,6 +1409,7 @@ async fn decimal_range_prune_keeps_all_matching_rows() {
 
     let entity = EntityDef {
         table_name: "dec_prune".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

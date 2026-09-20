@@ -52,6 +52,7 @@ fn bug_graph_single_node_scenarios() {
     // 创建单节点实体（无关系）
     let entity = EntityDef {
         table_name: "single_table".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -138,6 +139,7 @@ fn bug_graph_cyclic_graph_handling() {
     ] {
         let entity = EntityDef {
             table_name: table.to_string(),
+        cluster_by: None,
             fields: vec![],
             relations,
             mode: NamespaceMode::Region,
@@ -198,6 +200,7 @@ fn bug_graph_via_disambiguation_edge_cases() {
     for (table, relations) in [("table_a", relations_a), ("table_b", relations_b)] {
         let entity = EntityDef {
             table_name: table.to_string(),
+        cluster_by: None,
             fields: vec![],
             relations,
             mode: NamespaceMode::Region,
@@ -251,6 +254,7 @@ fn bug_graph_multi_target_concurrent_safety() {
 
     let entity_center = EntityDef {
         table_name: "center".to_string(),
+        cluster_by: None,
         fields: vec![],
         relations: relations_center,
         mode: NamespaceMode::Region,
@@ -261,6 +265,7 @@ fn bug_graph_multi_target_concurrent_safety() {
     for i in 0..10 {
         let entity_target = EntityDef {
             table_name: format!("target_{}", i),
+        cluster_by: None,
             fields: vec![],
             relations: HashMap::new(),
             mode: NamespaceMode::Region,

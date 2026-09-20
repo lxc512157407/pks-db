@@ -76,6 +76,7 @@ fn legacy_bitcask_dir_opens_with_pax_and_data_visible() {
         legacy
             .create_table(EntityDef {
                 table_name: "t".into(),
+        cluster_by: None,
                 fields: vec![field("id", FieldType::I64, true), field("v", FieldType::I64, false)],
                 ..Default::default()
             })
@@ -136,6 +137,7 @@ fn builder_default_engine_is_pax() {
     let db = PksDbBuilder::memory().build().expect("memory db");
     db.create_table(EntityDef {
         table_name: "t".into(),
+        cluster_by: None,
         fields: vec![field("id", FieldType::I64, true)],
         ..Default::default()
     })

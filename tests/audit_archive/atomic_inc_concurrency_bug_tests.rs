@@ -18,6 +18,7 @@ fn bug_inc_atomicity_concurrent() {
 
     let entity = EntityDef {
         table_name: "counter".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -116,6 +117,7 @@ fn inc_serial_works() {
 
     let entity = EntityDef {
         table_name: "counter".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

@@ -26,6 +26,7 @@ fn setup_db() -> PksDb {
     let db = PksDb::open_memory().unwrap();
     let _ = db.create_table(pks_db::entity::EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             pks_db::entity::FieldDef {
                 name: "id".to_string(),
@@ -423,6 +424,7 @@ fn different_tables_isolated() {
     // 创建两个表
     let _ = db.create_table(pks_db::entity::EntityDef {
         table_name: "table_a".to_string(),
+        cluster_by: None,
         fields: vec![pks_db::entity::FieldDef {
             name: "id".to_string(),
             field_type: pks_db::entity::FieldType::I64,
@@ -434,6 +436,7 @@ fn different_tables_isolated() {
     });
     let _ = db.create_table(pks_db::entity::EntityDef {
         table_name: "table_b".to_string(),
+        cluster_by: None,
         fields: vec![pks_db::entity::FieldDef {
             name: "id".to_string(),
             field_type: pks_db::entity::FieldType::I64,

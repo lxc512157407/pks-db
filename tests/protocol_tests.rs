@@ -41,6 +41,7 @@ fn create_test_db_for_protocol() -> PksDb {
 
     let test_entity = EntityDef {
         table_name: "protocol_test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

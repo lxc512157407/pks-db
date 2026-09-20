@@ -21,6 +21,7 @@ use serde_json::json;
 fn decimal_entity() -> EntityDef {
     EntityDef {
         table_name: "dec_e2e".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "d_id".into(),

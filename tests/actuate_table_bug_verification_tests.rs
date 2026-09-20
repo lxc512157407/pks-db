@@ -55,6 +55,7 @@ fn verify_actuate_works_with_existing_table() {
     // Create table explicitly (Insert no longer auto-creates tables)
     db.create_table(EntityDef {
         table_name: "test_table".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

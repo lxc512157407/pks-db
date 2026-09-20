@@ -71,6 +71,7 @@ fn encode_wal_record(entry: &WalEntry) -> Vec<u8> {
 fn make_test_entity(table_name: &str) -> EntityDef {
     EntityDef {
         table_name: table_name.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

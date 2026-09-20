@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 fn users_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

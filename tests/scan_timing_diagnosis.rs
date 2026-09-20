@@ -21,6 +21,7 @@ use std::time::Instant;
 fn lineitem_entity() -> EntityDef {
     EntityDef {
         table_name: "lineitem".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "l_orderkey".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "l_quantity".into(), field_type: FieldType::I64, nullable: true, ..Default::default() },

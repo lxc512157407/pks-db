@@ -26,6 +26,7 @@ fn setup_db_with_users() -> PksDb {
     let db = PksDb::open_memory().unwrap();
     let _ = db.create_table(pks_db::entity::EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             pks_db::entity::FieldDef {
                 name: "id".to_string(),
@@ -184,6 +185,7 @@ fn select_empty_table() {
     let db = PksDb::open_memory().unwrap();
     let _ = db.create_table(pks_db::entity::EntityDef {
         table_name: "empty".to_string(),
+        cluster_by: None,
         fields: vec![pks_db::entity::FieldDef {
             name: "id".to_string(),
             field_type: pks_db::entity::FieldType::I64,

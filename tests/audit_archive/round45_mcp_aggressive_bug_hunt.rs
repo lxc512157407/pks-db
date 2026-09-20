@@ -30,6 +30,7 @@ mod mcp_tools_boundary_tests {
 
         let entity = EntityDef {
             table_name: "txn_flood".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -96,6 +97,7 @@ mod mcp_tools_boundary_tests {
 
         let entity = EntityDef {
             table_name: "fake_commit".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -138,6 +140,7 @@ mod mcp_tools_boundary_tests {
 
         let entity = EntityDef {
             table_name: "fake_rollback".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -192,6 +195,7 @@ mod protocol_extreme_tests {
 
         let entity = EntityDef {
             table_name: long_name.clone(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -244,6 +248,7 @@ mod protocol_extreme_tests {
         for name in special_names {
             let entity = EntityDef {
                 table_name: name.to_string(),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,
@@ -276,6 +281,7 @@ mod protocol_extreme_tests {
 
         let entity = EntityDef {
             table_name: "filter_attack".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -372,6 +378,7 @@ mod resource_exhaustion_tests {
 
         let entity = EntityDef {
             table_name: "massive_fields".to_string(),
+        cluster_by: None,
             fields,
             ..Default::default()
         };
@@ -405,6 +412,7 @@ mod resource_exhaustion_tests {
 
             let entity = EntityDef {
                 table_name: table_name.clone(),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,
@@ -437,6 +445,7 @@ mod resource_exhaustion_tests {
 
         let entity = EntityDef {
             table_name: "concurrent_select".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -506,6 +515,7 @@ mod data_boundary_tests {
 
         let entity = EntityDef {
             table_name: "json_boundary".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -565,6 +575,7 @@ mod data_boundary_tests {
 
         let entity = EntityDef {
             table_name: "encoding_attack".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -621,6 +632,7 @@ mod data_boundary_tests {
 
         let entity = EntityDef {
             table_name: "null_boundary".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

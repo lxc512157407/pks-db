@@ -40,6 +40,7 @@ fn make_db_with_data() -> PksDb {
     let db = PksDb::open_memory().expect("open in-memory db");
     let entity = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -282,6 +283,7 @@ fn sum_on_empty_group_returns_null() {
     let db = PksDb::open_memory().expect("open db");
     let entity = EntityDef {
         table_name: "empty".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

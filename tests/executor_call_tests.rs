@@ -23,6 +23,7 @@ fn create_test_db_for_executor_call() -> PksDb {
 
     let test_entity = EntityDef {
         table_name: "call_test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

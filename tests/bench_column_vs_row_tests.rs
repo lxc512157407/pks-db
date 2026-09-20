@@ -42,6 +42,7 @@ fn make_entity(name: &str) -> EntityDef {
     ];
     EntityDef {
         table_name: name.into(),
+        cluster_by: None,
         fields: fields
             .into_iter()
             .map(|(name, ft, pk)| FieldDef {

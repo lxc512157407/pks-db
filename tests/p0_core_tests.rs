@@ -50,6 +50,7 @@ fn setup_test_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let db = PksDb::open_memory().expect("open_memory failed");
     let entity = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -1520,6 +1521,7 @@ fn test_response_json_roundtrip() {
 fn test_entity_primary_key() {
     let entity = EntityDef {
         table_name: "test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -1544,6 +1546,7 @@ fn test_entity_primary_key() {
 fn test_entity_find_field() {
     let entity = EntityDef {
         table_name: "test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -1568,6 +1571,7 @@ fn test_entity_find_field() {
 fn test_entity_validate_fields() {
     let entity = EntityDef {
         table_name: "test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -1599,6 +1603,7 @@ fn test_entity_validate_fields() {
 fn test_entity_hidden_sensitive_fields() {
     let entity = EntityDef {
         table_name: "test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -1633,6 +1638,7 @@ fn test_entity_hidden_sensitive_fields() {
 fn test_entity_embed_fields() {
     let entity = EntityDef {
         table_name: "test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -2019,6 +2025,7 @@ fn test_integration_multi_table_isolation() {
     // 仅注册 users 表（无 embed 字段，避免 vector auto-embed overflow）
     let users = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -2044,6 +2051,7 @@ fn test_integration_multi_table_isolation() {
     // 注册 items 表（仅 numeric 字段，无 text 字段触发 auto-embed）
     let items = EntityDef {
         table_name: "items".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

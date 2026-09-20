@@ -62,6 +62,7 @@ static TABLE_SEQ: AtomicU64 = AtomicU64::new(0);
 fn fresh_entity(table: &str) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

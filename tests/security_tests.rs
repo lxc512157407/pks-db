@@ -195,6 +195,7 @@ mod security_round4_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "injection_r4".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "name".to_string(),
@@ -246,6 +247,7 @@ mod security_round4_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "xss_r4".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "content".to_string(),
                 field_type: FieldType::String,

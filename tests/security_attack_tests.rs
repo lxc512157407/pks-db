@@ -21,6 +21,7 @@ fn make_backend(table: &str) -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().expect("open_memory failed");
     let entity = EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         ..Default::default()
     };
     // P4.R1：注入空 entity_graph（实例级隔离）；create_table 自注册 schema。
@@ -365,6 +366,7 @@ mod transaction_stress {
             let backend = BitcaskBackend::open_memory().expect("open_memory failed");
             let entity = EntityDef {
                 table_name: table.clone(),
+        cluster_by: None,
                 fields: vec![pks_db::entity::FieldDef {
                     name: "v".into(),
                     field_type: pks_db::entity::FieldType::String,
@@ -476,6 +478,7 @@ mod transaction_stress {
             let backend = BitcaskBackend::open_memory().expect("open_memory failed");
             let entity = EntityDef {
                 table_name: table.clone(),
+        cluster_by: None,
                 fields: vec![pks_db::entity::FieldDef {
                     name: "v".into(),
                     field_type: pks_db::entity::FieldType::String,
@@ -552,6 +555,7 @@ mod transaction_stress {
             let backend = BitcaskBackend::open_memory().expect("open_memory failed");
             let entity = EntityDef {
                 table_name: table.into(),
+        cluster_by: None,
                 fields: vec![pks_db::entity::FieldDef {
                     name: "v".into(),
                     field_type: pks_db::entity::FieldType::String,

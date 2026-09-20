@@ -13,6 +13,7 @@ fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("创建DB失败");
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -123,6 +124,7 @@ fn inc_on_float_field_stays_float() {
     let db = PksDb::open_memory().expect("创建DB失败");
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

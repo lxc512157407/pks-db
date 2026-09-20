@@ -21,6 +21,7 @@ fn make_pax_with_table(dir: &std::path::Path, table: &str) -> PaxBackend {
     let pax = PaxBackend::new_with_wal(dir).expect("new_with_wal failed");
     let entity = EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

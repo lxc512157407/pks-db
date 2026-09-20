@@ -94,6 +94,7 @@ fn bug6_recover_from_disk_preserves_data_and_auto_id() {
         let db = pks_db::engine::PksDb::open_path(persist_dir.as_path()).expect("open 1");
         let entity = EntityDef {
             table_name: "seq".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

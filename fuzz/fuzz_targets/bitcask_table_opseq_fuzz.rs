@@ -157,6 +157,7 @@ impl State {
 fn make_entity(table: &str) -> EntityDef {
     EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

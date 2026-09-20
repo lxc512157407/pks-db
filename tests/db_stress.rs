@@ -180,6 +180,7 @@ fn arb_op_batch(n: usize) -> impl Strategy<Value = Vec<Op>> {
 fn kv_entity() -> EntityDef {
     EntityDef {
         table_name: TABLE.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

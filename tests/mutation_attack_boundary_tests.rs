@@ -53,6 +53,7 @@ fn setup_db() -> (PksDb, TempDir) {
 fn create_user_table() -> EntityDef {
     EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -435,6 +436,7 @@ mod resource_exhaustion_mutation_tests {
 
         let entity = EntityDef {
             table_name: "wide_table".to_string(),
+        cluster_by: None,
             fields,
             ..Default::default()
         };
@@ -466,6 +468,7 @@ mod resource_exhaustion_mutation_tests {
         for i in 0..50 {
             let entity = EntityDef {
                 table_name: format!("temp_table_{}", i),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,

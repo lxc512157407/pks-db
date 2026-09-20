@@ -34,6 +34,7 @@ const VAL_MAX: i64 = 10_000;
 fn kv_entity() -> EntityDef {
     EntityDef {
         table_name: TABLE.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

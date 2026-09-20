@@ -53,6 +53,7 @@ fn node_addr(id: u64, port: u16) -> NodeAddr {
 fn entity_user() -> EntityDef {
     EntityDef {
         table_name: "users_cp".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

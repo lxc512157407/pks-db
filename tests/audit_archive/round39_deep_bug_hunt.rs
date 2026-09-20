@@ -29,6 +29,7 @@ mod extreme_boundary_tests {
     fn create_numeric_table(db: &PksDb, table_name: &str) {
         let entity = EntityDef {
             table_name: table_name.to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -161,6 +162,7 @@ mod extreme_boundary_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "long_string".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -236,6 +238,7 @@ mod extreme_boundary_tests {
 
         let entity = EntityDef {
             table_name: "many_fields".to_string(),
+        cluster_by: None,
             fields,
             ..Default::default()
         };
@@ -280,6 +283,7 @@ mod concurrency_race_tests {
         let db = Arc::new(PksDb::open_memory().unwrap());
         let entity = EntityDef {
             table_name: "concurrent_same_pk".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -339,6 +343,7 @@ mod concurrency_race_tests {
             let handle = thread::spawn(move || {
                 let entity = EntityDef {
                     table_name: format!("concurrent_table_{}", i),
+        cluster_by: None,
                     fields: vec![FieldDef {
                         name: "id".to_string(),
                         field_type: FieldType::I64,
@@ -374,6 +379,7 @@ mod concurrency_race_tests {
         for i in 0..10 {
             let entity = EntityDef {
                 table_name: format!("table_to_drop_{}", i),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,
@@ -431,6 +437,7 @@ mod resource_exhaustion_tests {
         for i in 0..10000 {
             let entity = EntityDef {
                 table_name: format!("table_{}", i),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,
@@ -467,6 +474,7 @@ mod resource_exhaustion_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "nested_inc".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -542,6 +550,7 @@ mod data_corruption_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "unicode_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -598,6 +607,7 @@ mod data_corruption_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "injection_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -661,6 +671,7 @@ mod data_corruption_tests {
         for table_name in malicious_names {
             let entity = EntityDef {
                 table_name: table_name.to_string(),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,

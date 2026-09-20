@@ -73,6 +73,7 @@ fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open in-memory db 应成功");
     let entity = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -106,6 +107,7 @@ fn make_saga_executor_with_table(dir: &std::path::Path) -> DsqpExecutor {
     // 创建并注册实体
     let entity = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

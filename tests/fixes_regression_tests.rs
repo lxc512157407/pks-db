@@ -21,6 +21,7 @@ use std::sync::Arc;
 fn make_entity(name: &str) -> EntityDef {
     EntityDef {
         table_name: name.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

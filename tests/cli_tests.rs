@@ -87,6 +87,7 @@ fn exec_runs_dsqp_json() {
     let db = PksDb::open_path(&db_path).expect("打开数据库失败");
     db.create_table(EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "name".into(),
             field_type: FieldType::String,

@@ -25,6 +25,7 @@ use serde_json::json;
 fn txn_entity() -> EntityDef {
     EntityDef {
         table_name: "txn_shared".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "t_id".into(),

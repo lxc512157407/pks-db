@@ -17,6 +17,7 @@ fn make_db_i64() -> PksDb {
     let db = PksDb::open_memory().expect("创建DB失败");
     db.create_table(EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -216,6 +217,7 @@ fn float_special_values_roundtrip() {
     let db = PksDb::open_memory().expect("创建DB失败");
     db.create_table(EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

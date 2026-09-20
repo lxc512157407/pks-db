@@ -34,6 +34,7 @@ fn exec_db(
 fn docs_entity() -> EntityDef {
     EntityDef {
         table_name: "docs".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -108,6 +109,7 @@ fn pax_engine_insert_select_roundtrip() {
     let db = pks_db::PksDb::open_pax_memory().expect("open pax failed");
     let entity = EntityDef {
         table_name: "pax_items".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -362,6 +364,7 @@ fn pax_engine_batch_100_records() {
     let db = pks_db::PksDb::open_pax_memory().expect("open pax failed");
     let entity = EntityDef {
         table_name: "pax_batch".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

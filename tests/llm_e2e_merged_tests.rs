@@ -229,6 +229,7 @@ fn load_jsonl_corpus() -> Result<Vec<(PathBuf, Vec<(String, Step)>)>, String> {
 fn build_entity(table: &str, fields: &[(String, String, bool, bool)]) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: fields
             .iter()
             .map(|(name, ty, pk, nullable)| FieldDef {

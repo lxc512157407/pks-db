@@ -10,6 +10,7 @@ use std::collections::HashMap;
 fn make_table_with_edges(name: &str, edges: Vec<(&str, &str, &str)>) -> EntityDef {
     EntityDef {
         table_name: name.to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -37,6 +38,7 @@ fn make_table_with_edges(name: &str, edges: Vec<(&str, &str, &str)>) -> EntityDe
 fn empty_table(name: &str) -> EntityDef {
     EntityDef {
         table_name: name.to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

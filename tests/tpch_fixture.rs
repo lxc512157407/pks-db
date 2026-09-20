@@ -30,6 +30,7 @@ pub fn tpch_tables() -> Vec<EntityDef> {
 pub fn nation_entity() -> EntityDef {
     EntityDef {
         table_name: "nation".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "n_nationkey".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "n_name".into(), field_type: FieldType::String, ..Default::default() },
@@ -43,6 +44,7 @@ pub fn nation_entity() -> EntityDef {
 pub fn region_entity() -> EntityDef {
     EntityDef {
         table_name: "region".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "r_regionkey".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "r_name".into(), field_type: FieldType::String, ..Default::default() },
@@ -55,6 +57,7 @@ pub fn region_entity() -> EntityDef {
 pub fn supplier_entity() -> EntityDef {
     EntityDef {
         table_name: "supplier".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "s_suppkey".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "s_name".into(), field_type: FieldType::String, ..Default::default() },
@@ -71,6 +74,7 @@ pub fn supplier_entity() -> EntityDef {
 pub fn customer_entity() -> EntityDef {
     EntityDef {
         table_name: "customer".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "c_custkey".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "c_name".into(), field_type: FieldType::String, ..Default::default() },
@@ -88,6 +92,7 @@ pub fn customer_entity() -> EntityDef {
 pub fn part_entity() -> EntityDef {
     EntityDef {
         table_name: "part".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "p_partkey".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "p_name".into(), field_type: FieldType::String, ..Default::default() },
@@ -106,6 +111,7 @@ pub fn part_entity() -> EntityDef {
 pub fn partsupp_entity() -> EntityDef {
     EntityDef {
         table_name: "partsupp".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "ps_pk".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "ps_partkey".into(), field_type: FieldType::I64, ..Default::default() },
@@ -121,6 +127,7 @@ pub fn partsupp_entity() -> EntityDef {
 pub fn orders_entity() -> EntityDef {
     EntityDef {
         table_name: "orders".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "o_orderkey".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "o_custkey".into(), field_type: FieldType::I64, ..Default::default() },
@@ -139,6 +146,7 @@ pub fn orders_entity() -> EntityDef {
 pub fn lineitem_entity() -> EntityDef {
     EntityDef {
         table_name: "lineitem".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "l_pk".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "l_orderkey".into(), field_type: FieldType::I64, ..Default::default() },

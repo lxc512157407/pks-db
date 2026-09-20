@@ -46,6 +46,7 @@ fn execute_as_admin(
 fn users_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -72,6 +73,7 @@ fn users_entity() -> EntityDef {
 fn docs_entity() -> EntityDef {
     EntityDef {
         table_name: "docs".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

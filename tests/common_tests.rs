@@ -121,6 +121,7 @@ fn test_builder_custom_entity() {
     use pks_db::entity::{EntityDef, FieldDef, FieldType};
     let entity = EntityDef {
         table_name: "products".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

@@ -61,6 +61,7 @@ fn with_entity_graph_injects_shared_registry() {
         "test_table".into(),
         EntityDef {
             table_name: "test_table".into(),
+        cluster_by: None,
             ..Default::default()
         },
     );
@@ -264,6 +265,7 @@ fn get_entity_returns_registered_def() {
         "users".into(),
         EntityDef {
             table_name: "users".into(),
+        cluster_by: None,
             ..Default::default()
         },
     );
@@ -294,6 +296,7 @@ fn chained_constructors_compose_correctly() {
         "chained".into(),
         EntityDef {
             table_name: "chained".into(),
+        cluster_by: None,
             ..Default::default()
         },
     );

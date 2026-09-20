@@ -25,6 +25,7 @@ fn make_field(name: &str, field_type: FieldType, pk: bool) -> FieldDef {
 fn make_entity() -> EntityDef {
     EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             make_field("id", FieldType::I64, true),
             make_field("name", FieldType::String, false),
@@ -456,6 +457,7 @@ fn validate_fields_returns_error_on_first_missing() {
 fn entitydef_serde_roundtrip_via_json() {
     let original = EntityDef {
         table_name: "products".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

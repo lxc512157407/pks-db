@@ -15,6 +15,7 @@ fn duplicate_create_table_silent_overwrite() {
     // 第一次：表 t1 有字段 a
     db.create_table(EntityDef {
         table_name: "t1".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -36,6 +37,7 @@ fn duplicate_create_table_silent_overwrite() {
     // 第二次：同表名 t1，但字段变成 b（不同schema）
     let result = db.create_table(EntityDef {
         table_name: "t1".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -73,6 +75,7 @@ fn different_table_names_ok() {
     let db = PksDb::open_memory().expect("创建DB失败");
     db.create_table(EntityDef {
         table_name: "t1".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -85,6 +88,7 @@ fn different_table_names_ok() {
     .expect("t1应成功");
     db.create_table(EntityDef {
         table_name: "t2".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -104,6 +108,7 @@ fn overwrite_schema_data_consistency() {
 
     db.create_table(EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -134,6 +139,7 @@ fn overwrite_schema_data_consistency() {
     // 覆盖 schema（去掉 old_field，加 new_field）
     let _ = db.create_table(EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

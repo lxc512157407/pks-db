@@ -25,6 +25,7 @@ use serde_json::json;
 fn lineitem_entity() -> EntityDef {
     EntityDef {
         table_name: "lineitem".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "l_orderkey".into(),

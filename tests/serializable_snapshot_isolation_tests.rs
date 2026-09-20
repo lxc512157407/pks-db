@@ -34,6 +34,7 @@ fn open() -> Arc<PksDb> {
 fn entity() -> EntityDef {
     EntityDef {
         table_name: "iso_t".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

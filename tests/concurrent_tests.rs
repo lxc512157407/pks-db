@@ -30,6 +30,7 @@ fn setup_db() -> (Arc<PksDb>, parking_lot::MutexGuard<'static, ()>) {
     let db = PksDb::open_memory().expect("open_memory failed");
     let entity = EntityDef {
         table_name: "concurrent_test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

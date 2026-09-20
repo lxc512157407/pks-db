@@ -126,6 +126,7 @@ type Rows = Vec<HashMap<String, serde_json::Value>>;
 fn create_table(db: &PksDb, table: &str, fields: Vec<(&str, FieldType, bool)>) {
     let entity = EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         fields: fields.into_iter().map(|(name, field_type, pk)| FieldDef {
             name: name.into(), field_type, primary_key: pk, ..Default::default()
         }).collect(),
@@ -427,6 +428,7 @@ fn chaos_nemesis_load_plus_faults_conservation() {
     let create = |table: &str, fields: Vec<(&str, FieldType, bool)>| {
         let entity = EntityDef {
             table_name: table.into(),
+        cluster_by: None,
             fields: fields.into_iter().map(|(name, field_type, pk)| FieldDef {
                 name: name.into(), field_type, primary_key: pk, ..Default::default()
             }).collect(),

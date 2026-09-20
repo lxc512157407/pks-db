@@ -42,6 +42,7 @@ fn shared_db() -> &'static PksDb {
 fn kv_entity() -> EntityDef {
     EntityDef {
         table_name: TABLE.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

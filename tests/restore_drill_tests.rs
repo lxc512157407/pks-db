@@ -104,6 +104,7 @@ fn confirmed_restore_req(db: &PksDb, path: &str) -> DsqpRequest {
 fn drill_entity(table: &str, extra: &[(&str, FieldType)]) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: {
             let mut v = vec![FieldDef {
                 name: "id".to_string(),

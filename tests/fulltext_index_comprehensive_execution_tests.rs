@@ -33,6 +33,7 @@ fn setup_fulltext_db() -> (PksDb, TempDir) {
 fn create_document_table(db: &PksDb, table_name: &str) {
     let entity_def = EntityDef {
         table_name: table_name.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -646,6 +647,7 @@ mod document_table_management_tests {
 
         let regular_entity = EntityDef {
             table_name: "users".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

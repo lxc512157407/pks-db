@@ -42,6 +42,7 @@ fn make_router() -> Arc<ShardRouter> {
 fn make_entity() -> EntityDef {
     EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

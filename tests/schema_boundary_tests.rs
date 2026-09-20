@@ -22,6 +22,7 @@ fn test_entity_def_empty_table_name() {
     // BUG-32-001: 空表名应该安全处理
     let entity = EntityDef {
         table_name: "".to_string(),
+        cluster_by: None,
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
@@ -38,6 +39,7 @@ fn test_entity_def_very_long_table_name() {
     let long_name = "x".repeat(100_000);
     let entity = EntityDef {
         table_name: long_name.clone(),
+        cluster_by: None,
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
@@ -66,6 +68,7 @@ fn test_entity_def_special_chars_table_name() {
     for name in &special_names {
         let entity = EntityDef {
             table_name: name.to_string(),
+        cluster_by: None,
             fields: vec![],
             relations: HashMap::new(),
             mode: NamespaceMode::Region,
@@ -82,6 +85,7 @@ fn test_entity_def_empty_fields() {
     // BUG-32-004: 空字段列表应该安全处理
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
@@ -114,6 +118,7 @@ fn test_entity_def_very_large_fields() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: large_fields,
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
@@ -129,6 +134,7 @@ fn test_entity_def_empty_relations() {
     // BUG-32-006: 空关系映射应该安全处理
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
@@ -157,6 +163,7 @@ fn test_entity_def_very_large_relations() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![],
         relations: large_relations,
         mode: NamespaceMode::Region,
@@ -172,6 +179,7 @@ fn test_entity_def_primary_key_method() {
     // BUG-32-008: primary_key() 方法边界测试
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -211,6 +219,7 @@ fn test_entity_def_primary_key_method() {
     // 测试无主键的情况
     let no_pk_entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "name".to_string(),
             field_type: FieldType::String,
@@ -236,6 +245,7 @@ fn test_entity_def_find_field() {
     // BUG-32-009: find_field() 方法边界测试
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -284,6 +294,7 @@ fn test_entity_def_indexed_fields() {
     // BUG-32-010: indexed_fields() 方法边界测试
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -341,6 +352,7 @@ fn test_entity_def_zone_map_fields() {
     // BUG-32-011: zone_map_fields() 方法边界测试
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -398,6 +410,7 @@ fn test_entity_def_embed_fields() {
     // BUG-32-012: embed_fields() 方法边界测试
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "title".to_string(),
@@ -455,6 +468,7 @@ fn test_entity_def_hidden_field_names() {
     // BUG-32-013: hidden_field_names() 方法边界测试
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "password".to_string(),
@@ -512,6 +526,7 @@ fn test_entity_def_sensitive_field_names() {
     // BUG-32-014: sensitive_field_names() 方法边界测试
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "phone".to_string(),
@@ -569,6 +584,7 @@ fn test_entity_def_validate_fields() {
     // BUG-32-015: validate_fields() 方法边界测试
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -879,6 +895,7 @@ fn test_namespace_mode_default() {
     // BUG-32-026: NamespaceMode 默认值应该是 Region
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::default(),
@@ -892,6 +909,7 @@ fn test_schema_serialize_deserialize() {
     // BUG-32-027: postcard 序列化/反序列化应该保持一致性
     let entity = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

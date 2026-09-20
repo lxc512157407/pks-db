@@ -176,6 +176,7 @@ fn open_db() -> Arc<PksDb> {
     let db = Arc::new(PksDb::open_memory().expect("open_memory"));
     let entity = EntityDef {
         table_name: "lin_kv".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

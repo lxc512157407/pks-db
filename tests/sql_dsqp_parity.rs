@@ -31,6 +31,7 @@ const TABLE: &str = "_parity_kv";
 fn kv_entity() -> EntityDef {
     EntityDef {
         table_name: TABLE.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

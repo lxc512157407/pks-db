@@ -37,6 +37,7 @@ fn setup_db() -> (PksDb, TempDir) {
 fn create_user_table() -> EntityDef {
     EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

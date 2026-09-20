@@ -28,6 +28,7 @@ fn bug_hunt_concurrent_insert_same_key() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -92,6 +93,7 @@ fn bug_hunt_concurrent_insert_delete_same_key() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -174,6 +176,7 @@ fn bug_hunt_concurrent_update_same_key() {
 
     let entity = EntityDef {
         table_name: "counter".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -274,6 +277,7 @@ fn bug_hunt_insert_max_i64_id() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -322,6 +326,7 @@ fn bug_hunt_insert_min_i64_id() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -357,6 +362,7 @@ fn bug_hunt_batch_insert_stress() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -413,6 +419,7 @@ fn bug_hunt_insert_then_delete_then_insert() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -484,6 +491,7 @@ fn bug_hunt_update_nonexistent_key() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -567,6 +575,7 @@ fn bug_hunt_null_bytes_in_data() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -631,6 +640,7 @@ fn bug_hunt_rapid_open_close() {
 
         let entity = EntityDef {
             table_name: "test".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -665,6 +675,7 @@ fn bug_hunt_many_tables() {
     for i in 0..100 {
         let entity = EntityDef {
             table_name: format!("table_{}", i),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -713,6 +724,7 @@ fn bug_hunt_error_recovery() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

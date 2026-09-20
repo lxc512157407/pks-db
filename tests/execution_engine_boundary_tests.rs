@@ -50,6 +50,7 @@ fn make_row(key: i64, pairs: Vec<(&str, Value)>) -> Row {
 fn make_entity(table: &str) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

@@ -440,6 +440,7 @@ fn test_bug_load_empty_json_array() {
 fn create_test_entity(name: &str) -> EntityDef {
     EntityDef {
         table_name: name.to_string(),
+        cluster_by: None,
         fields: vec![],
         relations: std::collections::HashMap::new(),
         mode: Default::default(),

@@ -30,6 +30,7 @@ fn make_backend(table: &str) -> BitcaskBackend {
     backend
         .create_table(&EntityDef {
             table_name: table.into(),
+        cluster_by: None,
             ..Default::default()
         })
         .expect("create_table 失败");

@@ -26,6 +26,7 @@ fn setup_db_with_data() -> PksDb {
     let db = PksDb::open_memory().unwrap();
     let _ = db.create_table(pks_db::entity::EntityDef {
         table_name: "nums".to_string(),
+        cluster_by: None,
         fields: vec![
             pks_db::entity::FieldDef {
                 name: "id".to_string(),
@@ -117,6 +118,7 @@ fn aggregate_count_star_empty_table() {
     let db = PksDb::open_memory().unwrap();
     let _ = db.create_table(pks_db::entity::EntityDef {
         table_name: "empty".to_string(),
+        cluster_by: None,
         fields: vec![pks_db::entity::FieldDef {
             name: "id".to_string(),
             field_type: pks_db::entity::FieldType::I64,

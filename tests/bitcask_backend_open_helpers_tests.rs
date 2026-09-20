@@ -20,6 +20,7 @@ use std::sync::Arc;
 fn make_entity(table: &str, indexed: bool) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -42,6 +43,7 @@ fn make_entity(table: &str, indexed: bool) -> EntityDef {
 fn make_empty_entity(table: &str) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![],
         ..Default::default()
     }

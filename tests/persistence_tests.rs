@@ -15,6 +15,7 @@ use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 fn make_user_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

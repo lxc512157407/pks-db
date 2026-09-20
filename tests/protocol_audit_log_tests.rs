@@ -39,6 +39,7 @@ fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_
 fn ensure_test_table(db: &PksDb, name: &str) {
     let entity = EntityDef {
         table_name: name.to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

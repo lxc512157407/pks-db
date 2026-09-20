@@ -58,6 +58,7 @@ mod engine_bug_hunt_tests {
 
         let entity = EntityDef {
             table_name: long_name.clone(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -116,6 +117,7 @@ mod engine_bug_hunt_tests {
         // Arrange: 创建表
         let entity = EntityDef {
             table_name: "test_table".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -155,6 +157,7 @@ mod engine_bug_hunt_tests {
         // Arrange: 创建表
         let entity = EntityDef {
             table_name: "exists_table".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -184,6 +187,7 @@ mod engine_bug_hunt_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "to_be_cleared".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -248,6 +252,7 @@ mod storage_bug_hunt_tests {
     fn create_test_table(db: &PksDb, table_name: &str) {
         let entity = EntityDef {
             table_name: table_name.to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -313,6 +318,7 @@ mod storage_bug_hunt_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "null_pk".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -347,6 +353,7 @@ mod storage_bug_hunt_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "limit_zero".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -423,6 +430,7 @@ mod storage_bug_hunt_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "delete_all".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -473,6 +481,7 @@ mod storage_bug_hunt_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "concurrent".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -518,6 +527,7 @@ mod storage_bug_hunt_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "immediate_drop".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -558,6 +568,7 @@ mod numeric_operation_bug_tests {
     fn create_numeric_table(db: &PksDb, table_name: &str) {
         let entity = EntityDef {
             table_name: table_name.to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

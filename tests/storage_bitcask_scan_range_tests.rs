@@ -28,6 +28,7 @@ fn make_backend_with_table(table: &str) -> BitcaskBackend {
     backend
         .create_table(&EntityDef {
             table_name: table.into(),
+        cluster_by: None,
             ..Default::default()
         })
         .expect("create_table 失败");
@@ -114,6 +115,7 @@ fn list_tables_returns_all_created_tables() {
         backend
             .create_table(&EntityDef {
                 table_name: name.into(),
+        cluster_by: None,
                 ..Default::default()
             })
             .expect("create_table 失败");

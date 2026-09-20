@@ -29,6 +29,7 @@ fn make_entity() -> EntityDef {
     }
     EntityDef {
         table_name: "bench".into(),
+        cluster_by: None,
         fields,
         relations: HashMap::new(),
         mode: NamespaceMode::Region,

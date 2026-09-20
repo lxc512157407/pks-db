@@ -28,6 +28,7 @@ fn open() -> Arc<PksDb> {
     let db = Arc::new(PksDb::open_memory().expect("open_memory"));
     let entity = EntityDef {
         table_name: "acct".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "amt".into(), field_type: FieldType::I64, ..Default::default() },

@@ -31,6 +31,7 @@ mod protocol_layer_tests {
 
         let entity = EntityDef {
             table_name: "filter_inject".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -95,6 +96,7 @@ mod protocol_layer_tests {
 
         let entity = EntityDef {
             table_name: "nested_filters".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -147,6 +149,7 @@ mod protocol_layer_tests {
 
         let entity = EntityDef {
             table_name: "op_test".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -207,6 +210,7 @@ mod vector_index_tests {
 
         let entity = EntityDef {
             table_name: "vector_attack".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -271,6 +275,7 @@ mod vector_index_tests {
 
         let entity = EntityDef {
             table_name: "extreme_dim".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -330,6 +335,7 @@ mod transaction_layer_tests {
 
         let entity = EntityDef {
             table_name: "ttl_attack".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -380,6 +386,7 @@ mod transaction_layer_tests {
 
         let entity = EntityDef {
             table_name: "extreme_ttl".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -416,6 +423,7 @@ mod transaction_layer_tests {
 
         let entity = EntityDef {
             table_name: "fake_txn".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -470,6 +478,7 @@ mod update_boundary_tests {
 
         let entity = EntityDef {
             table_name: "update_field".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -535,6 +544,7 @@ mod update_boundary_tests {
 
         let entity = EntityDef {
             table_name: "update_pk".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -608,6 +618,7 @@ mod update_boundary_tests {
 
         let entity = EntityDef {
             table_name: "inc_boundary".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -682,6 +693,7 @@ mod type_confusion_advanced_tests {
 
         let entity = EntityDef {
             table_name: "bool_pk".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -720,6 +732,7 @@ mod type_confusion_advanced_tests {
 
         let entity = EntityDef {
             table_name: "json_attack".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

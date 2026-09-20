@@ -38,6 +38,7 @@ fn make_entity() -> EntityDef {
     ];
     EntityDef {
         table_name: "bench".into(),
+        cluster_by: None,
         fields: fields
             .into_iter()
             .map(|(name, ft, pk)| FieldDef {

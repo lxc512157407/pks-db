@@ -63,6 +63,7 @@ fn field(name: &str, ty: FieldType, pk: bool) -> FieldDef {
 fn make_cold_table(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "t".into(),
+        cluster_by: None,
         fields: vec![
             field("id", FieldType::I64, true),
             field("status", FieldType::String, false),

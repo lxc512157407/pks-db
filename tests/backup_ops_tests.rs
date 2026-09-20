@@ -56,6 +56,7 @@ fn setup_db_with_tables() -> PksDb {
     for name in ["events", "users"] {
         let entity = EntityDef {
             table_name: name.to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

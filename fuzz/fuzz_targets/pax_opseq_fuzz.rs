@@ -67,6 +67,7 @@ fn byte_or(data: &[u8], idx: usize, fallback: u8) -> u8 {
 fn make_entity() -> EntityDef {
     EntityDef {
         table_name: "fuzz_users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

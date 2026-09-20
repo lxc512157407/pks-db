@@ -145,6 +145,7 @@ impl TestDbBuilder {
     pub fn with_users_table(self) -> Self {
         self.with_table(EntityDef {
             table_name: "users".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),
@@ -177,6 +178,7 @@ impl TestDbBuilder {
         let ns = namespace_for("rel");
         let user_entity = EntityDef {
             table_name: format!("users_{}", ns),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),
@@ -199,6 +201,7 @@ impl TestDbBuilder {
         };
         let order_entity = EntityDef {
             table_name: format!("orders_{}", ns),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),

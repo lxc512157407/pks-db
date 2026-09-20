@@ -35,6 +35,7 @@ fn make_entity(table: &str, relations: Vec<(&str, RelationDef)>) -> EntityDef {
     }
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

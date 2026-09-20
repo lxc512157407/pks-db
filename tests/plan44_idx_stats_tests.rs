@@ -21,6 +21,7 @@ use std::sync::Arc;
 fn stats_entity() -> EntityDef {
     EntityDef {
         table_name: "stats_t".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

@@ -35,6 +35,7 @@ fn start_server_with_seed() -> String {
     rt.block_on(async {
         db.create_table(EntityDef {
             table_name: TABLE.into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
                 FieldDef { name: "name".into(), field_type: FieldType::String, nullable: true, ..Default::default() },

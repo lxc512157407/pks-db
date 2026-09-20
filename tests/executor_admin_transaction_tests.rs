@@ -14,6 +14,7 @@ fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory 失败");
     let entity = EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

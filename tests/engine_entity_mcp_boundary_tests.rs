@@ -55,6 +55,7 @@ fn exec_db(
 fn make_simple_entity(table: &str) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -70,6 +71,7 @@ fn make_simple_entity(table: &str) -> EntityDef {
 fn make_entity_with_edge(table: &str, target: &str) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -782,6 +784,7 @@ proptest! {
         }).collect();
         let original = EntityDef {
             table_name: table_name.clone(),
+        cluster_by: None,
             fields,
             relations: HashMap::new(),
             mode,
@@ -817,6 +820,7 @@ proptest! {
         }).collect();
         let original = EntityDef {
             table_name,
+            cluster_by: None,
             fields,
             relations: HashMap::new(),
             mode: NamespaceMode::Region,

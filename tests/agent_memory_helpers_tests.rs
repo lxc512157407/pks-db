@@ -35,6 +35,7 @@ fn setup_db() -> PksDb {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
     let entity = EntityDef {
         table_name: "events".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

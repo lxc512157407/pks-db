@@ -29,6 +29,7 @@ fn make_executor_with_entities(table_names: Vec<&str>) -> DsqpExecutor {
             name.to_string(),
             EntityDef {
                 table_name: name.to_string(),
+        cluster_by: None,
                 ..Default::default()
             },
         );

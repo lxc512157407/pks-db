@@ -56,6 +56,7 @@ fn test_bfs_join_path_derivation() {
 
     let users = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -76,6 +77,7 @@ fn test_bfs_join_path_derivation() {
 
     let orders = EntityDef {
         table_name: "orders".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -118,6 +120,7 @@ fn test_multi_table_join_planning() {
 
     let users = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -138,6 +141,7 @@ fn test_multi_table_join_planning() {
 
     let orders = EntityDef {
         table_name: "orders".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -158,6 +162,7 @@ fn test_multi_table_join_planning() {
 
     let products = EntityDef {
         table_name: "products".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,

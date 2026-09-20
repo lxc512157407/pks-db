@@ -43,6 +43,7 @@ fn make_test_db(table_name: &str) -> PksDb {
     let db = PksDb::open_memory().expect("创建内存DB应成功");
     let entity = EntityDef {
         table_name: table_name.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

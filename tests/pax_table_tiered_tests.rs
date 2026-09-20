@@ -15,6 +15,7 @@ use std::collections::HashMap;
 fn entity_with_fields(fields: &[&str]) -> EntityDef {
     EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: fields
             .iter()
             .map(|name| FieldDef {

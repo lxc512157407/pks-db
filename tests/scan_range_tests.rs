@@ -11,6 +11,7 @@ fn make_backend() -> BitcaskBackend {
     backend
         .create_table(&EntityDef {
             table_name: "items".into(),
+        cluster_by: None,
             ..Default::default()
         })
         .unwrap();

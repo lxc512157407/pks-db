@@ -48,6 +48,7 @@ fn setup_backend(table: &str) -> (BitcaskBackend, parking_lot::MutexGuard<'stati
     backend
         .create_table(&EntityDef {
             table_name: table.into(),
+        cluster_by: None,
             ..Default::default()
         })
         .expect("create_table 失败");
@@ -60,6 +61,7 @@ fn setup_db(table: &str) -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let db = PksDb::open_memory().expect("open_memory 失败");
     db.create_table(EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         ..Default::default()
     })
     .expect("create_table 失败");
@@ -809,6 +811,7 @@ fn scenario7_commit_survives_restart() {
         let db = PksDb::open_path(&path).expect("open_path 失败");
         db.create_table(EntityDef {
             table_name: "persist_t".into(),
+        cluster_by: None,
             ..Default::default()
         })
         .expect("create_table");
@@ -849,6 +852,7 @@ fn scenario7_commit_survives_restart() {
         // schema 随 open_path 自动恢复；re-create 仅作容错（拒绝覆盖=已恢复，跳过）
         if let Err(e) = db.create_table(EntityDef {
             table_name: "persist_t".into(),
+        cluster_by: None,
             ..Default::default()
         }) {
             assert!(
@@ -884,6 +888,7 @@ fn scenario7_rollback_not_visible_after_flush() {
         let db = PksDb::open_path(&path).expect("open_path");
         db.create_table(EntityDef {
             table_name: "rb_t".into(),
+        cluster_by: None,
             ..Default::default()
         })
         .expect("create_table");
@@ -933,6 +938,7 @@ fn scenario7_rollback_not_visible_after_flush() {
         let db = PksDb::open_path(&path).expect("reopen");
         if let Err(e) = db.create_table(EntityDef {
             table_name: "rb_t".into(),
+        cluster_by: None,
             ..Default::default()
         }) {
             assert!(

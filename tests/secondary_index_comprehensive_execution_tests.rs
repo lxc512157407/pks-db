@@ -33,6 +33,7 @@ fn setup_index_db() -> (PksDb, TempDir) {
 fn create_user_table_with_indexes(db: &PksDb) {
     let entity_def = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -79,6 +80,7 @@ fn create_user_table_with_indexes(db: &PksDb) {
 fn create_product_table(db: &PksDb) {
     let entity_def = EntityDef {
         table_name: "products".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

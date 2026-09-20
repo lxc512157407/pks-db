@@ -54,6 +54,7 @@ where
 fn setup_test_table(db: &PksDb, table_name: &str) {
     let entity_def = EntityDef {
         table_name: table_name.to_string(),
+        cluster_by: None,
         fields: vec![
             pks_db::entity::field::FieldDef {
                 name: "id".to_string(),

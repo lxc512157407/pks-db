@@ -51,6 +51,7 @@ fn start_server_with_seed() -> String {
         ] {
             db.create_table(EntityDef {
                 table_name: table.into(),
+        cluster_by: None,
                 fields: cols
                     .into_iter()
                     .enumerate()

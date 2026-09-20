@@ -23,6 +23,7 @@ use serde_json::json;
 fn shared_entity() -> EntityDef {
     EntityDef {
         table_name: "shared_parity".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "s_id".into(),

@@ -32,6 +32,7 @@ fn probe_backend_rotation() {
     };
     let entity = EntityDef {
         table_name: "t1".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             f("v", FieldType::String),

@@ -22,6 +22,7 @@ fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory 失败");
     let entity = EntityDef {
         table_name: "kg".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -201,6 +202,7 @@ fn kg_query_nonexistent_graph_returns_error() {
     // 先建一个不同的表使 entity_graph 非空
     let entity = EntityDef {
         table_name: "other".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

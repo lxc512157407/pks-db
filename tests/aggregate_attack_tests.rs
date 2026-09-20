@@ -43,6 +43,7 @@ fn create_test_db_with_aggregation_data() -> PksDb {
 
     let sales_entity = EntityDef {
         table_name: "sales".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -120,6 +121,7 @@ fn count_star_on_empty_table() {
 
     let empty_entity = EntityDef {
         table_name: "empty_table".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

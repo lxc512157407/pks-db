@@ -31,6 +31,7 @@ use std::sync::Arc;
 fn test_entity(table: &str) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

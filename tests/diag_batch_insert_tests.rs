@@ -10,6 +10,7 @@ use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 fn make_entity() -> EntityDef {
     EntityDef {
         table_name: "bench".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

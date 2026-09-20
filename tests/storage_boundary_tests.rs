@@ -279,6 +279,7 @@ mod storage_boundary_tests {
         // 先创建表
         let entity = pks_db::entity::EntityDef {
             table_name: "test_table".to_string(),
+        cluster_by: None,
             fields: vec![
                 pks_db::entity::FieldDef {
                     name: "id".to_string(),
@@ -337,6 +338,7 @@ mod storage_delete_tests {
         // 创建表
         let entity = pks_db::entity::EntityDef {
             table_name: "test_table".to_string(),
+        cluster_by: None,
             fields: vec![pks_db::entity::FieldDef {
                 name: "id".to_string(),
                 field_type: pks_db::entity::FieldType::I64,
@@ -377,6 +379,7 @@ mod storage_scan_tests {
         // 创建空表
         let entity = pks_db::entity::EntityDef {
             table_name: "test_table".to_string(),
+        cluster_by: None,
             fields: vec![pks_db::entity::FieldDef {
                 name: "id".to_string(),
                 field_type: pks_db::entity::FieldType::I64,
@@ -413,6 +416,7 @@ mod storage_scan_tests {
         // 创建表
         let entity = pks_db::entity::EntityDef {
             table_name: "test_table".to_string(),
+        cluster_by: None,
             fields: vec![pks_db::entity::FieldDef {
                 name: "id".to_string(),
                 field_type: pks_db::entity::FieldType::I64,

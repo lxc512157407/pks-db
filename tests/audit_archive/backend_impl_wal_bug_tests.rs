@@ -17,6 +17,7 @@ use std::collections::HashMap;
 fn make_test_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

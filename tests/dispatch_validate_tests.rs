@@ -23,6 +23,7 @@ fn make_db() -> PksDb {
 fn create_rich_table(db: &PksDb, name: &str) {
     let entity = EntityDef {
         table_name: name.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

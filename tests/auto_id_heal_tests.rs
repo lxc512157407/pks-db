@@ -29,6 +29,7 @@ fn with_super_admin<F: FnOnce()>(f: F) {
 fn heal_entity() -> EntityDef {
     EntityDef {
         table_name: "heal_runs".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "run_id".to_string(),
             field_type: FieldType::String,

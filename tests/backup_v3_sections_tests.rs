@@ -111,6 +111,7 @@ fn db_with_text_table() -> PksDb {
     let db = PksDb::open_memory().expect("打开数据库失败");
     let entity = EntityDef {
         table_name: "docs".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -155,6 +156,7 @@ fn kg_triple_backup_restore_roundtrip() {
     // KG 操作需要表存在（verify_entity_table）
     let entity = EntityDef {
         table_name: "kg_graph".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -221,6 +223,7 @@ fn graph_edge_backup_restore_roundtrip() {
     let db = PksDb::open_memory().expect("打开数据库失败");
     let entity = EntityDef {
         table_name: "graph_tbl".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

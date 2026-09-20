@@ -173,6 +173,7 @@ fn executor_insert_updates_zset_cardinality() {
     let db = PksDb::open_memory().expect("创建内存数据库失败");
     db.create_table(EntityDef {
         table_name: "zset_test".into(),
+        cluster_by: None,
         ..Default::default()
     })
     .expect("创建表应成功");
@@ -211,6 +212,7 @@ fn executor_delete_updates_zset_cardinality() {
     let db = PksDb::open_memory().expect("创建内存数据库失败");
     db.create_table(EntityDef {
         table_name: "del_test".into(),
+        cluster_by: None,
         ..Default::default()
     })
     .expect("创建表应成功");

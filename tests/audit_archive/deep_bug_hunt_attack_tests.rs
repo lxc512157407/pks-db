@@ -28,6 +28,7 @@ fn create_test_db_for_bug_hunt() -> PksDb {
 
     let user_entity = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -68,6 +69,7 @@ fn create_test_db_for_bug_hunt() -> PksDb {
 
     let transaction_entity = EntityDef {
         table_name: "transactions".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

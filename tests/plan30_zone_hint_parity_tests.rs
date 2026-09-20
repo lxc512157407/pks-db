@@ -240,6 +240,7 @@ mod e2e {
         ];
         EntityDef {
             table_name: "t_hint".into(),
+        cluster_by: None,
             fields,
             ..Default::default()
         }

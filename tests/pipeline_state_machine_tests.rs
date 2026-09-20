@@ -20,6 +20,7 @@ fn make_executor() -> DsqpExecutor {
         "test".to_string(),
         EntityDef {
             table_name: "test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

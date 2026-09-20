@@ -5,6 +5,7 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 fn user_entity() -> EntityDef {
     EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

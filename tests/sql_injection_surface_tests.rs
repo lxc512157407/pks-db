@@ -50,6 +50,7 @@ const PAYLOADS: &[&str] = &[
 fn inj_entity() -> EntityDef {
     EntityDef {
         table_name: "inj_t".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "tag".into(), field_type: FieldType::String, ..Default::default() },

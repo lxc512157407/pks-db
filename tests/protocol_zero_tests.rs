@@ -653,6 +653,7 @@ fn test_serialize_entity_basic() {
     // 测试基本实体定义的序列化
     let entity_def = EntityDef {
         table_name: "test_entity".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -687,6 +688,7 @@ fn test_deserialize_entity_basic() {
     // 测试基本实体定义的反序列化
     let entity_def = EntityDef {
         table_name: "test_deserialize".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "key".to_string(),
             field_type: FieldType::I64,
@@ -718,6 +720,7 @@ fn test_serialize_deserialize_roundtrip() {
     // 测试序列化/反序列化的往返一致性
     let original_entity = EntityDef {
         table_name: "roundtrip_test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -800,6 +803,7 @@ fn test_serialize_entity_complex_fields() {
     // 测试复杂字段的序列化
     let entity_def = EntityDef {
         table_name: "complex_entity".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -851,6 +855,7 @@ fn test_serialize_entity_empty_fields() {
     // 测试空字段列表的序列化
     let entity_def = EntityDef {
         table_name: "empty_fields".to_string(),
+        cluster_by: None,
         fields: vec![],
         ..Default::default()
     };
@@ -877,6 +882,7 @@ fn test_serialize_entity_various_field_types() {
     for (i, field_type) in field_types.iter().enumerate() {
         let entity_def = EntityDef {
             table_name: format!("type_test_{}", i),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: format!("field_{}", i),
                 field_type: field_type.clone(),

@@ -25,6 +25,7 @@ fn create_test_db_with_indexed_fields() -> PksDb {
 
     let product_entity = EntityDef {
         table_name: "products".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

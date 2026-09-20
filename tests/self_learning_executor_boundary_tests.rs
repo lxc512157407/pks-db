@@ -1592,6 +1592,7 @@ fn field_security_hidden_field_returns_none() {
     let entity_graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
     let entity = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "password".into(),
             field_type: FieldType::String,
@@ -1625,6 +1626,7 @@ fn field_security_sensitive_field_returns_masked() {
     let entity_graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
     let entity = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "phone".into(),
             field_type: FieldType::String,

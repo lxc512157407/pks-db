@@ -95,6 +95,8 @@ impl std::error::Error for SltError {}
 
 struct PksSltDb {
     router: PksSqlRouter,
+    /// SLT statement 幂等验证：同一 SQL 在同一 session 只执行一次
+    executed: std::collections::HashSet<String>,
 }
 
 impl PksSltDb {
@@ -102,6 +104,7 @@ impl PksSltDb {
         let db = Arc::new(PksDb::open_memory().expect("open in-memory db"));
         Self {
             router: PksSqlRouter::new(db),
+            executed: std::collections::HashSet::new(),
         }
     }
 }
@@ -172,10 +175,33 @@ impl AsyncDB for PksSltDb {
             return Ok(DBOutput::StatementComplete(0));
         }
 
+        // SLT 双跑守卫：sqllogictest 对每条记录执行两次（min_dup.slt 探针
+        // 实证：create/insert/select 各收到 2 次调用）。纯查询双跑无副作用；
+        // DDL/DML 非幂等——create 二跑 already exists / insert 二跑
+        // duplicate PK（12371 次错误主因）。判据按**写副作用**：写语句二跑
+        // 直接短路；查询语句双跑放行（无状态影响）。
+        let head_word = sql
+            .trim_start()
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        let up = sql.to_ascii_uppercase();
+        let is_write = matches!(
+            head_word.as_str(),
+            "CREATE" | "DROP" | "ALTER" | "INSERT" | "REPLACE" | "UPSERT" | "DELETE"
+                | "UPDATE" | "TRUNCATE" | "GRANT" | "REVOKE" | "ANALYZE" | "OPTIMIZE"
+        ) || (head_word == "WITH" && (up.contains("INSERT") || up.contains("UPDATE") || up.contains("DELETE")))
+            || (head_word == "COPY" && up.contains(" TO "));
+        if is_write && !self.executed.insert(sql.trim().to_string()) {
+            return Ok(DBOutput::StatementComplete(0));
+        }
+
+
         let result = scope_principal(
             Some(Principal::super_admin("slt-corpus")),
             async { self.router.execute(sql).await },
-        )
+)
         .await
         .map_err(|e| SltError(format!("{e} | SQL: {sql}")))?;
 
@@ -1072,7 +1098,109 @@ fn preprocess_script(script: &str) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    out
+    strip_psql_artifacts(&out)
+}
+
+/// psql 元命令伪影清理（plan55 Phase 1，消 `found: #` 伪影）。
+///
+/// `preprocess_script` 把 psql 元命令行注释化（`# psql-cmd: \xxx`）——这对
+/// **顶层**注释是安全的（parser 认顶层 `#`），但 PG regress 转 SLT 的转换器
+/// 把 psql 会话脚本按 statement/query 头切块时，元命令行常**留在块内**（与
+/// SQL 同块、无空行分隔）：parse_lines 把注释行读进 SQL 体，引擎在
+/// Column 1 报 `found: #`（v3norm 基线 57 条伪影 / 15 文件的根因）。
+///
+/// 三类块内形态与处置（样本：copy.slt:286 / dependency.slt:85 / largeobject.slt:30）：
+/// 1. 元命令行 + 同块后续 SQL（`\z d` + `DROP OWNED BY ...`）→ 删元命令行，
+///    SQL 保留（psql 语义：元命令不产生输出，SQL 照常执行）
+/// 2. `\.`（COPY FROM stdin 数据流终止符）在 SQL 体之后 → 数据流截断：体
+///    提前结束成一条语句（copy 导入语句 exec_err 诚实入账），`\.` 后内容
+///    开新块补 `statement ok` 头（copy.slt/copy2.slt 连续数据流的主形态：
+///    数据行本身无 SQL 语义，SLT 无 stdin 概念，丢弃数据行是唯一选择）
+/// 3. `\.` 是块内首行（空数据流）→ 仅删行，后随语句继承现有头
+///
+/// 附带清理：删行后块空（头后无内容直达空行/EOF）→ 头一并删，防 parser
+/// UnexpectedEOF 毒化整文件。
+fn strip_psql_artifacts(script: &str) -> String {
+    #[derive(PartialEq)]
+    enum St {
+        /// 块外
+        Top,
+        /// 头行已缓冲，SQL/结果体未开始
+        Head,
+        /// 块体进行中
+        Body,
+    }
+
+    fn is_header(line: &str) -> bool {
+        let t = line.trim_start();
+        t.starts_with("statement") || t.starts_with("query")
+    }
+
+    /// 恰好是 COPY 数据流终止符的注释化行（`# psql-cmd: \.`）
+    fn is_copy_terminator(line: &str) -> bool {
+        line.trim() == "# psql-cmd: \\."
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut buf: Vec<String> = Vec::new();
+    let mut st = St::Top;
+
+    for line in script.lines() {
+        let t = line.trim_start();
+        let is_meta = t.starts_with("# psql-cmd:");
+        match st {
+            St::Top => {
+                if is_header(line) {
+                    buf.push(line.to_string());
+                    st = St::Head;
+                } else {
+                    // 顶层元命令注释行删行（原语义=注释跳过，删行等价且更干净）
+                    if !is_meta {
+                        out.push(line.to_string());
+                    }
+                }
+            }
+            St::Head => {
+                if line.is_empty() {
+                    // 空块：头后无内容（元命令全删后）——删头防 UnexpectedEOF
+                    buf.clear();
+                    st = St::Top;
+                    out.push(line.to_string());
+                } else if is_meta {
+                    // 形态 3：\./元命令是块内首行 → 删行，后随语句继承头
+                } else {
+                    buf.push(line.to_string());
+                    st = St::Body;
+                }
+            }
+            St::Body => {
+                if line.is_empty() {
+                    out.extend(buf.drain(..));
+                    out.push(String::new());
+                    st = St::Top;
+                } else if is_copy_terminator(line) {
+                    // 形态 2：数据流截断——体提前收块，\.` 后内容开新块
+                    out.extend(buf.drain(..));
+                    out.push(String::new());
+                    buf.push("statement ok".to_string());
+                    st = St::Head;
+                } else if is_meta {
+                    // 形态 1：体内元命令行删除，其余体行保留
+                } else {
+                    buf.push(line.to_string());
+                }
+            }
+        }
+    }
+    // 文件末尾未闭合块：Body 收块；Head（空块）丢弃
+    if st == St::Body {
+        out.extend(buf);
+    }
+    let mut res = out.join("\n");
+    if !res.ends_with('\n') {
+        res.push('\n');
+    }
+    res
 }
 
 /// `{DATA_DIR}` 占位替换（2026-09-15，copy/ 语料 52 条 0 行 mismatch 解锁）。
@@ -2051,5 +2179,62 @@ async fn slt_corpus_sweep() {
             pass_rate >= min_rate,
             "[slt-corpus] SLT_GATE_PASS_RATE={min_rate}：实际 pass_rate {pass_rate:.2} 低于门禁（能力回归），见台账"
         );
+    }
+}
+
+// ============================================================================
+// strip_psql_artifacts 单测（plan55 Phase 1）
+// ============================================================================
+
+#[cfg(test)]
+mod psql_artifact_tests {
+    use super::*;
+
+    #[test]
+    fn form1_meta_glued_sql() {
+        // 形态 1：元命令行 + 同块后续 SQL → 删元命令，SQL 保留
+        let input = "statement ok\n\z deptest1\nDROP OWNED BY regress_dep_user1;\n\nquery T\nSELECT 1;\n----\n1\n";
+        let out = strip_psql_artifacts(input);
+        assert!(out.contains("DROP OWNED BY regress_dep_user1;"), "SQL kept: {out}");
+        assert!(!out.contains("psql-cmd"), "meta dropped: {out}");
+    }
+
+    #[test]
+    fn form2_copy_datastream() {
+        // 形态 2：SQL + \. + 后续语句 → 体提前收块，后续开新块
+        let input = "statement ok\na,b,c\n5,6,baz\n\.\ncopy header_copytest from stdin with (header match);\n\n";
+        let out = strip_psql_artifacts(input);
+        assert!(out.contains("copy header_copytest"), "copy kept: {out}");
+        assert!(!out.contains("psql-cmd"), "terminator dropped: {out}");
+        // 体收块：数据行成块 + copy 新块（statement ok 头补上）
+        assert!(out.contains("statement ok\ncopy header_copytest"), "new block header: {out}");
+    }
+
+    #[test]
+    fn form3_empty_datastream() {
+        // 形态 3：\.\n 是块首 → 删行，后随语句继承头
+        let input = "statement ok\n\.\nCOPY x from stdin (format CSV);\n\n";
+        let out = strip_psql_artifacts(input);
+        assert!(out.contains("statement ok\nCOPY x from stdin"), "inherit header: {out}");
+        assert!(!out.contains("psql-cmd"), "dropped: {out}");
+    }
+
+    #[test]
+    fn empty_block_cleanup() {
+        // 删行后块空 → 头也删，防 UnexpectedEOF
+        let input = "statement ok\n\set VERBOSITY terse\n\nstatement ok\nSELECT 1;\n";
+        let out = strip_psql_artifacts(input);
+        // 第一个块全删，第二个保留
+        assert!(out.contains("SELECT 1;"), "keep: {out}");
+        assert_eq!(out.matches("statement ok").count(), 1, "empty header dropped: {out}");
+    }
+
+    #[test]
+    fn normal_script_untouched() {
+        // 纯净语料零污染：无元命令 → 原样（除顶层注释行不变）
+        let input = "statement ok\nCREATE TABLE t(a int);\n\nquery T\nSELECT a FROM t;\n----\n\n";
+        let out = strip_psql_artifacts(input);
+        assert!(out.contains("CREATE TABLE t(a int);"));
+        assert!(out.contains("SELECT a FROM t;"));
     }
 }

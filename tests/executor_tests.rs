@@ -43,6 +43,7 @@ mod dsqp_operations_tests {
     fn setup_test_table(db: &PksDb, table_name: &str) {
         let entity = EntityDef {
             table_name: table_name.to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -273,6 +274,7 @@ mod query_features_tests {
     fn setup_numeric_table(db: &PksDb, table_name: &str) {
         let entity = EntityDef {
             table_name: table_name.to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -551,6 +553,7 @@ mod executor_boundary_tests {
     fn setup_simple_table(db: &PksDb, table_name: &str) {
         let entity = EntityDef {
             table_name: table_name.to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -715,6 +718,7 @@ mod executor_performance_tests {
     fn setup_perf_table(db: &PksDb, table_name: &str) {
         let entity = EntityDef {
             table_name: table_name.to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

@@ -40,6 +40,7 @@ fn create_test_table(field_count: usize) -> PaxTable {
 
     let entity = EntityDef {
         table_name: "test_table".to_string(),
+        cluster_by: None,
         fields,
         relations: HashMap::new(),
         ..Default::default()
@@ -143,6 +144,7 @@ fn bug_19_904_special_chars_field_names() {
 
     let entity = EntityDef {
         table_name: "test_table".to_string(),
+        cluster_by: None,
         fields,
         relations: HashMap::new(),
         ..Default::default()
@@ -188,6 +190,7 @@ fn bug_19_905_unicode_field_names() {
 
     let entity = EntityDef {
         table_name: "test_table".to_string(),
+        cluster_by: None,
         fields,
         relations: HashMap::new(),
         ..Default::default()

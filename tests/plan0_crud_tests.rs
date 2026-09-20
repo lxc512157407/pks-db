@@ -49,6 +49,7 @@ fn get_unique_table_name(original: &str) -> String {
 fn make_user_entity(table: &str) -> EntityDef {
     EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

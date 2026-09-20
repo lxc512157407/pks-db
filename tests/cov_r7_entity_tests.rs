@@ -58,6 +58,7 @@ fn test_entity_def_fields() {
     let _g = setup();
     let e = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -82,6 +83,7 @@ fn test_register_and_get() {
     let (eg, rg) = setup();
     let e = EntityDef {
         table_name: "test_t".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -106,6 +108,7 @@ fn test_remove_entity() {
     let (eg, rg) = setup();
     let e = EntityDef {
         table_name: "temp".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -129,6 +132,7 @@ fn test_clear_entities() {
             &rg,
             EntityDef {
                 table_name: format!("t_{}", i),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".into(),
                     field_type: FieldType::I64,
@@ -150,6 +154,7 @@ fn test_indexed_field() {
     let (eg, rg) = setup();
     let e = EntityDef {
         table_name: "idx_test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -180,6 +185,7 @@ fn test_multi_field_entity() {
         &rg,
         EntityDef {
             table_name: "complex".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),
@@ -224,6 +230,7 @@ fn test_register_overwrite() {
         &rg,
         EntityDef {
             table_name: "overwrite".into(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".into(),
                 field_type: FieldType::I64,
@@ -238,6 +245,7 @@ fn test_register_overwrite() {
         &rg,
         EntityDef {
             table_name: "overwrite".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),

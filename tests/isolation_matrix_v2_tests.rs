@@ -31,6 +31,7 @@ fn open_seeded() -> PksDb {
     let db = PksDb::open_memory().expect("open");
     db.create_table(EntityDef {
         table_name: "iso_v2".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "val".into(), field_type: FieldType::I64, nullable: true, ..Default::default() },

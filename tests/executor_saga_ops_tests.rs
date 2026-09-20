@@ -37,6 +37,7 @@ fn create_test_db_for_saga() -> PksDb {
 
     let user_entity = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -62,6 +63,7 @@ fn create_test_db_for_saga() -> PksDb {
 
     let order_entity = EntityDef {
         table_name: "orders".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

@@ -46,6 +46,7 @@ fn exec_db(
 fn product_entity() -> EntityDef {
     EntityDef {
         table_name: "products".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -73,6 +74,7 @@ fn product_entity() -> EntityDef {
 fn user_profile_entity() -> EntityDef {
     EntityDef {
         table_name: "user_profiles".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

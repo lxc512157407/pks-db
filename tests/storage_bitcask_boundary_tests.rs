@@ -72,6 +72,7 @@ fn field(name: &str, field_type: FieldType, primary_key: bool) -> FieldDef {
 fn users_entity(table: &str) -> EntityDef {
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![
             field("id", FieldType::I64, true),
             field("name", FieldType::String, false),

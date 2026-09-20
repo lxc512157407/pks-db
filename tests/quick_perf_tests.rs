@@ -8,6 +8,7 @@ use std::time::Instant;
 fn create_test_table(db: &BitcaskBackend) {
     db.create_table(&EntityDef {
         table_name: "bench".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

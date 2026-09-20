@@ -33,6 +33,7 @@ fn setup_temp_db() -> (PksDb, TempDir) {
 fn setup_test_table(db: &PksDb) {
     let entity_def = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             pks_db::entity::field::FieldDef {
                 name: "id".to_string(),

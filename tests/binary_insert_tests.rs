@@ -8,6 +8,7 @@ fn test_binary_insert_single() -> PksResult<()> {
 
     let entity = EntityDef {
         table_name: "test_table".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -74,6 +75,7 @@ fn test_binary_insert_many() -> PksResult<()> {
 
     let entity = EntityDef {
         table_name: "test_batch".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -127,6 +129,7 @@ fn test_binary_insert_no_json_conversion() -> PksResult<()> {
 
     let entity = EntityDef {
         table_name: "binary_only".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

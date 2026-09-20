@@ -16,6 +16,7 @@ const N: usize = 100_000;
 fn make_entity() -> EntityDef {
     EntityDef {
         table_name: "bench".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -153,6 +154,7 @@ fn pax_pure_i64_compare() {
 
     let entity = EntityDef {
         table_name: "bench_i64".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

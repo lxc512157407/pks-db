@@ -27,6 +27,7 @@ fn make_executor_with_users() -> DsqpExecutor {
         "users".into(),
         EntityDef {
             table_name: "users".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),

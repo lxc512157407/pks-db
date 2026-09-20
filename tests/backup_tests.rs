@@ -48,6 +48,7 @@ fn tmp_rel(file: &str) -> (tempfile::TempDir, String) {
 fn make_product_entity() -> EntityDef {
     EntityDef {
         table_name: "products".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "name".into(),

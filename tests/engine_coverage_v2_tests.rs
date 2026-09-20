@@ -48,6 +48,7 @@ mod entity_management_tests {
 
         let entity = EntityDef {
             table_name: "memory_entity".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -92,6 +93,7 @@ mod entity_management_tests {
 
         let entity = EntityDef {
             table_name: "drop_test".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -133,6 +135,7 @@ mod entity_management_tests {
         for i in 1..=5 {
             let entity = EntityDef {
                 table_name: format!("multi_table_{}", i),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,
@@ -173,6 +176,7 @@ mod vector_table_tests {
     fn create_vector_table(db: &PksDb, table_name: &str) {
         let entity = EntityDef {
             table_name: table_name.to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -334,6 +338,7 @@ mod builder_api_tests {
         // 在db1创建表
         let entity = EntityDef {
             table_name: "memory_test".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -373,6 +378,7 @@ mod builder_api_tests {
         // 验证两个数据库都可以正常工作
         let entity = EntityDef {
             table_name: "engine_test".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -472,6 +478,7 @@ mod table_handles_tests {
         // Act: 创建表（应该自动创建table handle）
         let entity = EntityDef {
             table_name: "handle_test".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -514,6 +521,7 @@ mod table_handles_tests {
 
         let entity = EntityDef {
             table_name: "cleanup_test".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -552,6 +560,7 @@ mod table_handles_tests {
         for i in 1..=10 {
             let entity = EntityDef {
                 table_name: format!("table_{}", i),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,
@@ -598,6 +607,7 @@ mod engine_boundary_tests {
         // 创建表和数据
         let entity = EntityDef {
             table_name: "flush_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -655,6 +665,7 @@ mod engine_boundary_tests {
 
         let entity = EntityDef {
             table_name: "multi_flush".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -705,6 +716,7 @@ mod engine_boundary_tests {
 
         let entity = EntityDef {
             table_name: "duplicate".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,

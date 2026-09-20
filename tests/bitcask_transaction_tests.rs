@@ -11,6 +11,7 @@ fn make_backend() -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().unwrap();
     let entity = EntityDef {
         table_name: "accounts".into(),
+        cluster_by: None,
         fields: vec![pks_db::entity::FieldDef {
             name: "balance".into(),
             field_type: pks_db::entity::FieldType::I64,

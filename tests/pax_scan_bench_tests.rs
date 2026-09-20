@@ -14,6 +14,7 @@ fn setup() -> (PksDb, PksDb) {
     // Plan 4 P4.R1：实例隔离，PksDb 各自持有空 entity_graph
     let entity = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

@@ -26,6 +26,7 @@ fn attack_json_injection_mutations() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -80,6 +81,7 @@ fn attack_unicode_injection() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -156,6 +158,7 @@ fn fuzz_random_operations() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -262,6 +265,7 @@ fn attack_type_confusion() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -321,6 +325,7 @@ fn attack_boundary_conditions_semantic() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -393,6 +398,7 @@ fn attack_duplicate_primary_key() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -460,6 +466,7 @@ fn attack_update_primary_key() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -545,6 +552,7 @@ fn attack_combined_vectors() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -619,6 +627,7 @@ fn attack_concurrent_mutation() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -725,6 +734,7 @@ fn attack_memory_boundary() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -774,6 +784,7 @@ fn fuzz_malformed_filters() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -832,6 +843,7 @@ fn attack_field_name_mutation() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -889,6 +901,7 @@ fn test_transaction_boundary() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

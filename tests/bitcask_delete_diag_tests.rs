@@ -10,6 +10,7 @@ fn bitcask_direct_delete_then_reopen() {
     let db = pks_db::PksDb::open_path(&path).expect("open failed");
     db.create_table(pks_db::entity::EntityDef {
         table_name: "kv".into(),
+        cluster_by: None,
         fields: vec![
             pks_db::entity::FieldDef {
                 name: "id".into(),

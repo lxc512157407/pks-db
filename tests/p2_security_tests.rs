@@ -818,6 +818,7 @@ mod field_security_tests {
         let table_name = format!("sec_test_{}", std::process::id());
         let entity = EntityDef {
             table_name: table_name.clone(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),

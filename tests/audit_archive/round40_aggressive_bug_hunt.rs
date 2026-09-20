@@ -31,6 +31,7 @@ mod type_confusion_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "type_mismatch".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -86,6 +87,7 @@ mod type_confusion_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "object_string".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -141,6 +143,7 @@ mod type_confusion_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "bool_type".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -208,6 +211,7 @@ mod protocol_attack_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "nested_filter".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -277,6 +281,7 @@ mod protocol_attack_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "circular_json".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -332,6 +337,7 @@ mod protocol_attack_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "oversized".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -400,6 +406,7 @@ mod protocol_attack_tests {
             // 创建第一个变体
             let entity1 = EntityDef {
                 table_name: format!("unicode_test_{}_1", i),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,
@@ -416,6 +423,7 @@ mod protocol_attack_tests {
                 // 尝试第二个变体
                 let entity2 = EntityDef {
                     table_name: format!("unicode_test_{}_2", i),
+        cluster_by: None,
                     fields: vec![FieldDef {
                         name: "id".to_string(),
                         field_type: FieldType::I64,
@@ -451,6 +459,7 @@ mod consistency_attack_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "atomicity".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -531,6 +540,7 @@ mod consistency_attack_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "update_conflict".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -629,6 +639,7 @@ mod timing_attack_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "ttl_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -764,6 +775,7 @@ mod access_control_tests {
         for table_name in reserved_names {
             let entity = EntityDef {
                 table_name: table_name.to_string(),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,
@@ -796,6 +808,7 @@ mod access_control_tests {
         let db = PksDb::open_memory().unwrap();
         let entity = EntityDef {
             table_name: "field_access".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

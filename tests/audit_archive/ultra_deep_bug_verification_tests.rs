@@ -29,6 +29,7 @@ fn create_complex_test_db() -> PksDb {
     // 创建主表
     let main_entity = EntityDef {
         table_name: "accounts".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -64,6 +65,7 @@ fn create_complex_test_db() -> PksDb {
     // 创建关联表
     let related_entity = EntityDef {
         table_name: "transactions".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

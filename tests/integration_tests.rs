@@ -45,6 +45,7 @@ mod integration_round5_tests {
         fields.extend(extra);
         EntityDef {
             table_name: format!("{}_r5", name),
+        cluster_by: None,
             fields,
             ..Default::default()
         }
@@ -752,6 +753,7 @@ mod integration_round5_tests {
         for table in &["users_app", "posts_app", "comments_app"] {
             db.create_table(EntityDef {
                 table_name: table.to_string(),
+        cluster_by: None,
                 fields: vec![
                     FieldDef {
                         name: "id".into(),
@@ -1005,6 +1007,7 @@ mod integration_round5_tests {
         for table in &tables {
             db.create_table(EntityDef {
                 table_name: table.to_string(),
+        cluster_by: None,
                 fields: vec![
                     FieldDef {
                         name: "id".into(),

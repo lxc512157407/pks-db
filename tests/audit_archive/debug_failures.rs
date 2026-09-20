@@ -14,6 +14,7 @@ fn req_from_json(s: &str) -> DsqpRequest {
 fn create_table_crud(db: &PksDb, table: &str) {
     db.create_table(EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -45,6 +46,7 @@ fn create_table_crud(db: &PksDb, table: &str) {
 fn create_table_upsert(db: &PksDb, table: &str) {
     db.create_table(EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -71,6 +73,7 @@ fn create_table_upsert(db: &PksDb, table: &str) {
 fn create_table_minimal(db: &PksDb, table: &str) {
     db.create_table(EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,

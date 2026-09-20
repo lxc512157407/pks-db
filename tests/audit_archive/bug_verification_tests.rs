@@ -15,6 +15,7 @@ fn verify_bug2_update_nonexistent_record() {
 
     let user_entity = EntityDef {
         table_name: "test_users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

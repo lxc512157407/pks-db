@@ -23,6 +23,7 @@ use std::collections::HashMap;
 fn chunk_entity() -> EntityDef {
     EntityDef {
         table_name: "chunk_test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "c_id".into(),

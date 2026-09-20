@@ -67,6 +67,7 @@ fn make_table(db: &PksDb, embed: bool) {
     };
     db.create_table(EntityDef {
         table_name: "t".into(),
+        cluster_by: None,
         fields: vec![
             field("id", FieldType::I64, true),
             field("status", FieldType::String, false),

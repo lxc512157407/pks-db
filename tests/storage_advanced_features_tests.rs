@@ -40,6 +40,7 @@ fn create_test_db_with_storage_features() -> PksDb {
 
     let test_entity = EntityDef {
         table_name: "storage_test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

@@ -26,6 +26,7 @@ fn create_isolated_db(table_name: &str) -> PksDb {
 
     let entity = EntityDef {
         table_name: table_name.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -244,6 +245,7 @@ fn bug_verify_delete_clears_cache() {
 
     let entity = EntityDef {
         table_name: unique_table.clone(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -308,6 +310,7 @@ fn bug_verify_delete_specific_key_not_affect_other_cache() {
 
     let entity = EntityDef {
         table_name: unique_table.clone(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -387,6 +390,7 @@ fn bug_verify_atomic_mixed_inc_and_plain() {
 
     let entity = EntityDef {
         table_name: unique_table.clone(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -467,6 +471,7 @@ fn bug_verify_atomic_set_operator_and_plain_value() {
 
     let entity = EntityDef {
         table_name: unique_table.clone(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

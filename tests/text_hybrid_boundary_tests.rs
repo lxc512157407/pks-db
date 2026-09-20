@@ -34,6 +34,7 @@ fn make_executor_with_text_and_vector(table: &str, _dim: usize) -> DsqpExecutor 
         table.to_string(),
         EntityDef {
             table_name: table.to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

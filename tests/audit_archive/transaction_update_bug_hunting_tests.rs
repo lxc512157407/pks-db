@@ -25,6 +25,7 @@ fn create_test_db() -> PksDb {
 
     let user_entity = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

@@ -20,6 +20,7 @@ use serde_json::json;
 fn create_table(db: &PksDb, name: &str, fields: &[(&str, FieldType)]) {
     let entity = EntityDef {
         table_name: name.to_string(),
+        cluster_by: None,
         fields: {
             let mut v: Vec<FieldDef> = vec![FieldDef {
                 name: "id".to_string(),

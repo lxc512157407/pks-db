@@ -56,6 +56,7 @@ fn open_path_backend_supports_create_and_insert() {
 
     let entity = EntityDef {
         table_name: "test_table".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -102,6 +103,7 @@ fn with_entity_graph_injects_registry() {
         "injected_table".to_string(),
         EntityDef {
             table_name: "injected_table".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "col".to_string(),
                 field_type: FieldType::String,
@@ -138,6 +140,7 @@ fn create_table_then_insert_uses_schema_aware_serialization() {
 
     let entity = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "uid".to_string(),
@@ -174,6 +177,7 @@ fn create_table_with_indexed_fields_triggers_index_namespace() {
 
     let entity = EntityDef {
         table_name: "indexed_tbl".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -211,6 +215,7 @@ fn create_table_with_i64_primary_key_triggers_direct_index() {
 
     let entity = EntityDef {
         table_name: "pk_table".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -241,6 +246,7 @@ fn create_table_duplicate_same_name_rejected() {
 
     let entity = EntityDef {
         table_name: "idempotent".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "v".to_string(),
             field_type: FieldType::I64,
@@ -264,6 +270,7 @@ fn drop_table_clears_schema_registration() {
 
     let entity = EntityDef {
         table_name: "droppable".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "x".to_string(),
             field_type: FieldType::I64,
@@ -287,6 +294,7 @@ fn inject_entity_graph_via_storage_backend_trait() {
 
     let entity = EntityDef {
         table_name: "injected".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "val".to_string(),
             field_type: FieldType::String,
@@ -345,6 +353,7 @@ fn noop_skip_count_increments_on_identical_update_binary() {
 
     let entity = EntityDef {
         table_name: "noop_t".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "val".to_string(),
             field_type: FieldType::I64,
@@ -379,6 +388,7 @@ fn noop_skip_count_unchanged_on_different_update_binary() {
 
     let entity = EntityDef {
         table_name: "diff_t".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "val".to_string(),
             field_type: FieldType::I64,

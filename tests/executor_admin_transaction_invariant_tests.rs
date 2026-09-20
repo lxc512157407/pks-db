@@ -12,6 +12,7 @@ fn make_db() -> PksDb {
     let db = PksDb::open_memory().unwrap();
     db.create_table(EntityDef {
         table_name: "t".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,

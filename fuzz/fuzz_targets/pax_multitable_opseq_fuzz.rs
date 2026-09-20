@@ -42,6 +42,7 @@ const SHARED_KEY_SPACE: i64 = 2048; // 键域宽度（重叠用）
 fn make_schema_3fields() -> EntityDef {
     EntityDef {
         table_name: "t3".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -68,6 +69,7 @@ fn make_schema_3fields() -> EntityDef {
 fn make_schema_5fields() -> EntityDef {
     EntityDef {
         table_name: "t5".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -104,6 +106,7 @@ fn make_schema_5fields() -> EntityDef {
 fn make_schema_7fields() -> EntityDef {
     EntityDef {
         table_name: "t7".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

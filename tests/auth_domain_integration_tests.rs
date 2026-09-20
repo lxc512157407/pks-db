@@ -229,6 +229,7 @@ async fn executor_select_filters_columns_by_role() {
     use pks_db::entity::field::{FieldDef, FieldType};
     let entity = EntityDef {
         table_name: "employees".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -297,6 +298,7 @@ async fn executor_select_keeps_columns_for_matching_role() {
     use pks_db::entity::field::{FieldDef, FieldType};
     let entity = EntityDef {
         table_name: "employees".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

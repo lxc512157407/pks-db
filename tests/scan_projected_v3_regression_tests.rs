@@ -20,6 +20,7 @@ use serde_json::json;
 fn lineitem_mini_entity() -> EntityDef {
     EntityDef {
         table_name: "lineitem_proj_test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "l_orderkey".into(),

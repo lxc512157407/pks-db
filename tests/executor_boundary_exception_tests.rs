@@ -42,6 +42,7 @@ fn make_entity(table: &str, extra: Vec<FieldDef>) -> EntityDef {
     fields.extend(extra);
     EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         fields,
         ..Default::default()
     }

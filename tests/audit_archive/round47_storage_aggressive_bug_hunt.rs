@@ -29,6 +29,7 @@ mod bitcask_engine_boundary_tests {
 
         let entity = EntityDef {
             table_name: "small_writes".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -84,6 +85,7 @@ mod bitcask_engine_boundary_tests {
 
         let entity = EntityDef {
             table_name: "large_write".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -147,6 +149,7 @@ mod bitcask_engine_boundary_tests {
 
         let entity = EntityDef {
             table_name: "del_recreate".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -222,6 +225,7 @@ mod pax_engine_boundary_tests {
 
         let entity = EntityDef {
             table_name: "pax_test".to_string(),
+        cluster_by: None,
             fields,
             ..Default::default()
         };
@@ -285,6 +289,7 @@ mod pax_engine_boundary_tests {
 
         let entity = EntityDef {
             table_name: "projection_test".to_string(),
+        cluster_by: None,
             fields,
             ..Default::default()
         };
@@ -337,6 +342,7 @@ mod pax_engine_boundary_tests {
 
         let entity = EntityDef {
             table_name: "mixed_types".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -436,6 +442,7 @@ mod index_operations_boundary_tests {
 
         let entity = EntityDef {
             table_name: "pk_boundary".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -480,6 +487,7 @@ mod index_operations_boundary_tests {
 
         let entity = EntityDef {
             table_name: "index_consistency".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -547,6 +555,7 @@ mod index_operations_boundary_tests {
 
         let entity = EntityDef {
             table_name: "delete_consistency".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -632,6 +641,7 @@ mod data_persistence_attack_tests {
 
         let entity = EntityDef {
             table_name: "dup_write".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -692,6 +702,7 @@ mod data_persistence_attack_tests {
 
         let entity = EntityDef {
             table_name: "null_boundary".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -758,6 +769,7 @@ mod data_persistence_attack_tests {
 
         let entity = EntityDef {
             table_name: "stress_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

@@ -89,6 +89,7 @@ fn field(name: &str, primary_key: bool) -> FieldDef {
 fn entity_with_fields(table_name: &str, fields: Vec<FieldDef>) -> EntityDef {
     EntityDef {
         table_name: table_name.to_string(),
+        cluster_by: None,
         fields,
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
@@ -448,6 +449,7 @@ fn entity_graph_find_join_path_prefers_matching_via_key() {
     );
     relation_graph.load_entity(&EntityDef {
         table_name: "source".to_string(),
+        cluster_by: None,
         fields: vec![],
         relations,
         mode: NamespaceMode::Region,

@@ -55,6 +55,7 @@ fn setup_full_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
 
     let user_entity = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -99,6 +100,7 @@ fn setup_full_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
 
     let order_entity = EntityDef {
         table_name: "orders".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -137,6 +139,7 @@ fn setup_full_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
 
     let product_entity = EntityDef {
         table_name: "products".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -506,6 +509,7 @@ async fn test_data_persistence_across_reopen() {
 
         let user_entity = EntityDef {
             table_name: "persist_users".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),

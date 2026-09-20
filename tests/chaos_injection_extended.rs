@@ -26,6 +26,7 @@ fn with_super_admin<F: FnOnce()>(f: F) {
 fn kv_entity() -> EntityDef {
     EntityDef {
         table_name: "chaos_kv".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

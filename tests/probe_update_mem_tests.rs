@@ -44,6 +44,7 @@ fn probe_update_memory_growth() {
     let backend = PaxBackend::new();
     let entity = EntityDef {
         table_name: "t1".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "val".into(), field_type: FieldType::String, primary_key: false, ..Default::default() },

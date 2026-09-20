@@ -110,6 +110,7 @@ use serde_json::json;
 fn make_b62_entity(name: &str) -> EntityDef {
     EntityDef {
         table_name: name.into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -736,6 +737,7 @@ fn b50_schema_persists_to_disk() {
     let backend = PaxBackend::new_with_wal(tmp.path()).expect("创建 PAX backend 失败");
     let entity = EntityDef {
         table_name: "b50_table".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -767,6 +769,7 @@ fn b50_schema_roundtrip_after_persist() {
     let tmp = TempDir::new().expect("创建临时目录失败");
     let entity = EntityDef {
         table_name: "b50_rt".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

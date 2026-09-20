@@ -237,6 +237,7 @@ mod memory_db_boundary_tests {
         // 创建测试表
         let entity = pks_db::entity::EntityDef {
             table_name: "stress_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 pks_db::entity::FieldDef {
                     name: "id".to_string(),
@@ -296,6 +297,7 @@ mod memory_db_boundary_tests {
 
         let entity = pks_db::entity::EntityDef {
             table_name: "volume_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 pks_db::entity::FieldDef {
                     name: "id".to_string(),

@@ -18,6 +18,7 @@ use pks_db::ffi;
 fn entity_json() -> Vec<u8> {
     let entity = EntityDef {
         table_name: "ffi_test_t".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

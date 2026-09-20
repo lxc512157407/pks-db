@@ -66,6 +66,7 @@ fn start_server_with_seed() -> String {
     rt.block_on(async {
         db.create_table(EntityDef {
             table_name: TABLE.into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),

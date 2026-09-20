@@ -21,6 +21,7 @@ fn setup_storage_with_table() -> (BitcaskBackend, EntityDef) {
 
     let entity = EntityDef {
         table_name: "test_table".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

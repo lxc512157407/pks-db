@@ -30,6 +30,7 @@ fn create_unique_backend(table_name: &str) -> (BitcaskBackend, String) {
 
     let entity = EntityDef {
         table_name: unique_table_name.clone(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

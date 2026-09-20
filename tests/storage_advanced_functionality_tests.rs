@@ -32,6 +32,7 @@ fn setup_storage_with_table(base_name: &str) -> (BitcaskBackend, String) {
 
     let entity = EntityDef {
         table_name: unique_name.clone(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -78,6 +79,7 @@ fn test_storage_insert_with_indexed_fields() {
 
     let entity = EntityDef {
         table_name: unique_name.clone(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -464,6 +466,7 @@ fn test_storage_drop_and_recreate_table() {
     // 重新创建表
     let entity = EntityDef {
         table_name: table_name.clone(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -498,6 +501,7 @@ fn test_storage_multiple_table_operations() {
     for table_name in &tables {
         let entity = EntityDef {
             table_name: table_name.to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,

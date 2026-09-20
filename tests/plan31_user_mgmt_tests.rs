@@ -51,6 +51,7 @@ async fn setup() -> (Arc<McpServer>, TempDir) {
     // 业务表（普通用户表，非系统表；EntityDef 直建——mcp_boundary_tests 同款）
     db.create_table(EntityDef {
         table_name: "t1".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

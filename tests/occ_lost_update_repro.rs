@@ -22,6 +22,7 @@ use std::sync::Arc;
 fn entity() -> EntityDef {
     EntityDef {
         table_name: "occ_rmw_repro".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "bal".into(), field_type: FieldType::I64, nullable: true, ..Default::default() },

@@ -29,6 +29,7 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 fn seed(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "mt_orders".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "oid".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "cid".into(), field_type: FieldType::I64, nullable: true, ..Default::default() },
@@ -39,6 +40,7 @@ fn seed(db: &PksDb) {
     }).expect("create orders");
     db.create_table(EntityDef {
         table_name: "mt_items".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef { name: "iid".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
             FieldDef { name: "oid".into(), field_type: FieldType::I64, nullable: true, ..Default::default() },

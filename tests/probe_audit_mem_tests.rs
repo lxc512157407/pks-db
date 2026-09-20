@@ -56,6 +56,7 @@ fn probe_audit_memory_growth() {
         use pks_common::entity::{EntityDef, FieldDef, FieldType};
         let entity = EntityDef {
             table_name: "t1".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
                 FieldDef { name: "grp".into(), field_type: FieldType::I64, primary_key: false, ..Default::default() },

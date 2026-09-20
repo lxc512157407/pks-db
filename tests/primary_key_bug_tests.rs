@@ -25,6 +25,7 @@ fn setup_db() -> PksDb {
     let db = PksDb::open_memory().unwrap();
     let _ = db.create_table(pks_db::entity::EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             pks_db::entity::FieldDef {
                 name: "id".to_string(),

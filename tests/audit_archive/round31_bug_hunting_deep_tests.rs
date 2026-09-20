@@ -25,6 +25,7 @@ use std::thread;
 fn create_test_table(db: &PksDb) {
     let entity = EntityDef {
         table_name: "test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

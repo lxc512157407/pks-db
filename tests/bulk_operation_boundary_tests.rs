@@ -30,6 +30,7 @@ fn exec_db(
 fn make_entity() -> EntityDef {
     EntityDef {
         table_name: "items".into(),
+        cluster_by: None,
         ..Default::default()
     }
 }

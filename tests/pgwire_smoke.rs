@@ -255,6 +255,7 @@ fn crate_scope<F: FnOnce(&PksDb)>(db: Arc<PksDb>, f: F) {
 fn smoke_entity() -> EntityDef {
     EntityDef {
         table_name: TABLE.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

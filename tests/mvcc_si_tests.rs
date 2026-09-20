@@ -122,6 +122,7 @@ fn make_table(table: &str) -> BitcaskBackend {
     backend
         .create_table(&EntityDef {
             table_name: table.into(),
+        cluster_by: None,
             ..Default::default()
         })
         .expect("创建表应成功");

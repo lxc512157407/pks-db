@@ -15,6 +15,7 @@ use std::collections::HashMap;
 fn make_test_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -168,6 +169,7 @@ fn pax_backend_multiple_tables_persist_and_reload() {
     let users_entity = make_test_entity();
     let orders_entity = EntityDef {
         table_name: "orders".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

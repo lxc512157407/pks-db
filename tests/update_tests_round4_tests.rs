@@ -26,6 +26,7 @@ fn setup_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let db = PksDb::open_memory().expect("open_memory failed");
     let entity = EntityDef {
         table_name: "test".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

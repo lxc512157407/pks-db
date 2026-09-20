@@ -24,6 +24,7 @@ fn make_graph() -> (DashMap<String, EntityDef>, RelationGraph) {
 fn make_entity(name: &str) -> EntityDef {
     EntityDef {
         table_name: name.to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -50,6 +51,7 @@ fn make_entity_with_relation(name: &str, target: &str) -> EntityDef {
     );
     EntityDef {
         table_name: name.to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -107,6 +109,7 @@ fn register_entity_overwrites_same_table() {
     let (eg, rg) = make_graph();
     let v1 = EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "v1_field".to_string(),
             field_type: FieldType::Bool,
@@ -116,6 +119,7 @@ fn register_entity_overwrites_same_table() {
     };
     let v2 = EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "v2_field".to_string(),
             field_type: FieldType::I64,

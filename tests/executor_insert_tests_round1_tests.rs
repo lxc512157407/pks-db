@@ -47,6 +47,7 @@ mod executor_insert_round1_tests {
         fields.extend(extra_fields);
         EntityDef {
             table_name: name.into(),
+        cluster_by: None,
             fields,
             ..Default::default()
         }
@@ -355,6 +356,7 @@ mod executor_insert_round1_tests {
 
         let entity = EntityDef {
             table_name: "chinese_data".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "姓名".into(),

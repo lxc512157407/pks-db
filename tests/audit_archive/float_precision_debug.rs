@@ -12,6 +12,7 @@ fn debug_float_precision() {
 
     let user_entity = EntityDef {
         table_name: "float_test".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),

@@ -35,6 +35,7 @@ where
 pub fn kv_entity(table: &str) -> EntityDef {
     EntityDef {
         table_name: table.into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -56,6 +57,7 @@ pub fn kv_entity(table: &str) -> EntityDef {
 pub fn tlp_entity() -> EntityDef {
     EntityDef {
         table_name: "tlp_t".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -84,6 +86,7 @@ pub fn tlp_entity() -> EntityDef {
 pub fn join_t1_entity() -> EntityDef {
     EntityDef {
         table_name: "j1".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "a".into(),
@@ -104,6 +107,7 @@ pub fn join_t1_entity() -> EntityDef {
 pub fn join_t2_entity() -> EntityDef {
     EntityDef {
         table_name: "j2".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "b".into(),

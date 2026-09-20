@@ -23,6 +23,7 @@ fn setup_test_entities() -> (DashMap<String, EntityDef>, RelationGraph) {
 
     let users = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -70,6 +71,7 @@ fn setup_test_entities() -> (DashMap<String, EntityDef>, RelationGraph) {
 
     let orders = EntityDef {
         table_name: "orders".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -113,6 +115,7 @@ fn setup_test_entities() -> (DashMap<String, EntityDef>, RelationGraph) {
 
     let products = EntityDef {
         table_name: "products".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -125,6 +128,7 @@ fn setup_test_entities() -> (DashMap<String, EntityDef>, RelationGraph) {
 
     let roles = EntityDef {
         table_name: "roles".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -230,6 +234,7 @@ fn entity_add_remove_entity() {
 fn entity_schema_serialization_roundtrip() {
     let def = EntityDef {
         table_name: "test".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -740,6 +745,7 @@ fn create_entity_def(table: &str, relations: Vec<(&str, &str, &str)>) -> EntityD
 
     EntityDef {
         table_name: table.to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

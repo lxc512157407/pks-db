@@ -33,6 +33,7 @@ fn make_executor_with_users() -> DsqpExecutor {
         "users".to_string(),
         EntityDef {
             table_name: "users".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),

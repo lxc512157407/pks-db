@@ -53,6 +53,7 @@ fn make_executor() -> DsqpExecutor {
         "users".into(),
         EntityDef {
             table_name: "users".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),
@@ -124,6 +125,7 @@ fn make_entity_graph_with_security_fields() -> DashMap<String, EntityDef> {
         "accounts".into(),
         EntityDef {
             table_name: "accounts".into(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".into(),
@@ -853,6 +855,7 @@ fn dispatch_idempotency_key_caches_first_result() {
     let db = PksDb::open_memory().expect("open db");
     let entity = EntityDef {
         table_name: "idem".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -934,6 +937,7 @@ fn dispatch_actuate_without_target_returns_validation_error() {
     // runs after table existence validation in execute_dispatch.
     db.create_table(EntityDef {
         table_name: "any".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -977,6 +981,7 @@ fn dispatch_vector_compact_without_meta_why_returns_meta_why_required() {
     // runs after table existence validation in execute_dispatch.
     db.create_table(EntityDef {
         table_name: "any".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -1009,6 +1014,7 @@ fn aggregate_single_element_all_functions_correct() {
     let db = PksDb::open_memory().expect("open db");
     db.create_table(EntityDef {
         table_name: "single".into(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".into(),
             field_type: FieldType::I64,
@@ -1086,6 +1092,7 @@ fn aggregate_sum_all_null_field_returns_null() {
     let db = PksDb::open_memory().expect("open db");
     db.create_table(EntityDef {
         table_name: "nulls".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -1144,6 +1151,7 @@ fn aggregate_sum_string_field_returns_null() {
     let db = PksDb::open_memory().expect("open db");
     db.create_table(EntityDef {
         table_name: "strs".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),
@@ -1269,6 +1277,7 @@ mod proptest_invariants {
             }
             graph.insert("t".into(), EntityDef {
                 table_name: "t".into(),
+        cluster_by: None,
                 fields,
                 ..Default::default()
             });

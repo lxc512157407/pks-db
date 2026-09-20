@@ -30,6 +30,7 @@ fn setup_memory_db() -> PksDb {
 fn create_user_table() -> EntityDef {
     EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -60,6 +61,7 @@ fn create_user_table() -> EntityDef {
 fn create_simple_table(name: &str) -> EntityDef {
     EntityDef {
         table_name: name.to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -191,6 +193,7 @@ fn engine_create_table_empty_fields() {
     let db = setup_memory_db();
     let table = EntityDef {
         table_name: "empty".to_string(),
+        cluster_by: None,
         fields: vec![],
         ..Default::default()
     };
@@ -222,6 +225,7 @@ fn engine_create_table_many_fields(#[case] count: usize) {
     }
     let table = EntityDef {
         table_name: format!("table_{}", count),
+        cluster_by: None,
         fields,
         ..Default::default()
     };
@@ -269,6 +273,7 @@ fn engine_create_table_empty_name() {
     let db = setup_memory_db();
     let table = EntityDef {
         table_name: "".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,
@@ -286,6 +291,7 @@ fn engine_create_table_no_primary_key() {
     let db = setup_memory_db();
     let table = EntityDef {
         table_name: "no_pk".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "value".to_string(),
             field_type: FieldType::String,

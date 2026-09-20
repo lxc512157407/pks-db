@@ -31,6 +31,7 @@ fn make_entity() -> EntityDef {
     }
     EntityDef {
         table_name: "bench".into(),
+        cluster_by: None,
         fields,
         ..Default::default()
     }

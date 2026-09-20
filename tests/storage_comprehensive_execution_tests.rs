@@ -44,6 +44,7 @@ fn json_to_map(value: serde_json::Value) -> HashMap<String, serde_json::Value> {
 fn create_user_table(db: &PksDb) {
     let entity_def = EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -83,6 +84,7 @@ fn create_user_table(db: &PksDb) {
 fn create_product_table(db: &PksDb) {
     let entity_def = EntityDef {
         table_name: "products".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -135,6 +137,7 @@ mod storage_table_management_tests {
         // Act
         let entity_def = EntityDef {
             table_name: "test_table".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -169,6 +172,7 @@ mod storage_table_management_tests {
         // Act
         let result = db.create_table(EntityDef {
             table_name: "users".to_string(),
+        cluster_by: None,
             fields: vec![],
             ..Default::default()
         });
@@ -538,6 +542,7 @@ mod storage_persistence_tests {
             let db = PksDb::open_path(&db_path).unwrap();
             let entity_def = EntityDef {
                 table_name: "users".to_string(),
+        cluster_by: None,
                 fields: vec![
                     FieldDef {
                         name: "id".to_string(),

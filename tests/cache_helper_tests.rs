@@ -591,6 +591,7 @@ fn test_ttl_bridge_register_and_has() {
     // 创建一个测试表
     let entity = pks_db::entity::EntityDef {
         table_name: "ttl_test".to_string(),
+        cluster_by: None,
         fields: vec![pks_db::entity::FieldDef {
             name: "id".to_string(),
             field_type: pks_db::entity::FieldType::I64,
@@ -624,6 +625,7 @@ fn test_ttl_bridge_is_expired() {
 
     let entity = pks_db::entity::EntityDef {
         table_name: "ttl_expire_test".to_string(),
+        cluster_by: None,
         fields: vec![pks_db::entity::FieldDef {
             name: "id".to_string(),
             field_type: pks_db::entity::FieldType::I64,
@@ -668,6 +670,7 @@ fn test_ttl_bridge_boundary_values() {
 
     let entity = pks_db::entity::EntityDef {
         table_name: "ttl_boundary_test".to_string(),
+        cluster_by: None,
         fields: vec![pks_db::entity::FieldDef {
             name: "id".to_string(),
             field_type: pks_db::entity::FieldType::I64,

@@ -16,6 +16,7 @@ fn table_handle_exposes_composed_metadata() {
     let handle = TableHandle::new(
         EntityDef {
             table_name: "t".to_string(),
+        cluster_by: None,
             ..Default::default()
         },
         Arc::new(BitcaskBackend::open_memory().expect("创建存储失败")),

@@ -17,6 +17,7 @@ use std::collections::HashMap;
 fn make_simple_entity() -> EntityDef {
     EntityDef {
         table_name: "users".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -177,6 +178,7 @@ fn roundtrip_default_entity_def() {
 fn roundtrip_entity_with_all_field_types() {
     let original = EntityDef {
         table_name: "all_types".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "f_i64".to_string(),
@@ -303,6 +305,7 @@ fn roundtrip_entity_with_multiple_relations() {
 
     let original = EntityDef {
         table_name: "posts".to_string(),
+        cluster_by: None,
         fields: vec![FieldDef {
             name: "id".to_string(),
             field_type: FieldType::I64,

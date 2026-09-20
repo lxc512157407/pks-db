@@ -41,6 +41,7 @@ fn create_test_table(field_count: usize) -> PaxTable {
 
     let entity = EntityDef {
         table_name: "test_table".to_string(),
+        cluster_by: None,
         fields,
         relations: HashMap::new(),
         ..Default::default()

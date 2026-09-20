@@ -33,6 +33,7 @@ mod type_confusion_tests {
 
         let entity = EntityDef {
             table_name: "float_pk".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -94,6 +95,7 @@ mod type_confusion_tests {
 
         let entity = EntityDef {
             table_name: "neg_max_pk".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -139,6 +141,7 @@ mod type_confusion_tests {
 
         let entity = EntityDef {
             table_name: "inject_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -205,6 +208,7 @@ mod numeric_boundary_tests {
 
         let entity = EntityDef {
             table_name: "overflow_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -276,6 +280,7 @@ mod numeric_boundary_tests {
 
         let entity = EntityDef {
             table_name: "oversize_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -327,6 +332,7 @@ mod numeric_boundary_tests {
 
         let entity = EntityDef {
             table_name: "div_zero_test".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -392,6 +398,7 @@ mod concurrency_race_tests {
 
         let entity = EntityDef {
             table_name: "rapid_insert".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -471,6 +478,7 @@ mod concurrency_race_tests {
 
         let entity = EntityDef {
             table_name: "alt_del_ins".to_string(),
+        cluster_by: None,
             fields: vec![FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -545,6 +553,7 @@ mod protocol_attack_tests {
 
         let entity = EntityDef {
             table_name: "nested_update".to_string(),
+        cluster_by: None,
             fields: vec![
                 FieldDef {
                     name: "id".to_string(),
@@ -611,6 +620,7 @@ mod protocol_attack_tests {
         for i in 0..20 {
             let entity = EntityDef {
                 table_name: format!("seq_table_{}", i),
+        cluster_by: None,
                 fields: vec![FieldDef {
                     name: "id".to_string(),
                     field_type: FieldType::I64,

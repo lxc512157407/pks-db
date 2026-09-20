@@ -37,6 +37,7 @@ fn simple_entity(name: &str) -> EntityDef {
     });
     EntityDef {
         table_name: name.into(),
+        cluster_by: None,
         fields: fields.collect(),
         ..Default::default()
     }
@@ -51,6 +52,7 @@ fn varlen_entity(name: &str) -> EntityDef {
     });
     EntityDef {
         table_name: name.into(),
+        cluster_by: None,
         fields: fields.collect(),
         ..Default::default()
     }
@@ -75,6 +77,7 @@ fn mixed_entity(name: &str) -> EntityDef {
     });
     EntityDef {
         table_name: name.into(),
+        cluster_by: None,
         fields: fields.collect(),
         ..Default::default()
     }

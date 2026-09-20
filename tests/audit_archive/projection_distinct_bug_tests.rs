@@ -9,6 +9,7 @@ fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("创建DB失败");
     db.create_table(EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
@@ -147,6 +148,7 @@ fn sort_with_null_values() {
     let db = PksDb::open_memory().expect("创建DB失败");
     db.create_table(EntityDef {
         table_name: "t".to_string(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".to_string(),
