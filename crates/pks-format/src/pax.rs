@@ -706,10 +706,25 @@ impl ColumnFrame {
                 prev // XOR=0，复位前值
             } else {
                 let meaningful = br.read_bits(mlen as u8)?;
-                let total_bits = 64u64.saturating_sub(lz).saturating_sub(mlen);
+                // F32 帧 XOR 域是 32 位宽——prev 的 f64 位模式（含数值转换引入的
+                // 双宽形态）必须先回到 32 位帧域再 XOR（batch-2 跨实现对拍实证：
+                // f32 位流经 f64 中转后 lz/ml 语义漂移，逐位不相等）
+                let total_bits = (if width == 8 { 64u64 } else { 32u64 })
+                    .saturating_sub(lz)
+                    .saturating_sub(mlen);
                 let xor_val = meaningful << total_bits;
+                let prev_bits = if width == 8 {
+                    prev.to_bits()
+                } else {
+                    (prev as f32).to_bits() as u64
+                };
+                let new_bits = prev_bits ^ xor_val;
                 // 位重解释必须 from_bits——`as f64` 是数值转换，会毁掉 NaN payload（演练抓到的真 bug）
-                let new = f64::from_bits(prev.to_bits() ^ xor_val);
+                let new = if width == 8 {
+                    f64::from_bits(new_bits)
+                } else {
+                    f32::from_bits(new_bits as u32) as f64
+                };
                 prev = new;
                 new
             };

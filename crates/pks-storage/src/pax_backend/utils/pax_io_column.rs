@@ -2209,7 +2209,8 @@ mod r31_v4_coverage_set_pin_tests {
         let wide_t = (1i64 << 48) / n as i64; // 8B 宽阈值 = 48bit
         let cases: Vec<(&str, ColumnBlock, u32)> = vec![
             ("I64", cb(TypedColumn::I64(Arc::new((0..n as i64).map(|i| i * wide_i64).collect()))), ENC_TAG_V4_FIXED),
-            ("F64", cb(TypedColumn::F64(Arc::new((0..n as i64).map(|i| i as f64 * 0.5).collect()))), ENC_TAG_V4_FIXED),
+            // F64 步进数列高位稳定 → FLOAT_XOR 胜出（batch-2 车道；宽域随机 F64 仍 FIXED）
+            ("F64", cb(TypedColumn::F64(Arc::new((0..n as i64).map(|i| i as f64 * 0.5).collect()))), 10),
             ("I32", cb(TypedColumn::I32(Arc::new((0..n as i32).collect()))), ENC_TAG_V5_FORBP),
             ("U64", cb(TypedColumn::U64(Arc::new((0..n as u64).map(|i| i * wide_u64).collect()))), ENC_TAG_V4_FIXED),
             ("U32", cb(TypedColumn::U32((0..n as u32).map(|i| i * 7).collect())), ENC_TAG_V5_FORBP),
@@ -2246,7 +2247,8 @@ mod r31_v4_coverage_set_pin_tests {
             ("I16", cb(TypedColumn::I16((0..n as i16).collect())), ENC_TAG_V4_FIXED),
             ("U8", cb(TypedColumn::U8((0..n as u8).collect())), ENC_TAG_V4_FIXED),
             ("U16", cb(TypedColumn::U16((0..n as u16).collect())), ENC_TAG_V4_FIXED),
-            ("F32", cb(TypedColumn::F32((0..n).map(|i| i as f32 * 0.25).collect())), ENC_TAG_V4_FIXED),
+            // F32 步进数列 → FLOAT_XOR（batch-2 车道演化）
+            ("F32", cb(TypedColumn::F32((0..n).map(|i| i as f32 * 0.25).collect())), 10),
             ("Uuid", cb(TypedColumn::Uuid((0..n as u128).collect())), ENC_TAG_V4_FIXED),
             ("IPv4", cb(TypedColumn::IPv4((0..n as u32).collect())), ENC_TAG_V4_FIXED),
             ("IPv6", cb(TypedColumn::IPv6((0..n as u128).map(|i| i << 96).collect())), ENC_TAG_V4_FIXED),

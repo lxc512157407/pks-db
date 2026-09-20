@@ -39,6 +39,8 @@ const ENC_V5_FIXED: u8 = 6;
 const ENC_V5_VAR: u8 = 7;
 const ENC_V5_FORBP: u8 = 8;
 const ENC_V5_DICT: u8 = 9;
+/// FLOAT_XOR 车道（batch-2；§4.3.1 Chimp 简化——F64/F32 浮点 XOR 前导零）
+const ENC_V5_FLOAT_XOR: u8 = 10;
 /// 公共头 flags：bit0 = 有 validity 位图（全非 null 省略）
 const FLAG_HAS_VALIDITY: u8 = 0x01;
 
@@ -284,10 +286,166 @@ pub fn read_pax_block_v5_from_slice(
 // 列帧（§4.3）：公共头 11B → enc 特有 → validity 裸 → 数据裸 → zone_map 41B
 // ============================================================================
 
+// ============================================================================
+// FLOAT_XOR 车道（batch-2，§4.3.1）：F64/F32 浮点 XOR 前导零压缩
+//
+// 位流语义（与 pks-format 参考读侧 decode_float_xor 逐位对齐）：
+// - enc 特有 = [base: width][leading_width u8]；数据 = xorpacked 位流
+// - 每值 [前导零计数(leading_width 位)][meaningful 长(6 位)][meaningful bits]
+// - 0 特殊码：计数全 1 + meaningful 长 0 → value = prev（XOR=0）
+// - leading_width 取全帧各值前导零计数的 max（≤63/31），值域越界写侧不存在
+//   （由取 max 保证），读侧响亮校验（§7.9 F8）
+// - NaN payload 逐位保留（位模式 XOR 语义无损）；zone_map min/max 不统计 NaN
+//   （zone_map 语义层约定，与帧体无关）
+// ============================================================================
+
+/// 位写入器（LSB-first，与 bloom 位图/validity 同口径）
+struct BitWriter {
+    buf: Vec<u8>,
+    cur: u64,
+    nbits: u32,
+}
+
+impl BitWriter {
+    fn new() -> Self {
+        Self { buf: Vec::new(), cur: 0, nbits: 0 }
+    }
+    /// 追加低 `n` 位（value 低 n 位有效；逐位写入——n+缓冲可超 64 位，
+    /// u64 整块移位在 meaningful 段 ≥57 位时高位丢失，NaN payload 对拍实证）
+    fn push(&mut self, value: u64, n: u32) {
+        for i in 0..n {
+            let bit = (value >> i) & 1;
+            self.cur |= bit << self.nbits;
+            self.nbits += 1;
+            if self.nbits == 8 {
+                self.buf.push((self.cur & 0xFF) as u8);
+                self.cur = 0;
+                self.nbits = 0;
+            }
+        }
+    }
+    fn finish(mut self) -> Vec<u8> {
+        if self.nbits > 0 {
+            self.buf.push((self.cur & 0xFF) as u8);
+        }
+        self.buf
+    }
+}
+
+/// FLOAT_XOR 编码：返回 (enc_specific, data, leading_width)。
+/// 输入 = 浮点位模式序列（f64 双宽或 f32 单宽，phys 决定）。
+/// None = 不适用（非浮点 / 全 null / 压缩无收益——位流 ≥ 裸宽则回落 fixed）。
+pub(crate) fn try_float_xor_raw(
+    bits: &[u64],
+    width_bytes: u8,
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    let n = bits.len();
+    if n == 0 {
+        return None;
+    }
+    let total_bits = if width_bytes == 8 { 64u32 } else { 32 };
+    // 每值前导零计数（首值 base 除外——base 原样存 enc 特有段）
+    // 0 XOR 特殊码按"计数全 1 + 长 0"占 leading_width + 6 位
+    struct Entry {
+        lz: u32,     // XOR 前导零
+        ml: u32,     // meaningful 长度
+        mb: u64,     // meaningful bits（低 ml 位有效）
+        zero: bool,  // XOR == 0 特殊码
+    }
+    let mut entries = Vec::with_capacity(n.saturating_sub(1));
+    // F32 位模式零扩 u64 后 leading_zeros 是 64 位口径——先截回 total_bits 宽
+    let mask: u64 = if total_bits == 64 { u64::MAX } else { (1u64 << total_bits) - 1 };
+    let mut prev = bits[0] & mask;
+    for &raw in &bits[1..] {
+        let b = raw & mask;
+        let xor = prev ^ b;
+        if xor == 0 {
+            entries.push(Entry { lz: 0, ml: 0, mb: 0, zero: true });
+        } else {
+            let lz = xor.leading_zeros() - (64 - total_bits); // 截宽后的前导零
+            let tz = xor.trailing_zeros();
+            let ml = total_bits - lz - tz;
+            // 6 位 mlen 域只能表 0..=63——ml=64（lz=tz=0 的满宽 XOR，如
+            // 正负值/NaN payload 相邻）装不下，整列回落 fixed（mixed_table
+            // crosscheck 实证：NaN payload 与负浮点相邻触发）
+            if ml > 63 {
+                return None;
+            }
+            let mb = xor >> tz;
+            entries.push(Entry { lz, ml, mb, zero: false });
+        }
+        prev = b;
+    }
+    // leading_width = max 前导零计数（特殊码的"全 1"也占同样位宽）
+    let max_lz = entries
+        .iter()
+        .map(|e| if e.zero { (1u32 << 30) - 1 } else { e.lz })
+        .max()
+        .unwrap_or(0);
+    // 特殊码计数域全 1 需要 leading_width 位全 1 可表示 → 若真实 lz 超过
+    // (1<<lw)-2 特殊码歧义。简化：lw 取位宽使全 1 = 特殊码，
+    // 真实 lz 用 lw 位存（≤ 全1-1）。max_lz 已知 → lw = ceil(log2(max_lz+2))
+    let mut lw = 0u32;
+    while (1u64 << lw) < (max_lz as u64 + 2) {
+        lw += 1;
+    }
+    // §7.9 F8 值域：f64 ≤63 / f32 ≤31；lw=0 仅单值帧
+    let max_lw = if width_bytes == 8 { 63u32 } else { 31u32 };
+    if lw > max_lw || (lw == 0 && n > 1) {
+        return None; // 值域外——车道不适用
+    }
+    // 位流尺寸收益判定：每值 lw+6+ml 位 vs 裸 width*8 位
+    let packed_bits: u64 = entries
+        .iter()
+        .map(|e| (lw + 6 + if e.zero { 0 } else { e.ml }) as u64)
+        .sum();
+    let raw_bits = (n as u64) * (width_bytes as u64) * 8;
+    if packed_bits >= raw_bits {
+        return None; // 无收益回落 fixed（垃圾浮点/随机位模式场景）
+    }
+    let mut bw = BitWriter::new();
+    let all_ones = (1u64 << lw) - 1;
+    for e in &entries {
+        if e.zero {
+            bw.push(all_ones, lw);
+            bw.push(0, 6);
+        } else {
+            bw.push(e.lz as u64, lw);
+            bw.push(e.ml as u64, 6);
+            bw.push(e.mb, e.ml);
+        }
+    }
+    let data = bw.finish();
+    // enc 特有 = [base: width][leading_width u8]
+    let mut spec = Vec::with_capacity(width_bytes as usize + 1);
+    spec.extend_from_slice(&bits[0].to_le_bytes()[..width_bytes as usize]);
+    spec.push(lw as u8);
+    Some((spec, data))
+}
+
+/// 浮点位模式提取：F64 → u64 位模式（phys 1, width 8）、F32 → 零扩 u64
+///（phys 17, width 4——附录 B PHYS 编号）。非 F64/F32 → None。
+fn float_bits(
+    t: &crate::columnar_store::types::TypedColumn,
+) -> Option<(Vec<u64>, u8, u8)> {
+    use crate::columnar_store::types::TypedColumn;
+    match t {
+        TypedColumn::F64(v) => {
+            let bits: Vec<u64> = v.iter().map(|f| f.to_bits()).collect();
+            Some((bits, 1, 8))
+        }
+        TypedColumn::F32(v) => {
+            let bits: Vec<u64> = v.iter().map(|f| f.to_bits() as u64).collect();
+            Some((bits, 17, 4))
+        }
+        _ => None,
+    }
+}
+
 /// v5 列帧编码（复用 v4 值流层：typed_fixed_raw/typed_var_raw/try_forbp_raw/try_dict_raw，
 /// 仅重排帧组装层）。
 ///
-/// 车道选择顺序与 v4 一致：forbp → fixed → dict → var。
+/// 车道选择顺序（batch-2 起）：forbp → FLOAT_XOR（浮点）→ fixed → dict → var。
 /// flags.bit0 优化：全非 null 列省略 validity 位图（§4.3.0a flags 语义）。
 pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
     let n = col.data.len();
@@ -313,6 +471,18 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
             spec.extend_from_slice(&base.to_le_bytes()[..width as usize]);
             spec.push(bit_width);
             (ENC_V5_FORBP, phys, width, spec, packed)
+        } else if let Some((bits, phys_f, width_bytes)) = float_bits(&col.data) {
+            // FLOAT_XOR 车道（batch-2，§4.3.1）：浮点位模式 XOR 前导零。
+            // 无收益/值域外 → None 回落 fixed 裸流
+            match try_float_xor_raw(&bits, width_bytes) {
+                Some((spec, data)) => (ENC_V5_FLOAT_XOR, phys_f, width_bytes, spec, data),
+                None => {
+                    let (phys, width, raw) = typed_fixed_raw(&col.data).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "v5 float fallback failed")
+                    })?;
+                    (ENC_V5_FIXED, phys, width, vec![width], raw)
+                }
+            }
         } else if let Some((phys, width, raw)) = typed_fixed_raw(&col.data) {
             // fixed enc 特有：[width u8]；数据：裸 LE 值流
             (ENC_V5_FIXED, phys, width, vec![width], raw)
@@ -816,6 +986,66 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let nulls = bitmap_to_nulls(&vbitmap, data_count);
             (typed, nulls, zm)
         }
+        ENC_V5_FLOAT_XOR => {
+            // FLOAT_XOR 读臂（batch-2）：[base:width][leading_width u8][validity?]
+            // [xorpacked 位流][zone_map]——与写侧 try_float_xor_raw / 参考读侧
+            // decode_float_xor 三方同语义
+            let width = phys_width_for_xor(phys)?;
+            let base_start = pos;
+            if pos + width as usize + 1 > frame_end {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 float_xor base truncated"));
+            }
+            let leading_width = data[pos + width as usize];
+            let max_lw: u8 = if width == 8 { 63 } else { 31 };
+            if leading_width > max_lw || (leading_width == 0 && data_count > 1) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("v5 float_xor leading_width {leading_width} invalid (max {max_lw}, 0 only single)"),
+                ));
+            }
+            pos += width as usize + 1;
+            let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 float_xor validity")?;
+
+            // 位流逐值解码（LSB-first；0 特殊码 = 计数全 1 + meaningful 长 0）
+            let mut br = BitReaderV5::new(&data[pos..frame_end]);
+            let all_ones: u64 = if leading_width == 0 { 0 } else { (1u64 << leading_width) - 1 };
+            let mut out_bits: Vec<u64> = Vec::with_capacity(data_count);
+            let base_bits = match width {
+                8 => u64::from_le_bytes(data[base_start..base_start + 8].try_into().unwrap()),
+                _ => u32::from_le_bytes(data[base_start..base_start + 4].try_into().unwrap()) as u64,
+            };
+            out_bits.push(base_bits);
+            let mask: u64 = if width == 8 { u64::MAX } else { (1u64 << 32) - 1 };
+            let mut prev = base_bits & mask;
+            for _ in 1..data_count {
+                let lz = br.read_bits(leading_width)? as u64;
+                let mlen = br.read_bits(6)? as u64;
+                let next = if lz == all_ones && mlen == 0 {
+                    prev
+                } else {
+                    let meaningful = br.read_bits(mlen as u8)?;
+                    let total = (width as u64 * 8).saturating_sub(lz).saturating_sub(mlen);
+                    ((meaningful << total) ^ prev) & mask
+                };
+                out_bits.push(next);
+                prev = next;
+            }
+            // 位流消费量并入 pos（BitReaderV5 内部位偏移 → 字节）
+            let bits_used = br.pos;
+            pos += bits_used.div_ceil(8);
+            let typed = match (phys, width) {
+                (1, 8) => TypedColumn::F64(std::sync::Arc::new(
+                    out_bits.iter().map(|b| f64::from_bits(*b)).collect(),
+                )),
+                (17, 4) => TypedColumn::F32(
+                    out_bits.iter().map(|b| f32::from_bits(*b as u32)).collect(),
+                ),
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 float_xor phys mismatch")),
+            };
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let nulls = bitmap_to_nulls(&vbitmap, data_count);
+            (typed, nulls, zm)
+        }
         t => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -1124,6 +1354,232 @@ mod v5_crosscheck_tests {
 // idx v3 跨 crate 对拍：pax_stream 物化产 v3 idx → pks-format IdxFile 解析 +
 // check_pairing + 基表/列统计值级对拍（§8.2.1 验收锚）
 // ============================================================================
+// ============================================================================
+// FLOAT_XOR 车道对拍（batch-2）：pks-storage 写 → pks-format 参考读侧独立解码
+// ============================================================================
+
+// ============================================================================
+// FLOAT_XOR 读侧辅助（batch-2）
+// ============================================================================
+
+/// 位读取器（LSB-first，与 BitWriter/validity 位图同口径）
+struct BitReaderV5<'a> {
+    data: &'a [u8],
+    pos: usize, // 位偏移
+}
+
+impl<'a> BitReaderV5<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0 }
+    }
+    /// 读低 n 位（n ≤ 63；越界 = 帧损坏）
+    fn read_bits(&mut self, n: u8) -> io::Result<u64> {
+        if n == 0 {
+            return Ok(0);
+        }
+        let n = n as u32;
+        let mut v: u64 = 0;
+        for i in 0..n {
+            let bitpos = self.pos + i as usize;
+            let byte = self.data.get(bitpos / 8).copied().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "v5 float_xor bitstream truncated"
+                )
+            })?;
+            let bit = (byte >> (bitpos % 8)) & 1;
+            v |= (bit as u64) << i;
+        }
+        self.pos += n as usize;
+        Ok(v)
+    }
+}
+
+/// FLOAT_XOR 帧的 phys → 位宽（附录 B：F64=1/8B、F32=17/4B）
+fn phys_width_for_xor(phys: u8) -> io::Result<u8> {
+    match phys {
+        1 => Ok(8),
+        17 => Ok(4),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("v5 float_xor phys {phys} not float"),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod float_xor_tests {
+    use super::*;
+    use crate::columnar_store::types::TypedColumn;
+    use crate::columnar_store::ColumnBlock;
+    use std::sync::Arc;
+
+    fn f64_col(vals: Vec<f64>) -> ColumnBlock {
+        let mut col = ColumnBlock::from_values(
+            vals.iter().cloned().map(crate::columnar_store::ColumnValue::F64).collect(),
+        );
+        col.finalize();
+        col.compute_zone_map();
+        col
+    }
+
+    fn f32_col(vals: Vec<f32>) -> ColumnBlock {
+        let mut col = ColumnBlock::from_values(
+            vals.iter().cloned().map(crate::columnar_store::ColumnValue::F32).collect(),
+        );
+        col.finalize();
+        col.compute_zone_map();
+        col
+    }
+
+    /// 完整 .pax 字节流（pax_stream 产文件 → 读回）：40B 头 + 字段名表 + v5 块帧
+    fn full_pax_bytes(block: &crate::pax_backend::pax_blocks::PaxBlock) -> Vec<u8> {
+        use pks_common::entity::{EntityDef, FieldDef, FieldType};
+        // 并发安全：路径掺线程 id + 计数器（同线程多次调用也不撞）
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let uniq = format!(
+            "fxor_{}_{:?}_{}",
+            std::process::id(),
+            std::thread::current().id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        );
+        let dir = std::env::temp_dir().join(uniq);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.pax");
+        let entity = EntityDef {
+            table_name: "t".into(),
+            fields: vec![FieldDef {
+                name: "c0".into(),
+                field_type: FieldType::F64,
+                nullable: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut w = crate::pax_backend::utils::pax_stream::PaxStreamTableWriter::create(
+            &path,
+            &entity,
+            block.row_count as u64,
+            crate::pax_backend::utils::CompressionAlgo::Zstd,
+            false,
+        )
+        .expect("流创建");
+        w.write_block(block.clone()).expect("写块");
+        w.finish().expect("finish");
+        let bytes = std::fs::read(&path).expect("读回");
+        let _ = std::fs::remove_dir_all(&dir);
+        bytes
+    }
+
+    /// 块帧写出 → enc_tag 断言 FLOAT_XOR → pks-format 参考读侧独立解码值级对拍
+    fn xor_roundtrip_f64(vals: Vec<f64>, expect_lane: u8) {
+        let n = vals.len();
+        let block = crate::pax_backend::pax_blocks::PaxBlock {
+            keys: (0..n as i64).collect(),
+            deleted: vec![false; n],
+            columns: vec![f64_col(vals.clone())],
+            row_count: n,
+            bloom: None,
+            evicted: false,
+            estimated_size: 0,
+        };
+        let mut raw = Vec::new();
+        write_pax_block_v5(&mut raw, &block).expect("写块");
+        let off = 12 + n * 8 + n.div_ceil(8);
+        assert_eq!(raw[off], expect_lane, "车道断言（F64 {} 值）", vals.len());
+
+        // pks-format 参考读侧：整文件解析 → 首列 decoded 值级对拍
+        let buf = full_pax_bytes(&block);
+        let pf = pks_format::pax::PaxFile::parse_pax(&buf).expect("pax-format 解析");
+        let mut blk = pf.iter_blocks().remove(0).expect("块解析");
+        blk.parse_columns(1).expect("列帧解析");
+        if let pks_format::pax::DecodedColumn::F64(v) = &blk.column_frames[0].decoded {
+            assert_eq!(v.len(), n);
+            for (i, (got, want)) in v.iter().zip(vals.iter()).enumerate() {
+                let want_bits = want.to_bits();
+                let got_bits = got.unwrap_or(f64::NAN).to_bits();
+                assert_eq!(got_bits, want_bits, "F64 row {i} 位模式逐位相等（NaN payload 保留）");
+            }
+        } else {
+            panic!("参考读侧应解出 F64");
+        }
+    }
+
+    #[test]
+    fn xor_random_falls_back_to_fixed() {
+        // 随机位模式无收益 → 回落 fixed（车道判活负例）
+        let mut s = 88172645463325252u64;
+        let mut rnd = move || {
+            s ^= s << 13; s ^= s >> 7; s ^= s << 17; s
+        };
+        let junk: Vec<f64> = (0..500).map(|_| f64::from_bits(rnd())).collect();
+        xor_roundtrip_f64(junk, 6);
+    }
+
+    #[test]
+    fn xor_nan_payload_preserved() {
+        // NaN payload 逐位保留（不同 payload 的 NaN 混合）
+        let vals = vec![
+            1.5,
+            f64::from_bits(0x7FF8_0000_0000_0001),
+            f64::from_bits(0x7FF8_0000_0000_0002),
+            1.5,
+            f64::NAN,
+        ];
+        xor_roundtrip_f64(vals, 10);
+    }
+
+    #[test]
+    fn xor_f32_lane() {
+        let vals: Vec<f32> = (0..300).map(|i| 3.14 + (i as f32) * 0.01).collect();
+        let n = vals.len();
+        let block = crate::pax_backend::pax_blocks::PaxBlock {
+            keys: (0..n as i64).collect(),
+            deleted: vec![false; n],
+            columns: vec![f32_col(vals.clone())],
+            row_count: n,
+            bloom: None,
+            evicted: false,
+            estimated_size: 0,
+        };
+        let mut raw = Vec::new();
+        write_pax_block_v5(&mut raw, &block).expect("写块");
+        let off = 12 + n * 8 + n.div_ceil(8);
+        assert_eq!(raw[off], 10, "F32 时序数据应落 FLOAT_XOR");
+        let buf = full_pax_bytes(&block);
+        let pf = pks_format::pax::PaxFile::parse_pax(&buf).expect("pax-format");
+        let mut blk = pf.iter_blocks().remove(0).expect("块解析");
+        blk.parse_columns(1).expect("列帧解析");
+        // 参考读侧 F32 帧统一解到 F64 变体（值 = f32 as f64，位模式无损）
+        if let pks_format::pax::DecodedColumn::F64(v) = &blk.column_frames[0].decoded {
+            for (i, (got, want)) in v.iter().zip(vals.iter()).enumerate() {
+                let back = got.unwrap() as f32;
+                assert_eq!(back.to_bits(), want.to_bits(), "F32 row {i}");
+            }
+        } else {
+            panic!("参考读侧应解出 F64（F32 帧统一变体）");
+        }
+    }
+
+    #[test]
+    fn xor_compression_ratio_sanity() {
+        // 压缩比 sanity：1000 值时序数据位流应显著小于裸 8KB（spec 预期 50-70%）
+        let ts: Vec<f64> = (0..1000).map(|i| 1000.0 + (i as f64) * 0.001).collect();
+        let (bits, w) = match &f64_col(ts.clone()).data {
+            TypedColumn::F64(v) => (v.iter().map(|f| f.to_bits()).collect::<Vec<_>>(), 8u8),
+            _ => unreachable!(),
+        };
+        let _ = w;
+        let (spec, data) = try_float_xor_raw(&bits, 8).expect("时序数据应有收益");
+        let total = spec.len() + data.len();
+        let raw = 1000 * 8;
+        assert!(
+            (total as f64 / raw as f64) < 0.75,
+            "压缩比 {total}/{raw} = {:.3} 应 < 0.75（spec 预期 50-70%，含帧头余量）",
+            total as f64 / raw as f64
+        );
+    }
+}
+
 #[cfg(test)]
 mod v5_idx_crosscheck_tests {
     use super::*;

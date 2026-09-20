@@ -214,7 +214,7 @@ impl PaxStreamTableWriter {
         Ok(())
     }
 
-    fn write_block(&mut self, block: crate::pax_backend::pax_blocks::PaxBlock) -> io::Result<()> {
+    pub fn write_block(&mut self, block: crate::pax_backend::pax_blocks::PaxBlock) -> io::Result<()> {
         let offset = self.next_offset;
         let key_min = block.keys.iter().copied().min().unwrap_or(0);
         let key_max = block.keys.iter().copied().max().unwrap_or(0);
