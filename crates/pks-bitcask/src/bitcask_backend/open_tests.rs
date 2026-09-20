@@ -176,3 +176,189 @@ mod helper_api_tests {
         assert_eq!(schemaless[0], crate::bitcask::format::FORMAT_BINCODE);
     }
 }
+
+// R27 补测：backend ensure_namespace / update_ns_schema 路径覆盖
+// 填补 open.rs 28.2% 覆盖——ensure_namespace 四个分支 + update_ns_schema 成功/失败路径
+#[cfg(test)]
+mod namespace_tests {
+    use super::*;
+    use crate::bitcask_backend::open::BitcaskBackend;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    /// 确保无索引字段的 namespace
+    #[test]
+    fn ensure_namespace_without_indexed_fields() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        // 构造无索引字段的 entity
+        let entity = EntityDef {
+            table_name: "no_idx_t".to_string(),
+            fields: vec![
+                FieldDef {
+                    name: "id".to_string(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "v".to_string(),
+                    field_type: FieldType::String,
+                    indexed: false, // 无索引
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        // 注入 entity_graph，使 ensure_namespace 能查到
+        let graph = std::sync::Arc::new(dashmap::DashMap::new());
+        pks_common::entity::registry::register_entity(
+            &graph,
+            &pks_common::entity::RelationGraph::new(),
+            entity,
+        );
+        let b = b.with_entity_graph(graph);
+        
+        // ensure_namespace 应成功（走 create_namespace 路径）
+        b.ensure_namespace("no_idx_t").expect("ensure_namespace without index should succeed");
+    }
+
+    /// 确保有索引字段的 namespace
+    #[test]
+    fn ensure_namespace_with_indexed_fields() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        let entity = EntityDef {
+            table_name: "idx_t".to_string(),
+            fields: vec![
+                FieldDef {
+                    name: "id".to_string(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "v".to_string(),
+                    field_type: FieldType::String,
+                    indexed: true, // 有索引
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let graph = std::sync::Arc::new(dashmap::DashMap::new());
+        pks_common::entity::registry::register_entity(
+            &graph,
+            &pks_common::entity::RelationGraph::new(),
+            entity,
+        );
+        let b = b.with_entity_graph(graph);
+        
+        // ensure_namespace 应成功（走 create_namespace_with_index 路径）
+        b.ensure_namespace("idx_t").expect("ensure_namespace with index should succeed");
+    }
+
+    /// ensure_namespace 幂等（二次调用）
+    #[test]
+    fn ensure_namespace_idempotent() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        let entity = EntityDef {
+            table_name: "idem_t".to_string(),
+            fields: vec![
+                FieldDef {
+                    name: "id".to_string(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let graph = std::sync::Arc::new(dashmap::DashMap::new());
+        pks_common::entity::registry::register_entity(
+            &graph,
+            &pks_common::entity::RelationGraph::new(),
+            entity,
+        );
+        let b = b.with_entity_graph(graph);
+        
+        // 第一次调用
+        b.ensure_namespace("idem_t").expect("first call should succeed");
+        // 第二次调用应幂等（不 panic 不报错）
+        b.ensure_namespace("idem_t").expect("second call should be idempotent");
+    }
+
+    /// ensure_namespace 带 I64 主键 → enable_direct_index + register_ns_schema 路径
+    #[test]
+    fn ensure_namespace_with_i64_pk_enables_direct_index() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        let entity = EntityDef {
+            table_name: "direct_t".to_string(),
+            fields: vec![
+                FieldDef {
+                    name: "id".to_string(),
+                    field_type: FieldType::I64, // I64 主键
+                    primary_key: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let graph = std::sync::Arc::new(dashmap::DashMap::new());
+        pks_common::entity::registry::register_entity(
+            &graph,
+            &pks_common::entity::RelationGraph::new(),
+            entity,
+        );
+        let b = b.with_entity_graph(graph);
+        
+        // I64 PK 应触发 enable_direct_index
+        b.ensure_namespace("direct_t").expect("ensure_namespace with I64 PK should succeed");
+    }
+
+    /// update_ns_schema 正常路径
+    #[test]
+    fn update_ns_schema_success() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        let entity = EntityDef {
+            table_name: "update_t".to_string(),
+            fields: vec![
+                FieldDef {
+                    name: "id".to_string(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "v".to_string(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let graph = std::sync::Arc::new(dashmap::DashMap::new());
+        pks_common::entity::registry::register_entity(
+            &graph,
+            &pks_common::entity::RelationGraph::new(),
+            entity,
+        );
+        let b = b.with_entity_graph(graph);
+        
+        // 先 ensure 触发 namespace 创建
+        b.ensure_namespace("update_t").expect("setup should succeed");
+        // update_ns_schema 应成功
+        b.update_ns_schema("update_t").expect("update_ns_schema should succeed");
+    }
+
+    /// update_ns_schema 表不存在 → TableNotFound
+    #[test]
+    fn update_ns_schema_nonexistent_table() {
+        let b = BitcaskBackend::open_memory().unwrap();
+        let result = b.update_ns_schema("ghost_table");
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(
+            format!("{:?}", err).contains("TableNotFound") || format!("{:?}", err).contains("ghost_table"),
+            "error should mention ghost_table"
+        );
+    }
+}
+

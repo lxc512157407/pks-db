@@ -11,7 +11,7 @@ use pks_common::entity::FieldType;
 use crate::bitcask::format::FORMAT_BINCODE;
 use pks_common::value::CompactValue;
 
-use super::fast_scan::{decode_v3_string_size, skip_v3_typed};
+use super::fast_scan::skip_v3_typed;
 use super::types::match_field_in_self_describing;
 
 /// JSON 字段匹配回退
@@ -257,5 +257,208 @@ mod field_match_json_tests {
         let data = json_row(&[("only", serde_json::json!(1))]);
         // 字段不存在 → false（extract None 分支）
         assert!(!raw_field_matches_json(&data, "ghost", &CompactValue::I64(1), &FilterOp::Eq(serde_json::json!(1))));
+    }
+}
+
+// R27 补测：field_match binary 路径覆盖（V3 / BINCODE 格式）
+// 填补 field_match.rs 26% 覆盖——binary 路径 127 行完全无测
+#[cfg(test)]
+mod field_match_binary_tests {
+    use super::*;
+    use super::super::row_codec::serialize_row_safe;
+    use pks_common::value::{CompactValue, Row};
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use smallvec::smallvec;
+
+    /// 构造 V3 格式行（schema 可用，字段 ≤64）
+    fn v3_row(key: i64, fields: &[(&str, i64)]) -> Vec<u8> {
+        let field_names: Vec<String> = fields.iter().map(|(f, _)| f.to_string()).collect();
+        let values: Vec<CompactValue> = fields
+            .iter()
+            .map(|(_, v)| CompactValue::I64(*v))
+            .collect();
+        let row = Row {
+            key,
+            field_names: std::sync::Arc::new(field_names),
+            values: values.into(),
+        };
+        // schema_available=true → V3 格式
+        serialize_row_safe(&row, true)
+    }
+
+    /// 构造 BINCODE 自描述格式行（schema 不可用）
+    fn bincode_row(key: i64, fields: &[(&str, i64)]) -> Vec<u8> {
+        let field_names: Vec<String> = fields.iter().map(|(f, _)| f.to_string()).collect();
+        let values: Vec<CompactValue> = fields
+            .iter()
+            .map(|(_, v)| CompactValue::I64(*v))
+            .collect();
+        let row = Row {
+            key,
+            field_names: std::sync::Arc::new(field_names),
+            values: values.into(),
+        };
+        // schema_available=false → BINCODE 格式
+        serialize_row_safe(&row, false)
+    }
+
+    // ===== V3 格式测试 =====
+
+    #[test]
+    fn v3_eq_match_and_miss() {
+        let data = v3_row(42, &[("id", 42), ("v", 100)]);
+        let shared = vec!["id".to_string(), "v".to_string()];
+        let ftypes = vec![FieldType::I64, FieldType::I64];
+        // id=42 匹配
+        assert!(raw_field_matches_binary_opt(
+            &data, "id", &CompactValue::I64(42), &FilterOp::Eq(serde_json::json!(42)),
+            &shared, &ftypes
+        ).unwrap_or(false));
+        // id=99 不匹配
+        assert!(!raw_field_matches_binary_opt(
+            &data, "id", &CompactValue::I64(99), &FilterOp::Eq(serde_json::json!(99)),
+            &shared, &ftypes
+        ).unwrap_or(false));
+    }
+
+    #[test]
+    fn v3_ordering_gt_lt() {
+        let data = v3_row(1, &[("score", 85)]);
+        let shared = vec!["score".to_string()];
+        let ftypes = vec![FieldType::I64];
+        // score > 80 → true
+        assert!(raw_field_matches_binary_opt(
+            &data, "score", &CompactValue::I64(80), &FilterOp::Gt(80.0),
+            &shared, &ftypes
+        ).unwrap_or(false));
+        // score < 90 → true
+        assert!(raw_field_matches_binary_opt(
+            &data, "score", &CompactValue::I64(90), &FilterOp::Lt(90.0),
+            &shared, &ftypes
+        ).unwrap_or(false));
+        // score > 90 → false
+        assert!(!raw_field_matches_binary_opt(
+            &data, "score", &CompactValue::I64(90), &FilterOp::Gt(90.0),
+            &shared, &ftypes
+        ).unwrap_or(false));
+    }
+
+    #[test]
+    fn v3_gte_lte() {
+        let data = v3_row(1, &[("cnt", 50)]);
+        let shared = vec!["cnt".to_string()];
+        let ftypes = vec![FieldType::I64];
+        // cnt >= 50 → true
+        assert!(raw_field_matches_binary_opt(
+            &data, "cnt", &CompactValue::I64(50), &FilterOp::Gte(50.0),
+            &shared, &ftypes
+        ).unwrap_or(false));
+        // cnt <= 50 → true
+        assert!(raw_field_matches_binary_opt(
+            &data, "cnt", &CompactValue::I64(50), &FilterOp::Lte(50.0),
+            &shared, &ftypes
+        ).unwrap_or(false));
+    }
+
+    #[test]
+    fn v3_ne_match() {
+        let data = v3_row(1, &[("x", 10)]);
+        let shared = vec!["x".to_string()];
+        let ftypes = vec![FieldType::I64];
+        // x != 99 → true
+        assert!(raw_field_matches_binary_opt(
+            &data, "x", &CompactValue::I64(99), &FilterOp::Ne(serde_json::json!(99)),
+            &shared, &ftypes
+        ).unwrap_or(false));
+    }
+
+    #[test]
+    fn v3_missing_field_returns_false() {
+        let data = v3_row(1, &[("a", 1)]);
+        let shared = vec!["a".to_string()];
+        let ftypes = vec![FieldType::I64];
+        // 不存在的字段
+        assert!(!raw_field_matches_binary_opt(
+            &data, "ghost", &CompactValue::I64(1), &FilterOp::Eq(serde_json::json!(1)),
+            &shared, &ftypes
+        ).unwrap_or(false));
+    }
+
+    #[test]
+    fn v3_neq_missing_field() {
+        let data = v3_row(1, &[("a", 1)]);
+        let shared = vec!["a".to_string()];
+        let ftypes = vec![FieldType::I64];
+        // 不存在字段 + Ne 操作 → 不支持，返回 None → false
+        // Ne 不支持时会 fallback 回 JSON，预期 false
+        assert!(!raw_field_matches_binary_opt(
+            &data, "ghost", &CompactValue::I64(1), &FilterOp::Ne(serde_json::json!(1)),
+            &shared, &ftypes
+        ).unwrap_or(false));
+    }
+
+    #[test]
+    fn v3_empty_bytes_returns_false() {
+        let data: Vec<u8> = vec![];
+        let shared = vec!["id".to_string()];
+        let ftypes = vec![FieldType::I64];
+        assert!(!raw_field_matches_binary_opt(
+            &data, "id", &CompactValue::I64(1), &FilterOp::Eq(serde_json::json!(1)),
+            &shared, &ftypes
+        ).unwrap_or(false));
+    }
+
+    // ===== BINCODE 自描述格式测试 =====
+
+    #[test]
+    fn bincode_eq_match() {
+        let data = bincode_row(42, &[("id", 42)]);
+        let shared = vec!["id".to_string()];
+        let ftypes = vec![FieldType::I64];
+        assert!(raw_field_matches_binary_opt(
+            &data, "id", &CompactValue::I64(42), &FilterOp::Eq(serde_json::json!(42)),
+            &shared, &ftypes
+        ).unwrap_or(false));
+    }
+
+    #[test]
+    fn bincode_ordering() {
+        let data = bincode_row(1, &[("val", 75)]);
+        let shared = vec!["val".to_string()];
+        let ftypes = vec![FieldType::I64];
+        // val > 50 → true
+        assert!(raw_field_matches_binary_opt(
+            &data, "val", &CompactValue::I64(50), &FilterOp::Gt(50.0),
+            &shared, &ftypes
+        ).unwrap_or(false));
+    }
+
+    // ===== 边界条件 =====
+
+    #[test]
+    fn unsupported_op_returns_none() {
+        let data = v3_row(1, &[("x", 1)]);
+        let shared = vec!["x".to_string()];
+        let ftypes = vec![FieldType::I64];
+        // Like/In/Regex 等不支持的操作应返回 None（调用方回退到 JSON）
+        assert!(raw_field_matches_binary_opt(
+            &data, "x", &CompactValue::I64(1), &FilterOp::Like("1".into()),
+            &shared, &ftypes
+        ).is_none());
+    }
+
+    #[test]
+    fn too_many_fields_uses_bincode_fallback() {
+        // 65 个字段 → 超过 V3 的 64 上限，强制 BINCODE 格式
+        let names: Vec<String> = (0..65).map(|i| format!("f{}", i)).collect();
+        let pairs: Vec<(&str, i64)> = names.iter().map(|n| (n.as_str(), 5)).collect();
+        let data = bincode_row(1, &pairs);
+        let shared = names.clone();
+        let ftypes: Vec<FieldType> = (0..65).map(|_| FieldType::I64).collect();
+        // 能匹配（f0 = 5）
+        assert!(raw_field_matches_binary_opt(
+            &data, "f0", &CompactValue::I64(5), &FilterOp::Eq(serde_json::json!(5)),
+            &shared, &ftypes
+        ).unwrap_or(false));
     }
 }

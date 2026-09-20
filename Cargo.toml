@@ -888,6 +888,11 @@ name = "sm_crypto_benchmark"
 path = "examples/sm_crypto_benchmark/main.rs"
 required-features = ["crypto-gm", "manual-bench"]
 
+# 审计探针（BATCH-8）：TPCH 8 表 bitcask 复刻 + null/重复判别
+[[example]]
+name = "tpch_null_audit"
+path = "examples/tpch_null_audit.rs"
+
 # ── tests/ 重型脚本门控（2026-08-20 构建瘦身）──────────────────────────────
 # 35 个伪装成集成测试的性能脚本/一次性诊断：零断言纯打印、或断言仅为"耗时上限/抽查存在性"。
 # 显式 [[test]] 注册覆盖同名自动发现，默认 cargo test 不再编译它们（535→500 个 test 目标）。

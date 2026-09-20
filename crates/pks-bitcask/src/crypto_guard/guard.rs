@@ -400,3 +400,221 @@ mod crypto_guard_seed_tests {
         assert_eq!(batch[2], g.hash_data(b"z"));
     }
 }
+
+// R26 补测：crypto_guard 主 API 面覆盖（sign/verify/sm9_sign/wrap/rotate 等）
+// 填补 guard.rs 21.95% → 更高 + guard_helpers/integrity 0%
+#[cfg(test)]
+mod crypto_guard_api_tests {
+    use super::*;
+    use crate::crypto_guard::{IntegrityRecord, sm9_kdf};
+
+    // ===== SM2 sign/verify 往返 =====
+
+    #[test]
+    fn sign_verify_roundtrip() {
+        let g = CryptoGuard::from_seed(b"sign-verify-seed").unwrap();
+        let data = b"test message for SM2 signing";
+        let sig = g.sign(data).expect("sign succeeds");
+        assert!(g.verify(data, &sig), "valid signature should verify");
+    }
+
+    #[test]
+    fn sign_verify_tamper_reject() {
+        let g = CryptoGuard::from_seed(b"tamper-test").unwrap();
+        let data = b"original data";
+        let other_sig = g.sign(b"different message").expect("another sign succeeds");
+        assert!(!g.verify(data, &other_sig), "signature for different message should reject original data");
+    }
+
+    // ===== batch_sign 与单条一致性 =====
+
+    #[test]
+    fn batch_sign_consistency() {
+        let g = CryptoGuard::from_seed(b"batch-sign-consistency").unwrap();
+        let msgs: Vec<&[u8]> = vec![b"msg1", b"msg2", b"msg3"];
+        let batch_sigs = g.batch_sign(&msgs).expect("batch sign succeeds");
+        assert_eq!(batch_sigs.len(), 3);
+        // 每条单独 verify 应为 true
+        for (msg, sig) in msgs.iter().zip(batch_sigs.iter()) {
+            assert!(g.verify(msg, sig), "batch sign should be verifiable individually");
+        }
+    }
+
+    // ===== SM9 sign/verify 往返 =====
+
+    #[test]
+    fn sm9_sign_verify_roundtrip() {
+        let g = CryptoGuard::from_seed(b"sm9-sign-test").unwrap();
+        let data = b"SM9 signature test data";
+        let sig = g.sm9_sign(data).expect("SM9 sign succeeds");
+        assert!(g.sm9_verify(&sig, data).expect("SM9 verify succeeds"));
+    }
+
+    #[test]
+    fn sm9_verify_rejects_short_sig() {
+        let g = CryptoGuard::from_seed(b"sm9-short-sig").unwrap();
+        let data = b"any data";
+        let short_sig = b"too short";
+        assert!(!g.sm9_verify(short_sig, data).expect("SM9 verify handles short gracefully"));
+    }
+
+    // ===== wrap_key / unwrap_key 往返 =====
+
+    #[test]
+    fn wrap_unwrap_roundtrip() {
+        let g = CryptoGuard::from_seed(b"wrap-unwrap-test").unwrap();
+        let user_id = b"test-user-id";
+        let key_len = 32;
+        let (key, encapsulation) = g.wrap_key(user_id, key_len).expect("wrap succeeds");
+        let unwrapped = g.unwrap_key(user_id, &encapsulation, key_len).expect("unwrap succeeds");
+        assert_eq!(key, unwrapped, "wrap then unwrap recovers original key");
+    }
+
+    // ===== wrap_key_versioned + unwrap_key 指定版本 =====
+
+    #[test]
+    fn wrap_versioned_unwrap_roundtrip() {
+        let g = CryptoGuard::from_seed(b"wrap-versioned-test").unwrap();
+        let user_id = b"versioned-user";
+        let key_len = 16;
+        let (key, versioned_enc, _version) = g.wrap_key_versioned(user_id, key_len).expect("wrap_versioned succeeds");
+        // versioned_enc 包含 4 字节版本头
+        assert!(versioned_enc.len() >= 4, "versioned encapsulation has header");
+        let unwrapped = g.unwrap_key(user_id, &versioned_enc, key_len).expect("unwrap with version works");
+        assert_eq!(key, unwrapped);
+    }
+
+    // ===== rotate_key =====
+
+    #[test]
+    fn rotate_key_version_increments() {
+        let mut g = CryptoGuard::from_seed(b"rotate-test").unwrap();
+        let v0 = g.current_key_version();
+        let new_master = [7u8; 32]; // 32-byte SM9 master key
+        let v1 = g.rotate_key(&new_master).expect("rotate succeeds");
+        assert_eq!(v1, v0 + 1, "version increments by 1");
+    }
+
+    #[test]
+    fn rotate_key_rejects_wrong_length() {
+        let mut g = CryptoGuard::from_seed(b"rotate-len-test").unwrap();
+        let short_key = b"too short";
+        assert!(g.rotate_key(short_key).is_err());
+    }
+
+    // ===== batch_wrap_key =====
+
+    #[test]
+    fn batch_wrap_keys_roundtrip() {
+        let g = CryptoGuard::from_seed(b"batch-wrap-test").unwrap();
+        let users: Vec<&[u8]> = vec![b"user1", b"user2"];
+        let key_len = 32;
+        let results = g.batch_wrap_key(&users, key_len).expect("batch wrap succeeds");
+        assert_eq!(results.len(), 2);
+        // 每条 unwrap 应成功
+        for (user, (key, enc)) in users.iter().zip(results.iter()) {
+            let unwrapped = g.unwrap_key(user, enc, key_len).expect("unwrap batch item succeeds");
+            assert_eq!(key, &unwrapped);
+        }
+    }
+
+    // ===== batch_wrap_key_versioned 版本一致性 =====
+
+    #[test]
+    fn batch_wrap_versioned_version_consistency() {
+        let g = CryptoGuard::from_seed(b"batch-ver-test").unwrap();
+        let users: Vec<&[u8]> = vec![b"u1", b"u2", b"u3"];
+        let versioned = g.batch_wrap_key_versioned(&users, 16).expect("batch versioned succeeds");
+        assert_eq!(versioned.len(), 3);
+        // 所有返回的 version 应一致（当前版本）
+        let current = g.current_key_version();
+        for (_, _, v) in &versioned {
+            assert_eq!(*v, current);
+        }
+    }
+
+    // ===== 公钥访问器 =====
+
+    #[test]
+    fn public_key_accessors_work() {
+        let g = CryptoGuard::from_seed(b"pubkey-access").unwrap();
+        let sm2_pk = g.sm2_public_key();
+        let sm9_pk = g.sm9_public_key();
+        // SM2 公钥 65 字节非压缩格式（04 || x || y）
+        let sm2_bytes = sm2_pk.to_uncompressed_bytes();
+        assert_eq!(sm2_bytes.len(), 65);
+        assert_eq!(sm2_bytes[0], 0x04, "uncompressed point prefix");
+        // SM9 主公钥是 G2 点（非无穷）：infinity 标志为 false 即有效派生
+        assert!(!sm9_pk.is_infinity(), "master public key is a valid point");
+    }
+
+    // ===== 状态访问器 =====
+
+    #[test]
+    fn status_accessors_work() {
+        let g = CryptoGuard::from_seed(b"status-test").unwrap();
+        // 产品默认：完整性开（SM3 便宜）、签名关（SM2 有性能开销）
+        assert!(g.is_integrity_enabled());
+        assert!(!g.is_sign_enabled());
+        // 切换
+        let mut g = g;
+        g.set_sign_enabled(true);
+        assert!(g.is_sign_enabled());
+    }
+
+    // ===== from_env None 臂（未设置环境变量）=====
+
+    #[test]
+    fn from_env_none_when_unset() {
+        // 不设置 PKSDB_CRYPTO_GUARD，直接测 None
+        let result = CryptoGuard::from_env().expect("from_env handles missing env");
+        assert!(result.is_none(), "should be None when env not set");
+    }
+
+    // ===== IntegrityRecord 序列化往返 =====
+
+    #[test]
+    fn integrity_record_roundtrip() {
+        let hash = [0x11; 32];
+        let sig = Some([0x22; 64]);
+        let rec = IntegrityRecord::new(hash, sig);
+        let bytes = rec.to_bytes();
+        let restored = IntegrityRecord::from_bytes(&bytes).expect("roundtrip should succeed");
+        assert_eq!(rec.to_bytes(), restored.to_bytes());
+    }
+
+    #[test]
+    fn integrity_record_byte_size() {
+        let hash = [0x11; 32];
+        let with_sig = IntegrityRecord::new(hash, Some([0x22; 64]));
+        let without_sig = IntegrityRecord::new(hash, None);
+        // hash(32) + sig_flag(1) + sig(64 or 0)
+        assert_eq!(with_sig.byte_size(), 32 + 1 + 64);
+        assert_eq!(without_sig.byte_size(), 32 + 1);
+    }
+
+    #[test]
+    fn integrity_record_from_bytes_bad_data() {
+        let bad = b"too short to be valid";
+        assert!(IntegrityRecord::from_bytes(bad).is_none());
+    }
+
+    // ===== sm9_kdf =====
+
+    #[test]
+    fn sm9_kdf_output_length() {
+        let z = b"test z value for KDF";
+        let out_16 = sm9_kdf(z, 16);
+        assert_eq!(out_16.len(), 16);
+        let out_100 = sm9_kdf(z, 100);
+        assert_eq!(out_100.len(), 100);
+    }
+
+    #[test]
+    fn sm9_kdf_deterministic() {
+        let z = b"deterministic kdf test";
+        let a = sm9_kdf(z, 32);
+        let b = sm9_kdf(z, 32);
+        assert_eq!(a, b, "same input should yield same output");
+    }
+}
