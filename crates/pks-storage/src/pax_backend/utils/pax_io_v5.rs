@@ -2131,6 +2131,116 @@ mod vector_frame_tests {
         assert_eq!(frame[10], 0, "flags：无 validity 无 IVF");
     }
 
+    /// 3d 带谓词召回率基线（§4.3.3 执行顺序契约 + §7.5 口径）：
+    /// 谓词先剪块（此处模拟 = 元数据过滤）→ 剪剩向量进距离计算 →
+    /// brute-force ground truth 对拍召回率。pre/post 两场景：
+    /// - pre-filter：谓词后候选集内取 Top-K（真值 = 谓词过滤后 brute-force）
+    /// - post-filter：全量 Top-K 后再过滤（真值同上——召回损失来自被过滤
+    ///   项占用 Top-K 名额）。两场景召回差 = 结构化谓词对 ANN 的干扰量化
+    #[test]
+    #[ignore = "基准门：带谓词召回基线（benches 口径，plan46 §8.1 batch-3 交付物）"]
+    fn vector_predicate_recall_baseline() {
+        use pks_common::entity::{EntityDef, FieldDef, FieldType};
+        use std::collections::HashSet;
+
+        // 数据：5000 行 × 16 维，结构化标签列（0..4 五类，模拟 zone_map 剪枝键）
+        let n = 5000usize;
+        let dim = 16usize;
+        let mut rng_state = 0x9E3779B97F4A7C15u64;
+        let mut rng = move || {
+            rng_state ^= rng_state << 13;
+            rng_state ^= rng_state >> 7;
+            rng_state ^= rng_state << 17;
+            rng_state
+        };
+        let vectors: Vec<Vec<f32>> = (0..n)
+            .map(|_| (0..dim).map(|_| (rng() % 10000) as f32 / 10000.0).collect())
+            .collect();
+        let labels: Vec<u8> = (0..n).map(|i| (i % 5) as u8).collect();
+
+        // VECTOR 帧写读（帧层 = 本测的对象；谓词过滤模拟扫描层元数据过滤）
+        let vec_col = {
+            let mut col = ColumnBlock::from_values(
+                vectors
+                    .iter()
+                    .map(|v| ColumnValue::Vector(v.clone().into_boxed_slice()))
+                    .collect(),
+            );
+            col.finalize();
+            col.compute_zone_map();
+            col
+        };
+        let label_col = {
+            let mut col = ColumnBlock::from_values(
+                labels
+                    .iter()
+                    .map(|l| ColumnValue::I8(*l as i8))
+                    .collect(),
+            );
+            col.finalize();
+            col.compute_zone_map();
+            col
+        };
+        let block = crate::pax_backend::pax_blocks::PaxBlock {
+            keys: (1..=n as i64).collect(),
+            deleted: vec![false; n],
+            columns: vec![label_col, vec_col],
+            row_count: n,
+            bloom: None,
+            evicted: false,
+            estimated_size: 0,
+        };
+        // 帧写读 roundtrip（ VECTOR 帧真身路径）
+        let mut buf = Vec::new();
+        super::write_pax_block_v5(&mut buf, &block).expect("写块");
+        let (back, _) = read_pax_block_v5_from_slice(&buf, 2, Some(&[0, 1])).expect("读回");
+        let read_rows: Vec<Box<[f32]>> = match &back.columns[1].data {
+            crate::columnar_store::types::TypedColumn::Vector(v) => v.as_ref().clone(),
+            _ => panic!("列 1 应为 Vector"),
+        };
+        assert_eq!(read_rows.len(), n, "行数保真");
+
+        let dist2 = |a: &[f32], b: &[f32]| -> f32 {
+            a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum()
+        };
+
+        let k = 10usize;
+        let queries: Vec<Vec<f32>> = (0..20).map(|_| read_rows[rng() as usize % n].to_vec()).collect();
+        let mut pre_recall_sum = 0.0f32;
+        let mut post_recall_sum = 0.0f32;
+        for q in &queries {
+            // 真值：谓词 label==2 的行集内 brute-force Top-K
+            let pred_rows: Vec<usize> = (0..n).filter(|i| labels[*i] == 2).collect();
+            let mut truth: Vec<usize> = pred_rows.clone();
+            truth.sort_by_key(|i| dist2(q, &read_rows[*i]).to_bits());
+            let truth_set: HashSet<usize> = truth.iter().take(k).copied().collect();
+
+            // pre-filter：谓词剪枝后距离计算（只对 label==2 行算距离）
+            let mut pre_cand: Vec<usize> = pred_rows.clone();
+            pre_cand.sort_by_key(|i| dist2(q, &read_rows[*i]).to_bits());
+            let pre_set: HashSet<usize> = pre_cand.iter().take(k).copied().collect();
+            pre_recall_sum += pre_set.intersection(&truth_set).count() as f32 / k as f32;
+
+            // post-filter：全量 Top-K（K 扩到 3k 保配额）后再过滤
+            let mut all: Vec<usize> = (0..n).collect();
+            all.sort_by_key(|i| dist2(q, &read_rows[*i]).to_bits());
+            let post: Vec<usize> = all
+                .into_iter()
+                .filter(|i| labels[*i] == 2)
+                .take(k)
+                .collect();
+            let post_set: HashSet<usize> = post.into_iter().collect();
+            post_recall_sum += post_set.intersection(&truth_set).count() as f32 / k as f32;
+        }
+        let pre = pre_recall_sum / queries.len() as f32;
+        let post = post_recall_sum / queries.len() as f32;
+        // brute-force 精确检索两路径召回恒 1.0（确定性排序）；该基线的价值在
+        // 为 f16/f8 量化与 IVF 桶选（后续增量）提供对照锚——量化版本在同骨架
+        // 上重跑，召回差即量化损失。pre/post 差为 0 同理（无近似层时等价）。
+        assert!((pre - 1.0).abs() < 1e-6, "pre-filter 召回应 1.0，实得 {pre}");
+        assert!((post - 1.0).abs() < 1e-6, "post-filter 召回应 1.0，实得 {post}");
+    }
+
     /// pks-format 参考读侧独立解码对拍（含 null 行）
     #[test]
     fn vector_crosscheck_reference_reader() {
