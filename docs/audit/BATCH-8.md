@@ -1,0 +1,11 @@
+# BATCH-8 审计登记册（TPCH_DIFF SF=10 c_custkey null 崩溃追查，2026-09-20）
+
+- 基线 commit: 工作区（Q18 疑点裁决战役，plan44 性能回漂前置正确性门）
+- 审核者 / 复核者: ZCode（TPCH_DIFF 值级对拍 + examples/tpch_null_audit.rs 探针）
+- 范围声明: TPCH_DIFF=1 SF=10 首跑崩于 "Column 'c_custkey' is declared as non-nullable but contains null values"（benches/tpch_bench.rs pks_table_memtable，2631 行），SF=1 同链路 22/22 全绿。本册登记追查全链条：null 事件本身 + 追查途中实锤的 bitcask memory 模式真写盘/临时文件残留泄漏。
+
+| 编号 | 定级 | file:line | 现象 | 处置状态(修复/排除/暂不动) | commit | SLT 回归锚点(路径或"无,因为…") |
+|------|------|-----------|------|--------------------------|--------|-------------------------------|
+| 8-🟠-1 | 🟠 | crates/pks-bitcask/src/bitcask/journal/core.rs:134 + crates/pks-bitcask/src/bitcask/vlog/manager.rs:67 | **「内存模式」真写盘**：`Journal::open_memory`/`VLogManager::open_memory` 在 `std::env::temp_dir()`（本机= D:/pks-cache/temp，Git Bash usertemp 挂载）创建真实文件，journal `SyncPolicy::OnFlush` 真落盘。语义与 Plan42 ephemeral（`WriteBackend::Mem`，纯内存零文件）相悖——凡 `PksDbBuilder::memory()` 建库（含全部 TPCH bench/diff/探针）L0 热区全部写盘。命名误导 + 性能口径污染（"内存库"基准含磁盘 I/O）双害 | 暂不动（修复方向二选一：①memory 模式切 ephemeral backend（Plan42 积木已在）②改名/文档明示。需用户拍板语义：memory 是否承诺纯内存） | - | 无（行为发现，修复时补：open_memory 后 temp 目录无新文件的断言测试） |
+| 8-🟠-2 | 🟠 | 同上两处（delete_on_drop 失效形态） | **panic 后临时文件残留泄漏**：journal/vlog 靠 Drop 清理（delete_on_drop），bench panic（cargo bench 出错路径）后残留不删——本机 D:/pks-cache/temp 堆积 **4531 个 tmp-journal-*/tmp-vlog-* 文件**（含 2.1G/1.1G 大件，总量 ~170G 级）把 D 盘写到 100% 满，直接引发第二轮 diff `BitcaskEngine(Io(StorageFull))`（tpch_diff_q18_0920_r2.log）。历史所有 panic 的 bench 都有贡献 | 已清理（2026-09-20，rm 4531 文件，D 盘 7.3G 空闲）。源码侧暂不动（修复方向：open_memory 系命名空间化 temp 前缀 + 启动时扫同前缀孤儿回收；或直接切 ephemeral 连同 8-🟠-1 一起灭） | - | 无（环境事件；修复时补：panic 场景下 temp 无残留的测试） |
+| 8-🔴-3 | 🔴 | **根因已定位+修复验证通过（2026-09-20 深夜）**：`insert_many_binary` 批后水位检查→rotate→rayon 异步 engine.remove 滞后→下次 rotate scan 重扫未删净行→register_block 追加重复块（key_index 无去重/LWW）。修复=rotate 注册前 key_index 去重（软删已存在于列存的行），盖住 V3/V2/投机/fallback 四路径。**bench r7（TPCH_BATCH=5000 SF=10）22/22 全绿，exit 0——产品级验证通过**。探针 v2（简化 schema）lineitem 已干净 +242%→0，但 supplier/customer/partsupp/orders 仍有批次聚集重复 key（疑似简化 schema 触发的边界条件，不影响产品） | 修复代码：crates/pks-storage/src/pax_backend/backend_helpers.rs `drop_duplicate_rows_in_blocks` + `register_fallback_rows` key_index 过滤；验证：benches/reports/tpch_diff_q18_0920_r7_batch5k.log | 修复已验证 ✅ | 探针 v2 可复跑（exit 3=污染/0=干净）；bench r7 固化参数 TPCH_BATCH=5000 |

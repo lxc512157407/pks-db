@@ -430,6 +430,10 @@ impl PaxBackend {
                     );
                     spec_blocks.push(tail_block);
                 }
+                // 审计 AUDIT-2026-09-20-BATCH8-8.3：rotate 重复注册防护（投机命中路径）
+                // 异步 cleanup 滞后时，本次 scan 会重扫到上轮已旋转的旧行——
+                // key 已在 key_index = 重复搬运，软删本块对应行（与 delete_row 同语义）。
+                Self::drop_duplicate_rows_in_blocks(&mut t, &mut spec_blocks);
                 // 命中：直接注册投机器的 blocks，跳过 V2/V3 扫描+解码+rebuild
                 t.dirty.mark_all_dirty();
                 let base_idx = t.blocks.len();
@@ -571,6 +575,9 @@ fn split_raw_rows_by_fmt(
                 })
                 .collect();
             let mut t = table_arc.lock();
+            // 审计 AUDIT-2026-09-20-BATCH8-8.3：rotate 重复注册防护（V3 路径，见 helper 注释）
+            let mut blocks = blocks;
+            Self::drop_duplicate_rows_in_blocks(&mut t, &mut blocks);
             for block in blocks {
                 t.register_block(block);
             }
@@ -585,8 +592,29 @@ fn split_raw_rows_by_fmt(
                 })
                 .collect();
             let mut t = table_arc.lock();
+            // 审计 AUDIT-2026-09-20-BATCH8-8.3：rotate 重复注册防护（V2 路径，见 helper 注释）
+            let mut blocks = blocks;
+            Self::drop_duplicate_rows_in_blocks(&mut t, &mut blocks);
             for block in blocks {
                 t.register_block(block);
+            }
+        }
+    }
+
+    /// 审计 AUDIT-2026-09-20-BATCH8-8.3：rotate 重复注册防护。
+    ///
+    /// 根因：spawn_hot_region_cleanup 的 engine.remove 是 rayon 异步且吞错，
+    /// 删除滞后期间下一次 rotate 的 scan_raw_fmt_bitcask 会重扫到上轮已旋转
+    /// 的旧行，无防护的再注册会让同一行在多个块重复存在（实测 lineitem 6M 行
+    /// 膨胀到 2049 万，+242%）。key 已在 key_index = 该行已进列存 = 重复搬运，
+    /// 软删新块对应行（与 delete_row 同语义，scan 侧按 deleted 过滤，零数据搬动）。
+    /// 竞态安全：调用点持有表锁，key_index 读取与新块注册在同一临界区内。
+    fn drop_duplicate_rows_in_blocks(t: &mut super::PaxTable, blocks: &mut [super::pax_blocks::PaxBlock]) {
+        for block in blocks.iter_mut() {
+            for (offset, &key) in block.keys.iter().enumerate() {
+                if t.key_index.get(key).is_some() {
+                    block.deleted[offset] = true;
+                }
             }
         }
     }
@@ -658,9 +686,17 @@ fn split_raw_rows_by_fmt(
             return Ok(());
         }
         let hot_rows = StorageBackend::scan(&self.bitcask, table)?;
+        // 审计 AUDIT-2026-09-20-BATCH8-8.3：rotate 重复注册防护（fallback 路径，
+        // 与 V2/V3/投机命中路径同款——异步 cleanup 滞后时旧行会被重扫到，
+        // key 已在 key_index = 重复搬运，跳过）。
         let batch: Vec<(i64, Vec<CompactValue>)> = hot_rows
             .iter()
             .filter(|r| fallback_keys.contains(&r.key))
+            .filter(|r| {
+                self.tables
+                    .get(table)
+                    .is_none_or(|t| t.lock().key_index.get(r.key).is_none())
+            })
             .map(|r| (r.key, r.values.to_vec()))
             .collect();
         if !batch.is_empty()
