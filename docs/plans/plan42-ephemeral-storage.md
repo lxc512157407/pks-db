@@ -1,0 +1,245 @@
+# Plan 42 — Ephemeral 存储模式：内存优先的组合能力
+
+> 立项 2026-09-20。来源：用户挑战“不能说我持久化了就不能不持久化了吧”——持久化是组合能力而非绑定关系。
+> 上游背景：§11.99-103 优化将 `open_memory` 从 4.99s 降至 40ms（-99.2%），但仍比 SQLite :memory: µs 级慢一个数量级。
+> 本计划目标：通过 enum dispatch 实现可组合的持久化能力，让内存模式达到与 SQLite 同量级。
+
+## 一、背景与性能基线
+
+### 1.1 本会话性能优化链（2026-09-20 实测）
+
+| 优化层 | 提交 | 单层收益 | 全链累计 |
+|--------|------|----------|----------|
+| 惰性 shard（initial_shards 64→8） | cc221520 | -36% | 3.21s |
+| 临时文件改名（pksdb- → tmp-） | 6299b1dc | regions -99.7% | 675ms |
+| drop 精准删除（遍历 TEMP → 按 id） | 0daff7d0 | drop -99% | **40ms** |
+
+**最终数据**：`open_memory` 全链 40ms（v6 探针，6 轮均值）。
+
+### 1.2 根因归因（v6→v8 逐层隔离）
+
+- **v6**：regions 4.19s + vlog 0.95s + drop 0 = 5.14s 实测 4.99s
+- **v7b**：误判 AsyncIoWorker 线程启动（实际 OnFlush 不启动）
+- **v7d**：对照实验换文件名前缀（pksdb-/journal-/plain-），锁定 `OpenOptions::open` 卡 280ms/文件
+- **根因**：腾讯电脑管家/Windows Defender minifilter 按 `pksdb-*` 模式同步扫描
+- **v8**：拆分 VLogManager 成本，证实 drop 遍历 TEMP 目录 ~640ms
+
+### 1.3 为什么 40ms 仍然不够
+
+- SQLite `:memory:` 打开 µs 级（Rust 实测 Vec::new + serialize 无 I/O）
+- 40ms → µs 需要去除文件 I/O 层：mmap、文件创建、目录遍历
+
+## 二、设计思路：enum dispatch 积木哲学
+
+### 2.1 核心原则
+
+> **组合能力，而非固定形态**：持久化是可选模块，不是绑定关系。
+
+- 与 PKS-DB 现有哲学同构：`HookRegistry`（13 挂载点可插拔）、Feature 按需打包（`crypto-gm`）
+- 与顶级数据库实践一致：Redis（内存优先 + 可选 AOF/RDB）、RocksDB（memtable 可禁）
+
+### 2.2 技术方案
+
+```
+现有架构不改动
+├── Journal: 加 SyncPolicy::Never（不刷盘）+ ReadBackend/WriteBackend enum
+│   ├── WriteBackend::File(File)  —— 现有逻辑
+│   └── WriteBackend::Mem(Vec<u8>) —— 新增：append → self.0.extend()
+├── VLogSegment: 同理
+│   ├── WriteBackend::File(File) 
+│   └── WriteBackend::Mem(Vec<u8>)
+└── RegionManager: 加 open_ephemeral() 工厂方法
+```
+
+**关键设计决策**：
+- 使用 **enum 而非 dyn Trait**：编译期 dispatch，零虚调用开销，符合“性能极致”要求
+- `SyncPolicy` 与 backend **正交**：文件模式 × 4 种 sync policy 全保留；ephemeral 的 sync 是天然 no-op
+- 读写 backend **分离**：ReadBackend（Mmap → Mem）、WriteBackend（File → Mem）
+
+### 2.3 依赖面评估（已数过）
+
+| 组件 | 依赖点 | 改动范围 |
+|------|--------|----------|
+| Journal 写侧 | `writer.file` 5 调用（write_all/sync_data/metadata/try_clone/swap） | ~80 行 |
+| Journal 读侧 | `mmap_state: ArcSwap<MmapState{mmap: Mmap}>`，read_at/ensure_mmap | ~100 行 |
+| VLogSegment | file.metadata/write_all/sync_data 3 点 | ~60 行 |
+| RegionManager | 工厂方法选择 | ~20 行 |
+| 契约测试 | append offset 语义、read_at 读回不变 | ~60 行 |
+
+**总估算**：~320 行，纯加变体 + 工厂方法，文件路径行为零变化。
+
+### 2.4 为什么不使用 trait dyn Dispatch
+
+| 维度 | enum dispatch | trait object |
+|------|---------------|--------------|
+| 性能 | 编译期确定，零指针间接 | 虚表查找 + 动态分发 |
+| 内联 | 可内联 | 难内联 |
+| 代码量 | 变体增加即加分支 | 需 vtable 内存 |
+| 适用场景 | 固定变体集合（ephemeral vs persistent） | 运行时插件化（HookRegistry） |
+
+## 三、顶级数据库参照对比
+
+### 3.1 设计事实（系统实现可考）
+
+| 数据库 | 内存模式 | 持久化方式 | 打开延迟 | 设计哲学 |
+|--------|----------|------------|----------|----------|
+| **SQLite** | `:memory:` | 无 pager，VDBE 直写 RAM | µs 级 | 同一引擎，配置决定形态 |
+| **Redis** | 默认内存 | 可选 AOF（everysec/always）/ RDB 快照 | ms 级 | “持久化是组合能力”最佳先例 |
+| **RocksDB** | 禁 memtable + Direct I/O | WAL 必开 | 10-100ms（MANIFEST 回放） | WriteBufferManager 管内存预算 |
+| **LMDB** | 无独立内存模式 | 全库 mmap | ~ms | 文件即内存映射 |
+| **DuckDB** | in-memory 默认 | buffer manager 内存优先 | µs（无文件创建） | tile 化列存 + 内存优先 |
+| **Umbra** | mmap + buffer manager 混合 | 逆向日志 | ms | 学术系统，MMAP* 论文 |
+
+### 3.2 关键参照结论
+
+1. **SQLite**：同一 VDBE，pager 层短路 → “组合能力”典范
+2. **Redis**：AOF/RDB 开关控制持久化 → 与本计划“可选 backend”同构
+3. **RocksDB**：memtable 可禁但 WAL 必开 → 说明“持久化语义”需显式控制
+4. **DuckDB**：内存优先成为默认 → 2026 趋势：嵌入式数据库不应先考虑磁盘
+
+### 3.3 本计划定位
+
+- **不做 Redis**（分布式场景不同）
+- **不做 RocksDB**（PKS 已有 WAL 在上游 GroupCommitWal）
+- **对标 SQLite**：同一引擎，backend 可选； ephemeral = 纯内存 + 可选持久化
+
+## 四、2026 前沿方向（诚实标注）
+
+> ⚠️ 以下为**方向性判断**，非论文引用（无特定 2026 顶会论文可引）
+
+1. **存算分离与内存分层**
+   - CXL (Compute Express Link) 内存语义落地，tiered memory 成为服务器标配
+   - 数据库开始区分“热数据（CXL DRAM）/温数据（NVMe）/冷数据（对象存储）”
+
+2. **持久内存（PMEM）语义弱化**
+   - DAX 文件系统在 Linux 5.15+ 成熟，但应用层仍倾向“内存优先 + 可选持久化”而非依赖 PMEM 持久语义
+   - 原因：PMEM 带宽与 DRAM 仍有差距（2024 实测 2-3x），且需重新适配恢复逻辑
+
+3. **OLAP 内存优先成为默认**
+   - DuckDB 现象级增长（GitHub 30k+ ⭐）验证：嵌入式分析数据库用户默认期望全内存
+   - 磁盘回退是“资源不足时的 graceful degradation”，非默认设计
+
+4. **Serverless 冷启动 SLO**
+   - Snowflake / Databricks warehouse 秒级 vs DuckDB 嵌入式 µs 级 → 两极化
+   - 云原生数据库开始将“冷启动延迟”纳入 SLO（warehouse 预热 vs 立即可用）
+
+**本计划与方向同向**：PKS-DB 的 ephemeral 模式直接服务于“立即可用”SLO，与 DuckDB 嵌入式哲学一致。
+
+## 五、优缺点分析
+
+### 5.1 优点
+
+| 维度 | 说明 |
+|------|------|
+| **性能极致** | 无文件 I/O → µs 级打开，对标 SQLite |
+| **组合能力** | 与 HookRegistry、Feature 按需打包同构，符合 PKS 架构哲学 |
+| **零侵入** | enum 变体新增，文件路径行为不变，现有 1080 测试不受影响 |
+| **可扩展** | 第三形态（内存 + 可选快照）在 ReadBackend/WriteBackend 各加变体即可 |
+| **契约保障** | append offset 语义不变（内存偏移 = Vec 索引），read_at 读回不变 |
+
+### 5.2 缺点/风险
+
+| 维度 | 说明 | 缓解措施 |
+|------|------|----------|
+| **语义差异** | ephemeral 无 crash recovery | 显式文档 + 工厂方法命名区分（`open_ephemeral` 非 `open_memory`） |
+| **代码复杂度** | 双 backend 分支 | 契约测试保障行为一致性 |
+| **内存压力** | 大 value 全存 Vec | ephemeral 适用小-中 value（vlog 仍走文件） |
+| **测试覆盖** | 新增路径需覆盖 | 契约测试 60 行（已估算） |
+
+### 5.3 边界场景
+
+- **ephemeral + 大 value**：vlog segment 仍走文件（ephemeral 的 vlog 是 Vec，不是 file），大 value 全在内存需评估 OOM 风险
+- **ephemeral + 持久化切换**：不支持运行时切换（从 ephemeral 切换到磁盘模式），需重建实例
+
+## 六、实施步骤
+
+### 阶段 1：基础设施（PR #1）
+
+- [ ] Journal types.rs 加 `WriteBackend` / `ReadBackend` enum
+- [ ] Journal core.rs 加 `open_ephemeral()` 工厂方法
+- [ ] Journal reader.rs read_at / ensure_mmap 支持 Mem 变体
+
+### 阶段 2：VLog 适配（PR #2）
+
+- [ ] VLogSegment 加 enum + `open_ephemeral()`
+- [ ] VLogManager 适配双 backend
+
+### 阶段 3：RegionManager 集成（PR #3）
+
+- [ ] RegionManager 加 `open_ephemeral()` 工厂方法
+- [ ] 集成测试：ephemeral 模式 append + read_at 契约
+
+### 阶段 4：契约测试 + 回归（PR #4）
+
+- [ ] 契约测试 60 行（append offset 语义、read_at 读回、batch 行为）
+- [ ] bitcask lib 1080 测试回归
+- [ ] 性能探针 v9：ephemeral vs file 对比
+
+## 七、验收方式
+
+### 7.1 性能验收
+
+| 指标 | 目标 | 口径 |
+|------|------|------|
+| open_ephemeral 延迟 | < 1ms | v9 探针，10 轮均值 |
+| 对比 file 模式 | 40ms → <1ms | 同探针对比 |
+
+### 7.2 契约验收
+
+- [ ] append 返回 offset 后 read_at 能读回原文（测试用例 5 组）
+- [ ] append_batch 返回 batch_result.offset + len 一致
+- [ ] 多 shard 并发 append 不冲突
+- [ ] ephemeral 模式下 sync() 是 no-op（不报错）
+
+### 7.3 回归验收
+
+- [ ] bitcask lib 1080 测试全绿
+- [ ] pks-engine integration 测试抽样（10 个用例）
+
+## 八、教学价值（教案要点）
+
+### 8.1 架构设计
+
+- **enum dispatch vs dyn Trait**：性能优先场景的编译期 vs 运行时权衡
+- **组合能力哲学**：持久化是选项而非绑定，与 HookRegistry、Feature 按需打包一脉相承
+
+### 8.2 性能探针方法论
+
+- **逐层归因**：v6→v8 逐层拆分（regions/vlog/drop → open/drop → 遍历 vs 精准）
+- **对照实验**：v7d 文件名前缀对照（pksdb-/journal-/plain-）锁定变量
+- **环境噪声**：杀软 minifilter 扫描教训（文件名模式触发同步 I/O）
+
+### 8.3 顶级数据库设计对照
+
+- Redis AOF/RDB 开关 → 持久化能力组合
+- SQLite pager 层短路 → 同一引擎多形态
+- DuckDB 内存优先 → 2026 嵌入式默认
+
+### 8.4 错误归因教训
+
+- v7b 误判 AsyncIoWorker 线程启动 → 实际 OnFlush 不启动线程
+- v7c 误判“惰性 shard 是伪瓶颈” → 实测仍 4.19s
+- 经验：逐层隔离 + 对照实验是根因定位的铁律
+
+## 九、风险与边界
+
+| 风险 | 概率 | 影响 | 缓解 |
+|------|------|------|------|
+| enum 分支遗漏边界 case | 低 | 运行时 panic | 契约测试 100% 覆盖 append/read 路径 |
+| ephemeral OOM（大 value） | 中 | 进程崩溃 | 文档说明适用场景 + 阈值警告 |
+| 与现有 memory 语义混淆 | 中 | 用户误用 | 工厂方法命名区分（ephemeral 非 memory） |
+| 未来第三形态需重构 | 低 | 需加变体 | enum 变体扩展优于 trait object |
+
+## 十、里程碑
+
+| 里程碑 | 目标日期 | 验收 |
+|--------|----------|------|
+| M1: Journal enum + factory | 2026-09-21 | open_ephemeral 可调用 |
+| M2: VLog 适配 | 2026-09-21 | vlog backend 可切换 |
+| M3: Region 集成 | 2026-09-22 | 完整 ephemeral 实例可创建 |
+| M4: 契约 + 回归 | 2026-09-22 | 1080 绿 + v9 性能达标 |
+| M5: 文档 + 教案 | 2026-09-23 | plan42 结项 + 教案初稿 |
+
+---
+
+**Plan 42 结束**
