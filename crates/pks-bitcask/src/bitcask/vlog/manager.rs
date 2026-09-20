@@ -64,7 +64,7 @@ impl VLogManager {
     pub fn open_memory() -> std::io::Result<Self> {
         let temp_dir = std::env::temp_dir();
         let path = temp_dir.join(format!(
-            "pksdb-vlog-{}-{}",
+            "tmp-vlog-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

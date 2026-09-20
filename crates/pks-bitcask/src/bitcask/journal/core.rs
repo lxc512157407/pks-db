@@ -134,7 +134,7 @@ impl Journal {
     pub fn open_memory() -> std::io::Result<Self> {
         let temp_dir = std::env::temp_dir();
         let path = temp_dir.join(format!(
-            "pksdb-mem-{}-{}",
+            "tmp-journal-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -715,7 +715,7 @@ mod journal_core_main_path_tests {
     #[test]
     fn path_accessor_matches_memory_convention() {
         let j = Journal::open_memory().unwrap();
-        assert!(j.path().to_string_lossy().contains("pksdb-mem-"), "内存模式临时路径");
+        assert!(j.path().to_string_lossy().contains("tmp-journal-"), "内存模式临时路径");
     }
 }
 
