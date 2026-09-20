@@ -43,6 +43,10 @@ const ENC_V5_DICT: u8 = 9;
 const ENC_V5_FLOAT_XOR: u8 = 10;
 /// FSST 车道（batch-2；§4.3.2 段级符号表——plan46 简化语义：一 ref = 一行值）
 const ENC_V5_FSST: u8 = 11;
+/// VECTOR 车道（batch-3；§4.3.3——f32 平铺首版，f16/f8 quant 后续增量）
+const ENC_V5_VECTOR: u8 = 12;
+/// VECTOR 帧公共头 flags：bit1 = 有 IVF 节（bit0 = validity 通用语义）
+const FLAG_HAS_IVF: u8 = 0x02;
 /// 公共头 flags：bit0 = 有 validity 位图（全非 null 省略）
 const FLAG_HAS_VALIDITY: u8 = 0x01;
 
@@ -509,6 +513,9 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
                     (ENC_V5_VAR, phys, 0, offsets, bytes_raw)
                 }
             }
+        } else if let Some((spec, payload)) = try_vector_raw(&col.data) {
+            // VECTOR 车道（batch-3，§4.3.3）：f32 平铺；phys 恒 0（F9 裁决）
+            (ENC_V5_VECTOR, 0, 0, spec, payload)
         } else if let Some((phys, offsets_raw, bytes_raw)) = typed_var_raw(&col.data) {
             // v5 var offsets：base u32 + varint 差分 × n（v4 是 u32 差分 × (n+1) 平铺）
             let offsets = varint_offsets(&offsets_raw, n);
@@ -1124,6 +1131,73 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
             (typed, null_bitmap_out, zm)
         }
+        ENC_V5_VECTOR => {
+            // VECTOR 读臂（batch-3，§4.3.3）：[dim u16][scalar_type u8][validity?]
+            // [payload f32 平铺][ivf?（首版不写——遇 bit1=1 跳过到 zone_map）][zone_map]
+            if pos + 3 > frame_end {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 vector dim/scalar truncated"));
+            }
+            let dim = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
+            let scalar_type = data[pos + 2];
+            if scalar_type > 2 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("v5 vector scalar_type {scalar_type} invalid (0=f32,1=f16,2=f8)"),
+                ));
+            }
+            if scalar_type != 0 {
+                // f16/f8 帧格式已定义但本版读臂未实现——响亮报错（不留静默错读路径）
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 vector f16/f8 解码未实现（batch-3 首版仅 f32）",
+                ));
+            }
+            pos += 3;
+            let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 vector validity")?;
+
+            // payload：每行定长 dim×4B（null 行占位零填充——参考读侧同口径）
+            let nulls_v = bitmap_to_nulls(&vbitmap, data_count);
+            let payload_len = data_count * dim * 4;
+            if pos + payload_len > frame_end {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 vector payload truncated"));
+            }
+            let mut rows: Vec<Box<[f32]>> = Vec::with_capacity(data_count);
+            let mut p = pos;
+            for is_null in nulls_v.iter() {
+                let mut vals = Vec::with_capacity(dim);
+                for _ in 0..dim {
+                    let bits = u32::from_le_bytes(data[p..p + 4].try_into().unwrap());
+                    vals.push(f32::from_bits(bits));
+                    p += 4;
+                }
+                if *is_null {
+                    rows.push(Box::from([] as [f32; 0])); // null 语义由 validity 承载
+                } else {
+                    rows.push(vals.into_boxed_slice());
+                }
+            }
+            pos += payload_len;
+
+            // IVF 节（flags.bit1）：首版写侧不产；预留跳过语义——bit1=1 时
+            // k u16 + k*dim*4B 质心 + n*2B assignments
+            if flags & FLAG_HAS_IVF != 0 {
+                if pos + 2 > frame_end {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 vector ivf k truncated"));
+                }
+                let k = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
+                pos += 2;
+                let centroids = k * dim * 4;
+                let assignments = data_count * 2;
+                if pos + centroids + assignments > frame_end {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 vector ivf body truncated"));
+                }
+                pos += centroids + assignments;
+            }
+
+            let typed = TypedColumn::Vector(std::sync::Arc::new(rows));
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            (typed, nulls_v, zm)
+        }
         t => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -1537,6 +1611,48 @@ pub(crate) fn try_fsst_raw(
     Some((codebook, refs))
 }
 
+// ============================================================================
+// VECTOR 车道（batch-3，§4.3.3）：f32 平铺 + 可选 IVF 旁车
+//
+// 帧体：[公共头 11B][dim u16][scalar_type u8][validity?][payload][ivf?][zone_map]
+// - phys 恒 0（§7.9 F9 裁决——附录 C 无 VECTOR PHYS，占位不校验）
+// - scalar_type 首版恒 0（f32）；f16=1/f8=2 的 quant 节后续增量
+// - IVF 首版不写（运行时内存索引 + .pksv 旁文件现状延续；flags.bit1=0，
+//   帧格式已预留——写侧本函数不产 IVF，读侧遇 bit1=1 的帧支持跳过解析）
+// - zone_map 恒 has_stats=0（向量无标量 min/max——附录 D 同 POINT/RECT 裁决）
+// ============================================================================
+
+/// VECTOR 编码：返回 (enc_specific, data)。dim 从行数据推断（非空行首行）；
+/// 全 null 列 dim=0 合法（payload 空）。None = 非 Vector 列。
+pub(crate) fn try_vector_raw(
+    t: &crate::columnar_store::types::TypedColumn,
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    use crate::columnar_store::types::TypedColumn;
+    let TypedColumn::Vector(rows) = t else { return None };
+    let n = rows.len();
+    // dim 推断：首个非空行；全空 → 0
+    let dim: u16 = rows
+        .iter()
+        .find(|r| !r.is_empty())
+        .map(|r| r.len() as u16)
+        .unwrap_or(0);
+    // enc 特有 = [dim u16][scalar_type u8]（f32=0）
+    let mut spec = Vec::with_capacity(3);
+    spec.extend_from_slice(&dim.to_le_bytes());
+    spec.push(0u8);
+    // payload = 每行定长 dim×4B f32 LE 平铺——null 行也占位（零填充）：
+    // 与参考读侧定长切片口径对齐（§7.9 冻结产物：payload_len = count×row_bytes，
+    // 行 i 定位 = i*row_bytes，null 语义只由 validity 承载）
+    let mut payload = Vec::with_capacity(n * dim as usize * 4);
+    for r in rows.iter() {
+        for d in 0..dim as usize {
+            let f = r.get(d).copied().unwrap_or(0.0);
+            payload.extend_from_slice(&f.to_le_bytes());
+        }
+    }
+    Some((spec, payload))
+}
+
 /// FLOAT_XOR 帧的 phys → 位宽（附录 B：F64=1/8B、F32=17/4B）
 fn phys_width_for_xor(phys: u8) -> io::Result<u8> {
     match phys {
@@ -1883,6 +1999,208 @@ mod fsst_tests {
             }
         } else {
             panic!("参考读侧应解出 Str");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// ============================================================================
+// VECTOR 车道对拍（batch-3）：pks-storage 写 → 本 crate 读臂 + pks-format 参考读侧
+// ============================================================================
+
+#[cfg(test)]
+mod vector_frame_tests {
+    use super::*;
+    use crate::columnar_store::ColumnBlock;
+    use crate::columnar_store::ColumnValue;
+
+    fn vec_col(rows: Vec<Option<Vec<f32>>>) -> ColumnBlock {
+        let mut col = ColumnBlock::from_values(
+            rows.into_iter()
+                .map(|r| match r {
+                    Some(v) => ColumnValue::Vector(v.into_boxed_slice()),
+                    None => ColumnValue::Null,
+                })
+                .collect(),
+        );
+        col.finalize();
+        col.compute_zone_map();
+        col
+    }
+
+    fn block_of(col: ColumnBlock) -> crate::pax_backend::pax_blocks::PaxBlock {
+        let n = col.row_count;
+        crate::pax_backend::pax_blocks::PaxBlock {
+            keys: (0..n as i64).collect(),
+            deleted: vec![false; n],
+            columns: vec![col],
+            row_count: n,
+            bloom: None,
+            evicted: false,
+            estimated_size: 0,
+        }
+    }
+
+    fn lane_of(buf: &[u8], n: usize) -> u8 {
+        buf[12 + 8 * n + n.div_ceil(8)]
+    }
+
+    #[test]
+    fn vector_lane_and_roundtrip_local() {
+        let n = 200usize;
+        let dim = 8usize;
+        let rows: Vec<Option<Vec<f32>>> = (0..n)
+            .map(|i| {
+                if i % 7 == 3 {
+                    None
+                } else {
+                    Some((0..dim).map(|d| (i * dim + d) as f32 * 0.25).collect())
+                }
+            })
+            .collect();
+        let expect: Vec<Option<Vec<f32>>> = rows.clone();
+        let block = block_of(vec_col(rows));
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        assert_eq!(lane_of(&buf, n), 12, "向量列应落 VECTOR 帧");
+
+        let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
+        match &back.columns[0].data {
+            crate::columnar_store::types::TypedColumn::Vector(v) => {
+                assert_eq!(v.len(), n);
+                for (i, want) in expect.iter().enumerate() {
+                    match want {
+                        Some(vals) => {
+                            assert!(!back.columns[0].null_bitmap.get(i).copied().unwrap_or(true), "row {i} 应非 null");
+                            assert_eq!(v[i].as_ref(), vals.as_slice(), "row {i} 值保真");
+                        }
+                        None => {
+                            assert!(back.columns[0].null_bitmap.get(i).copied().unwrap_or(false), "row {i} 应 null");
+                        }
+                    }
+                }
+            }
+            other => panic!("读回应为 Vector: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn vector_all_null_column() {
+        // 全 null 向量列：dim=0 合法、payload 空、validity 全 1。
+        // 注：ColumnBlock::from_values（无 schema）对全 Null 默认 I64——
+        // 全 null 向量列由 schema 路径或直接构造 TypedColumn::Vector 表达，
+        // 此处直构验证帧层全 null 语义
+        use crate::columnar_store::types::TypedColumn;
+        use std::sync::Arc;
+        let n = 50usize;
+        let mut col = ColumnBlock::new();
+        col.data = TypedColumn::Vector(Arc::new(
+            (0..n).map(|_| Box::from([] as [f32; 0])).collect::<Vec<_>>(),
+        ));
+        col.null_bitmap = vec![true; n];
+        col.row_count = n;
+        col.finalize();
+        let block = block_of(col);
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        assert_eq!(lane_of(&buf, n), 12, "全 null 向量列仍落 VECTOR 帧");
+        let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
+        for i in 0..n {
+            assert!(back.columns[0].null_bitmap.get(i).copied().unwrap_or(false), "row {i} 应 null");
+        }
+    }
+
+    #[test]
+    fn vector_frame_header_layout() {
+        // 帧头字节级：enc=12 + dim u16 LE + scalar_type=0 + flags
+        let n = 4usize;
+        let dim = 4usize;
+        let rows: Vec<Option<Vec<f32>>> = (0..n).map(|i| Some(vec![i as f32; dim])).collect();
+        let block = block_of(vec_col(rows));
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).expect("写块");
+        let off = 12 + 8 * n + n.div_ceil(8);
+        let frame = &buf[off..];
+        assert_eq!(frame[0], 12, "enc_tag");
+        let data_count = u32::from_le_bytes(frame[1..5].try_into().unwrap());
+        assert_eq!(data_count as usize, n, "data_count");
+        let dim_read = u16::from_le_bytes(frame[11..13].try_into().unwrap());
+        assert_eq!(dim_read as usize, dim, "dim 在公共头后 u16");
+        assert_eq!(frame[13], 0, "scalar_type = 0 (f32)");
+        // 全非 null → flags bit0=0
+        assert_eq!(frame[10], 0, "flags：无 validity 无 IVF");
+    }
+
+    /// pks-format 参考读侧独立解码对拍（含 null 行）
+    #[test]
+    fn vector_crosscheck_reference_reader() {
+        use pks_common::entity::{EntityDef, FieldDef, FieldType};
+        let n = 300usize;
+        let dim = 8usize;
+        let rows: Vec<Option<Vec<f32>>> = (0..n)
+            .map(|i| {
+                if i % 11 == 0 {
+                    None
+                } else {
+                    Some((0..dim).map(|d| ((i * 31 + d * 7) % 1000) as f32 / 8.0).collect())
+                }
+            })
+            .collect();
+        let block = block_of(vec_col(rows.clone()));
+        // 流式物化产整文件（pax_stream）
+        let uniq = format!(
+            "vec_{:?}_{}",
+            std::thread::current().id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos()
+        );
+        let dir = std::env::temp_dir().join(uniq);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.pax");
+        let entity = EntityDef {
+            table_name: "t".into(),
+            cluster_by: None,
+            fields: vec![FieldDef {
+                name: "v".into(),
+                field_type: FieldType::Vector { dim: dim as u16 },
+                nullable: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut w = crate::pax_backend::utils::pax_stream::PaxStreamTableWriter::create(
+            &path,
+            &entity,
+            block.row_count as u64,
+            crate::pax_backend::utils::CompressionAlgo::Zstd,
+            false,
+        )
+        .expect("流创建");
+        w.write_block(block.clone()).expect("写块");
+        w.finish().expect("finish");
+        let bytes = std::fs::read(&path).expect("读回");
+
+        let pf = pks_format::pax::PaxFile::parse_pax(&bytes).expect("pax-format 解析");
+        let mut blk = pf.iter_blocks().remove(0).expect("块解析");
+        blk.parse_columns(1).expect("列帧解析");
+        if let pks_format::pax::DecodedColumn::Vector { data, .. } = &blk.column_frames[0].decoded {
+            assert_eq!(data.len(), n);
+            for (i, want) in rows.iter().enumerate() {
+                match want {
+                    Some(vals) => {
+                        let got = data[i].as_ref().expect("row 应非 null");
+                        let got_f32: Vec<f32> = got.iter().map(|b| *b as f32 / 1.0).collect();
+                        // 参考读侧 data = 原始字节（f32 平铺），按字节比较
+                        let want_bytes: Vec<u8> = vals.iter().flat_map(|f| f.to_le_bytes()).collect();
+                        assert_eq!(got, &want_bytes, "row {i} 字节级保真");
+                    }
+                    None => assert!(data[i].is_none(), "row {i} 应 null"),
+                }
+            }
+        } else {
+            panic!("参考读侧应解出 Vector");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
