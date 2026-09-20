@@ -514,6 +514,12 @@ mod concurrency_cache_poisoning_tests;
 #[cfg(all(test, feature = "_engine-tests-migrated"))]
 mod concurrency_dirty_read_tests;
 
+// ⚠️ S5 拆分遗留（BATCH-7 7-🟡-7，2026-09-20 定性）：测试体用 crate::engine::PksDb
+// （executor 不依赖 engine，单测 crate 时不可达）——928 行从未进编译集。
+// 正确归属 pks-engine（搬迁留 engine 域收尾）；同款断链孤儿另有多文件（BATCH-9 9-🟡-5 清单）。
+#[cfg(all(test, feature = "_engine-tests-migrated"))]
+mod executor_core_coverage_supplement_tests;
+
 #[cfg(test)]
 mod executor_concurrent_tests;
 
