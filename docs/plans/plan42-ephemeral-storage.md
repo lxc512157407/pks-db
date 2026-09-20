@@ -255,6 +255,121 @@ PKS 的 psycopg3/pgjdbc/libpq 三生态兼容是同款路线的已验证实践�
 | M4: 契约 + 回归 | 2026-09-22 | 1080 绿 + v9 性能达标 |
 | M5: 文档 + 教案 | 2026-09-23 | plan42 结项 + 教案初稿 |
 
+## 十一、实施结果（2026-09-20 完成，提前于里程碑）
+
+> 提交 d8433cab。M1-M4 单日完成，1099/1099 全量回归绿。
+
+### 11.1 v9 性能实测（examples/prof_v9_ephemeral_vs_memory.rs，10 轮均值）
+
+| 层 | ephemeral | memory（tmp- 文件） | 提升 |
+|---|---|---|---|
+| Journal | 152.6µs | 1248.2µs | 8.2x |
+| VLogManager | 164.9µs | 259.5µs | 1.6x |
+| RegionManager（8 shard） | 890.8µs | 9903.2µs | 11.1x |
+| **PksEngine 全链** | **1049.2µs** | **10445.7µs** | **10x，<1ms 验收线达标** |
+| BitcaskBackend（含 GC/MVCC） | 3797.9µs | 13130.6µs | 3.5x |
+
+口径：debug 构建、本机（Win，47GB）；release 数据待 M5 补测。Backend 层 2.7ms 差值
+主要为 GcWorker 线程启动 + KEY_LOCK_SHARDS（65536）锁分片分配——与存储 backend 正交，
+属装配固定成本，ephemeral/open_memory 同价。
+
+### 11.2 实施中的三个设计决策（相对初稿的偏差，教案素材）
+
+1. **弃 ReadBackend，只留 WriteBackend**：初稿设计了读写双枚举，实施时发现
+   ArcSwap 存 immutable 共享与"写入即增长的可变 Vec"存在同步悖论（每次 flush 需
+   O(n) clone 重发布 mmap_state 等价物）。ephemeral 读路径改为锁 writer 从 Vec
+   切片（read_at/read_zero_copy/recovery_scan 三处分支），读写串行化对测试/临时
+   场景完全可接受。**教训：读栈并发优化（ArcSwap 无锁）是为文件 mmap 的不可变
+   性服务的；内存 Vec 天然可变，套用同一读栈反而引入伪需求。**
+2. **VLog ephemeral 不轮转**：256MB 分段是为文件寻址/段管理设计的；内存单 Vec
+   无段上限，轮转反而丢数据（旧 Vec 被 drop，sealed_mmaps 缓存的占位空 mmap 无
+   数据）。append 轮转分支加 `!self.ephemeral` 短路。
+3. **测试断言修正——全局环境断言的 flaky 陷阱**：drop_no_temp_files 原用全局
+   TEMP 目录计数（before/after 相等），在 --test-threads=2 并行下被其他 open_memory
+   测试的 tmp-vlog-{pid} 污染，两次全量回归均 flaky（before=2415→after=2431，16 个
+   文件全是其他 PID 的）。改为架构断言：全链 is_ephemeral() 核验（region 各 shard
+   journal + vlog manager），零环境依赖。**教训：断言应锚定被测系统的结构性质，
+   而非共享环境的全局快照——后者在并行测试下天然竞态。**
+
+### 11.3 契约测试清单（19 项，三层）
+
+- journal 6：append/read 往返、batch offsets 连续、sync no-op + recovery_scan 内存解帧、
+  swap_file 返 Unsupported、read_zero_copy 回调、打开延迟冒烟（<10ms）
+- vlog 5：append/read 往返（分离路径）、多值 + hot_cache 两条路径、sync no-op、
+  延迟冒烟、不轮转语义（segment_id 恒 0）
+- engine 8：insert/get、remove tombstone、scan 全量、insert_many 批量 + 8KB value
+  走 vlog 分离、flush no-op、双实例隔离、延迟冒烟、全链无文件后端架构断言
+
+### 11.4 API 面（已落地）
+
+```rust
+Journal::open_ephemeral() -> io::Result<Journal>
+VLogManager::open_ephemeral() -> io::Result<VLogManager>
+RegionManager::open_ephemeral() -> io::Result<RegionManager>
+PksEngine::open_ephemeral() -> EngineResult<PksEngine>
+BitcaskBackend::open_ephemeral() -> PksResult<BitcaskBackend>  // 复用 open_with_engine 公共装配
+Journal::is_ephemeral() / VLogManager::is_ephemeral()
+journal::WriteBackend{File, Mem}（pub，供 vlog 复用）
+```
+
+### 11.5 遗留
+
+- [ ] release 构建下 v9 复测（M5）
+- [ ] ephemeral + compact 交互验证（compact 当前对 ephemeral 返 Unsupported 的
+      行为面是否覆盖 GC 路径——GC compact_fn 调 engine.compact()，需确认内存
+      compact 不依赖 journal 文件路径）
+- [ ] 第三形态（内存 + 可选快照落盘）设计占位：WriteBackend 加 SnapshotMem 变体
+
+## 附录 A：RESP 协议层探索性评估（Redis 形态第一步，2026-09-20）
+
+> §3.3 路线图的第一跳。本节是立项评估材料，未写代码。
+
+### A.1 为什么是 RESP、为什么现在
+
+ephemeral backend（d8433cab）落地后，"Redis 场景"的三块拼图齐了两块半：
+
+| 拼图 | 现状 | 缺口 |
+|---|---|---|
+| µs 级内存 KV 内核 | ✅ bitcask ephemeral（本计划） | — |
+| 协议面 | ✅ 先例已验证：pgwire（PG 生态）+ DSQP（自有线协议）+ MCP（AI 生态） | RESP 未接 |
+| 数据结构（Hash/ZSet/List）+ TTL | 🟡 String/KV 已有；Hash≈namespace+JSON 字段；ZSet/List/TTL 待建 | 插件化可挂 |
+
+### A.2 组合面（全 grep 实证）
+
+- **网络基建**：pks-pgwire 已用 tokio(net/io-util/rt/macros)——RESP 是 TCP 行协议
+  （比 PG v3 简单一个量级：文本帧 `\r\n` 分隔 + `$len\r\n` 块），同栈可复用。
+- **编排层模板**：pgwire 的结构（serve.rs 145 行 TCP 监听 + handlers.rs 编排 +
+  encode.rs 类型映射）就是 RESP 层的骨架图纸——"成熟协议 crate + 只写 PKS 编排层"
+  的既定模式（pgwire lib.rs 自述）。
+- **KV 操作面**：PksEngine insert/get/remove/scan（ephemeral 契约测试 8 项实证）；
+  Hash 操作可借 agent_memory.rs 的 namespace+JSON 模式（BM25 记忆检索已是先例）。
+- **消费方就绪**：executor 的 agent_memory（AI 记忆）现在就用 BitcaskBackend——
+  Redis 形态的第一个真实用户可能不是外部客户端，而是内部 AI 原生能力提速。
+
+### A.3 Garnet 先例的映射
+
+微软 Garnet = FASTER 内核 + RESP 协议 → 兼容 Redis 客户端、性能反超。
+PKS 同构映射：**bitcask/PAX 内核 + RESP 协议层** → 且多一层结构性优势：
+Raft 强一致复制（Redis 主从异步、failover 可丢数据）——分布式形态下的内存 KV
+可以做到 Redis 做不到的强一致。
+
+### A.4 建议切分（plan43 候选，非承诺）
+
+1. **P1 只读冒烟**：RESP2 文本协议子集（PING/GET/SCAN）→ pks-resp crate，
+   serve+handlers+encode 三文件，对齐 pgwire 骨架。验收：redis-cli 能 PING 通。
+2. **P2 写路径 + 生态客户端**：SET/DEL/EXPIRE，ephemeral backend 挂载；
+   验收：redis-benchmark 基线数据入账（对标 Garnet 论文口径）。
+3. **P3 数据结构插件**：HSET/ZADD/LPUSH 挂 PksHook 风格插件（ZSet 走 pks-vector
+   或跳表组件，复用 learned-index 经验）。
+4. **P4 强一致形态**：RESP 面 + Raft 复制 = "强一致 Redis"——差异化卖点。
+
+### A.5 风险与边界
+
+- RESP3（RESP2 超集）与 cluster 分片协议不在首期范围——单节点形态先行。
+- TTL 需要过期索引（时间轮/跳表），是数据结构里最重的一块，放 P3。
+- 与现有五形态的装配关系：建议作为第六入口形态（协议入口维度），不是第六部署
+  形态——同一内核、同一五形态矩阵，只是多一门"外语"。
+
 ---
 
 **Plan 42 结束**

@@ -151,6 +151,11 @@
           "label": "pks-loom-models",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：22 测试，loom 模型库本身即仿真资产",
           "command": "cargo test --lib -p pks-loom-models -- --test-threads=2"
+        },
+        {
+          "label": "pks-bitcask-ephemeral",
+          "_comment": "plan42 ephemeral 存储模式契约（d8433cab）：journal 6 + vlog 5 + engine 8——append/read 往返、vlog 分离、双实例隔离、swap_file Unsupported、全链无文件后端架构断言。挂夜巡防文件路径回归殃及 ephemeral 分支。",
+          "command": "cargo test --lib -p pks-bitcask ephemeral -- --test-threads=2"
         }
       ]
     },
