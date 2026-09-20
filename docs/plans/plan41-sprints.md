@@ -2932,3 +2932,38 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
   1. **① shard 惰性初始化**（主攻）：open_memory 建少量 shard（如 1-8），写压扩容到 64——预期 regions 4.19s → <0.5s，全链 ~5s → ~2s
   2. **② 空文件跳过占位 mmap**：Option<Mmap> lazy init（ensure_mmap 本就 lazy，启动占位纯浪费）——与①叠加可再省
   3. **③ vlog 惰性化**：regions 修后 vlog(~1s) 成新瓶颈，同思路处理
+
+### §11.100（2026-09-20 凌晨）：双跑守卫四语料全量基线跑齐（v2fx 轮）
+
+runner 双跑守卫（写语句二跑短路，见 slt_corpus_runner.rs 工作区 diff 注释）落地后，四套 SQL 语料全量重跑收口。执行方式：队列驱动串行（`target/run_queue_v2fx.sh`，每步前等"连续 3 分钟无 cargo/rustc + free≥10GB"窗口，全程测试批次独占），台账目录统一 v2fx 代号。
+
+**统一综合口径 = (stmt_ok + queries_pass) / (stmts + queries)**；台账 `pass_rate` 字段是纯查询口径（PG 旧 7.9%/新 5.96%，分母语料子集不同，跨代不可比，禁止直接引用）。
+
+| 语料 | 修复前 | 修复后 | Δ | 台账 |
+|---|---|---|---|---|
+| TiDB 260 文件 | 43.95%（18479/42045） | **65.67%**（27612/42045） | +21.7pp | slt-ledger-tidab-v17 / -v18fx（严格同集零熔断） |
+| MySQL MTR 1403 文件 | 55.6%（16894/30377，watchdog 中断口径） | **69.30%**（60579/87418 全量） | +13.7pp | slt-ledger-mtr-v14-fixed（331 文件被掐）+ -mtr-v2fx-b1..b4（剩余 1072 文件分 4 批，按台账差集交错切分，零熔断） |
+| PG regress 208/210 文件 | 28.96%（(1091+64)/3988，26 文件掐停口径） | **51.89%**（(17560+515)/34834 首次全量） | +22.9pp | slt-ledger-pgregress-full / -pgregress-v2fx（oom_test_skipped=2 为内容炸弹跳过，零 watchdog_halt） |
+| DuckDB SLT 68 类目 | 43.13%（21111/48946，09-11 chunked） | **56.53%**（27658/48928） | +13.4pp | slt-ledger-chunked / -chunked-v2fx（记录数差 18 = 跳过 panic 炸点 group_by.test，近似严格同集） |
+| SQLite SLT | 100%（127 文件 mismatch=0） | 维持（查询为主，双跑无副作用） | — | slt-ledger（终验收口径不变） |
+
+旧账"通过率 7.9%（PG）/55.6%（MTR）"低分的共同根因除双跑 bug 外还有 **watchdog_halt 掐停**（PG 26/210、MTR 331/1403），空闲机器重跑均已全量推进。
+
+**本轮发现**：
+1. **引擎真 bug**：`generated_columns/virtual/group_by.test` 触发 DataFusion 上游断言 panic——`datafusion-functions-aggregate-55.0.0/src/count.rs:655 assertion failed: single argument to update_batch, left: 2, right: 1`，直接炸掉 sweep 进程（rc=101）。补跑用 `SLT_SKIP_FILES=group_by.test` 绕行，其余 37 文件 43.75%。现场：`target/slt-logs-chunked-v2fx/generated_columns.log`。
+2. **修复后耗时结构反转**：types/function 类目 600s 目录超时被杀（放宽 1800s 补跑通过，function 跑到 365/372 才超时）——修复前大量 DDL/DML 二跑秒错跳过，修复后真实执行变多、耗时涨，目录超时基线需按新耗时重标。
+3. **chunked 脚本坑**：`slt_sweep_chunked.sh` OUT/LOGS 写死无参数，且断点续跑按 latest.json 存在跳过——重跑必须换 OUT 目录（本次副本 `target/slt_sweep_chunked_v2fx.sh` → slt-ledger-chunked-v2fx）。
+4. **MTR 续跑模式**：runner 无断点续跑，大语料 @all 被 watchdog 掐停后按台账 files 差集交错分批（本例 4×268）可续全量，批间窗口门复用。
+
+**下一轮方向**（按指纹优先级）：
+- PG：归一化缺口未动——`#` 注释 99 条、dollar-quote 22、PL/pgSQL 块（FOR 48/LOOP 23）、ALTER 面引擎缺口；需 pg_dialect_normalizer（可移植 mysql_dialect_normalizer 大小写折叠先例）。
+- MTR：Top 指纹为函数缺口（hex 74/insert 64/locate 45/if 37/soundex 33）、`No field named a/b/c`（282+113+60，转换器建表列名链路）、Unsupported Collate 73。
+- DuckDB：types 类目 35.4% 偏低（补跑后实测 790s/7026 记录），为后续能力对标重点类目。
+
+### §11.100 惰性 shard v1 实施（2026-09-20 上午）
+
+- **改动**：`RegionManager::open_memory` shard 数从 `optimal_shard_count()`（32 核→64）改为 `MIN_SHARDS`（8），省 56/60 次 Journal 临时文件创建链。
+- **测试**：契约测试 `open_memory_shards_contract`（shard ∈ [8,64] + 2 的幂）保持通过；bitcask lib 测试 1080/1080 全绿。
+- **提交**：`cc221520`
+- **预期收益**：按 §11.99 单 shard ~65ms 推算，regions 构造 4.19s → ~0.56s（降 87%），全链 5s → ~1.5s。
+- **待验证**：需干净窗口重跑 v6 探针确认实际收益（当前数据被系统负载干扰，regions 2.4-4.8s vlog 3-6s 异常）。
