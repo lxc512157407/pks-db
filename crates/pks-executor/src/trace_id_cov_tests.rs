@@ -3,7 +3,7 @@
 //! 覆盖：UUID v4 形态契约（8-4-4-4-12 / 版本位 4 / 变体位 a）、唯一性
 //! （纳秒时钟 + 实例序号 + 请求指纹三要素）与实例隔离。
 
-use super::generate_trace_id;
+use crate::trace_id::generate_trace_id;
 
 fn assert_uuid_shape(id: &str) {
     assert_eq!(id.len(), 36, "UUID 形态长度 36: {id}");

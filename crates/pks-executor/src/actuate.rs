@@ -180,7 +180,7 @@ impl DsqpExecutor {
     /// （notification_log / trigger_log / script_log）在新库首用即建——
     /// 此前直接 storage.insert，冷库首条 actuate 报 TABLE_NOT_FOUND。
     /// `string_cols` 为字符串列名（id PK i64 自动加，fired 布尔列可空传）。
-    fn ensure_actuate_log_table(
+    pub(crate) fn ensure_actuate_log_table(
         &self,
         table: &str,
         string_cols: &[&str],
@@ -229,7 +229,7 @@ impl DsqpExecutor {
     }
 
     /// 执行内部触发器 — 查找已注册触发器并标记触发（写入 trigger_log 表）
-    fn execute_trigger(&self, name: &str, payload: &Value) -> PksResult<Value> {
+    pub(crate) fn execute_trigger(&self, name: &str, payload: &Value) -> PksResult<Value> {
         if name.is_empty() {
             return Err(PksError::ValidationError("trigger name must not be empty".into()));
         }
@@ -372,7 +372,7 @@ impl DsqpExecutor {
     }
 
     /// 执行自定义脚本 — 通过 SandboxRegistry 权限检查后写入 script_log 表
-    fn execute_script(&self, name: &str, params: &Value) -> PksResult<Value> {
+    pub(crate) fn execute_script(&self, name: &str, params: &Value) -> PksResult<Value> {
         if name.is_empty() {
             return Err(PksError::ValidationError("script name must not be empty".into()));
         }

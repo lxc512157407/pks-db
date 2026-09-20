@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 impl DsqpExecutor {
     /// M9: 从 push 队列取出待推送事件
-    pub(super) fn handle_watch_push(
+    pub(crate) fn handle_watch_push(
         &self,
         req: &DsqpRequest,
         data_map: &HashMap<String, serde_json::Value>,
@@ -68,7 +68,7 @@ impl DsqpExecutor {
     }
 
     /// M9: 清理 push 队列 + 取消回调
-    pub(super) fn handle_watch_stop(
+    pub(crate) fn handle_watch_stop(
         &self,
         req: &DsqpRequest,
         data_map: &HashMap<String, serde_json::Value>,
@@ -104,7 +104,7 @@ impl DsqpExecutor {
     }
 
     /// M9: Pull 模式事件拉取
-    pub(super) fn handle_subscribe_pull(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+    pub(crate) fn handle_subscribe_pull(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let since = req.since.unwrap_or(0);
         let limit = req
             .pagination
@@ -175,7 +175,7 @@ impl DsqpExecutor {
         })
     }
 
-    fn change_event_to_row(event: &ChangeEvent) -> HashMap<String, serde_json::Value> {
+    pub(crate) fn change_event_to_row(event: &ChangeEvent) -> HashMap<String, serde_json::Value> {
         let mut row = HashMap::new();
         row.insert(
             "event_type".into(),

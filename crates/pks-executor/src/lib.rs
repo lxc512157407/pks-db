@@ -520,6 +520,74 @@ mod concurrency_dirty_read_tests;
 #[cfg(all(test, feature = "_engine-tests-migrated"))]
 mod executor_core_coverage_supplement_tests;
 
+// ============================================================================
+// BATCH-9 9-🟠-5 孤儿测试批量在册（2026-09-21 甄别处置，逐文件 API 依赖面实证）：
+// 磁盘 20 个 *tests*.rs 无 mod 注册。分类：
+//   A. PksDb 级（S5 断链同款）→ _engine-tests-migrated 门控（executor_bug_hunt_boundary / multi_instance）
+//   B. crate 内 API（DsqpExecutor/BitcaskBackend 级）→ 直接注册（15 个）
+//   C. failpoints 注入面 → failpoints 门控（state_batch_fp / transaction_state_fp）
+//   D. select_gsi_cov_tests：同事 WIP 编辑中，本轮不处置（清册见 BATCH-9）
+// 默认 `cargo test --lib` 即覆盖 B 类；A 类待 engine 搬迁；C 类随 failpoints 档（夜巡 failpoints 组）。
+// ============================================================================
+
+// —— A 类：S5 断链，_engine-tests-migrated 门控 ——
+#[cfg(all(test, feature = "_engine-tests-migrated"))]
+mod executor_bug_hunt_boundary_tests;
+
+#[cfg(all(test, feature = "_engine-tests-migrated"))]
+mod multi_instance_tests;
+
+// —— C 类：failpoints 注入面 ——
+#[cfg(all(test, feature = "failpoints"))]
+mod state_batch_fp_tests;
+
+#[cfg(all(test, feature = "failpoints"))]
+mod transaction_state_fp_tests;
+
+// —— B 类：crate 内 API，直接注册 ——
+// （select_arrow_passthrough_tests / p0_passthrough_bench_tests 摘回：依赖的
+//   arrow_ipc/arrow_array 不在 executor 依赖面 + crate::arrow_util::arrow_passthrough_type
+//   已不存在——测试锚定的 arrow 透传接口面已被重构，重写前不注册，见 BATCH-9 9-🟠-5）
+#[cfg(test)]
+mod actuate_cov_tests;
+
+// watch/subscribe 推拉面在 distributed 门控内（agent_memory_helpers impl 块同款 cfg）
+#[cfg(all(test, feature = "distributed"))]
+mod agent_memory_helpers_cov_tests;
+
+#[cfg(test)]
+mod dispatch_cov_tests;
+
+#[cfg(test)]
+mod dispatch_m_cov_tests;
+
+#[cfg(test)]
+mod dispatch_validate_cov_tests;
+
+#[cfg(test)]
+mod insert_b8_ttl_cov_tests;
+
+#[cfg(test)]
+mod occ_repro_probe_tests;
+
+#[cfg(test)]
+mod select_hooks_cov_tests;
+
+#[cfg(test)]
+mod select_insert_cov_tests;
+
+#[cfg(test)]
+mod state_cov_tests;
+
+#[cfg(test)]
+mod state_select_cov_tests;
+
+#[cfg(test)]
+mod trace_id_cov_tests;
+
+#[cfg(test)]
+mod transaction_txn_writes_tests;
+
 #[cfg(test)]
 mod executor_concurrent_tests;
 
