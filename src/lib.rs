@@ -104,6 +104,11 @@ pub mod net_guard;
 pub mod net_guard_core;
 pub mod plugin;
 pub mod protocol;
+/// RESP 协议面（plan43：Redis 生态接入）。本体在 [`pks_resp`] crate，
+/// 此处转发保持 `pks_db::resp::` 引用路径（与 pgwire 同构）。
+pub mod resp {
+    pub use pks_resp::*;
+}
 pub mod storage;
 
 // SQL 兼容插件（feature gate 控制）

@@ -160,6 +160,188 @@ pub async fn write_reply<W: AsyncWriteExt + Unpin>(
     w.flush().await
 }
 
+/// 多条响应一次编码一次写出（流水线批写：N 条回复 1 次 syscall 而非 N 次）
+pub async fn write_replies<W: AsyncWriteExt + Unpin>(
+    w: &mut W,
+    replies: &[Reply],
+) -> io::Result<()> {
+    let mut out = Vec::with_capacity(replies.len() * 8);
+    for r in replies {
+        r.encode_into(&mut out);
+    }
+    w.write_all(&out).await?;
+    w.flush().await
+}
+
+// ── 流水线批读（v7e）：内部缓冲 + 同步解析 ────────────────────────────
+//
+// P1 版每命令多次小 read syscall（每 bulk 至少 3 次），P=50 流水线下
+// syscalls/批 = O(50×3+)，把服务端钉在 ~200-450K ops/s。批读缓冲把
+// syscall 摊到每缓冲块一次，解析纯内存切片。
+
+/// 流水线读缓冲：8KB 内部缓冲，从流补货后同步切出尽可能多的完整命令。
+pub struct RespReadBuf {
+    buf: Vec<u8>,
+    /// buf 已消费起点（命令解析游标）
+    pos: usize,
+}
+
+impl RespReadBuf {
+    pub fn new() -> Self {
+        Self { buf: Vec::with_capacity(8 * 1024), pos: 0 }
+    }
+
+    /// 补货并解析一批命令。返回 Ok(None) = 对端关闭；协议错透传。
+    pub async fn read_commands<R: AsyncReadExt + Unpin>(
+        &mut self,
+        r: &mut R,
+    ) -> io::Result<Option<()>> {
+        loop {
+            // 1) 缓冲内已有 ≥1 条完整命令即返回（上限 256 条/批）
+            let mut probe = self.pos;
+            let mut count = 0;
+            while count < 256 {
+                match parse_command(&self.buf[probe..])? {
+                    Some((_, consumed)) => {
+                        probe += consumed;
+                        count += 1;
+                    }
+                    None => break,
+                }
+            }
+            if count > 0 {
+                return Ok(Some(()));
+            }
+            // 2) 压实未消费区并补货 8KB
+            self.buf.drain(..self.pos);
+            self.pos = 0;
+            let old_len = self.buf.len();
+            if self.buf.capacity() < old_len + 8 * 1024 {
+                self.buf.reserve(8 * 1024);
+            }
+            self.buf.resize(old_len + 8 * 1024, 0);
+            let n = r.read(&mut self.buf[old_len..]).await?;
+            self.buf.truncate(old_len + n);
+            if n == 0 {
+                return Ok(None); // 对端关闭且无残留
+            }
+        }
+    }
+
+    /// 取出一条已解析的命令（消费游标推进）。无则 None。
+    /// 空 inline 行（纯 CRLF）按 Redis 契约静默跳过——真 Redis 对空行零回复
+    ///（nc 实测 2026-09-21：`PING\r\n\r\nPING\r\n` → 两个 +PONG，无 ERR）；
+    /// redis-cli --pipe 每批结尾的空行使旧实现回 "ERR empty command"。
+    pub fn take_command(&mut self) -> Option<Command> {
+        loop {
+            let (cmd, consumed) = parse_command(&self.buf[self.pos..]).ok()??;
+            self.pos += consumed;
+            if !cmd.args.is_empty() {
+                return Some(cmd);
+            }
+            // 空命令（空行/空数组）：游标已推进，继续取下一条
+        }
+    }
+}
+
+impl Default for RespReadBuf {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 同步解析一条完整命令。Some((cmd, consumed))；None = 数据不完整；
+/// Err = 协议错误。
+fn parse_command(buf: &[u8]) -> io::Result<Option<(Command, usize)>> {
+    if buf.is_empty() {
+        return Ok(None);
+    }
+    if buf[0] == b'*' {
+        let Some((n, mut p)) = parse_int_line(buf, 1)? else {
+            return Ok(None);
+        };
+        if n < 0 || n > 1024 {
+            return Err(proto_err("invalid array length"));
+        }
+        let mut args = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            if buf.len() <= p {
+                return Ok(None);
+            }
+            if buf[p] != b'$' {
+                return Err(proto_err("expecting bulk '$' in array"));
+            }
+            let Some((len, q)) = parse_int_line(buf, p + 1)? else {
+                return Ok(None);
+            };
+            p = q;
+            if len < 0 || len > MAX_BULK_BYTES as i64 {
+                return Err(proto_err("bulk length out of range"));
+            }
+            let end = p.checked_add(len as usize).and_then(|e| e.checked_add(2));
+            let Some(end) = end else {
+                return Err(proto_err("bulk length out of range"));
+            };
+            if buf.len() < end {
+                return Ok(None);
+            }
+            if &buf[end - 2..end] != b"\r\n" {
+                return Err(proto_err("expecting CRLF after bulk"));
+            }
+            args.push(buf[p..p + len as usize].to_vec());
+            p = end;
+        }
+        Ok(Some((Command { args }, p)))
+    } else {
+        // inline：CRLF 行
+        let Some(nl) = buf.windows(2).position(|w| w == b"\r\n") else {
+            // 超长防御
+            if buf.len() > MAX_COMMAND_BYTES as usize {
+                return Err(proto_err("inline command too long"));
+            }
+            return Ok(None);
+        };
+        let line = &buf[..nl];
+        let args = line
+            .split(|b| *b == b' ' || *b == b'\t')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_vec())
+            .collect();
+        Ok(Some((Command { args }, nl + 2)))
+    }
+}
+
+/// 同步版整型行解析（*N / $len 头）。None = 不完整；Err = 非法。
+fn parse_int_line(buf: &[u8], mut p: usize) -> io::Result<Option<(i64, usize)>> {
+    let start = p;
+    loop {
+        if p >= buf.len() {
+            return Ok(None);
+        }
+        if p - start > 32 {
+            return Err(proto_err("integer line too long"));
+        }
+        if buf[p] == b'\r' {
+            if p + 1 >= buf.len() {
+                return Ok(None);
+            }
+            if buf[p + 1] != b'\n' {
+                return Err(proto_err("expecting LF after CR"));
+            }
+            let s = std::str::from_utf8(&buf[start..p])
+                .map_err(|_| proto_err("invalid integer line"))?;
+            let v: i64 = s
+                .parse()
+                .map_err(|_| proto_err("invalid integer line"))?;
+            return Ok(Some((v, p + 2)));
+        }
+        if !(buf[p].is_ascii_digit() || buf[p] == b'-') {
+            return Err(proto_err("invalid integer line"));
+        }
+        p += 1;
+    }
+}
+
 // ── 内部：行读取辅助 ─────────────────────────────────────────────────
 
 fn proto_err(msg: &str) -> io::Error {

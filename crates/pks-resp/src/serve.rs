@@ -26,6 +26,10 @@ impl Default for RespConfig {
     }
 }
 
+/// TTL 主动扫描周期（A.11）。Redis 默认 10Hz；这里 1s——冷 key 清理
+/// 时效要求远低于惰性路径，空索引时 tick 成本为零（免锁快判）。
+const SWEEP_INTERVAL_MS: u64 = 1000;
+
 /// RESP 服务句柄（P1：直接持有引擎 Arc；P2 接 root server 装配时换 PksDb）
 pub struct RespServer;
 
@@ -42,11 +46,32 @@ impl RespServer {
     /// 挂既有引擎（P2 root server 装配用；测试用 127.0.0.1:0 拿临时端口）
     pub async fn serve(engine: Arc<PksEngine>, cfg: RespConfig) -> std::io::Result<()> {
         let handler = RespHandler::new(engine);
+        // TTL 索引重建（A.10）：持久化模式重启后 ttl_index/ttl_any 是空表，
+        // 但引擎内 TAG_TTL 键仍在——不重建则过期语义静默丢失（EXPIRE 过的
+        // key 永不过期）。启动全量扫描回填；ephemeral 空库即刻返回。
+        handler.rebuild_ttl_index();
         let listener = TcpListener::bind(&cfg.addr).await?;
         Self::serve_listener(handler, listener).await
     }
 
-    async fn serve_listener(handler: RespHandler, listener: TcpListener) -> std::io::Result<()> {
+    pub async fn serve_listener(handler: RespHandler, listener: TcpListener) -> std::io::Result<()> {
+        // TTL 主动过期扫描后台任务（A.11）：惰性删除只清被访问的 key，冷 key
+        // 滞留内存；ticker 每 SWEEP_INTERVAL_MS 一轮（索引空时 sweep 零成本
+        // ——ttl_any 免锁快判）。spawn 在 accept 循环外，随进程退出。
+        {
+            let sweeper = handler.clone_shallow();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_millis(SWEEP_INTERVAL_MS));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tick.tick().await;
+                    let n = crate::commands_ext::sweep_expired(&sweeper);
+                    if n > 0 {
+                        tracing::debug!(expired = n, "TTL sweep");
+                    }
+                }
+            });
+        }
         loop {
             let (socket, peer) = match listener.accept().await {
                 Ok(v) => v,
@@ -67,27 +92,46 @@ impl RespServer {
     }
 }
 
-/// 单连接命令循环：读命令 → dispatch → 写响应；QUIT/IO 错误/协议错 → 关连接
+/// 单连接命令循环（v7e 流水线版）：批读 → 攒批分发（SET 走 insert_many）→
+/// 批写。P1 逐命令版每命令 3+ 次 syscall（每 bulk 逐段 read_exact），流水线
+/// 客户端（P=50）下把服务端钉在 ~200-450K ops/s；批读缓冲 + 批写把 syscall
+/// 摊到每 8KB/批一次。QUIT/IO 错误/协议错 → 关连接。
 async fn connection_loop(
     socket: tokio::net::TcpStream,
     handler: &RespHandler,
 ) -> std::io::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let (mut r, mut w) = socket.into_split();
+    let (mut r, w) = socket.into_split();
+    let mut wr = tokio::io::BufWriter::new(w);
+    let mut rbuf = crate::codec::RespReadBuf::new();
+    let mut cmds: Vec<crate::codec::Command> = Vec::with_capacity(64);
+    let mut replies: Vec<crate::codec::Reply> = Vec::with_capacity(64);
 
     loop {
-        // codec 直接读流（P1 不做 BufReader 复用——每命令一次 syscall 量级足够冒烟）
-        let cmd = read_command(&mut r).await?;
-        let Some(cmd) = cmd else {
-            return Ok(()); // 对端关闭
-        };
-        let is_quit = cmd.name() == "quit";
-        let reply = handler.dispatch(&cmd);
-        write_reply(&mut w, &reply).await?;
-        if is_quit {
+        // 批读：补货并确认至少 1 条完整命令可用（对端关闭 → 退出）
+        if rbuf.read_commands(&mut r).await?.is_none() {
+            return Ok(());
+        }
+        // 取出本批命令（read_commands 上限 256；QUIT 截断批尾——Redis 语义：
+        // QUIT 之后的命令不再执行）
+        cmds.clear();
+        let mut saw_quit = false;
+        while let Some(c) = rbuf.take_command() {
+            if c.name() == "quit" {
+                cmds.push(c);
+                saw_quit = true;
+                break;
+            }
+            cmds.push(c);
+        }
+        // 攒批分发（连续 SET 批量化）+ 一次写出
+        replies.clear();
+        handler.dispatch_chunk(std::mem::take(&mut cmds), &mut replies);
+        crate::codec::write_replies(&mut wr, &replies).await?;
+        if saw_quit {
             // QUIT 先回 +OK 再关（Redis 契约）
-            let _ = w.shutdown().await;
+            let _ = wr.shutdown().await;
             return Ok(());
         }
     }
@@ -100,7 +144,15 @@ fn io_other(e: pks_bitcask::bitcask::EngineError) -> std::io::Error {
 impl RespHandler {
     /// 浅克隆（engine Arc 克隆）
     fn clone_shallow(&self) -> Self {
-        Self::new(std::sync::Arc::clone(&self.engine))
+        // 四 Arc 共享：engine（同一引擎）/ ns_ready（ns 建好全局生效）/
+        // ttl_index + ttl_any（TTL 索引跨连接共享——EXPIRE 与 GET 不同连接
+        // 时索引不共享会把惰性过期弄丢，redis-cli 实连 2026-09-21 抓到的回归）
+        Self {
+            engine: std::sync::Arc::clone(&self.engine),
+            ns_ready: std::sync::Arc::clone(&self.ns_ready),
+            ttl_index: std::sync::Arc::clone(&self.ttl_index),
+            ttl_any: std::sync::Arc::clone(&self.ttl_any),
+        }
     }
 }
 

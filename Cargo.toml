@@ -141,6 +141,12 @@ name = "pks-pgwire-server"
 path = "src/bin/pgwire-server.rs"
 required-features = ["pg-wire"]
 
+# RESP 协议服务器（独立 bin：redis-cli/py-redis/Jedis 对打入口，plan43）。
+# cargo run --bin pks-resp-server [-- --port 6379]；默认 127.0.0.1:7639
+[[bin]]
+name = "pks-resp-server"
+path = "src/bin/resp-server.rs"
+
 [features]
 # 五形态定义：正向组合，不依赖 default
 # embedded = 嵌入式 AI 原生（含 DataFusion SQL 引擎 + sql-core 测试）
@@ -327,6 +333,9 @@ pks-sql-compat = { path = "crates/pks-sql-compat", optional = true }
 # crypto-gm 转发路径的编译兜底已补在 pks-datafusion 侧（其 crypto-gm feature 含 datafusion-integration）
 pks-datafusion = { path = "crates/pks-datafusion", optional = true, default-features = false }
 pks-pgwire = { path = "crates/pks-pgwire", optional = true }
+# RESP 生态接入（plan43）：Redis 客户端直连面。非 optional——RESP 无重依赖
+#（tokio net + pks-bitcask），裁剪形态也可带（区别于 pgwire 的重栈）。
+pks-resp = { path = "crates/pks-resp" }
 # default-features=false（2026-09-05）：pks-mcp default 含 http-server/distributed/
 # crypto-gm/vector-search/fulltext，曾被根包 default-features 传递拉进 embedded 裁剪
 # 形态（体积泄漏根因）；所需能力由根包同名 feature 显式转发

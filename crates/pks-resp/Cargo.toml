@@ -10,6 +10,8 @@ publish = false
 pks-bitcask = { path = "../pks-bitcask" }
 tokio = { version = "1", features = ["net", "io-util", "rt", "macros"] }
 tracing = "0.1"
+# TTL 内存索引（plan43 A.8）：GET 热路径免引擎点查
+parking_lot = "0.12"
 
 [lints]
 workspace = true

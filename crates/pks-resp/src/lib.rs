@@ -1,4 +1,4 @@
-//! pks-resp — RESP2 协议面（Redis 生态接入，plan42 附录 A / plan43 P1）
+//! pks-resp — RESP2 协议面（Redis 生态接入，plan42 附录 A / plan43）
 //!
 //! # 定位：生态接入，不是新存储引擎
 //!
@@ -6,15 +6,16 @@
 //! backend，plan42）暴露成 Redis 客户端能说的语言。RESP2 是文本行协议，
 //! 编解码手写（~200 行）优于引入协议 crate——协议面全部可控。
 //!
-//! # P1 范围（明示边界）
+//! # 命令面（P1 + 扩展）
 //!
-//! - ✅ RESP2：Array of Bulk String（redis-cli/所有官方客户端路径）+ inline
-//!   command（telnet 手测路径）
-//! - ✅ 命令：PING/ECHO/GET/SET/DEL/EXISTS/DBSIZE/KEYS/SCAN/SELECT 0/QUIT/COMMAND
-//! - ❌ 写路径外的数据结构（HSET/ZADD/LPUSH）：P3 插件
-//! - ❌ TTL（EXPIRE）：P3（需过期索引）
-//! - ❌ RESP3 / cluster / 事务（MULTI/EXEC）：后续
-//! - ❌ FLUSHALL/FLUSHDB：P1 拒绝（引擎级 clear 面待评估）
+//! - ✅ 基础：PING/ECHO/GET/SET/DEL/EXISTS/DBSIZE/KEYS/SCAN/SELECT 0/QUIT/COMMAND
+//! - ✅ 字符串扩展：INCR/DECR/INCRBY/DECRBY/APPEND/STRLEN/MSET/MGET/GETSET/TYPE/FLUSHDB
+//! - ✅ Hash：HSET/HGET/HDEL/HGETALL/HLEN/HKEYS/HVALS/HEXISTS/HINCRBY
+//! - ✅ List：LPUSH/RPUSH/LPOP/RPOP/LRANGE/LLEN/LINDEX/LTRIM
+//! - ✅ Set：SADD/SREM/SMEMBERS/SISMEMBER/SCARD
+//! - ✅ ZSet：ZADD/ZRANGE/ZREVRANGE/ZSCORE/ZCARD/ZREM
+//! - ✅ TTL：EXPIRE/PEXPIRE/TTL/PTTL/PERSIST/SETEX/PSETEX（惰性过期）
+//! - ❌ RESP3 / cluster / 事务（MULTI/EXEC）/ PubSub：后续
 //!
 //! # 挂载形态
 //!
@@ -29,6 +30,10 @@
 pub mod codec;
 pub mod handlers;
 pub mod serve;
+pub(crate) mod structures;
+pub(crate) mod commands_ext;
+#[cfg(test)]
+mod commands_ext_tests;
 
 pub use handlers::RespHandler;
 pub use serve::{RespConfig, RespServer};

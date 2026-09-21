@@ -14,19 +14,52 @@ pub const RESP_NS: &str = "resp";
 /// MATCH/COUNT 参数接受但 COUNT 生效、MATCH 留 P2（正则面待评估）。
 pub struct RespHandler {
     pub(crate) engine: std::sync::Arc<PksEngine>,
+    /// ensure_ns 一次性缓存：namespace 建好后不再重复 create_namespace
+    ///（v7d 实测：每 SET 走一次 create_namespace 使 SET 掉到 ~1.3K ops/s；
+    /// 加缓存后 SET ~144K@16 并发，resp_p2_bench 2026-09-20）
+    /// Arc 共享：缓存语义属于引擎（ns 是否已建），不随 clone_shallow 每连接重置
+    pub(crate) ns_ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// TTL 内存索引：只记**带 TTL** 的 key（deadline_ms）。绝大多数 key 无
+    /// TTL——GET 热路径先查此表，miss 即免掉一次引擎 TTL 键点查（每 GET
+    /// 两次引擎 get 各过一遍 advise_all，实测把 GET 从 3.9M 压到 2.5M）。
+    /// 引擎内 TAG_TTL 键仍是持久真身（重启/多进程不漂移），此表纯加速。
+    /// 清理三途径：过期删除时 / PERSIST 时 / DEL 级联时。
+    ///（P2 单进程内存态：无跨进程失效问题；持久化多进程形态需上锁协议，留 P4）
+    pub(crate) ttl_index: std::sync::Arc<parking_lot::RwLock<std::collections::HashMap<Vec<u8>, u64>>>,
+    /// TTL 索引空表免锁快判：false = 索引无任何 TTL key，GET 热路径连
+    /// RwLock 读锁都不拿（A.9：读锁本身把 GET 从 3.4M 压到 2.4M）。
+    /// 维护点：ttl_set 置 true；索引清空时回 false（过期/PERSIST/DEL）。
+    /// 与 RwLock 的一致性：置 true 在拿写锁**前**（宁可多拿一次锁不可漏判），
+    /// 回 false 在拿写锁**后**（索引确已空）——false 判定永远保守安全。
+    pub(crate) ttl_any: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl RespHandler {
     pub fn new(engine: std::sync::Arc<PksEngine>) -> Self {
-        Self { engine }
+        Self {
+            engine,
+            ns_ready: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            ttl_index: std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new())),
+            ttl_any: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
     }
 
     /// 首次写时惰性建 namespace（幂等：已存在不算错——create_namespace 对
     /// 重复创建返回 NamespaceExists，insert 则要求 ns 先存在）
-    fn ensure_ns(&self) -> Result<(), String> {
+    pub(crate) fn ensure_ns(&self) -> Result<(), String> {
+        // 快路径：建好后永不再调（create_namespace 每次写 ns frame，热路径禁不起）
+        if self.ns_ready.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
         match self.engine.create_namespace(RESP_NS) {
-            Ok(()) => Ok(()),
-            Err(pks_bitcask::bitcask::EngineError::NamespaceExists(_)) => Ok(()),
+            Ok(()) => {
+                self.ns_ready.store(true, std::sync::atomic::Ordering::Release);
+                Ok(())
+            }
+            Err(pks_bitcask::bitcask::EngineError::NamespaceExists(_)) => {
+                self.ns_ready.store(true, std::sync::atomic::Ordering::Release);
+                Ok(())
+            }
             Err(e) => Err(format!("namespace create failed: {e:?}")),
         }
     }
@@ -45,13 +78,9 @@ impl RespHandler {
                 Some(msg) => Reply::Bulk(Some(msg.clone())),
                 None => Reply::err("wrong number of arguments for 'echo'"),
             },
-            "get" => self.cmd_get(rest),
             "set" => self.cmd_set(rest),
-            "del" => self.cmd_del(rest),
             "exists" => self.cmd_exists(rest),
-            "dbsize" => self.cmd_dbsize(),
-            "keys" => self.cmd_keys(),
-            "scan" => self.cmd_scan(rest),
+            // get/del/keys/scan/dbsize 走 commands_ext 的 TTL 感知/内部键过滤版
             // 兼容单库语义：SELECT 0 通过，其他 db 拒绝（P2 做 16 库映射）
             "select" => match rest.first() {
                 Some(idx) if idx == b"0" => Reply::ok(),
@@ -63,10 +92,13 @@ impl RespHandler {
             )]),
             // QUIT 回 +OK（连接关闭由 serve 层处理——它看命令名）
             "quit" => Reply::ok(),
-            "flushall" | "flushdb" => {
-                Reply::Error("ERR P1 disabled: FLUSH is out of scope (see pks-resp lib.rs)".into())
+            // 扩展命令（Hash/List/Set/ZSet/TTL/字符串扩展 + TTL 感知核心命令）：转发到 commands_ext
+            _ => {
+                if let Some(reply) = crate::commands_ext::dispatch(self, &name, rest) {
+                    return reply;
+                }
+                Reply::err(format!("unknown command '{name}'"))
             }
-            _ => Reply::err(format!("unknown command '{name}'")),
         }
     }
 
@@ -298,9 +330,11 @@ mod tests {
     #[test]
     fn unknown_command() {
         let h = handler();
+        // ZADD 等已是实现命令——未知命令样本换未实现的命令名；
+        // name() 小写化回显属当前实现痕迹（原版注释已定性）
         assert_eq!(
-            h.dispatch(&cmd(&["ZADD"])).encode(),
-            b"-ERR unknown command 'zadd'\r\n"
+            h.dispatch(&cmd(&["NOTACOMMAND"])).encode(),
+            b"-ERR unknown command 'notacommand'\r\n"
         );
     }
 

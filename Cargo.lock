@@ -6035,6 +6035,7 @@ dependencies = [
  "pks-pgwire",
  "pks-plugin-core",
  "pks-protocol",
+ "pks-resp",
  "pks-spatial",
  "pks-sql-compat",
  "pks-storage",
@@ -6452,6 +6453,7 @@ dependencies = [
 name = "pks-resp"
 version = "0.1.0"
 dependencies = [
+ "parking_lot",
  "pks-bitcask",
  "tokio",
  "tracing",
