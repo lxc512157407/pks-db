@@ -26,8 +26,22 @@ fn gsi_record_ptr(key: i64) -> Option<RecordPtr> {
     (key >= 0).then_some(key as u64 & 0x0000_FFFF_FFFF_FFFF)
 }
 
+/// GSI field 键的表隔离前缀（10-🟠-4 修复）。
+///
+/// 根因：equality/range 索引的键原为裸 `field`，RecordPtr 编码不含表名
+/// （纯 key 低 48 位）——A 表谓词查询触发 ensure_global_secondary_index
+/// 全表建索引后，B 表再建索引时两表同 key 行的 ptr 混入同一
+/// `(field, value)` 桶，probe_gsi lookup 返回跨表 ptr 列表，
+/// `storage.get(req.table, key)` 对同 key 行各命中一次 → SELECT 行翻倍
+/// （pairs_v1 line 120/168 实锤）。修复：索引键带 `"table::field"` 前缀，
+/// 表间桶天然隔离；remove_ptr 走 reverse 索引记录的原始键，同样只清
+/// 本表条目（跨表同 ptr 不再误删）。
+pub(crate) fn gsi_field_key(table: &str, field: &str) -> String {
+    format!("{table}::{field}")
+}
+
 /// 将一行数据提取为 GSI 记录（B81: 已实例化，通过 executor 方法调用）
-fn build_gsi_records(row: &Row) -> Vec<(String, String, Option<f64>, RecordPtr)> {
+fn build_gsi_records(table: &str, row: &Row) -> Vec<(String, String, Option<f64>, RecordPtr)> {
     // G3：负 key 不编码（见 gsi_record_ptr）
     let Some(ptr) = gsi_record_ptr(row.key) else {
         return Vec::new();
@@ -43,7 +57,7 @@ fn build_gsi_records(row: &Row) -> Vec<(String, String, Option<f64>, RecordPtr)>
                 .as_str()
                 .map(str::to_string)
                 .unwrap_or_else(|| json.to_string());
-            records.push((field.clone(), str_val, json.as_f64(), ptr));
+            records.push((gsi_field_key(table, field), str_val, json.as_f64(), ptr));
         }
     }
     records
@@ -51,8 +65,8 @@ fn build_gsi_records(row: &Row) -> Vec<(String, String, Option<f64>, RecordPtr)>
 
 impl DsqpExecutor {
     /// B81: 实例级 GSI — 写入一行数据的索引记录
-    pub(crate) fn gsi_update(&self, row: &Row) {
-        let records = build_gsi_records(row);
+    pub(crate) fn gsi_update(&self, table: &str, row: &Row) {
+        let records = build_gsi_records(table, row);
         if !records.is_empty() {
             self.gsi.write().build_from_records(records);
         }
@@ -87,7 +101,7 @@ impl DsqpExecutor {
             return Ok(());
         }
         for row in self.storage.scan(table)? {
-            self.gsi_update(&row);
+            self.gsi_update(table, &row);
         }
         self.gsi.write().mark_table_initialized(table);
         Ok(())

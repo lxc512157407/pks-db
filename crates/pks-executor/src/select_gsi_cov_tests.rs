@@ -55,10 +55,9 @@ fn row_with(key: i64, fields: Vec<(&str, Value)>) -> Row {
 #[test]
 fn build_records_skips_id_fields() {
     let row = row_with(5, vec![("id", json!(5)), ("_id", json!("x")), ("status", json!("active"))]);
-    let records = build_gsi_records(&row);
+    let records = build_gsi_records("t", &row);
     let fields: Vec<&str> = records.iter().map(|(f, _, _, _)| f.as_str()).collect();
-    assert_eq!(fields, vec!["status"], "id/_id 必须跳过");
-    assert_eq!(records[0].0, "status");
+    assert_eq!(fields, vec!["t::status"], "id/_id 必须跳过，field 键带表前缀");
     assert_eq!(records[0].1, "active");
     assert_eq!(records[0].2, None, "字符串值无数值形态");
     assert_eq!(records[0].3, 5, "ptr = key");
@@ -67,7 +66,7 @@ fn build_records_skips_id_fields() {
 #[test]
 fn build_records_numeric_dual_form() {
     let row = row_with(3, vec![("age", json!(30))]);
-    let records = build_gsi_records(&row);
+    let records = build_gsi_records("t", &row);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].1, "30", "数值字符串形态 = json.to_string()");
     assert_eq!(records[0].2, Some(30.0), "数值形态进 range 索引");
@@ -77,7 +76,7 @@ fn build_records_numeric_dual_form() {
 fn build_records_negative_key_empty() {
     // G3：负 key 行不产生任何记录
     let row = row_with(-5, vec![("status", json!("active"))]);
-    assert!(build_gsi_records(&row).is_empty());
+    assert!(build_gsi_records("t", &row).is_empty());
 }
 
 #[test]
@@ -86,11 +85,23 @@ fn build_records_missing_field_value_null_placeholder() {
     // 以字符串 "null" 入等值索引（产品行为钉死：声明即索引，值形态归一）
     let names = vec!["ghost".to_string()];
     let row = Row::from_hashmap(1, HashMap::new(), &names);
-    let records = build_gsi_records(&row);
+    let records = build_gsi_records("t", &row);
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].0, "ghost");
+    assert_eq!(records[0].0, "t::ghost");
     assert_eq!(records[0].1, "null");
     assert_eq!(records[0].2, None, "Null 无数值形态，不进 range");
+}
+
+// 10-🟠-4：跨表同 key 行不得共享索引桶（A 表建索引后 B 表同 (field,value)
+// 行混入 → probe_gsi 跨表 ptr → storage.get 各命中一次 → SELECT 行翻倍）
+#[test]
+fn gsi_field_key_isolates_tables() {
+    use super::gsi_field_key;
+    assert_eq!(gsi_field_key("upd_t", "grp"), "upd_t::grp");
+    assert_eq!(gsi_field_key("upd_split", "grp"), "upd_split::grp");
+    assert_ne!(gsi_field_key("upd_t", "grp"), gsi_field_key("upd_split", "grp"));
+    // 表名含 "::" 的边界：前缀拼接保持唯一即可（查询侧同函数生成键，自洽）
+    assert_eq!(gsi_field_key("a::b", "c"), "a::b::c");
 }
 
 // ===== executor 级 GSI 生命周期 =====
@@ -147,16 +158,16 @@ fn admin_insert(e: &DsqpExecutor, id: i64, status: &str) {
 fn gsi_update_and_remove_roundtrip() {
     let e = executor();
     let row = row_with(7, vec![("status", json!("active"))]);
-    e.gsi_update(&row);
+    e.gsi_update("tx", &row);
     assert_eq!(
-        e.gsi.read().equality.lookup("status", "active"),
+        e.gsi.read().equality.lookup("tx::status", "active"),
         &[7],
-        "gsi_update 落 equality 索引"
+        "gsi_update 落 equality 索引（键带表前缀）"
     );
 
     e.gsi_remove(7);
     assert!(
-        e.gsi.read().equality.lookup("status", "active").is_empty(),
+        e.gsi.read().equality.lookup("tx::status", "active").is_empty(),
         "gsi_remove 清除条目"
     );
     // 负 key remove：从未写入，无操作不 panic
@@ -173,7 +184,7 @@ fn gsi_mark_initialized_and_ensure_shortcircuit() {
     // 已初始化 → ensure 直接短路（不重建）
     e.ensure_global_secondary_index("tx").expect("ensure ok");
     assert!(
-        e.gsi.read().equality.lookup("status", "active").is_empty(),
+        e.gsi.read().equality.lookup("tx::status", "active").is_empty(),
         "短路路径不重建（写路径自维护语义）"
     );
 }
@@ -189,6 +200,6 @@ fn ensure_cold_start_rebuilds_from_storage() {
     e.ensure_global_secondary_index("tx").expect("冷启动重建");
     let gsi = e.gsi.read();
     assert!(gsi.is_table_initialized("tx"));
-    assert_eq!(gsi.equality.lookup("status", "active"), &[1]);
-    assert_eq!(gsi.equality.lookup("status", "archived"), &[2]);
+    assert_eq!(gsi.equality.lookup("tx::status", "active"), &[1]);
+    assert_eq!(gsi.equality.lookup("tx::status", "archived"), &[2]);
 }

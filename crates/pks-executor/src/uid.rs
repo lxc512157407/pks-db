@@ -22,9 +22,9 @@
 //!
 //! `_pks_uid` 作为普通 String 列存在，会被 GSI 自动索引（见 `select_gsi.rs` 的
 //! `build_gsi_records`——它遍历所有字段建等值索引）。因此全局搜索直接走：
-//! `gsi.equality.lookup("_pks_uid", uid)` → RecordPtr → 主表点查，O(1)。
-//! 无需维护独立的 `__pks_global_uid` 资源表（曾考虑过，但 GSI 已提供等价能力，
-//! 独立表是冗余中间层）。
+//! `gsi.equality.lookup(&gsi_field_key(table, "_pks_uid"), uid)` → RecordPtr →
+//! 主表点查，O(1)。无需维护独立的 `__pks_global_uid` 资源表（曾考虑过，但
+//! GSI 已提供等价能力，独立表是冗余中间层）。
 //!
 //! ## crash 安全
 //!

@@ -603,7 +603,7 @@ impl DsqpExecutor {
             self.index_vector_if_present(&req.table, *key, values)?;
             self.index_text_if_present(&req.table, *key, values);
             if let Some(row) = self.storage.get(&req.table, *key)? {
-                self.gsi_update(&row);
+                self.gsi_update(&req.table, &row);
             }
         }
         // G4 配套：写路径已维护 GSI，标记已初始化防 ensure 全表重建重复压入
@@ -751,7 +751,7 @@ impl DsqpExecutor {
             self.rebuild_indexes(&req.table, key, &mut row_data)?;
 
             if let Some(new_row) = self.storage.get(&req.table, key)? {
-                self.gsi_update(&new_row);
+                self.gsi_update(&req.table, &new_row);
                 // G4 配套：标记已初始化（同 insert/update 收尾）
                 self.gsi_mark_initialized(&req.table);
                 let mut row_data: HashMap<String, Value> = (*new_row)

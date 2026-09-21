@@ -669,7 +669,7 @@ impl DsqpExecutor {
                 // （delete 后同 key 再 insert）时旧条目残留。
                 self.gsi_remove(key);
                 if let Ok(Some(row)) = self.storage.get(table, key) {
-                    self.gsi_update(&row);
+                    self.gsi_update(table, &row);
                 }
             }
             super::write_buffer::PendingWrite::Update { values, .. } => {
@@ -699,7 +699,7 @@ impl DsqpExecutor {
                 self.rebuild_indexes(table, key, &mut full_row)?;
                 // GSI 从存储读取最终行更新
                 if let Ok(Some(row)) = self.storage.get(table, key) {
-                    self.gsi_update(&row);
+                    self.gsi_update(table, &row);
                 }
             }
         }

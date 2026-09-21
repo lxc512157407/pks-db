@@ -374,7 +374,7 @@ impl DsqpExecutor {
                     // probe_gsi 返回两份 → SELECT 重复行。对齐 upsert 更新
                     // 分支（insert.rs）remove→update 的既有正确先例。
                     self.gsi_remove(*key);
-                    self.gsi_update(&new_row);
+                    self.gsi_update(&req.table, &new_row);
                     // G4 配套：标记已初始化（同 insert 收尾）
                     self.gsi_mark_initialized(&req.table);
                 }

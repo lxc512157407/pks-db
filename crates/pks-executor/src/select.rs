@@ -13,6 +13,7 @@ use super::field_security::FieldSecurity;
 // F6: get_filter_plan / prepare_filter 迁移到实例级 self.cache_manager（见 resolve_filters）
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::select_gsi::gsi_field_key;
 use crate::storage::pks_backend::Row;
 use crate::storage::pks_backend::types::CompactValue;
 use crate::storage::pks_backend::utils::filter::filter_rows;
@@ -230,7 +231,9 @@ impl DsqpExecutor {
             let Some(val_str) = value.as_str() else {
                 continue;
             };
-            let keys = gsi.equality.lookup(field, val_str);
+            // 10-🟠-4：GSI 键带表前缀（gsi_field_key），跨表同 key 行不再
+            // 混入同一桶——lookup 只返回本表 ptr，行不再翻倍。
+            let keys = gsi.equality.lookup(&gsi_field_key(&req.table, field), val_str);
             if keys.is_empty() {
                 continue;
             }

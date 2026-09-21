@@ -1,0 +1,66 @@
+# 10-🟠-4 回归锚点：跨表 SELECT 行翻倍（GSI 键表隔离，2026-09-21 修复）
+# 根因：EqualityIndex 键为裸 field、RecordPtr 无表名——A 表谓词查询 ensure 建索引后，
+# B 表同 (field,value) 行 ptr 混入同一桶，probe_gsi lookup 跨表 ptr → storage.get 各命中一次 → 行翻倍。
+# 修复：gsi_field_key(table, field) = "table::field" 前缀隔离（select_gsi.rs）。
+# 本文件覆盖：跨表同形谓词 / 跨表异形谓词 / 同表连续谓词 / 混合过滤（val>=10 数值+grp 字符串）。
+
+statement ok
+CREATE TABLE upd_t (id BIGINT PRIMARY KEY, grp VARCHAR, val BIGINT)
+
+statement ok
+INSERT INTO upd_t VALUES (1, 'a', 10), (2, 'b', 20), (3, 'b', 30)
+
+statement ok
+CREATE TABLE upd_split (id BIGINT PRIMARY KEY, grp VARCHAR, val BIGINT, val2 BIGINT)
+
+statement ok
+INSERT INTO upd_split VALUES (1, 'a', 10, 10), (2, 'b', 20, 20), (3, 'b', 30, 30), (4, 'a', 20, 20)
+
+statement ok
+INSERT INTO upd_split VALUES (5, 'c', NULL, NULL), (6, 'c', 40, 40)
+
+# A：upd_t 谓词查询（触发 ensure 建全局索引）
+query II rowsort
+SELECT id, val FROM upd_t WHERE grp = 'b'
+----
+2 20
+3 30
+
+# B：upd_split 同形谓词（修复前：翻倍 2 20|2 20|3 30|3 30）
+query II rowsort
+SELECT id, val FROM upd_split WHERE grp = 'b'
+----
+2 20
+3 30
+
+# 混合过滤（pairs_v1 line 168 同款；修复前：1 10|1 10|4 20）
+query II rowsort
+SELECT id, val FROM upd_split WHERE grp = 'a' AND val >= 10
+----
+1 10
+4 20
+
+# 异形前置（单列投影 + 不同谓词值）后目标查询
+query I rowsort
+SELECT id FROM upd_t WHERE grp = 'a'
+----
+1
+
+query II rowsort
+SELECT id, val FROM upd_split WHERE grp = 'b'
+----
+2 20
+3 30
+
+# 同表连续谓词（不翻倍基线）
+query II rowsort
+SELECT id, val FROM upd_split WHERE grp = 'a'
+----
+1 10
+4 20
+
+query II rowsort
+SELECT id, val FROM upd_split WHERE grp = 'c'
+----
+5 NULL
+6 40
