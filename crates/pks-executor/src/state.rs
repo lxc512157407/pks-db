@@ -985,13 +985,31 @@ impl DsqpExecutor {
     }
 
     /// 推进某表版本号（DML apply 后调用），返回新版本。
-    pub(crate) fn bump_generation(&self, table: &str) -> u64 {
+    /// Phase 3c ②：对外暴露供 router DF fallback 写路径调用（DSQP 路径经
+    /// dispatch_post 的写后失效，DF 路径绕过了它——不 bump 则写前预热的
+    /// 同文 SELECT 命中陈旧缓存）。
+    pub fn bump_generation(&self, table: &str) -> u64 {
         let g = self
             .table_generations
             .entry(table.to_string())
             .or_insert_with(|| Arc::new(AtomicU64::new(0)))
             .clone();
         g.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Phase 3c ② 完整版：DF 通道 DML 后完整失效（cache_manager + approx + generation）。
+    /// 覆盖 DSQP 写后失效的三板斧——router DF fallback 路径绕过它，需手动调用。
+    pub fn invalidate_table_external(&self, table: &str) {
+        // exact cache
+        self.cache_manager
+            .invalidate_table(&self.cache_table_key(table));
+        // approx cache
+        #[cfg(feature = "approx-query")]
+        {
+            self.approx_cache.invalidate_table(table);
+        }
+        // fencing generation
+        self.bump_generation(table);
     }
 
     // ── OCC 工作集辅助方法 ──────────────────────────────────────────

@@ -715,6 +715,18 @@ impl TableProvider for PksTableProvider {
         // 下面"以 existing 为基础合并"天然保留原归属，此处剥离防显式 SET 走私）。
         crate::auth::strip_owner_from_update(&mut updates);
 
+        // 7-🟠-5③: 主键列不可 SET（DF 链 fail-closed）。NotImplemented 语义 =
+        // DataFusion 语境下"不支持的操作形态"（与 executor 层 pk_modification_error
+        // 同判：改主键须走 DELETE+INSERT），错误前缀可被消费方稳定识别。
+        if let Some(pk) = self.entity.primary_key().map(|f| f.name.clone()) {
+            if updates.contains_key(&pk) {
+                return Err(DataFusionError::NotImplemented(format!(
+                    "UPDATE SET primary key column '{}' is not allowed; use DELETE+INSERT",
+                    pk
+                )));
+            }
+        }
+
         // P2x→P3 演进（lazy DML）：P2x 期 fail-closed 拒绝（磁盘驻留行静默漏改）。
         // P3 落地 lazy_scan_all_rows 三源合并枚举（同 delete_from），照常行级
         // 复核 + owner 白名单把关 + 逐键点更（update_row force 回提磁盘行可达）。
@@ -1006,6 +1018,65 @@ fn row_matches_expr(row: &crate::storage::pks_backend::Row, expr: &Expr) -> bool
                     _ => false, // 其他算子不可求值 → 不匹配
                 };
             }
+            // Phase 3c ①（plan55）：字符串/布尔双轨——数值轨上方 col_lit_pair
+            // 求值失败（VARCHAR 谓词 `grp = 'b'` 的字面量/列值都不是 f64）时，
+            // 按 JSON 值比较。修复前 VARCHAR 谓词复核恒 false → 多行 UPDATE/
+            // DELETE 行集被清空 → statement ok 但 storage 不变（静默 no-op）。
+            if let Some((col, lit_json)) = col_lit_json_pair(left, right) {
+                let Some(row_json) = row_value_json(row, col) else {
+                    return false;
+                };
+                let mirrored = matches!(left.as_ref(), Expr::Literal(_, _));
+                // 数值优先（与 eval_expr_with_row 同语义：任一侧 JSON 数字即按数值）
+                if let (Some(a), Some(b)) = (row_json.as_f64(), lit_json.as_f64()) {
+                    return match op {
+                        Operator::Eq => a == b,
+                        Operator::NotEq => a != b,
+                        Operator::Lt => {
+                            if mirrored { a > b } else { a < b }
+                        }
+                        Operator::LtEq => {
+                            if mirrored { a >= b } else { a <= b }
+                        }
+                        Operator::Gt => {
+                            if mirrored { a < b } else { a > b }
+                        }
+                        Operator::GtEq => {
+                            if mirrored { a <= b } else { a >= b }
+                        }
+                        _ => false,
+                    };
+                }
+                // 字符串轨
+                if let (Some(a), Some(b)) = (row_json.as_str(), lit_json.as_str()) {
+                    return match op {
+                        Operator::Eq => a == b,
+                        Operator::NotEq => a != b,
+                        Operator::Lt => {
+                            if mirrored { a > b } else { a < b }
+                        }
+                        Operator::LtEq => {
+                            if mirrored { a >= b } else { a <= b }
+                        }
+                        Operator::Gt => {
+                            if mirrored { a < b } else { a > b }
+                        }
+                        Operator::GtEq => {
+                            if mirrored { a <= b } else { a >= b }
+                        }
+                        _ => false,
+                    };
+                }
+                // 布尔轨
+                if let (Some(a), Some(b)) = (row_json.as_bool(), lit_json.as_bool()) {
+                    return match op {
+                        Operator::Eq => a == b,
+                        Operator::NotEq => a != b,
+                        _ => false,
+                    };
+                }
+                return false;
+            }
             match op {
                 Operator::And => row_matches_expr(row, left) && row_matches_expr(row, right),
                 Operator::Or => row_matches_expr(row, left) || row_matches_expr(row, right),
@@ -1072,6 +1143,20 @@ fn col_lit_pair<'a>(left: &'a Expr, right: &'a Expr) -> Option<(&'a str, f64)> {
     match (left, right) {
         (Expr::Column(c), Expr::Literal(s, _)) => Some((c.name.as_str(), scalar_f64(s)?)),
         (Expr::Literal(s, _), Expr::Column(c)) => Some((c.name.as_str(), scalar_f64(s)?)),
+        _ => None,
+    }
+}
+
+/// Phase 3c ①：列-字面量 JSON 比较（VARCHAR 谓词支持）。
+fn col_lit_json_pair<'a>(left: &'a Expr, right: &'a Expr) -> Option<(&'a str, serde_json::Value)> {
+    use datafusion::logical_expr::Expr;
+    match (left, right) {
+        (Expr::Column(c), Expr::Literal(s, _)) => {
+            Some((c.name.as_str(), scalar_value_to_json(s)))
+        }
+        (Expr::Literal(s, _), Expr::Column(c)) => {
+            Some((c.name.as_str(), scalar_value_to_json(s)))
+        }
         _ => None,
     }
 }
@@ -1170,6 +1255,13 @@ fn row_value_f64(row: &crate::storage::pks_backend::Row, col: &str) -> Option<f6
         crate::storage::pks_backend::CompactValue::String(s) => s.parse().ok(),
         _ => None,
     }
+}
+
+/// Phase 3c ①：行取列值 → JSON（字符串/布尔比较用）。
+fn row_value_json(row: &crate::storage::pks_backend::Row, col: &str) -> Option<serde_json::Value> {
+    let idx = row.field_names.iter().position(|f| f == col)?;
+    let cv = row.values.get(idx)?;
+    compact_value_to_json(cv)
 }
 
 /// `CompactValue` → `serde_json::Value`（UPDATE 合并原行时用）。
@@ -1871,6 +1963,38 @@ mod provider_scalar_conv_tests {
         assert_eq!(scalar_f64(&ScalarValue::Utf8(Some("2.5".into()))), Some(2.5), "数字字符串 parse");
         assert_eq!(scalar_f64(&ScalarValue::Utf8(Some("abc".into()))), None);
         assert_eq!(scalar_f64(&ScalarValue::Null), None);
+    }
+
+    /// Phase 3c ① 判别实验：VARCHAR 谓词 row_matches_expr 必须为 true。
+    #[test]
+    fn row_matches_expr_varchar_predicate() {
+        use datafusion::logical_expr::{BinaryExpr, Expr};
+        use datafusion::common::Column;
+        let row = mk_row(vec![
+            ("grp", CompactValue::SmallStr(pks_common::value::SmallStr::new("b").unwrap())),
+            ("val", CompactValue::I64(20)),
+        ]);
+        // grp = 'b'（等值）
+        let eq = Expr::BinaryExpr(BinaryExpr {
+            left: Box::new(Expr::Column(Column::from_name("grp"))),
+            op: datafusion::logical_expr::Operator::Eq,
+            right: Box::new(Expr::Literal(ScalarValue::Utf8(Some("b".into())), None)),
+        });
+        assert!(row_matches_expr(&row, &eq), "VARCHAR 等值谓词 grp='b' 应匹配");
+        // grp = 'a'（不匹配）
+        let eq_no = Expr::BinaryExpr(BinaryExpr {
+            left: Box::new(Expr::Column(Column::from_name("grp"))),
+            op: datafusion::logical_expr::Operator::Eq,
+            right: Box::new(Expr::Literal(ScalarValue::Utf8(Some("a".into())), None)),
+        });
+        assert!(!row_matches_expr(&row, &eq_no), "VARCHAR 等值谓词 grp='a' 不应匹配");
+        // val = 20（数值轨回归——不因新分支破坏）
+        let num_eq = Expr::BinaryExpr(BinaryExpr {
+            left: Box::new(Expr::Column(Column::from_name("val"))),
+            op: datafusion::logical_expr::Operator::Eq,
+            right: Box::new(Expr::Literal(ScalarValue::Int64(Some(20)), None)),
+        });
+        assert!(row_matches_expr(&row, &num_eq), "数值等值谓词 val=20 应匹配");
     }
 
     #[test]

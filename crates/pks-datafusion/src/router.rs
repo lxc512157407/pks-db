@@ -1066,15 +1066,12 @@ impl PksSqlRouter {
             // 不感知 → 写前预热的同文 SELECT 命中陈旧缓存回放旧值（storage 已
             // 新、DSQP 读旧的双源不一致）。表名取 write_invalidation_for_stmt
             // 口径（statement_table_names 对写语句恒空）。
-            let write_tables = stmt
-                .and_then(write_invalidation_for_stmt)
-                .map(|scope| match scope {
-                    super::router_utils::InvalidationScope::Tables(ts) => ts,
-                    super::router_utils::InvalidationScope::All => Vec::new(), // All 由上方 DDL 分支处理
-                })
-                .unwrap_or_default();
-            for t in &write_tables {
-                self.db.executor.bump_generation(t);
+            if let Some(super::router_utils::InvalidationScope::Tables(ts)) =
+                stmt.and_then(write_invalidation_for_stmt)
+            {
+                for t in &ts {
+                    self.db.executor.invalidate_table_external(t);
+                }
             }
         }
         Ok(RouteResult::DataFusion(batches))
