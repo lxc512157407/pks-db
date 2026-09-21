@@ -60,6 +60,58 @@ pub fn reorder_rows_by_projection(
     Some(rows)
 }
 
+/// 7-🟠-6: 按投影列裁剪 DSQP 输出行（重排+裁列一体，返回 serde_json::Map 保序）。
+/// 可解析裸列投影 → 按投影列裁剪；否则 None（调用方保留原 HashMap）。
+pub fn project_rows_by_projection(
+    sql: &str,
+    data: &[HashMap<String, serde_json::Value>],
+) -> Option<Vec<serde_json::Map<String, serde_json::Value>>> {
+    if data.is_empty() {
+        return None;
+    }
+    let names = simple_projection(sql)?;
+    let first_keys: Vec<&String> = data[0].keys().collect();
+    // 投影名逐一对位到行键（精确 → 限定名尾段 → 大小写不敏感）
+    let resolved: Option<Vec<String>> = names
+        .iter()
+        .map(|p| {
+            first_keys
+                .iter()
+                .find(|k| k.as_str() == p.as_str())
+                .or_else(|| {
+                    first_keys
+                        .iter()
+                        .find(|k| k.rsplit('.').next() == Some(p.as_str()))
+                })
+                .or_else(|| {
+                    first_keys
+                        .iter()
+                        .find(|k| k.eq_ignore_ascii_case(p.as_str()))
+                })
+                .map(|k| (*k).clone())
+        })
+        .collect();
+    let order = match resolved {
+        Some(v) => v,
+        None => return None, // 解析失败，回退
+    };
+    // 裁剪到投影列 + 保持投影序（IndexMap = serde_json::Map 保序）
+    let rows: Vec<serde_json::Map<String, serde_json::Value>> = data
+        .iter()
+        .map(|map| {
+            use serde_json::Map;
+            let mut out = Map::with_capacity(order.len());
+            for k in &order {
+                if let Some(v) = map.get(k) {
+                    out.insert(k.clone(), v.clone());
+                }
+            }
+            out
+        })
+        .collect();
+    Some(rows)
+}
+
 /// 字符串级提取 SELECT 投影里的裸标识符（`a` / `t.a` / `a AS x`）。
 /// 任一投影项不是该形态（表达式、`*`、函数等）→ None（优雅回退）。
 fn simple_projection(sql: &str) -> Option<Vec<String>> {

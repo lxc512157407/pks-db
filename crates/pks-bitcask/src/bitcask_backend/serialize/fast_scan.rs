@@ -200,6 +200,10 @@ pub fn fast_scan_values_v2_projected(
                 let consumed = skip_value(&data[pos..])?;
                 pos += consumed;
             }
+        } else if (target_set >> i) & 1 == 1 {
+            // 7-🔴-4: bitmap=0（NULL，含 i>=64 越界位）的投影列压 Null 占位——
+            // 否则 values 稀疏化与 projected_fn 错位（缺列窜值/类型错配落 null）。
+            values.push(CompactValue::Null);
         }
     }
     Some(Row::with_shared_fields(key, projected_fn.clone(), values))
@@ -276,9 +280,13 @@ pub fn fast_scan_values_v3_projected(
         .filter(|&&i| i < 64)
         .fold(0u64, |acc, &i| acc | (1u64 << i));
     for i in 0..num_fields {
-        // bitmap 位为 0 → 无字节占位，无需解码/跳过
+        // bitmap 位为 0 → 无字节占位，无需解码/跳过；但投影列必须压 Null 占位
+        //（7-🔴-4：缺占位会让 values 与 projected_fn 错位——缺列窜值/类型错配落 null）。
         let present = i < 64 && (bitmap >> i) & 1 == 1;
         if !present {
+            if (target_set >> i) & 1 == 1 {
+                values.push(CompactValue::Null);
+            }
             continue;
         }
         // 与 decode_v3_field 一致：field_types 缺项按 String 处理

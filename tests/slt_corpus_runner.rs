@@ -205,6 +205,16 @@ impl AsyncDB for PksSltDb {
         .await
         .map_err(|e| SltError(format!("{e} | SQL: {sql}")))?;
 
+        // 7-🟠-5①: status=error 前置到写语句分支前（防止 UPDATE/DELETE 错误被吞）
+        if let RouteResult::Dsqp(ref resp) = result {
+            if resp.status == "error" {
+                return Err(SltError(format!(
+                    "DSQP status=error [{sql}]: {}",
+                    resp.error.as_deref().unwrap_or("<no message>")
+                )));
+            }
+        }
+
         if !is_query_sql(sql) {
             return Ok(DBOutput::StatementComplete(0));
         }
@@ -2193,7 +2203,7 @@ mod psql_artifact_tests {
     #[test]
     fn form1_meta_glued_sql() {
         // 形态 1：元命令行 + 同块后续 SQL → 删元命令，SQL 保留
-        let input = "statement ok\n\z deptest1\nDROP OWNED BY regress_dep_user1;\n\nquery T\nSELECT 1;\n----\n1\n";
+        let input = "statement ok\n\\z deptest1\nDROP OWNED BY regress_dep_user1;\n\nquery T\nSELECT 1;\n----\n1\n";
         let out = strip_psql_artifacts(input);
         assert!(out.contains("DROP OWNED BY regress_dep_user1;"), "SQL kept: {out}");
         assert!(!out.contains("psql-cmd"), "meta dropped: {out}");
@@ -2202,7 +2212,7 @@ mod psql_artifact_tests {
     #[test]
     fn form2_copy_datastream() {
         // 形态 2：SQL + \. + 后续语句 → 体提前收块，后续开新块
-        let input = "statement ok\na,b,c\n5,6,baz\n\.\ncopy header_copytest from stdin with (header match);\n\n";
+        let input = "statement ok\na,b,c\n5,6,baz\n\\.\ncopy header_copytest from stdin with (header match);\n\n";
         let out = strip_psql_artifacts(input);
         assert!(out.contains("copy header_copytest"), "copy kept: {out}");
         assert!(!out.contains("psql-cmd"), "terminator dropped: {out}");
@@ -2213,7 +2223,7 @@ mod psql_artifact_tests {
     #[test]
     fn form3_empty_datastream() {
         // 形态 3：\.\n 是块首 → 删行，后随语句继承头
-        let input = "statement ok\n\.\nCOPY x from stdin (format CSV);\n\n";
+        let input = "statement ok\n\\.\nCOPY x from stdin (format CSV);\n\n";
         let out = strip_psql_artifacts(input);
         assert!(out.contains("statement ok\nCOPY x from stdin"), "inherit header: {out}");
         assert!(!out.contains("psql-cmd"), "dropped: {out}");
@@ -2222,7 +2232,7 @@ mod psql_artifact_tests {
     #[test]
     fn empty_block_cleanup() {
         // 删行后块空 → 头也删，防 UnexpectedEOF
-        let input = "statement ok\n\set VERBOSITY terse\n\nstatement ok\nSELECT 1;\n";
+        let input = "statement ok\n\\set VERBOSITY terse\n\nstatement ok\nSELECT 1;\n";
         let out = strip_psql_artifacts(input);
         // 第一个块全删，第二个保留
         assert!(out.contains("SELECT 1;"), "keep: {out}");

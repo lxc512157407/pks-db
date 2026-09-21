@@ -72,6 +72,58 @@ mod v3_tests {
         assert_eq!(decoded.values, exp);
     }
 
+    /// 7-🔴-4 核心回归：投影内 NULL 占位。
+    /// 源行第 1 列 Null（bitmap 位 0）、第 2 列有值，投影含 Null 列与值列——
+    /// 修复前缺占位使 values 与 projected_fn 错位（缺列窜值/类型错配落 null）。
+    #[test]
+    fn v3_projected_null_padding_keeps_alignment() {
+        let row = pks_common::value::Row {
+            key: 99,
+            field_names: names2(),
+            values: vec![CompactValue::Null, CompactValue::String("hello".to_string())].into(),
+        };
+        let full = serialize_row_safe(&row, true);
+        let data = &full[9..];
+
+        // 形态 1：全列投影（Null 列 + 值列）
+        let out = fast_scan_values_v3_projected(99, data, &names2(), &types2(), &[0, 1], &names2())
+            .expect("V3 投影失败");
+        let exp2: smallvec::SmallVec<[CompactValue; 8]> =
+            vec![CompactValue::Null, CompactValue::String("hello".to_string())].into();
+        assert_eq!(out.values, exp2, "全列投影：Null 占位对齐");
+
+        // 形态 2：只投影 Null 列 → 单 Null
+        let null_fn: Arc<Vec<String>> = Arc::new(vec!["id".to_string()]);
+        let out2 = fast_scan_values_v3_projected(99, data, &names2(), &types2(), &[0], &null_fn)
+            .expect("V3 投影失败");
+        let exp1: smallvec::SmallVec<[CompactValue; 8]> = vec![CompactValue::Null].into();
+        assert_eq!(out2.values, exp1, "仅 Null 列投影：占位保留");
+    }
+
+    /// 7-🔴-4 V2 侧：NULL 列在投影中压占位
+    #[test]
+    fn v2_projected_null_padding_keeps_alignment() {
+        let row = pks_common::value::Row {
+            key: 77,
+            field_names: names2(),
+            values: vec![CompactValue::Null, CompactValue::String("v2n".to_string())].into(),
+        };
+        let full = serialize_row_v2(&row, &names2());
+        let data = &full[9..];
+
+        let out = fast_scan_values_v2_projected(77, data, &names2(), &[0, 1], &names2())
+            .expect("V2 投影失败");
+        let exp: smallvec::SmallVec<[CompactValue; 8]> =
+            vec![CompactValue::Null, CompactValue::String("v2n".to_string())].into();
+        assert_eq!(out.values, exp, "V2 全列投影：Null 占位对齐");
+
+        let null_fn: Arc<Vec<String>> = Arc::new(vec!["id".to_string()]);
+        let out2 = fast_scan_values_v2_projected(77, data, &names2(), &[0], &null_fn)
+            .expect("V2 投影失败");
+        let exp1: smallvec::SmallVec<[CompactValue; 8]> = vec![CompactValue::Null].into();
+        assert_eq!(out2.values, exp1, "V2 仅 Null 列投影：占位保留");
+    }
+
     /// V3 投影：只解码目标列（第 2 列），第 1 列按类型跳字节
     #[test]
     fn v3_projected_single_column() {

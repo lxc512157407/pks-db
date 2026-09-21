@@ -162,6 +162,16 @@ impl PksSqlRouter {
                 //（键序随机），serde_json Map=IndexMap（插入序）——按 HashMap 迭代
                 // 序插入 = 列序漂移。按 SELECT 投影序重排 entry（识别失败保留原序，
                 // 确定性回退）。见 router_projection.rs 头注释。
+                // 7-🟠-6: 重排+裁列一体（project_rows_by_projection）——DSQP 出口行
+                // 是全列 HashMap，按 SQL 投影语义只出投影列（HTTP/SLT/pgwire 消费面统一）。
+                if let Some(rows) =
+                    super::router_projection::project_rows_by_projection(sql, &resp.data)
+                {
+                    return Ok(rows
+                        .into_iter()
+                        .map(serde_json::Value::Object)
+                        .collect());
+                }
                 let data = super::router_projection::reorder_rows_by_projection(sql, &resp.data)
                     .unwrap_or(resp.data);
                 Ok(data
@@ -1050,6 +1060,22 @@ impl PksSqlRouter {
         if is_query {
             self.cache
                 .put_execution(sql, Arc::new(batches.clone()), &tables);
+        } else {
+            // Phase 3c ②（plan55）：DF 通道 DML（provider 直写 storage）不经
+            // DSQP dispatch 的写后失效——executor 侧 cache_manager/generation
+            // 不感知 → 写前预热的同文 SELECT 命中陈旧缓存回放旧值（storage 已
+            // 新、DSQP 读旧的双源不一致）。表名取 write_invalidation_for_stmt
+            // 口径（statement_table_names 对写语句恒空）。
+            let write_tables = stmt
+                .and_then(write_invalidation_for_stmt)
+                .map(|scope| match scope {
+                    super::router_utils::InvalidationScope::Tables(ts) => ts,
+                    super::router_utils::InvalidationScope::All => Vec::new(), // All 由上方 DDL 分支处理
+                })
+                .unwrap_or_default();
+            for t in &write_tables {
+                self.db.executor.bump_generation(t);
+            }
         }
         Ok(RouteResult::DataFusion(batches))
     }
