@@ -902,6 +902,12 @@ required-features = ["crypto-gm", "manual-bench"]
 name = "tpch_null_audit"
 path = "examples/tpch_null_audit.rs"
 
+# plan55 Phase 4a：CODDTest 规则版对拍生成器（双路由变体对 → 自动生成规模化路径）
+[[example]]
+name = "codd_variant_pairs"
+path = "examples/codd_variant_pairs.rs"
+required-features = ["sql-full"]
+
 # ── tests/ 重型脚本门控（2026-08-20 构建瘦身）──────────────────────────────
 # 35 个伪装成集成测试的性能脚本/一次性诊断：零断言纯打印、或断言仅为"耗时上限/抽查存在性"。
 # 显式 [[test]] 注册覆盖同名自动发现，默认 cargo test 不再编译它们（535→500 个 test 目标）。
