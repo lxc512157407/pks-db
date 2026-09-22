@@ -114,19 +114,37 @@ impl PaxTable {
         // Number 中转，**非有限值**（INF/-INF/NaN）在消费侧（get/flush 的
         // from_json_value）之前无法区分——直接保留字符串由读侧 as_f64 解析
         // （as_f64 原生支持 "INF"→inf）。有限数字串（"1.5"）则转 Number 落库。
+        // I64 列同款矫正（BATCH-28 27-🔴-2，round.slt 实锤）：tinyint not null
+        // 列 INSERT '127.5' 字符串原样落库 → 块类型推断 Str 列，DF 读侧按
+        // schema 声明 non-nullable I64 校验崩 "declared as non-nullable but
+        // contains null"。数字串 parse 后按 MySQL ROUND 语义（半远离零）转
+        // 整数落库；非数字串（'abc'）原样保留——MySQL 非严格模式容忍 + 读侧
+        // 诚实显形，不在存储层造 NULL。tinyint 真宽度截断挂账（宽度信息在
+        // sqlparser 有、FieldType::I64 已丢，属 MySQL 兼容层另一立项）。
         for (idx, fname) in self.field_names.iter().enumerate() {
-            if self
-                .field_types
-                .get(idx)
-                .is_some_and(|t| *t == FieldType::F64)
-            {
-                if let Some(Value::String(s)) = values.get(fname) {
-                    if let Ok(f) = s.parse::<f64>() {
-                        if let Some(n) = serde_json::Number::from_f64(f) {
-                            values.insert(fname.clone(), Value::Number(n));
+            match self.field_types.get(idx) {
+                Some(FieldType::F64) => {
+                    if let Some(Value::String(s)) = values.get(fname) {
+                        if let Ok(f) = s.parse::<f64>() {
+                            if let Some(n) = serde_json::Number::from_f64(f) {
+                                values.insert(fname.clone(), Value::Number(n));
+                            }
                         }
                     }
                 }
+                Some(FieldType::I64) => {
+                    if let Some(Value::String(s)) = values.get(fname) {
+                        if let Ok(f) = s.parse::<f64>() {
+                            // MySQL ROUND 语义：半值远离零（0.5→1，-0.5→-1）
+                            let r = if f >= 0.0 { f + 0.5 } else { f - 0.5 };
+                            values.insert(
+                                fname.clone(),
+                                Value::Number(serde_json::Number::from(r as i64)),
+                            );
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         let vec: Vec<Value> = self
@@ -685,6 +703,40 @@ mod tombstone_reclaim_tests {
         assert_eq!(t.aggregate_count(), 7);
         let keys: Vec<i64> = t.scan_all().iter().map(|r| r.key).collect();
         assert_eq!(keys, (4..=10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn insert_row_i64_string_numeric_coercion() {
+        // BATCH-28 27-🔴-2 回归锚点：tinyint(not null→I64) 列 INSERT '127.5'
+        // 字符串原样落库 → 块推断 Str 列 → DF 读侧 non-nullable 崩。
+        // 修复 = I64 列数字串按 MySQL ROUND（半远离零）矫正为整数落库。
+        let entity = EntityDef {
+            table_name: "t_coerce".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut t = crate::pax_backend::PaxTable::new(&entity);
+        let mk = |s: &str| {
+            let mut m = std::collections::HashMap::new();
+            m.insert("id".to_string(), serde_json::json!(s));
+            m
+        };
+        t.insert_row(1, mk("10"));
+        t.insert_row(2, mk("127.5"));
+        t.insert_row(3, mk("-0.5"));
+        let rows = t.scan_all();
+        let v: Vec<String> = rows
+            .iter()
+            .map(|r| r.get("id").map(|c| c.to_json_value().to_string()).unwrap_or_default())
+            .collect();
+        assert!(v.iter().any(|s| s == "10"), "整数串直落: {v:?}");
+        assert!(v.iter().any(|s| s == "128"), "127.5 半远离零→128: {v:?}");
+        assert!(v.iter().any(|s| s == "-1"), "-0.5 半远离零→-1: {v:?}");
     }
 
     #[test]
