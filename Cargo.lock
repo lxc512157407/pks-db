@@ -6455,6 +6455,8 @@ version = "0.1.0"
 dependencies = [
  "parking_lot",
  "pks-bitcask",
+ "pks-common",
+ "pks-storage",
  "tokio",
  "tracing",
 ]

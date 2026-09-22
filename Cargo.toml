@@ -917,6 +917,54 @@ name = "codd_variant_pairs"
 path = "examples/codd_variant_pairs.rs"
 required-features = ["sql-full"]
 
+# BATCH-28：join 条件空 21 条三簇形态探针（A/B/C 簇改写前后的引擎行为对照）
+[[example]]
+name = "diag_join_nested"
+path = "examples/diag_join_nested.rs"
+required-features = ["sql-full"]
+
+# BATCH-28 27-🔴-2 探针：超范围数值 INSERT 静默 NULL 化（round.slt 32 条）
+[[example]]
+name = "diag_out_of_range_insert"
+path = "examples/diag_out_of_range_insert.rs"
+required-features = ["sql-full"]
+
+# BATCH-28 归因探针：pks-native 23 条 mismatch（投影裁剪失灵/COUNT 错值）
+[[example]]
+name = "diag_projection_probe"
+path = "examples/diag_projection_probe.rs"
+required-features = ["sql-full"]
+
+# BATCH-29 探针：MATCH...AGAINST 改写 + match_against UDF 端到端
+[[example]]
+name = "diag_match_against"
+path = "examples/diag_match_against.rs"
+required-features = ["sql-full"]
+
+# BATCH-31 探针：AUTO_INCREMENT 三路语义（显式 NULL/缺列/显式值）
+[[example]]
+name = "diag_auto_increment"
+path = "examples/diag_auto_increment.rs"
+required-features = ["sql-full"]
+
+# BATCH-31 辅助：sqlparser AST 形态验证（一次性诊断，验证后可删）
+[[example]]
+name = "diag_sp_ast"
+path = "examples/diag_sp_ast.rs"
+required-features = ["sql-compat"]
+
+# BATCH-31 辅助：parse_sql 生产链产物对比（一次性诊断）
+[[example]]
+name = "diag_sp_ast2"
+path = "examples/diag_sp_ast2.rs"
+required-features = ["sql-compat"]
+
+# BATCH-32 探针：ST_* 空间函数族端到端
+[[example]]
+name = "diag_spatial"
+path = "examples/diag_spatial.rs"
+required-features = ["sql-full"]
+
 # ── tests/ 重型脚本门控（2026-08-20 构建瘦身）──────────────────────────────
 # 35 个伪装成集成测试的性能脚本/一次性诊断：零断言纯打印、或断言仅为"耗时上限/抽查存在性"。
 # 显式 [[test]] 注册覆盖同名自动发现，默认 cargo test 不再编译它们（535→500 个 test 目标）。
