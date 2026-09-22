@@ -1031,11 +1031,13 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v5.11** | D6 ScaleIn 负载均衡 + D8 集群备份恢复 HTTP + D9 CDC 钩子统一捕获 + 拓扑动态感知 | CDC, 集群弹性 | ✅ 已完成（2026-08-09） |
 | **v5.12** | 云原生：S3 冷层 + 冷块 GC + K8s Operator CRD + Helm Chart + HPA + ServiceMonitor + Grafana + BackupManager | 存算分离, K8s Operator | ✅ 已完成（2026-08-09） |
 | **v5.13** | P0 冷恢复修复（ObjectStore/LocalFile 冷块读写一致）+ region 类型兼容 Breaking Change 入口 | 崩溃恢复 | ✅ 已完成（2026-08-09） |
+| **v5.14** | RESP 第四协议面：Redis 线协议服务器（plan43 P2/P3，126 命令面六族）+ ephemeral 持久双模式 + A.18 认证 + TTL 主动扫描 + chunk 化结构 | Redis 线协议, 多形态入口 | ✅ 已完成（2026-09-22 回写；plan43-47 批次） |
+| **v5.15** | 大 ZSet 三层加速（plan56）：member key O(1) 点写 + 分块有序表树缓存（512/块）+ pax v5 物化冷路径（zone map 剪枝 565x）+ 落盘重启恢复（版本键+三重校验防陈旧）+ MGET 批量合并读（region 分组单锁）。对拍 @10万：ZRANGEBYSCORE 29µs / ZADD 29µs，读写双轴反超 Redis 4x+ | Skiplist 替代形态, PAX 列存, 缓存层级 | ✅ 已完成（2026-09-22；plan56 P0+L2+L2.5+P1，详见 plans/plan56-resp-big-zset-pax.md） |
 | **v4.x** | DiskANN 十亿级 + 多 GPU 批量配对 | PathWeaver, CMANNS | 📋 远期规划（分布式 Multi-Raft 已在 v5.8-v5.11 完成） |
 
-> **当前版本**: v5.13（2026-08-09 确认 — 五形态全栈交付：嵌入式 / 传统 C/S / 分布式 Multi-Raft / AI 原生 / 云原生存算分离）。
+> **当前版本**: v5.15（2026-09-22 确认 — v5.14 RESP 第四协议面 + v5.15 大 ZSet 三层加速；五形态全栈交付不变）。
 > **版本注记（batch-1 回写）**：上表版本号为**产品版本**；存储层的 **PAX 盘上格式版本 5**（plan46 冻结 v1.13，batch-1 落地）是独立版本空间——产品 v5.x 与格式 version=5 撞名属巧合，格式演进走 plan46 §4.7 三通道（enc 挂载/PHYS 挂载/idx version bump），不随产品版本变化。
-> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）。
+> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）；plan56 尾件 = ZRANK/ZREVRANK/ZREMRANGEBYRANK 树分派补齐（commands_ext.rs:2421 cmd_zrank / :3250 cmd_zremrangebyrank 仍走 W0 全量路径）+ 多键合盘（键量上来再做）。
 
 ## Plan 10 完成总结（2026-06-21，Tier 1 收尾）
 

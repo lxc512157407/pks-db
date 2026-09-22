@@ -91,6 +91,16 @@ Redis = 8.10.2（WSL Ubuntu-22.04）；PKS RESP server = 外部进程，ephemera
 | LPUSH | 714,688 | 1,128,819 | 1,234,568 | — | **0.63x** |
 | LRANGE | 840,938 | 756,470 | 1,315,790 | — | **1.11x** |
 
+> **📌 2026-09-22 plan56 后增量（本表为 09-21 快照，不回写）**：
+> ①大 ZSet 轴（≥4096 成员键）已反超：ZRANGEBYSCORE@10万 29µs vs Redis
+> 135µs（**4.6x**）、ZADD 29µs vs 115µs（**4x**）、pipe16 3.1µs vs 9.9µs
+> ——本表场景是 keyspace 内小 zset（未过门槛），不走树路径，数字不受影响。
+> ②MGET 引擎侧批量合并读已落地（region 分组单锁，N 锁→region 锁），
+> 请求级 0.48x→0.64x（226K vs 353K @8conn/pipe16；帧开销封顶，详见
+> `docs/audit/BATCH-29.md` 29-🟢-19 与 `benches/reports/plan56_l2_pax_cold_path.md`）。
+> ③ ZADD 行 0.60x 的主价差（大键整写）已由 plan47 W3+plan56 分块树消除，
+> 小键 ZADD 数字维持原快照。
+
 **读法（关键，三列比值不能混用）**：
 
 - **A/B（同客户端）是主对比**：客户端、场景、并发、键空间全同，唯一差异是服务端
@@ -226,13 +236,43 @@ cargo bench --features manual-bench,sql-full,duckdb-bench --bench duckdb_micro_b
 
 ### 2.3.2 读数三个警告（否则会得出错误结论）
 
-1. **窄投影全扫 PKS 反超 11x 是测量偏差，不是真实优势**。
+1. **窄投影全扫 PKS 反超 11x 是测量偏差，不是真实优势**——**已修正复测（2026-09-22 plan47 W2）**。
    DuckDB 那列的 14ms ≈ 1M 行 × 14ns——正是 `duckdb` Rust 绑定**逐行
    `rows.next()`** 的每次调用开销，不是 DuckDB 的扫描速度。
-   DuckDB 向量化扫 8MB 列数据本应是亚毫秒级。
-   **要公平测这项，需改用 Arrow 列式消费（`query_arrow`），当前 harness 没做。**
+   **修正**：bench 改 `query_arrow` 列式消费（与 PKS 侧 `Vec<RecordBatch>`
+   对称），干净窗口（rustc=0，free 41GB）1M 行复测：
 
-2. **点查 50x 差距：根因已定位并修复（plan47 W1，2026-09-22）**。
+   | 场景 | PKS | DuckDB（query_arrow） | 比值 |
+   |:--|---:|---:|---:|
+   | 窄投影全扫 (id, val) @1M | **1.26ms** | 4.63ms | **0.27x（真实反超 3.7x）** |
+   | 点查（W1 修复后） | 0.16ms | 0.31ms | 0.50x |
+   | 其余六场景 | — | — | 与上轮持平（轮次噪差内） |
+
+   修正前的 0.08x（11x 假优势）作废；修正后 **0.27x 是真优势**——PAX 列直出
+   零行组装对 DuckDB 行式转 Arrow 的结构性领先。诚实口径：两侧现在都只付
+   列式批处理的账。
+
+2. **RESP 复合类型：混合存储落地（plan47 W3，2026-09-22），大对象点写 O(1) 实测达成**。
+   - 架构：Hash/ZSet 的 field/member 点操作直写引擎 key（`<TAG><key><0x1e>f<field>`，
+     复用 bitcask 哈希索引 O(1)）；chunk 注册表管枚举（HGETALL/ZRANGE）；
+     计数器 key 管 HLEN/ZCARD；整写路径同步回填 member key（双源一致性）。
+   - **大对象点写（`bigobj_flat_bench`，更新既有 field/member ×1000）**：
+
+   | 对象规模 | 混合（O(1)） | 旧整写（O(N)） | 加速 |
+   |:--|---:|---:|---:|
+   | HSET 更新 @1 万 field | 2.4ms | 5931ms | **2482x** |
+   | ZADD 更新 @1 万 member | 1.5ms | 5733ms | **3925x** |
+   | @100 元素 | 2.7ms | 57ms | 22-33x |
+
+   混合路径耗时与对象规模**零相关**（100→10000 元素恒 1.2-2.7ms）——O(1) 实锤。
+   - 网络面（`resp_compare_bench`，concurrency=50 pipeline=16）：GET **1.12M ops/s**、
+     HGET **1.17M ops/s**——首次摸到百万级；名字表无锁读缓存（arc_swap，plan47 W3
+     瓶颈①）已落地，此前 GET 对 Redis 0.80x 的锁/拷贝分量消除中。
+   - 验证：pks-resp 161/161 绿（含 7 个双源一致性/计数器/旧数据 fallback 用例）；
+     bitcask namespace+get+insert 组 112 测绿。**踩坑记录**：refresh 缓存写在
+     names 写锁内触发 RwLock 同线程重入死锁（a20_copy_move 卡死实锤）——
+     刷新调用必须在写锁作用域外。
+3. **SQL 点查 50x 差距：根因已定位并修复（plan47 W1，2026-09-22）**。
    - **根因链（实测 + 代码）**：SQL `WHERE id = ?` 走 `scan_filtered` 行路径
      （Aeris 候选块 + 逐块 SIMD），不经过 `PaxTable.key_index`（16 分片 O(1)
      主键直查索引——DSQP 的 `get` 才走）。三形态实验（`MICRO_PERSIST`）：

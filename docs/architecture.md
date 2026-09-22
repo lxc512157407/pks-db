@@ -885,6 +885,11 @@ pub trait WriteLogger: Send + Sync {
 
 **SQL → DSQP 翻译**：`/sql` 入口的 SQL 文本经 `translate_statement_to_dsqp`（`crates/pks-sql-compat/src/translator.rs`）翻译为 `DsqpOperation`，再套上 `DsqpRequest`。翻译层只做语法转换，不改变执行语义——SELECT/INSERT/UPDATE/DELETE 对应 DSQP 的 query/insert/update/delete。
 
+**RESP 入口（第四协议面，plan43/47/56）**：除 MCP/DSQP/SQL 外，`crates/pks-resp` 提供 Redis 线协议（RESP2）入口——独立二进制 `pks-resp-server`（默认 127.0.0.1:7639，ephemeral 模式 µs 级启动；`PKS_RESP_EPHEMERAL=0` + `PKS_DATA_DIR` 走 bitcask 持久化）。命令面 126 个（string/hash/list/set/zset/TTL/server 六族，plan43 P2/P3），redis-cli/py-redis/Jedis 可直连。结构层与 DSQP/SQL 同底（bitcask region 引擎），大结构有自己的加速层：
+
+- **大 ZSet 三层**（plan56，2026-09-22 全落地）：member key O(1) 点写（plan47 W3）→ **分块有序表树缓存**（热路径，512/块块间严格有序，写侧位移单块化）→ **pax v5 物化表**（冷路径 zone map 剪枝，`PKS_RESP_PAX_DIR` 落盘 + 重启免建树，版本键+三重校验防陈旧快照）。对拍（@10万成员）：ZRANGEBYSCORE 29µs vs Redis 135µs（4.6x）、ZADD 29µs vs 115µs（4x）、pipe16 3.1µs vs 9.9µs——读写双轴反超。详见 [`plans/plan56-resp-big-zset-pax.md`](plans/plan56-resp-big-zset-pax.md)。
+- **MGET 批量合并读**：offsets 按 region 分组单锁（ephemeral 下 N 次 writer 锁 → 每 region 1 次）+ TTL 惰性检查补齐。
+
 **执行器分发**：`DsqpExecutor::execute`（`crates/pks-executor/src/dispatch.rs`）根据 `DsqpOperation` 的 `op` 字段智能路由到 65+ 内部实现。MCP 暴露 9 个高层操作，内部路由到最优实现：
 
 | 分类 | MCP 操作 | 内部路由目标（示例） |
