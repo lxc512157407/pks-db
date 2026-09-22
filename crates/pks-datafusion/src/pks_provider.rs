@@ -13,6 +13,7 @@ use crate::datafusion::arrow_conv::{
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::{NumericOrStr, RangeBound};
 use crate::storage::pks_backend::StorageBackend;
+use pks_common::value::Row;
 use async_trait::async_trait;
 use datafusion::arrow::array::UInt64Array;
 use datafusion::arrow::datatypes::{Field, Schema, SchemaRef};
@@ -174,6 +175,40 @@ impl TableProvider for PksTableProvider {
             // 只查内存表会静默漏数据——回退全表流式扫描 + FilterExec 兜底
             // （正确性优先；点查快路径等 idx 点查索引再接）。
             if !self.storage.has_lazy_scan(&self.table) {
+                // ── 主键等值快路径（plan47 W1）：O(1) key_index 直查 ──
+                // 背景：scan_filtered 是 Aeris 候选块 + 逐块 SIMD 的"伪点查"，
+                // 耗时随表规模线性增长（实测 1M 行 20.6ms，比同表全列扫慢 6x+
+                // ——duckdb_micro_bench 点查根因，见 external_comparison.md §2.3.2）。
+                // DSQP 按 key 的 get 本来就走 PaxTable.key_index（16 分片 O(1)），
+                // SQL 等值主键谓词与它完全同语义，只是此前没接线。
+                //
+                // 安全边界（全部不满足即落回 scan_filtered，行为零变化）：
+                // - 谓词恰好只有主键一个 eq（复合过滤如 id=1 AND cat=2 不走——
+                //   get 只按 key 定位，其余谓词会被静默丢弃）；
+                // - 主键是整型（key_index 域是 i64）；
+                // - 无 RLS owner 注入（eq_filters 里有 _pks_owner 时它就是第二个
+                //   谓词，已被上一条排除，此处防御性再查一次）；
+                // - lazy 表（上方守卫已挡）。
+                if eq_filters.len() == 1 && lazy_owner_allowed.is_none() {
+                    if let Some(pk) = self.entity.primary_key() {
+                        if let Some(v) = eq_filters.get(pk.name.as_str())
+                            && Self::is_integer_type(&pk.field_type)
+                            && let Some(key) = v.as_i64()
+                        {
+                            return self
+                                .point_lookup_by_pk(
+                                    state,
+                                    &target_fields,
+                                    &schema,
+                                    mem_projection,
+                                    limit,
+                                    key,
+                                )
+                                .await;
+                        }
+                    }
+                }
+
                 // 等值点查路径：行语义接口（scan_filtered），Aeris+SIMD 剪枝、命中行少。
                 // 下推的谓词已声明 Exact，DataFusion 不再重复过滤 → MemTable 不传 filter。
                 let rows = self
@@ -893,6 +928,42 @@ impl TableProvider for PksTableProvider {
 }
 
 impl PksTableProvider {
+    /// key_index 域是 i64——只有整型主键的等值才能直查。
+    /// （Date/Timestamp 存储侧另有整形化编码，但编码不透明，保守排除。）
+    fn is_integer_type(ft: &FieldType) -> bool {
+        matches!(ft, FieldType::I64)
+    }
+
+    /// 主键等值点查（plan47 W1）：storage.get 走 PaxTable.key_index O(1) 直查
+    /// （bitcask 热区先查、miss 落 pax 块内行定位），替代 scan_filtered 的
+    /// Aeris 候选块 + 逐块 SIMD 线性路径。miss 返回空 batch（语义与
+    /// scan_filtered 无行一致）。投影/limit 语义与原路径对齐（MemTable 包装）。
+    async fn point_lookup_by_pk(
+        &self,
+        state: &dyn Session,
+        target_fields: &[FieldDef],
+        schema: &SchemaRef,
+        mem_projection: Option<&Vec<usize>>,
+        limit: Option<usize>,
+        key: i64,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        let row = self
+            .storage
+            .get(&self.table, key)
+            .map_err(|e| {
+                DataFusionError::External(format!("PKS point get failed: {e}").into())
+            })?;
+        let rows: Vec<Row> = match row {
+            Some(r) => vec![(*r).clone()],
+            None => Vec::new(),
+        };
+        let batch = rows_to_record_batch(&rows, target_fields).map_err(|e| {
+            DataFusionError::External(format!("Arrow conversion failed: {e}").into())
+        })?;
+        let mem_table = MemTable::try_new(schema.clone(), vec![vec![batch]])?;
+        mem_table.scan(state, mem_projection, &[], limit).await
+    }
+
     /// 清空整表（scan 全部主键 → 逐行 delete）。
     /// PKS storage 无原子 truncate，用此兜底（小表可接受；大表建议用 DROP+CREATE）。
     ///
@@ -1460,6 +1531,20 @@ fn build_range_hints(
                 // parse 归一，留待实测有信号再加
                 _ => None,
             },
+            // Date 列（Date32 日序数）：ISO 串字面量 → days（与
+            // build_scan_predicates 同源 iso_to_days 语义；转换失败不产界）。
+            // zone 侧 signed_int_of 已认 ColumnValue::Date（zone_map.rs），
+            // I64 臂天然可比——此前 Date 落 _ => None，日期范围谓词从未产
+            // hint，Q15 全年窗口仍 2346 块全扫（BATCH-15 七期实测）。
+            FieldType::Date => match literal {
+                datafusion::scalar::ScalarValue::Utf8(Some(s)) => crate::datafusion::arrow_conv::iso_to_days(s)
+                    .map(|d| NumericOrStr::I64(d as i64)),
+                // DF 优化器可能已 coerce 成 Date32 字面量（i32 日序数）
+                datafusion::scalar::ScalarValue::Date32(Some(d)) => {
+                    Some(NumericOrStr::I64(*d as i64))
+                }
+                _ => None,
+            },
             // Bool/Json/Bytes/时间列等：不走列直出剪枝（时间列在建表侧多为
             // String，走上面的 Str 分支）
             _ => None,
@@ -1470,8 +1555,29 @@ fn build_range_hints(
         .iter()
         .map(|f| (f.name.as_str(), &f.field_type))
         .collect();
+    // BATCH-15 七期：AND 合取树先扁平化再逐谓词提取——此前 filters.iter()
+    // 只认顶层单算子，`c >= a AND c < b` 整棵被丢（Q15 日期窗口谓词从未产
+    // hint 的另一半根因；DF 下推的 filters 本就是合取范式，逐层剥 And 即可）。
+    // 深度防御上限 64 层（畸形树防栈溢出，实际 DF 计划树深度个位数）。
+    fn flatten_conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>, depth: usize) {
+        if depth > 64 {
+            return; // 畸形嵌套——放弃深层，浅层已收集的谓词照常工作
+        }
+        if let Expr::BinaryExpr(be) = e
+            && be.op == Operator::And
+        {
+            flatten_conjuncts(&be.left, out, depth + 1);
+            flatten_conjuncts(&be.right, out, depth + 1);
+        } else {
+            out.push(e);
+        }
+    }
+    let mut conjuncts: Vec<&Expr> = Vec::with_capacity(filters.len());
+    for f in filters {
+        flatten_conjuncts(f, &mut conjuncts, 0);
+    }
     // 字面量随谓词保留（Decimal128 不在 JSON 里，须从 ScalarValue 取）
-    let parsed: Vec<(String, String, serde_json::Value, &ScalarValue)> = filters
+    let parsed: Vec<(String, String, serde_json::Value, &ScalarValue)> = conjuncts
         .iter()
         .filter_map(|e| try_push_filter_with_scalar(e))
         .collect();
@@ -1562,8 +1668,8 @@ fn bound_key(b: &RangeBound) -> f64 {
 /// 复用 try_push_filter_with_scalar 的解析（列在左、六算子）；按 FieldType
 /// 预筛可比性（I64/F64/Date 数值域；String 仅 Eq/NotEq）。解析不出的谓词
 /// 静默跳过（FilterExec 兜底）。Date 字面量（Utf8 'YYYY-MM-DD'）由 scan 侧
-/// build_range_hints 同款 Date32 语义处理——此处仅数值/字符串直比，Date 列
-/// 经 FieldType::Date 走 i64 域（字面量 ISO 串转日序数，转换失败跳过该谓词）。
+/// Date 列（Date32 日序数）语义：字面量 ISO 串转日序数（iso_to_days 与
+/// build_range_hints 的 Date 臂同源；转换失败跳过该谓词）。
 fn build_scan_predicates(
     filters: &[Expr],
     out_fields: &[crate::entity::FieldDef],
@@ -1691,7 +1797,138 @@ fn scalar_to_json(sv: &ScalarValue) -> Option<serde_json::Value> {
         }
         ScalarValue::Utf8(Some(v)) | ScalarValue::LargeUtf8(Some(v)) => Some(serde_json::json!(v)),
         ScalarValue::Boolean(Some(v)) => Some(serde_json::json!(v)),
+        // Date32 日序数（BATCH-15 七期）：JSON 槽放数值占位；hint 侧 Date 臂
+        // 从 ScalarValue 直取（与 Decimal128 的"占位 + 直取"同模式）
+        ScalarValue::Date32(Some(v)) => Some(serde_json::json!(v)),
         _ => None,
+    }
+}
+
+#[cfg(all(test, feature = "sql-compat"))]
+mod range_hint_date_tests {
+    use super::*;
+    use datafusion::common::ScalarValue;
+    use pks_common::entity::{FieldDef, FieldType};
+    use pks_common::storage_backend::{NumericOrStr, RangeBound};
+
+    fn date_field() -> FieldDef {
+        FieldDef {
+            name: "l_shipdate".into(),
+            field_type: FieldType::Date,
+            ..Default::default()
+        }
+    }
+
+    fn between_expr() -> Expr {
+        // l_shipdate >= '1996-01-01' AND l_shipdate < '1996-04-01'
+        let c = |s: &str| Expr::Column(datafusion::common::Column::from_name(s));
+        let lit = |s: &str| Expr::Literal(ScalarValue::Utf8(Some(s.into())), None);
+        Expr::BinaryExpr(datafusion::logical_expr::BinaryExpr::new(
+            Box::new(Expr::BinaryExpr(datafusion::logical_expr::BinaryExpr::new(
+                Box::new(c("l_shipdate")),
+                Operator::GtEq,
+                Box::new(lit("1996-01-01")),
+            ))),
+            Operator::And,
+            Box::new(Expr::BinaryExpr(datafusion::logical_expr::BinaryExpr::new(
+                Box::new(c("l_shipdate")),
+                Operator::Lt,
+                Box::new(lit("1996-04-01")),
+            ))),
+        ))
+    }
+
+    /// BATCH-15 七期：Date 列 ISO 串范围谓词必须产 hint（此前落 _ => None，
+    /// Q15 日期窗口谓词不剪枝 2346 块全扫）。双界取交集：low=Inclusive(10957)
+    /// high=Exclusive(11051)（iso_to_days 的 Hinnant 日序数）。
+    #[test]
+    fn date_between_produces_hint_bounds() {
+        let fields = vec![date_field()];
+        let hints = build_range_hints(&[between_expr()], &fields);
+        let h = hints.get("l_shipdate").expect("Date 范围谓词应产 hint");
+        match (&h.low, &h.high) {
+            (
+                Some(RangeBound::Inclusive(NumericOrStr::I64(lo))),
+                Some(RangeBound::Exclusive(NumericOrStr::I64(hi))),
+            ) => {
+                assert_eq!(*lo, crate::datafusion::arrow_conv::iso_to_days("1996-01-01").unwrap() as i64);
+                assert_eq!(*hi, crate::datafusion::arrow_conv::iso_to_days("1996-04-01").unwrap() as i64);
+            }
+            other => panic!("双界形态不符: {other:?}"),
+        }
+    }
+
+    /// Date32 字面量形态（DF 优化器 coerce 后）同产界。
+    #[test]
+    fn date32_literal_produces_bound() {
+        let fields = vec![date_field()];
+        let expr = Expr::BinaryExpr(datafusion::logical_expr::BinaryExpr::new(
+            Box::new(Expr::Column(datafusion::common::Column::from_name("l_shipdate"))),
+            Operator::GtEq,
+            Box::new(Expr::Literal(
+                ScalarValue::Date32(Some(10_957)),
+                None,
+            )),
+        ));
+        let hints = build_range_hints(&[expr], &fields);
+        match hints.get("l_shipdate").and_then(|h| h.low.as_ref()) {
+            Some(RangeBound::Inclusive(NumericOrStr::I64(v))) => assert_eq!(*v, 10_957),
+            other => panic!("Date32 字面量应产 Inclusive(I64) 低界: {other:?}"),
+        }
+    }
+
+    /// 转换失败（非 ISO 串）不产界——保守放行不剪块。
+    #[test]
+    fn date_garbage_string_no_hint() {
+        let fields = vec![date_field()];
+        let expr = Expr::BinaryExpr(datafusion::logical_expr::BinaryExpr::new(
+            Box::new(Expr::Column(datafusion::common::Column::from_name("l_shipdate"))),
+            Operator::GtEq,
+            Box::new(Expr::Literal(ScalarValue::Utf8(Some("not-a-date".into())), None)),
+        ));
+        let hints = build_range_hints(&[expr], &fields);
+        assert!(hints.get("l_shipdate").is_none(), "坏字面量不产 hint");
+    }
+
+    /// BATCH-15 七期 e2e：真实库 + Date 列 + 范围查询——断言 zone 剪枝计数器
+    /// 前进（skipped > 0），锁死"hint 产出 → 扫描层消费"全链路而非仅 hint 形态。
+    /// pks-resp WIP 阻塞全仓 bench 期间，本测是剪枝生效的行为级证明
+    /// （SQL 路由链与 tpch_bench 同源：DF 优化器 → filters 下推 → hint 提取）。
+    #[tokio::test]
+    async fn date_range_query_skips_blocks_e2e() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open"));
+        let router = crate::router::PksSqlRouter::new(std::sync::Arc::clone(&db));
+        let admin = Some(crate::auth::Principal::super_admin("zone-e2e"));
+        let run = |sql: &'static str| {
+            let router = &router;
+            let admin = admin.clone();
+            async move {
+                crate::auth::scope_principal(admin, router.execute(sql))
+                    .await
+                    .expect("sql ok")
+            }
+        };
+        run("CREATE TABLE ev (id BIGINT PRIMARY KEY, shipdate DATE)").await;
+        // 20000 行：日序数 10900..（1999-12-XX 起），>8192 成多块，块间日期离散。
+        // 每批 800 行（SQL 解析器 token 上限 10000——5000 值/批会撞表达式深度保护）
+        for b in 0..25 {
+            let mut sql = String::from("INSERT INTO ev VALUES ");
+            for i in 0..800 {
+                if i > 0 {
+                    sql.push(',');
+                }
+                sql.push_str(&format!("({}, {})", b * 800 + i, 10900 + b * 800 + i));
+            }
+            run(Box::leak(sql.into_boxed_str())).await;
+        }
+        pks_storage::pax_backend::utils::zone_map_reset();
+        let before = pks_storage::pax_backend::utils::zone_map_snapshot();
+        let _ = run("SELECT count(*) FROM ev WHERE shipdate >= '2030-01-01' AND shipdate < '2030-02-01'")
+            .await;
+        let after = pks_storage::pax_backend::utils::zone_map_snapshot();
+        let (checked, skipped) = (after.0 - before.0, after.1 - before.1);
+        assert!(checked > 0, "剪枝计数器未前进——扫描没走 hint 路径");
+        assert!(skipped > 0, "窗口查询未剪任何块（skipped=0）——Date hint 链路仍断");
     }
 }
 
@@ -1700,7 +1937,6 @@ mod inlist_regress_tests {
     use super::*;
     use datafusion::common::ScalarValue;
     use datafusion::logical_expr::expr::InList;
-    use pks_common::value::Row;
     use smallvec::smallvec;
 
     fn row_with_col3(key: i64, col3: i64) -> Row {

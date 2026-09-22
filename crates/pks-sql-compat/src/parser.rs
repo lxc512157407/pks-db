@@ -134,6 +134,235 @@ pub fn depth_guard(sql: &str) -> Result<(), String> {
 /// ——先升型再做加法，Date64(Timestamp) + Interval 原生保留时间。
 /// 只转写 DATE 字面量形态（保守：列引用类型未知不猜）；无 INTERVAL 关键字
 /// 的 SQL 原样返回（零开销快路径）。
+/// MySQL 方言表达式降级改写（BATCH-11 第二批，2026-09-21）。
+///
+/// 四类 MySQL 特有形态，DF planner 均拒收（文本级改写为等价标准形态）：
+/// 1. 位串字面量 `b'1'`/`B'0'`（MySQL BIT 列语义）→ 普通字符串 `'1'`。
+///    BIT 列已映射 String 存储（translator 11-🟠-2），字符串形态正好对齐；
+///    DF 对 `b'1'` 报 Unsupported Value SingleQuotedByteStringLiteral
+///    （mysql-mtr-10pct 语料 547 处）。
+/// 2. `EXPLAIN FORMAT=TREE/JSON <stmt>`（MySQL/PG13 语法）→ 剥离 FORMAT=xxx
+///    保留 `EXPLAIN <stmt>`（DF 只认裸 EXPLAIN；语料 141 处）。
+///    `EXPLAIN ANALYZE FORMAT=TREE` 同理剥 FORMAT 段。
+/// 3. `CAST(x AS DATETIME)` → `CAST(x AS TIMESTAMP)`（DF 类型表无 DATETIME
+///    名；语料 82 处）。
+/// 4. `UCASE(x)`/`LCASE(x)`（MySQL 别名）→ `UPPER(x)`/`LOWER(x)`。
+///
+/// 4. `UCASE(x)`/`LCASE(x)`（MySQL 别名）→ `UPPER(x)`/`LOWER(x)`。
+/// 5. MySQL 双引号字符串字面量 `"1997-12-31 23:59:59"` → 单引号（BATCH-13
+///    第四批）：MySQL 默认双引号是字符串（ANSI_QUOTES 未开），DF 按标准
+///    SQL 解析为列标识符 → `Schema error: No field named "1997-..."`。
+///    保守判定：仅当引号体含空格或冒号（不可能是真实列名）才转，保护
+///    标准标识符用法（"my_col" 不动）；体内单引号按 SQL 标准翻倍转义。
+///
+/// 全部词边界感知（前边界=非字母数字/下划线），字符串字面量内部的
+/// `b'1'` 字样不误伤（扫描时跳过引号体）。快路径：不含任何目标关键字时零开销返回。
+pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
+    let upper = sql.to_ascii_uppercase();
+    if !upper.contains("B'")
+        && !upper.contains("FORMAT=")
+        && !upper.contains("DATETIME")
+        && !upper.contains("UCASE(")
+        && !upper.contains("LCASE(")
+        && !sql.contains('"')
+    {
+        return sql.to_string();
+    }
+    let b = sql.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(sql.len() + 64);
+    let mut i = 0usize;
+    while i < n {
+        let ch = sql[i..].chars().next().unwrap();
+        // 单引号字符串体跳过：内部的 b'/FORMAT=/DATETIME 不改写
+        if ch == '\'' {
+            out.push(ch);
+            i += 1;
+            while i < n {
+                if b[i] == b'\\' && i + 1 < n {
+                    out.push('\\');
+                    out.push(b[i + 1] as char);
+                    i += 2;
+                    continue;
+                }
+                out.push(b[i] as char);
+                let is_close = b[i] as char == '\'';
+                i += 1;
+                if is_close {
+                    break;
+                }
+            }
+            continue;
+        }
+        // ⑤ MySQL 双引号字符串字面量 → 单引号（体含空格/冒号才转，
+        //    防误伤标准 SQL 的双引号标识符）
+        if ch == '"' {
+            let mut j = i + 1;
+            while j < n {
+                if b[j] == b'\\' && j + 1 < n {
+                    j += 2;
+                    continue;
+                }
+                if b[j] == b'"' {
+                    break;
+                }
+                j += 1;
+            }
+            if j >= n {
+                // 未闭合：原样拷贝剩余部分
+                out.push_str(&sql[i..]);
+                break;
+            }
+            let body = &sql[i + 1..j];
+            // 判定"不可能是真实列名"：含空格/冒号，或日期形态（YYYY- 前缀，
+            // 四位数字开头且含连字符——1997-12-31 类）。
+            // BATCH-17 扩展：比较上下文的单词体也转——`fld3="Colombo"` /
+            // `LIKE "%cultivation"` 双引号必是字符串（标准 SQL 双引号标识符
+            // 不出现在比较运算符/LIKE/IN 右侧）。向前看已产出文本的结尾
+            // token：运算符/逗号/开括号/关键字 → 字符串语义。
+            let prev_trimmed = out.trim_end();
+            let ends_with_keyword = |kw: &str| {
+                let up = prev_trimmed.to_ascii_uppercase();
+                up.ends_with(kw)
+                    && up[..up.len() - kw.len()]
+                        .chars()
+                        .next_back()
+                        .map(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .unwrap_or(true)
+            };
+            let after_comparison = prev_trimmed.ends_with('=')
+                || prev_trimmed.ends_with('<')
+                || prev_trimmed.ends_with('>')
+                || prev_trimmed.ends_with('!')
+                || prev_trimmed.ends_with(',')
+                || prev_trimmed.ends_with('(')
+                || ends_with_keyword("LIKE")
+                || ends_with_keyword("IN")
+                || ends_with_keyword("THEN")
+                || ends_with_keyword("ELSE")
+                || ends_with_keyword("WHEN")
+                || ends_with_keyword("NOT");
+            let is_string_like = body.bytes().any(|c| c == b' ' || c == b':')
+                || (body.len() >= 5
+                    && body.as_bytes()[..4].iter().all(|c| c.is_ascii_digit())
+                    && body.bytes().any(|c| c == b'-'))
+                || after_comparison;
+            if is_string_like {
+                out.push('\'');
+                for bc in body.chars() {
+                    out.push(bc);
+                    if bc == '\'' {
+                        out.push('\'');
+                    }
+                }
+                out.push('\'');
+            } else {
+                out.push('"');
+                out.push_str(body);
+                out.push('"');
+            }
+            i = j + 1;
+            continue;
+        }
+        let word_start = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        // ① 位串字面量 b'...' / B'...'（词边界；MySQL BIT 列语义）：
+        // 全 0/1 字符 → 单引号字符串（与 BIT 列 Bytes 存储对位——直接拷字节
+        // 内容；之前 BATCH-11 第二批 BIT→I64 时改为二进制转十进制数字，触发
+        // bitcask fast_scan.rs:287 shift overflow，因 V3 仍按 1-bit 协议读
+        // 64-bit 整数）。含其他字符 → 普通字符串 '...'。
+        // 算术上下文（`0 + b'1'`）的下游会落 Cannot coerce（接受为方言差）。
+        if word_start
+            && (b[i] == b'b' || b[i] == b'B')
+            && i + 2 <= n
+            && b[i + 1] == b'\''
+        {
+            let start = i + 2;
+            let mut end = start;
+            while end < n && b[end] != b'\'' {
+                end += 1;
+            }
+            let body = &sql[start..end];
+            // 词边界右闭括号保护（数字 b 后跟单引号可能是字段名误识别）
+            out.push('\'');
+            out.push_str(body);
+            out.push('\'');
+            i = (end + 1).min(n);
+            continue;
+        }
+        // ② EXPLAIN FORMAT=xxx → 剥离 FORMAT=xxx 保留 EXPLAIN
+        if word_start && i + 15 <= n && b[i..i + 7].eq_ignore_ascii_case(b"EXPLAIN") {
+            // 向后找 FORMAT= 词组（EXPLAIN [ANALYZE] FORMAT=xxx）
+            let mut j = i + 7;
+            while j < n && (b[j] == b' ' || b[j] == b'\t' || b[j] == b'\n' || b[j] == b'\r') {
+                j += 1;
+            }
+            // 可选 ANALYZE 词
+            if j + 7 <= n && b[j..j + 7].eq_ignore_ascii_case(b"ANALYZE") {
+                let mut k = j + 7;
+                while k < n && (b[k] == b' ' || b[k] == b'\t' || b[k] == b'\n' || b[k] == b'\r') {
+                    k += 1;
+                }
+                j = k;
+            }
+            if j + 7 <= n && b[j..j + 6].eq_ignore_ascii_case(b"FORMAT") {
+                let mut k = j + 6;
+                while k < n && b[k] == b' ' {
+                    k += 1;
+                }
+                if k < n && b[k] == b'=' {
+                    // 跳过 FORMAT=xxx 到下一个空白，再吞掉这段空白（防双空格）
+                    let mut m = k + 1;
+                    while m < n && b[m] != b' ' && b[m] != b'\t' && b[m] != b'\n' && b[m] != b'\r' {
+                        m += 1;
+                    }
+                    while m < n && (b[m] == b' ' || b[m] == b'\t' || b[m] == b'\n' || b[m] == b'\r')
+                    {
+                        m += 1;
+                    }
+                    // 原样输出 EXPLAIN [ANALYZE]（含其后空白原样），跳过 FORMAT=xxx
+                    out.push_str(&sql[i..j]);
+                    i = m;
+                    continue;
+                }
+            }
+        }
+        // ③ UCASE(/LCASE( → UPPER(/LOWER(（连括号一起消费，防重复输出 '('）
+        if word_start && i + 6 <= n && b[i..i + 5].eq_ignore_ascii_case(b"UCASE") && b[i + 5] == b'('
+        {
+            out.push_str("UPPER(");
+            i += 6;
+            continue;
+        }
+        if word_start && i + 6 <= n && b[i..i + 5].eq_ignore_ascii_case(b"LCASE") && b[i + 5] == b'('
+        {
+            out.push_str("LOWER(");
+            i += 6;
+            continue;
+        }
+        // ④ CAST(x AS DATETIME) → CAST(x AS TIMESTAMP)：AS 后紧跟 DATETIME 且
+        //    后边界为 ) 或空白；AS 与 DATETIME 间空白原样保留
+        if word_start && i + 2 <= n && b[i..i + 2].eq_ignore_ascii_case(b"AS") {
+            let mut j = i + 2;
+            while j < n && (b[j] == b' ' || b[j] == b'\t' || b[j] == b'\n' || b[j] == b'\r') {
+                j += 1;
+            }
+            if j + 8 <= n && b[j..j + 8].eq_ignore_ascii_case(b"DATETIME") {
+                let after = if j + 8 < n { b[j + 8] } else { b')' };
+                if after == b')' || after == b' ' || after == b'\t' || after == b'\n' || after == b'\r' {
+                    out.push_str("AS");
+                    out.push_str(&sql[i + 2..j]);
+                    out.push_str("TIMESTAMP");
+                    i = j + 8;
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 pub fn rewrite_date_interval_elevation(sql: &str) -> String {
     if !sql.to_ascii_uppercase().contains("INTERVAL") {
         return sql.to_string();
@@ -353,30 +582,382 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     if let Err(e) = depth_guard(sql) {
         return Err(e);
     }
-    // 用 PksDialect（PG 语法 + FOR SYSTEM_TIME AS OF 支持）
-    let dialect = PksDialect;
+    // 注意：MySQL 分区 DDL 语义校验（mysql_partition_violation）不在此层——
+    // parse_sql 失败会让 route 落 DataFusion 兜底，而 DF 方言同样接受分区
+    // 语法（建表照样成功，校验形同虚设，BATCH-20 首轮实证 ok -7）。校验改在
+    // 建表执行点（router CreateTable 分支）调用。
+    // 三级方言 fallback（plan55 外部语料兼容，2026-09-21 修正 fallback 结构）：
+    // PksDialect → MySQL → Generic。
+    // 🔴 原缺陷：fallback 只在 `try_with_sql`（tokenize）失败时触发——tokenize
+    // 成功但 `parse_statements`（语法）失败时 `?` 直接传播，MySQL 级从未真正
+    // 生效过。MySQL `CREATE TABLE ... PARTITION BY KEY (a)` 等形态 tokenize
+    // 正常、语法拒收 → 整条 parse_sql 失败 → stmt=None 落 DF 兜底 → DF 自己
+    // 的 parser 同样拒收 → 表建不出 → 后续语句 table not found 级联
+    // （partition_datatype 等 MySQL 语料实锤）。现改为：任一级"tokenize 或
+    // 语法"失败都落下一级；Generic 能解析分区 DDL 进 CreateTable AST（分区
+    // 子句由 router 建表时降级——PKS 无分区存储，行为=单表语义）。
+    fn parse_with(
+        dialect: &dyn sqlparser::dialect::Dialect,
+        sql: &str,
+    ) -> Result<Vec<Statement>, String> {
+        let mut parser = Parser::new(dialect)
+            .try_with_sql(sql)
+            .map_err(|e| e.to_string())?;
+        parser.parse_statements().map_err(|e| e.to_string())
+    }
 
-    let mut stmts = match Parser::new(&dialect).try_with_sql(sql) {
-        Ok(mut parser) => parser
-            .parse_statements()
-            .map_err(|e| format!("SQL parsing failed (PksDialect/PostgreSQL dialect: {})", e))?,
-        Err(e) => {
-            let mysql_dialect = MySqlDialect {};
-            match Parser::new(&mysql_dialect).try_with_sql(sql) {
-                Ok(mut parser) => parser
-                    .parse_statements()
-                    .map_err(|e| format!("SQL parsing failed (MySQL dialect: {})", e)),
-                Err(mysql_e) => Err(format!(
-                    "SQL parsing failed (PostgreSQL: {}, MySQL: {})",
-                    e, mysql_e
-                )),
-            }
-        }?
-    };
     // DuckDB ORDER BY ALL 改写（AST 层，2026-09-13）：所有 parse_sql 调用方
     // （translator/DF 文本渲染）统一拿到改写后的逐列序号形态。
+    let mut stmts = match parse_with(&PksDialect, sql) {
+        Ok(stmts) => stmts,
+        Err(pg_err) => match parse_with(&MySqlDialect {}, sql) {
+            Ok(stmts) => stmts,
+            Err(mysql_err) => match parse_with(&sqlparser::dialect::GenericDialect {}, sql) {
+                Ok(stmts) => stmts,
+                Err(generic_err) => {
+                    // 第四级：CREATE TABLE 分区子句剥离降级（plan55 外部语料兼容）。
+                    // MySQL `PARTITION BY RANGE (a) (PARTITION p0 VALUES LESS THAN ...)`
+                    // 带分区定义列表的形态三方言全拒。CREATE TABLE 语句剥掉分区
+                    // 子句（PARTITION BY 起到语句尾，括号平衡扫描确认不撕破列定义）
+                    // 后重 parse——列定义部分是标准 SQL，可正常建表；分区语义
+                    // 降级为单表（PKS 无分区存储）。非 CREATE TABLE 语句不适用。
+                    if let Some(stripped) = strip_partition_clause(sql) {
+                        match parse_with(&sqlparser::dialect::GenericDialect {}, &stripped) {
+                            Ok(stmts) => stmts,
+                            Err(e) => {
+                                return Err(format!(
+                                    "SQL parsing failed (PostgreSQL: {pg_err}, MySQL: {mysql_err}, Generic: {generic_err}, Generic-partition-stripped: {e})"
+                                ));
+                            }
+                        }
+                    } else {
+                        return Err(format!(
+                            "SQL parsing failed (PostgreSQL: {pg_err}, MySQL: {mysql_err}, Generic: {generic_err})"
+                        ));
+                    }
+                }
+            },
+        },
+    };
     rewrite_order_by_all_in_stmts(&mut stmts);
     Ok(stmts)
+}
+
+/// MySQL 分区 DDL 语义校验（BATCH-20，2026-09-21）。
+///
+/// 语料 pinned（mysql-mtr partition_column.slt 26 条 statement error 块）：
+/// MySQL 对 `PARTITION BY RANGE|LIST COLUMNS (keys)` 的建表拒绝三类违规。
+/// PKS 分区语义降级单表后这些 CREATE 意外成功 → `statement error` 块的期望
+/// 错误未 raise（expected_error_not_raised）+ 表残留 → 后续 CREATE 撞 already
+/// exists（两簇合计 118 条）。在 parse_sql 入口做词法级校验，违规 → Err
+/// （解析失败 → DF 兜底同样拒收分区语法 → 语句层报错 = pinned 行为，且不建表）。
+///
+/// 三类违规：
+/// 1. **禁型分区键**：RANGE/LIST COLUMNS 键列类型为 FLOAT/DOUBLE/DECIMAL/
+///    TEXT 族/BLOB 族/BIT/ENUM/SET/TIME（MySQL 8 规则 + 语料实证 9 例）。
+///    TIMESTAMP/DATETIME 在语料里是**允许**的（partition_column 成功案例），
+///    故不在禁表。
+/// 2. **重复分区键**：键列清单含重复列名（`COLUMNS(a,a)`，语料 4 例）。
+/// 3. **MAXVALUE 非末位**：`VALUES LESS THAN (maxvalue, 10)` —— MAXVALUE 只能
+///    做分区定义列表的末位值（语料 8 例）。
+///
+/// 只对 CREATE TABLE + `RANGE|LIST COLUMNS` 形态生效；普通 RANGE/LIST
+/// （无 COLUMNS）与 KEY/HASH 分区不校验（语料无 pinned 禁例，保守不动）。
+/// 门：仅 CREATE TABLE（get(..12) 防非 ASCII 短串 char 边界 panic；
+/// 12 = "CREATE TABLE" 字节数）
+pub fn mysql_partition_violation(sql: &str) -> Option<String> {
+    let head = sql.trim_start();
+    // 门：仅 CREATE TABLE（get(..12) 防非 ASCII 短串 char 边界 panic；
+    // 12 = "CREATE TABLE" 字节数）
+    match head.get(..12) {
+        Some(h) if h.eq_ignore_ascii_case("CREATE TABLE") => {}
+        _ => return None,
+    }
+    let upper = head.to_ascii_uppercase();
+    // 定位 PARTITION BY RANGE|LIST COLUMNS
+    let pb_idx = upper.find("PARTITION BY")?;
+    let after = &upper[pb_idx + 12..];
+    let after_trim = after.trim_start();
+    // ③a 空/残缺 PARTITION BY：关键字后没有任何分区类型（直接分号或语句尾）
+    // ——语料 190 行 `partition by;`
+    if after_trim.is_empty() || after_trim.starts_with(';') {
+        return Some("empty PARTITION BY clause".into());
+    }
+    let is_columns = after_trim.starts_with("RANGE COLUMNS") || after_trim.starts_with("LIST COLUMNS");
+    if !is_columns {
+        return None;
+    }
+    // 键列清单：COLUMNS 关键字后第一个 (...) ——括号深度感知
+    let rest = &sql[pb_idx + 12..];
+    let kw_end = rest
+        .find(|c: char| c == '(')
+        .map(|i| pb_idx + 12 + i)?;
+    let keys_close = matching_paren(sql, kw_end)?;
+    let keys_src = &sql[kw_end + 1..keys_close];
+    let keys: Vec<String> = keys_src
+        .split(',')
+        .map(|k| k.trim().trim_matches('`').to_ascii_lowercase())
+        .filter(|k| !k.is_empty())
+        .collect();
+    if keys.is_empty() {
+        return None;
+    }
+    // ② 重复键
+    let mut seen = std::collections::HashSet::new();
+    for k in &keys {
+        if !seen.insert(k.clone()) {
+            return Some(format!("duplicate partition key column '{k}'"));
+        }
+    }
+    // ① 禁型：从列定义括号取键列类型
+    let cols_open = head.find('(')?;
+    let cols_close = matching_paren(sql, cols_open)?;
+    let cols_src = &sql[cols_open + 1..cols_close];
+    for key in &keys {
+        // 列定义形态：name TYPE [修饰...]（顶层逗号分隔，括号深度感知）
+        for def in split_top_level_commas(cols_src) {
+            let mut it = def.split_whitespace();
+            let col_name = it.next()?.trim_matches('`').to_ascii_lowercase();
+            if col_name != *key {
+                continue;
+            }
+            let type_word = it.next()?.to_ascii_uppercase();
+            let type_word = type_word.trim_end_matches('(');
+            let base = type_word.split('(').next().unwrap_or(&type_word);
+            const FORBIDDEN: &[&str] = &[
+                "FLOAT", "DOUBLE", "DECIMAL", "NUMERIC", "TEXT", "TINYTEXT", "MEDIUMTEXT",
+                "LONGTEXT", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BIT", "ENUM",
+                "SET", "TIME", "JSON", "GEOMETRY",
+                // 注意：TIMESTAMP/DATETIME/DATE **不禁**——MySQL 8.0 允许日期时间
+                // 族作 RANGE/LIST COLUMNS 键，语料 partition_pruning.slt:2356 有
+                // 合法 DATETIME 键 ok 块用例。BATCH-20 首版曾加禁（partition_column
+                // error 块 TIMESTAMP 案例），但那是 MySQL 5.x  pinned 行为，误伤
+                // 合法面（-3 ok 级联），撤除。5.x pinned 的 TIMESTAMP 案例转挂账。
+            ];
+            if FORBIDDEN.contains(&base) {
+                return Some(format!(
+                    "partition key column '{key}' has type {base} not allowed as partition field"
+                ));
+            }
+            break;
+        }
+    }
+    // ③ 分区定义区规则：键清单括号之后
+    let defs_src = &sql[keys_close + 1..];
+    let up_defs = defs_src.to_ascii_uppercase();
+    for marker in ["VALUES LESS THAN (", "VALUES IN ("] {
+        let mut search_from = 0usize;
+        while let Some(rel) = up_defs[search_from..].find(marker) {
+            let abs = search_from + rel;
+            let open = abs + marker.len() - 1;
+            if let Some(close) = matching_paren(defs_src, open) {
+                let vals = split_top_level_commas(&defs_src[open + 1..close]);
+                let is_less_than = marker.starts_with("VALUES LESS THAN");
+                // ③b NULL 值：仅 VALUES LESS THAN 元组禁 NULL（MySQL 语义——RANGE
+                // 边界不能是 NULL；LIST 的 VALUES IN 允许 NULL，语料 217/238/313
+                // 行 ok 块实证 `values in (1, 3, 5, 7, 9, NULL)` 合法）。
+                // BATCH-20 首版把 IN 也拒了 → 3 个文件建表失败级联（Δok -12）
+                if is_less_than {
+                    let contains_null = |v: &str| -> bool {
+                        let t = v.trim();
+                        t.eq_ignore_ascii_case("null")
+                    };
+                    if vals.iter().any(|v| contains_null(v)) {
+                        return Some("NULL value not allowed in VALUES LESS THAN".into());
+                    }
+                }
+                // ③c MAXVALUE 非末位（LESS THAN 元组内）——规则：同一元组内
+                // MAXVALUE 之后跟非 MAXVALUE 才算违禁（`(maxvalue, maxvalue)`
+                // 合法——MySQL 允许末位分区全 maxvalue）
+                if is_less_than {
+                    let mut seen_maxvalue = false;
+                    for (idx, v) in vals.iter().enumerate() {
+                        let is_max = v.trim().eq_ignore_ascii_case("maxvalue");
+                        if seen_maxvalue && !is_max {
+                            return Some(format!(
+                                "MAXVALUE must be the last value in partition definition (position {}/{})",
+                                idx + 1,
+                                vals.len()
+                            ));
+                        }
+                        if is_max {
+                            seen_maxvalue = true;
+                        }
+                    }
+                    // ③d LESS THAN 元组值数必须与键数一致（语料 484 `(10)` vs 2 键）
+                    if vals.len() != keys.len() {
+                        return Some(format!(
+                            "VALUES LESS THAN has {} values but partition has {} key column(s)",
+                            vals.len(),
+                            keys.len()
+                        ));
+                    }
+                } else {
+                    // ③e MAXVALUE 不得出现在 VALUES IN 列表（语料 442/445 行）——
+                    // 元素可能是元组 `(maxvalue, maxvalue)`，展层判
+                    let contains_maxvalue = |v: &str| -> bool {
+                        let t = v.trim();
+                        if t.eq_ignore_ascii_case("maxvalue") {
+                            return true;
+                        }
+                        if let Some(op) = t.find('(') {
+                            if let Some(cl) = matching_paren(t, op) {
+                                return split_top_level_commas(&t[op + 1..cl])
+                                    .iter()
+                                    .any(|x| x.trim().eq_ignore_ascii_case("maxvalue"));
+                            }
+                        }
+                        false
+                    };
+                    if vals.iter().any(|v| contains_maxvalue(v)) {
+                        return Some("MAXVALUE not allowed in VALUES IN list".into());
+                    }
+                    // ③f 多键分区 VALUES IN 的每个元素必须是括号元组且值数=键数
+                    // （单键分区元素是裸标量，合法；语料 280/310 行）
+                    if keys.len() > 1 {
+                        for v in &vals {
+                            let v = v.trim();
+                            if !v.starts_with('(') {
+                                return Some(format!(
+                                    "VALUES IN element must be a parenthesized tuple for {}-column partition key: {v}",
+                                    keys.len()
+                                ));
+                            }
+                            if let Some(op) = v.find('(') {
+                                if let Some(cl) = matching_paren(v, op) {
+                                    let inner = split_top_level_commas(&v[op + 1..cl]);
+                                    if inner.len() != keys.len() {
+                                        return Some(format!(
+                                            "VALUES IN tuple has {} values but partition has {} key column(s)",
+                                            inner.len(),
+                                            keys.len()
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            search_from = abs + marker.len();
+        }
+    }
+    None
+}
+
+/// 括号配对：给定开括号下标，返回对应闭括号下标（字符串字面量感知）。
+fn matching_paren(s: &str, open: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.get(open) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut in_sq = false;
+    let mut in_dq = false;
+    let mut i = open;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if in_sq {
+            if c == b'\'' {
+                in_sq = false;
+            }
+        } else if in_dq {
+            if c == b'"' {
+                in_dq = false;
+            }
+        } else {
+            match c {
+                b'\'' => in_sq = true,
+                b'"' => in_dq = true,
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 顶层逗号切分（括号深度感知，字符串字面量感知）。
+fn split_top_level_commas(s: &str) -> Vec<String> {
+    let bytes = s.as_bytes();
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut in_sq = false;
+    let mut in_dq = false;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if in_sq {
+            if c == b'\'' {
+                in_sq = false;
+            }
+        } else if in_dq {
+            if c == b'"' {
+                in_dq = false;
+            }
+        } else {
+            match c {
+                b'\'' => in_sq = true,
+                b'"' => in_dq = true,
+                b'(' => depth += 1,
+                b')' => depth -= 1,
+                b',' if depth == 0 => {
+                    parts.push(s[start..i].to_string());
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    parts.push(s[start..].to_string());
+    parts
+}
+
+/// CREATE TABLE 分区子句剥离（plan55 外部语料兼容，2026-09-21）。
+///
+/// 语义：找到**顶层**（括号深度 0）的 `PARTITION BY` 关键字，截断到语句尾。
+/// 括号深度感知保证只剥表级分区子句——列定义括号内的 `partition` 字样
+/// （列名/字符串值）不会被误剥。仅对 CREATE TABLE 语句生效。
+pub(crate) fn strip_partition_clause(sql: &str) -> Option<String> {
+    let head = sql.trim_start();
+    if !head.to_ascii_uppercase().starts_with("CREATE TABLE") {
+        return None;
+    }
+    // 顶层扫描：遇 ( 深、遇 ) 浅；深度 0 处命中 PARTITION BY 词组即截断
+    let bytes = sql.as_bytes();
+    let mut depth: i32 = 0;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ if depth == 0 && i + 12 <= bytes.len() => {
+                // 字节级比较（避免非 ASCII 多字节字符上 char 切片越界）
+                if bytes[i..i + 12].eq_ignore_ascii_case(b"PARTITION BY")
+                    && (i == 0
+                        || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_')
+                {
+                    let mut out = sql[..i].trim_end().to_string();
+                    if sql[sql.len() - 1..].starts_with(';') {
+                        out.push(';');
+                    }
+                    return Some(out);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// DuckDB `ORDER BY ALL` → 逐列序号（2026-09-13，全库 sweep `No field named all`
@@ -2299,3 +2880,304 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod mysql_dialect_rewrite_tests {
+    use super::rewrite_mysql_dialect_expressions as rw;
+
+    #[test]
+    fn double_quoted_datetime_literal_becomes_single() {
+        // MySQL 双引号字符串（含空格/冒号）→ 单引号（BATCH-13 第四批）
+        assert_eq!(
+            rw("select timediff(\"1997-01-01 23:59:59\",\"1995-12-31 23:59:59\")"),
+            "select timediff('1997-01-01 23:59:59','1995-12-31 23:59:59')"
+        );
+        assert_eq!(
+            rw("select addtime(\"-01:01:01.01\",\"1 1:1:1\")"),
+            "select addtime('-01:01:01.01','1 1:1:1')"
+        );
+    }
+
+    #[test]
+    fn double_quoted_date_only_literal_becomes_single() {
+        // 纯日期体（无空格无冒号，YYYY- 前缀）也转
+        assert_eq!(
+            rw("select datediff(\"1997-12-31\",\"1997-12-30\")"),
+            "select datediff('1997-12-31','1997-12-30')"
+        );
+    }
+
+    #[test]
+    fn double_quoted_identifier_untouched() {
+        // 标准标识符（无空格无冒号）不动
+        assert_eq!(rw("select \"col_a\" from t"), "select \"col_a\" from t");
+        assert_eq!(rw("select \"col-a\" from t"), "select \"col-a\" from t");
+    }
+
+    #[test]
+    fn double_quoted_comparison_context_becomes_single() {
+        // BATCH-17：比较上下文单词体——`="Colombo"` / `LIKE "%cultivation"`
+        // 双引号必是字符串（标准标识符不出现在比较运算符右侧）
+        assert_eq!(
+            rw("select fld3 from t2 where fld3=\"Colombo\""),
+            "select fld3 from t2 where fld3='Colombo'"
+        );
+        assert_eq!(
+            rw("select fld3 from t2 where fld3 like \"%cultivation\""),
+            "select fld3 from t2 where fld3 like '%cultivation'"
+        );
+        // IN 列表内、<> / != 形态
+        assert_eq!(
+            rw("select a from t where a in(\"x\",\"y\")"),
+            "select a from t where a in('x','y')"
+        );
+        assert_eq!(
+            rw("select a from t where a != \"zz\""),
+            "select a from t where a != 'zz'"
+        );
+    }
+
+    #[test]
+    fn double_quoted_select_position_untouched() {
+        // SELECT 投影位/表名位仍是标识符语义，不误转（BATCH-17 回归保护）
+        assert_eq!(
+            rw("select \"col_a\" from t where b=1"),
+            "select \"col_a\" from t where b=1"
+        );
+    }
+
+    #[test]
+    fn double_quoted_single_quote_escaped_by_doubling() {
+        // 体内单引号翻倍转义（SQL 标准）
+        assert_eq!(
+            rw("select \"it's a test string\""),
+            "select 'it''s a test string'"
+        );
+    }
+
+    #[test]
+    fn bit_literal_becomes_string() {
+        // BIT→Bytes 语义下：b'xxx' 改写为字符串形态（与 BIT 字节存储对齐）
+        assert_eq!(rw("insert into t1 values (b'1')"), "insert into t1 values ('1')");
+        assert_eq!(rw("WHERE a = B'101'"), "WHERE a = '101'");
+        // 含其他字符 → 保留字符串形态
+        assert_eq!(rw("select b'x1'"), "select 'x1'");
+        assert_eq!(rw("select b''"), "select ''");
+    }
+
+    #[test]
+    fn bit_literal_inside_string_not_touched() {
+        // 字符串内部的 b'1' 不改写
+        assert_eq!(rw("select 'xb''1'''"), "select 'xb''1'''");
+        assert_eq!(rw("select 'b'1''"), "select 'b'1''");
+    }
+
+    #[test]
+    fn explain_format_stripped() {
+        assert_eq!(
+            rw("EXPLAIN FORMAT=TREE select 1"),
+            "EXPLAIN select 1"
+        );
+        assert_eq!(
+            rw("explain format=json select * from t"),
+            "explain select * from t"
+        );
+        assert_eq!(
+            rw("EXPLAIN ANALYZE FORMAT=TREE select 1"),
+            "EXPLAIN ANALYZE select 1"
+        );
+        // 无 FORMAT 的 EXPLAIN 不动
+        assert_eq!(rw("EXPLAIN select 1"), "EXPLAIN select 1");
+    }
+
+    #[test]
+    fn cast_as_datetime_becomes_timestamp() {
+        assert_eq!(
+            rw("CAST('2009-04-03' AS DATETIME)"),
+            "CAST('2009-04-03' AS TIMESTAMP)"
+        );
+        // 关键字统一大写输出（SQL 大小写不敏感）
+        assert_eq!(rw("cast(a as datetime)"), "cast(a AS TIMESTAMP)");
+        // 非 CAST 上下文的 DATETIME（列名）不动——AS 后必须紧跟 DATETIME
+        assert_eq!(rw("select datetime from t"), "select datetime from t");
+    }
+
+    #[test]
+    fn ucase_lcase_become_upper_lower() {
+        assert_eq!(rw("UCASE('ab')"), "UPPER('ab')");
+        assert_eq!(rw("lcase(x)"), "LOWER(x)");
+        assert_eq!(rw("select myucase(x)"), "select myucase(x)", "词边界保护");
+    }
+
+    #[test]
+    fn fast_path_noop() {
+        assert_eq!(rw("select 1"), "select 1");
+        assert_eq!(rw("select a from t where b = 2"), "select a from t where b = 2");
+    }
+}
+
+#[cfg(test)]
+mod partition_violation_tests {
+    use super::{mysql_partition_violation, parse_sql};
+
+    #[test]
+    fn forbidden_partition_key_types_rejected() {
+        // MySQL pinned：RANGE/LIST COLUMNS 键为禁型 → 建表失败（语料 9 例）
+        for ty in ["FLOAT", "DOUBLE", "DECIMAL", "TEXT", "BLOB", "BIT(1)", "ENUM('a','b')", "SET('a')", "TIME"] {
+            let sql = format!("CREATE TABLE t1 (a {ty}) PARTITION BY RANGE COLUMNS (a) (PARTITION p0 VALUES LESS THAN (1))");
+            let v = mysql_partition_violation(&sql);
+            assert!(v.is_some(), "{ty} 应判违规, got None");
+            assert!(v.unwrap().contains("not allowed as partition field"));
+        }
+    }
+
+    #[test]
+    fn duplicate_partition_key_rejected() {
+        // COLUMNS(a,a) → 重复键（语料 4 例）
+        let sql = "CREATE TABLE t1 (a int, b int) PARTITION BY LIST COLUMNS(a,a) (PARTITION p VALUES IN ((1,1)))";
+        let v = mysql_partition_violation(sql);
+        assert!(v.is_some());
+        assert!(v.unwrap().contains("duplicate partition key"));
+    }
+
+    #[test]
+    fn maxvalue_non_last_position_rejected() {
+        // VALUES LESS THAN (maxvalue, 10) → MAXVALUE 非末位（语料 8 例）
+        let sql = "CREATE TABLE t1 (a int, b int) PARTITION BY RANGE COLUMNS (a,b) (PARTITION p0 VALUES LESS THAN (maxvalue, 10), PARTITION p1 VALUES LESS THAN (maxvalue, maxvalue))";
+        let v = mysql_partition_violation(sql);
+        assert!(v.is_some());
+        assert!(v.unwrap().contains("MAXVALUE must be the last"));
+    }
+
+    #[test]
+    fn maxvalue_last_position_allowed() {
+        // MAXVALUE 末位 = 合法（不能误伤）
+        let sql = "CREATE TABLE t1 (a int, b int) PARTITION BY RANGE COLUMNS (a,b) (PARTITION p0 VALUES LESS THAN (maxvalue, maxvalue))";
+        assert!(mysql_partition_violation(sql).is_none());
+    }
+
+    #[test]
+    fn legal_partition_ddl_untouched() {
+        // 合法分区 DDL 零误伤。注意：TIMESTAMP/DATETIME 作 RANGE/LIST COLUMNS
+        // 键在 MySQL 5.x（语料 pinned）是禁的——合法案例只取语料实证形态
+        // （int/varchar/date/char 键；DATETIME 键改用 DATE 验证合法面）。
+        for sql in [
+            "CREATE TABLE t1 (a int, b varchar(10), primary key(a)) partition by range (a) partitions 2 (partition x1 values less than (25))",
+            "CREATE TABLE t1 (a varchar(5)) partition by range columns (a) (partition p0 values less than (0x0041))",
+            "CREATE TABLE t1 (a int, b date) partition by range columns (a,b) (partition p0 values less than (1,'2020-01-01'))",
+            "CREATE TABLE t1 (a int, b int) partition by range columns (a,b) (partition p0 values less than (maxvalue, maxvalue))",
+            "CREATE TABLE t1 (a int, b int) partition by list columns (a,b) (partition p0 values in ((1,2)))",
+            "CREATE TABLE t1 (a int) partition by key (a)",
+            "CREATE TABLE t1 (a int)",
+        ] {
+            assert!(
+                mysql_partition_violation(sql).is_none(),
+                "合法 DDL 误判: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_sql_rejects_forbidden_partition_create() {
+        // 分层契约（BATCH-20 修正）：parse_sql 层**放行**（分区子句剥掉后是合法
+        // DDL），违规判定由建表执行点（router CreateTable 分支）调用
+        // mysql_partition_violation 完成——parse_sql 层拒绝会落 DF 兜底照样
+        // 建表（首轮实证 ok -7 假阴性）。
+        let sql = "CREATE TABLE t1 (a FLOAT) PARTITION BY RANGE COLUMNS (a) (PARTITION p0 VALUES LESS THAN (0.0))";
+        assert!(parse_sql(sql).is_ok(), "parse_sql 应放行（剥分区子句）");
+        let v = mysql_partition_violation(sql);
+        assert!(v.is_some(), "建表点校验必须判违规");
+        assert!(v.unwrap().contains("not allowed as partition field"));
+    }
+
+    #[test]
+    fn parse_sql_accepts_legal_partition_create() {
+        // 合法分区 CREATE 仍可解析（Generic 降级单表）
+        let sql = "CREATE TABLE t1 (a int, b int) partition by range (a) partitions 2 (partition x1 values less than (25))";
+        assert!(parse_sql(sql).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod partition_violation_extended_tests {
+    use super::mysql_partition_violation;
+
+    #[test]
+    fn timestamp_datetime_keys_allowed() {
+        // BATCH-20 修正：TIMESTAMP/DATETIME/DATE 全部合法（MySQL 8.0 允许
+        // 日期时间族作 COLUMNS 键；partition_pruning.slt:2356 DATETIME 键
+        // ok 块实证）。首版曾禁 TIMESTAMP/DATETIME（5.x pinned 行为），
+        // 误伤合法面已撤。
+        for ty in ["TIMESTAMP", "DATETIME", "DATE"] {
+            let sql = format!(
+                "CREATE TABLE t1 (d {ty}) PARTITION BY RANGE COLUMNS(d) (PARTITION p0 VALUES LESS THAN ('2000-01-01'))"
+            );
+            assert!(
+                mysql_partition_violation(&sql).is_none(),
+                "{ty} 键不应判违规"
+            );
+        }
+    }
+
+    #[test]
+    fn null_value_in_partition_def_rejected() {
+        // VALUES LESS THAN 含 NULL → 禁（语料 175 行 error 块）
+        assert!(mysql_partition_violation(
+            "CREATE TABLE t1 (a int, b int) partition by range columns (a,b) (partition p0 values less than (NULL, maxvalue))"
+        )
+        .is_some());
+        // VALUES IN 含 NULL → **合法**（MySQL LIST 语义；语料 217/238/313 行
+        // ok 块实证——BATCH-20 首版误拒导致 3 文件级联，纪律锚定）
+        assert!(mysql_partition_violation(
+            "CREATE TABLE t1 (a int signed) partition by list columns(a) ( partition p0 values in (1, 3, 5, 7, 9, NULL), partition p1 values in (0, 2, 4, 6, 8))"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn maxvalue_in_values_in_rejected() {
+        // MAXVALUE 不得出现在 VALUES IN（语料 442/445 行）
+        assert!(mysql_partition_violation(
+            "CREATE TABLE t1 (a int, b int) partition by list columns(a,b) (partition p0 values in ((maxvalue,maxvalue)))"
+        )
+        .is_some());
+    }
+
+    #[test]
+    fn value_count_mismatch_rejected() {
+        // LESS THAN 元组值数与键数不一致（语料 484 `(10)` vs 2 键）
+        assert!(mysql_partition_violation(
+            "CREATE TABLE t1 (a int, b int) partition by range columns(a,b) (partition p0 values less than (10))"
+        )
+        .is_some());
+        // 多键 VALUES IN 元素非元组（语料 280 `values in (2, 1)` vs 键 (a) 单键合法、
+        // 但 310 的 `values in ((4),(NULL),(3))` 元素是括号但值数 1≠1? 键 (a) 单键合法——
+        // 此处验多键形态）
+        assert!(mysql_partition_violation(
+            "CREATE TABLE t1 (a int, b int) partition by list columns(a,b) (partition p0 values in (1, 2))"
+        )
+        .is_some(), "多键 VALUES IN 裸标量应拒");
+    }
+
+    #[test]
+    fn empty_partition_by_rejected() {
+        // 空 PARTITION BY（语料 190 行）
+        assert!(mysql_partition_violation(
+            "CREATE TABLE t1 (a int, b int) partition by;"
+        )
+        .is_some());
+    }
+
+    #[test]
+    fn legal_values_in_forms_untouched() {
+        // 合法 VALUES IN 不误伤：单键多标量 / 多键元组
+        assert!(mysql_partition_violation(
+            "CREATE TABLE t1 (a int) partition by list columns(a) (partition p0 values in (2, 1))"
+        )
+        .is_none());
+        assert!(mysql_partition_violation(
+            "CREATE TABLE t1 (a int, b int) partition by list columns(a,b) (partition p0 values in ((1,2),(3,4)))"
+        )
+        .is_none());
+    }
+}

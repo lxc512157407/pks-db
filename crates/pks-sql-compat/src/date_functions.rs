@@ -10,10 +10,12 @@ use datafusion::arrow::datatypes::{DataType, TimeUnit};
 use datafusion::common::{DataFusionError, Result};
 #[cfg(feature = "datafusion-integration")]
 use datafusion::logical_expr::{
-    ColumnarValue, ScalarUDF, Volatility,
+    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
 };
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
+#[cfg(feature = "datafusion-integration")]
+use std::sync::Arc;
 
 // Helper function to convert ColumnarValue to ScalarValue
 #[cfg(feature = "datafusion-integration")]
@@ -1115,5 +1117,794 @@ mod typeof_udf_impl {
             let name = duckdb_type_name(&arg.data_type());
             Ok(ColumnarValue::Scalar(ScalarValue::from(name)))
         }
+    }
+}
+
+// ===== MySQL 日期族 UDF（BATCH-13 第三批，2026-09-21，语料 `Invalid function 'datediff'/'timediff'/'makedate'/'maketime'/'addtime'/'subtime'`）=====
+//
+// 语料形态（func_sapdb.slt 等 statement ok 块）以字面量调用为主，但含列引用形态
+// （`timediff(t1, t4) from test`），故按行求值（与 math_functions.rs UDF 同款），
+// 不走本文件 to_scalar_value 单元素路径。
+
+#[cfg(feature = "datafusion-integration")]
+mod mysql_date_family {
+    use super::{days_since_epoch, is_leap_year, month_last_day, target_days_to_ymd};
+    use datafusion::arrow::array::{Int64Array, StringArray};
+    use datafusion::common::{DataFusionError, Result, ScalarValue};
+    use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs};
+    use std::sync::Arc;
+
+    /// 参数物化成行矩阵（标量广播到全行长）。
+    pub(super) fn materialize_rows(
+        args: &ScalarFunctionArgs,
+    ) -> Result<Vec<Vec<ScalarValue>>> {
+        let len = args
+            .args
+            .iter()
+            .map(|a| match a {
+                ColumnarValue::Array(arr) => arr.len(),
+                ColumnarValue::Scalar(_) => 1,
+            })
+            .max()
+            .unwrap_or(1);
+        args.args
+            .iter()
+            .map(|a| match a {
+                ColumnarValue::Scalar(s) => {
+                    Ok((0..len).map(|_| s.clone()).collect::<Vec<_>>())
+                }
+                ColumnarValue::Array(arr) => (0..arr.len())
+                    .map(|i| ScalarValue::try_from_array(arr, i))
+                    .collect::<Result<Vec<_>, _>>(),
+            })
+            .collect()
+    }
+
+    pub(super) fn sv_to_string(sv: &ScalarValue) -> Option<String> {
+        match sv {
+            ScalarValue::Utf8(v) | ScalarValue::LargeUtf8(v) => v.clone(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn sv_to_i64(sv: &ScalarValue) -> Option<i64> {
+        match sv {
+            ScalarValue::Int64(v) => *v,
+            ScalarValue::Int32(v) => v.map(i64::from),
+            ScalarValue::Int16(v) => v.map(i64::from),
+            ScalarValue::Int8(v) => v.map(i64::from),
+            ScalarValue::UInt64(v) => v.map(|x| x as i64),
+            ScalarValue::UInt32(v) => v.map(i64::from),
+            ScalarValue::Utf8(v) => v.as_ref().and_then(|s| s.parse().ok()),
+            ScalarValue::LargeUtf8(v) => v.as_ref().and_then(|s| s.parse().ok()),
+            _ => None,
+        }
+    }
+
+    /// 解析日期部分 "YYYY-MM-DD" → 天序号（1970-01-01 起）。
+    /// 无效日期（如 11-31）/ 超范围年（<1600 或 >9999）→ None。
+    fn parse_date_days(d: &str) -> Option<i64> {
+        let mut it = d.split('-');
+        let y: i32 = it.next()?.parse().ok()?;
+        let m: u32 = it.next()?.parse().ok()?;
+        let dd: u32 = it.next()?.parse().ok()?;
+        if it.next().is_some() {
+            return None;
+        }
+        if !(1600..=9999).contains(&y) {
+            return None;
+        }
+        if m == 0 || m > 12 || dd == 0 || dd > month_last_day(y, m) {
+            return None;
+        }
+        Some(days_since_epoch(y, m, dd) as i64)
+    }
+
+    /// 解析 "HH:MM:SS[.ffffff]" → 微秒；分/秒必须 <60，时可 ≥24（时间差形态）。
+    fn parse_hms_micros(t: &str) -> Option<i64> {
+        let (hms, frac_micros) = match t.find('.') {
+            Some(pos) => {
+                let frac = &t[pos + 1..];
+                if frac.is_empty()
+                    || frac.len() > 6
+                    || !frac.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return None;
+                }
+                let mut f = frac.to_string();
+                while f.len() < 6 {
+                    f.push('0');
+                }
+                (&t[..pos], f.parse::<i64>().ok()?)
+            }
+            None => (t, 0),
+        };
+        let mut it = hms.split(':');
+        let h: i64 = it.next()?.parse().ok()?;
+        let m: i64 = it.next()?.parse().ok()?;
+        let s: i64 = it.next()?.parse().ok()?;
+        if it.next().is_some() {
+            return None;
+        }
+        if h < 0 || !(0..60).contains(&m) || !(0..60).contains(&s) {
+            return None;
+        }
+        Some(((h * 60 + m) * 60 + s) * 1_000_000 + frac_micros)
+    }
+
+    /// 解析 MySQL 日期时间串 → (天序号, 日内微秒, 是否含日期部分)。
+    /// 支持三形态："YYYY-MM-DD[ HH:MM:SS[.f]]"、"HH:MM:SS[.f]"、"YYYY-MM-DD"。
+    pub(super) fn parse_dt(s: &str) -> Option<(i64, i64, bool)> {
+        let s = s.trim();
+        if let Some(pos) = s.find(' ') {
+            let days = parse_date_days(&s[..pos])?;
+            let micros = parse_hms_micros(&s[pos + 1..])?;
+            Some((days, micros, true))
+        } else if s.contains(':') {
+            Some((0, parse_hms_micros(s)?, false))
+        } else {
+            Some((parse_date_days(s)?, 0, true))
+        }
+    }
+
+    /// 解析时间跨度 "[D ]HH:MM:SS[.ffffff]"（addtime/subtime 第二参数）→ 总微秒。
+    fn parse_time_span(s: &str) -> Option<i64> {
+        let s = s.trim();
+        match s.find(' ') {
+            Some(pos) => {
+                let d: i64 = s[..pos].parse().ok()?;
+                Some(d * 86_400_000_000 + parse_hms_micros(&s[pos + 1..])?)
+            }
+            None => parse_hms_micros(s),
+        }
+    }
+
+    /// 微秒时间差 → "[-]HH:MM:SS.ffffff"（小时可超 24，不封顶）。
+    fn format_time_span_micros(micros: i64) -> String {
+        let neg = micros < 0;
+        let m = micros.unsigned_abs();
+        let total_secs = m / 1_000_000;
+        let frac = m % 1_000_000;
+        let h = total_secs / 3600;
+        let mi = (total_secs % 3600) / 60;
+        let s = total_secs % 60;
+        format!(
+            "{}{:02}:{:02}:{:02}.{:06}",
+            if neg { "-" } else { "" },
+            h,
+            mi,
+            s,
+            frac
+        )
+    }
+
+    /// (天, 日内微秒) → "YYYY-MM-DD HH:MM:SS.ffffff"。
+    fn format_datetime(days: i64, micros: i64) -> Option<String> {
+        let (y, mo, d) = target_days_to_ymd(days as i32).ok()?;
+        let total_secs = micros / 1_000_000;
+        let frac = micros % 1_000_000;
+        let h = total_secs / 3600;
+        let mi = (total_secs % 3600) / 60;
+        let s = total_secs % 60;
+        Some(format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:06}",
+            y, mo, d, h, mi, s, frac
+        ))
+    }
+
+    /// MySQL `time(x)`（BATCH-21）：取时间部分。
+    /// - datetime 形态 `'1997-12-31 23:59:59.000001'` → `'23:59:59.000001'`；
+    ///   小时 >23 → NULL（MySQL warning 语义，`25:59:59` 非法）
+    /// - 纯时间字面量（可负、±838h 宽时分秒）→ 校验分/秒 <60、|h| ≤838 后原样
+    /// - date-only → `'00:00:00'`
+    /// - NULL/无效 → NULL
+    pub(super) fn time_of(x: Option<&str>) -> Option<String> {
+        let s = x?.trim();
+        if s.is_empty() {
+            return None;
+        }
+        if let Some(pos) = s.find(' ') {
+            let t = &s[pos + 1..];
+            let micros = parse_hms_micros(t)?;
+            if micros / 3_600_000_000 > 23 {
+                return None;
+            }
+            Some(t.to_string())
+        } else if s.contains(':') {
+            // 纯时间字面量：可负号前缀（parse_hms_micros 不认负，另走宽校验）
+            let (body, neg) = match s.strip_prefix('-') {
+                Some(rest) => (rest, true),
+                None => (s, false),
+            };
+            let micros = parse_hms_micros(body)?;
+            if micros / 3_600_000_000 > 838 {
+                return None;
+            }
+            let _ = neg;
+            Some(s.to_string())
+        } else {
+            parse_date_days(s)?;
+            Some("00:00:00".to_string())
+        }
+    }
+
+    /// MySQL `date(x)`（BATCH-21）：取日期部分。time-only → NULL；
+    /// 非法日期（月份 13 等）→ NULL。
+    pub(super) fn date_of(x: Option<&str>) -> Option<String> {
+        let s = x?.trim();
+        let (days, _, has_date) = parse_dt(s)?;
+        if !has_date {
+            return None;
+        }
+        let (y, m, d) = target_days_to_ymd(days as i32).ok()?;
+        Some(format!("{y:04}-{m:02}-{d:02}"))
+    }
+
+    /// MySQL `timestamp(d[, t])`（BATCH-21）：date(+time) 拼合 → datetime 文本。
+    /// - 双参：日期与时间分别校验（`'2001-13-01'`/`'25:01:01'` → NULL）
+    /// - 单参 datetime → 校验后归一化；date-only → 补 `' 00:00:00'`
+    pub(super) fn timestamp_of(d: Option<&str>, t: Option<&str>) -> Option<String> {
+        match t {
+            Some(ts) => {
+                let days = parse_date_days(d?.trim())?;
+                let (y, m, day) = target_days_to_ymd(days as i32).ok()?;
+                let tstr = ts.trim();
+                let micros = parse_hms_micros(tstr)?;
+                if micros / 3_600_000_000 > 23 {
+                    return None;
+                }
+                Some(format!("{y:04}-{m:02}-{day:02} {tstr}"))
+            }
+            None => {
+                let s = d?.trim();
+                let (days, micros, has_date) = parse_dt(s)?;
+                if !has_date {
+                    return None;
+                }
+                let (y, m, day) = target_days_to_ymd(days as i32).ok()?;
+                if let Some(pos) = s.find(' ') {
+                    if micros / 3_600_000_000 > 23 {
+                        return None;
+                    }
+                    Some(format!("{y:04}-{m:02}-{day:02} {}", &s[pos + 1..]))
+                } else {
+                    Some(format!("{y:04}-{m:02}-{day:02} 00:00:00"))
+                }
+            }
+        }
+    }
+
+    /// datediff(a, b)：a - b 的天数差（只看日期部分）。NULL/无效/纯时间 → NULL。
+    pub(super) fn datediff_of(a: Option<&str>, b: Option<&str>) -> Option<i64> {
+        let (da, _, ha) = parse_dt(a?)?;
+        let (db, _, hb) = parse_dt(b?)?;
+        if !ha || !hb {
+            return None;
+        }
+        Some(da - db)
+    }
+
+    /// timediff(a, b)：时间差（微秒精度）。双 datetime / 双 time 合法，混合 → NULL。
+    pub(super) fn timediff_of(a: Option<&str>, b: Option<&str>) -> Option<String> {
+        let (da, ma, ha) = parse_dt(a?)?;
+        let (db, mb, hb) = parse_dt(b?)?;
+        if ha != hb {
+            return None;
+        }
+        Some(format_time_span_micros(
+            (da - db) * 86_400_000_000 + (ma - mb),
+        ))
+    }
+
+    /// makedate(year, dayofyear)：两位年按 MySQL 规则折算（<70 → 20xx，70-99 → 19xx）。
+    /// doy 超出当年天数 → NULL（如平年 366）。
+    pub(super) fn makedate_of(year: Option<i64>, doy: Option<i64>) -> Option<String> {
+        let mut y = year?;
+        if y < 0 || y > 9999 {
+            return None;
+        }
+        if y < 100 {
+            y += if y < 70 { 2000 } else { 1900 };
+        }
+        let doy = doy?;
+        if doy < 1 || !(1600..=9999).contains(&y) {
+            return None;
+        }
+        let days_in_year: i64 = if is_leap_year(y as i32) { 366 } else { 365 };
+        if doy > days_in_year {
+            return None;
+        }
+        let jan1 = days_since_epoch(y as i32, 1, 1) as i64;
+        let (yy, mm, dd) = target_days_to_ymd((jan1 + doy - 1) as i32).ok()?;
+        Some(format!("{:04}-{:02}-{:02}", yy, mm, dd))
+    }
+
+    /// maketime(h, m, s)：超 MySQL TIME 上限（838:59:59）或分/秒越界 → NULL。
+    pub(super) fn maketime_of(
+        h: Option<i64>,
+        m: Option<i64>,
+        s: Option<i64>,
+    ) -> Option<String> {
+        let (h, m, s) = (h?, m?, s?);
+        if !(0..60).contains(&m) || !(0..60).contains(&s) || h > 838 {
+            return None;
+        }
+        let neg = h < 0;
+        let h = h.abs();
+        Some(format!(
+            "{}{:02}:{:02}:{:02}",
+            if neg { "-" } else { "" },
+            h,
+            m,
+            s
+        ))
+    }
+
+    /// addtime/subtime 核心：datetime ± 跨度 → datetime；time ± 跨度 → 时间差形态。
+    pub(super) fn addsubtime_of(
+        a: Option<&str>,
+        b: Option<&str>,
+        sign: i64,
+    ) -> Option<String> {
+        let (da, ma, ha) = parse_dt(a?)?;
+        let delta = sign * parse_time_span(b?)?;
+        if ha {
+            let total = da * 86_400_000_000 + ma + delta;
+            let days = total.div_euclid(86_400_000_000);
+            let micros = total.rem_euclid(86_400_000_000);
+            format_datetime(days, micros)
+        } else {
+            Some(format_time_span_micros(ma + delta))
+        }
+    }
+}
+
+/// 日期族 UDF 出参类型。
+#[cfg(feature = "datafusion-integration")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DateFamilyRet {
+    Int64,
+    Utf8,
+}
+
+/// 日期族统一 UDF 主体（variadic_any 签名；函数名分发到 mysql_date_family 的实现）。
+#[cfg(feature = "datafusion-integration")]
+struct MysqlDateFamilyUdf {
+    name: &'static str,
+    ret: DateFamilyRet,
+    signature: Signature,
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl MysqlDateFamilyUdf {
+    fn new(name: &'static str, ret: DateFamilyRet) -> Self {
+        MysqlDateFamilyUdf {
+            name,
+            ret,
+            signature: Signature::variadic_any(Volatility::Immutable),
+        }
+    }
+
+    fn expected_arity(&self) -> &'static [usize] {
+        match self.name {
+            "maketime" => &[3],
+            "timestamp" => &[1, 2],
+            "time" | "date" => &[1],
+            "datediff" | "timediff" | "makedate" | "addtime" | "subtime" => &[2],
+            _ => &[2],
+        }
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl std::fmt::Debug for MysqlDateFamilyUdf {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MysqlDateFamilyUdf")
+            .field("name", &self.name)
+            .finish()
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl PartialEq for MysqlDateFamilyUdf {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.ret == other.ret
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl Eq for MysqlDateFamilyUdf {}
+
+#[cfg(feature = "datafusion-integration")]
+impl std::hash::Hash for MysqlDateFamilyUdf {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name.hash(state);
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl ScalarUDFImpl for MysqlDateFamilyUdf {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(match self.ret {
+            DateFamilyRet::Int64 => DataType::Int64,
+            DateFamilyRet::Utf8 => DataType::Utf8,
+        })
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let arity = self.expected_arity();
+        if !arity.contains(&args.args.len()) {
+            return Err(DataFusionError::Execution(format!(
+                "{}() requires {:?} arguments, got {}",
+                self.name,
+                arity,
+                args.args.len()
+            )));
+        }
+        use datafusion::arrow::array::{Int64Array, StringArray};
+        use mysql_date_family::{
+            addsubtime_of, date_of, datediff_of, makedate_of, maketime_of, materialize_rows,
+            sv_to_i64, sv_to_string, time_of, timediff_of, timestamp_of,
+        };
+        let rows = materialize_rows(&args)?;
+        let len = rows[0].len();
+        match self.ret {
+            DateFamilyRet::Int64 => {
+                // 仅 datediff 走 Int64 出参
+                let mut outs: Vec<Option<i64>> = Vec::with_capacity(len);
+                for i in 0..len {
+                    let a = sv_to_string(&rows[0][i]);
+                    let b = if rows.len() > 1 {
+                        sv_to_string(&rows[1][i])
+                    } else {
+                        None
+                    };
+                    outs.push(datediff_of(a.as_deref(), b.as_deref()));
+                }
+                Ok(ColumnarValue::Array(Arc::new(Int64Array::from(outs))))
+            }
+            DateFamilyRet::Utf8 => {
+                let mut outs: Vec<Option<String>> = Vec::with_capacity(len);
+                for i in 0..len {
+                    let out = match self.name {
+                        "timediff" => {
+                            let a = sv_to_string(&rows[0][i]);
+                            let b = if rows.len() > 1 {
+                                sv_to_string(&rows[1][i])
+                            } else {
+                                None
+                            };
+                            timediff_of(a.as_deref(), b.as_deref())
+                        }
+                        "makedate" => {
+                            let y = sv_to_i64(&rows[0][i]);
+                            let d = if rows.len() > 1 {
+                                sv_to_i64(&rows[1][i])
+                            } else {
+                                None
+                            };
+                            makedate_of(y, d)
+                        }
+                        "maketime" => {
+                            let h = sv_to_i64(&rows[0][i]);
+                            let m = if rows.len() > 1 {
+                                sv_to_i64(&rows[1][i])
+                            } else {
+                                None
+                            };
+                            let s = if rows.len() > 2 {
+                                sv_to_i64(&rows[2][i])
+                            } else {
+                                None
+                            };
+                            maketime_of(h, m, s)
+                        }
+                        "addtime" | "subtime" => {
+                            let sign = if self.name == "addtime" { 1 } else { -1 };
+                            let a = sv_to_string(&rows[0][i]);
+                            let b = if rows.len() > 1 {
+                                sv_to_string(&rows[1][i])
+                            } else {
+                                None
+                            };
+                            addsubtime_of(a.as_deref(), b.as_deref(), sign)
+                        }
+                        "time" => time_of(sv_to_string(&rows[0][i]).as_deref()),
+                        "date" => date_of(sv_to_string(&rows[0][i]).as_deref()),
+                        "timestamp" => {
+                            let d = sv_to_string(&rows[0][i]);
+                            let t = if rows.len() > 1 {
+                                sv_to_string(&rows[1][i])
+                            } else {
+                                None
+                            };
+                            timestamp_of(d.as_deref(), t.as_deref())
+                        }
+                        _ => {
+                            return Err(DataFusionError::Execution(format!(
+                                "mysql_date_family: unknown function {}",
+                                self.name
+                            )))
+                        }
+                    };
+                    outs.push(out);
+                }
+                Ok(ColumnarValue::Array(Arc::new(StringArray::from(outs))))
+            }
+        }
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn datediff_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "datediff",
+        DateFamilyRet::Int64,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn timediff_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "timediff",
+        DateFamilyRet::Utf8,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn makedate_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "makedate",
+        DateFamilyRet::Utf8,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn maketime_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "maketime",
+        DateFamilyRet::Utf8,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn addtime_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "addtime",
+        DateFamilyRet::Utf8,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn subtime_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "subtime",
+        DateFamilyRet::Utf8,
+    ))
+}
+
+/// MySQL `time(x)`（BATCH-21）：取时间部分（±838h 宽时分秒、微秒精度）
+#[cfg(feature = "datafusion-integration")]
+pub fn time_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("time", DateFamilyRet::Utf8))
+}
+
+/// MySQL `date(x)`（BATCH-21）：取日期部分
+#[cfg(feature = "datafusion-integration")]
+pub fn date_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("date", DateFamilyRet::Utf8))
+}
+
+/// MySQL `timestamp(d[, t])`（BATCH-21）：date(+time) 拼 datetime
+#[cfg(feature = "datafusion-integration")]
+pub fn timestamp_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "timestamp",
+        DateFamilyRet::Utf8,
+    ))
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod mysql_date_family_tests {
+    use super::mysql_date_family::{
+        addsubtime_of, datediff_of, makedate_of, maketime_of, timediff_of,
+    };
+
+    #[test]
+    fn datediff_basic() {
+        assert_eq!(
+            datediff_of(Some("1997-12-31 23:59:59"), Some("1997-12-30")),
+            Some(1)
+        );
+        assert_eq!(
+            datediff_of(Some("1997-11-30 23:59:59"), Some("1997-12-31")),
+            Some(-31)
+        );
+        // 无效日期 11-31 → NULL（MySQL 无 ALLOW_INVALID_DATES 时报错，此处取 NULL 宽容口径）
+        assert_eq!(
+            datediff_of(Some("1997-11-31 23:59:59"), Some("1997-12-31")),
+            None
+        );
+        // NULL 参数 → NULL
+        assert_eq!(datediff_of(Some("1997-11-30 23:59:59"), None), None);
+    }
+
+    #[test]
+    fn timediff_basic() {
+        // 1995-12-31 → 1997-01-01 跨 367 天（1996 闰年 366 + 1）= 8808h − 1μs
+        assert_eq!(
+            timediff_of(
+                Some("1997-01-01 23:59:59.000001"),
+                Some("1995-12-31 23:59:59.000002")
+            )
+            .as_deref(),
+            Some("8807:59:59.999999")
+        );
+        assert_eq!(
+            timediff_of(
+                Some("1997-12-31 23:59:59.000001"),
+                Some("1997-12-30 01:01:01.000002")
+            )
+            .as_deref(),
+            Some("46:58:57.999999")
+        );
+        assert_eq!(
+            timediff_of(
+                Some("1997-12-30 23:59:59.000001"),
+                Some("1997-12-31 23:59:59.000002")
+            )
+            .as_deref(),
+            Some("-24:00:00.000001")
+        );
+        // datetime × 纯 time 混合 → NULL
+        assert_eq!(
+            timediff_of(Some("1997-12-31 23:59:59"), Some("23:59:59")),
+            None
+        );
+    }
+
+    #[test]
+    fn makedate_basic() {
+        assert_eq!(
+            makedate_of(Some(1997), Some(1)).as_deref(),
+            Some("1997-01-01")
+        );
+        // 两位年折算：03 → 2003（<70 → 20xx）
+        assert_eq!(
+            makedate_of(Some(3), Some(1)).as_deref(),
+            Some("2003-01-01")
+        );
+        assert_eq!(
+            makedate_of(Some(9999), Some(365)).as_deref(),
+            Some("9999-12-31")
+        );
+        // 平年无 366 天 → NULL
+        assert_eq!(makedate_of(Some(9999), Some(366)), None);
+        assert_eq!(makedate_of(Some(1997), Some(0)), None);
+    }
+
+    #[test]
+    fn maketime_basic() {
+        assert_eq!(
+            maketime_of(Some(10), Some(11), Some(12)).as_deref(),
+            Some("10:11:12")
+        );
+        // 分/秒越界 → NULL
+        assert_eq!(maketime_of(Some(10), Some(60), Some(12)), None);
+        assert_eq!(maketime_of(Some(10), Some(11), Some(60)), None);
+        // 超 838 上限 → NULL
+        assert_eq!(maketime_of(Some(839), Some(0), Some(0)), None);
+        // 负时合法（TIME 上限按绝对值口径）
+        assert_eq!(
+            maketime_of(Some(-10), Some(11), Some(12)).as_deref(),
+            Some("-10:11:12")
+        );
+    }
+
+    #[test]
+    fn addsubtime_basic() {
+        // datetime + 跨度（含天数前缀 "1 1:1:1.000002"）
+        assert_eq!(
+            addsubtime_of(
+                Some("1997-12-31 23:59:59.999999"),
+                Some("1 1:1:1.000002"),
+                1
+            )
+            .as_deref(),
+            Some("1998-01-02 01:01:01.000001")
+        );
+        // datetime 第二参数非合法时间跨度（datetime 形态）→ NULL（MySQL 语义，带 warning）
+        assert_eq!(
+            addsubtime_of(
+                Some("1997-12-31 23:59:59.999999"),
+                Some("1998-01-01 01:01:01.999999"),
+                1
+            ),
+            None
+        );
+        // time − time → 时间差形态（可为负）：1:00:00.999999 − 2:00:00.999998 = −0:59:59.999999
+        assert_eq!(
+            addsubtime_of(Some("01:00:00.999999"), Some("02:00:00.999998"), -1)
+                .as_deref(),
+            Some("-00:59:59.999999")
+        );
+        assert_eq!(
+            addsubtime_of(Some("02:01:01.999999"), Some("01:01:01.999999"), -1)
+                .as_deref(),
+            Some("01:00:00.000000")
+        );
+    }
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod time_extract_family_tests {
+    use super::mysql_date_family::{date_of, time_of, timestamp_of};
+
+    #[test]
+    fn time_of_datetime_form() {
+        // datetime 抽时间部分
+        assert_eq!(
+            time_of(Some("1997-12-31 23:59:59.000001")),
+            Some("23:59:59.000001".into())
+        );
+        // 小时 >23 → NULL（MySQL warning 语义）
+        assert_eq!(time_of(Some("1997-12-31 25:59:59.000001")), None);
+        // date-only → 00:00:00
+        assert_eq!(time_of(Some("2001-12-01")), Some("00:00:00".into()));
+    }
+
+    #[test]
+    fn time_of_pure_time_literal() {
+        // 负宽时分秒原样（MySQL TIME 域 ±838h）
+        assert_eq!(time_of(Some("-73:42:12")), Some("-73:42:12".into()));
+        assert_eq!(time_of(Some("00:00:00")), Some("00:00:00".into()));
+        assert_eq!(time_of(Some("-838:59:59")), Some("-838:59:59".into()));
+        // 超 838h → NULL
+        assert_eq!(time_of(Some("839:00:00")), None);
+    }
+
+    #[test]
+    fn date_of_forms() {
+        assert_eq!(
+            date_of(Some("1997-12-31 23:59:59.000001")),
+            Some("1997-12-31".into())
+        );
+        // 非法月 → NULL
+        assert_eq!(date_of(Some("1997-13-31 23:59:59.000001")), None);
+        // time-only → NULL
+        assert_eq!(date_of(Some("23:59:59")), None);
+    }
+
+    #[test]
+    fn timestamp_of_forms() {
+        // 双参拼合（func_sapdb 主力形态）
+        assert_eq!(
+            timestamp_of(Some("2001-12-01"), Some("01:01:01.999999")),
+            Some("2001-12-01 01:01:01.999999".into())
+        );
+        // 非法日期/时间 → NULL
+        assert_eq!(timestamp_of(Some("2001-13-01"), Some("01:01:01.000001")), None);
+        assert_eq!(timestamp_of(Some("2001-12-01"), Some("25:01:01")), None);
+        // 单参：datetime 原样归一 / date-only 补 00:00:00
+        assert_eq!(
+            timestamp_of(Some("2001-12-01 01:01:01.000100"), None),
+            Some("2001-12-01 01:01:01.000100".into())
+        );
+        assert_eq!(
+            timestamp_of(Some("2001-12-01"), None),
+            Some("2001-12-01 00:00:00".into())
+        );
+    }
+
+    #[test]
+    fn null_input_propagates() {
+        assert_eq!(time_of(None), None);
+        assert_eq!(date_of(None), None);
+        assert_eq!(timestamp_of(None, None), None);
     }
 }

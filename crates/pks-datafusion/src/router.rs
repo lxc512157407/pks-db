@@ -664,6 +664,19 @@ impl PksSqlRouter {
                 use crate::entity::{EntityDef, FieldDef};
                 use crate::sql_compat::translator::sql_data_type_to_field_type;
 
+                // MySQL 分区 DDL 语义校验（BATCH-20）：语料 pinned 的禁型/重复键/
+                // MAXVALUE 非末位三类违规必须在**建表前**拒绝——分区子句在
+                // parse_sql 层已被剥掉（AST 无分区信息），只有原始 SQL 文本能校验。
+                // 放在 parse_sql 层无效：解析失败会落 DF 兜底、DF 方言同样接受
+                // 分区语法照样建表（首轮实证 ok -7 假阴性）。
+                if let Some(reason) =
+                    crate::sql_compat::parser::mysql_partition_violation(sql)
+                {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        format!("MySQL partition rule violation: {reason}"),
+                    )));
+                }
+
                 /// DEFAULT 表达式 → JSON 字面量（字面量/负数/布尔；函数调用等
                 /// 非字面量默认值不支持，返回 None 由 INSERT 缺列按普通缺列处理）
                 fn default_expr_to_json(expr: &sqlparser::ast::Expr) -> Option<serde_json::Value> {
@@ -673,6 +686,43 @@ impl PksSqlRouter {
                 }
 
                 let table_name = leaf_name(&ct.name);
+
+                // CREATE TABLE ... LIKE 源表（BATCH-22）：克隆源表 schema 建新表
+                // （MySQL/Snowflake/Redshift 标准语义）。此前 runner 把
+                // `create table like` 当 admin cmd 跳过 → 目标表永不存在 →
+                // partition_datatype.slt t2 全部 34 条查询 `No field named`
+                // 级联（该文件最大错误簇）。语义：列定义/DEFAULT/NULL/PK 全克隆，
+                // 数据不克隆（LIKE 只复结构）。
+                if let Some(like_kind) = &ct.like {
+                    use sqlparser::ast::CreateTableLikeKind;
+                    let like = match like_kind {
+                        CreateTableLikeKind::Plain(l) | CreateTableLikeKind::Parenthesized(l) => l,
+                    };
+                    let src_table = leaf_name(&like.name);
+                    let src_entity = self.db.entity_graph.get(&src_table).ok_or_else(|| {
+                        RouterError::Dsqp(crate::error::PksError::TableNotFound(format!(
+                            "CREATE TABLE {} LIKE: source table '{src_table}' not found",
+                            table_name
+                        )))
+                    })?;
+                    // IF NOT EXISTS + 已存在 → 幂等跳过（与普通 CREATE 同口径）
+                    if ct.if_not_exists && self.db.table_exists(&table_name) {
+                        tracing::debug!(table = %table_name, "CREATE TABLE LIKE IF NOT EXISTS: exists, skipping");
+                        return Ok(RouteResult::DataFusion(vec![]));
+                    }
+                    if self.db.table_exists(&table_name) {
+                        return Err(RouterError::Dsqp(crate::error::PksError::Internal(
+                            format!(
+                                "Catalog Error: Table with name {} already exists!",
+                                table_name
+                            ),
+                        )));
+                    }
+                    let mut entity = src_entity.value().clone();
+                    entity.table_name = table_name.clone();
+                    self.db.create_table(entity)?;
+                    return Ok(RouteResult::DataFusion(vec![]));
+                }
 
                 // 🔴 CTAS 短路守卫（bug #6 修复 + DoS 防护）：
                 // 1. IF NOT EXISTS 前置短路：表已存在时不执行 SELECT，直接返回
@@ -906,6 +956,11 @@ impl PksSqlRouter {
                 let mut entity = EntityDef::default();
                 entity.table_name = table_name.clone();
                 entity.fields = fields;
+                // IF NOT EXISTS 短路：表已存在时不执行 CREATE，直接返回（BATCH-13 第七批）
+                if ct.if_not_exists && self.db.table_exists(&entity.table_name) {
+                    tracing::debug!(table = %entity.table_name, "CREATE TABLE IF NOT EXISTS: table already exists, skipping");
+                    return Ok(RouteResult::DataFusion(vec![]));
+                }
                 // create_table 会校验表名、注入 _pks_uid、持久化
                 self.db.create_table(entity)?;
                 return Ok(RouteResult::DataFusion(vec![]));
@@ -1282,6 +1337,61 @@ mod cost_routing_tests {
                 .collect::<Vec<_>>(),
             vec!["\"a\"", "\"1\"", "\"2\"", "null"],
             "read should return 4 rows: a, 1, 2, null (header as data)"
+        );
+    }
+
+    /// 回归（BATCH-11，2026-09-21）：runner 双 apply_record 吞错修复的引擎侧
+    /// 半边锚点——`create table t1 (a bit)` 必须真实建表成功（BIT→String 映射），
+    /// select 可查回行。此前 BIT 落 `_ => Err` → CREATE 报错被 runner 吞成
+    /// 假 ok → 表不存在级联。本测试直连 router 全链（parse→route→create_table）。
+    #[tokio::test]
+    async fn regression_mysql_bit_create_and_select() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        for sql in [
+            "drop table if exists t1",
+            "create table t1 (a bit)",
+            "insert into t1 values ('1')",
+        ] {
+            crate::auth::scope_principal(
+                Some(crate::auth::Principal::super_admin("regress")),
+                async { router.execute(sql).await },
+            )
+            .await
+            .expect("setup sql should succeed");
+        }
+        assert!(
+            db.get_entity("t1").is_some(),
+            "BIT 列建表后表必须存在于 entity_graph"
+        );
+        let rows = router
+            .execute_rows("select * from t1")
+            .await
+            .expect("select on bit table");
+        assert_eq!(rows.len(), 1, "insert 的行必须可查回");
+    }
+
+    /// 回归（BATCH-11，2026-09-21）：MySQL PARTITION BY DDL 全链——四级
+    /// fallback 解析后 router 必须真实建表（分区降级单表语义）。
+    /// 此前三方言全拒 → stmt=None 落 DF → DF 拒收 → 表建不出级联。
+    #[tokio::test]
+    async fn regression_mysql_partition_ddl_creates_table() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        for sql in [
+            "drop table if exists t1",
+            "create table t1 (a bit not null) partition by key (a)",
+        ] {
+            crate::auth::scope_principal(
+                Some(crate::auth::Principal::super_admin("regress")),
+                async { router.execute(sql).await },
+            )
+            .await
+            .expect("partition DDL 应降级建表成功");
+        }
+        assert!(
+            db.get_entity("t1").is_some(),
+            "PARTITION BY KEY 建表后表必须存在于 entity_graph"
         );
     }
 

@@ -50,8 +50,14 @@ impl PksSessionContext {
     pub fn new(db: &PksDb) -> Self {
         // 调大递归限制：sqlite-slt 语料大量复杂子查询（plan41 刀2）
         // 默认 50 不够会报 RecursionLimitExceeded
+        // information_schema 开启（BATCH-26）：DF 默认 false——tables/columns/
+        // schemata/views 虚拟表全 not found（MySQL 语料 51 条根因：SELECT ...
+        // FROM information_schema.tables 等）。DF 自带实现按注册 catalog 自动
+        // 展开表/列清单；MySQL 专有扩展列（table_comment 等）不在 DF 表面，
+        // 那部分错误会转为列缺失（语料期正确暴露能力边界）
         let config = datafusion::prelude::SessionConfig::new()
-            .set_usize("datafusion.sql_parser.recursion_limit", 200);
+            .set_usize("datafusion.sql_parser.recursion_limit", 200)
+            .with_information_schema(true);
         let ctx = SessionContext::new_with_state(
             Self::state_with_pks_rules(
                 SessionStateBuilder::new_with_default_features()
@@ -73,8 +79,10 @@ impl PksSessionContext {
     /// ——那是存储层开销，报告口径须分开记录（plan36 文档已注明）。
     pub fn new_with_runtime(db: &PksDb, rt: Arc<datafusion::execution::runtime_env::RuntimeEnv>) -> Self {
         // 调大递归限制：sqlite-slt 语料大量复杂子查询（plan41 刀2）
+        // information_schema 开启（BATCH-26，与 new() 同口径）
         let config = datafusion::prelude::SessionConfig::new()
-            .set_usize("datafusion.sql_parser.recursion_limit", 200);
+            .set_usize("datafusion.sql_parser.recursion_limit", 200)
+            .with_information_schema(true);
         let ctx = SessionContext::new_with_state(
             Self::state_with_pks_rules(
                 SessionStateBuilder::new_with_default_features()
@@ -332,6 +340,9 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
+            // MySQL 方言表达式降级（BATCH-11 第二批：b'' 位串/EXPLAIN FORMAT/
+            // CAST AS DATETIME/UCASE）先于 DATE±INTERVAL——两者作用面不相交
+            let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
             crate::sql_compat::parser::rewrite_date_interval_elevation(&s)
         };
         #[cfg(feature = "sql-compat")]
@@ -375,6 +386,7 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
+            let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
             crate::sql_compat::parser::rewrite_date_interval_elevation(&s)
         };
         #[cfg(feature = "sql-compat")]
@@ -1005,6 +1017,39 @@ impl PksSessionContext {
         ctx.register_udf(create_round_udf().expect("round_udf"));
         // typeof（DuckDB 口径 SQL 类型名；DF 只有 arrow_typeof——Arrow 名）
         ctx.register_udf(create_typeof_udf().expect("typeof_udf"));
+        // hex（MySQL 口径：整数→大写十六进制，字符串→逐字节十六进制；BATCH-11 第二批）
+        ctx.register_udf(create_hex_udf().expect("hex_udf"));
+        // bin（MySQL 口径：整数→二进制字符串；BATCH-11 第二批）
+        ctx.register_udf(create_bin_udf().expect("bin_udf"));
+        // unhex（MySQL 口径：hex 串→字节串；BATCH-16 第二批）
+        ctx.register_udf(create_unhex_udf().expect("unhex_udf"));
+        // repeat 覆盖（MySQL 口径：数字隐式转字符串再重复；BATCH-16 第二批）
+        ctx.register_udf(create_repeat_udf().expect("repeat_udf"));
+        // rpad/lpad 覆盖（负长度 MySQL 空串语义，防 DF 内置 capacity overflow panic；
+        // BATCH-17）
+        ctx.register_udf(create_rpad_udf().expect("rpad_udf"));
+        ctx.register_udf(create_lpad_udf().expect("lpad_udf"));
+        // insert（MySQL 口径：字符串替换/插入 insert(str,pos,len,newstr)；BATCH-12 第二批）
+        ctx.register_udf(create_insert_udf().expect("insert_udf"));
+        // locate（MySQL 口径：locate(substr, str)；BATCH-13 第一批）
+        ctx.register_udf(create_locate_udf().expect("locate_udf"));
+        // mod（MySQL 口径：mod(a, b)；BATCH-13 第一批）
+        ctx.register_udf(create_mod_udf().expect("mod_udf"));
+        // if（MySQL 口径：if(cond, then, else)；BATCH-13 第二批）
+        ctx.register_udf(create_if_udf().expect("if_udf"));
+        // truncate（MySQL 口径：truncate(x, d)；BATCH-13 第二批）
+        ctx.register_udf(create_truncate_udf().expect("truncate_udf"));
+        // MySQL 日期族（BATCH-13 第三批：datediff/timediff/makedate/maketime/addtime/subtime）
+        ctx.register_udf(create_datediff_udf().expect("datediff_udf"));
+        ctx.register_udf(create_timediff_udf().expect("timediff_udf"));
+        ctx.register_udf(create_makedate_udf().expect("makedate_udf"));
+        ctx.register_udf(create_maketime_udf().expect("maketime_udf"));
+        ctx.register_udf(create_addtime_udf().expect("addtime_udf"));
+        ctx.register_udf(create_subtime_udf().expect("subtime_udf"));
+        // time/date/timestamp（MySQL 口径日期时间抽取/拼合；BATCH-21）
+        ctx.register_udf(create_time_udf().expect("time_udf"));
+        ctx.register_udf(create_date_udf().expect("date_udf"));
+        ctx.register_udf(create_timestamp_udf().expect("timestamp_udf"));
 
         // 注册 Array/Enum/UUID 函数
         ctx.register_udf(create_array_length_udf().expect("array_length_udf"));

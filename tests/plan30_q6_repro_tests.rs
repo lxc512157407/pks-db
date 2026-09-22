@@ -20,7 +20,6 @@ use pks_db::storage::pks_backend::{
 use std::collections::HashMap;
 
 fn entity() -> EntityDef {
-        cluster_by: None,
     let fields = vec![
         FieldDef {
             name: "id".into(),
@@ -40,7 +39,11 @@ fn entity() -> EntityDef {
         },
     ];
     EntityDef {
-        cluster_by: None, table_name: "li".into(), fields, ..Default::default() }
+        cluster_by: None,
+        table_name: "li".into(),
+        fields,
+        ..Default::default()
+    }
 }
 
 /// 2200 行/批 × 2（>BLOCK_SIZE 成块；<8192 走 bitcask→rotate，与 bench SF=0.01 同路径）

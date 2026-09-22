@@ -40,6 +40,13 @@ impl super::PksDb {
     }
 
     fn alter_rename_table_impl(&self, old: String, new: String) -> PksResult<()> {
+        // 自重命名 no-op 短路（BATCH-23）：MySQL `ALTER TABLE t1;` /
+        // `REMOVE PARTITIONING` / 表选项（ENGINE= 等）均为 schema 不变的 no-op，
+        // 转换器预处理成 `ALTER TABLE t1 RENAME TO t1;`（语义等同）——本短路
+        // 让它安全通过（原路径会撞下方 "rename target must be free" 拒绝）。
+        if old == new {
+            return Ok(());
+        }
         // 1. 校验：表名合法性（路径遍历）+ 存在性 + 不可变表保护
         crate::protocol::validate::validate_table_name_system(&new)?;
         if !self.entity_graph.contains_key(&old) {

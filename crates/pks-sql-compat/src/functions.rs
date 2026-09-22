@@ -57,6 +57,54 @@ pub fn create_current_date_udf() -> Result<ScalarUDF, String> {
     Ok(date_functions::current_date_udf())
 }
 
+// MySQL 日期族（BATCH-13 第三批：datediff/timediff/makedate/maketime/addtime/subtime）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_datediff_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::datediff_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_timediff_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::timediff_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_makedate_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::makedate_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_maketime_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::maketime_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_addtime_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::addtime_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_subtime_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::subtime_udf())
+}
+
+/// MySQL `time(x)`/`date(x)`/`timestamp(d[,t])`（BATCH-21）：
+/// 日期时间抽取/拼合——func_sapdb 语料 `Invalid function` 17 条根因
+#[cfg(feature = "datafusion-integration")]
+pub fn create_time_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::time_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_date_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::date_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_timestamp_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::timestamp_udf())
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn create_decimal_add_udf() -> Result<ScalarUDF, String> {
     Ok(decimal_functions::decimal_add_udf())
@@ -89,6 +137,79 @@ pub fn create_round_udf() -> Result<ScalarUDF, String> {
 #[cfg(feature = "datafusion-integration")]
 pub fn create_typeof_udf() -> Result<ScalarUDF, String> {
     Ok(date_functions::typeof_udf())
+}
+
+/// hex UDF（BATCH-11 第二批，2026-09-21）：MySQL 口径十六进制编码
+/// （整数→大写十六进制 / 字符串→逐字节十六进制；DF 只有 to_hex 小写）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_hex_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::hex_udf())
+}
+
+/// unhex UDF（BATCH-16 第二批，2026-09-21）：MySQL 十六进制解码
+/// （hex 串→字节串；奇数位前补 0；非法字符 NULL。DF 无此函数）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_unhex_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::unhex_udf())
+}
+
+/// repeat UDF 覆盖（BATCH-16 第二批，2026-09-21）：DF 内置 repeat 类型严格
+/// （拒 Int64/Binary）；MySQL 语义数字隐式转字符串。同名注册覆盖内置。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_repeat_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::repeat_udf())
+}
+
+/// rpad/lpad UDF 覆盖（BATCH-17，2026-09-21）：DF 内置 rpad 负长度参数
+/// capacity overflow panic；MySQL 语义负长度→空串。同名注册覆盖内置。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_rpad_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::pad_udf(
+        crate::math_functions::PadKind::Right,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_lpad_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::pad_udf(
+        crate::math_functions::PadKind::Left,
+    ))
+}
+
+/// bin UDF（BATCH-11 第二批，2026-09-21）：MySQL 口径二进制字符串
+#[cfg(feature = "datafusion-integration")]
+pub fn create_bin_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::bin_udf())
+}
+
+/// insert UDF（BATCH-12 第二批，2026-09-21）：MySQL insert(str,pos,len,newstr)
+#[cfg(feature = "datafusion-integration")]
+pub fn create_insert_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::insert_udf())
+}
+
+/// if UDF（BATCH-13 第二批，2026-09-21）：MySQL if(cond, then, else)
+#[cfg(feature = "datafusion-integration")]
+pub fn create_if_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::if_udf())
+}
+
+/// truncate UDF（BATCH-13 第二批，2026-09-21）：MySQL truncate(x, d)
+#[cfg(feature = "datafusion-integration")]
+pub fn create_truncate_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::truncate_udf())
+}
+
+/// locate UDF（BATCH-13 第一批，2026-09-21）：MySQL locate(substr, str)
+#[cfg(feature = "datafusion-integration")]
+pub fn create_locate_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::locate_udf())
+}
+
+/// mod UDF（BATCH-13 第一批，2026-09-21）：MySQL mod(a, b)
+#[cfg(feature = "datafusion-integration")]
+pub fn create_mod_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::mod_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -142,6 +263,26 @@ mod coverage_tests {
             (create_array_get_udf, "array_get"),
             (create_array_contains_udf, "array_contains"),
             (create_generate_uuid_udf, "generate_uuid"),
+            (create_if_udf, "if"),
+            (create_truncate_udf, "truncate"),
+            (create_locate_udf, "locate"),
+            (create_mod_udf, "mod"),
+            (create_insert_udf, "insert"),
+            (create_hex_udf, "hex"),
+            (create_unhex_udf, "unhex"),
+            (create_repeat_udf, "repeat"),
+            (create_rpad_udf, "rpad"),
+            (create_lpad_udf, "lpad"),
+            (create_bin_udf, "bin"),
+            (create_datediff_udf, "datediff"),
+            (create_timediff_udf, "timediff"),
+            (create_makedate_udf, "makedate"),
+            (create_maketime_udf, "maketime"),
+            (create_addtime_udf, "addtime"),
+            (create_subtime_udf, "subtime"),
+            (create_time_udf, "time"),
+            (create_date_udf, "date"),
+            (create_timestamp_udf, "timestamp"),
         ];
         for (factory, expected_name) in cases {
             let udf = factory().unwrap_or_else(|e| panic!("{expected_name} 构造失败: {e}"));

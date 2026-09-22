@@ -14,7 +14,9 @@ use std::str::FromStr;
 use pks_db::protocol::{parse_filter, DsqpOperation, DsqpRequest, DsqpResponse};
 use pks_db::storage::binary_codec::decode_value_from_bytes;
 use pks_db::storage::bitcask::format::decode_record;
-use pks_db::storage::pax_backend::utils::read_pax_block_from_slice;
+// plan46 §4.6：v4 读路径已删（120/120 迁移完成），fuzz 意图"块解码不 panic"
+// 改指现行 v5 解码器——现行路径的鲁棒性才是要锁的
+use pks_db::storage::pax_backend::utils::read_pax_block_v5_from_slice as read_pax_block_from_slice;
 use pks_db::storage::wal::reader::WalReader;
 use proptest::prelude::*;
 
@@ -169,7 +171,7 @@ proptest! {
     fn fuzz_pax_block_no_panic(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
         for num_columns in [1usize, 2, 4, 8] {
             // projected=None：全列解码路径（投影子集语义由专测覆盖）
-            let _ = read_pax_block_from_slice(&bytes, num_columns, None);
+            let _ = read_pax_block_from_slice(&bytes, num_columns, None); // v5 返回 (PaxBlock, usize)，不 panic 即通过
         }
     }
 }

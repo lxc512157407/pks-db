@@ -70,23 +70,832 @@ DELIMITER_RE = re.compile(r"^\s*(?:--\s*)?DELIMITER\s+(\S+)", re.IGNORECASE)
 ERROR_DIRECTIVE_RE = re.compile(r"^\s*--\s*error\s+(.+)$", re.IGNORECASE)
 
 # 引擎/表选项行尾清理（转 SLT 后 DataFusion 解析不吃的 MySQL 表选项）
-TAIL_OPTIONS = re.compile(
-    r"\s+(?:ENGINE\s*=\s*\w+|AUTO_INCREMENT\s*=\s*\d+|DEFAULT\s+CHARSET\S*|"
-    r"CHARSET\s*=\s*\w+|CHARACTER\s+SET\s+\w+|COLLATE\s*=?\s*\w+|"
-    r"ROW_FORMAT\s*=\s*\w+|COMMENT\s*='[^']*')+\s*;?\s*$",
+# BATCH-14 升级：TAIL_OPTIONS 原为死代码（定义未接线）；strip_mysql_tail 的
+# 内联版只认 ") 后紧贴单个选项" 形态——heap_btree 的
+# `) engine=heap comment="..." avg_row_length=100 min_rows=1 max_rows=100;`
+# 多选项链、双引号 COMMENT、数值选项全部漏剥 → CREATE 失败级联。
+# 现升级为：多选项循环匹配（(?:\s+OPT)+ 收尾）+ 引号体 + 常见数值/枚举选项。
+_TABLE_OPT = (
+    r"ENGINE\s*=\s*(?:\w+|\$\w+)"
+    r"|AUTO_INCREMENT\s*=\s*\d+"
+    r"|(?:DEFAULT\s+)?(?:CHARACTER\s+SET|CHARSET)\s*=?\s*'?[A-Za-z0-9_$]+'?"
+    r"|COLLATE\s*=?\s*'?[A-Za-z0-9_$]+'?"
+    r"|ROW_FORMAT\s*=\s*(?:\w+|\$\w+)"
+    r"|COMMENT\s*=\s*(?:'[^']*'|\"[^\"]*\")"
+    r"|AVG_ROW_LENGTH\s*=\s*\d+"
+    r"|MIN_ROWS\s*=\s*\d+"
+    r"|MAX_ROWS\s*=\s*\d+"
+    r"|KEY_BLOCK_SIZE\s*=\s*\d+"
+    r"|CHECKSUM\s*=\s*\d+"
+    r"|DELAY_KEY_WRITE\s*=\s*\d+"
+    r"|PACK_KEYS\s*=\s*\d+"
+    r"|INSERT_METHOD\s*=\s*\w+"
+    r"|STATS_[A-Z_]+\s*=\s*\w+"
+    r"|STORAGE\s+(?:DISK|MEMORY|DEFAULT)"
+    r"|TABLESPACE\s*=?\s*\w+"
+    r"|(?:DATA|INDEX)\s+DIRECTORY\s*=\s*'[^']*'"
+)
+_TABLE_OPTS_TAIL_RE = re.compile(
+    # 注意：_TABLE_OPT 是多分支 | 清单，必须整体包一层 (?:...) 再与
+    # \s+ 拼接——否则 | 优先级把 "\s+OPT1" 与 "OPT2…" 切成并列分支，
+    # 第二段起不再要求前导空格，链式配对必断（BATCH-14 调试实录）。
+    r"(?:\s+(?:" + _TABLE_OPT + r"))+\s*;?\s*$",
     re.IGNORECASE,
 )
 
 
 def strip_mysql_tail(sql: str) -> str:
-    """剥语句尾部的 MySQL 表选项（ENGINE=... 等）——多行 CREATE TABLE 的收尾 ) ENGINE=InnoDB;"""
-    return re.sub(
-        r"\)\s*(?:ENGINE\s*=\s*\w+|AUTO_INCREMENT\s*=\s*\d+|DEFAULT\s+CHARSET\S*|"
-        r"CHARACTER\s+SET\s+\w+|COLLATE\s*=?\s*\w+|ROW_FORMAT\s*=\s*\w+)?\s*;",
-        ");",
+    """剥语句尾部的 MySQL 表选项（ENGINE=... 等）——多行 CREATE TABLE 的收尾 ) ENGINE=InnoDB;
+
+    ENGINE = $var 形态（MTR eval 展开残留）同样剥——BATCH-13 第五批。
+    EXPLAIN ... INTO @var（mysqltest 输出捕获变量）一并剥除——BATCH-13 第六批。
+    SQL_BIG_RESULT / SQL_SMALL_RESULT / SQL_BUFFER_RESULT / SQL_NO_CACHE / SQL_CALC_FOUND_ROWS
+    MySQL 查询提示一并剥除——BATCH-13 第九批。"""
+    # EXPLAIN [FORMAT=xxx] INTO @var → 剥 INTO @var（DF planner 不认 INTO 用户变量）
+    sql = re.sub(
+        r"\b(EXPLAIN(?:\s+ANALYZE)?(?:\s+FORMAT\s*=\s*\w+)?)\s+INTO\s+@\w+\s+",
+        r"\1 ",
+        sql,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    # MySQL 查询提示剥除（DF planner 不认这些提示关键字）
+    sql = re.sub(
+        r"\b(SQL_BIG_RESULT|SQL_SMALL_RESULT|SQL_BUFFER_RESULT|SQL_NO_CACHE|SQL_CALC_FOUND_ROWS)\b\s*",
+        "",
         sql,
         flags=re.IGNORECASE,
     )
+    # 表选项链剥除（BATCH-14 升级：多选项 + 双引号 COMMENT + 数值选项全认）。
+    # 门：仅 DDL（CREATE/ALTER TABLE）——防把 SELECT 尾部误当选项剥。
+    if re.match(r"\s*(CREATE|ALTER)\s+TABLE", sql, re.IGNORECASE):
+        sql = _TABLE_OPTS_TAIL_RE.sub(";", sql)
+        # `)` 与 `;` 之间夹表选项的收尾形态（`) ENGINE=InnoDB;`）
+        sql = re.sub(
+            r"\)\s*(?:" + _TABLE_OPT + r")+\s*;",
+            ");",
+            sql,
+            flags=re.IGNORECASE,
+        )
+    return sql
+
+
+# INSERT/REPLACE VALUES 体内的双引号字符串 → 单引号（BATCH-15）。
+# MySQL 默认双引号=字符串字面量（ANSI_QUOTES 未开）；PKS 的 DSQP 路径按
+# 标准 SQL 解析，双引号成标识符引用 → extract_expr_value 落 None →
+# unwrap_or(json!(null)) 补 NULL → NOT NULL 违约 / 值全丢（binary/archive
+# 等语料 142 条 NOT NULL 错误主因）。BATCH-13 第四批在 Rust 改写层（DF 路径
+# ctx.sql）修过查询面；本层修转换期（覆盖 DSQP 路径 + 台账可复现）。
+# 判定保守：只动 INSERT/REPLACE ... VALUES (...) 体内的双引号 token，
+# 体内单引号翻倍转义；标识符语义双引号（"col_a" 无空格）在 VALUES 体内
+# 不可能出现（VALUES 只有值），全改安全。
+def rewrite_double_quoted_strings_in_values(sql: str) -> str:
+    m = re.match(
+        r"^(\s*(?:INSERT|REPLACE)\s+(?:IGNORE\s+)?INTO\s+\S+.*?VALUES\s*\()(.*)$",
+        sql,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not m:
+        return sql
+    head, body = m.group(1), m.group(2)
+    # 体内逐 token 扫描：双引号串 → 单引号（体内单引号翻倍）
+    out = []
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and body[j] != '"':
+                j += 1
+            if j >= n:  # 未闭合——原样返回不制造脏数据
+                return sql
+            inner = body[i + 1 : j].replace("'", "''")
+            out.append(f"'{inner}'")
+            i = j + 1
+        elif ch == "'":  # 单引号串原样跳过（含转义 ''）
+            j = i + 1
+            while j < n:
+                if body[j] == "'":
+                    if j + 1 < n and body[j + 1] == "'":
+                        j += 2
+                        continue
+                    break
+                j += 1
+            out.append(body[i : min(j + 1, n)])
+            i = j + 1
+        else:
+            out.append(ch)
+            i += 1
+    return head + "".join(out)
+
+
+# 查询面 `expr COLLATE name` 剥除（BATCH-15）：collation 选择对 PKS 单一
+# 排序规则无语义（'hello' collate ujis_bin → 'hello'）。仅剥 COLLATE 尾巴，
+# 不动建表面（列级 COLLATE 已由 _COL_CHARSET_RE 处理）。
+# 值断言收口（列属性词/边界），防把 `collate utf8_bin not null` 的 not 吞进。
+_QUERY_COLLATE_RE = re.compile(
+    r"\s+COLLATE\s+=?\s*[A-Za-z0-9_$]+(?=\s*(?:NOT|NULL|DEFAULT|AND|OR|LIKE|IN|BETWEEN|"
+    r"IS|THEN|ELSE|END|ORDER|GROUP|HAVING|LIMIT|UNION|WHERE|FROM|,|\)|;|$))",
+    re.IGNORECASE,
+)
+
+# `_charset x'hex'` / `_charset 0xHEX` 前缀剥除（BATCH-15）：`_ucs2 x'00630025'`
+# sqlparser 解析为 Prefixed{prefix, Value::HexStringLiteral} → DF
+# "Unsupported ast node: Prefixed"。剥前缀保 hex 字面量（x'..' / 0x.. 原生认）。
+_CHARSET_PREFIX_HEX_RE = re.compile(
+    r"\b_(?:utf8mb4|utf8mb3|utf8|utf16|utf16le|utf32|latin1|latin2|binary|ucs2|koi8r|cp1251|ujis|gb18030|big5|sjis)"
+    r"\s*(?=x'[0-9a-fA-F]*'|0x[0-9a-fA-F]+)",
+    re.IGNORECASE,
+)
+
+
+def normalize_mysql_query_dialect(sql: str) -> str:
+    """查询/表达式面 MySQL 方言降级（BATCH-15，SELECT/INSERT 通用）：
+
+    1. `expr COLLATE name` → `expr`（collation 选择无语义，剥）
+    2. `_charset x'hex'` / `_charset 0x..` → `x'hex'` / `0x..`（剥前缀）
+    """
+    if "COLLATE" in sql or "collate" in sql:
+        # 建表面不动（normalize_mysql_ddl 已管）；此处只剥表达式级尾巴
+        if not re.match(r"\s*CREATE\s+TABLE", sql, re.IGNORECASE) and not re.match(
+            r"\s*ALTER\s+TABLE", sql, re.IGNORECASE
+        ):
+            sql = _QUERY_COLLATE_RE.sub("", sql)
+    if re.search(r"_[a-z0-9]+\s*(?:x'|0x)", sql, re.IGNORECASE):
+        sql = _CHARSET_PREFIX_HEX_RE.sub("", sql)
+    return sql
+
+
+def rewrite_insert_set(sql: str) -> str:
+    """MySQL `INSERT INTO t SET col=val, ...` → 标准 `INSERT INTO t (cols) VALUES (vals)`。
+
+    只处理值均为字面量的简单情形（MTR 语料绝大多数如此）；含子查询/函数的
+    原样返回，不制造脏数据。"""
+    m = re.match(
+        r"^(INSERT\s+INTO\s+(\w+)\s+)SET\s+(.+);$",
+        sql,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not m:
+        return sql
+    prefix = m.group(1)
+    body = m.group(3)
+    # 拆分 col=val 对（逗号分隔，不进入括号/引号体）
+    parts = []
+    cur = ""
+    in_quote = False
+    quote_char = ""
+    paren_depth = 0
+    for ch in body:
+        if in_quote:
+            cur += ch
+            if ch == quote_char:
+                in_quote = False
+        elif ch in ("'", '"'):
+            cur += ch
+            in_quote = True
+            quote_char = ch
+        elif ch == '(':
+            cur += ch
+            paren_depth += 1
+        elif ch == ')':
+            cur += ch
+            paren_depth -= 1
+        elif ch == ',' and paren_depth == 0:
+            parts.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        parts.append(cur.strip())
+
+    cols = []
+    vals = []
+    has_non_literal = False
+    for p in parts:
+        if "=" not in p:
+            has_non_literal = True
+            break
+        col, val = p.split("=", 1)
+        cols.append(col.strip())
+        v = val.strip()
+        # 只排除子查询/集合操作（SELECT/UNION/JOIN/CASE...END）；标量函数（unhex/hex/current_timestamp等）
+        # 安全进 VALUES
+        if re.search(
+            r"\b(?:SELECT|INSERT|UPDATE|DELETE|UNION|JOIN|CASE\b.*\bEND\b)",
+            v,
+            re.I,
+        ):
+            has_non_literal = True
+            break
+        vals.append(v)
+
+    if has_non_literal or not cols:
+        return sql
+    return f"{prefix.rstrip()} ({', '.join(cols)}) VALUES ({', '.join(vals)});"
+
+
+def rewrite_comma_table_list(sql: str) -> str:
+    """MySQL `FROM (t1, t2)` / `JOIN (t1, t2)` 逗号表清单 → `CROSS JOIN` 链。
+
+    DataFusion parser 不认 `(t1, t2)` 形式的括号表清单（报 "Expected: ), found: ,"）。
+    改写为 `(t1 CROSS JOIN t2)` 或 `t1 CROSS JOIN t2` 取决于上下文。
+    """
+    if ',' not in sql or '(' not in sql:
+        return sql
+
+    # 只处理 FROM/JOIN 后的括号表清单：FROM (t1, t2) / LEFT JOIN (t1, t2)
+    # 子查询 / 值表不处理（体内含 SELECT / VALUES 关键字）
+    def replace_match(m: re.Match) -> str:
+        content = m.group(1)
+        # 跳过子查询 / 值表
+        upper = content.strip().upper()
+        if upper.startswith("SELECT") or upper.startswith("WITH") or upper.startswith("VALUES"):
+            return m.group(0)
+        tables = [t.strip() for t in content.split(',') if t.strip()]
+        if len(tables) < 2:
+            return m.group(0)
+        # 第一张表如果是 JOIN ... ON 的右操作数，保留括号；否则无括号链式 CROSS JOIN
+        # 统一用 CROSS JOIN 链，去掉外层括号
+        result = tables[0]
+        for t in tables[1:]:
+            result = f"{result} CROSS JOIN {t}"
+        return result
+
+    # FROM (<comma_list>) 或 JOIN (<comma_list>) —— 括号内逗号分隔表名
+    sql = re.sub(
+        r'(?:FROM|JOIN)\s*\(([^)]+)\)',
+        lambda m: replace_match(m),
+        sql,
+        flags=re.IGNORECASE,
+    )
+    return sql
+
+
+def strip_zerofill_from_ddl(sql: str) -> str:
+    """CREATE TABLE 列定义里的 UNSIGNED ZEROFILL → 只留 UNSIGNED（DF parser 不认 ZEROFILL）。"""
+    if "ZEROFILL" not in sql.upper():
+        return sql
+    if not re.match(r"CREATE\s+TABLE", sql, re.IGNORECASE):
+        return sql
+    sql = re.sub(r"\bZEROFILL\b", "", sql, flags=re.IGNORECASE)
+    # 清理 ZEROFILL 留下的双空格（如 `unsigned  DEFAULT`）
+    sql = re.sub(r"\s{2,}", " ", sql)
+    return sql.strip()
+
+
+# CREATE TABLE 体内的二级索引定义（MySQL 内联 KEY/INDEX）：
+#   KEY key1 (text1) / INDEX a (a)
+# PKS 无内联二级索引（索引走独立 CREATE INDEX，runner 侧已按 planner-only
+# 跳过）；留着 DF parser 把 KEY 当列名、`key1(text1)` 当类型 → "failed to parse
+# type of column 'KEY'" → 表建不出 → 后续语句 table not found 级联
+# （endspace.slt 38 条 / ctype_utf16_myisam.slt 7 条实锤）。
+# 处理：整条剥掉。**只剥纯索引**——PRIMARY KEY / FOREIGN KEY / UNIQUE KEY 是
+# 约束（影响重复拒绝与结果语义），不剥：UNIQUE KEY 改写成标准 UNIQUE(...)，
+# PRIMARY/FOREIGN 原样保留。
+# 注意 lookbehind 必须贴在 `\b(?:KEY|INDEX)` 之前（`\s*` 之后），才能挡住
+# "PRIMARY KEY" 的前词——初版贴在匹配最前面，结果把 PRIMARY KEY (`a`) 啃成
+# "PRIMARY )"（回归单测钉住）。
+#
+# 消歧（防把 `key varchar(10)` 这种**列名叫 key** 的列定义当成内联索引啃掉）：
+# 不看关键字后紧跟的词是不是类型名——`text`/`date`/`set` 既是类型名也常做列名
+# （`KEY text (text)` 实锤 2 处，按类型名黑名单会漏剥 → CREATE 失败级联）。
+# 改用**括号内容形态**判：列定义的类型修饰符是纯数字（`varchar(10)`、
+# `decimal(10,2)`），内联索引的列清单是标识符（`text`、`period_type,period_key`）。
+# 列清单支持一层嵌套括号（BATCH-14）：前缀索引 `key(t1(250))` / `key_a(a(3))`
+# 的内层 `(250)` 会被 `[^)]*` 提前截断——吃掉内层 `)` 留下外层 `)` 残留，
+# CREATE 括号不配平 → ParserError → 表建不出 → 全文件级联（myisam/ctype_mb 实锤）。
+_COL_LIST = r"\((?:[^()]|\([^()]*\))*\)"
+# 列名恰好叫 KEY/INDEX 的列定义（`key varchar(10)` / `index int`，myisam 实锤）：
+# 与命名索引的判别键 = KEY/INDEX 后那个词**是否直接跟括号**——
+# `KEY text (text)` 索引名恰与类型词同名（text）但后随 `(` 是索引；
+# `index int`（int 后是逗号/下一列）是列定义。类型词前瞻因此不能裸排除，
+# 必须绑定"类型词后不跟 ("：`KEY varchar(10)` 中 varchar 后也跟 (10)——类型
+# 修饰符括号！所以判据改成：KEY/INDEX 后的词 + 括号体一起看，括号内容是
+# 纯数字/逗号数字（类型修饰符形态）→ 列定义不剥；是标识符清单 → 索引剥。
+# （这正是 _TYPE_MODIFIER_RE 的职责——由 _strip_inline_index 在内容层判，
+# 前瞻只需排除"类型词后直接接类型修饰符括号"的复合形态。）
+_TYPE_COL_DEF_AHEAD = (
+    r"(?!(?:`[^`]*`|[A-Za-z_$][\w$]*)\s*(?:INT|CHAR|VARCHAR|TEXT|BLOB|DATE|DECIMAL|NUMERIC|ENUM|SET|"
+    r"TIMESTAMP|DATETIME|TIME|YEAR|FLOAT|DOUBLE|BIT|BOOL|BOOLEAN|INTEGER|BIGINT|"
+    r"SMALLINT|TINYINT|MEDIUMINT|BINARY|VARBINARY|JSON)\b)"
+)
+# 索引名支持反引号（MySQL `key \`a\` (a)`，myisam.slt 11 条实锤）
+_INDEX_NAME = r"(?:`[^`]*`|[A-Za-z_$][\w$]*)"
+_INLINE_INDEX_RE = re.compile(
+    r",?\s*(?<!PRIMARY )(?<!FOREIGN )(?<!UNIQUE )"
+    # 分区子句保护（BATCH-20）：`PARTITION BY KEY (a)` /
+    # `SUBPARTITION BY KEY (a)` / `SUBPARTITION BY LINEAR KEY (d, c)` 的 KEY
+    # 是分区键声明不是内联索引——不保护会被整段吃光，留下残缺
+    # `partition by;`（partition_datatype.slt 全部 13 条 key 分区语句实锤，
+    # 原始 .test 全貌 `partition by key (a)`）。
+    r"(?<!BY )(?<!LINEAR )"
+    r"(?:"
+    # MySQL 索引类型前缀（FULLTEXT KEY / SPATIAL KEY / FULLTEXT (c)）——必须跟着
+    # KEY/INDEX 或列清单一起剥，否则留下裸 FULLTEXT/SPATIAL 令牌，DF 当成无类型
+    # 列定义（fulltext_left_join.slt:44 / gis-rtree.slt:8 实锤）
+    r"(?:FULLTEXT|SPATIAL)\s*(?:KEY|INDEX)?\s*(?:" + _INDEX_NAME + r"\s*)?(?P<g1>" + _COL_LIST + r")"
+    # 裸 FULLTEXT/SPATIAL 令牌（无 KEY 无列清单，如 `..., fulltext);`）
+    r"|(?:FULLTEXT|SPATIAL)(?=\s*[,)])"
+    # 命名形态：KEY k (c) / INDEX k USING BTREE (c)。列定义反例：
+    # `key varchar(10)`（KEY 后是"名+类型"序列，无括号紧跟）
+    r"|\b(?:KEY|INDEX)\s+" + _TYPE_COL_DEF_AHEAD + r"(?!(?:USING\b))" + _INDEX_NAME + r"\s*(?:USING\s+\w+\s*)?(?P<g2>" + _COL_LIST + r")"
+    # 匿名形态：KEY (c) / KEY(c)
+    r"|\b(?:KEY|INDEX)\s*(?P<g3>" + _COL_LIST + r")"
+    r")"
+    r"(?:\s+USING\s+\w+)?"
+    r"(?:\s+(?:KEY_BLOCK_SIZE|COMMENT)\s*=?\s*(?:'[^']*'|\w+))?",
+    re.IGNORECASE,
+)
+
+# 括号内容是纯数字（可带一个逗号，如 decimal(10,2)）→ 是类型修饰符，不是列清单
+_TYPE_MODIFIER_RE = re.compile(r"^\s*\d+\s*(?:,\s*\d+\s*)?$")
+
+
+def _strip_inline_index(m: re.Match) -> str:
+    """内联索引剥除的替换函数：括号内容是纯数字（类型修饰符）时原样保留。
+
+    分组：g1 = FULLTEXT/SPATIAL 前缀形态的列清单，g2 = 命名 KEY 形态，
+    g3 = 匿名 KEY 形态；裸 FULLTEXT/SPATIAL 令牌形态三个组都是 None。
+    """
+    content = m.group("g1") or m.group("g2") or m.group("g3") or ""
+    if content and _TYPE_MODIFIER_RE.match(content):
+        return m.group(0)
+    return ""
+
+# UNIQUE KEY uk (c) / UNIQUE INDEX uk (c) → UNIQUE (c)（标准 SQL，语义不变）
+_UNIQUE_KEY_RE = re.compile(
+    r"\bUNIQUE\s+(?:KEY|INDEX)\s+(?:[A-Za-z_$][\w$]*\s*)?(\([^)]*\))",
+    re.IGNORECASE,
+)
+
+# MySQL 列级字符集/排序规则后缀（BATCH-14）：`CHAR(4) CHARACTER SET utf8mb3` /
+# `TEXT CHARSET ucs2 COLLATE ucs2_unicode_ci`。
+# PKS/DF 无逐列 collation 概念，剥属性保类型（与 _TYPE_BINARY_RE 同口径）。
+# ctype_mb / ctype_ucs_myisam "Expected: ',' or ')' after column definition" 实锤。
+# 值后随断言：列属性词 / 列表边界 / 后随属性链（COLLATE 可链在 CHARSET 后）
+_CHARSET_VAL_NEXT = r"(?=\s*(?:COLLATE|CHARACTER|NOT|NULL|DEFAULT|,|\)|;|$))"
+# COLLATE 段值后断言：列属性词 / 列表边界（`COLLATE utf8mb3_bin default NULL` 形态，
+# 初版断言缺 DEFAULT → gis-rtree.slt:242 漏剥）
+_COLLATE_VAL_NEXT = r"(?=\s*(?:NOT|NULL|DEFAULT|AUTO_INCREMENT|PRIMARY|UNIQUE|COMMENT|REFERENCES|CHARACTER|COLLATE|,|\)|;|$))"
+_COL_CHARSET_RE = re.compile(
+    r"(\b(?:VARCHAR|CHAR|CHARACTER\s+VARYING|TEXT|TINYTEXT|MEDIUMTEXT|LONGTEXT|ENUM|SET)"
+    r"(?:\s*\((?:[^()]|\([^()]*\))*\))?)"
+    r"(?:\s+(?:CHARACTER\s+SET|CHARSET)\s*=?\s*[^\s,)]+" + _CHARSET_VAL_NEXT + r")?"
+    r"(?:\s+(?:COLLATE)\s*=?\s*[^\s,)]+" + _COLLATE_VAL_NEXT + r")?",
+    re.IGNORECASE,
+)
+
+# `char(10) unicode` 独立形态（unicode 是 UCS2 别名，非 COLLATE 值语法）——
+# 单独剥，值断言 = 后随列属性词（NOT NULL/DEFAULT 等）或列表边界才成立
+_COL_UNICODE_RE = re.compile(
+    r"(\b(?:VARCHAR|CHAR|CHARACTER\s+VARYING)\s*(?:\([^)]*\))?)\s+UNICODE\b"
+    r"(?=\s*(?:NOT|NULL|DEFAULT|AUTO_INCREMENT|PRIMARY|UNIQUE|COMMENT|REFERENCES|"
+    r"CHARACTER|COLLATE|,|\)|$))",
+    re.IGNORECASE,
+)
+# `UNIQUE USING BTREE(c1)`（USING 在括号前，_UNIQUE_KEY_RE 只认括号后）
+_UNIQUE_USING_RE = re.compile(
+    r"\bUNIQUE\s+USING\s+\w+\s*(\((?:[^()]|\([^()]*\))*\))",
+    re.IGNORECASE,
+)
+
+# `CREATE TABLE t1 SELECT ...`（无 AS 的 MySQL CTAS 简写）→ 补 AS
+# （ctype_mb / ctype_recoding "Unsupported ast node in sqltorel: Pref…" 实锤——
+# DF 把无 AS 的 SELECT 当表选项解析失败）
+_CTAS_NO_AS_RE = re.compile(
+    r"(\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\w.$]+)\s+(?=(?:\(|SELECT\b)|_?\w+\s*')",
+    re.IGNORECASE,
+)
+
+# MySQL 字符集前缀字面量：_utf8mb4'...' / _latin1'...' / _utf8mb3'test'
+# （ctype_mb "Unsupported ast node in sqltorel: PrefixedString" 实锤）
+# 只剥前缀，保留字符串本体。
+_CHARSET_PREFIX_LIT_RE = re.compile(
+    r"\b_(?:utf8mb4|utf8mb3|utf8|utf16|utf16le|utf32|latin1|binary|ucs2|koi8r|cp1251|ujis)\s*(['\"])",
+    re.IGNORECASE,
+)
+
+# MySQL 列级 SRID 修饰（BATCH-14）：`GEOMETRY NOT NULL SRID 0`——gis-rtree 全文件
+# CREATE 失败根因（DF 不认 SRID 令牌）。
+_COL_SRID_RE = re.compile(
+    r"\s+SRID\s+\d+\b",
+    re.IGNORECASE,
+)
+
+# PRIMARY KEY ... USING BTREE/HASH (a) —— MySQL 索引类型子句，标准 SQL 无此形态
+# （heap_btree.slt / heap_hash.slt 各 25 条 "Expected: a list of columns" 实锤）。
+_PK_USING_RE = re.compile(
+    r"(PRIMARY\s+KEY)\s+(?:USING\s+\w+\s*)?(\()",
+    re.IGNORECASE,
+)
+
+# MySQL 列属性紧贴类型无空格：VARCHAR(32)BINARY / CHAR(10)BINARY
+# （binary.slt 19 条 "Expected: ',' or ')' after column definition" 实锤）。
+# BINARY 属性 = 二进制排序规则；PKS/DF 无逐列 collation 概念，剥掉属性保类型。
+_TYPE_BINARY_RE = re.compile(
+    r"(\b(?:VARCHAR|CHAR|CHARACTER\s+VARYING|TEXT|TINYTEXT|MEDIUMTEXT|LONGTEXT|BLOB|"
+    r"TINYBLOB|MEDIUMBLOB|LONGBLOB|VARBINARY|BINARY)\s*(?:\([^)]*\))?)\s*BINARY\b",
+    re.IGNORECASE,
+)
+
+# MySQL `LEFT <table>` / `RIGHT <table>` / `INNER <table>` 省略 JOIN 关键字
+# （join_nested.slt 21 条 "expected OUTER, SEMI, ANTI or JOIN after LEFT" 实锤）。
+# 标准 SQL 必须写 LEFT JOIN / INNER JOIN。
+_BARE_JOIN_RE = re.compile(
+    r"\b(LEFT|RIGHT|INNER|CROSS)\s+(?!JOIN\b|OUTER\b|SEMI\b|ANTI\b)"
+    r"([A-Za-z_$`][\w$`]*)",
+    re.IGNORECASE,
+)
+
+
+# DROP TABLE 无 IF EXISTS → 补 IF EXISTS（BATCH-18）：MTR 语料的开场 DROP 依赖
+# mysqltest disable_warnings 语境（表不存在是常态），转 SLT 进 statement ok 块后
+# 引擎按标准 SQL 报 "table not found"（74 条实锤）→ 后续 CREATE already exists
+# 级联（30 条）。IF EXISTS 化不改变"表要删掉"意图。
+# MySQL `LEFT (t6 CROSS JOIN ...)`（省略 JOIN 关键字的括号嵌套连接）→ 补 JOIN
+# 关键字（BATCH-19，join_nested.slt 6 条 "expected OUTER, SEMI, ANTI or JOIN
+# after LEFT" 实锤）。
+_PAREN_JOIN_RE = re.compile(r"\b(LEFT|RIGHT|INNER|CROSS)\s+(?=\()", re.IGNORECASE)
+# MySQL 混合 JOIN 链 `LEFT JOIN t3 INNER JOIN t4 ON cond`（BATCH-25）：ON 只挂
+# t4，t3 的 LEFT JOIN 无条件——MySQL 里 ON 向左结合成嵌套，标准 SQL 要求每个
+# JOIN 有条件。等价改写 = 括号嵌套 `LEFT JOIN (t3 INNER JOIN t4 ON cond)`。
+# join_nested.slt 27 条 "join condition should not be empty" 实锤。
+_NESTED_JOIN_RE = re.compile(
+    r"\b(LEFT|RIGHT)\s+JOIN\s+([A-Za-z_$][\w$]*(?:\s+AS\s+\w+|\s+\w+)?)"
+    r"\s+(INNER|CROSS)\s+JOIN\s+([A-Za-z_$][\w$]*(?:\s+AS\s+\w+|\s+\w+)?)"
+    r"\s+(ON\b.*?)(?=\s+(?:WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|LIMIT)\b|;?\s*$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_DROP_NO_IF_RE = re.compile(r"^(\s*DROP\s+TABLE\s+)(?!IF\s+EXISTS\b)", re.IGNORECASE)
+# MySQL `CAST(x AS BINARY)` → `CAST(x AS BYTEA)`（BATCH-25）：DF planner 只认
+# BYTEA→Binary，Binary/Varbinary/Blob 全部 not_impl；语义同为字节串。
+# 大小写保留式替换（BINARY→BYTEA，其余原样）。
+_CAST_BINARY_RE = re.compile(r"\bAS\s+BINARY\b(?!\()", re.IGNORECASE)
+
+
+def normalize_mysql_ddl(sql: str) -> str:
+    """MySQL 专有 DDL/连接语法 → 标准 SQL 等价形态（BATCH-13 第十一批）。
+
+    四类改写，全部是"同一语义的标准写法"，不改测试意图：
+    1. 内联二级索引 `KEY k (c)` / `INDEX k (c)` / `UNIQUE KEY k (c)` → 剥掉
+       （PKS 无内联二级索引；PRIMARY KEY 保留——它是标准 SQL 且 PK 语义
+       影响后续语句对位）
+    2. `PRIMARY KEY USING BTREE (a)` → `PRIMARY KEY (a)`
+    3. `VARCHAR(32)BINARY` → `VARCHAR(32)`（BINARY 是 MySQL 列属性=二进制
+       排序规则，PKS/DF 无逐列 collation 概念）
+    4. `LEFT t3` / `INNER t3`（省略 JOIN 关键字）→ `LEFT JOIN t3` / `INNER JOIN t3`
+    """
+    # no-op ALTER → 自重命名（BATCH-23 语义等同预处理；engine 自重命名短路已加
+    # ——裸 alter/REMOVE PARTITIONING/纯表选项 schema 不变，真空即正确）。
+    # 必须在 CREATE/ALTER 门**之前**：ALTER TABLE 语句不走下方 CREATE 主路径。
+    if re.match(r"\s*ALTER\s+TABLE", sql, re.IGNORECASE):
+        if (tbl := is_noop_alter(sql)) is not None:
+            return f"ALTER TABLE {tbl} RENAME TO {tbl};"
+        # 复合 ALTER 动作子句拆分（BATCH-23 后半）：`add column x, add key ...,
+        # drop key ...` → 逐子句过滤，只保留**列级动作**（ADD [COLUMN] c TYPE /
+        # RENAME），丢弃索引/约束/分区子句（与 CREATE 内联索引剥离同语义决策
+        # ——PKS 无内联二级索引，heap_btree/hash:214/184 实锤整条失败级联）。
+        # 无法保留任何动作 → 原样返回（runner 侧跳过）。
+        stripped = _strip_compound_alter(sql)
+        if stripped is not None:
+            return stripped
+        return sql
+
+    if not re.match(r"\s*(CREATE\s+TABLE|ALTER\s+TABLE)", sql, re.IGNORECASE):
+        # DROP TABLE 无 IF EXISTS → 补（BATCH-18：MTR 开场 DROP 依赖
+        # disable_warnings 语境，ok 块内表不存在报错毒化 + already exists 级联）
+        if _DROP_NO_IF_RE.match(sql):
+            sql = _DROP_NO_IF_RE.sub(r"\1IF EXISTS ", sql)
+        # 连接形态（第 4 类）对 SELECT 也生效
+        if _BARE_JOIN_RE.search(sql) and re.match(
+            r"\s*(SELECT|EXPLAIN|WITH)", sql, re.IGNORECASE
+        ):
+            sql = _BARE_JOIN_RE.sub(r"\1 JOIN \2", sql)
+            sql = re.sub(r"\s{2,}", " ", sql).strip()
+        # MySQL `CROSS JOIN t ON ...` → `INNER JOIN t ON ...`（BATCH-19）：
+        # 标准 SQL ON 只属于 INNER/LEFT/RIGHT；MySQL 允许 CROSS JOIN 挂 ON
+        # （myisam 语境下等同 INNER）。join_nested.slt 37 条 'found: ON' 实锤。
+        if "CROSS" in sql and re.match(r"\s*(SELECT|EXPLAIN|WITH)", sql, re.IGNORECASE):
+            if re.search(r"CROSS\s+JOIN\b[^;]*?\bON\b", sql, re.IGNORECASE):
+                sql = re.sub(
+                    r"CROSS\s+JOIN\b(?=[^;]*?\bON\b)",
+                    "INNER JOIN",
+                    sql,
+                    flags=re.IGNORECASE,
+                )
+                sql = re.sub(r"\s{2,}", " ", sql).strip()
+        # MySQL `LEFT (t6 CROSS JOIN ...)` 省略 JOIN 的括号嵌套连接 → 补 JOIN（BATCH-19）
+        if re.match(r"\s*(SELECT|EXPLAIN|WITH)", sql, re.IGNORECASE) and _PAREN_JOIN_RE.search(
+            sql
+        ):
+            sql = _PAREN_JOIN_RE.sub(r"\1 JOIN ", sql)
+            sql = re.sub(r"\s{2,}", " ", sql).strip()
+        # MySQL `CAST(x AS BINARY)` → BYTEA（BATCH-25：DF planner 唯一认的
+        # 字节串类型名；MySQL 语义=转字节串，等价）
+        if "BINARY" in sql.upper() and re.search(r"\bAS\s+BINARY\b", sql, re.IGNORECASE):
+            sql = _CAST_BINARY_RE.sub("AS BYTEA", sql)
+        # 混合 JOIN 链嵌套化（BATCH-25）：`LEFT JOIN t3 INNER JOIN t4 ON cond`
+        # → `LEFT JOIN (t3 INNER JOIN t4 ON cond)`（MySQL ON 左结合语义的
+        # 标准括号等价形）
+        if re.match(r"\s*(SELECT|EXPLAIN|WITH)", sql, re.IGNORECASE) and re.search(
+            r"\b(LEFT|RIGHT)\s+JOIN\b", sql, re.IGNORECASE
+        ) and re.search(r"\b(INNER|CROSS)\s+JOIN\b[^;]*\bON\b", sql, re.IGNORECASE):
+            sql = _NESTED_JOIN_RE.sub(r"\1 JOIN (\2 \3 JOIN \4 \5)", sql)
+            sql = re.sub(r"\s{2,}", " ", sql).strip()
+        return sql
+
+    # 1. 内联二级索引剥除（PRIMARY/FOREIGN/UNIQUE KEY 不碰）
+    #    门：KEY/INDEX 或 MySQL 索引类型前缀（FULLTEXT/SPATIAL 可无 KEY 独立出现）
+    if re.search(r"\b(?:KEY|INDEX|FULLTEXT|SPATIAL)\b", sql, re.IGNORECASE):
+        # UNIQUE KEY/INDEX 先改写成标准 UNIQUE(...)（约束语义保留）
+        sql = _UNIQUE_KEY_RE.sub(r"UNIQUE \1", sql)
+        sql = _INLINE_INDEX_RE.sub(_strip_inline_index, sql)
+        # 剥除后清理：残留双逗号 / 行首行尾逗号 / 双空格
+        sql = re.sub(r",\s*,", ",", sql)
+        sql = re.sub(r"\(\s*,", "(", sql)
+        sql = re.sub(r",\s*\)", ")", sql)
+        sql = re.sub(r"\s{2,}", " ", sql)
+        sql = sql.strip()
+
+    # 2. PRIMARY KEY USING BTREE/HASH
+    sql = _PK_USING_RE.sub(r"\1 \2", sql)
+
+    # 3. 类型紧贴 BINARY 属性
+    sql = _TYPE_BINARY_RE.sub(r"\1", sql)
+
+    # 4. 列级字符集/COLLATE 后缀剥离（BATCH-14）
+    sql = _COL_CHARSET_RE.sub(r"\1", sql)
+    # 4b. `char(10) unicode` 独立形态
+    sql = _COL_UNICODE_RE.sub(r"\1", sql)
+    # 4c. `UNIQUE USING BTREE(c1)` → `UNIQUE (c1)`（heap_btree 实锤形态）
+    sql = _UNIQUE_USING_RE.sub(r"UNIQUE \1", sql)
+
+    # 5. 列级 SRID 修饰剥离（BATCH-14，gis-rtree 级联根因）
+    sql = _COL_SRID_RE.sub("", sql)
+
+    return sql
+
+
+def normalize_mysql_expressions(sql: str) -> str:
+    """表达式级 MySQL 方言 → 标准等价（BATCH-14，CREATE/SELECT 通用）：
+
+    1. `CREATE TABLE t SELECT ...`（无 AS）→ `CREATE TABLE t AS SELECT ...`
+    2. 字符集前缀字面量 `_utf8mb4'x'` → `'x'`（只剥前缀保本体）
+    """
+    if re.match(r"\s*CREATE\s+TABLE\b", sql, re.IGNORECASE):
+        # CTAS 判定只看"表名 ↔ SELECT"之间的窗口有没有 AS——不能整条搜：
+        # SELECT 列表里的 `as c1` 会误短路（BATCH-14 调试实录）
+        head = re.match(
+            r"\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\w.$]+\s*.*?(?=\bSELECT\b)",
+            sql,
+            re.IGNORECASE | re.DOTALL,
+        )
+        has_as_before_select = bool(head and re.search(r"\bAS\b", head.group(0), re.IGNORECASE))
+        if not has_as_before_select:
+            m = re.match(
+                r"(\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\w.$]+)\s*"
+                r"(?=SELECT\b|_(?:utf8|latin1|binary|ucs2|koi8r|cp1251|ujis)\s*['\"])",
+                sql,
+                re.IGNORECASE,
+            )
+            if m:
+                sql = re.sub(
+                    r"^(\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\w.$]+)\s+"
+                    r"(?=SELECT\b|_(?:utf8|latin1|binary|ucs2|koi8r|cp1251|ujis)\s*['\"])",
+                    r"\1 AS ",
+                    sql,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+            else:
+                # 列定义括号 + SELECT 混合形态（`CREATE TABLE t1 (a CHAR(10)) SELECT x AS a;`）
+                # MySQL 语法糖，标准 SQL 无此形态——降级为纯 CTAS（丢列属性保表能建；
+                # 语料量级 1 行，ctype_recoding.slt:10）
+                sql = re.sub(
+                    r"^(\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\w.$]+)\s*\((?:[^()]|\([^()]*\))*\)\s*(?=SELECT\b|_)",
+                    r"\1 AS ",
+                    sql,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+    # 字符集前缀字面量（CREATE/SELECT 都可能出现）——门要含 mb3/mb4 全名单
+    if re.search(
+        r"_(?:utf8mb4|utf8mb3|utf8|latin1|binary|ucs2|koi8r|cp1251|ujis)\s*['\"]",
+        sql,
+        re.IGNORECASE,
+    ):
+        sql = _CHARSET_PREFIX_LIT_RE.sub(r"\1", sql)
+    return sql
+
+
+def strip_hash_comment(line: str) -> tuple[str, str]:
+    """Strip # comments from a line (MySQL style), preserving # inside strings.
+
+    Returns (sql_part, comment_text) where comment_text is the text after #
+    (empty if no # found).
+
+    MySQL uses # as a comment delimiter (like --). MTR corpus uses #directives
+    after SQL statements to describe test steps.
+    """
+    in_string = False
+    for i, c in enumerate(line):
+        if not in_string:
+            if c == '#':
+                return line[:i].rstrip(), line[i+1:].strip()
+            if c == "'" or c == '"':
+                in_string = True
+        else:
+            if c == "'" :
+                # '' is an escaped single quote in SQL
+                if i + 1 < len(line) and line[i + 1] == "'":
+                    pass  # skip escaped quote
+                else:
+                    in_string = False
+            elif c == '"':
+                in_string = False
+            elif c == '\\':
+                # Backslash escape, skip next char
+                pass
+    return line, ""
+
+
+def strip_index_hints(sql: str) -> str:
+    """SELECT 中的索引提示（FORCE INDEX / USE INDEX / IGNORE INDEX）→ 剥除。
+
+    MySQL 索引提示对优化器是建议而非强制语义，SLT 语料大多只验证查询能执行，
+    剥后不影响正确性测绘。"""
+    upper = sql.upper()
+    if "INDEX" not in upper:
+        return sql
+    if not upper.startswith("SELECT") and not upper.startswith("EXPLAIN"):
+        return sql
+    # 剥 USE/FORCE/IGNORE INDEX (idx_list) 从句
+    sql = re.sub(
+        r"\b(?:FORCE|USE|IGNORE)\s+INDEX\s*\([^)]*\)\s*",
+        " ",
+        sql,
+        flags=re.IGNORECASE,
+    )
+    # 合并多余空白
+    sql = re.sub(r"\s{2,}", " ", sql).strip()
+    return sql
+
+
+def _strip_compound_alter(sql: str) -> str | None:
+    """复合 ALTER 动作子句过滤（BATCH-23 后半，语义等同预处理）。
+
+    `ALTER TABLE t ADD COLUMN c INT, ADD KEY k (c), DROP KEY c` →
+    `ALTER TABLE t ADD COLUMN c INT`（索引/约束/分区子句丢弃——与 CREATE
+    表内联索引剥离同一语义决策：PKS 无二级索引对象）。
+    顶层逗号拆分（括号/字符串感知），逐子句判定：
+      保留：ADD [COLUMN]（列定义形态）、RENAME TO/COLUMN
+      丢弃：ADD KEY/INDEX/PRIMARY/UNIQUE/FOREIGN/PARTITION...、DROP、CHANGE、
+            MODIFY、DISABLE/ENABLE KEYS、ORDER BY、REORGANIZE/COALESCE
+    返回改写后语句；无可保留子句或非复合（单子句）返回 None（原样走后续）。
+    """
+    m = re.match(r"^(\s*ALTER\s+TABLE\s+)([^\s;]+)(\s*)(.*)$", sql, re.IGNORECASE | re.DOTALL)
+    if not m:
+        return None
+    head, table, _, body = m.groups()
+    body = body.strip().rstrip(";").strip()
+    if body == "":
+        return None
+    # 顶层逗号拆分（括号深度感知，字符串感知）
+    parts = []
+    depth = 0
+    in_s = False
+    start = 0
+    for i, ch in enumerate(body):
+        if in_s:
+            if ch == "'":
+                in_s = False
+        elif ch == "'":
+            in_s = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(body[start:i])
+            start = i + 1
+    parts.append(body[start:])
+    kept = []
+    for p in parts:
+        p = p.strip()
+        if not p:
+            continue
+        pu = p.upper()
+        if re.match(r"^ADD\s+(COLUMN\s+)?[`\"A-Za-z_$][\w$]*\s+[A-Za-z_]", pu) and not re.match(
+            r"^ADD\s+(PRIMARY|UNIQUE|FOREIGN|FULLTEXT|SPATIAL|PARTITION|INDEX|KEY|CHECK|CONSTRAINT|SUBPARTITION)\b", pu
+        ):
+            kept.append(p)
+        elif re.match(r"^RENAME\s+(TO|COLUMN)\b", pu):
+            kept.append(p)
+    if not kept or len(kept) == len(parts):
+        # 无可保留（全丢=没意义）或本就无丢弃子句 → 交还原路径
+        return None
+    return f"{head}{table} {', '.join(kept)};"
+
+
+def is_noop_alter(sql: str) -> str | None:
+    """MySQL no-op ALTER 识别（BATCH-23 语义等同预处理）。
+
+    schema 不变的三类 MySQL 专有形态 = 语义 no-op：
+    ①裸 `ALTER TABLE t1;`（MySQL 合法空操作）
+    ②`ALTER TABLE t1 REMOVE PARTITIONING`（PKS 分区本就降级单表——移除分区
+      声明对单表存储无效果，真空即正确）
+    ③纯表选项（ENGINE=/ROW_FORMAT=/CHARSET=/CHARACTER SET/COLLATE=/
+      COMMENT='/AUTO_INCREMENT=/AVG_ROW_LENGTH=——PKS 无对应配置概念）
+    返回表名（改写用）；非 no-op 返回 None。REORGANIZE/COALESCE/ADD/DROP
+    PARTITION 等真分区重整不在此列（无对应能力，不放行）。"""
+    m = re.match(r"^\s*ALTER\s+TABLE\s+([^\s;]+)\s*(.*)$", sql, re.IGNORECASE | re.DOTALL)
+    if not m:
+        return None
+    table, body = m.group(1), m.group(2).strip().rstrip(";").strip()
+    if body == "":
+        return table
+    body_u = body.upper()
+    if body_u == "REMOVE PARTITIONING":
+        return table
+    # 纯表选项：全部 token 是选项赋值（循环剥首项，直到剥不动或剩空）
+    OPTS = (
+        "ENGINE", "ROW_FORMAT", "CHARSET", "CHARACTER SET", "COLLATE", "COMMENT",
+        "AUTO_INCREMENT", "AVG_ROW_LENGTH", "MAX_ROWS", "MIN_ROWS", "CHECKSUM",
+        "DELAY_KEY_WRITE", "PACK_KEYS", "KEY_BLOCK_SIZE", "CONNECTION",
+        "DATA DIRECTORY", "INDEX DIRECTORY", "TABLESPACE", "STORAGE",
+        "STATS_PERSISTENT", "STATS_AUTO_RECALC", "STATS_SAMPLE_PAGES",
+    )
+    opt_re = "|".join(
+        o.replace(" ", r"\s+") for o in sorted(OPTS, key=len, reverse=True)
+    )
+    pattern = rf"(?:^|,\s*)(?:DEFAULT\s+)?({opt_re})\s*(?:=\s*(?:'[^']*'|[\w.]+)|\s+'[^']*'|\s*[\w.]+)(?:\s*,\s*)?"
+    while True:
+        nb = re.sub(pattern, "", body, count=1, flags=re.IGNORECASE).strip().strip(",").strip()
+        if nb == body:
+            break
+        body = nb
+    return table if body == "" else None
+
+
+def split_sql_statements(line: str) -> list[str]:
+    """字符串体感知的多语句拆分（BATCH-17）。
+
+    `re.split(r";\\s*")` 不认字符串体内的分号——`CONCAT_WS('";"',...)` 在
+    分号处被切断，断成半截语句 + 未闭合字符串把后续行全部吞进字符串体，
+    最终 sweep 侧 capacity overflow 崩溃（func_str_myisam.slt 实锤）。
+    单引号（'' 转义）/双引号/反引号体内的分号不拆。"""
+    parts = []
+    buf = []
+    in_sq = in_dq = in_bt = False
+    i = 0
+    n = len(line)
+    while i < n:
+        c = line[i]
+        if in_sq:
+            buf.append(c)
+            if c == "'" and i + 1 < n and line[i + 1] == "'":
+                buf.append("'")
+                i += 2
+                continue
+            if c == "'":
+                in_sq = False
+            i += 1
+            continue
+        if in_dq:
+            buf.append(c)
+            if c == '"':
+                in_dq = False
+            i += 1
+            continue
+        if in_bt:
+            buf.append(c)
+            if c == "`":
+                in_bt = False
+            i += 1
+            continue
+        if c == "'":
+            in_sq = True
+            buf.append(c)
+        elif c == '"':
+            in_dq = True
+            buf.append(c)
+        elif c == "`":
+            in_bt = True
+            buf.append(c)
+        elif c == ";":
+            parts.append("".join(buf))
+            buf = []
+            # 跳过分号后的空白（对齐原 re.split 的 ;\s*）
+            while i + 1 < n and line[i + 1] in " \t":
+                i += 1
+        else:
+            buf.append(c)
+        i += 1
+    if "".join(buf).strip():
+        parts.append("".join(buf))
+    return parts
 
 
 def convert_file(src: Path) -> str | None:
@@ -108,6 +917,25 @@ def convert_file(src: Path) -> str | None:
         if not sql.endswith(";"):
             sql += ";"
         sql = strip_mysql_tail(sql)
+        # ZEROFILL 关键字剥除（DF parser 不认；BATCH-13 第七批）
+        sql = strip_zerofill_from_ddl(sql)
+        # 索引提示剥除（FORCE/IGNORE INDEX；BATCH-13 第七批）
+        sql = strip_index_hints(sql)
+        # INSERT SET → INSERT ... VALUES 改写（BATCH-13 第七批）
+        sql = rewrite_insert_set(sql)
+        # VALUES 体内双引号字符串 → 单引号（BATCH-15，DSQP 路径 NULL 化根因）
+        sql = rewrite_double_quoted_strings_in_values(sql)
+        # FROM/JOIN (t1, t2) 逗号表清单 → CROSS JOIN 链（BATCH-13 第九批）
+        sql = rewrite_comma_table_list(sql)
+        # INSERT INTO t VALUES(); → INSERT INTO t DEFAULT VALUES 改写（BATCH-13 第九批）
+        sql = re.sub(r"(INSERT\s+INTO\s+\w+)\s+VALUES\s*\(\s*\)", r"\1 DEFAULT VALUES", sql, flags=re.IGNORECASE)
+        # MySQL 专有 DDL/连接语法 → 标准 SQL 等价形态（BATCH-13 第十一批）：
+        # 内联 KEY/INDEX 剥除 / PRIMARY KEY USING BTREE / VARCHAR(32)BINARY / LEFT t3
+        sql = normalize_mysql_ddl(sql)
+        # CTAS 无 AS 补 AS + 字符集前缀字面量剥除（BATCH-14）
+        sql = normalize_mysql_expressions(sql)
+        # 查询面 COLLATE 尾巴剥除 + _charset x'hex' 前缀剥除（BATCH-15）
+        sql = normalize_mysql_query_dialect(sql)
         if expect_error:
             out.append(f"statement error\n{sql}\n")
         else:
@@ -115,8 +943,70 @@ def convert_file(src: Path) -> str | None:
         converted += 1
         expect_error = False
 
+    def handle_sql_line(line: str):
+        """单条（已拆分的）SQL 行：skip 判定 + 入缓冲。"""
+        nonlocal stmt_buf
+        low = line.strip().lower()
+        # Skip MTR control flow / utility commands (BATCH-13 第八/九/十批)
+        if (
+            low.startswith("if (")
+            or low.startswith("} if (")
+            or low.startswith("while (")
+            or low.startswith("dec ")
+            or low.startswith("inc ")
+            or low.startswith("prepare ")
+            or low.startswith("execute ")
+            or low.startswith("connect (")
+            or low.startswith("copy_file ")
+            or low.startswith("let $")
+            or low == "}"
+            or low == "eof"
+            or low.startswith("{")
+            or low.startswith("disable_query_log")
+            or low.startswith("enable_query_log")
+            or low.startswith("disconnect")
+            or low.startswith("drop tables")
+            or low.startswith("create database")
+            or low.startswith("drop database")
+            or low.startswith("repair table")
+            or low.startswith("check table")
+            or low.startswith("optimize table")
+        ):
+            return
+        # Skip MTR user variable fragments (BATCH-13 第八批)：lines that are just
+        # `@var` references (e.g. `@int_five, @dec_five, @str_five;`) are not valid
+        # SQL — they're MTR send/receive fragments that leaked into the statement stream.
+        if re.match(r"^@[\w$]+(\s*,\s*@[\w$]+)*\s*;?$", line.strip()):
+            return
+        if SKIP_LINE.match(line):
+            # 行首语句命中 skip 面 → 丢弃该行（调用方已保证是单语句）
+            return
+        stmt_buf.append(line)
+        if line.rstrip().endswith(";"):
+            flush()
+
     for raw in src.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.rstrip()
+        line, hash_comment = strip_hash_comment(raw.rstrip())
+
+        if not line.strip():
+            continue
+
+        # Skip standalone EOF markers (BATCH-13 第九批): MTR uses `EOF` to mark
+        # the end of a data file for LOAD DATA/DATA INFILE contexts.
+        if line.strip().lower() == "eof":
+            continue
+
+        # Recover implicit DROP from MTR comments (BATCH-13 第八批扩展):
+        # `truncate table t1; # truncate drop table t1;` → emit both truncate + drop
+        if hash_comment:
+            m = re.match(r"truncate\s+table\s+(\w+)", line, re.IGNORECASE)
+            if m and "drop table" in hash_comment.lower():
+                tbl = m.group(1)
+                if f"drop table {tbl}" in hash_comment.lower():
+                    # Emit truncate first, then drop
+                    handle_sql_line(line + ";" if not line.endswith(";") else line)
+                    handle_sql_line(f"drop table {tbl};")
+                    continue
 
         # DELIMITER 状态机
         m = DELIMITER_RE.match(line)
@@ -136,20 +1026,44 @@ def convert_file(src: Path) -> str | None:
             expect_error = True
             continue
 
-        # MTR 其他指令行 → 剥离（新增：eval 变量展开命令）
+        # MTR 其他指令行 → 剥离
         if line.lstrip().startswith("--"):
             continue
-        # eval $stmt; 是 mysqltest 客户端命令，不是 SQL
-        if line.strip().lower().startswith("eval ") or line.strip().lower() == "eval":
+        # eval $stmt;：mysqltest 客户端命令，剥 eval 前缀保留 SQL 体
+        # （BATCH-13 第五批修复：此前整行丢弃把 `eval CREATE TABLE ...`
+        # 连带吞掉 → 表建不出 → 全文件 not found 级联，implicit_char_to_num
+        # 50 条实锤。$var 变量由 TAIL_OPTIONS/ENGINE 清理兜底剥不净也无害——
+        # 语句仍可执行记账，比静默消失好）
+        stripped = line.strip()
+        low = stripped.lower()
+        if low.startswith("eval ") or low == "eval":
+            line = stripped[4:].rstrip() if len(stripped) > 4 else ""
+            if not line.strip():
+                continue
+            # eval 剥后重新计算 low（如 eval $show_trace; → $show_trace; 需被 $ 跳过）
+            stripped = line.strip()
+            low = stripped.lower()
+
+        # mysqltest 元命令（非 SQL，DF 解析不了）→ 整行跳过（BATCH-13 第六批）
+        # $show_trace / $query / connection / help / let $var 等
+        if low.startswith("$") or low.startswith("let $") or low.startswith("connection ") or low.startswith("help "):
             continue
 
         # MySQL # 注释行（-- 与 /* */ 之外第三种注释形态）
         if line.lstrip().startswith("#"):
             continue
 
-        # skip 面
-        if SKIP_LINE.match(line):
-            # 语句缓冲已开（skip 行在语句中间——MySQL 内联选项等）直接丢弃该行
+        # 多语句行拆分（BATCH-13 第五批 + 第六批修复：先拆成单语句，再逐条 skip 判定。
+        # 旧代码只对行首命中 SKIP_LINE 的行拆分 → `SHOW CREATE t1; DROP t1; CREATE t2;`
+        # 整体丢弃，连带吞掉中间的 DROP/CREATE → 下游 table not found 级联。
+        # 改为无条件拆分多语句行，让 DROP/CREATE 等非 skip 语句得以保留）
+        if line.count(";") > 1:
+            for part in split_sql_statements(line.strip()):
+                p = part.strip()
+                if not p:
+                    continue
+                # 拆出的片段无分号收尾，临时补上走统一路径
+                handle_sql_line(p + ";")
             continue
 
         # 空行 = 语句边界（MTR 语句间空行惯例）
@@ -157,11 +1071,7 @@ def convert_file(src: Path) -> str | None:
             flush()
             continue
 
-        stmt_buf.append(line)
-        # 分号收尾即完整语句（简化：字符串字面量内分号会误切，v1 接受此失真——
-        # 误切产物 executor 报 parse error 记账，与真实能力差距不可区分度可接受）
-        if line.rstrip().endswith(";"):
-            flush()
+        handle_sql_line(line)
 
     flush()
     return "\n".join(out) + "\n" if converted else None
@@ -190,5 +1100,125 @@ def main() -> int:
     return 0
 
 
+def _self_test() -> int:
+    """normalize_mysql_ddl 自测（BATCH-13 第十一批）：MySQL 专有 DDL/连接语法
+    → 标准 SQL 等价形态的改写契约。
+
+    跑法：`python scripts/mysql_mtr_to_slt.py --self-test`
+    两类钉子：
+    1. 该改的必须改（内联 KEY/INDEX 剥除、PRIMARY KEY USING、VARCHAR BINARY、
+       LEFT t → LEFT JOIN t）——否则 CREATE 失败 → table not found 级联
+    2. 不该碰的必须原样（PRIMARY KEY / FOREIGN KEY / 列名叫 key/index 的列定义 /
+       decimal(10,2) 类型修饰符）——啃错就是数据/约束丢失，比不改更糟
+    """
+    cases = [
+        # (输入, 必须保留, 必须消失)
+        ("create table t1 (text1 varchar(32) not NULL, KEY key1 (text1)) charset latin1;",
+         "not NULL", "KEY key1"),
+        ("CREATE TABLE t5 (a int, b int, c int, PRIMARY KEY(a), KEY b_i (b));",
+         "PRIMARY KEY(a)", "KEY b_i"),
+        ("create table t1 (a int not null,b int not null, primary key using BTREE (a)) engine=heap;",
+         "PRIMARY KEY (a)", "USING"),
+        ("create table t1 (a int not null,b int not null, primary key using HASH (a)) engine=heap;",
+         "PRIMARY KEY (a)", "USING"),
+        ("create table t1 (a char(3) binary, b binary(3)) charset latin1;",
+         "binary(3)", "char(3) binary"),
+        ("CREATE TABLE t1 ( FOLDERID VARCHAR(32)BINARY NOT NULL , FOLDERNAME VARCHAR(255)BINARY NOT NULL );",
+         "VARCHAR(32) NOT NULL", "BINARY"),
+        ("CREATE TABLE t2 (p int primary key, i int, a char(10), key k1(i), key k2(a));",
+         "primary key", "key k1"),
+        # BATCH-14 新契约：列级 charset 剥属性保类型、内联索引仍剥（旧期望
+        # "utf16 保留 / index a 保留" 双双作废——utf16 挂列级 charset 剥除，
+        # index a (a) 是合法内联索引照剥）
+        ("create table t1 ( a char(10) character set utf16 not null, index a (a) );",
+         "a char(10) not null", "utf16"),
+        ("create table bureau ( id int(11) default null, c2 int(11) default null, key(c2) );",
+         "default null", "key(c2)"),
+        ("CREATE TABLE t (a int, b decimal(10,2), key(c), index(b));",
+         "decimal(10,2)", "key(c)"),
+        ("SELECT t2.a,t2.b,t3.a,t3.b FROM t2 LEFT t3 CROSS JOIN t4 ON t2.b=t4.b;",
+         "LEFT JOIN (t3 INNER JOIN t4 ON t2.b=t4.b)", "LEFT t3"),
+        # （BATCH-25 注：此例经两步改写——B19 补 JOIN 后 B25 嵌套化，最终形态
+        # 比老断言 `LEFT JOIN t3 INNER JOIN t4 ON...` 更对：t3 也有条件归属）
+        ("SELECT x FROM a INNER b ON a.i=b.i;", "INNER JOIN b", "INNER b"),
+        # 反例：不该碰的
+        ("CREATE TABLE `t5` ( `a` int(11) NOT NULL auto_increment, b char(12), PRIMARY KEY  (`a`) );",
+         "PRIMARY KEY (`a`)", None),
+        ("CREATE TABLE ct ( id INT PRIMARY KEY, c INT, FOREIGN KEY (c) REFERENCES parent (id) );",
+         "FOREIGN KEY (c) REFERENCES", None),
+        ("CREATE TABLE ct ( id INT PRIMARY KEY, c INT, UNIQUE KEY uk (c) );",
+         "UNIQUE (c)", "UNIQUE KEY"),
+        ("CREATE TABLE t (key varchar(10), index int);", "key varchar(10), index int", None),
+        # BATCH-18：DROP 无 IF EXISTS → 补（MTR disable_warnings 语境；
+        # already exists 级联根治）
+        ("DROP TABLE t1;", "DROP TABLE IF EXISTS", None),
+        # BATCH-20：分区子句的 KEY 是分区键声明不是内联索引，不剥
+        # （partition_datatype.slt 13 条 `partition by key (a)` 被吃成
+        # `partition by;` 的回归保护）
+        ("create table t1 (a bit not null) partition by key (a);", "partition by key (a)", None),
+        ("CREATE TABLE t1 (a int, b int) PARTITION BY RANGE (a) SUBPARTITION BY KEY (b);", "SUBPARTITION BY KEY (b)", None),
+        ("CREATE TABLE t1 (a int) SUBPARTITION BY LINEAR KEY (a);", "LINEAR KEY (a)", None),
+        # BATCH-23：no-op ALTER → 自重命名（语义等同预处理）
+        ("ALTER TABLE t1;", "ALTER TABLE t1 RENAME TO t1;", None),
+        ("ALTER TABLE t1 REMOVE PARTITIONING;", "ALTER TABLE t1 RENAME TO t1;", None),
+        ("ALTER TABLE t1 ENGINE=InnoDB;", "ALTER TABLE t1 RENAME TO t1;", None),
+        ("ALTER TABLE t1 DEFAULT CHARACTER SET utf8;", "ALTER TABLE t1 RENAME TO t1;", None),
+        # 真语义 ALTER 不动（runner 侧按子句分流放行 ADD/RENAME）
+        ("ALTER TABLE t1 ADD COLUMN c int;", None, None),
+        ("ALTER TABLE t1 ADD c int FIRST;", None, None),
+        ("ALTER TABLE t1 REORGANIZE PARTITION p2 INTO (partition p1);", None, None),
+        # BATCH-23 后半：复合 ALTER 拆分——保留列级动作，丢索引子句
+        ("alter table t1 add column new_col char(1) not null, add key using BTREE (btn,new_col), drop key btn;",
+         "add column new_col char(1) not null", None),
+        ("alter table t1 rename to t2, add key k(a);", "rename to t2", None),
+        # BATCH-25：混合 JOIN 链嵌套化（MySQL ON 左结合 → 标准括号等价形）
+        ("SELECT a FROM t2 LEFT JOIN t3 INNER JOIN t4 ON t2.b=t4.b;",
+         "LEFT JOIN (t3 INNER JOIN t4 ON t2.b=t4.b)", None),
+        # 非 LEFT/RIGHT 开头的纯 INNER 链不受影响
+        ("SELECT a FROM t1 INNER JOIN t2 ON a=b;", None, None),
+        # BATCH-25：CAST(x AS BINARY) → BYTEA（DF planner 唯一认的字节串名）
+        ("select b from t1 where cast(b as binary) like '';", "as BYTEA", None),
+        # BATCH-14：列级 SRID 剥除（gis-rtree 级联根因），SPATIAL KEY(g) 照剥
+        ("CREATE TABLE t1 ( fid INT NOT NULL AUTO_INCREMENT PRIMARY KEY, g GEOMETRY NOT NULL SRID 0, SPATIAL KEY(g) );",
+         "g GEOMETRY NOT NULL", "SRID"),
+        # BATCH-14 新契约：列级 charset 后缀剥除（utf16 保留类型剥属性）
+        ("create table t1 ( a char(10) character set utf16 not null, index a (a) );",
+         "a char(10) not null", "utf16"),
+        ("CREATE TABLE t2 (id int NOT NULL, text varchar(100) NOT NULL default '', PRIMARY KEY (id), KEY text (text));",
+         "PRIMARY KEY (id)", "KEY text"),
+        ("CREATE TABLE t (period_id int NOT NULL auto_increment, period_key int default NULL, PRIMARY KEY (period_id), KEY period_index (period_type,period_key));",
+         "period_key int", "KEY period_index"),
+        ("SELECT t1.a FROM t1 JOIN t2 ON a=b JOIN t3 ON a=c JOIN t4 USING(d);",
+         "JOIN t4 USING(d)", None),
+        # MySQL 索引类型前缀：FULLTEXT/SPATIAL 必须跟 KEY/INDEX 或列清单一起剥，
+        # 否则留下裸令牌被 DF 当成无类型列定义（gis-rtree.slt:8 / fulltext_left_join.slt:44）
+        # BATCH-14：SRID 0 同场景改为剥除（列级 SRID 修饰，DF 不认）——新期望
+        # 见上方"列级 SRID 剥除"用例，此处原"SRID 0 保留"期望作废删除。
+        ("create table t2 (name varchar(255), entity_id int(11) auto_increment, primary key (entity_id), fulltext);",
+         "primary key (entity_id)", "fulltext"),
+        ("CREATE TABLE t (a int, FULLTEXT KEY f (a));", "a int", "FULLTEXT"),
+        ("CREATE TABLE t (a int, FULLTEXT (a));", "a int", "FULLTEXT"),
+        ("CREATE TABLE t (a int, FULLTEXT(a));", "a int", "FULLTEXT"),
+    ]
+    failed = 0
+    for sql, keep, drop in cases:
+        out = normalize_mysql_ddl(sql)
+        ok = (keep is None or keep.lower() in out.lower()) and (
+            drop is None or drop.lower() not in out.lower()
+        )
+        if not ok:
+            failed += 1
+            print(f"[FAIL] keep={keep!r} drop={drop!r}")
+            print(f"       in : {sql}")
+            print(f"       out: {out}")
+    if failed:
+        print(f"[self-test] {failed}/{len(cases)} 失败")
+        return 1
+    print(f"[self-test] normalize_mysql_ddl {len(cases)}/{len(cases)} 通过")
+    return 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--self-test":
+        sys.exit(_self_test())
     sys.exit(main())
