@@ -12,7 +12,7 @@
 
 | 编号 | 定级 | file:line | 现象 | 处置 | commit | 回归锚点 |
 |------|------|-----------|------|------|--------|-----------|
-| 29-🟢-1 | 🟢 | crates/pks-datafusion/src/pks_provider.rs | **SQL 等值主键谓词走 Aeris 线性路径**：`WHERE id=?` 不经 `key_index`（16 分片 O(1)），1M 行 20.6ms 随规模线性，比全列扫慢 6 倍 | 四守卫（单等值谓词/整型主键/无 RLS/非 lazy）直连 `storage.get`→key_index；不满足落回原路径 | 工作区 | 点查返回行=1 核验 + pks-datafusion 490/491（1 失败为同事 arrow_conv WIP） |
+| 29-🟢-1 | 🟢 | crates/pks-datafusion/src/pks_provider.rs | **SQL 等值主键谓词走 Aeris 线性路径**：`WHERE id=?` 不经 `key_index`（16 分片 O(1)），1M 行 20.6ms 随规模线性，比全列扫慢 6 倍 | 四守卫（单等值谓词/整型主键/无 RLS/非 lazy）直连 `storage.get`→key_index；不满足落回原路径 | 665e253e | 点查返回行=1 核验 + pks-datafusion 490/491（1 失败为同事 arrow_conv WIP） |
 | 29-🟢-2 | 🟢 | benches/duckdb_micro_bench.rs（run_duckdb_queries） | **DuckDB 侧逐行 `rows.next()` 计数**：~14ns/行绑定开销使窄投影全扫虚标 14.85ms（假优势 0.08x/11x） | 改 `query_arrow` RecordBatch 列式消费（与 PKS 侧 `ctx.sql()` 对称）；干净窗口复测真值：PKS 1.26ms vs DuckDB 4.63ms = **0.27x 真反超** | 925f3e03 | 干净窗口（rustc=0/free 41GB）1M 行 8 场景全量复跑 |
 | 29-🟢-3 | 🟢 | crates/pks-resp/src/structures.rs（混合存储全族） | **RESP Hash/ZSet 单键整存整取 O(N)**：1 万元素 HSET 每次全量重写 5.9s/千次 | 混合存储：member key（`<TAG><key><0x1e>f<field>`，值直存/zset 存 f64 bits）管点操作 O(1)；chunk 注册表管枚举；计数器 key 管 HLEN/ZCARD；整写路径 sync 回填 member key。**@1万 HSET 3.0ms（3913x）/ZADD 1.5ms（7487x），与规模零相关** | 00e60799 | pks-resp 156/156（含 mixed_* 8 用例）+ bigobj_flat_bench |
 | 29-🟠-4 | 🟠 | crates/pks-bitcask/src/bitcask/engine/{namespace_mgmt,open,mod}.rs | **点查热路径每 op 双 RwLock 读锁**（namespace_names + namespaces）+ String hash | `ns_lookup_cache: ArcSwap<HashMap<name, Arc<NamespaceRuntime>>>` 无锁读；miss 走权威路径并 rcu 回填；create/rename/open 恢复后 store 快照 | 8d1354d8 | bitcask namespace 66 + get 26 + insert 20 绿；网络面 GET 1.12M ops/s |
