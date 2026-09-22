@@ -1605,6 +1605,8 @@ fn field_security_hidden_field_returns_none() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
@@ -1639,6 +1641,8 @@ fn field_security_sensitive_field_returns_masked() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,

@@ -179,6 +179,13 @@ pub struct FieldDef {
     /// 该属性只适用于 JSON 等自描述格式。
     #[serde(default)]
     pub max_length: Option<usize>,
+    /// MySQL AUTO_INCREMENT 列标记（BATCH-31）：DDL 的 DialectSpecific token
+    /// 识别后置位；INSERT 时显式 NULL / 缺列 → 引擎分配 key 并同步列值。
+    /// 加在字段尾部 + serde(default)——entity_graph 持久化是 JSON（自描述，
+    /// 旧 schema 反序列化取默认 false 兼容）；postcard wire 面（schema.rs）
+    /// 项目无旧数据（该文件自述），尾部追加安全。
+    #[serde(default)]
+    pub auto_increment: bool,
 }
 
 impl Default for FieldDef {
@@ -195,6 +202,7 @@ impl Default for FieldDef {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
         }
     }
 }
@@ -392,6 +400,7 @@ mod tests {
             zone_map: false,
             embed: false,
             max_length: Some(11),
+            auto_increment: false,
         };
         let v = serde_json::to_value(&f).unwrap();
         let back: FieldDef = serde_json::from_value(v).unwrap();
@@ -399,5 +408,6 @@ mod tests {
         assert!(back.indexed, "indexed 必须往返保留");
         assert_eq!(back.max_length, Some(11));
         assert!(!back.nullable);
+        assert!(!back.auto_increment, "auto_increment serde(default) 往返");
     }
 }

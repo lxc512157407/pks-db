@@ -171,14 +171,27 @@ impl DsqpExecutor {
         pk_field_name: &Option<String>,
     ) -> PksResult<(i64, HashMap<String, Value>)> {
         // Bug 修复: 检查主键是否为NULL
+        // BATCH-31 例外：AUTO_INCREMENT 列的显式 NULL = MySQL 自增分配语义
+        //（archive_bitfield `insert (NULL, b'1...')` 20 条 PK NULL 拒实锤），
+        // 下方 key 分配面（next_auto_id）+ 列值同步（execute 路径回填）接管。
         if let Some(pk_name) = pk_field_name
             && let Some(pk_value) = row_data.get(pk_name)
             && pk_value.is_null()
         {
-            return Err(PksError::ValidationError(format!(
-                "Primary key '{}' cannot be NULL",
-                pk_name
-            )));
+            let is_auto = self
+                .get_entity(&req.table)
+                .map(|e| {
+                    e.fields
+                        .iter()
+                        .any(|f| f.name == *pk_name && f.auto_increment)
+                })
+                .unwrap_or(false);
+            if !is_auto {
+                return Err(PksError::ValidationError(format!(
+                    "Primary key '{}' cannot be NULL",
+                    pk_name
+                )));
+            }
         }
 
         // 优先使用用户提供的主键值；未提供时回退 per-table AUTO_ID
@@ -246,6 +259,32 @@ impl DsqpExecutor {
         for (field, val) in row_data {
             values.insert(field.clone(), val.clone());
         }
+        // BATCH-31：AUTO_INCREMENT 列位同步——key 分配面（上方 next_auto_id）
+        // 早已工作，但列值没跟上：显式 NULL（MySQL 语义=请求自增分配）或
+        // 缺列时列里落 NULL → 读侧 non-nullable 校验崩（archive.slt 55 条
+        // "NOT NULL constraint failed"、fulltext_order_by 12 条读侧崩实锤）。
+        // 修：自增列的显式 NULL / 缺列 → 回填已分配的 key。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if !field.auto_increment {
+                    continue;
+                }
+                let needs_fill = match values.get(&field.name) {
+                    None | Some(serde_json::Value::Null) => true,
+                    Some(_) => false,
+                };
+                if needs_fill {
+                    // 自增列几乎必是 PK（key 即分配值）；非 PK 自增（MySQL
+                    // 允许 UNIQUE 自增）用同表计数器另行分配
+                    let v = if field.primary_key {
+                        key
+                    } else {
+                        self.next_auto_id(&req.table) as i64
+                    };
+                    values.insert(field.name.clone(), json!(v));
+                }
+            }
+        }
         // DEFAULT 填充 + NOT NULL 强制（2026-09-08，DuckDB 语料 test_default_not_null
         // 实锤）：部分列 INSERT（`INSERT INTO t (a) VALUES (1)`）缺列此前直接不填
         // → 落库缺值（读出 NULL）；显式插 NULL 到 NOT NULL 列静默成功。修复：
@@ -265,8 +304,11 @@ impl DsqpExecutor {
                     }
                     Some(Value::Null) => {
                         // 显式 NULL：NOT NULL 列拒绝（default 不救显式 NULL——
-                        // SQL 语义：用户显式给 NULL 是违约，非缺省场景）
-                        if !field.nullable {
+                        // SQL 语义：用户显式给 NULL 是违约，非缺省场景）。
+                        // BATCH-31 例外：AUTO_INCREMENT 列的显式 NULL = MySQL
+                        // 自增分配语义（上方已回填 key，此分支不可达——防御
+                        // 双保险：万一 entity 未注册漏填，仍按违约拒绝）
+                        if !field.nullable && !field.auto_increment {
                             return Err(PksError::ValidationError(format!(
                                 "NOT NULL constraint failed: {}.{}",
                                 req.table, field.name

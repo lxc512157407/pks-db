@@ -145,6 +145,7 @@ pub fn owner_field_def() -> FieldDef {
         zone_map: true,
         embed: false,
         max_length: None,
+        auto_increment: false,
     }
 }
 

@@ -34,6 +34,8 @@ fn make_entity() -> EntityDef {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
         FieldDef {
             name: "name".into(),
@@ -47,6 +49,8 @@ fn make_entity() -> EntityDef {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
         FieldDef {
             name: "score".into(),
@@ -60,6 +64,8 @@ fn make_entity() -> EntityDef {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
     ];
     e

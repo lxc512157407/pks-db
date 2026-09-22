@@ -604,6 +604,8 @@ fn test_ttl_bridge_register_and_has() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
@@ -638,6 +640,8 @@ fn test_ttl_bridge_is_expired() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
@@ -683,6 +687,8 @@ fn test_ttl_bridge_boundary_values() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,

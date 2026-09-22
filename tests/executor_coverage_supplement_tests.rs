@@ -43,6 +43,8 @@ fn create_simple_table(db: &PksDb, name: &str) {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             },
             FieldDef {
                 name: "name".to_string(),
@@ -56,6 +58,8 @@ fn create_simple_table(db: &PksDb, name: &str) {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             },
         ],
         relations: HashMap::new(),
@@ -432,6 +436,8 @@ fn bug_graph_single_node_scenarios() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,

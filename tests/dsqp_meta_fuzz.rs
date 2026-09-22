@@ -56,6 +56,8 @@ fn kv_entity() -> EntityDef {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             },
             FieldDef {
                 name: "val".to_string(),
@@ -69,6 +71,8 @@ fn kv_entity() -> EntityDef {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             },
         ],
         ..Default::default()

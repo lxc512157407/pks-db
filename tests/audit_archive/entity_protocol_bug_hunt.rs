@@ -65,6 +65,8 @@ fn bug_graph_single_node_scenarios() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,

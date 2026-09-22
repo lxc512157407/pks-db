@@ -32,6 +32,8 @@ fn ensure_table(db: &PksDb) {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         relations: HashMap::new(),
         mode: Default::default(),

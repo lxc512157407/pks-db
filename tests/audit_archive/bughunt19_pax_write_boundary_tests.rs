@@ -36,6 +36,8 @@ fn create_test_table(field_count: usize) -> PaxTable {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         })
         .collect();
 

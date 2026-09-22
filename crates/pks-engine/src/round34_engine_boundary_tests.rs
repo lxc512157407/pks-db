@@ -82,6 +82,8 @@ fn test_create_table_empty_name() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         ..Default::default()
     };
@@ -114,6 +116,8 @@ fn test_create_table_very_long_name() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         ..Default::default()
     };
@@ -155,6 +159,8 @@ fn test_create_table_special_chars_name() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             }],
             ..Default::default()
         };
@@ -190,6 +196,8 @@ fn test_create_table_duplicate() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         ..Default::default()
     };
@@ -269,6 +277,8 @@ fn test_clear_all_schemas() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             }],
             ..Default::default()
         };
@@ -325,6 +335,8 @@ fn test_list_tables_after_operations() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             }],
             ..Default::default()
         };
@@ -370,6 +382,8 @@ fn test_get_entity_after_create() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         ..Default::default()
     };
@@ -510,6 +524,8 @@ fn test_backup_restore_with_tempdir() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             }],
             ..Default::default()
         };
@@ -590,6 +606,8 @@ fn test_entity_persist_path_traversal_protection() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             }],
             ..Default::default()
         };
@@ -638,6 +656,8 @@ fn test_concurrent_table_operations() {
                     zone_map: false,
                     embed: false,
                     max_length: None,
+                    auto_increment: false,
+
                 }],
                 ..Default::default()
             };
@@ -683,6 +703,8 @@ fn test_database_drop_behavior() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             }],
             ..Default::default()
         };
@@ -718,6 +740,8 @@ fn test_unicode_table_names_operations() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
+                auto_increment: false,
+
             }],
             ..Default::default()
         };
@@ -754,6 +778,8 @@ fn mk_entity(name: &str) -> crate::entity::EntityDef {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         ..Default::default()
     }
@@ -829,6 +855,8 @@ fn test_alter_rename_column_success() {
         zone_map: false,
         embed: false,
         max_length: None,
+        auto_increment: false,
+
     });
     db.create_table(e).unwrap();
 
@@ -888,6 +916,8 @@ fn test_alter_rename_column_target_conflict() {
         zone_map: false,
         embed: false,
         max_length: None,
+        auto_increment: false,
+
     });
     e.fields.push(FieldDef {
         name: "b".to_string(),
@@ -901,6 +931,8 @@ fn test_alter_rename_column_target_conflict() {
         zone_map: false,
         embed: false,
         max_length: None,
+        auto_increment: false,
+
     });
     db.create_table(e).unwrap();
 
@@ -932,6 +964,8 @@ fn test_alter_add_column_success() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
     })
     .expect("合法加列应成功");
@@ -963,6 +997,8 @@ fn test_alter_add_column_duplicate_name() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
     });
     assert!(r.is_err(), "重复列名应报错");
@@ -988,6 +1024,8 @@ fn test_alter_add_column_system_name_forbidden() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
     });
     assert!(r.is_err(), "系统列名保留应被拒绝");
@@ -1014,6 +1052,8 @@ fn test_alter_add_column_not_null_forced_nullable() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
     })
     .expect("NOT NULL 无 DEFAULT 应降级成功而非报错");
@@ -1041,6 +1081,8 @@ fn test_alter_add_column_nonexistent_table() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
     });
     assert!(r.is_err(), "表不存在应报错");

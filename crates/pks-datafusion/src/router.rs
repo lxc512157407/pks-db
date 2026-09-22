@@ -576,6 +576,9 @@ impl PksSqlRouter {
                             // 解析列选项（NOT NULL / DEFAULT 等）
                             let mut nullable = true;
                             let mut default_value: Option<serde_json::Value> = None;
+                            // BATCH-31：ALTER ADD COLUMN 的自增标记（MySQL 侧
+                            // 加自增列的语料形态，保持与 CREATE 循环同口径）
+                            let mut auto_increment = false;
                             for opt in &column_def.options {
                                 use sqlparser::ast::ColumnOption::*;
                                 match &opt.option {
@@ -586,6 +589,14 @@ impl PksSqlRouter {
                                             .ok()
                                             .flatten();
                                     }
+                                    DialectSpecific(tokens) => {
+                                        if tokens.iter().any(|t| {
+                                            t.to_string().eq_ignore_ascii_case("AUTO_INCREMENT")
+                                        }) {
+                                            auto_increment = true;
+                                            nullable = false;
+                                        }
+                                    }
                                     _ => {}
                                 }
                             }
@@ -594,6 +605,7 @@ impl PksSqlRouter {
                                 field_type,
                                 nullable,
                                 default: default_value,
+                                auto_increment,
                                 ..Default::default()
                             };
                             tracing::info!(table = %table, column = %col_name, "ALTER TABLE ADD COLUMN");
@@ -911,6 +923,31 @@ impl PksSqlRouter {
                 }
 
                 let mut fields = Vec::new();
+                // BATCH-31 双根因补丁（探针 diag_auto_increment SCHEMA 直查实锤）：
+                // ①表级 `PRIMARY KEY (a)` 约束从未回填列位（router 不读
+                //   ct.constraints）——t5 实测 a(pk=false)。预扫描表级约束，
+                //   命中列置 primary_key+not null。
+                // ②PksDialect（PG 系）把列级 AUTO_INCREMENT 当普通标识符**静默
+                  // 吞掉**（大写标准形态 t7 实测 options 空）——AST 不可信时用
+                //   原始 SQL 文本回查该列名后是否随 AUTO_INCREMENT 词。
+                use std::collections::HashSet as B31Set;
+                let mut table_pk_cols: B31Set<String> = B31Set::new();
+                for constraint in &ct.constraints {
+                    if let sqlparser::ast::TableConstraint::PrimaryKey(pk) = constraint {
+                        for c in &pk.columns {
+                            // IndexColumn.column: OrderByExpr——裸列形态取其 expr 文本
+                            // （PK 列清单几乎全是裸 Ident；表达式列不做引号区分）
+                            let raw = c.column.expr.to_string();
+                            let norm = raw.trim_matches(|ch| ch == '`' || ch == '"');
+                            if raw.starts_with('`') || raw.starts_with('"') {
+                                table_pk_cols.insert(norm.to_string());
+                            } else {
+                                table_pk_cols.insert(norm.to_ascii_lowercase());
+                            }
+                        }
+                    }
+                }
+                let sql_upper = sql.to_ascii_uppercase();
                 for col in &ct.columns {
                     let field_type = match sql_data_type_to_field_type(&col.data_type) {
                         Ok(ft) => ft,
@@ -925,10 +962,17 @@ impl PksSqlRouter {
                     let col_name = super::router_utils::normalize_ident(&col.name);
                     let mut nullable = true;
                     let mut primary_key = false;
+                    // 表级 PRIMARY KEY (col) 回填（BATCH-31 根因①）
+                    if table_pk_cols.contains(&col_name) {
+                        primary_key = true;
+                        nullable = false;
+                    }
                     // DEFAULT 列默认值（2026-09-08 实锤修复：此前 ColumnOption::Default
                     // 被丢弃 → FieldDef.default 恒 None → INSERT 缺列时 DSQP 路径
                     // 插 Null（应填默认值）。test_default_not_null 语料 v=NULL/42 差异）
                     let mut default_value: Option<serde_json::Value> = None;
+                    // BATCH-31：MySQL AUTO_INCREMENT 落 DialectSpecific(Vec<Token>)
+                    let mut auto_increment = false;
                     for opt_def in &col.options {
                         use sqlparser::ast::ColumnOption;
                         match &opt_def.option {
@@ -941,7 +985,34 @@ impl PksSqlRouter {
                             ColumnOption::Default(expr) => {
                                 default_value = default_expr_to_json(expr);
                             }
+                            ColumnOption::DialectSpecific(tokens) => {
+                                if tokens.iter().any(|t| {
+                                    t.to_string().eq_ignore_ascii_case("AUTO_INCREMENT")
+                                }) {
+                                    auto_increment = true;
+                                    nullable = false;
+                                }
+                            }
                             _ => {}
+                        }
+                    }
+                    // BATCH-31 根因②：PksDialect 吞掉列级 AUTO_INCREMENT 时
+                    // （options 无 DialectSpecific 标记），文本回查兜底——
+                    // `colname <type> ... AUTO_INCREMENT` 形态（词边界）。
+                    if !auto_increment
+                        && sql_upper.contains("AUTO_INCREMENT")
+                    {
+                        let col_up = col_name.to_ascii_uppercase();
+                        if let Some(pos) = sql_upper.find(&col_up) {
+                            let after = &sql_upper[pos + col_up.len()..];
+                            if let Some(sep) = after.find("AUTO_INCREMENT") {
+                                // 中间只允许类型/约束 token（无逗号/闭括号跨越）
+                                let between = &after[..sep];
+                                if !between.contains(',') && !between.contains(')') {
+                                    auto_increment = true;
+                                    nullable = false;
+                                }
+                            }
                         }
                     }
                     fields.push(FieldDef {
@@ -950,6 +1021,7 @@ impl PksSqlRouter {
                         primary_key,
                         nullable,
                         default: default_value,
+                        auto_increment,
                         ..Default::default()
                     });
                 }

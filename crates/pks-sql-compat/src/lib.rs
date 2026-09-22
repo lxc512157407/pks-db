@@ -350,10 +350,14 @@ impl SqlCompatPlugin {
                             };
                         }
                     };
-                    // 提取 NOT NULL / PRIMARY KEY / DEFAULT 约束
+                    // 提取 NOT NULL / PRIMARY KEY / DEFAULT / AUTO_INCREMENT 约束
                     let mut nullable = true;
                     let mut primary_key = false;
                     let mut default: Option<serde_json::Value> = None;
+                    // BATCH-31：MySQL AUTO_INCREMENT 落 DialectSpecific(Vec<Token>)——
+                    // tokens 含 AUTO_INCREMENT 标识符即置位（值已在 key 分配面
+                    // 复用 next_auto_id，此处只补列位语义）
+                    let mut auto_increment = false;
                     for opt_def in &col.options {
                         use sqlparser::ast::ColumnOption;
                         match &opt_def.option {
@@ -370,6 +374,15 @@ impl SqlCompatPlugin {
                                     default = Some(v);
                                 }
                             }
+                            ColumnOption::DialectSpecific(tokens) => {
+                                if tokens.iter().any(|t| {
+                                    t.to_string().eq_ignore_ascii_case("AUTO_INCREMENT")
+                                }) {
+                                    auto_increment = true;
+                                    // MySQL：AUTO_INCREMENT 列隐含 NOT NULL
+                                    nullable = false;
+                                }
+                            }
                             _ => {} // 其余约束（UNIQUE/CHECK/REFERENCES）暂忽略
                         }
                     }
@@ -382,6 +395,7 @@ impl SqlCompatPlugin {
                         primary_key,
                         nullable,
                         default,
+                        auto_increment,
                         ..Default::default()
                     });
                 }

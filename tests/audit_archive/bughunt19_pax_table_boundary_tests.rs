@@ -35,6 +35,8 @@ fn create_test_table(field_count: usize) -> PaxTable {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         })
         .collect();
 
@@ -126,6 +128,8 @@ fn bug_19_904_special_chars_field_names() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
         FieldDef {
             name: "field/slashes".to_string(),
@@ -139,6 +143,8 @@ fn bug_19_904_special_chars_field_names() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
     ];
 
@@ -172,6 +178,8 @@ fn bug_19_905_unicode_field_names() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
         FieldDef {
             name: "フィールド名".to_string(),
@@ -185,6 +193,8 @@ fn bug_19_905_unicode_field_names() {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         },
     ];
 

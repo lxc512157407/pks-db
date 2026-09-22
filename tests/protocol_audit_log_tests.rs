@@ -52,6 +52,8 @@ fn ensure_test_table(db: &PksDb, name: &str) {
             zone_map: false,
             embed: false,
             max_length: None,
+            auto_increment: false,
+
         }],
         relations: HashMap::new(),
         mode: Default::default(),
