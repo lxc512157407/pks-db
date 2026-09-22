@@ -343,6 +343,7 @@ impl PksSessionContext {
             // MySQL 方言表达式降级（BATCH-11 第二批：b'' 位串/EXPLAIN FORMAT/
             // CAST AS DATETIME/UCASE）先于 DATE±INTERVAL——两者作用面不相交
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
+            let s = crate::sql_compat::parser::rewrite_match_against(&s);
             crate::sql_compat::parser::rewrite_date_interval_elevation(&s)
         };
         #[cfg(feature = "sql-compat")]
@@ -387,6 +388,7 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
+            let s = crate::sql_compat::parser::rewrite_match_against(&s);
             crate::sql_compat::parser::rewrite_date_interval_elevation(&s)
         };
         #[cfg(feature = "sql-compat")]
@@ -1050,6 +1052,26 @@ impl PksSessionContext {
         ctx.register_udf(create_time_udf().expect("time_udf"));
         ctx.register_udf(create_date_udf().expect("date_udf"));
         ctx.register_udf(create_timestamp_udf().expect("timestamp_udf"));
+        // etag（MySQL HeatWave 列指纹，确定性哈希；BATCH-28）
+        ctx.register_udf(create_etag_udf().expect("etag_udf"));
+        // like_range_min/max（MySQL 模式范围扫描边界；BATCH-28）
+        ctx.register_udf(create_like_range_min_udf().expect("like_range_min_udf"));
+        ctx.register_udf(create_like_range_max_udf().expect("like_range_max_udf"));
+        // match_against（MySQL MATCH...AGAINST 全文检索；BATCH-29）
+        ctx.register_udf(create_match_against_udf().expect("match_against_udf"));
+        // format（MySQL FORMAT(x,d) 千分位格式化；BATCH-29）
+        ctx.register_udf(create_format_udf().expect("format_udf"));
+        // ST_* 空间函数族最小收编（BATCH-32；构造直通 + 谓词简化，真几何挂 pks-spatial）
+        ctx.register_udf(create_st_geom_from_text_udf().expect("st_geomfromtext"));
+        ctx.register_udf(create_st_point_from_text_udf().expect("st_pointfromtext"));
+        ctx.register_udf(create_st_polygon_from_text_udf().expect("st_polygonfromtext"));
+        ctx.register_udf(create_st_as_text_udf().expect("st_astext"));
+        ctx.register_udf(create_st_within_udf().expect("st_within"));
+        ctx.register_udf(create_st_disjoint_udf().expect("st_disjoint"));
+        // 裸空间构造族 Point/LineString/Polygon（BATCH-32 补充）
+        ctx.register_udf(create_spatial_ctor_point_udf().expect("point"));
+        ctx.register_udf(create_spatial_ctor_linestring_udf().expect("linestring"));
+        ctx.register_udf(create_spatial_ctor_polygon_udf().expect("polygon"));
 
         // 注册 Array/Enum/UUID 函数
         ctx.register_udf(create_array_length_udf().expect("array_length_udf"));

@@ -164,10 +164,23 @@ pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
         && !upper.contains("DATETIME")
         && !upper.contains("UCASE(")
         && !upper.contains("LCASE(")
+        && !upper.contains("TIME'")
         && !sql.contains('"')
     {
         return sql.to_string();
     }
+    // 写路径语句不参与 TIME'..' 改写（BATCH-28）：INSERT/UPDATE 的
+    // TypedString 由 DSQP 常量提取按列 FieldType 转换（µs 已对齐），改写
+    // 成 arrow_cast 反而把好路径降级进 DF。语料 14 条 Time64 错误全在
+    // SELECT 比较面（range_types 等）。CAST(x AS TIME) 由转换器改写
+    // （DF planner 无 Time 精度分支，见 scripts/mysql_mtr_to_slt.py）。
+    let first_word = sql
+        .trim_start()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    let is_write_path = matches!(first_word.as_str(), "INSERT" | "UPDATE" | "REPLACE");
     let b = sql.as_bytes();
     let n = b.len();
     let mut out = String::with_capacity(sql.len() + 64);
@@ -265,6 +278,39 @@ pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
             continue;
         }
         let word_start = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        // ⓪ TIME'..' 类型化字面量 → arrow_cast('..', 'Time64(Microsecond)')
+        // （BATCH-28，仅读路径）：DF sqltorel 把 TIME'..' 硬编码
+        // Time64(Nanosecond)（datafusion-sql planner.rs:790），PKS 列侧是
+        // µs（plan54 D2，arrow_conv.rs:41）——unit 不一致比较/IN 直接
+        // type_coercion 报错（range_types.slt 11 条实锤）。arrow_cast 是
+        // DF 内置函数，显式 µs 类型与列侧精确对齐，语义等价（同一时间值）。
+        if word_start
+            && !is_write_path
+            && i + 5 <= n
+            && b[i..i + 4].eq_ignore_ascii_case(b"TIME")
+            && b[i + 4] == b'\''
+        {
+            let start = i + 5;
+            let mut end = start;
+            while end < n && b[end] != b'\'' {
+                end += 1;
+            }
+            if end < n {
+                // 闭合字面量：'..'（体内单引号翻倍转义）
+                let body = &sql[start..end];
+                out.push_str("arrow_cast('");
+                for bc in body.chars() {
+                    out.push(bc);
+                    if bc == '\'' {
+                        out.push('\'');
+                    }
+                }
+                out.push_str("', 'Time64(Microsecond)')");
+                i = end + 1;
+                continue;
+            }
+            // 未闭合：不消费，走默认字符拷贝
+        }
         // ① 位串字面量 b'...' / B'...'（词边界；MySQL BIT 列语义）：
         // 全 0/1 字符 → 单引号字符串（与 BIT 列 Bytes 存储对位——直接拷字节
         // 内容；之前 BATCH-11 第二批 BIT→I64 时改为二进制转十进制数字，触发
@@ -357,6 +403,179 @@ pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
                 }
             }
         }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// MySQL `MATCH (c1[, c2...]) AGAINST ('query' [IN BOOLEAN MODE])` →
+/// WHERE 面改写 `match_against(...) > 0`，投影/排序面改写裸 `match_against(...)`。
+/// 判据：MATCH...AGAINST 前最近的非空白 token 是 WHERE/AND/OR/ON/`(` 等谓词
+/// 上下文 → 补 `> 0`；否则（投影列表/ORDER BY）保持分数表达式。
+/// （BATCH-29，28 条 "Unsupported ast node: MatchAgainst"）。sqlparser 能解析
+/// （MatchAgainst AST 存在）但 DF sqltorel 不认（not_impl）——文本层改写成
+/// UDF 调用绕过 AST 短板（B13 双引号/B16 函数降级同款先例）。语料全部
+/// statement ok 块，只求过滤/排序不报错；计分语义见 match_against_udf。
+/// 手写词法扫描（同文件 9 个改写函数同款风格，不引入 regex 依赖）。
+pub fn rewrite_match_against(sql: &str) -> String {
+    let upper = sql.to_ascii_uppercase();
+    if !upper.contains("MATCH") || !upper.contains("AGAINST") {
+        return sql.to_string();
+    }
+    let b = sql.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(sql.len() + 64);
+    let mut i = 0usize;
+
+    fn word_at(b: &[u8], i: usize, n: usize, w: &[u8]) -> bool {
+        i + w.len() <= n && b[i..i + w.len()].eq_ignore_ascii_case(w)
+    }
+    fn skip_ws(b: &[u8], mut i: usize, n: usize) -> usize {
+        while i < n && (b[i] == b' ' || b[i] == b'\t' || b[i] == b'\n' || b[i] == b'\r') {
+            i += 1;
+        }
+        i
+    }
+    fn word_boundary_ok(b: &[u8], i: usize, wlen: usize) -> bool {
+        let before_ok = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        let after = i + wlen;
+        let after_ok = after >= b.len() || !(b[after].is_ascii_alphanumeric() || b[after] == b'_');
+        before_ok && after_ok
+    }
+
+    while i < n {
+        // 字符串体跳过（引号内的 MATCH 字样不改写）
+        if b[i] == b'\'' {
+            out.push(b[i] as char);
+            i += 1;
+            while i < n {
+                if b[i] == b'\\' && i + 1 < n {
+                    out.push(b[i] as char);
+                    out.push(b[i + 1] as char);
+                    i += 2;
+                    continue;
+                }
+                out.push(b[i] as char);
+                let is_close = b[i] == b'\'';
+                i += 1;
+                if is_close {
+                    break;
+                }
+            }
+            continue;
+        }
+        // MATCH ... AGAINST (...) → match_against(...)
+        if word_at(b, i, n, b"MATCH")
+            && word_boundary_ok(b, i, 5)
+        {
+            let p = skip_ws(b, i + 5, n);
+            if p < n && b[p] == b'(' {
+                // 找闭括号（列清单不嵌套）
+                if let Some(close) = b[p + 1..].iter().position(|&c| c == b')') {
+                    let close = p + 1 + close;
+                    let cols = &sql[p + 1..close];
+                    let a = skip_ws(b, close + 1, n);
+                    if word_at(b, a, n, b"AGAINST") && word_boundary_ok(b, a, 7) {
+                        let q0 = skip_ws(b, a + 7, n);
+                        if q0 < n && b[q0] == b'(' {
+                            let v = skip_ws(b, q0 + 1, n);
+                            if v < n && b[v] == b'\'' {
+                                // 取完整引号串（'' 转义感知）
+                                let mut e = v + 1;
+                                while e < n {
+                                    if b[e] == b'\\' && e + 1 < n {
+                                        e += 2;
+                                        continue;
+                                    }
+                                    if b[e] == b'\'' {
+                                        // '' 翻倍转义？
+                                        if e + 1 < n && b[e + 1] == b'\'' {
+                                            e += 2;
+                                            continue;
+                                        }
+                                        break;
+                                    }
+                                    e += 1;
+                                }
+                                if e < n {
+                                    // e 指向闭引号；向后取模式修饰与闭括号
+                                    let m = skip_ws(b, e + 1, n);
+                                    let (mode_true, after_close) = if word_at(b, m, n, b"IN")
+                                        && word_boundary_ok(b, m, 2)
+                                    {
+                                        let m2 = skip_ws(b, m + 2, n);
+                                        if word_at(b, m2, n, b"BOOLEAN") {
+                                            let m3 = skip_ws(b, m2 + 7, n);
+                                            if word_at(b, m3, n, b"MODE") {
+                                                let m4 = skip_ws(b, m3 + 4, n);
+                                                if m4 < n && b[m4] == b')' {
+                                                    (true, m4)
+                                                } else {
+                                                    (false, usize::MAX)
+                                                }
+                                            } else {
+                                                (false, usize::MAX)
+                                            }
+                                        } else {
+                                            (false, usize::MAX)
+                                        }
+                                    } else if m < n && b[m] == b')' {
+                                        (false, m)
+                                    } else {
+                                        (false, usize::MAX)
+                                    };
+                                    if after_close != usize::MAX {
+                                        let q_lit = &sql[v..=e];
+                                        let flag = if mode_true { "true" } else { "false" };
+                                        let call = format!(
+                                            "match_against({}, {}, {})",
+                                            cols.trim(),
+                                            q_lit,
+                                            flag
+                                        );
+                                        // 谓词上下文判据：MATCH 前最近的非空白
+                                        // token 是 WHERE/AND/OR/ON → 输出 `> 0`
+                                        //（DF 拒绝非布尔 filter 谓词）；投影/
+                                        // ORDER BY/FORMAT(...) 位置保持分数表达式。
+                                        let prev_trimmed = out.trim_end();
+                                        let is_predicate_ctx = {
+                                            let p = prev_trimmed;
+                                            let ends_kw = |kw: &str| {
+                                                let up = p.to_ascii_uppercase();
+                                                up.ends_with(kw)
+                                                    && up[..up.len() - kw.len()]
+                                                        .chars()
+                                                        .next_back()
+                                                        .map(|c| {
+                                                            !(c.is_ascii_alphanumeric()
+                                                                || c == '_')
+                                                        })
+                                                        .unwrap_or(true)
+                                            };
+                                            ends_kw("WHERE")
+                                                || ends_kw("AND")
+                                                || ends_kw("OR")
+                                                || ends_kw("ON")
+                                        };
+                                        if is_predicate_ctx {
+                                            out.push_str(&call);
+                                            out.push_str(" > 0");
+                                        } else {
+                                            out.push_str(&call);
+                                        }
+                                        i = after_close + 1;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 默认：拷贝当前字符（ASCII 直接推，多字节安全：按 char 重建）
+        let ch = sql[i..].chars().next().unwrap();
         out.push(ch);
         i += ch.len_utf8();
     }
@@ -3013,6 +3232,60 @@ mod mysql_dialect_rewrite_tests {
     fn fast_path_noop() {
         assert_eq!(rw("select 1"), "select 1");
         assert_eq!(rw("select a from t where b = 2"), "select a from t where b = 2");
+    }
+
+    #[test]
+    fn time_literal_read_path_uses_microsecond_arrow_cast() {
+        // BATCH-28：DF sqltorel 把 TIME'..' 硬编码 Time64(ns)，PKS 列侧 µs
+        // ——读路径改写 arrow_cast 显式 µs 对齐（range_types.slt 11 条）
+        let out = rw("SELECT COUNT(*) FROM t1 WHERE pk > TIME'02:00:00'");
+        assert!(
+            out.contains("arrow_cast('02:00:00', 'Time64(Microsecond)')"),
+            "实际: {out}"
+        );
+        // 写路径不改写（DSQP TypedString 按列 FieldType 转换已对齐）
+        let ins = rw("INSERT INTO t1 VALUES (TIME'01:00:00')");
+        assert!(!ins.contains("arrow_cast"), "写路径不应改写，实际: {ins}");
+        // 字符串体内 TIME' 字样不误伤
+        let lit = rw("SELECT 'it is TIME''12'");
+        assert!(!lit.contains("arrow_cast"), "字符串体内不应改写，实际: {lit}");
+    }
+
+    #[test]
+    fn match_against_rewrite_covers_corpus_forms() {
+        use super::rewrite_match_against as ma;
+        // 自然语言模式（WHERE 面补 > 0——DF 拒绝非布尔 filter 谓词）
+        assert_eq!(
+            ma("SELECT a FROM t1 WHERE MATCH (message) AGAINST ('steve')"),
+            "SELECT a FROM t1 WHERE match_against(message, 'steve', false) > 0"
+        );
+        // 布尔模式 + 紧凑形态
+        assert_eq!(
+            ma("SELECT a FROM t1 WHERE MATCH(message) AGAINST('+abc' IN BOOLEAN MODE)"),
+            "SELECT a FROM t1 WHERE match_against(message, '+abc', true) > 0"
+        );
+        // 多列 + ORDER BY 位置（分数表达式，不补 > 0）
+        assert_eq!(
+            ma("SELECT a FROM t1 ORDER BY MATCH(t1.name, t2.name) AGAINST ('string' IN BOOLEAN MODE) DESC"),
+            "SELECT a FROM t1 ORDER BY match_against(t1.name, t2.name, 'string', true) DESC"
+        );
+        // 投影位置（分数表达式）
+        assert_eq!(
+            ma("SELECT a, MATCH (message) AGAINST ('steve') FROM t1"),
+            "SELECT a, match_against(message, 'steve', false) FROM t1"
+        );
+        // AND/OR 谓词上下文同样补 > 0
+        assert_eq!(
+            ma("SELECT a FROM t1 WHERE a in (2,7) and MATCH (message) AGAINST ('steve')"),
+            "SELECT a FROM t1 WHERE a in (2,7) and match_against(message, 'steve', false) > 0"
+        );
+        // 字符串体内的 MATCH 字样不改写
+        assert_eq!(
+            ma("SELECT 'MATCH (x) AGAINST (y)'"),
+            "SELECT 'MATCH (x) AGAINST (y)'"
+        );
+        // 缺 AGAINST 的裸 MATCH 原样返回
+        assert_eq!(ma("SELECT MATCH(a) FROM t"), "SELECT MATCH(a) FROM t");
     }
 }
 

@@ -200,6 +200,81 @@ pub fn create_truncate_udf() -> Result<ScalarUDF, String> {
     Ok(crate::math_functions::truncate_udf())
 }
 
+/// etag UDF（BATCH-28，2026-09-22）：MySQL HeatWave 列指纹函数（确定性哈希）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_etag_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::etag_udf())
+}
+
+/// like_range_min/max UDF（BATCH-28，2026-09-22）：MySQL 模式范围扫描边界
+#[cfg(feature = "datafusion-integration")]
+pub fn create_like_range_min_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::like_range_min_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_like_range_max_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::like_range_max_udf())
+}
+
+/// match_against UDF（BATCH-29，2026-09-23）：MySQL MATCH...AGAINST 全文检索
+#[cfg(feature = "datafusion-integration")]
+pub fn create_match_against_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::match_against_udf())
+}
+
+/// format UDF（BATCH-29，2026-09-23）：MySQL FORMAT(x, d) 千分位格式化
+#[cfg(feature = "datafusion-integration")]
+pub fn create_format_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::format_udf())
+}
+
+/// ST_* 空间函数族（BATCH-32）：构造族/AsText/谓词族最小收编
+#[cfg(feature = "datafusion-integration")]
+pub fn create_st_geom_from_text_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::st_geom_from_text_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_st_point_from_text_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::st_point_from_text_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_st_polygon_from_text_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::st_polygon_from_text_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_st_as_text_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::st_as_text_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_st_within_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::st_within_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_st_disjoint_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::st_disjoint_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_spatial_ctor_point_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::spatial_ctor_point_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_spatial_ctor_linestring_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::spatial_ctor_linestring_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_spatial_ctor_polygon_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::spatial_ctor_polygon_udf())
+}
+
 /// locate UDF（BATCH-13 第一批，2026-09-21）：MySQL locate(substr, str)
 #[cfg(feature = "datafusion-integration")]
 pub fn create_locate_udf() -> Result<ScalarUDF, String> {
@@ -265,6 +340,20 @@ mod coverage_tests {
             (create_generate_uuid_udf, "generate_uuid"),
             (create_if_udf, "if"),
             (create_truncate_udf, "truncate"),
+            (create_etag_udf, "etag"),
+            (create_like_range_min_udf, "like_range_min"),
+            (create_like_range_max_udf, "like_range_max"),
+            (create_match_against_udf, "match_against"),
+            (create_format_udf, "format"),
+            (create_st_geom_from_text_udf, "st_geomfromtext"),
+            (create_st_point_from_text_udf, "st_pointfromtext"),
+            (create_st_polygon_from_text_udf, "st_polygonfromtext"),
+            (create_st_as_text_udf, "st_astext"),
+            (create_st_within_udf, "st_within"),
+            (create_st_disjoint_udf, "st_disjoint"),
+            (create_spatial_ctor_point_udf, "point"),
+            (create_spatial_ctor_linestring_udf, "linestring"),
+            (create_spatial_ctor_polygon_udf, "polygon"),
             (create_locate_udf, "locate"),
             (create_mod_udf, "mod"),
             (create_insert_udf, "insert"),
