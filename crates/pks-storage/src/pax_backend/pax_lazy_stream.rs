@@ -72,9 +72,14 @@ pub struct LazyChunkStream {
     projected_cols: Option<Vec<usize>>,
     /// 批量解码余量（本流私有；锁只护队头/队尾操作，解码在锁外——见模块头）
     stash: Mutex<VecDeque<PksResult<ColumnarChunk>>>,
+    /// BATCH-15 七期：列级 zone 剪枝 hints（列索引, RangeHint）——stable 块
+    /// 解出后（zone map 在块内列上）与 hint 求交，交空整块跳过（省 chunk 物化
+    /// 与下游 delta 排除）。构造时由 build_lazy_stream 从 RangeHint 表换算。
+    col_hints: Vec<(usize, pks_common::storage_backend::RangeHint)>,
 }
 
 impl LazyChunkStream {
+    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         src: Arc<LazyPaxSource>,
@@ -85,6 +90,7 @@ impl LazyChunkStream {
         tail: Vec<ColumnarChunk>,
         table: String,
         keys_only: bool,
+        col_hints: Vec<(usize, pks_common::storage_backend::RangeHint)>,
     ) -> Self {
         let tail_rows = tail.iter().map(|c| c.num_rows() as u64).sum();
         // 投影列索引：fields 空 = 全列；否则映射到实体字段位置（表外列滤除，
@@ -117,6 +123,7 @@ impl LazyChunkStream {
             table,
             projected_cols,
             stash: Mutex::new(VecDeque::with_capacity(PARALLEL_BATCH)),
+            col_hints,
         }
     }
 
@@ -225,14 +232,40 @@ impl LazyChunkStream {
         let key_range = self.key_range;
         let projected = self.projected_cols.as_deref();
 
+        let col_hints = &self.col_hints;
         let results: Vec<PksResult<ColumnarChunk>> = (start..end)
             .into_par_iter()
             .map(|i| match self.src.read_block_projected(i, key_range, projected) {
                 Ok(None) => Ok(None), // 剪枝跳过
                 Ok(Some(block)) => {
-                    if block.keys.iter().all(|k| delta_keys.contains(k)) {
-                        Ok(None) // delta 全覆盖，整块跳过
-                    } else if projected == Some(&[] as &[usize]) {
+                    // BATCH-15 八期：delta 空短路——delta_keys.is_empty() 时
+                    // all() 恒 false（空集无元素可覆盖），逐 key HashSet 查询
+                    // （块 keys 数量级 8192）整体跳过。只读查询 delta 恒空。
+                    if !delta_keys.is_empty()
+                        && block.keys.iter().all(|k| delta_keys.contains(k))
+                    {
+                        return Ok(None); // delta 全覆盖，整块跳过
+                    }
+                    // BATCH-15 七期：列级 zone 剪枝（解块后、物化前）。hint 列
+                    // 必须在投影集内 zone map 才被解出（v5 跳帧不解非投影列），
+                    // provider 侧保证：fields 含谓词列（DF 语义 FilterExec 引用
+                    // 投影列），build_lazy_stream 的 fields==out_fields 同源。
+                    // 无 hint 块照旧；判交空记 skipped 计数器（与 eager 口径齐）。
+                    if !col_hints.is_empty() {
+                        super::utils::zone_map_record_check();
+                        let pruned = col_hints.iter().any(|(ci, h)| {
+                            block
+                                .columns
+                                .get(*ci)
+                                .and_then(|c| c.zone_map.as_ref())
+                                .is_some_and(|zm| !super::utils::zone_overlaps_hint(zm, h))
+                        });
+                        if pruned {
+                            super::utils::zone_map_record_skip();
+                            return Ok(None);
+                        }
+                    }
+                    if projected == Some(&[] as &[usize]) {
                         // keys_only：0 列 chunk，行数由 keys 携带（delta 行级排除照常）
                         Ok(Some(ColumnarChunk {
                             keys: block

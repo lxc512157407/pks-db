@@ -321,9 +321,24 @@ pub(crate) fn bitmap_to_nulls(bitmap: &[u8], n: usize) -> Vec<bool> {
     if bitmap.len() >= need && bitmap[..need].iter().all(|&b| b == 0) {
         return vec![false; n];
     }
-    (0..n)
-        .map(|i| bitmap.get(i / 8).is_some_and(|b| (b >> (i % 8)) & 1 == 1))
-        .collect()
+    // 慢路径改字节驱动（BATCH-15 八期）：外层按字节推进，内层 8 位展开——
+    // 消除原 (0..n).map(|i| bitmap.get(i/8)...) 的逐位 div/mod/get 三重开销，
+    // 换成单次字节索引 + 小循环。尾字节不足 8 位时按剩余位数截断。
+    let mut out = Vec::with_capacity(n);
+    for (bi, &b) in bitmap.iter().enumerate() {
+        let lo = bi * 8;
+        if lo >= n {
+            break;
+        }
+        let hi = (lo + 8).min(n);
+        let bits = b & if hi - lo == 8 { 0xFF } else { (1u16 << (hi - lo)) as u8 - 1 };
+        for k in 0..(hi - lo) {
+            out.push((bits >> k) & 1 == 1);
+        }
+    }
+    // 位图短于 need（防御：上游保证 vlen 与 row_count 一致，理论不达）——余位补 false
+    out.resize(n, false);
+    out
 }
 
 /// 裸 LE 字节 → 定宽 TypedColumn（按 phys 变体号构造，schema scale 由上层

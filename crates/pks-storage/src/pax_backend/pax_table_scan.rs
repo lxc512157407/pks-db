@@ -504,8 +504,12 @@ impl super::PaxTable {
         for (block_idx, block) in self.blocks.iter().enumerate() {
             // plan30 块剪枝：任一 hinted 列 zone map 与区间交空 → 跳块（AND 语义，
             // 与 FilterExec 多条件 AND 一致；无 zone map 的 hinted 列恒放行）
-            if !pruned_hints.is_empty()
-                && pruned_hints.iter().any(|(col_idx, h)| {
+            // BATCH-15 七期：RangeHint 剪枝接入 zone 计数器（此前只有 DSQP
+            // eq 路径的 block_may_match 计数，bench 显示 zone 0/0 是埋点缺失
+            // 不是没剪枝——两处口径对齐后 bench 可量化剪枝率）
+            if !pruned_hints.is_empty() {
+                super::utils::zone_map_record_check();
+                if pruned_hints.iter().any(|(col_idx, h)| {
                     block
                         .columns
                         .get(*col_idx)
@@ -516,9 +520,10 @@ impl super::PaxTable {
                                 h,
                             )
                         })
-                })
-            {
-                continue;
+                }) {
+                    super::utils::zone_map_record_skip();
+                    continue;
+                }
             }
             // plan32 G2 干净块快路径：无删除标记 + 无热区覆盖 + 列已 finalize 时
             // 跳过逐行 live-index gather，整块列 buffer 以 Arc 共享直出（列零拷贝；

@@ -94,6 +94,8 @@ _TABLE_OPT = (
     r"|STORAGE\s+(?:DISK|MEMORY|DEFAULT)"
     r"|TABLESPACE\s*=?\s*\w+"
     r"|(?:DATA|INDEX)\s+DIRECTORY\s*=\s*'[^']*'"
+    r"|SECONDARY_ENGINE\s*=\s*\w+"
+    r"|SECONDARY_ENGINE\s+\w+"
 )
 _TABLE_OPTS_TAIL_RE = re.compile(
     # 注意：_TABLE_OPT 是多分支 | 清单，必须整体包一层 (?:...) 再与
@@ -394,10 +396,13 @@ _INLINE_INDEX_RE = re.compile(
     r"(?:"
     # MySQL 索引类型前缀（FULLTEXT KEY / SPATIAL KEY / FULLTEXT (c)）——必须跟着
     # KEY/INDEX 或列清单一起剥，否则留下裸 FULLTEXT/SPATIAL 令牌，DF 当成无类型
-    # 列定义（fulltext_left_join.slt:44 / gis-rtree.slt:8 实锤）
-    r"(?:FULLTEXT|SPATIAL)\s*(?:KEY|INDEX)?\s*(?:" + _INDEX_NAME + r"\s*)?(?P<g1>" + _COL_LIST + r")"
+    # 列定义（fulltext_left_join.slt:44 / gis-rtree.slt:8 实锤）。
+    # BATCH-28 守卫：前缀词必须整体成词（\b 尾边界）——否则 `SPATIAL` 会前缀
+    # 匹配表名 `spatial_data`，把建表体当列清单整段吃掉，留下残句
+    # `CREATE TABLE;`（etag.slt:146 spatial_data 级联 5 条实锤）。
+    r"(?:FULLTEXT|SPATIAL)\b\s*(?:KEY|INDEX)?\b\s*(?:" + _INDEX_NAME + r"\s*)?(?P<g1>" + _COL_LIST + r")"
     # 裸 FULLTEXT/SPATIAL 令牌（无 KEY 无列清单，如 `..., fulltext);`）
-    r"|(?:FULLTEXT|SPATIAL)(?=\s*[,)])"
+    r"|(?:FULLTEXT|SPATIAL)\b(?=\s*[,)])"
     # 命名形态：KEY k (c) / INDEX k USING BTREE (c)。列定义反例：
     # `key varchar(10)`（KEY 后是"名+类型"序列，无括号紧跟）
     r"|\b(?:KEY|INDEX)\s+" + _TYPE_COL_DEF_AHEAD + r"(?!(?:USING\b))" + _INDEX_NAME + r"\s*(?:USING\s+\w+\s*)?(?P<g2>" + _COL_LIST + r")"

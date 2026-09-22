@@ -258,7 +258,10 @@ fn estimate_column_size_full_variant_matrix() {
         (vec![ColumnValue::MacAddr(0x0011), ColumnValue::MacAddr(0x0022)], 84), // 9×2
         (vec![ColumnValue::Point(1.0, 2.0), ColumnValue::Point(3.0, 4.0)], 100), // 17×2
         (vec![ColumnValue::Rect(0.0, 0.0, 1.0, 2.0), ColumnValue::Rect(2.0, 3.0, 4.0, 5.0)], 132), // 33×2
-        (vec![ColumnValue::Decimal128(42, 2), ColumnValue::Decimal128(-7, 0)], 100), // 17×2
+        // Decimal128 同 scale（17×2）。混 scale 输入自 BATCH-12 起
+        // 整列退化 null（from_values fill_decimal128 单一 scale 契约，
+        // 每值 1B null 估算 → 68），另见 pks-common decimal_uniform_scale_kept_verbatim
+        (vec![ColumnValue::Decimal128(42, 2), ColumnValue::Decimal128(-7, 2)], 100), // 17×2
     ];
     for (values, expected) in from_values_cases {
         let col = ColumnBlock::from_values(values.clone());
