@@ -272,7 +272,9 @@ fn values_temporal_dirty_iso_marks_null() {
     assert!(block.columns[0].null_bitmap[1], "脏 ISO 标 null");
     assert!(block.columns[0].null_bitmap[2], "Null 标 null");
     let zm = block.columns[0].zone_map.as_ref().expect("temporal zone map");
-    // 2019-01-02 距 1970-01-01 = 17898 天
-    assert_eq!(zm.min, ColumnValue::I64(17898));
-    assert_eq!(zm.max, ColumnValue::I64(17898));
+    // 2019-01-02 距 1970-01-01 = 17898 天。
+    // plan54 D9（v3.4）：zone 值随产物升级为专属变体 Date（signed_int_of
+    // 已覆盖，剪枝语义等价——I64 承载时期该值即 days，字节零漂移）。
+    assert_eq!(zm.min, ColumnValue::Date(17898));
+    assert_eq!(zm.max, ColumnValue::Date(17898));
 }

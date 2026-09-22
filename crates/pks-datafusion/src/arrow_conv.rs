@@ -39,9 +39,20 @@ pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
         // 🎯 新增类型的 Arrow 映射
         FieldType::Date => DataType::Date32, // Date 类型映射到 Arrow Date32
         FieldType::Time => DataType::Time64(datafusion::arrow::datatypes::TimeUnit::Microsecond),
-        FieldType::Timestamp => {
-            DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Second, None)
-        } // 秒级时间戳
+        // plan54 D4 修复（2026-09-22）：秒级 → 微秒 + UTC——原 Timestamp(Second)
+        // 使亚秒数据经 Arrow 出口丢失，且与 plan46 附录 C PHYS 7"UTC 微秒"
+        // 口径矛盾。盘上恒 UTC（plan54 §4.1 D4 时区语义声明），时区显示/
+        // 转换归 SQL 层函数（§4.2 实测项）。
+        FieldType::Timestamp => DataType::Timestamp(
+            datafusion::arrow::datatypes::TimeUnit::Microsecond,
+            Some("+00:00".into()),
+        ),
+        // plan54 D11①：Interval 原生变体 → Arrow Interval(MonthDayNano) 同构
+        // （months/days/nanos 三元组全域承载，PG 语义全集；FieldType 的
+        // leading_field/second_precision 是 DDL 保真元数据，不进值形态）
+        FieldType::Interval { .. } => {
+            DataType::Interval(datafusion::arrow::datatypes::IntervalUnit::MonthDayNano)
+        }
         FieldType::Decimal { precision, scale } => {
             // Decimal 类型映射到 Arrow Decimal128。
             // 边界（§11.55 PG 语料实锤）：PG numeric 允许 precision 到 1000，而
@@ -689,7 +700,11 @@ pub fn columnar_chunk_into_record_batch(
                     FieldType::Timestamp,
                     Some(ChunkColumn::I64 { values, nulls }),
                 ) => primitive_i64_from_parts(
-                    DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Second, None),
+                    // D4 同步（2026-09-22）：值消费侧与 schema 侧同为微秒+UTC
+                    DataType::Timestamp(
+                        datafusion::arrow::datatypes::TimeUnit::Microsecond,
+                        Some("+00:00".into()),
+                    ),
                     values,
                     nulls,
                 ),
@@ -789,7 +804,11 @@ pub fn columnar_chunk_into_record_batch(
                     FieldType::Timestamp,
                     Some(ChunkColumn::SharedI64 { values, nulls }),
                 ) => primitive_shared(
-                    DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Second, None),
+                    // D4 同步（2026-09-22）：共享列零拷贝路径与 owned 路径同为微秒+UTC
+                    DataType::Timestamp(
+                        datafusion::arrow::datatypes::TimeUnit::Microsecond,
+                        Some("+00:00".into()),
+                    ),
                     Arc::clone(&values),
                     &nulls,
                 ),
@@ -1116,7 +1135,13 @@ fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_backend::Ch
                 .zip(nulls.iter())
                 .map(|(&x, &nl)| if nl { None } else { Some(x) })
                 .collect();
-            Arc::new(datafusion::arrow::array::TimestampSecondArray::from(v))
+            // D4（2026-09-22）：物理值恒微秒——TimestampSecondArray 使亚秒
+            // 丢失且与 schema 侧 Microsecond 不符（wide_schema 测试实锤）。
+            // with_timezone_utc 对齐 schema 侧 Timestamp(Microsecond, "+00:00")
+            Arc::new(
+                datafusion::arrow::array::TimestampMicrosecondArray::from(v)
+                    .with_timezone_utc(),
+            )
         }
         // Float64 ← F64 chunk
         (FieldType::F64, ChunkColumn::F64 { values, nulls }) => {
@@ -1409,7 +1434,7 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
             Arc::new(datafusion::arrow::array::Time64MicrosecondArray::from(v))
         }
         FieldType::Timestamp => {
-            // Timestamp 类型作为 Int64 存储。字符串形态同 Date 分支（ISO → secs）。
+            // Timestamp 类型作为 Int64 存储。字符串形态同 Date 分支（ISO → µs）。
             let v: Vec<Option<i64>> = values
                 .iter()
                 .map(|opt| {
@@ -1417,14 +1442,19 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
                         CompactValue::I64(x) => Some(*x),
                         CompactValue::U64(x) => Some(*x as i64),
                         CompactValue::String(s) => {
-                            pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(s)
+                            pks_common::entity::extended_types::ExtendedValue::iso_ts_to_micros(s)
                         }
-                        CompactValue::SmallStr(s) => pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(s.as_str()),
+                        CompactValue::SmallStr(s) => pks_common::entity::extended_types::ExtendedValue::iso_ts_to_micros(s.as_str()),
                         _ => None,
                     })
                 })
                 .collect();
-            Arc::new(datafusion::arrow::array::TimestampSecondArray::from(v))
+            // D4（2026-09-22）：微秒口径与 schema 侧一致；ISO 字符串经
+            // iso_ts_to_micros 直转（秒×1e6），亚秒部分不再丢失
+            Arc::new(
+                datafusion::arrow::array::TimestampMicrosecondArray::from(v)
+                    .with_timezone_utc(),
+            )
         }
         FieldType::Decimal { precision, scale } => {
             // CompactValue 无 Decimal 变体——decimal 存为 CompactValue::String（如 "1234.56"）。
@@ -1435,7 +1465,8 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
             // 超域降级（§11.55 PG 语料实锤）：外部 DDL 的 numeric(210,2) 让
             // "构造校验恒在域内"不变量为假——旧代码 unwrap 直接炸掉整个 sweep
             // 进程（ledger 都没写出）。p>38 与 schema 侧同规则降级 Utf8 文本保真。
-            if *precision > 38 {
+            // 同理 p==0（MySQL DECIMAL(0,11) 等边缘 DDL）Arrow 拒绝，一并降级。
+            if *precision > 38 || *precision < 1 {
                 let v: StringArray = values
                     .iter()
                     .map(|opt| opt.map(|c| c.to_string()))
@@ -1548,6 +1579,74 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
                 .map(|opt| opt.and_then(|c| c.as_i64()))
                 .collect();
             Arc::new(Int64Array::from(v))
+        }
+        FieldType::Interval { .. } => {
+            // plan54 D11①：Interval 值构建首版 = JSON 文本承载（PG interval
+            // 字面量 "1 year 2 mons" / ISO 8601 "P1Y2M" 均可存），Arrow 侧
+            // 以 IntervalArray(MonthDayNano) 承接：解析失败按 null 行处理。
+            // 解析器接受 "N unit" 序列（unit ∈ year/mon/day/hour/min/sec）
+            // 折算三元组：mon/day 直进，时分秒并折 nanos。
+            fn parse_interval_months_days_nanos(s: &str) -> Option<(i32, i32, i64)> {
+                let mut mons: i64 = 0;
+                let mut days: i64 = 0;
+                let mut nanos: i64 = 0;
+                let mut num: Option<i64> = None;
+                for tok in s.split_whitespace() {
+                    if let Ok(n) = tok.parse::<i64>() {
+                        if num.replace(n).is_some() {
+                            return None; // 连续两个裸数字 = 畸形
+                        }
+                    } else {
+                        let n = num.take()?;
+                        let t = tok.trim_end_matches(',');
+                        let t = t.strip_suffix('s').unwrap_or(t);
+                        match t.to_ascii_lowercase().as_str() {
+                            "year" | "yr" | "y" => mons += n * 12,
+                            "month" | "mon" => mons += n,
+                            "day" | "d" => days += n,
+                            "hour" | "h" => nanos += n * 3_600_000_000_000,
+                            "minute" | "min" | "m" => nanos += n * 60_000_000_000,
+                            "second" | "sec" => nanos += n * 1_000_000_000,
+                            _ => return None,
+                        }
+                    }
+                }
+                num?; // 尾悬数字 = 畸形
+                i32::try_from(mons).ok()?;
+                i32::try_from(days).ok()?;
+                Some((mons as i32, days as i32, nanos))
+            }
+            let rows: Vec<Option<(i32, i32, i64)>> = values
+                .iter()
+                .map(|opt| {
+                    opt.and_then(|c| parse_interval_months_days_nanos(&c.to_string()))
+                })
+                .collect();
+            // arrow 的 IntervalMonthDayNano 是 NativeType（经 arrow-array types
+            // 重导出），Vec<Option<(..)>> 无 From impl——逐行构造 + NullBuffer 显式承载
+            use datafusion::arrow::array::types::IntervalMonthDayNano;
+            let mut vals: Vec<IntervalMonthDayNano> = Vec::with_capacity(rows.len());
+            let mut validity: Vec<bool> = Vec::with_capacity(rows.len());
+            for row in &rows {
+                match row {
+                    Some((m, d, n)) => {
+                        vals.push(IntervalMonthDayNano::new(*m, *d, *n));
+                        validity.push(true);
+                    }
+                    None => {
+                        vals.push(IntervalMonthDayNano::new(0, 0, 0));
+                        validity.push(false);
+                    }
+                }
+            }
+            let validity_buf =
+                datafusion::arrow::buffer::NullBuffer::from_iter(validity.into_iter());
+            Arc::new(
+                datafusion::arrow::array::IntervalMonthDayNanoArray::new(
+                    vals.into(),
+                    Some(validity_buf),
+                ),
+            )
         }
     }
 }
@@ -1810,6 +1909,13 @@ pub fn arrow_to_pks(dt: &DataType) -> FieldType {
             scale: *s as u8,
         },
         DataType::FixedSizeBinary(16) => FieldType::Uuid,
+        // D11① 反向（2026-09-22）：Interval 三种单元 → 原生 Interval 变体
+        // （YearMonth/DayTime/MonthDayNano 值域均可由三元组全域承载，限定域
+        // 信息 Arrow 侧不携带 → leading_field=None 全域）
+        DataType::Interval(_) => FieldType::Interval {
+            leading_field: None,
+            second_precision: None,
+        },
         DataType::List(f) => {
             let elem = arrow_to_pks(f.data_type());
             FieldType::Array {
@@ -3382,7 +3488,8 @@ mod arrow_conv_r15c_tests {
         let v1 = CompactValue::String("2024-01-15 14:30:00".into());
         let values: Vec<Option<&CompactValue>> = vec![Some(&v1)];
         let arr = build_column(&field_type, &values);
-        let ts_arr = arr.as_any().downcast_ref::<datafusion::arrow::array::TimestampSecondArray>().unwrap();
+        // D4（2026-09-22）：SecondArray → MicrosecondArray + UTC（口径迁移）
+        let ts_arr = arr.as_any().downcast_ref::<datafusion::arrow::array::TimestampMicrosecondArray>().unwrap();
         assert_eq!(ts_arr.len(), 1);
     }
 
@@ -3480,12 +3587,14 @@ mod arrow_conv_r15c_tests {
     #[test]
     fn build_column_from_chunk_timestamp_from_i64() {
         let field_type = FieldType::Timestamp;
+        // D4（2026-09-22）：盘上物理值口径 = 微秒（plan46 附录 C PHYS 7），
+        // 测试值同步从秒改为微秒（同一时刻 2024-01-01 00:00:00 UTC）
         let col = ChunkColumn::I64 {
-            values: vec![1704067200], // 2024-01-01 00:00:00 UTC
+            values: vec![1_704_067_200_000_000],
             nulls: NullMask::new(vec![false]),
         };
         let arr = build_column_from_chunk(&field_type, &col);
-        let ts_arr = arr.as_any().downcast_ref::<datafusion::arrow::array::TimestampSecondArray>().unwrap();
+        let ts_arr = arr.as_any().downcast_ref::<datafusion::arrow::array::TimestampMicrosecondArray>().unwrap();
         assert_eq!(ts_arr.len(), 1);
     }
 
@@ -3544,7 +3653,23 @@ mod arrow_conv_r15c_tests {
         assert_eq!(arrow_to_pks(&DataType::Date32), FieldType::Date);
         assert_eq!(arrow_to_pks(&DataType::Date64), FieldType::Date);
         assert_eq!(arrow_to_pks(&DataType::Timestamp(TimeUnit::Second, None)), FieldType::Timestamp);
+        assert_eq!(arrow_to_pks(&DataType::Timestamp(TimeUnit::Microsecond, Some("+00:00".into()))), FieldType::Timestamp);
+        assert_eq!(
+            arrow_to_pks(&DataType::Interval(IntervalUnit::MonthDayNano)),
+            FieldType::Interval { leading_field: None, second_precision: None }
+        );
         assert_eq!(arrow_to_pks(&DataType::FixedSizeBinary(16)), FieldType::Uuid);
+    }
+
+    /// D4（2026-09-22）：Timestamp 正向映射三处（schema 主臂/owned 值路径/
+    /// SharedI64 零拷贝路径）均须为微秒 + UTC，与 plan46 附录 C PHYS 7 口径一致。
+    #[test]
+    fn timestamp_arrow_maps_to_microsecond_utc() {
+        use datafusion::arrow::datatypes::TimeUnit;
+        assert_eq!(
+            field_type_to_arrow(&FieldType::Timestamp),
+            DataType::Timestamp(TimeUnit::Microsecond, Some("+00:00".into()))
+        );
     }
 
     #[test]
@@ -3688,8 +3813,11 @@ mod arrow_conv_r15c_tests {
     fn array_value_to_json_fallback_unknown_type() {
         use datafusion::arrow::array::*;
         use datafusion::arrow::datatypes::*;
-        // 未明确处理的类型走兜底
-        let arr = UInt32Array::from(vec![42]);
+        // 未明确处理的类型走兜底（Debug 字符串）。原断言用 UInt32 验证，但
+        // UInt32/UInt64 分支已存在（plan55 Phase 4b 99a53732，窗口函数家族
+        // 返回 UInt 的渲染事故修复）返回数字——换真正未覆盖的 Duration
+        // 继续锚定"未知类型=兜底字符串不丢列"契约
+        let arr = DurationSecondArray::from(vec![42]);
         let json = array_value_to_json(&arr, 0);
         assert!(json.is_string());
     }

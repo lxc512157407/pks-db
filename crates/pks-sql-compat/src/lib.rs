@@ -654,7 +654,10 @@ mod tests {
         #[test]
         fn test_create_table_unmapped_type_rejected() {
             let p = plugin();
-            let r = run(&p, "CREATE TABLE badty (c TINYINT)");
+            // 未映射类型 → CREATE 拒绝。原用 INTERVAL 验证，plan54 D11①
+            // （2026-09-22）已映射原生 Interval 变体——换 TSVECTOR（PG 全文
+            // 检索，显式拒绝名单）继续锚定"未映射=建表响亮报错"契约
+            let r = run(&p, "CREATE TABLE badty (c TSVECTOR)");
             assert!(!r.success);
             assert!(
                 r.message.as_deref().unwrap().contains("type parsing failed"),

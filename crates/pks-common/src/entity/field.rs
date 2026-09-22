@@ -65,6 +65,20 @@ pub enum FieldType {
     /// scalar_type 首版恒 f32，f16/f8 量化后续按 §4.3.3 增量）
     #[serde(rename = "vector")]
     Vector { dim: u16 },
+
+    // 🎯 INTERVAL 原生类型（plan54 D11①，2026-09-22 用户拍板：无法映射
+    // 到既有类型就新编原生变体，不削足适履塞 String/F64——月不定长塞
+    /// 秒数丢月语义，塞文本丢类型语义）
+    /// 区间类型（PG 语义：years/months/days/hours/minutes/seconds 复合量）。
+    /// leading_field 记 DDL 的限定域（如 `INTERVAL YEAR TO MONTH` 的
+    /// YearToMonth；裸 INTERVAL 为 None = 全域）；second_precision 记
+    /// 亚秒精度（`INTERVAL SECOND(3)`）。存储值形态 = Arrow MonthDayNano
+    /// 同构三元组（months/days/nanos 独立带符号），见 arrow_conv。
+    #[serde(rename = "interval")]
+    Interval {
+        leading_field: Option<String>,
+        second_precision: Option<u8>,
+    },
 }
 
 // 手动实现 PartialEq，因为包含 Vec<FieldDef> 的变体
@@ -114,6 +128,16 @@ impl PartialEq for FieldType {
                         .all(|(a, b)| a.name == b.name && a.field_type == b.field_type)
             }
             (Vector { dim: d1 }, Vector { dim: d2 }) => d1 == d2,
+            (
+                Interval {
+                    leading_field: l1,
+                    second_precision: p1,
+                },
+                Interval {
+                    leading_field: l2,
+                    second_precision: p2,
+                },
+            ) => l1 == l2 && p1 == p2,
             _ => false,
         }
     }

@@ -126,21 +126,40 @@ fn build_value_column(
     } else {
         ColKind::I64
     };
+    // D9（plan54 v3.4）专属 TypedColumn 直通：Date/Time/Timestamp/Uuid/Vector
+    // 不再压进 ColKind 漏斗（此前产物 I64(0)/抹掉专属物理标签）。帧写侧
+    // typed_fixed_raw 的专属分派（Date→PHYS_DATE 4B / Time→PHYS_TIME 8B /
+    // Timestamp→PHYS_TIMESTAMP 8B / Uuid→PHYS_UUID 16B）与读回臂本就闭环，
+    // 本分派只把漏斗抹掉的标签还原。转换函数与原 ColKind::I64 temporal
+    // 特例同源（ExtendedValue），值字节零漂移；脏值标 null 不静默清零。
+    // 注意：ColKind::from_field_type 保持原语义不扩变体——V2/V3 二进制
+    // 载荷路径（build_block_from_raw）按 ColKind 宽度表解码存量数据，
+    // 枚举扩变体属线格式耦合改动，随 batch-4 版本门控一并做（plan54 D9
+    // 第二阶段）。
+    if let Some(ft) = field_types.get(col_idx) {
+        match ft {
+            FieldType::Date | FieldType::Time | FieldType::Timestamp => {
+                let temporal = match ft {
+                    FieldType::Date => TemporalKind::Date,
+                    FieldType::Time => TemporalKind::Time,
+                    _ => TemporalKind::Timestamp,
+                };
+                return build_typed_temporal_value_column(rows, col_idx, temporal, null_bitmap);
+            }
+            FieldType::Uuid => {
+                return build_uuid_value_column(rows, col_idx, null_bitmap);
+            }
+            FieldType::Vector { .. } => {
+                return build_vector_value_column(rows, col_idx, null_bitmap);
+            }
+            _ => {}
+        }
+    }
     match kind {
         ColKind::I64 => {
-            // Date/Time/Timestamp 列走 temporal 边界转换（第 56 轮修复：
-            // ISO 字符串静默清零 → days/us/secs），与 CompactValue 路径的
-            // build_gen_col_temporal 同构
-            let temporal = field_types.get(col_idx).and_then(|ft| match ft {
-                FieldType::Date => Some(TemporalKind::Date),
-                FieldType::Time => Some(TemporalKind::Time),
-                FieldType::Timestamp => Some(TemporalKind::Timestamp),
-                _ => None,
-            });
-            match temporal {
-                Some(kind) => build_i64_temporal_value_column(rows, col_idx, kind, null_bitmap),
-                None => build_i64_value_column(rows, col_idx, null_bitmap),
-            }
+            // （D9 后 Date/Time/Timestamp 已在前置分派走 build_typed_temporal_
+            // value_column，本臂仅剩真正的整数列：I64/Serial/数字兜底）
+            build_i64_value_column(rows, col_idx, null_bitmap)
         }
         ColKind::F64 => build_f64_value_column(rows, col_idx, null_bitmap),
         ColKind::Bool => build_bool_value_column(rows, col_idx, null_bitmap),
@@ -236,7 +255,135 @@ fn build_i64_temporal_value_column(
     TypedColumn::I64(std::sync::Arc::new(buf))
 }
 
-/// F64 列：Number→f64，String→parse，Bool→0.0/1.0，Null/缺省置 0.0 并标 null。
+/// D9（plan54 v3.4）：JSON 行写路径 temporal 专属 TypedColumn 构建。
+/// 与 [build_i64_temporal_value_column]（I64 承载时期）转换同源——Date→
+/// epoch days（i32）/ Time→当天微秒（i64）/ Timestamp→epoch 秒（i64），
+/// 仅产物从 TypedColumn::I64 升级为专属变体（落盘 PHYS 5/6/7 专属标签，
+/// 对齐旋转路径 typed_fixed_raw 分派）。值转换逻辑保持逐行复制（含
+/// Number 透传 / ISO 串边界转换 / 脏值标 null），避免 in-place 重写引入
+/// 行为漂移。
+fn build_typed_temporal_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    kind: TemporalKind,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    use pks_common::entity::extended_types::ExtendedValue;
+    let parse = |s: &str| -> Option<i64> {
+        match kind {
+            TemporalKind::Date => ExtendedValue::iso_date_to_days(s).map(|d| d as i64),
+            TemporalKind::Time => ExtendedValue::time_str_to_us(s),
+            TemporalKind::Timestamp => ExtendedValue::iso_ts_to_secs(s),
+        }
+    };
+    let mut days: Vec<i32> = Vec::new();
+    let mut i64s: Vec<i64> = Vec::new();
+    let want_days = matches!(kind, TemporalKind::Date);
+    if want_days {
+        days.reserve(rows.len());
+    } else {
+        i64s.reserve(rows.len());
+    }
+    for (i, (_, values)) in rows.iter().enumerate() {
+        let v: Option<i64> = match values.get(col_idx) {
+            Some(Value::Number(n)) => n.as_i64(),
+            Some(Value::Null) | None => None,
+            Some(Value::String(s)) => parse(s),
+            Some(Value::Bool(b)) => Some(if *b { 1 } else { 0 }),
+            _ => None,
+        };
+        match (v, want_days) {
+            (Some(x), true) => days.push(x as i32),
+            (Some(x), false) => i64s.push(x),
+            (None, _) => {
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
+                if want_days {
+                    days.push(0);
+                } else {
+                    i64s.push(0);
+                }
+            }
+        }
+    }
+    match kind {
+        TemporalKind::Date => TypedColumn::Date(std::sync::Arc::new(days)),
+        TemporalKind::Time => TypedColumn::Time(std::sync::Arc::new(i64s)),
+        TemporalKind::Timestamp => TypedColumn::Timestamp(std::sync::Arc::new(i64s)),
+    }
+}
+
+/// D9（plan54 v3.4）：JSON 行写路径 UUID 专属构建（u128 承载）。
+/// 字符串形态（"xxxxxxxx-xxxx-..."/无连字符 32 hex）经 ExtendedValue::uuid
+/// 解析 [u8;16] → u128（大端序读，与读侧 `{:032x}` 格式化互逆）；数字形态
+/// 不合法（JSON number 承载不了 128 位）标 null；与旧行为（I64 列 +
+/// `parse::<i64>` 失败清零）相比：合法 UUID 不再被清零，脏值从静默 0 变
+/// null 标记。
+fn build_uuid_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    use pks_common::entity::extended_types::ExtendedValue;
+    let mut buf = Vec::with_capacity(rows.len());
+    for (i, (_, values)) in rows.iter().enumerate() {
+        let v: Option<u128> = match values.get(col_idx) {
+            Some(Value::String(s)) => match ExtendedValue::uuid(s) {
+                Ok(ExtendedValue::Uuid(bytes)) => Some(u128::from_be_bytes(bytes)),
+                _ => None,
+            },
+            _ => None,
+        };
+        match v {
+            Some(u) => buf.push(u),
+            None => {
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
+                buf.push(0);
+            }
+        }
+    }
+    TypedColumn::Uuid(buf)
+}
+
+/// D9（plan54 v3.4）：JSON 行写路径向量专属构建。
+/// JSON 数组形态（[0.1, 0.2, …]）逐元素 as_f64→f32；维度不齐/元素非法/
+/// 非数组脏值整行标 null（与 from_values::fill_vector 的"响亮失败留给
+/// 上游 schema 校验"口径一致：列内不静默填充）。此前 Vector 列落
+/// `_ => ColKind::I64`——JSON 直写向量列被当 I64 列处理（垃圾路径，
+/// plan54 §4.1 D9 实锤）。
+fn build_vector_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    let mut buf: Vec<Box<[f32]>> = Vec::with_capacity(rows.len());
+    for (i, (_, values)) in rows.iter().enumerate() {
+        let v: Option<Box<[f32]>> = match values.get(col_idx) {
+            Some(Value::Array(arr)) => {
+                let dims_ok = arr.iter().all(|e| e.as_f64().is_some());
+                if dims_ok {
+                    Some(arr.iter().map(|e| e.as_f64().unwrap_or(0.0) as f32).collect())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        match v {
+            Some(f32s) => buf.push(f32s),
+            None => {
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
+                buf.push(Box::from([] as [f32; 0]));
+            }
+        }
+    }
+    TypedColumn::Vector(std::sync::Arc::new(buf))
+}
 fn build_f64_value_column(
     rows: &[(i64, Vec<Value>)],
     col_idx: usize,
@@ -553,9 +700,34 @@ impl super::PaxTable {
                     .unwrap_or(ColKind::I64)
             };
 
+            // D9（plan54 v3.4）：Vector 列前置分派——CompactValue::Vector 原生
+            // 承载（bitcask scan 物化产出），此前落 `_ => ColKind::I64` 垃圾
+            // 路径（plan54 §4.1 D9 实锤）。Uuid 同理前置（CompactValue 无 Uuid
+            // 变体，字符串 32hex 经 ExtendedValue 解析）。两列无 zone_map
+            // （Uuid 语义序无意义、Vector 无全序）——与 Bool 列同口径。
+            let mut null_count = 0usize;
+            if has_schema && col_idx < field_types.len() {
+                match &field_types[col_idx] {
+                    FieldType::Vector { .. } => {
+                        let (data, _zmin, _zmax) =
+                            Self::build_gen_col_vector(rows, col_idx, &mut null_bitmap, &mut null_count);
+                        col.data = data;
+                        col.null_bitmap = null_bitmap;
+                        continue;
+                    }
+                    FieldType::Uuid => {
+                        let (data, _zmin, _zmax) =
+                            Self::build_gen_col_uuid(rows, col_idx, &mut null_bitmap, &mut null_count);
+                        col.data = data;
+                        col.null_bitmap = null_bitmap;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+
             // 单列扫描：build typed buffer + 同时计算 zone_map min/max（fuse）
             // B2: schema 保证 col_idx 合法，用 get_unchecked 跳过 bounds check
-            let mut null_count = 0usize;
             let (data, zone_min, zone_max) = match kind {
                 ColKind::Str => {
                     // Decimal 列特殊处理：parse 一次存 i128 + 数值 zone map
@@ -596,6 +768,8 @@ impl super::PaxTable {
                     // '2019-01-02' 到这里是 CompactValue::SmallStr，不转会被
                     // i64 构建器标 null（DuckDB SLT qualify power 表 rank=2 零行实锤）。
                     // 转换函数与 Arrow Date32/Timestamp(s) 同构（days/secs since epoch）。
+                    // D9（plan54 v3.4）：build_gen_col_temporal 产物已升级专属
+                    // TypedColumn（Date/Time/Timestamp）+ zone_map 专属变体。
                     let temporal = if has_schema && col_idx < field_types.len() {
                         match &field_types[col_idx] {
                             FieldType::Date => Some(TemporalKind::Date),
@@ -1003,9 +1177,86 @@ impl super::PaxTable {
                 _ => None,
             }
         };
-        let mut buf = Vec::with_capacity(n);
         let mut min_v = i64::MAX;
         let mut max_v = i64::MIN;
+        let (has_data, days, i64s) = {
+            // 同一 buffer 逻辑分两个物化面（Date→i32 days；Time/Timestamp→i64）
+            let mut days: Vec<i32> = Vec::with_capacity(if matches!(kind, TemporalKind::Date) { n } else { 0 });
+            let mut i64s: Vec<i64> = Vec::with_capacity(if matches!(kind, TemporalKind::Date) { 0 } else { n });
+            // buf 仅承载哨兵判空（原实现以 buf 判 has_data；两物理面取并集口径）
+            for (i, (_, cvs)) in rows.iter().enumerate() {
+                let slice = cvs.as_ref();
+                let cv = if col_idx < slice.len() {
+                    unsafe { slice.get_unchecked(col_idx) }
+                } else {
+                    &CompactValue::Null
+                };
+                match to_i64(cv) {
+                    Some(v) => {
+                        if matches!(kind, TemporalKind::Date) {
+                            days.push(v as i32);
+                        } else {
+                            i64s.push(v);
+                        }
+                        min_v = min_v.min(v);
+                        max_v = max_v.max(v);
+                    }
+                    None => {
+                        if let Some(slot) = null_bitmap.get_mut(i) {
+                            *slot = true;
+                        }
+                        *null_count += 1;
+                        if matches!(kind, TemporalKind::Date) {
+                            days.push(0);
+                        } else {
+                            i64s.push(0);
+                        }
+                    }
+                }
+            }
+            (n > 0, days, i64s)
+        };
+        // D9（plan54 v3.4）：zone_map 升级专属变体（Date/Time/Timestamp）——
+        // zone_overlaps_hint 的 signed_int_of 已覆盖三族（i128 精确比），
+        // 此前 I64 兜底靠跨族 rank 比较只对 hint 侧 I64 可剪。原值字节零漂移
+        // （min/max 仍在同一 i64 域计算），仅标签随 TypedColumn 产物升级。
+        let (zone_min, zone_max) = if min_v <= max_v && has_data {
+            match kind {
+                TemporalKind::Date => (
+                    ColumnValue::Date(min_v as i32),
+                    ColumnValue::Date(max_v as i32),
+                ),
+                TemporalKind::Time => (
+                    ColumnValue::Time(min_v),
+                    ColumnValue::Time(max_v),
+                ),
+                TemporalKind::Timestamp => (
+                    ColumnValue::Timestamp(min_v),
+                    ColumnValue::Timestamp(max_v),
+                ),
+            }
+        } else {
+            (ColumnValue::Null, ColumnValue::Null)
+        };
+        let data = match kind {
+            TemporalKind::Date => TypedColumn::Date(std::sync::Arc::new(days)),
+            TemporalKind::Time => TypedColumn::Time(std::sync::Arc::new(i64s)),
+            TemporalKind::Timestamp => TypedColumn::Timestamp(std::sync::Arc::new(i64s)),
+        };
+        (data, zone_min, zone_max)
+    }
+
+    /// D9（plan54 v3.4）：Vector 列构建（CompactValue::Vector 原生承载 →
+    /// TypedColumn::Vector 直通）。null 行推空 Box + null 位（from_values::
+    /// fill_vector 同口径）；非 Vector 值（类型错位）标 null 不静默转。
+    /// 无 zone_map（向量无全序）——返回 Null 占位与调用方 `!= Null` 门一致。
+    fn build_gen_col_vector<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+    ) -> (TypedColumn, ColumnValue, ColumnValue) {
+        let mut buf: Vec<Box<[f32]>> = Vec::with_capacity(rows.len());
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
             let cv = if col_idx < slice.len() {
@@ -1013,12 +1264,63 @@ impl super::PaxTable {
             } else {
                 &CompactValue::Null
             };
-            match to_i64(cv) {
-                Some(v) => {
-                    buf.push(v);
-                    min_v = min_v.min(v);
-                    max_v = max_v.max(v);
+            match cv {
+                CompactValue::Vector(v) => buf.push(v.clone()),
+                CompactValue::Null => {
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                        *slot = true;
+                    }
+                    *null_count += 1;
+                    buf.push(Box::from([] as [f32; 0]));
                 }
+                _ => {
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                        *slot = true;
+                    }
+                    *null_count += 1;
+                    buf.push(Box::from([] as [f32; 0]));
+                }
+            }
+        }
+        (
+            TypedColumn::Vector(std::sync::Arc::new(buf)),
+            ColumnValue::Null,
+            ColumnValue::Null,
+        )
+    }
+
+    /// D9（plan54 v3.4）：Uuid 列构建。CompactValue 无 Uuid 变体——字符串
+    /// 形态（带/不带连字符 32 hex）经 ExtendedValue::uuid 解析 → u128
+    /// （大端序读，读侧 `{:032x}` 互逆）；数字形态承载不了 128 位，标 null。
+    /// 无 zone_map（Uuid 语义序无意义，与 Bool 列同口径）。
+    fn build_gen_col_uuid<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+    ) -> (TypedColumn, ColumnValue, ColumnValue) {
+        use pks_common::entity::extended_types::ExtendedValue;
+        let mut buf = Vec::with_capacity(rows.len());
+        for (i, (_, cvs)) in rows.iter().enumerate() {
+            let slice = cvs.as_ref();
+            let cv = if col_idx < slice.len() {
+                unsafe { slice.get_unchecked(col_idx) }
+            } else {
+                &CompactValue::Null
+            };
+            let v: Option<u128> = match cv {
+                CompactValue::SmallStr(s) => match ExtendedValue::uuid(s.as_str()) {
+                    Ok(ExtendedValue::Uuid(bytes)) => Some(u128::from_be_bytes(bytes)),
+                    _ => None,
+                },
+                CompactValue::String(s) => match ExtendedValue::uuid(s) {
+                    Ok(ExtendedValue::Uuid(bytes)) => Some(u128::from_be_bytes(bytes)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match v {
+                Some(u) => buf.push(u),
                 None => {
                     if let Some(slot) = null_bitmap.get_mut(i) {
                         *slot = true;
@@ -1028,9 +1330,11 @@ impl super::PaxTable {
                 }
             }
         }
-        let zone_min = if min_v <= max_v { ColumnValue::I64(min_v) } else { ColumnValue::Null };
-        let zone_max = if min_v <= max_v { ColumnValue::I64(max_v) } else { ColumnValue::Null };
-        (TypedColumn::I64(std::sync::Arc::new(buf)), zone_min, zone_max)
+        (
+            TypedColumn::Uuid(buf),
+            ColumnValue::Null,
+            ColumnValue::Null,
+        )
     }
 
     fn build_gen_col_i64<C: AsRef<[CompactValue]>>(
@@ -2566,6 +2870,331 @@ mod pax_write_block_build_tests {
         let mut t = crate::pax_backend::PaxTable::new(&entity);
         t.flush_buffer_compact(); // 空 compact buffer：无操作不 panic
         assert!(t.scan_all().is_empty());
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// plan54 D9 回归（v3.4，2026-09-22）：JSON 行写 / CompactValue 直写两路的
+// temporal/Uuid/Vector 专属 TypedColumn 收口。此前两类路径产物均为
+// TypedColumn::I64（PHYS_I64(0) 落盘），同列与旋转路径的 PHYS 5/6/7/18 分叉。
+// 断言三面：①产物 TypedColumn 变体（帧写侧 typed_fixed_raw 按此分派专属
+// PHYS）；②scan_rows 往返值不变（值字节零漂移——D9 只升标签不改值）；
+// ③脏值/缺列标 null 不静默清零；④存量 I64(0) 块（升级前写入）仍可读
+// （读侧 typed_get_compact 对 I64 列本就解，兼容不破坏）。
+// ═══════════════════════════════════════════════════════════════════════
+#[cfg(test)]
+mod pax_write_d9_typed_column_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    fn json_block(
+        rows: Vec<(i64, Vec<Value>)>,
+        names: &[&str],
+        types: &[FieldType],
+    ) -> super::super::pax_blocks::PaxBlock {
+        let names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        crate::pax_backend::PaxTable::build_block_from_values(&rows, &names, types)
+    }
+
+    fn compact_block(
+        rows: Vec<(i64, Vec<CompactValue>)>,
+        names: &[&str],
+        types: &[FieldType],
+    ) -> super::super::pax_blocks::PaxBlock {
+        let names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        crate::pax_backend::PaxTable::build_block_only(rows, &names, types)
+    }
+
+    fn col0(b: &super::super::pax_blocks::PaxBlock) -> &TypedColumn {
+        &b.columns[0].data
+    }
+
+    fn nulls0(b: &super::super::pax_blocks::PaxBlock) -> &[bool] {
+        &b.columns[0].null_bitmap
+    }
+
+    /// JSON 路径：Date 列 ISO 串 → TypedColumn::Date（days），脏值标 null。
+    #[test]
+    fn d9_json_date_typed_column() {
+        let b = json_block(
+            vec![
+                (1, vec![serde_json::json!("2013-06-15")]),
+                (2, vec![serde_json::json!("2024-02-29")]),
+                (3, vec![serde_json::json!("not-a-date")]),
+                (4, vec![serde_json::Value::Null]),
+            ],
+            &["d"],
+            &[FieldType::Date],
+        );
+        match col0(&b) {
+            TypedColumn::Date(v) => {
+                // epoch days 口径（node Date.UTC 实证，与既有 temporal 测试同源）
+                assert_eq!(v[0], 15_871);
+                assert_eq!(v[1], 19_782); // 2024-02-29
+                assert_eq!(v[2], 0);
+                assert_eq!(v[3], 0);
+            }
+            other => panic!("期望 Date 列，实际 {other:?}"),
+        }
+        assert_eq!(nulls0(&b), &[false, false, true, true], "脏值/缺省标 null");
+    }
+
+    /// JSON 路径：Time/Timestamp 列 → 专属 TypedColumn（us / secs）。
+    #[test]
+    fn d9_json_time_timestamp_typed_column() {
+        let b = json_block(
+            vec![
+                (1, vec![serde_json::json!("12:30:00")]),
+                (2, vec![serde_json::json!("23:59:59.5")]),
+            ],
+            &["t"],
+            &[FieldType::Time],
+        );
+        match col0(&b) {
+            TypedColumn::Time(v) => {
+                assert_eq!(v[0], 45_000_000_000, "12:30:00 → us");
+                assert_eq!(v[1], 86_399_500_000, "23:59:59.5 → us（%.f 毫秒，node 实证）");
+            }
+            other => panic!("期望 Time 列，实际 {other:?}"),
+        }
+        let b2 = json_block(
+            vec![
+                (1, vec![serde_json::json!("2019-01-02 03:04:05")]),
+                (2, vec![serde_json::json!(1_546_000_000)]),
+            ],
+            &["ts"],
+            &[FieldType::Timestamp],
+        );
+        match col0(&b2) {
+            TypedColumn::Timestamp(v) => {
+                assert_eq!(v[0], 1_546_398_245, "ISO 串 → epoch secs（与旧口径同值）");
+                assert_eq!(v[1], 1_546_000_000, "Number 直通");
+            }
+            other => panic!("期望 Timestamp 列，实际 {other:?}"),
+        }
+    }
+
+    /// JSON 路径：Uuid 列 → TypedColumn::Uuid（u128），非法串标 null。
+    #[test]
+    fn d9_json_uuid_typed_column() {
+        let b = json_block(
+            vec![
+                (1, vec![serde_json::json!("550e8400-e29b-41d4-a716-446655440000")]),
+                (2, vec![serde_json::json!("zzz")]),
+            ],
+            &["u"],
+            &[FieldType::Uuid],
+        );
+        match col0(&b) {
+            TypedColumn::Uuid(v) => {
+                assert_eq!(v[0], 0x550e8400e29b41d4a716446655440000u128);
+                assert_eq!(v[1], 0);
+            }
+            other => panic!("期望 Uuid 列，实际 {other:?}"),
+        }
+        assert!(nulls0(&b)[1], "非法 UUID 标 null");
+    }
+
+    /// JSON 路径：Vector 列 JSON 数组 → TypedColumn::Vector（f32），
+    /// 非数组脏值标 null（不再落 I64 垃圾路径）。
+    #[test]
+    fn d9_json_vector_typed_column() {
+        let b = json_block(
+            vec![
+                (1, vec![serde_json::json!([0.5, -1.0, 2.0])]),
+                (2, vec![serde_json::json!([1.0, 2.0, 3.0])]),
+                (3, vec![serde_json::json!("garbage")]),
+            ],
+            &["v"],
+            &[FieldType::Vector { dim: 3 }],
+        );
+        match col0(&b) {
+            TypedColumn::Vector(v) => {
+                assert_eq!(&*v[0], &[0.5f32, -1.0, 2.0]);
+                assert_eq!(&*v[1], &[1.0f32, 2.0, 3.0]);
+                assert!(v[2].is_empty(), "脏值空 Box 占位");
+            }
+            other => panic!("期望 Vector 列，实际 {other:?}"),
+        }
+        assert_eq!(nulls0(&b), &[false, false, true]);
+    }
+
+    /// CompactValue 路径：temporal 列 → 专属 TypedColumn + zone_map 专属变体
+    /// （signed_int_of 已覆盖三族，剪枝从 rank 放行变 i128 精确比）。
+    #[test]
+    fn d9_compact_temporal_typed_column_and_zone() {
+        let rows = vec![
+            (1, vec![CompactValue::SmallStr(pks_common::value::SmallStr::new("2019-01-02").unwrap())]),
+            (2, vec![CompactValue::SmallStr(pks_common::value::SmallStr::new("2020-03-04").unwrap())]),
+        ];
+        let b = compact_block(rows, &["d"], &[FieldType::Date]);
+        match col0(&b) {
+            TypedColumn::Date(v) => {
+                assert_eq!(v[0], 17_898); // 2019-01-02
+                assert_eq!(v[1], 18_325); // 2020-03-04
+            }
+            other => panic!("期望 Date 列，实际 {other:?}"),
+        }
+        let zm = b.columns[0].zone_map.as_ref().expect("Date 列应有 zone_map");
+        match (&zm.min, &zm.max) {
+            (pks_common::column_value::ColumnValue::Date(lo), pks_common::column_value::ColumnValue::Date(hi)) => {
+                assert_eq!((*lo, *hi), (17_898, 18_325), "zone 专属变体 Date");
+            }
+            (lo, hi) => panic!("期望 Date zone 变体，实际 {lo:?}/{hi:?}"),
+        }
+    }
+
+    /// CompactValue 路径：Vector 直通 + Uuid 字符串解析 + 非法值标 null。
+    #[test]
+    fn d9_compact_vector_uuid_typed_column() {
+        let rows = vec![
+            (
+                1,
+                vec![CompactValue::Vector(Box::new([1.0f32, 2.0]))],
+            ),
+            (2, vec![CompactValue::I64(999)]), // 类型错位 → null（不静默转）
+        ];
+        let b = compact_block(rows, &["v"], &[FieldType::Vector { dim: 2 }]);
+        match col0(&b) {
+            TypedColumn::Vector(v) => {
+                assert_eq!(&*v[0], &[1.0f32, 2.0]);
+                assert!(v[1].is_empty());
+            }
+            other => panic!("期望 Vector 列，实际 {other:?}"),
+        }
+        assert!(nulls0(&b)[1], "类型错位标 null");
+
+        let rows2 = vec![(
+            1,
+            // UUID 文本 36 字符（带连字符）> SmallStr 22B 内联上限——bitcask
+            // scan 物化产出的是 CompactValue::String（堆串），本测试同构。
+            // SmallStr 形态（≤22B，如无连字符 32hex 也 32>22 装不下）实际
+            // 装不下合法 UUID，build_gen_col_uuid 的 SmallStr 臂按防御保留。
+            vec![CompactValue::String(
+                "550e8400-e29b-41d4-a716-446655440000".to_string(),
+            )],
+        )];
+        let b2 = compact_block(rows2, &["u"], &[FieldType::Uuid]);
+        match col0(&b2) {
+            TypedColumn::Uuid(v) => assert_eq!(v[0], 0x550e8400e29b41d4a716446655440000u128),
+            other => panic!("期望 Uuid 列，实际 {other:?}"),
+        }
+    }
+
+    /// scan_rows 往返：值语义零漂移（Date 读回 I64(days)，与升级前 JSON
+    /// 路径的 temporal 值同口径——typed_get_compact 对专属变体产 I64）。
+    #[test]
+    fn d9_scan_roundtrip_value_semantics_unchanged() {
+        let b = json_block(
+            vec![
+                (1, vec![serde_json::json!("2019-01-02")]),
+                (2, vec![serde_json::json!("2020-03-04")]),
+            ],
+            &["d"],
+            &[FieldType::Date],
+        );
+        let names = vec!["d".to_string()];
+        let back = b.scan_rows(&names);
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].values[0], CompactValue::I64(17_898));
+        assert_eq!(back[1].values[0], CompactValue::I64(18_325));
+    }
+
+    /// 存量兼容：升级前写入的 I64 承载 Date 列（手构 TypedColumn::I64 +
+    /// FieldType::Date schema）读回仍解——读侧 typed_get_compact 按
+    /// TypedColumn 变体分派，I64 列照旧产 CompactValue::I64。
+    #[test]
+    fn d9_legacy_i64_date_block_still_readable() {
+        let mut b = super::super::pax_blocks::PaxBlock::new(1);
+        b.row_count = 2;
+        b.keys = vec![1, 2];
+        b.deleted = vec![false, false];
+        b.columns[0].row_count = 2;
+        b.columns[0].data =
+            TypedColumn::I64(std::sync::Arc::new(vec![17_898, 18_325]));
+        b.columns[0].null_bitmap = vec![false, false];
+        let names = vec!["d".to_string()];
+        let back = b.scan_rows(&names);
+        assert_eq!(back[0].values[0], CompactValue::I64(17_898), "存量 I64 块读回不坏");
+    }
+
+    /// v5 落盘往返（D9 实锤"重启读回不坏"）：JSON 写产专属 TypedColumn →
+    /// PaxBlock → build_v5_frame 走专属车道（Date→PHYS_DATE fixed / Vector→
+    /// enc12 VECTOR）→ v5 列帧读回 → TypedColumn 变体 + 值级一致。
+    /// Date 尾数丢失回归：D9 前 JSON 路径落 I64(0)，与旋转路径同列双 PHYS
+    /// 分叉（plan54 §2.3 D7 表）；本测试钉死统一后的专属车道。
+    #[test]
+    fn d9_v5_frame_roundtrip_typed_columns() {
+        use crate::pax_backend::utils::pax_io_v5::{build_v5_frame, read_column_block_v5_from_slice};
+
+        // Date：JSON 写 → 专属 TypedColumn::Date → fixed 车道（PHYS_DATE 4B）
+        let jb = json_block(
+            vec![
+                (1, vec![serde_json::json!("2019-01-02")]),
+                (2, vec![serde_json::json!("2020-03-04")]),
+            ],
+            &["d"],
+            &[FieldType::Date],
+        );
+        let mut col = crate::columnar_store::ColumnBlock::from_values(
+            vec![pks_common::column_value::ColumnValue::Null; 0],
+        );
+        col.data = jb.columns[0].data.clone();
+        col.row_count = 2;
+        col.null_bitmap = jb.columns[0].null_bitmap.clone();
+        col.finalize();
+        let frame = build_v5_frame(&col).expect("date frame");
+        let (back, _) = read_column_block_v5_from_slice(&frame).expect("date read back");
+        match &back.data {
+            TypedColumn::Date(v) => assert_eq!(&**v, &[17_898, 18_325], "Date 值级往返"),
+            other => panic!("期望 Date，得到 {other:?}"),
+        }
+
+        // Vector：JSON 数组写 → TypedColumn::Vector → enc12 VECTOR 车道
+        let vb = json_block(
+            vec![
+                (1, vec![serde_json::json!([1.0, 2.0, 3.0])]),
+                (2, vec![serde_json::json!([4.0, 5.0, 6.0])]),
+            ],
+            &["v"],
+            &[FieldType::Vector { dim: 3 }],
+        );
+        let mut vcol = crate::columnar_store::ColumnBlock::from_values(
+            vec![pks_common::column_value::ColumnValue::Null; 0],
+        );
+        vcol.data = vb.columns[0].data.clone();
+        vcol.row_count = 2;
+        vcol.null_bitmap = vb.columns[0].null_bitmap.clone();
+        vcol.finalize();
+        let vframe = build_v5_frame(&vcol).expect("vector frame");
+        let (vback, _) = read_column_block_v5_from_slice(&vframe).expect("vector read back");
+        match &vback.data {
+            TypedColumn::Vector(v) => {
+                assert_eq!(&*v[0], &[1.0f32, 2.0, 3.0]);
+                assert_eq!(&*v[1], &[4.0f32, 5.0, 6.0]);
+            }
+            other => panic!("期望 Vector，得到 {other:?}"),
+        }
+
+        // Uuid：JSON 写 → TypedColumn::Uuid → fixed 车道（PHYS_UUID 16B）
+        let ub = json_block(
+            vec![(1, vec![serde_json::json!("550e8400-e29b-41d4-a716-446655440000")])],
+            &["u"],
+            &[FieldType::Uuid],
+        );
+        let mut ucol = crate::columnar_store::ColumnBlock::from_values(
+            vec![pks_common::column_value::ColumnValue::Null; 0],
+        );
+        ucol.data = ub.columns[0].data.clone();
+        ucol.row_count = 1;
+        ucol.null_bitmap = ub.columns[0].null_bitmap.clone();
+        ucol.finalize();
+        let uframe = build_v5_frame(&ucol).expect("uuid frame");
+        let (uback, _) = read_column_block_v5_from_slice(&uframe).expect("uuid read back");
+        match &uback.data {
+            TypedColumn::Uuid(v) => assert_eq!(v[0], 0x550e8400e29b41d4a716446655440000u128),
+            other => panic!("期望 Uuid，得到 {other:?}"),
+        }
     }
 }
 

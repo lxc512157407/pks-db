@@ -73,6 +73,10 @@ fn field_type_value_size(ft: &FieldType) -> usize {
         }
         // batch-3：向量 = tag + u32 len + dim×4B（f32 平铺）
         FieldType::Vector { dim } => 1 + 4 + *dim as usize * 4,
+        // Interval（plan54 D11①）：预估上界 = tag + Arrow MonthDayNano
+        // 三元组 16B（months i32 + days i32 + nanos i64）——热区仅预估尺寸
+        // 用于容量规划，非精确承诺
+        FieldType::Interval { .. } => 1 + 16,
     }
 }
 

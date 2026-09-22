@@ -95,6 +95,22 @@ impl ExtendedValue {
         Some(naive.and_utc().timestamp())
     }
 
+    /// ISO 时间戳串 "YYYY-MM-DD[ T]HH:MM:SS[.ffffff]" → 自纪元**微秒**数
+    /// （plan54 D4 配套，2026-09-22：亚秒字面量不再丢失；与 [iso_ts_to_secs]
+    /// 同一写路径边界，格式集相同。无时区后缀按 UTC 解析；非法格式 None）。
+    pub fn iso_ts_to_micros(s: &str) -> Option<i64> {
+        let t = s.trim();
+        let naive = chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S%.f")
+            .or_else(|_| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f"))
+            .ok()
+            .or_else(|| {
+                chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d")
+                    .ok()
+                    .and_then(|d| d.and_hms_opt(0, 0, 0))
+            })?;
+        Some(naive.and_utc().timestamp_micros())
+    }
+
     /// 时间串 "HH:MM[:SS[.ffffff]]"（兼容 12 小时 `HH:MM:SS AM/PM`）→ 当天
     /// 微秒。Time 列写路径边界转换（schema 为 Time 的列收字符串字面量）与
     /// read_csv 时间列提升共用（2026-09-15 type_detection TIME 实锤）。

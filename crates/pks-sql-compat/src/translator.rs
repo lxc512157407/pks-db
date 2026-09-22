@@ -30,7 +30,8 @@ pub fn sql_data_type_to_field_type(
         | Dt::Int64
         | Dt::BigInt(_)
         | Dt::SmallInt(_)
-        | Dt::MediumInt(_) => FieldType::I64,
+        | Dt::MediumInt(_)
+        | Dt::TinyInt(_) => FieldType::I64,
         // 无符号整数 → 仍 I64（存储层未区分无符号，按有符号存）
         Dt::IntUnsigned(_)
         | Dt::IntegerUnsigned(_)
@@ -39,7 +40,8 @@ pub fn sql_data_type_to_field_type(
         | Dt::BigIntUnsigned(_)
         | Dt::SmallIntUnsigned(_)
         | Dt::MediumIntUnsigned(_)
-        | Dt::Int2Unsigned(_) => FieldType::I64,
+        | Dt::Int2Unsigned(_)
+        | Dt::TinyIntUnsigned(_) => FieldType::I64,
         // 浮点族 → F64
         Dt::Float(_)
         | Dt::Float4
@@ -52,6 +54,9 @@ pub fn sql_data_type_to_field_type(
         Dt::FloatUnsigned(_) | Dt::DoubleUnsigned(_) | Dt::DoublePrecisionUnsigned => {
             FieldType::F64
         }
+        // 同义词漏网补齐（plan54 D11② 2026-09-22）：RealUnsigned 与 Real 同语义；
+        // Float32（CH/PG 方言）即单精度 → F64 归一
+        Dt::RealUnsigned | Dt::Float32 => FieldType::F64,
         // Decimal/Numeric → Decimal{precision, scale}（保留精度标度，消除导入 F64 精度损失）
         Dt::Decimal(info)
         | Dt::Numeric(info)
@@ -63,9 +68,23 @@ pub fn sql_data_type_to_field_type(
         Dt::Boolean | Dt::Bool => FieldType::Bool,
         // 日期/时间族
         Dt::Date => FieldType::Date,
-        Dt::Timestamp(_, _) | Dt::TimestampNtz(_) | Dt::Datetime(_) | Dt::Time(_, _) => {
+        // TIME → FieldType::Time（plan54 D2 修复 2026-09-22）：此前与 Timestamp
+        // 归并，DDL 声明与 schema API（FieldDef 可声明 Time）不一致；写路径
+        // TemporalKind::Time（pax_table_write.rs 两处）与 Arrow 出口
+        // Time64(Microsecond) 均已就绪，仅本入口缺映射
+        Dt::Time(_, _) => FieldType::Time,
+        Dt::Timestamp(_, _) | Dt::TimestampNtz(_) | Dt::Datetime(_) => {
             FieldType::Timestamp
         }
+        // INTERVAL → 原生 FieldType::Interval（plan54 D11①，2026-09-22 用户
+        // 拍板：无法映射既有类型就新编原生变体——月不定长塞 F64 秒丢月语义、
+        // 塞 String 丢类型语义）。sqlparser 的 fields 限定域（YEAR TO MONTH
+        // 等）折叠为 leading_field 字符串（小写规范形，如 "year_to_month"），
+        // 亚秒精度透传；值形态 = Arrow Interval(MonthDayNano) 三元组同构。
+        Dt::Interval { fields, precision } => FieldType::Interval {
+            leading_field: fields.as_ref().map(interval_fields_slug),
+            second_precision: precision.map(|p| u8::try_from(p.min(9)).unwrap_or(9)),
+        },
         // 字符串族
         Dt::Varchar(_)
         | Dt::Nvarchar(_)
@@ -73,6 +92,7 @@ pub fn sql_data_type_to_field_type(
         | Dt::Character(_)
         | Dt::CharacterVarying(_)
         | Dt::CharacterLargeObject(_)
+        | Dt::CharLargeObject(_)
         | Dt::String(_)
         | Dt::Text
         | Dt::TinyText
@@ -84,6 +104,7 @@ pub fn sql_data_type_to_field_type(
         | Dt::Binary(_)
         | Dt::Varbinary(_)
         | Dt::Bytea
+        | Dt::Bytes(_)
         | Dt::TinyBlob
         | Dt::MediumBlob
         | Dt::LongBlob
@@ -100,8 +121,119 @@ pub fn sql_data_type_to_field_type(
         },
         // JSON → String（plans/1 §1.1 "Json→Utf8"，存储层统一按字符串存 JSON 文本）
         Dt::JSON | Dt::JSONB => FieldType::String,
+        // BIT/SET（MySQL 系类型，plan55 外部语料兼容 2026-09-21）：
+        // MySQL BIT(n) 语义是 n 位二进制串（b'1' 字面量）；PKS 无位串类型，
+        // 按 Bytes 存（位串原始字节序列；fast_scan 走 V2 Bytes 路径避开
+        // V3 位 packed 协议的 shift overflow——BATCH-11 第二批曾试用
+        // BIT→I64 但触发 fast_scan.rs:287 panic，因 V3 仍按 1-bit/format
+        // 解析 64-bit 整数）。
+        // MySQL SET('a','b') 是多值枚举集合；映射 Enum（成员即合法值域）。
+        // 此前两者均落入 `_ => Err` 分支 → CREATE TABLE 报"暂未映射"
+        // → 表建不出 → 后续语句 table not found 级联（partition_datatype
+        // 等语料文件实锤，MySQL 台账 ~680 条 t1 not found 的组成部分）。
+        Dt::Bit(_) | Dt::BitVarying(_) | Dt::VarBit(_) => FieldType::Bytes,
+        Dt::Set(members) => FieldType::Enum {
+            values: members.clone(),
+        },
+        // MySQL YEAR（BATCH-11 第二批：partition_datatype 语料）——年份语义，
+        // 存算均按数字（1901~2155），映射 I64
+        Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("year") => FieldType::I64,
+        // GEOMETRY 族（BATCH-14：gis-rtree 等 gis 语料）与 FIXED（MySQL
+        // NUMERIC 同义词，fk_datatypes 语料）——sqlparser 解析为 Custom，
+        // 此前落 `_ => Err` → CREATE 失败 → 全文件 table not found 级联。
+        // PKS 无空间类型，GEOMETRY 族按 Bytes 存原始 WKB 文本；FIXED 即
+        // DECIMAL 语义但精度标度缺席，降级 String 保 CREATE 可行（表能建
+        // 是级联链的第一张骨牌；数值精度损失由语料侧 ST_* 断言缺失掩盖）。
+        Dt::Custom(name, _)
+            if {
+                let n = name.to_string();
+                n.eq_ignore_ascii_case("geometry")
+                    || n.eq_ignore_ascii_case("point")
+                    || n.eq_ignore_ascii_case("linestring")
+                    || n.eq_ignore_ascii_case("polygon")
+                    || n.eq_ignore_ascii_case("multipoint")
+                    || n.eq_ignore_ascii_case("multilinestring")
+                    || n.eq_ignore_ascii_case("multipolygon")
+                    || n.eq_ignore_ascii_case("geomcollection")
+                    || n.eq_ignore_ascii_case("geometrycollection")
+            } =>
+        {
+            FieldType::Bytes
+        }
+        Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("fixed") => FieldType::String,
+        // NCHAR/NCHAR VARYING/NVARCHAR（国家标准字符集，fk_datatypes.slt）——sqlparser
+        // 无对应枚举走 Custom；语义=定长/变长字符串 → String（BATCH-19）
+        Dt::Custom(name, _)
+            if {
+                let n = name.to_string();
+                n.eq_ignore_ascii_case("nchar")
+                    || n.eq_ignore_ascii_case("nchar varying")
+                    || n.eq_ignore_ascii_case("nvarchar")
+            } =>
+        {
+            FieldType::String
+        }
         // UUID
         Dt::Uuid => FieldType::Uuid,
+        // 数组（sqlparser 原生 AST 变体；`ARRAY<INT>` / `INT[]` / `Array(Int64)`
+        // 三种括号形态）→ FieldType::Array——plan54 D10（v3.4）：存储层 enc 13
+        // LIST 帧读写闭环 + 值层 TypedColumn::List + Arrow List 桥均就绪，此前
+        // 落 `_ => Err` → CREATE TABLE 报"暂未映射" → 表建不出。
+        // SquareBracket 的 size（`INT[10]` 定长语义）→ FieldType.length。
+        Dt::Array(elem) => match elem {
+            sqlparser::ast::ArrayElemTypeDef::AngleBracket(inner)
+            | sqlparser::ast::ArrayElemTypeDef::Parenthesis(inner) => FieldType::Array {
+                element_type: Box::new(sql_data_type_to_field_type(inner)?),
+                length: None,
+            },
+            sqlparser::ast::ArrayElemTypeDef::SquareBracket(inner, size) => FieldType::Array {
+                element_type: Box::new(sql_data_type_to_field_type(inner)?),
+                length: size.map(|s| s as usize),
+            },
+            sqlparser::ast::ArrayElemTypeDef::None => {
+                return Err(
+                    "裸 ARRAY 无元素类型（请写 ARRAY<INT> / INT[] 显式元素类型）".into(),
+                );
+            }
+        },
+        // STRUCT（DuckDB `STRUCT(a INT)` 括号形 / BigQuery `STRUCT<a INT64>` 尖括号形）
+        // → FieldType::Struct——D10 同上：enc 14 STRUCT 帧闭环 + TypedColumn::Struct
+        // 就绪。匿名位置字段（PG `STRUCT(INT, TEXT)` 惯例）按序生成占位名
+        // col0/col1——盘上 enc 14 字段名节要求非空字段名（plan46 附录 C）。
+        Dt::Struct(fields, _) => FieldType::Struct {
+            fields: fields
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    Ok(crate::entity::field::FieldDef {
+                        name: f
+                            .field_name
+                            .as_ref()
+                            .map(|n| n.value.clone())
+                            .unwrap_or_else(|| format!("col{i}")),
+                        field_type: sql_data_type_to_field_type(&f.field_type)?,
+                        ..Default::default()
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+        },
+        // VECTOR(dim) → FieldType::Vector——D10：enc 12 VECTOR 帧闭环 +
+        // TypedColumn::Vector + Arrow FixedSizeList 桥就绪。sqlparser 0.62 无
+        // vector 关键字，`VECTOR(128)` 落 Custom(name, modifiers)——Custom 匹配
+        // 先例：YEAR / FIXED / NCHAR（上方各臂）。scalar_type 首版恒 f32
+        // （plan46 §4.3.3），dim 必须落在 u16。
+        Dt::Custom(name, modifiers) if name.to_string().eq_ignore_ascii_case("vector") => {
+            let dim_raw = modifiers
+                .first()
+                .ok_or_else(|| "VECTOR 缺维度参数（写法 VECTOR(dim)，如 VECTOR(128)）".to_string())?;
+            let dim: u16 = dim_raw.parse().map_err(|_| {
+                format!("VECTOR 维度 '{dim_raw}' 非法（须 1~65535 的整数）")
+            })?;
+            if dim == 0 {
+                return Err("VECTOR 维度不能为 0".into());
+            }
+            FieldType::Vector { dim }
+        }
         // 其余未覆盖 → 显式报错（注释撒谎清扫 2026-09-09：原注释称"兜底 String"，
         // 但实现直接 return Err；错误消息也自相矛盾。行为本身合理，但注释误导维护者）。
         _ => {
@@ -110,6 +242,29 @@ pub fn sql_data_type_to_field_type(
             ));
         }
     })
+}
+
+/// IntervalFields（PG 限定域）→ 小写规范形 slug（"year_to_month" 等）。
+/// 存进 FieldType::Interval.leading_field 供 roundtrip 与显示；值语义不依赖
+/// 该域（MonthDayNano 三元组全域承载），仅作 DDL 保真。
+fn interval_fields_slug(f: &sqlparser::ast::IntervalFields) -> String {
+    use sqlparser::ast::IntervalFields as F;
+    match f {
+        F::Year => "year",
+        F::Month => "month",
+        F::Day => "day",
+        F::Hour => "hour",
+        F::Minute => "minute",
+        F::Second => "second",
+        F::YearToMonth => "year_to_month",
+        F::DayToHour => "day_to_hour",
+        F::DayToMinute => "day_to_minute",
+        F::DayToSecond => "day_to_second",
+        F::HourToMinute => "hour_to_minute",
+        F::HourToSecond => "hour_to_second",
+        F::MinuteToSecond => "minute_to_second",
+    }
+    .to_string()
 }
 
 /// ExactNumberInfo（DECIMAL 精度标度）→ Decimal{precision, scale}。
@@ -674,6 +829,31 @@ fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>
                         .collect::<Result<_, _>>()
                 })
                 .collect::<Result<_, _>>()?;
+            // BATCH-16：VALUES 含函数调用等非常量表达式时，DSQP 行模型无法求值
+            //（extract_expr_value 对函数落 None → 补 NULL → NOT NULL 违约/值静默
+            // 丢失，binary.slt unhex/repeat 实锤）。显式 Err 让 route 层降级
+            // DataFusion（ctx.sql → insert_into，DF 内置 repeat 与注册 UDF 真求值）。
+            // 判据与 extract_expr_value 的常量面一致：Value / TypedString /
+            // 一元负号数字之外的表达式全部视为非常量。
+            for row in &values.rows {
+                for expr in row.iter() {
+                    let is_constant = matches!(
+                        expr,
+                        sqlparser::ast::Expr::Value(_)
+                            | sqlparser::ast::Expr::TypedString(_)
+                            | sqlparser::ast::Expr::UnaryOp {
+                                op: sqlparser::ast::UnaryOperator::Minus,
+                                ..
+                            }
+                    );
+                    if !is_constant {
+                        return Err(
+                            "INSERT VALUES contains non-constant expressions; DataFusion path required"
+                                .into(),
+                        );
+                    }
+                }
+            }
             if rows.len() > MAX_INSERT_ROWS {
                 return Err(format!(
                     "INSERT row count exceeds limit ({}), current: {}",
@@ -762,6 +942,241 @@ mod tests {
         }
     }
 
+    /// 指定方言的 CREATE TABLE 首列类型（D10：ARRAY/STRUCT 括号形态按方言能力面分流）
+    fn ddl_ft_with(
+        sql: &str,
+        dialect: &dyn sqlparser::dialect::Dialect,
+    ) -> Result<crate::entity::field::FieldType, String> {
+        match Parser::parse_sql(dialect, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+        {
+            Statement::CreateTable(ct) => sql_data_type_to_field_type(&ct.columns[0].data_type),
+            _ => panic!("expected create table"),
+        }
+    }
+
+    /// GenericDialect CREATE TABLE 首列类型（ARRAY<>/[] 后缀 / STRUCT<> 尖括号形）
+    fn generic_ddl_ft(sql: &str) -> Result<crate::entity::field::FieldType, String> {
+        ddl_ft_with(sql, &GenericDialect {})
+    }
+
+/// 回归（plan54 D10，2026-09-22）：VECTOR/ARRAY/STRUCT 的 SQL DDL 入口。
+/// 此前三类落 `_ => Err`（"暂未映射"）→ CREATE TABLE 建不出，向量/嵌套
+/// 列只能走 DSQP schema API。存储层 enc 12/13/14 帧读写 + 值层
+/// TypedColumn::Vector/List/Struct + Arrow 桥全就绪，本测试钉死 DDL 门面
+/// 映射；错误面（缺参/非法 dim/裸 ARRAY）同步锚定。
+#[test]
+fn test_type_map_vector_array_struct_ddl() {
+    use crate::entity::field::FieldType;
+    use sqlparser::ast::DataType as Dt;
+
+    // ── VECTOR(dim)：Custom(name, modifiers) 匹配（先例 YEAR/FIXED）──
+    assert_eq!(
+        dbg_ft(&generic_ddl_ft("create table t (v vector(128))").unwrap()),
+        "Vector { dim: 128 }"
+    );
+    assert_eq!(
+        dbg_ft(&generic_ddl_ft("create table t (v VECTOR(3))").unwrap()),
+        "Vector { dim: 3 }",
+        "大小写不敏感"
+    );
+    // 错误面：缺参 / 非法值 / 零维 / 超 u16 域
+    assert!(
+        generic_ddl_ft("create table t (v vector)")
+            .unwrap_err()
+            .contains("VECTOR"),
+        "裸 VECTOR 缺 dim 应报错"
+    );
+    assert!(generic_ddl_ft("create table t (v vector(abc))").is_err());
+    assert!(generic_ddl_ft("create table t (v vector(0))").is_err());
+    assert!(generic_ddl_ft("create table t (v vector(99999))").is_err());
+
+    // ── ARRAY<INT> / INT[]：sqlparser 原生 Array 变体，两种括号形态 ──
+    assert_eq!(
+        dbg_ft(&generic_ddl_ft("create table t (a array<int>)").unwrap()),
+        "Array { element_type: I64, length: None }"
+    );
+    // INT[10] 定长语义 → length
+    assert_eq!(
+        dbg_ft(&generic_ddl_ft("create table t (a int[10])").unwrap()),
+        "Array { element_type: I64, length: Some(10) }"
+    );
+    // 嵌套递归：ARRAY<ARRAY<INT>> 走同一映射
+    assert_eq!(
+        dbg_ft(&generic_ddl_ft("create table t (a array<array<int>>)").unwrap()),
+        "Array { element_type: Array { element_type: I64, length: None }, length: None }"
+    );
+    // 递归错误传播：元素类型未映射 → 整体报错（不静默降级）
+    assert!(generic_ddl_ft("create table t (a array<vector>)").is_err());
+    // 裸 ARRAY 两层拒绝：
+    // ① 文本层——GenericDialect 不支持无元素类型的 ARRAY（探针实证：parse
+    //    直接报 "Expected: <"），ddl_ft_with 内部 unwrap parse 不可用；
+    // ② AST 层——手工构造 ArrayElemTypeDef::None 测映射层错误消息。
+    assert!(Parser::parse_sql(&GenericDialect {}, "create table t (a array)").is_err());
+    let bare = sql_data_type_to_field_type(&Dt::Array(sqlparser::ast::ArrayElemTypeDef::None));
+    assert!(bare.unwrap_err().contains("元素类型"));
+
+    // ── STRUCT：尖括号形（GenericDialect）/ 括号形（DuckDB 方言）──
+    let st = generic_ddl_ft("create table t (s struct<a int, b varchar(10)>)").unwrap();
+    match st {
+        FieldType::Struct { fields } => {
+            assert_eq!(fields.len(), 2);
+            assert_eq!(fields[0].name, "a");
+            assert!(matches!(fields[0].field_type, FieldType::I64));
+            assert_eq!(fields[1].name, "b");
+            assert!(matches!(fields[1].field_type, FieldType::String));
+        }
+        other => panic!("expected Struct, got {other:?}"),
+    }
+    let st2 = ddl_ft_with(
+        "create table t (s struct(x double, y double))",
+        &sqlparser::dialect::DuckDbDialect {},
+    )
+    .unwrap();
+    assert!(
+        matches!(&st2, FieldType::Struct { fields } if fields.len() == 2
+            && matches!(fields[1].field_type, FieldType::F64)),
+        "DuckDB 括号形 STRUCT"
+    );
+    // 匿名位置字段 → col0/col1 占位名（enc 14 字段名节要求非空，plan46 附录 C）
+    let anon = sql_data_type_to_field_type(&Dt::Struct(
+        vec![sqlparser::ast::StructField {
+            field_name: None,
+            field_type: Dt::Int(None),
+            options: None,
+        }],
+        sqlparser::ast::StructBracketKind::Parentheses,
+    ))
+    .unwrap();
+    assert!(
+        matches!(&anon, FieldType::Struct { fields } if fields[0].name == "col0"),
+        "匿名字段按序占位命名"
+    );
+}
+
+/// 回归（2026-09-21，plan55 外部语料兼容；BATCH-11 第一/二批）：
+/// MySQL BIT/SET 类型此前落入 `_ => Err` 分支 → CREATE TABLE 报"暂未映射"
+/// → 表建不出 → 后续语句 table not found 级联。
+/// 第一批 BIT→String；第二批一度试 BIT→I64（数字语义对齐 MySQL），
+/// 但触发 bitcask fast_scan.rs:287 V3 位 packed 协议 shift overflow，
+/// 回退到 Bytes（位串字节序列；fast_scan 走 V2 Bytes 路径稳定）。
+#[test]
+fn test_type_map_mysql_bit_set_family() {
+    // MySQL 方言真实解析路径（BIT(n)/SET('a','b') 仅 MySQL 方言可解析）
+    assert_eq!(
+        dbg_ft(&mysql_ddl_ft("create table t1 (a bit)")),
+        "Bytes",
+        "MySQL BIT 无参形态"
+    );
+    assert_eq!(
+        dbg_ft(&mysql_ddl_ft("create table t1 (a bit(8))")),
+        "Bytes",
+        "MySQL BIT(8) 带参形态"
+    );
+    assert_eq!(
+        dbg_ft(&mysql_ddl_ft("create table t1 (a set('x','y'))")),
+        "Enum { values: [\"x\", \"y\"] }",
+        "MySQL SET 多值枚举"
+    );
+    // PG 方言 BIT（BitVarying/VarBit 变体直接构造）
+    use sqlparser::ast::DataType as Dt;
+    assert_eq!(
+        dbg_ft(&sql_data_type_to_field_type(&Dt::BitVarying(Some(4))).unwrap()),
+        "Bytes"
+    );
+    assert_eq!(
+        dbg_ft(&sql_data_type_to_field_type(&Dt::VarBit(None)).unwrap()),
+        "Bytes"
+    );
+// TINYINT / YEAR（BATCH-11 第二批）已映射 → Ok(I64)
+        assert_eq!(dbg_ft(&cast_ft("TINYINT").unwrap()), "I64");
+        assert_eq!(dbg_ft(&cast_ft("YEAR").unwrap()), "I64");
+        // BIT v2 回归：first_batch（PG BIT VARYING） → Bytes
+        assert_eq!(dbg_ft(&cast_ft("BIT VARYING(4)").unwrap()), "Bytes");
+}
+
+    /// 回归（BATCH-14，2026-09-21）：GEOMETRY 族 / FIXED Custom 类型映射。
+    /// 此前落 `_ => Err`（"暂未映射"）→ CREATE 失败 → gis-rtree / fk_datatypes
+    /// 全文件 table not found 级联。GEOMETRY 族→Bytes（WKB 原始字节），
+    /// FIXED→String（DECIMAL 同义词、精度缺席降级）。
+    #[test]
+    fn test_type_map_geometry_fixed_custom() {
+        for ty in ["GEOMETRY", "POINT", "LINESTRING", "POLYGON"] {
+            assert_eq!(
+                dbg_ft(&mysql_ddl_ft(&format!("create table t1 (g {ty} not null)"))),
+                "Bytes",
+                "{ty} 应映射 Bytes"
+            );
+        }
+        assert_eq!(
+            dbg_ft(&mysql_ddl_ft("create table t1 (c FIXED not null)")),
+            "String",
+            "FIXED 应映射 String"
+        );
+        // 未知 Custom 仍然显式报错（兜底门不被本批冲开）
+        assert!(cast_ft("UNKNOWN_TYPE_XYZ").is_err());
+}
+
+    /// 回归（BATCH-11，2026-09-21）：parse_sql 三级 fallback + 分区剥离链。
+    /// MySQL PARTITION BY DDL 此前 tokenize 成功但语法失败 → `?` 直接传播，
+    /// MySQL/Generic fallback 从未生效 → stmt=None 落 DF → DF 同样拒收 →
+    /// 表建不出 → 后续语句 table not found 级联（partition_pruning 等语料
+    /// 文件 43+ 条/文件 实锤）。四级降级后：
+    /// - KEY/HASH 简单形态：Generic 直接解析（partition_by 字段进 AST）
+    /// - RANGE/LIST + 分区定义列表：strip_partition_clause 剥离后解析
+    #[test]
+    fn test_parse_sql_partition_ddl_fallback() {
+        // 简单形态：Generic 级接住
+        let stmts = crate::parser::parse_sql("create table t1 (a int) partition by key (a)")
+            .expect("KEY 形态应经 fallback 解析成功");
+        assert!(matches!(stmts[0], Statement::CreateTable(_)));
+
+        // 带分区定义列表：剥离降级后解析
+        let stmts = crate::parser::parse_sql(
+            "create table t1 (a int) partition by range (a) (partition p0 values less than (1))",
+        )
+        .expect("RANGE+分区列表形态应经剥离降级解析成功");
+        match &stmts[0] {
+            Statement::CreateTable(ct) => {
+                assert_eq!(ct.columns.len(), 1, "列定义在剥离后必须保留");
+                assert!(
+                    ct.partition_by.is_none(),
+                    "分区子句剥离后 AST 不应含 partition_by"
+                );
+            }
+            _ => panic!("expected create table"),
+        }
+
+        // 纯 SELECT 正常解析路径不受降级链影响
+        assert!(crate::parser::parse_sql("select * from t").is_ok());
+    }
+
+    /// strip_partition_clause 单元：括号深度感知——列定义内的 `partition`
+    /// 字样（列名）不误剥；顶层 PARTITION BY 截断到尾。
+    #[test]
+    fn test_strip_partition_clause_depth_aware() {
+        use crate::parser::strip_partition_clause;
+        // 顶层分区子句：截断
+        let s = strip_partition_clause(
+            "create table t1 (a int, b int) partition by range (a) (partition p0 values less than (1))",
+        )
+        .expect("应剥离");
+        assert!(s.to_lowercase().contains("partition by") == false);
+        assert!(s.contains("b int)"), "列定义完整保留: {s}");
+
+        // 列名含 partition：不剥（深度 > 0）——返回 None（顶层无 PARTITION BY 词组）
+        assert!(
+            strip_partition_clause("create table t1 (partition int)").is_none(),
+            "列定义内的 partition 字样不误剥"
+        );
+
+        // 非 CREATE TABLE：None
+        assert!(strip_partition_clause("select 1 partition by x").is_none());
+    }
+
     #[test]
     fn test_type_map_int_family() {
         for sql in ["INT", "INTEGER", "BIGINT", "SMALLINT"] {
@@ -790,6 +1205,56 @@ mod tests {
         for dt in [Dt::Float4, Dt::Float8, Dt::Float64, Dt::DoublePrecision] {
             assert_eq!(dbg_ft(&sql_data_type_to_field_type(&dt).unwrap()), "F64");
         }
+    }
+
+    /// plan54 D2（2026-09-22）：TIME 独立映射 FieldType::Time，不再归并 Timestamp
+    #[test]
+    fn test_type_map_time_not_timestamp() {
+        assert_eq!(dbg_ft(&cast_ft("TIME").unwrap()), "Time");
+        // 带精度形态 TIME(6) 同臂
+        assert_eq!(dbg_ft(&cast_ft("TIME(6)").unwrap()), "Time");
+        // TIMESTAMP 族回归：仍 Timestamp（未被误伤）
+        assert_eq!(dbg_ft(&cast_ft("TIMESTAMP").unwrap()), "Timestamp");
+        assert_eq!(dbg_ft(&cast_ft("DATETIME").unwrap()), "Timestamp");
+    }
+
+    /// plan54 D11①（2026-09-22）：INTERVAL → 原生 Interval 变体（leading_field
+    /// slug 化、second_precision 透传封顶 9）
+    #[test]
+    fn test_type_map_interval_native() {
+        use sqlparser::ast::DataType as Dt;
+        // 裸 INTERVAL：全域
+        assert_eq!(
+            dbg_ft(&sql_data_type_to_field_type(&Dt::Interval { fields: None, precision: None }).unwrap()),
+            r#"Interval { leading_field: None, second_precision: None }"#
+        );
+        // INTERVAL YEAR TO MONTH：限定域 slug
+        assert_eq!(
+            dbg_ft(&sql_data_type_to_field_type(&Dt::Interval {
+                fields: Some(sqlparser::ast::IntervalFields::YearToMonth),
+                precision: None,
+            }).unwrap()),
+            r#"Interval { leading_field: Some("year_to_month"), second_precision: None }"#
+        );
+        // CAST 路径：INTERVAL SECOND(3)
+        let ft = cast_ft("INTERVAL SECOND(3)").unwrap();
+        match ft {
+            crate::entity::field::FieldType::Interval { leading_field, second_precision } => {
+                assert_eq!(leading_field.as_deref(), Some("second"));
+                assert_eq!(second_precision, Some(3));
+            }
+            other => panic!("expected Interval, got {other:?}"),
+        }
+    }
+
+    /// plan54 D11②（2026-09-22）：四个同义词臂补齐
+    #[test]
+    fn test_type_map_synonym_arms() {
+        use sqlparser::ast::DataType as Dt;
+        assert_eq!(dbg_ft(&sql_data_type_to_field_type(&Dt::RealUnsigned).unwrap()), "F64");
+        assert_eq!(dbg_ft(&sql_data_type_to_field_type(&Dt::Float32).unwrap()), "F64");
+        assert_eq!(dbg_ft(&sql_data_type_to_field_type(&Dt::Bytes(None)).unwrap()), "Bytes");
+        assert_eq!(dbg_ft(&sql_data_type_to_field_type(&Dt::CharLargeObject(None)).unwrap()), "String");
     }
 
     #[test]
@@ -828,7 +1293,7 @@ mod tests {
     fn test_type_map_decimal_variants() {
         use sqlparser::ast::DataType as Dt;
         // 无精度 → 默认 38/0；Precision(p) → p/0；PrecisionAndScale → 保留；负 scale 钳 0
-        let cases: [(Dt, &str); 5] = [
+        let cases: [(Dt, &str); 6] = [
             (Dt::Decimal(ExactNumberInfo::None), "Decimal { precision: 38, scale: 0 }"),
             (Dt::Numeric(ExactNumberInfo::Precision(12)), "Decimal { precision: 12, scale: 0 }"),
             (
@@ -838,6 +1303,12 @@ mod tests {
             (
                 Dt::Dec(ExactNumberInfo::PrecisionAndScale(10, -1)),
                 "Decimal { precision: 10, scale: 0 }",
+            ),
+            // MySQL 允许 DECIMAL(0,11)（p=0）；translator 原样保留，Arrow 层见 arrow_conv.rs
+            // 边界守卫（p<1 → 降级 Utf8，不 panic）
+            (
+                Dt::Decimal(ExactNumberInfo::PrecisionAndScale(0, 11)),
+                "Decimal { precision: 0, scale: 11 }",
             ),
             (Dt::BigDecimal(ExactNumberInfo::None), "Decimal { precision: 38, scale: 0 }"),
         ];
@@ -861,11 +1332,19 @@ mod tests {
 
     #[test]
     fn test_type_map_unmapped_err() {
-        // INTERVAL 与 TINYINT 均未映射 → Err（注意：兜底注释说 String，实际是 Err——按实际行为断言）
-        assert!(cast_ft("INTERVAL").is_err());
-        assert!(cast_ft("TINYINT").is_err());
-        let err = cast_ft("TINYINT").unwrap_err();
+        // 未映射类型 → Err（响亮报错契约不变）。原用 INTERVAL 验证，plan54
+        // D11①（2026-09-22）已映射为原生 Interval 变体——换 TsVector（PG
+        // 全文检索，§2.1a ④类显式拒绝名单）继续锚定"未映射=响亮报错"
+        assert!(cast_ft("TSVECTOR").is_err());
+        let err = cast_ft("TSVECTOR").unwrap_err();
         assert!(err.contains("暂未映射"), "actual: {err}");
+        // INTERVAL 映射回归：Ok(Interval)（D11①）
+        assert!(cast_ft("INTERVAL").is_ok());
+        // TINYINT / YEAR（BATCH-11 第二批）已映射 → Ok(I64)
+        assert_eq!(dbg_ft(&cast_ft("TINYINT").unwrap()), "I64");
+        assert_eq!(dbg_ft(&cast_ft("YEAR").unwrap()), "I64");
+        // PG BIT 变体（BATCH-11 回退到 Bytes 语义，避开 bitcask V3 shift overflow）
+        assert_eq!(dbg_ft(&cast_ft("BIT VARYING(4)").unwrap()), "Bytes");
     }
 
     #[test]
@@ -942,6 +1421,58 @@ mod tests {
         // insert_table_name 取末段（db.users → users）
         let req = translate_ok("INSERT INTO db.users (a) VALUES (1)");
         assert_eq!(req.table, "users");
+    }
+
+    // ══ BATCH-13 第十批：MySQL 字面量 INSERT 不再静默变 NULL ══
+    // 根因回归：extract_expr_value 原先只认 Number/String/Boolean，hex/带类型
+    // 字符串/位串字面量落 Ok(None)，extract_values_from_query 把 None 映射成
+    // json!(null) → INSERT 整列静默写 NULL（PK 列报 "Primary key cannot be
+    // NULL"，普通列静默丢值）。以下用例钉住翻译产物 JSON 的真实取值。
+
+    #[test]
+    fn test_insert_hex_literal_not_null() {
+        // ctype_ujis_ucs2.slt:46 的 PK 列实锤形态：insert into t1 (ujis, name)
+        // VALUES (0x00, 'U+0000 NULL') —— MySQL 语义 0x00 是 1 字节二进制串。
+        let req = translate_ok("INSERT INTO t1 (ujis, name) VALUES (0x41, 'probe')");
+        assert_eq!(
+            req.data,
+            serde_json::json!({"ujis": "A", "name": "probe"}),
+            "0x41 应解码为 A，不得为 null"
+        );
+        // X'..' 形态同口径（sqlparser 统一成 HexStringLiteral）
+        let req = translate_ok("INSERT INTO t1 (a, b) VALUES (X'42', 'x')");
+        assert_eq!(req.data, serde_json::json!({"a": "B", "b": "x"}));
+    }
+
+    #[test]
+    fn test_insert_typed_string_literal_not_null() {
+        // range_types.slt:49/124/199/280 的 PK 列形态（TIME/DATE/TIMESTAMP 字面量）
+        let req = translate_ok("INSERT INTO t1 (pk) VALUES (TIME'01:00:00')");
+        assert_eq!(
+            req.data,
+            serde_json::json!({"pk": "01:00:00"}),
+            "TIME'..' 应取内层字符串，不得为 null"
+        );
+        let req = translate_ok("INSERT INTO t1 (pk) VALUES (DATE'2020-01-31')");
+        assert_eq!(req.data, serde_json::json!({"pk": "2020-01-31"}));
+    }
+
+    #[test]
+    fn test_insert_bit_string_literal_not_null() {
+        // archive_bitfield.slt:7 的 b'111...' 形态（BIT 列已映射 String 存储）
+        let req = translate_ok("INSERT INTO t1 (b) VALUES (b'101')");
+        assert_eq!(
+            req.data,
+            serde_json::json!({"b": "101"}),
+            "b'..' 应保留数字串，不得为 null"
+        );
+    }
+
+    #[test]
+    fn test_insert_explicit_null_still_null() {
+        // 显式 NULL 仍落 null（既有语义不变）
+        let req = translate_ok("INSERT INTO t1 (a, b) VALUES (NULL, 'x')");
+        assert_eq!(req.data, serde_json::json!({"a": null, "b": "x"}));
     }
 
     #[test]
