@@ -91,6 +91,8 @@ G5 修订为双门：**正确性门**（剪枝路径与全量路径值级 diff=0
 MGET 0.48x（2x 级）——**不同量级不同优先级**：ZSet PAX 化（W1-W4）独立推进，
 MGET 批量合并读降为 plan56 可选尾件（W5，若 W1-W4 顺路沉淀出批量读基建再做，
 不单独立项）。挂账条目 29-🟡-13 以此定级关闭归档。
+（**后记**：W5 已由 P1-③ 顺路落地——journal/region 批量基建沉淀时一并做了，
+见 §10③；inproc 臂归因闭环见 BATCH-29 册 29-🟡-13 注。）
 
 ## 2. 现状核验（2026-09-22 工作区锚点）
 
@@ -296,7 +298,8 @@ pax 兜底 vs 权威逐位 diff=0）+ pax_zset_lifecycle_and_refresh（整写后
 快照刷新 + DEL 级联）+ 存量 166 全绿 → **168/168**。
 
 **三层终态**（member key O(1) 点写 → 树缓存热 → pax 物化冷）与
-MGET 尾件（W5）的关系不变；pax 表的**持久化落盘**（BlockPersistence
+MGET 尾件（W5，→ 后由 P1-③ 落地，见 §10③）的关系不变；pax 表的
+**持久化落盘**（BlockPersistence
 挂接）与 ZRANGE 冷路径同款分派是后续增量（本批 ephemeral 内存口径，
 pax 表进程内生命周期 = 树同款）。
 
@@ -366,7 +369,9 @@ PAX_DIR 模拟重启：冷加载与落盘前权威逐位 diff=0 + 版本错配�
 写侧快路径单次增删的位移从全表 2.4MB（@10万）降到单块 ≤16KB（**~150x**）；
 读侧 peek 返回 `Arc<ZsetTree>` 不可变快照，区间收集整块跳过 + 块内二分 +
 越上界提前终止；rank 切片跨块取段。命令层 ZRANGE/ZREVRANGE 走 flatten
-（memcpy）保持切片形状零语义风险——rank_slice 精细化留作后续。
+（memcpy）保持切片形状零语义风险——rank_slice 精细化留作后续
+（**→ 已由 29-🟠-20 收口**：ZRANGE/ZREVRANGE/ZPOP*/ZREMRANGE* 全部接
+rank_slice 只物化页，zset 命令面全量路径清零）。
 
 **战果**（@10万成员，ephemeral）：
 
