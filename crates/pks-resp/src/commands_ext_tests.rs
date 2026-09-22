@@ -74,6 +74,29 @@ fn mset_mget() {
     assert_eq!(h.dispatch(&cmd(&["MGET", "k1", "k2", "k3"])).encode(), b"*3\r\n$2\r\nv1\r\n$2\r\nv2\r\n$-1\r\n");
 }
 
+/// 29-🟠-12 回归：MGET 的 TTL 惰性过期（修复前 MGET 无过期检查，过期键
+/// 经 MGET 复活可见）+ 重复 key 保位语义（与 Redis 一致，各自返回）。
+#[test]
+fn mget_expired_key_and_duplicate_keys() {
+    let h = handler();
+    h.dispatch(&cmd(&["SET", "exp", "v1"]));
+    h.dispatch(&cmd(&["SET", "live", "v2"]));
+    // PSETEX 毫秒级 10ms TTL（同 expired_key_get_returns_nil 模式），等 50ms
+    h.dispatch(&cmd(&["PSETEX", "exp", "10", "v1"]));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(
+        h.dispatch(&cmd(&["MGET", "exp", "live"])).encode(),
+        b"*2\r\n$-1\r\n$2\r\nv2\r\n",
+        "过期键 MGET 必须返 nil（修复前复活可见）"
+    );
+    // 重复 key 保位
+    assert_eq!(
+        h.dispatch(&cmd(&["MGET", "live", "live", "miss"])).encode(),
+        b"*3\r\n$2\r\nv2\r\n$2\r\nv2\r\n$-1\r\n",
+        "重复 key 各自返回（get_many_option 保位语义）"
+    );
+}
+
 #[test]
 fn getset() {
     let h = handler();
@@ -570,6 +593,35 @@ fn scan_excludes_internal() {
     let r = h.dispatch(&cmd(&["SCAN", "0"])).encode();
     assert!(strc(&r, "normal"));
     assert!(!strc(&r, "\x01"));
+}
+
+/// plan47 W3 回归：混合存储的 member key（`<TAG><key><0x1e>f<field>`）与
+/// 计数器键（`<TAG><key><0x1e>#`）不得泄漏进 KEYS/SCAN/DBSIZE——旧实现把
+/// `<TAG><key>...` 折叠成 `<key>`，大 hash 会把 user key 自己重复出现
+/// N 次（field 数），DBSIZE 虚增 N+1。
+#[test]
+fn keys_scan_dbsize_exclude_member_keys() {
+    let h = handler();
+    h.dispatch(&cmd(&["SET", "plain", "v"]));
+    // 大 hash（跨 chunk）+ zset：产生 member key + 计数器键 + chunk 尾片
+    for i in 0..100 {
+        let f = format!("f{i}");
+        h.dispatch(&cmd(&["HSET", "bigh", &f, &f]));
+    }
+    h.dispatch(&cmd(&["ZADD", "z", "1", "m"]));
+
+    let keys = String::from_utf8_lossy(&h.dispatch(&cmd(&["KEYS", "*"])).encode()).to_string();
+    // user 键各出现一次（bigh 的折叠值若被 member key 污染会多次出现）
+    assert_eq!(keys.matches("bigh").count(), 1, "bigh 应只出现一次: {keys}");
+    assert!(keys.contains("plain") && keys.contains("z"));
+    // member key 的 field 内容不应以键形态泄漏
+    assert!(!keys.contains("f42") || keys.matches("f42").count() == 0, "field 不得泄漏: {keys}");
+
+    let scan = String::from_utf8_lossy(&h.dispatch(&cmd(&["SCAN", "0"])).encode()).to_string();
+    assert_eq!(scan.matches("bigh").count(), 1, "SCAN 同口径: {scan}");
+
+    // DBSIZE = plain + bigh + z = 3（物理计数会是 100+ member key + 计数器 + chunk）
+    assert_eq!(h.dispatch(&cmd(&["DBSIZE"])).encode(), b":3\r\n");
 }
 
 // ==================== KEYS/SCAN pattern（P1 遗留修复回归） ====================
@@ -1885,4 +1937,79 @@ fn a20_select_flushdb_scoped() {
     h.dispatch(&cmd(&["FLUSHDB"]));
     // db0 清空后其他库 TTL 桶不复活（索引一致性）
     assert_eq!(h.dispatch(&cmd(&["DBSIZE"])).encode(), b":0\r\n");
+}
+
+// ==================== plan56 树分派补齐：命令级回归 ====================
+
+/// ZPOPMAX count≥2 降序修复 + ZPOPMIN 多元素升序 + 负下标 ZRANGE 回绕
+/// panic 修复（原 `(stop+1).min(len) as usize` 在 stop<-len-1 时回绕
+/// usize::MAX 切片 panic）。
+#[test]
+fn zset_rank_dispatch_regressions() {
+    let h = handler();
+    h.dispatch(&cmd(&["ZADD", "z", "1", "a", "2", "b", "3", "c", "4", "d"]));
+    // ZPOPMIN 多元素：升序（a 1, b 2）
+    let r = h.dispatch(&cmd(&["ZPOPMIN", "z", "2"])).encode();
+    let s = String::from_utf8_lossy(&r).to_string();
+    let ai = s.find("$1\r\na\r\n").expect("a in popmin");
+    let bi = s.find("$1\r\nb\r\n").expect("b in popmin");
+    assert!(ai < bi, "ZPOPMIN 应升序: {s}");
+    // ZPOPMAX 多元素：降序（修复点——原实现升序）
+    let r = h.dispatch(&cmd(&["ZPOPMAX", "z", "2"])).encode();
+    let s = String::from_utf8_lossy(&r).to_string();
+    let di = s.find("$1\r\nd\r\n").expect("d in popmax");
+    let ci = s.find("$1\r\nc\r\n").expect("c in popmax");
+    assert!(di < ci, "ZPOPMAX 多元素应降序（Redis 语义）: {s}");
+    assert_eq!(h.dispatch(&cmd(&["ZCARD", "z"])).encode(), b":0\r\n");
+    // 负下标越界组合（原 panic 点）：len=3，stop=-5 越出左界
+    h.dispatch(&cmd(&["ZADD", "z", "1", "a", "2", "b", "3", "c"]));
+    assert_eq!(
+        h.dispatch(&cmd(&["ZRANGE", "z", "-5", "-5"])).encode(),
+        b"*0\r\n",
+        "双双越界负下标 = 空数组（不 panic）"
+    );
+    assert_eq!(
+        h.dispatch(&cmd(&["ZREVRANGE", "z", "-5", "-5"])).encode(),
+        b"*0\r\n"
+    );
+    assert_eq!(
+        h.dispatch(&cmd(&["ZREMRANGEBYRANK", "z", "-5", "-5"])).encode(),
+        b":0\r\n"
+    );
+    // 合法负下标不回归
+    let r = h.dispatch(&cmd(&["ZRANGE", "z", "-2", "-1"])).encode();
+    assert!(strc(&r, "b") && strc(&r, "c") && !strc(&r, "a"), "尾部负区间: {r:?}");
+    // ZREMRANGEBYRANK 负下标正常语义
+    assert_eq!(h.dispatch(&cmd(&["ZREMRANGEBYRANK", "z", "-2", "-1"])).encode(), b":2\r\n");
+    assert_eq!(h.dispatch(&cmd(&["ZCARD", "z"])).encode(), b":1\r\n");
+}
+
+/// ZRANK/ZREVRANK 树路径语义不回归（门槛下小键走 W0 路径——树路径正确性
+/// 由 structures 层 rank_of 对拍 + fuzz 族盖；此处锁命令级行为契约）。
+#[test]
+fn zrank_w0_semantics_unchanged() {
+    let h = handler();
+    h.dispatch(&cmd(&["ZADD", "lb", "10", "b", "5", "a", "10", "c"]));
+    // member key 存在（plan47 期数据）但无树（门槛下）：W0 全量裁决
+    assert_eq!(h.dispatch(&cmd(&["ZRANK", "lb", "a"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["ZREVRANK", "lb", "c"])).encode(), b":0\r\n");
+    // member key miss + 注册表有（纯旧数据形态）：W0 兜底
+    assert_eq!(h.dispatch(&cmd(&["ZRANK", "lb", "ghost"])).encode(), b"$-1\r\n");
+}
+
+/// ZMSCORE 批量点读：命中走 member key 点查（O(M)），缺失 nil，混合命中
+/// 与纯 miss（旧数据兜底枚举）语义对齐。
+#[test]
+fn zmscore_batch_point_reads() {
+    let h = handler();
+    h.dispatch(&cmd(&["ZADD", "zz", "1", "a", "2", "b", "3", "c"]));
+    // 全命中（不触发枚举兜底——member key 全在）
+    let r = h.dispatch(&cmd(&["ZMSCORE", "zz", "c", "a"])).encode();
+    assert_eq!(r, b"*2\r\n$1\r\n3\r\n$1\r\n1\r\n");
+    // 混合命中/缺失
+    let r = h.dispatch(&cmd(&["ZMSCORE", "zz", "b", "nope"])).encode();
+    assert_eq!(r, b"*2\r\n$1\r\n2\r\n$-1\r\n");
+    // 全 miss
+    let r = h.dispatch(&cmd(&["ZMSCORE", "zz", "x", "y"])).encode();
+    assert_eq!(r, b"*2\r\n$-1\r\n$-1\r\n");
 }

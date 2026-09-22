@@ -383,13 +383,14 @@ pub(crate) fn expire_if_due_indexed(h: &crate::handlers::RespHandler, key: &[u8]
 /// 索引项；索引清空时回写 ttl_any。
 /// `db` 显式传参（A.19）：惰性路径传连接当前库；后台扫描传索引桶的库
 ///（sweeper handler 自己的 db 游标恒 0，不能用作删除目标）。
+/// plan56 P0 级联修复：改走 delete_user_key 全量清除（主键 + TAG 头 +
+/// chunk 尾片 + member key + 计数器 + 树）——原实现只删 TAG 头键，
+/// 过期 zset/hash 的 member key 残留会让同名重建复活旧分 + 计数器
+/// 陈旧（与 DEL 级联面同构，29-🔴-9 同族）。
 fn expire_delete(h: &crate::handlers::RespHandler, db: u8, key: &[u8]) {
     let ns = crate::handlers::DB_NS[db as usize];
     let io = stru::StructureIo::new(&h.engine, ns);
-    let _ = h.engine.remove(ns, key);
-    for tag in [stru::TAG_HASH, stru::TAG_LIST, stru::TAG_SET, stru::TAG_ZSET] {
-        let _ = io.store(tag, key, None);
-    }
+    io.delete_user_key(key);
     let _ = io.ttl_clear(key);
     let mut idx = h.ttl_index.write();
     let now_empty = match idx.get_mut(&db) {
@@ -608,23 +609,23 @@ fn cmd_mget(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if rest.is_empty() {
         return Reply::err("wrong number of arguments for 'mget'");
     }
+    // TTL 惰性检查（29-🟠-12：修复前 MGET 无过期检查——过期键经 MGET 复活
+    // 可见；GET 同款 expire_if_due_indexed，索引 miss 免锁零成本）。
+    for key in rest {
+        expire_if_due_indexed(h, key);
+    }
     let keys: Vec<&[u8]> = rest.iter().map(|k| k.as_slice()).collect();
-    match h.engine.get_many(h.db_ns(), &keys) {
-        Ok(pairs) => {
-            let mut map = std::collections::HashMap::new();
-            for (k, v) in pairs {
-                map.insert(k, v);
-            }
-            Reply::Array(
-                rest.iter()
-                    .map(|k| {
-                        map.get(k.as_slice())
-                            .map(|v| Reply::Bulk(Some(v.clone())))
-                            .unwrap_or(Reply::Bulk(None))
-                    })
-                    .collect(),
-            )
-        }
+    match h.engine.get_many_option(h.db_ns(), &keys) {
+        // 保位返回（含 miss 的 None）——重复 key 与 Redis 同语义（各自返回），
+        // 且免 pairs→HashMap 中转的逐 key 哈希 + 键克隆。
+        Ok(vals) => Reply::Array(
+            vals.into_iter()
+                .map(|v| match v {
+                    Some(b) => Reply::Bulk(Some(b)),
+                    None => Reply::Bulk(None),
+                })
+                .collect(),
+        ),
         Err(_) => Reply::Array(rest.iter().map(|_| Reply::Bulk(None)).collect()),
     }
 }
@@ -1457,6 +1458,15 @@ fn user_visible_keys(h: &crate::handlers::RespHandler) -> Vec<Vec<u8>> {
         for (k, _) in pairs {
             match k.first() {
                 Some(&b) if (0x01..=0x04).contains(&b) => {
+                    // plan47 W3：混合存储的 member key（`<TAG><key><0x1e>…`）、
+                    // 计数器键（`<TAG><key><0x1e>#`）与 chunk 尾片键
+                    // （`<TAG><key><0x1f>00000001`）首字节同为 TAG，但尾部
+                    // 带分隔字节——不是 user 可见键，折叠成 `<key>` 会把
+                    // user key 重复 N 次污染集合（回归测试实锤：100 field
+                    // 的 hash 让 bigh 出现 4 次）。0x1e/0x1f 都拦。
+                    if k.iter().skip(1).any(|&b| b == stru::MEMBER_SEP || b == stru::CHUNK_SEP) {
+                        continue;
+                    }
                     set.insert(k[1..].to_vec());
                 }
                 Some(&0x05) => {} // TTL 内部键，不计入 user 可见键集合
@@ -1565,11 +1575,11 @@ fn cmd_hset(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if let Err(e) = ensure_ns(h) {
         return e;
     }
-    // plan47 W2：单 field 对走增量接口（只改命中的 chunk，O(CHUNK_SIZE)）；
+    // plan47 W3：单 field 对走摊平点写 O(1)（member key 直写引擎）；
     // 多 field 对（HMSET 形态）保持整读写——批量摊薄后整写成本可接受，
     // 且多 field 可能跨 chunk，逐对增量反而多轮读。
     if rest.len() == 3 {
-        return match io(h).hash_set_field(key, &rest[1], &rest[2]) {
+        return match io(h).hset_mixed(key, &rest[1], &rest[2]) {
             Some(added) => Reply::Integer(added),
             None => Reply::err("hset failed: internal error"),
         };
@@ -1599,9 +1609,9 @@ fn cmd_hget(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let map = io(h).hash_load(key);
-    match map.iter().find(|(f, _)| f == &rest[1]) {
-        Some((_, v)) => Reply::Bulk(Some(v.clone())),
+    // plan47 W3：摊平点读 O(1)（member key 直查引擎哈希索引）
+    match io(h).hget_mixed(key, &rest[1]) {
+        Some(v) => Reply::Bulk(Some(v)),
         None => Reply::Bulk(None),
     }
 }
@@ -1612,8 +1622,8 @@ fn cmd_hdel(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    // plan47 W2：增量删除（只重写命中的 chunk；全空时整键消失）
-    match io(h).hash_del_fields(key, &rest[1..].to_vec()) {
+    // plan47 W3：摊平点删 O(1)/项
+    match io(h).hdel_mixed(key, &rest[1..].to_vec()) {
         Some(removed) => Reply::Integer(removed),
         None => Reply::err("hdel failed: internal error"),
     }
@@ -1625,7 +1635,11 @@ fn cmd_hgetall(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let map = io(h).hash_load(key);
+    // plan47 W3：hash_load 已是合并读（注册表清单 + member key 值优先，
+    // 见 structures.rs hash_load 注释）——直接用返回值，不再逐 field
+    // hget_mixed 二次点查（曾双层合并：枚举引擎读翻倍，纯浪费）。
+    // 29-🟠-10：纯读枚举切 hash_load_view——注册表干净时零点查快路径。
+    let map = io(h).hash_load_view(key);
     let mut items = Vec::with_capacity(map.len() * 2);
     for (f, v) in map {
         items.push(Reply::Bulk(Some(f)));
@@ -1640,7 +1654,8 @@ fn cmd_hlen(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    Reply::Integer(io(h).hash_load(key).len() as i64)
+    // plan47 W3：计数器 O(1)（旧数据 fallback 注册表 + 读时校准）
+    Reply::Integer(io(h).hlen_mixed(key) as i64)
 }
 
 /// HMGET key field [field ...]：批量返 field 值（missing → nil bulk）。
@@ -1650,7 +1665,7 @@ fn cmd_hmget(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let map = io(h).hash_load(key);
+    let map = io(h).hash_load_view(key);
     let out: Vec<Reply> = rest[1..]
         .iter()
         .map(|f| match map.iter().find(|(k, _)| k == f) {
@@ -1673,8 +1688,8 @@ fn cmd_hsetnx(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if let Err(e) = ensure_ns(h) {
         return e;
     }
-    // plan47 W2：增量路径（只查/写命中的 chunk）
-    match io(h).hash_setnx_field(k, f, v) {
+    // plan47 W3：摊平路径 O(1)（member key 存在性 + 直写）
+    match io(h).hsetnx_mixed(k, f, v) {
         Some(written) => Reply::Integer(written),
         None => Reply::err("hsetnx failed: internal error"),
     }
@@ -1739,7 +1754,7 @@ fn cmd_hkeys(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    Reply::Array(io(h).hash_load(key).into_iter().map(|(f, _)| Reply::Bulk(Some(f))).collect())
+    Reply::Array(io(h).hash_load_view(key).into_iter().map(|(f, _)| Reply::Bulk(Some(f))).collect())
 }
 
 fn cmd_hvals(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
@@ -1748,7 +1763,7 @@ fn cmd_hvals(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    Reply::Array(io(h).hash_load(key).into_iter().map(|(_, v)| Reply::Bulk(Some(v))).collect())
+    Reply::Array(io(h).hash_load_view(key).into_iter().map(|(_, v)| Reply::Bulk(Some(v))).collect())
 }
 
 fn cmd_hexists(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
@@ -1757,8 +1772,8 @@ fn cmd_hexists(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let map = io(h).hash_load(key);
-    Reply::Integer(map.iter().any(|(f, _)| f == &rest[1]) as i64)
+    // plan47 W3：摊平点判 O(1)
+    Reply::Integer(io(h).hexists_mixed(key, &rest[1]) as i64)
 }
 
 fn cmd_hincrby(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
@@ -1773,8 +1788,8 @@ fn cmd_hincrby(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if let Err(e) = ensure_ns(h) {
         return e;
     }
-    // plan47 W2：增量路径（读当前值 + 写回只动命中 chunk）
-    match io(h).hash_incr_field(key, field, delta) {
+    // plan47 W3：摊平路径 O(1)（member key 读改写）
+    match io(h).hincrby_mixed(key, field, delta) {
         Some(Ok(new)) => Reply::Integer(new),
         Some(Err(msg)) => Reply::err(&msg),
         None => Reply::err("hincrby failed: internal error"),
@@ -2169,15 +2184,14 @@ fn cmd_zadd(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if let Err(e) = ensure_ns(h) {
         return e;
     }
-    // plan47 W2：单 score/member 对走增量接口（只改命中的 chunk）；
-    // 多对保持整读写（排序语义由 zset_load/store 统一保证，增量路径
-    // 的 chunk 内无序可接受——读侧 zset_load 恒排序）。
+    // plan47 W3：单 score/member 对走摊平点写 O(1)（member key + 计数器）；
+    // 多对保持整读写（排序语义由 zset_load/store 统一保证）。
     if rest.len() == 3 {
         let score_str = String::from_utf8_lossy(&rest[1]);
         let Ok(score) = score_str.parse::<f64>() else {
             return Reply::err("value is not a float");
         };
-        return match io(h).zset_add_member(key, score, &rest[2]) {
+        return match io(h).zadd_mixed(key, score, &rest[2]) {
             Some(added) => Reply::Integer(added),
             None => Reply::err("zadd failed: internal error"),
         };
@@ -2224,24 +2238,35 @@ fn cmd_zrange(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     };
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let items = io(h).zset_load(key);
     let Ok(start) = String::from_utf8_lossy(&rest[1]).parse::<isize>() else {
         return Reply::err("value is not an integer or out of range");
     };
     let Ok(stop) = String::from_utf8_lossy(&rest[2]).parse::<isize>() else {
         return Reply::err("value is not an integer or out of range");
     };
-    let len = items.len() as isize;
-    let start = if start < 0 { len + start } else { start };
-    let stop = if stop < 0 { len + stop } else { stop };
-    if start > stop || start >= len {
-        return Reply::Array(vec![]);
-    }
-    let start = start.max(0) as usize;
-    let stop = (stop + 1).min(len) as usize;
+    // plan56 P1 分块树 + 树分派补齐：rank_slice 只物化页本身（收口"留作
+    // 后续"——原 flatten() 拷整树再切 10 个是 O(N) 税）；负下标归一走
+    // normalize_rank_range（修复 len 越界负值 as usize 回绕 panic）。
+    let page: Vec<(f64, Vec<u8>)> = match io(h).zset_sorted_view(key) {
+        Some(tree) => {
+            let (s, e) = stru::normalize_rank_range(start, stop, tree.total);
+            if s >= e {
+                return Reply::Array(vec![]);
+            }
+            tree.rank_slice(s, e)
+        }
+        None => {
+            let items = io(h).zset_load_view(key);
+            let (s, e) = stru::normalize_rank_range(start, stop, items.len());
+            if s >= e {
+                return Reply::Array(vec![]);
+            }
+            items[s..e].to_vec()
+        }
+    };
     // ZRANGE 默认不返回 score，用 WITHSCORES 参数才返回（member/score 平铺）
     let mut out = Vec::new();
-    for (score, m) in &items[start..stop] {
+    for (score, m) in &page {
         out.push(Reply::Bulk(Some(m.clone())));
         if withscores {
             out.push(Reply::Bulk(Some(score.to_string().into_bytes())));
@@ -2266,24 +2291,35 @@ fn cmd_zrevrange(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     };
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let mut items = io(h).zset_load(key);
-    items.reverse();
     let Ok(start) = String::from_utf8_lossy(&rest[1]).parse::<isize>() else {
         return Reply::err("value is not an integer or out of range");
     };
     let Ok(stop) = String::from_utf8_lossy(&rest[2]).parse::<isize>() else {
         return Reply::err("value is not an integer or out of range");
     };
-    let len = items.len() as isize;
-    let start = if start < 0 { len + start } else { start };
-    let stop = if stop < 0 { len + stop } else { stop };
-    if start > stop || start >= len {
-        return Reply::Array(vec![]);
-    }
-    let start = start.max(0) as usize;
-    let stop = (stop + 1).min(len) as usize;
+    // plan56 树分派补齐：降序页 = 升序 rank_slice 窗口反转。降序下标 i
+    // ↔ 升序位 len-1-i → 窗口 [len-e, len-s)；页反转得降序（O(page)，原
+    // flatten() 整树拷贝+reverse 是 O(N) 税）；负下标归一同 zrange。
+    let mut page: Vec<(f64, Vec<u8>)> = match io(h).zset_sorted_view(key) {
+        Some(tree) => {
+            let (s, e) = stru::normalize_rank_range(start, stop, tree.total);
+            if s >= e {
+                return Reply::Array(vec![]);
+            }
+            tree.rank_slice(tree.total - e, tree.total - s)
+        }
+        None => {
+            let items = io(h).zset_load_view(key);
+            let (s, e) = stru::normalize_rank_range(start, stop, items.len());
+            if s >= e {
+                return Reply::Array(vec![]);
+            }
+            items[items.len() - e..items.len() - s].to_vec()
+        }
+    };
+    page.reverse();
     let mut out = Vec::new();
-    for (score, m) in &items[start..stop] {
+    for (score, m) in &page {
         out.push(Reply::Bulk(Some(m.clone())));
         if withscores {
             out.push(Reply::Bulk(Some(score.to_string().into_bytes())));
@@ -2298,8 +2334,12 @@ fn cmd_zscore(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let items = io(h).zset_load(key);
-    match items.iter().find(|(_, m)| m == &rest[1]) {
+    // plan47 W3：摊平点读 O(1)（member key 存 f64 bits；miss fallback 注册表）
+    if let Some(s) = io(h).zscore_mixed(key, &rest[1]) {
+        return Reply::Bulk(Some(s.to_string().into_bytes()));
+    }
+    // fallback：旧数据/整写路径（无 member key）——注册表里找
+    match io(h).zset_load(key).iter().find(|(_, m)| m == &rest[1]) {
         Some((score, _)) => Reply::Bulk(Some(score.to_string().into_bytes())),
         None => Reply::Bulk(None),
     }
@@ -2311,7 +2351,8 @@ fn cmd_zcard(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    Reply::Integer(io(h).zset_load(key).len() as i64)
+    // plan47 W3：计数器 O(1)（旧数据 fallback 注册表 + 读时校准）
+    Reply::Integer(io(h).zcard_mixed(key) as i64)
 }
 
 fn cmd_zrem(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
@@ -2320,8 +2361,8 @@ fn cmd_zrem(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    // plan47 W2：增量删除（只重写命中的 chunk；全空时整键消失）
-    match io(h).zset_remove_members(key, &rest[1..].to_vec()) {
+    // plan47 W3：摊平点删 O(1)/项
+    match io(h).zrem_mixed(key, &rest[1..].to_vec()) {
         Some(removed) => Reply::Integer(removed),
         None => Reply::err("zrem failed: internal error"),
     }
@@ -2373,9 +2414,9 @@ fn cmd_zincrby(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if incr.is_nan() {
         return Reply::err("value is not a float");
     }
-    // plan47 W2：增量路径（只改命中 chunk）
+    // plan47 W3：混合路径 O(1)（member key 读改写；miss fallback chunk 扫描）
     let member = &rest[2];
-    match io(h).zset_incr_member(key, incr, member) {
+    match io(h).zincrby_mixed(key, incr, member) {
         Some(Ok(new)) => Reply::Bulk(Some(new.to_string().into_bytes())),
         Some(Err(msg)) => Reply::err(&msg),
         None => Reply::err("zincrby failed: internal error"),
@@ -2384,6 +2425,9 @@ fn cmd_zincrby(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
 
 /// ZRANK/ZREVRANK key member：排序后位置（0 起），并列分数按 member
 /// 字典序决胜（zset_load 排序口径 = Redis）。不存在返 nil。
+/// plan56 树分派补齐：member key O(1) 取分 → 树 rank_of（块前缀和 +
+/// 块内二分 = O(log N)，W0 全量加载排序 ~2ms 级对 10 万元素键）；
+/// 无 member key（旧数据）/树 peek miss → W0 全量路径不变。
 fn cmd_zrank(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], rev: bool) -> Reply {
     if rest.len() != 2 {
         let name = if rev { "zrevrank" } else { "zrank" };
@@ -2391,7 +2435,19 @@ fn cmd_zrank(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], rev: bool) -> R
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let items = io(h).zset_load(key);
+    // 树路径：member key 事实源取分（位精确——树建源同为 member key 合并读）。
+    // 任一 miss（无 member key=旧数据 / 树未建 / rank_of 落空=并发窗口树
+    // 瞬时陈旧）→ W0 全量裁决，不抢答 nil。
+    if let Some(score) = io(h).zscore_mixed(key, &rest[1]) {
+        if let Some(tree) = io(h).zset_tree_peek_view(key) {
+            if let Some(i) = tree.rank_of(&(score, rest[1].clone())) {
+                let rank = if rev { tree.total - 1 - i } else { i };
+                return Reply::Integer(rank as i64);
+            }
+        }
+    }
+    // W0：无 member key（旧数据/整写早于 member key 时代）或树路径落空
+    let items = io(h).zset_load_view(key);
     match items.iter().position(|(_, m)| m == &rest[1]) {
         None => Reply::Bulk(None),
         Some(i) => {
@@ -2447,11 +2503,17 @@ fn cmd_zrangebyscore(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], rev: bo
             _ => return Reply::err("syntax error"),
         }
     }
-    let mut matched: Vec<(f64, Vec<u8>)> = io(h)
-        .zset_load(key)
-        .into_iter()
-        .filter(|(s, _)| score_in_range(*s, min, max))
-        .collect();
+    let mut matched: Vec<(f64, Vec<u8>)> = if let Some(hit) = io(h).zset_range_view(key, min, max) {
+        // plan56 P0：树路径（二分区间 + LIMIT 在切片上 skip/take——树已
+        // 有序，filter 消失；dirty 态也走树（增量维护，无合并读税））
+        hit
+    } else {
+        io(h)
+            .zset_load_view(key)
+            .into_iter()
+            .filter(|(s, _)| score_in_range(*s, min, max))
+            .collect()
+    };
     if rev {
         matched.reverse();
     }
@@ -2483,11 +2545,16 @@ fn cmd_zcount(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     let Some(max) = parse_score_bound(&rest[2]) else {
         return Reply::err("min or max is not a float");
     };
-    let n = io(h)
-        .zset_load(key)
-        .iter()
-        .filter(|(s, _)| score_in_range(*s, min, max))
-        .count();
+    let n = if let Some(hit) = io(h).zset_range_view(key, min, max) {
+        // plan56 P0：树路径——区间切片 len 即计数（二分，无全量 filter）
+        hit.len()
+    } else {
+        io(h)
+            .zset_load_view(key)
+            .iter()
+            .filter(|(s, _)| score_in_range(*s, min, max))
+            .count()
+    };
     Reply::Integer(n as i64)
 }
 
@@ -2937,7 +3004,7 @@ fn cmd_hstrlen(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let map = io(h).hash_load(key);
+    let map = io(h).hash_load_view(key);
     Reply::Integer(
         map.iter()
             .find(|(f, _)| f == &rest[1])
@@ -3149,29 +3216,73 @@ fn cmd_sscan(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
 
 // ---------- ZSet ----------
 
-/// ZPOPMIN/ZPOPMAX key [count]：弹出最小/最大分数成员（zset_load 已按
-/// (score, member) 排序）。返回 [member, score, ...] 平铺。
+/// ZPOPMIN/ZPOPMAX key [count]：弹出最小/最大分数成员（排序口径
+/// (score, member)）。返回 [member, score, ...] 平铺；count≥1 时 ZPOPMAX
+/// 按 Redis 语义**降序**返回（原实现对 count≥2 返回升序——修复）。
+/// plan56 树分派补齐：树 peek → rank_slice 头/尾页圈受害集 → 批量点删
+/// （member key 批删 + 注册表单趟 + 树一次批量维护），无树/前置不过 →
+/// W0 整写路径（zset_store 收敛点自愈 member key/计数/树/pax）。
 fn cmd_zpopminmax(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], min: bool) -> Reply {
     if rest.is_empty() || rest.len() > 2 {
         return Reply::err("wrong number of arguments for 'zpopmin/zpopmax'");
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
+    let parse_count = |len: usize| -> Result<usize, ()> {
+        match rest.get(1) {
+            None => Ok(1),
+            Some(c) => match String::from_utf8_lossy(c).parse::<usize>() {
+                Ok(n) if n > 0 => Ok(n.min(len)),
+                _ => Err(()),
+            },
+        }
+    };
+    // 树路径
+    if let Some(tree) = io(h).zset_tree_peek_view(key) {
+        if tree.total > 0 {
+            if let Ok(count) = parse_count(tree.total) {
+                let victims = if min {
+                    tree.rank_slice(0, count)
+                } else {
+                    let mut v = tree.rank_slice(tree.total - count, tree.total);
+                    v.reverse(); // ZPOPMAX 多元素降序（Redis 语义）
+                    v
+                };
+                let total = tree.total;
+                // 归还快照独占（写侧树维护 get_mut 快路径；持有 Arc 调写
+                // = 恒深拷贝 O(N)）
+                drop(tree);
+                if !victims.is_empty()
+                    && io(h)
+                        .zrem_victims_tree(key, &victims, total)
+                        .is_some()
+                {
+                    let mut out = Vec::with_capacity(victims.len() * 2);
+                    for (score, m) in victims {
+                        out.push(Reply::Bulk(Some(m)));
+                        out.push(Reply::Bulk(Some(score.to_string().into_bytes())));
+                    }
+                    return Reply::Array(out);
+                }
+            } else {
+                return Reply::err("value is not an integer or out of range");
+            }
+        }
+    }
+    // W0：无树/树路径前置不过（旧数据键、计数漂移迁移态）
     let mut items = io(h).zset_load(key);
     if items.is_empty() {
         return Reply::Array(vec![]);
     }
-    let count = match rest.get(1) {
-        None => 1,
-        Some(c) => match String::from_utf8_lossy(c).parse::<usize>() {
-            Ok(n) if n > 0 => n.min(items.len()),
-            _ => return Reply::err("value is not an integer or out of range"),
-        },
+    let Ok(count) = parse_count(items.len()) else {
+        return Reply::err("value is not an integer or out of range");
     };
     let popped: Vec<(f64, Vec<u8>)> = if min {
         items.drain(..count).collect()
     } else {
-        items.drain(items.len() - count..).collect()
+        let mut v = items.drain(items.len() - count..).collect::<Vec<_>>();
+        v.reverse(); // 降序（修复：原实现升序）
+        v
     };
     let _ = io(h).zset_store(key, &items);
     let mut out = Vec::with_capacity(popped.len() * 2);
@@ -3182,56 +3293,88 @@ fn cmd_zpopminmax(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], min: bool)
     Reply::Array(out)
 }
 
-/// ZMSCORE key member [member ...]：批量取分数（缺失 → nil）
+/// ZMSCORE key member [member ...]：批量取分数（缺失 → nil）。
+/// plan56 树分派补齐：member key 批量点读 O(M)（全命中免 O(N log N) 枚举
+/// ——W0 对 10 万元素键是全量加载排序）；任一 miss（旧数据/不存在）才拉
+/// 一次枚举视图裁决，miss 判 nil。
 fn cmd_zmscore(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if rest.len() < 2 {
         return Reply::err("wrong number of arguments for 'zmscore'");
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let items = io(h).zset_load(key);
+    let mut hits: Vec<Option<f64>> = rest[1..]
+        .iter()
+        .map(|m| io(h).zscore_mixed(key, m))
+        .collect();
+    if hits.iter().any(|h| h.is_none()) {
+        // 旧数据兜底：member key miss ≠ 不存在（无 member key 时代数据
+        // 只在注册表）——枚举一次，对 miss 槽位裁决
+        let items = io(h).zset_load_view(key);
+        for (i, m) in rest[1..].iter().enumerate() {
+            if hits[i].is_none() {
+                hits[i] = items.iter().find(|(_, mm)| mm == m).map(|(s, _)| *s);
+            }
+        }
+    }
     Reply::Array(
-        rest[1..]
-            .iter()
-            .map(|m| match items.iter().find(|(_, mm)| mm == m) {
-                Some((s, _)) => Reply::Bulk(Some(s.to_string().into_bytes())),
+        hits.into_iter()
+            .map(|s| match s {
+                Some(v) => Reply::Bulk(Some(v.to_string().into_bytes())),
                 None => Reply::Bulk(None),
             })
             .collect(),
     )
 }
 
-/// ZREMRANGEBYRANK key start stop：按下标区间删（排序后下标，支持负数）
+/// ZREMRANGEBYRANK key start stop：按下标区间删（排序后下标，支持负数）。
+/// plan56 树分派补齐：树 peek → rank_slice 圈受害集 → 批量点删（W0 全量
+/// 加载+整写 ~O(N log N) → O(K log N)）；负下标归一走 normalize_rank_range
+/// （修复 len 越界负值 as usize 回绕 panic）。
 fn cmd_zremrangebyrank(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if rest.len() != 3 {
         return Reply::err("wrong number of arguments for 'zremrangebyrank'");
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let mut items = io(h).zset_load(key);
     let Ok(start) = String::from_utf8_lossy(&rest[1]).parse::<isize>() else {
         return Reply::err("value is not an integer or out of range");
     };
     let Ok(stop) = String::from_utf8_lossy(&rest[2]).parse::<isize>() else {
         return Reply::err("value is not an integer or out of range");
     };
-    let len = items.len() as isize;
-    let start = if start < 0 { len + start } else { start };
-    let stop = if stop < 0 { len + stop } else { stop };
-    if len == 0 || start > stop || start >= len {
+    // 树路径
+    if let Some(tree) = io(h).zset_tree_peek_view(key) {
+        let (s, e) = stru::normalize_rank_range(start, stop, tree.total);
+        if s >= e {
+            return Reply::Integer(0);
+        }
+        let victims = tree.rank_slice(s, e);
+        let total = tree.total;
+        // 归还快照独占（写侧 get_mut 快路径，同 zpopminmax）
+        drop(tree);
+        if let Some(removed) = io(h).zrem_victims_tree(key, &victims, total) {
+            return Reply::Integer(removed);
+        }
+    }
+    // W0：无树/树路径前置不过（旧数据键、计数漂移迁移态）
+    let mut items = io(h).zset_load(key);
+    let (s, e) = stru::normalize_rank_range(start, stop, items.len());
+    if s >= e {
         return Reply::Integer(0);
     }
-    let start = start.max(0) as usize;
-    let stop = (stop + 1).min(len) as usize;
-    let removed = stop - start;
-    items.drain(start..stop);
+    let removed = e - s;
+    items.drain(s..e);
     match io(h).zset_store(key, &items) {
         Ok(()) => Reply::Integer(removed as i64),
         Err(e) => Reply::err(format!("zremrangebyrank failed: {e}")),
     }
 }
 
-/// ZREMRANGEBYSCORE key min max：按分数区间删（支持 ( 开闭区间语法）
+/// ZREMRANGEBYSCORE key min max：按分数区间删（支持 ( 开闭区间语法）。
+/// plan56 树分派补齐：受害集 = zset_range_view 三态分派（树二分 / pax 剪
+/// 枝扫 / 全量 filter）→ 命中即批量点删（免 W0 整写；pax 表由 zrem 批删
+/// 触发的树维护与塌缩面处理——pax 非事实源，陈旧无害）。
 fn cmd_zremrangebyscore(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if rest.len() != 3 {
         return Reply::err("wrong number of arguments for 'zremrangebyscore'");
@@ -3244,6 +3387,17 @@ fn cmd_zremrangebyscore(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> R
     let Some(max) = parse_score_bound(&rest[2]) else {
         return Reply::err("min or max is not a float");
     };
+    // 树路径：受害集圈定后批量点删。zrem_victims_tree 前置校验失败
+    // （计数漂移）→ 落 W0；pax 来源的命中集同理（非事实源，前置把关）。
+    if let Some(victims) = io(h).zset_range_view(key, min, max) {
+        if !victims.is_empty() {
+            let total = io(h).zcard_mixed(key) as usize;
+            if let Some(removed) = io(h).zrem_victims_tree(key, &victims, total) {
+                return Reply::Integer(removed);
+            }
+        }
+    }
+    // W0：无树/区间空/树路径前置不过
     let mut items = io(h).zset_load(key);
     let before = items.len();
     items.retain(|(s, _)| !score_in_range(*s, min, max));
@@ -3318,7 +3472,7 @@ fn struct_scan_cmd(
     // 收集匹配的平铺条目（有序：Hash 按插入序、Set 按字典序、ZSet 按 score 序）
     let entries: Vec<(Vec<u8>, Option<Vec<u8>>)> = match kind {
         StructScanKind::Hash => io(h)
-            .hash_load(key)
+            .hash_load_view(key)
             .into_iter()
             .map(|(f, v)| (f, Some(v)))
             .collect(),
@@ -3327,7 +3481,7 @@ fn struct_scan_cmd(
             .map(|m| (m, None))
             .collect(),
         StructScanKind::ZSet => io(h)
-            .zset_load(key)
+            .zset_load_view(key)
             .into_iter()
             .map(|(s, m)| (m, Some(s.to_string().into_bytes())))
             .collect(),

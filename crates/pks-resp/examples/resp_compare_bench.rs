@@ -23,12 +23,13 @@
 //!   每连接 `RTT_SAMPLES` 条，输出 avg/P50/P99。
 //! - 键空间：`BENCH_KEYSPACE`（默认 100_000），LCG 伪随机取键（对齐 `redis-benchmark -r`）。
 //!
-//! ## ⚠️ 已知架构性差异（如实记录，不在代码里抹平）
+//! ## ⚠️ 架构性差异（如实记录，不在代码里抹平）
 //!
-//! PKS-DB 的 RESP 扩展类型（Hash/List/Set/ZSet）在 `pks-bitcask` KV 引擎上以
-//! **整对象序列化 blob** 存储，HSET/ZADD 是 load-modify-store（O(对象大小)）；
-//! Redis 的对应操作是 O(1)/O(log n)。因此复合类型场景 PKS 结构上吃亏——
-//! 这正是对比要暴露的事实，不是 bug。
+//! Hash/ZSet 点写（HSET/ZADD/HGET 等）在 BATCH-29 混合存储后已是 O(1) member key
+//! 直存（BATCH-29.md 29-🟢-3）；List 与整键枚举（HGETALL/ZRANGE 全量）仍走
+//! chunk 化 load-store（O(chunk)），大 ZSet 的超越轴（ZRANGEBYSCORE 全键扫描）
+//! 是 plan 级 PAX 化立项范围。Redis 的对应操作是 O(1)/O(log n)——剩余差距
+//! 场景如实出数，不在客户端抹平。
 //!
 //! 运行示例：
 //!   cargo run --release --example resp_compare_bench -p pks-resp
@@ -73,9 +74,9 @@ struct Scenario {
     embedded_ok: bool,
 }
 
-/// 场景键空间大小：复合类型用较小的键集合，避免整对象 blob 无限增长
-/// （PKS 的 HSET/ZADD 是整对象重写，单键累积 10 万元素会变成 O(n²) 总工作量，
-/// 既拖垮 PKS 也不是 Redis 的真实用法）。
+/// 场景键空间大小：复合类型用较小的键集合，控制单键元素量级与真实缓存负载相称
+/// （大 fanout 的枚举/范围查询会放大 chunk 化 load-store 的 O(chunk) 成本，
+/// 那是 ZSet PAX 化立项（见 BATCH-29 负结果节）要解决的轴，不是本基准的口径）。
 fn scenario_keyspace(name: &str, base: usize) -> usize {
     match name {
         "HSET" | "HGET" | "ZADD" | "ZRANGE" | "ZRANGEBYSCORE" | "LPUSH" | "LRANGE" => 1_000,
@@ -713,6 +714,14 @@ async fn run(c: Cfg) {
     };
 
     for sc in scenarios() {
+        // 场景过滤（诊断用）：BENCH_SCENARIOS="ZRANGE,ZADD" 逗号分隔，
+        // 只跑指定场景（preload 仍按场景自身需要执行，保持数据形态）。
+        if let Ok(filter) = std::env::var("BENCH_SCENARIOS") {
+            let names: Vec<&str> = filter.split(',').map(|s| s.trim()).collect();
+            if !names.contains(&sc.name) {
+                continue;
+            }
+        }
         if c.mode == "embedded" {
             if !sc.embedded_ok {
                 println!("SKIP embedded {} （PksEngine 为纯 KV，复合类型不适用）", sc.name);

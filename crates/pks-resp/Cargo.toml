@@ -8,6 +8,9 @@ publish = false
 [dependencies]
 # 内存 KV 内核：ephemeral backend（plan42 d8433cab）承载 RESP 命令面
 pks-bitcask = { path = "../pks-bitcask" }
+# plan56 L2：大 ZSet pax 物化表（PaxTable 列存 + zone map 剪枝，冷路径/持久形态）
+pks-storage = { path = "../pks-storage" }
+pks-common = { path = "../pks-common" }
 tokio = { version = "1", features = ["net", "io-util", "rt", "macros", "time", "sync"] }
 tracing = "0.1"
 # TTL 内存索引（plan43 A.8）：GET 热路径免引擎点查

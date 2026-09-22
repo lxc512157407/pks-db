@@ -49,7 +49,10 @@
 pub mod codec;
 pub mod handlers;
 pub mod serve;
-pub(crate) mod structures;
+// plan47 W3：example（bigobj_flat_bench）消费 StructureIo 做大对象验证。
+// doc(hidden) 非稳定 API——内部键构造仍 crate 私有。
+#[doc(hidden)]
+pub mod structures;
 pub(crate) mod commands_ext;
 #[cfg(test)]
 mod commands_ext_tests;

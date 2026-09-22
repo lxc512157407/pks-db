@@ -58,16 +58,25 @@ async fn run(workers: usize) {
     // 未认证连接仅 AUTH/QUIT 可用。ephemeral/persistent 两模式通用。
     let auth_token = std::env::var("PKS_RESP_AUTH").ok().filter(|s| !s.is_empty());
 
-    // P2 挂载：默认 ephemeral；PKS_DATA_DIR 走持久化引擎（PAX 列存形态）
-    // 注：PksDb::open_path 持久化路径与 RESP 单库语义的 flush 交互在 P4 评估，
-    // P2 冒烟先开放（写穿透 bitcask region，重启恢复走 engine 既有语义）。
-    match std::env::var("PKS_RESP_EPHEMERAL") {
-        Ok(v) if v == "0" => {
-            // 持久化模式：data_dir 必填
-            let dir = std::env::var("PKS_DATA_DIR").unwrap_or_else(|_| {
-                eprintln!("PKS_RESP_EPHEMERAL=0 需要 PKS_DATA_DIR");
-                std::process::exit(1);
-            });
+            // P2 挂载：默认 ephemeral；PKS_DATA_DIR 走持久化引擎（PAX 列存形态）
+            // 注：PksDb::open_path 持久化路径与 RESP 单库语义的 flush 交互在 P4 评估，
+            // P2 冒烟先开放（写穿透 bitcask region，重启恢复走 engine 既有语义）。
+            match std::env::var("PKS_RESP_EPHEMERAL") {
+                Ok(v) if v == "0" => {
+                    // 持久化模式：data_dir 必填
+                    let dir = std::env::var("PKS_DATA_DIR").unwrap_or_else(|_| {
+                        eprintln!("PKS_RESP_EPHEMERAL=0 需要 PKS_DATA_DIR");
+                        std::process::exit(1);
+                    });
+                    // plan56 L2.5：大 ZSet pax 物化落盘目录——默认随 data_dir
+                    //（resp_pax 子目录）；PKS_RESP_PAX_DIR 显式设置时尊重之。
+                    // 经 lib 线程安全装配面注入（env::set_var 在 Rust 2024 是
+                    // unsafe，多线程 runtime 下不可用）。
+                    let pax_dir = std::env::var_os("PKS_RESP_PAX_DIR")
+                        .filter(|s| !s.is_empty())
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(|| std::path::Path::new(&dir).join("resp_pax"));
+                    *pks_db::resp::structures::PAX_DIR_OVERRIDE.write() = Some(pax_dir);
             // codec_engine_open 曾是持久化模式入口（lib.rs 旧 WIP 已回滚移除）；
             // P2 持久化模式直接用 PksEngine::open（bitcask 目录型打开）
             let engine = pks_bitcask::bitcask::engine::PksEngine::open(
