@@ -18,6 +18,7 @@ mod slot;
 
 pub use direct_index::DirectIndex;
 pub use hash::hash_key;
+pub use hash::hash_key_seeded;
 pub use hash_index::{Index, ReplaceResult};
 pub(crate) use partitioned::{PartitionedIndex, thread_shard_index};
 

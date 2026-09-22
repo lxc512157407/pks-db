@@ -1,0 +1,98 @@
+ M Cargo.lock
+ M benches/nightly_watch.ps1
+ M benches/tasks.json
+ M crates/pks-bitcask/src/bitcask/engine/mod.rs
+ M crates/pks-bitcask/src/bitcask/journal/core.rs
+ M crates/pks-bitcask/src/bitcask/journal/mod.rs
+ M crates/pks-bitcask/src/bitcask/region/manager/mod.rs
+ M crates/pks-bitcask/src/bitcask/region/mod.rs
+ M crates/pks-bitcask/src/bitcask/vlog/mod.rs
+ M crates/pks-bitcask/src/bitcask_backend/mod.rs
+ M crates/pks-bitcask/src/bitcask_backend/update.rs
+ M crates/pks-bitcask/src/lib.rs
+ M crates/pks-bitcask/src/region/mod.rs
+ M crates/pks-common/src/backend_utils/utils/update.rs
+ M crates/pks-common/src/binary_codec/decoding.rs
+ M crates/pks-common/src/binary_codec/encoding.rs
+ M crates/pks-common/src/binary_codec/simd.rs
+ M crates/pks-common/src/columnar_types/typed_column/from_values.rs
+ M crates/pks-common/src/entity/field.rs
+ M crates/pks-datafusion/src/cache.rs
+ M crates/pks-datafusion/src/dml_safe_cse.rs
+ M crates/pks-datafusion/src/projection_in_subquery.rs
+ M crates/pks-datafusion/src/router_projection.rs
+ M crates/pks-datafusion/src/router_utils.rs
+ M crates/pks-datafusion/src/semi_join_build_side.rs
+ M crates/pks-executor/src/agent_memory_helpers.rs
+ M crates/pks-executor/src/cache/ttl_bridge.rs
+ M crates/pks-executor/src/columnar_ops/columnar_write.rs
+ M crates/pks-executor/src/intent_gate/mod.rs
+ M crates/pks-executor/src/intent_gate/policy.rs
+ M crates/pks-executor/src/pipeline/pipeline_ops.rs
+ M crates/pks-executor/src/planner/types.rs
+ M crates/pks-executor/src/secondary_index/mod.rs
+ M crates/pks-executor/src/select_gsi.rs
+ M crates/pks-executor/src/state.rs
+ M crates/pks-executor/src/trace_id.rs
+ M crates/pks-executor/src/transaction.rs
+ M crates/pks-executor/src/vector_ops/text_hybrid_ops.rs
+ M crates/pks-mcp/src/admin/auth.rs
+ M crates/pks-pgwire/src/handlers.rs
+ M crates/pks-storage/src/pax_backend/mod.rs
+ M crates/pks-storage/src/pax_backend/utils/mod.rs
+ M crates/pks-storage/src/pax_backend/wal_codec.rs
+ M crates/pks-storage/src/pax_compress/codec_roundtrip_tests.rs
+ M crates/pks-storage/src/pax_compress/compress_deep_tests.rs
+ M crates/pks-storage/src/pax_compress/encoding/codec.rs
+ M crates/pks-storage/src/pax_compress/encoding/mod.rs
+ M crates/pks-storage/src/pax_incremental/incremental_checkpoint.rs
+ M crates/pks-storage/src/saga/executor.rs
+ M crates/pks-storage/src/tiered_store/tests.rs
+ M docs/plans/plan41-coverage-closure.md
+ M fuzz/Cargo.toml
+?? crates/pks-bitcask/src/bitcask/engine/compact_more_tests.rs
+?? crates/pks-bitcask/src/bitcask/engine/error_more_tests.rs
+?? crates/pks-bitcask/src/bitcask/engine/field_query_more_tests.rs
+?? crates/pks-bitcask/src/bitcask/journal/core_policy_tests.rs
+?? crates/pks-bitcask/src/bitcask/journal/types_more_tests.rs
+?? crates/pks-bitcask/src/bitcask/region/helpers_parse_tests.rs
+?? crates/pks-bitcask/src/bitcask/region/manager/manager_tests.rs
+?? crates/pks-bitcask/src/bitcask/vlog/manager_more_tests.rs
+?? crates/pks-bitcask/src/bitcask_backend/crash_recovery_replay_tests.rs
+?? crates/pks-bitcask/src/bitcask_backend/utils_more_tests.rs
+?? crates/pks-bitcask/src/bloom_more_tests.rs
+?? crates/pks-bitcask/src/region/types_zone_more_tests.rs
+?? crates/pks-engine/proptest-regressions/
+?? crates/pks-executor/src/agent_memory_helpers_cov_tests.rs
+?? crates/pks-executor/src/cache/ttl_bridge_cov_tests.rs
+?? crates/pks-executor/src/columnar_ops/columnar_write_cov_tests.rs
+?? crates/pks-executor/src/intent_gate/intent_gate_cov_tests.rs
+?? crates/pks-executor/src/pipeline/pipeline_ops_cov_tests.rs
+?? crates/pks-executor/src/planner/types_cov_tests.rs
+?? crates/pks-executor/src/secondary_index/gsi_cov_tests.rs
+?? crates/pks-executor/src/select_gsi_cov_tests.rs
+?? crates/pks-executor/src/state_cov_tests.rs
+?? crates/pks-executor/src/trace_id_cov_tests.rs
+?? crates/pks-executor/src/transaction_state_fp_tests.rs
+?? crates/pks-executor/src/vector_ops/text_hybrid_cov_tests.rs
+?? crates/pks-mcp/tests/
+?? crates/pks-storage/src/pax_backend/backend_impl_api_tests.rs
+?? crates/pks-storage/src/pax_backend/pax_table_scan_normalize_tests.rs
+?? crates/pks-storage/src/pax_backend/reopen_cycle_tests.rs
+?? crates/pks-storage/src/pax_backend/utils/pax_io_column_guards_tests.rs
+?? crates/pks-storage/src/pax_backend/utils/two_phase_roundtrip_tests.rs
+?? crates/pks-storage/src/pax_compress/encoding/codec_guard_tests.rs
+?? crates/pks-storage/tests/deep_targets_mutation_tests.rs
+?? crates/pks-vector/proptest-regressions/
+?? docs/plans/.night-watch-snapshot.txt
+?? docs/plans/plan41.1-crate-cov-files.md
+?? docs/plans/plan41.1-crate-cov.md
+?? docs/plans/plan41.1-night-watch.md
+?? fuzz/fuzz_targets/batch_decode_fuzz.rs
+?? fuzz/fuzz_targets/compound_eval_fuzz.rs
+?? fuzz/fuzz_targets/mapping_plan_fuzz.rs
+?? fuzz/fuzz_targets/pgwire_frame_fuzz.rs
+?? fuzz/fuzz_targets/update_op_fuzz.rs
+?? scripts/gen_file_test_matrix.py
+?? scripts/mcp_feature_matrix.ps1
+?? scripts/watch_mem_check.py

@@ -36,6 +36,7 @@ fn main() {
         ],
         relations: HashMap::new(),
         mode: Default::default(),
+        cluster_by: None,
     };
 
     let backend = PaxBackend::new();

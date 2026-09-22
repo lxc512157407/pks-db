@@ -20,7 +20,6 @@ use std::collections::HashMap;
 
 /// 构造测试用 EntityDef（3 字段：id/name/score）。
 fn make_entity() -> EntityDef {
-        cluster_by: None,
     let mut e = EntityDef::default();
     e.fields = vec![
         FieldDef {
