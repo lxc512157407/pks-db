@@ -7,7 +7,8 @@
 //! 本 provider 收 RecordBatch → 转 PKS 行 → storage.insert_many）。
 
 use crate::datafusion::arrow_conv::{
-    fields_to_schema, record_batches_to_pk_rows, record_batches_to_pk_rows_nopk,
+    fields_to_schema, record_batches_to_pk_rows, record_batches_to_pk_rows_allow_null_pk,
+    record_batches_to_pk_rows_nopk, NULL_PK_SENTINEL,
     rows_to_record_batch,
 };
 use crate::entity::{EntityDef, FieldDef, FieldType};
@@ -244,7 +245,19 @@ impl TableProvider for PksTableProvider {
         // plan30：范围谓词提取为 RangeHint 传入——块级 zone map 与区间交空 →
         // 整块跳过。过滤权威仍在 FilterExec（范围算子声明 Inexact：谓词进 scan
         // 但 DF 保留过滤兜底），hints 纯减少数据搬运。
-        let hints = build_range_hints(filters, &self.visible_fields);
+        let mut hints = build_range_hints(filters, &self.visible_fields);
+        if std::env::var("PKS_HINT_TRACE").ok().as_deref() == Some("1") && !hints.is_empty() {
+            eprintln!("[hint_trace] table={} hints={:?}", self.table, hints);
+        }
+        // BATCH-15 九期后续：剪枝开关（值对拍用）。off = 产空 hint 表——
+        // 链路照常走（zero-hint 快路径），行为等价于剪枝不存在。
+        // 用途：tpch_bench 双跑值 diff（on/off 各跑一遍比对结果）——Q6 误剪
+        // SUM 值静默错误能潜伏正是缺这道门；常开无额外成本（HashMap 已空即跳）。
+        // 进程内原子开关而非 env（新版 rustc set_var/remove_var 是 unsafe，
+        // 且静态保证无并发翻转窗口）。
+        if crate::storage::zone_prune_disabled() {
+            hints.clear();
+        }
         // plan36 S2：lazy 表走流式扫描——chunk 按需解压（iter），分区数 =
         // 块数（并行度上限）。eager 表维持 plan29 Vec 语义（行为零变化）。
         // plan37：无锁并行流（LazyChunkStream 直取，解码不串行化）。
@@ -444,9 +457,47 @@ impl TableProvider for PksTableProvider {
         //    storage 统一高水位批量取 key（next_nopk_keys：首次 scan 对齐、
         //    此后 O(1)——与 DSQP 单行通道共享水位，防两通道撞键静默覆盖，
         //    2026-09-16 in1.test t4n 实证修复；勿回退为裸 scan max 续号）。
+        //    BATCH-32：AUTO_INCREMENT 主键的 NULL/缺列（部分列 INSERT 含函数
+        //    降本 DF 通道——gis-rtree `INSERT (g) VALUES (ST_GeomFromText(...))`
+        //    实锤）此前 extract_i64 直接拒 "primary key field is NULL"。
+        //    修：自增 PK 先按行序批量分配 key，batch 提取前把 batch 里该列
+        //    的 NULL 行回填（DF 已物化的 batch 不可变，改在行组装后回填 rows）。
+        let auto_pk = self
+            .entity
+            .primary_key()
+            .filter(|f| f.auto_increment)
+            .map(|f| f.name.clone());
         let mut rows = match &pk_name {
-            Some(pk) => record_batches_to_pk_rows(&batches, pk)
-                .map_err(|e| DataFusionError::External(e.into()))?,
+            Some(pk) => {
+                let mut extracted = record_batches_to_pk_rows_allow_null_pk(
+                    &batches,
+                    pk,
+                    auto_pk.is_some(),
+                )
+                .map_err(|e| DataFusionError::External(e.into()))?;
+                if let (Some(pk_name), true) = (&auto_pk, extracted.iter().any(|(k, _)| *k == NULL_PK_SENTINEL))
+                {
+                    // 自增分配：与 DSQP 通道同源计数器不可达（provider 无
+                    // executor state），按表高水位批量分配——与 nopk 兜底同法
+                    let n = extracted.iter().filter(|(k, _)| *k == NULL_PK_SENTINEL).count() as u64;
+                    let base = self
+                        .storage
+                        .next_nopk_keys(&self.table, n.max(1))
+                        .map_err(|e| {
+                            DataFusionError::Execution(format!("auto-inc key alloc: {e}"))
+                        })?
+                        .start as i64;
+                    let mut next = base;
+                    for (k, row) in extracted.iter_mut() {
+                        if *k == NULL_PK_SENTINEL {
+                            *k = next;
+                            next += 1;
+                            row.insert(pk_name.clone(), serde_json::json!(*k));
+                        }
+                    }
+                }
+                extracted
+            }
             None => {
                 let n: u64 = batches.iter().map(|b| b.num_rows() as u64).sum();
                 let base = self
@@ -1926,9 +1977,60 @@ mod range_hint_date_tests {
         let _ = run("SELECT count(*) FROM ev WHERE shipdate >= '2030-01-01' AND shipdate < '2030-02-01'")
             .await;
         let after = pks_storage::pax_backend::utils::zone_map_snapshot();
-        let (checked, skipped) = (after.0 - before.0, after.1 - before.1);
-        assert!(checked > 0, "剪枝计数器未前进——扫描没走 hint 路径");
-        assert!(skipped > 0, "窗口查询未剪任何块（skipped=0）——Date hint 链路仍断");
+        let (checked, skipped) = (after.0 - before.0, after.1 - before.0);
+        let _ = (checked, skipped);
+        assert!(after.0 - before.0 > 0, "剪枝计数器未前进——扫描没走 hint 路径");
+        assert!(after.1 - before.1 > 0, "窗口查询未剪任何块（skipped=0）——Date hint 链路仍断");
+    }
+
+    /// 反向断言（BATCH-15 七期收口必测）：**高命中窗口不得误剪**。
+    /// 背景：TPC-H 首轮 bench 显示 Q1（`shipdate <= '1998-09-02'` 命中 98% 行）
+    /// zone 1172/1172 全剪——聚合查询恒返 1 行，行数验证掩盖潜在误剪。
+    /// 本测断言：大窗口查询值正确（sum 覆盖全部插入行）且未剪块。
+    #[tokio::test]
+    async fn date_wide_window_no_false_pruning() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open"));
+        let router = crate::router::PksSqlRouter::new(std::sync::Arc::clone(&db));
+        let admin = Some(crate::auth::Principal::super_admin("zone-rev"));
+        let run = |sql: &'static str| {
+            let router = &router;
+            let admin = admin.clone();
+            async move {
+                crate::auth::scope_principal(admin, router.execute_rows(sql))
+                    .await
+                    .expect("sql ok")
+            }
+        };
+        let run_ok = |sql: &'static str| {
+            let router = &router;
+            let admin = admin.clone();
+            async move {
+                crate::auth::scope_principal(admin, router.execute(sql))
+                    .await
+                    .expect("sql ok")
+            }
+        };
+        run_ok("CREATE TABLE ev2 (id BIGINT PRIMARY KEY, shipdate DATE, v BIGINT)").await;
+        // 3 批 × 800 行：日序数 10900+（1999-12-xx 起），v=1 便于 sum 断言
+        for b in 0..3 {
+            let mut sql = String::from("INSERT INTO ev2 VALUES ");
+            for i in 0..800 {
+                if i > 0 {
+                    sql.push(',');
+                }
+                sql.push_str(&format!("({}, {}, 1)", b * 800 + i, 10900 + b * 800 + i));
+            }
+            run_ok(Box::leak(sql.into_boxed_str())).await;
+        }
+        // 全域大窗口（命中 100%）：sum(v) 必须等于 2400 且不得剪块
+        pks_storage::pax_backend::utils::zone_map_reset();
+        let rows = run("SELECT count(*) AS cnt, sum(v) AS total FROM ev2 WHERE shipdate >= '1999-01-01' AND shipdate < '2100-01-01'").await;
+        let (checked, skipped) = pks_storage::pax_backend::utils::zone_map_snapshot();
+        let cnt = rows[0].get("cnt").and_then(|v| v.as_i64()).unwrap_or(-1);
+        let sum = rows[0].get("total").and_then(|v| v.as_i64()).unwrap_or(-1);
+        assert_eq!((cnt, sum), (2400, 2400), "大窗口查询值错——误剪实锤（count={cnt}, sum={sum}）");
+        assert_eq!(skipped, 0, "100% 命中窗口剪了 {skipped} 块——zone_overlaps_hint 判定缺陷");
+        let _ = checked;
     }
 }
 

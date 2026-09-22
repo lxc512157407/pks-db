@@ -1741,6 +1741,51 @@ pub fn record_batches_to_pk_rows(
     Ok(out)
 }
 
+/// 自增 PK 通道的 NULL 占位哨兵（pks_provider insert_into 批量分配前标记）
+pub const NULL_PK_SENTINEL: i64 = i64::MIN;
+
+/// [`record_batches_to_pk_rows`] 的自增 PK 变体（BATCH-32）：`allow_null_pk=true`
+/// 时 PK 列 NULL 行 / 缺 PK 列以 [`NULL_PK_SENTINEL`] 占位（调用方按表高水位
+/// 批量分配覆盖 + 行值回填），非 NULL PK 语义不变（照常提取）。
+pub fn record_batches_to_pk_rows_allow_null_pk(
+    batches: &[RecordBatch],
+    pk_field_name: &str,
+    allow_null_pk: bool,
+) -> Result<Vec<(i64, HashMap<String, serde_json::Value>)>, String> {
+    if !allow_null_pk {
+        return record_batches_to_pk_rows(batches, pk_field_name);
+    }
+    let mut out = Vec::new();
+    for batch in batches {
+        let schema = batch.schema();
+        let fields = schema.fields();
+        // 主键列下标：缺列（部分列 INSERT）= 整列 NULL 语义
+        let pk_idx = fields.iter().position(|f| f.name() == pk_field_name);
+        for i in 0..batch.num_rows() {
+            let pk = match pk_idx {
+                Some(idx) => {
+                    let arr = batch.column(idx);
+                    if arr.is_null(i) {
+                        NULL_PK_SENTINEL
+                    } else {
+                        extract_i64(arr.as_ref(), i)?
+                    }
+                }
+                None => NULL_PK_SENTINEL,
+            };
+            let mut row_map: HashMap<String, serde_json::Value> = HashMap::new();
+            for (j, field) in fields.iter().enumerate() {
+                row_map.insert(
+                    field.name().clone(),
+                    array_value_to_json(batch.column(j), i),
+                );
+            }
+            out.push((pk, row_map));
+        }
+    }
+    Ok(out)
+}
+
 /// 无主键表的行组装（`insert_into` 的无 PK 兜底通道，2026-09-13）：
 /// 只组行不提主键——key 由调用方（pks_provider）按表内 max(key)+行序
 /// 续号分配，与 DSQP 路径的 auto_id 兜底同语义。返回的 i64 占位恒 0，
