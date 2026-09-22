@@ -685,6 +685,15 @@ name = "tpch_bench"
 harness = false
 required-features = ["manual-bench", "sql-full"]
 
+# DuckDB 微基准对照（plan47 W0）：单表 micro 的点查/过滤/聚合/Top-K/范围扫/全扫
+# 对拍。DuckDB 双形态（无索引 / ART 索引后），点查类场景两列都报——DuckDB
+# OLAP 优先默认无索引，只报无索引列会高估 PKS。跑法：
+#   cargo bench --features manual-bench,sql-full,duckdb-bench --bench duckdb_micro_bench -- --nocapture
+[[bench]]
+name = "duckdb_micro_bench"
+harness = false
+required-features = ["manual-bench", "sql-full"]
+
 # LLM SQL 生成 POC（plan41 P6）：LLM 生成 SQL 变体 → 执行 + 脆性验证 → execution_report.json
 # 跑法：LLM_PROVIDER=stepfun STEPFUN_API_KEY=xxx cargo bench --features manual-bench,llm-poc,sql-full --bench llm_sql_gen_poc
 # 复用语料（默认开）：LLM_REUSE_CORPUS=1；强制重新生成：LLM_REUSE_CORPUS=0
@@ -1474,6 +1483,9 @@ debug = "line-tables-only"
 # 经 `lints.workspace = true` 继承，cognitive_complexity=deny 不再只辖根包。
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("failpoints"))'] }
+# BATCH-12：TypedColumn::len 重复 match 分支（Vector/List/Struct 各写两遍）编译通过
+# 数轮无人察觉——该 lint 恰好抓这类复制粘贴残留。warn 摸底（同 unwrap_used 策略）。
+unreachable_patterns = "warn"
 
 [workspace.lints.clippy]
 # 优化阶段：消除 unwrap/expect/panic/indexing_slicing 家族

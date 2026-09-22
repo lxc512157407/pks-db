@@ -204,6 +204,41 @@ required-features = ["manual-bench"]  # 锁定：必须 --features manual-bench 
 | `full_benchmark` | [benches/full_benchmark.rs](../benches/full_benchmark.rs) | 全量端到端：正确 create_table + 所有 DSQP 操作实测 |
 | `pax_benchmark` | [benches/pax_fair_benchmark.rs](../benches/pax_fair_benchmark.rs) | PAX 后端公平基准（通过公开 DSQP 接口，不依赖已移除的 emdb）|
 | `pks_db_10w_benchmark` | [benches/pks_db_10w_benchmark.rs](../benches/pks_db_10w_benchmark.rs) | 10 万行规模压力测试（需 `manual-bench` feature）|
+| `duckdb_micro_bench` | [benches/duckdb_micro_bench.rs](../benches/duckdb_micro_bench.rs) | DuckDB 微操作对拍（点查/过滤/聚合/Top-K/范围扫/全扫；DuckDB 无索引与 ART 索引双形态，需 `duckdb-bench`）|
+
+### 3.2.1 外部数据库对拍（plan47）
+
+与外部引擎（Redis / DuckDB）的对比 harness。汇总报告见
+[docs/benchmarks/external_comparison.md](external_comparison.md)。
+
+| 组件 | 位置 | 内容 |
+|:--|:--|:--|
+| Redis 对拍编排器 | [scripts/bench_redis_compare.py](../../scripts/bench_redis_compare.py) | 四臂矩阵（PKS 协议面 / Redis 同客户端 / Redis 无税参照 / PKS 嵌入式），自动起服务、灌数、出 Markdown 报告 |
+| RESP 同客户端基准 | [crates/pks-resp/examples/resp_compare_bench.rs](../../crates/pks-resp/examples/resp_compare_bench.rs) | 13 场景（PING/SET/GET/MSET/MGET/HSET/HGET/ZADD/ZRANGE/ZRANGEBYSCORE/INCR/LPUSH/LRANGE）× 吞吐/串行RTT × network/inproc/embedded 三形态 |
+| DuckDB 微基准 | [benches/duckdb_micro_bench.rs](../benches/duckdb_micro_bench.rs) | 单表 8 场景对拍，见 §3.2 |
+
+```bash
+# Redis 四臂（自动编译 + 起服务 + 出报告）
+python scripts/bench_redis_compare.py
+
+# 复用已编译二进制（连续多轮）
+python scripts/bench_redis_compare.py \
+  --pks-bin D:/pks-cache/pks-db/target/release/pks-resp-server.exe \
+  --bench-bin target-resp-compare/release/examples/resp_compare_bench.exe
+
+# 只跑 Redis 无税参照臂（不碰 cargo）
+python scripts/bench_redis_compare.py --arms C --no-build
+
+# 换报告格式 / 补标注（不重测）
+python scripts/bench_redis_compare.py --from-log benches/reports/redis_compare_<stamp>.log
+
+# DuckDB 微基准（bundled C++ 编译较重）
+cargo bench --features manual-bench,sql-full,duckdb-bench --bench duckdb_micro_bench -- --nocapture
+```
+
+> ⚠️ **目标目录**：本仓库 `.cargo/config.toml` 把 `target-dir` 指向
+> `D:/pks-cache/pks-db/target`（不在仓库内）。找编译产物时别在
+> `F:/datachain/pks-db/target/` 翻。
 
 ### 3.3 启动方法
 

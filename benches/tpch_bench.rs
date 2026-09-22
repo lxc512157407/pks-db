@@ -902,6 +902,22 @@ struct QueryResult {
     sql: &'static str,
     rows_returned: usize,
     elapsed_ms: f64,
+    /// v5 解码耗时（BATCH-13 性能埋点：read_pax_block_v5 全程累计差值）
+    decode_ms: f64,
+    /// lazy 块读取 / cache 命中（块级；命中即解码免单）
+    block_reads: u64,
+    cache_hits: u64,
+    /// zone_map 跳块计数（BATCH-13：本查询检查/跳过多少块）
+    zone_checked: u64,
+    zone_skipped: u64,
+    /// mmap I/O 字节数（BATCH-13：本查询触碰的磁盘字节，列存粒度）
+    io_bytes: u64,
+    /// 逐车道列帧解码 ns（BATCH-15 税单分解：lane_decode/总decode = 列帧占比，
+    /// 残差 = 块级开销 keys/deleted/header + 非解码 Arrow/算子）
+    lane_forbp_ms: f64,
+    lane_var_ms: f64,
+    lane_fsst_ms: f64,
+    lane_dict_ms: f64,
     error: Option<String>,
 }
 
@@ -1328,6 +1344,10 @@ fn run_queries(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) -> Vec<Que
     let mut results = Vec::new();
     for (label, sql) in TPCH_QUERIES {
         let t0 = Instant::now();
+        let (_, d_ns0) = pks_storage::pax_backend::utils::v5_decode_snapshot();
+        let (br0, ch0, io0) = pks_storage::pax_backend::utils::lazy_cache_snapshot();
+        let (zc0, zs0) = pks_storage::pax_backend::utils::zone_map_snapshot();
+        let lane0 = pks_storage::pax_backend::utils::v5_lane_decode_snapshot();
         // plan36 S3：execute_stream 流式消费（替代 collect 全量物化）——
         // 溢写算子的输出逐 batch 处理即弃，查询峰值不再随结果集/中间态线性膨胀。
         // 行数计数语义与旧 collect 路径一致（num_rows 求和），报告口径不变。
@@ -1350,6 +1370,28 @@ fn run_queries(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) -> Vec<Que
             }
         });
         let elapsed = t0.elapsed();
+        // 性能分解采集（BATCH-13）：本查询的解码耗时与块读/cache 差值
+        let (_, d_ns1) = pks_storage::pax_backend::utils::v5_decode_snapshot();
+        let (br1, ch1, io1) = pks_storage::pax_backend::utils::lazy_cache_snapshot();
+        let (zc1, zs1) = pks_storage::pax_backend::utils::zone_map_snapshot();
+        let decode_ms = (d_ns1 - d_ns0) as f64 / 1e6;
+        let (block_reads, cache_hits, io_bytes) = (br1 - br0, ch1 - ch0, io1 - io0);
+        let (zone_checked, zone_skipped) = (zc1 - zc0, zs1 - zs0);
+        let lane1 = pks_storage::pax_backend::utils::v5_lane_decode_snapshot();
+        let lane_ms = |name: &str| -> f64 {
+            lane1
+                .iter()
+                .zip(lane0.iter())
+                .find(|(a, _)| a.0 == name)
+                .map(|(a, b)| (a.2 - b.2) as f64 / 1e6)
+                .unwrap_or(0.0)
+        };
+        let (lane_forbp_ms, lane_var_ms, lane_fsst_ms, lane_dict_ms) = (
+            lane_ms("FORBP"),
+            lane_ms("VAR"),
+            lane_ms("FSST"),
+            lane_ms("DICT"),
+        );
         match outcome {
             Ok(rows_returned) => {
                 results.push(QueryResult {
@@ -1357,11 +1399,29 @@ fn run_queries(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) -> Vec<Que
                     sql,
                     rows_returned,
                     elapsed_ms: elapsed.as_secs_f64() * 1000.0,
+                    decode_ms,
+                    block_reads,
+                    cache_hits,
+                    zone_checked,
+                    zone_skipped,
+                    io_bytes,
+                    lane_forbp_ms,
+                    lane_var_ms,
+                    lane_fsst_ms,
+                    lane_dict_ms,
                     error: None,
                 });
                 println!(
-                    "  {} ✓ {} rows in {:.1}ms",
-                    label, rows_returned, elapsed.as_secs_f64() * 1000.0
+                    "  {} ✓ {} rows in {:.1}ms（decode {:.1}ms，cache {}/{}，zone {}/{}，I/O {:.1}MB）",
+                    label,
+                    rows_returned,
+                    elapsed.as_secs_f64() * 1000.0,
+                    decode_ms,
+                    cache_hits,
+                    block_reads,
+                    zone_skipped,
+                    zone_checked,
+                    io_bytes as f64 / (1024.0 * 1024.0),
                 );
             }
             Err(e) => {
@@ -1372,6 +1432,16 @@ fn run_queries(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) -> Vec<Que
                     sql,
                     rows_returned: 0,
                     elapsed_ms: elapsed.as_secs_f64() * 1000.0,
+                    decode_ms,
+                    block_reads,
+                    cache_hits,
+                    zone_checked,
+                    zone_skipped,
+                    io_bytes,
+                    lane_forbp_ms,
+                    lane_var_ms,
+                    lane_fsst_ms,
+                    lane_dict_ms,
                     error: Some(msg),
                 });
             }
@@ -1410,11 +1480,39 @@ fn median_merge_rounds(rounds: Vec<Vec<QueryResult>>) -> Vec<QueryResult> {
             (times[mid - 1] + times[mid]) / 2.0
         };
         let first_ok = samples.iter().find(|s| s.error.is_none());
+        let mut decs: Vec<f64> = samples.iter().map(|s| s.decode_ms).collect();
+        decs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let decode_median = if decs.is_empty() { 0.0 } else { decs[decs.len() / 2] };
+        let mut brs: Vec<u64> = samples.iter().map(|s| s.block_reads).collect();
+        brs.sort_unstable();
+        let mut chs: Vec<u64> = samples.iter().map(|s| s.cache_hits).collect();
+        chs.sort_unstable();
+        let mut zcs: Vec<u64> = samples.iter().map(|s| s.zone_checked).collect();
+        zcs.sort_unstable();
+        let mut zss: Vec<u64> = samples.iter().map(|s| s.zone_skipped).collect();
+        zss.sort_unstable();
+        let mut ios: Vec<u64> = samples.iter().map(|s| s.io_bytes).collect();
+        ios.sort_unstable();
+        let lane_median = |get: fn(&QueryResult) -> f64| -> f64 {
+            let mut v: Vec<f64> = samples.iter().map(|s| get(s)).collect();
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            if v.is_empty() { 0.0 } else { v[v.len() / 2] }
+        };
         merged.push(QueryResult {
             label: q.label,
             sql: q.sql,
             rows_returned: first_ok.map(|s| s.rows_returned).unwrap_or(0),
             elapsed_ms: median,
+            decode_ms: decode_median,
+            block_reads: brs[brs.len() / 2],
+            cache_hits: chs[chs.len() / 2],
+            zone_checked: zcs[zcs.len() / 2],
+            zone_skipped: zss[zss.len() / 2],
+            io_bytes: ios[ios.len() / 2],
+            lane_forbp_ms: lane_median(|s| s.lane_forbp_ms),
+            lane_var_ms: lane_median(|s| s.lane_var_ms),
+            lane_fsst_ms: lane_median(|s| s.lane_fsst_ms),
+            lane_dict_ms: lane_median(|s| s.lane_dict_ms),
             error: samples.iter().all(|s| s.error.is_some()).then(|| {
                 samples[0].error.clone().unwrap_or_default()
             }),
@@ -1521,21 +1619,49 @@ fn write_report(
         writeln!(f, "| {} | {} | {:.1} |", table, fmt_thousands(*rows as u64), secs)?;
     }
 
+    // v5 编码车道分布（BATCH-13 第 0 步仪表：真实物化负载的车道命中/产出/
+    // 压缩率——指纹命中免物化的跑法此章节为 0，属预期：无写入即无车道流量）
+    let lane_dump = pks_storage::pax_backend::utils::v5_lane_dump();
+    writeln!(f)?;
+    writeln!(f, "## v5 编码车道分布")?;
+    writeln!(f)?;
+    writeln!(f, "```")?;
+    write!(f, "{}", lane_dump)?;
+    writeln!(f, "```")?;
+    println!("
+{lane_dump}");
+
     writeln!(f)?;
     writeln!(f, "## 查询结果")?;
     writeln!(f)?;
-    writeln!(f, "| 查询 | 返回行数 | 耗时(ms) | 状态 |")?;
-    writeln!(f, "|:---|---:|---:|:---|")?;
+    writeln!(f, "| 查询 | 返回行数 | 耗时(ms) | decode(ms) | 列帧(ms) FORBP/VAR/FSST/DICT | 块级+非解码(ms) | cache命中/块读 | zone 跳/检 | I/O读MB | 状态 |")?;
+    writeln!(f, "|:---|---:|---:|---:|---:|---:|---:|---:|---:|:---|")?;
     for r in query_results {
         let status = if r.error.is_some() {
             "❌ ERROR"
         } else {
             "✅ OK"
         };
+        let lane_sum = r.lane_forbp_ms + r.lane_var_ms + r.lane_fsst_ms + r.lane_dict_ms;
+        let residual = (r.decode_ms - lane_sum).max(0.0);
         writeln!(
             f,
-            "| {} | {} | {:.1} | {} |",
-            r.label, r.rows_returned, r.elapsed_ms, status
+            "| {} | {} | {:.1} | {:.1} | {:.1}/{:.1}/{:.1}/{:.1} | {:.1} | {}/{} | {}/{} | {:.2} | {} |",
+            r.label,
+            r.rows_returned,
+            r.elapsed_ms,
+            r.decode_ms,
+            r.lane_forbp_ms,
+            r.lane_var_ms,
+            r.lane_fsst_ms,
+            r.lane_dict_ms,
+            residual,
+            r.cache_hits,
+            r.block_reads,
+            r.zone_skipped,
+            r.zone_checked,
+            r.io_bytes as f64 / (1024.0 * 1024.0),
+            status
         )?;
     }
 
@@ -1662,6 +1788,7 @@ fn main() {
         // HashJoin OOM 风险，物化本身流式无界——采集与查询解耦。
         if std::env::var("TPCH_MATERIALIZE_ONLY").is_ok() {
             println!("★ TPCH_MATERIALIZE_ONLY=1：物化完成即退出（跳过查询期）");
+            println!("{}", pks_storage::pax_backend::utils::v5_lane_dump());
             return;
         }
         (db, Vec::new())
@@ -2097,6 +2224,16 @@ fn run_datafusion_floor() {
                     sql,
                     rows_returned,
                     elapsed_ms: elapsed.as_secs_f64() * 1000.0,
+                    decode_ms: 0.0,
+                    block_reads: 0,
+                    cache_hits: 0,
+                    zone_checked: 0,
+                    zone_skipped: 0,
+                    io_bytes: 0,
+                    lane_forbp_ms: 0.0,
+                    lane_var_ms: 0.0,
+                    lane_fsst_ms: 0.0,
+                    lane_dict_ms: 0.0,
                     error: None,
                 });
                 println!(
@@ -2114,6 +2251,16 @@ fn run_datafusion_floor() {
                     sql,
                     rows_returned: 0,
                     elapsed_ms: elapsed.as_secs_f64() * 1000.0,
+                    decode_ms: 0.0,
+                    block_reads: 0,
+                    cache_hits: 0,
+                    zone_checked: 0,
+                    zone_skipped: 0,
+                    io_bytes: 0,
+                    lane_forbp_ms: 0.0,
+                    lane_var_ms: 0.0,
+                    lane_fsst_ms: 0.0,
+                    lane_dict_ms: 0.0,
                     error: Some(msg),
                 });
             }
@@ -2374,6 +2521,16 @@ fn run_duckdb_floor() {
                     sql,
                     rows_returned: n,
                     elapsed_ms,
+                    decode_ms: 0.0,
+                    block_reads: 0,
+                    cache_hits: 0,
+                    zone_checked: 0,
+                    zone_skipped: 0,
+                    io_bytes: 0,
+                    lane_forbp_ms: 0.0,
+                    lane_var_ms: 0.0,
+                    lane_fsst_ms: 0.0,
+                    lane_dict_ms: 0.0,
                     error: None,
                 });
                 println!("  {} ✓ {} rows in {:.1}ms", label, n, elapsed_ms);
@@ -2385,6 +2542,16 @@ fn run_duckdb_floor() {
                     sql,
                     rows_returned: 0,
                     elapsed_ms,
+                    decode_ms: 0.0,
+                    block_reads: 0,
+                    cache_hits: 0,
+                    zone_checked: 0,
+                    zone_skipped: 0,
+                    io_bytes: 0,
+                    lane_forbp_ms: 0.0,
+                    lane_var_ms: 0.0,
+                    lane_fsst_ms: 0.0,
+                    lane_dict_ms: 0.0,
                     error: Some(msg),
                 });
             }
