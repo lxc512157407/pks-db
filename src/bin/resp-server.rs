@@ -54,6 +54,10 @@ async fn run(workers: usize) {
 
     let addr = format!("{host}:{port}");
 
+    // A.18 认证装配：PKS_RESP_AUTH 设置即启用共享口令（requirepass 语义）——
+    // 未认证连接仅 AUTH/QUIT 可用。ephemeral/persistent 两模式通用。
+    let auth_token = std::env::var("PKS_RESP_AUTH").ok().filter(|s| !s.is_empty());
+
     // P2 挂载：默认 ephemeral；PKS_DATA_DIR 走持久化引擎（PAX 列存形态）
     // 注：PksDb::open_path 持久化路径与 RESP 单库语义的 flush 交互在 P4 评估，
     // P2 冒烟先开放（写穿透 bitcask region，重启恢复走 engine 既有语义）。
@@ -73,8 +77,8 @@ async fn run(workers: usize) {
                 eprintln!("打开持久化引擎失败 (dir={dir}): {e:?}");
                 std::process::exit(1);
             });
-            println!("RESP server (persistent) listening on {addr} (workers={workers})");
-            let cfg = pks_db::resp::RespConfig { addr };
+            println!("RESP server (persistent) listening on {addr} (workers={workers}, auth={})", auth_token.is_some());
+            let cfg = pks_db::resp::RespConfig { addr, auth_token };
             RespServer::serve(Arc::new(engine), cfg)
                 .await
                 .unwrap_or_else(|e| {
@@ -83,8 +87,8 @@ async fn run(workers: usize) {
                 });
         }
         _ => {
-            println!("RESP server (ephemeral) listening on {addr} (workers={workers})");
-            RespServer::serve_ephemeral(&addr)
+            println!("RESP server (ephemeral) listening on {addr} (workers={workers}, auth={})", auth_token.is_some());
+            RespServer::serve_ephemeral_with(&addr, auth_token)
                 .await
                 .unwrap_or_else(|e| {
                     eprintln!("RESP server 错误: {e}");

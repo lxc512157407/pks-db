@@ -6,26 +6,45 @@
 //! backend，plan42）暴露成 Redis 客户端能说的语言。RESP2 是文本行协议，
 //! 编解码手写（~200 行）优于引入协议 crate——协议面全部可控。
 //!
-//! # 命令面（P1 + 扩展）
+//! # 命令面（plan43 A.1-A.20，126 命令；差分对拍真 Redis 8.10.2）
 //!
-//! - ✅ 基础：PING/ECHO/GET/SET/DEL/EXISTS/DBSIZE/KEYS/SCAN/SELECT 0/QUIT/COMMAND
-//! - ✅ 字符串扩展：INCR/DECR/INCRBY/DECRBY/APPEND/STRLEN/MSET/MGET/GETSET/TYPE/FLUSHDB
-//! - ✅ Hash：HSET/HGET/HDEL/HGETALL/HLEN/HKEYS/HVALS/HEXISTS/HINCRBY
-//! - ✅ List：LPUSH/RPUSH/LPOP/RPOP/LRANGE/LLEN/LINDEX/LTRIM
-//! - ✅ Set：SADD/SREM/SMEMBERS/SISMEMBER/SCARD
-//! - ✅ ZSet：ZADD/ZRANGE/ZREVRANGE/ZSCORE/ZCARD/ZREM
-//! - ✅ TTL：EXPIRE/PEXPIRE/TTL/PTTL/PERSIST/SETEX/PSETEX（惰性过期）
-//! - ❌ RESP3 / cluster / 事务（MULTI/EXEC）/ PubSub：后续
+//! 完整清单以 dispatch 表为准（commands_ext.rs `dispatch` + handlers.rs
+//! 原生分支，文档不逐条罗列防漂移）。分族概览：
+//! - ✅ 基础：PING/ECHO/GET/SET(全选项 NX·XX·GET·EX·PX·EXAT·PXAT·
+//!   KEEPTTL)/DEL/EXISTS/DBSIZE/KEYS/SCAN/SELECT 0-15/QUIT/COMMAND COUNT
+//! - ✅ 字符串：INCR 族/APPEND/STRLEN/MSET/MGET/GETSET/SETNX/MSETNX/
+//!   GETRANGE/SETRANGE/SUBSTR/GETDEL/INCRBYFLOAT/TYPE
+//! - ✅ Hash：HSET/HMSET/HGET/HDEL/HGETALL/HLEN/HSTRLEN/HMGET/HSETNX/
+//!   HINCRBY/HINCRBYFLOAT/HKEYS/HVALS/HEXISTS/HSCAN
+//! - ✅ List：LPUSH/RPUSH/LPUSHX/RPUSHX/LPOP/RPOP(count)/LRANGE/LLEN/
+//!   LINDEX/LTRIM/LSET/LINSERT/LREM/RPOPLPUSH/LMOVE
+//! - ✅ Set：SADD/SREM/SMEMBERS/SISMEMBER/SMISMEMBER/SCARD/SMOVE/
+//!   SRANDMEMBER/SPOP/SINTER/SUNION/SDIFF/三个 *STORE/SSCAN
+//! - ✅ ZSet：ZADD/ZRANGE/ZREVRANGE/ZRANGEBYSCORE 族/ZSCORE/ZMSCORE/
+//!   ZCARD/ZREM/ZINCRBY/ZRANK/ZREVRANK/ZCOUNT/ZPOPMIN/ZPOPMAX/
+//!   ZREMRANGEBYRANK/BYSCORE/ZSCAN
+//! - ✅ TTL：EXPIRE/PEXPIRE/TTL/PTTL/PERSIST/SETEX/PSETEX/EXPIRETIME 族
+//! - ✅ 键管理：RENAME/RENAMENX/COPY(DB+REPLACE)/MOVE/RANDOMKEY/
+//!   UNLINK/TOUCH/FLUSHDB/FLUSHALL
+//! - ✅ 事务桥接：MULTI/EXEC/DISCARD（WATCH/UNWATCH 无 CAS，显式报错）
+//! - ✅ Pub/Sub 桥接：SUBSCRIBE/UNSUBSCRIBE/PSUBSCRIBE/PUNSUBSCRIBE/
+//!   PUBLISH/PUBSUB(NUMSUB/CHANNELS/PATTERNS)
+//! - ✅ 认证桥接：AUTH（PKS_RESP_AUTH 装配，requirepass 语义）
+//! - ✅ Server：INFO(诚实子集)/CONFIG(GET 真值 + SET 一律报未知选项)/
+//!   TIME/CLIENT SETNAME·GETNAME·ID/SHUTDOWN
+//!
+//! - ❌ 明确不做：RESP3 / cluster / WATCH CAS / BLPOP·BRPOP 阻塞 /
+//!   Lua / Streams / Bitmap / HyperLogLog（桥接定位，见 plan43 A.16 映射表）
 //!
 //! # 挂载形态
 //!
 //! P1 冒烟：`RespServer::serve_ephemeral(addr)`——独立内存实例。
 //! P2：接入 root server 装配（与 HTTP/DSQP/pgwire 同级入口）。
 //!
-//! # 单库映射
+//! # 多库映射（A.19）
 //!
-//! Redis 客户端默认 SELECT 0。P1 固定 namespace `"resp"`；db index →
-//! namespace 映射（SELECT 0-15 → resp_0..15）留 P2。
+//! SELECT 0-15 → `DB_NS` 静态表：db0 = `"resp"`（兼容存量），db1-15 =
+//! `"resp/dbN"`；TTL 内存索引按 db 分桶（引擎内 TAG_TTL 真身天然 per-db）。
 
 pub mod codec;
 pub mod handlers;

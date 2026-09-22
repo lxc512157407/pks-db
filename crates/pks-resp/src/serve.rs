@@ -16,12 +16,18 @@ use crate::handlers::RespHandler;
 pub struct RespConfig {
     /// 监听地址。默认 `127.0.0.1:7639`（Redis 6379 加 1300 偏移，避免与真 Redis 冲突）。
     pub addr: String,
+    /// 共享口令（A.18 AUTH 桥接，对应 Redis requirepass 语义）。None = 不启用
+    /// 认证（现行为，零破坏）。Some(token) = 未认证连接仅允许 AUTH/QUIT，
+    /// 其余命令回 -NOAUTH。SM9/API Key 等引擎级认证在 PksDb 装配形态接入
+    ///（RESP 目前跑在裸 bitcask 上，共享口令即 requirepass 的桥接翻译）。
+    pub auth_token: Option<String>,
 }
 
 impl Default for RespConfig {
     fn default() -> Self {
         Self {
             addr: "127.0.0.1:7639".to_string(),
+            auth_token: None,
         }
     }
 }
@@ -36,8 +42,17 @@ pub struct RespServer;
 impl RespServer {
     /// ephemeral 冒烟入口（plan43 P1 验收路径）：独立内存实例
     pub async fn serve_ephemeral(addr: &str) -> std::io::Result<()> {
+        Self::serve_ephemeral_with(addr, None).await
+    }
+
+    /// 带共享口令的 ephemeral 入口（A.18）：二进制 PKS_RESP_AUTH 装配用
+    pub async fn serve_ephemeral_with(
+        addr: &str,
+        auth_token: Option<String>,
+    ) -> std::io::Result<()> {
         let engine = Arc::new(PksEngine::open_ephemeral().map_err(io_other)?);
-        let handler = RespHandler::new(engine);
+        let mut handler = RespHandler::new(engine);
+        handler.auth_token = auth_token;
         let listener = TcpListener::bind(addr).await?;
         tracing::info!(addr = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(), "RESP server listening (ephemeral)");
         Self::serve_listener(handler, listener).await
@@ -45,7 +60,8 @@ impl RespServer {
 
     /// 挂既有引擎（P2 root server 装配用；测试用 127.0.0.1:0 拿临时端口）
     pub async fn serve(engine: Arc<PksEngine>, cfg: RespConfig) -> std::io::Result<()> {
-        let handler = RespHandler::new(engine);
+        let mut handler = RespHandler::new(engine);
+        handler.auth_token = cfg.auth_token.clone();
         // TTL 索引重建（A.10）：持久化模式重启后 ttl_index/ttl_any 是空表，
         // 但引擎内 TAG_TTL 键仍在——不重建则过期语义静默丢失（EXPIRE 过的
         // key 永不过期）。启动全量扫描回填；ephemeral 空库即刻返回。
@@ -55,9 +71,10 @@ impl RespServer {
     }
 
     pub async fn serve_listener(handler: RespHandler, listener: TcpListener) -> std::io::Result<()> {
-        // TTL 主动过期扫描后台任务（A.11）：惰性删除只清被访问的 key，冷 key
-        // 滞留内存；ticker 每 SWEEP_INTERVAL_MS 一轮（索引空时 sweep 零成本
-        // ——ttl_any 免锁快判）。spawn 在 accept 循环外，随进程退出。
+        // TTL 主动过期扫描 + SHUTDOWN 监控后台任务（A.11）：
+        // - 惰性删除只清被访问的 key，冷 key 滞留内存；ticker 每
+        //   SWEEP_INTERVAL_MS 一轮（索引空时 sweep 零成本——ttl_any 免锁快判）
+        // - SHUTDOWN 置位后 flush 引擎再退出进程（优雅关闭防硬杀丢尾部写）
         {
             let sweeper = handler.clone_shallow();
             tokio::spawn(async move {
@@ -65,6 +82,14 @@ impl RespServer {
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
                     tick.tick().await;
+                    if sweeper.shutdown.load(std::sync::atomic::Ordering::Acquire) {
+                        // 优雅关闭：flush 引擎（持久化模式下刷尾部写）→ 退出进程
+                        if let Err(e) = sweeper.engine.flush() {
+                            tracing::error!(error = ?e, "SHUTDOWN flush failed");
+                        }
+                        tracing::info!("RESP server shutdown (SHUTDOWN command)");
+                        std::process::exit(0);
+                    }
                     let n = crate::commands_ext::sweep_expired(&sweeper);
                     if n > 0 {
                         tracing::debug!(expired = n, "TTL sweep");
@@ -108,10 +133,44 @@ async fn connection_loop(
     let mut cmds: Vec<crate::codec::Command> = Vec::with_capacity(64);
     let mut replies: Vec<crate::codec::Reply> = Vec::with_capacity(64);
 
-    loop {
-        // 批读：补货并确认至少 1 条完整命令可用（对端关闭 → 退出）
-        if rbuf.read_commands(&mut r).await?.is_none() {
-            return Ok(());
+    // A.17：把本连接的 Pub/Sub receiver 从 Mutex 取出由本 loop 独占——
+    // select! 的 recv() 需 &mut 跨 await，parking_lot 守卫不可跨 await 持有。
+    // 留在 Mutex 里的占位 receiver 仅供单测路径（dispatch_chunk drain）。
+    let mut pubsub_rx = {
+        let mut guard = handler.pubsub.receiver.lock();
+        std::mem::replace(&mut *guard, tokio::sync::mpsc::unbounded_channel().1)
+    };
+
+    let result = loop {
+        // 批读：订阅态下命令与推送并发等（redis-cli 订阅后不发命令也要收
+        // 推送）；非订阅态维持纯批读热路径（select 开销不进非订阅连接）
+        if handler.pubsub.is_subscribed() {
+            tokio::select! {
+                biased;
+                msg = pubsub_rx.recv() => {
+                    match msg {
+                        Some(m) => {
+                            crate::codec::write_replies(&mut wr, &[m]).await?;
+                            continue;
+                        }
+                        // sender 由 handler 持有，连接存活期内不会关闭
+                        None => break Ok(()),
+                    }
+                }
+                read = rbuf.read_commands(&mut r) => {
+                    match read {
+                        Ok(Some(())) => {}
+                        Ok(None) => break Ok(()),
+                        Err(e) => break Err(e),
+                    }
+                }
+            }
+        } else {
+            match rbuf.read_commands(&mut r).await {
+                Ok(Some(())) => {}
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(e),
+            }
         }
         // 取出本批命令（read_commands 上限 256；QUIT 截断批尾——Redis 语义：
         // QUIT 之后的命令不再执行）
@@ -125,16 +184,26 @@ async fn connection_loop(
             }
             cmds.push(c);
         }
-        // 攒批分发（连续 SET 批量化）+ 一次写出
+        // 攒批分发（连续 SET 批量化；单测路径 drain Mutex 内 receiver）
+        // + 订阅态补收分发期间新到的推送 + 一次写出
         replies.clear();
         handler.dispatch_chunk(std::mem::take(&mut cmds), &mut replies);
-        crate::codec::write_replies(&mut wr, &replies).await?;
+        while let Ok(m) = pubsub_rx.try_recv() {
+            replies.push(m);
+        }
+        if let Err(e) = crate::codec::write_replies(&mut wr, &replies).await {
+            break Err(e);
+        }
         if saw_quit {
             // QUIT 先回 +OK 再关（Redis 契约）
             let _ = wr.shutdown().await;
-            return Ok(());
+            break Ok(());
         }
-    }
+    };
+
+    // 连接关闭（QUIT/EOF/IO 错）后按连接 ID 剪除全部订阅——防死连接滞留索引
+    handler.pubsub_manager.cleanup_conn(handler.pubsub.id);
+    result
 }
 
 fn io_other(e: pks_bitcask::bitcask::EngineError) -> std::io::Error {
@@ -143,15 +212,27 @@ fn io_other(e: pks_bitcask::bitcask::EngineError) -> std::io::Error {
 
 impl RespHandler {
     /// 浅克隆（engine Arc 克隆）
-    fn clone_shallow(&self) -> Self {
-        // 四 Arc 共享：engine（同一引擎）/ ns_ready（ns 建好全局生效）/
-        // ttl_index + ttl_any（TTL 索引跨连接共享——EXPIRE 与 GET 不同连接
-        // 时索引不共享会把惰性过期弄丢，redis-cli 实连 2026-09-21 抓到的回归）
+    pub(crate) fn clone_shallow(&self) -> Self {
+        // 五 Arc 共享：engine（同一引擎）/ ns_created（ns 建好全局生效，A.19
+        // 改位掩码）/ ttl_index + ttl_any（TTL 索引跨连接共享——EXPIRE 与 GET
+        // 不同连接时索引不共享会把惰性过期弄丢，redis-cli 实连 2026-09-21
+        // 抓到的回归）/ shutdown（SHUTDOWN 优雅关闭信号）/
+        // pubsub_manager（订阅索引全局可见——SUBSCRIBE A 连接、PUBLISH B 连接，A.17）
+        // multi / pubsub / authenticated / db **不克隆**：连接私有
+        //（Redis 每连接独立事务态/订阅态/认证态/db 游标）
         Self {
             engine: std::sync::Arc::clone(&self.engine),
-            ns_ready: std::sync::Arc::clone(&self.ns_ready),
+            ns_created: std::sync::Arc::clone(&self.ns_created),
             ttl_index: std::sync::Arc::clone(&self.ttl_index),
             ttl_any: std::sync::Arc::clone(&self.ttl_any),
+            shutdown: std::sync::Arc::clone(&self.shutdown),
+            pubsub_manager: std::sync::Arc::clone(&self.pubsub_manager),
+            multi: crate::commands_ext::MultiState::default(),
+            pubsub: crate::commands_ext::PubSubState::new(),
+            auth_token: self.auth_token.clone(),
+            authenticated: std::sync::atomic::AtomicBool::new(false),
+            db: std::sync::atomic::AtomicU8::new(0),
+            client_name: parking_lot::Mutex::new(None),
         }
     }
 }
@@ -221,6 +302,69 @@ mod tests {
         assert_eq!(&buf[..n], b"+OK\r\n");
         let n = sock.read(&mut buf).await.unwrap();
         assert_eq!(n, 0, "QUIT 后连接应关闭");
+    }
+
+    /// A.17 Pub/Sub TCP 面：订阅连接**不发任何命令**也要收到推送
+    ///（select! 异步推送路径；订阅方只发 SUBSCRIBE 然后纯等）+
+    /// 断连后订阅清理（再 PUBLISH 计数归 0）。
+    #[tokio::test]
+    async fn pubsub_tcp_push_and_cleanup() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+
+        // 订阅方：SUBSCRIBE ch → 确认 → 纯等推送
+        let mut sub = tokio::net::TcpStream::connect(addr).await.unwrap();
+        sub.write_all(b"*2\r\n$9\r\nSUBSCRIBE\r\n$2\r\nch\r\n")
+            .await
+            .unwrap();
+        let mut buf = [0u8; 128];
+        let n = sub.read(&mut buf).await.unwrap();
+        assert_eq!(
+            &buf[..n],
+            b"*3\r\n$9\r\nsubscribe\r\n$2\r\nch\r\n:1\r\n"
+        );
+
+        // 发布方：PUBLISH ch hello → :1（订阅在线）
+        let mut pub_conn = tokio::net::TcpStream::connect(addr).await.unwrap();
+        pub_conn
+            .write_all(b"*3\r\n$7\r\nPUBLISH\r\n$2\r\nch\r\n$5\r\nhello\r\n")
+            .await
+            .unwrap();
+        let n = pub_conn.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], b":1\r\n");
+
+        // 订阅方不发命令纯等推送（select! 路径），带超时防挂死
+        let n = tokio::time::timeout(std::time::Duration::from_secs(3), sub.read(&mut buf))
+            .await
+            .expect("3s 内应收到推送")
+            .unwrap();
+        assert_eq!(
+            &buf[..n],
+            b"*3\r\n$7\r\nmessage\r\n$2\r\nch\r\n$5\r\nhello\r\n"
+        );
+
+        // 订阅方断连（drop）→ 服务端 cleanup_conn 剪订阅 → 再 PUBLISH 计数 0
+        drop(sub);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        pub_conn
+            .write_all(b"*3\r\n$7\r\nPUBLISH\r\n$2\r\nch\r\n$3\r\nbye\r\n")
+            .await
+            .unwrap();
+        let n = pub_conn.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], b":0\r\n", "断连后订阅应被清理");
+
+        // 断连后 PUBSUB NUMSUB 归 0
+        pub_conn
+            .write_all(b"*3\r\n$6\r\nPUBSUB\r\n$6\r\nNUMSUB\r\n$2\r\nch\r\n")
+            .await
+            .unwrap();
+        let n = pub_conn.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], b"*2\r\n$2\r\nch\r\n:0\r\n");
     }
 }
 
