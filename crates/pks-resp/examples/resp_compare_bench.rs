@@ -605,11 +605,24 @@ fn bench_embedded(engine: &PksEngine, sc: &Scenario, c: &Cfg) {
                     engine.insert(ns, &k, b"vale").expect("insert");
                 }
             }
-            // MGET
+            // MGET：双臂归因（29-🟡-13 / §10③ 闭环）——
+            // BENCH_MGET_EMBEDDED=batch（默认）走 get_many_option 批量合并读
+            // （29-🟠-19 引擎侧收益的真身：region 分组单锁 + miss 提前返回）；
+            // =loop 走 10 次逐 key get（inproc 线性基线，量化批量臂差值）。
             "MGET" => {
-                for j in 0..10 {
-                    let k: Vec<u8> = format!("bench:mkey:{:012}", (i * 10 + j) % MKEY_SPACE).into_bytes();
-                    let _ = engine.get(ns, &k).expect("get");
+                let keys: Vec<Vec<u8>> = (0..10)
+                    .map(|j| format!("bench:mkey:{:012}", (i * 10 + j) % MKEY_SPACE).into_bytes())
+                    .collect();
+                match std::env::var("BENCH_MGET_EMBEDDED").as_deref() {
+                    Ok("loop") => {
+                        for k in &keys {
+                            let _ = engine.get(ns, k).expect("get");
+                        }
+                    }
+                    _ => {
+                        let borrowed: Vec<&[u8]> = keys.iter().map(|k| k.as_slice()).collect();
+                        let _ = engine.get_many_option(ns, &borrowed).expect("get_many_option");
+                    }
                 }
             }
             // INCR：引擎层无原子整数，用 read-modify-write 模拟（如实标注）
