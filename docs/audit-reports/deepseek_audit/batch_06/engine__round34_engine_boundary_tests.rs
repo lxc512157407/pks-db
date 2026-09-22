@@ -77,6 +77,8 @@ fn test_create_table_empty_name() {
                 embed: false,
             max_length: None,
             max_length: None,
+                auto_increment: false,
+
             },
         ],
         ..Default::default()
@@ -112,6 +114,8 @@ fn test_create_table_very_long_name() {
                 embed: false,
             max_length: None,
             max_length: None,
+                auto_increment: false,
+
             },
         ],
         ..Default::default()
@@ -156,6 +160,8 @@ fn test_create_table_special_chars_name() {
                     embed: false,
             max_length: None,
             max_length: None,
+                    auto_increment: false,
+
                 },
             ],
             ..Default::default()
@@ -194,6 +200,8 @@ fn test_create_table_duplicate() {
                 embed: false,
             max_length: None,
             max_length: None,
+                auto_increment: false,
+
             },
         ],
         ..Default::default()
@@ -276,6 +284,8 @@ fn test_clear_all_schemas() {
                     embed: false,
             max_length: None,
             max_length: None,
+                    auto_increment: false,
+
                 },
             ],
             ..Default::default()
@@ -335,6 +345,8 @@ fn test_list_tables_after_operations() {
                     embed: false,
             max_length: None,
             max_length: None,
+                    auto_increment: false,
+
                 },
             ],
             ..Default::default()
@@ -383,6 +395,8 @@ fn test_get_entity_after_create() {
                 embed: false,
             max_length: None,
             max_length: None,
+                auto_increment: false,
+
             },
         ],
         ..Default::default()
@@ -526,6 +540,8 @@ fn test_backup_restore_with_tempdir() {
                     embed: false,
             max_length: None,
             max_length: None,
+                    auto_increment: false,
+
                 },
             ],
             ..Default::default()
@@ -613,6 +629,8 @@ fn test_entity_persist_path_traversal_protection() {
                     embed: false,
             max_length: None,
             max_length: None,
+                    auto_increment: false,
+
                 },
             ],
             ..Default::default()
@@ -664,6 +682,8 @@ fn test_concurrent_table_operations() {
                         embed: false,
             max_length: None,
             max_length: None,
+                        auto_increment: false,
+
                     },
                 ],
                 ..Default::default()
@@ -712,6 +732,8 @@ fn test_database_drop_behavior() {
                     embed: false,
             max_length: None,
             max_length: None,
+                    auto_increment: false,
+
                 },
             ],
             ..Default::default()
@@ -755,6 +777,8 @@ fn test_unicode_table_names_operations() {
                     embed: false,
             max_length: None,
             max_length: None,
+                    auto_increment: false,
+
                 },
             ],
             ..Default::default()

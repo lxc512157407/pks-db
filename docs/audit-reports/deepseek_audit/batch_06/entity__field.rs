@@ -138,6 +138,8 @@ pub struct FieldDef {
     /// None 表示无限制（默认）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_length: Option<usize>,
+    auto_increment: false,
+
 }
 
 impl Default for FieldDef {

@@ -10,8 +10,8 @@ Redis vs PKS-DB RESP 协议面对拍编排器（plan47 W0）
      两边同客户端、同场景、同并发、同键空间。
   2. **网络路径分层归因**：Windows→WSL 的 Redis 流量走 WSL2 虚网卡（有税），
      因此同时跑 WSL 内的 redis-benchmark 作无税参照，把虚网卡税单独摘出来。
-  3. **如实记录架构差异**：PKS 的 Hash/ZSet 是 KV 引擎上的整对象 blob
-     （load-modify-store），Redis 是原生 O(1)/O(log n) 结构——报告必须写清，
+  3. **如实记录架构差异**：Hash/ZSet 点写在 BATCH-29 混合存储后已是 O(1) member key
+     直存；List 与整键枚举仍走 chunk 化 load-store（O(chunk)）——报告必须写清，
      不拿"公平"当遮羞布。
 
 四臂测量矩阵：
@@ -169,6 +169,18 @@ def parse_results(arm: str, text: str) -> list[Sample]:
 # 前置：编译 / 服务发现
 # ════════════════════════════════════════════════════════════════
 
+def cargo_target_dir() -> Path:
+    """解析真实 target 目录：.cargo/config.toml 的 build.target-dir 会重定向
+    （2026-09-22 实锤：仓库重定向到 D:/pks-cache，产物不在 REPO/target——
+    硬编码 REPO/target 会"编译成功但产物缺失"）。"""
+    p = run_cmd(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=REPO)
+    if p.returncode == 0 and p.stdout:
+        import json
+        meta = json.loads(p.stdout)
+        return Path(meta["target_directory"])
+    return REPO / "target"
+
+
 def cargo_build(bench: bool) -> tuple[Path, Path]:
     """编译 pks-resp-server（root 包 bin）与 resp_compare_bench（pks-resp example）。
 
@@ -197,8 +209,10 @@ def cargo_build(bench: bool) -> tuple[Path, Path]:
             raise SystemExit(1)
     log(f"编译完成（{time.time() - t0:.0f}s）")
 
-    server = REPO / "target" / "release" / "pks-resp-server.exe"
-    bench_bin = REPO / "target" / "release" / "examples" / "resp_compare_bench.exe"
+    target_dir = cargo_target_dir()
+    log(f"target 目录 = {target_dir}")
+    server = target_dir / "release" / "pks-resp-server.exe"
+    bench_bin = target_dir / "release" / "examples" / "resp_compare_bench.exe"
     for f in (server, bench_bin):
         if not f.exists():
             raise SystemExit(f"编译产物缺失: {f}")
@@ -560,11 +574,12 @@ def render_report(
     lines.append("")
     for n in notes:
         lines.append(f"- {n}")
-    lines.append("- **架构性差异（非 bug）**：PKS-DB 的 RESP 扩展类型（Hash/List/Set/ZSet）"
-                 "在 `pks-bitcask` KV 引擎上以整对象序列化 blob 存储，"
-                 "HSET/ZADD/LPUSH 是 load-modify-store（O(对象大小)）；"
-                 "Redis 的对应操作是 O(1)/O(log n)。HSET/HGET/ZADD/ZRANGE/LPUSH/LRANGE "
-                 "六行的差距主要来自这里，不是协议或网络实现问题。")
+    lines.append("- **架构性差异（非 bug）**：Hash/ZSet 点写（HSET/ZADD/HGET 等）在 "
+                 "BATCH-29 混合存储后已是 O(1) member key 直存；"
+                 "List 与整键枚举（HGETALL/ZRANGE 全量）仍走 chunk 化 load-store（O(chunk)），"
+                 "大 ZSet 超越轴（ZRANGEBYSCORE）是 plan 级 PAX 化立项范围；"
+                 "Redis 的对应操作是 O(1)/O(log n)。"
+                 "剩余差距场景如实出数，不是协议或网络实现问题。")
     lines.append("- **内存模型差异**：Redis 全内存（数据量受内存限制）；"
                  "PKS ephemeral 模式同为内存，持久化模式（`PKS_RESP_EPHEMERAL=0`）落盘。"
                  "本轮两臂均为内存模式，未测 PKS 持久化形态的写放大。")

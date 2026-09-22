@@ -762,6 +762,56 @@ B23 保守化整条跳过 → heap 两文件 new_col 级联仍在。按"语义�
 
 **方法论沉淀**：①矿脉图前两版被"其他 344 条"糊脸——分类器必须二次细分（隐式类型强制单列、语料残骸单列、ETAG/LAST_INSERT_ID 从签名 top 里捞家族），长尾不是不可解释而是没切够刀；②三个"疑似 PKS bug"全部实证后才定性（round.slt 超 range INSERT、TIME 字面量、ctype_like_range 视图源头），**指纹猜测不进登记册**。
 
+### BATCH-28 第十八批（2026-09-22/23）：P1 收割 + P0 双修（从简到难开工，终验 91.8%）
+
+用户裁决"按 B27 队列从简到难开工，最难啃的放最后（自有 runner 时考虑消化位置）"。落地 8 项，详见 `docs/audit/BATCH-28.md`：
+
+- **P1 四件**：`_utf16` 前缀剥离、ETAG UDF、LIKE_RANGE_MIN/MAX UDF、转换器双 bug（**SPATIAL 前缀误吃 spatial_data 建表体**——两版语料同位置 diff + 逐正则二分钉死；secondary_engine 表选项）
+- **27-🔴-1 TIME unit 对齐**：根因 = DF sqltorel 硬编码 Time64(ns) vs PKS 列 µs。读路径 `arrow_cast('x','Time64(Microsecond)')` 改写 + 写路径守卫 + `CAST(x AS TIME)` 同款（DF 无 TIME(p) 精度分支实证）
+- **JOIN 21 条**：探针矩阵 10 针证伪 B25 嵌套化（嵌套括号内 ON 引用外层列报 No field，补跑 K 针实锤）→ **停用嵌套化**，改"无 ON 节点补 `ON TRUE`"（语义=MySQL 交叉保左，I/J 实证）
+- **27-🔴-2 超范围 INSERT 静默 NULL 清偿**：根因 = I64 列字符串数字串整列 Str 落库（块推断 Str，读侧 non-nullable 崩）。修复 = insert_row I64 矫正（F64 先例同款，MySQL ROUND 半远离零）；tinyint 真宽度截断挂账（FieldType 丢宽度信息）
+- **终验（环境挂死恢复后）**：101 文件全量 **12775 ok / 1049 err = 91.8%**（B26 基线 91.1%，**+0.7pp**）；域迁移：join条件空 21→**0**（域消失）、etag -14、_utf16 -32、non-nullable -8、Time64 -4；释放效应：常量折叠 +32（诚实显形）。compat 212/212、pax_table 122/122、pax_backend 568/568、self-test 41/41、runner 19/19
+- **过程事件**：①环境级挂死（哨兵+同事测试进程同症状，跨文件状态泄漏第 5 次观测，恢复后确认非常驻）——**建议正式立项排查 sweep 共享 DB 隔离**；②pks-native 23 mismatch 疑似同事读侧 WIP（本批改动面零交集），夜巡门禁钉归属
+
+**方法论**：①探针矩阵法（10 形态背靠背：2 针证伪 B25、2 针定 ON TRUE、1 针钉嵌套作用域）；②两版语料同位置 diff 定位转换器 bug；③改写规则声明读/写路径作用域；④F64 矫正先例横向扫同族（I64 同款病害）；⑤heredoc 大段写入再次截断（铁律维持）。
+
+### BATCH-30 第十九批（2026-09-23）：MATCH AGAINST 全文检索接线（B27 P2 队列第一项）
+
+P2 队列按地基成熟度选全文索引开工（pks-fulltext bm25 算法层在仓，缺口最小）。编号注记：原序 29 被并行线（plan47 性能/RESP）注册，按 BATCH-15 让号先例用 30。详见 `docs/audit/BATCH-30.md`：
+
+- **30-🟠-1 文本层改写**：`rewrite_match_against`（手写词法扫描器，不引 regex）——`MATCH(cols) AGAINST('q' [IN BOOLEAN MODE])` → `match_against(cols,'q',bool)`，挂 context.rs 两处改写链（sqlparser 能解析但 DF sqltorel not_impl）
+- **30-🟡-2 谓词判据**（探针首轮全红暴露）：WHERE/AND/OR/ON 上下文补 `> 0`（DF 拒绝非布尔 filter 谓词），投影/ORDER BY 保持分数表达式
+- **30-🟡-3 match_against UDF**：行级简化计分（自然语言=词命中率；布尔=+必含/-排除/前缀*/裸词加分），28 条全 ok 块契约只求过滤排序正确
+- **30-🟡-4 FORMAT UDF**（顺手收）：千分位格式化，**半远离零舍入**（Rust `{:.d}` 半到偶被单测抓住）
+- **战果**：MatchAgainst **28→0**；101 全量 **12791 ok / 1033 err = 91.9%**（+16 ok，对 B13 基线累计 **+9.2pp**）；compat 218/218；**双回归全绿——pks-native 152/152 = 100%（B28 轮 23 mismatch 未复现，非确定性坐实：跨文件状态泄漏第 6 次观测）**；sqlite 659/1000 持平
+- fulltext_order_by 剩 15 err = AUTO_INCREMENT PK 列 bulk insert 读侧 non-nullable（27-🔴-2 家族另一面相，MATCH 修好后诚实显形，另案）
+
+**方法论**：探针三轮迭代每轮暴露下一层真实缺口（谓词类型→FORMAT 缺→舍入模式）；让号纪律（B15 先例重演）。
+
+### BATCH-31 第二十批（2026-09-23/24）：AUTO_INCREMENT 引擎实现（P2 队列第二项）
+
+链路实证后地基比 B27 立项预想厚（next_auto_id 计数器/F1 自愈/auto_id.dat 持久化全在），缺的只是列位接线。根因链五轮探针钉死、比预想深两层。详见 `docs/audit/BATCH-31.md`：
+
+- **根因**（探针 SCHEMA 直查法钉死）：①AUTO_INCREMENT 落 DialectSpecific 三处建表循环全丢；②**PksDialect（PG 系）把大写标准形态静默吞词**（同语义 DDL 两种命运——反引号小写形态落 MySQL 级保留、大写形态 PksDialect 一级吞掉）；③**表级 PRIMARY KEY 从未回填列位**（独立旧 bug，router 不读 ct.constraints）；④key 分配面早已工作但列值不同步
+- **修复六件**：FieldDef.auto_increment（serde default，JSON 持久化兼容）+ 三处建表循环识别 + 文本回查兜底（治 PksDialect 吞词）+ 表级 PK 回填（IndexColumn→OrderByExpr 文本归一）+ PK NULL 放行（MySQL NULL=请求分配）+ 列值同步回填（PK→key / 非 PK→计数器）
+- **战果**：受累六文件 NOT NULL/PK NULL **25→0 全归零**（+13 ok）；101 全量 **12829 ok / 994 err = 92.2%**（+38 ok，**err 首次破千**；对 B13 基线累计 **+9.5pp**）；双回归全绿（pks-native 152/152、sqlite 659/1000）；executor insert 100/100、common entity 242/242
+- 137 处 FieldDef 字面量机械补（scripts/b31_add_auto_increment.py 花括号配平）+ 2 处手补
+- **已知边界**：显式值不推高计数器（语料只求单调无 NULL）；PksDialect 吞词治本挂账（文本回查已覆盖语义面）
+
+**方法论**：SCHEMA 直查法（探针注入 entity dump，比黑盒 INSERT/SELECT 快一个量级）；两根因叠加必须双修才探针全绿（单修任一半绿——方言层 × router 层交叉）。
+
+### BATCH-32 第二十一批（2026-09-24）：ST_* 空间函数族最小收编（P2 队列第三项，单批最大跳升）
+
+语料普查先行（ST_* 名义 152 条剔除表名噪声后函数面收窄为 6+3 个）；构造族字节直通 + 谓词非精算简化。详见 `docs/audit/BATCH-32.md`：
+
+- **32-🟠-1 ST_* 六 UDF**：SpatialUdf 单实现六工厂（GeomFromText/PointFromText/PolygonFromText 构造→Binary 与 GEOMETRY 列对齐、AsText 回显、Within/Disjoint 谓词简化）
+- **32-🟠-2 DF insert_into 通道自增回填**（B31 边界的真实入口）：`record_batches_to_pk_rows_allow_null_pk` 哨兵占位 + provider 高水位批量分配——部分列 INSERT 含函数降 DF 求值时自增 PK 不再拒
+- **32-🟡-3/4 跑批暴露的两钉**：裸构造族 Point/LineString/Polygon（651 处，参数是表达式非 WKT）补 SpatialCtorUdf；谓词空参 OOB + 空 batch 行数约定修复
+- **战果**：gis 三文件 258/70 → **293/35**；101 全量 **12985 ok / 838 err = 93.3%**（**+156 ok——单批最大跳升**；对 B13 基线累计 **+10.6pp**）；双回归全绿（152/152 + 659/1000）；compat 219/219
+- **已知边界**：谓词非精算（恒 true/false）+ 真 WKB 编码挂 pks-spatial 立项；DF/DSQP 双通道自增分配器不同源（各单调，跨通道不保证无缝）
+
+**方法论**：语料普查先行（152→9 函数，构造族占 98%，单实现多工厂省 5/6 样板）；探针首轮即暴露 DF 通道断点（B31 修 DSQP、B32 补 DF，双通道才闭合）；跑批是探针的下一层（裸构造族/空参两钉都是跑批撞出）。
+
 ## 业界分派图谱（证据等级标注）
 
 | 派系 | 代表 | 做法 |
