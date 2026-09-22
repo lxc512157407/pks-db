@@ -221,3 +221,6 @@ tests/fixtures/{TEMP_DIR}/
 # 归位，忽略之，目录随任务结束自行清理）
 target_drill/
 target_fmt/
+
+# ZCode 会话工具配置（AI 协作客户端生成，非仓库产物）
+.zcodeignore

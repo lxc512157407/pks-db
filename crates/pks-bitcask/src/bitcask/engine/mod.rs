@@ -97,6 +97,12 @@ pub struct PksEngine {
     pub(crate) vlog: VLogManager,
     pub(crate) namespaces: Arc<RwLock<HashMap<u16, Arc<NamespaceRuntime>>>>,
     pub(crate) namespace_names: RwLock<HashMap<String, u16>>,
+    /// plan47 W3（GET 0.80x 瓶颈①）：namespace 名字解析无锁读缓存。
+    /// 点查热路径每 op 要过 namespace_names（RwLock 读锁）+ namespaces
+    /// （RwLock 读锁）两次加锁 + String hash；本缓存把两次锁读合并为
+    /// 一次 atomic load。权威仍是 namespace_names/namespaces——
+    /// create_namespace / rename_namespace / open 恢复时 store 全量快照。
+    pub(crate) ns_lookup_cache: arc_swap::ArcSwap<HashMap<String, Arc<NamespaceRuntime>>>,
     pub(crate) next_ns_id: AtomicU64,
     /// A62: ZoneMap 自适应阈值学习器
     ///

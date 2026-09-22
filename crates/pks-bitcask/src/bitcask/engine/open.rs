@@ -26,6 +26,7 @@ impl PksEngine {
             vlog,
             namespaces,
             namespace_names: RwLock::new(HashMap::new()),
+            ns_lookup_cache: arc_swap::ArcSwap::from_pointee(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
@@ -35,6 +36,7 @@ impl PksEngine {
             compact_lock: std::sync::Mutex::new(()),
         };
         engine.recover_runtime_state()?;
+        engine.refresh_ns_lookup_cache();
         Ok(engine)
     }
 
@@ -183,6 +185,7 @@ impl PksEngine {
             vlog,
             namespaces,
             namespace_names: RwLock::new(HashMap::new()),
+            ns_lookup_cache: arc_swap::ArcSwap::from_pointee(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
@@ -207,6 +210,7 @@ impl PksEngine {
             vlog,
             namespaces,
             namespace_names: RwLock::new(HashMap::new()),
+            ns_lookup_cache: arc_swap::ArcSwap::from_pointee(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
