@@ -1037,7 +1037,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 
 > **当前版本**: v5.15（2026-09-22 确认 — v5.14 RESP 第四协议面 + v5.15 大 ZSet 三层加速；五形态全栈交付不变）。
 > **版本注记（batch-1 回写）**：上表版本号为**产品版本**；存储层的 **PAX 盘上格式版本 5**（plan46 冻结 v1.13，batch-1 落地）是独立版本空间——产品 v5.x 与格式 version=5 撞名属巧合，格式演进走 plan46 §4.7 三通道（enc 挂载/PHYS 挂载/idx version bump），不随产品版本变化。
-> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）；plan56 尾件 = ZRANK/ZREVRANK/ZREMRANGEBYRANK 树分派补齐（commands_ext.rs:2421 cmd_zrank / :3250 cmd_zremrangebyrank 仍走 W0 全量路径）+ 多键合盘（键量上来再做）。
+> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）；plan56 尾件仅余多键合盘/pax 增量刷新（触发条件=键量/写压上来再做；树分派补齐已由 29-🟠-20 落地，zset 命令面全量路径清零）。
 
 ## Plan 10 完成总结（2026-06-21，Tier 1 收尾）
 
