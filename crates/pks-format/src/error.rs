@@ -22,6 +22,10 @@ pub enum PaxError {
     },
     /// 锚点②: idx 头 CRC 失败
     IdxCrcMismatch { expected: u32, actual: u32 },
+    /// 锚点③: VAR 段 zstd 扩展位（0x04，BATCH-13 存储层扩展）——本参考读侧
+    /// 零第三方依赖纪律不引 zstd，声明式拒绝（storage 读侧自实现解压；
+    /// 对拍契约 = 冻结格式核心，扩展位以本错误为界）
+    VarZstdUnsupported,
     /// 锚点③: 未知/退役 enc_tag
     UnknownEncoding { enc_tag: u8, hint: &'static str },
     /// 锚点③: 非法 phys+enc 组合（附录 E 矩阵）
@@ -68,6 +72,8 @@ impl fmt::Display for PaxError {
         match self {
             PaxError::InvalidMagic(m) => write!(f,
                 "invalid magic {:02x?}, expected b\"PAX1\" — file corrupted or not a PAX file", m),
+            PaxError::VarZstdUnsupported => write!(f,
+                "VAR segment zstd extension flag (0x04, storage-layer extension): not supported by this zero-dependency reference reader"),
             PaxError::UnsupportedVersion(v) => write!(f,
                 "unsupported format version {} — versions <4 retired (use migration tool), >5 from a newer writer", v),
             PaxError::BlockCrcMismatch { block_offset, expected, actual } => write!(f,

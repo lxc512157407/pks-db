@@ -68,34 +68,16 @@ const ZSTD_LEVEL: i32 = 3;
 // 位照占（定宽不破坏）。
 // ========================================================================
 
-/// v4 物理类型变体号（写读共享；与 TypedColumn 变体一一对应）
-pub(crate) const PHYS_I64: u8 = 0;
-pub(crate) const PHYS_F64: u8 = 1;
-pub(crate) const PHYS_I32: u8 = 2;
-pub(crate) const PHYS_U64: u8 = 3;
-pub(crate) const PHYS_U32: u8 = 4;
-pub(crate) const PHYS_DATE: u8 = 5;
-pub(crate) const PHYS_TIME: u8 = 6;
-pub(crate) const PHYS_TIMESTAMP: u8 = 7;
-pub(crate) const PHYS_BOOL: u8 = 8;
-pub(crate) const PHYS_DEC128: u8 = 9;
-pub(crate) const PHYS_STR: u8 = 10;
-pub(crate) const PHYS_BYTES: u8 = 11;
-// plan46 Phase A-2：13 回退变体入帧——PHYS 12-24 与 plan46 附录 C 逐一对齐
-// （编号一旦冻结不可复用；读侧 pax_io_column.rs 同步扩臂）。
-pub(crate) const PHYS_I4: u8 = 12;
-pub(crate) const PHYS_I8: u8 = 13;
-pub(crate) const PHYS_I16: u8 = 14;
-pub(crate) const PHYS_U8: u8 = 15;
-pub(crate) const PHYS_U16: u8 = 16;
-pub(crate) const PHYS_F32: u8 = 17;
-pub(crate) const PHYS_UUID: u8 = 18;
-pub(crate) const PHYS_IPV4: u8 = 19;
-pub(crate) const PHYS_IPV6: u8 = 20;
-pub(crate) const PHYS_MAC: u8 = 21;
-pub(crate) const PHYS_POINT: u8 = 22;
-pub(crate) const PHYS_RECT: u8 = 23;
-pub(crate) const PHYS_JSON: u8 = 24;
+// v4 物理类型变体号：re-export 规范版（单一事实源 pks-format/src/constants.rs，
+// 附录 C；编号一旦冻结不可复用）。BATCH-12 前此处是 25 个 const 手抄副本，
+// 与规范版并行维护——两处值已逐一对齐（0-24 无漂移）后收敛；读侧
+// pax_io_column.rs 的 PHYS_NESTED(25) 待 plan54 batch-4 落地时直接从规范版引。
+pub(crate) use pks_format::constants::{
+    PHYS_BOOL, PHYS_BYTES, PHYS_DATE, PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I16, PHYS_I32,
+    PHYS_I4, PHYS_I64, PHYS_I8, PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT,
+    PHYS_RECT, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_U8,
+    PHYS_UUID,
+};
 
 /// v4 帧 enc_tag（复用列帧 enc_tag 空间；6/7 未被老格式占用）
 pub(crate) const ENC_TAG_V4_FIXED: u32 = 6;

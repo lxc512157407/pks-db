@@ -257,11 +257,18 @@ impl ColumnBlock {
     }
 
     /// 零分配空列占位——pax 投影懒解压的"非投影列"槽位（读侧跳列路径）。
-    /// 与 `new()` 的区别：不预留 BLOCK_SIZE 容量（29K 块 × 13 非投影列的
-    /// 分配 churn 是即弃的纯浪费）。
+    /// 与 `new()` 的区别：不预留 BLOCK_SIZE 容量。
+    ///
+    /// BATCH-15 六期：thread_local 复用单个共享空块（Arc clone 计数 +/-
+    /// 替代每次 Arc::new 堆分配）——lineitem 投影扫描每块 ~14 非投影列，
+    /// 1172 块 = 1.6 万次 Arc::new churn，全指向等价的不可变空值。
+    /// 共享块不可变（空 Vec 永不写入），仅 Arc 强计数变化，无线程安全问题。
     pub fn empty() -> Self {
+        thread_local! {
+            static EMPTY_I64: std::sync::Arc<Vec<i64>> = std::sync::Arc::new(Vec::new());
+        }
         ColumnBlock {
-            data: TypedColumn::I64(std::sync::Arc::new(Vec::new())),
+            data: TypedColumn::I64(EMPTY_I64.with(|e| std::sync::Arc::clone(e))),
             pending: Vec::new(),
             null_bitmap: Vec::new(),
             zone_map: None,

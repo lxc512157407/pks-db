@@ -36,7 +36,9 @@ pub use type_convert::{
 };
 
 // Zone Map
-pub use zone_map::{block_may_match, compute_zone_map, zone_overlaps_hint};
+pub use zone_map::{
+    block_may_match, compute_zone_map, zone_map_record_check, zone_map_record_skip, zone_map_reset, zone_map_snapshot, zone_overlaps_hint,
+};
 
 // 过滤
 pub use filter::{
@@ -59,6 +61,8 @@ pub(crate) use pax_io::write_cv_to_vec;
 pub use pax_io_table::load_table_from_file;
 // batch-1：v5 编解码公开面（迁移工具/增量检查点 delta 消费）
 pub use pax_io_v5::{
-    read_header_any, read_pax_block_v5_from_slice, write_header_v5, write_pax_block_v5,
+    read_header_any, read_pax_block_v5_from_slice, v5_decode_snapshot, v5_lane_decode_dump,
+    v5_lane_decode_snapshot, v5_lane_dump, v5_lane_snapshot, write_header_v5, write_pax_block_v5,
     BLOCK_BYTES_DEFAULT,
 };
+pub use pax_lazy::lazy_cache_snapshot;

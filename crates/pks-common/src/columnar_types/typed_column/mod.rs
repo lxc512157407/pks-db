@@ -5,7 +5,7 @@ use super::i4_buffer::I4Buffer;
 use crate::column_value::ColumnValue;
 use std::sync::Arc;
 use tracing::warn;
-/// 列存储类型（25 变体，不含 Null）
+/// 列存储类型（28 变体，不含 Null）
 ///
 /// 每个变体是一个连续的 typed buffer（`Vec<T>`），物理内存连续、同质、SIMD 友好。
 /// Null 由 `ColumnBlock.null_bitmap` 单独管理，不污染 typed buffer。
@@ -103,9 +103,6 @@ impl TypedColumn {
             TypedColumn::MacAddr(v) => v.len(),
             TypedColumn::Point(v) => v.len(),
             TypedColumn::Rect(v) => v.len(),
-            TypedColumn::Vector(v) => v.len(),
-            TypedColumn::List(v) => v.len(),
-            TypedColumn::Struct(v) => v.len(),
             TypedColumn::Vector(v) => v.len(),
             TypedColumn::List(v) => v.len(),
             TypedColumn::Struct(v) => v.len(),

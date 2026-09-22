@@ -284,9 +284,14 @@ pub fn fast_scan_values_v3_projected(
         //（7-🔴-4：缺占位会让 values 与 projected_fn 错位——缺列窜值/类型错配落 null）。
         let present = i < 64 && (bitmap >> i) & 1 == 1;
         if !present {
-            if (target_set >> i) & 1 == 1 {
-                values.push(CompactValue::Null);
-            }
+// 🔴 BATCH-11 修复（2026-09-21）：i ≥ 64 时 target_set >> i 会 overflow panic
+        // （myisam.slt 等大字段表触发 num_fields > 64 → shift overflow——此前一直
+        // 潜伏，BATCH-11 接入 101 文件 MySQL 语料时被我撞出）。与 line 284 同款
+        // i < 64 守卫：超出位图范围按"不在 target 投影内"处理（投影列超 64 已是
+        // 协议外，但不应 panic）。
+        if i < 64 && (target_set >> i) & 1 == 1 {
+            values.push(CompactValue::Null);
+        }
             continue;
         }
         // 与 decode_v3_field 一致：field_types 缺项按 String 处理

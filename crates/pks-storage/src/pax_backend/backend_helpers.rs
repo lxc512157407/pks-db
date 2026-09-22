@@ -1,12 +1,13 @@
 //! PaxBackend 辅助函数和部分方法实现
 //!
 //! 从 backend_impl.rs 拆分以满足单文件不超过 300 行的架构约束。
-//! 包含：锁辅助函数、事务快照、扫描方法、回滚逻辑、原子更新。
+//! 包含：锁辅助函数、事务快照、扫描方法，回滚逻辑、原子更新。
 
 use super::*;
 use crate::columnar_store::ColumnValue;
 use pks_common::value::{CompactValue, Row};
 use pks_common::storage_backend::{StorageBackend};
+use smallvec::SmallVec;
 use std::collections::HashMap;
 
 /// 将 Row 转换为回滚快照二进制
@@ -309,6 +310,45 @@ impl PaxBackend {
         filters: &HashMap<String, Value>,
     ) -> PksResult<Vec<Row>> {
         StorageBackend::scan_filtered(&self.bitcask, table, filters)
+    }
+
+    /// 过滤+投影扫描 bitcask 热区（P0 修复：scan_filtered_projected 合并时
+    /// 热区返回全列导致投影错位——SELECT name 返回整行。修复：热区结果
+    /// 按投影列裁剪后再 merge）。
+    pub(super) fn scan_filtered_projected_bitcask(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
+        let full_rows = StorageBackend::scan_filtered(&self.bitcask, table, filters)?;
+        if full_rows.is_empty() {
+            return Ok(full_rows);
+        }
+        // 按 fields 裁剪列：只保留目标列，顺序按 fields
+        let projected_fn: Arc<Vec<String>> = Arc::new(fields.iter().cloned().collect());
+        let mut projected = Vec::with_capacity(full_rows.len());
+        for row in full_rows {
+            let full_fn = &row.field_names;
+            let mut values = SmallVec::<[CompactValue; 8]>::new();
+            for fname in fields.iter() {
+                if let Some(idx) = full_fn.iter().position(|n| n == fname) {
+                    if let Some(v) = row.values.get(idx).cloned() {
+                        values.push(v);
+                    } else {
+                        values.push(CompactValue::Null);
+                    }
+                } else {
+                    values.push(CompactValue::Null);
+                }
+            }
+            projected.push(Row {
+                key: row.key,
+                field_names: projected_fn.clone(),
+                values,
+            });
+        }
+        Ok(projected)
     }
 
     /// 原始二进制扫描 bitcask 热区

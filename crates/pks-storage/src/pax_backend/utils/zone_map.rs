@@ -6,8 +6,37 @@ use crate::zone_map::ZoneMap;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::type_convert::json_to_column_value;
+
+/// zone_map 裁剪仪表（BATCH-15-1 补度量：跳过多少块 / 检查多少块）
+static ZONE_MAP_SKIPPED: AtomicU64 = AtomicU64::new(0);
+static ZONE_MAP_CHECKED: AtomicU64 = AtomicU64::new(0);
+
+/// 快照：(checked, skipped)
+pub fn zone_map_snapshot() -> (u64, u64) {
+    (
+        ZONE_MAP_CHECKED.load(Ordering::Relaxed),
+        ZONE_MAP_SKIPPED.load(Ordering::Relaxed),
+    )
+}
+
+/// RangeHint 剪枝路径计数（BATCH-15 七期）：与 block_may_match 的
+/// checked/skipped 口径对齐，bench 可量化 plan30 剪枝率。
+pub fn zone_map_record_check() {
+    ZONE_MAP_CHECKED.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn zone_map_record_skip() {
+    ZONE_MAP_SKIPPED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// 重置计数器（测试/基准起跑前调用，避免跨轮污染）。
+pub fn zone_map_reset() {
+    ZONE_MAP_CHECKED.store(0, Ordering::Relaxed);
+    ZONE_MAP_SKIPPED.store(0, Ordering::Relaxed);
+}
 
 /// 计算列的 zone_map
 pub fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
@@ -100,6 +129,7 @@ pub fn block_may_match(
     filters: &HashMap<String, Value>,
     field_index: &FxHashMap<String, usize>,
 ) -> bool {
+    ZONE_MAP_CHECKED.fetch_add(1, Ordering::Relaxed);
     for (field_name, filter_value) in filters {
         if let Some(&col_idx) = field_index.get(field_name)
             && col_idx < block.columns.len()
@@ -110,6 +140,7 @@ pub fn block_may_match(
             // 则整块保留（OR 语义，与 FilterOp::In 求值一致）；未知对象
             // 算子保守放行（may_contain 假阴性=误剪数据，不可接受）。
             if !value_may_match(zm, filter_value) {
+                ZONE_MAP_SKIPPED.fetch_add(1, Ordering::Relaxed);
                 return false;
             }
         }

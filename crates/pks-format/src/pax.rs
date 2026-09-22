@@ -515,6 +515,10 @@ impl ColumnFrame {
         Ok(DecodedColumn::I64(result))
     }
     fn decode_var(data: &[u8], phys: u8, flags: u8, count: u32) -> PaxResult<DecodedColumn> {
+        // VAR zstd 扩展位（BATCH-13 存储层扩展）：声明式拒绝（见 PaxError::VarZstdUnsupported）
+        if flags & crate::constants::FLAG_VAR_ZSTD != 0 {
+            return Err(PaxError::VarZstdUnsupported);
+        }
         // offsets（spec §4.3.0b/§4.3.4 统一口径）：[base: u32] + varint × data_count
         // → data_count+1 个 offset，值 i = bytes[offsets[i]..offsets[i+1]]
         if data.len() < 4 { return Err(PaxError::UnexpectedEof { context: "var offsets base" }); }

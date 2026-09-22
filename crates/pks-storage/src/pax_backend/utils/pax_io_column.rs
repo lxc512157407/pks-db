@@ -316,6 +316,11 @@ fn read_region(data: &[u8], pos: &mut usize, what: &str) -> io::Result<Vec<u8>> 
 
 /// validity 位图（bit=1 null）→ Vec<bool>（与老格式 null_bitmap true=null 同义）
 pub(crate) fn bitmap_to_nulls(bitmap: &[u8], n: usize) -> Vec<bool> {
+    // 全零快路径（BATCH-15）：有 validity 位图但该块无 null 的列跳过逐行 div/mod
+    let need = n.div_ceil(8);
+    if bitmap.len() >= need && bitmap[..need].iter().all(|&b| b == 0) {
+        return vec![false; n];
+    }
     (0..n)
         .map(|i| bitmap.get(i / 8).is_some_and(|b| (b >> (i % 8)) & 1 == 1))
         .collect()

@@ -15,10 +15,12 @@ use crate::zone_map::ZoneMap;
 use pks_common::column_value::ColumnValue;
 use pks_common::storage_backend::VarLenBuffer;
 use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::io::Write;
 
 use super::pax_io::{
-    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw, PAX_MAGIC,
+    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw, PAX_MAGIC, PHYS_DATE, PHYS_I32,
+    PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
 };
 use super::pax_io_column::{bitmap_to_nulls, fixed_raw_to_typed};
 use super::pax_io_read::read_keys_from_slice;
@@ -57,6 +59,9 @@ const NESTED_MAX_DEPTH: u32 = 32;
 const FLAG_HAS_IVF: u8 = 0x02;
 /// 公共头 flags：bit0 = 有 validity 位图（全非 null 省略）
 const FLAG_HAS_VALIDITY: u8 = 0x01;
+/// VAR 数据段 zstd 压缩标记（BATCH-15 数据驱动优化：VAR 车道占产出 56% 唯一大头，
+/// 词表型长串 zstd 2-3x；旧帧无此位 = 未压，读侧按位分派——前后兼容）
+const FLAG_VAR_ZSTD: u8 = 0x04;
 
 const _STATIC_ALIGN_CHECK: () = {
     // pks-format/constants.rs 同名常量与本文件的对齐哨兵（编译期）
@@ -213,6 +218,18 @@ pub fn read_pax_block_v5_from_slice(
     num_columns: usize,
     projected: Option<&[usize]>,
 ) -> io::Result<(PaxBlock, usize)> {
+    let t0 = std::time::Instant::now();
+    let r = read_pax_block_v5_inner(data, num_columns, projected);
+    V5_DECODE_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    V5_DECODE_CALLS.fetch_add(1, Ordering::Relaxed);
+    r
+}
+
+fn read_pax_block_v5_inner(
+    data: &[u8],
+    num_columns: usize,
+    projected: Option<&[usize]>,
+) -> io::Result<(PaxBlock, usize)> {
     if data.len() < 8 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -257,10 +274,19 @@ pub fn read_pax_block_v5_from_slice(
     if pos + del_len > body.len() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 deleted bitmap truncated"));
     }
-    let mut deleted = vec![false; row_count];
-    for (i, d) in deleted.iter_mut().enumerate() {
-        *d = body[pos + i / 8] & (1 << (i % 8)) != 0;
-    }
+    // 全零快路径（BATCH-15 块级开销优化）：稳定块无删除是绝大多数——
+    // 128B 一趟判零后 memset 替代 1024 次 div/mod/shift 逐行循环
+    // （探针实测块级残差占 decode 26.8%，keys+deleted 解包是其大头）。
+    let del_bytes = &body[pos..pos + del_len];
+    let deleted = if del_bytes.iter().all(|&b| b == 0) {
+        vec![false; row_count]
+    } else {
+        let mut d = vec![false; row_count];
+        for (i, slot) in d.iter_mut().enumerate() {
+            *slot = body[pos + i / 8] & (1 << (i % 8)) != 0;
+        }
+        d
+    };
     pos += del_len;
 
     let mut columns = Vec::with_capacity(num_columns);
@@ -271,7 +297,13 @@ pub fn read_pax_block_v5_from_slice(
             columns.push(ColumnBlock::empty());
             continue;
         }
+        // 逐车道解码计时（BATCH-15-3 可观测性）：列帧首字节即 enc_tag，先 peek
+        // 后计时——Instant::now ~20ns vs 列帧解码 ~us 级，开销可忽略。
+        // 目的：定位向量化主攻车道（plan39 S12 口径：解码占比必须先量准再优化）。
+        let enc_tag = body[pos];
+        let t_col = std::time::Instant::now();
         let (col, consumed) = read_column_block_v5_from_slice(&body[pos..])?;
+        v5_lane_decode_record(enc_tag, t_col.elapsed().as_nanos() as u64);
         pos += consumed;
         columns.push(col);
     }
@@ -461,11 +493,254 @@ fn float_bits(
 ///
 /// 车道选择顺序（batch-2 起）：forbp → FLOAT_XOR（浮点）→ fixed → dict → var。
 /// flags.bit0 优化：全非 null 列省略 validity 位图（§4.3.0a flags 语义）。
+// ============================================================================
+// v5 编码车道仪表（BATCH-15 第 0 步：先装仪表再踩油门）
+// ============================================================================
+// 进程级 atomic 聚合：build_v5_frame 每列记一次（车道 / 行数 / 产出字节 /
+// 原始估算）。零侵入（不改签名）；Relaxed 计数纳秒级，默认静默累计，
+// 消费方（bench / runner / 测试）调 v5_lane_dump() 取分布。
+// 目的：拿真实负载的车道分布（FSST vs DICT vs FORBP 谁在扛量），
+// 决定 dict-RLE / FSST 完整版 / 块级压缩协同的优先序——不盲打。
+// 口径：bytes_out = enc_specific + data（列帧载荷，不含公共头/validity/
+// zone_map）；bytes_raw = rows × width（定宽口径，变宽车道 width=0 记 N/A）；
+// LIST/STRUCT 的递归子帧同样计数（子帧也是真实车道流量）。
+
+/// 车道索引（数组下标即 as usize；dump 顺序即此序）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum V5Lane {
+    Fixed = 0,
+    Var = 1,
+    Forbp = 2,
+    Dict = 3,
+    FloatXor = 4,
+    Fsst = 5,
+    Vector = 6,
+    List = 7,
+    Struct = 8,
+}
+
+const V5_LANE_COUNT: usize = 9;
+
+static LANE_HITS: [AtomicU64; V5_LANE_COUNT] = [
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+];
+static LANE_ROWS: [AtomicU64; V5_LANE_COUNT] = [
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+];
+static LANE_BYTES_OUT: [AtomicU64; V5_LANE_COUNT] = [
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+];
+static LANE_BYTES_RAW: [AtomicU64; V5_LANE_COUNT] = [
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+];
+
+/// 压缩开关（默认开；冻结核心对拍测试临时关闭——见 v5_crosscheck_tests）。
+/// 环境变量 PKS_VAR_ZSTD=0 亦可关（A/B 探针/降级逃生门，try_zstd_var 入口读）——
+/// SF=2 实测解码占单线程墙钟 88-93%，CPU 瓶颈下压缩的 I/O 收益可能被解压 CPU 吃掉。
+pub(crate) static VAR_ZSTD_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// 开关互斥锁：guard（关）与 contract 测试（要求开）串行化——并行测试下
+/// 避免 contract 撞上他人持有的关闭窗口（真实翻车：flags 0x00 断言失败）
+pub(crate) static VAR_ZSTD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// 对拍 guard：临时关闭 VAR 压缩（冻结核心对拍不含扩展位；参考读侧
+/// VarZstdUnsupported），持锁 + drop 自动恢复（panic 安全）
+pub(crate) struct VarZstdOff {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+impl VarZstdOff {
+    pub(crate) fn new() -> Self {
+        let guard = VAR_ZSTD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        VAR_ZSTD_ENABLED.store(false, Ordering::Relaxed);
+        VarZstdOff { _guard: guard }
+    }
+}
+impl Drop for VarZstdOff {
+    fn drop(&mut self) {
+        VAR_ZSTD_ENABLED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// VAR 数据段 zstd 选择性压缩：产出 [raw_len u32][comp_len u32][zstd 流]。
+/// 小段（<512B）与负收益（压不下去）原样返回（false = 未压，走旧格式）。
+fn try_zstd_var(data: Vec<u8>) -> (Vec<u8>, bool) {
+    // PKS_VAR_ZSTD=0 逃生门（写侧；读侧按帧 flags 位分派，旧帧不受影响）
+    if std::env::var("PKS_VAR_ZSTD").as_deref() == Ok("0") {
+        return (data, false);
+    }
+    if data.len() < 512 || !VAR_ZSTD_ENABLED.load(Ordering::Relaxed) {
+        return (data, false);
+    }
+    match zstd::bulk::compress(&data, 3) {
+        Ok(c) if c.len() + 8 < data.len() => {
+            let mut out = Vec::with_capacity(8 + c.len());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(c.len() as u32).to_le_bytes());
+            out.extend_from_slice(&c);
+            (out, true)
+        }
+        _ => (data, false),
+    }
+}
+
+// ============================================================================
+// v5 解码计时仪表（BATCH-15 性能埋点）：read_pax_block_v5 全程（块解析 +
+// 列解码 + VAR 解压）。查询耗时分解 = 总时长 vs decode vs DF/Arrow 差值。
+// ============================================================================
+static V5_DECODE_NS: AtomicU64 = AtomicU64::new(0);
+static V5_DECODE_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// 解码仪表快照（调用次数, 累计纳秒）——bench 每查询前后差值即该查询解码开销
+pub fn v5_decode_snapshot() -> (u64, u64) {
+    (
+        V5_DECODE_CALLS.load(Ordering::Relaxed),
+        V5_DECODE_NS.load(Ordering::Relaxed),
+    )
+}
+
+fn v5_lane_of_enc_tag(tag: u8) -> Option<V5Lane> {
+    match tag {
+        ENC_V5_FIXED => Some(V5Lane::Fixed),
+        ENC_V5_VAR => Some(V5Lane::Var),
+        ENC_V5_FORBP => Some(V5Lane::Forbp),
+        ENC_V5_DICT => Some(V5Lane::Dict),
+        ENC_V5_FLOAT_XOR => Some(V5Lane::FloatXor),
+        ENC_V5_FSST => Some(V5Lane::Fsst),
+        ENC_V5_VECTOR => Some(V5Lane::Vector),
+        ENC_V5_LIST => Some(V5Lane::List),
+        ENC_V5_STRUCT => Some(V5Lane::Struct),
+        _ => None,
+    }
+}
+
+/// 车道计数（build_v5_frame 车道 match 结束后调用，一处覆盖全部车道）
+pub(crate) fn v5_lane_record(enc_tag: u8, rows: usize, bytes_out: usize, width: u8) {
+    if let Some(lane) = v5_lane_of_enc_tag(enc_tag) {
+        let i = lane as usize;
+        LANE_HITS[i].fetch_add(1, Ordering::Relaxed);
+        LANE_ROWS[i].fetch_add(rows as u64, Ordering::Relaxed);
+        LANE_BYTES_OUT[i].fetch_add(bytes_out as u64, Ordering::Relaxed);
+        LANE_BYTES_RAW[i].fetch_add(rows as u64 * width as u64, Ordering::Relaxed);
+    }
+}
+
+/// 仪表快照（车道名, 列数, 行数, 产出字节, 原始估算字节）
+pub fn v5_lane_snapshot() -> Vec<(&'static str, u64, u64, u64, u64)> {
+    const NAMES: [&str; V5_LANE_COUNT] = [
+        "FIXED", "VAR", "FORBP", "DICT", "FLOAT_XOR", "FSST", "VECTOR", "LIST", "STRUCT",
+    ];
+    (0..V5_LANE_COUNT)
+        .map(|i| {
+            (
+                NAMES[i],
+                LANE_HITS[i].load(Ordering::Relaxed),
+                LANE_ROWS[i].load(Ordering::Relaxed),
+                LANE_BYTES_OUT[i].load(Ordering::Relaxed),
+                LANE_BYTES_RAW[i].load(Ordering::Relaxed),
+            )
+        })
+        .collect()
+}
+
+// 逐车道【解码】计时（读路径；与上面的写入侧车道仪表正交）——
+// LANE_DECODE_NS[i] = 该车道列帧解码累计纳秒（含解压/位解包/值物化）。
+static LANE_DECODE_NS: [AtomicU64; V5_LANE_COUNT] = [
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+];
+static LANE_DECODE_CALLS: [AtomicU64; V5_LANE_COUNT] = [
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+];
+
+/// 读路径逐车道解码计时记录（列帧解码后调用）。
+pub(crate) fn v5_lane_decode_record(enc_tag: u8, ns: u64) {
+    if let Some(lane) = v5_lane_of_enc_tag(enc_tag) {
+        let i = lane as usize;
+        LANE_DECODE_NS[i].fetch_add(ns, Ordering::Relaxed);
+        LANE_DECODE_CALLS[i].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// 逐车道解码计时快照（车道名, 调用次数, 累计纳秒）——S1b 向量化排刀依据
+pub fn v5_lane_decode_snapshot() -> Vec<(&'static str, u64, u64)> {
+    const NAMES: [&str; V5_LANE_COUNT] = [
+        "FIXED", "VAR", "FORBP", "DICT", "FLOAT_XOR", "FSST", "VECTOR", "LIST", "STRUCT",
+    ];
+    (0..V5_LANE_COUNT)
+        .map(|i| {
+            (
+                NAMES[i],
+                LANE_DECODE_CALLS[i].load(Ordering::Relaxed),
+                LANE_DECODE_NS[i].load(Ordering::Relaxed),
+            )
+        })
+        .collect()
+}
+
+/// 逐车道解码耗时分布表（人类可读；按累计 ns 降序）
+pub fn v5_lane_decode_dump() -> String {
+    let snap = v5_lane_decode_snapshot();
+    let total: u64 = snap.iter().map(|s| s.2).sum();
+    let mut rows: Vec<(&&str, &u64, &u64)> = snap.iter().map(|s| (&s.0, &s.1, &s.2)).collect();
+    rows.sort_by(|a, b| b.2.cmp(a.2));
+    let mut out = String::from("v5 lane decode: lane  calls  decode_ms  share
+");
+    for (name, calls, ns) in rows {
+        if *ns == 0 {
+            continue;
+        }
+        out.push_str(&format!(
+            "  {:<10} {:>8} {:>10.1} {:>6.1}%
+",
+            name,
+            calls,
+            *ns as f64 / 1e6,
+            *ns as f64 / total as f64 * 100.0
+        ));
+    }
+    out.push_str(&format!("  {:<10} {:>8} {:>10.1}
+", "TOTAL", "", total as f64 / 1e6));
+    out
+}
+
+/// 人类可读分布表（bench / 诊断入口；压缩率仅定宽车道有口径，变宽标 N/A）
+pub fn v5_lane_dump() -> String {
+    let mut out = String::from(
+        "v5 lane stats: lane        cols      rows      bytes_out  bytes_raw  ratio
+",
+    );
+    for (name, hits, rows, out_b, raw_b) in v5_lane_snapshot() {
+        let ratio = if raw_b > 0 {
+            format!("{:.2}", raw_b as f64 / out_b.max(1) as f64)
+        } else {
+            "N/A".to_string()
+        };
+        out.push_str(&format!(
+            "  {name:<10} {hits:>8} {rows:>9} {out_b:>10} {raw_b:>10}  {ratio}
+"
+        ));
+    }
+    out
+}
+
 pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
     let n = col.data.len();
     let has_null = (0..n).any(|i| col.null_bitmap.get(i).copied().unwrap_or(false));
     let flags = if has_null { FLAG_HAS_VALIDITY } else { 0 };
     let vlen = if has_null { n.div_ceil(8) } else { 0 };
+    // VAR 段压缩标记（车道分支内 OR 进来，组装段并入 flags）
+    let mut var_zstd = false;
 
     // validity 位图（bit=1 null；仅 has_null 时存在）
     let mut bitmap = vec![0u8; vlen];
@@ -530,7 +805,9 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
                         || io::Error::new(io::ErrorKind::InvalidData, "v5 var fallback failed"),
                     )?;
                     let offsets = varint_offsets(&offsets_raw, n);
-                    (ENC_V5_VAR, phys, 0, offsets, bytes_raw)
+                    let (bytes_c, vz) = try_zstd_var(bytes_raw);
+                    var_zstd |= vz;
+                    (ENC_V5_VAR, phys, 0, offsets, bytes_c)
                 }
             }
         } else if let Some((spec, payload)) = try_vector_raw(&col.data) {
@@ -579,7 +856,10 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
         } else if let Some((phys, offsets_raw, bytes_raw)) = typed_var_raw(&col.data) {
             // v5 var offsets：base u32 + varint 差分 × n（v4 是 u32 差分 × (n+1) 平铺）
             let offsets = varint_offsets(&offsets_raw, n);
-            (ENC_V5_VAR, phys, 0, offsets, bytes_raw)
+            // VAR 段 zstd 选择性压缩（BATCH-15：flags 0x04，读侧按位解）
+            let (bytes_c, vz) = try_zstd_var(bytes_raw);
+            var_zstd |= vz;
+            (ENC_V5_VAR, phys, 0, offsets, bytes_c)
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -593,6 +873,9 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
     // v5 dict 的 enc 特有 = 码本（codes 是数据载荷）——与 var 的
     // （offsets=enc 特有，bytes=数据）对齐段序总规则：
     // 公共头 → enc 特有 → validity → 数据 → zone_map
+    // 车道仪表（BATCH-15 第 0 步）：一处覆盖全部车道（含嵌套递归子帧）
+    v5_lane_record(enc_tag, n, enc_specific.len() + data.len(), width);
+
     let (enc_specific, data) = match enc_tag {
         ENC_V5_DICT => {
             // 码本 = enc 特有；码流 = 数据载荷
@@ -602,7 +885,7 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
     };
 
     // FSST 帧强制 flags=0（null 走 0xFF 哨兵，无 validity 位图——§4.3.2）
-    let flags = if enc_tag == ENC_V5_FSST { 0 } else { flags };
+    let flags = if enc_tag == ENC_V5_FSST { 0 } else { flags | if var_zstd { FLAG_VAR_ZSTD } else { 0 } };
     // 恒 has_stats=0 族（附录 D）：
     // - LIST/STRUCT（§4.3.4/4.3.5——无统计语义）
     // - POINT/RECT（32B 超 zone_map 16B——附录 D 明文）
@@ -909,7 +1192,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
     if !(11..=1 << 28).contains(&frame_len) || data.len() < frame_len {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 frame_len invalid/truncated"));
     }
-    if flags & !FLAG_HAS_VALIDITY != 0 {
+    if flags & !(FLAG_HAS_VALIDITY | FLAG_VAR_ZSTD) != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("v5 flags {flags:#04x} has reserved bits set (possible corruption)"),
@@ -1029,7 +1312,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             }
             let packed = &data[pos..pos + packed_len];
             pos += packed_len;
-            let typed = unpack_forbp(phys, w, base, bit_width, packed, data_count)?;
+            let typed = unpack_forbp(phys, w, base, bit_width, packed, data_count, dec_scale)?;
             let typed = match (typed, dec_scale) {
                 (
                     crate::columnar_store::types::TypedColumn::Decimal128(vals, _),
@@ -1122,24 +1405,70 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let mut offsets = Vec::with_capacity(data_count + 1);
             offsets.push(u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()));
             pos += 4;
+            // varint offsets 快路径（BATCH-15 VAR 二次优化）：字符串 offsets 差分
+            // 绝大多数是单字节（delta < 128）——内联判定避免逐值跨 crate 调用 +
+            // 切片构造。每个 varint 至少占 1B，故一次性预检 data_count 字节后
+            // 循环内单字节路径免边界检查；多字节路径仍走 pks_format 通用解码
+            // （语义逐字节一致，含 >5 连续位的拒绝）。
+            if pos + data_count > frame_end {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 var offsets truncated",
+                ));
+            }
+            let mut cur = offsets[0];
             for _ in 0..data_count {
-                let (d, used) = pks_format::varint_u32_from_slice(&data[pos..frame_end])
-                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "v5 var delta truncated"))?;
-                pos += used;
-                let next = offsets
-                    .last()
-                    .unwrap()
+                let b = data[pos];
+                let d: u32 = if b < 0x80 {
+                    pos += 1;
+                    b as u32
+                } else {
+                    let (v, used) = pks_format::varint_u32_from_slice(&data[pos..frame_end])
+                        .map_err(|_| {
+                            io::Error::new(io::ErrorKind::InvalidData, "v5 var delta truncated")
+                        })?;
+                    pos += used;
+                    v
+                };
+                cur = cur
                     .checked_add(d)
                     .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "v5 var offset overflow"))?;
-                offsets.push(next);
+                offsets.push(cur);
             }
             let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 var validity")?;
+            // 数据段：flags.2 = zstd 压缩（BATCH-15）——[raw_len u32][comp_len u32][流]；
+            // 旧帧无位 = 裸流（长度 = offsets 尾），前后兼容
             let bytes_len = *offsets.last().unwrap() as usize;
-            if pos + bytes_len > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 var bytes truncated"));
-            }
-            let bytes = data[pos..pos + bytes_len].to_vec();
-            pos += bytes_len;
+            let bytes = if flags & FLAG_VAR_ZSTD != 0 {
+                if pos + 8 > frame_end {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 var zstd header truncated"));
+                }
+                let raw_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+                let comp_len = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
+                pos += 8;
+                if pos + comp_len > frame_end {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 var zstd stream truncated"));
+                }
+                let decompressed = zstd::bulk::decompress(&data[pos..pos + comp_len], raw_len)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("v5 var zstd decompress failed: {e}")))?;
+                pos += comp_len;
+                if decompressed.len() != bytes_len {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "v5 var zstd raw_len {raw_len} != offsets 尾 {bytes_len}（possible corruption）"
+                        ),
+                    ));
+                }
+                decompressed
+            } else {
+                if pos + bytes_len > frame_end {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 var bytes truncated"));
+                }
+                let b = data[pos..pos + bytes_len].to_vec();
+                pos += bytes_len;
+                b
+            };
             let vlb = VarLenBuffer::from_raw(bytes, offsets).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "v5 var offsets invariant failed")
             })?;
@@ -1229,8 +1558,13 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             if sym_count > 254 {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_count >254"));
             }
-            let mut symbols: Vec<Vec<u8>> = Vec::with_capacity(sym_count);
-            for _ in 0..sym_count {
+            // 扁平符号表（BATCH-15 五期）：定长 8B 槽 × sym_count 单分配——
+            // 替代 Vec<Vec<u8>>（每符号一个堆分配 + 解引用间接跳转）。
+            // sym_len 合法域 1..=8（上文已校验），8B 槽恰好容纳；len 表并行
+            // 存放，ref 解引用 = 一次索引 + 定长拷贝，无边界检查间接层。
+            let mut sym_slots: Vec<[u8; 8]> = vec![[0u8; 8]; sym_count];
+            let mut sym_lens: Vec<u8> = vec![0u8; sym_count];
+            for si in 0..sym_count {
                 if pos >= frame_end {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_len missing"));
                 }
@@ -1242,7 +1576,8 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 if pos + len > frame_end {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym bytes truncated"));
                 }
-                symbols.push(data[pos..pos + len].to_vec());
+                sym_slots[si][..len].copy_from_slice(&data[pos..pos + len]);
+                sym_lens[si] = len as u8;
                 pos += len;
             }
             let mut bytes: Vec<u8> = Vec::new();
@@ -1264,11 +1599,12 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     pos += 1;
                     offsets.push(bytes.len() as u32);
                 } else {
-                    let idx = b as usize;
-                    let sym = symbols.get(idx - 1).ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidData, "v5 fsst ref out of range")
-                    })?;
-                    bytes.extend_from_slice(sym);
+                    let idx = (b - 1) as usize;
+                    if idx >= sym_count {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst ref out of range"));
+                    }
+                    let len = sym_lens[idx] as usize;
+                    bytes.extend_from_slice(&sym_slots[idx][..len]);
                     offsets.push(bytes.len() as u32);
                 }
                 decoded += 1;
@@ -1542,6 +1878,69 @@ fn phys_width(phys: u8) -> io::Result<usize> {
     })
 }
 
+/// forbp 位解包 → Vec<T>（S1b 二期直产车道）：逐值取 bit_width 位（LSB-first）
+/// 加 base 后由 `cast` 收窄成目标整型。bit_width ≤ 56 走 u64 快路径（bit_off
+/// 恒 ≤7 → bit_off+bit_width ≤63 ≤64），>56（DEC128 宽位，不走本车道）逐位累积。
+fn forbp_unpack_into<T>(
+    n: usize,
+    bit_width: u8,
+    packed: &[u8],
+    base: u128,
+    cast: impl Fn(u128) -> T,
+) -> io::Result<Vec<T>> {
+    let mut out: Vec<T> = Vec::with_capacity(n);
+    if bit_width == 0 {
+        for _ in 0..n {
+            out.push(cast(base));
+        }
+        return Ok(out);
+    }
+    let mut bits_pos = 0usize;
+    for _ in 0..n {
+        let d: u128 = if bit_width <= 56 {
+            let byte_idx = bits_pos >> 3;
+            let bit_off = (bits_pos & 7) as u32;
+            bits_pos += bit_width as usize;
+            let mask: u64 = (1u64 << bit_width) - 1;
+            let chunk = if byte_idx + 8 <= packed.len() {
+                u64::from_le_bytes(packed[byte_idx..byte_idx + 8].try_into().unwrap())
+            } else {
+                if byte_idx >= packed.len() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 forbp packed truncated",
+                    ));
+                }
+                let mut buf = [0u8; 8];
+                buf[..packed.len() - byte_idx].copy_from_slice(&packed[byte_idx..]);
+                u64::from_le_bytes(buf)
+            };
+            ((chunk >> bit_off) & mask) as u128
+        } else {
+            let mut d: u128 = 0;
+            let mut got = 0usize;
+            while got < bit_width as usize {
+                let byte_idx = bits_pos / 8;
+                let bit_off = bits_pos % 8;
+                if byte_idx >= packed.len() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 forbp packed truncated",
+                    ));
+                }
+                let take = (8 - bit_off).min(bit_width as usize - got);
+                let mask = ((1u16 << take) - 1) as u8;
+                d |= ((packed[byte_idx] >> bit_off) & mask) as u128;
+                got += take;
+                bits_pos += take;
+            }
+            d
+        };
+        out.push(cast(base.wrapping_add(d)));
+    }
+    Ok(out)
+}
+
 /// forbp 展开：值 = base + delta（位模式 wrapping 加法，补码算术对称——与写侧
 /// try_forbp_raw 的 mod 2^width 差分严格互逆），LSB-first 跨字节连续。
 fn unpack_forbp(
@@ -1551,39 +1950,128 @@ fn unpack_forbp(
     bit_width: u8,
     packed: &[u8],
     n: usize,
+    dec_scale: Option<u8>,
 ) -> io::Result<TypedColumn> {
-    // 逐值取 bit_width 位（LSB-first），加 base 后按 phys 收回原宽位模式
-    let mut bits_pos = 0usize;
-    let mut vals: Vec<u128> = Vec::with_capacity(n);
-    for _ in 0..n {
-        if bit_width == 0 {
-            vals.push(base);
-            continue;
-        }
-        let mut d: u128 = 0;
-        let mut got = 0usize;
-        while got < bit_width as usize {
-            let byte_idx = bits_pos / 8;
-            let bit_off = bits_pos % 8;
-            if byte_idx >= packed.len() {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 forbp packed truncated"));
+    // 逐值取 bit_width 位（LSB-first），加 base 后按 phys 收回原宽位模式。
+    //
+    // S1b 向量化（BATCH-15-5）：逐车道解码计时实测 FORBP 占解码 CPU 90.3%
+    // （27.9us/帧 ~ 27ns/值），原实现每值内层 while 按 1-8 位碎取（除法/取模/
+    // 边界检查）是主因。快路径条件 bit_width <= 56：位偏移 bit_off = bit_pos % 8
+    // 恒 <= 7，故 bit_off + bit_width <= 63 <= 64——单次 u64 小端读 + 右移 +
+    // 掩码即得完整 delta，与逐位累积严格等价（同一 LSB-first 位流）。
+    // bit_width > 56（DEC128 宽位）走通用路径，保正确性优先。
+    // S1b 二期（BATCH-15）：整型/时间型直产 TypedColumn——省 raw 字节 Vec +
+    // fixed_raw_to_typed 二次解析双中转（每值 3 遍内存流量 → 1 遍）。
+    // FORBP 仍占解码 61.5%（4.8us/帧），双中转约占其 1/3。
+    // DEC128（u128 值 + scale 前置）/ 其余 phys 走下方 raw 字节通用路径。
+    if bit_width != 0 {
+        match (phys, width) {
+            (PHYS_I64, 8) => {
+                return forbp_unpack_into(n, bit_width, packed, base, |d| d as i64)
+                    .map(|v| TypedColumn::I64(std::sync::Arc::new(v)));
             }
-            let take = (8 - bit_off).min(bit_width as usize - got);
-            let mask = ((1u16 << take) - 1) as u8;
-            let bits = (packed[byte_idx] >> bit_off) & mask;
-            d |= (bits as u128) << got;
-            got += take;
-            bits_pos += take;
+            (PHYS_I32, 4) => {
+                return forbp_unpack_into(n, bit_width, packed, base, |d| d as i32)
+                    .map(|v| TypedColumn::I32(std::sync::Arc::new(v)));
+            }
+            (PHYS_U64, 8) => {
+                return forbp_unpack_into(n, bit_width, packed, base, |d| d as u64)
+                    .map(|v| TypedColumn::U64(std::sync::Arc::new(v)));
+            }
+            (PHYS_U32, 4) => {
+                return forbp_unpack_into(n, bit_width, packed, base, |d| d as u32)
+                    .map(TypedColumn::U32);
+            }
+            (PHYS_DATE, 4) => {
+                return forbp_unpack_into(n, bit_width, packed, base, |d| d as i32)
+                    .map(|v| TypedColumn::Date(std::sync::Arc::new(v)));
+            }
+            // DEC128 直产（BATCH-15 四期）：钱列全族走此——原路径每值
+            // u128→16B 字节拷贝进 raw Vec 再 from_le_bytes 解回 i128（双程搬运），
+            // 实测 DEC128-FORBP ~5.4us/帧 vs I64 2.4us/帧（车道快照）。
+            // scale 由调用方消歧解出（dec_scale），legacy 帧 None → 0
+            //（P2x 链路从 schema 回填，与既有 (t, _) 透传语义一致）。
+            (9, 16) => {
+                let s = dec_scale.unwrap_or(0);
+                return forbp_unpack_into(n, bit_width, packed, base, |d| d as i128)
+                    .map(|v| TypedColumn::Decimal128(std::sync::Arc::new(v), s));
+            }
+            (PHYS_TIME, 8) | (PHYS_TIMESTAMP, 8) => {
+                let ctor = if phys == PHYS_TIME {
+                    (|v: Vec<i64>| TypedColumn::Time(std::sync::Arc::new(v)))
+                        as fn(Vec<i64>) -> TypedColumn
+                } else {
+                    (|v: Vec<i64>| TypedColumn::Timestamp(std::sync::Arc::new(v)))
+                        as fn(Vec<i64>) -> TypedColumn
+                };
+                return forbp_unpack_into(n, bit_width, packed, base, |d| d as i64).map(ctor);
+            }
+            _ => {}
         }
-        vals.push(base.wrapping_add(d));
+    }
+
+    let mut raw = Vec::with_capacity(n * width);
+    let base_le = base.to_le_bytes();
+
+    if bit_width == 0 {
+        // 全同值列（零位宽）：base 重复 n 次
+        for _ in 0..n {
+            raw.extend_from_slice(&base_le[..width]);
+        }
+    } else if bit_width <= 56 {
+        let mask: u64 = (1u64 << bit_width) - 1; // bit_width <= 56 < 64，移位不溢出
+        let mut bit_pos = 0usize;
+        for _ in 0..n {
+            let byte_idx = bit_pos >> 3;
+            let bit_off = (bit_pos & 7) as u32;
+            bit_pos += bit_width as usize;
+            // 尾部不足 8B 时补零读（值仍完整：缺的位在 delta 掩码外）
+            let d: u64 = if byte_idx + 8 <= packed.len() {
+                let chunk = u64::from_le_bytes(packed[byte_idx..byte_idx + 8].try_into().unwrap());
+                (chunk >> bit_off) & mask
+            } else {
+                if byte_idx >= packed.len() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 forbp packed truncated",
+                    ));
+                }
+                let mut buf = [0u8; 8];
+                buf[..packed.len() - byte_idx].copy_from_slice(&packed[byte_idx..]);
+                let chunk = u64::from_le_bytes(buf);
+                (chunk >> bit_off) & mask
+            };
+            let v = base.wrapping_add(d as u128);
+            raw.extend_from_slice(&v.to_le_bytes()[..width]);
+        }
+    } else {
+        // 通用路径：逐位累积（bit_width > 56，DEC128 宽位）
+        let mut bits_pos = 0usize;
+        for _ in 0..n {
+            let mut d: u128 = 0;
+            let mut got = 0usize;
+            while got < bit_width as usize {
+                let byte_idx = bits_pos / 8;
+                let bit_off = bits_pos % 8;
+                if byte_idx >= packed.len() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 forbp packed truncated",
+                    ));
+                }
+                let take = (8 - bit_off).min(bit_width as usize - got);
+                let mask = ((1u16 << take) - 1) as u8;
+                let bits = (packed[byte_idx] >> bit_off) & mask;
+                d |= (bits as u128) << got;
+                got += take;
+            }
+            bits_pos += bit_width as usize;
+            let v = base.wrapping_add(d);
+            raw.extend_from_slice(&v.to_le_bytes()[..width]);
+        }
     }
     // 按 phys 收回 TypedColumn（与 fixed_raw_to_typed 同款变体面；forbp 车道
     // 仅整型/时间/BOOL 系——附录 E 矩阵）
-    let to_bytes = |v: u128, w: usize| -> Vec<u8> { v.to_le_bytes()[..w].to_vec() };
-    let mut raw = Vec::with_capacity(n * width);
-    for v in &vals {
-        raw.extend_from_slice(&to_bytes(*v, width));
-    }
     super::pax_io_column::fixed_raw_to_typed(phys, width as u8, &raw, n)
 }
 
@@ -1598,6 +2086,126 @@ use pks_common::columnar_types::TypedColumn;
 #[cfg(test)]
 mod v5_crosscheck_tests {
     use super::*;
+
+    #[test]
+    fn v5_lane_gauge_counts_hits() {
+        // 车道仪表（BATCH-15 第 0 步）：全局计数在并行测试下不可绝对断言，
+        // 取 snapshot 前后差值。窄值域 I64 列应命中 FORBP；短重复串列应命中
+        // FSST/DICT 之一。
+        let before = v5_lane_snapshot();
+
+        let mut b = ColumnBlock::from_values(
+            (0..64).map(|i| ColumnValue::I64(i % 8)).collect::<Vec<_>>(),
+        );
+        b.finalize();
+        let frame = build_v5_frame(&b).expect("forbp frame");
+        assert!(!frame.is_empty());
+
+        let mut b2 = ColumnBlock::from_values(
+            ["aa", "bb", "aa", "bb", "cc", "aa", "bb", "aa"]
+                .iter()
+                .map(|s| ColumnValue::Str((*s).to_string()))
+                .collect::<Vec<_>>(),
+        );
+        b2.finalize();
+        let _ = build_v5_frame(&b2).expect("str frame");
+
+        let after = v5_lane_snapshot();
+        let idx = |l: V5Lane| l as usize;
+        assert!(
+            after[idx(V5Lane::Forbp)].1 > before[idx(V5Lane::Forbp)].1,
+            "forbp 车道应被命中"
+        );
+        let hit = [V5Lane::Fsst, V5Lane::Dict]
+            .iter()
+            .any(|l| after[idx(*l)].1 > before[idx(*l)].1);
+        assert!(hit, "fsst/dict 至少一条命中");
+        let dump = v5_lane_dump();
+        assert!(dump.contains("FORBP") && dump.contains("FSST"), "dump 含车道名");
+    }
+
+    #[test]
+    fn v5_forbp_fastpath_boundary_roundtrip() {
+        // S1b 快路径边界（BATCH-15-5）：bit_width = 0 / <=56 / >56 三域 +
+        // 跨零值域 + 非对齐位偏移 + 尾部截断读——与通用逐位路径值级等价。
+        use crate::columnar_store::ColumnBlock;
+        use pks_common::column_value::ColumnValue;
+
+        let cases: Vec<Vec<i64>> = vec![
+            vec![7; 64],                    // 全同值（bit_width 走 0 或 1）
+            (0..64).map(|i| i % 8).collect(), // 窄值域 → 小 bit_width
+            (0..200).map(|i| i * 37 % 1000 - 500).collect(), // 跨零
+            (0..300).map(|i| (i as i64 * 7919) % 1_000_003).collect(), // ~20bit
+            (0..500).map(|i| i as i64 * 1_000_007).collect(), // 大值 → 宽 bit_width
+            vec![-1, 1, -1, 1, i64::MIN, i64::MAX, 0, -0], // 极值
+        ];
+        for vals in &cases {
+            let mut b = ColumnBlock::from_values(
+                vals.iter().map(|&v| ColumnValue::I64(v)).collect::<Vec<_>>(),
+            );
+            b.finalize();
+            b.compute_zone_map();
+            let frame = build_v5_frame(&b).expect("forbp frame");
+            // 读回（read_pax_block_v5_from_slice 要求完整块帧；这里直接读列帧）
+            let (col, _) = super::read_column_block_v5_from_slice(&frame).expect("read col frame");
+            let got: Vec<i64> = match &col.data {
+                pks_common::columnar_types::TypedColumn::I64(v) => v.to_vec(),
+                other => panic!("期望 I64，得到 {other:?}"),
+            };
+            assert_eq!(&got, vals, "forbp roundtrip 值级一致（n={}）", vals.len());
+        }
+    }
+
+    #[test]
+    fn v5_forbp_dec128_wide_bitwidth_roundtrip() {
+        // DEC128（width=16）可能产生 bit_width > 56 → 走通用逐位路径——
+        // 与快路径共用同一 raw 出口，值级必须一致。
+        use crate::columnar_store::ColumnBlock;
+        use pks_common::column_value::ColumnValue;
+
+        let vals: Vec<i128> = (0..128)
+            .map(|i| (i as i128 * 1_000_000_007) % 10_i128.pow(15))
+            .collect();
+        let mut b = ColumnBlock::from_values(
+            vals.iter().map(|&v| ColumnValue::Decimal128(v, 2)).collect::<Vec<_>>(),
+        );
+        b.finalize();
+        b.compute_zone_map();
+        let frame = build_v5_frame(&b).expect("dec128 frame");
+        let (col, _) = super::read_column_block_v5_from_slice(&frame).expect("read col frame");
+        let (got, scale) = match &col.data {
+            pks_common::columnar_types::TypedColumn::Decimal128(v, s) => (v.to_vec(), *s),
+            other => panic!("期望 Decimal128，得到 {other:?}"),
+        };
+        assert_eq!(scale, 2, "dec128 scale 往返");
+        assert_eq!(got, vals, "dec128 forbp roundtrip 值级一致");
+    }
+
+    #[test]
+    fn v5_var_zstd_extension_flag_contract() {
+        // 扩展位契约（BATCH-13）：大 str 列（≥512B 触发压缩）→
+        // ① 帧公共头 flags 置 0x04 位；② storage 读回值正确（自实现解压）。
+        // （参考读侧声明式 VarZstdUnsupported 由 pks-format 侧保证——零依赖
+        // 纪律下扩展位以声明式拒绝为界，冻结核心对拍走 VarZstdOff guard）
+        // 持锁串行化：并行对拍 guard 关闭期间本测试不跑（否则压缩不触发）
+        let _lock = VAR_ZSTD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let vals: Vec<ColumnValue> = (0..200)
+            .map(|i| ColumnValue::Str(format!("payload-{i:04}-padding-xxxxxxxx")))
+            .collect();
+        let mut b = ColumnBlock::from_values(vals);
+        b.finalize();
+        let frame = build_v5_frame(&b).expect("frame");
+        // 公共头 11B：[enc_tag u8][data_count u32][frame_len u32][phys u8][flags u8]
+        assert_eq!(frame[0], 7, "enc_tag = VAR");
+        assert!(frame[10] & 0x04 != 0, "flags 0x{:02x} 应含 VAR_ZSTD 位", frame[10]);
+        let (cb, _) = read_column_block_v5_from_slice(&frame).expect("storage readback");
+        assert_eq!(
+            cb.data.get(0),
+            Some(ColumnValue::Str("payload-0000-padding-xxxxxxxx".into()))
+        );
+        assert_eq!(cb.data.get(199), Some(ColumnValue::Str("payload-0199-padding-xxxxxxxx".into())));
+    }
+
     use crate::pax_backend::pax_table::PaxTable;
     use crate::pax_backend::utils::pax_io::{flush_table_to_file_with, CompressionAlgo};
     use pks_common::entity::{EntityDef, FieldDef, FieldType};
@@ -1663,6 +2271,7 @@ mod v5_crosscheck_tests {
 
     #[test]
     fn v5_crosscheck_pks_format_reads_what_storage_writes() {
+        let _var_zstd_off = VarZstdOff::new();
         let path = tmp("full");
         let mut t = mixed_table();
         let names: Vec<String> = t.field_names.clone();
@@ -3020,6 +3629,7 @@ mod type_enc_matrix_tests {
 
     #[test]
     fn matrix_varlen_family() {
+        let _var_zstd_off = VarZstdOff::new();
         let kinds = ["aa", "bb", "cc", "dd"];
         let short: Vec<ColumnValue> = (0..100).map(|i| ColumnValue::Str(kinds[i % 4].into())).collect();
         assert_roundtrip(short);
@@ -3121,6 +3731,7 @@ mod v5_idx_crosscheck_tests {
 
     #[test]
     fn v3_idx_written_by_stream_parses_in_pks_format() {
+        let _var_zstd_off = VarZstdOff::new();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("idx_xchk.pax");
         let rows = 2500i64; // 3 块（1024/块）

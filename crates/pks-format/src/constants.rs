@@ -80,6 +80,10 @@ pub const PHYS_NESTED: u8 = 25;
 // ============================================================================
 
 pub const FLAG_HAS_VALIDITY: u8 = 0x01;
+// VAR 数据段 zstd 压缩（BATCH-13 存储层扩展位）：写侧 storage 压，读侧 storage
+// 解压。本参考读侧零第三方依赖纪律不引 zstd——读到该位返回 VarZstdUnsupported
+// （声明式拒绝，非损坏误报）；冻结核心对拍不含此位。
+pub const FLAG_VAR_ZSTD: u8 = 0x04;
 pub const FLAG_HAS_IVF: u8 = 0x02;
 pub const FLAG_HAS_REGION_CRC: u8 = 0x04;
 

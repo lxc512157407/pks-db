@@ -236,30 +236,87 @@ impl TypedColumn {
         TypedColumn::Timestamp(Arc::new(v))
     }
 
-    /// from_values 辅助：Decimal128（原值保留，其余强转）。
+    /// from_values 辅助：Decimal128（原值保留，其余数值按列 scale 重标度）。
+    ///
+    /// scale 语义（BATCH-12）：
+    /// - 列 scale = 首个 Decimal128 携带值；混 scale（同列出现不同 scale 的
+    ///   Decimal128）违反 typed 列单一 scale 契约 → 整列退化 null 占位
+    ///   （对齐 fill_vector 维度不齐先例：不静默填充假数据——scale 是
+    ///   Decimal 值语义的一部分，300@scale4 塞进 scale2 列会从 0.0300
+    ///   静默变成 3.00）
+    /// - 混入整数按列 scale 重标度（3 → scale2 列的 300，保值换表达），
+    ///   i128 溢出该行退化 null
+    /// - 无整数语义的混入值（F64 等）该行退化 null，不再静默清零
     fn fill_decimal128(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
-        let mut v = Vec::with_capacity(values.len());
-        // scale 取列内首个 Decimal128 携带的值（typed 列单一 scale 语义；
-        // 混入其他数值类型时无法携带 scale，保持 0）
+        // 第一遍：定列 scale + 混 scale 检测
         let mut scale: Option<u8> = None;
+        let mut mixed_scale = false;
+        for x in values.iter() {
+            if let ColumnValue::Decimal128(_, s) = x {
+                match scale {
+                    None => scale = Some(*s),
+                    Some(cur) if cur != *s => mixed_scale = true,
+                    _ => {}
+                }
+            }
+        }
+        let scale = scale.unwrap_or(0);
+        if mixed_scale {
+            warn!(
+                scale,
+                n = values.len(),
+                "from_values: Decimal128 混 scale 输入（typed 列单一 scale 契约被违反），整列退化 null"
+            );
+            // 全行标 null（含 Null 行——提前返回跳过了第二遍的 Null 标记）
+            for i in 0..values.len() {
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
+            }
+            return TypedColumn::Decimal128(Arc::new(vec![0; values.len()]), scale);
+        }
+        // 第二遍：填充（Decimal 原值保留，整数按列 scale 重标度）
+        let mut v = Vec::with_capacity(values.len());
+        let factor = 10i128.checked_pow(scale as u32);
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
                     if let Some(slot) = null_bitmap.get_mut(i) {
-                    *slot = true;
-                }
+                        *slot = true;
+                    }
                     v.push(0);
                 }
-                ColumnValue::Decimal128(d, s) => {
-                    v.push(*d);
-                    if scale.is_none() {
-                        scale = Some(*s);
+                ColumnValue::Decimal128(d, _) => v.push(*d),
+                // 浮点无精确整数语义：as_i64 会截断取整（F64(1.5)→1，
+                // 静默丢小数部分），显式退化 null 而非静默截断
+                ColumnValue::F32(_) | ColumnValue::F64(_) => {
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                        *slot = true;
+                    }
+                    v.push(0);
+                    warn!(row = i, "from_values: 浮点混入 Decimal128 列（无精确整数语义），该行退化 null");
+                }
+                other => {
+                    let rescaled =
+                        factor.and_then(|f| other.as_i64().and_then(|n| i128::from(n).checked_mul(f)));
+                    match rescaled {
+                        Some(d) => v.push(d),
+                        None => {
+                            if let Some(slot) = null_bitmap.get_mut(i) {
+                                *slot = true;
+                            }
+                            v.push(0);
+                            warn!(
+                                row = i,
+                                scale,
+                                "from_values: Decimal128 混入值重标度失败（溢出或无整数语义），该行退化 null"
+                            );
+                        }
                     }
                 }
-                _ => v.push(x.as_i64().unwrap_or(0) as i128),
             }
         }
-        TypedColumn::Decimal128(Arc::new(v), scale.unwrap_or(0))
+        TypedColumn::Decimal128(Arc::new(v), scale)
     }
 
     /// from_values 辅助：Bytes（Bytes/Json/Wkb 保留，其余 str→bytes）。
@@ -800,31 +857,83 @@ mod from_values_fill_family_tests {
         assert!(nulls[1]);
     }
 
-    // ── Decimal128：scale 取首个携带值 + 混入整数强转 ────────────
+    // ── Decimal128：单一 scale 契约（BATCH-12：混 scale 退化 / 整数重标度）──
 
     #[test]
-    fn decimal_scale_taken_from_first_decimal() {
-        let vals = vec![CV::Null, CV::Decimal128(250, 2), CV::Decimal128(300, 4)];
+    fn decimal_uniform_scale_kept_verbatim() {
+        // 单一 scale：原值保留（正常路径）
+        let vals = vec![CV::Null, CV::Decimal128(250, 2), CV::Decimal128(300, 2)];
         let (col, nulls) = TypedColumn::from_values(&vals);
         match col {
             TypedColumn::Decimal128(v, scale) => {
                 assert_eq!(v.as_slice(), &[0, 250, 300]);
-                assert_eq!(scale, 2, "scale 取列内首个 Decimal128 携带值");
+                assert_eq!(scale, 2, "列 scale 取 Decimal128 携带值");
             }
             other => panic!("期望 Decimal128 列，实际 {other:?}"),
         }
         assert!(nulls[0]);
+        assert!(!nulls[1] && !nulls[2]);
     }
 
     #[test]
-    fn decimal_coerces_mixed_int() {
-        // Decimal128(rank 15) > I64(rank 6)：混入 I64 走 fill_decimal128 强转臂
+    fn decimal_mixed_scale_degrades_to_null() {
+        // 混 scale（250@2 与 300@4）违反单一 scale 契约 → 整列退化 null，
+        // 不静默把 0.0300 塞成 3.00（对齐 fill_vector 维度不齐先例）
+        let vals = vec![CV::Null, CV::Decimal128(250, 2), CV::Decimal128(300, 4)];
+        let (col, nulls) = TypedColumn::from_values(&vals);
+        match col {
+            TypedColumn::Decimal128(v, scale) => {
+                assert_eq!(v.as_slice(), &[0, 0, 0], "混 scale 整列退化 null 占位");
+                assert_eq!(scale, 2, "退化列 scale 保持首个携带值");
+            }
+            other => panic!("期望 Decimal128 列，实际 {other:?}"),
+        }
+        assert!(nulls.iter().all(|n| *n), "全部行标记 null");
+    }
+
+    #[test]
+    fn decimal_rescales_mixed_int() {
+        // Decimal128(rank 15) > I64(rank 6)：混入 I64 按列 scale 重标度——
+        // 整数 3 在 scale2 列是 300（3.00），不是裸 3（0.03）
         let vals = vec![CV::Decimal128(250, 2), CV::I64(3)];
         let (col, _) = TypedColumn::from_values(&vals);
         match col {
-            TypedColumn::Decimal128(v, _) => assert_eq!(v.as_slice(), &[250, 3]),
+            TypedColumn::Decimal128(v, scale) => {
+                assert_eq!(v.as_slice(), &[250, 300]);
+                assert_eq!(scale, 2);
+            }
             other => panic!("期望 Decimal128 列，实际 {other:?}"),
         }
+    }
+
+    #[test]
+    fn decimal_rescale_overflow_degrades_row() {
+        // i64::MAX × 10^38 溢 i128 → 溢出行退化 null，Decimal 行保留
+        let vals = vec![CV::Decimal128(1, 38), CV::I64(i64::MAX)];
+        let (col, nulls) = TypedColumn::from_values(&vals);
+        match col {
+            TypedColumn::Decimal128(v, _) => {
+                assert_eq!(v.as_slice(), &[1, 0]);
+            }
+            other => panic!("期望 Decimal128 列，实际 {other:?}"),
+        }
+        assert!(!nulls[0]);
+        assert!(nulls[1], "重标度溢出行退化 null");
+    }
+
+    #[test]
+    fn decimal_mixed_f64_degrades_row() {
+        // F64 无整数语义：不再静默清零，该行退化 null
+        let vals = vec![CV::Decimal128(250, 2), CV::F64(1.5)];
+        let (col, nulls) = TypedColumn::from_values(&vals);
+        match col {
+            TypedColumn::Decimal128(v, _) => {
+                assert_eq!(v.as_slice(), &[250, 0]);
+            }
+            other => panic!("期望 Decimal128 列，实际 {other:?}"),
+        }
+        assert!(!nulls[0]);
+        assert!(nulls[1], "无整数语义混入行退化 null");
     }
 
     // ── 变长族：Bytes/Json/Str 路径 ─────────────────────────────

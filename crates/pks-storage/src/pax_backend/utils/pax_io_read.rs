@@ -118,20 +118,14 @@ pub fn read_keys_from_slice(data: &[u8], pos: &mut usize, row_count: usize) -> i
     if data.len() < *pos + keys_size {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "keys truncated"));
     }
-    let mut keys = Vec::with_capacity(row_count);
-    for i in 0..row_count {
-        let off = *pos + i * 8;
-        keys.push(i64::from_le_bytes([
-            data[off],
-            data[off + 1],
-            data[off + 2],
-            data[off + 3],
-            data[off + 4],
-            data[off + 5],
-            data[off + 6],
-            data[off + 7],
-        ]));
-    }
+    // keys 是连续 i64 LE 流（BATCH-15 块级开销优化）：chunks_exact 让 LLVM
+    // 把逐 key 的 8 次字节装载 + 边界检查向量化成 64 位装载——实测块级残差
+    // 的 ~70% 在 keys 解析（探针口径：残差 106ms/22 题）。try_into 在
+    // chunks_exact(8) 的恰好 8 字节块上恒成功，unwrap 无 panic 路径。
+    let keys: Vec<i64> = data[*pos..*pos + keys_size]
+        .chunks_exact(8)
+        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+        .collect();
     *pos += keys_size;
     Ok(keys)
 }

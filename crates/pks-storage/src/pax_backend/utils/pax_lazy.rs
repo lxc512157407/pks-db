@@ -25,6 +25,23 @@ use pks_common::entity::EntityDef;
 /// 一张表的 .pax 惰性源：mmap + 块偏移表 + 表元数据。
 ///
 /// Sync + Send（mmap 是只读映射，跨线程共享安全）；克隆语义经 Arc。
+// lazy 块读仪表（BATCH-15-2 性能埋点）：块读取次数 vs cache 命中——
+// 命中率是"解码免单率"的口径（跨查询/JOIN 重扫热点）
+// I/O 字节读数（BATCH-15-2）：mmap 切片长度即该块实际触碰的磁盘字节（列存粒度）。
+use std::sync::atomic::{AtomicU64, Ordering};
+static LAZY_BLOCK_READS: AtomicU64 = AtomicU64::new(0);
+static LAZY_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+static LAZY_IO_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// lazy cache 仪表快照（块读取次数, cache 命中次数, I/O 字节数）
+pub fn lazy_cache_snapshot() -> (u64, u64, u64) {
+    (
+        LAZY_BLOCK_READS.load(Ordering::Relaxed),
+        LAZY_CACHE_HITS.load(Ordering::Relaxed),
+        LAZY_IO_BYTES.load(Ordering::Relaxed),
+    )
+}
+
 pub struct LazyPaxSource {
     mmap: Mmap,
     /// 逐块 (offset, row_count, key_min, key_max)——来自 .pax.idx
@@ -261,12 +278,18 @@ impl LazyPaxSource {
         }
         // plan37 P0：缓存命中免解压（跨查询/JOIN 重扫热点；键 = 块号——
         // 同一 LazyPaxSource 的块号与 mmap 偏移一一对应，稳定不变）。
+        // 注：仅全列读（projected.is_none()）才进缓存——投影读返回的 PaxBlock
+        // 非投影列为空，缓存会污染后续全列读；Tpc-h 投影读为主，0 命中属预期。
         if let Some(cache) = &self.block_cache
+            && projected.is_none()
             && let Some(hit) = cache.get(i)
         {
+            LAZY_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
             return Ok(Some((*hit).clone()));
         }
+        LAZY_BLOCK_READS.fetch_add(1, Ordering::Relaxed);
         let slice = &self.mmap[start..end];
+        LAZY_IO_BYTES.fetch_add(slice.len() as u64, Ordering::Relaxed);
         let (block, _consumed) = if self.format_v5 {
             super::pax_io_v5::read_pax_block_v5_from_slice(slice, self.num_columns, projected)?
         } else {

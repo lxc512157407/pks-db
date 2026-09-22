@@ -798,8 +798,9 @@ impl StorageBackend for PaxBackend {
     ) -> PksResult<Vec<Row>> {
         // PAX 列存路径：过滤+投影一步到位（命中的行只组装投影列）
         let mut rows = self.do_scan_filtered_projected(table, filters, fields)?;
-        // bitcask 热区仍走全列过滤再投影（热区是行存，裁列收益小）
-        let hot_rows = self.scan_filtered_bitcask(table, filters)?;
+        // bitcask 热区：过滤后按投影列裁剪再 merge（修复前走全列 scan_filtered，
+        // 热区行与 PAX 投影行列数错位——SELECT name 返回整行的根因）
+        let hot_rows = self.scan_filtered_projected_bitcask(table, filters, fields)?;
         if !hot_rows.is_empty() {
             self.touch_heat(table);
         }
@@ -1270,6 +1271,15 @@ impl PaxBackend {
         // plan37：无锁并行流——块解码在消费方各自线程内（next_chunk），
         // 不再经 Mutex 串行化。语义与旧 filter/map/chain 闭包链一致
         // （剪枝/整块 delta 排除在 next_chunk 内，行级排除在 lazy_block_chunk）。
+        // BATCH-15 七期：列级 zone 剪枝 hints 换算（列名 → 盘上字段索引）。
+        // 主键列的 hint 已折进 key_range（块元数据层剪枝），不重复；表外列滤除。
+        let col_hints: Vec<(usize, pks_common::storage_backend::RangeHint)> = hints
+            .iter()
+            .filter_map(|(name, h)| {
+                let idx = entity.fields.iter().position(|f| &f.name == name)?;
+                Some((idx, h.clone()))
+            })
+            .collect();
         let stream = crate::pax_backend::pax_lazy_stream::LazyChunkStream::new(
             src,
             key_range,
@@ -1279,6 +1289,7 @@ impl PaxBackend {
             delta_tail,
             table_owned,
             keys_only,
+            col_hints,
         );
         let partitions = stream.partitions();
         Ok(Some((std::sync::Arc::new(stream), partitions)))
