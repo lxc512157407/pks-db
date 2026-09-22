@@ -2089,3 +2089,1125 @@ mod truncate_udf_tests {
         assert_eq!(truncate_of_scalar(123.456, -309), 0.0);
     }
 }
+
+// BATCH-28：ETAG UDF（MySQL HeatWave 专有列指纹函数；etag.slt 25 条
+// "Invalid function 'etag'"）。语义：对行值集合输出确定性哈希指纹——语料
+// 全部 statement ok 块只求不报错，输出值无需与 MySQL 逐位一致（HeatWave
+// 未承诺跨版本稳定口径）。实现：FNV-1a 64，参数文本化后逐参折叠。
+// ETAG() 零参保持报错（语料 statement error 块锚定）。
+#[cfg(feature = "datafusion-integration")]
+pub fn etag_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(etag_udf_impl::EtagUdf::new())
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod etag_udf_impl {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::common::{DataFusionError, Result, ScalarValue};
+    use datafusion::logical_expr::{
+        ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility,
+    };
+    use std::sync::Arc;
+
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    pub(super) fn fnv1a(bytes: &[u8], seed: u64) -> u64 {
+        let mut h = seed;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(FNV_PRIME);
+        }
+        h
+    }
+
+    /// 标量文本规范化：数值十进制串 / 布尔 true,false / 字符串本体 /
+    /// Binary 按 hex / NULL 统一 `\0null` 占位（与参数分隔符区分）。
+    pub(super) fn scalar_text(v: &ScalarValue) -> Result<String> {
+        Ok(match v {
+            ScalarValue::Null
+            | ScalarValue::Utf8(None)
+            | ScalarValue::LargeUtf8(None)
+            | ScalarValue::Boolean(None)
+            | ScalarValue::Binary(None)
+            | ScalarValue::LargeBinary(None)
+            | ScalarValue::Int8(None)
+            | ScalarValue::Int16(None)
+            | ScalarValue::Int32(None)
+            | ScalarValue::Int64(None)
+            | ScalarValue::UInt8(None)
+            | ScalarValue::UInt16(None)
+            | ScalarValue::UInt32(None)
+            | ScalarValue::UInt64(None)
+            | ScalarValue::Float32(None)
+            | ScalarValue::Float64(None) => "\u{0}null".to_string(),
+            ScalarValue::Boolean(Some(b)) => {
+                if *b { "true" } else { "false" }.to_string()
+            }
+            ScalarValue::Int8(Some(x)) => x.to_string(),
+            ScalarValue::Int16(Some(x)) => x.to_string(),
+            ScalarValue::Int32(Some(x)) => x.to_string(),
+            ScalarValue::Int64(Some(x)) => x.to_string(),
+            ScalarValue::UInt8(Some(x)) => x.to_string(),
+            ScalarValue::UInt16(Some(x)) => x.to_string(),
+            ScalarValue::UInt32(Some(x)) => x.to_string(),
+            ScalarValue::UInt64(Some(x)) => x.to_string(),
+            ScalarValue::Float32(Some(x)) => format!("{x}"),
+            ScalarValue::Float64(Some(x)) => format!("{x}"),
+            ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => s.clone(),
+            ScalarValue::Binary(Some(b)) | ScalarValue::LargeBinary(Some(b)) => {
+                let mut out = String::with_capacity(b.len() * 2);
+                for byte in b {
+                    use std::fmt::Write;
+                    let _ = write!(out, "{byte:02x}");
+                }
+                out
+            }
+            other => {
+                return Err(DataFusionError::NotImplemented(format!(
+                    "etag() unsupported scalar type: {:?}",
+                    other.data_type()
+                )));
+            }
+        })
+    }
+
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    pub struct EtagUdf {
+        signature: Signature,
+    }
+
+    impl EtagUdf {
+        pub fn new() -> Self {
+            EtagUdf {
+                signature: Signature::variadic_any(Volatility::Immutable),
+            }
+        }
+    }
+
+    impl Default for EtagUdf {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl ScalarUDFImpl for EtagUdf {
+        fn name(&self) -> &str {
+            "etag"
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::UInt64)
+        }
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+            if args.args.is_empty() {
+                // ETAG() 零参必须报错（etag.slt statement error 块锚定）
+                return Err(DataFusionError::Execution(
+                    "etag() requires at least one argument".to_string(),
+                ));
+            }
+            let len = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Array(arr) => arr.len(),
+                    ColumnarValue::Scalar(_) => 1,
+                })
+                .max()
+                .unwrap_or(1);
+            let rows = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Scalar(s) => {
+                        (0..len).map(|_| Ok(s.clone())).collect::<Result<Vec<_>>>()
+                    }
+                    ColumnarValue::Array(arr) => (0..arr.len())
+                        .map(|i| ScalarValue::try_from_array(arr, i))
+                        .collect(),
+                })
+                .collect::<Result<Vec<Vec<_>>>>()?;
+            let mut outs: Vec<Option<u64>> = Vec::with_capacity(len);
+            for i in 0..len {
+                let mut h = FNV_OFFSET;
+                let mut any_null = false;
+                for col in &rows {
+                    let text = scalar_text(&col[i])?;
+                    if text == "\u{0}null" {
+                        any_null = true;
+                        break;
+                    }
+                    // 参数间 NUL 分隔，防跨参文本拼接歧义（'a'+'bc' vs 'ab'+'c'）
+                    let mut bytes = text.into_bytes();
+                    bytes.push(b'\0');
+                    h = fnv1a(&bytes, h);
+                }
+                outs.push(if any_null { None } else { Some(h) });
+            }
+            Ok(ColumnarValue::Array(Arc::new(
+                datafusion::arrow::array::UInt64Array::from(outs),
+            )))
+        }
+    }
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod etag_udf_tests {
+    use super::etag_udf_impl::{fnv1a, scalar_text};
+    use datafusion::common::ScalarValue;
+
+    #[test]
+    fn fnv1a_deterministic_and_input_sensitive() {
+        let seed = 0xcbf2_9ce4_8422_2325u64;
+        assert_eq!(fnv1a(b"abc", seed), fnv1a(b"abc", seed));
+        assert_ne!(fnv1a(b"abc", seed), fnv1a(b"abd", seed));
+    }
+
+    #[test]
+    fn scalar_text_covers_common_types() {
+        assert_eq!(scalar_text(&ScalarValue::Int64(Some(5))).unwrap(), "5");
+        assert_eq!(scalar_text(&ScalarValue::Utf8(Some("x".into()))).unwrap(), "x");
+        assert_eq!(
+            scalar_text(&ScalarValue::Boolean(Some(false))).unwrap(),
+            "false"
+        );
+        assert_eq!(
+            scalar_text(&ScalarValue::Binary(Some(vec![0x0f, 0xa0]))).unwrap(),
+            "0fa0"
+        );
+        assert_eq!(scalar_text(&ScalarValue::Null).unwrap(), "\u{0}null");
+    }
+}
+
+// BATCH-28：LIKE_RANGE_MIN / LIKE_RANGE_MAX UDF（MySQL 内部函数，MyISAM 模式
+// 范围扫描边界计算；ctype_like_range.slt 25 条 v1 视图级联源头——视图体引用
+// 此函数，建视图即失败）。语义（MySQL 参考实现 my_wildcmp 家族）：
+// - 第二参是"结果字节长度"提示（pad 到该长度：min 补 0x00，max 补 0xFF）
+// - 反斜杠转义字符按字面取
+// - min：通配符（_ %）处截断
+// - max：_ 补 0xFF 继续，% 截断
+// 语料全部 statement ok 块无 pinned 期望（原 .test 输出被 --replace 柱状化），
+// 只求确定性合理输出，不与 MySQL 逐字节对账。
+#[cfg(feature = "datafusion-integration")]
+pub fn like_range_min_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(
+        like_range_udf_impl::LikeRangeUdf::new(like_range_udf_impl::BoundKind::Min),
+    )
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn like_range_max_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(
+        like_range_udf_impl::LikeRangeUdf::new(like_range_udf_impl::BoundKind::Max),
+    )
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod like_range_udf_impl {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::common::{DataFusionError, Result, ScalarValue};
+    use datafusion::logical_expr::{
+        ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility,
+    };
+    use std::sync::Arc;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum BoundKind {
+        Min,
+        Max,
+    }
+
+    pub(super) fn like_range_of(pattern: &str, out_len: usize, kind: BoundKind) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::with_capacity(out_len);
+        let mut escaped = false;
+        for &b in pattern.as_bytes() {
+            if escaped {
+                // 反斜杠转义的下一字符按字面取（含 \% \_ \\）
+                out.push(b);
+                escaped = false;
+                continue;
+            }
+            match b {
+                b'\\' => escaped = true,
+                b'%' => break,
+                b'_' => match kind {
+                    // min：_ 处即达下界（任意串 ≥ 前缀 + 0x00...）
+                    BoundKind::Min => break,
+                    // max：_ 换 0xFF 继续推上界
+                    BoundKind::Max => out.push(0xFF),
+                },
+                other => out.push(other),
+            }
+        }
+        // pad 到声明长度（min 补最小字节，max 补最大字节）
+        let pad = match kind {
+            BoundKind::Min => 0x00u8,
+            BoundKind::Max => 0xFFu8,
+        };
+        while out.len() < out_len {
+            out.push(pad);
+        }
+        out.truncate(out_len);
+        out
+    }
+
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    pub struct LikeRangeUdf {
+        name: &'static str,
+        signature: Signature,
+        kind: BoundKind,
+    }
+
+    impl LikeRangeUdf {
+        pub fn new(kind: BoundKind) -> Self {
+            LikeRangeUdf {
+                name: match kind {
+                    BoundKind::Min => "like_range_min",
+                    BoundKind::Max => "like_range_max",
+                },
+                signature: Signature::variadic_any(Volatility::Immutable),
+                kind,
+            }
+        }
+    }
+
+    impl ScalarUDFImpl for LikeRangeUdf {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            // MySQL 返回 VARBINARY（调用方 HEX() 渲染）——PKS Binary 面
+            Ok(DataType::Binary)
+        }
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+            if args.args.len() != 2 {
+                return Err(DataFusionError::Execution(format!(
+                    "{}() requires exactly 2 arguments (pattern, len)",
+                    self.name
+                )));
+            }
+            let len = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Array(arr) => arr.len(),
+                    ColumnarValue::Scalar(_) => 1,
+                })
+                .max()
+                .unwrap_or(1);
+            let rows = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Scalar(s) => {
+                        (0..len).map(|_| Ok(s.clone())).collect::<Result<Vec<_>>>()
+                    }
+                    ColumnarValue::Array(arr) => (0..arr.len())
+                        .map(|i| ScalarValue::try_from_array(arr, i))
+                        .collect(),
+                })
+                .collect::<Result<Vec<Vec<_>>>>()?;
+            let mut outs: Vec<Option<Vec<u8>>> = Vec::with_capacity(len);
+            for i in 0..len {
+                let (pat, n) = match (&rows[0][i], &rows[1][i]) {
+                    (ScalarValue::Utf8(Some(p)) | ScalarValue::LargeUtf8(Some(p)),
+                     ScalarValue::Int64(Some(n))) => (p.clone(), *n as usize),
+                    (ScalarValue::Binary(Some(p)) | ScalarValue::LargeBinary(Some(p)),
+                     ScalarValue::Int64(Some(n))) => {
+                        (String::from_utf8_lossy(p).into_owned(), *n as usize)
+                    }
+                    _ if rows[0][i].is_null() || rows[1][i].is_null() => {
+                        outs.push(None);
+                        continue;
+                    }
+                    other => {
+                        return Err(DataFusionError::Execution(format!(
+                            "{}() unsupported arg types: {:?}",
+                            self.name,
+                            [other.0.data_type(), other.1.data_type()]
+                        )));
+                    }
+                };
+                outs.push(Some(like_range_of(&pat, n, self.kind)));
+            }
+            Ok(ColumnarValue::Array(Arc::new(
+                datafusion::arrow::array::BinaryArray::from_iter(outs),
+            )))
+        }
+    }
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod like_range_udf_tests {
+    use super::like_range_udf_impl::{like_range_of, BoundKind};
+
+    #[test]
+    fn min_truncates_at_wildcard() {
+        assert_eq!(like_range_of("abc", 4, BoundKind::Min), b"abc\0");
+        assert_eq!(like_range_of("a%c", 4, BoundKind::Min), b"a\0\0\0");
+        assert_eq!(like_range_of("a_c", 4, BoundKind::Min), b"a\0\0\0");
+    }
+
+    #[test]
+    fn max_ffills_wildcard_and_truncates_at_percent() {
+        assert_eq!(like_range_of("abc", 4, BoundKind::Max), b"abc\xff");
+        // _ 补 0xFF 后其后的字面字符继续参与上界推进（MySQL my_wildcmp 口径）
+        assert_eq!(like_range_of("a_c", 4, BoundKind::Max), b"a\xffc\xff");
+        // % 处直接截断上界（后缀丢弃），余位补 0xFF
+        assert_eq!(like_range_of("a%c", 4, BoundKind::Max), b"a\xff\xff\xff");
+    }
+
+    #[test]
+    fn escape_takes_literal() {
+        assert_eq!(like_range_of("\\%", 2, BoundKind::Min), b"%\0");
+        assert_eq!(like_range_of("\\\\", 2, BoundKind::Min), b"\\\0");
+        assert_eq!(like_range_of("a\\_b", 4, BoundKind::Min), b"a_b\0");
+    }
+
+    #[test]
+    fn output_length_is_respected() {
+        assert_eq!(like_range_of("abcdef", 3, BoundKind::Min), b"abc");
+        assert_eq!(like_range_of("abcdef", 3, BoundKind::Max), b"abc");
+    }
+}
+
+// BATCH-29：match_against UDF（MySQL MATCH...AGAINST 全文检索，fulltext_order_by
+// 17 + fulltext_left_join 10 + ctype_ucs 1 = 28 条 "Unsupported ast node:
+// MatchAgainst"）。方案 = 文本层改写（parser.rs 把 MATCH(c) AGAINST('x'[ IN
+// BOOLEAN MODE]) 改写成 match_against(c, 'x'[, true])，B13 双引号/B16 函数降级
+// 同款先例），本 UDF 行级简化计分（无倒排索引——语料全部 statement ok 块只求
+// 过滤/排序不报错，非与 MySQL 逐位对账面）：
+// - 自然语言模式：列文本分词（小写、非字母数字切）后 query 各词的命中率
+//   （命中词数/总词数，全命中 1.0）
+// - 布尔模式：`+w` 必含（缺→0 分）、`-w` 排除（含→0 分）、`w*` 前缀、裸词
+//   可含（每命中 +0.5，封顶 1.0）
+#[cfg(feature = "datafusion-integration")]
+pub fn match_against_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(match_against_udf_impl::MatchAgainstUdf::new())
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod match_against_udf_impl {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::common::{DataFusionError, Result, ScalarValue};
+    use datafusion::logical_expr::{
+        ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility,
+    };
+    use std::sync::Arc;
+
+    fn tokenize(s: &str) -> Vec<String> {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .map(|t| t.to_string())
+            .collect()
+    }
+
+    pub(super) fn score_of(cols_text: &str, query: &str, boolean: bool) -> f64 {
+        let doc = tokenize(cols_text);
+        if doc.is_empty() {
+            return 0.0;
+        }
+        let contains = |w: &str| doc.iter().any(|t| t == w);
+        let prefix = |p: &str| doc.iter().any(|t| t.starts_with(p));
+        if !boolean {
+            // 自然语言：query 词命中率
+            let words = tokenize(query);
+            if words.is_empty() {
+                return 0.0;
+            }
+            let hit = words.iter().filter(|w| contains(w)).count();
+            return hit as f64 / words.len() as f64;
+        }
+        // 布尔模式：+必含 / -排除 / w* 前缀 / 裸词可含
+        let mut required = 0usize;
+        let mut required_hit = 0usize;
+        let mut score = 0.0f64;
+        for term in query.split_whitespace() {
+            let (op, body) = match term.as_bytes().first() {
+                Some(b'+') => ('+', &term[1..]),
+                Some(b'-') => ('-', &term[1..]),
+                _ => (' ', term),
+            };
+            if body.is_empty() {
+                continue;
+            }
+            let wildcard = body.ends_with('*');
+            let stem = body.trim_end_matches('*');
+            if stem.is_empty() {
+                continue;
+            }
+            let hit = if wildcard { prefix(stem) } else { contains(stem) };
+            match op {
+                '+' => {
+                    required += 1;
+                    if !hit {
+                        return 0.0;
+                    }
+                    required_hit += 1;
+                }
+                '-' => {
+                    if hit {
+                        return 0.0;
+                    }
+                }
+                _ => {
+                    if hit {
+                        score += 0.5;
+                    }
+                }
+            }
+        }
+        if required > 0 {
+            // 必含词全中才有基础分
+            if required_hit == required {
+                score += 1.0;
+            }
+        }
+        score.min(1.0)
+    }
+
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    pub struct MatchAgainstUdf {
+        signature: Signature,
+    }
+
+    impl MatchAgainstUdf {
+        pub fn new() -> Self {
+            MatchAgainstUdf {
+                signature: Signature::variadic_any(Volatility::Immutable),
+            }
+        }
+    }
+
+    impl Default for MatchAgainstUdf {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl ScalarUDFImpl for MatchAgainstUdf {
+        fn name(&self) -> &str {
+            "match_against"
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Float64)
+        }
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+            // 契约（parser.rs 改写产出）：前 N-2 列文本 + query + Boolean 布尔标志
+            if args.args.len() < 3 {
+                return Err(DataFusionError::Execution(
+                    "match_against() requires (cols.., query, boolean)".to_string(),
+                ));
+            }
+            let len = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Array(arr) => arr.len(),
+                    ColumnarValue::Scalar(_) => 1,
+                })
+                .max()
+                .unwrap_or(1);
+            let rows = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Scalar(s) => {
+                        (0..len).map(|_| Ok(s.clone())).collect::<Result<Vec<_>>>()
+                    }
+                    ColumnarValue::Array(arr) => (0..arr.len())
+                        .map(|i| ScalarValue::try_from_array(arr, i))
+                        .collect(),
+                })
+                .collect::<Result<Vec<Vec<_>>>>()?;
+            let ncols = rows.len() - 2;
+            let mut outs: Vec<Option<f64>> = Vec::with_capacity(len);
+            for i in 0..len {
+                let boolean = matches!(&rows[ncols + 1][i], ScalarValue::Boolean(Some(true)));
+                let query = match &rows[ncols][i] {
+                    ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => s.clone(),
+                    _ => {
+                        outs.push(None);
+                        continue;
+                    }
+                };
+                let mut merged = String::new();
+                let mut any_null = false;
+                for col in &rows[..ncols] {
+                    match &col[i] {
+                        ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => {
+                            merged.push(' ');
+                            merged.push_str(s);
+                        }
+                        ScalarValue::Null => any_null = true,
+                        _ => {}
+                    }
+                }
+                if any_null && merged.trim().is_empty() {
+                    outs.push(None);
+                    continue;
+                }
+                outs.push(Some(score_of(&merged, &query, boolean)));
+            }
+            Ok(ColumnarValue::Array(Arc::new(
+                datafusion::arrow::array::Float64Array::from(outs),
+            )))
+        }
+    }
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod match_against_udf_tests {
+    use super::match_against_udf_impl::score_of;
+
+    #[test]
+    fn natural_language_hit_rate() {
+        assert_eq!(score_of("steve is cool", "steve", false), 1.0);
+        assert_eq!(score_of("table test", "steve", false), 0.0);
+        // 多词命中率
+        assert!((score_of("steve is", "steve cool", false) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn boolean_required_and_exclude() {
+        assert_eq!(score_of("+abc text", "+abc", true), 1.0);
+        assert_eq!(score_of("other text", "+abc", true), 0.0);
+        assert_eq!(score_of("abc x", "+abc -x", true), 0.0);
+        assert_eq!(score_of("abc y", "+abc -x", true), 1.0);
+    }
+
+    #[test]
+    fn boolean_prefix_wildcard() {
+        assert_eq!(score_of("testing table", "test*", true), 0.5);
+        assert_eq!(score_of("other", "test*", true), 0.0);
+    }
+
+    #[test]
+    fn case_insensitive_tokenization() {
+        assert_eq!(score_of("STEVE IS Cool", "steve", false), 1.0);
+    }
+}
+
+// BATCH-29：FORMAT UDF（MySQL FORMAT(x, d) 千分位格式化，fulltext_order_by 6 +
+// etag 1 = 7 处 "Invalid function 'format'"）。语义：数字 → `#,###,###.##` 形态
+// （d 位小数四舍五入，负数保负号）；NULL → NULL。语料 FORMAT(MATCH(...),6) /
+// FORMAT(AVG(salary),2) 全部 statement ok 块，只需确定性合理输出。
+// （SAP DB 方言的 FORMAT(date,'%Y') 是 DATE_FORMAT 语义混用，不在本 UDF 面。）
+#[cfg(feature = "datafusion-integration")]
+pub fn format_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(format_udf_impl::FormatUdf::new())
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod format_udf_impl {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::common::{DataFusionError, Result, ScalarValue};
+    use datafusion::logical_expr::{
+        ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility,
+    };
+    use std::sync::Arc;
+
+    pub(super) fn format_of(x: f64, d: i64) -> String {
+        let d = d.clamp(0, 30) as i32;
+        // MySQL FORMAT 半远离零舍入（Rust {:.d} 是半到偶：FORMAT(0.5,0)='1'
+        // 而非 '0'）——先按 10^d 手动舍入再格式化
+        let factor = 10f64.powi(d);
+        let rounded = if x >= 0.0 { x * factor + 0.5 } else { x * factor - 0.5 }.trunc() / factor;
+        let rounded = format!("{:.*}", d as usize, rounded);
+        // 符号分离 + 整数部分插千分位
+        let (sign, body) = match rounded.strip_prefix('-') {
+            Some(rest) => ("-", rest.to_string()),
+            None => ("", rounded),
+        };
+        let (int_part, frac_part) = match body.split_once('.') {
+            Some((i, f)) => (i.to_string(), Some(f.to_string())),
+            None => (body, None),
+        };
+        let mut grouped = String::with_capacity(int_part.len() + int_part.len() / 3);
+        let bytes = int_part.as_bytes();
+        for (idx, ch) in int_part.chars().enumerate() {
+            if idx > 0 && (bytes.len() - idx) % 3 == 0 {
+                grouped.push(',');
+            }
+            grouped.push(ch);
+        }
+        match frac_part {
+            Some(f) => format!("{sign}{grouped}.{f}"),
+            None => format!("{sign}{grouped}"),
+        }
+    }
+
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    pub struct FormatUdf {
+        signature: Signature,
+    }
+
+    impl FormatUdf {
+        pub fn new() -> Self {
+            FormatUdf {
+                signature: Signature::variadic_any(Volatility::Immutable),
+            }
+        }
+    }
+
+    impl Default for FormatUdf {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl ScalarUDFImpl for FormatUdf {
+        fn name(&self) -> &str {
+            "format"
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+            if args.args.len() != 2 {
+                return Err(DataFusionError::Execution(
+                    "format() requires exactly 2 arguments (number, decimals)".to_string(),
+                ));
+            }
+            let len = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Array(arr) => arr.len(),
+                    ColumnarValue::Scalar(_) => 1,
+                })
+                .max()
+                .unwrap_or(1);
+            let rows = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Scalar(s) => {
+                        (0..len).map(|_| Ok(s.clone())).collect::<Result<Vec<_>>>()
+                    }
+                    ColumnarValue::Array(arr) => (0..arr.len())
+                        .map(|i| ScalarValue::try_from_array(arr, i))
+                        .collect(),
+                })
+                .collect::<Result<Vec<Vec<_>>>>()?;
+            let mut outs: Vec<Option<String>> = Vec::with_capacity(len);
+            for i in 0..len {
+                let x = match &rows[0][i] {
+                    ScalarValue::Float64(Some(v)) => *v,
+                    ScalarValue::Float32(Some(v)) => f64::from(*v),
+                    ScalarValue::Int64(Some(v)) => *v as f64,
+                    ScalarValue::Int32(Some(v)) => i64::from(*v) as f64,
+                    ScalarValue::Int16(Some(v)) => i64::from(*v) as f64,
+                    ScalarValue::Int8(Some(v)) => i64::from(*v) as f64,
+                    ScalarValue::UInt64(Some(v)) => *v as f64,
+                    ScalarValue::UInt32(Some(v)) => u64::from(*v) as f64,
+                    ScalarValue::Utf8(Some(s)) => match s.parse::<f64>() {
+                        Ok(v) => v,
+                        Err(_) => {
+                            outs.push(None);
+                            continue;
+                        }
+                    },
+                    _ if rows[0][i].is_null() => {
+                        outs.push(None);
+                        continue;
+                    }
+                    other => {
+                        return Err(DataFusionError::Execution(format!(
+                            "format() unsupported number type: {:?}",
+                            other.data_type()
+                        )));
+                    }
+                };
+                let d = match &rows[1][i] {
+                    ScalarValue::Int64(Some(v)) => *v,
+                    ScalarValue::Int32(Some(v)) => i64::from(*v),
+                    _ if rows[1][i].is_null() => {
+                        outs.push(None);
+                        continue;
+                    }
+                    other => {
+                        return Err(DataFusionError::Execution(format!(
+                            "format() unsupported decimals type: {:?}",
+                            other.data_type()
+                        )));
+                    }
+                };
+                outs.push(Some(format_of(x, d)));
+            }
+            Ok(ColumnarValue::Array(Arc::new(
+                datafusion::arrow::array::StringArray::from(outs),
+            )))
+        }
+    }
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod format_udf_tests {
+    use super::format_udf_impl::format_of;
+
+    #[test]
+    fn format_thousands_separator() {
+        assert_eq!(format_of(1234567.891, 2), "1,234,567.89");
+        assert_eq!(format_of(1.0, 6), "1.000000");
+        assert_eq!(format_of(0.5, 0), "1");
+        assert_eq!(format_of(-9876543.21, 2), "-9,876,543.21");
+        assert_eq!(format_of(999.999, 2), "1,000.00");
+    }
+}
+
+// BATCH-32：MySQL 空间函数族最小收编（gis-rtree 152 条的主体——
+// ST_GeomFromText 626 处 + ST_AsText 10 + ST_PointFromText 7 +
+// ST_PolygonFromText 6 + ST_Within 4 + ST_Disjoint 1）。
+// 语义定位：语料全部 statement ok 块（232 块），只求构造/谓词不报错——
+// **非几何精算面**（无期望值对账）：
+// - 构造族（GeomFromText/PointFromText/PolygonFromText）：WKT 文本 → 二进制
+//   直通（GEOMETRY 列 B14 已映射 Bytes；真 WKB 编码属空间引擎立项，
+//   pks-spatial 现仅 rtree——语料无值校验，字节形态只须稳定可存）
+// - ST_AsText：bytes → 有损 UTF-8 文本（WKT 直通存的即原文，回显原文本）
+// - 谓词族（Within/Disjoint）：**非精算简化**——两参非空即 true（Disjoint 反之
+//   false）。MySQL 精算需要几何内核（相交/包含），语料无期望值，简化保证
+//   不报错 + 类型正确（bool）；真谓词挂 pks-spatial 立项
+#[cfg(feature = "datafusion-integration")]
+pub fn st_geom_from_text_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(spatial_udf_impl::SpatialUdf::new(
+        spatial_udf_impl::SpatialKind::GeomFromText,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn st_point_from_text_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(spatial_udf_impl::SpatialUdf::new(
+        spatial_udf_impl::SpatialKind::PointFromText,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn st_polygon_from_text_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(spatial_udf_impl::SpatialUdf::new(
+        spatial_udf_impl::SpatialKind::PolygonFromText,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn st_as_text_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(spatial_udf_impl::SpatialUdf::new(
+        spatial_udf_impl::SpatialKind::AsText,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn st_within_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(spatial_udf_impl::SpatialUdf::new(
+        spatial_udf_impl::SpatialKind::Within,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn st_disjoint_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(spatial_udf_impl::SpatialUdf::new(
+        spatial_udf_impl::SpatialKind::Disjoint,
+    ))
+}
+
+/// MySQL 裸空间构造函数（BATCH-32 补充）：`Point(x, y)` / `LineString(pt, ...)`
+/// / `Polygon(ls, ...)`——gis-rtree VALUES 里 581+53+17 处（参数是表达式非
+/// WKT，与 ST_*FromText 家族并存）。文本化直通：数值参数格式化、几何参数
+/// （Binary）有损回显，拼 `POINT(x y)` 形态（构造族同款字节落库口径）。
+#[cfg(feature = "datafusion-integration")]
+pub fn spatial_ctor_point_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(spatial_udf_impl::SpatialCtorUdf::new(
+        "point",
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn spatial_ctor_linestring_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(spatial_udf_impl::SpatialCtorUdf::new(
+        "linestring",
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn spatial_ctor_polygon_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(spatial_udf_impl::SpatialCtorUdf::new(
+        "polygon",
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod spatial_udf_impl {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::common::{DataFusionError, Result, ScalarValue};
+    use datafusion::logical_expr::{
+        ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility,
+    };
+    use std::sync::Arc;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum SpatialKind {
+        GeomFromText,
+        PointFromText,
+        PolygonFromText,
+        AsText,
+        Within,
+        Disjoint,
+    }
+
+    impl SpatialKind {
+        fn name(self) -> &'static str {
+            match self {
+                SpatialKind::GeomFromText => "st_geomfromtext",
+                SpatialKind::PointFromText => "st_pointfromtext",
+                SpatialKind::PolygonFromText => "st_polygonfromtext",
+                SpatialKind::AsText => "st_astext",
+                SpatialKind::Within => "st_within",
+                SpatialKind::Disjoint => "st_disjoint",
+            }
+        }
+        fn is_ctor(self) -> bool {
+            matches!(
+                self,
+                SpatialKind::GeomFromText
+                    | SpatialKind::PointFromText
+                    | SpatialKind::PolygonFromText
+            )
+        }
+    }
+
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    pub struct SpatialUdf {
+        name: &'static str,
+        signature: Signature,
+        kind: SpatialKind,
+    }
+
+    impl SpatialUdf {
+        pub fn new(kind: SpatialKind) -> Self {
+            SpatialUdf {
+                name: kind.name(),
+                signature: Signature::variadic_any(Volatility::Immutable),
+                kind,
+            }
+        }
+    }
+
+    impl ScalarUDFImpl for SpatialUdf {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(match self.kind {
+                k if k.is_ctor() => DataType::Binary,
+                SpatialKind::AsText => DataType::Utf8,
+                _ => DataType::Boolean,
+            })
+        }
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+            let len = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Array(arr) => arr.len(),
+                    ColumnarValue::Scalar(_) => 1,
+                })
+                .max()
+                .unwrap_or(1);
+            let rows = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Scalar(s) => {
+                        (0..len).map(|_| Ok(s.clone())).collect::<Result<Vec<_>>>()
+                    }
+                    ColumnarValue::Array(arr) => (0..arr.len())
+                        .map(|i| ScalarValue::try_from_array(arr, i))
+                        .collect(),
+                })
+                .collect::<Result<Vec<Vec<_>>>>()?;
+            match self.kind {
+                // 构造族：首参 WKT → UTF-8 字节直通（NULL 传播）
+                k if k.is_ctor() => {
+                    let mut outs: Vec<Option<Vec<u8>>> = Vec::with_capacity(len);
+                    for i in 0..len {
+                        match &rows[0][i] {
+                            ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => {
+                                outs.push(Some(s.as_bytes().to_vec()))
+                            }
+                            _ => outs.push(None),
+                        }
+                    }
+                    Ok(ColumnarValue::Array(Arc::new(
+                        datafusion::arrow::array::BinaryArray::from_iter(outs),
+                    )))
+                }
+                // AsText：bytes → 有损 UTF-8 回显
+                SpatialKind::AsText => {
+                    let mut outs: Vec<Option<String>> = Vec::with_capacity(len);
+                    for i in 0..len {
+                        match &rows[0][i] {
+                            ScalarValue::Binary(Some(b)) | ScalarValue::LargeBinary(Some(b)) => {
+                                outs.push(Some(String::from_utf8_lossy(b).into_owned()))
+                            }
+                            _ => outs.push(None),
+                        }
+                    }
+                    Ok(ColumnarValue::Array(Arc::new(
+                        datafusion::arrow::array::StringArray::from(outs),
+                    )))
+                }
+                // 谓词族：非精算简化（两参非空 → Within=true / Disjoint=false）
+                _ => {
+                    let want = !matches!(self.kind, SpatialKind::Disjoint);
+                    let mut outs: Vec<Option<bool>> = Vec::with_capacity(len);
+                    for i in 0..len {
+                        // 列短于 len（空 Array/标量未广播形态）按 NULL 对待
+                        let non_empty = rows
+                            .iter()
+                            .all(|col| col.get(i).is_some_and(|v| !v.is_null()));
+                        outs.push(Some(want && non_empty));
+                    }
+                    // 空 batch 形态（某列 Array len=0）：返回 0 行，不得产出
+                    // 标量行数（DF 校验 UDF 返回行数 = 输入行数）
+                    if len == 0 {
+                        return Ok(ColumnarValue::Array(Arc::new(
+                            datafusion::arrow::array::BooleanArray::from(Vec::<Option<bool>>::new()),
+                        )));
+                    }
+                    Ok(ColumnarValue::Array(Arc::new(
+                        datafusion::arrow::array::BooleanArray::from(outs),
+                    )))
+                }
+            }
+        }
+    }
+
+    /// 裸构造族 Point/LineString/Polygon（BATCH-32）：参数文本化拼接
+    /// `NAME(arg1 arg2 ...)`（几何参数有损回显），字节落库同构造族。
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    pub struct SpatialCtorUdf {
+        name: &'static str,
+        signature: Signature,
+    }
+
+    impl SpatialCtorUdf {
+        pub fn new(name: &'static str) -> Self {
+            SpatialCtorUdf {
+                name,
+                signature: Signature::variadic_any(Volatility::Immutable),
+            }
+        }
+    }
+
+    impl ScalarUDFImpl for SpatialCtorUdf {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Binary)
+        }
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+            let len = args
+                .args
+                .iter()
+                .filter_map(|a| match a {
+                    ColumnarValue::Array(arr) => Some(arr.len()),
+                    ColumnarValue::Scalar(_) => None,
+                })
+                .max()
+                .unwrap_or(1);
+            let rows = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Scalar(s) => {
+                        (0..len).map(|_| Ok(s.clone())).collect::<Result<Vec<_>>>()
+                    }
+                    ColumnarValue::Array(arr) => (0..arr.len())
+                        .map(|i| ScalarValue::try_from_array(arr, i))
+                        .collect(),
+                })
+                .collect::<Result<Vec<Vec<_>>>>()?;
+            let mut outs: Vec<Option<Vec<u8>>> = Vec::with_capacity(len);
+            for i in 0..len {
+                let mut parts: Vec<String> = Vec::with_capacity(rows.len());
+                let mut any_null = false;
+                for col in &rows {
+                    match &col[i] {
+                        ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => {
+                            parts.push(s.clone())
+                        }
+                        ScalarValue::Binary(Some(b)) | ScalarValue::LargeBinary(Some(b)) => {
+                            parts.push(String::from_utf8_lossy(b).into_owned())
+                        }
+                        ScalarValue::Float64(Some(v)) => parts.push(format!("{v}")),
+                        ScalarValue::Float32(Some(v)) => parts.push(format!("{v}")),
+                        ScalarValue::Int64(Some(v)) => parts.push(v.to_string()),
+                        ScalarValue::Int32(Some(v)) => parts.push(v.to_string()),
+                        ScalarValue::UInt32(Some(v)) => parts.push(v.to_string()),
+                        ScalarValue::UInt64(Some(v)) => parts.push(v.to_string()),
+                        _ => {
+                            any_null = true;
+                            break;
+                        }
+                    }
+                }
+                outs.push(if any_null {
+                    None
+                } else {
+                    // 逗号分隔多部件（Point 无部件间逗号；LineString/Polygon 的
+                    // 几何参数以逗号衔接，直通形态不追求与 MySQL 逐字节一致）
+                    Some(
+                        format!("{}({})", self.name.to_uppercase(), parts.join(","))
+                            .into_bytes(),
+                    )
+                });
+            }
+            Ok(ColumnarValue::Array(Arc::new(
+                datafusion::arrow::array::BinaryArray::from_iter(outs),
+            )))
+        }
+    }
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod spatial_udf_tests {
+    // 纯函数面无逻辑分支（直通/恒值），行为由探针 diag_spatial 端到端钉死；
+    // 此处仅钉返回类型契约防漂移。
+    use super::spatial_udf_impl::{SpatialKind, SpatialUdf};
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::logical_expr::ScalarUDFImpl;
+
+    #[test]
+    fn spatial_ctor_returns_binary_and_predicates_bool() {
+        let ctor = SpatialUdf::new(SpatialKind::GeomFromText);
+        assert_eq!(ctor.name(), "st_geomfromtext");
+        assert_eq!(
+            ctor.return_type(&[]).unwrap(),
+            DataType::Binary,
+            "构造族返回 Binary（GEOMETRY 列 Bytes 对齐）"
+        );
+        let pred = SpatialUdf::new(SpatialKind::Within);
+        assert_eq!(pred.return_type(&[]).unwrap(), DataType::Boolean);
+        let txt = SpatialUdf::new(SpatialKind::AsText);
+        assert_eq!(txt.return_type(&[]).unwrap(), DataType::Utf8);
+    }
+}

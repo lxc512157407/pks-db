@@ -534,10 +534,87 @@ _NESTED_JOIN_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _DROP_NO_IF_RE = re.compile(r"^(\s*DROP\s+TABLE\s+)(?!IF\s+EXISTS\b)", re.IGNORECASE)
+# BATCH-33 三条小方言转化：
+# 1. `national char(10)` / `NATIONAL VARCHAR` —— SQL 标准同义词前缀，剥
+#    national 词即 CHAR/VARCHAR（type_nchar.slt 5 条；translator.rs 的 NCHAR
+#    类型映射管裸 NCHAR 词，national 前缀形态此前漏）。
+_NATIONAL_PREFIX_RE = re.compile(r"\bNATIONAL\s+(CHAR|VARCHAR|CHARACTER)", re.IGNORECASE)
+# 2. `DROP VIEW v1,v2` / `DROP TABLE a,b` —— 多对象 DROP DF 拒
+#    （"Multiple objects not supported"）—— 拆成多条（join_nested.slt 5 条）。
+#    在 convert_file 语句切分层做（拆完各带 IF EXISTS 保护）。
+# 3. `ignore key (idx)` / `use key (idx)` / `force key (idx)` —— MySQL 索引
+#    提示（endspace.slt 4 条），优化提示无语义，剥除。
+_INDEX_HINT_RE = re.compile(
+    r"\s+(?:IGNORE|USE|FORCE)\s+(?:INDEX|KEY)\s*(?:\([^)]*\)|\w+)", re.IGNORECASE
+)
+# 4. `FROM information_schema.<未知表>` → 恒空派生表（BATCH-33）：
+#    DF 自带 information_schema 只有 tables/columns/views/schemata/df_settings/
+#    schemata/routines/parameters 七表；MySQL 专有表（partitions/statistics/
+#    optimizer_trace/plugins/table_constraints/…）DF 报 table not found。
+#    PKS 无分区/无 trace/无权限视图——**恒空集是诚实能力声明**（B27 矿脉图
+#    info_schema 族 45 条）。转换：FROM 子句换 `(SELECT NULL AS <列>...) t`，
+#    列名按语料实际投影保持（错列名会比空集更早暴露）。
+#    已知 DF 有的表名不换（tables/columns/views/schemata）。
+_KNOWN_INFO_SCHEMA = {
+    "tables", "columns", "views", "schemata", "df_settings", "routines", "parameters",
+}
+_INFO_SCHEMA_FROM_RE = re.compile(
+    r"FROM\s+(information_schema)\.(\w+)", re.IGNORECASE
+)
+# 语料普查出的每表被查列（错列空表会立刻暴露，故按普查清单静态维护）
+_INFO_SCHEMA_COLS = {
+    "partitions": [
+        "partition_name", "table_rows", "partition_method", "partition_expression",
+        "partition_description",
+    ],
+    "statistics": [
+        "table_name", "index_name", "column_name", "comment", "index_comment",
+    ],
+    "optimizer_trace": ["trace"],
+    "plugins": ["plugin_status"],
+    "table_constraints": ["constraint_name"],
+    "collations": ["id"],
+    "schemata": ["schema_name"],
+}
+
+
+def _replace_info_schema_tables(sql: str) -> str:
+    def repl(m: re.Match) -> str:
+        tbl = m.group(2).lower()
+        if tbl in _KNOWN_INFO_SCHEMA:
+            return m.group(0)
+        cols = _INFO_SCHEMA_COLS.get(tbl, ["unused"])
+        cols_sql = ", ".join(f"NULL AS {c}" for c in cols)
+        return f"FROM (SELECT {cols_sql}) {tbl}"
+
+    return _INFO_SCHEMA_FROM_RE.sub(repl, sql)
+# 无 ON 的 JOIN 补 `ON TRUE`（BATCH-28）：前瞻 = JOIN 目标表后紧跟另一 JOIN
+# /WHERE/GROUP/ORDER/LIMIT/UNION/;/) /串尾——只有确实缺 ON/USING 的节点才补
+# （带 ON 的 JOIN 后随列引用/别名，不匹配前瞻，零误伤）。探针 I/J 实证
+# `ON TRUE` 语义 = MySQL 无 ON 的 JOIN（交叉保左）且 DF 接受。
+# （教训：替换 lambda 里必须用命名组回填表名——位置组 \1\2 在可选组为 None
+# 时会把 'LEFT JOIN c' 渲染成 'JOIN LEFT ON TRUE'。）
+_ADD_ON_TRUE_RE = re.compile(
+    # BATCH-33 修正：CROSS JOIN 不补 ON——DF parser 不认 `CROSS JOIN .. ON`
+    # （"Expected: end of statement, found: ON"，ctype_gb18030 17 条实锤）；
+    # CROSS 无条件本就是合法形态，无需 ON。负向断言拦空分支吞 CROSS 前缀。
+    r"\b(?P<jt>LEFT\s+|RIGHT\s+|INNER\s+|)(?<!CROSS )(?<!cross )JOIN\s+"
+    r"(?P<tbl>\((?:[^()]|\([^()]*\))*\)|`[^`]+`|[A-Za-z_$][\w$]*)"
+    r"(?=\s+(?:LEFT|RIGHT|INNER|CROSS)\s+JOIN\b"
+    r"|\s*(?:WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|LIMIT|UNION)\b"
+    r"|\s*;|\s*\)|$)",
+    re.IGNORECASE,
+)
 # MySQL `CAST(x AS BINARY)` → `CAST(x AS BYTEA)`（BATCH-25）：DF planner 只认
 # BYTEA→Binary，Binary/Varbinary/Blob 全部 not_impl；语义同为字节串。
 # 大小写保留式替换（BINARY→BYTEA，其余原样）。
 _CAST_BINARY_RE = re.compile(r"\bAS\s+BINARY\b(?!\()", re.IGNORECASE)
+# `CAST(x AS TIME)` → `arrow_cast(x, 'Time64(Microsecond)')`（BATCH-28）：
+# DF sqltorel 把 TIME 硬编码 Time64(Nanosecond)（datafusion-sql planner.rs:790）
+# 而 PKS TIME 列是 µs（plan54 D2）——unit 不一致直接 type_coercion 报错。
+# arrow_cast 内置函数显式 µs，与列侧精确对齐。值体含空格/负号形态照改
+# （负小时能否解析由 arrow cast 语义自然落账）。
+_CAST_AS_TIME_RE = re.compile(r"CAST\s*\((?P<inner>.+?)\s+AS\s+TIME\s*\)", re.IGNORECASE)
 
 
 def normalize_mysql_ddl(sql: str) -> str:
@@ -552,6 +629,10 @@ def normalize_mysql_ddl(sql: str) -> str:
        排序规则，PKS/DF 无逐列 collation 概念）
     4. `LEFT t3` / `INNER t3`（省略 JOIN 关键字）→ `LEFT JOIN t3` / `INNER JOIN t3`
     """
+    # BATCH-33：`NATIONAL CHAR/VARCHAR/CHARACTER` 标准同义词前缀剥除
+    # （全语句通用——DDL 列定义与查询面都出现；type_nchar.slt 5 条）
+    if re.search(r"\bNATIONAL\s+(CHAR|VARCHAR|CHARACTER)\b", sql, re.IGNORECASE):
+        sql = _NATIONAL_PREFIX_RE.sub(r"\1", sql)
     # no-op ALTER → 自重命名（BATCH-23 语义等同预处理；engine 自重命名短路已加
     # ——裸 alter/REMOVE PARTITIONING/纯表选项 schema 不变，真空即正确）。
     # 必须在 CREATE/ALTER 门**之前**：ALTER TABLE 语句不走下方 CREATE 主路径。
@@ -601,13 +682,41 @@ def normalize_mysql_ddl(sql: str) -> str:
         # 字节串类型名；MySQL 语义=转字节串，等价）
         if "BINARY" in sql.upper() and re.search(r"\bAS\s+BINARY\b", sql, re.IGNORECASE):
             sql = _CAST_BINARY_RE.sub("AS BYTEA", sql)
+        # BATCH-33：`ignore/use/force key (idx)` 索引提示剥除（优化提示无语义）
+        if _INDEX_HINT_RE.search(sql):
+            sql = _INDEX_HINT_RE.sub("", sql)
+            sql = re.sub(r"\s{2,}", " ", sql).strip()
+        # `CAST(x AS TIME)` → arrow_cast(x, 'Time64(Microsecond)')（BATCH-28：
+        # PKS TIME 列 µs vs DF TIME 字面量 ns 的 unit 对齐，见正则注释）
+        if re.search(r"\bAS\s+TIME\b", sql, re.IGNORECASE) and _CAST_AS_TIME_RE.search(sql):
+            sql = _CAST_AS_TIME_RE.sub(
+                lambda m: "arrow_cast({inner}, 'Time64(Microsecond)')".format(
+                    inner=m.group("inner")
+                ),
+                sql,
+            )
         # 混合 JOIN 链嵌套化（BATCH-25）：`LEFT JOIN t3 INNER JOIN t4 ON cond`
         # → `LEFT JOIN (t3 INNER JOIN t4 ON cond)`（MySQL ON 左结合语义的
-        # 标准括号等价形）
-        if re.match(r"\s*(SELECT|EXPLAIN|WITH)", sql, re.IGNORECASE) and re.search(
+        # 标准括号等价形）。
+        # BATCH-28 **停用**：探针 K 实证嵌套括号内的 ON 引用外层表列
+        # （`... ON t2.b=t4.b` 的 t2 在括号外）DF 报 "No field named t2.b"——
+        # 嵌套改写制造的 ON 作用域问题比它治的"空 join 条件"更多。A 簇改走
+        # 下方 ON TRUE 规则的 J 形态（不嵌套，无 ON 节点补 TRUE）。
+        if False and re.match(r"\s*(SELECT|EXPLAIN|WITH)", sql, re.IGNORECASE) and re.search(
             r"\b(LEFT|RIGHT)\s+JOIN\b", sql, re.IGNORECASE
         ) and re.search(r"\b(INNER|CROSS)\s+JOIN\b[^;]*\bON\b", sql, re.IGNORECASE):
             sql = _NESTED_JOIN_RE.sub(r"\1 JOIN (\2 \3 JOIN \4 \5)", sql)
+        # 无 ON 的 JOIN 节点补 `ON TRUE`（BATCH-28 探针实证）：DF 对链上任何
+        # 无 ON 的 JOIN 节点直接报 join condition should not be empty——与
+        # ON 条件聚合在哪个 JOIN 无关（探针 G/H 证伪 B25 嵌套方向）；
+        # `LEFT JOIN t ON TRUE` DF 接受且语义 = MySQL 无 ON 的 LEFT JOIN
+        # （交叉保左，探针 I/J 实证）。仅补到链上确实缺 ON 的 INNER/LEFT。
+        if re.match(r"\s*(SELECT|EXPLAIN|WITH|INSERT)", sql, re.IGNORECASE) and re.search(
+            r"\bJOIN\b", sql, re.IGNORECASE
+        ):
+            sql = _ADD_ON_TRUE_RE.sub(
+                lambda m: f"{m.group('jt')}JOIN {m.group('tbl')} ON TRUE ", sql
+            )
             sql = re.sub(r"\s{2,}", " ", sql).strip()
         return sql
 
@@ -941,6 +1050,21 @@ def convert_file(src: Path) -> str | None:
         sql = normalize_mysql_expressions(sql)
         # 查询面 COLLATE 尾巴剥除 + _charset x'hex' 前缀剥除（BATCH-15）
         sql = normalize_mysql_query_dialect(sql)
+        # BATCH-33：information_schema 未知表 → 恒空派生表（诚实空元数据）
+        if "information_schema" in sql.lower():
+            sql = _replace_info_schema_tables(sql)
+        # BATCH-33：多对象 DROP 拆分（DF "Multiple objects not supported"）
+        m_drop = re.match(
+            r"^(\s*DROP\s+(?:VIEW|TABLE)\s+)(.+?)(\s*;?)\s*$", sql, re.IGNORECASE
+        )
+        if m_drop and "," in m_drop.group(2):
+            objs = [o.strip().rstrip(';') for o in m_drop.group(2).split(',') if o.strip()]
+            if len(objs) > 1 and all(re.match(r"^[`\w$]+$", o) for o in objs):
+                kind = re.search(r"VIEW|TABLE", m_drop.group(1), re.IGNORECASE).group(0)
+                for o in objs:
+                    out.append(f"statement ok\nDROP {kind} IF EXISTS {o};\n")
+                converted += len(objs)
+                return
         if expect_error:
             out.append(f"statement error\n{sql}\n")
         else:
@@ -1142,9 +1266,10 @@ def _self_test() -> int:
         ("CREATE TABLE t (a int, b decimal(10,2), key(c), index(b));",
          "decimal(10,2)", "key(c)"),
         ("SELECT t2.a,t2.b,t3.a,t3.b FROM t2 LEFT t3 CROSS JOIN t4 ON t2.b=t4.b;",
-         "LEFT JOIN (t3 INNER JOIN t4 ON t2.b=t4.b)", "LEFT t3"),
-        # （BATCH-25 注：此例经两步改写——B19 补 JOIN 后 B25 嵌套化，最终形态
-        # 比老断言 `LEFT JOIN t3 INNER JOIN t4 ON...` 更对：t3 也有条件归属）
+         "LEFT JOIN t3 ON TRUE INNER JOIN t4 ON t2.b=t4.b", "LEFT t3"),
+        # （BATCH-28 注：此例经两步改写——B19 补 JOIN 后 B28 补 ON TRUE。B25
+        # 嵌套化停用（探针 K 实证嵌套括号内 ON 引用外层表列报 No field），
+        # 最终形态 = J 形态：无 ON 节点补 TRUE，有 ON 节点原样）
         ("SELECT x FROM a INNER b ON a.i=b.i;", "INNER JOIN b", "INNER b"),
         # 反例：不该碰的
         ("CREATE TABLE `t5` ( `a` int(11) NOT NULL auto_increment, b char(12), PRIMARY KEY  (`a`) );",
@@ -1176,9 +1301,9 @@ def _self_test() -> int:
         ("alter table t1 add column new_col char(1) not null, add key using BTREE (btn,new_col), drop key btn;",
          "add column new_col char(1) not null", None),
         ("alter table t1 rename to t2, add key k(a);", "rename to t2", None),
-        # BATCH-25：混合 JOIN 链嵌套化（MySQL ON 左结合 → 标准括号等价形）
+        # BATCH-25→28：混合 JOIN 链——嵌套化停用，改补 ON TRUE（探针 J 形态）
         ("SELECT a FROM t2 LEFT JOIN t3 INNER JOIN t4 ON t2.b=t4.b;",
-         "LEFT JOIN (t3 INNER JOIN t4 ON t2.b=t4.b)", None),
+         "LEFT JOIN t3 ON TRUE INNER JOIN t4 ON t2.b=t4.b", None),
         # 非 LEFT/RIGHT 开头的纯 INNER 链不受影响
         ("SELECT a FROM t1 INNER JOIN t2 ON a=b;", None, None),
         # BATCH-25：CAST(x AS BINARY) → BYTEA（DF planner 唯一认的字节串名）
