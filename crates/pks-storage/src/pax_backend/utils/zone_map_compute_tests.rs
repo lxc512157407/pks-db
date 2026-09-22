@@ -111,3 +111,51 @@ mod compute_zone_map_tests {
 }
 
 }
+
+
+#[cfg(test)]
+mod dec_zone_scale_roundtrip_tests {
+    use crate::columnar_store::block::ColumnBlock;
+    use crate::columnar_store::types::{ColumnValue, TypedColumn};
+    use crate::pax_backend::pax_blocks::PaxBlock;
+    use crate::pax_backend::utils::pax_io_v5::write_pax_block_v5;
+
+    /// BATCH-15 九期回归锚：DEC128 zone map 的 scale 往返。
+    /// 根因：16B zone 序列化只装 i128（cv_to_16b 丢 scale / z16_to_cv 硬 0），
+    /// 读侧 zone 语义 scale=0 × hint scale=2 → rescale 100 倍错位 →
+    /// Q6 全表误剪 + SUM 值静默错误（TPC-H SF=2 数据集实测）。修复 = 
+    /// parse_zone_map_v5 从帧内自描述 scale 回填（fixed/forbp 数据区前置）。
+    #[test]
+    fn dec128_zone_scale_survives_roundtrip() {
+        // 构造 DEC128 列：值 1.00..50.00（unscaled 100..5000, scale=2）
+        let vals: Vec<i128> = (1..=50).map(|x| x * 100).collect();
+        let mut col = ColumnBlock::default();
+        col.data = TypedColumn::Decimal128(std::sync::Arc::new(vals), 2);
+        col.null_bitmap = vec![false; 50];
+        col.row_count = 50;
+        col.compute_zone_map();
+        let zm = col.zone_map.as_ref().unwrap();
+        assert!(
+            matches!((&zm.min, &zm.max), (ColumnValue::Decimal128(100, 2), ColumnValue::Decimal128(5000, 2))),
+            "内存 zone 应带 scale=2: {:?}",
+            (&zm.min, &zm.max)
+        );
+
+        // 落盘再读回：zone scale 必须存活（修复前读回 scale=0）
+        let mut block = PaxBlock::new(1);
+        block.row_count = 50;
+        block.keys = (0..50).collect();
+        block.deleted = vec![false; 50];
+        block.columns[0] = col;
+        let mut buf = Vec::new();
+        write_pax_block_v5(&mut buf, &block).unwrap();
+        let (rb, _) = crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&buf, 1, None)
+            .unwrap();
+        let rzm = rb.columns[0].zone_map.as_ref().expect("zone 应存在");
+        assert!(
+            matches!((&rzm.min, &rzm.max), (ColumnValue::Decimal128(100, 2), ColumnValue::Decimal128(5000, 2))),
+            "往返后 zone scale 丢失（修复失效）: {:?}",
+            (&rzm.min, &rzm.max)
+        );
+    }
+}

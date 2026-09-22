@@ -446,3 +446,82 @@ mod tests {
         assert!(block_may_match(&block, &filters, &idx));
     }
 }
+
+#[cfg(test)]
+mod overlap_hint_boundary_tests {
+    use super::*;
+    use pks_common::storage_backend::{NumericOrStr, RangeBound, RangeHint};
+
+    fn zm_i64(lo: i64, hi: i64) -> ZoneMap {
+        ZoneMap {
+            min: ColumnValue::I64(lo),
+            max: ColumnValue::I64(hi),
+            null_count: 0,
+            distinct_count: 0,
+        }
+    }
+
+    fn hint(lo: Option<(bool, i64)>, hi: Option<(bool, i64)>) -> RangeHint {
+        let b = |v: (bool, i64)| {
+            if v.0 {
+                RangeBound::Inclusive(NumericOrStr::I64(v.1))
+            } else {
+                RangeBound::Exclusive(NumericOrStr::I64(v.1))
+            }
+        };
+        RangeHint {
+            low: lo.map(b),
+            high: hi.map(b),
+        }
+    }
+
+    /// BATCH-15 七期反向锚（bench Q1 1172/1172 全剪疑点）：块 [10900,11100] 对
+    /// ">= 1999-01-01 且 < 2100-01-01"（日序数全域）**必须交非空**——高命中
+    /// 窗口剪光 = 数据丢失（聚合恒返 1 行会掩盖）。
+    #[test]
+    fn wide_window_overlaps_all_blocks() {
+        let h = hint(Some((true, 10957)), Some((false, 40_000)));
+        assert!(zone_overlaps_hint(&zm_i64(10_900, 11_100), &h), "全域窗口必须命中低块");
+        assert!(zone_overlaps_hint(&zm_i64(39_000, 41_000), &h), "全域窗口必须命中高块");
+    }
+
+    /// Q1 形态：`<= '1998-09-02'`（日序数 ~10867）——块 [10900,11100] 的
+    /// min(10900) > 10867 → **交空可剪**（这不是误剪！块内无一行命中）。
+    /// 若 bench 显示 Q1 全剪而 sum 正确，说明 bench 数据集日期域本就
+    /// > 10867，剪的确实是无关块——正确性保住，这是行为对账不是缺陷。
+    #[test]
+    fn q1_shipdate_window_cuts_only_high_blocks() {
+        // Q1 谓词 <= 10867：低块 [10900,11100] 应剪（min 已超上界）
+        let h = hint(None, Some((true, 10_867)));
+        assert!(!zone_overlaps_hint(&zm_i64(10_900, 11_100), &h), "min>上界 必须判交空");
+        // 高块 [10500,10700] 应保留（max=10700 <= 10867 在界内）
+        assert!(zone_overlaps_hint(&zm_i64(10_500, 10_700), &h), "max<=上界 必须保留");
+    }
+
+    /// 邻界不误剪：块 [100,200] vs ">= 200"（Inclusive）——交点恰在端点，保留。
+    #[test]
+    fn touching_boundary_inclusive_keeps_block() {
+        let h = hint(Some((true, 200)), None);
+        assert!(zone_overlaps_hint(&zm_i64(100, 200), &h));
+    }
+
+    /// TPC-H Q1 场景终极对账（2026-09-22 bench 1172/1172 全剪疑点）：
+    /// 数据域 1992..1997（日序数 8401..10666），谓词 `<= 1998-09-02`（10867）。
+    /// 全部块 max(≈10666) <= 10867 → 全部应**保留**。若本断言失败，
+    /// "Q1 全剪"即误剪实锤（聚合 sum 会静默丢数据）；若通过，则全剪另有原因
+    /// （如 zone map 值域异常/列索引错位——需查写侧）。
+    #[test]
+    fn tpch_q1_scenario_must_not_cut() {
+        let h = hint(None, Some((true, 10_867)));
+        // 数据域典型块：1992-01-01≈8401 .. 1997-12-31≈10666
+        assert!(zone_overlaps_hint(&zm_i64(8_401, 8_800), &h), "1992 块必须保留");
+        assert!(zone_overlaps_hint(&zm_i64(10_600, 10_666), &h), "1997 尾块必须保留");
+    }
+
+    /// 邻界 Exclusive：块 [100,200] vs "> 200"——交空（块内最大 200 不 > 200）。
+    #[test]
+    fn touching_boundary_exclusive_cuts_block() {
+        let h = hint(Some((false, 200)), None);
+        assert!(!zone_overlaps_hint(&zm_i64(100, 200), &h));
+    }
+}

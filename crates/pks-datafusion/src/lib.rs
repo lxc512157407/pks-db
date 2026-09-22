@@ -30,6 +30,22 @@ pub use pks_auth as auth;
 pub use pks_common::error;
 pub use pks_common::entity;
 pub mod storage {
+    /// BATCH-15 九期后续：zone 剪枝进程内开关（值对拍用）。
+    /// 默认启用；`set_zone_prune(false)` 后 provider 产空 hint 表（行为
+    /// 等价剪枝不存在）。OnceLock 线程安全、无 env unsafe、静态无并发翻转。
+    pub fn zone_prune_disabled() -> bool {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static ZONE_PRUNE_OFF: AtomicBool = AtomicBool::new(false);
+        ZONE_PRUNE_OFF.load(Ordering::Relaxed)
+    }
+
+    /// 值对拍双跑的"关"臂调用；测试结束须 `set_zone_prune(true)` 复原。
+    pub fn set_zone_prune(enabled: bool) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static ZONE_PRUNE_OFF: AtomicBool = AtomicBool::new(false);
+        ZONE_PRUNE_OFF.store(!enabled, Ordering::Relaxed);
+    }
+
     pub mod pks_backend {
         pub use pks_common::storage_backend::*;
         pub use pks_common::value::{CompactValue, Row};

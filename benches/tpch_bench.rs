@@ -418,6 +418,43 @@ fn orders_entity() -> EntityDef {
     }
 }
 
+#[cfg(test)]
+mod zone_probe_tests {
+    use super::*;
+
+    /// BATCH-15 七期对账探针：直读 SF=2 lineitem 前 8 块 l_shipdate 列帧
+    /// zone map——Q1 全剪（1172/1172）疑点的写侧裁决。跑法：
+    ///   cargo test --features "manual-bench sql-full" --bench tpch_bench zone_probe -- --nocapture
+    #[test]
+    fn zone_probe_lineitem_shipdate() {
+        let dir = std::path::PathBuf::from("benches/tpch_data/2");
+        if !dir.join("lineitem.pax").exists() {
+            println!("数据集不存在，跳过探针");
+            return;
+        }
+        let entity = lineitem_entity();
+        let ship_idx = entity.fields.iter().position(|f| f.name == "l_shipdate").unwrap();
+        let src = pks_storage::pax_backend::utils::pax_lazy::LazyPaxSource::open(
+            &dir.join("lineitem.pax"),
+            &entity,
+        )
+        .expect("open lineitem.pax");
+        let n = src.num_blocks().min(8);
+        for i in 0..n {
+            let block = src
+                .read_block_projected(i, None, Some(&[ship_idx]))
+                .expect("read block")
+                .expect("block");
+            let zm = block.columns[0].zone_map.as_ref();
+            println!(
+                "块{i}: rows={} zone={:?}",
+                block.row_count,
+                zm.map(|z| (&z.min, &z.max))
+            );
+        }
+    }
+}
+
 fn lineitem_entity() -> EntityDef {
     EntityDef {
         table_name: "lineitem".into(),
@@ -1339,6 +1376,78 @@ const TPCH_QUERIES: &[(&str, &str)] = &[
     ("Q22", Q22_SQL),
 ];
 
+/// BATCH-15 九期后续（用户指示"bench 值对拍要进例行"）：剪枝 on/off 双跑值对拍。
+///
+/// 每查询跑两遍：PKS_ZONE_PRUNE=on（默认）与 =off，比对（行数 + 行值指纹）。
+/// 指纹 = 逐 batch 列序拼接的 FNV-1a——顺序敏感（ORDER BY 查询可检出乱序），
+/// 聚合查询可检出 SUM 丢行（Q6 误剪事故的静默形态）。差异即误剪实锤，
+/// panic 拒绝继续。开关：TPCH_VALUE_DIFF=1 启用（默认关——额外一整轮查询时间）。
+fn value_fingerprint<'a>(
+    ctx: &'a PksSessionContext,
+    rt: &'a tokio::runtime::Runtime,
+) -> impl Fn(&str) -> (usize, u64) + 'a {
+    use futures::StreamExt;
+    move |sql: &str| {
+        rt.block_on(async {
+            let mut rows = 0usize;
+            let mut hash: u64 = 0xcbf29ce484222325;
+            let df = ctx.sql_dataframe(sql).await.expect("value_diff: plan");
+            let mut stream = df.execute_stream().await.expect("value_diff: stream");
+            while let Some(item) = stream.next().await {
+                let batch = item.expect("value_diff: batch");
+                rows += batch.num_rows();
+                // 列序敏感 FNV-1a：值按列序逐字节进哈希
+                for col in batch.columns() {
+                    let arr = col.to_data();
+                    for buf in arr.buffers() {
+                        for &b in buf.as_slice() {
+                            hash ^= b as u64;
+                            hash = hash.wrapping_mul(0x100000001b3);
+                        }
+                    }
+                }
+            }
+            (rows, hash)
+        })
+    }
+}
+
+/// 双跑对拍入口（TPCH_VALUE_DIFF=1 时在基准前执行）。
+fn run_value_diff(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) {
+    println!("
+═══ 值对拍：剪枝 on/off 双跑（TPCH_VALUE_DIFF=1）═══");
+    let fingerprint = value_fingerprint(ctx, rt);
+    let mut mismatches = Vec::new();
+    for (label, sql) in TPCH_QUERIES {
+        // 开：默认（hint 表正常产出）
+        pks_db::datafusion::storage::set_zone_prune(true);
+        let on = fingerprint(sql);
+        // 关：清空 hint 表 = 剪枝不存在
+        pks_db::datafusion::storage::set_zone_prune(false);
+        let off = fingerprint(sql);
+        pks_db::datafusion::storage::set_zone_prune(true);
+        let ok = on == off;
+        println!(
+            "  {label}: on=({} 行, fp={:#018x}) off=({} 行, fp={:#018x}) {}",
+            on.0,
+            on.1,
+            off.0,
+            off.1,
+            if ok { "✅" } else { "❌ 值不一致——剪枝误剪实锤" }
+        );
+        if !ok {
+            mismatches.push(label);
+        }
+    }
+    if !mismatches.is_empty() {
+        panic!(
+            "值对拍失败：{} 个查询剪枝 on/off 结果不一致（{:?}）——zone 剪枝误剪，拒绝出报告",
+            mismatches.len(),
+            mismatches
+        );
+    }
+}
+
 fn run_queries(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) -> Vec<QueryResult> {
     use futures::StreamExt;
     let mut results = Vec::new();
@@ -1944,6 +2053,11 @@ fn main() {
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|n| *n >= 1)
         .unwrap_or(1);
+    // BATCH-15 九期后续：值对拍先于计时轮（误剪 panic 拒绝出报告——
+    // Q6 SUM 静默错误教训，"性能优化暴露正确性 bug"的最后防线）
+    if std::env::var("TPCH_VALUE_DIFF").ok().as_deref() == Some("1") {
+        run_value_diff(&ctx, &rt);
+    }
     if std::env::var("TPCH_WARMUP").is_ok() && rounds >= 1 {
         println!("▶ [warmup] 预热轮（结果不计）...");
         let _ = run_queries(&ctx, &rt);

@@ -1017,6 +1017,7 @@ fn parse_zone_map_v5(
     pos: &mut usize,
     phys: u8,
     frame_end: usize,
+    dec_scale: Option<u8>,
 ) -> io::Result<Option<ZoneMap>> {
     if *pos >= frame_end {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 zone_map has_stats truncated"));
@@ -1030,10 +1031,25 @@ fn parse_zone_map_v5(
         return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 zone_map 41B truncated"));
     }
     *pos += 1;
-    let min = z16_to_cv(data[*pos..*pos + 16].try_into().unwrap(), phys)?;
+    let mut min = z16_to_cv(data[*pos..*pos + 16].try_into().unwrap(), phys)?;
     *pos += 16;
-    let max = z16_to_cv(data[*pos..*pos + 16].try_into().unwrap(), phys)?;
+    let mut max = z16_to_cv(data[*pos..*pos + 16].try_into().unwrap(), phys)?;
     *pos += 16;
+    // BATCH-15 九期（Q6 全表误剪根因）：16B zone 序列化只装 i128 裸值装不下
+    // scale（cv_to_16b 丢弃 / z16_to_cv 硬 0）——读侧 zone 语义变成 scale=0，
+    // 与数据区真 scale=2 的 hint 比较时 rescale 出 100 倍错位 → 全表交空误剪
+    // （SUM 值静默错误：bench 只验行数不验值）。scale 在帧内自描述（fixed/
+    // forbp 数据区前置），此处回填——存量文件旧读臂也丢 scale 但剪枝从未消费
+    // 过 DEC zone（hint Date/DEC 臂上轮才通），无兼容窗口问题。
+    if let (9, Some(s)) = (phys, dec_scale) {
+        for cv in [&mut min, &mut max] {
+            if let ColumnValue::Decimal128(v, zscale) = cv {
+                if *zscale == 0 && s != 0 {
+                    *zscale = s;
+                }
+            }
+        }
+    }
     let null_count = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap()) as usize;
     *pos += 4;
     let distinct_count = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap()) as usize;
@@ -1258,7 +1274,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 (t, _) => t,
             };
             pos += data_len;
-            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, dec_scale)?;
             let nulls = bitmap_to_nulls(&vbitmap, data_count);
             (typed, nulls, zm)
         }
@@ -1320,7 +1336,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 ) => crate::columnar_store::types::TypedColumn::Decimal128(vals, s),
                 (t, _) => t,
             };
-            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, dec_scale)?;
             let nulls = bitmap_to_nulls(&vbitmap, data_count);
             (typed, nulls, zm)
         }
@@ -1393,7 +1409,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     ))
                 }
             };
-            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
             let nulls = bitmap_to_nulls(&vbitmap, data_count);
             (typed, nulls, zm)
         }
@@ -1483,7 +1499,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     ))
                 }
             };
-            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
             let nulls = bitmap_to_nulls(&vbitmap, data_count);
             (typed, nulls, zm)
         }
@@ -1543,7 +1559,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 ),
                 _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 float_xor phys mismatch")),
             };
-            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
             let nulls = bitmap_to_nulls(&vbitmap, data_count);
             (typed, nulls, zm)
         }
@@ -1616,7 +1632,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 io::Error::new(io::ErrorKind::InvalidData, "v5 fsst offsets invariant failed")
             })?;
             let typed = TypedColumn::Str(std::sync::Arc::new(vlb));
-            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
             (typed, null_bitmap_out, zm)
         }
         ENC_V5_VECTOR => {
@@ -1683,7 +1699,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             }
 
             let typed = TypedColumn::Vector(std::sync::Arc::new(rows));
-            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
             (typed, nulls_v, zm)
         }
         ENC_V5_LIST => {
@@ -1739,7 +1755,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 }
             }
             let typed = TypedColumn::List(std::sync::Arc::new(rows));
-            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
             (typed, nulls_l, zm)
         }
         ENC_V5_STRUCT => {
@@ -1810,7 +1826,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 }
             }
             let typed = TypedColumn::Struct(std::sync::Arc::new(rows));
-            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end)?;
+            let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
             (typed, nulls_s, zm)
         }
         t => {

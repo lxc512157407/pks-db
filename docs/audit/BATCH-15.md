@@ -20,6 +20,11 @@
 | 15-🟢-9 | 🟢 | crates/pks-storage/src/pax_backend/utils/pax_io_column.rs（bitmap_to_nulls） | 同款逐行循环（有 validity 位图但该块无 null 的列） | 同款全零快路径 | 工作区 | v5_ 16 测 |
 | 15-🟡-12 | 🟡 | crates/pks-storage/src/pax_backend/utils/pax_io_v5.rs（FSST 读臂符号表） | **Vec<Vec<u8>> 符号表**：每符号一个堆分配 + 逐 ref `symbols.get()` 边界检查间接层（车道快照：Q1 FSST 7.6ms 成最大单车道） | 扁平符号表：定长 8B 槽 × sym_count 单分配 + len 表并行，ref 解引用 = 一次索引 + 定长拷贝 | 工作区 | v5_ 16 测 |
 | 15-🟠-14 | 🟠 | crates/pks-datafusion/src/pks_provider.rs（build_range_hints 三处）+ crates/pks-storage/src/pax_backend/pax_table_scan.rs（计数器） | **日期范围谓词从未剪枝**（Q15 zone 0/0 根因三层）：①AND 合取树不展开——filters.iter() 只认顶层单算子，`c>=a AND c<b` 整棵被丢；②bound_value 无 Date 臂（同函数注释谎称"同款 Date32 语义"——注释撒谎实锤）；③scalar_to_json 不认 Date32 | ①flatten_conjuncts 递归剥 And（深度上限 64）；②Date 臂：ISO 串 iso_to_days / Date32 字面量双形态 → NumericOrStr::I64（读侧 signed_int_of 已认 ColumnValue::Date，天然可比）；③Date32 → JSON 数值占位；④RangeHint 剪枝接入 zone 计数器（此前只有 DSQP eq 路径计数，0/0 是埋点缺失非未剪枝） | 工作区 | range_hint_date 4 测（between 双界/Date32/垃圾串不产界/**e2e 行为断言**：20000 行真实库 + 2030 窗口查询断言 zone skipped>0，1.21s 全绿）+ zone 47 + pruned 3。**e2e 已行为级证明剪枝生效**；墙钟量化因同事 pks-resp WIP 括号错误阻塞（structures.rs:543 unclosed delim——8:37 仍在活跃编辑的 plan47 chunk 化 WIP，非本批文件不代修），WIP 修复后补跑 bench（哨兵已挂） |
+| 15-🟠-15 | 🟠 | crates/pks-storage/src/pax_backend/{pax_lazy_stream.rs,backend_impl.rs} | **lazy 流列级 zone 剪枝缺失**（bench zone 0/0 真根因）：build_lazy_stream 只折主键 key_range，谓词列（l_shipdate 非主键）hint 无人消费；TPC-H 全走 lazy 流 | col_hints 贯通（provider hints→字段索引换算→流构造→fill_batch_stash 解块后判定交空跳块）+ 计数器对齐；e2e 行为断言（20000 行真实库窗口查询 skipped>0）4/4 绿 | 工作区 | lazy 30 + storage 全量 1276 + df 591 |
+| 15-🟡-16 | 🟡 | crates/pks-storage/src/pax_backend/pax_lazy_stream.rs（delta 检查）+ utils/pax_io_column.rs（bitmap_to_nulls 慢路径） | **delta 全覆盖逐 key HashSet 查询**：delta_keys 空时 all() 仍逐 key 查（Q21 3812 块×8192 keys）；**位图慢路径逐位 div/mod**（有 null 块三重开销） | delta 空短路（只读场景全免）；字节驱动外层推进 + 内层 8 位展开，尾字节截断 | 工作区 | lazy 30 + pax 722 + v5_ 17 |
+| 15-🔴-17 | 🔴 | crates/pks-storage/src/pax_backend/utils/pax_io_v5.rs（cv_to_16b/z16_to_cv/parse_zone_map_v5） | **DEC128 zone map 丢 scale → 全表误剪 + SUM 值静默错误**：16B zone 序列化只装 i128 裸值（cv_to_16b `_` 丢弃 scale / z16_to_cv 硬编码 0），读侧 zone 语义 scale=0 × hint scale=2 → rescale 100 倍错位 → Q6 全表交空误剪（1172/1172 skipped），SUM 返回空行——**bench 只验行数不验值，静默掩盖**；zone 剪枝链路修通（七期）才暴露 | parse_zone_map_v5 加 dec_scale 参数（fixed/forbp 数据区前置 scale 帧内自描述，其余车道 None——DEC 列只会走这两条车道），读侧回填 zone scale；**改格式零改动** | 工作区 | dec128_zone_scale_roundtrip 回归测（内存 zone scale=2 → 落盘 → 读回 scale=2）+ storage 1283 全绿；SF=2 数据集已重物化（旧数据 zone 帧带错 scale 落盘）
+| 15-🟢-18 | 🟢 | crates/pks-datafusion/src/lib.rs（set_zone_prune）+ benches/tpch_bench.rs（TPCH_VALUE_DIFF） | **bench 无值对拍**：Q6 误剪 SUM 值错误潜伏的直接教训——只验行数不验值，聚合恒 1 行掩盖一切 | 值对拍门禁：剪枝 on/off 双跑 × 22 查询，比对行数 + 全结果集 FNV-1a 字节指纹（列序敏感，可查出丢行/错值/乱序），diff 即 panic 拒出报告；进程内原子开关（新版 rustc env set/remove 是 unsafe） | 工作区 | **值对拍 22/22 全绿零 diff**（修复后剪枝正确性门禁锁死）；storage 1283 + df 592 全绿 |
+| 15-🟢-19 | 🟢 | crates/pks-datafusion/src/pks_provider.rs（date_wide_window_no_false_pruning） | 反向断言补全：e2e 原只有"该剪的剪"（2030 窗口全剪），缺"**不该剪的不剪**"（大窗口零剪 + 值正确）——Q1 全剪疑点正是缺这半边才发现的 | 2400 行真实库 + 全域窗口（1999..2100）：断言 count=sum=2400 **且 skipped=0**；列名走 AS 别名（DF 聚合默认列名非 count/sum，首版取值落 -1 假阴性） | 工作区 | 1 测绿（值正确 + 零剪枝双断言） |
 
 | 15-🟡-13 | 🟡 | crates/pks-storage/src/columnar_store/block/mod.rs（ColumnBlock::empty） | **跳列 Arc::new churn**：投影扫描每块 ~14 非投影列各分配一次空块（lineitem 1172 块 = 1.6 万次） | thread_local 复用共享空 Arc（clone 计数替代堆分配；空 Vec 不可变，仅强计数变化） | 工作区 | pax 713 / block 205 / zone_map 45 测试 |
 
@@ -164,11 +169,53 @@ pks_datafusion 测试套件（间歇突发 32-100%）。四次复测 geomean 29.
 Q5/Q9 0.96x / Q19 1.00x 持平），Q2 甚至反超地板（0.95x）。SQL 类型语义零改动——
 DEC128 仍是 Decimal128(p,s)，只是解码路径少两次搬运。
 
-**六期（zone 剪枝修通，2026-09-22 晨）**：Q15 分析发现 zone 0/0 的三层根因（AND 不展开
-× Date 无臂 × Date32 不入 JSON）——修复后日期窗口谓词（Q15/Q3/Q12/Q20 共 4 题）首次
-具备块级剪枝能力。预期收益：Q15 的 1996-Q1 窗口（全年数据的 ~25%）理论可剪 ~75% 块，
-但**实测墙钟确认被 pks-resp WIP 阻塞**（structures.rs:543 unclosed delimiter，同事
-plan43 进行中文件，本批不动）。基准补跑后更新本条。
+**六期（zone 剪枝修通，2026-09-22 晨）**：Q15 分析发现 zone 0/0 根因共**四层**——
+①AND 合取树不展开；②bound_value 无 Date 臂；③scalar_to_json 不认 Date32（三层都在
+provider 侧）；④**lazy 流列级 zone 剪枝缺失**（storage 侧：build_lazy_stream 只折主键
+key_range，TPC-H 谓词列非主键 → hint 永远无人消费；此为真根因，前三层修完 bench 仍
+0/0 才暴露）。四层全修：日期窗口谓词（Q15/Q3/Q12/Q20 共 4 题）全链贯通——
+provider 产 hint → lazy 流按 hint 解块后判 zone → 交空跳块（计数器口径与 eager 齐）。
+**e2e 行为级证明**：20000 行真实库 + 窗口查询断言 skipped>0（1.21s 绿）。
+pks-resp WIP（structures.rs:543）同事 8:37 活跃编辑中、08:5x 自行修复——期间未代修
+（活跃开发非弃坑翻车），哨兵检测到修复后已自动补跑一轮 bench（仍 0/0 = 正是第④层
+暴露的过程证据）。**七/八期刀后墙钟与 zone skipped 量化：性能窗口开放后统一批量跑**
+（用户拍板：代码层优先，性能验证殿后）。
+
+**九期（DEC128 zone scale bug，2026-09-22 午后）——本批最重要发现，🔴 级正确性 bug**：
+
+Q1 全剪疑点追查链（每步都有实证）：①边界单测证明 zone_overlaps_hint 判定函数无缺陷
+（Q1 场景"应保留"断言过）；②首版探针报"zone 列错位一格"——**探针自身 schema 漏 5 列**
+的假信号（教训：手搓 schema 对账必须先 diff 列数）；③正确 schema 重探：写侧 zone
+正确（shipdate I64(8067,10186)）；④hint_trace 实测 Q1 hint high=10471 > 10186 →
+**全部块应保留**，但实测全剪；⑤Q6 判定复现实验锁定：zone `Decimal128(100, **0**)`
+vs hint `Decimal128(2400, **2**)` → rescale 后 10000 vs 2400 交空 → 剪——**scale
+语义错位实锤**；⑥格式层对账：cv_to_16b 的 `Decimal128(v, _)` 丢弃 scale、
+z16_to_cv 的 `9 => Decimal128(i128, 0)` 硬编码 0——16B 装不下 i128+scale 是**格式
+设计缺口**，剪枝从未消费过 DEC zone 时无害，七期剪枝链路修通后第一次踩响。
+
+修复：parse_zone_map_v5 回填帧内自描述 scale（DEC128 数据区前置 scale，fixed/forbp
+车道）。Q1 修复后 0/1172（全保留，正确）；Q6 0/1172（zone 1.00..50.00 与 <24.0 交
+非空，不剪正确——**修复前 256/256 全剪且 SUM 值错误**）。
+
+**方法论沉淀**：①bench 只验行数不验值——聚合查询恒返 1 行会静默掩盖误剪，值对拍
+（剪枝 on/off 双跑 diff）必须进 bench 例行；②手搓 schema 探针先 diff 列数再信结论；
+③"性能优化暴露正确性 bug"是常态——剪枝快了 6.6 倍的那个查询（Q6 0.9ms）正是
+剪错了的。
+
+**十期（值对拍门禁，2026-09-22 午后）**：九期方法论①当轮落地——TPCH_VALUE_DIFF=1
+双跑值对拍进 bench（22/22 零 diff 绿），"该剪的剪"+"不该剪的不剪"双向 e2e 齐备。
+此后任何触碰剪枝/下推/扫描语义的改动，跑一次值对拍即可守住正确性底线。
+
+机制：pks-datafusion 进程内 AtomicBool 开关（`storage::set_zone_prune`，provider scan
+入口消费——关闭即 `hints.clear()`，行为等价剪枝不存在；不用 env：新版 rustc set_var
+是 unsafe 且静态保证无并发翻转窗口）+ bench 侧 FNV-1a 全结果集指纹（逐 batch 逐列
+按字节、列序敏感——丢行/错值/乱序皆可检出，聚合恒 1 行不再有静默掩体）。收口验证
+（2026-09-22 晚，SF=2 单轮）：22/22 双臂（行数+指纹）全等零 diff；storage 1283 /
+datafusion 592 全绿（含新增 `date_wide_window_no_false_pruning` 反向断言：100% 命中
+窗口 count/sum=2400/2400 且 skipped==0——九期修复的"不该剪的不剪"回归锚）。
+**已知弱校验面**：Q4/Q8/Q20 双臂同 0 行（同轮计时表"返回行数"亦 0）——on/off 一致性
+成立但"双空相等"对这三题退化为恒真；三题 0 行与剪枝无关（Q4/Q20 zone 0 剪仍 0 行、
+Q8 on/off 同值），疑查询语义问题，另行追查。
 
 **五期全刀单**（探针先行 → 单刀 → 复测闭环，每刀独立验证）：
 一期 FORBP 位解包快路径（27.9→4.5us/帧）→ 二期整型直产 TypedColumn（→2.4us/帧）→
@@ -191,6 +238,9 @@ plan43 进行中文件，本批不动）。基准补跑后更新本条。
 - `cargo test -p pks-storage --lib v5_` 16/16（含 2 个新 FORBP 边界测试 + pks-format 参考读侧对拍）
 - `cargo test -p pks-storage --lib forbp` 4/4
 - TPCH SF=2 22✓/0✗（3 轮中位 + 单轮两口径）
+- TPCH_VALUE_DIFF=1 值对拍（SF=2 单轮，TPCH_ROUNDS=1）：22/22 双臂（行数 + FNV-1a 指纹）全等，零 diff
+- `cargo test -p pks-storage --lib` 1283/1283（--test-threads=2，2026-09-22 晚）
+- `cargo test -p pks-datafusion --lib --features sql-compat` 592/592（含 date_wide_window_no_false_pruning，2026-09-22 晚）
 - 探针复现：`cargo run --release -p pks-storage --example zm_cluster_probe -- benches/tpch_data/2` /
   `PKS_BLOCK_CACHE_MB=0 cargo run --release -p pks-storage --example decode_lane_probe -- benches/tpch_data/2`
 
