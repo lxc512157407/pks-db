@@ -184,6 +184,55 @@ impl Journal {
         Ok(f(&state.mmap[start..end]))
     }
 
+    /// 批量零拷贝读（plan56 P1-③ MGET）：同一 journal 内多 offset 在
+    /// **一次锁**内解出（ephemeral Mem 模式下 read_zero_copy 逐 offset
+    /// 各取一次 writer 锁 + flush_batch——MGET 的 N key = N 次锁是价差
+    /// 主源；mmap 路径本身无锁，分组后仅省簿记）。任一 offset 解码失败
+    /// 该项落 None，不拖垮整批（对齐 read_value_at 的逐项容错）。
+    pub fn read_many_zero_copy<F, R>(
+        &self,
+        reads: &[(u64, usize)], // (offset, len)
+        mut f: F,
+    ) -> std::io::Result<Vec<Option<R>>>
+    where
+        F: FnMut(usize, &[u8]) -> R,
+    {
+        let mut out: Vec<Option<R>> = Vec::with_capacity(reads.len());
+        if self.is_ephemeral() {
+            let mut writer = self.writer.lock();
+            writer.flush_batch()?;
+            match &writer.backend {
+                super::types::WriteBackend::Mem(v) => {
+                    for (i, (offset, len)) in reads.iter().enumerate() {
+                        let start = *offset as usize;
+                        let Some(end) = start.checked_add(*len) else {
+                            out.push(None);
+                            continue;
+                        };
+                        if end > v.len() {
+                            out.push(None);
+                            continue;
+                        }
+                        out.push(Some(f(i, &v[start..end])));
+                    }
+                }
+                super::types::WriteBackend::File(_) => {
+                    unreachable!("is_ephemeral 为真时 backend 必为 Mem")
+                }
+            }
+            return Ok(out);
+        }
+        // mmap 路径（无锁）：逐 offset 走既有 read_zero_copy（分组收益
+        // 仅在簿记；保语义一致）
+        for (i, (offset, len)) in reads.iter().enumerate() {
+            match self.read_zero_copy(*offset, *len, |s| f(i, s)) {
+                Ok(r) => out.push(Some(r)),
+                Err(_) => out.push(None),
+            }
+        }
+        Ok(out)
+    }
+
     /// 预取 mmap 数据到 CPU cache（非阻塞，仅提示）
     #[inline]
     pub fn prefetch_at(&self, offset: u64) {

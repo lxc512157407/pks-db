@@ -69,6 +69,21 @@ impl RegionManager {
         self.get_region(region_id)?.read_zero_copy(offset, len, f)
     }
 
+    /// 单 region 批量零拷贝读（plan56 P1-③ MGET）：一次 journal 锁解出
+    /// 该 region 内全部 offsets。失败项 None（不拖垮整批）。
+    pub fn read_many_zero_copy_by_region<F, R>(
+        &self,
+        region_id: u16,
+        reads: &[(u64, usize)],
+        f: F,
+    ) -> std::io::Result<Vec<Option<R>>>
+    where
+        F: Fn(usize, &[u8]) -> R,
+    {
+        let journal = self.get_region(region_id)?;
+        journal.read_many_zero_copy(reads, f)
+    }
+
     /// 预取 mmap 数据到 CPU cache
     #[inline]
     pub fn prefetch_at(&self, record_ptr: u64) {

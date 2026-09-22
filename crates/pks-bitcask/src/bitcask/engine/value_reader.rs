@@ -173,7 +173,7 @@ impl PksEngine {
     ///
     /// I/O 失败或 expires_at==0 视为"未过期"（当前生产均传 0）。
     /// 明确过期返回 `Ok(false)`，调用方应将该记录视为不存在。
-    fn check_not_expired(
+    pub(crate) fn check_not_expired(
         &self,
         payload_offset: u64,
         key_len: usize,
