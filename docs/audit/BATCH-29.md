@@ -37,6 +37,17 @@
 > ——ZSet 枚举 clean 226x / dirty >4000x（pipe 口径）vs MGET 2x 级（0.48x），
 > **不同量级不同优先级**：MGET 批量合并读降为 plan56 可选尾件（W5，顺路不做不
 > 立项），原"量级与 ZSet PAX 化同级"判断撤销。详见 plan56 §1.5。
+>
+> **inproc 臂归因闭环（2026-09-22 深夜补测，29-🟢-19 §10③ 推断钉死成数字）**：
+> `BENCH_MODE=embedded BENCH_SCENARIOS=MGET`，embedded MGET 臂双形态开关
+> （BENCH_MGET_EMBEDDED=batch/loop，各三连）——**batch 195.7-198.5K req/s
+> （≈1.96M key/s）vs loop（10 次逐 key get）180.7-182.5K req/s（≈1.81M
+> key/s）：引擎侧批量收益 inproc 形态 +8~9%，为真但小**。归因：inproc 下
+> keyspace=10 万均匀取模使 10 key 常跨 region、分组合并率低，且环内
+> KeyGen/键构造摊薄收益；"深批场景才显现"的推断**部分证实**（真实收益主
+> 要在 network 形态的 RTT/帧摊销面，请求级 0.48x→0.64x）。GET 点查参照
+> 1.64M ops/s（p50 0µs）——MGET 批量臂每 key ~0.51µs 仍低于点查 0.61µs，
+> 批量路径无劣化。
 
 ## 性能账本（全部干净窗口实测）
 
