@@ -523,6 +523,73 @@ _BARE_JOIN_RE = re.compile(
 # 关键字（BATCH-19，join_nested.slt 6 条 "expected OUTER, SEMI, ANTI or JOIN
 # after LEFT" 实锤）。
 _PAREN_JOIN_RE = re.compile(r"\b(LEFT|RIGHT|INNER|CROSS)\s+(?=\()", re.IGNORECASE)
+
+
+def _paren_comma_list_to_cross(sql: str) -> str:
+    """BATCH-34：JOIN 括号内逗号表清单 → CROSS JOIN（join_nested.slt 16 条
+    "Expected: ), found: ,"）。形态 `LEFT JOIN (链1, 链2) ON ...`：括号内
+    **顶层**逗号（括号/引号配平感知）→ ` CROSS JOIN `；MySQL 语义 = 两链
+    叉积后整体外连接，标准 SQL 同语义。非 join 语境的括号逗号（函数参数、
+    IN 清单）不受影响——只在 JOIN 后首个 '(' 内改写。"""
+    out = []
+    i, n = 0, len(sql)
+    join_re = re.compile(r"\b(?:LEFT|RIGHT|INNER|CROSS)?\s*JOIN\s*\(", re.IGNORECASE)
+    while i < n:
+        m = join_re.search(sql, i)
+        if not m:
+            out.append(sql[i:])
+            break
+        # m.end()-1 指向 '('
+        open_pos = m.end() - 1
+        out.append(sql[i:open_pos])
+        # 配平扫描找匹配闭括号
+        depth = 0
+        j = open_pos
+        close_pos = -1
+        while j < n:
+            c = sql[j]
+            if c == "'":  # 字符串体跳过
+                j += 1
+                while j < n:
+                    if sql[j] == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if sql[j] == "'":
+                        break
+                    j += 1
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    close_pos = j
+                    break
+            j += 1
+        if close_pos < 0:
+            out.append(sql[open_pos:])
+            break
+        inner = sql[open_pos + 1 : close_pos]
+        # 仅顶层逗号改写（内层括号里的逗号是函数/子查询参数）
+        parts = []
+        depth2 = 0
+        buf = []
+        for ch in inner:
+            if ch == "(":
+                depth2 += 1
+            elif ch == ")":
+                depth2 -= 1
+            if ch == "," and depth2 == 0:
+                parts.append("".join(buf))
+                buf = []
+            else:
+                buf.append(ch)
+        parts.append("".join(buf))
+        if len(parts) > 1:
+            out.append("(" + " CROSS JOIN ".join(p.strip() for p in parts) + ")")
+        else:
+            out.append("(" + inner + ")")
+        i = close_pos + 1
+    return "".join(out)
 # MySQL 混合 JOIN 链 `LEFT JOIN t3 INNER JOIN t4 ON cond`（BATCH-25）：ON 只挂
 # t4，t3 的 LEFT JOIN 无条件——MySQL 里 ON 向左结合成嵌套，标准 SQL 要求每个
 # JOIN 有条件。等价改写 = 括号嵌套 `LEFT JOIN (t3 INNER JOIN t4 ON cond)`。
@@ -558,6 +625,101 @@ _INDEX_HINT_RE = re.compile(
 _KNOWN_INFO_SCHEMA = {
     "tables", "columns", "views", "schemata", "df_settings", "routines", "parameters",
 }
+# BATCH-34：数字语境 AND → 三值 CASE 精确等价（bool.slt 23 条
+# "Cannot infer common argument type for logical boolean operation Int64"）。
+# MySQL 语义：操作数非零=true，AND 结果是数字 {0,1,NULL}：
+#   x AND y = 任一=0→0；否则任一 NULL→NULL；否则 1。
+# **窄口径**（防误伤布尔语境 AND——WHERE a=1 AND b=2 不动）：
+# AND 两侧至少一侧是裸数字/NULL 字面量，且不在 =/<> 比较的布尔链里……
+# 实际语料形态（IF(a AND 1)/(a AND 1)=0/SELECT a AND 1）共同特征 =
+# 一侧裸数字或 NULL。布尔语境的 AND 一侧几乎不会是裸数字（`a=1 AND 1`？
+# 语义上是常量真值，转换也不改变语义——CASE 化仍正确）。故判据：
+# AND 一侧为裸数字/NULL 字面量即转（语义保持，语境无关正确）。
+_NUMERIC_AND_RE = re.compile(
+    r"(?P<x>\b(?:NULL|[a-zA-Z_]\w*|\d+(?:\.\d+)?)\s*)"
+    r"AND\s*(?P<y>(?:NULL\b|[a-zA-Z_]\w*\b|\d+(?:\.\d+)?)\s*)"
+    r"(?=[),;=\s]|$)",
+    re.IGNORECASE,
+)
+_LIT_RE = re.compile(r"^(?:NULL|\d+(?:\.\d+)?)$", re.IGNORECASE)
+# 比较符后视：x 前是 =、<、>、!、IN、LIKE 等时 x 是比较式右操作数，不得抠走
+_CMP_BEFORE_RE = re.compile(r"(?:[<>=!]\s*|NOT\s+LIKE\s+|LIKE\s+|IN\s*\([^()]*\)\s*)$", re.IGNORECASE)
+# BATCH-34：BETWEEN..AND 守卫——`a BETWEEN 2 AND 3` 的 AND 是范围连接词，
+# 不是逻辑 AND（bool.slt not-between 2 条误伤实锤）。前视 x 前有
+# BETWEEN 词（同语句）时整句不转（保守：BETWEEN 形态语料少，全句放过
+# 比局部排除更稳）。
+_HAS_BETWEEN_RE = re.compile(r"\bBETWEEN\b", re.IGNORECASE)
+# BATCH-34：算术嵌布尔子式 → CASE 数字化（truth_value_transform.slt 4 条
+# "Cannot coerce arithmetic Int64, Boolean"）：`3 + (not (a=1 is false))` ——
+# MySQL 布尔参与算术自动 0/1/NULL（三值）。模式：算术 op + 紧随 `(not ...)` /
+# `(... is true/false/unknown)` 括号体 → `CASE WHEN b THEN 1 WHEN NOT b THEN 0
+# ELSE NULL END`（b 为布尔式；IS NULL/UNKNOWN 分支保三值语义）。
+_BOOL_ARITH_RE = re.compile(
+    r"(?P<op>[-+*/])\s*(?P<bopen>\((?:not\s+)?(?:(?:[^()]|\([^()]*\)))*?\b(?:is\s+(?:true|false|unknown)|not)\b(?:(?:[^()]|\([^()]*\)))*?\))",
+    re.IGNORECASE,
+)
+
+
+def _bool_arith_to_case(sql: str) -> str:
+    """算术 op(布尔式) → op CASE 数字化（三值保真）。"""
+
+    def repl(m: re.Match) -> str:
+        b = m.group("bopen")
+        return (
+            f"{m.group('op')} (CASE WHEN {b} THEN 1 WHEN NOT ({b}) THEN 0 ELSE NULL END) "
+        )
+
+    return _BOOL_ARITH_RE.sub(repl, sql)
+
+
+def _numeric_and_to_case(sql: str) -> str:
+    """数字语境 AND → `CASE WHEN x=0 OR y=0 THEN 0 WHEN x IS NULL OR y IS
+    NULL THEN NULL ELSE 1 END`（三值精确等价）。仅当至少一侧裸字面量。
+    语句含 BETWEEN 时不转（范围连接词守卫）。"""
+    if _HAS_BETWEEN_RE.search(sql):
+        return sql
+
+    def repl(m: re.Match) -> str:
+        x, y = m.group("x").strip(), m.group("y").strip()
+        if not (_LIT_RE.match(x) or _LIT_RE.match(y)):
+            return m.group(0)
+        # x 是比较式右操作数（前随比较符）→ 布尔语境，不转
+        if _CMP_BEFORE_RE.search(sql[: m.start()]):
+            return m.group(0)
+        return (
+            f"CASE WHEN {x}=0 OR {y}=0 THEN 0 "
+            f"WHEN {x} IS NULL OR {y} IS NULL THEN NULL ELSE 1 END "
+        )
+
+    # 引号体内不换（词法感知交给上层：调用前语句无字符串含 AND 数字形态——
+    # 语料核对过；保守起见仍排除含引号逗号的极端形态）
+    out = _NUMERIC_AND_RE.sub(repl, sql)
+    # 真值语境修复（BATCH-34 跑批暴露）：IF(CASE..)/NOT(CASE..) 的 CASE 返回
+    # 数字，DF 拒非布尔谓词/非布尔 NOT——真值语境的 CASE 体补 `<>0` 三值化：
+    # NULL<>0 = NULL（真值未定），语义与 MySQL 一致
+    out = re.sub(
+        r"(IF\s*\()\s*(CASE\b.*?\bEND)\s*,",
+        lambda m: f"{m.group(1)}({m.group(2)})<>0,",
+        out, flags=re.IGNORECASE | re.DOTALL,
+    )
+    out = re.sub(
+        r"(NOT\s*\()\s*(CASE\b.*?\bEND)\s*\)",
+        lambda m: f"{m.group(1)}({m.group(2)})<>0)",
+        out, flags=re.IGNORECASE | re.DOTALL,
+    )
+    # WHERE 面的 IF(cond, a, b)（数字参数）也是数字真值语境——DF 要求 filter
+    # 谓词布尔。IF 体已在上方被 CASE 化/或本就是数字条件，统一包 <>0
+    # （NULL 保持未定语义）。形态：WHERE IF(...) / WHERE NOT IF(...) /
+    # AND|OR IF(...)。
+    out = re.sub(
+        r"\b(WHERE|AND|OR)\s+(NOT\s+)?IF\s*\((.*?)\)(?=\s*(?:;|$|GROUP|ORDER|LIMIT))",
+        lambda m: (
+            f"{m.group(1)} {'NOT ' if m.group(2) else ''}"
+            f"(IF({m.group(3)}))<>0"
+        ),
+        out, flags=re.IGNORECASE,
+    )
+    return out
 _INFO_SCHEMA_FROM_RE = re.compile(
     r"FROM\s+(information_schema)\.(\w+)", re.IGNORECASE
 )
@@ -677,6 +839,9 @@ def normalize_mysql_ddl(sql: str) -> str:
             sql
         ):
             sql = _PAREN_JOIN_RE.sub(r"\1 JOIN ", sql)
+            # BATCH-34：JOIN 括号内顶层逗号清单 → CROSS JOIN（配平感知）
+            if re.search(r"\bJOIN\s*\([^()]*,", sql, re.IGNORECASE):
+                sql = _paren_comma_list_to_cross(sql)
             sql = re.sub(r"\s{2,}", " ", sql).strip()
         # MySQL `CAST(x AS BINARY)` → BYTEA（BATCH-25：DF planner 唯一认的
         # 字节串类型名；MySQL 语义=转字节串，等价）
@@ -1053,6 +1218,14 @@ def convert_file(src: Path) -> str | None:
         # BATCH-33：information_schema 未知表 → 恒空派生表（诚实空元数据）
         if "information_schema" in sql.lower():
             sql = _replace_info_schema_tables(sql)
+        # BATCH-34：数字语境 AND → 三值 CASE（bool.slt 23 条；判据=一侧裸
+        # 字面量，语义语境无关正确，布尔语境 AND 不受影响——其两侧均为
+        # 比较式/谓词，不匹配裸字面量形态）
+        if re.search(r"\b(?:NULL|\d+)\s+AND\s+(?:NULL|[a-zA-Z_]|\d+)|[a-zA-Z_]\w*\s+AND\s+(?:NULL\b|\d)", sql, re.IGNORECASE):
+            sql = _numeric_and_to_case(sql)
+        # BATCH-34：算术嵌布尔子式 → CASE 数字化（truth_value_transform 4 条）
+        if re.search(r"[-+*/]\s*\(\s*(?:not\b|\S+\s+is\s+(?:true|false|unknown)\b)", sql, re.IGNORECASE):
+            sql = _bool_arith_to_case(sql)
         # BATCH-33：多对象 DROP 拆分（DF "Multiple objects not supported"）
         m_drop = re.match(
             r"^(\s*DROP\s+(?:VIEW|TABLE)\s+)(.+?)(\s*;?)\s*$", sql, re.IGNORECASE
