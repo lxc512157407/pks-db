@@ -217,6 +217,26 @@ datafusion 592 全绿（含新增 `date_wide_window_no_false_pruning` 反向断�
 成立但"双空相等"对这三题退化为恒真；三题 0 行与剪枝无关（Q4/Q20 zone 0 剪仍 0 行、
 Q8 on/off 同值），疑查询语义问题，另行追查。
 
+**十一期（SF=10 三方对拍 + 旧帧数据集值错误，2026-09-23 凌晨）——门禁首战抓真 bug**：
+
+干净窗口三臂复测（CPU 0-1.6%、free 39.9GB 起跑）：地板 753.7ms / DuckDB 399.4ms
+完成；**PKS 臂被值对拍门禁 panic 拦下——Q18 100 行（LIMIT 打满）vs 地板/DuckDB
+58 行**。逐层归因（`examples/diag_q18_having.rs` 探针 P1-P6d）：SQL 语义层三通道
+（router/ctx.sql/sql_dataframe 流式）手造数据全对洗清 → 分叉锁定 lazy 持久化库：
+`l_quantity` 直读 3200/4500/3300（应 ∈[1,50]），**逐值 ×100**——DEC128 scale 错位
+（九期同族），且 zone 0/0 与剪枝无关，是**数据帧读侧对旧帧解码错误**。根因：九期
+修复只重物化了 SF=2；SF=0.01/SF=10 是 9/19 落盘的**修复前旧帧**（marker gen=2
+永远命中），首晚值对拍跑在 SF=2 新帧上 22/22 绿，掩盖了旧帧仍坏。
+连带缺陷：`DATASET_GEN_VERSION` 未随帧格式修复 bump——**指纹对"格式世代"失明**
+（已修：v2→v3，"改磁盘帧格式=改生成逻辑，同 bump"入注释）。
+处置：SF=0.01/SF=10 已重物化（SF=0.01 复验 P6d 32.00/45.00/33.00 ✓、SUM max 281 ✓；
+SF=10 终验 22/22 值对拍绿、Q18 归正 58 行与外部臂对齐）；**旧帧读侧兼容未修**
+（现有存量旧帧文件若不重物化仍读错值——读侧按帧内自描述 scale 解码的补丁另立）。
+三臂终账（同 harness 同参，逐题见 benches/reports/tpch_{report,floor_report,
+duckdb_report}.md 01:52/00:49/01:03 版）：**PKS 859.8ms（09-06 账 1930.7ms → 2.25x
+提速）/ 地板 753.7 / DuckDB 399.4——对 DuckDB 4.42x→2.15x，适配层税 2.25x→1.14x**；
+Q2（0.75x）/Q22（0.77x）已反超 DuckDB。
+
 **五期全刀单**（探针先行 → 单刀 → 复测闭环，每刀独立验证）：
 一期 FORBP 位解包快路径（27.9→4.5us/帧）→ 二期整型直产 TypedColumn（→2.4us/帧）→
 三期 keys 批量 + 位图全零快路径（块级残差 115→46.9ms）→ 四期 DEC128 直产（Q6 decode
@@ -239,6 +259,8 @@ Q8 on/off 同值），疑查询语义问题，另行追查。
 - `cargo test -p pks-storage --lib forbp` 4/4
 - TPCH SF=2 22✓/0✗（3 轮中位 + 单轮两口径）
 - TPCH_VALUE_DIFF=1 值对拍（SF=2 单轮，TPCH_ROUNDS=1）：22/22 双臂（行数 + FNV-1a 指纹）全等，零 diff
+- TPCH_VALUE_DIFF=1 值对拍（SF=10 重物化新帧，TPCH_WARMUP=1 TPCH_ROUNDS=3，2026-09-23 01:52）：
+  22/22 全等（Q18 归正 58 行 = 地板/DuckDB 同值）；三臂终账 PKS 859.8 / 地板 753.7 / DuckDB 399.4 ms
 - `cargo test -p pks-storage --lib` 1283/1283（--test-threads=2，2026-09-22 晚）
 - `cargo test -p pks-datafusion --lib --features sql-compat` 592/592（含 date_wide_window_no_false_pruning，2026-09-22 晚）
 - 探针复现：`cargo run --release -p pks-storage --example zm_cluster_probe -- benches/tpch_data/2` /

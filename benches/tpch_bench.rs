@@ -453,6 +453,42 @@ mod zone_probe_tests {
             );
         }
     }
+
+    /// Q18 100vs58 分歧探针（2026-09-23）：SF=10 持久化数据集（9/20 物化，
+    /// **先于九期 DEC128 zone scale 修复**——登记册只重物化了 SF=2）lineitem
+    /// l_quantity 列帧 zone map 的 scale 直读。若 scale≠2（坏帧），Q18 子查询
+    /// `HAVING SUM(l_quantity)>300` 的剪枝判定即被污染 → on/off 双臂同错
+    /// （值对拍双 100 行）、现场生成臂（DIFF/地板/DuckDB 无 zone 帧）58 行。
+    /// 跑法：cargo test --features "manual-bench sql-full" --bench tpch_bench
+    ///       zone_probe_sf10_quantity -- --nocapture
+    #[test]
+    fn zone_probe_sf10_quantity() {
+        let dir = std::path::PathBuf::from("benches/tpch_data/10");
+        if !dir.join("lineitem.pax").exists() {
+            println!("数据集不存在，跳过探针");
+            return;
+        }
+        let entity = lineitem_entity();
+        let qty_idx = entity.fields.iter().position(|f| f.name == "l_quantity").unwrap();
+        let src = pks_storage::pax_backend::utils::pax_lazy::LazyPaxSource::open(
+            &dir.join("lineitem.pax"),
+            &entity,
+        )
+        .expect("open lineitem.pax");
+        let n = src.num_blocks().min(4);
+        for i in 0..n {
+            let block = src
+                .read_block_projected(i, None, Some(&[qty_idx]))
+                .expect("read block")
+                .expect("block");
+            let zm = block.columns[0].zone_map.as_ref();
+            println!(
+                "块{i}: rows={} zone={:?}",
+                block.row_count,
+                zm.map(|z| (&z.min, &z.max))
+            );
+        }
+    }
 }
 
 fn lineitem_entity() -> EntityDef {
@@ -1378,36 +1414,36 @@ const TPCH_QUERIES: &[(&str, &str)] = &[
 
 /// BATCH-15 九期后续（用户指示"bench 值对拍要进例行"）：剪枝 on/off 双跑值对拍。
 ///
-/// 每查询跑两遍：PKS_ZONE_PRUNE=on（默认）与 =off，比对（行数 + 行值指纹）。
-/// 指纹 = 逐 batch 列序拼接的 FNV-1a——顺序敏感（ORDER BY 查询可检出乱序），
-/// 聚合查询可检出 SUM 丢行（Q6 误剪事故的静默形态）。差异即误剪实锤，
-/// panic 拒绝继续。开关：TPCH_VALUE_DIFF=1 启用（默认关——额外一整轮查询时间）。
-fn value_fingerprint<'a>(
+/// 每查询跑两遍：剪枝 on（默认）与 off（`set_zone_prune(false)`，行为等价剪枝
+/// 不存在），收全结果集（`cell_to_norm_string` 归一化行）后三档裁决：
+/// ①顺序敏感全等 → ✅；②顺序不同但**多重集相等** → ⚠️ 软差放行——ORDER BY
+/// 非唯一键的并列名次在两臂输入序不同时出不同排列，SQL 语义两臂皆合法
+/// （SF=10 Q18 (o_totalprice,o_orderdate) tie 实锤，2026-09-23）；③多重集
+/// 不等 → ❌ 硬差，panic 拒绝出报告（真丢行/错值，Q6 误剪同款静默形态）。
+/// 开关：TPCH_VALUE_DIFF=1 启用（默认关——额外一整轮查询时间）。
+fn value_rows<'a>(
     ctx: &'a PksSessionContext,
     rt: &'a tokio::runtime::Runtime,
-) -> impl Fn(&str) -> (usize, u64) + 'a {
+) -> impl Fn(&str) -> Vec<Vec<String>> + 'a {
     use futures::StreamExt;
     move |sql: &str| {
         rt.block_on(async {
-            let mut rows = 0usize;
-            let mut hash: u64 = 0xcbf29ce484222325;
+            let mut rows: Vec<Vec<String>> = Vec::new();
             let df = ctx.sql_dataframe(sql).await.expect("value_diff: plan");
             let mut stream = df.execute_stream().await.expect("value_diff: stream");
             while let Some(item) = stream.next().await {
                 let batch = item.expect("value_diff: batch");
-                rows += batch.num_rows();
-                // 列序敏感 FNV-1a：值按列序逐字节进哈希
-                for col in batch.columns() {
-                    let arr = col.to_data();
-                    for buf in arr.buffers() {
-                        for &b in buf.as_slice() {
-                            hash ^= b as u64;
-                            hash = hash.wrapping_mul(0x100000001b3);
-                        }
-                    }
+                for r in 0..batch.num_rows() {
+                    rows.push(
+                        batch
+                            .columns()
+                            .iter()
+                            .map(|c| cell_to_norm_string(c, r))
+                            .collect(),
+                    );
                 }
             }
-            (rows, hash)
+            rows
         })
     }
 }
@@ -1416,34 +1452,57 @@ fn value_fingerprint<'a>(
 fn run_value_diff(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) {
     println!("
 ═══ 值对拍：剪枝 on/off 双跑（TPCH_VALUE_DIFF=1）═══");
-    let fingerprint = value_fingerprint(ctx, rt);
-    let mut mismatches = Vec::new();
+    let rows_of = value_rows(ctx, rt);
+    let mut hard_mismatches = Vec::new();
+    let mut soft_ties: Vec<String> = Vec::new();
     for (label, sql) in TPCH_QUERIES {
         // 开：默认（hint 表正常产出）
         pks_db::datafusion::storage::set_zone_prune(true);
-        let on = fingerprint(sql);
+        let on = rows_of(sql);
         // 关：清空 hint 表 = 剪枝不存在
         pks_db::datafusion::storage::set_zone_prune(false);
-        let off = fingerprint(sql);
+        let off = rows_of(sql);
         pks_db::datafusion::storage::set_zone_prune(true);
-        let ok = on == off;
-        println!(
-            "  {label}: on=({} 行, fp={:#018x}) off=({} 行, fp={:#018x}) {}",
-            on.0,
-            on.1,
-            off.0,
-            off.1,
-            if ok { "✅" } else { "❌ 值不一致——剪枝误剪实锤" }
-        );
-        if !ok {
-            mismatches.push(label);
+
+        // 多重集比较须保留重复度：排序后逐行比（BTreeSet 会去重——
+        // on=[A,A,B] vs off=[A,B,B] 集合相等但多重集不等，是硬差不是软差）
+        let (mut on_sorted, mut off_sorted) = (on.clone(), off.clone());
+        on_sorted.sort();
+        off_sorted.sort();
+        let verdict = if on == off {
+            0 // 全等（含顺序）
+        } else if on_sorted == off_sorted {
+            1 // 多重集相等 = 并列名次乱序（软差）
+        } else {
+            2 // 多重集不等 = 真值差（硬差）
+        };
+        match verdict {
+            0 => println!("  {label}: {} 行 ×2 全等 ✅", on.len()),
+            1 => {
+                println!(
+                    "  {label}: {} 行，顺序敏感指纹不同但多重集相等 ⚠️ 软差（并列名次乱序，SQL 语义两臂皆合法）",
+                    on.len()
+                );
+                soft_ties.push((*label).to_string());
+            }
+            _ => {
+                println!(
+                    "  {label}: on={} 行 off={} 行，多重集不等 ❌ 值不一致——剪枝误剪实锤",
+                    on.len(),
+                    off.len()
+                );
+                hard_mismatches.push(*label);
+            }
         }
     }
-    if !mismatches.is_empty() {
+    if !soft_ties.is_empty() {
+        println!("  ⚠️ 软差 {} 项（{}）——多重集相等放行，已记录", soft_ties.len(), soft_ties.join(","));
+    }
+    if !hard_mismatches.is_empty() {
         panic!(
-            "值对拍失败：{} 个查询剪枝 on/off 结果不一致（{:?}）——zone 剪枝误剪，拒绝出报告",
-            mismatches.len(),
-            mismatches
+            "值对拍失败：{} 个查询剪枝 on/off 结果集（多重集）不一致（{:?}）——zone 剪枝误剪，拒绝出报告",
+            hard_mismatches.len(),
+            hard_mismatches
         );
     }
 }

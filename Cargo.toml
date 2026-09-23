@@ -929,6 +929,18 @@ name = "diag_out_of_range_insert"
 path = "examples/diag_out_of_range_insert.rs"
 required-features = ["sql-full"]
 
+# Q18 100vs58 分歧探针（2026-09-23）：HAVING SUM>300 子查询失效最小复现
+[[example]]
+name = "diag_q18_having"
+path = "examples/diag_q18_having.rs"
+required-features = ["sql-full"]
+
+# Q7 形状税归因（2026-09-23）：bench JOIN-ON 形式 vs 探针逗号 join+BETWEEN 的计划对比
+[[example]]
+name = "diag_q7_form"
+path = "examples/diag_q7_form.rs"
+required-features = ["sql-full"]
+
 # BATCH-28 归因探针：pks-native 23 条 mismatch（投影裁剪失灵/COUNT 错值）
 [[example]]
 name = "diag_projection_probe"

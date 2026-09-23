@@ -30,7 +30,11 @@ use pks_db::storage::pax_backend::utils::CompressionAlgo;
 /// 生成器指纹版本——**改生成逻辑/RNG/字段必须 bump**，旧数据集自动失效重物化。
 // v2（2026-08-28）：日期列 String→Date32（i64 日序数，plan36 §11.4 Q21 修复），
 // 旧数据集全部指纹失效自动重物化。
-const DATASET_GEN_VERSION: u32 = 2;
+// v3（2026-09-23）：**写侧帧格式世代纳入指纹**。九期 DEC128 zone scale 修复
+// （3d081bbc）改了 zone 帧写法但版本停在 v2——旧帧数据集（9/19 落盘）永远
+// "指纹命中"继续被当新帧用，SF=10 Q18 读出 ×100 错值被值对拍门禁抓包
+// （BATCH-15 十一期）。教训：**改磁盘帧格式 = 改生成逻辑**，同 bump。
+const DATASET_GEN_VERSION: u32 = 3;
 
 /// marker.json 的指纹结构
 #[derive(serde::Serialize, serde::Deserialize)]
