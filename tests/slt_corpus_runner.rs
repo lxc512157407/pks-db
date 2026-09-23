@@ -2278,6 +2278,10 @@ async fn slt_corpus_sweep() {
         );
         return;
     }
+    // plan57 P0-2 语料根自证（2026-09-24）：@all 挂死疑与根回退错位相关
+    // （SLT_CORPUS_DIR 未设时可能展开 sqlite-slt 622 文件而非 mysql-mtr 101），
+    // 起跑即打印根路径，挂死现场无需事后推断。
+    eprintln!("[slt-corpus] corpus_root={}", corpus_root.display());
     // 内存 watchdog（起跑前门）：低于阈值直接跳过本次执行，由驱动脚本重试。
     // 不落台账（一个记录都没跑，无意义），只打 stderr。
     let min_avail_commit_mb: u64 = env_or("SLT_MIN_AVAIL_COMMIT_MB", "8192")
@@ -2291,6 +2295,13 @@ async fn slt_corpus_sweep() {
     }
     let spec = env_or("SLT_FILES", DEFAULT_SMOKE);
     let files = expand_file_list(&spec, &corpus_root);
+    // plan57 P0-1 分段探针（2026-09-24）：@all 四连挂死零 RUN——区分挂在
+    // 枚举（本行不出）/read+炸弹过滤（下行不出）/首文件执行（RUN 不出）。
+    eprintln!(
+        "[slt-corpus] expand done: {} files (spec={})",
+        files.len(),
+        if spec.len() > 120 { "@all/..." } else { &spec }
+    );
     let max_file_mb: u64 = env_or("SLT_MAX_FILE_MB", "64").parse().unwrap_or(64);
     let caps = FileCaps {
         max_entries: env_or("SLT_MAX_ENTRIES_PER_FILE", "50")
@@ -2359,6 +2370,10 @@ async fn slt_corpus_sweep() {
         !runnable.is_empty(),
         "[slt-corpus] SLT_FILES 解析后无可执行文件（spec={spec}）"
     );
+    // plan57 P0-1 分段探针（2026-09-24）：过滤阶段完成（枚举 done → 本行之间
+    // = 逐文件 read_to_string + is_dangerous_sql 扫描）。@all 挂死若停在此
+    // 段之前，配合上行可钉死阶段归属。
+    eprintln!("[slt-corpus] filter done: {} runnable", runnable.len());
 
     let t0 = Instant::now();
     let mut halted_at: Option<usize> = None;

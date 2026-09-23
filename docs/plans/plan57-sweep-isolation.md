@@ -51,7 +51,7 @@
 
 | 候选 | 说明 | 证据等级 |
 |---|---|---|
-| **语料根回退错位** | `SLT_CORPUS_DIR` 未设时回退 candidates（pks-corpus/external/sqlite-slt 优先，否则 corpus/sqllogictest-src/test）——两者各 **622** 文件（含 391 个 random 大文件），@all 若回退到它则枚举+全量 read 过滤远重于 101 文件预期（2026-09-24 实测计数）；B33 两半实验显式列文件不受此影响，@all 受——**恰好解释"组合特异"** | 未排除，P0 第一查 |
+| **语料根回退错位** | `SLT_CORPUS_DIR` 未设时回退 candidates（pks-corpus/external/sqlite-slt 优先，否则 corpus/sqllogictest-src/test）——两者各 **622** 文件（含 391 个 random 大文件），@all 若回退到它则枚举+全量 read 过滤远重于 101 文件预期（2026-09-24 实测计数）；B33 两半实验显式列文件不受此影响，@all 受——**恰好解释"组合特异"** | **已实证（P0 探针双臂）**：默认根=sqlite-slt @all 展开 622；mysql-mtr 根=9566 原始 .test。@all ≠ 101 全量坐实 |
 | stderr 缓冲吞 RUN 行 | eprintln 无缓冲，低概率 | 弱 |
 | tokio runtime 启动挂起 | pks-native 同期通过，弱化 | 弱 |
 
@@ -62,6 +62,25 @@
 1. **枚举分段探针**：expand_file_list/过滤循环三处加阶段打印（枚举前/后、文件计数、过滤完成），@all 复现时直接看挂点。
 2. **语料根自证**：起跑打印 corpus_root 绝对路径 + 展开文件数——若回退到 sqlite-slt 622 文件，症候 B 大概率即解（修法：跑批脚本钉死 SLT_CORPUS_DIR 或 @all 前断言文件数）。
 3. 挂死现场 tasklist/procmon 留痕（句柄数/线程数/内存）。
+
+**P0 探针落地 + 首战战报（2026-09-24 当日，编译零错 + 双臂冒烟实证）**：
+
+三处探针已入 runner（corpus_root 自证 / expand done 计数 / filter done 计数，
+tests/slt_corpus_runner.rs:2281 附近起，冒烟三行 + RUN 进度行全绿）。
+**双臂实测解开"B33 组合特异"之谜**：`@all` 从不等于 101 文件全量——
+
+| 臂 | corpus_root | @all 展开 | 实测 |
+|---|---|---|---|
+| 默认（无 SLT_CORPUS_DIR） | sqlite-slt | **622 文件**（含 evidence/index/random 原始 SLT） | filter done: 622 |
+| SLT_CORPUS_DIR=mysql-mtr | mysql-mtr | **9566 文件**（mysql-test 全树原始 .test） | filter done: 9566 |
+
+B33 四连挂死的"@all 初始化阶段"真实负载是上述之一：要么 622 文件（当时
+若未设 SLT_CORPUS_DIR）的 read+炸弹过滤段，要么 9566 文件原始 .test 的
+枚举+扩展预处理段（MySQL 测试框架格式非转写 SLT）——都是远超预期的重
+负载且零 RUN 无法分层。**下一步（P0 收尾）**：按 B33 当时驱动脚本实际
+env 复现（查 target/slt-ledger-b33 台账内 env 记录或跑批脚本），探针三行
+定位精确挂点；若挂点=过滤段/预处理段，症候 B 直接降级为"负载预期错位"
+（非泄漏），修法=跑批脚本钉语料根 + @all 文件数断言。
 
 ### P1：症候 A 复现与量化（1-2 晚）
 
@@ -89,5 +108,5 @@
 
 ---
 
-*文档版本：v1.0（2026-09-24 立项）*
+*文档版本：v1.1（2026-09-24）——P0 探针落地 + 双臂实证 @all≠101 全量（sqlite-slt 622 / mysql-mtr 9566），B33"组合特异"主因定位待复现收口。v1.0（2026-09-24 立项）*
 *纪律声明：本文档所有"已排除"均附代码锚点可复核；所有"候选"均标证据等级，未实证不进结论。*
