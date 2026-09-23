@@ -43,6 +43,10 @@
    通过——**mysql-mtr-10pct 语料集 × @all 形态组合特异**。全量数字以两半合账
    口径入册（诚实标注），@all 挂死登记为 sweep runner 待查 bug（跨文件状态
    泄漏家族的第 7-10 观测，本次首次钉死"与语料内容无关"）。
+   **→ 已立项 plan57（2026-09-24，docs/plans/plan57-sweep-isolation.md）**：
+   十次观测时间线/症候分型（A 跑批中挂死 vs B @all 零 RUN）/假设分级与排查路线。
+   立项时实证更正一处旧措辞：runner 每文件新建 DB（slt_corpus_runner.rs:1578
+   工厂闭包），"每文件共享 DB"不成立——泄漏载体在进程全局态非 DB 实例。
 2. **取样分析脚本资产化**：b33_cluster_sample.py（簇签名聚类+真实 SQL 样例）
    / b33_analysis.py（功能定性）——后续批次的簇分析直接复用。
 3. 自伤类 bug 的教训（CROSS ON）：改写规则的**反例验证**（DF 认什么不认什么）
