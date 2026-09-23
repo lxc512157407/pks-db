@@ -116,6 +116,21 @@ tests/slt_corpus_runner.rs:2281 附近起，编译零错 + 冒烟三行全绿）
 2. **文件边界量化探针**：每文件边界 dump 进程句柄数/线程数/RSS/全局 map 长度（TASK_LOCKS 等），文件 1 vs 20 vs 38 对比曲线——斜率非零即坐实累积面。
 3. B28"跨进程传染"复核：干净机器窗口重演哨兵形态（当时同事进程同症状，无法排除机器级资源挤压，见用户级 AGENTS 内存纪律）。
 
+**P1 准备件就绪（2026-09-24，等待夜间独占窗口执行）**：
+
+- **边界探针**：`SLT_BOUNDARY_STATS=1` 启用（默认关零开销）——每文件边界打
+  `[boundary] i/N <file> file=<秒> free=<MB>`（复用 watchdog 同源
+  GlobalMemoryStatusEx，零新依赖；进程句柄/线程数需扩 windows-sys feature
+  而 Cargo.toml 在同事 WIP 面，本版以 free 曲线+耗时失速为判据，句柄曲线
+  随 Cargo 窗口补）。
+- **跑批脚本**：`scripts/plan57_soak38.sh`——内存起跑门（free<12GB ABORT，
+  实测门工作）+ 38 文件清单（expand 排序 1..38，末位=挂死位
+  group_min_max_ps_protocol）+ 两轮背靠背（区分"冷态一次"与"必现"）+
+  timeout 1800s（rc=124 即挂死复现，自动 tail 30 行取最后 RUN/boundary 尾）。
+  清单：target/p57_soak38.list。
+- **执行前置**：夜间独占窗口（同事任务退场，双检查证）；`cargo test --release`
+  首轮含冷构建链接（plan57 模型 R 提示的耗时面，属预期非挂死）。
+
 ### P2：修复决策门
 
 - **P0/P1 钉出单一根因** → 修源码点（正解）。
@@ -136,5 +151,5 @@ tests/slt_corpus_runner.rs:2281 附近起，编译零错 + 冒烟三行全绿）
 
 ---
 
-*文档版本：v1.3（2026-09-24）——修复三件当日落地（startup_halt 落账/write_ledger_files 抽函数/SLT_EXPECT_FILES 护栏），三路径验证全绿。v1.2：P0 收口裁决。v1.1：探针+双臂。v1.0：立项*
+*文档版本：v1.4（2026-09-24）——P1 准备件就绪（SLT_BOUNDARY_STATS 边界探针 + plan57_soak38.sh 两轮背靠背脚本），待夜间独占窗口执行。v1.3：修复三件落地。v1.2：P0 收口。v1.1：探针+双臂。v1.0：立项*
 *纪律声明：本文档所有"已排除"均附代码锚点可复核；所有"候选"均标证据等级，未实证不进结论。*

@@ -2292,6 +2292,26 @@ impl LedgerJson<'_> {
     }
 }
 
+/// plan57 P1 边界量化探针（2026-09-24）：文件边界资源快照。
+/// 症候 A 累积模型的判据曲线——斜率非零即坐实累积面。
+/// 口径：系统可用物理内存（MB）——复用 is_commit_exhausted 的
+/// GlobalMemoryStatusEx 同源调用（零新依赖/零新 feature），单独取值函数
+/// 仅为曲线输出（watchdog 是布尔熔断，这里是数值采样）。
+#[cfg(target_os = "windows")]
+fn boundary_avail_phys_mb() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut ms: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    ms.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    if unsafe { GlobalMemoryStatusEx(&mut ms) } == 0 {
+        return None;
+    }
+    Some(ms.ullAvailPhys / (1024 * 1024))
+}
+#[cfg(not(target_os = "windows"))]
+fn boundary_avail_phys_mb() -> Option<u64> {
+    None
+}
+
 #[tokio::test]
 async fn slt_corpus_sweep() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -2441,6 +2461,7 @@ async fn slt_corpus_sweep() {
 
     let t0 = Instant::now();
     let mut halted_at: Option<usize> = None;
+    let boundary_stats_on = std::env::var("SLT_BOUNDARY_STATS").is_ok();
     for (i, f) in runnable.iter().enumerate() {
         // 内存 watchdog（文件边界复查）：执行中内存爬升是 @all 事故的直接死因，
         // 起跑门挡不住。低于阈值即熔断：剩余文件记一笔 watchdog_halt，保留已跑结果。
@@ -2460,7 +2481,22 @@ async fn slt_corpus_sweep() {
         // 逐文件进度行：挂死/panic 时从日志直接看到最后一个进入的文件（rc=124
         // 无台账可查，无此行则只能盲二分）
         eprintln!("[slt-corpus] ({}/{}) RUN {rel}", i + 1, runnable.len());
+        let file_t0 = Instant::now();
         run_file(f, &rel, &corpus_root, &mut ledger, &caps).await;
+        // plan57 P1 边界量化探针（SLT_BOUNDARY_STATS=1 启用，默认关零开销）：
+        // 每文件边界采系统可用内存 + 单文件耗时——症候 A 累积模型判据曲线
+        // （38 文件 soak 时看斜率：单调下跌 + 耗时失速 = 累积坐实；平直 = 证伪）。
+        if boundary_stats_on {
+            let dt = file_t0.elapsed().as_secs_f64();
+            let free = boundary_avail_phys_mb()
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "n/a".into());
+            eprintln!(
+                "[boundary] {}/{} {rel} file={dt:.1}s free={free}MB",
+                i + 1,
+                runnable.len()
+            );
+        }
     }
     if let Some(i) = halted_at {
         ledger.add(
