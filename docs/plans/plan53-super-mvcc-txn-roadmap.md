@@ -19,7 +19,7 @@
 | 回滚成本 | **现有栈胜** | 缓冲丢弃零成本 vs GC/vacuum 子系统 |
 | 列存适配 | **现有栈胜** | 写缓冲→批列写天然合拍 vs 版本链敌视不可变列块（rotate 写放大） |
 | 嵌入式足迹 | **现有栈胜** | 无版本元数据无 GC 线程 |
-| 实现状态 | **现有栈胜** | 已落地已验证（TxnTableLock 标"保留勿动"）vs TimestampOracle 死管线 |
+| 实现状态 | **现有栈胜** | 已落地已验证（TxnTableLock 标"保留勿动"）vs MVCC 侧仅 TimestampOracle 时间戳基座在用（事务生命周期 + GC 推迟压缩，2026-07 落地）；版本链与旧版本读可见性为零（v1.1 勘误，原"死管线"过时） |
 | 快照成本 | **MVCC 胜** | 共享版本零拷贝读 vs 每事务物化一份 |
 | 写写并发粒度 | **MVCC 胜** | 仅冲突 key 竞争 vs 表级串行 |
 | 时间旅行 | **MVCC 胜** | AS OF 原生支持 vs 无 |
@@ -127,7 +127,7 @@
 | table_generations 机制 | 2.1 乐观验证的地基（已在 bump；DDL 路径不 bump 的坑 plan51 §5.2 已记录） |
 | plan46 v5 seq 挂点 | 2.3 的唯一格式依赖 |
 | 审计日志 / CDC | **不可挪用为版本链**（§1 堵死记录） |
-| TimestampOracle 死管线（AUDIT-SOP 类别 1 挂账） | 与本路线无关（它是行级 MVCC 遗产）；按孤儿决策树单独裁决删除或标注 |
+| TimestampOracle（时间戳基座） | 与本路线正交（2.1 乐观验证用 table_generations，不用它）。v1.1 勘误：原"死管线/AUDIT-SOP 类别 1 挂账"表述过时——2026-07-02（59cc04a3）起已接线事务生命周期（begin/commit/rollback，bitcask backend_helpers.rs / pax backend_impl.rs）与 GC 活跃事务推迟压缩（bitcask_backend/open.rs min_active_ts 咨询）；B1 缺口收窄为读路径可见性不查时间戳（get.rs/scan.rs 零引用，2026-09-24 复核仍成立） |
 | GroupCommitWal / bitcask WAL | 无关（崩溃恢复线不动，铁律 8） |
 
 ---
@@ -145,4 +145,5 @@
 
 ## 修订记录
 
+- v1.1（2026-09-24）：TimestampOracle 表述勘误——原"死管线"引 AUDIT-SOP B1 实例凭记忆误写（立项时 2026-09-19，GC/事务接线已于 07-02 存在）；复核修正为"时间戳基座已接线（事务生命周期 + GC 推迟压缩），版本链与读路径可见性仍为零"，§4 关系表同步更新（"与本路线无关"→"正交"）。B1 实例本身（读路径不查时间戳）经复核仍成立，SOP 不动。
 - v1.0（2026-09-19）：三轮讨论收敛立项——对位结论（三平四胜三负）/ 用户裁定（需求不以开源前后为转移）/ 钩子化两测试 / 三项正解 / 超 MVCC 矩阵 / 排期定位。

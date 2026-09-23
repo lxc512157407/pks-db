@@ -34,6 +34,14 @@
 > （registry 空 = 逐字节同计划）；② 已安装场景必须有延迟预算（单插件
 > ≤5% 端到端）并在插件文档写明；③ 插件实现禁持锁跨 batch（batch 粒度局部
 > 状态）。三条违反任意一条，该插件不予注册进 default。
+>
+> **`mutates_result` 分型标记**（plan51 P0-b 已交付，2026-09-24 回写）：
+> `PksHook::mutates_result()` 区分改写型/只读观测型——**默认 true（fail-closed）**，
+> 未显式声明只读的钩子一律按改写型处理，Arrow 列式直通（select.rs
+> try_arrow_passthrough）对其退避到 JSON 物化路径（忘声明 → 安全退避，
+> 非 fail-open 漏改写）；只读钩子（如 QueryAuditHook 类只记录不改行）显式
+> override 为 `false` 后不再拖垮直通。判入口 = `HookRegistry::any_result_mutator`
+> （registry 空时恒 false）。
 
 **迁移债务（P0 附带目标）**：RLS 读侧判断、脱敏列替换从 executor 主路径
 迁出为插件——消灭 §3.6 反模式的存量违例。
