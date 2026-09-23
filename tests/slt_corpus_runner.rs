@@ -2180,6 +2180,45 @@ struct LedgerJson<'a> {
     entries: &'a [LedgerEntry],
 }
 
+/// plan57 修复三件之一（2026-09-24）：台账落盘抽函数——起跑门熔断（startup_halt）
+/// 与正常收尾共用同一落账路径，"无产出"从此可查账（B33 四连零 RUN 误判根源）。
+fn write_ledger_files(manifest: &Path, ledger: &Ledger, corpus_root: &Path, spec: &str) {
+    let ledger_dir = manifest.join(env_or("SLT_LEDGER_DIR", "target/slt-ledger"));
+    std::fs::create_dir_all(&ledger_dir).expect("创建台账目录");
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let g = FileStats::default();
+    let js = LedgerJson {
+        generated_unix: ts,
+        corpus_root: corpus_root.to_string_lossy().to_string(),
+        files_spec: spec.to_string(),
+        elapsed_secs: 0.0,
+        pass_rate: 0.0,
+        global: &g,
+        kind_counts: &ledger.kind_counts,
+        fingerprints: &ledger.fingerprints,
+        files: &ledger.files,
+        entries: &ledger.entries,
+    };
+    let json_str = serde_json::to_string_pretty(&js).expect("序列化台账");
+    let md_str = js.to_markdown();
+    let json_path = ledger_dir.join(format!("slt-ledger-{ts}.json"));
+    let md_path = ledger_dir.join(format!("slt-ledger-{ts}.md"));
+    std::fs::write(&json_path, &json_str).expect("写台账 JSON");
+    std::fs::write(&md_path, &md_str).expect("写台账 MD");
+    // latest 快照（夜巡/人工直接看固定名）
+    std::fs::write(ledger_dir.join("slt-ledger-latest.json"), &json_str)
+        .expect("写 latest JSON");
+    std::fs::write(ledger_dir.join("slt-ledger-latest.md"), &md_str).expect("写 latest MD");
+    println!(
+        "[slt-corpus] 台账: {} 与 {}",
+        json_path.display(),
+        md_path.display()
+    );
+}
+
 impl LedgerJson<'_> {
     fn to_markdown(&self) -> String {
         let mut md = String::new();
@@ -2282,8 +2321,11 @@ async fn slt_corpus_sweep() {
     // （SLT_CORPUS_DIR 未设时可能展开 sqlite-slt 622 文件而非 mysql-mtr 101），
     // 起跑即打印根路径，挂死现场无需事后推断。
     eprintln!("[slt-corpus] corpus_root={}", corpus_root.display());
+    let spec = env_or("SLT_FILES", DEFAULT_SMOKE);
     // 内存 watchdog（起跑前门）：低于阈值直接跳过本次执行，由驱动脚本重试。
-    // 不落台账（一个记录都没跑，无意义），只打 stderr。
+    // plan57 修复三件之一（2026-09-24）：起跑门熔断也落台账——原"只打 stderr
+    // 无产出"的形态与挂死不可区分（B33 四连"零 RUN 挂死"误判根源），一行
+    // startup_halt 让无产出可查账。
     let min_avail_commit_mb: u64 = env_or("SLT_MIN_AVAIL_COMMIT_MB", "8192")
         .parse()
         .unwrap_or(8192);
@@ -2291,9 +2333,17 @@ async fn slt_corpus_sweep() {
         eprintln!(
             "[slt-corpus] ⚠️ 内存 watchdog 起跑前熔断：可用提交/物理内存低于 {min_avail_commit_mb}MB，跳过执行"
         );
+        let mut ledger = Ledger::default();
+        ledger.add(
+            "__startup__",
+            0,
+            "startup_halt",
+            "",
+            format!("起跑门熔断：可用提交/物理内存低于 {min_avail_commit_mb}MB（plan57：无产出≠挂死，落账可查）"),
+        );
+        write_ledger_files(&manifest, &ledger, &corpus_root, &spec);
         return;
     }
-    let spec = env_or("SLT_FILES", DEFAULT_SMOKE);
     let files = expand_file_list(&spec, &corpus_root);
     // plan57 P0-1 分段探针（2026-09-24）：@all 四连挂死零 RUN——区分挂在
     // 枚举（本行不出）/read+炸弹过滤（下行不出）/首文件执行（RUN 不出）。
@@ -2302,6 +2352,20 @@ async fn slt_corpus_sweep() {
         files.len(),
         if spec.len() > 120 { "@all/..." } else { &spec }
     );
+    // plan57 修复三件之三（2026-09-24）：@all 文件数护栏——语料根回退错位
+    // 防线（默认根 sqlite-slt @all=622 / mysql-mtr 全树=9566，均非预期集）。
+    // 预期数经 SLT_EXPECT_FILES 传入；超限 fail-fast 而非吞 6 小时跑批。
+    if let Ok(expect) = std::env::var("SLT_EXPECT_FILES") {
+        let expect: usize = expect.parse().unwrap_or(0);
+        if expect > 0 && files.len() > expect {
+            panic!(
+                "[slt-corpus] @all 展开 {} 文件 > 预期 {}——语料根疑似回退错位（corpus_root={}），检查 SLT_CORPUS_DIR",
+                files.len(),
+                expect,
+                corpus_root.display()
+            );
+        }
+    }
     let max_file_mb: u64 = env_or("SLT_MAX_FILE_MB", "64").parse().unwrap_or(64);
     let caps = FileCaps {
         max_entries: env_or("SLT_MAX_ENTRIES_PER_FILE", "50")
@@ -2467,39 +2531,7 @@ async fn slt_corpus_sweep() {
     }
 
     // ---- 台账落盘 ----
-    let ledger_dir = manifest.join(env_or("SLT_LEDGER_DIR", "target/slt-ledger"));
-    std::fs::create_dir_all(&ledger_dir).expect("创建台账目录");
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let js = LedgerJson {
-        generated_unix: ts,
-        corpus_root: corpus_root.to_string_lossy().to_string(),
-        files_spec: spec.clone(),
-        elapsed_secs: elapsed.as_secs_f64(),
-        pass_rate,
-        global: &g,
-        kind_counts: &ledger.kind_counts,
-        fingerprints: &ledger.fingerprints,
-        files: &ledger.files,
-        entries: &ledger.entries,
-    };
-    let json_str = serde_json::to_string_pretty(&js).expect("序列化台账");
-    let md_str = js.to_markdown();
-    let json_path = ledger_dir.join(format!("slt-ledger-{ts}.json"));
-    let md_path = ledger_dir.join(format!("slt-ledger-{ts}.md"));
-    std::fs::write(&json_path, &json_str).expect("写台账 JSON");
-    std::fs::write(&md_path, &md_str).expect("写台账 MD");
-    // latest 快照（夜巡/人工直接看固定名）
-    std::fs::write(ledger_dir.join("slt-ledger-latest.json"), &json_str)
-        .expect("写 latest JSON");
-    std::fs::write(ledger_dir.join("slt-ledger-latest.md"), &md_str).expect("写 latest MD");
-    println!(
-        "[slt-corpus] 台账: {} 与 {}",
-        json_path.display(),
-        md_path.display()
-    );
+    write_ledger_files(&manifest, &ledger, &corpus_root, &spec);
 
     // ---- 断言门 ----
     // require 依赖不满足的文件级跳过（skip_ext_require，DuckDB SkipTest 同款

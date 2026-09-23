@@ -47,6 +47,13 @@
    十次观测时间线/症候分型（A 跑批中挂死 vs B @all 零 RUN）/假设分级与排查路线。
    立项时实证更正一处旧措辞：runner 每文件新建 DB（slt_corpus_runner.rs:1578
    工厂闭包），"每文件共享 DB"不成立——泄漏载体在进程全局态非 DB 实例。
+   **→ P0 当日收口（plan57 v1.3）**：B33 同款 env（台账实锤 corpus/mysql-mtr-10pct
+   根）@all 复现 **101 文件 12.5s 全通过——runner 无罪**；"零 RUN 挂死"最佳
+   解释=起跑门熔断无台账（B33 时段内存挤压高发，输出仅一行消息 rc=0）或
+   release 冷构建链接耗时（stderr 未留存，两模型不可再分）。修复三件已落地：
+   startup_halt 落账（无产出从此可查账）+ write_ledger_files 抽函数 +
+   SLT_EXPECT_FILES @all 护栏。**症候 B 降级结案**（非状态泄漏，是"无产出
+   误判"+负载错位）；症候 A（38/101 同位挂死等）转 P1 soak 排查不变。
 2. **取样分析脚本资产化**：b33_cluster_sample.py（簇签名聚类+真实 SQL 样例）
    / b33_analysis.py（功能定性）——后续批次的簇分析直接复用。
 3. 自伤类 bug 的教训（CROSS ON）：改写规则的**反例验证**（DF 认什么不认什么）

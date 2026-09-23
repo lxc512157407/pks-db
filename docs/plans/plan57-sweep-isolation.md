@@ -63,24 +63,52 @@
 2. **语料根自证**：起跑打印 corpus_root 绝对路径 + 展开文件数——若回退到 sqlite-slt 622 文件，症候 B 大概率即解（修法：跑批脚本钉死 SLT_CORPUS_DIR 或 @all 前断言文件数）。
 3. 挂死现场 tasklist/procmon 留痕（句柄数/线程数/内存）。
 
-**P0 探针落地 + 首战战报（2026-09-24 当日，编译零错 + 双臂冒烟实证）**：
+**P0 探针落地 + 复现战报（2026-09-24 当日，两轮实证）**：
 
 三处探针已入 runner（corpus_root 自证 / expand done 计数 / filter done 计数，
-tests/slt_corpus_runner.rs:2281 附近起，冒烟三行 + RUN 进度行全绿）。
-**双臂实测解开"B33 组合特异"之谜**：`@all` 从不等于 101 文件全量——
+tests/slt_corpus_runner.rs:2281 附近起，编译零错 + 冒烟三行全绿）。
+
+**第一轮：双臂实测解开"B33 组合特异"之谜**——`@all` 从不等于 101 文件全量：
 
 | 臂 | corpus_root | @all 展开 | 实测 |
 |---|---|---|---|
-| 默认（无 SLT_CORPUS_DIR） | sqlite-slt | **622 文件**（含 evidence/index/random 原始 SLT） | filter done: 622 |
+| 默认（无 SLT_CORPUS_DIR） | sqlite-slt | **622 文件**（evidence/index/random 原始 SLT） | filter done: 622 |
 | SLT_CORPUS_DIR=mysql-mtr | mysql-mtr | **9566 文件**（mysql-test 全树原始 .test） | filter done: 9566 |
 
-B33 四连挂死的"@all 初始化阶段"真实负载是上述之一：要么 622 文件（当时
-若未设 SLT_CORPUS_DIR）的 read+炸弹过滤段，要么 9566 文件原始 .test 的
-枚举+扩展预处理段（MySQL 测试框架格式非转写 SLT）——都是远超预期的重
-负载且零 RUN 无法分层。**下一步（P0 收尾）**：按 B33 当时驱动脚本实际
-env 复现（查 target/slt-ledger-b33 台账内 env 记录或跑批脚本），探针三行
-定位精确挂点；若挂点=过滤段/预处理段，症候 B 直接降级为"负载预期错位"
-（非泄漏），修法=跑批脚本钉语料根 + @all 文件数断言。
+**第二轮：B33 同款 env 复现（关键反证）**——B33 台账内 env 实锤
+（`corpus_root=F:\...\corpus/mysql-mtr-10pct`，第三条臂，@all 恰好 101 文件，
+回退错位对 B33 现场不成立——他们设了 SLT_CORPUS_DIR）。同款 env 重跑：
+**101 文件 12.5s 全通过，runner 代码面无罪**。但复现过程撞上真实熔断：
+起跑 free 11GB 过门 → 执行中同事任务把 free 压到 4.2GB → watchdog 在
+2/101 文件处熔断（"可用提交内存低于 8192MB"消息 + 99 文件 watchdog_halt
+台账 + rc=0 正常退出）。
+
+**收口裁决（证据分级）**：
+
+1. **已实证**：runner 无挂死 bug——@all 101 文件 12.5s 干净通过（B33 同款 env）。
+2. **已实证**：内存挤压窗口下 watchdog 熔断真实发生且输出特征=少量 RUN 行
+   +熔断消息+正常退出（非挂死）。
+3. **高度可能（B33"零 RUN"的最佳解释，二选一均指向同修法）**：
+   - 模型 W：起跑门熔断（free<8GB）——输出仅一行"起跑前熔断"消息，无 RUN
+     无台账 rc=0，观察者无产出即判"挂死"。B33 时段（09-23 00:00~06:00）
+     恰是同事 soak/大构建内存挤压高发期；
+   - 模型 R：--release 冷构建 LTO 链接耗时——cargo 链接期零 RUN 零台账，
+     CPU 低（IO 等待），与"同事进程全退后仍挂"（自己还在链接）相容；
+     pks-native @all 同期通过 = 其二进制已缓存。
+   B33 原始 stderr 未留存（logs/ 仅余 09-07 soak），两模型不可再区分。
+4. **症候 A（38/101 group_min_max 同位挂死等老观测）不受本裁决影响**——
+   它有 RUN 行有位置，属执行期真挂死/慢，P1 soak 路线保留。
+
+**修复三件（2026-09-24 当日落地并三路径验证，同 commit）**：
+- ① 起跑门熔断落台账（`startup_halt` kind + `__startup__` 文件条目）——原
+  "只打 stderr 无产出"与挂死不可区分（B33 误判根源），落账后无产出可查账；
+  台账落盘抽 `write_ledger_files` 函数两路共用；
+- ② watchdog 执行中熔断消息已在（本轮实测有效，未动）；
+- ③ @all 文件数护栏：`SLT_EXPECT_FILES` 传入预期数，展开超限 fail-fast
+  panic 指路 SLT_CORPUS_DIR（语料根回退 622/9566 陷阱的免费保险）。
+  验证：正常路径（select1 台账结构无回归）/ 护栏臂（622>10 panic 带指路）/
+  startup_halt 臂（99999999MB 人为触发，kind_counts+entries 各一条）全绿；
+  测试残留已清（slt-ledger-p57v/p57repro/p57repro.log）。
 
 ### P1：症候 A 复现与量化（1-2 晚）
 
@@ -108,5 +136,5 @@ env 复现（查 target/slt-ledger-b33 台账内 env 记录或跑批脚本），
 
 ---
 
-*文档版本：v1.1（2026-09-24）——P0 探针落地 + 双臂实证 @all≠101 全量（sqlite-slt 622 / mysql-mtr 9566），B33"组合特异"主因定位待复现收口。v1.0（2026-09-24 立项）*
+*文档版本：v1.3（2026-09-24）——修复三件当日落地（startup_halt 落账/write_ledger_files 抽函数/SLT_EXPECT_FILES 护栏），三路径验证全绿。v1.2：P0 收口裁决。v1.1：探针+双臂。v1.0：立项*
 *纪律声明：本文档所有"已排除"均附代码锚点可复核；所有"候选"均标证据等级，未实证不进结论。*
