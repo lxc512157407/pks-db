@@ -80,6 +80,7 @@ fn setup_db_with_data(n: usize) -> PksDb {
     let db = PksDb::open_memory().unwrap();
     let users = EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

@@ -5,9 +5,9 @@
 //! 注意：值级比较经 ColumnValue（单值契约），等值判定用 values_equal 语义。
 
 use pks_db::storage::columnar_store::ColumnValue;
-use pks_db::storage::pax_backend::utils::{
-    read_pax_block_from_slice, read_pax_block_v3_from_slice,
-};
+// v4 读函数未在 utils/mod.rs re-export（仅 v3 有），走模块全路径
+use pks_db::storage::pax_backend::utils::pax_io_read::read_pax_block_from_slice;
+use pks_db::storage::pax_backend::utils::read_pax_block_v3_from_slice;
 use std::fs::File;
 use std::io::Read;
 

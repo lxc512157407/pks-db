@@ -184,17 +184,29 @@ fn bench_cache_hit(
         .cloned()
         .collect();
     let bench_observers = Arc::new(ObserverSystem::new());
+    // put/get 键维度扩参（order_by/pagination/distinct）后探针补默认参数；
+    // observers 走 as_ref()（&dyn TableChangeNotifier 签名）
     approx_cache.put(
-        &bench_observers,
+        bench_observers.as_ref(),
         "cache_bench_table",
         &cache_filters,
         &["name".into()],
+        &[],
+        None,
+        false,
         cache_data,
         500,
     );
 
     super::run_bench("Cache hit (binary memcpy)", 5000, 100, || {
-        let _ = approx_cache.get("cache_bench_table", &cache_filters, &["name".into()]);
+        let _ = approx_cache.get(
+            "cache_bench_table",
+            &cache_filters,
+            &["name".into()],
+            &[],
+            None,
+            false,
+        );
     })
 }
 

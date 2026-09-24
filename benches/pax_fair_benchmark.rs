@@ -13,6 +13,7 @@ use std::collections::HashMap;
 fn create_users_table(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "users".into(),
+        cluster_by: None,
         fields: vec![
             FieldDef {
                 name: "id".into(),

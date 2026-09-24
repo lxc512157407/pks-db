@@ -334,6 +334,7 @@ fn make_schema(name: &str, n_i64: usize, n_f64: usize, n_bool: usize, n_str: usi
 
     EntityDef {
         table_name: name.into(),
+        cluster_by: None,
         fields,
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
