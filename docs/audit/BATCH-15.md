@@ -237,6 +237,384 @@ duckdb_report}.md 01:52/00:49/01:03 版）：**PKS 859.8ms（09-06 账 1930.7ms 
 提速）/ 地板 753.7 / DuckDB 399.4——对 DuckDB 4.42x→2.15x，适配层税 2.25x→1.14x**；
 Q2（0.75x）/Q22（0.77x）已反超 DuckDB。
 
+**十二期（Q7 形状税归因 + 语料修正 + dyn filter 裁决，2026-09-23 上午）**：
+
+三形态对照实测（`examples/diag_q7_form.rs`，SF=10 新帧）：bench 现状 160.7ms
+（12 行）→ 补规范日期谓词 131.8ms（8 行）→ 谓词 + OR→UNION ALL 114.8ms（4 行）。
+①**bench Q7_SQL 缺规范 `l_shipdate BETWEEN '1995-01-01' AND '1996-12-31'`**
+（多扫 4 年、绝对值虚高 ~30%、行数 12 vs 规范 4-8）——已补（外层括号保证
+`(A OR B) AND C` 语义），三臂同常量自动同步，账本内一致；与 09-06 旧账 Q7
+逐题不再可比（语料变了）。②OR→UNION ALL 改写实测只省 13%（DF 已把 OR 下推为
+nation join filter，25→2 行提前过滤），通用 optimizer rule 需静态判互斥（判不了
+即重复计数错值）——**不做**。③EXPLAIN ANALYZE 显示 Q7 剩余大头 = 200 万中间行
+× 3 层 Partitioned HashJoin shuffle（每次 Repartition 100MB 级）。
+④**dynamic filter 裁决**：DF55 `enable_join_dynamic_filter_pushdown`（default=true）
+已从区间型（bounds）进化为 membership 型（小 build 侧 InList / 大 build 侧
+HashTableLookup，`shared_bounds.rs create_membership_predicate`）；plan39 S8 当年
+负优化（Q18 174→205ms）实测的是旧区间型——对连续键值域裁 0 行纯付 evaluate 税。
+PKS 侧接收协议 `PksScanExec::handle_child_pushdown_result` 已实现，
+`PKS_DYN_FILTER=1` 即开。**A/B 实测裁决（2026-09-23 10:33/10:48 干净窗口两轮，
+值对拍门全开 22/22 绿）**：membership 型 dyn filter 对 Q7 **无收益**——Q7 关
+51.3/48.6/51.2ms vs 开 53.5/64.8/52.3ms（轮次噪差内，无正向分离），Q18 开臂
+反慢 ~15%（67-81→83-93ms，每批 evaluate 税重现）。原因：supplier⋈lineitem 的
+build 侧全 1 万 suppkey（近乎全域），membership 裁不动；decode 占 Q7 的 ~90%
+（48.8/53.5ms），扫描侧行裁省不掉解码列帧成本。**裁决：维持默认关，此线关闭**
+——dyn filter 对"小 build 侧 + 行处理主导"负载才有意义，TPC-H 形状不吃。
+Q7 语料修正本身兑现 **112.1→53.5ms（2.1x，3 轮中位 53.5，单轮 48.6-64.8）**，
+与三形态探针预测（~50ms 量级）吻合。
+
+**十三期（投影感知块缓存，2026-09-23 午后）——cache_hits 恒 0 根治**：
+
+车道解码账本（`v5_lane_decode_dump` 新增 us/帧列，接进 bench 报告）裁决解码侧
+单帧成本已到地板：FORBP 0.99us/帧（147 万帧占 69.9%）、FSST 3.57、DICT 3.94、
+VAR 20.01（仅 8.9K 帧占 8.5% 不值得动）——"单帧再优化"路线关闭，剩余 FORBP
+税的形状是**帧数**不是帧成本。随即抓到真问题：**22 题 cache命中 恒 0/N**——
+`BlockCache` 查/存被 `projected.is_none()` 门槛拦住（全列读才缓存），而 DF 扫描
+永远带投影 → 同表同投影反复扫全部裸解码（值对拍双跑尤甚，147 万帧 ≥3 份冗余）。
+修复：缓存键 `usize` → `(usize, u64)`（块号 + 投影列集 FNV 指纹，None=u64::MAX
+占位），`read_block_projected` 投影路径接入 get/put；投影读出的 PaxBlock 列集
+即投影子集，绑定指纹复用安全（pax_lazy.rs:283/306 两点 + BlockCache 三处签名）。
+**验证（SF=10 值对拍门 22/22 绿 + warmup+3 轮）**：Q2/Q11/Q13/Q16 命中率 100%
+（第二遍 decode 0.0ms、I/O 0MB）、Q9 71%、Q18/Q21 部分；22 题合计 **955→843.6ms
+（-12%）**，对 DuckDB 2.39x→**2.11x**、对地板 1.12x。storage 1283/1283 零回归。
+**已知边界**：lineitem 多投影变体总和（每投影独立条目）超 2GB 默认预算时 LRU
+互踢（Q1/Q6/Q19 含 l_comment FSST 大帧仍 miss）——`PKS_BLOCK_CACHE_MB` 调大
+可吃进，属部署参数；大预算实验另测。
+**大预算实验（6GB，干净窗口复测，首跑撞同事编译作废）**：22 题 927.1ms——
+**比 2GB 的 843.6ms 反慢 10%**，且 Q1/Q6/Q19 依旧 0 命中。**修正归因（首判
+"列序指纹"被实测否决——fields 投影序同 SQL 确定性，排序救不了）**：三题
+miss 是真驻留超预算——Q1 投影 8 列，块解压驻留估算 8192 行 × 8 列 × 16B ≈
+1MB/块 × 5860 块 ≈ **5.8GB 单投影即超 6GB**（还与其它题投影竞争），LRU 自踢。
+②大预算反慢 10% = moka 大容量 LRU 维护开销 + weigher u32 饱和边界反噬。
+**裁决：默认 2GB 不动；宽投影查询的缓存命中要靠"帧级缓存"（存压缩帧
+~193MB/表而非解压块）才治本——架构改动，另立刀目不阻塞本期。**
+
+**十四期（帧级缓存 + DSQP 原生查询线，2026-09-23 白天窗口）——刀②落地 + 首份双线证据**：
+
+刀②帧缓存（frame_cache.rs，(块号,列号)→解码列帧 Arc，`PKS_FRAME_CACHE_MB`
+默认 1024）+ DSQP PaxQuery 原生查询（executor/pax_query.rs，operation
+"pax_query"，谓词/聚合直打 ChunkColumn，零 Arrow/零 DF，dispatch 单点路由）。
+**修源码五件（全部真实撞出，非预设）**：①`feed` 只吃 Num——Decimal 聚合列
+（lineitem 金额/数量主形态）全喂不进累加器（sum=0/avg=NULL）；②`cmp_ord`
+缺 Dec-vs-Num 臂——JSON 数值谓词界对 Decimal 列恒不命中；③`group_key` 的
+Dec 落 `_` 臂——不同金额塌同组；④**lazy 库 scan_columns 静默返回空**（Vec 版
+覆写只读 eager 驻留块，lazy_sources mmap 流无人读——SF=10 数据集四题全 0 行
+实锤；切 `scan_columns_iter`（lazy→流式 + eager/bitcask→trait 默认兜底））；
+⑤merge_chunks 缺 Shared 骨架臂（lazy 流首 chunk 天然 Shared，`SharedI64+SharedI64`
+落 `_` 报 variant mismatch——补 I64/F64/VarStr/Decimal128 的 Shared 骨架/来源
+全组合，产物归一 owned）。回归：pax_query 模块 8/8（+3 Decimal 锚），
+executor 全量 991/991。
+**SQL 线复测（SF=10，warmup1+3 轮，值对拍门 22/22 ✅）**：三轮
+839.7/852.8/849.5，中位 **849.6ms**（对 01:52 基线 859.8 仅 -1.2%）；Q1/Q6
+block cache 仍 0/5860。**8GB 帧缓存复测**：22 题每题中位合计 **805.3ms
+（-5.2%）**，改善来自窄投影题重扫；Q1/Q6/Q19 宽投影依旧 miss——**与十三期
+"真驻留超预算"结论一致：帧缓存治窄投影重扫，治不了宽投影首次扫描**。
+预期 ~700ms 未达成，差口 = 宽投影 4×DEC128 列 ~3GB/投影 + FSST 大帧，超
+默认 1GB 帧预算（部署参数，非代码缺陷）。
+**DSQP 原生基线（SF=10，examples/dsqp_pax_baseline.rs，首轮）**：
+Q1(形态，6 聚合+双列 GROUP BY) **1224.7ms** / Q6(全语义) **414.1ms** /
+Q12(单臂残形) 263.8ms / Q14(单表残形) 259.2ms；帧缓存命中 73%
+（126,282/173,162），解码全程仅 210.5ms。**值可对拍**：Q1 count_order=
+3,733,296、sum_base_price=188,401,118,946.03 与 SQL 线同量级同值。
+**结论（重要）：DSQP 原生线比 SQL+DF 线慢 22-44 倍（Q6 414 vs 18.8、
+Q1 1224.7 vs 27.9）——瓶颈不在存储解码（210ms/全程），而在执行器出口：
+谓词逐值 get_compact 枚举装箱 + 投影分支逐行 HashMap<String,Value> JSON
+物化。600 万行扫全表时出口行式化完全主导。"存储原生执行 vs 引擎+适配层"
+的首份直接证据：**适配层不是税，向量化流水线才是 SQL 线快的根源**；DSQP
+原生线要追平必须向量化谓词 + 列式聚合出口（下期刀目）**。
+过程注记：examples 显式 [[example]] 注册制（Cargo.toml），新 example 必须登记
+否则 `no example target named`；example 侧 PaxQuery 过 authorize 闸门须
+super_admin scope 包裹（PROBE authorize 匿名拦截实测）。
+
+**十五期（DSQP 执行出口去装箱，2026-09-24）——四题 -32%~-50%**：
+
+十四期定位瓶颈在执行器出口（装箱 + 逐行 position 字符串扫描 + 逐行键分配），
+本刀三处向量化：①typed 直读视图层（NumColView/StrColView/GroupColView——
+chunk 列一次 match 借成静态切片，值零装箱、字符串 &str 零分配；Compact 载体
+保留装箱 Fallback，行为等价）；②谓词 fast path（数值/字符串 typed 载体切片
+循环；**Dec 列走 i128 精确比较**与装箱路径 (Dec,Num) 臂逐字同构，防大额
+decimal 浮化失序；NULL 一律不放行含 $ne，三值逻辑与原路径严格一致）；
+③聚合主循环下标预解析（原每行每聚合列 field_names.position() 字符串扫描
+——Q1 5 聚合 × 580 万行 = 2900 万次）+ GROUP BY 键视图直读 + 键缓冲复用
+（原每行 Vec 新分配）。`feed`/`group_key` 装箱路径保留 `#[allow(dead_code)]`
+为对拍参照。
+**等价性**：新增 `typed_fastpath_parity_with_boxed_path` 对拍锚
+（parity_check：谓词掩码/累加器终态/组键三对全行全列逐值比对，含 NULL
+掩码与 Dec 列）+ 既有 9 测；executor 全量 992/992。
+**战果（SF=10 四题中位，十四期 → 十五期）**：Q1 1224.7→**664.6ms（-46%）**
+/ Q6 414.1→**206.4ms（-50%）** / Q12 263.8→**140.8ms（-47%）** / Q14
+259.2→**176.3ms（-32%）**。值核验：Q6/Q12/Q14 与十四期逐位相同；Q1 首行
+组不同（HashMap 迭代序），两组 count 和 = 6,000,000 恰为全表行数。解码
+账本不变（204.3ms），差值全部来自执行器出口。对 SQL 线差距收敛至 Q6
+206.4 vs 19.4ms（10.6×，十四期 21×）。
+**剩余瓶颈（下期刀序）**：①merge_chunks 全量 owned 物化（Q6 只需 4 列 ×
+600 万行却拷贝全部投影列；应 per-chunk 流式聚合免合并）；②逐行 HashMap
+entry 查找（可先按 chunk 预分组）；③投影分支仍逐行 JSON 物化（带 LIMIT
+的点查场景不痛，全表导出场景痛）。
+附带：pax_io_v5.rs 十四期遗留的 frame_cached 函数体单行粘连（3 行 945/2173/815
+字符）rustfmt 修复为 113 行规范格式（抽取→格式化→拼回，全文件无其余改动；
+v5 测试 17/17 绿零行为变化）。
+
+**十六期（免合并流式执行，2026-09-24）——四题再 -10%~-25%，累计 -39%~-60%**：
+
+十五期刀序第①项落地：`execute_pax_query` 重构为 **per-chunk 流水**——
+删除 `merge_chunks` 全量 owned 物化（原路径 Q6 4 列 × 600 万行投影列全量
+拷贝一遍；内存界从"全表 + 合并副本"降为"单 chunk + 组表"）。每 chunk
+独立建 typed 视图、求 live 掩码、喂聚合/投影（下标按名字解析在 chunk 循环
+内、行循环外）；聚合组表跨 chunk 共享，分组显示值首次遇见时物化一次。
+投影分支同步流式化：offset/limit 状态跨 chunk 累积，**LIMIT 命中即 break
+——scan_columns_iter 惰性使后续 chunk 不再解压**（点查场景收益，Q6 类
+全表谓词聚合不受此影响）。死码清除：`merge_chunks`/`append_column`
+（280 行，随流式化失去全部调用者）、`NumVal`/`at_raw`/`I64ColView`
+（十五期残留未用）。
+**等价性**：模块 9/9（含 parity 对拍锚）+ executor 全量 992/992；
+SF=10 值核验四题与十五期**逐位相同**（Q1 首行本轮恰好同组，
+count_order/sum_base_price 等 6 值逐位对上）。
+**战果（SF=10 中位，十四期→十五期→十六期）**：Q1 1224.7→664.6→**605.1ms**
+（累计 **-51%**）/ Q6 414.1→206.4→**180.0ms（-57%）** / Q12 263.8→140.8→
+**106.6ms（-60%）** / Q14 259.2→176.3→**158.8ms（-39%）**。对 SQL 线差距：
+Q12 收敛至 2.8×、Q14 7.0×、Q6 9.3×（十四期 21×）、Q1 21×（残形不含
+表达式聚合，非同语义可比）。解码账本恒定（202.6ms），两期提速全部来自
+执行器出口。
+**剩余瓶颈（下期刀序）**：①谓词求值仍逐行逐列（可位掩码化/分块批求值）；
+②投影出口逐行 HashMap JSON 物化（Q14 类全表残形的主导项，流式 JSON
+写出或 Arrow 载荷可再砍）；③`group_vals` 显示值仍走 get_compact 装箱
+（每组仅一次，非热点）；④SQL 线同题（Q6 19.4ms）胜在向量化过滤 + 列式
+聚合物理算子，DSQP 路径追平需列式谓词求值 + 零 JSON 出口，属架构刀。
+
+**十七期（位掩码 + 零分配组键 + 全局聚合快路径，2026-09-24）——第一档收官刀**：
+
+三件：①live 掩码 `Vec<bool>` → **u64 位字**（LiveBits，6M 行 6MB→750KB
+驻 L2；纯 count(*) 走 popcount 免行遍历）；②**零分配组键**——原路径
+`std::mem::take(key_buf)` 每行一次堆分配（Q1 580 万次 malloc）改为
+get_mut 借查优先、仅新组 clone；③**全局聚合快路径**——无分组列时本地
+累加器（原路径每行一次空键 HashMap entry 查找；Q6/Q14 形态），收尾产
+单行不再过空键 HashMap 兜底。
+**翻车与翻案（本轮最重要教训）**：首版把十六期既有的"已死行短路"
+（`if !live[i] continue`）在位掩码化时误删——Q6 180→248.8ms（+38%）、
+Q12 106.6→149.0（+40%）：多列谓词时第二、三列全量重扫已死行（Q6 第一
+列选择性过滤后仅剩 ~30% 活行，短路才是选择性谓词的主收益来源）。恢复
+短路后四题全部回落并刷新。**位掩码本身的收益小于短路，两者必须共存**。
+**等价性**：模块 13/13（+4 十七期锚：全局聚合快路径五函数/count(*)
+popcount/空集 SQL 语义/零分配组键行为不变）+ executor 全量 **996/996**；
+SF=10 值核验四题与十六期逐位相同。
+**战果（SF=10 中位，十六期→十七期）**：Q1 605.1→**578.8ms（累计 -53%）**
+/ Q6 180.0→**164.9ms（累计 -60%）** / Q12 106.6→**128.7ms（-51%，本期
++21% 回归后仍净优）** / Q14 158.8→**144.8ms（累计 -44%）**。Q12 本期
+反升 = 谓词只有 2 列且选择性弱（shipmode MAIL 占 1/7 + 日期窗 1/7），
+短路收益小而位掩码遍历成本相对高——形态依赖，登记不修（下期若做分块
+批求值一并解决）。对 SQL 线：Q6 8.5× / Q12 3.3× / Q14 6.4×。
+**第一档收官裁决**：十七期后剩余差距的结构 = 解码 ~50ms/题（物理地板）
++ 逐行解释执行残余。再往下需第二档架构刀（列式谓词批求值 + Arrow 出口），
+收益/风险比明显变差——**第一档到此收官，第二档立项进 plan 再动**。
+
+**十八期（DSQP hints 下推 + 两存储层真 bug，2026-09-24）——"点查是否更快"实测定案**：
+
+用户之问：DSQP 免解析/免计划/免 Arrow 转换，点查该比 SQL 快？实测答案
+**是——P1 主键等值 0.051ms vs SQL 0.62ms（12× 快）**，P3 等值限行 0.080ms
+vs 0.342ms（4.3× 快）。分析型 3.3~8.5× 慢 + 点查 4~12× 快 = DSQP 双面定位
+（点查/协议自洽主场，分析型让 SQL 线）——与最初"主打协议"设计吻合。
+本刀三件：①`compile_range_hints`（谓词→RangeHint 下推，DSQP 线此前空
+hints 吃不到 zone 剪枝；Eq 双向封口/同侧取紧/小数与 $ne 保守不下推）；
+②**修复 LazyChunkStream 空批次提前终止**（首批 8 块全剪 → stash 空 →
+`next_chunk` 返回 None → 消费方视为流终止，**后续命中块永不产出**——
+SF=10 l_pk∈[12340,12350] 首批 0-7 块全剪、命中块 12 → 0 行。存储层公共
+bug，所有带 key_range hint 的流式消费者都踩；改为循环领批直到产出/耗尽）；
+③**修复 delta 尾块 key_range 行过滤缺失**（r22 既有测试锚住该契约，长期
+被 bug②掩盖——空批断流使窗外尾行从未走到消费方；next_tail 补行过滤，
+I64/SharedI64 列 gather + 其他变体 Compact 重组）。另修 executor 十八期
+前置：谓词/聚合列补进 scan 投影（lazy 裁列后谓词列缺席 → eval_live_mask
+静默放行全表，count=600 万实测坐实；十四期潜伏 bug，eager 全列扫掩盖）。
+**归因方法论**：三次假设三次翻案（缓存污染→排除、zone 判定→手工对拍
+全 true、hint 值→插桩实值正确），最终靠"只打了 8 条 prune 日志"实锤
+next_chunk 单批语义——**静态推理 12 步不如一处定向插桩**。两个探针期望值
+错误（suppkey 值域/shipdate 窗外）由 SQL 裁判对平，非 bug。
+**回归**：storage 1283/1283（含 r22 契约复活）、executor 999/999 + 模块
+16/16、SF=10 四题值逐位不变且全线小刷新（Q1 563.3/Q6 155.4/Q12 100.7/
+Q14 136.7ms——修复让分析型也吃到 zone 红利）。
+
+**十九期（DSQP 执行器 chunk 级并行，2026-09-24）——四题 2.7~5.6×，DSQP
+分析型反超 DuckDB 推算线**：
+
+上帝视角审查前置：①DSQP 执行串行属实（pax_query.rs 顺序 for）而解块
+已并行（LazyChunkStream PARALLEL_BATCH into_par_iter）——并行收益预估
+修正为 3~5×（解块分摊 8 核）；②"Arrow 出口已有"过于乐观：encode_data_arrow
+入口仍是 Vec<HashMap> 逐行（arrow_util.rs for row in data），Arrow 只是
+最后包装——直拼出口需动 DsqpResponse 载荷结构（协议级，独立刀不做顺手）。
+本刀：聚合分支 chunk 间 rayon 并行——chunks collect（等待=并行解码水合）
+→ par_iter 逐 chunk 谓词+局部聚合（PartialAgg：全局累加器 / 局部组表，
+chunk_partial_agg 为十七期语义逐字搬移）→ AccState::merge_from 交换律
+归并（sum/count/min/max；**浮点 sum 结合序与串行差末位 ULP——与 SQL 线
+DataFusion 并行聚合同口径**，Q1 sum_base_price ...85.0201 vs 串行 ...85.3583
+为该差异，count/极值/整数逐位一致）。投影分支保持流式串行：LIMIT 早停
+依赖 chunk 顺序，且点查是 DSQP 主场（P1 12×）不动。
+**战果（SF=10 中位，十八期→十九期）**：Q1 563.3→**100.1ms（5.6×）** /
+Q6 155.4→**47.6ms（3.3×）** / Q12 100.7→**36.9ms（2.7×，追平 SQL 线
+38.5ms）** / Q14 136.7→**36.7ms（3.7×）**。对 SQL 线：Q1 3.5×、Q6 2.5×、
+Q12 **1.0×**、Q14 1.6×——十四期开局的 21~43× 全谱系收敛到 1.0~3.5×。
+点查复验零回归（P1 0.053ms / P3 0.091ms，投影分支未动）。
+**回归**：executor 全量 999/999 + 模块 16/16（全局/分组/popcount/空集
+语义锚全过——chunk_partial_agg 为逐字搬移，多 chunk 归并由 SF=10 5860
+chunk 四题值对拍实测覆盖）。
+**剩余空间裁决**：存储贴地（1.07~1.14× 地板）、引擎层 1.89× 属 DataFusion
+固有（地板/DuckDB）、DSQP 线已借自有架构资产（零拷贝+并行解码+免解析）
+在协议内形成全谱系竞争力。刀序遗留：Arrow 直拼出口（协议级）、FORBP
+SIMD 位解包（20~30%）。
+
+**二十期（聚类落盘 + bloom 点查剪枝，2026-09-24）——DSQP 线大赢、SQL 线
+净输 3.4%、混合裁决：聚类不进默认路径，留作 workload 感知能力**：
+
+上帝视角证据：55.1.0 基准 22 题报告里主力查询 zone 剪枝全零（Q1/Q6/Q12/
+Q14 0/5860，Q8 1660/1662 证明机制本身好）——数据生成器逐行随机化使块级
+min/max 等于全域，剪枝无物可剪。本刀：①bench 侧 TPCH_CLUSTER=1 聚类
+物化（gen_lineitem_stream 全量行按 l_shipdate 稳定排序后落盘，桶名 10c
+与随机桶互不覆盖，行内容/pk/行数零变化仅行序变）；②**bloom 生产接线**
+（idx v3 bloom 早已写入盘上但生产点读路径从未消费——仅测试在用，真 bug
+级沉睡资产）：LazyChunkStream 增 bloom_key（单点 key_range 构造期判定），
+fill_batch_stash 块级 bloom_may_contain 剪枝（pax_lazy.rs 新增
+bloom_available/bloom_may_contain，无假阴性、v1 缺位恒放行降级）。
+**DSQP 线（10c vs 10）**：Q6 47.6→27.1（1.8×）/Q12 36.9→17.4（2.1×）/
+Q14 36.7→29.3/Q1 100.1→92.2，谓词值逐位一致（revenue 12726918771.29 /
+count 315340 / n 2000570）；P2 日期窗 56.2→7.0ms（8×）。**聚类代价**
+：l_pk 物理乱序使 key_range 区间剪枝失效，P1 点查 0.05→9.97ms（200×）
+——bloom 接线后 1.47ms（恢复 6.8×，SQL 线同享 1.93→0.85ms）。**SQL 线
+22 题（10c vs 10，三轮中位+warmup）**：825.6 vs 798.7ms（**净输 3.4%**）
+——日期窗族大赢（Q12 37.7→23.4 / Q15 33.1→25.3 / Q20 30.4→24.9 / Q14
+21.8→17.6，zone 4937/5860=84% 剪枝率），join 族大输（Q18 77→119.9 /
+Q21 99.9→133.4）："随机桶"实为生成器天然 l_orderkey 有序，按 shipdate
+聚类摧毁 join 键局部性——VAR 车道解码 31.1→46.9ms（+51%）、I/O 变胖。
+Q6 零剪枝（0/5860）非 bug：谓词全在 quantity/discount/price（无日期列）
+，聚类键无剪枝力，正确行为。
+**裁决**：①聚类不翻默认（SQL 线整体净负）；②DSQP 分析/日期窗负载有
+2× 级收益——workload 感知选路（按聚类键选择数据布局）立为产品能力
+方向，flush 路径 cluster_by 落地需用户拍板（EntityDef 已有 cluster_by
+字段占位）；③bloom 接线无条件保留（聚类无关，随机桶点查零成本启用）
+。**回归**：storage 1283/1283 全绿；DSQP 探针 P1/P3 值正确。
+**plan44 对账**（用户指令"根据这几个和以前的继续优化"）：W4 字符串谓词
+下推核查——字符串范围下推已被七期修复（build_range_hints Str 臂产
+NumericOrStr::Str 界 + zone_map.rs Str×Str 字典序判交），同列多 filter
+的 hint 合并（tighten_low/high）也已支持；唯一缺口 LIKE 前缀推导，受益
+面仅 Q16/Q20（<5ms/798.7ms）不过 plan44 §5 自设 2x 门——**封存落账**。
+W1 免解压统计目录维持"默认关"（W0 实测净负裁决不翻）；W2/W3 上游线
+（OR join 形状 / 完美哈希聚合）维持挂起等 DF 窗口；W5-FSST 维持延后。
+
+**二十一期（DSQP 向量化谓词，2026-09-24）——单算子 I64 wordwise 落地，
+Q1 -6%、Q6/Q12/Q14 持平，收益量级诚实记小**：
+
+设计：eval_live_mask 拆两层——I64 typed 列 + **单算子 + Num 界**形态走
+eval_i64_wordwise（每 64 行一个 u64 keep 字批量合成，整字已死短路 +
+nulls 一趟判零快路径）；其余全部形态（双算子/Dec/Str/F64/Fallback）保
+持十五期逐行路径。**教训锚点（首轮翻车）**：初版把双算子也塞进
+wordwise（per-row is_none_or 二次判定），Q6 实测 +21%——双算子在逐行
+路径一次列遍历内联完成本就更优，wordwise 只赢在"每行 1 次位写 + 死字
+短路"的单算子形态。收紧后复测（三轮）：Q1 94.3（-6% vs 十九期 100.1）/
+Q6 46.3（持平 47.6）/Q12 36.7（持平 36.9）/Q14 37.1（持平 36.7），
+值逐位一致（revenue=12726918771.29 / count=315340 / n=2000570 /
+sum=100952121309.5995）。**判读**：谓词求值在 DSQP 四题墙钟占比已低
+（chunk 并行后主成本在解码+聚合），本刀收益 0~6% 量级——"向量化谓词
+2× 改善"的预期不成立，Q1 与 SQL 线 28.2ms 的差距主因在聚合分组器而非
+谓词。**回归**：executor 999/999 + 模块 16/16。下一刀裁决：DSQP 分组
+聚合的码上快路径（低 NDV 组键字典化，DuckDB 板斧①的我们层版——Q1 的
+3.5× 差距所在）优先级升到 Arrow 直拼出口之前。
+
+**二十二期（DSQP 分组码上聚合，2026-09-24）——负结果封存：DuckDB 板斧①
+在我们形态下不过门，Q1 主税重定位到聚合器分发**：
+
+设计（两轮）：①单列低基数码化（key_at u64 完美键→码表→Vec 槽位直积）
+——Q1 双列组键（returnflag+linestatus）不命中，白实现；②扩展多列码化
+（每列独立码 ≤65536 → 16 位拼包组合码 → 槽位直积，组数上限 64K 超限
+回退）——Q1 实测 95.0~99.1ms vs 二十一期基线 91.6~94.3（**净负**）。
+**归因**（这轮的真收获）：Q1 形态仅 6 组，组键 HashMap 查找本近似 O(1)
+小表，逐行 Vec 键哈希从来不是主税；DuckDB 板斧①的收益前提是"逐行字符串
+组键哈希贵"（其 compressed_materialization 压的是字符串键），我们十七期
+已用 key_at u64 键把该税消掉了。**Q1 真实主税 = feed_row 逐行聚合分发**
+（pax_query.rs:877：每活行 × 6 聚合 × match 分发 + AccState 更新，
+373 万活行 × 6 = 2240 万次分发）。码化两趟扫描（首遍码化 + 次遍拼包）
+比一趟 HashMap 反而多付。**处置**：码化路径整体移除（负收益不留门），
+代码处留二十二期封存注释锚；四题回基线档（92.0/91.6 复测）。**下一形态
+登记**：聚合器特化——按 spec 把 feed_row 的逐行 match 分发解开成
+列级特化循环（sum 列只累加、count 列只计数，6 聚合 × 373 万行分发
+→ 6 个独立紧循环），预期才是 Q1 对 SQL 线 3.3× 差距的正解。
+**回归**：executor 999/999 + 模块 16/16；值逐位一致。
+
+**二十三期（DSQP 聚合器特化，2026-09-24）——持平判读：分发税被高估，
+Q1 对 SQL 线的剩余差距定界在解码+行循环本身**：
+
+设计：compile_spec_agg_cols 预编译（全部聚合 ∈ {count,sum,avg} 且 typed
+数值视图 → SpecAggCol 数组），行循环 feed_row_spec 内联 (count++, sum+=,
+min/max 更新)，消 function 枚举 match 与 feed_at Option 分发；min/max/
+count_distinct/Fallback 回退 feed_row 通用路径。**首次测出 3~7× 全面劣化
++ 剧烈波动——环境污染（同事 5 rustc ~16GB + QQLive，free 1.4GB），全部
+作废**；等窗口（20 分钟轮询）后干净复测三轮：Q1 91.3/95.0/92.1 vs
+基线 91.6~94.3（**持平**），Q6/Q12/Q14 同持平，值逐位一致，executor
+999/999。**判读**：release 下 LLVM 已把 feed_row 的枚举 match/Option 分支
+预测优化到位（6 聚合小枚举在分支预测器里近似免费），二十二期的"2240 万
+次分发是主税"归因**被实测证伪**——分发税真实占比 ≪ 预估。特化路径保留
+（语义等价 + 不劣化 + 对未来更复杂聚合形态留扩展点），但 Q1 剩余差距
+（92 vs SQL 线 28.2ms）定界收窄到：**解码链（车道解码 46.9% share）+
+行循环访存模式本身**——即 plan39 已定案的"扫描解码链 2.2× 族"在 DSQP
+线的同款体现，属于刀② Arrow 直拼出口 / FSST/S1b 跟随池的领地，分组
+器与聚合器两条 DSQP 内部路径已双双排除。**教训锚**：①release 优化下的
+"分发税"直觉不可信，必须 A/B 实测（本册连续两期同教训）；②SF=10 四题
+探针对环境极敏感（free<10GB 即污染），测前必须过双确认门。
+
+**二十四期（Q13 税点考古 + 出口攒批刀，2026-09-24）——正负两面部：
+定向 3.2× 大赢 / 全量净输 14.6%，环境变量开门保收益面**：
+
+侦察链（q13_explain 探针）：Q13 3.02× 超地板（37.7 vs 12.5ms）税点
+= FilterExec `o_comment NOT LIKE '%special%requests%'` elapsed 237ms/
+32 分区（selectivity 100%——dbgen 无该子串，纯税）；join shape 健康
+（probe_hit 100%）。账闭合：37.7-12.5=25.2ms ≈ Filter 折墙钟差。地板
+对照（q13_floor_filter）：同谓词同数据 59.6ms/8 分区——4× kernel 税差。
+判别（q13_like_kernel 三形态）：validity bitmap 无关（52.3 vs 52.1ms），
+**批大小 2×**（8192 批 52.3ms vs 65K 批 26.6ms——like kernel 逐批
+matcher 构建固定成本）+ 分区并发重建 matcher 的剩余 ~2×。
+**刀**：PksScanExec Streaming unfold 出口攒批（状态三元组：chunk 暂存
++ batch 暂存 + 行计数，够 PKS_BATCH_ROWS 出一批，流尽冲刷；concat 在
+Arrow 层 concat_batches——plan38 S6 chunk 层 Shared→owned 拼接税不
+复发）。**定向收益**：Q13 37.7→11.3~12.8ms（3.2×，追平地板 12.5），
+Filter 237→26ms（9×），批 188→26；Q18 114.9→95.6（-17%）。
+**全量 A/B 判决（22 题）**：净输 14.6%（798.7→915ms，geomean 27.0→
+30.8）——Q13 -66%/Q18 -17%/Q16 -6% 之外 **17 题变慢**（Q12 +86%/
+Q15 +58%/Q14 +37%/Q2 +35%…）：高选择性剪枝/直出型查询的 concat
+拷贝税盖过批开销节省——攒批把"剪剩的小结果"拼大批纯属白拷。
+**处置**：默认回 0（关），PKS_BATCH_ROWS 环境变量开门定向启用（字符
+串谓词扫描型负载）；自适应选路（按谓词形态/选择性）登记为后续方向，
+需真实 workload 数据再裁。**回归**：pks-datafusion 492/492 两轮（开/
+关都绿）；22✓ 值级不变。**探针资产**：q13_explain / q13_floor_filter /
+q13_like_kernel 三 example 入册（计划考古/地板对照/kernel 判别三件套
+模式，后续税点考古可复用）。注：回退默认关后的基线复测（881/999ms 两
+轮）落在 QQLive+chrome 干扰窗口（free 0GB 档），数值作废——代码路径
+回退的确定性由 492 测 + batch_target=0 直通旧路径逻辑保证，干净窗口
+的基线重测留待补。
+
+**二十五期（自适应攒批：Like 感知选路，2026-09-24 夜）——链路打通，
+Q13 37.7→12.9ms（2.9×）默认生效；附带二十四期归因修正**：
+
+链路：supports_filters_pushdown 对 Like/SimilarTo 从 Unsupported 改声明
+**Inexact**（DF push_down_filter.rs:1154 实锤：Unsupported 谓词被直接丢弃
+不进 TableScan.filters——诊断 probe 86 次 scan 构造 has_like=0 命中）→
+Like 进 scan.filters → provider scan() 构造点 any_like 判定（AND 合取
+剥层，深 16 防）→ with_batch_target(65536) → PksScanExec unfold 出口
+攒批（二十四期机制）。语义零风险：我们不应用 Like（六算子外无 RangeHint
+无谓词），FilterExec 保留兜底，Inexact = "可能应用"。
+**实测**：探针三轮 Q13 12.8/13.3/13.7（Filter 23.9ms/25 批），bench
+Q13 13.1/12.9（达标）；pks-datafusion 492/492 两轮。**判读补充**：
+①上一轮 bench Q13=41 的"未命中"假象是 PKS_DEBUG_LIKE 探针自己的
+filters.to_string() 开销（86 次 × 每查询格式化）——诊断代码污染被
+当场识破；②晚间 Q12 41~46/Q15 34~38 vs 下午基线 23.4/25.3——二连跑
+分账 Q12 decode 39.7ms 占 total 46.5 的 86%（cache 0/5860 冷启动 +
+晚间盘速），且攒批开/关两臂同慢——**二十四期"Q12 +86% 是攒批 concat
+税"的归因需修正为"晚间 decode I/O 污染为主因"**，攒批真实代码税
+待明晨干净窗口重测定案（当前 22 题 891.7/29.9 是混合值）。诊断开关
+（eprintln 块）已移除入库。
+
+
+
+
+
+
+
 **五期全刀单**（探针先行 → 单刀 → 复测闭环，每刀独立验证）：
 一期 FORBP 位解包快路径（27.9→4.5us/帧）→ 二期整型直产 TypedColumn（→2.4us/帧）→
 三期 keys 批量 + 位图全零快路径（块级残差 115→46.9ms）→ 四期 DEC128 直产（Q6 decode

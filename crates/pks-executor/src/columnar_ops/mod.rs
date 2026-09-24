@@ -14,6 +14,10 @@
 // 必须以 pub mod 暴露给外部 crate 才能被集成测试访问（函数本身保持 #[allow(dead_code)]）
 pub mod columnar_join;
 mod columnar_read;
+pub mod pax_query;
+#[cfg(feature = "payload_formats")]
+mod pax_query_arrow;
+mod pax_query_tests;
 mod columnar_write;
 
 #[cfg(test)]

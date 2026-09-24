@@ -19,12 +19,13 @@ pub mod hot_region;
 /// 投机列拼装：写入路径旁路预构建（喂-拼-取-弃）
 pub mod speculative_columns;
 mod mod_helpers;
-mod pax_blocks;
+pub mod pax_blocks;
 mod pax_scan_filter;
 mod pax_table;
 mod pax_table_aggregate;
 pub mod pax_table_scan;
 pub mod pax_block_cache;
+pub mod frame_cache;
 pub mod pax_lazy_stream;
 mod pax_table_tiered;
 mod pax_table_write;
@@ -68,6 +69,7 @@ pub use pax_blocks::PaxBlock;
 pub use pax_table::PaxTable;
 pub use pax_table_aggregate::AggResult;
 pub use utils::CompressionAlgo;
+pub use utils::pax_lazy::LazyPaxSource;
 pub use utils::compute_zone_map;
 pub use utils::flush_table_to_file_with;
 

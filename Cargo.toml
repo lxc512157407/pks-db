@@ -808,6 +808,24 @@ name = "q789_explain"
 path = "examples/q789_explain.rs"
 required-features = ["manual-bench", "datafusion-integration"]
 
+# 二十四期：Q13 计划对比（双层聚合 3.02× 超地板异常税点定位）
+[[example]]
+name = "q13_explain"
+path = "examples/q13_explain.rs"
+required-features = ["manual-bench", "datafusion-integration"]
+
+# 二十四期对照：NOT LIKE 在纯 Arrow 地板口径的 FilterExec 成本对拍
+[[example]]
+name = "q13_floor_filter"
+path = "examples/q13_floor_filter.rs"
+required-features = ["datafusion-integration"]
+
+# 二十四期判别：LikeExpr kernel 级三形态对拍（validity/批大小归因）
+[[example]]
+name = "q13_like_kernel"
+path = "examples/q13_like_kernel.rs"
+required-features = ["datafusion-integration"]
+
 # plan39 S10 收益探针：字典编码引擎消费侧对拍（Dictionary group key 是否免 unwrap）
 [[example]]
 name = "dict_probe"
@@ -975,6 +993,36 @@ required-features = ["sql-compat"]
 [[example]]
 name = "diag_spatial"
 path = "examples/diag_spatial.rs"
+required-features = ["sql-full"]
+
+# BATCH-35 探针：函数长尾批量收编
+[[example]]
+name = "diag_fn_tail"
+path = "examples/diag_fn_tail.rs"
+required-features = ["sql-full"]
+
+# BATCH-38 探针：INSERT DEFAULT VALUES 替代形态接受度
+[[example]]
+name = "diag_insert_default"
+path = "examples/diag_insert_default.rs"
+required-features = ["sql-full"]
+
+# BATCH-39 探针：enum CREATE 半提交疑点
+[[example]]
+name = "diag_enum_halfcreate"
+path = "examples/diag_enum_halfcreate.rs"
+required-features = ["sql-full"]
+
+# BATCH-15 十四期探针：DSQP 原生查询基线（PaxQuery 直打 ChunkColumn，SF=10 同比对比）
+[[example]]
+name = "dsqp_pax_baseline"
+path = "examples/dsqp_pax_baseline.rs"
+required-features = ["sql-full"]
+
+# BATCH-15 十八期探针：点查对比（DSQP vs SQL 线）
+[[example]]
+name = "dsqp_point_probe"
+path = "examples/dsqp_point_probe.rs"
 required-features = ["sql-full"]
 
 # ── tests/ 重型脚本门控（2026-08-20 构建瘦身）──────────────────────────────

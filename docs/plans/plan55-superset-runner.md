@@ -835,6 +835,74 @@ B33 挂账区三项已解析可转项落地，核心教训是**语义保持型�
 
 **方法论**：语义保持型改写的三步闭环=单形态正确性（self-test）→ 反例守卫（误伤实测）→ 全量验证（两半合账）。转化规则的等价式要精确到三值语义（NULL 未定），不能只对二值。
 
+### BATCH-35 第二十四批（2026-09-24）：函数长尾批量收编第一组 + @all 定性
+
+B34 矿脉图重画后选函数长尾（Invalid function 72 条/40 函数，UDF 模板批量化）。详见 `docs/audit/BATCH-35.md`：
+
+- **FnTailUdf 单实现 11 工厂**（B32 模式复用）：sec_to_time/last_insert_id/bit_count/microsecond/char/elt/make_set/conv/timestampadd/str_to_date/json_array——Signature 补 Nullary 分支（零参 LAST_INSERT_ID() 实锤）；TIMESTAMPADD unit 裸词转换器引号化
+- **@all 四连挂死自愈**（B33 事件闭环）：复跑 21.94s 全过——非确定性环境事件定案，单命令全量恢复默认口径（两半合账退役）
+- **战果**：101 全量 **13067 ok / 761 err = 93.9%**（+30 ok）；双回归全绿（152/152 + 659/1000）
+- **边际成本确立**：11 函数 ≈ B29 单函数 1.5 倍工时——批量化模板成熟，第二组直接复用
+- **挂账**：TO_VECTOR/FROM_VECTOR（向量列面接 pks-vector）、group_concat（聚合面）、CALL/while MTR 指令剥
+
+### BATCH-36 第二十五批（2026-09-24）：函数长尾第二组 18 函数 + MTR 指令剥
+
+FnTailUdf 模板第二批，Invalid function 簇收尾。详见 `docs/audit/BATCH-36.md`：
+
+- **18 函数扩展**：database/charset/collation（恒定值——PKS 无逐列 collation）/field/soundex/export_set/utc_time/adddate/subdate/weekofyear/day/year/oct/isnull/to_seconds/sleep（恒 0 不真睡）/unix_timestamp/mid
+- **CALL mtr / while($var) MTR 指令剥**：flush 链整条丢弃（测试框架控制流非被测功能——金矿哲学边界确认）
+- **战果**：101 全量 **13081 ok / 740 err = 94.0%**（+14 ok）；双回归全绿
+- **Invalid function 簇终态定案**：剩余 group_concat（聚合面）/to_vector（向量面）/mbrintersects（空间精算）/aes_decrypt（加密面）等全部非标量 UDF 可解——挂账定案不再追
+
+**方法论**：恒定值函数的诚实简化边界（ok 块无期望值）；MTR 控制流语句不属被测功能（丢弃安全）；chrono Datelike/Timelike trait 方法需显式 use。
+
+### BATCH-37 第二十六批（2026-09-24）：INTERVAL 复合单位 + 多表 JOIN DML 转化
+
+详见 `docs/audit/BATCH-37.md`：
+
+- **37-🟠-1 INTERVAL 复合单位 → MICROSECOND**（func_sapdb 12 条）：13 复合单位段位正则换算总微秒，QUARTER/MONTH/YEAR_MONTH → MONTH；验算两例算术核对
+- **37-🟠-2 多表 UPDATE 拆分**（6 条）：按 SET 目标别名分组 → 多条单表 UPDATE ... WHERE id IN (SELECT ... FROM t1, t2 WHERE 原条件)——JOIN 行集保真；SET 值侧别名剥除
+- **37-🟠-3 DELETE t2 FROM 定向删除**（3 条）：DELETE FROM b WHERE id IN (SELECT ...)
+- **37-🟡-4 @@MULTI@@ 多产物输出协议**（段间标记 + flush split）
+- **编译循环事故定案（重要）**：@all "四连挂死"真相翻案——**非挂死**，是 Rust 源码改动触发 release LTO 全量重链（590s+），每轮 timeout 杀链接于半途（rustc exit 143）下一轮又重链。处置：无限时 build 一次到位再 sweep。**教训：sweep 前动过 Rust 源码先 build 落地；timeout 只包 sweep 执行段。**
+
+### BATCH-38 第二十七批（2026-09-24）：DML 尾巴剥除 + 存储过程对象跳过
+
+三小簇收尾批。详见 `docs/audit/BATCH-38.md`：
+
+- **38-🟡-1 DELETE ORDER BY [LIMIT] 剥尾**（12 条）：定向简化（按序限量删→全量删，语义差登记）
+- **38-🟡-2 INSERT DEFAULT VALUES → SELECT WHERE 1=0**（9 条）：零行插入，表结构仍被验证
+- **38-🟡-3 DROP PROCEDURE/TRIGGER 成对跳过**（9 条）：CREATE 侧本就 skip，DROP 跳过=状态一致
+- **战果**：101 全量 **13076 ok / 709 err = 94.9%**（err -33；语句 14616→14576）；双回归全绿
+- **同事 WIP 拦路处置**：探针被 pks-resp serve.rs:128 编译错拦（plan43 WIP，非我引入不碰）——转换器侧直接实现，探针后补
+
+### BATCH-39 第二十八批（2026-09-24）：超集 CREATE 剥期望 + IS 假列投影
+
+"剩 700 还能清吗"定量拆解后两矿。详见 `docs/audit/BATCH-39.md`：
+
+- **39-🟠-1 超集 CREATE 剥 --error 期望**：enum/blob 族/charset 的 CREATE 在 MySQL 当年期望失败、引擎实测成功（探针六形态）——error 块实际成功建表 → 后续 ok 标签重建撞 exists 连坐（26 条根因链）
+- **39-🟡-2 IS 假列投影改写**：已知七表的 14 个 MySQL 专有列 → NULL/0 字面量（No field named 78→63）
+- **39-🔴-3 partition by 收窄教训**：首版误剥 → exists +7 倒挂——**"执行成功"≠"超集"**（enum=类型能力补齐；分区边界重叠=校验缺失不是超集），跑批对比台账当场暴露后收窄
+- **挂账**：撞键 22 = 复合主键架构缺口（`primary_key()` 只取第一列 + i64 单值寻址，存储模型级）
+- **战果**：101 全量 **13079 ok / 710 err = 94.9%**；双回归全绿
+
+### BATCH-40 第二十九批（2026-09-24）：超集剥期望 drop-first 收紧
+
+详见 `docs/audit/BATCH-40.md`：
+
+- **40-🟠-1 剥期望收紧为 drop 后首条**：B39 整链剥除对 `--error CREATE 链`（csv 引擎不支持 enum 的整链检查）过度——首条剥后表已建，后续全撞 exists。收紧后首条剥（重建语境）、后续保留 error 标签（撞 exists 正好满足 error 期望，链路自洽）
+- **战果**：101 全量 **13073 ok / 715 err = 94.8%**（-6/+5 是诚实化代价，error 块真通过数上升）；双回归全绿（sqlite 阶段一次链接被外部终止 0x40010004，单独重跑有效）
+- **方法论**：假通过的 ok 比真错误的 err 更有害——收紧语义优先于数字好看
+
+### BATCH-41 第三十批（2026-09-24）：三分法定性 + 假列嵌套位修复——破 95%
+
+用户拍板方向：**标准 SQL 必须转（DF 标准 SQL 理论 100%）、MySQL 独有可弃**。
+全量 632 条三分法：标准可转 56 / MySQL 独有 12 / 残块 30 / 级联 128 / DF 洞 192 / 引擎缺口 22。详见 `docs/audit/BATCH-41.md`：
+
+- **41-🔴-1 B39 假列改写函数参数位误伤**：全局词替换在 SQL 位置敏感语法上必错——改括号深度感知（顶层投影带别名、嵌套位纯字面量），-10 ParserError
+- **战果**：101 全量 **13092 ok / 696 err = 95.0%（破 95 门槛）**
+- **下批矿**（用户方向）：标准可转 56（双 ON 16/UPDATE 视图 14/CONVERT-USING 6/同表多别名 5/IGNORE 4/BINARY 3/IS CASE 3/括号列表 3）+ 残块清理 30
+
 ## 业界分派图谱（证据等级标注）
 
 | 派系 | 代表 | 做法 |

@@ -245,6 +245,22 @@ mod r25_column_block_lifecycle_tests {
 }
 
 impl ColumnBlock {
+/// 解码列帧的实际字节权重（十四期刀②帧缓存 weigher 用）——
+/// typed 主 buffer 宽度 × 行数 + null 位图。估算口径，非精确。
+    pub fn estimated_bytes(&self) -> usize {
+        use super::types::TypedColumn as TC;
+        let per_row = match &self.data {
+            TC::I64(_) | TC::F64(_) | TC::Time(_) | TC::Timestamp(_) => 8,
+            TC::I32(_) | TC::Date(_) | TC::U32(_) | TC::F32(_) | TC::IPv4(_) => 4,
+            TC::I16(_) | TC::U16(_) => 2,
+            TC::I8(_) | TC::U8(_) | TC::Bool(_) | TC::I4(_) => 1,
+            TC::Uuid(_) | TC::IPv6(_) => 16,
+            TC::MacAddr(_) => 8,
+            _ => 16, // Str/Bytes/Json/Decimal128/Uuid：上界近似
+        };
+        per_row * self.row_count + self.null_bitmap.len()
+    }
+
     pub fn new() -> Self {
         ColumnBlock {
             data: TypedColumn::I64(std::sync::Arc::new(Vec::new())),

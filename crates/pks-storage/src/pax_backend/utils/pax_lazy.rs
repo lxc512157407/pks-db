@@ -62,6 +62,8 @@ pub struct LazyPaxSource {
     idx_blooms: Option<Vec<Vec<u8>>>,
     /// plan37 P0：解压块 LRU（跨查询共享；None = 禁用——预算 0 或未开）。
     block_cache: Option<crate::pax_backend::pax_block_cache::BlockCache>,
+    /// 十四期刀②：列帧解码缓存（(块号,列号)→解码产物 Arc）——宽投影    /// 跨投影共享单列条目，治 Q1/Q6/Q17/Q19/Q21 的块缓存 LRU 自踢。
+    frame_cache: Option<crate::pax_backend::frame_cache::FrameCache>,
 }
 
 impl LazyPaxSource {
@@ -177,6 +179,7 @@ impl LazyPaxSource {
             idx_stats,
             idx_blooms,
             block_cache: crate::pax_backend::pax_block_cache::BlockCache::from_env(),
+            frame_cache: crate::pax_backend::frame_cache::FrameCache::from_env(),
         })
     }
 
@@ -222,6 +225,28 @@ impl LazyPaxSource {
         self.blocks.len()
     }
 
+    /// 二十期：bloom 节是否可用（v3 idx 且已加载）。lazy 流单点 key_range
+    /// 剪枝的启用判据（构造期一次）。
+    pub fn bloom_available(&self) -> bool {
+        self.idx_blooms.as_ref().is_some_and(|b| !b.is_empty())
+    }
+
+    /// 二十期：块 bi 是否**可能**含 key（bloom 语义：false = 必不含可剪；
+    /// true = 可能含需解块——假阳性 ≈1% @10bit/key，扫描层兜底）。
+    /// bloom 缺位/v1 → true 恒放行（降级不剪枝）。
+    pub fn bloom_may_contain(&self, bi: usize, key: i64) -> bool {
+        let Some(blooms) = self.idx_blooms.as_ref() else {
+            return true;
+        };
+        let Some(bm) = blooms.get(bi) else {
+            return true;
+        };
+        if bm.is_empty() {
+            return true; // absent → 不剪
+        }
+        pks_format::bloom::bloom_contains(bm, &key.to_le_bytes(), 10, 0)
+    }
+
     /// idx v2 聚合统计（每列 null/distinct，按实体字段位索引）。
     /// v1 idx / 统计节损坏 → None。
     pub fn idx_column_stats(&self) -> Option<&[IdxColumnStats]> {
@@ -257,7 +282,7 @@ impl LazyPaxSource {
         if let Some((lo, hi)) = key_range
             && (kmax < lo || kmin > hi) {
                 return Ok(None); // 块 key 区间与查询区间交空——跳过
-            }
+        }
         let start = offset as usize;
         let end = self
             .blocks
@@ -280,9 +305,15 @@ impl LazyPaxSource {
         // 同一 LazyPaxSource 的块号与 mmap 偏移一一对应，稳定不变）。
         // 注：仅全列读（projected.is_none()）才进缓存——投影读返回的 PaxBlock
         // 非投影列为空，缓存会污染后续全列读；Tpc-h 投影读为主，0 命中属预期。
+        // BATCH-15 十三期：投影感知键——键 = (块, 投影指纹)，
+        // 投影读（DF 扫描主路径）也进缓存——同投影重扫
+        // 免解码（原 projected.is_none() 门槛使 cache_hits 恒 0）。
+        let proj_sig = crate::pax_backend::pax_block_cache::BlockCache::proj_signature(
+            projected,
+            self.num_columns,
+        );
         if let Some(cache) = &self.block_cache
-            && projected.is_none()
-            && let Some(hit) = cache.get(i)
+            && let Some(hit) = cache.get(i, proj_sig)
         {
             LAZY_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
             return Ok(Some((*hit).clone()));
@@ -291,7 +322,14 @@ impl LazyPaxSource {
         let slice = &self.mmap[start..end];
         LAZY_IO_BYTES.fetch_add(slice.len() as u64, Ordering::Relaxed);
         let (block, _consumed) = if self.format_v5 {
-            super::pax_io_v5::read_pax_block_v5_from_slice(slice, self.num_columns, projected)?
+            // 十四期刀②：帧缓存路径——miss 列解码后回填，命中列零解码
+            super::pax_io_v5::read_pax_block_v5_frame_cached(
+                slice,
+                self.num_columns,
+                projected,
+                i,
+                self.frame_cache.as_ref(),
+            )?
         } else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -303,10 +341,9 @@ impl LazyPaxSource {
         if block.estimated_size == 0 {
             block.estimated_size = block.row_count * block.columns.len() * 16;
         }
-        if let Some(cache) = &self.block_cache
-            && projected.is_none() {
-                return Ok(Some((*cache.put(i, block)).clone()));
-            }
+        if let Some(cache) = &self.block_cache {
+            return Ok(Some((*cache.put(i, proj_sig, block)).clone()));
+        }
         Ok(Some(block))
     }
 

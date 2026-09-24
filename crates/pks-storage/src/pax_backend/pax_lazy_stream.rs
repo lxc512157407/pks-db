@@ -32,8 +32,14 @@ use rayon::prelude::*;
 use pks_common::entity::EntityDef;
 use pks_common::error::{PksError, PksResult};
 use pks_common::storage_backend::ColumnarChunk;
+use pks_common::storage_backend::NullMask as NullMaskAlias;
 use crate::pax_backend::pax_table_scan::lazy_block_chunk;
 use crate::pax_backend::utils::pax_lazy::LazyPaxSource;
+
+/// 十八期：null 掩码行 gather（delta 尾块 key_range 行过滤用）
+fn mask_gather(bits: &[bool], live: &[usize]) -> Vec<bool> {
+    live.iter().map(|&i| bits.get(i).copied().unwrap_or(true)).collect()
+}
 
 /// 批量解码窗口（fetch_add 一次独占领取的块数；批内 rayon 块级并行）。
 const PARALLEL_BATCH: usize = 8;
@@ -57,6 +63,12 @@ pub struct LazyChunkStream {
     src: Arc<LazyPaxSource>,
     block_cursor: AtomicUsize,
     key_range: Option<(i64, i64)>,
+    /// 二十期：单点 key_range（主键等值 lo==hi）时的 bloom 剪枝键——
+    /// 聚类表（按非主键列排序）块间主键乱序，key_range 区间剪枝失效退化
+    /// 近全扫（SF=10 实测 l_pk 点查 0.05→9.97ms）；idx v3 bloom 不依赖
+    /// 键序（每块独立概率结构，无假阴性），块级判定追加 contains。
+    /// bloom 缺位（v1 idx）→ None 恒不剪，行为与旧版一致。
+    bloom_key: Option<i64>,
     entity: EntityDef,
     fields: Vec<String>,
     delta_keys: Arc<HashSet<i64>>,
@@ -110,9 +122,16 @@ impl LazyChunkStream {
                     .collect(),
             )
         };
+        // 二十期：单点窗（等值）且 bloom 在，才启用（构造期一次判定，
+        // 先判后移——src 随后 move 进结构体）
+        let bloom_key = match key_range {
+            Some((lo, hi)) if lo == hi && src.bloom_available() => Some(lo),
+            _ => None,
+        };
         Self {
             src,
             block_cursor: AtomicUsize::new(0),
+            bloom_key,
             key_range,
             entity,
             fields,
@@ -208,19 +227,25 @@ impl LazyChunkStream {
     /// **独占**领取一个块区间，批内 rayon 块级并行解码（plan37.2 模型，见类型
     /// 文档——段互不相交零锁，余量留在本线程零共享）。
     pub fn next_chunk(&self) -> Option<PksResult<ColumnarChunk>> {
-        // 余量直取（流私有 stash；锁只护 pop，无解码）
-        if let Some(item) = self.stash.lock().ok().and_then(|mut q| q.pop_front()) {
-            return Some(item);
-        }
+        // 十八期修复（点查探针挖出的公共 bug）：整批被剪枝（key_range/zone/
+        // delta 全覆盖）时 stash 为空——原实现直接返回 None，消费方视为流
+        // 终止，**后续块永远不产出**（SF=10 实测 l_pk∈[12340,12350]：首批
+        // 8 块全剪 → 0 行，而命中块在第 12 块）。改为循环领批直到产出或耗尽。
+        loop {
+            // 余量直取（流私有 stash；锁只护 pop，无解码）
+            if let Some(item) = self.stash.lock().ok().and_then(|mut q| q.pop_front()) {
+                return Some(item);
+            }
 
-        // 独占领取一个块区间
-        let start = self.block_cursor.fetch_add(PARALLEL_BATCH, Ordering::Relaxed);
-        if start >= self.src.num_blocks() {
-            return self.next_tail();
+            // 独占领取一个块区间
+            let start = self.block_cursor.fetch_add(PARALLEL_BATCH, Ordering::Relaxed);
+            if start >= self.src.num_blocks() {
+                return self.next_tail();
+            }
+            let end = (start + PARALLEL_BATCH).min(self.src.num_blocks());
+            self.fill_batch_stash(start, end);
+            // 空批（全剪）时回到循环头继续领下一批
         }
-        let end = (start + PARALLEL_BATCH).min(self.src.num_blocks());
-        self.fill_batch_stash(start, end);
-        self.stash.lock().ok().and_then(|mut q| q.pop_front())
     }
 
     /// 批区间 → 批内 rayon 块级并行解码，产出按序写入流自身 stash。
@@ -233,9 +258,19 @@ impl LazyChunkStream {
         let projected = self.projected_cols.as_deref();
 
         let col_hints = &self.col_hints;
+        let bloom_key = self.bloom_key;
         let results: Vec<PksResult<ColumnarChunk>> = (start..end)
             .into_par_iter()
-            .map(|i| match self.src.read_block_projected(i, key_range, projected) {
+            .map(|i| {
+                // 二十期：单点 key_range 的 bloom 剪枝（解块前，O(bit)）。
+                // 聚类表主键乱序使 key_range 区间剪枝失效，bloom 以概率
+                // 结构补位（无假阴性）；假阳性块照旧解块，扫描层兜底。
+                if let Some(key) = bloom_key
+                    && !self.src.bloom_may_contain(i, key)
+                {
+                    return Ok(None);
+                }
+                match self.src.read_block_projected(i, key_range, projected) {
                 Ok(None) => Ok(None), // 剪枝跳过
                 Ok(Some(block)) => {
                     // BATCH-15 八期：delta 空短路——delta_keys.is_empty() 时
@@ -286,6 +321,7 @@ impl LazyChunkStream {
                     context: format!("lazy block read failed (table {table})"),
                     source: e,
                 }),
+            }
             })
             .filter_map(|r| match r {
                 Ok(Some(chunk)) => Some(Ok(chunk)),
@@ -303,12 +339,65 @@ impl LazyChunkStream {
     fn next_tail(&self) -> Option<PksResult<ColumnarChunk>> {
         let t = self.tail_cursor.fetch_add(1, Ordering::Relaxed);
         let slot = self.tail.get(t)?;
-        match slot.lock() {
-            Ok(mut g) => g.take().map(Ok),
-            Err(_) => Some(Err(PksError::Internal(
-                "lazy delta 尾块锁中毒".to_string(),
-            ))),
-        }
+        let chunk = {
+            let mut g = match slot.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Err(PksError::Internal("lazy delta 尾块锁中毒".into())));
+                }
+            };
+            g.take()?
+        };
+        // 十八期修复（r22 契约 + 点查探针挖出）：delta 尾行补 key_range
+        // 行级过滤——尾块不参与块级剪枝（无 zone map），但行过滤语义与
+        // stable 块一致（窗外行不产出）。此前该缺失被"空批次提前终止"
+        // bug 掩盖：流在尾块之前就断了，窗外尾行从未走到消费方。
+        let filtered = match self.key_range {
+            Some((lo, hi)) => {
+                let keep: Vec<usize> = chunk
+                    .keys
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, k)| (lo..=hi).contains(k))
+                    .map(|(i, _)| i)
+                    .collect();
+                if keep.is_empty() {
+                    return self.next_tail(); // 本尾块全在窗外 → 继续下一尾块
+                }
+                pks_common::storage_backend::ColumnarChunk {
+                    keys: keep.iter().map(|&i| chunk.keys[i]).collect(),
+                    columns: chunk
+                        .columns
+                        .iter()
+                        .map(|c| {
+                            use pks_common::storage_backend::ChunkColumn;
+                            match c {
+                                ChunkColumn::I64 { values, nulls } => ChunkColumn::I64 {
+                                    values: keep.iter().map(|&i| values[i]).collect(),
+                                    nulls: NullMaskAlias::new(mask_gather(nulls.bits(), &keep)),
+                                },
+                                ChunkColumn::SharedI64 { values, nulls } => ChunkColumn::SharedI64 {
+                                    values: std::sync::Arc::new(keep.iter().map(|&i| values[i]).collect()),
+                                    nulls: std::sync::Arc::new(NullMaskAlias::new(mask_gather(nulls.bits(), &keep))),
+                                },
+                                _ => {
+                                    // 其他变体逐值 Compact 重组（尾块行数 =
+                                    // delta 行数，量级小，无热路径顾虑）
+                                    let mut out = Vec::with_capacity(keep.len());
+                                    for &i in &keep {
+                                        out.push(c.get_compact(i));
+                                    }
+                                    ChunkColumn::Compact(out)
+                                }
+                            }
+                        })
+                        .collect(),
+                    field_names: chunk.field_names.clone(),
+                }
+            }
+            None => chunk,
+        };
+        Some(Ok(filtered))
     }
 }
 

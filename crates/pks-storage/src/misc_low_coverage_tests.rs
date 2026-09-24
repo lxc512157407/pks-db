@@ -88,8 +88,8 @@ mod block_cache_tests {
     fn with_budget_mb_put_no_panic() {
         let cache = BlockCache::with_budget_mb(16);
         // put 不 panic 即可（内部可能因 budget 太小而跳过缓存）
-        cache.put(0, PaxBlock::new(1));
-        let _ = cache.get(0);
+        cache.put(0, u64::MAX, PaxBlock::new(1));
+        let _ = cache.get(0, u64::MAX);
     }
 
     #[test]
@@ -101,7 +101,7 @@ mod block_cache_tests {
     #[test]
     fn get_missing_returns_none() {
         let cache = BlockCache::with_budget_mb(1);
-        assert!(cache.get(999).is_none());
+        assert!(cache.get(999, u64::MAX).is_none());
     }
 }
 

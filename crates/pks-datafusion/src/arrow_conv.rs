@@ -893,6 +893,8 @@ pub fn columnar_chunk_into_record_batch(
 /// `nulls` 全 false 时省略 validity buffer（Arrow 无 null 语义）。
 /// 注：arrow 门面未转出 `ArrowNativeType` trait，故按用到的具体类型
 /// （i64/i32/f64）各写一个薄封装，共享本组装逻辑。
+// BATCH-15 十四期刀①：validity 中转消除（原 !x→Vec<bool>→NullBuffer::from 两道全量；
+// null_count 已缓存 OnceLock，无 null 免 validity 分配直接返）。
 fn primitive_data_builder(
     dt: DataType,
     len: usize,
@@ -900,13 +902,22 @@ fn primitive_data_builder(
     nulls: NullMask,
 ) -> ArrowResult<ArrayRef> {
     let mut b = ArrayDataBuilder::new(dt).len(len).add_buffer(values_buf);
-    if nulls.iter().any(|&x| x) {
-        // ChunkColumn.nulls：true = NULL；Arrow validity：true = 有效 → 取反
-        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
-        b = b.nulls(Some(NullBuffer::from(validity)));
+    if nulls.null_count() > 0 {
+        b = b.nulls(Some(nullmask_to_validity(&nulls, len)));
     }
     Ok(make_array(b.build()?))
 }
+
+/// NullMask(true=NULL) → Arrow NullBuffer(validity=true 有效)
+/// 零中转位图打包（单道压缩，免 Vec<bool> 中转）。
+fn nullmask_to_validity(nulls: &NullMask, len: usize) -> NullBuffer {
+    let mut builder = datafusion::arrow::array::builder::NullBufferBuilder::new(len);
+    for i in 0..len {
+        builder.append(!nulls.get(i).copied().unwrap_or(true));
+    }
+    builder.finish().expect("NullBufferBuilder len>0 yields buffer")
+}
+
 
 fn primitive_i64_from_parts(dt: DataType, values: Vec<i64>, nulls: NullMask) -> ArrowResult<ArrayRef> {
     primitive_data_builder(dt, values.len(), Buffer::from_vec(values), nulls)
@@ -956,10 +967,9 @@ fn primitive_shared<T: SharedNative>(
         )
     };
     let mut b = ArrayDataBuilder::new(dt).len(nulls.len()).add_buffer(buf);
-    if nulls.iter().any(|&x| x) {
-        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
-        b = b.nulls(Some(NullBuffer::from(validity)));
-    }
+    if nulls.null_count() > 0 {
+        b = b.nulls(Some(nullmask_to_validity(&nulls, nulls.len())));
+        }
     Ok(make_array(b.build()?))
 }
 
@@ -997,10 +1007,9 @@ fn utf8_shared_from_parts(
         .len(nulls.len())
         .add_buffer(Buffer::from_vec(offs))
         .add_buffer(bytes_buf);
-    if nulls.iter().any(|&x| x) {
-        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
-        b = b.nulls(Some(NullBuffer::from(validity)));
-    }
+    if nulls.null_count() > 0 {
+        b = b.nulls(Some(nullmask_to_validity(&nulls, nulls.len())));
+        }
     Some(make_array(b.build().ok()?))
 }
 
@@ -1022,11 +1031,9 @@ fn boolean_from_parts(values: Vec<bool>, nulls: NullMask) -> ArrowResult<ArrayRe
     let mut b = ArrayDataBuilder::new(DataType::Boolean)
         .len(bits.len())
         .add_buffer(bits.into_inner());
-    if nulls.iter().any(|&x| x) {
-        // 语义反转同 primitive_data_builder（nulls: true=NULL → validity: true=有效）
-        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
-        b = b.nulls(Some(NullBuffer::from(validity)));
-    }
+    if nulls.null_count() > 0 {
+        b = b.nulls(Some(nullmask_to_validity(&nulls, nulls.len())));
+        }
     Ok(make_array(b.build()?))
 }
 
@@ -1045,11 +1052,9 @@ fn utf8_from_parts(bytes: Vec<u8>, offsets: Vec<u32>, nulls: NullMask) -> ArrowR
         .len(nulls.len())
         .add_buffer(Buffer::from_vec(offs))
         .add_buffer(Buffer::from_vec(bytes));
-    if nulls.iter().any(|&x| x) {
-        // 语义反转（nulls: true=NULL → validity: true=有效）
-        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
-        b = b.nulls(Some(NullBuffer::from(validity)));
-    }
+    if nulls.null_count() > 0 {
+        b = b.nulls(Some(nullmask_to_validity(&nulls, nulls.len())));
+        }
     Ok(make_array(b.build()?))
 }
 
@@ -1094,10 +1099,12 @@ fn decimal_from_parts(
         .len(values.len())
         .add_buffer(Buffer::from_vec(values));
     if out_nulls.iter().any(|&x| x) {
-        // out_nulls: true=无效 → validity: true=有效（取反）
-        let validity: Vec<bool> = out_nulls.iter().map(|x| !x).collect();
-        b = b.nulls(Some(NullBuffer::from(validity)));
-    }
+        let mut builder = datafusion::arrow::array::builder::NullBufferBuilder::new(out_nulls.len());
+        for &nl in &out_nulls {
+            builder.append(!nl);
+        }
+        b = b.nulls(builder.finish());
+        }
     Ok(make_array(b.build()?))
 }
 

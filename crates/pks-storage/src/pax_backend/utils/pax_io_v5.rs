@@ -213,6 +213,123 @@ pub fn write_pax_block_v5<W: Write>(w: &mut W, block: &PaxBlock) -> io::Result<(
 
 /// 从字节切片解析 v5 块帧（返回 (PaxBlock, 块总长含 CRC 4B)）。
 /// v5 新增：block_len 自描述 + deleted 位图解包；列帧走 v5 解码。
+/// 十四期刀②：帧缓存感知的块读取——投影列循环内先查帧缓存，
+/// 命中列直接 Arc clone（零解码），miss 列解码后回填。keys/deleted/CRC
+/// 照旧（小头）。frame_cache=None 时退化为原路径（行为等价）。
+/// 安全前提：FrameCache 挂在 LazyPaxSource（单表单文件），(block_idx,
+/// col_idx) 在文件内唯一，无跨表碰撞。
+pub fn read_pax_block_v5_frame_cached(
+    data: &[u8],
+    num_columns: usize,
+    projected: Option<&[usize]>,
+    block_idx: usize,
+    frame_cache: Option<&crate::pax_backend::frame_cache::FrameCache>,
+) -> io::Result<(PaxBlock, usize)> {
+    let t0 = std::time::Instant::now();
+    let r =
+        read_pax_block_v5_frame_cached_inner(data, num_columns, projected, block_idx, frame_cache);
+    V5_DECODE_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    V5_DECODE_CALLS.fetch_add(1, Ordering::Relaxed);
+    r
+}
+fn read_pax_block_v5_frame_cached_inner(
+    data: &[u8],
+    num_columns: usize,
+    projected: Option<&[usize]>,
+    block_idx: usize,
+    frame_cache: Option<&crate::pax_backend::frame_cache::FrameCache>,
+) -> io::Result<(PaxBlock, usize)> {
+    let cache = match frame_cache {
+        Some(c) => c,
+        None => return read_pax_block_v5_inner(data, num_columns, projected),
+    }; // 与 inner 相同的头部校验（CRC 防损坏）——命中列跳过的只是解码不是校验
+    if data.len() < 8 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 block too small (missing CRC/block_len)",
+        ));
+    }
+    let expect = u32::from_le_bytes(data[0..4].try_into().unwrap());
+    let block_len = u32::from_le_bytes(data[4..8].try_into().unwrap()) & 0x7FFF_FFFF;
+    let block_end = 4 + block_len as usize;
+    if data.len() < block_end {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 block_len exceeds data (possible corruption)",
+        ));
+    }
+    let actual = crc32fast::hash(&data[4..block_end]);
+    if actual != expect {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("v5 block CRC mismatch: stored {expect:#010x} computed {actual:#010x}"),
+        ));
+    }
+    let mut pos = 8usize;
+    let body = &data[..block_end];
+    let row_count = u32::from_le_bytes(body[pos..pos + 4].try_into().unwrap()) as usize;
+    pos += 4;
+    const MAX_ROWS_F: usize = 1 << 20;
+    if row_count == 0 || row_count > MAX_ROWS_F {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("v5 row_count {row_count} invalid"),
+        ));
+    }
+    let keys = read_keys_from_slice(body, &mut pos, row_count)?;
+    let del_len = row_count.div_ceil(8);
+    if pos + del_len > body.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 deleted bitmap truncated",
+        ));
+    }
+    let del_bytes = &body[pos..pos + del_len];
+    let deleted = if del_bytes.iter().all(|&b| b == 0) {
+        vec![false; row_count]
+    } else {
+        let mut d = vec![false; row_count];
+        for (i, slot) in d.iter_mut().enumerate() {
+            *slot = body[pos + i / 8] & (1 << (i % 8)) != 0;
+        }
+        d
+    };
+    pos += del_len;
+    let mut columns = Vec::with_capacity(num_columns);
+    for col_idx in 0..num_columns {
+        if projected.is_some_and(|p| !p.contains(&col_idx)) {
+            let skipped = skip_column_block_v5(&body[pos..])?;
+            pos += skipped;
+            columns.push(ColumnBlock::empty());
+            continue;
+        } // 帧缓存命中：跳帧字节（游标推进）+ Arc 解引用 clone（零解码）
+        if let Some(hit) = cache.get(block_idx, col_idx) {
+            let skipped = skip_column_block_v5(&body[pos..])?;
+            pos += skipped;
+            columns.push((*hit).clone());
+            continue;
+        }
+        let enc_tag = body[pos];
+        let t_col = std::time::Instant::now();
+        let (col, consumed) = read_column_block_v5_from_slice(&body[pos..])?;
+        v5_lane_decode_record(enc_tag, t_col.elapsed().as_nanos() as u64);
+        pos += consumed;
+        let col = (*cache.put(block_idx, col_idx, col)).clone();
+        columns.push(col);
+    }
+    Ok((
+        PaxBlock {
+            keys,
+            deleted,
+            columns,
+            row_count,
+            estimated_size: 0,
+            bloom: None,
+            evicted: false,
+        },
+        block_end,
+    ))
+}
 pub fn read_pax_block_v5_from_slice(
     data: &[u8],
     num_columns: usize,
@@ -694,18 +811,19 @@ pub fn v5_lane_decode_dump() -> String {
     let total: u64 = snap.iter().map(|s| s.2).sum();
     let mut rows: Vec<(&&str, &u64, &u64)> = snap.iter().map(|s| (&s.0, &s.1, &s.2)).collect();
     rows.sort_by(|a, b| b.2.cmp(a.2));
-    let mut out = String::from("v5 lane decode: lane  calls  decode_ms  share
+    let mut out = String::from("v5 lane decode: lane  calls  decode_ms  us_per_frame  share
 ");
     for (name, calls, ns) in rows {
         if *ns == 0 {
             continue;
         }
         out.push_str(&format!(
-            "  {:<10} {:>8} {:>10.1} {:>6.1}%
+            "  {:<10} {:>8} {:>10.1} {:>12.2} {:>6.1}%
 ",
             name,
             calls,
             *ns as f64 / 1e6,
+            *ns as f64 / *calls as f64 / 1000.0,
             *ns as f64 / total as f64 * 100.0
         ));
     }

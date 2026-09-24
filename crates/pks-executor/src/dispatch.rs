@@ -1016,6 +1016,8 @@ impl DsqpExecutor {
             DsqpOperation::ColumnarCreate => self.execute_columnar_create(req)?,
             DsqpOperation::ColumnarInsert => self.execute_columnar_insert(req)?,
             DsqpOperation::ColumnarScan => self.execute_columnar_scan(req)?,
+            // 十四期：DSQP 原生列式查询（谓词+GROUP BY 聚合直打 ChunkColumn，零 Arrow 边界）
+            DsqpOperation::PaxQuery => self.execute_pax_query(req)?,
             DsqpOperation::ColumnarAggregate => self.execute_columnar_aggregate(req)?,
             DsqpOperation::ColumnarFilter => self.execute_columnar_filter(req)?,
 

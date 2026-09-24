@@ -1115,8 +1115,9 @@ FROM (
     JOIN customer ON o_custkey = c_custkey
     JOIN nation n1 ON s_nationkey = n1.n_nationkey
     JOIN nation n2 ON c_nationkey = n2.n_nationkey
-    WHERE (n1.n_name = 'FRANCE' AND n2.n_name = 'GERMANY')
-       OR (n1.n_name = 'GERMANY' AND n2.n_name = 'FRANCE')
+    WHERE ((n1.n_name = 'FRANCE' AND n2.n_name = 'GERMANY')
+       OR (n1.n_name = 'GERMANY' AND n2.n_name = 'FRANCE'))
+      AND l_shipdate BETWEEN DATE '1995-01-01' AND DATE '1996-12-31'
 ) AS shipping
 GROUP BY supp_nation, cust_nation, l_year
 ORDER BY supp_nation, cust_nation, l_year";
@@ -1798,6 +1799,18 @@ fn write_report(
     writeln!(f, "```")?;
     println!("
 {lane_dump}");
+
+    // 十二期后续：车道解码账本（calls + ns → us/帧）——FORBP 现状帧成本
+    // 对齐五期刀单历史值（一期后 4.5、二期后 2.4、DEC128 5.4us/帧），
+    // 判定"直产后"还有无单帧优化空间，或该转向帧数削减（I/O/剪枝）。
+    let lane_decode = pks_storage::pax_backend::utils::v5_lane_decode_dump();
+    writeln!(f)?;
+    writeln!(f, "## v5 车道解码账本（查询全程累计，us/帧 = ns/calls/1000）")?;
+    writeln!(f)?;
+    writeln!(f, "```")?;
+    write!(f, "{}", lane_decode)?;
+    writeln!(f, "```")?;
+    println!("{lane_decode}");
 
     writeln!(f)?;
     writeln!(f, "## 查询结果")?;

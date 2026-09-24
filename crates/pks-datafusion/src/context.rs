@@ -1061,6 +1061,10 @@ impl PksSessionContext {
         ctx.register_udf(create_match_against_udf().expect("match_against_udf"));
         // format（MySQL FORMAT(x,d) 千分位格式化；BATCH-29）
         ctx.register_udf(create_format_udf().expect("format_udf"));
+        // MySQL 函数长尾第一组（BATCH-35）：11 函数批量注册
+        for (_name, udf) in crate::sql_compat::math_functions::fn_tail_udfs() {
+            ctx.register_udf(udf);
+        }
         // ST_* 空间函数族最小收编（BATCH-32；构造直通 + 谓词简化，真几何挂 pks-spatial）
         ctx.register_udf(create_st_geom_from_text_udf().expect("st_geomfromtext"));
         ctx.register_udf(create_st_point_from_text_udf().expect("st_pointfromtext"));

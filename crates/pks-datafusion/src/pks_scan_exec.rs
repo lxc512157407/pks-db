@@ -89,6 +89,13 @@ pub struct PksScanExec {
     /// P3（RLS lazy 通道）：归属白名单（`_pks_owner ∈ allowed` 才放行）。
     /// None = 无归属约束。chunk 层裁剪（转换前），hidden 列不进 Arrow schema。
     owner_allowed: Option<Vec<String>>,
+    /// 二十五期：自适应出口攒批目标行数。0 = 关（默认）。provider 侧
+    /// 判定（filters 含 Like → 65536）：like kernel 逐批 matcher 构建
+    /// 固定成本在小批下每行摊 2~4×（Q13 Filter 237→26ms）；但高选择性
+    /// 剪枝/直出型的 concat 拷贝税盖过批开销节省（Q12 +86%——二十四期
+    /// 22 题 A/B 全量净输 14.6% 的教训），故只在 Like 谓词在场时开。
+    /// PKS_BATCH_ROWS 环境变量显式值优先（手工 A/B 门保留）。
+    batch_target: usize,
     /// plan39 S12：扫描解码可观测性。S11 Q1 拆账暴露本算子 metrics 空白
     /// （75% 端到端靠减法推出）——`elapsed_compute`（解码+转换 CPU）+ 
     /// `output_rows`（物化行数）按分区累计，EXPLAIN ANALYZE 直读。
@@ -120,6 +127,7 @@ impl PksScanExec {
             predicates: Vec::new(),
             dyn_filters: Vec::new(),
             owner_allowed: None,
+            batch_target: 0,
             metrics: ExecutionPlanMetricsSet::new(),
         }
     }
@@ -155,6 +163,7 @@ impl PksScanExec {
             predicates,
             dyn_filters: Vec::new(),
             owner_allowed: None,
+            batch_target: 0,
             metrics: ExecutionPlanMetricsSet::new(),
         }
     }
@@ -165,6 +174,12 @@ impl PksScanExec {
     /// None = 无归属约束（超管/off 档，原行为）。
     pub fn with_owner_allowed(mut self, allowed: Vec<String>) -> Self {
         self.owner_allowed = (!allowed.is_empty()).then_some(allowed);
+        self
+    }
+
+    /// 二十五期：自适应攒批目标行数（provider 侧 Like 判定后注入）。
+    pub fn with_batch_target(mut self, target: usize) -> Self {
+        self.batch_target = target;
         self
     }
 
@@ -351,10 +366,20 @@ impl ExecutionPlan for PksScanExec {
                 let owner_allowed = self.owner_allowed.clone();
                 // plan39 S12：解码可观测性（每块转换计时累计）
                 let baseline = BaselineMetrics::new(&self.metrics, partition);
-                // unfold 状态 = Option<ColumnarChunk>：Some = 缓存待转换，None = 需从流取
+                // unfold 状态 = (Option<ColumnarChunk>, Vec<RecordBatch>, usize)：
+                // chunk 暂存 / 攒批暂存 / 攒批行数。二十四期：出口攒批——
+                // 22 题 A/B 全量净输 14.6%（Q13 -66% 大赢但 Q12 +86% 等
+                // 17 题大输）。二十五期自适应：默认 0=关；provider 侧
+                // filters 含 Like 时 with_batch_target(65536)（like kernel
+                // 逐批 matcher 固定成本，Q13 Filter 237→26ms）；环境变量
+                // PKS_BATCH_ROWS 显式值优先（手工 A/B 门保留）。
+                let batch_target: usize = std::env::var("PKS_BATCH_ROWS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(self.batch_target);
                 let unfold = futures::stream::unfold(
-                    None,
-                    move |mut stash_opt| {
+                    (None, Vec::new(), 0usize),
+                    move |(mut stash_opt, mut batch_acc, mut acc_rows)| {
                         let visible_fields = visible_fields.clone();
                         let stream = Arc::clone(&stream);
                         let schema = Arc::clone(&schema);
@@ -363,6 +388,7 @@ impl ExecutionPlan for PksScanExec {
                         let owner_allowed = owner_allowed.clone();
                         let baseline = baseline.clone();
                         async move {
+                            loop {
                             let chunk = match stash_opt.take() {
                                 Some(c) => c,
                                 None => match stream.next_chunk() {
@@ -372,10 +398,22 @@ impl ExecutionPlan for PksScanExec {
                                             Err(DataFusionError::Execution(format!(
                                                 "PksScanExec: lazy scan failed: {e}"
                                             ))),
-                                            None,
+                                            (None, batch_acc, acc_rows),
                                         ))
                                     }
-                                    None => return None,
+                                    None => {
+                                        // 流尽：冲刷攒批余量（可能空——空不产批）
+                                        if batch_acc.is_empty() {
+                                            return None;
+                                        }
+                                        let merged = datafusion::arrow::compute::concat_batches(
+                                            &schema, &batch_acc,
+                                        )
+                                        .map_err(|e| {
+                                            DataFusionError::ArrowError(Box::new(e), None)
+                                        });
+                                        return Some((merged, (None, Vec::new(), 0usize)));
+                                    }
                                 },
                             };
                             let _timer = baseline.elapsed_compute().timer();
@@ -392,7 +430,7 @@ impl ExecutionPlan for PksScanExec {
                                                 Err(DataFusionError::Execution(format!(
                                                     "PksScanExec: owner filtering failed: {e}"
                                                 ))),
-                                                None,
+                                                (None, batch_acc, acc_rows),
                                             ))
                                         }
                                     }
@@ -436,7 +474,35 @@ impl ExecutionPlan for PksScanExec {
                                 baseline.record_output(out.num_rows());
                                 out
                             });
-                            Some((result, stash_opt))
+                            match result {
+                                Ok(b) => {
+                                    let rows = b.num_rows();
+                                    // 空批不进暂存（防 concat_batches 空 batch 语义）
+                                    if rows == 0 {
+                                        continue;
+                                    }
+                                    // 攒批关闭（target=0）：直通单 chunk 批（旧路径口径）
+                                    if batch_target == 0 {
+                                        return Some((Ok(b), (None, Vec::new(), 0usize)));
+                                    }
+                                    batch_acc.push(b);
+                                    acc_rows += rows;
+                                    if acc_rows >= batch_target {
+                                        let merged = datafusion::arrow::compute::concat_batches(
+                                            &schema, &batch_acc,
+                                        )
+                                        .map_err(|e| {
+                                            DataFusionError::ArrowError(Box::new(e), None)
+                                        });
+                                        return Some((merged, (None, Vec::new(), 0usize)));
+                                    }
+                                    // 未够线：继续取下一 chunk（loop 回 stash 空→取流）
+                                }
+                                Err(e) => {
+                                    return Some((Err(e), (None, batch_acc, acc_rows)));
+                                }
+                            }
+                            }
                         }
                     },
                 );

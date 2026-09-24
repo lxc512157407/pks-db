@@ -198,6 +198,8 @@ declare_dsqp_operations! {
     ColumnarInsert => "columnar_insert",
     ColumnarScan => "columnar_scan",
     ColumnarAggregate => "columnar_aggregate",
+    /// 十四期：DSQP 原生列式查询（谓词+多列 GROUP BY 聚合，直打 ChunkColumn，零 Arrow 边界）
+    PaxQuery => "pax_query",
     ColumnarFilter => "columnar_filter",
 
     // v3.4/v3.5: Auto-Embedding + GraphRAG
@@ -318,6 +320,7 @@ impl std::str::FromStr for DsqpOperation {
             "columnar_insert" => Self::ColumnarInsert,
             "columnar_scan" => Self::ColumnarScan,
             "columnar_aggregate" => Self::ColumnarAggregate,
+            "pax_query" => Self::PaxQuery,
             "columnar_filter" => Self::ColumnarFilter,
             // Auto-Embed + GraphRAG
             "auto_embed_config" => Self::AutoEmbedConfig,

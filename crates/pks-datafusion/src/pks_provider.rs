@@ -311,6 +311,32 @@ impl TableProvider for PksTableProvider {
                 let mut plan = crate::datafusion::pks_scan_exec::PksScanExec::new_streaming(
                     stream, out_fields, schema, predicates,
                 );
+                // 二十五期：自适应攒批——filters 含 Like/SimilarTo（含
+                // negated）时注入出口攒批 65536。like kernel 逐批 matcher
+                // 构建固定成本在小批下每行摊 2~4×（Q13 实测 3.2×）；非
+                // Like 谓词保持 0（剪枝/直出型的 concat 拷贝税反噬——
+                // 二十四期 22 题 A/B 净输 14.6% 教训）。注意 AND 合取要
+                // 展开看（Q13 的 Like 嵌在 join 条件的 And 里，DF 下推
+                // 到 provider 的 filters 已是合取范式逐项，保险再剥一层）。
+                let has_like = filters.iter().any(|f| {
+                    fn any_like(e: &datafusion::prelude::Expr, depth: usize) -> bool {
+                        use datafusion::logical_expr::Expr;
+                        if depth > 16 {
+                            return false;
+                        }
+                        match e {
+                            Expr::Like(_) | Expr::SimilarTo(_) => true,
+                            Expr::BinaryExpr(be) if be.op == Operator::And => {
+                                any_like(&be.left, depth + 1) || any_like(&be.right, depth + 1)
+                            }
+                            _ => false,
+                        }
+                    }
+                    any_like(f, 0)
+                });
+                if has_like {
+                    plan = plan.with_batch_target(65536);
+                }
                 // P3（RLS lazy 通道）：归属白名单接 chunk 层裁剪（权威过滤，
                 // owner hidden 列不在 Arrow schema、FilterExec 兜不到）
                 if let Some(allowed) = &lazy_owner_allowed {
@@ -377,8 +403,21 @@ impl TableProvider for PksTableProvider {
         let lazy = self.storage.has_lazy_scan(&self.table);
         Ok(parsed
             .iter()
-            .map(|p| {
+            .zip(filters.iter())
+            .map(|(p, f)| {
                 let Some((col, op, _)) = p else {
+                    // 二十五期：Like/SimilarTo 声明 Inexact——谓词进
+                    // TableScan.filters（Unsupported 会被 push_down_filter
+                    // 直接丢弃，scan() 构造点的 has_like 攒批判定永远
+                    // 收不到 Like，Q13 自适应攒批从未触发——86 次 scan
+                    // 构造 0 命中的 probe 实锤）。Inexact = "可能应用"，
+                    // 我们不应用它（try_push_filter 六算子外，RangeHint
+                    // 不产界），FilterExec 保留兜底，语义零风险；唯一的
+                    // 消费方是 has_like → 出口攒批 65536（like kernel
+                    // 逐批 matcher 固定成本，Q13 Filter 237→26ms）。
+                    if matches!(f, Expr::Like(_) | Expr::SimilarTo(_)) {
+                        return TableProviderFilterPushDown::Inexact;
+                    }
                     return TableProviderFilterPushDown::Unsupported;
                 };
                 // 仅 $eq 点查声明 Exact——与 scan() 的 build_eq_filters 严格一致

@@ -37,7 +37,14 @@ use crate::pax_backend::pax_blocks::PaxBlock;
 
 /// 每表一个的解压块缓存（LRU，按估算字节数计费）。
 pub struct BlockCache {
-    inner: MokaCache<usize, Arc<PaxBlock>>,
+    /// BATCH-15 十三期：键 = (块号, 投影列集指纷)。
+    /// 投影指纹 = 列号升序 FNV-1a；全列读（projected=None）
+    /// 用 u64::MAX 占位。原键仅 usize 块号且只在
+    /// projected.is_none() 时查/存——DF 扫描总是带投影，
+    /// 导致 cache_hits 恒 0（TPC-H 22 题 147 万帧全裸解；
+    /// 投影读出的 PaxBlock 列集即投影子集，
+/// 绑定指纹即可安全复用（同投影重扫免解码）。
+    inner: MokaCache<(usize, u64), Arc<PaxBlock>>,
 }
 
 /// 默认预算 2GB——覆盖 SF=0.5 lineitem 全量解压块（~1.2GB）有余量，
@@ -70,14 +77,29 @@ impl BlockCache {
         }
     }
 
-    pub fn get(&self, block_idx: usize) -> Option<Arc<PaxBlock>> {
-        self.inner.get(&block_idx)
+    pub fn get(&self, block_idx: usize, proj_sig: u64) -> Option<Arc<PaxBlock>> {
+        self.inner.get(&(block_idx, proj_sig))
     }
 
-    pub fn put(&self, block_idx: usize, block: PaxBlock) -> Arc<PaxBlock> {
+    pub fn put(&self, block_idx: usize, proj_sig: u64, block: PaxBlock) -> Arc<PaxBlock> {
         let arc = Arc::new(block);
-        self.inner.insert(block_idx, Arc::clone(&arc));
+        self.inner.insert((block_idx, proj_sig), Arc::clone(&arc));
         arc
+    }
+
+    /// 投影列集→指纹（列号升序即调用方已升序，
+    /// 保持原序即投影语义）。FNV-1a 再散列号
+    /// + 表列数上限，列号 < 列数 不同投影指纹必不同。
+    pub fn proj_signature(projected: Option<&[usize]>, num_columns: usize) -> u64 {
+        let Some(cols) = projected else {
+            return u64::MAX; // 全列占位
+        };
+        let mut h: u64 = 0xcbf29ce484222325;
+        for &c in cols {
+            h ^= (c as u64).min(num_columns as u64) ^ 0x9e3779b97f4a7c15;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h ^ (num_columns as u64)
     }
 
     pub fn entry_count(&self) -> u64 {
