@@ -111,7 +111,7 @@ fn insert_without_field_then_delete_does_not_drift_count() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("drift");
-    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum))
+    mgr.create_view(observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Sum))
         .unwrap();
 
     // Insert 一条没有 amount 字段的行
@@ -137,7 +137,7 @@ fn insert_without_field_then_delete_does_not_drift_count() {
     assert_eq!(sum, 0.0, "sum 应归零");
     assert!(avg.is_none(), "count=0 时不应有 avg");
 
-    let _ = mgr.drop_view(&observers, &name);
+    let _ = mgr.drop_view(observers.as_ref(), &name);
 }
 
 // ===========================================================================
@@ -153,7 +153,7 @@ fn insert_without_field_then_update_with_field_does_not_double_count() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("dblcnt");
-    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Avg))
+    mgr.create_view(observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Avg))
         .unwrap();
 
     observers.dispatch_event(make_event(
@@ -173,7 +173,7 @@ fn insert_without_field_then_update_with_field_does_not_double_count() {
     assert_eq!(sum, 10.0, "sum 应为该行最新值 10.0");
     assert_eq!(avg, Some(10.0), "avg 应为 10.0");
 
-    let _ = mgr.drop_view(&observers, &name);
+    let _ = mgr.drop_view(observers.as_ref(), &name);
 }
 
 // ===========================================================================
@@ -186,7 +186,7 @@ fn many_fieldless_inserts_then_deletes_leave_no_ghost_count() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("ghosts");
-    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum))
+    mgr.create_view(observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Sum))
         .unwrap();
 
     for i in 0..5u32 {
@@ -213,7 +213,7 @@ fn many_fieldless_inserts_then_deletes_leave_no_ghost_count() {
     assert_eq!(sum, 0.0);
     assert!(avg.is_none());
 
-    let _ = mgr.drop_view(&observers, &name);
+    let _ = mgr.drop_view(observers.as_ref(), &name);
 }
 
 // ===========================================================================
@@ -226,7 +226,7 @@ fn numeric_lifecycle_count_sum_avg_correct() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("lifecycle");
-    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Avg))
+    mgr.create_view(observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Avg))
         .unwrap();
 
     observers.dispatch_event(make_event(
@@ -264,7 +264,7 @@ fn numeric_lifecycle_count_sum_avg_correct() {
     let (c, s, a) = read_aggregate(&mgr, &name);
     assert_eq!((c, s, a), (1, 50.0, Some(50.0)));
 
-    let _ = mgr.drop_view(&observers, &name);
+    let _ = mgr.drop_view(observers.as_ref(), &name);
 }
 
 // Delete 未曾插入的 id 是 noop（不影响 count/sum）。
@@ -273,7 +273,7 @@ fn delete_never_inserted_id_is_noop() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("noopdel");
-    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum))
+    mgr.create_view(observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Sum))
         .unwrap();
 
     observers.dispatch_event(make_event(
@@ -289,7 +289,7 @@ fn delete_never_inserted_id_is_noop() {
     let (c, s, _) = read_aggregate(&mgr, &name);
     assert_eq!((c, s), (1, 7.0), "删除未知 id 不应改变聚合");
 
-    let _ = mgr.drop_view(&observers, &name);
+    let _ = mgr.drop_view(observers.as_ref(), &name);
 }
 
 // ===========================================================================
@@ -318,7 +318,7 @@ proptest! {
         let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
         let name = unique_name("proptest");
-        mgr.create_view(&observers,agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+        mgr.create_view(observers.as_ref(),agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
 
         // 差分模型：model_count 镜像「正确源码」的计数逻辑，model_records 追踪各 id 当前值，
         // model_sum 镜像源码算术顺序（保证 f64 可比）。
@@ -378,6 +378,6 @@ proptest! {
             model_sum, got_sum, got_sum - model_sum
         );
 
-        let _ = mgr.drop_view(&observers, &name);
+        let _ = mgr.drop_view(observers.as_ref(), &name);
     }
 }
