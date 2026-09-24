@@ -45,6 +45,18 @@
 | DF 会话/注册表层缓存 | pks-datafusion/context.rs / pks_provider.rs | 每文件新 DB 但 DF 侧全局缓存（function registry/schema cache）生命周期待查 |
 | Windows 句柄/线程泄漏 | open_memory → 引擎装配链 | 位置稳定挂死最经典形态；需 procmon 量化（P1 探针） |
 
+**静态可达性核实（2026-09-24 17:40，纯 grep 只读，soak 前置缩小包围圈）**：
+
+| 候选 | 裁决 | 证据 |
+|---|---|---|
+| ① RLS_MODE | **可达但幂等** | 写点=builder（builder.rs:236/974/1613、engine_config.rs:849），每文件 open_memory 都会 set 同值（Off）——跨文件写同值不构成漂移；但**进程级共享形态坐实**，若某语句路径写了非默认值即跨文件残留（sweep 语料无 RLS 语句，低危保留观察） |
+| ② identity_group 注册表 | **可达且只增不清** | `global_registry()` 进程级 OnceLock（identity_group/links.rs:173），builder.rs:786 等多处在 build 时读取/装配；注册表 API 未见 per-DB 清理——**每文件 build 一次即累积一份注册表装配**（观察项，非确证泄漏） |
+| ③ TASK_LOCKS | **排除** | 锁体全部在 migration task CRUD（migration_tasks.rs:1052-1117），入口=CREATE MIGRATION 语句；sweep 语料（sqlite-slt/mysql-mtr 转写）无此语句，路径不可达 |
+| ④ DF 层全局缓存 | **基本排除** | context.rs / pks_provider.rs grep static/OnceLock/Lazy 全 0（文件存在性已核）——DF 会话随 DB 实例走，无进程级缓存面 |
+| ⑤ Windows 句柄泄漏 | **无法静态判** | open_memory 装配链（引擎/GC 线程/文件句柄）跨 3 crate，唯一有效判据=soak 边界曲线——P1 主战场 |
+
+**soak 判读预聚焦**：若 free 曲线单调下跌坐实累积，归因优先级=⑤（句柄/线程泄漏，经典形态）＞②（注册表装配累积）＞①（RLS_MODE 漂移，低危）；③④已出包围圈。
+
 ### 3.2 症候 B：@all 零 RUN 挂死（独立排查线）
 
 首个 RUN 打印前的执行面：语料根探测 → `expand_file_list`（@all → `collect_tests` 递归枚举）→ 逐文件 `read_to_string` + `is_dangerous_sql` 过滤 → assert → watchdog 检查 → 首文件 RUN。
@@ -151,5 +163,5 @@ tests/slt_corpus_runner.rs:2281 附近起，编译零错 + 冒烟三行全绿）
 
 ---
 
-*文档版本：v1.4（2026-09-24）——P1 准备件就绪（SLT_BOUNDARY_STATS 边界探针 + plan57_soak38.sh 两轮背靠背脚本），待夜间独占窗口执行。v1.3：修复三件落地。v1.2：P0 收口。v1.1：探针+双臂。v1.0：立项*
+*文档版本：v1.5（2026-09-24）——P1 前置静态可达性分析：③TASK_LOCKS/④DF 缓存出包围圈（路径不可达/无进程级面），⑤句柄泄漏成主战场，①②降级观察项；soak 判读预聚焦。v1.4：P1 准备件。v1.3：修复三件。v1.2：P0 收口。v1.1：探针+双臂。v1.0：立项*
 *纪律声明：本文档所有"已排除"均附代码锚点可复核；所有"候选"均标证据等级，未实证不进结论。*
