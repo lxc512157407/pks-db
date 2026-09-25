@@ -974,3 +974,510 @@ fn soak_diurnal_peak_valley() {
         peak_lat, mid_lat, valley_lat
     );
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// plan50 Task 2.1：Multi-Raft 拓扑浸泡（3 shards × 3 nodes = 9 节点逻辑集群）
+//
+// 与上面单机嵌入式 soak 的分界：本用例浸泡的是**复制面**——每 shard 一个
+// 独立 Raft 组（ReplicationCoordinator::with_persistence_for_shard，Multi-Raft
+// 原生接口），3 组 × 3 节点共 9 个 coordinator + 9 个 gRPC server（真 TCP
+// loopback）+ 9 个独立 PaxBackend 数据目录。three_node_cluster_tests 的
+// make_node 模式（进程内节点 + 端口段隔离）在浸泡场景的复用。
+//
+// 门控：`distributed` feature（根包对该依赖是 feature 门控，默认编译面不引
+// 集群基建）+ `#[ignore]`（显式选跑：正式浸泡 24h，验证模式默认 60s）。
+//
+// 运行（验证模式 60s）：
+//   cargo test --features distributed --test soak_tests soak_multi_raft -- --ignored --nocapture
+// 运行（24h 正式档，台账推荐参数）：
+//   SOAK_DURATION_SECS=86400 SOAK_MEM_BUDGET_MB=4096 SOAK_ROUND_INTERVAL_MS=1200 \
+//   SOAK_BATCH_ROWS=10 cargo test --features distributed --test soak_tests soak_multi_raft -- --ignored --nocapture
+//
+// 判定门（终局断言）：①分片守恒——各 shard Leader 库存 == 落盘预期（零丢失
+// 零多写）；②可用率 ≥ 99.9%（replicate 成功 op 数 / 总 op 数）；③峰值 RSS
+// ≤ SOAK_MEM_BUDGET_MB。跨片读 = 每 100 轮 Σ 各 shard count 对账全集群。
+// ════════════════════════════════════════════════════════════════════════════
+#[cfg(feature = "distributed")]
+mod multi_raft_soak {
+    use std::net::SocketAddr;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    use pks_distributed::distributed::hlc::HlcClock;
+    use pks_distributed::distributed::replication::ReplicationCoordinator;
+    use pks_distributed::distributed::shard_router::ShardId;
+    use pks_distributed::distributed::state_machine::PksDbStateMachine;
+    use pks_distributed::distributed::transport::{
+        ReplicationTransport, RequestVoteRequest,
+    };
+    use pks_distributed::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId};
+    use pks_distributed::grpc_transport::{CoordinatorRpcHandler, GrpcTransport, RaftGrpcServer};
+    use pks_distributed::storage::pks_backend::StorageBackend;
+
+    const SHARDS: usize = 3; // 每 shard 3 节点 → 9 节点逻辑集群
+    const NODES_PER_SHARD: usize = 3;
+    /// 端口基址：node_id（0..9）→ 25000 + id*4；gRPC server 监听 rpc+1
+    /// （three_node_cluster_tests 用 19401 段，25000 段无冲突）。
+    const PORT_BASE: u16 = 25000;
+    const TABLE: &str = "soak_mr";
+
+    struct ServerHandle {
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        join: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl ServerHandle {
+        fn spawn(server: RaftGrpcServer) -> Self {
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_clone = stop.clone();
+            let join = std::thread::spawn(move || {
+                let rt = tokio::runtime::Runtime::new().expect("server rt");
+                rt.block_on(async move {
+                    tokio::select! {
+                        _ = server.serve() => {},
+                        _ = async {
+                            while !stop_clone.load(Ordering::Relaxed) {
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                            }
+                        } => {}
+                    }
+                });
+            });
+            std::thread::sleep(Duration::from_millis(200));
+            Self { stop, join: Some(join) }
+        }
+
+        fn shutdown(mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(j) = self.join.take() {
+                let _ = j.join();
+            }
+        }
+    }
+
+    /// 浸泡节点：一个 shard 组内的一个成员（coordinator + 真 PaxBackend + server）。
+    /// 复用 three_node_cluster_tests 的 make_node_real 模式，差异：
+    /// ①coordinator 用 with_persistence_for_shard（Multi-Raft 原生接口）；
+    /// ②数据面 = 真 PaxBackend 独立目录（浸泡读对账走 count()）；
+    /// ③node_id 在全集群唯一（0..9），Raft 组内身份仍为 1..3（组内寻址）。
+    struct SoakNode {
+        /// 组内 Raft 身份（1..3），选举/寻址用
+        raft_id: u64,
+        coordinator: Arc<ReplicationCoordinator>,
+        storage: Arc<pks_storage::pax_backend::PaxBackend>,
+        transport: Arc<dyn ReplicationTransport>,
+        _server: ServerHandle,
+    }
+
+    fn make_soak_node(
+        shard: usize,
+        raft_id: u64,
+        global_id: usize,
+        data_dir: &Path,
+        log_dir: &Path,
+    ) -> SoakNode {
+        // 组内三成员地址：raft_id 1..3 → 端口 = PORT_BASE + (shard*3 + (raft_id-1))*4
+        let addrs = (1..=NODES_PER_SHARD as u64)
+            .map(|rid| NodeAddr {
+                id: NodeId::new(rid),
+                rpc_addr: format!(
+                    "127.0.0.1:{}",
+                    PORT_BASE + ((shard * 3 + (rid as usize - 1)) * 4) as u16
+                )
+                .parse()
+                .unwrap(),
+                internal_addr: None,
+                rack_id: None,
+            })
+            .collect();
+        let config = ClusterConfig::three_node(raft_id, addrs);
+
+        let storage = Arc::new(
+            pks_storage::pax_backend::PaxBackend::open_path(data_dir).expect("PaxBackend open"),
+        );
+        let sm = Arc::new(PksDbStateMachine::new(storage.clone()));
+        let hlc = Arc::new(HlcClock::new(NodeId::new(global_id as u64 + 1)));
+        let transport: Arc<dyn ReplicationTransport> =
+            Arc::new(GrpcTransport::new(&config));
+
+        let log_store =
+            pks_distributed::raft_log::RaftLogStore::open_for_shard(
+                log_dir,
+                ShardId::new(shard as u32),
+            )
+            .expect("raft log store");
+        let state_store =
+            pks_distributed::raft_log::RaftStateStore::open_for_shard(
+                log_dir,
+                ShardId::new(shard as u32),
+            )
+            .expect("raft state store");
+        let coordinator = Arc::new(ReplicationCoordinator::with_persistence_for_shard(
+            ShardId::new(shard as u32),
+            config,
+            transport.clone(),
+            sm,
+            hlc,
+            Some(log_store),
+            Some(state_store),
+        ));
+
+        let handler = Arc::new(CoordinatorRpcHandler::new(coordinator.clone()));
+        let listen_addr: SocketAddr = format!(
+            "127.0.0.1:{}",
+            PORT_BASE + ((shard * 3 + (raft_id as usize - 1)) * 4 + 1) as u16
+        )
+        .parse()
+        .unwrap();
+        let server = RaftGrpcServer::new(handler, listen_addr);
+        SoakNode {
+            raft_id,
+            coordinator,
+            storage,
+            transport,
+            _server: ServerHandle::spawn(server),
+        }
+    }
+
+    fn make_entry(index: u64, shard: usize, key: i64) -> pks_common::wal::WalEntry {
+        // 真引擎语义（three_node 场景 6）：DML 条目 data = encode_compact_values
+        // 载荷（vec![] 会让 apply 落空——浸泡首版实跑抓到的真坑）
+        let data = pks_distributed::storage::binary_codec::decoding::encode_compact_values(&[
+            pks_distributed::storage::pks_backend::CompactValue::I64(key),
+        ]);
+        pks_common::wal::WalEntry::new(
+            pks_common::wal::WalLsn(index),
+            pks_common::wal::TxnId(0),
+            pks_common::wal::WalLsn(0),
+            pks_common::wal::WalOpType::Insert,
+            format!("{TABLE}_s{shard}"),
+            key,
+            data,
+        )
+    }
+
+    /// 显式建表条目（真 PaxBackend 无隐式建表——CreateTable WalEntry 经 Raft
+    /// 复制后各节点 apply 建表；缺它 = 后续 Insert 全部 apply 落空）。
+    fn make_ddl(index: u64, shard: usize) -> pks_common::wal::WalEntry {
+        let table = format!("{TABLE}_s{shard}");
+        let entity = pks_common::entity::entity_def::EntityDef {
+            table_name: table.clone(),
+            fields: vec![pks_common::entity::field::FieldDef {
+                name: "v".into(),
+                field_type: pks_common::entity::field::FieldType::I64,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        pks_common::wal::WalEntry::new(
+            pks_common::wal::WalLsn(index),
+            pks_common::wal::TxnId(0),
+            pks_common::wal::WalLsn(0),
+            pks_common::wal::WalOpType::CreateTable,
+            table,
+            0,
+            serde_json::to_vec(&entity).expect("EntityDef 序列化"),
+        )
+    }
+
+    /// 进程工作集采样（MB）——与上方单机 soak 的 sample_mem_mb 同口径。
+    fn sample_mem_mb() -> u64 {
+        let out = std::process::Command::new("tasklist")
+            .args([
+                "/FI",
+                &format!("PID eq {}", std::process::id()),
+                "/FO",
+                "CSV",
+                "/NH",
+            ])
+            .output();
+        match out {
+            Ok(o) => {
+                let s = String::from_utf8_lossy(&o.stdout);
+                for line in s.lines() {
+                    let cols: Vec<&str> = line.split("\",\"").collect();
+                    if cols.len() >= 5 {
+                        let k: String = cols[4]
+                            .trim_end_matches('"')
+                            .chars()
+                            .filter(|c| c.is_ascii_digit())
+                            .collect();
+                        if let Ok(kb) = k.parse::<u64>() {
+                            return kb / 1024;
+                        }
+                    }
+                }
+                0
+            }
+            Err(_) => 0,
+        }
+    }
+
+    #[test]
+    #[ignore = "浸泡用例：显式选跑（验证模式默认 60s，正式档 SOAK_DURATION_SECS=86400）"]
+    fn soak_multi_raft() {
+        let dur_secs: u64 = std::env::var("SOAK_DURATION_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60);
+        let mem_budget_mb: u64 = std::env::var("SOAK_MEM_BUDGET_MB")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4096);
+        let interval_ms: u64 = std::env::var("SOAK_ROUND_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1200);
+        let batch_rows: usize = std::env::var("SOAK_BATCH_ROWS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10);
+
+        let root = tempfile::tempdir().expect("soak root tmpdir");
+        let log_root = tempfile::tempdir().expect("raft log tmpdir");
+
+        // ── 拓扑搭建：3 shard × 3 node，9 server 顺序起（每台 200ms 稳定窗）──
+        let mut shards: Vec<Vec<SoakNode>> = Vec::with_capacity(SHARDS);
+        for s in 0..SHARDS {
+            let mut nodes = Vec::with_capacity(NODES_PER_SHARD);
+            for rid in 1..=NODES_PER_SHARD as u64 {
+                let global = s * 3 + (rid as usize - 1);
+                let data_dir = root.path().join(format!("d_s{s}_n{rid}"));
+                let node = make_soak_node(
+                    s,
+                    rid,
+                    global,
+                    &data_dir,
+                    log_root.path(),
+                );
+                nodes.push(node);
+            }
+            shards.push(nodes);
+        }
+
+        // ── 选举 + 建表：每 shard 组内 raft_id=1 拉票后 become_leader（three_node
+        // 先例），随后经 Raft 复制 CreateTable DDL（真引擎显式建表，index 1）──
+        for (s, nodes) in shards.iter().enumerate() {
+            let leader = &nodes[0];
+            for peer in &nodes[1..] {
+                let resp = leader
+                    .transport
+                    .request_vote(
+                        NodeId::new(peer.raft_id),
+                        RequestVoteRequest {
+                            shard_id: s as u32,
+                            term: 1,
+                            candidate_id: NodeId::new(leader.raft_id),
+                            last_log_index: 0,
+                            last_log_term: 0,
+                            pre_vote: false,
+                        },
+                    )
+                    .expect("RequestVote 应送达");
+                assert!(resp.vote_granted, "shard {s} 拉票失败");
+            }
+            leader.coordinator.become_leader(1);
+            leader
+                .coordinator
+                .replicate_batch(vec![make_ddl(1, s)], AckLevel::Majority)
+                .unwrap_or_else(|e| panic!("shard {s} CreateTable 复制失败: {e}"));
+            let _ = leader.coordinator.send_heartbeat();
+        }
+        // apply 是异步的（commit 推进后经心跳传播）——DDL 落地稳定窗
+        std::thread::sleep(Duration::from_millis(600));
+
+        // ── 浸泡主循环：每轮每 shard 批量写（Majority ack）+ 心跳追平 follower ──
+        let start = Instant::now();
+        let mut round: u64 = 0;
+        let mut next_index = vec![2u64; SHARDS]; // Figure-8 noop 占 index 1
+        let mut written = vec![0i64; SHARDS]; // 各 shard 已落盘 key 数（预期值）
+        let mut ok_ops: u64 = 0;
+        let mut total_ops: u64 = 0;
+        let mut peak_mem: u64 = 0;
+        let baseline_mem = sample_mem_mb();
+        let mut audit_checks: u32 = 0;
+
+        while start.elapsed().as_secs() < dur_secs {
+            round += 1;
+            for (s, nodes) in shards.iter().enumerate() {
+                let leader = &nodes[0];
+                let entries: Vec<pks_common::wal::WalEntry> = (0..batch_rows as u64)
+                    .map(|i| {
+                        let idx = next_index[s] + i;
+                        // 分片隔离键空间：shard 号占高位，轮内序号占低位
+                        let key =
+                            ((s as i64 + 1) * 1_000_000_000) + written[s] + i as i64 + 1;
+                        make_entry(idx, s, key)
+                    })
+                    .collect();
+                total_ops += 1;
+                match leader
+                    .coordinator
+                    .replicate_batch(entries, AckLevel::Majority)
+                {
+                    Ok(_) => {
+                        ok_ops += 1;
+                        next_index[s] += batch_rows as u64;
+                        written[s] += batch_rows as i64;
+                    }
+                    Err(e) => {
+                        // 浸泡语义：失败计入可用率，不中止（重选/超时属预期故障面）。
+                        // 诊断：Err 时 Leader 本地可能已 apply（apply 先于 majority
+                        // 判定执行）——打出关键量，用于守恒差异归因
+                        eprintln!(
+                            "[soak-multi-raft][REPL-ERR] round={round} shard={s} \
+                             next_index={} written={} err={e}",
+                            next_index[s], written[s]
+                        );
+                    }
+                }
+                let _ = leader.coordinator.send_heartbeat();
+            }
+
+            // 跨片读对账：每 100 轮逐 shard 守恒检查（跨片查询 = Σ 各 shard
+            // Leader 对本 shard 表的 count，与该 shard 落盘预期逐一核对）。
+            // 收敛轮询（apply 异步于 commit 的正常追平窗）+ 诊断输出。
+            // ⚠️ 2026-09-25 BATCH-46 发现：首轮 24h 跑 round 200/700 失败的
+            // 真根因是 bitcask scan_direct_foreach 静默跳过导致的 **scan 视图
+            // 丢行**（产品缺陷，回归锚点 tests/pax_direct_write_diff.rs），
+            // 非采样竞态——缺陷修复前本对账会继续失败，属预期（RED 锚点）。
+            if round % 100 == 0 {
+                for (s, nodes) in shards.iter().enumerate() {
+                    let table = format!("{TABLE}_s{s}");
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let _ = nodes[0].coordinator.send_heartbeat();
+                        let actual = nodes[0].storage.count(&table).unwrap_or(0) as i64;
+                        if actual >= written[s] || Instant::now() >= deadline {
+                            if actual != written[s] {
+                                // 诊断：count 与预期不符时打出三视图定位缺失边界
+                                let ci = nodes[0].coordinator.commit_index();
+                                let keys = nodes[0]
+                                    .storage
+                                    .scan_raw(&table)
+                                    .map(|rows| {
+                                        let mut ks: Vec<i64> =
+                                            rows.iter().map(|(k, _)| *k).collect();
+                                        ks.sort_unstable();
+                                        (ks.len(), ks.first().copied(), ks.last().copied())
+                                    })
+                                    .unwrap_or((0, None, None));
+                                eprintln!(
+                                    "[soak-multi-raft][AUDIT-DIAG] round={round} shard={s} \
+                                     count={actual} expected={} commit_index={ci} \
+                                     scan=({}.0, min={:?}, max={:?})",
+                                    written[s], keys.0, keys.1, keys.2
+                                );
+                                // 找出具体缺失的 key（期望连续区间内不在 scan 集的）
+                                if let Ok(rows) = nodes[0].storage.scan_raw(&table) {
+                                    let present: std::collections::HashSet<i64> =
+                                        rows.iter().map(|(k, _)| *k).collect();
+                                    let base = (s as i64 + 1) * 1_000_000_000;
+                                    let missing: Vec<i64> = (1..=written[s])
+                                        .map(|i| base + i)
+                                        .filter(|k| !present.contains(k))
+                                        .collect();
+                                    eprintln!(
+                                        "[soak-multi-raft][MISSING-KEYS] shard={s} \
+                                         count={} missing={:?} (前 20)",
+                                        missing.len(),
+                                        &missing[..missing.len().min(20)]
+                                    );
+                                }
+                            }
+                            audit_checks += 1;
+                            assert_eq!(
+                                actual, written[s],
+                                "round {round} shard {s} 守恒失败（5s 收敛窗后）：实际 {actual} != 预期 {}",
+                                written[s]
+                            );
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            }
+
+            // 监控：每 30 轮采样 RSS（峰值入账；终局断言）
+            if round % 30 == 0 {
+                let m = sample_mem_mb();
+                if m > peak_mem {
+                    peak_mem = m;
+                }
+                let commit = shards
+                    .iter()
+                    .map(|ns| ns[0].coordinator.commit_index().to_string())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                println!(
+                    "[soak-multi-raft] t={}s round={} mem={}MB commit=[{}] written={:?}",
+                    start.elapsed().as_secs(),
+                    round,
+                    m,
+                    commit,
+                    written
+                );
+            }
+
+            // 轮间隔节流
+            let elapsed = start.elapsed();
+            let target = Duration::from_millis(round * interval_ms);
+            if target > elapsed {
+                std::thread::sleep(target - elapsed);
+            }
+        }
+
+        // ── 终局对账：收敛轮询（与周期审计同语义——apply 异步于 commit，
+        // 至多 10s 追平窗；超时未收敛才是真失败）──
+        for (s, nodes) in shards.iter().enumerate() {
+            let table = format!("{TABLE}_s{s}");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let _ = nodes[0].coordinator.send_heartbeat();
+                let actual = nodes[0].storage.count(&table).unwrap_or(0) as i64;
+                if actual >= written[s] || Instant::now() >= deadline {
+                    assert_eq!(
+                        actual, written[s],
+                        "shard {s} 终局守恒失败（10s 收敛窗后）：实际 {actual} != 预期 {}",
+                        written[s]
+                    );
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+
+        // ── 判定门 ──
+        let availability = ok_ops as f64 / total_ops.max(1) as f64;
+        assert!(
+            availability >= 0.999,
+            "可用率 {availability:.5} < 99.9%（ok={ok_ops}/{total_ops}）"
+        );
+        assert!(
+            peak_mem <= mem_budget_mb,
+            "峰值 RSS {peak_mem}MB 超预算 {mem_budget_mb}MB"
+        );
+
+        println!(
+            "==== SOAK MULTI-RAFT SUMMARY ====\n\
+             duration={}s rounds={} shards={SHARDS}x{NODES_PER_SHARD}\n\
+             written={:?} (total {})\n\
+             availability={:.5}% (ok={}/{} shard-rounds) audit_checks={} (all passed)\n\
+             mem: baseline={}MB peak={}MB budget={}MB\n\
+             verdict: PASS",
+            dur_secs, round, written, written.iter().sum::<i64>(),
+            availability * 100.0, ok_ops, total_ops, audit_checks,
+            baseline_mem, peak_mem, mem_budget_mb,
+        );
+
+        // ── 拆链：server 反向关闭，tempdir 随作用域清理 ──
+        for mut nodes in shards {
+            for n in nodes.drain(..) {
+                n._server.shutdown();
+            }
+        }
+        let _ = root; let _ = log_root;
+    }
+}
