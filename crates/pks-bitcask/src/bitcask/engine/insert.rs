@@ -122,6 +122,24 @@ impl super::PksEngine {
     ///
     /// 若 key 已存在，旧 offset 被新 offset 覆盖，并从字段索引中移除旧记录。
     pub fn insert(&self, ns_name: &str, key: &[u8], value: &[u8]) -> EngineResult<u64> {
+        // F-1（BATCH-46）：读屏障——与 compact 的写锁互斥，防 reset+re-insert
+        // 窗口内的写入被 swap 丢失。写写之间仍并发，无性能回归。
+        // compact 的 re-insert 走 insert_unlocked（已持写锁，重入读锁会死锁）。
+        let _wb = self
+            .write_barrier
+            .read()
+            .map_err(|_| super::error::EngineError::Io(std::io::Error::other("write barrier poisoned")))?;
+        self.insert_unlocked(ns_name, key, value)
+    }
+
+    /// insert 内核（无屏障）：compact 持 write_barrier 写锁的 re-insert 专用——
+    /// compact 自身已独占写屏障，此路径再取读锁会同线程重入死锁。
+    pub(crate) fn insert_unlocked(
+        &self,
+        ns_name: &str,
+        key: &[u8],
+        value: &[u8],
+    ) -> EngineResult<u64> {
         let ns = self.get_ns_runtime(ns_name)?;
 
         // B69: 调用公共编码方法
@@ -184,6 +202,11 @@ impl super::PksEngine {
             return Ok(Vec::new());
         }
 
+        // F-1（BATCH-46）：读屏障——与 compact 写锁互斥（同 insert 注释）
+        let _wb = self
+            .write_barrier
+            .read()
+            .map_err(|_| super::error::EngineError::Io(std::io::Error::other("write barrier poisoned")))?;
         let ns = self.get_ns_runtime(ns_name)?;
         let ns_id = ns.id;
 

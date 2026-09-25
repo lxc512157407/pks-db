@@ -4,6 +4,11 @@ use std::sync::atomic::Ordering;
 
 impl super::PksEngine {
     pub fn remove(&self, ns_name: &str, key: &[u8]) -> EngineResult<bool> {
+        // F-1（BATCH-46）：读屏障——与 compact 写锁互斥（同 insert 注释）
+        let _wb = self
+            .write_barrier
+            .read()
+            .map_err(|_| super::error::EngineError::Io(std::io::Error::other("write barrier poisoned")))?;
         let ns = self.get_ns_runtime(ns_name)?;
         let old_offset = ns.index.get(key);
         if let Some(old_offset) = old_offset {

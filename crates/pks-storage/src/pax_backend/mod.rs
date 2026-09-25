@@ -270,6 +270,13 @@ pub struct PaxBackend {
 }
 
 impl PaxBackend {
+    /// F-1 诊断访问器（BATCH-46，2026-09-25）：集成测试需要直接问 bitcask 热区
+    /// scan 视图（点查 vs 扫描的分野定位）。#[doc(hidden)] 测试专用，生产码勿用。
+    #[doc(hidden)]
+    pub fn bitcask_diag(&self) -> &BitcaskBackend {
+        &self.bitcask
+    }
+
     /// 创建纯内存引擎
     pub fn new() -> Self {
         Self::try_new().expect("PaxBackend::new: open_memory failed (OOM?)")

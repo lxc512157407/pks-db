@@ -34,6 +34,8 @@ impl PksEngine {
             camal_cache: std::sync::OnceLock::new(),
             // 🔴-2: compact 互斥锁初始化
             compact_lock: std::sync::Mutex::new(()),
+            // F-1（BATCH-46）：compact↔前台写竞态屏障
+            write_barrier: std::sync::RwLock::new(()),
         };
         engine.recover_runtime_state()?;
         engine.refresh_ns_lookup_cache();
@@ -193,6 +195,8 @@ impl PksEngine {
             camal_cache: std::sync::OnceLock::new(),
             // 🔴-2: compact 互斥锁初始化
             compact_lock: std::sync::Mutex::new(()),
+            // F-1（BATCH-46）：compact↔前台写竞态屏障
+            write_barrier: std::sync::RwLock::new(()),
         })
     }
 
@@ -216,6 +220,7 @@ impl PksEngine {
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
             camal_cache: std::sync::OnceLock::new(),
             compact_lock: std::sync::Mutex::new(()),
+            write_barrier: std::sync::RwLock::new(()),
         })
     }
 }

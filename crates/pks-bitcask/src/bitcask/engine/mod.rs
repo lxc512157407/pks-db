@@ -118,6 +118,17 @@ pub struct PksEngine {
     pub(crate) camal_cache: std::sync::OnceLock<Arc<crate::camal_tuner::CamalParamsCache>>,
     /// 🔴-2: compact 互斥锁，防止并发 compact 破坏数据
     compact_lock: std::sync::Mutex<()>,
+    /// F-1 修复（BATCH-46，2026-09-25）：compact↔前台写竞态屏障。
+    ///
+    /// 缺陷形态（复现锚点 tests/pax_direct_write_diff.rs + 引擎日志实证）：
+    /// compact 的 recovery_scan → reset(swap_file) → re-insert 期间，前台
+    /// insert 并发落盘——新行的索引条目进了 namespace index（点查可见），
+    /// 但数据所在文件被 swap 原子替换清除（scan 不可见）= 行静默丢失。
+    /// 恒定丢 3-5 行（GC 触发窗口内的写入），位置随触发时刻漂移。
+    ///
+    /// 修复：写路径（insert/insert_many/remove）持**读锁**（写写仍并发，
+    /// 零性能回归）；compact 的 scan→reset→re-insert 关键段持**写锁**独占。
+    pub(crate) write_barrier: std::sync::RwLock<()>,
 }
 
 impl PksEngine {
@@ -277,6 +288,16 @@ impl PksEngine {
             .compact_lock
             .lock()
             .map_err(|_| EngineError::Io(std::io::Error::other("compact lock poisoned")))?;
+        // F-1 修复（BATCH-46）：写屏障独占——recovery_scan 之后到达的任何前台写
+        // （insert/insert_many/remove）都会落进将被 swap 掉的旧文件，而其索引
+        // 条目已入 namespace index = 点查可见、scan 不可见 = 行静默丢失
+        // （复现：tests/pax_direct_write_diff.rs，恒丢 GC 窗口内新写行）。
+        // 持写锁贯穿 scan→reset→re-insert 全程：并发写在屏障外排队，compact
+        // 完成后落新文件，读写语义完整。compact 是低频后台动作，独占代价可接受。
+        let _write_guard = self
+            .write_barrier
+            .write()
+            .map_err(|_| EngineError::Io(std::io::Error::other("write barrier poisoned")))?;
         self.regions.sync()?;
 
         let all_records = self.regions.recovery_scan()?;
@@ -325,7 +346,10 @@ impl PksEngine {
                 Some(n) => n,
                 None => continue,
             };
-            if let Err(e) = self.insert(&name, &key, &value) {
+            // F-1（BATCH-46）：re-insert 走无屏障内核——当前线程已持 write_barrier
+            // 写锁，走公共 insert（内部取读锁）会同线程 RwLock 重入死锁
+            // （bitcask_compact_race 测试实证捕获）。
+            if let Err(e) = self.insert_unlocked(&name, &key, &value) {
                 tracing::warn!(ns_id, error = %e, "compact: re-insert failed, skipping key");
             }
         }
