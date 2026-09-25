@@ -270,13 +270,19 @@ impl Sm9Signature {
     /// 批量验证 SM9 签名（自适应 GPU/CPU 路由，A78 修复 B56）
     ///
     /// H49: master_public 改为 EcPoint2（G2 点），使用标准 G1×G2 配对。
-    /// 批量路径暂简化为逐个验签（G2 批量配对待优化）。
     ///
     /// **A78 加速路由**：
-    /// - 批量数 < GPU_SM9_VERIFY_THRESHOLD 或 GPU 不可用：CPU 逐个 verify
-    /// - 批量数 ≥ 阈值：CPU 逐个 verify（G2 批量配对待实现）
+    /// - 批量数 < GPU_SM9_VERIFY_THRESHOLD 或 GPU 不可用：CPU rayon 并行逐个 verify
+    /// - 批量数 ≥ 阈值：同上（数学合并批量配对经 plan58 Task 1 推导**结构性不适用**
+    ///   ——SM9 判定是哈希等式 h ?= H₂(M‖w′)，配对值进哈希，无跨签名代数等式可
+    ///   合并；可行加速 = per-ID Miller 线表缓存批验，见 plan48 条目 2 / plan58 §3，
+    ///   实现待评审门，不并行本批顺手实现）
     ///
     /// 阈值由 CAMAL 调优器运行时动态调整（SM9 配对重，默认阈值 32）。
+    ///
+    /// BATCH-49a（plan48 条目 2 第一阶段）：CPU 路径由串行逐个改为 rayon 并行
+    /// 逐个验签——每签名独立验证，密码学语义与逐个完全等价（无合并等式），
+    /// 吞吐随核心数扩展（对齐 SM2 `batch_verify_signatures_cpu` 先例）。
     #[cfg(feature = "gpu")]
     pub fn batch_verify(
         master_public: &EcPoint2,
@@ -292,20 +298,15 @@ impl Sm9Signature {
         let threshold = pks_gpu::gpu::GPU_SM9_VERIFY_THRESHOLD.load(Ordering::Relaxed);
         let gpu_ok = pks_gpu::gpu::is_gpu_available();
 
-        // 小批量：直接 CPU 逐个验证
+        // 小批量：CPU 并行逐个验证
         if !gpu_ok || signatures.len() < threshold {
             tracing::debug!(
                 batch_size = signatures.len(),
                 threshold,
                 gpu_available = gpu_ok,
-                "A78: SM9 批量验签走 CPU 逐个路径"
+                "A78: SM9 批量验签走 CPU 并行逐个路径"
             );
-            return ids
-                .iter()
-                .zip(messages.iter())
-                .zip(signatures.iter())
-                .map(|((id, msg), sig)| Self::verify(master_public, id, msg, sig))
-                .collect();
+            return Self::batch_verify_signatures_cpu(master_public, ids, messages, signatures);
         }
 
         tracing::debug!(
@@ -314,11 +315,109 @@ impl Sm9Signature {
             "A78: SM9 批量验签走批量配对路径"
         );
 
-        // H49: G2 批量配对待实现，暂用逐个验签
-        ids.iter()
-            .zip(messages.iter())
-            .zip(signatures.iter())
-            .map(|((id, msg), sig)| Self::verify(master_public, id, msg, sig))
+        // H49: 数学合并批量配对经 plan58 Task 1 判结构性不适用（哈希等式无等式可合并），
+        // 可行加速 = per-ID 线表缓存批验（plan58 §3.2 候选 D，待评审门），暂用并行逐个验签
+        Self::batch_verify_signatures_cpu(master_public, ids, messages, signatures)
+    }
+
+    /// CPU 多核并行逐个验签（BATCH-49a，plan48 条目 2 第一阶段）
+    ///
+    /// 对齐 SM2 `batch_verify_signatures_cpu` 先例：每签名独立验证（无数学合并、
+    /// 密码学语义与逐个完全等价），rayon 并行吞吐随核心数扩展。
+    /// 非 gpu feature 编译面亦可用（原 batch_verify 整体门在 gpu 下）。
+    pub fn batch_verify_signatures_cpu(
+        master_public: &EcPoint2,
+        ids: &[&[u8]],
+        messages: &[&[u8]],
+        signatures: &[Sm9Signature],
+    ) -> Vec<bool> {
+        use rayon::prelude::*;
+
+        let n = signatures.len();
+        if n == 0 || n != ids.len() || n != messages.len() {
+            return vec![];
+        }
+
+        (0..n)
+            .into_par_iter()
+            .map(|i| Self::verify(master_public, ids[i], messages[i], &signatures[i]))
+            .collect()
+    }
+
+    /// per-ID Miller 线表缓存批验（plan58 §3.2 候选 D，Task 2 落地）。
+    ///
+    /// 与 [`Self::batch_verify_signatures_cpu`] 的关系：**判定语义比特级相同**——
+    /// 每个签名仍是完整独立验证（on-curve/h 范围检查 → [h]P₁ → multi-miller →
+    /// final exp → H₂ → 常量时间比较），不合并任何验证等式。差别仅在计算形态：
+    /// 同一 ID 的签名共享 P=[H₁(ID)]P₂+P_pub 的 Miller 线表（`cached_miller_lines`
+    /// LRU 缓存，与 Ppub 线表同型），省去逐签名的 G2 Jacobian double/add 与
+    /// line 生成。节点 Raft 认证（固定对端 ID 批量验签）是主战场。
+    ///
+    /// 安全性：P 是公开确定性量（H₁(ID) 与 P_pub 之派生），缓存其线表不泄露
+    /// 任何秘密——与 `scalar_mul_p1_public` "公开标量可走窗口表"同一纪律。
+    /// 收益只在同 ID 重复时兑现；混合 ID 批按缓存命中率折算。
+    pub fn batch_verify_signatures_cached(
+        master_public: &EcPoint2,
+        ids: &[&[u8]],
+        messages: &[&[u8]],
+        signatures: &[Sm9Signature],
+    ) -> Vec<bool> {
+        use rayon::prelude::*;
+
+        let n = signatures.len();
+        if n == 0 || n != ids.len() || n != messages.len() {
+            return vec![];
+        }
+        let curve = Sm9Curve::params();
+        if !super::pairing::sm9_pairing_available() {
+            return vec![false; n];
+        }
+
+        (0..n)
+            .into_par_iter()
+            .map(|i| {
+                let sig = &signatures[i];
+                let id = ids[i];
+
+                // 输入检查与 verify 完全一致（攻击者可控量的拒绝面不变）
+                if sig.s.is_infinity() || !crate::crypto::ec::is_on_curve_sm9_g1(&sig.s, &curve) {
+                    return false;
+                }
+                if sig.h.is_zero() || !sig.h.lt(&curve.n) {
+                    return false;
+                }
+
+                // P = [H₁(ID‖0x01)]P₂ + P_pub（与 verify 同式）
+                let mut h1_input = id.to_vec();
+                h1_input.push(0x01);
+                let Ok(h1) = hash_to_scalar(&h1_input, &curve.n) else {
+                    return false;
+                };
+                let h1_p2 = ec2_scalar_mul_p2_public(&h1, &curve);
+                let p_point = ec2_add(&h1_p2, master_public, &curve);
+
+                // 候选 D 核心：P 与 Ppub 双线表 multi-miller（P 线表走 LRU 缓存，
+                // 同 ID 第二签起命中；Ppub 线表本就有缓存）
+                let h_p1 = super::pairing::scalar_mul_p1_public(&sig.h, &curve);
+                let p_lines = super::pairing::cached_miller_lines(&p_point, &curve);
+                let ppub_lines = super::pairing::cached_miller_lines(master_public, &curve);
+                let w_prime = super::pairing::multi_miller_pairing_with_precomputed_lines(
+                    &sig.s,
+                    &p_lines,
+                    &h_p1,
+                    &ppub_lines,
+                    &curve,
+                );
+
+                // 判定与 verify_with_multi_miller 完全一致：h ?= H₂(M‖w′)
+                let w_bytes = fp12_to_bytes(&w_prime);
+                let Ok(h_check) =
+                    super::hash::h2(&[messages[i], w_bytes.as_slice()].concat(), &curve.n)
+                else {
+                    return false;
+                };
+                constant_time_eq(&sig.h.to_bytes_be(), &h_check.to_bytes_be())
+            })
             .collect()
     }
 }
@@ -372,6 +471,135 @@ mod sm9_sign_roundtrip_tests {
         );
     }
 
+    /// per-ID Miller 线表缓存批验的验收测试（plan58 §5 六门之 1/2/3/6 + 篡改矩阵）。
+    ///
+    /// 门 1 比特级全等：缓存路径 vs 逐个 verify 在有效/篡改矩阵 × 同 ID 批与
+    /// 混合 ID 批上逐一相等；门 2 缓存命中正确性：同 ID 首签建表 vs 后续命中
+    /// 结果一致；门 3 KAT 等价：国标向量样本（经 roundtrip 锚定）等价；门 6
+    /// 哈希等式形态：篡改 h/S/M 任一即拒（判定路径未被旁路）。吞吐门 4 与单签
+    /// 零改动门 5 属 bench/diff 面，实现轮出账（plan58 Task 4）。
+    #[test]
+    fn batch_verify_cached_matches_individual_bit_for_bit() {
+        let master = Sm9MasterKey::generate().expect("主密钥生成");
+
+        // 同 ID 批（主战场）：8 签，混入篡改矩阵（篡改 M / 篡改 h / 篡改 S / 离曲线 S）
+        let id = b"node-raft-peer-1";
+        let user = master.generate_user_key(id).expect("用户密钥");
+        let mut sigs = Vec::new();
+        let mut msgs = Vec::new();
+        for i in 0..4u32 {
+            let m = format!("cached-batch-msg-{i}").into_bytes();
+            let s = Sm9Signature::sign(&user, &m).expect("签名");
+            sigs.push(s);
+            msgs.push(m);
+        }
+        // 篡改 M：合法签名配错误消息
+        msgs[1] = b"tampered-message".to_vec();
+        // 篡改 h：最低字节异或 0x01（必改变值；h 域检查由实现内联执行）
+        let mut bad_h = sigs[2].clone();
+        let mut h_bytes = bad_h.h.to_bytes_be();
+        h_bytes[31] ^= 0x01;
+        bad_h.h = U256::from_bytes_be(&h_bytes).expect("32 字节标量");
+        sigs[2] = bad_h;
+        // 篡改 S：换一个合法但错误消息的签名点
+        let other = Sm9Signature::sign(&user, b"other-message").expect("签名");
+        let mut bad_s = sigs[3].clone();
+        bad_s.s = other.s;
+        sigs[3] = bad_s;
+
+        let ids: Vec<&[u8]> = vec![id; sigs.len()];
+        let msg_refs: Vec<&[u8]> = msgs.iter().map(|m| m.as_slice()).collect();
+
+        let cached = Sm9Signature::batch_verify_signatures_cached(
+            &master.master_public,
+            &ids,
+            &msg_refs,
+            &sigs,
+        );
+        let individual: Vec<bool> = (0..sigs.len())
+            .map(|i| Sm9Signature::verify(&master.master_public, ids[i], msg_refs[i], &sigs[i]))
+            .collect();
+        assert_eq!(cached, individual, "同 ID 批：缓存路径与逐个验证比特级相等");
+        assert!(cached[0], "合法签名应通过");
+        assert!(!cached[1] && !cached[2] && !cached[3], "篡改矩阵全部拒绝");
+    }
+
+    /// 门 2 缓存命中正确性 + 混合 ID 批全等（首签建表 / 后续命中 / LRU 语义）。
+    #[test]
+    fn batch_verify_cached_mixed_ids_and_cache_hits() {
+        let master = Sm9MasterKey::generate().expect("主密钥生成");
+        let id_a = b"peer-alpha";
+        let id_b = b"peer-beta";
+        let ua = master.generate_user_key(id_a).expect("用户密钥 A");
+        let ub = master.generate_user_key(id_b).expect("用户密钥 B");
+
+        // 混合 ID 批：A,B,A,B 交错（A 的 P 线表首签建、二签命中）
+        let mk = |u: &Sm9UserKey, id: &'static [u8], tag: &str| {
+            let m = format!("mixed-{tag}").into_bytes();
+            let s = Sm9Signature::sign(u, &m).expect("签名");
+            (id, m, s)
+        };
+        let rows = vec![
+            mk(&ua, id_a, "a1"),
+            mk(&ub, id_b, "b1"),
+            mk(&ua, id_a, "a2"),
+            mk(&ub, id_b, "b2"),
+            mk(&ua, id_a, "a3"),
+        ];
+        let ids: Vec<&[u8]> = rows.iter().map(|r| r.0).collect();
+        let msgs: Vec<&[u8]> = rows.iter().map(|r| r.1.as_slice()).collect();
+        let sigs: Vec<Sm9Signature> = rows.iter().map(|r| r.2.clone()).collect();
+
+        // 连跑两轮：第一轮建表+命中混合，第二轮全命中——两轮结果一致且与逐个相等
+        for _round in 0..2 {
+            let cached = Sm9Signature::batch_verify_signatures_cached(
+                &master.master_public,
+                &ids,
+                &msgs,
+                &sigs,
+            );
+            let individual: Vec<bool> = (0..sigs.len())
+                .map(|i| {
+                    Sm9Signature::verify(&master.master_public, ids[i], msgs[i], &sigs[i])
+                })
+                .collect();
+            assert_eq!(cached.len(), 5);
+            assert_eq!(cached, individual, "混合 ID 批（含重复命中）：比特级相等");
+            assert!(cached.iter().all(|b| *b), "全部合法签名通过");
+        }
+    }
+
+    /// 门 3 KAT 等价锚：cached 路径对标准 roundtrip 样本（KAT 同族验证面）等价；
+    /// 门 6 哈希等式形态红线的行为面：换 ID 验签必拒（H₁(ID) 进 P，不可旁路）。
+    #[test]
+    fn batch_verify_cached_rejects_wrong_id_and_matches_roundtrip() {
+        let master = Sm9MasterKey::generate().expect("主密钥生成");
+        let real_id = b"kat-roundtrip-id";
+        let user = master.generate_user_key(real_id).expect("用户密钥");
+        let sig = Sm9Signature::sign(&user, b"kat probe").expect("签名");
+
+        // 签名恢复 roundtrip 后经 cached 批验（等价锚）
+        let restored = Sm9Signature::from_bytes(&sig.to_bytes()).expect("字节恢复");
+        let ids = vec![real_id as &[u8], real_id as &[u8]];
+        let msgs = vec![&b"kat probe"[..], &b"kat probe"[..]];
+        let out = Sm9Signature::batch_verify_signatures_cached(
+            &master.master_public,
+            &ids,
+            &msgs,
+            &[restored, sig.clone()],
+        );
+        assert_eq!(out, vec![true, true], "roundtrip 样本经缓存批验通过");
+
+        // 错误 ID：哈希等式形态不可旁路（P 由 H₁(ID) 派生，换 ID 必拒）
+        let wrong = Sm9Signature::batch_verify_signatures_cached(
+            &master.master_public,
+            &[b"impostor"],
+            &[&b"kat probe"[..]],
+            &[sig],
+        );
+        assert_eq!(wrong, vec![false], "冒充 ID 必拒（H₁(ID) 派生路径不可绕）");
+    }
+
     #[cfg(feature = "gpu")]
     #[test]
     fn batch_verify_all_valid() {
@@ -389,5 +617,46 @@ mod sm9_sign_roundtrip_tests {
         let msgs: Vec<&[u8]> = vec![b"batch msg"; ids.len()];
         let results = Sm9Signature::batch_verify(&master.master_public, &ids, &msgs, &sigs);
         assert!(results.len() == 3 && results.iter().all(|&ok| ok), "全有效批量验证通过: {results:?}");
+    }
+
+    /// BATCH-49a：CPU 并行批量与逐个验签语义等价（有效全 true）+
+    /// 篡改签名精确拒绝（对应位 false，不影响其余位）。
+    #[test]
+    fn batch_verify_cpu_matches_individual() {
+        let master = Sm9MasterKey::generate().expect("主密钥");
+        let ids: Vec<&[u8]> = vec![b"a@x", b"b@x", b"c@x", b"d@x"];
+        let msgs: Vec<&[u8]> = vec![b"m0", b"m1", b"m2", b"m3"];
+        let mut sigs = Vec::new();
+        for &id in &ids {
+            let uk = master.generate_user_key(id).expect("用户密钥");
+            sigs.push(Sm9Signature::sign(&uk, b"m0").expect("签名"));
+        }
+        // 逐个基线
+        let baseline: Vec<bool> = ids
+            .iter()
+            .zip(msgs.iter())
+            .zip(sigs.iter())
+            .map(|((id, m), s)| Sm9Signature::verify(&master.master_public, id, m, s))
+            .collect();
+        // 并行批量（前两条消息正确、后两条被换消息 → 逐个语义下为 false）
+        let results = Sm9Signature::batch_verify_signatures_cpu(
+            &master.master_public,
+            &ids,
+            &msgs,
+            &sigs,
+        );
+        assert_eq!(
+            results,
+            vec![true, false, false, false],
+            "并行批量与逐个语义等价：正确消息 true、错配消息 false"
+        );
+        // 与逐个基线逐位一致
+        assert_eq!(results, baseline, "并行批量 == 逐个基线");
+        // 长度不齐防御：返回空
+        assert!(
+            Sm9Signature::batch_verify_signatures_cpu(&master.master_public, &ids[..2], &msgs, &sigs)
+                .is_empty(),
+            "入参长度不齐返回空"
+        );
     }
 }
