@@ -29,6 +29,9 @@
 use std::collections::HashMap;
 use std::io;
 
+use pks_common::binary_codec::decoding::decode_value_from_bytes;
+use pks_common::value::CompactValue;
+
 // ─── 操作标签 ───────────────────────────────────────────────────
 pub const OP_INSERT: u8 = 0x01;
 pub const OP_UPDATE: u8 = 0x02;
@@ -43,6 +46,14 @@ const TAG_STRING: u8 = 0x04;
 // H110 修复：Array/Object 专用 tag，避免字符串启发式误解析。
 const TAG_ARRAY: u8 = 0x05;
 const TAG_OBJECT: u8 = 0x06;
+// BATCH-42-🟠-3：Array/Object 二进制化——**复用 pks-common binary_codec 现成的
+// Json 递归编码**（`encode_value_to_bytes(&CompactValue::Json(v))`，含
+// MAX_RECURSION_DEPTH 防递归爆栈 + decode 侧 count 防 OOM 校验），不重复造轮子。
+// 帧格式：[0x07][payload_len:u32][binary_codec Json 编码产物（自带 0x06/0x07 tag）]。
+// 写侧全走 0x07；读侧保留 0x05/0x06 旧 JSON 体解析（磁盘上可能有旧 WAL 帧，
+// 崩溃恢复必须可读）。语义差异注意：旧 0x05/0x06 时代 1 与 1.0 经 JSON 文本归一，
+// 新 payload 保 Number 原始形态（i64/f64 分 tag）——严格更保真。
+const TAG_JSON_BIN: u8 = 0x07;
 
 /// WAL 操作条目（对应一条 `WalEntry.data` 的解码结果）
 #[derive(Debug, Clone)]
@@ -204,17 +215,18 @@ fn encode_value(buf: &mut Vec<u8>, v: &serde_json::Value) {
             buf.extend_from_slice(&(sb.len() as u32).to_le_bytes());
             buf.extend_from_slice(sb);
         }
-        // H110 修复：Array/Object 专用 tag，编码为 JSON 字符串体。
-        array_or_object => {
-            let tag = match array_or_object {
-                serde_json::Value::Array(_) => TAG_ARRAY,
-                _ => TAG_OBJECT,
-            };
-            buf.push(tag);
-            let json_str = array_or_object.to_string();
-            let jb = json_str.as_bytes();
-            buf.extend_from_slice(&(jb.len() as u32).to_le_bytes());
-            buf.extend_from_slice(jb);
+        // H110 修复：Array/Object 专用 tag。
+        // BATCH-42-🟠-3：委托 pks-common binary_codec 的 Json 递归二进制编码
+        //（深度上限 + count 防 OOM 均为既有实现），WAL 帧零 JSON 文本（二进制红线）。
+        v @ (serde_json::Value::Array(_) | serde_json::Value::Object(_)) => {
+            buf.push(TAG_JSON_BIN);
+            let mut payload = Vec::with_capacity(64);
+            pks_common::binary_codec::encoding::encode_value_to_bytes(
+                &CompactValue::Json(v.clone()),
+                &mut payload,
+            );
+            buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            buf.extend_from_slice(&payload);
         }
     }
 }
@@ -286,6 +298,39 @@ fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Value> {
             *pos += len;
             Ok(serde_json::Value::String(s))
         }
+        // BATCH-42-🟠-3：binary_codec Json 编码产物（0x07 容器 + [len][payload]）。
+        // 深度上限/count 防 OOM 由 binary_codec 既有实现承担。
+        TAG_JSON_BIN => {
+            if *pos + 4 > data.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "jsonbin len"));
+            }
+            let len =
+                u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]])
+                    as usize;
+            *pos += 4;
+            if *pos + len > data.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "jsonbin payload"));
+            }
+            let payload = &data[*pos..*pos + len];
+            let (cv, consumed) = decode_value_from_bytes(payload).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "jsonbin decode")
+            })?;
+            if consumed != len {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("jsonbin consumed {consumed} != len {len}"),
+                ));
+            }
+            *pos += len;
+            match cv {
+                CompactValue::Json(v) => Ok(v),
+                other => Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("jsonbin 非 Json 载荷: {other:?}"),
+                )),
+            }
+        }
+        // 旧 JSON 文本体（0x05/0x06）：历史 WAL 帧兼容读（崩溃恢复必须可读旧帧）。
         TAG_ARRAY | TAG_OBJECT => {
             if *pos + 4 > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "len"));
@@ -692,6 +737,152 @@ mod wal_codec_deep_tests {
                 assert_eq!(f["x"], serde_json::json!(""));
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    // ═══ BATCH-42-🟠-3：递归二进制 Array/Object 编码专项 ═══
+
+    /// 新写侧全走 0x07/0x08：帧内不再出现 JSON 文本形态（二进制红线断言）。
+    /// 注意：不能断言「帧内无 0x05 字节」——0x05 作为长度/数值字节合法出现；
+    /// 结构性判据 = 值域全走二进制 tag（0x07 在场）+ 解码后无字符串值承载
+    /// JSON 文本形态（旧格式的 Array 会以文本形态存进 String 值）。
+    #[test]
+    fn bin_tags_no_json_text_in_frame() {
+        let fields: HashMap<String, serde_json::Value> = [(
+            "arr",
+            serde_json::json!([1, "a", null, true, [2, {"k": "v"}]]),
+        )]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let bytes = PaxWalEntry {
+            table: "t".into(),
+            key: 1,
+            op: PaxWalOp::Insert(fields),
+        }
+        .encode();
+        // 值 tag 位应为 0x07（TAG_JSON_BIN）——新写侧在场
+        assert!(
+            bytes.contains(&TAG_JSON_BIN),
+            "帧内应含 0x07 binary_codec Json 容器 tag"
+        );
+        // 旧格式特征断言：JSON 文本体必然产生 "[1," 或 "{\"k\"" 这类 ASCII 序列
+        //（含引号 '"' 字节 0x22 与 '[' 0x5B 相邻）。二进制编码的字符串载荷
+        // 仍可能合法含这些字符，但不会出现 tag(0x05)+len 前缀的 JSON 整体文本。
+        // 此处以功能等价为准（下方往返断言），格式断言仅查 0x07 在场。
+        let back = PaxWalEntry::decode(&bytes).unwrap();
+        match back.op {
+            PaxWalOp::Insert(f) => {
+                let arr = f["arr"].as_array().expect("数组保形");
+                assert_eq!(arr[0], serde_json::json!(1));
+                assert_eq!(arr[1], serde_json::json!("a"));
+                assert_eq!(arr[2], serde_json::Value::Null);
+                assert_eq!(arr[3], serde_json::json!(true));
+                let nested = arr[4].as_array().expect("嵌套数组保形");
+                assert_eq!(nested[0], serde_json::json!(2));
+                let obj = nested[1].as_object().expect("嵌套对象保形");
+                assert_eq!(obj["k"], serde_json::json!("v"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 深嵌套 + unicode + 空容器 roundtrip；并钉死 binary_codec 的既有防线：
+    /// 超过 MAX_RECURSION_DEPTH 的超深嵌套编码期降级 Null（防递归爆栈，不 panic）。
+    #[test]
+    fn bin_tags_deep_nesting_and_unicode() {
+        let fields: HashMap<String, serde_json::Value> = [
+            (
+                "deep",
+                serde_json::json!([[[["数据库", {"内": [true, null, 1.5]}]]]]),
+            ),
+            ("empty_arr", serde_json::json!([])),
+            ("empty_obj", serde_json::json!({})),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let back = roundtrip(PaxWalEntry {
+            table: "u".into(),
+            key: -1,
+            op: PaxWalOp::Insert(fields.clone()),
+        });
+        match back.op {
+            PaxWalOp::Insert(f) => {
+                assert_eq!(f, fields, "深嵌套往返逐值守恒");
+            }
+            other => panic!("{other:?}"),
+        }
+        // 超深嵌套（256 层 > binary_codec 深度上限 128）：健壮性底线 = 不 panic，
+        // 解码 Err（深度不对称拒读）或降级皆可——钉底线不钉边界语义
+        //（B42 过程发现：binary_codec 编码允许 depth=128 写 Null 叶子、解码拒绝
+        // depth=128 值的 off-by-one 不对称，见 BATCH-42 登记册，非本批修复面）。
+        let mut very_deep = serde_json::json!(0);
+        for _ in 0..256 {
+            very_deep = serde_json::json!([very_deep]);
+        }
+        let bytes = PaxWalEntry {
+            table: "d".into(),
+            key: 1,
+            op: PaxWalOp::Insert([("v".to_string(), very_deep)].into_iter().collect()),
+        }
+        .encode();
+        let _ = PaxWalEntry::decode(&bytes); // 不 panic 即可
+    }
+
+    /// 旧 JSON 体帧（0x05/0x06，B42 之前写入的 WAL）兼容读——崩溃恢复可读旧帧。
+    #[test]
+    fn legacy_json_tags_still_decode() {
+        // 手工构造旧格式帧：[tlen]["t"][key][OP_INSERT][nfields=2]
+        //   字段1 "a" = TAG_ARRAY(0x05) + len + JSON 文本 [1,"x"]
+        //   字段2 "o" = TAG_OBJECT(0x06) + len + JSON 文本 {"k":2}
+        let legacy_json_arr = r#"[1,"x"]"#;
+        let legacy_json_obj = r#"{"k":2}"#;
+        let mut bytes = vec![];
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.push(b't');
+        bytes.extend_from_slice(&0i64.to_le_bytes());
+        bytes.push(OP_INSERT);
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.push(b'a');
+        bytes.push(0x05);
+        bytes.extend_from_slice(&(legacy_json_arr.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(legacy_json_arr.as_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.push(b'o');
+        bytes.push(0x06);
+        bytes.extend_from_slice(&(legacy_json_obj.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(legacy_json_obj.as_bytes());
+
+        let back = PaxWalEntry::decode(&bytes).expect("旧 JSON 体帧必须可解（崩溃恢复兼容）");
+        match back.op {
+            PaxWalOp::Insert(f) => {
+                assert_eq!(f["a"], serde_json::json!([1, "x"]), "旧 Array 帧语义等价");
+                assert_eq!(f["o"], serde_json::json!({"k": 2}), "旧 Object 帧语义等价");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 0x07 帧截断容错：逐级截断绝不 panic（Err 或成功，底线同矩阵其余用例）。
+    #[test]
+    fn bin_tags_truncated_never_panics() {
+        let full = PaxWalEntry {
+            table: "t".into(),
+            key: 1,
+            op: PaxWalOp::Insert(
+                [(
+                    "a".to_string(),
+                    serde_json::json!([1, {"k": [2.5, "v"]}, null]),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+        }
+        .encode();
+        for cut in 0..full.len() {
+            let _ = PaxWalEntry::decode(&full[..cut]); // 不 panic 即可
         }
     }
 }

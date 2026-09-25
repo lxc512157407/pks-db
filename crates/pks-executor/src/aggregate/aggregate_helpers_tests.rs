@@ -43,6 +43,22 @@ fn count_distinct_dedupes_field_values() {
     assert_eq!(result, json!(2), "10/10/20 去重后应为 2");
 }
 
+/// BATCH-42-🟠-2 专项：类型化判等的混型语义——1 vs 1.0 vs "1" 是三个不同值
+///（Value 的 Eq 按类型分判；旧 JSON 文本序列化下 1 与 1.0 均序列化为 "1"，
+/// 会误折叠为 2 个——新实现严格更保真，此测试钉死该语义边界）。
+#[test]
+fn count_distinct_mixed_type_semantics() {
+    let r1 = row_with(1, "x", json!(1));
+    let r2 = row_with(2, "x", json!(1.0));
+    let r3 = row_with(3, "x", json!("1"));
+    let r4 = row_with(4, "x", json!(true));
+    let rows: Vec<&Row> = vec![&r1, &r2, &r3, &r4];
+
+    let result = compute_agg_value(AggregateFunction::CountDistinct, Some("x"), &rows);
+
+    assert_eq!(result, json!(4), "1 / 1.0 / \"1\" / true 互异，计 4");
+}
+
 /// Sum 累加数值字段。
 #[test]
 fn sum_sums_numeric_field_values() {

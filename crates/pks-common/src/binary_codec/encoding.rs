@@ -147,11 +147,16 @@ pub fn encode_value_to_bytes(value: &CompactValue, buf: &mut Vec<u8>) {
 /// Object：tag(0x07) + count(4B) + 逐键值对编码
 ///
 /// 深度限制：超过 MAX_RECURSION_DEPTH 时降级为 Null，防止恶意超深嵌套 JSON 导致栈溢出。
+///
+/// BATCH-42 对齐注记：降级阈值取 `depth + 1 >= MAX_RECURSION_DEPTH`（即 depth=127
+/// 处降级）而非 `depth >= 128`——解码侧 `MAX_DECODE_DEPTH=128` 拒读 depth≥128 的值，
+/// 若允许在 depth=128 写降级 Null 叶子，会产出"写入成功、读取解码失败"的数据
+///（写入/读取不对称）。降级后产物最深 Null 叶子 depth=127，编解码全程对称。
 const MAX_RECURSION_DEPTH: u32 = 128;
 
 pub(crate) fn encode_json_value(value: &Value, buf: &mut Vec<u8>, depth: u32) {
-    // 超深嵌套降级为 Null，防止栈溢出（审查 #6 修复）
-    if depth >= MAX_RECURSION_DEPTH {
+    // 超深嵌套降级为 Null，防止栈溢出（审查 #6 修复）；阈值 -1 对齐解码侧读边界（BATCH-42）
+    if depth + 1 >= MAX_RECURSION_DEPTH {
         buf.push(0x00);
         return;
     }
@@ -391,6 +396,9 @@ mod encoding_order_tests {
     #[test]
     fn encode_json_depth_cap_degrades_to_null() {
         // 自内向外构造 135 层嵌套数组（> MAX_RECURSION_DEPTH=128）
+        // BATCH-42 修正：超深产物降级后**必须可解码**（写入成功的数据必须可读——
+        // 原断言"被解码器拒绝=双向防御一致"实为写入/读取不对称，见 BATCH-42 登记册）。
+        // 降级阈值 depth+1>=128 → 最深 Null 叶子 depth=127，解码侧可读。
         let mut v = serde_json::Value::Array(vec![serde_json::Value::Null]);
         for _ in 0..135 {
             v = serde_json::Value::Array(vec![v]);
@@ -398,10 +406,18 @@ mod encoding_order_tests {
         let mut buf = Vec::new();
         encode_value_to_bytes(&CompactValue::Json(v), &mut buf);
         assert_eq!(buf[0], 0x06, "超深编码不栈溢出，顶层保持数组帧");
-        assert!(
-            super::super::decoding::decode_value_from_bytes(&buf).is_none(),
-            "超深产物被解码器对称守卫（MAX_DECODE_DEPTH=128）拒绝——双向防御一致"
-        );
+        let (out, n) = super::super::decoding::decode_value_from_bytes(&buf)
+            .expect("B42 对齐后：超深降级产物必须可解码（写入成功的数据必须可读）");
+        assert_eq!(n, buf.len(), "consumed 守恒");
+        // 降级语义：深层被截为 Null 叶子——读回值 != 原输入，但深度有限且结构完整
+        let mut depth = 0;
+        let mut cur = &out.to_json_value();
+        while cur.is_array() {
+            cur = &cur[0];
+            depth += 1;
+        }
+        assert!(depth < 128, "降级产物深度受限（实测 {depth} 层）");
+        assert!(cur.is_null(), "最深层为降级 Null");
 
         // 双守卫之内（100 层）完整往返
         let mut v = serde_json::Value::Array(vec![serde_json::Value::Null]);

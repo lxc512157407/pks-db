@@ -77,10 +77,13 @@ fn compute_agg_value_generic<R: Aggregatable + ?Sized>(
     match function {
         AggregateFunction::Count => json!(group_rows.len() as u64),
         AggregateFunction::CountDistinct => {
-            let distinct: HashSet<String> = group_rows
+            // BATCH-42-🟠-2：类型化判等（serde_json::Value 本身 Eq+Hash）——
+            // 移除逐值 serde_json::to_string 文本序列化（二进制红线：查询热路径零 JSON 文本）。
+            // 语义不变：Value 的 Eq 与其规范 JSON 序列化一致。（json_field 返回拥有值，
+            // 无借用可提，HashSet<Value> 直接判等。）
+            let distinct: HashSet<Value> = group_rows
                 .iter()
                 .filter_map(|r| r.json_field(f))
-                .filter_map(|v| serde_json::to_string(&v).ok())
                 .collect();
             json!(distinct.len() as u64)
         }
