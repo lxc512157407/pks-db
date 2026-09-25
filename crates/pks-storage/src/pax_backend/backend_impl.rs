@@ -105,6 +105,12 @@ impl StorageBackend for PaxBackend {
             entity.table_name.clone(),
             Arc::new(self.create_pax_table(entity)),
         );
+        // B48（BATCH-47 🔴-3）：表纪元递增——同表名的 DROP/重建循环由此推进
+        // 纪元，rotate 关键段首尾校验不一致即丢弃旋转产物（防旧行进新表）
+        {
+            let mut e = self.table_epochs.entry(entity.table_name.clone()).or_insert(0);
+            *e += 1;
+        }
         // 注册到 entity_graph（PAX backend 层也需要维护 entity 注册表）
         // F7: 改用写锁，与 bitcask 后端一致，消除并发 create_table 的 TOCTOU 覆盖。
         let eg = self.entity_graph.write();
@@ -128,6 +134,12 @@ impl StorageBackend for PaxBackend {
     fn drop_table(&self, table: &str) -> PksResult<()> {
         // 硬化：表名路径遍历校验（defense-in-depth）
         pks_protocol::validate::validate_table_name(table)?;
+        // B48：纪元递增先于一切清理——此后任何持有旧纪元的在途 rotate 都会
+        // 在注册前被首尾校验拦截（旧行进新表的幽灵行竞态，BATCH-47 🔴-3）
+        {
+            let mut e = self.table_epochs.entry(table.to_string()).or_insert(0);
+            *e += 1;
+        }
         // 同步清理 bitcask 热区 namespace
         let _ = pks_common::storage_backend::StorageBackend::drop_table(&self.bitcask, table);
         // 清理 entity_graph 注册

@@ -439,6 +439,17 @@ impl PaxBackend {
             return Ok(0);
         }
 
+        // B48（BATCH-47 🔴-3）纪元护栏·首：记录旋转起点的表纪元。
+        // scan→register 窗口内若发生 DROP+重建（纪元已变），尾校验拦截，
+        // 防止【旧表】行注册进【新表】成幽灵行（COUNT 可见/判重撞键/
+        // 万行双向撕裂——BATCH-47 差集铁证：多留 1479 + 多删 1445）。
+        let epoch_start = self.table_epochs.get(table).map(|e| *e).unwrap_or(0);
+        // B48 尾校验闭包：注册前纪元已变 = 表经历 DROP/重建 → 本轮旋转产物
+        // 属旧世界，全部作废（数据仍在 bitcask 墓碑清理链上，丢弃安全）
+        let epoch_intact = |start: u64| -> bool {
+            self.table_epochs.get(table).map(|e| *e).unwrap_or(0) == start
+        };
+
         // 1. 扫描原始二进制（带格式标识，含 fallback 路径兼容 in-memory）
         let raw_rows = self.scan_raw_fmt_bitcask(table)?;
         if raw_rows.is_empty() {
@@ -456,6 +467,12 @@ impl PaxBackend {
                 .chain(staging.iter().map(|(k, _)| *k))
                 .collect();
             if spec_keys == raw_keys && !spec_keys.is_empty() {
+                // B48 尾校验（投机命中路径）：scan→此处窗口内表被 DROP/重建则作废。
+                // take 已移走投机数据所有权，作废 = 直接丢弃（不注册不回插）
+                if !epoch_intact(epoch_start) {
+                    tracing::warn!(table, "rotate aborted (epoch changed): speculative path");
+                    return Ok(0);
+                }
                 use rayon::prelude::*;
                 let Some(table_arc) = self.tables.get(table) else {
                     return Err(PksError::TableNotFound(table.to_string()));
@@ -493,6 +510,11 @@ impl PaxBackend {
 
         // 2. 分离 V2/V3 行和 fallback 行
         let (v2_rows, v3_rows, fallback_keys) = Self::split_raw_rows_by_fmt(&raw_rows, FORMAT_V2);
+        // B48 尾校验（主注册路径）：scan→此处窗口内表被 DROP/重建则作废
+        if !epoch_intact(epoch_start) {
+            tracing::warn!(table, "rotate aborted (epoch changed): main register path");
+            return Ok(0);
+        }
 
         // 自适应 block 大小：数据量越大 block 越大，减少 register 次数
         let total_binary_rows = v2_rows.len() + v3_rows.len();
@@ -786,8 +808,16 @@ fn split_raw_rows_by_fmt(
         // 修复方向：当前 bitcask remove IO 错误概率极低；如需强一致，可改为同步删除
         //       或增加后台重试队列。
         let engine = self.bitcask.engine.clone();
+        let spawned_at = std::time::Instant::now();
+        let keys_n = delete_keys.len();
+        if std::env::var("B48_PROBE").is_ok() {
+            eprintln!("B48-PROBE spawn table={table_name} keys={keys_n}");
+        }
         rayon::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if std::env::var("B48_PROBE").is_ok() {
+                    eprintln!("B48-PROBE start table={table_name} delay={}ms", spawned_at.elapsed().as_millis());
+                }
                 for key in delete_keys {
                     let _ = engine.remove(&table_name, &key.to_le_bytes());
                 }

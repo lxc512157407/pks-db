@@ -242,6 +242,16 @@ pub struct PaxBackend {
     /// - HeatPredictor：per-table 动态 TTL 自适应调优
     pub(crate) hot_region: Arc<hot_region::HotRegionManager>,
 
+    /// B48（BATCH-47 🔴-3）：表纪元护栏——DROP/重建循环的防幽灵行机制。
+    ///
+    /// 缺陷形态：rotate 的 scan_bitcask→register_blocks 窗口内发生 DROP+
+    /// 重建，rotate 把【旧表】的行注册进【新表】= 幽灵行（COUNT 可见、判重
+    /// 撞键、万行场景双向撕裂——见 BATCH-47 差集铁证）。
+    /// 护栏：create_table 时 epoch+1；rotate 关键段首尾各取一次 epoch，
+    /// 不一致 = 中途发生了 DROP/重建 → 丢弃本轮旋转产物（数据仍在 bitcask
+    /// 的墓碑清理链上，丢弃安全）。
+    pub(crate) table_epochs: dashmap::DashMap<String, u64>,
+
     /// 投机列拼装：写入路径旁路预构建（喂-拼-取-弃）。
     ///
     /// insert_binary/replace_binary 喂入整行，staging 攒满 chunk 后 rayon
@@ -298,6 +308,7 @@ impl PaxBackend {
             bitcask,
             nopk_hwm: dashmap::DashMap::new(),
             hot_region: Arc::new(hot_region::HotRegionManager::new()),
+            table_epochs: dashmap::DashMap::new(),
             speculative_columns: speculative_columns::SpeculativeColumns::new(SPECULATIVE_MAX_ROWS),
             block_persistence: parking_lot::RwLock::new(None),
             lazy_sources: dashmap::DashMap::new(),
@@ -327,6 +338,7 @@ impl PaxBackend {
             bitcask,
             nopk_hwm: dashmap::DashMap::new(),
             hot_region: Arc::new(hot_region::HotRegionManager::new()),
+            table_epochs: dashmap::DashMap::new(),
             speculative_columns: speculative_columns::SpeculativeColumns::new(SPECULATIVE_MAX_ROWS),
             block_persistence: parking_lot::RwLock::new(None),
             lazy_sources: dashmap::DashMap::new(),
