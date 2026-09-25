@@ -18,7 +18,7 @@
 | S1a 前置 | `pax_stream.rs` 流式 writer（`PaxStreamTableWriter`：push_row → 1024 行块 Zstd 落盘 + 旁路 `.pax.idx`）；roundtrip 测试 4/4 | bb9d944f |
 | S2 | 惰性块扫描 opt-in 全链路：`PaxBackend::open_path_lazy`（mmap + idx 按需解压单块即弃）+ `scan_columns_iter` + 流式 `PksScanExec`；eager-vs-lazy 差分测试为验收门 | 3add4ac5 |
 | S1a/S3 接线 | `PksDbBuilder::with_pax_lazy_open` + `PksDb::open_path_lazy`（含 recover_from_disk）+ `PksSessionContext::new_with_runtime`（FairSpillPool + DiskManager） | 6dc9aae5 |
-| S1a+S3+S4 bench 面 | `tpch_dataset.rs` 8 表流式物化 + 指纹复用；bench dataset/lazy/溢写环境默认开；diff 八表流式化 + 同源地板；**首物化 rename 句柄死锁终修（直写 final_dir）** | ab2571d8 |
+| S1a+S3+S4 bench 面 | `tpch_dataset.rs` 8 表流式物化 + 指纹复用；bench dataset/lazy/溢写环境默认开；diff 八表流式化 + 同源地板；**首物化 rename 句柄死锁终修（直写 final_dir）** | d4523bd2 |
 | S1b FSST | **未做**（计划内可延后：不及字典+Zstd 基线则回退，需实测数据说话） | — |
 
 ## 3. 关键工程发现（排障证据链，防复踩）

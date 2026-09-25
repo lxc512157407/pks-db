@@ -2497,7 +2497,7 @@ tasks.json L64 的 pks-crypto 门裸 `cargo test --lib -p pks-crypto`——实�
 
 ### §11.81 批 23 续：vector persist/search_extra（2026-09-18 清晨档续二）
 
-- **vector/persist.rs（+6，.pksv 持久化首覆盖）**：save/load 往返（向量+JSON 元数据逐条）/加载后搜索仍精确（最近邻 id 锚）/坏 magic 拒载/截断文件拒载/空 store 往返（dim 保留）/缺文件 IO 错。🔴-1 sync_all 落盘审计锚随行锚定。〔2026-09-18 更正：此处原引"修复（b78f59c7）"系**幽灵 commit**——`git cat-file` 验伪不存在，sync_all 实随 de85cc54（crate 诞生）即有、从未缺失，代码无风险，定性为注释/台账文档债，两处引用当日已更正。〕
+- **vector/persist.rs（+6，.pksv 持久化首覆盖）**：save/load 往返（向量+JSON 元数据逐条）/加载后搜索仍精确（最近邻 id 锚）/坏 magic 拒载/截断文件拒载/空 store 往返（dim 保留）/缺文件 IO 错。🔴-1 sync_all 落盘审计锚随行锚定。〔2026-09-18 更正：此处原引"修复（47baa2f3）"系**幽灵 commit**——`git cat-file` 验伪不存在，sync_all 实随 de85cc54（crate 诞生）即有、从未缺失，代码无风险，定性为注释/台账文档债，两处引用当日已更正。〕
 - **store/search_extra.rs（+6，多搜索形态首覆盖）**：暴力搜索精确+距离升序+空 store/近重复检测阈值双向（宽松 0.1 命中 id=0 距离≈0、极小 1e-9 不命中）/自适应搜索 topk 最近邻精确/元数据过滤搜索（filter 闭包排除语义）/PDX 空态。**教训**：构造测试数据先验唯一性——`i % dim` 独热构造在 i=0 与 i=4 撞同向量（0%4=4%4=0），最近邻断言 0 实得 4 翻车，改双维偏移构造。
 
 **回归**：vector 模块级（persist 6/search_extra 6）全绿。

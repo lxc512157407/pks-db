@@ -168,7 +168,7 @@ pks-vector / pks-crypto / pks-protocol / pks-executor / pks-storage 内部不再
 |:---|:---|:---|
 | `6ad52895` | entity 域迁入 pks-common（15 文件 git mv + 原位 re-export）+ postcard skip_serializing_if 修复（FieldDef::max_length，非自描述格式陷阱） | #7 |
 | `44543220` | AckLevel 下沉 pks-common::types + pks-hooks 前置① | #10 |
-| `6cb148fd` | WalEntry/WalOpType/LSN newtype 族下沉 pks-common::wal | — |
+| `58706e1c` | WalEntry/WalOpType/LSN newtype 族下沉 pks-common::wal | — |
 | `fcc641a8` | Principal + CURRENT_PRINCIPAL task-local 下沉 + **pks-hooks crate 诞生**（PksHook trait + HookRegistry，仅依赖 common） | — |
 | 同事 `c169d63c` | 工作区全量入库（收走 value/decimal 下沉批，注明 plan34 配套） | — |
 | `0760ae4f` | **pks-plugin-core crate 诞生**（Plugin/PluginRegistry/能力 trait 契约层）+ Any 通道 trait 反转；storage_config.rs（BitcaskConfig/CamalParamsCache）下沉 | #4（#12 方向） |

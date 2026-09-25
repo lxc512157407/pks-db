@@ -120,3 +120,10 @@ rotate 的 `scan_raw_fmt_bitcask → register_binary_blocks` 窗口内发生 DRO
 - 锚点：`crates/pks-storage/tests/b48_drop_recreate_race.rs`（stress 200 轮×三检查点）；
 - 本修复封住"rotate 窗口内 DROP"的幽灵行路径；delete/10000 五条 mismatch 是否随之转绿待语料复跑确认（本册第 2 条挂账）；
 - 攻坚方向②"攒批窗口内 DROP 的时序语义"（写路径侧）不在本修复范围，若复跑仍有残留差集再攻。
+
+## B48 修复复验终账（2026-09-26，①挂账清零）
+
+- **delete/10000 单文件复验：202/202 全绿，mismatch 5150→0，通过率 100.0%**（20123 statements ok）——BATCH-44 第五节挂账的 5 条真引擎 bug 强嫌疑**全部转绿**（B48 纪元护栏 + B47 router 失败路径缓存失效叠加效果）。
+- 本册"遗留清单"第 1/2 条（B48 修复 + delete/10000 转绿）**闭环**；第 2 条原话"五条 mismatch 预期在 B48 修复后转绿"兑现。
+- 攻坚方向②（攒批窗口内 DROP 写路径语义）：delete/10000 已零残留，无继续攻坚依据——**结案不留挂**。
+- 复验命令：`SLT_CORPUS_DIR=…/sqllogictest-src/test SLT_FILES=index/delete/10000/slt_good_0.test cargo test --features sql-full --test slt_corpus_runner slt_corpus_sweep`（台账 target/slt-ledger/）。

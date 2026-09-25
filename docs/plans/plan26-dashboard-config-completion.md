@@ -121,8 +121,8 @@
 ### 阶段 6：附录 B 走查轮（2026-08-22）——代码全绿，浏览器走查被环境阻塞
 
 **走查前置修复（本轮提交，走查准备中实锚挖出的存量断链）**：
-- `GET /api/audit` 收编 admin::audit 移出 datafusion-integration 门（d7ef494c）
-- **审计落表三处静默断链**（201e425f）：① builder 路径（open_path/open_memory）audit_manager 从不 attach_storage → 全部审计只打 debug 日志不落表（注释撒谎："传入 from_components attach storage"从未发生）；② executor 真实 entity_graph 未注册审计 schema → Select __audit_log 必 TableNotFound；③ B9 严格前缀校验堵死白名单 → "不可变表允许 Select"设计目标不可达
+- `GET /api/audit` 收编 admin::audit 移出 datafusion-integration 门（21814227）
+- **审计落表三处静默断链**（761927b3）：① builder 路径（open_path/open_memory）audit_manager 从不 attach_storage → 全部审计只打 debug 日志不落表（注释撒谎："传入 from_components attach storage"从未发生）；② executor 真实 entity_graph 未注册审计 schema → Select __audit_log 必 TableNotFound；③ B9 严格前缀校验堵死白名单 → "不可变表允许 Select"设计目标不可达
 - 测试 fixture 修复（cb0dba82）：S23.1 匿名 DML fail-closed 后 protocol_audit_log 5 测试红（exec_as_admin 模式对齐 db_stress.rs）
 - 验证：protocol_audit_log 12/12、plan26_snapshot 4/4（审计断言首次真实执行）、plan26_audit 3/3、dashboard_static 3/3、check/tsc 零错误
 

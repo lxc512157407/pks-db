@@ -24,6 +24,9 @@ mod key;
 mod pairing;
 mod session;
 mod sign;
+#[cfg(test)]
+#[path = "task4_throughput_tests.rs"]
+mod task4_throughput_tests;
 mod wrap;
 
 /// SM9 多后端架构（Plan 21 §S21.9）

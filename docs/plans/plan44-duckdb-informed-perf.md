@@ -19,7 +19,7 @@
 1. **Q7/Q9 ~4-6x = DF 引擎税**（OR 双分支 join 形状 + 无跨表谓词传递，CollectLeft 级联）；
 2. **扫描解码链 2.2x 族**：S12 直读指标证伪"解码占 75%"旧账（实际墙钟 5.8ms/18%），S1b 降级跟随刀；
 3. **Q1 未分账 ~60%**：S12 定案为流式执行口径问题（fetch_time 双重计时），非优化点，不追；
-4. **统计税 Q2/Q19**：opt-in 止血（`PKS_NULL_STATS=1`，b466b6b5），根治待零成本 null 计数；
+4. **统计税 Q2/Q19**：opt-in 止血（`PKS_NULL_STATS=1`，f6d85ab6），根治待零成本 null 计数；
 5. **S10 字典编码**：结构性死刑（DF 执行栈 scan→filter→aggregate 全链不消费 dict），封存条件 = DF 落地 dict 消费。
 
 ## 2. 方法论：抄作业四步法（本 plan 的核心升级）
@@ -62,7 +62,7 @@ common_aggregate_optimizer / remove_duplicate_groups`。
 
 | 事实 | 位置 | 含义 |
 |:---|:---|:---|
-| FORBP v5 帧尾 zone map **已带 null_count + distinct_count** | `pax_io_column.rs:1126`（`parse_zone_map_from_slice`）| b466b6b5 设想的"帧头 null 计数"数据已在格式里，且 zone map 在 region 之外、免解压可读（跳过 region 已有零成本原语，`:313` 注释） |
+| FORBP v5 帧尾 zone map **已带 null_count + distinct_count** | `pax_io_column.rs:1126`（`parse_zone_map_from_slice`）| f6d85ab6 设想的"帧头 null 计数"数据已在格式里，且 zone map 在 region 之外、免解压可读（跳过 region 已有零成本原语，`:313` 注释） |
 | opt-in 统计走内存 O(n) 位图求和 | `pks_scan_exec.rs:550-580` + `storage_backend.rs:244` | 15~25ms 规划税的真身——不是数据没有，是**读取路径错了** |
 | `.pax.idx` 免解压旁车已存在（逐块 offset/row_count/key_min/key_max） | `pax_lazy.rs:30`、`pax_stream.rs` | 统计目录有现成挂载点，扩展格式即可 |
 | provider 已支持下推协议（数值范围/单 filter 每列） | `pks_provider.rs:284-320` | 字符串/LIKE/多 filter 是缺口（与 W4 相关） |
