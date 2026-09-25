@@ -111,7 +111,8 @@
 - [x] **1h 验证模式完成（M2 达成，2026-09-13）**：3600s / 11059 轮 / 55.3 万行主表 + 11.1 万行边表 / 守恒律对账 221 次全过（count 聚合逐 50 轮核验）/ 峰值 RSS 2223MB（预算 6144MB 的 36%）/ 延迟稳定（写 0.6→1.4ms、读 0.3→6.5ms——读侧随库存线性增长，500 万行外推 ~60ms 仍在可用域）/ 零 panic / harness 吞吐 15.4 ops/s（含节流）。与 2026-08-30 的 22.3h 正式浸泡报告（docs/reports/soak_24h_20260830.md）同框架口径。
 - [x] **24h 正式档启动（2026-09-13 14:4x，用户拍板"现在就跑"；同日 23:0x 重启）**：`SOAK_DURATION_SECS=86400 SOAK_MEM_BUDGET_MB=4096 SOAK_ROUND_INTERVAL_MS=1200 SOAK_BATCH_ROWS=10`（台账推荐参数，72 万行级）。首跑 t=422s 被**机器重启**（20:24，LastBootUpTime 实锤）杀掉——环境事件非代码问题（重启前 7 检查点全过/RSS 318MB）。23:0x 重启起跑，首检点 t=61s 健康（50 轮/RSS 299MB/w 0.2ms r 0.1ms），空闲 32.4GB。预计 9-14 23:0x 完成。原"挂 22:00 夜间档"取消——内存门白天已过。期间本会话不起其他测试批次（夜巡自动化照常，自带内存门）。
 - [ ] 24h 结果出账（预计 9-14 下午）：对账全过 + RSS ≤ 10% 增长 + 零 panic 三判定 → M2 正式关闭。
-- [x] **24h 正式档重跑启动（BATCH-46 ④轮，2026-09-25 19:39 起跑）→ t≈242s 失败终止，根因改判**：命令 `SOAK_DURATION_SECS=86400 … cargo test --features distributed --test soak_tests multi_raft_soak::soak_multi_raft -- --ignored --nocapture --test-threads=1`，日志 `docs/reports/soak_multi_raft_24h_20260925.log`。round 200 守恒失败（差 1 行）；短时复跑 round 500/700/2100 恒差 1-2 行（批尾相邻）。**差分实验定案：根因 = bitcask scan 视图丢行（BATCH-46 发现 F-1，产品缺陷，回归锚点 `tests/pax_direct_write_diff.rs`），非 soak 测试问题**——count 对账走 `scan_bitcask` 同路径受染。初诊"apply 采样竞态"为误诊已改判（soak 注释同步）。**24h 重跑暂停待 F-1 修复**（缺陷上跑不出干净账）；修复后按本条命令重跑出账。
+- [x] **24h 正式档重跑启动（BATCH-46 ④轮，2026-09-25 19:39 起跑）→ t≈242s 失败终止，根因改判**：round 200 守恒失败；差分实验定案根因 = bitcask GC compact 竞态（BATCH-46 发现 F-1）——**同日修复**（write_barrier 屏障 + insert_unlocked 内核，三重验证：竞态回归 + Pax 锚点三连绿 + bitcask 全量 1100/1101）。详见 BATCH-46。
+- [x] **24h 正式档重启（2026-09-25 22:14 起跑，F-1 修复后）**：命令同前，日志 `docs/reports/soak_multi_raft_24h_20260925_r2.log`，测试进程 PID 27128。**首跑死点已跨过**：round 200/300 守恒审计全过（t=431s 时 round 360、三分片 commit [3602,3602,3602] 均衡、RSS 615MB/4096MB 预算 15%）。预计 9-26 ~22:15 出账，判定门 = 守恒 + 可用率 ≥99.9% + RSS ≤ 预算 + 零 panic。
 
 #### Task 2.1: 扩展 soak 测试框架至 Multi-Raft 拓扑（2026-09-25 落地）
 

@@ -1,7 +1,8 @@
 # PKS 存储格式最终规格（plan46）
 
-> 版本：v1.14（v1.12 冻结后经 v1.13 batch-1 拍板勘误 / v1.14 DEC128 scale 消歧——两轮封卷窗口修订均不构成格式演进；版本行 v1.11 为漏更，2026-09-22 对账修正）  
+> 版本：v1.15（2026-09-25 BATCH-46 勘误——嵌套帧引擎侧实态修正，非格式演进；此前 v1.12 冻结 + v1.13/v1.14 两轮封卷勘误，版本行 v1.11 为漏更，2026-09-22 对账修正）  
 > 状态：**v1.12 格式冻结——§7.9 代码级从零解析器演练通过（crates/pks-format 29 测试全绿，13 项发现全处置，见附录 G v1.12）；batch-1 解除阻塞**  
+> **BATCH-49a 盘点（2026-09-25，BATCH-46 勘误）**：嵌套帧 enc 13/14 的参考读侧已实现（`crates/pks-format/src/pax.rs` `decode_nested`——LIST offsets/varint/validity/递归子帧 + STRUCT + MAX_NESTED_DEPTH，spec_drill.rs 含字节级构造测试）。~~"引擎侧 `pax_io_v5.rs` 对 enc 13/14 零消费（grep 实证）"~~ **该实证是假阴性，勘误如下**：该文件含 UTF-8 中文注释被 grep 判为二进制，无 `-a` 时静默返回空——"两段 grep 全 0 = 字面量消失假象"陷阱实录（AGENTS 跨仓库经验条目）。实态：**引擎侧读写臂早已落地**——commit `d5ff0c68`（2026-09-20 11:19，batch-4b）：写臂 LIST offsets base+varint 差分 / STRUCT 字段名节（`build_v5_frame` 的 `ENC_V5_LIST`/`ENC_V5_STRUCT` 分支）+ `nested_depth()` >32 整体拒绝 + 读臂完整重建（`read_column_block_v5_from_slice` 两臂：offsets 回读/null 行空数组/子帧 data_count 校验；STRUCT 字段名唯一校验/子帧恒等校验）+ `nested_frame_tests`（roundtrip 三态/二层嵌套/深度 32 边界/§7.7 注入共 6 测）。**"待 pax_io_v5 WIP 窗口"的阻塞不存在**，嵌套帧 enc 13/14 工程闭环；§8.1 batch-4 其余项（稀疏主键旁车/region CRC/附录 E 类型-编码矩阵）不在本勘误范围、另行核验。pks-format 参考读侧与引擎读臂并存，双读侧对拍属后续增量。
 > 目标：一步集大成，零包袱快速超车，开源即冻结  
 
 ---
@@ -1074,6 +1075,16 @@ plan46 只管**盘上字节与跨实现重建一致性**；**进程内查询语�
 ---
 
 ## 附录 G：修订记录
+
+### v1.15（2026-09-25，BATCH-46 勘误——嵌套帧引擎侧实态修正，非格式演进）
+
+**勘误对象**：BATCH-49a 盘点（2026-09-25 头注）称"引擎侧 `pax_io_v5.rs` 读臂/写臂对 enc 13/14 零消费（grep 实证），该集成待该文件 WIP 窗口"——**两处均不实**。
+
+**实态**：commit `d5ff0c68`（2026-09-20 11:19，batch-4b，早于该盘点五天）已落地引擎侧 LIST(enc 13)/STRUCT(enc 14) 写读全链路：写臂 Arrow offset 模型（offsets base u32 + varint 差分、STRUCT 字段名节、`nested_depth` >32 整体拒绝不产半截帧）、读臂完整行重建（null 行空数组、子帧 data_count=offsets[n] 校验、STRUCT 字段名唯一/子帧恒等校验）、`nested_frame_tests` 6 测（roundtrip 三态/二层嵌套 List<List>/字段名保真/深度 33 拒 32 过/§7.7 注入）。嵌套帧 zone_map 恒 has_stats=0（写侧强制丢弃通用产物，对拍实证 phys 25 误入 z16_to_cv 炸 unknown phys）。
+
+**假阴性根因**：`pax_io_v5.rs` 含 UTF-8 中文注释，git-bash grep 判其为二进制文件，无 `-a` 时静默返回零匹配——盘点所依"grep 实证"实为工具行为，非代码现状。防御：对该文件 grep 必带 `-a`；"两段 grep 全 0"先抽已知样本（如 `ENC_V5_VECTOR`）验证再下结论（AGENTS 跨仓库经验条目实录）。
+
+**影响面**：roadmap 遗留给排期第 ③ 项（"plan46 嵌套帧引擎侧集成，待 WIP 窗口"）随本勘误**结案**；BATCH-45.md:13 ③ 同口径修正。§8.1 batch-4 的其余项（稀疏主键旁车、region CRC、附录 E 类型-编码矩阵 roundtrip）**不在本勘误范围**，待核验后另行登记。双读侧（pks-format 参考实现 vs 引擎实现）对拍属后续增量，非缺口。
 
 ### v1.14（2026-09-20，batch-4c-3——DEC128 scale 前置新旧格式歧义消解：兼容性事故闭环）
 
