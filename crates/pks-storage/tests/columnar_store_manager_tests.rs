@@ -13,6 +13,7 @@ fn schema(name: &str) -> ColumnarSchema {
             name: "id".into(),
             col_type: ColumnType::I64,
             nullable: false,
+            dim: None,
         }],
     }
 }

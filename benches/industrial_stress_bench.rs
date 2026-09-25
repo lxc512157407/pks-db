@@ -874,10 +874,10 @@ mod test5 {
         let schema = ColumnarSchema {
             table_name: "stress100m".into(),
             columns: vec![
-                ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false },
-                ColumnDef { name: "uid".into(), col_type: ColumnType::I64, nullable: false },
-                ColumnDef { name: "score".into(), col_type: ColumnType::I64, nullable: false },
-                ColumnDef { name: "ts".into(), col_type: ColumnType::I64, nullable: false },
+                ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false, dim: None},
+                ColumnDef { name: "uid".into(), col_type: ColumnType::I64, nullable: false, dim: None},
+                ColumnDef { name: "score".into(), col_type: ColumnType::I64, nullable: false, dim: None},
+                ColumnDef { name: "ts".into(), col_type: ColumnType::I64, nullable: false, dim: None},
             ],
         };
 

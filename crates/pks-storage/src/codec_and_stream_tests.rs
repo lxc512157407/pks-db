@@ -34,8 +34,8 @@ mod columnar_table_tests {
         ColumnarSchema {
             table_name: "test".into(),
             columns: vec![
-                ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false },
-                ColumnDef { name: "val".into(), col_type: ColumnType::I32, nullable: true },
+                ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false, dim: None},
+                ColumnDef { name: "val".into(), col_type: ColumnType::I32, nullable: true, dim: None},
             ],
         }
     }

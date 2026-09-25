@@ -38,6 +38,11 @@ pub struct ColumnDef {
     pub name: String,
     pub col_type: ColumnType,
     pub nullable: bool,
+    /// VECTOR 列的权威维度（plan59：dim 由列 schema 表达——`column_value.rs` Vector
+    /// 变体注释的落点）。非 VECTOR 列恒 `None`；VECTOR 列建表时必填（>0），
+    /// 插入校验按此定维。serde 默认缺省 = None，旧序列化 schema 反序列化兼容。
+    #[serde(default)]
+    pub dim: Option<u32>,
 }
 
 /// 块统计信息
@@ -85,11 +90,13 @@ mod r25_insert_batch_compact_tests {
                     name: "id".into(),
                     col_type: ColumnType::I64,
                     nullable: false,
+                    dim: None,
                 },
                 ColumnDef {
                     name: "name".into(),
                     col_type: ColumnType::I64,
                     nullable: true,
+                    dim: None,
                 },
             ],
         }
@@ -604,8 +611,8 @@ mod columnar_table_tests {
         ColumnarSchema {
             table_name: "t".into(),
             columns: vec![
-                ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false },
-                ColumnDef { name: "score".into(), col_type: ColumnType::F64, nullable: true },
+                ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false, dim: None},
+                ColumnDef { name: "score".into(), col_type: ColumnType::F64, nullable: true, dim: None},
             ],
         }
     }

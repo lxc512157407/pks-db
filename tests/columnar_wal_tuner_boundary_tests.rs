@@ -36,6 +36,7 @@ fn make_int64_table() -> ColumnarTable {
             name: "a".into(),
             col_type: ColumnType::I64,
             nullable: true,
+            dim: None,
         }],
     };
     ColumnarTable::new(schema)
@@ -50,11 +51,13 @@ fn make_multi_col_table() -> ColumnarTable {
                 name: "id".into(),
                 col_type: ColumnType::I64,
                 nullable: true,
+                dim: None,
             },
             ColumnDef {
                 name: "name".into(),
                 col_type: ColumnType::Str,
                 nullable: true,
+                dim: None,
             },
         ],
     };
@@ -647,6 +650,7 @@ mod columnar_manager_tests {
                 name: "x".into(),
                 col_type: ColumnType::I64,
                 nullable: false,
+                dim: None,
             }],
         };
         mgr.create_table(schema);
@@ -664,6 +668,7 @@ mod columnar_manager_tests {
                 name: "a".into(),
                 col_type: ColumnType::I64,
                 nullable: false,
+                dim: None,
             }],
         };
         mgr.create_table(schema1);
@@ -674,6 +679,7 @@ mod columnar_manager_tests {
                 name: "b".into(),
                 col_type: ColumnType::Str,
                 nullable: false,
+                dim: None,
             }],
         };
         mgr.create_table(schema2);
@@ -694,6 +700,7 @@ mod columnar_manager_tests {
                 name: "v".into(),
                 col_type: ColumnType::I64,
                 nullable: true,
+                dim: None,
             }],
         };
         mgr.create_table(schema);

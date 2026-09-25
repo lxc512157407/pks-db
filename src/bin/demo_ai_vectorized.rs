@@ -61,16 +61,19 @@ fn phase_columnar_vectorized() {
                 name: "product".into(),
                 col_type: ColumnType::Str,
                 nullable: false,
+                dim: None,
             },
             ColumnDef {
                 name: "quantity".into(),
                 col_type: ColumnType::I64,
                 nullable: false,
+                dim: None,
             },
             ColumnDef {
                 name: "price".into(),
                 col_type: ColumnType::F64,
                 nullable: false,
+                dim: None,
             },
         ],
     };

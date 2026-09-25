@@ -359,6 +359,17 @@ impl ColumnBlock {
             self.finalize();
         }
 
+        // plan59 Task 4：VECTOR 列不产出 zone_map——向量无全序，compare_values
+        // 对 (Vector,Vector) 落 type_rank 兜底（恒 Equal），min/max 会退化为
+        // "首个向量值"的假统计；扫描剪枝若信它就是静默错值。对齐 plan46 嵌套帧
+        // "恒 has_stats=0"先例：无统计语义的列不产统计（zone_map=None = 剪枝
+        // 保守放行，方向安全）。distinct_count 有真语义（value_distinct_key 有
+        // Vector 臂），但 ZoneMap 结构体三字段一体——不做半截统计。
+        if matches!(self.data, TypedColumn::Vector(_)) {
+            self.zone_map = None;
+            return;
+        }
+
         let mut null_count = 0usize;
         let mut min_val: Option<ColumnValue> = None;
         let mut max_val: Option<ColumnValue> = None;

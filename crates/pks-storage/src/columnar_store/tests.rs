@@ -16,21 +16,25 @@ fn make_schema(table: &str) -> ColumnarSchema {
                 name: "id".into(),
                 col_type: ColumnType::I64,
                 nullable: false,
+                dim: None,
             },
             ColumnDef {
                 name: "name".into(),
                 col_type: ColumnType::Str,
                 nullable: true,
+                dim: None,
             },
             ColumnDef {
                 name: "score".into(),
                 col_type: ColumnType::F64,
                 nullable: true,
+                dim: None,
             },
             ColumnDef {
                 name: "active".into(),
                 col_type: ColumnType::Bool,
                 nullable: true,
+                dim: None,
             },
         ],
     }
@@ -279,6 +283,7 @@ fn test_null_handling() {
             name: "val".into(),
             col_type: ColumnType::I64,
             nullable: true,
+            dim: None,
         }],
     });
     table.insert_row(HashMap::from([("val".into(), ColumnValue::I64(10))]));

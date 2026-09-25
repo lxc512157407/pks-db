@@ -209,21 +209,27 @@ fn column_value_to_json_full_variant_matrix() {
 #[test]
 fn value_type_matches_matrix() {
     let vtm = DsqpExecutor::value_type_matches;
-    assert!(vtm(&ColumnValue::I64(1), &ColumnType::I64, false));
-    assert!(!vtm(&ColumnValue::Str("s".into()), &ColumnType::I64, false));
-    assert!(vtm(&ColumnValue::F64(1.0), &ColumnType::F64, true));
-    assert!(vtm(&ColumnValue::Bool(false), &ColumnType::Bool, false));
-    assert!(vtm(&ColumnValue::Str("s".into()), &ColumnType::Str, false));
+    assert!(vtm(&ColumnValue::I64(1), &ColumnType::I64, false, None));
+    assert!(!vtm(&ColumnValue::Str("s".into()), &ColumnType::I64, false, None));
+    assert!(vtm(&ColumnValue::F64(1.0), &ColumnType::F64, true, None));
+    assert!(vtm(&ColumnValue::Bool(false), &ColumnType::Bool, false, None));
+    assert!(vtm(&ColumnValue::Str("s".into()), &ColumnType::Str, false, None));
     // Null 服从 nullable 声明
-    assert!(vtm(&ColumnValue::Null, &ColumnType::I64, true));
-    assert!(!vtm(&ColumnValue::Null, &ColumnType::I64, false));
+    assert!(vtm(&ColumnValue::Null, &ColumnType::I64, true, None));
+    assert!(!vtm(&ColumnValue::Null, &ColumnType::I64, false, None));
+    // plan59 Task 3：Vector 臂——VECTOR 列拒非 Vector 值；dim 定维校验
+    let v3 = ColumnValue::Vector(vec![1.0f32, 2.0, 3.0].into_boxed_slice());
+    assert!(vtm(&v3, &ColumnType::Vector, false, Some(3)));
+    assert!(!vtm(&v3, &ColumnType::Vector, false, Some(4)), "维度不齐必须拒");
+    assert!(!vtm(&v3, &ColumnType::Str, false, None), "VECTOR 值进 Str 列拒");
+    assert!(!vtm(&ColumnValue::Str("s".into()), &ColumnType::Vector, false, Some(3)), "Str 值进 VECTOR 列拒");
 }
 
 #[test]
 fn build_validated_row_happy_path_and_order_independence() {
     let col_map = HashMap::from([
-        ("a".to_string(), (ColumnType::I64, false)),
-        ("b".to_string(), (ColumnType::Str, true)),
+        ("a".to_string(), (ColumnType::I64, false, None)),
+        ("b".to_string(), (ColumnType::Str, true, None)),
     ]);
     let row = DsqpExecutor::build_validated_row(
         &json!({"b": "x", "a": 1}),
@@ -242,8 +248,8 @@ fn err_msg(resp: DsqpResponse) -> String {
 #[test]
 fn build_validated_row_all_error_shapes() {
     let col_map = HashMap::from([
-        ("a".to_string(), (ColumnType::I64, false)),
-        ("b".to_string(), (ColumnType::Str, true)),
+        ("a".to_string(), (ColumnType::I64, false, None)),
+        ("b".to_string(), (ColumnType::Str, true, None)),
     ]);
     // 非对象
     let e1 = DsqpExecutor::build_validated_row(&json!([1]), &col_map, "t").unwrap_err();

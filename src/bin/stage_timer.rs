@@ -16,6 +16,7 @@ fn make_schema(name: &str, cols: &[(&str, ColumnType)]) -> ColumnarSchema {
                 name: n.to_string(),
                 col_type: t.clone(),
                 nullable: true,
+                dim: None,
             })
             .collect(),
     }

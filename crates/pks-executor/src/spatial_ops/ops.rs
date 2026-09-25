@@ -421,8 +421,8 @@ mod spatial_ops_tests {
         let schema = ColumnarSchema {
             table_name: table.into(),
             columns: vec![
-                ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false },
-                ColumnDef { name: "loc".into(), col_type: ColumnType::Point, nullable: true },
+                ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false, dim: None},
+                ColumnDef { name: "loc".into(), col_type: ColumnType::Point, nullable: true, dim: None},
             ],
         };
         let mgr = exec.columnar_tables();
@@ -482,7 +482,7 @@ mod spatial_ops_tests {
         // Rect-only 列走 build_from_rects 分支
         let schema = ColumnarSchema {
             table_name: "rect_regions".into(),
-            columns: vec![ColumnDef { name: "r".into(), col_type: ColumnType::Rect, nullable: true }],
+            columns: vec![ColumnDef { name: "r".into(), col_type: ColumnType::Rect, nullable: true, dim: None}],
         };
         exec.columnar_tables().write().expect("lock")
             .create_table(schema)
@@ -502,7 +502,7 @@ mod spatial_ops_tests {
         // 非空间列（I64）→ ValidationError
         let schema = ColumnarSchema {
             table_name: "pois_num".into(),
-            columns: vec![ColumnDef { name: "n".into(), col_type: ColumnType::I64, nullable: false }],
+            columns: vec![ColumnDef { name: "n".into(), col_type: ColumnType::I64, nullable: false, dim: None}],
         };
         exec.columnar_tables().write().expect("lock")
             .create_table(schema)
@@ -513,7 +513,7 @@ mod spatial_ops_tests {
         // 空列
         exec.columnar_tables().write().expect("lock").create_table(ColumnarSchema {
             table_name: "pois_empty".into(),
-            columns: vec![ColumnDef { name: "loc".into(), col_type: ColumnType::Point, nullable: true }],
+            columns: vec![ColumnDef { name: "loc".into(), col_type: ColumnType::Point, nullable: true, dim: None}],
         });
         let r = execute_spatial_build_index(&exec, &req("pois_empty", "loc", json!({})));
         assert!(matches!(r, Err(PksError::ValidationError(_))), "空列拒绝");

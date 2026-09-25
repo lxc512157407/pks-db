@@ -17,6 +17,7 @@ use crate::columnar_store::manager::ColumnarManager;
                 name: "v".to_string(),
                 col_type: ColumnType::I64,
                 nullable: true,
+                dim: None,
             }],
         }
     }
@@ -65,9 +66,9 @@ mod table_tests {
         ColumnarSchema {
             table_name: name.to_string(),
             columns: vec![
-                ColumnDef { name: "id".to_string(), col_type: ColumnType::I64, nullable: false },
-                ColumnDef { name: "score".to_string(), col_type: ColumnType::I64, nullable: true },
-                ColumnDef { name: "name".to_string(), col_type: ColumnType::Str, nullable: true },
+                ColumnDef { name: "id".to_string(), col_type: ColumnType::I64, nullable: false, dim: None},
+                ColumnDef { name: "score".to_string(), col_type: ColumnType::I64, nullable: true, dim: None},
+                ColumnDef { name: "name".to_string(), col_type: ColumnType::Str, nullable: true, dim: None},
             ],
         }
     }

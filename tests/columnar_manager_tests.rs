@@ -21,6 +21,7 @@ fn schema(name: &str) -> ColumnarSchema {
             name: "id".into(),
             col_type: ColumnType::I64,
             nullable: false,
+            dim: None,
         }],
     }
 }
@@ -33,6 +34,7 @@ fn schema_with_col(name: &str, col_name: &str) -> ColumnarSchema {
             name: col_name.into(),
             col_type: ColumnType::Str,
             nullable: true,
+            dim: None,
         }],
     }
 }
