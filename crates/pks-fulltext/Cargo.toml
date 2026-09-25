@@ -26,6 +26,8 @@ gpu = ["dep:pks-gpu", "pks-gpu/gpu"]
 pks-common = { path = "../pks-common" }
 pks-gpu = { path = "../pks-gpu", optional = true }
 tracing = "0.1"
+# BATCH-42-🔴-1：分词器学习态快照 derive（宪法红线 4）
+serde = { version = "1", features = ["derive"] }
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]

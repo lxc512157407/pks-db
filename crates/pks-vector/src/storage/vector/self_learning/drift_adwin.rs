@@ -47,6 +47,24 @@ impl AdwinDetector {
         Self::default()
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+
+    pub(crate) fn snapshot(&self) -> super::snapshot::AdwinSnapshot {
+        super::snapshot::AdwinSnapshot {
+            window: self.window.clone(),
+            max_window: self.max_window,
+            delta: self.delta,
+            drift_count: self.drift_count,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &super::snapshot::AdwinSnapshot) {
+        self.window = snap.window.clone();
+        self.max_window = snap.max_window;
+        self.delta = snap.delta;
+        self.drift_count = snap.drift_count;
+    }
+
     /// 添加一个新观测值，返回是否检测到漂移
     pub fn add(&mut self, value: f64) -> bool {
         self.window.push(value);
@@ -158,6 +176,28 @@ impl Default for DdmDetector {
             p_min: 1.0,
             s_min: 1.0,
         }
+    }
+}
+
+impl DdmDetector {
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+
+    pub(crate) fn snapshot(&self) -> super::snapshot::DdmSnapshot {
+        super::snapshot::DdmSnapshot {
+            n: self.n,
+            p_i: self.p_i,
+            s_i: self.s_i,
+            p_min: self.p_min,
+            s_min: self.s_min,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &super::snapshot::DdmSnapshot) {
+        self.n = snap.n;
+        self.p_i = snap.p_i;
+        self.s_i = snap.s_i;
+        self.p_min = snap.p_min;
+        self.s_min = snap.s_min;
     }
 }
 

@@ -48,6 +48,30 @@ impl AdaptiveRouter {
         }
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+    // QueryFeature 已有 Serialize，组合导出。
+
+    /// 导出学习态：(查询特征表, 热字段计数, 自动优化阈值)
+    pub fn snapshot(&self) -> (HashMap<String, super::QueryFeature>, HashMap<String, u64>, u64) {
+        (
+            self.learner.export_fields(),
+            self.hot_fields.clone(),
+            self.auto_optimize_threshold,
+        )
+    }
+
+    /// 从快照恢复（覆盖语义）
+    pub fn restore(
+        &mut self,
+        features: HashMap<String, super::QueryFeature>,
+        hot_fields: HashMap<String, u64>,
+        auto_optimize_threshold: u64,
+    ) {
+        self.learner.import_fields(features);
+        self.hot_fields = hot_fields;
+        self.auto_optimize_threshold = auto_optimize_threshold;
+    }
+
     /// 记录一次查询并学习模式
     pub fn record_query(
         &mut self,

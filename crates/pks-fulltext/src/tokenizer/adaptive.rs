@@ -112,6 +112,43 @@ impl AdaptiveTokenizer {
         cooc.get_discovered_words(min_count)
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（学到的词典 + 共现统计可序列化可迁移可回滚） ───
+
+    /// 导出学习态：词典全部词（AC output 集）+ 共现统计原始映射。
+    /// AC 的 trie/fail 链是派生结构不导出——restore 逐词 add_word 后置 dirty，
+    /// 下次 tokenize 惰性 rebuild（与运行时增量加词同一路径）。
+    pub fn export_state(&self) -> (Vec<String>, Vec<((char, char), u64)>, Vec<(char, u64)>) {
+        let dictionary = {
+            let ac = pks_common::lock_util::read_or_recover(&self.ac);
+            ac.words()
+        };
+        let (bigrams, unigrams) = {
+            let cooc = pks_common::lock_util::read_or_recover(&self.cooc);
+            cooc.export_state()
+        };
+        (dictionary, bigrams, unigrams)
+    }
+
+    /// 恢复学习态（叠加语义：词典去重并入 + 统计覆盖并入；全局冷启动实例上即整体恢复）。
+    /// 恢复后 dirty 置位——首个查询方触发 fail 链重建，与既有惰性构建路径一致。
+    pub fn restore_state(
+        &self,
+        dictionary: &[String],
+        bigrams: &[((char, char), u64)],
+        unigrams: &[(char, u64)],
+    ) {
+        {
+            let mut ac = pks_common::lock_util::write_or_recover(&self.ac);
+            for word in dictionary {
+                // 与 add_dictionary_word 同小写域（方案 A）：恢复路径统一小写化
+                ac.add_word(&word.to_lowercase());
+            }
+        }
+        self.dirty.store(true, Ordering::Release);
+        let mut cooc = pks_common::lock_util::write_or_recover(&self.cooc);
+        cooc.restore_state(bigrams, unigrams);
+    }
+
     /// 自动提升高频 bigram 到词典
     ///
     /// BATCH6-🟡-3.3 审计（误报）：promote_to_dictionary() 先释放 cooc read 锁，

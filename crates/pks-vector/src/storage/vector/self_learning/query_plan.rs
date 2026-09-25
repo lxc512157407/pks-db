@@ -10,6 +10,8 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use super::snapshot::{QueryPlanSnapshot, StrategyStatsSnap};
+
 /// 查询执行记录
 #[derive(Debug, Clone)]
 struct ExecutionRecord {
@@ -74,6 +76,68 @@ impl Default for QueryPlanLearner {
 impl QueryPlanLearner {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+
+    pub(crate) fn snapshot(&self) -> QueryPlanSnapshot {
+        QueryPlanSnapshot {
+            strategy_stats: self
+                .strategy_stats
+                .iter()
+                .map(|(fp, m)| {
+                    (
+                        *fp,
+                        m.iter()
+                            .map(|(s, st)| {
+                                (
+                                    s.clone(),
+                                    StrategyStatsSnap {
+                                        total_latency: st.total_latency,
+                                        count: st.count,
+                                        best_latency: st.best_latency,
+                                        ewma_latency: st.ewma_latency,
+                                    },
+                                )
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+            insertion_order: self.insertion_order.iter().copied().collect(),
+            max_records: self.max_records,
+            total_learnings: self.total_learnings,
+            ewma_alpha: self.ewma_alpha,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &QueryPlanSnapshot) {
+        self.strategy_stats = snap
+            .strategy_stats
+            .iter()
+            .map(|(fp, m)| {
+                (
+                    *fp,
+                    m.iter()
+                        .map(|(s, st)| {
+                            (
+                                s.clone(),
+                                StrategyStats {
+                                    total_latency: st.total_latency,
+                                    count: st.count,
+                                    best_latency: st.best_latency,
+                                    ewma_latency: st.ewma_latency,
+                                },
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        self.insertion_order = snap.insertion_order.iter().copied().collect();
+        self.max_records = snap.max_records;
+        self.total_learnings = snap.total_learnings;
+        self.ewma_alpha = snap.ewma_alpha;
     }
 
     /// 生成查询指纹

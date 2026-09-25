@@ -1484,6 +1484,73 @@ impl DsqpExecutor {
         &self.vector_stores
     }
 
+    // ─── BATCH-42-🔴-1：学习态快照访问器（宪法红线 4，learning_persist 挂载用） ───
+
+    /// 导出 QueryTracker 学习态 + AdaptiveRouter 学习态为 JSON 值
+    pub fn adaptive_state_json(&self) -> serde_json::Value {
+        let (patterns, max_patterns, total_queries) = self.query_tracker.lock().snapshot();
+        let mut obj = serde_json::Map::new();
+        obj.insert(
+            "query_tracker".into(),
+            serde_json::json!({
+                "patterns": patterns,
+                "max_patterns": max_patterns,
+                "total_queries": total_queries,
+            }),
+        );
+        #[cfg(feature = "learned-index")]
+        {
+            // std RwLock：锁中毒时跳过该段（学习态是加速器不是正确性数据，降级安全）
+            if let Ok(router) = self.adaptive_router.read() {
+                let (features, hot_fields, threshold) = router.snapshot();
+                obj.insert(
+                    "adaptive_router".into(),
+                    serde_json::json!({
+                        "features": features,
+                        "hot_fields": hot_fields,
+                        "auto_optimize_threshold": threshold,
+                    }),
+                );
+            }
+        }
+        serde_json::Value::Object(obj)
+    }
+
+    /// 从 JSON 文本恢复 QueryTracker + AdaptiveRouter 学习态（字段级：缺失段保持当前态）
+    pub fn restore_adaptive_state(&self, text: &str) {
+        let v: serde_json::Value = match serde_json::from_str(text) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(error = %e, "B42: adaptive.json 解析失败，保持冷启动");
+                return;
+            }
+        };
+        if let Some(qt) = v.get("query_tracker") {
+            let patterns =
+                serde_json::from_value::<HashMap<String, _>>(qt["patterns"].clone()).ok();
+            let max_patterns = qt["max_patterns"].as_u64().map(|x| x as usize);
+            let total_queries = qt["total_queries"].as_u64();
+            if let (Some(p), Some(m), Some(t)) = (patterns, max_patterns, total_queries) {
+                self.query_tracker.lock().restore(p, m, t);
+            } else {
+                tracing::warn!("B42: query_tracker 段形态不符，保持当前态");
+            }
+        }
+        #[cfg(feature = "learned-index")]
+        if let Some(ar) = v.get("adaptive_router") {
+            let features = serde_json::from_value::<HashMap<String, _>>(ar["features"].clone()).ok();
+            let hot_fields = serde_json::from_value::<HashMap<String, u64>>(ar["hot_fields"].clone()).ok();
+            let threshold = ar["auto_optimize_threshold"].as_u64();
+            if let (Some(f), Some(h), Some(t)) = (features, hot_fields, threshold) {
+                if let Ok(mut router) = self.adaptive_router.write() {
+                    router.restore(f, h, t);
+                }
+            } else {
+                tracing::warn!("B42: adaptive_router 段形态不符，保持当前态");
+            }
+        }
+    }
+
     /// 获取文本索引实例映射的引用
     #[cfg(feature = "fulltext")]
     pub fn text_indexes(&self) -> &RwLock<HashMap<String, TextPostingIndex>> {

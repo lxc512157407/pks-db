@@ -56,6 +56,51 @@ impl LetheContinualLearner {
         Self::default()
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+
+    pub(crate) fn snapshot(&self) -> crate::storage::vector::self_learning::snapshot::LetheSnapshot {
+        use crate::storage::vector::self_learning::snapshot::{KnowledgeUnitSnap, LetheSnapshot};
+        LetheSnapshot {
+            knowledge_units: self
+                .knowledge_units
+                .iter()
+                .map(|u| KnowledgeUnitSnap {
+                    task_id: u.task_id.clone(),
+                    weights: u.weights.clone(),
+                    importance: u.importance,
+                    last_access: u.last_access,
+                    access_count: u.access_count,
+                })
+                .collect(),
+            max_units: self.max_units,
+            plasticity_threshold: self.plasticity_threshold,
+            distill_strength: self.distill_strength,
+            time_step: self.time_step,
+        }
+    }
+
+    pub(crate) fn restore(
+        &mut self,
+        snap: &crate::storage::vector::self_learning::snapshot::LetheSnapshot,
+    ) {
+        use crate::storage::vector::self_learning::snapshot::KnowledgeUnitSnap;
+        self.knowledge_units = snap
+            .knowledge_units
+            .iter()
+            .map(|u| KnowledgeUnit {
+                task_id: u.task_id.clone(),
+                weights: u.weights.clone(),
+                importance: u.importance,
+                last_access: u.last_access,
+                access_count: u.access_count,
+            })
+            .collect();
+        self.max_units = snap.max_units;
+        self.plasticity_threshold = snap.plasticity_threshold;
+        self.distill_strength = snap.distill_strength;
+        self.time_step = snap.time_step;
+    }
+
     /// 学习新任务（带知识保护）
     pub fn learn_task(&mut self, task_id: &str, features: &[f32], target: f32) {
         self.time_step += 1;

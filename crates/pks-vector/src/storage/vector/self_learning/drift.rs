@@ -91,6 +91,28 @@ impl DriftDetector {
         Self::default()
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+
+    pub(crate) fn snapshot(&self) -> super::snapshot::DriftSnapshot {
+        super::snapshot::DriftSnapshot {
+            accuracy_history: self.accuracy_history.clone(),
+            latency_history: self.latency_history.clone(),
+            data_size_history: self.data_size_history.clone(),
+            accuracy_threshold: self.accuracy_threshold,
+            latency_spike_threshold: self.latency_spike_threshold,
+            window_size: self.window_size,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &super::snapshot::DriftSnapshot) {
+        self.accuracy_history = snap.accuracy_history.clone();
+        self.latency_history = snap.latency_history.clone();
+        self.data_size_history = snap.data_size_history.clone();
+        self.accuracy_threshold = snap.accuracy_threshold;
+        self.latency_spike_threshold = snap.latency_spike_threshold;
+        self.window_size = snap.window_size;
+    }
+
     /// 记录分类准确率（每次查询后调用）
     pub fn record_accuracy(&mut self, accuracy: f32) {
         self.accuracy_history.push(accuracy);

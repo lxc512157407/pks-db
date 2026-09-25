@@ -89,6 +89,16 @@ impl QueryLearner {
         }
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照访问器（供 AdaptiveRouter 组合导出） ───
+
+    pub(crate) fn export_fields(&self) -> HashMap<String, QueryFeature> {
+        self.features.clone()
+    }
+
+    pub(crate) fn import_fields(&mut self, features: HashMap<String, QueryFeature>) {
+        self.features = features;
+    }
+
     /// 学习一次查询模式
     pub fn learn(&mut self, table: &str, field: &str, query_type: QueryType, selectivity: f32) {
         let key = format!("{}:{}", table, field);

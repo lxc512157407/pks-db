@@ -95,6 +95,63 @@ impl UnifiedLearner {
         Self::default()
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+    // LearningTask 枚举以字符串键承载（未知键 restore 时丢弃该条——fail-loud 降级）。
+
+    pub(crate) fn snapshot(&self) -> super::snapshot::UnifiedLearnerSnapshot {
+        super::snapshot::UnifiedLearnerSnapshot {
+            shared_weights: self.shared_weights.clone(),
+            task_weights: self
+                .task_weights
+                .iter()
+                .map(|(t, w)| (Self::task_key(t), w.clone()))
+                .collect(),
+            learning_rate: self.learning_rate,
+            task_train_counts: self
+                .task_train_counts
+                .iter()
+                .map(|(t, c)| (Self::task_key(t), *c))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &super::snapshot::UnifiedLearnerSnapshot) {
+        self.shared_weights = snap.shared_weights.clone();
+        self.task_weights = snap
+            .task_weights
+            .iter()
+            .filter_map(|(k, w)| Self::task_from_key(k).map(|t| (t, w.clone())))
+            .collect();
+        self.learning_rate = snap.learning_rate;
+        self.task_train_counts = snap
+            .task_train_counts
+            .iter()
+            .filter_map(|(k, c)| Self::task_from_key(k).map(|t| (t, *c)))
+            .collect();
+    }
+
+    fn task_key(t: &LearningTask) -> String {
+        match t {
+            LearningTask::QueryClassification => "QueryClassification",
+            LearningTask::ResultReranking => "ResultReranking",
+            LearningTask::ParameterTuning => "ParameterTuning",
+            LearningTask::IndexOptimization => "IndexOptimization",
+            LearningTask::AnomalyDetection => "AnomalyDetection",
+        }
+        .to_string()
+    }
+
+    fn task_from_key(k: &str) -> Option<LearningTask> {
+        match k {
+            "QueryClassification" => Some(LearningTask::QueryClassification),
+            "ResultReranking" => Some(LearningTask::ResultReranking),
+            "ParameterTuning" => Some(LearningTask::ParameterTuning),
+            "IndexOptimization" => Some(LearningTask::IndexOptimization),
+            "AnomalyDetection" => Some(LearningTask::AnomalyDetection),
+            _ => None,
+        }
+    }
+
     /// 统一推理接口
     pub fn predict(&self, input: &TaskInput) -> TaskOutput {
         // 1. 共享特征变换

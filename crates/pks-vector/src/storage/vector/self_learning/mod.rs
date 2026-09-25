@@ -39,8 +39,12 @@ pub mod unified;
 pub mod workload;
 mod workload_helpers;
 
+// BATCH-42-🔴-1：宪法红线 4（学习状态可序列化可迁移可回滚）的快照 DTO 载体
+pub mod snapshot;
+
 // ---- 重导出所有公开类型，确保外部代码无需改动 ----
 
 pub use core::QueryOutcome;
 pub use core::SelfLearningEngine;
 pub use drift::DriftAction;
+pub use snapshot::SelfLearningSnapshot;

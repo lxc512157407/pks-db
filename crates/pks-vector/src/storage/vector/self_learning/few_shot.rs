@@ -65,6 +65,26 @@ impl FewShotAdapter {
         adapter
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+
+    pub(crate) fn snapshot(&self) -> super::snapshot::FewShotSnapshot {
+        super::snapshot::FewShotSnapshot {
+            meta_params: self.meta_params.clone(),
+            inner_lr: self.inner_lr,
+            outer_lr: self.outer_lr,
+            adapted_count: self.adapted_count,
+            meta_train_steps: self.meta_train_steps,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &super::snapshot::FewShotSnapshot) {
+        self.meta_params = snap.meta_params.clone();
+        self.inner_lr = snap.inner_lr;
+        self.outer_lr = snap.outer_lr;
+        self.adapted_count = snap.adapted_count;
+        self.meta_train_steps = snap.meta_train_steps;
+    }
+
     /// 元训练：在多个工作负载上学习好的初始化
     ///
     /// `tasks` — 多个工作负载的 (特征, 目标) 数据

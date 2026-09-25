@@ -19,3 +19,6 @@ pub use storage::hnsw_persist;
 // bm25 hybrid（Plan34 S3 尾批归位）：mod storage 私有，符号直转对外
 #[cfg(feature = "vector-search")]
 pub use storage::bm25::HybridSearcher;
+// BATCH-42-🔴-1：自学习快照类型公开再导出（learning_persist 落盘/恢复用）
+#[cfg(feature = "vector-search")]
+pub use storage::vector::self_learning::SelfLearningSnapshot;

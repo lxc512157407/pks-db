@@ -83,6 +83,20 @@ impl QueryTracker {
         }
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+
+    /// 导出学习态（QueryPattern 已有 Serialize）
+    pub fn snapshot(&self) -> (HashMap<String, QueryPattern>, usize, u64) {
+        (self.patterns.clone(), self.max_patterns, self.total_queries)
+    }
+
+    /// 从快照恢复（覆盖语义）
+    pub fn restore(&mut self, patterns: HashMap<String, QueryPattern>, max_patterns: usize, total_queries: u64) {
+        self.patterns = patterns;
+        self.max_patterns = max_patterns;
+        self.total_queries = total_queries;
+    }
+
     /// 记录一次查询
     ///
     /// 🟡-1 审计备注（batch 15）：达到 max_patterns 时用 min_by 线性扫描驱逐最低

@@ -42,8 +42,9 @@ pub struct SelfLearningEngine {
     pub adwin: AdwinDetector,
     /// DDM 错误率漂移检测器（与 drift_detector 共同投票）
     pub ddm: DdmDetector,
-    cached_few_shot_pred: f32,
-    feedback_counter: u64,
+    // BATCH-42-🔴-1：快照聚合需要跨模块读写，提为 pub(crate)
+    pub(crate) cached_few_shot_pred: f32,
+    pub(crate) feedback_counter: u64,
 }
 
 impl Default for SelfLearningEngine {
@@ -286,6 +287,20 @@ impl SelfLearningEngine {
             self.adwin_detector.drift_count(),
             self.adwin_detector.window_mean(),
         )
+    }
+}
+
+// ---- BATCH-42-🔴-1：宪法红线 4 聚合快照（可序列化/可迁移/可回滚） ----
+
+impl SelfLearningEngine {
+    /// 导出完整学习态快照（九学习器全字段，DTO 定义见 snapshot.rs）
+    pub fn self_learning_snapshot(&self) -> super::snapshot::SelfLearningSnapshot {
+        super::snapshot::snapshot_of(self)
+    }
+
+    /// 从快照恢复学习态（字段级覆盖，缺失字段保持当前态——可回滚/可降级）
+    pub fn restore_self_learning(&mut self, snap: &super::snapshot::SelfLearningSnapshot) {
+        super::snapshot::restore_from(self, snap);
     }
 }
 

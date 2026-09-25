@@ -86,6 +86,21 @@ pub struct VectorStore {
 }
 
 impl VectorStore {
+    /// BATCH-42-🔴-1：导出自学习引擎完整快照（宪法红线 4，供 flush 落盘）
+    pub fn self_learning_snapshot(
+        &self,
+    ) -> super::super::self_learning::snapshot::SelfLearningSnapshot {
+        self.self_learning.self_learning_snapshot()
+    }
+
+    /// BATCH-42-🔴-1：从快照恢复自学习引擎（recover_from_disk 路径）
+    pub fn restore_self_learning(
+        &mut self,
+        snap: &super::super::self_learning::snapshot::SelfLearningSnapshot,
+    ) {
+        self.self_learning.restore_self_learning(snap);
+    }
+
     /// H39: 公共组件初始化（消除构造函数重复代码）
     fn with_router(router: VectorEngineRouter) -> Self {
         Self {

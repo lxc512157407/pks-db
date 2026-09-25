@@ -92,6 +92,69 @@ impl WorkloadTuner {
         Self::default()
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+    // 桶索引是派生数据不落盘——restore 后 rebuild_bucket_index() 重建。
+
+    pub(crate) fn snapshot(&self) -> super::snapshot::WorkloadTunerSnapshot {
+        use super::snapshot::{TuningRecommendationSnap, WorkloadProfileSnap, WorkloadRecordSnap};
+        super::snapshot::WorkloadTunerSnapshot {
+            history: self
+                .tuning_history
+                .iter()
+                .map(|(p, r, perf)| WorkloadRecordSnap {
+                    profile: WorkloadProfileSnap {
+                        avg_dim: p.avg_dim,
+                        avg_k: p.avg_k,
+                        filter_ratio: p.filter_ratio,
+                        qps: p.qps,
+                        total_vectors: p.total_vectors,
+                        read_ratio: p.read_ratio,
+                    },
+                    recommendation: TuningRecommendationSnap {
+                        ef_search: r.ef_search,
+                        nprobe: r.nprobe,
+                        batch_size: r.batch_size,
+                        cache_size_mb: r.cache_size_mb,
+                        algorithm: r.algorithm.clone(),
+                        reason: r.reason.clone(),
+                    },
+                    actual_perf: *perf,
+                })
+                .collect(),
+            max_history: self.max_history,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &super::snapshot::WorkloadTunerSnapshot) {
+        self.tuning_history = snap
+            .history
+            .iter()
+            .map(|rec| {
+                (
+                    WorkloadProfile {
+                        avg_dim: rec.profile.avg_dim,
+                        avg_k: rec.profile.avg_k,
+                        filter_ratio: rec.profile.filter_ratio,
+                        qps: rec.profile.qps,
+                        total_vectors: rec.profile.total_vectors,
+                        read_ratio: rec.profile.read_ratio,
+                    },
+                    TuningRecommendation {
+                        ef_search: rec.recommendation.ef_search,
+                        nprobe: rec.recommendation.nprobe,
+                        batch_size: rec.recommendation.batch_size,
+                        cache_size_mb: rec.recommendation.cache_size_mb,
+                        algorithm: rec.recommendation.algorithm.clone(),
+                        reason: rec.recommendation.reason.clone(),
+                    },
+                    rec.actual_perf,
+                )
+            })
+            .collect();
+        self.max_history = snap.max_history;
+        self.rebuild_bucket_index();
+    }
+
     /// 根据工作负载画像推荐参数
     pub fn recommend(&self, profile: &WorkloadProfile) -> TuningRecommendation {
         // 读取 read_ratio 字段用于日志（消除 dead_code warning）

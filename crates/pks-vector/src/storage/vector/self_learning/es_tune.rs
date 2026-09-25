@@ -20,8 +20,12 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
+use super::snapshot::EsTuneSnapshot;
+
 /// 参数配置的性能观测记录
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ConfigObservation {
     /// 配置 ID
     pub config_id: u64,
@@ -156,6 +160,32 @@ impl ESTuneManager {
             completed_count = self.completed_count,
             "ESTune: configuration evaluation completed"
         );
+    }
+
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照（可序列化/可迁移/可回滚） ───
+
+    pub(crate) fn snapshot(&self) -> EsTuneSnapshot {
+        EsTuneSnapshot {
+            observations: self.observations.values().cloned().collect(),
+            best_performance: self.best_performance,
+            early_stop_threshold: self.early_stop_threshold,
+            min_segments: self.min_segments,
+            early_stopped_count: self.early_stopped_count,
+            completed_count: self.completed_count,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &EsTuneSnapshot) {
+        self.observations = snap
+            .observations
+            .iter()
+            .map(|o| (o.config_id, o.clone()))
+            .collect();
+        self.best_performance = snap.best_performance;
+        self.early_stop_threshold = snap.early_stop_threshold;
+        self.min_segments = snap.min_segments;
+        self.early_stopped_count = snap.early_stopped_count;
+        self.completed_count = snap.completed_count;
     }
 
     /// 贝叶斯后验预测：返回 (均值, 不确定性标准差)。

@@ -44,6 +44,15 @@ impl AhoCorasick {
         }
     }
 
+    /// BATCH-42-🔴-1：枚举词典全部词（output 集；根节点无输出故跳过 0 号）
+    pub(super) fn words(&self) -> Vec<String> {
+        self.nodes
+            .iter()
+            .skip(1)
+            .filter_map(|n| n.output.clone())
+            .collect()
+    }
+
     /// 在 node_idx 节点下取或插入 c 子节点，返回子节点 ID。
     ///
     /// 节点 ID 只能由本函数产生且 `nodes` 只增不减，ID 恒有效；

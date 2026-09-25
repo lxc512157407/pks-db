@@ -143,6 +143,9 @@ pub use learner::{NoopUnifiedLearner, TableStatsSnapshot, UnifiedLearner};
 pub mod memory_arbiter;
 #[cfg(feature = "vector-search")]
 mod vector_persist;
+// BATCH-42-🔴-1：学习态持久化（宪法红线 4——九学习器接到 flush/recover 生命周期）。
+// 不设 feature 门：tokenizer/QueryTracker 在默认编译面即存在。
+mod learning_persist;
 
 pub use builder::PksDbBuilder;
 pub use engine_config::revert_failed_fields;
@@ -544,6 +547,8 @@ impl PksDb {
         // F9: load_vector_stores 内部失败现已记录日志，不阻塞启动
         #[cfg(feature = "vector-search")]
         vector_persist::load_vector_stores(&self.persist_dir, &self.executor);
+        // BATCH-42-🔴-1：学习态恢复（宪法红线 4；失败保持冷启动不阻塞启动）
+        learning_persist::load_learning_state(&self.persist_dir, &self.executor);
         // P4.R1: 恢复 entity_graph + storage 注册 + AUTO_ID（reopen 后表可查、id 不覆盖）
         crate::executor::entity_persist::load_entity_graph(
             &self.persist_dir,
@@ -1018,6 +1023,8 @@ impl PksDb {
         self.storage.flush()?;
         #[cfg(feature = "vector-search")]
         vector_persist::save_vector_stores(&self.persist_dir, &self.executor)?;
+        // BATCH-42-🔴-1：学习态与向量索引同窗口落盘（宪法红线 4）
+        learning_persist::save_learning_state(&self.persist_dir, &self.executor);
         Ok(())
     }
 

@@ -51,3 +51,66 @@ pub fn tokenize(text: &str) -> Vec<String> {
 pub fn feed_text_to_tokenizer(text: &str) {
     ADAPTIVE_TOKENIZER.feed_text(text);
 }
+
+// ─── BATCH-42-🔴-1：宪法红线 4 全局分词器学习态导出/恢复（flush/recover 生命周期挂载） ───
+
+/// 全局分词器学习态的可序列化载体
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct TokenizerLearningState {
+    pub dictionary: Vec<String>,
+    pub bigrams: Vec<((char, char), u64)>,
+    pub unigrams: Vec<(char, u64)>,
+}
+
+/// 导出全局分词器学习态（词典 + 共现统计）——供 pks-engine learning_persist 落盘
+pub fn export_tokenizer_state() -> TokenizerLearningState {
+    let (dictionary, bigrams, unigrams) = ADAPTIVE_TOKENIZER.export_state();
+    TokenizerLearningState {
+        dictionary,
+        bigrams,
+        unigrams,
+    }
+}
+
+/// 恢复全局分词器学习态（叠加并入；冷启动实例上即整体恢复）
+pub fn restore_tokenizer_state(
+    dictionary: &[String],
+    bigrams: &[((char, char), u64)],
+    unigrams: &[(char, u64)],
+) {
+    ADAPTIVE_TOKENIZER
+        .restore_state(dictionary, bigrams, unigrams);
+}
+
+#[cfg(test)]
+mod tokenizer_persist_tests {
+    use super::*;
+
+    /// 红线 4 三性：export→restore 到新实例等值（可迁移）；词表行为可验证
+    #[test]
+    fn export_restore_roundtrip() {
+        let mut tok = AdaptiveTokenizer::new();
+        tok.add_dictionary_word("数据库内核");
+        for _ in 0..5 {
+            tok.feed_text("中文数据库");
+        }
+        let (dictionary, bigrams, unigrams) = tok.export_state();
+        assert!(
+            dictionary.contains(&"数据库内核".to_string()),
+            "自定义词应导出: {dictionary:?}"
+        );
+        assert!(!bigrams.is_empty(), "共现统计应非空");
+
+        // 可迁移：恢复到新实例，词表等值
+        let fresh = AdaptiveTokenizer::new();
+        fresh.restore_state(&dictionary, &bigrams, &unigrams);
+        let (dict2, _, _) = fresh.export_state();
+        assert_eq!(dict2.len(), dictionary.len());
+        // 分词行为一致：自定义词在新实例上命中
+        let toks = fresh.tokenize("数据库内核很好");
+        assert!(
+            toks.iter().any(|t| t.contains("数据库内核")),
+            "恢复后分词命中: {toks:?}"
+        );
+    }
+}

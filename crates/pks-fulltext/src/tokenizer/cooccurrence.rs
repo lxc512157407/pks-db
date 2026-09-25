@@ -101,6 +101,35 @@ impl CooccurrenceEngine {
         words
     }
 
+    // ─── BATCH-42-🔴-1：宪法红线 4 快照访问器（可序列化/可迁移/可回滚） ───
+
+    /// 导出共现统计原始映射（bigram 以 (char,char) 元组承载，键形态由调用方定）
+    pub(super) fn export_state(
+        &self,
+    ) -> (
+        Vec<((char, char), u64)>,
+        Vec<(char, u64)>,
+    ) {
+        (
+            self.bigram_counts.iter().map(|(&k, &v)| (k, v)).collect(),
+            self.unigram_counts.iter().map(|(&k, &v)| (k, v)).collect(),
+        )
+    }
+
+    /// 从导出态恢复（叠加语义：并入现有统计——全局分词器冷启动态下等价整体恢复）
+    pub(super) fn restore_state(
+        &mut self,
+        bigrams: &[((char, char), u64)],
+        unigrams: &[(char, u64)],
+    ) {
+        for (k, v) in bigrams {
+            self.bigram_counts.insert(*k, *v);
+        }
+        for (k, v) in unigrams {
+            self.unigram_counts.insert(*k, *v);
+        }
+    }
+
     /// 达到上限时淘汰 unigram 中任意一个非目标键，保持 bounded growth。
     fn evict_oldest_unigram(&mut self) {
         if let Some((&k, _)) = self.unigram_counts.iter().next() {
