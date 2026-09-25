@@ -640,9 +640,11 @@ impl DsqpExecutor {
             .index_rebuild_lock
             .write()
             .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
+        // BATCH-49a（plan49 Task 1）：向量索引改批量分组——写锁获取 O(行×字段)→O(字段)，
+        // 提取/元数据与逐条版同源语义等价（见 index_ops.rs index_vectors_batch）。
+        #[cfg(feature = "vector-search")]
+        self.index_vectors_batch(&req.table, batch_refs)?;
         for (key, values) in batch_refs {
-            #[cfg(feature = "vector-search")]
-            self.index_vector_if_present(&req.table, *key, values)?;
             self.index_text_if_present(&req.table, *key, values);
             if let Some(row) = self.storage.get(&req.table, *key)? {
                 self.gsi_update(&req.table, &row);

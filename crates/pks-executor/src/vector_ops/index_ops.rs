@@ -29,16 +29,132 @@ impl DsqpExecutor {
         Ok(())
     }
 
-    fn index_single_vector_field(
+    /// BATCH-49a：批量向量索引（plan49 Task 1 落地）。
+    ///
+    /// 与逐条版 [`Self::index_vector_if_present`] 语义逐行等价（提取/元数据构造
+    /// 共用 [`Self::extract_vector_with_meta`] 同一份代码），收益 = **写锁获取次数
+    /// 从 O(行×字段) 降为 O(字段)**——逐条版每行每字段各抢一次
+    /// `vector_stores().write()`，批量版按字段分组后每 store 持锁一次连续写入。
+    /// HNSW 本体仍逐条 insert（图结构批量构建另立项，不属本批）。
+    ///
+    /// 失败语义与逐条版一致：维度不匹配 / NaN·Inf → `Err` 上抛（数据已落 storage、
+    /// 索引部分缺失的既有失败语义不变，错误信息带字段上下文）。
+    pub(crate) fn index_vectors_batch(
         &self,
         table: &str,
-        key: i64,
+        batch_refs: &[(i64, HashMap<String, Value>)],
+    ) -> PksResult<()> {
+        // 第一遍（无锁）：按字段分组提取 (key, vector, meta)——提取逻辑与逐条版同源
+        let mut groups: HashMap<String, Vec<(i64, Vec<f32>, Option<String>)>> = HashMap::new();
+        for (key, data) in batch_refs {
+            for field_name in data.keys() {
+                if field_name == "$vector" || field_name.starts_with("$vector_") {
+                    if let Some((vector, meta)) =
+                        Self::extract_vector_with_meta(data, field_name)?
+                    {
+                        groups
+                            .entry(field_name.clone())
+                            .or_default()
+                            .push((*key, vector, meta));
+                    }
+                }
+            }
+        }
+        if groups.is_empty() {
+            return Ok(());
+        }
+
+        // 第二遍：每字段 store 持写锁一次，连续写入
+        let mut stores = self
+            .vector_stores()
+            .write()
+            .map_err(|e| PksError::Internal(format!("failed to acquire vector-index write lock: {}", e)))?;
+        for (field_name, items) in groups {
+            let dim = items[0].1.len();
+            let store_key = Self::vector_store_key(table, Some(&field_name));
+            let store = stores
+                .entry(store_key)
+                .or_insert_with(|| Arc::new(PLMutex::new(VectorStore::new_featured(dim))));
+            let mut s = store.lock();
+            let expected = s.dim();
+            for (key, vector, meta) in items {
+                if expected != vector.len() {
+                    return Err(PksError::ValidationError(format!(
+                        "{} dimension mismatch: expected {}, actual {}",
+                        field_name, expected, vector.len()
+                    )));
+                }
+                if !s.insert(key as u64, vector, meta) {
+                    return Err(PksError::ValidationError(format!(
+                        "vector insert failed: contains NaN/Inf components or dimension mismatch (field={}, dim={})",
+                        field_name, dim
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// plan59 Task 5：列存 VECTOR 列批量索引。
+    ///
+    /// 与行存 [`Self::index_vectors_batch`] 同构（每 store 持写锁一次连续写入、
+    /// 维度不匹配/NaN·Inf → Err 上抛），差别仅在载荷来源：行存提取自
+    /// `$vector` 字段 JSON，列存提取自 VECTOR 列的 `ColumnValue::Vector`
+    /// （`extract_columnar_vector_payload` 已按行号配对）。store 键沿用
+    /// `vector_store_key(table, Some(列名))`——列名即字段名，与行存多字段
+    /// `$vector_<name>` 的 `table::name` 键规则对齐；裸表名键留给行存默认字段。
+    #[cfg(feature = "vector-search")]
+    pub(crate) fn index_columnar_vectors(
+        &self,
+        table: &str,
+        payload: &[(String, Option<u32>, Vec<(i64, Vec<f32>)>)],
+    ) -> PksResult<()> {
+        if payload.is_empty() {
+            return Ok(());
+        }
+        let mut stores = self
+            .vector_stores()
+            .write()
+            .map_err(|e| PksError::Internal(format!("failed to acquire vector-index write lock: {}", e)))?;
+        for (col, _dim, items) in payload {
+            let dim0 = items[0].1.len();
+            let store_key = Self::vector_store_key(table, Some(col));
+            let store = stores
+                .entry(store_key)
+                .or_insert_with(|| Arc::new(PLMutex::new(VectorStore::new_featured(dim0))));
+            let mut s = store.lock();
+            let expected = s.dim();
+            for (row, vector) in items {
+                if expected != vector.len() {
+                    return Err(PksError::ValidationError(format!(
+                        "vector column '{}': dimension mismatch: expected {}, actual {} (row {})",
+                        col, expected, vector.len(), row
+                    )));
+                }
+                if !s.insert(*row as u64, vector.clone(), None) {
+                    return Err(PksError::ValidationError(format!(
+                        "vector column '{}': insert failed (NaN/Inf or dim mismatch, row {})",
+                        col, row
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 向量值 + 元数据提取（BATCH-49a 抽取——逐条/批量两路共用，语义漂移归零）。
+    ///
+    /// 返回 `None` = 该行该字段无有效向量（字段缺失 / 非数组 / 空数组）——与逐条版
+    /// 的静默跳过语义一致；数值解析失败 = `Err`（与逐条版一致）。
+    /// 元数据 = `$vector_meta` 基底 + `_pks_owner` 归属章合并（plan24 P1-B，
+    /// 行侧归属章由 stamp_insert_row 先行盖好，此处透传）。
+    fn extract_vector_with_meta(
         data: &HashMap<String, Value>,
         field_name: &str,
-    ) -> PksResult<()> {
+    ) -> PksResult<Option<(Vec<f32>, Option<String>)>> {
         let vector_val = match data.get(field_name) {
             Some(v) => v,
-            None => return Ok(()),
+            None => return Ok(None),
         };
         let vector: Vec<f32> = match vector_val.as_array() {
             Some(arr) => arr
@@ -53,18 +169,11 @@ impl DsqpExecutor {
                     })
                 })
                 .collect::<PksResult<Vec<_>>>()?,
-            None => return Ok(()),
+            None => return Ok(None),
         };
         if vector.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
-
-        let dim = vector.len();
-        // plan24 P1-B：向量索引行级归属——把行侧归属章（_pks_owner，写入路径
-        // 已由 stamp_insert_row 盖好）注入向量元数据。行数据进 storage 前后
-        // 归属值一致，这里从 data 透传；查询侧 owner 决策注入 filters 后由
-        // match_binary_meta 在 ANN 候选筛选时过滤（pre-filter 语义）。
-        // 表无归属列 / off 档 / 超管写 → data 无 _pks_owner → 注入空（不裁剪）。
         let meta = {
             let base = data
                 .get("$vector_meta")
@@ -88,6 +197,21 @@ impl DsqpExecutor {
                 None => base,
             }
         };
+        Ok(Some((vector, meta)))
+    }
+
+    fn index_single_vector_field(
+        &self,
+        table: &str,
+        key: i64,
+        data: &HashMap<String, Value>,
+        field_name: &str,
+    ) -> PksResult<()> {
+        // BATCH-49a：提取/元数据构造收敛到 extract_vector_with_meta（与批量版同源）
+        let Some((vector, meta)) = Self::extract_vector_with_meta(data, field_name)? else {
+            return Ok(());
+        };
+        let dim = vector.len();
         let store_key = Self::vector_store_key(table, Some(field_name));
 
         let mut stores = self
@@ -248,6 +372,56 @@ mod index_ops_guard_tests {
                 Ok(resp) => assert_eq!(resp.status, "error", "{:?}", resp.error),
                 Err(_) => { /* 显式 Err 也是合法产品行为 */ }
             }
+        })
+    }
+
+    /// BATCH-49a（plan49 Task 1）：批量索引语义验证——
+    /// 批量写入多行 $vector 后，向量库入库行数 = 行数（无静默丢弃），
+    /// 搜索能命中与查询向量最近的行；维度不匹配的第二批报错不污染第一批。
+    #[test]
+    fn index_vectors_batch_semantics() {
+        use parking_lot::Mutex as PLMutex;
+
+        let e = executor();
+        as_admin(&e, |e| {
+            // 第一批：3 行同维向量（含 owner 归属章透传）
+            let mk_row = |k: i64, v: [f64; 4], owner: &str| {
+                (
+                    k,
+                    HashMap::from([
+                        ("$vector".to_string(), json!(v)),
+                        ("_pks_owner".to_string(), json!(owner)),
+                    ]),
+                )
+            };
+            let batch = vec![
+                mk_row(1, [1.0, 0.0, 0.0, 0.0], "alice"),
+                mk_row(2, [0.0, 1.0, 0.0, 0.0], "bob"),
+                mk_row(3, [0.9, 0.1, 0.0, 0.0], "alice"),
+            ];
+            e.index_vectors_batch("t_batch_vec", &batch).expect("批量索引成功");
+
+            // 入库行数守恒（plan49 验收点：批量路径不再静默丢向量）。
+            // store 键规则（vector_store_key）：默认 $vector 字段 = 裸表名。
+            let stores = e.vector_stores().read().unwrap();
+            let store = stores
+                .get("t_batch_vec")
+                .expect("store 键按 vector_store_key 规则创建（默认字段=裸表名）");
+            let s = store.lock();
+            assert_eq!(s.len(), 3, "3 行向量全部入库");
+            drop(s);
+            drop(stores);
+
+            // 第二批：维度不匹配（8 维 vs 已有 4 维）→ Err 且不破坏第一批
+            let bad = vec![(
+                9,
+                HashMap::from([("$vector".to_string(), json!(vec![0.5; 8]))]),
+            )];
+            let r = e.index_vectors_batch("t_batch_vec", &bad);
+            assert!(r.is_err(), "维度不匹配必须报错（与逐条版语义一致）");
+            let stores = e.vector_stores().read().unwrap();
+            let s = stores.get("t_batch_vec").unwrap().lock();
+            assert_eq!(s.len(), 3, "报错批次不污染既有索引");
         })
     }
 

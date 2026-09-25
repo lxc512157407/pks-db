@@ -170,7 +170,11 @@ fn unimplemented_operation_returns_err() {
     as_admin(&e, |e| {
         // B80：未实现操作兜底返回 Err（区别于 Ok(error_response)）。
         // VectorCompact ∈ 无条件危险集 → 两步挑战-响应：首发 pending 拿 token，
-        // 带 token 重放过闸门 → 路由抵达 B80 兜底臂。
+        // 带 token 重放过闸门。
+        // 终验修正（2026-09-25）：VectorCompact 真实现已上线（execute_vector_compact，
+        // 幽灵表 → Ok("vector index not found")），原断言"重放抵达 B80 兜底臂"已
+        // 过时——现断言：重放**不再落 not_yet_implemented 兜底**，而是抵达真实路径
+        //（Ok + not found 消息）。兜底臂语义由其余未实现操作守卫。
         let first = e
             .execute(&DsqpRequest {
                 operation: DsqpOperation::VectorCompact,
@@ -195,8 +199,17 @@ fn unimplemented_operation_returns_err() {
             }),
             ..Default::default()
         };
-        let err = e.execute(&replay).expect_err("确认后抵达兜底臂");
-        assert!(err.to_string().contains("not yet implemented"), "{err}");
+        // 终验修正（2026-09-25）：真实现已上线，重放应 Ok 且**不落兜底臂**
+        let replayed = e.execute(&replay).expect("确认后抵达 VectorCompact 真实现");
+        assert_eq!(replayed.status, "success", "{replayed:?}");
+        assert!(
+            !replayed
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("not yet implemented")),
+            "不得回落 B80 兜底臂: {:?}",
+            replayed.error
+        );
     })
 }
 
