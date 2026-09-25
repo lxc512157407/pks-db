@@ -1,6 +1,6 @@
 # Plan 32：pax 冷层零拷贝列共享 — 把"gather 间接税"打到零，逼近执行格式统一
 
-> 日期：2026-08-23。状态：**立项**（未排期；关键决策 §5 W3 待拍板）。
+> 日期：2026-08-23。状态：**立项**（未排期）→ 终验回填（2026-09-24）：**已完成**——§11 交付记录（2026-08-23）六项 ✅，`ChunkColumn::Shared*` 变体 + `TypedColumn` Arc 化 + `plan32_shared_column_parity/txn_regression` 双测试均在库；头部状态行系漏改（姊妹文档 plan33 已当其收口）。
 > 依据：2026-08-23 SF=0.5 性能复测的拷贝账拆解（§1）+ plan29 收口后的差距归因
 > + 2026-06 arXiv decode-throughput 定律（`2606.xxxxx`，"zone-map skipping is
 > clustering-gated rather than selectivity-gated"）与 DuckDB 存储格式≈执行格式的

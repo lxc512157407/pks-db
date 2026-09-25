@@ -140,7 +140,7 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 
 ### 物理 crate 布局（Plan34 workspace 拆分，2026-08）
 
-逻辑分层之上还有物理包边界——27 个成员 crate + 根包 `pks-db`（facade，保号：bins/benches/examples/跨域集成 tests 全留根，`pub use pks_x as x` 重导出使下游零感知）。速查（完整依赖图见 [plan34-workspace-crate-split.md](plans/plan34-workspace-crate-split.md)）：
+逻辑分层之上还有物理包边界——29 个成员 crate + 根包 `pks-db`（facade，保号：bins/benches/examples/跨域集成 tests 全留根，`pub use pks_x as x` 重导出使下游零感知；plan34 拆分时点为 27，其后 +`pks-loom-models`（2026-09-05，并发测试建模）与 +`pks-resp`（2026-09-20，RESP 第四协议面 plan43））。速查（完整依赖图见 [plan34-workspace-crate-split.md](plans/plan34-workspace-crate-split.md)）：
 
 | 层 | crate |
 |:--|:--|
@@ -148,7 +148,7 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 | L1 独立引擎 | `pks-crypto` · `pks-gpu` · `pks-bitcask`（L0 行缓冲）· `pks-fulltext` |
 | L2 存储/协议 | `pks-storage`（PAX 核心）· `pks-protocol`（DSQP 运行件）· feature crate×7（`pks-vector`/`pks-graph`/`pks-spatial`/`pks-learned-index`/`pks-approx`/`pks-matview`/`pks-ai`，feature 1:1 = optional dep） |
 | L3 执行 | `pks-distributed` · `pks-executor` · `pks-auth` |
-| L4/L5 组装+出口 | `pks-engine`（装配+具体 hooks 插件）· `pks-config` · `pks-sql-compat` · `pks-datafusion` · `pks-mcp` · `pks-pgwire` |
+| L4/L5 组装+出口 | `pks-engine`（装配+具体 hooks 插件）· `pks-config` · `pks-sql-compat` · `pks-datafusion` · `pks-mcp` · `pks-pgwire` · `pks-resp`（RESP 第四协议面） |
 
 root `src/` 各域目录（storage/executor/crypto/…）现在是**薄转发层**（`pub use pks_x::…`），既有 `crate::x::y` 内部路径全库零改动。
 
@@ -954,7 +954,7 @@ value 是 CompactValue 自描述二进制（非 JSON）
 - 车道（enc_tag）：6 fixed / 7 var / 8 forbp / 9 dict / 10 FLOAT_XOR / 11 FSST / 12 VECTOR / 13 LIST / 14 STRUCT（batch-2/3/4 逐批落地）
 - 旁车 `.pax.idx` v3：头 28B（seq/num_blocks/header_crc32）→ bloom 参数 → 基表（offset/block_len/key_min/key_max，bit31=overlaps）→ bloom 条目 → 列统计节（每列每块 null/distinct，LazyPaxSource 免解压聚合）
 - 兼容：读侧支持 v4（32B 头）过渡至全量迁移完成，v<4 响亮报错走迁移工具；写入恒 v5
-- 完整字节规格 = `docs/plans/plan46-pax-final-format.md`（冻结 v1.13）；参考读侧 = `crates/pks-format`（零依赖，跨实现对拍锚）
+- 完整字节规格 = `docs/plans/plan46-pax-final-format.md`（**v1.12 冻结**；规格文档现行 v1.14——v1.13/v1.14 为封卷后勘误与消歧，不构成格式演进）；参考读侧 = `crates/pks-format`（零依赖，跨实现对拍锚）
 ★ 零拷贝：内存布局 = 磁盘布局 = 传输布局（无 Serialize），只在请求边界序列化
 ★ 列裁剪：读时只取目标列 + zone_map 跳过不匹配块，延迟物化。过滤+投影组合扫描（`scan_filtered_projected`）将投影下推到过滤路径——WHERE 过滤后命中的行只组装投影列，不读无关列（`pax_scan_filter.rs` ProjectionSpec + `select.rs` fetch_rows 调度）
 ★ 块级范围剪枝（plan30）：列直出路径 `scan_columns_pruned` 接收 DataFusion 下推的 RangeHint（provider 从 WHERE 谓词提取，范围算子声明 Inexact——谓词进 scan 但 FilterExec 保留过滤兜底），块 zone map 与区间交空则整块跳过不 gather。剪枝是提示不是承诺：多扫不算错，漏扫才是错。I64/F64 数值比、Decimal128 跨 scale rescale i128 精确比、Str 字典序（`YYYY-MM-DD` 定长日期字典序=时间序）、跨族保守放行（`utils/zone_map.rs`）。热区 buffer 尾块无 zone map 恒全量

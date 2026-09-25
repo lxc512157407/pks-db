@@ -38,8 +38,11 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 | 查询引擎 | DataFusion（Apache）、Polars | DSQP 直译执行 | ✅ 已实现 |
 | 事务 | — | MVCC + Saga | ⚠️ Saga ✅ 已实现；MVCC 未实现（仅 snapshot HashMap 回滚，见 [transaction.rs](../src/storage/pks_backend/transaction.rs)） |
 
-**允许使用的第三方 crate**（通用工具，不涉及核心逻辑）：
-- Rust 标准库、tokio（异步运行时）、serde（序列化）、log（日志）、rand（随机数）
+**允许使用的第三方 crate（分层口径，2026-09-25 宪法修订——BATCH-42）**：
+- **核心路径红线不变**：存储/检索/加密/事务引擎核心（bitcask、PAX、HNSW/BM25、国密、Raft、DSQP executor）零外国核心依赖，一律自研——这是信创红线，未动。
+- **通用工具类允许清单（原 5 个白名单的扩展）**：标准库、tokio、serde、log、tracing、rand、rayon、crossbeam、moka、memmap2、zstd、lz4、arc-swap 等**不承载产品语义**的基础设施 crate。
+- **适配层/可选 feature 依赖（须 optional，不进 default 最小内核）**：datafusion/arrow（SQL 兼容面）、hyper/axum（HTTP 入口）、rmcp（MCP 入口）、prost/tonic（gRPC）、object_store（云原生冷层）——各自 feature 门控，关闭后内核不含这些代码。
+- 判定原则：一个 crate 算"核心"还是"工具"，看它是否出现在**任何 DSQP 主路径的默认编译产物**中。
 
 ### SM9 性能优化路线（Plan 20 / 2025-2026 研究支撑）
 
@@ -121,7 +124,9 @@ Phase 1: 基础合规（当前）
   ✅ 跨平台（Windows/Linux/macOS）
 
 Phase 2: 密评认证（优化后）
-  ⬜ 修复时序侧信道（SM2/SM9 常量时间比较）
+  ✅ SM2 秘密标量常量时间乘法（CRYPTO-001 已落地：sm2 encrypt/sign 生产路径走
+     `scalar_mul_ct` 常量时间 Montgomery ladder + 固定基 8-bit comb 表；
+     2026-09-24 上线终验核实在案，原"⬜ 修复时序侧信道"半项收口，SM9 侧仍按 ⬜ 对待）
   ✅ 私钥内存清零（Drop trait，sm2 ZeroizeOnDrop + sm9 impl Drop 已实现）
   ✅ GCM AAD 支持（SM4-GCM 强制 AAD 已实现）
   ⬜ 提交商用密码产品认证申请
@@ -1036,8 +1041,15 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v4.x** | DiskANN 十亿级 + 多 GPU 批量配对 | PathWeaver, CMANNS | 📋 远期规划（分布式 Multi-Raft 已在 v5.8-v5.11 完成） |
 
 > **当前版本**: v5.15（2026-09-22 确认 — v5.14 RESP 第四协议面 + v5.15 大 ZSet 三层加速；五形态全栈交付不变）。
-> **版本注记（batch-1 回写）**：上表版本号为**产品版本**；存储层的 **PAX 盘上格式版本 5**（plan46 冻结 v1.13，batch-1 落地）是独立版本空间——产品 v5.x 与格式 version=5 撞名属巧合，格式演进走 plan46 §4.7 三通道（enc 挂载/PHYS 挂载/idx version bump），不随产品版本变化。
-> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）；plan56 尾件仅余多键合盘/pax 增量刷新（触发条件=键量/写压上来再做；树分派补齐已由 29-🟠-20 落地，zset 命令面全量路径清零）。
+> **版本注记（batch-1 回写）**：上表版本号为**产品版本**；存储层的 **PAX 盘上格式版本 5**（**plan46 v1.12 冻结**，batch-1 落地；规格文档现行 v1.14，系封卷后勘误/消歧，不构成格式演进）是独立版本空间——产品 v5.x 与格式 version=5 撞名属巧合，格式演进走 plan46 §4.7 三通道（enc 挂载/PHYS 挂载/idx version bump），不随产品版本变化。
+> **上线终验回填（2026-09-24，plan0–57 全量核验后）**：
+> - **物化时序修正**：PAX 格式 v5 的**首次落地是 plan38-pax-v5**（2026-08-29，commit 22bd43f4：FORBP 写/读全链 + SF=300 e2e 验证）；plan46 冻结的是**后续 enc 车道扩展后的最终格式**（batch-1 起接管演进，FLOAT_XOR/FSST/DEC128 等车道）。上表未单列 plan38 的先行落地，特此补记。
+> - **crate 数演进**：plan34 拆分时点 27 crate，现 **29**（+pks-loom-models 2026-09-05、+pks-resp 2026-09-20）。
+> - **状态行滞后修正**（本轮已回填各 plan 头部）：plan32（已完成）/ plan38-pax-v5（S1 已落地）/ plan39（大量落账）/ plan47（B4 系列已 ✅）/ plan48（条目 1 已结案）/ plan50（WP3 已落地；WP2 soak 被机器重启杀掉未续跑）/ plan55（进行中，BATCH-40 后 101 全量 94.8%）/ plan57（v1.6 结案）。
+> - **BATCH-42 宪法合规修复完成（2026-09-25）**：①自学习红线（原 9 学习器纯内存）——快照/恢复全链落地（`self_learning_snapshot/restore` + `AdaptiveTokenizer export/restore` + `QueryTracker/AdaptiveRouter` 快照），挂进 `PksDb::flush()/recover_from_disk()` 生命周期（`persist_dir/learning/` 三件），roundtrip 三性测试绿；②二进制红线两违例点——CountDistinct 改类型化判等（`HashSet<Value>`，去热路径 JSON 文本；混型语义严格更保真：1/1.0/"1" 互异）、WAL Array/Object 改走 binary_codec 现成 Json 编码（容器 tag 0x07 薄委托，不重复造轮子；旧 0x05/0x06 帧保留兼容读）；③宪法条文两处修订（管道红线 Hook 口径 + 依赖白名单分层口径，见七大宪法节）；④顺带修复 binary_codec 编码/解码深度语义 off-by-one（超深 JSON 写入成功读取失败的不对称，降级阈值对齐，超深产物恢复可读）。验证门全绿（common 799/storage 1287/executor 1000 等，详见 `docs/audit/BATCH-42.md`）。
+> - **BATCH-45 遗留攻坚（2026-09-25；③④ 口径经 BATCH-46 勘误修正）**：①SM9 批量验签第一阶段落地（`batch_verify_signatures_cpu` rayon 并行逐个，语义等价；数学合并仍挂账待专项）；②plan49 Task 1 批量向量索引落地（按字段分组批量锁；Task 2 挂账前置缺口=列存 VECTOR 列无存储形态）；③plan46 嵌套帧实态修正（pks-format 参考读侧早已完成；**引擎侧集成亦已于 09-20 commit d5ff0c68 落地**——原"待 pax_io_v5 WIP 窗口"系 grep 二进制假阴性误判，plan46 v1.15 勘误）；④plan50 Multi-Raft 24h soak 出账确认丢失（单机 24h 已闭环 soak_24h_20260830.md；原"启动命令就绪"不实——`--test soak_multi_raft` 目标不存在，前置 Task 2.1 拓扑扩展，plan50 头注 BATCH-46 勘误）。详见 `docs/audit/BATCH-45.md` + `docs/audit/BATCH-46.md`。
+> - **遗留给排期（BATCH-46 处置轮 2026-09-25 刷新；①Task0-3/②/④Task2.1 同日落地）**：① SM9 G2 **数学合并**批量配对——plan58 Task 0-3 完成：**原案前提被推翻**（哈希等式无等式可合并，随机线性合并结构性不适用；另证伪"Ristenpart et al."引用），候选 D（per-ID 线表缓存批验）**已实现并验收绿**（`batch_verify_signatures_cached`，3 测 + SM9 回归 69/69），**仅余 Task 4 吞吐出账**（≥1.5x 门）；② 列存 VECTOR 列全链工程——**已立项并落地 [`plan59`](plans/plan59-columnar-vector-fullchain.md)**（Task 1-6 全落，五门验收绿，plan49 Task 2 随之闭环）；③ plan46 嵌套帧引擎侧集成——**结案**（09-20 commit d5ff0c68 已落地，BATCH-46 勘误：原"零消费 grep 实证"为二进制假阴性）；④ plan50 Multi-Raft 24h soak 重跑出账——Task 2.1 拓扑扩展已落地（3×3 浸泡用例 + 验证模式实跑绿）；**24h 首跑 09-25 失败→根因改判**：差分实验坐实 bitcask scan 视图丢行（BATCH-46 发现 F-1，回归锚点 `tests/pax_direct_write_diff.rs`，影响分布式对账/快照/导出/count 热区补偿）——**24h 重跑暂停待 F-1 修复立项**；⑤ commit 哈希审计链**部分断裂**（B42 收尾轮实测 116 失效；**BATCH-46 ⑤轮考古完成**：同口径复现 121 失效，底账 `audit/HASH-CHAIN-116-ARCHAEOLOGY.md` + 候选映射 `audit/HASH-CHAIN-116-MAPPING.md`——112 条给出线索性候选、9 条无匹配，**替换引用待人工逐条确认**）。
+> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）；plan56 尾件仅余多键合盘/pax 增量刷新（触发条件=键量/写压上来再做；树分派补齐已由 29-🟠-20 落地，zset 命令面全量路径清零）；plan55 超集战役收尾（94.8% 后的残留：复合主键架构缺口等，见 BATCH-39 挂账）；plan48 条目 2 + plan49 待排期。
 
 ## Plan 10 完成总结（2026-06-21，Tier 1 收尾）
 
@@ -1698,7 +1710,7 @@ v4.x ─── DiskANN 十亿级 + 多 GPU 批量配对                📋 远�
 3. **二进制红线** — 内部全链路 `[u8]`，只在接口层序列化
 4. **自学习红线** — 学习状态必须可序列化可迁移可回滚
 5. **微内核红线** — `TableHandle` 只是容器，不直接实现存储逻辑
-6. **管道红线** — WAL/加密/压缩/监控等横切关注点必须 Layer 化，不内嵌 Engine
+6. **管道红线（2026-09-25 宪法修订——BATCH-42）** — WAL/加密/压缩/审计/监控等横切关注点必须经 **PksHook 挂载点（插件优先范式）或单点封装函数**（如 `seal_value_bytes`/`open_value_bytes`、入口 `GroupCommitWal`）接入，**禁止散嵌 Engine/executor 主路径分支**。（原条文"必须 Layer 化（pipeline_core 装饰器栈）"系 2026-06 设计稿口径；pipeline_core 装饰器栈已裁决删除降级为原语库，横切能力实际由 13 挂载点 + 16 个 PksHook 适配器承担——条文随架构演进合法更新，非放宽：禁止散嵌的红线不变。）
 7. **控制面/数据面红线** — 数据面只转发和存储，所有策略在控制面决策
 
 ### 架构优化阶段计划
