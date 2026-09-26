@@ -1,0 +1,1 @@
+SELECT min(rowid), max(rowid), count(*) FROM remap_geom.t

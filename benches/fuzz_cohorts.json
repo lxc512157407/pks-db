@@ -1,0 +1,70 @@
+{
+  "_doc": "pks-db fuzz 深跑轮换 cohorts（2026-09-25 接线，配合 scripts/fuzz_deep_rotation.ps1）。38 target 全量分 7 组按星期轮换，每组每靶深跑 _per_target_seconds。cohort 键前缀 mon/tue/wed/thu/fri/sat/sun 对应星期选择。dict 相对 fuzz/ 目录。corpus 三线接力：夜巡冒烟（tasks.json fuzz 组）+ 本深跑 + CI fuzz.yml artifact。",
+  "_per_target_seconds": 2400,
+  "mon_codec": {
+    "targets": [
+      { "name": "compact_value_fuzz" },
+      { "name": "wal_codec_fuzz" },
+      { "name": "wal_decode_fuzz" },
+      { "name": "persist_codec_fuzz" },
+      { "name": "batch_decode_fuzz" },
+      { "name": "update_op_fuzz" }
+    ]
+  },
+  "tue_bitcask": {
+    "targets": [
+      { "name": "bitcask_record_fuzz" },
+      { "name": "bitcask_row_fuzz" },
+      { "name": "bitcask_opseq_fuzz" },
+      { "name": "bitcask_table_opseq_fuzz" },
+      { "name": "v3_scan_fuzz" },
+      { "name": "operation_fromstr_fuzz" }
+    ]
+  },
+  "wed_pax": {
+    "targets": [
+      { "name": "pax_block_fuzz" },
+      { "name": "pax_opseq_fuzz" },
+      { "name": "pax_multitable_opseq_fuzz" },
+      { "name": "pax_compress_fuzz" },
+      { "name": "journal_replay_fuzz" }
+    ]
+  },
+  "thu_sql": {
+    "targets": [
+      { "name": "sql_parse_fuzz", "dict": "../sql.dict" },
+      { "name": "filter_parse_fuzz", "dict": "../dsqp.dict" },
+      { "name": "dsqp_json_fuzz", "dict": "../dsqp.dict" },
+      { "name": "mapping_plan_fuzz" },
+      { "name": "compound_eval_fuzz" },
+      { "name": "copy_rewrite_fuzz" }
+    ]
+  },
+  "fri_security": {
+    "targets": [
+      { "name": "sm9_key_fuzz" },
+      { "name": "auth_parse_fuzz" },
+      { "name": "secure_record_fuzz" },
+      { "name": "rbac_authz_fuzz" },
+      { "name": "config_toml_fuzz" },
+      { "name": "entity_schema_fuzz" }
+    ]
+  },
+  "sat_vector": {
+    "targets": [
+      { "name": "vector_vec0_fuzz" },
+      { "name": "vector_quant_fuzz" },
+      { "name": "approx_cache_fuzz" },
+      { "name": "graph_embedding_fuzz" },
+      { "name": "fulltext_tokenize_fuzz" },
+      { "name": "spatial_pksr_fuzz" }
+    ]
+  },
+  "sun_proto": {
+    "targets": [
+      { "name": "pgwire_frame_fuzz" },
+      { "name": "mcp_batch_fuzz" },
+      { "name": "distributed_parse_fuzz" }
+    ]
+  }
+}

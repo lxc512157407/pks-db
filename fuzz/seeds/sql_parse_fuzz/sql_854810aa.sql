@@ -1,0 +1,1 @@
+SELECT ALL ( - + ( + 56 ) ) * + COUNT( * ) * - 61 AS col0

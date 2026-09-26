@@ -1,0 +1,1 @@
+SELECT CAST( NULL AS DECIMAL ) + + - col0 * + col1 AS col0 FROM tab0

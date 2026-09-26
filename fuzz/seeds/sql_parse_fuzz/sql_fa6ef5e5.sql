@@ -1,0 +1,1 @@
+DELETE FROM test.test_table WHERE i=1

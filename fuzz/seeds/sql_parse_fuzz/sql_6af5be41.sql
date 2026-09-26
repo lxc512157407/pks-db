@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab1 WHERE (((((col0 = 45) AND (col3 > 47) AND (col0 IS NULL))))) ORDER BY 1 DESC

@@ -1,0 +1,1 @@
+SELECT ALL 86 + - - COUNT( * ) + 17 - + + 51 * MAX( ALL 46 ) + 78 * 50

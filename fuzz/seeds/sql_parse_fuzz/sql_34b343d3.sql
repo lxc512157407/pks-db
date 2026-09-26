@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(14,752,350.35,'kgarh',398,817.17,'xwdec')

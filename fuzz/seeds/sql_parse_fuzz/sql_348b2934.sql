@@ -1,0 +1,1 @@
+SELECT - COUNT ( * ) * - - CAST ( NULL AS INTEGER ) col0 FROM tab1

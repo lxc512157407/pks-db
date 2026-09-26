@@ -1,0 +1,1 @@
+CREATE TABLE trades_multiple("when" timestamp, symbol VARCHAR, exchange INTEGER)

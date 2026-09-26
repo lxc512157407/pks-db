@@ -1,0 +1,1 @@
+SELECT - 97 * + COUNT ( * ) AS col2

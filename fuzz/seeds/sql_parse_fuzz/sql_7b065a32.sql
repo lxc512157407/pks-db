@@ -1,0 +1,1 @@
+SELECT DISTINCT - MIN ( + 28 ) FROM tab1

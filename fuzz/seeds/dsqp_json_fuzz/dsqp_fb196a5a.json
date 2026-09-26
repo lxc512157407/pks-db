@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "T_RB_UNIQUE", "data": [{"col1": 1, "col2": "x"}]}

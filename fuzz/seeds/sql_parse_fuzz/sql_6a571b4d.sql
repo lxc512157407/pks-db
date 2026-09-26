@@ -1,0 +1,1 @@
+SELECT col2 * col0 + - 89 DIV + col2 col0 FROM tab2

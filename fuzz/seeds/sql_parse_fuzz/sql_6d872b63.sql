@@ -1,0 +1,1 @@
+SELECT + 22 FROM tab2 GROUP BY col1

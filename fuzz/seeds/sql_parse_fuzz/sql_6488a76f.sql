@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(9,9479,5518.95,'sdguj',1046,5985.7,'cdzsx')

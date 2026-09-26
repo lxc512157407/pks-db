@@ -1,0 +1,1 @@
+WITH t(x) AS MATERIALIZED (SELECT x FROM generate_series(1,10) AS _(x) limit 4)   SELECT DISTINCT x   FROM t order by x desc LIMIT 2

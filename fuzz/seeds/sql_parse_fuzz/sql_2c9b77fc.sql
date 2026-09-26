@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(38,752,885.40,'yzlhg',721,503.22,'skise')

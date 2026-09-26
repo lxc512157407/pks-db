@@ -1,0 +1,1 @@
+SELECT DISTINCT col0 / + 73 FROM tab2

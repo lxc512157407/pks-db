@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(44,711,7135.34,'adnhb',1180,4703.80,'dapmy')

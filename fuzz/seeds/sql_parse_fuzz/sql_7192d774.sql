@@ -1,0 +1,1 @@
+create or replace macro m(i bigint := 42::integer) as table (select i as i)

@@ -1,0 +1,2 @@
+SELECT HISTOGRAM(ts), HISTOGRAM(tstz), HISTOGRAM(dt)
+FROM specials

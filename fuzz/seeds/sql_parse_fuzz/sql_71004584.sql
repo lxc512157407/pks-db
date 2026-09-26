@@ -1,0 +1,1 @@
+SELECT ALL - MAX( col2 ) AS col2 FROM tab1 AS cor0 WHERE NOT 7 + - col0 IS NOT NULL

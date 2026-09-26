@@ -1,0 +1,1 @@
+SELECT + COUNT ( * ) * + 39 * + COUNT ( * ) AS col0 FROM tab2 AS cor0 WHERE NOT + col2 <> + 17

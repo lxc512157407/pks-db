@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE col4 <= 4.84 ORDER BY 1 DESC,2 DESC

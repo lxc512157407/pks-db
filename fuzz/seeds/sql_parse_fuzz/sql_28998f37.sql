@@ -1,0 +1,1 @@
+SELECT ALL + CASE + 14 WHEN - 94 + - - 98 THEN NULL WHEN - ( + - COALESCE ( + COUNT( * ), 9 + ( + - NULLIF ( 7, + + 33 ) ) ) ) + 93 THEN - 89 + 37 WHEN 21 THEN NULL ELSE - 62 * - COUNT( * ) END * + 4

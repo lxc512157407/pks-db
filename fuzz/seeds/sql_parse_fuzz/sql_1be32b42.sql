@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab0 WHERE ((col4 < 2.69)) AND col3 IS NULL ORDER BY 1,2 DESC

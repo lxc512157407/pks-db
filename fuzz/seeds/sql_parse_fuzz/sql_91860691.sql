@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(63,438,1002.15,'tlspg',538,736.79,'hmipj')

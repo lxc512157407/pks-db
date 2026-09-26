@@ -1,0 +1,1 @@
+COMMENT ON COLUMN parent.child.t2.i IS 'nested column'

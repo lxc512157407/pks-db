@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE (col3 > 10 AND col0 > 56) ORDER BY 1 DESC,2 DESC

@@ -1,0 +1,1 @@
+SET secret_directory='{TEST_DIR}/disabled_fs_secrets'

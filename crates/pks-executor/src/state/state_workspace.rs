@@ -1,0 +1,190 @@
+use super::*;
+impl DsqpExecutor {
+    /// 缓冲一条 Insert 到显式事务的工作集。
+    ///
+    /// **归属盖章（语句期语义：归属 = 会话操作者）**：入工作集前盖章——
+    /// COMMIT 时 flush 不再改值（审计 New Value 与落盘值一致）。盖章失败
+    /// （超管垃圾代写值）向上传播拒绝。
+    pub(crate) fn buffer_insert(
+        &self,
+        txn_id: &str,
+        table: &str,
+        key: i64,
+        mut values: HashMap<String, Value>,
+        ttl_secs: Option<u64>,
+    ) -> crate::error::PksResult<()> {
+        if crate::auth::has_owner_field(
+            &self
+                .get_entity(table)
+                .map(|e| e.fields.clone())
+                .unwrap_or_default(),
+        ) && let Some(p) = crate::auth::current_principal()
+        {
+            crate::auth::stamp_insert_row(&mut values, &p)?;
+        }
+        let mut ws = self.txn_workspace.lock();
+        let tw = ws.entry(txn_id.to_string()).or_default();
+        tw.table_mut(table).pending.insert(
+            key,
+            crate::write_buffer::PendingWrite::Insert {
+                key,
+                values,
+                ttl_secs,
+            },
+        );
+        Ok(())
+    }
+
+    /// 缓冲一条 Update 到显式事务的工作集。
+    ///
+    /// **归属防偷渡（B7）**：Update 永不改归属列——SET 里出现的 `_pks_owner`
+    /// 剥离；put_mode 整行替换在 flush 时以原行 owner 强制覆写（见 persist 路径）。
+    /// 2026-09-15 修复：合并 pending 而非覆盖——防止数据丢失。
+    /// 若同 key 已有 pending Insert，Update 叠加到 Insert values（patch）或替换
+    /// （put），刷盘走 Insert 语义正确落盘。若已有 pending Update，合并 values
+    /// （多次 patch update 累积字段，不覆盖导致丢字段）。
+    pub(crate) fn buffer_update(
+        &self,
+        txn_id: &str,
+        table: &str,
+        key: i64,
+        mut values: HashMap<String, Value>,
+        put_mode: bool,
+    ) {
+        crate::auth::strip_owner_from_update(&mut values);
+        let mut ws = self.txn_workspace.lock();
+        let tw = ws.entry(txn_id.to_string()).or_default();
+        let tw = tw.table_mut(table);
+        // 合并 pending 而非覆盖：防同 key 已缓冲 INSERT 被覆盖致数据丢失
+        let entry = tw.pending.entry(key);
+        match entry {
+            std::collections::hash_map::Entry::Occupied(occupied) => {
+                use crate::write_buffer::PendingWrite;
+                match occupied.into_mut() {
+                    // 已缓冲 INSERT：叠加 Update values 到 INSERT（patch 合并 / put 替换）
+                    PendingWrite::Insert { values: ins_vals, .. } => {
+                        if put_mode {
+                            *ins_vals = values; // put 整行替换
+                        } else {
+                            // patch 语义：Update 字段覆盖 INSERT 同名字段
+                            for (k, v) in values {
+                                ins_vals.insert(k, v);
+                            }
+                        }
+                        // TTL 保留原 INSERT 的（put_mode 替换 values 不带 ttl）
+                    }
+                    // 已缓冲 UPDATE：合并 values（多次 patch 累积；put 替换整行）
+                    PendingWrite::Update { values: upd_vals, put_mode: prev_put, .. } => {
+                        if put_mode {
+                            *upd_vals = values;
+                            *prev_put = true;
+                        } else {
+                            // patch 叠加：无论前次是 put 还是 patch，都累加字段
+                            for (k, v) in values {
+                                upd_vals.insert(k, v);
+                            }
+                            // put_mode 保持不变：前 put 后 patch 仍是 put 语义
+                        }
+                    }
+                    // 已缓冲 DELETE：忽略（行已删，Update 匹配不到；匹配到也已删）
+                    PendingWrite::Delete { .. } => {}
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(vacant) => {
+                vacant.insert(crate::write_buffer::PendingWrite::Update {
+                    key,
+                    values,
+                    put_mode,
+                });
+            }
+        }
+    }
+
+    /// 缓冲一条 Delete 到显式事务的工作集。
+    pub(crate) fn buffer_delete(&self, txn_id: &str, table: &str, key: i64) {
+        let mut ws = self.txn_workspace.lock();
+        let tw = ws.entry(txn_id.to_string()).or_default();
+        tw.table_mut(table)
+            .pending
+            .insert(key, crate::write_buffer::PendingWrite::Delete { key });
+    }
+
+    /// 检查某 key 是否已被本事务的工作集标记为已存在（pending Insert/Update）。
+    /// 用于 PK 重复检查：如果该事务自己已经 Insert 了这个 key，再 Insert 是重复。
+    pub(crate) fn workspace_has_pending_insert(&self, txn_id: &str, table: &str, key: i64) -> bool {
+        let ws = self.txn_workspace.lock();
+        ws.get(txn_id)
+            .and_then(|t| t.table(table))
+            .map(|tw| {
+                matches!(
+                    tw.pending.get(&key),
+                    Some(crate::write_buffer::PendingWrite::Insert { .. })
+                )
+            })
+            .unwrap_or(false)
+    }
+
+    /// 检查某 key 是否已被本事务删除（pending Delete）。
+    #[allow(dead_code)] // 与 workspace_is_insert 对称的读侧助手（读路径暂不消费 pending 删除）
+    pub(crate) fn workspace_is_deleted(&self, txn_id: &str, table: &str, key: i64) -> bool {
+        let ws = self.txn_workspace.lock();
+        ws.get(txn_id)
+            .and_then(|t| t.table(table))
+            .map(|tw| tw.is_deleted(key))
+            .unwrap_or(false)
+    }
+
+    /// 取出某事务的完整工作集（COMMIT 刷盘用），从 executor 移除。
+    pub(crate) fn take_workspace(&self, txn_id: &str) -> Option<crate::write_buffer::TxnWorkspace> {
+        self.txn_workspace.lock().remove(txn_id)
+    }
+
+    /// 只读查看某事务的工作集（不移除）——COMMIT 前重过闸门用（扫描 #3）：
+    /// 闸门拒绝时事务保持活跃（workspace 未取走），用户可 ROLLBACK，不丢缓冲。
+    pub(crate) fn peek_workspace(&self, txn_id: &str) -> Option<crate::write_buffer::TxnWorkspace> {
+        self.txn_workspace.lock().get(txn_id).cloned()
+    }
+
+    /// 批量写闸门：整批 (op, table, key) 一次过 `run_before_gate_many`。
+    ///
+    /// # 用途（P0 修复 扫描 #6/#3）
+    ///
+    /// dispatch 入口对批量操作（ColumnarInsert/BulkInsert）只做表级检查
+    /// （`req.key=None → key=0`，行级 RLS 拿不到真实行主键）。落盘前调用
+    /// 本方法，用**真实行主键**整批过门——表级 O(1) 短路 + 行级 O(批)。
+    ///
+    /// # 性能契约
+    ///
+    /// - 未注册 registry → 零开销直接放行（嵌入式默认）。
+    /// - 注册后：1 次 hook 调用（不是 N 次），内部 AllowAll/DenyAll O(1) 短路。
+    /// - entries 构造是 O(批) 栈分配，与批量写自身的成本同阶，无额外放大。
+    pub(crate) fn gate_batch_writes(
+        &self,
+        op: crate::storage::wal::WalOpType,
+        table: &str,
+        keys: &[i64],
+    ) -> crate::error::PksResult<()> {
+        let Some(reg) = self.hook_registry.as_ref() else {
+            return Ok(());
+        };
+        let entries: Vec<crate::storage::wal::WalEntry> = keys
+            .iter()
+            .map(|&k| {
+                crate::storage::wal::WalEntry::new(
+                    crate::storage::wal::WalLsn(0),
+                    crate::storage::wal::TxnId(0),
+                    crate::storage::wal::WalLsn(0),
+                    op,
+                    table.to_string(),
+                    k,
+                    vec![],
+                )
+            })
+            .collect();
+        match reg.run_before_gate_many(&entries) {
+            Some(Err(e)) => Err(e),
+            Some(Ok(())) => Ok(()),
+            None => Ok(()),
+        }
+    }
+}

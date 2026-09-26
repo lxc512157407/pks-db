@@ -1,0 +1,1 @@
+INSERT INTO enc.test VALUES (10, 'hello')

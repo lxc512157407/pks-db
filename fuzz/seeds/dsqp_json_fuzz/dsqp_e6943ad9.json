@@ -1,0 +1,1 @@
+{"operation": "select", "table": "TEST_MISSING_TARGET2", "filters": {}, "fields": {"*": []}}

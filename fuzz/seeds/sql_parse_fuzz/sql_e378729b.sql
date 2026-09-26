@@ -1,0 +1,1 @@
+SELECT regexp_extract_all('щ', '(щ|ц)?', ['ch']) AS res

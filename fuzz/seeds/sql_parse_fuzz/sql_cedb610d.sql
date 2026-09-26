@@ -1,0 +1,1 @@
+SELECT - MAX ( - + 31 ) FROM tab1 cor0

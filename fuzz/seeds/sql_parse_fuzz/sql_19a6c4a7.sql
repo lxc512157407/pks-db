@@ -1,0 +1,1 @@
+SELECT + CAST( ( 31 ) AS SIGNED )

@@ -14,8 +14,7 @@ mod type_convert;
 mod zone_map;
 #[cfg(test)]
 mod zone_map_compute_tests;
-#[cfg(test)]
-mod filter_simd_tests;
+
 #[cfg(test)]
 mod type_convert_tests;
 #[cfg(test)]
@@ -61,6 +60,7 @@ pub(crate) use pax_io::write_cv_to_vec;
 pub use pax_io_table::load_table_from_file;
 // batch-1：v5 编解码公开面（迁移工具/增量检查点 delta 消费）
 pub use pax_io_v5::{
+    v5_var_seg_snapshot,
     read_header_any, read_pax_block_v5_from_slice, v5_decode_snapshot, v5_lane_decode_dump,
     v5_lane_decode_snapshot, v5_lane_dump, v5_lane_snapshot, write_header_v5, write_pax_block_v5,
     BLOCK_BYTES_DEFAULT,

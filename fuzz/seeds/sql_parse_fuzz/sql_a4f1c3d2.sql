@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab2 cor0 WHERE NOT ( - + col1 ) IS NULL AND - + 96 * 36 IS NOT NULL

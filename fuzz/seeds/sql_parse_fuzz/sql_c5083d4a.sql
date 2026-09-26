@@ -1,0 +1,1 @@
+INSERT INTO test2 SELECT * FROM range(1000000)

@@ -1,0 +1,1 @@
+SELECT DISTINCT + col1 / - 82 FROM tab1

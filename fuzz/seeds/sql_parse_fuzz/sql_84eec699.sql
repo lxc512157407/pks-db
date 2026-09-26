@@ -1,0 +1,1 @@
+SELECT COUNT ( * ) + - - 72 col0 FROM tab0 AS cor0

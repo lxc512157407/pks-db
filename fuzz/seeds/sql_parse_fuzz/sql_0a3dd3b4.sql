@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,1360,1365.70,'gwdtz',1351,1379.16,'zlseq')

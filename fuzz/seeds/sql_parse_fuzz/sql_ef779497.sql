@@ -1,0 +1,1 @@
+INSERT INTO bitstring_t VALUES (4)

@@ -1,0 +1,1 @@
+SELECT 1 * - 80 AS col1 FROM tab1 cor0

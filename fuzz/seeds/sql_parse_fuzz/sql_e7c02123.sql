@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(74,623,984.44,'wjolc',746,376.88,'aoxel')

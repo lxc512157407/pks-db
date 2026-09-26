@@ -1,0 +1,1 @@
+PREPARE cached_constant AS SELECT 42

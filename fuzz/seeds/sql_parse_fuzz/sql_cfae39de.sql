@@ -1,0 +1,1 @@
+create table B as select 1 as X, 3 as "Z"

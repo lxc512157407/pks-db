@@ -1,0 +1,1 @@
+SELECT INTERVAL '2Y 4 days 1 MinUteS 3S 20mS 16uS ago  '::VARCHAR

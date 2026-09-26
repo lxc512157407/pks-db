@@ -1,0 +1,1 @@
+SELECT - CAST( + + 42 AS SIGNED ) * - 32 + - CAST( - + 8 AS SIGNED )

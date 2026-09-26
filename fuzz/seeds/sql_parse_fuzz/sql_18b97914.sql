@@ -1,0 +1,1 @@
+SELECT binom(8, 6), binom(6, 8)

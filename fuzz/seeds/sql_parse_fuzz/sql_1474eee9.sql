@@ -1,0 +1,1 @@
+SELECT ALL + 69 * + + 65 - COUNT ( * ) + 62 + - 46 * MIN ( DISTINCT - 14 )

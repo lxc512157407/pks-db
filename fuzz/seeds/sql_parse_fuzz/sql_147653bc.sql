@@ -1,0 +1,1 @@
+SELECT LENGTH(list(i)::VARCHAR) > 0 FROM range(50000) t(i)

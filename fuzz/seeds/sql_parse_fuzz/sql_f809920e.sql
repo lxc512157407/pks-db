@@ -1,0 +1,1 @@
+SELECT DISTINCT - col0 / + 23 + - 18 col1 FROM tab2 AS cor0

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(31,6661,4196.40,'insni',188,9712.72,'bmstn')

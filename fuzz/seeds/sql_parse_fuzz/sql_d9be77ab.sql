@@ -1,0 +1,1 @@
+SELECT ALL ( 29 ) * 58 * 47 / - COALESCE ( - 44, - COUNT( * ) * - ( + 19 ) + - - 71, 92 ) + - 38 + + COUNT( * ) - - 68 * - 96 - - CAST( NULL AS SIGNED ) - + - 38 * - 28

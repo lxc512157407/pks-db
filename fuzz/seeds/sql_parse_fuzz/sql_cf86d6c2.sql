@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(77,181,783.18,'dbuex',100,745.91,'sbjca')

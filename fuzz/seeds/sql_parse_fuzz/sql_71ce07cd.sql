@@ -1,0 +1,1 @@
+SELECT ALL CAST( NULL AS SIGNED ) * 52 / - + ( 13 ) AS col1, COUNT( * ) AS col1

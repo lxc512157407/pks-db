@@ -1,0 +1,1 @@
+SELECT ALL 53 * - col2 * 93 AS col2 FROM tab0 AS cor0

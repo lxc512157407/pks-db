@@ -1,0 +1,1 @@
+SELECT rowid, i FROM rebuild_then_remap.t WHERE i = 5120

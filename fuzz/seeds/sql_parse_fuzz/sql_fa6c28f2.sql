@@ -1,0 +1,1 @@
+DELETE FROM test_rowid_supported WHERE id = 1 RETURNING rowid

@@ -1,0 +1,1 @@
+select time_bucket('-1 month'::interval, null::date, '6 days'::interval)

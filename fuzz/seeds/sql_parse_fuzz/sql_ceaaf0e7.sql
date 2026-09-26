@@ -1,0 +1,1 @@
+SELECT tz from t1 WHERE tr < 5

@@ -1,0 +1,1 @@
+DROP VIEW IF EXISTS view_2_tab1_376

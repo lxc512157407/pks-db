@@ -1,0 +1,1 @@
+SELECT + col1 + - 76 + tab2.col0 FROM tab2

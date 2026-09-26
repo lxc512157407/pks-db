@@ -1,0 +1,1 @@
+select 1 from VALUES ([NULL, 6], [5, 6])  t(a, b) where a IS DISTINCT FROM b

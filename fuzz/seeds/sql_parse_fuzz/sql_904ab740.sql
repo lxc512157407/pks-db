@@ -1,0 +1,1 @@
+SELECT 71 * 96 AS col2

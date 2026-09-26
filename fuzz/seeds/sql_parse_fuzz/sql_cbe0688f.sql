@@ -1,0 +1,1 @@
+SELECT col2 + + 7, col2 FROM tab2

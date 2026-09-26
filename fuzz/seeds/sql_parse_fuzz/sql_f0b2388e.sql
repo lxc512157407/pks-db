@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab2 WHERE (col3 > 10) OR col1 <= 58.48 ORDER BY 1 DESC

@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE (((((col0 >= 13 OR col3 > 23)) OR col4 > 25.31) OR col3 >= 47))

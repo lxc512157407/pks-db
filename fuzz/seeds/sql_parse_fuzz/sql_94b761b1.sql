@@ -1,0 +1,1 @@
+SELECT cor0.col2 + 65 FROM tab0, tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT ALL + 61 FROM tab1 AS cor0 GROUP BY cor0.col2

@@ -1,0 +1,1 @@
+SELECT NULL::INT[3]

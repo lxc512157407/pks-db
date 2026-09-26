@@ -1,0 +1,1 @@
+SELECT tab1.col2 - CAST( NULL AS SIGNED ) col0 FROM tab1, tab2 AS cor0, tab0 cor1

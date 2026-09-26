@@ -1,0 +1,106 @@
+use super::*;
+
+/// memory() 默认态：engine=pax + unified_hooks + 非 lazy
+#[test]
+fn memory_builder_defaults() {
+    let b = PksDbBuilder::memory();
+    assert!(b.path.is_none(), "内存库无路径");
+    assert_eq!(b.engine, "pax", "默认引擎 pax");
+    assert!(!b.pax_lazy_open, "默认 eager open");
+    assert!(b.unified_hooks, "默认启用统一钩子体系");
+    assert!(!b.registry_explicit, "默认 registry 非显式");
+    assert!(!b.engine_explicit, "默认引擎非显式");
+    assert!(!b.admin_enabled, "v1.6 S3 admin 双通道默认关");
+}
+
+/// persistent(path) 携带路径
+#[test]
+fn persistent_builder_carries_path() {
+    let b = PksDbBuilder::persistent("data/testdb");
+    assert_eq!(b.path.as_deref(), Some(std::path::Path::new("data/testdb")));
+}
+
+/// 链式配置器 mut self 返回（链式可用性）
+#[test]
+fn chained_setters_return_self() {
+    let b = PksDbBuilder::memory()
+        .with_rls_mode(crate::auth::RlsMode::Off)
+        .with_admin_enabled(true)
+        .with_audit_config(crate::config::AuditConfig::default());
+    assert!(b.admin_enabled);
+    assert!(b.rls_mode_explicit, "with_rls_mode 置显式标记");
+}
+
+/// with_pks_config 存取
+#[test]
+fn with_pks_config_stored() {
+    let mut cfg = crate::config::PksConfig::default();
+    cfg.bitcask.region_size_mb = 777;
+    let b = PksDbBuilder::memory().with_pks_config(cfg);
+    assert_eq!(b.pks_config.as_ref().unwrap().bitcask.region_size_mb, 777);
+}
+
+/// memory() build 冒烟（轻量：默认 registry + 内存引擎可直接构建）
+#[test]
+fn memory_build_smoke() {
+    let db = PksDbBuilder::memory().build();
+    assert!(db.is_ok(), "内存库构建应成功: {:?}", db.err());
+}
+
+/// engine 名与 lazy 开关：非默认引擎显式标记
+#[test]
+fn engine_selection_marks_explicit() {
+    let b = PksDbBuilder::memory();
+    assert!(!b.engine_explicit, "默认引擎非显式");
+
+    // with_engine 风格字段直改在库外不可达，此处经 pax_lazy_open 验证
+    // 显式通道存在（build 侧读该开关）。直接构造字段校验默认值语义。
+    let mut b = PksDbBuilder::memory();
+    b.pax_lazy_open = true;
+    assert!(b.pax_lazy_open, "lazy 开关可置位");
+}
+
+/// with_cluster_config：分布式面字段存取（cfg(distributed) 门）
+#[cfg(feature = "distributed")]
+#[test]
+fn with_cluster_config_stored() {
+    let cfg = crate::distributed::types::ClusterConfig::single_node();
+    let b = PksDbBuilder::memory().with_cluster_config(cfg);
+    assert!(b.cluster_config.is_some(), "cluster_config 应存入");
+}
+
+/// cluster_mode 查询：默认 Coupled（cfg(distributed) 面）
+#[cfg(feature = "distributed")]
+#[test]
+fn cluster_mode_default_coupled() {
+    let b = PksDbBuilder::memory();
+    assert_eq!(
+        b.cluster_mode(),
+        crate::config::ClusterMode::Coupled,
+        "默认耦合模式"
+    );
+}
+
+/// compute cache 容量/TTL setter：链式存取（cfg(distributed) 面）
+#[cfg(feature = "distributed")]
+#[test]
+fn compute_cache_params_stored() {
+    let b = PksDbBuilder::memory()
+        .with_compute_cache_capacity(4321)
+        .with_compute_cache_ttl(99);
+    assert_eq!(b.compute_cache_capacity, 4321);
+    assert_eq!(b.compute_cache_ttl, 99);
+}
+
+/// persistent 默认态与 memory 对齐（除 path 外同构）
+#[test]
+fn persistent_defaults_mirror_memory() {
+    let m = PksDbBuilder::memory();
+    let p = PksDbBuilder::persistent("x");
+    assert_eq!(m.engine, p.engine, "引擎默认一致");
+    assert_eq!(m.unified_hooks, p.unified_hooks);
+    assert_eq!(m.admin_enabled, p.admin_enabled);
+    assert!(p.path.is_some());
+}
+
+// ── §11.95 build 语义分支补测（pks.toml 插件回退 / rls_mode 传播 / 钩子接线）──

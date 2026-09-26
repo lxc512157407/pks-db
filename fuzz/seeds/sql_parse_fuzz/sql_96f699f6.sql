@@ -1,0 +1,1 @@
+DELETE FROM test_generated_virtual WHERE id = 1 RETURNING id, base_value

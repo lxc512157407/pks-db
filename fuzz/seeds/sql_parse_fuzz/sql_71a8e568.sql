@@ -1,0 +1,1 @@
+SELECT * FROM tab4 WHERE NOT + - 42 NOT BETWEEN + + col3 AND - 22 * + col0

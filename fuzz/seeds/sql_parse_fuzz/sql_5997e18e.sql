@@ -1,0 +1,1 @@
+SELECT id, COUNT(id) OVER () FROM cntn ORDER BY id NULLS LAST

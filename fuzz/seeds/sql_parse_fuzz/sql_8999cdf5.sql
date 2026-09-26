@@ -1,0 +1,1 @@
+SELECT + 33 DIV COUNT( * ), 9 AS col2

@@ -1,0 +1,1 @@
+SELECT * FROM tab2 WHERE - - 99 + + col2 NOT BETWEEN 65 AND - 68

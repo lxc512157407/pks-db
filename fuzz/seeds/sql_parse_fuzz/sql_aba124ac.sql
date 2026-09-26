@@ -1,0 +1,1 @@
+SELECT ALL - 16 * + + 29 + - NULLIF ( 60, + - 84 ) AS col1

@@ -1,0 +1,1 @@
+SELECT ALL 55 + + - 21 AS col1

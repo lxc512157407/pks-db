@@ -1,0 +1,1 @@
+SELECT - COUNT ( * ) + 99 col1

@@ -1,0 +1,1 @@
+SELECT DISTINCT + col0 * 51 + col1 - + CAST( col0 AS SIGNED ) FROM tab2 cor0

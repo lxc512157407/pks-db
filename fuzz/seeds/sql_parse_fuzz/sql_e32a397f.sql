@@ -1,0 +1,1 @@
+COPY struct_pushdown_test TO '{TEST_DIR}/struct_pushdown_test.parquet'

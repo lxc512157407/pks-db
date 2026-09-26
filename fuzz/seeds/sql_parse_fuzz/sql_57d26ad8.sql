@@ -1,0 +1,1 @@
+insert into tbl select i % 20, random()::INTEGER * 20 from range(100) tbl(i)

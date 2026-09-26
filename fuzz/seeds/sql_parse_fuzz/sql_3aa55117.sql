@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(20,7329,3364.48,'odnwh',8475,5606.8,'apcau')

@@ -1,0 +1,1 @@
+SELECT - + COUNT ( * ), - 34 col2

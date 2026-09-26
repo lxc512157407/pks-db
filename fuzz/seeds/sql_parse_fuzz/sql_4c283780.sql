@@ -1,0 +1,1 @@
+SELECT - col2 * - 58 AS col1, + 28 DIV col1 AS col0 FROM tab2

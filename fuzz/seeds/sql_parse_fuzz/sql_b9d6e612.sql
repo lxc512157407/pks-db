@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab3 WHERE (col0 <= 722) ORDER BY 2 DESC,1

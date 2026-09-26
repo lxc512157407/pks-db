@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE 29 > col0 AND 14 < col0 AND (((3 > col0) AND col4 BETWEEN 94.21 AND 57.77))

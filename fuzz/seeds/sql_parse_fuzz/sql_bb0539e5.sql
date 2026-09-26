@@ -1,0 +1,1 @@
+SELECT ALL - 98 * + 12 AS col0 FROM tab0

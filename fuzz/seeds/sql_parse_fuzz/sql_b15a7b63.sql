@@ -1,0 +1,1 @@
+SELECT + 53 AS col0 FROM tab0

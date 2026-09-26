@@ -1,0 +1,1 @@
+SELECT DISTINCT - 46 + - CAST ( 23 AS INTEGER ) * 96 / - + 66

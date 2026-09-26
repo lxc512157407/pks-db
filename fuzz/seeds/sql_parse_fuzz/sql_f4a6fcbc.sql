@@ -1,0 +1,2 @@
+SELECT BIT_OR(BIT_AND(1))
+----

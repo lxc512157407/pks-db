@@ -1,0 +1,1 @@
+SELECT DISTINCT 81 + + col1 + cor0.col2 AS col0 FROM tab0 AS cor0

@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE 5 > col0 AND 34 = col0 AND 89 > col3 OR ((6 <= col0) OR 90 >= col3)

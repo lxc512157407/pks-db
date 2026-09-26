@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "HASH_SPLIT_HEAP", "data": [{"col1": 1, "col2": "x"}]}

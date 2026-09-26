@@ -1,0 +1,1 @@
+SELECT MAX(i) FROM full_vector_update WHERE i >= 10000

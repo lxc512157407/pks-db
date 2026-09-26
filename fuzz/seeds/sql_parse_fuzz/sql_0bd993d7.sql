@@ -1,0 +1,1 @@
+select * from parquet_scan('{DATA_DIR}/parquet-testing/nan-float.parquet') order by 1

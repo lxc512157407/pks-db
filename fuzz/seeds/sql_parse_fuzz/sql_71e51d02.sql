@@ -1,0 +1,1 @@
+SELECT ALL COUNT ( * ) / CAST ( NULL AS INTEGER ) + + + 23 AS col0

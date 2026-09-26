@@ -1,0 +1,1 @@
+SELECT 99 * + + 62 + - COUNT( * ) AS col2 FROM tab0 WHERE + col2 <> - 49

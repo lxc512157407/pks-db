@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(2,40,19.43,'odsdy',31,46.53,'covoz')

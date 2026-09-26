@@ -1,0 +1,1 @@
+SELECT t.i FROM s1.s2.tbl AS t

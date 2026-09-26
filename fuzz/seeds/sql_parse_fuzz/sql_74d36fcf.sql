@@ -1,0 +1,1 @@
+SELECT DISTINCT ( + col1 ) DIV + 70 AS col0 FROM tab2

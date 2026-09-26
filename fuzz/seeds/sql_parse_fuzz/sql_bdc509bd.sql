@@ -1,0 +1,1 @@
+SELECT 12 AS col1 FROM tab1 WHERE NOT ( 88 ) IS NOT NULL OR ( col1 ) > + col1 * col0

@@ -1,0 +1,1 @@
+create table all_types as from test_all_types()

@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab1 WHERE (col0 = 125) ORDER BY 2

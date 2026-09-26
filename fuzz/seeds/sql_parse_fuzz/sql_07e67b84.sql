@@ -1,0 +1,1 @@
+SELECT ALL - CASE + MAX( ALL + 19 ) WHEN + 12 - + 28 THEN - COUNT( * ) * - 24 + 6 * + SUM( - COALESCE ( 61, - 34 ) ) END AS col1

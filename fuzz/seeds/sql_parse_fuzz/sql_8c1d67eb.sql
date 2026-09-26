@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,319,313.67,'catlo',419,791.80,'jkbry')

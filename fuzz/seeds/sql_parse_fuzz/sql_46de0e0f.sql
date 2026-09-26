@@ -1,0 +1,1 @@
+SELECT * FROM tab2, tab1 cor0, tab0 AS cor1

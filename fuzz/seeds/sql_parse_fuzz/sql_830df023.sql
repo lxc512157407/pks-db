@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(49,455,355.21,'ykcfg',38,214.82,'oflby')

@@ -1,0 +1,1 @@
+SELECT + + 37 / + + COUNT ( * ) + - COUNT ( + col2 ) FROM tab0 AS cor0

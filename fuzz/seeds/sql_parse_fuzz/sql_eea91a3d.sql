@@ -1,0 +1,1 @@
+SELECT ALL MAX ( + - NULLIF ( - - 53, 70 + 6 ) ) AS col2

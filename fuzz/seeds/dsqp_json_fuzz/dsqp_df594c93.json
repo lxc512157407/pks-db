@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "__DUCKDB_TRIGGER_BASE", "data": [{"col1": 1, "col2": "x"}]}

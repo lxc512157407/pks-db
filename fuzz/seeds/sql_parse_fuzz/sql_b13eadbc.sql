@@ -1,0 +1,1 @@
+SELECT ALL 40 + 62 AS col0

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(77,1191,7102.15,'mbrjc',3876,153.58,'djscd')

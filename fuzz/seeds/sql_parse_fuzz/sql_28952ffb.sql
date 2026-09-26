@@ -1,0 +1,1 @@
+SELECT ALL + ( - col0 ) + col0 * + 53 FROM tab0

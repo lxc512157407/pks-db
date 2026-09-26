@@ -1,0 +1,1 @@
+SELECT * FROM tab1 WHERE 5 NOT IN ( CAST( col0 AS SIGNED ) )

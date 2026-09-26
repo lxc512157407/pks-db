@@ -1,0 +1,1 @@
+SELECT s['b'], s FROM {source}

@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab1 WHERE (col4 >= 75.83) ORDER BY 1 DESC,2 DESC

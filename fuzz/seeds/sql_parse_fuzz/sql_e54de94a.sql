@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(31,6031,5993.94,'vbydg',8507,2322.23,'lrlok')

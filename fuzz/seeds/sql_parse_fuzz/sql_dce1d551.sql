@@ -1,0 +1,1 @@
+select count(*) from glob('/rewoiarwiouw3rajkawrasdf790273489*.csv') limit 10

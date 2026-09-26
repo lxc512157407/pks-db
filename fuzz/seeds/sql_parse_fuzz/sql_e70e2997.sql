@@ -1,0 +1,1 @@
+select approx_count_distinct(i) from range (100) tbl(i) WHERE 1 == 0

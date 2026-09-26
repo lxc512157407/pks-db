@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,592,351.34,'lpeeg',698,730.17,'qgeon')

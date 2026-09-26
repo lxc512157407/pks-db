@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT count(*) FROM nullable_tb WHERE b

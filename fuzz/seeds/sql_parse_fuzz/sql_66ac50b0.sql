@@ -1,0 +1,1 @@
+INSERT INTO tbl2 VALUES (42)

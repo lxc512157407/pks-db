@@ -1,0 +1,1 @@
+CREATE SEQUENCE pair_full_volatile_seq START 1

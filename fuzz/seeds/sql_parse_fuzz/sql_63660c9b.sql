@@ -1,0 +1,1 @@
+select comment from duckdb_columns() where column_name='j'

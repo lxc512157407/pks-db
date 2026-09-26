@@ -1,0 +1,1 @@
+SELECT * FROM tab1 WHERE NOT NULL NOT BETWEEN ( - col0 * - + 65 ) AND + ( col0 ) * col0

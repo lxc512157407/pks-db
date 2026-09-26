@@ -1,0 +1,1 @@
+SELECT ST_AsText(geometry), k FROM read_json('{TEST_DIR}/fc_trailing.geojson')

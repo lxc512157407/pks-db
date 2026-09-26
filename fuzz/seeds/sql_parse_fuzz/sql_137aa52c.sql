@@ -1,0 +1,1 @@
+SELECT + + 66 DIV 58 * 71 * - 5 AS col2

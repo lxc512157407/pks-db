@@ -1,0 +1,1 @@
+SELECT col0, 97 * - 42 AS col0 FROM tab0

@@ -1,0 +1,1 @@
+SELECT DISTINCT + 45 * - + 25 * - COALESCE ( + 50, - + 84 )

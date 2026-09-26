@@ -1,0 +1,1 @@
+DELETE FROM a WHERE b[1][1]='3'

@@ -1,0 +1,1 @@
+SELECT median(case when r is null then null else {'i': r} end)::VARCHAR FROM quantile

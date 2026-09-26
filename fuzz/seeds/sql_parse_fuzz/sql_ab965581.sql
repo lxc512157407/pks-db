@@ -1,0 +1,1 @@
+SELECT ALL - + 22 FROM tab2 AS cor0

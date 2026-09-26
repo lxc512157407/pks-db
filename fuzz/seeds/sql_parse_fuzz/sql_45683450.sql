@@ -1,0 +1,1 @@
+SELECT + 34 * MIN( - 87 ) col1

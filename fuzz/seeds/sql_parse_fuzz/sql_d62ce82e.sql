@@ -1,0 +1,1 @@
+SELECT DISTINCT - COUNT ( * ) * + CAST ( + 99 AS INTEGER )

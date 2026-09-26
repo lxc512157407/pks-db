@@ -1,0 +1,1 @@
+SELECT - COUNT( * ) FROM tab3 WHERE NOT col1 IS NULL

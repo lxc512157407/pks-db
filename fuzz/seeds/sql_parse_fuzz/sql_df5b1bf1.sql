@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(64,8086,9300.51,'tfuqi',6839,1194.39,'bitxr')

@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col3 IN (60,23,59,53,97) OR col4 < 74.40

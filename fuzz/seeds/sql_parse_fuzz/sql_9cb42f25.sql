@@ -1,0 +1,1 @@
+DELETE FROM tab2 WHERE col4 > 74.32

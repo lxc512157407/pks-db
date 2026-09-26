@@ -1,0 +1,1 @@
+SELECT ALL 9 col2, 4 AS col1

@@ -1,0 +1,1 @@
+SELECT ALL 76 col2 FROM tab0 AS cor0 WHERE 51 + col1 + - col0 * - col0 IS NOT NULL

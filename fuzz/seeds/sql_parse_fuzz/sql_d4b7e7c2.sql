@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE 76 > col0 AND 4.67 > col1

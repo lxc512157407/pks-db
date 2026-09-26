@@ -1,0 +1,3 @@
+DELETE FROM table1
+WHERE a=10
+RETURNING 'duckdb'

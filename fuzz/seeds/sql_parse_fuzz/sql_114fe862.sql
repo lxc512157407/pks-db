@@ -1,0 +1,1 @@
+SELECT - CAST ( NULL AS INTEGER ) AS col0, + 59 FROM tab2 AS cor0

@@ -1,0 +1,1 @@
+SELECT ALL - col0 + + 34 + + col2 / col1 AS col2 FROM tab1

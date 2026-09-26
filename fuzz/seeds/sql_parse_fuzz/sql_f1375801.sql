@@ -1,0 +1,1 @@
+select true from test_vector_types(null::int[], false)

@@ -1,0 +1,1 @@
+SELECT DISTINCT 27 + + 41 AS col2

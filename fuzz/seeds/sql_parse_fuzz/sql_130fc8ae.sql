@@ -1,0 +1,1 @@
+SELECT 76 * MAX( DISTINCT - 34 )

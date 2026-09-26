@@ -1,0 +1,1 @@
+COPY enumtest FROM stdin

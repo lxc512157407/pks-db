@@ -1,0 +1,1 @@
+SELECT DISTINCT COUNT ( + ( 30 ) ) + + ( + - 25 ) col0 FROM tab2 AS cor0

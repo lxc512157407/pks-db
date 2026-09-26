@@ -1,0 +1,1 @@
+SELECT + 70 AS col0 FROM tab0 AS cor0 WHERE 32 IS NULL

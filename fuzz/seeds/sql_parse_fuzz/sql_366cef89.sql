@@ -1,0 +1,1 @@
+SELECT + - COUNT ( DISTINCT + 77 ) * + 29 / ( + - 89 ) AS col0

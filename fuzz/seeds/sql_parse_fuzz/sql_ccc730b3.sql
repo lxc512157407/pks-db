@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,904,550.95,'lhccs',863,699.10,'erzxp')

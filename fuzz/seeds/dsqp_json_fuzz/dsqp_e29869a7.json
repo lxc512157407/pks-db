@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "PARTED_COPYTEST", "data": [{"col1": 1, "col2": "x"}]}

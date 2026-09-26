@@ -1,0 +1,1 @@
+SELECT + 87 FROM tab1 AS cor0 WHERE - col0 * ( - col1 ) NOT IN ( + col0 )

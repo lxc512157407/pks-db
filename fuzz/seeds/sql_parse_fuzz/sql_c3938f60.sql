@@ -1,0 +1,1 @@
+SELECT ALL cor0.col2 * - 22 FROM tab1 AS cor0 GROUP BY cor0.col2

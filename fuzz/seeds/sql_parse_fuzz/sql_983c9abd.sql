@@ -1,0 +1,1 @@
+SELECT 8 + + + 72 - + 32 AS col0

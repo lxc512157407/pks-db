@@ -1,0 +1,1 @@
+UPDATE test SET a=s.a FROM src s WHERE s.a = 2

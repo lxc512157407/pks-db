@@ -1,0 +1,1 @@
+SELECT - col2 * - 72 + cor0.col1 AS col1 FROM tab1 AS cor0

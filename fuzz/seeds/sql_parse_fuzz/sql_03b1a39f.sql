@@ -1,0 +1,1 @@
+SELECT - 33 + + - 17 AS col0

@@ -1,0 +1,1 @@
+SELECT - + col0 + - + 22 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT SUM ( - + 53 ) + 26 AS col0

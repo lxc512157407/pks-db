@@ -1,0 +1,3 @@
+INSERT INTO tbl VALUES
+	(1, 3)
+ON CONFLICT (a) DO UPDATE SET b = excluded.b

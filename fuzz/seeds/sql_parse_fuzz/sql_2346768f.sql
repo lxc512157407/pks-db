@@ -1,0 +1,1 @@
+DELETE FROM {prefix}.integers WHERE i=43

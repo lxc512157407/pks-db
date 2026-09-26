@@ -1,0 +1,1 @@
+SELECT DISTINCT * FROM (SELECT id, UNNEST(b, recursive := true) FROM test)

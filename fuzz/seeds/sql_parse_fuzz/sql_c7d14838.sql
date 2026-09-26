@@ -1,0 +1,1 @@
+SELECT DISTINCT - - SUM( ALL - 33 ) FROM tab1 cor0

@@ -1,0 +1,1 @@
+SELECT + 89 + + + col1 * - - 28 * - + ( - col0 ) FROM tab2 AS cor0

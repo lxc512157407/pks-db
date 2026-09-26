@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(19,2397,2522.72,'yeoio',1614,8416.77,'tawez')

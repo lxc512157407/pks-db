@@ -1,0 +1,1 @@
+SELECT NULL <= {'x': 'duck', 'y': 1}

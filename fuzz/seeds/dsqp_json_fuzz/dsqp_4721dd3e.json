@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "OUT_OF_PATH", "filters": {"id": {"$eq": 1}}}

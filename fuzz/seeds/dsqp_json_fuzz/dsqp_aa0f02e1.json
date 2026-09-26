@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "DELETE_USING_INDEXED", "filters": {"id": {"$eq": 1}}}

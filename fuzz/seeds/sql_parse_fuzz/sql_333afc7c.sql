@@ -1,0 +1,1 @@
+SELECT ALL col2 + col0 * - CAST( NULL AS SIGNED ) * - col1 FROM tab1

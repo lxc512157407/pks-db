@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,298,284.72,'rahee',286,291.75,'xtmpn')

@@ -1,0 +1,1 @@
+SELECT query.total_time != 0, contains(query.sql, 'DETACH') FROM metrics_output

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(15,897,463.23,'lxmnc',926,350.16,'hdqta')

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(80,44,40.68,'znces',353,319.15,'uavrp')

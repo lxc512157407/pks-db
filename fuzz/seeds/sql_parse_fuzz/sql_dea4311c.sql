@@ -1,0 +1,1 @@
+SELECT index_key({'table': 'tbl' || '1'}, 'PRIMARY_tbl1_0', 1)

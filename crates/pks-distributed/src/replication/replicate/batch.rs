@@ -1,0 +1,237 @@
+//! 攒批复制入口（自 replicate.rs 1:1 下沉）：GroupCommitWal 批 → fsync+复制。
+
+use super::ReplicationCoordinator;
+use crate::distributed::transport::{
+    AppendEntriesRequest, AppendEntriesResponse, ReplicationTransport, TransportError,
+};
+use crate::distributed::types::{AckLevel, NodeId, RaftLogEntry};
+use crate::error::PksResult;
+use crate::storage::wal::WalEntry;
+use std::sync::Arc;
+
+impl ReplicationCoordinator {
+    /// 复制一批 WalEntry
+    ///
+    /// 这是 GroupCommitWal 攒批后调用的入口。一个 batch 同时做 fsync + 复制。
+    ///
+    /// 返回所有 entry 的 `(term, index)`。
+    ///
+    /// CR-2026-09-08-P22：入口检测 async 上下文并 block_in_place 包装。
+    /// 复制路径（replicate_to_followers → GrpcTransport::append_entries）
+    /// 用 reqwest::blocking——在 HTTP async worker（MCP /dsqp handler 处理
+    /// 跨节点转发的写请求）上直接调用会 park worker 线程：tokio 不感知的
+    /// 外部阻塞耗尽 worker 池，响应永远发不回，上游转发 5s 超时
+    /// （E2E：DDL 从测试线程直调成功、转发的 insert 必超时的差异根因）。
+    /// block_in_place 通知 runtime 补线程；非 runtime 上下文（测试直调/
+    /// raft 线程/攒批线程）零开销直通。与 GrpcNodeClient::send_dsqp 的
+    /// P12 修复同款模式。
+    pub fn replicate_batch(
+        &self,
+        entries: Vec<WalEntry>,
+        ack_level: AckLevel,
+    ) -> PksResult<Vec<(u64, u64)>> {
+        // P22：block_in_place 仅在网络 transport（grpc feature）下需要——
+        // 内存 transport（测试）无外部阻塞，非 runtime 上下文直通零开销。
+        #[cfg(feature = "grpc")]
+        {
+            if tokio::runtime::Handle::try_current().is_ok() {
+                tokio::task::block_in_place(|| self.replicate_batch_impl(entries, ack_level))
+            } else {
+                self.replicate_batch_impl(entries, ack_level)
+            }
+        }
+        #[cfg(not(feature = "grpc"))]
+        self.replicate_batch_impl(entries, ack_level)
+    }
+
+    fn replicate_batch_impl(
+        &self,
+        entries: Vec<WalEntry>,
+        ack_level: AckLevel,
+    ) -> PksResult<Vec<(u64, u64)>> {
+        // P0-3: 时钟降级拒绝写入
+        if self.hlc.health() == crate::distributed::hlc::ClockHealth::Degraded {
+            return Err(crate::error::PksError::Internal(
+                "时钟漂移超限（CLOCK_SKEW_EXCEEDED），拒绝写入".into(),
+            ));
+        }
+
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // CR-2026-09-08-P7：复制串行化门在 Phase 1（index 分配）**之前**获取——
+        // 锁获取序 = 日志 index 分配序 = AppendEntries 到达 Follower 的顺序。
+        // 并发调用者各自分配连续 index 后并行直发时，后一批可能先于前批到达，
+        // 被 Follower E4c 空洞防御拒绝；per-peer 重试只重发本批条目、补不了
+        // 前驱缺失（E4b 正确放弃），单次写即误报"未达多数派"（写入本身安全，
+        // 但客户端收到可避免的 Err）。注意：门必须罩住 Phase 1——若在 index
+        // 分配之后才排队，锁序与 index 序仍可交错（A 分配后暂让出 CPU，B
+        // 完成整批，A 恢复后后发，序又乱）。生产攒批路径单线程串行调用
+        // replicate_batch，不受此门影响；此门只把并发调用方语义串行化
+        // （Raft 正确性优先于并发复制吞吐）。门内不重入、心跳路径不经过
+        // 此门，无死锁环。
+        let _gate = self.replication_gate.lock();
+
+        let is_single = self.is_single_node();
+
+        // 1. 分配 term/index
+        let (term, start_index, raft_entries) = {
+            let mut inner = self.inner.lock();
+            let term = inner.current_term;
+            let start = inner.next_log_index;
+            let raft_entries: Vec<RaftLogEntry> = entries
+                .into_iter()
+                .enumerate()
+                .map(|(i, wal_entry)| RaftLogEntry {
+                    term,
+                    index: start + i as u64,
+                    wal_entry,
+                    membership: None,
+                })
+                .collect();
+            inner.next_log_index += raft_entries.len() as u64;
+            (term, start, raft_entries)
+        };
+
+        // ─── ParallelRaft Phase 2：本地 fsync 与网络复制并行 ───
+        //
+        // 标准 Raft：fsync → 复制 → commit，总延迟 = T_fsync + T_rtt
+        // ParallelRaft：fsync ∥ 复制 → commit，总延迟 = max(T_fsync, T_rtt)
+        //
+        // 安全性论证（参考 PolarFS ParallelRaft / eBay NuRaft）：
+        // 多数派 Follower 已持有日志时，即使 Leader 本地 fsync 未完成就 commit，
+        // Leader 宕机后新 Leader 仍有该日志 → 多数派原则依然成立，RPO = 0。
+        let wait_fsync = ack_level.needs_sync_fsync() || is_single;
+
+        // 单节点：无网络复制，直接串行 fsync + Apply
+        if is_single {
+            // 单节点无多数派兜底：本地 fsync 失败 = 提交即丢，必须拒绝提交
+            // （与"崩溃恢复只认 WAL+fsync"的模块承诺一致）。
+            if let Err(e) = self.persist_entries(&raft_entries, wait_fsync) {
+                return Err(crate::error::PksError::Internal(format!(
+                    "raft_log persist failed (single-node, refusing to commit): {e}"
+                )));
+            }
+            // CR-2026-09-06-E5（Leader 侧）：membership 条目 apply 时应用本地 config。
+            // Follower 侧已在 handle_append_entries 接线；apply_membership_change
+            // 幂等（Add 已存在跳过 / Remove 不存在无效果），两端最终收敛同一 Cnew。
+            self.apply_membership_entries(&raft_entries);
+            for entry in &raft_entries {
+                self.state_machine.apply(entry)?;
+            }
+            let last_index = start_index + raft_entries.len() as u64 - 1;
+            self.advance_commit_index_single(last_index);
+            return Ok(raft_entries.iter().map(|e| (e.term, e.index)).collect());
+        }
+
+        // 多节点：fsync 与网络复制并行执行
+        // （复制段串行化门已在函数入口获取——见 P7 注释）
+        let last_index = start_index + raft_entries.len() as u64 - 1;
+
+        let (persist_done, replication_result) = std::thread::scope(|s| {
+            // 线程 A：本地 fsync（持久化 Raft 日志）。失败必须可见——原实现闭包
+            // 恒返回 true，磁盘故障被"线程异常退出"死代码掩蔽。
+            let persist_handle = s.spawn(|| match self.persist_entries(&raft_entries, wait_fsync)
+            {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::error!(error = %e, "Leader 本地 Raft 日志持久化失败");
+                    false
+                }
+            });
+
+            // 主线程：并行发送 AppendEntries 到所有 Follower（Phase 1 已并行化）
+            let repl = self.replicate_to_followers(term, &raft_entries, ack_level);
+
+            // 等待本地 fsync 完成（与网络复制并行，取 max 而非 sum）
+            let persisted = persist_handle.join().unwrap_or(false);
+            (persisted, repl)
+        });
+
+        if !persist_done {
+            tracing::warn!("本地 Raft 日志持久化线程异常退出");
+        }
+
+        // Apply 到本地状态机（fsync 与复制均已完成）
+        // CR-2026-09-06-E5（Leader 侧）：membership 条目随批 apply 到本地 config。
+        self.apply_membership_entries(&raft_entries);
+        for entry in &raft_entries {
+            self.state_machine.apply(entry)?;
+        }
+
+        match replication_result {
+            Ok(acked_count) => {
+                // 更新 match_index
+                self.update_match_index(&raft_entries);
+
+                // 根据 AckLevel 决定是否等待 majority
+                match ack_level {
+                    AckLevel::Majority | AckLevel::Parallel => {
+                        // 已等待 majority ACK（Parallel 不等 fsync，Majority 等 fsync）
+                        self.advance_commit_index_multi(last_index, acked_count);
+                        // 🔴 安全修复：majority 未达成时必须返回 Err——否则客户端收到假成功，
+                        // Leader crash 后该条目被新 Leader 覆盖 = 数据真丢失。
+                        let majority = self.config.read().replication.majority();
+                        if acked_count < majority {
+                            tracing::warn!(
+                                acked_count,
+                                majority,
+                                entries = raft_entries.len(),
+                                "Raft 写入未达 majority：Leader 本地已持久化但未 committed，拒绝向客户端报告成功"
+                            );
+                            return Err(crate::error::PksError::Internal(format!(
+                                "Raft 复制未达多数派（{}/{}），写入未 committed，请重试",
+                                acked_count, majority
+                            )));
+                        }
+                    }
+                    AckLevel::LeaderOnly => {
+                        // 不等待 ACK，commit_index 由后台 heartbeat 推进
+                        // ⚠️ LeaderOnly 风险：Leader crash 时未复制的写入会丢，仅在容忍丢数据的场景使用
+                    }
+                }
+            }
+            Err(e) => {
+                // 🔴 安全修复：复制失败（网络错误）时不能返回 Ok——客户端会以为成功。
+                // Leader 本地已持久化但 majority 未达成，commit_index 未推进。
+                // 必须返回 Err 让客户端知道写入未确认，由客户端决定重试。
+                tracing::warn!(
+                    error = %e,
+                    entries = raft_entries.len(),
+                    "Raft 复制失败：Leader 本地已持久化但 commit_index 未推进，拒绝向客户端报告成功"
+                );
+                return Err(crate::error::PksError::Internal(format!(
+                    "Raft 复制失败（{}），写入未 committed，请重试",
+                    e
+                )));
+            }
+        }
+
+        Ok(raft_entries.iter().map(|e| (e.term, e.index)).collect())
+    }
+
+    /// CR-2026-09-06-E5：Leader 侧应用批内的成员变更条目到本地 config。
+    ///
+    /// membership.rs 流程文档第 4 步"commit 后 apply_membership_change"此前
+    /// 只在 propose_membership_change 调用方（replication/mod.rs）手工做，
+    /// 复制重放/重启恢复路径不经过它 → Leader 与 Follower 的 config 脱节。
+    /// 此处在 Leader 的 apply 循环处统一应用（幂等：Add 已存在跳过、
+    /// Remove 不存在无效果），与 Follower 侧（follower.rs handle_append_entries）
+    /// 的应用点构成两端收敛。
+    fn apply_membership_entries(&self, entries: &[RaftLogEntry]) {
+        for entry in entries {
+            if let Some(ref change) = entry.membership {
+                let new_count = self.config.write().apply_membership_change(change);
+                tracing::info!(
+                    index = entry.index,
+                    term = entry.term,
+                    kind = ?change.kind,
+                    target = ?change.target_id(),
+                    new_node_count = new_count,
+                    "Leader 应用成员变更（Raft 日志驱动）"
+                );
+            }
+        }
+    }
+}

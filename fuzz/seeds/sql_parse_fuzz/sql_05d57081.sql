@@ -1,0 +1,1 @@
+SELECT id, typeof(name), unnest(name) FROM '{DATA_DIR}/json/with_list.json'

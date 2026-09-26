@@ -1,0 +1,1 @@
+SELECT - + 63 + + CASE + CAST( - 31 AS DECIMAL ) WHEN - 92 / COALESCE ( + - COUNT( * ), + + COALESCE ( - - 51, ( - + 59 ) ) + 19, + CAST( NULL AS SIGNED ) ) * - - 54 THEN + COUNT( * ) * + 30 * 92 * - + 95 + - - 4 END + 90 AS col1

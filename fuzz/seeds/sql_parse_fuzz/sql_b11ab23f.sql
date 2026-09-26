@@ -1,0 +1,1 @@
+SELECT + 45 - col0 FROM tab0

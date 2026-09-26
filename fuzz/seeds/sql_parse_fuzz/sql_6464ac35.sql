@@ -1,0 +1,1 @@
+SELECT 12 DIV cor0.col0 FROM tab2 cor0 GROUP BY col0

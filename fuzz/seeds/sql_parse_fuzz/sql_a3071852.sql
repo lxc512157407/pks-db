@@ -1,0 +1,1 @@
+INSERT INTO Cities VALUES ('NL', 'Amsterdam', 2012, 1158)

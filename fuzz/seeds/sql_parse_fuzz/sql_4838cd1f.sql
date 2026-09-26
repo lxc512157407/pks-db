@@ -1,0 +1,1 @@
+EXECUTE stmt_default(x := 1)

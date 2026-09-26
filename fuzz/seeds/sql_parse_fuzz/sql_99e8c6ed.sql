@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(38,407,238.52,'cggfr',130,346.92,'cpecc')

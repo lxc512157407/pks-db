@@ -1,0 +1,1 @@
+SELECT 36 - - + 69 AS col0

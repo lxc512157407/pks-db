@@ -1,0 +1,1 @@
+SELECT 61 AS col2 FROM tab0 GROUP BY tab0.col0

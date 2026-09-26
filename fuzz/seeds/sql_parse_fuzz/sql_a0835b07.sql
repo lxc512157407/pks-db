@@ -1,0 +1,1 @@
+SELECT prefix('abcdefgh', 'abc')

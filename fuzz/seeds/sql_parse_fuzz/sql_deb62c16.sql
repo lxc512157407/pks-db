@@ -1,0 +1,1 @@
+CREATE TABLE t_leak (c1 INT)

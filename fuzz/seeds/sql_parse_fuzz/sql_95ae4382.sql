@@ -1,0 +1,1 @@
+SELECT DISTINCT MAX( + 75 ) * + 11 AS col0 FROM tab1 cor0

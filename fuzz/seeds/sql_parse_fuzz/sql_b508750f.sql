@@ -1,0 +1,1 @@
+SELECT - - COUNT ( * ) * 9 * 1 - - + COALESCE ( 45, 29 )

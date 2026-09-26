@@ -1,0 +1,1 @@
+CALL deregister_external_resource('r2')

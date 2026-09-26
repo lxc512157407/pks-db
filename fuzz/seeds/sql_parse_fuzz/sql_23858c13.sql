@@ -1,0 +1,1 @@
+SELECT ALL + 71 - + 47 + + MAX ( + - 87 ) / 1 AS col0

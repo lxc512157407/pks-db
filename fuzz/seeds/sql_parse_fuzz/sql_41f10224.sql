@@ -1,0 +1,1 @@
+SELECT DISTINCT + 15 + - 22 / COUNT ( * )

@@ -1,0 +1,1 @@
+SELECT strip_null_value(example) FROM testjson

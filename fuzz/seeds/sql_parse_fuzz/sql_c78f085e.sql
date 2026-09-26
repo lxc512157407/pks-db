@@ -1,0 +1,1 @@
+SELECT 55 col5 FROM tab3 WHERE NOT - col4 NOT IN ( 24, 44 )

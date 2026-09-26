@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE (col4 IN (SELECT col1 FROM tab0 WHERE 33 <= col3 OR 37 < col0 OR 94 >= col3 AND 90 < col0) OR 69.13 < col4) OR 8 < col3

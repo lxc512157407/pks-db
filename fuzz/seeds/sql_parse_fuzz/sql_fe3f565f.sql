@@ -1,0 +1,1 @@
+SELECT CURRENT_SETTING('log_query_path')

@@ -1,0 +1,1 @@
+INSERT INTO t SELECT 'hello' FROM range(10000)

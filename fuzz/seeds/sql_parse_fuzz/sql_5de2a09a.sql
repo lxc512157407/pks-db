@@ -1,0 +1,1 @@
+SELECT ALL NULLIF ( 52, - - 41 ) * - 91

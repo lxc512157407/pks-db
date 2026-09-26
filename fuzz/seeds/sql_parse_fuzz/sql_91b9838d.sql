@@ -1,0 +1,1 @@
+SELECT + 15 * col2 col1 FROM tab2 AS cor0

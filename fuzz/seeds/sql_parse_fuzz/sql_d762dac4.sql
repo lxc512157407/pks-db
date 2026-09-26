@@ -1,0 +1,1 @@
+select json_type('{"null": Infinity}', 'null')

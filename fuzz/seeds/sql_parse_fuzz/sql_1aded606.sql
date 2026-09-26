@@ -1,0 +1,1 @@
+SELECT d.name, count(*) FROM (SELECT 'EUR' AS ccy, id FROM fact) t LEFT JOIN dim d ON t.ccy = d.k GROUP BY d.name ORDER BY d.name

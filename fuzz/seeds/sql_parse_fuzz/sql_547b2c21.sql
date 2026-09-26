@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(44,916,537.61,'nause',612,370.61,'jbijl')

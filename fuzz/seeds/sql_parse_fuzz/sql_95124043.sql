@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE (((col0 IN (99,22)))) OR 48 > col3 OR ((53 < col3 AND 33 < col3))

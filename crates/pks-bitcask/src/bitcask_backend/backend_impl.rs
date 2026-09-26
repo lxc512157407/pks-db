@@ -69,6 +69,22 @@ impl StorageBackend for BitcaskBackend {
         match self.engine.get_ns_runtime(table) {
             Ok(ns) => {
                 let keys: Vec<Vec<u8>> = ns.live_keys.collect_all();
+                // B49：DROP 把全部 key 登记进 deleted_keys——跨 DROP 的迟到
+                // update（如 uid backfill 在 tokio 池中挂起后恢复）会被
+                // update 路径的 Layer 5 tombstone 兜底拦截，不再把旧行
+                // 写进重建后的同名表（幽灵行，SLT index/delete 万行实锤）。
+                // bitcask 幽灵链完整版见 docs/audit/BATCH-49.md。
+                {
+                    let mut dk = self.deleted_keys.write();
+                    let set = dk.entry(table.to_string()).or_default();
+                    for key in &keys {
+                        if key.len() == 8 {
+                            let mut arr = [0u8; 8];
+                            arr.copy_from_slice(key);
+                            set.insert(i64::from_le_bytes(arr));
+                        }
+                    }
+                }
                 for key in keys {
                     if let Err(e) = self.engine.remove(table, &key) {
                         tracing::warn!(

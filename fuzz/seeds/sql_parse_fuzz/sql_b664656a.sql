@@ -1,0 +1,1 @@
+SELECT ALL + COUNT( * ) + + 94 + - - 82 + 32

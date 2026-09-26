@@ -1,0 +1,1 @@
+SELECT ALL - + 57 col1

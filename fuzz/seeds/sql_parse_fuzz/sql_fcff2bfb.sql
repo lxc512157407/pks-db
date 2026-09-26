@@ -1,0 +1,1 @@
+SELECT DISTINCT 59 + + - 78 col0 FROM tab2 AS cor0

@@ -1,0 +1,1 @@
+SELECT * FROM '{TEMP_DIR}/test_nested.parquet'

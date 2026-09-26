@@ -1,0 +1,1 @@
+SELECT ALL 87 * 84 * + 86 AS col0

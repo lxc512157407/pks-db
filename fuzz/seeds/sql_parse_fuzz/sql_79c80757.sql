@@ -1,0 +1,1 @@
+SELECT - COUNT ( * ) + - 29 * COUNT ( * ) FROM tab2 AS cor0

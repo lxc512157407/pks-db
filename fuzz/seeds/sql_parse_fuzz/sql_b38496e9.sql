@@ -1,0 +1,1 @@
+FROM sniff_csv('{DATA_DIR}/csv/real/lineitem_sample.csv', quote='"')

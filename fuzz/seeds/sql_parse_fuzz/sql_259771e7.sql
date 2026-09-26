@@ -1,0 +1,1 @@
+SELECT ALL MAX( ALL 15 ) FROM tab0

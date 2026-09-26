@@ -1,0 +1,1 @@
+SELECT SUM( + + 49 ) FROM tab1, tab0 AS cor0

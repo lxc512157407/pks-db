@@ -1,0 +1,1 @@
+SELECT DISTINCT - col1 + - 29 + col1 * + col1 AS col2 FROM tab2

@@ -1,0 +1,1 @@
+SELECT cor1.col1 AS col2 FROM tab0, tab1 AS cor0, tab1 AS cor1

@@ -1,0 +1,1 @@
+COPY (SELECT '{"g":{"type":"Point","coordinates":"1,2"}}' AS c) TO '{TEST_DIR}/badcoords.geojsonl' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '')

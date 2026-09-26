@@ -1,0 +1,1 @@
+CREATE SECRET a (TYPE http)

@@ -1,0 +1,1 @@
+SELECT - 20 - + col1 FROM tab0 AS cor0 GROUP BY cor0.col1

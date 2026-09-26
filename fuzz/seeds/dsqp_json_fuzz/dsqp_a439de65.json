@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "POST_CHECKPOINT_MEM", "data": [{"col1": 1, "col2": "x"}]}

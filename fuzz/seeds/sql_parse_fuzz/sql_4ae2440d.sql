@@ -1,0 +1,1 @@
+SELECT col3 * + - col0 * col4 + - col4 FROM tab3 AS cor0 WHERE col2 IS NULL

@@ -1,0 +1,1 @@
+SELECT ALL col1 * - col0 * col1 * - 0 AS col0 FROM tab1

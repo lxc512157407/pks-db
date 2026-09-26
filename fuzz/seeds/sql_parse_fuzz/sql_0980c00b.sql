@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE col3 > 7 AND (col1 >= 9.96 AND col1 <= 2.20)

@@ -1,0 +1,1 @@
+CREATE TABLE target(u UNION(val INTEGER[], omitted BOOLEAN))

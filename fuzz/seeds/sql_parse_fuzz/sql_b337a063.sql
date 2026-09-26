@@ -1,0 +1,1 @@
+SELECT ALL 60 + 32 FROM tab1

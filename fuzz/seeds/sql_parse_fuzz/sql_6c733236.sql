@@ -1,0 +1,1 @@
+SELECT - + MAX( - + 71 ) AS col0 FROM tab1 cor0

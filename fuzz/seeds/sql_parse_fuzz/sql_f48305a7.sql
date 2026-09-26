@@ -1,0 +1,1 @@
+SELECT + ( - col4 ) FROM tab3 cor0 WHERE + 60 - - - col1 >= NULL

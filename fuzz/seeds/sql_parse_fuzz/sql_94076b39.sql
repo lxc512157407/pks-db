@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(48,659,598.77,'wlsnc',670,219.76,'xnozo')

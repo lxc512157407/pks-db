@@ -1,0 +1,1 @@
+SELECT list_position(['hello', 'world'], 'WORLD' COLLATE NOCASE)

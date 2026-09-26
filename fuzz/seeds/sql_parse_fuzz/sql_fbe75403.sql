@@ -1,0 +1,1 @@
+SELECT CAST ( + + 77 AS INTEGER ) AS col0

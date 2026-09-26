@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(44,6921,6408.24,'dthan',1818,1641.83,'kbexp')

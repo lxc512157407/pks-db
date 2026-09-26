@@ -1,0 +1,1 @@
+SELECT + ( - + COALESCE ( - + 92, SUM( + NULLIF ( ( 74 ), 41 ) ) DIV + NULLIF ( 85, ( + CAST( NULL AS SIGNED ) ) DIV COUNT( * ) ) - + 87 ) ) * 43

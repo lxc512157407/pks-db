@@ -1,0 +1,1 @@
+INSERT INTO s2 SELECT i, i * 100 FROM range(1, 2000) tbl(i)

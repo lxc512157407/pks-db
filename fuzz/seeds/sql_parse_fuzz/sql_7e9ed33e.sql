@@ -1,0 +1,1 @@
+SELECT + - col2 + col0 DIV col0 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT id, b[1][4] FROM a ORDER BY id

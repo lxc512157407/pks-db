@@ -1,0 +1,1 @@
+insert into test2 values ('hello'), ('world'), (NULL)

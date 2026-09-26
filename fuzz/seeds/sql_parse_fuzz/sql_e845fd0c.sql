@@ -1,0 +1,1 @@
+SELECT + 3 * + ( - COUNT ( * ) ) FROM tab0 WHERE NOT ( - col1 ) IN ( col2 )

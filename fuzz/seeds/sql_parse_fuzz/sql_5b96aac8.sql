@@ -1,0 +1,1 @@
+CREATE OR REPLACE TABLE sales(empid INT, amount INT, d DATE)

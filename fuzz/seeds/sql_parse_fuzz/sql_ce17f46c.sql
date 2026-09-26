@@ -1,0 +1,1 @@
+INSERT INTO bit_comparison_values VALUES ('0'), ('10101010'), ('00'), ('01'), ('1')

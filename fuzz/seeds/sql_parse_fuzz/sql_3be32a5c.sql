@@ -1,0 +1,1 @@
+INSERT INTO pair_effect_l VALUES (1), (2)

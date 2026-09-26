@@ -1,0 +1,1 @@
+SELECT - COUNT ( * ) + COUNT ( * ) / + 46 FROM tab1

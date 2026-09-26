@@ -1,0 +1,1 @@
+SELECT ALL col1 - + 23 AS col0 FROM tab2 AS cor0 WHERE ( NULL ) >= col1 + - 40

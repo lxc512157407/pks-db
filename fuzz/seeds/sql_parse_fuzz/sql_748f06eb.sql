@@ -1,0 +1,1 @@
+SELECT 57 FROM tab0 cor0 WHERE NOT NULL >= + 40 * - col3 * - col3

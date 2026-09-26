@@ -1,0 +1,1 @@
+copy header_copytest from stdin with (header wrong_choice)

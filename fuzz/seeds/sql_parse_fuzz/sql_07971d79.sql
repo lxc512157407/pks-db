@@ -1,0 +1,1 @@
+SELECT DISTINCT - COUNT( * ) + - 77 DIV 37 FROM tab0

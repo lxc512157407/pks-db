@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,55,103.58,'wbzgb',87,60.37,'qcquy')

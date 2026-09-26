@@ -1,0 +1,1 @@
+SELECT ALL - col2 + 30 AS col0 FROM tab2 AS cor0

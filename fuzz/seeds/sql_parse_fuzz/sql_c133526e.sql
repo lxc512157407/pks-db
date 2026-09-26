@@ -1,0 +1,1 @@
+COPY places2 FROM '{TEST_DIR}/places.geojson' (FORMAT GEOJSON)

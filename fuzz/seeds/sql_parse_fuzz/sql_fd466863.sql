@@ -1,0 +1,1 @@
+SELECT DISTINCT COUNT( * ) col0, 72 * - 26 FROM tab0 cor0

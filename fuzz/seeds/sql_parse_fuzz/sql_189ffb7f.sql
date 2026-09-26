@@ -1,0 +1,1 @@
+SELECT EXISTS(SELECT i FROM integers WHERE i>MIN(i1.i)) FROM integers i1

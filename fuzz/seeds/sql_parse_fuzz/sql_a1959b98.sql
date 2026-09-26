@@ -1,0 +1,1 @@
+SELECT 12 / 68 FROM tab2 GROUP BY tab2.col2

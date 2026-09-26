@@ -1,0 +1,1 @@
+SELECT + - col2 DIV + 43 AS col2 FROM tab2 AS cor0

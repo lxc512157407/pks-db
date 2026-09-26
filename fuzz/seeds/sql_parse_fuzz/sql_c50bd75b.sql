@@ -1,0 +1,1 @@
+SELECT + 4 + MIN ( DISTINCT 99 ) AS col1

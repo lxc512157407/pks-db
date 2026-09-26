@@ -1,0 +1,1 @@
+SELECT + + ( + COUNT ( * ) ) * 30 * + 88 AS col2

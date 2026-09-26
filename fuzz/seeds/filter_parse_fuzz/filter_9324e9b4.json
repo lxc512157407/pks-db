@@ -1,0 +1,1 @@
+{"col3": {"$in": ["SELECT col0 FROM tab0 WHERE (((col0 BETWEEN 33 AND 1"]}}

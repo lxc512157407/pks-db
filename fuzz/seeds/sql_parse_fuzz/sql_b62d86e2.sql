@@ -1,0 +1,1 @@
+SELECT + NULLIF ( - 90, + CAST ( NULL AS REAL ) )

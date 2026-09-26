@@ -1,0 +1,1 @@
+SELECT col1 DIV + col0 + + 56 FROM tab2

@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab0 WHERE col4 <= 7.70 ORDER BY 1,2 DESC

@@ -1,0 +1,4 @@
+WITH t(id, x) AS (VALUES (1, 'B'), (2, 'A'), (3, 'A'), (4, 'B'))
+SELECT id, MODE(x ORDER BY id) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING)
+FROM t
+ORDER BY id

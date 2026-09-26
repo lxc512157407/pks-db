@@ -1,0 +1,1 @@
+SELECT DISTINCT col1 * + 62 - - ( col0 ) col2 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+select encrypted, options from duckdb_databases() where database_name = 'encrypted_{cipher}' and cipher='{cipher}'

@@ -1,0 +1,1 @@
+INSERT INTO timestamp VALUES('2014-04-25', '2014-04-17')

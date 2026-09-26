@@ -1,0 +1,1 @@
+SELECT DISTINCT + 94 col0 FROM tab1

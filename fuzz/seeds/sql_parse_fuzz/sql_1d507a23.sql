@@ -1,0 +1,1 @@
+SELECT suggestion, suggestion_start FROM sql_auto_complete('SET e_directory') LIMIT 1

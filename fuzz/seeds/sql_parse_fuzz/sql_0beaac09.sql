@@ -1,0 +1,1 @@
+CREATE TABLE structs(s ROW(i INTEGER, j INTEGER))

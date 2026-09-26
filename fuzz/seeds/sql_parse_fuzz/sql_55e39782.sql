@@ -1,0 +1,1 @@
+SELECT DISTINCT + COUNT( + ( + 6 ) ) AS col1

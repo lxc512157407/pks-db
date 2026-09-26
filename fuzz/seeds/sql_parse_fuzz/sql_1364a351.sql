@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(70,505,712.80,'fwsud',897,452.11,'wsuva')

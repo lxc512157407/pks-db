@@ -1,0 +1,1 @@
+SELECT DISTINCT col2 / + + ( col1 ) col0 FROM tab1 AS cor0 WHERE NULL IS NULL

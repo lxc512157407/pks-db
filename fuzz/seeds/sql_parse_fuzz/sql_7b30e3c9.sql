@@ -1,0 +1,1 @@
+SELECT ALL + COUNT ( * ) + COALESCE ( - 38, 40 / - 3 + - - 5 )

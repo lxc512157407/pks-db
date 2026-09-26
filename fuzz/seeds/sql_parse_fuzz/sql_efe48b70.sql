@@ -1,0 +1,1 @@
+SELECT DISTINCT col1 + - + col2 + - 18 + col2 + - col2 * CAST ( NULL AS REAL ) + 77 FROM tab2

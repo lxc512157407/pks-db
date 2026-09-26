@@ -1,0 +1,1 @@
+SELECT json_remove('{"a/b":1,"c":2}', '$."a/b"')

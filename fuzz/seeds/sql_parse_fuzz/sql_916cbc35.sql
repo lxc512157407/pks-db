@@ -1,0 +1,1 @@
+ATTACH '{DATA_DIR}/storage/index_0-9-1.db' (TYPE DUCKDB, READONLY)

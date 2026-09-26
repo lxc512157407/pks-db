@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE (col0 >= 214) ORDER BY 2 DESC,1

@@ -1,0 +1,1 @@
+INSERT INTO t_chain_a VALUES (1)

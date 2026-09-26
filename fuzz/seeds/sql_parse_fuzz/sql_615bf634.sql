@@ -1,0 +1,1 @@
+SELECT - 60 * + + COUNT ( * ) + + + COUNT ( * ) FROM tab1 AS cor0 WHERE - col2 > + 46

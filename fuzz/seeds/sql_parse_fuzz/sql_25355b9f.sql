@@ -1,0 +1,1 @@
+SELECT list_transform(a, lambda x, i: x + i + list_any_value(a)) FROM tbl

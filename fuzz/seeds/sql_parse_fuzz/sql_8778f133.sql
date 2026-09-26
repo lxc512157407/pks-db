@@ -1,0 +1,1 @@
+SELECT 92 / + COUNT ( * ) col1 FROM tab0

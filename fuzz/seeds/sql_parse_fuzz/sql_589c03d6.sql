@@ -1,0 +1,1 @@
+SELECT ALL 96 * - 3 AS col2

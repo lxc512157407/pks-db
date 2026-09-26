@@ -1,0 +1,1 @@
+SELECT ALL col0 * 49 DIV col0 FROM tab0

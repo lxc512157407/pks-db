@@ -1,0 +1,1 @@
+{"NOT": {"$in": ["+ - CAST( + 32 AS SIGNED"]}}

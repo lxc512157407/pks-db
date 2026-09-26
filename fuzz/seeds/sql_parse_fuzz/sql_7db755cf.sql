@@ -1,0 +1,1 @@
+SELECT * FROM tab1 cor0 WHERE NOT NULL = - 85

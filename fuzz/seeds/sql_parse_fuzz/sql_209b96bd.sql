@@ -1,0 +1,1 @@
+INSERT INTO addresses VALUES (1, 10), (2, 20), (1, 52), (3, 7)

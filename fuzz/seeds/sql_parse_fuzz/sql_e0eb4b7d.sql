@@ -1,0 +1,1 @@
+INSERT INTO t_self VALUES (1, 5), (1, 6), (2, 7)

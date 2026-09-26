@@ -1,0 +1,1 @@
+SELECT COALESCE ( - - 51, + + 79 + + MAX ( 39 ) ) * CASE + COUNT ( * ) WHEN + CAST ( - NULLIF ( - - 16, - 32 + 92 ) AS INTEGER ) THEN NULL WHEN - 16 THEN + 24 ELSE - + 18 END + 31

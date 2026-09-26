@@ -1,0 +1,1 @@
+SELECT + COUNT ( DISTINCT + 4 ) * - - 89 AS col2

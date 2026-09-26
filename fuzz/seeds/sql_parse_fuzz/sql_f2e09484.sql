@@ -1,0 +1,1 @@
+SELECT + 51 AS col2 FROM tab0, tab1 cor0

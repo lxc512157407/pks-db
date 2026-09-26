@@ -1,0 +1,1 @@
+CREATE TABLE test AS FROM VALUES (1, 22), (1, 21), (2, 22) v(id, b)

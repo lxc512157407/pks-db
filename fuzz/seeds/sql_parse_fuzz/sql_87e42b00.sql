@@ -1,0 +1,1 @@
+SELECT + NULLIF ( COUNT( ALL ( + 52 ) ), MIN( ALL - 27 ) * 68 ) col1

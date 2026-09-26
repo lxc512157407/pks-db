@@ -1,0 +1,1 @@
+SELECT * FROM tab2 WHERE NOT - 55 NOT BETWEEN col1 * + CAST ( NULL AS INTEGER ) + + - col2 AND + + 95 + + - 15 * - + col2

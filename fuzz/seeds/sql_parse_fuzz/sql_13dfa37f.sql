@@ -1,0 +1,1 @@
+SELECT - CAST ( 92 AS INTEGER ) AS col0 FROM tab0

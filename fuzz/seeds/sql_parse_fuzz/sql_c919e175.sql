@@ -1,0 +1,1 @@
+SELECT sum(length(v)) FROM t

@@ -1,0 +1,1 @@
+INSERT INTO table1(a) (SELECT 42) RETURNING a, b

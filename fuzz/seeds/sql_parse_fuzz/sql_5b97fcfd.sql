@@ -1,0 +1,1 @@
+SELECT count(*) FROM glob('no_such_file.csv')

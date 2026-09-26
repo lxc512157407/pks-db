@@ -1,0 +1,1 @@
+SELECT DISTINCT + COUNT( col2 ) + + COUNT( * ) FROM tab0 cor0 WHERE NOT - col0 - - col2 BETWEEN + 54 AND NULL

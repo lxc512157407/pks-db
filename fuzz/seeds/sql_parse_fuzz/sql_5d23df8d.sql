@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE 17.65 < col1

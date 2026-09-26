@@ -1,0 +1,1 @@
+CREATE TABLE db2.a.b.c.t(i INTEGER)

@@ -1,0 +1,1 @@
+SELECT ALL cor0.col1 * - cor0.col1 + 58 FROM tab0 AS cor0 GROUP BY cor0.col1

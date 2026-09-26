@@ -1,0 +1,2 @@
+SELECT i::DECIMAL(9,5)::SMALLINT FROM smallints ORDER BY i
+----

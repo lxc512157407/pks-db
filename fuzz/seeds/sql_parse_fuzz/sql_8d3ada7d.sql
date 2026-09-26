@@ -1,0 +1,1 @@
+SELECT DISTINCT ( + col2 ) * + 85 + col2 - - col2 / ( col0 ) AS col0 FROM tab0

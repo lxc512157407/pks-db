@@ -1,0 +1,1 @@
+create table string_tbl(a string[], b int)

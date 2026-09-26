@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(64,3722,2351.42,'ojrss',765,1043.59,'okcpf')

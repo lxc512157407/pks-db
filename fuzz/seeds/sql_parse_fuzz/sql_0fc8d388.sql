@@ -1,0 +1,1 @@
+SELECT json_replace('{"a":1}', '$.a', 'null')

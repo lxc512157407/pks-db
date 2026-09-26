@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM integers WHERE i BETWEEN i-1 AND i+1

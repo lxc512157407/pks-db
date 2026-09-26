@@ -1,0 +1,1 @@
+SELECT - 3 + + 75 FROM tab1 AS cor0

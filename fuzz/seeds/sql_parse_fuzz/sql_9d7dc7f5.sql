@@ -1,0 +1,1 @@
+CREATE TABLE ordered_probe(flag BOOLEAN, ord INTEGER)

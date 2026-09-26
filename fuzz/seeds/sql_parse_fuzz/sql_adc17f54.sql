@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,173,143.6,'fmkal',172,157.45,'fqlak')

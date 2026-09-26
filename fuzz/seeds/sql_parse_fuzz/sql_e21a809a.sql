@@ -1,0 +1,1 @@
+UPDATE t_di SET val = val + 1 WHERE id >= 2

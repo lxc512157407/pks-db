@@ -1,0 +1,1 @@
+SELECT map_contains_value(map([],[]), 1) AS res

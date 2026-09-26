@@ -1,0 +1,1 @@
+SELECT 78 * + CAST( - 84 AS SIGNED ) + + + COUNT( * ) * 36 * - - 71

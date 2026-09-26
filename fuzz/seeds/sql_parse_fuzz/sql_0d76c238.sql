@@ -1,0 +1,1 @@
+SELECT DISTINCT + 55 * - col2 * - 97 col2 FROM tab1

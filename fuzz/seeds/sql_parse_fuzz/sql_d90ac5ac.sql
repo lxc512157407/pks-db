@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(37,361,768.59,'xelgr',348,61.3,'mnppy')

@@ -1,0 +1,1 @@
+SELECT x, list_transform([1], x -> x) FROM tbl_qualified

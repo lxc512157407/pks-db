@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(71,7153,5405.2,'dedci',9171,8943.54,'mpfui')

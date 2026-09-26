@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(43,630,73.39,'tibuy',574,381.42,'toeie')

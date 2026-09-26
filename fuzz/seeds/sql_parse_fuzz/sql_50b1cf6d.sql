@@ -1,0 +1,1 @@
+SELECT ALL - 28 AS col0 FROM tab2 AS cor0 CROSS JOIN tab2 AS cor1

@@ -1,0 +1,1 @@
+select json_extract(j, '$.my_field.my_nested_field[-3]') from test

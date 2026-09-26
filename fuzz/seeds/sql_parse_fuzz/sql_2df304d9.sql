@@ -1,0 +1,1 @@
+select variant_type(a, '') from struct_cast_data()

@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE (col4 > 115.7) ORDER BY 1 DESC

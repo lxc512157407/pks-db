@@ -1,0 +1,1 @@
+SELECT ALL 39 * - COUNT( * ) AS col2

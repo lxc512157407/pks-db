@@ -1,0 +1,1 @@
+SELECT - 78 / 87 AS col0, - 20 AS col2

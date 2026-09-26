@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,360,359.77,'xupsh',356,354.41,'rfduj')

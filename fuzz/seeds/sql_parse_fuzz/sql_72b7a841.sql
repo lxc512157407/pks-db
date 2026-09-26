@@ -1,0 +1,1 @@
+SELECT * FROM read_csv_auto('{DATA_DIR}/csv/empty_first_line.csv', delim=' ')

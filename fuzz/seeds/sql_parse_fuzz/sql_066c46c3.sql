@@ -1,0 +1,1 @@
+SELECT 13 FROM tab2 AS cor0 CROSS JOIN tab0 AS cor1

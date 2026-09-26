@@ -1,0 +1,1 @@
+SELECT - - ( - col0 ) + + 55 AS col5 FROM tab4 AS cor0 WHERE + 96 <= NULL

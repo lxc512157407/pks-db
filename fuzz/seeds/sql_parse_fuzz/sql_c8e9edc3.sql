@@ -1,0 +1,1 @@
+SELECT - 45 + COUNT( * ) AS col1

@@ -1,0 +1,1 @@
+SELECT DISTINCT - 24 * + 3 AS col2, COUNT( * ) - + NULLIF ( + 68, - + 87 ) AS col0

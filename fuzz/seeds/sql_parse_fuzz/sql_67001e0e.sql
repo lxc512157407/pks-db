@@ -1,0 +1,1 @@
+SELECT ALL 43 - 83 col0

@@ -1,0 +1,1 @@
+SELECT + 26 + NULLIF ( ( COUNT( * ) ), 5 * + 59 ) AS col2

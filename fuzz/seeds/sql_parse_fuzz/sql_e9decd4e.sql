@@ -1,0 +1,1 @@
+set variable base_transaction_id = current_transaction_id() + 2

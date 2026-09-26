@@ -1,0 +1,1 @@
+SELECT COUNT( * ) * - 81 + - MAX( 47 ) AS col0

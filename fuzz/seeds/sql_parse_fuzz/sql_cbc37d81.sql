@@ -1,0 +1,1 @@
+SELECT DISTINCT - col2 * + 70 FROM tab2

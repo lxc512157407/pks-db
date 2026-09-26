@@ -1,0 +1,1 @@
+SELECT ALL - 89 * 4 * 54 AS col1

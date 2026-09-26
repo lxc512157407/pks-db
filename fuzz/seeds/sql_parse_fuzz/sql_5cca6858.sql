@@ -1,0 +1,1 @@
+SELECT DISTINCT 22 + + col1 FROM tab2 cor0

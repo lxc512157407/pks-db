@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,132,106.0,'vddxc',84,131.31,'tloox')

@@ -1,0 +1,1 @@
+CREATE TABLE duplicate_id (id UINT32, id2 INT64)

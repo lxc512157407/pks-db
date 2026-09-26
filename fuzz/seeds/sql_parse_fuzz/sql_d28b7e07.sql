@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE (col3 <= 159 AND (col4 <= 791.36)) ORDER BY 2 DESC

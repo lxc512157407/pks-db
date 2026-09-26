@@ -1,0 +1,1 @@
+{"operation": "select", "table": "SUBSTRING_NO_SHARED_PREFIX", "filters": {}, "fields": {"*": []}}

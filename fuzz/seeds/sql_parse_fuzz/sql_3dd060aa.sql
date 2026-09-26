@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab0 WHERE NOT 96 * + col0 IS NULL

@@ -1,0 +1,1 @@
+SELECT [x + c FOR x IN l IF x > c] FROM capture_t

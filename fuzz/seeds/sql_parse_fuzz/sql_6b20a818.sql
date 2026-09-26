@@ -1,0 +1,1 @@
+SELECT ( 59 ) col0

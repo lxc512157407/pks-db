@@ -1,0 +1,1 @@
+ATTACH ':memory:' AS db1 (TYPE getvariable('db_type'))

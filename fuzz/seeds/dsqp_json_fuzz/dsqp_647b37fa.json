@@ -1,0 +1,1 @@
+{"operation": "select", "table": "JSON_DESERIALIZE_FILTER_PUSHDOWN", "filters": {}, "fields": {"*": []}}

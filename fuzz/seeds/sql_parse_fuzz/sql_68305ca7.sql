@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab0 WHERE (col3 >= 34) ORDER BY 2 DESC

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(22,362,732.12,'dvewn',716,474.51,'ajaqw')

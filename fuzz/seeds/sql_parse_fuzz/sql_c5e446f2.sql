@@ -1,0 +1,1 @@
+SELECT + + CAST ( - + 27 AS INTEGER ) + + - 0

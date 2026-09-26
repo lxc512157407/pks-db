@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col0 <= 47 OR (((col3 IS NULL OR col4 > 27.41 OR (col3 IN (70))) AND (col3 < 80 AND col1 < 22.37 OR col1 <= 93.90 OR (((col4 > 63.23 OR col1 > 61.59)))))) ORDER BY 1

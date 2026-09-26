@@ -1,0 +1,1 @@
+select list_entropy(name) from names

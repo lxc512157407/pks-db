@@ -1,0 +1,1 @@
+SELECT ALL - ( - - CAST( COUNT( * ) AS SIGNED ) ) + 92

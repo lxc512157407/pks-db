@@ -73,6 +73,22 @@ pub fn create_makedate_udf() -> Result<ScalarUDF, String> {
     Ok(date_functions::makedate_udf())
 }
 
+// BATCH-43：MySQL 日期三新员（语料战役 B41v2 三分法定矿）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_from_days_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::from_days_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_sysdate_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::sysdate_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_curdate_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::curdate_udf())
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn create_maketime_udf() -> Result<ScalarUDF, String> {
     Ok(date_functions::maketime_udf())

@@ -1,0 +1,1 @@
+SELECT ALL + 40 DIV - 46 + 66 + + + NULLIF ( COUNT( * ), 27 - - MIN( DISTINCT + COALESCE ( + + 17, - - 66 ) ) ) + ( - COUNT( * ) ) AS col2

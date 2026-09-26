@@ -1,0 +1,1 @@
+SELECT ALL - col3 AS col3 FROM tab4 WHERE NOT NULL IN ( - 73 )

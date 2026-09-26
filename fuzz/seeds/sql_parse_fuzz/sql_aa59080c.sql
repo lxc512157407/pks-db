@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(75,9024,3449.73,'anhnp',2271,1810.43,'idleo')

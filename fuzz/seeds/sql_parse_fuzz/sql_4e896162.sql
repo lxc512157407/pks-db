@@ -1,0 +1,1 @@
+RAISE EXCEPTION 'didn''t ERROR at xid in the future as expected'

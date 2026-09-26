@@ -1,0 +1,1 @@
+SELECT + - col1 + + 28 + col0 FROM tab2 cor0

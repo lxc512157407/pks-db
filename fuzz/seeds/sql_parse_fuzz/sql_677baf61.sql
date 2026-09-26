@@ -1,0 +1,1 @@
+SELECT ALL + + 88 - COUNT ( * ) col0

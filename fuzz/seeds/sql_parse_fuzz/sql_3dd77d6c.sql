@@ -1,0 +1,1 @@
+select from_base64('AAAA')

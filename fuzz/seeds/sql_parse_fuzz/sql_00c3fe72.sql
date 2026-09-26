@@ -1,0 +1,1 @@
+SELECT ALL + COUNT ( * ) FROM tab2 AS cor0 WHERE NOT ( - col2 * ( + col1 ) ) <= col1

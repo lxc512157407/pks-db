@@ -1,0 +1,1 @@
+SELECT 15 * - 10 FROM tab1 cor0

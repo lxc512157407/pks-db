@@ -208,7 +208,11 @@ def main() -> int:
     tot = {"files": 0, "converted_meta": 0, "merged_functions": 0, "stmts": 0}
     for p in sorted(src.glob("*.slt")):
         r = normalize_file(p)
-        (dst / p.name).write_text(r["text"], encoding="utf-8", newline="\n")
+        # BATCH-43：test_setup 建共享基表（tenk1/int8_tbl/int4_tbl/onek…，
+        # 旧台账 483 条 "table not found" 的根因——PG 官方 serial_schedule
+        # 它排第一，@all 字母序它排最后）。输出名加 00_ 前缀抢排序首位。
+        out_name = "00_" + p.name if p.name == "test_setup.slt" else p.name
+        (dst / out_name).write_text(r["text"], encoding="utf-8", newline="\n")
         for k in tot:
             if k != "files":
                 tot[k] += r[k]

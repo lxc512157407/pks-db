@@ -1,0 +1,1 @@
+SELECT position('el' IN ('HELLO' COLLATE NOCASE))

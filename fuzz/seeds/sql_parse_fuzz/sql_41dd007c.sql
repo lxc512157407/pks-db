@@ -1,0 +1,1 @@
+SELECT - 69 AS col1

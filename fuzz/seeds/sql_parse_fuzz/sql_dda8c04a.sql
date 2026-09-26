@@ -1,0 +1,1 @@
+SELECT h, COUNT(*) FROM uhugeints GROUP BY h ORDER BY 2 DESC

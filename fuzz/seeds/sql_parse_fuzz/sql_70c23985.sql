@@ -1,0 +1,1 @@
+select icu_sort_key('Ş', 'ro')

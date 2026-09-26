@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "col2\\ BETWEEN\\ \\+\\ 47\\ \\*\\ col1\\ \\*\\ \\+\\ col1\\ /\\ CAST\\ \\(\\ NULL\\ AS\\ INTEGER\\ \\)"}}

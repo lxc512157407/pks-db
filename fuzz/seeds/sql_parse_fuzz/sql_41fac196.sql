@@ -1,0 +1,1 @@
+SELECT - col1 * 81 * ( - col1 ) AS col0 FROM tab2

@@ -1,0 +1,1 @@
+SELECT ALL - 27 + + cor0.col0 / - CAST( NULL AS SIGNED ) FROM tab2 AS cor0

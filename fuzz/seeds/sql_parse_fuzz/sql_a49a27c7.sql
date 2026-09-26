@@ -1,0 +1,1 @@
+SELECT i::FLOAT FROM ubigints ORDER BY i

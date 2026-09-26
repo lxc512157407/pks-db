@@ -1,0 +1,1 @@
+SELECT - 25 + 36 AS col1

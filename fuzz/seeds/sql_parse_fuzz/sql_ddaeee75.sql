@@ -1,0 +1,1 @@
+SELECT DISTINCT NULLIF ( 87, - tab2.col0 ) AS col2 FROM tab2 GROUP BY tab2.col0

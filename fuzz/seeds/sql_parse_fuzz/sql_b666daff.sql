@@ -1,0 +1,3 @@
+LANGUAGE SQL
+AS $$
+SELECT 1, 2

@@ -1,0 +1,1 @@
+SELECT typeof(commas), typeof(periods) FROM decimal_separators limit 1

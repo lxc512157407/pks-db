@@ -1,0 +1,1 @@
+SELECT ALL + COUNT( * ) + 17 * ( - SUM( DISTINCT + 97 ) ) FROM tab1

@@ -1,0 +1,1 @@
+SELECT ALL - SUM( 40 ) AS col0 FROM tab1

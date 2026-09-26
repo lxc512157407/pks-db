@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(81,323,972.6,'gbvss',361,830.65,'vzhsi')

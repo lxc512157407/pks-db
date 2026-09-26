@@ -1,0 +1,1 @@
+SELECT DISTINCT + 91 * col0 - - 49 FROM tab1 AS cor0

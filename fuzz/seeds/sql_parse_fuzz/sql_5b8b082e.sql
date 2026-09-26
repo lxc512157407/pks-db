@@ -1,0 +1,1 @@
+SELECT mismatches(NULL, s) FROM strings ORDER BY s

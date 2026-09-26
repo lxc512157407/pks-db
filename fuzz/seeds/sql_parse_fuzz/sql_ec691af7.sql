@@ -1,0 +1,1 @@
+SELECT TRY(json_remove('{"a":1}', '$[#-'))

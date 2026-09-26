@@ -1,0 +1,1 @@
+COPY (SELECT 50) TO '{TEST_DIR}/.a.b.c.d.e..'

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,729,713.25,'bfcmz',34,879.87,'svpne')

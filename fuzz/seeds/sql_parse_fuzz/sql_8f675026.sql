@@ -1,0 +1,1 @@
+SELECT ALL - 61 * 49 * 83 * - 37 AS col2, - 34 + + - SUM ( DISTINCT 64 ) col0

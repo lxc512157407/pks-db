@@ -1,0 +1,1 @@
+SELECT + 29 - col0 AS col0 FROM tab1

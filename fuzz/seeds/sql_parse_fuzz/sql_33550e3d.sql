@@ -1,0 +1,1 @@
+SELECT INTERVAL '2 month' - INTERVAL '1 month 3 days'

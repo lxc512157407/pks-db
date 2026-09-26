@@ -1,0 +1,1 @@
+from query('select extracted::' || getvariable('col_type') || ' from intermediate')

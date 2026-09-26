@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE col1 <= 857.86 ORDER BY 1

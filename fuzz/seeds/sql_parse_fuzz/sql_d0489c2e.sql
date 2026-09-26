@@ -1,0 +1,1 @@
+SELECT ALL CAST ( + col1 AS INTEGER ) + col0 AS col1 FROM tab0 AS cor0

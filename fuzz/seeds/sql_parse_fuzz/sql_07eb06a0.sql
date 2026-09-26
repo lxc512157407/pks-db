@@ -1,0 +1,1 @@
+SELECT ALL col2 + + col0 * CAST( NULL AS SIGNED ) * 58 AS col1 FROM tab2 AS cor0

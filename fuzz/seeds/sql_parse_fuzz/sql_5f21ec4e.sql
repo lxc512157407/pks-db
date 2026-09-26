@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab2 WHERE col3 < 36 AND col3 <= 96 ORDER BY 2 DESC

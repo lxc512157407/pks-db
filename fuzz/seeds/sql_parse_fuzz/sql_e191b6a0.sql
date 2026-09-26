@@ -1,0 +1,1 @@
+SELECT - COUNT ( * ) AS col0, - 88 AS col0 FROM tab1

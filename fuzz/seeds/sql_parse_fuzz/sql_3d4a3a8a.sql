@@ -1,0 +1,1 @@
+SELECT ALL 80 + + COUNT( * )

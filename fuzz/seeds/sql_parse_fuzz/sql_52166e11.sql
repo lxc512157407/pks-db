@@ -1,0 +1,1 @@
+SELECT MAP(['x', 'y'], i) FROM align_tbl

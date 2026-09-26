@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(60,473,818.77,'mllys',766,73.49,'fsfpu')

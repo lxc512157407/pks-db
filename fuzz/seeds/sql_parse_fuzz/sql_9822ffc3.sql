@@ -1,0 +1,1 @@
+COPY ubn3 TO '{TEMP_DIR}/ubn3.csv' WITH (DELIMITER ',')

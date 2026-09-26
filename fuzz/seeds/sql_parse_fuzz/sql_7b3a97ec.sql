@@ -1,0 +1,1 @@
+SELECT ALL + 60 DIV ( tab0.col0 + 64 ) FROM tab0

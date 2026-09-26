@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE (((col4 < 20.53)))

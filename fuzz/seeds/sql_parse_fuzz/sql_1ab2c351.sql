@@ -1,0 +1,1 @@
+INSERT INTO strings SELECT CASE WHEN i % 10 = 0 THEN 'special requests' ELSE 'ordinary' END FROM range(1000) t(i)

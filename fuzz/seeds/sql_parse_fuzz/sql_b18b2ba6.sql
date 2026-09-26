@@ -1,0 +1,1 @@
+SELECT ALL + - col0 AS col1, + col0 + + 66 FROM tab2 AS cor0 WHERE NULL NOT BETWEEN NULL AND ( NULL )

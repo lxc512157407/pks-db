@@ -1,0 +1,1 @@
+SELECT DISTINCT * FROM tab0 AS cor0 WHERE ( NOT - col1 / - 9 IS NULL )

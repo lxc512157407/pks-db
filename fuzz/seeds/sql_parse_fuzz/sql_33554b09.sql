@@ -1,0 +1,1 @@
+select v::JSON::INT[] from test_vector_types(null::int[], all_flat={all_flat}) tbl(v)

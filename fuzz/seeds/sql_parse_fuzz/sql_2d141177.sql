@@ -1,0 +1,1 @@
+SELECT i FROM pk_integers WHERE i = 1

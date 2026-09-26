@@ -1,0 +1,1 @@
+SELECT - col2 * 58 FROM tab2

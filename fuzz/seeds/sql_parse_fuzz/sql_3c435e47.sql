@@ -1,0 +1,1 @@
+SELECT dictionary_page_offset IS NULL FROM parquet_metadata('{TEST_DIR}/dictionary_compression_ratio_threshold.parquet')

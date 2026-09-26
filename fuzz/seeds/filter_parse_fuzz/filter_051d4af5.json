@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NOT\\ \\(\\ \\-\\ 38\\ \\)\\ IS\\ NULL"}}

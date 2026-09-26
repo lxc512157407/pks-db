@@ -1,0 +1,1 @@
+SELECT try(parse_formatted_bytes('5'))

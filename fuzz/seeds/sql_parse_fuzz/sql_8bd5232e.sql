@@ -1,0 +1,1 @@
+EXPLAIN SELECT * FROM regular_view WHERE c > 0

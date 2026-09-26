@@ -1,0 +1,1 @@
+SELECT DISTINCT - NULLIF ( + + 81, + 6 - + 32 + - + 82 ) * 35 * - 66 + COUNT ( * ) AS col1

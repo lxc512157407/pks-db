@@ -1,0 +1,1 @@
+SELECT - CAST ( + ( 56 ) AS INTEGER ) * - 82 AS col1

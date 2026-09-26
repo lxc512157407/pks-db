@@ -1,0 +1,1 @@
+SELECT + 53, + CASE 67 WHEN + - ( - 32 ) + + 4 * - 43 THEN NULL ELSE + + 41 - - + 70 * 11 END * - - 91 AS col2

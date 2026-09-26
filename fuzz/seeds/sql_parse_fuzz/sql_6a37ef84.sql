@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,1146,1132.0,'lvahn',1131,1155.83,'slksv')

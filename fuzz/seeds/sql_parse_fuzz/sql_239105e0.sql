@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(8,292,279.53,'bjkvo',282,286.40,'gecgi')

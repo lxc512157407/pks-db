@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(20,7194,3365.63,'obfxm',3869,2721.58,'tkbta')

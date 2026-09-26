@@ -1,0 +1,1 @@
+SELECT DISTINCT + - col0 / 37 + + col1 * - cor0.col0 FROM tab2 cor0

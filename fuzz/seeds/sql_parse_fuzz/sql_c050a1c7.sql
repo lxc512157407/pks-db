@@ -1,0 +1,1 @@
+SELECT + + 58 * 62 + - 60 * + - ( + COUNT ( * ) ) * + + CAST ( NULL AS INTEGER ) - 34

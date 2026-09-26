@@ -14,175 +14,7 @@
 /// 根包版本常量等价物（root src/lib.rs PKS_DB_VERSION 的 crate 内呈现）。
 pub const PKS_DB_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub mod storage {
-    // —— pks-storage 直转（常编）——
-    pub use pks_storage::adaptive_cache;
-    pub use pks_storage::observe::ChangeOp;
-    pub use pks_storage::observe::ChangeBus;
-    pub use pks_common::value::Row;
-    pub use pks_storage::aeris_filter;
-    pub use pks_storage::column_chunk_secure;
-    pub use pks_storage::columnar_store;
-    pub use pks_storage::compact;
-    pub use pks_storage::field_index;
-    pub use pks_storage::filter_optimizer;
-    pub use pks_storage::observe;
-    pub use pks_storage::observer;
-    pub use pks_storage::pax_backend;
-    pub use pks_storage::pax_compress;
-    pub use pks_storage::pax_double_buffer;
-    pub use pks_storage::pax_incremental;
-    pub use crate::planner;
-    pub use pks_storage::pax_parallel;
-    pub use pks_storage::persistence;
-    pub use pks_storage::pipeline_core;
-    pub use pks_storage::saga;
-    pub use pks_storage::sandbox;
-    pub use pks_storage::table;
-    pub use pks_storage::text_dedup;
-    pub use pks_storage::tiered_store;
-    pub use pks_storage::ttl;
-    pub use pks_storage::wal;
-    pub use pks_storage::zone_map;
-    pub use pks_storage::zset_view;
-    // —— pks-bitcask 直转 ——
-    pub use pks_bitcask::bitcask;
-    pub use pks_bitcask::bitcask_backend;
-    pub use pks_bitcask::bloom;
-    pub use pks_bitcask::camal_tuner;
-    pub use pks_bitcask::core;
-    pub use pks_bitcask::crdt;
-    pub use pks_bitcask::crdt_merge;
-    pub use pks_bitcask::gc_worker;
-    pub use pks_bitcask::region;
-    pub use pks_bitcask::secure_record;
-    pub use pks_bitcask::storage_strategy;
-    pub use pks_bitcask::value_compress;
-    // —— pks_common 转发（root storage 同构 shim）——
-    pub use pks_common::binary_codec;
-    pub use pks_common::io_util;
-    pub use pks_common::types::DistanceMetric;
-    pub mod pipeline {
-        pub use pks_common::pipeline_types::*;
-    }
-    pub mod pipeline_condition {
-        pub use pks_common::pipeline_types::*;
-    }
-    // —— pks_backend（StorageBackend/Row/CompactValue/utils/decimal）——
-    pub mod pks_backend {
-        pub mod types {
-            pub use pks_common::value::{CompactValue, Row, SmallStr};
-        }
-        pub use pks_common::storage_backend::*;
-        pub use pks_common::value::{CompactValue, Row, SmallStr};
-        pub mod utils {
-            pub use pks_common::backend_utils::utils::*;
-        }
-        pub use pks_common::backend_utils::{serialize, timestamp};
-        pub use pks_common::backend_utils::transaction;
-        pub use pks_common::backend_utils::TimestampOracle;
-        pub use pks_common::backend_utils::{Transaction, TransactionStatus};
-        pub mod decimal {
-            pub use pks_common::decimal::*;
-        }
-    }
-    // —— feature crate 面（cfg 门与 root 对齐）——
-    #[cfg(feature = "ai-native")]
-    pub mod agent_memory {
-        pub use pks_ai::agent_memory::*;
-    }
-    #[cfg(feature = "learned-index")]
-    pub mod alt_index {
-        pub use pks_storage::alt_index::*;
-    }
-    #[cfg(feature = "approx-query")]
-    pub mod approx_query_cache {
-        pub use pks_approx::approx_query_cache::*;
-    }
-    #[cfg(feature = "approx-query")]
-    pub mod approximate_query {
-        pub use pks_approx::approximate_query::*;
-    }
-    // auto_embed 类型面常编（config 层 EmbedGlobalConfig 依赖；getter 无 ai-native 专属逻辑）
-    pub mod auto_embed {
-        pub use pks_graph::storage::auto_embed::*;
-    }
-    #[cfg(feature = "fulltext")]
-    pub mod bm25 {
-        pub use pks_fulltext::bm25::*;
-    }
-    #[cfg(feature = "crypto-gm")]
-    pub mod crypto_guard {
-        pub use pks_bitcask::crypto_guard::*;
-    }
-    #[cfg(feature = "vector-search")]
-    pub mod diskann {
-        pub use pks_vector::diskann::*;
-    }
-    #[cfg(feature = "vector-search")]
-    pub mod hnsw_persist {
-        pub use pks_vector::hnsw_persist::*;
-    }
-    #[cfg(feature = "graph")]
-    pub mod graph_rag {
-        pub use pks_graph::storage::graph_rag::*;
-    }
-    #[cfg(feature = "graph")]
-    pub mod graph_store {
-        pub use pks_graph::storage::graph_store::*;
-    }
-    #[cfg(feature = "graph")]
-    pub mod graph_stream {
-        pub use pks_graph::storage::graph_stream::*;
-    }
-    #[cfg(feature = "graph")]
-    pub mod kg_reasoner {
-        pub use pks_graph::storage::kg_reasoner::*;
-    }
-    #[cfg(feature = "learned-index")]
-    pub mod learned_index {
-        pub use pks_learned_index::learned_index::*;
-    }
-    #[cfg(feature = "learned-index")]
-    pub mod learned_index_pla {
-        pub use pks_learned_index::learned_index_pla;
-    }
-    #[cfg(feature = "mat-view")]
-    pub mod materialized_view {
-        pub use pks_matview::materialized_view::*;
-    }
-    #[cfg(feature = "mat-view")]
-    pub mod materialized_view_helpers {
-        // 路径兼容锚点（当前库内无消费者，迁移期保留）
-        #[allow(unused_imports)]
-        pub use pks_matview::materialized_view_helpers::*;
-    }
-    #[cfg(feature = "spatial")]
-    pub mod rtree {
-        pub use pks_spatial::rtree::*;
-    }
-    #[cfg(feature = "fulltext")]
-    pub mod tokenizer {
-        pub use pks_fulltext::tokenizer::*;
-    }
-    #[cfg(feature = "vector-search")]
-    pub mod vector {
-        pub use pks_vector::vector::*;
-    }
-    #[cfg(feature = "vector-search")]
-    pub mod quotient_filter {
-        pub use pks_vector::quotient_filter::*;
-    }
-    // —— 本 crate 随迁域（root 实码随 executor 迁入）——
-    pub mod secondary_index {
-        pub use crate::secondary_index::*;
-    }
-    // —— gpu（root 门面 → pks_gpu；2026-09-05 pks-gpu 改 optional，gpu feature 关闭时不导出）
-    #[cfg(feature = "gpu")]
-    pub mod gpu {
-        pub use pks_gpu::gpu::*;
-    }
-}
+pub mod storage;
 
 pub mod config {
     // root crate::config 压缩面：executor 域仅消费 AuditConfig（S4-批A 已下沉）
@@ -201,17 +33,7 @@ pub mod lock_util {
     pub use pks_common::lock_util::*;
 }
 
-pub mod protocol {
-    pub use pks_protocol::*;
-    pub use pks_common::protocol_types::*;
-    pub use pks_common::change_event::{ChangeEvent, ChangeEventType};
-    pub mod event {
-        pub use pks_common::change_event::*;
-    }
-    pub mod audit_log {
-        pub use crate::audit::audit_log::*;
-    }
-}
+pub mod protocol;
 
 pub mod auth {
     pub use pks_auth::*;
@@ -242,53 +64,16 @@ pub mod distributed {
     pub use pks_distributed::*;
 }
 
-pub mod executor {
-    // 自指别名：域内 `crate::executor::X` root 时代路径零改动。
-    // glob（pub use crate::*）自引用会与模块名冲突被丢弃，显式列符号。
-    pub use crate::{DsqpExecutor, JoinSpec, load_auto_id_from_file, save_auto_id_to_file};
-    #[cfg(feature = "distributed")]
-    pub use crate::DISTRIBUTED_HLC;
-    pub use crate::actuate::ActionType;
-    pub use crate::{aggregate, audit, cache, columnar_ops, compound, dedup_graph_altindex_camal, execution, planner};
-    pub use crate::join;
-    pub use crate::{entity_persist, field_security, paper_ops, pipeline, secondary_index, uid};
-    #[cfg(feature = "vector-search")]
-    pub use crate::vector_ops;
-    #[cfg(feature = "vector-search")]
-    pub use crate::learning;
-    #[cfg(feature = "graph")]
-    pub use crate::{graph_ops, graph_query, graph_rag, kg_ops, kg_reasoning};
-    #[cfg(feature = "fulltext")]
-    pub use crate::hybrid_search;
-    #[cfg(feature = "spatial")]
-    pub use crate::spatial_ops;
-    #[cfg(feature = "ai-native")]
-    pub use crate::agent_memory;
-}
-pub mod plugin {
-    // root crate::plugin → pks_plugin_core（契约）+ pks_graph（embedding_impl）
-    pub use pks_plugin_core::*;
-    pub use pks_plugin_core::index::*;
-    pub use pks_plugin_core::registry;
-    pub use pks_plugin_core::types;
-    pub use pks_plugin_core::embedding;
-    // embedding_impl 无门常编（pks-graph 侧无 cfg；auto_embed 的 ai-native 面依赖，
-    // root 时代 src/plugin/embedding_impl 同样无门）
-    pub use pks_graph::plugin::embedding_impl;
-    #[cfg(feature = "spatial")]
-    pub use pks_spatial::rtree_plugin::RTreeIndexPlugin;
-}
+pub mod executor;
+pub mod plugin;
 
 
-#[cfg(feature = "distributed")]
-use std::sync::Arc;
 /// DSQP 执行器 v0.4 - 智能适配器模式 (Smart Adapter Pattern)
 ///
 /// 设计思想:
 /// 1. 外部极简：上层只需调用 execute(req) 即可完成所有操作
 /// 2. 内部智能：自动路由到最优执行路径（向量/文本/图/列存）
 /// 3. 模块化：每个功能模块独立文件，保持单文件 ≤300 行
-use std::sync::atomic::Ordering;
 
 // 引入子模块（拆分的功能模块）
 // actuate: 模块已收紧为私有，仅导出 ActionType 供边界测试使用。
@@ -389,100 +174,11 @@ mod write_buffer;
 // 从 state.rs 导出 DsqpExecutor
 pub use state::DsqpExecutor;
 
-// S-3 instance-ize: SANDBOX/CRYPTO_GUARD/LAST_INTEGRITY_HASH 已迁移为
-// DsqpExecutor 实例字段（sandbox/crypto_guard/last_integrity_hash）。
-// 测试通过 executor.sandbox / executor.last_integrity_hash() 直接访问。
-
-// 全局静态变量设计决策（H1/ENT1/CA1 重构已完成，Plan 4 Phase 2）
-//
-// 【保留为进程全局】
-//   AUTO_ID, TXN_ID_COUNTER — 原子计数器，多实例共享无竞争，适合保持 static。
-//
-// 【已移入 DsqpExecutor 实例字段（Plan 4 Phase 2 完成）】
-//   TXN_START_TIMES, VECTOR_STORES, TEXT_INDEXES, DEDUP_INDEXES, GRAPH_INDEXES,
-//   ALT_INDEXES, CAMAL_TUNERS, IDEMPOTENCY_CACHE, INDEX_REBUILD_LOCK, KG_GRAPHS,
-//   GRAPH_RAG_ENGINES, COLUMNAR_TABLES, EMBED_MANAGER, EMBED_CONFIG — 以上
-//   全部迁移至 DsqpExecutor 实例字段，支持多租户/并发测试隔离。
-// 🟡-2: AUTO_ID 也已移入 DsqpExecutor.auto_id_table (per-table DashMap)，
-//       recover_auto_id/current_auto_id 全局函数废弃，改用 executor 方法。
-// TXN_ID_COUNTER 已迁移为 DsqpExecutor 实例字段（state.rs），
-// 非分布式模式下 next_txn_id() 使用实例级计数器；分布式模式由 HLC 接管。
-
-/// 从持久化文件恢复 per-table AUTO_ID，避免启动时全表扫描。
-///
-/// 格式：JSON HashMap `{"table1": max_id1, "table2": max_id2}`
-/// 兼容旧格式（单值 u64 字符串）：迁移为 `{"_default": value}`。
-/// 返回 true 表示成功加载，false 表示文件不存在或格式无法解析。
-pub fn load_auto_id_from_file(executor: &DsqpExecutor, persist_dir: &std::path::Path) -> bool {
-    let path = persist_dir.join("auto_id.dat");
-    if !path.exists() {
-        return false;
-    }
-    let content = match std::fs::read_to_string(&path) {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-
-    // 尝试新格式：JSON HashMap
-    if let Ok(map) = serde_json::from_str::<std::collections::HashMap<String, u64>>(&content) {
-        for (table, max_id) in map {
-            if max_id > 0 {
-                executor.recover_auto_id_for_table(&table, max_id);
-            }
-        }
-        return true;
-    }
-
-    // 兼容旧格式：单值 u64 字符串
-    if let Ok(val) = content.trim().parse::<u64>() {
-        if val > 0 {
-            // 迁移：所有未显式恢复的表回退到此值
-            executor.recover_auto_id_for_table("_default", val);
-        }
-        return true;
-    }
-
-    false
-}
-
-/// 将 per-table AUTO_ID 计数器持久化到文件。
-///
-/// 格式：JSON HashMap `{"table1": current_max1, ...}`
-/// 在 create_table / drop_table 等变更操作后调用，确保重启后不丢失。
-pub fn save_auto_id_to_file(
-    executor: &DsqpExecutor,
-    persist_dir: &std::path::Path,
-) -> std::io::Result<()> {
-    let path = persist_dir.join("auto_id.dat");
-    let mut map: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
-    for entry in executor.auto_id_table.iter() {
-        let current = entry.value().load(Ordering::SeqCst);
-        if current > 0 {
-            map.insert(entry.key().clone(), current);
-        }
-    }
-    let json = serde_json::to_string_pretty(&map).map_err(|e| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("failed to serialize auto_id: {}", e),
-        )
-    })?;
-    crate::storage::io_util::pks_atomic_write(&path, json.as_bytes())
-}
-
-/// 全局 HLC 时钟句柄（分布式模式下初始化，未初始化时回退到本地计数器）
+mod globals;
+pub use globals::{load_auto_id_from_file, save_auto_id_to_file};
 #[cfg(feature = "distributed")]
-pub static DISTRIBUTED_HLC: once_cell::sync::OnceCell<Arc<crate::distributed::HlcClock>> =
-    once_cell::sync::OnceCell::new();
-
-/// 初始化分布式 HLC 时钟（分布式集群启动时调用一次）
-#[cfg(feature = "distributed")]
-pub fn init_distributed_hlc(hlc: Arc<crate::distributed::HlcClock>) {
-    let _ = DISTRIBUTED_HLC.set(hlc);
-}
-
-/// L8: 事务 TTL（秒）。僵尸事务阈值，超过则拒绝 commit/rollback。
-pub(crate) const TXN_TTL_SECS: u64 = 30;
+pub use globals::{DISTRIBUTED_HLC, init_distributed_hlc};
+pub(crate) use globals::TXN_TTL_SECS;
 
 #[cfg(test)]
 mod executor_boundary_tests;
@@ -626,90 +322,6 @@ mod saga_executor_tests;
 // （PksDb 级断链测试挂根 crate——executor 内 crate::PksDb 不可解析，
 //  见 src/lib.rs 的 OrphanResurrection 区）
 
+
 #[cfg(test)]
-mod auto_id_persist_tests {
-    //! lib.rs 的 load_auto_id_from_file / save_auto_id_to_file 持久化往返
-    //! （Plan41 R9：全仓此前零覆盖——新 JSON 格式 / 旧单值迁移 / 坏格式拒）。
-    use super::{load_auto_id_from_file, save_auto_id_to_file};
-    use crate::DsqpExecutor;
-    use crate::storage::pks_backend::StorageBackend;
-    use std::sync::Arc;
-
-    fn make_executor() -> DsqpExecutor {
-        use crate::storage::bitcask_backend::BitcaskBackend;
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("open_memory"));
-        DsqpExecutor::new(storage)
-    }
-
-    /// save → load 往返：per-table 计数器经 JSON map 持久化后恢复，
-    /// 重启后 next_auto_id 不回卷。
-    #[test]
-    fn auto_id_save_load_roundtrip_no_rollback() {
-        let exec = make_executor();
-        // 模拟两张表各自递增过
-        exec.recover_auto_id_for_table("t1", 100);
-        exec.recover_auto_id_for_table("t2", 5);
-        let next_before = exec.next_auto_id("t1");
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        save_auto_id_to_file(&exec, dir.path()).expect("save");
-
-        // "重启"：新 executor 从文件恢复。
-        // save 落盘的是 next_before 消耗后的当前值（101），recover 推到 max+1（102），
-        // 恢复后下一次 next ≥ 102——不回卷到已分配过的 id。
-        let exec2 = make_executor();
-        assert!(load_auto_id_from_file(&exec2, dir.path()), "文件存在且合法 → true");
-        assert!(
-            exec2.next_auto_id("t1") > next_before,
-            "恢复后 t1 计数器不回卷（next > 已分配过的 {next_before}）"
-        );
-        // t2 也独立恢复（max=5 → next ≥ 6）
-        assert!(exec2.next_auto_id("t2") >= 6, "t2 恢复后 next ≥ 6");
-    }
-
-    /// 旧格式（单值 u64 字符串）迁移：迁移为 _default 表的回退值。
-    #[test]
-    fn auto_id_legacy_single_value_migrates_to_default() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::write(dir.path().join("auto_id.dat"), "42").expect("write");
-
-        let exec = make_executor();
-        assert!(load_auto_id_from_file(&exec, dir.path()), "旧格式合法 → true");
-        // _default 表恢复为 42 → next ≥ 43
-        assert!(
-            exec.next_auto_id("_default") >= 43,
-            "旧格式迁移到 _default，next ≥ 43"
-        );
-    }
-
-    /// 文件不存在 → false（首次启动，非错误）。
-    #[test]
-    fn auto_id_missing_file_false() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let exec = make_executor();
-        assert!(!load_auto_id_from_file(&exec, dir.path()));
-    }
-
-    /// 坏格式（既非 JSON map 也非 u64）→ false。
-    #[test]
-    fn auto_id_corrupt_file_false() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::write(dir.path().join("auto_id.dat"), "garbage-not-json-or-number")
-            .expect("write");
-        let exec = make_executor();
-        assert!(
-            !load_auto_id_from_file(&exec, dir.path()),
-            "坏格式必须 false（不 panic）"
-        );
-    }
-
-    /// save 空计数器（未递增过任何表）→ 空 map 文件，load true。
-    #[test]
-    fn auto_id_empty_counters_roundtrip() {
-        let exec = make_executor(); // 未 recover 过任何表
-        let dir = tempfile::tempdir().expect("tempdir");
-        save_auto_id_to_file(&exec, dir.path()).expect("save empty");
-        let exec2 = make_executor();
-        assert!(load_auto_id_from_file(&exec2, dir.path()), "空 map 也是合法 JSON");
-    }
-}
+mod auto_id_persist_tests;

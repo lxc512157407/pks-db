@@ -609,6 +609,117 @@ filters.to_string() 开销（86 次 × 每查询格式化）——诊断代码�
 待明晨干净窗口重测定案（当前 22 题 891.7/29.9 是混合值）。诊断开关
 （eprintln 块）已移除入库。
 
+**二十六期（DSQP Arrow 直拼出口，2026-09-25）——落地保留，判读修正：
+出口税是伪靶，DSQP 协议本身就不是大出口协议**：
+
+实现：pax_query_arrow.rs 薄转换器（chunk×活行→RecordBatch，I64/U64/
+F64/Bool/VarStr/Shared 全变体直搬，Decimal128/SharedDecimal128/Compact
+回退行式；U64 超域整批回退保 JSON 精度）+ execute_pax_query 双分支
+接线（投影：want_arrow 时 chunk 直拼累积 + offset/limit slice 语义与
+行式路径逐字一致 + LIMIT 早停；聚合：组表 rows_to_record_batch 二段
+转换）+ 出口 encode_arrow_batches（IPC stream→base64 进 data_arrow，
+与 arrow_util 同编码链）。`response_format="arrow"` 触发（v1.6 S4 协商
+字段），非 arrow / 直拼回退 → 原 JSON 路径零扰动；ARROW_OUT=1 在
+dsqp_pax_baseline 做 A/B 门。**实测**：①四聚合题 json 218.8 vs arrow
+206.0ms（~6%，噪声边缘）+ **校验值逐字一致**（等价性成立，含 Q1 六聚
+合/组键/混合类型）；②PROJ 投影 case 暴露协议本质——**limit≤10000
+硬门**（CapacityExceeded）使 DSQP 出口被钉死在行级分页语义，"百万行
+出口装箱税"场景**在协议内不存在**；1 万行出口 json 4.0 vs arrow 3.8ms
+（扫描启动成本主导）。**判读修正**：二十~二十三期把"出口行式化"当
+DSQP 1.6~3.3× 差距主税的预期**落空**——聚合出口 1~2 行、投影出口被
+limit 卡死，出口税占比天然小；差距大头仍在解码链（FORBP/FSST 工艺
+极限）。直拼通道保留价值：未来协议放开 limit / streaming 分页 / AI
+客户端要列式批时的即得通道（那时收益才兑现）。**回归**：无 feature
+门 999/999；payload_formats 门 1005 passed + 2 failed 为
+bulk_insert_data_arrow_requires_feature 族——feature-off 语义测在
+feature-on 下必败（历史如此，非本刀波及，测名自证）。**遗留锚**：
+DSQP 线剩余差距统一归解码链——与 FSST/S1b 跟随池同领地；DSQP 内部
+路径（分组/聚合/出口）三件全部排除完毕。
+
+**二十九期（FSST 估容式预分配，2026-09-25 深夜）——kernel 级 -12.5%，
+夜间端到端数值污染作废、以探针为准**：
+
+二十八期两遍法在 FSST 不赚的归因（第二遍扫描抵消）成立，但"预分配无用"
+推论不成立——改**估容式**：capacity = data_count × (Σsym_lens/sym_count)，
+O(sym_count) 一次算好，零额外扫描，纯消 Vec 倍增重分配。实测 decode
+lane probe（双缓存关，真裸读口径）：**FSST 2.4→2.1us/帧（-12.5%）**，
+356→302ms。**判读**：夜间 DSQP 端到端四题（110.4/46.7/43.1/42.4）劣于
+白天档（90/44/34/37）为已知环境污染模式（晚间盘速+系统态，本册二十
+五~二十八期反复实证），kernel 级探针为准。**当前解码全景**（本轮探针）：
+VAR 9.1us（zstd 91.6% 算法地板）/ FORBP 0.9 / FSST 2.1 / DICT 3.5——
+四车道全部打过至少一刀，剩余均在工艺或算法地板。**回归**：storage
+1287/1287。**战役收官判读**：解码链可预期收益已取尽；下一层级 =
+FSST50（大工程）与 DF 上游线（W2/W3），均已登记。
+
+**三十期（晨窗三臂定裁，2026-09-26 07:54-08:40 清洁窗）——自适应门
+最终验证通过，攒批战役收官**：
+
+三臂同窗（同二进制同数据同轮次，唯一变量 = PKS_BATCH_ROWS/自适应门）：
+臂A 自适应默认 **816.1ms geomean 27.7**（Q13 11.6）；臂B 全开 872.6/29.4
+（Q13 11.9）；臂C 全关 859.7/29.5（Q13 39.5）。**定案三条**：①Q13 攒批
+收益坐实 39.5→11.6ms（3.4×，Filter 237→26ms 的 like kernel 批摊逻辑
+端到端兑现）；②自适应门全场最优——臂B 全开净输 56.5ms（17 题 concat
+税）实证 Like 门选路正确；③**二十四期"Q12 +86% concat 税"归因正式翻案**
+：臂A 39.5 vs 臂C 40.2（同二进制同门关）——Q12 与攒批无关，前晚 43~70ms
+系轮间噪声+环境漂移。**终局位置**：臂A 816.1 vs 昨晨基线 801.0（无 DICT
+刀/无自适应门）——总量持平略优但 Q13 -68%；DICT 刀对 SQL 线收益被轮间
+噪声掩盖（-37% × 低占比），以 decode_lane_probe kernel 级数据为准。
+**战役收官**：BATCH-15 十六~三十期（DSQP 并行/出口/聚类/bloom/攒批/
+DICT/FSST 七刀 + 五项负结果封存）全部落地回写；SQL 线贴地板 1.02×
+（816 vs 臂C 859.7 同窗），对 DuckDB 2.0×（引擎税，上游线）；DSQP 线
+点查/日期窗反超、分析 1.6~3.3×。遗留：FSST50 大刀（二十八期候选）、
+聚类键进 flush 产品化（用户拍板件）、DF 上游线（W2/W3）。
+夜间遗留：攒批翻案
+与 SQL 线 DICT 刀端到端收益的干净窗口复测（下午三臂）。
+
+
+**二十八期（DICT 车道考古 + 两遍展开刀，2026-09-25 夜）——DICT -37% 落地，
+FSST 同款不赚回退；攒批翻案被同窗对比否决，夜间环境税 +27% 实锤**：
+
+照搬二十七期"仪表先行"打法到 DICT 车道。**刀②**：v5 DICT 读臂两遍展开
+（第一遍 null/码域校验 + 码本查长累计总量，第二遍精确预分配拷贝）——
+原单遍 Vec::new() 倍增重分配在 1024 行×~10B 值场景 ~10 次重分配+全量
+搬运。实测 **DICT 5.4→3.4us/帧（-37%）**，171→107ms；storage 1287/1287。
+**刀③ FSST 同款两遍法不赚**（2.4→2.5us/帧）：FSST 帧均值小、倍增次数
+少，第一遍扫描成本抵消——回退。**附修**：上期 VAR build 仪表误埋 DICT
+分支（from_raw 首个匹配落错），归位。
+**攒批翻案复测（同夜双臂同窗对比）**：臂1 自适应（攒批关+Like 门）
+1014.1ms / 臂2 全开（PKS_BATCH_ROWS=65536）1045.6ms——全开净输 31.5ms
+（Q13 15.1→13.9、Q12 57.1→47.2 两题赚，其余 +42ms 亏）——**翻案否决，
+自适应门维持**。**夜间环境税实锤**：凌晨 3:15 无进程窗口双臂 1014/1046
+vs 下午 798.7——**+27% 纯环境差**（盘速/页缓存/系统态），与 QQLive 无关
+（已关）。**结论链收口**：①二十四期"全量净输 14.6%"的量级含夜间税虚高，
+但"全开劣于自适应"的方向性成立；②自适应（Like 门）是正确默认——Q13 类
+受益题自动吃到，其余零打扰；③**最终定裁留下午干净窗口三臂复测**（自适应
+/全开/全关），登记为遗留；④DICT 刀对 SQL 线同样生效（同一解码路径），
+下午复测预期 SQL 线基线 798.7 → ~780 档（DICT -37% × 其占比 14%）。
+
+
+**二十七期（VAR 车道考古，2026-09-25）——刀① zstd 上下文复用 -7.3%，
+四段仪表定案：VAR 91.6% 是纯解压吞吐 = 算法层地板**：
+
+**探针修复（前置资产）**：decode_lane_probe 0.0ms 假象根因 = 帧缓存
+命中不计解码（`PKS_FRAME_CACHE_MB` 默认 1024 开着）——探针文档只写
+`PKS_BLOCK_CACHE_MB=0`，**双缓存都关才是真裸读口径**（已修文档口径；
+教训：缓存层每加一层，仪表口径要同步）。修复后真实分布：VAR 33.4%
+402ms（9.3us/帧，单帧最贵）> FSST 29.0% > FORBP 23.2%（S1b 后已最廉
+0.8us/帧）> DICT 14.3%。
+**刀①**：v5 VAR 读侧 zstd 解压上下文 thread_local 复用（with_v5_zstd
+——v4 侧 plan38 S4 同款模式，v5 接线时漏了；裸 bulk::decompress 每次
+新建 DCtx）。实测 VAR 402.2→372.8~378.7ms（**9.3→8.6us/帧，-7.3%**），
+1283/1283 绿。
+**四段仪表定案**（v5_var_seg_snapshot，VAR 分支 offsets/validity/
+zstd/build 计时）：zstd 解压 **346.7ms 占 VAR 91.6%**；offsets varint
+25.6ms（6.8%，已优化过）、build 9.7ms、validity 1.2ms——别无他税。
+**判读**：VAR 剩余 = 纯 zstd 吞吐（SF=2 约 200MB VAR bytes/347ms ≈
+580MB/s，level 3 单线程典型值）；改写侧 level 不增速。FSST 车道吃
+TPC-H 长串列的边界核实：try_fsst_raw 限单符号 ≤8B（l_comment 类 26B
+长串天然进不了）——不是分派 bug 是简化版 FSST 的算法边界。**真突破 =
+FSST50 变长符号拼接（"五期收尾刀"的真义），解压是查表拼接 ~GB/s 级
+（3-5×），工程量天级——正式登记为独立刀（二十八期候选）**。
+本期资产：双缓存口径 + v5_var_seg_snapshot 四段仪表 + with_v5_zstd。
+
+
 
 
 
@@ -650,3 +761,31 @@ filters.to_string() 开销（86 次 × 每查询格式化）——诊断代码�
 2. **S1b 二期（直接产 TypedColumn）**：当前快路径仍走 raw 字节 Vec + fixed_raw_to_typed 中转，直产可再省 2 次分配/拷贝；
 3. **join 键动态过滤 + zone_map**（plan39 S8/S13 复活条件）：探针显示 ps_partkey/p_partkey/c_custkey 聚集度 16-19%，动态过滤可吃这一档；
 4. **OR join 形状税**（plan44 W2）：Q7 仍是 PKS/DuckDB 最大差距（5.10x），走 DF 上游探针。
+
+
+**三十期补验（2026-09-26 晨）——A 聚类产品化落地 + 纯产品路径验证**：
+
+TPCH_CLUSTER 语义升级：从"生成器排序实验开关"变为**产品路径**——
+lineitem_entity 按 env 挂 `cluster_by: Some("l_shipdate")`，物化 writer
+（PaxStreamTableWriter）消费 `entity.cluster_by`：push_row 行进缓冲、
+finish 按 cluster_by 排序后统一落块（json_num_or_str_cmp 排序键：Number
+数值序/String 字典序/Null 最小）。生成器侧二十期实验分支**移除**（产品
+路径接管，行序结果等价）。中途事故与恢复：py 正则切片坐标错位损坏
+pax_stream.rs（doc 区插入+import 截断）——该文件会话前干净（HEAD 无
+改动），git show HEAD 取回原文后 Edit 重做（教训：跨大文件的 py 正则
+坐标必须全文件坐标系）。
+**纯产品路径验证**（生成器分支移除后重物化 10c）：Q6 44.2→**26.8ms
+（-39%）**、Q12 -44%，revenue/count 校验值与随机桶逐位一致；DSQP 四题
+90.3/41.1/33.9/37.4 全线不劣；PROJ 3.3ms 持平。**产品语义**：
+CREATE TABLE 带 cluster_by 的表，bulk 物化自动聚类（zone map 收紧），
+点查由 idx v3 bloom 兜底（10c 实测 P1 1.47ms）。内存界 = 全表行
+（bulk 场景；SF=10 实测 17s 排序+落盘 43s 零回归），大 SF 需外部排序
+（登记未来）。
+
+
+**二十八期回归终态备注**：executor 998/1000 + 2 失败 =
+`unimplemented_operation_returns_err`（vector_compact 断言"真实现已上线，
+重放应 Ok"）——`dispatch_m_cov_tests.rs` 于 2026-09-25 10:44 被同事更新
+（测试先行，实现未落），**与本册二十八期改动零关联**（本册未触碰
+VectorCompact 面），按"不碰同事 WIP"纪律留给同事收口。本册自身面全绿：
+storage 1287/1287、DSQP 探针值级逐位一致、executor 面无本册相关失败。

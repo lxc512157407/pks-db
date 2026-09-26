@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(52,6137,3835.17,'vltmb',6485,6958.69,'tldke')

@@ -1,0 +1,1 @@
+COPY strings TO '{TEST_DIR}/strings.parquet' (FORMAT PARQUET, PARQUET_VERSION v2)

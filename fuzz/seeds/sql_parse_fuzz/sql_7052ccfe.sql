@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE 72.59 = col1 OR ((50 >= col0) AND 86 > col3) AND 56.29 > col1

@@ -1,0 +1,1 @@
+SELECT DISTINCT col0 + + - 93 AS col0 FROM tab0

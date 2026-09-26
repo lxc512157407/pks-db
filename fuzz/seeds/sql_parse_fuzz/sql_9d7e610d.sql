@@ -1,0 +1,1 @@
+SELECT COUNT( * ) * - 51 FROM tab1

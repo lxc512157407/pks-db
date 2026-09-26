@@ -1,0 +1,1 @@
+SELECT DISTINCT * FROM tab1 WHERE + + col2 * - 74 * - - col0 * + 27 * - - col2 + + 51 * + + 88 IS NOT NULL

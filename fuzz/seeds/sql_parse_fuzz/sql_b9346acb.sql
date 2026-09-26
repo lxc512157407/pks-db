@@ -1,0 +1,1 @@
+SELECT ALL - col0 AS col0 FROM tab0 WHERE NOT NULL <> + col2

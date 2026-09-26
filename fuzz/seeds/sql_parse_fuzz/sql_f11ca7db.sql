@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab1 WHERE (col1 < 55.67) UNION SELECT pk, col0 FROM tab1 WHERE NOT ((col1 < 55.67))

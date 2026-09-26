@@ -1,0 +1,1 @@
+INSERT INTO pair_decor_l VALUES (1), (2), (3)

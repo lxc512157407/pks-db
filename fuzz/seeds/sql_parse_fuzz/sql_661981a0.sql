@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,948,506.95,'xrktw',613,310.8,'bcemo')

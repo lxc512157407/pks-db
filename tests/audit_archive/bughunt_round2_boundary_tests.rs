@@ -253,8 +253,11 @@ fn bughunt_aeris_query_range_overflow_pred_high() {
     let maxs = vec![0i64, 1, 2, 3];
     let f = AerisFilter::build(mins, maxs);
 
-    // Act: 用极端大的 high 值查询
-    let result = std::panic::catch_unwind(|| f.query_range(0, i64::MAX));
+    // Act: 用极端大的 high 值查询（AssertUnwindSafe：AerisModel 含 UnsafeCell
+    // 非 UnwindSafe；测试意图恰是观测 panic 边界，安全性由断言承担）
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        f.query_range(0, i64::MAX)
+    }));
 
     // Assert: 不应 panic
     assert!(
@@ -271,8 +274,10 @@ fn bughunt_aeris_query_range_large_high_value() {
     let maxs = vec![999i64, 1999, 2999];
     let f = AerisFilter::build(mins, maxs);
 
-    // 查询一个很大的 high 值
-    let result = std::panic::catch_unwind(|| f.query_range(0, i64::MAX / 2));
+    // 查询一个很大的 high 值（AssertUnwindSafe 同上）
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        f.query_range(0, i64::MAX / 2)
+    }));
     assert!(
         result.is_ok(),
         "query_range with large high value should not panic"
@@ -372,11 +377,13 @@ fn bughunt_aeris_add_block_then_query() {
     );
 }
 
-// 边界：build 时 mins 和 maxs 长度不一致 → assert panic
+// 边界：build 时 mins 和 maxs 长度不一致 → B121 语义：截断到较短侧 + warn
+//（原 B119 assert panic 已演进——防越界的更温和策略，见 aeris_filter.rs build 注释）
 #[test]
-#[should_panic(expected = "B119")]
-fn bughunt_aeris_build_mismatched_lengths() {
-    let _ = AerisFilter::build(vec![1i64, 2], vec![10i64]);
+fn bughunt_aeris_build_mismatched_lengths_truncates() {
+    let f = AerisFilter::build(vec![1i64, 2], vec![10i64]);
+    // 截断后 1 段：query 正常返回不 panic 即可（行为语义验证）
+    let _ = f.query_range(0, 100);
 }
 
 // 边界：query_point 等同于 query_range(key, key)

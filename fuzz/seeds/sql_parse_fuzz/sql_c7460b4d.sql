@@ -1,0 +1,1 @@
+SELECT DISTINCT - col2 - - 57 FROM tab1 AS cor0 WHERE ( - - ( + - col1 ) IS NULL )

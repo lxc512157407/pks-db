@@ -1,0 +1,1 @@
+copy all_types to '{TEST_DIR}/sample_all_types.csv' (FORMAT CSV)

@@ -1,0 +1,1 @@
+SELECT COALESCE ( - 81, - - 5 ) AS col0

@@ -1,0 +1,1 @@
+SELECT - + col3 col5 FROM tab3 WHERE NOT + - col4 IS NOT NULL

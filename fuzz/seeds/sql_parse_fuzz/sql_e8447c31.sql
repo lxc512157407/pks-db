@@ -1,0 +1,1 @@
+SELECT ALL + + col1 + - 66 * + col1 AS col2 FROM tab0 cor0

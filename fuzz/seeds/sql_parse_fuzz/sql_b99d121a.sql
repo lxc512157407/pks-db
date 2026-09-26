@@ -1,0 +1,1 @@
+SELECT ALL 37 DIV - col2 col2 FROM tab1 AS cor0

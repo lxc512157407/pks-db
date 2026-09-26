@@ -1,0 +1,1 @@
+SELECT col2 + + - 9 FROM tab0 AS cor0

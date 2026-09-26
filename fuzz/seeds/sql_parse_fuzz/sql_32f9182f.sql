@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab2 AS cor0 WHERE + 15 * + - 99 IS NULL

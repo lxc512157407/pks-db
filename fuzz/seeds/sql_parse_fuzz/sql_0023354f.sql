@@ -1,0 +1,1 @@
+CREATE INDEX idx_merge_2 ON leaf_merge_2(id, id2)

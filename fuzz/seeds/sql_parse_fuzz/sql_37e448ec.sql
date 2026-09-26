@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(49,220,586.37,'eniom',656,377.85,'sfjrg')

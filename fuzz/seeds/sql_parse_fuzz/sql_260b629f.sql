@@ -1,0 +1,1 @@
+SELECT + - 69 * 33 * - + 79 + + col1 FROM tab1 WHERE NOT ( + col4 ) BETWEEN ( NULL ) AND - CAST( NULL AS SIGNED ) / - 45

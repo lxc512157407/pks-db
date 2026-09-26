@@ -1,0 +1,1 @@
+CREATE TABLE test5.tbl AS SELECT range AS id FROM range(100)

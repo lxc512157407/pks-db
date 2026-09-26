@@ -1,0 +1,1 @@
+select t, time_bucket(null::interval, t, '1990-01-06 08:08:10'::timestamp) from timestamps

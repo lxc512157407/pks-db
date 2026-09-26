@@ -1,0 +1,1 @@
+SELECT * FROM compute_bottom_k(lineitem, l_returnflag, l_orderkey, 3)

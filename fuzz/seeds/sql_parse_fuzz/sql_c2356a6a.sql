@@ -1,0 +1,1 @@
+create table no_overwrite as select [range, range + 1] l from range(3)

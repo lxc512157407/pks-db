@@ -142,6 +142,39 @@ impl StorageBackend for PaxBackend {
         }
         // 同步清理 bitcask 热区 namespace
         let _ = pks_common::storage_backend::StorageBackend::drop_table(&self.bitcask, table);
+        // B48 双保险：DROP 后复核热区真清零——残留行会在重建表的下一轮
+        // rotate 被注册进新表（幽灵行，BATCH-48 §8.2 数字级实锤：rotate 旋出
+        // 9466 keys 其中 8031 为 DROP 前残留）。live_keys 快照与物理 journal
+        // 之间存在漏网（reader 保护跳过的 key 由 DROP 兜底，仍有漂移观测），
+        // 故以 scan 复核为准，非零即按扫描结果补 tombstone 一轮。
+        {
+            let leftover = self.scan_raw_fmt_bitcask(table).unwrap_or_default();
+            if std::env::var("B48_PROBE").is_ok() {
+                eprintln!("B48-PROBE drop-recheck table={table} leftover={}", leftover.len());
+            }
+            if !leftover.is_empty() {
+                tracing::warn!(
+                    table = %table,
+                    leftover = leftover.len(),
+                    "drop_table: bitcask 复核发现残留，补清"
+                );
+                for (k, _, _) in &leftover {
+                    let _ = pks_common::storage_backend::StorageBackend::delete(
+                        &self.bitcask,
+                        table,
+                        *k,
+                    );
+                }
+                let recheck = self.scan_raw_fmt_bitcask(table).unwrap_or_default();
+                if !recheck.is_empty() {
+                    tracing::error!(
+                        table = %table,
+                        recheck = recheck.len(),
+                        "drop_table: 补清后仍有残留（journal append 持续失败？）——需人工介入"
+                    );
+                }
+            }
+        }
         // 清理 entity_graph 注册
         self.entity_graph.read().remove(table);
         // 删除内存表

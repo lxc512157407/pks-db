@@ -1,0 +1,1 @@
+SELECT + 38 / + 81 + + 52 AS col0, - 5 AS col0, + - 5

@@ -1,0 +1,1 @@
+SELECT DISTINCT 69 + + col1 DIV col0 - col2 AS col1 FROM tab1 AS cor0

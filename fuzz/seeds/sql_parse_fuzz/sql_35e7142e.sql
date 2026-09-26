@@ -1,0 +1,1 @@
+CREATE VIEW main.main_view AS SELECT * FROM main.main_table

@@ -1,0 +1,1 @@
+SELECT ALL 67 * + - 37 col2

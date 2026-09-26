@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE col3 < 58 AND col3 <= 25 ORDER BY 1 DESC

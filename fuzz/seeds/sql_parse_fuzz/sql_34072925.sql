@@ -1,0 +1,1 @@
+DELETE FROM tab1 WHERE col4 = 21.8

@@ -1,0 +1,1 @@
+select count(*), sum(i) from '{TEST_DIR}/small_pages.parquet'

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,162,155.14,'cokmd',171,177.81,'kympt')

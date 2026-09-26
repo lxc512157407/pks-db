@@ -1,0 +1,1 @@
+CREATE TABLE parent.child.fk(j INTEGER REFERENCES pk(i))

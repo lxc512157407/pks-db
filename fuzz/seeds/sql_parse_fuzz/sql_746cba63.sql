@@ -1,0 +1,1 @@
+SELECT - - ( - - col1 ) + 67 FROM tab0 AS cor0

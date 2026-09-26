@@ -1,0 +1,1 @@
+SELECT ALL COUNT ( ALL + 60 ) FROM tab0 AS cor0

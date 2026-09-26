@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE (col3 <= 505) ORDER BY 1

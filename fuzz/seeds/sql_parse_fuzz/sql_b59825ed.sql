@@ -1,0 +1,1 @@
+SELECT EXTRACT(hour FROM i) FROM dates

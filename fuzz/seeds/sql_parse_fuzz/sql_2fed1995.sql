@@ -1,0 +1,1 @@
+SELECT * FROM tab0 WHERE 18 > 29 + - + col0

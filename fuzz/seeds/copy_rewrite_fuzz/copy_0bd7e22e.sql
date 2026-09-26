@@ -1,0 +1,1 @@
+copy header_copytest to stdout with (header match)

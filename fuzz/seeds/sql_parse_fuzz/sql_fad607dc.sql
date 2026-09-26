@@ -1,0 +1,1 @@
+SELECT DISTINCT + cor0.col0 * 36 + 42 AS col2 FROM tab1 cor0 GROUP BY cor0.col0, cor0.col2

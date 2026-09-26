@@ -1,0 +1,1 @@
+SELECT - 30 FROM ( tab1 AS cor0 CROSS JOIN tab1 cor1 )

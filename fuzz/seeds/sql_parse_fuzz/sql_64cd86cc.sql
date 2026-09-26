@@ -1,0 +1,1 @@
+SELECT ALL col1 * + col1 + - 33 AS col2 FROM tab0

@@ -1,0 +1,1 @@
+CREATE TABLE sdb.fact (id INTEGER, k VARCHAR)

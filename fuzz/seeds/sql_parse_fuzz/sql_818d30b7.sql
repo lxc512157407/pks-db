@@ -1,0 +1,1 @@
+SELECT ALL + 32, + 67 / ( + - 72 ) AS col2

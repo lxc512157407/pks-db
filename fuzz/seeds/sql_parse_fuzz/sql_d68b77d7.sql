@@ -1,0 +1,1 @@
+SELECT + - 98 AS col1

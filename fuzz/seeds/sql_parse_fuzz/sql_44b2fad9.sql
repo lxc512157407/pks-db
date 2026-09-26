@@ -1,0 +1,1 @@
+SELECT ALL + col2 * CAST( + col1 + col0 AS SIGNED ) FROM tab2

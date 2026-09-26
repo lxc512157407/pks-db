@@ -1,0 +1,1 @@
+SELECT - CASE - 75 WHEN + COUNT( * ) THEN + COUNT( * ) END

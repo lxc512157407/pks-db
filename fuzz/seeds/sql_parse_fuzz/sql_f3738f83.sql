@@ -1,0 +1,1 @@
+SELECT - COUNT ( - 34 ) AS col0 FROM tab1

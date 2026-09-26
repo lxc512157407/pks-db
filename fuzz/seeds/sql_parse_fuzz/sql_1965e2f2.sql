@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(44,839,89.34,'dwlsr',455,770.60,'tzhed')

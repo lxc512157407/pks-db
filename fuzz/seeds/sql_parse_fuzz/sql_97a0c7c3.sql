@@ -1,0 +1,1 @@
+SELECT ALL tab2.col0 + + 44 AS col2 FROM tab2, tab1 AS cor0

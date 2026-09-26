@@ -1,0 +1,1 @@
+SELECT repeat('hello world', 0)

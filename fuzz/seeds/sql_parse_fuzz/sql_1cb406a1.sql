@@ -1,0 +1,1 @@
+CREATE TABLE t_cross (id INTEGER)

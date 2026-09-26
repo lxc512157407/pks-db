@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE ((((42 < col0)) OR 3.61 < col4)) OR 61.34 < col1 AND 50 <= col0

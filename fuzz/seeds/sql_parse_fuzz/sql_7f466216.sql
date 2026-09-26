@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(33,1161,7535.6,'ewnsr',3536,9564.10,'yoape')

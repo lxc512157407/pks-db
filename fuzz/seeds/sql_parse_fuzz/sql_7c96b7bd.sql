@@ -1,0 +1,1 @@
+CREATE TABLE orders_shuffled AS FROM orders ORDER BY random()

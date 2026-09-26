@@ -1,0 +1,1 @@
+SELECT ALL - 75 DIV tab2.col1 AS col2 FROM tab2, tab2 AS cor0, tab1 AS cor1

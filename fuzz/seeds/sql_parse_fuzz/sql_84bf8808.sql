@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,105,640.33,'pjusn',874,834.81,'hdwei')

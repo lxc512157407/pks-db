@@ -1,0 +1,1 @@
+SELECT ts, epoch_ns(ts) FROM timestamps ORDER BY ALL

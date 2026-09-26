@@ -1,0 +1,1 @@
+SELECT ALL + ( 92 * tab0.col2 ) + - col0 - col1 FROM tab0

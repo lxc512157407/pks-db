@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "\\-\\ 23\\ \\*\\ \\+\\ CAST\\ \\(\\ NULL\\ AS\\ INTEGER\\ \\)\\ IS\\ NOT\\ NULL"}}

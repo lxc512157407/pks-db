@@ -1,0 +1,1 @@
+SELECT ALL + - col0 AS col0, CAST( NULL AS SIGNED ) * + col1 AS col1 FROM tab0 AS cor0

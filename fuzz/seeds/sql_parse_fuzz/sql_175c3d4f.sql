@@ -1,0 +1,1 @@
+SELECT array_rv_coal(arr) FROM t ORDER BY arr

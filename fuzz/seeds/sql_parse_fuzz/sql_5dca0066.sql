@@ -1,0 +1,1 @@
+as 'select multirange($1);' language sql

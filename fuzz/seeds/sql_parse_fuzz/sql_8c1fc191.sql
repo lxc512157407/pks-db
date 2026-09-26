@@ -1,0 +1,1 @@
+SELECT i FROM tbl WHERE i = 3000

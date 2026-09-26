@@ -1,0 +1,1 @@
+SELECT - CAST ( NULL AS REAL ) + 60 FROM tab2, tab2 AS cor0, tab2 AS cor1

@@ -1,0 +1,1 @@
+SELECT * FROM tbl WHERE id >= 75 and id <= 125 and id%4=0

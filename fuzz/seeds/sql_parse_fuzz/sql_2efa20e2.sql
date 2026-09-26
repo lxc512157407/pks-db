@@ -1,0 +1,1 @@
+INSERT INTO fkt VALUES (1), (2)

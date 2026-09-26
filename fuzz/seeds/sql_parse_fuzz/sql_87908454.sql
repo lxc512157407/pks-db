@@ -1,0 +1,2 @@
+SELECT i::DECIMAL(38,20)::BIGINT FROM bigints ORDER BY i
+----

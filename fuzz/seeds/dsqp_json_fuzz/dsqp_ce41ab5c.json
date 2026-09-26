@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "NO_INDEX_CLEANUP", "data": [{"col1": 1, "col2": "x"}]}

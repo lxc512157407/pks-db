@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE col0 > 3 OR (col4 > 91.28) AND (col3 > 9) ORDER BY 1

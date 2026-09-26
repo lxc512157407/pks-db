@@ -1,0 +1,1 @@
+SELECT + col3 * + CAST( + 1 AS DECIMAL ) FROM tab1 AS cor0 WHERE NOT ( + - 75 ) * col3 / - - col1 * + + col4 * col4 < NULL

@@ -1,0 +1,1 @@
+SELECT ( + SUM( - + col1 ) ) FROM tab2

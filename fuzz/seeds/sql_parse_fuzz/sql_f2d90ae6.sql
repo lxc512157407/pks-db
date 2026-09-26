@@ -1,0 +1,1 @@
+SELECT ALL - 98, + COUNT ( * ) AS col2

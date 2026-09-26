@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col0 > 842 ORDER BY 1

@@ -1,0 +1,1 @@
+SELECT - 27 * + - ( col0 ) / + + 64 FROM tab0 WHERE + col2 <= NULL

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(74,814,750.72,'ofmow',881,248.30,'umimp')

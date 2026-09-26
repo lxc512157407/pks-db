@@ -1,0 +1,1 @@
+SELECT ALL ( col1 ) + 82 FROM tab0 AS cor0

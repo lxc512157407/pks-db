@@ -1,0 +1,1 @@
+CREATE TABLE pre_target (id INTEGER, val INTEGER)

@@ -1,0 +1,1 @@
+SELECT DISTINCT - 75 + 24 AS col0

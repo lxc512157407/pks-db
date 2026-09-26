@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab0 WHERE col3 <= 736 ORDER BY 2 DESC

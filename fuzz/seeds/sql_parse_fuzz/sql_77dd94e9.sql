@@ -1,0 +1,1 @@
+SELECT DISTINCT + COUNT ( * ) * + NULLIF ( - + 54, - - 12 ) + 27 AS col0

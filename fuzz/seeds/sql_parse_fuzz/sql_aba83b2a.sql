@@ -1,0 +1,1 @@
+SELECT 72 DIV + col0 FROM tab0 AS cor0

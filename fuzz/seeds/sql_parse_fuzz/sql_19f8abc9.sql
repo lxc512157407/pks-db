@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab1 WHERE NOT - + CAST ( NULL AS INTEGER ) NOT BETWEEN + + col2 AND + - col1 * col1

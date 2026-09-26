@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col3 = 75 OR col3 >= 23 OR col4 >= 99.96 OR col3 IS NULL

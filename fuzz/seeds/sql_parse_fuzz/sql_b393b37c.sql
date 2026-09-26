@@ -1,0 +1,1 @@
+SELECT ALL 52 + - col2 FROM tab1 AS cor0

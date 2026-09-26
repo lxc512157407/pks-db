@@ -1,0 +1,2 @@
+ALTER TABLE test ALTER blabla DROP DEFAULT
+----

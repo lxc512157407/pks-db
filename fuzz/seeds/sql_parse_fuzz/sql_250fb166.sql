@@ -1,0 +1,1 @@
+SELECT * FROM '{TEST_DIR}/unsigned.parquet' WHERE d=42

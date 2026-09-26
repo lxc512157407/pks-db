@@ -1,0 +1,1 @@
+SELECT DISTINCT - col2 * - 58 - - - col2 AS col0 FROM tab1 AS cor0

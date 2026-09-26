@@ -1,0 +1,1 @@
+SELECT + + col1 + 45 / 1 AS col2 FROM tab0 cor0

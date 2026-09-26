@@ -1,0 +1,1 @@
+SELECT list_max(dt), list_max(t) FROM five_dates_tz

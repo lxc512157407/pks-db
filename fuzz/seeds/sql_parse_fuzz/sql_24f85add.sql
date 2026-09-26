@@ -1,0 +1,1 @@
+SELECT strftime(d, '%W') FROM dates ORDER BY d

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(27,872,317.26,'ggqlm',979,206.47,'mmnyc')

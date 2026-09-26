@@ -1,0 +1,1 @@
+SELECT 92 - - + 76 * + 94 AS col1, - 34 * + COUNT ( - 42 ) AS col2

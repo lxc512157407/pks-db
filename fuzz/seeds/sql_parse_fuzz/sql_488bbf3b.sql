@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE (32.51 < col1)

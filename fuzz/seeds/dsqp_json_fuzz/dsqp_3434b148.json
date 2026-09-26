@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "TOAST_3B_UTF8", "data": [{"col1": 1, "col2": "x"}]}

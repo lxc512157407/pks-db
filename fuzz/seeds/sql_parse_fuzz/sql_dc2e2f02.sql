@@ -1,0 +1,1 @@
+SELECT DISTINCT - col0 + - col2 * + 31 + + 65 DIV + 9 AS col2 FROM tab2

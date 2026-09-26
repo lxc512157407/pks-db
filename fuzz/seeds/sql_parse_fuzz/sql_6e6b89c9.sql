@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,669,293.27,'vcyum',862,415.14,'nbutk')

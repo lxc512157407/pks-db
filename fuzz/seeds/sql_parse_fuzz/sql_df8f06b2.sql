@@ -1,0 +1,1 @@
+SELECT + tab1.col0 * col2 + ( + col2 ) FROM tab1

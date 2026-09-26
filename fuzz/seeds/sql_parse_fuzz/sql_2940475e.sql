@@ -1,0 +1,1 @@
+SELECT - + COUNT ( * ) + - ( 56 ) + - 74 AS col2

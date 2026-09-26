@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col1 IN (16.33,41.35,62.14,76.53,3.57) OR (col0 IS NULL) AND col1 = 24.52 OR (col0 > 61) AND col1 > 81.49 AND col0 >= 23 AND col3 < 57 OR col0 = 78

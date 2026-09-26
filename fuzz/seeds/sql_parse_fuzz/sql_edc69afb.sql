@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(55,856,726.11,'aiuec',52,492.86,'iqpix')

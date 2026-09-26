@@ -1,0 +1,1 @@
+create table integers_copy as select * from integers

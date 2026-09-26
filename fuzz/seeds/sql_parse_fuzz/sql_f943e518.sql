@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM t1 WHERE problem IS NULL

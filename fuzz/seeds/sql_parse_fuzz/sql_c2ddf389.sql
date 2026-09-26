@@ -1,0 +1,1 @@
+SELECT ALL 7 AS col0, 53 * - COUNT( + - 3 )

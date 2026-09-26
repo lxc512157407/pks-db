@@ -1,0 +1,1 @@
+select currval('backup.main.seq')

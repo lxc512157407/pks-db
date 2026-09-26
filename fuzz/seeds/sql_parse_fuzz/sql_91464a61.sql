@@ -1,0 +1,1 @@
+INSERT INTO myschema.t2 VALUES (1), (2)

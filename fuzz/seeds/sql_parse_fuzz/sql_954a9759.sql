@@ -1,0 +1,1 @@
+SELECT to_json(1::HUGEINT << 100)

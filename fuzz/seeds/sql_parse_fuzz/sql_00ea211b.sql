@@ -1,0 +1,1 @@
+INSERT INTO tbl_6500 VALUES (1, 100), (2, 200)

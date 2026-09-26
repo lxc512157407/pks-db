@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,17,56.83,'fiadm',34,31.28,'soyrl')

@@ -1,0 +1,1 @@
+SELECT COUNT( * ) * - ( 7 ) DIV COUNT( * ) + 27 AS col1

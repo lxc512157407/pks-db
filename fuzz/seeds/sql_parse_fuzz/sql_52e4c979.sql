@@ -1,0 +1,1 @@
+SELECT DISTINCT col0 AS col2 FROM tab1 WHERE 7 NOT IN ( col1 * - col2 + + 2 )

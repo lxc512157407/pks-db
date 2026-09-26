@@ -1,0 +1,1 @@
+SELECT 91 + - MAX ( + 92 ) + + COUNT ( * ) AS col2

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(36,91,457.88,'nqger',635,608.32,'vfkbv')

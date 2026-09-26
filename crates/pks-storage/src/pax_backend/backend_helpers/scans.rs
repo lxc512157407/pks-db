@@ -1,0 +1,199 @@
+use super::*;
+impl PaxBackend {
+    /// 全表扫描
+    pub(crate) fn do_scan(&self, table: &str) -> PksResult<Vec<Row>> {
+        self.promote_warm_blocks(table);
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("table {} not found", table)));
+        };
+        let t = table_arc.lock();
+        Ok(t.scan_all())
+    }
+    /// 投影扫描
+    pub(crate) fn do_scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
+        self.promote_warm_blocks(table);
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("table {} not found", table)));
+        };
+        let t = table_arc.lock();
+        Ok(t.scan_projected(fields))
+    }
+    /// 过滤扫描（支持 GPU 加速）
+    pub(crate) fn do_scan_filtered(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
+        self.promote_warm_blocks(table);
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("table {} not found", table)));
+        };
+        let t = table_arc.lock();
+        // GPU 路径只扫列存 blocks（build_rows_from_gpu_indices 以块内行号为
+        // 索引域），buffer/buffer_compact 未旋转行不在其输入——命中后必须
+        // 补扫行缓冲区再返回，否则未满 BLOCK_SIZE 的最新行全部漏掉
+        // （SLT index/delete 实锤：块内行 ≥5000 触发 GPU 后，DELETE 的
+        // scan_filtered 漏 buffer 行 → 漏删 → 后续查询读到"复活"行）。
+        if let Some(mut gpu_rows) = self.gpu_scan_filtered(&t, filters) {
+            gpu_rows.extend(t.scan_buffer_filtered(filters));
+            return Ok(gpu_rows);
+        }
+        Ok(t.scan_filtered(filters))
+    }
+    /// 过滤+投影组合扫描（命中行只组装投影列）
+    pub(crate) fn do_scan_filtered_projected(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
+        self.promote_warm_blocks(table);
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("table {} not found", table)));
+        };
+        let t = table_arc.lock();
+        // GPU 路径暂不支持投影组合，退化为全列过滤（buffer 补扫同上）
+        if let Some(mut gpu_rows) = self.gpu_scan_filtered(&t, filters) {
+            gpu_rows.extend(t.scan_buffer_filtered(filters));
+            return Ok(gpu_rows);
+        }
+        Ok(t.scan_filtered_projected(filters, fields))
+    }
+    /// 原始二进制扫描
+    pub(crate) fn do_scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("table {} not found", table)));
+        };
+        let t = table_arc.lock();
+        let rows = t.scan_all();
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let key = row.key;
+                let mut buf = Vec::with_capacity(row.values.len() * 16);
+                for val in row.values.iter() {
+                    pks_common::binary_codec::encode_value_to_bytes(val, &mut buf);
+                }
+                (key, buf)
+            })
+            .collect())
+    }
+    /// 范围扫描（利用 key_index 避免全表扫描）
+    pub(crate) fn do_scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
+        self.promote_warm_blocks(table);
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("table {} not found", table)));
+        };
+        let t = table_arc.lock();
+        let matched_keys: Vec<i64> = t.key_index.collect_keys(|k| k >= start && k <= end);
+        let mut rows = Vec::with_capacity(matched_keys.len());
+        for key in matched_keys {
+            if let Some(row) = t.get(key) {
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+    /// 全表扫描 bitcask 热区
+    pub(crate) fn scan_bitcask(&self, table: &str) -> PksResult<Vec<Row>> {
+        StorageBackend::scan(&self.bitcask, table)
+    }
+    /// 投影扫描 bitcask 热区
+    pub(crate) fn scan_projected_bitcask(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
+        StorageBackend::scan_projected(&self.bitcask, table, fields)
+    }
+    /// 过滤扫描 bitcask 热区
+    pub(crate) fn scan_filtered_bitcask(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
+        StorageBackend::scan_filtered(&self.bitcask, table, filters)
+    }
+    /// 过滤+投影扫描 bitcask 热区（P0 修复：scan_filtered_projected 合并时
+    /// 热区返回全列导致投影错位——SELECT name 返回整行。修复：热区结果
+    /// 按投影列裁剪后再 merge）。
+    pub(crate) fn scan_filtered_projected_bitcask(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
+        let full_rows = StorageBackend::scan_filtered(&self.bitcask, table, filters)?;
+        if full_rows.is_empty() {
+            return Ok(full_rows);
+        }
+        // 按 fields 裁剪列：只保留目标列，顺序按 fields
+        let projected_fn: Arc<Vec<String>> = Arc::new(fields.iter().cloned().collect());
+        let mut projected = Vec::with_capacity(full_rows.len());
+        for row in full_rows {
+            let full_fn = &row.field_names;
+            let mut values = SmallVec::<[CompactValue; 8]>::new();
+            for fname in fields.iter() {
+                if let Some(idx) = full_fn.iter().position(|n| n == fname) {
+                    if let Some(v) = row.values.get(idx).cloned() {
+                        values.push(v);
+                    } else {
+                        values.push(CompactValue::Null);
+                    }
+                } else {
+                    values.push(CompactValue::Null);
+                }
+            }
+            projected.push(Row {
+                key: row.key,
+                field_names: projected_fn.clone(),
+                values,
+            });
+        }
+        Ok(projected)
+    }
+    /// 原始二进制扫描 bitcask 热区
+    pub(crate) fn scan_raw_bitcask(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+        StorageBackend::scan_raw(&self.bitcask, table)
+    }
+    /// 带格式字节的原始扫描 bitcask 热区
+    pub(crate) fn scan_raw_fmt_bitcask(&self, table: &str) -> PksResult<Vec<(i64, u8, Vec<u8>)>> {
+        self.bitcask.scan_raw_fmt_impl(table)
+    }
+    /// 范围扫描 bitcask 热区
+    pub(crate) fn scan_range_bitcask(
+        &self,
+        table: &str,
+        start: i64,
+        end: i64,
+    ) -> PksResult<Vec<Row>> {
+        StorageBackend::scan_range(&self.bitcask, table, start, end)
+    }
+    /// 合并 pax 和 bitcask 的行，bitcask 数据优先（更新更及时）。
+    ///
+    /// P0 修复（原 T2/A2）：原实现把全部行 drain 进 HashMap 再倒出——
+    /// 60 万行两次全量移动 + N 次 hash，且 `into_values` 顺序未指定导致
+    /// 无 ORDER BY 的查询行序不稳定、LIMIT 结果集抖动。
+    /// 改为：热区 key 集合原地 retain 剔除 base 旧行 + 热区行追加尾部。
+    /// base 原序保持，热区行（新写）追加——确定性行序，O(N) 单遍。
+    pub(crate) fn merge_rows_by_key(base: &mut Vec<Row>, hot: Vec<Row>) {
+        if hot.is_empty() {
+            return;
+        }
+        if base.is_empty() {
+            *base = hot;
+            return;
+        }
+        let hot_keys: std::collections::HashSet<i64> = hot.iter().map(|r| r.key).collect();
+        base.retain(|r| !hot_keys.contains(&r.key));
+        base.extend(hot);
+    }
+    /// 合并 pax 和 bitcask 的原始行，bitcask 优先
+    pub(crate) fn merge_raw_by_key(base: &mut Vec<(i64, Vec<u8>)>, hot: Vec<(i64, Vec<u8>)>) {
+        let mut map: HashMap<i64, Vec<u8>> = base.drain(..).collect();
+        for (k, v) in hot {
+            map.insert(k, v);
+        }
+        base.extend(map);
+    }
+}

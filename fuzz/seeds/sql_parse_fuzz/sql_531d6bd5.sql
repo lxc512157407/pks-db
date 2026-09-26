@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(19,486,626.32,'vgvmw',932,296.58,'kafea')

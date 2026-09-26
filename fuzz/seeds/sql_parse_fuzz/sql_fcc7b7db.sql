@@ -1,0 +1,1 @@
+DELETE FROM tab3 WHERE (col0 > 68)

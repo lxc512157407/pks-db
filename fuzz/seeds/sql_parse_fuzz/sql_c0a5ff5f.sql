@@ -1,0 +1,1 @@
+SELECT + 69 AS col0 FROM tab1, tab1 AS cor0

@@ -1,0 +1,1 @@
+create or replace table t as (from values ('a' || chr(0) || 'b') t(i))

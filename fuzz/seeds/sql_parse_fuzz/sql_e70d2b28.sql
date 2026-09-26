@@ -1,0 +1,1 @@
+CREATE VIEW view_3_tab0_153 AS SELECT pk FROM view_1_tab0_153

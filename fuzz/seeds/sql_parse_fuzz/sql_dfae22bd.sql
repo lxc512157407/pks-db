@@ -1,0 +1,1 @@
+SELECT ALL COALESCE ( COUNT ( * ), + 59 )

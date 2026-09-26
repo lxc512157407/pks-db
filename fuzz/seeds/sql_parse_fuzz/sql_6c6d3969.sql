@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE 71 < col0 AND (40 < col0 OR (84 <= col3 OR col3 IN (71,95,25,20) OR 15 >= col0))

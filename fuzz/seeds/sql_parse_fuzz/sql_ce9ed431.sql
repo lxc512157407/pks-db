@@ -1,0 +1,1 @@
+SELECT ( - 62 ) * 92 + + - 14, + CASE + 77 WHEN - + 73 + + 57 THEN + + 38 ELSE + 22 END AS col0

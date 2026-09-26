@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "\\+\\ 25\\ BETWEEN\\ 97\\ \\*\\ \\-\\ col0"}}

@@ -1,0 +1,1 @@
+SELECT DISTINCT ( 47 ) + col1 AS col2 FROM tab0 AS cor0

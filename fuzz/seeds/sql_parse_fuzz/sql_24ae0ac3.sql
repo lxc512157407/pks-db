@@ -1,0 +1,1 @@
+SELECT pk FROM ( SELECT pk, col0 FROM tab1 WHERE ((col0 <= 62)) ) AS tab1_660

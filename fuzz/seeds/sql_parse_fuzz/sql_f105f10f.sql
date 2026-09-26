@@ -1,0 +1,1 @@
+SELECT count(*) FROM month_ts WHERE month(ts) = 5

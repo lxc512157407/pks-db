@@ -1,0 +1,1 @@
+select try_cast('99999999-01-01' as date)

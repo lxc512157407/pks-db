@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(44,164,31.67,'mccwd',535,750.70,'sonff')

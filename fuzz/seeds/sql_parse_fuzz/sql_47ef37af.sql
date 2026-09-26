@@ -1,0 +1,5 @@
+CREATE TABLE integers(
+	i INT UNIQUE,
+	j INT DEFAULT 0,
+	k INT DEFAULT 0
+)

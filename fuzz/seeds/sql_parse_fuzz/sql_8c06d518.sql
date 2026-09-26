@@ -1,0 +1,1 @@
+SELECT - COALESCE ( + COUNT ( * ), - 78 ) + 91 AS col2

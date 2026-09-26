@@ -1,0 +1,1 @@
+SELECT * FROM tab3 WHERE 59 * + + col4 BETWEEN 22 AND 4

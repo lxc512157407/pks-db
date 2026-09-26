@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(47,1040,1033.10,'nmgeg',1037,1052.91,'txzdj')

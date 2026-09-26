@@ -1,0 +1,2 @@
+SELECT i::DECIMAL(18,16)::UTINYINT FROM utinyints ORDER BY i
+----

@@ -1,0 +1,1 @@
+SELECT ALL - col1 * + CAST ( + col0 * col1 AS REAL ) FROM tab2 AS cor0

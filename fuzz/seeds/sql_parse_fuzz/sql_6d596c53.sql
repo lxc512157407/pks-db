@@ -1,0 +1,1 @@
+SELECT DISTINCT - COUNT ( * ) / SUM ( + col2 ) FROM tab0

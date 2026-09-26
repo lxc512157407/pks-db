@@ -1,0 +1,1 @@
+SELECT - ( ( 20 ) ) AS col0 FROM tab2 AS cor0 WHERE NULL = NULL

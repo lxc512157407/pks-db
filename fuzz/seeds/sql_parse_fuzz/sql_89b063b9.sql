@@ -1,0 +1,1 @@
+SELECT - - 5 * tab1.col2 * tab1.col2 FROM tab1 GROUP BY tab1.col2

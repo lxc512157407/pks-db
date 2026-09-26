@@ -1,0 +1,1 @@
+SELECT dayname(ts), monthname(ts) from timestamps

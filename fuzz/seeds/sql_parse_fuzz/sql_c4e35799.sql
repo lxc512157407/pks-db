@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(30,664,798.97,'bpljv',306,684.77,'ogpbc')

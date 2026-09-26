@@ -1,0 +1,1 @@
+SELECT + CAST ( + COUNT ( * ) AS INTEGER ) * + - 42 AS col2

@@ -1,0 +1,1 @@
+SELECT + 0 AS col2, COUNT ( * ) * + 11 AS col1

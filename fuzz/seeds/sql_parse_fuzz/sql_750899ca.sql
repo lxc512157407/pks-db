@@ -1,0 +1,1 @@
+INSERT INTO t VALUES (2, 'merge_20', 20), (3, 'merge_30', 30)

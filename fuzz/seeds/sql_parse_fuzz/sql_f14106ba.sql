@@ -1,0 +1,1 @@
+SELECT + - COUNT( - 22 ) + 18

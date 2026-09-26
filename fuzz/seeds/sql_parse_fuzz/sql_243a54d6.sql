@@ -1,0 +1,1 @@
+select TRANSLATE('abcde', 'aabcc', '14235')

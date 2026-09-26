@@ -1,0 +1,1 @@
+SELECT ALL col2 * col2 DIV 56 + col1 AS col2 FROM tab0 AS cor0

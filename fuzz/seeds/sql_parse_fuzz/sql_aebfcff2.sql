@@ -1,0 +1,1 @@
+SELECT - - 24 DIV - 81 + - COALESCE ( 26, ( - 67 ) ) DIV 20

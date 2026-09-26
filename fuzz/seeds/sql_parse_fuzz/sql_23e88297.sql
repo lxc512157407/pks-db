@@ -1,0 +1,1 @@
+SELECT COUNT(DISTINCT variant_typeof(typed_value)) > 1 FROM duckdb_settings()

@@ -1,0 +1,1 @@
+SELECT nextval('test_sequence')

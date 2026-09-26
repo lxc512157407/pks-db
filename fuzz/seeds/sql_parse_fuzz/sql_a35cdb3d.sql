@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(93,7573,4686.43,'gdwfo',2829,4738.63,'dnlsz')

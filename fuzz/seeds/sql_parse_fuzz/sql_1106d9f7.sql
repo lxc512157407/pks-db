@@ -1,0 +1,1 @@
+SELECT ALL 31 + + CAST ( NULL AS INTEGER ) + - 55 / COUNT ( * ) * + - 80 / 72 + + 6 / - ( 62 ) + + CASE - - ( - COUNT ( * ) ) WHEN + 35 THEN + 11 WHEN + + 91 THEN - 0 ELSE NULL END AS col0, - 44 col1

@@ -1,0 +1,1 @@
+SELECT - 24 + - + 45 AS col1, - 7 + 45 AS col2

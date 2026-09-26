@@ -1,0 +1,1 @@
+SELECT ALL - COALESCE ( - - 65, - 54, - 92 ) / - 6 AS col0

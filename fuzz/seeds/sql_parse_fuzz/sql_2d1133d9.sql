@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab2 WHERE (((col3 >= 420) OR col3 <= 614 OR col1 <= 720.18)) ORDER BY 2 DESC,1

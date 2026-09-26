@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE NOT (col1 < 58.33 OR (((col3 <= 45 AND col3 BETWEEN 34 AND 27 OR col0 >= 81 AND col1 = 84.30 OR (col0 > 6 OR (col3 <= 52) OR col1 < 43.21)) AND col3 > 52 OR col1 < 82.89 AND col0 >= 11 AND col3 < 62 OR ((col4 IS NULL)))))

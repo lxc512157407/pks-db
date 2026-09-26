@@ -1,0 +1,1 @@
+SELECT + CAST ( NULL AS INTEGER ) AS col0, COUNT ( * ) * 1 AS col1

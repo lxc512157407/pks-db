@@ -1,0 +1,1 @@
+SELECT - col4 AS col2 FROM tab0 AS cor0 WHERE - col0 * + 76 IS NULL

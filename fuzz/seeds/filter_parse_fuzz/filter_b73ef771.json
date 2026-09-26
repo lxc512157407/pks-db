@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NULL\\ NOT\\ BETWEEN\\ col2\\ \\*\\ 89\\ \\*\\ \\-\\ col2\\ \\*\\ 84\\ \\+\\ col2\\ /\\ 75"}}

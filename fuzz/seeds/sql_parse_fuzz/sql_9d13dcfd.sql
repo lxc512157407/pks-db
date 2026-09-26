@@ -1,0 +1,1 @@
+SELECT ALL - ( - - MIN( + col0 ) ) * 48 FROM tab2 AS cor0

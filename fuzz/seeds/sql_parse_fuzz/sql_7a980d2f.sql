@@ -1,0 +1,1 @@
+SELECT DISTINCT + 94 + - tab2.col2 + - col2 * + ( col2 ) FROM tab2

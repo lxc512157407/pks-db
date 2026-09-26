@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE col3 >= 80 AND col4 IN (61.72,75.89,91.69,68.74) OR (((((col4 >= 34.44 OR col0 IN (71,41,18,46,43) AND (col3 > 22)))) AND (col0 >= 55 OR (col3 > 10))) OR col3 IN (29,14,2,22,54,10) AND col1 > 40.1) AND (col4 > 38.77)

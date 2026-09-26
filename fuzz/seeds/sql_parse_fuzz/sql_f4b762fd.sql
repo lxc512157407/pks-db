@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE (42 < col0) AND 98 > col0 AND 38 < col3 AND 3.33 = col1 OR col0 IN (92,17,95,41)

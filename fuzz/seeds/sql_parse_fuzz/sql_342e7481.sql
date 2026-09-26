@@ -1,0 +1,1 @@
+SELECT DISTINCT - 36 * + col2 + ( + 31 ) FROM tab1 AS cor0

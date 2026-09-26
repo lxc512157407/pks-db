@@ -1,0 +1,1 @@
+select typeof(ts), ts from read_json_auto('{TEMP_DIR}/iso8601_offset_spellings.json') order by ts

@@ -1,0 +1,1 @@
+SELECT DISTINCT - 57 + - COUNT( + col2 ) - COUNT( DISTINCT + ( + col2 ) ) * + 84 col0 FROM tab2

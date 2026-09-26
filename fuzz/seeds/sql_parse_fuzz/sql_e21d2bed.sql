@@ -1,0 +1,1 @@
+SELECT count(*) > 1 FROM glob('{TEST_DIR}/async_lifecycle_rotate/*.parquet')

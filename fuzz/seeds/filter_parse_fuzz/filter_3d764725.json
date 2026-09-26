@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "\\+\\ \\-\\ 99\\ IS\\ NOT\\ NULL"}}

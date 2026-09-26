@@ -1,0 +1,1 @@
+SELECT 28 + + - col0 FROM tab2 AS cor0 WHERE NOT NULL IS NULL

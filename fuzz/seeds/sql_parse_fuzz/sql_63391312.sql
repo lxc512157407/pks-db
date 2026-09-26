@@ -1,0 +1,1 @@
+INSERT INTO t1 values (['h', NULL], '4:'), (['i', 'j'], '5:')

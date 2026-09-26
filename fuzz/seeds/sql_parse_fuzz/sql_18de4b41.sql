@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab0 WHERE (((col4 = 582.27)) AND ((((col4 >= 825.23 OR col1 <= 899.12))))) OR col0 > 345 AND col4 >= 318.92 ORDER BY 1

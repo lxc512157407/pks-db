@@ -1,0 +1,1 @@
+SELECT + col0 / ( - 96 ) FROM tab1 cor0

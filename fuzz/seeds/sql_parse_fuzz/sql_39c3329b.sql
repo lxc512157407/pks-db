@@ -1,0 +1,1 @@
+select database_name, schema_name, comment from duckdb_indexes() where index_name='test_index' order by comment

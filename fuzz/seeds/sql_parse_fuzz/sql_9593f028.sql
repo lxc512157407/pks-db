@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(33,109,590.62,'gcxlc',594,901.11,'jrecx')

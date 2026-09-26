@@ -1,0 +1,1 @@
+SELECT DISTINCT 90, + ( - col1 ) AS col1 FROM tab0

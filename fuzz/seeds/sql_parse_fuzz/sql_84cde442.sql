@@ -1,0 +1,1 @@
+SELECT ALL - col1 * col1 / ( col0 ) col0 FROM tab0

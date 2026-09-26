@@ -1,0 +1,1 @@
+SELECT - - NULLIF ( + + COUNT( * ), - 97 + + - COUNT( * ) )

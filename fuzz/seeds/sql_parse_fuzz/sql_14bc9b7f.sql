@@ -1,0 +1,1 @@
+SELECT ALL + col0 / - CAST ( NULL AS REAL ) FROM tab0

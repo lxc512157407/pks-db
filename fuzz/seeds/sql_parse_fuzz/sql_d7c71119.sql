@@ -1,0 +1,1 @@
+SELECT id FROM pats WHERE s ILIKE pat ORDER BY id

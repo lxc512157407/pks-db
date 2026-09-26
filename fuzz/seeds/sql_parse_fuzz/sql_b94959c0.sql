@@ -1,0 +1,1 @@
+SELECT ALL + - col1 * col1 + 20 FROM tab0 AS cor0

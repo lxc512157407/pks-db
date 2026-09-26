@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(82,321,404.39,'ceglg',822,479.77,'dldlr')

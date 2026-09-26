@@ -1,0 +1,1 @@
+CREATE VIEW quote AS FROM '{TEST_DIR}/quote/**/*.parquet'

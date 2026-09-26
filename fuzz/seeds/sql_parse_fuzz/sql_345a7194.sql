@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(3,777,978.25,'irrsn',724,849.91,'npnef')

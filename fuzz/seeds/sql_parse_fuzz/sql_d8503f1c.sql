@@ -1,0 +1,1 @@
+SELECT - ( 36 ) * + + SUM ( ALL - col0 ) AS col5 FROM tab4 cor0 WHERE + col1 * + col4 IS NOT NULL

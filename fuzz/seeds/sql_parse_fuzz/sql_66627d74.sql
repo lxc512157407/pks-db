@@ -1,0 +1,1 @@
+SELECT regexp_extract_all('abcd', 'a(bc)*d', ['g1']) AS res

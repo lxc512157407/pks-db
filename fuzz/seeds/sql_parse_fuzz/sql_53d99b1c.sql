@@ -1,0 +1,1 @@
+SELECT DISTINCT col2, 69 - col0 AS col1 FROM tab1 WHERE NOT NULL IN ( col0, col2 )

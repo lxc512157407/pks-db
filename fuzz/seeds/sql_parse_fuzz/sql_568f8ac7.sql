@@ -1,0 +1,1 @@
+INSERT INTO t5 VALUES(5,4,'table t5 row 5')

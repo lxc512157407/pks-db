@@ -1,0 +1,1 @@
+SELECT ALL 83 + - - 32 + - col0 FROM tab0

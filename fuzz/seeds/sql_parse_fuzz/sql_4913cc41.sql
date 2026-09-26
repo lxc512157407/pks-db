@@ -1,0 +1,1 @@
+SELECT col2 + col2 * CAST ( NULL AS REAL ) FROM tab2

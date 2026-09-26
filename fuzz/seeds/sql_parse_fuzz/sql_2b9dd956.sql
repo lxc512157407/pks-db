@@ -1,0 +1,1 @@
+SELECT ALL - + tab2.col0 AS col0 FROM tab2 GROUP BY tab2.col0

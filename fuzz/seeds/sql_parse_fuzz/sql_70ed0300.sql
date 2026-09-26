@@ -1,0 +1,6 @@
+WITH t(i) AS MATERIALIZED (
+	SELECT i
+	FROM range(10000) tbl(i)
+	ORDER BY i DESC
+)
+SELECT i FROM t LIMIT 5

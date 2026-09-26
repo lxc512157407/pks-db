@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(59,1307,3800.22,'lgmgy',8950,6874.80,'iorpz')

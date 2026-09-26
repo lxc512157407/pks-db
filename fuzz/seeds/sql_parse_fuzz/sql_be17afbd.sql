@@ -1,0 +1,1 @@
+SELECT DISTINCT * FROM tab1 WHERE NOT - col1 * - col2 IS NULL

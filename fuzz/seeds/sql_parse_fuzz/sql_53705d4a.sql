@@ -1,0 +1,1 @@
+INSERT INTO test VALUES (14, 11, 'bla')

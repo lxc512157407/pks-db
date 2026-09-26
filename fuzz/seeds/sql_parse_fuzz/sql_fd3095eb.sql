@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(47,625,939.36,'uoiyj',288,627.59,'fzcii')

@@ -1,0 +1,1 @@
+SELECT struct_values(col) FROM filtered_struct_values WHERE idx % 2 != 0 ORDER BY idx

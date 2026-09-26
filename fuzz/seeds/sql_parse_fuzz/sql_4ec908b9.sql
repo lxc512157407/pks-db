@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE col0 > 577 ORDER BY 1

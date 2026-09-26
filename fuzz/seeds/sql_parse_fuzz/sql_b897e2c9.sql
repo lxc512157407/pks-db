@@ -1,0 +1,1 @@
+SELECT - 83 + - COUNT( * ) + + 19 AS col2, 11 + - 59 * + 49 * - 8 + - 49 AS col1

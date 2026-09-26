@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE (col0 > 649) ORDER BY 2

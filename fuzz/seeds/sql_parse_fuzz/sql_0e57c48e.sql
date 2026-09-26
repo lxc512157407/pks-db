@@ -1,0 +1,1 @@
+EXECUTE remove_stmt('$.a')

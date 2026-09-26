@@ -1,0 +1,1 @@
+SELECT - 40 * 67 DIV 98 DIV 3 AS col1

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(48,199,163.73,'xmxfm',205,593.86,'yweng')

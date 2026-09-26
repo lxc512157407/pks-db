@@ -1,0 +1,1 @@
+SELECT ALL - - COUNT( + 7 ) col1

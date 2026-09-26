@@ -1,0 +1,1 @@
+SELECT DISTINCT - ( + - COUNT( * ) ) + + CAST( 53 AS SIGNED ) FROM tab2 AS cor0

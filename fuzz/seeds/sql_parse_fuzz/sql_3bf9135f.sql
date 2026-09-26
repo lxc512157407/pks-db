@@ -1,0 +1,1 @@
+SELECT * FROM tab0 cor0 WHERE NOT - 58 + + col2 IS NULL

@@ -1,0 +1,1 @@
+SELECT + 10 * + 51 / 27 - + CAST ( NULL AS INTEGER )

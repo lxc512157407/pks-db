@@ -1,0 +1,1 @@
+INSERT INTO strings_with_null VALUES ('aba'), (NULL), ('ababa')

@@ -1,0 +1,1 @@
+SELECT + COUNT( * ) - - NULLIF ( + - 79, 41 - + 91 ) + - CASE + - 75 WHEN + NULLIF ( - - COUNT( * ), 49 ) THEN NULL ELSE - + 93 END * - - 70 + + COUNT( * )

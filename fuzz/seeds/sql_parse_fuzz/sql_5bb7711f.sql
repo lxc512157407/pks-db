@@ -1,0 +1,1 @@
+select count(file) from glob('./data/csv/afl/3977/*')

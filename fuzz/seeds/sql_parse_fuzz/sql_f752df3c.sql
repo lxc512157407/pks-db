@@ -1,0 +1,1 @@
+SELECT + col2 AS col3 FROM tab2 AS cor0 WHERE NOT NULL IS NULL

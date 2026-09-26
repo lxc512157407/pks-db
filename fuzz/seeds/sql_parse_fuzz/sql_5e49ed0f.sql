@@ -1,0 +1,1 @@
+SELECT + col2 + - CAST( - 12 AS SIGNED ) AS col0 FROM tab0 AS cor0

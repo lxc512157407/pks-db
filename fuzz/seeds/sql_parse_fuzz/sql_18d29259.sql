@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(26,2020,1473.11,'umjyk',3050,9823.76,'rsoed')

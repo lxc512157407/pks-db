@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(33,638,230.80,'povuz',215,887.96,'unamg')

@@ -1,0 +1,1 @@
+FROM read_csv('{DATA_DIR}/csv/comments/only_midline.csv', comment = '#')

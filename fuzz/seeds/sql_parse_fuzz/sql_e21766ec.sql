@@ -1,0 +1,1 @@
+EXPLAIN SELECT g, max(x) AS m FROM t GROUP BY g HAVING m < 0

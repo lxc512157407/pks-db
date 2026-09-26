@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(41,220,642.5,'dbsmv',569,149.72,'wburv')

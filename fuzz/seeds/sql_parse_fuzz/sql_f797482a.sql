@@ -1,0 +1,1 @@
+SELECT - COALESCE ( 14, 79 ) DIV + 3 AS col0

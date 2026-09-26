@@ -1,0 +1,1 @@
+COPY (SELECT i AS a, i%10 AS b, i%100 AS c FROM range(100000) t(i)) TO '{TEST_DIR}/af_cross_2.parquet'

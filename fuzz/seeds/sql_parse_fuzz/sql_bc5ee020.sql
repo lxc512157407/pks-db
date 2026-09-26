@@ -1,0 +1,1 @@
+SELECT ALL 37 FROM tab2 AS cor0 GROUP BY cor0.col0

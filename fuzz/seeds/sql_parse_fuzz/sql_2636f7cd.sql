@@ -1,0 +1,1 @@
+SELECT {'x': 'duck', 'y': 1} IS DISTINCT FROM {'x': 'duck', 'y': 1}

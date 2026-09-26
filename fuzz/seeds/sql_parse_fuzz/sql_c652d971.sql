@@ -1,0 +1,1 @@
+SELECT ALL NULLIF ( - + 84, + COUNT( * ) )

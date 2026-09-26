@@ -1,0 +1,1 @@
+SELECT ALL - - 41 AS col2

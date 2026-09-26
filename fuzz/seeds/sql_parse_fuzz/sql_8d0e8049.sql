@@ -1,0 +1,1 @@
+SELECT date_part('era', d::TIMESTAMP) FROM dates

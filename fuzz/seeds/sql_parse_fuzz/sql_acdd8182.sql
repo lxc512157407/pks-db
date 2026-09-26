@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE (col0 >= 20 OR (col4 > 53.66)) ORDER BY 1 DESC

@@ -1,0 +1,1 @@
+INSERT INTO list_of_list VALUES ([NULL], [NULL])

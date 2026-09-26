@@ -1,0 +1,1 @@
+SELECT DISTINCT 64 * ( - + 83 ) + - 88 + + + COUNT( * ) * - 77 DIV 55 AS col1

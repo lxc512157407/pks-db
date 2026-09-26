@@ -1,0 +1,1 @@
+SELECT DISTINCT + 79 + col0 AS col1 FROM tab1 AS cor0

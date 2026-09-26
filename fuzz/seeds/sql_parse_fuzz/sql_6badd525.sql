@@ -1,0 +1,1 @@
+SELECT ALL + col2 + 95 FROM tab1 cor0

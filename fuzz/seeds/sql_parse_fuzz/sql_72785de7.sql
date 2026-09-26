@@ -1,0 +1,1 @@
+SELECT DISTINCT + MIN( ALL 6 ) AS col0

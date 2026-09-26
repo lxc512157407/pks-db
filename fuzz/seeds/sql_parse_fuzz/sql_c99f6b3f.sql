@@ -1,0 +1,1 @@
+SELECT ALL + 4 * 15 DIV - 98 * - 93 AS col2

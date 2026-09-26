@@ -1,0 +1,1 @@
+SELECT HASH(m) FROM maps

@@ -1,0 +1,1 @@
+SELECT strip_accents('hello'), strip_accents('héllo')

@@ -1,0 +1,1 @@
+SELECT ALL 46 * CASE - + 20 WHEN - CAST( NULL AS SIGNED ) * + 66 + 40 THEN + COUNT( * ) + - 46 END * + 38 + + 79 AS col1

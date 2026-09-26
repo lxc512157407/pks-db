@@ -1,0 +1,1 @@
+create table issue1472 (permno real, date date, ret real)

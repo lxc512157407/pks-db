@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "col0\\ \\*\\ 69\\ \\*\\ 21\\ BETWEEN\\ \\-\\ col2\\ \\*\\ \\+\\ col1"}}

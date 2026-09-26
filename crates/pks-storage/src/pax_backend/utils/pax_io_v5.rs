@@ -688,6 +688,30 @@ impl Drop for VarZstdOff {
 
 /// VAR 数据段 zstd 选择性压缩：产出 [raw_len u32][comp_len u32][zstd 流]。
 /// 小段（<512B）与负收益（压不下去）原样返回（false = 未压，走旧格式）。
+/// 二十七期：v5 VAR 读侧 zstd 解压上下文 thread_local 复用（v4 侧
+/// with_zstd_decompressor 的 v5 对应件——此前 v5 接线漏了，每次裸调用
+/// 新建 DCtx）。rayon 并行解码各线程独立一份，无争抢。
+fn with_v5_zstd<T>(
+    f: impl FnOnce(&mut zstd::bulk::Decompressor<'static>) -> io::Result<T>,
+) -> io::Result<T> {
+    thread_local! {
+        static DECOMP: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    DECOMP.with(|cell| {
+        let mut g = cell.borrow_mut();
+        let decomp = match g.as_mut() {
+            Some(d) => d,
+            None => {
+                let nd = zstd::bulk::Decompressor::new()
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                g.insert(nd)
+            }
+        };
+        f(decomp)
+    })
+}
+
 fn try_zstd_var(data: Vec<u8>) -> (Vec<u8>, bool) {
     // PKS_VAR_ZSTD=0 逃生门（写侧；读侧按帧 flags 位分派，旧帧不受影响）
     if std::env::var("PKS_VAR_ZSTD").as_deref() == Ok("0") {
@@ -765,6 +789,21 @@ pub fn v5_lane_snapshot() -> Vec<(&'static str, u64, u64, u64, u64)> {
             )
         })
         .collect()
+}
+
+/// 二十七期 VAR 区级仪表：offsets/validity/zstd/构造 四段耗时（进程级）
+pub static V5_VAR_SEG_NS: [AtomicU64; 4] = [
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+];
+
+/// 区级快照：(offsets, validity, zstd, build) ns
+pub fn v5_var_seg_snapshot() -> [u64; 4] {
+    [
+        V5_VAR_SEG_NS[0].load(Ordering::Relaxed),
+        V5_VAR_SEG_NS[1].load(Ordering::Relaxed),
+        V5_VAR_SEG_NS[2].load(Ordering::Relaxed),
+        V5_VAR_SEG_NS[3].load(Ordering::Relaxed),
+    ]
 }
 
 // 逐车道【解码】计时（读路径；与上面的写入侧车道仪表正交）——
@@ -1490,26 +1529,41 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             }
             let codes = &data[pos..pos + data_count];
             pos += data_count;
-            // 展开回 VarLenBuffer（与 v4 dict 读侧同款内存形态）
+            // 展开回 VarLenBuffer（与 v4 dict 读侧同款内存形态）。
+            // 二十八期：两遍展开——第一遍量总字节（纯码本查长，无写内存），
+            // 第二遍精确预分配后拷贝。原单遍 Vec::new() 倍增重分配在
+            // 1024 行 × ~10B 值场景 ~10 次重分配+全量搬运（DICT 车道
+            // 5.4us/帧 的主税之一）。语义逐字节不变（同码同序同展开）。
+            let lens: Vec<u8> = codebook.iter().map(|v| v.len() as u8).collect();
+            let mut total = 0usize;
+            {
+                // 第一遍：仅 null/码域校验 + 总长累计（null 行 0 字节）
+                for (i, &c) in codes.iter().enumerate() {
+                    let is_null = has_validity && vbitmap[i / 8] & (1 << (i % 8)) != 0;
+                    if is_null {
+                        if c != 0 {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("v5 dict null row {i} code {c} != 0"),
+                            ));
+                        }
+                    } else {
+                        if c == 0 || c as usize > distinct {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("v5 dict code {c} out of 1..={distinct}"),
+                            ));
+                        }
+                        total += lens[c as usize - 1] as usize;
+                    }
+                }
+            }
             let mut offsets = Vec::with_capacity(data_count + 1);
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(total);
             offsets.push(0u32);
             for (i, &c) in codes.iter().enumerate() {
                 let is_null = has_validity && vbitmap[i / 8] & (1 << (i % 8)) != 0;
-                if is_null {
-                    if c != 0 {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!("v5 dict null row {i} code {c} != 0"),
-                        ));
-                    }
-                } else {
-                    if c == 0 || c as usize > distinct {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!("v5 dict code {c} out of 1..={distinct}"),
-                        ));
-                    }
+                if !is_null {
                     let v = &codebook[c as usize - 1];
                     bytes.extend_from_slice(v);
                 }
@@ -1550,6 +1604,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     "v5 var offsets truncated",
                 ));
             }
+            let t_off = std::time::Instant::now();
             let mut cur = offsets[0];
             for _ in 0..data_count {
                 let b = data[pos];
@@ -1569,7 +1624,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "v5 var offset overflow"))?;
                 offsets.push(cur);
             }
+            V5_VAR_SEG_NS[0].fetch_add(t_off.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            let t_val = std::time::Instant::now();
             let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 var validity")?;
+            V5_VAR_SEG_NS[1].fetch_add(t_val.elapsed().as_nanos() as u64, Ordering::Relaxed);
             // 数据段：flags.2 = zstd 压缩（BATCH-15）——[raw_len u32][comp_len u32][流]；
             // 旧帧无位 = 裸流（长度 = offsets 尾），前后兼容
             let bytes_len = *offsets.last().unwrap() as usize;
@@ -1583,8 +1641,17 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 if pos + comp_len > frame_end {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 var zstd stream truncated"));
                 }
-                let decompressed = zstd::bulk::decompress(&data[pos..pos + comp_len], raw_len)
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("v5 var zstd decompress failed: {e}")))?;
+                // 二十七期：zstd 解压上下文 thread_local 复用（v4 侧
+                // with_zstd_decompressor 同款，plan38 S4 已证收益——v5 接线
+                // 时漏了）。裸 bulk::decompress 每次新建 DCtx（~1-2us 固定
+                // 开销），VAR 帧均 ~4KB 级、解压本体仅 ~2us，上下文构建
+                // 占比近半——复用后单帧可省 30%+
+                let t_z = std::time::Instant::now();
+                let decompressed = with_v5_zstd(|dec| {
+                    dec.decompress(&data[pos..pos + comp_len], raw_len)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("v5 var zstd decompress failed: {e}")))
+                })?;
+                V5_VAR_SEG_NS[2].fetch_add(t_z.elapsed().as_nanos() as u64, Ordering::Relaxed);
                 pos += comp_len;
                 if decompressed.len() != bytes_len {
                     return Err(io::Error::new(
@@ -1603,9 +1670,11 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 pos += bytes_len;
                 b
             };
+            let t_b = std::time::Instant::now();
             let vlb = VarLenBuffer::from_raw(bytes, offsets).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "v5 var offsets invariant failed")
             })?;
+            V5_VAR_SEG_NS[3].fetch_add(t_b.elapsed().as_nanos() as u64, Ordering::Relaxed);
             let typed = match phys {
                 PHYS_STR_LOCAL => TypedColumn::Str(std::sync::Arc::new(vlb)),
                 PHYS_BYTES_LOCAL => TypedColumn::Bytes(vlb),
@@ -1714,7 +1783,17 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 sym_lens[si] = len as u8;
                 pos += len;
             }
-            let mut bytes: Vec<u8> = Vec::new();
+            // 二十九期：估容式预分配——均值 = Σsym_lens/sym_count（O(sym_count)
+            // 一次算好），capacity = data_count × 均值。二十八期两遍法不赚
+            //（第二遍扫描成本抵消——FSST 帧小）；估容式零额外扫描，纯消
+            // Vec 倍增重分配。
+            let avg_sym: usize = if sym_count > 0 {
+                sym_lens.iter().map(|&l| l as usize).sum::<usize>() / sym_count
+            } else {
+                0
+            };
+            let mut bytes: Vec<u8> = Vec::with_capacity(data_count * avg_sym);
+
             let mut offsets = Vec::with_capacity(data_count + 1);
             let mut null_bitmap_out = vec![false; data_count];
             offsets.push(0u32);

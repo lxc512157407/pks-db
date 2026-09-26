@@ -1,0 +1,1 @@
+SELECT ALL + col1 - 74 FROM tab0

@@ -1,0 +1,1 @@
+SELECT DISTINCT - - cor0.col0 / + col2 + + 65 - col0 AS col0 FROM tab0 AS cor0

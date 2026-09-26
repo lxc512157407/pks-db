@@ -1,0 +1,1 @@
+SELECT + 6 * - 45 * - ( col1 ) AS col0 FROM tab0

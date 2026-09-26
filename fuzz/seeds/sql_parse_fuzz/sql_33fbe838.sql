@@ -1,0 +1,1 @@
+DROP TABLE my_schema.log2

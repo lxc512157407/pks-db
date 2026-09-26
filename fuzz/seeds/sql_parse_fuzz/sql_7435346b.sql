@@ -1,0 +1,1 @@
+SELECT ALL + - AVG ( + - ( CAST ( NULL AS INTEGER ) ) ) AS col0

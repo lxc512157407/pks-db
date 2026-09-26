@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab1 WHERE col3 < 31 ORDER BY 2,1

@@ -1,0 +1,1 @@
+SELECT ALL 99 * + col1 + col0 + + 25 FROM tab2 AS cor0

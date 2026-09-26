@@ -1,0 +1,1 @@
+SELECT parse_dirpath('\path\to\file', 'forward_slash')

@@ -1,0 +1,4 @@
+SELECT count(*) FROM (
+  SELECT 1 FROM (SELECT t FROM ets OFFSET 0) WHERE year(t) > 2010
+  EXCEPT ALL SELECT 1 FROM ets WHERE year(t) > 2010
+)

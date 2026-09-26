@@ -1,0 +1,1 @@
+SELECT + + col0 / - 35 col2 FROM tab1 cor0

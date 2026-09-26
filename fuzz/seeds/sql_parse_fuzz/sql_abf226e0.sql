@@ -1,0 +1,1 @@
+select time '23:59:59.999999' + interval (1) day

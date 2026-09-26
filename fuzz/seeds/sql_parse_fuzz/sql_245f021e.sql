@@ -1,0 +1,1 @@
+SELECT try_cast('3 doopiedoos' as interval)

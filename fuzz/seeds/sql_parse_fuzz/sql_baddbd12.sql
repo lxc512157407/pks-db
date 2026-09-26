@@ -1,0 +1,1 @@
+SELECT - 55 + - 90 DIV 81 AS col1

@@ -1,0 +1,1 @@
+SELECT - MIN( DISTINCT + 5 ) AS col2 FROM tab1

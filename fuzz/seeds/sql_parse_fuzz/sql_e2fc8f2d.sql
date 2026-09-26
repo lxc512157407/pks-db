@@ -1,0 +1,1 @@
+SELECT - CAST( + 8 AS SIGNED )

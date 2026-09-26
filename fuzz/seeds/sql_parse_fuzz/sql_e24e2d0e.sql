@@ -1,0 +1,1 @@
+SELECT parse_path(filename), size, content FROM read_blob('test/sql/table_function/files/four.blob')

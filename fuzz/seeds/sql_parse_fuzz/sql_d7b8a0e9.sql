@@ -1,0 +1,1 @@
+SELECT ALL - 81 FROM tab1 WHERE NOT col0 IN ( - 9 + + 10 * - + 68, col4 )

@@ -1,0 +1,1 @@
+SELECT + MIN ( ALL - - 42 ) * - 16 - - COUNT ( * ) col0

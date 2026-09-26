@@ -1,0 +1,1 @@
+SELECT + 12 AS col0 FROM tab1, tab0 cor0, tab1 AS cor1

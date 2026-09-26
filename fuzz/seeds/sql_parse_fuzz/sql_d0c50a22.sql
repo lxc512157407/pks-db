@@ -1,0 +1,1 @@
+EXPLAIN SELECT count(*) FROM d WHERE year(dt) < 1975

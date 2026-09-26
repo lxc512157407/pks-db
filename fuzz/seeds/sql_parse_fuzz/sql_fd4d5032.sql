@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(66,230,971.10,'kplve',576,642.15,'logag')

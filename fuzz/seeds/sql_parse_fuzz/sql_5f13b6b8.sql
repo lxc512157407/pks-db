@@ -1,0 +1,1 @@
+SELECT id, variant_contains(haystack, needle) FROM contains_data ORDER BY id

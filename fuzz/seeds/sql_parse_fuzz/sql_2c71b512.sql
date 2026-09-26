@@ -1,0 +1,1 @@
+CREATE TABLE tbl AS SELECT ({'HELLO': 3}) col

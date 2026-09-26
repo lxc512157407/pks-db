@@ -1,0 +1,1 @@
+SELECT DISTINCT 18 * + 83 AS col0, - 97 DIV 31

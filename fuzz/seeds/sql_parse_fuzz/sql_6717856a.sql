@@ -1,0 +1,1 @@
+CREATE TABLE delete_target(i INTEGER)

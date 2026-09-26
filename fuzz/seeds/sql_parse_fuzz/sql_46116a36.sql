@@ -1,0 +1,1 @@
+SELECT 5 * - MAX( col1 ) AS col2 FROM tab2

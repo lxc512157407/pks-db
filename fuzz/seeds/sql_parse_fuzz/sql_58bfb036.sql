@@ -1,0 +1,1 @@
+SELECT ALL col1 + + 72 + tab0.col0 FROM tab0

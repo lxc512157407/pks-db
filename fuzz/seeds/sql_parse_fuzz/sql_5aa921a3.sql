@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(11,334,209.50,'ctmrb',612,762.32,'ggsvc')

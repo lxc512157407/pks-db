@@ -1,0 +1,1 @@
+SELECT 36 AS col0, 82 + + 84 AS col2

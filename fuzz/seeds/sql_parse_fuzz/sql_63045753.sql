@@ -1,0 +1,1 @@
+SELECT count(*) FROM scatter_test WHERE b != -1.0 AND b = a * 1.5

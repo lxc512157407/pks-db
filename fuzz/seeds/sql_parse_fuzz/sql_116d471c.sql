@@ -1,0 +1,1 @@
+insert into insertconflicttest values (7, 'Raspberry', 0) on conflict (key, fruit) do update set other = 1

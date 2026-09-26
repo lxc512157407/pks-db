@@ -1,0 +1,1 @@
+SELECT DISTINCT - ( + col2 ) * ( 28 ) * - col2 FROM tab0

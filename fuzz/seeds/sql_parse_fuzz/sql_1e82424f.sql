@@ -1,0 +1,1 @@
+SELECT * FROM tab2 AS cor0 WHERE ( NULL ) >= + + col1 * 37 / col0

@@ -1,0 +1,1 @@
+SELECT * FROM tab1 AS cor0 WHERE + 39 = - + CAST( - + col1 AS SIGNED )

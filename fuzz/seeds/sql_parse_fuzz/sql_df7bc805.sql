@@ -1,0 +1,1 @@
+COPY (SELECT [1,2,3]) TO '{TEST_DIR}/int_list.csv'

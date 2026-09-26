@@ -1,0 +1,1 @@
+SELECT DISTINCT + + MIN( ALL col2 ) DIV - - COUNT( * ) AS col0 FROM tab0 AS cor0

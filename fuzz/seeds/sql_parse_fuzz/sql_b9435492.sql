@@ -1,0 +1,1 @@
+select mytbl.column0 from '{DATA_DIR}/csv/test/dateformat.csv'mytbl

@@ -1,0 +1,1 @@
+SELECT DISTINCT ( - 10 ) AS col2

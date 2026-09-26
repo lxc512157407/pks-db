@@ -1,0 +1,1 @@
+SELECT col0 * + col2 * 38 + col2 + col1 AS col1 FROM tab1

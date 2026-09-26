@@ -1,0 +1,1 @@
+SELECT - + 32 * + 1 - + CAST ( NULL AS REAL ) - + 55 AS col0

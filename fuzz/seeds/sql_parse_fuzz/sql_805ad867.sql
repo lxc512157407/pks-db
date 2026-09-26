@@ -1,0 +1,1 @@
+ALTER TABLE person ALTER name TYPE name_enum

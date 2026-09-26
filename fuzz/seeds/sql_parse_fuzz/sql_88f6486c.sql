@@ -1,0 +1,1 @@
+SELECT ALL - ( - CAST ( NULL AS INTEGER ) ) AS col2

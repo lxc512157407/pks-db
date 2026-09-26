@@ -1,0 +1,1 @@
+SELECT + 4 / SUM ( ALL - 26 )

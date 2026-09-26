@@ -1,0 +1,1 @@
+SELECT DISTINCT - CAST ( + - 71 AS INTEGER ) AS col1, 31 * + ( + col2 ) AS col0 FROM tab0

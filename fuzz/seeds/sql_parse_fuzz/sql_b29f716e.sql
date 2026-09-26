@@ -1,0 +1,1 @@
+SELECT ALL - col2 DIV col0 AS col1 FROM tab0

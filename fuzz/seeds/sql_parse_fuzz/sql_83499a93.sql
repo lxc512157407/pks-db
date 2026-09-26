@@ -1,0 +1,1 @@
+SELECT - - 8 * 90 + ( - col0 ) + col1 - + 84 + - col0 AS col1 FROM tab0 AS cor0

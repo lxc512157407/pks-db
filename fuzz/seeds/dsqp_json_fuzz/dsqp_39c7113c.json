@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "HIGH_SCALE_INT128", "data": [{"col1": 1, "col2": "x"}]}

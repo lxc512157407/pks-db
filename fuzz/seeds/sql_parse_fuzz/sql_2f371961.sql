@@ -1,0 +1,1 @@
+INSERT INTO ints VALUES (1), (2), (3)

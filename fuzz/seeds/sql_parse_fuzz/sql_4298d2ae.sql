@@ -1,0 +1,1 @@
+SELECT + ( 84 ) / + COUNT ( DISTINCT - NULLIF ( - 52, 42 * - - 93 + + 29 ) ) + 36 * + 57 - COUNT ( * ) - - - 75 AS col1

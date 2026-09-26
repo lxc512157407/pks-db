@@ -1,0 +1,1 @@
+SELECT - 37 * - col0 AS col1 FROM tab1

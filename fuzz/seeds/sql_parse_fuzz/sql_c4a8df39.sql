@@ -1,0 +1,4 @@
+SELECT c0, c1
+FROM t_double
+WHERE TRY(c1 - c0) IS NULL
+ORDER BY c0 NULLS LAST

@@ -1,0 +1,1 @@
+{"col0": {"$between": [null, "col0"]}}

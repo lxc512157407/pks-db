@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE (col1 >= 92.57) ORDER BY 1 DESC

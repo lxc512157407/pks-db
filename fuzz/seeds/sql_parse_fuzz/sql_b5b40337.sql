@@ -1,0 +1,1 @@
+SELECT base.s.nested_struct.a, base.s.nested_struct.b, base.s.nested_struct FROM {source}

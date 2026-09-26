@@ -1,0 +1,1 @@
+SELECT * FROM tab0 AS cor0 WHERE ( col2 * col1 + ( col1 - + ( - col2 - + col1 ) ) ) IN ( - ( + 62 ) )

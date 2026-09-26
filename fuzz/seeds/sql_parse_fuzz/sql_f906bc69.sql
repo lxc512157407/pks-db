@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab1 AS cor0 WHERE + 58 * + 25 * col1 <= - 76

@@ -1,0 +1,1 @@
+SELECT - - MIN( DISTINCT + 44 ) AS col2 FROM tab0 AS cor0

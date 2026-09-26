@@ -1,0 +1,1 @@
+SELECT + - CAST( COUNT( * ) AS SIGNED ) + + 43 + + 65 * 85 + + 58

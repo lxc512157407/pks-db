@@ -1,0 +1,1 @@
+SELECT ALL + MAX( - CAST( - 0 AS SIGNED ) ) DIV 19 * - 33 + - - COUNT( * ) * + - 19

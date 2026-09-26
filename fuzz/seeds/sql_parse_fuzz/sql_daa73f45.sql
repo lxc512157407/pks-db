@@ -1,0 +1,1 @@
+SELECT DISTINCT ( + 9 ) AS col2 FROM tab1 AS cor0 CROSS JOIN tab0 AS cor1

@@ -1,0 +1,1 @@
+SELECT * FROM tab0 cor0 WHERE col2 * - ( - ( 78 ) ) + + 45 / col1 >= NULL

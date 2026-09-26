@@ -1,0 +1,1 @@
+SELECT 86, COUNT( * ) DIV - COUNT( * ) + + COUNT( * ) col1

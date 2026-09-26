@@ -1,0 +1,1 @@
+INSERT INTO returning_wrong_schema.target VALUES (7)

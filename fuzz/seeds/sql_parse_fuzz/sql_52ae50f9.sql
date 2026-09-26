@@ -1,0 +1,1 @@
+SELECT ALL 3 / + + 16 - + ( + 15 ) - - 55 + - - COUNT ( * ) AS col1

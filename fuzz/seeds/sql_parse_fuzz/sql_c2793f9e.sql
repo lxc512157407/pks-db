@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(9,459,478.22,'bfdph',453,463.97,'luems')

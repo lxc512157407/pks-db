@@ -1,0 +1,1 @@
+SELECT col1 - + ( col1 ) + + 34 * + col1 FROM tab1

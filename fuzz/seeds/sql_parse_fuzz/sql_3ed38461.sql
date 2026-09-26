@@ -1,0 +1,1 @@
+SELECT ALL 93 - 11 col2 FROM tab0 AS cor0

@@ -1,0 +1,1 @@
+SELECT + CAST ( + 59 AS INTEGER ) AS col0

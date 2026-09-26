@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(9,8691,9315.41,'lartv',1156,8949.64,'tcjza')

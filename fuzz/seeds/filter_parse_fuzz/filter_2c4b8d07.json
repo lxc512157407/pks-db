@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "\\(\\ \\-\\ CAST\\ \\(\\ \\+\\ 60\\ AS\\ REAL\\ \\)\\ \\*\\ \\-\\ col2\\ \\)\\ IS\\ NOT\\ NULL"}}

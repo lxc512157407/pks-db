@@ -1,0 +1,1 @@
+CREATE TABLE null_values_list (k INT[], v INT[])

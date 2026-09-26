@@ -1,0 +1,1 @@
+SELECT ALL + 57 DIV - 73 AS col0

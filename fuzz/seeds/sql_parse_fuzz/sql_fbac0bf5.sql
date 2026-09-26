@@ -1,0 +1,1 @@
+SELECT col0 * - 57 + ( col2 ) * CAST( + col2 AS SIGNED ) + + col1 AS col0 FROM tab0 AS cor0

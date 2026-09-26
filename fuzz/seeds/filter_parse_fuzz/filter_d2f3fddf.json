@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "CAST\\(\\ \\+\\ 34\\ AS\\ SIGNED\\ \\)\\ IS\\ NULL"}}

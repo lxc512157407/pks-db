@@ -1,0 +1,1 @@
+SELECT map_keys(MAP_FROM_ENTRIES(list)) FROM t1

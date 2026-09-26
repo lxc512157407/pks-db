@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "RETURNING_PHYSICAL_ROWID_REF_TARGET", "filters": {"id": {"$eq": 1}}}

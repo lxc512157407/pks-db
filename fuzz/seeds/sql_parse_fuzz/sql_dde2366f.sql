@@ -1,0 +1,1 @@
+SELECT - col2 + - 76 col0 FROM tab2 cor0

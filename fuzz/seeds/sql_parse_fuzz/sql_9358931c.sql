@@ -1,0 +1,1 @@
+SELECT DISTINCT col1 FROM tab1 WHERE + col1 <= 22

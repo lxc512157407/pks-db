@@ -1,0 +1,1 @@
+SELECT ALL col1 * + tab2.col2 * tab2.col0 FROM tab2

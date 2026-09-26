@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(74,229,6584.19,'csvts',4546,8712.24,'hztke')

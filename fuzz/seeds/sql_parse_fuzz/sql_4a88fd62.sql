@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(44,704,27.15,'quubh',501,32.74,'revge')

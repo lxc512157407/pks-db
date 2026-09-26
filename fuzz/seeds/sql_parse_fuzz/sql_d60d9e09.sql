@@ -1,0 +1,1 @@
+SELECT - NULLIF ( - 87, - COUNT ( * ) ) AS col1

@@ -1,0 +1,1 @@
+SELECT strftime(d, '%d') FROM timestamps ORDER BY d

@@ -1,0 +1,1 @@
+CREATE TABLE test_data(a INTEGER, b INTEGER)

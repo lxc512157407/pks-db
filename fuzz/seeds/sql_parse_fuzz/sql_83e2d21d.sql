@@ -1,0 +1,1 @@
+SELECT + 61 / - CAST( NULL AS SIGNED ) + - - 66 * - col1 FROM tab2

@@ -1,0 +1,1 @@
+SELECT round(jaccard('aabbccddeeff', 'ab'), 3)

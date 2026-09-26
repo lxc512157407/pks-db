@@ -1,0 +1,1 @@
+SELECT ALL + COUNT ( * ) AS col2, - COALESCE ( - - 99, COUNT ( * ) / + ( - + 77 ) + 47, + MIN ( DISTINCT + 12 ) ) * - 53 AS col0

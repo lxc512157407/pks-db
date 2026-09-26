@@ -1,0 +1,1 @@
+SELECT * FROM tab0 WHERE - col1 <= 71

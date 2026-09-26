@@ -1,0 +1,1 @@
+SELECT ALL - 55 DIV + col0 FROM tab0

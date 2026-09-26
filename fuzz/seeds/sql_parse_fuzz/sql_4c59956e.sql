@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(96,1043,957.38,'plymi',1014,914.22,'ndmnv')

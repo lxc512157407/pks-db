@@ -1,0 +1,1 @@
+insert into t select * replace (getvariable('u2') as id) from t using sample 1 rows

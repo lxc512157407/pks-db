@@ -1,0 +1,1 @@
+SELECT i::USMALLINT FROM utinyints ORDER BY i

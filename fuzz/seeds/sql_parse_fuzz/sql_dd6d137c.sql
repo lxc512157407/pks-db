@@ -1,0 +1,1 @@
+SELECT DISTINCT + 19 + - col1 FROM tab0

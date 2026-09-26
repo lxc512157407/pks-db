@@ -1,0 +1,1 @@
+ALTER TABLE tablename DROP colname2

@@ -1,0 +1,1 @@
+SELECT * FROM tab1 AS cor0 WHERE ( - col1 ) * col2 NOT IN ( 48 + - 21 )

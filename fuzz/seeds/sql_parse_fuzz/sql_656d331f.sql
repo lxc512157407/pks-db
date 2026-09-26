@@ -1,0 +1,1 @@
+SELECT CAST ( NULL AS INTEGER ) FROM tab0 AS cor0 WHERE NOT 35 * + - ( - col2 ) BETWEEN - col0 - CAST ( NULL AS REAL ) + col1 * col2 AND ( col0 )

@@ -1,0 +1,14 @@
+COPY (
+	SELECT CASE
+		WHEN i = 0 THEN 'infinity'::TIMESTAMP_MS
+		WHEN i = 1 THEN '-infinity'::TIMESTAMP_MS
+		ELSE (TIMESTAMP '2000-01-01' + i * INTERVAL 1 MILLISECOND)::TIMESTAMP_MS
+	END AS ts
+	FROM range(2048) range_table(i)
+)
+TO '{TEST_DIR}/timestamp_ms_infinity_bloom.parquet' (
+	FORMAT parquet,
+	ROW_GROUP_SIZE 2048,
+	DICTIONARY_SIZE_LIMIT 4096,
+	BLOOM_FILTER_FALSE_POSITIVE_RATIO 0.0001
+)

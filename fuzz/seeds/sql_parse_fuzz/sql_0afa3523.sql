@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,928,425.8,'ljbfe',599,682.19,'lucec')

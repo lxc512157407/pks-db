@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE (col4 <= 31.10) ORDER BY 1 DESC

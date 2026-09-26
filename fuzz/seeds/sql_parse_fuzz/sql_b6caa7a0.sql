@@ -1,0 +1,1 @@
+SELECT ALL - col0 * - - 19 FROM tab2

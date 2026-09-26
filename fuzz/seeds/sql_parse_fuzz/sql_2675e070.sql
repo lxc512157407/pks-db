@@ -1,0 +1,1 @@
+SELECT AVG(i), AVG(1), AVG(DISTINCT i), AVG(NULL) FROM integers

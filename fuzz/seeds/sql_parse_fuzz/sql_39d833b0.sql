@@ -1,0 +1,1 @@
+SELECT * FROM tab2 WHERE + CAST ( NULL AS INTEGER ) = - 50 * - col2

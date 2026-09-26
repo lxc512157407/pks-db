@@ -1,0 +1,1 @@
+CREATE TABLE of_t (a INTEGER, b INTEGER)

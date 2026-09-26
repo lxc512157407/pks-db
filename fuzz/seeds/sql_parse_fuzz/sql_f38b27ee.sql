@@ -1,0 +1,1 @@
+SELECT MIN(v), MAX(v) FROM null_byte

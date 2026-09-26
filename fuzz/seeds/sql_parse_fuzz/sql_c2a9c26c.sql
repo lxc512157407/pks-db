@@ -1,0 +1,1 @@
+SELECT ALL - ( 38 ) AS col0 FROM tab2 AS cor0

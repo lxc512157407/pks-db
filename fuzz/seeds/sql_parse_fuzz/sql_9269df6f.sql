@@ -1,0 +1,1 @@
+CREATE TABLE tbl AS SELECT integers.COL1, integers.COL2 FROM integers

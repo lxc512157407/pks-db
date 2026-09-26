@@ -1,0 +1,1 @@
+SELECT count(*) FROM duckdb_external_resource_types()

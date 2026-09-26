@@ -1,0 +1,1 @@
+SELECT DISTINCT - ( + col0 ) / + 25 + col2 + col2 FROM tab0

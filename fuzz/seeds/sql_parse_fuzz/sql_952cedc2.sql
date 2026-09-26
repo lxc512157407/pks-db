@@ -1,0 +1,1 @@
+DELETE FROM t6 RETURNING id, value * 2

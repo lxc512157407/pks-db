@@ -1,0 +1,1 @@
+SELECT COALESCE ( - 92, - COUNT( * ) * COUNT( * ) * + 9 ) DIV - 68

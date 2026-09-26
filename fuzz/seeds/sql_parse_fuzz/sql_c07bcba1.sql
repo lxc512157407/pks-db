@@ -1,0 +1,1 @@
+SELECT + COUNT ( * ) + + + AVG ( + - CAST ( NULL AS INTEGER ) ) * - COUNT ( * ) AS col1 FROM tab1 AS cor0

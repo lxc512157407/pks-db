@@ -1,0 +1,1 @@
+SELECT list_avg(i), list_avg(j) FROM vals

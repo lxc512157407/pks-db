@@ -1,0 +1,1 @@
+SELECT CAST($$["   hello","          \"'  world", "!         "]$$ AS VARCHAR[])

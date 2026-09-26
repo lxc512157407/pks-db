@@ -1,0 +1,1 @@
+SELECT ALL + CAST( - 90 AS SIGNED ) AS col1

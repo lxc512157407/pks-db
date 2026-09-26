@@ -1,0 +1,1 @@
+SELECT + CASE + 72 WHEN ( - - 82 ) / - ( COALESCE ( - + 34, 80 * 80 - 38 * + CASE - 74 WHEN + 18 + - 18 THEN - 32 + - 46 END ) ) + + 8 * COUNT ( * ) THEN + ( 40 ) * - 92 WHEN - 96 + + 78 THEN COUNT ( * ) END

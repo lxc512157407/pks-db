@@ -1,0 +1,2 @@
+SELECT (-32768)::SMALLINT // (-1)::SMALLINT
+----

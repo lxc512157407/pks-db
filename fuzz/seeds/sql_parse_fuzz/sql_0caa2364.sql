@@ -1,0 +1,1 @@
+SELECT + col2 + - col2 * col0 FROM tab1 WHERE NOT ( NULL ) BETWEEN - col0 AND col2

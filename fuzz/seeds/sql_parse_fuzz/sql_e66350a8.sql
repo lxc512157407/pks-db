@@ -1,0 +1,1 @@
+SELECT + 24 * - col1 FROM tab0 AS cor0

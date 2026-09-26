@@ -1,0 +1,1 @@
+SELECT ( 15 ) + - + 46 + + ( + CAST( - 67 AS SIGNED ) ) DIV + 42

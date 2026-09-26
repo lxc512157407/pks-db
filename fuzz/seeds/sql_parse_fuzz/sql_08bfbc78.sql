@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(64,198,2542.48,'byxic',2766,6224.68,'ivicv')

@@ -1,0 +1,1 @@
+SELECT CASE - 23 WHEN - MIN ( DISTINCT - 35 ) THEN - 97 WHEN 9 * 47 / + + 59 THEN NULL ELSE + + 94 * + + 6 / + 33 + - COUNT ( * ) END / + 40

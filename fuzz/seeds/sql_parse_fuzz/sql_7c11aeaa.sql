@@ -1,0 +1,1 @@
+SELECT - 86 * cor0.col0 AS col1 FROM tab0 AS cor0

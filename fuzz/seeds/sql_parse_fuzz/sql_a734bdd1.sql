@@ -1,0 +1,1 @@
+SELECT list_reduce([], lambda x, y: x + y, 100)

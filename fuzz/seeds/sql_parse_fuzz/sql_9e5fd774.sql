@@ -1,0 +1,1 @@
+SELECT ALL COUNT( 65 ) AS col2

@@ -1,0 +1,1 @@
+SELECT ALL + CAST( NULL AS SIGNED ) / - 32 + - + AVG ( DISTINCT - 87 )

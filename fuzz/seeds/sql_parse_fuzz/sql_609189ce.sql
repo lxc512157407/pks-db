@@ -1,0 +1,1 @@
+SELECT DISTINCT + CASE + 41 WHEN - 57 * + + 90 - + 15 THEN - ( + 49 ) * + 15 END / ( - 53 ) + COUNT ( * )

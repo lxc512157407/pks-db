@@ -1,0 +1,1 @@
+SELECT - 93 * - tab0.col1 + col2 FROM tab0

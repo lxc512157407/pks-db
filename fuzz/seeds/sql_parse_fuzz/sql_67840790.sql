@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE ((col0 IS NULL) OR (7.87 <= col1))

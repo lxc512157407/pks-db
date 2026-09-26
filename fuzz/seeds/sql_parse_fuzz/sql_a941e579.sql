@@ -1,0 +1,1 @@
+SELECT count(*) FROM vals WHERE -v IS DISTINCT FROM ({min})::{type}

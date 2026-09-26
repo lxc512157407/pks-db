@@ -1,0 +1,1 @@
+create table mads as select range r from range(20) union all values (NULL), (NULL), (NULL)

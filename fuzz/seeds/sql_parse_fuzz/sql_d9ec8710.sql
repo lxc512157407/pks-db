@@ -1,0 +1,1 @@
+DELETE FROM tab1 WHERE col1 > 22.17 OR (col0 > 6 AND col1 > 29.22) AND col0 <= 78 AND col0 < 65

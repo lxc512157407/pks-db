@@ -1,0 +1,1 @@
+SELECT * FROM tab0 WHERE NOT + col1 * - col2 + + col0 * + col0 <= + col0 / + col2 + tab0.col0

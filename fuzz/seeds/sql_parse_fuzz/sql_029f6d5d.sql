@@ -1,0 +1,1 @@
+SELECT + - 99 AS col1 FROM tab1 cor0

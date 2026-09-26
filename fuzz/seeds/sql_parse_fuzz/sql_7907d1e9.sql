@@ -1,0 +1,1 @@
+SELECT ALL CASE COUNT( * ) WHEN - CAST( NULL AS SIGNED ) THEN - 57 ELSE - - 71 * + 22 END * + COUNT( * ) + + + 23 + - 15 * - 35

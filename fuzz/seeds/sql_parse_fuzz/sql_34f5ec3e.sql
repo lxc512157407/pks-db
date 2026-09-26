@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab1 WHERE (col0 = 411) OR (col1 >= 880.48) ORDER BY 2 DESC,1

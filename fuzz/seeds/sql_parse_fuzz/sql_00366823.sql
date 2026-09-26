@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(48,371,325.17,'khbpy',943,954.82,'dbisf')

@@ -1,0 +1,1 @@
+SELECT DISTINCT signature_key_fingerprint FROM duckdb_extensions() WHERE install_mode='STATICALLY_LINKED'

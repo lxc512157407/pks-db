@@ -1,0 +1,1 @@
+select i, j, first_value(i) over (), first_value(j) over () from integers

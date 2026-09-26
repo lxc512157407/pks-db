@@ -1,0 +1,1 @@
+SELECT ALL + 30 * 3 - - 96 AS col0, 58 * + - 85 - - COUNT( * ) AS col2

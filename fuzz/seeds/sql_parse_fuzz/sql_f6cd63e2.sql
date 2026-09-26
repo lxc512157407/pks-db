@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(54,175,510.83,'gfaxw',578,577.60,'pjmvm')

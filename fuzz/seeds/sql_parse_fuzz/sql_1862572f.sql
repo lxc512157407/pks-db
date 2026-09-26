@@ -1,0 +1,1 @@
+DELETE FROM tab2 WHERE col3 >= 60 OR (col3 IS NULL AND (((((col3 = 66))) AND (col3 > 45))) OR col1 < 85.55 OR col0 IS NULL OR (col3 > 35)) OR col0 IN (10,68,82,67,6)

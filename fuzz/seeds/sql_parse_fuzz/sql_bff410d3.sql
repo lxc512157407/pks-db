@@ -1,0 +1,1 @@
+SELECT - - SUM ( col2 ) FROM tab1 AS cor0

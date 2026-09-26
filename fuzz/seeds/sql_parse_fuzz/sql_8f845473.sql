@@ -1,0 +1,1 @@
+select '9223372036854774999 microseconds'::interval + 'epoch'::timestamptz

@@ -1,0 +1,1 @@
+copy (select date '2000-01-01' as dt) to '{TEST_DIR}/datetest.csv'

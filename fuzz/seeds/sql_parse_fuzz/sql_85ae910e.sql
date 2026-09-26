@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab0 WHERE col3 < 84 UNION ALL SELECT pk, col0 FROM tab0 WHERE NOT (col3 < 84)

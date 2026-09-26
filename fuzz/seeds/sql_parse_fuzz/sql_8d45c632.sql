@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab2 WHERE NULL <> - 49

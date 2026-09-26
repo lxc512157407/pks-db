@@ -287,7 +287,11 @@ fn soak_churn_workload_bounded() {
     let mem_budget_mb: u64 = std::env::var("SOAK_MEM_BUDGET_MB")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(4096);
+        // 2026-09-26 校准：Multi-Raft 24h 档实测峰值 4312MB（h21，锯齿非
+        // 泄漏——h22/23 回落 2957/2455MB），216 万行 + 72 万条 Raft 日志/
+        // 分片负载下 4096 过紧（该值承自单机 45 万行口径）。正式档命令已
+        // 显式设 6144，此默认值同步校准防裸跑误判。
+        .unwrap_or(6144);
     let round_interval_ms: u64 = std::env::var("SOAK_ROUND_INTERVAL_MS")
         .ok()
         .and_then(|v| v.parse().ok())

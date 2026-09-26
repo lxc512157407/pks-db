@@ -1,0 +1,1 @@
+select strptime('2022-03-05 17:59:17.877 CST', NULL)

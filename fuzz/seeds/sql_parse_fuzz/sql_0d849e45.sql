@@ -1,0 +1,1 @@
+CREATE SECRET test_redacted (TYPE HTTP, BEARER_TOKEN super_secret)

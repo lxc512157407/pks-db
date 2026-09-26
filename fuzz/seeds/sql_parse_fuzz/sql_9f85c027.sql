@@ -1,0 +1,1 @@
+SELECT - 43 / + - 11 * CAST( NULL AS DECIMAL ) + - - COUNT( * ) AS col1

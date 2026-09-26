@@ -1,0 +1,1 @@
+SELECT id FROM t_cte_scope_log

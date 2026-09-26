@@ -1,0 +1,1 @@
+SELECT - col0 AS col1 FROM tab1 cor0 WHERE ( NOT - col2 + + - col0 * + CAST( + 36 AS SIGNED ) IS NULL )

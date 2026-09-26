@@ -1,0 +1,1 @@
+copy (select map {'my_key' : [{j : 42}]} as i) to '{TEST_DIR}/my.parquet' (FIELD_IDS getvariable('field_id_values'))

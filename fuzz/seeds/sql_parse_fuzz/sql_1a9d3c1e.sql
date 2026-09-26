@@ -1,0 +1,1 @@
+SELECT ALL + 43 + - 72 * + 48 AS col1

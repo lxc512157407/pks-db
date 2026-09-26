@@ -1,0 +1,1 @@
+SELECT MAX ( ALL + - col0 ) * 31 FROM tab0

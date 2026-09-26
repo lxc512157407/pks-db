@@ -1,0 +1,1 @@
+{"NOT": {"$between": [null, 60]}}

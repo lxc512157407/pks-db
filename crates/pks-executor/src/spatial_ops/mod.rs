@@ -11,6 +11,11 @@
 mod ops;
 
 pub(crate) use ops::{
-    execute_spatial_build_index, execute_spatial_knn, execute_spatial_persist,
-    execute_spatial_search,
+    execute_spatial_build_index, execute_spatial_knn, execute_spatial_search,
 };
+pub(crate) use ops_persist::execute_spatial_persist;
+
+mod ops_persist;
+
+#[cfg(test)]
+mod ops_tests;

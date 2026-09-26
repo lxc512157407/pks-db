@@ -1,0 +1,1 @@
+SELECT col2 / CAST ( NULL AS INTEGER ) * ( + CAST ( NULL AS INTEGER ) ) AS col1 FROM tab1 AS cor0

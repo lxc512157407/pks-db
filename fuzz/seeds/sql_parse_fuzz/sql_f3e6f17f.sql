@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(77,822,285.81,'brywc',497,303.12,'ofafp')

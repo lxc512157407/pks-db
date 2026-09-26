@@ -1,0 +1,1 @@
+select {'a': ['1', '2', '3', '4']}::VARIANT::STRUCT(a INTEGER[])

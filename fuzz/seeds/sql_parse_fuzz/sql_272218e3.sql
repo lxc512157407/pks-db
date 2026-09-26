@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE NOT (col4 > 2.27)

@@ -1,0 +1,1 @@
+SELECT ALL - 9 DIV + 31

@@ -1,0 +1,1 @@
+SELECT - + col2 * + 17 AS col1, 41 col2 FROM tab0 AS cor0

@@ -1,0 +1,1 @@
+SELECT + 6 / 24 col2

@@ -1,0 +1,1 @@
+SELECT + + SUM ( DISTINCT + 77 ) FROM tab1 cor0

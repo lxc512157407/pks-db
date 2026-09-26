@@ -1,0 +1,1 @@
+SELECT 23 * + + 12 * - CASE + 70 WHEN - 34 * MIN( - + 6 ) THEN 29 - + - 50 + + - 40 END / - 23 AS col1

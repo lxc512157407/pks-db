@@ -1,0 +1,1 @@
+SELECT count(*) FROM sql_auto_complete('SUMMARIZE ') WHERE suggestion = '('

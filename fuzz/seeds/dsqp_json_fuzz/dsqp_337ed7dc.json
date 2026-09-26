@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "TEST_WHERE_RETURNING", "data": [{"col1": 1, "col2": "x"}]}

@@ -1,0 +1,1 @@
+SELECT DISTINCT + col0 * 41 + - CAST( NULL AS DECIMAL ) / - col1 * col0 col1 FROM tab1

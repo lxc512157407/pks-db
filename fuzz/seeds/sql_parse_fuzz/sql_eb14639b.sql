@@ -1,0 +1,1 @@
+SELECT DISTINCT - + MAX( - 54 ) FROM tab1 AS cor0

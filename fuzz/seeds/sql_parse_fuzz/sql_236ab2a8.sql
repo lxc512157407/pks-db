@@ -1,0 +1,1 @@
+with cte1(xxx) as MATERIALIZED (Select i as j from a) select x from cte1 t1(x)

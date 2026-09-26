@@ -1,0 +1,1 @@
+SELECT SUM( ALL + 16 )

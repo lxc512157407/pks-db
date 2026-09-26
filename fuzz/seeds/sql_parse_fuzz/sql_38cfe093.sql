@@ -1,0 +1,1 @@
+SELECT MAX ( ALL + + col1 ) + 17 FROM tab1

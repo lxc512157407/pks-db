@@ -1,0 +1,1 @@
+SELECT UNNEST(array_value(1, 2, NULL, 4, 5))

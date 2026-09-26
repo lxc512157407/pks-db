@@ -1,0 +1,1 @@
+DELETE FROM tab3 WHERE col1 < 63.23 AND col4 IN (16.8)

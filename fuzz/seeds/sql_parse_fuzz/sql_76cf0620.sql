@@ -1,0 +1,1 @@
+SELECT ALL 52 + + 64 + - - MIN ( ALL 85 )

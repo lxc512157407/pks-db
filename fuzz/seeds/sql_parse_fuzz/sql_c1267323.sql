@@ -1,0 +1,1 @@
+SELECT ALL + cor0.col1 + + CAST( NULL AS SIGNED ) FROM tab2 cor0

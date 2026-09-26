@@ -1,0 +1,1 @@
+SELECT DISTINCT - MAX ( ALL + - col1 ) + - + 58 FROM tab0 AS cor0

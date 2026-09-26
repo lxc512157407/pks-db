@@ -1,0 +1,1 @@
+SELECT ALL + + 74 FROM tab0 AS cor0

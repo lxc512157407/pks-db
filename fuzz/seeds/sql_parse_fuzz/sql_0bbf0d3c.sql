@@ -1,0 +1,1 @@
+SELECT ALL 61 * - - col0 FROM tab1 AS cor0

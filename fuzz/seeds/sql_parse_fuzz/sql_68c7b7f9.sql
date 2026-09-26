@@ -1,0 +1,1 @@
+select date_trunc('hour', '2022-08-15 07:52:55'::{temporal})

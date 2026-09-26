@@ -1,0 +1,1 @@
+SELECT 13 + - 59 AS col2, + col0 col2 FROM tab2 AS cor0

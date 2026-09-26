@@ -1,0 +1,1 @@
+SELECT allo, teost, _ FROM test ORDER BY allo

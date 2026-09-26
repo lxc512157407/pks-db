@@ -1,0 +1,1 @@
+SELECT + + 62 col0 FROM tab0 cor0 CROSS JOIN tab1 AS cor1

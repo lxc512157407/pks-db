@@ -1,0 +1,1 @@
+SELECT 78 - CAST ( - - 52 AS INTEGER ) AS col2

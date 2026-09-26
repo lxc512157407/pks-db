@@ -1,0 +1,1 @@
+SELECT DISTINCT 70 AS col1 FROM tab2 AS cor0

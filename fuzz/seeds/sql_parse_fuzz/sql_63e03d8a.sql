@@ -1,0 +1,1 @@
+SELECT DISTINCT - col2 * - - CAST ( 16 AS INTEGER ) AS col2 FROM tab1

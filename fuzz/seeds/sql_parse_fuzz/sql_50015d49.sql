@@ -1,0 +1,1 @@
+SELECT - 9 DIV - 9 col2 FROM tab2 GROUP BY tab2.col1

@@ -1,0 +1,1 @@
+SELECT DISTINCT - 96 / COUNT ( * ) AS col1

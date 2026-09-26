@@ -1,0 +1,1 @@
+select json_transform('"1996-03-27 11:59:59"', '"TIMESTAMP"')

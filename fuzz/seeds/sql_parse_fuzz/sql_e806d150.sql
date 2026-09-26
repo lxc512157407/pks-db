@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE (col0 >= 21 AND col1 < 6.56 OR col4 >= 25.58)

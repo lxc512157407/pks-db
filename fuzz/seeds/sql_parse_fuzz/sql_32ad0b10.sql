@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(81,4888,2094.56,'jqriv',257,5337.11,'dbecv')

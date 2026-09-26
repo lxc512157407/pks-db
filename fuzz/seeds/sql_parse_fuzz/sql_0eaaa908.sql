@@ -1,0 +1,1 @@
+SELECT ALL + 95 * - 29 + + 87 + - 12 * - 40 + - COUNT ( * ) AS col2

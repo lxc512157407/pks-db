@@ -1,0 +1,1 @@
+INSERT INTO qualified_tbl VALUES ([1, 2])

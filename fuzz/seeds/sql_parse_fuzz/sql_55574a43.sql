@@ -1,0 +1,1 @@
+CREATE TABLE "my""db"."my""schema".tbl(i int)

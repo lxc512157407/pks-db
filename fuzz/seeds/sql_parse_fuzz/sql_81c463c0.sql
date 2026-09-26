@@ -1,0 +1,1 @@
+SELECT CAST ( + 78 AS INTEGER ) FROM tab1 AS cor0

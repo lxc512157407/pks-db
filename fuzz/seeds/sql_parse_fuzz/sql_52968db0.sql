@@ -1,0 +1,1 @@
+SELECT ['duck'] IS DISTINCT FROM ['duck', 'goose']

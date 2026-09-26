@@ -1,0 +1,1 @@
+SELECT + 53 * + col2 DIV + col2 FROM tab0 AS cor0

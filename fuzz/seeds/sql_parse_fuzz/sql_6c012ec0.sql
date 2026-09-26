@@ -1,0 +1,1 @@
+SELECT ALL 39 + + + 70 AS col3 FROM tab2 WHERE NULL <= NULL

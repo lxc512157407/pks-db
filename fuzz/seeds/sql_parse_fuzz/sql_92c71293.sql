@@ -1,0 +1,1 @@
+SELECT * FROM tab1 WHERE NOT NULL IN ( col0, col2, col0, 33 + - col1 )

@@ -1,0 +1,1 @@
+SELECT COALESCE ( + 52, + - 61, + 66 ) AS col2

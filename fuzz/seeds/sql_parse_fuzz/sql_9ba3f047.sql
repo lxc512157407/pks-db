@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(16,947,695.0,'vfliv',179,939.35,'xwaqi')

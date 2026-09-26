@@ -1,0 +1,1 @@
+SELECT - 43 col4 FROM tab2 AS cor0 WHERE NULL <> col1

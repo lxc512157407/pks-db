@@ -1,0 +1,1 @@
+SELECT count(*) FROM t WHERE c=1000007

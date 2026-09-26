@@ -1,0 +1,2 @@
+INSERT INTO test VALUES (12, 24)
+----

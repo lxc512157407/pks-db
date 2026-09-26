@@ -1,0 +1,1 @@
+SELECT ALL + 34 * + col0 FROM tab2

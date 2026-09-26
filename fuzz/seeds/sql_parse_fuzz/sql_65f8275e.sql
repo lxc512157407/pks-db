@@ -1,0 +1,1 @@
+COPY uuids TO '{TEST_DIR}/test_uuids.parquet' (RETURN_STATS)

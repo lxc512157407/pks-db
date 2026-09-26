@@ -1,0 +1,1 @@
+SELECT + 69 * - 70 FROM tab2 AS cor0

@@ -1,0 +1,1 @@
+EXPLAIN SELECT v.ms.b FROM nested_extract ORDER BY v.id LIMIT 1

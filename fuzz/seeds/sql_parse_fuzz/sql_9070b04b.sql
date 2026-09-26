@@ -1,0 +1,1 @@
+SELECT MAX( ALL - + col2 ) * CAST( AVG ( DISTINCT - col2 ) AS SIGNED ) FROM tab0 cor0

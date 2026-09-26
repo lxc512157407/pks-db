@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(41,890,638.88,'xfaka',928,27.65,'ighbz')

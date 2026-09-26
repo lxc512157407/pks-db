@@ -1,0 +1,1 @@
+select sum(a::INT) from test

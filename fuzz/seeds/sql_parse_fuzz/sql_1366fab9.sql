@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(93,915,486.43,'oapen',27,948.95,'igwns')

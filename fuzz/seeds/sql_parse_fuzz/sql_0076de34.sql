@@ -1,0 +1,1 @@
+EXECUTE s1(42, 'dpfkg')

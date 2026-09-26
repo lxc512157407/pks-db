@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(88,318,172.78,'madkf',878,137.64,'obmuv')

@@ -1,0 +1,1 @@
+SELECT 80 + - CAST ( NULL AS INTEGER ) + COUNT ( * )

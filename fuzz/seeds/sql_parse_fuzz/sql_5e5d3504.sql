@@ -1,0 +1,1 @@
+SELECT val, val / 0::{type} FROM tbl

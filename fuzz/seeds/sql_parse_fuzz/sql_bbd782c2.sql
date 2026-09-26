@@ -1,0 +1,1 @@
+SELECT - MIN( + CAST( - + 90 AS SIGNED ) ) AS col2

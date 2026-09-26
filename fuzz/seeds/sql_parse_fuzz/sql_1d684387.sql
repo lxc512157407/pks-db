@@ -1,0 +1,1 @@
+SELECT - 91 DIV - COUNT( * )

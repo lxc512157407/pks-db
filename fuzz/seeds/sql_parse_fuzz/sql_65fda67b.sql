@@ -1,0 +1,1 @@
+SELECT DISTINCT ( col1 ) DIV col1 - tab0.col0 FROM tab0

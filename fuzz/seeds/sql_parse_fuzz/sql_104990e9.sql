@@ -1,0 +1,1 @@
+SELECT CAST( - + 99 AS SIGNED )

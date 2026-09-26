@@ -1,0 +1,1 @@
+SELECT ALL - - 65 * col2 AS col2 FROM tab0 AS cor0

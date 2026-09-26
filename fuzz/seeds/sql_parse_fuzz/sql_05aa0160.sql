@@ -1,0 +1,1 @@
+CREATE INDEX idx_tab4_0 ON tab4 (col0 DESC,col1,col3 DESC)

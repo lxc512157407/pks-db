@@ -1,0 +1,1 @@
+SELECT cor0.col1 / ( + 95 ) + col1 AS col1 FROM tab0 AS cor0

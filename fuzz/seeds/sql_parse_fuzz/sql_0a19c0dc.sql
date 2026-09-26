@@ -1,0 +1,1 @@
+COPY allow_empty_source TO '{TEST_DIR}/allow_empty.parquet' (FORMAT PARQUET)

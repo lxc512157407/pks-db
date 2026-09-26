@@ -1,0 +1,1 @@
+SELECT ALL + 83 * + SUM ( DISTINCT - 11 ) AS col1

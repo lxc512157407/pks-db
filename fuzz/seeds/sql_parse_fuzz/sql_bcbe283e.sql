@@ -1,0 +1,1 @@
+SELECT ALL 50 AS col1, - MAX( - + 48 ) AS col0

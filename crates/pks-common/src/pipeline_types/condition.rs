@@ -1,0 +1,269 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WhenCondition {
+    /// 旧格式: 字符串表达式（向后兼容）
+    Expr(String),
+    /// 新格式: JSON 结构化条件
+    Cond(ConditionNode),
+}
+
+/// JSON 结构化条件节点
+///
+/// 规范示例:
+/// ```json
+/// {"and": [
+///   {"step": "查用户", "field": "status", "operator": "equals", "value": "success"},
+///   {"step": "查用户", "field": "result_count", "operator": "greaterThan", "value": 0}
+/// ]}
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConditionNode {
+    /// AND 组合（全部满足）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub and: Option<Vec<ConditionNode>>,
+    /// OR 组合（任一满足）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub or: Option<Vec<ConditionNode>>,
+    /// NOT 取反
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not: Option<Box<ConditionNode>>,
+    // ── 叶子条件字段 ──
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// equals / notEquals / greaterThan / greaterThanOrEqual / lessThan /
+    /// lessThanOrEqual / contains / exists / isEmpty
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operator: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<Value>,
+}
+
+/// Bug #3 修复：区分 JSON 中的 `null`（→ Some(Value::Null)）和缺失字段（→ None）
+/// serde 默认行为会将两者都反序列化为 None，导致 null 值无法用于比较
+fn deserialize_some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    Ok(Some(
+        Option::<Value>::deserialize(deserializer)?.unwrap_or(Value::Null),
+    ))
+}
+
+impl WhenCondition {
+    /// 评估条件是否满足
+    pub fn evaluate(&self, context: &HashMap<String, Value>) -> bool {
+        match self {
+            WhenCondition::Expr(s) => Self::eval_legacy(s, context),
+            WhenCondition::Cond(node) => Self::eval_node(node, context),
+        }
+    }
+
+    fn eval_node(node: &ConditionNode, ctx: &HashMap<String, Value>) -> bool {
+        if let Some(and_nodes) = &node.and {
+            return and_nodes.iter().all(|n| Self::eval_node(n, ctx));
+        }
+        if let Some(or_nodes) = &node.or {
+            return or_nodes.iter().any(|n| Self::eval_node(n, ctx));
+        }
+        if let Some(not_node) = &node.not {
+            return !Self::eval_node(not_node, ctx);
+        }
+        Self::eval_leaf(node, ctx)
+    }
+
+    fn eval_leaf(node: &ConditionNode, ctx: &HashMap<String, Value>) -> bool {
+        let step = match &node.step {
+            Some(s) => s.as_str(),
+            None => return false,
+        };
+        let field = match &node.field {
+            Some(f) => f.as_str(),
+            None => return false,
+        };
+        let operator = match &node.operator {
+            Some(o) => o.as_str(),
+            None => return false,
+        };
+        let expected = node.value.as_ref();
+
+        let step_data = match ctx.get(step) {
+            Some(d) => d,
+            None => return false,
+        };
+
+        let actual = Self::resolve_field(field, step_data);
+        match operator {
+            "equals" => expected.is_some_and(|e| actual.as_ref() == Some(e)),
+            "notEquals" => expected.is_none_or(|e| actual.as_ref() != Some(e)),
+            "greaterThan" => Self::cmp_num(&actual, expected, |a, e| a > e),
+            "greaterThanOrEqual" => Self::cmp_num(&actual, expected, |a, e| a >= e),
+            "lessThan" => Self::cmp_num(&actual, expected, |a, e| a < e),
+            "lessThanOrEqual" => Self::cmp_num(&actual, expected, |a, e| a <= e),
+            "contains" => match (
+                actual.as_ref().and_then(|v| v.as_str()),
+                expected.and_then(|e| e.as_str()),
+            ) {
+                (Some(a), Some(e)) => a.contains(e),
+                _ => false,
+            },
+            "exists" => actual.is_some(),
+            "isEmpty" => match &actual {
+                None => true,
+                Some(Value::Array(a)) => a.is_empty(),
+                Some(Value::String(s)) => s.is_empty(),
+                Some(Value::Null) => true,
+                Some(Value::Number(n)) => n.as_f64() == Some(0.0),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn cmp_num(
+        actual: &Option<Value>,
+        expected: Option<&Value>,
+        cmp: impl Fn(f64, f64) -> bool,
+    ) -> bool {
+        match (
+            actual.as_ref().and_then(|v| v.as_f64()),
+            expected.and_then(|e| e.as_f64()),
+        ) {
+            (Some(a), Some(e)) => cmp(a, e),
+            _ => false,
+        }
+    }
+
+    /// 从步骤数据中解析字段值
+    fn resolve_field(field: &str, step_data: &Value) -> Option<Value> {
+        // 特殊字段
+        match field {
+            "status" => {
+                return step_data.get("success").map(|v| {
+                    if v.as_bool() == Some(true) {
+                        Value::String("success".into())
+                    } else {
+                        Value::String("failed".into())
+                    }
+                });
+            }
+            "result_count" => {
+                return step_data
+                    .get("output")
+                    .and_then(|v| v.as_array())
+                    .map(|a| Value::from(a.len() as u64));
+            }
+            "rows_affected" => return step_data.get("rows_affected").cloned(),
+            _ => {}
+        }
+        // result[0].field_name 或直接 field_name
+        if let Some(rest) = field.strip_prefix("result[") {
+            if let Some(idx_end) = rest.find(']') {
+                let idx: usize = rest[..idx_end].parse().ok()?;
+                let sub_field = rest.get(idx_end + 2..)?; // skip "]."
+                let results = step_data.get("output")?.as_array()?;
+                results.get(idx)?.get(sub_field).cloned()
+            } else {
+                None
+            }
+        } else {
+            step_data.get(field).cloned()
+        }
+    }
+
+    // ── 旧格式字符串解析（向后兼容）──
+
+    /// 查找运算符位置，确保其后不紧跟 '=' 字符（避免 === 被匹配为 ==）
+    /// Bug #2 修复：find("==") 会贪婪匹配 === 的前两个字符
+    fn find_op(rest: &str, op: &str) -> Option<usize> {
+        let bytes = rest.as_bytes();
+        let op_bytes = op.as_bytes();
+        let op_len = op_bytes.len();
+        let mut start = 0;
+        while start + op_len <= bytes.len() {
+            if let Some(idx) = rest[start..].find(op) {
+                let abs_idx = start + idx;
+                // 检查运算符后面是否紧跟 '='
+                let after = abs_idx + op_len;
+                if after < bytes.len() && bytes.get(after).copied() == Some(b'=') {
+                    // 跳过这个匹配，继续查找
+                    start = abs_idx + op_len;
+                    continue;
+                }
+                return Some(abs_idx);
+            } else {
+                break;
+            }
+        }
+        None
+    }
+
+    /// H69 修复：添加边界检查，防止 condition[end + 1..] 越界 panic
+    fn eval_legacy(condition: &str, ctx: &HashMap<String, Value>) -> bool {
+        if condition.is_empty() {
+            return true;
+        }
+        // 解析 ${var.path} == value
+        if condition.starts_with("${")
+            && let Some(end) = condition.find('}')
+        {
+            let var_path = &condition[2..end];
+            // H69 修复：检查 end + 1 是否越界
+            let rest = if end + 1 < condition.len() {
+                condition[end + 1..].trim()
+            } else {
+                ""
+            };
+            if let Some(val) = Self::resolve_legacy_var(var_path, ctx) {
+                // 修复 Bug #2：避免 "===" 被贪婪匹配为 "=="
+                // 必须检查 == 后面不紧跟另一个 =（否则是 === 严格相等，不支持）
+                if let Some(eq_idx) = Self::find_op(rest, "==") {
+                    return val == rest[eq_idx + 2..].trim();
+                }
+                // != 后面不能紧跟 =（避免 !== 被误匹配）
+                if let Some(ne_idx) = Self::find_op(rest, "!=") {
+                    return val != rest[ne_idx + 2..].trim();
+                }
+                return !rest.is_empty() && val != "null" && val != "false" && val != "0";
+            }
+            return false;
+        }
+        condition == "true"
+    }
+
+    fn resolve_legacy_var(path: &str, ctx: &HashMap<String, Value>) -> Option<String> {
+        let (step, field) = path.split_once('.')?;
+        let data = ctx.get(step)?;
+        let val_str = |v: &Value| match v {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        if field == "rows_affected" {
+            return data.get("rows_affected").map(val_str);
+        }
+        if let Some(rest) = field.strip_prefix("result[") {
+            let idx_end = rest.find(']')?;
+            let idx: usize = rest[..idx_end].parse().ok()?;
+            let sub = rest.get(idx_end + 2..).unwrap_or("");
+            let results = data.get("output")?.as_array()?;
+            let item = results.get(idx)?;
+            Some(if sub.is_empty() {
+                val_str(item)
+            } else {
+                item.get(sub).map_or("null".into(), val_str)
+            })
+        } else {
+            // 修复：支持普通字段访问（如 count, name, success 等）
+            data.get(field).map(val_str)
+        }
+    }
+}

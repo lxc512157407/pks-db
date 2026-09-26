@@ -1,0 +1,1 @@
+SELECT CAST( + + COUNT( * ) AS SIGNED ) - + COUNT( * ) + - 39 * + 90 * - 52

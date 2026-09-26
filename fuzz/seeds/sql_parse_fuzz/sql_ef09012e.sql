@@ -1,0 +1,1 @@
+SELECT DISTINCT + - 54 * MIN( + + col0 ) AS col0 FROM tab2 WHERE NOT - 18 <> NULL

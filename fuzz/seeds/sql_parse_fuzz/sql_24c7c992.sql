@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE (col0 IN (55,20,12,17))

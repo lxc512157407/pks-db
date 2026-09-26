@@ -1,0 +1,1 @@
+INSERT INTO t86(c0) VALUES (''), ('cOB4')

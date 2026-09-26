@@ -1,0 +1,1 @@
+select typeof(test) from '{TEST_DIR}/manynulls.json' limit 1

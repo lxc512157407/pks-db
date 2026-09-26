@@ -1,0 +1,1 @@
+SELECT - CASE - + 34 WHEN + 74 + + 76 * - COALESCE ( 45, + + COUNT ( * ), + COUNT ( * ) * 8 ) THEN + ( 52 ) / - - 43 END * - SUM ( ALL 74 ) * - - ( + ( + 40 ) ) + + ( COALESCE ( 82, + 46 ) )

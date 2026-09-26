@@ -1,0 +1,1 @@
+DROP VIEW IF EXISTS view_1_tab2_1009

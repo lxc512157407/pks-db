@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NOT\\ \\-\\ 9\\ BETWEEN\\ \\(\\ \\-\\ col0\\ \\)"}}

@@ -106,11 +106,23 @@ fn cases() -> Vec<Case> {
             ]
         }
     });
+    // 二十六期：投影扫描 case（行式装箱税的真实战场——大结果集出口；
+    // 协议 limit 上限 1 万行（CapacityExceeded 硬门），税量：1 万行 HashMap 装箱）
+    let proj = json!({
+        "operation": "pax_query",
+        "table": "lineitem",
+        "fields": {"lineitem": [
+            "l_orderkey", "l_quantity", "l_extendedprice", "l_shipdate"
+        ]},
+        "filters": {"l_shipdate": {"$lte": iso("1998-09-02")}},
+        "pagination": {"limit": 10000, "offset": 0}
+    });
     vec![
         Case { label: "Q1(形态)", req: q1 },
         Case { label: "Q6(全语义)", req: q6 },
         Case { label: "Q12(单臂残形)", req: q12 },
         Case { label: "Q14(单表残形)", req: q14 },
+        Case { label: "PROJ(投影1万)", req: proj },
     ]
 }
 
@@ -157,6 +169,15 @@ fn main() {
     for c in cases() {
         let req: pks_db::protocol::DsqpRequest =
             serde_json::from_value(c.req.clone()).expect("parse DsqpRequest");
+        // 二十六期 A/B：ARROW_OUT=1 → response_format=arrow（DSQP 直拼
+        // 出口 data_arrow）；行数/校验值从 Arrow IPC 解码回读——同请求
+        // 双出口天然构成 json vs arrow 等价性对拍
+        #[cfg(feature = "payload_formats")]
+        let mut req = req;
+        #[cfg(feature = "payload_formats")]
+        if std::env::var("ARROW_OUT").as_deref() == Ok("1") {
+            req.response_format = Some("arrow".into());
+        }
 
         // warmup（值校验取 warmup 轮结果——计时轮不取值防 IO/alloc 干扰）
         let resp = exec(&req);
@@ -164,19 +185,14 @@ fn main() {
             eprintln!("{} 失败：{:?}", c.label, resp.error);
             std::process::exit(2);
         }
-        let n_rows = resp.data.len();
-        let sample = resp
-            .data
-            .first()
-            .map(|row| {
-                let mut kv: Vec<String> = row
-                    .iter()
-                    .map(|(k, v)| format!("{k}={}", trim_num(v)))
-                    .collect();
-                kv.sort();
-                format!("{} …", kv.join(", "))
-            })
-            .unwrap_or_else(|| "(空)".into());
+        #[cfg(feature = "payload_formats")]
+        let (n_rows, sample) = if let Some(b64) = resp.data_arrow.as_deref() {
+            decode_arrow_summary(b64)
+        } else {
+            json_summary(&resp)
+        };
+        #[cfg(not(feature = "payload_formats"))]
+        let (n_rows, sample) = json_summary(&resp);
 
         for _ in 0..warmup.saturating_sub(1) {
             let _ = exec(&req);
@@ -186,7 +202,7 @@ fn main() {
             let t = Instant::now();
             let r = exec(&req);
             times.push(t.elapsed().as_secs_f64() * 1000.0);
-            debug_assert_eq!(r.data.len(), n_rows);
+            debug_assert_eq!(r.total.unwrap_or(0) as usize, n_rows);
         }
         times.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let med = times[times.len() / 2];
@@ -199,6 +215,93 @@ fn main() {
     let (fh, fm, fp) = pks_db::storage::pax_backend::frame_cache::frame_cache_snapshot();
     println!("\n▶ 帧缓存：hits={fh} misses={fm} puts={fp}（命中={:.0}%）", if fh + fm > 0 { fh as f64 / (fh + fm) as f64 * 100.0 } else { 0.0 });
     println!("\n{}", pks_db::storage::pax_backend::utils::v5_lane_decode_dump());
+}
+
+/// json 出口摘要（原 warmup 校验逻辑抽出复用）
+fn json_summary(resp: &pks_db::protocol::DsqpResponse) -> (usize, String) {
+    let n_rows = resp.data.len();
+    let sample = resp
+        .data
+        .first()
+        .map(|row| {
+            let mut kv: Vec<String> = row
+                .iter()
+                .map(|(k, v)| format!("{k}={}", trim_num(v)))
+                .collect();
+            kv.sort();
+            format!("{} …", kv.join(", "))
+        })
+        .unwrap_or_else(|| "(空)".into());
+    (n_rows, sample)
+}
+
+/// arrow 出口摘要：base64(Arrow IPC) → 行数 + 首行摘要（与 json_summary
+/// 同构——校验值逐字可比 = 双出口等价性对拍）
+#[cfg(feature = "payload_formats")]
+fn decode_arrow_summary(b64: &str) -> (usize, String) {
+    use arrow_array::Array;
+    use arrow_array::RecordBatch;
+    use arrow_array::cast::AsArray;
+    use arrow_ipc::reader::StreamReader;
+    use base64::Engine;
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .expect("data_arrow base64");
+    let reader = StreamReader::try_new(std::io::Cursor::new(bytes), None).expect("ipc stream");
+    let batches: Vec<RecordBatch> = reader.map(|r| r.expect("ipc batch")).collect();
+    let n: usize = batches.iter().map(|b| b.num_rows()).sum();
+    let first = batches.iter().find(|b| b.num_rows() > 0);
+    let sample = first
+        .map(|b| {
+            let schema = b.schema();
+            let mut kv: Vec<String> = Vec::with_capacity(schema.fields().len());
+            for (i, f) in schema.fields().iter().enumerate() {
+                let col = b.column(i);
+                let null0 = col.is_null(0);
+                let v: Value = match col.data_type() {
+                    arrow_schema::DataType::Int64 => {
+                        if null0 {
+                            Value::Null
+                        } else {
+                            json!(col.as_primitive::<arrow_array::types::Int64Type>().value(0))
+                        }
+                    }
+                    arrow_schema::DataType::Float64 => {
+                        if null0 {
+                            Value::Null
+                        } else {
+                            json!(col.as_primitive::<arrow_array::types::Float64Type>().value(0))
+                        }
+                    }
+                    arrow_schema::DataType::Boolean => {
+                        if null0 {
+                            Value::Null
+                        } else {
+                            json!(col.as_boolean().value(0))
+                        }
+                    }
+                    arrow_schema::DataType::Utf8 => {
+                        if null0 {
+                            Value::Null
+                        } else {
+                            let s: &str = col
+                                .as_any()
+                                .downcast_ref::<arrow_array::StringArray>()
+                                .expect("utf8")
+                                .value(0);
+                            json!(s)
+                        }
+                    }
+                    _ => Value::Null,
+                };
+                kv.push(format!("{}={}", f.name(), trim_num(&v)));
+            }
+            kv.sort();
+            format!("{} …", kv.join(", "))
+        })
+        .unwrap_or_else(|| "(空)".into());
+    (n, sample)
 }
 
 fn trim_num(v: &Value) -> String {

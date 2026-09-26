@@ -1,0 +1,1 @@
+SELECT ALL + col2 / - col1 FROM tab0 WHERE col0 IS NULL

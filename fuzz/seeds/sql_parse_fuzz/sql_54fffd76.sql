@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab2 WHERE col4 > 5.4 ORDER BY 1 DESC,2 DESC

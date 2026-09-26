@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE (33 = col3) OR 9 > col3

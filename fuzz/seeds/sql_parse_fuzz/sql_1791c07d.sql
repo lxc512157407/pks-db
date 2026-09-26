@@ -1,0 +1,1 @@
+SELECT - 62 * 15 FROM tab0 AS cor0

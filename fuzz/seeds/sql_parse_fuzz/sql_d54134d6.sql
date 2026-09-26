@@ -1,0 +1,1 @@
+SELECT DISTINCT + 5 AS col1 FROM tab1 GROUP BY tab1.col2

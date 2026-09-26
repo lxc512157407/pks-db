@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(91,941,952.29,'dirks',924,955.96,'qfsak')

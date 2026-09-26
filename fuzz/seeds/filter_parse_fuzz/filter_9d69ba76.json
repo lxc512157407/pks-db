@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NOT\\ \\(\\ NULL\\ \\)\\ IN\\ \\(\\ col0\\ \\*\\ tab2\\.col1\\ \\+\\ col2\\ \\)"}}

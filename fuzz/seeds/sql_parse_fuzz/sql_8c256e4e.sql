@@ -1,0 +1,1 @@
+SELECT + 39 + + ( - - 67 ) AS col1, - 69 + COUNT ( * )

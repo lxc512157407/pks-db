@@ -1,0 +1,1 @@
+INSERT INTO tbl VALUES([[5],[6],[7]], ['d', 'e', 'f'])

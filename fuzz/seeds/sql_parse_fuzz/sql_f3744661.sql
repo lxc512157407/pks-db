@@ -1,0 +1,1 @@
+SELECT 37 * + cor0.col0 AS col0 FROM tab0 AS cor0

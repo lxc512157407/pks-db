@@ -1,0 +1,1 @@
+SELECT - COUNT( * ), - 73 + 1 + - 61 AS col2

@@ -1,0 +1,1 @@
+SELECT - 15 + COUNT ( * ) / 76 FROM tab0

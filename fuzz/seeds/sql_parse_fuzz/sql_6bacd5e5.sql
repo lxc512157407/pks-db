@@ -1,0 +1,1 @@
+SELECT 98 * - 7 - COUNT( * ) + - COUNT( * )

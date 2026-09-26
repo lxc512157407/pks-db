@@ -1,0 +1,1 @@
+SELECT - + ( col1 ) * + ( col2 * - cor0.col1 + - CAST ( - ( col2 ) AS INTEGER ) ) AS col0 FROM tab1 AS cor0

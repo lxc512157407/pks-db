@@ -1,0 +1,1 @@
+attach '{TEST_DIR}/attach_wal_with_sequence.db' as db1

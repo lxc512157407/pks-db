@@ -1,0 +1,1 @@
+SELECT ALL - - 77 + - 29 AS col1

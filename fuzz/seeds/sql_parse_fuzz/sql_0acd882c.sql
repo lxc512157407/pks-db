@@ -1,0 +1,1 @@
+SELECT ALL + + 59 + + col0 + + col2 + - col1 * + col0 * + ( + 39 ) FROM tab2 AS cor0 WHERE NULL BETWEEN ( NULL ) AND + - col0 * col0

@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NOT\\ 20\\ BETWEEN\\ \\-\\ CAST\\(\\ \\+\\ col0\\ AS\\ SIGNED\\ \\)\\ /\\ 4"}}

@@ -1,0 +1,1 @@
+SELECT list_filter(['x', 'abc', 'z'], x -> contains(x || '0', 'a'))

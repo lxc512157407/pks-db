@@ -1,0 +1,1 @@
+SELECT ALL - col0 * 55 FROM tab1 WHERE NOT + CAST( NULL AS SIGNED ) * col0 - col2 * 97 IS NOT NULL

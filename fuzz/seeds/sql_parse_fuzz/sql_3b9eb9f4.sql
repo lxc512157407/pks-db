@@ -1,0 +1,1 @@
+SELECT 76 * + 99 AS col1 FROM tab2 WHERE NOT 51 * col1 + - col2 IS NULL

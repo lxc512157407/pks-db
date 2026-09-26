@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(97,4937,8056.25,'xayki',3991,8733.84,'imnro')

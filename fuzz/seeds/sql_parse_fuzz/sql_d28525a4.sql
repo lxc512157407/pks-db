@@ -1,0 +1,1 @@
+SELECT DISTINCT 80 DIV + 3 AS col0 FROM tab0 AS cor0

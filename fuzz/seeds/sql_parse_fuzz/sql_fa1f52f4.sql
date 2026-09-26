@@ -1,0 +1,1 @@
+UPDATE a SET b={'i': 3, 'j': 4}

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(55,72,255.2,'tzydb',624,672.77,'vtphb')

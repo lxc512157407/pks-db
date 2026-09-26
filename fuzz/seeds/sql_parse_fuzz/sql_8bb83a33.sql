@@ -1,0 +1,1 @@
+SELECT NULL IS NOT DISTINCT FROM {'x': 1::{type}}

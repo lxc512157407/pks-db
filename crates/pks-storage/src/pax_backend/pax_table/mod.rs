@@ -1,0 +1,90 @@
+//! PAX 表管理模块
+//!
+//! PaxTable 是一张表的 PAX 存储，包含多个 PaxBlock 和写缓冲区
+
+use super::sharded_key_index::ShardedKeyIndex;
+use pks_common::entity::{EntityDef, FieldDef, FieldType};
+use pks_common::error::{PksError, PksResult};
+use crate::aeris_filter::AerisFilter;
+use crate::columnar_store::{ColumnValue, BLOCK_SIZE};
+use crate::pax_double_buffer::DirtyBitmap;
+use crate::pax_incremental::BlockDirtyMap;
+use pks_common::value::{CompactValue, Row};
+use crate::tiered_store::{BlockPersistence, TieredStore};
+use rustc_hash::FxHashMap;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+// ========================================================================
+// PaxTable — 一张表的 PAX 存储
+// ========================================================================
+
+/// PAX 表：包含多个列式块和写缓冲区
+pub struct PaxTable {
+    /// 表名（冷层 BlockPersistence 按 table 维度隔离存储）
+    pub table_name: String,
+    /// 表 schema
+    pub field_names: Vec<String>,
+    /// field_names 的 Arc 缓存，所有 Row 物化复用，避免每次 clone Vec<String>
+    pub field_names_arc: Arc<Vec<String>>,
+    /// 字段类型（schema 驱动写入快速路径，零推断一遍扫描）
+    pub field_types: Vec<FieldType>,
+    /// field_name → field_index 映射
+    pub field_index: FxHashMap<String, usize>,
+    /// 已旋转的列式块
+    pub blocks: Vec<super::pax_blocks::PaxBlock>,
+    /// 写缓冲区（按 schema 字段顺序排列的 Vec<Value>，零 hash lookup）
+    pub buffer: Vec<(i64, Vec<Value>)>,
+    /// Binary write buffer (CompactValue 直通，零 ColumnValue 中转)
+    pub buffer_compact: Vec<(i64, Vec<CompactValue>)>,
+    /// key → (block_idx, row_offset) 索引（P9: 分片哈希，并行写入）
+    pub key_index: ShardedKeyIndex,
+    /// 总行数（含已删除）
+    pub total_rows: usize,
+    /// Aeris Filter — 自适应范围过滤器
+    pub aeris: AerisFilter,
+    /// 列级脏标记（增量 checkpoint 依据）
+    pub dirty: DirtyBitmap,
+    /// 块级脏标记（增量 checkpoint 只刷脏块）
+    pub block_dirty: BlockDirtyMap,
+    /// 三层内存管理器
+    pub tiered: TieredStore,
+    /// 冷分层持久化后端（Phase 3 TieredStore-SharedWal 集成）
+    pub persistence: Option<Arc<dyn BlockPersistence + Send + Sync>>,
+    /// 聚类键列名（plan33 W1）：旋转时按此列排序使块 zone map 收缩。
+    /// None = 不聚类（默认）。v1 唯一设键通道 = `recluster_table`；
+    /// **v5 起盘上不再持久化（v1.13 裁决：TLV 尾段终结，cluster_by 迁
+    /// EntityDef 表级承载，load 时从 entity 恢复）**——本字段保留为内存态。
+    pub cluster_by: Option<String>,
+    /// 写代际 seq（plan46 §4.1：v5 头原子性 seq，与 idx v3 配对校验）。
+    /// 每次 flush 成功 bump；v4 文件加载后从 0 起（首个 v5 flush = 1）。
+    pub seq: u64,
+}
+
+// 层级修正：子模块 super 少一层
+pub(super) use super::utils;
+pub(super) use super::pax_blocks;
+
+// ===== 模块拆分（2026-09-26，自原 899 行单文件按层拆出）=====
+// 构造/持久化注入
+mod table_init;
+// 写路径（insert/update/delete + 稀疏回收）
+mod table_write;
+// 读路径（get/promote）
+mod table_read;
+// schema 变更（rename/add column）
+mod table_schema;
+
+pub(crate) use table_read::*;
+pub(crate) use table_schema::*;
+pub(crate) use table_write::*;
+
+#[cfg(test)]
+mod delete_row_tests;
+#[cfg(test)]
+mod update_row_tests;
+#[cfg(test)]
+mod tombstone_reclaim_tests;
+#[cfg(test)]
+mod r25_lifecycle_and_reclaim_tests;

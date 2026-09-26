@@ -1,0 +1,1 @@
+SELECT COALESCE ( 62, + MAX( DISTINCT - 84 ) * 49, - - 15 * + 76 * - - 6 ) * + 6 * 8, + 86 * CASE - + 14 WHEN - 64 THEN NULL WHEN 18 * + 23 - + 2 THEN NULL ELSE 83 END + + 24 AS col1

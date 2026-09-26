@@ -1,0 +1,1 @@
+{"NOT": {"$in": ["- + 58 * CAST( + + col0 AS SIGNED"]}}

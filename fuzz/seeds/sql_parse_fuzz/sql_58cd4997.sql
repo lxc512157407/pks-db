@@ -1,0 +1,1 @@
+SELECT + CASE - - ( - ( - + CAST( - COUNT( * ) AS SIGNED ) ) ) WHEN + ( + 18 ) THEN + CAST( NULL AS SIGNED ) WHEN - 96 THEN - 79 + CAST( NULL AS SIGNED ) * + + MAX( + + 47 ) WHEN - COALESCE ( - + 85, + + 8 * + + CAST( + - CAST( - + 44 AS SIGNED ) AS SIGNED ), - + COUNT( * ) + - - NULLIF ( 97, - CAST( 29 AS SIGNED ) ) + ( - + 44 ) ) THEN + 13 ELSE NULL END

@@ -1,0 +1,1 @@
+SELECT COUNT(1) FROM information_schema.columns WHERE table_name='wide' OR table_name='vwide'

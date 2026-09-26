@@ -1,0 +1,1 @@
+SELECT 45 / - COUNT ( * ) FROM tab2 AS cor0

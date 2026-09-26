@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(31,8541,7024.46,'pnuil',3930,8475.21,'jkurs')

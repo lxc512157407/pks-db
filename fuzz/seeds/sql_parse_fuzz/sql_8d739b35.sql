@@ -1,0 +1,1 @@
+SELECT ALL - + 18 col2 FROM tab0 AS cor0

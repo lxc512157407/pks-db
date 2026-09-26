@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(59,638,531.44,'sckka',104,309.13,'xqpev')

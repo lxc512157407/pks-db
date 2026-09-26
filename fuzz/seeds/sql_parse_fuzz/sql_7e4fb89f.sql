@@ -1,0 +1,1 @@
+select count(*) from t1, t2 where t1.a::VARCHAR > t2.b

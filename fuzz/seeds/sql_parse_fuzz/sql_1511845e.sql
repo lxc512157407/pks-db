@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE ((col4 = 68.72 OR col4 = 83.31 OR col4 = 41.57 OR col4 = 23.23 OR col4 = 84.31))

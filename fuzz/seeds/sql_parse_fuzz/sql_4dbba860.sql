@@ -1,0 +1,1 @@
+SELECT + SUM( - ( - + 77 ) ) AS col1

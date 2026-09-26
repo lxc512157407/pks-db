@@ -1,0 +1,1 @@
+INSERT INTO test_rle SELECT 2147480001 FROM range(0, 10000) tbl(i)

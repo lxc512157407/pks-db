@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/interval_prune.duckdb' AS db

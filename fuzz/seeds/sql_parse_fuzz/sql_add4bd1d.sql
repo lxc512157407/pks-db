@@ -1,0 +1,1 @@
+INSERT INTO strict_target VALUES (1, 0)

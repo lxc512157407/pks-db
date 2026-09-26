@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE NOT (((col3 >= 85)) AND ((col0 < 34 OR (col0 < 9 OR col0 >= 2)) AND (col3 < 39 AND col1 IS NULL) AND col0 > 54 AND col3 = 95))

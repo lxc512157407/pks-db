@@ -1,0 +1,1 @@
+SELECT - COUNT ( DISTINCT ( - 63 ) ) * SUM ( DISTINCT col2 * - col2 ) FROM tab0

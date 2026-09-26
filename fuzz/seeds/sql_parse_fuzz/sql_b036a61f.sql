@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(36,1029,1022.63,'ddxmu',1025,1040.10,'uftof')

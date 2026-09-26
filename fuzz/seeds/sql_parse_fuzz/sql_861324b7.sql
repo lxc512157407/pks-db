@@ -1,0 +1,1 @@
+SELECT - COUNT( * ) * + ( + + CAST( NULL AS SIGNED ) ) * - 17 AS col0, - 83

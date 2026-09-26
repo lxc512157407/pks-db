@@ -1,0 +1,1 @@
+SELECT ALL + 48 + + 21 - - + COUNT ( * )

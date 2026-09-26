@@ -1,0 +1,1 @@
+CREATE TABLE t_from_new (id INTEGER)

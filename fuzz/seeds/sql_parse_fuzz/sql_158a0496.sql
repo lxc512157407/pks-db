@@ -1,0 +1,1 @@
+SELECT DISTINCT - - col1 * 46 AS col1 FROM tab1 AS cor0

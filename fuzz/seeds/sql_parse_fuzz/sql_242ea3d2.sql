@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE (((33 >= col0))) OR 54 > col0

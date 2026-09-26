@@ -1,0 +1,1 @@
+SELECT DISTINCT 16 / - col0 col0 FROM tab0

@@ -1,0 +1,1 @@
+SELECT SUM(list_i[1]) FROM lambda_view

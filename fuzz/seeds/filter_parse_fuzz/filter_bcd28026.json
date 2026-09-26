@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "CAST\\ \\(\\ \\+\\ 99\\ AS\\ INTEGER\\ \\)\\ BETWEEN\\ \\-\\ 47"}}

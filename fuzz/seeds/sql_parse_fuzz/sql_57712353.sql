@@ -1,0 +1,1 @@
+CREATE SCHEMA view_path_c1.s1

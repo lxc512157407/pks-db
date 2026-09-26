@@ -1,0 +1,1 @@
+SELECT count(*) FROM arrays WHERE a[-1] BETWEEN 2902 AND 3102

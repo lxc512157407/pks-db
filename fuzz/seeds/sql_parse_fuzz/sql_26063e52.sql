@@ -1,0 +1,1 @@
+select atanh(1), atanh(-1)

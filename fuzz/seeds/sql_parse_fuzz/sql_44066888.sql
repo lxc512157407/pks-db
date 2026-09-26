@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE ((col1 > 9.15)) OR ((col1 < 1.27) OR col4 < 41.20)

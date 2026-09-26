@@ -1,0 +1,1 @@
+SELECT p, p = true, p IS TRUE FROM booleans ORDER BY p NULLS LAST

@@ -1,0 +1,1 @@
+SELECT - 28 AS col1 FROM tab0

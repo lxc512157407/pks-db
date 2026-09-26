@@ -1,0 +1,1 @@
+SELECT struct_position(ROW(1.0, 2.0, 3.0), 4)

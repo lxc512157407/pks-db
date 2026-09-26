@@ -1,0 +1,1 @@
+PREPARE p1 as SELECT union_tag(u) FROM tbl1

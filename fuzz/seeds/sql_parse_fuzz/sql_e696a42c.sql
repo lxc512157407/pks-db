@@ -1,0 +1,1 @@
+SELECT count(*) FROM ts_ms WHERE ts = TIMESTAMP '2000-01-01 01:23:20'

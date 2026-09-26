@@ -1,0 +1,1 @@
+SELECT DISTINCT + col1 - + + CAST( NULL AS SIGNED ) / + - col0 FROM tab0 cor0

@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM read_csv_auto('{TEST_DIR}/file_size_bytes_csv6/*.csv')

@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE col3 IN (81,1) AND ((((col3 > 21)))) AND (col3 < 18)

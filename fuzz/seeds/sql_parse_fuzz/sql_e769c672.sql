@@ -1,0 +1,1 @@
+SELECT struct_contains(ROW(1, 2), 2)

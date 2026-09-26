@@ -1,0 +1,1 @@
+SELECT rowid, i, v, added FROM rowid_gap_alter.t WHERE i IN (2047, 4096, 999999) ORDER BY i

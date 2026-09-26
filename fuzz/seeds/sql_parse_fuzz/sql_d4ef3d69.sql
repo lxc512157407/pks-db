@@ -1,0 +1,1 @@
+SELECT (x::JSON).settings.layer2."tris.legomenon"."summary.report" FROM t12

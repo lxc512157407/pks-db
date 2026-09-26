@@ -1,0 +1,1 @@
+SELECT u.a FROM tbl1 WHERE u.a IS NOT NULL

@@ -1,0 +1,1 @@
+COPY (SELECT * FROM empty_list_nested LIMIT 10) TO '{TEST_DIR}/empty_list_nested.parquet'

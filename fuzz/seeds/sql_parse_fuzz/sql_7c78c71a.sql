@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(30,473,358.52,'panra',246,479.35,'anxib')

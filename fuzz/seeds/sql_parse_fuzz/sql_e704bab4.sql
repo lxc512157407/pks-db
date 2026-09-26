@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,399,480.88,'iihaq',453,433.11,'znnjs')

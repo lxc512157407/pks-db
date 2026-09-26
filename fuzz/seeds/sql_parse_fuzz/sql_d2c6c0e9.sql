@@ -1,0 +1,1 @@
+SELECT CURRENT_SETTING('profiling_coverage')

@@ -1,0 +1,1 @@
+create table nested_shredded_values (col VARIANT)

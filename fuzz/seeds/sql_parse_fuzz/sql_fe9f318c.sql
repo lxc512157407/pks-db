@@ -1,0 +1,1 @@
+SELECT DISTINCT cor0.col2 AS col0 FROM tab1, tab1 cor0, tab1 cor1

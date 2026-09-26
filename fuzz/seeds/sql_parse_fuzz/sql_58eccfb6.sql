@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(8,782,456.92,'bokyp',277,639.10,'tmldu')

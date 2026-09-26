@@ -1,0 +1,1 @@
+SELECT DISTINCT + MIN( ALL - - col2 ) FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT ALL + COUNT ( * ) - + 3 AS col1 FROM tab2 AS cor0

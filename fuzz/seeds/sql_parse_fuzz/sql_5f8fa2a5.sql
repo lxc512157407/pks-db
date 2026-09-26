@@ -1,0 +1,1 @@
+SELECT - cor0.col0 + 90 FROM tab0 AS cor0

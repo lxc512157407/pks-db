@@ -1,0 +1,1 @@
+SELECT id, val FROM old_audit

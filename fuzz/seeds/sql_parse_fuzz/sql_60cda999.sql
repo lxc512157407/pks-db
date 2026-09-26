@@ -1,0 +1,1 @@
+CREATE VIEW view_2_tab0_660 AS SELECT pk, col0 FROM tab0 WHERE NOT (((col0 <= 62)))

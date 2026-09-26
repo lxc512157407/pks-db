@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM fail_log

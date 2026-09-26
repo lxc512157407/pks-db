@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(20,6249,2071.22,'hyfug',8777,7518.40,'dslen')

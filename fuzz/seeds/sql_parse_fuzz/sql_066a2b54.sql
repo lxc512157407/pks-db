@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(60,665,506.7,'xsbom',53,168.66,'hrmfl')

@@ -1,0 +1,1 @@
+SELECT + + MIN( - col0 ) AS col2 FROM tab2 AS cor0 WHERE ( NULL ) IS NOT NULL

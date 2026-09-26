@@ -1,0 +1,1 @@
+SELECT TRY_CAST(l AS INT[3]) FROM unreferenced_bad_child WHERE i = 1

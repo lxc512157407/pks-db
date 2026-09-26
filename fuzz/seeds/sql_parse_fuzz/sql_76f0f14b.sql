@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col3 > 12 ORDER BY 1

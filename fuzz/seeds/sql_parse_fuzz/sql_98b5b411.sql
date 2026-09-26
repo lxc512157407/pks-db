@@ -1,0 +1,1 @@
+SELECT json_merge_patch_diff('"hello"', '"hello"')

@@ -1,0 +1,1 @@
+CREATE TABLE s_ins (k INTEGER, v INTEGER)

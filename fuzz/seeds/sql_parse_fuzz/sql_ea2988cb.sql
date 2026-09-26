@@ -1,0 +1,1 @@
+select first(NULL::INT[]) from range(10) tbl(i) WHERE i=-1

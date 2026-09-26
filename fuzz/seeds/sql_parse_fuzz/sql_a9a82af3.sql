@@ -1,0 +1,1 @@
+SELECT ALL - 20 * COALESCE ( COUNT( * ), - 55 + - COUNT( * ) ) * + ( - 22 )

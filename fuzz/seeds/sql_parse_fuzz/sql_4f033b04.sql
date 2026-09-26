@@ -1,0 +1,1 @@
+SELECT s[0:length] FROM strings

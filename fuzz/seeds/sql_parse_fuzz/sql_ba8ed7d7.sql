@@ -1,0 +1,1 @@
+select col['\xF0\x9F\xA6\x86'::BLOB] from blob_key

@@ -1,0 +1,1 @@
+SELECT ALL - - 20 FROM tab2 AS cor0 WHERE + col1 IS NOT NULL

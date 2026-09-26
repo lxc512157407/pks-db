@@ -1,0 +1,1 @@
+SELECT sum(a)::BIGNUM FROM bignum_nulls

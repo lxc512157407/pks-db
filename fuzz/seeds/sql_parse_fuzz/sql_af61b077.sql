@@ -1,0 +1,1 @@
+SELECT instr(s,'ñ') FROM strings

@@ -1,0 +1,1 @@
+SELECT MIN ( - + 93 ) col1 FROM tab0

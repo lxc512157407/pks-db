@@ -1,0 +1,1 @@
+select map_concat(c1, c2) from tbl

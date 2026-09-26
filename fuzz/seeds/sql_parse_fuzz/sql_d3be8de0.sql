@@ -1,0 +1,1 @@
+SELECT ALL COUNT ( * ) * 73 AS col2

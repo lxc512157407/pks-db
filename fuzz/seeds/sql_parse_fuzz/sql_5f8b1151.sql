@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(37,9081,1544.9,'snpxa',5423,4600.35,'arppg')

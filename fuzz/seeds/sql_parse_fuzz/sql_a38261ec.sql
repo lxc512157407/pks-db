@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(6,166,134.42,'ahtpm',160,4.9,'bmovc')

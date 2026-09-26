@@ -1,0 +1,1 @@
+SELECT CAST( NULL AS SIGNED ) FROM tab1, tab1 AS cor0

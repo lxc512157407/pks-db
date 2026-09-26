@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(80,9381,615.31,'deugr',8667,4932.39,'aqlii')

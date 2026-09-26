@@ -1,0 +1,1 @@
+SELECT date_trunc(s, d), s FROM timestamps

@@ -1,0 +1,1 @@
+SELECT * FROM read_parquet('{TEST_DIR}/encrypted{key_len}.parquet', encryption_config={footer_key: 'key{key_len}'})

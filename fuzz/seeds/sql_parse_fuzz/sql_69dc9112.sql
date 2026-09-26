@@ -1,0 +1,1 @@
+CREATE TABLE pair_dup_r(b INTEGER, y INTEGER)

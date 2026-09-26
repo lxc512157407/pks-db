@@ -1,0 +1,1 @@
+COPY y TO stdout WITH CSV FORCE QUOTE *

@@ -1,0 +1,1 @@
+SELECT to_binary(columns('^(.*int|varchar|bignum)$')) FROM test_all_types()

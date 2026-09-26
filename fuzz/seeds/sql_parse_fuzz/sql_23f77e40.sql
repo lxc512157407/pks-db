@@ -1,0 +1,1 @@
+SELECT * FROM tab2 WHERE NOT 20 BETWEEN - CAST ( + col0 AS INTEGER ) / 4 AND + + col1

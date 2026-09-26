@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab2 WHERE col0 > 90 OR col3 <= 78 OR col3 < 12 ORDER BY 2 DESC,1

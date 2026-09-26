@@ -1,0 +1,1 @@
+SELECT make_timestamptz(1402, 12, 30, 0, 0, 0.0, 'UTC')

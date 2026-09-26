@@ -1,0 +1,1 @@
+SELECT DISTINCT - MAX( CAST( + 41 AS SIGNED ) ) * + 46 + + - 72

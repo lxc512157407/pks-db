@@ -1,0 +1,1 @@
+SELECT DISTINCT + 43 * - + MAX ( - 10 ) * + COALESCE ( + 50, - + 36 + - 39 + - 27 - + 93 ) + + 95 AS col0

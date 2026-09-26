@@ -1,0 +1,1 @@
+SELECT regexp_replace('ANA ana', 'ana', 'banana', 'gi')

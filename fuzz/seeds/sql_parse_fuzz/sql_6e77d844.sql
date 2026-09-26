@@ -1,0 +1,1 @@
+SELECT 99 * - - 75 AS col0 FROM tab0

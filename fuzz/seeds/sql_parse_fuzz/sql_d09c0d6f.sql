@@ -1,0 +1,1 @@
+SELECT ALL + 66 DIV + 86 - 73 * + 20

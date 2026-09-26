@@ -1,0 +1,1 @@
+SELECT + 88 * col0 FROM tab1

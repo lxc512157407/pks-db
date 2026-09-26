@@ -1,0 +1,1 @@
+SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)

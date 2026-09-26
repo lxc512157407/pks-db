@@ -1,0 +1,1 @@
+SELECT sin('inf'::{type}), cos('inf'::{type}), tan('inf'::{type}), cot('inf'::{type})

@@ -1,0 +1,1 @@
+SELECT + col0 * + - 83 AS col0 FROM tab0 AS cor0

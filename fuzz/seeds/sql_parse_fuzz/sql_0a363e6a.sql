@@ -1,0 +1,1 @@
+SELECT DISTINCT col2 + ( + col2 * 10 ) FROM tab2

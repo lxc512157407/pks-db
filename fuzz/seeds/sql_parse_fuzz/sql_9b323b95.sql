@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(75,958,2348.76,'mlqhu',4973,3653.32,'blinw')

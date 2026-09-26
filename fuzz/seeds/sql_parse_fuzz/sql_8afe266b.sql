@@ -1,0 +1,1 @@
+select count(*) from duckdb_table_sample('struct_samples') where a is null

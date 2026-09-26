@@ -1,0 +1,1 @@
+SELECT DISTINCT + + 42 * + 20 + + - 72, - COUNT ( * ) AS col2

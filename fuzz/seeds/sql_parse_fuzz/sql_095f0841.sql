@@ -1,0 +1,1 @@
+SELECT + 52 AS col1 FROM tab2

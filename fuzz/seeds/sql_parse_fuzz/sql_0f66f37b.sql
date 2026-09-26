@@ -1,0 +1,1 @@
+SELECT ALL - MAX( ALL col1 ) col0 FROM tab2

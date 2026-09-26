@@ -1,0 +1,1 @@
+SELECT 32 + + col1 FROM tab1 cor0

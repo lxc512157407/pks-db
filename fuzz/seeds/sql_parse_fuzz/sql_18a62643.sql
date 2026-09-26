@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab1 AS cor0 WHERE ( NOT + 60 IS NULL )

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(11,360,685.74,'vhdpl',72,570.25,'dthil')

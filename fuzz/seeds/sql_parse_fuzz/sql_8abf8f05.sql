@@ -1,0 +1,1 @@
+SELECT DISTINCT - 5 + col1 FROM tab0

@@ -1,0 +1,1 @@
+SELECT COUNT ( * ) * + - 71 AS col2 FROM tab1

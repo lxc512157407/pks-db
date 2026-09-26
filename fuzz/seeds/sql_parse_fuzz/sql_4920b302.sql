@@ -1,0 +1,3 @@
+RETURNS int42
+   AS 'int4in'
+   LANGUAGE internal STRICT IMMUTABLE

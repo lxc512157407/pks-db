@@ -1,0 +1,1 @@
+SELECT DISTINCT + cor0.col0 + + col1 DIV + col2 col0 FROM tab1 AS cor0

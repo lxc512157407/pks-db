@@ -1,0 +1,1 @@
+SELECT DISTINCT - ( 61 ) FROM tab0, tab0 AS cor0

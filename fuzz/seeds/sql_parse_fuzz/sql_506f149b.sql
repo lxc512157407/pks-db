@@ -1,0 +1,1 @@
+SELECT + + 61 * 22 + col1 AS col0 FROM tab2 cor0

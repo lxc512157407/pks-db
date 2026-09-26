@@ -1,0 +1,1 @@
+SELECT LIST_VALUE(['a', 'a'], ['b', 'b', 'b'], ['c'])

@@ -1,0 +1,1 @@
+SELECT list_transform([], x -> x + 1)

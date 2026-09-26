@@ -1,0 +1,1 @@
+explain SELECT * FROM parquet_scan('{TEST_DIR}/hive_pushdown_bug/*/*.parquet', HIVE_PARTITIONING=1) where a > b

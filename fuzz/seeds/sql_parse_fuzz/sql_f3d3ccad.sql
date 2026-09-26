@@ -1,0 +1,1 @@
+SELECT count(*) FROM s1.s2.s3.tbl

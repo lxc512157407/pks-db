@@ -1,0 +1,1 @@
+SELECT - 90 * col0 / - - col0 FROM tab1

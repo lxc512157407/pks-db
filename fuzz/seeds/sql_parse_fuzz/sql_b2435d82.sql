@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/fk.db'

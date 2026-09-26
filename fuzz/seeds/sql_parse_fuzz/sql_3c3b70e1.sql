@@ -1,0 +1,1 @@
+INSERT INTO integers BY NAME SELECT 99 AS j, 9 AS i

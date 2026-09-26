@@ -1,0 +1,1 @@
+select COLUMNS('[a|c]') from contains_test

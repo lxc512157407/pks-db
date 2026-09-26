@@ -1,0 +1,1 @@
+SELECT - CAST ( 65 AS INTEGER ) * + 38, COUNT ( * ) AS col2

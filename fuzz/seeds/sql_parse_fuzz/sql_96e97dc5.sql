@@ -1,0 +1,1 @@
+INSERT INTO pts_2d_only VALUES ('POINT(1 2)'), ('POINT(5 8)')

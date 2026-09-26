@@ -1,0 +1,1 @@
+SELECT ALL - col1 + - col0 - 65 * tab2.col0 * + col0 AS col1 FROM tab2

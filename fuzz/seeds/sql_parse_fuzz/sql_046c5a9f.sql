@@ -1,0 +1,1 @@
+SELECT - CASE + 3 WHEN + 24 + COUNT( * ) + + NULLIF ( + 33, + 34 + + 30 ) THEN + SUM( ALL + 73 ) * - CAST( + 3 AS SIGNED ) + - COUNT( * ) WHEN - COUNT( * ) * - 47 + + ( - - 33 ) + - 40 + + ( + 69 ) * COUNT( * ) / + 66 THEN NULL ELSE NULL END * 98 - - COUNT( 22 ) AS col0

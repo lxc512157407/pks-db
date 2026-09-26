@@ -1,0 +1,1 @@
+SELECT + col0 FROM tab2 AS cor0 WHERE - ( 21 ) IS NOT NULL

@@ -1,0 +1,1 @@
+SELECT DISTINCT COUNT ( * ) + + 43 * 45 / ( + 96 ) AS col1

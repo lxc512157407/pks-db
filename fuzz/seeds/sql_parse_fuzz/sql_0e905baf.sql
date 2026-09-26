@@ -1,0 +1,1 @@
+UNPIVOT unpivot_names ON COLUMNS('col*')

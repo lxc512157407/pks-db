@@ -1,0 +1,1 @@
+SELECT 70 - + + 30 AS col2

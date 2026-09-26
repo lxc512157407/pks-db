@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab2 WHERE (col3 > 444) ORDER BY 2,1

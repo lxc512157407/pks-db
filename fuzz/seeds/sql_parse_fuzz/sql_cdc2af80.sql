@@ -1,0 +1,1 @@
+SELECT ALL ( - 70 ) * + col1 FROM tab2

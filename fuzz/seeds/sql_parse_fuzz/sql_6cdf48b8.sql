@@ -1,0 +1,1 @@
+SELECT i FROM t ORDER BY i LIMIT $limit_val

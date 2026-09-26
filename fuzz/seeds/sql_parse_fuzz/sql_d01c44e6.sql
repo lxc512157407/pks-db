@@ -1,0 +1,1 @@
+SELECT DISTINCT - col1 * col0 + col3 FROM tab1 WHERE NULL NOT IN ( + col0 )

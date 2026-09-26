@@ -1,0 +1,1 @@
+SELECT json_strip_nulls('null')

@@ -1,0 +1,1 @@
+VOLATILE AS 'SELECT $1 < 0'

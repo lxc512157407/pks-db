@@ -1,0 +1,1 @@
+SELECT DISTINCT 53 * col2 * col0 + 16 FROM tab2

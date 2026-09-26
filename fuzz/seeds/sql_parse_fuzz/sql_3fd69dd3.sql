@@ -1,0 +1,1 @@
+SELECT x FROM read_parquet(['{TEST_DIR}/ubn22147_struct.parquet', '{TEST_DIR}/ubn22147_null.parquet'], union_by_name=true)

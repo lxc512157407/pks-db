@@ -1,0 +1,1 @@
+SELECT ALL - - 52 DIV - 89 AS col0, COUNT( * )

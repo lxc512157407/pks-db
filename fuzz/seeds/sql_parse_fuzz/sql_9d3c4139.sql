@@ -1,0 +1,1 @@
+SELECT MAX ( + col2 ) AS col0 FROM tab2 WHERE NULL <= NULL

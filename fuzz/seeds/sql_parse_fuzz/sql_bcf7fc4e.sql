@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(80,504,258.58,'msark',943,943.9,'mkehs')

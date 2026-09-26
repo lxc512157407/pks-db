@@ -1,0 +1,1 @@
+CREATE TABLE sqlite_db.main.tbl (i INT)

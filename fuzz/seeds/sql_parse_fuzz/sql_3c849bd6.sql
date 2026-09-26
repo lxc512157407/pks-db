@@ -1,0 +1,1 @@
+SELECT - - ( - + 51 ) + COALESCE ( 59, - 65 + 32, + 37 * 66 * - COUNT ( ALL 8 ) + - - 19 ) + - + COUNT ( * )

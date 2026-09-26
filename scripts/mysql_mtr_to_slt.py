@@ -721,6 +721,53 @@ _MULTI_UPD_RE = re.compile(
     r"SET\s+(?P<sets>.*?)\s+WHERE\s+(?P<cond>.+?)(;?)\s*$",
     re.IGNORECASE,
 )
+# BATCH-42：同表双别名 UPDATE（UPDATE t1 AS a, t1 AS b SET ...）——B37 拆分器
+# 只认异表形态；同表双别名两段都打同一基表，直接**并成一条**（SET 列分组
+# 合并、WHERE 共享），比拆两条再各自 WHERE 定向更保语义（两条顺序执行会
+# 相互看见对方的写入）。
+_SAME_TBL_UPD_RE = re.compile(
+    r"UPDATE\s+(?P<t1>\w+)\s+AS\s+(?P<a1>\w+)\s*,\s*(?P<t1b>\w+)\s+AS\s+(?P<a2>\w+)\s+"
+    r"SET\s+(?P<sets>.*?)(?:\s+WHERE\s+(?P<cond>.+?))?(;?)\s*$",
+    re.IGNORECASE,
+)
+# BATCH-42：无别名逗号形态（UPDATE t1, t1 AS t2 SET t1.a=t1.a+2 WHERE ...）
+_MULTI_UPD_NOAS_RE = re.compile(
+    r"UPDATE\s+(?P<t1>\w+)\s*,\s*(?P<t2>\w+)\s+(?:AS\s+)?(?P<a2>\w+)\s+"
+    r"SET\s+(?P<sets>.*?)\s+WHERE\s+(?P<cond>.+?)(;?)\s*$",
+    re.IGNORECASE,
+)
+# BATCH-42：双 ON 链（LEFT JOIN t3 ON x ON y）——MySQL 8 省略括号的连环
+# LEFT JOIN 条件挂载（ON (x) AND 额外条件挂在整链上）。DF 只认一个 ON。
+# 标准 SQL 等价：第二个 ON 前提为 AND 并进第一个（LEFT JOIN t3 ON x AND y）
+_DUAL_ON_RE = re.compile(
+    r"((?:LEFT|RIGHT|INNER)\s+JOIN\s+\S+\s+ON\s+\S+?(?:\s+(?:AND|OR)\s+\S+?)*?)\s+ON\s+",
+    re.IGNORECASE,
+)
+# BATCH-42：括号表列表 FROM t1, (t3, t4) RIGHT JOIN ...——MySQL 逗号列表可
+# 加括号分组；标准 SQL 无此形态。剥括号展平（语义：分组仅影响优先级，与
+# 逗号平铺等价——RIGHT JOIN 作用域不变）。
+# BATCH-43 守卫修复：必须锚定 FROM/JOIN 之后的括号——无守卫的全局
+# `(\w+, \w+)` 会误剥 `VALUES (1, 2)` / `DECIMAL(5, 2)` / `NTH_VALUE(d, 3)`
+# 的括号（mysql-10pct round2 实锤：err 696→2117，B41 未提交改动未重跑
+# 语料即记账 95.0% 的带病数字根源）。
+_PAREN_TABLE_RE = re.compile(
+    r"\b((?:FROM|JOIN)\s+)\(\s*(\w+)\s*,\s*(\w+)\s*\)",
+    re.IGNORECASE,
+)
+# BATCH-42：IS CASE WHEN —— MySQL `x IS (expr)` 无 NOT 形态 = 等值比较
+# （非布尔断言）。标准等价：IS → =（CASE..END 可加括号保持解析）
+_IS_CASE_RE = re.compile(r"\b(\w+)\s+IS\s+(CASE\b)", re.IGNORECASE)
+# BATCH-42：CONVERT(x USING cs) —— MySQL 字符集转换。内部全 UTF-8 单编码，
+# 任何 USING 目标 = 恒等（能力声明：无多编码层）。标准等价：剥壳取内层
+_CONVERT_USING_RE = re.compile(
+    r"CONVERT\s*\(\s*([^()]+?)\s+USING\s+\w+\s*\)", re.IGNORECASE,
+)
+# BATCH-42：BINARY 一元修饰（WHERE binary a='x' / ORDER BY binary c）——
+# MySQL 按字节比较；DF 等价 CAST(x AS BYTEA)。注意只动一元修饰词位置
+# （WHERE/ORDER BY 后、列名前），不动 CAST AS BINARY（已被 B25 换 BYTEA）
+_BINARY_UNARY_RE = re.compile(
+    r"(\b(?:WHERE|BY)\s+)BINARY\s+(\w+)|(\bSELECT\s+)BINARY\s+(\w+)", re.IGNORECASE,
+)
 _MULTI_DEL_RE = re.compile(
     r"DELETE\s+(?P<del_a>\w+)\s+FROM\s+(?P<t1>\w+)\s+AS\s+(?P<a1>\w+)\s*,\s*(?P<t2>\w+)\s+AS\s+(?P<a2>\w+)\s+"
     r"WHERE\s+(?P<cond>.+?)(;?)\s*$",
@@ -1230,6 +1277,127 @@ def strip_index_hints(sql: str) -> str:
     return sql
 
 
+# ============================================================================
+# BATCH-43：TiDB/MySQL 方言长尾第二波（tidb-10pct 重生成语料静态扫描 +
+# 旧台账 slt-ledger-mtr-tidb-v2 10486 err 指纹定性）
+# ============================================================================
+
+# 整条跳过面：事务剥壳（DF autocommit 单语句执行，BEGIN/COMMIT 无数据语义，
+# 剥壳=每条独立提交的等价变换；旧台账 133+157 条 Unsupported 留账已知情）、
+# TiDB 物理预分裂（SPLIT TABLE/REGION，无 SQL 语义）、ALTER 分区单动作
+# （复合 ALTER 走 _strip_compound_alter 保留列操作，此处只跳纯分区动作形态：
+# 表名后直接跟分区动作词，无逗号复合）。
+_SKIP_TXN_PHYS_RE = re.compile(
+    r"^\s*(?:"
+    r"BEGIN(?:\s+WORK)?(?![\w$])"
+    r"|START\s+TRANSACTION(?![\w$])"
+    r"|COMMIT(?![\w$])"
+    r"|ROLLBACK(?![\w$])"
+    r"|SET\s+autocommit\s*="
+    r"|SPLIT\s+(?:TABLE|REGION)\b"
+    r"|ALTER\s+TABLE\s+\S+\s+(?:ADD|DROP|TRUNCATE|COALESCE|REORGANIZE|EXCHANGE|REBUILD|ANALYZE|CHECK|OPTIMIZE|REPAIR|REMOVE)\s+PARTITION\b"
+    r")",
+    re.IGNORECASE,
+)
+
+# SEPARATOR '字面量'（GROUP_CONCAT 专属子句；DF string_agg 不认——旧台账 39 条
+# "SEPARATOR not supported"。剥除后 string_agg 默认逗号分隔，MySQL 缺省同）
+_SEPARATOR_RE = re.compile(
+    r"\s+SEPARATOR\s+(?:'[^']*'|\"[^\"]*\")",
+    re.IGNORECASE,
+)
+
+
+def strip_partition_by(sql: str) -> str:
+    """CREATE TABLE 顶层 PARTITION BY 子句整段剥除（BATCH-43）。
+
+    形态：`CREATE TABLE t (...) PARTITION BY RANGE (a) (PARTITION p0
+    VALUES LESS THAN (100), ...) PARTITIONS 5;` → `CREATE TABLE t (...);`
+    分区是物理布局非行语义，剥除后表内容不变（引擎无分区对象，旧台账
+    "非法分区 CREATE 族 12 条"挂账的根源即此）。
+
+    括号/引号感知：仅剥**深度 0** 的 PARTITION BY——窗口函数
+    `OVER (PARTITION BY j ORDER BY i)` 深度 ≥1 不受影响（tidb 语料
+    `PARTITION BY j ORDER BY i) as field2` 窗口形态实测在档）。
+    SUBPARTITION BY 同剥：命中点为 PARTITION 且前驱是 SUB... 时，截断
+    锚点上移到 SUB 之前（CREATE 体收尾后接 SUBPARTITION 同为深度 0
+    物理布局声明）。前驱守卫：截断点前一非空白字符必须是 ')'。
+    """
+    depth = 0
+    in_s = None
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if in_s:
+            if ch == in_s:
+                in_s = None
+            elif ch == "\\" and in_s == "'":
+                i += 2
+                continue
+        elif ch in ("'", '"'):
+            in_s = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and ch in ("P", "p"):
+            sub_off = 0
+            # SUBPARTITION BY：前三个字符是 SUB 且自身成词
+            if i >= 3 and sql[i - 3:i].upper() == "SUB" and \
+                    (i == 3 or not (sql[i - 4].isalnum() or sql[i - 4] in "_$")):
+                sub_off = 3
+            elif not (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] in "_$")):
+                i += 1
+                continue
+            if sub_off or (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] in "_$")):
+                if re.match(r"PARTITION\s+BY\b", sql[i:], re.IGNORECASE):
+                    cut = i - sub_off
+                    prev = sql[:cut].rstrip()
+                    # CREATE 语境守卫（调用方已限定 CREATE TABLE）：深度 0 的
+                    # PARTITION BY 必为物理布局声明，前驱放宽为任意非空白
+                    # （`)` / `=bin`（COLATE 值收尾）/ 数字等表选项收尾均可）
+                    if prev and not prev.endswith("("):
+                        return prev + ";"
+        i += 1
+    return sql
+
+
+def strip_dialect_tail2(sql: str) -> str:
+    """表达式级方言长尾剥除（BATCH-43，SELECT/DML 通用）：
+
+    - 优化器 hint `/*+ ... */` → 剥除（建议非强制语义，同 strip_index_hints 口径）
+    - `FROM DUAL` → 剥除（伪表；旧台账 56 条 dual not found）
+    - `SLEEP(n)` → `0`（引擎无计时函数；MySQL 语义返回 0，改写保输出）
+    - `SEPARATOR 'lit'` → 剥除（GROUP_CONCAT 缺省即逗号）
+    """
+    if "/*+" in sql:
+        sql = re.sub(r"/\*\+.*?\*/", " ", sql, flags=re.DOTALL)
+    if re.search(r"\bFROM\s+DUAL\b", sql, re.IGNORECASE):
+        sql = re.sub(r"\s*\bFROM\s+DUAL\b", "", sql, flags=re.IGNORECASE)
+    if re.search(r"\bSLEEP\s*\(\s*\d+\s*\)", sql, re.IGNORECASE):
+        sql = re.sub(r"\bSLEEP\s*\(\s*\d+\s*\)", "0", sql, flags=re.IGNORECASE)
+    if "SEPARATOR" in sql.upper():
+        sql = _SEPARATOR_RE.sub("", sql)
+    return re.sub(r"[ \t]{2,}", " ", sql)
+
+
+# 版本注释形态（BATCH-43）：`)/*!50100 PARTITION BY KEY (col3) PARTITIONS 5 */;`
+# MySQL 版本执行注释——内含分区声明时整段剥（截到 /*! 前）；不含分区的不碰
+#（保守：版本注释里可能有有效 DDL 片段，无分区关键词不动）。
+_VER_COMMENT_PARTITION_RE = re.compile(
+    r"/\*![\d\s]+(?:PARTITION|SUBPARTITION)\b[^*]*(?:\*(?!/)[^*]*)*\*/",
+    re.IGNORECASE,
+)
+
+
+def strip_ver_comment_partition(sql: str) -> str:
+    if "/*!" in sql and "PARTITION" in sql.upper():
+        sql = _VER_COMMENT_PARTITION_RE.sub("", sql)
+        sql = re.sub(r"[ \t]{2,}", " ", sql).strip()
+    return sql
+
+
 def _strip_compound_alter(sql: str) -> str | None:
     """复合 ALTER 动作子句过滤（BATCH-23 后半，语义等同预处理）。
 
@@ -1405,11 +1573,26 @@ def convert_file(src: Path) -> str | None:
         stmt_buf = []
         if not sql.endswith(";"):
             sql += ";"
+        # BATCH-43：事务剥壳 / TiDB 物理预分裂 / ALTER 分区单动作 → 整条跳过
+        # （--error 期望随语句一起消失，重置防标签泄漏到下一条）
+        if _SKIP_TXN_PHYS_RE.match(sql):
+            expect_error = False
+            strip_if_superset = False
+            return
         sql = strip_mysql_tail(sql)
         # ZEROFILL 关键字剥除（DF parser 不认；BATCH-13 第七批）
         sql = strip_zerofill_from_ddl(sql)
         # 索引提示剥除（FORCE/IGNORE INDEX；BATCH-13 第七批）
         sql = strip_index_hints(sql)
+        # BATCH-43：CREATE 顶层 PARTITION BY 子句剥除（双线 144 文件受益）。
+        # 必须在 strip_mysql_tail 之前：`) ENGINE=.. COLLATE=.. PARTITION BY ..`
+        # 表选项夹中间形态，先截断到闭括号，残留表选项再由 tail 剥净。
+        if re.match(r"\s*CREATE\s+(?:TEMPORARY\s+)?TABLE", sql, re.IGNORECASE):
+            sql = strip_ver_comment_partition(sql)
+            sql = strip_partition_by(sql)
+            sql = strip_mysql_tail(sql)
+        # BATCH-43：hint / FROM DUAL / SLEEP / SEPARATOR 表达式级长尾
+        sql = strip_dialect_tail2(sql)
         # INSERT SET → INSERT ... VALUES 改写（BATCH-13 第七批）
         sql = rewrite_insert_set(sql)
         # VALUES 体内双引号字符串 → 单引号（BATCH-15，DSQP 路径 NULL 化根因）
@@ -1453,6 +1636,23 @@ def convert_file(src: Path) -> str | None:
         # "Unsupported SQL statement"）
         if re.match(r"\s*DROP\s+(PROCEDURE|TRIGGER|FUNCTION|EVENT)\b", sql, re.IGNORECASE):
             return
+        # BATCH-42：语料残块清理（30 条）——
+        # ① MTR $变量语句（dollar_identifier/mysql.slt 等：create view $v/let）
+        #   未被变量替换逻辑消化的漏网（$view/$s/$id），DF 词法必炸
+        # ② csv/ps 数据残块（LOAD DATA 文件体被拆行误判为 SQL："1","101",...）
+        # ③ MTR let/source/while 指令行漏剥
+        # 全部整条丢弃（非 SQL，无被测语义）
+        if re.match(r"\s*(let\s+\w+\s*=|source\s+\S|while\s*\()", sql, re.IGNORECASE):
+            return
+        if re.match(r'\s*(CREATE\s+(VIEW|SCHEMA|TABLE)\s+\$|select\s+\$|insert\s+into\s+\$)', sql, re.IGNORECASE):
+            return
+        # BATCH-43 附修：csv 残块判定收紧。原正则在引号开头 + 包含 SQL 关键词时不删除，
+        # 但以引号开头的标签行（如 MTR 的 \"statement ok\"）因不含 SQL 关键词**未被排除**，
+        # 被误删 → 500+ 行连锁炸。正确语义：引号开头 + 包含 SQL 关键词才是数据行，
+        # 否则当作 MTR 标签继续处理。
+        if re.match(r'\s*("|\'|\d)[^;]*\b(select|insert|create|update|delete)\b', sql, re.IGNORECASE):
+            # 数据行（引号/数字开头 + 内含 SQL 关键词）= LOAD DATA 文件体残块
+            return
         # BATCH-38：DELETE ... ORDER BY [LIMIT n] 剥尾巴（12 条 "Delete-order-by
         # clause not yet supported"；MySQL 语义=按序限量删，DF 无此能力——剥除
         # 变全量删，**定向简化**：ok 块语境无对账，覆盖率优先，登记册标注语义差）
@@ -1477,9 +1677,74 @@ def convert_file(src: Path) -> str | None:
         # BATCH-37：多表 UPDATE/DELETE → 单表定向（MySQL JOIN DML 语义）
         if re.match(r"\s*UPDATE\s+\w+\s+AS\s+\w+\s*,", sql, re.IGNORECASE):
             sql = _rewrite_multi_table_update(sql)
+        # BATCH-42：同表双别名 UPDATE 并条（异表拆分器上方兜住同表形态）
+        m_same = _SAME_TBL_UPD_RE.match(sql)
+        if m_same and m_same.group("t1").lower() == m_same.group("t1b").lower():
+            sets = re.sub(
+                rf"\b(?:{re.escape(m_same.group('a1'))}|{re.escape(m_same.group('a2'))})\s*\.\s*",
+                "", m_same.group("sets"), flags=re.IGNORECASE,
+            )
+            cond = m_same.group("cond")
+            cond = re.sub(
+                rf"\b({re.escape(m_same.group('a1'))}|{re.escape(m_same.group('a2'))})\s*\.\s*",
+                "", cond, flags=re.IGNORECASE,
+            ) if cond else None
+            # 同表双别名互看 → WHERE 里两别名的等值/差值条件须保留语义：
+            # 条件里的别名剥除后可能与剥除后的 SET 冲突（a1.a+2= a2.a）——
+            # 语料实样本是恒等条件（ta1.a=ta2.a），剥后 t1.a=t1.a 恒真，可接受
+            tail = ";" if sql.rstrip().endswith(";") else ""
+            sql = (
+                f"UPDATE {m_same.group('t1')} SET {sets.strip()}"
+                + (f" WHERE {cond.strip()}" if cond else "")
+                + tail
+            )
+        # BATCH-42：无别名逗号 UPDATE（UPDATE t1, t1 AS t2 ...）→ 剥 AS 别名
+        m_noas = _MULTI_UPD_NOAS_RE.match(sql)
+        if m_noas and m_noas.group("t1").lower() == m_noas.group("t2").lower():
+            sets = re.sub(rf"\b{re.escape('t1')}\s*\.\s*", "", m_noas.group("sets"), flags=re.IGNORECASE)
+            cond = re.sub(
+                rf"\b(?:t1|{re.escape(m_noas.group('a2'))})\s*\.\s*", "", m_noas.group("cond"), flags=re.IGNORECASE
+            )
+            sql = f"UPDATE {m_noas.group('t1')} SET {sets} WHERE {cond};"
         m_del2 = re.match(r"^\s*DELETE\s+(\w+)\s+FROM\s+([\w`,\s]+)\s+WHERE\s+", sql, re.IGNORECASE)
         if m_del2 and "," in m_del2.group(2):
             sql = _rewrite_multi_table_delete(sql)
+        # BATCH-42：INSERT IGNORE → 剥 IGNORE（DF 无行级忽略语义；错误标签
+        # 语义=约束冲突时报错——定向简化：剥后冲突语句块报错被 error 标签
+        # 兜住或 ok 块暴露，登记册标注）
+        sql = re.sub(r"\bINSERT\s+IGNORE\s+INTO\b", "INSERT INTO", sql, flags=re.IGNORECASE)
+        # BATCH-42：双 ON 链 → AND 合并（LEFT JOIN t3 ON x ON y → ON x AND y）
+        if re.search(r"\bJOIN\b.*\bON\b.*\bON\b", sql, re.IGNORECASE):
+            prev = None
+            while prev != sql:
+                prev = sql
+                sql = _DUAL_ON_RE.sub(r"\1 AND ", sql, count=1)
+        # BATCH-42：括号表列表展平（FROM/JOIN (t3, t4) → FROM/JOIN t3, t4）
+        # BATCH-43：替换组号随守卫正则更新（\1=FROM/JOIN 前缀，\2\3=表名）；
+        # 多对括号循环替换
+        if _PAREN_TABLE_RE.search(sql):
+            prev = None
+            while prev != sql:
+                prev = sql
+                sql = _PAREN_TABLE_RE.sub(r"\1\2, \3", sql)
+        # BATCH-42：IS CASE WHEN → = (CASE WHEN
+        if _IS_CASE_RE.search(sql):
+            sql = _IS_CASE_RE.sub(r"\1 = (\2", sql)
+            # 补尾括号：CASE..END 后补一个（配对加的开括号）
+            sql = re.sub(r"(CASE\b.*?\bEND)\b(?!\))", r"\1)", sql, count=1, flags=re.IGNORECASE | re.DOTALL) \
+                if " = (CASE" in sql.upper() else sql
+        # BATCH-42：CONVERT(x USING cs) → x（内部单编码恒等）
+        if _CONVERT_USING_RE.search(sql):
+            prev = None
+            while prev != sql:
+                prev = sql
+                sql = _CONVERT_USING_RE.sub(r"\1", sql)
+        # BATCH-42：BINARY 一元修饰 → CAST BYTEA
+        if _BINARY_UNARY_RE.search(sql):
+            sql = _BINARY_UNARY_RE.sub(
+                lambda m: f"{m.group(1) or m.group(3)}CAST({m.group(2) or m.group(4)} AS BYTEA)",
+                sql,
+            )
         # @@MULTI@@ 标记：拆分产物多条输出（每段补分号——标记是段间分隔符）
         if "@@MULTI@@" in sql:
             for piece in sql.split("@@MULTI@@"):

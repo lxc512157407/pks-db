@@ -1,0 +1,1 @@
+SELECT * FROM tab2 WHERE NOT ( + + col2 ) < + col2

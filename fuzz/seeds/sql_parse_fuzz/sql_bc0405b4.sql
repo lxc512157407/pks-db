@@ -1,0 +1,1 @@
+SELECT DISTINCT 82 DIV - ( 67 ) AS col1, - 85 + - 77 * + 15 * + 84 * - - 45 AS col2, SUM( ALL + 55 ) + + 66 AS col2

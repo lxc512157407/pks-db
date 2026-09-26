@@ -1,0 +1,1 @@
+SELECT - col1 AS col2 FROM tab0 AS cor0 WHERE NOT - 50 * 38 IS NOT NULL

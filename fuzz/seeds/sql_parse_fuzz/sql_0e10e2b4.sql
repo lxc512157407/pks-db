@@ -1,0 +1,1 @@
+ATTACH DATABASE '{TEST_DIR}/view_search_path.db' AS view_search_path

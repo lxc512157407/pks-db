@@ -1,0 +1,2 @@
+SELECT COVAR_SAMP()
+----

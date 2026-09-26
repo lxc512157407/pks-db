@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NOT\\ col0\\ \\*\\ \\+\\ CAST\\(\\ \\+\\ 23\\ AS\\ SIGNED\\ \\)\\ \\*\\ \\+\\ \\-\\ col2\\ IS\\ NULL"}}

@@ -1,0 +1,1 @@
+SELECT ALL COUNT ( * ) FROM tab0 AS cor0 WHERE col1 IS NULL

@@ -1,0 +1,1 @@
+SELECT list(array_value(a,b,c) ORDER By b) FROM t1 GROUP by c

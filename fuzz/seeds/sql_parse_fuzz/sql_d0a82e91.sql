@@ -1,0 +1,1 @@
+CREATE TABLE tbl_varchar AS SELECT 'duckdb'

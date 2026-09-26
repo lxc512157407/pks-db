@@ -1,0 +1,1 @@
+CALL check_peg_parser($TEST_PEG_PARSER$create table unsupported_value as select val from (     select MAP {            '01010101000'::BIT: 'hello',            '11110111101'::BIT: 'world'     } val ), range(3);$TEST_PEG_PARSER$)

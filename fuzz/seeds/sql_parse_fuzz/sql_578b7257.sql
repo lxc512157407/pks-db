@@ -1,0 +1,1 @@
+select json_transform('true', '"VARCHAR"')

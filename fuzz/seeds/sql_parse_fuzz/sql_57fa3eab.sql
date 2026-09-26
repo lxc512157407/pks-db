@@ -1,0 +1,1 @@
+SELECT count(*) FROM rowid_gap_vacuum_idx.t WHERE rowid >= 2048 AND rowid < 4096

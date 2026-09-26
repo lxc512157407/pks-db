@@ -1,0 +1,1 @@
+SELECT + + ( 92 ) * - cor0.col1 FROM tab2, tab0, tab2 AS cor0

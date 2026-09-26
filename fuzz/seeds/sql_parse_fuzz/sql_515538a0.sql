@@ -1,0 +1,1 @@
+SELECT + COUNT ( * ) + - 78 + - SUM ( - + col2 ) FROM tab2

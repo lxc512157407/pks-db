@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(41,483,547.14,'rnafu',744,897.98,'rqpky')

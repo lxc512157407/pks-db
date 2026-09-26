@@ -1,0 +1,1 @@
+SELECT ALL 0 * + 89 * 64 col1

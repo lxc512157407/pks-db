@@ -1,0 +1,1 @@
+SELECT ALL + + tab1.col1 / + tab1.col1 FROM tab1 GROUP BY tab1.col1

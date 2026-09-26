@@ -1,0 +1,1 @@
+select typeof([100::UTINYINT, 10000::SMALLINT])

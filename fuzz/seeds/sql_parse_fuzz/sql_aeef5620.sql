@@ -1,0 +1,1 @@
+SELECT 'abc' ~ ANY(['z', NULL]) IS NULL

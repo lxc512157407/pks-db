@@ -1,0 +1,1 @@
+INSERT INTO mixed_array_table VALUES ([1, 2], ['a', 'b'], [1.5, 2.5])

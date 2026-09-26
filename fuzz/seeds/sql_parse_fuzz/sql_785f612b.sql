@@ -1,0 +1,1 @@
+SELECT ALL + 59 * + COUNT ( * ) col0 FROM tab1 AS cor0

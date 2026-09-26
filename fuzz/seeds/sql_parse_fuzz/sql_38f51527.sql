@@ -1,0 +1,1 @@
+SELECT ALL - + 43 * - col2 FROM tab1 AS cor0

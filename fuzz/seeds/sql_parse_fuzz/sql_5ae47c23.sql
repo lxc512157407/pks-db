@@ -1,0 +1,1 @@
+SELECT (1, 2) <> ANY (SELECT * FROM (VALUES (1, NULL::INT)) t(x, y))

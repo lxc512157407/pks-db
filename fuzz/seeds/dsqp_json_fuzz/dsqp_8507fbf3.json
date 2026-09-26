@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "NO_INDEX_CLEANUP", "filters": {"id": {"$eq": 1}}}

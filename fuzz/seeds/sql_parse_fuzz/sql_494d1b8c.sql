@@ -1,0 +1,1 @@
+SELECT DISTINCT + 85 * col1 + col2 * - col0 + col1 AS col1 FROM tab2 cor0

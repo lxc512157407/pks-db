@@ -1,0 +1,1 @@
+SELECT DISTINCT 12 * + - col0 * - - 64 AS col0 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT ALL - ( - SUM ( 52 ) ) FROM tab2

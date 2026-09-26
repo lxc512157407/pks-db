@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE (col0 < 90) ORDER BY 1

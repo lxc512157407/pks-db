@@ -1,0 +1,1 @@
+SELECT - COUNT ( * ) FROM tab0 AS cor0

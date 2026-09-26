@@ -1,0 +1,1 @@
+SELECT - SUM ( DISTINCT + - col1 ) * CAST ( NULL AS REAL ) FROM tab2 AS cor0

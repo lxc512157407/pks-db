@@ -1,0 +1,1 @@
+create table tbl as select val from ( select json_structure('{"a": 42}') val), range(3)

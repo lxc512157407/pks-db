@@ -1,0 +1,1 @@
+select json_extract_string(json('{"j[so]n_\"key": 67}'), '$."j[so]n_\"key"')

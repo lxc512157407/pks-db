@@ -1,0 +1,1 @@
+SELECT ARRAY_AGG(i) FROM range(0, 3) tbl(i)

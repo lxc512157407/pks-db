@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE 47.26 >= col1

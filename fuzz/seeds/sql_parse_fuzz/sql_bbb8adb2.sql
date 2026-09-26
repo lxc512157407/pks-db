@@ -1,0 +1,1 @@
+UPDATE test SET foo=3

@@ -1,0 +1,1 @@
+SELECT ALL cor0.col1 AS col0 FROM tab1, tab1 cor0

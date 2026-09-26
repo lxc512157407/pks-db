@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NOT\\ \\-\\ 55\\ NOT\\ BETWEEN\\ col1\\ \\*\\ \\+\\ CAST\\(\\ NULL\\ AS\\ SIGNED\\ \\)\\ \\+\\ \\+\\ \\-\\ c"}}

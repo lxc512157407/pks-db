@@ -1,0 +1,1 @@
+SELECT ALL tab0.col2 + 11 AS col0 FROM tab0 GROUP BY tab0.col2

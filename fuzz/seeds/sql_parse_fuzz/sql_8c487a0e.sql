@@ -1,0 +1,1 @@
+CREATE TABLE bitwise_test(i INTEGER, j INTEGER)

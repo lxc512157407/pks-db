@@ -1,0 +1,1 @@
+SET GLOBAL logging_level = 'INFO'

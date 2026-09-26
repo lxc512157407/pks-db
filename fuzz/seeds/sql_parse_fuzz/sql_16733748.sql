@@ -1,0 +1,1 @@
+SELECT DISTINCT col1 * col1 + 22 * - col1 AS col2 FROM tab2

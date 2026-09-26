@@ -1,0 +1,1 @@
+SELECT regexp_matches(v, 'h.*', 'c') FROM test ORDER BY v

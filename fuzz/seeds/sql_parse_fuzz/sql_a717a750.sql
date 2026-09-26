@@ -1,0 +1,1 @@
+UPDATE test SET n=NULL WHERE id=1

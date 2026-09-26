@@ -1,0 +1,1 @@
+SELECT DISTINCT + 15 * - col2 - - col0 AS col0 FROM tab2 cor0

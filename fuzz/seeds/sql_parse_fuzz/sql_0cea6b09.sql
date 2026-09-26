@@ -1,0 +1,1 @@
+select t1.a, count(*) as num_matches from t1, t2 where t1.a != t2.a group by t1.a order by t1.a

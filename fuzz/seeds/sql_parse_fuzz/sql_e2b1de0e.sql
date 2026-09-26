@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE ((57 > col3)) OR 50 < col3

@@ -1,0 +1,1 @@
+SELECT DISTINCT COUNT ( DISTINCT - + 84 ) * + 79 * - 61 AS col2, + ( + - 18 ) * SUM ( DISTINCT - 23 ) + - 76 + - 39

@@ -1,0 +1,1 @@
+COPY tbl2 TO '{TEST_DIR}/partition_join_pushdown_multi' (FORMAT parquet, PARTITION_BY (part1, part2))

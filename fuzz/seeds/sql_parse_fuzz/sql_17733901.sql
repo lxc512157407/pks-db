@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE (col3 > 287) ORDER BY 1

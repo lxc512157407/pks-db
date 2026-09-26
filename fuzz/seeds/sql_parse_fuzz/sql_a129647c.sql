@@ -1,0 +1,1 @@
+INSERT INTO pair_null_dup_l VALUES (NULL), (NULL), (1)

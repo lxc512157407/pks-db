@@ -1,0 +1,1 @@
+SELECT DISTINCT col0 * + + col0 + - + col2 * 84 FROM tab0 cor0 WHERE NULL BETWEEN - col0 AND NULL

@@ -1,0 +1,1 @@
+SELECT max(u), min(u) FROM tbl1

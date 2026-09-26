@@ -1,0 +1,1 @@
+SELECT ALL CAST ( - 96 AS INTEGER ) + - 20 + + ( - 18 ) * 51

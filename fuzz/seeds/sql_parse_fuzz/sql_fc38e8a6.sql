@@ -1,0 +1,1 @@
+CREATE TABLE integers(i INTEGER CHECK(i + j < 10), j INTEGER)

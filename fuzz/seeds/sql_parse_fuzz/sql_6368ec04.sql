@@ -1,0 +1,1 @@
+SELECT - 35 FROM tab0 AS cor0 WHERE ( NULL ) NOT BETWEEN - - col2 - - - col2 AND CAST( + col2 AS SIGNED )

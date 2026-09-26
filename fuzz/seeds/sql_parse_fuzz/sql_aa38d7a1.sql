@@ -1,0 +1,1 @@
+SELECT DISTINCT 35 - ( + + 52 ) AS col1

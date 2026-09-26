@@ -1,0 +1,1 @@
+SELECT json_set('{}', '$.a', '1')

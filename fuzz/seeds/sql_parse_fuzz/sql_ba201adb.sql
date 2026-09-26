@@ -1,0 +1,1 @@
+ATTACH 'quack:localhost' AS qk (TOKEN 'test_token')

@@ -1,0 +1,1 @@
+SELECT DISTINCT col0 + + col1 * + col2 FROM tab1

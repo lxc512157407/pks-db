@@ -1,0 +1,1 @@
+SELECT renamed_col FROM (SELECT * RENAME i AS renamed_col FROM integers)

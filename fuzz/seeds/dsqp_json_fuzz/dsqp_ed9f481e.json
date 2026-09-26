@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "PAGG_TAB_M", "data": [{"col1": 1, "col2": "x"}]}

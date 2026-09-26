@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(74,1017,889.51,'ueltp',976,844.64,'zkgvo')

@@ -1,0 +1,1 @@
+SET operator_memory_limit='256KB'

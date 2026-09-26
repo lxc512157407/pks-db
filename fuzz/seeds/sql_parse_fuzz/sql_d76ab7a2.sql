@@ -1,0 +1,1 @@
+SELECT - 96 * + 64 AS col0

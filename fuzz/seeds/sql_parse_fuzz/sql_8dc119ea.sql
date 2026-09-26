@@ -1,0 +1,1 @@
+SELECT - - COUNT ( DISTINCT - + col2 ) * - 30 FROM tab2 AS cor0 WHERE NOT + col1 IS NULL

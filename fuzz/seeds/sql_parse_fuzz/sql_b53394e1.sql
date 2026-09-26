@@ -1,0 +1,1 @@
+SELECT * FROM tab0 AS cor0 WHERE NOT NULL < col1 * + col2

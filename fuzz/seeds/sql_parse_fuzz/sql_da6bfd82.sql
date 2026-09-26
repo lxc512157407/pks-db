@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE (col3 IN (58,34,63,28,30))

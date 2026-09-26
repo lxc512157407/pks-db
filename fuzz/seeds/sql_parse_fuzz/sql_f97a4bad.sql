@@ -1,0 +1,1 @@
+FROM read_csv('{DATA_DIR}/csv/multidelimiter/aa_delim.csv', delim = 'aa', header = False,  buffer_size = {buffer_size})

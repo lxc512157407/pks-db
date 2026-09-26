@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "CAST\\ \\(\\ \\+\\ col1\\ AS\\ INTEGER\\ \\)\\ \\+\\ \\-\\ 73\\ IS\\ NULL"}}

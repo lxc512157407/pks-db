@@ -1,0 +1,1 @@
+select try_cast('1111-11-111' as timestamp)

@@ -1,0 +1,1 @@
+DROP INDEX ART_index

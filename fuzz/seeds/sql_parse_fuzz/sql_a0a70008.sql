@@ -1,0 +1,1 @@
+SELECT ALL 87 col1 FROM tab2

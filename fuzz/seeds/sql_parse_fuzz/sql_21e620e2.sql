@@ -1,0 +1,1 @@
+SELECT DISTINCT 95 * + + col1 DIV col1 FROM tab0

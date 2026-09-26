@@ -1,0 +1,1 @@
+{"operation": "update", "table": "CMDATA1", "filters": {"id": {"$eq": 1}}, "data": {"col1": 10}}

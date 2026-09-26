@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(69,312,385.54,'qwcoc',827,636.21,'wcmof')

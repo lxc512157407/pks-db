@@ -1,0 +1,1 @@
+SELECT ALL - - 74 FROM tab0 cor0 CROSS JOIN tab2 AS cor1

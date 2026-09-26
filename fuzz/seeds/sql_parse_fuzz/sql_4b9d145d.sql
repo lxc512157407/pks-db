@@ -1,0 +1,1 @@
+SELECT + 12 * col0 AS col1 FROM tab0 AS cor0

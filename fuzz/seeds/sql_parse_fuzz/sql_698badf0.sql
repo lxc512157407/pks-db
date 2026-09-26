@@ -1,0 +1,1 @@
+SELECT DISTINCT - col0 / + 31 AS col0 FROM tab0 AS cor0

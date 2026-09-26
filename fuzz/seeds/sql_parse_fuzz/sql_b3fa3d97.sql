@@ -1,0 +1,1 @@
+select struct_keys(NULL)

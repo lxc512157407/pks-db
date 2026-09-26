@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(92,5335,5345.65,'pkaap',2169,3214.33,'uceee')

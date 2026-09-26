@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(77,164,990.68,'kefer',646,786.60,'qxxhd')

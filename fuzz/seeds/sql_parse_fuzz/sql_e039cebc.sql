@@ -1,0 +1,1 @@
+SELECT - 25 * CASE + + COUNT( * ) WHEN + + 13 THEN + 99 END

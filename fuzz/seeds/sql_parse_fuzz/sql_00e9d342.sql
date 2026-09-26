@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(52,268,707.53,'cxrfg',296,276.59,'ceaix')

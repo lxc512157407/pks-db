@@ -1,0 +1,1 @@
+SELECT ALL 80 + - MIN ( ALL - 74 ) + + + 34 * ( - 34 )

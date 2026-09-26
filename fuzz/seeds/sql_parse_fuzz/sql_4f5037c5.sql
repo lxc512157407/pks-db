@@ -1,0 +1,1 @@
+SELECT + 94 DIV tab0.col0 + col1 AS col1 FROM tab0

@@ -1,0 +1,1 @@
+SELECT ALL 97 * - - 78 + + 24 AS col1

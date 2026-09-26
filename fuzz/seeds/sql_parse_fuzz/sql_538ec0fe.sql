@@ -1,0 +1,1 @@
+SELECT - MIN( - 57 ) col1

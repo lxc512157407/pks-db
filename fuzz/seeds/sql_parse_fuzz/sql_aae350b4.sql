@@ -1,0 +1,1 @@
+DEALLOCATE collated_delta

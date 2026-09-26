@@ -1,0 +1,1 @@
+SELECT + COUNT( * ) * + 83 FROM tab2 AS cor0

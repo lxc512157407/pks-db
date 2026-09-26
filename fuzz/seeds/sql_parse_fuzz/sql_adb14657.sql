@@ -1,0 +1,1 @@
+CREATE TABLE residual_empty_probe(a INTEGER, payload INTEGER)

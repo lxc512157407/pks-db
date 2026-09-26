@@ -1,0 +1,94 @@
+use super::*;
+/// 空间谓词类型标记（供 parse_bbox_op 区分 Within / Intersects）
+pub(crate) enum SpatialOpKind {
+    Within,
+    Intersects,
+}
+
+/// 解析 $within / $intersects：需要恰好 4 个数字 [xmin, ymin, xmax, ymax]。
+pub(crate) fn parse_bbox_op(arr: &[Value], kind: SpatialOpKind) -> FilterOp {
+    if arr.len() != 4 {
+        tracing::error!(
+            "空间谓词需要恰好 4 个数字 [xmin,ymin,xmax,ymax]，实际 {} 个，降级为 Eq(Null)",
+            arr.len()
+        );
+        return FilterOp::Eq(Value::Null);
+    }
+    let coords: Vec<f64> = arr.iter().filter_map(|v| v.as_f64()).collect();
+    if coords.len() != 4 {
+        tracing::error!("空间谓词参数含非数字，降级为 Eq(Null)");
+        return FilterOp::Eq(Value::Null);
+    }
+    // len==4 已校验；get 兜底 0.0 消除 panic 家族索引
+    let (xmin, ymin, xmax, ymax) = (
+        coords.first().copied().unwrap_or(0.0),
+        coords.get(1).copied().unwrap_or(0.0),
+        coords.get(2).copied().unwrap_or(0.0),
+        coords.get(3).copied().unwrap_or(0.0),
+    );
+    match kind {
+        SpatialOpKind::Within => FilterOp::Within(xmin, ymin, xmax, ymax),
+        SpatialOpKind::Intersects => FilterOp::Intersects(xmin, ymin, xmax, ymax),
+    }
+}
+
+/// 解析 $near：接受 [x, y, k] 或 [x, y]（k 默认 10）。
+pub(crate) fn parse_near_op(arr: &[Value]) -> FilterOp {
+    if arr.len() < 2 || arr.len() > 3 {
+        tracing::error!(
+            "$near 需要 [x, y] 或 [x, y, k]，实际 {} 个元素，降级为 Eq(Null)",
+            arr.len()
+        );
+        return FilterOp::Eq(Value::Null);
+    }
+    // len>=2 已校验；get 双保险消除 panic 家族索引
+    let x = arr.first().and_then(|v| v.as_f64());
+    let y = arr.get(1).and_then(|v| v.as_f64());
+    let k = arr.get(2).and_then(|v| v.as_u64()).unwrap_or(10).min(1000) as usize;
+    match (x, y) {
+        (Some(x), Some(y)) => FilterOp::Near(x, y, k),
+        _ => {
+            tracing::error!("$near 坐标参数含非数字，降级为 Eq(Null)");
+            FilterOp::Eq(Value::Null)
+        }
+    }
+}
+
+/// 解析 $between：需要恰好 2 个数字元素，否则降级为 Eq(Null)。
+pub(crate) fn parse_between_op(arr: &[Value]) -> FilterOp {
+    // B25: $between 需要恰好 2 个元素，不能静默忽略多余参数。
+    if arr.len() != 2 {
+        tracing::error!(
+            "$between 需要恰好两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）",
+            arr
+        );
+        return FilterOp::Eq(Value::Null);
+    }
+    let lo = arr.first().and_then(|v| v.as_f64());
+    let hi = arr.get(1).and_then(|v| v.as_f64());
+    match (lo, hi) {
+        (Some(lo), Some(hi)) => FilterOp::Between(lo, hi),
+        _ => {
+            // A-82-2: 参数无效降级为 Eq(Null) 而非 Eq(整个过滤器对象)
+            tracing::error!(
+                "$between 需要两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）",
+                arr
+            );
+            FilterOp::Eq(Value::Null)
+        }
+    }
+}
+
+/// v5.0: 空间谓词（$within/$intersects/$near）。命中返回对应 FilterOp，否则 None。
+pub(crate) fn try_spatial_op(map: &serde_json::Map<String, Value>) -> Option<FilterOp> {
+    if let Some(arr) = map.get("$within").and_then(|v| v.as_array()) {
+        return Some(parse_bbox_op(arr, SpatialOpKind::Within));
+    }
+    if let Some(arr) = map.get("$intersects").and_then(|v| v.as_array()) {
+        return Some(parse_bbox_op(arr, SpatialOpKind::Intersects));
+    }
+    if let Some(arr) = map.get("$near").and_then(|v| v.as_array()) {
+        return Some(parse_near_op(arr));
+    }
+    None
+}

@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM '~/homedir_integers*.parquet'

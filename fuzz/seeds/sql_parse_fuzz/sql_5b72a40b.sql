@@ -1,0 +1,1 @@
+SELECT DISTINCT + COUNT( * ) + - COUNT( * ) * + 12 * + COUNT( * ) + + - ( - COUNT( * ) ) FROM tab1 AS cor0 WHERE NOT NULL NOT BETWEEN + col0 AND - + 46 * - - 5

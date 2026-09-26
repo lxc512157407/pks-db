@@ -1,0 +1,1 @@
+SELECT + 80 * 36 - - 84 FROM tab1 AS cor0

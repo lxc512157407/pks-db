@@ -1,0 +1,1 @@
+SELECT current_setting('max_temp_directory_size') a where a == '0 bytes'

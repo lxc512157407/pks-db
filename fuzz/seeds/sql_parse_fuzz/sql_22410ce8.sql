@@ -1,0 +1,1 @@
+FROM uniform_purchase_forecast SELECT list(forecast).list_transform(x -> x + 10)

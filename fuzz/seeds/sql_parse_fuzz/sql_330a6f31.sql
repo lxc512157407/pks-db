@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE col4 <= 3.78 ORDER BY 1

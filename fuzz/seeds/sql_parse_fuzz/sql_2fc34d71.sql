@@ -1,0 +1,1 @@
+select columns FROM sniff_csv('{DATA_DIR}/csv/dateformat/working.csv',  header=true,dateformat='%d-%b-%Y')

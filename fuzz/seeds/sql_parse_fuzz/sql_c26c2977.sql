@@ -1,0 +1,1 @@
+SELECT SUM( 79 ) AS col0

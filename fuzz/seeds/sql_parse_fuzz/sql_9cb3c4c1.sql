@@ -1,0 +1,8 @@
+WITH RECURSIVE t AS MATERIALIZED (
+	SELECT 1 AS i
+	UNION ALL
+	SELECT j
+	FROM t, generate_series(0, 10, 1) series(j)
+	WHERE j=i+1
+)
+SELECT * FROM t

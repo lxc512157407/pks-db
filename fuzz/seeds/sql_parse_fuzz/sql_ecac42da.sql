@@ -1,0 +1,1 @@
+SELECT 36 * + 18 AS col2

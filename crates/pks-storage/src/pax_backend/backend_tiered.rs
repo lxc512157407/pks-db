@@ -1,0 +1,309 @@
+use super::*;
+impl PaxBackend {
+    /// 增量持久化
+    pub fn save_incremental(&self, path: &Path) -> PksResult<()> {
+        // A4: create_dir_all 失败必须传播，否则后续写入静默失败
+        std::fs::create_dir_all(path).map_err(|e| pks_common::error::PksError::IoContext {
+            context: format!("failed to create directory {}", path.display()),
+            source: e,
+        })?;
+
+        // flush bitcask 热区（保证行存数据落盘，save 后重启可从 bitcask 恢复）
+        StorageBackend::flush(&self.bitcask)?;
+
+        // Phase 5: save 前强制旋转所有热区数据到列存（保证磁盘只有列存）
+        // 用 _force 版本跳过 is_table_hot 守卫——save_incremental 是强制落盘语义
+        self.rotate_all_hot_to_cold_force()?;
+
+        // 每表独立加锁：不同表的持久化互不阻塞
+        for entry in self.tables.iter() {
+            let name = entry.key().clone();
+            let mut table = entry.value().lock();
+            if !table.buffer.is_empty() {
+                table.flush_buffer();
+            }
+            if !table.buffer_compact.is_empty() {
+                table.flush_buffer_compact();
+            }
+
+            let pax_path = path.join(format!("{}.pax", name));
+            let total_blocks = table.blocks.len();
+            let dirty_blocks = table.block_dirty.dirty_blocks();
+
+            if dirty_blocks.is_empty() {
+                continue;
+            }
+
+            if self.incremental.should_merge() || !pax_path.exists() {
+                let fnames = table.field_names.clone();
+                utils::flush_table_to_file(&mut table, &pax_path, &fnames)?;
+                table.dirty.reset();
+                table.block_dirty.reset();
+                self.incremental.reset();
+                self.incremental.remove_delta(&pax_path).ok();
+                self.incremental_stats.lock().record_full(total_blocks);
+            } else {
+                let _fnames = table.field_names.clone();
+                // 故障注入（failpoints feature）：与全量 flush（flush_table_to_file_with
+                // 的 pax_flush_write/pax_block_write）对称的增量腿注入点。
+                // 2026-09-13 nemesis 标定发现：should_merge=false 时检查点走本增量腿，
+                // 此前零注入面——全量注入点变或然事件，检查点故障面断腿。补齐后
+                // 全量/增量两腿全覆盖（chaos_nemesis_tests 标定轮消费）。
+                #[cfg(feature = "failpoints")]
+                fail::fail_point!("pax_delta_write", |_| {
+                    Err(PksError::Io(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        "injected pax_delta_write failure",
+                    )))
+                });
+                // 🔴 数据丢失修复（2026-09-18 diag_incremental_minimal 实锤）：
+                // write_delta 消费 backend 级 self.incremental.block_dirty，而脏标记
+                // 全在 table 级 table.block_dirty——两图从未同步，write_delta 恒空集
+                // no-op（.pax_delta 永不生成）；随后 table.block_dirty.reset() 清掉
+                // 真实脏标记 + wal_checkpoint 轮转 WAL（下次 checkpoint 连 .old 一并
+                // 清除）→ 增量保存的数据重启后永久丢失且调用方拿到 Ok。修复：把表的
+                // 脏块镜像进 backend 级地图再写 delta；backend 级不 reset——累积脏块
+                // 数正是 should_merge() 触发整块合并的判定依据（满 64 脏块走全量分支）。
+                for &bi in &dirty_blocks {
+                    self.incremental.mark_block_dirty(bi);
+                }
+                self.incremental
+                    .write_delta(&pax_path, total_blocks as u32, |w, block_idx| {
+                        if let Some(block) = table.blocks.get(block_idx) {
+                            // batch-1：delta 块切 v5 块帧（与 .pax 主体同格式；
+                            // 旧 v3 delta 残留由回放失败静默降级兜底——基线+WAL 可恢复）
+                            crate::pax_backend::utils::pax_io_v5::write_pax_block_v5(w, block)
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .map_err(|e| PksError::IoContext {
+                        context: "增量写失败".into(),
+                        source: e,
+                    })?;
+
+                table.block_dirty.reset();
+                self.incremental_stats
+                    .lock()
+                    .record_incremental(dirty_blocks.len(), total_blocks);
+            }
+        }
+
+        self.wal_checkpoint().map_err(|e| PksError::IoContext {
+            context: "WAL checkpoint 失败".into(),
+            source: e,
+        })?;
+
+        Ok(())
+    }
+
+    /// 获取增量检查点统计
+    pub fn incremental_stats(&self) -> IncrementalStats {
+        self.incremental_stats.lock().clone()
+    }
+
+    /// A5: 启动后台 TTL 扫描线程
+    ///
+    /// 每 `interval` 毫秒扫描一次热区，将 ref==0 且已过期的 key 旋转到冷区（pax 列存）。
+    /// 替代原 `TtlManager` 的空转桩（ttl.rs:58-75）。
+    ///
+    /// **调用方式**：需要在 server 模式启动时调用一次。传入 `Arc<PaxBackend>` 的弱引用，
+    /// 避免 backend 被释放后线程还在持有强引用。
+    ///
+    /// 线程模型：std::thread + sleep（与 heartbeat/election 一致，不在 tokio 里跑）。
+    pub fn start_ttl_scanner(self: &Arc<Self>, interval: std::time::Duration) {
+        let weak = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new()
+            .name("pks-ttl-scanner".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(interval);
+
+                    let Some(backend) = weak.upgrade() else {
+                        tracing::debug!("PaxBackend 已释放，TTL 扫描线程退出");
+                        return;
+                    };
+
+                    // 收集可淘汰的 key
+                    let evictable = backend.hot_region.collect_evictable();
+                    if evictable.is_empty() {
+                        continue;
+                    }
+
+                    // 按 table 分组，批量 rotate
+                    let mut by_table: HashMap<String, Vec<i64>> = HashMap::new();
+                    for (table, key) in evictable {
+                        by_table.entry(table).or_default().push(key);
+                    }
+
+                    for (table, keys) in by_table {
+                        let total = keys.len();
+                        // rotate_hot_to_cold 会重新扫描整表，这里只做触发
+                        // （收集到的 key 是提示，实际 rotate 会处理所有可旋转的）
+                        match backend.rotate_hot_to_cold(&table) {
+                            Ok(rotated) => {
+                                tracing::debug!(
+                                    table = %table,
+                                    evictable = total,
+                                    rotated,
+                                    "TTL 扫描触发 rotate 完成"
+                                );
+                                // 记录淘汰事件（反馈学习率）
+                                // 暂无法精确判断 was_reaccessed，保守记 miss
+                                backend.hot_region.record_eviction(&table, false);
+                            }
+                            Err(e) => {
+                                tracing::warn!(table = %table, error = %e, "TTL 扫描 rotate 失败");
+                            }
+                        }
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "TTL scanner thread spawn 失败（内存/线程资源耗尽？），TTL 自动淘汰不可用");
+        }
+    }
+
+    /// 启动冷块 GC 后台线程（按 retention 清理超期 cold block）。
+    ///
+    /// 线程模型：std::thread + sleep（与 TTL scanner 一致）。
+    /// 通过 `Arc<dyn StorageBackend>` 保持 backend 存活，支持 `&self` 调用点。
+    pub fn start_cold_gc(
+        &self,
+        storage: Arc<dyn pks_common::storage_backend::StorageBackend>,
+        interval: std::time::Duration,
+        retention: std::time::Duration,
+    ) {
+        let retention_secs = retention.as_secs();
+        let weak = Arc::downgrade(&storage);
+        let spawned = std::thread::Builder::new()
+            .name("pks-cold-gc".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(interval);
+                    let Some(storage_arc) = weak.upgrade() else {
+                        tracing::debug!("PaxBackend 已释放，Cold GC 线程退出");
+                        return;
+                    };
+                    // downcast 失败说明 storage 不是 PaxBackend（调用方契约破坏），
+                    // 记错误并退出线程而不是 panic 整个进程。
+                    let Some(pax_backend) = storage_arc.as_any().downcast_ref::<PaxBackend>()
+                    else {
+                        tracing::error!(
+                            "start_cold_gc: storage is not PaxBackend, cold GC 线程退出"
+                        );
+                        return;
+                    };
+                    // 快照表名 + Arc，避免遍历 DashMap 时持有闭包跨 sleep
+                    let tables: Vec<(String, Arc<parking_lot::Mutex<PaxTable>>)> = pax_backend
+                        .tables
+                        .iter()
+                        .map(|entry| (entry.key().clone(), entry.value().clone()))
+                        .collect();
+                    for (table_name, table_arc) in tables {
+                        pax_backend.gc_cold_for_table(&table_name, &table_arc, retention_secs);
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "Cold GC thread spawn 失败（内存/线程资源耗尽？），冷块 GC 不可用");
+        }
+    }
+
+    /// 单表冷块 GC：evict 超期 cold block 并删除其持久化副本。
+    pub(crate) fn gc_cold_for_table(
+        &self,
+        table_name: &str,
+        table_arc: &Arc<parking_lot::Mutex<PaxTable>>,
+        retention_secs: u64,
+    ) {
+        // 阶段1：加锁 evict 超期条目（仅读 persistence 是否存在）
+        let expired = {
+            let t = table_arc.lock();
+            if t.persistence.is_some() {
+                t.tiered.evict_cold_expired(retention_secs)
+            } else {
+                Vec::new()
+            }
+        };
+        if expired.is_empty() {
+            return;
+        }
+        // 阶段2：逐块删除持久化副本 + 移除 cold 索引
+        let mut t = table_arc.lock();
+        for (block_idx, handle) in expired {
+            Self::delete_cold_block(&mut t, table_name, block_idx, handle);
+        }
+    }
+
+    /// 删除单个 cold block 的持久化副本，成功时同步移除 tiered 索引。
+    /// 把 delete_block 结果先取出来，避免 persistence 引用与 t 的可变借用重叠。
+    pub(crate) fn delete_cold_block(
+        t: &mut PaxTable,
+        table_name: &str,
+        block_idx: usize,
+        handle: crate::tiered_store::BlockHandle,
+    ) {
+        let delete_result = t
+            .persistence
+            .as_ref()
+            .map(|persistence| persistence.delete_block(table_name, block_idx, &handle));
+        if let Some(Err(e)) = delete_result {
+            tracing::warn!(table = %table_name, block = block_idx, error = %e, "cold GC delete_block failed");
+        } else if delete_result.is_some() {
+            t.tiered.remove_cold(block_idx);
+        }
+    }
+
+    /// 提升 Warm 块回 Hot
+    ///
+    /// 扫描前置回提：必须 force——被 size-aware 门槛拒绝的块会永久滞留
+    /// evicted 空壳态（row_count 保留、keys/deleted/columns 被 take），读路径
+    /// 丢行/panic（2026-08-20：600K 行少 71K + scan_rows 越界 panic 根因）。
+    pub(crate) fn promote_warm_blocks(&self, table: &str) {
+        if let Some(table_arc) = self.tables.get(table) {
+            let mut t = table_arc.lock();
+            for block_idx in 0..t.blocks.len() {
+                if t.blocks.get(block_idx).is_some_and(|b| b.evicted) {
+                    t.ensure_block_hot_force(block_idx);
+                }
+            }
+        }
+    }
+
+    /// 获取表的分层存储统计
+    pub fn tiered_stats(&self, table: &str) -> Option<crate::tiered_store::TieredStats> {
+        self.tables
+            .get(table)
+            .map(|table_arc| table_arc.lock().tiered_stats())
+    }
+
+    /// 单表空壳块统计：(evicted 空壳数, 总块数)。
+    ///
+    /// 读路径 force 回提后 evicted 应恒为 0；非零即数据不完整告警信号
+    /// （诊断/回归测试用，见 tests/tiered_scan_regression_tests.rs）。
+    pub fn evicted_block_stats(&self, table: &str) -> (usize, usize) {
+        self.tables
+            .get(table)
+            .map(|t| {
+                let t = t.lock();
+                (
+                    t.blocks.iter().filter(|b| b.evicted).count(),
+                    t.blocks.len(),
+                )
+            })
+            .unwrap_or((0, 0))
+    }
+
+    /// 替换单表 TieredStore 配置（测试专用：逼出 Hot→Warm 降级路径）。
+    pub fn set_table_tiered_config(
+        &self,
+        table: &str,
+        config: crate::tiered_store::TieredConfig,
+    ) {
+        if let Some(t) = self.tables.get(table) {
+            t.lock().tiered = crate::tiered_store::TieredStore::new(config);
+        }
+    }
+
+}

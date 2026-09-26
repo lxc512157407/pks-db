@@ -1,0 +1,1 @@
+CREATE TABLE geometries(id INTEGER, geom GEOMETRY)

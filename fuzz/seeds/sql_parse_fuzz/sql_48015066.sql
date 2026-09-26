@@ -1,0 +1,1 @@
+SELECT - 69 * col1 + + col2 * - col2 DIV - col2 + - 89 * tab0.col1 DIV - col1 AS col2 FROM tab0

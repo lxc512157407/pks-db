@@ -1,0 +1,1 @@
+SELECT MIN( col3 ) col0 FROM tab4 AS cor0 WHERE - 15 + - - col1 * - col1 > NULL

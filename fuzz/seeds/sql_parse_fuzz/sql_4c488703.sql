@@ -1,0 +1,1 @@
+SELECT DISTINCT * FROM tab0 AS cor0 WHERE 67 < 16 * + col2 + col0

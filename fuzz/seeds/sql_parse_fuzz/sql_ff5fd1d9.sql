@@ -1,0 +1,1 @@
+SELECT ALL - 0 AS col0, + 33 DIV - 72 AS col2

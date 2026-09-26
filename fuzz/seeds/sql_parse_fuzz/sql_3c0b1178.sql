@@ -1,0 +1,1 @@
+CREATE TABLE varchars (col VARCHAR)

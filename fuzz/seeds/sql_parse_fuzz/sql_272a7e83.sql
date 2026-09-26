@@ -1,0 +1,1 @@
+SELECT try_strptime('2021-05-12 19-4', '%Y-%m-%d %W-%w')

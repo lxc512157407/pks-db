@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col0 < 43 OR col3 <= 57 OR col0 <= 86

@@ -1,0 +1,1 @@
+SELECT + COUNT( * ) AS col0 FROM tab2 WHERE - - col4 + + col0 + - 49 * - col4 / - 25 BETWEEN NULL AND NULL

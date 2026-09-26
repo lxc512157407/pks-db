@@ -1,0 +1,1 @@
+SELECT ALL + + COUNT ( * ) / + COUNT ( * ) AS col2 FROM tab2 AS cor0

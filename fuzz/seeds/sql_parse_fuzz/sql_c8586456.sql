@@ -1,0 +1,1 @@
+SELECT + 54 - MAX( ALL + CAST( - col2 AS SIGNED ) ) * + CAST( NULL AS SIGNED ) FROM tab0

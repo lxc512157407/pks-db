@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NOT\\ 18\\ NOT\\ BETWEEN\\ \\(\\ CAST\\ \\(\\ \\+\\ col2\\ AS\\ INTEGER\\ \\)\\ \\-\\ 52\\ \\)"}}

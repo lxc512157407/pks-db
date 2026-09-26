@@ -1,0 +1,1 @@
+select right(left(b collate noaccent, 6), 1) from tbl order by all

@@ -1,0 +1,1 @@
+SELECT - 83 + + col2 AS col2 FROM tab0 cor0

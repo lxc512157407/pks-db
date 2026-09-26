@@ -1,0 +1,1 @@
+select json_array_length(j, '$[1]') from test

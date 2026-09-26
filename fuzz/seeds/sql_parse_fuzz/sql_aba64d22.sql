@@ -1,0 +1,1 @@
+SELECT + 38 - + CAST( NULL AS SIGNED ) col0, col0 * - col1 AS col1 FROM tab1 AS cor0

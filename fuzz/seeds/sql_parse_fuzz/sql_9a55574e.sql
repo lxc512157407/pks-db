@@ -1,0 +1,1 @@
+SELECT xor(b, '011100011011'::BIT) FROM bits

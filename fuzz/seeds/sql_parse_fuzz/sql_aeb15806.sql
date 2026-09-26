@@ -1,0 +1,1 @@
+ALTER TABLE "weird name" RENAME COLUMN "odd col" TO "odder col"

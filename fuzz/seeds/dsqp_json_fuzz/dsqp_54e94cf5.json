@@ -1,0 +1,1 @@
+{"operation": "select", "table": "HASH_JOIN_BATCHES", "filters": {}, "fields": {"*": []}}

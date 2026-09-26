@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,679,807.11,'pccbr',723,611.34,'rmcra')

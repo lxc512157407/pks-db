@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX t0_uidx2 ON db0.t0 (c)

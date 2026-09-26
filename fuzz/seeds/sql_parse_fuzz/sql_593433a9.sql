@@ -1,0 +1,1 @@
+CREATE TABLE fact_multi(fa INTEGER, fb INTEGER, value INTEGER)

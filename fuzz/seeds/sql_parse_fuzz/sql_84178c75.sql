@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE col0 > 23 AND col3 < 92 OR col3 > 3 OR ((col4 BETWEEN 62.55 AND 95.86 AND (col3 > 43))) AND (col3 > 77) OR col3 BETWEEN 35 AND 76 AND col1 > 18.46 OR col0 IS NULL AND col0 > 83

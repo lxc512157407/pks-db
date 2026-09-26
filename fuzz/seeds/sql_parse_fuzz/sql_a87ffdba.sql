@@ -1,0 +1,1 @@
+SELECT {unary_func}('-inf'::{type})

@@ -1,0 +1,1 @@
+CREATE SCHEMA c2.s1

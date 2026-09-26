@@ -1,0 +1,1 @@
+SELECT ALL - col0 DIV + col2 AS col2, 45 FROM tab1 AS cor0

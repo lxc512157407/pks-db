@@ -1,0 +1,1 @@
+SELECT ALL - ( - - col0 ) FROM tab2

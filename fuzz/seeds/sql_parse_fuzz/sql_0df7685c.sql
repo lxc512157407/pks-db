@@ -1,0 +1,1 @@
+SELECT - 94 * - 36 * + 23 * + MAX( ALL + COALESCE ( + ( 16 ), + 39 * + 78 * 84, + 42 ) ) AS col2

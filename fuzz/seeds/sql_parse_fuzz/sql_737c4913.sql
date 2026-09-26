@@ -1,0 +1,1 @@
+SELECT * FROM view_3_tab0_660

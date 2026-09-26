@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(2,113,74.71,'ctraz',74,109.70,'rxtmt')

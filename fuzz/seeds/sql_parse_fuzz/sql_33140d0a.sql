@@ -1,0 +1,1 @@
+SELECT DISTINCT col1 * - CAST ( + - col2 AS INTEGER ) + 80 FROM tab1 AS cor0

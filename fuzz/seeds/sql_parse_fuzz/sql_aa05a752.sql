@@ -1,0 +1,1 @@
+SELECT MIN( DISTINCT col2 ) AS col0 FROM tab0

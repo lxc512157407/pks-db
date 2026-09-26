@@ -1,0 +1,1 @@
+SELECT list_histogram(['2021-08-20'::TIMESTAMP_MS])

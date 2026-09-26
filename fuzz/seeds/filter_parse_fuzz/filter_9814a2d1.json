@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "38\\ \\+\\ \\-\\ col0\\ \\+\\ \\+\\ CAST\\(\\ \\-\\ 63\\ AS\\ DECIMAL\\ \\)\\ NOT\\ BETWEEN\\ col0\\ \\*\\ \\-"}}

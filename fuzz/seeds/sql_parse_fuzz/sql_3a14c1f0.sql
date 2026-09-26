@@ -1,0 +1,1 @@
+SELECT - - MAX( + + col1 ) * + 90 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+SELECT 5 * + 6 FROM tab1 AS cor0

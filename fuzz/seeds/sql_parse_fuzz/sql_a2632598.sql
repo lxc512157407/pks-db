@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(44,471,808.33,'gigey',411,590.65,'vehue')

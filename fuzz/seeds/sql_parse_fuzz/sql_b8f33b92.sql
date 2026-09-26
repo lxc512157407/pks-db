@@ -1,0 +1,1 @@
+SELECT compression FROM pragma_storage_info('alp') WHERE compression='ALP'

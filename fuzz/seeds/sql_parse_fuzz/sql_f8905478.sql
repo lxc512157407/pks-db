@@ -1,0 +1,1 @@
+SELECT {'x': 'duck'}::VARIANT IS DISTINCT FROM {'x': 'duck'}

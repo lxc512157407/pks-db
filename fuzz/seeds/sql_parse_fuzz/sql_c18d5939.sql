@@ -1,0 +1,1 @@
+SELECT ALL - - 50 - + + 57 AS col2

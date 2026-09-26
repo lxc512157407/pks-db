@@ -1,0 +1,1 @@
+SELECT ALL + CAST ( NULL AS INTEGER ) * + 23 / - 41 AS col1

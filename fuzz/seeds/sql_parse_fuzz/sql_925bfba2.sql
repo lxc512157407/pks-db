@@ -1,0 +1,1 @@
+select argmin(a,b), argmax(a,b)  from blobs

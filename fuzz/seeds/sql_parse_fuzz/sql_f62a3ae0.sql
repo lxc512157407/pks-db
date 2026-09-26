@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE ((((col3 >= 79)) AND (col3 >= 88) AND col0 > 55)) OR col0 = 97 ORDER BY 1

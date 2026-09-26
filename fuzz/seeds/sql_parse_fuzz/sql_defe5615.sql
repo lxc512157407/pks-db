@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE 12 < col0 OR (29.6 > col1) AND 22 > col0

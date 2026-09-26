@@ -1,0 +1,1 @@
+CREATE TABLE log_old_alias_shadow (s VARCHAR)

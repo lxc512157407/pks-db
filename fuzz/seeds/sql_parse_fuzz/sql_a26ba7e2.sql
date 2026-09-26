@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/attach_prefetch_header.db' AS db1

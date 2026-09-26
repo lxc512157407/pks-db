@@ -1,0 +1,219 @@
+use super::*;
+impl PksDb {
+    /// 创建表（注册实体）
+    ///
+    /// P4.R1：写入实例级 entity_graph + relation_graph，替代全局 registry。
+    /// P4.R1 修复：同时持久化 entity_graph 到磁盘，reopen 时恢复。
+    /// 查询某 (table, key) 是否注册了 TTL（委托 executor.ttl_manager；供集成测试/运维查询）
+    pub fn has_ttl(&self, table: &str, key: i64) -> bool {
+        self.executor.ttl_manager.has_ttl(table, key)
+    }
+
+    pub fn create_table(&self, entity: EntityDef) -> PksResult<()> {
+        // Schema 变更锁：序列化 DDL 操作，防止并发 create/drop 导致
+        // entity_graph 与 relation_graph 分歧（register_entity 是组合操作）。
+        let _schema_guard = self.schema_lock.lock();
+        // 硬化：表名路径遍历校验（在进入存储层前拦截）。
+        // 表名会进入 format!("{}.pax", name) 等路径拼接（见 pax_backend/mod.rs），
+        // 含 ../ 或 / 会跨目录读写。PaxBackend::create_table 有同等校验（defense-in-depth）。
+        // 用 system 变体：白名单系统表（__mapping_templates/__migration_* 等
+        // datafusion 内部 ensure 路径）放行精确表名，其余用户表同规则拒绝
+        // `__`/`_pks_` 仿冒前缀——与 PaxBackend::create_table（backend_impl.rs）
+        // 的 storage 层校验一致。DSQP 协议面无 CreateTable 操作，此入口仅
+        // 内部代码可达，无外部占用系统表名风险。
+        crate::protocol::validate::validate_table_name_system(&entity.table_name)?;
+
+        // 自动注入系统全局标识列 _pks_uid（数据湖语义，对用户透明）。
+        // 仅当 entity 未定义该字段，且 entity 已有用户业务字段时注入——避免空 entity
+        //（如 CSV 导入的 LIMIT 0 schema 探测失败场景）被注入后只剩 _pks_uid，
+        // 破坏 storage 层"空 field_names → 保留全部 HashMap 列"的兜底分支。
+        // 详见 executor::uid。
+        let mut entity = entity;
+        let has_user_fields = entity.fields.iter().any(|f| !f.name.starts_with("_pks_"));
+        if has_user_fields && !crate::executor::uid::entity_has_uid_field(&entity.fields) {
+            entity.fields.push(crate::entity::field::FieldDef {
+                name: crate::executor::uid::UID_FIELD.into(),
+                field_type: crate::entity::field::FieldType::String,
+                primary_key: false,
+                nullable: true, // insert 时留空，后台异步回填
+                ..Default::default()
+            });
+        }
+        // 自动注入归属列 _pks_owner（默认行级安全）：hidden（不回显）+
+        // zone_map（PAX 块级剪枝）。尾追加（bitcask V3 列序绑定，只加不插中）。
+        // 内部表（`__` 前缀，审计/CDC 等）与空 entity 不注入。存量表不回填列
+        // （由迁移 API 处理）——读侧按"表无归属列"三档语义处理。
+        //
+        // 客户端显式声明的 `_pks_owner` 列一律归一化为系统定义（defense-in-depth，
+        // B9 的 protocol 层拒绝之外的兜底）：类型/zone_map/hidden/nullable 不受
+        // 客户端控制——I64 列会让等值过滤失配、hidden=false 会回显系统列、
+        // not-null 会违反 V3 短行"旧行新列位=Null"语义。
+        if has_user_fields && !crate::auth::is_internal_table(&entity.table_name) {
+            entity
+                .fields
+                .retain(|f| f.name != crate::auth::OWNER_FIELD);
+            entity.fields.push(crate::auth::owner_field_def());
+        }
+
+        self.storage.create_table(&entity)?;
+        // 实例级注册：entity_graph + relation_graph 同步更新
+        crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity.clone());
+        self.register_table_handle(entity.clone());
+        self.executor.clear_plan_cache();
+        // DDL 变更后联动失效所有缓存（结果缓存 + 过滤计划缓存）
+        // F6: 迁移到实例级 cache_manager。
+        // 🔴 键修正（2026-09-07 SLT eq_ineq_join 追踪）：缓存 mapping 键是
+        // cache_table_key()（`{instance}::{table}` 命名空间，PUT 侧统一），
+        // 裸表名与之不匹配 → DDL 后结果缓存永不失效，同名重建表读到旧 schema
+        // 的缓存响应（DROP+CREATE 后 SELECT * 仍返回旧列集）。
+        self.cache_manager
+            .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, entity.table_name));
+        // 持久化 entity_graph 到磁盘（reopen 时恢复）
+        crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
+        // 持久化 per-table AUTO_ID，避免下次启动全表扫描
+        // F10: 持久化失败不再静默吞掉（原 let _ 会掩盖磁盘满/权限错误）。
+        if let Some(ref dir) = self.persist_dir {
+            crate::executor::save_auto_id_to_file(&self.executor, dir).map_err(|e| {
+                crate::error::PksError::IoError(format!("failed to persist auto_id.dat: {}", e))
+            })?;
+        }
+        // 🟡-1 修复：DDL 审计失败不阻塞建表，但需可观测（避免合规证据悄悄丢失）。
+        if let Err(e) = self.executor.audit_manager.audit(
+            "system",
+            crate::protocol::audit_log::AuditInput {
+                operation: "create_table",
+                table: &entity.table_name,
+                filters: &std::collections::HashMap::new(),
+                result: "success",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+                extend: None,
+                old_value: None,
+                new_value: None,
+            },
+        ) {
+            tracing::error!(error = %e, table = %entity.table_name, "create_table 审计写入失败（合规证据丢失）");
+        }
+        Ok(())
+    }
+
+    /// 删除表（同时清理内存和持久化）
+    ///
+    /// P4.R1：删除 entity_graph 和 relation_graph 中的记录，
+    /// 同时更新 entity_graph.json，reopen 后不会重现。
+    pub fn drop_table(&self, table: &str) -> PksResult<()> {
+        // Schema 变更锁：序列化 DDL 操作（与 create_table 互斥）。
+        let _schema_guard = self.schema_lock.lock();
+        // Bug 修复: 检查表是否存在，删除不存在的表应该返回错误
+        if !self.entity_graph.contains_key(table) {
+            return Err(crate::error::PksError::TableNotFound(table.to_string()));
+        }
+        // 不可变表保护（第三层防御）：__audit_log 等表禁止 DROP。
+        // 第一层（validate_request）覆盖 DSQP DropTable；此层覆盖公共 API 与分布式回放。
+        if crate::protocol::system_tables::is_immutable_table(table) {
+            return Err(crate::error::PksError::PermissionDenied(format!(
+                "表 '{}' 为不可变系统表（append-only），禁止 drop",
+                table
+            )));
+        }
+
+        // 删除 storage 中的表
+        self.storage.drop_table(table)?;
+        // 删除内存中的 entity 和 relation
+        crate::entity::remove_entity(&self.entity_graph, &self.relation_graph, table);
+        self.remove_table_handle(table);
+        self.executor.clear_plan_cache();
+        // DDL 变更后联动失效所有缓存（结果缓存 + 过滤计划缓存）
+        // F6: 迁移到实例级 cache_manager。
+        // 🔴 键修正（同 create_table 处）：mapping 键带 instance 前缀，须用
+        // cache_table_key 才能命中——裸表名失效全部 miss（缓存服务旧 schema）。
+        self.cache_manager
+            .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
+        // 持久化更新后的 entity_graph（覆盖写入最新快照）
+        crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
+        // 🟡-1 修复：DDL 审计失败不阻塞删表，但需可观测。
+        if let Err(e) = self.executor.audit_manager.audit(
+            "system",
+            crate::protocol::audit_log::AuditInput {
+                operation: "drop_table",
+                table,
+                filters: &std::collections::HashMap::new(),
+                result: "success",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+                extend: None,
+                old_value: None,
+                new_value: None,
+            },
+        ) {
+            tracing::error!(error = %e, table = %table, "drop_table 审计写入失败（合规证据丢失）");
+        }
+        Ok(())
+    }
+
+    /// 清空所有表的 schema（批量重置）
+    ///
+    /// 用途：
+    /// - 测试 tearDown：测试结束后重置实例，避免 schema 残留污染下一个测试
+    /// - 实例重置：运维场景下需要清空所有表定义重新初始化
+    ///
+    /// 注意：此操作不可逆，调用前必须确认不再需要这些 schema。
+    /// 仅清理 schema 定义，不清理表数据（数据由 storage 层独立管理）。
+    pub fn clear_all_schemas(&self) {
+        // Schema 变更锁：序列化 DDL 操作（与 create/drop 互斥）。
+        let _schema_guard = self.schema_lock.lock();
+        // 清空内存注册表（entity_graph + relation_graph）
+        // 清空内存注册表（entity_graph + relation_graph）
+        // 不可变表保护（第三层防御）：保留 __audit_log 等不可变系统表的 schema 注册，
+        // 否则 clear 后审计表在 entity_graph 中消失、无法被 Select（数据仍在但 schema 丢了）。
+        let immutable: Vec<String> = self
+            .entity_graph
+            .iter()
+            .map(|r| r.key().clone())
+            .filter(|t| crate::protocol::system_tables::is_immutable_table(t))
+            .collect();
+        crate::entity::clear_entities(&self.entity_graph, &self.relation_graph);
+        // 重建不可变系统表的 schema 注册（数据未动，仅 entity_graph 被清空）
+        if !immutable.is_empty() {
+            let storage = self.storage.clone();
+            for t in &immutable {
+                // 🟠-17a.1: 按表名动态取 entity def，而非硬编码 audit_log_entity_def()
+                let entity = match t.as_str() {
+                    "__audit_log" => crate::protocol::audit_table::audit_log_entity_def(),
+                    other => {
+                        tracing::warn!(
+                            table = other,
+                            "clear_all_schemas: 未知不可变系统表，跳过重建"
+                        );
+                        continue;
+                    }
+                };
+                // 🟡-17a.2: create_table 失败不再静默吞
+                if let Err(e) = storage.create_table(&entity) {
+                    tracing::error!(error = %e, table = %t, "clear_all_schemas: 重建不可变系统表失败");
+                }
+                crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity);
+            }
+        }
+        self.executor.clear_plan_cache();
+        // 清空持久化的 schema 目录
+        crate::executor::entity_persist::clear_entity_schemas(&self.persist_dir);
+        let _ = self.executor.audit_manager.audit(
+            "system",
+            crate::protocol::audit_log::AuditInput {
+                operation: "clear_all_schemas",
+                table: "*",
+                filters: &std::collections::HashMap::new(),
+                result: "success",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+                extend: None,
+                old_value: None,
+                new_value: None,
+            },
+        );
+    }
+}

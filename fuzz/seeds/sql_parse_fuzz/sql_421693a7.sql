@@ -1,0 +1,1 @@
+SELECT ALL - ( + + 47 ) + + CAST ( - COUNT ( * ) AS INTEGER )

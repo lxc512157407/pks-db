@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE col3 < 17 AND (col3 > 80) ORDER BY 1

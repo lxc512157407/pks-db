@@ -1,0 +1,1 @@
+SELECT DISTINCT + 84 * - COUNT( * ) AS col0

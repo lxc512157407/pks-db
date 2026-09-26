@@ -1,0 +1,1 @@
+SELECT list_unique(['2021-08-20'::DATE])

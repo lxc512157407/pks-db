@@ -369,7 +369,7 @@ impl SqlCompatPlugin {
                             }
                             ColumnOption::Default(expr) => {
                                 if let Ok(Some(v)) =
-                                    crate::sql_compat::translator::extract_expr_value(expr)
+                                    crate::sql_compat::translator_filters::extract_expr_value(expr)
                                 {
                                     default = Some(v);
                                 }

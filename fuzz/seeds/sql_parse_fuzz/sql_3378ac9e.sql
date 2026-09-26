@@ -1,0 +1,1 @@
+SELECT ALL COUNT ( * ) * + 32 AS col0 FROM tab1 AS cor0 CROSS JOIN tab0 cor1

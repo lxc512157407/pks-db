@@ -1,0 +1,1 @@
+SELECT 'abcdefg'[:3]

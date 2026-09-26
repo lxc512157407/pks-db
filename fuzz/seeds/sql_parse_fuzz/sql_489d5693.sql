@@ -1,0 +1,1 @@
+SELECT list_aggr([], '{func_name}') WHERE 1 = 0

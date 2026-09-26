@@ -1,0 +1,1 @@
+SELECT - ( col1 ) AS col2 FROM tab0 WHERE NOT + col2 IS NOT NULL

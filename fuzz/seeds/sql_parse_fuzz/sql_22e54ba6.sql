@@ -1,0 +1,1 @@
+SELECT id, old_val, new_val FROM t_noop_log

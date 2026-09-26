@@ -1,0 +1,1 @@
+SELECT ALL - + CAST( NULL AS SIGNED ) * - COUNT( * ) + + 3 - COUNT( * ) * 7 * - - 38 + + 65 + + - NULLIF ( - 67, 71 ) + 88 - + 13 AS col2

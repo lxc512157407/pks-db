@@ -1,0 +1,1 @@
+create type breed AS ENUM ('Maltese', 'Shi-tzu', 'Samoyed', 'Robot')

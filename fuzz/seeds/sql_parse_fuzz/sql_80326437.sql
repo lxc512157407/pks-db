@@ -1,0 +1,1 @@
+SELECT * FROM tab0 AS cor0 WHERE NOT - col0 + + col2 * 3 IS NOT NULL

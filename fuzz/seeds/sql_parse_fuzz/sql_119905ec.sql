@@ -1,0 +1,1 @@
+INSERT INTO pair_using_l VALUES (1, 1), (2, 2)

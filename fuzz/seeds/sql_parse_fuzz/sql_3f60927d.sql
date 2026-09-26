@@ -1,0 +1,1 @@
+SELECT json_replace('{}', '$.a[0]', '1')

@@ -1,0 +1,1 @@
+SELECT ALL + col1 * + col0 + + col1 * ( col0 ) * - col2 + + col2 DIV - col0 AS col2 FROM tab2 cor0

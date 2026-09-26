@@ -1,0 +1,1 @@
+CREATE MACRO wrong_type(s := 'not a float') AS (SELECT b + s FROM floats)

@@ -1,0 +1,1 @@
+SELECT ALL 90 + tab2.col1 col0 FROM tab2

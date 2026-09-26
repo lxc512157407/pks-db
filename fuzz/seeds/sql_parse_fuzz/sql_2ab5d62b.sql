@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,4298,8598.6,'wbbgp',9743,8330.47,'fljml')

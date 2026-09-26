@@ -1,0 +1,1 @@
+SELECT + 48 + tab0.col1 AS col2 FROM tab0, tab1 AS cor0

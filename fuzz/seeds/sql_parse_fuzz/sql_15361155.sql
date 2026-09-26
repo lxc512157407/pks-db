@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE col3 = 32 AND col3 >= 36

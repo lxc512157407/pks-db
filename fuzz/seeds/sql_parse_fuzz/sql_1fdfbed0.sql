@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE col3 IN (63,36,33,23,70,61) AND col3 <= 66

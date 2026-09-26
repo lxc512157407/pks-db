@@ -1,0 +1,1 @@
+SELECT {comparison_type}'08:00:00+00:00'::TIMETZ) > {comparison_type}'09:01:00+01:00'::TIMETZ)

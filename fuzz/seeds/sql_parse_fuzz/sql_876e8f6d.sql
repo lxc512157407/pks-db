@@ -1,0 +1,1 @@
+select variant_extract_string(a, ['b', 'c']) from struct_cast_data()

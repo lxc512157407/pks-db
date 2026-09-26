@@ -1,0 +1,1 @@
+CREATE TABLE tbl AS SELECT * FROM range(10) tbl(i)

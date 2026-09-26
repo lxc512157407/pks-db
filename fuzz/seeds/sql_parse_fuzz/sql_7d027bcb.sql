@@ -1,0 +1,1 @@
+SELECT - ( + 90 ) + cor1.col0 DIV 90 AS col0 FROM tab0, tab2 AS cor0, tab0 AS cor1

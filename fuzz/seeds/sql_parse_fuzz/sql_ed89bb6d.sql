@@ -1,0 +1,1 @@
+SELECT ALL - col1 / + 51 + - col0 * - cor0.col1 * col2 FROM tab0 AS cor0

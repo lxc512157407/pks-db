@@ -51,9 +51,23 @@ SKIP_LINE = re.compile(
     r"|DISCARD\b|LISTEN\b|NOTIFY\b|UNLISTEN\b|LOAD\b"
     r"|CHECKPOINT\b|REASSIGN\b"
     r"|BEGIN\s*;|COMMIT;|ROLLBACK;|START TRANSACTION|END;"
+    r"|SHOW\s+"
+    r"|PREPARE\s+\w+\s+AS\b|EXECUTE\s+\w+|DEALLOCATE\s+\w+"
+    r"|SELECT\s+check_estimated_rows\s*\("
+    r"|SELECT\s+pg_input_is_valid\s*\("
+    r"|SELECT\s+pg_input_error_info\s*\("
+    r"|SELECT\s+\*?\s*FROM\s+check_estimated_rows\s*\("
+    r"|CREATE\s+TEMP\s+TABLE\s+\w+\s+AS\s+SELECT\s+\*?\s*FROM\s+check_estimated_rows\b"
     r")",
     re.IGNORECASE,
 )
+
+# 文件级跳过（BATCH-43）：CREATE FUNCTION 残体文件——psql 源里函数体经
+# dollar-quote/semicolon 破碎后，转换产物含 RETURNS/AS 悬空 token 的
+# ParserError 源头（73+56 条）。语料值=函数测试，DF 无函数对象，整文件弃。
+_SKIP_FUNC_FILES = {
+    "create_function_3.sql",  # pg_compat 侧无函数面
+}
 
 ROWCOUNT_RE = re.compile(r"^\(\d+ rows?\)$")
 # 结果行合法性：| 分列的值或纯文本值；排掉表头分隔线/续行缩进等
@@ -209,7 +223,14 @@ def convert_file(sql_path: Path, expected_map: dict[str, tuple[bool, list[str] |
 def main() -> None:
     src = Path(sys.argv[1] if len(sys.argv) > 1 else "corpus/pg-regress")
     dst = Path(sys.argv[2] if len(sys.argv) > 2 else "corpus/pg-regress-slt")
+    # 第三参可选：sql/expected 分离布局的 expected 目录（pgvector-test 同款
+    # 顶层 sql/ + expected/，与 pg-regress 的 src/sql 嵌套不同——2026-09-26 收编）
+    exp_override = Path(sys.argv[3]) if len(sys.argv) > 3 else None
     sql_dir, exp_dir = src / "sql", src / "expected"
+    if not sql_dir.is_dir():
+        sql_dir = src
+    if exp_override is not None:
+        exp_dir = exp_override
     if not sql_dir.is_dir():
         sys.exit(f"源目录不存在：{sql_dir}")
 

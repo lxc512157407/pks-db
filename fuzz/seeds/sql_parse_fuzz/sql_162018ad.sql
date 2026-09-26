@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(81,858,806.13,'qdsui',863,338.28,'vccog')

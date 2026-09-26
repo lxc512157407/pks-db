@@ -359,4 +359,47 @@ mod sm9_auth_unit_tests {
         assert!(dup.is_err(), "重复 nonce 拒（防重放）");
         assert!(w.check_and_remember("nonce_b", now).is_ok(), "不同 nonce 通过");
     }
+    /// 变异杀手（2026-09-26，mutants 出账：hex_nibble 20 + hex_decode 14 幸存者）：
+    /// 边界全枚举——每个 nibble 域端点值、奇偶长度、非法字符拒绝、大小写等价、
+    /// 空串。任何常量替换（b'a'+10→+11、b'0'→+1）或条件翻转都会打破。
+    #[test]
+    fn hex_decode_nibble_boundary_matrix() {
+        // 空串合法 = 0 字节
+        assert_eq!(hex_decode("").unwrap(), Vec::<u8>::new());
+
+        // 数字域两端点：'0'→0x00、'9'→0x09
+        assert_eq!(hex_decode("00").unwrap(), vec![0x00]);
+        assert_eq!(hex_decode("09").unwrap(), vec![0x09]);
+        assert_eq!(hex_decode("19").unwrap(), vec![0x19]);
+
+        // 小写域两端点：'a'→10、'f'→15；混拼 = 0xAF
+        assert_eq!(hex_decode("af").unwrap(), vec![0xAF]);
+        // 大写域两端点：'A'→10、'F'→15
+        assert_eq!(hex_decode("AF").unwrap(), vec![0xAF]);
+        // 大小写混用
+        assert_eq!(hex_decode("aF").unwrap(), vec![0xAF]);
+        assert_eq!(hex_decode("Fa").unwrap(), vec![0xFA]);
+
+        // 全 16 nibble 值矩阵（0x00..=0xFF 两两配对抽 4 锚）
+        assert_eq!(hex_decode("ff").unwrap(), vec![0xFF]);
+        assert_eq!(hex_decode("10").unwrap(), vec![0x10]);
+        assert_eq!(hex_decode("0f").unwrap(), vec![0x0F]);
+        assert_eq!(hex_decode("f0").unwrap(), vec![0xF0]);
+
+        // 奇数长度拒绝（错误信息含 length）
+        let odd = hex_decode("abc").unwrap_err();
+        assert!(odd.to_string().contains("even"), "{odd}");
+
+        // 非法字符逐类拒绝：'g'（小写溢出）、'G'（大写溢出）、'/'（数字前邻）、
+        // ':'（数字后邻）、空格、'z'
+        for bad in ["gg", "Gg", "/0", ":0", " 0", "z1", "0"] {
+            assert!(hex_decode(bad).is_err(), "{bad:?} 应拒");
+        }
+
+        // 多字节串往返正确性（字节序：高位在前）
+        assert_eq!(hex_decode("deadbeef").unwrap(), vec![0xDE, 0xAD, 0xBE, 0xEF]);
+        // 高位 nibble 移位正确性锚：hi<<4|lo——"1f"=0x1F 而非 0xF1
+        assert_eq!(hex_decode("1f").unwrap(), vec![0x1F]);
+        assert_eq!(hex_decode("f1").unwrap(), vec![0xF1]);
+    }
 }

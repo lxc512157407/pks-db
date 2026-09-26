@@ -1,0 +1,1 @@
+SELECT LIST_VALUE(g, e, 42, NULL) FROM list_data WHERE g > 2

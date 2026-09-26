@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(53,6623,3192.53,'lbmfo',8576,3345.66,'rmxtb')

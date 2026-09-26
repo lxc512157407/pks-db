@@ -1,0 +1,1 @@
+UPDATE student SET name = 'updator0' WHERE id = 122879

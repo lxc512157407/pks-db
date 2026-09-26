@@ -1,0 +1,1 @@
+select l1 @> l2 from tbl

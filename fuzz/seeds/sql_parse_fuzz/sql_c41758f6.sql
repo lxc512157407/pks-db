@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE col1 > 71.33 ORDER BY 1

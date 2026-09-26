@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE col1 <= 31.75 AND (((col0 < 84))) ORDER BY 1

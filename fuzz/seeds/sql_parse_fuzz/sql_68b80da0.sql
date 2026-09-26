@@ -1,0 +1,1 @@
+SELECT i, flatten([[1, 2], [3, 4]]) FROM nested_lists

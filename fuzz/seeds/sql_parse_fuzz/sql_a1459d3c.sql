@@ -1,0 +1,1 @@
+SELECT * FROM tab0 AS cor0 WHERE + 71 * ( col4 ) + - 40 < - CAST( NULL AS SIGNED )

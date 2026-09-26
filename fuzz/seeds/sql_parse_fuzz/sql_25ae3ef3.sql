@@ -1,0 +1,1 @@
+SELECT DISTINCT - col4 * 57 * - + ( - col4 ) FROM tab2 AS cor0 WHERE NOT CAST ( NULL AS INTEGER ) IS NULL

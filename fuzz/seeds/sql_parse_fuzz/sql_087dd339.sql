@@ -1,0 +1,1 @@
+SELECT col0 AS col2 FROM tab0 AS cor0 WHERE + 30 IS NULL

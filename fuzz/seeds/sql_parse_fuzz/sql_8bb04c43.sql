@@ -1,0 +1,1 @@
+COPY (SELECT 1 AS id, 'POINT(1 2)'::GEOMETRY AS g) TO '{TEST_DIR}/setting.json' (FORMAT JSON)

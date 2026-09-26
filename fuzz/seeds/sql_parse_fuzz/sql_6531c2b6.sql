@@ -1,0 +1,1 @@
+SELECT DISTINCT 88 + col2 AS col0 FROM tab1 AS cor0

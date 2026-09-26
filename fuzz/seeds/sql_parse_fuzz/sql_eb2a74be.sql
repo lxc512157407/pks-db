@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab0 WHERE (col1 > 705.64) ORDER BY 1 DESC,2 DESC

@@ -1,0 +1,1 @@
+SELECT i::INTEGER FROM usmallints ORDER BY i

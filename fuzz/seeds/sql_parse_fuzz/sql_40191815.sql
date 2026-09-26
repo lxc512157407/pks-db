@@ -1,0 +1,1 @@
+SELECT ALL COUNT( DISTINCT - - col2 ) FROM tab0

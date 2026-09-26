@@ -1,0 +1,1 @@
+SELECT {'a': 42, 'b': 84}::STRUCT(b INT, a INT)

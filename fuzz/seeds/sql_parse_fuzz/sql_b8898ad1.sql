@@ -1,0 +1,1 @@
+SELECT - col2 + + 45 AS col1 FROM tab1

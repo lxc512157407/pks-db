@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(97,9318,6430.77,'icdro',3912,8251.76,'bujzn')

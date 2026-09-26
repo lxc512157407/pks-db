@@ -1,0 +1,1 @@
+SELECT ALL 30 AS col2, COUNT ( * )

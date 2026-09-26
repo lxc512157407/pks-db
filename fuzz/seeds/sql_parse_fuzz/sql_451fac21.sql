@@ -1,0 +1,1 @@
+select variant_array_length('{"a": [1, 2], "b": {"c": 12, "d": 10}}', 'a')

@@ -1,0 +1,1 @@
+SELECT + 38 * + 13 * + ( COUNT ( DISTINCT col0 ) ) + - - ( - + ( - + 5 ) ) FROM tab0 AS cor0

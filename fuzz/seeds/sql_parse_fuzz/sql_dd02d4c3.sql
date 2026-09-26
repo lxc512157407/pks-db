@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(96,1412,4462.77,'ytota',4917,4627.68,'xktmc')

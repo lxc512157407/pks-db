@@ -1,0 +1,1 @@
+SELECT ALL COUNT( ALL - - 93 ) AS col2

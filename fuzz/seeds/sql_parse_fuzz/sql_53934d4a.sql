@@ -1,0 +1,1 @@
+explain (costs off) select * from rlp where a > 30

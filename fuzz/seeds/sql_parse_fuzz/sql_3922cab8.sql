@@ -1,0 +1,1 @@
+SELECT + - col1 FROM tab2 WHERE NOT ( NULL ) >= ( NULL )

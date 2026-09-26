@@ -1,0 +1,1 @@
+SELECT CASE + + 30 WHEN + - 51 THEN NULL WHEN + 27 THEN + 30 / + - CASE + + 90 WHEN - 96 * - 57 / + + 45 THEN 38 END * 49 + COUNT ( * ) ELSE - COUNT ( * ) END + + 43 / - 44 AS col1

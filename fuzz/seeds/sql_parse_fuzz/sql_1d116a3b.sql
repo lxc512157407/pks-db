@@ -1,0 +1,1 @@
+SELECT DISTINCT 98 + + - 19 * + + 13 AS col1

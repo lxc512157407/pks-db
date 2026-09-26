@@ -1,0 +1,1 @@
+SELECT array_slice(s, 2, NULL) FROM strings

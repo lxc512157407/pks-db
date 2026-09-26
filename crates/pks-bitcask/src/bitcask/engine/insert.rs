@@ -122,6 +122,15 @@ impl super::PksEngine {
     ///
     /// 若 key 已存在，旧 offset 被新 offset 覆盖，并从字段索引中移除旧记录。
     pub fn insert(&self, ns_name: &str, key: &[u8], value: &[u8]) -> EngineResult<u64> {
+        // B49 探针：GH 哨兵行（第一轮数据指纹）被写入 bitcask 时打点——
+        // 直接抓幽灵写入者。env 门控零开销。
+        if std::env::var("B48_PROBE").is_ok() && value.windows(2).any(|w| w == b"GH") && std::env::var("B48_BT").is_ok() {
+            let bt = std::backtrace::Backtrace::force_capture();
+            eprintln!("B49-GHWRITE ns={ns_name} key={:?} op=insert
+{:?}", key, bt);
+        } else if std::env::var("B48_PROBE").is_ok() && value.windows(2).any(|w| w == b"GH") {
+            eprintln!("B49-GHWRITE ns={ns_name} key={:?} op=insert", key);
+        }
         // F-1（BATCH-46）：读屏障——与 compact 的写锁互斥，防 reset+re-insert
         // 窗口内的写入被 swap 丢失。写写之间仍并发，无性能回归。
         // compact 的 re-insert 走 insert_unlocked（已持写锁，重入读锁会死锁）。
@@ -198,6 +207,13 @@ impl super::PksEngine {
         ns_name: &str,
         pairs: &[(Vec<u8>, Vec<u8>)],
     ) -> EngineResult<Vec<u64>> {
+        if std::env::var("B48_PROBE").is_ok() {
+            for (k, v) in pairs {
+                if v.windows(2).any(|w| w == b"GH") {
+                    eprintln!("B49-GHWRITE ns={ns_name} key={:?} op=insert_many", k);
+                }
+            }
+        }
         if pairs.is_empty() {
             return Ok(Vec::new());
         }

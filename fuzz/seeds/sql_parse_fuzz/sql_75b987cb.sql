@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(8,810,775.69,'sfbbw',36,485.66,'tlesg')

@@ -1,0 +1,1 @@
+SELECT DISTINCT + cor0.col0 + CAST ( col2 AS INTEGER ) AS col2 FROM tab1 AS cor0

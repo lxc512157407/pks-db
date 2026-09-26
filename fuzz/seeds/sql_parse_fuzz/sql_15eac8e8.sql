@@ -1,0 +1,1 @@
+SELECT DISTINCT 73 * COUNT ( * ) + ( 86 ) AS col0

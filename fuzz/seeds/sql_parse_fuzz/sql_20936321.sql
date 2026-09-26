@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab3 WHERE col0 = 26 ORDER BY 2 DESC,1

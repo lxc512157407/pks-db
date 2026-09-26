@@ -1,0 +1,1 @@
+SELECT 23 AS col1, + col0 AS col2 FROM tab2 AS cor0

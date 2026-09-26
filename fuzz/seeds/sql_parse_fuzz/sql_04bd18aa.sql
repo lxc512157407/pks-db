@@ -1,0 +1,1 @@
+SELECT - COUNT ( * ) AS col1 FROM tab0, tab2 AS cor0

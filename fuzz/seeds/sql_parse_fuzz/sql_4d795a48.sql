@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab0 AS cor0 WHERE NOT col1 + + col4 + + 81 * + col4 * 35 * - 53 IS NOT NULL

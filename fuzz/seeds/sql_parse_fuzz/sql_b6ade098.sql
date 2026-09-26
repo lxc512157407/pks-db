@@ -1,0 +1,1 @@
+SELECT list_position([MAP([1], [2])], MAP([1], [3]))

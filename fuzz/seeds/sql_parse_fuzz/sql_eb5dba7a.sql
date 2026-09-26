@@ -1,0 +1,1 @@
+SELECT DISTINCT - ( + ( + col1 ) ) * - + 5 FROM tab2 AS cor0

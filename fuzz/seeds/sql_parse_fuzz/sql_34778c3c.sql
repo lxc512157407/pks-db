@@ -1,0 +1,1 @@
+SELECT DISTINCT MIN ( col1 ) * - 87 - COUNT ( * ) AS col0 FROM tab0

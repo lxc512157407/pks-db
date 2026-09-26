@@ -1,0 +1,1 @@
+SELECT ALL - + 5 FROM tab0 AS cor0

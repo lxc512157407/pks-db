@@ -1,0 +1,1 @@
+SELECT DISTINCT - COUNT ( * ) - 83 AS col2 FROM tab0 AS cor0 CROSS JOIN tab1 AS cor1

@@ -1,0 +1,1 @@
+SELECT - SUM ( DISTINCT - 10 ) AS col2

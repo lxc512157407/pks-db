@@ -1,0 +1,1 @@
+SELECT count(*) FROM coalesce_pruning WHERE coalesce(y, 0) = 0

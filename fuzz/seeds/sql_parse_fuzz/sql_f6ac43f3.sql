@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab2 WHERE ((col1 = 68.57 AND col3 > 79)) ORDER BY 2,1

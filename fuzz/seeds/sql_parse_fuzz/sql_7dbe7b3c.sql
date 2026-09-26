@@ -1,0 +1,1 @@
+SELECT ALL - CAST ( NULL AS REAL ) * + 15 FROM tab0

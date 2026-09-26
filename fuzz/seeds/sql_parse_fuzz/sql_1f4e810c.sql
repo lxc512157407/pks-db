@@ -1,0 +1,1 @@
+SELECT * FROM nested_structs WHERE s.a.c = true AND s.d.e = 5

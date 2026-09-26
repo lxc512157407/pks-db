@@ -1,0 +1,1 @@
+FROM read_csv('{DATA_DIR}/csv/titanic.csv', ignore_errors=1) limit 10

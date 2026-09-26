@@ -1,0 +1,111 @@
+//! 原子计数更新（$inc/$set 等，自 update/mod.rs impl 块 1:1 下沉）。
+
+use pks_common::error::PksResult;
+use pks_common::protocol_types::parse_update_operation;
+use pks_common::value::CompactValue;
+use pks_common::value::Row;
+use pks_common::backend_utils::apply_update_operation_to_value;
+use serde_json::Value;
+use smallvec::SmallVec;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::bitcask_backend::open::BitcaskBackend;
+use crate::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row_safe};
+
+impl BitcaskBackend {
+
+    /// 原子更新记录
+    pub(crate) fn update_atomic_impl(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+    ) -> PksResult<()> {
+        self.update_atomic_with_txn_impl(table, key, atomic_data, None)
+    }
+
+    /// 原子更新记录并将快照归属到指定事务
+    pub(crate) fn update_atomic_with_txn_impl(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+
+        // 16-🟠-3: per-key 锁抽成公共 helper（lock_key_for_update），
+        // 三个 update 路径统一调用。原内联分片逻辑移至 helper。
+        let _guard = self.lock_key_for_update(table, key);
+
+        let key_bytes = key.to_le_bytes();
+
+        // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key
+        if let Some(deleted) = self.deleted_keys.read().get(table)
+            && deleted.contains(&key)
+        {
+            return Ok(());
+        }
+
+        // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
+        let old_bytes = self
+            .engine
+            .get(table, &key_bytes)
+            ?;
+
+        if let Some(ref old) = old_bytes {
+            self.save_to_snapshot(table, key, old, txn_id)?;
+        }
+
+        let mut row = if let Some(ref bytes) = old_bytes {
+            let plain = self.open_value_bytes(bytes)?;
+            deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).unwrap_or_else(
+                || Row {
+                    key,
+                    field_names: self.cached_field_names(table),
+                    values: SmallVec::new(),
+                },
+            )
+        } else {
+            // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
+            // 否则后续 Row::set/Row::get_mut 按索引访问 values 会越界 panic。
+            let names = self.cached_field_names(table);
+            let values = names.iter().map(|_| CompactValue::Null).collect();
+            Row {
+                key,
+                field_names: names,
+                values,
+            }
+        };
+
+        for (k, v) in atomic_data {
+            if let Some(op) = parse_update_operation(v) {
+                if let Some(existing_val) = row.get_mut(k) {
+                    apply_update_operation_to_value(existing_val, &op)?;
+                }
+            } else {
+                row.set(k, CompactValue::from_json_value(v.clone()));
+            }
+        }
+
+        row.key = key;
+        let plain = self.serialize_row_for_table(&row, table);
+        let data = self.seal_value_bytes(&plain)?;
+        self.engine
+            .insert(table, &key_bytes, &data)
+            ?;
+        self.record_cache
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .insert(key, Arc::new(row));
+        // Layer 5：原子 update 覆盖旧值时清除 deleted_keys tombstone
+        self.deleted_keys
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .remove(&key);
+        Ok(())
+    }
+}

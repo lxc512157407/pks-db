@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(44,535,635.80,'ltnrs',617,400.51,'dpree')

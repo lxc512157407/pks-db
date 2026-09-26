@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "NOT\\ 35\\ \\*\\ \\+\\ \\-\\ \\(\\ \\-\\ col2\\ \\)\\ BETWEEN\\ \\-\\ col0\\ \\-\\ CAST\\ \\(\\ NULL\\ AS\\ REAL"}}

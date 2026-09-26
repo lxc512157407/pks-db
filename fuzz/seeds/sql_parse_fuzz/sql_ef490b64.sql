@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(21,1,914.39,'bcswp',215,472.39,'kvlpn')

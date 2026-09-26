@@ -1,0 +1,1 @@
+DROP TABLE regress_encoding

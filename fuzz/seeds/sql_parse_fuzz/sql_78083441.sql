@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(22,9510,4151.65,'nibdi',2316,2165.96,'mkibp')

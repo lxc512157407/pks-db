@@ -1,0 +1,1 @@
+SELECT list_contains([[1,NULL],[1], [1,2,3]],[0,NULL])

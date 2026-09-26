@@ -1,0 +1,1 @@
+set autoload_known_extensions=false

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(55,2628,8495.78,'ftkon',3125,1210.60,'erffz')

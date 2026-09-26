@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE 40.42 <= col4

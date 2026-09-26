@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE col4 = 85.43 AND col3 > 21 ORDER BY 1 DESC

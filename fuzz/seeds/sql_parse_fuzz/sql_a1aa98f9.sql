@@ -1,0 +1,1 @@
+SELECT DISTINCT + - col2 * + col0 AS col2, CAST( - + 84 AS SIGNED ) col2 FROM tab0 AS cor0

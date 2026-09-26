@@ -1,0 +1,27 @@
+//! Arrow 类型转换层（纯函数，无副作用）
+//!
+//! 把 PKS 存储类型（`FieldType` / `CompactValue` / `Row`）映射到 Arrow 内存格式。
+//! 建立在 `datafusion::arrow` re-export 之上，**不单独依赖 arrow crate**，杜绝版本错配。
+//!
+//! 设计：ColumnValue/CompactValue 与 Arrow 类型一一对应，按 `EntityDef` 字段类型选 builder。
+
+// ===== 模块拆分（2026-09-26，自原 3938 行单文件按层拆出；测试模块原名单独成文件）=====
+// 类型映射：FieldType↔Arrow DataType / EntityDef↔Schema 正反映射
+mod schema;
+// chunk 合并与裁剪：ColumnarChunk→RecordBatch、多 chunk 合并
+mod chunk_merge;
+// plan38 C 案谓词下推：ScanPredicate + chunk_live_rows 行级裁剪
+mod predicate;
+// plan32 G2 零拷贝：干净块共享列 Arc→Arrow 直通包装
+mod zero_copy;
+// 行路径：Row/CompactValue → RecordBatch
+mod rows_batch;
+// Arrow → JSON/PKS 行输出（HTTP/外部响应）
+mod to_json;
+
+pub use chunk_merge::*;
+pub use predicate::*;
+pub use rows_batch::*;
+pub use schema::*;
+pub use to_json::*;
+pub use zero_copy::*;

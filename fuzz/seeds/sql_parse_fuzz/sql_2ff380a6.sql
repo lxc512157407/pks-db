@@ -1,0 +1,1 @@
+INSERT INTO zero_avg VALUES (-5.00), (5.00)

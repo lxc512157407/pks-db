@@ -1,0 +1,1 @@
+SELECT nextval('minseq') from generate_series(0,20)

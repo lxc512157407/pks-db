@@ -1,0 +1,1 @@
+create table random_alprd_double as select * from random_double

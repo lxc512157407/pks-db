@@ -1,0 +1,1 @@
+SELECT CAST ( NULL AS INTEGER ) * MIN ( + 12 ) AS col2 FROM tab0

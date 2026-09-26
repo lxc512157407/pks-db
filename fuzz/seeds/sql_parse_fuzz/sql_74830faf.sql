@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(30,616,560.43,'pkpgq',346,652.19,'ozmgr')

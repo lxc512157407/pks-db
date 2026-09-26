@@ -1,0 +1,1 @@
+SELECT ALL + ( + 7 ) AS col2

@@ -1,0 +1,1 @@
+SELECT ([{ parent: { t:'abc', len:5 } }][1]).parent.len

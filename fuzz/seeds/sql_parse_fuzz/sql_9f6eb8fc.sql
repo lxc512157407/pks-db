@@ -1,0 +1,1 @@
+INSERT INTO nested_struct_data VALUES ([NULL])

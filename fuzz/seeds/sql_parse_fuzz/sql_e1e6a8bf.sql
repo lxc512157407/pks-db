@@ -1,0 +1,1 @@
+SELECT col2 AS col2, - col1 - + 43 FROM tab1 WHERE NOT NULL = - col2

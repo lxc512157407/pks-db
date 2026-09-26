@@ -1,0 +1,1 @@
+SELECT ALL SUM( DISTINCT - + 63 ) * - COUNT( * ) AS col1

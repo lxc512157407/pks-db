@@ -1,0 +1,1 @@
+SELECT parse_dirname('path/to/file.csv\file2.csv')

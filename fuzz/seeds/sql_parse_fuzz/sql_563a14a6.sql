@@ -1,0 +1,1 @@
+SELECT + 11 * + - 3 + - 36 - + + COUNT ( * ) - 30 * + + CAST ( - 57 AS INTEGER ) AS col0

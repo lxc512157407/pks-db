@@ -1,0 +1,1 @@
+SELECT NULLIF ( - + 25, - - COUNT ( * ) ) + + 86 AS col1

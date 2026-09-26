@@ -1,0 +1,1 @@
+SELECT + - NULLIF ( 28, + - 7 ) + + COUNT ( * ) + - COALESCE ( + 25, + - CAST ( CAST ( - - 49 AS INTEGER ) AS INTEGER ) ) AS col2

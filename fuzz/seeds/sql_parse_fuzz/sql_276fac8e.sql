@@ -1,0 +1,2 @@
+CREATE TRIGGER trg_multi_b BEFORE DELETE ON t_multi FOR EACH STATEMENT
+    INSERT INTO t_multi_audit VALUES ('b')

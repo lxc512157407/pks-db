@@ -1,0 +1,1 @@
+SELECT ALL - CAST ( NULL AS INTEGER ) * + 46, 77 col2

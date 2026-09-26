@@ -1,0 +1,1 @@
+create table t1 as select * from values ('1-2', '3-4', 'a-z', NULL) as r(v)

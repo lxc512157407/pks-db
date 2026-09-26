@@ -1,0 +1,1 @@
+SELECT DISTINCT - ( + 98 ) FROM tab2 AS cor0

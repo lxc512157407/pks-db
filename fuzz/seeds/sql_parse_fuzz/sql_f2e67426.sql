@@ -1,0 +1,1 @@
+SELECT COUNT( 42 ) AS col2 FROM tab0

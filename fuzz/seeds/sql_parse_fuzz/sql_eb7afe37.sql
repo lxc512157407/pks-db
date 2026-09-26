@@ -1,0 +1,1 @@
+INSERT INTO tbl FROM range(10000)

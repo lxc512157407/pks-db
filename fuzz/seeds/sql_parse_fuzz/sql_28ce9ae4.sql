@@ -1,0 +1,4 @@
+SELECT id, p
+FROM topn_unique_rowids
+QUALIFY ROW_NUMBER() OVER (ORDER BY s DESC NULLS LAST) <= 1
+ORDER BY ALL

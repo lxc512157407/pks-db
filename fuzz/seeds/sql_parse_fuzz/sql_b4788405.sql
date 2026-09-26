@@ -1,0 +1,1 @@
+SELECT + SUM ( DISTINCT 7 ) * - ( + 91 )

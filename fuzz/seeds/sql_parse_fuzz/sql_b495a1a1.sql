@@ -1,0 +1,1 @@
+SELECT - + CAST( 51 AS SIGNED ) * 50 * + ( ( + 14 ) ) * - + ( CAST( 60 AS SIGNED ) ) * 88 + - 96 DIV + 35 + 80 + + 91 * 9 AS col0

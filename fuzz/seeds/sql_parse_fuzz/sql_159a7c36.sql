@@ -1,0 +1,1 @@
+SELECT ALL - + 23 DIV 38 + + NULLIF ( - ( + ( - 20 ) ), 61 * + 59 + - + COALESCE ( 20, + 27 ) + + COUNT( * ) DIV AVG ( ALL - 32 ) ) + 75 AS col1

@@ -1,0 +1,1 @@
+SELECT ALL - col2 + col2 + cor0.col2 FROM tab0 cor0

@@ -1,0 +1,1 @@
+SELECT DISTINCT + MIN( + - 4 )

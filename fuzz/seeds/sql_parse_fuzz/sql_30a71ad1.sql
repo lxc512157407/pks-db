@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(64,4867,8473.14,'zcqma',1575,2570.85,'karsd')

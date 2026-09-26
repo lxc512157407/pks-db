@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,401,425.97,'ensaj',404,394.91,'kwthq')

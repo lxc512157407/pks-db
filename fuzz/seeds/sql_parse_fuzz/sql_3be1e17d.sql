@@ -1,0 +1,1 @@
+SELECT sql FROM duckdb_triggers() WHERE trigger_name = 'tr2'

@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "BASE_TBL_HIST", "data": [{"col1": 1, "col2": "x"}]}

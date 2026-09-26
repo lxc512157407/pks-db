@@ -342,10 +342,17 @@ proptest! {
 
             // 模型按修复后正确语义更新（与源码同构）
             match et {
+                // 源码语义（BugHunt-18 修复后 helpers::update_aggregate）：Insert 对
+                // 已存在 record_id 幂等（不重复计数仅调 sum）——同 id 重复 Insert 是
+                // upsert 而非两行。原模型"始终 +1"是理想化语义，与产品选择冲突
+                //（proptest 同 id 双 Insert 最小反例暴露），模型对齐源码。
                 ChangeEventType::Insert => {
-                    model_count += 1;
-                    model_sum += v;
-                    model_records.insert(id.clone(), v);
+                    if let Some(old) = model_records.insert(id.clone(), v) {
+                        model_sum = model_sum - old + v;
+                    } else {
+                        model_count += 1;
+                        model_sum += v;
+                    }
                 }
                 ChangeEventType::Update => match model_records.insert(id.clone(), v) {
                     Some(old) => model_sum = model_sum - old + v,

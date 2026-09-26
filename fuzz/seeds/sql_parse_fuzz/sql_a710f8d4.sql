@@ -1,0 +1,1 @@
+SELECT ALL - COALESCE ( 26, 48 * - - 83 * 97 * - 72 - + 60 + MAX( 54 ) )

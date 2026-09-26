@@ -1,0 +1,1 @@
+PIVOT Cities ON Country || '_' || Name USING SUM(Population) GROUP BY Year

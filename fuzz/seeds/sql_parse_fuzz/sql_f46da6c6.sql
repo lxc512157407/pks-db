@@ -1,0 +1,1 @@
+SELECT + ( + 39 ) AS col0

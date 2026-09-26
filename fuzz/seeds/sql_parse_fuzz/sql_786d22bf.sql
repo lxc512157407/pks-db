@@ -1,0 +1,1 @@
+SELECT DISTINCT - - col3 + + col4 AS col1 FROM tab0 AS cor0 WHERE + 38 IS NULL

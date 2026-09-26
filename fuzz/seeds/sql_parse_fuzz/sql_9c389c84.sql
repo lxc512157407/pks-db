@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(52,409,492.91,'ermpn',502,719.63,'dsyar')

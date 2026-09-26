@@ -1,0 +1,1 @@
+SELECT + col1 * col2 DIV + 25 AS col2 FROM tab0

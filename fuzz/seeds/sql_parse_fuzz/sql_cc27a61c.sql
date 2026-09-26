@@ -1,0 +1,1 @@
+SELECT - col4 col3 FROM tab3 WHERE + 44 IS NULL

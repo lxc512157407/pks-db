@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab0 WHERE NOT col0 + - col4 - - col1 IS NOT NULL

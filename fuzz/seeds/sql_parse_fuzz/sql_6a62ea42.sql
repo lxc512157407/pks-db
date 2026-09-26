@@ -1,0 +1,1 @@
+CREATE TABLE upd_target (id INTEGER, val INTEGER)

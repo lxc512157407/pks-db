@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,1153,1137.56,'ghmkr',1136,1161.76,'fgrxd')

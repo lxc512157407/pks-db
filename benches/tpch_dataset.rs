@@ -220,32 +220,8 @@ pub(crate) fn gen_orders_stream(emit: Emit) {
 pub(crate) fn gen_lineitem_stream(emit: Emit) {
     // LineitemGen 本身就是行级状态机（tpch_bench.rs:713），直接消费
     let mut it = LineitemGen::new();
-    if !cluster_enabled() {
-        while let Some(row) = it.next_row() {
-            let pk = row.get("l_pk").and_then(|v| v.as_i64()).unwrap_or(0);
-            emit(pk, row);
-        }
-        return;
-    }
-    // 二十期：聚类物化——全量行缓冲后按 l_shipdate 稳定排序再 emit。
-    // 行内容/pk/行数零变化（仅行序变），SF=10 600 万行峰值内存 ~6-8GB
-    //（JSON 行 × 6M，机器 47GB 过内存门）；排序键 = shipdate 天数，
-    // 同日多行保持原相对序（稳定排序 = pk 在同日内仍递增，可读性/调试性）。
-    let mut rows: Vec<(i64, serde_json::Value)> = Vec::new();
     while let Some(row) = it.next_row() {
         let pk = row.get("l_pk").and_then(|v| v.as_i64()).unwrap_or(0);
-        rows.push((pk, row));
-    }
-    println!("    聚类：{} 行按 l_shipdate 排序中...", rows.len());
-    let sort_start = std::time::Instant::now();
-    rows.sort_by(|a, b| {
-        let sd = |r: &serde_json::Value| {
-            r.get("l_shipdate").and_then(|v| v.as_i64()).unwrap_or(0)
-        };
-        sd(&a.1).cmp(&sd(&b.1))
-    });
-    println!("    排序完成（{:.1}s）", sort_start.elapsed().as_secs_f64());
-    for (pk, row) in rows {
         emit(pk, row);
     }
 }

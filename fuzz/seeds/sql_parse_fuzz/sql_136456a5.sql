@@ -1,0 +1,3 @@
+(SELECT * FROM ncvoters EXCEPT SELECT * FROM ncvoters2)
+UNION ALL
+(SELECT * FROM ncvoters2 EXCEPT SELECT * FROM ncvoters)

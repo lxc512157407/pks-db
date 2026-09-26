@@ -1,0 +1,1 @@
+SELECT ALL + COUNT ( ALL - 8 ) * ( + NULLIF ( + 9, 67 + - 98 ) ) col1

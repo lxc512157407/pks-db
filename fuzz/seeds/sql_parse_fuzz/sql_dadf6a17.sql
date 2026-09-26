@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(9,8994,6318.21,'boceo',70,718.74,'lswcd')

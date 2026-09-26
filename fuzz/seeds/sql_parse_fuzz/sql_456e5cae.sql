@@ -1,0 +1,1 @@
+INSERT INTO t VALUES (2, 1), (3, 1)

@@ -1,0 +1,1 @@
+select variant_extract_string('{}'::VARIANT, 'a')

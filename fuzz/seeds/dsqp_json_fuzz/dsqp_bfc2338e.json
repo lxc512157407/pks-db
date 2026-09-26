@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "PAIR_SPLIT_L", "data": [{"col1": 1, "col2": "x"}]}

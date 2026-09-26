@@ -1,0 +1,1 @@
+SELECT + col1 FROM tab2 WHERE - - col0 IS NULL

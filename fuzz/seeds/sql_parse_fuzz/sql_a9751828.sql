@@ -1,0 +1,1 @@
+SELECT DISTINCT 50 + + - COALESCE ( 38, - 81 + 80 / - 51 ) AS col0

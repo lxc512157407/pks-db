@@ -1,0 +1,1 @@
+SELECT - col0 * 16 FROM tab2 AS cor0

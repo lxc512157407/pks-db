@@ -1,0 +1,1 @@
+SELECT ALL + col2 - + 71 AS col1 FROM tab0 AS cor0

@@ -1,0 +1,1 @@
+SELECT ALL COUNT( - + 49 ) AS col0

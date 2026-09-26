@@ -1,0 +1,1 @@
+SELECT ALL + ( ( + 87 ) ) AS col1, CAST( NULL AS DECIMAL )

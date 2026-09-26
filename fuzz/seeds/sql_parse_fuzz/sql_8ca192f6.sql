@@ -1,0 +1,1 @@
+SELECT DISTINCT * FROM tab0 AS cor0 WHERE NOT ( + col2 ) NOT IN ( + CAST( 54 AS SIGNED ) / + col0 )

@@ -1,0 +1,1 @@
+SELECT DISTINCT col0 * - CAST ( col0 AS INTEGER ) AS col2 FROM tab2

@@ -1,0 +1,1 @@
+SELECT + ( - 88 ) * - 1 / ( - ( ( + CAST( NULL AS SIGNED ) ) ) ) - - + 5 AS col0

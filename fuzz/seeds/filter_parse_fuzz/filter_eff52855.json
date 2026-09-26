@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "\\(\\ 19\\ \\)\\ IS\\ NOT\\ NULL"}}

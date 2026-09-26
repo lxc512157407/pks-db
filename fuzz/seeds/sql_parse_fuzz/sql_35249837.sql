@@ -1,0 +1,1 @@
+SELECT - tab2.col2 - + 52 col2 FROM tab2, tab0 cor0, tab1 cor1

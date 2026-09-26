@@ -1,0 +1,1 @@
+SELECT overlay('abc' placing 'X' from 10)

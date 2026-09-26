@@ -1,0 +1,1 @@
+SELECT 30 col0, - 63 AS col1 FROM tab2 AS cor0

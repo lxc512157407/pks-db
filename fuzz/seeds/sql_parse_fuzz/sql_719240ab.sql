@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE col3 IN (56,39) AND (((col0 IN (99,18,73))))

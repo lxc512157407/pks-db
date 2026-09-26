@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(30,4255,4157.50,'mvcps',4317,2053.37,'fspdq')

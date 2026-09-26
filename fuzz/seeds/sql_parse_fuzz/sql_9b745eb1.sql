@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col4 IN (89.13,51.67,77.77)

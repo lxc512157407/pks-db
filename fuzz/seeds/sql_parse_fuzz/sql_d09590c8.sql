@@ -1,0 +1,1 @@
+SELECT DISTINCT - - 65 * 90

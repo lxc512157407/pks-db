@@ -1,0 +1,1 @@
+select from_json_strict('42', '"UBIGINT"')

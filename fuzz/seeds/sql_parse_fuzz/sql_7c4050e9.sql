@@ -1,0 +1,1 @@
+SELECT - 33 + + + COUNT ( ALL 45 ) AS col0 FROM tab1 AS cor0

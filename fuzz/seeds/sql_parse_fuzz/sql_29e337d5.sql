@@ -1,0 +1,1 @@
+SELECT DISTINCT col0 * + cor0.col0 - + 47 / col1 AS col1 FROM tab2 AS cor0

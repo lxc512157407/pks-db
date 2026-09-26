@@ -1,0 +1,1 @@
+SELECT ALL 49 * - 91 AS col2

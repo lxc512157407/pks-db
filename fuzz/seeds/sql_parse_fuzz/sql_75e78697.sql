@@ -1,0 +1,1 @@
+SELECT + CAST( - 1 AS DECIMAL ) AS col2 FROM tab2 AS cor0 WHERE NOT NULL <> ( NULL )

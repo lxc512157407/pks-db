@@ -1,0 +1,1 @@
+create table large_lists(l1 int[], l2 int[])

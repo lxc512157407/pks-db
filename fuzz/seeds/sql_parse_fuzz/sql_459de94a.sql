@@ -1,0 +1,1 @@
+SELECT ALL + ( 14 ) * SUM( ALL + 94 ) AS col2

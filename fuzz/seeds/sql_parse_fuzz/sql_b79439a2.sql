@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(32,461,705.61,'gusmv',407,186.51,'raors')

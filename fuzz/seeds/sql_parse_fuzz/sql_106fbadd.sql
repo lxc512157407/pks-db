@@ -1,0 +1,1 @@
+CREATE TABLE types (geom GEOMETRY)

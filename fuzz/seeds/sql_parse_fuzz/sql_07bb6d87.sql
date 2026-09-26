@@ -1,0 +1,1 @@
+SELECT ALL + 66 + COUNT ( * ) FROM tab1 WHERE + - 88 * + col1 <> + + col2 * + + col0 * + + ( col2 )

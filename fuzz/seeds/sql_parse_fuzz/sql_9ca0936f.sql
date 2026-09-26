@@ -1,0 +1,1 @@
+SELECT prefix('two ñ three ₡ four 🦆 end', 'two ñ')

@@ -1,0 +1,1 @@
+SELECT + 1 * + 66 + 5 AS col0, 43 + - - SUM ( - - CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * 19 + - CAST ( + 57 AS INTEGER ) * CASE 22 WHEN 4 THEN - + 22 + - 11 + - CAST ( + 93 AS INTEGER ) ELSE NULL END

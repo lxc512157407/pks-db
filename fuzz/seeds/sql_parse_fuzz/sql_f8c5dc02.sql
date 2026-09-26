@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(77,754,19.0,'kofyi',758,616.67,'cdmlv')

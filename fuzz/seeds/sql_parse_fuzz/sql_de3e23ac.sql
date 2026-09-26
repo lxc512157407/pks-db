@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(1,41,55.42,'wvmfz',92,51.59,'wtsfr')

@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE (((19.89 >= col4)))

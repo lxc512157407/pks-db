@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(38,933,40.67,'kerjv',664,298.11,'uecsl')

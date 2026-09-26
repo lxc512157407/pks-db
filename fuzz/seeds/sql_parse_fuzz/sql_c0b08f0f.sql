@@ -1,0 +1,1 @@
+DELETE FROM tab0 WHERE col3 <= 29

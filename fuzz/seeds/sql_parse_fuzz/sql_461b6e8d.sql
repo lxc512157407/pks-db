@@ -1,0 +1,1 @@
+SELECT DISTINCT - col2 AS col2 FROM tab0 WHERE - col1 IN ( + 3, col2 * + col0 )

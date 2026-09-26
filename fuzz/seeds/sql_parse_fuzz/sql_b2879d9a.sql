@@ -1,0 +1,3 @@
+CREATE TABLE cross_minute AS
+    SELECT TIMESTAMP '2024-06-01 12:30:59' + INTERVAL (range % 2) SECOND AS ts
+    FROM range(6144)

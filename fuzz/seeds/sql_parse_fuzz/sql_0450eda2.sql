@@ -1,0 +1,1 @@
+SELECT rowid, i FROM geom_legacy.t WHERE geom = 'POINT (1500 1500)'::GEOMETRY

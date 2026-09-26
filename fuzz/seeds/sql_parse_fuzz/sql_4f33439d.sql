@@ -1,0 +1,1 @@
+select k, mode(v) from timestamps group by k ORDER BY ALL

@@ -1,0 +1,1 @@
+insert into a values (42), (44)

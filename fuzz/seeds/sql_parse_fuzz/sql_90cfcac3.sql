@@ -1,0 +1,1 @@
+SELECT + SUM ( + - ( + - 35 ) ) + + 95 FROM tab2

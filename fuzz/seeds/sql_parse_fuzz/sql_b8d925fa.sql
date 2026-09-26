@@ -1,0 +1,1 @@
+copy (select * from (values ('{"id":9223372036854775808}'))) to '{TEST_DIR}/ubigint.json' (format csv, quote '', header 0)

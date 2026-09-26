@@ -1,0 +1,1 @@
+SELECT DISTINCT 64 FROM tab2, tab0 AS cor0, tab1 AS cor1

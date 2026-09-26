@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,74,31.61,'jcnyi',98,93.65,'mbtce')

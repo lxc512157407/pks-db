@@ -1,0 +1,1 @@
+SELECT list_resize([NULL], 2)

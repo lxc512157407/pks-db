@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(0,621,673.58,'cycdi',334,862.91,'skwzz')

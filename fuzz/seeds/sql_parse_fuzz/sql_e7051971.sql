@@ -1,0 +1,1 @@
+SELECT DISTINCT 74 + + - 37 col2

@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE 79 < col0 OR 15.77 < col4 AND col4 IS NULL OR col1 IN (12.37,42.22,56.89)

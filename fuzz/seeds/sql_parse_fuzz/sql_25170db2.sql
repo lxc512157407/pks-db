@@ -1,0 +1,1 @@
+select date_part('{datepart}', time '10:00:00')

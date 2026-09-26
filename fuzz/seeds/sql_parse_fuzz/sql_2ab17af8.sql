@@ -1,0 +1,1 @@
+SELECT part_col, value_col, value2_col, value3_col, value4_col, value5_col, value6_col, value7_col, value8_col, value9_col FROM '{TEST_DIR}/no-part-cols4/part_col=1/*.parquet' ORDER BY 1

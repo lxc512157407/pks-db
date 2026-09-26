@@ -1,0 +1,1 @@
+INSERT INTO db.null_prefix_{type} SELECT NULL::{type} AS v FROM range(2048)

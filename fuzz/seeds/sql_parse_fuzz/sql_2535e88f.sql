@@ -1,0 +1,1 @@
+SELECT - + SUM( + - 86 ) col0

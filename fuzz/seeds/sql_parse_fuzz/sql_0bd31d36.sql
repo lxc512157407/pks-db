@@ -1,0 +1,1 @@
+SELECT ALL - + MAX( DISTINCT 96 ) AS col2

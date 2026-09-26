@@ -1,0 +1,1 @@
+INSERT INTO t VALUES (1, 'hello', 1.5), (2, 'world', 2.5)

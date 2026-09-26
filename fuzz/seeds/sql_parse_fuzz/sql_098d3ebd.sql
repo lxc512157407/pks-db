@@ -1,0 +1,1 @@
+SELECT * FROM tab1 AS cor0 WHERE NOT - col0 NOT BETWEEN NULL AND + col0 / col1

@@ -1,0 +1,1 @@
+SELECT typeof(results[1]) FROM read_json_auto('{TEMP_DIR}/heterogeneous.json')

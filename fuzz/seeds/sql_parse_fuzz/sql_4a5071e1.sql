@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col0 IN (42,55,88,43) AND 23.64 >= col4

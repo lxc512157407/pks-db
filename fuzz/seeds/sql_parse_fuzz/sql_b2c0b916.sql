@@ -1,0 +1,1 @@
+SELECT - col1 FROM tab2 AS cor0 WHERE NULL IN ( col0 * - cor0.col1 + col1 )

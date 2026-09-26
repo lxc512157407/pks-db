@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM view_2_tab2_1009

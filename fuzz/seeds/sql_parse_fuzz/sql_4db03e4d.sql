@@ -1,0 +1,1 @@
+SELECT + NULLIF ( - - 37, 53 / 40 ) - - COUNT( ALL - 58 ) - 35 + - 20 + - + 92 * + 27 + + 16 AS col2

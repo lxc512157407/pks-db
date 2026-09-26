@@ -1,0 +1,1 @@
+SELECT + MAX ( ALL - 71 ) FROM tab0

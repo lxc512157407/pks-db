@@ -1,0 +1,1 @@
+SELECT DISTINCT - - COUNT( + col2 ) + + 42 FROM tab2 AS cor0

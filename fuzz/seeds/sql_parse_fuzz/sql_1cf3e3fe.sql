@@ -1,0 +1,1 @@
+EXPLAIN SELECT * FROM test_table USING SAMPLE 100 ROWS (system)

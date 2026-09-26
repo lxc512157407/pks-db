@@ -1,0 +1,1 @@
+SELECT DISTINCT + col2 * + 58 AS col0 FROM tab1

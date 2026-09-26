@@ -1,0 +1,1 @@
+SELECT ALL - col1 * tab2.col0 * CAST ( NULL AS INTEGER ) FROM tab2

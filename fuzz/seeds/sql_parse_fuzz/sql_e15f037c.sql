@@ -1,0 +1,1 @@
+SELECT ALL - col1 * 50 + - col1 FROM tab0

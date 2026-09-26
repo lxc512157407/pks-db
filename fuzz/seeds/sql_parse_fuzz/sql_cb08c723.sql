@@ -1,0 +1,1 @@
+SELECT ALL CAST ( NULL AS INTEGER ) * - col0 FROM tab0

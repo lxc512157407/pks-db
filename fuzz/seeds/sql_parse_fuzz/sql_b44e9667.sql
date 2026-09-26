@@ -1,0 +1,1 @@
+select count(*) from '{TEMP_DIR}/t1.csv'

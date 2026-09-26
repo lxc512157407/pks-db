@@ -1,0 +1,1 @@
+SELECT DISTINCT CAST ( NULL AS INTEGER ) * - + COUNT ( * ) + - COUNT ( * ) col0 FROM tab0 AS cor0

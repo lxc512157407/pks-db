@@ -1,0 +1,1 @@
+SELECT + - 35 DIV ( - col0 ) + - 98 AS col1 FROM tab1 AS cor0 WHERE + 14 IS NOT NULL

@@ -1,0 +1,1 @@
+SELECT DISTINCT 64 / + + col0 FROM tab1

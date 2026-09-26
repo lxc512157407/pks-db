@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab2 WHERE NOT + - 49 * 44 * - col1 - 31 / + col1 IS NULL

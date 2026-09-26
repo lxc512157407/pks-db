@@ -1,0 +1,1 @@
+SELECT SUM ( ALL + col0 ) FROM tab2 AS cor0 WHERE col2 IS NULL

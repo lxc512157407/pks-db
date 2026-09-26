@@ -1,0 +1,1 @@
+SELECT ALL - COALESCE ( - + 74, - CAST ( NULL AS INTEGER ) * - 70 * + CAST ( + + COUNT ( - - 64 ) AS INTEGER ), - - COUNT ( * ), - + 4 * COUNT ( ALL - 53 ) ) * - - 75 * + + 68 * + 60 AS col0

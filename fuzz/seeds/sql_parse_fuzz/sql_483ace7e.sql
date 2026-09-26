@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(52,5481,3631.1,'ausje',1151,6610.28,'gmgye')

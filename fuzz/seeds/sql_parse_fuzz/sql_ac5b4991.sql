@@ -1,0 +1,1 @@
+SELECT ALL 82 DIV + 49 AS col2

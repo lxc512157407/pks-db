@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "DEDUP_UNIQUE_TEST_TABLE", "data": [{"col1": 1, "col2": "x"}]}

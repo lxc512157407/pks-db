@@ -1,0 +1,1 @@
+INSERT INTO tunion_5807 SELECT 1, 41

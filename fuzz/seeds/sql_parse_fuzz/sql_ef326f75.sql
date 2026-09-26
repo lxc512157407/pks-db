@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE col0 = 809 ORDER BY 1

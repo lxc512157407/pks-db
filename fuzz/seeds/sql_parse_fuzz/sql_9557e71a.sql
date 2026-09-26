@@ -1,0 +1,1 @@
+SELECT CASE + 55 WHEN - 4 THEN 97 * - 7 + - NULLIF ( - 30, + 32 ) WHEN 38 THEN 28 * 85 + - 98 * + MIN( 59 ) ELSE + ( + CAST( NULL AS SIGNED ) ) END col1

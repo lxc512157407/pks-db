@@ -1,0 +1,1 @@
+SELECT ALL - col1 + + 96 AS col2 FROM tab1

@@ -1,0 +1,1 @@
+SELECT ALL CAST( - AVG ( 48 ) AS SIGNED ) AS col1 FROM tab2 AS cor0

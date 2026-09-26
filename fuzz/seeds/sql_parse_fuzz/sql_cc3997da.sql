@@ -1,0 +1,1 @@
+SELECT ALL - COUNT( * ) + + + 17 + - COUNT( * ) AS col2

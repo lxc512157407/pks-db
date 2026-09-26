@@ -1,0 +1,1 @@
+SELECT - - col2 * col0 + + - 40, CAST( NULL AS DECIMAL ) AS col0 FROM tab2 AS cor0

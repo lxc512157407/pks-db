@@ -1,0 +1,1 @@
+SELECT alias('5 days'::INTERVAL DAY TO SECOND)

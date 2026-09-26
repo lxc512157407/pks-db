@@ -1,0 +1,1 @@
+SELECT list_transform(a, lambda x, i: (c / b ) * (x + i)) FROM tbl

@@ -1,0 +1,1 @@
+SELECT ALL + 15 * + 27 AS col1, + COUNT( * ) + + 66

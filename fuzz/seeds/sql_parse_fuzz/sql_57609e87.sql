@@ -1,0 +1,1 @@
+SELECT - 38 * SUM ( - col1 ) * 84 + 2 AS col1 FROM tab1 WHERE col0 * + 18 - - col0 IS NOT NULL

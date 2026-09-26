@@ -1,0 +1,1 @@
+SELECT + 26 - + 32 - + - COUNT ( * ) AS col2

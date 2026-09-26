@@ -1,0 +1,1 @@
+SELECT pk FROM tab4 WHERE 90 > col3 OR 26 = col3

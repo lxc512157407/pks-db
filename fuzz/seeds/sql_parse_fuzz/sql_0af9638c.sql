@@ -1,0 +1,1 @@
+UPDATE wide_tbl SET c0 = c0 + 1 WHERE c0 < 100

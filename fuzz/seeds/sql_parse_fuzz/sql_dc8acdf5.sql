@@ -1,0 +1,1 @@
+INSERT INTO exams VALUES (1, 'Graphics', 'CS', 9, 2016)

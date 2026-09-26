@@ -1,0 +1,1 @@
+SELECT DISTINCT + col2 * cor0.col1 FROM tab1 AS cor0

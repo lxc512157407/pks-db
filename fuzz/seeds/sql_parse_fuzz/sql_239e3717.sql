@@ -1,0 +1,1 @@
+SELECT * FROM read_parquet('{TEST_DIR}/json_varchar_mismatch*.parquet', union_by_name=true)

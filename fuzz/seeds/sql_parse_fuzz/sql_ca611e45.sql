@@ -1,0 +1,1 @@
+SELECT + 42 * - + NULLIF ( COALESCE ( + 3, - 71 + COUNT( * ) ), + 9 ) * + COUNT( * ) AS col1

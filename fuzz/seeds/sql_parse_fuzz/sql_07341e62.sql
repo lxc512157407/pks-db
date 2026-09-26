@@ -1,0 +1,1 @@
+SELECT + 63 * + 78 AS col2

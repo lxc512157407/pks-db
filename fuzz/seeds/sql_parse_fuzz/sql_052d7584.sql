@@ -1,0 +1,1 @@
+SELECT DISTINCT + 69 * - + COUNT( * ) + + 18

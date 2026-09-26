@@ -1,0 +1,1 @@
+SELECT 79 + tab0.col0 AS col0 FROM tab0

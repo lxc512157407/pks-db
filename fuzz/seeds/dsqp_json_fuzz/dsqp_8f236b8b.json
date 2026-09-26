@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "CLSTR_1", "filters": {"id": {"$eq": 1}}}

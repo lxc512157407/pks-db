@@ -1,0 +1,1 @@
+SELECT ALL COALESCE ( - + ( + + 67 ), - 64 * + MAX( 70 ) + - - 91 ) + + CAST( NULL AS SIGNED ) * - CAST( 52 AS SIGNED ) + 40

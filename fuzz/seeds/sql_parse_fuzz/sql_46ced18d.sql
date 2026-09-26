@@ -1,0 +1,1 @@
+SELECT - COUNT ( + col1 ) AS col0, + 65 FROM tab1 AS cor0

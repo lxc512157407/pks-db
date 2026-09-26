@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(69,907,877.89,'opinj',861,892.85,'kkkdp')

@@ -431,4 +431,55 @@ mod search_tests {
         idx2.insert_doc(1, "words here");
         assert!(idx2.search("", 5).is_empty());
     }
+
+    /// 变异杀手（2026-09-26，mutants 出账 65 幸存者的单点收口）：
+    /// bm25_score 此前只被"分数非零/降序"类弱断言覆盖——公式里换常量、翻
+    /// 正负号、换 variant 分支的变异全部存活。数值锚（k1=1.5 b=0.75
+    /// delta=1.0 默认参数，tf=2 doc_len=12 avgdl=10 idf=1.5）手算：
+    ///   norm = 1 - 0.75 + 0.75×1.2 = 1.15
+    ///   classic/l = idf×tf×(k1+1)/(tf+k1×norm) = 7.5/3.725 = 2.013423
+    ///   plus = classic + idf×delta = 3.513423
+    /// 三 variant 各断到 1e-4——公式任何一处变异（含 .max(0.001) 分母域
+    /// 钳制）都会打破。另断言两条单调性与 avgdl=0 钳制不 NaN。
+    #[test]
+    fn bm25_score_formula_numeric_anchor() {
+        let _g = ParamsGuard::new();
+        let mut idx = TextPostingIndex::new();
+        idx.insert_doc(1, "seed"); // 结构合法即可，打分走私有方法直调
+
+        idx.params = crate::bm25::index::types::Bm25Params {
+            k1: 1.5, b: 0.75, delta: 1.0,
+            variant: Bm25Variant::Classic,
+        };
+        assert!((idx.bm25_score(2.0, 12.0, 10.0, 1.5) - 2.013423).abs() < 1e-4,
+                "classic 数值锚");
+
+        idx.params.variant = Bm25Variant::BM25L;
+        // BM25L：tf_adj=2/1.15，分母 tf_adj+k1 → 代数上与 classic 同值（两分支公式各自独立成立）
+        assert!((idx.bm25_score(2.0, 12.0, 10.0, 1.5) - 2.013423).abs() < 1e-4,
+                "BM25L 数值锚");
+
+        idx.params.variant = Bm25Variant::BM25Plus;
+        assert!((idx.bm25_score(2.0, 12.0, 10.0, 1.5) - 3.513423).abs() < 1e-4,
+                "BM25Plus 数值锚");
+
+        // 长文档惩罚（b 的存在性）：同 tf，doc_len 大 → 分低
+        idx.params.variant = Bm25Variant::Classic;
+        let s_short = idx.bm25_score(2.0, 4.0, 10.0, 1.5);
+        let s_long = idx.bm25_score(2.0, 40.0, 10.0, 1.5);
+        assert!(s_short > s_long, "b>0 长文档应被惩罚: {s_short} vs {s_long}");
+
+        // tf 饱和（k1 的存在性）：tf→∞ 极限 = idf×(k1+1) = 3.75
+        let s1 = idx.bm25_score(1.0, 12.0, 10.0, 1.5);
+        let s100 = idx.bm25_score(100.0, 12.0, 10.0, 1.5);
+        let s1000 = idx.bm25_score(1000.0, 12.0, 10.0, 1.5);
+        assert!(s100 > s1, "tf 增分不减");
+        assert!(s1000 >= s100, "饱和后不降");
+        assert!(s1000 < 1.5 * (1.5 + 1.0), "tf→∞ 上界 idf×(k1+1)=3.75");
+        assert!((s1000 - 3.743542).abs() < 1e-3, "s1000 数值锚");
+
+        // avgdl 钳制：0 不产生 NaN/inf（denominator.max 的存在性）
+        let s_clamp = idx.bm25_score(2.0, 12.0, 0.0, 1.5);
+        assert!(s_clamp.is_finite(), "avgdl=0 钳制后必须有限值");
+    }
 }

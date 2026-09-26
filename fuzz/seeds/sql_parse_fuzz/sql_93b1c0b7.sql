@@ -1,0 +1,1 @@
+SELECT ALL 64 col0, - 82 AS col0

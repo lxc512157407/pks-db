@@ -1,0 +1,1 @@
+SELECT DISTINCT + 44 * 20 AS col0

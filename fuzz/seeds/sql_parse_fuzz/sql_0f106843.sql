@@ -1,0 +1,1 @@
+SELECT ( + ( + col0 ) ) + 92 col0 FROM tab0 AS cor0

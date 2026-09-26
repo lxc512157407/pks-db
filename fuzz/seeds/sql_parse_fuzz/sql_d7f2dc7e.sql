@@ -1,0 +1,1 @@
+SELECT * FROM structs ORDER BY create_sort_key(s, 'DESC NULLS FIRST')

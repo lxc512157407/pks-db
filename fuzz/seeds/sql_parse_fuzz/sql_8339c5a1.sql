@@ -1,0 +1,1 @@
+SELECT DISTINCT - 30 - NULLIF ( + - 80, COALESCE ( 25, ( + 56 ), + + 89 ) + - + SUM( ALL - NULLIF ( - - 38, + 12 - + 50 ) ) )

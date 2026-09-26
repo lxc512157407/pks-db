@@ -1,0 +1,1 @@
+PREPARE p1 AS UPDATE t SET a = $1

@@ -1,0 +1,1 @@
+DELETE FROM tab4 WHERE (col0 > 3)

@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "UNDROPPABLE_OBJS", "filters": {"id": {"$eq": 1}}}

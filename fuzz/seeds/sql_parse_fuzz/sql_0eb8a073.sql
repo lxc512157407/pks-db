@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE ((col0 < 522)) AND col0 >= 240 ORDER BY 1

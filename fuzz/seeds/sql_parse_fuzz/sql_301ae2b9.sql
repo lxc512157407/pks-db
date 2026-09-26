@@ -1,0 +1,1 @@
+SELECT ALL 7 + - col1 * + 95 AS col2 FROM tab1 AS cor0

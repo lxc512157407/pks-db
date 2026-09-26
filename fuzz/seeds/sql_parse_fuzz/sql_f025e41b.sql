@@ -1,0 +1,1 @@
+SELECT DISTINCT - COALESCE ( - 97, - 21 ), 90 * + - ( - 20 ) AS col2

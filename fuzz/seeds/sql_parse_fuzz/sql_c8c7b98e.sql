@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE 31.20 <= col1

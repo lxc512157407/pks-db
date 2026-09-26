@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE col3 IN (SELECT col0 FROM tab3 WHERE (((col0 BETWEEN 33 AND 1))))

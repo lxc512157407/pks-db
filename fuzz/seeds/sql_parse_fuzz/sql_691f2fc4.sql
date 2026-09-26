@@ -1,0 +1,1 @@
+SELECT elaborate_macro(28, y := 5)

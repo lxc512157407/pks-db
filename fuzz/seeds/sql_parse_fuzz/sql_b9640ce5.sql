@@ -1,0 +1,1 @@
+PREPARE s2 AS UPDATE b SET i=$1

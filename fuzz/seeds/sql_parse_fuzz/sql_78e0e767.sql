@@ -1,0 +1,1 @@
+SELECT ALL + ( - - 83 ) AS col0 FROM tab2 cor0

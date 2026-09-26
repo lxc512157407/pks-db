@@ -1,0 +1,2 @@
+CREATE TRIGGER tr_after_ins AFTER INSERT ON t FOR EACH STATEMENT
+    INSERT INTO log VALUES ('after_ins')

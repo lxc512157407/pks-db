@@ -1,0 +1,1 @@
+SELECT DISTINCT - 3 + - + COUNT ( * ) * - 58 AS col1

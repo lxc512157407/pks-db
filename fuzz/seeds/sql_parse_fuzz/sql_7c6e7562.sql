@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab1 WHERE (col3 > 2 AND col3 >= 92) AND col1 <= 41.49 OR col1 < 72.14 UNION ALL SELECT pk, col0 FROM tab1 WHERE NOT ((col3 > 2 AND col3 >= 92) AND col1 <= 41.49 OR col1 < 72.14)

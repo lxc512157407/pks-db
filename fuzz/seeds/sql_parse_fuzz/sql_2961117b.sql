@@ -1,0 +1,1 @@
+SELECT + 81 * col1 - - - 6 AS col0 FROM tab2 AS cor0 WHERE NOT ( - 93 ) IS NOT NULL

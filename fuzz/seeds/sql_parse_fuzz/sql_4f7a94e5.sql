@@ -1,0 +1,1 @@
+SELECT + - cor0.col0 * 35 + col2 FROM tab0 AS cor0

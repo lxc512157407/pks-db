@@ -1,0 +1,1 @@
+select '2.001'::DECIMAL(4,3)::VARCHAR

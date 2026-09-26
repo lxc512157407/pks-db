@@ -1,0 +1,1 @@
+CHECKPOINT has_bitpacking

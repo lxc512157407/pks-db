@@ -1,0 +1,1 @@
+UPDATE t SET v = 99 WHERE k = 1

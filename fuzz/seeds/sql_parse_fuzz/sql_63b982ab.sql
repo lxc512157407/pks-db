@@ -1,0 +1,1 @@
+INSERT INTO item VALUES ('toys', 'fisher-price', 100)

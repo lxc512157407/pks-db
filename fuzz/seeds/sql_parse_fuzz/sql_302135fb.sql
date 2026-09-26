@@ -1,0 +1,3 @@
+RETURNS int
+    LANGUAGE SQL
+    AS 'SELECT $1'

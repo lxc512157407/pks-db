@@ -1,0 +1,1 @@
+SELECT col0 + + + 74, col2 * - ( - + col0 ) * - col1 + + col2 col0 FROM tab2

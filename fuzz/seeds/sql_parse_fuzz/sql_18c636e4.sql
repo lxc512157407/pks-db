@@ -1,0 +1,1 @@
+SELECT v*0::{type}=1::{type} FROM vals

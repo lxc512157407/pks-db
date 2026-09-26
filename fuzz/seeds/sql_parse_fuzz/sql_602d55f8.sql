@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(47,42,668.83,'pvgoy',539,777.6,'dwnzt')

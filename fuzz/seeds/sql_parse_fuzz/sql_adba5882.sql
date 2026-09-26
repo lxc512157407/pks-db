@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM f WHERE c >= 0.1

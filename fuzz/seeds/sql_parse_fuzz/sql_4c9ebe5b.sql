@@ -1,0 +1,1 @@
+SELECT v2.a, v2.b, other.k FROM v2 JOIN other ON v2.a = other.i ORDER BY 1

@@ -1,0 +1,1 @@
+COPY property_ids FROM 'data/json/geojson/property_id.geojsonl' (FORMAT GEOJSON)

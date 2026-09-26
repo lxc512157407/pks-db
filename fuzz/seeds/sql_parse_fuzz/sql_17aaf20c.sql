@@ -1,0 +1,1 @@
+SELECT DISTINCT - - col4 AS col4 FROM tab1 WHERE NOT + - col4 <= + col3

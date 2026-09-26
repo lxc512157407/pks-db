@@ -1,0 +1,1 @@
+SELECT try_strptime('21 Jüne, 2018', '%d %B, %Y')

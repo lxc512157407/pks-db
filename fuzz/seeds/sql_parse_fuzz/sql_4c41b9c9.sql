@@ -1,0 +1,1 @@
+SELECT - col1 * + col1 * + tab0.col1 + col0 / col0 col1 FROM tab0

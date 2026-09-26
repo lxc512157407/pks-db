@@ -1,0 +1,1 @@
+SELECT - 37 / + 90 + + ( col1 ) FROM tab1

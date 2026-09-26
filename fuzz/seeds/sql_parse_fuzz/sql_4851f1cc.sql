@@ -1,0 +1,1 @@
+INSERT INTO integers (i1) VALUES (NULL)

@@ -1,0 +1,1 @@
+SELECT ALL + - col0 + - cor0.col0 DIV + 94 FROM tab0 cor0

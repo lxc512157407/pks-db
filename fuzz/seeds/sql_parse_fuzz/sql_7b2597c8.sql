@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,383,104.52,'wknlw',961,244.49,'vaacp')

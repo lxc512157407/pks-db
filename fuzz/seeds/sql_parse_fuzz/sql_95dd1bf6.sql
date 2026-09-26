@@ -1,0 +1,1 @@
+PRAGMA disabled_compression_methods='{compression}'

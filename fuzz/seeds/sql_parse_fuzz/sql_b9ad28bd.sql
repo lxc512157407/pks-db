@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE ((col0 >= 368)) ORDER BY 1 DESC

@@ -1,0 +1,1 @@
+SELECT - MAX ( + 27 ) + + 43 AS col1

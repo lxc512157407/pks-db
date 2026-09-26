@@ -1,0 +1,1 @@
+SELECT CASE - COUNT( * ) WHEN + 57 THEN ( + 4 ) * - - ( + COUNT( DISTINCT - 34 ) ) - 45 + + + 54 / + - 69 + - COUNT( * ) ELSE + CAST( 5 AS SIGNED ) + - 30 END AS col2

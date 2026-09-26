@@ -1,0 +1,1 @@
+SELECT DISTINCT 20 - + - SUM( 81 ) * + - 59 FROM tab2

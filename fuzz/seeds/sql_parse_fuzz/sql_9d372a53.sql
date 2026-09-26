@@ -1,0 +1,1 @@
+SELECT ALL 88 * + CAST ( - col1 AS INTEGER ) AS col0 FROM tab0

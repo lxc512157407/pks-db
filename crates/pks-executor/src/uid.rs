@@ -123,6 +123,7 @@ pub fn backfill_uids(
     storage: std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
     table: String,
     keys: Vec<i64>,
+    generation: u64,
 ) {
     for key in keys {
         // 读当前行
@@ -144,6 +145,45 @@ pub fn backfill_uids(
             .unwrap_or(false);
         if already_filled {
             continue; // 已回填（幂等）
+        }
+        // B49 架构级代际校验：spawn 时的表代际已变（DROP/重建）= 本任务
+        // 的全部读行快照属于旧世界——整体放弃。与内容指纹二次校验双保险。
+        if generation != 0 && storage.table_generation(&table) != generation {
+            continue;
+        }
+        // B49 写前二次校验（幽灵行根治）：get（读行）与 update_with_txn（写回）
+        // 之间隔着 tokio blocking 池的调度窗口——期间表可能被 DROP+重建、
+        // 同 key 行可能被新 INSERT 重写（SLT index/delete 万行语料实锤：
+        // 回填把旧行值写进重建后的新表 = 幽灵行）。update 前重读比对：
+        // 行消失（表被 DROP，storage.get 返回 TableNotFound）或内容已变
+        // （非当初读到的行）一律放弃——uid 是元数据标记，丢一次回填无害，
+        // 写错行有害。内容指纹取 key 列 + 末列（ROW 扁平序，足够区分
+        // 同 key 不同代际的行）。
+        let fingerprint = (
+            row.values.first().cloned(),
+            row.values.last().cloned(),
+        );
+        let row_now = match storage.get(&table, key) {
+            Ok(Some(r)) => r,
+            Ok(None) => continue,
+            Err(_) => continue, // 表已删（TableNotFound）等——放弃回填
+        };
+        let fingerprint_now = (
+            row_now.values.first().cloned(),
+            row_now.values.last().cloned(),
+        );
+        if fingerprint != fingerprint_now {
+            continue; // 行已被 DROP+重建/重写——旧回填作废
+        }
+        let already_filled_now = row_now
+            .field_names
+            .iter()
+            .position(|name| name == UID_FIELD)
+            .and_then(|idx| row_now.values.get(idx))
+            .map(|v| !matches!(v, crate::storage::pks_backend::CompactValue::Null))
+            .unwrap_or(false);
+        if already_filled_now {
+            continue; // 二次读期间已被并发回填（幂等）
         }
         // 生成并回填
         let uid = generate_uid();

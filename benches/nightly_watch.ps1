@@ -90,6 +90,9 @@ function Run-Guarded {
     # ③ 管道末端 cmdlet 不动 $LASTEXITCODE（已验证 exit N 语义不变，P3）。
     # ④ Out-File -Width 400 保 criterion 长行不被控制台宽度截断。
     $taskLog = Join-Path $taskLogDir ("{0}_{1}.log" -f $Label, (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    # ⚠️ 铁律（2026-09-25 实锤）：任务命令字符串里禁用裸 exit——Invoke-Expression 语境下 exit
+    # 终止的是整个夜巡脚本（09-19~09-25 七夜连死于 mutation 组 `exit $ec`，state 冻结在 98 任务，
+    # fuzz 尾部/proptest 新增/benches/tpch/slt_corpus 全组断供）。退出码回传一律 $global:LASTEXITCODE。
     $ErrorActionPreference='Continue'
     Invoke-Expression $Command 2> "$taskLog.err" | Out-File -FilePath $taskLog -Width 400 -Encoding utf8
     $ErrorActionPreference='SilentlyContinue'

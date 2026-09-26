@@ -1,0 +1,1 @@
+SELECT ALL - col0 AS col2 FROM tab2 WHERE NULL NOT IN ( tab2.col2 ) GROUP BY tab2.col0

@@ -1,0 +1,1 @@
+CREATE TABLE events0 (begin DOUBLE, value INTEGER)

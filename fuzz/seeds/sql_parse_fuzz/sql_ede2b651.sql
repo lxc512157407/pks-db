@@ -1,0 +1,1 @@
+SELECT DISTINCT 92 * + col0 AS col1 FROM tab0 AS cor0

@@ -1,0 +1,4 @@
+MERGE INTO target5 AS t
+USING (VALUES (1, 100)) AS s(id, val)
+ON t.id = s.id
+WHEN NOT MATCHED BY TARGET THEN INSERT VALUES (s.id, s.val)

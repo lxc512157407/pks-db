@@ -1,0 +1,1 @@
+SELECT NULL IS DISTINCT FROM {'x': 1, 'y': ['duck', 'somateria']}

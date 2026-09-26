@@ -1,0 +1,3 @@
+CREATE TABLE power_zero AS
+SELECT CASE WHEN i < 122880 THEN 'inf'::DOUBLE ELSE 1.0 END AS x
+FROM range(245760) tbl(i)

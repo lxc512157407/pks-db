@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(15,2223,9324.4,'sbocq',6870,5584.94,'flegv')

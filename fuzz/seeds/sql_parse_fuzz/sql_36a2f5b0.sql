@@ -1,0 +1,1 @@
+DROP VIEW view_3_tab1_946

@@ -1,0 +1,1 @@
+SELECT ALL + + MAX ( col2 ) AS col2, ( - 12 ) col1 FROM tab1 AS cor0 WHERE col1 IS NOT NULL

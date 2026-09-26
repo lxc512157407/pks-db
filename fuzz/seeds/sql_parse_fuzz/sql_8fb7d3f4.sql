@@ -1,0 +1,1 @@
+CREATE TABLE "Quoted Schema"."Quoted Table"(r INTEGER)

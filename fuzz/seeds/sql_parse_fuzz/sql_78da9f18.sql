@@ -1,0 +1,1 @@
+SELECT DISTINCT - - col0 * + col2 + 33 + + 35 AS col2 FROM tab0 AS cor0

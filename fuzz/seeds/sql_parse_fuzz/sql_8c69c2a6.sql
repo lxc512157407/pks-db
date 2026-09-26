@@ -1,0 +1,1 @@
+FROM query_table('(SELECT 17 + 25)')

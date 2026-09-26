@@ -1,0 +1,1 @@
+DELETE FROM fkt1 WHERE k1=1

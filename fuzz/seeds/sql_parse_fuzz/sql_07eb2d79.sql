@@ -1,0 +1,1 @@
+select * from range(4,15,6)

@@ -1,0 +1,1 @@
+SELECT DISTINCT 58 * + + 3 * - 48 + 50 + + CASE 94 WHEN - + 33 * - + 99 / - 52 THEN - 19 WHEN + COUNT ( * ) THEN 79 * 68 ELSE - 81 END

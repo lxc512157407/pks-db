@@ -1,0 +1,1 @@
+SELECT sum(i) FROM integers WHERE i BETWEEN 2900 AND 3100

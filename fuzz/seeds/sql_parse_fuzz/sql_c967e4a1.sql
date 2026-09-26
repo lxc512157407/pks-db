@@ -1,0 +1,1 @@
+INSERT INTO t_no_fire VALUES (1)

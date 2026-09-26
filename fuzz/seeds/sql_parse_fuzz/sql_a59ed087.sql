@@ -1,0 +1,1 @@
+SELECT 'zebra elephant tiger horse' LIKE 'zebra elephant tiger horse'

@@ -1,0 +1,1 @@
+SELECT list_distinct(['2021-08-20'::TIMESTAMP])

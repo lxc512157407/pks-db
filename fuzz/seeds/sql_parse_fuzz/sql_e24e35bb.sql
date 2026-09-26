@@ -1,0 +1,1 @@
+SELECT + 89 FROM tab2 AS cor0 WHERE ( + + col5 ) IS NOT NULL

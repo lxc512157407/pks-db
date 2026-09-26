@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "RW_VIEW15", "filters": {"id": {"$eq": 1}}}

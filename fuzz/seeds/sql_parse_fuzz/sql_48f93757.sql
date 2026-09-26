@@ -1,0 +1,1 @@
+SELECT - SUM( + + 29 ) - - 88 + - 65 FROM tab1

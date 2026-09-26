@@ -1,0 +1,1 @@
+SELECT - - 36 * - col2 FROM tab0 AS cor0

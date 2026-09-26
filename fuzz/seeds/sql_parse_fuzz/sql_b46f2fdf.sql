@@ -1,0 +1,1 @@
+CREATE OR REPLACE TABLE t AS SELECT * FROM range(6) tt(i)

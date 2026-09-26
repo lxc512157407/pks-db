@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(25,175,607.92,'wrefs',698,969.24,'bjkgf')

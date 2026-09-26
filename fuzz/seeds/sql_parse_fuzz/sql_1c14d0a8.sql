@@ -1,0 +1,1 @@
+SELECT i::BOOL FROM integers ORDER BY i

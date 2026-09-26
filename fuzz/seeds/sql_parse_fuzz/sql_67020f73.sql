@@ -1,0 +1,1 @@
+SELECT ALL SUM ( + col1 ) + 84 * + COUNT ( * ) FROM tab0

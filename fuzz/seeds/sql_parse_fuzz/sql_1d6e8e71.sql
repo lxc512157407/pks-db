@@ -1,0 +1,1 @@
+CREATE MACRO my_transform(list) AS list_transform(list, lambda x: x * x)

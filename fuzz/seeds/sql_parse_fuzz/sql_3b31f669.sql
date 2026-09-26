@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE (((col0 < 64 AND (col3 IS NULL) AND col0 > 22 AND (col3 > 8)) OR col1 IS NULL OR ((col0 BETWEEN 24 AND 74 AND col4 > 25.85 OR (((col3 > 40) OR col0 = 23 OR col0 < 88)) OR (col3 <= 2) OR col4 < 18.60 AND (((col0 IS NULL) OR ((col0 < 22)))) AND col0 IN (28,27,20) OR (col0 > 95))) AND col3 IN (SELECT col0 FROM tab0 WHERE col3 > 1))) OR col3 < 77

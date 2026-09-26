@@ -1,0 +1,1 @@
+select d, time_bucket(null::interval, d, '6 days'::interval) from dates

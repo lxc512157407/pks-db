@@ -1,0 +1,1 @@
+SELECT {FUN}('abcd', -7)

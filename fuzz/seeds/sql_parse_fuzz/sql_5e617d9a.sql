@@ -1,0 +1,1 @@
+SELECT + 95 AS col0 FROM tab0 cor0

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(8,268,965.30,'thuic',393,818.7,'lecve')

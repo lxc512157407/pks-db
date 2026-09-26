@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(66,924,64.20,'ttrud',296,74.34,'dapmt')

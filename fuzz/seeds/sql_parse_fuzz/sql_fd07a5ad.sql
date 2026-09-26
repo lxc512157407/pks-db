@@ -1,0 +1,1 @@
+SELECT DISTINCT + 44 + 39 col2, + COUNT( * ) AS col0

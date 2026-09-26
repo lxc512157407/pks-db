@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(31,8829,5144.84,'mgnni',4284,9515.3,'gnrwi')

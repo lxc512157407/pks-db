@@ -1,0 +1,1 @@
+SELECT COUNT( * ) + - - 16 DIV - 80 AS col0 FROM tab0 WHERE NOT - - CAST( + - CAST( + col0 AS SIGNED ) AS SIGNED ) IS NULL

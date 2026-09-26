@@ -1,0 +1,1 @@
+CREATE TABLE funky_names AS SELECT {'quoted ''"field name"': 42} """quoted col name"""

@@ -1,0 +1,1 @@
+SELECT + 63 DIV + COUNT( * ) + - ( CASE + + 76 WHEN - 7 THEN NULL ELSE 90 END ), - 67 + + - 34 AS col0

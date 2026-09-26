@@ -1,0 +1,1 @@
+SELECT DISTINCT + cor0.col1 * ( 76 ) col0 FROM tab1, tab0 AS cor0

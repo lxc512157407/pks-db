@@ -1,0 +1,1 @@
+SELECT - - 47 / COALESCE ( 86, + - 61 ) AS col0

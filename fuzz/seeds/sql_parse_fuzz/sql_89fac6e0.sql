@@ -1,0 +1,1 @@
+select count(b) from duckdb_table_sample('integers_1') where b in (select * from materialized_range)

@@ -1,0 +1,1 @@
+SELECT DISTINCT + col0 * - col0 - + CAST( NULL AS SIGNED ) + 16 * 65 * - 91 col2 FROM tab1 AS cor0

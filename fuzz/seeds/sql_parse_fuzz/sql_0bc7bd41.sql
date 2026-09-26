@@ -1,0 +1,1 @@
+SELECT DISTINCT - col2 + - CAST( - col2 + col1 * + CAST( NULL AS SIGNED ) AS DECIMAL ) FROM tab1 AS cor0

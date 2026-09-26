@@ -1,0 +1,1 @@
+SELECT k, v, s, n FROM big WHERE k IN (100, 101, 102, 103, 104, 105, 106) ORDER BY k

@@ -1,0 +1,1 @@
+SELECT list_bool_and(l) FROM bools

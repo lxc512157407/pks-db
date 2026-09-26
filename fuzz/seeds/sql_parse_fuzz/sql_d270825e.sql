@@ -1,0 +1,1 @@
+SELECT - 90 * - + 17 * + + 73 * 75 DIV ( - COUNT( * ) ) + - + COALESCE ( - 67, - + COALESCE ( 44, + 1 * 33, MAX( ALL + + 15 ), 91 - + + 10 + + 35 * COUNT( - 36 ) DIV CAST( - 58 AS SIGNED ) ), - 4 ), - 16 + - COUNT( * ) AS col1

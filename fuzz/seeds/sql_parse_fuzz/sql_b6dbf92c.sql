@@ -1,0 +1,1 @@
+SELECT DISTINCT 25 AS col0 FROM tab2 AS cor0 GROUP BY cor0.col0

@@ -1,0 +1,1 @@
+SELECT ALL - 65 col0 FROM tab2

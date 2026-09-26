@@ -1,0 +1,1 @@
+SELECT tab2.col2 * + 29 * - col1 FROM tab2

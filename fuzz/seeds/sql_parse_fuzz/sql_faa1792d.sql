@@ -1,0 +1,1 @@
+SELECT c2 FROM src ORDER BY vp_rowid LIMIT 0 OFFSET 1

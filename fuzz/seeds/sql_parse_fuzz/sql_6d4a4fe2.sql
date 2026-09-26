@@ -1,0 +1,1 @@
+SELECT - ( - 15 ) FROM tab1 cor0

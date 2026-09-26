@@ -1,0 +1,49 @@
+//! PG wire handlers：认证 + 简单/扩展查询。
+//!
+//! 所有查询复用 `PksSessionContext`（先 plan 拿 schema 再执行拿行）——零新执行
+//! 路径，这是本模块"不重复造轮子"的核心约束。
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use futures::stream;
+use pgwire::api::auth::cleartext::CleartextPasswordAuthStartupHandler;
+use pgwire::api::auth::{AuthSource, LoginInfo, Password, ServerParameterProvider, StartupHandler};
+use pgwire::api::portal::{Format, Portal};
+use pgwire::api::query::{ExtendedQueryHandler, SimpleQueryHandler};
+use pgwire::api::results::{FieldInfo, QueryResponse, Response, Tag};
+use pgwire::api::stmt::QueryParser;
+use pgwire::api::PgWireServerHandlers;
+use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
+use postgres_types::Type as PgType;
+
+use crate::auth::principal_context;
+use crate::auth::Principal;
+use crate::datafusion::PksSessionContext;
+use crate::engine::PksDb;
+use crate::pgwire::encode::{record_batches_to_data_rows, schema_to_field_infos};
+/// SQLSTATE：语法/解析错误（PG 附录 A errcodes）
+// ===== 模块拆分（2026-09-26，自原 1353 行单文件按层拆出）=====
+// 错误构造/SQL 分类/execute_write/plan_and_execute/query_response
+mod core_exec;
+// PksPgWireHandlers + PgWireServerHandlers + SimpleQueryHandler + route_and_execute
+mod handlers_impl;
+// catalog gateway / session 命令
+mod catalog_gateway;
+// QueryParser/ExtendedQueryHandler trait 实现 + PksPrepared
+mod prepared;
+// 占位符计数/替换/二进制解码
+mod placeholder;
+
+pub use handlers_impl::*;
+pub use placeholder::*;
+pub(crate) use core_exec::*;
+pub(crate) use prepared::*;
+
+#[cfg(test)]
+mod pure_fn_tests;
+#[cfg(test)]
+mod classify_sql_tests;
+#[cfg(test)]
+mod pgwire_frame_proptests;

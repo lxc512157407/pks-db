@@ -1,0 +1,1 @@
+SELECT ALL - ( + CAST ( 97 AS INTEGER ) ) col2, 35 AS col1

@@ -1,0 +1,1 @@
+SELECT ALL - - col0 + col1 * CAST ( col2 AS INTEGER ) FROM tab2 AS cor0

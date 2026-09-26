@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM view_1_tab0_1009 UNION ALL SELECT pk, col0 FROM view_2_tab0_1009

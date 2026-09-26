@@ -1,0 +1,1 @@
+SELECT ALL - 50 * + 15 * - - ( - CAST( ( + + 16 ) AS SIGNED ) )

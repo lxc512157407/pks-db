@@ -1,0 +1,1 @@
+SELECT DISTINCT + + COUNT ( * ) AS col4 FROM tab0 WHERE + col0 IS NULL

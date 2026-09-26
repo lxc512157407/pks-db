@@ -1,0 +1,1 @@
+SELECT list_zip(CAST(['123'] AS VARIANT[]), CAST([] AS VARIANT[]))

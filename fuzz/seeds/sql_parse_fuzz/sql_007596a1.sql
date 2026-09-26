@@ -1,0 +1,1 @@
+SELECT DISTINCT + + 86 + - col3 AS col0 FROM tab3 cor0 WHERE NOT + 70 * - - 75 - - 75 BETWEEN - col3 + - col4 AND + + col3 * - + col3

@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE (((col4 < 83.81) AND (col4 IN (99.74,9.71,89.9)) AND col3 < 87 AND col1 < 0.50 AND col0 >= 8 AND (col3 IN (43,68))))

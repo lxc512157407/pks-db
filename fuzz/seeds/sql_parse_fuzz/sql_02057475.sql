@@ -1,0 +1,1 @@
+SELECT DISTINCT 53 AS col1 FROM tab2 AS cor0 GROUP BY cor0.col2

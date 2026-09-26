@@ -1,0 +1,1 @@
+SELECT DISTINCT + - COUNT ( * ) + - - ( + + 66 ) AS col1 FROM tab0 AS cor0

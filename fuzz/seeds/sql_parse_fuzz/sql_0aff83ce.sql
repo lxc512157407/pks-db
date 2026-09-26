@@ -1,0 +1,1 @@
+SELECT ALL col0 * 81 * - col0 + col0 * col1 + + col2 * + col1 FROM tab0 AS cor0

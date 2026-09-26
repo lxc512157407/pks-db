@@ -1,0 +1,1 @@
+SELECT 88 + 72 AS col0

@@ -1,0 +1,1 @@
+SELECT col2 - + col2 DIV - 59 AS col1 FROM tab0

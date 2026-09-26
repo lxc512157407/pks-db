@@ -1,0 +1,1 @@
+SELECT SUM( ALL - 56 ) AS col2, + COALESCE ( COUNT( * ), + + COUNT( * ) DIV - 81 * + 31 )

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(4,649,956.14,'pnipx',305,208.53,'qbdwp')

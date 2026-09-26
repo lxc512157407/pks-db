@@ -1,0 +1,1 @@
+SELECT + col2 FROM tab1 AS cor0 WHERE 82 IS NOT NULL

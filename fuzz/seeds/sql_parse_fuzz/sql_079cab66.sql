@@ -1,0 +1,1 @@
+SELECT + 97 * + - 0 AS col0

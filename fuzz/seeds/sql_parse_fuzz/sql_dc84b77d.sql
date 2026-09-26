@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab2 WHERE NOT (col3 >= 49)

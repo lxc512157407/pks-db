@@ -1,0 +1,1 @@
+CREATE TABLE pair_right_corr_l(a INTEGER, x INTEGER)

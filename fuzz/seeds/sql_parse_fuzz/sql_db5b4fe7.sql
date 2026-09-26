@@ -1,0 +1,1 @@
+COPY t TO '{TEST_DIR}/t_default.tsv' WITH (DELIMITER '\t')

@@ -1,0 +1,1 @@
+SELECT - + COUNT ( + 80 ) / + COUNT ( DISTINCT + ( + - 29 ) ) + + 22

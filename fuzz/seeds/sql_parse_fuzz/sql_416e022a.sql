@@ -1,0 +1,1 @@
+SELECT database_name, schema_name, table_name FROM duckdb_tables() WHERE table_name = 'tbl'

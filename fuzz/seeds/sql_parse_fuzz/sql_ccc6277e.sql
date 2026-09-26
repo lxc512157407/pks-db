@@ -1,0 +1,1 @@
+SELECT ALL col0 * - 38 FROM tab0

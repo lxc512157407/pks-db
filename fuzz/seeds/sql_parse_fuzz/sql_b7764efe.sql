@@ -1,0 +1,1 @@
+SELECT + 82 + + + 32 DIV 65 col1

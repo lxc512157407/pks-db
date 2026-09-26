@@ -1,0 +1,1 @@
+SELECT ALL NULLIF ( - 78, + - COUNT( ALL - 51 ) ) AS col2

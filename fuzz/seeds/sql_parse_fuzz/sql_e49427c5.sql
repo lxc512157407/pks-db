@@ -1,0 +1,1 @@
+SELECT ALL COALESCE ( 56, 5 ) / MAX ( + 69 ) AS col2

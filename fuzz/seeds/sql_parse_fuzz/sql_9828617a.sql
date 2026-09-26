@@ -1,0 +1,1 @@
+SELECT ALL + COUNT ( * ) AS col1, + CASE + 74 WHEN - 12 THEN + 73 * 93 * - CAST ( NULL AS REAL ) + - - ( - + 73 ) ELSE + 9 / + CASE 1 WHEN + 13 + + 20 THEN + 69 * - 9 END END

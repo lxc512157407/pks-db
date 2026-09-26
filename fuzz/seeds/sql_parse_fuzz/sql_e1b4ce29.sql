@@ -1,0 +1,1 @@
+SELECT - ( + 60 ) * - - COUNT( * ) AS col0 FROM tab0 AS cor0 WHERE ( NULL ) IS NULL

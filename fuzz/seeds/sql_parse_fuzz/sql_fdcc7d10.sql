@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE (col3 = 22 OR col3 = 55 OR col3 = 29 OR col3 = 73 OR col3 = 41 OR col3 = 89)

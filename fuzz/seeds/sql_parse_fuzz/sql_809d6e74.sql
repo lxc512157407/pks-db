@@ -1,0 +1,1 @@
+SELECT DISTINCT + + CAST ( - 28 AS INTEGER ) AS col2 FROM tab1 AS cor0

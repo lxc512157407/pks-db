@@ -1,0 +1,1 @@
+COPY integers TO '{TEST_DIR}/test_copy_to_file.parquet' (RETURN_FILES)

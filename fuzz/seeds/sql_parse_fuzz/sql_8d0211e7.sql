@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(70,541,152.68,'xngux',595,508.39,'ngset')

@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab0 WHERE NOT + - ( + - col2 ) + - col2 * col2 <= ( - + col1 )

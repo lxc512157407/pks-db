@@ -1,0 +1,1 @@
+SELECT - col2 + + cor0.col1 * 18 FROM tab0 AS cor0

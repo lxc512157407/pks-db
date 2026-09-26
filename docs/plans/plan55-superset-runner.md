@@ -918,6 +918,22 @@ FnTailUdf 模板第二批，Invalid function 簇收尾。详见 `docs/audit/BATC
 
 - sqllogictest-rs docs: https://docs.rs/sqllogictest/0.29.1/
 - SQLite sqllogictest: https://www.sqlite.org/sqllogictest/doc/tip/about.wiki
+
+### BATCH-42 第三十一批（2026-09-25）：标准 SQL 必须转 + 类型桥接 UDF——破 95.2%
+
+用户拍板方向：**标准 SQL 必须转（DF 标准 SQL 理论 100%）、MySQL 独有可弃**。
+全量三分法沉淀：标准可转 56 / MySQL 独有 12 / 残块 30 / 级联 128 / DF 洞 192。详见 `docs/audit/BATCH-42+B43.md`：
+
+- **42-🟢-1~8**：双 ON 链→AND（16）、括号表列表展平（3）、同表双别名 UPDATE（5）、无别名逗号 UPDATE（5）、INSERT IGNORE（4）、CONVERT-USING（6）、IS CASE（3）、BINARY（3）
+- **42-🔴-9**：csv 残块误删元数据（`"statement ok"` 被吞 → 858 err 级联），收紧正则为 `引号开头 + 含 SQL 关键词`
+- **42-🔴-10**：残块清理守则明确（标签行不删）
+- **43-🟢-1**：类型桥接规则 `mysql_type_bridge.rs`（插入 simplify_expressions 之前：BIT+Int64 算术 52、IS TRUE 15、LIKE 数值左 4）
+- **43-🟢-2~4**：sysdate/curdate/from_days 三 UDF（`from_days_of` + family UFD dispatch）
+
+**战果**：101 全量 **13093 ok / 665 err = 95.2%**（B41v2 95.0% → +0.2pp，因 csv 残块修复 -858 err，共 +2135 ok / -2254 err）
+**双回归绿**：pks-native **152/152 = 100%**；sqlite select1 **659/1000 持平**
+
+## 业界分派图谱（证据等级标注）
 - DuckDB sqllogictest: https://duckdb.org/docs/current/dev/sqllogictest/overview.html
 - DuckDB loops: https://duckdb.org/docs/current/dev/sqllogictest/loops.html
 - DuckDB multiple connections: https://duckdb.org/docs/current/dev/sqllogictest/multiple_connections.html

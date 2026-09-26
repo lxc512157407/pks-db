@@ -1,0 +1,1 @@
+from test_table_macro(1,2)

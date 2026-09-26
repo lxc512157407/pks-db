@@ -1,0 +1,1 @@
+COPY my_varchars FROM '{TEMP_DIR}/varchar_header.csv'

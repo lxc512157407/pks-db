@@ -1,0 +1,1 @@
+SELECT ALL + 74 * col1 DIV + col1 + - col1 FROM tab1 cor0

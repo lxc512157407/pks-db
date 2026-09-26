@@ -1,0 +1,1 @@
+select interval '0.0005 CENTURY'

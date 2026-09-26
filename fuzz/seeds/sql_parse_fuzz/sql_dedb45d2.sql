@@ -1,0 +1,1 @@
+SELECT * FROM tab3 AS cor0 WHERE NOT col4 - + 9 IS NOT NULL

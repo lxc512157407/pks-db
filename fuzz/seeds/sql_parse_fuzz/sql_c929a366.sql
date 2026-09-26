@@ -1,0 +1,1 @@
+SELECT DISTINCT + + col0 DIV col0 * 63 * - + 44 FROM tab1 AS cor0

@@ -1,0 +1,1 @@
+select distinct on (types) types from (select vector_type(a) from test offset 8192) tbl(types)

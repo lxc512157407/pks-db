@@ -1,0 +1,1 @@
+SELECT ALL + NULLIF ( + 94, + - 11 ) * + COUNT( * )

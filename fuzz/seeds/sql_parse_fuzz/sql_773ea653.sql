@@ -1,0 +1,1 @@
+SELECT ALL - col2 + - 99 FROM tab1

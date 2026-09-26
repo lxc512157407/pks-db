@@ -1,0 +1,1 @@
+SET cache_local_files=true

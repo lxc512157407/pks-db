@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(66,752,5541.79,'dfras',2357,7380.89,'ydesc')

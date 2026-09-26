@@ -1,0 +1,1 @@
+SELECT ALL + 94 * ( + col2 ) AS col2 FROM tab1

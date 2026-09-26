@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(11,7204,4906.72,'cgftv',1417,1876.64,'pxlxo')

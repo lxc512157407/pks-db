@@ -1,0 +1,1 @@
+SELECT ALL 28 + - ( - - col0 ) + - + 46 FROM tab1

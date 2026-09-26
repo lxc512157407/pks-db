@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE (55.85 > col1)

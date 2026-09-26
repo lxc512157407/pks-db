@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE ((col1 > 37.52)) ORDER BY 1

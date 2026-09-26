@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(27,365,270.22,'cmzsq',983,849.98,'xaavi')

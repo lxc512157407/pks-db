@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(36,4974,8991.11,'bkmhw',3767,1222.97,'xxxem')

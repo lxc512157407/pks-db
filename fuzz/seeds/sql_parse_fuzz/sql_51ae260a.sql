@@ -1,0 +1,1 @@
+SELECT list_transform([1, 2, 3, 4, 5, 6], (x, i) -> x * i)

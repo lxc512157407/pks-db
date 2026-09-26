@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE ((col3 <= 980)) AND col3 >= 1 OR col0 <= 427 ORDER BY 1

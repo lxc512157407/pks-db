@@ -1,0 +1,1 @@
+SELECT ALL + + 59 AS col2 FROM tab2 AS cor0

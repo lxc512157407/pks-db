@@ -10,6 +10,8 @@
     "fuzz_env": "fuzz 批前置：ASan DLL 部署 + VS bin 入 PATH + 真实 env 三件套 CARGO_PROFILE_RELEASE_LTO=false / STRIP=none / CODEGEN_UNITS=16（2026-09-18 补全：[env] 表对 cargo 自身 profile 解析无效，真实 env 才生效；三件套=完整还原默认 release 语义，实测 approx_cache_fuzz 重编 20m52s 过 + pgwire_frame_fuzz 冒烟 11 万 runs 零崩溃）"
   },
   "_report_semantics": "plan42 P2 上报钩子（2026-09-05）：task 执行完若有 report 字段（kind+artifact）调 testhub-report CLI 上报 testhub 实例；组全部任务完成后若有 report_after 上报组级产物（fuzz transcript 整体解析）。kind 认 tpch|census|mutants|fuzz。CLI 铁律：失败只 WARN 不阻断夜巡（exit 0），transcript 兜底。P3（同日）：任务非零退出/产物缺失/适配失败也落表（test_runs.status=failed + failures 行，--task-failed）；任务被门跳过（SKIPPED）不上报，防陈旧产物冒名当日 run。",
+  "_excluded_benches": "有意排除的手动档 bench（2026-09-26 登记，Cargo.toml 注册 24 个中夜巡跑 15 个）：d4_wal_perf_probe（CR 一次性吞吐回归探针，结论已固化）/ dsqp_e2e_bench（DSQP 端到端吞吐，dsqp_benchmark 已在役）/ duckdb_micro_bench（plan47 对照一次性，需 DuckDB 数据目录）/ industrial_stress_bench（上线前必做档，非周期——上线前手动跑）/ optimization_benchmark（Phase 5-7 一次性优化对照）/ pks_db_10w_benchmark（10 万行早期基准，已被 full_benchmark 取代）/ sm2_gpu_perf_bench（需本机 GPU，夜巡随机性大）/ stress_blast_bench（极限爆破，长时独占与夜巡互斥）/ stress_boundary_bench（ROUND 33 一次性边界压测）。要复用任何一个时移入对应组并在此删行。",
+  "_excluded_corpus": "有意排除的语料面（2026-09-26 登记，防『说有实际没有』与盲目转换）：①mysql suite/* 低价值套件——rpl(666)/rpl_gtid(278)/rpl_nogtid(186)/group_replication(994)/ndb(366)/x(332)/perfschema(782) 为复制/集群/协议/introspection 面，DataFusion 单机执行器不涉及，转了≈全 stmt_error，不喂；②tidb-mtr 双镜像目录 mysql-test-t-flat(261) 与 mysql-test/t(261) 互为镜像，转换产物 260+146 已按文件名全覆盖（缺 1=perfschema 目录名），不重复转；③mysql r/*.result 9403 个期望文件 v1 未消费（语句级 ok/error 口径，SELECT 期望空走 hash 兜底）——期望消费属转换器 v2 挂账；④mtr 密度门豁免面见 target/mtr_density_*.json。收编记录：innodb/engines_funcs/sys_vars 三套件 1739 文件（93.2%）2026-09-26 转换入 corpus/mysql-suite-*-norm 并挂 rotate_mysql_suite。",
   "groups": [
     {
       "name": "module_tests",
@@ -161,6 +163,16 @@
           "label": "pks-resp",
           "_comment": "plan43 P1 RESP2 协议面：codec 15 + handlers 16 + serve/P1 验收 2（33 项全命令面，in-proc TCP）。外部生态客户端冒烟 example 见 examples/resp_p1_smoke.rs（Git Bash 会话 loopback 有环境级拦截，跨进程验收需 PowerShell 原生终端）。",
           "command": "cargo test --lib -p pks-resp -- --test-threads=2"
+        },
+        {
+          "label": "regress_alter_addcolumn_engine",
+          "_comment": "2026-09-26 回归锚（MTR 语料三分法 55 处 'declared as non-nullable but contains nulls'）：ADD COLUMN 后扫描，旧 NOT NULL 列不得被补 Null——引擎/存储层形态。tests/ 目录集成测试，--lib 门盖不到，须单独挂。",
+          "command": "cargo test -p pks-engine --test alter_addcolumn_regression"
+        },
+        {
+          "label": "regress_alter_addcolumn_sql",
+          "_comment": "同上回归锚的 SQL router 全链路形态（建表→插→ADD COLUMN→前后 SELECT *，2026-09-26 定案时全绿——ALTER-only 形态现树不复现，此门防回退）。sql-compat feature 门后（PksSqlRouter 导出门）。",
+          "command": "cargo test -p pks-datafusion --features sql-compat --test alter_addcolumn_regression"
         }
       ]
     },
@@ -178,7 +190,7 @@
         {
           "label": "pks-fulltext_mutations",
           "_comment": "plan41.1 R17 补缺：fulltext 首次 mutation 测试，§722 配方：专用 CARGO_TARGET_DIR + 串行 + 跑后 clean。基线 pks-fulltext 100 lib 测试秒级，mutants 规模预计 ~200 变异体 10~30min。",
-          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-fulltext'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-fulltext -j 1 --gitignore true -o 'F:/pks-tmp/mutants-fulltext-out'; $ec=$LASTEXITCODE; cargo clean -p pks-fulltext --target-dir 'F:/pks-tmp/mutants-fulltext' 2>$null; exit $ec",
+          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-fulltext'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-fulltext -j 1 --gitignore true -o 'F:/pks-tmp/mutants-fulltext-out'; $ec=$LASTEXITCODE; cargo clean -p pks-fulltext --target-dir 'F:/pks-tmp/mutants-fulltext' 2>$null; $global:LASTEXITCODE = $ec",
           "report": {
             "kind": "mutants",
             "artifact": "F:/pks-tmp/mutants-fulltext-out/mutants.out"
@@ -200,7 +212,7 @@
         {
           "label": "pks-auth_mutations",
           "_comment": "plan41.1 R17 补缺：auth mutation（192 lib 测试，默认面 137+crypto-gm 面 158）。WIP 仅为注释级 sha 验伪标注（column_security/rbac/model 三文件 2026-09-18 核验），不影响 mutation 语义（scratch 拷贝上变异）。§722 配方同 mutation_fulltext。",
-          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-auth'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-auth -j 1 --gitignore true -o 'F:/pks-tmp/mutants-auth-out'; $ec=$LASTEXITCODE; cargo clean -p pks-auth --target-dir 'F:/pks-tmp/mutants-auth' 2>$null; exit $ec",
+          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-auth'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-auth -j 1 --gitignore true -o 'F:/pks-tmp/mutants-auth-out'; $ec=$LASTEXITCODE; cargo clean -p pks-auth --target-dir 'F:/pks-tmp/mutants-auth' 2>$null; $global:LASTEXITCODE = $ec",
           "report": {
             "kind": "mutants",
             "artifact": "F:/pks-tmp/mutants-auth-out/mutants.out"
@@ -220,7 +232,7 @@
         {
           "label": "fuzz_seed_refresh",
           "_comment": "2026-09-18 新增：SLT 语料→fuzz 种子夜间刷新（slt_to_fuzz_seeds.py，纯标准库幂等）。语料源 pks-corpus/external（sqlite-slt 622 文件+pg-regress+duckdb-slt），产出 fuzz/seeds/<target>/。此前 2026-09-17 一次性生成后从未刷新。best-effort。",
-          "command": "python scripts/slt_to_fuzz_seeds.py || true"
+          "command": "py -3 scripts/slt_to_fuzz_seeds.py; $global:LASTEXITCODE = 0"
         },
         {
           "label": "fuzz_dsqp_json",
@@ -357,8 +369,8 @@
         },
         {
           "label": "fuzz_mcp_batch",
-          "command": "cd fuzz; CARGO_PROFILE_RELEASE_LTO=false cargo +nightly fuzz run mcp_batch_fuzz -- -max_total_time=180; cd ..",
-          "_comment2_lto_pin": "CARGO_PROFILE_RELEASE_LTO=false 必须走进程环境变量——fuzz/.cargo/config.toml 的 [env] 段只注入子进程环境、不影响 cargo 自身 profile 解析（root lto=true 仍生效 → LLVM COMDAT 断言）。pgwire_frame_fuzz 未触发是符号集幸运，mcp 批量帧依赖 pks-mcp 后必踩",
+          "command": "cd fuzz; cargo +nightly fuzz run mcp_batch_fuzz -- -max_total_time=180; cd ..",
+          "_comment2_lto_pin": "LTO 钉子由 fuzz 组 setup（fuzz_env）进程级三件套统一设置（2026-09-25 简化）：原行内 CARGO_PROFILE_RELEASE_LTO=false 前缀是 POSIX 语法，PS5.1 下 CommandNotFound 假绿——组 setup 已覆盖同款语义，行内前缀删除。",
           "_comment": "plan41.1 §3.2 pks-mcp JSON-RPC 批量帧信封 fuzz（2026-09-18）：handle_batch 三错误码契约（-32700/-32600/-32603）+ 响应数组 ≤ MAX_BATCH_COUNT + call_dsqp 业务分派不 panic"
         },
         {
@@ -368,7 +380,7 @@
         },
         {
           "label": "fuzz_cov_trend",
-          "command": "python scripts/fuzz_cov_trend.py",
+          "command": "py -3 scripts/fuzz_cov_trend.py",
           "_comment": "plan41 第37轮 深度2：corpus 体量快照入 JSONL（fuzz/corpus 目录零成本采样 + fuzz_deep 日志解析 cov）；饱和信号=corpus 连续零增长。失败只落 failures 台账不阻断"
         },
         {
@@ -380,6 +392,21 @@
           "label": "fuzz_compound_eval",
           "_comment": "plan41.1 §5 P0 pks-executor 表达式求值面 fuzz（2026-09-18）：parse_compound_conditions×任意行求值不 panic + 代数不变式（Not/Nor/AllOf/Like 互补）",
           "command": "cd fuzz; cargo +nightly fuzz run compound_eval_fuzz -- -max_total_time=180; cd .."
+        },
+        {
+          "label": "fuzz_journal_replay",
+          "_comment": "2026-09-25 补线：journal_replay_fuzz 在 CI fuzz.yml 矩阵却在夜巡缺位（38 靶对账发现的 3 缺口之一）。bitcask journal 崩溃恢复损坏注入面。",
+          "command": "cd fuzz; cargo +nightly fuzz run journal_replay_fuzz -- -max_total_time=180; cd .."
+        },
+        {
+          "label": "fuzz_copy_rewrite",
+          "_comment": "2026-09-25 补线：copy_rewrite_fuzz COPY 方言转写守护（plan41-wiring-guard.yml 点名资产）此前只有 CI 没有 nightly。",
+          "command": "cd fuzz; cargo +nightly fuzz run copy_rewrite_fuzz -- -max_total_time=180; cd .."
+        },
+        {
+          "label": "fuzz_rbac_authz",
+          "_comment": "2026-09-25 补线：rbac_authz_fuzz 权限判定面，同上 CI/nightly 对账缺口。",
+          "command": "cd fuzz; cargo +nightly fuzz run rbac_authz_fuzz -- -max_total_time=180; cd .."
         }
       ]
     },
@@ -527,7 +554,7 @@
         },
         {
           "label": "proptest_regression_gate",
-          "command": "python scripts/proptest_regression_gate.py --continue-on-fail --timeout 10800",
+          "command": "py -3 scripts/proptest_regression_gate.py --continue-on-fail --timeout 10800",
           "_comment": "FIX 2026-09-19: --timeout 10800（3h）——bitcask_delete_boundary_tests 种子重放实测 8312s（17 测试全绿但单目标 2.3h），默认 3600 会假阳性进 failures。gate 脚本同日修复：taskkill /F /T 杀全树（旧 shell=True 超时只杀 cmd.exe，孙进程占管道挂 4h50m 实锤）+ errors=replace 解码（测试输出含 GBK 字节曾崩 UnicodeDecodeError，failures.txt 停在 09-15 未写）。",
           "report": {
             "kind": "census"
@@ -637,6 +664,122 @@
       ]
     },
     {
+      "name": "rotation",
+      "_comment": "轮换收编门（2026-09-26 接线）：把『一次性战役后断供』资产收编为周期防线——①crates 侧 68 个无自动线的集成测试文件（CI all-targets 只作用根包，workspace-tests 只跑 --lib，夜巡只点名 26 个——bitcask_compact_race/crash_recovery_undo/columnar_store_* 等历史抓 bug 资产曾全在体系外）每夜 8 个约 9 夜一轮；②sqlite-slt 黄金曲库 622 文件（门禁 DEFAULT_SMOKE 只盖 7 个）每夜 15 个约 42 夜一轮；③pg-regress 210 文件（在役固定 14 个）每夜 10 个 21 夜一轮；④tidb-mtr/tidb-sparse 522+261 文件奇偶日交替每夜 15 个。豁免名单运行时从 tasks.json+workflows 现算（新接线自动退出轮换）。SLT 三路容错出账口径（不带 SLT_GATE_*，mismatch 只进台账——收编先观察，误报率稳定后再升阻断）。",
+      "gate": {
+        "min_minutes_left": 45,
+        "time_skip_message": "rotation skipped, less than 45 min left"
+      },
+      "tasks": [
+        {
+          "label": "rotate_crates_tests",
+          "command": "py -3 scripts/nightly_rotation_gate.py --suite crates"
+        },
+        {
+          "label": "rotate_sqlite_slt",
+          "command": "py -3 scripts/nightly_rotation_gate.py --suite sqlite-slt"
+        },
+        {
+          "label": "rotate_pg_regress",
+          "command": "py -3 scripts/nightly_rotation_gate.py --suite pg-regress"
+        },
+        {
+          "label": "rotate_tidb",
+          "command": "py -3 scripts/nightly_rotation_gate.py --suite tidb"
+        },
+        {
+          "label": "rotate_mysql_suite",
+          "_comment": "2026-09-26 收编：mysql 作用域外三套件（innodb 709/engines_funcs 291/sys_vars 739，转换率 93.2%）转出后归一化入轮换，按日模 3 交替每夜 15 文件——主套件（t/ 1403）之外的第二供水源。低价值套件见 _excluded_corpus。",
+          "command": "py -3 scripts/nightly_rotation_gate.py --suite mysql-suite"
+        },
+        {
+          "label": "rotate_pgvector",
+          "_comment": "2026-09-26 收编：pgvector-test 14 文件 541 语句（226 error 期望 + 361 queries）——此前唯一零吸收家族。转换器正则裸括号 bug 同日修复（该 bug 也挡 pg-regress 家族再转换）。每夜 3 文件。",
+          "command": "py -3 scripts/nightly_rotation_gate.py --suite pgvector"
+        },
+        {
+          "label": "rotate_repro",
+          "_comment": "2026-09-26 收编：corpus/repro 106 个历史 bisect 复现语料转周期回归（每夜 5 文件）——修掉'复现语料无固定线=静默资产'。",
+          "command": "py -3 scripts/nightly_rotation_gate.py --suite repro"
+        }
+      ]
+    },
+    {
+      "name": "slt_corpus",
+      "_comment": "SLT 黄金语料门禁（plan41 W1 差距 3，2026-09-05 接线；2026-09-17 审计修正）：夜巡与 CI 同门禁语义——slt_gate_pinned 显式带 SLT_GATE_MISMATCH=1（mismatch>0 任务非零退出）+ SLT_GATE_PASS_RATE=98（通过率低于 98% 阻断）；exec_err 只出账不阻断（DF 能力差距，挂台账清偿）。此前命令未带门禁环境变量，runner 默认只出账不阻断，与旧注释『mismatch=0 阻断』不符——已修正为言行一致。语料缺省跳过（SLT_CORPUS_DIR 不存在时 runner 自身 skip）。环境变量与门禁语义见 tests/slt_corpus_runner.rs 文件头。pg_regress 轮（W1-2d：PG16 regress 转 SLT 210 文件 36701 记录，转换器 scripts/pg_regress_to_slt.py，错配零阻断只出账）。duckdb_sweep（2026-09-17 扩面）：4 类目 → 12 类目轮换首批（原 select/join/aggregate/types + cast/cte/index/insert/limit/prql/string/window——能力差距清偿进度按 sweep 出账驱动，全 73 类目见 ../pks-corpus/external/duckdb-slt/）。",
+      "gate": {
+        "min_minutes_left": 30,
+        "time_skip_message": "slt_corpus skipped, less than 30 min left"
+      },
+      "tasks": [
+        {
+          "label": "slt_gate_pinned",
+          "command": "$env:SLT_GATE_MISMATCH='1'; $env:SLT_GATE_PASS_RATE='98.0'; cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1; $ec=$LASTEXITCODE; Remove-Item Env:SLT_GATE_MISMATCH,Env:SLT_GATE_PASS_RATE -ErrorAction:SilentlyContinue; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "pg_regress_sweep",
+          "command": "$env:SLT_CORPUS_DIR='corpus/pg-regress-slt'; $env:SLT_BOOL_STYLE='tf'; $env:SLT_FILES='int2.slt,int4.slt,int8.slt,boolean.slt,float4.slt,float8.slt,numeric.slt,char.slt,text.slt,varchar.slt,date.slt,time.slt,timestamp.slt,interval.slt'; cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1; $ec=$LASTEXITCODE; Remove-Item Env:SLT_CORPUS_DIR,Env:SLT_BOOL_STYLE,Env:SLT_FILES -ErrorAction:SilentlyContinue; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "duckdb_sweep",
+          "command": "$env:SLT_CORPUS_DIR='../pks-corpus/external/duckdb-slt'; $env:SLT_BOOL_STYLE='truefalse'; $env:SLT_FILES='select,join,aggregate,types,cast,cte,index,insert,limit,window'; cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1; $ec=$LASTEXITCODE; Remove-Item Env:SLT_CORPUS_DIR,Env:SLT_BOOL_STYLE,Env:SLT_FILES -ErrorAction:SilentlyContinue; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "duckdb_sweep_b",
+          "_comment": "DuckDB 轮换 B 批（plan41 §11.53，2026-09-17）：31 类目（alter…overflow），与 A/C 批合成全 73 类目夜覆盖。truefalse 口径（DuckDB pinned 布尔渲染）。",
+          "command": "$env:SLT_CORPUS_DIR='../pks-corpus/external/duckdb-slt'; $env:SLT_BOOL_STYLE='truefalse'; $env:SLT_FILES='alter,aoc24,append,attach,binder,catalog,collate,conjunction,connect,constraints,copy,copy_database,create,delete,detailed_profiler,error,explain,export,extensions,filter,function,generated_columns,json,keywords,logging,merge,optimizer,order,ordinality,outofcore,overflow'; cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1; $ec=$LASTEXITCODE; Remove-Item Env:SLT_CORPUS_DIR,Env:SLT_BOOL_STYLE,Env:SLT_FILES -ErrorAction:SilentlyContinue; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "duckdb_sweep_c",
+          "_comment": "DuckDB 轮换 C 批：32 类目（parallelism…vector_types，含 tpcds/tpch 大件）。truefalse 口径。",
+          "command": "$env:SLT_CORPUS_DIR='../pks-corpus/external/duckdb-slt'; $env:SLT_BOOL_STYLE='truefalse'; $env:SLT_FILES='parallelism,parser,peg_parser,pg_catalog,pivot,pragma,prepared,progress_bar,projection,returning,sample,secrets,setops,settings,show_select,storage,storage_version,subquery,table_function,timezone,topn,tpcds,tpch,transactions,trigger,udf_function,update,upsert,vacuum,variables,variant,vector_types'; cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1; $ec=$LASTEXITCODE; Remove-Item Env:SLT_CORPUS_DIR,Env:SLT_BOOL_STYLE,Env:SLT_FILES -ErrorAction:SilentlyContinue; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "mysql_mtr_sweep",
+          "_comment": "MySQL MTR 语料冒烟档（plan41 #13，2026-09-17 转换器落地）：1403 文件/103394 语句转换入 corpus/mysql-mtr-slt（v1 边界：r/*.result 期望未消费，语句级 ok/error 面）。夜巡抽 5 代表文件冒烟防转换器腐化；全量 sweep 挂账待 mismatch 清偿机制。（2026-09-17 修正：原 5 文件中 3 个转换时被丢弃不存在——改为实测在库的 5 代表文件 alias/func_math/type_bit/select_all/str_to_date_simplifier，冒烟 EXIT=0/362 语句 227 ok） 2026-09-19 切归一化目录：mysql_dialect_normalizer.py v1.1 产物（行内KEY/类型长度/AUTO_INCREMENT/backtick/LIMIT a,b 归一化），5 文件实测 err 1426→185（-87%）。2026-09-25 轮换化：固定 5 文件只覆盖 0.36% 语料，改由 scripts/mtr_nightly_rotation.py 每晚按日期轮换抽 25 文件（1403 文件约 56 夜全覆盖一轮）。",
+          "command": "py -3 scripts/mtr_nightly_rotation.py",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "slt_pks_native",
+          "_comment": "pks-native 自研语料全量门禁（plan55 收口，2026-09-20 接线）：v4 基线 106/106=100% 作回归锚点——含 variant/pairs 变体对（51 对等价对拍语料，曾抓出 GSI 跨表污染 7-🔴-1 与投影 NULL 窜值 7-🔴-4）。门禁双闸与 CI 同语义：MISMATCH=1（正确性回归翻红即阻断）+ PASS_RATE=100.0（基线即全绿，任何掉绿阻断）。台账独立目录 target/slt-ledger-pks-native（与外部语料台账隔离，对账读该目录的 slt-ledger-latest.json，file:line 归因）。语料格式合规另由 scripts/check_slt_corpus_format.py 管（spec v3.5，sweep 绿≠格式合规）。",
+          "command": "$env:SLT_CORPUS_DIR='corpus/pks-native'; $env:SLT_FILES='@all'; $env:SLT_LEDGER_DIR='target/slt-ledger-pks-native'; $env:SLT_GATE_MISMATCH='1'; $env:SLT_GATE_PASS_RATE='100.0'; cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1; $ec=$LASTEXITCODE; Remove-Item Env:SLT_CORPUS_DIR,Env:SLT_FILES,Env:SLT_LEDGER_DIR,Env:SLT_GATE_MISMATCH,Env:SLT_GATE_PASS_RATE -ErrorAction:SilentlyContinue; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger-pks-native/slt-ledger-latest.json"
+          }
+        },
+        {
+          "label": "slt_corpus_format_gate",
+          "_comment": "2026-09-25 补线：pks-native 语料格式 lint（spec v3.5 可机械判定项，E1~E9 ERROR/W1~W3 WARN）此前从未挂夜巡——sweep 绿≠格式合规（裸 query rowsort 排序落空曾 51/51 静默）。ERROR exit 1 阻断进 failures 台账。",
+          "command": "py -3 scripts/check_slt_corpus_format.py corpus/pks-native"
+        }
+      ]
+    },
+    {
       "name": "tpch",
       "_comment": "TPC-H SF=0.5 only when enough time remains。真 SF=0.5 口径 = TPCH_SF=50（默认 0.01 只是 6 千行冒烟档）。FIX 2026-09-04（冒烟预检坐实）：去掉旧版反引号转义——那是内联 PS 双引号字符串防定义期展开用的，搬进 JSON 纯文本语境后成毒药（ConvertFrom-Json + Invoke-Expression 链下，反引号字面量让 `$env:TPCH_SF='50' 被解析成命令调用直接 CommandNotFoundException）。A/B 探针证据：benches/probe_backtick_ab.ps1。防撞门（2026-08-28）：同事在跑 tpch_bench（如 SF=1000）时绝不并行。perf gate 回写接线（plan41 #9，2026-09-06）：bench 后跑门禁，全绿+过四守卫才回写基线（守卫语义见 scripts/check-tpch-perf-regression.py 头注释；拒写/报红都只记日志不阻断夜巡）。隔离 target（2026-09-05 冒烟实证）：testhub 常驻守护进程锁共享 target（D:/pks-cache，.cargo/config.toml 所定）里的 pks-db.exe bin，cargo bench 链 bin 时 os error 5 → exit 101；tpch 组两条 bench 改用 CARGO_TARGET_DIR=F:/pks-cov-target（冒烟已预热）；fuzz 是 --test 不链 bin 不受影响。",
       "gate": {
@@ -672,7 +815,7 @@
       "tasks": [
         {
           "label": "tpch_perf_gate",
-          "command": "python scripts/check-tpch-perf-regression.py benches/reports/tpch_report.md --update-baseline"
+          "command": "py -3 scripts/check-tpch-perf-regression.py benches/reports/tpch_report.md --update-baseline"
         }
       ]
     },
@@ -754,71 +897,23 @@
       ]
     },
     {
-      "name": "slt_corpus",
-      "_comment": "SLT 黄金语料门禁（plan41 W1 差距 3，2026-09-05 接线；2026-09-17 审计修正）：夜巡与 CI 同门禁语义——slt_gate_pinned 显式带 SLT_GATE_MISMATCH=1（mismatch>0 任务非零退出）+ SLT_GATE_PASS_RATE=98（通过率低于 98% 阻断）；exec_err 只出账不阻断（DF 能力差距，挂台账清偿）。此前命令未带门禁环境变量，runner 默认只出账不阻断，与旧注释『mismatch=0 阻断』不符——已修正为言行一致。语料缺省跳过（SLT_CORPUS_DIR 不存在时 runner 自身 skip）。环境变量与门禁语义见 tests/slt_corpus_runner.rs 文件头。pg_regress 轮（W1-2d：PG16 regress 转 SLT 210 文件 36701 记录，转换器 scripts/pg_regress_to_slt.py，错配零阻断只出账）。duckdb_sweep（2026-09-17 扩面）：4 类目 → 12 类目轮换首批（原 select/join/aggregate/types + cast/cte/index/insert/limit/prql/string/window——能力差距清偿进度按 sweep 出账驱动，全 73 类目见 ../pks-corpus/external/duckdb-slt/）。",
+      "name": "fuzz_deep",
+      "_comment": "Fuzz 深跑轮换（2026-09-25 接线，用户拍板『fuzz 要深度跑，几分钟一次不够，人家都是一次跑几天』）：夜巡 fuzz 组每靶 180~300s 只是回归绊网，本组每天按星期轮换一个 cohort（benches/fuzz_cohorts.json，38 靶分 7 组）深跑 _per_target_seconds（默认 2400s=40min/靶），corpus 与夜巡冒烟/CI artifact 三线接力。周一 codec / 周二 bitcask / 周三 pax / 周四 sql / 周五 security / 周六 vector / 周日 proto。全周 38 靶每靶每周深跑一次。",
       "gate": {
-        "min_minutes_left": 30,
-        "time_skip_message": "slt_corpus skipped, less than 30 min left"
+        "skip_if_process": "cargo-mutants*",
+        "process_skip_message": "fuzz_deep skipped: cargo-mutants running (CPU 争抢会拉低所有靶吞吐)",
+        "min_minutes_left": 300,
+        "time_skip_message": "fuzz_deep skipped, less than 300 min left (cohort 最长 6 靶×40min，起跑即须有 5h 余量)",
+        "min_free_gb": 15,
+        "mem_skip_message": "fuzz_deep skipped: free {free_gb} GB under 15GB"
       },
       "tasks": [
         {
-          "label": "slt_gate_pinned",
-          "command": "SLT_GATE_MISMATCH=1 SLT_GATE_PASS_RATE=98.0 cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
+          "label": "fuzz_deep_cohort",
+          "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fuzz_deep_rotation.ps1",
           "report": {
-            "kind": "census",
-            "artifact": "target/slt-ledger/slt-ledger-latest.json"
-          }
-        },
-        {
-          "label": "pg_regress_sweep",
-          "command": "SLT_CORPUS_DIR=corpus/pg-regress-slt SLT_BOOL_STYLE=tf SLT_FILES=\"int2.slt,int4.slt,int8.slt,boolean.slt,float4.slt,float8.slt,numeric.slt,char.slt,text.slt,varchar.slt,date.slt,time.slt,timestamp.slt,interval.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
-          "report": {
-            "kind": "census",
-            "artifact": "target/slt-ledger/slt-ledger-latest.json"
-          }
-        },
-        {
-          "label": "duckdb_sweep",
-          "command": "SLT_CORPUS_DIR=../pks-corpus/external/duckdb-slt SLT_BOOL_STYLE=truefalse SLT_FILES=\"select,join,aggregate,types,cast,cte,index,insert,limit,window\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
-          "report": {
-            "kind": "census",
-            "artifact": "target/slt-ledger/slt-ledger-latest.json"
-          }
-        },
-        {
-          "label": "duckdb_sweep_b",
-          "_comment": "DuckDB 轮换 B 批（plan41 §11.53，2026-09-17）：31 类目（alter…overflow），与 A/C 批合成全 73 类目夜覆盖。truefalse 口径（DuckDB pinned 布尔渲染）。",
-          "command": "SLT_CORPUS_DIR=../pks-corpus/external/duckdb-slt SLT_BOOL_STYLE=truefalse SLT_FILES=\"alter,aoc24,append,attach,binder,catalog,collate,conjunction,connect,constraints,copy,copy_database,create,delete,detailed_profiler,error,explain,export,extensions,filter,function,generated_columns,json,keywords,logging,merge,optimizer,order,ordinality,outofcore,overflow\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
-          "report": {
-            "kind": "census",
-            "artifact": "target/slt-ledger/slt-ledger-latest.json"
-          }
-        },
-        {
-          "label": "duckdb_sweep_c",
-          "_comment": "DuckDB 轮换 C 批：32 类目（parallelism…vector_types，含 tpcds/tpch 大件）。truefalse 口径。",
-          "command": "SLT_CORPUS_DIR=../pks-corpus/external/duckdb-slt SLT_BOOL_STYLE=truefalse SLT_FILES=\"parallelism,parser,peg_parser,pg_catalog,pivot,pragma,prepared,progress_bar,projection,returning,sample,secrets,setops,settings,show_select,storage,storage_version,subquery,table_function,timezone,topn,tpcds,tpch,transactions,trigger,udf_function,update,upsert,vacuum,variables,variant,vector_types\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
-          "report": {
-            "kind": "census",
-            "artifact": "target/slt-ledger/slt-ledger-latest.json"
-          }
-        },
-        {
-          "label": "mysql_mtr_sweep",
-          "_comment": "MySQL MTR 语料冒烟档（plan41 #13，2026-09-17 转换器落地）：1403 文件/103394 语句转换入 corpus/mysql-mtr-slt（v1 边界：r/*.result 期望未消费，语句级 ok/error 面）。夜巡抽 5 代表文件冒烟防转换器腐化；全量 sweep 挂账待 mismatch 清偿机制。（2026-09-17 修正：原 5 文件中 3 个转换时被丢弃不存在——改为实测在库的 5 代表文件 alias/func_math/type_bit/select_all/str_to_date_simplifier，冒烟 EXIT=0/362 语句 227 ok） 2026-09-19 切归一化目录：mysql_dialect_normalizer.py v1.1 产物（行内KEY/类型长度/AUTO_INCREMENT/backtick/LIMIT a,b 归一化），5 文件实测 err 1426→185（-87%）。",
-          "command": "SLT_CORPUS_DIR=corpus/mysql-mtr-slt-norm SLT_FILES=\"sp-destruct.slt,myisam_explain_non_select_none.slt,flush_table.slt,ctype_utf16_uca.slt,archive.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
-          "report": {
-            "kind": "census",
-            "artifact": "target/slt-ledger/slt-ledger-latest.json"
-          }
-        },
-        {
-          "label": "slt_pks_native",
-          "_comment": "pks-native 自研语料全量门禁（plan55 收口，2026-09-20 接线）：v4 基线 106/106=100% 作回归锚点——含 variant/pairs 变体对（51 对等价对拍语料，曾抓出 GSI 跨表污染 7-🔴-1 与投影 NULL 窜值 7-🔴-4）。门禁双闸与 CI 同语义：MISMATCH=1（正确性回归翻红即阻断）+ PASS_RATE=100.0（基线即全绿，任何掉绿阻断）。台账独立目录 target/slt-ledger-pks-native（与外部语料台账隔离，对账读该目录的 slt-ledger-latest.json，file:line 归因）。语料格式合规另由 scripts/check_slt_corpus_format.py 管（spec v3.5，sweep 绿≠格式合规）。",
-          "command": "SLT_CORPUS_DIR=corpus/pks-native SLT_FILES=@all SLT_LEDGER_DIR=target/slt-ledger-pks-native SLT_GATE_MISMATCH=1 SLT_GATE_PASS_RATE=100.0 cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1",
-          "report": {
-            "kind": "census",
-            "artifact": "target/slt-ledger-pks-native/slt-ledger-latest.json"
+            "kind": "fuzz",
+            "artifact": "benches/reports/watch_session.log"
           }
         }
       ]

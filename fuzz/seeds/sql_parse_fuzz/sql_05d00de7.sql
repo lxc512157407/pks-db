@@ -1,0 +1,1 @@
+SELECT COUNT(DISTINCT column_name) FROM pragma_storage_info('wide_tbl', loaded_segments_only=true)

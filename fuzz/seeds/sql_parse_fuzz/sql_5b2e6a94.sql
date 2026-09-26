@@ -1,0 +1,1 @@
+INSERT INTO tbl_rollback VALUES (2, ['second payload'])

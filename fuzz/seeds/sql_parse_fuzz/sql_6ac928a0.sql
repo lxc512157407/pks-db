@@ -1,0 +1,1 @@
+SELECT DISTINCT + 12 * - - 59 AS col2

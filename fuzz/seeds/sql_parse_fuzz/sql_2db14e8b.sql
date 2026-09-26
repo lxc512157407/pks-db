@@ -1,0 +1,1 @@
+create table lists(id int, l int[])

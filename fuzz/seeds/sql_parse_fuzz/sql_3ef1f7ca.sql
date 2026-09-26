@@ -1,0 +1,1 @@
+SELECT {'x': 1, 'y': 'a'}::TUPLE(INTEGER, VARCHAR)

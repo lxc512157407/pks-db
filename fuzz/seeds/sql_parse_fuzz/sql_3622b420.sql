@@ -1,0 +1,1 @@
+SELECT DISTINCT + 95 AS col1, + col0 + + - 70 FROM tab1

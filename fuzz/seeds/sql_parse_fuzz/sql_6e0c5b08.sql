@@ -1,0 +1,1 @@
+SELECT value FROM duckdb_settings() WHERE name = 'logging_storage'

@@ -1,0 +1,1 @@
+INSERT INTO remap_across_gap.t SELECT i FROM range(2000, 3000) tbl(i)

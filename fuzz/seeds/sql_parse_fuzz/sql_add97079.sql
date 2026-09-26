@@ -1,0 +1,1 @@
+SELECT - ( - col2 ) / 73 FROM tab0 AS cor0

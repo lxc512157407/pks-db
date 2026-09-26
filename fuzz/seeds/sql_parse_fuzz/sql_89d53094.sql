@@ -1,0 +1,1 @@
+COPY (SELECT 1 AS part_col, 2 AS value_col, 3 AS value2_col, 4 AS value3_col, 5 AS value4_col, 6 AS value5_col, 7 AS value6_col, 8 AS value7_col, 9 AS value8_col, 10 AS value9_col) TO '{TEST_DIR}/csv-no-part-cols4' (FORMAT CSV, PARTITION_BY (part_col))

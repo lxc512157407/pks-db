@@ -1,0 +1,1 @@
+CREATE OR REPLACE VIEW integer_file_first AS FROM read_parquet(['{TEST_DIR}/multi_file_filter_f1.parquet', '{TEST_DIR}/multi_file_filter_f2.parquet'])

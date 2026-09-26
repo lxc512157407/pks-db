@@ -1,0 +1,1 @@
+select 1::HUGEINT | 2::HUGEINT

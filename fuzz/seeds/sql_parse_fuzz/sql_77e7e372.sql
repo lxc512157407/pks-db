@@ -1,0 +1,1 @@
+COPY (SELECT * FROM test LIMIT 2) TO '{TEST_DIR}/overwrite.parquet' (FORMAT PARQUET)

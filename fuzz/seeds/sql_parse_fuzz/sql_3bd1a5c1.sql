@@ -1,0 +1,1 @@
+FROM read_csv('{DATA_DIR}/csv/comments/simple.csv', buffer_size = {buffer_size}) limit 5

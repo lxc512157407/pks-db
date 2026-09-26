@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(86,9735,5357.0,'npwts',5183,346.50,'wrxdl')

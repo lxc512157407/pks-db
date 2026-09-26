@@ -1,0 +1,1 @@
+SELECT ALL - - 17 * CASE + - 97 WHEN ( 38 ) + 9 * + + 82 * - + 65 * MAX( - ( - + 58 ) ) / 99 + 49 THEN - 73 * + COUNT( * ) * 34 ELSE NULL END + COUNT( * ) + - 32 - - 80 + - COALESCE ( - 59 - ( 96 ), 19 ) * - 29 * 2

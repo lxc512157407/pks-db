@@ -1,0 +1,1 @@
+SELECT DISTINCT + ( cor0.col0 ) col2 FROM tab2 AS cor0 GROUP BY cor0.col0

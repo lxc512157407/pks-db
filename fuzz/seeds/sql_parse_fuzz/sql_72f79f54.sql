@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(21,234,349.6,'ybips',957,807.67,'pmpaa')

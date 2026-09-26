@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(8,40,554.5,'swtor',412,8.90,'tjnox')

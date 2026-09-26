@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(82,627,261.38,'vugda',971,413.91,'phipn')

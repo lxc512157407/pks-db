@@ -1,0 +1,1 @@
+SELECT DISTINCT + COUNT ( * ) * + 9 AS col1

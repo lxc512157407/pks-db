@@ -494,6 +494,14 @@ mod zone_probe_tests {
 fn lineitem_entity() -> EntityDef {
     EntityDef {
         table_name: "lineitem".into(),
+        // 二十九期产品化：TPCH_CLUSTER=1 时聚类键= l_shipdate（物化路径
+        // 按 cluster_by 排序落块，zone map 收紧吃日期窗剪枝；bloom 兜底
+        // 点查）。仅 bench 实验开关，实体定义随环境切换 = A/B 变量本身。
+        cluster_by: if std::env::var("TPCH_CLUSTER").is_ok() {
+            Some("l_shipdate".into())
+        } else {
+            None
+        },
         fields: vec![
             // 代理主键：PKS 要求 i64 单列主键，而 TPC-H lineitem 的业务键是
             // (l_orderkey, l_linenumber) 复合键——同一订单 1~7 行共享 l_orderkey。

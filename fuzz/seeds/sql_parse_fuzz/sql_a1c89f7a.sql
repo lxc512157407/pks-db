@@ -1,0 +1,1 @@
+select invoke(lambda a: invoke(lambda b, c: a + b + c, 4, 5), 3) as result

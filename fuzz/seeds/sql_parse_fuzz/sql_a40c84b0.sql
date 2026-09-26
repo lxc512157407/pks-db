@@ -1,0 +1,1 @@
+SELECT ALL CAST( - 74 AS SIGNED ) + tab0.col0 * - 78 FROM tab0

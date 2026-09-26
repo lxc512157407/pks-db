@@ -1,0 +1,1 @@
+SET enable_caching_operators=true

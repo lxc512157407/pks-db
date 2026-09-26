@@ -1,0 +1,1 @@
+SELECT LEAST((SELECT MAX("{col}") FROM all_types), (SELECT MIN("{col}") FROM all_types)) IS NOT DISTINCT FROM (SELECT MIN("{col}") FROM all_types)

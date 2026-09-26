@@ -1,0 +1,1 @@
+SELECT DISTINCT - 94 * col2 + ( + 93 * + col2 ) + 61 * + 8 * col1 FROM tab2

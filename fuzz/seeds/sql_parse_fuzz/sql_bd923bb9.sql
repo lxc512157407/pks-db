@@ -1,0 +1,1 @@
+SELECT 75 * 68 * - - 48 * + COUNT( * ) AS col0

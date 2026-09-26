@@ -1,0 +1,1 @@
+SELECT * FROM vals1, vals2 WHERE i>9 AND k>=j AND j>=i AND l>=k

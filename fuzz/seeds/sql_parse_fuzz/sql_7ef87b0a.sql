@@ -1,0 +1,1 @@
+SELECT DISTINCT * FROM tab2 AS cor0 WHERE NOT ( col1 ) >= ( 87 )

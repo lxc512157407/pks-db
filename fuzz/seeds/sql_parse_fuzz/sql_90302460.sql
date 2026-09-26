@@ -1,0 +1,1 @@
+SELECT + + AVG ( ( - + 42 ) ) + + MIN ( + 33 ) FROM tab0 AS cor0 CROSS JOIN tab0 AS cor1 WHERE NOT + 73 = NULL

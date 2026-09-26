@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(44,724,376.77,'btbru',774,930.55,'vzilv')

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(16,30,716.16,'dfovt',885,158.48,'gploe')

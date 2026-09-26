@@ -1,0 +1,1 @@
+SELECT + 86 * - + ( - ( + COUNT ( * ) ) ) AS col0, - CAST ( - 42 AS INTEGER ) * - 77 + - + 6 + - + 38 + MIN ( ALL - + 14 ) + 48 + + COUNT ( * ) AS col1

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,466,624.25,'bypbr',72,646.63,'qubho')

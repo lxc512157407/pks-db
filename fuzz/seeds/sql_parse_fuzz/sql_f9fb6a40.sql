@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab4 WHERE ((col1 >= 99.88)) ORDER BY 2 DESC

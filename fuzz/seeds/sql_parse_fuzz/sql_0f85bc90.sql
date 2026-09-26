@@ -1,0 +1,1 @@
+SELECT MIN(l), MAX(l) FROM arrays

@@ -1,0 +1,1 @@
+SELECT * FROM struct_defaults_by_name ORDER BY k, i.a NULLS LAST

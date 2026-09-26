@@ -1,0 +1,1 @@
+SELECT rowid, i FROM rowid_gap_append_old_storage.t WHERE i = 999999

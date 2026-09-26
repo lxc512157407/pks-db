@@ -1,0 +1,1 @@
+UPDATE t_partial SET val = val + 1 WHERE id <= 2

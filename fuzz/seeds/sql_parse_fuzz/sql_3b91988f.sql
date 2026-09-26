@@ -1,0 +1,1 @@
+SELECT - CAST( col0 AS SIGNED ) * col1 AS col0 FROM tab1 AS cor0

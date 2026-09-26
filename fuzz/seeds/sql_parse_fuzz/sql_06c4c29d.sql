@@ -1,0 +1,1 @@
+SELECT regexp_full_match(c0, '.sd.') from t0

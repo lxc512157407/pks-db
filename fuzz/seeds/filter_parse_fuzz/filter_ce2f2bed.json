@@ -1,0 +1,1 @@
+{"_fuzz_clause": {"$regex": "\\-\\ 3\\ \\*\\ 17\\ IS\\ NULL"}}

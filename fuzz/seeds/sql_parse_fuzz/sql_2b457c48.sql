@@ -1,0 +1,1 @@
+SELECT 0 * col0 DIV + 85 AS col0 FROM tab2

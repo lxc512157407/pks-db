@@ -1,0 +1,1 @@
+SELECT + + CAST ( 90 AS INTEGER )

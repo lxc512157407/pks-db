@@ -1,0 +1,1 @@
+SELECT DISTINCT + 87 DIV + - 33 + - - 77 AS col2

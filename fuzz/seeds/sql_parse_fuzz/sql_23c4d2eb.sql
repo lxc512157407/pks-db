@@ -1,0 +1,1 @@
+SELECT ALL 50 + - - 19 + - + 43 + 67 + COALESCE ( + + COUNT ( * ), - ( - SUM ( + 15 ) ) ) AS col0

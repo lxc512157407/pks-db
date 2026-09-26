@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "T_UPD_TOTALS", "data": [{"col1": 1, "col2": "x"}]}

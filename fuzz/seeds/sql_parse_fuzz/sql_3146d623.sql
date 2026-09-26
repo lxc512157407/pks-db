@@ -1,0 +1,1 @@
+SELECT + cor0.col2 DIV cor0.col2 + CAST( col1 AS SIGNED ) FROM tab0 AS cor0

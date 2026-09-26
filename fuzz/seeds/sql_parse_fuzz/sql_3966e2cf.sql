@@ -1,0 +1,1 @@
+SELECT DISTINCT + 39 + 30 * + COUNT ( * ) * - MAX ( + ( + 21 ) )

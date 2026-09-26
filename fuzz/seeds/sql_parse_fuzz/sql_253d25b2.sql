@@ -1,0 +1,1 @@
+SELECT + CAST( + col0 AS SIGNED ) FROM tab2 WHERE - 91 IN ( + col3 )

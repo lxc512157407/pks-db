@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE col3 = 633 ORDER BY 1

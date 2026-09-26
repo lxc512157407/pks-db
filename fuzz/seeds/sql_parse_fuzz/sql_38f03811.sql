@@ -1,0 +1,1 @@
+SELECT - 78 + + col0 * + CAST ( NULL AS INTEGER ), col2 FROM tab0

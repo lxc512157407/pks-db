@@ -1,0 +1,1 @@
+SELECT ALL - + col1 + 95 * + ( cor0.col1 ) FROM tab0 AS cor0

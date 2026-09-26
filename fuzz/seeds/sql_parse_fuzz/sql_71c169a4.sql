@@ -1,0 +1,1 @@
+PREPARE v2 AS SELECT my_square(?::INTEGER)

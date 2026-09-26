@@ -1,0 +1,1 @@
+CREATE TABLE s1.child.t1(i INTEGER)

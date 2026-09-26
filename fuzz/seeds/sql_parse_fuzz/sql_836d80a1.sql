@@ -1,0 +1,1 @@
+SELECT ALL - 46 * - MIN ( - 69 ) + + ( - 48 ) AS col2

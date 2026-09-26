@@ -1,0 +1,1 @@
+{"NOT": {"$in": ["tab1.col0 / tab1.col0"]}}

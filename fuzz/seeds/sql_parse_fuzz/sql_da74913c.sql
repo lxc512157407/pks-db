@@ -1,0 +1,1 @@
+INSERT INTO integers SELECT i, i+1 FROM range(0, 1000) tbl(i)

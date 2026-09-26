@@ -1,0 +1,1 @@
+SELECT ALL + + 12 - col0 FROM tab0 AS cor0

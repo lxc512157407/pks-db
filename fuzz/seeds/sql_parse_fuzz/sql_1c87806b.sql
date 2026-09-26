@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab4 AS cor0 WHERE + ( + - col4 ) IS NULL

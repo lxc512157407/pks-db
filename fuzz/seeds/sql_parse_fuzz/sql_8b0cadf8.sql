@@ -1,0 +1,1 @@
+select variant_extract(a, 'a[1].c') from struct_cast_data()

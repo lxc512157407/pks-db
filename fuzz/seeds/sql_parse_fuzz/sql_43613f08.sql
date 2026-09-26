@@ -1,0 +1,1 @@
+CREATE TABLE cte_projection_split_source(i INTEGER, payload VARCHAR)

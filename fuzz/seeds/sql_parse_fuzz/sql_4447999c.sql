@@ -1,0 +1,1 @@
+SELECT ALL - ( 20 ) / - COUNT ( * ) AS col2

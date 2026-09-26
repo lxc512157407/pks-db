@@ -1,0 +1,1 @@
+SELECT DISTINCT + COUNT( * ) * + + 7 AS col2

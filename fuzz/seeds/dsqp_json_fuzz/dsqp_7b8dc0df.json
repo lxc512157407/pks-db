@@ -1,0 +1,1 @@
+{"operation": "update", "table": "S3", "filters": {"id": {"$eq": 1}}, "data": {"col1": 10}}

@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE ((col1 < 18.17)) ORDER BY 1 DESC

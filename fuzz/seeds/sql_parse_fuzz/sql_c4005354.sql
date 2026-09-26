@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab0 WHERE col4 <= 4.84 ORDER BY 2,1

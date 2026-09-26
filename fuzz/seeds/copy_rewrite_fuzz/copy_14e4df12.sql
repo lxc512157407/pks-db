@@ -1,0 +1,1 @@
+COPY gtest3 FROM stdin

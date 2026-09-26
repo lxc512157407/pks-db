@@ -1,0 +1,1 @@
+SELECT col1 * + 11 - - 23 AS col1 FROM tab1 AS cor0

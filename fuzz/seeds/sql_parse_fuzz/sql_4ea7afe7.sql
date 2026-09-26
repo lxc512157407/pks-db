@@ -1,0 +1,1 @@
+SELECT count(*) BETWEEN 1 and 10 FROM glob('{TEST_DIR}/row_groups_per_file5/*.parquet')

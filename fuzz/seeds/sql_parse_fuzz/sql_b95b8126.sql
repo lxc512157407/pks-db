@@ -1,0 +1,1 @@
+SELECT * FROM tab1 AS cor0 WHERE NOT - - col0 >= ( - ( - - 61 ) ) AND NOT col0 * - col1 IS NULL

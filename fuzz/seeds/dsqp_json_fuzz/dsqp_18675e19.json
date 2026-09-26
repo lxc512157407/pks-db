@@ -1,0 +1,1 @@
+{"operation": "select", "table": "DROP_STATS_TEST_SUBXACT", "filters": {}, "fields": {"*": []}}

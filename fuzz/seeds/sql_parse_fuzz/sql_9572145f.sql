@@ -1,0 +1,1 @@
+INSERT INTO person VALUES ('Pedro', 'ok')

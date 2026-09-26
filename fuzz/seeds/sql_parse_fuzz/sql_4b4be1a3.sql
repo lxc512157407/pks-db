@@ -1,0 +1,1 @@
+SELECT damerau_levenshtein('bzacdefig', 'abcdefghi')

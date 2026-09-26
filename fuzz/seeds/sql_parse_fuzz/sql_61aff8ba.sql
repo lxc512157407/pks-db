@@ -1,0 +1,1 @@
+SELECT + + 26 AS col0 FROM tab1 AS cor0

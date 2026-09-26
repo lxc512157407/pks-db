@@ -1,0 +1,1 @@
+SELECT - COUNT( * ) * - COUNT( * ) + - COUNT( * ) * + MAX( DISTINCT 52 ) + + 2 - - NULLIF ( + + CAST( NULL AS SIGNED ), - - 87 ) + - 37 * 30

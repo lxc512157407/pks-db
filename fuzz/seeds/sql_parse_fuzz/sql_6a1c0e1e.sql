@@ -1,0 +1,1 @@
+select min(row_group_bytes) != 0 from parquet_metadata('{TEST_DIR}/tbl.parquet')

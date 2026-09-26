@@ -1,0 +1,1 @@
+select regexp_extract_all('AbCdEfCg', '([[:lower:]]+)C([[:lower:]]+)', 1)

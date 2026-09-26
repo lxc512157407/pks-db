@@ -1,0 +1,1 @@
+SELECT DISTINCT - + 26 AS col2 FROM tab4 AS cor0 WHERE 95 < - col0

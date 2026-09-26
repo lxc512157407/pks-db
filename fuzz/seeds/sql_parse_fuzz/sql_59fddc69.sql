@@ -1,0 +1,1 @@
+SELECT ALL + + CAST ( NULL AS INTEGER ) - + 14 + + - 74, 2 + + 56 * - 45 AS col2

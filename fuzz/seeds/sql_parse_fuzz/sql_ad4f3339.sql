@@ -1,0 +1,1 @@
+SELECT 86 + + + 38 * + 37 * - COUNT( ALL 22 ) + - + 73 * COUNT( * )

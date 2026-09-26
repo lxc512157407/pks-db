@@ -1,0 +1,1 @@
+CREATE TABLE attach_no_wal.integers(i INTEGER)

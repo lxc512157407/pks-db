@@ -1,0 +1,1 @@
+SELECT ALL ( col1 ) + 36 FROM tab1

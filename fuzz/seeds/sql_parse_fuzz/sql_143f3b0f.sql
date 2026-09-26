@@ -1,0 +1,1 @@
+INSERT INTO s1.s2.moods VALUES ('sad')

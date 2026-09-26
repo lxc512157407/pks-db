@@ -120,4 +120,10 @@ fn main() {
         );
     }
     println!("\n判据：占比最高车道 = S1b 向量化主攻方向。");
+    // 二十七期：v5 VAR 四段分布（offsets varint / validity / zstd / 构造）
+    let seg = pks_storage::pax_backend::utils::v5_var_seg_snapshot();
+    println!(
+        "[v5 VAR 四段] offsets: {:.1}ms | validity: {:.1}ms | zstd: {:.1}ms | build: {:.1}ms",
+        seg[0] as f64 / 1e6, seg[1] as f64 / 1e6, seg[2] as f64 / 1e6, seg[3] as f64 / 1e6
+    );
 }

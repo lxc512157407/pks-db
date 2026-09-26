@@ -1,0 +1,1 @@
+SELECT pk FROM tab2 WHERE (col1 > 87.46)

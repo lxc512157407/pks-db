@@ -1,0 +1,1 @@
+select 'a%c' ilike 'a$%C' escape NULL

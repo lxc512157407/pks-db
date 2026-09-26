@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX uidx ON integers (i,j)

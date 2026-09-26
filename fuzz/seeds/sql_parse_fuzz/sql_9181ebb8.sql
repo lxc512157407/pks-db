@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(85,326,399.10,'ghhdk',931,288.23,'tixsl')

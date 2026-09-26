@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(53,7887,6905.89,'ukvrl',5247,7795.55,'obugs')

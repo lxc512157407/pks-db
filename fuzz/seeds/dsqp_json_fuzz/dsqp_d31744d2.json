@@ -1,0 +1,1 @@
+{"operation": "delete", "table": "T_OLD_ALIAS_SHADOW", "filters": {"id": {"$eq": 1}}}

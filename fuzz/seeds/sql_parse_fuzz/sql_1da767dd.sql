@@ -1,0 +1,1 @@
+SELECT ALL * FROM tab1 AS cor0 CROSS JOIN tab1, tab2 cor1

@@ -1,0 +1,1 @@
+SELECT ALL - COUNT( * ) AS col0, + 74

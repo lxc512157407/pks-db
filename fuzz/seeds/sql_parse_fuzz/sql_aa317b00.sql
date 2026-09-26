@@ -1,0 +1,1 @@
+SELECT CASE - 94 WHEN - 36 * + - MIN( DISTINCT 93 ) + - - COALESCE ( - - 45, + + ( 77 ) / COUNT( * ) ) THEN + - 68 ELSE NULL END / - 51 * COUNT( * ) - - 65 AS col0

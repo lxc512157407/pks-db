@@ -1,0 +1,1 @@
+SELECT ALL 27 FROM tab1 WHERE NOT + - col1 + - - ( - - col0 ) * + + col1 + + col3 < - col4

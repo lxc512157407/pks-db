@@ -1,0 +1,1 @@
+CREATE TABLE line_items (id INT, order_id INT, sku VARCHAR, extracted_at TIMESTAMP)

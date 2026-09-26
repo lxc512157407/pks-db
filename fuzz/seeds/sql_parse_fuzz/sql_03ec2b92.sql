@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(88,467,97.86,'hintt',266,673.10,'zzbea')

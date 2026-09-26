@@ -1,0 +1,1 @@
+SELECT * FROM tab1 WHERE NOT NULL < - 99 * + 29

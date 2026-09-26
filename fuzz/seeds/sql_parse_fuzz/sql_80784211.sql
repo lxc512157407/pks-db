@@ -1,0 +1,1 @@
+SELECT ALL + COUNT ( * ) * - + 97 + + + 33 + + 98 + - - 69 AS col2

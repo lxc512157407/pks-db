@@ -1,0 +1,1 @@
+INSERT INTO collate_join_table VALUES ('Hello', 1), ('Muhleisen', 3)

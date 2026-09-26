@@ -1,0 +1,1 @@
+SELECT + - col2 + - 39 FROM tab0 cor0

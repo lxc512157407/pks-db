@@ -1,0 +1,1 @@
+SELECT * FROM tab2 cor0 WHERE 92 * - col2 IS NULL

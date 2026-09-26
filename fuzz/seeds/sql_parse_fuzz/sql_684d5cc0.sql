@@ -1,0 +1,1 @@
+SELECT DISTINCT col0 AS col0, 41 / - + 70 AS col1 FROM tab1

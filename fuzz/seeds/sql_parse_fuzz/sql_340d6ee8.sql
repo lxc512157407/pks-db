@@ -1,0 +1,1 @@
+CREATE TABLE hugeints(id INTEGER, h HUGEINT)

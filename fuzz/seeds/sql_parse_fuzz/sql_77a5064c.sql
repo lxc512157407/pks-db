@@ -1,0 +1,1 @@
+SELECT + - MAX ( ALL + 43 ) + 55 * + 0 AS col2

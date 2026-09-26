@@ -1,0 +1,1 @@
+SELECT DISTINCT - 23 * col2 FROM tab0 WHERE - col1 <> NULL

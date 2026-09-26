@@ -1,0 +1,1 @@
+SELECT ALL + 7 + 32 * + 90 * + + 19 + - 73 + + SUM( 90 ) AS col1

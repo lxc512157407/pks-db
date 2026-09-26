@@ -1,0 +1,1 @@
+create table random_double as select round(random(), 6)::DOUBLE as data from range(1024) tbl(i)

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(37,734,440.88,'coafi',153,43.31,'quusy')

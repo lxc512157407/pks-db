@@ -1,0 +1,1 @@
+CREATE SEQUENCE new_db.my_schema.my_sequence

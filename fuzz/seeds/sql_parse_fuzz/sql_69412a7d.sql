@@ -1,0 +1,1 @@
+SELECT ALL 62 + + - col0 FROM tab1 cor0

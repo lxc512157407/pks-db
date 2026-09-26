@@ -1,0 +1,1 @@
+CREATE TABLE t_struct (s STRUCT(v VARCHAR, i INTEGER)[])

@@ -1,0 +1,1 @@
+select typeof(i) from null_table

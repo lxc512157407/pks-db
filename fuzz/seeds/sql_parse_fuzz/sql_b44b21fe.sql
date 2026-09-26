@@ -1,0 +1,1 @@
+SELECT DISTINCT + - col0 * ( - 18 ) FROM tab2 AS cor0

@@ -1,0 +1,1 @@
+select try_cast('1111-' as date)

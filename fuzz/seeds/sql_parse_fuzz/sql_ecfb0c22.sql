@@ -1,0 +1,1 @@
+SELECT TRY_CAST('["a", "b", "c"]'::JSON AS INT[])

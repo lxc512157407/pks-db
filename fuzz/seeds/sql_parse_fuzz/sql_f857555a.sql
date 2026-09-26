@@ -1,0 +1,1 @@
+SELECT DISTINCT col2 + - col0 / tab2.col1 FROM tab2

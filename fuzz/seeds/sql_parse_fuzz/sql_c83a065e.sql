@@ -1,0 +1,1 @@
+SELECT - 57 * cor0.col1 - col2 FROM tab0 AS cor0

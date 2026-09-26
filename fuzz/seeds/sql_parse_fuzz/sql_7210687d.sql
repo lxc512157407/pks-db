@@ -1,0 +1,1 @@
+SELECT i, (SELECT 42+i1.i) AS j FROM integers i1 ORDER BY i

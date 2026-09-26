@@ -1,0 +1,1 @@
+INSERT INTO t_rb VALUES (1, 10), (2, 20)

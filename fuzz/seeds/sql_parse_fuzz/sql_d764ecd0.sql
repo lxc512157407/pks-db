@@ -1,0 +1,1 @@
+SELECT DISTINCT + 23 + + 66 * + MIN( DISTINCT ( + - col0 ) ) col2 FROM tab0 AS cor0

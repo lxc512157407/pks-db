@@ -1,0 +1,1 @@
+COPY itest9 FROM stdin

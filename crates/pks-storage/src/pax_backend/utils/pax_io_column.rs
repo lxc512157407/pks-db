@@ -593,6 +593,7 @@ fn read_v4_var_column(
     let validity = read_region(data, pos, "PAX v4 validity")?;
     let offsets_raw = read_region(data, pos, "PAX v4 offsets")?;
     let bytes_raw = read_region(data, pos, "PAX v4 bytes")?;
+
     let zone_map = parse_zone_map_from_slice(data, pos)?;
 
     // offsets = (n+1) × u32 LE

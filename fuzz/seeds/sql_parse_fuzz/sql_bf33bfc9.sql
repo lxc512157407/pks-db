@@ -1,0 +1,1 @@
+SELECT 'zebra elephant tiger horse' NOT LIKE 'zebra%elephant%tiger%horse'

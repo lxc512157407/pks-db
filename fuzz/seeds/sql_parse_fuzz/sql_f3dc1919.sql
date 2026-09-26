@@ -1,0 +1,1 @@
+SELECT delimiter FROM sniff_csv('{DATA_DIR}/csv/ignore_errors.csv')

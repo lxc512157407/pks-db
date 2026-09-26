@@ -1,0 +1,1 @@
+COPY arrays2 FROM '{TEST_DIR}/arrays_parquet_test.parquet'

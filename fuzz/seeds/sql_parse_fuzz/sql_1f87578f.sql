@@ -1,0 +1,1 @@
+SELECT DISTINCT ( - + 4 ) + 30

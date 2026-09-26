@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE ((65 >= col0 AND 15 > col0)) AND 60.37 < col1

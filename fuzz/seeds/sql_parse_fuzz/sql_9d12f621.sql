@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(66,89,990.73,'bgeim',701,343.8,'wykpl')

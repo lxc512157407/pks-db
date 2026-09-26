@@ -1,0 +1,1 @@
+SELECT substring('hello' from off for length) FROM strings

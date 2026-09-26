@@ -1,0 +1,1 @@
+{"operation": "bulk_insert", "table": "PAIR_MULTI_BOTH_R2", "data": [{"col1": 1, "col2": "x"}]}

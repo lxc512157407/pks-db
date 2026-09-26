@@ -1,0 +1,1 @@
+SELECT + 43 - CAST( + 69 AS SIGNED ) + - 46 AS col1

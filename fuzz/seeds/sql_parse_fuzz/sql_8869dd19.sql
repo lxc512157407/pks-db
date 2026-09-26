@@ -1,0 +1,1 @@
+SELECT ALL - AVG ( - col2 ) FROM tab2 AS cor0 WHERE ( 84 * col0 * - 82 ) >= + ( - 71 ) + col1

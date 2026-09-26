@@ -1,0 +1,1 @@
+SELECT 46 * col1 FROM tab0

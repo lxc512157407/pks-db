@@ -1,0 +1,1 @@
+SELECT + 59 + - + CAST ( NULL AS INTEGER ) + + col2 FROM tab2 AS cor0 WHERE NOT NULL BETWEEN + col2 * - 68 AND - 7 * - 11 / col2

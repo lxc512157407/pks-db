@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE 27 < col0 AND 48 <= col3

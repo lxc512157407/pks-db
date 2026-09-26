@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE (col3 BETWEEN 67 AND 95 OR col0 < 46)

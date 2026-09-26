@@ -1,0 +1,1 @@
+SELECT ALL - 97 + + 28 * + 78 AS col0, + 60 col1

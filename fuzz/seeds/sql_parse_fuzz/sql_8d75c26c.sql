@@ -1,0 +1,1 @@
+SELECT DISTINCT ( + col1 ) * - cor0.col1 * + col1 + + 74 * - cor0.col0 - col2 FROM tab0 AS cor0

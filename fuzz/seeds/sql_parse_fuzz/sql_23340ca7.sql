@@ -1,0 +1,1 @@
+SELECT variant_comparator(NULL::VARIANT) IS NULL

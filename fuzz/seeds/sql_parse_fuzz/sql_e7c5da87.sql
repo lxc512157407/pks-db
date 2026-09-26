@@ -1,0 +1,1 @@
+CREATE TABLE t_ret_log (id INTEGER, old_val INTEGER, new_val INTEGER)

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(11,3562,7022.60,'gdrwn',9223,7263.26,'lhean')

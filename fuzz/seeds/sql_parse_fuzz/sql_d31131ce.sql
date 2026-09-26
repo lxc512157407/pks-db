@@ -1,0 +1,1 @@
+SELECT DISTINCT 79 * COALESCE ( - 77, + COUNT ( * ), - CAST ( 50 AS INTEGER ) + - + 68 * - 56 + + COUNT ( ALL - 41 ) ) AS col0

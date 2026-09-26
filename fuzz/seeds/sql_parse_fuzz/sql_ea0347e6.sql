@@ -1,0 +1,1 @@
+SELECT - 74 DIV + MAX( DISTINCT + col0 ) AS col1 FROM tab1 AS cor0

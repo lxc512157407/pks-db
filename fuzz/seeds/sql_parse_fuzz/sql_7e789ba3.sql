@@ -1,0 +1,1 @@
+SELECT ( 67 ) FROM tab0

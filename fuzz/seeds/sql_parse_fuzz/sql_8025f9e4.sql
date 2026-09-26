@@ -1,0 +1,1 @@
+SELECT DISTINCT - ( - 91 ) - - 41 - + + ( + - ( 90 ) ) * + CAST ( NULL AS INTEGER )

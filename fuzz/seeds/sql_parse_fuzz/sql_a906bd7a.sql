@@ -1,0 +1,1 @@
+SELECT + 6 + - + 26 AS col2 FROM tab1

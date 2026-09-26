@@ -1,0 +1,1 @@
+INSERT INTO attach_transaction.integers VALUES (42)

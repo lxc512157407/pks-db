@@ -1,0 +1,1 @@
+SELECT {FUN}(s, -4, 4) FROM strings

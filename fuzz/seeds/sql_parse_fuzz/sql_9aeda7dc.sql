@@ -1,0 +1,1 @@
+SELECT + 58 AS col1 FROM tab0, tab0 AS cor0, tab1 AS cor1

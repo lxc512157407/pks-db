@@ -1,0 +1,1 @@
+select list_skewness ([1,2])

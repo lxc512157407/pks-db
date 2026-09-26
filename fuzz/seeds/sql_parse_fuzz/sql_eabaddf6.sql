@@ -1,0 +1,1 @@
+SELECT col0 * + 31 + + col2 FROM tab2

@@ -1,0 +1,1 @@
+CREATE TABLE multiples (s VARCHAR, f VARCHAR)

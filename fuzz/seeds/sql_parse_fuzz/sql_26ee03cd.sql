@@ -1,0 +1,1 @@
+SELECT SUM( ALL 53 ) AS col0

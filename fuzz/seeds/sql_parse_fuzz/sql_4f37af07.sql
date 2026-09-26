@@ -1,0 +1,1 @@
+SELECT COUNT ( * ) AS col0 FROM tab2 AS cor0 WHERE col0 NOT IN ( col1 + 7 * + col2 )

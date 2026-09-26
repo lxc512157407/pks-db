@@ -1,0 +1,1 @@
+SELECT 45 + - - 35 AS col0 FROM tab2 WHERE NOT - col1 * - 51 IS NULL

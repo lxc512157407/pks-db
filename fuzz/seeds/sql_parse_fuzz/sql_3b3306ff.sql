@@ -1,0 +1,1 @@
+SELECT DISTINCT - + 45 + col2 FROM tab0 AS cor0

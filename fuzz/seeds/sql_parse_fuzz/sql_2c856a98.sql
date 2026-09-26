@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/test_dsdgen_ro.db' AS dsdgentest (READ_ONLY)

@@ -1,0 +1,1 @@
+INSERT INTO tbl_deser_scan SELECT range FROM range(100000)

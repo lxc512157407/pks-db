@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(5,536,296.82,'yupzz',994,200.11,'mlrdp')

@@ -1,0 +1,1 @@
+SELECT pk FROM tab3 WHERE (col1 > 571.50 AND (col0 > 155) AND col4 > 543.46 OR col0 > 692 AND col4 BETWEEN 96.22 AND 707.58 AND ((col0 < 855 AND col4 > 0.8 OR col0 IN (210,344,940,361,361,408) OR ((col0 <= 470))))) ORDER BY 1

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(59,7300,4114.32,'puzin',1393,1675.93,'poluo')

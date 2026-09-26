@@ -1,0 +1,1 @@
+SELECT - MIN ( + 81 ) + + - 0 AS col0

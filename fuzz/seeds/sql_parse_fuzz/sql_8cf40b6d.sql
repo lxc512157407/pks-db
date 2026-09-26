@@ -1,0 +1,1 @@
+PRAGMA profiling_output = '{TEST_DIR}/cp_first.json'

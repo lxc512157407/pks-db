@@ -1,0 +1,1 @@
+SELECT 26 + + - MIN ( ALL - 96 ) AS col1

@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE col4 = 19.55 ORDER BY 1

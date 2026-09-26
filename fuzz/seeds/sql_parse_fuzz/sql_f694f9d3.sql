@@ -1,0 +1,1 @@
+SELECT DISTINCT + COUNT( ALL - - 36 ) FROM tab2 AS cor0

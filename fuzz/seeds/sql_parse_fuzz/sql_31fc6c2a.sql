@@ -1,0 +1,1 @@
+SELECT ALL - - COUNT ( DISTINCT + 88 ) FROM tab0 AS cor0

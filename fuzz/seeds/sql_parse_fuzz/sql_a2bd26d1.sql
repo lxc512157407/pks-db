@@ -1,0 +1,1 @@
+SELECT ALL - col0 / cor0.col1 AS col2 FROM tab0 AS cor0

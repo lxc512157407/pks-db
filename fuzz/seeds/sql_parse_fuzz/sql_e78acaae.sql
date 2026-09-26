@@ -1,0 +1,1 @@
+SELECT + col1 - - CAST( NULL AS SIGNED ) + + + ( col1 ) FROM tab0 WHERE - + 22 IS NULL

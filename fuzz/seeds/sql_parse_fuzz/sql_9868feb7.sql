@@ -1,0 +1,1 @@
+SELECT DISTINCT 31 + - ( + 91 ) - - - 14 * + + 10 / COUNT ( * ) AS col1

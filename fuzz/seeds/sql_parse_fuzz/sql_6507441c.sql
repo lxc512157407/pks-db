@@ -1,0 +1,1 @@
+SELECT DISTINCT 20 + + - 11 + ( 59 ) * - col0 FROM tab1

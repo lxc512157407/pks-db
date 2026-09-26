@@ -1,0 +1,1 @@
+SELECT second(ts), second(ts::TIMESTAMP) FROM timestamps

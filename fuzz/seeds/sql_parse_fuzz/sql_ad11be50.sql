@@ -1,0 +1,1 @@
+SELECT ALL + - COUNT ( * ) * 93 FROM tab1 cor0

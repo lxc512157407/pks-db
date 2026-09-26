@@ -1,0 +1,1 @@
+SELECT DISTINCT - col0 * + 75 * + + 27 FROM tab2

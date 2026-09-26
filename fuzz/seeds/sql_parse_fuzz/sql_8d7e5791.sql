@@ -1,0 +1,1 @@
+SELECT LIST(42) FROM list_data

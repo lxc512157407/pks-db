@@ -1,0 +1,1 @@
+SELECT - COUNT( * ) * + 91 * + - MAX( + 14 ) AS col1

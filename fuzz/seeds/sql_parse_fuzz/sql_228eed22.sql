@@ -1,0 +1,1 @@
+SELECT - ( 18 ) * - tab2.col1 AS col2 FROM tab2 GROUP BY tab2.col1

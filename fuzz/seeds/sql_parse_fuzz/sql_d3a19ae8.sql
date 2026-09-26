@@ -1,0 +1,1 @@
+SELECT ( + CAST ( NULL AS REAL ) ), + ( - - 9 ) AS col2

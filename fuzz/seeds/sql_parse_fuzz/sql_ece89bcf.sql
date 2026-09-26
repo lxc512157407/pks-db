@@ -1,0 +1,1 @@
+SELECT ( + 49 ) * 44 - - COUNT ( DISTINCT + 67 ) + - NULLIF ( - - 10, - NULLIF ( 68, + COUNT ( * ) * + 92 + + 77 - NULLIF ( 65, - 4 ) ) ) * 15

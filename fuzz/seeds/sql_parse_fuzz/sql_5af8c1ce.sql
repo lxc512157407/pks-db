@@ -1,0 +1,1 @@
+SELECT col2 + col1 / + 87 + 5 AS col2 FROM tab0

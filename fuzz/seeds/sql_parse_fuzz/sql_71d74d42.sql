@@ -1,0 +1,1 @@
+SELECT CAST ( NULL AS INTEGER ) - + 85 col0 FROM tab0

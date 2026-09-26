@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(14,140,175.77,'uxqec',631,757.94,'iaamx')

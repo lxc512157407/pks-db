@@ -1,0 +1,1 @@
+SELECT DISTINCT ( - COUNT( * ) ) * - + 33 FROM tab1

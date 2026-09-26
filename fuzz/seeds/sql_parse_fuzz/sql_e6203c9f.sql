@@ -1,0 +1,1 @@
+SELECT json_deep_merge('"hello"', 'null')

@@ -1,0 +1,1 @@
+SELECT corr(b,a) FROM (values (1e301, 0), (-1e301, 0)) tbl(a,b)

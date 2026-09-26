@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX idx_list_3 ON tbl ((u_list.bool))

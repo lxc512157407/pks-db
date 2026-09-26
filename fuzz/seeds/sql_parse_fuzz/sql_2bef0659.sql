@@ -1,0 +1,1 @@
+explain select * from '{TEST_DIR}/points.parquet' where g && 'POLYGON((5000 5000, 10000 5000, 10000 10000, 5000 10000, 5000 5000))'

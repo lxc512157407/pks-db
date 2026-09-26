@@ -1,0 +1,1 @@
+INSERT INTO pair_left_rowid_s VALUES (0, 0)

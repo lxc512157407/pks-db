@@ -1,0 +1,1 @@
+EXPLAIN ANALYZE SELECT count(*) FROM hours_ts WHERE hour(ts) = 12

@@ -1,0 +1,1 @@
+select * from read_csv_auto('{DATA_DIR}/csv/dirty_line.csv',  skip = 1)

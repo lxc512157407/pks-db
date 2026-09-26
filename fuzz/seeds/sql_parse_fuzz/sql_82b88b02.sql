@@ -1,0 +1,1 @@
+SELECT pk FROM tab1 WHERE NOT ((col0 > 5 AND col4 < 1.46 AND col3 <= 3 AND (((col0 <= 2 AND ((col3 > 2 OR col1 IN (0.65,5.48,6.60) AND (col1 < 7.35) AND ((col3 < 0) OR (((col1 > 5.97)))) OR col1 >= 4.0))) AND col4 IN (1.62,7.48,3.46,8.30,1.17))) AND (col1 > 5.40) AND col4 = 2.53))

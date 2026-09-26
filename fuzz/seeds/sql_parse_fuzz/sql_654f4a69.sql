@@ -1,0 +1,1 @@
+SELECT ALL col1 + 62 FROM tab2 cor0

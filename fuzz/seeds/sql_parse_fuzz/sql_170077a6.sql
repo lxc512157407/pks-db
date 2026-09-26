@@ -1,0 +1,1 @@
+SELECT DISTINCT col0 AS col5 FROM tab1 WHERE NOT NULL NOT IN ( + + 28 * + col3 )

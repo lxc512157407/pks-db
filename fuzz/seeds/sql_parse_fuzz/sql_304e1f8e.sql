@@ -1,0 +1,1 @@
+select count(*) from a,b where i <> j

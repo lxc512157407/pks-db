@@ -1,0 +1,1 @@
+SELECT 57 + tab1.col0 DIV - tab1.col0 FROM tab1

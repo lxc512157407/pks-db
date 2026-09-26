@@ -1,0 +1,1 @@
+SELECT DISTINCT + col0 * 59 / - col0 + col0 FROM tab1

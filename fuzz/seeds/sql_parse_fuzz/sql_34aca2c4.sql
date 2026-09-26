@@ -1,0 +1,1 @@
+INSERT INTO t1 VALUES(231,468,97,414,795,'table tn1 row 2')

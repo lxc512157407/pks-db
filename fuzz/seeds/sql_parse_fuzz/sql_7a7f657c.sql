@@ -1,0 +1,1 @@
+SELECT DISTINCT - ( COUNT( * ) ) col0 FROM tab2 WHERE ( NULL ) IS NULL

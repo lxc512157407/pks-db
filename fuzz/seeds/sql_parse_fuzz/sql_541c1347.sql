@@ -1,0 +1,1 @@
+ATTACH '{TEST_DIR}/read_duckdb_virt{dbindex}.db' AS rd

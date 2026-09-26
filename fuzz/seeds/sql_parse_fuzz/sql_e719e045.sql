@@ -1,0 +1,1 @@
+select variant_keys(a, []) from struct_cast_data()

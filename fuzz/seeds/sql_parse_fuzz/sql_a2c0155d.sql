@@ -1,0 +1,1 @@
+insert or replace into t_offset values (1, 111, 10, 20)

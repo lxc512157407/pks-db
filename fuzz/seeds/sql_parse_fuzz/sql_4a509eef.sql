@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE (15.44 > col1 AND 29 < col0) AND 61 <= col3

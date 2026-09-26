@@ -1,0 +1,1 @@
+SELECT col2 * + ( + 84 ) FROM tab2

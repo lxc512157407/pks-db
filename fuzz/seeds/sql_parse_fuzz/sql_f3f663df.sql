@@ -1,0 +1,1 @@
+SELECT list_where(['2021-08-20'::TIMESTAMP_S], [true])

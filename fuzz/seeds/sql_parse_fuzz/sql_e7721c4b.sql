@@ -1,0 +1,1 @@
+SELECT + CAST( - 15 AS SIGNED ) + - col2 FROM tab1 AS cor0 GROUP BY cor0.col2

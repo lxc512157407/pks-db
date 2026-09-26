@@ -1,0 +1,1 @@
+COPY test3 TO '{TEST_DIR}/part' (FORMAT PARQUET, PARTITION_BY (a), overwrite_or_ignore TRUE, FILENAME_PATTERN "leading_{uuid}_trailing")

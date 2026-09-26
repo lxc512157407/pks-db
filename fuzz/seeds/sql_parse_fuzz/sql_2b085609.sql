@@ -1,0 +1,1 @@
+select '100'::bignum = 100::bignum

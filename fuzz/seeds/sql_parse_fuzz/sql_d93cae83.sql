@@ -1,0 +1,1 @@
+PIVOT (FROM range(10)) ON range USING sum(range), sum(range)

@@ -72,11 +72,13 @@ jobs:
         target:
           - approx_cache_fuzz
           - auth_parse_fuzz
+          - batch_decode_fuzz
           - bitcask_opseq_fuzz
           - bitcask_record_fuzz
           - bitcask_row_fuzz
           - bitcask_table_opseq_fuzz
           - compact_value_fuzz
+          - compound_eval_fuzz
           - config_toml_fuzz
           - copy_rewrite_fuzz
           - distributed_parse_fuzz
@@ -86,17 +88,21 @@ jobs:
           - fulltext_tokenize_fuzz
           - graph_embedding_fuzz
           - journal_replay_fuzz
+          - mapping_plan_fuzz
+          - mcp_batch_fuzz
           - operation_fromstr_fuzz
           - pax_block_fuzz
           - pax_compress_fuzz
           - pax_multitable_opseq_fuzz
           - pax_opseq_fuzz
           - persist_codec_fuzz
+          - pgwire_frame_fuzz
           - rbac_authz_fuzz
           - secure_record_fuzz
           - sm9_key_fuzz
           - spatial_pksr_fuzz
           - sql_parse_fuzz
+          - update_op_fuzz
           - v3_scan_fuzz
           - vector_quant_fuzz
           - vector_vec0_fuzz
@@ -164,7 +170,9 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # 周日深度模糊测试：全部 32 个真实 target × ASan（阻断级，无 || true）。
+  # 周日深度模糊测试：全部 38 个真实 target × ASan（阻断级，无 || true）。
+  # 2026-09-25 补线 6 个 09-18 新增 target（batch_decode/compound_eval/mapping_plan/
+  # mcp_batch/pgwire_frame/update_op）——此前矩阵停留在 32 未跟上 fuzz/Cargo.toml 增量。
   # 不用 MSan：Rust std 未提供 MSan-instrumented 标准库，GH runner 上不可靠。
   # 2026-09-17 实效化修复：
   # - 独立 concurrency 组（与 push/schedule smoke 分开），避免周日深跑中途被 push cancel
@@ -185,11 +193,13 @@ jobs:
         target:
           - approx_cache_fuzz
           - auth_parse_fuzz
+          - batch_decode_fuzz
           - bitcask_opseq_fuzz
           - bitcask_record_fuzz
           - bitcask_row_fuzz
           - bitcask_table_opseq_fuzz
           - compact_value_fuzz
+          - compound_eval_fuzz
           - config_toml_fuzz
           - copy_rewrite_fuzz
           - distributed_parse_fuzz
@@ -199,17 +209,21 @@ jobs:
           - fulltext_tokenize_fuzz
           - graph_embedding_fuzz
           - journal_replay_fuzz
+          - mapping_plan_fuzz
+          - mcp_batch_fuzz
           - operation_fromstr_fuzz
           - pax_block_fuzz
           - pax_compress_fuzz
           - pax_multitable_opseq_fuzz
           - pax_opseq_fuzz
           - persist_codec_fuzz
+          - pgwire_frame_fuzz
           - rbac_authz_fuzz
           - secure_record_fuzz
           - sm9_key_fuzz
           - spatial_pksr_fuzz
           - sql_parse_fuzz
+          - update_op_fuzz
           - v3_scan_fuzz
           - vector_quant_fuzz
           - vector_vec0_fuzz

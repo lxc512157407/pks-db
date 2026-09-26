@@ -1,0 +1,1 @@
+SELECT col0 / col1 + col2 * col1 + col2 * - 8 FROM tab2 AS cor0

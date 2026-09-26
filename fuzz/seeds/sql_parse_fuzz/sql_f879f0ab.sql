@@ -1,0 +1,1 @@
+SELECT COUNT(*), COUNT(i), MIN(i), MAX(i), SUM(i) FROM integers

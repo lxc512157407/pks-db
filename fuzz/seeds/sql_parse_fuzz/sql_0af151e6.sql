@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(69,614,87.40,'sdzeu',135,74.66,'rudin')

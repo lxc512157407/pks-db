@@ -1,0 +1,1 @@
+SELECT DISTINCT - MAX ( DISTINCT col0 ) + 82 FROM tab1 AS cor0

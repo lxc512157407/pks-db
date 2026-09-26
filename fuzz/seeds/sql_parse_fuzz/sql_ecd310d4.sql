@@ -1,0 +1,1 @@
+SELECT 66, COUNT( * ) AS col0 FROM tab0

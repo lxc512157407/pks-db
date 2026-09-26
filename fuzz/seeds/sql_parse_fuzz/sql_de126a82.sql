@@ -1,0 +1,1 @@
+SELECT - COUNT( * ) AS col2 FROM tab1 WHERE 55 < + 10 + - col3

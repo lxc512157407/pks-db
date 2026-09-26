@@ -1,0 +1,1 @@
+UPDATE t_col SET other = 200 WHERE id = 1

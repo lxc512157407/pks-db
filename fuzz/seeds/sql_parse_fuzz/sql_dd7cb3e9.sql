@@ -1,0 +1,1 @@
+SELECT - 8 AS col0, - 35 AS col2

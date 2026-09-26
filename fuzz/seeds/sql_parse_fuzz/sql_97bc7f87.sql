@@ -1,0 +1,1 @@
+SELECT DISTINCT - COUNT( ALL - col1 ) * - 32 * MIN( ALL + col0 ) - 77 FROM tab1 AS cor0

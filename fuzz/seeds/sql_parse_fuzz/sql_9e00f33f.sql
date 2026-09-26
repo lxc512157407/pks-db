@@ -1,0 +1,1 @@
+SELECT DISTINCT + - CAST ( NULL AS REAL ) * - + col2 AS col1 FROM tab0 cor0

@@ -1,0 +1,1 @@
+SELECT + - cor0.col2 / col2 FROM tab0 AS cor0

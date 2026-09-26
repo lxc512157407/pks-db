@@ -1,0 +1,1 @@
+SELECT 34 AS col2, ( - 88 ) AS col0

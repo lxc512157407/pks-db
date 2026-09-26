@@ -1,0 +1,1 @@
+SELECT DISTINCT col1 + 14 DIV - col0 + - col1 FROM tab1 AS cor0

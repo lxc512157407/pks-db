@@ -1,0 +1,1 @@
+SELECT pk FROM tab0 WHERE (col3 IN (48,1,75,50)) AND (col3 > 25 AND col3 IS NULL AND (col0 > 86))

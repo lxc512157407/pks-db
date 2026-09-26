@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(7,765,485.54,'plazu',803,422.72,'rtrat')

@@ -1,0 +1,1 @@
+SELECT ALL - + MIN ( 48 )

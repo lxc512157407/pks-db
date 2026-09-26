@@ -1,0 +1,1 @@
+SELECT - CAST( 30 AS SIGNED ) col2 FROM tab1 AS cor0

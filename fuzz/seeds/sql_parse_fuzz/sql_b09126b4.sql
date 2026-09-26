@@ -1,0 +1,1 @@
+select LTRIM(a) FROM strings

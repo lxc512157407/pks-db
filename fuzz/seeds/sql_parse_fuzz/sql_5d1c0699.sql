@@ -1,0 +1,1 @@
+SELECT substring_grapheme('S̈a', 1, 1)

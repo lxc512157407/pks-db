@@ -1,0 +1,1 @@
+SELECT pk, col0 FROM tab1 WHERE ((col1 >= 650.19 AND (col3 > 15) AND ((col1 >= 812.39) OR (((col0 > 20 AND col0 >= 727))) OR (col3 IS NULL) AND ((col0 = 4))) AND ((col0 IN (271,204,155,556,576,393))))) ORDER BY 1 DESC,2

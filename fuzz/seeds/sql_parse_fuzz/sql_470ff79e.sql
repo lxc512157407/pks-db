@@ -1,0 +1,1 @@
+SELECT + col1 DIV 35 + + 80 FROM tab1

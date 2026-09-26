@@ -1,0 +1,1 @@
+SELECT SUM ( ALL - ( - - 61 ) ) AS col1

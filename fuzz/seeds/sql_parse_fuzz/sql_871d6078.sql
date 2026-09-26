@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(27,917,726.70,'odftp',480,820.65,'hlznr')

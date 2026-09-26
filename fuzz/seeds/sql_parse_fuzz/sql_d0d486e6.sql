@@ -1,0 +1,4 @@
+SELECT i, v, sum(v) OVER (ORDER BY i RANGE BETWEEN -1 FOLLOWING AND 1 FOLLOWING) 
+FROM issue10855
+----
+Out of Range Error: Invalid RANGE FOLLOWING value

@@ -1,0 +1,1 @@
+SELECT ALL - + 77 / - 10 - + + 31 * - col0 + - col2 AS col1 FROM tab2 AS cor0

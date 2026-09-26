@@ -1,0 +1,1 @@
+SELECT ( - + MAX( - + col1 ) ) * - 48 + COUNT( * ) FROM tab1

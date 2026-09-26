@@ -1,0 +1,1 @@
+SELECT NULLIF ( 51, COUNT ( * ) ) AS col2

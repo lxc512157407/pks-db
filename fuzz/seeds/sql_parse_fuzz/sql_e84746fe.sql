@@ -1,0 +1,1 @@
+INSERT INTO CustomerTable VALUES (1, 100), (2, 0)

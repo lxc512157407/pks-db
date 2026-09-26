@@ -1,0 +1,1 @@
+SELECT DISTINCT + 6 + MAX ( + 65 ) + + COUNT ( * ) / - + CAST ( ( - 16 ) AS INTEGER ) AS col1

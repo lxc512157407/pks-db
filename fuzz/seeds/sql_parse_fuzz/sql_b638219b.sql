@@ -1,0 +1,1 @@
+SELECT - + COALESCE ( 58, + 95 DIV 99 DIV MIN( DISTINCT + + 49 ) ) AS col1

@@ -1,0 +1,1 @@
+INSERT INTO tab0 VALUES(88,268,424.29,'lacfg',153,75.20,'tyktu')

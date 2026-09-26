@@ -1,0 +1,1 @@
+SELECT count(*) FROM substring_pruning WHERE substr(s, 1, 2) > 'p3'

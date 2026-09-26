@@ -1,0 +1,1 @@
+SELECT {'x': 'duck'} >= {'x': 'duck'}

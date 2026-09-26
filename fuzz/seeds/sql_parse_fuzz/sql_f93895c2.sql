@@ -1,0 +1,2 @@
+INSERT INTO tbl VALUES (999, 4), (1000, 5)
+----

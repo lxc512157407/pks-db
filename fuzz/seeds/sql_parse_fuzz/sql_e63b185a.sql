@@ -1,0 +1,1 @@
+select distinct i::{int_type}::bignum = i::bignum from range(-100, 0) t(i)

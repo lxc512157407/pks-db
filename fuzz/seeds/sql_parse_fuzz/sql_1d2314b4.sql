@@ -1,0 +1,1 @@
+SELECT ALL col0 AS col2 FROM tab0 GROUP BY col0, col0

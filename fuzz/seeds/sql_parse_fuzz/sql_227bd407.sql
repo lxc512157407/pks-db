@@ -1,0 +1,1 @@
+SELECT unnest([[1, 2], [3, 4]]::int[2][2], recursive:=true)
