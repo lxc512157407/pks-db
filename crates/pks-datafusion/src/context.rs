@@ -154,6 +154,26 @@ impl PksSessionContext {
             ),
         );
 
+        // BATCH-43（语料战役 B41v2 三分法定矿）：MySQL 类型兼容桥接——BIT 列
+        // 算术（a+0 探针 52 条）/数值列 IS TRUE/FALSE 真值断言（15 条）/
+        // LIKE 数值左操作数（4 条）。**BATCH-49 对拍修正：挂 Analyzer 段**
+        // （type_coercion 之前）——首版挂 optimizer 段（simplify 之前），
+        // 但 "Cannot coerce arithmetic Binary + Int64" 在 analyzer 的
+        // type_coercion 就报错，optimizer 规则永远轮不到（68 条实锤）。
+        // 保守边界：只改写 DF 必然报错的组合，合法表达式零动作。
+        let mut analyzer_rules = builder.clone().build().analyzer().rules.clone();
+        let tc_at = analyzer_rules
+            .iter()
+            .position(|r| r.name() == "type_coercion")
+            .unwrap_or(analyzer_rules.len());
+        analyzer_rules.insert(
+            tc_at,
+            std::sync::Arc::new(
+                crate::datafusion::mysql_type_bridge::MysqlCompatTypeBridge,
+            ),
+        );
+        let builder = builder.with_analyzer_rules(analyzer_rules);
+
         builder
             .with_optimizer_rules(logical_rules)
             .with_physical_optimizer_rules(rules)
@@ -230,6 +250,107 @@ impl PksSessionContext {
     ///
     /// Phase 4 优化：先查 `table_exist` 再 clone，避免热路径（每次 `sql()` 都调用）上
     /// 对已注册表的冗余 clone。
+    /// BATCH-49：BIT 算术文本桥（实例侧薄封装——Bytes 列集来自
+    /// entity_graph catalog，纯文本变换委托 mysql_type_bridge）。
+    /// BATCH-49：BIT 算术文本桥（实例侧薄封装——列型来自 entity_graph
+    /// catalog，纯文本变换委托 mysql_type_bridge）。
+    /// 49R-🟠-17 升级：**语句级消歧**——按语句 FROM 子句引用的表解析
+    /// 列型（全库并集 + 同名跳过对 varbinary.slt 这类"同文件内 a 列
+    /// 既是 VARBINARY 又是 INT"的场景过保守，9 条 Bytes 位运算漏桥）。
+    /// FROM 解析在文本层近似（最后一个 FROM 后的裸词/逗号表清单），
+    /// 多表 JOIN 取并集、解析失败回退全库消歧口径。
+    fn rewrite_bit_arith_text(&self, sql: &str) -> String {
+        // 1. 全库列型映射：表名 → (bytes 列集, 非 bytes 列集)
+        let mut table_cols: std::collections::HashMap<String, (Vec<String>, Vec<String>)> =
+            std::collections::HashMap::new();
+        for e in self.entity_graph.iter() {
+            let entry = table_cols
+                .entry(e.key().to_ascii_lowercase())
+                .or_insert_with(|| (Vec::new(), Vec::new()));
+            for f in e.value().fields.iter() {
+                if matches!(f.field_type, crate::entity::FieldType::Bytes) {
+                    entry.0.push(f.name.clone());
+                } else {
+                    entry.1.push(f.name.clone());
+                }
+            }
+        }
+        // 2. 语句 FROM 表名提取（近似：全部 FROM 后首个词，含反引号剥离）
+        let mut tables: Vec<String> = Vec::new();
+        let bytes = sql.as_bytes();
+        let n = bytes.len();
+        let mut i = 0usize;
+        while i + 4 <= n {
+            if bytes[i..i + 4].eq_ignore_ascii_case(b"from ") {
+                let before_ok = i == 0
+                    || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                if before_ok {
+                    let mut j = i + 4;
+                    while j < n && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let s = j;
+                    while j < n
+                        && (bytes[j].is_ascii_alphanumeric()
+                            || bytes[j] == b'_'
+                            || bytes[j] == b'`')
+                    {
+                        j += 1;
+                    }
+                    if j > s {
+                        let t = sql[s..j].trim_matches('`').to_ascii_lowercase();
+                        if !t.is_empty() && t != "dual" {
+                            tables.push(t);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        // 3. 语句级列集：引用表的 Bytes 列并集 − 引用表的非 Bytes 列；
+        //    无引用表/表不在 catalog → 回退全库消歧口径
+        let bytes_cols: Vec<String> = if tables.is_empty() {
+            Self::all_disambiguated(&table_cols)
+        } else {
+            let mut bytes_all: Vec<String> = Vec::new();
+            let mut non_all: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
+            let mut known = false;
+            for t in &tables {
+                if let Some((b, nb)) = table_cols.get(t) {
+                    known = true;
+                    bytes_all.extend(b.iter().cloned());
+                    non_all.extend(nb.iter().cloned());
+                }
+            }
+            if !known {
+                Self::all_disambiguated(&table_cols)
+            } else {
+                bytes_all.retain(|c| !non_all.contains(c));
+                bytes_all.sort();
+                bytes_all.dedup();
+                bytes_all
+            }
+        };
+        crate::datafusion::mysql_type_bridge::rewrite_bit_arith_text_sql(sql, &bytes_cols)
+    }
+
+    /// 全库消歧口径（语句级解析失败时回退）：Bytes 列并集 − 非 Bytes 列。
+    fn all_disambiguated(
+        table_cols: &std::collections::HashMap<String, (Vec<String>, Vec<String>)>,
+    ) -> Vec<String> {
+        let mut bytes_all: Vec<String> = Vec::new();
+        let mut non_all: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (_, (b, nb)) in table_cols.iter() {
+            bytes_all.extend(b.iter().cloned());
+            non_all.extend(nb.iter().cloned());
+        }
+        bytes_all.retain(|c| !non_all.contains(c));
+        bytes_all.sort();
+        bytes_all.dedup();
+        bytes_all
+    }
+
     pub fn register_all(&self) -> datafusion::common::Result<()> {
         for entry in self.entity_graph.iter() {
             if self.ctx.table_exist(entry.key())? {
@@ -331,7 +452,15 @@ impl PksSessionContext {
             // 表函数无别名列名对齐（DuckDB range 口径）先于 DATE±INTERVAL 升型——
             // 两者作用面不相交，顺序无语义耦合；ORDER BY ALL 同层（AST 改写+渲染）；
             // COPY TO 选项方言 + COPY FROM Arrow/Parquet/CSV 重写 + read_csv 命名参数剥离（UDTF 只收路径参数）
-            let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(sql);
+            // BATCH-49：BIT 算术文本桥（catalog 感知——Bytes 列集来自
+            // entity_graph，故挂实例侧而非 parser.rs 纯文本家族）。挂**链首**
+            //（位串改写之前）：② 位串规则须匹配原始 b'...' 前缀形态——经
+            // 位串改写后与普通字符串常量 '101' 同形异义（b'101'+0=5 vs
+            // '101'+0=101），前缀是唯一区分。该面在 SqlToRel 求类型即炸、
+            // analyzer/optimizer 规则层不可达——文本预处理层是唯一挂点
+            //（三层探针实录见 mysql_type_bridge.rs 头）
+            let s = self.rewrite_bit_arith_text(sql);
+            let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(&s);
             let s = crate::sql_compat::parser::rewrite_order_by_all(&s);
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
@@ -344,7 +473,11 @@ impl PksSessionContext {
             // CAST AS DATETIME/UCASE）先于 DATE±INTERVAL——两者作用面不相交
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
             let s = crate::sql_compat::parser::rewrite_match_against(&s);
-            crate::sql_compat::parser::rewrite_date_interval_elevation(&s)
+            let s = crate::sql_compat::parser::rewrite_date_interval_elevation(&s);
+            // BATCH-49：重复投影名消重（MySQL 允许重复别名/同推导名并列，
+            // DF validate_unique_names 在 SqlToRel 即拒——规则层不可达，
+            // 文本层唯一挂点；仅动重复项，正常语句零动作）
+            crate::datafusion::mysql_type_bridge::dedup_projection_names(&s)
         };
         #[cfg(feature = "sql-compat")]
         crate::sql_compat::parser::depth_guard(&sql).map_err(datafusion::error::DataFusionError::Plan)?;
@@ -379,7 +512,15 @@ impl PksSessionContext {
         // 深度防护（DoS）：见 sql() 同款注释——DF 内置 parser 递归下降爆栈防护
         #[cfg(feature = "sql-compat")]
         let sql = {
-            let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(sql);
+            // BATCH-49：BIT 算术文本桥（catalog 感知——Bytes 列集来自
+            // entity_graph，故挂实例侧而非 parser.rs 纯文本家族）。挂**链首**
+            //（位串改写之前）：② 位串规则须匹配原始 b'...' 前缀形态——经
+            // 位串改写后与普通字符串常量 '101' 同形异义（b'101'+0=5 vs
+            // '101'+0=101），前缀是唯一区分。该面在 SqlToRel 求类型即炸、
+            // analyzer/optimizer 规则层不可达——文本预处理层是唯一挂点
+            //（三层探针实录见 mysql_type_bridge.rs 头）
+            let s = self.rewrite_bit_arith_text(sql);
+            let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(&s);
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
             let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
@@ -389,7 +530,11 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
             let s = crate::sql_compat::parser::rewrite_match_against(&s);
-            crate::sql_compat::parser::rewrite_date_interval_elevation(&s)
+            let s = crate::sql_compat::parser::rewrite_date_interval_elevation(&s);
+            // BATCH-49：重复投影名消重（MySQL 允许重复别名/同推导名并列，
+            // DF validate_unique_names 在 SqlToRel 即拒——规则层不可达，
+            // 文本层唯一挂点；仅动重复项，正常语句零动作）
+            crate::datafusion::mysql_type_bridge::dedup_projection_names(&s)
         };
         #[cfg(feature = "sql-compat")]
         crate::sql_compat::parser::depth_guard(&sql)
@@ -1048,6 +1193,16 @@ impl PksSessionContext {
         ctx.register_udf(create_maketime_udf().expect("maketime_udf"));
         ctx.register_udf(create_addtime_udf().expect("addtime_udf"));
         ctx.register_udf(create_subtime_udf().expect("subtime_udf"));
+        // BATCH-43（语料战役）：MySQL 日期三新员
+        ctx.register_udf(create_from_days_udf().expect("from_days_udf"));
+        ctx.register_udf(create_sysdate_udf().expect("sysdate_udf"));
+        ctx.register_udf(create_curdate_udf().expect("curdate_udf"));
+        // BATCH-49：BIT 算术文本桥的值语义件（rewrite_bit_arith_text 产出
+        // 的 SQL 按名引用 bin_to_num——必须会话可解析）
+        ctx.register_udf(crate::datafusion::mysql_type_bridge::bin_to_num_udf());
+        // BATCH-49R：Bytes 字节串位运算件（③ atom 对改写按名引用
+        // bytes_bitop——VARBINARY 按字节 & | ^，短侧左补零）
+        ctx.register_udf(crate::datafusion::mysql_type_bridge::bytes_bitop_udf());
         // time/date/timestamp（MySQL 口径日期时间抽取/拼合；BATCH-21）
         ctx.register_udf(create_time_udf().expect("time_udf"));
         ctx.register_udf(create_date_udf().expect("date_udf"));
@@ -1919,5 +2074,66 @@ mod context_foreign_lifecycle_r15e_tests {
         let c = PksSessionContext::new_with_runtime(&db, rt);
         // 自定义 runtime 通道构造的上下文 SQL 可用
         assert!(c.session_context().table_exist("__nope__").is_ok(), "session 可响应查询");
+    }
+}
+
+// ========================================================================
+// BATCH-49 上帝视角自审补：文本桥同名列冲突消歧回归。
+// ========================================================================
+#[cfg(test)]
+mod b49_bit_bridge_scope_tests {
+    use crate::context::PksSessionContext;
+    use crate::engine::PksDb;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+    use std::sync::Arc;
+
+    fn table(name: &str, a_type: FieldType, extra_bytes_col: bool) -> EntityDef {
+        let mut fields = vec![FieldDef {
+            name: "pk".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }];
+        fields.push(FieldDef {
+            name: "a".into(),
+            field_type: a_type,
+            ..Default::default()
+        });
+        if extra_bytes_col {
+            fields.push(FieldDef {
+                name: "b".into(),
+                field_type: FieldType::Bytes,
+                ..Default::default()
+            });
+        }
+        EntityDef {
+            table_name: name.into(),
+            fields,
+            ..Default::default()
+        }
+    }
+
+    /// 表 bx 的 a 是 Bytes、表 ni 的 a 是 Int64——同名列冲突时整名跳过
+    /// 桥接（否则 `select a+0 from ni` 被误桥成 BIN_TO_NUM('123') →
+    /// NULL，静默错值比报错危险）；无冲突的 Bytes 列 b 不受牵连。
+    #[test]
+    fn bit_arith_bridge_skips_ambiguous_column_names() {
+        let db = Arc::new(PksDb::open_memory().expect("open"));
+        db.create_table(table("bx", FieldType::Bytes, true)).expect("create bx");
+        db.create_table(table("ni", FieldType::I64, false)).expect("create ni");
+        let c = PksSessionContext::new(&db);
+        // 冲突列 a：ni 侧的合法 Int64 算术零动作
+        assert_eq!(
+            c.rewrite_bit_arith_text("select a+0 from ni"),
+            "select a+0 from ni",
+            "同名冲突列必须跳过桥接（静默错值防线）"
+        );
+        // 无冲突 Bytes 列 b：桥正常
+        assert_eq!(
+            c.rewrite_bit_arith_text("select b+0 from bx"),
+            "select BIN_TO_NUM(CAST(b AS TEXT))+0 from bx",
+            "无冲突 Bytes 列桥接不受消歧牵连"
+        );
     }
 }

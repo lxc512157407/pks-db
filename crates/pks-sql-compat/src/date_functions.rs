@@ -1398,6 +1398,19 @@ mod mysql_date_family {
 
     /// makedate(year, dayofyear)：两位年按 MySQL 规则折算（<70 → 20xx，70-99 → 19xx）。
     /// doy 超出当年天数 → NULL（如平年 366）。
+    /// from_days(n)（BATCH-43）：MySQL 天数序（0000-01-01 起算）→ 日期文本。
+    /// 目标内部纪元是 1970-01-01 起算——偏移 719528 天（1970-01-01 的
+    /// MySQL 序号）。越界（早于 1600 支持下限/超 9999）→ NULL。
+    pub(super) fn from_days_of(n: Option<i64>) -> Option<String> {
+        let n = n?;
+        let epoch_days = n.checked_sub(719_528)?;
+        // i64→i32 域守卫（BATCH-49 评审）：极端 n 的 `as i32` 静默截断会产出
+        // 错日期而非 NULL——与"越界→NULL"声明一致，先显式拒域外值
+        let ed = i32::try_from(epoch_days).ok()?;
+        let (y, m, d) = target_days_to_ymd(ed).ok()?;
+        Some(format!("{y:04}-{m:02}-{d:02}"))
+    }
+
     pub(super) fn makedate_of(year: Option<i64>, doy: Option<i64>) -> Option<String> {
         let mut y = year?;
         if y < 0 || y > 9999 {
@@ -1490,6 +1503,9 @@ impl MysqlDateFamilyUdf {
             "maketime" => &[3],
             "timestamp" => &[1, 2],
             "time" | "date" => &[1],
+            // BATCH-43：三新员（sysdate/curdate 无参；from_days 单参）
+            "sysdate" | "curdate" => &[0],
+            "from_days" => &[1],
             "datediff" | "timediff" | "makedate" | "addtime" | "subtime" => &[2],
             _ => &[2],
         }
@@ -1548,11 +1564,11 @@ impl ScalarUDFImpl for MysqlDateFamilyUdf {
         }
         use datafusion::arrow::array::{Int64Array, StringArray};
         use mysql_date_family::{
-            addsubtime_of, date_of, datediff_of, makedate_of, maketime_of, materialize_rows,
-            sv_to_i64, sv_to_string, time_of, timediff_of, timestamp_of,
+            addsubtime_of, date_of, datediff_of, from_days_of, makedate_of, maketime_of,
+            materialize_rows, sv_to_i64, sv_to_string, time_of, timediff_of, timestamp_of,
         };
         let rows = materialize_rows(&args)?;
-        let len = rows[0].len();
+        let len = if rows.is_empty() { 1 } else { rows[0].len() };
         match self.ret {
             DateFamilyRet::Int64 => {
                 // 仅 datediff 走 Int64 出参
@@ -1589,6 +1605,49 @@ impl ScalarUDFImpl for MysqlDateFamilyUdf {
                                 None
                             };
                             makedate_of(y, d)
+                        }
+                        // BATCH-43：from_days(n)（MySQL 天数序 → 日期）
+                        "from_days" => {
+                            let n = sv_to_i64(&rows[0][i]);
+                            from_days_of(n)
+                        }
+                        // BATCH-43：sysdate()——本进程墙钟（MySQL 语义=语句
+                        // 执行时刻；与 NOW() 的固定语句开始时刻在 SLT 断言
+                        // 面无差，NOW()-SYSDATE() 恒 0 级断言即 sleep(1) 场景
+                        // 专属，语料该面本就 error 标签）。输出对齐 family 的
+                        // Utf8 文本通道：'YYYY-MM-DD hh:mm:ss'。
+                        "sysdate" => {
+                            use std::time::{SystemTime, UNIX_EPOCH};
+                            let secs = SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .map(|d| d.as_secs() as i64)
+                                .unwrap_or(0);
+                            let days = (secs.div_euclid(86_400)) as i32;
+                            let rem = secs.rem_euclid(86_400);
+                            match target_days_to_ymd(days) {
+                                Ok((y, m, d)) => Some(format!(
+                                    "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+                                    rem / 3600,
+                                    (rem % 3600) / 60,
+                                    rem % 60
+                                )),
+                                Err(_) => None,
+                            }
+                        }
+                        // BATCH-43：curdate()——当日日期文本（'YYYY-MM-DD'）
+                        "curdate" => {
+                            use std::time::{SystemTime, UNIX_EPOCH};
+                            let secs = SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .map(|d| d.as_secs() as i64)
+                                .unwrap_or(0);
+                            let days = (secs.div_euclid(86_400)) as i32;
+                            match target_days_to_ymd(days) {
+                                Ok((y, m, d)) => {
+                                    Some(format!("{y:04}-{m:02}-{d:02}"))
+                                }
+                                Err(_) => None,
+                            }
                         }
                         "maketime" => {
                             let h = sv_to_i64(&rows[0][i]);
@@ -1684,6 +1743,31 @@ pub fn addtime_udf() -> ScalarUDF {
 pub fn subtime_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
         "subtime",
+        DateFamilyRet::Utf8,
+    ))
+}
+
+// BATCH-43：MySQL 日期三新员（语料战役 B41v2 三分法定矿）
+#[cfg(feature = "datafusion-integration")]
+pub fn from_days_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "from_days",
+        DateFamilyRet::Utf8,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn sysdate_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "sysdate",
+        DateFamilyRet::Utf8,
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn curdate_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new(
+        "curdate",
         DateFamilyRet::Utf8,
     ))
 }
@@ -1906,5 +1990,21 @@ mod time_extract_family_tests {
         assert_eq!(time_of(None), None);
         assert_eq!(date_of(None), None);
         assert_eq!(timestamp_of(None, None), None);
+    }
+
+    /// BATCH-49 评审回归钉：from_days 的 MySQL 天数序语义 + i32 域守卫
+    /// （原 `epoch_days as i32` 对极端 n 静默截断产错值，修后域外→NULL）。
+    #[test]
+    fn from_days_of_forms() {
+        use super::mysql_date_family::from_days_of;
+        // MySQL 基准：TO_DAYS('1970-01-01')=719528；FROM_DAYS(730669)='2000-07-03'
+        //（MySQL 官方文档示例值）
+        assert_eq!(from_days_of(Some(719_528)), Some("1970-01-01".into()));
+        assert_eq!(from_days_of(Some(730_669)), Some("2000-07-03".into()));
+        assert_eq!(from_days_of(Some(0)), None); // 0000-01-01 前，低于 1600 支持下限
+        // i32 域外（BATCH-49）：n 超域不再静默截断产错日期
+        assert_eq!(from_days_of(Some(i64::from(i32::MAX) + 719_528 + 1)), None);
+        assert_eq!(from_days_of(Some(i64::MIN)), None);
+        assert_eq!(from_days_of(None), None);
     }
 }

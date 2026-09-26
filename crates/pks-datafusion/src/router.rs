@@ -424,9 +424,17 @@ impl PksSqlRouter {
             tracing::debug!(sql, "SQL AST 缓存命中，复用解析结果");
             // 使用缓存的AST，跳过解析步骤
             let stmt = Some(&*cached_ast); // Arc<Statement> -> &Statement
-            // 继续原有流程
-            let write_scope = stmt.and_then(write_invalidation_for_stmt);
-            let result = self.route(sql, stmt).await?;
+            // 继续原有流程（失败路径先失效再传错，BATCH-45，见下方第 3 步注释）
+            let write_scope = stmt
+                .and_then(write_invalidation_for_stmt)
+                .or_else(|| super::router_utils::copy_scope_from_text(sql));
+            let result = match self.route(sql, stmt).await {
+                Ok(r) => r,
+                Err(e) => {
+                    self.apply_invalidation(write_scope);
+                    return Err(e);
+                }
+            };
             self.apply_invalidation(write_scope);
             return Ok(result);
         }
@@ -451,7 +459,19 @@ impl PksSqlRouter {
             .or_else(|| super::router_utils::copy_scope_from_text(sql));
 
         // 3. 路由执行（简单→DSQP，复杂/失败→DataFusion）
-        let result = self.route(sql, stmt).await?;
+        // BATCH-45：写语句执行失败也必须失效缓存——失败前存储状态可能已变
+        // （DDL 半程、分布式部分提交等），`?` 早退会让 SELECT 命中失效前
+        // 快照返回旧值（b45 探针断言①钉死）。注：最初归因"DSQP 半程写入
+        // （persist_insert_batch 撞键前同批行已落库）"已被 B47 探针证伪
+        // （混合批撞键后 pk 集不变，语句原子成立）——本失效是防御性正确，
+        // 不依赖该机制。BATCH-49 评审勘误注释。
+        let result = match self.route(sql, stmt).await {
+            Ok(r) => r,
+            Err(e) => {
+                self.apply_invalidation(write_scope);
+                return Err(e);
+            }
+        };
 
         // 4. 写/DDL 成功 → 失效（无重复解析）
         self.apply_invalidation(write_scope);
@@ -510,6 +530,64 @@ impl PksSqlRouter {
                     }
                 }
                 return Ok(RouteResult::DataFusion(vec![]));
+            }
+
+            // SET 会话变量 no-op 拦截（2026-09-26，MTR 语料三分法挂账收编：
+            // v14+tidb 两台账 30 处）。此前 SET 直落 DataFusion，其 SET 只认
+            // 自家 `datafusion.execution.*` 命名空间——MySQL 系语句一律报错：
+            // `SET [SESSION] TRANSACTION ISOLATION LEVEL X` → "SetTransaction
+            // not implemented"；`SET transaction_read_only=0` → "could not
+            // find config namespace"。收编语义：隔离级别/只读等事务修饰按
+            // no-op 接受（引擎事务模型不受这些提示影响，与 DuckDB 对未知
+            // session 变量的宽松面一致），白名单会话变量静默接受。
+            if let Statement::Set(set) = stmt {
+                use sqlparser::ast::Set;
+                let accepted = match set {
+                    // SET [SESSION|LOCAL] TRANSACTION ISOLATION LEVEL ... / READ ONLY
+                    Set::SetTransaction { .. } => true,
+                    // SET var = value：变量名（去 @@/点路径首段）在白名单
+                    Set::SingleAssignment { variable, .. } => {
+                        let name = variable
+                            .0
+                            .last()
+                            .and_then(|p| p.as_ident())
+                            .map(|i| i.value.to_ascii_lowercase())
+                            .unwrap_or_default();
+                        matches!(
+                            name.as_str(),
+                            "transaction_read_only"
+                                | "tx_read_only"
+                                | "transaction_isolation"
+                                | "tx_isolation"
+                                | "autocommit"
+                                | "sql_mode"
+                                | "sql_safe_updates"
+                                | "sql_select_limit"
+                                | "sql_notes"
+                                | "sql_warnings"
+                                | "foreign_key_checks"
+                                | "unique_checks"
+                                | "character_set_client"
+                                | "character_set_results"
+                                | "character_set_connection"
+                                | "collation_connection"
+                                | "time_zone"
+                                | "wait_timeout"
+                                | "interactive_timeout"
+                                | "net_read_timeout"
+                                | "net_write_timeout"
+                                | "max_execution_time"
+                                | "group_concat_max_len"
+                                | "innodb_lock_wait_timeout"
+                        )
+                    }
+                    _ => false,
+                };
+                if accepted {
+                    tracing::debug!(sql, "SET 会话变量 no-op 接受");
+                    return Ok(RouteResult::DataFusion(vec![]));
+                }
+                // 不在收编面 → 原路径落 DataFusion（保持既有报错行为，不吞未知面）
             }
 
             // ALTER TABLE → Plan52 实现（RENAME TABLE / RENAME COLUMN / ADD COLUMN）
@@ -810,6 +888,12 @@ impl PksSqlRouter {
                             Adt::Float32 | Adt::Float64 | Adt::Float16 => FieldType::F64,
                             Adt::Boolean => FieldType::Bool,
                             Adt::Utf8 | Adt::LargeUtf8 | Adt::Utf8View => FieldType::String,
+                            // BATCH-49R：Binary 族 → Bytes（原落 String 兜底——
+                            // CTAS 复制 BIT/VARBINARY 表时列型丢失，后续
+                            // a+0 探针变 Utf8+Int64 错，type_bit 259/268/340
+                            // 实锤；与 arrow_conv/schema.rs:115 的映射对齐）
+                            Adt::Binary | Adt::LargeBinary | Adt::BinaryView
+                            | Adt::FixedSizeBinary(_) => FieldType::Bytes,
                             Adt::Date32 => FieldType::Date,
                             Adt::Timestamp(_, _) => FieldType::Timestamp,
                             Adt::Decimal128(_, _) | Adt::Decimal256(_, _) => FieldType::Decimal { precision: 38, scale: 9 },
@@ -1280,6 +1364,7 @@ impl PksSqlRouter {
 #[cfg(test)]
 mod cost_routing_tests {
     use super::*;
+    use crate::auth::{Principal, scope_principal};
     use crate::entity::{EntityDef, FieldDef, FieldType};
     use crate::protocol::{DsqpOperation, DsqpRequest};
     use serde_json::json;
@@ -1326,6 +1411,304 @@ mod cost_routing_tests {
         }
 
         db
+    }
+
+    /// B47 探针：DROP TABLE 后幽灵行检查（delete/10000 差集溯源）
+    /// 双向撕裂统一根因候选：第二轮 INSERT（新表）从 pk=2347 起撞键
+    /// ——新表空表不撞键，撞的是 DROP 未清的幽灵行。
+    #[tokio::test]
+    async fn b47_probe_drop_table_ghost_rows() {
+        use crate::auth::{Principal, scope_principal};
+        use crate::entity::{EntityDef, FieldDef, FieldType};
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        db.create_table(EntityDef {
+            table_name: "g".into(),
+            fields: vec![
+                FieldDef { name: "pk".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        }).expect("create");
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        let exec = |sql: &'static str| {
+            scope_principal(Some(Principal::super_admin("b47")), async { router.execute(sql).await })
+        };
+        // 批量写入 100 行（触发批量通道），然后 DROP + 重建 + 单行 INSERT 同 pk
+        for i in 0..100 {
+            exec(Box::leak(format!("INSERT INTO g VALUES ({i}, {i})").into_boxed_str())).await.expect("ins");
+        }
+        exec("DROP TABLE g").await.expect("drop");
+        db.create_table(EntityDef {
+            table_name: "g".into(),
+            fields: vec![
+                FieldDef { name: "pk".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        }).expect("recreate");
+        let r = exec("INSERT INTO g VALUES (5, 55)").await;
+        eprintln!("B47-GHOST 重插同 pk 结果: {:?}", r.as_ref().map(|_| "Ok").map_err(|e| e.to_string()));
+        assert!(r.is_ok(), "新表重插 pk=5 必须成功（空表无幽灵行）: {r:?}");
+        let rows = exec("SELECT pk, v FROM g").await.expect("rows");
+        eprintln!("B47-GHOST 全表: {}", route_rows(&rows));
+        // COUNT 双跑：同一 SQL 第二次（AST/执行缓存命中路径）vs 不同形 SQL
+        let c1 = exec("SELECT COUNT(*) FROM g").await.expect("c1");
+        eprintln!("B47-GHOST count(*) #1: {}", route_rows(&c1));
+        // 变体查询撤注：WHERE pk>=0 形态踩空表 non-nullable 既有怪癖
+        // （Arrow InvalidArgumentError，与幽灵行无关，不在此混淆断言）
+        // 存储侧直查绕过 DF：用 SUM 聚合替代 COUNT 对比
+        let s1 = exec("SELECT SUM(1) FROM g").await.expect("s1");
+        eprintln!("B47-GHOST SUM(1): {}", route_rows(&s1));
+    }
+
+    /// B45 探针：重复主键 INSERT 报错后的半程写入检查
+    /// （index/delete/10000 残留行非确定性——全量跑 5184/单文件 5171——
+    /// 假设：Duplicate primary key 报错时行已入 storage 未回滚）
+    #[tokio::test]
+    async fn b45_probe_dup_pk_insert_rollback() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        db.create_table(EntityDef {
+            table_name: "t".into(),
+            fields: vec![
+                FieldDef { name: "pk".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::String, ..Default::default() },
+            ],
+            ..Default::default()
+        })
+        .expect("create_table");
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        // RBAC fail-closed：与 runner 同模式 super_admin 执行（探针测回滚非权限）
+        let exec = |sql: &'static str| {
+            scope_principal(Some(Principal::super_admin("b45-probe")), async {
+                router.execute(sql).await
+            })
+        };
+
+        exec("INSERT INTO t VALUES (1, 'a')").await.expect("insert1");
+        let r = exec("INSERT INTO t VALUES (1, 'dup')").await;
+        eprintln!("B45-DUP insert2 result: {:?}", r.as_ref().map(|_| "Ok(?)").map_err(|e| e.to_string()));
+        let cnt = exec("SELECT COUNT(*) FROM t").await.expect("count");
+        eprintln!("B45-DUP count after dup insert: {}", route_rows(&cnt));
+        // 重复插入 10 次放大信号
+        for _ in 0..10 {
+            let _ = exec("INSERT INTO t VALUES (1, 'dup')").await;
+        }
+        let cnt = exec("SELECT COUNT(*) FROM t").await.expect("count2");
+        eprintln!("B45-DUP count after 11 dup inserts: {}", route_rows(&cnt));
+
+        // B45 关键场景：多值行 INSERT 批次，批内与已有行冲突——冲突点之后
+        // 的同批新行（3,4,5）是否落库（半程写入检查；语料 delete/10000 的
+        // INSERT 均为多值行形态，残留 51 行的强嫌疑路径）
+        let r = exec("INSERT INTO t VALUES (3,'c'),(1,'dup'),(4,'d'),(5,'e')").await;
+        eprintln!("B45-BATCH mixed insert result: {:?}", r.as_ref().map(|_| "Ok").map_err(|e| e.to_string()));
+        let cnt = exec("SELECT COUNT(*) FROM t").await.expect("count3");
+        let n = match &cnt {
+            RouteResult::Dsqp(r) => r.data.first().and_then(|m| m.values().next().cloned()).and_then(|v| v.as_i64()),
+            RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => {
+                use datafusion::arrow::array::AsArray;
+                b.first().and_then(|batch| batch.column(0).as_primitive::<datafusion::arrow::datatypes::Int64Type>().iter().next().flatten())
+            }
+            _ => None,
+        };
+        // BATCH-45 断言①（缓存污染修复）：失败写语句后的 SELECT 不得命中
+        // 失效前快照——无论半程写入语义如何裁决，读到的必须是存储实时状态
+        assert!(n.is_some(), "count(*) 必须可解出数值: {cnt:?}");
+        eprintln!("B45-BATCH count after mixed batch = {n:?}（缓存修复后=存储实态）");
+
+        // BATCH-47 断言②（语句原子性契约）：混合批撞键报错后 pk 集必须不变。
+        // B47 修正：原"半程写入 count=4"系算术归因错误（4=1+后续干净批 3 行，
+        // 读数时机混淆）；缓存修复后实时 count=1。原子性钉死为契约防回归。
+        let pks = exec("SELECT pk FROM t").await.expect("pk-set");
+        let pk_set: Vec<String> = match &pks {
+            RouteResult::Dsqp(r) => r
+                .data
+                .iter()
+                .map(|m| {
+                    m.values()
+                        .next()
+                        .map(|v| v.to_string())
+                        .unwrap_or_default()
+                })
+                .collect(),
+            other => vec![route_rows(other)],
+        };
+        eprintln!("B47-ATOMIC pk set after mixed-batch error: {pk_set:?}");
+        assert_eq!(
+            pk_set,
+            vec!["1".to_string()],
+            "混合批报错后 pk 集必须保持 [1]（语句原子性）: {pk_set:?}"
+        );
+
+        // 场景 B：无冲突大批（应全落）
+        let r = exec("INSERT INTO t VALUES (10,'x'),(11,'y'),(12,'z')").await;
+        eprintln!("B45-BATCH clean batch result: {:?}", r.as_ref().map(|_| "Ok").map_err(|e| e.to_string()));
+        let cnt = exec("SELECT COUNT(*) FROM t").await.expect("count4");
+        eprintln!("B45-BATCH count after clean batch (期望随上一步结果): {}", route_rows(&cnt));
+    }
+
+    /// BATCH-44 探针：sqlite mismatch 三形态引擎行为实证
+    /// （slt-ledger-night-sqlite 明细的三个 top 模板，引擎返回 vs SQLite 语义）
+    #[tokio::test]
+    async fn b44_probe_sqlite_mismatch_forms() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        db.create_table(EntityDef {
+            table_name: "tab0".into(),
+            fields: vec![
+                FieldDef { name: "pk".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
+                FieldDef { name: "col0".into(), field_type: FieldType::I64, ..Default::default() },
+                FieldDef { name: "col1".into(), field_type: FieldType::F64, ..Default::default() },
+                FieldDef { name: "col2".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef { name: "col3".into(), field_type: FieldType::I64, ..Default::default() },
+                FieldDef { name: "col4".into(), field_type: FieldType::F64, ..Default::default() },
+                FieldDef { name: "col5".into(), field_type: FieldType::String, ..Default::default() },
+            ],
+            ..Default::default()
+        })
+        .expect("create_table");
+        let storage = db.storage();
+        // slt_good_0.test 的真实 tab0 全 10 行（index/random/10 语料原数据）
+        let rows: [(i64, f64, &str, i64, f64, &str); 10] = [
+            (698, 169.42, "apdbu", 431, 316.15, "sqvis"),
+            (538, 676.36, "fuqeu", 514, 685.97, "bgwrq"),
+            (90, 205.26, "yrrzx", 123, 836.88, "kpuhc"),
+            (620, 864.8, "myrdv", 877, 820.98, "oxkuv"),
+            (754, 677.3, "iofrg", 67, 665.49, "bzqba"),
+            (107, 710.19, "lhfro", 286, 504.28, "kwwsg"),
+            (904, 193.16, "eozui", 48, 698.55, "ejyzs"),
+            (606, 650.64, "ovmce", 417, 962.43, "dvkbh"),
+            (535, 18.11, "ijika", 630, 489.63, "hpnyu"),
+            (501, 776.40, "cvygg", 725, 75.5, "etlyv"),
+        ];
+        for (i, (c0, c1, c2, c3, c4, c5)) in rows.into_iter().enumerate() {
+            let data = HashMap::from([
+                ("pk".to_string(), json!(i as i64)),
+                ("col0".to_string(), json!(c0)),
+                ("col1".to_string(), json!(c1)),
+                ("col2".to_string(), json!(c2)),
+                ("col3".to_string(), json!(c3)),
+                ("col4".to_string(), json!(c4)),
+                ("col5".to_string(), json!(c5)),
+            ]);
+            storage.insert("tab0", i as i64, data).expect("insert");
+        }
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+
+        // 形态 1：一元加列引用（+col 恒等；本测试 tab0 10 行全非空 → 10 行；
+        // 语料 pinned 期望"3 行"系生成器环境行数，B44 台账已归语料错）
+        // BATCH-49：探针升级为值断言（SQLite 实跑口径逐形态钉死）
+        let r = router
+            .execute("SELECT ALL col2 FROM tab0 WHERE + col0 IS NOT NULL")
+            .await
+            .expect("exec1");
+        let p1 = route_rows(&r);
+        eprintln!("B44-P1 routes={:?} rows={}", route_kind(&r), p1);
+        assert!(p1.starts_with("10 rows: "), "P1 +col0 IS NOT NULL 恒真 → 10 行: {p1}");
+
+        // 形态 2：NOT NULL IS NOT NULL（NOT(false)=true → 全表 10 行；
+        // sqlparser 树根=NOT，见 parser.rs b44 探针的 AST 断言）
+        let r = router
+            .execute("SELECT col2 AS col2 FROM tab0 WHERE NOT NULL IS NOT NULL")
+            .await
+            .expect("exec2");
+        let p2 = route_rows(&r);
+        eprintln!("B44-P2 routes={:?} rows={}", route_kind(&r), p2);
+        assert!(p2.starts_with("10 rows: "), "P2 NOT(NULL IS NOT NULL)=true → 全表: {p2}");
+
+        // 形态 3：IN (+col0) 一元加在 IN 列表（逐行 col3 IN 同行 col0；
+        // 10 行数据无 col3==col0 → 0 行）
+        let r = router
+            .execute("SELECT col5 FROM tab0 WHERE (col3) IN (+col0)")
+            .await
+            .expect("exec3");
+        let p3 = route_rows(&r);
+        eprintln!("B44-P3 routes={:?} rows={}", route_kind(&r), p3);
+        assert!(p3.starts_with("0 rows"), "P3 无 col3==col0 行 → 0 行: {p3}");
+
+        // 形态 4：NOT BETWEEN NULL（三值逻辑：99>=NULL=NULL，NULL AND false=false
+        // → NOT→true 仅 col1<99 行命中；SQLite 实跑=1 行 hpnyu）
+        let r = router
+            .execute("SELECT col5 FROM tab0 WHERE ( 99 ) NOT BETWEEN ( NULL ) AND col1")
+            .await
+            .expect("exec4");
+        let p4 = route_rows(&r);
+        eprintln!("B44-P4 routes={:?} rows={}", route_kind(&r), p4);
+        assert!(
+            p4.starts_with("1 rows: ") && p4.contains("hpnyu"),
+            "P4 仅 col1=18.11 行（NULL AND false=false → true）→ 1 行 hpnyu: {p4}"
+        );
+
+        // 形态 5：拆解 BETWEEN 本体（99 BETWEEN NULL AND 18.11 → NULL AND false
+        // =false 排除；其余 NULL AND true=NULL 排除 → 0 行）
+        let r = router
+            .execute("SELECT col5 FROM tab0 WHERE 99 BETWEEN ( NULL ) AND col1")
+            .await
+            .expect("exec5");
+        let p5 = route_rows(&r);
+        eprintln!("B44-P5 routes={:?} rows={}", route_kind(&r), p5);
+        assert!(p5.starts_with("0 rows"), "P5 BETWEEN NULL 无 true 行: {p5}");
+
+        // 形态 6：纯三值 OR（NULL OR col0>900：仅 904 行 true，其余 NULL → 1 行）
+        let r = router
+            .execute("SELECT col5 FROM tab0 WHERE NULL OR col0 > 900")
+            .await
+            .expect("exec6");
+        let p6 = route_rows(&r);
+        eprintln!("B44-P6 routes={:?} rows={}", route_kind(&r), p6);
+        assert!(
+            p6.starts_with("1 rows: ") && p6.contains("ejyzs"),
+            "P6 仅 col0=904 行 → 1 行 ejyzs: {p6}"
+        );
+
+        // 形态 7-12：六族引擎 bug 候选（SQLite 逐值对比，B44 深挖）
+        let probes: [(&str, &str); 6] = [
+            ("P7-6421a131", "SELECT ALL - col0, col2 AS col0 FROM tab0 WHERE - 64 NOT BETWEEN NULL AND - - col0 * + - 25 + + 96"),
+            ("P8-eaadc6b2", "SELECT - col3 col2, col5 FROM tab0 AS cor0 WHERE NOT ( NOT col5 IS NOT NULL )"),
+            ("P9-1774b201", "SELECT ALL - ( - 24 ) + - 10 + - 36 + + col3 AS col0, col2 col1 FROM tab0 AS cor0 WHERE NOT - 1 BETWEEN - col0 AND - col3 * 26"),
+            ("P10-3e5b7a20", "SELECT ALL + 98, col2 FROM tab0 WHERE NOT + 56 >= col0"),
+            ("P11-c28bfbaa", "SELECT CAST ( NULL AS INTEGER ), col2 AS col2 FROM tab0 AS cor0 WHERE NULL IS NULL"),
+            ("P12-599841a1", "SELECT ALL col2 AS col0, + 24 AS col4 FROM tab0 WHERE NULL IS NULL"),
+        ];
+        for (tag, sql) in probes {
+            let r = router.execute(sql).await.expect(tag);
+            eprintln!("B44-{tag} routes={:?} rows={}", route_kind(&r), route_rows(&r));
+        }
+    }
+
+    fn route_kind(r: &RouteResult) -> String {
+        match r {
+            RouteResult::Dsqp(_) => "Dsqp".to_string(),
+            RouteResult::DataFusion(_) => "DataFusion".to_string(),
+            other => format!("{other:?}").chars().take(30).collect(),
+        }
+    }
+
+    fn route_rows(r: &RouteResult) -> String {
+        match r {
+            RouteResult::Dsqp(resp) => {
+                let n = resp.data.len();
+                let sample: Vec<String> = resp
+                    .data
+                    .iter()
+                    .take(12)
+                    .map(|m| {
+                        m.values()
+                            .map(|v| v.to_string())
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .collect();
+                format!("{n} rows: {sample:?}")
+            }
+            RouteResult::DataFusion(batches) => {
+                use datafusion::arrow::util::pretty::pretty_format_batches;
+                let n: usize = batches.iter().map(|b| b.num_rows()).sum();
+                let pretty = pretty_format_batches(batches)
+                    .map(|s| s.to_string().replace('\n', " || "))
+                    .unwrap_or_else(|e| format!("fmt err {e}"));
+                format!("{n} rows: {pretty}")
+            }
+            _ => "?".to_string(),
+        }
     }
 
     /// 探针 4（2026-09-13）：inf 字符串 cast 缺陷复现——
@@ -2432,5 +2815,42 @@ mod ctas_ndjson_null_tests {
         assert_eq!(lines[1], "{\"l\":[1]}");
         assert_eq!(lines[2], "{}", "null List 槽位输出空对象（字段缺失）——真_bug #8 根因");
         assert_eq!(lines[3], "{\"l\":[3]}");
+    }
+
+    /// 2026-09-26 回归锚（MTR 语料三分法 SET 挂账收编，两台账 30 处）：
+    /// MySQL 系 SET 会话语句此前直落 DataFusion 报 "SetTransaction not
+    /// implemented" / "could not find config namespace"——现按 no-op 接受。
+    /// 不在白名单的未知变量保持原 DF 报错路径（不吞未知面）。
+    /// （本模块 use 面窄，依赖局部引入）
+    #[tokio::test]
+    async fn set_session_statements_noop_accepted() {
+        use crate::PksSqlRouter;
+        use crate::auth::{Principal, scope_principal};
+        use crate::engine::PksDb;
+        use std::sync::Arc;
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+
+        for sql in [
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+            "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+            "SET TRANSACTION READ ONLY",
+            "SET transaction_read_only = 0",
+            "SET SESSION autocommit = 1",
+            "SET sql_mode = 'STRICT_TRANS_TABLES'",
+        ] {
+            scope_principal(Some(Principal::super_admin("set-repro")), async {
+                let r = router.execute(sql).await;
+                assert!(r.is_ok(), "SET no-op 面应接受: {sql} -> {:?}", r.err());
+            })
+            .await;
+        }
+
+        // 未知变量：保持既有 DataFusion 报错（收编面不越权）
+        scope_principal(Some(Principal::super_admin("set-repro")), async {
+            let r = router.execute("SET definitely_not_a_real_var = 1").await;
+            assert!(r.is_err(), "未知变量不吞——保持 DF 原报错路径");
+        })
+        .await;
     }
 }

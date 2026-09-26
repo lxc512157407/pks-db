@@ -70,6 +70,13 @@ pub struct PaxStreamTableWriter {
     bloom_tmp: Option<BufWriter<File>>,
     /// bloom 临时文件路径
     bloom_tmp_path: std::path::PathBuf,
+    /// 二十九期：聚类键（entity.cluster_by）。Some = push_row 行进缓冲、
+    /// finish 时按该列排序后统一落块（bulk 聚类物化——zone map 收紧，
+    /// 日期窗剪枝 8×）。None = 原流式直写。内存界 = 全表行（bulk 物化
+    /// 场景；运行时增量聚类需 run-based 存储，登记未来）。
+    cluster_by: Option<String>,
+    /// 二十九期：聚类模式的行缓冲（push_row 暂存，finish 排序落块）
+    cluster_rows: Vec<(i64, Vec<Value>)>,
 }
 
 impl PaxStreamTableWriter {
@@ -177,6 +184,8 @@ impl PaxStreamTableWriter {
             stats_tmp_paths,
             bloom_tmp,
             bloom_tmp_path: path.with_extension("pax.idx.bloom.tmp"),
+            cluster_by: entity.cluster_by.clone(),
+            cluster_rows: Vec::new(),
         })
     }
 
@@ -196,6 +205,27 @@ impl PaxStreamTableWriter {
             .iter()
             .map(|f| map.get(&f.name).cloned().unwrap_or(Value::Null))
             .collect();
+        // 二十九期：聚类模式下行进缓冲（不攒块直写），finish 时按
+        // cluster_by 排序后统一走 build_block_from_values 落块。
+        // BATCH-49 评审防御：聚类内存界 = 全表行（JSON 行 ×N），无上限时
+        // 大 SF bulk 物化直接 OOM 全机——行数超限报 InvalidData（物化失败
+        // 优于 OOM）。默认 10_000_000（SF=10 的 6M 行已验证路径不受影响），
+        // PKS_CLUSTER_BUFFER_MAX_ROWS 可调；更大规模需外部排序（BATCH-15
+        // 三十期登记未来）。env 经 OnceLock 缓存，不占逐行热路径。
+        if self.cluster_by.is_some() {
+            if self.cluster_rows.len() >= cluster_buffer_cap() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "pax_stream: cluster buffer {} 行达上限 {}（聚类内存界=全表行；PKS_CLUSTER_BUFFER_MAX_ROWS 可调，更大规模需外部排序——BATCH-15 三十期/BATCH-49 登记）",
+                        self.cluster_rows.len(),
+                        cluster_buffer_cap()
+                    ),
+                ));
+            }
+            self.cluster_rows.push((key, vec));
+            return Ok(());
+        }
         self.chunk.buffer.push((key, vec));
         if self.chunk.buffer.len() >= BLOCK_SIZE {
             // 直接走 PaxTable 的同一构块函数（值保真度不变），但**不过
@@ -270,6 +300,39 @@ impl PaxStreamTableWriter {
     /// 收尾：刷残余 buffer 块 → 尾部 0x00（显式无聚类键）→ 追加统计节 → fsync。
     /// 校验实际块数 == 预计算块数（total_rows 传错 = 数据集损坏，立即暴露）。
     pub fn finish(mut self) -> io::Result<u32> {
+        // 二十九期：聚类物化——缓冲行按 cluster_by 排序后灌回 chunk.buffer，
+        // 走同一构块函数（排序键取行内该列 JSON 值：Number 按数值、String 按
+        // 字典序；写侧排好 → 块级 min/max 收紧 → zone map 日期窗剪枝 8×）。
+        if let Some(cb) = self.cluster_by.as_ref() {
+            let col_idx = self
+                .entity
+                .fields
+                .iter()
+                .position(|f| &f.name == cb);
+            let ci = col_idx.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("pax_stream: cluster_by 列 {cb} 不在实体字段"),
+                )
+            })?;
+            self.cluster_rows.sort_by(|a, b| {
+                let ka = a.1.get(ci).cloned().unwrap_or(Value::Null);
+                let kb = b.1.get(ci).cloned().unwrap_or(Value::Null);
+                json_num_or_str_cmp(&ka, &kb)
+            });
+            for (key, vec) in std::mem::take(&mut self.cluster_rows) {
+                self.chunk.buffer.push((key, vec));
+                if self.chunk.buffer.len() >= BLOCK_SIZE {
+                    let block = PaxTable::build_block_from_values(
+                        &self.chunk.buffer,
+                        &self.chunk.field_names,
+                        &self.chunk.field_types,
+                    );
+                    self.chunk.buffer.clear();
+                    self.write_block(block)?;
+                }
+            }
+        }
         // 残余 < BLOCK_SIZE 行：同一构块函数直出（与 push_row 攒满路径同源）
         if !self.chunk.buffer.is_empty() {
             let block = PaxTable::build_block_from_values(
@@ -1029,5 +1092,108 @@ mod r26_idx_guards_tests {
         b4.truncate(b4.len() - 12);
         std::fs::write(&path, &b4).unwrap();
         assert!(read_pax_idx_stats(&path, 1, 1).unwrap().is_none());
+    }
+}
+
+
+/// 聚类行缓冲上限（BATCH-49 评审防御）：默认 10_000_000 行，
+/// `PKS_CLUSTER_BUFFER_MAX_ROWS` 覆盖。OnceLock 缓存——push_row 是逐行
+/// 热路径，env::var 每行一次 syscall 不可接受。
+fn cluster_buffer_cap() -> usize {
+    static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        std::env::var("PKS_CLUSTER_BUFFER_MAX_ROWS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(10_000_000)
+    })
+}
+
+/// 二十九期：聚类排序键比较（Number 统一 f64 数值序；String 字典序；
+/// 跨形态 Null 最小——与 zone map/比较语义一致）。仅物化排序用。
+fn json_num_or_str_cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    use Value::*;
+    match (a, b) {
+        (Null, Null) => Ordering::Equal,
+        (Null, _) => Ordering::Less,
+        (_, Null) => Ordering::Greater,
+        (Number(x), Number(y)) => x
+            .as_f64()
+            .unwrap_or(f64::NAN)
+            .partial_cmp(&y.as_f64().unwrap_or(f64::NAN))
+            .unwrap_or(Ordering::Equal),
+        (String(x), String(y)) => x.cmp(y),
+        (Bool(x), Bool(y)) => x.cmp(y),
+        // 跨形态：Number < String < Bool（与 serde_json 序列化稳定序一致，
+        // 仅保证排序确定性——聚类语义要求同列同型，混合属脏数据）
+        (Number(_), _) => Ordering::Less,
+        (_, Number(_)) => Ordering::Greater,
+        (String(_), _) => Ordering::Less,
+        (_, String(_)) => Ordering::Greater,
+        _ => Ordering::Equal,
+    }
+}
+
+// ========================================================================
+// BATCH-49 评审防御：聚类行缓冲上限（内存界=全表行，超限报错优于 OOM）。
+// #[serial]：cap 经 OnceLock 进程级缓存，须由本测试首次触发读取——当前仓
+// 无其它 cluster push_row 测试（无固化竞态），新增 cluster 测试时注意。
+// ========================================================================
+#[cfg(test)]
+mod b49_cluster_cap_tests {
+    use super::*;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+
+    fn cluster_entity() -> EntityDef {
+        EntityDef {
+            table_name: "b49_cap".into(),
+            cluster_by: Some("v".into()),
+            fields: vec![
+                FieldDef {
+                    name: "pk".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "v".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[serial_test::serial]
+    #[test]
+    fn cluster_buffer_cap_rejects_overflow() {
+        // unsafe 论证：#[serial] 保证无并行测试线程；产品代码只在 OnceLock
+        // 初始化时读 env，本测试是首次触发（无固化竞态）
+        unsafe { std::env::set_var("PKS_CLUSTER_BUFFER_MAX_ROWS", "2") };
+        let dir = std::env::temp_dir().join("b49_cluster_cap");
+        std::fs::create_dir_all(&dir).unwrap();
+        let pax_path = dir.join("cap.pax");
+        let entity = cluster_entity();
+        let mut w =
+            PaxStreamTableWriter::create(&pax_path, &entity, 8, CompressionAlgo::Lz4, false)
+                .unwrap();
+        let row = |k: i64| serde_json::json!({"pk": k, "v": k});
+        w.push_row(1, row(1)).unwrap();
+        w.push_row(2, row(2)).unwrap();
+        let r3 = w.push_row(3, row(3));
+        let err = r3.expect_err("第 3 行超 cap=2 必须报错（BATCH-49 防御）");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(
+            err.to_string().contains("上限"),
+            "错误须指明上限语义与可调 env: {err}"
+        );
+        unsafe { std::env::remove_var("PKS_CLUSTER_BUFFER_MAX_ROWS") };
+        drop(w);
+        let _ = std::fs::remove_file(&pax_path);
+        let _ = std::fs::remove_file(pax_path.with_extension("pax.idx"));
     }
 }

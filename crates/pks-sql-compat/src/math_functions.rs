@@ -637,6 +637,41 @@ mod repeat_udf_tests {
             ""
         );
     }
+
+    /// BATCH-49 崩溃回归钉：REPEAT(0125, 200000000) 的无界分配曾直接
+    /// abort 进程（1.2e17 字节分配失败，tidb issues.slt 实锤）——现在
+    /// 按 MySQL max_allowed_packet 语义报错（SLT expected=Error 对齐）。
+    #[test]
+    fn repeat_huge_count_errors_not_allocates() {
+        let udf = RepeatUdf::new();
+        let cvs: Vec<_> = vec![
+            ScalarValue::Int64(Some(125)),
+            ScalarValue::Int64(Some(200_000_000)),
+        ]
+        .into_iter()
+        .map(datafusion::logical_expr::ColumnarValue::Scalar)
+        .collect();
+        let r = udf.invoke_with_args(ScalarFunctionArgs {
+            args: cvs,
+            arg_fields: vec![],
+            number_rows: 1,
+            return_field: std::sync::Arc::new(
+                datafusion::arrow::datatypes::Field::new(
+                    "o",
+                    datafusion::arrow::datatypes::DataType::Utf8,
+                    true,
+                ),
+            ),
+            config_options: std::sync::Arc::new(
+                datafusion::config::ConfigOptions::default(),
+            ),
+        });
+        let err = r.expect_err("3B×2e8=600MB 超限必须报错（max_allowed_packet）");
+        assert!(
+            err.to_string().contains("max_allowed_packet"),
+            "错误须为 max_allowed_packet 语义: {err}"
+        );
+    }
 }
 
 #[cfg(all(test, feature = "datafusion-integration"))]
@@ -761,6 +796,15 @@ mod pad_udf_impl {
             Ok(DataType::Utf8)
         }
         fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+            // 零参调用防御（BATCH-43）：LPAD() 无参 → 下方 cols[0] 越界 panic
+            //（tidb-10pct builtin.slt 实锤，炸掉整个 sweep）。非法形态按
+            // 规划错误返回，语句面入 stmt_error 台账不中断。
+            if args.args.is_empty() {
+                return Err(datafusion::error::DataFusionError::Plan(format!(
+                    "{}() requires at least 1 argument",
+                    self.name()
+                )));
+            }
             let len = args
                 .args
                 .iter()
@@ -787,8 +831,12 @@ mod pad_udf_impl {
             let mut outs: Vec<Option<String>> = Vec::with_capacity(len);
             for i in 0..len {
                 // 参数（str, target_len, pad_str）
-                let sv = match &cols[0][i] {
-                    ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => s.clone(),
+                // .get(i) 防空数组越界（BATCH-43 第二刀）：零行输入时 Array
+                // 分支按 arr.len()=0 构造空列，而 len 由其他参数兜到 ≥1——
+                // tidb-10pct 复炸实锤（round2 builtin.slt，首轮修的零参防御
+                // 未覆盖此形态）
+                let sv = match cols[0].get(i) {
+                    Some(ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s))) => s.clone(),
                     _ => {
                         outs.push(None);
                         continue;
@@ -939,6 +987,22 @@ mod repeat_udf_impl {
         if n <= 0 {
             return Ok(ScalarValue::Utf8(Some(String::new())));
         }
+        // MySQL max_allowed_packet 语义（默认 64MiB）：结果超限报错而非
+        // 物化。防 DoS（BATCH-49 崩溃实证：tidb issues.slt 的
+        // REPEAT(0125, 200000000) 无界分配 → 进程 abort，SLT expected
+        // 本就是 Error）。checked_mul 防 len×n 溢出回绕成荒谬容量。
+        const REPEAT_MAX_OUT_BYTES: usize = 64 * 1024 * 1024;
+        let total = s.len().checked_mul(n as usize).ok_or_else(|| {
+            DataFusionError::Execution(
+                "repeat() count * length overflows usize".to_string(),
+            )
+        })?;
+        if total > REPEAT_MAX_OUT_BYTES {
+            return Err(DataFusionError::Execution(format!(
+                "repeat() result of {} bytes exceeds max_allowed_packet ({} bytes)",
+                total, REPEAT_MAX_OUT_BYTES
+            )));
+        }
         let mut out = String::with_capacity(s.len() * n as usize);
         for _ in 0..n {
             out.push_str(&s);
@@ -1065,28 +1129,32 @@ mod bin_udf_impl {
             Ok(DataType::Utf8)
         }
         fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
-            let values = args
-                .args
-                .iter()
-                .map(|a| match a {
-                    ColumnarValue::Scalar(s) => Ok(s.clone()),
-                    ColumnarValue::Array(arr) => {
-                        if arr.len() == 1 {
-                            ScalarValue::try_from_array(arr, 0)
-                        } else {
-                            Err(DataFusionError::Execution(
-                                "bin() supports scalar args only".to_string(),
-                            ))
-                        }
-                    }
+            // BATCH-49 修复：原实现仅支持标量且把多值 concat 进单串——
+            // `select bin(col) from 多行表` 直接 "supports scalar args only"
+            //（bug15583 语句实锤）。MySQL bin() 逐行输出二进制字符串。
+            let n = args.number_rows.max(1);
+            let first = args.args.first().cloned().unwrap_or(ColumnarValue::Scalar(
+                ScalarValue::Int64(None),
+            ));
+            let values: Vec<Option<String>> = (0..n)
+                .map(|i| {
+                    let sv = match &first {
+                        ColumnarValue::Scalar(s) => s.clone(),
+                        ColumnarValue::Array(arr) => ScalarValue::try_from_array(arr, i)
+                            .unwrap_or(ScalarValue::Null),
+                    };
+                    int_of_scalar(&sv).ok().map(|v| format!("{v:b}"))
                 })
-                .collect::<Result<Vec<_>>>()?;
-            let mut out = String::new();
-            for v in &values {
-                let n = int_of_scalar(v)?;
-                out.push_str(&format!("{n:b}"));
+                .collect();
+            if matches!(first, ColumnarValue::Scalar(_)) {
+                Ok(ColumnarValue::Scalar(ScalarValue::Utf8(
+                    values.into_iter().next().flatten(),
+                )))
+            } else {
+                Ok(ColumnarValue::Array(std::sync::Arc::new(
+                    datafusion::arrow::array::StringArray::from(values),
+                )))
             }
-            Ok(ColumnarValue::Scalar(ScalarValue::Utf8(Some(out))))
         }
     }
 }
@@ -1100,6 +1168,45 @@ mod bin_udf_tests {
     fn bin_int_forms() {
         assert_eq!(int_of_scalar(&ScalarValue::Int64(Some(5))).unwrap(), 5);
         assert_eq!(int_of_scalar(&ScalarValue::Int32(Some(255))).unwrap(), 255);
+    }
+
+    /// BATCH-49 回归钉：数组路径逐行输出（原实现 "supports scalar args
+    /// only" 直接报错——bug15583 `select bin(b) from 多行表` 实锤）。
+    #[test]
+    fn bin_array_per_row() {
+        use super::bin_udf_impl::BinUdf;
+        use datafusion::arrow::array::{Array, ArrayRef, Int64Array};
+        use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl};
+        use std::sync::Arc;
+        let udf = BinUdf::new();
+        let arr: ArrayRef = Arc::new(Int64Array::from(vec![Some(5), None, Some(255)]));
+        let out = udf
+            .invoke_with_args(ScalarFunctionArgs {
+                args: vec![ColumnarValue::Array(arr)],
+                arg_fields: vec![],
+                number_rows: 3,
+                return_field: Arc::new(
+                    datafusion::arrow::datatypes::Field::new(
+                        "o",
+                        datafusion::arrow::datatypes::DataType::Utf8,
+                        true,
+                    ),
+                ),
+                config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+            })
+            .expect("invoke");
+        match out {
+            ColumnarValue::Array(a) => {
+                let sa = a
+                    .as_any()
+                    .downcast_ref::<datafusion::arrow::array::StringArray>()
+                    .expect("string array");
+                assert_eq!(sa.value(0), "101", "bin(5)=101");
+                assert!(sa.is_null(1), "NULL 行传播");
+                assert_eq!(sa.value(2), "11111111", "bin(255)");
+            }
+            other => panic!("array 入参必须产 array: {other:?}"),
+        }
     }
 }
 
@@ -2632,9 +2739,13 @@ mod match_against_udf_impl {
             let ncols = rows.len() - 2;
             let mut outs: Vec<Option<f64>> = Vec::with_capacity(len);
             for i in 0..len {
-                let boolean = matches!(&rows[ncols + 1][i], ScalarValue::Boolean(Some(true)));
-                let query = match &rows[ncols][i] {
-                    ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => s.clone(),
+                // BATCH-43 附修：同上越界防御（短数组按 false/NULL 分支短路）
+                let boolean = matches!(
+                    rows.get(ncols + 1).and_then(|c| c.get(i)),
+                    Some(ScalarValue::Boolean(Some(true)))
+                );
+                let query = match rows.get(ncols).and_then(|c| c.get(i)) {
+                    Some(ScalarValue::Utf8(Some(s))) | Some(ScalarValue::LargeUtf8(Some(s))) => s.clone(),
                     _ => {
                         outs.push(None);
                         continue;
@@ -2643,7 +2754,18 @@ mod match_against_udf_impl {
                 let mut merged = String::new();
                 let mut any_null = false;
                 for col in &rows[..ncols] {
-                    match &col[i] {
+                    // BATCH-43 附修：数组参量长度可短于 max(len)（DF 允许标量/
+                    // 数组混参广播，本 UDF 未走 materialize 广播而是原样索引）
+                    // ——越界列按 NULL 处理（any_null），防 panic（SLT sweep
+                    // 实锤 col[i] 索引越界 panic 拦整批跑）。
+                    let cell = match col.get(i) {
+                        Some(c) => c,
+                        None => {
+                            any_null = true;
+                            continue;
+                        }
+                    };
+                    match cell {
                         ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => {
                             merged.push(' ');
                             merged.push_str(s);
@@ -3495,8 +3617,11 @@ mod fn_tail_impl {
                             64
                         };
                         bits.map(|b| {
+                            // BATCH-43：位移溢出防御——bits 为负/大数时 1<<k
+                            // 在 k≥32 或符号位 panic（tidb builtin.slt 实锤）。
+                            // k≥32 位恒为 0（u32 有效位外），负数按补码位判
                             let parts: Vec<&str> = (0..n.min(64))
-                                .map(|k| if b & (1 << k) != 0 { on.as_str() } else { off.as_str() })
+                                .map(|k| if k < 32 && (b & (1u32.wrapping_shl(k as u32))) != 0 { on.as_str() } else { off.as_str() })
                                 .collect();
                             parts.join(&sep)
                         })

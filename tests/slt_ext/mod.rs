@@ -42,6 +42,10 @@ pub struct ExtStats {
     pub unknown_directives: u32,
     /// DuckDB 专有 DDL 吞吐数（COMMENT ON / MACRO / ATTACH 族 → no-op SELECT）
     pub dialect_ddl_swallowed: u32,
+    /// 事务壳/维护命令吞吐数（CHECKPOINT/BEGIN/COMMIT/ROLLBACK——仅
+    /// DuckDB 语料根生效，BATCH-49 收窄；pg/mtr 语料的事务语句进 stmt_error
+    /// 台账如实暴露引擎无事务面）
+    pub txn_shell_swallowed: u32,
 }
 
 /// DuckDB 基础设施指令集——删行计数（无 SQL 语义等价物，或副作用无法静态模拟）。
@@ -55,8 +59,14 @@ const DROP_DIRECTIVES: &[&str] = &[
 /// 返回 `Err(reason)` = 文件级跳过（require 不满足，reason 携带原因）；
 /// `Ok((标准文本, 统计))` = 可执行。`corpus_root` 用于 include 相对路径解析。
 pub fn preprocess_ext(script: &str, corpus_root: &Path) -> Result<(String, ExtStats), String> {
+    // 事务壳吞吐仅对 DuckDB 语料根开（根路径含 "duckdb"；pg/mtr 语料的
+    // BEGIN/ROLLBACK 是真实行为断言面——见 is_txn_shell 注释）
+    let duckdb_root = corpus_root
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase().contains("duckdb"));
     let mut ctx = Ctx {
         root: corpus_root.to_path_buf(),
+        duckdb_root,
         vars: HashMap::new(),
         stats: ExtStats::default(),
         depth: 0,
@@ -73,6 +83,8 @@ pub fn preprocess_ext(script: &str, corpus_root: &Path) -> Result<(String, ExtSt
 
 struct Ctx {
     root: PathBuf,
+    /// DuckDB 语料根标记（事务壳吞吐门控，BATCH-49）
+    duckdb_root: bool,
     vars: HashMap<String, String>,
     stats: ExtStats,
     depth: u32, // include 递归深度
@@ -106,12 +118,21 @@ fn process_lines(
                 continue;
             }
             let replaced = replace_vars(ctx, raw);
-            if record_first && is_duckdb_dialect_ddl(&replaced) {
-                // DuckDB 专有 DDL（COMMENT ON / MACRO / ATTACH 族）吞吐：
-                // 引擎不支持时整文件毒化（毒化点后 query 全连坐）。替换为无害
-                // no-op 语句——`statement ok` 达成、后续 query 恢复真实计账。
+            // 吞吐判定（记录体首行=SQL 本体）：DuckDB 专有 DDL 全语料生效
+            // （这些语法只出现在 duckdb 语料）；事务壳仅 DuckDB 语料根
+            // （BATCH-49 收窄，见 is_txn_shell 注释）。两类分别计数入账。
+            let swallowed_ddl = is_duckdb_dialect_ddl(&replaced);
+            let swallowed_txn = !swallowed_ddl && ctx.duckdb_root && is_txn_shell(&replaced);
+            if record_first && (swallowed_ddl || swallowed_txn) {
+                // DuckDB 专有 DDL / 事务壳吞吐：引擎不支持时整文件毒化（毒化
+                // 点后 query 全连坐）。替换为无害 no-op 语句——`statement ok`
+                // 达成、后续 query 恢复真实计账。
                 // 只吞吐 statement 记录（query 记录首行必是 SELECT 系，不命中）。
-                ctx.stats.dialect_ddl_swallowed += 1;
+                if swallowed_ddl {
+                    ctx.stats.dialect_ddl_swallowed += 1;
+                } else {
+                    ctx.stats.txn_shell_swallowed += 1;
+                }
                 out.push("SELECT 1 -- pks-slt: dialect DDL swallowed".to_string());
             } else {
                 out.push(replaced);
@@ -142,6 +163,9 @@ fn process_lines(
                 let line = if head == "skipif" || head == "onlyif" {
                     // 剥离尾注：只在指令行本身处理（不含体行）
                     raw.split('#').next().unwrap_or(raw).trim_end().to_string()
+                } else if head == "statement" || head == "query" {
+                    // BATCH-49：duckdb 连接标签（`statement ok con1`）剥离
+                    strip_conn_label(raw)
                 } else {
                     raw.to_string()
                 };
@@ -526,6 +550,27 @@ mod tests {
     }
 
     #[test]
+    fn conn_label_stripped() {
+        // BATCH-49：duckdb 连接标签剥离（`statement ok con1` 原样透传会被
+        // sqllogictest parser 当 retry 配置报错 → 整文件 0 记录）
+        let (out, _) = super::preprocess_ext(
+            "statement ok con1\nCREATE TABLE t(i INTEGER)\n\nstatement error con2\nSELECT x FROM t\n----\n",
+            std::path::Path::new("duckdb-x"),
+        )
+        .expect("preprocess");
+        assert!(out.contains("statement ok\n"), "标签必须剥除: {out}");
+        assert!(out.contains("statement error\n"), "error 标签同剥: {out}");
+        assert!(!out.contains("con1") && !out.contains("con2"), "{out}");
+        // 防误剥：非标签尾词不动
+        let (out2, _) = super::preprocess_ext(
+            "statement ok\nSELECT 1\n",
+            std::path::Path::new("duckdb-x"),
+        )
+        .expect("preprocess2");
+        assert!(out2.contains("statement ok"), "{out2}");
+    }
+
+    #[test]
     fn deprecated_dollar_brace_var_form() {
         let src = "foreach t INT\n\nquery I\nSELECT ${t}\n----\n1\n\nendloop\n";
         let (out, _) = preprocess_ext(src, &root()).unwrap();
@@ -542,6 +587,25 @@ mod tests {
 /// 引擎均不支持；进 SQL 层=失败毒化文件。语料口径：这类语句全部
 /// `statement ok`（作者预期成功），吞吐为 no-op SELECT 后 ok 达成。
 /// 注意只匹配语句首（strip 前导空白后），不误伤字符串字面量内同名子串。
+/// BATCH-49：duckdb 连接标签剥离——`statement ok con1` / `statement error
+/// con2` 的行尾 `con\d+` 被 sqllogictest parser 当 retry 配置解析报错
+/// （整文件 0 记录 → runner 守卫 panic，add_col_transactions 实锤）。
+/// 单连接 runner 语义下剥除透传。防误剥：仅当行内已有 ≥2 词（含期望词）
+/// 且尾 token 严格为 con+数字形态。
+fn strip_conn_label(line: &str) -> String {
+    if let Some(pos) = line.rfind(char::is_whitespace) {
+        let last = line[pos..].trim();
+        let rest = line[..pos].trim_end();
+        let is_label = last.len() > 3
+            && last.starts_with("con")
+            && last[3..].bytes().all(|b| b.is_ascii_digit());
+        if is_label && rest.split_whitespace().count() >= 2 {
+            return rest.to_string();
+        }
+    }
+    line.to_string()
+}
+
 fn is_duckdb_dialect_ddl(sql: &str) -> bool {
     let s = sql.trim_start();
     let upper = s.to_ascii_uppercase();
@@ -553,5 +617,25 @@ fn is_duckdb_dialect_ddl(sql: &str) -> bool {
         || upper.starts_with("DROP MACRO")
         || upper.starts_with("DROP FUNCTION")
         || (upper.starts_with("CREATE SCHEMA ") && s.contains('.'))
+        || upper.starts_with("CALL PRAGMA_")
+}
+
+/// 事务壳/维护命令吞吐判定（BATCH-44 引入；BATCH-49 评审收窄为 **DuckDB
+/// 语料根专用**——`is_duckdb_dialect_ddl` 曾全局生效，BEGIN/COMMIT/ROLLBACK
+/// 对 pg/mtr 语料是真实行为断言面：引擎无事务面时这些语句应进 stmt_error
+/// 台账如实暴露能力缺口，全局吞吐会把缺口洗白成 statement ok）。
+/// duckdb 实锤计数：CHECKPOINT ParserError 461 / BEGIN TRANSACTION
+/// Unsupported 130。词边界匹配首词（CHECKPOINT/BEGIN/COMMIT/ROLLBACK
+/// 及 START TRANSACTION 组合），不误伤同前缀标识符。
+fn is_txn_shell(sql: &str) -> bool {
+    let s = sql.trim_start();
+    let upper = s.to_ascii_uppercase();
+    let first = upper
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(';');
+    matches!(first, "CHECKPOINT" | "BEGIN" | "COMMIT" | "ROLLBACK")
+        || (first == "START" && upper.starts_with("START TRANSACTION"))
 }
 

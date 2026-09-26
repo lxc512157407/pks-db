@@ -166,6 +166,7 @@ pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
         && !upper.contains("LCASE(")
         && !upper.contains("TIME'")
         && !sql.contains('"')
+        && !upper.contains("XOR")
     {
         return sql.to_string();
     }
@@ -406,7 +407,167 @@ pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
         out.push(ch);
         i += ch.len_utf8();
     }
-    out
+    // BATCH-49R：MySQL XOR 是**布尔**运算（布尔列/NULL 语义），DF 的
+    // BitXor 只认整数（parser_precedence 39 条 "Cannot infer common type
+    // for bitwise operation Boolean BIT_XOR Boolean" 实锤；type_coercion
+    // 在规则层之前拒绝——文本层唯一挂点）。布尔异或恒等式改写：
+    //   a XOR b  →  ((a) AND (NOT (b))) OR ((NOT (a)) AND (b))
+    // 三值逻辑等价（NULL 传播一致）；表达式面无副作用，AND/OR/NOT
+    // 重组安全。
+    rewrite_boolean_xor(&out)
+}
+
+/// 逐层消解布尔 XOR：找词边界 XOR → 取左右操作数 → 恒等式重组 → 递归
+/// （操作数原文搬运，新增 AND/OR/NOT 不产 XOR，递归必收敛）。
+fn rewrite_boolean_xor(sql: &str) -> String {
+    let bytes = sql.as_bytes();
+    let n = bytes.len();
+    let mut k = 0usize;
+    while k + 3 <= n {
+        if bytes[k..k + 3].eq_ignore_ascii_case(b"XOR") {
+            let before_ok = k == 0
+                || !(bytes[k - 1].is_ascii_alphanumeric() || bytes[k - 1] == b'_');
+            let after = k + 3;
+            let after_ok = after >= n
+                || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+            if before_ok && after_ok {
+                if let (Some((ls, le)), Some((rs, re))) =
+                    (scan_operand_before(bytes, k), scan_operand_after(bytes, after))
+                {
+                    let a = sql[ls..le].trim().to_string();
+                    let b = sql[rs..re].trim().to_string();
+                    let new_expr = format!(
+                        "(({}) AND (NOT ({}))) OR ((NOT ({})) AND ({}))",
+                        a, b, a, b
+                    );
+                    let rebuilt = format!("{}{}{}", &sql[..ls], new_expr, &sql[re..]);
+                    return rewrite_boolean_xor(&rebuilt);
+                }
+            }
+        }
+        k += 1;
+    }
+    sql.to_string()
+}
+
+/// 向左扫描一个操作数：括号配对单元或原子段（标识符/字面量/一元符号/
+/// 点），遇 AND/OR/XOR/NOT 关键字与边界符止。
+fn scan_operand_before(bytes: &[u8], xor_at: usize) -> Option<(usize, usize)> {
+    let mut i = xor_at;
+    while i > 0 && bytes[i - 1].is_ascii_whitespace() {
+        i -= 1;
+    }
+    let end = i;
+    if i == 0 {
+        return None;
+    }
+    if bytes[i - 1] == b')' {
+        let mut depth = 0i32;
+        while i > 0 {
+            i -= 1;
+            match bytes[i] {
+                b')' => depth += 1,
+                b'(' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((i, end));
+                    }
+                }
+                _ => {}
+            }
+        }
+        return None;
+    }
+    while i > 0 {
+        let c = bytes[i - 1];
+        if c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'\'' {
+            i -= 1;
+            continue;
+        }
+        if (c == b'+' || c == b'-') && i >= 2 {
+            let prev = bytes[i - 2];
+            if !(prev.is_ascii_alphanumeric() || prev == b'_' || prev == b')') {
+                i -= 1;
+                continue;
+            }
+        }
+        break;
+    }
+    // 尾词若是关键字，归还边界（操作数从词后开始）
+    let seg = &bytes[i..end];
+    let mut s = String::new();
+    for &c in seg {
+        if c.is_ascii_alphanumeric() || c == b'_' {
+            s.push(c as char);
+        } else {
+            break;
+        }
+    }
+    let upper = s.to_ascii_uppercase();
+    if upper == "AND" || upper == "OR" || upper == "XOR" || upper == "NOT" {
+        i = end - s.len();
+    }
+    if i >= end {
+        return None;
+    }
+    Some((i, end))
+}
+
+/// 向右扫描一个操作数：括号配对单元或原子段，可选 NOT/± 前缀。
+fn scan_operand_after(bytes: &[u8], from: usize) -> Option<(usize, usize)> {
+    let n = bytes.len();
+    let mut i = from;
+    while i < n && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let start = i;
+    if i >= n {
+        return None;
+    }
+    if bytes[i] == b'(' {
+        let mut depth = 0i32;
+        while i < n {
+            match bytes[i] {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((start, i + 1));
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        return None;
+    }
+    if i + 3 <= n && bytes[i..i + 3].eq_ignore_ascii_case(b"NOT") {
+        let after = i + 3;
+        if after < n && bytes[after].is_ascii_whitespace() {
+            i = after;
+            while i < n && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+        }
+    } else if bytes[i] == b'+' || bytes[i] == b'-' {
+        i += 1;
+        while i < n && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+    }
+    let atom_start = i;
+    while i < n {
+        let c = bytes[i];
+        if c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'\'' {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    if i > atom_start {
+        return Some((start, i));
+    }
+    None
 }
 
 /// MySQL `MATCH (c1[, c2...]) AGAINST ('query' [IN BOOLEAN MODE])` →
@@ -2614,6 +2775,43 @@ mod tests {
 
     use super::*;
 
+    // BATCH-44 解析验证：sqlite mismatch 两大根因的 AST 事实核查
+    // ① `NOT NULL IS NOT NULL` 的解析树归属（Not(IsNotNull(NULL)) 还是 IsNotNull(Not(NULL))）
+    // ② `+col0` 的 UnaryOp{Plus} 形态确认（改写恒等化的输入事实）
+    #[test]
+    fn b44_probe_not_is_null_and_unary_plus_ast() {
+        use sqlparser::ast::{Expr as SE, Statement, UnaryOperator};
+        let parse = |sql: &str| {
+            let dialect = sqlparser::dialect::GenericDialect {};
+            sqlparser::parser::Parser::parse_sql(&dialect, sql)
+                .expect("parse fail")
+        };
+        // ① NOT/IS 优先级
+        let stmts = parse("SELECT a FROM t WHERE NOT NULL IS NOT NULL");
+        if let Statement::Query(q) = &stmts[0] {
+            if let sqlparser::ast::SetExpr::Select(sel) = q.body.as_ref() {
+                let w = sel.selection.as_ref().expect("no where");
+                eprintln!("B44-PROBE not-is-null tree: {w:#?}");
+                match w {
+                    SE::UnaryOp { op, .. } => {
+                        assert!(matches!(op, sqlparser::ast::UnaryOperator::Not), "expect NOT at root");
+                    }
+                    other => panic!("unexpected root: {other:?}"),
+                }
+            }
+        }
+        // ② 一元加
+        let stmts = parse("SELECT a FROM t WHERE (c3) IN (+c0)");
+        if let Statement::Query(q) = &stmts[0] {
+            if let sqlparser::ast::SetExpr::Select(sel) = q.body.as_ref() {
+                let w = sel.selection.as_ref().unwrap();
+                eprintln!("B44-PROBE unary-plus tree: {w:#?}");
+                let s = format!("{w:#?}");
+                assert!(s.contains("Plus"), "expect UnaryOp Plus in tree: {s}");
+            }
+        }
+    }
+
     // COPY TO 选项方言转写测试（2026-09-13，DuckDB 语料 COPY ParserError 179 条）
     #[test]
     fn test_rewrite_copy_to_dialect() {
@@ -3452,5 +3650,57 @@ mod partition_violation_extended_tests {
             "CREATE TABLE t1 (a int, b int) partition by list columns(a,b) (partition p0 values in ((1,2),(3,4)))"
         )
         .is_none());
+    }
+}
+
+#[cfg(test)]
+mod b49r_xor_tests {
+    use super::rewrite_boolean_xor;
+
+    /// BATCH-49R：布尔 XOR 恒等式改写（parser_precedence 39 条实锤的
+    /// DF BitXor 不认布尔操作数面）。
+    #[test]
+    fn xor_simple_operands() {
+        assert_eq!(
+            rewrite_boolean_xor("A XOR B"),
+            "((A) AND (NOT (B))) OR ((NOT (A)) AND (B))"
+        );
+    }
+
+    #[test]
+    fn xor_parenthesized_operands() {
+        // 括号配对单元整体作操作数
+        assert_eq!(
+            rewrite_boolean_xor("(A OR B) XOR C"),
+            "(((A OR B)) AND (NOT (C))) OR ((NOT ((A OR B))) AND (C))"
+        );
+        // 嵌套：内层先消（实现按操作数原文包裹，左操作数整段括号再包一层）
+        assert_eq!(
+            rewrite_boolean_xor("(A XOR B) XOR C"),
+            "(((((A) AND (NOT (B))) OR ((NOT (A)) AND (B)))) AND (NOT (C))) OR ((NOT ((((A) AND (NOT (B))) OR ((NOT (A)) AND (B))))) AND (C))"
+        );
+    }
+
+    #[test]
+    fn xor_chain_and_boundaries() {
+        // 链式（左结合逐个消解，结果递归收敛）
+        let out = rewrite_boolean_xor("A XOR B XOR C");
+        assert!(!out.contains(" XOR "), "链式必须全消: {out}");
+        // 词边界：XORS 列名不误伤
+        assert_eq!(rewrite_boolean_xor("select XORS from t"), "select XORS from t");
+        // 无 XOR 零动作
+        assert_eq!(
+            rewrite_boolean_xor("select a + b from t"),
+            "select a + b from t"
+        );
+    }
+
+    /// 三值逻辑等价抽查：NULL 传播与 XOR 一致（TRUE XOR NULL = NULL——
+    /// 改写后 (T AND NOT NULL) OR (NOT T AND NULL) = NULL OR NULL = NULL）。
+    #[test]
+    fn xor_null_semantics_reasoning() {
+        // 结构断言（值语义由语料对拍覆盖）：恒等式骨架正确
+        let out = rewrite_boolean_xor("A XOR B");
+        assert!(out.contains("AND (NOT (B))") && out.contains("AND (B))"), "{out}");
     }
 }
