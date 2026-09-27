@@ -48,6 +48,8 @@ pub struct BitcaskBackend {
     /// Layer 5 缓存更新：delete/update 时记录被删 key，get_impl 在 engine.get 前拦截。
     /// 避免已删 key 被 stale record_cache 或并发 insert 复活。
     pub(crate) deleted_keys: parking_lot::RwLock<HashMap<String, HashSet<i64>>>,
+    /// B49：表代际（DROP 递增）——异步后台写跨 DDL 竞态防护
+    pub(crate) table_generations: parking_lot::RwLock<HashMap<String, u64>>,
     /// GC 触发阈值（运行时可被 CAMAL 调整）
     pub(crate) gc_sealed_threshold: Arc<AtomicUsize>,
     pub(crate) secure_provider: parking_lot::RwLock<Option<SharedCryptoProvider>>,
@@ -169,6 +171,7 @@ impl BitcaskBackend {
             transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             deleted_keys: parking_lot::RwLock::new(HashMap::new()),
+            table_generations: parking_lot::RwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: parking_lot::RwLock::new(load_secure_provider()),
             compression_enabled: std::sync::atomic::AtomicBool::new(false),
@@ -258,6 +261,7 @@ impl BitcaskBackend {
             transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             deleted_keys: parking_lot::RwLock::new(HashMap::new()),
+            table_generations: parking_lot::RwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: parking_lot::RwLock::new(load_secure_provider()),
             compression_enabled: std::sync::atomic::AtomicBool::new(false),
@@ -351,91 +355,5 @@ impl BitcaskBackend {
     pub fn serialize_row_for_table(&self, row: &Row, table: &str) -> Vec<u8> {
         let schema_available = self.is_schema_registered(table);
         crate::bitcask_backend::serialize::serialize_row_safe(row, schema_available)
-    }
-
-    /// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
-    #[doc(hidden)]
-    pub fn ensure_namespace(&self, table: &str) -> PksResult<()> {
-        if self.engine.namespace_id(table).is_err() {
-            let indexed: Vec<String> = self
-                .entity_graph_arc()
-                .get(table)
-                .map(|e| {
-                    e.fields
-                        .iter()
-                        .filter(|f| f.indexed)
-                        .map(|f| f.name.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if indexed.is_empty() {
-                match self.engine.create_namespace(table) {
-                    Ok(()) => {}
-                    Err(crate::bitcask::engine::EngineError::NamespaceExists(_)) => {
-                        // 并发或恢复场景：namespace 已被 recover_runtime_state / 其他线程创建，
-                        // 直接使用即可，不返回错误。
-                    }
-                    Err(e) => return Err(PksError::BitcaskEngine(Box::new(e))),
-                }
-            } else {
-                match self.engine.create_namespace_with_index(table, &indexed) {
-                    Ok(()) => {}
-                    Err(crate::bitcask::engine::EngineError::NamespaceExists(_)) => {
-                        // 并发或恢复场景：namespace 已存在，直接使用。
-                    }
-                    Err(e) => return Err(PksError::BitcaskEngine(Box::new(e))),
-                }
-            }
-
-            if let Some(ent) = self.entity_graph_arc().get(table) {
-                if let Some(pk) = ent.primary_key()
-                    && pk.field_type == entity::FieldType::I64
-                {
-                    let cap = 65536;
-                    let _ = self.engine.enable_direct_index(table, cap);
-                }
-                // 🟠-22：注册完整字段名+类型列表，供 append 路径解码 V2/V3 格式更新 ZoneMap
-                if let Ok(ns_id) = self.engine.namespace_id(table) {
-                    let field_names: Vec<String> =
-                        ent.fields.iter().map(|f| f.name.clone()).collect();
-                    let field_types: Vec<pks_common::entity::FieldType> =
-                        ent.fields.iter().map(|f| f.field_type.clone()).collect();
-                    self.engine
-                        .regions
-                        .register_ns_schema(ns_id, field_names, field_types);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// 更新 namespace 的 schema（Plan52 RENAME/ADD COLUMN 用）：
-    /// 当 PaxTable 的 field_names/types 变更时，同步 bitcask 热区的 schema 注册。
-    pub fn update_ns_schema(&self, table: &str) -> PksResult<()> {
-        let eg = self.entity_graph_arc();
-        let ent = eg
-            .get(table)
-            .ok_or_else(|| PksError::TableNotFound(table.to_string()))?;
-        let ns_id = self
-            .engine
-            .namespace_id(table)
-            .map_err(|e| PksError::BitcaskEngine(Box::new(e)))?;
-        let field_names: Vec<String> = ent.fields.iter().map(|f| f.name.clone()).collect();
-        let field_types: Vec<pks_common::entity::FieldType> =
-            ent.fields.iter().map(|f| f.field_type.clone()).collect();
-        drop(ent);
-        self.engine
-            .regions
-            .register_ns_schema(ns_id, field_names, field_types);
-        Ok(())
-    }
-
-    /// 🟠-24：热切换加密 provider（供 Dashboard 配置驱动）。
-    ///
-    /// 传入 None 关闭加密（后续写入明文），传入 Some(provider) 启用加密。
-    /// 已有数据不受影响：open_value_bytes 靠 is_secure_record magic 探测幂等解密。
-    #[allow(dead_code)] // Dashboard 配置驱动入口（测试覆盖；生产接线中）
-    pub(crate) fn set_secure_provider(&self, provider: Option<SharedCryptoProvider>) {
-        *self.secure_provider.write() = provider;
     }
 }

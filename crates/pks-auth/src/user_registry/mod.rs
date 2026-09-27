@@ -130,3 +130,18 @@ pub struct UserRegistry {
     loaded_epoch: AtomicU64,
     reload_lock: Mutex<()>,
 }
+
+#[cfg(test)]
+mod killer_tests {
+    use super::*;
+
+    /// 变异杀手（2026-09-26 第四批）：epoch bump 后 current 同步递增。
+    #[test]
+    fn killer_epoch_bump_monotonic() {
+        let before = current_epoch();
+        bump_epoch();
+        assert_eq!(current_epoch(), before + 1, "bump 恰 +1");
+        bump_epoch();
+        assert_eq!(current_epoch(), before + 2, "再 bump 再 +1");
+    }
+}

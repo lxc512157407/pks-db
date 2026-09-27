@@ -1,4 +1,7 @@
 use super::*;
+
+/// 读取请求 body 并解析 JSON。
+pub(crate) async fn parse_body<B>(req: Request<B>) -> Result<Value, Response<Full<Bytes>>>
 where
     B: BodyExt + Send + Unpin,
 {

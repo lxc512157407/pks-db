@@ -482,4 +482,136 @@ mod search_tests {
         let s_clamp = idx.bm25_score(2.0, 12.0, 0.0, 1.5);
         assert!(s_clamp.is_finite(), "avgdl=0 钳制后必须有限值");
     }
+
+    /// 变异杀手（2026-09-26，mutants 出账 auto_tune 26 幸存者——全场次大单点）：
+    /// 自适应调参此前零断言。数值锚（手算）+ 触发门槛 + k1 双向臂：
+    ///   短查询 10 条 × 1 term：target_b = 0.4 + min(0.1, 0.5) = 0.5
+    ///     b' = 0.7×0.75 + 0.3×0.5 = 0.675；history≤100 → k1 不动
+    ///   长查询 10 条 × 20 term：target_b = 0.9
+    ///     b' = 0.7×0.75 + 0.3×0.9 = 0.795；history>100 且 avg>5 → k1×1.05
+    ///   短查询 + history>100 → k1×0.95（avg=5.0 走下调臂，>5.0 严格）
+    ///   <10 条不触发；b 钳位 [0,1] 内不越界。
+    #[test]
+    fn auto_tune_numeric_anchor_and_arms() {
+        let _g = ParamsGuard::new();
+
+        // ── 门槛面：<10 条历史不动参数 ──
+        let mut idx = TextPostingIndex::new();
+        for _ in 0..9 {
+            idx.search("solo", 10);
+        }
+        idx.auto_tune();
+        assert!((idx.params.b - 0.75).abs() < 1e-6, "9 条不应触发 b 调整");
+        assert!((idx.params.k1 - 1.5).abs() < 1e-6, "9 条不应触发 k1 调整");
+
+        // ── 短查询面：10 条 × 1 term，b=0.675、k1 不动 ──
+        let mut idx = TextPostingIndex::new();
+        for _ in 0..10 {
+            idx.search("solo", 10);
+        }
+        idx.auto_tune();
+        assert!((idx.params.b - 0.675).abs() < 1e-4, "b 短查询锚，got {}", idx.params.b);
+        assert!((idx.params.k1 - 1.5).abs() < 1e-6, "history≤100 k1 不动");
+
+        // ── 长查询 + history>100：b=0.795、k1×1.05=1.575 ──
+        let long_q = "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19";
+        let mut idx = TextPostingIndex::new();
+        for _ in 0..101 {
+            idx.search(long_q, 10);
+        }
+        idx.auto_tune();
+        assert!((idx.params.b - 0.795).abs() < 1e-4, "b 长查询锚，got {}", idx.params.b);
+        assert!((idx.params.k1 - 1.575).abs() < 1e-4, "k1 上调臂，got {}", idx.params.k1);
+
+        // ── 短查询 + history>100：k1×0.95=1.425（avg=1.0 < 5.0 下调臂）──
+        let mut idx = TextPostingIndex::new();
+        for _ in 0..101 {
+            idx.search("solo", 10);
+        }
+        idx.auto_tune();
+        assert!((idx.params.k1 - 1.425).abs() < 1e-4, "k1 下调臂，got {}", idx.params.k1);
+
+        // ── 连续两轮短查询下调收敛（0.95 复利，不触 0.5 下限）──
+        idx.auto_tune(); // b 继续向 0.5 靠、k1 再 ×0.95
+        assert!(idx.params.k1 < 1.425, "第二轮继续下调");
+        assert!(idx.params.k1 > 0.5, "未触下限");
+        assert!(idx.params.b > 0.4 && idx.params.b < 0.75, "b 向 0.5 靠拢且在域内");
+    }
+}
+
+#[cfg(test)]
+mod search_killer_tests {
+    use super::*;
+
+    /// 变异杀手（2026-09-26 第四批）：collect_term_scores 的 IDF 公式数值锚
+    /// （BM11 标准式 ln((n-df+0.5)/(df+0.5)+1)）；history 环形上限；
+    /// with_params 保真；set_field_weight 经 insert_doc_fields 生效。
+    #[test]
+    fn killer_collect_term_scores_idf_anchor() {
+        let mut idx = TextPostingIndex::new();
+        idx.insert_doc(1, "alpha");            // alpha 独有
+        idx.insert_doc(2, "alpha beta gamma"); // alpha+beta
+        idx.insert_doc(3, "beta");             // beta 独有
+        // beta df=2 n=3 → idf=ln(1.6)=0.470004；doc3 分 = idf×bm25(tf=1,len=1,avgdl=5/3)
+        let scores = idx.collect_term_scores(&["alpha".to_string(), "beta".to_string()]);
+        let n = 3.0f64;
+        let idf_beta = ((n - 2.0 + 0.5) / (2.0 + 0.5) + 1.0).ln() as f32;
+        // doc3: tf=1, len=1, avgdl=5/3 → norm=0.25+0.75×0.6=0.7; 因子=2.5/(1+1.5×0.7)
+        let f3 = 2.5f32 / (1.0 + 1.5f32 * 0.7);
+        assert!((scores[&3] - idf_beta * f3).abs() < 1e-4,
+                "doc3 锚: {} vs {}", scores[&3], idf_beta * f3);
+        // alpha df=2 同 idf_beta；doc1: len=1 → 同因子
+        assert!((scores[&1] - idf_beta * f3).abs() < 1e-4, "doc1 alpha 锚");
+        // doc2: 两 term 累加；len=3, avgdl=5/3 → norm=0.25+0.75×1.8=1.6; 因子=2.5/(1+2.4)
+        let f2 = 2.5f32 / (1.0 + 1.5f32 * 1.6);
+        assert!((scores[&2] - 2.0 * idf_beta * f2).abs() < 1e-4,
+                "doc2 双 term 累加: {} vs {}", scores[&2], 2.0 * idf_beta * f2);
+    }
+
+    #[test]
+    fn killer_history_cap_and_params_roundtrip() {
+        let params = Bm25Params { k1: 2.0, b: 0.5, delta: 0.5, variant: Bm25Variant::BM25L };
+        let mut idx = TextPostingIndex::with_params(params.clone());
+        assert_eq!(idx.params.k1, 2.0);
+        assert_eq!(idx.params.variant, Bm25Variant::BM25L);
+        // 环形上限：1002 次 → history_len 稳定在 1000（MAX_QUERY_HISTORY）
+        for i in 0..1002 {
+            idx.search(&format!("q{i}"), 10);
+        }
+        assert_eq!(idx.history_len(), 1000, "环形队列上限");
+        // record → predictor：instance 级预测器在 top-5 里能见到高频 term。
+        // 并行测试下全局 ADAPTIVE_TOKENIZER 学习态会扩词表，避免跨测试依赖：
+        // 喂高频词 30 次（远超其他测试可能引入的干扰频次），只断言含 "hot"。
+        let mut idx2 = TextPostingIndex::new();
+        idx2.insert_doc(1, "hot word here");
+        for _ in 0..30 {
+            idx2.search("hot", 10);
+        }
+        let pred = idx2.predicted_likely_terms();
+        assert!(pred.iter().any(|t| t == "hot"), "高频查询 term 进预测: {pred:?}");
+        // set_field_weight → sync_params 数据面一致
+        idx2.set_field_weight("title", 3.0);
+        assert_eq!(idx2.data.field_weights["title"], 3.0);
+    }
+}
+
+#[cfg(test)]
+mod params_killer_tests {
+    use super::*;
+
+    /// 补刀：with_params 四字段全保真 + sync_params 数据面同步。
+    #[test]
+    fn killer_with_params_all_fields() {
+        let params = Bm25Params { k1: 2.0, b: 0.3, delta: 0.7, variant: Bm25Variant::BM25Plus };
+        let mut idx = TextPostingIndex::with_params(params);
+        assert_eq!(idx.params.k1, 2.0, "k1");
+        assert_eq!(idx.params.b, 0.3, "b");
+        assert_eq!(idx.params.delta, 0.7, "delta");
+        assert!(matches!(idx.params.variant, Bm25Variant::BM25Plus), "variant");
+        assert_eq!(idx.data.params.k1, 2.0, "data.params 同步");
+        // sync_params：外部改 params 后 auto_tune 首步同步
+        idx.params.k1 = 1.8;
+        idx.auto_tune(); // 内部首步 sync_params 拷贝 self.params → data.params
+        assert_eq!(idx.data.params.k1, 1.8, "sync_params 在 auto_tune 生效");
+    }
 }

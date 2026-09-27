@@ -1,0 +1,133 @@
+//! `PksSqlRouter` — DSQP / DataFusion 双路由（核心设计）+ 执行缓存。
+//!
+//! 路由规则（docs/plan-datafusion-integration.md §2.3）：
+//! 0. **执行缓存命中**（复杂查询重复执行）→ 直接返回缓存结果，跳过 DataFusion。
+//! 1. 尝试转译为 DSQP；**成功**（简单 CRUD）→ [`PksDb::execute_async`] DSQP 直译路径。
+//! 2. **转译失败**（JOIN/子查询/聚合等）→ DataFusion 执行，**结果写入执行缓存**。
+//!
+//! 存储与查询解耦：DSQP 与 DataFusion 都只通过 `PksDb` 公开访问器读写，互不侵入。
+//! 执行缓存仅作用于复杂（DataFusion）路径；简单查询由引擎自身 `CacheManager` 负责。
+
+use crate::datafusion::cache::DataFusionCache;
+use crate::datafusion::context::PksSessionContext;
+use crate::datafusion::foreign_provider::{ExternalSourceKind, ForeignTableMeta};
+use crate::engine::PksDb;
+use crate::protocol::DsqpResponse;
+use datafusion::arrow::record_batch::RecordBatch;
+use std::sync::Arc;
+use thiserror::Error;
+
+// 重新导出辅助函数（来自兄弟模块 router_utils）
+pub use super::router_utils::{
+    InvalidationScope, collect_table, expr_has_function, expr_has_subquery, extract_pitr_version,
+    extract_where_clause, is_complex_statement, leaf_name, proj_has_function,
+    statement_table_names, write_invalidation_for_stmt,
+};
+
+/// 工作项1：成本感知路由的大表阈值。
+///
+/// 当查询**未命中 PK/indexed 等值**且表行数 ≥ 此值时，走 DataFusion（避免大表
+/// 无索引全扫的潜在负优化）。命中 PK/indexed 或小表则走 DSQP。
+///
+/// 取值：保守的工程经验值。同后端下 DSQP 直调 `storage.scan` 通常 ≤ DataFusion
+/// （少了逻辑/物理计划优化开销），故阈值取偏大的保守值，让绝大多数查询仍走 DSQP。
+/// datafusion 47+arrow 55 的 release 编译在本机过重，未能用 criterion 实测精确
+/// 交叉点；生产环境应根据真实查询延迟观测后调整（后续可经 config 暴露）。
+const ROW_THRESHOLD: u64 = 100_000;
+
+/// 路由执行结果：标记走了哪条路径，便于上层处理与观测。
+#[derive(Debug)]
+pub enum RouteResult {
+    /// 走了 DSQP 直译路径（简单查询）。
+    Dsqp(DsqpResponse),
+    /// 走了 DataFusion 路径（复杂查询：JOIN/子查询/聚合等）。
+    DataFusion(Vec<RecordBatch>),
+    /// 命中执行缓存（复杂查询重复执行，跳过 DataFusion）。
+    DataFusionCacheHit(Vec<RecordBatch>),
+}
+
+/// 路由执行错误。
+#[derive(Debug, Error)]
+pub enum RouterError {
+    #[error("DSQP execution failed: {0}")]
+    Dsqp(#[from] crate::error::PksError),
+    #[error("DataFusion execution failed: {0}")]
+    DataFusion(#[from] datafusion::common::DataFusionError),
+}
+
+/// 外部表本地化进度信息（供 Dashboard API 序列化）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ForeignLocalizationInfo {
+    pub name: String,
+    pub source: String,
+    pub localized: bool,
+    pub rows_copied: i64,
+    pub row_count: i64,
+    pub last_query_at: Option<String>,
+    pub last_copy_at: Option<String>,
+    /// 外部源完整 JSON（供编辑预填）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind_json: Option<String>,
+    /// 脱敏连接串（密码替换为 `***`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub masked_conn_str: Option<String>,
+}
+
+/// DSQP / DataFusion 双路由器。
+pub struct PksSqlRouter {
+    db: Arc<PksDb>,
+    ctx: Arc<PksSessionContext>,
+    cache: DataFusionCache,
+}
+
+/// 将连接串中的密码替换为 `***`，用于列表展示。
+///
+/// 输入格式：`postgres://user:password@host:port/db`
+/// 输出格式：`postgres://user:***@host:port/db`
+///
+/// 文件路径（无 `://`）原样返回。
+pub fn mask_conn_str(conn_str: &str) -> String {
+    // 非 URL 格式（如 SQLite 路径）直接返回
+    if !conn_str.contains("://") {
+        return conn_str.to_string();
+    }
+    let scheme_end = conn_str.find("://").unwrap();
+    let scheme = &conn_str[..scheme_end + 3];
+    let rest = &conn_str[scheme_end + 3..];
+
+    // 查找 @ 分隔符（userinfo 和 host 之间）
+    if let Some(at_pos) = rest.rfind('@') {
+        let userinfo = &rest[..at_pos];
+        let host_part = &rest[at_pos..];
+
+        // 在 userinfo 中找密码分隔符
+        if let Some(colon_pos) = userinfo.find(':') {
+            let user = &userinfo[..colon_pos];
+            return format!("{}{}:***{}", scheme, user, host_part);
+        } else {
+            // 无密码（只有 user）
+            return format!("{}{}{}", scheme, userinfo, host_part);
+        }
+    }
+    // 无 @：ODBC DSN（odbc://dsn-only）等无 userinfo 形态。保守整段掩码——
+    // 分号式凭证串（odbc://dsn;uid=sa;pwd=x）同样无 @，原样返回会把明文凭证
+    // 泄进日志/panic。与 foreign_provider 的降级遮蔽版语义对齐：Debug 掩码
+    // 宁多掩不漏掩，且两实现不得因 feature 组合不同而输出分歧
+    // （conn_without_at_sign 曾因此呈现"假 flaky"）。
+    format!("{scheme}***")
+}
+
+mod apis;
+mod judge;
+mod route;
+
+#[cfg(test)]
+mod cost_routing_tests;
+#[cfg(test)]
+mod foreign_table_routing_tests;
+#[cfg(test)]
+mod alter_table_tests;
+#[cfg(test)]
+mod mask_conn_str_tests;
+#[cfg(test)]
+mod ctas_ndjson_null_tests;

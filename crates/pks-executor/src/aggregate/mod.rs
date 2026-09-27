@@ -1,11 +1,12 @@
 //! 聚合模块 - 负责 COUNT, SUM, AVG, MIN, MAX 等聚合操作
 
 mod aggregate_helpers;
+mod having_filter;
 
 #[cfg(feature = "approx-query")]
 use aggregate_helpers::build_approx_results;
 use aggregate_helpers::{
-    GroupedRows, build_grouped_results, compute_agg_value_joined, matches_having,
+    GroupedRows, compute_agg_value_joined, matches_having,
 };
 
 use super::DsqpExecutor;
@@ -394,3 +395,4 @@ mod aggregate_route_tests {
 #[cfg(test)]
 #[path = "aggregate_join_cov_tests.rs"]
 mod aggregate_join_cov_tests;
+pub(crate) use having_filter::*;

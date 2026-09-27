@@ -151,3 +151,18 @@ pub fn authenticate_bearer(token: &str) -> Result<crate::Principal, JwtAuthError
     };
     Ok(principal)
 }
+
+#[cfg(test)]
+mod killer_tests {
+    use super::*;
+
+    /// 变异杀手（2026-09-26 第四批）：AudClaim::contains 单/多数组两形态。
+    #[test]
+    fn killer_aud_claim_contains() {
+        assert!(AudClaim::One("pks".into()).contains("pks"));
+        assert!(!AudClaim::One("pks".into()).contains("other"));
+        let m = AudClaim::Many(vec!["a".into(), "b".into(), "c".into()]);
+        assert!(m.contains("b"), "多数组命中");
+        assert!(!m.contains("d"), "多数组未命中");
+    }
+}

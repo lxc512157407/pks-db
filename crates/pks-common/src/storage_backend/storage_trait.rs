@@ -466,6 +466,13 @@ pub trait StorageBackend: Send + Sync {
 
     fn count(&self, table: &str) -> crate::error::PksResult<u64>;
 
+    /// 表代际：每次 DROP（或 CREATE）递增。用于异步后台任务（如 uid 回填）
+    /// 的跨 DDL 竞态防护——任务 spawn 时记录代际，写回前校验未变。
+    /// 默认 0（无代际能力的 backend 视为恒定）。
+    fn table_generation(&self, _table: &str) -> u64 {
+        0
+    }
+
     /// 列出当前存储后端中的表名
     fn list_tables(&self) -> crate::error::PksResult<Vec<String>> {
         Ok(Vec::new())

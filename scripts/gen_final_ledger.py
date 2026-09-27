@@ -3,27 +3,14 @@
 import pathlib, re, subprocess
 
 ROOT = pathlib.Path(".")
-COLLEAGUE_WIP = {
-    "crates/pks-datafusion/src/context.rs", "crates/pks-datafusion/src/lib.rs",
-    "crates/pks-datafusion/src/router.rs",
-    "crates/pks-datafusion/src/mysql_type_bridge.rs",
-    "crates/pks-executor/src/columnar_ops/pax_query.rs", "crates/pks-executor/src/insert.rs",
-    "crates/pks-executor/src/update.rs", "crates/pks-executor/src/uid.rs",
-    "crates/pks-auth/src/column_security.rs",
-    "crates/pks-bitcask/src/bitcask/journal/core.rs",
-    "crates/pks-sql-compat/src/date_functions.rs", "crates/pks-sql-compat/src/functions.rs",
-    "crates/pks-sql-compat/src/math_functions.rs", "crates/pks-sql-compat/src/parser.rs",
-    "crates/pks-storage/src/pax_backend/backend_impl_api2_tests.rs",
-    "crates/pks-storage/src/pax_backend/utils/mod.rs",
-    "crates/pks-storage/src/pax_backend/utils/pax_io_column.rs",
-    "crates/pks-storage/src/pax_backend/utils/pax_io_v5.rs",
-    "crates/pks-storage/src/pax_backend/utils/pax_stream.rs",
-    "tests/slt_corpus_runner.rs", "tests/slt_ext/mod.rs",
+COLLEAGUE_WIP = {  # 2026-09-26：并行窗口全部收工，清单清空；遗留工作区改动随拆分一并暂存
 }
 EXEMPT = {
-    "crates/pks-storage/src/pax_backend/backend_impl.rs": "trait impl 1073行单块",
-    "crates/pks-bitcask/src/bitcask_backend/backend_impl.rs": "trait impl 521行单块",
-    "crates/pks-common/src/storage_backend/storage_trait.rs": "trait 定义 694行",
+    "crates/pks-common/src/storage_backend/storage_trait.rs": "StorageBackend trait 契约本体：87 个方法签名+文档，行数即接口面，拆分=改公共契约（跨 6 crate 消费方）",
+    "crates/pks-storage/src/pax_backend/utils/pax_io_v5/decode.rs": "单函数 731 行 enc 大 match；臂抽函数实验实证：函数体逐字节对拍原文零差异仍 17 测试败（? 传播 vs return Err 游标半推进状态语义差），V5Cursor 结构化重构专项",
+    "crates/pks-datafusion/src/read_csv_table_fn/pipeline.rs": "build_csv_mem_table 单函数 730 行无阶段横幅，需 PipelineCtx 结构化重构专项",
+    "crates/pks-executor/src/insert/insert_main.rs": "execute_insert_locked+prepare_row 双函数 595 行紧耦合（NOT NULL 补丁刚落），抽函数属专项",
+    "crates/pks-executor/src/columnar_ops/pax_query/aggregate.rs": "chunk_partial_agg 单函数长（聚合主链），拆函数属专项",
 }
 
 def strip_test_mods(text):
@@ -60,6 +47,8 @@ def is_test(p):
     if "/tests/" in posix: return True
     # root tests/ 目录整体是集成测试面（铁律 15 口径：测试文件不受 400 行限制）
     if posix.startswith("tests/"): return True
+    # 变体矩阵/探针类纯测试文件（内容全为 #[test]，非 *_tests.rs 命名）
+    if n == "chunk_column_variant_matrix.rs": return True
     return False
 
 SKIP = {"target", ".git", "fuzz", "benches", "examples", "deepseek_audit", "audit-reports", "docs", "node_modules", "scripts"}

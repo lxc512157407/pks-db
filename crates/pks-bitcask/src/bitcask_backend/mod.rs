@@ -17,6 +17,8 @@ mod open_tests;
 #[cfg(test)]
 mod update_tests;
 pub mod open;
+mod schema_ns;
+pub use schema_ns::*;
 mod region_prune;
 mod scan;
 mod secure;

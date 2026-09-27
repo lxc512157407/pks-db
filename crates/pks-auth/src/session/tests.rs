@@ -176,3 +176,46 @@ fn policy_default_windows() {
     assert_eq!(p.window_for(OpSensitivity::Write), Some(30 * 60));
     assert_eq!(p.window_for(OpSensitivity::Schema), Some(10 * 60));
 }
+
+/// 变异杀手（2026-09-26 第四批）：policy 保真 / invalidate_by_seq 精确 /
+/// sweep_expired 只清过期 / check_freshness 三档。
+#[test]
+fn killer_session_store_lifecycle_exact() {
+    use super::*;
+    use crate::{Principal, PrincipalKind};
+
+    let store = SessionStore::new(1000, 10);
+    let p = || Principal {
+        id: "u1".into(), kind: PrincipalKind::User, tenant_id: None,
+        roles: vec![], enabled: true,
+    };
+    // policy() 保真（无 PartialEq，比字段）
+    let pol = store.policy();
+    let def = SessionPolicy::default();
+    assert_eq!(pol.window_for(OpSensitivity::Read), def.window_for(OpSensitivity::Read));
+    assert_eq!(pol.window_for(OpSensitivity::Schema), def.window_for(OpSensitivity::Schema));
+
+    let s1 = store.issue(p());
+    let s2 = store.issue(p());
+    assert!(store.get(&s1.id).is_some());
+    assert!(store.get("ghost").is_none());
+
+    // invalidate_by_seq：命中已发 seq → true 再查无；幽灵 seq → false
+    assert!(store.invalidate_by_seq(s1.seq), "命中真 seq");
+    assert!(store.get(&s1.id).is_none(), "逐出后 get 无");
+    assert!(!store.invalidate_by_seq(s1.seq), "重复逐出 false");
+    assert!(!store.invalidate_by_seq(999_999), "幽灵 seq false");
+
+    // sweep_expired：TTL=0 店里全部立刻过期
+    let ttl0 = SessionStore::new(0, 10);
+    let a = ttl0.issue(p());
+    let _b = ttl0.issue(p());
+    // ttl=0 → expires_at=now，now_secs 走过即过期；get 已懒过期
+    assert!(ttl0.get(&a.id).is_none(), "TTL=0 懒过期");
+    let n = ttl0.sweep_expired();
+    assert!(n >= 1, "sweep 至少清 1（剩 {n}）");
+
+    // check_freshness：无会话 Expired；有效会话 Read=Fresh
+    assert!(matches!(store.check_freshness(&s2.id, OpSensitivity::Read), FreshnessResult::Fresh));
+    assert!(matches!(store.check_freshness("ghost", OpSensitivity::Read), FreshnessResult::Expired));
+}

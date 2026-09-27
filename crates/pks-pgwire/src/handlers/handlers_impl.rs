@@ -1,3 +1,4 @@
+use crate::pg_catalog::PgCatalogSnapshot;
 use super::*;
 /// PG wire 连接 handlers 聚合体。`Clone` 廉价（全 Arc 字段），每连接一个副本。
 #[derive(Clone)]
@@ -103,7 +104,7 @@ impl SimpleQueryHandler for PksSimpleQueryHandler {
 /// v1.2 目录网关：pg_catalog/information_schema 查询 + version()/SHOW
 /// server_version_num 在 classify 之前拦截——目录是 pgwire 协议面的组成
 /// （sqlsmith/psql/BI 工具连上就拉），不是查询引擎能力，快照直出。
-async fn route_and_execute(
+pub(crate) async fn route_and_execute(
     ctx: &PksSessionContext,
     db: &Arc<PksDb>,
     sql: &str,
@@ -137,7 +138,7 @@ async fn route_and_execute(
 /// sqlsmith 的 pqxx 层（schema 加载与 dut::test）每个 `pqxx::work` 都发
 /// BEGIN…COMMIT/ROLLBACK；v1 会话无状态事务语义，接受即空回（autocommit
 /// 等价）——拒了 pqxx 系客户端整个进不来。psql/JDBC 连接参数 SET 同道。
-fn is_session_command(sql: &str) -> bool {
+pub(crate) fn is_session_command(sql: &str) -> bool {
     let lower = sql.trim().to_ascii_lowercase();
     // SET 白名单：只放无路由语义的连接参数（statement_timeout 等客户端行为项）。
     // search_path 影响名字解析语义，v1 无 schema 系统——接受即撒谎，拒。
@@ -174,7 +175,7 @@ fn is_session_command(sql: &str) -> bool {
 /// 目录查询判定（Parse 放行 + 网关粗筛共用）：
 /// pg_catalog./information_schema. 前缀引用，或 select ... from pg_*/information_schema.*
 /// 裸表引用，或 version()/server_version_num 版本面。
-fn is_catalog_query(sql: &str) -> bool {
+pub(crate) fn is_catalog_query(sql: &str) -> bool {
     let lower = sql.trim().to_ascii_lowercase();
     if lower == "select version()" || lower == "show server_version_num" {
         return true;

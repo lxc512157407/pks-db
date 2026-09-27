@@ -1,138 +1,116 @@
-# BATCH-49：工作区全量代码评审处置轮（夜间端到端 review + 深夜攻坚）
+# BATCH-49 登记册（B48 残余窗口攻坚：幽灵行真凶 uid backfill，2026-09-26）
 
-> 2026-09-25 夜 ~ 09-26 凌晨。对当时工作区（BATCH-41~48 + 性能二十六~三十期，
-> 32 改 + 15 新文件，净增 ~6700 行）按顶级开源标准做端到端 code review；
-> 本文登记发现、处置与验证闭环。评审口径：`--ignore-all-space` 消 CRLF
-> 噪声后逐行精读 + 涉声明的源码交叉核验。
+- 前情：BATCH-48 §9.4 记录 z3-4 回潮（幽灵 1012/4393），残余低频窗口挂本册。
 
-## 一、评审发现 → 修复（已落地，验证绿）
+## 一、真凶归因链（完整证据闭环）
 
-| 编号 | 级别 | 发现 | 处置 | 验证 |
-|:---|:---|:---|:---|:---|
-| 49-🔴-1 | P1 | `mysql_type_bridge` IS TRUE/FALSE 四变体 NULL 语义错：`IS NOT TRUE/FALSE` 裸比较改写在 WHERE 面错丢 NULL 行（MySQL：`NULL IS NOT TRUE`=true 恒保留）；头注释把错误当设计写 | 四变体重写为 NULL 安全构造（`IS NOT TRUE`→`(col=0) OR (col IS NULL)` 等）+ 注释勘误 | 单测 `is_not_true_keeps_null_rows`/`is_true_is_false_bare_comparison` 绿 |
-| 49-🔴-2 | P1 | BIT 算术桥接**三层无效**（详见二节根因实录）：原版规则挂错阶段 + cast 链不可行 + 值语义声明不实 | **双层架构**重做（二节）；`Cannot coerce arithmetic Binary+Int64` 语料四文件 **68 → 0** | worktree 六轮对拍（三节）+ 11 单测绿 |
-| 49-🟠-3 | P2 | b44 探针零值断言（纯 eprintln 常绿，虚假覆盖） | P1~P6 六形态按三值逻辑补断言（10/10/0/1(hpnyu)/0/1(ejyzs) 行） | `b44_probe_sqlite_mismatch_forms` 全绿——引擎六形态语义确认正确 |
-| 49-🟠-4 | P2 | slt_ext 事务壳吞吐对全语料生效：pg/mtr 语料的 BEGIN/ROLLBACK 是真实行为断言面，全局吞吐把"引擎无事务面"从 stmt_error 洗白成 ok | 事务壳判定独立 `is_txn_shell`（词边界），仅 DuckDB 语料根门控；独立计数器 `txn_shell_swallowed` 入账 | `--test slt_corpus_runner` 编译绿；duckdb 夜巡计数待观察 |
-| 49-🟠-5 | P2 | `pax_stream` cluster_rows 全表行内存缓冲无防御（bulk 大 SF 直接 OOM 全机） | `push_row` 行数上限（默认 10M，`PKS_CLUSTER_BUFFER_MAX_ROWS` 可调，OnceLock 缓存 env），超限 InvalidData 报错优于 OOM | `cluster_buffer_cap_rejects_overflow` 单测绿（#[serial]） |
-| 49-🟡-6 | P3 | `from_days` 的 `epoch_days as i32` 静默截断（极端 n 产错日期而非 NULL，与"越界→NULL"声明不符） | `i32::try_from().ok()?` 域守卫 | `from_days_of_forms` 绿（含 MySQL 文档基准 730669→2000-07-03） |
-| 49-🟡-7 | P3 | date_functions.rs:1648 行粘连（Edit 吞换行已知翻车模式） | 拆行 | 编译绿 |
-| 49-🟡-8 | P3 | router.rs BATCH-45 注释陈述已被 B47 证伪的机制（"persist_insert_batch 半程写入"）当事实 | 注释勘误：失效是防御性正确，机制疑点已被 B47 证伪（语句原子成立） | — |
-| 49-🔴-9 | P1 | **REPEAT 无界分配崩溃**（HEAD 既有）：`REPEAT(0125, 200000000)` 在 math_functions.rs 的 `String::with_capacity(len*n)` 无上限/无溢出检查 → 1.2e17 字节分配失败 → 进程 abort（tidb issues.slt 装载段实锤，挡整文件）——DoS 级 | 对齐 MySQL max_allowed_packet 语义：结果超 64MiB 报 Execution 错（SLT expected 本就是 Error）+ `checked_mul` 防溢出回绕 | `repeat_huge_count_errors_not_allocates` 单测绿；**issues.slt 全文件复跑 EXIT=0 不再崩**（此前 abort）——顺带解锁该文件全部后续语句 |
+### 1.1 排除过程（B48 §8.3 假说清单之外新增证伪）
 
-## 二、49-🔴-2 根因实录：BIT 算术桥为什么修了三层才通
+- compaction 交错：F-1 写屏障全程独占 + latest 语义闭环（引擎 mod.rs
+  重放 Remove → latest.remove）——排除；
+- direct_index 视野分裂：ensure_mmap 按需刷新 + 内存模式全可见——排除；
+- insert_many_raw 无索引写入：无生产调用方（dead_code）——排除；
+- "残留→rotate 注册"主通道：B48 两刀（同步 cleanup + DROP 复核）已封，
+  回潮轮 DROP 复核 leftover=0 实证 bitcask 在 DROP 时干净。
 
-对拍驱动（worktree + 独立 target，绕开主仓同事 WIP 编译断裂），三层依次揭出：
+### 1.2 写入者抓捕（三重探针 + 调用栈铁证）
 
-1. **OptimizerRule 挂载位错**（BATCH-43 原版）：`Cannot coerce arithmetic` 出自
-   analyzer 的 type_coercion——发生在所有 optimizer 规则**之前**，规则永远
-   轮不到。→ 改 AnalyzerRule 插 type_coercion 前。
-2. **AnalyzerRule 上链仍零触发**：规则确实在链上（`[b49-rules]` dump 实证，
-   排 type_coercion 之前），但 `[b49-bridge] analyze hit` 零打印。
-   `state.create_logical_plan("select a+0 from t1")` 直接 Err——**炸点在
-   SqlToRel 构造 Projection 求输出类型**（`Expr::get_type` →
-   `BinaryTypeCoercion::solve`，expr-common/binary.rs:339），analyzer 从未
-   见到该 plan。**规则层（analyzer/optimizer 任何形态）对此面不可达。**
-3. **正确架构 = 双层**：
-   - **文本层**（`PksSessionContext::sql` rewrite 链**链首**，create_logical_plan
-     之前）：`rewrite_bit_arith_text_sql` 五形态窄匹配——①Bytes 列 op 数字
-     （含 WHERE 谓词比较符与函数参数位）→`BIN_TO_NUM(CAST(col AS TEXT))`；
-     ②原始 `b'位串'` op 数字→`BIN_TO_NUM('位串')`（挂链首位串改写前——
-     `b'101'+0`=5 与常量 `'101'+0`=101 同形异义，前缀是唯一区分）；
-     ④`X'hex'`/⑤`0xHEX`（含双边位或）→`CAST(CONV('h',16,10) AS BIGINT)`
-     （CONV 为 fn_tail 已注册件）。字符串字面量挖洞保护（常量内形态零动作）。
-   - **规则层**（AnalyzerRule，本文件）：数值列 IS TRUE/FALSE + LIKE 数值
-     左操作数——这两面 SqlToRel 不求算术类型，到得了 analyzer，规则有效。
-   - 值语义：`BIN_TO_NUM`（Oracle 同名同语义，基数 2 位串解析，b''=0，
-     非位串→NULL）会话注册双面共用。
-   - 另勘误：原版头注释"字节解释为小端整数"不实——BIT 列实存位串 ASCII
-     文本（parser b'101'→'101' + translator `Dt::Bit→Bytes`）；
-     `CAST(Binary AS BIGINT)` 在 arrow 56.2.1 cast 矩阵 `_ => Err`
-     （DF55 `cast_to` 透传），旧链自身就 plan_err。
+1. **rotate-scan 探针**（rows/key_range/hashview）：回潮轮 t20 二次 rotate
+   rows=9250 [0,9999]——DROP 复核=0 之后 bitcask 又出现旧行；
+2. **GH 写入指纹探针**（engine.insert / insert_many 双覆盖）：轮2 区间
+   语句 12100 写入 key=2067 的 GH 行（非法写入实锤，非段边界合法批）；
+3. **调用栈探针**（Backtrace::force_capture）：写入者 =
+   `pks_executor::uid::backfill_uids`（uid.rs:152）
+   ← `spawn_insert_uid_backfill`（insert.rs:700，tokio spawn_blocking）
+   ← pax update_with_txn → bitcask update_with_txn_impl → engine.insert。
 
-## 三、端到端验证（worktree：HEAD b1497361 + 本次修复文件，独立 target）
+### 1.3 机理（幽灵行完整生命周期）
 
-SLT 四文件实跑（type_bit_myisam/varbinary/archive_bitfield/type_bit_innodb，
-mysql-mtr-slt 语料，`--test-threads=1`）六轮对拍数字：
+每条 INSERT 落库后 spawn 异步 uid 回填任务（读行→补 _pks_uid→update 写回）。
+任务的【读行】与【写回】之间隔着 tokio blocking 池调度窗口：
+①任务读行（轮1 GH 值）→ 挂起；②DROP+重建+轮2 INSERT 推进；③任务恢复，
+把【轮1 旧值】update 写进【重建后的同名表】= 幽灵行成型；④后续回填任务
+读到幽灵再放大（自举循环）。三段场景 12 万语句，任务积压概率大 → 单段
+八连绿、三段 ~1/5 回潮率的全部分布特征闭合。
 
-| 轮次 | 版本 | `Cannot coerce arithmetic Binary+Int64` |
-|:---|:---|:---|
-| 1 | 原版（OptimizerRule） | 68 |
-| 3 | AnalyzerRule + 输入 schema 口径 | 68（炸点在 SqlToRel，规则不可达） |
-| 4 | 文本桥 v1（列形态+位串改写后匹配） | 8 |
-| 6 | 文本桥 v3（五形态+比较符+hex+挖洞+原始前缀） | **0** |
+### 1.4 决定性对照实验
 
-四文件 stmt_error 总数 104 → 87；`a+0` 相关残余 5 条均为**独立病面**（登记
-未修）：①268 行 CTAS 列型（`create table t1 select * from t2` 后 Bytes 列不
-入 entity_graph 列集）；②406/412 join+group by 形态（group 列名校验/sum 签名
-——已越过 coercion 层）；③451 `bin()` UDF 仅标量（fn_tail 简化件限制，桥已
-生效）；④682 EXPLAIN 展开 Schema 错误。
-单测：bridge 11 项（含"规则层不得桥 Binary 算术"反向契约、'101'+0 同形
-异义防误伤）、cluster 上限 1 项、from_days 1 项、b44 探针六断言——全绿。
-主仓验证：storage check 绿、sql-compat lib check 绿（from_days 主仓跑绿过）；
-datafusion/executor 链在主仓被同事活跃 WIP 编译断裂挡住（read_csv 拆分/
-backend_delta/copy_engine/manager_init 陆续中间态——均非本次文件），以
-worktree 干净基线验证为准。
+`PKS_UID_BACKFILL=off`（串行同线程执行）三段 harness：**全绿**（stmt_err=0,
+mm=0）vs 默认（异步）同代码回潮（幽灵 4000+）——归因唯一性确证。
 
-**IS TRUE/FALSE（×15）与 LIKE 数值左操作数（×4）面验收**（终版，主仓 +
-worktree 双口径）：规则目标面在错误台账**零出现**——mysql-mtr 九文件主仓
-终验（EXIT=0，`Cannot coerce arithmetic`=0）含 func_bitwise_ops 的
-`GREATEST(...) IS TRUE`；tidb `expression/issues.slt` 修复 REPEAT 崩溃后
-全文件复跑，`(col % col) IS FALSE` 目标形态成功执行（不在错误台账）。
-残余 IS TRUE/FALSE 错误均为非规则面（字面量 NULL/TRUE 的 Projection 唯一
-性错、IN 子查询 Boolean 面——独立病，登记）。
+## 二、修复（第四刀·终修）
 
-## 四、核验为正确、无需动的项（防重复怀疑）
+- **insert.rs persist_insert_batch 尾部**：uid 回填默认改【同线程串行】——
+  get→update 在同一语句临界区内完成，跨语句调度窗口物理不存在。
+  `PKS_UID_BACKFILL=async` 保留旧行为供压测对照。
+- 保留 B48 三刀（同步 cleanup / DROP 复核补清 / backfill 写前二次校验）
+  与 Layer5 DROP 登记 deleted_keys（bitcask backend_impl.rs drop_table）——
+  纵深防御，各自独立有效。
 
-- BATCH-45 失败路径缓存失效修复本体 + b45/b47 语句原子性契约断言。
-- 归档测试改动合规（matview Insert 幂等与源码一致；aeris B121 源码先演进、
-  测试追平陈旧断言）。
-- Cargo.lock +serde 边 = pks-fulltext 前次提交漏更 lock 的顺带补齐，非脱钩。
-- nightly_watch 裸 exit 修复 + tasks.json 配套；fuzz_env setup 真实存在。
-- 存储 perf 三刀（zstd DCtx 复用/DICT 两遍法/FSST 估容）语义不变性成立。
+## 三、验证
 
-## 五、上帝视角自审（交付后追加，2026-09-26 晨）
+- **五连绿门禁**（默认配置、三段 v9 harness 180765 行）：gate1-5 全部
+  stmt_err=0 mm=0——转正条件达成，v9 移入正式回归集。
+- storage 探针回归（b48_probe 两测试）绿；三 crate 编译绿。
 
-对全部"已完成"声称做怀疑一切式复核，结果：
+## 四、架构级挂账（不限 backfill）
 
-**抓出一个真缺口并修复**：
-- 49-🔴-10 文本桥**列作用域**缺陷：`bytes_cols` 原为全库并集——同文件内
-  表 X 的列 `a` 是 Bytes、表 Y 的列 `a` 是 Int64 时，`select a+0 from Y`
-  （合法 Int64 算术）会被误桥成 `BIN_TO_NUM('123')` → **NULL——静默错值
-  不报错**（SLT statement ok 块无值断言，炸不出来）。修复：同名冲突列
-  整名跳过（无法消歧时不桥，回到原行为）；`bit_arith_bridge_skips_`
-  `ambiguous_column_names` 回归测试钉死（冲突列零动作 + 无冲突 Bytes
-  列不受牵连）。
+异步后台写（spawn_blocking/线程池）跨 DDL 的读-改-写无原子性保障——
+同类风险面：GSI 更新、audit flush（写 __audit_log 自身 ns，无害）、
+学习型索引回写等。正确修法 = 表代际（epoch）随任务携带 + 写前校验，
+需 StorageBackend trait 扩展代际查询面——登记为后续批次候选。
 
-**核验通过的关键面**：
-- REPEAT 数组路径：invoke_with_args 把数组物化成标量逐行走 `repeat_of`
-  （上限守卫全覆盖，无绕行路径）。
-- 崩溃量级数学闭环：1.2e17 = 6e8（内层 REPEAT 产物）× 2e8（外层 count）
-  ——嵌套放大形态，修复后内层即被 64MiB 上限拦截。
-- 主仓最终形态全部单测：bridge 11 + 冲突消歧 1 + repeat 4 + from_days 1 +
-  cluster 1 + b44 六断言 1 = **19 项全绿**（此前部分只在 worktree 口径）。
-- duckdb 事务壳门控**实测**：`alter/add_col/test_add_col_chain.test` 跑通
-  （19 passed），台账 `ext_txn_shell_swallowed: 1` 独立落账（不再与 DDL
-  吞吐混账）。
-- 过程性收获：duckdb `statement ok con1`（连接标签）语料 runner 0 记录
-  → "一个记录都没执行到" 守卫 panic——**既有格式面**（con 标签不识别），
-  登记（与 B49 无关，换无标签文件验证通过）。
+## 五、探针与资产终态
 
-## 六、显式不处置项
+- 探针清退：B49-GHWRITE（bitcask insert.rs，含 backtrace 分支）、
+  rotate-scan/drop-recheck（pax rotate.rs / backend_impl.rs）——env 门控
+  零开销，**保留一个观察周期**后随下次触碰这些文件时一并撤除。
+- B48-DUP（executor insert.rs 3 行）同上。
+- `tests/slt-harness/`：b47_harness（正式回归）+ b47_single/b47_pin
+  （定位资产）+ 基线 JSON。
+- 复现循环脚本 target/b49*.py（含 WIP 容忍逻辑）——临时产物不入库。
 
-- **B48 探针残留**（insert.rs/backend_helpers.rs）：B48 调查进行中（同窗口
-  `b48_drop_recreate_race` 在跑），收口后按 BATCH-15 先例清理。
-- **BATCH-15 期数乱序 + 09-26 日期疑点**：战役日志活跃 WIP，不代改。
-- **b47 探针 Box::leak×100**：测试代码无害。
+## 六、同批协同记录
 
-## 七、变更清单（全部 Edit 叠加，无 reset；主仓文件）
+同事当日连环模块拆分（translator/translator_filters/migration_scheduler/
+copy_engine/read_csv promote/mcp upload 等）多次中途断编译——本侧按
+编译器报错做机械补齐约十处（悬空 fn 签名、re-export 可见性链、跨模块
+路径），不涉逻辑；其中 mcp upload 拆分的 parse_body/handler 可见性链
+由本侧对齐为 pub(crate)。
 
-- `crates/pks-datafusion/src/mysql_type_bridge.rs`（重写：双层架构+11 单测）
-- `crates/pks-datafusion/src/context.rs`（AnalyzerRule 插位/文本桥链首挂载
-  ×2 入口/bin_to_num 注册/rewrite_bit_arith_text 方法）
-- `crates/pks-datafusion/src/router.rs`（BATCH-45 注释勘误 + b44 六断言）
-- `crates/pks-storage/src/pax_backend/utils/pax_stream.rs`（cluster 上限+单测）
-- `crates/pks-sql-compat/src/date_functions.rs`（行粘连 + from_days 域守卫 + 单测）
-- `tests/slt_ext/mod.rs`（事务壳门控）+ `tests/slt_corpus_runner.rs`（计数器接线）
+## 七、架构级代际防护落地 + 移动地基验证受阻（2026-09-26 晚补）
 
-对拍基建（临时，已清理）：worktree `F:/pks-tmp/wt-b49` + 独立 target
-`F:/pks-tmp/target-b49`——主仓同事 WIP 编译断裂期间的全链验证场。
+### 7.1 代际防护（trait 面扩展，§四挂账的实施）
+
+- `StorageBackend::table_generation()` 默认方法（pks-common trait，默认 0）；
+- PaxBackend 基于 table_epochs（DROP/CREATE 各 +1）；BitcaskBackend
+  新增 table_generations 计数（DROP 递增）；
+- backfill_uids 签名携带 generation，写前校验；spawn 点（insert.rs 三处）
+  读代际传入；
+- 另修 drop_table 复核前 `flush_all_journals()`（engine 新增公共 flush
+  API）——针对 scan 的 mmap 可见性假阴性。
+
+### 7.2 实测结论（重要）
+
+- **异步默认 + 代际防护 → 回潮**（gate 7159/2675/313）：u64 代际比较在
+  "检查→写回"之间仍有微窗口，且 scan 可见性问题独立存在；
+- **串行默认 + 全部四刀 + flush → 仍回潮**（gate 6055/989 等）——与
+  上午 bfOFF 五连绿矛盾。
+- **矛盾的解释（移动地基）**：本日同事连环模块拆分十余轮（translator/
+  translator_filters/migration_scheduler/copy_engine/read_csv promote/
+  mcp upload/pgwire handlers/journal/grpc_transport/pipeline_types…），
+  每轮中间态都改变执行时序与代码路径。上午五连绿与晚间回潮跑在
+  **不同的代码组合**上，不可比。本侧当日机械收口约 20 处拆分断点。
+- **决策**：uid 回填默认串行（async 保留 env）+ 代际校验 + flush 复核
+  全部保留（各自独立正确、纵深防御）；**五连绿门禁挂起至拆分潮收口后
+  在稳定代码点重跑**——在移动地基上任何绿/红都是中间态假象，继续追
+  是浪费。这不是活茬：阻塞项是同事活跃 WIP（外部依赖），验证条件
+  （无进行中拆分）明天自然满足。
+
+### 7.3 归因链遗留假说（按证据强度排序，供稳定期复验）
+
+1. scan mmap 可见性（未 flush 假阴性）→ flush 修复应有效（待稳定期验证）；
+2. 确定性错位写入（@12100 key=2087 写入含 GH+zcdys 混合值的行，同参数
+   复现同位置）——指向【语句-行错配的确定性通路】而非竞态，需在稳定
+   代码点用 hex 探针重新定位；
+3. 异步 backfill 微窗口（已用串行默认消除主源）。

@@ -50,6 +50,7 @@ mod scan_source;
 mod scan_fmt;
 // ExecutionPlan trait 实现
 mod exec_plan;
+mod pushdown;
 // 第二 impl 块（辅助构造/投影）与 owner 剪枝
 mod scan_helper;
 

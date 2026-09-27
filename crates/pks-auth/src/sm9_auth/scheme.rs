@@ -105,3 +105,66 @@ pub fn build_sm9_credential(
         roles,
     })
 }
+
+/// 变异杀手（2026-09-26 第四批扩面：scheme.rs 三函数 16 幸存者全清）。
+#[cfg(test)]
+mod scheme_killer_tests {
+    use super::*;
+
+    #[test]
+    fn killer_is_sm9_authorization() {
+        assert!(is_sm9_authorization("SM9 id=x"));
+        assert!(is_sm9_authorization("sm9 id=x"), "小写归一");
+        assert!(is_sm9_authorization("  SM9 id=x"), "前导空白容忍");
+        assert!(!is_sm9_authorization("Bearer abc"));
+        assert!(!is_sm9_authorization("SM10 x"));
+        assert!(!is_sm9_authorization(""));
+    }
+
+    #[test]
+    fn killer_parse_sm9_scheme_matrix() {
+        // 非法 id 缺失/空值各分支 + 合法取值含 trim
+        assert!(parse_sm9_scheme("Bearer x").is_err(), "非 SM9 scheme 拒");
+        assert!(parse_sm9_scheme("SM9 k=v").is_err(), "缺 id= 拒");
+        assert!(parse_sm9_scheme("SM9 id=").is_err(), "空 id 拒");
+        // ⚠️ 现状锚：全空白 id 实际通过（is_empty 只查字面空，trim 后空串仍 Ok）
+        // —— 与 doc"缺 id 则报错"意图存在语义缝隙，登记 BATCH-50（改实现影响面
+        // 待评：下游 verify_request 对空白 id 会查无用户得空角色，fail-closed 兜底）
+        assert_eq!(parse_sm9_scheme("SM9 id=   ").unwrap(), "");
+        assert_eq!(parse_sm9_scheme("SM9 id=alice@org@acme").unwrap(), "alice@org@acme");
+        // ⚠️ 现状锚：id= 前缀匹配大小写敏感（lower 仅用于 scheme 段），"ID=" 拒
+        assert!(parse_sm9_scheme("sm9 ID=alice").is_err(), "id= 前缀字面匹配不认大写");
+        assert_eq!(parse_sm9_scheme("SM9 id=  alice  ").unwrap(), "alice", "id 值 trim");
+    }
+
+    #[test]
+    fn killer_build_sm9_credential_error_branches() {
+        use base64::Engine as _;
+        use pks_crypto::crypto::sm9::Sm9MasterKey;
+        // 真签名（伪造字节挡在 on-curve 校验，错误分支只需要"非 b64"形态即可触发
+        // decode 失败；合法路径必须走真签名）
+        let master = Sm9MasterKey::generate().unwrap();
+        let uk = master.generate_user_key(b"id-1").unwrap();
+        let sig = base64::engine::general_purpose::STANDARD.encode(
+            Sm9Signature::sign(&uk, b"msg").unwrap().to_bytes());
+        // 缺 timestamp 头
+        let no_ts: Option<&str> = None;
+        let no_roles: Option<&str> = None;
+        assert!(build_sm9_credential("id", no_ts, Some("n"), &sig, no_roles).is_err());
+        // timestamp 非整数
+        assert!(build_sm9_credential("id", Some("12x3"), Some("n"), &sig, no_roles).is_err());
+        // 缺 nonce
+        let no_nonce: Option<&str> = None;
+        assert!(build_sm9_credential("id", Some("100"), no_nonce, &sig, no_roles).is_err());
+        // 空 nonce
+        assert!(build_sm9_credential("id", Some("100"), Some("  "), &sig, no_roles).is_err());
+        // 签名 base64 非法
+        assert!(build_sm9_credential("id", Some("100"), Some("n"), "!!not-b64!!", no_roles).is_err());
+        // 合法路径：字段保真（trim + 数值解析）
+        let c = build_sm9_credential("id-1", Some(" 100 "), Some(" n1 "), &sig, Some("r1,r2"))
+            .expect("全头合法应过");
+        assert_eq!(c.id, "id-1");
+        assert_eq!(c.timestamp, 100);
+        assert_eq!(c.nonce, "n1");
+    }
+}

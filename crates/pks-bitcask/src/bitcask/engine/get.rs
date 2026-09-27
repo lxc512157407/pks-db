@@ -1,8 +1,6 @@
 use super::error::EngineResult;
 use super::namespace::NamespaceRuntime;
-use crate::bitcask::format;
 use crate::bitcask::vlog::ScanMode;
-use crate::secure_record::provider_utils::clear_encrypted_tag;
 
 impl super::PksEngine {
     pub fn get(&self, ns_name: &str, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
@@ -114,7 +112,7 @@ impl super::PksEngine {
         }
         // TTL 逐项检查（锁外；命中项才需要）+ 回退项
         for gi in 0..payload_offsets.len() {
-            if let Some(v) = &out[gi] {
+            if let Some(_v) = &out[gi] {
                 let ptr = payload_offsets[gi];
                 let (rid, off) = crate::bitcask::region::helpers::unpack_record_ptr(ptr);
                 let _ = rid;

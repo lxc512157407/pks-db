@@ -1,17 +1,10 @@
 //! 二进制行更新（自 update/mod.rs impl 块 1:1 下沉）。
 
 use pks_common::error::PksResult;
-use pks_common::protocol_types::parse_update_operation;
 use pks_common::value::CompactValue;
-use pks_common::value::Row;
-use pks_common::backend_utils::apply_update_operation_to_value;
-use serde_json::Value;
-use smallvec::SmallVec;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::bitcask_backend::open::BitcaskBackend;
-use crate::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row_safe};
 
 impl BitcaskBackend {
 

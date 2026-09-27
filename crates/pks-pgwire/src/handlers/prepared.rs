@@ -69,7 +69,7 @@ impl QueryParser for PksQueryParser {
         })
     }
 
-    pub(crate) fn get_parameter_types(&self, stmt: &Self::Statement) -> PgWireResult<Vec<PgType>> {
+    fn get_parameter_types(&self, stmt: &Self::Statement) -> PgWireResult<Vec<PgType>> {
         // v1 参数化 = Bind 参数文本代入（do_query 的 substitute_placeholders），
         // 执行引擎侧无真参数类型；但 Parse→ParameterDescription 必须如实申报
         // 占位符数量——驱动（lib/pq/pgjdbc）按此校验 Bind 参数个数，申报 0 而
@@ -80,7 +80,7 @@ impl QueryParser for PksQueryParser {
         Ok(vec![PgType::TEXT; n])
     }
 
-    pub(crate) fn get_result_schema(
+    fn get_result_schema(
         &self,
         stmt: &Self::Statement,
         _column_format: Option<&Format>,
@@ -90,9 +90,9 @@ impl QueryParser for PksQueryParser {
 }
 
 pub(crate) struct PksExtendedQueryHandler {
-    ctx: Arc<PksSessionContext>,
-    db: Arc<PksDb>,
-    max_rows: usize,
+    pub(crate) ctx: Arc<PksSessionContext>,
+    pub(crate) db: Arc<PksDb>,
+    pub(crate) max_rows: usize,
 }
 
 #[async_trait]
@@ -100,7 +100,7 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
     type Statement = PksPrepared;
     type QueryParser = PksQueryParser;
 
-    pub(crate) fn query_parser(&self) -> Arc<Self::QueryParser> {
+    fn query_parser(&self) -> Arc<Self::QueryParser> {
         Arc::new(PksQueryParser {
             ctx: Arc::clone(&self.ctx),
         })

@@ -282,6 +282,14 @@ impl PksEngine {
         Ok(())
     }
 
+    /// B49：DROP 前强刷全 journal——scan 走 mmap 只见已 flush 数据，
+    /// 未 flush 尾部对 scan 不可见（假阴性），会让 drop_table 复核补清
+    /// 漏掉真实残留（幽灵行终因，BATCH-49）。全 region flush+fsync，
+    /// 内存模式为空操作。
+    pub fn flush_all_journals(&self) -> EngineResult<()> {
+        self.regions.sync().map_err(EngineError::Io)
+    }
+
     pub fn compact(&self) -> EngineResult<()> {
         // 🔴-2: 防止并发 compact 破坏数据
         let _compact_guard = self

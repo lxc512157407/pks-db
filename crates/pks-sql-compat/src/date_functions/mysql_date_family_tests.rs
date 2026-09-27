@@ -1,0 +1,134 @@
+//! MySQL 日期家族测试（自 date_functions.rs 外置，1:1）。
+
+#[cfg(test)]
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod mysql_date_family_tests {
+    use crate::date_functions::mysql_family::mysql_date_family::{
+        addsubtime_of, datediff_of, makedate_of, maketime_of, timediff_of,
+    };
+
+    #[test]
+    fn datediff_basic() {
+        assert_eq!(
+            datediff_of(Some("1997-12-31 23:59:59"), Some("1997-12-30")),
+            Some(1)
+        );
+        assert_eq!(
+            datediff_of(Some("1997-11-30 23:59:59"), Some("1997-12-31")),
+            Some(-31)
+        );
+        // 无效日期 11-31 → NULL（MySQL 无 ALLOW_INVALID_DATES 时报错，此处取 NULL 宽容口径）
+        assert_eq!(
+            datediff_of(Some("1997-11-31 23:59:59"), Some("1997-12-31")),
+            None
+        );
+        // NULL 参数 → NULL
+        assert_eq!(datediff_of(Some("1997-11-30 23:59:59"), None), None);
+    }
+
+    #[test]
+    fn timediff_basic() {
+        // 1995-12-31 → 1997-01-01 跨 367 天（1996 闰年 366 + 1）= 8808h − 1μs
+        assert_eq!(
+            timediff_of(
+                Some("1997-01-01 23:59:59.000001"),
+                Some("1995-12-31 23:59:59.000002")
+            )
+            .as_deref(),
+            Some("8807:59:59.999999")
+        );
+        assert_eq!(
+            timediff_of(
+                Some("1997-12-31 23:59:59.000001"),
+                Some("1997-12-30 01:01:01.000002")
+            )
+            .as_deref(),
+            Some("46:58:57.999999")
+        );
+        assert_eq!(
+            timediff_of(
+                Some("1997-12-30 23:59:59.000001"),
+                Some("1997-12-31 23:59:59.000002")
+            )
+            .as_deref(),
+            Some("-24:00:00.000001")
+        );
+        // datetime × 纯 time 混合 → NULL
+        assert_eq!(
+            timediff_of(Some("1997-12-31 23:59:59"), Some("23:59:59")),
+            None
+        );
+    }
+
+    #[test]
+    fn makedate_basic() {
+        assert_eq!(
+            makedate_of(Some(1997), Some(1)).as_deref(),
+            Some("1997-01-01")
+        );
+        // 两位年折算：03 → 2003（<70 → 20xx）
+        assert_eq!(
+            makedate_of(Some(3), Some(1)).as_deref(),
+            Some("2003-01-01")
+        );
+        assert_eq!(
+            makedate_of(Some(9999), Some(365)).as_deref(),
+            Some("9999-12-31")
+        );
+        // 平年无 366 天 → NULL
+        assert_eq!(makedate_of(Some(9999), Some(366)), None);
+        assert_eq!(makedate_of(Some(1997), Some(0)), None);
+    }
+
+    #[test]
+    fn maketime_basic() {
+        assert_eq!(
+            maketime_of(Some(10), Some(11), Some(12)).as_deref(),
+            Some("10:11:12")
+        );
+        // 分/秒越界 → NULL
+        assert_eq!(maketime_of(Some(10), Some(60), Some(12)), None);
+        assert_eq!(maketime_of(Some(10), Some(11), Some(60)), None);
+        // 超 838 上限 → NULL
+        assert_eq!(maketime_of(Some(839), Some(0), Some(0)), None);
+        // 负时合法（TIME 上限按绝对值口径）
+        assert_eq!(
+            maketime_of(Some(-10), Some(11), Some(12)).as_deref(),
+            Some("-10:11:12")
+        );
+    }
+
+    #[test]
+    fn addsubtime_basic() {
+        // datetime + 跨度（含天数前缀 "1 1:1:1.000002"）
+        assert_eq!(
+            addsubtime_of(
+                Some("1997-12-31 23:59:59.999999"),
+                Some("1 1:1:1.000002"),
+                1
+            )
+            .as_deref(),
+            Some("1998-01-02 01:01:01.000001")
+        );
+        // datetime 第二参数非合法时间跨度（datetime 形态）→ NULL（MySQL 语义，带 warning）
+        assert_eq!(
+            addsubtime_of(
+                Some("1997-12-31 23:59:59.999999"),
+                Some("1998-01-01 01:01:01.999999"),
+                1
+            ),
+            None
+        );
+        // time − time → 时间差形态（可为负）：1:00:00.999999 − 2:00:00.999998 = −0:59:59.999999
+        assert_eq!(
+            addsubtime_of(Some("01:00:00.999999"), Some("02:00:00.999998"), -1)
+                .as_deref(),
+            Some("-00:59:59.999999")
+        );
+        assert_eq!(
+            addsubtime_of(Some("02:01:01.999999"), Some("01:01:01.999999"), -1)
+                .as_deref(),
+            Some("01:00:00.000000")
+        );
+    }
+}

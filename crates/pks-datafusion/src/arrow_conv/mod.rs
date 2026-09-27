@@ -13,6 +13,8 @@ mod chunk_merge;
 // plan38 C 案谓词下推：ScanPredicate + chunk_live_rows 行级裁剪
 mod predicate;
 // plan32 G2 零拷贝：干净块共享列 Arc→Arrow 直通包装
+mod builders_prim;
+mod builders_var;
 mod zero_copy;
 // 行路径：Row/CompactValue → RecordBatch
 mod rows_batch;
@@ -25,3 +27,5 @@ pub use rows_batch::*;
 pub use schema::*;
 pub use to_json::*;
 pub use zero_copy::*;
+use builders_prim::*;
+use builders_var::*;

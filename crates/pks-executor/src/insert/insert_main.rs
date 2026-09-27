@@ -1,0 +1,358 @@
+//! INSERT 主链（自 insert.rs 1:1 下沉）：execute_insert / prepare_row / PK 唯一 / auto_id 愈合 / 批持久化。
+
+/// 插入模块 - 负责处理 Insert 和 Upsert 操作
+///
+/// 职责：
+/// 1. 数据验证和转换
+/// 2. 自动生成主键（ID）
+/// 3. 调用存储后端写入数据
+/// 4. 触发自动索引（向量/文本）
+///
+/// 设计原则：
+/// - 单一职责：只负责写入，不关心查询
+/// - 自动化：ID 生成和索引自动完成
+use super::DsqpExecutor;
+use crate::error::{PksError, PksResult};
+use crate::protocol::{DsqpRequest, DsqpResponse};
+#[cfg(feature = "fulltext")]
+use crate::storage::bm25::TextPostingIndex;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+impl DsqpExecutor {
+    /// 执行插入操作（批量优化）
+    ///
+    /// 取表写锁（PK TOCTOU 保护：把 PK 存在性检查与批量写入纳入同一临界区），
+    /// 然后委托给 [`execute_insert_locked`]。显式事务下锁持久持有到 COMMIT/ROLLBACK；
+    /// 自动提交下语句级释放。
+    pub fn execute_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let _pk_write_guard = self.acquire_write_lock(&req.table, req.transaction_id())?;
+        self.execute_insert_locked(req)
+    }
+
+    /// [`execute_insert`] 的已持锁版本（假定调用方已取表写锁）。
+    ///
+    /// 供 [`execute_upsert`] 复用：upsert 入口已取表写锁覆盖 update+insert 两分支，
+    /// 直接调本方法避免自动提交（`txn_id=None`）下重入 `acquire_write_lock` 导致自死锁
+    /// ——`acquire_write_lock` 的重入跳过仅覆盖显式事务 `Some(tid)`，不覆盖 `None`。
+    pub(crate) fn execute_insert_locked(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 请求侧 Arrow 载荷（v1.6 S5，双轨）：BulkInsert 携带 data_arrow 时
+        // 解码为行集**替代** data（生产端 CTAS 直灌——RecordBatch → Arrow IPC
+        // → base64，跳过 JSON 对象树，宽表不再触发 100k 节点门）。解码点在
+        // RLS/归属盖章/行数门**之前**——安全机制对二进制载荷同等生效，零绕过。
+        // feature 关闭时 data_arrow 存在即拒（fail-closed，不静默丢载荷）。
+        #[cfg(feature = "payload_formats")]
+        let arrow_rows: Option<Vec<HashMap<String, Value>>> = match req.data_arrow.as_deref() {
+            Some(b64) => {
+                if req.operation != crate::protocol::DsqpOperation::BulkInsert {
+                    return Err(PksError::ValidationError(format!(
+                        "data_arrow is only allowed for bulk_insert operations (got {:?})",
+                        req.operation
+                    )));
+                }
+                Some(crate::arrow_util::decode_data_arrow(b64).map_err(
+                    |e| PksError::ValidationError(format!("data_arrow decode: {e}")),
+                )?)
+            }
+            None => None,
+        };
+        #[cfg(not(feature = "payload_formats"))]
+        if req.data_arrow.is_some() {
+            return Err(PksError::ValidationError(
+                "data_arrow requires the payload_formats feature (not compiled in)".into(),
+            ));
+        }
+
+        // 消费点用属性门控与声明点对称：cfg!() 是运行时判断（两分支都编译），
+        // feature 关闭时 arrow_rows 未声明 → E0425。
+        #[cfg(feature = "payload_formats")]
+        let mut rows = arrow_rows.unwrap_or_else(|| req.data_array());
+        #[cfg(not(feature = "payload_formats"))]
+        let mut rows = req.data_array();
+        if rows.is_empty() {
+            return Ok(DsqpResponse::ok("insert", &req.table, vec![], Some(0)));
+        }
+
+        // 批量插入行数上限：防止海量微小行（16MB 内可含数百万行 HashMap）耗尽内存。
+        // 16 MB 数据大小校验（validate_request）只控字节，不控行数，两者互补。
+        // spec §10.3.4：insert 单次行数上限 10000（此前 100_000 与规范不一致）
+        const MAX_BULK_INSERT_ROWS: usize = 10_000;
+        if rows.len() > MAX_BULK_INSERT_ROWS {
+            return Err(crate::error::PksError::CapacityExceeded(format!(
+                "bulk insert {} rows exceeds limit {} (split into smaller batches)",
+                rows.len(),
+                MAX_BULK_INSERT_ROWS
+            )));
+        }
+
+        // 🔴-17.5 修复：INSERT 路径加 RLS 校验。
+        // SELECT/UPDATE/DELETE 经 extract_table_filters 自动注入 RLS 行过滤条件，
+        // 但 INSERT 从未调用 apply_rls_filters——租户 A 可 INSERT tenant_id="tenant-B"
+        // 写入其他租户数据，绕过跨租户隔离。
+        // 修复：对每一行 row data 应用 RLS——
+        //   - row 已含 tenant 列且值 ≠ 当前 principal.tenant_id → Err（拒绝越权写入）
+        //   - row 未含 tenant 列 → 注入 principal.tenant_id（自动归属）
+        //   - 表未启用 RLS / 无 principal / 超管 → 跳过（Ok(false)）
+        for row_data in &mut rows {
+            crate::auth::apply_rls_filters(row_data, &req.table, &self.rls_config)?;
+        }
+
+        // 归属盖章（默认行级安全写侧）：表有归属列时，剥离客户端自带的
+        // `_pks_owner` 值（防伪造）后盖当前主体章；超管显式值 = 代写保留。
+        // 无 principal + 过滤模式 = fail-closed（无章行写入者自己都不可见）。
+        // 与上方 RLS 租户过滤互补：RLS 管"行进哪个租户"，归属章管"行属于谁"。
+        if crate::auth::has_owner_field(
+            &self
+                .get_entity(&req.table)
+                .map(|e| e.fields.clone())
+                .unwrap_or_default(),
+        ) {
+            match crate::auth::current_principal() {
+                Some(p) => {
+                    for row_data in &mut rows {
+                        crate::auth::stamp_insert_row(row_data, &p)?;
+                    }
+                }
+                None => {
+                    if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
+                        return Err(crate::error::PksError::PermissionDenied(format!(
+                            "table '{}': writes require an authenticated principal ({})",
+                            req.table,
+                            crate::auth::DENY_OR_MISSING
+                        )));
+                    }
+                }
+            }
+        }
+
+        // BUG 修复：主键去重。若用户在 data 中提供了主键值，用它作为存储 key，
+        // 这样存储层的主键索引会自然去重（相同主键覆盖）。否则用 AUTO_ID 自增。
+        // 原先无条件用 AUTO_ID，导致逻辑层 "id" 字段可重复（数据不一致）。
+        let pk_field_name = self
+            .get_entity(&req.table)
+            .and_then(|e| e.primary_key().map(|f| f.name.clone()));
+
+        // 调用方已持表写锁（execute_insert / execute_upsert 入口取锁）。
+
+        // 批量生成 key 和构建 values
+        let mut results = Vec::with_capacity(rows.len());
+        let mut batch = Vec::with_capacity(rows.len());
+        for row_data in &rows {
+            let (key, values) = self.prepare_row_for_insert(req, row_data, &pk_field_name)?;
+            batch.push((key, values.clone()));
+            results.push(values);
+        }
+
+        // K9：批量写入（单次 journal append + 批量索引/缓存更新），
+        // 替代此前逐条 insert_with_txn + values.clone() 的循环。
+        let batch_refs: Vec<(i64, HashMap<String, Value>)> = batch;
+        self.persist_insert_batch(req, &batch_refs)?;
+
+        // 索引/TTL/_pks_uid 处理：仅自动提交路径立即执行。
+        // 显式事务的索引更新延迟到 COMMIT 刷盘后（缓冲期行不在存储，索引指向会不一致）。
+        self.finalize_auto_commit_insert(req, &batch_refs)?;
+
+        let total = results.len() as u64;
+        let new_values = results
+            .first()
+            .map(|row| serde_json::to_value(row).unwrap_or(Value::Null));
+        let mut resp = DsqpResponse::ok("insert", &req.table, results, Some(total));
+        resp.new_values = new_values;
+        Ok(resp)
+    }
+
+    /// 校验主键非空并生成存储 key + 行 values（单行处理，从 [`execute_insert_locked`] 提取）。
+    ///
+    /// - 主键字段存在但值为 NULL → Err（拒绝而非静默替换为 AUTO_ID）。
+    /// - 优先使用用户提供的主键值；未提供时回退 per-table AUTO_ID。
+    /// - 用户提供了主键时校验重复（OCC 工作集 + 存储）。
+    fn prepare_row_for_insert(
+        &self,
+        req: &DsqpRequest,
+        row_data: &HashMap<String, Value>,
+        pk_field_name: &Option<String>,
+    ) -> PksResult<(i64, HashMap<String, Value>)> {
+        // Bug 修复: 检查主键是否为NULL
+        // BATCH-31 例外：AUTO_INCREMENT 列的显式 NULL = MySQL 自增分配语义
+        //（archive_bitfield `insert (NULL, b'1...')` 20 条 PK NULL 拒实锤），
+        // 下方 key 分配面（next_auto_id）+ 列值同步（execute 路径回填）接管。
+        if let Some(pk_name) = pk_field_name
+            && let Some(pk_value) = row_data.get(pk_name)
+            && pk_value.is_null()
+        {
+            let is_auto = self
+                .get_entity(&req.table)
+                .map(|e| {
+                    e.fields
+                        .iter()
+                        .any(|f| f.name == *pk_name && f.auto_increment)
+                })
+                .unwrap_or(false);
+            if !is_auto {
+                return Err(PksError::ValidationError(format!(
+                    "Primary key '{}' cannot be NULL",
+                    pk_name
+                )));
+            }
+        }
+
+        // 优先使用用户提供的主键值；未提供时回退 per-table AUTO_ID
+        // 🟡-2: 改为 per-table 计数器（替代全局 AUTO_ID）。
+        // 全局唯一由 _pks_uid 承担，id 只需单表内唯一。
+        // 安全修复：只计算一次 key 并复用（原实现计算两次，浪费 ID + 检查/插入 key 不一致）。
+        // F1 注（testhub e2e 20260904）：主键为 String（如 test_runs.run_id）时
+        // as_i64()=None，键实际取自 next_auto_id——此时撞 DUPLICATE_KEY 属计数器
+        // 回退（见下方自愈），不是用户重复主键，不能直接抛给客户端。
+        let user_pk_key = pk_field_name
+            .as_ref()
+            .and_then(|pk| row_data.get(pk))
+            .and_then(|v| v.as_i64());
+        // nopk 表（pk_field_name=None）改走 storage 统一高水位（2026-09-16 日间
+        // 落地，夜间回退记录的"正确修复方向"）：与 DF INSERT-SELECT 通道共享
+        // next_nopk_keys 的 fetch_add 水位，双通道不再各自为政 → 撞键静默覆盖
+        //（in1.test t4n 值 2 失踪）根除；O(1) 分配，不走每 INSERT 全表扫描老路
+        //（夜间 61s→100min 教训）。有 PK 表保持 per-table 计数器（撞键有
+        // ensure_pk_unique + F1 自愈兜底，语义不变）。
+        let mut key = match (&pk_field_name, user_pk_key) {
+            (None, _) => self
+                .storage
+                .next_nopk_keys(&req.table, 1)
+                .map(|r| r.start as i64)
+                .unwrap_or_else(|_| self.next_auto_id(&req.table) as i64),
+            (Some(_), Some(k)) => k,
+            (Some(_), None) => self.next_auto_id(&req.table) as i64,
+        };
+        // nopk 已删夜间留注：双通道水位统一后缺口关闭（历史回退记录见 git
+        // e97751ab；扫描式对齐的性能教训见下一节 F1 注释上方）。
+
+        // 检查主键是否已存在（仅对用户提供的主键值有意义）
+        // CR-2026-09-06-A3：unwrap 改 if-let 绑定，语义不变（is_some_and 与
+        // filter 等价），但消除 None 直达 panic 的脆弱点。
+        if let Some(pk_name) = pk_field_name
+            .as_ref()
+            .filter(|pk| row_data.contains_key(*pk))
+            && let Err(e) = self.ensure_pk_unique(req, pk_name, key) {
+                // F1 自愈（testhub e2e 20260904 三轮复现）：auto_id 高水位仅在
+                // DDL 后落盘，insert 推高从不落盘；硬杀/崩溃重启后从 stale
+                // auto_id.dat 恢复的计数器可能低于 WAL 重放回来的既有行 key，
+                // next_auto_id 撞 DUPLICATE_KEY（fetch_add 单调递增故连续撞几次
+                // 后自愈，但首个碰撞请求整体失败——单次上报行丢失）。
+                // 自愈仅限"键来自 auto_id"的碰撞：扫表取实际 max(key) 推高计数器
+                // （fetch_max 单调，重复自愈安全）+ 立即持久化 auto_id.dat（防
+                // 下次重启重演），换新键重查。用户显式主键碰撞语义不变。
+                if user_pk_key.is_none() && matches!(e, PksError::DuplicateKey(_)) {
+                    // 自愈方法内完成「扫表推高 → 新键分配 → 立即落盘」——分配后落盘
+                    // 保证 dat ≥ 已用键 +1（下次重启不再撞；并发残余至多多一轮
+                    // 对请求方不可见的自愈）
+                    match self.heal_auto_id_on_collision(&req.table) {
+                        Some(new_key) => {
+                            key = new_key;
+                            self.ensure_pk_unique(req, pk_name, key)?;
+                        }
+                        None => return Err(e),
+                    }
+                } else {
+                    return Err(e);
+                }
+            }
+
+        let mut values = HashMap::new();
+        values.insert("id".into(), json!(key));
+        for (field, val) in row_data {
+            values.insert(field.clone(), val.clone());
+        }
+        // BATCH-31：AUTO_INCREMENT 列位同步——key 分配面（上方 next_auto_id）
+        // 早已工作，但列值没跟上：显式 NULL（MySQL 语义=请求自增分配）或
+        // 缺列时列里落 NULL → 读侧 non-nullable 校验崩（archive.slt 55 条
+        // "NOT NULL constraint failed"、fulltext_order_by 12 条读侧崩实锤）。
+        // 修：自增列的显式 NULL / 缺列 → 回填已分配的 key。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if !field.auto_increment {
+                    continue;
+                }
+                let needs_fill = match values.get(&field.name) {
+                    None | Some(serde_json::Value::Null) => true,
+                    Some(_) => false,
+                };
+                if needs_fill {
+                    // 自增列几乎必是 PK（key 即分配值）；非 PK 自增（MySQL
+                    // 允许 UNIQUE 自增）用同表计数器另行分配
+                    let v = if field.primary_key {
+                        key
+                    } else {
+                        self.next_auto_id(&req.table) as i64
+                    };
+                    values.insert(field.name.clone(), json!(v));
+                }
+            }
+        }
+        // DEFAULT 填充 + NOT NULL 强制（2026-09-08，DuckDB 语料 test_default_not_null
+        // 实锤）：部分列 INSERT（`INSERT INTO t (a) VALUES (1)`）缺列此前直接不填
+        // → 落库缺值（读出 NULL）；显式插 NULL 到 NOT NULL 列静默成功。修复：
+        // 缺列按 schema default 填充；NOT NULL 列（非主键——主键上方已单独校验）
+        // 无 default 且无值 / 显式 NULL → ValidationError 拒绝。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.primary_key || field.name.starts_with("_pks_") {
+                    continue;
+                }
+                match values.get(&field.name) {
+                    None => {
+                        // 缺列：按 schema default 填充（DEFAULT 语义只覆盖缺列）。
+                        // 2026-09-26 补漏：上方注释声称"无 default 且无值 → 拒绝"
+                        // 但代码只填 default 不拒绝——NOT NULL 无 DEFAULT 的缺列
+                        // 静默落 NULL（存储短行读侧补 Null），SELECT 物化即炸
+                        // non-nullable contains nulls（MTR 语料三分法 55 处同族）。
+                        // 现补齐代码对齐注释（MySQL 1364 同义）。
+                        if let Some(default) = &field.default {
+                            values.insert(field.name.clone(), default.clone());
+                        } else if !field.nullable && !field.auto_increment {
+                            return Err(PksError::ValidationError(format!(
+                                "NOT NULL constraint failed: {}.{} (missing column, no DEFAULT)",
+                                req.table, field.name
+                            )));
+                        }
+                    }
+                    Some(Value::Null) => {
+                        // 显式 NULL：NOT NULL 列拒绝（default 不救显式 NULL——
+                        // SQL 语义：用户显式给 NULL 是违约，非缺省场景）。
+                        // BATCH-31 例外：AUTO_INCREMENT 列的显式 NULL = MySQL
+                        // 自增分配语义（上方已回填 key，此分支不可达——防御
+                        // 双保险：万一 entity 未注册漏填，仍按违约拒绝）
+                        if !field.nullable && !field.auto_increment {
+                            return Err(PksError::ValidationError(format!(
+                                "NOT NULL constraint failed: {}.{}",
+                                req.table, field.name
+                            )));
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        // Schema 驱动的数值列字符串矫正（2026-09-13，DuckDB infinity_test 实锤）：
+        // `INSERT INTO floats VALUES ('INF')` 入 FLOAT/F64 列——字符串原样落库
+        // （SmallStr("INF")），读侧类型统一失配。SQL 语义：INSERT 值按目标列
+        // 类型 cast。**注意 inf/-inf 经 serde_json::json! 会被折叠成 null**
+        // （serde_json Number 不承载非有限浮点）——所以这里只转**有限值**；
+        // 非有限形态（INF/-INF/NaN）保留字符串，由 hashmap_to_row 的类型感知
+        // 分支直产 CompactValue::F64(±inf)（绕开 JSON 中转）。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.field_type == crate::entity::field::FieldType::F64 {
+                    if let Some(Value::String(s)) = values.get(&field.name) {
+                        if let Ok(f) = s.parse::<f64>() {
+                            if f.is_finite() {
+                                values.insert(field.name.clone(), json!(f));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Auto-embed：缺失 $vector 时自动生成（统一入口）
+        self.auto_embed_if_needed(&req.table, &mut values);
+        Ok((key, values))
+    }
+}

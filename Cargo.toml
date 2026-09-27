@@ -131,7 +131,7 @@ path = "src/cli/main.rs"
 # 构建：cargo build --release --features testhub --bin testhub-report
 [[bin]]
 name = "testhub-report"
-path = "src/bin/testhub_report.rs"
+path = "src/bin/testhub_report/mod.rs"
 required-features = ["testhub"]
 
 # PG Wire 协议服务器（独立 bin：SQLancer/psql/JDBC 对打入口，plan41 P3）。

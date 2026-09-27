@@ -677,3 +677,130 @@ mod tests {
         assert!(p1.allowed_roles("employees", "salary").is_none(), "角色规则确无");
     }
 }
+
+#[cfg(test)]
+mod cmp_killer_tests {
+    use super::cmp_numeric_or_str;
+    use serde_json::Value;
+
+    /// 变异杀手（2026-09-26，mutants 出账 cmp_numeric_or_str 10 幸存者）：
+    /// 四算子 × 数值/字符串双分型全矩阵 + 边界（相等时的 gte/lte）+ 混型
+    /// （数字 vs 字符串）false + 未知算子 false。任何比较符翻转/分支错位即炸。
+    #[test]
+    fn cmp_numeric_or_str_full_matrix() {
+        let n5 = Value::from(5);
+        let n10 = Value::from(10);
+        // 数值域
+        assert!(cmp_numeric_or_str(&n5, &n10, "$lt"));
+        assert!(cmp_numeric_or_str(&n5, &n10, "$lte"));
+        assert!(!cmp_numeric_or_str(&n5, &n10, "$gt"));
+        assert!(!cmp_numeric_or_str(&n5, &n10, "$gte"));
+        // 对称
+        assert!(cmp_numeric_or_str(&n10, &n5, "$gt"));
+        assert!(cmp_numeric_or_str(&n10, &n5, "$gte"));
+        assert!(!cmp_numeric_or_str(&n10, &n5, "$lt"));
+        // 相等边界：gte/lte 真、gt/lt 假
+        assert!(cmp_numeric_or_str(&n5, &Value::from(5), "$gte"));
+        assert!(cmp_numeric_or_str(&n5, &Value::from(5), "$lte"));
+        assert!(!cmp_numeric_or_str(&n5, &Value::from(5), "$gt"));
+        assert!(!cmp_numeric_or_str(&n5, &Value::from(5), "$lt"));
+        // 浮点走数值域（F64 解析）
+        assert!(cmp_numeric_or_str(&Value::from(5.5), &n5, "$gt"));
+        assert!(cmp_numeric_or_str(&Value::from(4.5), &n5, "$lt"));
+
+        // 字符串域（字典序）
+        let sa = Value::String("apple".into());
+        let sb = Value::String("banana".into());
+        assert!(cmp_numeric_or_str(&sa, &sb, "$lt"));
+        assert!(cmp_numeric_or_str(&sb, &sa, "$gt"));
+        assert!(cmp_numeric_or_str(&sa, &Value::String("apple".into()), "$gte"));
+        assert!(!cmp_numeric_or_str(&sa, &Value::String("apple".into()), "$gt"));
+
+        // 分型是 JSON 类型不是词法：Value::String("10").as_f64()=None →
+        // "10" vs 5 混型（串 vs 数）双 false，不走字典序
+        assert!(!cmp_numeric_or_str(&Value::String("10".into()), &n5, "$gt"));
+        assert!(!cmp_numeric_or_str(&n5, &Value::String("10".into()), "$gt"));
+        // 双数字串才走字典序："10" < "5"（字符 '1'<'5'）
+        assert!(cmp_numeric_or_str(&Value::String("10".into()), &Value::String("5".into()), "$lt"));
+
+        // 混型（一方数字一方非数字串）→ false
+        assert!(!cmp_numeric_or_str(&n5, &Value::String("abc".into()), "$gt"));
+        assert!(!cmp_numeric_or_str(&Value::String("abc".into()), &n5, "$lt"));
+
+        // 未知算子 → false
+        assert!(!cmp_numeric_or_str(&n5, &n10, "$eq"));
+        assert!(!cmp_numeric_or_str(&sa, &sb, "$ne"));
+
+        // null/bool 不入任何域 → false
+        assert!(!cmp_numeric_or_str(&Value::Null, &n5, "$lt"));
+        assert!(!cmp_numeric_or_str(&Value::Bool(true), &n5, "$gt"));
+    }
+}
+
+#[cfg(test)]
+mod policy_killer2 {
+    use super::*;
+
+    /// 补刀（2026-09-26）：tables()/len()/is_permissive()/allow_role_for_columns。
+    #[test]
+    fn killer_policy_accessors() {
+        let p = ColumnSecurityPolicy::default()
+            .allow_role_for_columns("orders", "intern", &["salary"]);
+        assert!(p.tables().contains("orders"), "tables 含规则表");
+        assert_eq!(p.len(), 1, "一条规则");
+        let empty = ColumnSecurityPolicy::default();
+        assert!(empty.tables().is_empty(), "空策略无表");
+        assert_eq!(empty.len(), 0, "空策略 len=0");
+    }
+
+    /// 补刀：cmp 数值域 `<=`/`>` 臂（幸存的 L331/332）。
+    #[test]
+    fn killer_cmp_remaining_arms() {
+        let a = serde_json::Value::from(3);
+        let b = serde_json::Value::from(7);
+        assert!(cmp_numeric_or_str(&a, &b, "$lte"));
+        assert!(!cmp_numeric_or_str(&b, &a, "$lte"));
+        assert!(cmp_numeric_or_str(&b, &a, "$gt"));
+        assert!(!cmp_numeric_or_str(&a, &b, "$gt"));
+    }
+}
+
+#[cfg(test)]
+mod rowmatch_killer {
+    use super::*;
+
+    /// 终批补刀（2026-09-26）：row_matches 算子臂全矩阵 + 前提字段缺失。
+    #[test]
+    fn killer_row_matches_operator_matrix() {
+        let row = |v: i64| HashMap::from([("age".to_string(), serde_json::Value::from(v))]);
+        let m = |cond: serde_json::Value| HashMap::from([("age".to_string(), cond)]);
+        use serde_json::json;
+        // $eq / $ne
+        assert!(row_matches(&row(5), &m(json!({"$eq": 5}))));
+        assert!(!row_matches(&row(5), &m(json!({"$eq": 6}))));
+        assert!(row_matches(&row(5), &m(json!({"$ne": 6}))));
+        assert!(!row_matches(&row(5), &m(json!({"$ne": 5}))));
+        // $in / $nin
+        assert!(row_matches(&row(5), &m(json!({"$in": [4, 5]}))));
+        assert!(!row_matches(&row(5), &m(json!({"$in": [4]}))));
+        // 前提字段缺失 = 不成立
+        let empty: HashMap<String, serde_json::Value> = HashMap::new();
+        assert!(!row_matches(&empty, &m(json!({"$eq": 5}))), "缺字段 false");
+        // 非对象 cond：直接等值
+        assert!(row_matches(&row(5), &m(json!(5))), "裸值等值");
+        // is_permissive：空策略真 / 有规则假
+        let cs = ColumnSecurity::new(ColumnSecurityPolicy::default());
+        assert!(cs.is_permissive());
+    }
+
+    /// 终批补刀：cmp 的 <=/>/MatchArm 剩余臂（负数域 + 相等边界再钉）。
+    #[test]
+    fn killer_cmp_negative_domain() {
+        let a = serde_json::Value::from(-3);
+        let zero = serde_json::Value::from(0);
+        assert!(cmp_numeric_or_str(&a, &zero, "$lt"), "-3 < 0");
+        assert!(cmp_numeric_or_str(&zero, &a, "$gt"), "0 > -3");
+        assert!(cmp_numeric_or_str(&a, &serde_json::Value::from(-3), "$lte"), "自等 lte");
+        assert!(!cmp_numeric_or_str(&a, &serde_json::Value::from(-3), "$gt"), "自等非 gt");
+    }
+}

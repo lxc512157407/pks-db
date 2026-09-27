@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::bitcask_backend::open::BitcaskBackend;
-use crate::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row_safe};
+use crate::bitcask_backend::serialize::deserialize_row_with_graph;
 
 impl BitcaskBackend {
 

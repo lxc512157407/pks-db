@@ -721,6 +721,167 @@ fn is_table_missing_strict_matrix() {
     assert!(!is_table_missing(&PksError::StorageError("disk full".into())));
 
     assert!(!is_table_missing(&PksError::ValidationError("v".into())));
-
 }
 
+#[test]
+fn killer_scan_defaults_and_apikey_index() {
+    let st = MemStorage::new();
+    let graph = dashmap::DashMap::new();
+    ensure_user_tables(&st, &graph).unwrap();
+
+    // 用户行只给必填两列：enabled/tenant_id/created_at/roles 全缺 → 默认值语义
+    st.insert(SYS_USERS, 1, HashMap::from([
+        ("user_id".into(), serde_json::json!("min")),
+        ("kind".into(), serde_json::json!("human")),
+    ])).unwrap();
+    // roles 畸形 JSON → 解析失败回空（非脏行）
+    st.insert(SYS_USERS, 2, HashMap::from([
+        ("user_id".into(), serde_json::json!("badroles")),
+        ("kind".into(), serde_json::json!("human")),
+        ("roles".into(), serde_json::json!("not-a-json-array")),
+    ])).unwrap();
+
+    // 凭证行：api_key 类 → 反查索引；expires_at/created_at 缺省 0
+    st.insert(SYS_CREDENTIALS, 11, HashMap::from([
+        ("cred_id".into(), serde_json::json!("c1")),
+        ("user_id".into(), serde_json::json!("min")),
+        ("kind".into(), serde_json::json!("api_key")),
+        ("key_hash".into(), serde_json::json!("hash-abc")),
+    ])).unwrap();
+    // 凭证脏行：缺 key_hash → 跳过
+    st.insert(SYS_CREDENTIALS, 12, HashMap::from([
+        ("cred_id".into(), serde_json::json!("c2")),
+        ("user_id".into(), serde_json::json!("min")),
+        ("kind".into(), serde_json::json!("api_key")),
+    ])).unwrap();
+
+    let data = scan_registry_data(&st).unwrap();
+    let min = data.users.get("min").unwrap();
+    assert!(min.enabled, "enabled 缺列默认 true");
+    assert_eq!(min.created_at, 0, "created_at 缺列默认 0");
+    assert!(min.tenant_id.is_empty(), "tenant_id 缺列默认空");
+    let bad = data.users.get("badroles").unwrap();
+    assert!(bad.roles.is_empty(), "roles 畸形 JSON 解析失败回空");
+
+    assert_eq!(data.credentials.len(), 1, "凭证脏行跳过");
+    let c = data.credentials.get("c1").unwrap();
+    assert_eq!(c.expires_at, 0);
+    assert_eq!(c.created_at, 0);
+    assert_eq!(data.api_key_index.get("hash-abc"), Some(&"min".to_string()),
+        "api_key 反查索引必建");
+}
+
+#[test]
+fn killer_scan_compact_value_variant_arms() {
+    use pks_common::value::{CompactValue, Row};
+    use std::sync::Arc as Arc2;
+    let st = MemStorage::new();
+    let graph = dashmap::DashMap::new();
+    ensure_user_tables(&st, &graph).unwrap();
+
+    // 直接以 CompactValue 形态塞行（绕过 json 转换，直击 cv_* match 臂）：
+    // SmallStr/String 双形态 / I64/U64/F64 三数值形态 / Bool/I64(1) 双布尔形态
+    let row = Row {
+        key: 1,
+        field_names: Arc2::new(vec![
+            "user_id".into(), "kind".into(), "roles".into(),
+            "enabled".into(), "tenant_id".into(), "created_at".into(),
+        ]),
+        values: smallvec::smallvec![
+            CompactValue::SmallStr(pks_common::value::SmallStr::new("u1").unwrap()), // cv_str SmallStr 臂
+            CompactValue::String("human".into()),                                     // cv_str String 臂
+            CompactValue::String("[\"reader\"]".into()),
+            CompactValue::Bool(true),                                                 // cv_bool Bool 臂
+            CompactValue::SmallStr(pks_common::value::SmallStr::new("t1").unwrap()),
+            CompactValue::I64(77),                                                    // cv_i64 I64 臂
+        ],
+    };
+    st.tables.write().unwrap().entry(SYS_USERS.into()).or_default().insert(1, row);
+
+    let data = scan_registry_data(&st).unwrap();
+    let u = data.users.get("u1").expect("SmallStr/String 臂解析");
+    assert_eq!(u.kind, "human");
+    assert_eq!(u.roles, vec!["reader".to_string()]);
+    assert!(u.enabled, "Bool(true) 臂");
+    assert_eq!(u.tenant_id, "t1");
+    assert_eq!(u.created_at, 77, "I64 臂");
+
+    // U64/F64 数值臂 + I64(1) 布尔臂
+    let row2 = Row {
+        key: 2,
+        field_names: Arc2::new(vec![
+            "user_id".into(), "kind".into(), "enabled".into(), "created_at".into(),
+        ]),
+        values: smallvec::smallvec![
+            CompactValue::SmallStr(pks_common::value::SmallStr::new("u2").unwrap()),
+            CompactValue::String("human".into()),
+            CompactValue::I64(1),            // cv_bool I64!=0 臂
+            CompactValue::F64(88.0),         // cv_i64 F64 臂
+        ],
+    };
+    st.tables.write().unwrap().get_mut(SYS_USERS).unwrap().insert(2, row2);
+    let data2 = scan_registry_data(&st).unwrap();
+    let u2 = data2.users.get("u2").expect("u2");
+    assert!(u2.enabled, "I64(1) → true");
+    assert_eq!(u2.created_at, 88, "F64 → i64 截断");
+}
+
+
+#[test]
+fn killer_load_custom_roles_three_faces() {
+    let reg = RoleRegistry::default();
+    let st = MemStorage::new();
+    let graph = dashmap::DashMap::new();
+    ensure_user_tables(&st, &graph).unwrap();
+
+    // ① 缺 SYS_ROLES 表 → Ok(0)
+    st.tables.write().unwrap().remove(SYS_ROLES);
+    assert_eq!(load_custom_roles_into(&reg, &st).unwrap(), 0, "缺表 Ok(0)");
+
+    // ② builtin 行跳过；③ 自定义行回灌 n=1 且 register 生效
+    let custom = r#"{"name":"night_shift","permissions":[],"is_builtin":false}"#;
+    let builtin = r#"{"name":"admin_builtin","permissions":[],"is_builtin":true}"#;
+    st.insert(SYS_ROLES, 1, HashMap::from([
+        ("role_json".into(), serde_json::json!(custom)),
+        ("is_builtin".into(), serde_json::json!(false)),
+    ])).unwrap();
+    st.insert(SYS_ROLES, 2, HashMap::from([
+        ("role_json".into(), serde_json::json!(builtin)),
+        ("is_builtin".into(), serde_json::json!(true)),
+    ])).unwrap();
+    // 脏行：缺 role_json
+    st.insert(SYS_ROLES, 3, HashMap::from([
+        ("is_builtin".into(), serde_json::json!(false)),
+    ])).unwrap();
+    let n = load_custom_roles_into(&reg, &st).unwrap();
+    assert_eq!(n, 1, "仅自定义 1 行回灌（builtin 跳/脏行跳）");
+    assert!(reg.get("night_shift").is_some(), "回灌可查");
+    assert!(reg.get("admin_builtin").is_none(), "builtin 不回灌");
+}
+
+#[test]
+fn killer_delete_user_rows_cascade() {
+    let st = MemStorage::new();
+    let graph = dashmap::DashMap::new();
+    ensure_user_tables(&st, &graph).unwrap();
+    write_user_row(&st, &entry("victim")).unwrap();
+    // 一条归属凭证 + 一条他人凭证
+    st.insert(SYS_CREDENTIALS, 11, HashMap::from([
+        ("cred_id".into(), serde_json::json!("c1")),
+        ("user_id".into(), serde_json::json!("victim")),
+        ("kind".into(), serde_json::json!("password")),
+        ("key_hash".into(), serde_json::json!("h1")),
+    ])).unwrap();
+    st.insert(SYS_CREDENTIALS, 12, HashMap::from([
+        ("cred_id".into(), serde_json::json!("c2")),
+        ("user_id".into(), serde_json::json!("other")),
+        ("kind".into(), serde_json::json!("password")),
+        ("key_hash".into(), serde_json::json!("h2")),
+    ])).unwrap();
+    let n = delete_user_rows(&st, "victim").unwrap();
+    assert_eq!(n, 1, "级联删 1 条归属凭证");
+    assert_eq!(st.row_count(SYS_USERS), 0, "用户行删");
+    assert_eq!(st.row_count(SYS_CREDENTIALS), 1, "他人凭证保留");
+    // 幽灵用户：无行也 Ok(0)
+    assert_eq!(delete_user_rows(&st, "ghost").unwrap(), 0);
+}

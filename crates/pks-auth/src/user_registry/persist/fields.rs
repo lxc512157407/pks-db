@@ -95,3 +95,51 @@ pub(crate) fn entity_def(
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+mod killer_tests {
+    use super::*;
+
+    /// 变异杀手（2026-09-26 第四批）：validate_user_id 全规则矩阵。
+    #[test]
+    fn killer_validate_user_id_matrix() {
+        assert!(validate_user_id("alice").is_ok());
+        assert!(validate_user_id("a.b-c_d1").is_ok(), "合法字符集");
+        assert!(validate_user_id("").is_err(), "空拒");
+        assert!(validate_user_id(&"x".repeat(65)).is_err(), ">64 拒");
+        assert!(validate_user_id(&"x".repeat(64)).is_ok(), "=64 过");
+        assert!(validate_user_id("a:b").is_err(), "冒号保留拒");
+        assert!(validate_user_id("a b").is_err(), "空格拒");
+        assert!(validate_user_id("中文").is_err(), "非 ASCII 拒");
+    }
+}
+
+#[cfg(test)]
+mod field_killer2 {
+    use super::*;
+
+    /// 补刀（2026-09-26）：三个 *_field 构造器字段级保真（name/type/nullable）。
+    #[test]
+    fn killer_field_builders_exact() {
+        for (name, f) in [("u", str_field("u")), ("n", i64_field("n")), ("b", bool_field("b"))] {
+            assert_eq!(f.name, name);
+            assert!(!f.nullable, "{name} 不可空");
+        }
+        assert!(matches!(str_field("s").field_type, pks_common::entity::field::FieldType::String));
+        assert!(matches!(i64_field("i").field_type, pks_common::entity::field::FieldType::I64));
+        assert!(matches!(bool_field("b").field_type, pks_common::entity::field::FieldType::Bool));
+    }
+
+    /// 补刀：validate_user_id 保留字面（RESERVED_USER_IDS 内）拒。
+    #[test]
+    fn killer_validate_user_id_reserved() {
+        for r in RESERVED_USER_IDS {
+            if validate_user_id(r).is_ok() {
+                // 非保留字跳过（不硬编码清单，锚定至少一个保留字存在）
+                continue;
+            }
+            return;
+        }
+        panic!("RESERVED_USER_IDS 应至少有一个保留字被拒");
+    }
+}

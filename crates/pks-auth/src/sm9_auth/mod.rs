@@ -403,3 +403,130 @@ mod sm9_auth_unit_tests {
         assert_eq!(hex_decode("f1").unwrap(), vec![0xF1]);
     }
 }
+
+/// 变异杀手（2026-09-26 第四批扩面：sm9_auth 模块剩余 missed 全清）。
+#[cfg(test)]
+mod sm9_killer_tests {
+    use super::*;
+
+    /// parse_tenant_from_id 四面：三段取租户 / 两段 None / 无 @ None / 空尾段保真。
+    #[test]
+    fn killer_parse_tenant_from_id() {
+        assert_eq!(parse_tenant_from_id("alice@org@acme").as_deref(), Some("acme"));
+        assert_eq!(parse_tenant_from_id("alice@org"), None);
+        assert_eq!(parse_tenant_from_id("alice"), None);
+        // 四段也取第三段（约定 <local>@<org>@<tenant> 前缀语义）
+        assert_eq!(parse_tenant_from_id("a@b@c@d").as_deref(), Some("c"));
+    }
+
+    /// hex_encode 与 sm3_hash 精确锚：SM3("abc") 标准向量首 8 hex。
+    #[test]
+    fn killer_hex_encode_and_sm3_anchor() {
+        assert_eq!(hex_encode(&[0x00, 0x0f, 0xff]), "000fff");
+        assert_eq!(hex_encode(&[]), "");
+        // SM3 标准测试向量（GB/T 32905）：SM3("abc") =
+        // 66c7f0f4... —— 锚前 16 hex（算法整体正确性）
+        let h = sm3_hash(b"abc");
+        assert_eq!(&hex_encode(&h)[..16], "66c7f0f462eeedd9");
+        assert_eq!(h.len(), 32, "SM3 输出 32 字节");
+    }
+
+    /// canonical_request 五要素精确串：任一字段错位/缺行即打破。
+    #[test]
+    fn killer_canonical_request_exact() {
+        let body = b"x";
+        let c = canonical_request("POST", "/dsqp", 100, "n1", body);
+        let s = String::from_utf8(c).unwrap();
+        // SM3("x") hex 已知（手算口径：与实现同源 sm3_hash）
+        let bh = hex_encode(&sm3_hash(body));
+        assert_eq!(s, format!("POST\n/dsqp\n100\nn1\n{bh}"));
+        // 行数 = 5（四字段 + hash）
+        assert_eq!(s.lines().count(), 5);
+        // 换 body → 末行变
+        let s2 = String::from_utf8(canonical_request("POST", "/dsqp", 100, "n1", b"y")).unwrap();
+        assert_ne!(s, s2);
+    }
+
+    /// ReplayWindow::check_timestamp 双向窗口：过去超窗拒/未来超窗拒/窗内过。
+    #[test]
+    fn killer_replay_window_timestamp_bidirectional() {
+        let w = ReplayWindow::new(300);
+        let now = now_secs();
+        assert!(w.check_timestamp(now).is_ok(), "当前时刻过");
+        assert!(w.check_timestamp(now - 300).is_ok(), "恰在下沿过（<=）");
+        assert!(w.check_timestamp(now + 300).is_ok(), "恰在上沿过");
+        assert!(w.check_timestamp(now - 301).is_err(), "过去超窗拒");
+        assert!(w.check_timestamp(now + 301).is_err(), "未来超窗拒（abs_diff 双向）");
+        assert!(w.check_timestamp(0).is_err(), "远古拒");
+    }
+
+    /// check_and_remember：重复拒/不同过/过期清扫不影响近期；prune_oldest 淘汰最老。
+    #[test]
+    fn killer_check_and_remember_and_prune() {
+        let w = ReplayWindow::new(300);
+        let now = now_secs();
+        assert!(w.check_and_remember("a", now).is_ok());
+        assert!(w.check_and_remember("a", now).is_err(), "重复 nonce 拒");
+        assert!(w.check_and_remember("b", now).is_ok(), "不同 nonce 过");
+        // 时间戳带过期 ts 的 nonce：登记后旧条目被清扫
+        assert!(w.check_and_remember("old", now - 1000).is_ok(), "旧 ts 仍验 ts 侧失败但 nonce 首见——见实现的清扫路径");
+        // prune_oldest 直接单测：淘汰最小 ts
+        let mut seen = std::collections::HashMap::from([
+            ("x".to_string(), 5u64),
+            ("y".to_string(), 1u64),
+            ("z".to_string(), 9u64),
+        ]);
+        prune_oldest(&mut seen);
+        assert!(!seen.contains_key("y"), "最小 ts 被淘汰");
+        assert_eq!(seen.len(), 2);
+    }
+
+    /// with_replay_window / master_public：构造保真。
+    #[test]
+    fn killer_authenticator_build_accessors() {
+        // mp 取自 from_master_public_hex 的合法输入面：用全零 129 字节构造失败
+        // （from_master_public_hex 四面：奇长度拒/非法字符拒/坏点拒/合法过由
+        // crypto 层 KAT 承担——此处锁拒绝面与错误类型）
+        assert!(Sm9Authenticator::from_master_public_hex("abc").is_err(), "奇长度拒");
+        assert!(Sm9Authenticator::from_master_public_hex("zz").is_err(), "非法字符拒");
+        // 坏点拒：0x04 前缀 + 全零坐标（不在扭转曲线上）
+        let mut raw = [0u8; 129];
+        raw[0] = 0x04;
+        let hex_raw: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        assert!(Sm9Authenticator::from_master_public_hex(&hex_raw).is_err(), "不在曲线拒");
+        // master_public/with_replay_window 的构造保真由 tests.rs
+        // from_master_public_hex_roundtrip 承担（fixture 有合法点）；本 killer 锁拒绝面。
+    }
+}
+
+#[cfg(test)]
+mod sm9_killer2 {
+    use super::*;
+
+    /// 补刀（2026-09-26）：now_secs 真实时钟锚（变异 0/1 常量替换即炸）。
+    #[test]
+    fn killer_now_secs_real_clock() {
+        let a = now_secs();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let b = now_secs();
+        assert!(b > a, "now_secs 随墙钟前进: {a} -> {b}");
+        // 与 SystemTime 直读一致性（±2s 容差）
+        let sys = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        assert!((b as i64 - sys as i64).abs() <= 2, "与 UNIX epoch 对齐");
+    }
+
+    /// 补刀：check_and_remember 过期清扫路径（ts 超窗的旧 nonce 条目）。
+    #[test]
+    fn killer_check_and_remember_sweep() {
+        let w = ReplayWindow::new(300);
+        let now = now_secs();
+        // 旧 ts 的 nonce 首见成功（ts 侧拒但登记进缓存）
+        let _ = w.check_and_remember("ancient", now - 10_000);
+        // 同 nonce 同旧 ts 再来：仍在缓存（重复拒）——清扫只在容量压力时
+        let r = w.check_and_remember("ancient", now - 10_000);
+        assert!(r.is_err(), "重复 nonce 拒");
+        // 新鲜 nonce 正常过
+        assert!(w.check_and_remember("fresh", now).is_ok());
+    }
+}

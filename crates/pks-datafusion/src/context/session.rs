@@ -1,0 +1,220 @@
+//! 会话执行面（自 context.rs 1:1 下沉）：register_all / sql / sql_dataframe / session_context 访问。
+
+use crate::datafusion::foreign_provider::{
+    ExternalSourceKind, ForeignTableMeta, ForeignTableProvider,
+};
+use crate::datafusion::pks_provider::PksTableProvider;
+use crate::engine::PksDb;
+use crate::entity::EntityDef;
+use crate::storage::pks_backend::StorageBackend;
+use datafusion::catalog::TableProvider;
+use datafusion::execution::session_state::{SessionState, SessionStateBuilder};
+use datafusion::prelude::SessionContext;
+use std::sync::{Arc, RwLock};
+#[cfg(feature = "sql-compat")]
+use crate::sql_compat::functions::*;
+
+use super::PksSessionContext;
+
+impl PksSessionContext {
+
+    pub fn register_all(&self) -> datafusion::common::Result<()> {
+        for entry in self.entity_graph.iter() {
+            if self.ctx.table_exist(entry.key())? {
+                continue;
+            }
+            let entity = Arc::new(entry.value().clone());
+            let provider = PksTableProvider::new(Arc::clone(&self.storage), entry.key(), entity);
+            let _replaced = self.ctx.register_table(
+                entry.key().to_string(),
+                Arc::new(provider) as Arc<dyn TableProvider>,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// 重注册 `foreign_tables` 中的外部表进 DataFusion catalog（#13 修复）。
+    ///
+    /// **背景**：`PksSessionContext::new` 从 `__foreign_tables` 恢复了外部表元数据到
+    /// `foreign_tables` DashMap，但**未调 `register_from_meta`** 注册进 DataFusion
+    /// SessionContext catalog。重启后元数据在内存、catalog 查不到 → SQL 报 "table not found"。
+    ///
+    /// 本方法补全这一步：遍历 `foreign_tables`，对**未本地化**的外部表（`localized=false`）
+    /// 调 `register_from_meta` 注册进 catalog。已本地化的表由 `register_all` 从
+    /// `entity_graph` 以 `pks_table` 名注册，不在此重复（避免 source_id/pks_table 名冲突）。
+    ///
+    /// **幂等**：`register_from_meta` → `register_external_file`/`register_external_db`
+    /// 内部调 `ctx.register_table`，DataFusion 对同名表会替换（"deregister+register"），
+    /// 反复调用安全。
+    ///
+    /// **容错**：单个外部表注册失败（如 DB 连不上、文件丢失）只记 `warn!` 不中断，
+    /// 避免一个外部源故障导致整个会话不可用（与 `register_external_db` 内部容错一致）。
+    ///
+    /// **feature 门控**：DB 类外部表的真注册依赖 `external-tables` feature；
+    /// 关闭该 feature 时 `register_external_db` 只记元数据、catalog 不注册（文件类
+    /// CSV/Parquet/JSON 走 `register_external_file` 不受此限，可正常恢复）。
+    /// （注释撒谎清扫 2026-09-09：原声称 `datafusion-integration`，应为 `external-tables`。）
+    pub async fn register_foreign_all(&self) {
+        // 必须先快照再迭代：register_from_meta → register_external_file →
+        // wrap_foreign_provider 会对 foreign_tables 同 key insert（分片写锁），
+        // 而 iter() 在循环期间持有该分片读锁——同线程读写同分片互等 =
+        // 死锁（RwLock 不可重入）。任何"DashMap 持锁迭代中调用会写回同一
+        // map 的函数"都有此坑，先 collect 成 Vec 释放读锁再逐条注册。
+        let pending: Vec<(String, ForeignTableMeta)> = self
+            .foreign_tables
+            .iter()
+            .filter_map(|entry| {
+                let meta = match entry.value().read() {
+                    Ok(m) => m.clone(),
+                    Err(_) => {
+                        tracing::warn!(table = %entry.key(), "外部表 meta 锁中毒，跳过重注册");
+                        return None;
+                    }
+                };
+                Some((entry.key().clone(), meta))
+            })
+            .collect();
+
+        for (name, meta) in pending {
+            // 已本地化：表已在 entity_graph，由 register_all 注册为 pks_table 名。
+            // 此处若以 source_id 重复注册会与 pks_table 产生同名冲突或语义混淆，跳过。
+            if meta.localized {
+                continue;
+            }
+            // 幂等守卫：catalog 已有同表名则跳过（与 register_all 同款 table_exist 检查）。
+            match self.ctx.table_exist(&meta.source_id) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(table = %name, error = %e, "table_exist 查询失败，跳过重注册");
+                    continue;
+                }
+            }
+            tracing::info!(table = %name, source_id = %meta.source_id, "重启恢复：重注册外部表进 catalog");
+            if let Err(e) = self.register_from_meta(&meta).await {
+                tracing::warn!(
+                    table = %name,
+                    error = %e,
+                    "外部表重注册失败（忽略，该表联邦查询暂不可用）"
+                );
+            }
+        }
+    }
+
+    /// 执行 SQL，返回 Arrow `RecordBatch` 列表。
+    ///
+    /// 自动确保所有已建表注册进 DataFusion 后再执行。复杂查询（JOIN/子查询/聚合）由
+    /// DataFusion 执行引擎承担——这是 DSQP 路径做不到的能力。
+    pub async fn sql(
+        &self,
+        sql: &str,
+    ) -> datafusion::common::Result<Vec<datafusion::arrow::record_batch::RecordBatch>> {
+        // 深度防护（DoS，2026-09-08）：DF 内置 sqlparser 同为递归下降，超深表达式
+        // 爆栈（overflow/expression_tree_depth 语料实锤）；我们的 parse_sql 门拦截后
+        // 语句仍会流到 DF 兜底路径——此处同门拦截。
+        // P2x：调用随模块一起 feature 门（crate::sql_compat 仅 sql-compat 特性下
+        // 存在——单包构建/关特性时此处曾 E0433 编译失败）。
+        #[cfg(feature = "sql-compat")]
+        let sql = {
+            // 表函数无别名列名对齐（DuckDB range 口径）先于 DATE±INTERVAL 升型——
+            // 两者作用面不相交，顺序无语义耦合；ORDER BY ALL 同层（AST 改写+渲染）；
+            // COPY TO 选项方言 + COPY FROM Arrow/Parquet/CSV 重写 + read_csv 命名参数剥离（UDTF 只收路径参数）
+            // BATCH-49：BIT 算术文本桥（catalog 感知——Bytes 列集来自
+            // entity_graph，故挂实例侧而非 parser.rs 纯文本家族）。挂**链首**
+            //（位串改写之前）：② 位串规则须匹配原始 b'...' 前缀形态——经
+            // 位串改写后与普通字符串常量 '101' 同形异义（b'101'+0=5 vs
+            // '101'+0=101），前缀是唯一区分。该面在 SqlToRel 求类型即炸、
+            // analyzer/optimizer 规则层不可达——文本预处理层是唯一挂点
+            //（三层探针实录见 mysql_type_bridge.rs 头）
+            let s = self.rewrite_bit_arith_text(sql);
+            let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(&s);
+            let s = crate::sql_compat::parser::rewrite_order_by_all(&s);
+            let s = crate::sql_compat::parser::rewrite_bare_from(&s);
+            let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
+            let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
+            let s = crate::sql_compat::parser::rewrite_from_file_literal(&s);
+            let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
+            let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
+            let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
+            // MySQL 方言表达式降级（BATCH-11 第二批：b'' 位串/EXPLAIN FORMAT/
+            // CAST AS DATETIME/UCASE）先于 DATE±INTERVAL——两者作用面不相交
+            let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
+            let s = crate::sql_compat::parser::rewrite_match_against(&s);
+            let s = crate::sql_compat::parser::rewrite_date_interval_elevation(&s);
+            // BATCH-49：重复投影名消重（MySQL 允许重复别名/同推导名并列，
+            // DF validate_unique_names 在 SqlToRel 即拒——规则层不可达，
+            // 文本层唯一挂点；仅动重复项，正常语句零动作）
+            crate::datafusion::mysql_type_bridge::dedup_projection_names(&s)
+        };
+        #[cfg(feature = "sql-compat")]
+        crate::sql_compat::parser::depth_guard(&sql).map_err(datafusion::error::DataFusionError::Plan)?;
+        self.register_all()?;
+        self.register_foreign_all().await;
+        // 跨类型 IN 短路（analyzer 前拦截，in1.test label-15..18）：DF55 的
+        // analyzer type_coercion 对 InSubquery 直接抛 cast error，任何优化器
+        // 规则序都轮不到——create_logical_plan 后、执行前做计划级常量折叠
+        let df = if sql.trim_start().to_ascii_uppercase().contains(" IN ") {
+            let state = self.ctx.state();
+            let plan = state.create_logical_plan(&sql).await?;
+            match crate::datafusion::projection_in_subquery::fold_cross_type_in_subqueries(&plan)
+            {
+                Some(folded) => datafusion::dataframe::DataFrame::new(state, folded),
+                None => self.ctx.sql(&sql).await?,
+            }
+        } else {
+            self.ctx.sql(&sql).await?
+        };
+
+        df.collect().await
+    }
+
+    /// 同 [`sql`]，但返回未执行的 `DataFrame`（供流式消费 `execute_stream`）。
+    ///
+    /// 调用方负责 `.execute_stream().await` + `while let Some(batch) = stream.next().await`。
+    /// 仍在内部执行 `register_all()`。
+    pub async fn sql_dataframe(
+        &self,
+        sql: &str,
+    ) -> datafusion::common::Result<datafusion::dataframe::DataFrame> {
+        // 深度防护（DoS）：见 sql() 同款注释——DF 内置 parser 递归下降爆栈防护
+        #[cfg(feature = "sql-compat")]
+        let sql = {
+            // BATCH-49：BIT 算术文本桥（catalog 感知——Bytes 列集来自
+            // entity_graph，故挂实例侧而非 parser.rs 纯文本家族）。挂**链首**
+            //（位串改写之前）：② 位串规则须匹配原始 b'...' 前缀形态——经
+            // 位串改写后与普通字符串常量 '101' 同形异义（b'101'+0=5 vs
+            // '101'+0=101），前缀是唯一区分。该面在 SqlToRel 求类型即炸、
+            // analyzer/optimizer 规则层不可达——文本预处理层是唯一挂点
+            //（三层探针实录见 mysql_type_bridge.rs 头）
+            let s = self.rewrite_bit_arith_text(sql);
+            let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(&s);
+            let s = crate::sql_compat::parser::rewrite_bare_from(&s);
+            let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
+            let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
+            let s = crate::sql_compat::parser::rewrite_from_file_literal(&s);
+            let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
+            let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
+            let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
+            let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
+            let s = crate::sql_compat::parser::rewrite_match_against(&s);
+            let s = crate::sql_compat::parser::rewrite_date_interval_elevation(&s);
+            // BATCH-49：重复投影名消重（MySQL 允许重复别名/同推导名并列，
+            // DF validate_unique_names 在 SqlToRel 即拒——规则层不可达，
+            // 文本层唯一挂点；仅动重复项，正常语句零动作）
+            crate::datafusion::mysql_type_bridge::dedup_projection_names(&s)
+        };
+        #[cfg(feature = "sql-compat")]
+        crate::sql_compat::parser::depth_guard(&sql)
+            .map_err(datafusion::error::DataFusionError::Plan)?;
+        self.register_all()?;
+        self.register_foreign_all().await;
+        self.ctx.sql(&sql).await
+    }
+
+    /// 取内部 DataFusion `SessionContext`（仅用于文件读/注册临时表等高级用例）。
+    pub fn session_context(&self) -> &SessionContext {
+        &self.ctx
+    }
+
+    // ===== 外部数据源注册（plans/2.dashboard数据导入导出.md Phase 1-5）=====
+}

@@ -275,3 +275,37 @@ fn perm(p: Privilege, r: Resource) -> Permission {
         grantable: true,
     }
 }
+
+#[cfg(test)]
+mod killer_tests {
+    use super::*;
+
+    /// 变异杀手（2026-09-26 第四批）：from_operation 代表性映射 + None 面；
+    /// matches_pattern 三形态。
+    #[test]
+    fn killer_from_operation_mapping() {
+        use pks_common::protocol_types::DsqpOperation::*;
+        use super::Privilege;
+        assert_eq!(Privilege::from_operation(&Select), Some(Privilege::Select));
+        assert_eq!(Privilege::from_operation(&Insert), Some(Privilege::Insert));
+        assert_eq!(Privilege::from_operation(&Update), Some(Privilege::Update));
+        assert_eq!(Privilege::from_operation(&Delete), Some(Privilege::Delete));
+        assert_eq!(Privilege::from_operation(&DropTable), Some(Privilege::Drop));
+        assert_eq!(Privilege::from_operation(&Backup), Some(Privilege::Backup));
+        assert_eq!(Privilege::from_operation(&Begin), Some(Privilege::TransactionControl));
+        // None 面（P1 未细化）
+        assert_eq!(Privilege::from_operation(&CreateView), None);
+    }
+
+    #[test]
+    fn killer_matches_pattern() {
+        assert!(matches_pattern("orders", "orders"), "精确");
+        assert!(matches_pattern("ord*", "orders"), "前缀");
+        assert!(matches_pattern("*ers", "orders"), "后缀");
+        assert!(!matches_pattern("ord*", "others"));
+        assert!(!matches_pattern("*ers", "other"));
+        assert!(!matches_pattern("orders", "other"));
+        assert!(matches_pattern("*", ""), "裸 * 匹配一切含空串: ends_with 空串恒真");
+        assert!(matches_pattern("*", "x"));
+    }
+}

@@ -113,6 +113,7 @@ pub(crate) fn record_access_log(
 
 // ===== 模块拆分（2026-09-26，自原 1990 行单文件按层拆出）=====
 // HTTP 服务器启动（serve_http：监听/信号/并发闸）
+mod http_handle_request;
 mod server;
 pub use server::serve_http;
 // 主请求路由
@@ -134,3 +135,4 @@ pub(crate) use server::*;
 
 #[cfg(test)]
 mod http_route_probe_tests;
+pub use http_handle_request::handle_request;

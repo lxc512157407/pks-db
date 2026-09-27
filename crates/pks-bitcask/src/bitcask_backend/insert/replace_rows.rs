@@ -1,10 +1,8 @@
 //! BitcaskBackend REPLACE 方法组（自 insert/mod.rs impl 块 1:1 下沉）。
 
-use pks_common::entity::FieldType;
 use pks_common::error::PksResult;
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
-use smallvec::SmallVec;
 use std::sync::Arc;
 
 use crate::bitcask::cpu_cache::optimal_workset_per_thread;

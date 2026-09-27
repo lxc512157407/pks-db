@@ -1,10 +1,8 @@
 //! 行更新与批量更新（自 update/mod.rs impl 块 1:1 下沉）。
 
 use pks_common::error::PksResult;
-use pks_common::protocol_types::parse_update_operation;
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
-use pks_common::backend_utils::apply_update_operation_to_value;
 use serde_json::Value;
 use smallvec::SmallVec;
 use std::collections::HashMap;

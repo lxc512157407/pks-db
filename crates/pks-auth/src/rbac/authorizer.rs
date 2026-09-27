@@ -383,3 +383,16 @@ mod authorizer_tests {
         let _unused: HashMap<String, i64> = HashMap::new();
     }
 }
+
+#[cfg(test)]
+mod killer_tests {
+    use super::*;
+
+    /// 变异杀手（2026-09-26 第四批）：is_allow 只认 Allow。
+    #[test]
+    fn killer_is_allow() {
+        assert!(AuthzDecision::Allow.is_allow());
+        assert!(!AuthzDecision::Deny.is_allow());
+        assert!(!AuthzDecision::Abstain.is_allow(), "Abstain 也非 allow");
+    }
+}

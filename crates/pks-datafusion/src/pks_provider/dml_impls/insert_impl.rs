@@ -1,0 +1,147 @@
+//! INSERT INTO 执行（自 dml_impls.rs 1:1 下沉）。
+
+use super::*;
+use datafusion::arrow::datatypes::{Schema, SchemaRef};
+use datafusion::arrow::record_batch::RecordBatch;
+use datafusion::catalog::Session;
+use datafusion::common::{DataFusionError, Result};
+use datafusion::logical_expr::dml::InsertOp;
+use datafusion::logical_expr::Expr;
+use datafusion::physical_plan::ExecutionPlan;
+use datafusion::scalar::ScalarValue;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub(crate) async fn insert_into_impl(
+    provider: &PksTableProvider,
+    state: &dyn datafusion::catalog::Session,
+    input: Arc<dyn ExecutionPlan>,
+    insert_op: datafusion::logical_expr::dml::InsertOp,
+) -> datafusion::common::Result<Arc<dyn ExecutionPlan>> {
+    // 1. 执行 input plan 收集 batch
+    let batches = collect_batches(input, state).await?;
+
+    // 2. 取主键字段名（PKS schema 决定，非来自 batch）。
+    // 无 PK 表兜底（2026-09-13，topn 语料实锤）：DuckDB/SQLite 允许无主键表，
+    // DSQP 单行路径对此有 auto_id 回退（insert.rs 的 next_auto_id），而本
+    // DF 通道原实现直接拒绝——同库两写入通道语义不一致，且 INSERT INTO
+    // ... SELECT 形态只能走本通道（语料 `INSERT INTO t SELECT ...` 建表
+    // 成功后必 0 行）。兜底=行序生成递增 key（1..=n，与 auto_id 的
+    // "分配即身份"同语义；表有既有数据时沿用 max(key)+i 起点防撞键）。
+    let pk_name: Option<String> = provider.entity.primary_key().map(|f| f.name.clone());
+
+    // 3. batch → (i64 主键, HashMap 行)：有 PK 按 PK 列提取；无 PK 从
+    //    storage 统一高水位批量取 key（next_nopk_keys：首次 scan 对齐、
+    //    此后 O(1)——与 DSQP 单行通道共享水位，防两通道撞键静默覆盖，
+    //    2026-09-16 in1.test t4n 实证修复；勿回退为裸 scan max 续号）。
+    //    BATCH-32：AUTO_INCREMENT 主键的 NULL/缺列（部分列 INSERT 含函数
+    //    降本 DF 通道——gis-rtree `INSERT (g) VALUES (ST_GeomFromText(...))`
+    //    实锤）此前 extract_i64 直接拒 "primary key field is NULL"。
+    //    修：自增 PK 先按行序批量分配 key，batch 提取前把 batch 里该列
+    //    的 NULL 行回填（DF 已物化的 batch 不可变，改在行组装后回填 rows）。
+    let auto_pk = provider
+        .entity
+        .primary_key()
+        .filter(|f| f.auto_increment)
+        .map(|f| f.name.clone());
+    let mut rows = match &pk_name {
+        Some(pk) => {
+            let mut extracted = record_batches_to_pk_rows_allow_null_pk(
+                &batches,
+                pk,
+                auto_pk.is_some(),
+            )
+            .map_err(|e| DataFusionError::External(e.into()))?;
+            if let (Some(pk_name), true) = (&auto_pk, extracted.iter().any(|(k, _)| *k == NULL_PK_SENTINEL))
+            {
+                // 自增分配：与 DSQP 通道同源计数器不可达（provider 无
+                // executor state），按表高水位批量分配——与 nopk 兜底同法
+                let n = extracted.iter().filter(|(k, _)| *k == NULL_PK_SENTINEL).count() as u64;
+                let base = provider
+                    .storage
+                    .next_nopk_keys(&provider.table, n.max(1))
+                    .map_err(|e| {
+                        DataFusionError::Execution(format!("auto-inc key alloc: {e}"))
+                    })?
+                    .start as i64;
+                let mut next = base;
+                for (k, row) in extracted.iter_mut() {
+                    if *k == NULL_PK_SENTINEL {
+                        *k = next;
+                        next += 1;
+                        row.insert(pk_name.clone(), serde_json::json!(*k));
+                    }
+                }
+            }
+            extracted
+        }
+        None => {
+            let n: u64 = batches.iter().map(|b| b.num_rows() as u64).sum();
+            let base = provider
+                .storage
+                .next_nopk_keys(&provider.table, n)
+                .map_err(|e| DataFusionError::Execution(format!("nopk key alloc: {e}")))?
+                .start as i64;
+            record_batches_to_pk_rows_nopk(&batches)
+                .map_err(|e| DataFusionError::External(e.into()))?
+                .into_iter()
+                .enumerate()
+                .map(|(offset, (_ph, row))| (base + offset as i64, row))
+                .collect()
+        }
+    };
+    let count = rows.len() as u64;
+
+    // 4. Overwrite 语义：先清空（PKS 无 truncate-by-key，用 scan+delete 兜底）
+    // 不可变表保护（第二层防御）：__audit_log 等表禁止 Overwrite（会先 truncate）。
+    if matches!(insert_op, InsertOp::Overwrite) {
+        if crate::protocol::system_tables::is_immutable_table(&provider.table) {
+            return Err(DataFusionError::External(
+                format!(
+                    "表 '{}' 为不可变系统表，禁止 INSERT OVERWRITE（会触发清空）",
+                    provider.table
+                )
+                .into(),
+            ));
+        }
+        provider.truncate_table()?;
+    }
+
+    // 5. 归属盖章（B3）：DataFusion DML 通道不经过 executor 盖章层，此处是
+    // INSERT INTO ... SELECT 产出行的唯一盖章点。剥离客户端（SELECT 列表里
+    // 带出他人归属列）的值后盖当前主体章；超管显式值 = 代写保留。
+    // 无归属列 / 内部表 → 跳过（与 DSQP 路径同语义）。
+    if crate::auth::has_owner_field(&provider.entity.fields)
+        && !crate::auth::is_internal_table(&provider.table)
+    {
+        let principal = crate::auth::current_principal();
+        match &principal {
+            Some(p) => {
+                crate::auth::stamp_insert_rows(&mut rows, p).map_err(|e| {
+                    DataFusionError::External(format!("ownership stamping failed: {e}").into())
+                })?;
+            }
+            None => {
+                // 过滤模式下的受保护表无 principal = fail-closed（无章行在
+                // owner/strict 档连写入者自己都不可见，静默落库 = 自我 DoS）。
+                if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
+                    return Err(DataFusionError::Execution(format!(
+                        "表 '{}'：写入需要已认证主体（{}）",
+                        provider.table,
+                        crate::auth::DENY_OR_MISSING
+                    )));
+                }
+            }
+        }
+    }
+
+    // 5. 写入（复用 CopyEngine 同款 storage.insert_many 路径）
+    if !rows.is_empty() {
+        provider.storage.insert_many(&provider.table, &rows).map_err(|e| {
+            DataFusionError::External(format!("PKS insert_many failed: {e}").into())
+        })?;
+    }
+
+    // 6. 返回单行 count plan
+    Ok(count_plan(state, count).await?)
+}

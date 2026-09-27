@@ -1,0 +1,253 @@
+//! 外部数据源全链（自 context.rs 1:1 下沉）：file/db 注册、meta 管理、schema 推断、连接测试。
+
+use crate::datafusion::foreign_provider::{
+    ExternalSourceKind, ForeignTableMeta, ForeignTableProvider,
+};
+use crate::datafusion::pks_provider::PksTableProvider;
+use crate::engine::PksDb;
+use crate::entity::EntityDef;
+use crate::storage::pks_backend::StorageBackend;
+use datafusion::catalog::TableProvider;
+use datafusion::execution::session_state::{SessionState, SessionStateBuilder};
+use datafusion::prelude::SessionContext;
+use std::sync::{Arc, RwLock};
+#[cfg(feature = "sql-compat")]
+use crate::sql_compat::functions::*;
+
+use super::PksSessionContext;
+
+impl PksSessionContext {
+#[cfg(test)]
+    pub fn register_mem_external_table(
+        &self,
+        name: &str,
+        provider: Arc<dyn TableProvider>,
+        localized: bool,
+    ) -> datafusion::common::Result<()> {
+        self.ctx.register_table(name.to_string(), provider)?;
+        let meta = ForeignTableMeta {
+            source_id: name.into(),
+            source_table: format!("mem://{}", name),
+            pks_table: name.into(),
+            localized,
+            ..Default::default()
+        };
+        self.foreign_tables
+            .insert(name.to_string(), Arc::new(RwLock::new(meta)));
+        Ok(())
+    }
+
+    /// 🎯 注册自定义 SQL 函数（新类型系统支持）
+    #[cfg(feature = "sql-compat")]
+    pub(crate) fn register_custom_functions(ctx: &SessionContext) {
+        use datafusion::logical_expr::ScalarUDF;
+
+        // 注册日期函数
+        ctx.register_udf(create_now_udf().expect("now_udf"));
+        ctx.register_udf(create_current_date_udf().expect("current_date_udf"));
+        ctx.register_udf(create_date_add_udf().expect("date_add_udf"));
+        ctx.register_udf(create_date_sub_udf().expect("date_sub_udf"));
+        ctx.register_udf(create_date_format_udf().expect("date_format_udf"));
+
+        // 注册 Decimal 数学函数
+        ctx.register_udf(create_decimal_add_udf().expect("decimal_add_udf"));
+        ctx.register_udf(create_decimal_sub_udf().expect("decimal_sub_udf"));
+        ctx.register_udf(create_decimal_mul_udf().expect("decimal_mul_udf"));
+        ctx.register_udf(create_decimal_div_udf().expect("decimal_div_udf"));
+        // round 覆盖（同名替换内置）：DF54 round(x, 1000) 因子溢出产出 NaN
+        // （10f64.powi(1000)=inf → x*inf/inf），scale 超界浮点输入透传原值
+        ctx.register_udf(create_round_udf().expect("round_udf"));
+        // typeof（DuckDB 口径 SQL 类型名；DF 只有 arrow_typeof——Arrow 名）
+        ctx.register_udf(create_typeof_udf().expect("typeof_udf"));
+        // hex（MySQL 口径：整数→大写十六进制，字符串→逐字节十六进制；BATCH-11 第二批）
+        ctx.register_udf(create_hex_udf().expect("hex_udf"));
+        // bin（MySQL 口径：整数→二进制字符串；BATCH-11 第二批）
+        ctx.register_udf(create_bin_udf().expect("bin_udf"));
+        // unhex（MySQL 口径：hex 串→字节串；BATCH-16 第二批）
+        ctx.register_udf(create_unhex_udf().expect("unhex_udf"));
+        // repeat 覆盖（MySQL 口径：数字隐式转字符串再重复；BATCH-16 第二批）
+        ctx.register_udf(create_repeat_udf().expect("repeat_udf"));
+        // rpad/lpad 覆盖（负长度 MySQL 空串语义，防 DF 内置 capacity overflow panic；
+        // BATCH-17）
+        ctx.register_udf(create_rpad_udf().expect("rpad_udf"));
+        ctx.register_udf(create_lpad_udf().expect("lpad_udf"));
+        // insert（MySQL 口径：字符串替换/插入 insert(str,pos,len,newstr)；BATCH-12 第二批）
+        ctx.register_udf(create_insert_udf().expect("insert_udf"));
+        // locate（MySQL 口径：locate(substr, str)；BATCH-13 第一批）
+        ctx.register_udf(create_locate_udf().expect("locate_udf"));
+        // mod（MySQL 口径：mod(a, b)；BATCH-13 第一批）
+        ctx.register_udf(create_mod_udf().expect("mod_udf"));
+        // if（MySQL 口径：if(cond, then, else)；BATCH-13 第二批）
+        ctx.register_udf(create_if_udf().expect("if_udf"));
+        // truncate（MySQL 口径：truncate(x, d)；BATCH-13 第二批）
+        ctx.register_udf(create_truncate_udf().expect("truncate_udf"));
+        // MySQL 日期族（BATCH-13 第三批：datediff/timediff/makedate/maketime/addtime/subtime）
+        ctx.register_udf(create_datediff_udf().expect("datediff_udf"));
+        ctx.register_udf(create_timediff_udf().expect("timediff_udf"));
+        ctx.register_udf(create_makedate_udf().expect("makedate_udf"));
+        ctx.register_udf(create_maketime_udf().expect("maketime_udf"));
+        ctx.register_udf(create_addtime_udf().expect("addtime_udf"));
+        ctx.register_udf(create_subtime_udf().expect("subtime_udf"));
+        // BATCH-43（语料战役）：MySQL 日期三新员
+        ctx.register_udf(create_from_days_udf().expect("from_days_udf"));
+        ctx.register_udf(create_sysdate_udf().expect("sysdate_udf"));
+        ctx.register_udf(create_curdate_udf().expect("curdate_udf"));
+        // BATCH-49：BIT 算术文本桥的值语义件（rewrite_bit_arith_text 产出
+        // 的 SQL 按名引用 bin_to_num——必须会话可解析）
+        ctx.register_udf(crate::datafusion::mysql_type_bridge::bin_to_num_udf());
+        // BATCH-49R：Bytes 字节串位运算件（③ atom 对改写按名引用
+        // bytes_bitop——VARBINARY 按字节 & | ^，短侧左补零）
+        ctx.register_udf(crate::datafusion::mysql_type_bridge::bytes_bitop_udf());
+        // time/date/timestamp（MySQL 口径日期时间抽取/拼合；BATCH-21）
+        ctx.register_udf(create_time_udf().expect("time_udf"));
+        ctx.register_udf(create_date_udf().expect("date_udf"));
+        ctx.register_udf(create_timestamp_udf().expect("timestamp_udf"));
+        // etag（MySQL HeatWave 列指纹，确定性哈希；BATCH-28）
+        ctx.register_udf(create_etag_udf().expect("etag_udf"));
+        // like_range_min/max（MySQL 模式范围扫描边界；BATCH-28）
+        ctx.register_udf(create_like_range_min_udf().expect("like_range_min_udf"));
+        ctx.register_udf(create_like_range_max_udf().expect("like_range_max_udf"));
+        // match_against（MySQL MATCH...AGAINST 全文检索；BATCH-29）
+        ctx.register_udf(create_match_against_udf().expect("match_against_udf"));
+        // format（MySQL FORMAT(x,d) 千分位格式化；BATCH-29）
+        ctx.register_udf(create_format_udf().expect("format_udf"));
+        // MySQL 函数长尾第一组（BATCH-35）：11 函数批量注册
+        for (_name, udf) in crate::sql_compat::math_functions::fn_tail_udfs() {
+            ctx.register_udf(udf);
+        }
+        // ST_* 空间函数族最小收编（BATCH-32；构造直通 + 谓词简化，真几何挂 pks-spatial）
+        ctx.register_udf(create_st_geom_from_text_udf().expect("st_geomfromtext"));
+        ctx.register_udf(create_st_point_from_text_udf().expect("st_pointfromtext"));
+        ctx.register_udf(create_st_polygon_from_text_udf().expect("st_polygonfromtext"));
+        ctx.register_udf(create_st_as_text_udf().expect("st_astext"));
+        ctx.register_udf(create_st_within_udf().expect("st_within"));
+        ctx.register_udf(create_st_disjoint_udf().expect("st_disjoint"));
+        // 裸空间构造族 Point/LineString/Polygon（BATCH-32 补充）
+        ctx.register_udf(create_spatial_ctor_point_udf().expect("point"));
+        ctx.register_udf(create_spatial_ctor_linestring_udf().expect("linestring"));
+        ctx.register_udf(create_spatial_ctor_polygon_udf().expect("polygon"));
+
+        // 注册 Array/Enum/UUID 函数
+        ctx.register_udf(create_array_length_udf().expect("array_length_udf"));
+        ctx.register_udf(create_array_get_udf().expect("array_get_udf"));
+        ctx.register_udf(create_array_contains_udf().expect("array_contains_udf"));
+        ctx.register_udf(create_is_valid_enum_udf().expect("is_valid_enum_udf"));
+        ctx.register_udf(create_generate_uuid_udf().expect("generate_uuid_udf"));
+    }
+}
+
+/// 把数据库连接串解析为 PG/MySQL 连接池需要的参数 map。
+///
+/// 连接串格式：`scheme://[user[:password]@]host[:port][/database]`
+/// （由 import handler 以 `{db_type}://{user}:{password}@{host}:{port}/{database}` 拼接）。
+///
+/// 返回的 map 键名与 datafusion-table-providers 约定一致：
+/// `host` / `user` / `pass` / `db` / `port`（PG 用 `port`，MySQL 用 `tcp_port`）。
+/// 同时写入 `tcp_port` 以兼容 MySQL 连接池。
+// 门放宽为 datafusion-integration（默认启用）：本函数是纯字符串解析、零
+// table-providers 依赖，仅消费方在 external-tables 门下——门过宽曾使解析/
+// 脱敏契约测试被 external-tables 编译断连坐（table-providers 0.13 钉 DF54）。
+#[cfg(feature = "datafusion-integration")]
+#[allow(dead_code)]
+pub(crate) fn parse_conn_str_params(
+    conn_str: &str,
+) -> std::collections::HashMap<String, secrecy::SecretString> {
+    use secrecy::SecretString;
+    use std::collections::HashMap;
+    let mut params: HashMap<String, SecretString> = HashMap::new();
+
+    let after_scheme = conn_str
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or(conn_str);
+    // 剥离 path
+    let authority_db = after_scheme
+        .split_once('/')
+        .map(|(a, db)| (a, Some(db)))
+        .unwrap_or((after_scheme, None));
+
+    // 剥离 userinfo
+    let (userinfo, host_port) = match authority_db.0.rsplit_once('@') {
+        Some((info, hp)) => (Some(info), hp),
+        None => (None, authority_db.0),
+    };
+
+    // 解析 userinfo: user[:password]
+    if let Some(ui) = userinfo {
+        if let Some((u, p)) = ui.split_once(':') {
+            if !u.is_empty() {
+                params.insert("user".into(), SecretString::from(u.to_string()));
+            }
+            if !p.is_empty() {
+                params.insert("pass".into(), SecretString::from(p.to_string()));
+            }
+        } else if !ui.is_empty() {
+            params.insert("user".into(), SecretString::from(ui.to_string()));
+        }
+    }
+
+    // 解析 host[:port]
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (host_port, None),
+    };
+    if !host.is_empty() {
+        params.insert("host".into(), SecretString::from(host.to_string()));
+    }
+    if let Some(p) = port {
+        // PG 用 "port"，MySQL 用 "tcp_port"——两者都写入以兼容
+        params.insert("port".into(), SecretString::from(p.to_string()));
+        params.insert("tcp_port".into(), SecretString::from(p.to_string()));
+    }
+
+    // database（path 首段）
+    if let Some(db) = authority_db.1 {
+        let db = db.split(['?', '#']).next().unwrap_or(db);
+        if !db.is_empty() {
+            params.insert("db".into(), SecretString::from(db.to_string()));
+        }
+    }
+
+    params
+}
+
+// cfg 门与被测函数对齐：parse_conn_str_params 在 external-tables 门后，
+// 单测也须同门（原 datafusion-integration 门导致 lib test 在该组合下编译炸，
+// E0432 unresolved import——pre-existing，随 2026-09-07 sweep 回归一起修）。
+
+/// 本地化状态快照（供 `update_external` 保留旧进度用）。
+pub(crate) struct LocalizationState {
+    pub(crate) localized: bool,
+    pub(crate) rows_copied: i64,
+    pub(crate) row_count: i64,
+    pub(crate) last_query_at: Option<String>,
+    pub(crate) last_copy_at: Option<String>,
+}
+
+/// 对外暴露的错误信息中，移除可能包含的明文密码片段。
+///
+/// 部分数据库驱动在连接失败的错误消息中会回显连接串（含密码），
+/// 此函数把 `user:password@` 段替换为 `user:***@`。
+// 门放宽为 datafusion-integration：纯字符串脱敏函数零 external 依赖（理由同
+// parse_conn_str_params）——安全契约（密码不出现在 API 错误消息）须默认面可测。
+#[cfg(feature = "datafusion-integration")]
+#[allow(dead_code)]
+pub(crate) fn mask_error(msg: &str) -> String {
+    if !msg.contains("://") {
+        return msg.to_string();
+    }
+    // 移除 `user:password@` 段（简单启发式：scheme:// 后到 @ 之间有冒号的替换密码）
+    let mut result = msg.to_string();
+    if let Some(scheme_end) = result.find("://") {
+        let after_scheme = &result[scheme_end + 3..];
+        if let Some(at_pos) = after_scheme.rfind('@') {
+            let userinfo = &after_scheme[..at_pos];
+            if let Some(colon_pos) = userinfo.find(':') {
+                let abs_colon = scheme_end + 3 + colon_pos;
+                let abs_at = scheme_end + 3 + at_pos;
+                result.replace_range(abs_colon + 1..abs_at, "***");
+            }
+        }
+    }
+    result
+}

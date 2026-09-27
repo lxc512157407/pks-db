@@ -175,3 +175,73 @@ fn no_keys_configured_fails_closed() {
         Err(JwtAuthError::NotConfigured)
     ));
 }
+
+/// 变异杀手（2026-09-26，mutants 出账 authenticate_bearer 9 幸存者）：
+/// 错误分类与密钥选择此前未覆盖——nbf 未来 token 必须归 Expired（Immature
+/// 同类合并）、错误 kid 拒绝（InvalidToken）、无 kid 单钥部署 fallback。
+#[test]
+fn killer_nbf_future_token_classified_expired() {
+    let _guard = setup();
+    let now = chrono::Utc::now().timestamp();
+    let immature = json!({
+        "iss": "https://idp.example", "sub": "user-42",
+        "aud": ["pks-db-test"], "exp": now + 600, "nbf": now + 300
+    });
+    let r = authenticate_bearer(&make_token(immature, Some("k1")));
+    assert!(
+        matches!(r, Err(JwtAuthError::Expired)),
+        "ImmatureSignature 必须与 Expired 同类: {r:?}"
+    );
+}
+
+#[test]
+fn killer_wrong_kid_rejected_as_invalid() {
+    let _guard = setup();
+    let r = authenticate_bearer(&make_token(now_claims(), Some("no-such-kid")));
+    assert!(
+        matches!(r, Err(JwtAuthError::InvalidToken)),
+        "错误 kid → InvalidToken: {r:?}"
+    );
+}
+
+#[test]
+fn killer_missing_kid_single_key_fallback() {
+    let _guard = setup();
+    // 无 kid token：单密钥部署可定位 → 走通验签 + 映射
+    let p = authenticate_bearer(&make_token(now_claims(), None)).expect("单钥 fallback 应通");
+    assert_eq!(p.id, "alice");
+}
+
+/// 终批补刀（2026-09-26）：kind 映射——目录 kind="service" → ServiceAccount；
+/// 未知 kind 回落 User（authenticate_bearer 的 match 臂）。
+#[test]
+fn killer_kind_mapping_service_and_fallback() {
+    let _guard = setup();
+    // 改目录：alice 的 kind 换 service
+    let mut data = crate::user_registry::RegistryData::default();
+    data.users.insert("alice".to_string(), crate::user_registry::UserEntry {
+        user_id: "alice".into(),
+        kind: "service".into(),
+        roles: vec!["public".into()],
+        enabled: true,
+        tenant_id: "acme-dir".into(),
+        created_at: 0,
+    });
+    crate::user_registry::global().set_data_for_test(data);
+    let p = authenticate_bearer(&make_token(now_claims(), Some("k1"))).expect("should auth");
+    assert!(matches!(p.kind, crate::PrincipalKind::ServiceAccount), "service 映射");
+
+    // 未知 kind → User 回落
+    let mut data2 = crate::user_registry::RegistryData::default();
+    data2.users.insert("alice".to_string(), crate::user_registry::UserEntry {
+        user_id: "alice".into(),
+        kind: "robot".into(),
+        roles: vec!["public".into()],
+        enabled: true,
+        tenant_id: "acme-dir".into(),
+        created_at: 0,
+    });
+    crate::user_registry::global().set_data_for_test(data2);
+    let p2 = authenticate_bearer(&make_token(now_claims(), Some("k1"))).expect("should auth");
+    assert!(matches!(p2.kind, crate::PrincipalKind::User), "未知 kind 回落 User");
+}

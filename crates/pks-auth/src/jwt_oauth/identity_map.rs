@@ -372,4 +372,170 @@ mod tests {
             stable_pair_key("iss-b", "sub-1")
         );
     }
+
+    /// 变异杀手（2026-09-26，mutants 出账 load_from_storage 22 幸存者）：
+    /// 三面钉死——①表缺失 Ok(0) 空注册表；②脏数据行（空 issuer/缺列）跳过
+    /// 不入册、计数不虚增；③合法行全字段入册（含 tenant_id/revoked 位）。
+    /// 任一分支条件翻转/字段提取错位都会打破。
+    #[test]
+    fn load_from_storage_three_faces() {
+        use crate::jwt_oauth::SYS_IDENTITY_MAP;
+        use pks_common::entity::EntityDef;
+        use pks_common::storage_backend::StorageBackend;
+        use pks_common::value::{CompactValue, Row};
+        use std::collections::HashMap;
+        use std::sync::{Arc, RwLock};
+
+        /// 最小 MemStorage：只实现 load_from_storage 走到的面（scan），
+        /// 其余走 trait 默认或 unreachable（identity_group 测试同款裁剪）。
+        struct MemStorage {
+            tables: RwLock<HashMap<String, Vec<Row>>>,
+        }
+        impl MemStorage {
+            fn new() -> Self {
+                MemStorage { tables: RwLock::new(HashMap::new()) }
+            }
+            fn put_row(&self, table: &str, key: i64, cols: &[(&str, CompactValue)]) {
+                let names: Arc<Vec<String>> =
+                    Arc::new(cols.iter().map(|(n, _)| n.to_string()).collect());
+                let values: smallvec::SmallVec<[CompactValue; 8]> =
+                    cols.iter().map(|(_, v)| v.clone()).collect();
+                self.tables
+                    .write()
+                    .unwrap()
+                    .entry(table.to_string())
+                    .or_default()
+                    .push(Row { key, field_names: names, values });
+            }
+        }
+        impl StorageBackend for MemStorage {
+            fn as_any(&self) -> &dyn std::any::Any { self }
+            fn open(&self, _: &std::path::Path) -> pks_common::error::PksResult<()> { Ok(()) }
+            fn create_table(&self, e: &EntityDef) -> pks_common::error::PksResult<()> {
+                self.tables.write().unwrap().entry(e.table_name.clone()).or_default();
+                Ok(())
+            }
+            fn scan(&self, table: &str) -> pks_common::error::PksResult<Vec<Row>> {
+                match self.tables.read().unwrap().get(table) {
+                    Some(rows) => Ok(rows.clone()),
+                    None => Err(pks_common::error::PksError::StorageError(format!(
+                        "table {table} not found"
+                    ))),
+                }
+            }
+            fn drop_table(&self, _: &str) -> pks_common::error::PksResult<()> { unreachable!() }
+            fn insert_binary(&self, _: &str, _: i64, _: &[CompactValue]) -> pks_common::error::PksResult<()> { unreachable!() }
+            fn get_raw(&self, _: &str, _: i64) -> pks_common::error::PksResult<Option<Arc<Vec<u8>>>> { unreachable!() }
+            fn get(&self, _: &str, _: i64) -> pks_common::error::PksResult<Option<Arc<Row>>> { unreachable!() }
+            fn update_binary(&self, _: &str, _: i64, _: &[CompactValue]) -> pks_common::error::PksResult<()> { unreachable!() }
+            fn update(&self, _: &str, _: i64, _: HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<()> { unreachable!() }
+            fn update_atomic(&self, _: &str, _: i64, _: &HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<()> { unreachable!() }
+            fn delete_binary(&self, _: &str, _: i64) -> pks_common::error::PksResult<()> { unreachable!() }
+            fn scan_raw(&self, _: &str) -> pks_common::error::PksResult<Vec<(i64, Vec<u8>)>> { unreachable!() }
+            fn scan_projected(&self, _: &str, _: &[String]) -> pks_common::error::PksResult<Vec<Row>> { unreachable!() }
+            fn scan_filtered(&self, _: &str, _: &HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<Vec<Row>> { unreachable!() }
+            fn scan_range(&self, _: &str, _: i64, _: i64) -> pks_common::error::PksResult<Vec<Row>> { unreachable!() }
+            fn count(&self, _: &str) -> pks_common::error::PksResult<u64> { unreachable!() }
+            fn flush(&self) -> pks_common::error::PksResult<()> { unreachable!() }
+            fn begin(&self, _: &str) -> pks_common::error::PksResult<pks_common::transaction::Transaction> { unreachable!() }
+            fn commit(&self, _: &str) -> pks_common::error::PksResult<()> { unreachable!() }
+            fn rollback(&self, _: &str) -> pks_common::error::PksResult<()> { unreachable!() }
+        }
+        fn s(v: &str) -> CompactValue {
+            CompactValue::SmallStr(pks_common::value::SmallStr::new(v).expect("短串必在 SmallStr 域"))
+        }
+
+        // ① 表缺失 → Ok(0)
+        let reg = super::IdentityMapRegistry::new();
+        let st = MemStorage::new();
+        assert_eq!(reg.load_from_storage(&st).unwrap(), 0, "缺表首部署 Ok(0)");
+
+        // ②③ 建表 + 三行合法 + 三行脏
+        let st2 = MemStorage::new();
+        st2.create_table(&EntityDef { table_name: SYS_IDENTITY_MAP.into(), ..Default::default() }).unwrap();
+        st2.put_row(SYS_IDENTITY_MAP, 1, &[
+            ("issuer", s("iss-a")), ("subject", s("sub-1")),
+            ("principal_id", s("pid-1")), ("tenant_id", s("t1")),
+            ("revoked", CompactValue::Bool(false)), ("kid", s("k1")),
+        ]);
+        st2.put_row(SYS_IDENTITY_MAP, 2, &[
+            ("issuer", s("iss-a")), ("subject", s("sub-2")),
+            ("principal_id", s("pid-2")),
+        ]);
+        st2.put_row(SYS_IDENTITY_MAP, 3, &[
+            ("issuer", s("iss-b")), ("subject", s("sub-3")),
+            ("principal_id", s("pid-3")), ("revoked", CompactValue::Bool(true)),
+        ]);
+        // 脏行 ×3：空 issuer / 缺 principal_id / 全空
+        st2.put_row(SYS_IDENTITY_MAP, 4, &[
+            ("issuer", s("")), ("subject", s("s")), ("principal_id", s("p")),
+        ]);
+        st2.put_row(SYS_IDENTITY_MAP, 5, &[
+            ("issuer", s("iss-c")), ("subject", s("sub-5")),
+        ]);
+        st2.put_row(SYS_IDENTITY_MAP, 6, &[]);
+
+        let n = reg.load_from_storage(&st2).unwrap();
+        assert_eq!(n, 3, "三行合法入册，三行脏跳过");
+        // get 命中含可选字段默认值（tenant_id 空、revoked false、kid 空）
+        let e1 = reg.get("iss-a", "sub-1").expect("行1");
+        assert_eq!(e1.principal_id, "pid-1");
+        assert_eq!(e1.tenant_id, "t1");
+        assert!(!e1.revoked);
+        assert_eq!(e1.kid, "k1");
+        // 行2：可选列缺省 → 默认值（字段提取错位即炸）
+        let e2 = reg.get("iss-a", "sub-2").expect("行2");
+        assert_eq!(e2.principal_id, "pid-2");
+        assert_eq!(e2.tenant_id, "");
+        assert_eq!(e2.kid, "");
+        // 行3：revoked=true 位保真（软吊销语义）
+        let e3 = reg.get("iss-b", "sub-3").expect("行3");
+        assert!(e3.revoked, "revoked 位必须保真");
+        // 脏行不入册
+        assert!(reg.get("", "s").is_none(), "空 issuer 脏行不入册");
+        assert!(reg.get("iss-c", "sub-5").is_none(), "缺 principal_id 脏行不入册");
+    }
+}
+
+#[cfg(test)]
+mod registry_killer2 {
+    use super::*;
+
+    /// 补刀（2026-09-26）：len/is_empty/clear/stable_pair_key 边界。
+    #[test]
+    fn killer_registry_size_accessors() {
+        let reg = IdentityMapRegistry::new();
+        assert!(reg.is_empty(), "新建空");
+        assert_eq!(reg.len(), 0);
+        reg.upsert(IdentityMapEntry {
+            issuer: "i".into(), subject: "s".into(), principal_id: "p".into(),
+            tenant_id: String::new(), revoked: false, kid: String::new(),
+        });
+        assert_eq!(reg.len(), 1);
+        assert!(!reg.is_empty());
+        // upsert 同键覆盖不涨
+        reg.upsert(IdentityMapEntry {
+            issuer: "i".into(), subject: "s".into(), principal_id: "p2".into(),
+            tenant_id: String::new(), revoked: false, kid: String::new(),
+        });
+        assert_eq!(reg.len(), 1, "同 (issuer,subject) 覆盖");
+        assert_eq!(reg.get("i", "s").unwrap().principal_id, "p2");
+        reg.clear();
+        assert!(reg.is_empty(), "clear 后空");
+        assert_eq!(reg.len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod stable_key_killer {
+    use super::*;
+
+    /// 补刀（2026-09-26）：stable_pair_key 除法取模路径——同对哈希不越 i64::MAX。
+    #[test]
+    fn killer_stable_pair_key_domain() {
+        let k = stable_pair_key("issuer-x", "subject-y");
+        assert!(k > 0 && k < i64::MAX, "落在正 i64 域: {k}");
+        // 同参稳定
+        assert_eq!(k, stable_pair_key("issuer-x", "subject-y"));
+    }
 }

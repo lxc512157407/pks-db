@@ -201,3 +201,37 @@ mod tests {
         assert!(applied, "匹配的字符串 tenant 值应放行");
     }
 }
+
+#[cfg(test)]
+mod killer_tests {
+    use super::*;
+    use crate::{Principal, PrincipalKind};
+
+    /// 变异杀手（2026-09-26 第四批）：is_rls_active 四面——
+    /// 表启用+有租户真 / 表未启用假 / 无租户主体假 / 无主体假。
+    #[test]
+    fn killer_is_rls_active_four_faces() {
+        let cfg = RlsConfig::new().enable("orders", "tenant_id");
+        crate::principal_context::scope_with_auth_sync(
+            Some(Principal {
+                id: "u".into(), kind: PrincipalKind::User,
+                tenant_id: Some("t1".into()), roles: vec![], enabled: true,
+            }),
+            None,
+            || {
+                assert!(is_rls_active("orders", &cfg), "启用+租户 → 真");
+                assert!(!is_rls_active("other", &cfg), "未启用 → 假");
+            },
+        );
+        crate::principal_context::scope_with_auth_sync(
+            Some(Principal {
+                id: "u".into(), kind: PrincipalKind::User,
+                tenant_id: None, roles: vec![], enabled: true,
+            }),
+            None,
+            || {
+                assert!(!is_rls_active("orders", &cfg), "无租户 → 假");
+            },
+        );
+    }
+}

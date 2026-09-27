@@ -211,8 +211,8 @@
       "tasks": [
         {
           "label": "pks-auth_mutations",
-          "_comment": "plan41.1 R17 补缺：auth mutation（192 lib 测试，默认面 137+crypto-gm 面 158）。WIP 仅为注释级 sha 验伪标注（column_security/rbac/model 三文件 2026-09-18 核验），不影响 mutation 语义（scratch 拷贝上变异）。§722 配方同 mutation_fulltext。",
-          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-auth'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-auth -j 1 --gitignore true -o 'F:/pks-tmp/mutants-auth-out'; $ec=$LASTEXITCODE; cargo clean -p pks-auth --target-dir 'F:/pks-tmp/mutants-auth' 2>$null; $global:LASTEXITCODE = $ec",
+          "_comment": "2026-09-26 口径修正：pks-auth default=[]，sm9_auth/sm9_node 在 crypto-gm 门、jwt_oauth（identity_map/jwks）在 auth-oauth 门——历史 outcomes 913 变异含这些模块而旧命令无 --features 测不到（口径漂移实锤：历史轮带过 feature、命令被改丢）。现带 crypto-gm+auth-oauth 全 feature 面，对齐历史统计口径。",
+          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-auth'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-auth --features crypto-gm,auth-oauth -j 1 --gitignore true -o 'F:/pks-tmp/mutants-auth-out'; $ec=$LASTEXITCODE; cargo clean -p pks-auth --target-dir 'F:/pks-tmp/mutants-auth' 2>$null; $global:LASTEXITCODE = $ec",
           "report": {
             "kind": "mutants",
             "artifact": "F:/pks-tmp/mutants-auth-out/mutants.out"

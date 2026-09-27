@@ -9,8 +9,8 @@ type BoxRes = Result<Response<Full<Bytes>>, hyper::Error>;
 #[cfg(feature = "sql-compat")]
 pub use foreign::{handle_foreign_localize, handle_foreign_query, handle_foreign_stats};
 #[cfg(feature = "datafusion-integration")]
-pub use foreign::{handle_foreign_register, handle_foreign_unregister};
-pub use foreign::{handle_foreign_test, handle_foreign_update};
+pub use foreign_mgmt::{handle_foreign_register, handle_foreign_unregister};
+pub use foreign_mgmt::{handle_foreign_test, handle_foreign_update};
 pub use task::{
     handle_task_create, handle_task_delete, handle_task_detail, handle_task_list,
     handle_task_progress_sse, handle_task_status,
@@ -20,11 +20,12 @@ pub use template::handle_template_save;
 pub use template::{
     handle_template_delete, handle_template_list, handle_template_load, handle_template_use,
 };
-pub use upload::{
+pub(crate) use upload::{
     handle_foreign_copy, handle_import_execute, handle_import_preview, handle_import_upload,
 };
 
 mod foreign;
+mod foreign_mgmt;
 mod helpers;
 mod task;
 mod template;

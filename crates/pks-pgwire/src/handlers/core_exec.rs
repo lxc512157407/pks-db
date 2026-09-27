@@ -25,7 +25,7 @@ pub(crate) fn user_error(sqlstate: &str, message: impl Into<String>) -> PgWireEr
 /// wire 协议面向网络，不提供免密模式）。
 #[derive(Debug)]
 pub(crate) struct PksAuthSource {
-    api_key: Option<Arc<str>>,
+    pub(crate) api_key: Option<Arc<str>>,
 }
 
 #[async_trait]
@@ -44,11 +44,11 @@ impl AuthSource for PksAuthSource {
 
 /// 握手参数：驱动兼容的最小集合（psql/psycopg/JDBC 启动时都会读取）。
 pub(crate) struct PksParameterProvider {
-    server_version: String,
+    pub(crate) server_version: String,
 }
 
 impl ServerParameterProvider for PksParameterProvider {
-    pub(crate) fn server_parameters<C>(&self, _client: &C) -> Option<HashMap<String, String>>
+    fn server_parameters<C>(&self, _client: &C) -> Option<HashMap<String, String>>
     where
         C: pgwire::api::ClientInfo,
     {
@@ -136,7 +136,7 @@ pub(crate) fn write_command_name(stmt: &sqlparser::ast::Statement) -> String {
 /// - DDL（CREATE/DROP/ALTER）：转译器不支持（SqlCompatPlugin 内部按
 ///   `DDL_STATEMENT:` 前缀分流到 handle_ddl_statement），走 plugin.execute 同款
 ///   语义，标签不带行数。
-async fn execute_write(db: &Arc<PksDb>, sql: &str) -> PgWireResult<Tag> {
+pub(crate) async fn execute_write(db: &Arc<PksDb>, sql: &str) -> PgWireResult<Tag> {
     let parsed = parse_sql(sql)
         .map_err(|e| user_error(SQLSTATE_SYNTAX, format!("parse error: {e}")))?;
     let Some(statement) = parsed.into_iter().next() else {
@@ -198,7 +198,7 @@ async fn execute_write(db: &Arc<PksDb>, sql: &str) -> PgWireResult<Tag> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// SELECT 查询走 DataFusion
-async fn plan_and_execute(
+pub(crate) async fn plan_and_execute(
     ctx: &PksSessionContext,
     sql: &str,
     max_rows: usize,

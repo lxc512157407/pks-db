@@ -40,3 +40,26 @@ pub(super) fn select_key(kid: Option<&str>) -> Option<JwksKey> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod killer_tests {
+    use super::*;
+
+    /// 变异杀手（2026-09-26 第四批）：select_key 三面 + set/count 往返。
+    #[test]
+    fn killer_select_key_three_faces() {
+        set_jwks_keys(vec![
+            JwksKey { kid: Some("a".into()), pem: "p1".into() },
+            JwksKey { kid: Some("b".into()), pem: "p2".into() },
+        ]);
+        assert_eq!(select_key(Some("a")).unwrap().pem, "p1", "kid 精确匹配");
+        assert!(select_key(Some("zz")).is_none(), "未知 kid None");
+        assert!(select_key(None).is_none(), "无 kid 且多钥 → 不可定位");
+        set_jwks_keys(vec![JwksKey { kid: Some("only".into()), pem: "p3".into() }]);
+        assert_eq!(jwks_key_count(), 1);
+        assert_eq!(select_key(None).unwrap().pem, "p3", "无 kid 单钥 fallback");
+        set_jwks_keys(vec![]);
+        assert_eq!(jwks_key_count(), 0);
+        assert!(select_key(None).is_none(), "空钥集恒 None");
+    }
+}

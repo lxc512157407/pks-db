@@ -3,7 +3,7 @@
 //! 单个 vLog segment 的打开、追加写入和 mmap 读取。
 //! 包含 segment 文件路径构建和发现辅助函数。
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

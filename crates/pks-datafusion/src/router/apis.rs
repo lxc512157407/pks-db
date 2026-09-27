@@ -1,0 +1,377 @@
+//! 路由器 API 面（自 router.rs 1:1 下沉）：构造/缓存配置/执行入口/外部表本地化。
+
+use crate::datafusion::cache::DataFusionCache;
+use crate::datafusion::context::PksSessionContext;
+use crate::datafusion::foreign_provider::{ExternalSourceKind, ForeignTableMeta};
+use crate::engine::PksDb;
+use crate::protocol::DsqpResponse;
+use datafusion::arrow::record_batch::RecordBatch;
+use std::sync::Arc;
+use thiserror::Error;
+use super::super::router_utils::{
+    extract_where_clause, write_invalidation_for_stmt,
+};
+use super::mask_conn_str;
+use super::{ForeignLocalizationInfo, PksSqlRouter, RouteResult, RouterError, ROW_THRESHOLD};
+
+impl PksSqlRouter {
+    pub fn new(db: Arc<PksDb>) -> Self {
+        let ctx = Arc::new(PksSessionContext::new(&db));
+        Self {
+            db,
+            ctx,
+            cache: DataFusionCache::new(),
+        }
+    }
+
+    /// 跨请求 SQL 事务路径：复用已存在的 `PksSessionContext`（来自 `TxnSessionRegistry`）。
+    ///
+    /// 与 `new()` 的区别：`new()` 每次构建全新 context（自动提交模式，请求结束即弃）；
+    /// 本方法复用注册表里的 context，使 BEGIN/COMMIT/ROLLBACK 跨请求生效。
+    /// `db` 仍传入以便路由判断（DSQP 直译路径需要）。
+    pub fn with_context(db: Arc<PksDb>, ctx: Arc<PksSessionContext>) -> Self {
+        Self {
+            db,
+            ctx,
+            cache: DataFusionCache::new(),
+        }
+    }
+
+    /// 自定义执行缓存参数（TTL 秒 / 最大条目数）。
+    pub fn with_cache_config(mut self, ttl_secs: u64, max_entries: u64) -> Self {
+        self.cache = DataFusionCache::with_config(ttl_secs, max_entries);
+        self
+    }
+
+    /// 访问执行缓存（用于失效/观测，如 Phase 3 的 DELETE 事件失效）。
+    pub fn cache(&self) -> &DataFusionCache {
+        &self.cache
+    }
+
+    /// 执行 SQL 并返回 JSON 行（统一 DSQP 与 DataFusion 两种结果，供 HTTP/外部消费）。
+    ///
+    /// - DSQP 结果：`DsqpResponse.data`（已是 `HashMap`）→ JSON 对象。
+    /// - DataFusion 结果：`RecordBatch` → JSON 行（`record_batches_to_rows`）。
+    pub async fn execute_rows(&self, sql: &str) -> Result<Vec<serde_json::Value>, RouterError> {
+        match self.execute(sql).await? {
+            RouteResult::Dsqp(resp) => {
+                // 🔴 列序恢复（basis.slt 实锤 2026-09-05）：DSQP 出口是 HashMap
+                //（键序随机），serde_json Map=IndexMap（插入序）——按 HashMap 迭代
+                // 序插入 = 列序漂移。按 SELECT 投影序重排 entry（识别失败保留原序，
+                // 确定性回退）。见 router_projection.rs 头注释。
+                // 7-🟠-6: 重排+裁列一体（project_rows_by_projection）——DSQP 出口行
+                // 是全列 HashMap，按 SQL 投影语义只出投影列（HTTP/SLT/pgwire 消费面统一）。
+                if let Some(rows) =
+                    super::super::router_projection::project_rows_by_projection(sql, &resp.data)
+                {
+                    return Ok(rows
+                        .into_iter()
+                        .map(serde_json::Value::Object)
+                        .collect());
+                }
+                let data = super::super::router_projection::reorder_rows_by_projection(sql, &resp.data)
+                    .unwrap_or(resp.data);
+                Ok(data
+                    .into_iter()
+                    .map(|m| serde_json::Value::Object(m.into_iter().collect()))
+                    .collect())
+            }
+            RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => Ok(
+                crate::datafusion::arrow_conv::record_batches_to_rows(&batches),
+            ),
+        }
+    }
+
+    /// 本地化外部表（路径B / 路径A 的同一入口）。
+    ///
+    /// 把外部表数据按 `condition` 复制到 PKS 本地表。完成后：
+    /// - 目标表的 `ForeignTableMeta.localized` 置为 `true`（condition = "1=1" 时）
+    /// - 后续查询自动走 DSQP 快路径（已本地化的 provider swap 为 PksTableProvider）
+    ///
+    /// # 参数
+    /// - `external_table`: 已注册的外部表名
+    /// - `pks_table`: 目标 PKS 表名
+    /// - `condition`: WHERE 条件（`"1=1"` = 全量复制）
+    pub async fn localize_external_table(
+        &self,
+        external_table: &str,
+        pks_table: &str,
+        condition: &str,
+    ) -> Result<crate::datafusion::CopyStats, crate::error::PksError> {
+        let engine = crate::datafusion::CopyEngine::new(&self.db, &self.ctx);
+        engine
+            .copy_where(external_table, pks_table, condition)
+            .await
+    }
+
+    /// 透明查询外部表（路径B：联邦查询 + 自动按需复制）。
+    ///
+    /// 用户可通过 `/api/foreign/query` 端点调用此方法，
+    /// 先返回联邦查询结果，再异步本地化命中的数据。
+    ///
+    /// 实现说明：
+    /// - 联邦查询：委托给 DataFusion（route() 已实现）
+    /// - 自动按需复制：`route()` 内部已对单表 SELECT 自动触发后台复制（P2）
+    /// - 手动触发：仍可通过 `/api/foreign/localize` 手动指定 condition
+    pub async fn query_foreign(&self, sql: &str) -> Result<Vec<serde_json::Value>, RouterError> {
+        self.execute_rows(sql).await
+    }
+
+    /// 🎯 P2：后台自动按需本地化。
+    ///
+    /// 当 `route()` 检测到查询涉及未本地化外部表时调用。
+    /// 从 SQL 中提取 WHERE 条件（仅单表 SELECT），在后台 spawn 一个 tokio 任务
+    /// 调用 `CopyEngine::copy_where()` 按条件复制数据到 PKS。
+    ///
+    /// 不阻塞当前查询响应；复制结果（成功/失败）通过日志观测。
+    ///
+    /// 实现说明：后台任务构建**独立的** `PksSessionContext`（`PksSessionContext` 不可
+    /// Clone，但 `new()` 会从 `__foreign_tables` 系统表恢复外部表元数据，故新 ctx
+    /// 能看到已注册的外部表 DataFusion catalog）。
+    pub(crate) fn spawn_background_localization(&self, tables: &[String], sql: &str) {
+        // 仅处理单表查询（多表 JOIN 无法简单映射 condition）
+        if tables.len() != 1 {
+            return;
+        }
+        let table = tables[0].clone();
+        // 提取 WHERE 条件（简单 SELECT 才有）
+        let condition = extract_where_clause(sql).unwrap_or_else(|| "1=1".to_string());
+        // 条件为空或全表扫描 → 降级为手动触发，不自动全量复制
+        let is_full_scan = condition.eq_ignore_ascii_case("1=1")
+            || condition.is_empty()
+            || condition.eq_ignore_ascii_case("true");
+        if is_full_scan {
+            tracing::debug!(
+                table = %table,
+                "检测到全表扫描条件，跳过自动本地化（用户可手动触发 /api/foreign/localize）"
+            );
+            return;
+        }
+
+        // B2 去重：同一外部表的并发查询只触发一次后台复制。
+        // 标记存 PksDb（长驻），router 每请求新建故不能存自身。
+        if !self.db.try_start_localizing(&table) {
+            tracing::debug!(
+                table = %table,
+                "已有后台本地化任务在进行，跳过重复 spawn"
+            );
+            return;
+        }
+
+        let db = Arc::clone(&self.db);
+        let table_name = table.clone();
+        let cond = condition.clone();
+
+        tracing::info!(
+            table = %table,
+            condition = %condition,
+            "触发后台自动按需本地化"
+        );
+
+        // detach 到后台，不阻塞当前查询
+        tokio::spawn(async move {
+            // 构建独立 ctx（会从 __foreign_tables 恢复外部表元数据；catalog 注册
+            // 由 CopyEngine.copy_where 内部按需重建）。
+            let ctx = PksSessionContext::new(&db);
+            let engine = crate::datafusion::CopyEngine::new(&db, &ctx);
+            let result = engine.copy_where(&table_name, &table_name, &cond).await;
+
+            // 无论成功失败都释放去重标记，让后续查询可重试
+            db.finish_localizing(&table_name);
+
+            match result {
+                Ok(stats) => {
+                    tracing::info!(
+                        table = %table_name,
+                        rows_copied = stats.rows_copied,
+                        "后台自动按需本地化完成"
+                    );
+                    // B2 核心修复：本地化完成后必须【落盘】localized=true。
+                    // 此前只改了本 spawn 内局部 ctx 的内存 meta，进程重启/新请求的
+                    // router 根本看不到 → localized 永远 false → 永远走联邦查询路径。
+                    //
+                    // 同步更新本 ctx 的 provider 包装器（swap_to_local），使本 ctx 后续
+                    // 查询立即切到 PKS 本地表 provider（DSQP 快路径）。
+                    if let Some(handle) = ctx.get_foreign_table_meta(&table_name) {
+                        if let Ok(mut meta) = handle.write() {
+                            meta.localized = true;
+                            meta.last_copy_at = Some(chrono::Utc::now().to_rfc3339());
+                            // 落盘（localized=true 持久化到 __foreign_tables）
+                            if let Err(e) =
+                                crate::datafusion::persist_foreign_table_meta(&db, &meta)
+                            {
+                                tracing::warn!(
+                                    table = %table_name,
+                                    error = %e,
+                                    "落盘 localized=true 失败（本 ctx 已切，但新请求看不到）"
+                                );
+                            }
+                        }
+                    }
+                    // provider 切换：把 ForeignTableProvider 的内部 provider 换成 PKS 本地表
+                    if let Some(ftp) = ctx.get_foreign_provider(&table_name) {
+                        // 取本地 PKS 表的 entity（已由 copy_where 建表写入 entity_graph）
+                        if let Some(entity) = db
+                            .entity_graph()
+                            .get(&table_name)
+                            .map(|e| Arc::new(e.clone()))
+                        {
+                            let pks_provider = crate::datafusion::PksTableProvider::new(
+                                db.storage(),
+                                table_name.clone(),
+                                entity,
+                            );
+                            if let Err(e) = ftp.swap_to_local(Arc::new(pks_provider)) {
+                                tracing::warn!(
+                                    table = %table_name,
+                                    error = %e,
+                                    "swap_to_local 失败（本 ctx 查询仍走外部源）"
+                                );
+                            }
+                        } else {
+                            tracing::warn!(
+                                table = %table_name,
+                                "swap_to_local 跳过：entity_graph 中无本地表定义（copy_where 未建表？）"
+                            );
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        table = %table_name,
+                        error = %e,
+                        "后台自动本地化失败"
+                    );
+                }
+            }
+        });
+    }
+
+    /// 返回所有外部表的本地化统计信息。
+    ///
+    /// 供 Dashboard 的"本地化进度"面板使用。
+    pub fn localization_stats(&self) -> Vec<ForeignLocalizationInfo> {
+        self.ctx
+            .list_foreign_tables()
+            .into_iter()
+            .map(|(name, _)| {
+                if let Some(handle) = self.ctx.get_foreign_table_meta(&name) {
+                    if let Ok(meta) = handle.read() {
+                        let kind_json = meta
+                            .kind
+                            .as_ref()
+                            .map(|k| serde_json::to_string(k).ok())
+                            .unwrap_or_default();
+                        let masked_conn_str = meta
+                            .kind
+                            .as_ref()
+                            .and_then(ExternalSourceKind::db_conn_str)
+                            .map(mask_conn_str);
+                        return ForeignLocalizationInfo {
+                            name: name.clone(),
+                            source: meta.source_table.clone(),
+                            localized: meta.localized,
+                            rows_copied: meta.rows_copied,
+                            row_count: meta.row_count,
+                            last_query_at: meta.last_query_at.clone(),
+                            last_copy_at: meta.last_copy_at.clone(),
+                            kind_json,
+                            masked_conn_str,
+                        };
+                    }
+                }
+                ForeignLocalizationInfo {
+                    name,
+                    source: String::new(),
+                    localized: false,
+                    rows_copied: 0,
+                    row_count: 0,
+                    last_query_at: None,
+                    last_copy_at: None,
+                    kind_json: None,
+                    masked_conn_str: None,
+                }
+            })
+            .collect()
+    }
+
+    /// 路由执行一条 SQL。
+    ///
+    /// - 简单 SQL（可转译 DSQP，含 UPDATE）→ [`RouteResult::Dsqp`]
+    /// - 复杂 SQL（无法转译）→ [`RouteResult::DataFusion`]（首次）/ [`RouteResult::DataFusionCacheHit`]（命中）
+    /// - 写/DDL 成功后自动失效相关表缓存
+    ///
+    /// **#3 优化**：SQL 只解析一次，AST 复用于复杂度判定 / 表名提取 / 写失效 / 转译
+    /// **模式缓存**：新增SQL模式缓存，相同结构不同参数的查询复用解析结果
+    /// （原先最多解析 4 次：转译 + 表名 + 失效 + DataFusion 内部）。
+    pub async fn execute(&self, sql: &str) -> Result<RouteResult, RouterError> {
+        use super::super::router_utils::InvalidationScope;
+
+        // 0. 执行缓存命中（复杂查询重复）→ 直接返回，不解析
+        if let Some(cached) = self.cache.get_execution(sql) {
+            return Ok(RouteResult::DataFusionCacheHit((*cached).clone()));
+        }
+
+        // AST 缓存：键 = 原始 SQL 全文。🔴 原"模式键"（字面量折叠成 ?）把同形
+        // 不同值的 SQL 复用成同一棵含旧字面量的 AST——`INSERT VALUES (2,…)`
+        // 会执行成缓存的 `(1,…)`（Duplicate PK），`WHERE id=2` 会静默查出
+        // `id=1` 的结果（sqllogictest 骨架接入时实锤）。同一文本 ↔ 同一 AST
+        // 是健全键；字面量不同 → 键不同 → 重新解析（解析开销本就远小于执行）。
+        if let Some(cached_ast) = self.cache.get_ast_pattern(sql) {
+            tracing::debug!(sql, "SQL AST 缓存命中，复用解析结果");
+            // 使用缓存的AST，跳过解析步骤
+            let stmt = Some(&*cached_ast); // Arc<Statement> -> &Statement
+            // 继续原有流程（失败路径先失效再传错，BATCH-45，见下方第 3 步注释）
+            let write_scope = stmt
+                .and_then(write_invalidation_for_stmt)
+                .or_else(|| super::super::router_utils::copy_scope_from_text(sql));
+            let result = match self.route(sql, stmt).await {
+                Ok(r) => r,
+                Err(e) => {
+                    self.apply_invalidation(write_scope);
+                    return Err(e);
+                }
+            };
+            self.apply_invalidation(write_scope);
+            return Ok(result);
+        }
+
+        // 1. 解析一次
+        let parsed = crate::sql_compat::parser::parse_sql(sql).ok();
+        let stmt = parsed
+            .as_ref()
+            .and_then(|s| if s.len() == 1 { Some(&s[0]) } else { None });
+
+        // 缓存解析结果（键 = 原始 SQL 全文，见上方注释）
+        if let Some(stmt) = stmt {
+            self.cache.put_ast_pattern(sql.to_string(), Arc::new(stmt.clone()));
+        }
+
+        // 2. 从同一 AST 预计算写/DDL 失效范围（AST 解析失败的方言 COPY——
+        // 如 DuckDB `DELIMITER '\t'` sqlparser 拒解析——用文本形态兜底，
+        // router_utils::copy_scope_from_text：SQL 文本键缓存感知不到 COPY
+        // 改写的外部文件，write_header_default line 36 实锤）
+        let write_scope = stmt
+            .and_then(write_invalidation_for_stmt)
+            .or_else(|| super::super::router_utils::copy_scope_from_text(sql));
+
+        // 3. 路由执行（简单→DSQP，复杂/失败→DataFusion）
+        // BATCH-45：写语句执行失败也必须失效缓存——失败前存储状态可能已变
+        // （DDL 半程、分布式部分提交等），`?` 早退会让 SELECT 命中失效前
+        // 快照返回旧值（b45 探针断言①钉死）。注：最初归因"DSQP 半程写入
+        // （persist_insert_batch 撞键前同批行已落库）"已被 B47 探针证伪
+        // （混合批撞键后 pk 集不变，语句原子成立）——本失效是防御性正确，
+        // 不依赖该机制。BATCH-49 评审勘误注释。
+        let result = match self.route(sql, stmt).await {
+            Ok(r) => r,
+            Err(e) => {
+                self.apply_invalidation(write_scope);
+                return Err(e);
+            }
+        };
+
+        // 4. 写/DDL 成功 → 失效（无重复解析）
+        self.apply_invalidation(write_scope);
+        Ok(result)
+    }
+}
