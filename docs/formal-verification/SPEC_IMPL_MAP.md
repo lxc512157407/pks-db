@@ -1,0 +1,143 @@
+# 规约 ↔ 实现 字段级对照（SPEC_IMPL_MAP）
+
+> **目的**：本文件闭合 PKS-DB 形式化验证的 P0 盲区——生产共识/事务路径
+> `crates/pks-distributed` 与 `crates/pks-common` 是**独立实现**，不复用仿真层
+> `crates/pks-deterministic-sim/src/raft.rs`。TLA+ 规约验证的是“参考/仿真模型 + 对生产模块
+> 的弥补性覆盖”。本对照表把每条规约的**变量 / 动作 / 不变量**逐项对应到生产源码的
+> **函数 / 状态 / 守卫**，供 reviewer 在改这些源码时核对是否发生“规约漂移”。
+>
+> 配套护栏：`.github/workflows/formal-verification.yml` 的 `paths` 已包含下列生产源码文件，
+> 改动即自动重跑对应规约（见各表末行）。
+
+---
+
+## 1. `LeaderLease.tla` ↔ `crates/pks-distributed/src/leader_lease.rs`
+
+**对应安全性质**：`LeaseReadSafety`——Lease 有效 ⇒ 其记录的 (leader, term) 必与集群当前一致，
+否则 Follower 可能用旧 Lease 服务本地读 → 读到过期数据（线性一致违例）。
+
+| 规约（TLA+） | 生产实现（`leader_lease.rs`） | 一致性核对点 |
+|---|---|---|
+| `currentTerm` | `ReplicationCoordinator` 的当前 term（集群任期） | 任期来源一致 |
+| `leader` | coordinator 认知的当前 Leader | 同上 |
+| `heartbeatAge` | `LeaseState.granted_at.elapsed()`（距上次续约的时长，封顶） | `renew_lease` 重置 `granted_at` |
+| `leaseTerm` | `LeaseState.term` | `renew_lease(leader_id, term)` 写入 |
+| `leaseLeader` | `LeaseState.leader_id` | `renew_lease(leader_id, term)` 写入 |
+| `LeaderHeartbeat` | `renew_lease()`：收到 Leader heartbeat → `granted_at=now, term, leader_id` | 动作一一对应 |
+| `LeaderStall` | 未收到 heartbeat：`granted_at.elapsed()` 持续增长，直至 `is_valid()` 为假 | 时间推进一致 |
+| `CrashLeader` | coordinator 检测到 Leader 失联（触发选举） | 事件对应 |
+| `ElectNewLeader` | 新 Leader 在新任期选出；**此时 Follower 的 Lease 尚未刷新**（须等新 Leader 发心跳才 `renew_lease`） | ⚠️ 危险窗口：规约刻意建模“选举后 Lease 不立即刷新” |
+| `LeaseReadSafety` | `decide_read_mode()` 返回 `LeaseRead` 的前提是 `is_valid() && in_safe_window()`，且 Lease 的 (leader_id, term) 是续约时写的 | 代码靠 `duration < ElectionTimeout` 保证安全 |
+
+**关键不变量锚点**：规约证明的安全性条件是 `LeaseDuration < ElectionTimeout`（业界经验法则）。
+代码侧由 `renew_lease` 的 `duration = rtt*2 + 50ms`（远小于选举超时）+ `in_safe_window()`
+（前 80% 窗口降级为 Read Index）共同保障。`in_safe_window()` 是**纵深防御**，规约建模的是硬上界
+`heartbeatAge < LeaseDuration`。
+
+> ⚠️ **漂移风险**：若有人把 `duration` 公式改成可能 ≥ 选举超时，或去掉 `in_safe_window()` 降级，
+> 规约仍会通过（因为 `LeaderLease.cfg` 的常量没变），但生产实现已不安全。**改 `leader_lease.rs`
+> 的续约/降级逻辑时必须同步复核本对照与 `.cfg` 常量。**
+
+---
+
+## 2. `Membership.tla` ↔ `crates/pks-distributed/src/membership.rs`
+
+**对应安全性质**：`QuorumIntersection`——单步成员变更在途时，新旧配置任意一对多数派必相交，
+否则可出现两套独立多数派 → 脑裂选两个 Leader。
+
+| 规约（TLA+） | 生产实现（`membership.rs`） | 一致性核对点 |
+|---|---|---|
+| `conf` | `ClusterConfig.nodes`（当前已提交成员） | 状态对应 |
+| `newConf` | 在途成员变更（已 propose 未 commit 的新配置） | 状态对应 |
+| `phase` | 是否存在“在途 membership 日志条目”（Transitioning / Stable） | 状态对应 |
+| `majority(C) = Cardinality(C)\div2+1` | `ClusterConfig.replication.majority() = node_count/2+1` | ✅ 已用单元测试核验：3→2、4→3、2→2 |
+| `ProposeChange`（对称差=1） | `validate_membership_change` + `propose_membership_change`：一次只增删一个节点 | 单步约束对应 |
+| `CommitChange` | `apply_membership_change`（条目 commit 后生效） | 动作对应 |
+| `AbortChange` | Leader 失联时放弃在途变更、回退旧配置 | 动作对应 |
+| `QuorumIntersection` | membership.rs 模块头的安全性论证（Ongaro §4.3 单步 ⇒ 多数派必交） | 论证对应 |
+
+> ✅ **已交叉验证**：规约的 `majority()` 与代码 `majority()` 数值完全一致；单步（±1）下
+> TLC 证明 `QuorumIntersection` 永不被违反，与 membership.rs 注释的论证吻合。
+> ⚠️ 代码未显式在运行时断言“多数派必交”，该保证依赖“单步 + 串行排队”约定——规约正是把这条
+> 约定形式化。若代码放开为“可一次变更多节点”，规约（及 `Membership_buggy` 负向测试）会立刻告警。
+
+---
+
+## 3. `WALRecovery.tla` ↔ `crates/pks-common/src/wal.rs` + storage 层恢复协议
+
+**对应安全性质**：`WALDurability`（已提交 LSN ≤ 已落盘 LSN，commit 不得越过 flush）+
+`NoApplyUncommitted`（回放 LSN ≤ 已提交 LSN，绝不回放未提交）。
+
+| 规约（TLA+） | 生产实现 | 一致性核对点 |
+|---|---|---|
+| `memLSN` | storage 层（`group_commit.rs` / `shared_wal.rs`）内存 WAL 尾，未 fsync | 状态对应（**不在 wal.rs，在 storage 层**） |
+| `durableLSN` | 已 fsync 落盘的 WAL 尾（`SharedWal.global_lsn` 经 fsync 后） | 状态对应 |
+| `committedLSN` | 已向客户端确认提交的最高 LSN（须 ≤ durableLSN） | WAL 规则对应 |
+| `appliedLSN` | 已回放至状态机/存储的最高 LSN（须 ≤ committedLSN） | 回放对应 |
+| `Append` | group commit 把 `WalEntry` 追加到内存 buffer | 动作对应 |
+| `Flush` | fsync（group commit 批量刷盘），推进 `durableLSN` | 动作对应 |
+| `Commit` | 事务提交确认（仅当 WAL 记录已 durable） | WAL 规则对应 |
+| `Apply` | 崩溃恢复重放 / 应用到状态机 | 动作对应 |
+| `Crash` | 进程崩溃：内存未落盘部分丢失，`memLSN := durableLSN` | 语义对应 |
+| `WALDurability` | ARIES “先写日志后应用”契约；`wal.rs` 的 `prev_lsn`/`lsn` newtype 防止 Undo 链在回放时损坏 | 契约对应 |
+| `NoApplyUncommitted` | `wal.rs` 的 `WalOpType::Commit` 标记作为回放闸门（未提交事务无 Commit 标记，不回放） | 契约对应 |
+
+> ⚠️ **分层说明**：`wal.rs` 只下沉**线上数据结构契约**（LSN/TxnId newtype 跨域隔离 +
+> `WalEntry` CRC32 防撕裂写），真正的崩溃恢复算法在 storage 层（`shared_wal.rs` /
+> `group_commit.rs`）。本规约建模的是 storage 恢复协议**必须守住的两条铁律**。
+> **改 storage 恢复逻辑或 `wal.rs` 的 LSN/CRC 契约时，必须对照本表复核这两条不变量。**
+
+---
+
+## 4. `SITransaction.tla` ↔ `crates/pks-common/src/transaction.rs` + 并发控制层
+
+**对应安全性质**：`NoWriteWriteConflict`——SI 先提交者胜（FCW）：任意两个已提交事务若写同一
+key，其 `[begin_ts, commit_ts)` 区间必不重叠，否则写写冲突（丢失更新）必 abort。
+
+| 规约（TLA+） | 生产实现 | 一致性核对点 |
+|---|---|---|
+| `clock`（逻辑时钟） | `begin_ts` / `commit_ts` 的时间戳来源（HLC / 逻辑时钟） | 序关系对应 |
+| `Active`（含 begin、write_key） | `Transaction` 在 `Active` 状态，持有 `begin_ts` 与待写 key 集合 | 状态对应（**规约把多 key 抽象为单 write_key 代表冲突**） |
+| `Committed`（含 begin、commit、write_key） | `Transaction` 提交后写入 `commit_ts`（`commit_ts > begin_ts`，见单测） | 状态对应 |
+| `Begin` | `begin()`：分配 `begin_ts` | 动作对应 |
+| `Commit`（带 FCW 检测） | 并发控制层提交时分配 `commit_ts` 并做写写冲突检测（冲突则 abort） | 动作对应（**检测在 executor/concurrency 层，不在 transaction.rs**） |
+| `Abort` | `RolledBack` 状态 / 显式回滚 | 动作对应 |
+| `NoWriteWriteConflict` | SI 安全：两提交事务同 key 必可串行化（`commit_ts > begin_ts` + 冲突 abort） | 契约对应 |
+
+> ⚠️ **分层说明**：`transaction.rs` 仅承载 `begin_ts`/`commit_ts` 时间戳契约（单测
+> `transaction_commit_ts_transition` 断言 `commit_ts > begin_ts`）；实际的**先提交者胜冲突检测**
+> 在 executor / 并发控制层。本规约把该层的 SI 提交契约形式化，是 `transaction.rs` 时间戳契约的
+> 直接责任外延。**改事务时间戳分配或并发控制的冲突判定时，必须对照本表。**
+
+---
+
+## 5. 盲区小节：`election.rs` 与 `RaftMultiSlot` 的覆盖缝隙
+
+`crates/pks-distributed/src/election.rs` 实现了 **Pre-Vote（P3 防捣乱服务器）**：pre_vote 请求
+**不**自增 term、不写 `voted_for`、不 step-down，防止一个孤立/重启节点用旧 term 扰乱集群。
+**该 Pre-Vote 阶段未被 `RaftMultiSlot.tla` 建模**——仿真层 `raft.rs` 走的是标准 Raft 选举，
+不含 pre-vote。
+
+**风险**：`RaftMultiSlot` 在仿真层证明 `ElectionSafety` / `StateMachineSafety` 通过，但
+`pks-distributed` 的 pre-vote 逻辑若有细微 bug，仿真模型无法捕获（模型里根本没有这个变量）。
+
+**当前处置（非彻底闭合）**：
+- CI 路径触发已包含 `election.rs` → 改它即重跑 `RaftMultiSlot`（作为“邻近覆盖”提醒），但需注意
+  这只是代理，**不能证明 pre-vote 本身正确**。
+- 后续应补一份 **dedicated 的 `pks-distributed` election 规约**（显式建模 Pre-Vote 阶段），或在
+  `RaftMultiSlot` 中扩展 pre-vote 变量。此项列为下一轮 P3 候选。
+
+---
+
+## 如何使用本对照表
+
+1. **改下述任一生产源码前**，先读对应小节，确认改动是否触及表中“一致性核对点”：
+   - `crates/pks-distributed/src/leader_lease.rs` → §1
+   - `crates/pks-distributed/src/membership.rs` → §2
+   - `crates/pks-common/src/wal.rs` 及 storage 恢复逻辑 → §3
+   - `crates/pks-common/src/transaction.rs` 及并发控制层 → §4
+   - `crates/pks-distributed/src/election.rs` → §5（仅代理覆盖）
+2. **跑对应规约**：`bash scripts/run-tlaplus.sh <SpecName>`（或 CI 自动触发）。
+3. **规约漂移告警**：若生产逻辑放宽了表中约束（如 membership 允许多节点变更、WAL 允许
+   commit-before-flush），对应的 `*_buggy` 负向测试会从“抓到违例”变为“没抓到”→ CI 报错，
+   提示规约已与被验证实现脱节，需同步更新。

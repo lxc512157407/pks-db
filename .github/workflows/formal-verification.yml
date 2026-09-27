@@ -1,0 +1,139 @@
+# TLA+ 形式化验证 CI（天花板差距 #10 的"规约层"护栏）
+#
+# 背景：PKS-DB 在"实现层"已有三层保障：
+#   - pks-loom-models      算法级并发枚举（loom 调度器）
+#   - pks-deterministic-sim 集群级确定性仿真（真实 Raft + 线性一致检查器，全种子 + 崩溃场景绿色）
+#   - chaos_nemesis_tests  Jepsen 式负载 + 故障 + 守恒律混沌
+# 但它们都验证"实现"。本工作流在"规约层"用 TLC 模型检查器穷举协议的
+# 全部可达状态，证明 Safety 不变量恒成立，不依赖任何具体代码：
+#   - ElectionSafety    同一 term 至多一个 Leader              (RaftSafety / RaftMultiSlot)
+#   - StateMachineSafety 同一 index 已提交条目在所有节点值一致   (RaftSafety / RaftMultiSlot)
+#   - LogMatchingLite   日志匹配弱化形式                        (RaftMultiSlot)
+#   - LeaseReadSafety   Lease 有效期内其 (leader,term) 必与集群一致 (LeaderLease ↔ leader_lease.rs)
+#   - QuorumIntersection 单步成员变更期新旧配置多数派必相交        (Membership ↔ membership.rs)
+#   - WALDurability    已提交 LSN 必已落盘（commit 不得越过 flush） (WALRecovery ↔ wal.rs + storage 恢复协议)
+#   - NoApplyUncommitted 绝不回放未提交（applied 不得越过 committed） (WALRecovery)
+#   - NoWriteWriteConflict SI 先提交者胜，写写冲突必 abort          (SITransaction ↔ transaction.rs)
+#
+# 规约与实现同构：docs/formal-verification/RaftMultiSlot.tla ↔
+# crates/pks-deterministic-sim/src/raft.rs（真实多槽 Raft）。
+#
+# ⚠️ 已知盲区与护栏（天花板差距 P0 结论 + 本轮闭合动作）：生产共识路径
+#    crates/pks-distributed（election.rs / leader_lease.rs / membership.rs）是“独立实现”，
+#    不复用 pks-deterministic-sim/src/raft.rs，Cargo.toml 无后者依赖。故本目录规约验证的
+#    是“参考/仿真模型 + 对生产模块的弥补性覆盖”。本轮已做两件事闭合盲区：
+#    1) 字段级对照文档 docs/formal-verification/SPEC_IMPL_MAP.md —— 把每条规约的变量/动作/
+#       不变量逐项对应到生产源码（函数/状态/守卫），reviewer 据此核对是否漂移；
+#    2) 路径触发护栏 —— 下方 paths 已包含上述生产源码文件，改这些文件即自动重跑对应规约。
+#    election.rs 目前仅由 RaftMultiSlot（仿真层）间接覆盖，字段对照见 SPEC_IMPL_MAP.md 的
+#    盲区小节；后续应补一份 dedicated 的 pks-distributed election 规约。
+#
+# 触发：docs/formal-verification/** 或本文件，或生产共识/事务源码（见 paths）变更时跑；
+# 外加每周一 UTC 06:00 周期复验（模型小，便宜）；workflow_dispatch 手动触发。
+#
+# 注：TLC 在 GitHub runner 上经 actions/setup-java 装好 JDK；tla2tools.jar 直连
+# GitHub release，受限网络回退 ghproxy.net 镜像。
+
+name: Formal Verification (TLA+)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'docs/formal-verification/**'
+      - '.github/workflows/formal-verification.yml'
+      # 生产共识 / 事务源码：变更即触发对应规约重验（盲区护栏，见文件头）
+      - 'crates/pks-distributed/src/leader_lease.rs'
+      - 'crates/pks-distributed/src/membership.rs'
+      - 'crates/pks-distributed/src/election.rs'
+      - 'crates/pks-common/src/wal.rs'
+      - 'crates/pks-common/src/transaction.rs'
+  pull_request:
+    paths:
+      - 'docs/formal-verification/**'
+      - '.github/workflows/formal-verification.yml'
+      - 'crates/pks-distributed/src/leader_lease.rs'
+      - 'crates/pks-distributed/src/membership.rs'
+      - 'crates/pks-distributed/src/election.rs'
+      - 'crates/pks-common/src/wal.rs'
+      - 'crates/pks-common/src/transaction.rs'
+  schedule:
+    - cron: '0 6 * * 1'   # 每周一 UTC 06:00 周期复验
+  workflow_dispatch:
+
+concurrency:
+  group: formal-verification-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tlaplus:
+    name: TLC model check (Raft + Lease + Membership safety)
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download tla2tools.jar
+        run: |
+          mkdir -p .tlaplus/bin
+          # 优先直连 GitHub release；CN 等受限网络回退 ghproxy.net 镜像
+          curl -fsSL -o .tlaplus/bin/tla2tools.jar \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar \
+            || curl -fsSL -o .tlaplus/bin/tla2tools.jar \
+            https://ghproxy.net/https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          ls -l .tlaplus/bin/tla2tools.jar
+
+      - name: TLC — RaftSafety (single-decree 最小核)
+        working-directory: docs/formal-verification
+        run: java -jar ../../.tlaplus/bin/tla2tools.jar RaftSafety.tla
+
+      - name: TLC — RaftMultiSlot (多槽全 Raft，与 raft.rs 同构)
+        working-directory: docs/formal-verification
+        run: java -jar ../../.tlaplus/bin/tla2tools.jar -workers auto -fp 128 RaftMultiSlot.tla
+
+      - name: TLC — LeaderLease (Lease 读安全 ↔ leader_lease.rs)
+        working-directory: docs/formal-verification
+        run: java -jar ../../.tlaplus/bin/tla2tools.jar -workers auto -fp 128 LeaderLease.tla
+
+      - name: TLC — Membership (单步成员变更 quorum 相交 ↔ membership.rs)
+        working-directory: docs/formal-verification
+        run: java -jar ../../.tlaplus/bin/tla2tools.jar -workers auto -fp 128 Membership.tla
+
+      - name: TLC — Membership_buggy (负向：期望抓到 QuorumIntersection 违例，证敏感性)
+        working-directory: docs/formal-verification
+        run: |
+          java -jar ../../.tlaplus/bin/tla2tools.jar -workers auto -fp 128 Membership_buggy.tla \
+            && { echo "::error::负向测试未触发违例，规约可能已失效"; exit 1; } \
+            || echo ":: 负向测试按预期触发违例（规约敏感性 OK）"
+          # TLC 在抓到违例时会写出 Trace 探索规格文件，清理掉以免污染仓库
+          rm -f Membership_buggy_TTrace_*.tla
+
+      - name: TLC — WALRecovery (WAL 崩溃恢复：committed≤durable / applied≤committed ↔ wal.rs + storage 恢复协议)
+        working-directory: docs/formal-verification
+        run: java -jar ../../.tlaplus/bin/tla2tools.jar -workers auto -fp 128 WALRecovery.tla
+
+      - name: TLC — SITransaction (快照隔离：先提交者胜，写写冲突必 abort ↔ transaction.rs)
+        working-directory: docs/formal-verification
+        run: java -jar ../../.tlaplus/bin/tla2tools.jar -workers auto -fp 128 SITransaction.tla
+
+      - name: TLC — WALRecovery_buggy (负向：期望抓到 WALDurability 违例，证敏感性)
+        working-directory: docs/formal-verification
+        run: |
+          java -jar ../../.tlaplus/bin/tla2tools.jar -workers auto -fp 128 WALRecovery_buggy.tla \
+            && { echo "::error::负向测试未触发违例，规约可能已失效"; exit 1; } \
+            || echo ":: 负向测试按预期触发违例（规约敏感性 OK）"
+          rm -f WALRecovery_buggy_TTrace_*.tla
+
+      - name: TLC — SITransaction_buggy (负向：期望抓到 NoWriteWriteConflict 违例，证敏感性)
+        working-directory: docs/formal-verification
+        run: |
+          java -jar ../../.tlaplus/bin/tla2tools.jar -workers auto -fp 128 SITransaction_buggy.tla \
+            && { echo "::error::负向测试未触发违例，规约可能已失效"; exit 1; } \
+            || echo ":: 负向测试按预期触发违例（规约敏感性 OK）"
+          rm -f SITransaction_buggy_TTrace_*.tla

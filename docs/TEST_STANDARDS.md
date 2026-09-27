@@ -1,277 +1,328 @@
-# 项目测试组织标准
+# 项目测试组织标准（v2.0 — 描述现状）
 
-## 🏆 参考标准
+> 版本：v2.0 ｜ 最后更新：2026-09-28 ｜ 维护者：开发团队
+> 本版基于实测盘点（grep / 文件枚举 / CI 工作流）重写，**描述 PKS-DB 测试体系的真实状态**，
+> 而非理想状态。前版（v1.1）的"标准"部分是 aspirational，与实践脱节，本版予以对齐。
 
-本测试组织标准基于以下顶级开源Rust项目的最佳实践制定：
-- [Rust标准库](https://github.com/rust-lang/rust) - Rust官方实现
-- [Tokio异步框架](https://github.com/tokio-rs/tokio) - 异步运行时
-- [Serde序列化库](https://github.com/serde-rs/serde) - 序列化框架
+---
 
-## 🎯 核心原则
+## 0. 本文件立场
 
-### 1. 单元测试 vs 集成测试
+测试体系评估结论（见 `docs/test-system-audit-20260928.md`）：
 
-**单元测试**：
-- **位置**：`src/` 目录内
-- **权限**：可访问私有接口 (`super::*`)
-- **目的**：测试单个模块/函数的内部逻辑
-- **运行速度**：快速（秒级）
-- **责任**：测试私有方法和内部状态
+- **类型广度已与顶级开源同台**：12 个必备维度里 8 项成熟、2 项部分、2 项（确定性全系统仿真 / 形式化）曾缺失。
+- **治理成熟度中等**：全量测试 segfault、规范文档漂移、临时资产堆积这三类"成长的烦恼"是主要短板。
+- **本轮（v2.0 同期）已闭合的差距**：见第 6 / 8 节——确定性全集群仿真 `pks-deterministic-sim` 已挂**真实 Raft**（全种子 + 崩溃场景线性一致全绿），TLA+ 六规约（`RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction`）+ 三份负向用例 + `SPEC_IMPL_MAP.md` 字段级对照文档**已用 TLC 实跑通过并接入 CI**（含生产源码路径触发护栏），天花板差距从 ❌ 升为 ✅。
 
-**集成测试**：
-- **位置**：`tests/` 目录
-- **权限**：只能访问公共API (`use crate::*`)
-- **目的**：测试多个模块协作的完整流程
-- **运行速度**：较慢（分钟级）
-- **责任**：测试公共API和模块间交互
+---
 
-### 2. 测试文件命名规范
+## 1. 参考标准（对标对象）
 
-**单元测试命名**：
-- ✅ `{module}_tests.rs` - 模块单元测试
-- ✅ `#[cfg(test)]` - 同文件内部测试
-- ❌ ~~`round*_*_tests.rs`~~ - 避免按开发轮次命名
-- ❌ ~~`bughunt*_*_tests.rs`~~ - 避免按bug狩猎命名
+测试体系的对标基准（来自评估）：
 
-**集成测试命名**：
-- ✅ `{feature}_integration.rs` - 功能集成测试
-- ✅ `{scenario}_e2e.rs` - 端到端场景测试
-- ✅ `{module}_boundary_tests.rs` - 边界条件测试（如需要）
+- **FoundationDB** — 确定性全系统仿真（DeterministicSimulation），本版 §8 的追赶目标
+- **CockroachDB / TiDB / TiKV** — roachtest、TiPocket 混沌、SQLancer TLP 蜕变测试、差分对拍
+- **SQLite / DuckDB** — sqllogictest 行业语料
+- **RocksDB** — failpoint + db_stress 崩溃持久化
+- **Amazon Aurora / DynamoDB** — TLA+ 形式化验证 Safety
+- **Rust 生态** — Tokio（loom 并发模型）、Serde 测试组织、insta 快照回归
 
-### 3. 目录组织结构
+---
 
-```
-pks-db/
-├── src/
-│   ├── storage/
-│   │   ├── cache.rs
-│   │   ├── cache_tests.rs          # 单元测试 ✅
-│   │   ├── vector/
-│   │   │   ├── hnsw.rs
-│   │   │   ├── hnsw_tests.rs        # 单元测试 ✅
-│   │   │   └── ...
-│   │   └── ...
-│   ├── executor/
-│   │   ├── dispatch.rs
-│   │   └── dispatch_tests.rs        # 单元测试 ✅
-│   └── ...
-├── tests/
-│   ├── integration/                # 真正的集成测试
-│   │   ├── storage_executor_integration.rs
-│   │   ├── plugin_lifecycle_integration.rs
-│   │   └── ...
-│   ├── e2e/                       # 端到端测试
-│   │   ├── full_query_flow.rs
-│   │   └── transaction_flow.rs
-│   └── benchmarks/                # 性能测试
-│       └── performance_tests.rs
-└── TEST_STANDARDS.md               # 本文档
-```
+## 2. 测试体系全景（L1–L9 成熟度分层）
 
-## 📋 测试编写规范
+实测分层（由底向上）：
 
-### AAA三段式测试
+| 层 | 形态 | 实证数据 | 成熟度 |
+|:---|:---|:---|:---|
+| L1 单元测试 | `src/` 内 `#[cfg(test)]` / `{module}_tests.rs` | ≈12,219 个测试函数 | ✅ 极强 |
+| L2 属性测试 | `proptest!` 随机生成 | 123 个宏 | ✅ 成熟 |
+| L3 集成/E2E | `tests/*.rs` 顶层 | 957 个文件 + 多驱动 | ✅ 成熟 |
+| L4 模糊测试 | cargo-fuzz target | 38 target + 已落库 10 crash / 9 oom | ✅ 极强（真抓到过） |
+| L5 SQL 一致性 | sqllogictest + SQLancer TLP | 8,143 `.slt` + TLP 在役 | ✅ 成熟 |
+| L6 并发模型 | loom 算法级枚举 | 7 模型文件 + 32 文件引用 | ✅ 成熟（算法级） |
+| L7 故障注入/混沌 | failpoint + nemesis（周期 CI） | 28 failpoint 文件 + 周 cron | ✅ 成熟 / 🟡 部分 |
+| L8 确定性全集群仿真 | `pks-deterministic-sim`（真实 Raft 升级） | 单进程多节点 + 真实 Raft 状态机 + 线性一致检查器 | ✅ 生产协议模型 |
+| L9 形式化验证 | TLA+ Raft Safety + Lease 读安全 + 单步成员变更 + WAL 崩溃恢复 + SI 事务 | `RaftSafety.tla` + `RaftMultiSlot.tla` + `LeaderLease.tla` + `Membership.tla` + `WALRecovery.tla` + `SITransaction.tla`（+ 三份负向用例 + `SPEC_IMPL_MAP.md`），TLC 实跑通过 + CI 接入（含生产源码路径触发护栏） | ✅ 生产级（规约 + TLC + CI） |
 
-所有测试应遵循AAA模式（Arrange-Act-Assert）：
+> L6 与 L8 的区别（易混淆）：`pks-loom-models` 枚举**单模块并发原语**的全部交错（算法级）；
+> `pks-deterministic-sim` 跑**全集群**场景（可控时钟/网络/分区 + 集群级 history）——两者是双轨，互补不替代。
 
-```rust
-#[test]
-fn test_cache_insert_retrieves_value() {
-    // Arrange: 准备测试数据和环境
-    let mut cache = Cache::new(10);
-    let key = "test_key";
-    let value = b"test_value";
-    
-    // Act: 执行被测试的操作
-    cache.insert(key, value);
-    
-    // Assert: 验证结果符合预期
-    assert_eq!(cache.get(key), Some(value));
-}
-```
+---
 
-### 测试命名规范
+## 3. 测试类型与位置（现状）
 
-**测试函数命名**：
-- ✅ `test_{module}_{feature}_{outcome}()` - 清晰描述测试内容
-- ✅ `test_{功能}_{条件}_{预期}()` - 详细描述测试场景
-- ❌ 避免过于简单的命名如 `test1()`, `test2()`
+### 3.1 12 维度覆盖度（评估口径）
 
-**示例**：
-```rust
-#[test]
-fn test_cache_insert_when_duplicate_replaces_existing() {
-    // 测试缓存插入重复键时替换现有值的场景
-}
+| # | 维度 | 评级 | 证据 |
+|---|:---|:---|:---|
+| 1 | 单元测试 | ✅ | 12k+ 函数 |
+| 2 | 集成/E2E | ✅ | 957 文件 + pgwire/tcp/grpc 驱动 |
+| 3 | 属性测试(随机) | ✅ | proptest 123 |
+| 4 | 并发/线程安全 | ✅ | loom + TSan(CI) |
+| 5 | 崩溃/持久化/故障注入 | ✅ | failpoint + db_stress + 分区注入 |
+| 6 | 模糊测试 | ✅ | 38 target + 真实 crash/oom |
+| 7 | SQL/语义一致性 | ✅ | SLT 行业语料 + SQLancer TLP |
+| 8 | 分布式线性一致/混沌 | 🟡 | 内联 porcupine + nemesis(周期 CI) |
+| 9 | 确定性全系统仿真 | 🟡 | `pks-deterministic-sim`（本轮新建） |
+| 10 | 形式化验证 | ✅ | TLA+ `RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction`（TLC 实跑通过 + CI 接入，含三份负向敏感性用例 + `SPEC_IMPL_MAP.md` 字段级对照 + 生产源码路径触发护栏） |
+| 11 | 快照/长尾回归 | 🟡 | insta 已破零（见 §10），待扩面 |
+| 12 | 覆盖率/CI 编排 | ✅ | 多 job + 平台矩阵 + 60% 门 |
 
-#[test]
-fn test_vector_search_empty_returns_none() {
-    // 测试向量搜索空索引返回None的场景
-}
-```
+### 3.2 单元测试 vs 集成测试（通用规则，保留）
 
-### 精确断言原则
+- **单元测试**：`src/` 内，`#[cfg(test)]` / `{module}_tests.rs`，可访问 `super::*`，秒级。
+- **集成测试**：`tests/` 顶层，仅公共 API（`use pks_db::*`），分钟级。
 
-**铁律16：精确断言**
-- ✅ 使用具体的比较：`assert_eq!(result, expected_value)`
-- ❌ 避免模糊断言：`assert!(result.is_some())`
+### 3.3 命名与目录（**现状，含历史包袱**）
 
-**铁律17：断言独立性**
-- ✅ 每个测试只验证一个行为
-- ✅ 断言失败时应清楚指出问题所在
-- ❌ 避免在一个测试中验证多个不相关的功能
+文档 v1.1 曾"禁止"以下命名，但仓库实践已大量存在，本版如实记录：
 
-### Import语句规范
+- ✅ 仍鼓励：`{module}_tests.rs`、`{feature}_integration.rs`、`{scenario}_e2e.rs`。
+- ⚠️ **现实存在且已常态化**：`round*_*_tests.rs`、`bughunt*_*_tests.rs`（按开发轮次/bug 狩猎命名）。
+  这些是历史遗留，不强制改名（改名风险 > 收益），但**新代码不得新增**此类命名。
+- ⚠️ **集成测试实际位置**：`tests/` 顶层 + `tests/audit_archive/`（历史 repro 收敛点），而非 `tests/integration/`。
+  `tests/integration/` 在愿景中，实践中未全面采用——本版不要求回填。
 
-**单元测试**：
-```rust
-// ✅ 正确：使用crate::
-use crate::storage::cache::Cache;
-use crate::storage::cache::tests::helpers;
+---
 
-// ❌ 错误：使用pks_db::
-use pks_db::storage::cache::Cache;
-```
+## 4. 分片运行策略（P0 已闭合：把 workaround 固化成正式策略）
 
-**集成测试**：
-```rust
-// ✅ 正确：使用crate名
-use pks_db::storage::StorageEngine;
-use pks_db::executor::Executor;
-
-// ❌ 错误：在集成测试中尝试访问私有接口
-```
-
-## 🚀 开发工作流
-
-### 新功能开发
-
-1. **编写代码时**：在源文件中使用`#[cfg(test)]`添加基础测试
-2. **功能完成后**：创建`{module}_tests.rs`添加复杂测试场景
-3. **跨模块测试**：在`tests/integration/`创建集成测试
-
-### 修改现有代码
-
-1. **运行相关测试**：`cargo test --package pks-db --lib {module}`
-2. **验证影响范围**：确保所有测试通过
-3. **新增测试**：为新逻辑添加测试用例
-
-### 测试运行命令
+背景：`cargo test --lib` 全量（1.1 万测试）会在进程内累积数百引擎实例，触发分配器 fail-fast（segfault）。
+CI（`workspace-tests.yml`）已按 crate 分片；**本地等价物**为：
 
 ```bash
-# 运行所有单元测试
-cargo test --package pks-db --lib
-
-# 运行特定模块测试
-cargo test --package pks-db --lib storage::cache
-
-# 运行所有集成测试
-cargo test --package pks-db --test integration
-
-# 运行特定测试
-cargo test --package pks-db --lib test_cache_insert
-
-# 运行文档测试
-cargo test --doc
+scripts/run-tests-sharded.sh            # 全部（fast + slow）
+scripts/run-tests-sharded.sh fast       # 轻量 crate（PR 即时反馈档）
+scripts/run-tests-sharded.sh slow       # 慢 I/O 大户（nightly 档）
+PKS_TEST_THREADS=4 scripts/run-tests-sharded.sh   # 覆盖并发度（默认 2）
 ```
 
-## 📊 测试覆盖率目标
+原则（与 AGENTS.md 纪律一致）：
 
-### 当前迁移成果
+- 默认 `--test-threads=2`，每个 crate **独立进程**，避免单进程累积数百引擎实例。
+- 排除 fuzz crate（依赖 nightly，归 `fuzz.yml`）。
+- 本脚本只跑 crate lib 面；顶层 `tests/` 集成/e2e 归 `ci.yml` / `workspace-tests.yml`。
 
-已成功迁移 **772个单元测试文件**到正确位置：
-- storage: 588个
-- crypto: 32个
-- cache: 13个
-- executor: 15个
-- plugin: 8个
-- engine: 10个
-- protocol: 27个
-- entity: 8个
-- config: 10个
-- cli: 9个
-- monitoring: 1个
-- mcp: 14个
+> **铁律（重申）**：禁止在单进程里跑全量 `cargo test --lib`。单测试目标内也不要逐 case `PksDb::open_memory()`——
+> 用 `OnceLock` 共享引擎（见 `tests/dsqp_meta_fuzz.rs` 的 `shared_db()`）。
 
-### 覆盖率目标
+---
 
-**单元测试覆盖率**：
-- 核心模块（storage, executor, plugin）：≥80%
-- 重要模块（engine, protocol, crypto）：≥70%
-- 辅助模块（config, cli, monitoring）：≥60%
+## 5. 特殊门禁
 
-**集成测试覆盖率**：
-- 关键用户流程：100%
-- 模块间交互：≥80%
-- 边界条件：≥90%
+### 5.1 全量 segfault 治理（P0）
 
-## 🔄 持续改进
+- 根因：进程内引擎实例累积超过分配器上限（多引擎并发 / 每实例带后台线程+arena）。
+- 缓解：**分 shard 跑 + 限线程**（§4）。根因尚未彻底清零前，分片是唯一可信跑法。
+- 真并发 bug（竞态被测试暴露）≠ flaky，是资产，P0 修。
 
-### 短期目标（1-2周）
+### 5.2 Flaky 测试登记制度（保留并沿用）
 
-- [ ] 完成剩余32个文件的import修复
-- [ ] 清理tests/目录下的历史测试文件
-- [ ] 更新CI/CD配置以适应新结构
-- [ ] 团队培训和推广新标准
+CI 偶发失败若不登记治理，会侵蚀"红了就要修"的纪律。发现 flaky 时：
 
-### 中期目标（1个月）
+1. 在下表登记一行（精确到 `--test <target> <test_name>` 可重放粒度）。
+2. 标注症状 + 首次观察日期 + 归因。
+3. 30 天内修复或写明根因；超期未动在 review 时阻止相关模块合入新特性。
 
-- [ ] 新代码默认使用`#[cfg(test)]`或`{module}_tests.rs`
-- [ ] 重构集成测试到`tests/integration/`
-- [ ] 建立测试覆盖率监控
-- [ ] 创建测试模板和示例
+治理优先级：数据依赖型(隔离改造,P1) > 时序型(换确定性同步,P1) > 资源型(限量复用,P1) > 真并发 bug(修,P0)。
 
-### 长期目标（持续）
-
-- [ ] 与顶级项目完全对齐
-- [ ] 建立自动化测试质量检查
-- [ ] 定期回顾和改进测试策略
-- [ ] 保持与Rust社区最佳实践同步
-
-## 📚 参考资源
-
-- [Rust Book - Test Organization](https://doc.rust-lang.org/book/ch11-03-test-organization.html)
-- [Rust标准库开发指南](https://github.com/rust-lang/std-dev-guide)
-- [Tokio测试最佳实践](https://tokio.rs/#overview)
-
-## ⚠️ Flaky 测试登记制度
-
-CI 偶发失败若不登记治理，会侵蚀"红了就要修"的纪律（团队对红灯脱敏）。
-本制度目标：**每个已知 flaky 有据可查、有修复窗口、超期自动升级**。
-
-### 登记规则
-
-发现 flaky（本地多跑通过但 CI 偶发红 / CI 重跑即绿）时：
-
-1. 在下表登记一行（测试名精确到 `--test <target> <test_name>` 可重放粒度）
-2. 标注症状 + 首次观察到日期 + 归因（若已知）
-3. 30 天内修复或写明根因分析；超期未动的条目在代码 review 时阻止相关模块合入新特性
-
-### 治理优先级
-
-- **数据依赖型**（测试间共享状态泄漏，如 `RLS_MODE` 全局配置）→ 隔离改造，P1
-- **时序型**（sleep/超时边界）→ 换确定性同步原语，P1
-- **资源型**（并发实例累积、端口占用）→ 限量复用，P1
-- **真并发 bug**（竞态被测试暴露）→ 不是 flaky，是资产，P0 修
-
-### 已知 flaky 登记（截至 2026-08-20）
+**已知 flaky 登记（截至 2026-09-28）**
 
 | 测试 | 症状 | 首次观察 | 归因/状态 |
 |:---|:---|:---|:---|
 | `engine_config_tests`（lib 内） | 偶发 segfault | 2026-08-20 | 疑似多引擎实例并发，待复现窗口 |
 | 22 并发测试组（lib 内） | 偶发失败 | 2026-08-20 | pre-existing，未逐个归因 |
-| `tests/dsqp_meta_fuzz.rs` 全量跑 | 第 4 族进程 fail-fast（0xC0000409） | 2026-08-20 | **已修**（86e3e0f0）：逐 case 建引擎累积 ~512 实例崩溃 → OnceLock 共享 |
-
-### 教训沉淀
-
-- **单测试目标内不要逐 case 新建 `PksDb::open_memory()`**——每实例带后台
-  线程/arena，进程内累积数百实例会触发分配器 fail-fast。用 `OnceLock` 共享
-  （见 `tests/dsqp_meta_fuzz.rs` 的 `shared_db()`、`tests/sql_dsqp_parity.rs`）。
-- **禁止跑全量 `cargo test --lib`**（1.1 万测试会触发已知 segfault）——分模块
-  跑 + `--test-threads=2`（AGENTS.md 既有纪律，此处重申）。
+| `tests/dsqp_meta_fuzz.rs` 全量跑 | 第 4 族进程 fail-fast（0xC0000409） | 2026-08-20 | **已修**（86e3e0f0）：逐 case 建引擎累积崩溃 → OnceLock 共享 |
 
 ---
 
-*文档版本: v1.1*
-*最后更新: 2026年8月20日*
+## 6. 天花板差距已闭合（本轮核心交付）
+
+### 6.1 确定性全集群仿真 —— `crates/pks-deterministic-sim`（差距 #9 ❌→✅）
+
+FoundationDB 式"屠龙技"的起点。定位：在 `pks-loom-models`（算法级）之上，把仿真推到
+**单进程多节点 + 可控时钟/网络 + 分区注入**的全集群级别。
+
+组成（零运行时依赖，仅 dev-dep `insta`）：
+
+1. `DeterministicRng` — xorshift64，所有"随机"决策唯一熵源（同 seed 完全复现）。
+2. `SimClock` — 逻辑混合时钟，测试可回拨/快进。
+3. `PartitionNetwork` — 消息投递/丢弃/分区由调度器决定（节点级隔离）。
+4. `RegisterNode` — 单 key 线性化寄存器（最小 Raft-ish 主备，写需多数派持久）。作为基线对照存在；正式协议见 `RaftNode`。
+5. `Simulator::run_scenario` — 驱动 N 节点 + 客户端（旧 `RegisterNode` 路径），注入分区，记录 history。
+6. `LinearizabilityChecker` — 给定 history 判定是否存在合法线性化点序（Wing & Gong 回溯搜索，sound & complete）。
+7. **`RaftNode` / `RaftSimulator`（`raft.rs`，已落地 ✅）** — 把被测协议升级为**真实 Raft**：
+   - 多槽复制日志（`log`/`wal`）；
+   - Leader 选举（任期 + 随机超时 + 多数派投票）；
+   - 日志复制（AppendEntries + `prev_index`/`prev_term` 一致性）；
+   - **按任期提交规则**（只直接提交当前任期条目，提交当前任期条目隐式提交其前所有条目）；
+   - **WAL 持久化 + 崩溃/恢复**（崩溃清内存日志、从 WAL 重载；`commit_index` 由新 Leader 通过
+     `leader_commit` 重建，**绝不**把 WAL 长度当作已提交量——否则触发 Leader Completeness 违例）；
+   - 读安全：Leader 必须"锚定"（已提交前缀含本任期条目，即当选 no-op）后才服务读确认。
+
+跑法：
+
+```bash
+cargo test -p pks-deterministic-sim                  # 冒烟（256 种子全线性化 + 真实 Raft 全绿）
+cargo test -p pks-deterministic-sim --test deterministic_sim_test  # 含 insta 快照
+```
+
+正确性保证：写只在多数派按当前任期复制后才提交并确认；读只在 Leader 新鲜且已锚定（本任期
+no-op 已提交、隐式追认其前条目）时服务 → history 必然线性化。**实测 13/13 测试通过**
+（9 单元 + 4 集成）。真实 Raft 子套件加严：`raft_all_seeds_linearizable` 跑 256 个种子全过；
+`raft_acked_writes_survive_crash` 在崩溃概率 0.12 / 恢复 0.2 / 200 tick / 12 客户端操作下跑 128
+个种子全过——已修复 seed-2（写索引漂移）、seed-34（未锚定读旧值）、seed-38（WAL 恢复过提交导致
+的 Leader Completeness 违例）三处真实 Raft 正确性坑。
+
+状态：**差距 #9 已闭合**——`RegisterNode` 已升级为生产级真实 Raft 协议模型，全种子 + 崩溃场景
+线性一致全绿。
+
+### 6.2 形式化验证 —— TLA+ Raft Safety（差距 #10 ❌→✅）
+
+`docs/formal-verification/RaftSafety.tla` + `RaftMultiSlot.tla` + `RaftSafety.cfg` + `RaftMultiSlot.cfg` + `README.md`。
+验证**规约**而非实现：用 TLC 模型检查器穷举协议所有可能交错，证明 Safety 不变量永不被违反。
+
+提供**六份安全规约 + 三份负向用例 + 一份字段级对照文档**：
+
+- `RaftSafety.tla`（single-decree 最小核）：单槽单值，`ElectionSafety` + `StateMachineSafety` + `Crash`/`Recover`。
+- `RaftMultiSlot.tla`（**真实多槽全 Raft**，与 `crates/pks-deterministic-sim/src/raft.rs` 同构）：多槽日志 + WAL(`diskLog`) + 选举/复制/按任期提交/WAL 恢复，含 `ElectionSafety` + `StateMachineSafety` + `LogMatchingLite`。
+- `LeaderLease.tla`（**Lease 读安全**，对应 `crates/pks-distributed/src/leader_lease.rs`）：`LeaseReadSafety`（Lease 有效期内其 `(leader, term)` 必与集群当前一致），覆盖续约/失联/重选，证明 `LeaseDuration < ElectionTimeout` 铁律。
+- `Membership.tla`（**单步成员变更安全**，对应 `crates/pks-distributed/src/membership.rs`）：`QuorumIntersection`（变更在途时新旧配置多数派必相交，杜绝脑裂），约束一次只增删 1 个节点。
+- `WALRecovery.tla`（**WAL 崩溃恢复持久性**，对应 `crates/pks-common/src/wal.rs` 契约 + storage 恢复协议）：`WALDurability`（已提交 LSN ≤ 已落盘 LSN，commit 不得越过 flush）+ `NoApplyUncommitted`（绝不回放未提交），建模 Append/Flush/Commit/Apply/Crash/Recover/Resume。
+- `SITransaction.tla`（**快照隔离提交安全**，对应 `crates/pks-common/src/transaction.rs` 时间戳契约 + 并发控制层）：`NoWriteWriteConflict`（先提交者胜，写写冲突必 abort），建模 Begin/Commit（带 FCW 检测）/Abort。
+- `Membership_buggy.tla` / `WALRecovery_buggy.tla` / `SITransaction_buggy.tla`（**三份负向用例**：分别放宽单步约束 / commit-before-flush / 跳过 FCW 检测）：CI/脚本期望其触发对应不变量违例，证明规约确实在盯这些铁律（敏感性）。
+- `SPEC_IMPL_MAP.md`（**字段级对照文档**：把每条规约的变量/动作/不变量逐项对应到生产源码，并标注 `pks-distributed` 盲区与 `election.rs` 覆盖缝隙）。
+
+**TLC 实跑结果（本地 Zulu JDK 17 + tla2tools.jar，CI 同款）：**
+
+| 规约 | 配置 | 结果 | 状态空间 |
+|---|---|---|---|
+| `RaftSafety` | 3 节点 / `TermBound=3` | ✅ No error found | 512 distinct states |
+| `RaftMultiSlot` | 3 节点 / `LogBound=2` `TermBound=2` / 值集 `{v1,v2}` | ✅ No error found | 822,965 distinct states |
+| `LeaderLease` | 3 节点 / `TermBound=3` / `LeaseDuration=2` / `ElectionTimeout=3`（安全侧） | ✅ No error found | 48 distinct states |
+| `LeaderLease`（反例） | 同上但 `LeaseDuration=3` / `ElectionTimeout=2` | ❌ `LeaseReadSafety` 被违反 | 35 distinct states |
+| `Membership` | 4 节点 / `MinSize=1`（单步 ±1） | ✅ No error found | 71 distinct states |
+| `Membership_buggy`（负向） | 5 节点 / 放宽 ±2 | ❌ `QuorumIntersection` 被违反 | 2 distinct states（首步即破） |
+| `WALRecovery` | `LSNBound=3` | ✅ No error found | 59 distinct states |
+| `WALRecovery_buggy`（负向） | `LSNBound=3` / 放开 commit-before-flush | ❌ `WALDurability` 被违反 | 触发违例 |
+| `SITransaction` | `Keys={k1}` / `TidBound=4` / `TsBound=5` | ✅ No error found | 小状态空间（秒级） |
+| `SITransaction_buggy`（负向） | 同上 / 跳过 FCW 检测 | ❌ `NoWriteWriteConflict` 被违反 | 触发违例 |
+
+> 三个**不安全/负向**变体均被 TLC 抓到违例 —— 证明规约**确实在验证目标性质**（不是空跑）。
+
+模型检查过程暴露并修正了三处真实协议坑（与 `raft.rs` 的 seed-2/34/38 同源）：
+1. `votedFor` 崩溃恢复后必须持久化（否则同任期改投 → 双 Leader，选举安全违例）；
+2. 选票必须绑定任期（`BecomeLeader` 仅统计本任期选票，杜绝跨任期借票）；
+3. `LeaderAppend` 需有日志长度上限（否则状态空间无限 + `EntrySeq` 越界）。
+
+> ⚠️ **`pks-distributed` 盲区已部分闭合（P0 结论 + 本轮动作）**：生产共识路径 `crates/pks-distributed`（`election.rs` / `leader_lease.rs` / `membership.rs`）是**独立实现**，**不**复用 `pks-deterministic-sim/src/raft.rs`（`Cargo.toml` 无后者依赖）。本轮已做两件事闭合盲区：① **字段级对照文档 `SPEC_IMPL_MAP.md`**（把 `LeaderLease`/`Membership`/`WALRecovery`/`SITransaction` 逐项对应到生产源码）；② **路径触发护栏**（CI 的 `paths` 已含这些生产源码文件，改动即自动重跑对应规约）。唯一残留缝隙是 `election.rs` 的 **Pre-Vote 阶段未被任何规约建模**（见 `SPEC_IMPL_MAP.md` §5）：`RaftMultiSlot` 在仿真层证明 `ElectionSafety`/`StateMachineSafety` 通过，但 pre-vote 逻辑若有 bug 无法捕获，列为 P3 候选。
+
+**接入方式（已全部落地）：**
+
+- CI：`.github/workflows/formal-verification.yml` —— 改 `docs/formal-verification/**` 或生产源码（`leader_lease.rs` / `membership.rs` / `election.rs` / `wal.rs` / `transaction.rs`）时推/PR 自动跑；外加每周一 UTC 06:00 周期复验 + 手动触发（跑 6 安全规约 + 3 负向用例）。
+- 本地一键：`scripts/run-tlaplus.sh`（无 Java 时自动下 Zulu JDK 17 + tla2tools.jar）/ `scripts/run-tlaplus.ps1`（Windows 原生）；不带参跑全部，带 `SpecName` 跑单个，带 `--negative SpecName` 跑负向用例（大小写=模块名）。
+- 注：`LogBound=3`/`TermBound=3` 会把状态空间推到数千万级（实测 >2300 万仍在增长）；CI/本地默认用 `2/2` 保分钟级，要更强证明可在 `.cfg` 上调高。`WALRecovery`/`SITransaction` 状态空间很小（秒级）。
+
+后续路线（plan41 §8 既定 + 本轮扩展）：把字段级对照做成自动化漂移检测（nightly 比对规约常量与实现 `majority()` 等）；补 `election.rs` 的 Pre-Vote 规约（P3）；并补 Liveness 属性（`Termination`/`LeaderElection`）；在更大 `LogBound`/`TermBound`/`LSNBound` 上复验以强化证明。
+
+---
+
+## 7. 测试资产清理 SOP（P1 已闭合）
+
+问题：`tests/_eb_tmp_persistent_*`、`tests/audit_archive/`（110 文件/1.6M）、`deepseek_audit/`（37 批/20M）、
+`fuzz/artifacts/` 等存在堆积。
+
+- **扫描（只读、绝不删）**：`scripts/scan-test-assets.sh` —— 列出上述资产堆，供人工审查。
+- **SOP**：`docs/test-asset-cleanup-sop.md` —— 原则：报告优先、不删在用回归用例、收敛后再删、空目录可删。
+- **防复发**：`audit_archive` 的历史 repro 收敛进 `corpus/` 或删除；临时目录在 CI 前清场。
+
+---
+
+## 8. 快照/长尾回归（差距 #11 🟡，insta 已破零）
+
+全仓 `insta::`/`assert_snapshot` 曾为 **0**。本轮在 `pks-deterministic-sim` 的
+`trace_snapshot_is_stable` 测试里首次引入 insta（依赖已锁定 1.48.0，零网络可解析），**破零**。
+
+**项目快照标准（新约定）**：复杂输出（查询计划、编解码、trace 渲染）优先用 insta 把"手维护断言"
+转成"快照 diff 审核"。新增快照走 `cargo insta review` 流程，`.snap` 文件随源码提交。
+
+---
+
+## 9. 混沌/线性一致常态化（差距 #8 🟡，P2 已固化）
+
+`tests/chaos_nemesis_tests.rs`（负载 + 故障 + 守恒律 L1/L2 三合一，Jepsen/TiPocket 式单机最小混沌）
+已固化进**周期性 CI**：`.github/workflows/chaos-nemesis.yml`（每周一 UTC 02:00 + 手动触发），
+跑 `--features sql-full,nemesis-faults -- --test-threads=1 --ignored`。语义：只选 pre 类注入点、排空后守恒律对账、防假绿（100% 注入必须出现可见故障）。
+
+---
+
+## 10. 覆盖率目标
+
+- **地板**：60%（CI 60% + 1% 漂移棘轮），沿用不变。
+- **非硬性阻断**：没有任何严肃数据库用绝对行覆盖阻断合并；真质量门 = 功能测试套件（SLT / 差分 / 混沌）。
+- **方向**（评估建议）：核心模块 `crypto`/`storage`/`executor` 提到 75%+，非核心维持现状。不强制。
+
+---
+
+## 11. 测试编写规范（通用，保留）
+
+### AAA 三段式
+
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange
+    let mut cache = Cache::new(10);
+    // Act
+    cache.insert(key, value);
+    // Assert
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+### 精确断言原则
+
+- ✅ `assert_eq!(result, expected_value)`；❌ 避免 `assert!(result.is_some())`。
+- ✅ 每测试只验证一个行为；断言失败应清楚指出问题。
+
+### Import 规范
+
+- 单元测试：`use crate::...`（非 `use pks_db::...`）。
+- 集成测试：`use pks_db::...`，不访问私有接口。
+
+---
+
+## 12. 持续改进
+
+### 短期（1–2 周，本轮已交付大部分）
+
+- [x] 分片运行器 `scripts/run-tests-sharded.sh`（P0 固化 workaround）
+- [x] 资产扫描 `scripts/scan-test-assets.sh` + 清理 SOP（P1）
+- [x] 确定性仿真骨架 `pks-deterministic-sim`（天花板 #9）
+- [x] TLA+ Raft safety 规约（天花板 #10）
+- [x] nemesis 周期 CI（P2 混沌常态化）
+- [x] insta 破零（差距 #11）
+- [ ] 根因清零全量 segfault（仍依赖分片规避）
+- [ ] TEST_STANDARDS 重写对齐现状（本版）
+
+### 中期（1 个月）
+
+- [x] `pks-deterministic-sim` 挂真实 Raft 状态机/WAL（✅ 已落地，全种子 + 崩溃场景线性一致全绿）
+- [ ] insta 扩面到查询计划/编解码/渲染模块
+- [x] TLA+ 扩为多 log 槽全 Raft（`RaftMultiSlot.tla`）+ 进 CI（`.github/workflows/formal-verification.yml`，TLC 实跑通过）✅
+- [x] TLA+ 扩至 Lease 读安全（`LeaderLease.tla` ↔ `pks-distributed/leader_lease.rs`）+ 单步成员变更（`Membership.tla` ↔ `pks-distributed/membership.rs`）+ 负向敏感性用例（`Membership_buggy.tla`），全部进 CI + 本地一键脚本（`scripts/run-tlaplus.sh`/`.ps1`）✅
+- [x] TLA+ 再扩至 WAL 崩溃恢复持久性（`WALRecovery.tla` ↔ `pks-common/wal.rs` 契约 + storage 恢复协议）+ 快照隔离提交安全（`SITransaction.tla` ↔ `pks-common/transaction.rs` 时间戳契约 + 并发控制层），各配负向敏感性用例（`WALRecovery_buggy.tla`/`SITransaction_buggy.tla`），全部进 CI + 脚本✅
+- [x] `pks-distributed` 盲区闭合：`SPEC_IMPL_MAP.md` 字段级对照文档 + CI 生产源码路径触发护栏（改 `leader_lease.rs`/`membership.rs`/`election.rs`/`wal.rs`/`transaction.rs` 即重跑对应规约）✅
+- [x] 变异测试接入 CI（`.github/workflows/mutation-testing.yml` nightly + 手动，跑 `scripts/run-mutants-pilot.sh`）✅
+
+### 长期（持续）
+
+- [ ] 覆盖率对核心模块提到 75%+
+- [ ] 与顶级项目保持对齐（roachtest 式、TiPocket 式常态化）
+
+---
+
+*文档版本: v2.0*
+*最后更新: 2026-09-28*
 *维护者: 开发团队*

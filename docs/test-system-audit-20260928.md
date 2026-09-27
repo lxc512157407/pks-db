@@ -1,0 +1,141 @@
+# PKS-DB 测试体系评估：对比顶级开源与完整性判定
+
+> 评估日期：2026-09-28 ｜ 口径：基于仓库实测（grep/文件枚举）+ CI 工作流 + 规范文档
+> 对比标杆：CockroachDB、TiDB/TiKV、FoundationDB、PostgreSQL、SQLite、RocksDB、DuckDB
+
+---
+
+## 0. 一句话结论
+
+**PKS-DB 的测试"类型广度"已经达到甚至超过多数顶级开源数据库的覆盖维度**——单测、集成、属性测试、并发模型(loom)、故障注入(failpoint)、模糊测试(38 个真实 target + 已落库的真实 crash/oom)、SQL 一致性(sqllogictest 行业语料 8143 文件)、蜕变测试(SQLancer TLP)、混沌/线性一致(内联 porcupine + nemesis)、差分测试、多平台 CI、安全门(dudect/semgrep/cargo-deny)一应俱全。
+
+**但它不是一个"完全成熟、自洽"的系统**：存在三类短板——① 顶层工程治理（全量测试会触发 segfault、规范文档与实际命名脱节、临时目录堆积）；② 缺少 FoundationDB 式"确定性全系统仿真"和 TLA+ 形式化验证；③ 缺少快照回归(insta)等低成本长尾覆盖手段。
+
+**判定：测试体系的"骨架"是完整的、且是高分骨架；"血肉与治理"还在追赶。"是否形成完整系统"——是，但属于"覆盖维度完整、工程成熟度中等"的完整。**
+
+---
+
+## 1. 测试资产实测盘点
+
+| 维度 | 实测数据 | 证据 |
+|---|---|---|
+| 单元测试函数 | **≈12,219** 个 `#[test]`/`#[tokio::test]` | `grep` 全仓 crates |
+| 属性测试(proptest) | **123** 个 `proptest!` 宏 | `grep` crates |
+| 模糊测试 target | **38** 个 cargo-fuzz target | `fuzz/fuzz_targets/*.rs` |
+| 模糊测试真实战果 | 已落库 **10 个 crash + 9 个 oom** artifact | `fuzz/artifacts/` |
+| SQL 逻辑测试语料 | **8,143** 个 `.slt` 文件（行业语料 gregrahn/sqllogictest） | `corpus/` |
+| 顶层集成/E2E 文件 | **957** 个 `tests/*.rs` | `tests/` |
+| 并发模型(loom) | 7 个模型文件 + 32 个文件引用 `loom::` | `crates/pks-loom-models/src/` |
+| 故障注入(failpoint) | 28 个文件，独立 CI job | `grep fail_point` + `ci.yml` failpoints |
+| 覆盖率门槛 | 60% 地板 + 1% 漂移棘轮 | `ci.yml` coverage job |
+| 平台矩阵 | Linux / Windows / macOS + ARM64 交叉编译 | `ci.yml` check + cross-check-arm64 |
+| 安全门 | semgrep / cargo-deny / dudect 时序 / secrets / license | `ci.yml` |
+| 数据正确性/E2E | data_correctness / persistence / grpc_e2e / tcp / 三节点 / 分区注入 / db_stress | `ci.yml` + `tests/` |
+| 线性一致/混沌 | 内联 porcupine(`linear_consistency_tests.rs`) + nemesis(`chaos_nemesis_tests.rs`) | `tests/` |
+| 蜕变测试 | SQLancer TLP 在役（census 对打 95% 成功率） | `docs/plans/plan41-sprints.md` |
+| 向量语料门禁 | SIFT1M 召回率 + pgvector 已知答案 | `workspace-tests.yml` vector-corpus |
+| 审计资产 | AUDIT-SOP + deepseek_audit 37 批 + audit_archive | `docs/`, `deepseek_audit/` |
+
+> 注：单元测试函数数与 TEST_STANDARDS.md 宣称的"772 个单元测试文件"口径不一致——实际规模远大于文档描述，说明**规范文档已严重滞后于实践**（详见 §5）。
+
+---
+
+## 2. "完整测试系统"判定框架
+
+一个数据库的完整测试系统应覆盖以下 12 个维度。下表给出 PKS-DB 的覆盖度评级（✅=成熟 / 🟡=部分 / ❌=缺失）：
+
+| # | 维度 | PKS-DB | 顶级开源典型做法 |
+|---|---|---|---|
+| 1 | 单元测试 | ✅ 极强（12k+） | 所有项目标配 |
+| 2 | 集成/E2E | ✅ 957 文件 + 多驱动 | CRDB/TiDB 强 |
+| 3 | 属性测试(随机) | ✅ proptest 123 | QuickCheck/Hypothesis 标配 |
+| 4 | 并发/线程安全 | ✅ loom + TSan(CI) | 多数用 loom/TSan |
+| 5 | 崩溃/持久化/故障注入 | ✅ failpoint + db_stress + 分区注入 | RocksDB/CRDB 强 |
+| 6 | 模糊测试 | ✅ 38 target + 真实 crash | 所有严肃项目标配 |
+| 7 | SQL/语义一致性 | ✅ SLT 行业语料 + SQLancer TLP | CRDB/TiDB/SQLite 强 |
+| 8 | 分布式线性一致/混沌 | 🟡 内联 porcupine + nemesis | TiDB=TLA+/TiPocket；CRDB=roachtest |
+| 9 | 确定性全系统仿真 | ❌ 缺 | **FoundationDB=行业天花板** |
+| 10 | 形式化验证 | ❌ TLA+ 明确排除 | Amazon Aurora/DynamoDB 用 TLA+ |
+| 11 | 快照/长尾回归 | ❌ insta=0 | 多数项目用 golden/snapshot |
+| 12 | 覆盖率/CI 编排 | ✅ 多 job + 平台矩阵 + 60% 门 | 所有项目标配 |
+
+**覆盖维度：12 项中 8 项成熟、2 项部分、2 项缺失 → 广度上已是"完整系统"。**
+
+---
+
+## 3. 与顶级开源逐项对比
+
+### 3.1 我们已经"达到或超越"的部分
+
+- **模糊测试落地度**：38 个 target，且 `fuzz/artifacts/` 里真有 10 个 crash + 9 个 oom——说明不是"配着好看"，而是**真跑过且抓到过问题**。CI 还做了 corpus 接力（下载上次 run 的语料合并），这是顶级项目的标准做法。对比：很多项目只有 1-2 个 fuzz target 且常年不跑。
+
+- **SQL 一致性测试来源专业**：直接借用行业 `sqllogictest` 语料（8143 文件），并设 98% pass_rate 门禁 + mismatch=0 阻断。这等于"用 SQLite/DuckDB 生态验证过的语料来测自己"，是 SQLite/CRDB 同款思路。
+
+- **蜕变测试(SQLancer TLP)**：用随机生成的 SQL + 逻辑蕴含关系(taint/TLP)找语义 bug，是 CRDB/TiDB 用来挖一致性 bug 的杀手锏，PKS 已"在役"。
+
+- **差分测试架构惊艳**：`sql_dsqp_parity` 让同一条 SQL 走"sql_compat 翻译"和"DataFusion"两条路径比对结果——这是 CockroachDB 式"双引擎对拍"思想的落地。
+
+- **差分/线性一致内联**：不依赖重量级 Jepsen 框架，自己内联 porcupine 检测器 + 守恒律 nemesis，dogfood 自身协议。plan41 明确写了"用 PKS 原生协议自举分布式测试平台"的超越点构想。
+
+- **安全测试深度**：dudect 检测国密常量时间泄露（|tau|<0.20）、semgrep、cargo-deny、密钥泄露扫描——这套组合比多数开源项目都严。
+
+- **CI 编排厚度**：ci.yml / workspace-tests.yml / fuzz.yml / quality.yml 四套工作流，分 fast/slow/compile 分层，慢 crate 夜巡、PR 只编译防漂移——这是大型项目才有的工程化分层。
+
+### 3.2 与天花板还差的部分
+
+- **确定性全系统仿真（FoundationDB 的"屠龙技"）**：FoundationDB 用确定性调度器模拟整个集群（时钟/网络/磁盘全部可控注入），能在单进程里跑百万次"崩溃-恢复"组合。PKS 的 loom 是**算法级**（WAL group commit、Raft 复制、batch window 等单模块并发模型），不是**全集群级**。这是分布式正确性验证的"终极武器"，PKS 缺这一层。
+
+- **形式化验证（TLA+）**：AWS Aurora/DynamoDB 用 TLA+ 在部署前验证复制协议的 safety。PKS 文档明确"TLA+ 维持排除（规约工程按月计）"。对当前阶段合理，但一旦分布式形态对外交付，这是绕不过去的信任背书。
+
+- **Jepsen 框架本体**：目前是"内联 porcupine + nemesis"的精简版，未接 Clojure Jepsen 的 nemesis/checker 全家桶。plan41 已将其转为"环境就绪、按需填补"，方向正确。
+
+- **快照/黄金回归(inst 等)**：全仓 `insta::`/`assert_snapshot`=**0**。对于有大量复杂输出的项目（查询计划、编解码、渲染），快照测试是低成本捕获"无意行为变更"的最有效手段。PKS 目前靠手写断言 + SLT，长尾回归靠人肉维护断言，维护成本偏高。
+
+---
+
+## 4. 完整性判定：是完整系统，但有"治理缺口"
+
+### 结论：✅ 是完整系统（覆盖维度完整），🟡 工程成熟度中等
+
+**为什么说是完整系统**：12 个必备维度里，8 项成熟、2 项部分、仅 2 项（确定性全系统仿真 / 形式化）完全缺失，且这 2 项对"嵌入式为主、分布式尚未对外交付"的当前阶段并非阻塞项。从"类型广度"看，PKS 的测试体系已经自成一套分层系统（见下图）。
+
+**为什么成熟度只是中等**：
+
+1. **测试套件"反噬"了 harness**：TEST_STANDARDS.md 自己写明"**禁止跑全量 `cargo test --lib`（1.1 万测试会触发已知 segfault）**"，要靠分 crate、限线程数来规避。这说明测试规模已超出自身运行基础设施的承载能力——这是成熟项目早期才会有的"成长的烦恼"。
+
+2. **规范文档与实践脱节**：TEST_STANDARDS 宣称"避免 `round*_*_tests`/`bughunt*_*_tests` 命名"，但仓库里大量文件正是这种命名；宣称"集成测试放 `tests/integration/`"，实际在 `tests/` 顶层 + `tests/audit_archive/`。文档的"标准"是 aspirational，实践是 organic 的。
+
+3. **测试卫生债务**：`tests/_eb_tmp_persistent_1..7/`、`tests/audit_archive/`（含大量历史 repro）、`deepseek_audit/` 37 批——存在明显的"测试资产堆积、未常态清理"现象。
+
+4. **绝对覆盖率偏低**：60% 地板（PostgreSQL 实测 ~81%，TiDB 展示区间 65-90）。PKS 的辩护有道理（没有任何数据库用绝对行覆盖阻断合并，真质量门=功能测试套件），但 60% 仍偏保守，反映核心模块之外覆盖不均。
+
+---
+
+## 5. 差距清单（按优先级）
+
+| 优先级 | 差距 | 现状 | 建议 |
+|---|---|---|---|
+| P0 | 全量测试 segfault / harness 扩展性 | 禁止跑全量 | 定位 segfault 根因（疑似多引擎实例并发/分配器 fail-fast），把"分 crate 跑"从 workaround 变成正式 shard 策略并固化 |
+| P0 | 规范文档漂移 | TEST_STANDARDS 滞后 | 重写 TEST_STANDARDS，让它"描述现状"而非"描述理想"；把命名/目录的实际状态写进去 |
+| P1 | 确定性全系统仿真 | 仅算法级 loom | 评估在 `pks-loom-models` 基础上上推到"单进程多节点 + 可控时钟/网络"的仿真骨架（吸收 FoundationDB 方法论） |
+| P1 | 快照回归 | insta=0 | 在编解码/渲染/查询计划等长尾模块引入 `insta`，把"手维护断言"转成"快照 diff 审核" |
+| P1 | 临时/堆积资产清理 | _eb_tmp_*、audit_archive | 建清理 SOP：历史 repro 收敛进 corpus 或删除，临时目录 CI 前清场 |
+| P2 | TLA+ 形式化 | 明确排除 | 分布式形态对外交付前，至少对 Raft/复制 safety 做一次 TLA+ 规约 |
+| P2 | Jepsen 本体 | 内联 porcupine | 把 WSL2 双节点 nemesis 脚本固化进 CI 周期，对标 TiPocket |
+| P2 | 覆盖率提升 | 60% 地板 | 对核心模块(crypto/storage/executor)提到 75%+，非核心维持 |
+
+---
+
+## 6. 给团队的核心判断
+
+1. **不要妄自菲薄**：PKS 的测试"类型清单"已经能和国际一线数据库同台对话，尤其是 fuzz 真落地、SLT 借行业语料、SQLancer TLP、差分对拍、内联 porcupine 这几项，是很多商业数据库都没做齐的。
+
+2. **真正的差距不在"有没有某种测试"，而在"治理体系"**：全量 segfault、文档漂移、资产堆积，这些都是"测试规模跑赢了工程治理"的信号，是好事（说明测得多）也是债（说明管得粗）。
+
+3. **下一步最大的 ROI 不在加新测试类型，而在**：① 修全量 segfault 让套件可信；② 把测试资产从 organic 变 organized；③ 引入快照回归降低长尾维护成本；④ 为分布式对外交付准备"确定性仿真 / TLA+"这一终极正确性证明。
+
+4. **对外叙事建议**：可以把"用 PKS 原生协议自举分布式测试平台"作为差异化卖点（对标 TiPocket 用 TiDB，PKS 用 PKS，且协议面更原生），这比单纯罗列测试数量更有说服力。
+
+---
+
+*本评估基于仓库静态扫描与 CI/文档实测，未执行测试。数字为近似统计，用于方向性判断。*
