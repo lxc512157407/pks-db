@@ -10,7 +10,7 @@
 
 **PKS-DB 的测试"类型广度"已经达到甚至超过多数顶级开源数据库的覆盖维度**——单测、集成、属性测试、并发模型(loom)、故障注入(failpoint)、模糊测试(38 个真实 target + 已落库的真实 crash/oom)、SQL 一致性(sqllogictest 行业语料 8143 文件)、蜕变测试(SQLancer TLP)、混沌/线性一致(内联 porcupine + nemesis)、差分测试、多平台 CI、安全门(dudect/semgrep/cargo-deny)一应俱全。
 
-**但它不是一个"完全成熟、自洽"的系统**：存在三类短板——① 顶层工程治理（全量测试会触发 segfault、规范文档与实际命名脱节、临时目录堆积）；② ~~缺少 FoundationDB 式"确定性全系统仿真"和 TLA+ 形式化验证~~（**当日已补齐**，见 §0.1）；③ 快照回归(insta)机制已落地并真实采用于编解码面（bitcask 9 + pks-common 3 快照，见 §0.1）。
+**但它不是一个"完全成熟、自洽"的系统**：存在三类短板——① 顶层工程治理（全量测试会触发 segfault、规范文档与实际命名脱节、临时目录堆积）；② ~~缺少 FoundationDB 式"确定性全系统仿真"和 TLA+ 形式化验证~~（**当日已补齐**，见 §0.1）；③ 快照回归(insta)机制已落地并真实采用于编解码面（bitcask 帧/payload 9 + bitcask 行级 row_codec 3 + pks-common 值编解码 3 快照，见 §0.1）。
 
 **判定：测试体系的"骨架"是完整的、且是高分骨架；"血肉与治理"还在追赶。"是否形成完整系统"——是，但属于"覆盖维度完整、工程成熟度中等"的完整。**
 
@@ -19,15 +19,15 @@
 ### 0.1 更新补记（2026-09-28 当日）
 
 > 本文 00:06 落笔时，"确定性全系统仿真"与"TLA+ 形式化"尚在缺失栏；同日已完成并落库，下表与结论已同步。
-> **仅此三项状态变更**（#9/#10 由 ❌ 转 ✅、#11 由 ❌ 转 🟡），其余评估结论（治理短板、覆盖率、Jepsen 本体等）不变。
+> **仅此三项状态变更**（#9/#10 由 ❌ 转 ✅、#11 由 ❌ 转 🟡，其后 insta 扩面至行级编解码面，#11 同日闭合为 ✅），其余评估结论（治理短板、覆盖率、Jepsen 本体等）不变。
 
 | 维度 | 00:06 评估 | 当日收盘 |
 |---|---|---|
 | #9 确定性全系统仿真 | ❌ 缺 | ✅ `crates/pks-deterministic-sim` 落地——可控时钟/网络/分区 + 线性一致检查器，挂**真实 Raft**，全种子 + 崩溃场景全绿 |
 | #10 形式化验证 | ❌ 明确排除 | ✅ `docs/formal-verification/` **七规约**（RaftSafety / RaftMultiSlot / LeaderLease / Membership / WALRecovery / SITransaction / ElectionPreVote）+ **五份负向用例** + `SPEC_IMPL_MAP.md` 字段级对照，TLC 实跑通过并接入 CI；并**形式化发现并修复** `replication/election.rs::pre_vote` 条件3 的真实缝隙 |
-| #11 快照/长尾回归 | ❌ insta=0 | 🟡 `insta` 已在 `pks-deterministic-sim` 引入（快照 trace）；**当日进一步真实采用**：`pks-bitcask` 帧/payload 编解码 9 快照 + `pks-common` 值编解码 3 快照（含敏感性证明） |
+| #11 快照/长尾回归 | ❌ insta=0 | ✅ insta 机制落地并真实采用于编解码面：`pks-bitcask` 帧/payload 编解码 9 快照 + `pks-bitcask` 行级 row_codec 3 快照（含 `$vector` 系统段 envelope 字节基线）+ `pks-common` 值编解码 3 快照（含敏感性证明） |
 
-**维度计数**：12 项中 **10 项成熟、2 项部分（#8 混沌本体 / #11 快照长尾）、0 项缺失**。
+**维度计数**：12 项中 **11 项成熟、1 项部分（#8 多节点 Jepsen 挂起）、0 项缺失**。
 
 **治理侧同日进展**：`docs/TEST_STANDARDS.md` 已按"描述现状"重写为 **v2.0**（前版 aspirational 的命名/目录"标准"已对齐实践），
 §5 的"规范文档漂移"P0 据此闭环；"全量 segfault"P0 仍开放。
@@ -40,12 +40,12 @@
 
 | 维度 | 实测数据 | 证据 |
 |---|---|---|
-| 单元测试函数 | **≈12,219** 个 `#[test]`/`#[tokio::test]` | `grep` 全仓 crates |
+| 单元测试函数 | **≈12,274** 个 `#[test]`/`#[tokio::test]` | `grep` 全仓 crates |
 | 属性测试(proptest) | **123** 个 `proptest!` 宏 | `grep` crates |
 | 模糊测试 target | **38** 个 cargo-fuzz target | `fuzz/fuzz_targets/*.rs` |
 | 模糊测试真实战果 | 已落库 **10 个 crash + 9 个 oom** artifact | `fuzz/artifacts/` |
 | SQL 逻辑测试语料 | **8,143** 个 `.slt` 文件（行业语料 gregrahn/sqllogictest） | `corpus/` |
-| 顶层集成/E2E 文件 | **957** 个 `tests/*.rs` | `tests/` |
+| 顶层集成/E2E 文件 | **959** 个 `tests/*.rs` | `tests/` |
 | 并发模型(loom) | 7 个模型文件 + 32 个文件引用 `loom::` | `crates/pks-loom-models/src/` |
 | 故障注入(failpoint) | 15 生产文件 / 20 命名注入点 / 61 注入测试，独立 CI job | `grep -rl 'fail_point!' crates/` + `ci.yml` failpoints |
 | 覆盖率门槛 | 60% 地板 + 1% 漂移棘轮 | `ci.yml` coverage job |
@@ -68,7 +68,7 @@
 | # | 维度 | PKS-DB | 顶级开源典型做法 |
 |---|---|---|---|
 | 1 | 单元测试 | ✅ 极强（12k+） | 所有项目标配 |
-| 2 | 集成/E2E | ✅ 957 文件 + 多驱动 | CRDB/TiDB 强 |
+| 2 | 集成/E2E | ✅ 959 文件 + 多驱动 | CRDB/TiDB 强 |
 | 3 | 属性测试(随机) | ✅ proptest 123 | QuickCheck/Hypothesis 标配 |
 | 4 | 并发/线程安全 | ✅ loom + TSan(CI) | 多数用 loom/TSan |
 | 5 | 崩溃/持久化/故障注入 | ✅ failpoint + db_stress + 分区注入 | RocksDB/CRDB 强 |
@@ -77,10 +77,10 @@
 | 8 | 分布式线性一致/混沌 | 🟡 内联 porcupine + nemesis | TiDB=TiPocket；CRDB=roachtest |
 | 9 | 确定性全系统仿真 | ✅ `pks-deterministic-sim`（真实 Raft，全种子+崩溃全绿） | **FoundationDB=行业天花板** |
 | 10 | 形式化验证 | ✅ TLA+ 七规约 + 五负向（TLC 实跑 + CI） | Amazon Aurora/DynamoDB 用 TLA+ |
-| 11 | 快照/长尾回归 | ✅ insta 机制落地并采用（bitcask 编解码 9 + pks-common 值编解码 3 快照） | 多数项目用 golden/snapshot |
+| 11 | 快照/长尾回归 | ✅ insta 机制落地并采用（bitcask 帧/payload 9 + bitcask 行级 row_codec 3 + pks-common 值编解码 3 快照） | 多数项目用 golden/snapshot |
 | 12 | 覆盖率/CI 编排 | ✅ 多 job + 平台矩阵 + 60% 门 | 所有项目标配 |
 
-**覆盖维度：12 项中 10 项成熟、2 项部分、0 项缺失 → 广度上已是"完整系统"。**
+**覆盖维度：12 项中 11 项成熟、1 项部分、0 项缺失 → 广度上已是"完整系统"。**
 
 ---
 
@@ -110,7 +110,7 @@
 
 - **Jepsen 框架本体**：目前是"内联 porcupine + nemesis"的精简版，未接 Clojure Jepsen 的 nemesis/checker 全家桶。plan41 已将其转为"环境就绪、按需填补"，方向正确。
 
-- **快照/黄金回归(insta 等)**：全仓 `insta::`/`assert_snapshot` 现为 **13**（3 处模块：`pks-deterministic-sim` trace 1 + `pks-bitcask` 帧/payload 编解码 9 + `pks-common` 值编解码 3），**编解码面已铺开**（TAG 扰动受控实验已证快照会红）。对于有大量复杂输出的项目（查询计划、编解码、渲染），快照测试是低成本捕获"无意行为变更"的最有效手段。PKS 目前靠手写断言 + SLT，长尾回归靠人肉维护断言，维护成本偏高——这是接下来最值得铺开的一项。
+- **快照/黄金回归(insta 等)**：全仓 `insta::`/`assert_snapshot` 现为 **16**（4 处落点：`pks-deterministic-sim` trace 1 + `pks-bitcask` 帧/payload 编解码 9 + `pks-bitcask` 行级 row_codec 3（含 `$vector` 系统段 envelope 字节基线）+ `pks-common` 值编解码 3），**编解码面已铺开**（TAG 扰动受控实验已证快照会红）。对于有大量复杂输出的项目（查询计划、编解码、渲染），快照测试是低成本捕获"无意行为变更"的最有效手段。PKS 目前靠手写断言 + SLT，长尾回归靠人肉维护断言，维护成本偏高——这是接下来最值得铺开的一项。
 
 ---
 
@@ -118,7 +118,7 @@
 
 ### 结论：✅ 是完整系统（覆盖维度完整），🟡 工程成熟度中等
 
-**为什么说是完整系统**：12 个必备维度里，10 项成熟、2 项部分，**已无完全缺失项**——原本缺的"确定性全系统仿真 / 形式化"已同日补齐（见 §0.1），且后两者对"嵌入式为主、分布式尚未对外交付"的当前阶段本非阻塞项。从"类型广度"看，PKS 的测试体系已经自成一套分层系统（见下图）。
+**为什么说是完整系统**：12 个必备维度里，11 项成熟、1 项部分，**已无完全缺失项**——原本缺的"确定性全系统仿真 / 形式化"已同日补齐（见 §0.1），且后两者对"嵌入式为主、分布式尚未对外交付"的当前阶段本非阻塞项。从"类型广度"看，PKS 的测试体系已经自成一套分层系统（见下图）。
 
 **为什么成熟度只是中等**：
 
@@ -139,7 +139,7 @@
 | P0 | 全量测试 segfault / harness 扩展性 | 禁止跑全量（**仍未解**） | 定位 segfault 根因（疑似多引擎实例并发/分配器 fail-fast），把"分 crate 跑"从 workaround 变成正式 shard 策略并固化 |
 | ~~P0~~ 已闭环 | ~~规范文档漂移~~ | ✅ `TEST_STANDARDS` 已重写为 **v2.0（描述现状）** | — |
 | ~~P1~~ 已闭环 | ~~确定性全系统仿真~~ | ✅ `pks-deterministic-sim` 落地（真实 Raft，全种子+崩溃全绿） | 在此骨架上扩场景（更多分区 / 时钟偏移组合） |
-| P1 | 快照回归 | insta=13（bitcask 编解码 9 + pks-common 值编解码 3 + trace 1） | 机制 + 敏感性已验；其余长尾模块（查询计划/渲染）按需扩面 |
+| P1 | 快照回归 | insta=16（bitcask 帧/payload 9 + bitcask 行级 row_codec 3 + pks-common 值编解码 3 + trace 1） | 机制 + 敏感性已验；其余长尾模块（查询计划/渲染）按需扩面 |
 | P1 | 临时/堆积资产清理 | _eb_tmp_*、audit_archive | 建清理 SOP：历史 repro 收敛进 corpus 或删除，临时目录 CI 前清场 |
 | ~~P2~~ 已闭环 | ~~TLA+ 形式化~~ | ✅ 七规约 + 五负向 + TLC/CI（并发现并修复 `pre_vote` 条件3 缝隙） | 后续：规约↔实现自动化漂移检测 + 补 Liveness 属性 |
 | P2 | Jepsen 本体 | 内联 porcupine | 把 WSL2 双节点 nemesis 脚本固化进 CI 周期，对标 TiPocket |
