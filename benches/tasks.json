@@ -20,7 +20,7 @@
         {
           "label": "pks-auth",
           "_comment": "§11.58 补缺门：auth lib 门此前完全不在夜巡（仅 proptest 两门）。crypto-gm 面 158 测试（默认面 137）。",
-          "command": "cargo test --lib -p pks-auth --features crypto-gm -- --test-threads=2"
+          "command": "cargo test --lib -p pks-auth --features crypto-gm"
         },
         {
           "label": "pks-engine",
@@ -45,11 +45,11 @@
         },
         {
           "label": "pks-common",
-          "command": "cargo test --lib -p pks-common -- --test-threads=2"
+          "command": "cargo test --lib -p pks-common"
         },
         {
           "label": "pks-protocol",
-          "command": "cargo test --lib -p pks-protocol -- --test-threads=2"
+          "command": "cargo test --lib -p pks-protocol"
         },
         {
           "label": "pks-mcp",
@@ -67,7 +67,7 @@
         {
           "label": "pks-sql-compat",
           "_comment": "§11.57 口径修正：裸 --lib 仅 3 测试（主体在 sql-compat feature 门后 121 个，与 pks-crypto 空转门同型）。",
-          "command": "cargo test --lib -p pks-sql-compat --features sql-compat -- --test-threads=2"
+          "command": "cargo test --lib -p pks-sql-compat --features sql-compat"
         },
         {
           "label": "pks-pgwire",
@@ -77,7 +77,7 @@
         {
           "label": "pks-crypto",
           "_comment": "§11.55 实锤修正：裸 --lib 实际 0 测试（全部在 crypto-gm 门后），原门空转。现改为 crypto-gm 面（~700 测试 2s 轻量，非重档），与 368 行 proptest 门互补。",
-          "command": "cargo test --lib -p pks-crypto --features crypto-gm -- --test-threads=2"
+          "command": "cargo test --lib -p pks-crypto --features crypto-gm"
         },
         {
           "label": "mcp_api_route_matrix",
@@ -92,27 +92,27 @@
         {
           "label": "pks-vector",
           "_comment": "§11.58 补缺门：vector 全部测试在 vector-search feature 后（裸 --lib=0 测试），957 测试/19min 慢档。原 L16 注释声称已含但无实门。",
-          "command": "cargo test --lib -p pks-vector --features vector-search -- --test-threads=2"
+          "command": "cargo test --lib -p pks-vector --features vector-search"
         },
         {
           "label": "pks-gpu",
           "_comment": "§11.58 补缺门：gpu 面 90 测试在 gpu feature 后；需本机 Vulkan（CI runner 无 GPU，夜巡是唯一可跑点）。",
-          "command": "cargo test --lib -p pks-gpu --features gpu -- --test-threads=2"
+          "command": "cargo test --lib -p pks-gpu --features gpu"
         },
         {
           "label": "pks-learned-index",
           "_comment": "§11.58 补缺门：默认面 190 测试（tiny_model/PLA 等无 feature 门）。",
-          "command": "cargo test --lib -p pks-learned-index -- --test-threads=2"
+          "command": "cargo test --lib -p pks-learned-index"
         },
         {
           "label": "pks-ai",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：24 测试，纯内存算法（agent_memory），秒级",
-          "command": "cargo test --lib -p pks-ai -- --test-threads=2"
+          "command": "cargo test --lib -p pks-ai"
         },
         {
           "label": "pks-approx",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：71 测试；cache_codec/proptest 另有专项组",
-          "command": "cargo test --lib -p pks-approx -- --test-threads=2"
+          "command": "cargo test --lib -p pks-approx"
         },
         {
           "label": "pks-config",
@@ -132,7 +132,7 @@
         {
           "label": "pks-matview",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：32 测试；matview_consistency proptest 另有专项",
-          "command": "cargo test --lib -p pks-matview -- --test-threads=2"
+          "command": "cargo test --lib -p pks-matview"
         },
         {
           "label": "pks-obs",
@@ -142,17 +142,17 @@
         {
           "label": "pks-plugin-core",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：29 测试，契约层",
-          "command": "cargo test --lib -p pks-plugin-core -- --test-threads=2"
+          "command": "cargo test --lib -p pks-plugin-core"
         },
         {
           "label": "pks-spatial",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：58 测试，94.46% 全仓最高",
-          "command": "cargo test --lib -p pks-spatial -- --test-threads=2"
+          "command": "cargo test --lib -p pks-spatial"
         },
         {
           "label": "pks-loom-models",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：22 测试，loom 模型库本身即仿真资产",
-          "command": "cargo test --lib -p pks-loom-models -- --test-threads=2"
+          "command": "cargo test --lib -p pks-loom-models"
         },
         {
           "label": "pks-bitcask-ephemeral",
@@ -216,6 +216,28 @@
           "report": {
             "kind": "mutants",
             "artifact": "F:/pks-tmp/mutants-auth-out/mutants.out"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mutation_executor",
+      "gate": {
+        "skip_if_process": "cargo-mutants*",
+        "process_skip_message": "mutation_executor skipped: cargo-mutants already running",
+        "min_minutes_left": 120,
+        "time_skip_message": "mutation_executor skipped, less than 120 min left",
+        "min_free_gb": 15,
+        "mem_skip_message": "mutation_executor skipped: free {free_gb} GB under 15GB"
+      },
+      "tasks": [
+        {
+          "label": "pks-executor_mutations",
+          "_comment": "2026-09-28 新增并扩面：补齐最大核心 crate pks-executor 的变异门（此前仅 fulltext/auth 在门内，executor 完全缺位）。首跑限域 15 个核心逻辑文件：uid/field_security/select_postprocess/dispatch_guard/dispatch_validate（授权·安全·幂等）+ graph_ops/graph_query/select_gsi/column_security_hook/kg_ops（图·GSI·列安全钩子·KG）+ backup_v3_sections/update_main/insert_main/secondary_index/equality/txn_lifecycle（备份·更新·插入·二级索引·事务），默认 feature 基线（与夜巡 `cargo test --lib -p pks-executor` 同构，保证可编过）。executor 体量巨大，全量变异会跑穿整夜——扩面时移除 -f 限制即可跑全 crate。产物落 F:/pks-tmp/mutants-executor-out。",
+          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-executor'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-executor -j 1 --gitignore true -f 'crates/pks-executor/src/uid.rs' -f 'crates/pks-executor/src/field_security.rs' -f 'crates/pks-executor/src/select_postprocess.rs' -f 'crates/pks-executor/src/dispatch_guard.rs' -f 'crates/pks-executor/src/dispatch_validate.rs' -f 'crates/pks-executor/src/graph_ops.rs' -f 'crates/pks-executor/src/graph_query.rs' -f 'crates/pks-executor/src/select_gsi.rs' -f 'crates/pks-executor/src/column_security_hook.rs' -f 'crates/pks-executor/src/kg_ops.rs' -f 'crates/pks-executor/src/backup_v3_sections.rs' -f 'crates/pks-executor/src/update/update_main.rs' -f 'crates/pks-executor/src/insert/insert_main.rs' -f 'crates/pks-executor/src/secondary_index/equality.rs' -f 'crates/pks-executor/src/transaction/txn_lifecycle.rs' -o 'F:/pks-tmp/mutants-executor-out'; $ec=$LASTEXITCODE; cargo clean -p pks-executor --target-dir 'F:/pks-tmp/mutants-executor' 2>$null; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "mutants",
+            "artifact": "F:/pks-tmp/mutants-executor-out/mutants.out"
           }
         }
       ]
@@ -546,7 +568,7 @@
         },
         {
           "label": "rbac_authz_invariants",
-          "command": "cargo test -p pks-auth --test rbac_authz_invariants -- --test-threads=2"
+          "command": "cargo test -p pks-auth --test rbac_authz_invariants"
         },
         {
           "label": "psycopg_e2e",
@@ -617,7 +639,7 @@
         {
           "label": "proptest_vector_quant",
           "_comment": "plan41.1 §3.2 P2 补缺：pks-vector 量化往返属性（sq 误差界/常量维度/turbo_quant 码域/B100，vector-search feature 门后 16 属性）",
-          "command": "cargo test -p pks-vector --features vector-search sq_proptests quantizer_proptests pq_proptests -- --test-threads=2"
+          "command": "cargo test -p pks-vector --features vector-search sq_proptests quantizer_proptests pq_proptests"
         },
         {
           "label": "proptest_pgwire",

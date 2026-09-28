@@ -842,6 +842,129 @@ mod tests {
         assert!(!p1.is_empty(), "仅 conditional 规则也应判非空");
         assert!(p1.allowed_roles("employees", "salary").is_none(), "角色规则确无");
     }
+
+    // ── 2026-09-28 补缺：pks-auth 变异测试漏网算子补刀 ────────────────────
+    //
+    // 本轮(09-28) cargo-mutants 在 column_security.rs 漏网 10 个变异体，
+    // 其中 9 个落在安全关键函数（is_permissive / role_allows / output_key_of /
+    // cmp_numeric_or_str 字符串域 / 进程级全局策略）。这些变异体把授权判定
+    // 篡改为"恒放行/恒拒绝"或别名解析错位，现有测试抓不到 —— 等于授权逻辑的
+    // 真实盲点（executor 据此跳过安全钩子注册或放行越权列）。以下断言钉死正负例。
+
+    /// 非空策略必须判为非 permissive（拒 `is_permissive -> true` 变异）。
+    /// 否则 executor 的 `with_column_security` 会跳过 ColumnSecurityHook 注册 = 安全绕过。
+    #[test]
+    fn is_permissive_false_for_protected_policy() {
+        let policy = ColumnSecurityPolicy::new().allow_role("t", "secret", "admin");
+        let cs = ColumnSecurity::new(policy);
+        assert!(
+            !cs.is_permissive(),
+            "含列限制策略的 is_permissive 必须为假（否则 executor 跳安全钩子注册）"
+        );
+    }
+
+    /// role_allows：持有匹配角色（或 super_admin）在受保护列上必须可见。
+    /// 拒 `role_allows -> false` 变异（恒拒绝会误伤合法主体）。
+    #[test]
+    fn role_allows_allows_matching_role() {
+        let policy = ColumnSecurityPolicy::new().allow_role("t", "salary", "hr");
+        let cs = ColumnSecurity::new(policy);
+
+        let hr = make_principal(&["hr"]);
+        assert!(
+            cs.role_allows("t", "salary", &hr),
+            "持有 hr 应可见 salary（拒 role_allows->false）"
+        );
+
+        let admin = Principal {
+            id: "admin".into(),
+            kind: crate::PrincipalKind::User,
+            tenant_id: None,
+            roles: vec![crate::rbac::BUILTIN_SUPER_ADMIN.to_string()],
+            enabled: true,
+        };
+        assert!(
+            cs.role_allows("t", "salary", &admin),
+            "super_admin 恒可见受保护列（兜底 role_allows->false）"
+        );
+    }
+
+    /// role_allows：缺角色主体在受保护列上必须被拒；无策略列默认可见。
+    /// 拒 `role_allows -> true` 变异（恒放行 = 越权泄露）。
+    #[test]
+    fn role_allows_denies_nonmatching_role() {
+        let policy = ColumnSecurityPolicy::new().allow_role("t", "salary", "hr");
+        let cs = ColumnSecurity::new(policy);
+
+        let user = make_principal(&["user"]);
+        assert!(
+            !cs.role_allows("t", "salary", &user),
+            "缺 hr 角色应被拒（拒 role_allows->true）"
+        );
+        // 无策略列：所有角色可见
+        assert!(
+            cs.role_allows("t", "public", &make_principal(&[])),
+            "无策略列默认可见"
+        );
+    }
+
+    /// output_key_of：源列命中且输出键在行内才解析；源列命中但输出键不在行内必须 None。
+    /// 拒 `&& -> ||`（漏网 #6）与 `== -> !=`（漏网 #7）变异。
+    #[test]
+    fn output_key_of_source_match_requires_row_presence() {
+        // 正常别名：源列 salary 命中且输出键 x 在行内 → Some("x")（钉死 ==→!=）
+        let mut row = HashMap::new();
+        row.insert("x".into(), Value::Number(1.into()));
+        let mut map = HashMap::new();
+        map.insert("x".into(), "salary".into());
+        assert_eq!(
+            output_key_of("salary", &row, Some(&map)),
+            Some("x".to_string()),
+            "源列命中且输出键在行内应解析为 x"
+        );
+
+        // 源列命中但输出键不在行内 → None（钉死 &&→||）
+        let mut row2 = HashMap::new();
+        row2.insert("other".into(), Value::Number(1.into()));
+        let mut map2 = HashMap::new();
+        map2.insert("ghost".into(), "salary".into());
+        assert_eq!(
+            output_key_of("salary", &row2, Some(&map2)),
+            None,
+            "源列命中但输出键不在行内必须 None（拒绝 &&→|| 变异）"
+        );
+    }
+
+    /// cmp_numeric_or_str 字符串域相等边界（此前缺失，致 $lte 臂 3 个变异漏网）：
+    /// 相等时 $lte 真、$lt 假；正常序 $lt/$lte 真、反向假。
+    #[test]
+    fn cmp_string_domain_equal_boundary() {
+        let a = Value::String("apple".into());
+        let a2 = Value::String("apple".into());
+        let b = Value::String("banana".into());
+        // 相等边界
+        assert!(cmp_numeric_or_str(&a, &a2, "$lte"), "相等时 $lte 真");
+        assert!(!cmp_numeric_or_str(&a, &a2, "$lt"), "相等时 $lt 假");
+        // 正常序
+        assert!(cmp_numeric_or_str(&a, &b, "$lt"));
+        assert!(cmp_numeric_or_str(&a, &b, "$lte"));
+        // 反向序
+        assert!(!cmp_numeric_or_str(&b, &a, "$lt"));
+        assert!(!cmp_numeric_or_str(&b, &a, "$lte"));
+    }
+
+    /// 进程级策略读写回环（拒 `global_column_security -> None` /
+    /// `set_global_column_security -> ()` 变异）。OnceLock 进程级：无论是否首个
+    /// 设置者，get 都必须返回 Some（确定性，不依赖测试顺序）。
+    #[test]
+    fn global_column_security_roundtrip() {
+        let cs = ColumnSecurity::permissive();
+        let _ = set_global_column_security(cs); // 幂等：已设置则忽略（生产路径可能先设）
+        assert!(
+            global_column_security().is_some(),
+            "global_column_security 应读回已注册策略（拒 get->None / set->() 变异）"
+        );
+    }
 }
 
 #[cfg(test)]

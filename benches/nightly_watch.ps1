@@ -80,7 +80,10 @@ function Run-Guarded {
         Write-Host "[$Label] mem below 8GB, skip"
         return 'SKIPPED'
     }
-    $env:CARGO_BUILD_JOBS = 4
+    # FIX 2026-09-28（机器利用率优化）：本机 OS 识别到 8 逻辑核 / 47GB 内存，旧值 4 仅用一半编译并行。
+    # 提至 8 = 满核编译（每个 rustc ~1-2GB，8 并行峰值 ~16GB，远低于 47GB；Wait-ForSlot 12GB 空闲门仍生效做节流）。
+    # 编译阶段提速近一倍，间接让每晚能跑更多测试面。
+    $env:CARGO_BUILD_JOBS = 8
     # FIX 2026-09-17: 任务 stdout/stderr 落盘 reports/task_logs/（transcript 捕不到原生输出，
     # 秒退任务的真实报错全流失——2026-09-17 夜 bench_dsqp 编译错只能手工复现拿到）。
     # ① 局部 EAP=Continue：全局 SilentlyContinue 会把原生 stderr ErrorRecord 整个吞掉，
