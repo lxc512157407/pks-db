@@ -111,33 +111,65 @@ key，其 `[begin_ts, commit_ts)` 区间必不重叠，否则写写冲突（丢�
 
 ---
 
-## 5. 盲区小节：`election.rs` 与 `RaftMultiSlot` 的覆盖缝隙
+## 5. `ElectionPreVote*.tla` ↔ `crates/pks-distributed/src/election.rs` + `replication/election.rs`
 
-`crates/pks-distributed/src/election.rs` 实现了 **Pre-Vote（P3 防捣乱服务器）**：pre_vote 请求
-**不**自增 term、不写 `voted_for`、不 step-down，防止一个孤立/重启节点用旧 term 扰乱集群。
-**该 Pre-Vote 阶段未被 `RaftMultiSlot.tla` 建模**——仿真层 `raft.rs` 走的是标准 Raft 选举，
-不含 pre-vote。
+**对应安全性质**：`NoStaleTermInflation`——集群任期一旦被抬高，必来自一个**日志足够新**（Election
+Restriction 通过）的候选人。结合 `StaleCannotReachQuorum`（陈旧候选人拿不到多数派），即得：
+**日志陈旧的孤立/重启节点无法抬高任期，因而无法打断健康 Leader**（Ongaro 论文 §9.6 的
+disruptive server 防护）。
 
-**风险**：`RaftMultiSlot` 在仿真层证明 `ElectionSafety` / `StateMachineSafety` 通过，但
-`pks-distributed` 的 pre-vote 逻辑若有细微 bug，仿真模型无法捕获（模型里根本没有这个变量）。
+| 规约（TLA+） | 生产实现 | 一致性核对点 |
+|---|---|---|
+| `currentTerm` | `ReplicationCoordinator::current_term()`（`replication/accessors.rs`） | 状态对应 |
+| `leader` / `leaderTerm` | 协调器认知的 Leader（`known_leader`）及其当选任期 | 状态对应 |
+| `leaderHealthy` | 当前 Leader 存活、仍在发 heartbeat（建模用抽象） | 事件对应 |
+| `PreVoteAttempt` | `start_election()` 先 `broadcast_request_vote(pre_vote=true)`；对端 `handle_request_vote` → `pre_vote()`（**不改 term / voted_for / 不 step down**） | 动作一一对应 |
+| `candFresh`（条件1&2 是否通过） | `pre_vote()` 条件1 `term >= inner.current_term`（`replication/election.rs:184-187`）+ 条件2 Election Restriction `(cand_last_term,cand_last_index) >= (my_last_term,my_last_index)`（:188-198） | ✅ 通过则全体授予，否则只得自己 1 票（对应 `broadcast_request_vote` 里 `let mut votes = 1;` + 对端累加） |
+| `preVoteGrants` / `majority` | `broadcast_request_vote()` 返回含自己的票数；`start_election` 里 `let majority = self.node_count / 2 + 1;` | ✅ `majority` 数值与 `membership.rs`、单测口径一致（3→2、4→3） |
+| `BecomeCandidate`（门禁 = `preVotePassed`） | `if pre_votes < majority { return; }` 之后才 `term = current_term + 1; coordinator.become_candidate(term)`（`election.rs:208-237`） | **核心**：任期自增被 pre-vote 结果门控 |
+| `bumpFresh`（历史变量） | 无直接字段；抽象「最近一次任期自增来自新鲜候选人」这一**历史事实**，供不变量检验 | 提示：代码只有在 pre-vote 过半后才自增，故该事实恒真 |
+| `NoStaleTermInflation` | `pre_vote()` 条件2（Election Restriction）挡下日志落后的候选人 | 代码级保证 |
+| `StaleCannotReachQuorum` | 同上：陈旧候选人只拿 1 票 < majority | 代码级保证 |
+| `ElectLeader` | `become_leader(term)`（`replication/election.rs:26`） | 动作对应 |
 
-**当前处置（非彻底闭合）**：
-- CI 路径触发已包含 `election.rs` → 改它即重跑 `RaftMultiSlot`（作为“邻近覆盖”提醒），但需注意
-  这只是代理，**不能证明 pre-vote 本身正确**。
-- 后续应补一份 **dedicated 的 `pks-distributed` election 规约**（显式建模 Pre-Vote 阶段），或在
-  `RaftMultiSlot` 中扩展 pre-vote 变量。此项列为下一轮 P3 候选。
+### ⚠️ 5.1 形式化**发现**的缝隙：条件3 简化导致「已更新日志但被分区」的节点仍可打断 Leader
+
+`replication/election.rs:199-202` 的注释写：
+
+> 条件3: 本节点认为当前 Leader 还活着（heartbeat 在窗口内）→ 拒绝 pre-vote
+
+但实现只做 `inner.role != NodeRole::Leader`（**只有 Leader 自己拒绝**），**没有**「最近收到过
+Leader heartbeat → 拒绝」这一条。后果：一个**日志已更新**（条件1&2 均通过）但被分区于 Leader
+的节点，向多数派探票时会得到**跟随者的授予**（跟随者 `role != Leader` 恒真），pre-vote 过半 →
+自增任期 → 发 `RequestVote(term+1)` → 健康 Leader `step_down_to_follower(term+1)` → **被打断**。
+
+- 该缝隙已由 `ElectionPreVote_hole.tla` **形式化展示**：TLC 在 `leaderHealthy=TRUE` 时抓到
+  `NoDisruptionWhenLeaderHealthy`（=「存在健康 Leader 任期不得抬高」）违例。CI/脚本期望此违例。
+- 性质与影响：这是**可用性扰动窗口**（一次多余重选），**不是安全性违例**（不会选出双 Leader、
+  不会丢已提交数据）。触发需要「分区足够短、期间无新提交（否则日志变旧 → 条件2 挡下）」，
+  属窄窗口。
+- **修复方向**（若需闭合）：在 `pre_vote()` 条件3 里补「最近 heartbeat 在窗口内 → 拒绝」检查，
+  需协调器暴露 leader-contact 时效（`election.rs` 的 `ElectionTimer` 有 `last_heartbeat`，
+  但 `pre_vote()` 在协调器侧，需把「距上次合法 Leader 消息的时长」下沉到协调器）。
+  修复后 `ElectionPreVote.tla` 可增设安全侧不变量 `NoDisruptionWhenLeaderHealthy` 并转正为
+  期望 `No error`。
+
+> **改 `election.rs` / `replication/election.rs` 的选举、pre-vote、投票逻辑时，必须对照本表
+> 复核**；尤其：`majority` 口径、pre-vote 的“不改 term”语义、以及上面条件3 的取舍。
 
 ---
 
-## 如何使用本对照表
+## 6. 如何使用本对照表
 
 1. **改下述任一生产源码前**，先读对应小节，确认改动是否触及表中“一致性核对点”：
    - `crates/pks-distributed/src/leader_lease.rs` → §1
    - `crates/pks-distributed/src/membership.rs` → §2
    - `crates/pks-common/src/wal.rs` 及 storage 恢复逻辑 → §3
    - `crates/pks-common/src/transaction.rs` 及并发控制层 → §4
-   - `crates/pks-distributed/src/election.rs` → §5（仅代理覆盖）
+   - `crates/pks-distributed/src/election.rs` + `src/replication/election.rs` → §5（含 pre-vote 缝隙）
 2. **跑对应规约**：`bash scripts/run-tlaplus.sh <SpecName>`（或 CI 自动触发）。
 3. **规约漂移告警**：若生产逻辑放宽了表中约束（如 membership 允许多节点变更、WAL 允许
-   commit-before-flush），对应的 `*_buggy` 负向测试会从“抓到违例”变为“没抓到”→ CI 报错，
-   提示规约已与被验证实现脱节，需同步更新。
+   commit-before-flush、去掉 pre-vote 门禁），对应的 `*_buggy` 负向测试会从“抓到违例”变为
+   “没抓到”→ CI 报错，提示规约已与被验证实现脱节，需同步更新。
+4. **负向测试的可信前提**：负向测试必须真的看到 TLC 的 `is violated` 才算通过（`run-tlaplus.sh`
+   已加固）；否则配置写错不变量名 / 模块解析失败也会退出非 0，被误判为“抓到违例”。

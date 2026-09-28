@@ -6,11 +6,12 @@
 # 已装 Java 则直接复用，无需下载。
 #
 # 用法：
-#   bash scripts/run-tlaplus.sh                 # 跑全部规范
-#   bash scripts/run-tlaplus.sh RaftSafety       # 只跑单个
-#   bash scripts/run-tlaplus.sh RaftMultiSlot
+#   bash scripts/run-tlaplus.sh                               # 跑全部（7 安全 + 5 负向）
+#   bash scripts/run-tlaplus.sh RaftSafety                     # 只跑单个安全规约（大小写 = 模块名）
+#   bash scripts/run-tlaplus.sh --negative Membership_buggy    # 只跑单个负向规约
 #
-# 退出码：任一规范出现不变量违例或非 0 退出则整体非 0（可被 CI 阻断）。
+# 退出码：任一安全规约出现违例/死锁/异常，或任一负向规约未按预期触发违例，则整体非 0（可被 CI 阻断）。
+# CI（.github/workflows/formal-verification.yml）直接调用本脚本，保证本地与 CI 单一可信来源。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -63,7 +64,8 @@ if [ ! -f "$JAR" ]; then
     || curl -fsSL -o "$JAR" "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 fi
 
-# 3) 运行 TLC（在临时目录跑，避免污染 docs/formal-verification）
+# 3) 安全规约：期望 TLC 返回 0，且输出含 “No error has been found”。
+#    在临时目录跑，避免 TLC 写出的 Trace 文件污染 docs/formal-verification。
 run_spec() {
   local name="$1"
   local tla="${name}.tla"
@@ -71,18 +73,29 @@ run_spec() {
   if [ ! -f "$SPEC_DIR/$tla" ] || [ ! -f "$SPEC_DIR/$cfg" ]; then
     echo "::error::缺少规范文件: $SPEC_DIR/$tla 或 $SPEC_DIR/$cfg" >&2; return 1
   fi
-  local work
-  work="$(mktemp -d)"
+  local work out rc
+  work="$(mktemp -d)"; out="$(mktemp)"
   cp "$SPEC_DIR/$tla" "$SPEC_DIR/$cfg" "$work/"
   echo "===== TLC: $name ====="
-  ( cd "$work" && "$JAVA_BIN" -Xmx3g -XX:+UseParallelGC -jar "$JAR" -workers auto -fp 128 "$tla" )
-  local rc=$?
+  # 用 if/else 捕获退出码，避免 set -e 在预期外的非 0 上直接中断（我们要自己给出诊断信息）。
+  if ( cd "$work" && "$JAVA_BIN" -Xmx3g -XX:+UseParallelGC -jar "$JAR" -workers auto -fp 128 "$tla" ) >"$out" 2>&1; then
+    rc=0
+  else
+    rc=$?
+  fi
+  cat "$out"
   rm -rf "$work" 2>/dev/null || true   # 临时目录仅做卫生清理；Windows 下 TLC 刚写的 trace 文件可能暂锁，忽略删除失败
-  return $rc
+  if [ $rc -eq 0 ] && grep -q "No error has been found" "$out"; then
+    rm -f "$out"; return 0
+  else
+    echo "::error::安全规约未通过（未出现 'No error has been found'，可能抓到违例/死锁/解析错误）: $name" >&2
+    rm -f "$out"; return 1
+  fi
 }
 
-# 负向测试：该规范“应当触发违例”（证明规约确实在盯这条铁律）。
-# 若 TLC 返回非 0（抓到违例）则视为通过；若返回 0（没抓到）则规约已失效，脚本报错。
+# 4) 负向规约：该规约“应当触发违例”（证明规约确实在盯这条铁律）。
+#    必须真的看到 TLC 的 “is violated” 才算通过；否则配置写错不变量名 / 模块解析失败
+#    也会退出非 0，会被误判为“抓到违例”。返回 0 = 按预期触发违例。
 run_negative_spec() {
   local name="$1"
   local tla="${name}.tla"
@@ -90,25 +103,33 @@ run_negative_spec() {
   if [ ! -f "$SPEC_DIR/$tla" ] || [ ! -f "$SPEC_DIR/$cfg" ]; then
     echo "::error::缺少规范文件: $SPEC_DIR/$tla 或 $SPEC_DIR/$cfg" >&2; return 1
   fi
-  local work
-  work="$(mktemp -d)"
+  local work out rc
+  work="$(mktemp -d)"; out="$(mktemp)"
   cp "$SPEC_DIR/$tla" "$SPEC_DIR/$cfg" "$work/"
   echo "===== TLC (负向, 期望违例): $name ====="
-  # 负向测试“期望” TLC 返回非 0（抓到违例）；用 if/else 捕获退出码，避免 set -e 因预期内的非 0 直接中断脚本。
-  if ( cd "$work" && "$JAVA_BIN" -Xmx3g -XX:+UseParallelGC -jar "$JAR" -workers auto -fp 128 "$tla" ); then
-    local rc=0
+  if ( cd "$work" && "$JAVA_BIN" -Xmx3g -XX:+UseParallelGC -jar "$JAR" -workers auto -fp 128 "$tla" ) >"$out" 2>&1; then
+    rc=0
   else
-    local rc=$?
+    rc=$?
   fi
-  rm -rf "$work" 2>/dev/null || true   # 临时目录仅做卫生清理；Windows 下 TLC 刚写的 trace 文件可能暂锁，忽略删除失败
-  if [ $rc -ne 0 ]; then
+  cat "$out"
+  rm -rf "$work" 2>/dev/null || true
+  if [ $rc -ne 0 ] && grep -q "is violated" "$out"; then
     echo ":: 负向测试按预期触发违例（规约敏感性 OK）"
-    return 0
+    rm -f "$out"; return 0
+  elif [ $rc -ne 0 ]; then
+    echo "::error::负向测试退出非 0 但未见不变量违例（疑为规约/配置错误，而非预期违例）: $name" >&2
+    rm -f "$out"; return 1
   else
     echo "::error::负向测试未触发违例，规约可能已失效: $name" >&2
-    return 1
+    rm -f "$out"; return 1
   fi
 }
+
+# 安全规约（期望 No error）：Raft 选举/复制/日志匹配、Lease 读、单步成员变更、WAL 持久性、SI 提交、Pre-Vote 选举
+ALL_SAFE=(RaftSafety RaftMultiSlot LeaderLease Membership WALRecovery SITransaction ElectionPreVote)
+# 负向规约（期望违例）：放宽关键约束，证明规约敏感性；ElectionPreVote_hole 额外形式化展示生产缝隙
+ALL_NEGATIVE=(Membership_buggy WALRecovery_buggy SITransaction_buggy ElectionPreVote_buggy ElectionPreVote_hole)
 
 if [ $# -ge 1 ]; then
   if [ "$1" = "--negative" ]; then
@@ -118,13 +139,6 @@ if [ $# -ge 1 ]; then
     run_spec "$1"
   fi
 else
-  run_spec RaftSafety
-  run_spec RaftMultiSlot
-  run_spec LeaderLease
-  run_spec Membership
-  run_spec WALRecovery
-  run_spec SITransaction
-  run_negative_spec Membership_buggy
-  run_negative_spec WALRecovery_buggy
-  run_negative_spec SITransaction_buggy
+  for s in "${ALL_SAFE[@]}"; do run_spec "$s"; done
+  for n in "${ALL_NEGATIVE[@]}"; do run_negative_spec "$n"; done
 fi

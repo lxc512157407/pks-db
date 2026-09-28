@@ -12,7 +12,7 @@
 
 - **类型广度已与顶级开源同台**：12 个必备维度里 8 项成熟、2 项部分、2 项（确定性全系统仿真 / 形式化）曾缺失。
 - **治理成熟度中等**：全量测试 segfault、规范文档漂移、临时资产堆积这三类"成长的烦恼"是主要短板。
-- **本轮（v2.0 同期）已闭合的差距**：见第 6 / 8 节——确定性全集群仿真 `pks-deterministic-sim` 已挂**真实 Raft**（全种子 + 崩溃场景线性一致全绿），TLA+ 六规约（`RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction`）+ 三份负向用例 + `SPEC_IMPL_MAP.md` 字段级对照文档**已用 TLC 实跑通过并接入 CI**（含生产源码路径触发护栏），天花板差距从 ❌ 升为 ✅。
+- **本轮（v2.0 同期）已闭合的差距**：见第 6 / 8 节——确定性全集群仿真 `pks-deterministic-sim` 已挂**真实 Raft**（全种子 + 崩溃场景线性一致全绿），TLA+ 七规约（`RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction` + `ElectionPreVote`）+ 五份负向用例 + `SPEC_IMPL_MAP.md` 字段级对照文档**已用 TLC 实跑通过并接入 CI**（含生产源码路径触发护栏），天花板差距从 ❌ 升为 ✅。
 
 ---
 
@@ -43,7 +43,7 @@
 | L6 并发模型 | loom 算法级枚举 | 7 模型文件 + 32 文件引用 | ✅ 成熟（算法级） |
 | L7 故障注入/混沌 | failpoint + nemesis（周期 CI） | 28 failpoint 文件 + 周 cron | ✅ 成熟 / 🟡 部分 |
 | L8 确定性全集群仿真 | `pks-deterministic-sim`（真实 Raft 升级） | 单进程多节点 + 真实 Raft 状态机 + 线性一致检查器 | ✅ 生产协议模型 |
-| L9 形式化验证 | TLA+ Raft Safety + Lease 读安全 + 单步成员变更 + WAL 崩溃恢复 + SI 事务 | `RaftSafety.tla` + `RaftMultiSlot.tla` + `LeaderLease.tla` + `Membership.tla` + `WALRecovery.tla` + `SITransaction.tla`（+ 三份负向用例 + `SPEC_IMPL_MAP.md`），TLC 实跑通过 + CI 接入（含生产源码路径触发护栏） | ✅ 生产级（规约 + TLC + CI） |
+| L9 形式化验证 | TLA+ Raft Safety + Lease 读安全 + 单步成员变更 + WAL 崩溃恢复 + SI 事务 + Pre-Vote 选举 | `RaftSafety.tla` + `RaftMultiSlot.tla` + `LeaderLease.tla` + `Membership.tla` + `WALRecovery.tla` + `SITransaction.tla` + `ElectionPreVote.tla`（+ 五份负向用例 + `SPEC_IMPL_MAP.md`），TLC 实跑通过 + CI 接入（含生产源码路径触发护栏） | ✅ 生产级（规约 + TLC + CI） |
 
 > L6 与 L8 的区别（易混淆）：`pks-loom-models` 枚举**单模块并发原语**的全部交错（算法级）；
 > `pks-deterministic-sim` 跑**全集群**场景（可控时钟/网络/分区 + 集群级 history）——两者是双轨，互补不替代。
@@ -65,7 +65,7 @@
 | 7 | SQL/语义一致性 | ✅ | SLT 行业语料 + SQLancer TLP |
 | 8 | 分布式线性一致/混沌 | 🟡 | 内联 porcupine + nemesis(周期 CI) |
 | 9 | 确定性全系统仿真 | 🟡 | `pks-deterministic-sim`（本轮新建） |
-| 10 | 形式化验证 | ✅ | TLA+ `RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction`（TLC 实跑通过 + CI 接入，含三份负向敏感性用例 + `SPEC_IMPL_MAP.md` 字段级对照 + 生产源码路径触发护栏） |
+| 10 | 形式化验证 | ✅ | TLA+ `RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction` + `ElectionPreVote`（TLC 实跑通过 + CI 接入，含五份负向敏感性用例 + `SPEC_IMPL_MAP.md` 字段级对照 + 生产源码路径触发护栏） |
 | 11 | 快照/长尾回归 | 🟡 | insta 已破零（见 §10），待扩面 |
 | 12 | 覆盖率/CI 编排 | ✅ | 多 job + 平台矩阵 + 60% 门 |
 
@@ -180,10 +180,10 @@ no-op 已提交、隐式追认其前条目）时服务 → history 必然线性�
 
 ### 6.2 形式化验证 —— TLA+ Raft Safety（差距 #10 ❌→✅）
 
-`docs/formal-verification/RaftSafety.tla` + `RaftMultiSlot.tla` + `RaftSafety.cfg` + `RaftMultiSlot.cfg` + `README.md`。
+`docs/formal-verification/` 下：`RaftSafety.tla` / `RaftMultiSlot.tla` / `LeaderLease.tla` / `Membership.tla` / `WALRecovery.tla` / `SITransaction.tla` / `ElectionPreVote.tla`（各含同名 `.cfg`）+ 五份负向用例 + `SPEC_IMPL_MAP.md` + `README.md`。
 验证**规约**而非实现：用 TLC 模型检查器穷举协议所有可能交错，证明 Safety 不变量永不被违反。
 
-提供**六份安全规约 + 三份负向用例 + 一份字段级对照文档**：
+提供**七份安全规约 + 五份负向用例 + 一份字段级对照文档**：
 
 - `RaftSafety.tla`（single-decree 最小核）：单槽单值，`ElectionSafety` + `StateMachineSafety` + `Crash`/`Recover`。
 - `RaftMultiSlot.tla`（**真实多槽全 Raft**，与 `crates/pks-deterministic-sim/src/raft.rs` 同构）：多槽日志 + WAL(`diskLog`) + 选举/复制/按任期提交/WAL 恢复，含 `ElectionSafety` + `StateMachineSafety` + `LogMatchingLite`。
@@ -191,8 +191,9 @@ no-op 已提交、隐式追认其前条目）时服务 → history 必然线性�
 - `Membership.tla`（**单步成员变更安全**，对应 `crates/pks-distributed/src/membership.rs`）：`QuorumIntersection`（变更在途时新旧配置多数派必相交，杜绝脑裂），约束一次只增删 1 个节点。
 - `WALRecovery.tla`（**WAL 崩溃恢复持久性**，对应 `crates/pks-common/src/wal.rs` 契约 + storage 恢复协议）：`WALDurability`（已提交 LSN ≤ 已落盘 LSN，commit 不得越过 flush）+ `NoApplyUncommitted`（绝不回放未提交），建模 Append/Flush/Commit/Apply/Crash/Recover/Resume。
 - `SITransaction.tla`（**快照隔离提交安全**，对应 `crates/pks-common/src/transaction.rs` 时间戳契约 + 并发控制层）：`NoWriteWriteConflict`（先提交者胜，写写冲突必 abort），建模 Begin/Commit（带 FCW 检测）/Abort。
-- `Membership_buggy.tla` / `WALRecovery_buggy.tla` / `SITransaction_buggy.tla`（**三份负向用例**：分别放宽单步约束 / commit-before-flush / 跳过 FCW 检测）：CI/脚本期望其触发对应不变量违例，证明规约确实在盯这些铁律（敏感性）。
-- `SPEC_IMPL_MAP.md`（**字段级对照文档**：把每条规约的变量/动作/不变量逐项对应到生产源码，并标注 `pks-distributed` 盲区与 `election.rs` 覆盖缝隙）。
+- `ElectionPreVote.tla`（**Pre-Vote 选举安全**，对应 `crates/pks-distributed/src/election.rs::start_election` + `src/replication/election.rs::pre_vote`）：`NoStaleTermInflation`（任期被抬高 ⟹ 必来自日志足够新的候选人）+ `StaleCannotReachQuorum`（陈旧候选人只得 1 票 < 多数派）。证明 P3 防捣乱服务器的核心保证：**陈旧孤立节点无法抬高任期、无法打断健康 Leader**。
+- 负向用例（放宽约束 / 展示缝隙，CI/脚本期望其触发对应不变量违例）：`Membership_buggy.tla`（放宽 ±2）、`WALRecovery_buggy.tla`（commit-before-flush）、`SITransaction_buggy.tla`（跳过 FCW）、`ElectionPreVote_buggy.tla`（去掉 pre-vote 门禁）、`ElectionPreVote_hole.tla`（**形式化展示生产缝隙**：pre_vote 条件3 简化）。
+- `SPEC_IMPL_MAP.md`（**字段级对照文档**：把每条规约的变量/动作/不变量逐项对应到生产源码，并记录 `election.rs` pre-vote 条件3 的形式化缝隙 §5.1）。
 
 **TLC 实跑结果（本地 Zulu JDK 17 + tla2tools.jar，CI 同款）：**
 
@@ -208,23 +209,28 @@ no-op 已提交、隐式追认其前条目）时服务 → history 必然线性�
 | `WALRecovery_buggy`（负向） | `LSNBound=3` / 放开 commit-before-flush | ❌ `WALDurability` 被违反 | 触发违例 |
 | `SITransaction` | `Keys={k1}` / `TidBound=4` / `TsBound=5` | ✅ No error found | 小状态空间（秒级） |
 | `SITransaction_buggy`（负向） | 同上 / 跳过 FCW 检测 | ❌ `NoWriteWriteConflict` 被违反 | 触发违例 |
+| `ElectionPreVote` | 3 节点 / `TermBound=3` | ✅ No error found | 26 distinct states |
+| `ElectionPreVote_buggy`（负向） | 同上 / 去掉 pre-vote 门禁 | ❌ `NoStaleTermInflation` 被违反 | 触发违例 |
+| `ElectionPreVote_hole`（负向/缝隙） | 同上 / 已更新日志但被分区 | ❌ `NoDisruptionWhenLeaderHealthy` 被违反 | 触发违例 |
 
-> 三个**不安全/负向**变体均被 TLC 抓到违例 —— 证明规约**确实在验证目标性质**（不是空跑）。
+> 五个**负向用例**（连同 LeaderLease 反例配置）均被 TLC 抓到违例 —— 证明规约**确实在验证目标性质**（不是空跑）。负向测试的通过条件是**真的看到 TLC 的 `is violated`**（`run-tlaplus.sh` 已加固，避免把“配置写错不变量名 / 模块解析失败”误判为抓到违例）。
 
 模型检查过程暴露并修正了三处真实协议坑（与 `raft.rs` 的 seed-2/34/38 同源）：
 1. `votedFor` 崩溃恢复后必须持久化（否则同任期改投 → 双 Leader，选举安全违例）；
 2. 选票必须绑定任期（`BecomeLeader` 仅统计本任期选票，杜绝跨任期借票）；
 3. `LeaderAppend` 需有日志长度上限（否则状态空间无限 + `EntrySeq` 越界）。
 
-> ⚠️ **`pks-distributed` 盲区已部分闭合（P0 结论 + 本轮动作）**：生产共识路径 `crates/pks-distributed`（`election.rs` / `leader_lease.rs` / `membership.rs`）是**独立实现**，**不**复用 `pks-deterministic-sim/src/raft.rs`（`Cargo.toml` 无后者依赖）。本轮已做两件事闭合盲区：① **字段级对照文档 `SPEC_IMPL_MAP.md`**（把 `LeaderLease`/`Membership`/`WALRecovery`/`SITransaction` 逐项对应到生产源码）；② **路径触发护栏**（CI 的 `paths` 已含这些生产源码文件，改动即自动重跑对应规约）。唯一残留缝隙是 `election.rs` 的 **Pre-Vote 阶段未被任何规约建模**（见 `SPEC_IMPL_MAP.md` §5）：`RaftMultiSlot` 在仿真层证明 `ElectionSafety`/`StateMachineSafety` 通过，但 pre-vote 逻辑若有 bug 无法捕获，列为 P3 候选。
+> ⚠️ **`pks-distributed` 盲区已闭合（P0 结论 + 本轮动作）**：生产共识路径 `crates/pks-distributed`（`election.rs` / `leader_lease.rs` / `membership.rs`）是**独立实现**，**不**复用 `pks-deterministic-sim/src/raft.rs`（`Cargo.toml` 无后者依赖）。已用三层手段对齐：① **字段级对照文档 `SPEC_IMPL_MAP.md`**（把 `LeaderLease`/`Membership`/`WALRecovery`/`SITransaction`/`ElectionPreVote` 逐项对应到生产源码）；② **路径触发护栏**（CI 的 `paths` 含这些生产源码文件，含 `replication/election.rs`，改动即自动重跑规约）；③ **Dedicated 选举规约 `ElectionPreVote.tla`** —— 显式建模了此前未被任何规约覆盖的 **P3 Pre-Vote 阶段**。
+>
+> ⚠️ **一个由形式化发现、尚待拍板的实现项**：`replication/election.rs::pre_vote` 条件3 是简化版（只判 `role != Leader`，注释却写「heartbeat 在窗口内则拒绝」），故**日志已更新但被分区**的节点仍可通过 pre-vote 抬高任期、逼健康 Leader 退位（**可用性扰动窗口，非安全违例**）。`ElectionPreVote_hole.tla` 已形式化展示该缝隙，修复方向见 `SPEC_IMPL_MAP.md` §5.1。
 
 **接入方式（已全部落地）：**
 
-- CI：`.github/workflows/formal-verification.yml` —— 改 `docs/formal-verification/**` 或生产源码（`leader_lease.rs` / `membership.rs` / `election.rs` / `wal.rs` / `transaction.rs`）时推/PR 自动跑；外加每周一 UTC 06:00 周期复验 + 手动触发（跑 6 安全规约 + 3 负向用例）。
+- CI：`.github/workflows/formal-verification.yml` —— 改 `docs/formal-verification/**`、`scripts/run-tlaplus.sh` 或生产源码（`leader_lease.rs` / `membership.rs` / `election.rs` / `replication/election.rs` / `wal.rs` / `transaction.rs`）时推/PR 自动跑；外加每周一 UTC 06:00 周期复验 + 手动触发。**CI 直接调用 `bash scripts/run-tlaplus.sh`**（本地与 CI 单一可信来源，跑 7 安全规约 + 5 负向用例，含负向测试加固）。
 - 本地一键：`scripts/run-tlaplus.sh`（无 Java 时自动下 Zulu JDK 17 + tla2tools.jar）/ `scripts/run-tlaplus.ps1`（Windows 原生）；不带参跑全部，带 `SpecName` 跑单个，带 `--negative SpecName` 跑负向用例（大小写=模块名）。
 - 注：`LogBound=3`/`TermBound=3` 会把状态空间推到数千万级（实测 >2300 万仍在增长）；CI/本地默认用 `2/2` 保分钟级，要更强证明可在 `.cfg` 上调高。`WALRecovery`/`SITransaction` 状态空间很小（秒级）。
 
-后续路线（plan41 §8 既定 + 本轮扩展）：把字段级对照做成自动化漂移检测（nightly 比对规约常量与实现 `majority()` 等）；补 `election.rs` 的 Pre-Vote 规约（P3）；并补 Liveness 属性（`Termination`/`LeaderElection`）；在更大 `LogBound`/`TermBound`/`LSNBound` 上复验以强化证明。
+后续路线（plan41 §8 既定 + 本轮扩展）：把字段级对照做成自动化漂移检测（nightly 比对规约常量与实现 `majority()` 等）；补 Liveness 属性（`Termination`/`LeaderElection`）；在更大 `LogBound`/`TermBound`/`LSNBound` 上复验以强化证明；**待拍板**：是否按 `SPEC_IMPL_MAP.md` §5.1 修复 `pre_vote` 条件3（补「heartbeat 在窗口内则拒绝」），修复后 `ElectionPreVote_hole` 可转正为期望 `No error`。
 
 ---
 
@@ -313,6 +319,8 @@ fn test_cache_insert_retrieves_value() {
 - [x] TLA+ 扩为多 log 槽全 Raft（`RaftMultiSlot.tla`）+ 进 CI（`.github/workflows/formal-verification.yml`，TLC 实跑通过）✅
 - [x] TLA+ 扩至 Lease 读安全（`LeaderLease.tla` ↔ `pks-distributed/leader_lease.rs`）+ 单步成员变更（`Membership.tla` ↔ `pks-distributed/membership.rs`）+ 负向敏感性用例（`Membership_buggy.tla`），全部进 CI + 本地一键脚本（`scripts/run-tlaplus.sh`/`.ps1`）✅
 - [x] TLA+ 再扩至 WAL 崩溃恢复持久性（`WALRecovery.tla` ↔ `pks-common/wal.rs` 契约 + storage 恢复协议）+ 快照隔离提交安全（`SITransaction.tla` ↔ `pks-common/transaction.rs` 时间戳契约 + 并发控制层），各配负向敏感性用例（`WALRecovery_buggy.tla`/`SITransaction_buggy.tla`），全部进 CI + 脚本✅
+- [x] TLA+ 补 **Pre-Vote 选举安全**（`ElectionPreVote.tla` ↔ `pks-distributed/election.rs` + `replication/election.rs`），配负向用例 `ElectionPreVote_buggy`（去门禁）与 `ElectionPreVote_hole`（**形式化展示 pre_vote 条件3 简化缝隙**）；同时补 `SPEC_IMPL_MAP.md` §5 字段级对照与 §5.1 缝隙记录✅
+- [ ] **待拍板**：是否按 `SPEC_IMPL_MAP.md` §5.1 修复 `pre_vote` 条件3（补「heartbeat 在窗口内则拒绝」），修复后 `ElectionPreVote_hole` 转正为期望 `No error`
 - [x] `pks-distributed` 盲区闭合：`SPEC_IMPL_MAP.md` 字段级对照文档 + CI 生产源码路径触发护栏（改 `leader_lease.rs`/`membership.rs`/`election.rs`/`wal.rs`/`transaction.rs` 即重跑对应规约）✅
 - [x] 变异测试接入 CI（`.github/workflows/mutation-testing.yml` nightly + 手动，跑 `scripts/run-mutants-pilot.sh`）✅
 

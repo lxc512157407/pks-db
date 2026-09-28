@@ -80,12 +80,19 @@ function Run-Negative-Spec([string]$Name) {
     Copy-Item (Join-Path $SPEC_DIR $tla) $work
     Copy-Item (Join-Path $SPEC_DIR $cfg) $work
     Write-Host "===== TLC (负向, 期望违例): $Name ====="
-    & $JAVA_BIN -Xmx3g -XX:+UseParallelGC -jar $JAR -workers auto -fp 128 (Join-Path $work $tla)
+    $out = Join-Path $work 'tlc.out'
+    & $JAVA_BIN -Xmx3g -XX:+UseParallelGC -jar $JAR -workers auto -fp 128 (Join-Path $work $tla) *> $out
     $rc = $LASTEXITCODE
+    # 必须真的看到 “is violated” 才算通过——否则配置写错不变量名 / 模块解析失败也会退出非 0 而被误判为“抓到违例”。
+    $violated = Select-String -Path $out -SimpleMatch 'is violated' -Quiet
+    Get-Content $out | Write-Host
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue   # 临时目录仅做卫生清理；Windows 下 TLC 刚写的 trace 文件可能暂锁，忽略删除失败
-    if ($rc -ne 0) {
+    if ($rc -ne 0 -and $violated) {
         Write-Host ":: 负向测试按预期触发违例（规约敏感性 OK）"
         return 0
+    } elseif ($rc -ne 0) {
+        Write-Error "负向测试退出非 0 但未见不变量违例（疑为规约/配置错误，而非预期违例）: $Name"
+        return 1
     } else {
         Write-Error "负向测试未触发违例，规约可能已失效: $Name"
         return 1
@@ -105,7 +112,10 @@ if ($args.Count -ge 1) {
     Run-Spec 'Membership'
     Run-Spec 'WALRecovery'
     Run-Spec 'SITransaction'
+    Run-Spec 'ElectionPreVote'
     Run-Negative-Spec 'Membership_buggy'
     Run-Negative-Spec 'WALRecovery_buggy'
     Run-Negative-Spec 'SITransaction_buggy'
+    Run-Negative-Spec 'ElectionPreVote_buggy'
+    Run-Negative-Spec 'ElectionPreVote_hole'
 }
