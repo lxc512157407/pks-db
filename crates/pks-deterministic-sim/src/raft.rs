@@ -896,6 +896,70 @@ mod raft_tests {
         assert!(ok_count >= 5, "成功操作过少：{ok_count}，trace:\n{}", render_trace(&h));
     }
 
+    /// 多节点 Jepsen 式线性一致验证（桥接仓库待办"多节点 Jepsen ⏳"，参考模型层）。
+    ///
+    /// 把 `RaftSimulator` 从默认 3 节点扩到 **5 节点**（多数派=3），在更高强度的
+    /// 并发分区/崩溃/恢复故障注入下，跨多随机种子采样客户端历史，用独立的
+    /// `LinearizabilityChecker`（Wing & Gong）对**完整历史**做线性化判定。
+    /// 这是 Jepsen 范式在参考模型层的实现：history → 线性化检查器，故障由 nemesis 注入。
+    ///
+    /// 与 3 节点测试的区别：5 节点容错更强（可同时丢 2 节点），能暴露 3 节点下
+    /// 触发不到的多数派/选举交互；同时确认"扩节点数"本身不破坏线性一致。
+    ///
+    /// 性质断言只针对"成功操作"（`check` 内部已过滤 `ok`），但本测试额外记录每个种子的
+    /// 成功操作数并要求非空下限，避免"history 全 FAIL → 平凡线性化"的假绿。
+    #[test]
+    fn raft_multinode_jepsen_linearizable() {
+        let mut lin_failures: Vec<(u64, usize, String)> = Vec::new();
+        let mut min_ok: usize = usize::MAX;
+        let mut total_ok: usize = 0;
+        const SEEDS: u64 = 128;
+        for seed in 0u64..SEEDS {
+            let cfg = RaftScenarioConfig {
+                seed,
+                nodes: 5,
+                num_client_ops: 14,
+                ticks: 300,
+                election_timeout: 5,
+                fresh_ticks: 3,
+                // 偶发故障（不是持续故障）：崩溃概率低、恢复快，使集群在故障间隙仍能
+                // 选出新鲜 Leader 并推进提交——这正是真实 Raft 在随机超时下的"最终"活性。
+                // 若调得过于激进，集群长期无 Leader，历史为空 → 平凡线性化（假绿），
+                // 由下方 min_ok 下限拦截。
+                partition_prob: 0.10,
+                partition_steps: 3,
+                crash_prob: 0.02,
+                recover_prob: 0.20,
+            };
+            let history = RaftSimulator::run_raft_scenario(&cfg).history;
+            let ok_count = history.iter().filter(|o| o.ok).count();
+            total_ok += ok_count;
+            if ok_count < min_ok {
+                min_ok = ok_count;
+            }
+            if !LinearizabilityChecker::check(&history) {
+                lin_failures.push((seed, ok_count, render_trace(&history)));
+            }
+        }
+        assert!(
+            lin_failures.is_empty(),
+            "多节点(5) Jepsen 线性一致违例：{}/{} 种子失败；首个失败种子 trace:\n{}",
+            lin_failures.len(),
+            SEEDS,
+            lin_failures.first().map(|(_, _, t)| t.as_str()).unwrap_or("")
+        );
+        assert!(
+            min_ok >= 4,
+            "多节点(5) Jepsen 成功操作数下限过低（min_ok={min_ok}），性质判定可能平凡；\
+             检查 nemesis 是否过于激进导致集群长期无 Leader",
+            min_ok = min_ok
+        );
+        println!(
+            "raft_multinode_jepsen_linearizable 通过: {} 种子全线性化；成功操作合计 {}（平均 {:.1}），最少 {}",
+            SEEDS, total_ok, total_ok as f64 / SEEDS as f64, min_ok
+        );
+    }
+
     /// 实现侧 Liveness 活性桥（桥接 SPEC_IMPL_MAP §7 的 ⚠️ 建模抽象）。
     ///
     /// TLA+ `RaftMultiSlot_live` 证明了：在"可靠时序假设"下

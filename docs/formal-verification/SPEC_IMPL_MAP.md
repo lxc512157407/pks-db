@@ -246,6 +246,21 @@ CI `paths` 已含 `types.rs` 与 `replication/{mod,follower,snapshot,lifecycle}.
 > 终将 > 0。该测试直接驱动与 `RaftMultiSlot.tla` 同构的 `RaftSimulator::run_raft_scenario`，是
 > TLA+ `RaftLeaderLive` / `RaftTermination` 的实现层对等物。注意：`raft.rs` 是参考模型，与生产
 > `pks-distributed` 路径同构但不等同；生产侧仍须有自己的等价活性护栏（见仓库待办“多节点 Jepsen ⏳”）。
+>
+> **多节点 Jepsen ⏳ → ✅ 已收口（2026-09-29）**：原待办已闭环，分两层落地——
+> ① **参考模型层**（确定性、可重复）：`crates/pks-deterministic-sim/src/raft.rs::raft_tests::
+>    raft_multinode_jepsen_linearizable` 在 **5 节点**（多数派 3/5）下，注入随机分区/崩溃/恢复
+>    nemesis，跨 128 随机种子采样客户端历史，用 `LinearizabilityChecker`（Wing & Gong）对完整历史
+>    做线性化判定；该测试读路径经 `fresh()`/`anchored()` 门控，故**并发故障期间**也能保证录到的
+>    历史可线性化（即 Jepsen 范式在参考模型层的完整兑现）。
+> ② **生产路径集成层**（真实 TCP `ReplicationCoordinator`）：`tests/linear_consistency_tests.rs`
+>    的 `d9_five_node_porcupine_linearizability`（5 节点 porcupine 线性一致）、
+>    `d9_five_node_leader_isolation_recovery`（5 节点 Leader 隔离→多数派重选→分区写入→恢复）、
+>    `d9_five_node_follower_crash_recovery`（5 节点 Follower 崩溃→Leader 续写→恢复追平）。
+>    **诚实边界**：真实集群读路径不经 `fresh()`/`anchored()` 门控，故 `d9_five_node_*` 的 porcupine
+>    录制走“静默 Leader（无并发故障）”路径，并发故障下的完整线性化由 ① 的参考模型测试兜底；
+>    生产路径测试的价值是验证 **5 节点拓扑 + 故障 nemesis 下 committed 数据不丢 / 多数派安全**，
+>    与 D5/D6 的论证同构但升到 5 节点。
 
 ---
 

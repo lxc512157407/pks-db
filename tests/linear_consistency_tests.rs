@@ -483,6 +483,24 @@ struct ReadableCluster {
     _servers: (TcpServer, TcpServer, TcpServer),
 }
 
+/// 把 `ReplicationCoordinator` 包成 RPC 请求处理函数（供 TcpServer 复用）。
+/// 处理三类 Raft RPC：AppendEntries / RequestVote / InstallSnapshot。
+fn make_handler(
+    coord: Arc<ReplicationCoordinator>,
+) -> Arc<dyn Fn(RpcRequest) -> RpcResponse + Send + Sync> {
+    Arc::new(move |req: RpcRequest| match req {
+        RpcRequest::AppendEntries(r) => RpcResponse::AppendEntries(coord.handle_append_entries(r)),
+        RpcRequest::RequestVote(r) => RpcResponse::RequestVote(RequestVoteResponse {
+            shard_id: r.shard_id,
+            term: r.term,
+            vote_granted: coord.try_vote(r.candidate_id, r.term, r.last_log_index, r.last_log_term),
+        }),
+        RpcRequest::InstallSnapshot(r) => {
+            RpcResponse::InstallSnapshot(coord.handle_install_snapshot(r))
+        }
+    }) as Arc<dyn Fn(RpcRequest) -> RpcResponse + Send + Sync>
+}
+
 fn build_readable_cluster(port_base: u16) -> ReadableCluster {
     let storage1 = Arc::new(ReadableStorage::new());
     let storage2 = Arc::new(ReadableStorage::new());
@@ -587,33 +605,9 @@ fn build_readable_cluster(port_base: u16) -> ReadableCluster {
         .write()
         .insert(NodeId::new(2), ("127.0.0.1".into(), port2));
 
-    let make_handler = |coord: Arc<ReplicationCoordinator>| {
-        Arc::new(move |req: RpcRequest| match req {
-            RpcRequest::AppendEntries(r) => {
-                RpcResponse::AppendEntries(coord.handle_append_entries(r))
-            }
-            RpcRequest::RequestVote(r) => RpcResponse::RequestVote(RequestVoteResponse {
-                shard_id: r.shard_id,
-                term: r.term,
-                vote_granted: coord.try_vote(
-                    r.candidate_id,
-                    r.term,
-                    r.last_log_index,
-                    r.last_log_term,
-                ),
-            }),
-            RpcRequest::InstallSnapshot(r) => {
-                RpcResponse::InstallSnapshot(coord.handle_install_snapshot(r))
-            }
-        }) as Arc<dyn Fn(RpcRequest) -> RpcResponse + Send + Sync>
-    };
-
-    let c1_h = c1.clone();
-    let s1 = TcpServer::start(port1, make_handler(c1_h));
-    let c2_h = c2.clone();
-    let s2 = TcpServer::start(port2, make_handler(c2_h));
-    let c3_h = c3.clone();
-    let s3 = TcpServer::start(port3, make_handler(c3_h));
+    let s1 = TcpServer::start(port1, make_handler(c1.clone()));
+    let s2 = TcpServer::start(port2, make_handler(c2.clone()));
+    let s3 = TcpServer::start(port3, make_handler(c3.clone()));
 
     // 等待服务器就绪
     thread::sleep(Duration::from_millis(200));
@@ -644,6 +638,98 @@ fn make_insert_entry(lsn: u64, table: &str, key: i64, values: Vec<CompactValue>)
         key,
         data,
     )
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// 通用 N 节点可读 TCP 集群（D9 多节点扩展 / 5 节点 chaos 用）
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+/// 通用 N 节点集群句柄（下标 0..n 对应 node 1..=n）。
+#[allow(dead_code)]
+struct ReadableClusterN {
+    coords: Vec<Arc<ReplicationCoordinator>>,
+    storages: Vec<Arc<ReadableStorage>>,
+    transports: Vec<Arc<TcpTestTransport>>,
+    node_ids: Vec<NodeId>,
+    _servers: Vec<TcpServer>,
+}
+
+/// 构造 N 节点真实 TCP 集群，复用 ReadableStorage / TcpTestTransport / TcpServer / make_handler。
+/// `ClusterConfig::three_node` 内部会把 node_count 覆盖为传入地址数，故 N 节点可用。
+fn build_readable_cluster_n(n: u64, port_base: u16) -> ReadableClusterN {
+    assert!(n >= 1, "节点数必须 ≥ 1");
+    let mut storages: Vec<Arc<ReadableStorage>> = Vec::with_capacity(n as usize);
+    let mut hlcs: Vec<Arc<HlcClock>> = Vec::with_capacity(n as usize);
+    let mut peers: Vec<Arc<RwLock<std::collections::HashMap<NodeId, (String, u16)>>>> =
+        Vec::with_capacity(n as usize);
+    let mut transports: Vec<Arc<TcpTestTransport>> = Vec::with_capacity(n as usize);
+    let mut coords: Vec<Arc<ReplicationCoordinator>> = Vec::with_capacity(n as usize);
+    let mut addrs: Vec<NodeAddr> = Vec::with_capacity(n as usize);
+    let mut servers: Vec<TcpServer> = Vec::with_capacity(n as usize);
+
+    for i in 0..n {
+        let id = i + 1;
+        storages.push(Arc::new(ReadableStorage::new()));
+        hlcs.push(Arc::new(HlcClock::new(NodeId::new(id))));
+        peers.push(Arc::new(RwLock::new(std::collections::HashMap::new())));
+    }
+    for i in 0..n {
+        let id = i + 1;
+        let port = port_base + i as u16;
+        addrs.push(NodeAddr {
+            id: NodeId::new(id),
+            rpc_addr: format!("127.0.0.1:{}", port).parse().unwrap(),
+            internal_addr: None,
+            rack_id: None,
+        });
+    }
+    for i in 0..n {
+        let id = i + 1;
+        transports.push(Arc::new(TcpTestTransport {
+            _local_id: NodeId::new(id),
+            peers: peers[i as usize].clone(),
+            failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }));
+    }
+    for i in 0..n {
+        let id = i + 1;
+        let sm = Arc::new(PksDbStateMachine::new(
+            storages[i as usize].clone() as Arc<dyn StorageBackend>,
+        ));
+        let cfg = ClusterConfig::three_node(id, addrs.clone());
+        coords.push(Arc::new(ReplicationCoordinator::new(
+            cfg,
+            transports[i as usize].clone(),
+            sm,
+            hlcs[i as usize].clone(),
+        )));
+    }
+    // 填充各节点对等路由表（全互连）
+    for i in 0..n {
+        for j in 0..n {
+            if i == j {
+                continue;
+            }
+            let jport = port_base + j as u16;
+            peers[i as usize]
+                .write()
+                .insert(NodeId::new(j + 1), ("127.0.0.1".into(), jport));
+        }
+    }
+    // 启动各节点 TCP 服务
+    for i in 0..n {
+        let port = port_base + i as u16;
+        servers.push(TcpServer::start(port, make_handler(coords[i as usize].clone())));
+    }
+    thread::sleep(Duration::from_millis(200));
+
+    ReadableClusterN {
+        coords,
+        storages,
+        transports,
+        node_ids: (1..=n).map(NodeId::new).collect(),
+        _servers: servers,
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════
@@ -1434,5 +1520,265 @@ fn d9_porcupine_linearizability_on_three_node_cluster() {
     println!(
         "D9 通过: porcupine 检查器判定三节点集群 {} 条并发读写历史 Linearizable",
         history.len()
+    );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// D9 — 多节点（5 节点）扩展：porcupine 线性一致 + 故障 nemesis（收口"多节点 Jepsen ⏳"）
+// ═══════════════════════════════════════════════════════════════════════════════════
+//
+// 说明（诚实边界，对齐 SPEC_IMPL_MAP §7）：
+// 真实 TCP 集群的读路径不经 Raft "新鲜度/锚定" 门控（参考模型层
+// `pks-deterministic-sim::raft` 的 `fresh()`/`anchored()` 才有），故**并发分区期间**
+// 对真实集群做 porcupine 录制会录到"读到旧 Leader 已回退的值"这类**看似**违例。
+// 因此：
+//   (a) D9-5a 在"静默 Leader（node1 固定、无并发故障）"路径上跑 5 节点 porcupine
+//       —— 直接收口 D9 的"三节点 → 多节点"跨越（多数派 3/5）。
+//   (b) D9-5b / D9-5c 在 5 节点上注入**分区 / 崩溃** nemesis，用 D5/D6 风格的
+//       "手动选主 + 恢复"断言 committed 数据不丢——收口"partition/crash nemesis"。
+//   (c) 并发故障下的完整线性化判定，由确定性参考模型 `raft_multinode_jepsen_linearizable`
+//       （pks-deterministic-sim，fresh/anchored 门控 + nemesis + Wing-Gong）兜底。
+
+/// D9-5a: 5 节点 porcupine 线性一致（多节点收口）。
+/// 5 客户端各 3 轮 × 3 op = 45 条（< MAX_HISTORY 60）。Leader 固定 node1，无并发故障，
+/// 走 Majority ack 全序化，porcupine 完备判定整条历史可线性化。
+#[test]
+fn d9_five_node_porcupine_linearizability() {
+    let cluster = build_readable_cluster_n(5, 21101);
+    cluster.coords[0].become_leader(1);
+    thread::sleep(Duration::from_millis(100));
+
+    const TABLE: &str = "porcupine_5node";
+    const CLIENTS: usize = 5;
+    const ROUNDS: usize = 3;
+
+    let recorder = Arc::new(Recorder::new());
+    let barrier = Arc::new(Barrier::new(CLIENTS));
+    let leader = cluster.coords[0].clone();
+    let storage = cluster.storages[0].clone();
+
+    let handles: Vec<_> = (0..CLIENTS)
+        .map(|tid| {
+            let leader = leader.clone();
+            let storage = storage.clone();
+            let recorder = recorder.clone();
+            let barrier = barrier.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                for i in 0..ROUNDS {
+                    // 写：唯一 key，Majority ack
+                    let key = (tid * 1000 + i) as i64;
+                    let val = key;
+                    let start = Instant::now();
+                    let entry = make_insert_entry(0, TABLE, key, vec![CompactValue::I64(val)]);
+                    let res = leader.replicate_batch(vec![entry], AckLevel::Majority);
+                    let end = Instant::now();
+                    assert!(res.is_ok(), "Majority 写 key={} 不应失败: {:?}", key, res.err());
+                    recorder.push(tid, start, end, KvOp::Insert { key, val }, KvOut::Ok);
+
+                    // 读自身（read-your-writes）
+                    let start = Instant::now();
+                    let got = storage.get_values(TABLE, key);
+                    let end = Instant::now();
+                    let out = match got.as_deref() {
+                        Some([CompactValue::I64(v)]) => KvOut::Value(*v),
+                        Some(_) => panic!("key={} 值形态异常: {:?}", key, got),
+                        None => KvOut::NotFound,
+                    };
+                    recorder.push(tid, start, end, KvOp::Read { key }, out);
+
+                    // 读邻居（交叉读，制造区间重叠）
+                    let peer_key = (((tid + 1) % CLIENTS) * 1000 + i) as i64;
+                    let start = Instant::now();
+                    let got = storage.get_values(TABLE, peer_key);
+                    let end = Instant::now();
+                    let out = match got.as_deref() {
+                        Some([CompactValue::I64(v)]) => KvOut::Value(*v),
+                        Some(_) => panic!("key={} 值形态异常: {:?}", peer_key, got),
+                        None => KvOut::NotFound,
+                    };
+                    recorder.push(tid, start, end, KvOp::Read { key: peer_key }, out);
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let history = recorder.snapshot();
+    assert_eq!(
+        history.len(),
+        CLIENTS * ROUNDS * 3,
+        "历史条数应为 {}（无丢录）",
+        CLIENTS * ROUNDS * 3
+    );
+
+    let verdict = porcupine::check(&history);
+    assert_eq!(
+        verdict,
+        Verdict::Linearizable,
+        "五节点集群混合历史必须可线性化（Wing-Gong 完备判定）；实际: {verdict:?}"
+    );
+
+    println!(
+        "D9-5a 通过: porcupine 判定五节点集群 {} 条并发读写历史 Linearizable",
+        history.len()
+    );
+}
+
+/// D9-5b: 5 节点分区 nemesis —— 隔离 Leader(node1)，多数派(4) 重选 node2 为 Leader 并继续写入。
+/// 镜像 D5 的分区安全论证，但从 3 节点升到 5 节点（多数派 3/5）。
+#[test]
+fn d9_five_node_leader_isolation_recovery() {
+    let cluster = build_readable_cluster_n(5, 21201);
+    cluster.coords[0].become_leader(1);
+    thread::sleep(Duration::from_millis(100));
+
+    const TABLE: &str = "five_partition_test";
+
+    // Leader(node1) 写入 key=1（5 节点全复制，Majority 成立）
+    let entry1 = make_insert_entry(0, TABLE, 1, vec![CompactValue::I64(111)]);
+    cluster
+        .coords[0]
+        .replicate_batch(vec![entry1], AckLevel::Majority)
+        .expect("key=1 写入应成功（Majority 复制）");
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        cluster.storages[0].get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)])
+    );
+
+    // 隔离 Leader（node1 出站不可达）→ 剩余 node2..5 共 4 节点构成多数派
+    cluster.transports[0].inject_failure();
+
+    // 多数派中 node2 发起选举（term=2）
+    cluster.coords[1].become_candidate(2);
+    let vote_req = RequestVoteRequest {
+        shard_id: 0,
+        term: 2,
+        candidate_id: NodeId::new(2),
+        last_log_index: cluster.coords[1].next_log_index().saturating_sub(1),
+        last_log_term: 1,
+        pre_vote: false,
+    };
+    let votes = cluster.coords[1].broadcast_request_vote(&vote_req);
+    assert!(
+        votes >= 3,
+        "5 节点隔离 1 个 Leader 后，多数派(4) 应能选出新 Leader，实际 votes={votes}"
+    );
+    cluster.coords[1].become_leader(2);
+    assert!(cluster.coords[1].is_leader(), "Node2 应成为新 Leader");
+
+    // 新 Leader 在分区期间写入 key=2（复制到 node3/4/5 即 Majority）
+    let entry2 = make_insert_entry(0, TABLE, 2, vec![CompactValue::I64(222)]);
+    cluster
+        .coords[1]
+        .replicate_batch(vec![entry2], AckLevel::Majority)
+        .expect("新 Leader 写入 key=2 应成功（复制到剩余多数派）");
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        cluster.storages[1].get_values(TABLE, 2),
+        Some(vec![CompactValue::I64(222)]),
+        "新 Leader Node2 应能读回 key=2"
+    );
+
+    // 恢复分区，旧 Leader step down
+    cluster.transports[0].recover();
+    cluster.coords[0].step_down_to_follower(2);
+    assert!(!cluster.coords[0].is_leader(), "旧 Leader Node1 应已 step down");
+    assert_eq!(cluster.coords[0].current_term(), 2, "旧 Leader 应感知到 term=2");
+
+    // 旧 Leader 的 committed key=1 不丢
+    assert_eq!(
+        cluster.storages[0].get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)]),
+        "旧 Leader Node1 的 key=1（committed）不应丢失"
+    );
+
+    println!(
+        "D9-5b 通过: 5 节点 Leader 隔离 → 多数派(4) 选举 → 分区写入 → 恢复 step down，安全保证成立"
+    );
+}
+
+/// D9-5c: 5 节点崩溃 nemesis —— Follower(node5) 崩溃期间 Leader 继续写入，恢复后日志追平。
+/// 镜像 D6 的崩溃-恢复论证，从 3 节点升到 5 节点（容错 2/5）。
+#[test]
+fn d9_five_node_follower_crash_recovery() {
+    let cluster = build_readable_cluster_n(5, 21301);
+    cluster.coords[0].become_leader(1);
+    thread::sleep(Duration::from_millis(100));
+
+    const TABLE: &str = "five_crash_test";
+
+    // 全集群复制 key=1（5 节点 Majority 成立）
+    let entry1 = make_insert_entry(0, TABLE, 1, vec![CompactValue::I64(111)]);
+    cluster
+        .coords[0]
+        .replicate_batch(vec![entry1], AckLevel::Majority)
+        .expect("key=1 写入应成功");
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        cluster.storages[0].get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)]),
+        "Leader 必须持有已提交的 key=1"
+    );
+    // 注意：Majority 复制只保证复制到多数派（3/5），不保证每个 follower 都拿到。
+    // node5 作为第 4 个 follower 可能滞后（与 D6 三节点"只有 1 个 follower 必被包含"不同），
+    // 故此处不断言 node5 崩溃前已持有 key=1——它的追平在恢复后由新写入触发（见下）。
+
+    // 崩溃 node5（最后一个 follower，下标 4）
+    cluster.transports[4].inject_failure();
+
+    // Leader 继续写入 key=2、key=3（node5 不可达，但 Majority(3) 仍成立）
+    let entry2 = make_insert_entry(0, TABLE, 2, vec![CompactValue::I64(222)]);
+    cluster
+        .coords[0]
+        .replicate_batch(vec![entry2], AckLevel::Majority)
+        .expect("key=2 在 node5 崩溃期间写入应成功");
+    thread::sleep(Duration::from_millis(150));
+    let entry3 = make_insert_entry(0, TABLE, 3, vec![CompactValue::I64(333)]);
+    cluster
+        .coords[0]
+        .replicate_batch(vec![entry3], AckLevel::Majority)
+        .expect("key=3 在 node5 崩溃期间写入应成功");
+    thread::sleep(Duration::from_millis(150));
+
+    assert_eq!(
+        cluster.storages[0].get_values(TABLE, 2),
+        Some(vec![CompactValue::I64(222)])
+    );
+    assert_eq!(
+        cluster.storages[0].get_values(TABLE, 3),
+        Some(vec![CompactValue::I64(333)])
+    );
+
+    // 恢复 node5：触发一次新写入，强制 Leader 把「完整已提交前缀」追平给 node5
+    // （idle 心跳不带新条目，不会推进滞后 follower 的全量追平）。
+    cluster.transports[4].recover();
+    thread::sleep(Duration::from_millis(100));
+    let entry99 = make_insert_entry(0, TABLE, 99, vec![CompactValue::I64(999)]);
+    cluster
+        .coords[0]
+        .replicate_batch(vec![entry99], AckLevel::Majority)
+        .expect("恢复后新写入 key=99 应成功（触发 node5 追平）");
+    thread::sleep(Duration::from_millis(300));
+    let _ = cluster.coords[0].send_heartbeat();
+    thread::sleep(Duration::from_millis(200));
+
+    // 恢复后的 node5 应追平得到：崩溃前已提交的 key=1，以及恢复后新提交的 key=99。
+    assert_eq!(
+        cluster.storages[4].get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)]),
+        "恢复后 node5 应追平得到崩溃前已提交的 key=1"
+    );
+    assert_eq!(
+        cluster.storages[4].get_values(TABLE, 99),
+        Some(vec![CompactValue::I64(999)]),
+        "恢复后 node5 应追平得到新提交的 key=99"
+    );
+
+    println!(
+        "D9-5c 通过: 5 节点 Follower 崩溃 → Leader 继续写入 → 恢复后追平，committed 数据不丢"
     );
 }
