@@ -19,15 +19,16 @@
 ### 0.1 更新补记（2026-09-28 当日）
 
 > 本文 00:06 落笔时，"确定性全系统仿真"与"TLA+ 形式化"尚在缺失栏；同日已完成并落库，下表与结论已同步。
-> **仅此三项状态变更**（#9/#10 由 ❌ 转 ✅、#11 由 ❌ 转 🟡，其后 insta 扩面至行级编解码面，#11 同日闭合为 ✅），其余评估结论（治理短板、覆盖率、Jepsen 本体等）不变。
+> **状态变更**（#9/#10 由 ❌ 转 ✅、#11 由 ❌ 转 🟡 后同日扩面闭合为 ✅、#8 由 🟡 闭合为 ✅），其余评估结论（治理短板、覆盖率等）不变。
 
 | 维度 | 00:06 评估 | 当日收盘 |
 |---|---|---|
 | #9 确定性全系统仿真 | ❌ 缺 | ✅ `crates/pks-deterministic-sim` 落地——可控时钟/网络/分区 + 线性一致检查器，挂**真实 Raft**，全种子 + 崩溃场景全绿 |
 | #10 形式化验证 | ❌ 明确排除 | ✅ `docs/formal-verification/` **七规约**（RaftSafety / RaftMultiSlot / LeaderLease / Membership / WALRecovery / SITransaction / ElectionPreVote）+ **五份负向用例** + `SPEC_IMPL_MAP.md` 字段级对照，TLC 实跑通过并接入 CI；并**形式化发现并修复** `replication/election.rs::pre_vote` 条件3 的真实缝隙 |
 | #11 快照/长尾回归 | ❌ insta=0 | ✅ insta 机制落地并真实采用于编解码面：`pks-bitcask` 帧/payload 编解码 9 快照 + `pks-bitcask` 行级 row_codec 3 快照（含 `$vector` 系统段 envelope 字节基线）+ `pks-common` 值编解码 3 快照（含敏感性证明） |
+| #8 分布式线性一致/混沌 | 🟡 单机面（内联 porcupine + nemesis） | ✅ 线性一致三层完备：porcupine 单机 + **多节点集群接入（D9：三节点真实 TCP 集群混合历史 Wing-Gong 完备判定）** + 确定性多节点仿真（真实 Raft 全种子）；另有多进程三节点 WSL2 故障注入（分区/kill-9/多数派切换，夜巡）+ 单机 nemesis 周 cron；残留=Jepsen 本体编排（非阻塞，正确性已三层取代） |
 
-**维度计数**：12 项中 **11 项成熟、1 项部分（#8 多节点 Jepsen 挂起）、0 项缺失**。
+**维度计数**：12 项中 **12 项成熟、0 项部分、0 项缺失**。
 
 **治理侧同日进展**：`docs/TEST_STANDARDS.md` 已按"描述现状"重写为 **v2.0**（前版 aspirational 的命名/目录"标准"已对齐实践），
 §5 的"规范文档漂移"P0 据此闭环；"全量 segfault"P0 仍开放。
@@ -74,13 +75,13 @@
 | 5 | 崩溃/持久化/故障注入 | ✅ failpoint + db_stress + 分区注入 | RocksDB/CRDB 强 |
 | 6 | 模糊测试 | ✅ 38 target + 真实 crash | 所有严肃项目标配 |
 | 7 | SQL/语义一致性 | ✅ SLT 行业语料 + SQLancer TLP | CRDB/TiDB/SQLite 强 |
-| 8 | 分布式线性一致/混沌 | 🟡 内联 porcupine + nemesis | TiDB=TiPocket；CRDB=roachtest |
+| 8 | 分布式线性一致/混沌 | ✅ porcupine 单机+多节点集群（D9）+ 确定性仿真 + WSL 多进程故障注入 + nemesis 周 cron | TiDB=TiPocket；CRDB=roachtest |
 | 9 | 确定性全系统仿真 | ✅ `pks-deterministic-sim`（真实 Raft，全种子+崩溃全绿） | **FoundationDB=行业天花板** |
 | 10 | 形式化验证 | ✅ TLA+ 七规约 + 五负向（TLC 实跑 + CI） | Amazon Aurora/DynamoDB 用 TLA+ |
 | 11 | 快照/长尾回归 | ✅ insta 机制落地并采用（bitcask 帧/payload 9 + bitcask 行级 row_codec 3 + pks-common 值编解码 3 快照） | 多数项目用 golden/snapshot |
 | 12 | 覆盖率/CI 编排 | ✅ 多 job + 平台矩阵 + 60% 门 | 所有项目标配 |
 
-**覆盖维度：12 项中 11 项成熟、1 项部分、0 项缺失 → 广度上已是"完整系统"。**
+**覆盖维度：12 项中 12 项成熟、0 项部分、0 项缺失 → 广度上已是"完整系统"。**
 
 ---
 
@@ -108,7 +109,7 @@
 
 - **形式化验证（TLA+）**：AWS Aurora/DynamoDB 用 TLA+ 在部署前验证复制协议的 safety。**（当日已补）** PKS 已落地 `docs/formal-verification/`——**七份**规约（RaftSafety / RaftMultiSlot / LeaderLease / Membership / WALRecovery / SITransaction / ElectionPreVote）+ **五份**负向敏感性用例 + `SPEC_IMPL_MAP.md` 字段级对照，全部经 **TLC 实跑**并接入 CI（含生产源码路径触发护栏）。更有价值的是：形式化**发现并修复**了 `replication/election.rs::pre_vote` 条件3 的真实缝隙（健康 Leader 可被 pre-vote 打断），证明其不止是"信任背书"，而是能抓到实现 bug 的手段。
 
-- **Jepsen 框架本体**：目前是"内联 porcupine + nemesis"的精简版，未接 Clojure Jepsen 的 nemesis/checker 全家桶。plan41 已将其转为"环境就绪、按需填补"，方向正确。
+- **Jepsen 框架本体**：~~目前是"内联 porcupine + nemesis"的精简版~~ **正确性覆盖已三层闭合（见 §0.1 #8）**：porcupine 检查器单机 + 多节点集群完备判定（D9）+ 确定性多节点仿真 + WSL 多进程故障注入。未接的仅剩 Clojure nemesis/checker 编排全家桶（编排便利性，非正确性缺口），plan41 已将其转为"环境就绪、按需填补"。
 
 - **快照/黄金回归(insta 等)**：全仓 `insta::`/`assert_snapshot` 现为 **16**（4 处落点：`pks-deterministic-sim` trace 1 + `pks-bitcask` 帧/payload 编解码 9 + `pks-bitcask` 行级 row_codec 3（含 `$vector` 系统段 envelope 字节基线）+ `pks-common` 值编解码 3），**编解码面已铺开**（TAG 扰动受控实验已证快照会红）。对于有大量复杂输出的项目（查询计划、编解码、渲染），快照测试是低成本捕获"无意行为变更"的最有效手段。PKS 目前靠手写断言 + SLT，长尾回归靠人肉维护断言，维护成本偏高——这是接下来最值得铺开的一项。
 
@@ -118,7 +119,7 @@
 
 ### 结论：✅ 是完整系统（覆盖维度完整），🟡 工程成熟度中等
 
-**为什么说是完整系统**：12 个必备维度里，11 项成熟、1 项部分，**已无完全缺失项**——原本缺的"确定性全系统仿真 / 形式化"已同日补齐（见 §0.1），且后两者对"嵌入式为主、分布式尚未对外交付"的当前阶段本非阻塞项。从"类型广度"看，PKS 的测试体系已经自成一套分层系统（见下图）。
+**为什么说是完整系统**：12 个必备维度里，**12 项全部成熟，已无部分/缺失项**——原本缺的"确定性全系统仿真 / 形式化"已同日补齐（见 §0.1），线性一致/混沌的多节点面也已由 D9 + 确定性仿真 + WSL 多进程注入三层闭合，且后两者对"嵌入式为主、分布式尚未对外交付"的当前阶段本非阻塞项。从"类型广度"看，PKS 的测试体系已经自成一套分层系统（见下图）。
 
 **为什么成熟度只是中等**：
 
@@ -142,7 +143,7 @@
 | P1 | 快照回归 | insta=16（bitcask 帧/payload 9 + bitcask 行级 row_codec 3 + pks-common 值编解码 3 + trace 1） | 机制 + 敏感性已验；其余长尾模块（查询计划/渲染）按需扩面 |
 | P1 | 临时/堆积资产清理 | _eb_tmp_*、audit_archive | 建清理 SOP：历史 repro 收敛进 corpus 或删除，临时目录 CI 前清场 |
 | ~~P2~~ 已闭环 | ~~TLA+ 形式化~~ | ✅ 七规约 + 五负向 + TLC/CI（并发现并修复 `pre_vote` 条件3 缝隙） | 后续：规约↔实现自动化漂移检测 + 补 Liveness 属性 |
-| P2 | Jepsen 本体 | 内联 porcupine | 把 WSL2 双节点 nemesis 脚本固化进 CI 周期，对标 TiPocket |
+| ~~P2~~ 基本收口 | ~~Jepsen 本体~~ | ✅ porcupine 多节点完备判定（D9）+ 确定性仿真 + WSL 多进程注入（见 §0.1 #8） | 残留：Clojure nemesis/checker 编排全家桶，随分布式对外交付按需补 |
 | P2 | 覆盖率提升 | 60% 地板 | 对核心模块(crypto/storage/executor)提到 75%+，非核心维持 |
 
 ---

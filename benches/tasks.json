@@ -513,6 +513,10 @@
           "command": "cargo test --features distributed --test wsl_three_node_tests -- --test-threads=1"
         },
         {
+          "label": "multinode_linearizability",
+          "command": "cargo test --features distributed --test linear_consistency_tests -- --test-threads=1"
+        },
+        {
           "label": "wsl_fault_injection",
           "command": "cargo test --features distributed --test wsl_fault_injection_tests -- --test-threads=1"
         },

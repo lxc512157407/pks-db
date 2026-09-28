@@ -41,6 +41,8 @@ jobs:
           # ── 夜巡任务挂载（benches/tasks.json）──
           grep -q '"label": "linearizability_checker"' benches/tasks.json \
             || { echo "::error::tasks.json 缺 linearizability_checker 夜巡任务（plan41 §9.1，plan42 重构失联先例 §9.7）"; fail=1; }
+          grep -q '"label": "multinode_linearizability"' benches/tasks.json \
+            || { echo "::error::tasks.json 缺 multinode_linearizability 夜巡任务（D9 porcupine 三节点集群判定，TEST_STANDARDS §9）"; fail=1; }
           grep -q '"label": "optimizer_plan_baseline"' benches/tasks.json \
             || { echo "::error::tasks.json 缺 optimizer_plan_baseline 夜巡任务（plan41 §9.2）"; fail=1; }
           grep -q '"label": "rbac_authz_invariants"' benches/tasks.json \
@@ -118,7 +120,7 @@ jobs:
               || { echo "::error::fuzz.yml 矩阵缺 $t（磁盘 target 未挂 CI）"; fail=1; }
           done
           # ── 资产文件本体存在（防任务指向已删文件）──
-          for f in tests/linearizability_checker_tests.rs tests/optimizer_plan_baseline_tests.rs \
+          for f in tests/linearizability_checker_tests.rs tests/linear_consistency_tests.rs tests/optimizer_plan_baseline_tests.rs \
                    tests/psycopg_e2e_tests.rs crates/pks-auth/tests/rbac_authz_invariants.rs \
                    fuzz/fuzz_targets/copy_rewrite_fuzz.rs; do
             test -f "$f" || { echo "::error::资产文件缺失：$f（任务在挂、文件已删——二选一收口）"; fail=1; }

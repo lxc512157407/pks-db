@@ -18,9 +18,9 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{RecvTimeoutError, Sender};
 use parking_lot::RwLock;
@@ -1328,4 +1328,111 @@ fn d8_repeated_partition_cycles() {
     }
 
     println!("D8 通过: 双分区分裂恢复（Node1 隔离→恢复→Node3 隔离→恢复），committed 数据全部存活");
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// D9 — porcupine 线性一致检查器接入多节点集群（差距 #8 收口：检查器不再只看单机）
+// ═══════════════════════════════════════════════════════════════════════════════════
+//
+/// 场景：三节点真实 TCP 集群（复用 build_readable_cluster），3 客户端线程并发执行
+/// 混合负载（写唯一 key + 读自身 key + 读邻居 key），客户端墙钟区间采集进 Recorder，
+/// 喂 Wing & Gong 区间回溯判定整条历史可线性化。
+///
+/// 与 D2（手写 read-your-writes 断言）的区别：D2 只验证特定不变式；D9 让
+/// **模型检查器**对全部交错做完备判定——写经 Leader Majority ack（Raft 全序化），
+/// 读走 Leader applied 状态，任何违反实时序的可见性都会被判 NotLinearizable。
+///
+/// 规模约束：porcupine MAX_HISTORY=60 → 3 客户端 × 6 轮 × 3 op = 54 条，留余量。
+
+#[path = "porcupine_checker.rs"]
+mod porcupine;
+
+use porcupine::{KvOp, KvOut, Recorder, Verdict};
+
+#[test]
+fn d9_porcupine_linearizability_on_three_node_cluster() {
+    let cluster = build_readable_cluster(21001);
+    cluster.coord1.become_leader(1);
+    thread::sleep(Duration::from_millis(100));
+
+    const TABLE: &str = "porcupine_multinode";
+    const CLIENTS: usize = 3;
+    const ROUNDS: usize = 6;
+
+    let recorder = Arc::new(Recorder::new());
+    let barrier = Arc::new(Barrier::new(CLIENTS));
+    let leader = cluster.coord1.clone();
+    let storage = cluster.storage1.clone();
+
+    let handles: Vec<_> = (0..CLIENTS)
+        .map(|tid| {
+            let leader = leader.clone();
+            let storage = storage.clone();
+            let recorder = recorder.clone();
+            let barrier = barrier.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                for i in 0..ROUNDS {
+                    // ── op1 写：唯一 key，Majority ack（Raft 全序化点）──
+                    let key = (tid * 1000 + i) as i64;
+                    let val = key; // 值 = key，模型简单且可自证
+                    let start = Instant::now();
+                    let entry = make_insert_entry(0, TABLE, key, vec![CompactValue::I64(val)]);
+                    let res = leader.replicate_batch(vec![entry], AckLevel::Majority);
+                    let end = Instant::now();
+                    assert!(res.is_ok(), "Majority 写 key={} 不应失败: {:?}", key, res.err());
+                    recorder.push(tid, start, end, KvOp::Insert { key, val }, KvOut::Ok);
+
+                    // ── op2 读自身 key（read-your-writes 面，必见 Value）──
+                    let start = Instant::now();
+                    let got = storage.get_values(TABLE, key);
+                    let end = Instant::now();
+                    let out = match got.as_deref() {
+                        Some([CompactValue::I64(v)]) => KvOut::Value(*v),
+                        Some(_) => panic!("key={} 值形态异常: {:?}", key, got),
+                        None => KvOut::NotFound,
+                    };
+                    recorder.push(tid, start, end, KvOp::Read { key }, out);
+
+                    // ── op3 读邻居线程的 key（交叉读，制造区间重叠）──
+                    // 邻居该 key 可能已提交（必见）/ 在途或未开始（NotFound 均合法），
+                    // 检查器负责判定任意交错下是否存在合法线性化点序。
+                    let peer_key = (((tid + 1) % CLIENTS) * 1000 + i) as i64;
+                    let start = Instant::now();
+                    let got = storage.get_values(TABLE, peer_key);
+                    let end = Instant::now();
+                    let out = match got.as_deref() {
+                        Some([CompactValue::I64(v)]) => KvOut::Value(*v),
+                        Some(_) => panic!("key={} 值形态异常: {:?}", peer_key, got),
+                        None => KvOut::NotFound,
+                    };
+                    recorder.push(tid, start, end, KvOp::Read { key: peer_key }, out);
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let history = recorder.snapshot();
+    assert_eq!(
+        history.len(),
+        CLIENTS * ROUNDS * 3,
+        "历史条数应为 {}（无丢录）",
+        CLIENTS * ROUNDS * 3
+    );
+
+    let verdict = porcupine::check(&history);
+    assert_eq!(
+        verdict,
+        Verdict::Linearizable,
+        "三节点集群混合历史必须可线性化（Wing-Gong 完备判定）；实际: {verdict:?}"
+    );
+
+    println!(
+        "D9 通过: porcupine 检查器判定三节点集群 {} 条并发读写历史 Linearizable",
+        history.len()
+    );
 }

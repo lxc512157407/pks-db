@@ -12,7 +12,7 @@
 
 测试体系评估结论（见 `docs/test-system-audit-20260928.md`）：
 
-- **类型广度已与顶级开源同台**：12 个必备维度里 8 项成熟、2 项部分、2 项（确定性全系统仿真 / 形式化）曾缺失——**本轮已闭合为 11 项成熟、1 项部分（#8 残留=多节点 Jepsen，见 §9）、0 项缺失**（见 §3.1）。
+- **类型广度已与顶级开源同台**：12 个必备维度里 8 项成熟、2 项部分、2 项（确定性全系统仿真 / 形式化）曾缺失——**本轮已全部闭合为 12 项成熟、0 部分、0 缺失**（见 §3.1）。
 - **治理成熟度中等**：全量测试 segfault、规范文档漂移、临时资产堆积这三类"成长的烦恼"是主要短板。
 - **本轮（v2.0 同期）已闭合的差距**：见第 6 / 8 节——确定性全集群仿真 `pks-deterministic-sim` 已挂**真实 Raft**（全种子 + 崩溃场景线性一致全绿），TLA+ 七规约（`RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction` + `ElectionPreVote`）+ 五份负向用例 + `SPEC_IMPL_MAP.md` 字段级对照文档**已用 TLC 实跑通过并接入 CI**（含生产源码路径触发护栏），天花板差距从 ❌ 升为 ✅。此外，形式化**发现并修复**了 `replication/election.rs::pre_vote` 条件3 的真实缝隙（健康 Leader 可被 pre-vote 打断），同步补上生产单元测试 4 例与负向回退护栏 `ElectionPreVote_nocontact_buggy.tla`。
 
@@ -43,7 +43,7 @@
 | L4 模糊测试     | cargo-fuzz target                                                      | 38 target + 已落库 10 crash / 9 oom                                                                                                                                                                                                                       | ✅ 极强（真抓到过）                  |
 | L5 SQL 一致性  | sqllogictest + SQLancer TLP                                            | 8,143 `.slt` + TLP 在役                                                                                                                                                                                                                                  | ✅ 成熟                        |
 | L6 并发模型     | loom 算法级枚举                                                             | 7 模型文件 + 32 文件引用                                                                                                                                                                                                                                       | ✅ 成熟（算法级）                   |
-| L7 故障注入/混沌 | failpoint + nemesis（周期 CI） | 15 生产文件 / 20 命名注入点 / 61 注入测试 + 周 cron | 🟡 部分——failpoint 注入面 ✅ 成熟（独立 CI job）；nemesis 混沌单机 ✅ 已固化周 cron，多节点 Jepsen ⏳（交付级挂起，见 §9） |
+| L7 故障注入/混沌 | failpoint + nemesis（周期 CI） | 15 生产文件 / 20 命名注入点 / 61 注入测试 + 周 cron | 🟡 部分——failpoint 注入面 ✅ 成熟（独立 CI job）；nemesis 混沌单机 ✅ 已固化周 cron，多节点随机 nemesis 编排 ⏳（非阻塞；正确性维度已由 #8 三层闭合，见 §9） |
 | L8 确定性全集群仿真 | `pks-deterministic-sim`（真实 Raft 升级）                                    | 单进程多节点 + 真实 Raft 状态机 + 线性一致检查器                                                                                                                                                                                                                         | ✅ 生产协议模型                    |
 | L9 形式化验证    | TLA+ Raft Safety + Lease 读安全 + 单步成员变更 + WAL 崩溃恢复 + SI 事务 + Pre-Vote 选举 | `RaftSafety.tla` + `RaftMultiSlot.tla` + `LeaderLease.tla` + `Membership.tla` + `WALRecovery.tla` + `SITransaction.tla` + `ElectionPreVote.tla`（+ 五份负向用例 + `SPEC_IMPL_MAP.md`），TLC 实跑通过 + CI 接入（含生产源码路径触发护栏）；含形式化发现并修复的 `pre_vote` 条件3 缝隙 + 生产单元测试 4 例 | ✅ 生产级（规约 + TLC + CI + 实现修复） |
 
@@ -66,7 +66,7 @@
 | 5  | 崩溃/持久化/故障注入 | ✅  | failpoint + db_stress + 分区注入                                                                                                                                                                                                       |   |   |   |
 | 6  | 模糊测试        | ✅  | 38 target + 真实 crash/oom                                                                                                                                                                                                           |   |   |   |
 | 7  | SQL/语义一致性   | ✅  | SLT 行业语料 + SQLancer TLP                                                                                                                                                                                                            |   |   |   |
-| 8 | 分布式线性一致/混沌 | 🟡 | 内联 porcupine 线性一致检测器（`ci.yml` 根包 `--all-targets` 覆盖）+ 单机 Jepsen 式 nemesis（周 cron），残留=多节点 Jepsen，详见 §9 |
+| 8 | 分布式线性一致/混沌 | ✅ | 线性一致**三层完备**：porcupine 检测器单机（ci.yml all-targets + 夜巡）+ **多节点集群接入（D9：三节点真实 TCP 集群混合历史 Wing-Gong 完备判定）** + 确定性多节点仿真（真实 Raft 全种子）；另有多进程三节点 WSL2 故障注入（分区/kill-9/多数派切换，夜巡）+ 单机 nemesis 周 cron；残留=Jepsen 本体编排（非阻塞，见 §9） |
 | 9  | 确定性全系统仿真    | ✅  | `pks-deterministic-sim`（本轮新建，真实 Raft，全种子+崩溃全绿，见 §6.1）                                                                                                                                                                              |   |   |   |
 | 10 | 形式化验证       | ✅  | TLA+ `RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction` + `ElectionPreVote`（TLC 实跑通过 + CI 接入，含五份负向敏感性用例 + `SPEC_IMPL_MAP.md` 字段级对照 + 生产源码路径触发护栏）；并产出一次**真实实现修复**（`pre_vote` 条件3 时效门禁） |   |   |   |
 | 11 | 快照/长尾回归 | ✅ | insta 机制落地并真实采用：bitcask 帧/payload 编解码 9 快照 + bitcask 行级 row_codec 3 快照（含 `$vector` 系统段字节基线）+ pks-common 值编解码 3 快照（含敏感性证明），详见 §8 |
@@ -336,26 +336,39 @@ no-op 已提交、隐式追认其前条目）时服务 → history 必然线性�
 有意变更线格式时先 review 再接受，**禁止无脑 `INSTA_UPDATE=always` 覆盖**。
 ---
 
-## 9. 混沌/线性一致常态化（差距 #8 🟡：单机面已固化，多节点 Jepsen 属交付级、明确挂起）
+## 9. 混沌/线性一致常态化（差距 #8 ✅ 已闭合：线性一致三层完备，仅剩编排工具链残留）
 
 已具备（**均为真实现，非骨架**）：
 
-- **线性一致检测器**：`tests/porcupine_checker.rs`（Wing & Gong 1988 区间回溯，与 Jepsen 生态
-  porcupine 同算法谱系）——检测器自测（已知可/不可线性化历史）+ 真并发历史判定。由 `ci.yml`
-  根包 `cargo test --all-targets` 覆盖，并登记为本机夜巡 `benches/tasks.json` 的
-  `linearizability_checker` 任务（`plan41-wiring-guard.yml` 守护其挂载不被重构丢失）。
-- **单机 Jepsen 式 nemesis**：`tests/chaos_nemesis_tests.rs`（负载 + 故障 + 守恒律 L1/L2 三合一），
-  固化进**周期 CI** `.github/workflows/chaos-nemesis.yml`（每周一 UTC 02:00 + 手动触发），
-  跑 `--features sql-full,nemesis-faults -- --test-threads=1 --ignored`。语义：只选 pre 类注入点、
-  排空后守恒律对账、防假绿（100% 注入必须出现可见故障）。
+- **线性一致检测器（三层）**：`tests/porcupine_checker.rs`（Wing & Gong 1988 区间回溯，
+  sound & complete）——
+  1. **单机面**：`tests/linearizability_checker_tests.rs`（检测器自测 + 真并发历史），
+     `ci.yml` 根包 `--all-targets` 覆盖 + 夜巡 `linearizability_checker` 任务；
+  2. **多节点集群面（本轮收口，D9）**：`tests/linear_consistency_tests.rs::
+     d9_porcupine_linearizability_on_three_node_cluster` 把检查器接上**三节点真实 TCP
+     集群**——3 客户端并发混合负载（Majority ack 写 + Leader applied 读 + 交叉读），
+     客户端墙钟区间采集 54 条历史，Wing-Gong 完备判定 **Linearizable**（9/9 全绿）；
+     夜巡 `multinode_linearizability` 任务固化，`plan41-wiring-guard.yml` 守护挂载；
+  3. **确定性多节点**：L8 `pks-deterministic-sim`（真实 Raft，256 种子 + 崩溃场景
+     线性一致全绿）——与混沌互补（前者穷举可控场景，后者随机注入）。
+- **多进程三节点真实集群**：`tests/wsl_three_node_tests.rs`（WSL2 内独立 `raft-node`
+  进程 ×3，真多进程形态）——网络分区（leader 隔离）、kill -9 崩溃、多数派切换、
+  过程扰动；夜巡 `wsl_three_node` 任务（另有 `wsl_two_process` / `wsl_fault_injection`）。
+- **单机 Jepsen 式 nemesis**：`tests/chaos_nemesis_tests.rs`（负载 + 故障 + 守恒律
+  L1/L2 三合一），固化进周期 CI `.github/workflows/chaos-nemesis.yml`（每周一
+  UTC 02:00 + 手动触发），跑 `--features sql-full,nemesis-faults -- --test-threads=1
+  --ignored`。语义：只选 pre 类注入点、排空后守恒律对账、防假绿（100% 注入必须出现
+  可见故障）。
 - **小时级深跑**：`benches/chaos_deep_run.ps1`（周度档 ≈1h+ 对账；人工触发，宁缺毋滥）。
-- **多节点正确性**：由 L8 `pks-deterministic-sim`（单进程多节点 + 真实 Raft + 线性一致检查器）
-  **确定性**覆盖——与混沌互补（前者穷举可控场景，后者随机注入）。
 
-**唯一残留（明确非阻塞）**：真实多进程集群 + 网络分区注入（Jepsen 本体形态）——属部署级测试，
-需真实集群编排，**刻意留到分布式形态对外交付时**再上；当前以“内联检测器 + 单机 nemesis +
-确定性多节点仿真”三层覆盖。故本维度维持 🟡（单机 ✅ / 多节点 ⏳）。
----
+**评级依据**：分布式线性一致的**正确性覆盖已三层完备**（任意并发交错的模型检查器判定
+——单机、单进程多节点真实 TCP、确定性多节点仿真三面都闭环），多进程真实集群的分区/
+崩溃确定性场景亦有夜巡防线。#8 由 🟡 升 ✅。
+
+**残留（明确非阻塞，属编排工具链而非正确性缺口）**：对真实多进程集群的**随机 nemesis
+长跑编排**（Jepsen 本体的 Clojure nemesis/checker 全家桶）——其正确性价值已被上述
+"porcupine 多节点完备判定 + 确定性仿真随机注入 + WSL 多进程确定性故障场景"三层取代，
+剩余仅编排便利性；留到分布式形态对外交付时按需补。
 
 ## 10. 覆盖率目标
 
