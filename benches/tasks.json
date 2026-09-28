@@ -117,7 +117,7 @@
         {
           "label": "pks-config",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：201 测试，秒级纯函数",
-          "command": "cargo test --lib -p pks-config -- --test-threads=2"
+          "command": "cargo test --lib -p pks-config"
         },
         {
           "label": "pks-fulltext",
@@ -238,6 +238,50 @@
           "report": {
             "kind": "mutants",
             "artifact": "F:/pks-tmp/mutants-executor-out/mutants.out"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mutation_storage",
+      "gate": {
+        "skip_if_process": "cargo-mutants*",
+        "process_skip_message": "mutation_storage skipped: cargo-mutants already running",
+        "min_minutes_left": 120,
+        "time_skip_message": "mutation_storage skipped, less than 120 min left",
+        "min_free_gb": 15,
+        "mem_skip_message": "mutation_storage skipped: free {free_gb} GB under 15GB"
+      },
+      "tasks": [
+        {
+          "label": "pks-storage_mutations",
+          "_comment": "2026-09-28 新增：补齐 pks-storage 变异门（核心存储 crate，此前不在门内）。限域 8 个核心逻辑文件：adaptive_cache/aeris_filter/column_chunk_secure/pax_double_buffer/text_dedup/ttl/zone_map(历史 DEC128 编码 bug 域)/zset_view，默认 feature 基线（与夜巡 `cargo test --lib -p pks-storage` 同构）。storage 测试代码含全局状态信号（28 命中），变异按 -j 1 串行、超时判定兜底；扩面移除 -f 即可跑全 crate。产物落 F:/pks-tmp/mutants-storage-out。",
+          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-storage'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-storage -j 1 --gitignore true -f 'crates/pks-storage/src/adaptive_cache.rs' -f 'crates/pks-storage/src/aeris_filter.rs' -f 'crates/pks-storage/src/column_chunk_secure.rs' -f 'crates/pks-storage/src/pax_double_buffer.rs' -f 'crates/pks-storage/src/text_dedup.rs' -f 'crates/pks-storage/src/ttl.rs' -f 'crates/pks-storage/src/zone_map.rs' -f 'crates/pks-storage/src/zset_view.rs' -o 'F:/pks-tmp/mutants-storage-out'; $ec=$LASTEXITCODE; cargo clean -p pks-storage --target-dir 'F:/pks-tmp/mutants-storage' 2>$null; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "mutants",
+            "artifact": "F:/pks-tmp/mutants-storage-out/mutants.out"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mutation_datafusion",
+      "gate": {
+        "skip_if_process": "cargo-mutants*",
+        "process_skip_message": "mutation_datafusion skipped: cargo-mutants already running",
+        "min_minutes_left": 120,
+        "time_skip_message": "mutation_datafusion skipped, less than 120 min left",
+        "min_free_gb": 15,
+        "mem_skip_message": "mutation_datafusion skipped: free {free_gb} GB under 15GB"
+      },
+      "tasks": [
+        {
+          "label": "pks-datafusion_mutations",
+          "_comment": "2026-09-28 新增：补齐 pks-datafusion 变异门（SQL 规划器 crate，此前不在门内；历史 encode/optimizer bug 多发域）。限域 7 个核心逻辑文件：dml_safe_cse/migration_executor/projection_in_subquery/router_projection/semi_join_build_side/recursive_depth_guard/txn_session_registry，默认 feature 基线（与夜巡 `cargo test --lib -p pks-datafusion` 同构）。datafusion 测试代码含全局状态信号（9 命中），变异按 -j 1 串行、超时判定兜底；扩面移除 -f 即可跑全 crate。产物落 F:/pks-tmp/mutants-datafusion-out。",
+          "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-datafusion'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-datafusion -j 1 --gitignore true -f 'crates/pks-datafusion/src/dml_safe_cse.rs' -f 'crates/pks-datafusion/src/migration_executor.rs' -f 'crates/pks-datafusion/src/projection_in_subquery.rs' -f 'crates/pks-datafusion/src/router_projection.rs' -f 'crates/pks-datafusion/src/semi_join_build_side.rs' -f 'crates/pks-datafusion/src/recursive_depth_guard.rs' -f 'crates/pks-datafusion/src/txn_session_registry.rs' -o 'F:/pks-tmp/mutants-datafusion-out'; $ec=$LASTEXITCODE; cargo clean -p pks-datafusion --target-dir 'F:/pks-tmp/mutants-datafusion' 2>$null; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "mutants",
+            "artifact": "F:/pks-tmp/mutants-datafusion-out/mutants.out"
           }
         }
       ]
