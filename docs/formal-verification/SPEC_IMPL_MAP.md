@@ -239,6 +239,13 @@ CI `paths` 已含 `types.rs` 与 `replication/{mod,follower,snapshot,lifecycle}.
 > **未对实现侧证明**这些抽象前提成立。要让该 Liveness 证明对生产有端到端意义，须补一项实现侧
 > 验证：在 `pks-distributed` 的确定性仿真/集成测试里断言“随机超时下终将选出唯一 Leader 并提交”
 > （即把 ⚠️ 抽象替换为可观测的端到端活性测试，见 `tests/three_node_cluster_tests.rs` 一类）。
+>
+> **桥的现状（2026-09-29 补）**：⚠️ 抽象现已在**参考模型层**被实现侧测试兜住——
+> `crates/pks-deterministic-sim/src/raft.rs::raft_tests::raft_liveness_under_random_timeouts`
+> 跨 256 个随机种子、随机化选举超时 + 随机分区/崩溃下断言（1）终将选出 Leader、（2）`commit_index`
+> 终将 > 0。该测试直接驱动与 `RaftMultiSlot.tla` 同构的 `RaftSimulator::run_raft_scenario`，是
+> TLA+ `RaftLeaderLive` / `RaftTermination` 的实现层对等物。注意：`raft.rs` 是参考模型，与生产
+> `pks-distributed` 路径同构但不等同；生产侧仍须有自己的等价活性护栏（见仓库待办“多节点 Jepsen ⏳”）。
 
 ---
 

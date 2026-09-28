@@ -233,10 +233,24 @@ fn majority(nodes: u64) -> usize {
 }
 
 /// 仿真器：驱动真实 Raft 集群 + 客户端负载 + 故障注入，产出 history。
+/// `run_raft_scenario` 的返回：除客户端 history 外，额外暴露集群级进度信号，
+/// 供 Liveness 活性断言使用（桥接 TLA+ `RaftLeaderLive` / `RaftTermination`）。
+#[derive(Clone, Debug)]
+pub struct RaftRunResult {
+    /// 客户端可见历史（与 `LinearizabilityChecker` 兼容）。
+    pub history: Vec<Op>,
+    /// 仿真期间是否曾选出过 Leader（对应 TLA+ `RaftLeaderLive` 的"终将出现 Leader"）。
+    pub leader_elected: bool,
+    /// 仿真期间观察到的全局最大 `commit_index`（>0 即"终将提交"，对应 `RaftTermination`）。
+    pub max_commit_index: usize,
+    /// 仿真期间观察到的最大任期（辅助诊断活性/任期推进）。
+    pub max_term: u64,
+}
+
 pub struct RaftSimulator;
 
 impl RaftSimulator {
-    pub fn run_raft_scenario(cfg: &RaftScenarioConfig) -> Vec<Op> {
+    pub fn run_raft_scenario(cfg: &RaftScenarioConfig) -> RaftRunResult {
         let mut rng = DeterministicRng::new(cfg.seed);
         let mut clock = SimClock::new();
         let mut net = PartitionNetwork::new();
@@ -260,6 +274,10 @@ impl RaftSimulator {
         let mut crashed: HashSet<NodeId> = HashSet::new();
 
         let mut tick: u64 = 0;
+        // 活性进度累加器（桥接 TLA+ Liveness：终将选主 + 终将提交）
+        let mut leader_elected = false;
+        let mut max_commit_index: usize = 0;
+        let mut max_term: u64 = 0;
         while (tick as usize) < cfg.ticks && history.len() < cfg.num_client_ops {
             tick += 1;
             clock.advance(1);
@@ -344,6 +362,20 @@ impl RaftSimulator {
                         && n.fresh(tick, cfg.fresh_ticks, &node_ids, maj)
                 })
                 .map(|n| n.id);
+            // 活性信号累加（桥接 TLA+ Liveness）：
+            // 任一节点曾持 Leader 角色 ⇒ 选主活性达成；同时记录全局最大
+            // commit_index / term（提交活性 + 任期推进）。
+            for n in nodes.values() {
+                if n.role == Role::Leader {
+                    leader_elected = true;
+                }
+                if n.commit_index > max_commit_index {
+                    max_commit_index = n.commit_index;
+                }
+                if n.current_term > max_term {
+                    max_term = n.current_term;
+                }
+            }
 
             // —— 客户端负载 ——
             if history.len() < cfg.num_client_ops
@@ -575,7 +607,7 @@ impl RaftSimulator {
             pending.retain(|p| !p.resolved);
         }
 
-        history
+        RaftRunResult { history, leader_elected, max_commit_index, max_term }
     }
 }
 
@@ -805,7 +837,7 @@ fn process_message(
 
 /// 端到端便捷：跑 Raft 场景 + 线性一致判定。
 pub fn simulate_raft_and_check(cfg: &RaftScenarioConfig) -> (Vec<Op>, bool) {
-    let history = RaftSimulator::run_raft_scenario(cfg);
+    let history = RaftSimulator::run_raft_scenario(cfg).history;
     let ok = LinearizabilityChecker::check(&history);
     (history, ok)
 }
@@ -832,8 +864,8 @@ mod raft_tests {
             seed: 2026,
             ..Default::default()
         };
-        let a = RaftSimulator::run_raft_scenario(&cfg);
-        let b = RaftSimulator::run_raft_scenario(&cfg);
+        let a = RaftSimulator::run_raft_scenario(&cfg).history;
+        let b = RaftSimulator::run_raft_scenario(&cfg).history;
         assert_eq!(render_trace(&a), render_trace(&b));
     }
 
@@ -859,8 +891,49 @@ mod raft_tests {
     fn raft_has_successful_ops() {
         // 烟雾：默认配置下应当确实产生了成功操作（不是全 FAIL）。
         let cfg = RaftScenarioConfig::default();
-        let h = RaftSimulator::run_raft_scenario(&cfg);
+        let h = RaftSimulator::run_raft_scenario(&cfg).history;
         let ok_count = h.iter().filter(|o| o.ok).count();
         assert!(ok_count >= 5, "成功操作过少：{ok_count}，trace:\n{}", render_trace(&h));
+    }
+
+    /// 实现侧 Liveness 活性桥（桥接 SPEC_IMPL_MAP §7 的 ⚠️ 建模抽象）。
+    ///
+    /// TLA+ `RaftMultiSlot_live` 证明了：在"可靠时序假设"下
+    /// `RaftLeaderLive`（□◇ 存在 Leader）与 `RaftTermination`（◇ commitIndex>0）成立。
+    /// 该假设里"至多一个候选""每任期至多一条写"是有限模型的抽象，真实 Raft 靠
+    /// **随机化选举超时**保证"最终"收敛。本测试在**实现层**直接断言：
+    /// 跨 256 个随机种子、随机化选举超时 + 随机分区/崩溃下，集群终将选出 Leader 并推进提交。
+    /// 这是把形式化 Liveness 证明接回生产的端到端活性护栏——若实现改坏（如随机超时失效、
+    /// 选主死锁），此处必红。
+    #[test]
+    fn raft_liveness_under_random_timeouts() {
+        let mut failures = Vec::new();
+        for seed in 0u64..256 {
+            let cfg = RaftScenarioConfig {
+                seed,
+                nodes: 3,
+                election_timeout: 5,
+                ticks: 400,
+                // num_client_ops 设很大，确保主循环跑满 ticks（不被"录满 N 条操作"提前退出），
+                // 否则未提交时可能误判；活性必须在"足够长时间窗"内成立。
+                num_client_ops: 1000,
+                partition_prob: 0.1,
+                partition_steps: 3,
+                crash_prob: 0.03,
+                recover_prob: 0.15,
+                fresh_ticks: 3,
+            };
+            let r = RaftSimulator::run_raft_scenario(&cfg);
+            // (1) 终将选出 Leader；(2) 终将推进 commit（commit_index > 0）。
+            if !r.leader_elected || r.max_commit_index == 0 {
+                failures.push((seed, r.leader_elected, r.max_commit_index));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "随机超时下未达活性的种子数 = {}；示例（seed, leader_elected, max_commit_index）：{:?}",
+            failures.len(),
+            failures.iter().take(5).collect::<Vec<_>>()
+        );
     }
 }
