@@ -593,6 +593,47 @@ mod search_killer_tests {
         idx2.set_field_weight("title", 3.0);
         assert_eq!(idx2.data.field_weights["title"], 3.0);
     }
+
+    /// BM25F 行为锚（B 任务补盲）：`set_field_weight` 必须**端到端改变搜索排序**，
+    /// 而非仅写入 `field_weights` 数据面。此前只断言了数据面
+    /// (`field_weights["title"]==3.0`)，"权重 → tf 乘算 → 排名"的因果链从未被钉死——
+    /// 这正是 pks-fulltext 长尾漏网变异体之一（权重被静默忽略的变异会存活）。
+    ///
+    /// 构造：title 字段权重 5.0，body 默认 1.0。
+    ///   doc1 = {title:"apple", body:"zzz"}  → apple tf = 5（高权重字段命中）
+    ///   doc2 = {title:"zzz",   body:"apple"} → apple tf = 1（低权重字段命中）
+    /// 查 "apple"：doc1 必须排第一且分更高。
+    /// 对照组（权重全 1.0）：两文档 apple tf 均为 1 → 分数相等，证明差异来自权重本身。
+    #[test]
+    fn bm25f_field_weight_changes_ranking() {
+        let mut idx = TextPostingIndex::new();
+        idx.set_field_weight("title", 5.0);
+        let mut d1 = std::collections::HashMap::new();
+        d1.insert("title".to_string(), "apple".to_string());
+        d1.insert("body".to_string(), "zzz".to_string());
+        idx.insert_doc_fields(1, &d1);
+        let mut d2 = std::collections::HashMap::new();
+        d2.insert("title".to_string(), "zzz".to_string());
+        d2.insert("body".to_string(), "apple".to_string());
+        idx.insert_doc_fields(2, &d2);
+
+        let results = idx.search("apple", 10);
+        let score_of = |id: u64| results.iter().find(|(d, _)| *d == id).map(|(_, s)| *s);
+        let s1 = score_of(1).expect("doc1 应命中 apple");
+        let s2 = score_of(2).expect("doc2 应命中 apple");
+        // 高权重字段命中 → 排名更前、分数更高（tf=5 vs tf=1，norm/avgdl 相同）
+        assert!(s1 > s2, "title 高权重应使 doc1 分更高: s1={s1} s2={s2}");
+        assert_eq!(results[0].0, 1, "doc1 必须排第一");
+
+        // 对照组：权重全部 1.0，apple tf 两文档均为 1 → 分数相等（差异仅来自权重）
+        let mut ctrl = TextPostingIndex::new();
+        ctrl.insert_doc_fields(1, &d1);
+        ctrl.insert_doc_fields(2, &d2);
+        let ctrl_results = ctrl.search("apple", 10);
+        let c1 = ctrl_results.iter().find(|(d, _)| *d == 1).map(|(_, s)| *s).unwrap();
+        let c2 = ctrl_results.iter().find(|(d, _)| *d == 2).map(|(_, s)| *s).unwrap();
+        assert!((c1 - c2).abs() < 1e-4, "默认权重下两文档分数应相等: c1={c1} c2={c2}");
+    }
 }
 
 #[cfg(test)]
