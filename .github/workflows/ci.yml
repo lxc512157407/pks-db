@@ -748,3 +748,66 @@ jobs:
             exit 1
           fi
           echo "gate C ok: no PQC algorithm crates in Cargo.lock"
+
+  # ──────────────────────────────────────────────────────────────────────
+  # 原生 ARM64 测试（NEON 路径真实执行）—— C 任务：异构 runner 兜底
+  # 背景：单平台夜巡 + CI x86 矩阵对指令集类缺陷失明（d734db5d SIGILL 实锤：
+  # 本机 Zen5 夜巡绿、CI 旧 x86 炸）。原 cross-check-arm64 仅 cargo check（编译），
+  # NEON 路径从不在真实硬件上跑。本 job 在原生 ARM64 runner 上真实执行测试，
+  # 让 distance_neon.rs / aarch64 标量等 NEON 路径每次 CI 都被覆盖。
+  # ARM 无 Vulkan 原生支持，禁用 gpu feature（与 macOS 同口径）。
+  # 复用 cross-check-arm64 已验证的 feature 集（crypto-gm 等国密在 aarch64 标量可编译）。
+  # ──────────────────────────────────────────────────────────────────────
+  arm64-native-tests:
+    name: Native ARM64 Tests (NEON 真实执行)
+    timeout-minutes: 90
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace tests on ARM64 (NEON paths real execution)
+        # 镜像 macOS 矩阵（--no-default-features 禁用 gpu/Vulkan，ARM 无原生 Vulkan 支持），
+        # 既保证可编过，又让 NEON 路径（distance_neon.rs / aarch64 标量）在真实硬件上被执行。
+        run: cargo test --all-targets --no-default-features
+
+  # ──────────────────────────────────────────────────────────────────────
+  # x86 保守基线测试（防意外依赖新指令集）—— C 任务：异构 runner 兜底
+  # 强制编译器只到 x86-64-v2（SSE4.2/AVX 之前的保守基线），确保项目不在编译期
+  # 隐含依赖 AVX-512/AVX2（否则旧 x86 CPU 上直接非法指令 SIGILL）。
+  # 注：运行时 is_x86_feature_detected! 仍会在支持 AVX2 的 runner 上选 SIMD 路径；
+  # 真正强制标量兜底由下面的 scalar-fallback-tests + PKS_FORCE_SCALAR 完成。
+  # ──────────────────────────────────────────────────────────────────────
+  x86-baseline-tests:
+    name: x86 Baseline Tests (x86-64-v2)
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-C target-cpu=x86-64-v2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run lib tests on conservative x86 baseline
+        run: cargo test --workspace --lib
+
+  # ──────────────────────────────────────────────────────────────────────
+  # 强制标量兜底测试—— C 任务：防 SIGILL 类硬崩的兜底路径从不被测
+  # 设置 PKS_FORCE_SCALAR=1 时，所有 SIMD 派发点（is_x86_feature_detected!）
+  # 跳过 SIMD 走标量实现。本 job 在真实硬件上跑标量兜底，确保"降级路径"本身
+  # 正确——若标量实现有 bug，正常 SIMD runner 永远测不到（被 SIMD 路径掩盖）。
+  # 派发点的 env 开关见 pks-common / pks-crypto / pks-storage / pks-vector 的
+  # is_x86_feature_detected! 调用处（均接入 PKS_FORCE_SCALAR）。
+  # ──────────────────────────────────────────────────────────────────────
+  scalar-fallback-tests:
+    name: Scalar Fallback Tests (PKS_FORCE_SCALAR=1)
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    env:
+      PKS_FORCE_SCALAR: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run SIMD-heavy crate tests forcing scalar fallback
+        run: cargo test -p pks-common -p pks-crypto -p pks-storage -p pks-vector --lib

@@ -28,7 +28,7 @@ use core::arch::x86_64::*;
 
 /// 运行时检测 CPU 是否支持 AVX2
 pub fn has_avx2() -> bool {
-    std::is_x86_feature_detected!("avx2")
+    !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("avx2")
 }
 
 /// AVX2 gather 并行 T-table 变换

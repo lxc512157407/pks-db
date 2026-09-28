@@ -284,7 +284,7 @@ pub unsafe fn compress_8_blocks(states: &mut [[u32; 8]; 8], blocks: &[&[u8; 64];
 
 /// 运行时检测 CPU 是否支持 AVX2。
 pub fn avx2_supported() -> bool {
-    is_x86_feature_detected!("avx2")
+    !pks_common::arch::force_scalar() && is_x86_feature_detected!("avx2")
 }
 
 // ────────────────── AVX2 vs 标量对拍 ──────────────────

@@ -85,7 +85,7 @@ pub(crate) fn distance_l2_simd(a: &[f32], b: &[f32]) -> f32 {
         // 运行时分派：CPU 不一定支持 AVX2+FMA（老型号 / 虚拟机禁用指令集），
         // 必须用 is_x86_feature_detected! 在运行时探测，否则直接调用会触发
         // #UD 非法指令异常导致进程崩溃。
-        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        if !pks_common::arch::force_scalar() && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
             // SAFETY: 运行时已检测 AVX2+FMA 支持
             unsafe { return distance_l2_avx2(a, b) }
         }
@@ -213,7 +213,7 @@ pub(crate) fn distance_cosine_simd(a: &[f32], b: &[f32]) -> f32 {
     #[cfg(target_arch = "x86_64")]
     {
         // 运行时分派：同 L2，必须先探测 AVX2+FMA 才能安全调用对应 intrinsic。
-        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        if !pks_common::arch::force_scalar() && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
             // SAFETY: 运行时已检测 AVX2+FMA 支持
             unsafe { return distance_cosine_avx2(a, b) }
         }
@@ -305,7 +305,7 @@ pub(crate) fn distance_ip_simd(a: &[f32], b: &[f32]) -> f32 {
     #[cfg(target_arch = "x86_64")]
     {
         // 运行时分派：同前两种度量，先探测 AVX2+FMA 再调用对应实现。
-        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        if !pks_common::arch::force_scalar() && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
             // SAFETY: 运行时已检测 AVX2+FMA 支持
             unsafe { return distance_ip_avx2(a, b) }
         }

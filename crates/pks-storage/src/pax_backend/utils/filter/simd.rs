@@ -103,7 +103,7 @@ pub(crate) fn simd_filter_i64_slice(slice: &[i64], target: i64, cmp: SimdCmp) ->
     let mut matches = Vec::new();
 
     // AVX2 快路径
-    if std::is_x86_feature_detected!("avx2") {
+    if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("avx2") {
         unsafe { simd_filter_i64_avx2(slice, target, cmp, &mut matches) };
     } else {
         unsafe { simd_filter_i64_sse2(slice, target, cmp, &mut matches) };

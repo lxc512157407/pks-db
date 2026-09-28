@@ -12,6 +12,7 @@
 //!   根包 `src/lib.rs` 以 `pub use pks_common::error;` 模块别名保持
 //!   全库 `crate::error::` 引用零改动（Plan34 别名迁移技巧首个全链路验证）。
 
+pub mod arch;
 pub mod audit_config;
 pub mod change_event;
 pub mod binary_codec;

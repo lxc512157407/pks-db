@@ -32,7 +32,7 @@ pub fn sm2_modmul_fused(
 ) -> super::big_int::U256 {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("adx") {
+        if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("adx") {
             return unsafe { sm2_solinas_bmi2::sm2_modmul_fused_bmi2(a, b) };
         }
     }
@@ -61,7 +61,7 @@ pub fn sm2_modmul_scalar_bench(
 pub fn sm2_modsqr_fused(a: &super::big_int::U256) -> super::big_int::U256 {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("adx") {
+        if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("adx") {
             return unsafe { sm2_solinas_bmi2::sm2_modsqr_fused_bmi2(a) };
         }
     }

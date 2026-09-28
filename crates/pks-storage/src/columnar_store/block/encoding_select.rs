@@ -123,7 +123,7 @@ pub(super) fn simd_sum_f64(slice: &[f64]) -> f64 {
     if slice.is_empty() {
         return 0.0;
     }
-    if std::is_x86_feature_detected!("avx2") {
+    if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("avx2") {
         unsafe { simd_sum_f64_avx2(slice) }
     } else {
         slice.iter().sum()
@@ -165,7 +165,7 @@ pub(super) fn simd_sum_i64(slice: &[i64]) -> i64 {
     if slice.is_empty() {
         return 0;
     }
-    if std::is_x86_feature_detected!("avx2") {
+    if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("avx2") {
         unsafe { simd_sum_i64_avx2(slice) }
     } else {
         slice.iter().sum()

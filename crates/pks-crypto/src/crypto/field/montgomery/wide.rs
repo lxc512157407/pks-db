@@ -31,7 +31,7 @@ fn mul_256x256(a: &U256, b: &U256) -> [u64; 8] {
 #[inline]
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 fn has_bmi2() -> bool {
-    std::arch::is_x86_feature_detected!("bmi2")
+    !pks_common::arch::force_scalar() && std::arch::is_x86_feature_detected!("bmi2")
 }
 
 /// MULX 加速 256x256 → 512 宽乘 (x86_64 + BMI2)
