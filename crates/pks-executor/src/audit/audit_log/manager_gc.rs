@@ -253,8 +253,23 @@ impl AuditLogManager {
         }
     }
 
-    pub(crate) fn drop(&mut self) {
+    /// 显式关闭：关闭 writer + retention GC 线程并 join（幂等）。
+    ///
+    /// 历史修正：原同名 `drop` 普通方法从未被调用，`Arc<AuditLogManager>`
+    /// 引用归零时走默认 `Drop` → `JoinHandle` 被 drop = 后台 writer 线程
+    /// **detach**，且其持有的 `Arc<dyn StorageBackend>` 强引用把整套存储后端
+    /// （2.6MB key_locks / mmap / GC worker）保活到 channel 断开——每个引擎
+    /// 实例的**确定性资源泄漏**。单进程并发存活大量实例（如 `cargo test
+    /// --lib` 全量）时累积，触发分配器 fail-fast / segfault。现统一由
+    /// `impl Drop` 触发，确保实例销毁时线程同步 join、storage 立即释放。
+    pub(crate) fn shutdown(&mut self) {
         self.shutdown_writer();
         self.shutdown_gc();
+    }
+}
+
+impl Drop for AuditLogManager {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }

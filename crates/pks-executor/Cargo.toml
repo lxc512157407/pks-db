@@ -94,3 +94,5 @@ workspace = true
 [dev-dependencies]
 proptest = "1.0"
 serial_test = "3.5.0"
+# 差距 #11 补强（task #3）：查询计划模块 insta 快照回归
+insta = "1.48.0"

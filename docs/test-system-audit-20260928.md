@@ -137,7 +137,7 @@
 
 | 优先级 | 差距 | 现状 | 建议 |
 |---|---|---|---|
-| P0 | 全量测试 segfault / harness 扩展性 | 禁止跑全量（**仍未解**） | 定位 segfault 根因（疑似多引擎实例并发/分配器 fail-fast），把"分 crate 跑"从 workaround 变成正式 shard 策略并固化 |
+| P0 | 全量测试 segfault / harness 扩展性 | 首项已定位并修复（默认 pax 路径）：`AuditLogManager` 缺 `impl Drop` → audit writer 线程被 detach 且把持 storage 强引用，每实例确定性泄漏；已补 `impl Drop`（join 线程 + 释放 storage）+ 单进程回归测试 `crates/pks-engine/tests/segfault_regression_tests.rs`。bitcask `key_locks` 2.6MB/实例、无界全局 `GLOBAL_TTL`/`JOURNAL_WRITE_LOCKS` 残余分析进行中 | 定位 segfault 根因（疑似多引擎实例并发/分配器 fail-fast），把"分 crate 跑"从 workaround 变成正式 shard 策略并固化 |
 | ~~P0~~ 已闭环 | ~~规范文档漂移~~ | ✅ `TEST_STANDARDS` 已重写为 **v2.0（描述现状）** | — |
 | ~~P1~~ 已闭环 | ~~确定性全系统仿真~~ | ✅ `pks-deterministic-sim` 落地（真实 Raft，全种子+崩溃全绿） | 在此骨架上扩场景（更多分区 / 时钟偏移组合） |
 | P1 | 快照回归 | insta=16（bitcask 帧/payload 9 + bitcask 行级 row_codec 3 + pks-common 值编解码 3 + trace 1） | 机制 + 敏感性已验；其余长尾模块（查询计划/渲染）按需扩面 |

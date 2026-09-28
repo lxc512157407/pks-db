@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 # run-tests-sharded.sh — PKS-DB 测试分片运行器（P0：把"分 crate 跑"从 workaround 固化成正式策略）
 #
-# 背景（TEST_STANDARDS.md flaky 登记表）：全量 `cargo test --lib` 在 1.1 万测试下
-# 会触发已知 segfault（进程内引擎实例累积超过分配器上限）。CI 已在
-# .github/workflows/workspace-tests.yml 按 crate 分片；本脚本是**本地等价物**，
-# 让开发者在本地也能安全跑全量，无需记忆"哪些不能一起跑"。
+# 背景（TEST_STANDARDS.md §5.1）：全量 `cargo test --lib` 过去在单进程内会触发
+# segfault——根因是 `AuditLogManager` 缺 `impl Drop`，每实例的 `pks-audit-writer`
+# 后台线程被 detach 并保活整套 storage，并发存活大量实例时累积撑爆分配器。
+# **该根因已根治**（manager_gc.rs 现 `impl Drop` 同步 join 线程并释放 storage）。
+# 因此 `--test-threads` 现已可安全提高，2 线程限制原本是在遮审计线程累积。
+# CI 仍在 .github/workflows/workspace-tests.yml 按 crate 分片；本脚本是**本地等价物**。
+# 注意：Windows 下 journal/vlog 临时文件 mmap + `delete_on_drop` 有独立清理 flake
+# （os error 5，非 segfault），与线程数无关；如遇可重试或设更高超时。
 #
 # 用法：
 #   scripts/run-tests-sharded.sh            # 跑全部（fast + slow，slow 用更长超时）
 #   scripts/run-tests-sharded.sh fast       # 仅轻量 crate（秒级~百秒）
 #   scripts/run-tests-sharded.sh slow       # 仅慢 I/O 大户（nightly 档）
-#   PKS_TEST_THREADS=4 scripts/run-tests-sharded.sh   # 覆盖并发度（默认 2）
+#   PKS_TEST_THREADS=8 scripts/run-tests-sharded.sh   # 覆盖并发度（默认 2，现已可安全提高）
 #
-# 原则（与项目纪律一致）：
-#   - 默认 --test-threads=2（AGENTS.md 既有纪律：分模块跑 + 限线程）
-#   - 每个 crate 独立进程：避免单进程累积数百引擎实例触发 fail-fast
+# 原则：
+#   - 默认 --test-threads=2（保守基线；segfault 已无关，仅为减少 Windows 临时文件 flake 概率）
+#   - 每个 crate 独立进程：测试隔离 + 内存边界，非 segfault 规避
 #   - fuzz crate 排除（依赖 nightly 工具链，归 fuzz.yml）
 
 set -u

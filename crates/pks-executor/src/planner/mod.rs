@@ -20,6 +20,8 @@ mod tests_basic;
 mod tests_edge_cases;
 #[cfg(test)]
 mod tests_zone_cache;
+#[cfg(test)]
+mod planner_snapshot_tests;
 
 pub use planner_core::QueryPlanner;
 pub use types::{IndexLookupResult, JoinStep, QueryPlan};

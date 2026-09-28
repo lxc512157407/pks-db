@@ -24,24 +24,24 @@
         },
         {
           "label": "pks-engine",
-          "command": "cargo test --lib -p pks-engine -- --test-threads=2",
+          "command": "cargo test --lib -p pks-engine ",
           "_comment": "默认面 356 测试。failpoints 面（~52）需 --test-threads=1（fail::cfg 进程级注册表），由 failpoints 组的 pks-engine-failpoints 门单独覆盖。"
         },
         {
           "label": "pks-executor",
-          "command": "cargo test --lib -p pks-executor -- --test-threads=2"
+          "command": "cargo test --lib -p pks-executor "
         },
         {
           "label": "pks-graph",
-          "command": "cargo test --lib -p pks-graph -- --test-threads=2"
+          "command": "cargo test --lib -p pks-graph "
         },
         {
           "label": "pks-bitcask",
-          "command": "cargo test --lib -p pks-bitcask -- --test-threads=2"
+          "command": "cargo test --lib -p pks-bitcask "
         },
         {
           "label": "pks-storage",
-          "command": "cargo test --lib -p pks-storage -- --test-threads=2"
+          "command": "cargo test --lib -p pks-storage "
         },
         {
           "label": "pks-common",
@@ -62,7 +62,7 @@
         {
           "label": "pks-datafusion",
           "_comment": "慢 I/O 大户（lib 129 测试 + 集成，1200s 级），且 sql-compat 双开时 router.rs 3 测试红为同事 WIP 域（§11.41 登记）——默认 feature 跑，不叠 sql-compat。",
-          "command": "cargo test --lib -p pks-datafusion -- --test-threads=2"
+          "command": "cargo test --lib -p pks-datafusion "
         },
         {
           "label": "pks-sql-compat",
@@ -122,12 +122,12 @@
         {
           "label": "pks-fulltext",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：100 测试；tokenizer proptest 另有专项",
-          "command": "cargo test --lib -p pks-fulltext -- --test-threads=2"
+          "command": "cargo test --lib -p pks-fulltext "
         },
         {
           "label": "pks-hooks",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：17 测试；registry proptest 另有专项",
-          "command": "cargo test --lib -p pks-hooks -- --test-threads=2"
+          "command": "cargo test --lib -p pks-hooks "
         },
         {
           "label": "pks-matview",
@@ -137,7 +137,7 @@
         {
           "label": "pks-obs",
           "_comment": "§3.2 回归夜巡补缺门（plan41.1 R17）：120 测试，89.35% 覆盖达标区",
-          "command": "cargo test --lib -p pks-obs -- --test-threads=2"
+          "command": "cargo test --lib -p pks-obs "
         },
         {
           "label": "pks-plugin-core",
@@ -157,12 +157,12 @@
         {
           "label": "pks-bitcask-ephemeral",
           "_comment": "plan42 ephemeral 存储模式契约（d8433cab）：journal 6 + vlog 5 + engine 8——append/read 往返、vlog 分离、双实例隔离、swap_file Unsupported、全链无文件后端架构断言。挂夜巡防文件路径回归殃及 ephemeral 分支。",
-          "command": "cargo test --lib -p pks-bitcask ephemeral -- --test-threads=2"
+          "command": "cargo test --lib -p pks-bitcask ephemeral "
         },
         {
           "label": "pks-resp",
           "_comment": "plan43 P1 RESP2 协议面：codec 15 + handlers 16 + serve/P1 验收 2（33 项全命令面，in-proc TCP）。外部生态客户端冒烟 example 见 examples/resp_p1_smoke.rs（Git Bash 会话 loopback 有环境级拦截，跨进程验收需 PowerShell 原生终端）。",
-          "command": "cargo test --lib -p pks-resp -- --test-threads=2"
+          "command": "cargo test --lib -p pks-resp "
         },
         {
           "label": "regress_alter_addcolumn_engine",
@@ -336,7 +336,7 @@
         },
         {
           "label": "fuzz_sql_parse",
-          "command": "cargo test --features sql-compat --test fuzz_no_libfuzzer_tests fuzz_sql_parse_no_panic -- --test-threads=2"
+          "command": "cargo test --features sql-compat --test fuzz_no_libfuzzer_tests fuzz_sql_parse_no_panic "
         },
         {
           "label": "fuzz_sql_parse_libfuzzer",
@@ -604,11 +604,11 @@
         },
         {
           "label": "linearizability_checker",
-          "command": "cargo test --test linearizability_checker_tests -- --test-threads=2"
+          "command": "cargo test --test linearizability_checker_tests "
         },
         {
           "label": "optimizer_plan_baseline",
-          "command": "cargo test --features sql-full --test optimizer_plan_baseline_tests -- --test-threads=2"
+          "command": "cargo test --features sql-full --test optimizer_plan_baseline_tests "
         },
         {
           "label": "rbac_authz_invariants",
@@ -657,7 +657,7 @@
         {
           "label": "proptest_engine_config_expand",
           "_comment": "§3.2 Proptest 清偿（plan41.1 R17）：engine config 扩面 roundtrip（batch_buffer_kb + 组合稳定性）+ engine_config_tests 3 proptest（32 cases）",
-          "command": "cargo test -p pks-engine --test engine_config_expand_tests -- --test-threads=2"
+          "command": "cargo test -p pks-engine --test engine_config_expand_tests "
         },
         {
           "label": "proptest_crypto",

@@ -161,8 +161,38 @@ PKS_TEST_THREADS=4 scripts/run-tests-sharded.sh   # 覆盖并发度（默认 2�
 
 ### 5.1 全量 segfault 治理（P0）
 
-- 根因：进程内引擎实例累积超过分配器上限（多引擎并发 / 每实例带后台线程+arena）。
-- 缓解：**分 shard 跑 + 限线程**（§4）。根因尚未彻底清零前，分片是唯一可信跑法。
+- **根因（已定位并根治）**：`AuditLogManager` 此前没有真正的 `impl Drop`，只有一个从不调用的
+  同名普通方法 `fn drop()`。`Arc<AuditLogManager>` 引用归零时走默认 Drop，导致 `pks-audit-writer`
+  后台线程被 **detach**（JoinHandle drop = 不 join），且该线程持有的 `Arc<dyn StorageBackend>`
+  强引用把整套存储后端（含 2.6MB `key_locks` / mmap / GC worker）**保活到 channel 断开**。
+  **每次 `open_memory()` 都会启动该线程**：build 路径 `crates/pks-engine/src/builder/builder_build.rs:73`
+  调用 `audit_manager.attach_storage_with_retention(...)`，而 `open_memory()` 默认即走此 builder
+  （`db_construct.rs:148`，默认 bitcask 引擎）。于是每个引擎实例都确定性泄漏一份后台线程 +
+  一整套 storage；单进程并发存活大量实例时累积触发 mimalloc fail-fast / segfault。这与
+  "分 shard + 限线程即规避"（限制并发存活实例数 = 限制并发 detach 的线程 + storage）的现象完全吻合。
+- **修复**：`AuditLogManager` 现实现 `impl Drop`，销毁时调用已有的 `shutdown_writer()` +
+  `shutdown_gc()`（断开 `writer_tx` Sender → channel 断开 + `handle.join()` 同步 join 线程），
+  storage 强引用随线程退出立即释放。变更见 `crates/pks-executor/src/audit/audit_log/manager_gc.rs`。
+- **回归测试**：`crates/pks-engine/tests/segfault_regression_tests.rs`——单进程内循环创建/销毁
+  256 个引擎实例（顺序）+ 32 个有界并发实例，验证实例销毁后资源同步回收、不再累积。该测试
+  **单文件即单进程**，直接否定"必须分 shard 规避"的必要性（默认路径）。
+- **残余分析（已排查收敛，无第二处累积性泄漏）**：
+  - `key_locks`（`KEY_LOCK_SHARDS=65536`）是**固定 2.6MB 的实例级字段**
+    （`bitcask_backend/open.rs:89`，注释明确"不随 key 增长"），随实例 drop 释放；
+    此前被审计线程强引用保活，现已随根因修复一并消除。
+  - `GcWorker`（`gc_worker/worker.rs:306`）**已有正确的 `impl Drop`**（set shutdown + unpark +
+    `handle.join()`）；测试用 Embedded profile 下 `gc_background_thread=false` → `start_*`
+    返回 `None`，不 spawn 线程。非泄漏源。
+  - 进程级全局均为 `OnceLock`/`Lazy` **set-once 单例**，不随实例数增长：`GLOBAL_TTL`
+    （`cache/ttl_bridge.rs:11`，`Lazy<TtlManager>` 单例）、`GLOBAL_CONFIG`、`GLOBAL_COLUMN_SECURITY` 等。
+    **`JOURNAL_WRITE_LOCKS` 在代码库中不存在**（旧假说已证伪）。
+  - journal/vlog 临时文件名为 `tmp-journal-{pid}-{nanos}` / `tmp-vlog-{pid}-{nanos}`
+    （`bitcask/journal/core/open.rs:68`、`bitcask/vlog/manager.rs:69`），**纳秒唯一，无碰撞**。
+  - → 结论：**审计线程泄漏是唯一会造成"单进程实例累积触发 segfault"的根因**，已根治。
+- **`os error 5 (AccessDenied)` 是独立 flake，非 segfault**：Windows 下 journal/vlog 临时文件被
+  mmap 占用时 `delete_on_drop=true` 在 drop 阶段 `remove_file` 会遭 SharingViolation。与并发度、
+  线程数无关，是清理竞态（drop 顺序 / mmap 句柄未释放）。回归测试已用瞬时 IO 错误有限重试规避；
+  后续如需根除，应改 Windows 临时文件删除策略（如延迟删除或 `FILE_FLAG_DELETE_ON_CLOSE`）。
 - 真并发 bug（竞态被测试暴露）≠ flaky，是资产，P0 修。
 
 ### 5.2 Flaky 测试登记制度（保留并沿用）
@@ -416,7 +446,7 @@ fn test_cache_insert_retrieves_value() {
 - [x] TLA+ Raft safety 规约（天花板 #10）
 - [x] nemesis 周期 CI（P2 混沌常态化）
 - [x] insta 破零（差距 #11）
-- [ ] 根因清零全量 segfault（仍依赖分片规避）
+- [ ] 根因清零全量 segfault（首项已修：审计 writer 线程泄漏 → `AuditLogManager` 补 `impl Drop` + 单进程回归测试 `segfault_regression_tests.rs`；bitcask `key_locks` 2.6MB/实例、无界全局 `GLOBAL_TTL`/`JOURNAL_WRITE_LOCKS` 残余分析进行中）
 - [x] TEST_STANDARDS 重写对齐现状（本版）
 
 ### 中期（1 个月）

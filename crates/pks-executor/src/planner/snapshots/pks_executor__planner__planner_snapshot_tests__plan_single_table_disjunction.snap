@@ -1,0 +1,16 @@
+---
+source: crates/pks-executor/src/planner/planner_snapshot_tests.rs
+assertion_line: 63
+expression: snapshot_plan(&plan)
+---
+{
+  "primary_table": "users",
+  "involved_tables": [
+    "users"
+  ],
+  "join_hops": [],
+  "fast_path": false,
+  "candidate_regions": [],
+  "indexed_filter_fields": [],
+  "fingerprint": "853f1f7cec76a60eae1e21da3f6f2e255aa5c9d631d99aaa11b457af2659e8dc"
+}
