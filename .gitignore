@@ -227,3 +227,9 @@ target_fmt/
 
 # 本地 TLA+ 工具链缓存（JDK + tla2tools.jar，~200MB，由 scripts/run-tlaplus.* 按需下载，不入库）
 .tlaplus/
+
+# TLC 模型检查器在规约目录直接运行时的产物（反例 trace dump / 状态目录）；
+# CI/脚本在临时目录跑 tlc 不会生成这些，仅本地手动 tlc 会落盘，忽略之。
+TTrace_*.tla
+TTrace_*.bin
+states/

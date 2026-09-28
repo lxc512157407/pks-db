@@ -130,7 +130,10 @@ run_negative_spec() {
 #   WALRecovery_live 是 WALRecovery 的 Liveness（进度性）补强版：除原有 Safety 铁律外，用强公平性
 #   SF_ 在 Flush/Commit/Apply 上证明“已写入日志终将被提交（不会永久饿死）”。其 cfg 含 PROPERTY
 #   WALLiveNoStarve，TLC 自动检查该时序属性；通过时同样输出 "No error has been found"。
-ALL_SAFE=(RaftSafety RaftMultiSlot LeaderLease Membership WALRecovery WALRecovery_live SITransaction ElectionPreVote)
+#   RaftMultiSlot_live 是 RaftMultiSlot 的 Liveness（进度性）补强版：在“可靠时序假设”（扰动预算 + 至多一个
+#   候选 + 日志不少于任何节点）下，用强公平性证明 RaftLeaderLive（不会永久无主）与 RaftTermination
+#   （写入终被提交）。详见该文件头顶注释与 README；通过时同样输出 "No error has been found"。
+ALL_SAFE=(RaftSafety RaftMultiSlot RaftMultiSlot_live LeaderLease Membership WALRecovery WALRecovery_live SITransaction ElectionPreVote)
 # 负向规约（期望违例）：放宽关键约束，证明规约敏感性。
 #   ElectionPreVote_nocontact_buggy 额外是「pre_vote 条件3(a) 缺失」的模型——
 #   回退该门禁的实现会被它精确写照（违反 NoDisruptionWhenLeaderHealthy）。

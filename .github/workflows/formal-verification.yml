@@ -15,6 +15,10 @@
 #   - NoApplyUncommitted   绝不回放未提交（applied 不得越过 committed） (WALRecovery)
 #   - WALLiveNoStarve      进度性：在线且内存有未提交日志时，终将提交（committed 追上 mem）
 #                        (WALRecovery_live —— Liveness 补强版，用强公平性 SF_ 钉住 Flush/Commit/Apply)
+#   - RaftLeaderLive      进度性：不会永久无主（□◇ 存在 Leader）
+#                        (RaftMultiSlot_live —— Liveness 补强版，在"可靠时序假设"下用强公平性证明)
+#   - RaftTermination     进度性：写入终被提交（◇ 存在 commitIndex>0）
+#                        (RaftMultiSlot_live —— 同上；假设边界见规约头注释与 README"局限与后续")
 #   - NoWriteWriteConflict SI 先提交者胜，写写冲突必 abort          (SITransaction ↔ transaction.rs)
 #   - NoStaleTermInflation 任期被抬高 ⟹ 必来自“日志足够新”的候选人 = 陈旧孤立节点
 #                          无法打断健康 Leader                     (ElectionPreVote ↔ election.rs + replication/election.rs)
@@ -107,9 +111,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 直接复用仓库脚本：下载 tla2tools.jar、跑 7 份安全规约（期望 No error）
+      # 直接复用仓库脚本：下载 tla2tools.jar、跑 9 份规约（7 安全 + 2 Liveness，期望 No error）
       # + 5 份负向规约（期望抓到指定不变量违例），并在临时目录跑以免 Trace 文件污染仓库。
-      # 脚本退出码非 0 即整体失败（安全规约违例 / 负向规约未按预期触发）。
+      # 脚本退出码非 0 即整体失败（安全规约违例 / 负向规约未按预期触发 / Liveness 进度性违例）。
       - name: Run all TLA+ specs (TLC)
         run: bash scripts/run-tlaplus.sh
 

@@ -1,12 +1,13 @@
 # 形式化验证（TLA+）— 复制层 / WAL / 事务 / 选举 Safety
 
-> 本目录是测试体系"天花板差距 #10"（形式化验证）的落地。提供**七份**规约 + **五份负向用例** + 一份字段级对照文档：
+> 本目录是测试体系"天花板差距 #10"（形式化验证）的落地。提供 **七份 Safety 规约 + 两份 Liveness 进度性规约** + **五份负向用例** + 一份字段级对照文档：
 > - `RaftSafety.tla`（single-decree 最小核）、`RaftMultiSlot.tla`（与 `pks-deterministic-sim/src/raft.rs` 同构的真实多槽 Raft）
 > - `LeaderLease.tla`（Lease 读安全，对应 `pks-distributed/leader_lease.rs`）
 > - `Membership.tla`（单步成员变更 quorum 相交，对应 `pks-distributed/membership.rs`）
 > - `WALRecovery.tla`（WAL 崩溃恢复持久性，对应 `pks-common/wal.rs` 契约 + storage 恢复协议）
 > - `SITransaction.tla`（快照隔离提交安全，对应 `pks-common/transaction.rs` 时间戳契约 + 并发控制层）
 > - `ElectionPreVote.tla`（**Pre-Vote 选举安全**，对应 `pks-distributed/election.rs` + `replication/election.rs`）
+> - **Liveness（进度性）补强**：`WALRecovery_live.tla`（WAL 写入不永久饿死）、`RaftMultiSlot_live.tla`（真实多槽 Raft 不永久无主 + 写入终被提交；在显式"可靠时序假设"下用强公平性证明，详见各自文件头注释与下文"局限与后续"）
 > - 负向用例：`Membership_buggy.tla` / `WALRecovery_buggy.tla` / `SITransaction_buggy.tla` / `ElectionPreVote_buggy.tla`（放宽关键约束证明敏感性）+ `ElectionPreVote_nocontact_buggy.tla`（**条件3(a) 缺失=修复前实现**的模型，保护本轮修复不回退）
 > - `SPEC_IMPL_MAP.md`：规约 ↔ 实现**字段级对照**文档（闭合 `pks-distributed` 盲区的关键护栏）
 >
@@ -30,6 +31,10 @@ PKS-DB 已有三层**实现级**正确性保障：
 | `RaftSafety.cfg` | 单核 TLC 配置（3 节点 + 值集 `{v1,v2,v3}` + `TermBound=3`）。 |
 | `RaftMultiSlot.tla` | **真实多槽 Raft** 规约，与 `raft.rs` 同构：多槽日志 + WAL(`diskLog`) + 选举/复制/按任期提交/WAL 恢复。含 `ElectionSafety` + `StateMachineSafety` + `LogMatchingLite` 三条 Safety。 |
 | `RaftMultiSlot.cfg` | 多槽 TLC 配置（3 节点 + `LogBound=2` + `TermBound=2` + 值集 `{v1,v2}`）。 |
+| `RaftMultiSlot_live.tla` | **真实多槽 Raft 的 Liveness（进度性）补强版**：在 `RaftMultiSlot.tla` 的 Safety 之上，引入"可靠时序假设"（扰动预算 `disruptBudget` + `TimeoutL` 三道闸门：无主 / 至多一个候选 / 日志不少于任何节点（基于持久 `diskLog`）），用强公平性 `SF_` 证明 `RaftLeaderLive`（不会永久无主）与 `RaftTermination`（写入终被提交）。`LeaderAppend` 每任期至多一条（活性有限化抽象），使有限模型可判定。 |
+| `RaftMultiSlot_live.cfg` | Liveness TLC 配置（3 节点 + `LogBound=2` + `TermBound=4` + 值集 `{v1}`）。 |
+| `WALRecovery_live.tla` | **WAL 崩溃恢复的 Liveness（进度性）补强版**：在 `WALRecovery.tla` 的 Safety 之上用强公平性 `SF_` 钉住数据推进链（`Flush`/`Commit`/`Apply`），证明进度性属性 `WALLiveNoStarve`（写入不永久饿死）；`LSNBound∈{2,3,4,5,6,8}` 实测全绿。 |
+| `WALRecovery_live.cfg` | Liveness TLC 配置（`LSNBound=3`，含 `PROPERTY WALLiveNoStarve`）。 |
 | `LeaderLease.tla` | **Leader Lease 读安全** 规约，对应 `crates/pks-distributed/src/leader_lease.rs`：`LeaseReadSafety`（Lease 有效期内其 `(leader, term)` 必须与集群当前一致）。覆盖 Leader 续约/失联/重选等动作，证明 `LeaseDuration < ElectionTimeout` 铁律。 |
 | `LeaderLease.cfg` | Lease TLC 配置（3 节点 + `TermBound=3` + `LeaseDuration=2` + `ElectionTimeout=3`，安全侧）。 |
 | `Membership.tla` | **单步成员变更安全** 规约，对应 `crates/pks-distributed/src/membership.rs`：`QuorumIntersection`（变更在途时新旧配置多数派必相交，杜绝脑裂）。约束一次只增删 1 个节点。 |
@@ -62,11 +67,13 @@ PKS-DB 已有三层**实现级**正确性保障：
 |---|---|---|---|
 | `RaftSafety` | 3 节点 / `TermBound=3` | ✅ No error found | 512 distinct states |
 | `RaftMultiSlot` | 3 节点 / `LogBound=2` `TermBound=2` / 值集 `{v1,v2}` | ✅ No error found | 822,965 distinct states（搜索深度 21） |
+| `RaftMultiSlot_live` | 3 节点 / `LogBound=2` `TermBound=4` / 值集 `{v1}` | ✅ No error found（含 `RaftLeaderLive` + `RaftTermination` 两条进度性） | 19,126 distinct states（搜索深度 19，4s） |
 | `LeaderLease` | 3 节点 / `TermBound=3` / `LeaseDuration=2` / `ElectionTimeout=3`（安全侧） | ✅ No error found | 48 distinct states |
 | `LeaderLease`（不安全侧） | 同上但 `LeaseDuration=3` / `ElectionTimeout=2` | ❌ `LeaseReadSafety` 被违反 | 35 distinct states |
 | `Membership` | 4 节点 / `MinSize=1`（单步 ±1） | ✅ No error found | 71 distinct states |
 | `Membership_buggy`（负向） | 5 节点 / 放宽 ±2 | ❌ `QuorumIntersection` 被违反 | 2 distinct states（首步即破） |
 | `WALRecovery` | `LSNBound=3` | ✅ No error found | 59 distinct states |
+| `WALRecovery_live` | `LSNBound∈{2,3,4,5,6,8}` | ✅ No error found（含 `WALLiveNoStarve`） | `LSNBound=3` ≈ 1,598 distinct states（更大 bound 见下文） |
 | `WALRecovery_buggy`（负向） | `LSNBound=3` / 放开 commit-before-flush | ❌ `WALDurability` 被违反 | —（触发违例） |
 | `SITransaction` | `Keys={k1}` / `TidBound=4` / `TsBound=5` | ✅ No error found | —（小状态空间，秒级） |
 | `SITransaction_buggy`（负向） | 同上 / 跳过 FCW 检测 | ❌ `NoWriteWriteConflict` 被违反 | —（触发违例） |
@@ -221,7 +228,12 @@ java -jar tla2tools.jar ElectionPreVote.tla   # Pre-Vote 选举安全
 ## 局限与后续
 
 - 本规约主体只验证 **Safety**（选举 / 状态机 / 日志匹配 / Lease 读 / 成员变更 quorum / WAL 持久性 / SI 提交 / Pre-Vote 任期膨胀防护），不验证 Liveness（Leader 必然选出、日志必然收敛）—— 与实现层仿真的定位一致。
-- ✅ **Liveness（进度性）缺口已补（WAL 崩溃恢复）**：`WALRecovery_live.tla` 是 `WALRecovery` 的 Liveness 补强版，在原有 Safety 铁律之上加强公平性 `SF_` 到数据推进链（`Flush`/`Commit`/`Apply`），证明进度性属性 `WALLiveNoStarve == []( (~crashed /\ memLSN > committedLSN) => <>(committedLSN = memLSN) )`——即「已写入日志终将被提交，不会永久饿死」。已接入 `scripts/run-tlaplus.sh` 的 `ALL_SAFE`（CI 与本地同一入口），`LSNBound∈{2,3,4,5,6,8}` 实测全绿。选型要点见该文件头注释：崩溃⇄恢复循环里提交类动作被崩溃态禁用，弱公平性 `WF_` 不触发，必须用强公平性 `SF_`，否则会产生虚假活性违例。Raft 类 `LeaderElection` 等更大 Liveness 仍属后续路线（见下）。
+- ✅ **Liveness（进度性）缺口已补（WAL 崩溃恢复）**：`WALRecovery_live.tla` 是 `WALRecovery` 的 Liveness 补强版，在原有 Safety 铁律之上加强公平性 `SF_` 到数据推进链（`Flush`/`Commit`/`Apply`），证明进度性属性 `WALLiveNoStarve == []( (~crashed /\ memLSN > committedLSN) => <>(committedLSN = memLSN) )`——即「已写入日志终将被提交，不会永久饿死」。已接入 `scripts/run-tlaplus.sh` 的 `ALL_SAFE`（CI 与本地同一入口），`LSNBound∈{2,3,4,5,6,8}` 实测全绿。选型要点见该文件头注释：崩溃⇄恢复循环里提交类动作被崩溃态禁用，弱公平性 `WF_` 不触发，必须用强公平性 `SF_`，否则会产生虚假活性违例。
+- ✅ **Liveness（进度性）缺口已补（真实多槽 Raft：选主 + 提交）**：`RaftMultiSlot_live.tla` 是 `RaftMultiSlot.tla` 的 Liveness 补强版，证明 `RaftLeaderLive == []( <>(\E s : state[s]=Leader) )`（不会永久无主）与 `RaftTermination == <>( \E s : commitIndex[s] > 0 )`（写入终被提交）。**显式可靠时序假设（诚实建模，对应铁律 13，均已落地为可检查模型约束）**：
+  1. **扰动预算 `disruptBudget`（有限）**——崩溃与"推进 term 的超时"仅在扰动期（`disruptBudget>0`）消耗预算；耗尽即 `envStable=TRUE` 且之后不再有崩溃（`CrashL` 要求 `disruptBudget>0`），故 term 永不耗尽（cfg 须 `TermBound > DisruptBound + 1`）。
+  2. **`TimeoutL` 三道闸门**（envStable 后生效）：(a) 集群当前无 Leader（有主则跟随心跳，不在稳定主旁抢主占高 term)；(b) 至多一个候选（杜绝并发候选的同 term 分裂投票死锁；真实 Raft 靠随机化选举超时规避，有限模型以"至多一个候选"显式约束等价效果）；(c) 自身日志不少于任何节点 `UpToDateD`（基于持久 `diskLog`）——既禁止落后节点（含从未被复制到的空日志节点）抢主占高 term 焊死集群，又允许日志最新的节点当选。比较须用 `diskLog`：崩溃节点内存日志虽清空、其 WAL 仍保留条目，须据此压制落后节点（仅比在线节点内存日志会漏掉已崩溃者的持久条目）。
+  3. **每任期至多一条写**（活性有限化抽象）：`LeaderAppend` 限制 Leader 在其任期内至多追加一条日志条目（`LastTerm(s) # currentTerm[s]`）。真实 Leader 按客户端请求可追加多条，但"按任期提交规则"只需一条本任期条目即可隐式提交其前所有旧任期条目；若不限制，对抗调度可令上一任期 Leader 把整条有界日志填满为未提交旧任期条目，导致新 Leader 无空位追加本任期条目 → 永远无法提交（有限 term/日志模型的本质现象）。该抽象不弱化安全性，仅限制"未提交日志深度"使有限模型可判定。
+  - 真实系统靠 64 位 term 永不耗尽 + 网络最终稳定自然满足上述前提；有限模型须显式约束，否则会产生虚假活性违例（本规约的 TLC 复验即验证：在假设成立的前提下，两条进度性属性恒成立）。已接入 `scripts/run-tlaplus.sh` 的 `ALL_SAFE`（`LogBound=2` / `TermBound=4` / `Values={v1}`，实测 19,126 distinct states、4s 绿色）。
 - ⚠️ **`pks-distributed` 盲区已闭合**：生产共识路径 `crates/pks-distributed`（`election.rs` / `leader_lease.rs` / `membership.rs`）是**独立实现**，**不**复用 `pks-deterministic-sim/src/raft.rs`。已用三层手段对齐：
   1. **字段级对照文档** `SPEC_IMPL_MAP.md` —— 把 `LeaderLease` / `Membership` / `WALRecovery` / `SITransaction` / `ElectionPreVote` 的变量/动作/不变量逐项对应到生产源码；
   2. **路径触发护栏** —— `.github/workflows/formal-verification.yml` 的 `paths` 含这些生产源码（含 `replication/election.rs`），改动即自动重跑规约；
@@ -260,7 +272,12 @@ bash .tlaplus/deep/run_deep.sh        # 或把 deep-bounds/*.cfg 拷到 docs/for
 # WAL 崩溃恢复 Liveness 概念验证（强公平性 SF_，证明写入不永久饿死）
 bash scripts/run-tlaplus.sh WALRecovery_live
 # 单独换更大 bound 手验（如 LSNBound=8）：改 WALRecovery_live.cfg 的 LSNBound 后重跑即可
+# 真实多槽 Raft Liveness 概念验证（强公平性 SF_，证明不永久无主 + 写入终被提交）
+bash scripts/run-tlaplus.sh RaftMultiSlot_live
+# 单独调 bound 手验（如 TermBound=5）：改 RaftMultiSlot_live.cfg 的 TermBound 后重跑即可
 ```
 
-设计要点：活性属性写在 `WALRecovery_live.cfg` 的 `PROPERTY WALLiveNoStarve`，TLC 自动检查（无需 `-liveness` 标志，tla2tools 1.8.0 已不支持该标志）。`Flush/Commit/Apply` 必须用**强公平性** `SF_`，因为它们在「崩溃⇄恢复」循环里被崩溃态（`~crashed`）禁用，弱公平性 `WF_` 仅在动作**持续可启用**时强制、会放过这种循环，导致虚假活性违例；`Append/Recover/Resume` 用弱公平性 `WF_` 即可。
+设计要点（WAL）：活性属性写在 `WALRecovery_live.cfg` 的 `PROPERTY WALLiveNoStarve`，TLC 自动检查（无需 `-liveness` 标志，tla2tools 1.8.0 已不支持该标志）。`Flush/Commit/Apply` 必须用**强公平性** `SF_`，因为它们在「崩溃⇄恢复」循环里被崩溃态（`~crashed`）禁用，弱公平性 `WF_` 仅在动作**持续可启用**时强制、会放过这种循环，导致虚假活性违例；`Append/Recover/Resume` 用弱公平性 `WF_` 即可。
+
+设计要点（Raft）：活性属性写在 `RaftMultiSlot_live.cfg` 的 `PROPERTY RaftLeaderLive` / `PROPERTY RaftTermination`，TLC 自动检查。所有推进类动作（`Timeout`/`RequestVote`/`BecomeLeader`/`LeaderAppend`/`AppendEntries`/`AdvanceCommit`/`Recover`）一律用**强公平性** `SF_`（持续可启用则终将发生），`Stabilize` 用弱公平性 `WF_`（扰动预算归零后终将稳定，即"环境最终稳定"假设的落地）。`CrashL` 故意**不**赋公平性——崩溃是环境危害、不应被强制发生。所有推进类动作均包在 `*_L` 包装里以显式维持 `envStable`/`disruptBudget` 的后继值（满足 TLA+ 状态变量的"所有分支必须定义后继"要求）。
 
