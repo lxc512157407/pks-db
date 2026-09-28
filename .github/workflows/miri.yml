@@ -1,0 +1,67 @@
+# Miri（UB 检测）CI —— 天花板差距测试体系的"内存安全护栏"
+#
+# 背景：PKS-DB 的"实现层"正确性靠三层仿真/混沌/Jepsen 兜底，但这些都在普通 cargo test
+# （LLVM 优化后的机器码）下跑，检测不到**未定义行为（UB）**：悬垂指针、违反 Stacked
+# Borrows 的别名写、数据竞争、未初始化内存读等。UB 在 Release 下可能"碰巧正确"，却是最
+# 危险的回归形态（改一行内存布局就崩）。
+#
+# 本工作流用 Miri（Rust 官方 UB 解释器）在**解释执行**下跑关键 crate 的测试：
+#   - 所有内存访问逐条由 Miri 校验（Stacked/Tree Borrows、初始化、对齐、数据竞争）；
+#   - 任何 UB 直接失败，把"内存安全"钉成 CI 硬门禁。
+#
+# 当前范围（务实、可端到端验证）：
+#   仅对 `pks-deterministic-sim`（零运行时依赖、本机 nightly 已装 miri 组件）跑一个
+#   Miri 烟囱测试 `miri_smoke_raft`（见该 crate tests/raft_invariants_proptest.rs）。
+#   选它是因为：(1) 零依赖 → Miri 编译/解释开销可控；(2) 它是形式化验证（TLA+）的同构
+#   参考实现核心，内存安全直接关乎"仿真取证"的可信度。
+#
+# 后续扩展（已在质量路线图，非本期）：unsafe 密集 crate（如 pks-crypto 的 SM2/SM9 BMI2/
+# ADX 内联汇编、pks-storage/pks-bitcask 的手动内存布局）接入 Miri。注意：x86 专用 intrinsic
+# （_mulx / _adc / BMI2 / ADX）Miri 当前不模拟，需改为在"纯 Rust 回退路径"上跑 Miri，或
+# 仅对 crate 中 Miri 友好的 unsafe 模块启用——避免 intrinsic panic 误伤整门禁。
+#
+# 触发：本文件 / pks-deterministic-sim 变更时；外加每周一 UTC 06:30 周期复验；workflow_dispatch 手动触发。
+
+name: Miri (UB detection)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'crates/pks-deterministic-sim/**'
+      - '.github/workflows/miri.yml'
+  pull_request:
+    paths:
+      - 'crates/pks-deterministic-sim/**'
+      - '.github/workflows/miri.yml'
+  schedule:
+    - cron: '30 6 * * 1'   # 每周一 UTC 06:30 周期复验
+  workflow_dispatch:
+
+concurrency:
+  group: miri-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  miri:
+    name: Miri smoke (pks-deterministic-sim)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly + Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      # 首次需为 nightly 构建 Miri sysroot（一次性，有缓存则很快）。
+      - name: Miri setup
+        run: cargo miri setup
+
+      # 只跑 Miri 烟囱测试，控制解释执行开销；其余属性测试在常规 cargo test 下跑。
+      # 若发现 UB，Miri 直接非零退出，阻断合并。
+      - name: Run Miri smoke test
+        run: cargo +nightly miri test -p pks-deterministic-sim miri_smoke_raft
+        env:
+          # Miri 默认不打印逐次访问；保留调试信息便于定位潜在 UB。
+          MIRIFLAGS: '-Zmiri-disable-isolation'
