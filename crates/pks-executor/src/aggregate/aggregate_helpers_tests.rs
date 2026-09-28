@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 构造单字段 Row（key, field=val）。
-fn row_with(key: i64, field: &str, val: Value) -> Row {
+fn row_with(key: i64, field: &str, val: Value) -> Row{
     let names = vec![field.to_string()];
     Row::from_hashmap(key, HashMap::from([(field.to_string(), val)]), &names)
 }
@@ -235,7 +235,7 @@ fn row_with_decimal(key: i64, field: &str, unscaled: i128, scale: u8) -> Row {
         key,
         field_names: names,
         values: smallvec![CompactValue::Decimal128(unscaled, scale)],
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 /// SUM 走 i128 精确累加，输出 canonical 字符串（非 f64）。

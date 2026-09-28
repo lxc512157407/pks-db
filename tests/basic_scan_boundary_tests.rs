@@ -212,7 +212,7 @@ fn bug_19_1314_serialize_row_for_table() {
         key: 1,
         field_names: Arc::new(vec!["field1".to_string(), "field2".to_string()]),
         values: smallvec::smallvec![],
-    };
+     system_values: std::collections::HashMap::new()};
 
     let result = backend.serialize_row_for_table(&row, "nonexistent_table");
 
@@ -426,7 +426,7 @@ fn bug_19_1328_serialize_empty_row() {
         key: 0,
         field_names: Arc::new(vec![]),
         values: smallvec::smallvec![],
-    };
+     system_values: std::collections::HashMap::new()};
 
     let result = backend.serialize_row_for_table(&row, "test_table");
 
@@ -447,7 +447,7 @@ fn bug_19_1329_serialize_row_with_unicode() {
         key: 1,
         field_names: Arc::new(vec!["字段_名".to_string()]),
         values: smallvec::smallvec![],
-    };
+     system_values: std::collections::HashMap::new()};
 
     let result = backend.serialize_row_for_table(&row, "test_table");
 
@@ -468,7 +468,7 @@ fn bug_19_1330_serialize_row_with_max_key() {
         key: i64::MAX,
         field_names: Arc::new(vec!["field1".to_string()]),
         values: smallvec::smallvec![],
-    };
+     system_values: std::collections::HashMap::new()};
 
     let result = backend.serialize_row_for_table(&row, "test_table");
 

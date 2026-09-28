@@ -89,7 +89,9 @@ fn r27_idx_stats_mode2_and_degrade_guards() {
 
     // mode 2：has=0 → 占位跳过，无统计记账
     std::fs::write(&path, craft_v2_idx(2, 0)).unwrap();
-    let stats = read_pax_idx_stats(&path, 1, 1).unwrap().expect("mode2 应解析");
+    let stats = read_pax_idx_stats(&path, 1, 1)
+        .unwrap()
+        .expect("mode2 应解析");
     assert_eq!(stats[0].blocks_with_stats, 0);
 
     // v1（无统计节）→ None

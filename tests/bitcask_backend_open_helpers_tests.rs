@@ -55,7 +55,7 @@ fn make_row(key: i64, values: &[CompactValue]) -> Row {
         key,
         field_names: Arc::new(vec!["id".to_string(), "status".to_string()]),
         values: values.iter().cloned().collect(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 /// 注入单表 entity_graph 的快捷函数。

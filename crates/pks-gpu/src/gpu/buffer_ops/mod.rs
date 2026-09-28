@@ -29,5 +29,7 @@ mod f32;
 mod sync;
 mod u32;
 
-#[cfg(test)]
+// 仅在 gpu feature 下编译：本模块测试依赖 ash::vk 与真 Vulkan 设备
+// （此前只挂 #[cfg(test)]，导致 workspace --all-targets 在默认 feature 下 E0433）
+#[cfg(all(test, feature = "gpu"))]
 mod coverage_tests;

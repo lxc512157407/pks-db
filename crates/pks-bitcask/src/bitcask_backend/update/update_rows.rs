@@ -63,7 +63,7 @@ impl BitcaskBackend {
                     key,
                     field_names: self.cached_field_names(table),
                     values: SmallVec::new(),
-                },
+                 system_values: std::collections::HashMap::new()},
             )
         } else {
             // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
@@ -74,10 +74,18 @@ impl BitcaskBackend {
                 key,
                 field_names: names,
                 values,
-            }
+                system_values: std::collections::HashMap::new(),
+             }
         };
 
+        // AI 原生系统列（`$vector*`）：必须在位置列循环前并入 `system_values` 并从
+        // 位置循环剔除——`Row::set` 对 `field_names` 未含字段会**追加**进位置数组
+        // （value_impl.rs:134），既污染位置契约，又使向量无法随行耐久/回读。
+        crate::bitcask_backend::utils::merge_system_columns(&mut row, &values);
         for (k, v) in values {
+            if pks_common::value::is_vector_system_column(&k) {
+                continue; // 已并入 system_values，勿再进位置数组
+            }
             row.set(&k, CompactValue::from_json_value(v));
         }
 
@@ -190,8 +198,13 @@ impl BitcaskBackend {
         // 反序列化旧行（无旧行则构造全 Null 行）
         let mut row = self.deserialize_or_null_row(&old_bytes, table, key, field_names);
 
-        // 应用更新
+        // 应用更新（系统列先并入 system_values 并跳过位置循环，理由同
+        // `update_with_txn_impl`；批量路径经本函数，故此处为唯一必改点）
+        crate::bitcask_backend::utils::merge_system_columns(&mut row, values);
         for (k, v) in values {
+            if pks_common::value::is_vector_system_column(k) {
+                continue;
+            }
             row.set(k, CompactValue::from_json_value(v.clone()));
         }
         row.key = key;
@@ -247,7 +260,7 @@ impl BitcaskBackend {
             key,
             field_names: field_names.clone(),
             values: field_names.iter().map(|_| CompactValue::Null).collect(),
-        }
+         system_values: std::collections::HashMap::new()}
     }
 
     /// 阶段3：批量刷新 DirectIndex（keys[i] → offsets[i]）。

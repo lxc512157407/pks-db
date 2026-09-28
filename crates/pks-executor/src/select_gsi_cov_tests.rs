@@ -43,7 +43,7 @@ fn i48_max() -> i64 {
 
 // ===== build_gsi_records 行提取 =====
 
-fn row_with(key: i64, fields: Vec<(&str, Value)>) -> Row {
+fn row_with(key: i64, fields: Vec<(&str, Value)>) -> Row{
     let names: Vec<String> = fields.iter().map(|(f, _)| f.to_string()).collect();
     let map: HashMap<String, Value> = fields
         .into_iter()

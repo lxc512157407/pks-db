@@ -6,6 +6,7 @@
 
 use serde_json::Value;
 use smallvec::SmallVec;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// 23 字节内联小字符串（栈上存储，零堆分配）
@@ -364,6 +365,57 @@ impl CompactValue {
     }
 }
 
+/// AI 原生系统向量列前缀：`$vector`（默认字段）与 `$vector_<name>`（多向量字段）。
+///
+/// 见 `docs/design/vector-durability.md`——向量等系统列经由 `Row::system_values`
+/// 通道随行耐久落盘，不进入 schema 位置数组（`field_names`/`values`）。
+pub const VECTOR_SYSTEM_PREFIX: &str = "$vector";
+
+/// 判断字段名是否为 AI 原生系统向量列（`$vector` / `$vector_<name>`）。
+#[inline]
+pub fn is_vector_system_column(name: &str) -> bool {
+    name == VECTOR_SYSTEM_PREFIX || name.starts_with("$vector_")
+}
+
+/// 从 JSON 文档中抽取 AI 原生系统列（`$vector` 等），转换为 `CompactValue`。
+///
+/// - 向量列（JSON 数组）被转换为 [`CompactValue::Vector`]（f32 LE），与向量索引 /
+///   HNSW 的线格式及 `with_vector` 回读契约保持一致；
+/// - 其余系统列按通用 JSON → `CompactValue` 规则转换（`from_json_value`）。
+///
+/// 这样向量在"随行耐久"后仍可被向量索引与精确回读逐位识别，而非退化为
+/// `CompactValue::Json` 数组。
+pub fn extract_system_columns(values: &HashMap<String, Value>) -> HashMap<String, CompactValue> {
+    let mut out = HashMap::new();
+    for (k, v) in values {
+        if is_vector_system_column(k) {
+            out.insert(k.clone(), json_to_vector_or_json(v));
+        }
+    }
+    out
+}
+
+/// `$vector` 列 JSON 数组 → `CompactValue::Vector`；含非数值或空则退回通用转换。
+fn json_to_vector_or_json(v: &Value) -> CompactValue {
+    if let Value::Array(arr) = v {
+        let mut vec: Vec<f32> = Vec::with_capacity(arr.len());
+        let mut all_num = true;
+        for e in arr {
+            match e.as_f64() {
+                Some(f) => vec.push(f as f32),
+                None => {
+                    all_num = false;
+                    break;
+                }
+            }
+        }
+        if all_num {
+            return CompactValue::Vector(vec.into_boxed_slice());
+        }
+    }
+    CompactValue::from_json_value(v.clone())
+}
+
 /// 行数据 — SmallVec<CompactValue> + Arc<Vec<String>> 双数组结构
 /// 同表所有行共享同一个 Arc<Vec<String>>，scan 时 Arc::clone = 原子递增，零堆分配
 /// SmallVec 内联 8 个 CompactValue（≈256B），覆盖绝大多数表结构，零 malloc
@@ -374,6 +426,12 @@ pub struct Row {
     pub field_names: Arc<Vec<String>>,
     /// 值列表（按 field_names 顺序存储），SmallVec 内联避免堆分配
     pub values: SmallVec<[CompactValue; 8]>,
+    /// 系统列通道（AI 原生）：承载 `$vector` / `$vector_*` 等**非 schema** 列。
+    /// **不进入** `field_names`/`values` 位置数组，故所有既有的按位置读取/过滤/
+    /// SELECT 代码零改动；仅在含向量等系统列时非空。向量随行耐久落盘（A 方案）
+    /// 即把 `$vector` 经此通道搭乘行已有的 commit/fsync 持久化，详见
+    /// `docs/design/vector-durability.md`。
+    pub system_values: HashMap<String, CompactValue>,
 }
 
 

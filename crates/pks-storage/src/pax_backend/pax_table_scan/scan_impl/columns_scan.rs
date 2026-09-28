@@ -1,9 +1,8 @@
 //! 列扫描面（自 scan_impl.rs 1:1 下沉）：scan_columns / pruned / keys_pruned / impl 主链。
 
-use super::*;
 pub(super) use super::PaxTable;
+use super::*;
 impl super::PaxTable {
-
     /// 列直出扫描（P0 改造）：blocks 直接产出投影列块（零行组装），行格式缓冲区转列追加。
     ///
     /// 与 `scan_all`/`scan_projected` 的等价性：live 行集合一致（deleted 位图过滤），
@@ -171,12 +170,7 @@ impl super::PaxTable {
                         .columns
                         .get(*col_idx)
                         .and_then(|c| c.zone_map.as_ref())
-                        .is_some_and(|zm| {
-                            !crate::pax_backend::utils::zone_overlaps_hint(
-                                zm,
-                                h,
-                            )
-                        })
+                        .is_some_and(|zm| !crate::pax_backend::utils::zone_overlaps_hint(zm, h))
                 }) {
                     crate::pax_backend::utils::zone_map_record_skip();
                     continue;
@@ -301,7 +295,10 @@ impl super::PaxTable {
                 key: *key,
                 field_names: Arc::clone(&proj_names_arc),
                 values,
-            });
+
+             system_values: std::collections::HashMap::new(),
+
+             });
         }
         for (key, cvs) in &self.buffer_compact {
             if exclude_keys.contains(key) {
@@ -319,7 +316,10 @@ impl super::PaxTable {
                 key: *key,
                 field_names: Arc::clone(&proj_names_arc),
                 values,
-            });
+
+             system_values: std::collections::HashMap::new(),
+
+             });
         }
         tail_rows
     }

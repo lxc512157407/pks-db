@@ -52,8 +52,22 @@ impl PaxBackend {
                 if bytes.is_empty() {
                     self.delete_binary(table, key)?;
                 } else {
+                    // 🔴 修复（2026-09-28 第七轮审计发现）：此处原用 `deserialize_row`
+                    // ——那是 P4.R1 后的**兼容版**（内部按空 field_names 解码，
+                    // 文档明确写"storage 层应优先使用 deserialize_row_with_graph"）。
+                    // 而 `row_snapshot_bytes` → `serialize_row` 走的是 **V3 格式**
+                    // （字段名不内嵌字节流，解码必须查 schema）。两者不匹配 →
+                    // V3 字节在无 schema 下解不出 → `None` → **rollback 静默不恢复**
+                    // （实测：纯 pax 键与热区键两种场景 rollback 后均读到新值）。
+                    // 现有唯一回滚测试 `txn_rollback_restores_snapshot` 把"是否
+                    // 恢复"排除在断言外，缺陷因此从未暴露。
+                    // 修：改用带实例级 entity_graph 的解码入口（P4.R1 指定做法）。
                     if let Some(row) =
-                        pks_bitcask::bitcask_backend::serialize::deserialize_row(&bytes, table)
+                        pks_bitcask::bitcask_backend::serialize::deserialize_row_with_graph(
+                            &bytes,
+                            table,
+                            &self.entity_graph_arc(),
+                        )
                     {
                         let values: Vec<CompactValue> = row.values.into_vec();
                         self.insert_binary(table, key, &values)?;

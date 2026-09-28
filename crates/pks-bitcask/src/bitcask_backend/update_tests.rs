@@ -318,7 +318,7 @@ mod txn_lifecycle_tests {
                 pks_common::value::CompactValue::String("txn_only".to_string()),
                 pks_common::value::CompactValue::Null,
             ].into(),
-        };
+         system_values: std::collections::HashMap::new()};
         backend.insert_row_with_txn_impl(table, &row, Some("txn_r2")).unwrap();
         backend.rollback_impl("txn_r2").unwrap();
 
@@ -369,5 +369,131 @@ mod txn_lifecycle_tests {
         backend.begin_impl("txn_dup").unwrap();
         let dup = backend.begin_impl("txn_dup");
         assert!(dup.is_err(), "重复 txn_id 应报错");
+    }
+}
+
+/// AI 原生系统列（`$vector*`）在 update 路径的 PATCH 语义与位置契约守恒。
+///
+/// 回归背景：`Row::set` 对不在 `field_names` 的字段会**追加**进位置数组
+/// （value_impl.rs `set`），修复前 update 携带 `$vector` 会（1）把它降级成普通
+/// schema 列污染位置契约、（2）使向量无法经 `system_values` 随行耐久。修复在三处
+/// update 应用点（`update_with_txn_impl` / `prepare_update_row` / `update_atomic_impl`）
+/// 先 `merge_system_columns` 再跳过位置循环。
+mod system_column_update_tests {
+    use super::*;
+    use pks_common::value::{CompactValue, Row};
+    use serde_json::Value;
+
+    /// 位置契约守恒断言：`field_names` 不含系统列且与 `values` 等长。
+    fn assert_no_position_pollution(row: &Row) {
+        assert!(
+            !row.field_names.iter().any(|n| n.starts_with("$vector")),
+            "field_names 不得含系统列（位置契约）：{:?}",
+            row.field_names
+        );
+        assert_eq!(
+            row.field_names.len(),
+            row.values.len(),
+            "field_names/values 位置数组必须等长"
+        );
+    }
+
+    /// `update_with_txn_impl`：携带 `$vector` → 进 system_values，位置契约不污染。
+    #[test]
+    fn update_with_txn_system_column_routed_to_system_values() {
+        let backend = BitcaskBackend::open_memory().unwrap();
+        let table = "t_syscol_update";
+        ensure_table(&backend, table); // id/value/counter 三列
+
+        let mut values = HashMap::new();
+        values.insert("value".to_string(), json!("a"));
+        values.insert("$vector".to_string(), json!([1.0, 2.0, 3.5]));
+        backend.update_with_txn_impl(table, 1, values, None).unwrap();
+
+        let row = backend.get_impl(table, 1).unwrap().expect("row 1 应存在");
+        assert_no_position_pollution(&row);
+        assert_eq!(row.field_names.len(), 3, "schema 三列，系统列不得追加");
+        match row.system_values.get("$vector") {
+            Some(CompactValue::Vector(v)) => {
+                assert_eq!(&v[..], &[1.0f32, 2.0, 3.5][..], "向量逐位无损")
+            }
+            other => panic!("system_values 应含 $vector:Vector，得到 {other:?}"),
+        }
+    }
+
+    /// 显式 null → 撤销该系统列（PATCH 语义）。
+    #[test]
+    fn update_with_txn_null_revokes_system_column() {
+        let backend = BitcaskBackend::open_memory().unwrap();
+        let table = "t_syscol_null";
+        ensure_table(&backend, table);
+
+        let mut set = HashMap::new();
+        set.insert("$vector".to_string(), json!([0.25, 0.5]));
+        backend.update_with_txn_impl(table, 1, set, None).unwrap();
+
+        let mut clr = HashMap::new();
+        clr.insert("$vector".to_string(), Value::Null);
+        backend.update_with_txn_impl(table, 1, clr, None).unwrap();
+
+        let row = backend.get_impl(table, 1).unwrap().expect("row 1 应存在");
+        assert_no_position_pollution(&row);
+        assert!(
+            !row.system_values.contains_key("$vector"),
+            "显式 null 应撤销系统列"
+        );
+    }
+
+    /// 批量路径 `update_many_with_txn_impl`（经 `prepare_update_row`）同样守恒。
+    #[test]
+    fn update_many_system_column_routed() {
+        let backend = BitcaskBackend::open_memory().unwrap();
+        let table = "t_syscol_many";
+        ensure_table(&backend, table);
+
+        for k in 1..=3 {
+            let mut v = HashMap::new();
+            v.insert("value".to_string(), json!(format!("v{k}")));
+            backend.update_with_txn_impl(table, k, v, None).unwrap();
+        }
+        let mut patch = HashMap::new();
+        patch.insert("$vector".to_string(), json!([9.0, 8.0, 7.0, 6.0]));
+        backend
+            .update_many_with_txn_impl(table, &[1, 2, 3], &patch, None)
+            .unwrap();
+
+        for k in 1..=3 {
+            let row = backend.get_impl(table, k).unwrap().expect("row 应存在");
+            assert_no_position_pollution(&row);
+            match row.system_values.get("$vector") {
+                Some(CompactValue::Vector(v)) => assert_eq!(v.len(), 4),
+                other => panic!("key {k} 应含 $vector:Vector，得到 {other:?}"),
+            }
+        }
+    }
+
+    /// 原子更新路径 `update_atomic_with_txn_impl`：`$vector` 不入位置数组。
+    #[test]
+    fn update_atomic_system_column_routed() {
+        let backend = BitcaskBackend::open_memory().unwrap();
+        let table = "t_syscol_atomic";
+        ensure_table(&backend, table);
+
+        let mut init = HashMap::new();
+        init.insert("value".to_string(), json!("a"));
+        backend.update_with_txn_impl(table, 1, init, None).unwrap();
+
+        let mut patch = HashMap::new();
+        patch.insert("$vector".to_string(), json!([3.0, 1.0, 4.0, 1.0, 5.0]));
+        backend
+            .update_atomic_with_txn_impl(table, 1, &patch, None)
+            .unwrap();
+
+        let row = backend.get_impl(table, 1).unwrap().expect("row 1 应存在");
+        assert_no_position_pollution(&row);
+        match row.system_values.get("$vector") {
+            Some(CompactValue::Vector(v)) => assert_eq!(v.len(), 5),
+            other => panic!("应含 $vector:Vector，得到 {other:?}"),
+        }
     }
 }

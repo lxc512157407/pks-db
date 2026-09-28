@@ -132,7 +132,7 @@ fn test_make_row_and_compact_value() {
                 .map(CompactValue::from_json_value)
                 .collect(),
         ),
-    };
+     system_values: std::collections::HashMap::new()};
     assert_eq!(row.key, 1);
     assert_eq!(row.field_names.len(), 2);
     assert_eq!(row.values.len(), 2);

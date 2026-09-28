@@ -111,7 +111,10 @@ impl PaxBackend {
     /// 膨胀到 2049 万，+242%）。key 已在 key_index = 该行已进列存 = 重复搬运，
     /// 软删新块对应行（与 delete_row 同语义，scan 侧按 deleted 过滤，零数据搬动）。
     /// 竞态安全：调用点持有表锁，key_index 读取与新块注册在同一临界区内。
-    pub(crate) fn drop_duplicate_rows_in_blocks(t: &mut super::PaxTable, blocks: &mut [crate::pax_backend::pax_blocks::PaxBlock]) {
+    pub(crate) fn drop_duplicate_rows_in_blocks(
+        t: &mut super::PaxTable,
+        blocks: &mut [crate::pax_backend::pax_blocks::PaxBlock],
+    ) {
         for block in blocks.iter_mut() {
             for (offset, &key) in block.keys.iter().enumerate() {
                 if t.key_index.get(key).is_some() {
@@ -181,7 +184,11 @@ impl PaxBackend {
         }
     }
     /// fallback 行（非 V2/V3 自描述格式）：scan 出 CompactValue 后批量插入。
-    pub(crate) fn register_fallback_rows(&self, table: &str, fallback_keys: &[i64]) -> PksResult<()> {
+    pub(crate) fn register_fallback_rows(
+        &self,
+        table: &str,
+        fallback_keys: &[i64],
+    ) -> PksResult<()> {
         if fallback_keys.is_empty() {
             return Ok(());
         }
@@ -321,7 +328,9 @@ impl PaxBackend {
                                         .map(serde_json::Value::Number)
                                         .unwrap_or(serde_json::Value::Null)
                                 }
-                                crate::pax_backend::TypedColumnSlice::Bool(d) => serde_json::Value::Bool(d[i]),
+                                crate::pax_backend::TypedColumnSlice::Bool(d) => {
+                                    serde_json::Value::Bool(d[i])
+                                }
                                 crate::pax_backend::TypedColumnSlice::Str(d) => {
                                     serde_json::Value::String(d[i].to_string())
                                 }

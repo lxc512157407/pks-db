@@ -191,8 +191,8 @@ fn ecdh_derives_same_shared_secret() {
     let alice = Sm2KeyPair::generate().expect("Alice 密钥生成应成功");
     let bob = Sm2KeyPair::generate().expect("Bob 密钥生成应成功");
 
-    let alice_shared = sm2_ecdh(&alice, &bob.public_key);
-    let bob_shared = sm2_ecdh(&bob, &alice.public_key);
+    let alice_shared = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
+    let bob_shared = sm2_ecdh(&bob, &alice.public_key).expect("曲线上的对端公钥，ECDH 应成功");
 
     assert_eq!(alice_shared, bob_shared, "ECDH 双方应派生相同共享密钥");
 }
@@ -203,7 +203,7 @@ fn ecdh_output_is_32_bytes_nonzero() {
     let alice = Sm2KeyPair::generate().expect("密钥生成应成功");
     let bob = Sm2KeyPair::generate().expect("密钥生成应成功");
 
-    let shared = sm2_ecdh(&alice, &bob.public_key);
+    let shared = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
 
     assert_eq!(shared.len(), 32, "ECDH 输出应为 32 字节");
     assert_ne!(shared, [0u8; 32], "ECDH 输出不应全零");
@@ -215,8 +215,8 @@ fn ecdh_is_deterministic() {
     let alice = Sm2KeyPair::generate().expect("密钥生成应成功");
     let bob = Sm2KeyPair::generate().expect("密钥生成应成功");
 
-    let shared1 = sm2_ecdh(&alice, &bob.public_key);
-    let shared2 = sm2_ecdh(&alice, &bob.public_key);
+    let shared1 = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
+    let shared2 = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
 
     assert_eq!(shared1, shared2, "ECDH 相同输入应产生相同输出");
 }
@@ -228,8 +228,8 @@ fn ecdh_different_peers_produce_different_secrets() {
     let bob = Sm2KeyPair::generate().expect("Bob 密钥生成应成功");
     let carol = Sm2KeyPair::generate().expect("Carol 密钥生成应成功");
 
-    let shared_bob = sm2_ecdh(&alice, &bob.public_key);
-    let shared_carol = sm2_ecdh(&alice, &carol.public_key);
+    let shared_bob = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
+    let shared_carol = sm2_ecdh(&alice, &carol.public_key).expect("曲线上的对端公钥，ECDH 应成功");
 
     assert_ne!(shared_bob, shared_carol, "不同对端应产生不同共享密钥");
 }
@@ -253,6 +253,51 @@ fn ecdh_shared_secret_and_encrypt_roundtrip_consistent() {
     assert_eq!(decrypted.as_slice(), message, "加解密往返应成功");
 
     // ECDH 应产生有效共享密钥
-    let shared = sm2_ecdh(&alice, &bob.public_key);
+    let shared = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
     assert!(!shared.iter().all(|b| *b == 0), "ECDH 密钥不应全零");
+}
+
+/// invalid-curve 防御：不在 SM2 曲线上的对端公钥必须被拒绝。
+///
+/// 攻击链（codeview 2026-09-27 P1-X5）：攻击者构造位于另一条曲线小阶子群上的
+/// "公钥"，受害者用长期私钥做标量乘后，共享密钥派生的成败即预言机信号，
+/// 经 CRT 迭代可恢复私钥。与 `sm2_decrypt` 的 C1 校验（🔴-1）同一防御逻辑。
+#[test]
+fn ecdh_rejects_invalid_curve_point() {
+    use crate::crypto::big_int::U256;
+    use crate::crypto::ec::{EcPoint, Sm2Curve};
+    use crate::crypto::field::Fp;
+
+    let alice = Sm2KeyPair::generate().expect("密钥生成应成功");
+    let curve = Sm2Curve::params();
+
+    // 构造离曲线点：生成元 G 的 y 坐标扰动 → 几乎必然不在 y²=x³+ax+b 上
+    let mut y_bytes = curve.gy.to_bytes_be();
+    y_bytes[31] = y_bytes[31].wrapping_add(7);
+    let bad_y = U256::from_bytes_be(&y_bytes).expect("U256 解析应成功");
+    let off_curve = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(bad_y, curve.p));
+
+    assert!(
+        !curve.is_on_curve(&off_curve),
+        "测试前提：扰动后的点应不在曲线上"
+    );
+    assert!(
+        sm2_ecdh(&alice, &off_curve).is_err(),
+        "非曲线点必须被拒绝（invalid-curve 防御）"
+    );
+}
+
+/// invalid-curve 防御：无穷远点作为对端公钥必须被拒绝。
+#[test]
+fn ecdh_rejects_infinity_point() {
+    use crate::crypto::ec::{EcPoint, Sm2Curve};
+
+    let alice = Sm2KeyPair::generate().expect("密钥生成应成功");
+    let curve = Sm2Curve::params();
+    let infinity = EcPoint::infinity(curve.p);
+
+    assert!(
+        sm2_ecdh(&alice, &infinity).is_err(),
+        "无穷远点必须被拒绝（is_on_curve 对无穷远点返回 true，需双重检查）"
+    );
 }

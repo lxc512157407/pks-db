@@ -13,7 +13,7 @@ mod pax_parallel_tests {
             key,
             field_names: Arc::new(vec!["id".into()]),
             values: vec![pks_common::value::CompactValue::I64(key)].into(),
-        }
+         system_values: std::collections::HashMap::new()}
     }
 
     /// 单线程路径（<4 块）：结果完整

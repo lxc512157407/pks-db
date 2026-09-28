@@ -17,21 +17,21 @@ use crate::zone_map::ZoneMap;
 use pks_common::column_value::ColumnValue;
 use pks_common::storage_backend::VarLenBuffer;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::super::pax_io::{
-    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw, PAX_MAGIC, PHYS_DATE, PHYS_I32,
-    PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    PAX_MAGIC, PHYS_DATE, PHYS_I32, PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw,
 };
 use super::super::pax_io_column::{bitmap_to_nulls, fixed_raw_to_typed};
 use super::super::pax_io_read::read_keys_from_slice;
-use super::{HEADER_SIZE_V5, PAX_VERSION_V5};
-use super::lanes::v5_lane_decode_record;
 use super::decode::read_column_block_v5_from_slice;
 use super::decode::skip_column_block_v5;
 use super::encode::build_v5_frame;
+use super::lanes::v5_lane_decode_record;
 use super::lanes::{V5_DECODE_CALLS, V5_DECODE_NS};
+use super::{HEADER_SIZE_V5, PAX_VERSION_V5};
 
 // ============================================================================
 // 常量（与 pks-format/constants.rs 同值——跨实现对拍由参考读侧保证；
@@ -84,7 +84,10 @@ pub fn read_header_any(data: &[u8]) -> io::Result<(u32, usize)> {
     }
     let magic = &data[0..4];
     if magic != PAX_MAGIC {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid PAX magic"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid PAX magic",
+        ));
     }
     let version = u32::from_le_bytes(data[4..8].try_into().unwrap());
     match version {
@@ -110,7 +113,10 @@ pub fn read_header_any(data: &[u8]) -> io::Result<(u32, usize)> {
 /// 从 v5 头（40B）解析字段视图
 pub fn read_header_v5(data: &[u8]) -> io::Result<PaxHeaderV5> {
     if data.len() < HEADER_SIZE_V5 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 header truncated"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 header truncated",
+        ));
     }
     let num_blocks = u32::from_le_bytes(data[8..12].try_into().unwrap());
     let num_columns = u32::from_le_bytes(data[12..16].try_into().unwrap());
@@ -345,7 +351,9 @@ fn read_pax_block_v5_inner(
     if row_count == 0 || row_count > MAX_ROWS {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("v5 row_count {row_count} invalid (empty blocks not allowed, possible corruption)"),
+            format!(
+                "v5 row_count {row_count} invalid (empty blocks not allowed, possible corruption)"
+            ),
         ));
     }
 
@@ -354,7 +362,10 @@ fn read_pax_block_v5_inner(
     // deleted 位图解包 → 内存 Vec<bool>（每行）
     let del_len = row_count.div_ceil(8);
     if pos + del_len > body.len() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 deleted bitmap truncated"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 deleted bitmap truncated",
+        ));
     }
     // 全零快路径（BATCH-15 块级开销优化）：稳定块无删除是绝大多数——
     // 128B 一趟判零后 memset 替代 1024 次 div/mod/shift 逐行循环

@@ -20,6 +20,7 @@ pub async fn handle_dsqp_post<B>(
     req: Request<B>,
     server: &McpServer,
     sessions: &SessionManager,
+    api_key: &Option<String>,
 ) -> Result<Response<Full<Bytes>>, hyper::Error>
 where
     B: http_body_util::BodyExt + Send + Unpin,
@@ -49,7 +50,9 @@ where
     // Key（受限 Principal，RBAC 按角色求值）→ 全局 Key ≡ super_admin。
     // 不解析则 scope(None) 让无凭证调用方以 anonymous 走闸门，
     // DML 全被 fail-closed 拒绝——dashboard 数据管理写路径整体不可用。
-    let (auth_principal, _auth_source) = crate::mcp::http_security::resolve_principal(&req);
+    // P1-X3：api_key 透传给 resolve_principal，超管兜底仅限全局 Key 匹配/纯 dev。
+    let (auth_principal, _auth_source) =
+        crate::mcp::http_security::resolve_principal(&req, api_key);
     eprintln!("PROBE dsqp principal: {:?} source={}", auth_principal.as_ref().map(|p| (p.id.clone(), p.roles.clone())), _auth_source);
 
     // 检查 Content-Length 是否超过上限（防止内存耗尽）
@@ -356,7 +359,7 @@ mod dsqp_route_probe_tests {
             .uri("/dsqp")
             .body(Full::<Bytes>::new(Bytes::from(body)))
             .unwrap();
-        handle_dsqp_post(req, &server, &sessions)
+        handle_dsqp_post(req, &server, &sessions, &None)
             .await
             .expect("handler 不报传输错")
     }

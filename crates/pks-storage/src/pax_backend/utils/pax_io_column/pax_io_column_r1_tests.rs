@@ -33,7 +33,11 @@ fn cv_decimal128_scale_zero_placeholder() {
     // 盘格式只存 16B 裸 i128（scale 权威在 schema）——读回 scale=0 占位
     let (back, consumed) = read_cv_from_slice(&enc(&ColumnValue::Decimal128(-42, 4))).unwrap();
     assert_eq!(consumed, 17);
-    assert_eq!(back, ColumnValue::Decimal128(-42, 0), "scale 占位 0（语义锚：scan/Arrow 层穿透真实 scale）");
+    assert_eq!(
+        back,
+        ColumnValue::Decimal128(-42, 0),
+        "scale 占位 0（语义锚：scan/Arrow 层穿透真实 scale）"
+    );
 }
 
 #[test]
@@ -41,9 +45,22 @@ fn cv_consumed_sizes_exact() {
     // 各变体帧长：Null=1 / I64=9 / F64=9 / Bool=2 / Str=5+len / Dec=17
     assert_eq!(read_cv_from_slice(&enc(&ColumnValue::Null)).unwrap().1, 1);
     assert_eq!(read_cv_from_slice(&enc(&ColumnValue::I64(1))).unwrap().1, 9);
-    assert_eq!(read_cv_from_slice(&enc(&ColumnValue::F64(1.0))).unwrap().1, 9);
-    assert_eq!(read_cv_from_slice(&enc(&ColumnValue::Bool(true))).unwrap().1, 2);
-    assert_eq!(read_cv_from_slice(&enc(&ColumnValue::Str("abc".into()))).unwrap().1, 8);
+    assert_eq!(
+        read_cv_from_slice(&enc(&ColumnValue::F64(1.0))).unwrap().1,
+        9
+    );
+    assert_eq!(
+        read_cv_from_slice(&enc(&ColumnValue::Bool(true)))
+            .unwrap()
+            .1,
+        2
+    );
+    assert_eq!(
+        read_cv_from_slice(&enc(&ColumnValue::Str("abc".into())))
+            .unwrap()
+            .1,
+        8
+    );
 }
 
 #[test]
@@ -96,15 +113,18 @@ fn read_block_roundtrip_via_parallel_reader() {
     col.compute_zone_map();
     block.columns[0] = col;
     let mut data: Vec<u8> = Vec::new();
-    crate::pax_backend::utils::pax_io_v5::write_pax_block_v5(&mut data, &block)
-        .expect("块编码");
+    crate::pax_backend::utils::pax_io_v5::write_pax_block_v5(&mut data, &block).expect("块编码");
     // v3 帧 [crc32:u32][payload]——并行读器吃裸 payload，跳过 4B CRC 头
-    let (back, consumed) = crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&data, 1, None).expect("并行读");
+    let (back, consumed) =
+        crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&data, 1, None)
+            .expect("并行读");
     assert_eq!(back.row_count, 3);
     assert_eq!(back.keys, vec![1, 2, 3]);
     assert_eq!(consumed, data.len(), "消费全部字节（v5 全帧口径）");
     // 投影空集：0 列但行数保持
-    let (proj, _) = crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&data, 1, Some(&[])).expect("投影读");
+    let (proj, _) =
+        crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&data, 1, Some(&[]))
+            .expect("投影读");
     assert_eq!(proj.row_count, 3);
 }
 
@@ -119,7 +139,9 @@ fn read_block_corrupt_row_count_rejected() {
     let crc = crc32fast::hash(&body);
     let mut bad = crc.to_le_bytes().to_vec();
     bad.extend_from_slice(&body);
-    assert!(crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&bad, 1, None).is_err());
+    assert!(
+        crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&bad, 1, None).is_err()
+    );
     // row_count 0 → InvalidData（空块禁令 §4.1.1）
     let mut body0: Vec<u8> = Vec::new();
     body0.extend_from_slice(&8u32.to_le_bytes());
@@ -127,5 +149,7 @@ fn read_block_corrupt_row_count_rejected() {
     let crc0 = crc32fast::hash(&body0);
     let mut zero = crc0.to_le_bytes().to_vec();
     zero.extend_from_slice(&body0);
-    assert!(crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&zero, 1, None).is_err());
+    assert!(
+        crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&zero, 1, None).is_err()
+    );
 }

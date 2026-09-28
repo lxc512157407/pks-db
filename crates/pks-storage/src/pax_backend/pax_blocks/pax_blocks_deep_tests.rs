@@ -2,20 +2,13 @@ use super::*;
 
 use std::collections::HashMap;
 
-
-
 fn cols(names: &[&str]) -> Vec<String> {
-
     names.iter().map(|s| s.to_string()).collect()
-
 }
-
-
 
 #[test]
 
 fn typed_get_compact_int_family() {
-
     let d = TypedColumn::I64(std::sync::Arc::new(vec![1, -2, i64::MAX]));
 
     assert_eq!(typed_get_compact(&d, 0), CompactValue::I64(1));
@@ -39,15 +32,11 @@ fn typed_get_compact_int_family() {
     assert_eq!(typed_get_compact(&d, 0), CompactValue::I64(-128));
 
     assert_eq!(typed_get_compact(&d, 1), CompactValue::I64(127));
-
 }
-
-
 
 #[test]
 
 fn typed_get_compact_uint_family_to_u64() {
-
     let d = TypedColumn::U8(vec![0, 255]);
 
     assert_eq!(typed_get_compact(&d, 1), CompactValue::U64(255));
@@ -63,21 +52,18 @@ fn typed_get_compact_uint_family_to_u64() {
     let d = TypedColumn::U64(std::sync::Arc::new(vec![u64::MAX]));
 
     assert_eq!(typed_get_compact(&d, 0), CompactValue::U64(u64::MAX));
-
 }
-
-
 
 #[test]
 
 fn typed_get_compact_i4_nibble_packing() {
-
     // I4：半字节打包，每字节 2 值（-8..7）；row 偶数在高 nibble
 
     let (d, _nulls) = TypedColumn::from_values(&[
-
-        ColumnValue::I64(1), ColumnValue::I64(2), ColumnValue::I64(-3), ColumnValue::I64(7),
-
+        ColumnValue::I64(1),
+        ColumnValue::I64(2),
+        ColumnValue::I64(-3),
+        ColumnValue::I64(7),
     ]);
 
     assert_eq!(typed_get_compact(&d, 0), CompactValue::I64(1));
@@ -89,15 +75,11 @@ fn typed_get_compact_i4_nibble_packing() {
     assert_eq!(typed_get_compact(&d, 3), CompactValue::I64(7));
 
     assert_eq!(typed_get_compact(&d, 4), CompactValue::Null, "越界");
-
 }
-
-
 
 #[test]
 
 fn typed_get_compact_float_temporal_bool_str() {
-
     let d = TypedColumn::F64(std::sync::Arc::new(vec![2.5]));
 
     assert_eq!(typed_get_compact(&d, 0), CompactValue::F64(2.5));
@@ -112,16 +94,16 @@ fn typed_get_compact_float_temporal_bool_str() {
 
     let d = TypedColumn::Date(std::sync::Arc::new(vec![100]));
 
-    assert_eq!(typed_get_compact(&d, 0), CompactValue::I64(100), "Date 物理整型归 I64");
-
+    assert_eq!(
+        typed_get_compact(&d, 0),
+        CompactValue::I64(100),
+        "Date 物理整型归 I64"
+    );
 }
-
-
 
 #[test]
 
 fn column_get_compact_null_bitmap_priority() {
-
     // null 位图优先于 typed 值（null 行即使 buffer 有值也返 Null）
 
     let mut col = ColumnBlock::new();
@@ -134,18 +116,22 @@ fn column_get_compact_null_bitmap_priority() {
 
     assert_eq!(column_get_compact(&col, 0), CompactValue::I64(42));
 
-    assert_eq!(column_get_compact(&col, 1), CompactValue::Null, "null 位图优先");
+    assert_eq!(
+        column_get_compact(&col, 1),
+        CompactValue::Null,
+        "null 位图优先"
+    );
 
-    assert_eq!(column_get_compact(&col, 99), CompactValue::Null, "offset 越界");
-
+    assert_eq!(
+        column_get_compact(&col, 99),
+        CompactValue::Null,
+        "offset 越界"
+    );
 }
-
-
 
 #[test]
 
 fn rotate_from_rows_full_lifecycle() {
-
     let names = cols(&["id", "name"]);
 
     let mut r1 = HashMap::new();
@@ -183,15 +169,11 @@ fn rotate_from_rows_full_lifecycle() {
     assert_eq!(back[0].values[1].to_json_value().as_str(), Some("alice"));
 
     assert_eq!(back[1].values[1], CompactValue::Null);
-
 }
-
-
 
 #[test]
 
 fn rotate_from_rows_missing_field_becomes_null() {
-
     let names = cols(&["a", "b"]);
 
     let mut r = HashMap::new();
@@ -205,15 +187,11 @@ fn rotate_from_rows_missing_field_becomes_null() {
     assert_eq!(back[0].values[0].to_json_value().as_i64(), Some(10));
 
     assert_eq!(back[0].values[1], CompactValue::Null, "缺字段 Null");
-
 }
-
-
 
 #[test]
 
 fn scan_rows_projected_subset_order() {
-
     let names = cols(&["x", "y", "z"]);
 
     let mut r1 = HashMap::new();
@@ -234,18 +212,22 @@ fn scan_rows_projected_subset_order() {
 
     assert_eq!(rows.len(), 1);
 
-    assert_eq!(rows[0].values[0].to_json_value().as_i64(), Some(3), "z 在前");
+    assert_eq!(
+        rows[0].values[0].to_json_value().as_i64(),
+        Some(3),
+        "z 在前"
+    );
 
-    assert_eq!(rows[0].values[1].to_json_value().as_i64(), Some(1), "x 在后");
-
+    assert_eq!(
+        rows[0].values[1].to_json_value().as_i64(),
+        Some(1),
+        "x 在后"
+    );
 }
-
-
 
 #[test]
 
 fn scan_rows_skips_deleted() {
-
     let names = cols(&["v"]);
 
     let mut r = HashMap::new();
@@ -261,15 +243,11 @@ fn scan_rows_skips_deleted() {
     assert_eq!(back.len(), 1, "删除行不回");
 
     assert_eq!(back[0].key, 2);
-
 }
-
-
 
 #[test]
 
 fn get_row_in_bounds_and_out() {
-
     let names = cols(&["v"]);
 
     let mut r1 = HashMap::new();
@@ -289,15 +267,11 @@ fn get_row_in_bounds_and_out() {
     assert!(b.get_row(2, &names_arc).is_none(), "越界 None");
 
     assert!(b.get_row(0, &names_arc).is_some());
-
 }
-
-
 
 #[test]
 
 fn new_block_zeroed_state() {
-
     let b = PaxBlock::new(3);
 
     assert_eq!(b.row_count, 0);
@@ -309,6 +283,4 @@ fn new_block_zeroed_state() {
     assert!(!b.evicted);
 
     assert!(b.bloom.is_none());
-
 }
-

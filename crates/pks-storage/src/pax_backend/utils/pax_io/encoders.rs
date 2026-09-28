@@ -2,22 +2,25 @@
 
 //! PAX 持久化：文件写入、序列化、LZ4 压缩
 
+use super::consts::{ZSTD_COMPRESS_THRESHOLD, ZSTD_LEVEL};
 use crate::column_chunk_secure::seal_column_chunk_if_enabled;
 use crate::columnar_store::{BLOCK_SIZE, ColumnBlock, ColumnValue};
 use crate::pax_backend::pax_blocks::PaxBlock;
 use crate::zone_map::ZoneMap;
+pub(crate) use pks_format::constants::{
+    PHYS_BOOL, PHYS_BYTES, PHYS_DATE, PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I4, PHYS_I8, PHYS_I16,
+    PHYS_I32, PHYS_I64, PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR,
+    PHYS_TIME, PHYS_TIMESTAMP, PHYS_U8, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_UUID,
+};
 use std::fs::File;
 use std::io::{self, BufWriter, Write as IoWrite};
 use std::path::Path;
-pub(crate) use pks_format::constants::{PHYS_BOOL, PHYS_BYTES, PHYS_DATE, PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I16, PHYS_I32, PHYS_I4, PHYS_I64, PHYS_I8, PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_U8, PHYS_UUID};
-use super::consts::{ZSTD_COMPRESS_THRESHOLD, ZSTD_LEVEL};
 
 /// 写一个 region：`[is_comp:u8][raw_len:u32][comp_len:u32][payload]`。
 /// zstd L3 压缩收益为正才压，否则原样直存（is_comp=0，comp_len==raw_len）。
 fn write_region(out: &mut Vec<u8>, raw: &[u8]) -> io::Result<()> {
     if raw.len() >= ZSTD_COMPRESS_THRESHOLD {
-        let compressed =
-            zstd::stream::encode_all(raw, ZSTD_LEVEL).map_err(io::Error::other)?;
+        let compressed = zstd::stream::encode_all(raw, ZSTD_LEVEL).map_err(io::Error::other)?;
         if compressed.len() < raw.len() {
             out.push(1u8);
             out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
@@ -34,7 +37,9 @@ fn write_region(out: &mut Vec<u8>, raw: &[u8]) -> io::Result<()> {
 }
 
 /// 定宽变体 → (phys, width, 裸 LE 字节数组)；None = 不在 v4 覆盖集。
-pub(crate) fn typed_fixed_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8, u8, Vec<u8>)> {
+pub(crate) fn typed_fixed_raw(
+    data: &crate::columnar_store::types::TypedColumn,
+) -> Option<(u8, u8, Vec<u8>)> {
     use crate::columnar_store::types::TypedColumn;
     let raw: Vec<u8> = match data {
         TypedColumn::I64(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
@@ -267,7 +272,10 @@ pub(crate) fn try_forbp_raw(
 /// offsets 区为**相邻差分（delta）编码**（plan37 后续①）：单调递增的绝对
 /// 偏移高字节变化频繁、zstd 压不动；差分值即串长（小值），高 3 字节恒 0，
 /// 压缩率大幅提升（SF=50 lineitem 实测文件膨胀 1.58x 的主因就是 offsets 区）。
-pub(crate) fn typed_var_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8, Vec<u8>, Vec<u8>)> {    use crate::columnar_store::types::TypedColumn;
+pub(crate) fn typed_var_raw(
+    data: &crate::columnar_store::types::TypedColumn,
+) -> Option<(u8, Vec<u8>, Vec<u8>)> {
+    use crate::columnar_store::types::TypedColumn;
     let (phys, vlb) = match data {
         TypedColumn::Str(v) => (PHYS_STR, v.as_ref()),
         TypedColumn::Bytes(v) => (PHYS_BYTES, v),

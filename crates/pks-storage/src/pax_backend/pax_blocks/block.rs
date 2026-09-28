@@ -96,7 +96,10 @@ impl PaxBlock {
                 key: self.keys[offset],
                 field_names: Arc::clone(&field_names_arc),
                 values,
-            });
+
+             system_values: std::collections::HashMap::new(),
+
+             });
         }
 
         rows
@@ -125,7 +128,10 @@ impl PaxBlock {
                 key: self.keys[offset],
                 field_names: Arc::clone(&field_names_arc),
                 values,
-            });
+
+             system_values: std::collections::HashMap::new(),
+
+             });
         }
 
         rows
@@ -150,6 +156,9 @@ impl PaxBlock {
             key,
             field_names: Arc::clone(field_names),
             values,
-        })
+
+         system_values: std::collections::HashMap::new(),
+
+         })
     }
 }

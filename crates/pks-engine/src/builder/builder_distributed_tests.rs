@@ -80,11 +80,7 @@ fn audit_disabled_build_query_path_alive() {
         .with_audit_config(cfg)
         .build()
         .expect("build");
-    assert_eq!(
-        db.audit_log_count(),
-        0,
-        "禁用审计后无写入（writer 未启动）"
-    );
+    assert_eq!(db.audit_log_count(), 0, "禁用审计后无写入（writer 未启动）");
     assert!(
         db.query_audit_log(10, None).is_empty(),
         "查询路径应返回空集而非错误"
@@ -107,6 +103,35 @@ fn persistent_lazy_open_build_smoke() {
         .is_some();
     assert!(is_pax, "lazy 路径产物仍应为 PaxBackend");
     drop(db);
+}
+
+/// P1-D5 结论 A：聚类模式（`with_cluster_config`）`create_storage` 打开
+/// **不带本地 pax.wal** 的 PaxBackend（Raft 日志是唯一权威）；非聚类
+/// persistent 仍带 pax.wal（对照，PITR 本地恢复需要）。
+#[cfg(feature = "distributed")]
+#[test]
+fn cluster_mode_storage_opens_without_local_wal() {
+    // 聚类：create_storage 在 build() 的 cluster_config.take() 之前调用，
+    // 故此处 with_cluster_config 已生效（无需完整 build）。
+    let dir = tempfile::tempdir().expect("tempdir");
+    let b = PksDbBuilder::persistent(dir.path())
+        .with_cluster_config(crate::distributed::types::ClusterConfig::single_node());
+    let storage = b.create_storage().expect("create_storage（聚类）");
+    let pax = storage
+        .as_any()
+        .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+        .expect("聚类模式产物应为 PaxBackend");
+    assert!(!pax.wal_is_enabled(), "聚类模式不打开本地 pax.wal");
+
+    // 对照：非聚类 persistent → 保留 pax.wal
+    let dir2 = tempfile::tempdir().expect("tempdir2");
+    let b2 = PksDbBuilder::persistent(dir2.path());
+    let s2 = b2.create_storage().expect("create_storage（非聚类）");
+    let pax2 = s2
+        .as_any()
+        .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+        .expect("非聚类产物应为 PaxBackend");
+    assert!(pax2.wal_is_enabled(), "非聚类保留 pax.wal");
 }
 
 /// 显式 with_engine("bitcask") 的 memory 构建：直选引擎不走回退

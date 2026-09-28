@@ -59,9 +59,7 @@ pub(super) fn build_decimal_value_column(
             }
             _ => None, // Null / 缺列 / Array / Object 等非数值形态
         };
-        match text.and_then(|t| {
-            pks_common::decimal::parse_decimal_to_i128(&t, scale)
-        }) {
+        match text.and_then(|t| pks_common::decimal::parse_decimal_to_i128(&t, scale)) {
             Some(raw) => buf.push(raw),
             None => {
                 if let Some(slot) = null_bitmap.get_mut(i) {

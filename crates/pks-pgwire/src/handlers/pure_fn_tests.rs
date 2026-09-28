@@ -1,4 +1,5 @@
 use super::*;
+use crate::sql_compat::parser::parse_sql; // 测试模块所在的 handlers 父模块未再导出 parse_sql，显式导入
 
 
 

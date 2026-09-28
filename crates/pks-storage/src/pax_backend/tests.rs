@@ -1,10 +1,10 @@
 /// PAX 存储引擎测试
 use super::*;
-use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use crate::columnar_store::types::ColumnValue;
 use crate::pax_backend::utils::CompressionAlgo;
-use pks_common::value::{CompactValue};
-use pks_common::storage_backend::{StorageBackend};
+use pks_common::entity::{EntityDef, FieldDef, FieldType};
+use pks_common::storage_backend::StorageBackend;
+use pks_common::value::CompactValue;
 use std::sync::Mutex;
 
 // STATIC_OK: 测试串行锁
@@ -156,8 +156,8 @@ fn bench_v2_direct_decode_100k() {
 #[test]
 #[ignore]
 fn bench_rotate_stages_100k() {
-    use pks_common::binary_codec::FORMAT_V2;
     use crate::columnar_store::BLOCK_SIZE;
+    use pks_common::binary_codec::FORMAT_V2;
     use pks_common::storage_backend::StorageBackend;
 
     let backend = PaxBackend::new();
@@ -589,9 +589,7 @@ fn test_recluster_parity_scan_values_unchanged() {
     let mut keys: Vec<i64> = (0..8000).collect();
     make_rng_shuffle(&mut keys);
     for &i in &keys {
-        backend
-            .insert("users", i, make_user_values(i))
-            .unwrap();
+        backend.insert("users", i, make_user_values(i)).unwrap();
     }
 
     let before: Vec<(i64, i64)> = backend
@@ -660,7 +658,10 @@ fn test_rebuild_mixed_i64_u64_no_null_corruption() {
             null_bits += col.null_bitmap.iter().filter(|&&x| x).count();
         }
     }
-    assert_eq!(null_bits, 0, "混合 I64/U64 流不得引入 null（fast-path U64 丢失）");
+    assert_eq!(
+        null_bits, 0,
+        "混合 I64/U64 流不得引入 null（fast-path U64 丢失）"
+    );
 
     // 值级断言：scan 回的 age 值集与输入一致（无 0 冒充、无丢失）
     drop(t);
@@ -740,7 +741,11 @@ fn test_recluster_rejects_bad_key() {
         backend.insert("users", i, make_user_values(i)).unwrap();
     }
     // 不存在的列
-    assert!(backend.recluster_table("users", Some("no_such_col")).is_err());
+    assert!(
+        backend
+            .recluster_table("users", Some("no_such_col"))
+            .is_err()
+    );
     // Str 列 v1 不支持
     assert!(backend.recluster_table("users", Some("name")).is_err());
     // 不存在的表
@@ -763,8 +768,7 @@ fn test_pax_flush_load_plain_roundtrip() {
             backend.insert("users", i, make_user_values(i)).unwrap();
         }
         let entity = make_test_entity();
-        let fnames: Vec<String> =
-            entity.fields.iter().map(|f| f.name.clone()).collect();
+        let fnames: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
         let t = backend.tables.get("users").unwrap();
         let mut t = t.lock();
         crate::pax_backend::utils::flush_table_to_file(&mut t, &path, &fnames).unwrap();
@@ -779,8 +783,7 @@ fn test_pax_flush_load_plain_roundtrip() {
 
     // 不压缩对照：若过 → 断裂在压缩框；若也挂 → 断裂在更基础处
     let entity = make_test_entity();
-    let t_nc =
-        crate::pax_backend::utils::load_table_from_file(&path_nocomp, &entity).unwrap();
+    let t_nc = crate::pax_backend::utils::load_table_from_file(&path_nocomp, &entity).unwrap();
     assert_eq!(t_nc.total_rows, 2000);
 
     let t = crate::pax_backend::utils::load_table_from_file(&path, &entity).unwrap();
@@ -807,7 +810,11 @@ fn test_recluster_cluster_by_persists_across_save_load() {
         crate::pax_backend::utils::flush_table_to_file(
             &mut t,
             &path,
-            &entity.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+            &entity
+                .fields
+                .iter()
+                .map(|f| f.name.clone())
+                .collect::<Vec<_>>(),
         )
         .unwrap();
     }
@@ -861,8 +868,7 @@ fn test_recluster_resets_tiered_state() {
             row_count = b.row_count;
             columns = b.columns.clone();
         }
-        t.tiered
-            .demote_block(0, keys, deleted, row_count, &columns);
+        t.tiered.demote_block(0, keys, deleted, row_count, &columns);
         // 此处 warm_blocks[0] 持有重排前的旧数据副本
     }
 
@@ -1143,13 +1149,20 @@ fn pax_stream_lazy_roundtrip_forbp_frame() {
         let Some(block) = src.read_block(bi, None).unwrap() else {
             panic!("块 {bi} 不应被剪枝");
         };
-        assert_eq!(block.columns.len(), 3, "列数必须 = 字段数（flatten 回归守卫）");
+        assert_eq!(
+            block.columns.len(),
+            3,
+            "列数必须 = 字段数（flatten 回归守卫）"
+        );
         let lo = bi * 1024;
         let hi = ((bi + 1) * 1024).min(TOTAL);
         for r in lo..hi {
             let row = r - lo;
             assert_eq!(block.keys[row], r as i64);
-            assert_eq!(block.columns[1].get(row), Some(ColumnValue::I64((r as i64 % 50) + 1)));
+            assert_eq!(
+                block.columns[1].get(row),
+                Some(ColumnValue::I64((r as i64 % 50) + 1))
+            );
             let price = (r as f64) * 0.01;
             match block.columns[2].get(row) {
                 Some(ColumnValue::F64(v)) => assert!((v - price).abs() < 1e-9),

@@ -6,7 +6,12 @@ impl PaxBackend {
     }
 
     /// 追加单条 WAL 条目（编码 + 写入 GroupCommitWal）
-    pub(crate) fn wal_append(&self, table: &str, key: i64, op: wal_codec::PaxWalOp) -> std::io::Result<u64> {
+    pub(crate) fn wal_append(
+        &self,
+        table: &str,
+        key: i64,
+        op: wal_codec::PaxWalOp,
+    ) -> std::io::Result<u64> {
         let Some(ref wal) = self.wal else {
             return Ok(0);
         };
@@ -210,5 +215,4 @@ impl PaxBackend {
     pub fn wal_current_lsn(&self) -> u64 {
         self.wal.as_ref().map_or(0, |w| w.current_lsn())
     }
-
 }

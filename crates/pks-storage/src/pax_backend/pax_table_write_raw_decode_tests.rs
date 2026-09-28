@@ -70,10 +70,7 @@ fn names_types_3() -> (Vec<String>, Vec<FieldType>) {
 #[test]
 fn raw_v3_fast_all_present() {
     let (names, types) = names_types_3();
-    let row_payload = v3_row_bits(
-        &[true, true, true],
-        &[&i64_le(-9), &f64_le(2.5), &[1]],
-    );
+    let row_payload = v3_row_bits(&[true, true, true], &[&i64_le(-9), &f64_le(2.5), &[1]]);
     let rows = vec![(1i64, row_payload.as_slice()), (2, &[0u8; 0] as &[u8])];
     let block = PaxTable::build_block_from_raw_v3(&rows, &names, &types);
     assert_eq!(block.row_count, 2);
@@ -82,7 +79,9 @@ fn raw_v3_fast_all_present() {
     assert_eq!(block.columns[1].get(0), Some(ColumnValue::F64(2.5)));
     assert_eq!(block.columns[2].get(0), Some(ColumnValue::Bool(true)));
     assert!(
-        block.columns[0].null_bitmap[1] && block.columns[1].null_bitmap[1] && block.columns[2].null_bitmap[1],
+        block.columns[0].null_bitmap[1]
+            && block.columns[1].null_bitmap[1]
+            && block.columns[2].null_bitmap[1],
         "短 payload → fill_null_row"
     );
     let zm = block.columns[0].zone_map.as_ref().expect("i64 zone map");
@@ -109,11 +108,20 @@ fn raw_v3_null_bits_and_truncation() {
     let rows = vec![(1i64, row_partial.as_slice()), (2, row_trunc.as_slice())];
     let block = PaxTable::build_block_from_raw_v3(&rows, &names, &types);
     assert!(!block.columns[0].null_bitmap[0]);
-    assert!(block.columns[1].null_bitmap[0] && block.columns[2].null_bitmap[0], "缺位 push_null");
+    assert!(
+        block.columns[1].null_bitmap[0] && block.columns[2].null_bitmap[0],
+        "缺位 push_null"
+    );
     assert_eq!(block.columns[0].get(0), Some(ColumnValue::I64(42)));
 
-    assert!(!block.columns[0].null_bitmap[1], "截断时字段 0 已完整仍读成");
-    assert!(block.columns[1].null_bitmap[1] && block.columns[2].null_bitmap[1], "截断字段 null");
+    assert!(
+        !block.columns[0].null_bitmap[1],
+        "截断时字段 0 已完整仍读成"
+    );
+    assert!(
+        block.columns[1].null_bitmap[1] && block.columns[2].null_bitmap[1],
+        "截断字段 null"
+    );
     assert_eq!(block.columns[0].get(1), Some(ColumnValue::I64(7)));
 }
 
@@ -127,8 +135,16 @@ fn raw_v2_tagged_arms() {
     );
     let rows = vec![(1i64, row.as_slice())];
     let block = PaxTable::build_block_from_raw_v2(&rows, &names, &types);
-    assert_eq!(block.columns[0].get(0), Some(ColumnValue::I64(-3)), "XOR 解码");
-    assert_eq!(block.columns[1].get(0), Some(ColumnValue::F64(-0.5)), "sign-flip 解码");
+    assert_eq!(
+        block.columns[0].get(0),
+        Some(ColumnValue::I64(-3)),
+        "XOR 解码"
+    );
+    assert_eq!(
+        block.columns[1].get(0),
+        Some(ColumnValue::F64(-0.5)),
+        "sign-flip 解码"
+    );
     assert_eq!(block.columns[2].get(0), Some(ColumnValue::Bool(true)));
     let zf = block.columns[1].zone_map.as_ref().expect("f64 zone map");
     assert_eq!(zf.min, ColumnValue::F64(-0.5));
@@ -141,14 +157,18 @@ fn raw_v2_tagged_arms() {
 #[test]
 fn raw_v2_compact_fallback_marks_junk_null() {
     let (names, types) = names_types_3();
-    let row = v3_row_bits(
-        &[true, true, true],
-        &[&v2_str("junk")],
-    );
+    let row = v3_row_bits(&[true, true, true], &[&v2_str("junk")]);
     let rows = vec![(1i64, row.as_slice())];
     let block = PaxTable::build_block_from_raw_v2(&rows, &names, &types);
-    assert!(block.columns[0].null_bitmap[0], "字符串经 compact 回退 → null");
-    assert_eq!(block.columns[0].get(0), Some(ColumnValue::Null), "null 位优先于 acc 中的 0");
+    assert!(
+        block.columns[0].null_bitmap[0],
+        "字符串经 compact 回退 → null"
+    );
+    assert_eq!(
+        block.columns[0].get(0),
+        Some(ColumnValue::Null),
+        "null 位优先于 acc 中的 0"
+    );
     assert!(block.columns[1].null_bitmap[0], "payload 耗尽 → null");
     assert!(block.columns[2].null_bitmap[0], "payload 耗尽 → null");
 }
@@ -163,10 +183,15 @@ fn raw_v2_tail_truncation_null_arm() {
     row.extend_from_slice(&[0x01, 1]);
     let rows = vec![(1i64, row.as_slice())];
     let block = PaxTable::build_block_from_raw_v2(&rows, &names, &types);
-    println!("PROBE tail: null0={} v0={:?} null1={} v1={:?} null2={} v2={:?}",
-        block.columns[0].null_bitmap[0], block.columns[0].get(0),
-        block.columns[1].null_bitmap[0], block.columns[1].get(0),
-        block.columns[2].null_bitmap[0], block.columns[2].get(0));
+    println!(
+        "PROBE tail: null0={} v0={:?} null1={} v1={:?} null2={} v2={:?}",
+        block.columns[0].null_bitmap[0],
+        block.columns[0].get(0),
+        block.columns[1].null_bitmap[0],
+        block.columns[1].get(0),
+        block.columns[2].null_bitmap[0],
+        block.columns[2].get(0)
+    );
     // V2 慢路径契约（实测钉死）：wire 层不做语义校验——字段 0 的 9B 窗口
     // 吞掉 [0x02][0x04 + 7 零] → XOR 出 i64::MIN+4；字段 1 起点错位吃到
     // bool 的 tag 0x01 → compact 回退非 F64 → null；字段 2 消费 [0x01][1] → true。
@@ -176,7 +201,10 @@ fn raw_v2_tail_truncation_null_arm() {
         "XOR 解码 [04 00 00 00 00 00 00 00] → i64::MIN+4"
     );
     assert!(!block.columns[0].null_bitmap[0]);
-    assert!(block.columns[1].null_bitmap[0], "错位吃 bool tag → compact 回退 null");
+    assert!(
+        block.columns[1].null_bitmap[0],
+        "错位吃 bool tag → compact 回退 null"
+    );
     assert_eq!(block.columns[1].get(0), Some(ColumnValue::Null));
     assert!(!block.columns[2].null_bitmap[0]);
     assert_eq!(block.columns[2].get(0), Some(ColumnValue::Bool(true)));
@@ -186,7 +214,10 @@ fn raw_v2_tail_truncation_null_arm() {
 #[test]
 fn raw_decimal_column_parse_and_dirty_null() {
     let names = vec!["dec".to_string()];
-    let types = vec![FieldType::Decimal { precision: 10, scale: 2 }];
+    let types = vec![FieldType::Decimal {
+        precision: 10,
+        scale: 2,
+    }];
     let mk_str = |s: &str| {
         let mut v = (s.len() as u32).to_le_bytes().to_vec();
         v.extend_from_slice(s.as_bytes());
@@ -248,12 +279,27 @@ fn values_column_multi_shape_matrix() {
     // （raw 路径才标 null——两条路径契约不同源，按真实行为钉死）
     assert!(!block.columns[0].null_bitmap[1], "JSON 路径脏值不标 null");
     assert_eq!(block.columns[0].get(0), Some(ColumnValue::I64(7)));
-    assert_eq!(block.columns[0].get(1), Some(ColumnValue::I64(0)), "junk 静默 0");
+    assert_eq!(
+        block.columns[0].get(1),
+        Some(ColumnValue::I64(0)),
+        "junk 静默 0"
+    );
     assert_eq!(block.columns[1].get(0), Some(ColumnValue::Bool(true)));
-    assert_eq!(block.columns[1].get(1), Some(ColumnValue::Bool(true)), "Number(1)→true");
-    assert_eq!(block.columns[1].get(2), Some(ColumnValue::Bool(false)), "yes 非魔法词");
+    assert_eq!(
+        block.columns[1].get(1),
+        Some(ColumnValue::Bool(true)),
+        "Number(1)→true"
+    );
+    assert_eq!(
+        block.columns[1].get(2),
+        Some(ColumnValue::Bool(false)),
+        "yes 非魔法词"
+    );
     assert_eq!(block.columns[2].get(0), Some(ColumnValue::Str("x".into())));
-    assert_eq!(block.columns[2].get(1), Some(ColumnValue::Str("false".into())));
+    assert_eq!(
+        block.columns[2].get(1),
+        Some(ColumnValue::Str("false".into()))
+    );
     assert!(block.columns[2].null_bitmap[2], "Null → 空字节 + null 位");
 }
 
@@ -271,7 +317,10 @@ fn values_temporal_dirty_iso_marks_null() {
     assert!(!block.columns[0].null_bitmap[0], "合法 ISO 解析");
     assert!(block.columns[0].null_bitmap[1], "脏 ISO 标 null");
     assert!(block.columns[0].null_bitmap[2], "Null 标 null");
-    let zm = block.columns[0].zone_map.as_ref().expect("temporal zone map");
+    let zm = block.columns[0]
+        .zone_map
+        .as_ref()
+        .expect("temporal zone map");
     // 2019-01-02 距 1970-01-01 = 17898 天。
     // plan54 D9（v3.4）：zone 值随产物升级为专属变体 Date（signed_int_of
     // 已覆盖，剪枝语义等价——I64 承载时期该值即 days，字节零漂移）。

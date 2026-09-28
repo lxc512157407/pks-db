@@ -1,0 +1,50 @@
+# 混沌 nemesis 周期化 CI（P2 / Jepsen-onramp，差距清单 P2）
+#
+# 背景：tests/chaos_nemesis_tests.rs 已实现"负载 + 故障 + 守恒律三合一"的
+# Jepsen/TiPocket 式单机最小混沌（plan41 第 36 轮）。此前面手工跑，无周期门禁。
+# 本工作流把它固化进**周期性 CI**（对标 TiPocket 的 chaos 周期），作为分布式
+# 形态对外交付前的常态化正确性防线。
+#
+# 语义（见 chaos_nemesis_tests.rs 头注释）：
+#   - 只选 pre 类注入点（已落盘但报 Err 会制造守恒律假违例，禁入）
+#   - 负载：tpcc_lite 写事务混比 + 周期检查点
+#   - 校验：排空后 L1/L2 守恒律对账 + 检查点恢复落盘
+#   - 防假绿：100% 注入下必须出现可见故障，全不活跃 = 直接 fail
+
+name: Chaos Nemesis
+
+on:
+  schedule:
+    # 每周一 UTC 02:00 跑（与 workspace-tests nightly 档错峰）
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      nemesis_rounds:
+        description: 'NEMESIS_ROUNDS (default 2)'
+        required: false
+        default: '2'
+      load_secs:
+        description: 'NEMESIS_LOAD_SECS per round (default 8)'
+        required: false
+        default: '8'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  nemesis-chaos:
+    name: nemesis chaos (conservation-law, sql-full + nemesis-faults)
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run nemesis chaos test (serial, --ignored)
+        env:
+          NEMESIS_ROUNDS: ${{ github.event.inputs.nemesis_rounds || '2' }}
+          NEMESIS_LOAD_SECS: ${{ github.event.inputs.load_secs || '8' }}
+        run: |
+          cargo test --features sql-full,nemesis-faults \
+            --test chaos_nemesis_tests -- --test-threads=1 --ignored --nocapture

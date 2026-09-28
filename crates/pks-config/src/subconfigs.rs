@@ -300,7 +300,6 @@ impl Default for RateLimitSection {
 /// （本段保持关闭即可）。证书为 PEM 文件路径，构建期加载、重启生效。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
-#[derive(Default)]
 pub struct TlsSection {
     /// 是否启用进程内 TLS 终止（默认 false）
     pub enabled: bool,
@@ -308,6 +307,32 @@ pub struct TlsSection {
     pub cert_path: String,
     /// 私钥 PEM 路径（enabled=true 时必填）
     pub key_path: String,
+    /// 最低 TLS 版本（默认 "1.3"）。
+    ///
+    /// 取值：`"1.3"`（仅 1.3）· `"1.2"`（1.2 + 1.3）· 空串（交给 rustls 默认）。
+    /// 非法值 → 构建期 fail-fast 报错（不静默降级）。
+    ///
+    /// 2026-09-28 补：本字段此前只存在于 `http/server.rs` 的注释与引用里
+    /// （注释声称 2026-09-05 已接线），`TlsSection` 从未真正落地该字段——
+    /// 启用 `tls` feature 时 `pks-mcp` 编译直接失败（codeview 登记项）。
+    #[serde(default = "default_tls_min_version")]
+    pub tls_min_version: String,
+}
+
+/// `[tls].tls_min_version` 默认值：按注释口径默认 TLS 1.3（比 rustls 默认严）。
+fn default_tls_min_version() -> String {
+    "1.3".to_string()
+}
+
+impl Default for TlsSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            cert_path: String::new(),
+            key_path: String::new(),
+            tls_min_version: default_tls_min_version(),
+        }
+    }
 }
 
 

@@ -35,21 +35,17 @@ use crate::columnar_store::BLOCK_SIZE;
 use crate::pax_backend::pax_table::PaxTable;
 use pks_common::entity::EntityDef;
 
-use super::super::pax_io::{PAX_MAGIC, CompressionAlgo};
+use super::super::pax_io::{CompressionAlgo, PAX_MAGIC};
 use super::PaxStreamTableWriter;
 
 impl PaxStreamTableWriter {
-/// 校验实际块数 == 预计算块数（total_rows 传错 = 数据集损坏，立即暴露）。
+    /// 校验实际块数 == 预计算块数（total_rows 传错 = 数据集损坏，立即暴露）。
     pub fn finish(mut self) -> io::Result<u32> {
         // 二十九期：聚类物化——缓冲行按 cluster_by 排序后灌回 chunk.buffer，
         // 走同一构块函数（排序键取行内该列 JSON 值：Number 按数值、String 按
         // 字典序；写侧排好 → 块级 min/max 收紧 → zone map 日期窗剪枝 8×）。
         if let Some(cb) = self.cluster_by.as_ref() {
-            let col_idx = self
-                .entity
-                .fields
-                .iter()
-                .position(|f| &f.name == cb);
+            let col_idx = self.entity.fields.iter().position(|f| &f.name == cb);
             let ci = col_idx.ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -113,9 +109,8 @@ impl PaxStreamTableWriter {
                 let mut rp = 0usize; // 顺序读游标（块序）
                 for _ in 0..self.blocks_written {
                     if bloom_bytes.len() >= rp + 4 {
-                        let blen = u32::from_le_bytes(
-                            bloom_bytes[rp..rp + 4].try_into().unwrap(),
-                        ) as usize;
+                        let blen = u32::from_le_bytes(bloom_bytes[rp..rp + 4].try_into().unwrap())
+                            as usize;
                         idx.write_all(&[1u8])?;
                         idx.write_all(&(blen as u32).to_le_bytes())?;
                         idx.write_all(&bloom_bytes[rp + 4..rp + 4 + blen])?;
@@ -167,7 +162,6 @@ impl PaxStreamTableWriter {
     }
 }
 
-
 /// 聚类行缓冲上限（BATCH-49 评审防御）：默认 10_000_000 行，
 /// `PKS_CLUSTER_BUFFER_MAX_ROWS` 覆盖。OnceLock 缓存——push_row 是逐行
 /// 热路径，env::var 每行一次 syscall 不可接受。
@@ -185,8 +179,8 @@ pub(crate) fn cluster_buffer_cap() -> usize {
 /// 二十九期：聚类排序键比较（Number 统一 f64 数值序；String 字典序；
 /// 跨形态 Null 最小——与 zone map/比较语义一致）。仅物化排序用。
 fn json_num_or_str_cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
     use Value::*;
+    use std::cmp::Ordering;
     match (a, b) {
         (Null, Null) => Ordering::Equal,
         (Null, _) => Ordering::Less,

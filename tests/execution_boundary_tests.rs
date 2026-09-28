@@ -405,7 +405,7 @@ mod materialize_tests {
                 CompactValue::String(name.to_string()),
                 CompactValue::I64(age),
             ]),
-        }
+         system_values: std::collections::HashMap::new()}
     }
 
     /// 测试：materialize_rows 空输入
@@ -525,7 +525,7 @@ mod batch_evaluate_tests {
                 CompactValue::String(name.to_string()),
                 CompactValue::I64(age),
             ]),
-        }
+         system_values: std::collections::HashMap::new()}
     }
 
     /// 测试：空行集

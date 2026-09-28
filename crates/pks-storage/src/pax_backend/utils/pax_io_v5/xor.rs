@@ -17,12 +17,12 @@ use crate::zone_map::ZoneMap;
 use pks_common::column_value::ColumnValue;
 use pks_common::storage_backend::VarLenBuffer;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::super::pax_io::{
-    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw, PAX_MAGIC, PHYS_DATE, PHYS_I32,
-    PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    PAX_MAGIC, PHYS_DATE, PHYS_I32, PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw,
 };
 use super::super::pax_io_column::{bitmap_to_nulls, fixed_raw_to_typed};
 use super::super::pax_io_read::read_keys_from_slice;
@@ -41,7 +41,11 @@ struct BitWriter {
 
 impl BitWriter {
     fn new() -> Self {
-        Self { buf: Vec::new(), cur: 0, nbits: 0 }
+        Self {
+            buf: Vec::new(),
+            cur: 0,
+            nbits: 0,
+        }
     }
     /// 追加低 `n` 位（value 低 n 位有效；逐位写入——n+缓冲可超 64 位，
     /// u64 整块移位在 meaningful 段 ≥57 位时高位丢失，NaN payload 对拍实证）
@@ -68,10 +72,7 @@ impl BitWriter {
 /// FLOAT_XOR 编码：返回 (enc_specific, data, leading_width)。
 /// 输入 = 浮点位模式序列（f64 双宽或 f32 单宽，phys 决定）。
 /// None = 不适用（非浮点 / 全 null / 压缩无收益——位流 ≥ 裸宽则回落 fixed）。
-pub(crate) fn try_float_xor_raw(
-    bits: &[u64],
-    width_bytes: u8,
-) -> Option<(Vec<u8>, Vec<u8>)> {
+pub(crate) fn try_float_xor_raw(bits: &[u64], width_bytes: u8) -> Option<(Vec<u8>, Vec<u8>)> {
     let n = bits.len();
     if n == 0 {
         return None;
@@ -80,20 +81,29 @@ pub(crate) fn try_float_xor_raw(
     // 每值前导零计数（首值 base 除外——base 原样存 enc 特有段）
     // 0 XOR 特殊码按"计数全 1 + 长 0"占 leading_width + 6 位
     struct Entry {
-        lz: u32,     // XOR 前导零
-        ml: u32,     // meaningful 长度
-        mb: u64,     // meaningful bits（低 ml 位有效）
-        zero: bool,  // XOR == 0 特殊码
+        lz: u32,    // XOR 前导零
+        ml: u32,    // meaningful 长度
+        mb: u64,    // meaningful bits（低 ml 位有效）
+        zero: bool, // XOR == 0 特殊码
     }
     let mut entries = Vec::with_capacity(n.saturating_sub(1));
     // F32 位模式零扩 u64 后 leading_zeros 是 64 位口径——先截回 total_bits 宽
-    let mask: u64 = if total_bits == 64 { u64::MAX } else { (1u64 << total_bits) - 1 };
+    let mask: u64 = if total_bits == 64 {
+        u64::MAX
+    } else {
+        (1u64 << total_bits) - 1
+    };
     let mut prev = bits[0] & mask;
     for &raw in &bits[1..] {
         let b = raw & mask;
         let xor = prev ^ b;
         if xor == 0 {
-            entries.push(Entry { lz: 0, ml: 0, mb: 0, zero: true });
+            entries.push(Entry {
+                lz: 0,
+                ml: 0,
+                mb: 0,
+                zero: true,
+            });
         } else {
             let lz = xor.leading_zeros() - (64 - total_bits); // 截宽后的前导零
             let tz = xor.trailing_zeros();
@@ -105,7 +115,12 @@ pub(crate) fn try_float_xor_raw(
                 return None;
             }
             let mb = xor >> tz;
-            entries.push(Entry { lz, ml, mb, zero: false });
+            entries.push(Entry {
+                lz,
+                ml,
+                mb,
+                zero: false,
+            });
         }
         prev = b;
     }

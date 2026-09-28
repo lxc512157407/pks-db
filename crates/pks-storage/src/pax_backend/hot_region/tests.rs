@@ -4,30 +4,29 @@
 use super::*;
 
 #[test]
-fn hot_entry_ref_count_lifecycle() {
+fn hot_entry_heat_lifecycle() {
     let meta = HotEntryMeta::with_ttl(5000);
-    assert_eq!(meta.ref_count(), 0);
+    assert_eq!(meta.ref_count(), 0, "初始为冷区");
 
-    meta.acquire();
+    meta.heat_up();
+    assert!(meta.is_hot(), "访问加一 → 热点");
     assert_eq!(meta.ref_count(), 1);
 
-    meta.acquire();
-    assert_eq!(meta.ref_count(), 2);
+    meta.heat_up();
+    assert_eq!(meta.ref_count(), 1, "已是热点，保持");
 
-    meta.release();
-    assert_eq!(meta.ref_count(), 1);
-
-    meta.release();
+    meta.cool_down();
+    assert!(!meta.is_hot(), "TTL 冷却 → 冷区");
     assert_eq!(meta.ref_count(), 0);
 }
 
 #[test]
-fn hot_entry_ref_count_no_underflow() {
+fn hot_entry_heat_no_underflow() {
     let meta = HotEntryMeta::new();
-    meta.release();
-    meta.release();
-    meta.release();
-    assert_eq!(meta.ref_count(), 0, "ref_count 不应下溢");
+    meta.cool_down();
+    meta.cool_down();
+    meta.cool_down();
+    assert_eq!(meta.ref_count(), 0, "冷区不应下溢");
 }
 
 #[test]
@@ -52,11 +51,11 @@ fn hot_entry_evictable_checks() {
     // 手动设 expires_at 到过去（确保 is_expired 为 true）
     meta.expires_at.store(1, Ordering::Release);
 
-    meta.acquire();
-    assert!(!meta.is_evictable(), "有 reader 时不可淘汰");
+    meta.heat_up();
+    assert!(!meta.is_evictable(), "热点时不可淘汰");
 
-    meta.release();
-    assert!(meta.is_evictable(), "ref==0 且过期 → 可淘汰");
+    meta.cool_down();
+    assert!(meta.is_evictable(), "热度==0 且过期 → 可淘汰");
 }
 
 #[test]
@@ -79,21 +78,22 @@ fn heat_predictor_ttl_adjustment() {
 }
 
 #[test]
-fn hot_region_manager_acquire_release() {
+fn hot_region_manager_heat() {
     let mgr = HotRegionManager::new();
 
-    // 注册一个 key
+    // 注册一个 key（注册即加热成热点）
     mgr.register("users", 42);
+    assert!(mgr.is_hot("users", 42), "注册后即为热点");
 
-    // acquire → release
-    assert!(mgr.acquire("users", 42));
-    assert!(mgr.has_readers("users", 42));
+    // heat_up（重复加热保持热点）
+    assert!(mgr.heat_up("users", 42));
+    assert!(mgr.is_hot("users", 42));
 
-    mgr.release("users", 42);
-    assert!(!mgr.has_readers("users", 42));
+    mgr.cool_down("users", 42);
+    assert!(!mgr.is_hot("users", 42), "冷却后为冷区");
 
     // 未注册的 key
-    assert!(!mgr.acquire("orders", 99));
+    assert!(!mgr.heat_up("orders", 99));
 }
 
 #[test]

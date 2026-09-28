@@ -5,9 +5,9 @@
 //! "Super-Scalar RAM-CPU Cache Compression". 列存向量化过滤思想。
 
 use crate::columnar_store::{ColumnBlock, ColumnValue};
-use pks_gpu::gpu::{FilterOp, FilterValue};
-use pks_common::error::{ PksResult};
+use pks_common::error::PksResult;
 use pks_common::value::Row;
+use pks_gpu::gpu::{FilterOp, FilterValue};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -33,13 +33,13 @@ pub use parse::*;
 pub use simd::*;
 
 #[cfg(test)]
-mod r24_simd_fallback_tests;
+mod filter_simd_tests;
 #[cfg(test)]
-mod tests;
+mod r24_simd_fallback_tests;
 #[cfg(test)]
 mod r26_filter_parse_tests;
 #[cfg(test)]
+mod tests;
+#[cfg(test)]
 #[cfg(test)]
 mod tests_663;
-#[cfg(test)]
-mod filter_simd_tests;

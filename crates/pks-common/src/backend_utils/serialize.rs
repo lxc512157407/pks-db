@@ -26,11 +26,12 @@ pub fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
     match (jr.field_names, jr.values) {
         (Some(field_names), Value::Array(arr)) => {
             let values = arr.into_iter().map(CompactValue::from_json_value).collect();
-            Some(Row {
+            Some(Row{
                 key: jr.key,
                 field_names: Arc::new(field_names),
                 values,
-            })
+    system_values: std::collections::HashMap::new(),
+})
         }
         (None, Value::Object(map)) => {
             // H95 修复：按字段名字母序排序，避免依赖 Map 迭代顺序（BTreeMap/IndexMap 配置敏感）
@@ -45,11 +46,12 @@ pub fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
                         .unwrap_or(CompactValue::Null)
                 })
                 .collect();
-            Some(Row {
+            Some(Row{
                 key: jr.key,
                 field_names: Arc::new(field_names),
                 values,
-            })
+    system_values: std::collections::HashMap::new(),
+})
         }
         _ => None,
     }
@@ -87,11 +89,12 @@ pub fn deserialize_row_from_bytes(key: i64, data: &[u8]) -> Row {
         }
         None => SmallVec::new(),
     };
-    Row {
+    Row{
         key,
         field_names: Arc::new(field_names),
         values,
-    }
+    system_values: std::collections::HashMap::new(),
+}
 }
 
 #[cfg(test)]
@@ -101,11 +104,12 @@ mod serialize_roundtrip_tests {
     use std::sync::Arc;
 
     fn row(key: i64, values: Vec<CompactValue>) -> Row {
-        Row {
+        Row{
             key,
             field_names: Arc::new(vec!["a".to_string(), "b".to_string()]),
             values: values.into(),
-        }
+    system_values: std::collections::HashMap::new(),
+}
     }
 
     #[test]

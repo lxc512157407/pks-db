@@ -18,8 +18,9 @@ impl PaxBackend {
             let name = entry.key().clone();
             let entity = entry.value().clone();
             let schema_path = schemas_dir.join(format!("{}.json", name));
-            let json = serde_json::to_string_pretty(&entity)
-                .map_err(|e| PksError::Internal(format!("failed to serialize entity {}: {}", name, e)))?;
+            let json = serde_json::to_string_pretty(&entity).map_err(|e| {
+                PksError::Internal(format!("failed to serialize entity {}: {}", name, e))
+            })?;
             std::fs::write(&schema_path, json)?;
         }
         drop(eg);
@@ -38,6 +39,10 @@ impl PaxBackend {
             let pax_path = path.join(format!("{}.pax", name));
             let fnames = table.field_names.clone();
             utils::flush_table_to_file(&mut table, &pax_path, &fnames)?;
+            // 系统列旁车（`$vector*`）：列存块无「非 schema 字段」落点，`$vector`
+            // 随行系统列在 checkpoint 后（WAL 被截断）必须另有落点，否则重启丢向量
+            // 回读（docs/design/vector-durability.md §6.2）。仅非空时写；空则清理残留。
+            utils::flush_system_values_to_file(&table, &pax_path)?;
             table.dirty.reset();
             table.block_dirty.reset();
             self.incremental.remove_delta(&pax_path).ok();
@@ -77,12 +82,8 @@ impl PaxBackend {
                     let vals: Vec<_> = columns
                         .iter()
                         .map(|c| match c {
-                            TypedColumnSlice::I64(d) => {
-                                pks_common::value::CompactValue::I64(d[i])
-                            }
-                            TypedColumnSlice::F64(d) => {
-                                pks_common::value::CompactValue::F64(d[i])
-                            }
+                            TypedColumnSlice::I64(d) => pks_common::value::CompactValue::I64(d[i]),
+                            TypedColumnSlice::F64(d) => pks_common::value::CompactValue::F64(d[i]),
                             TypedColumnSlice::Bool(d) => {
                                 pks_common::value::CompactValue::Bool(d[i])
                             }
@@ -119,7 +120,17 @@ impl PaxBackend {
     /// 若目录不存在或为空，返回空引擎（首次启动场景，非错误）。
     /// 加载后的 backend 会打开同目录的 WAL，后续写入自动记录。
     pub fn open_path(dir: impl AsRef<Path>) -> PksResult<Self> {
-        Self::open_path_inner(dir, false)
+        Self::open_path_inner(dir, false, true)
+    }
+
+    /// P1-D5 结论 A：聚类模式打开——**不打开、也不重放本地 pax.wal**。
+    ///
+    /// 聚类模式下 Raft 日志（`raft_log.dat`）是唯一权威，引擎状态由
+    /// `raft_log` replay + snapshot 派生；本地 pax.wal 会造成双 fsync 与
+    /// 越权漂移（见 [`Self::new_persistent_no_wal`] 文档）。单节点/嵌入式
+    /// 仍用 [`Self::open_path`]（带 pax.wal，PITR 本地恢复需要）。
+    pub fn open_path_no_wal(dir: impl AsRef<Path>) -> PksResult<Self> {
+        Self::open_path_inner(dir, false, false)
     }
 
     /// plan36 S2：惰性打开——磁盘块不驻留内存，扫描时按需解压单块。
@@ -132,24 +143,37 @@ impl PaxBackend {
     /// 单块 .pax.idx 缺失（旧版 checkpoint 产物）时该表降级 eager 全量加载
     /// （warn 提示），不报错——增量检查点路径未接旁车 idx，lazy 是尽力而为。
     pub fn open_path_lazy(dir: impl AsRef<Path>) -> PksResult<Self> {
-        Self::open_path_inner(dir, true)
+        Self::open_path_inner(dir, true, true)
     }
 
-    /// `open_path` / `open_path_lazy` 的共用实现（`lazy` 切换数据块加载方式）。
+    /// `open_path` / `open_path_lazy` / `open_path_no_wal` 的共用实现
+    /// （`lazy` 切换数据块加载方式；`with_local_wal` 切换是否打开/重放 pax.wal）。
     /// 恢复路径：目录扫描 + schema 加载 + 表级重放的串行步骤，复杂度来自
     /// 逐步错误传播（`?`）与跳过逻辑，拆分收益低。
     #[allow(clippy::cognitive_complexity)]
-    pub(crate) fn open_path_inner(dir: impl AsRef<Path>, lazy: bool) -> PksResult<Self> {
+    pub(crate) fn open_path_inner(
+        dir: impl AsRef<Path>,
+        lazy: bool,
+        with_local_wal: bool,
+    ) -> PksResult<Self> {
         let dir = dir.as_ref();
-        // 创建带 WAL 的引擎；若目录不存在则先创建
+        // 创建引擎；若目录不存在则先创建。P1-D5：聚类模式（with_local_wal=false）
+        // 不打开本地 pax.wal——Raft 日志是唯一权威。
         std::fs::create_dir_all(dir).map_err(|e| PksError::IoContext {
             context: format!("failed to create directory {}", dir.display()),
             source: e,
         })?;
-        let mut backend = Self::new_with_wal(dir).map_err(|e| PksError::IoContext {
-            context: "打开 WAL 失败".into(),
-            source: e,
-        })?;
+        let mut backend = if with_local_wal {
+            Self::new_with_wal(dir).map_err(|e| PksError::IoContext {
+                context: "打开 WAL 失败".into(),
+                source: e,
+            })?
+        } else {
+            Self::new_persistent_no_wal(dir).map_err(|e| PksError::IoContext {
+                context: "打开持久化引擎（聚类模式·无本地 WAL）失败".into(),
+                source: e,
+            })?
+        };
 
         // 加载 schema（schemas/*.json）— save 时写入，此处对称读取。
         // entity_graph.json 是 engine 层（entity_persist）的整图快照（EntityGraphSnapshot
@@ -168,8 +192,8 @@ impl PaxBackend {
                 }
                 if path.extension().and_then(|e| e.to_str()) == Some("json") {
                     let json = std::fs::read_to_string(&path)?;
-                    let entity: pks_common::entity::EntityDef =
-                        serde_json::from_str(&json).map_err(|e| PksError::IoContext {
+                    let entity: pks_common::entity::EntityDef = serde_json::from_str(&json)
+                        .map_err(|e| PksError::IoContext {
                             context: format!("failed to deserialize schema {}", path.display()),
                             // serde_json::Error 底层也是 IO/语法错误，转 io::Error 保链
                             source: std::io::Error::other(e),
@@ -216,10 +240,16 @@ impl PaxBackend {
                         backend.lazy_sources.insert(name.clone(), Arc::new(src));
                         // delta 层：空内存表承接 WAL replay / 后续写入
                         // （bitcask namespace 已在上方统一预建）
-                        backend.tables.insert(
-                            name.clone(),
-                            Arc::new(backend.create_pax_table(&entity)),
-                        );
+                        //
+                        // 不载 `.pax.sys` 旁车：**lazy 表的 baseline 行没有行级
+                        // 访问面**（`get`/`scan` 只走内存 delta 表，baseline 仅经
+                        // `lazy_chunk_stream` 以列式 `ColumnarChunk` 暴露，不承载
+                        // `Row.system_values`）——实测 `has_lazy_scan=true` 时
+                        // `get`=None、`scan`=0 行。故旁车在此无可挂载的读面；delta
+                        // 层行的系统列由 WAL replay（`insert_row` 抽取）覆盖。
+                        backend
+                            .tables
+                            .insert(name.clone(), Arc::new(backend.create_pax_table(&entity)));
                         continue;
                     }
                     Err(e) => {
@@ -248,6 +278,15 @@ impl PaxBackend {
             // 数据丢失（WAL replay 只覆盖 checkpoint 之后的写入）。
             // 这里在基线加载后、WAL replay 前回放 delta，使内存表反映最后一致的列存状态。
             apply_incremental_delta(&mut table, &backend.incremental, &pax_path, &entity);
+            // 系统列旁车回放（顺序：.pax 基线 → delta → 旁车 → WAL replay）。
+            // 旁车与 `.pax` 同批原子写，是系统列（`$vector*`）在 checkpoint 后的
+            // 真相源；WAL replay 随后覆盖更新的系统列（下次 checkpoint 前）。
+            if let Err(e) = utils::load_system_values_from_file(&mut table, &pax_path) {
+                tracing::warn!(
+                    table = %name, error = %e,
+                    "PAX 系统列旁车加载失败，跳过（WAL replay 兜底）"
+                );
+            }
             if let Some(ref p) = *backend.block_persistence.read() {
                 table.persistence = Some(Arc::clone(p));
             }
@@ -258,40 +297,46 @@ impl PaxBackend {
 
         // 关键修复：open_path 必须重放 WAL，否则 checkpoint 后的所有写入在重启时丢失
         // 之前版本只加载 .pax 文件（checkpoint 数据），未调 wal_replay，bulk_insert_typed
-        // 等写入的 WAL 条目在崩溃后无法恢复
-        let tables_ref = &backend.tables;
-        let entity_graph = backend.entity_graph.read().clone();
-        backend
-            .wal_replay(|table, key, op| {
-                // 表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
-                if !tables_ref.contains_key(table)
-                    && let Some(entity) = entity_graph.get(table)
-                {
-                    tables_ref.insert(
-                        table.to_string(),
-                        Arc::new(backend.create_pax_table(&entity)),
-                    );
-                }
-                if let Some(table_arc) = tables_ref.get(table) {
-                    let mut t = table_arc.lock();
-                    match op {
-                        wal_codec::PaxWalOp::Insert(values) => {
-                            t.insert_row(key, values.clone());
-                        }
-                        wal_codec::PaxWalOp::Update(updates) => {
-                            t.update_row(key, updates);
-                        }
-                        wal_codec::PaxWalOp::Delete => {
-                            t.delete_row(key);
+        // 等写入的 WAL 条目在崩溃后无法恢复。
+        //
+        // P1-D5 结论 A：聚类模式（with_local_wal=false）**不重放 pax.wal**——Raft 日志
+        // （raft_log.dat）是唯一权威，引擎状态由 raft_log replay + snapshot 派生；
+        // 重放非共识的 pax.wal 会引入集群共识未授权的行（越权漂移）。
+        if with_local_wal {
+            let tables_ref = &backend.tables;
+            let entity_graph = backend.entity_graph.read().clone();
+            backend
+                .wal_replay(|table, key, op| {
+                    // 表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
+                    if !tables_ref.contains_key(table)
+                        && let Some(entity) = entity_graph.get(table)
+                    {
+                        tables_ref.insert(
+                            table.to_string(),
+                            Arc::new(backend.create_pax_table(&entity)),
+                        );
+                    }
+                    if let Some(table_arc) = tables_ref.get(table) {
+                        let mut t = table_arc.lock();
+                        match op {
+                            wal_codec::PaxWalOp::Insert(values) => {
+                                t.insert_row(key, values.clone());
+                            }
+                            wal_codec::PaxWalOp::Update(updates) => {
+                                t.update_row(key, updates);
+                            }
+                            wal_codec::PaxWalOp::Delete => {
+                                t.delete_row(key);
+                            }
                         }
                     }
-                }
-                Ok(())
-            })
-            .map_err(|e| PksError::IoContext {
-                context: "WAL 重放失败".into(),
-                source: e,
-            })?;
+                    Ok(())
+                })
+                .map_err(|e| PksError::IoContext {
+                    context: "WAL 重放失败".into(),
+                    source: e,
+                })?;
+        }
 
         // 修复时序问题：open_path() 内部加载表时 block_persistence 可能还未设置
         // （调用方可能在 open_path() 返回后才 inject_block_persistence）。

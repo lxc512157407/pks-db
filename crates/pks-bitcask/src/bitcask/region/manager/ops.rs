@@ -4,7 +4,7 @@ use super::super::helpers::{
 /// RegionManager 追加/读取/同步操作
 use super::core::RegionManager;
 use crate::bitcask::format;
-use crate::bitcask::journal::Journal;
+use crate::bitcask::journal::{Journal, SyncPolicy};
 use crate::bitcask::vlog::ScanMode;
 use std::path::Path;
 use std::sync::Arc;
@@ -142,6 +142,11 @@ impl RegionManager {
 
     pub fn path(&self) -> &Path {
         &self.base_path
+    }
+
+    /// 返回 region 的同步策略（用于 compact 构建临时 journal 时保持同策略）。
+    pub(crate) fn sync_policy(&self) -> SyncPolicy {
+        self.sync_policy
     }
 
     pub fn region_id_of(record_ptr: u64) -> u16 {

@@ -18,7 +18,9 @@ fn backend_with_table(name: &str) -> PaxBackend {
         }],
         ..Default::default()
     };
-    b.entity_graph.read().insert(name.to_string(), entity.clone());
+    b.entity_graph
+        .read()
+        .insert(name.to_string(), entity.clone());
     let _ = b.create_table(&entity);
     for i in 1..=3i64 {
         let _ = b.insert_binary(name, i, &[CompactValue::I64(i)]);

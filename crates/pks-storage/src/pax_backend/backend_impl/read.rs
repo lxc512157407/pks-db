@@ -8,17 +8,16 @@
 
 use super::super::backend_helpers::{apply_atomic_column_update, compact_values_to_map};
 use super::super::*;
+use pks_common::backend_utils::Transaction;
 use pks_common::entity::EntityDef;
 use pks_common::error::PksError;
+use pks_common::storage_backend::StorageBackend;
 use pks_common::value::{CompactValue, Row};
-use pks_common::storage_backend::{StorageBackend};
-use pks_common::backend_utils::{Transaction};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
 impl PaxBackend {
-
     pub(crate) fn get__shell(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         // 先查 bitcask 热区（刚写入 + 未旋转的 sealed region）
         let hot = pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?;
@@ -42,7 +41,12 @@ impl PaxBackend {
         Ok(None)
     }
 
-    pub(crate) fn update_binary__shell(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+    pub(crate) fn update_binary__shell(
+        &self,
+        table: &str,
+        key: i64,
+        updates: &[CompactValue],
+    ) -> PksResult<()> {
         // 修复：先把 CompactValue 转成 HashMap，再写入 WAL（原代码写空 HashMap，崩溃恢复丢失更新）
         let values = compact_values_to_map(table, updates, &self.entity_graph_arc());
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
@@ -69,7 +73,12 @@ impl PaxBackend {
         Ok(())
     }
 
-    pub(crate) fn update__shell(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+    pub(crate) fn update__shell(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+    ) -> PksResult<()> {
         self.update_with_txn(table, key, values, None)
     }
 
@@ -227,7 +236,11 @@ impl PaxBackend {
         self.lazy_sources.contains_key(table)
     }
 
-    pub(crate) fn scan_projected__shell(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
+    pub(crate) fn scan_projected__shell(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
         let mut rows = self.do_scan_projected(table, fields)?;
         let hot_rows = self.scan_projected_bitcask(table, fields)?;
         if !hot_rows.is_empty() {
@@ -237,7 +250,11 @@ impl PaxBackend {
         Ok(rows)
     }
 
-    pub(crate) fn scan_filtered__shell(&self, table: &str, filters: &HashMap<String, Value>) -> PksResult<Vec<Row>> {
+    pub(crate) fn scan_filtered__shell(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
         let mut rows = self.do_scan_filtered(table, filters)?;
         let hot_rows = self.scan_filtered_bitcask(table, filters)?;
         if !hot_rows.is_empty() {
@@ -275,7 +292,12 @@ impl PaxBackend {
         Ok(rows)
     }
 
-    pub(crate) fn scan_range__shell(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
+    pub(crate) fn scan_range__shell(
+        &self,
+        table: &str,
+        start: i64,
+        end: i64,
+    ) -> PksResult<Vec<Row>> {
         let mut rows = self.do_scan_range(table, start, end)?;
         let hot_rows = self.scan_range_bitcask(table, start, end)?;
         if !hot_rows.is_empty() {
@@ -322,8 +344,10 @@ impl PaxBackend {
             if hot.is_empty() {
                 return Ok(base as u64);
             }
-            let in_unflushed =
-                |k: i64| t.buffer.iter().any(|(bk, _)| *bk == k) || t.buffer_compact.iter().any(|(bk, _)| *bk == k);
+            let in_unflushed = |k: i64| {
+                t.buffer.iter().any(|(bk, _)| *bk == k)
+                    || t.buffer_compact.iter().any(|(bk, _)| *bk == k)
+            };
             let hot_extra = hot
                 .iter()
                 .filter(|r| t.key_index.get(r.key).is_none() && !in_unflushed(r.key))

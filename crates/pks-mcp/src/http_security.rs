@@ -123,7 +123,13 @@ pub fn check_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
 /// 返回 `(principal, auth_source)`；auth_source 供 /api/auth/me 与
 /// 访问记录标注。信任边界：调用方已过入口门（check_auth 或
 /// [`auth_pass_with_user_keys`]）——本函数只解析身份，不做拒绝。
-pub fn resolve_principal<B>(req: &Request<B>) -> (Option<crate::auth::Principal>, &'static str) {
+///
+/// `api_key` 为服务端配置的全局 Key（与入口门同一份），P1-X3 起用于
+/// 收窄超管兜底（见函数内注释）。
+pub fn resolve_principal<B>(
+    req: &Request<B>,
+    api_key: &Option<String>,
+) -> (Option<crate::auth::Principal>, &'static str) {
     // 1. 会话头（优先级最高——登录态明确；无效/过期会话回退 Bearer 链）
     if let Some(sid) = req
         .headers()
@@ -151,12 +157,33 @@ pub fn resolve_principal<B>(req: &Request<B>) -> (Option<crate::auth::Principal>
                 }
             };
         }
-        return (
-            Some(crate::auth::Principal::super_admin("api-key-holder")),
-            "api_key",
-        );
+        // P1-X3（codeview 2026-09-27）：超管兜底收窄——仅当 Bearer 与已配置的
+        // 全局 Key 常数时间匹配，或纯 dev 模式（未配全局 Key 且用户注册表为空）
+        // 时成立。修复前：只配 per-user Key（无全局 Key）时入口门 check_auth
+        // 恒真，`Bearer garbage` 走到这里直接提权超管，per-user RBAC 全线旁路。
+        // 修复后垃圾 Bearer 按 anonymous 返回——调用方 scope(None/anonymous)，
+        // 写路径被 RBAC fail-closed 拒绝。
+        let global_matched: bool = match api_key {
+            Some(k) => bearer.as_bytes().ct_eq(k.as_bytes()).into(),
+            None => false,
+        };
+        if global_matched || is_pure_dev_mode(api_key) {
+            return (
+                Some(crate::auth::Principal::super_admin("api-key-holder")),
+                "api_key",
+            );
+        }
+        return (None, "anonymous");
     }
     (None, "anonymous")
+}
+
+/// 纯 dev 模式判定（P1-X3）：未配置全局 API Key **且** 用户注册表无任何
+/// 用户。此时沿用历史语义「无 Key 模式 Bearer 持有者 ≡ 超管」；一旦配置了
+/// per-user 用户/Key，dev 宽松语义即关闭（注册表非空 = 运维已表达 RBAC
+/// 意图，匿名/垃圾凭证不得再提权）。
+pub fn is_pure_dev_mode(api_key: &Option<String>) -> bool {
+    api_key.is_none() && crate::auth::user_registry::global().list_users().is_empty()
 }
 
 /// 会话头 → 实时刷新后的 Principal（plan31 2.1）。
@@ -372,6 +399,75 @@ mod tests {
     fn test_cors_allowed_origins_parsing() {
         let origins = cors_allowed_origins();
         assert!(origins.is_none());
+    }
+
+    // ── P1-X3：Bearer 兜底超管收窄（codeview 2026-09-27）────────────────
+
+    fn bearer_req(value: &str) -> Request<Full<Bytes>> {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/dsqp")
+            .header("authorization", format!("Bearer {value}"))
+            .body(Full::new(Bytes::new()))
+            .unwrap()
+    }
+
+    /// 配置了全局 Key：Bearer 匹配 → 超管（既有语义保留）；
+    /// Bearer 不匹配 → anonymous（不兜底超管，与注册表状态无关，确定性断言）。
+    #[test]
+    fn p1x3_global_key_match_required_for_super_admin() {
+        let api_key = Some("global-secret".to_string());
+        let (p, src) = resolve_principal(&bearer_req("global-secret"), &api_key);
+        let p = p.expect("全局 Key 匹配应得超管");
+        assert!(p.is_super_admin());
+        assert_eq!(src, "api_key");
+
+        let (p, src) = resolve_principal(&bearer_req("garbage"), &api_key);
+        assert!(p.is_none(), "垃圾 Bearer 不得提权超管（P1-X3）");
+        assert_eq!(src, "anonymous");
+    }
+
+    /// 只配 per-user Key（无全局 Key）：垃圾 Bearer → anonymous（P1-X3 核心
+    /// 攻击面：修复前 = 超管）；合法 per-user Key → 受限 Principal。
+    /// #[serial]：attach_storage + reload 进程级全局 user registry（同
+    /// admin::auth::login_roundtrip 的串行约定）。
+    #[test]
+    #[serial_test::serial]
+    fn p1x3_garbage_bearer_not_super_admin_with_per_user_keys() {
+        use crate::auth::user_registry;
+        let db = crate::engine::PksDb::open_memory().expect("db");
+        user_registry::ensure_user_tables(db.storage().as_ref(), &db.entity_graph())
+            .expect("ensure");
+        user_registry::write_user_row(
+            db.storage().as_ref(),
+            &user_registry::UserEntry {
+                user_id: "p1x3-bob".into(),
+                kind: "user".into(),
+                roles: vec!["read_only".into()],
+                enabled: true,
+                tenant_id: String::new(),
+                created_at: 0,
+            },
+        )
+        .expect("write user");
+        let (_cred_id, user_key) =
+            user_registry::create_api_key_credential(db.storage().as_ref(), "p1x3-bob", 0)
+                .expect("cred");
+        let reg = user_registry::global();
+        reg.attach_storage(db.storage());
+        reg.reload_from_storage().expect("reload");
+
+        // 攻击面：无全局 Key 时 `Bearer garbage` 修复前 = 超管
+        let (p, src) = resolve_principal(&bearer_req("garbage"), &None);
+        assert!(p.is_none(), "只配 per-user Key 时垃圾 Bearer 不得为超管（P1-X3）");
+        assert_eq!(src, "anonymous");
+
+        // 合法 per-user Key 正常解析（不受收窄影响）
+        let (p, src) = resolve_principal(&bearer_req(&user_key), &None);
+        let p = p.expect("per-user Key 应解析出受限主体");
+        assert_eq!(p.id, "p1x3-bob");
+        assert!(!p.is_super_admin());
+        assert_eq!(src, "api_key");
     }
 
     // ── Round 5: 认证边界测试 ──────────────────────────────────────────

@@ -10,7 +10,6 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write as IoWrite};
 use std::path::Path;
 
-
 pub trait PaxBlockWriter: IoWrite {}
 
 impl PaxBlockWriter for BufWriter<File> {}
@@ -76,10 +75,9 @@ pub(crate) const ZSTD_LEVEL: i32 = 3;
 // 与规范版并行维护——两处值已逐一对齐（0-24 无漂移）后收敛；读侧
 // pax_io_column.rs 的 PHYS_NESTED(25) 待 plan54 batch-4 落地时直接从规范版引。
 pub(crate) use pks_format::constants::{
-    PHYS_BOOL, PHYS_BYTES, PHYS_DATE, PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I16, PHYS_I32,
-    PHYS_I4, PHYS_I64, PHYS_I8, PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT,
-    PHYS_RECT, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_U8,
-    PHYS_UUID,
+    PHYS_BOOL, PHYS_BYTES, PHYS_DATE, PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I4, PHYS_I8, PHYS_I16,
+    PHYS_I32, PHYS_I64, PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR,
+    PHYS_TIME, PHYS_TIMESTAMP, PHYS_U8, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_UUID,
 };
 
 /// v4 帧 enc_tag（复用列帧 enc_tag 空间；6/7 未被老格式占用）

@@ -11,9 +11,9 @@
 
 use crate::columnar_store::{ColumnBlock, ColumnValue};
 use crate::pax_backend::pax_blocks::PaxBlock;
-use crate::pax_backend::utils::pax_io_v5::write_pax_block_v5;
 use crate::pax_backend::utils::CompressionAlgo;
 use crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice;
+use crate::pax_backend::utils::pax_io_v5::write_pax_block_v5;
 
 fn make_block(rows: usize) -> PaxBlock {
     let mut block = PaxBlock::new(1);
@@ -22,18 +22,23 @@ fn make_block(rows: usize) -> PaxBlock {
     block.deleted = vec![false; rows];
     // Decimal128：16B 定宽，v4-fixed 帧覆盖（曾是最宽定宽变体的代表样本）
     block.columns = vec![ColumnBlock::from_values(
-        (0..rows as i128).map(|i| ColumnValue::Decimal128(i * 7919, 0)).collect(),
+        (0..rows as i128)
+            .map(|i| ColumnValue::Decimal128(i * 7919, 0))
+            .collect(),
     )];
     block
 }
 
 fn verify_roundtrip(bytes: &[u8], rows: usize) {
     // v5 块帧整帧读：[crc][block_len][row_count][...]
-    let (block, consumed) =
-        read_pax_block_v5_from_slice(bytes, 1, None).expect("块读回");
+    let (block, consumed) = read_pax_block_v5_from_slice(bytes, 1, None).expect("块读回");
     assert_eq!(consumed, bytes.len(), "消费整帧");
     assert_eq!(block.row_count, rows, "行数守恒");
-    assert_eq!(block.keys, (0..rows as i64).collect::<Vec<_>>(), "keys 守恒");
+    assert_eq!(
+        block.keys,
+        (0..rows as i64).collect::<Vec<_>>(),
+        "keys 守恒"
+    );
     let col = block.columns.first().expect("列存在");
     for i in [0, rows / 2, rows - 1] {
         let expect = ColumnValue::Decimal128((i as i128) * 7919, 0);
@@ -70,15 +75,16 @@ fn projected_skips_non_projected() {
     block.deleted = vec![false; 64];
     block.columns = vec![
         ColumnBlock::from_values(
-            (0..64i128).map(|i| ColumnValue::Decimal128(i * 7919, 0)).collect(),
+            (0..64i128)
+                .map(|i| ColumnValue::Decimal128(i * 7919, 0))
+                .collect(),
         ),
         ColumnBlock::from_values((0..64i64).map(ColumnValue::I64).collect()),
     ];
     let mut bytes = Vec::new();
     write_pax_block_v5(&mut bytes, &block).expect("写块");
 
-    let (block, _) =
-        read_pax_block_v5_from_slice(&bytes, 2, Some(&[0])).expect("投影读回");
+    let (block, _) = read_pax_block_v5_from_slice(&bytes, 2, Some(&[0])).expect("投影读回");
     assert_eq!(block.row_count, 64);
     // 列 0 完整解出
     assert_eq!(
@@ -87,5 +93,8 @@ fn projected_skips_non_projected() {
     );
     // 列 1 非投影 → 空占位（ColumnBlock::empty()：row_count=0，投影消费方
     // 按索引取列，行数走块级元数据——跳帧不解压的零拷贝契约）
-    assert_eq!(block.columns[1].row_count, 0, "占位列零行（empty 槽位契约）");
+    assert_eq!(
+        block.columns[1].row_count, 0,
+        "占位列零行（empty 槽位契约）"
+    );
 }

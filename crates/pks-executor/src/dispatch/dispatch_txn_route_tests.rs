@@ -1,18 +1,16 @@
 use super::*;
-use crate::protocol::operation::DsqpOperation;
 use crate::protocol::DsqpRequest;
+use crate::protocol::operation::DsqpOperation;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 fn executor() -> DsqpExecutor {
-    let storage = Arc::new(
-        pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
-    );
+    let storage = Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
     let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
-        crate::auth::rbac::RbacAuthorizer::new(Arc::new(
-            crate::auth::rbac::RoleRegistry::default(),
-        )),
+        crate::auth::rbac::RbacAuthorizer::new(
+            Arc::new(crate::auth::rbac::RoleRegistry::default()),
+        ),
     ));
     e.entity_graph.insert(
         "acct".into(),

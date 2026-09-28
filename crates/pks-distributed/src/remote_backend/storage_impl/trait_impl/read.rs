@@ -139,6 +139,7 @@ impl RemoteShardBackend {
                     }
                 }
                 Row {
+    system_values: std::collections::HashMap::new(),
                     key: row.key,
                     field_names: Arc::new(new_fields),
                     values: new_values,

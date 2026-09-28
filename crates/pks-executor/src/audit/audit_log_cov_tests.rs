@@ -130,7 +130,8 @@ fn verify_chain_detects_head_table_divergence() {
         prev_hash: Some("00".repeat(32)),
         record_type: "audit".into(),
     };
-    let (k, values) = super::entry_to_row_values(super::AuditEntryWithKey { key: 100, entry });
+    let (k, values) = super::entry_to_row_values(super::AuditEntryWithKey  { key: 100, entry,
+});
     storage
         .insert_many_binary("__audit_log", &[(k, values.as_slice())])
         .expect("insert divergent row");

@@ -486,7 +486,7 @@ fn make_row(key: i64, values: Vec<CompactValue>) -> Row {
         key,
         field_names: Arc::new(vec!["id".into(), "name".into()]),
         values: values.into_iter().collect(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 /// 验证正常 Row 序列化为非空 JSON 字节。
@@ -521,7 +521,7 @@ fn b16_row_to_json_bytes_empty_values() {
         key: 1,
         field_names: Arc::new(vec![]),
         values: smallvec![],
-    };
+     system_values: std::collections::HashMap::new()};
 
     // Act
     let bytes = row_to_json_bytes(&row);

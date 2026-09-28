@@ -187,9 +187,11 @@ fn read_i64_v2(payload: &[u8], pos: usize) -> Option<SortKey> {
     if payload.get(pos) != Some(&0x02) {
         return None; // CompactValue 回退编码 → 拿不准，null 语义
     }
-    payload
-        .get(pos + 1..pos + 9)
-        .map(|b| SortKey::from_i64((u64::from_le_bytes(b.try_into().unwrap_or([0; 8])) ^ 0x8000_0000_0000_0000) as i64))
+    payload.get(pos + 1..pos + 9).map(|b| {
+        SortKey::from_i64(
+            (u64::from_le_bytes(b.try_into().unwrap_or([0; 8])) ^ 0x8000_0000_0000_0000) as i64,
+        )
+    })
 }
 
 #[inline]
@@ -308,12 +310,7 @@ mod tests {
 
     #[test]
     fn v3_sort_orders_by_cluster_key_with_null_tail() {
-        let rows = vec![
-            v3_row(30, 1),
-            v3_row(10, 2),
-            v3_row(-5, 3),
-            v3_row(20, 4),
-        ];
+        let rows = vec![v3_row(30, 1), v3_row(10, 2), v3_row(-5, 3), v3_row(20, 4)];
         // 缺失键行（bitmap 位 0）：null 排尾部
         let mut bitmap0 = vec![0u8; 8];
         bitmap0[0] = 0b110; // 只 present col1/col2
@@ -357,7 +354,12 @@ mod tests {
         payload.extend_from_slice(&1u64.to_le_bytes()); // 全 present
         payload.push(0x02);
         payload.extend_from_slice(&enc.to_le_bytes());
-        let sk = extract_sort_key(&payload, 0, &[super::super::pax_table_write::ColKind::I64], true);
+        let sk = extract_sort_key(
+            &payload,
+            0,
+            &[super::super::pax_table_write::ColKind::I64],
+            true,
+        );
         assert_eq!(sk, Some(SortKey::from_i64(val)));
     }
 }

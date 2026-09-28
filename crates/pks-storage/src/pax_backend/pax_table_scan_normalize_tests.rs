@@ -9,7 +9,7 @@ fn make_row(values: Vec<CompactValue>) -> Row {
         key: 1,
         field_names: std::sync::Arc::new(vec![]),
         values: values.into(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 /// normalize_f64_string_row：合法 f64 文本（含 ±inf）直转 F64，非法文本保留。
@@ -24,7 +24,11 @@ fn normalize_f64_string_variants() {
     ]);
     PaxTable::normalize_f64_string_row(&[0, 1, 2, 3, 4], &mut row);
     assert_eq!(row.values[0], CompactValue::F64(f64::INFINITY), "INF 直转");
-    assert_eq!(row.values[1], CompactValue::F64(f64::NEG_INFINITY), "-inf 直转");
+    assert_eq!(
+        row.values[1],
+        CompactValue::F64(f64::NEG_INFINITY),
+        "-inf 直转"
+    );
     assert_eq!(row.values[2], CompactValue::F64(1.5), "小数文本直转");
     assert_eq!(
         row.values[3],
@@ -46,8 +50,7 @@ fn normalize_decimal_row_variants() {
         CompactValue::Decimal128(99, 2),
         CompactValue::String("not-a-num".into()),
     ]);
-    let dec_cols: Vec<(usize, u8)> =
-        vec![(0, 2), (1, 0), (2, 1), (3, 2), (4, 2), (5, 2), (6, 2)];
+    let dec_cols: Vec<(usize, u8)> = vec![(0, 2), (1, 0), (2, 1), (3, 2), (4, 2), (5, 2), (6, 2)];
     PaxTable::normalize_decimal_row(&dec_cols, &mut row);
     // 注意：CompactValue 手写 PartialEq 无 Decimal128 臂（恒 false），须解构比较
     let dec = |i: usize| match &row.values[i] {

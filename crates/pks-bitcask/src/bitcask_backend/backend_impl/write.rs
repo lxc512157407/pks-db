@@ -22,7 +22,7 @@ impl BitcaskBackend {
             key,
             field_names: field_names.clone(),
             values: values.to_vec().into(),
-        };
+         system_values: std::collections::HashMap::new()};
         BitcaskBackend::insert_row_impl(self, table, &row)
     }
 
@@ -78,7 +78,7 @@ impl BitcaskBackend {
             key,
             field_names: field_names.clone(),
             values: values.to_vec().into(),
-        };
+         system_values: std::collections::HashMap::new()};
         BitcaskBackend::replace_row_impl(self, table, &row)
     }
 

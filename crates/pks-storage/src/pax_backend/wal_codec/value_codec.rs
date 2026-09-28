@@ -18,7 +18,10 @@ pub(crate) fn encode_fields(buf: &mut Vec<u8>, fields: &HashMap<String, serde_js
     }
 }
 
-pub(crate) fn decode_fields(data: &[u8], pos: &mut usize) -> io::Result<HashMap<String, serde_json::Value>> {
+pub(crate) fn decode_fields(
+    data: &[u8],
+    pos: &mut usize,
+) -> io::Result<HashMap<String, serde_json::Value>> {
     if *pos + 2 > data.len() {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "nfields"));
     }
@@ -161,12 +164,14 @@ pub(crate) fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_jso
                     as usize;
             *pos += 4;
             if *pos + len > data.len() {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "jsonbin payload"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "jsonbin payload",
+                ));
             }
             let payload = &data[*pos..*pos + len];
-            let (cv, consumed) = decode_value_from_bytes(payload).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "jsonbin decode")
-            })?;
+            let (cv, consumed) = decode_value_from_bytes(payload)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "jsonbin decode"))?;
             if consumed != len {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,

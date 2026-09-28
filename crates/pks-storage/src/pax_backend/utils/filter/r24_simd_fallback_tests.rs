@@ -4,14 +4,10 @@ use crate::columnar_store::types::TypedColumn;
 
 use std::sync::Arc;
 
-
-
 fn i32_col(vals: Vec<i32>) -> ColumnBlock {
-
     let n = vals.len();
 
     ColumnBlock {
-
         data: TypedColumn::I32(Arc::new(vals)),
 
         pending: Vec::new(),
@@ -23,19 +19,14 @@ fn i32_col(vals: Vec<i32>) -> ColumnBlock {
         encoding: crate::columnar_store::Encoding::Plain,
 
         row_count: n,
-
     }
-
 }
-
-
 
 /// 非 I64 backing → 逐行解包回退臂（44-57）+ simd_cmp_i64 六比较（67-75）。
 
 #[test]
 
 fn r24_fallback_and_cmp_matrix() {
-
     let col = i32_col(vec![1, -5, 3]);
 
     assert_eq!(simd_filter_i64(&col, 3, SimdCmp::Eq), vec![2]);
@@ -57,6 +48,4 @@ fn r24_fallback_and_cmp_matrix() {
     // 空 I32 列回退
 
     assert!(simd_filter_i64(&i32_col(vec![]), 1, SimdCmp::Eq).is_empty());
-
 }
-

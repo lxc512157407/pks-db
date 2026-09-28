@@ -80,4 +80,3 @@ pub(crate) fn shared_chunk_column(
         | TC::Struct(_) => return None,
     })
 }
-

@@ -408,9 +408,54 @@ impl SessionStore {
 
 ///
 /// 用项目内 CSPRNG（`crypto::rng`），非可猜测。128 bit 熵足够防爆破。
+///
+/// 🔴 修复（codeview 2026-09-27 P1-X2）：原实现 `let _ = fill_random(...)` 把
+/// CSPRNG 失败静默吞掉——session id 退化为**全零随机段 + 毫秒时间戳**（可预测、
+/// 可碰撞）。现在：失败先重试 3 次；仍失败则混入多源熵（纳秒时钟 + 进程 id +
+/// 单调计数）经 SM3 派生 16 字节，并 error 日志留痕。完整 fail-closed（`issue`
+/// 返回 `Result` 并向 30+ 调用点传播）登记为后续工作；本修复消除最危险的
+/// "全零 + 时间戳"可预测退化。
 fn generate_session_id() -> String {
+    const RETRIES: usize = 3;
     let mut rand_bytes = [0u8; 16];
-    let _ = pks_crypto::crypto::rng::fill_random(&mut rand_bytes);
+    let mut rng_ok = pks_crypto::crypto::rng::fill_random(&mut rand_bytes).is_ok();
+    if !rng_ok {
+        for _ in 0..RETRIES {
+            if pks_crypto::crypto::rng::fill_random(&mut rand_bytes).is_ok() {
+                rng_ok = true;
+                break;
+            }
+        }
+    }
+    if !rng_ok {
+        // CSPRNG 不可用：降级为多源熵混合（远弱于 CSPRNG，但消除全零退化）。
+        // 注意：不用 pks_crypto 的 SM3——它在 crypto-gm feature 门控内，
+        // pks-auth 单独编译（不启用国密 feature）时不可用。
+        tracing::error!(
+            "CSPRNG 不可用（重试 {RETRIES} 次均失败）：session id 降级为多源熵混合，请排查系统随机源"
+        );
+        static FALLBACK_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        use std::sync::atomic::Ordering;
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        // splitmix64 混合：纳秒时钟 ^ 进程 id ^ 单调计数 → 16 字节
+        let mut state = nanos
+            ^ ((std::process::id() as u64) << 32)
+            ^ FALLBACK_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut mix = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        let lo = mix();
+        let hi = mix();
+        let full = [lo.to_le_bytes(), hi.to_le_bytes()].concat();
+        rand_bytes.copy_from_slice(&full);
+    }
     let ts = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_millis())

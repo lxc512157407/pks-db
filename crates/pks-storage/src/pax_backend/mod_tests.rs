@@ -12,9 +12,22 @@ mod mod_tests {
         EntityDef {
             table_name: name.into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "score".into(), field_type: FieldType::I64, ..Default::default() },
-                FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "score".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         }
@@ -32,7 +45,11 @@ mod mod_tests {
                 b.insert_binary(
                     "wal_t",
                     i,
-                    &[CompactValue::I64(i), CompactValue::I64(i * 10), CompactValue::String("x".into())],
+                    &[
+                        CompactValue::I64(i),
+                        CompactValue::I64(i * 10),
+                        CompactValue::String("x".into()),
+                    ],
                 )
                 .unwrap();
             }
@@ -56,9 +73,19 @@ mod mod_tests {
             b.create_table(&entity3("rt")).unwrap();
             // 混合批量写入（触发 rotate 需 flush/save 强制旋转）
             let owned: Vec<(i64, Vec<CompactValue>)> = (0..50)
-                .map(|i| (i, vec![CompactValue::I64(i), CompactValue::I64(i * 2), CompactValue::String("n".into())]))
+                .map(|i| {
+                    (
+                        i,
+                        vec![
+                            CompactValue::I64(i),
+                            CompactValue::I64(i * 2),
+                            CompactValue::String("n".into()),
+                        ],
+                    )
+                })
                 .collect();
-            let refs: Vec<(i64, &[CompactValue])> = owned.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+            let refs: Vec<(i64, &[CompactValue])> =
+                owned.iter().map(|(k, v)| (*k, v.as_slice())).collect();
             b.insert_many_binary("rt", &refs).unwrap();
             b.save(dir.path()).unwrap();
         }
@@ -78,7 +105,16 @@ mod mod_tests {
             let b = PaxBackend::new_with_wal(dir.path()).unwrap();
             b.create_table(&entity3("lz")).unwrap();
             for i in 0..20i64 {
-                b.insert_binary("lz", i, &[CompactValue::I64(i), CompactValue::I64(i), CompactValue::String("z".into())]).unwrap();
+                b.insert_binary(
+                    "lz",
+                    i,
+                    &[
+                        CompactValue::I64(i),
+                        CompactValue::I64(i),
+                        CompactValue::String("z".into()),
+                    ],
+                )
+                .unwrap();
             }
             b.save(dir.path()).unwrap();
         }
@@ -103,10 +139,27 @@ mod mod_tests {
         let e = EntityDef {
             table_name: "typed_t".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "v".into(), field_type: FieldType::F64, ..Default::default() },
-                FieldDef { name: "ok".into(), field_type: FieldType::Bool, ..Default::default() },
-                FieldDef { name: "s".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "v".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "ok".into(),
+                    field_type: FieldType::Bool,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "s".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
@@ -129,14 +182,11 @@ mod mod_tests {
         .unwrap();
         assert_eq!(b.count("typed_t").unwrap(), n as u64);
         // 空批次 no-op
-        b.insert_many_typed("typed_t", &[], &[TypedColumnSlice::I64(&[])]).unwrap();
+        b.insert_many_typed("typed_t", &[], &[TypedColumnSlice::I64(&[])])
+            .unwrap();
         assert_eq!(b.count("typed_t").unwrap(), n as u64, "空批次不影响");
         // 不存在的表 → TableNotFound
-        let err = b.insert_many_typed(
-            "ghost",
-            &[1i64],
-            &[TypedColumnSlice::I64(&[1i64])],
-        );
+        let err = b.insert_many_typed("ghost", &[1i64], &[TypedColumnSlice::I64(&[1i64])]);
         assert!(err.is_err(), "ghost 表应报错");
     }
 
@@ -146,7 +196,16 @@ mod mod_tests {
         let dir = tempfile::tempdir().unwrap();
         let b = std::sync::Arc::new(PaxBackend::new_with_wal(dir.path()).unwrap());
         b.create_table(&entity3("ttl_t")).unwrap();
-        b.insert_binary("ttl_t", 1, &[CompactValue::I64(1), CompactValue::I64(1), CompactValue::String("t".into())]).unwrap();
+        b.insert_binary(
+            "ttl_t",
+            1,
+            &[
+                CompactValue::I64(1),
+                CompactValue::I64(1),
+                CompactValue::String("t".into()),
+            ],
+        )
+        .unwrap();
         // interval 远大于测试等待时间：只验证起停语义（线程 spawn 成功 +
         // weak 退出），不触发改动性扫描（TTL 淘汰时序属集成域，不在此断言）
         // count 为列存口径（不含未旋转热区行——见缺陷登记 #7），数据可见性用 scan 验证
@@ -164,9 +223,21 @@ mod mod_tests {
         let b = PaxBackend::new();
         assert!(!b.wal_is_enabled(), "new() 无 WAL");
         b.create_table(&entity3("diag")).unwrap();
-        b.insert_binary("diag", 1, &[CompactValue::I64(1), CompactValue::I64(1), CompactValue::String("d".into())]).unwrap();
+        b.insert_binary(
+            "diag",
+            1,
+            &[
+                CompactValue::I64(1),
+                CompactValue::I64(1),
+                CompactValue::String("d".into()),
+            ],
+        )
+        .unwrap();
         let diags = b.diag_block_counts();
-        assert!(diags.iter().any(|(t, _, _)| t == "diag"), "diag_block_counts 含表");
+        assert!(
+            diags.iter().any(|(t, _, _)| t == "diag"),
+            "diag_block_counts 含表"
+        );
         let bc = b.diag_bitcask_counts();
         assert!(!bc.is_empty(), "bitcask 诊断非空");
         // 无持久化注入 → false

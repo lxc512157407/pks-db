@@ -22,7 +22,7 @@ fn two_i64_row(key: i64, v: i64) -> Row {
         key,
         field_names: std::sync::Arc::new(vec!["id".into(), "v".into()]),
         values: SmallVec::from_vec(vec![CompactValue::I64(key), CompactValue::I64(v)]),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 #[test]

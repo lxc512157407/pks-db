@@ -1,0 +1,29 @@
+# pks-deterministic-sim — 全集群确定性仿真骨架（FoundationDB 式，填补天花板差距 #1）
+#
+# 与 pks-loom-models 的关系（双轨）：
+# - pks-loom-models（crates/pks-loom-models）：枚举单模块并发原语的全部交错
+#   （loom 调度器，算法级）——对标"调度敏感 bug 的穷举证明"。
+# - 本 crate：自实现确定性调度器 + 可控网络/时钟，跑"集群级"场景，单个种子
+#   完全复现崩溃/分区/恢复组合——等价于 FoundationDB 的 DeterministicSimulation，
+#   但更轻、零外部依赖（仅 dev-dep insta 做快照回归演示）。
+#
+# 这是"天花板差距"的系统化起点：把正确性验证从"单模块并发"推到"全集群 +
+# 可控故障注入 + 线性一致证明"。后续可在本骨架上挂真实 Raft 状态机与 WAL。
+#
+# 跑法：
+#   单遍（std 转发，冒烟）：cargo test -p pks-deterministic-sim
+#   快照回归：cargo test -p pks-deterministic-sim --test deterministic_sim_test
+[package]
+name = "pks-deterministic-sim"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "FoundationDB-style deterministic full-cluster simulation for PKS-DB"
+license = "Apache-2.0"
+
+[dependencies]
+
+[dev-dependencies]
+# 已在仓库 Cargo.lock 锁定（1.48.0），零网络即可解析。
+# 演示"长尾回归"从手维护断言升级到快照 diff 审核（P1 差距：insta=0 → 破零）。
+insta = "1.48.0"

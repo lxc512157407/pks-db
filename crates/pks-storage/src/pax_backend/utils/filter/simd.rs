@@ -20,7 +20,6 @@ pub enum SimdCmp {
 // filter SIMD 向量化比较：ymm/q 寄存器使用由调用方保证不冲突，f32 对齐 32 字节，CPU 不支持 AVX2 时回退到纯 Rust 实现
 // =============================================================================
 
-
 pub fn simd_filter_i64(column: &ColumnBlock, target: i64, cmp: SimdCmp) -> Vec<usize> {
     // 快速路径：底层 I64 typed buffer → 真 SIMD
     if let Some(slice) = column.data.as_i64_slice() {
@@ -115,7 +114,12 @@ pub(crate) fn simd_filter_i64_slice(slice: &[i64], target: i64, cmp: SimdCmp) ->
 /// AVX2 实现：一次处理 4 个 i64
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_op_in_unsafe_fn)]
-pub(crate) unsafe fn simd_filter_i64_avx2(slice: &[i64], target: i64, cmp: SimdCmp, matches: &mut Vec<usize>) {
+pub(crate) unsafe fn simd_filter_i64_avx2(
+    slice: &[i64],
+    target: i64,
+    cmp: SimdCmp,
+    matches: &mut Vec<usize>,
+) {
     use std::arch::x86_64::*;
 
     let len = slice.len();
@@ -144,7 +148,12 @@ pub(crate) unsafe fn simd_filter_i64_avx2(slice: &[i64], target: i64, cmp: SimdC
 /// SSE2 实现：一次处理 2 个 i64
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_op_in_unsafe_fn)]
-pub(crate) unsafe fn simd_filter_i64_sse2(slice: &[i64], target: i64, cmp: SimdCmp, matches: &mut Vec<usize>) {
+pub(crate) unsafe fn simd_filter_i64_sse2(
+    slice: &[i64],
+    target: i64,
+    cmp: SimdCmp,
+    matches: &mut Vec<usize>,
+) {
     use std::arch::x86_64::*;
 
     let len = slice.len();
@@ -264,4 +273,3 @@ pub(crate) unsafe fn simd_cmp_mask_sse2(
     }
     bits
 }
-

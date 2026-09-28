@@ -62,11 +62,17 @@ fn vector_lane_and_roundtrip_local() {
             for (i, want) in expect.iter().enumerate() {
                 match want {
                     Some(vals) => {
-                        assert!(!back.columns[0].null_bitmap.get(i).copied().unwrap_or(true), "row {i} 应非 null");
+                        assert!(
+                            !back.columns[0].null_bitmap.get(i).copied().unwrap_or(true),
+                            "row {i} 应非 null"
+                        );
                         assert_eq!(v[i].as_ref(), vals.as_slice(), "row {i} 值保真");
                     }
                     None => {
-                        assert!(back.columns[0].null_bitmap.get(i).copied().unwrap_or(false), "row {i} 应 null");
+                        assert!(
+                            back.columns[0].null_bitmap.get(i).copied().unwrap_or(false),
+                            "row {i} 应 null"
+                        );
                     }
                 }
             }
@@ -86,7 +92,9 @@ fn vector_all_null_column() {
     let n = 50usize;
     let mut col = ColumnBlock::new();
     col.data = TypedColumn::Vector(Arc::new(
-        (0..n).map(|_| Box::from([] as [f32; 0])).collect::<Vec<_>>(),
+        (0..n)
+            .map(|_| Box::from([] as [f32; 0]))
+            .collect::<Vec<_>>(),
     ));
     col.null_bitmap = vec![true; n];
     col.row_count = n;
@@ -97,7 +105,10 @@ fn vector_all_null_column() {
     assert_eq!(lane_of(&buf, n), 12, "全 null 向量列仍落 VECTOR 帧");
     let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
     for i in 0..n {
-        assert!(back.columns[0].null_bitmap.get(i).copied().unwrap_or(false), "row {i} 应 null");
+        assert!(
+            back.columns[0].null_bitmap.get(i).copied().unwrap_or(false),
+            "row {i} 应 null"
+        );
     }
 }
 
@@ -162,12 +173,8 @@ fn vector_predicate_recall_baseline() {
         col
     };
     let label_col = {
-        let mut col = ColumnBlock::from_values(
-            labels
-                .iter()
-                .map(|l| ColumnValue::I8(*l as i8))
-                .collect(),
-        );
+        let mut col =
+            ColumnBlock::from_values(labels.iter().map(|l| ColumnValue::I8(*l as i8)).collect());
         col.finalize();
         col.compute_zone_map();
         col
@@ -191,12 +198,13 @@ fn vector_predicate_recall_baseline() {
     };
     assert_eq!(read_rows.len(), n, "行数保真");
 
-    let dist2 = |a: &[f32], b: &[f32]| -> f32 {
-        a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum()
-    };
+    let dist2 =
+        |a: &[f32], b: &[f32]| -> f32 { a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum() };
 
     let k = 10usize;
-    let queries: Vec<Vec<f32>> = (0..20).map(|_| read_rows[rng() as usize % n].to_vec()).collect();
+    let queries: Vec<Vec<f32>> = (0..20)
+        .map(|_| read_rows[rng() as usize % n].to_vec())
+        .collect();
     let mut pre_recall_sum = 0.0f32;
     let mut post_recall_sum = 0.0f32;
     for q in &queries {
@@ -228,8 +236,14 @@ fn vector_predicate_recall_baseline() {
     // brute-force 精确检索两路径召回恒 1.0（确定性排序）；该基线的价值在
     // 为 f16/f8 量化与 IVF 桶选（后续增量）提供对照锚——量化版本在同骨架
     // 上重跑，召回差即量化损失。pre/post 差为 0 同理（无近似层时等价）。
-    assert!((pre - 1.0).abs() < 1e-6, "pre-filter 召回应 1.0，实得 {pre}");
-    assert!((post - 1.0).abs() < 1e-6, "post-filter 召回应 1.0，实得 {post}");
+    assert!(
+        (pre - 1.0).abs() < 1e-6,
+        "pre-filter 召回应 1.0，实得 {pre}"
+    );
+    assert!(
+        (post - 1.0).abs() < 1e-6,
+        "post-filter 召回应 1.0，实得 {post}"
+    );
 }
 
 /// pks-format 参考读侧独立解码对拍（含 null 行）
@@ -243,7 +257,11 @@ fn vector_crosscheck_reference_reader() {
             if i % 11 == 0 {
                 None
             } else {
-                Some((0..dim).map(|d| ((i * 31 + d * 7) % 1000) as f32 / 8.0).collect())
+                Some(
+                    (0..dim)
+                        .map(|d| ((i * 31 + d * 7) % 1000) as f32 / 8.0)
+                        .collect(),
+                )
             }
         })
         .collect();

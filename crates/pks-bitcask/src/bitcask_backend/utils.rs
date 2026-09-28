@@ -1,4 +1,6 @@
 /// Bitcask 后端工具模块 - 基础工具函数
+use pks_common::value::extract_system_columns;
+use pks_common::value::is_vector_system_column;
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
 use serde_json::Value;
@@ -115,8 +117,15 @@ pub(crate) fn hashmap_to_row(
         }
         CompactValue::from_json_value(v.clone())
     };
+    // AI 原生：抽取 `$vector` 等系统列进 system_values（随行耐久通道）
+    let system_values = extract_system_columns(map);
     if field_names.is_empty() {
-        let fn_vec: Vec<String> = map.keys().cloned().collect();
+        // 无 schema：从 map 键推导字段序，但剔除系统列（避免其污染 schema 位置数组）
+        let fn_vec: Vec<String> = map
+            .keys()
+            .filter(|k| !is_vector_system_column(k))
+            .cloned()
+            .collect();
         let values = fn_vec
             .iter()
             .map(|k| {
@@ -125,11 +134,12 @@ pub(crate) fn hashmap_to_row(
                     .unwrap_or(CompactValue::Null)
             })
             .collect();
-        return Row {
+        return Row{
             key,
             field_names: Arc::new(fn_vec),
             values,
-        };
+            system_values,
+};
     }
     let values = field_names
         .iter()
@@ -139,10 +149,37 @@ pub(crate) fn hashmap_to_row(
                 .unwrap_or(CompactValue::Null)
         })
         .collect();
-    Row {
+    Row{
         key,
         field_names: field_names.clone(),
         values,
+        system_values,
+}
+}
+
+/// 把 PATCH 语义的 AI 原生系统列（`$vector` / `$vector_*`）合并进 `Row.system_values`。
+///
+/// **必须在任何位置列 `Row::set` 之前调用**：`Row::set` 对不在 `field_names` 的字段会
+/// **追加**进位置数组（`value_impl.rs:134-137`），既污染 `field_names`/`values` 位置
+/// 契约（系统列被降级为普通 schema 列），又使 `$vector` 无法经 `system_values`
+/// 通道随行耐久。update 路径（`update_with_txn_impl` / `prepare_update_row` /
+/// `update_atomic`）此前正是漏了这一步——insert 走 `hashmap_to_row` 已正确抽取。
+///
+/// PATCH 语义（与执行器 `merge_values_into_row`、PAX `merge_system_values` 同款）：
+/// 非 null 覆盖/新增（JSON 数组 → `CompactValue::Vector`），null 撤销该系统列。
+pub(crate) fn merge_system_columns(row: &mut Row, values: &HashMap<String, Value>) {
+    // 1) 显式 null → 撤销该系统列（先于 extract：extract 会把 null 转成
+    //    CompactValue::Null，需区分「显式撤销」与「未提及」）。
+    for (k, v) in values {
+        if is_vector_system_column(k) && *v == Value::Null {
+            row.system_values.remove(k);
+        }
+    }
+    // 2) 非空系统列 → 覆盖/新增（复用与 hashmap_to_row 同一转换，逐位无损）。
+    for (k, v) in extract_system_columns(values) {
+        if !matches!(v, CompactValue::Null) {
+            row.system_values.insert(k, v);
+        }
     }
 }
 
@@ -151,7 +188,6 @@ pub(crate) fn extract_field_from_json(json_bytes: &[u8], field: &str) -> Option<
     let value: Value = serde_json::from_slice(json_bytes).ok()?;
     value.as_object()?.get(field).cloned()
 }
-
 // ── plan51 §5.2 SchemaCache 测试 ──────────────────────────────────────
 #[cfg(test)]
 mod schema_cache_tests {

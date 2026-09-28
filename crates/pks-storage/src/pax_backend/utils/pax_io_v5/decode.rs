@@ -17,20 +17,20 @@ use crate::zone_map::ZoneMap;
 use pks_common::column_value::ColumnValue;
 use pks_common::storage_backend::VarLenBuffer;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use super::codec::{read_varint, BitReaderV5};
-use super::lanes::with_v5_zstd;
-use super::codec::phys_width_for_xor;
-use super::encode_aux::parse_zone_map_v5;
-use super::lanes::V5_VAR_SEG_NS;
 use super::super::pax_io::{
-    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw, PAX_MAGIC, PHYS_DATE, PHYS_I32,
-    PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    PAX_MAGIC, PHYS_DATE, PHYS_I32, PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw,
 };
 use super::super::pax_io_column::{bitmap_to_nulls, fixed_raw_to_typed};
 use super::super::pax_io_read::read_keys_from_slice;
+use super::codec::phys_width_for_xor;
+use super::codec::{BitReaderV5, read_varint};
+use super::encode_aux::parse_zone_map_v5;
+use super::lanes::V5_VAR_SEG_NS;
+use super::lanes::with_v5_zstd;
 
 // ============================================================================
 // 常量（与 pks-format/constants.rs 同值——跨实现对拍由参考读侧保证；
@@ -46,7 +46,10 @@ pub fn skip_column_block_v5(data: &[u8]) -> io::Result<usize> {
         return Ok(consumed);
     }
     if data.len() < 11 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 frame header truncated"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 frame header truncated",
+        ));
     }
     let frame_len = u32::from_le_bytes(data[5..9].try_into().unwrap()) as usize;
     const MAX_FRAME: usize = 1 << 28;
@@ -57,7 +60,10 @@ pub fn skip_column_block_v5(data: &[u8]) -> io::Result<usize> {
         ));
     }
     if data.len() < frame_len {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 frame truncated"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 frame truncated",
+        ));
     }
     Ok(frame_len)
 }
@@ -72,7 +78,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
         return Ok((col, consumed));
     }
     if data.len() < 11 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 frame header truncated"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 frame header truncated",
+        ));
     }
     let enc_tag = data[0];
     let data_count = u32::from_le_bytes(data[1..5].try_into().unwrap()) as usize;
@@ -87,7 +96,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
         ));
     }
     if !(11..=1 << 28).contains(&frame_len) || data.len() < frame_len {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 frame_len invalid/truncated"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 frame_len invalid/truncated",
+        ));
     }
     if flags & !(FLAG_HAS_VALIDITY | FLAG_VAR_ZSTD) != 0 {
         return Err(io::Error::new(
@@ -97,7 +109,11 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
     }
 
     let has_validity = flags & FLAG_HAS_VALIDITY != 0;
-    let vlen = if has_validity { data_count.div_ceil(8) } else { 0 };
+    let vlen = if has_validity {
+        data_count.div_ceil(8)
+    } else {
+        0
+    };
     let frame_end = frame_len;
     // zone_map 起点 = frame_end - (1 或 41)——由数据消费后自然对齐，先解 enc 特有
     let mut pos = 11usize;
@@ -105,7 +121,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
     let (typed, null_bitmap, zone_map) = match enc_tag {
         ENC_V5_FIXED => {
             if pos + 1 > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fixed width truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 fixed width truncated",
+                ));
             }
             let width = data[pos];
             pos += 1;
@@ -114,7 +133,11 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             // flen 字节账目唯一可判：新旧两解释的 zone_map 尺寸恰差 1，
             // 而 {1,41} 无相邻对 → 至多一个合法，歧义可证消解）。
             // legacy 帧 scale 落 0（旧读臂同语义：schema 层回填权威）
-            let vlen_d = if has_validity { (data_count + 7) / 8 } else { 0 };
+            let vlen_d = if has_validity {
+                (data_count + 7) / 8
+            } else {
+                0
+            };
             let data_len = data_count * width as usize;
             let (dec_scale, scale_skip): (Option<u8>, usize) = if phys == 9 && width == 16 {
                 let zm_new = frame_end.saturating_sub(pos + 1 + vlen_d + data_len);
@@ -144,14 +167,16 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             pos += scale_skip;
             let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 fixed validity")?;
             if pos + data_len > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fixed data truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 fixed data truncated",
+                ));
             }
             let typed = fixed_raw_to_typed(phys, width, &data[pos..pos + data_len], data_count)?;
             let typed = match (typed, dec_scale) {
-                (
-                    crate::columnar_store::types::TypedColumn::Decimal128(vals, _),
-                    Some(s),
-                ) => crate::columnar_store::types::TypedColumn::Decimal128(vals, s),
+                (crate::columnar_store::types::TypedColumn::Decimal128(vals, _), Some(s)) => {
+                    crate::columnar_store::types::TypedColumn::Decimal128(vals, s)
+                }
                 (t, _) => t,
             };
             pos += data_len;
@@ -162,7 +187,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
         ENC_V5_FORBP => {
             let w = phys_width(phys)?;
             if pos + w + 1 > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 forbp base truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 forbp base truncated",
+                ));
             }
             let mut base: u128 = 0;
             for (i, &b) in data[pos..pos + w].iter().enumerate() {
@@ -205,16 +233,18 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 forbp validity")?;
             let packed_len = packed_len_c;
             if pos + packed_len > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 forbp packed truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 forbp packed truncated",
+                ));
             }
             let packed = &data[pos..pos + packed_len];
             pos += packed_len;
             let typed = unpack_forbp(phys, w, base, bit_width, packed, data_count, dec_scale)?;
             let typed = match (typed, dec_scale) {
-                (
-                    crate::columnar_store::types::TypedColumn::Decimal128(vals, _),
-                    Some(s),
-                ) => crate::columnar_store::types::TypedColumn::Decimal128(vals, s),
+                (crate::columnar_store::types::TypedColumn::Decimal128(vals, _), Some(s)) => {
+                    crate::columnar_store::types::TypedColumn::Decimal128(vals, s)
+                }
                 (t, _) => t,
             };
             let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, dec_scale)?;
@@ -223,7 +253,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
         }
         ENC_V5_DICT => {
             if pos + 4 > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 dict distinct truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 dict distinct truncated",
+                ));
             }
             let distinct = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
             pos += 4;
@@ -237,19 +270,28 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let mut codebook: Vec<Vec<u8>> = Vec::with_capacity(distinct);
             for _ in 0..distinct {
                 if pos + 1 > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 dict len truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 dict len truncated",
+                    ));
                 }
                 let len = data[pos] as usize;
                 pos += 1;
                 if pos + len > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 dict bytes truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 dict bytes truncated",
+                    ));
                 }
                 codebook.push(data[pos..pos + len].to_vec());
                 pos += len;
             }
             let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 dict validity")?;
             if pos + data_count > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 dict codes truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 dict codes truncated",
+                ));
             }
             let codes = &data[pos..pos + data_count];
             pos += data_count;
@@ -294,7 +336,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 offsets.push(bytes.len() as u32);
             }
             let vlb = VarLenBuffer::from_raw(bytes, offsets).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "v5 dict offsets invariant failed")
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 dict offsets invariant failed",
+                )
             })?;
             let typed = match phys {
                 PHYS_STR_LOCAL => TypedColumn::Str(std::sync::Arc::new(vlb)),
@@ -302,7 +347,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         format!("v5 dict unknown phys {phys}"),
-                    ))
+                    ));
                 }
             };
             let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
@@ -312,7 +357,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
         ENC_V5_VAR => {
             // enc 特有 = offsets（base u32 + varint × data_count）
             if pos + 4 > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 var base truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 var base truncated",
+                ));
             }
             let mut offsets = Vec::with_capacity(data_count + 1);
             offsets.push(u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()));
@@ -343,9 +391,9 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     pos += used;
                     v
                 };
-                cur = cur
-                    .checked_add(d)
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "v5 var offset overflow"))?;
+                cur = cur.checked_add(d).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "v5 var offset overflow")
+                })?;
                 offsets.push(cur);
             }
             V5_VAR_SEG_NS[0].fetch_add(t_off.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -357,13 +405,20 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let bytes_len = *offsets.last().unwrap() as usize;
             let bytes = if flags & FLAG_VAR_ZSTD != 0 {
                 if pos + 8 > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 var zstd header truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 var zstd header truncated",
+                    ));
                 }
                 let raw_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
-                let comp_len = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
+                let comp_len =
+                    u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
                 pos += 8;
                 if pos + comp_len > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 var zstd stream truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 var zstd stream truncated",
+                    ));
                 }
                 // 二十七期：zstd 解压上下文 thread_local 复用（v4 侧
                 // with_zstd_decompressor 同款，plan38 S4 已证收益——v5 接线
@@ -373,7 +428,12 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 let t_z = std::time::Instant::now();
                 let decompressed = with_v5_zstd(|dec| {
                     dec.decompress(&data[pos..pos + comp_len], raw_len)
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("v5 var zstd decompress failed: {e}")))
+                        .map_err(|e| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("v5 var zstd decompress failed: {e}"),
+                            )
+                        })
                 })?;
                 V5_VAR_SEG_NS[2].fetch_add(t_z.elapsed().as_nanos() as u64, Ordering::Relaxed);
                 pos += comp_len;
@@ -388,7 +448,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 decompressed
             } else {
                 if pos + bytes_len > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 var bytes truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 var bytes truncated",
+                    ));
                 }
                 let b = data[pos..pos + bytes_len].to_vec();
                 pos += bytes_len;
@@ -396,7 +459,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             };
             let t_b = std::time::Instant::now();
             let vlb = VarLenBuffer::from_raw(bytes, offsets).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "v5 var offsets invariant failed")
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 var offsets invariant failed",
+                )
             })?;
             V5_VAR_SEG_NS[3].fetch_add(t_b.elapsed().as_nanos() as u64, Ordering::Relaxed);
             let typed = match phys {
@@ -407,7 +473,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         format!("v5 var unknown phys {phys}"),
-                    ))
+                    ));
                 }
             };
             let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
@@ -421,29 +487,45 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let width = phys_width_for_xor(phys)?;
             let base_start = pos;
             if pos + width as usize + 1 > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 float_xor base truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 float_xor base truncated",
+                ));
             }
             let leading_width = data[pos + width as usize];
             let max_lw: u8 = if width == 8 { 63 } else { 31 };
             if leading_width > max_lw || (leading_width == 0 && data_count > 1) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("v5 float_xor leading_width {leading_width} invalid (max {max_lw}, 0 only single)"),
+                    format!(
+                        "v5 float_xor leading_width {leading_width} invalid (max {max_lw}, 0 only single)"
+                    ),
                 ));
             }
             pos += width as usize + 1;
-            let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 float_xor validity")?;
+            let vbitmap =
+                take_validity(data, &mut pos, vlen, has_validity, "v5 float_xor validity")?;
 
             // 位流逐值解码（LSB-first；0 特殊码 = 计数全 1 + meaningful 长 0）
             let mut br = BitReaderV5::new(&data[pos..frame_end]);
-            let all_ones: u64 = if leading_width == 0 { 0 } else { (1u64 << leading_width) - 1 };
+            let all_ones: u64 = if leading_width == 0 {
+                0
+            } else {
+                (1u64 << leading_width) - 1
+            };
             let mut out_bits: Vec<u64> = Vec::with_capacity(data_count);
             let base_bits = match width {
                 8 => u64::from_le_bytes(data[base_start..base_start + 8].try_into().unwrap()),
-                _ => u32::from_le_bytes(data[base_start..base_start + 4].try_into().unwrap()) as u64,
+                _ => {
+                    u32::from_le_bytes(data[base_start..base_start + 4].try_into().unwrap()) as u64
+                }
             };
             out_bits.push(base_bits);
-            let mask: u64 = if width == 8 { u64::MAX } else { (1u64 << 32) - 1 };
+            let mask: u64 = if width == 8 {
+                u64::MAX
+            } else {
+                (1u64 << 32) - 1
+            };
             let mut prev = base_bits & mask;
             for _ in 1..data_count {
                 let lz = br.read_bits(leading_width)? as u64;
@@ -465,10 +547,15 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 (1, 8) => TypedColumn::F64(std::sync::Arc::new(
                     out_bits.iter().map(|b| f64::from_bits(*b)).collect(),
                 )),
-                (17, 4) => TypedColumn::F32(
-                    out_bits.iter().map(|b| f32::from_bits(*b as u32)).collect(),
-                ),
-                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 float_xor phys mismatch")),
+                (17, 4) => {
+                    TypedColumn::F32(out_bits.iter().map(|b| f32::from_bits(*b as u32)).collect())
+                }
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 float_xor phys mismatch",
+                    ));
+                }
             };
             let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
             let nulls = bitmap_to_nulls(&vbitmap, data_count);
@@ -478,12 +565,18 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             // FSST 读臂（batch-2）：[sym_count u8][len+bytes]×n [ref_stream]
             // 一 ref = 一行值（符号 1..=sym_count）；0xFF=null；0x00=转义+1B
             if pos >= frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_count missing"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 fsst sym_count missing",
+                ));
             }
             let sym_count = data[pos] as usize;
             pos += 1;
             if sym_count > 254 {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_count >254"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 fsst sym_count >254",
+                ));
             }
             // 扁平符号表（BATCH-15 五期）：定长 8B 槽 × sym_count 单分配——
             // 替代 Vec<Vec<u8>>（每符号一个堆分配 + 解引用间接跳转）。
@@ -493,15 +586,24 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let mut sym_lens: Vec<u8> = vec![0u8; sym_count];
             for si in 0..sym_count {
                 if pos >= frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_len missing"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 fsst sym_len missing",
+                    ));
                 }
                 let len = data[pos] as usize;
                 pos += 1;
                 if len == 0 || len > 8 {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym_len invalid"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 fsst sym_len invalid",
+                    ));
                 }
                 if pos + len > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst sym bytes truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 fsst sym bytes truncated",
+                    ));
                 }
                 sym_slots[si][..len].copy_from_slice(&data[pos..pos + len]);
                 sym_lens[si] = len as u8;
@@ -530,7 +632,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     offsets.push(bytes.len() as u32);
                 } else if b == 0x00 {
                     if pos >= frame_end {
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst escape truncated"));
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "v5 fsst escape truncated",
+                        ));
                     }
                     bytes.push(data[pos]);
                     pos += 1;
@@ -538,7 +643,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 } else {
                     let idx = (b - 1) as usize;
                     if idx >= sym_count {
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst ref out of range"));
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "v5 fsst ref out of range",
+                        ));
                     }
                     let len = sym_lens[idx] as usize;
                     bytes.extend_from_slice(&sym_slots[idx][..len]);
@@ -547,10 +655,16 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 decoded += 1;
             }
             if decoded < data_count {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 fsst ref_stream short"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 fsst ref_stream short",
+                ));
             }
             let vlb = VarLenBuffer::from_raw(bytes, offsets).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "v5 fsst offsets invariant failed")
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 fsst offsets invariant failed",
+                )
             })?;
             let typed = TypedColumn::Str(std::sync::Arc::new(vlb));
             let zm = parse_zone_map_v5(data, &mut pos, phys, frame_end, None)?;
@@ -560,7 +674,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             // VECTOR 读臂（batch-3，§4.3.3）：[dim u16][scalar_type u8][validity?]
             // [payload f32 平铺][ivf?（首版不写——遇 bit1=1 跳过到 zone_map）][zone_map]
             if pos + 3 > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 vector dim/scalar truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 vector dim/scalar truncated",
+                ));
             }
             let dim = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
             let scalar_type = data[pos + 2];
@@ -584,7 +701,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             let nulls_v = bitmap_to_nulls(&vbitmap, data_count);
             let payload_len = data_count * dim * 4;
             if pos + payload_len > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 vector payload truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 vector payload truncated",
+                ));
             }
             let mut rows: Vec<Box<[f32]>> = Vec::with_capacity(data_count);
             let mut p = pos;
@@ -607,14 +727,20 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             // k u16 + k*dim*4B 质心 + n*2B assignments
             if flags & FLAG_HAS_IVF != 0 {
                 if pos + 2 > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 vector ivf k truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 vector ivf k truncated",
+                    ));
                 }
                 let k = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
                 pos += 2;
                 let centroids = k * dim * 4;
                 let assignments = data_count * 2;
                 if pos + centroids + assignments > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 vector ivf body truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 vector ivf body truncated",
+                    ));
                 }
                 pos += centroids + assignments;
             }
@@ -629,7 +755,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             // 深度由递归调用链计数——本函数无显式 depth 参数，深度防护在
             // 帧解析入口（Rust 栈天然兜底 + spec 写侧拒绝 >32）
             if pos + 4 > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 list offsets base truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 list offsets base truncated",
+                ));
             }
             let base = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
             pos += 4;
@@ -684,22 +813,34 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             // [validity?][子列帧×field_count][zone_map 恒 0]。
             // 所有子帧 data_count 必须相等 = 本帧 data_count（不等响亮报错）
             if pos + 2 > frame_end {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct field_count truncated"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 struct field_count truncated",
+                ));
             }
             let fc = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
             pos += 2;
             if fc == 0 {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct field_count=0 rejected"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 struct field_count=0 rejected",
+                ));
             }
             let mut names: Vec<String> = Vec::with_capacity(fc);
             for _ in 0..fc {
                 if pos + 4 > frame_end {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct name len truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 struct name len truncated",
+                    ));
                 }
                 let nlen = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
                 pos += 4;
                 if pos + nlen > frame_end || nlen > 256 {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct name truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 struct name truncated",
+                    ));
                 }
                 let name = String::from_utf8(data[pos..pos + nlen].to_vec()).map_err(|_| {
                     io::Error::new(io::ErrorKind::InvalidData, "v5 struct name invalid utf8")
@@ -711,7 +852,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             {
                 let mut seen = std::collections::HashSet::new();
                 if names.iter().any(|n| !seen.insert(n.as_str())) {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 struct duplicate field name"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "v5 struct duplicate field name",
+                    ));
                 }
             }
             let vbitmap = take_validity(data, &mut pos, vlen, has_validity, "v5 struct validity")?;
@@ -741,7 +885,12 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     let fields = names
                         .iter()
                         .enumerate()
-                        .map(|(f, name)| (name.clone(), children[f].get(i).unwrap_or(ColumnValue::Null)))
+                        .map(|(f, name)| {
+                            (
+                                name.clone(),
+                                children[f].get(i).unwrap_or(ColumnValue::Null),
+                            )
+                        })
                         .collect();
                     rows.push(fields);
                 }
@@ -754,7 +903,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("v5 enc_tag {t} unknown (6-14 frozen per plan46 appendix B)"),
-            ))
+            ));
         }
     };
 
@@ -799,7 +948,7 @@ fn take_validity<'a>(
 
 fn phys_width(phys: u8) -> io::Result<usize> {
     Ok(match phys {
-        0 | 1 | 3 | 6 | 7 => 8,  // I64/F64/U64/TIME/TIMESTAMP
+        0 | 1 | 3 | 6 | 7 => 8,   // I64/F64/U64/TIME/TIMESTAMP
         2 | 4 | 5 | 17 | 19 => 4, // I32/U32/DATE/F32/IPv4
         14 | 16 => 2,             // I16/U16
         8 | 12 | 13 | 15 => 1,    // BOOL/I4/I8/U8
@@ -810,7 +959,7 @@ fn phys_width(phys: u8) -> io::Result<usize> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("v5 forbp phys {p} has no nominal width"),
-            ))
+            ));
         }
     })
 }
@@ -1013,6 +1162,11 @@ fn unpack_forbp(
 }
 
 // PHYS 局部别名（与 pax_io.rs 共享常量同值）
-use super::super::pax_io::{PHYS_BYTES as PHYS_BYTES_LOCAL, PHYS_JSON as PHYS_JSON_LOCAL, PHYS_STR as PHYS_STR_LOCAL};
+use super::super::pax_io::{
+    PHYS_BYTES as PHYS_BYTES_LOCAL, PHYS_JSON as PHYS_JSON_LOCAL, PHYS_STR as PHYS_STR_LOCAL,
+};
+use super::{
+    ENC_V5_DICT, ENC_V5_FIXED, ENC_V5_FLOAT_XOR, ENC_V5_FORBP, ENC_V5_FSST, ENC_V5_LIST,
+    ENC_V5_STRUCT, ENC_V5_VAR, ENC_V5_VECTOR, FLAG_HAS_IVF, FLAG_HAS_VALIDITY, FLAG_VAR_ZSTD,
+};
 use pks_common::columnar_types::TypedColumn;
-use super::{ENC_V5_DICT, ENC_V5_FIXED, ENC_V5_FLOAT_XOR, ENC_V5_FORBP, ENC_V5_FSST, ENC_V5_LIST, ENC_V5_STRUCT, ENC_V5_VAR, ENC_V5_VECTOR, FLAG_HAS_IVF, FLAG_HAS_VALIDITY, FLAG_VAR_ZSTD};

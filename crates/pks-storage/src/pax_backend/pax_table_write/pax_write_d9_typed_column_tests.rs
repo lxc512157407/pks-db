@@ -67,7 +67,10 @@ fn d9_json_time_timestamp_typed_column() {
     match col0(&b) {
         TypedColumn::Time(v) => {
             assert_eq!(v[0], 45_000_000_000, "12:30:00 → us");
-            assert_eq!(v[1], 86_399_500_000, "23:59:59.5 → us（%.f 毫秒，node 实证）");
+            assert_eq!(
+                v[1], 86_399_500_000,
+                "23:59:59.5 → us（%.f 毫秒，node 实证）"
+            );
         }
         other => panic!("期望 Time 列，实际 {other:?}"),
     }
@@ -93,7 +96,10 @@ fn d9_json_time_timestamp_typed_column() {
 fn d9_json_uuid_typed_column() {
     let b = json_block(
         vec![
-            (1, vec![serde_json::json!("550e8400-e29b-41d4-a716-446655440000")]),
+            (
+                1,
+                vec![serde_json::json!("550e8400-e29b-41d4-a716-446655440000")],
+            ),
             (2, vec![serde_json::json!("zzz")]),
         ],
         &["u"],
@@ -138,8 +144,18 @@ fn d9_json_vector_typed_column() {
 #[test]
 fn d9_compact_temporal_typed_column_and_zone() {
     let rows = vec![
-        (1, vec![CompactValue::SmallStr(pks_common::value::SmallStr::new("2019-01-02").unwrap())]),
-        (2, vec![CompactValue::SmallStr(pks_common::value::SmallStr::new("2020-03-04").unwrap())]),
+        (
+            1,
+            vec![CompactValue::SmallStr(
+                pks_common::value::SmallStr::new("2019-01-02").unwrap(),
+            )],
+        ),
+        (
+            2,
+            vec![CompactValue::SmallStr(
+                pks_common::value::SmallStr::new("2020-03-04").unwrap(),
+            )],
+        ),
     ];
     let b = compact_block(rows, &["d"], &[FieldType::Date]);
     match col0(&b) {
@@ -149,9 +165,15 @@ fn d9_compact_temporal_typed_column_and_zone() {
         }
         other => panic!("期望 Date 列，实际 {other:?}"),
     }
-    let zm = b.columns[0].zone_map.as_ref().expect("Date 列应有 zone_map");
+    let zm = b.columns[0]
+        .zone_map
+        .as_ref()
+        .expect("Date 列应有 zone_map");
     match (&zm.min, &zm.max) {
-        (pks_common::column_value::ColumnValue::Date(lo), pks_common::column_value::ColumnValue::Date(hi)) => {
+        (
+            pks_common::column_value::ColumnValue::Date(lo),
+            pks_common::column_value::ColumnValue::Date(hi),
+        ) => {
             assert_eq!((*lo, *hi), (17_898, 18_325), "zone 专属变体 Date");
         }
         (lo, hi) => panic!("期望 Date zone 变体，实际 {lo:?}/{hi:?}"),
@@ -162,10 +184,7 @@ fn d9_compact_temporal_typed_column_and_zone() {
 #[test]
 fn d9_compact_vector_uuid_typed_column() {
     let rows = vec![
-        (
-            1,
-            vec![CompactValue::Vector(Box::new([1.0f32, 2.0]))],
-        ),
+        (1, vec![CompactValue::Vector(Box::new([1.0f32, 2.0]))]),
         (2, vec![CompactValue::I64(999)]), // 类型错位 → null（不静默转）
     ];
     let b = compact_block(rows, &["v"], &[FieldType::Vector { dim: 2 }]);
@@ -224,12 +243,15 @@ fn d9_legacy_i64_date_block_still_readable() {
     b.keys = vec![1, 2];
     b.deleted = vec![false, false];
     b.columns[0].row_count = 2;
-    b.columns[0].data =
-        TypedColumn::I64(std::sync::Arc::new(vec![17_898, 18_325]));
+    b.columns[0].data = TypedColumn::I64(std::sync::Arc::new(vec![17_898, 18_325]));
     b.columns[0].null_bitmap = vec![false, false];
     let names = vec!["d".to_string()];
     let back = b.scan_rows(&names);
-    assert_eq!(back[0].values[0], CompactValue::I64(17_898), "存量 I64 块读回不坏");
+    assert_eq!(
+        back[0].values[0],
+        CompactValue::I64(17_898),
+        "存量 I64 块读回不坏"
+    );
 }
 
 /// v5 落盘往返（D9 实锤"重启读回不坏"）：JSON 写产专属 TypedColumn →
@@ -292,7 +314,10 @@ fn d9_v5_frame_roundtrip_typed_columns() {
 
     // Uuid：JSON 写 → TypedColumn::Uuid → fixed 车道（PHYS_UUID 16B）
     let ub = json_block(
-        vec![(1, vec![serde_json::json!("550e8400-e29b-41d4-a716-446655440000")])],
+        vec![(
+            1,
+            vec![serde_json::json!("550e8400-e29b-41d4-a716-446655440000")],
+        )],
         &["u"],
         &[FieldType::Uuid],
     );

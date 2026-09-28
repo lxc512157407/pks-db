@@ -17,16 +17,19 @@ use crate::zone_map::ZoneMap;
 use pks_common::column_value::ColumnValue;
 use pks_common::storage_backend::VarLenBuffer;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::super::pax_io::{
-    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw, PAX_MAGIC, PHYS_DATE, PHYS_I32,
-    PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    PAX_MAGIC, PHYS_DATE, PHYS_I32, PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw,
 };
 use super::super::pax_io_column::{bitmap_to_nulls, fixed_raw_to_typed};
 use super::super::pax_io_read::read_keys_from_slice;
-use super::{ENC_V5_DICT, ENC_V5_FIXED, ENC_V5_FLOAT_XOR, ENC_V5_FORBP, ENC_V5_FSST, ENC_V5_LIST, ENC_V5_STRUCT, ENC_V5_VAR, ENC_V5_VECTOR};
+use super::{
+    ENC_V5_DICT, ENC_V5_FIXED, ENC_V5_FLOAT_XOR, ENC_V5_FORBP, ENC_V5_FSST, ENC_V5_LIST,
+    ENC_V5_STRUCT, ENC_V5_VAR, ENC_V5_VECTOR,
+};
 
 // ============================================================================
 // 常量（与 pks-format/constants.rs 同值——跨实现对拍由参考读侧保证；
@@ -50,24 +53,48 @@ pub enum V5Lane {
 const V5_LANE_COUNT: usize = 9;
 
 static LANE_HITS: [AtomicU64; V5_LANE_COUNT] = [
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
 ];
 static LANE_ROWS: [AtomicU64; V5_LANE_COUNT] = [
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
 ];
 static LANE_BYTES_OUT: [AtomicU64; V5_LANE_COUNT] = [
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
 ];
 static LANE_BYTES_RAW: [AtomicU64; V5_LANE_COUNT] = [
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
 ];
 
 /// 压缩开关（默认开；冻结核心对拍测试临时关闭——见 v5_crosscheck_tests）。
@@ -187,7 +214,15 @@ pub(crate) fn v5_lane_record(enc_tag: u8, rows: usize, bytes_out: usize, width: 
 /// 仪表快照（车道名, 列数, 行数, 产出字节, 原始估算字节）
 pub fn v5_lane_snapshot() -> Vec<(&'static str, u64, u64, u64, u64)> {
     const NAMES: [&str; V5_LANE_COUNT] = [
-        "FIXED", "VAR", "FORBP", "DICT", "FLOAT_XOR", "FSST", "VECTOR", "LIST", "STRUCT",
+        "FIXED",
+        "VAR",
+        "FORBP",
+        "DICT",
+        "FLOAT_XOR",
+        "FSST",
+        "VECTOR",
+        "LIST",
+        "STRUCT",
     ];
     (0..V5_LANE_COUNT)
         .map(|i| {
@@ -204,7 +239,10 @@ pub fn v5_lane_snapshot() -> Vec<(&'static str, u64, u64, u64, u64)> {
 
 /// 二十七期 VAR 区级仪表：offsets/validity/zstd/构造 四段耗时（进程级）
 pub static V5_VAR_SEG_NS: [AtomicU64; 4] = [
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
 ];
 
 /// 区级快照：(offsets, validity, zstd, build) ns
@@ -220,14 +258,26 @@ pub fn v5_var_seg_snapshot() -> [u64; 4] {
 // 逐车道【解码】计时（读路径；与上面的写入侧车道仪表正交）——
 // LANE_DECODE_NS[i] = 该车道列帧解码累计纳秒（含解压/位解包/值物化）。
 static LANE_DECODE_NS: [AtomicU64; V5_LANE_COUNT] = [
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
 ];
 static LANE_DECODE_CALLS: [AtomicU64; V5_LANE_COUNT] = [
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
 ];
 
 /// 读路径逐车道解码计时记录（列帧解码后调用）。
@@ -242,7 +292,15 @@ pub(crate) fn v5_lane_decode_record(enc_tag: u8, ns: u64) {
 /// 逐车道解码计时快照（车道名, 调用次数, 累计纳秒）——S1b 向量化排刀依据
 pub fn v5_lane_decode_snapshot() -> Vec<(&'static str, u64, u64)> {
     const NAMES: [&str; V5_LANE_COUNT] = [
-        "FIXED", "VAR", "FORBP", "DICT", "FLOAT_XOR", "FSST", "VECTOR", "LIST", "STRUCT",
+        "FIXED",
+        "VAR",
+        "FORBP",
+        "DICT",
+        "FLOAT_XOR",
+        "FSST",
+        "VECTOR",
+        "LIST",
+        "STRUCT",
     ];
     (0..V5_LANE_COUNT)
         .map(|i| {
@@ -261,8 +319,10 @@ pub fn v5_lane_decode_dump() -> String {
     let total: u64 = snap.iter().map(|s| s.2).sum();
     let mut rows: Vec<(&&str, &u64, &u64)> = snap.iter().map(|s| (&s.0, &s.1, &s.2)).collect();
     rows.sort_by(|a, b| b.2.cmp(a.2));
-    let mut out = String::from("v5 lane decode: lane  calls  decode_ms  us_per_frame  share
-");
+    let mut out = String::from(
+        "v5 lane decode: lane  calls  decode_ms  us_per_frame  share
+",
+    );
     for (name, calls, ns) in rows {
         if *ns == 0 {
             continue;
@@ -277,8 +337,13 @@ pub fn v5_lane_decode_dump() -> String {
             *ns as f64 / total as f64 * 100.0
         ));
     }
-    out.push_str(&format!("  {:<10} {:>8} {:>10.1}
-", "TOTAL", "", total as f64 / 1e6));
+    out.push_str(&format!(
+        "  {:<10} {:>8} {:>10.1}
+",
+        "TOTAL",
+        "",
+        total as f64 / 1e6
+    ));
     out
 }
 

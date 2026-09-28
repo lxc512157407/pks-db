@@ -101,6 +101,7 @@ fn rows_roundtrip_wide_schema() {
     ];
     let names: Arc<Vec<String>> = Arc::new(fields.iter().map(|f| f.name.clone()).collect());
     let mk = |key: i64, vals: Vec<CompactValue>| Row {
+    system_values: std::collections::HashMap::new(),
         key,
         field_names: Arc::clone(&names),
         values: smallvec::SmallVec::from_vec(vals),
@@ -184,6 +185,7 @@ fn build_column_decimal_precision_overflow_degrades_to_utf8() {
     let names: Arc<Vec<String>> = Arc::new(vec!["big".into()]);
     let long_num = "9".repeat(50);
     let rows = vec![Row {
+    system_values: std::collections::HashMap::new(),
         key: 1,
         field_names: names,
         values: smallvec::SmallVec::from_vec(vec![CompactValue::String(long_num)]),
@@ -482,6 +484,7 @@ fn into_record_batch_direct_match_and_reorder_paths() {
 fn pk_rows_extracts_key_and_row_map() {
     let fields = vec![f("id", FieldType::I64), f("v", FieldType::String)];
     let rows = vec![Row {
+    system_values: std::collections::HashMap::new(),
         key: 0,
         field_names: Arc::new(vec!["id".into(), "v".into()]),
         values: smallvec::SmallVec::from_vec(vec![CompactValue::I64(42), cv_str("hi")]),
@@ -503,6 +506,7 @@ fn pk_rows_missing_or_null_pk_rejected() {
     // 缺 PK 列 → Err
     let fields = vec![f("v", FieldType::String)];
     let rows = vec![Row {
+    system_values: std::collections::HashMap::new(),
         key: 0,
         field_names: Arc::new(vec!["v".into()]),
         values: smallvec::SmallVec::from_vec(vec![cv_str("x")]),
@@ -513,6 +517,7 @@ fn pk_rows_missing_or_null_pk_rejected() {
     // NULL 主键 → Err（extract_i64 null 守卫）
     let fields2 = vec![f("id", FieldType::I64)];
     let rows2 = vec![Row {
+    system_values: std::collections::HashMap::new(),
         key: 0,
         field_names: Arc::new(vec!["id".into()]),
         values: smallvec::SmallVec::from_vec(vec![CompactValue::Null]),
@@ -525,6 +530,7 @@ fn pk_rows_missing_or_null_pk_rejected() {
 fn nopk_rows_use_zero_placeholder() {
     let fields = vec![f("v", FieldType::I64)];
     let rows = vec![Row {
+    system_values: std::collections::HashMap::new(),
         key: 0,
         field_names: Arc::new(vec!["v".into()]),
         values: smallvec::SmallVec::from_vec(vec![CompactValue::I64(5)]),

@@ -163,6 +163,11 @@ pub struct DsqpRequest {
     /// 向量字段名（多向量字段支持，默认 "$vector"）
     #[serde(default)]
     pub vector_field: Option<String>,
+    /// 向量回读开关（AI 原生）：true 时向量搜索/混合搜索结果额外携带 `$vector`
+    /// 原向量（从 `Row.system_values` 精确回带，逐位等于插入时的值）。默认 false，
+    /// 保持现有 `_id`+`_score` 行为不变。详见 `docs/design/vector-durability.md`。
+    #[serde(default)]
+    pub with_vector: bool,
     /// JOIN 类型："inner"（默认）或 "left"（LEFT JOIN）
     #[serde(default)]
     pub join_type: Option<String>,
@@ -218,6 +223,30 @@ pub struct DsqpRequest {
 /// `x_extensions` 空判（skip_serializing_if 用；空 map 不产生 wire 字段）。
 fn x_extensions_is_empty(m: &std::collections::HashMap<String, Value>) -> bool {
     m.is_empty()
+}
+
+impl DsqpRequest {
+    /// P1-H3：生成**结构化查询描述**（非 SQL 原文）。
+    ///
+    /// DSQP 是结构化协议，没有 raw-SQL 操作变体，因此 `QueryCtx.statement`
+    /// 从不携带 SQL 原文（此前 `dispatch_entry`/`select_*` 只填表名，是"假 SQL"）。
+    /// 这里改成机器可读的结构化描述，供 `on_query`/`before_scan`/`on_result` 钩子做
+    /// **结构化查询策略**（按 operation / table / 过滤字段 / 投影字段 允许·拒绝），
+    /// 比假 SQL 更有用，也贴合 DSQP"避免 raw SQL"的哲学。
+    ///
+    /// 若未来新增 raw-SQL 透传操作，SQL 原文经 `via["sql"]` 并入本描述即可，协议保持干净。
+    /// 字段名保留 `statement`（不改名 `query_description`）以零破坏既有钩子契约。
+    pub fn query_description(&self) -> String {
+        let filter_keys: Vec<&str> = self.filters.keys().map(|s| s.as_str()).collect();
+        let field_keys: Vec<&str> = self.fields.keys().map(|s| s.as_str()).collect();
+        format!(
+            "DSQP op={:?} table={} filters=[{}] fields=[{}]",
+            self.operation,
+            self.table,
+            filter_keys.join(","),
+            field_keys.join(","),
+        )
+    }
 }
 
 /// DSQP v1.6 意图声明容器（§10.3.16）。
@@ -319,6 +348,7 @@ impl Default for DsqpRequest {
             backup_path: None,
             action: None,
             vector_field: None,
+            with_vector: false,
             join_type: None,
             dry_run: None,
             explain: None,

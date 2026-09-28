@@ -25,6 +25,12 @@ pub struct EmbedConfig {
     pub target_fields: Vec<String>,
     /// 远程 API 端点（仅 remote provider）
     pub remote_endpoint: Option<String>,
+    /// 嵌入失败降级开关（best-effort 语义）
+    ///
+    /// `true`：嵌入失败时行照常落库、向量留空（仅批量导入路径消费，见
+    /// pks-executor `utils.rs` 的 `best_effort` 分支）；`false`：嵌入失败即失败。
+    /// 默认 `false`（保持既有失败语义）。
+    pub best_effort: bool,
 }
 
 /// 默认嵌入维度（DummyProvider）
@@ -45,6 +51,7 @@ impl Default for EmbedConfig {
             dimension: DEFAULT_EMBED_DIM,
             target_fields: DEFAULT_EMBED_FIELDS.iter().map(|s| s.to_string()).collect(),
             remote_endpoint: None,
+            best_effort: false,
         }
     }
 }
@@ -70,6 +77,7 @@ impl EmbedConfig {
             dimension: dim,
             target_fields: fields.iter().map(|s| s.to_string()).collect(),
             remote_endpoint: None,
+            best_effort: false,
         }
     }
 
@@ -81,6 +89,7 @@ impl EmbedConfig {
             dimension: dim,
             target_fields: fields.iter().map(|s| s.to_string()).collect(),
             remote_endpoint: Some(endpoint.to_string()),
+            best_effort: false,
         }
     }
 

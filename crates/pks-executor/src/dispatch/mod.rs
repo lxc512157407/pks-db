@@ -12,9 +12,7 @@ use super::DsqpExecutor;
 use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::idempotency_cache::IdempotencySentinelGuard;
-use crate::protocol::{
-    DsqpOperation, DsqpRequest, DsqpResponse, validate_request,
-};
+use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse, validate_request};
 #[cfg(feature = "approx-query")]
 use crate::storage::approx_query_cache;
 
@@ -70,6 +68,53 @@ fn is_write_op(op: &DsqpOperation) -> bool {
     )
 }
 
+/// 读操作判定（P1-H1）：会**扫描/检索用户数据**的读操作集合。
+///
+/// 用于 dispatch 咽喉点统一触发读路径钩子（on_query + before_scan）。此前
+/// 读钩子散落在 `select_core` 的个别分支里，Arrow 直通 / PK 点查 / compound
+/// / Aggregate / Vector / Graph / Columnar 等路径全部绕过——Deny 防火墙
+/// fail-open（报告 P1-H1）。收敛为显式名单，与 `is_write_op` 同一风格：
+/// 状态/指标类查询（Metrics/CamalStatus/VectorStats/AutoEmbedStatus）不读
+/// 用户数据，不进读闸门（避免审计噪声与限流误扣）。
+fn is_read_op(op: &DsqpOperation) -> bool {
+    matches!(
+        op,
+        DsqpOperation::Select
+            | DsqpOperation::Aggregate
+            | DsqpOperation::QueryView
+            | DsqpOperation::ColumnarScan
+            | DsqpOperation::ColumnarAggregate
+            | DsqpOperation::ColumnarFilter
+            | DsqpOperation::PaxQuery
+            | DsqpOperation::VectorSearch
+            | DsqpOperation::VectorRangeSearch
+            | DsqpOperation::BatchVectorSearch
+            | DsqpOperation::DiskAnnSearch
+            | DsqpOperation::TextSearch
+            | DsqpOperation::HybridSearch
+            | DsqpOperation::GraphRagSearch
+            | DsqpOperation::GraphRagBatchSearch
+            | DsqpOperation::GraphRagCommunities
+            | DsqpOperation::GraphQueryEdge
+            | DsqpOperation::GraphQueryDegree
+            | DsqpOperation::GraphTopNodes
+            | DsqpOperation::GraphMatch
+            | DsqpOperation::GraphKhop
+            | DsqpOperation::GraphShortestPath
+            | DsqpOperation::GraphPageRank
+            | DsqpOperation::AltIndexLookup
+            | DsqpOperation::KgQuery
+            | DsqpOperation::KgPathQuery
+            | DsqpOperation::KgTransitiveClosure
+            | DsqpOperation::KgForwardReason
+            | DsqpOperation::KgStats
+            | DsqpOperation::DedupFind
+            | DsqpOperation::SpatialSearch
+            | DsqpOperation::SpatialKnn
+            | DsqpOperation::Recall
+    )
+}
+
 // ===== 模块拆分（2026-09-26，自原 1474 行单文件按层拆出）=====
 // 入口分发（execute/execute_dispatch/access 记录/metrics/PITR）
 mod dispatch_entry;
@@ -86,7 +131,6 @@ pub(crate) use dispatch_intent::*;
 pub(crate) use dispatch_route::*;
 
 #[path = "dispatch_cov_tests.rs"]
-
 #[cfg(test)]
 mod dispatch_cov_tests;
 #[cfg(test)]

@@ -224,3 +224,6 @@ target_fmt/
 
 # ZCode 会话工具配置（AI 协作客户端生成，非仓库产物）
 .zcodeignore
+
+# 本地 TLA+ 工具链缓存（JDK + tla2tools.jar，~200MB，由 scripts/run-tlaplus.* 按需下载，不入库）
+.tlaplus/

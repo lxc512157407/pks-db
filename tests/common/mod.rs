@@ -16,16 +16,25 @@
 //!
 //! ```rust,ignore
 //! mod common;
-//! use common::TestDbBuilder;
+//! use common::{TestDbBuilder, id_table};
 //!
 //! #[test]
 //! fn test_something() {
-//!     let (db, _guard) = TestDbBuilder::new().with_users_table().build();
-//!     // db: PksDb 实例，_guard: 保持到测试结束的全局锁
+//!     let handle = TestDbBuilder::new().with_table(id_table("t")).build();
+//!     let table = handle.first_table(); // 唯一后缀实际表名
+//!     // handle.db: PksDb 实例，handle 持有期间全局锁被持有
 //! }
 //! ```
+//!
+//! ## 定位（TEST_STANDARDS §4.1，2026-09-28 修订）
+//!
+//! `TestDbBuilder` 是**便利项，不是正确性项**：`build()` 内部同样是 `PksDb::open_memory()`，
+//! 换 builder 不减少引擎实例数。顶层 tests/*.rs 每文件独立进程，裸 `open_memory()`
+//! 不是缺陷。真正的铁律按**实例量**：单测试目标内逐 case 建引擎超 ~10 次改 `OnceLock`
+//! 共享（见 tests/dsqp_meta_fuzz.rs 的 `shared_db`，0xC0000409 先例）。
+//! builder 的价值 = DDL admin 接线 + 标准表样板（收敛复制粘贴的本地 helper）。
 
 pub mod builder;
 
 #[allow(unused_imports)]
-pub use builder::{TEST_LOCK, TestDbBuilder, TestDbHandle, namespace_for, unique_table};
+pub use builder::{TEST_LOCK, TestDbBuilder, TestDbHandle, id_table, namespace_for, unique_table};

@@ -111,12 +111,18 @@ fn r22_slow_f64_all_arms() {
     let flip = |b: u64| if b >> 63 == 1 { !b } else { b ^ (1 << 63) };
     // V3 raw IEEE 754
     let (v, min, max, null) = f64_of(&dec_f64(&1.5f64.to_le_bytes(), false));
-    assert_eq!((v.as_slice(), min, max, null), (&[1.5][..], 1.5, 1.5, false));
+    assert_eq!(
+        (v.as_slice(), min, max, null),
+        (&[1.5][..], 1.5, 1.5, false)
+    );
     // V2 tagged sign-flip（负值经翻转可还原）
     let mut payload = vec![0x04u8];
     payload.extend_from_slice(&flip((-2.25f64).to_bits()).to_le_bytes());
     let (v, min, max, null) = f64_of(&dec_f64(&payload, true));
-    assert_eq!((v.as_slice(), min, max, null), (&[-2.25][..], -2.25, -2.25, false));
+    assert_eq!(
+        (v.as_slice(), min, max, null),
+        (&[-2.25][..], -2.25, -2.25, false)
+    );
     // CompactValue 回退：I64 升位 / 异型 → null
     let payload = compact(&CompactValue::I64(3));
     let (v, .., null) = f64_of(&dec_f64(&payload, true));
@@ -170,11 +176,7 @@ fn r22_slow_bool_all_arms() {
     let (_, ns) = dec_bool(&payload, true);
     assert!(ns[0][0]);
     // 截断：!tagged 空 / tagged 0x01 无值字节 / tagged 空 payload
-    for (payload, tagged) in [
-        (&[][..], false),
-        (&[0x01u8][..], true),
-        (&[][..], true),
-    ] {
+    for (payload, tagged) in [(&[][..], false), (&[0x01u8][..], true), (&[][..], true)] {
         let (_, ns) = dec_bool(payload, tagged);
         assert!(ns[0][0], "payload={payload:?} 应置 null");
     }

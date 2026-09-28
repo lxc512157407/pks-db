@@ -405,7 +405,9 @@ mod tests {
                     .unwrap()
                     .entry(table.to_string())
                     .or_default()
-                    .push(Row { key, field_names: names, values });
+                    .push(Row { key, field_names: names, values ,
+ system_values: std::collections::HashMap::new(),
+ });
             }
         }
         impl StorageBackend for MemStorage {

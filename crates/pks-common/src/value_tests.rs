@@ -172,6 +172,7 @@ fn test_row_creation() {
         key: 1,
         field_names: fields,
         values,
+        system_values: std::collections::HashMap::new(),
     };
     assert_eq!(row.key, 1);
     assert_eq!(row.values.len(), 2);
@@ -184,11 +185,11 @@ fn test_row_shared_field_names() {
         key: 1,
         field_names: fields.clone(),
         values: smallvec![CompactValue::I64(1)],
-    };
+     system_values: std::collections::HashMap::new()};
     let row2 = Row {
         key: 2,
         field_names: fields.clone(),
         values: smallvec![CompactValue::I64(2)],
-    };
+     system_values: std::collections::HashMap::new()};
     assert!(Arc::ptr_eq(&row1.field_names, &row2.field_names));
 }

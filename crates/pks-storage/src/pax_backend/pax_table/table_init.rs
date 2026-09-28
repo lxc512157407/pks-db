@@ -29,6 +29,7 @@ impl PaxTable {
             persistence: None,
             cluster_by: None,
             seq: 0,
+            system_values: FxHashMap::default(),
         }
     }
 

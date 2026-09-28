@@ -1,11 +1,11 @@
 //! utils/type_convert.rs 补测：JSON→ColumnValue→Compact 转换链 + Row 组装
 
 mod type_convert_tests {
-    use crate::pax_backend::utils::type_convert::{
-        column_value_to_compact, compact_slice_to_row, json_to_column_value, vec_values_to_row,
-        values_to_row,
-    };
     use crate::columnar_store::types::ColumnValue;
+    use crate::pax_backend::utils::type_convert::{
+        column_value_to_compact, compact_slice_to_row, json_to_column_value, values_to_row,
+        vec_values_to_row,
+    };
     use std::collections::HashMap;
 
     #[test]
@@ -55,8 +55,14 @@ mod type_convert_tests {
         let row = values_to_row(10, &m, &names);
         assert_eq!(row.key, 10);
         // 字段按 names 序：a=1, b=2, c 缺失=Null
-        assert!(matches!(row.values[0], pks_common::value::CompactValue::I64(1)));
-        assert!(matches!(row.values[2], pks_common::value::CompactValue::Null));
+        assert!(matches!(
+            row.values[0],
+            pks_common::value::CompactValue::I64(1)
+        ));
+        assert!(matches!(
+            row.values[2],
+            pks_common::value::CompactValue::Null
+        ));
     }
 
     /// vec_values_to_row：Vec 按 schema 序直装
@@ -64,19 +70,21 @@ mod type_convert_tests {
     fn vec_values_to_row_direct() {
         let names = vec!["x".to_string()];
         let row = vec_values_to_row(1, &[serde_json::json!(9)], &names);
-        assert!(matches!(row.values[0], pks_common::value::CompactValue::I64(9)));
+        assert!(matches!(
+            row.values[0],
+            pks_common::value::CompactValue::I64(9)
+        ));
     }
 
     /// compact_slice_to_row：Compact 序列直接组装
     #[test]
     fn compact_slice_row() {
         let names = std::sync::Arc::new(vec!["k".to_string()]);
-        let row = compact_slice_to_row(
-            7,
-            &[pks_common::value::CompactValue::I64(7)],
-            &names,
-        );
+        let row = compact_slice_to_row(7, &[pks_common::value::CompactValue::I64(7)], &names);
         assert_eq!(row.key, 7);
-        assert!(matches!(row.values[0], pks_common::value::CompactValue::I64(7)));
+        assert!(matches!(
+            row.values[0],
+            pks_common::value::CompactValue::I64(7)
+        ));
     }
 }

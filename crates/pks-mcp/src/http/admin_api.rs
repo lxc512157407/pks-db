@@ -53,7 +53,7 @@ where
     // 鉴权门**之前**拦截（借用判断路径，命中才 move req）；logout/me 只
     // 操作请求已持有的会话，同样免全局 Key。限流与访问记录在其内部接线。
     if req.uri().path().starts_with("/api/auth/") {
-        return route_auth_api(req, server, limiter, client_addr).await;
+        return route_auth_api(req, server, limiter, client_addr, api_key).await;
     }
     // /api/* 端点统一鉴权（无免 auth 端点；Prometheus 的免 auth /metrics 已在上层分流）。
     // F3：此前认证失败零记录（最高权限面无审计迹），补齐 attempt→auth_failed/success 链。
@@ -280,6 +280,7 @@ pub(crate) async fn route_auth_api<B>(
     server: &McpServer,
     limiter: &RateLimiter,
     client_addr: &str,
+    api_key: &Option<String>,
 ) -> Result<Response<Full<Bytes>>, hyper::Error>
 where
     B: http_body_util::BodyExt + Send + Unpin,
@@ -385,7 +386,7 @@ where
             Ok(resp)
         }
         ("GET", "/api/auth/me") => {
-            let (principal, source) = super::http_security::resolve_principal(&req);
+            let (principal, source) = super::http_security::resolve_principal(&req, api_key);
             crate::auth::principal_context::scope(principal, async { admin::auth::me(source) })
                 .await
         }

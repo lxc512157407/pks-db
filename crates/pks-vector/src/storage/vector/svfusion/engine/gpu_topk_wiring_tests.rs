@@ -48,3 +48,4 @@ fn merge_results_below_threshold_cpu_fallback() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), 5, "id 唯一");
+}

@@ -36,7 +36,7 @@ fn bincode_record(key: i64, fields: &[(&str, CompactValue)]) -> Vec<u8> {
         key,
         field_names: Arc::new(fields.iter().map(|(n, _)| n.to_string()).collect()),
         values: fields.iter().map(|(_, v)| v.clone()).collect(),
-    };
+     system_values: std::collections::HashMap::new()};
     serialize_row_safe(&row, false)
 }
 

@@ -281,3 +281,4 @@ fn search_max_candidates_caps_collection() {
     let hits = e.search(&[0.0, 0.0, 0.0, 1.0], 3, 10);
     assert!(hits.len() <= 3);
     assert!(hits.iter().all(|(_, d)| d.is_finite()));
+}

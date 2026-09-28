@@ -93,7 +93,7 @@ mod m3_tests {
                     key: i,
                     values: Default::default(),
                     field_names: Default::default(),
-                }));
+                 system_values: std::collections::HashMap::new()}));
         }
         assert!(b.record_cache_admit_under(20), "未超限应准入");
     }
@@ -110,7 +110,7 @@ mod m3_tests {
                     key: i,
                     values: Default::default(),
                     field_names: Default::default(),
-                }));
+                 system_values: std::collections::HashMap::new()}));
         }
         assert!(!b.record_cache_admit_under(10), "超限应拒绝");
     }
@@ -128,7 +128,7 @@ mod m3_tests {
                     key: i,
                     values: Default::default(),
                     field_names: Default::default(),
-                }));
+                 system_values: std::collections::HashMap::new()}));
         }
         // 填 8 条墓碑，limit 8
         for i in 0i64..8 {

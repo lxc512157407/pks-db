@@ -13,6 +13,10 @@ description = "PKS-DB unified hook system (PksHook trait + HookRegistry)"
 
 [dependencies]
 pks-common = { path = "../pks-common" }
+# P1-H2（codeview 2026-09-27）：钩子 panic 隔离必须留痕——静默吞掉插件
+# panic 比 panic 本身更危险。tracing 已在 pks-common 依赖树内（非新第三方），
+# 契约层仍不引入引擎/存储/网络类依赖。
+tracing = "0.1"
 # plan40 P0：on_result 钩子的行载荷类型（与 executor DsqpResponse.data 同构）
 serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 

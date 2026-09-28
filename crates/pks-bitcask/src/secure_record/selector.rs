@@ -30,11 +30,27 @@ pub fn provider_from_env() -> Option<SharedCryptoProvider> {
         if std::env::var("PKSDB_SECURE_RECORD").ok().as_deref() != Some("1") {
             return None;
         }
+        // 优先密钥文件（口令保护，P1-X4 B）：配置了 PKSDB_KEYFILE 即 fail-closed，
+        // 失败后不回退明文 env。未配置则走明文 env（deprecated）。
+        if std::env::var("PKSDB_KEYFILE").is_ok() {
+            return provider_from_key_file_env();
+        }
         match provider_name().as_str() {
             "internal" => InternalProvider::from_env().map(arc_provider),
             _ => GmCryptoProvider::from_env().map(arc_provider),
         }
     }
+}
+
+/// 🟠-?：从加密密钥文件构造生产 Provider（P1-X4 B）。
+///
+/// 读取 `PKSDB_KEYFILE`（路径）+ 口令（`PKSDB_KEYFILE_PASSPHRASE_FILE` 优先，
+/// 否则 `PKSDB_KEYFILE_PASSPHRASE`）。未配置密钥文件 → None（交给 env 明文回退，
+/// 但明文路径已 deprecated）。
+#[cfg(feature = "crypto-gm")]
+#[allow(dead_code)]
+pub fn provider_from_key_file_env() -> Option<SharedCryptoProvider> {
+    GmCryptoProvider::from_key_file_env().map(arc_provider)
 }
 
 /// 🟠-24：从 Dashboard 配置创建生产 Provider（替代环境变量开关）。
@@ -54,6 +70,10 @@ pub fn provider_from_config(enable: bool, provider_name: &str) -> Option<SharedC
     {
         if !enable {
             return None;
+        }
+        // 优先密钥文件（口令保护，P1-X4 B）；配置了 PKSDB_KEYFILE 即 fail-closed。
+        if std::env::var("PKSDB_KEYFILE").is_ok() {
+            return provider_from_key_file_env();
         }
         match provider_name {
             "internal" => InternalProvider::from_env().map(arc_provider),

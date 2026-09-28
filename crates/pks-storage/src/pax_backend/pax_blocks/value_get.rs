@@ -198,7 +198,10 @@ mod r25_typed_get_compact_matrix_tests {
         col.push(ColumnValue::I64(42));
         assert!(matches!(column_get_compact(&col, 0), CompactValue::I64(42)));
         let done = ColumnBlock::from_values(vec![ColumnValue::I64(1)]);
-        assert!(matches!(typed_get_compact(&done.data, 9), CompactValue::Null));
+        assert!(matches!(
+            typed_get_compact(&done.data, 9),
+            CompactValue::Null
+        ));
     }
 
     /// I4 nibble：负数符号扩展 + 奇偶 lane + OOB Null。
@@ -240,13 +243,22 @@ mod r25_typed_get_compact_matrix_tests {
     #[test]
     fn r25_varlen_arms() {
         let s = compact_of(vec![ColumnValue::Str("x".into())], 0);
-        assert!(matches!(s, CompactValue::SmallStr(_) | CompactValue::String(_)));
+        assert!(matches!(
+            s,
+            CompactValue::SmallStr(_) | CompactValue::String(_)
+        ));
         let b = compact_of(vec![ColumnValue::Bytes(vec![1, 2])], 0);
-        assert!(matches!(b, CompactValue::SmallStr(_) | CompactValue::String(_)));
+        assert!(matches!(
+            b,
+            CompactValue::SmallStr(_) | CompactValue::String(_)
+        ));
         let j = compact_of(vec![ColumnValue::Json(br#"{"k":1}"#.to_vec())], 0);
         assert!(matches!(j, CompactValue::Json(_)));
         let bad = compact_of(vec![ColumnValue::Json(b"{nope".to_vec())], 0);
-        assert!(matches!(bad, CompactValue::SmallStr(_) | CompactValue::String(_)));
+        assert!(matches!(
+            bad,
+            CompactValue::SmallStr(_) | CompactValue::String(_)
+        ));
         assert!(matches!(
             compact_of(vec![ColumnValue::Str("x".into())], 4),
             CompactValue::Null
@@ -276,4 +288,3 @@ mod r25_typed_get_compact_matrix_tests {
         ));
     }
 }
-

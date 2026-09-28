@@ -5,9 +5,9 @@
 use super::super::pax_io::{
     CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING, ENC_TAG_V4_DICT,
     ENC_TAG_V4_FIXED, ENC_TAG_V4_VAR, ENC_TAG_V5_FORBP, PHYS_BOOL, PHYS_BYTES, PHYS_DATE,
-    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I32, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I64,
-    PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME,
-    PHYS_TIMESTAMP, PHYS_U32, PHYS_U64, PHYS_U8, PHYS_U16, PHYS_UUID,
+    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I32, PHYS_I64, PHYS_IPV4,
+    PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP,
+    PHYS_U8, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_UUID,
 };
 use super::super::pax_io_read::{read_deleted_from_slice, read_keys_from_slice};
 use crate::column_chunk_secure::open_column_chunk_if_secure;
@@ -53,7 +53,12 @@ pub(crate) fn require_len(data: &[u8], pos: usize, len: usize, msg: &str) -> io:
 }
 
 /// 取 pos..pos+len 子切片并推进游标（require_len + 裸切片合一，消除检查与使用分离）
-pub(crate) fn take_slice<'a>(data: &'a [u8], pos: &mut usize, len: usize, msg: &str) -> io::Result<&'a [u8]> {
+pub(crate) fn take_slice<'a>(
+    data: &'a [u8],
+    pos: &mut usize,
+    len: usize,
+    msg: &str,
+) -> io::Result<&'a [u8]> {
     let end = pos.checked_add(len).ok_or_else(|| eof(msg))?;
     let s = data.get(*pos..end).ok_or_else(|| eof(msg))?;
     *pos = end;

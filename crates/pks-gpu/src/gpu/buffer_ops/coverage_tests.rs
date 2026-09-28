@@ -3,6 +3,10 @@
 #[cfg(test)]
 mod coverage_tests {
     use super::*;
+    // 父模块对 GpuContext/vk 的 use 均为私有且挂 gpu feature 门控，
+    // glob 不带入 —— 此处显式导入（本模块仅在 all(test, feature="gpu") 下编译）。
+    use crate::gpu::types::GpuContext;
+    use ash::vk;
 
     /// 真设备：create_buffer 池化路径 + upload_buffer f32 上传 + 空上传边界
     #[test]

@@ -84,4 +84,3 @@ pub fn row_matches_filters(row: &Row, filters: &HashMap<String, Value>) -> bool 
     }
     true
 }
-

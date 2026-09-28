@@ -23,4 +23,9 @@ pub use record_ops::{open_record, seal_record};
 #[doc(hidden)]
 pub use selector::provider_for_test;
 pub use selector::{SharedCryptoProvider, provider_from_config, provider_from_env};
+// provider_from_key_file_env 本身在 selector.rs 内以
+// `#[cfg(feature = "crypto-gm")]` 门控；此处 re-export 必须同步门控，
+// 否则 crypto-gm 关闭时整 crate 触发 E0432（未配置项被无条件引用）。
+#[cfg(feature = "crypto-gm")]
+pub use selector::provider_from_key_file_env;
 pub use types::{ENC_SM4_GCM, EncryptedBlob, SIG_NONE, SIG_SM2, SecureRecord};

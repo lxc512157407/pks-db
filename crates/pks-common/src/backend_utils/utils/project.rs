@@ -151,7 +151,7 @@ pub fn project_fields(
                 key,
                 field_names: Arc::new(new_field_names),
                 values: new_values,
-            }
+             system_values: std::collections::HashMap::new()}
         })
         .collect()
 }

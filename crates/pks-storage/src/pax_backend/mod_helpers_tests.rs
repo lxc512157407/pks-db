@@ -5,8 +5,8 @@
 //! 经 super::PaxBackend 访问 pub(crate)/私有关联函数，零可见性改动。
 
 use super::PaxBackend;
-use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use crate::pax_backend::{PaxBlock, PaxTable};
+use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -175,9 +175,7 @@ fn collect_column_f64_gathers_all_values() {
 // 修复前：handle 被 maybe_rebalance 丢弃 + cold recovery 只认 lsn_for →
 //         LocalFile/ObjectStore 后端块"写出去读不回来"。
 
-use crate::tiered_store::{
-    TieredConfig, TieredStore, backends::LocalFileBlockPersistence,
-};
+use crate::tiered_store::{TieredConfig, TieredStore, backends::LocalFileBlockPersistence};
 
 /// 构造带 LocalFile 冷层后端 + 极小 warm budget 的 PaxTable，用于触发 evict。
 fn table_with_local_cold() -> (PaxTable, tempfile::TempDir) {
@@ -313,9 +311,10 @@ fn cold_recovery_removes_from_cold_index() {
 #[cfg(feature = "object-store")]
 fn table_with_object_store_cold() -> PaxTable {
     use crate::tiered_store::backends::ObjectStoreBlockPersistence;
-    let persistence: std::sync::Arc<
-        dyn crate::tiered_store::BlockPersistence + Send + Sync,
-    > = ObjectStoreBlockPersistence::in_memory("pks/cold").unwrap().into_arc();
+    let persistence: std::sync::Arc<dyn crate::tiered_store::BlockPersistence + Send + Sync> =
+        ObjectStoreBlockPersistence::in_memory("pks/cold")
+            .unwrap()
+            .into_arc();
     let entity = EntityDef {
         table_name: "os_cold_test".to_string(),
         fields: vec![FieldDef {

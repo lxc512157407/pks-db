@@ -47,6 +47,7 @@ fn make_row(key: i64, fields: Vec<(&str, CompactValue)>) -> Row {
         key,
         field_names: Arc::new(field_names),
         values,
+        system_values: std::collections::HashMap::new(),
     }
 }
 
@@ -1559,7 +1560,7 @@ mod integration_tests {
             key: 1,
             field_names: Arc::new(field_names),
             values: compact.into_iter().collect(),
-        };
+         system_values: std::collections::HashMap::new()};
 
         let mut filters = HashMap::new();
         filters.insert("city".to_string(), json!("Shanghai"));

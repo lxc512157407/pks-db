@@ -17,12 +17,12 @@ use crate::zone_map::ZoneMap;
 use pks_common::column_value::ColumnValue;
 use pks_common::storage_backend::VarLenBuffer;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::super::pax_io::{
-    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw, PAX_MAGIC, PHYS_DATE, PHYS_I32,
-    PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    PAX_MAGIC, PHYS_DATE, PHYS_I32, PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw,
 };
 use super::super::pax_io_column::{bitmap_to_nulls, fixed_raw_to_typed};
 use super::super::pax_io_read::read_keys_from_slice;
@@ -52,7 +52,9 @@ impl<'a> BitReaderV5<'a> {
         for i in 0..n {
             let bitpos = self.pos + i as usize;
             let byte = self.data.get(bitpos / 8).copied().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "v5 float_xor bitstream truncated"
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v5 float_xor bitstream truncated",
                 )
             })?;
             let bit = (byte >> (bitpos % 8)) & 1;
@@ -83,7 +85,9 @@ pub(crate) fn try_fsst_raw(
     null_bitmap: &[bool],
 ) -> Option<(Vec<u8>, Vec<u8>)> {
     use crate::columnar_store::types::TypedColumn;
-    let TypedColumn::Str(vlb) = t else { return None };
+    let TypedColumn::Str(vlb) = t else {
+        return None;
+    };
     let n = vlb.len();
 
     // distinct 值收集（≤8B 才可作符号；>254 超码域）
@@ -122,7 +126,8 @@ pub(crate) fn try_fsst_raw(
         codebook.extend_from_slice(s);
     }
     let fsst_size = codebook.len() + refs.len();
-    let var_est = n.saturating_mul(2) + symbols.iter().map(|s| s.len()).sum::<usize>() * (n / symbols.len().max(1));
+    let var_est = n.saturating_mul(2)
+        + symbols.iter().map(|s| s.len()).sum::<usize>() * (n / symbols.len().max(1));
     if fsst_size >= var_est {
         return None; // 无收益（高 distinct 场景 dict/var 更优）
     }
@@ -146,7 +151,9 @@ pub(crate) fn try_vector_raw(
     t: &crate::columnar_store::types::TypedColumn,
 ) -> Option<(Vec<u8>, Vec<u8>)> {
     use crate::columnar_store::types::TypedColumn;
-    let TypedColumn::Vector(rows) = t else { return None };
+    let TypedColumn::Vector(rows) = t else {
+        return None;
+    };
     let n = rows.len();
     // dim 推断：首个非空行；全空 → 0
     let dim: u16 = rows
@@ -185,28 +192,29 @@ pub(crate) fn try_vector_raw(
 pub(crate) fn nested_depth(t: &crate::columnar_store::types::TypedColumn) -> u32 {
     use crate::columnar_store::types::TypedColumn;
     match t {
-        TypedColumn::List(rows) => 1 + rows
-            .iter()
-            .map(|vals| {
-                // 子值是标量时深度 1；嵌套形态经 ColumnValue::List/Struct 递归
-                vals.iter()
-                    .map(nested_depth_cv)
-                    .max()
-                    .unwrap_or(1)
-            })
-            .max()
-            .unwrap_or(1),
-        TypedColumn::Struct(rows) => 1 + rows
-            .iter()
-            .map(|fields| {
-                fields
-                    .iter()
-                    .map(|(_, v)| nested_depth_cv(v))
-                    .max()
-                    .unwrap_or(1)
-            })
-            .max()
-            .unwrap_or(1),
+        TypedColumn::List(rows) => {
+            1 + rows
+                .iter()
+                .map(|vals| {
+                    // 子值是标量时深度 1；嵌套形态经 ColumnValue::List/Struct 递归
+                    vals.iter().map(nested_depth_cv).max().unwrap_or(1)
+                })
+                .max()
+                .unwrap_or(1)
+        }
+        TypedColumn::Struct(rows) => {
+            1 + rows
+                .iter()
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .map(|(_, v)| nested_depth_cv(v))
+                        .max()
+                        .unwrap_or(1)
+                })
+                .max()
+                .unwrap_or(1)
+        }
         _ => 0,
     }
 }
@@ -214,7 +222,13 @@ pub(crate) fn nested_depth(t: &crate::columnar_store::types::TypedColumn) -> u32
 fn nested_depth_cv(v: &ColumnValue) -> u32 {
     match v {
         ColumnValue::List(vals) => 1 + vals.iter().map(nested_depth_cv).max().unwrap_or(0),
-        ColumnValue::Struct(fields) => 1 + fields.iter().map(|(_, v)| nested_depth_cv(v)).max().unwrap_or(0),
+        ColumnValue::Struct(fields) => {
+            1 + fields
+                .iter()
+                .map(|(_, v)| nested_depth_cv(v))
+                .max()
+                .unwrap_or(0)
+        }
         _ => 0,
     }
 }
@@ -225,7 +239,9 @@ pub(crate) fn try_list_raw(
     null_bitmap: &[bool],
 ) -> Option<(Vec<u8>, Vec<ColumnValue>)> {
     use crate::columnar_store::types::TypedColumn;
-    let TypedColumn::List(rows) = t else { return None };
+    let TypedColumn::List(rows) = t else {
+        return None;
+    };
     let n = rows.len();
     // offsets（n+1 个）：null 行 offset 对内容未定义（写 0 保持确定性）
     let mut offsets: Vec<u32> = Vec::with_capacity(n + 1);
@@ -258,7 +274,9 @@ pub(crate) fn try_struct_raw(
     null_bitmap: &[bool],
 ) -> Option<(Vec<String>, Vec<Vec<ColumnValue>>)> {
     use crate::columnar_store::types::TypedColumn;
-    let TypedColumn::Struct(rows) = t else { return None };
+    let TypedColumn::Struct(rows) = t else {
+        return None;
+    };
     let n = rows.len();
     let field_names: Vec<String> = rows
         .iter()
@@ -298,7 +316,10 @@ pub(crate) fn read_varint(data: &[u8]) -> io::Result<(u32, usize)> {
         }
         shift += 7;
     }
-    Err(io::Error::new(io::ErrorKind::InvalidData, "v5 varint malformed"))
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "v5 varint malformed",
+    ))
 }
 
 pub(crate) fn write_varint(buf: &mut Vec<u8>, mut v: u32) {

@@ -91,11 +91,32 @@ mod pax_write_tests {
         let e = EntityDef {
             table_name: "bulk_all".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "vi64".into(), field_type: FieldType::I64, ..Default::default() },
-                FieldDef { name: "vf64".into(), field_type: FieldType::F64, ..Default::default() },
-                FieldDef { name: "vbool".into(), field_type: FieldType::Bool, ..Default::default() },
-                FieldDef { name: "vstr".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "vi64".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "vf64".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "vbool".into(),
+                    field_type: FieldType::Bool,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "vstr".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
@@ -106,10 +127,10 @@ mod pax_write_tests {
                 (
                     i,
                     vec![
-                        CompactValue::I64(i),                     // id: I64
-                        CompactValue::I64(i % 7),                  // vi64: I64
-                        CompactValue::F64(i as f64 / 2.0),         // vf64: F64
-                        CompactValue::Bool(i % 2 == 0),            // vbool: Bool
+                        CompactValue::I64(i),                                 // id: I64
+                        CompactValue::I64(i % 7),                             // vi64: I64
+                        CompactValue::F64(i as f64 / 2.0),                    // vf64: F64
+                        CompactValue::Bool(i % 2 == 0),                       // vbool: Bool
                         CompactValue::String(format!("s{}", i % 100).into()), // vstr: String
                     ],
                 )
@@ -131,7 +152,11 @@ mod pax_write_tests {
         for r in &all {
             let si = r.field_names.iter().position(|x| x == "vstr").unwrap();
             let j = r.values.as_ref()[si].to_json_value();
-            assert!(j.as_str().is_some_and(|s| s.starts_with('s')), "vstr 列值丢失: key={}", r.key);
+            assert!(
+                j.as_str().is_some_and(|s| s.starts_with('s')),
+                "vstr 列值丢失: key={}",
+                r.key
+            );
         }
         let row = b.get("bulk_all", 100).unwrap().unwrap();
         let names = row.field_names.as_ref();
@@ -147,9 +172,22 @@ mod pax_write_tests {
         let e = EntityDef {
             table_name: "bulk_null".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "v".into(), field_type: FieldType::F64, ..Default::default() },
-                FieldDef { name: "s".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "v".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "s".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
@@ -157,15 +195,27 @@ mod pax_write_tests {
         let n = 8192i64;
         let owned: Vec<(i64, Vec<CompactValue>)> = (0..n)
             .map(|i| {
-                let v = if i % 3 == 0 { CompactValue::Null } else { CompactValue::F64(i as f64) };
-                let s = if i % 5 == 0 { CompactValue::Null } else { CompactValue::String("x".into()) };
+                let v = if i % 3 == 0 {
+                    CompactValue::Null
+                } else {
+                    CompactValue::F64(i as f64)
+                };
+                let s = if i % 5 == 0 {
+                    CompactValue::Null
+                } else {
+                    CompactValue::String("x".into())
+                };
                 (i, vec![CompactValue::I64(i), v, s])
             })
             .collect();
         let refs: Vec<(i64, &[CompactValue])> =
             owned.iter().map(|(k, v)| (*k, v.as_slice())).collect();
         b.insert_many_binary("bulk_null", &refs).unwrap();
-        assert_eq!(b.count("bulk_null").unwrap(), n as u64, "null 混合 bulk 计数");
+        assert_eq!(
+            b.count("bulk_null").unwrap(),
+            n as u64,
+            "null 混合 bulk 计数"
+        );
         // null 行可读
         let r0 = b.get("bulk_null", 0).unwrap().unwrap(); // i=0: v null, s null
         let _ = r0;
@@ -183,7 +233,11 @@ mod pax_write_tests {
         // 3000 行（3 块）+ 乱序 grp（null 交错：i%997==0 时 null）
         let rows: Vec<(i64, Vec<CompactValue>)> = (0..3000i64)
             .map(|i| {
-                let grp = if i % 997 == 0 { CompactValue::Null } else { CompactValue::I64((i * 7919) % 50) };
+                let grp = if i % 997 == 0 {
+                    CompactValue::Null
+                } else {
+                    CompactValue::I64((i * 7919) % 50)
+                };
                 (i, vec![CompactValue::I64(i), grp])
             })
             .collect();
@@ -197,7 +251,12 @@ mod pax_write_tests {
         }
         // 重新打开 recluster：deleted 行应被跳过
         let moved = t.recluster_sorted();
-        assert!(moved <= before, "moved 不超过存活行（moved={} before={}）", moved, before);
+        assert!(
+            moved <= before,
+            "moved 不超过存活行（moved={} before={}）",
+            moved,
+            before
+        );
         t.flush_buffer_compact();
         // 重排后同 grp 相邻（抽样校验 grp 序单调非降，null 尾部）
         let mut last_grp: Option<f64> = None;
@@ -205,7 +264,10 @@ mod pax_write_tests {
         let mut checked = 0;
         for bi in 0..t.blocks.len() {
             for off in 0..t.blocks[bi].row_count {
-                let cv = crate::pax_backend::pax_blocks::column_get_compact(&t.blocks[bi].columns[1], off);
+                let cv = crate::pax_backend::pax_blocks::column_get_compact(
+                    &t.blocks[bi].columns[1],
+                    off,
+                );
                 let g = match cv {
                     CompactValue::I64(x) => Some(x as f64),
                     _ => None,

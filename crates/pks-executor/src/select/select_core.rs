@@ -39,51 +39,43 @@ impl DsqpExecutor {
             // plan40 P0 on_result（出口覆盖补全）：复合查询路径过读路径结果钩子。
             // registry 空时 O(1) 跳过。
             if let Some(registry) = self.hook_registry.as_ref()
-                && !registry.is_empty() {
-                    let qctx = crate::hooks::QueryCtx {
-                        statement: req.table.clone(),
-                        tables: vec![req.table.clone()],
-                        principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
-                    };
-                    registry.run_on_result(&qctx, &mut resp.data);
-                }
+                && !registry.is_empty()
+            {
+                let qctx = crate::hooks::QueryCtx {
+                    statement: req.query_description(),
+                    tables: vec![req.table.clone()],
+                    principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+                    column_source_map: self.column_source_map(req),
+                };
+                registry.run_on_result(&qctx, &mut resp.data);
+            }
             return Ok(resp);
         }
         // 2. JOIN 检测（跨表关联）
+        //
+        // P1-H1：on_query/before_scan 已收敛到 dispatch 咽喉点（所有读路径
+        // 统一过闸），此处不再重复触发（此前只有 JOIN/单表两条分支接线，
+        // 其余路径 fail-open）。on_result 是出口改写语义，保留在此。
         let join_tables = self.detect_join_tables(req);
         if !join_tables.is_empty() {
-            // plan40 P0 on_query：JOIN 查询在执行前过读路径钩子（审计/限流/防火墙）。
-            // registry 空时 O(1) 放行，零回退。
-            if let Some(registry) = self.hook_registry.as_ref() {
-                let qctx = crate::hooks::QueryCtx {
-                    statement: req.table.clone(),
-                    tables: std::iter::once(req.table.clone())
-                        .chain(join_tables.iter().cloned())
-                        .collect(),
-                    principal_id: crate::auth::principal_context::current()
-                        .map(|p| p.id.clone()),
-                };
-                if let Some(Err(e)) = registry.run_on_query(&qctx) {
-                    // run_on_query 返回 Some(Err) 时传播错误，不 unwrap_err 触发 panic
-                    return Err(e);
-                }
-            }
             let mut resp = self.execute_select_joined(req, &join_tables)?;
             // 🟠-17.12 列级安全过滤已迁出为 ColumnSecurityHook（on_result）——
             // plan40 RLS 读侧迁出（JOIN 路径过滤表 = ctx.tables.first() = 主表，
             // 与原 resp.table 语义一致）。
             // plan40 P0 on_result（出口覆盖补全）：JOIN 路径过读路径结果钩子。
             if let Some(registry) = self.hook_registry.as_ref()
-                && !registry.is_empty() {
-                    let qctx = crate::hooks::QueryCtx {
-                        statement: req.table.clone(),
-                        tables: std::iter::once(req.table.clone())
-                            .chain(join_tables.iter().cloned())
-                            .collect(),
-                        principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
-                    };
-                    registry.run_on_result(&qctx, &mut resp.data);
-                }
+                && !registry.is_empty()
+            {
+                let qctx = crate::hooks::QueryCtx {
+                    statement: req.query_description(),
+                    tables: std::iter::once(req.table.clone())
+                        .chain(join_tables.iter().cloned())
+                        .collect(),
+                    principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+                    column_source_map: self.column_source_map(req),
+                };
+                registry.run_on_result(&qctx, &mut resp.data);
+            }
             return Ok(resp);
         }
         // 3. 主键点查短路（P0 优化）
@@ -91,23 +83,9 @@ impl DsqpExecutor {
             return Ok(resp);
         }
         // 4. A39 查询计划（索引选择 / region 裁剪 / JOIN 路径）
+        //
+        // P1-H1：on_query/before_scan 已收敛到 dispatch 咽喉点（见该文件注释）。
         let plan = self.build_query_plan(req);
-        // plan40 P0 on_query + before_scan（单表路径；JOIN 路径已在上方接线）。
-        // registry 空时 O(1) 放行；before_scan 在计划确定后触发。
-        if let Some(registry) = self.hook_registry.as_ref() {
-            let qctx = crate::hooks::QueryCtx {
-                statement: req.table.clone(),
-                tables: vec![req.table.clone()],
-                principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
-            };
-            // run_on_query / run_before_scan 返回 Some(Err) 时提取 PksError 传播，不 unwrap_err 触发 panic
-            if let Some(Err(e)) = registry.run_on_query(&qctx) {
-                return Err(e);
-            }
-            if let Some(Err(e)) = registry.run_before_scan(&qctx) {
-                return Err(e);
-            }
-        }
         // 5. 解析过滤条件（OPT-7 预编译缓存）
         let filters = self.resolve_filters(req)?;
         if !filters.is_empty() {
@@ -195,7 +173,11 @@ impl DsqpExecutor {
     }
 
     /// A59: GSI 点查短路。命中时直接返回目标行集合，未命中返回 None。
-    pub(crate) fn probe_gsi(&self, req: &DsqpRequest, filters: &HashMap<String, Value>) -> Option<Vec<Row>> {
+    pub(crate) fn probe_gsi(
+        &self,
+        req: &DsqpRequest,
+        filters: &HashMap<String, Value>,
+    ) -> Option<Vec<Row>> {
         if filters.is_empty() {
             return None;
         }
@@ -207,7 +189,9 @@ impl DsqpExecutor {
             };
             // 10-🟠-4：GSI 键带表前缀（gsi_field_key），跨表同 key 行不再
             // 混入同一桶——lookup 只返回本表 ptr，行不再翻倍。
-            let keys = gsi.equality.lookup(&gsi_field_key(&req.table, field), val_str);
+            let keys = gsi
+                .equality
+                .lookup(&gsi_field_key(&req.table, field), val_str);
             if keys.is_empty() {
                 continue;
             }
@@ -252,10 +236,9 @@ impl DsqpExecutor {
         // 不一致 → scan field_index 精确匹配 miss → 投影列全 NULL（normalize_
         // names 语料实锤：表列 `A`，SELECT a/SELECT A 双双全 NULL）。对齐到
         // EntityDef 实际列名（精确优先，miss 时 ignore-case 回退）。
-        let entity_field_names: Option<Vec<String>> =
-            self.get_entity(&req.table).map(|ent| {
-                ent.fields.iter().map(|f| f.name.clone()).collect()
-            });
+        let entity_field_names: Option<Vec<String>> = self
+            .get_entity(&req.table)
+            .map(|ent| ent.fields.iter().map(|f| f.name.clone()).collect());
         let align_field = |f: &str| -> String {
             match &entity_field_names {
                 Some(names) if !names.iter().any(|n| n == f) => names
@@ -284,7 +267,10 @@ impl DsqpExecutor {
             }
             roots
         });
-        match (filters.is_empty(), pushdown_fields.as_ref().filter(|f| !f.is_empty())) {
+        match (
+            filters.is_empty(),
+            pushdown_fields.as_ref().filter(|f| !f.is_empty()),
+        ) {
             (true, Some(fields)) => {
                 // P1 optimization: projection pushdown
                 let rows = self.storage.scan_projected(&req.table, fields)?;

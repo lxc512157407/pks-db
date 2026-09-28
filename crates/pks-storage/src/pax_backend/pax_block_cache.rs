@@ -43,7 +43,7 @@ pub struct BlockCache {
     /// projected.is_none() 时查/存——DF 扫描总是带投影，
     /// 导致 cache_hits 恒 0（TPC-H 22 题 147 万帧全裸解；
     /// 投影读出的 PaxBlock 列集即投影子集，
-/// 绑定指纹即可安全复用（同投影重扫免解码）。
+    /// 绑定指纹即可安全复用（同投影重扫免解码）。
     inner: MokaCache<(usize, u64), Arc<PaxBlock>>,
 }
 

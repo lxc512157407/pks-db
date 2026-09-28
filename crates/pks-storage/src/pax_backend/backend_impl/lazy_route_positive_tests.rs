@@ -3,9 +3,7 @@
 #[cfg(test)]
 use super::super::PaxBackend;
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
-use pks_common::storage_backend::{
-    NumericOrStr, RangeBound, RangeHint, StorageBackend,
-};
+use pks_common::storage_backend::{NumericOrStr, RangeBound, RangeHint, StorageBackend};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -97,7 +95,10 @@ fn r22_lazy_e2e_streams_rows_count() {
     let chunks = drain(&stream);
     let total: usize = chunks.iter().map(|c| c.keys.len()).sum();
     assert_eq!(total, 50, "子投影流行数守恒");
-    assert!(!chunks.is_empty() && chunks[0].columns.len() == 1, "投影应只含 name");
+    assert!(
+        !chunks.is_empty() && chunks[0].columns.len() == 1,
+        "投影应只含 name"
+    );
 
     // keys-only（COUNT(*) 零列跳帧）
     let (ks, _) = b2
@@ -159,9 +160,7 @@ fn r22_lazy_delta_tail_hints_iter() {
     assert!(pruned.is_empty(), "窗外整块与尾行均应被剪：{pruned:?}");
 
     // scan_columns_iter：lazy 表走 LazyChunkIter Some 臂
-    let (iter, _p) = StorageBackend::scan_columns_iter(&b2, "users", &[], &hints)
-        .expect("iter")
-        ;
+    let (iter, _p) = StorageBackend::scan_columns_iter(&b2, "users", &[], &hints).expect("iter");
     let mut n = 0;
     for ch in iter {
         n += ch.expect("iter chunk").keys.len();
@@ -224,11 +223,19 @@ fn r22_hot_tail_and_misc_arms() {
     assert_eq!(r11.get("age").unwrap().as_i64(), Some(99));
 
     // RMW 回退：bitcask 已有键整行 insert → update_row false → insert_row
-    // （get/scan 语义下热区 LWW 覆盖 pax 同键行，读回仍见 hot 值——
-    //  本断言钉的是"回退追加已发生且不 panic"，覆盖语义属既有契约）
+    // （本断言钉的是"回退追加已发生且不 panic"）。
+    //
+    // ⚠️ 语义变更（P1-S4 修复，见 docs/code-review-20260927.md §9.8）：
+    // 修复前 JSON 通道只写 pax，热区旧行在点查/scan 上盖住新值——读回
+    // `hot12`（写入对读者不可见 = 静默丢失）。修复后 JSON insert 会回写
+    // 热区，读回 `u12`（"谁最后写谁赢"）。本断言随之改为钉新契约。
     b.insert("users", 12, row(12)).unwrap();
     let r12 = b.get("users", 12).unwrap().expect("key 12");
-    assert_eq!(r12.get("name").unwrap().as_str(), Some("hot12"), "热区 LWW 覆盖");
+    assert_eq!(
+        r12.get("name").unwrap().as_str(),
+        Some("u12"),
+        "P1-S4 修复后 JSON 写入对读者可见（热区旧值不再遮蔽新值）"
+    );
 
     // count 回退：表不在 pax tables → bitcask 行数兜底
     assert_eq!(b.count("ghost_table").unwrap(), 0);
@@ -256,7 +263,11 @@ fn r22_wal_replay_reopen_arms() {
     }
     let b2 = PaxBackend::open_path(dir.path()).expect("open（WAL replay）");
     let r1 = b2.get("users", 1).unwrap().expect("key 1 重放");
-    assert_eq!(r1.get("name").unwrap().as_str(), Some("updated"), "Update 重放");
+    assert_eq!(
+        r1.get("name").unwrap().as_str(),
+        Some("updated"),
+        "Update 重放"
+    );
     assert!(b2.get("users", 2).unwrap().is_none(), "Delete 重放");
     assert!(b2.get("users", 3).unwrap().is_none());
 }

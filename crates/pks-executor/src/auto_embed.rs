@@ -187,6 +187,7 @@ impl DsqpExecutor {
             dimension: manager.dimension(),
             target_fields: Vec::new(),
             remote_endpoint: endpoint.map(|s| s.to_string()),
+            best_effort: false,
         };
 
         // 更新全局状态

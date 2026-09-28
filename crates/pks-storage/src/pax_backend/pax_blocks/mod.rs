@@ -1,6 +1,6 @@
-use pks_bitcask::bloom::FieldBloomFilters;
 use crate::columnar_store::types::TypedColumn;
 use crate::columnar_store::{BLOCK_SIZE, ColumnBlock, ColumnValue};
+use pks_bitcask::bloom::FieldBloomFilters;
 use pks_common::value::{CompactValue, Row, SmallStr};
 use serde_json::Value;
 use std::collections::HashMap;

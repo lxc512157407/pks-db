@@ -5,21 +5,23 @@
 use super::super::pax_io::{
     CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING, ENC_TAG_V4_DICT,
     ENC_TAG_V4_FIXED, ENC_TAG_V4_VAR, ENC_TAG_V5_FORBP, PHYS_BOOL, PHYS_BYTES, PHYS_DATE,
-    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I32, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I64,
-    PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME,
-    PHYS_TIMESTAMP, PHYS_U32, PHYS_U64, PHYS_U8, PHYS_U16, PHYS_UUID,
+    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I32, PHYS_I64, PHYS_IPV4,
+    PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP,
+    PHYS_U8, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_UUID,
 };
 use super::super::pax_io_read::{read_deleted_from_slice, read_keys_from_slice};
+use super::cv::read_cv_from_slice;
+use super::helpers::{
+    eof, read_u32_from, read_u64_from, require_len, take_byte, take_slice, with_zstd_decompressor,
+};
+use super::read_block::{bitmap_to_nulls, fixed_raw_to_typed, read_region};
+use super::v4::{read_v4_dict_column, read_v4_fixed_column, read_v4_var_column};
 use crate::column_chunk_secure::open_column_chunk_if_secure;
 use crate::columnar_store::types::TypedColumn;
 use crate::columnar_store::{ColumnBlock, ColumnValue, Encoding};
 use crate::pax_backend::pax_blocks::PaxBlock;
 use crate::zone_map::ZoneMap;
 use std::io::{self};
-use super::read_block::{bitmap_to_nulls, fixed_raw_to_typed, read_region};
-use super::v4::{read_v4_dict_column, read_v4_fixed_column, read_v4_var_column};
-use super::helpers::{eof, read_u32_from, read_u64_from, require_len, take_byte, take_slice, with_zstd_decompressor};
-use super::cv::read_cv_from_slice;
 
 /// 读 plan38 S1 FOR+bitpack 帧。帧体与 v4-fixed 同构：
 /// `[phys][width][validity region][data region][zone_map]`，
@@ -252,18 +254,18 @@ pub(crate) fn read_v5_forbp_column(
                 base as u64,
                 |b: u64, d: u64| b.wrapping_add(d) as i64
             )))),
-            (PHYS_TIMESTAMP, 8) => Ok(TypedColumn::Timestamp(std::sync::Arc::new(
-                fused!(u64, base as u64, |b: u64, d: u64| b.wrapping_add(d) as i64),
-            ))),
+            (PHYS_TIMESTAMP, 8) => Ok(TypedColumn::Timestamp(std::sync::Arc::new(fused!(
+                u64,
+                base as u64,
+                |b: u64, d: u64| b.wrapping_add(d) as i64
+            )))),
             (PHYS_DEC128, 16) => {
                 // fused! 的 u64 车道版：差值升 u128 回绕加 base（bit_width ≤ 56
                 // 帧头校验，u64 车道完整覆盖）
                 Ok(TypedColumn::Decimal128(
-                    std::sync::Arc::new(fused!(
-                        u128,
-                        base,
-                        |b: u128, d: u64| b.wrapping_add(u128::from(d)) as i128
-                    )),
+                    std::sync::Arc::new(fused!(u128, base, |b: u128, d: u64| b
+                        .wrapping_add(u128::from(d))
+                        as i128)),
                     0,
                 ))
             }
@@ -402,7 +404,10 @@ fn forbp_vals_to_typed(
 // zone_map 的 min/max 值级解码仍是现役依赖。
 
 /// 从字节切片解析 zone_map
-pub(crate) fn parse_zone_map_from_slice(data: &[u8], pos: &mut usize) -> io::Result<Option<ZoneMap>> {
+pub(crate) fn parse_zone_map_from_slice(
+    data: &[u8],
+    pos: &mut usize,
+) -> io::Result<Option<ZoneMap>> {
     require_len(data, *pos, 1, "PAX zone map flag truncated")?;
     let has_zm = data[*pos] != 0;
     *pos += 1;

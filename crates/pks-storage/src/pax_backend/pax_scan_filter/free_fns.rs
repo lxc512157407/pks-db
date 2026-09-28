@@ -21,7 +21,10 @@ pub(crate) fn project_row(row: &Row, spec: &ProjectionSpec) -> Row {
         key: row.key,
         field_names: Arc::clone(&spec.field_names_arc),
         values,
-    }
+
+     system_values: std::collections::HashMap::new(),
+
+     }
 }
 
 /// 检测 filters 中是否包含逻辑算子键（$or/$and/$nor/$not）

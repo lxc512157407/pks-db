@@ -49,8 +49,8 @@ pub(crate) use agg_impl::*;
 pub(crate) use block_fns::*;
 
 #[cfg(test)]
-mod r25_aggregate_internals_tests;
+mod pax_aggregate_deep_tests;
 #[cfg(test)]
 mod pax_aggregate_tests;
 #[cfg(test)]
-mod pax_aggregate_deep_tests;
+mod r25_aggregate_internals_tests;

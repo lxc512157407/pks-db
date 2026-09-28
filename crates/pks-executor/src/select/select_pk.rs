@@ -77,9 +77,10 @@ impl DsqpExecutor {
             if let Some(registry) = self.hook_registry.as_ref()
                 && !registry.is_empty() {
                     let qctx = crate::hooks::QueryCtx {
-                        statement: req.table.clone(),
+                        statement: req.query_description(),
                         tables: vec![req.table.clone()],
                         principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+                        column_source_map: self.column_source_map(req),
                     };
                     registry.run_on_result(&qctx, &mut resp.data);
                 }
@@ -294,23 +295,49 @@ impl DsqpExecutor {
     }
 
     /// 从 HashMap<String, Value> 构造 Row（用 entity 字段序，缺失字段填 Null）。
+    ///
+    /// AI 原生：抽取 `$vector` 等系统列进 `system_values`（随行耐久通道），且从
+    /// schema `field_names` 中剔除系统列，避免其污染位置数组 / SELECT。
     pub(crate) fn build_row_from_values(&self, table: &str, key: i64, values: HashMap<String, Value>) -> Row {
+        let system_values = pks_common::value::extract_system_columns(&values);
         let field_names: Vec<String> = self
             .get_entity(table)
             .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
-            .unwrap_or_else(|| values.keys().cloned().collect());
+            .unwrap_or_else(|| {
+                values
+                    .keys()
+                    .filter(|k| !pks_common::value::is_vector_system_column(k))
+                    .cloned()
+                    .collect()
+            });
         let compact_values =
             crate::storage::pks_backend::utils::values_to_compact(&values, &field_names);
-        Row {
+        Row{
             key,
             field_names: std::sync::Arc::new(field_names),
             values: smallvec::SmallVec::from_vec(compact_values),
-        }
+            system_values,
+}
     }
 
     /// 将 pending Update 值合并到已有 Row（PATCH 语义：只覆盖提供的字段）。
+    ///
+    /// AI 原生：系统列（`$vector` 等）合并进 `system_values` 通道（不进位置数组）；
+    /// 若更新值为 JSON null 则移除该系统列（允许 UPDATE 删除向量）。
     pub(crate) fn merge_values_into_row(row: &mut Row, values: &HashMap<String, Value>) {
+        // 系统列先抽出合并，避免落入位置数组 PATCH 循环
+        let incoming_sys = pks_common::value::extract_system_columns(values);
+        for (k, v) in incoming_sys {
+            row.system_values.insert(k, v);
+        }
         for (name, val) in values {
+            if pks_common::value::is_vector_system_column(name) {
+                // 显式置 null → 删除该系统列（撤销向量）
+                if *val == Value::Null {
+                    row.system_values.remove(name);
+                }
+                continue;
+            }
             // position 命中后 get_mut 防御性访问，pos 越界（field_names/values 长度不一致）时跳过
             if let Some(pos) = row.field_names.iter().position(|n| n == name)
                 && let Some(slot) = row.values.get_mut(pos)

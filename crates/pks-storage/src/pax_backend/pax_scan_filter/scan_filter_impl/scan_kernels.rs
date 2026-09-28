@@ -1,7 +1,7 @@
 //! 扫描内核（自 scan_filter_impl.rs 1:1 下沉）：SIMD/scalar 块扫描。
 
-use super::*;
 pub(super) use super::PaxTable;
+use super::*;
 impl super::PaxTable {
     /// 当只有单个 Int64 过滤条件时，使用 SIMD 指令加速过滤
     /// 返回 None 表示不适用 SIMD 路径（列索引越界）
@@ -17,7 +17,8 @@ impl super::PaxTable {
         if col_idx >= block.columns.len() {
             return None;
         }
-        let matched = crate::pax_backend::utils::simd_filter_i64_eq(&block.columns[col_idx], target);
+        let matched =
+            crate::pax_backend::utils::simd_filter_i64_eq(&block.columns[col_idx], target);
         let out_names = proj.map(|p| &p.field_names_arc).unwrap_or(field_names_arc);
         let mut rows = Vec::new();
         for offset in matched {
@@ -28,7 +29,7 @@ impl super::PaxTable {
                 key: block.keys[offset],
                 field_names: Arc::clone(out_names),
                 values: Self::assemble_row_for_output(block, offset, num_fields, proj),
-            });
+             system_values: std::collections::HashMap::new()});
         }
         Some(rows)
     }
@@ -103,7 +104,7 @@ impl super::PaxTable {
                 key: block.keys[offset],
                 field_names: Arc::clone(out_names),
                 values: Self::assemble_row_for_output(block, offset, num_fields, proj),
-            });
+             system_values: std::collections::HashMap::new()});
         }
         Some(rows)
     }
@@ -128,8 +129,10 @@ impl super::PaxTable {
             let matched = filter_specs.iter().all(|(col_idx, op)| {
                 if *col_idx < block.columns.len() && offset < block.columns[*col_idx].row_count {
                     // Q9: column_get_compact 直达 CompactValue，绕过 ColumnValue 28 变体 enum
-                    let cv =
-                        crate::pax_backend::pax_blocks::column_get_compact(&block.columns[*col_idx], offset);
+                    let cv = crate::pax_backend::pax_blocks::column_get_compact(
+                        &block.columns[*col_idx],
+                        offset,
+                    );
                     pks_common::backend_utils::eval_filter_op(&cv, op)
                 } else {
                     false
@@ -140,7 +143,7 @@ impl super::PaxTable {
                     key: block.keys[offset],
                     field_names: Arc::clone(out_names),
                     values: Self::assemble_row_for_output(block, offset, num_fields, proj),
-                });
+                 system_values: std::collections::HashMap::new()});
             }
         }
         block_rows
@@ -171,7 +174,10 @@ impl super::PaxTable {
                 key: block.keys[offset],
                 field_names: Arc::clone(field_names_arc),
                 values,
-            };
+
+             system_values: std::collections::HashMap::new(),
+
+             };
             if crate::pax_backend::utils::row_matches_filters(&row, filters) {
                 // 投影：匹配后只保留投影列（逻辑路径仍读全列用于求值，输出时裁列）
                 if let Some(spec) = proj {
@@ -183,7 +189,7 @@ impl super::PaxTable {
                             offset,
                             &spec.col_indices,
                         ),
-                    });
+                     system_values: std::collections::HashMap::new()});
                 } else {
                     rows.push(row);
                 }
@@ -264,7 +270,8 @@ impl super::PaxTable {
         let f64_cols = self.f64_col_indexes();
         let mut rows = Vec::new();
         for (key, vals) in &self.buffer {
-            let mut row = crate::pax_backend::utils::vec_values_to_row(*key, vals, &self.field_names);
+            let mut row =
+                crate::pax_backend::utils::vec_values_to_row(*key, vals, &self.field_names);
             super::PaxTable::normalize_decimal_row(&dec_cols, &mut row);
             super::PaxTable::normalize_f64_string_row(&f64_cols, &mut row);
             if crate::pax_backend::utils::row_matches_filters(&row, filters) {
@@ -277,7 +284,8 @@ impl super::PaxTable {
         // buffer_compact（CompactValue 二进制路径）
         let field_names_arc = &self.field_names_arc;
         for (key, cvs) in &self.buffer_compact {
-            let mut row = crate::pax_backend::utils::compact_slice_to_row(*key, cvs, field_names_arc);
+            let mut row =
+                crate::pax_backend::utils::compact_slice_to_row(*key, cvs, field_names_arc);
             super::PaxTable::normalize_decimal_row(&dec_cols, &mut row);
             super::PaxTable::normalize_f64_string_row(&f64_cols, &mut row);
             if crate::pax_backend::utils::row_matches_filters(&row, filters) {

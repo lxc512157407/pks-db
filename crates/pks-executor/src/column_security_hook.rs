@@ -38,7 +38,8 @@ impl PksHook for ColumnSecurityHook {
         };
         let table = ctx.tables.first().map(String::as_str).unwrap_or("");
         for row in rows.iter_mut() {
-            self.security.filter_row(row, table, &principal);
+            self.security
+                .filter_row_resolved(row, table, &principal, ctx.column_source_map.as_ref());
         }
     }
 }
@@ -55,9 +56,10 @@ mod column_security_hook_tests {
     fn unauthenticated_passthrough() {
         let hook = ColumnSecurityHook::new(crate::auth::ColumnSecurity::permissive());
         let ctx = QueryCtx {
-            statement: "SELECT * FROM t".into(),
+            statement: "DSQP op=Query table=t filters=[] fields=[]".into(),
             tables: vec!["t".into()],
             principal_id: None,
+            column_source_map: None,
         };
         let mut rows = vec![{
             let mut m = HashMap::new();

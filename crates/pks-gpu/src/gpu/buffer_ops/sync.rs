@@ -14,12 +14,12 @@
 ///
 /// 提供 GpuContext 的 buffer 创建/上传/下载/销毁操作
 /// 以及通用的 GPU 命令录制和提交辅助方法
-use super::types::GpuContext;
+use crate::gpu::types::GpuContext;
 
 #[cfg(feature = "gpu")]
-use super::buffer_pool::PooledGpuBuffer;
+use crate::gpu::buffer_pool::PooledGpuBuffer;
 #[cfg(feature = "gpu")]
-use super::types::pooled_buffer_usage;
+use crate::gpu::types::pooled_buffer_usage;
 #[cfg(feature = "gpu")]
 use ash::vk;
 #[cfg(feature = "gpu")]
@@ -122,5 +122,4 @@ impl GpuContext {
                 .map_err(|e| format!("Failed to end command buffer: {}", e))
         }
     }
-}
 }

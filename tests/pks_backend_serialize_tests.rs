@@ -144,7 +144,7 @@ fn row_to_json_bytes_roundtrip() {
         key: 100,
         field_names: Arc::new(vec!["x".to_string(), "y".to_string()]),
         values: smallvec::smallvec![CompactValue::I64(10), CompactValue::I64(20)],
-    };
+     system_values: std::collections::HashMap::new()};
     let bytes = row_to_json_bytes(&row);
     assert!(!bytes.is_empty(), "序列化结果不应为空");
 
@@ -166,7 +166,7 @@ fn row_to_json_bytes_preserves_types() {
             CompactValue::Null,
             CompactValue::I64(-42),
         ],
-    };
+     system_values: std::collections::HashMap::new()};
     let bytes = row_to_json_bytes(&row);
     let decoded = deserialize_row_json(&bytes).expect("类型保留 round-trip 应成功");
     assert!(matches!(decoded.values[0], CompactValue::Bool(false)));
@@ -181,7 +181,7 @@ fn row_to_json_bytes_empty_values() {
         key: 0,
         field_names: Arc::new(Vec::new()),
         values: smallvec::smallvec![],
-    };
+     system_values: std::collections::HashMap::new()};
     let bytes = row_to_json_bytes(&row);
     assert!(!bytes.is_empty(), "即使空 values 也应产生 JSON 输出");
     let decoded = deserialize_row_json(&bytes).expect("空 values round-trip 应成功");
@@ -196,7 +196,7 @@ fn row_to_json_bytes_produces_new_format() {
         key: 1,
         field_names: Arc::new(vec!["col".to_string()]),
         values: smallvec::smallvec![CompactValue::I64(42)],
-    };
+     system_values: std::collections::HashMap::new()};
     let bytes = row_to_json_bytes(&row);
     let json_str = std::str::from_utf8(&bytes).expect("JSON 应为合法 UTF-8");
     assert!(
@@ -293,7 +293,7 @@ fn full_roundtrip_with_mixed_types() {
             CompactValue::F64(95.5),
             CompactValue::Bool(true),
         ],
-    };
+     system_values: std::collections::HashMap::new()};
     let bytes = row_to_json_bytes(&row);
     let decoded = deserialize_row_json(&bytes).expect("混合类型 round-trip 应成功");
 

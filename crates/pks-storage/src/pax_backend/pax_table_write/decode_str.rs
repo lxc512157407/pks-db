@@ -30,13 +30,19 @@ impl super::PaxTable {
                     acc.push(bytes);
                     *pos += len;
                 } else {
-                    if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                    if let Some(nb) = null_bitmaps
+                        .get_mut(field_idx)
+                        .and_then(|nb| nb.get_mut(row_idx))
+                    {
                         *nb = true;
                     }
                     acc.push(&[]);
                 }
             } else {
-                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                if let Some(nb) = null_bitmaps
+                    .get_mut(field_idx)
+                    .and_then(|nb| nb.get_mut(row_idx))
+                {
                     *nb = true;
                 }
                 acc.push(&[]);
@@ -52,16 +58,23 @@ impl super::PaxTable {
                 CompactValue::SmallStr(s) => acc.push(s.as_str().as_bytes()),
                 CompactValue::Json(val) => acc.push_string(val.to_string()),
                 _ => {
-                    if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                    if let Some(nb) = null_bitmaps
+                        .get_mut(field_idx)
+                        .and_then(|nb| nb.get_mut(row_idx))
+                    {
                         *nb = true;
                     }
                     acc.push(&[]);
                 }
             }
         } else {
-            if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+            if let Some(nb) = null_bitmaps
+                .get_mut(field_idx)
+                .and_then(|nb| nb.get_mut(row_idx))
+            {
                 *nb = true;
             }
             acc.push(&[]);
         }
-    }}
+    }
+}

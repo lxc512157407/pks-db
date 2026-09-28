@@ -14,12 +14,12 @@
 ///
 /// 提供 GpuContext 的 buffer 创建/上传/下载/销毁操作
 /// 以及通用的 GPU 命令录制和提交辅助方法
-use super::types::GpuContext;
+use crate::gpu::types::GpuContext;
 
 #[cfg(feature = "gpu")]
-use super::buffer_pool::PooledGpuBuffer;
+use crate::gpu::buffer_pool::PooledGpuBuffer;
 #[cfg(feature = "gpu")]
-use super::types::pooled_buffer_usage;
+use crate::gpu::types::pooled_buffer_usage;
 #[cfg(feature = "gpu")]
 use ash::vk;
 #[cfg(feature = "gpu")]
@@ -136,9 +136,4 @@ impl GpuContext {
             Ok(result)
         }
     }
-
-    /// 等待 fence（确保上一次 GPU 操作完成）
-    ///
-    /// 🟠-1 修复（审计报告 26）：原实现用 u64::MAX（~5840 亿年）无限超时，GPU
-    /// hang/TDR 会永久冻结整个进程。改为有限超时（5s = 5_000_000_000 ns），
 }

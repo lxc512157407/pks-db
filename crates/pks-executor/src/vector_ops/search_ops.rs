@@ -10,6 +10,8 @@ use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::vector::VectorId;
 use crate::storage::vector::transql::QueryFeatures;
+use pks_common::value::CompactValue;
+use serde_json::json;
 use std::sync::Arc;
 // VT1: 测量真实搜索延迟，用于 RL 反馈（替代之前的 1000/reward 近似）
 use std::time::Instant;
@@ -196,6 +198,23 @@ impl DsqpExecutor {
         });
 
         let mut data = build_search_results_raw(ranked_results, req.score_threshold, &store);
+
+        // AI 原生：with_vector 精确回读 —— 从耐久行 system_values 取原向量逐位回带
+        // （向量随行耐久落盘，重启重建后与该值完全一致；见 docs/design/vector-durability.md）。
+        if req.with_vector {
+            for row in data.iter_mut() {
+                if let Some(id) = row.get("_id").and_then(|v| v.as_i64()) {
+                    if let Ok(Some(r)) = self.storage.get(&req.table, id) {
+                        if let Some(CompactValue::Vector(v)) = r.system_values.get("$vector") {
+                            row.insert(
+                                "$vector".into(),
+                                json!(v.iter().map(|x| *x as f64).collect::<Vec<f64>>()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
 
         // RL 反馈：根据结果质量更新参数（recall 近似 = 有效结果数 / k）
         // M12 修复：之前用 data.len()（score_threshold 过滤 + 分页后的数量），

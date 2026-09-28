@@ -7,10 +7,7 @@ impl DsqpExecutor {
     /// - 毁灭集 = §3 D4 机制判定：delete 空 filters / drop_table / drop_view /
     ///   restore，以及 v1.5 危险集沿用（backup / vector_compact / dedup_vector），
     ///   全部走 IntentGate（S2 删除 check_dangerous_confirm 后唯一确认通道）
-    pub(crate) fn check_intent_gate(
-        &self,
-        req: &DsqpRequest,
-    ) -> PksResult<Option<DsqpResponse>> {
+    pub(crate) fn check_intent_gate(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         // v1.5 危险集沿用（D4「沿用现行危险集，全部改走闸门」）：
         // 这些操作无条件毁灭性（重写存储/覆盖库），不依赖 filters 判定。
         // F46 接线补洞：admin 通道的 backup/restore（Admin+action 形态）
@@ -181,7 +178,9 @@ impl DsqpExecutor {
             audit: Some(&audit_cb),
         };
         match self.intent_gate.check(&g, policy.as_ref()) {
-            crate::intent_gate::GateOutcome::Pass { intent_match_result } => {
+            crate::intent_gate::GateOutcome::Pass {
+                intent_match_result,
+            } => {
                 // S4：L1 判定随放行戳 thread_local 记录（stamp 与本调用同线程，
                 // intent_pass_stamp_for 在 else 分支立即读取）。
                 self.set_gate_match_result(intent_match_result);
@@ -229,7 +228,10 @@ impl DsqpExecutor {
     /// 外层响应返回（pending 挑战或拒绝），步骤零执行。
     ///
     /// 返回 None = 整链可执行（外层已过闸或步骤全非危险且非 enforce 表）。
-    pub(crate) fn intent_preflight_internal_chain(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
+    pub(crate) fn intent_preflight_internal_chain(
+        &self,
+        req: &DsqpRequest,
+    ) -> PksResult<Option<DsqpResponse>> {
         // 展开步骤集：(operation, table, filters 空?)
         let mut steps: Vec<(String, String, bool)> = Vec::new(); // (op_str, table, filters_empty)
         match req.operation {
@@ -292,9 +294,7 @@ impl DsqpExecutor {
                         .unwrap_or_default()
                         .as_secs();
                     crate::protocol::is_valid_why_label(w)
-                        && policy
-                            .as_ref()
-                            .is_some_and(|p| p.matches(Some(w), now))
+                        && policy.as_ref().is_some_and(|p| p.matches(Some(w), now))
                 })
                 .unwrap_or(false);
             if !why_ok {

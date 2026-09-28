@@ -11,15 +11,28 @@ mod backend_helper_more_tests {
         let e = EntityDef {
             table_name: "bh".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "v".into(), field_type: FieldType::F64, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "v".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
         b.create_table(&e).unwrap();
         for i in 0..50i64 {
-            b.insert_binary("bh", i, &[CompactValue::I64(i), CompactValue::F64(i as f64)])
-                .unwrap();
+            b.insert_binary(
+                "bh",
+                i,
+                &[CompactValue::I64(i), CompactValue::F64(i as f64)],
+            )
+            .unwrap();
         }
         b
     }
@@ -69,5 +82,54 @@ mod backend_helper_more_tests {
         // 全库轮转
         let total = b.rotate_all_hot_to_cold().unwrap();
         assert!(total >= n || total >= 0, "全库 ≥ 单表");
+    }
+
+    /// P1-S1（codeview 2026-09-27）：scan→cleanup 窗口内被并发重写的 key，
+    /// 清理必须跳过（新值只在 bitcask，删掉 = 丢更新，重启才回来）。
+    #[test]
+    fn rotate_cleanup_preserves_rewritten_after_scan() {
+        let b = backend_with_table();
+        // 1. 扫描（拿扫描时刻版本号）
+        let scanned = b.scan_raw_fmt_bitcask_with_ptr("bh").unwrap();
+        assert_eq!(scanned.len(), 50);
+        let scan_ptrs: std::collections::HashMap<i64, u64> =
+            scanned.iter().map(|(k, _, _, p)| (*k, *p)).collect();
+        let raw_rows: Vec<(i64, u8, Vec<u8>)> =
+            scanned.into_iter().map(|(k, f, v, _)| (k, f, v)).collect();
+
+        // 2. 窗口内并发重写 key=7（版本前进）
+        b.insert_binary("bh", 7, &[CompactValue::I64(7), CompactValue::F64(777.0)])
+            .unwrap();
+
+        // 3. 清理：key=7 必须跳过，其余 49 个 key 清掉
+        b.spawn_hot_region_cleanup("bh", &raw_rows, &scan_ptrs);
+
+        let remaining: std::collections::HashSet<i64> = b
+            .scan_raw_fmt_bitcask("bh")
+            .unwrap()
+            .iter()
+            .map(|(k, _, _)| *k)
+            .collect();
+        assert!(
+            remaining.contains(&7),
+            "scan 后被重写的 key 不得删除（P1-S1）"
+        );
+        assert_eq!(
+            remaining.len(),
+            1,
+            "其余 49 个已旋转 key 应被清理，实剩 {remaining:?}"
+        );
+
+        // 4. 被保留的 key 下轮 rotate 可正常重扫（版本一致后清理生效）
+        let scanned2 = b.scan_raw_fmt_bitcask_with_ptr("bh").unwrap();
+        let ptrs2: std::collections::HashMap<i64, u64> =
+            scanned2.iter().map(|(k, _, _, p)| (*k, *p)).collect();
+        let rows2: Vec<(i64, u8, Vec<u8>)> =
+            scanned2.into_iter().map(|(k, f, v, _)| (k, f, v)).collect();
+        b.spawn_hot_region_cleanup("bh", &rows2, &ptrs2);
+        assert!(
+            b.scan_raw_fmt_bitcask("bh").unwrap().is_empty(),
+            "版本一致后清理应生效"
+        );
     }
 }

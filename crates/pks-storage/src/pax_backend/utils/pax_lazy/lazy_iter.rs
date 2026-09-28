@@ -18,10 +18,9 @@ impl Iterator for LazyBlockIter {
             self.next += 1;
             match self.src.read_block(i, self.key_range) {
                 Ok(Some(b)) => return Some(Ok(b)),
-                Ok(None) => continue, // 剪枝跳块，看下一块
+                Ok(None) => continue,          // 剪枝跳块，看下一块
                 Err(e) => return Some(Err(e)), // 真错误上抛，不静默吞
             }
         }
     }
 }
-

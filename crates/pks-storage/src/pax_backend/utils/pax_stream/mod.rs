@@ -33,7 +33,7 @@ use crate::columnar_store::BLOCK_SIZE;
 use crate::pax_backend::pax_table::PaxTable;
 use pks_common::entity::EntityDef;
 
-use super::pax_io::{PAX_MAGIC, CompressionAlgo};
+use super::pax_io::{CompressionAlgo, PAX_MAGIC};
 use super::pax_io_v5::{write_header_v5, write_pax_block_v5};
 
 pub(crate) const PXI_MAGIC: &[u8; 4] = b"PXI1";
@@ -41,16 +41,16 @@ pub(crate) const PXI_VERSION: u32 = 2;
 pub(crate) const PAX_HEADER_SIZE: usize = 32;
 pub(crate) const PXS_MAGIC: u32 = 0x50585331;
 
-mod idx;
 mod finish;
+mod idx;
 mod writer;
 
+#[cfg(test)]
+mod b49_cluster_cap_tests;
 #[cfg(test)]
 mod pax_stream_r1_tests;
 #[cfg(test)]
 mod r26_idx_guards_tests;
-#[cfg(test)]
-mod b49_cluster_cap_tests;
 
-pub use idx::{read_pax_idx, read_pax_idx_blooms, read_pax_idx_stats, IdxColumnStats};
+pub use idx::{IdxColumnStats, read_pax_idx, read_pax_idx_blooms, read_pax_idx_stats};
 pub use writer::PaxStreamTableWriter;

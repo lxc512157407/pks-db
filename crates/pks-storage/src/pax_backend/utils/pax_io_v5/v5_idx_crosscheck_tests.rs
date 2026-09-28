@@ -4,17 +4,26 @@
 use super::*;
 use crate::pax_backend::pax_table::PaxTable;
 use crate::pax_backend::utils::pax_io::CompressionAlgo;
-use pks_format::pax::check_pairing;
 use crate::pax_backend::utils::pax_stream::PaxStreamTableWriter;
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use pks_common::value::CompactValue;
+use pks_format::pax::check_pairing;
 
 fn entity() -> EntityDef {
     EntityDef {
         table_name: "idx_xchk".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     }
@@ -28,9 +37,17 @@ fn v3_idx_written_by_stream_parses_in_pks_format() {
     let rows = 2500i64; // 3 块（1024/块）
 
     {
-        let mut w = PaxStreamTableWriter::create(&path, &entity(), rows as u64, CompressionAlgo::Zstd, true).unwrap();
+        let mut w = PaxStreamTableWriter::create(
+            &path,
+            &entity(),
+            rows as u64,
+            CompressionAlgo::Zstd,
+            true,
+        )
+        .unwrap();
         for i in 1..=rows {
-            w.push_row(i, serde_json::json!({"id": i, "name": format!("n{i}")})).unwrap();
+            w.push_row(i, serde_json::json!({"id": i, "name": format!("n{i}")}))
+                .unwrap();
         }
         w.finish().unwrap();
     }
@@ -52,7 +69,10 @@ fn v3_idx_written_by_stream_parses_in_pks_format() {
     // 基表对拍：offset 落在 .pax 内、block_len>0、key 范围一致
     let e = entity();
     for (i, entry) in ix.base_entries.iter().enumerate() {
-        assert!(entry.offset as usize >= 40 + (4 + 2) + (4 + 4), "基表 offset 应在列名节之后");
+        assert!(
+            entry.offset as usize >= 40 + (4 + 2) + (4 + 4),
+            "基表 offset 应在列名节之后"
+        );
         assert!(entry.block_len & 0x7FFF_FFFF > 0);
         assert!(!entry.overlaps, "流式物化新块恒不重叠");
         let rc_off = entry.offset as usize + 8;
@@ -90,7 +110,11 @@ fn v3_idx_written_by_stream_parses_in_pks_format() {
     assert_eq!(s.column_stats.len(), 2);
     assert_eq!(s.column_stats[0].entries.len(), 3);
     // id 列无 null，distinct=行数
-    let total_rows: u32 = s.column_stats[0].entries.iter().map(|(n, _)| n).sum::<u32>();
+    let total_rows: u32 = s.column_stats[0]
+        .entries
+        .iter()
+        .map(|(n, _)| n)
+        .sum::<u32>();
     assert_eq!(total_rows, 0, "id 列无 null");
     let total_distinct: u32 = s.column_stats[0].entries.iter().map(|(_, d)| d).sum();
     assert_eq!(total_distinct as i64, rows);

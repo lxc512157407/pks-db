@@ -91,7 +91,7 @@ mod mock_storage {
                     key: *k,
                     field_names: Arc::new(Vec::new()),
                     values: smallvec::smallvec![],
-                }).collect()
+                 system_values: std::collections::HashMap::new()}).collect()
             }).unwrap_or_default())
         }
         fn scan_projected(&self, table: &str, _: &[String]) -> PksResult<Vec<Row>> { self.scan(table) }
@@ -103,7 +103,7 @@ mod mock_storage {
             Ok(data.get(table).map(|t| {
                 t.keys().filter(|k| **k >= start && **k <= end).map(|k| Row {
                     key: *k, field_names: Arc::new(Vec::new()), values: smallvec::smallvec![],
-                }).collect()
+                 system_values: std::collections::HashMap::new()}).collect()
             }).unwrap_or_default())
         }
         fn count(&self, table: &str) -> PksResult<u64> {

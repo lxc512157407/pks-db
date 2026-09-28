@@ -258,6 +258,9 @@ mod dispatch_cov_tests;
 mod dispatch_m_cov_tests;
 
 #[cfg(test)]
+mod dispatch_read_gate_tests;
+
+#[cfg(test)]
 mod dispatch_validate_cov_tests;
 
 #[cfg(test)]

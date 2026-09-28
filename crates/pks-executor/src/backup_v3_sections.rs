@@ -427,7 +427,7 @@ mod v3_section_guard_tests {
             key: 1,
             field_names: Arc::new(names.iter().map(|s| s.to_string()).collect()),
             values: vals.into(),
-        };
+         system_values: std::collections::HashMap::new()};
         // 只有 content
         let row = mk(&["id", "content"], vec![CompactValue::I64(1), CompactValue::String("c".into())]);
         assert_eq!(DsqpExecutor::find_text_field(&row), Some("c"));

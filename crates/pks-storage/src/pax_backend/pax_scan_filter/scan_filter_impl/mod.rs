@@ -1,5 +1,5 @@
-use super::*;
 pub(super) use super::PaxTable;
+use super::*;
 mod planning;
 mod scan_kernels;
 

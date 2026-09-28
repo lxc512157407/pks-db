@@ -59,9 +59,14 @@ impl Drop for CryptoGuard {
 
 impl CryptoGuard {
     fn new_key_ring(key_version: u32, sm9_master: &Sm9MasterKey) -> BTreeMap<u32, [u8; 32]> {
+        // P1-X4：只登记当前版本槽，不重复插入 `0` 槽——此前 `key_version` 与 `0`
+        // 都指向同一 master_private，使"轮换"在初始化态看起来像假轮换（两槽同钥）。
+        // 旧数据（65 字节隐式 version=0 封装）只由 `from_seed`（其 key_version 本就为 0）
+        // 产生的 guard 处理；`new()` 产生的 guard（key_version=1）写入的封装都带显式
+        // version=1 头，无需 `0` 槽。移除冗余对后，rotate_key 真正产生"旧槽存旧钥 /
+        // 新槽存新钥"的不同密钥，轮换诚实。
         let mut key_ring = BTreeMap::new();
         key_ring.insert(key_version, sm9_master.master_private.to_bytes_be());
-        key_ring.insert(0, sm9_master.master_private.to_bytes_be());
         key_ring
     }
 

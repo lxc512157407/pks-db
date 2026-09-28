@@ -43,7 +43,7 @@ fn pax_parallel_scan_blocks_collects_all_rows() {
             key: i as i64,
             field_names: Arc::new(vec!["id".to_string()]),
             values: smallvec::smallvec![CompactValue::I64(i as i64)],
-        }]
+         system_values: std::collections::HashMap::new()}]
     });
 
     // Assert

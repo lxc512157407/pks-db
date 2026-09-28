@@ -135,7 +135,7 @@ mod range_scan_tests {
                     CompactValue::I64(i),
                     CompactValue::String(format!("v{}", i)),
                 ].into(),
-            };
+             system_values: std::collections::HashMap::new()};
             backend.insert_row_impl(&table, &row).unwrap();
         }
 

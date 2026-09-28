@@ -36,29 +36,42 @@ impl PaxBackend {
         let epoch_start = self.table_epochs.get(table).map(|e| *e).unwrap_or(0);
         // B48 尾校验闭包：注册前纪元已变 = 表经历 DROP/重建 → 本轮旋转产物
         // 属旧世界，全部作废（数据仍在 bitcask 墓碑清理链上，丢弃安全）
-        let epoch_intact = |start: u64| -> bool {
-            self.table_epochs.get(table).map(|e| *e).unwrap_or(0) == start
-        };
+        let epoch_intact =
+            |start: u64| -> bool { self.table_epochs.get(table).map(|e| *e).unwrap_or(0) == start };
 
-        // 1. 扫描原始二进制（带格式标识，含 fallback 路径兼容 in-memory）
-        let raw_rows = self.scan_raw_fmt_bitcask(table)?;
-        if raw_rows.is_empty() {
+        // 1. 扫描原始二进制（带格式标识 + 每条记录扫描时刻的 record_ptr，
+        //    P1-S1：ptr 即版本号，清理阶段凭它识别"scan 后被并发重写"的 key）
+        let scanned = self.scan_raw_fmt_bitcask_with_ptr(table)?;
+        if scanned.is_empty() {
             return Ok(0);
         }
-        let count = raw_rows.len();
+        let count = scanned.len();
+        let scan_ptrs: std::collections::HashMap<i64, u64> =
+            scanned.iter().map(|(k, _, _, p)| (*k, *p)).collect();
+        let raw_rows: Vec<(i64, u8, Vec<u8>)> =
+            scanned.into_iter().map(|(k, f, v, _)| (k, f, v)).collect();
         if std::env::var("B48_PROBE").is_ok() {
             let mut mn = i64::MAX;
             let mut mx = i64::MIN;
             for (k, _, _) in &raw_rows {
-                if *k < mn { mn = *k; }
-                if *k > mx { mx = *k; }
+                if *k < mn {
+                    mn = *k;
+                }
+                if *k > mx {
+                    mx = *k;
+                }
             }
-            eprintln!("B48-PROBE rotate-scan table={table} rows={count} key_range=[{mn},{mx}] hashview={}", pks_common::storage_backend::StorageBackend::count(&self.bitcask, table).unwrap_or(0));
+            eprintln!(
+                "B48-PROBE rotate-scan table={table} rows={count} key_range=[{mn},{mx}] hashview={}",
+                pks_common::storage_backend::StorageBackend::count(&self.bitcask, table)
+                    .unwrap_or(0)
+            );
         }
 
         // 1.5 投机列拼装消费：尝试用预拼好的 blocks 跳过 V2/V3 处理
         //    集合校验：keys(投机器) == keys(热区) → 命中白捡；不等 → 丢弃回退
-        let raw_keys: std::collections::HashSet<i64> = raw_rows.iter().map(|(k, _, _)| *k).collect();
+        let raw_keys: std::collections::HashSet<i64> =
+            raw_rows.iter().map(|(k, _, _)| *k).collect();
         if let Some((mut spec_blocks, staging)) = self.speculative_columns.take(table) {
             let spec_keys: std::collections::HashSet<i64> = spec_blocks
                 .iter()
@@ -101,7 +114,7 @@ impl PaxBackend {
                 t.register_blocks_batch(spec_blocks);
                 drop(t);
                 // 热区清理（命中路径同样要清理 bitcask 热区行）
-                self.spawn_hot_region_cleanup(table, &raw_rows);
+                self.spawn_hot_region_cleanup(table, &raw_rows, &scan_ptrs);
                 return Ok(count);
             }
             // 集合不等：投机器数据失效，丢弃走原路径（死时间产物，不亏）
@@ -127,36 +140,70 @@ impl PaxBackend {
 
         // 3. 异步清理 bitcask 热区（P5: rayon 线程池替代每次 thread::spawn）
         //    A4 修复 🔴 删除竞态：跳过有活跃 reader 的 key（ref_count > 0）
-        self.spawn_hot_region_cleanup(table, &raw_rows);
+        self.spawn_hot_region_cleanup(table, &raw_rows, &scan_ptrs);
 
         Ok(count)
     }
     /// 异步清理 bitcask 热区已旋转的 key（P5: rayon 线程池替代每次 thread::spawn）。
     ///
     /// A4 修复 🔴 删除竞态：跳过有活跃 reader 的 key（ref_count > 0）。
-    pub(crate) fn spawn_hot_region_cleanup(&self, table: &str, raw_rows: &[(i64, u8, Vec<u8>)]) {
+    ///
+    /// P1-S1（codeview 2026-09-27）🔴 丢更新竞态修复：scan→cleanup 窗口内被
+    /// 并发重写的 key **不删**——旧值已随本轮 rotate 进 pax，但新值只在
+    /// bitcask，删掉即丢更新（重启 replay 才回来）。`scan_ptrs` 是扫描时刻
+    /// 的 record_ptr（append-only 下即版本号）：先版本预检（保住 hot_region
+    /// 元数据，下轮重试），删除用 `remove_if_ptr` 的 CAS 兜底残余窗口。
+    pub(crate) fn spawn_hot_region_cleanup(
+        &self,
+        table: &str,
+        raw_rows: &[(i64, u8, Vec<u8>)],
+        scan_ptrs: &std::collections::HashMap<i64, u64>,
+    ) {
         let table_name = table.to_string();
 
-        // ref_count == 0 才安全删除；>0 跳过（有 reader 在用）
+        // 热度信号（ref_count 热度计数）**不**作为清理闸门——见 `key_safe_to_delete`。
+        // 旋转（hot→cold）是「刻意冷却」，刚写入/刚访问的 key 本就是热区，旋转后其
+        // bitcask 热行必须清理（pax 冷副本为权威）。防丢更新护栏是下方 P1-S1 版本号 CAS。
+        // P1-S1：扫描时刻版本仍一致（ptr 未变）才删——版本已变的 key 保留
+        // 元数据与数据，下轮 rotate 重新扫描处理。
         let delete_keys: Vec<i64> = raw_rows
             .iter()
             .map(|(k, _, _)| *k)
             .filter(|&k| self.key_safe_to_delete(&table_name, k))
+            .filter(|&k| {
+                let expected = scan_ptrs.get(&k).copied();
+                let unchanged = expected.is_some()
+                    && self
+                        .bitcask
+                        .engine
+                        .current_ptr(&table_name, &k.to_le_bytes())
+                        == expected;
+                if !unchanged {
+                    tracing::debug!(
+                        table = %table_name, key = k,
+                        "rotate cleanup skipped: key rewritten after scan (P1-S1 version re-check)"
+                    );
+                }
+                unchanged
+            })
             .collect();
         let key_count = delete_keys.len();
         if key_count == 0 {
-            tracing::debug!("table {table_name}: all keys have active readers, skipping this rotate");
+            tracing::debug!(
+                "table {table_name}: all keys still hot, skipping this rotate"
+            );
             return;
         }
         tracing::debug!("async delete: table {table_name} has {key_count} keys to clean");
 
         // 清理已旋转 key 的热区元数据
-        // TOCTOU 安全：try_remove_if_no_readers 在同一个 write lock 内检查 ref_count + 删除，
-        // 消除 has_readers 检查到 remove 之间的竞态窗口。
-        // 如果 reader 在此期间 acquire 了（ref>0），跳过删除，下次 rotate 再处理。
+        // 旋转 = 刻意的「热→冷」：先 cool_down（热度归零，与 TTL 到期同语义），
+        // 再 try_remove_if_cooled（同一 write lock 内判热度+删除，TOCTOU 安全）。
+        // 若窗口内被并发访问重新 heat_up（ref>0），跳过删除、下轮 rotate 重试。
         let mut actually_deleted = Vec::new();
         for &k in &delete_keys {
-            if self.hot_region.try_remove_if_no_readers(&table_name, k) {
+            self.hot_region.cool_down(&table_name, k);
+            if self.hot_region.try_remove_if_cooled(&table_name, k) {
                 actually_deleted.push(k);
             }
         }
@@ -165,7 +212,7 @@ impl PaxBackend {
         // 审计 AUDIT-2026-08-10-BATCH5-1.2：异步删除热区数据失败产生孤儿
         // 状态：⚠️ 已确认（低概率）
         // 原因：rayon::spawn 内执行 engine.remove，catch_unwind 只捕获 panic，
-        //       普通 IO 错误被忽略。但 try_remove_if_no_readers 已从 hot_region
+        //       普通 IO 错误被忽略。但 try_remove_if_cooled 已从 hot_region
         //       移除元数据，若 remove 失败则 bitcask 残留孤儿数据。
         // 修复方向：当前 bitcask remove IO 错误概率极低；如需强一致，可改为同步删除
         //       或增加后台重试队列。
@@ -180,26 +227,49 @@ impl PaxBackend {
         // remove 幂等（index.get 前置），失败仅 warn 留痕（原异步版吞错面等价，
         // 但窗口从"不确定"变"零"）。reader 活跃跳过的 key 保持原语义（下轮再清）。
         let mut failed = 0u32;
+        let mut stale_skipped = 0u32;
         for key in delete_keys {
-            if let Err(e) = engine.remove(&table_name, &key.to_le_bytes()) {
-                failed += 1;
-                tracing::warn!(table = %table_name, key, error = %e, "rotate cleanup remove failed");
+            // P1-S1：带版本号的条件删除。预检后仍有极小窗口（并发 insert 抢在
+            // remove_if_ptr 前），CAS 失败返回 Ok(false)——新值原样保留，
+            // 下轮 rotate 重扫。版本一致才落墓碑删除。
+            let expected = scan_ptrs.get(&key).copied().unwrap_or(u64::MAX);
+            match engine.remove_if_ptr(&table_name, &key.to_le_bytes(), expected) {
+                Ok(true) => {}
+                Ok(false) => {
+                    stale_skipped += 1;
+                    tracing::debug!(table = %table_name, key, "rotate cleanup CAS skip: version changed");
+                }
+                Err(e) => {
+                    failed += 1;
+                    tracing::warn!(table = %table_name, key, error = %e, "rotate cleanup remove failed");
+                }
             }
+        }
+        if stale_skipped > 0 {
+            tracing::debug!(table = %table_name, stale_skipped, "rotate cleanup 跳过 scan 后被重写的 key（下轮 rotate 处理）");
         }
         if failed > 0 {
             tracing::warn!(table = %table_name, failed, "rotate cleanup 部分失败（journal append 错误？）——残留 key 将被下轮 rotate 或 DROP 清理");
         }
     }
-    /// key 是否可安全删除：无活跃 reader（ref_count == 0）才安全，否则跳过并记日志。
-    pub(crate) fn key_safe_to_delete(&self, table_name: &str, k: i64) -> bool {
-        let safe = !self.hot_region.has_readers(table_name, k);
-        if !safe {
-            tracing::debug!(
-                table = %table_name, key = k,
-                "rotate skipped keys with active readers (ref+TTL protection)"
-            );
-        }
-        safe
+    /// key 是否可安全删除（清理闸门）。
+    ///
+    /// **注意（P1-S3 接活后的关键修正）**：热度计数（ref_count）**不是**清理闸门。
+    /// rotate 本身就是「刻意的熱→冷」动作——刚写入/刚访问的 key 必然处于热区，
+    /// 一旦被旋转到 pax 列存，其 bitcask 热行**必须**清理（pax 冷副本才是权威，
+    /// 留着只会让"rotate 完成 ≠ 热区清空"、DROP 撞窗口产生幽灵行）。
+    ///
+    /// 真正的防丢更新护栏是 `remove_if_ptr` 的版本号 CAS（调用方先做 P1-S1 版本预检，
+    /// 扫描后被并发重写的 key 版本号已变 → CAS 失败 → 跳过，下轮重试）。该 CAS 已能
+    /// 完整覆盖"scan→cleanup 窗口内被重写"的竞态，无需再叠加热度闸门。
+    ///
+    /// 历史：旧 `has_readers`（ref_count 作读者钉住）因生产路径零调用恒为 false，本是
+    /// 死闸门；P1-S3 把 ref_count 接活为热度计数后，若在此用它当闸门，会让每个刚写入
+    /// 的热 key 都无法清理（回归测试 `rotate_cleanup_preserves_rewritten_after_scan`
+    /// 即因此由"删 49 留 1"退化为"一个都不删"）。故此处恒返回安全，热度闸门在
+    /// 后台 TTL 扫描（`collect_evictable`）侧生效，与清理路径解耦。
+    pub(crate) fn key_safe_to_delete(&self, _table_name: &str, _k: i64) -> bool {
+        true
     }
     /// 旋转所有表的热区数据到列存（后台 TTL 扫描用，受 is_table_hot 守卫）
     pub fn rotate_all_hot_to_cold(&self) -> PksResult<usize> {
@@ -221,12 +291,12 @@ impl PaxBackend {
         }
         Ok(total)
     }
-/// 将扫描到的原始二进制行按格式标识分离为 (V2, V3, fallback) 三组。
+    /// 将扫描到的原始二进制行按格式标识分离为 (V2, V3, fallback) 三组。
     ///
     /// V2/V3 行携带 payload 切片引用，fallback 行仅记录 key（走自描述旧路径）。
     /// 复杂度来自 V2/V3/fallback 三路分支，拆分会打散并行构建逻辑。
-#[allow(clippy::cognitive_complexity, clippy::type_complexity)]
-pub(crate) fn split_raw_rows_by_fmt(
+    #[allow(clippy::cognitive_complexity, clippy::type_complexity)]
+    pub(crate) fn split_raw_rows_by_fmt(
         raw_rows: &[(i64, u8, Vec<u8>)],
         format_v2: u8,
     ) -> (Vec<(i64, &[u8])>, Vec<(i64, &[u8])>, Vec<i64>) {

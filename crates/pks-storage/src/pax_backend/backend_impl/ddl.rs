@@ -8,17 +8,16 @@
 
 use super::super::backend_helpers::{apply_atomic_column_update, compact_values_to_map};
 use super::super::*;
+use pks_common::backend_utils::Transaction;
 use pks_common::entity::EntityDef;
 use pks_common::error::PksError;
+use pks_common::storage_backend::StorageBackend;
 use pks_common::value::{CompactValue, Row};
-use pks_common::storage_backend::{StorageBackend};
-use pks_common::backend_utils::{Transaction};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
 impl PaxBackend {
-
     pub(crate) fn as_any__shell(&self) -> &dyn std::any::Any {
         self
     }
@@ -36,7 +35,8 @@ impl PaxBackend {
                     if p.extension().and_then(|e| e.to_str()) == Some("json")
                         && let Some(table_name) = p.file_stem().and_then(|s| s.to_str())
                         && let Ok(json) = std::fs::read_to_string(&p)
-                        && let Ok(entity) = serde_json::from_str::<pks_common::entity::EntityDef>(&json)
+                        && let Ok(entity) =
+                            serde_json::from_str::<pks_common::entity::EntityDef>(&json)
                     {
                         eg.insert(table_name.to_string(), entity);
                     }
@@ -112,7 +112,10 @@ impl PaxBackend {
         // B48（BATCH-47 🔴-3）：表纪元递增——同表名的 DROP/重建循环由此推进
         // 纪元，rotate 关键段首尾校验不一致即丢弃旋转产物（防旧行进新表）
         {
-            let mut e = self.table_epochs.entry(entity.table_name.clone()).or_insert(0);
+            let mut e = self
+                .table_epochs
+                .entry(entity.table_name.clone())
+                .or_insert(0);
             *e += 1;
         }
         // 注册到 entity_graph（PAX backend 层也需要维护 entity 注册表）
@@ -154,7 +157,10 @@ impl PaxBackend {
         {
             let leftover = self.scan_raw_fmt_bitcask(table).unwrap_or_default();
             if std::env::var("B48_PROBE").is_ok() {
-                eprintln!("B48-PROBE drop-recheck table={table} leftover={}", leftover.len());
+                eprintln!(
+                    "B48-PROBE drop-recheck table={table} leftover={}",
+                    leftover.len()
+                );
             }
             if !leftover.is_empty() {
                 tracing::warn!(
@@ -247,7 +253,12 @@ impl PaxBackend {
         Ok(())
     }
 
-    pub(crate) fn alter_rename_column__shell(&self, table: &str, old: &str, new: &str) -> PksResult<()> {
+    pub(crate) fn alter_rename_column__shell(
+        &self,
+        table: &str,
+        old: &str,
+        new: &str,
+    ) -> PksResult<()> {
         let table_arc = self
             .tables
             .get(table)
@@ -279,7 +290,10 @@ impl PaxBackend {
         Ok(())
     }
 
-    pub(crate) fn inject_entity_graph__shell(&self, entity_graph: Arc<dashmap::DashMap<String, EntityDef>>) {
+    pub(crate) fn inject_entity_graph__shell(
+        &self,
+        entity_graph: Arc<dashmap::DashMap<String, EntityDef>>,
+    ) {
         *self.entity_graph.write() = entity_graph;
     }
 

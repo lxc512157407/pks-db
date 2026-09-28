@@ -1,24 +1,24 @@
 //! 热区条目元数据（自 hot_region.rs 1:1 下沉）：HotEntryMeta + now_ms。
 
-//! 热区 ref+TTL 核心机制 + 学习率预测
+//! 热区 热度+TTL 核心机制 + 学习率预测
 //!
 //! ## 设计目标
 //!
-//! 替代 MVCC 版本链，用更简单的 ref+TTL 实现冷热自动分离：
-//! - 读写不互斥（读只 +1 ref，写只 append 新版本）
-//! - TTL 到期 + ref==0 → 自动旋转到冷区（pax 列存）
+//! 替代 MVCC 版本链，用更简单的 热度+TTL 实现冷热自动分离：
+//! - `ref_count` 是**访问热度计数（heat）**：读/写访问 `heat_up` 加一加热成热点，
+//!   TTL 到期经 `cool_down` 减一冷却成冷区（归零）。
+//! - TTL 到期 + 热度==0 → 自动旋转到冷区（pax 列存）
 //! - 冷→热自动提升（读 miss 冷区 → 拉回热区）
 //! - 学习率 EWMA 预测访问频率，自适应调整 TTL
 //!
 //! ## 核心数据结构
 //!
-//! - `HotEntryMeta`：per-key 元数据（ref_count + expires_at + EWMA freq）
+//! - `HotEntryMeta`：per-key 元数据（ref_count=热度 + expires_at + EWMA freq）
 //! - `HeatPredictor`：per-table 学习率预测器（动态 TTL + 淘汰统计）
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-
 
 // ─── 常量 ──────────────────────────────────────────────────────
 
@@ -63,7 +63,8 @@ pub fn now_ms() -> u64 {
 ///
 /// **线程安全**：所有字段都是 Atomic，可并发更新无需加锁。
 pub struct HotEntryMeta {
-    /// 引用计数：reader 持有时 +1，释放时 -1。>0 时不可淘汰。
+    /// 访问热度计数（heat）：读/写访问经 `heat_up` 加一标记热点（ref≥1），
+    /// TTL 到期经 `cool_down` 减一冷却成冷区（ref==0）。==0 视为冷区，可旋转到 pax 列存。
     pub(crate) ref_count: AtomicU32,
     /// TTL 过期时间戳（epoch ms）。到期且 ref==0 时可旋转到冷区。
     pub(crate) expires_at: AtomicU64,
@@ -103,24 +104,34 @@ impl HotEntryMeta {
         }
     }
 
-    /// reader 获取引用（ref_count +1）
-    pub fn acquire(&self) {
-        self.ref_count.fetch_add(1, Ordering::AcqRel);
+    /// 访问加一 → 加热成热点（ref 设为 ≥1）。
+    ///
+    /// 读/写访问路径均调用此方法：读经 `HotRegionManager::touch`，写经 `register`。
+    /// 用 `fetch_max(1)` 实现：冷区(0)→热点(1)，已是热点(1)保持不变。
+    pub fn heat_up(&self) {
+        self.ref_count.fetch_max(1, Ordering::AcqRel);
     }
 
-    /// reader 释放引用（ref_count -1）
-    pub fn release(&self) {
-        // saturating_sub 语义：不会下溢到 u32::MAX
-        let _ = self
-            .ref_count
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
-                Some(v.saturating_sub(1))
-            });
+    /// TTL 到期/衰减 → 冷却成冷区（ref 归零）。
+    ///
+    /// 后台 TTL 扫描（`collect_evictable`）对过期条目调用：一旦 TTL 窗口内无访问，
+    /// 热度归零，条目变为可淘汰（旋转到 pax 列存）。
+    ///
+    /// 注：原子 `store` 不支持 `AcqRel`（仅 RMW 可），用 `Release` 即可——它语义上
+    /// 与 `heat_up` 的 `fetch_max` 配对：写热度归零，读侧 `is_hot`/`ref_count` 用
+    /// `Acquire` 读，构成 release/acquire 同步，保证后续旋转读取到一致状态。
+    pub fn cool_down(&self) {
+        self.ref_count.store(0, Ordering::Release);
     }
 
-    /// 当前引用计数
+    /// 当前热度计数
     pub fn ref_count(&self) -> u32 {
         self.ref_count.load(Ordering::Acquire)
+    }
+
+    /// 是否仍是热点（ref > 0）
+    pub fn is_hot(&self) -> bool {
+        self.ref_count.load(Ordering::Acquire) > 0
     }
 
     /// 记录一次访问：更新 EWMA 频率 + 刷新 TTL + 更新 last_access
@@ -145,7 +156,7 @@ impl HotEntryMeta {
         now_ms() > self.expires_at.load(Ordering::Acquire)
     }
 
-    /// 是否可安全淘汰：ref==0 且已过期
+    /// 是否可安全淘汰：热度==0 且已过期
     pub fn is_evictable(&self) -> bool {
         self.ref_count() == 0 && self.is_expired()
     }

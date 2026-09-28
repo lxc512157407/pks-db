@@ -17,8 +17,7 @@ use std::sync::Arc;
 
 use memmap2::Mmap;
 
-
-use super::pax_stream::{read_pax_idx, read_pax_idx_blooms, read_pax_idx_stats, IdxColumnStats};
+use super::pax_stream::{IdxColumnStats, read_pax_idx, read_pax_idx_blooms, read_pax_idx_stats};
 use crate::pax_backend::pax_blocks::PaxBlock;
 use pks_common::entity::EntityDef;
 
@@ -40,6 +39,6 @@ pub use lazy_iter::*;
 pub use lazy_source::*;
 
 #[cfg(test)]
-mod coverage_tests;
-#[cfg(test)]
 mod bloom_prune_tests;
+#[cfg(test)]
+mod coverage_tests;

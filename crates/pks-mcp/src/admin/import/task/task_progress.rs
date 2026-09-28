@@ -1,8 +1,8 @@
 //! 任务进度与恢复（自 task.rs 1:1 下沉）：SSE 进度流 + resume。
 
-use super::BoxRes;
-use super::foreign::parse_query_params;
-use super::upload::parse_body;
+use crate::admin::import::BoxRes;
+use crate::admin::import::foreign::parse_query_params;
+use crate::admin::import::upload::parse_body;
 use crate::admin::{err, ok};
 use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
@@ -138,7 +138,7 @@ pub async fn handle_task_progress_sse(
 ///   重新注册临时外部表，再 `execute_import`（内部按 `start_offset = last_offset` 续传）。
 /// - **数据库模式**：连接凭据不落盘（安全），无法静默重建外部表注册——
 ///   返回 409，提示用户重新发起导入（`execute_import` 会用现有 `last_offset` 续传）。
-async fn resume_migration_task(task_id: &str, server: &McpServer) -> BoxRes {
+pub(super) async fn resume_migration_task(task_id: &str, server: &McpServer) -> BoxRes {
     use crate::datafusion::{TaskStatus, get_task, update_task_status};
 
     let task = match get_task(&server.db, task_id) {

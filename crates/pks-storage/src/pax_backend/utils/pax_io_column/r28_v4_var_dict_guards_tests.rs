@@ -90,10 +90,18 @@ fn r28_var_guards() {
     // frame_len 非法（0）
     let mut f = v4_var_frame(2, PHYS_STR, &validity, &[0, 0, 0], b"");
     f[8..12].copy_from_slice(&0u32.to_le_bytes());
-    assert!(read_err(&f, "frame_len=0").to_string().contains("frame_len invalid"));
+    assert!(
+        read_err(&f, "frame_len=0")
+            .to_string()
+            .contains("frame_len invalid")
+    );
     // offsets 尺寸失配：n=3 需 16B 只给 8B
     let f = v4_var_frame(3, PHYS_STR, &validity, &[0; 8], b"abc");
-    assert!(read_err(&f, "offsets 失配").to_string().contains("offsets size mismatch"));
+    assert!(
+        read_err(&f, "offsets 失配")
+            .to_string()
+            .contains("offsets size mismatch")
+    );
     // from_raw 不变量：cumsum 后尾偏移 6 ≠ bytes.len 1（消息在 from_raw 内部）
     let mut off = Vec::new();
     for d in [0u32, 5, 1] {
@@ -101,7 +109,9 @@ fn r28_var_guards() {
     }
     let f = v4_var_frame(2, PHYS_STR, &validity, &off, b"x");
     assert!(
-        read_err(&f, "不变量").to_string().contains("不变量校验失败"),
+        read_err(&f, "不变量")
+            .to_string()
+            .contains("不变量校验失败"),
         "实际消息见上"
     );
     // 未知 phys（变长只认 STR/BYTES）——内容合法，只错 phys 位
@@ -110,7 +120,11 @@ fn r28_var_guards() {
         off1.extend_from_slice(&d.to_le_bytes());
     }
     let f = v4_var_frame(1, PHYS_I64, &validity, &off1, b"q");
-    assert!(read_err(&f, "未知 phys").to_string().contains("v4 var unknown phys"));
+    assert!(
+        read_err(&f, "未知 phys")
+            .to_string()
+            .contains("v4 var unknown phys")
+    );
 }
 
 /// v4-dict 往返（null 行码位占位）+ skip。
@@ -146,47 +160,81 @@ fn r28_dict_guards() {
     let validity = [0u8; 1];
     // 码本 <4B
     let f = v4_dict_frame(1, PHYS_STR, &validity, &[1, 2, 3], &[0]);
-    assert!(read_err(&f, "码本过短").to_string().contains("codebook too short"));
+    assert!(
+        read_err(&f, "码本过短")
+            .to_string()
+            .contains("codebook too short")
+    );
     // distinct=0：v1.13 合法化（全 null 串列 try_dict_raw 可产出——nation.pax
     // 迁移对拍实证写读不一致后放宽）。全 null 列 validity 应全 1
     //（原构造 validity 全 0 = 非 null 行却无码本 = 非法组合）
     let mut cb = 0u32.to_le_bytes().to_vec();
     let all_null_validity = [0b1u8; 1];
     let f = v4_dict_frame(1, PHYS_STR, &all_null_validity, &cb, &[0]);
-    assert!(crate::pax_backend::utils::pax_io_column::read_column_block_from_slice(&f).is_ok(),
-        "distinct=0（全 null 列）应合法");
+    assert!(
+        crate::pax_backend::utils::pax_io_column::read_column_block_from_slice(&f).is_ok(),
+        "distinct=0（全 null 列）应合法"
+    );
     // distinct=257
     cb.clear();
     cb.extend_from_slice(&257u32.to_le_bytes());
     let f = v4_dict_frame(1, PHYS_STR, &validity, &cb, &[0]);
-    assert!(read_err(&f, "distinct=257").to_string().contains("distinct out of range"));
+    assert!(
+        read_err(&f, "distinct=257")
+            .to_string()
+            .contains("distinct out of range")
+    );
     // 条目头截断（distinct=1 但 len 字段缺失）
     cb.clear();
     cb.extend_from_slice(&1u32.to_le_bytes());
     let f = v4_dict_frame(1, PHYS_STR, &validity, &cb, &[0]);
-    assert!(read_err(&f, "条目头截断").to_string().contains("entry header truncated"));
+    assert!(
+        read_err(&f, "条目头截断")
+            .to_string()
+            .contains("entry header truncated")
+    );
     // 条目过长（len > 1<<24）
     cb.extend_from_slice(&(0x200_0000u32).to_le_bytes());
     let f = v4_dict_frame(1, PHYS_STR, &validity, &cb, &[0]);
-    assert!(read_err(&f, "条目过长").to_string().contains("entry too long"));
+    assert!(
+        read_err(&f, "条目过长")
+            .to_string()
+            .contains("entry too long")
+    );
     // 条目截断（len=5 只给 2B）
     cb.truncate(4);
     cb.extend_from_slice(&5u32.to_le_bytes());
     cb.extend_from_slice(b"ab");
     let f = v4_dict_frame(1, PHYS_STR, &validity, &cb, &[0]);
-    assert!(read_err(&f, "条目截断").to_string().contains("entry truncated"));
+    assert!(
+        read_err(&f, "条目截断")
+            .to_string()
+            .contains("entry truncated")
+    );
     // 合法码本 + 码流尺寸失配
     cb.truncate(4);
     cb.extend_from_slice(&1u32.to_le_bytes());
     cb.extend_from_slice(b"z");
     let f = v4_dict_frame(2, PHYS_STR, &validity, &cb, &[0]); // n=2 codes 只有 1
-    assert!(read_err(&f, "码流失配").to_string().contains("codes size mismatch"));
+    assert!(
+        read_err(&f, "码流失配")
+            .to_string()
+            .contains("codes size mismatch")
+    );
     // 码越界（code=9，distinct=1）
     let f = v4_dict_frame(1, PHYS_STR, &validity, &cb, &[9]);
-    assert!(read_err(&f, "码越界").to_string().contains("code out of range"));
+    assert!(
+        read_err(&f, "码越界")
+            .to_string()
+            .contains("code out of range")
+    );
     // 未知 phys（dict 只认 STR）
     let f = v4_dict_frame(1, PHYS_BYTES, &validity, &cb, &[0]);
-    assert!(read_err(&f, "未知 phys").to_string().contains("v4 dict unknown phys"));
+    assert!(
+        read_err(&f, "未知 phys")
+            .to_string()
+            .contains("v4 dict unknown phys")
+    );
 }
 
 /// region is_comp 非法值 → read_region Err（508-526 对位臂）。

@@ -22,7 +22,7 @@ use sqlparser::ast::Statement;
 
 use super::{err, ok};
 
-fn export_batches(
+pub(crate) fn export_batches(
     batches: &[datafusion::arrow::record_batch::RecordBatch],
     format: &str,
     table_name: &str,
@@ -246,7 +246,7 @@ fn sanitize_sheet_name(name: &str) -> String {
 }
 
 /// 格式对应的文件扩展名。
-fn file_ext(format: &str) -> &'static str {
+pub(crate) fn file_ext(format: &str) -> &'static str {
     match format.to_lowercase().as_str() {
         "csv" => "csv",
         "json" | "ndjson" => "json",
@@ -259,7 +259,7 @@ fn file_ext(format: &str) -> &'static str {
 // ===== 审计辅助函数（Plan3 九）=====
 
 /// 记录导出操作的审计日志（post-commit，容错模式）。
-fn audit_export(server: &McpServer, table: &str, format: &str, result: &str, rows: u64) {
+pub(crate) fn audit_export(server: &McpServer, table: &str, format: &str, result: &str, rows: u64) {
     use crate::protocol::audit_log::AuditInput;
     let mut filters = std::collections::HashMap::new();
     filters.insert("format".into(), json!(format));

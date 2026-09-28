@@ -32,7 +32,7 @@ use std::collections::HashMap;
 #[derive(Debug, Clone)]
 pub enum PendingWrite {
     /// 插入新行（key 不存在）
-    Insert {
+    Insert  {
         key: i64,
         values: HashMap<String, Value>,
         /// H5 修复：语句期的 req.ttl 随缓冲携带——TTL 只在自动提交路径注册
@@ -40,7 +40,7 @@ pub enum PendingWrite {
         /// 事务 insert 带 ttl 的行落盘后永不过期。None = 语句未指定。
         /// 后写覆盖语义：同 key 再缓冲时以最新操作为准（Insert 覆盖 Insert）。
         ttl_secs: Option<u64>,
-    },
+},
     /// 更新已有行（部分字段覆盖或整体替换）
     Update {
         #[allow(dead_code)] // key 由 pending HashMap 的键承载；变体内保留作自描述
@@ -147,20 +147,20 @@ mod tests {
         // Insert key=1
         t.pending.insert(
             1,
-            PendingWrite::Insert {
+            PendingWrite::Insert  {
                 key: 1,
                 values: HashMap::from([("balance".into(), Value::from(100))]),
                 ttl_secs: None,
-            },
+},
         );
         // Update key=1（覆盖 insert）
         t.pending.insert(
             1,
-            PendingWrite::Update {
+            PendingWrite::Update  {
                 key: 1,
                 values: HashMap::from([("balance".into(), Value::from(50))]),
                 put_mode: false,
-            },
+},
         );
 
         assert_eq!(t.pending.len(), 1, "同 key 去重，只保留最新操作");
@@ -174,7 +174,8 @@ mod tests {
     fn workspace_delete_marks_key() {
         let mut ws = TxnWorkspace::new();
         let t = ws.table_mut("accounts");
-        t.pending.insert(1, PendingWrite::Delete { key: 1 });
+        t.pending.insert(1, PendingWrite::Delete  { key: 1,
+});
         assert!(t.is_deleted(1));
         assert!(!t.is_deleted(2));
     }
@@ -189,7 +190,7 @@ mod tests {
             key: 1,
             field_names: std::sync::Arc::new(vec!["balance".into()]),
             values: smallvec::smallvec![crate::storage::pks_backend::types::CompactValue::I64(100)],
-        };
+         system_values: std::collections::HashMap::new()};
         t.snapshot.insert(1, Some(row));
 
         // 第二次读同一 key → 从快照取（即使存储已变，快照不变）
@@ -202,14 +203,15 @@ mod tests {
         let t1 = ws.table_mut("t1");
         t1.pending.insert(
             1,
-            PendingWrite::Insert {
+            PendingWrite::Insert  {
                 key: 1,
                 values: HashMap::new(),
                 ttl_secs: None,
-            },
+},
         );
         let t2 = ws.table_mut("t2");
-        t2.pending.insert(2, PendingWrite::Delete { key: 2 });
+        t2.pending.insert(2, PendingWrite::Delete  { key: 2,
+});
 
         let pending = ws.into_pending();
         assert_eq!(pending.len(), 2);

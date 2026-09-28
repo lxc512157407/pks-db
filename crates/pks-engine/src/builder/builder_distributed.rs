@@ -70,7 +70,10 @@ impl PksDbBuilder {
         // 最近 64 条日志区间做链式摘要比对（PKS-RECON-V1），Follower 应答由
         // transport.reconcile 提供；分叉只告警不阻断（对账是观测面）。
         // 单节点/纯内存/显式禁用场景 runtime 侧为 None，天然跳过。
-        if !is_single && std::env::var("PKS_RECONCILE_DISABLE").map(|v| v != "1").unwrap_or(true)
+        if !is_single
+            && std::env::var("PKS_RECONCILE_DISABLE")
+                .map(|v| v != "1")
+                .unwrap_or(true)
         {
             if let (Some(reg), Some(recon_hook)) = (
                 hook_registry.as_ref().map(|r| Arc::clone(r)),
@@ -114,10 +117,7 @@ impl PksDbBuilder {
             remote_backend.enable_per_shard_leader_tracking();
             // CR-2026-09-08-P18：注入 per-shard coordinator（转发环仲裁源）
             remote_backend.set_shard_coordinators(
-                runtime
-                    .shard_coordinators_snapshot()
-                    .into_iter()
-                    .collect(),
+                runtime.shard_coordinators_snapshot().into_iter().collect(),
             );
             for (shard_id, shard_coord) in runtime.shard_coordinators_snapshot() {
                 shard_coord.add_leader_change_hook({
@@ -357,16 +357,39 @@ impl PksDbBuilder {
     }
 
     pub(crate) fn create_storage(&self) -> PksResult<Arc<dyn StorageBackend>> {
+        // P1-D5 结论 A：聚类模式（distributed + cluster_config）下 pax 引擎
+        // **不打开本地 pax.wal**——Raft 日志（raft_log.dat）是唯一权威，引擎状态由
+        // raft_log replay + snapshot 派生。本地 pax.wal 会造成双日志双 fsync，且其
+        // 与 raft_log 的 checkpoint/截断时机不同步时引入越权漂移
+        // （见 `PaxBackend::new_persistent_no_wal` 文档）。单节点/嵌入式（无
+        // cluster_config）仍走带 pax.wal 的路径（PITR 本地恢复需要）。
+        //
+        // 注：本函数在 build() 中于 `self.cluster_config.take()` 之前调用，故此处
+        // `self.cluster_config` 仍是 `Some`，可安全据此判定聚类模式。
+        #[cfg(feature = "distributed")]
+        let cluster_mode = self.cluster_config.is_some();
+        #[cfg(not(feature = "distributed"))]
+        let cluster_mode = false;
+        if cluster_mode
+            && self.engine == "pax"
+            && let Some(path) = &self.path
+        {
+            return Ok(Arc::new(
+                crate::storage::pax_backend::PaxBackend::open_path_no_wal(path)?,
+            ));
+        }
         // plan36 S2：opt-in lazy 开库——绕过插件工厂直连 PaxBackend::open_path_lazy
         // （插件 trait 面不为此加方法，避免波及 bitcask 等其他引擎实现）。
         // 此后 build() 的后续注入（block_persistence / tiered GC / hooks）照常进行，
         // 与工厂产物无异。
-        if self.pax_lazy_open && self.engine == "pax"
-            && let Some(path) = &self.path {
-                return Ok(Arc::new(
-                    crate::storage::pax_backend::PaxBackend::open_path_lazy(path)?,
-                ));
-            }
+        if self.pax_lazy_open
+            && self.engine == "pax"
+            && let Some(path) = &self.path
+        {
+            return Ok(Arc::new(
+                crate::storage::pax_backend::PaxBackend::open_path_lazy(path)?,
+            ));
+        }
         match &self.path {
             Some(path) => self
                 .registry

@@ -1,5 +1,5 @@
-use super::*;
 pub(super) use super::PaxTable;
+use super::*;
 impl super::PaxTable {
     // ════════════════════════════════════════════════════════════════
     // COUNT(*) — O(1)，直接读 total_rows 减去 deleted 计数
@@ -163,4 +163,5 @@ impl super::PaxTable {
         } else {
             Some(total / count as f64)
         }
-    }}
+    }
+}

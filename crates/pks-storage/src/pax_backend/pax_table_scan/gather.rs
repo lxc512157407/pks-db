@@ -27,7 +27,9 @@ pub(crate) fn gather_typed_column(
     if !col_block.pending.is_empty() {
         let mut col = Vec::with_capacity(n);
         for &o in live {
-            col.push(crate::pax_backend::pax_blocks::column_get_compact(col_block, o));
+            col.push(crate::pax_backend::pax_blocks::column_get_compact(
+                col_block, o,
+            ));
         }
         return ChunkColumn::Compact(col);
     }
@@ -45,7 +47,10 @@ pub(crate) fn gather_typed_column(
                 if null_bitmap.get(o).copied().unwrap_or(true) {
                     col.push(pks_common::value::CompactValue::Null);
                 } else {
-                    col.push(crate::pax_backend::pax_blocks::typed_get_compact(&col_block.data, o));
+                    col.push(crate::pax_backend::pax_blocks::typed_get_compact(
+                        &col_block.data,
+                        o,
+                    ));
                 }
             }
             return ChunkColumn::Compact(col);
@@ -130,4 +135,3 @@ pub(crate) fn gather_typed_column(
         }
     }
 }
-

@@ -470,7 +470,7 @@ mod headers_attack_tests {
         let body = r#"{"operation":"select","table":"t","fields":["*"]}"#;
         let req = make_dsqp(body, &[("content-length", "5")]);
 
-        let resp = handle_dsqp_post(req, &server, &sessions).await.unwrap();
+        let resp = handle_dsqp_post(req, &server, &sessions, &None).await.unwrap();
         // body 实际长度超过 Content-Length 声明，hyper 会正确处理
         // 关键是不会 panic 或泄露数据
         assert!(resp.status().is_client_error() || resp.status().is_success());
@@ -490,7 +490,7 @@ mod headers_attack_tests {
 
         let req = make_dsqp(&body, &[]);
 
-        let resp = handle_dsqp_post(req, &server, &sessions).await.unwrap();
+        let resp = handle_dsqp_post(req, &server, &sessions, &None).await.unwrap();
         assert_eq!(
             resp.status(),
             StatusCode::BAD_REQUEST,
@@ -514,7 +514,7 @@ mod headers_attack_tests {
             .body(Full::new(Bytes::from(invalid)))
             .expect("build request");
 
-        let resp = handle_dsqp_post(req, &server, &sessions).await.unwrap();
+        let resp = handle_dsqp_post(req, &server, &sessions, &None).await.unwrap();
         assert_eq!(
             resp.status(),
             StatusCode::BAD_REQUEST,

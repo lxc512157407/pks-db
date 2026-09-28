@@ -391,14 +391,26 @@ pub async fn serve_http(
                                         // 保留在链内；per-user Key 得受限 Principal）。
                                         // 读 body 重组为 Full<Bytes>（与 SM9 分支类型对齐）。
                                         let (principal, _) =
-                                            super::http_security::resolve_principal(&req);
+                                            super::http_security::resolve_principal(&req, &api_key);
                                         let (parts, body) = req.into_parts();
                                         match http_body_util::BodyExt::collect(body).await {
                                             Ok(collected) => Ok((
                                                 principal.unwrap_or_else(|| {
-                                                    crate::auth::Principal::super_admin(
-                                                        "api-key-holder",
-                                                    )
+                                                    // P1-X3：未解析出身份时的兜底提升收窄——
+                                                    // 配置了全局 Key 时 check_auth 通过即全局
+                                                    // Key 持有（≡超管，既有语义保留）；未配
+                                                    // 全局 Key 时不再无条件提权（只配 per-user
+                                                    // Key 的垃圾 Bearer 在此按匿名最小角色
+                                                    // 处理，RBAC fail-closed）。纯 dev（注册表
+                                                    // 为空）已由 resolve_principal 内部兜底
+                                                    // 超管，走不到本分支。
+                                                    if api_key.is_some() {
+                                                        crate::auth::Principal::super_admin(
+                                                            "api-key-holder",
+                                                        )
+                                                    } else {
+                                                        crate::auth::Principal::anonymous()
+                                                    }
                                                 }),
                                                 None,
                                                 hyper::Request::from_parts(

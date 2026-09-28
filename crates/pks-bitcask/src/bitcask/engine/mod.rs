@@ -14,6 +14,7 @@ use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+use crate::bitcask::journal::Journal;
 
 pub use self::error::{EngineError, EngineResult};
 pub(crate) use self::namespace::NamespaceRuntime;
@@ -308,33 +309,19 @@ impl PksEngine {
             .map_err(|_| EngineError::Io(std::io::Error::other("write barrier poisoned")))?;
         self.regions.sync()?;
 
+        // 1. 计算最新 live 记录（保留原始 payload + 原 offset，供内存模式重建）。
+        //    保留原始 payload（含 VLog 引用）而非重新编码，避免 vlog 重复写入、
+        //    也保证磁盘模式换入后索引直接指向既有 vlog 数据。
         let all_records = self.regions.recovery_scan()?;
-        let mut latest: HashMap<(u16, Vec<u8>), Vec<u8>> = HashMap::new();
-
-        for (payload, _) in &all_records {
-            if let Ok(record) = format::decode_record(payload) {
-                match record {
-                    format::Record::Insert {
-                        ns_id, key, value, ..
-                    } => {
-                        latest.insert((ns_id, key.to_vec()), value.to_vec());
+        let mut latest: HashMap<(u16, Vec<u8>), (Vec<u8>, u64)> = HashMap::new();
+        for (payload, offset) in &all_records {
+            if let Ok(rec) = format::decode_record(payload) {
+                match rec {
+                    format::Record::Insert { ns_id, key, .. } => {
+                        latest.insert((ns_id, key.to_vec()), (payload.clone(), *offset));
                     }
-                    format::Record::VLogInsert {
-                        ns_id,
-                        key,
-                        vlog_segment,
-                        vlog_offset,
-                        vlog_value_len,
-                        ..
-                    } => {
-                        let vref = crate::bitcask::vlog::VLogRef {
-                            segment_id: vlog_segment,
-                            offset: vlog_offset,
-                            value_len: vlog_value_len,
-                        };
-                        if let Ok(vlog_value) = self.vlog.read(&vref) {
-                            latest.insert((ns_id, key.to_vec()), vlog_value);
-                        }
+                    format::Record::VLogInsert { ns_id, key, .. } => {
+                        latest.insert((ns_id, key.to_vec()), (payload.clone(), *offset));
                     }
                     format::Record::Remove { ns_id, key } => {
                         latest.remove(&(ns_id, key.to_vec()));
@@ -344,43 +331,51 @@ impl PksEngine {
             }
         }
 
-        // A-44 修复：空间回收 — 清空旧 region 数据 + 索引，再重新写入
-        self.reset_storage_for_compact()?;
-
-        for ((ns_id, key), value) in latest {
-            // Plan52：rename 后 runtime.name 是旧名，按 namespace_names
-            // 反查当前有效名再 re-insert（查不到说明 namespace 已被删，跳过）。
-            let name = match self.namespace_current_name(ns_id) {
-                Some(n) => n,
-                None => continue,
-            };
-            // F-1（BATCH-46）：re-insert 走无屏障内核——当前线程已持 write_barrier
-            // 写锁，走公共 insert（内部取读锁）会同线程 RwLock 重入死锁
-            // （bitcask_compact_race 测试实证捕获）。
-            if let Err(e) = self.insert_unlocked(&name, &key, &value) {
-                tracing::warn!(ns_id, error = %e, "compact: re-insert failed, skipping key");
+        if self.regions.memory {
+            // 内存模式：无文件语义，沿用原地重建（清空索引 + 按 latest 重放）。
+            // 内存模式无崩溃恢复语义，进程退出即数据全失，不构成持久化丢库。
+            self.reset_index_only()?;
+            for ((ns_id, key), (payload, _)) in &latest {
+                let name = match self.namespace_current_name(*ns_id) {
+                    Some(n) => n,
+                    None => continue,
+                };
+                if let Ok(rec) = format::decode_record(payload) {
+                    match rec {
+                        format::Record::Insert { value, .. } => {
+                            let _ = self.insert_unlocked(&name, key, &value);
+                        }
+                        format::Record::VLogInsert {
+                            vlog_segment,
+                            vlog_offset,
+                            vlog_value_len,
+                            ..
+                        } => {
+                            let vref = crate::bitcask::vlog::VLogRef {
+                                segment_id: vlog_segment,
+                                offset: vlog_offset,
+                                value_len: vlog_value_len,
+                            };
+                            if let Ok(v) = self.vlog.read(&vref) {
+                                let _ = self.insert_unlocked(&name, key, &v);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }
+            self.regions.sync()?;
+            self.vlog.sync()?;
+            tracing::info!("compact(A-44): space reclamation completed (memory mode)");
+            return Ok(());
         }
 
-        // 🔴-18.31 修复：compact 结尾必须 sync 新写入的 region。
-        // 原实现开头 sync 了旧数据，reset+re-insert 后无最终 sync——
-        // crash 后刚 compact 的数据丢失。GC worker 后台调 compact。
-        self.regions.sync()?;
-        self.vlog.sync()?;
-
-        tracing::info!("compact(A-44): space reclamation completed");
-        Ok(())
-    }
-
-    /// A-44: compact 空间回收辅助 — 清空旧 region 数据 + 所有 namespace 索引。
-    ///
-    /// 磁盘模式：创建空临时文件，通过 swap_file 原子替换，物理回收旧 region 空间。
-    ///           swap 后需重写 namespace 注册记录，否则 reopen 时 recover_runtime_state 找不到。
-    /// 内存模式：仅清空索引（内存数据随进程消失，无需物理回收）。
-    fn reset_storage_for_compact(&self) -> EngineResult<()> {
-        use std::sync::atomic::Ordering;
-
-        // 收集 namespace 信息（swap 后需重写到新 region）
+        // 磁盘模式（P0-S1 修复）：产物先行落盘 + 原子换入。
+        //
+        // 旧实现：先 swap 空文件覆盖真实 journal、再逐条 re-insert——中途崩溃
+        // 数据物理消失（整库丢失）。新实现：先把压缩结果完整写到同目录临时
+        // journal 并 fsync，再原子 rename 换入。崩溃只会出现「旧 journal 完整」
+        // 或「新 journal 完整」两种终态之一，绝无中间空态（旧实现丢整库的窗口）。
         let ns_infos: Vec<(u16, String, Vec<String>)> = self
             .namespaces
             .read()
@@ -388,20 +383,51 @@ impl PksEngine {
             .map(|ns| (ns.id, ns.name.clone(), ns.indexed_fields.clone()))
             .collect();
 
-        if !self.regions.memory {
-            let tmp = tempfile::tempdir().map_err(EngineError::Io)?;
-            let empty_path = tmp.path().join("compact_empty.journal");
-            std::fs::write(&empty_path, b"")?;
-            self.regions.swap_file(&empty_path)?;
-
-            // 重写 namespace 注册记录到新 region（reopen 依赖）
+        // 临时文件必须与真实 journal 同目录（rename 原子性要求同文件系统）。
+        // compact_lock 保证单进程内唯一；仍加序号防极端残留。
+        // 注意：region 0 的 journal 文件即 base_path 自身（region_path(0)=base_path），
+        // 因此临时文件必须放在 base_path 的【父目录】下作为同级兄弟文件，
+        // 不能 base_path.join(...)（那会变成文件的子路径，Windows 上 NotFound）。
+        let tmp_path = self
+            .regions
+            .path()
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join(format!("compact_build_{}.journal", Self::compact_seq()));
+        let _ = std::fs::remove_file(&tmp_path); // 清上次残留（若存在）
+        {
+            let tmp = Journal::open(&tmp_path, self.regions.sync_policy())?;
+            // 先写 namespace 注册记录（reopen 依赖）
             for (ns_id, name, fields) in &ns_infos {
                 let payload = format::encode_namespace_payload(*ns_id, name.as_bytes(), fields)?;
-                self.regions.append(&payload)?;
+                tmp.append(&payload)?;
             }
+            // 再写所有 live 记录的原始 payload（保留 VLog 引用，零拷贝）
+            for (payload, _) in latest.values() {
+                tmp.append(payload)?;
+            }
+            tmp.sync()?; // 临时 journal 完整落盘后再换入
         }
+        // 原子换入（swap_file 内部 rename + 目录 fsync，保证耐久性）
+        self.regions.swap_file(&tmp_path)?;
+        // 从换入后的真实 journal 重建内存索引（复用 open 恢复路径，零新增逻辑）。
+        // 清掉旧 namespace 运行时（含陈旧索引），recover 按 journal 重建。
+        self.namespaces.write().clear();
+        self.namespace_names.write().clear();
+        self.recover_runtime_state()?;
+        self.refresh_ns_lookup_cache();
 
-        // 清空所有 namespace 的索引：旧 record_ptr 全部失效
+        self.regions.sync()?;
+        self.vlog.sync()?;
+
+        tracing::info!("compact(A-44): space reclamation completed (atomic swap)");
+        Ok(())
+    }
+
+    /// 清空所有 namespace 的内存索引（索引失效，等 recover/重放重建）。
+    /// 仅清空内存结构，不触碰磁盘 journal（磁盘回收由 compact 的原子换入完成）。
+    fn reset_index_only(&self) -> EngineResult<()> {
+        use std::sync::atomic::Ordering;
         for ns in self.namespaces.read().values() {
             ns.index.clear();
             ns.live_keys.clear();
@@ -410,8 +436,14 @@ impl PksEngine {
                 crate::bitcask::field_index::FieldIndexManager::new(&ns.indexed_fields);
             *ns.direct_index.write() = None;
         }
-
         Ok(())
+    }
+
+    /// 紧凑构建临时 journal 的唯一序号（同进程受 compact_lock 保护）。
+    fn compact_seq() -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        SEQ.fetch_add(1, AtomicOrdering::Relaxed)
     }
 }
 #[cfg(test)]

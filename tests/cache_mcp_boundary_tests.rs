@@ -42,7 +42,7 @@ fn make_row(key: i64, val: i64) -> Row {
         key,
         field_names: Arc::new(vec!["v".into()]),
         values: smallvec![CompactValue::I64(val)],
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 /// 构造最小 CachedQueryPlan fixture。

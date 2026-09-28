@@ -5,7 +5,7 @@
 
 use crate::pax_backend::pax_table::PaxTable;
 use crate::pax_backend::utils::pax_io::{
-    flush_table_to_file, flush_table_to_file_with, CompressionAlgo,
+    CompressionAlgo, flush_table_to_file, flush_table_to_file_with,
 };
 use crate::pax_backend::utils::pax_io_table::load_table_from_file;
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
@@ -77,7 +77,12 @@ fn pax_io_roundtrip_default_compression() {
             .find(|(k, _)| *k == "id")
             .map(|(_, v)| v.clone())
             .expect("id field");
-        assert!(format!("{:?}", id).contains(&i.to_string()), "id={} got {:?}", i, id);
+        assert!(
+            format!("{:?}", id).contains(&i.to_string()),
+            "id={} got {:?}",
+            i,
+            id
+        );
     }
 }
 
@@ -217,7 +222,10 @@ fn pax_io_multi_block_roundtrip() {
 
     let loaded = load_table_from_file(&path, &entity).unwrap();
     assert_eq!(loaded.total_rows, 2000);
-    assert!(loaded.blocks.len() > 1, "2000 rows should span multiple blocks");
+    assert!(
+        loaded.blocks.len() > 1,
+        "2000 rows should span multiple blocks"
+    );
 }
 
 /// 压缩算法默认值 = Lz4
@@ -229,7 +237,11 @@ fn pax_io_compression_algo_default_is_lz4() {
 /// 三算法枚举可判等且互不相等
 #[test]
 fn pax_io_compression_algo_variants_distinct() {
-    let algos = [CompressionAlgo::None, CompressionAlgo::Lz4, CompressionAlgo::Zstd];
+    let algos = [
+        CompressionAlgo::None,
+        CompressionAlgo::Lz4,
+        CompressionAlgo::Zstd,
+    ];
     for (i, a) in algos.iter().enumerate() {
         for (j, b) in algos.iter().enumerate() {
             assert_eq!(a == b, i == j);

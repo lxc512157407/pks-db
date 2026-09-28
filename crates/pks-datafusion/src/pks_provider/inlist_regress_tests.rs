@@ -7,6 +7,7 @@ fn row_with_col3(key: i64, col3: i64) -> Row {
     let field_names: std::sync::Arc<Vec<String>> =
         std::sync::Arc::new(vec!["pk".into(), "col3".into()]);
     Row {
+    system_values: std::collections::HashMap::new(),
         key,
         values: smallvec![
             pks_common::value::CompactValue::I64(key),

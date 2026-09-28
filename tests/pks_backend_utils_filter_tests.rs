@@ -22,7 +22,7 @@ fn make_row(key: i64, fields: &[&str], values: &[CompactValue]) -> Row {
         key,
         field_names: Arc::new(fields.iter().map(|s| s.to_string()).collect()),
         values: values.iter().cloned().collect(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 // ========================================================================

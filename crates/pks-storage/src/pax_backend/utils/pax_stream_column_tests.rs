@@ -3,14 +3,14 @@
 //! 覆盖 pax_stream（PaxStreamTableWriter / read_pax_idx / read_pax_idx_stats）
 //! 与 pax_io_column（read_cv_from_slice 等读取入口）的公开面。
 
+use crate::columnar_store::ColumnValue;
 use crate::pax_backend::utils::pax_io::CompressionAlgo;
 use crate::pax_backend::utils::pax_io_column::{
     read_column_block_from_slice, read_cv_from_slice, skip_column_block_from_slice,
 };
 use crate::pax_backend::utils::pax_stream::{
-    read_pax_idx, read_pax_idx_stats, PaxStreamTableWriter,
+    PaxStreamTableWriter, read_pax_idx, read_pax_idx_stats,
 };
-use crate::columnar_store::ColumnValue;
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use serde_json::json;
 use std::io::Write;
@@ -109,10 +109,15 @@ fn pax_stream_wrong_total_rows_warns() {
     let mut writer =
         PaxStreamTableWriter::create(&pax_path, &entity, 5000, CompressionAlgo::Lz4, true).unwrap();
     for i in 0..3i64 {
-        writer.push_row(i, json!({"id": i, "value": i as f64})).unwrap();
+        writer
+            .push_row(i, json!({"id": i, "value": i as f64}))
+            .unwrap();
     }
     let result = writer.finish();
-    assert!(result.is_err(), "block count mismatch (5 expected vs 1 written) must fail finish");
+    assert!(
+        result.is_err(),
+        "block count mismatch (5 expected vs 1 written) must fail finish"
+    );
 }
 
 /// push_row 非对象行（数组）→ InvalidInput 拒绝
@@ -126,10 +131,7 @@ fn pax_stream_push_row_non_object_rejected() {
         PaxStreamTableWriter::create(&pax_path, &entity, 1, CompressionAlgo::Lz4, false).unwrap();
     let result = writer.push_row(0, json!([1, 2, 3]));
     assert!(result.is_err());
-    assert_eq!(
-        result.unwrap_err().kind(),
-        std::io::ErrorKind::InvalidInput
-    );
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
 }
 
 /// 缺失字段补 Null（与 insert_row 语义一致）
@@ -201,8 +203,7 @@ fn pax_stream_read_idx_stats_v2() {
     assert_eq!(blocks, 1);
 
     let idx_path = temp_dir.path().join("stats.pax.idx");
-    let stats =
-        read_pax_idx_stats(&idx_path, blocks as usize, entity.fields.len()).unwrap();
+    let stats = read_pax_idx_stats(&idx_path, blocks as usize, entity.fields.len()).unwrap();
     let stats = stats.expect("v2 idx must have stats section");
     assert_eq!(stats.len(), 2, "one stats per column");
     // id 列 0 null、5 distinct

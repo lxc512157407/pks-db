@@ -123,6 +123,7 @@ impl NodeRpcClient for GrpcNodeClient {
                 }
 
                 let row = Row {
+    system_values: std::collections::HashMap::new(),
                     key,
                     field_names: Arc::new(field_names),
                     values,
@@ -194,6 +195,7 @@ impl NodeRpcClient for GrpcNodeClient {
                                 values.push(CompactValue::from(v.clone()));
                             }
                             Row {
+    system_values: std::collections::HashMap::new(),
                                 key,
                                 field_names: Arc::new(field_names),
                                 values,

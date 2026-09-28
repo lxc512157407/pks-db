@@ -138,7 +138,7 @@ impl StorageBackend for MemStorage {
 
                 .collect::<SmallVec<[CompactValue; 8]>>(),
 
-        };
+         system_values: std::collections::HashMap::new()};
 
         self.tables
 
@@ -795,7 +795,7 @@ fn killer_scan_compact_value_variant_arms() {
             CompactValue::SmallStr(pks_common::value::SmallStr::new("t1").unwrap()),
             CompactValue::I64(77),                                                    // cv_i64 I64 臂
         ],
-    };
+     system_values: std::collections::HashMap::new()};
     st.tables.write().unwrap().entry(SYS_USERS.into()).or_default().insert(1, row);
 
     let data = scan_registry_data(&st).unwrap();
@@ -818,7 +818,7 @@ fn killer_scan_compact_value_variant_arms() {
             CompactValue::I64(1),            // cv_bool I64!=0 臂
             CompactValue::F64(88.0),         // cv_i64 F64 臂
         ],
-    };
+     system_values: std::collections::HashMap::new()};
     st.tables.write().unwrap().get_mut(SYS_USERS).unwrap().insert(2, row2);
     let data2 = scan_registry_data(&st).unwrap();
     let u2 = data2.users.get("u2").expect("u2");

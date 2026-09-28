@@ -1,0 +1,73 @@
+# 变异测试（cargo-mutants）— 测试套件"质量天花板"护栏
+#
+# 背景：PKS-DB 测试规模大，但"测试本身能否抓住 bug"需要变异测试量化。
+# scripts/run-mutants-pilot.sh 已完成环境搭建（试点 pks-sql-compat 纯函数 crate），
+# 但此前从未接入 CI。本工作流把它接成 nightly 信号，作为"测试套件质量"度量，
+# 定位为**非阻断**（报告上传为 artifact；missed 变异体不直接 red PR）。
+#
+# 触发：每日 UTC 04:00 nightly + 手动 workflow_dispatch（可指定 target）；
+#       改 scripts/run-mutants-pilot.sh 或 crates/pks-sql-compat/** 时也触发。
+#
+# 注：cargo-mutants 经 cargo-binstall 优先取预编译二进制（GitHub runner 上快），
+#     缺失则回退 cargo install 源码编译。
+
+name: Mutation Testing (cargo-mutants)
+
+on:
+  schedule:
+    - cron: '0 4 * * *'            # 每日 UTC 04:00 nightly
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'cargo-mutants 试点 crate（默认 pks-sql-compat）'
+        required: false
+        default: 'pks-sql-compat'
+  push:
+    paths:
+      - 'scripts/run-mutants-pilot.sh'
+      - 'crates/pks-sql-compat/**'
+
+concurrency:
+  group: mutation-testing-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutants:
+    name: cargo-mutants pilot
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo-mutants
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+          key: ${{ runner.os }}-cargo-mutants-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-mutants-
+
+      - name: Install cargo-mutants (binstall 优先，回退源码编译)
+        run: |
+          cargo install cargo-binstall --locked || true
+          cargo binstall cargo-mutants --locked \
+            || cargo install cargo-mutants --locked
+
+      - name: Run mutation testing pilot
+        env:
+          MUTANTS_TARGET: ${{ github.event.inputs.target || 'pks-sql-compat' }}
+        run: bash scripts/run-mutants-pilot.sh
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-pilot-report
+          path: |
+            benches/reports/mutants_pilot_*.md
+            benches/reports/mutants_pilot.log
+          if-no-files-found: warn

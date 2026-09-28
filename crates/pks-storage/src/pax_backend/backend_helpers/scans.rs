@@ -7,7 +7,9 @@ impl PaxBackend {
             return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
-        Ok(t.scan_all())
+        let mut rows = t.scan_all();
+        t.attach_system_values_batch(&mut rows);
+        Ok(rows)
     }
     /// 投影扫描
     pub(crate) fn do_scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
@@ -16,7 +18,9 @@ impl PaxBackend {
             return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
-        Ok(t.scan_projected(fields))
+        let mut rows = t.scan_projected(fields);
+        t.attach_system_values_batch(&mut rows);
+        Ok(rows)
     }
     /// 过滤扫描（支持 GPU 加速）
     pub(crate) fn do_scan_filtered(
@@ -36,9 +40,12 @@ impl PaxBackend {
         // scan_filtered 漏 buffer 行 → 漏删 → 后续查询读到"复活"行）。
         if let Some(mut gpu_rows) = self.gpu_scan_filtered(&t, filters) {
             gpu_rows.extend(t.scan_buffer_filtered(filters));
+            t.attach_system_values_batch(&mut gpu_rows);
             return Ok(gpu_rows);
         }
-        Ok(t.scan_filtered(filters))
+        let mut rows = t.scan_filtered(filters);
+        t.attach_system_values_batch(&mut rows);
+        Ok(rows)
     }
     /// 过滤+投影组合扫描（命中行只组装投影列）
     pub(crate) fn do_scan_filtered_projected(
@@ -55,9 +62,12 @@ impl PaxBackend {
         // GPU 路径暂不支持投影组合，退化为全列过滤（buffer 补扫同上）
         if let Some(mut gpu_rows) = self.gpu_scan_filtered(&t, filters) {
             gpu_rows.extend(t.scan_buffer_filtered(filters));
+            t.attach_system_values_batch(&mut gpu_rows);
             return Ok(gpu_rows);
         }
-        Ok(t.scan_filtered_projected(filters, fields))
+        let mut rows = t.scan_filtered_projected(filters, fields);
+        t.attach_system_values_batch(&mut rows);
+        Ok(rows)
     }
     /// 原始二进制扫描
     pub(crate) fn do_scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
@@ -148,7 +158,10 @@ impl PaxBackend {
                 key: row.key,
                 field_names: projected_fn.clone(),
                 values,
-            });
+
+             system_values: std::collections::HashMap::new(),
+
+             });
         }
         Ok(projected)
     }
@@ -159,6 +172,14 @@ impl PaxBackend {
     /// 带格式字节的原始扫描 bitcask 热区
     pub(crate) fn scan_raw_fmt_bitcask(&self, table: &str) -> PksResult<Vec<(i64, u8, Vec<u8>)>> {
         self.bitcask.scan_raw_fmt_impl(table)
+    }
+    /// ptr 感知变体（P1-S1）：额外返回每行扫描时刻的 record_ptr（版本号），
+    /// 供 rotate 清理做 offset re-check（版本已变的 key 不删，防丢并发新写）。
+    pub(crate) fn scan_raw_fmt_bitcask_with_ptr(
+        &self,
+        table: &str,
+    ) -> PksResult<Vec<(i64, u8, Vec<u8>, u64)>> {
+        self.bitcask.scan_raw_fmt_with_ptr_impl(table)
     }
     /// 范围扫描 bitcask 热区
     pub(crate) fn scan_range_bitcask(
@@ -183,6 +204,25 @@ impl PaxBackend {
         if base.is_empty() {
             *base = hot;
             return;
+        }
+        // AI 原生系统列：热区行（bitcask）在二进制写入路径下可能不带系统段，
+        // 若它按 key 覆盖了 pax 行（带 sidecar 系统列），会以空段遮蔽 → 向量
+        // 回读丢失。行级 LWW 合并以热区为准（位置列语义不变），但系统列属独立
+        // 通道，取二者中的有值者（热区空则由 base 补）。
+        let base_sys: std::collections::HashMap<i64, std::collections::HashMap<String, pks_common::value::CompactValue>> =
+            base.iter()
+                .filter(|r| !r.system_values.is_empty())
+                .map(|r| (r.key, r.system_values.clone()))
+                .collect();
+        let mut hot = hot;
+        if !base_sys.is_empty() {
+            for r in hot.iter_mut() {
+                if r.system_values.is_empty()
+                    && let Some(sys) = base_sys.get(&r.key)
+                {
+                    r.system_values = sys.clone();
+                }
+            }
         }
         let hot_keys: std::collections::HashSet<i64> = hot.iter().map(|r| r.key).collect();
         base.retain(|r| !hot_keys.contains(&r.key));

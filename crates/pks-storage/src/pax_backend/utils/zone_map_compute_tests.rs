@@ -8,7 +8,10 @@ mod compute_zone_map_tests {
 
     #[test]
     fn i64_min_max() {
-        let data: Vec<ColumnValue> = vec![5, -3, 12, 0].into_iter().map(ColumnValue::I64).collect();
+        let data: Vec<ColumnValue> = vec![5, -3, 12, 0]
+            .into_iter()
+            .map(ColumnValue::I64)
+            .collect();
         let zm = compute_zone_map(&data);
         assert_eq!(zm.min, ColumnValue::I64(-3));
         assert_eq!(zm.max, ColumnValue::I64(12));
@@ -79,7 +82,10 @@ mod compute_zone_map_tests {
     /// F64 min/max（含负数）
     #[test]
     fn f64_min_max() {
-        let data: Vec<ColumnValue> = vec![-1.5, 3.75, 0.0].into_iter().map(ColumnValue::F64).collect();
+        let data: Vec<ColumnValue> = vec![-1.5, 3.75, 0.0]
+            .into_iter()
+            .map(ColumnValue::F64)
+            .collect();
         let zm = compute_zone_map(&data);
         assert_eq!(zm.min, ColumnValue::F64(-1.5));
         assert_eq!(zm.max, ColumnValue::F64(3.75));
@@ -87,10 +93,7 @@ mod compute_zone_map_tests {
     /// Str + I64 混家族 → 保守 Null zone
     #[test]
     fn str_i64_mixed_nulls_zone() {
-        let data = vec![
-            ColumnValue::Str("a".into()),
-            ColumnValue::I64(1),
-        ];
+        let data = vec![ColumnValue::Str("a".into()), ColumnValue::I64(1)];
         let zm = compute_zone_map(&data);
         assert!(zm.min.is_null() && zm.max.is_null(), "Str+I64 混族保守");
         assert_eq!(zm.distinct_count, 2, "distinct 仍全量计");
@@ -108,10 +111,8 @@ mod compute_zone_map_tests {
         // Bool 落默认分支（min/max 首值保留）——调用安全 + distinct 2
         assert_eq!(zm.distinct_count, 2);
         assert!(!zm.min.is_null(), "同族不应 Null");
+    }
 }
-
-}
-
 
 #[cfg(test)]
 mod dec_zone_scale_roundtrip_tests {
@@ -123,7 +124,7 @@ mod dec_zone_scale_roundtrip_tests {
     /// BATCH-15 九期回归锚：DEC128 zone map 的 scale 往返。
     /// 根因：16B zone 序列化只装 i128（cv_to_16b 丢 scale / z16_to_cv 硬 0），
     /// 读侧 zone 语义 scale=0 × hint scale=2 → rescale 100 倍错位 →
-    /// Q6 全表误剪 + SUM 值静默错误（TPC-H SF=2 数据集实测）。修复 = 
+    /// Q6 全表误剪 + SUM 值静默错误（TPC-H SF=2 数据集实测）。修复 =
     /// parse_zone_map_v5 从帧内自描述 scale 回填（fixed/forbp 数据区前置）。
     #[test]
     fn dec128_zone_scale_survives_roundtrip() {
@@ -136,7 +137,13 @@ mod dec_zone_scale_roundtrip_tests {
         col.compute_zone_map();
         let zm = col.zone_map.as_ref().unwrap();
         assert!(
-            matches!((&zm.min, &zm.max), (ColumnValue::Decimal128(100, 2), ColumnValue::Decimal128(5000, 2))),
+            matches!(
+                (&zm.min, &zm.max),
+                (
+                    ColumnValue::Decimal128(100, 2),
+                    ColumnValue::Decimal128(5000, 2)
+                )
+            ),
             "内存 zone 应带 scale=2: {:?}",
             (&zm.min, &zm.max)
         );
@@ -149,11 +156,18 @@ mod dec_zone_scale_roundtrip_tests {
         block.columns[0] = col;
         let mut buf = Vec::new();
         write_pax_block_v5(&mut buf, &block).unwrap();
-        let (rb, _) = crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&buf, 1, None)
-            .unwrap();
+        let (rb, _) =
+            crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&buf, 1, None)
+                .unwrap();
         let rzm = rb.columns[0].zone_map.as_ref().expect("zone 应存在");
         assert!(
-            matches!((&rzm.min, &rzm.max), (ColumnValue::Decimal128(100, 2), ColumnValue::Decimal128(5000, 2))),
+            matches!(
+                (&rzm.min, &rzm.max),
+                (
+                    ColumnValue::Decimal128(100, 2),
+                    ColumnValue::Decimal128(5000, 2)
+                )
+            ),
             "往返后 zone scale 丢失（修复失效）: {:?}",
             (&rzm.min, &rzm.max)
         );

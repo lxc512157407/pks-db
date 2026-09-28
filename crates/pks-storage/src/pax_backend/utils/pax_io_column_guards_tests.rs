@@ -7,11 +7,11 @@
 
 use crate::columnar_store::{ColumnBlock, ColumnValue};
 use crate::pax_backend::pax_blocks::PaxBlock;
-use crate::pax_backend::utils::pax_io_v5::write_pax_block_v5;
-use crate::pax_backend::utils::{CompressionAlgo};
+use crate::pax_backend::utils::CompressionAlgo;
 use crate::pax_backend::utils::pax_io_column::{
     read_column_block_from_slice, skip_column_block_from_slice,
 };
+use crate::pax_backend::utils::pax_io_v5::write_pax_block_v5;
 
 /// 单列块字节 → 列帧切片（v3 块 = [crc32:4][row_count:4][keys:8n][deleted:n][columns...]）
 fn column_frame(bytes: &[u8], rows: usize) -> &[u8] {
@@ -45,7 +45,9 @@ fn read_guard_data_count_too_large() {
     let mut frame = vec![6u8]; // enc_tag=6 fixed
     frame.extend_from_slice(&(1u32 << 21).to_le_bytes()); // data_count 2M > 1M
     frame.extend_from_slice(&[0u8; 6]); // frame_len/phys/flags 占位
-    let err = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(&frame).map(|_| 0usize).unwrap_err();
+    let err = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(&frame)
+        .map(|_| 0usize)
+        .unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("invalid"));
 }
@@ -148,10 +150,17 @@ fn v4_fixed_phys_family_roundtrips() {
     for (values, idx, expect) in cases {
         let bytes = write_one_col(values.clone(), CompressionAlgo::None);
         let frame = column_frame(&bytes, n);
-        let (col, consumed) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame).expect("列读回");
+        let (col, consumed) =
+            crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame)
+                .expect("列读回");
         assert!(consumed <= frame.len());
         for i in 0..n {
-            assert_eq!(col.get(i), Some(values[i].clone()), "{:?} row {i}", values[0]);
+            assert_eq!(
+                col.get(i),
+                Some(values[i].clone()),
+                "{:?} row {i}",
+                values[0]
+            );
         }
         assert_eq!(col.get(idx), Some(expect));
     }
@@ -165,7 +174,8 @@ fn v4_dict_roundtrip_low_ndv() {
         .collect();
     let bytes = write_one_col(values.clone(), CompressionAlgo::None);
     let frame = column_frame(&bytes, 64);
-    let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame).expect("字典列读回");
+    let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame)
+        .expect("字典列读回");
     assert_eq!(col.get(0), Some(ColumnValue::Str("alpha".into())));
     assert_eq!(col.get(63), Some(ColumnValue::Str("beta".into())));
 }
@@ -182,7 +192,8 @@ fn v4_var_bytes_roundtrip() {
     ];
     let bytes = write_one_col(values.clone(), CompressionAlgo::None);
     let frame = column_frame(&bytes, 5);
-    let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame).expect("Bytes 列读回");
+    let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame)
+        .expect("Bytes 列读回");
     for (i, v) in values.iter().enumerate() {
         assert_eq!(col.get(i), Some(v.clone()), "row {i}");
     }
@@ -224,7 +235,8 @@ fn f32_type_faithful_roundtrip() {
     ];
     let bytes = write_one_col(values, CompressionAlgo::None);
     let frame = column_frame(&bytes, 5);
-    let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame).expect("F32 列读回");
+    let (col, _) = crate::pax_backend::utils::pax_io_v5::read_column_block_v5_from_slice(frame)
+        .expect("F32 列读回");
     // Phase A-2 契约：F32 类型保真（原 Debug 字符串化降级已消灭）
     assert_eq!(col.get(0), Some(ColumnValue::F32(0.5)));
     assert_eq!(col.get(1), Some(ColumnValue::F32(-1.5)));
@@ -232,4 +244,3 @@ fn f32_type_faithful_roundtrip() {
     assert_eq!(col.get(3), Some(ColumnValue::F32(3.0)));
     assert_eq!(col.get(4), Some(ColumnValue::F32(-4.0)));
 }
-

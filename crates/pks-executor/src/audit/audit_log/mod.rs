@@ -119,7 +119,7 @@ pub struct AuditInput<'a> {
 
 /// audit() 内部传递的带 key 的审计条目（key 不进 AuditEntry 序列化契约）。
 /// key 在业务线程 send 前分配（保证单调且与 timestamp 时序一致）。
-struct AuditEntryWithKey {
+struct AuditEntryWithKey  {
     key: i64,
     entry: AuditEntry,
 }

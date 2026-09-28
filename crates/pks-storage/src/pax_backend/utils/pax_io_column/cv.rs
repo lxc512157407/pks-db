@@ -7,20 +7,22 @@
 use super::super::pax_io::{
     CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING, ENC_TAG_V4_DICT,
     ENC_TAG_V4_FIXED, ENC_TAG_V4_VAR, ENC_TAG_V5_FORBP, PHYS_BOOL, PHYS_BYTES, PHYS_DATE,
-    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I32, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I64,
-    PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME,
-    PHYS_TIMESTAMP, PHYS_U32, PHYS_U64, PHYS_U8, PHYS_U16, PHYS_UUID,
+    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I32, PHYS_I64, PHYS_IPV4,
+    PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP,
+    PHYS_U8, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_UUID,
 };
 use super::super::pax_io_read::{read_deleted_from_slice, read_keys_from_slice};
+use super::helpers::{
+    eof, read_u32_from, read_u64_from, require_len, take_byte, take_slice, with_zstd_decompressor,
+};
+use super::read_block::{bitmap_to_nulls, fixed_raw_to_typed, read_region};
+use super::v4::{read_v4_dict_column, read_v4_fixed_column, read_v4_var_column};
 use crate::column_chunk_secure::open_column_chunk_if_secure;
 use crate::columnar_store::types::TypedColumn;
 use crate::columnar_store::{ColumnBlock, ColumnValue, Encoding};
 use crate::pax_backend::pax_blocks::PaxBlock;
 use crate::zone_map::ZoneMap;
 use std::io::{self};
-use super::read_block::{bitmap_to_nulls, fixed_raw_to_typed, read_region};
-use super::v4::{read_v4_dict_column, read_v4_fixed_column, read_v4_var_column};
-use super::helpers::{eof, read_u32_from, read_u64_from, require_len, take_byte, take_slice, with_zstd_decompressor};
 
 /// 从字节切片解析 ColumnValue
 #[allow(dead_code)]
@@ -58,8 +60,8 @@ pub fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
             // 读回占位 scale=0，scan/Arrow 层由 FieldType::Decimal 穿透真实 scale）
             require_len(data, 1, 16, "PAX decimal128 value truncated")?;
             let v = i128::from_le_bytes([
-                data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8],
-                data[9], data[10], data[11], data[12], data[13], data[14], data[15], data[16],
+                data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8], data[9],
+                data[10], data[11], data[12], data[13], data[14], data[15], data[16],
             ]);
             Ok((ColumnValue::Decimal128(v, 0), 17))
         }

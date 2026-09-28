@@ -281,7 +281,7 @@ mod field_match_binary_tests {
             key,
             field_names: std::sync::Arc::new(field_names),
             values: values.into(),
-        };
+         system_values: std::collections::HashMap::new()};
         // schema_available=true → V3 格式
         serialize_row_safe(&row, true)
     }
@@ -297,7 +297,7 @@ mod field_match_binary_tests {
             key,
             field_names: std::sync::Arc::new(field_names),
             values: values.into(),
-        };
+         system_values: std::collections::HashMap::new()};
         // schema_available=false → BINCODE 格式
         serialize_row_safe(&row, false)
     }

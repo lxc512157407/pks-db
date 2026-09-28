@@ -24,7 +24,12 @@ pub fn lazy_block_chunk(
     } else {
         fields
             .iter()
-            .map(|f| field_names.iter().position(|nm| nm == f).unwrap_or(usize::MAX))
+            .map(|f| {
+                field_names
+                    .iter()
+                    .position(|nm| nm == f)
+                    .unwrap_or(usize::MAX)
+            })
             .collect()
     };
     let field_types: Vec<pks_common::entity::FieldType> =
@@ -221,4 +226,3 @@ pub(crate) fn gather_f64<T: Copy>(
         nulls: nulls.into(),
     }
 }
-

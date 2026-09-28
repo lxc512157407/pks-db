@@ -1,7 +1,7 @@
 //! PaxTable 列扫描域（scan_impl.rs 目录化 1:1 下沉）。
 
-use super::*;
 pub(super) use super::PaxTable;
+use super::*;
 
 mod columns_scan;
 mod normalize;

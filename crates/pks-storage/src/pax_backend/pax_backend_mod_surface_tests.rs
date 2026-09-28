@@ -51,17 +51,16 @@ fn insert_many_typed_degrades_under_active_txn() {
     let keys: Vec<i64> = vec![1, 2, 3];
     let ids = vec![1i64, 2, 3];
     let names = vec!["a", "b", "c"];
-    let cols = vec![
-        TypedColumnSlice::I64(&ids),
-        TypedColumnSlice::Str(&names),
-    ];
+    let cols = vec![TypedColumnSlice::I64(&ids), TypedColumnSlice::Str(&names)];
     b.insert_many_typed("t", &keys, &cols).expect("降级批量写");
 
     // 降级路径数据立即可见（bitcask 热区）
     for (i, k) in keys.iter().enumerate() {
-        let r = StorageBackend::get(&b, "t", *k).unwrap().unwrap_or_else(|| {
-            panic!("降级行 {k} 应可见");
-        });
+        let r = StorageBackend::get(&b, "t", *k)
+            .unwrap()
+            .unwrap_or_else(|| {
+                panic!("降级行 {k} 应可见");
+            });
         assert_eq!(r.get("name").unwrap().as_str(), Some(names[i]), "行 {k}");
     }
 }
@@ -142,4 +141,3 @@ fn save_incremental_delta_branch_recovers() {
         "回放成功后 .pax_delta 应删除"
     );
 }
-

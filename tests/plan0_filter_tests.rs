@@ -290,7 +290,7 @@ fn make_row(key: i64, data: &[(&str, serde_json::Value)]) -> Row {
         key,
         field_names: std::sync::Arc::new(field_names),
         values: values.into(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 /// 多字段条件组合 = 隐式 AND（filters.iter().all）

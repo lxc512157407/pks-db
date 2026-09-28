@@ -29,12 +29,12 @@ use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
 
+use crate::pax_backend::pax_table_scan::lazy_block_chunk;
+use crate::pax_backend::utils::pax_lazy::LazyPaxSource;
 use pks_common::entity::EntityDef;
 use pks_common::error::{PksError, PksResult};
 use pks_common::storage_backend::ColumnarChunk;
 use pks_common::storage_backend::NullMask as NullMaskAlias;
-use crate::pax_backend::pax_table_scan::lazy_block_chunk;
-use crate::pax_backend::utils::pax_lazy::LazyPaxSource;
 
 mod iter;
 mod stream;

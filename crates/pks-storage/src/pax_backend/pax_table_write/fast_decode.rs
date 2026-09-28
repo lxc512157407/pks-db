@@ -178,4 +178,5 @@ impl super::PaxTable {
                 a.push(false);
             }
         }
-    }}
+    }
+}

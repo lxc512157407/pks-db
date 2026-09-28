@@ -372,7 +372,7 @@ mod ffx_bitmap_tests {
                 key: i,
                 field_names: std::sync::Arc::new(Vec::new()),
                 values: Default::default(),
-            })
+             system_values: std::collections::HashMap::new()})
             .collect();
         let out = b.materialize_rows(rows);
         let keys: Vec<i64> = out.iter().map(|r| r.key).collect();

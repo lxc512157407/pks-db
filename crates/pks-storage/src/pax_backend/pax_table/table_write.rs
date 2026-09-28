@@ -4,6 +4,20 @@ impl PaxTable {
     /// HashMap 在入口处一次性转成 Vec<Value>（按 schema 字段顺序），
     /// 后续 flush_buffer/build_block 全用 index 访问，零 hash。
     pub fn insert_row(&mut self, key: i64, mut values: HashMap<String, Value>) {
+        // AI 原生系统列（`$vector` / `$vector_*`）抽取：列存无「非 schema 字段」
+        // 落点，schema 投影（下方 `values.remove(fname)`）会把系统列静默丢弃
+        // （`values_to_compact` 同病）。故投影前先把系统列抽进 per-key sidecar
+        // `self.system_values`，使向量随行耐久且可精确回读（docs/design/
+        // vector-durability.md §6.2/§6.3）。整行 insert = 覆盖语义：本次未携带
+        // 系统列即清空该 key 既有系统列。空表/非向量行零开销。
+        {
+            let sys = pks_common::value::extract_system_columns(&values);
+            if sys.is_empty() {
+                self.system_values.remove(&key);
+            } else {
+                self.system_values.insert(key, sys);
+            }
+        }
         // F64 列字符串值类型矫正（2026-09-13，DuckDB infinity_test 实锤）：
         // `INSERT INTO floats VALUES ('INF')`——±inf 无法经 serde_json 数值中转
         // （json! / Number::from_f64 对非有限值产 None→null），所以**有限值**走
@@ -75,6 +89,22 @@ impl PaxTable {
     /// 复杂度来自 buffer/buffer_compact/blocks 三级查找路径的级联命中。
     #[allow(clippy::cognitive_complexity)]
     pub fn update_row(&mut self, key: i64, updates: &HashMap<String, Value>) -> bool {
+        // AI 原生系统列（`$vector*`）合并——**独立于**下方位置列查找路径：系统列
+        // 不进 field_names，位置路径永不可能命中它，若不在此先行处理，向量更新
+        // 会被静默丢弃（读侧 system_values 陈旧）。PATCH 语义：非 null 覆盖/新增，
+        // null 撤销。仅在 updates 触及系统列（廉价 key 扫描）且 key 确实存在于本表
+        // 时才合并，避免为非本表 key 造孤儿 sidecar、也不给常规 update 加开销。
+        if updates
+            .keys()
+            .any(|k| pks_common::value::is_vector_system_column(k))
+        {
+            let key_in_pax = self.buffer.iter().any(|(k, _)| *k == key)
+                || self.buffer_compact.iter().any(|(k, _)| *k == key)
+                || self.key_index.get(key).is_some();
+            if key_in_pax {
+                self.merge_system_values(key, updates);
+            }
+        }
         // 🔴-13 修复：update/delete 每 op 无条件 flush buffer → 每次 update 把
         // 少量 buffer 行转成独立 pax 块（blocks 每 op +1，churn 浸泡 10 分钟
         // blocks 从 200 涨到 800，元数据膨胀 ~1MB/op——本机内存形态根因）。
@@ -171,8 +201,42 @@ impl PaxTable {
         false
     }
 
+    /// 合并 `$vector*` 系统列到 per-key sidecar（PATCH 语义，与 `Row.system_values`
+    /// 的 `merge_values_into_row` 同款约定）：
+    /// - 非 null：覆盖/新增该系统列（JSON 数组 → `CompactValue::Vector`）；
+    /// - null：撤销该系统列（允许 UPDATE 删除向量）；
+    /// - sidecar 变空则移除该 key 条目，保持稀疏（与空表零差异）。
+    fn merge_system_values(&mut self, key: i64, updates: &HashMap<String, Value>) {
+        use pks_common::value::extract_system_columns;
+        let incoming = extract_system_columns(updates);
+        if incoming.is_empty() {
+            return;
+        }
+        let now_empty = {
+            let entry = self.system_values.entry(key).or_default();
+            for (k, v) in incoming {
+                match v {
+                    CompactValue::Null => {
+                        entry.remove(&k);
+                    }
+                    other => {
+                        entry.insert(k, other);
+                    }
+                }
+            }
+            entry.is_empty()
+        };
+        if now_empty {
+            self.system_values.remove(&key);
+        }
+    }
+
     /// 删除一行
     pub fn delete_row(&mut self, key: i64) -> bool {
+        // AI 原生系统列随行删除：sidecar 条目与该 key 同行生命周期（幂等移除，
+        // 不存在时无操作）。先于下方可能提前返回的位置路径处理，避免遗漏。
+        self.system_values.remove(&key);
+
         // 🔴-13 修复（同 update_row）：buffer 命中直接删条目，跳过 flush——
         // 否则每 op delete 把少量 buffer 行转成独立 pax 块（blocks 无界增长）。
         if let Some(pos) = self.buffer_compact.iter().position(|(k, _)| *k == key) {
@@ -240,8 +304,7 @@ impl PaxTable {
         // 库存恒 2500）。全死块无条件回收（整块清壳纯赚）；部分存活的小块按
         // 自身 row_count 折半定门槛，满块行为不变（仍为 BLOCK_SIZE/2）。
         if live > 0
-            && (live * 2 >= block.row_count
-                || dead < (BLOCK_SIZE / 2).min(block.row_count / 2))
+            && (live * 2 >= block.row_count || dead < (BLOCK_SIZE / 2).min(block.row_count / 2))
         {
             return;
         }
@@ -283,11 +346,8 @@ impl PaxTable {
                 }
             }
         }
-        let new_block = Self::build_block_from_compact_values(
-            &rows,
-            &self.field_names,
-            &self.field_types,
-        );
+        let new_block =
+            Self::build_block_from_compact_values(&rows, &self.field_names, &self.field_types);
         // key_index 原地重指：新块的 key → (block_idx, 新 offset)。旧条目
         // 属于已死行（被删的行不在 rows 里），残留条目 get 时因 deleted/
         // row_count 不匹配全部 miss，与清壳语义一致。

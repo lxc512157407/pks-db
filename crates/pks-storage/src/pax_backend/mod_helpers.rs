@@ -3,8 +3,8 @@
 //! 从 mod.rs 提取的 GPU 列数据提取、行组装等关联函数，控制文件长度（铁律 2）。
 
 use crate::columnar_store::ColumnValue;
-use pks_gpu::gpu::ColumnFilterInput;
 use pks_common::value::{CompactValue, Row};
+use pks_gpu::gpu::ColumnFilterInput;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -79,7 +79,11 @@ impl PaxBackend {
     }
 
     /// 收集指定列的所有 f64 值（跨 block）
-    pub(crate) fn collect_column_f64(table: &PaxTable, col_idx: usize, capacity: usize) -> Vec<f64> {
+    pub(crate) fn collect_column_f64(
+        table: &PaxTable,
+        col_idx: usize,
+        capacity: usize,
+    ) -> Vec<f64> {
         let mut values = Vec::with_capacity(capacity);
         for block in &table.blocks {
             if col_idx < block.columns.len() {
@@ -147,7 +151,10 @@ impl PaxBackend {
             key: block.keys[offset],
             field_names: Arc::new(field_names.to_vec()),
             values,
-        }
+
+         system_values: std::collections::HashMap::new(),
+
+         }
     }
 }
 

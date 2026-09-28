@@ -1,9 +1,8 @@
-//! 行扫描面（自 scan_impl.rs 1:1 下沉）：scan_all / scan_projected / filtered。 
+//! 行扫描面（自 scan_impl.rs 1:1 下沉）：scan_all / scan_projected / filtered。
 
-use super::*;
 pub(super) use super::PaxTable;
+use super::*;
 impl super::PaxTable {
-
     /// 全扫描 — 自适应并行
     ///
     /// evicted 空壳块防御：扫描入口（backend scan* 路径）已通过
@@ -47,11 +46,8 @@ impl super::PaxTable {
         let dec_cols = self.decimal_col_scales();
         let f64_cols = self.f64_col_indexes();
         for (key, values) in &self.buffer {
-            let mut row = crate::pax_backend::utils::vec_values_to_row(
-                *key,
-                values,
-                &self.field_names,
-            );
+            let mut row =
+                crate::pax_backend::utils::vec_values_to_row(*key, values, &self.field_names);
             Self::normalize_decimal_row(&dec_cols, &mut row);
             Self::normalize_f64_string_row(&f64_cols, &mut row);
             rows.push(row);
@@ -60,11 +56,8 @@ impl super::PaxTable {
         // 扫描 buffer_compact（CompactValue 二进制路径，DSQP 协议写入未旋转的行）
         let field_names_arc = &self.field_names_arc;
         for (key, cvs) in &self.buffer_compact {
-            let mut row = crate::pax_backend::utils::compact_slice_to_row(
-                *key,
-                cvs,
-                field_names_arc,
-            );
+            let mut row =
+                crate::pax_backend::utils::compact_slice_to_row(*key, cvs, field_names_arc);
             Self::normalize_decimal_row(&dec_cols, &mut row);
             rows.push(row);
         }
@@ -158,7 +151,10 @@ impl super::PaxTable {
                 key: *key,
                 field_names: Arc::clone(field_names_arc),
                 values,
-            };
+
+             system_values: std::collections::HashMap::new(),
+
+             };
             Self::normalize_decimal_row(&dec_cols, &mut row);
             rows.push(row);
         }
@@ -175,7 +171,10 @@ impl super::PaxTable {
                 key: *key,
                 field_names: Arc::clone(field_names_arc),
                 values,
-            };
+
+             system_values: std::collections::HashMap::new(),
+
+             };
             Self::normalize_decimal_row(&dec_cols, &mut row);
             rows.push(row);
         }

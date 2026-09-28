@@ -148,6 +148,13 @@ pub struct QueryCtx {
     pub tables: Vec<String>,
     /// 查询主体（未认证路径为 None——嵌入式无 auth 场景）。
     pub principal_id: Option<String>,
+    /// P0-X2：输出列 → 源列（base column）映射。
+    ///
+    /// 列安全策略按源列注册，结果行按输出列名索引。`SELECT salary AS x`
+    /// 的输出键是 `x`，需经此映射解析回源列 `salary` 才能正确裁定策略，
+    /// 堵住别名绕过。无映射（None）时退化为按输出列名查（向后兼容）。
+    /// SELECT/投影路径在调用 `on_result` 前填充；无投影（SELECT *）时可为 None。
+    pub column_source_map: Option<std::collections::HashMap<String, String>>,
 }
 
 /// ② 访问记录的访问结果（凡到即记，含认证失败/拒绝/限流）。
@@ -325,3 +332,5 @@ pub use registry::*;
 mod tests;
 #[cfg(test)]
 mod hook_contract_tests;
+#[cfg(test)]
+mod panic_isolation_tests;

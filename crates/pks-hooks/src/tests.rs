@@ -328,6 +328,8 @@ fn qctx() -> QueryCtx {
 
         principal_id: None,
 
+        column_source_map: None,
+
     }
 
 }

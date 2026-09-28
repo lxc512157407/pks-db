@@ -308,7 +308,7 @@ fn eval_logical_ops_row_level() {
         key: 0,
         field_names: std::sync::Arc::new(Vec::new()),
         values: Default::default(),
-    };
+     system_values: std::collections::HashMap::new()};
     row.set("age", CompactValue::I64(30));
     row.set("city", CompactValue::String("BJ".into()));
 
@@ -352,7 +352,7 @@ fn mk_row(pairs: &[(&str, serde_json::Value)]) -> Row {
         key: 0,
         field_names: std::sync::Arc::new(Vec::new()),
         values: Default::default(),
-    };
+     system_values: std::collections::HashMap::new()};
     for (k, v) in pairs {
         row.set(k, CompactValue::from_json_value(v.clone()));
     }

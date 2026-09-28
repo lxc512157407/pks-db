@@ -27,7 +27,9 @@ impl DsqpExecutor {
                 // code() 是稳定字符串码（PKS-*-NNNN）。DsqpErrorCode 枚举无
                 // PksError 全量映射，用 Unknown(String) 保留原始码（PR6 语义：
                 // 不静默降级，调用方可据原始码分支）。
-                error_code: Some(crate::protocol::DsqpErrorCode::Unknown(e.code().to_string())),
+                error_code: Some(crate::protocol::DsqpErrorCode::Unknown(
+                    e.code().to_string(),
+                )),
                 ..Default::default()
             };
             self.idempotency_cache().finalize(key, &error_resp);
@@ -67,9 +69,9 @@ impl DsqpExecutor {
         // 副作用前位置——版本协商失败同样不消耗幂等键/触发闸门 token。
         // None = 未声明（按当前版本处理，响应零回显）；声明在支持集 → 放行；
         // 更高版本/非法格式 → 拒绝（fail-closed，错误消息含支持集供自愈）。
-        if let Err(msg) =
-            crate::protocol::DsqpOperation::validate_protocol_version(req.protocol_version.as_deref())
-        {
+        if let Err(msg) = crate::protocol::DsqpOperation::validate_protocol_version(
+            req.protocol_version.as_deref(),
+        ) {
             return Err(crate::error::PksError::ValidationError(msg));
         }
 
@@ -149,6 +151,39 @@ impl DsqpExecutor {
                 ));
             }
             if let Some(Err(e)) = reg.run_before_gate(&gate_ctx) {
+                return Err(e);
+            }
+        }
+
+        // P1-H1（codeview 2026-09-27）：**读路径钩子收敛到 dispatch 咽喉点**。
+        //
+        // 修复前 on_query/before_scan 只散落在 select_core 的 JOIN / 单表两个
+        // 分支里，其余读路径（Arrow 直通、PK 点查短路、compound、Aggregate、
+        // Vector/Graph/KG/Columnar/空间检索）**完全不过读钩子**——SQL 防火墙
+        // 与查询限流类的 Deny 钩子形同虚设（fail-open）。收敛后任一条读路径
+        // 都在此过闸；select_core 内的重复调用已删除（避免双触发：审计重复
+        // 记账、限流双倍扣减）。
+        //
+        // 语义取舍：before_scan 由"计划确定后"提前到"路由前"。钩子拿到的
+        // QueryCtx 本来就不含计划细节（只有 statement/tables/principal/
+        // column_source_map），故信息零损失；换来的是无路径可绕。
+        if is_read_op(&req.operation)
+            && let Some(reg) = self.hook_registry.as_ref()
+        {
+            let mut tables = vec![req.table.clone()];
+            tables.extend(self.detect_join_tables(req));
+            let qctx = crate::hooks::QueryCtx {
+                // P1-H3 待办：statement 仍是表名而非 SQL 原文（既有语义，
+                // 收敛时保持不变，避免顺带改变防火墙钩子的匹配口径）。
+                statement: req.query_description(),
+                tables,
+                principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+                column_source_map: self.column_source_map(req),
+            };
+            if let Some(Err(e)) = reg.run_on_query(&qctx) {
+                return Err(e);
+            }
+            if let Some(Err(e)) = reg.run_before_scan(&qctx) {
                 return Err(e);
             }
         }
@@ -246,7 +281,11 @@ impl DsqpExecutor {
     /// PITR 读的是"已落盘的过去"，工作集是"未落盘的现在"）。WHERE 过滤在此显式做
     /// （存储层 `pitr_scan_as_of` 返回全量行不过滤），后处理（排序/投影/分页）复用
     /// [`super::select::DsqpExecutor::post_process_select`]，保证与普通 Select 输出一致。
-    pub(crate) fn execute_pitr_select(&self, req: &DsqpRequest, lsn: u64) -> PksResult<DsqpResponse> {
+    pub(crate) fn execute_pitr_select(
+        &self,
+        req: &DsqpRequest,
+        lsn: u64,
+    ) -> PksResult<DsqpResponse> {
         let rows = self.storage.pitr_scan_as_of(&req.table, lsn)?;
         let filters = self.extract_table_filters(&req.filters, &req.table)?;
         let rows = if filters.is_empty() {

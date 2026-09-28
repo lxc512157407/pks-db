@@ -1,7 +1,10 @@
 use super::*;
 impl DsqpExecutor {
     /// 幂等检查 + 模式缓存检查 + 结果缓存查询
-    pub(crate) fn check_idempotency_and_cache(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
+    pub(crate) fn check_idempotency_and_cache(
+        &self,
+        req: &DsqpRequest,
+    ) -> PksResult<Option<DsqpResponse>> {
         // PITR 时间旅行（AS OF）：历史快照语义，绝不能命中/写入当前态缓存。
         // fingerprint 不含 as_of，若不短路，PITR 查询会命中相同 (op=Select, table,
         // filters, fields) 的普通 Select 缓存，错误返回当前态数据。故跳过全部缓存。

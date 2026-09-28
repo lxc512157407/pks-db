@@ -9,7 +9,9 @@ pub fn apply_atomic_op(current: &ColumnValue, op: &Value) -> PksResult<ColumnVal
     {
         let mut cv = super::type_convert::column_value_to_compact(current);
         apply_update_operation_to_value(&mut cv, &parsed)?;
-        return Ok(super::type_convert::json_to_column_value(&cv.to_json_value()));
+        return Ok(super::type_convert::json_to_column_value(
+            &cv.to_json_value(),
+        ));
     }
 
     // 裸数值：旧语义（数值字段加法），类型不匹配降级为字面值写入

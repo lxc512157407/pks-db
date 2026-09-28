@@ -1,13 +1,15 @@
 use super::*;
 
-
 #[inline]
 pub(crate) fn block_has_deleted(block: &crate::pax_backend::pax_blocks::PaxBlock) -> bool {
     block.deleted.iter().any(|&d| d)
 }
 
 /// 逐行求和，跳过 deleted 行和 null 值
-pub(crate) fn sum_block_skip_deleted(col: &ColumnBlock, block: &crate::pax_backend::pax_blocks::PaxBlock) -> f64 {
+pub(crate) fn sum_block_skip_deleted(
+    col: &ColumnBlock,
+    block: &crate::pax_backend::pax_blocks::PaxBlock,
+) -> f64 {
     let mut total = 0.0f64;
     for (i, row_deleted) in block.deleted.iter().enumerate() {
         if *row_deleted {
@@ -24,7 +26,10 @@ pub(crate) fn sum_block_skip_deleted(col: &ColumnBlock, block: &crate::pax_backe
 }
 
 /// 逐行求和 + 计数，跳过 deleted 和 null
-pub(crate) fn sum_count_block_skip_deleted(col: &ColumnBlock, block: &crate::pax_backend::pax_blocks::PaxBlock) -> (f64, usize) {
+pub(crate) fn sum_count_block_skip_deleted(
+    col: &ColumnBlock,
+    block: &crate::pax_backend::pax_blocks::PaxBlock,
+) -> (f64, usize) {
     let mut total = 0.0f64;
     let mut count = 0usize;
     for (i, row_deleted) in block.deleted.iter().enumerate() {
@@ -43,7 +48,10 @@ pub(crate) fn sum_count_block_skip_deleted(col: &ColumnBlock, block: &crate::pax
 }
 
 /// 逐行扫描最小值（跳过 deleted 和 null）
-pub(crate) fn scan_block_min(col: &ColumnBlock, block: &crate::pax_backend::pax_blocks::PaxBlock) -> Option<ColumnValue> {
+pub(crate) fn scan_block_min(
+    col: &ColumnBlock,
+    block: &crate::pax_backend::pax_blocks::PaxBlock,
+) -> Option<ColumnValue> {
     let mut best: Option<f64> = None;
     for (i, row_deleted) in block.deleted.iter().enumerate() {
         if *row_deleted {
@@ -70,7 +78,10 @@ pub(crate) fn scan_block_min(col: &ColumnBlock, block: &crate::pax_backend::pax_
 }
 
 /// 逐行扫描最大值（跳过 deleted 和 null）
-pub(crate) fn scan_block_max(col: &ColumnBlock, block: &crate::pax_backend::pax_blocks::PaxBlock) -> Option<ColumnValue> {
+pub(crate) fn scan_block_max(
+    col: &ColumnBlock,
+    block: &crate::pax_backend::pax_blocks::PaxBlock,
+) -> Option<ColumnValue> {
     let mut best: Option<f64> = None;
     for (i, row_deleted) in block.deleted.iter().enumerate() {
         if *row_deleted {
@@ -212,7 +223,10 @@ pub(crate) fn sum_count_value_buffer(
 }
 
 /// 累加 buffer_compact（CompactValue）中非 null 数值的 (sum, count)（AVG 用）。
-pub(crate) fn sum_count_compact_buffer(col_idx: usize, buffer: &[(i64, Vec<CompactValue>)]) -> (f64, usize) {
+pub(crate) fn sum_count_compact_buffer(
+    col_idx: usize,
+    buffer: &[(i64, Vec<CompactValue>)],
+) -> (f64, usize) {
     let mut total = 0.0f64;
     let mut count = 0usize;
     for (_, cvs) in buffer {

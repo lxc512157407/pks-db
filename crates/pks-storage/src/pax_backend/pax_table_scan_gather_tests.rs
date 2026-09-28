@@ -5,19 +5,43 @@
 use super::*;
 use crate::columnar_store::{ColumnBlock, ColumnValue};
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
+use pks_common::storage_backend::{ChunkColumn, ColumnarChunk};
 use pks_common::value::CompactValue;
-use pks_common::storage_backend::{ColumnarChunk, ChunkColumn};
 use std::collections::HashMap;
 
 fn gather_entity() -> EntityDef {
     EntityDef {
         table_name: "t".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "ratio".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "flag".into(), field_type: FieldType::Bool, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "dec".into(), field_type: FieldType::Decimal { precision: 10, scale: 2 }, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "ratio".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "flag".into(),
+                field_type: FieldType::Bool,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "dec".into(),
+                field_type: FieldType::Decimal {
+                    precision: 10,
+                    scale: 2,
+                },
+                ..Default::default()
+            },
         ],
         relations: HashMap::new(),
         mode: Default::default(),
@@ -54,19 +78,33 @@ fn hs(v: &[i64]) -> std::collections::HashSet<i64> {
 fn scan_columns_clean_block_shared_arms() {
     let t = table_with_mixed_block();
     let chunks = t.scan_columns(
-        &["id".to_string(), "ratio".to_string(), "flag".to_string(), "name".to_string(), "dec".to_string()],
+        &[
+            "id".to_string(),
+            "ratio".to_string(),
+            "flag".to_string(),
+            "name".to_string(),
+            "dec".to_string(),
+        ],
         &std::collections::HashSet::new(),
     );
     assert_eq!(chunks.len(), 1, "单块单 chunk");
     let c = &chunks[0];
     assert_eq!(c.keys, vec![0, 1, 2, 3, 4]);
-    match (&c.columns[0], &c.columns[1], &c.columns[2], &c.columns[3], &c.columns[4]) {
+    match (
+        &c.columns[0],
+        &c.columns[1],
+        &c.columns[2],
+        &c.columns[3],
+        &c.columns[4],
+    ) {
         (
             ChunkColumn::SharedI64 { values, .. },
             ChunkColumn::SharedF64 { values: fv, .. },
             ChunkColumn::SharedBool { values: bv, .. },
             ChunkColumn::SharedVarStr { buf, .. },
-            ChunkColumn::SharedDecimal128 { values: dv, scale, .. },
+            ChunkColumn::SharedDecimal128 {
+                values: dv, scale, ..
+            },
         ) => {
             assert_eq!(values[4], 40);
             assert_eq!(fv[3], 1.5);
@@ -86,7 +124,13 @@ fn scan_columns_dirty_block_gather_arms() {
     // 删除一行制造 deleted 标记 → block_clean=false → gather 路径
     t.delete_row(2);
     let chunks = t.scan_columns(
-        &["id".to_string(), "ratio".to_string(), "flag".to_string(), "name".to_string(), "dec".to_string()],
+        &[
+            "id".to_string(),
+            "ratio".to_string(),
+            "flag".to_string(),
+            "name".to_string(),
+            "dec".to_string(),
+        ],
         &std::collections::HashSet::new(),
     );
     assert_eq!(chunks.len(), 1);
@@ -94,7 +138,18 @@ fn scan_columns_dirty_block_gather_arms() {
     assert_eq!(c.keys.len(), 4, "删除行剔除");
     assert!(!c.keys.contains(&2));
     match (&c.columns[0], &c.columns[1], &c.columns[3]) {
-        (ChunkColumn::I64 { values, nulls }, ChunkColumn::F64 { values: fv, nulls: fnv }, ChunkColumn::VarStr { bytes, offsets, nulls: sn }) => {
+        (
+            ChunkColumn::I64 { values, nulls },
+            ChunkColumn::F64 {
+                values: fv,
+                nulls: fnv,
+            },
+            ChunkColumn::VarStr {
+                bytes,
+                offsets,
+                nulls: sn,
+            },
+        ) => {
             assert_eq!(values, &vec![0i64, 10, 30, 40]);
             assert!(!nulls.is_empty());
             assert_eq!(fv[2], 1.5, "key=3 → 1.5");
@@ -118,7 +173,10 @@ fn scan_columns_dirty_block_gather_arms() {
 #[test]
 fn scan_columns_missing_column_all_null() {
     let t = table_with_mixed_block();
-    let chunks = t.scan_columns(&["id".to_string(), "ghost".to_string()], &std::collections::HashSet::new());
+    let chunks = t.scan_columns(
+        &["id".to_string(), "ghost".to_string()],
+        &std::collections::HashSet::new(),
+    );
     assert_eq!(chunks.len(), 1);
     match &chunks[0].columns[1] {
         ChunkColumn::Compact(v) => {
@@ -142,7 +200,11 @@ fn scan_columns_pruned_zone_skip_and_hit() {
             high: Some(RangeBound::Inclusive(NumericOrStr::I64(200))),
         },
     );
-    let chunks = t.scan_columns_pruned(&["id".to_string()], &std::collections::HashSet::new(), &skip);
+    let chunks = t.scan_columns_pruned(
+        &["id".to_string()],
+        &std::collections::HashSet::new(),
+        &skip,
+    );
     assert!(chunks.is_empty(), "交空块应剪除");
 
     let mut hit = HashMap::new();
@@ -153,8 +215,13 @@ fn scan_columns_pruned_zone_skip_and_hit() {
             high: Some(RangeBound::Inclusive(NumericOrStr::I64(40))),
         },
     );
-    let chunks = t.scan_columns_pruned(&["id".to_string()], &std::collections::HashSet::new(), &hit);
-    assert_eq!(chunks.iter().map(|c| c.num_rows()).sum::<usize>(), 5, "命中保留");
+    let chunks =
+        t.scan_columns_pruned(&["id".to_string()], &std::collections::HashSet::new(), &hit);
+    assert_eq!(
+        chunks.iter().map(|c| c.num_rows()).sum::<usize>(),
+        5,
+        "命中保留"
+    );
 }
 
 /// scan_keys_pruned：剪枝跳块 + keys 全排除 continue 双臂 + 键集守恒。
@@ -171,7 +238,10 @@ fn scan_keys_pruned_skip_and_continue_arms() {
             high: Some(RangeBound::Inclusive(NumericOrStr::I64(200))),
         },
     );
-    assert!(t.scan_keys_pruned(&std::collections::HashSet::new(), &skip).is_empty());
+    assert!(
+        t.scan_keys_pruned(&std::collections::HashSet::new(), &skip)
+            .is_empty()
+    );
 
     // 全键排除 → keys.is_empty() continue
     let all: std::collections::HashSet<i64> = (0..5).collect();
@@ -190,12 +260,39 @@ fn scan_projected_covers_buffer_tail_rows() {
     let mut t = PaxTable::new(&gather_entity());
     // 5 行旋转成块
     for i in 0..5i64 {
-        t.insert_compact_row(i, &[CompactValue::I64(i), CompactValue::Null, CompactValue::Null, CompactValue::Null, CompactValue::Null]);
+        t.insert_compact_row(
+            i,
+            &[
+                CompactValue::I64(i),
+                CompactValue::Null,
+                CompactValue::Null,
+                CompactValue::Null,
+                CompactValue::Null,
+            ],
+        );
     }
     t.flush_buffer_compact();
     // 2 行留 buffer（不 flush）
-    t.insert_compact_row(100, &[CompactValue::I64(100), CompactValue::Null, CompactValue::Null, CompactValue::Null, CompactValue::Null]);
-    t.insert_compact_row(101, &[CompactValue::I64(101), CompactValue::Null, CompactValue::Null, CompactValue::Null, CompactValue::Null]);
+    t.insert_compact_row(
+        100,
+        &[
+            CompactValue::I64(100),
+            CompactValue::Null,
+            CompactValue::Null,
+            CompactValue::Null,
+            CompactValue::Null,
+        ],
+    );
+    t.insert_compact_row(
+        101,
+        &[
+            CompactValue::I64(101),
+            CompactValue::Null,
+            CompactValue::Null,
+            CompactValue::Null,
+            CompactValue::Null,
+        ],
+    );
 
     let rows = t.scan_projected(&["id".to_string()]);
     let mut keys: Vec<i64> = rows.iter().map(|r| r.key).collect();

@@ -8,17 +8,16 @@
 
 use super::super::backend_helpers::{apply_atomic_column_update, compact_values_to_map};
 use super::super::*;
+use pks_common::backend_utils::Transaction;
 use pks_common::entity::EntityDef;
 use pks_common::error::PksError;
+use pks_common::storage_backend::StorageBackend;
 use pks_common::value::{CompactValue, Row};
-use pks_common::storage_backend::{StorageBackend};
-use pks_common::backend_utils::{Transaction};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
 impl PaxBackend {
-
     pub(crate) fn get_raw__shell(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         // 先查 bitcask 热区
         if let Some(v) =
@@ -88,7 +87,11 @@ impl PaxBackend {
         self.do_rollback(txn_id)
     }
 
-    pub(crate) fn pitr_scan_as_of__shell(&self, table: &str, as_of_lsn: u64) -> PksResult<Vec<Row>> {
+    pub(crate) fn pitr_scan_as_of__shell(
+        &self,
+        table: &str,
+        as_of_lsn: u64,
+    ) -> PksResult<Vec<Row>> {
         use crate::wal::reader::WalReader;
         use crate::wal::types::WalOpType;
 

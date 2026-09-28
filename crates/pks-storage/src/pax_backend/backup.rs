@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
-use pks_common::error::PksResult;
 use crate::pax_backend::PaxBackend;
 use crate::tiered_store::BlockPersistence;
+use pks_common::error::PksResult;
 
 /// 备份统计（返回给调用方，用于 UI / audit）
 #[derive(Debug, Clone, Default)]
@@ -62,7 +62,9 @@ impl BackupManager {
             .as_any()
             .downcast_ref::<PaxBackend>()
             .ok_or_else(|| {
-                pks_common::error::PksError::StorageError("BackupManager requires PaxBackend".into())
+                pks_common::error::PksError::StorageError(
+                    "BackupManager requires PaxBackend".into(),
+                )
             })?;
 
         let table_names: Vec<String> = if table == "*" {
@@ -151,7 +153,9 @@ impl BackupManager {
             .as_any()
             .downcast_ref::<PaxBackend>()
             .ok_or_else(|| {
-                pks_common::error::PksError::StorageError("BackupManager requires PaxBackend".into())
+                pks_common::error::PksError::StorageError(
+                    "BackupManager requires PaxBackend".into(),
+                )
             })?;
 
         let table_names: Vec<String> = if table == "*" {
@@ -259,9 +263,7 @@ mod tests {
         use crate::tiered_store::WarmBlock;
         use crate::tiered_store::backends::ObjectStoreBlockPersistence;
 
-        let backup_store = Arc::new(
-            ObjectStoreBlockPersistence::in_memory("backup").unwrap(),
-        );
+        let backup_store = Arc::new(ObjectStoreBlockPersistence::in_memory("backup").unwrap());
 
         let table = "test_table";
         let block_idx = 0usize;
@@ -295,7 +297,8 @@ mod tests {
         assert_eq!(backup_list.len(), 1, "backup 应有 1 个块");
 
         // 模拟 restore：从 backup 读回，写入新 primary
-        let restored_primary = Arc::new(ObjectStoreBlockPersistence::in_memory("restored").unwrap());
+        let restored_primary =
+            Arc::new(ObjectStoreBlockPersistence::in_memory("restored").unwrap());
         let (ridx, rhandle) = &backup_list[0];
         let restored_block = backup_store
             .read_block(table, *ridx, rhandle)

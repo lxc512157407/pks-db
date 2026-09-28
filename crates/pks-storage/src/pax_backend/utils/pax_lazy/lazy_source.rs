@@ -60,23 +60,19 @@ impl LazyPaxSource {
                     )
                 })?,
         ) as usize;
-        let num_blocks = u32::from_le_bytes(
-            data.get(8..12)
-                .and_then(|s| s.try_into().ok())
-                .ok_or_else(|| {
+        let num_blocks =
+            u32::from_le_bytes(data.get(8..12).and_then(|s| s.try_into().ok()).ok_or_else(
+                || {
                     std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
                         "lazy: 截断的 num_blocks",
                     )
-                })?,
-        ) as usize;
-        let version = u32::from_le_bytes(
-            data.get(4..8)
-                .and_then(|s| s.try_into().ok())
-                .ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "lazy: 截断的版本号")
-                })?,
-        );
+                },
+            )?) as usize;
+        let version =
+            u32::from_le_bytes(data.get(4..8).and_then(|s| s.try_into().ok()).ok_or_else(
+                || std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "lazy: 截断的版本号"),
+            )?);
         let format_v5 = version == 5;
 
         // 跳过字段名表（与 load_table_from_file 同款遍历——校验长度防越界）。
@@ -117,7 +113,10 @@ impl LazyPaxSource {
         let blocks = read_pax_idx(&idx_path)?.ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                format!("lazy: sidecar index missing {} (must be produced by PaxStreamTableWriter)", idx_path.display()),
+                format!(
+                    "lazy: sidecar index missing {} (must be produced by PaxStreamTableWriter)",
+                    idx_path.display()
+                ),
             )
         })?;
         if blocks.len() != num_blocks {
@@ -249,8 +248,9 @@ impl LazyPaxSource {
             return Ok(None); // 越界 = 无此块（迭代器自然终止语义）
         };
         if let Some((lo, hi)) = key_range
-            && (kmax < lo || kmin > hi) {
-                return Ok(None); // 块 key 区间与查询区间交空——跳过
+            && (kmax < lo || kmin > hi)
+        {
+            return Ok(None); // 块 key 区间与查询区间交空——跳过
         }
         let start = offset as usize;
         let end = self
@@ -328,7 +328,7 @@ impl LazyPaxSource {
     ) -> impl Iterator<Item = std::io::Result<PaxBlock>> + '_ {
         (0..self.blocks.len()).filter_map(move |i| match self.read_block(i, key_range) {
             Ok(Some(b)) => Some(Ok(b)),
-            Ok(None) => None,        // 剪枝跳过或越界
+            Ok(None) => None,       // 剪枝跳过或越界
             Err(e) => Some(Err(e)), // 真 IO/解码错误必须上抛，不静默吞
         })
     }
@@ -338,10 +338,7 @@ impl LazyPaxSource {
     /// 与 `iter_blocks` 语义一致，但持有 `Arc<Self>` 而非借用——可直接装箱
     /// 跨线程/长生命周期消费（`scan_columns_iter` 返回值）。块解码发生在
     /// `next()` 被调时（真流式：消费方拉一块才解压一块，内存界 = 在飞块）。
-    pub fn iter_blocks_owned(
-        self: &Arc<Self>,
-        key_range: Option<(i64, i64)>,
-    ) -> LazyBlockIter {
+    pub fn iter_blocks_owned(self: &Arc<Self>, key_range: Option<(i64, i64)>) -> LazyBlockIter {
         LazyBlockIter {
             src: Arc::clone(self),
             next: 0,
@@ -354,4 +351,3 @@ impl LazyPaxSource {
         self.blocks.get(i).copied()
     }
 }
-

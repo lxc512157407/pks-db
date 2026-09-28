@@ -19,21 +19,25 @@ use crate::zone_map::ZoneMap;
 use pks_common::column_value::ColumnValue;
 use pks_common::storage_backend::VarLenBuffer;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::super::pax_io::PHYS_STR as PHYS_STR_LOCAL;
-use super::codec::{nested_depth, try_fsst_raw, try_list_raw, try_struct_raw, try_vector_raw};
-use super::lanes::{try_zstd_var, v5_lane_record, VAR_ZSTD_ENABLED, VAR_ZSTD_LOCK};
-use super::xor::try_float_xor_raw;
 use super::super::pax_io::{
-    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw, PAX_MAGIC, PHYS_DATE, PHYS_I32,
-    PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    PAX_MAGIC, PHYS_DATE, PHYS_I32, PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw,
 };
 use super::super::pax_io_column::{bitmap_to_nulls, fixed_raw_to_typed};
 use super::super::pax_io_read::read_keys_from_slice;
-use super::{ENC_V5_DICT, ENC_V5_FIXED, ENC_V5_FLOAT_XOR, ENC_V5_FORBP, ENC_V5_FSST, ENC_V5_LIST, ENC_V5_STRUCT, ENC_V5_VAR, ENC_V5_VECTOR, FLAG_HAS_VALIDITY, FLAG_VAR_ZSTD, NESTED_MAX_DEPTH, PHYS_NESTED};
+use super::codec::{nested_depth, try_fsst_raw, try_list_raw, try_struct_raw, try_vector_raw};
+use super::lanes::{VAR_ZSTD_ENABLED, VAR_ZSTD_LOCK, try_zstd_var, v5_lane_record};
 use super::xor::float_bits;
+use super::xor::try_float_xor_raw;
+use super::{
+    ENC_V5_DICT, ENC_V5_FIXED, ENC_V5_FLOAT_XOR, ENC_V5_FORBP, ENC_V5_FSST, ENC_V5_LIST,
+    ENC_V5_STRUCT, ENC_V5_VAR, ENC_V5_VECTOR, FLAG_HAS_VALIDITY, FLAG_VAR_ZSTD, NESTED_MAX_DEPTH,
+    PHYS_NESTED,
+};
 
 /// 返回 (码本 enc 特有区, v5 码流数据区)；None = 不适用（回落 var）
 pub(crate) fn rebuild_dict_v5(
@@ -125,7 +129,10 @@ pub(crate) fn parse_zone_map_v5(
     dec_scale: Option<u8>,
 ) -> io::Result<Option<ZoneMap>> {
     if *pos >= frame_end {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 zone_map has_stats truncated"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 zone_map has_stats truncated",
+        ));
     }
     let has_stats = data[*pos];
     if has_stats == 0 {
@@ -133,7 +140,10 @@ pub(crate) fn parse_zone_map_v5(
         return Ok(None);
     }
     if *pos + 41 > frame_end {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "v5 zone_map 41B truncated"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v5 zone_map 41B truncated",
+        ));
     }
     *pos += 1;
     let mut min = z16_to_cv(data[*pos..*pos + 16].try_into().unwrap(), phys)?;
@@ -159,7 +169,12 @@ pub(crate) fn parse_zone_map_v5(
     *pos += 4;
     let distinct_count = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap()) as usize;
     *pos += 4;
-    Ok(Some(ZoneMap { min, max, null_count, distinct_count }))
+    Ok(Some(ZoneMap {
+        min,
+        max,
+        null_count,
+        distinct_count,
+    }))
 }
 
 /// 16B 左对齐 → ColumnValue（phys 定类型；cv_to_16b 的逆映射）
@@ -192,21 +207,18 @@ fn z16_to_cv(b: &[u8; 16], phys: u8) -> io::Result<ColumnValue> {
         19 => ColumnValue::IPv4(le4(0)),
         20 => ColumnValue::IPv6(u128::from_le_bytes(*b)),
         21 => ColumnValue::MacAddr(le8(0)),
-        22 => ColumnValue::Point(
-            f64::from_bits(le8(0)),
-            f64::from_bits(le8(8)),
-        ),
+        22 => ColumnValue::Point(f64::from_bits(le8(0)), f64::from_bits(le8(8))),
         23 => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "v5 zone_map on RECT (32B) violates appendix D — has_stats must be 0",
-            ))
+            ));
         }
         p => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("v5 zone_map unknown phys {p}"),
-            ))
+            ));
         }
     })
 }
@@ -219,9 +231,7 @@ fn cv_to_16b(cv: &ColumnValue) -> [u8; 16] {
         ColumnValue::I4(v) => out[0] = *v as u8,
         ColumnValue::I8(v) => out[0] = *v as u8,
         ColumnValue::I16(v) => out[0..2].copy_from_slice(&v.to_le_bytes()),
-        ColumnValue::I32(v) | ColumnValue::Date(v) => {
-            out[0..4].copy_from_slice(&v.to_le_bytes())
-        }
+        ColumnValue::I32(v) | ColumnValue::Date(v) => out[0..4].copy_from_slice(&v.to_le_bytes()),
         ColumnValue::I64(v) | ColumnValue::Time(v) | ColumnValue::Timestamp(v) => {
             out[0..8].copy_from_slice(&v.to_le_bytes())
         }
@@ -252,7 +262,11 @@ fn cv_to_16b(cv: &ColumnValue) -> [u8; 16] {
         // RECT 32B 超 zone_map 16B——附录 D：POINT/RECT 恒 has_stats=0，
         // 不会走到此分支；兜底全零（写侧已强制 None）。
         // VECTOR（batch-3）同裁决：向量无标量 min/max，enc 12 帧恒 has_stats=0
-        ColumnValue::Rect(..) | ColumnValue::Vector(..) | ColumnValue::List(..) | ColumnValue::Struct(..) | ColumnValue::Null => {}
+        ColumnValue::Rect(..)
+        | ColumnValue::Vector(..)
+        | ColumnValue::List(..)
+        | ColumnValue::Struct(..)
+        | ColumnValue::Null => {}
     }
     out
 }

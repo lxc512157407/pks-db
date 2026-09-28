@@ -24,6 +24,7 @@
 //! ```
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use crate::Principal;
 
@@ -141,6 +142,25 @@ pub struct ColumnSecurity {
     policy: ColumnSecurityPolicy,
 }
 
+// ── P0-X2：进程级列安全策略（跨 crate 共享）────────────────────────────
+//
+// CTAS 物化路径在 `pks-datafusion` 的 Router 中执行，不持有 executor 的
+// `ColumnSecurity`。为避免新建表落入受保护源列原始值，生产启动期由
+// executor 的 `with_column_security`（唯一装配点，见 AGENTS.md）一次性写入
+// 本进程级策略；Router 的 CTAS 路径据此裁定需丢弃的源列。Router 自身的
+// `with_column_security` 字段优先，缺省回退到本全局。
+static GLOBAL_COLUMN_SECURITY: OnceLock<ColumnSecurity> = OnceLock::new();
+
+/// 写入进程级列安全策略（幂等：仅首次生效，重复调用被忽略）。
+pub fn set_global_column_security(sec: ColumnSecurity) {
+    let _ = GLOBAL_COLUMN_SECURITY.set(sec);
+}
+
+/// 读取进程级列安全策略（未配置返回 None）。
+pub fn global_column_security() -> Option<&'static ColumnSecurity> {
+    GLOBAL_COLUMN_SECURITY.get()
+}
+
 impl ColumnSecurity {
     /// 创建执行器。
     pub fn new(policy: ColumnSecurityPolicy) -> Self {
@@ -159,18 +179,45 @@ impl ColumnSecurity {
         self.policy.is_empty()
     }
 
+    /// 角色门判定：指定表的指定（源）列，当前主体是否可见。
+    ///
+    /// - `super_admin` 始终可见。
+    /// - 无策略规则（None / 空列表）= 所有角色可见。
+    /// - 角色门（既有 allowed_roles）优先于条件脱敏。
+    ///
+    /// 抽取为独立方法供 CTAS 物化前的"列丢弃"决策复用（plan40 P0-X2：
+    /// 物化前按源列裁定，避免新建表落入受保护源列原始值）。
+    pub fn role_allows(&self, table: &str, source_col: &str, principal: &Principal) -> bool {
+        if principal.is_super_admin() {
+            return true;
+        }
+        match self.policy.allowed_roles(table, source_col) {
+            None | Some([]) => true,
+            Some(roles) => principal.roles.iter().any(|r| roles.contains(r)),
+        }
+    }
+
     /// 过滤单行：移除对当前主体不可见的列。
     ///
     /// - `super_admin` 可见所有列（策略不适用）。
     /// - 无策略规则（`allowed_roles.is_empty()`）的列对所有角色可见。
     /// - 策略规则非空且主体不匹配 → 移除该列。
     ///
-    /// 返回移除的列名列表（用于审计/调试）。
-    pub fn filter_row(
+    /// ## P0-X2 源列解析（P0-X2 修复核心）
+    ///
+    /// 列安全策略按**源列（base column）**注册（`allow_role(table, "salary", ..)`）。
+    /// 但结果行按**输出列名**索引——`SELECT salary AS x` 的输出键是 `x`，
+    /// 若只按输出键查策略会 MISS → 敏感值以别名泄露。故 `output_to_source`
+    /// 提供 `输出列 -> 源列` 映射，过滤时按**源列**裁定策略，按**输出列**移除，
+    /// 彻底堵住别名绕过。映射缺失时退化为按输出列名查（向后兼容）。
+    ///
+    /// 返回移除的列名列表（输出列名，用于审计/调试）。
+    fn filter_row_impl(
         &self,
         row: &mut HashMap<String, serde_json::Value>,
         table: &str,
         principal: &Principal,
+        output_to_source: Option<&HashMap<String, String>>,
     ) -> Vec<String> {
         if principal.is_super_admin() {
             return Vec::new(); // 超管不做列过滤
@@ -178,7 +225,8 @@ impl ColumnSecurity {
 
         let mut removed = Vec::new();
         row.retain(|col, _| {
-            match self.policy.allowed_roles(table, col) {
+            let source = source_of(col, output_to_source);
+            match self.policy.allowed_roles(table, source) {
                 None => true,     // 无策略 = 所有角色可见
                 Some([]) => true, // 空列表 = 所有角色可见
                 Some(roles) => {
@@ -193,25 +241,29 @@ impl ColumnSecurity {
         // plan38 S3：条件脱敏——角色门放行的列再按行数据求值谓词。
         // Remove 动作把列名记入 removed（与角色门同形态审计）；掩码动作
         // 值变形（列仍在，值脱敏）。
+        // 条件规则的列（c.column）按源列注册，需解析到结果行的实际输出键。
         let applicable: Vec<&ConditionalMask> = self
             .policy
             .conditional
             .iter()
-            .filter(|c| c.table == table && row.contains_key(&c.column))
+            .filter(|c| c.table == table && output_key_of(&c.column, row, output_to_source).is_some())
             .collect();
         for c in applicable {
+            let Some(target_col) = output_key_of(&c.column, row, output_to_source) else {
+                continue;
+            };
             if !row_matches(row, &c.when) {
                 continue;
             }
             match c.action {
                 MaskAction::Remove => {
-                    if row.remove(&c.column).is_some() {
-                        removed.push(c.column.clone());
+                    if row.remove(&target_col).is_some() {
+                        removed.push(target_col.clone());
                     }
                 }
                 ref act => {
-                    if let Some(v) = row.get(&c.column) {
-                        row.insert(c.column.clone(), act.apply(v));
+                    if let Some(v) = row.get(&target_col) {
+                        row.insert(target_col.clone(), act.apply(v));
                     }
                 }
             }
@@ -236,6 +288,63 @@ impl ColumnSecurity {
         }
         all_removed
     }
+
+    /// 过滤单行（向后兼容 3-参签名）：不提供输出→源映射，按输出列名查策略。
+    pub fn filter_row(
+        &self,
+        row: &mut HashMap<String, serde_json::Value>,
+        table: &str,
+        principal: &Principal,
+    ) -> Vec<String> {
+        self.filter_row_impl(row, table, principal, None)
+    }
+
+    /// 过滤单行（P0-X2 源列解析版）：提供 `输出列 -> 源列` 映射，按源列裁定策略，
+    /// 按输出列移除，堵住 `salary AS x` 别名绕过。供 `ColumnSecurityHook::on_result` 使用。
+    pub fn filter_row_resolved(
+        &self,
+        row: &mut HashMap<String, serde_json::Value>,
+        table: &str,
+        principal: &Principal,
+        output_to_source: Option<&HashMap<String, String>>,
+    ) -> Vec<String> {
+        self.filter_row_impl(row, table, principal, output_to_source)
+    }
+}
+
+// ── P0-X2：输出列 → 源列 解析辅助 ─────────────────────────────────────
+//
+// 策略按源列（base column）注册；结果行按输出列名索引。以下辅助把二者对齐，
+// 使别名投影（`salary AS x`）也能按源列 `salary` 裁定策略。
+
+/// 解析输出列对应的源列名：映射命中取源列，否则退化为输出列本身。
+fn source_of<'a>(output_col: &'a str, map: Option<&'a HashMap<String, String>>) -> &'a str {
+    match map.and_then(|m| m.get(output_col)) {
+        Some(src) => src.as_str(),
+        None => output_col,
+    }
+}
+
+/// 解析源列（策略注册键）在结果行中的实际输出键：
+/// - 行内直接含该源列名 → 取它（非别名投影，输出键=源列）；
+/// - 否则在映射中找 `输出列 -> 该源列` 的键，且该输出列确实在行内 → 取它（别名投影）。
+/// - 都不在 → None（该源列未出现在结果中，规则不适用）。
+fn output_key_of(
+    source_col: &str,
+    row: &HashMap<String, serde_json::Value>,
+    map: Option<&HashMap<String, String>>,
+) -> Option<String> {
+    if row.contains_key(source_col) {
+        return Some(source_col.to_string());
+    }
+    if let Some(m) = map {
+        for (out, src) in m {
+            if src == source_col && row.contains_key(out) {
+                return Some(out.clone());
+            }
+        }
+    }
+    None
 }
 
 // ── plan38 S3：条件脱敏（ConditionalMask）──────────────────────────────
@@ -445,6 +554,63 @@ mod tests {
         let removed = security.filter_row(&mut row, "t", &user);
         assert_eq!(removed, vec!["secret".to_string()]);
         assert_eq!(row.len(), 1);
+    }
+
+    /// P0-X2 回归：SQL 别名绕过列安全。
+    ///
+    /// `SELECT salary AS x FROM employees` 的结果行键是 `x`，但源列是 `salary`。
+    /// 旧实现只按输出键查策略 → `x` 不匹配 `salary` 规则 → 敏感值以别名泄露。
+    /// 修复后 `filter_row_resolved` 接收 `输出列 -> 源列` 映射，按源列裁定、按输出列移除，
+    /// 别名不再能绕过。
+    #[test]
+    fn alias_bypass_closed_by_source_column_mapping() {
+        let policy = ColumnSecurityPolicy::new().allow_role("employees", "salary", "hr");
+        let security = ColumnSecurity::new(policy);
+
+        // 输出列 "x" 实为源列 "salary"
+        let mut row = HashMap::new();
+        row.insert("id".into(), Value::Number(1.into()));
+        row.insert("x".into(), Value::Number(100.into()));
+
+        let user = make_principal(&["user"]);
+
+        // 无映射（兼容旧 3 参路径）：x 不匹配 salary 规则 → 不移除（复现漏洞前提）
+        let mut row_no_map = row.clone();
+        let removed_no_map = security.filter_row(&mut row_no_map, "employees", &user);
+        assert!(
+            removed_no_map.is_empty(),
+            "无映射时 x 不匹配 salary（复现旧漏洞前提）"
+        );
+
+        // 有输出->源映射：按源列 salary 裁定 → 移除输出列 x
+        let mut out_to_src = HashMap::new();
+        out_to_src.insert("x".to_string(), "salary".to_string());
+        out_to_src.insert("id".to_string(), "id".to_string());
+        let removed = security.filter_row_resolved(&mut row, "employees", &user, Some(&out_to_src));
+        assert_eq!(
+            removed,
+            vec!["x".to_string()],
+            "别名 x 应被识别为受保护的 salary 并移除"
+        );
+        assert!(row.contains_key("id"));
+        assert!(!row.contains_key("x"));
+    }
+
+    /// P0-X2 回归：带映射且主体持有角色时，即便经别名也保留列。
+    #[test]
+    fn alias_with_role_keeps_column() {
+        let policy = ColumnSecurityPolicy::new().allow_role("employees", "salary", "hr");
+        let security = ColumnSecurity::new(policy);
+
+        let mut row = HashMap::new();
+        row.insert("x".into(), Value::Number(100.into()));
+        let mut map = HashMap::new();
+        map.insert("x".to_string(), "salary".to_string());
+
+        let hr = make_principal(&["hr"]);
+        let removed = security.filter_row_resolved(&mut row, "employees", &hr, Some(&map));
+        assert!(removed.is_empty(), "hr 角色即使经别名也应保留 salary");
+        assert!(row.contains_key("x"));
     }
 
     #[test]

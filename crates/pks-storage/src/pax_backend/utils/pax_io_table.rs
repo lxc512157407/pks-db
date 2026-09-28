@@ -1,9 +1,9 @@
 //! PAX 持久化：表级加载
 
 use super::pax_io::{PAX_MAGIC, PAX_VERSION, PaxFileHeader};
+use memmap2::Mmap;
 use pks_common::columnar_types::TypedColumn;
 use pks_common::entity::{EntityDef, FieldType};
-use memmap2::Mmap;
 use std::fs::File;
 use std::io;
 use std::mem;
@@ -98,7 +98,10 @@ fn load_blocks_v5(
     let header = super::pax_io_v5::read_header_v5(data)?;
     for _ in 0..header.num_blocks {
         if *pos + 8 > data.len() {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "v5 block truncated"));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "v5 block truncated",
+            ));
         }
         let (block, consumed) = read_pax_block_v5_from_slice(&data[*pos..], num_columns, None)?;
         *pos += consumed;
@@ -115,5 +118,3 @@ fn load_blocks_v5(
     }
     Ok(())
 }
-
-

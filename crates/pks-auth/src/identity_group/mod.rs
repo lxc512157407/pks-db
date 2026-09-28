@@ -334,7 +334,9 @@ mod load_storage_tests {
                 .unwrap()
                 .entry(table.to_string())
                 .or_default()
-                .insert(key, Row { key, field_names: Arc::new(names), values });
+                .insert(key, Row { key, field_names: Arc::new(names), values ,
+ system_values: std::collections::HashMap::new(),
+ });
         }
     }
 

@@ -252,7 +252,11 @@ pub(super) fn build_vector_value_column(
             Some(Value::Array(arr)) => {
                 let dims_ok = arr.iter().all(|e| e.as_f64().is_some());
                 if dims_ok {
-                    Some(arr.iter().map(|e| e.as_f64().unwrap_or(0.0) as f32).collect())
+                    Some(
+                        arr.iter()
+                            .map(|e| e.as_f64().unwrap_or(0.0) as f32)
+                            .collect(),
+                    )
                 } else {
                     None
                 }

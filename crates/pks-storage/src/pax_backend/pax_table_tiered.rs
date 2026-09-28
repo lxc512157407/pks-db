@@ -115,8 +115,8 @@ impl super::PaxTable {
 
     /// 晋升结果写回块（两版 ensure_block_hot 的公共尾部）
     /// 复杂度来自多层级晋升结果的匹配分发，属热路径不宜拆分。
-#[allow(clippy::cognitive_complexity, clippy::type_complexity)]
-fn finish_promotion(
+    #[allow(clippy::cognitive_complexity, clippy::type_complexity)]
+    fn finish_promotion(
         &mut self,
         block_idx: usize,
         promoted: Option<(
@@ -348,7 +348,11 @@ mod r24_tiered_roundtrip_tests {
         assert!(t.blocks[0].evicted, "超预算应降级为空壳");
         assert!(t.tiered.is_cold(0), "warm 也超预算应淘汰入冷层");
         assert!(
-            !t.tiered.get_cold_handle(0).expect("冷块应有 handle").0.is_empty(),
+            !t.tiered
+                .get_cold_handle(0)
+                .expect("冷块应有 handle")
+                .0
+                .is_empty(),
             "真实 handle 应记账"
         );
 
@@ -396,7 +400,10 @@ mod r24_tiered_roundtrip_tests {
         t.register_block(block_est(vec![9, 9], 0));
 
         t.maybe_rebalance();
-        assert!(t.blocks[0].evicted && !t.tiered.is_cold(0), "应只降级到 warm");
+        assert!(
+            t.blocks[0].evicted && !t.tiered.is_cold(0),
+            "应只降级到 warm"
+        );
         t.ensure_block_hot_force(0);
         assert!(!t.blocks[0].evicted, "warm 晋升应还原块");
         assert_eq!(t.blocks[0].row_count, 2);

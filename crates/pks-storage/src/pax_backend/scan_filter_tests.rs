@@ -5,7 +5,7 @@
 use crate::pax_backend::PaxBlock;
 use crate::pax_backend::PaxTable;
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 fn entity3(table: &str) -> EntityDef {
@@ -139,17 +139,24 @@ mod scan_filter_tests {
     fn logical_and_via_block_path() {
         let t = table_with_block(6);
         let mut filters = HashMap::new();
-        filters.insert("$and".to_string(), json!([
-            {"score": {"$gte": 20}},
-            {"score": {"$lt": 50}}
-        ]));
+        filters.insert(
+            "$and".to_string(),
+            json!([
+                {"score": {"$gte": 20}},
+                {"score": {"$lt": 50}}
+            ]),
+        );
         let names_arc = std::sync::Arc::new(vec![
             "id".to_string(),
             "score".to_string(),
             "name".to_string(),
         ]);
         let rows = t.scan_single_block(0, &[], &filters, &names_arc, 3, None);
-        assert_eq!(rows.len(), 3, "$and 应命中 score 20/30/40（0/10 不满足 gte20，50 不满足 lt50）");
+        assert_eq!(
+            rows.len(),
+            3,
+            "$and 应命中 score 20/30/40（0/10 不满足 gte20，50 不满足 lt50）"
+        );
     }
 
     /// $not 逻辑算子：子条件取反
@@ -172,10 +179,13 @@ mod scan_filter_tests {
     fn logical_nor_via_block_path() {
         let t = table_with_block(6);
         let mut filters = HashMap::new();
-        filters.insert("$nor".to_string(), json!([
-            {"score": 10},
-            {"score": 30}
-        ]));
+        filters.insert(
+            "$nor".to_string(),
+            json!([
+                {"score": 10},
+                {"score": 30}
+            ]),
+        );
         let names_arc = std::sync::Arc::new(vec![
             "id".to_string(),
             "score".to_string(),

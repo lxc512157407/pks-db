@@ -411,3 +411,4 @@ fn manager_recreate_same_name_replaces_view() {
     assert!(mgr.drop_view(&notifier, "vdup"));
     assert_eq!(notifier.unregistered.lock().unwrap().len(), 2,
         "drop 后全部 observer 均已注销");
+}

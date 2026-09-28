@@ -8,8 +8,17 @@ fn entity() -> EntityDef {
     EntityDef {
         table_name: "st".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "v".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     }
@@ -28,7 +37,8 @@ fn stream_write_finish_roundtrip_with_idx() {
     let e = entity();
     let mut w = PaxStreamTableWriter::create(&path, &e, 100, CompressionAlgo::Lz4, true).unwrap();
     for i in 1..=100i64 {
-        w.push_row(i, serde_json::json!({"id": i, "v": i * 2})).unwrap();
+        w.push_row(i, serde_json::json!({"id": i, "v": i * 2}))
+            .unwrap();
     }
     let blocks = w.finish().unwrap();
     assert_eq!(blocks, 1, "100 行 < BLOCK_SIZE 单块");
@@ -49,7 +59,8 @@ fn stream_declared_rows_mismatch_rejected() {
     let path = tmp("mis");
     let e = entity();
     // 声明 5000 行只写 3 行：finish 必须拒（InvalidData）
-    let mut w = PaxStreamTableWriter::create(&path, &e, 5000, CompressionAlgo::None, false).unwrap();
+    let mut w =
+        PaxStreamTableWriter::create(&path, &e, 5000, CompressionAlgo::None, false).unwrap();
     for i in 1..=3i64 {
         w.push_row(i, serde_json::json!({"id": i, "v": i})).unwrap();
     }
@@ -117,11 +128,14 @@ fn stream_multi_block_boundary() {
     let e = entity();
     let mut w = PaxStreamTableWriter::create(&path, &e, 2050, CompressionAlgo::Lz4, true).unwrap();
     for i in 1..=2050i64 {
-        w.push_row(i, serde_json::json!({"id": i, "v": i % 97})).unwrap();
+        w.push_row(i, serde_json::json!({"id": i, "v": i % 97}))
+            .unwrap();
     }
     let blocks = w.finish().unwrap();
     assert_eq!(blocks, 3, "2050 行 = 2 满块 + 2 行尾块");
-    let idx = read_pax_idx(&path.with_extension("pax.idx")).unwrap().unwrap();
+    let idx = read_pax_idx(&path.with_extension("pax.idx"))
+        .unwrap()
+        .unwrap();
     assert_eq!(idx.len(), 3);
     // 块间键域不重叠（全局升序单射）
     for w in idx.windows(2) {

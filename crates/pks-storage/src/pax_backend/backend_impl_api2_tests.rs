@@ -63,11 +63,20 @@ fn next_nopk_keys_scan_aligned_monotonic() {
     b.insert("users", 100, row(100, "b")).unwrap();
 
     let r1 = StorageBackend::next_nopk_keys(&b, "users", 10).expect("首次分配");
-    assert!(r1.start >= 100, "首扫对齐 max(key)=100，实际 start={}", r1.start);
+    assert!(
+        r1.start >= 100,
+        "首扫对齐 max(key)=100，实际 start={}",
+        r1.start
+    );
     assert_eq!(r1.end - r1.start, 10);
 
     let r2 = StorageBackend::next_nopk_keys(&b, "users", 5).expect("二次分配");
-    assert!(r2.start >= r1.end, "单调不回卷：r2.start={} r1.end={}", r2.start, r1.end);
+    assert!(
+        r2.start >= r1.end,
+        "单调不回卷：r2.start={} r1.end={}",
+        r2.start,
+        r1.end
+    );
 }
 
 /// insert_binary_with_txn（无事务 = autocommit 语义）+ replace_binary：均写 WAL
@@ -267,7 +276,6 @@ fn save_incremental_writes_and_removes() {
     assert!(StorageBackend::get(&b2, "users", 100).unwrap().is_some());
 }
 
-
 // ───────── B48 探针：DROP 后幽灵行逐环节定位（delete/10000 差集溯源）─────────
 #[test]
 fn b48_probe_drop_ghost_stage_counts() {
@@ -278,13 +286,22 @@ fn b48_probe_drop_ghost_stage_counts() {
     for i in 0..10_000i64 {
         b.insert("users", i, row(i, "r1")).unwrap();
     }
-    eprintln!("B48 after-r1-insert: count={}", StorageBackend::count(&b, "users").unwrap_or(0));
+    eprintln!(
+        "B48 after-r1-insert: count={}",
+        StorageBackend::count(&b, "users").unwrap_or(0)
+    );
     // DROP
     b.drop_table("users").unwrap();
-    eprintln!("B48 after-drop: count(err_expected)={:?}", StorageBackend::count(&b, "users"));
+    eprintln!(
+        "B48 after-drop: count(err_expected)={:?}",
+        StorageBackend::count(&b, "users")
+    );
     // 重建
     b.create_table(&api_entity()).unwrap();
-    eprintln!("B48 after-recreate: count={:?}", StorageBackend::count(&b, "users"));
+    eprintln!(
+        "B48 after-recreate: count={:?}",
+        StorageBackend::count(&b, "users")
+    );
     // 第二轮同 key 重插前 100 行——每 10 行打印撞键情况
     for i in 0..100i64 {
         let r = b.insert("users", i, row(i, "r2"));
@@ -294,9 +311,11 @@ fn b48_probe_drop_ghost_stage_counts() {
     }
     let cnt = StorageBackend::count(&b, "users").unwrap_or(0);
     eprintln!("B48 after-r2-100: count={cnt} (期望 100)");
-    assert_eq!(cnt, 100, "第二轮 100 行应全部成功且 count=100（幽灵行=DROP 残留）");
+    assert_eq!(
+        cnt, 100,
+        "第二轮 100 行应全部成功且 count=100（幽灵行=DROP 残留）"
+    );
 }
-
 
 // ───────── B48 探针 v2：v9 完整时序复刻（+DELETE 段 + 全轮二轮）─────────
 // 与 v1 差异：第一轮后加 19 条等价 DELETE（v9 配方成分）、第二轮跑满万行
@@ -318,9 +337,15 @@ fn b48_probe_v9_timeline_replica() {
     b.drop_table("users").unwrap();
     // B48：DROP 后 bitcask 可见性直查（rotate 同款扫描路径——复活即在此现形）
     let scan_after_drop = b.scan_raw_fmt_bitcask("users").unwrap_or_default();
-    eprintln!("B48v2 after-drop scan_raw_fmt 可见行={}", scan_after_drop.len());
+    eprintln!(
+        "B48v2 after-drop scan_raw_fmt 可见行={}",
+        scan_after_drop.len()
+    );
     b.create_table(&api_entity()).unwrap();
-    eprintln!("B48v2 after-recreate: count={:?}", StorageBackend::count(&b, "users"));
+    eprintln!(
+        "B48v2 after-recreate: count={:?}",
+        StorageBackend::count(&b, "users")
+    );
     // 第二轮万行（重建表自身 rotate 通道）——记撞键
     let mut ghosts = 0;
     for i in 0..10_000i64 {
@@ -328,11 +353,22 @@ fn b48_probe_v9_timeline_replica() {
             ghosts += 1;
         }
         if (i + 1) % 2000 == 0 {
-            eprintln!("B48v2 r2 progress {}/10000 ghosts={} count={}", i + 1, ghosts, StorageBackend::count(&b, "users").unwrap_or(0));
+            eprintln!(
+                "B48v2 r2 progress {}/10000 ghosts={} count={}",
+                i + 1,
+                ghosts,
+                StorageBackend::count(&b, "users").unwrap_or(0)
+            );
         }
     }
-    eprintln!("B48v2 final: ghosts={ghosts} count={}", StorageBackend::count(&b, "users").unwrap_or(0));
+    eprintln!(
+        "B48v2 final: ghosts={ghosts} count={}",
+        StorageBackend::count(&b, "users").unwrap_or(0)
+    );
     // 哨兵层等价断言：第二轮应 10000 行全部成功
-    assert_eq!(ghosts, 0, "v9 复刻时序下幽灵撞键应为 0（epoch 护栏 + 本探针若非 0 = 护栏有洞）");
+    assert_eq!(
+        ghosts, 0,
+        "v9 复刻时序下幽灵撞键应为 0（epoch 护栏 + 本探针若非 0 = 护栏有洞）"
+    );
     assert_eq!(StorageBackend::count(&b, "users").unwrap_or(0), 10_000);
 }

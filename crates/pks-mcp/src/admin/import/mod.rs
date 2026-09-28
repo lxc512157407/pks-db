@@ -7,11 +7,11 @@ use hyper::body::Bytes;
 type BoxRes = Result<Response<Full<Bytes>>, hyper::Error>;
 
 #[cfg(feature = "sql-compat")]
-pub use foreign::{handle_foreign_localize, handle_foreign_query, handle_foreign_stats};
+pub(crate) use foreign::{handle_foreign_localize, handle_foreign_query, handle_foreign_stats};
 #[cfg(feature = "datafusion-integration")]
 pub use foreign_mgmt::{handle_foreign_register, handle_foreign_unregister};
 pub use foreign_mgmt::{handle_foreign_test, handle_foreign_update};
-pub use task::{
+pub(crate) use task::{
     handle_task_create, handle_task_delete, handle_task_detail, handle_task_list,
     handle_task_progress_sse, handle_task_status,
 };

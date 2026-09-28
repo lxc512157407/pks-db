@@ -16,6 +16,14 @@ use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// 全文索引取文本的候选字段（优先级即数组顺序）。
+///
+/// ⚠️ 单一事实来源：在线插入（`index_text_if_present`）与重启重建
+/// （`rebuild_text_indexes_on_recover`）必须共用同一份清单，否则会出现
+/// "插入时按 A 建索引、重启后按 B 重建" 的语义漂移（检索结果前后不一致）。
+pub(crate) const TEXT_INDEX_FIELDS: &[&str] =
+    &["$text", "content", "text", "body", "description", "title"];
+
 /// 独立函数：提取单表过滤条件（不需要实例，但需要 entity_graph 判定表名归属）
 pub fn extract_table_filters(
     filters: &HashMap<String, Value>,
@@ -174,7 +182,7 @@ impl DsqpExecutor {
     ) -> crate::error::PksResult<()> {
         // 如果 data 中没有 $vector，但包含 embed 字段，自动重新嵌入
         if !data.contains_key("$vector") {
-            self.auto_embed_if_needed(table, data);
+            self.auto_embed_if_needed(table, data)?;
         }
         // 重建向量索引
         #[cfg(feature = "vector-search")]
@@ -184,20 +192,223 @@ impl DsqpExecutor {
         Ok(())
     }
 
+    /// 崩溃/重启恢复：以耐久存储行为权威真值重建全文（BM25）内存索引。
+    ///
+    /// 背景（AI 原生一致性）：全文索引是纯内存结构、零持久化，进程重启后索引为空
+    /// 而数据行仍在 → 全文检索静默返回空集（用户无感的漏召回，比报错更危险）。
+    /// 文本列是 schema 字段、随行耐久落盘，故可在打开时从已提交行完整重建。
+    ///
+    /// ⚠️ 与向量索引的关键区别：向量（`$vector`）**不随行落盘**——耐久写路径
+    /// `values_to_compact`/`hashmap_to_row` 只投影 schema 字段，`$vector` 非 schema
+    /// 列即被丢弃。因此向量**不能**用同一手法重建，仍依赖 `.pksv` 回放（见
+    /// `db_construct::recover_from_disk` 处的局限说明）。
+    ///
+    /// 成本约束：只扫描 schema 含文本列的表（其余整表跳过），单表失败仅记日志、
+    /// 不阻塞启动（与 F9/F10 哲学一致）。
+    pub fn rebuild_text_indexes_on_recover(&self) {
+        #[cfg(feature = "fulltext")]
+        {
+            let tables: Vec<String> = self
+                .entity_graph
+                .iter()
+                .map(|e| e.value().table_name.clone())
+                .collect();
+            for table in tables {
+                // 仅当 schema 含文本列时才扫描——避免对无文本列的表做无谓全表扫描。
+                let has_text_field = self
+                    .get_entity(&table)
+                    .map(|e| {
+                        e.fields
+                            .iter()
+                            .any(|f| TEXT_INDEX_FIELDS.contains(&f.name.as_str()))
+                    })
+                    .unwrap_or(false);
+                if !has_text_field {
+                    continue;
+                }
+                // 分布式形态下 storage 可能在远端/未就绪，scan 失败即跳过。
+                let rows = match self.storage.scan(&table) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::debug!(
+                            table = %table,
+                            error = %e,
+                            "recover: 跳过全文索引重建（scan 失败）"
+                        );
+                        continue;
+                    }
+                };
+                if rows.is_empty() {
+                    continue;
+                }
+                self.rebuild_text_index_for_table(&table, &rows);
+            }
+        }
+    }
+
+    /// 崩溃/重启恢复：以耐久存储行为权威真值重建向量（HNSW）内存索引。
+    ///
+    /// 背景（AI 原生一致性，选项 A 终态，见 `docs/design/vector-durability.md`）：
+    /// 向量随行耐久落盘于 `Row.system_values` 系统列通道，故进程重启后可直接从已提交
+    /// 行完整重建 HNSW——`.pksv` 退居可选"索引检查点加速"，不再是正确性依赖。
+    /// （早期因行里没有 `$vector`，从行重建向量的逻辑曾失败；A 终态后该逻辑重新成立。）
+    ///
+    /// 手法与 [`Self::rebuild_text_indexes_on_recover`] 同构：扫描含向量系统列的行、
+    /// 按字段分组（每 store 持写锁一次，与在线 `index_vectors_batch` 一致）、
+    /// 单表/单行失败仅记日志、不阻塞启动。
+    pub fn rebuild_vector_indexes_on_recover(&self) {
+        #[cfg(feature = "vector-search")]
+        {
+            use crate::storage::vector::VectorStore;
+            use parking_lot::Mutex as PLMutex;
+            use pks_common::value::{is_vector_system_column, CompactValue};
+            use std::sync::Arc;
+
+            let tables: Vec<String> = self
+                .entity_graph
+                .iter()
+                .map(|e| e.value().table_name.clone())
+                .collect();
+            for table in tables {
+                // 分布式形态下 storage 可能在远端/未就绪，scan 失败即跳过。
+                let rows = match self.storage.scan(&table) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::debug!(
+                            table = %table,
+                            error = %e,
+                            "recover: 跳过向量索引重建（scan 失败）"
+                        );
+                        continue;
+                    }
+                };
+                if rows.is_empty() {
+                    continue;
+                }
+                // 按向量系统列字段分组收集 (key, vector)
+                let mut groups: HashMap<String, Vec<(i64, Vec<f32>)>> = HashMap::new();
+                for row in &rows {
+                    for (name, val) in &row.system_values {
+                        if !is_vector_system_column(name) {
+                            continue;
+                        }
+                        if let CompactValue::Vector(v) = val {
+                            groups
+                                .entry(name.clone())
+                                .or_default()
+                                .push((row.key, v.to_vec()));
+                        }
+                    }
+                }
+                if groups.is_empty() {
+                    continue;
+                }
+                let mut stores = match self.vector_stores().write() {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::error!(
+                            error = %e,
+                            "recover: vector_stores 写锁中毒，跳过向量索引重建"
+                        );
+                        return;
+                    }
+                };
+                for (field_name, items) in groups {
+                    let dim = items[0].1.len();
+                    let store_key = Self::vector_store_key(&table, Some(&field_name));
+                    // 以耐久行为权威真值：整体替换为全新 store 再重建（幂等）。
+                    // 与 rebuild_text_index_for_table 的 `insert(new)` 同构——若仅用
+                    // `entry().or_insert_with()`，则 `.pksv` 检查点（flush/drop 时落盘）
+                    // 与"从行重建"叠加：同一 key 被索引两份 → top-k 返回重复条目、
+                    // 召回虚高、删除的向量幽灵复活。行是唯一真相源，重建必须**覆盖**
+                    // 而非**追加**（.pksv 仅作可选检查点加速，见 vector-durability.md §6.4）。
+                    stores.insert(
+                        store_key.clone(),
+                        Arc::new(PLMutex::new(VectorStore::new_featured(dim))),
+                    );
+                    let store = stores.get(&store_key).expect("just inserted above");
+                    let mut s = store.lock();
+                    let expected = s.dim();
+                    for (key, vector) in items {
+                        if expected != vector.len() {
+                            tracing::warn!(
+                                table = %table,
+                                field = %field_name,
+                                key = key,
+                                "recover: 向量维度不匹配，跳过（expected {}, actual {}）",
+                                expected, vector.len()
+                            );
+                            continue;
+                        }
+                        if !s.insert(key as u64, vector, None) {
+                            tracing::warn!(
+                                table = %table,
+                                field = %field_name,
+                                key = key,
+                                "recover: 向量插入失败（含 NaN/Inf），跳过"
+                            );
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "fulltext")]
+    fn rebuild_text_index_for_table(
+        &self,
+        table: &str,
+        rows: &[crate::storage::pks_backend::Row],
+    ) {
+        let mut indexes = match self.text_indexes().write() {
+            Ok(i) => i,
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    "recover: text_indexes 写锁中毒，跳过全文索引重建"
+                );
+                return;
+            }
+        };
+        // 先整体替换为新索引（幂等：杜绝重复条目/幽灵文档），再按当前行权威重建。
+        indexes.insert(table.to_string(), crate::storage::bm25::TextPostingIndex::new());
+        let Some(index) = indexes.get_mut(table) else {
+            return;
+        };
+        for row in rows {
+            let text = row.iter().find_map(|(k, v)| {
+                if TEXT_INDEX_FIELDS.contains(&k) {
+                    v.as_str().filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
+            });
+            if let Some(text) = text {
+                index.insert_doc(row.key as u64, text);
+            }
+        }
+    }
+
     /// 自动嵌入：根据 schema embed 标记或全局配置生成向量
     ///
     /// 优先从 schema 读取 embed: true 的字段，
     /// 若无 schema 配置则回退到全局 embed 常见字段。
     /// 嵌入结果写入 data["$vector"]。
-    pub(super) fn auto_embed_if_needed(&self, table: &str, data: &mut HashMap<String, Value>) {
+    pub(super) fn auto_embed_if_needed(
+        &self,
+        table: &str,
+        data: &mut HashMap<String, Value>,
+    ) -> crate::error::PksResult<()> {
         #[cfg(not(feature = "ai-native"))]
         {
             let _ = (table, data);
+            return Ok(());
         }
         #[cfg(feature = "ai-native")]
         {
             if data.contains_key("$vector") {
-                return;
+                return Ok(());
             }
 
             // 优先从 schema 读取 embed: true 的字段
@@ -226,24 +437,48 @@ impl DsqpExecutor {
                     })
             };
 
-            if let Some(text) = text
-                && !text.is_empty()
-                && let Ok(mgr) = self.embed_manager().read()
-            {
-                match mgr.try_embed(text) {
-                    Ok(embedding) => {
-                        data.insert(
-                            "$vector".into(),
-                            Value::Array(
-                                embedding
-                                    .into_iter()
-                                    .map(|f| serde_json::json!(f))
-                                    .collect(),
-                            ),
+            let Some(text) = text.filter(|t| !t.is_empty()) else {
+                return Ok(());
+            };
+            let Ok(mgr) = self.embed_manager().read() else {
+                return Err(crate::error::PksError::Internal(
+                    "embed_manager lock poisoned during auto-embed".to_string(),
+                ));
+            };
+
+            match mgr.try_embed(text) {
+                Ok(embedding) => {
+                    data.insert(
+                        "$vector".into(),
+                        Value::Array(
+                            embedding
+                                .into_iter()
+                                .map(|f| serde_json::json!(f))
+                                .collect(),
+                        ),
+                    );
+                    Ok(())
+                }
+                Err(e) => {
+                    // 默认 fail-fast：嵌入失败则整条 insert/update 失败回滚，
+                    // 保证 SQL 行与向量在同一事务边界内一致（项目对外承诺的核心卖点）。
+                    // best_effort=true 时降级为「行照常、向量留空」（仅批量导入用）。
+                    let best_effort = self
+                        .embed_config()
+                        .read()
+                        .ok()
+                        .map(|c| c.best_effort)
+                        .unwrap_or(false);
+                    if best_effort {
+                        tracing::warn!(
+                            error = %e,
+                            "auto-embed failed; best_effort mode enabled — skipping $vector write, row inserted without vector"
                         );
-                    }
-                    Err(e) => {
-                        tracing::error!(error = %e, "auto-embed failed, skipping $vector write");
+                        Ok(())
+                    } else {
+                        Err(crate::error::PksError::Internal(format!(
+                            "auto-embed failed; SQL row and vector must stay atomic (set embed best_effort=true to tolerate): {e}"
+                        )))
                     }
                 }
             }
@@ -321,5 +556,108 @@ mod utils_tests {
         let mut plain = HashMap::new();
         plain.insert("age".to_string(), json!(1));
         assert!(!has_compound_filters(&plain));
+    }
+}
+
+#[cfg(all(test, feature = "fulltext"))]
+mod rebuild_text_index_recover_tests {
+    use crate::protocol::{DsqpOperation, DsqpRequest};
+    use crate::DsqpExecutor;
+    use pks_auth::{Principal, principal_context::scope_with_auth_sync};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn make_db() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().expect("open memory"),
+        );
+        DsqpExecutor::new(storage)
+            .with_admin_enabled(true)
+            .with_authorizer(Arc::new(crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::RoleRegistry::default(),
+            ))))
+    }
+
+    fn create_table(db: &DsqpExecutor) {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Admin,
+            table: "docs".into(),
+            action: Some("create_table".into()),
+            data: json!({
+                "table_name": "docs",
+                "fields": [
+                    {"name": "id", "field_type": "i64", "primary_key": true},
+                    {"name": "content", "field_type": "string"}
+                ]
+            }),
+            ..Default::default()
+        };
+        scope_with_auth_sync(Some(Principal::super_admin("rt")), None, || db.execute(&req))
+            .expect("create table");
+    }
+
+    fn insert_docs(db: &DsqpExecutor) {
+        let rows = vec![
+            json!({"id": 1i64, "content": "rust database performance tuning"}),
+            json!({"id": 2i64, "content": "vector index hnsw nearest neighbor search"}),
+            json!({"id": 3i64, "content": "rust async tokio runtime scheduler"}),
+        ];
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "docs".into(),
+            data: serde_json::Value::Array(rows),
+            ..Default::default()
+        };
+        scope_with_auth_sync(Some(Principal::super_admin("rt")), None, || db.execute(&req))
+            .expect("insert");
+    }
+
+    fn search_total(db: &DsqpExecutor, q: &str) -> usize {
+        let req = DsqpRequest {
+            table: "docs".into(),
+            query_text: Some(q.into()),
+            top_k: Some(10),
+            ..Default::default()
+        };
+        db.execute_text_search(&req).expect("search").total.unwrap_or(0) as usize
+    }
+
+    #[test]
+    fn rebuild_restores_fulltext_after_in_memory_loss() {
+        let db = make_db();
+        create_table(&db);
+        insert_docs(&db);
+
+        // 在线索引生效：应能检索到含 "rust" 的文档
+        assert!(
+            search_total(&db, "rust") >= 2,
+            "在线索引应命中 >=2 条含 rust 的文档"
+        );
+
+        // 模拟"重启后内存全文索引丢失"：清空内存索引
+        {
+            let mut idx = db.text_indexes().write().expect("lock");
+            idx.clear();
+        }
+        assert_eq!(
+            search_total(&db, "rust"),
+            0,
+            "清空内存索引后全文检索应命中 0（证明索引确实被清）"
+        );
+
+        // 关键：以耐久存储行为权威真值重建全文索引
+        db.rebuild_text_indexes_on_recover();
+
+        // 重建后必须恢复全文检索能力（证明从耐久行重建成功，而非幽灵操作）
+        assert!(
+            search_total(&db, "rust") >= 2,
+            "rebuild_text_indexes_on_recover 后必须恢复 rust 检索，实际: {}",
+            search_total(&db, "rust")
+        );
+        assert!(
+            search_total(&db, "hnsw") >= 1,
+            "rebuild_text_indexes_on_recover 后必须恢复 hnsw 检索，实际: {}",
+            search_total(&db, "hnsw")
+        );
     }
 }

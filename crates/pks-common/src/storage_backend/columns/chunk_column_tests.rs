@@ -134,7 +134,7 @@ fn from_rows_builds_consistent_chunk() {
 
             values: smallvec::smallvec![CompactValue::I64(1)],
 
-        },
+         system_values: std::collections::HashMap::new()},
 
         Row {
 
@@ -144,7 +144,7 @@ fn from_rows_builds_consistent_chunk() {
 
             values: smallvec::smallvec![CompactValue::I64(2)],
 
-        },
+         system_values: std::collections::HashMap::new()},
 
     ];
 

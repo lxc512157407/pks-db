@@ -2,8 +2,8 @@
 
 #[cfg(test)]
 use super::*;
-use crate::columnar_store::ColumnValue;
 use crate::columnar_store::ColumnBlock;
+use crate::columnar_store::ColumnValue;
 
 fn str_col(vals: Vec<Option<&str>>) -> ColumnBlock {
     let mut col = ColumnBlock::from_values(
@@ -41,8 +41,7 @@ fn lane_of(buf: &[u8], n: usize) -> u8 {
 fn fsst_lane_and_roundtrip_local() {
     // 短重复串（分类字段形态）：FSST 应胜出 dict/var
     let kinds = ["alpha", "beta", "gamma", "delta"];
-    let vals: Vec<Option<&str>> =
-        (0..500).map(|i| Some(kinds[i % kinds.len()])).collect();
+    let vals: Vec<Option<&str>> = (0..500).map(|i| Some(kinds[i % kinds.len()])).collect();
     let block = block_of(str_col(vals.clone()));
     let mut buf = Vec::new();
     write_pax_block_v5(&mut buf, &block).expect("写块");
@@ -52,7 +51,11 @@ fn fsst_lane_and_roundtrip_local() {
     let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
     for (i, want) in vals.iter().enumerate() {
         match want {
-            Some(s) => assert_eq!(back.columns[0].get(i), Some(ColumnValue::Str((*s).into())), "row {i}"),
+            Some(s) => assert_eq!(
+                back.columns[0].get(i),
+                Some(ColumnValue::Str((*s).into())),
+                "row {i}"
+            ),
             None => assert_eq!(back.columns[0].get(i), Some(ColumnValue::Null), "row {i}"),
         }
     }
@@ -76,7 +79,11 @@ fn fsst_null_rows_via_sentinel() {
         let got = back.columns[0].get(i);
         match want {
             Some(s) => assert_eq!(got, Some(ColumnValue::Str((*s).into())), "row {i}"),
-            None => assert!(matches!(got, Some(ColumnValue::Null)) || back.columns[0].null_bitmap.get(i).copied().unwrap_or(false), "row {i} 应 null"),
+            None => assert!(
+                matches!(got, Some(ColumnValue::Null))
+                    || back.columns[0].null_bitmap.get(i).copied().unwrap_or(false),
+                "row {i} 应 null"
+            ),
         }
     }
 }
@@ -84,8 +91,9 @@ fn fsst_null_rows_via_sentinel() {
 #[test]
 fn fsst_long_strings_fall_back() {
     // 长串（>8B 无法单符号）→ 回落 dict/var 车道
-    let vals: Vec<Option<&str>> =
-        (0..300).map(|i| Some("this-is-a-long-string-value")).collect();
+    let vals: Vec<Option<&str>> = (0..300)
+        .map(|i| Some("this-is-a-long-string-value"))
+        .collect();
     let block = block_of(str_col(vals));
     let mut buf = Vec::new();
     write_pax_block_v5(&mut buf, &block).expect("写块");
@@ -109,14 +117,23 @@ fn fsst_high_distinct_falls_back() {
 #[test]
 fn fsst_crosscheck_reference_reader() {
     use pks_common::entity::{EntityDef, FieldDef, FieldType};
-    let kinds = ["/api/v1/users", "/api/v1/orders", "/api/v2/items", "/health"];
-    let vals: Vec<Option<&str>> =
-        (0..400).map(|i| if i % 9 == 0 { None } else { Some(kinds[i % kinds.len()]) }).collect();
+    let kinds = [
+        "/api/v1/users",
+        "/api/v1/orders",
+        "/api/v2/items",
+        "/health",
+    ];
+    let vals: Vec<Option<&str>> = (0..400)
+        .map(|i| {
+            if i % 9 == 0 {
+                None
+            } else {
+                Some(kinds[i % kinds.len()])
+            }
+        })
+        .collect();
     let block = block_of(str_col(vals.clone()));
-    let dir = std::env::temp_dir().join(format!(
-        "fsst_{:?}",
-        std::thread::current().id()
-    ));
+    let dir = std::env::temp_dir().join(format!("fsst_{:?}", std::thread::current().id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("t.pax");
     let entity = EntityDef {

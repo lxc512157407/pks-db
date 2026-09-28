@@ -147,7 +147,8 @@ impl TableSpec {
         let staging_rows = rows.len();
 
         rayon::spawn(move || {
-            let block = PaxTable::build_block_generic(&rows, &schema.field_names, &schema.field_types);
+            let block =
+                PaxTable::build_block_generic(&rows, &schema.field_names, &schema.field_types);
             build.built.lock().unwrap().push(block);
             build.built_rows.fetch_add(nrows, Ordering::Relaxed);
             let mut b = build.building.lock().unwrap();
@@ -317,7 +318,13 @@ mod tests {
         let sc = SpeculativeColumns::new(1 << 20);
         let (names, types) = schema2();
         sc.feed_insert("t", 1, row(1), &names, &types);
-        sc.feed_insert("t", 1, vec![CompactValue::I64(99), CompactValue::String("y".into())], &names, &types);
+        sc.feed_insert(
+            "t",
+            1,
+            vec![CompactValue::I64(99), CompactValue::String("y".into())],
+            &names,
+            &types,
+        );
         assert_eq!(sc.fed_rows(), 1, "覆盖不净增");
         let (_, staging) = sc.take("t").unwrap();
         assert_eq!(staging.len(), 1);
@@ -345,7 +352,13 @@ mod tests {
         // DDL 加列：列数漂移——整表丢弃（含触发行），下批重建
         let names3: Arc<Vec<String>> = Arc::new(vec!["a".into(), "b".into(), "c".into()]);
         let types3 = vec![FieldType::I64, FieldType::String, FieldType::F64];
-        let row3 = |k: i64| vec![CompactValue::I64(k), CompactValue::String("x".into()), CompactValue::F64(1.0)];
+        let row3 = |k: i64| {
+            vec![
+                CompactValue::I64(k),
+                CompactValue::String("x".into()),
+                CompactValue::F64(1.0),
+            ]
+        };
         sc.feed_insert("t", 2, row3(2), &names3, &types3);
         assert_eq!(sc.fed_rows(), 0, "漂移触发行也丢弃");
         // 重建：新 spec 捕获 3 列 schema，正常喂入

@@ -11,6 +11,7 @@ use crate::bitcask::format::FORMAT_BINCODE;
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::types::decode_self_describing_payload;
@@ -46,12 +47,14 @@ pub fn serialize_row_safe(row: &Row, schema_available: bool) -> Vec<u8> {
 }
 
 fn serialize_row_inner(row: &Row, schema_available: bool) -> Vec<u8> {
-    serialize_values_inner(
+    let mut data = serialize_values_inner(
         row.key,
         row.field_names.as_slice(),
         row.values.as_slice(),
         schema_available,
-    )
+    );
+    append_system_section(&mut data, &row.system_values);
+    data
 }
 
 /// 零 clone 批量序列化：直接接受 field_names + values 引用，不构造 Row
@@ -78,6 +81,81 @@ fn serialize_values_inner(
     } else {
         encode_v3(key, field_names, values)
     }
+}
+
+/// 系统段标记：追加在行字节**末尾**，承载 AI 原生系统列（`$vector` 等）。
+/// 取值 0xFE，与三大格式标识（V2=0x02 / V3=0x03 / BINCODE=0x01）及值 tag
+/// （0x00-0x08）均不冲突——它位于整行缓冲末尾，不被值解码器消费。
+const SYSTEM_SECTION_MARKER: u8 = 0xFE;
+
+/// 将系统列（`$vector` 等）追加到行字节末尾。
+///
+/// 仅在非空时写入，保证"无系统列的行"字节与旧格式**逐位一致**（向后兼容、
+/// 旧库升级无需迁移）。系统段格式：`[0xFE][count:u32][(key_len:u16 + key + value)*]`。
+fn append_system_section(data: &mut Vec<u8>, system_values: &HashMap<String, CompactValue>) {
+    if system_values.is_empty() {
+        return;
+    }
+    data.push(SYSTEM_SECTION_MARKER);
+    data.extend_from_slice(&(system_values.len() as u32).to_le_bytes());
+    for (k, v) in system_values {
+        let kb = k.as_bytes();
+        data.extend_from_slice(&(kb.len() as u16).to_le_bytes());
+        data.extend_from_slice(kb);
+        pks_common::binary_codec::encode_value_to_bytes(v, data);
+    }
+}
+
+/// 从整行字节（含格式标识）解析末尾系统段；无则空 `HashMap`。
+///
+/// 系统段严格位于缓冲**末尾**并以 `SYSTEM_SECTION_MARKER` 起始，故从右向左扫描，
+/// 首个"恰好消费到缓冲结尾"的候选即真实系统段——内部值字节中的 0xFE 不会满足
+/// 端锚定条件，天然免疫误判（碰撞概率趋近于零）。
+fn parse_system_section(bytes: &[u8]) -> HashMap<String, CompactValue> {
+    let n = bytes.len();
+    let mut p = n;
+    while p > 0 {
+        p -= 1;
+        if bytes[p] == SYSTEM_SECTION_MARKER {
+            if let Some((map, len)) = try_parse_system_section(bytes, p) {
+                if p + len == n {
+                    return map;
+                }
+            }
+        }
+    }
+    HashMap::new()
+}
+
+/// 尝试从 `start`（必须为 `SYSTEM_SECTION_MARKER`）解析系统段。
+/// 成功返回 `(map, 总长)`，总长含 marker + count，便于端锚定校验。
+fn try_parse_system_section(
+    bytes: &[u8],
+    start: usize,
+) -> Option<(HashMap<String, CompactValue>, usize)> {
+    let mut pos = start + 1;
+    if pos + 4 > bytes.len() {
+        return None;
+    }
+    let count = u32::from_le_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
+    pos += 4;
+    let mut map: HashMap<String, CompactValue> = HashMap::with_capacity(count);
+    for _ in 0..count {
+        if pos + 2 > bytes.len() {
+            return None;
+        }
+        let klen = u16::from_le_bytes(bytes[pos..pos + 2].try_into().ok()?) as usize;
+        pos += 2;
+        if pos + klen > bytes.len() {
+            return None;
+        }
+        let key = String::from_utf8(bytes[pos..pos + klen].to_vec()).ok()?;
+        pos += klen;
+        let (val, consumed) = pks_common::binary_codec::decode_value_from_bytes(&bytes[pos..])?;
+        pos += consumed;
+        map.insert(key, val);
+    }
+    Some((map, pos - start))
 }
 
 /// 自描述格式（无 schema）：每个 value 带 1B tag + 字段名。W7: 直接写进 data。
@@ -218,7 +296,8 @@ pub fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
         key,
         field_names: Arc::new(field_names),
         values,
-    })
+        system_values: std::collections::HashMap::new(),
+     })
 }
 
 /// 反序列化 Row（兼容旧调用：无 schema，V2 格式字段名降级为空）
@@ -244,17 +323,20 @@ pub fn deserialize_row_with_graph(
         return None;
     }
     // P2: V3 格式需要 field_types 做 typeless decode
-    if bytes[0] == pks_common::binary_codec::FORMAT_V3 && bytes.len() > 17 {
+    let mut row = if bytes[0] == pks_common::binary_codec::FORMAT_V3 && bytes.len() > 17 {
         let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
         let shared_fn = super::super::utils::get_field_names(table, entity_graph);
         let field_types: Vec<pks_common::entity::FieldType> =
             pks_common::entity::registry::get_entity(entity_graph, table)
                 .map(|e| e.fields.iter().map(|f| f.field_type.clone()).collect())
                 .unwrap_or_default();
-        return super::fast_scan::fast_scan_values_v3(key, &bytes[9..], &shared_fn, &field_types);
-    }
-    let shared_fn = super::super::utils::get_field_names(table, entity_graph);
-    deserialize_row_with_schema(bytes, &shared_fn)
+        super::fast_scan::fast_scan_values_v3(key, &bytes[9..], &shared_fn, &field_types)?
+    } else {
+        let shared_fn = super::super::utils::get_field_names(table, entity_graph);
+        deserialize_row_with_schema(bytes, &shared_fn)?
+    };
+    row.system_values = parse_system_section(bytes);
+    Some(row)
 }
 
 /// 预算版反序列化（T4 修复）：schema（字段名+类型）由调用方在扫描循环外取好传入，
@@ -272,11 +354,14 @@ pub fn deserialize_row_prepared(
     if bytes.is_empty() {
         return None;
     }
-    if bytes[0] == pks_common::binary_codec::FORMAT_V3 && bytes.len() > 17 {
+    let mut row = if bytes[0] == pks_common::binary_codec::FORMAT_V3 && bytes.len() > 17 {
         let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
-        return super::fast_scan::fast_scan_values_v3(key, &bytes[9..], shared_fn, field_types);
-    }
-    deserialize_row_shared(bytes, shared_fn)
+        super::fast_scan::fast_scan_values_v3(key, &bytes[9..], shared_fn, field_types)?
+    } else {
+        deserialize_row_shared(bytes, shared_fn)?
+    };
+    row.system_values = parse_system_section(bytes);
+    Some(row)
 }
 
 /// 反序列化核心逻辑（根据 shared_fn 解析 V2 / 自描述格式）
@@ -284,15 +369,17 @@ fn deserialize_row_with_schema(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Op
     if bytes.is_empty() {
         return None;
     }
-    if bytes[0] == FORMAT_V2 && bytes.len() > 17 {
+    let mut row = if bytes[0] == FORMAT_V2 && bytes.len() > 17 {
         let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
-        return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn);
-    }
-    if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
+        super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn)?
+    } else if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
         let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
-        return decode_self_describing_payload(key, &bytes[9..], shared_fn);
-    }
-    deserialize_row_json(bytes)
+        decode_self_describing_payload(key, &bytes[9..], shared_fn)?
+    } else {
+        deserialize_row_json(bytes)?
+    };
+    row.system_values = parse_system_section(bytes);
+    Some(row)
 }
 
 /// 共享字段名反序列化（完整 bytes 含格式标识）
@@ -301,15 +388,17 @@ pub fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Opt
     if bytes.is_empty() {
         return None;
     }
-    if bytes[0] == FORMAT_V2 && bytes.len() > 17 {
+    let mut row = if bytes[0] == FORMAT_V2 && bytes.len() > 17 {
         let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
-        return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn);
-    }
-    if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
+        super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn)?
+    } else if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
         let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
-        return decode_self_describing_payload(key, &bytes[9..], shared_fn);
-    }
-    deserialize_row_json(bytes)
+        decode_self_describing_payload(key, &bytes[9..], shared_fn)?
+    } else {
+        deserialize_row_json(bytes)?
+    };
+    row.system_values = parse_system_section(bytes);
+    Some(row)
 }
 
 /// V2 格式序列化
@@ -343,3 +432,91 @@ pub fn serialize_row_v2(row: &Row, field_names: &[String]) -> Vec<u8> {
     data.extend_from_slice(&values_buf);
     data
 }
+
+#[cfg(test)]
+mod system_section_tests {
+    use super::*;
+    use pks_common::value::extract_system_columns;
+    use pks_common::value::CompactValue;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn make_row_with_vector() -> Row {
+        let mut sys = HashMap::new();
+        sys.insert(
+            "$vector".to_string(),
+            CompactValue::Vector(vec![0.5f32, -1.0, 2.5, 3.25].into_boxed_slice()),
+        );
+        Row {
+            key: 42,
+            field_names: Arc::new(vec!["a".to_string(), "b".to_string()]),
+            values: smallvec::smallvec![
+                CompactValue::I64(1),
+                CompactValue::String("x".to_string())
+            ],
+            system_values: sys,
+        }
+    }
+
+    #[test]
+    fn system_section_roundtrip_vector() {
+        let row = make_row_with_vector();
+        let bytes = serialize_row_safe(&row, true);
+        // 末尾系统段必须被解析出来（端锚定，0xFE 起始）
+        let parsed = parse_system_section(&bytes);
+        assert_eq!(parsed.len(), 1);
+        match parsed.get("$vector").expect("vector present") {
+            CompactValue::Vector(v) => assert_eq!(v.as_ref(), &[0.5f32, -1.0, 2.5, 3.25]),
+            other => panic!("expected Vector, got {:?}", other),
+        }
+        // 经通用反序列化入口也能还原（V3 默认格式，须走 V3 能力的入口）
+        let decoded = deserialize_row_prepared(
+            &bytes,
+            &Arc::new(vec!["a".to_string(), "b".to_string()]),
+            &[],
+        )
+        .expect("decode");
+        assert_eq!(decoded.key, 42);
+        assert_eq!(decoded.values.len(), 2);
+        match decoded.system_values.get("$vector").expect("vector present") {
+            CompactValue::Vector(v) => assert_eq!(v.as_ref(), &[0.5f32, -1.0, 2.5, 3.25]),
+            other => panic!("expected Vector after decode, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn no_system_section_when_empty() {
+        let row = Row {
+            key: 7,
+            field_names: Arc::new(vec!["a".to_string()]),
+            values: smallvec::smallvec![CompactValue::I64(9)],
+            system_values: HashMap::new(),
+        };
+        let bytes = serialize_row_safe(&row, true);
+        // 无系统列 → 末尾不应有系统段（字节与旧格式逐位一致）
+        assert!(parse_system_section(&bytes).is_empty());
+        let decoded = deserialize_row_prepared(&bytes, &Arc::new(vec!["a".to_string()]), &[])
+            .expect("decode");
+        assert!(decoded.system_values.is_empty());
+        // 主负载末尾字节不应为系统段标记
+        assert_ne!(*bytes.last().unwrap(), SYSTEM_SECTION_MARKER);
+    }
+
+    #[test]
+    fn extract_system_columns_from_json() {
+        let mut map = HashMap::new();
+        map.insert("title".to_string(), serde_json::json!("hello"));
+        map.insert(
+            "$vector".to_string(),
+            serde_json::json!([0.1f64, 0.2, 0.3, 0.4]),
+        );
+        let sys = extract_system_columns(&map);
+        assert_eq!(sys.len(), 1);
+        match sys.get("$vector").expect("vector") {
+            CompactValue::Vector(v) => assert_eq!(v.len(), 4),
+            other => panic!("expected Vector, got {:?}", other),
+        }
+    }
+}
+
+

@@ -8,11 +8,11 @@
 
 use super::super::backend_helpers::{apply_atomic_column_update, compact_values_to_map};
 use super::super::*;
+use pks_common::backend_utils::Transaction;
 use pks_common::entity::EntityDef;
 use pks_common::error::PksError;
+use pks_common::storage_backend::StorageBackend;
 use pks_common::value::{CompactValue, Row};
-use pks_common::storage_backend::{StorageBackend};
-use pks_common::backend_utils::{Transaction};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -58,7 +58,10 @@ impl PaxBackend {
         fields: &[String],
         hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
     ) -> PksResult<
-        Option<(std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>, usize)>,
+        Option<(
+            std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>,
+            usize,
+        )>,
     > {
         self.build_lazy_stream(table, fields, hints, false)
     }
@@ -69,7 +72,10 @@ impl PaxBackend {
         table: &str,
         hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
     ) -> PksResult<
-        Option<(std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>, usize)>,
+        Option<(
+            std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>,
+            usize,
+        )>,
     > {
         self.build_lazy_stream(table, &[], hints, true)
     }
@@ -89,7 +95,8 @@ impl PaxBackend {
             None => return Err(PksError::TableNotFound(table.to_string())),
         };
         let names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
-        let Some((stream, _)) = self.build_lazy_stream(table, &names, &std::collections::HashMap::new(), false)?
+        let Some((stream, _)) =
+            self.build_lazy_stream(table, &names, &std::collections::HashMap::new(), false)?
         else {
             return Ok(None);
         };
@@ -99,13 +106,8 @@ impl PaxBackend {
             let chunk = chunk?;
             let n = chunk.num_rows();
             for i in 0..n {
-                let values: smallvec::SmallVec<
-                    [pks_common::value::CompactValue; 8],
-                > = chunk
-                    .columns
-                    .iter()
-                    .map(|col| col.get_compact(i))
-                    .collect();
+                let values: smallvec::SmallVec<[pks_common::value::CompactValue; 8]> =
+                    chunk.columns.iter().map(|col| col.get_compact(i)).collect();
                 rows.push(pks_common::value::Row {
                     key: *chunk
                         .keys
@@ -113,7 +115,10 @@ impl PaxBackend {
                         .ok_or_else(|| PksError::Internal("lazy chunk keys underflow".into()))?,
                     field_names: std::sync::Arc::clone(&field_names),
                     values,
-                });
+
+                 system_values: std::collections::HashMap::new(),
+
+                 });
             }
         }
         // bitcask 热区行（开库后写入未旋转）：同 key 覆盖 stable/delta 行
@@ -135,7 +140,10 @@ impl PaxBackend {
         hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
         keys_only: bool,
     ) -> PksResult<
-        Option<(std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>, usize)>,
+        Option<(
+            std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>,
+            usize,
+        )>,
     > {
         let Some(src_ref) = self.lazy_sources.get(table) else {
             return Ok(None);
@@ -162,7 +170,12 @@ impl PaxBackend {
         // 剪枝权威仍在 FilterExec——多扫不算错，漏扫才是错。
         use pks_common::storage_backend::{NumericOrStr, RangeBound};
         let key_range = hints
-            .get(&src.entity().primary_key().map(|f| f.name.clone()).unwrap_or_default())
+            .get(
+                &src.entity()
+                    .primary_key()
+                    .map(|f| f.name.clone())
+                    .unwrap_or_default(),
+            )
             .and_then(|h| {
                 let num = |b: &RangeBound| match b {
                     RangeBound::Inclusive(NumericOrStr::I64(v))

@@ -10,9 +10,8 @@ fn v5_lane_gauge_counts_hits() {
     // FSST/DICT 之一。
     let before = v5_lane_snapshot();
 
-    let mut b = ColumnBlock::from_values(
-        (0..64).map(|i| ColumnValue::I64(i % 8)).collect::<Vec<_>>(),
-    );
+    let mut b =
+        ColumnBlock::from_values((0..64).map(|i| ColumnValue::I64(i % 8)).collect::<Vec<_>>());
     b.finalize();
     let frame = build_v5_frame(&b).expect("forbp frame");
     assert!(!frame.is_empty());
@@ -37,7 +36,10 @@ fn v5_lane_gauge_counts_hits() {
         .any(|l| after[idx(*l)].1 > before[idx(*l)].1);
     assert!(hit, "fsst/dict 至少一条命中");
     let dump = v5_lane_dump();
-    assert!(dump.contains("FORBP") && dump.contains("FSST"), "dump 含车道名");
+    assert!(
+        dump.contains("FORBP") && dump.contains("FSST"),
+        "dump 含车道名"
+    );
 }
 
 #[test]
@@ -48,16 +50,18 @@ fn v5_forbp_fastpath_boundary_roundtrip() {
     use pks_common::column_value::ColumnValue;
 
     let cases: Vec<Vec<i64>> = vec![
-        vec![7; 64],                    // 全同值（bit_width 走 0 或 1）
-        (0..64).map(|i| i % 8).collect(), // 窄值域 → 小 bit_width
+        vec![7; 64],                                     // 全同值（bit_width 走 0 或 1）
+        (0..64).map(|i| i % 8).collect(),                // 窄值域 → 小 bit_width
         (0..200).map(|i| i * 37 % 1000 - 500).collect(), // 跨零
         (0..300).map(|i| (i as i64 * 7919) % 1_000_003).collect(), // ~20bit
         (0..500).map(|i| i as i64 * 1_000_007).collect(), // 大值 → 宽 bit_width
-        vec![-1, 1, -1, 1, i64::MIN, i64::MAX, 0, -0], // 极值
+        vec![-1, 1, -1, 1, i64::MIN, i64::MAX, 0, -0],   // 极值
     ];
     for vals in &cases {
         let mut b = ColumnBlock::from_values(
-            vals.iter().map(|&v| ColumnValue::I64(v)).collect::<Vec<_>>(),
+            vals.iter()
+                .map(|&v| ColumnValue::I64(v))
+                .collect::<Vec<_>>(),
         );
         b.finalize();
         b.compute_zone_map();
@@ -83,7 +87,9 @@ fn v5_forbp_dec128_wide_bitwidth_roundtrip() {
         .map(|i| (i as i128 * 1_000_000_007) % 10_i128.pow(15))
         .collect();
     let mut b = ColumnBlock::from_values(
-        vals.iter().map(|&v| ColumnValue::Decimal128(v, 2)).collect::<Vec<_>>(),
+        vals.iter()
+            .map(|&v| ColumnValue::Decimal128(v, 2))
+            .collect::<Vec<_>>(),
     );
     b.finalize();
     b.compute_zone_map();
@@ -113,17 +119,24 @@ fn v5_var_zstd_extension_flag_contract() {
     let frame = build_v5_frame(&b).expect("frame");
     // 公共头 11B：[enc_tag u8][data_count u32][frame_len u32][phys u8][flags u8]
     assert_eq!(frame[0], 7, "enc_tag = VAR");
-    assert!(frame[10] & 0x04 != 0, "flags 0x{:02x} 应含 VAR_ZSTD 位", frame[10]);
+    assert!(
+        frame[10] & 0x04 != 0,
+        "flags 0x{:02x} 应含 VAR_ZSTD 位",
+        frame[10]
+    );
     let (cb, _) = read_column_block_v5_from_slice(&frame).expect("storage readback");
     assert_eq!(
         cb.data.get(0),
         Some(ColumnValue::Str("payload-0000-padding-xxxxxxxx".into()))
     );
-    assert_eq!(cb.data.get(199), Some(ColumnValue::Str("payload-0199-padding-xxxxxxxx".into())));
+    assert_eq!(
+        cb.data.get(199),
+        Some(ColumnValue::Str("payload-0199-padding-xxxxxxxx".into()))
+    );
 }
 
 use crate::pax_backend::pax_table::PaxTable;
-use crate::pax_backend::utils::pax_io::{flush_table_to_file_with, CompressionAlgo};
+use crate::pax_backend::utils::pax_io::{CompressionAlgo, flush_table_to_file_with};
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use pks_common::value::CompactValue;
 
@@ -131,10 +144,33 @@ fn entity() -> EntityDef {
     EntityDef {
         table_name: "xchk".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
-            FieldDef { name: "score".into(), field_type: FieldType::F64, nullable: true, ..Default::default() },
-            FieldDef { name: "amt".into(), field_type: FieldType::Decimal { precision: 15, scale: 2 }, nullable: true, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "score".into(),
+                field_type: FieldType::F64,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "amt".into(),
+                field_type: FieldType::Decimal {
+                    precision: 15,
+                    scale: 2,
+                },
+                nullable: true,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     }
@@ -246,7 +282,9 @@ fn v5_crosscheck_pks_format_reads_what_storage_writes() {
                             assert_eq!(gv, &None, "i64 col{ci} row{i} must be null");
                         } else {
                             match (gv, wv) {
-                                (Some(g), ColumnValue::I64(w)) => assert_eq!(g, w, "i64 col{ci} row{i}"),
+                                (Some(g), ColumnValue::I64(w)) => {
+                                    assert_eq!(g, w, "i64 col{ci} row{i}")
+                                }
                                 other => panic!("i64 col{ci} row{i} mismatch: {other:?}"),
                             }
                         }
@@ -259,7 +297,9 @@ fn v5_crosscheck_pks_format_reads_what_storage_writes() {
                             assert_eq!(gv, &None, "str col{ci} row{i} must be null");
                         } else {
                             match (gv, wv) {
-                                (Some(g), ColumnValue::Str(w)) => assert_eq!(g, w, "str col{ci} row{i}"),
+                                (Some(g), ColumnValue::Str(w)) => {
+                                    assert_eq!(g, w, "str col{ci} row{i}")
+                                }
                                 other => panic!("str col{ci} row{i} mismatch: {other:?}"),
                             }
                         }
@@ -274,7 +314,11 @@ fn v5_crosscheck_pks_format_reads_what_storage_writes() {
                             match (gv, wv) {
                                 (Some(g), ColumnValue::F64(w)) => {
                                     // NaN payload 逐位保真（§7.9 点名歧义关闭的延伸验证）
-                                    assert_eq!(g.to_bits(), w.to_bits(), "f64 col{ci} row{i} bitwise");
+                                    assert_eq!(
+                                        g.to_bits(),
+                                        w.to_bits(),
+                                        "f64 col{ci} row{i} bitwise"
+                                    );
                                 }
                                 other => panic!("f64 col{ci} row{i} mismatch: {other:?}"),
                             }
@@ -288,7 +332,9 @@ fn v5_crosscheck_pks_format_reads_what_storage_writes() {
                             assert_eq!(gv, &None, "dec col{ci} row{i} must be null");
                         } else {
                             match (gv, wv) {
-                                (Some(g), ColumnValue::Decimal128(w, _)) => assert_eq!(g, w, "dec col{ci} row{i}"),
+                                (Some(g), ColumnValue::Decimal128(w, _)) => {
+                                    assert_eq!(g, w, "dec col{ci} row{i}")
+                                }
                                 other => panic!("dec col{ci} row{i} mismatch: {other:?}"),
                             }
                         }

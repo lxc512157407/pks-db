@@ -79,8 +79,26 @@ matches_whitelist() {
 
 # 判断路径是否被 .gitignore 忽略（运行时产物如 saga_journal_*.jsonl、test_*.wal）。
 # 这类文件不应触发铁律 28——它们已被忽略，只是暂存在本地工作树。
+#
+# 性能注记：根目录曾堆积 780 个运行时产物（.profraw/.wal/.log/.pksb 等），
+# 旧的逐文件 `git check-ignore` 在 Windows 上每次起一个子进程，合计约 6 分钟，
+# 会把 pre-commit 钩子顶过 CI/工具超时。改为：先收集全部根目录条目，用
+# **一次** `git check-ignore --stdin -z` 批量判定，耗时降至毫秒级，语义不变。
+declare -A GITIGNORED_MAP=()
+_root_entries=()
+while IFS= read -r -d '' p; do
+    _root_entries+=("$p")
+done < <(find . -maxdepth 1 -mindepth 1 -print0)
+
+if [ "${#_root_entries[@]}" -gt 0 ]; then
+    while IFS= read -r -d '' ig; do
+        GITIGNORED_MAP["$ig"]=1
+    done < <(printf '%s\0' "${_root_entries[@]}" \
+        | git check-ignore --stdin -z 2>/dev/null || true)
+fi
+
 is_gitignored() {
-    git check-ignore --quiet -- "$1" 2>/dev/null
+    [ -n "${GITIGNORED_MAP[$1]:-}" ]
 }
 
 illegal_files=()

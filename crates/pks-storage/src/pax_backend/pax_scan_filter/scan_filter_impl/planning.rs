@@ -1,9 +1,8 @@
 //! 过滤规划与行组装（自 scan_filter_impl.rs 1:1 下沉）：候选块/规格预计算/bloom/组装。
 
-use super::*;
 pub(super) use super::PaxTable;
+use super::*;
 impl super::PaxTable {
-
     /// 从过滤条件中提取 key 范围，查询 Aeris Filter 获取候选块索引列表
     pub(crate) fn aeris_candidate_blocks(&self, filters: &HashMap<String, Value>) -> Vec<usize> {
         let (key_low, key_high) = crate::pax_backend::utils::extract_key_range(filters);
@@ -61,9 +60,9 @@ impl super::PaxTable {
             match val {
                 Value::String(s) => !bloom.might_contain(name, s),
                 Value::Object(obj) => match obj.get("$in") {
-                    Some(serde_json::Value::Array(arr)) => arr.iter().all(|v| {
-                        v.as_str().is_none_or(|s| !bloom.might_contain(name, s))
-                    }),
+                    Some(serde_json::Value::Array(arr)) => arr
+                        .iter()
+                        .all(|v| v.as_str().is_none_or(|s| !bloom.might_contain(name, s))),
                     _ => false,
                 },
                 _ => false,
@@ -122,5 +121,4 @@ impl super::PaxTable {
             None => Self::assemble_row_values(block, offset, num_fields),
         }
     }
-
 }

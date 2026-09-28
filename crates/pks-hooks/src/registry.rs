@@ -1,4 +1,57 @@
 use crate::*;
+use pks_common::error::PksError;
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// 钩子 panic 累计次数（进程级，`isolate_hook` 每次隔离 +1）。
+static HOOK_PANIC_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// 钩子 panic 累计次数（P1-H2 可观测性）。
+///
+/// 观测点的 panic 被静默隔离——没有这个计数器，"某个钩子一直在 panic"
+/// 在日志之外不留任何痕迹。运维告警与测试断言用它判定隔离是否生效。
+pub fn hook_panic_count() -> u64 {
+    HOOK_PANIC_COUNT.load(Ordering::Relaxed)
+}
+
+/// panic 隔离执行（P1-H2）。
+///
+/// 钩子是插件代码（含第三方/用户自定义实现），panic **不得击穿调用栈**：
+/// - 写路径钩子跑在 Raft apply 线程上，panic 会击穿 Raft 循环（共识安全，
+///   这是 P1-H2 的原始风险描述）；
+/// - 观测点（on_access / after_wal / on_result …）panic 更不该让一次
+///   已经完成的写入失败。
+///
+/// 返回 `None` = 该钩子 panic，调用方按挂载点语义兜底：
+/// **可短路点**（闸门 / 读拦截 / on_batch）→ fail-closed 拒绝；
+/// **观测点** → 跳过该钩子、继续执行链上其余钩子。
+///
+/// 依赖 `panic = "unwind"`（当前 profile 默认）。`panic = "abort"` 下
+/// `catch_unwind` 无效、panic 仍会终止进程——部署 abort 模式前须知晓。
+fn isolate_hook<R>(point: &'static str, hook: &'static str, f: impl FnOnce() -> R) -> Option<R> {
+    match std::panic::catch_unwind(AssertUnwindSafe(f)) {
+        Ok(r) => Some(r),
+        Err(_) => {
+            HOOK_PANIC_COUNT.fetch_add(1, Ordering::Relaxed);
+            // 不 downcast panic payload：payload 是任意 Box<dyn Any>，
+            // 格式化/解引用本身有二次 panic 风险（隔离器自己 panic 就
+            // 失去了意义）。定位信息靠 hook + point 已足够。
+            tracing::error!(
+                hook,
+                point,
+                "hook panicked; isolated by HookRegistry (P1-H2)"
+            );
+            None
+        }
+    }
+}
+
+/// panic 兜底错误：可短路挂载点把 panic 翻译成"拒绝"（fail-closed）。
+fn hook_panicked(point: &'static str, hook: &'static str) -> PksError {
+    PksError::PluginError(format!(
+        "hook '{hook}' panicked at mount point '{point}'; request denied (fail-closed)"
+    ))
+}
 
 /// 统一钩子注册中心。替代平替期的 `HookManager` + 散落 `Box<dyn Fn>`。
 ///
@@ -51,9 +104,12 @@ impl HookRegistry {
     // ── ② 访问记录 ──
 
     /// 执行 `on_access`（认证之前，凡到即记）。访问日志/合规追溯钩子挂这。
+    ///
+    /// 观测点：钩子 panic 只跳过该钩子（P1-H2），不得影响请求成败。
     pub fn run_on_access(&self, ctx: &AccessCtx, result: AccessResult) {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.on_access(ctx, result);
+            let name = hook.name();
+            let _ = isolate_hook("on_access", name, || hook.on_access(ctx, result));
         }
     }
 
@@ -61,10 +117,16 @@ impl HookRegistry {
 
     /// 按顺序执行 `before_gate`，遇 `ShortCircuit` 停止并返回其结果。
     /// 全部 Continue → 返回 None（放行）。
+    ///
+    /// P1-H2：钩子 panic 按 **fail-closed** 处理——闸门钩子 panic 等同拒绝
+    /// （panic 不能变成"没人拦 = 放行"）。
     pub fn run_before_gate(&self, ctx: &HookCtx) -> Option<PksResult<()>> {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            if let GateAction::ShortCircuit(r) = hook.before_gate(ctx) {
-                return Some(r);
+            let name = hook.name();
+            match isolate_hook("before_gate", name, || hook.before_gate(ctx)) {
+                Some(GateAction::ShortCircuit(r)) => return Some(r),
+                Some(GateAction::Continue) => {}
+                None => return Some(Err(hook_panicked("before_gate", name))),
             }
         }
         None
@@ -77,105 +139,146 @@ impl HookRegistry {
     /// 未 override 的钩子走 trait 默认实现（循环 `before_gate`）。
     ///
     /// 单条 DML 路径不要用这个，调 `run_before_gate` 避免切片分配。
+    ///
+    /// P1-H2：同 `run_before_gate`——panic 等同拒绝（fail-closed）。
     pub fn run_before_gate_many(&self, entries: &[WalEntry]) -> Option<PksResult<()>> {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            if let GateAction::ShortCircuit(r) = hook.before_gate_many(entries) {
-                return Some(r);
+            let name = hook.name();
+            match isolate_hook("before_gate_many", name, || hook.before_gate_many(entries)) {
+                Some(GateAction::ShortCircuit(r)) => return Some(r),
+                Some(GateAction::Continue) => {}
+                None => return Some(Err(hook_panicked("before_gate_many", name))),
             }
         }
         None
     }
 
-    /// 全部执行 `after_gate`。
+    /// 全部执行 `after_gate`（观测点：panic 只跳过该钩子，P1-H2）。
     pub fn run_after_gate(&self, ctx: &HookCtx) {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.after_gate(ctx);
+            let name = hook.name();
+            let _ = isolate_hook("after_gate", name, || hook.after_gate(ctx));
         }
     }
 
     // ── ④ WAL ──
 
-    /// 全部执行 `before_wal`。
+    /// 全部执行 `before_wal`（观测点：panic 只跳过该钩子，P1-H2）。
     pub fn run_before_wal(&self, ctx: &HookCtx) {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.before_wal(ctx);
+            let name = hook.name();
+            let _ = isolate_hook("before_wal", name, || hook.before_wal(ctx));
         }
     }
 
     /// 全部执行 `after_wal`（热区注册、审计取值等，不可失败）。
+    ///
+    /// 观测点：panic 只跳过该钩子（P1-H2）——不可失败的挂载点不能因为
+    /// 一个插件 panic 就让整批写入回滚。
     pub fn run_after_wal(&self, ctx: &HookCtx) {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.after_wal(ctx);
+            let name = hook.name();
+            let _ = isolate_hook("after_wal", name, || hook.after_wal(ctx));
         }
     }
 
     // ── ⑤ 攒批 ──
 
-    /// 全部执行 `before_batch`（计时起点）。
+    /// 全部执行 `before_batch`（计时起点，观测点：panic 只跳过，P1-H2）。
     pub fn run_before_batch(&self, ctx: &HookCtx) {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.before_batch(ctx);
+            let name = hook.name();
+            let _ = isolate_hook("before_batch", name, || hook.before_batch(ctx));
         }
     }
 
     /// 执行 `on_batch`（Raft flow）。任一失败即返回 Err（上抛）。
+    ///
+    /// P1-H2：钩子 panic 同 Err（fail-closed）——on_batch 是复制前的最后
+    /// 一道闸门，panic 必须阻止本批进入 Raft。
     pub fn run_on_batch(&self, entries: &[WalEntry], ack: AckLevel) -> PksResult<()> {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.on_batch(entries, ack)?;
+            let name = hook.name();
+            match isolate_hook("on_batch", name, || hook.on_batch(entries, ack)) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => return Err(e),
+                None => return Err(hook_panicked("on_batch", name)),
+            }
         }
         Ok(())
     }
 
-    /// 全部执行 `after_batch`（计时终点）。
+    /// 全部执行 `after_batch`（计时终点，观测点：panic 只跳过，P1-H2）。
     pub fn run_after_batch(&self, ctx: &HookCtx, result: &PksResult<()>) {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.after_batch(ctx, result);
+            let name = hook.name();
+            let _ = isolate_hook("after_batch", name, || hook.after_batch(ctx, result));
         }
     }
 
     // ── 节点 ──
 
-    /// 全部执行 `before_node`（观测/计时起点）。
+    /// 全部执行 `before_node`（观测/计时起点，panic 只跳过，P1-H2）。
     pub fn run_before_node(&self, ctx: &HookCtx) {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.before_node(ctx);
+            let name = hook.name();
+            let _ = isolate_hook("before_node", name, || hook.before_node(ctx));
         }
     }
 
-    /// 全部执行 `after_node`（观测终点、缓存失效、ACL/分片变更）。
+    /// 全部执行 `after_node`（观测终点、缓存失效、ACL/分片变更；
+    /// panic 只跳过该钩子，P1-H2）。
     pub fn run_after_node(&self, ctx: &HookCtx, result: &PksResult<()>) {
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.after_node(ctx, result);
+            let name = hook.name();
+            let _ = isolate_hook("after_node", name, || hook.after_node(ctx, result));
         }
     }
 
     // ── Raft 路由查询（委托首个非默认实现）──
 
     /// 是否 Leader（任一钩子说是 Leader 即是）。
+    ///
+    /// P1-H2：panic 的钩子按 **false** 计（fail-closed）——"没人说是 Leader"
+    /// 绝不能因为插件 panic 变成"默认我是 Leader"。
     pub fn is_leader(&self) -> bool {
         pks_common::lock_util::read_or_recover(&self.hooks)
             .iter()
-            .any(|h| h.is_leader())
+            .any(|h| {
+                let name = h.name();
+                isolate_hook("is_leader", name, || h.is_leader()).unwrap_or(false)
+            })
     }
 
     /// Leader 地址（取首个提供地址的钩子）。
+    ///
+    /// P1-H2：panic 的钩子视为"未提供地址"，继续问下一个。
     pub fn leader_addr(&self) -> Option<SocketAddr> {
         pks_common::lock_util::read_or_recover(&self.hooks)
             .iter()
-            .find_map(|h| h.leader_addr())
+            .find_map(|h| {
+                let name = h.name();
+                isolate_hook("leader_addr", name, || h.leader_addr()).flatten()
+            })
     }
 
     // ── 读路径（plan40 P0）──
 
     /// 执行 `on_query`（解析后/优化前）。遇 `Deny` 停止并返回其结果。
     /// **零成本短路**：hooks 空时 O(1) 空查直接放行（不进循环）。
+    ///
+    /// P1-H2：钩子 panic 按 **Deny** 处理（fail-closed）——读拦截钩子
+    /// panic 必须挡住查询，而不是退化成"没钩子 = 放行"。
     pub fn run_on_query(&self, ctx: &QueryCtx) -> Option<PksResult<()>> {
         if self.is_empty() {
             return None;
         }
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            if let QueryAction::Deny(r) = hook.on_query(ctx) {
-                return Some(r);
+            let name = hook.name();
+            match isolate_hook("on_query", name, || hook.on_query(ctx)) {
+                Some(QueryAction::Deny(r)) => return Some(r),
+                Some(QueryAction::Allow) => {}
+                None => return Some(Err(hook_panicked("on_query", name))),
             }
         }
         None
@@ -183,13 +286,18 @@ impl HookRegistry {
 
     /// 执行 `before_scan`（计划确定后/扫描前）。遇 `Deny` 停止并返回其结果。
     /// **零成本短路**：同 `run_on_query`。
+    ///
+    /// P1-H2：同 `run_on_query`——panic = Deny（fail-closed）。
     pub fn run_before_scan(&self, ctx: &QueryCtx) -> Option<PksResult<()>> {
         if self.is_empty() {
             return None;
         }
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            if let QueryAction::Deny(r) = hook.before_scan(ctx) {
-                return Some(r);
+            let name = hook.name();
+            match isolate_hook("before_scan", name, || hook.before_scan(ctx)) {
+                Some(QueryAction::Deny(r)) => return Some(r),
+                Some(QueryAction::Allow) => {}
+                None => return Some(Err(hook_panicked("before_scan", name))),
             }
         }
         None
@@ -197,6 +305,10 @@ impl HookRegistry {
 
     /// 执行 `on_result`（结果组装完/返回前，可改写）。
     /// **零成本短路**：hooks 空时 O(1) 跳过（batch 零接触，逐字节不变）。
+    ///
+    /// 改写点：panic 只跳过该钩子（P1-H2）。注意 rows 可能已被 panic 的
+    /// 钩子部分改写——改写型钩子应对自己的中间态负责；registry 保证的是
+    /// "不击穿调用栈"。安全关键调用方可用 [`hook_panic_count`] 事后校验。
     pub fn run_on_result(
         &self,
         ctx: &QueryCtx,
@@ -206,7 +318,8 @@ impl HookRegistry {
             return;
         }
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
-            hook.on_result(ctx, rows);
+            let name = hook.name();
+            let _ = isolate_hook("on_result", name, || hook.on_result(ctx, &mut *rows));
         }
     }
 
@@ -219,7 +332,12 @@ impl HookRegistry {
         }
         pks_common::lock_util::read_or_recover(&self.hooks)
             .iter()
-            .any(|h| h.mutates_result())
+            .any(|h| {
+                let name = h.name();
+                // P1-H2：panic 按"改写型"计（fail-closed）——无法判定能力
+                // 时保守退避 Arrow 直通，而不是冒险跳过改写。
+                isolate_hook("mutates_result", name, || h.mutates_result()).unwrap_or(true)
+            })
     }
 }
 
@@ -228,4 +346,3 @@ impl Default for HookRegistry {
         Self::new()
     }
 }
-

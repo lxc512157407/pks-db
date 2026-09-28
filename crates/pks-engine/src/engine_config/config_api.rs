@@ -96,6 +96,7 @@ impl PksDb {
             dimension: embed_manager.dimension(),
             target_fields: Vec::new(),
             remote_endpoint: None,
+            best_effort: false,
         };
 
         let persist_dir = Some(path.to_path_buf());

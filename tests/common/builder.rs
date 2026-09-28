@@ -53,6 +53,24 @@ pub static TEST_LOCK: Mutex<()> = Mutex::new(());
 /// 全局表名后缀计数器，保证每个测试用例拿到唯一的命名空间
 static TABLE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
+/// 单列 i64 主键表构造器（集成测试最常见形态：id PK 表）
+/// 与 `TestDbBuilder::with_table` 搭配：表名会自动附加唯一后缀，
+/// 测试内通过 `handle.first_table()` 取实际表名。
+pub fn id_table(base: &str) -> EntityDef {
+    EntityDef {
+        table_name: base.into(),
+        cluster_by: None,
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
 /// 为给定表名生成全局唯一名（附加 `_t<counter>` 后缀）
 /// counter 基于 PID + 原子递增，确保跨线程、跨测试用例不冲突。
 pub fn unique_table(base: &str) -> String {

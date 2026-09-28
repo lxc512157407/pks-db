@@ -442,7 +442,7 @@ fn scan_raw_direct_returns_all_records() {
             key: i,
             field_names: std::sync::Arc::new(vec!["id".to_string()]),
             values: vec![pks_common::value::CompactValue::I64(i)].into(),
-        };
+         system_values: std::collections::HashMap::new()};
         backend.insert_row_impl("direct_ns", &row).unwrap();
     }
     backend.flush().unwrap();
@@ -487,7 +487,7 @@ fn scan_raw_fmt_direct_returns_format_tags() {
             key: i,
             field_names: std::sync::Arc::new(vec!["id".to_string()]),
             values: vec![pks_common::value::CompactValue::I64(i)].into(),
-        };
+         system_values: std::collections::HashMap::new()};
         backend.insert_row_impl("fmt_ns", &row).unwrap();
     }
     backend.flush().unwrap();

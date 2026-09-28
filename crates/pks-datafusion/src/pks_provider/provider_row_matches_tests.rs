@@ -20,7 +20,8 @@ fn mk_row(id: i64, v: Option<i64>) -> crate::storage::pks_backend::Row {
         CompactValue::I64(id),
         v.map(CompactValue::I64).unwrap_or(CompactValue::Null),
     ];
-    crate::storage::pks_backend::Row { key: id, values, field_names }
+    crate::storage::pks_backend::Row {
+    system_values: std::collections::HashMap::new(), key: id, values, field_names }
 }
 
 /// 行 (id=1, v=30)：六算子对 v=30 的真值矩阵

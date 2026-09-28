@@ -84,9 +84,10 @@ mod coverage_tests {
 
     fn ctx(tables: &[&str]) -> QueryCtx {
         QueryCtx {
-            statement: "SELECT 1".into(),
+            statement: "DSQP op=Query table=t filters=[] fields=[]".into(),
             tables: tables.iter().map(|s| s.to_string()).collect(),
             principal_id: Some("alice".into()),
+            column_source_map: None,
         }
     }
 

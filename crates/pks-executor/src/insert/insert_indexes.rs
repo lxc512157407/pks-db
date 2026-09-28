@@ -36,11 +36,26 @@ impl DsqpExecutor {
         #[cfg(not(feature = "vector-search"))]
         let has_vec = false;
         #[cfg(feature = "fulltext")]
-        let has_text = self
-            .text_indexes()
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains_key(table);
+        let has_text = {
+            // 旧逻辑只用 text_indexes().contains_key(table) 判"是否需建全文索引"，
+            // 造成鸡生蛋悖论：纯文本表首次插入时索引尚不存在 → 永远不触发建索引
+            // → 该表全文检索静默恒空（数据在、检索丢）。改为"schema 含文本列 或 索引已存在"
+            // 双信号，与 restart 重建（rebuild_text_indexes_on_recover）判据一致。
+            let existing = self
+                .text_indexes()
+                .read()
+                .map(|i| i.contains_key(table))
+                .unwrap_or(false);
+            let schema_text = self
+                .get_entity(table)
+                .map(|e| {
+                    e.fields
+                        .iter()
+                        .any(|f| crate::utils::TEXT_INDEX_FIELDS.contains(&f.name.as_str()))
+                })
+                .unwrap_or(false);
+            existing || schema_text
+        };
         #[cfg(not(feature = "fulltext"))]
         let has_text = false;
         let has_embed = self

@@ -5,20 +5,22 @@
 use super::super::pax_io::{
     CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING, ENC_TAG_V4_DICT,
     ENC_TAG_V4_FIXED, ENC_TAG_V4_VAR, ENC_TAG_V5_FORBP, PHYS_BOOL, PHYS_BYTES, PHYS_DATE,
-    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I32, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I64,
-    PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME,
-    PHYS_TIMESTAMP, PHYS_U32, PHYS_U64, PHYS_U8, PHYS_U16, PHYS_UUID,
+    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I32, PHYS_I64, PHYS_IPV4,
+    PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP,
+    PHYS_U8, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_UUID,
 };
 use super::super::pax_io_read::{read_deleted_from_slice, read_keys_from_slice};
+use super::helpers::{
+    eof, read_u32_from, read_u64_from, require_len, take_byte, take_slice, with_zstd_decompressor,
+};
+use super::read_block::{bitmap_to_nulls, fixed_raw_to_typed, read_region};
+use super::v5::parse_zone_map_from_slice;
 use crate::column_chunk_secure::open_column_chunk_if_secure;
 use crate::columnar_store::types::TypedColumn;
 use crate::columnar_store::{ColumnBlock, ColumnValue, Encoding};
 use crate::pax_backend::pax_blocks::PaxBlock;
 use crate::zone_map::ZoneMap;
 use std::io::{self};
-use super::v5::parse_zone_map_from_slice;
-use super::helpers::{eof, read_u32_from, read_u64_from, require_len, take_byte, take_slice, with_zstd_decompressor};
-use super::read_block::{bitmap_to_nulls, fixed_raw_to_typed, read_region};
 
 /// 读 v4 定宽帧：[frame_len][phys][width][validity][data][zone_map]
 pub(crate) fn read_v4_fixed_column(
@@ -93,9 +95,9 @@ pub(crate) fn read_v4_var_column(
     }
     let mut offsets = Vec::with_capacity(data_count + 1);
     for c in offsets_raw.chunks_exact(4) {
-        offsets.push(u32::from_le_bytes(
-            c.try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "v4 offset"))?,
-        ));
+        offsets.push(u32::from_le_bytes(c.try_into().map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "v4 offset")
+        })?));
     }
     // 差分逆变换（写侧 typed_var_raw 对称）：首值原样，后续累加还原绝对偏移
     for i in 1..offsets.len() {
@@ -119,7 +121,7 @@ pub(crate) fn read_v4_var_column(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("v4 var unknown phys {phys}"),
-            ))
+            ));
         }
     };
     let null_bitmap = bitmap_to_nulls(&validity, data_count);
@@ -169,8 +171,11 @@ pub(crate) fn read_v4_dict_column(
         ));
     }
     let mut distinct_pos = 0usize;
-    let distinct = read_u32_from(&codebook_raw, &mut distinct_pos, "v4 dict codebook too short")?
-        as usize;
+    let distinct = read_u32_from(
+        &codebook_raw,
+        &mut distinct_pos,
+        "v4 dict codebook too short",
+    )? as usize;
     // distinct=0 合法（全 null 串列：try_dict_raw 可产出空码本——写读闭环
     // 修复：原校验拒绝 v4 写侧可达的合法态，nation.pax 迁移对拍实证）。
     // 非 null 行码 ∈ 0..distinct-1 仍由下方码值界校验兜底。
@@ -194,7 +199,7 @@ pub(crate) fn read_v4_dict_column(
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "v4 dict codebook entry header truncated",
-                ))
+                ));
             }
         };
         cp += 4;
@@ -210,7 +215,7 @@ pub(crate) fn read_v4_dict_column(
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "v4 dict codebook entry truncated",
-                ))
+                ));
             }
         };
         codebook.push(entry);
@@ -245,14 +250,13 @@ pub(crate) fn read_v4_dict_column(
         bytes.extend_from_slice(val);
         offsets.push(bytes.len() as u32);
     }
-    let vlb = pks_common::storage_backend::VarLenBuffer::from_raw(bytes, offsets).ok_or_else(
-        || {
+    let vlb =
+        pks_common::storage_backend::VarLenBuffer::from_raw(bytes, offsets).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 "v4 dict offsets 不变量校验失败（possible corruption）",
             )
-        },
-    )?;
+        })?;
 
     let typed = match phys {
         PHYS_STR => TypedColumn::Str(std::sync::Arc::new(vlb)),
@@ -260,7 +264,7 @@ pub(crate) fn read_v4_dict_column(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("v4 dict unknown phys {phys}"),
-            ))
+            ));
         }
     };
     Ok(ColumnBlock {

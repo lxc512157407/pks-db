@@ -59,6 +59,11 @@ pub(crate) use scan_fmt::*;
 pub(crate) use scan_helper::*;
 pub(crate) use scan_source::*;
 
+// 定向公开出口：文件拆分后 scan_source 转私有模块，但 PksScanExec 是
+// tests/plan44_idx_stats_tests.rs（根包 plan44 索引统计基准）经
+// pks_db::datafusion::pks_scan_exec 引用的公开契约，其余内部项维持 pub(crate)。
+pub use scan_source::PksScanExec;
+
 #[cfg(test)]
 mod scan_exec_construct_tests;
 #[cfg(test)]

@@ -207,6 +207,7 @@ fn test_compact_value_eq_json_cross_types() {
 fn test_row_clone_shares_field_names_arc() {
     let fields = Arc::new(vec!["a".to_string(), "b".to_string()]);
     let row = Row {
+    system_values: std::collections::HashMap::new(),
         key: 1,
         field_names: fields.clone(),
         values: smallvec![CompactValue::I64(1), CompactValue::I64(2)],

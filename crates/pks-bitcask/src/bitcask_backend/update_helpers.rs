@@ -181,6 +181,7 @@ impl BitcaskBackend {
                     key,
                     field_names: field_names.clone(),
                     values: SmallVec::new(),
+                    system_values: std::collections::HashMap::new(),
                 },
             )
         } else {
@@ -191,6 +192,7 @@ impl BitcaskBackend {
                 key,
                 field_names: field_names.clone(),
                 values,
+                system_values: std::collections::HashMap::new(),
             }
         };
 

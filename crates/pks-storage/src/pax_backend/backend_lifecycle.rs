@@ -39,16 +39,44 @@ impl PaxBackend {
 
     /// 创建带 WAL 持久化的引擎
     pub fn new_with_wal(data_dir: impl AsRef<Path>) -> std::io::Result<Self> {
+        Self::new_persistent(data_dir, true)
+    }
+
+    /// P1-D5 结论 A：创建**不带本地 WAL** 的持久化引擎（聚类模式专用）。
+    ///
+    /// 聚类模式下 Raft 日志（`raft_log.dat`）是唯一权威，状态机状态由
+    /// `raft_log` replay + snapshot 派生。本地 `pax.wal` 若同时开启会造成：
+    /// ① 双日志双 fsync（同一条已提交写既写 pax.wal 又写 raft_log）；
+    /// ② 越权漂移边界——`pax.wal` 与 `raft_log` 的 checkpoint/截断时机不同步时，
+    ///    重启时 `pax.wal` replay 可能引入 `raft_log` 已截断/从未提交的条目，
+    ///    使本节点多出集群共识未授权的行。
+    ///
+    /// 故聚类节点用本构造（`wal = None`），单节点/嵌入式仍用 [`Self::new_with_wal`]
+    /// （PITR 本地恢复需要 pax.wal）。
+    pub fn new_persistent_no_wal(data_dir: impl AsRef<Path>) -> std::io::Result<Self> {
+        Self::new_persistent(data_dir, false)
+    }
+
+    /// [`Self::new_with_wal`] / [`Self::new_persistent_no_wal`] 共用实现。
+    /// `with_wal=false` → 不打开 `pax.wal`（聚类模式）。
+    fn new_persistent(data_dir: impl AsRef<Path>, with_wal: bool) -> std::io::Result<Self> {
         let dir = data_dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&dir)?;
         // 直接构造 GroupCommitWal（不再经 PaxWalManager 薄包装层）。
         // 攒批 + fsync 在此入口统一完成，单机/分布式走同一套逻辑。
-        let wal = GroupCommitWal::new(WalConfig::new(dir.join("pax.wal")))?;
+        // P1-D5：聚类模式（with_wal=false）下引擎不持本地 WAL——唯一权威是 raft_log。
+        let wal = if with_wal {
+            Some(Arc::new(GroupCommitWal::new(WalConfig::new(
+                dir.join("pax.wal"),
+            ))?))
+        } else {
+            None
+        };
         let bitcask = BitcaskBackend::open_path(&dir).map_err(std::io::Error::other)?;
         let backend = PaxBackend {
             tables: dashmap::DashMap::new(),
             gpu_router: GpuExecutorRouter::new(),
-            wal: Some(Arc::new(wal)),
+            wal,
             data_dir: dir,
             transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
@@ -110,8 +138,8 @@ impl PaxBackend {
         let names: Vec<String> = self.tables.iter().map(|e| e.key().clone()).collect();
         let mut parts = Vec::new();
         for n in &names {
-            let c = pks_common::storage_backend::StorageBackend::count(&self.bitcask, n)
-                .unwrap_or(0);
+            let c =
+                pks_common::storage_backend::StorageBackend::count(&self.bitcask, n).unwrap_or(0);
             parts.push(format!("{n}:{c}"));
         }
         parts.join(",")
@@ -196,5 +224,4 @@ impl PaxBackend {
     //
     // 这些方法替代原 PaxWalManager 的同名方法。攒批 + fsync 由 GroupCommitWal
     // 内部完成，此层只做 PaxWalOp ↔ WalEntry 的编解码转换。
-
 }

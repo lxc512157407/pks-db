@@ -110,7 +110,8 @@ pub fn decode_self_describing_payload(
         key,
         field_names,
         values,
-    })
+        system_values: std::collections::HashMap::new(),
+     })
 }
 
 /// 在自描述行 payload 中查找指定字段并匹配过滤条件

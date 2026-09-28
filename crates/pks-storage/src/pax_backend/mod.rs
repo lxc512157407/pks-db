@@ -9,59 +9,59 @@
 //!   - 点查: key → (block_id, offset) → 每列读一个值 → 组装 Row
 //!   - 全扫: 只读目标列 + zone_map 跳过不匹配块 → 延迟物化
 
+#[cfg(test)]
+mod backend_helper_more_tests;
 mod backend_helpers;
 mod backend_impl;
+#[cfg(test)]
+mod backend_impl_deep_tests;
 /// 冷层块备份管理器（对象存储灾备）
 pub mod backup;
 pub mod core;
-/// 热区 ref+TTL 核心机制 + 学习率预测
-pub mod hot_region;
-/// 投机列拼装：写入路径旁路预构建（喂-拼-取-弃）
-pub mod speculative_columns;
-mod mod_helpers;
-pub mod pax_blocks;
-mod pax_scan_filter;
-mod pax_table;
-mod pax_table_aggregate;
-pub mod pax_table_scan;
-pub mod pax_block_cache;
-pub mod frame_cache;
-pub mod pax_lazy_stream;
-mod pax_table_tiered;
-mod pax_table_write;
-mod rotation_cluster;
-mod sharded_key_index;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod pax_write_tests;
-#[cfg(test)]
-mod pax_table_lifecycle_tests;
-#[cfg(test)]
-mod pax_scan_more_tests;
-#[cfg(test)]
-mod backend_helper_more_tests;
-#[cfg(test)]
-mod low_coverage_tests;
-#[cfg(test)]
-mod backend_impl_deep_tests;
-#[cfg(test)]
-mod mod_tests;
-#[cfg(test)]
-mod write_agg_tests;
-#[cfg(test)]
-mod sharded_key_index_tests;
-#[cfg(test)]
-mod scan_filter_tests;
-#[cfg(test)]
-mod pax_blocks_tests;
 #[cfg(test)]
 mod cv_roundtrip_tests;
+pub mod frame_cache;
+/// 热区 ref+TTL 核心机制 + 学习率预测
+pub mod hot_region;
 #[cfg(test)]
 mod lazy_stream_tests;
+#[cfg(test)]
+mod low_coverage_tests;
+mod mod_helpers;
+#[cfg(test)]
+mod mod_tests;
+pub mod pax_block_cache;
+pub mod pax_blocks;
+#[cfg(test)]
+mod pax_blocks_tests;
+pub mod pax_lazy_stream;
+mod pax_scan_filter;
+#[cfg(test)]
+mod pax_scan_more_tests;
+mod pax_table;
+mod pax_table_aggregate;
+#[cfg(test)]
+mod pax_table_lifecycle_tests;
+pub mod pax_table_scan;
+mod pax_table_tiered;
+mod pax_table_write;
+#[cfg(test)]
+mod pax_write_tests;
+mod rotation_cluster;
+#[cfg(test)]
+mod scan_filter_tests;
+mod sharded_key_index;
+#[cfg(test)]
+mod sharded_key_index_tests;
+/// 投机列拼装：写入路径旁路预构建（喂-拼-取-弃）
+pub mod speculative_columns;
+#[cfg(test)]
+mod tests;
 pub mod utils;
 /// WAL entry 编解码（替代已删除的 `pax_wal` 模块）
 pub mod wal_codec;
+#[cfg(test)]
+mod write_agg_tests;
 /// 重导出：供外部（benchmark 等）直接使用 PaxWalEntry/PaxWalOp 类型
 pub use wal_codec::{PaxWalEntry, PaxWalOp};
 
@@ -69,9 +69,9 @@ pub use pax_blocks::PaxBlock;
 pub use pax_table::PaxTable;
 pub use pax_table_aggregate::AggResult;
 pub use utils::CompressionAlgo;
-pub use utils::pax_lazy::LazyPaxSource;
 pub use utils::compute_zone_map;
 pub use utils::flush_table_to_file_with;
+pub use utils::pax_lazy::LazyPaxSource;
 
 /// 列式 typed 数据切片——schema 驱动，零 CompactValue enum 开销
 ///
@@ -110,16 +110,14 @@ impl<'a> TypedColumnSlice<'a> {
     }
 }
 
-use pks_common::error::{PksError, PksResult};
-use pks_bitcask::bitcask_backend::BitcaskBackend;
-use pks_gpu::gpu::GpuExecutorRouter;
 use crate::pax_incremental::{IncrementalCheckpoint, IncrementalStats};
-use pks_common::value::{Row};
-use pks_common::storage_backend::{StorageBackend};
-use pks_common::backend_utils::{Transaction};
-use crate::wal::{
-    GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType, WalReader,
-};
+use crate::wal::{GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType, WalReader};
+use pks_bitcask::bitcask_backend::BitcaskBackend;
+use pks_common::backend_utils::Transaction;
+use pks_common::error::{PksError, PksResult};
+use pks_common::storage_backend::StorageBackend;
+use pks_common::value::Row;
+use pks_gpu::gpu::GpuExecutorRouter;
 // wal_codec 模块在同一 crate 的 super::* 中已通过 mod wal_codec 声明，直接引用
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -258,16 +256,14 @@ pub struct PaxBackend {
     /// 异步预拼 PaxBlock；rotate_hot_to_cold 时 key 集合与热区一致才消费
     /// （跳过 V2/V3 解码+rebuild），否则整体丢弃回退原路径。与 hot_region
     /// 同构的旁路加速结构，正确性零依赖（集合校验兜底）。
-    pub(crate) speculative_columns:
-        speculative_columns::SpeculativeColumns,
+    pub(crate) speculative_columns: speculative_columns::SpeculativeColumns,
 
     /// Phase 3: TieredStore 冷分层持久化后端（SharedWalBlockPersistence）。
     ///
     /// 当 Warm 层超预算淘汰块时，将 `WarmBlock` 序列化写入 SharedWal，
     /// 避免数据丢失（冷分层不再是"垃圾桶"）。
-    block_persistence: parking_lot::RwLock<
-        Option<Arc<dyn crate::tiered_store::BlockPersistence + Send + Sync>>,
-    >,
+    block_persistence:
+        parking_lot::RwLock<Option<Arc<dyn crate::tiered_store::BlockPersistence + Send + Sync>>>,
 
     /// plan36 S2：lazy 表的磁盘块源（表名 → mmap + .pax.idx）。
     ///
@@ -275,8 +271,7 @@ pub struct PaxBackend {
     /// `tables` 路径行为零变化。lazy 表在 `tables` 里另有空内存表承载
     /// WAL replay / 后续写入（delta 层），扫描时与磁盘基线（stable 层）合并
     /// ——TiFlash DeltaTree 同构：行 delta + 列 stable。
-    lazy_sources:
-        dashmap::DashMap<String, Arc<utils::pax_lazy::LazyPaxSource>>,
+    lazy_sources: dashmap::DashMap<String, Arc<utils::pax_lazy::LazyPaxSource>>,
 }
 
 // ===== 模块拆分（2026-09-26，自原 1815 行 mod.rs 拆出 impl 分族）=====
@@ -300,23 +295,25 @@ pub(crate) use backend_wal::*;
 mod mod_helpers_tests;
 
 #[cfg(test)]
-mod reopen_cycle_tests;
+mod backend_impl_api2_tests;
 #[cfg(test)]
 mod backend_impl_api_tests;
 #[cfg(test)]
-mod pax_table_scan_normalize_tests;
-#[cfg(test)]
-mod backend_impl_api2_tests;
-#[cfg(test)]
-mod pax_table_write_slowpath_tests;
-#[cfg(test)]
-mod pax_table_scan_facade_tests;
+mod dual_channel_tests;
 #[cfg(test)]
 mod pax_backend_mod_surface_tests;
 #[cfg(test)]
-mod pax_table_write_raw_decode_tests;
+mod pax_table_scan_facade_tests;
 #[cfg(test)]
 mod pax_table_scan_gather_tests;
+#[cfg(test)]
+mod pax_table_scan_normalize_tests;
+#[cfg(test)]
+mod pax_table_write_raw_decode_tests;
+#[cfg(test)]
+mod pax_table_write_slowpath_tests;
+#[cfg(test)]
+mod reopen_cycle_tests;
 
 #[cfg(test)]
 mod pax_mod_surface_tests {
@@ -421,8 +418,7 @@ mod block_persistence_inject_tests {
 
     #[test]
     fn builder_style_with_persistence() {
-        let b = PaxBackend::new()
-            .with_block_persistence(std::sync::Arc::new(StubPersistence));
+        let b = PaxBackend::new().with_block_persistence(std::sync::Arc::new(StubPersistence));
         assert!(b.has_block_persistence());
     }
 }
@@ -570,9 +566,19 @@ mod misc_lowland_tests {
         // delete_cold_block 双臂：Ok → tiered 索引移除；Err → 仅告警不 panic
         {
             let mut t = table_arc.lock();
-            PaxBackend::delete_cold_block(&mut t, "cold", 0, crate::tiered_store::BlockHandle::default());
+            PaxBackend::delete_cold_block(
+                &mut t,
+                "cold",
+                0,
+                crate::tiered_store::BlockHandle::default(),
+            );
             t.persistence = Some(Arc::new(ErrStub));
-            PaxBackend::delete_cold_block(&mut t, "cold", 1, crate::tiered_store::BlockHandle::default());
+            PaxBackend::delete_cold_block(
+                &mut t,
+                "cold",
+                1,
+                crate::tiered_store::BlockHandle::default(),
+            );
         }
     }
 }
@@ -624,7 +630,10 @@ mod r23_open_path_guards_tests {
         let schema = r#"{"table_name":"users","fields":[{"name":"id","field_type":"I64","primary_key":true}]}"#;
         std::fs::write(d4.path().join("schemas/users.json"), schema).unwrap();
         std::fs::write(d4.path().join("users.pax"), b"corrupt-bytes").unwrap();
-        assert!(PaxBackend::open_path(d4.path()).is_err(), "损坏 .pax 应显式报错");
+        assert!(
+            PaxBackend::open_path(d4.path()).is_err(),
+            "损坏 .pax 应显式报错"
+        );
     }
 
     /// 持久化桩方法真调用（1486-1509 同款面）：WarmBlock::from_columns 空参构造。
@@ -670,7 +679,11 @@ mod r23_open_path_guards_tests {
             &crate::pax_compress::CompressConfig::default(),
         );
         let handle = stub.write_block("t", 0, &warm).expect("stub write");
-        assert!(stub.read_block("t", 0, &handle).expect("stub read").is_none());
+        assert!(
+            stub.read_block("t", 0, &handle)
+                .expect("stub read")
+                .is_none()
+        );
         stub.delete_block("t", 0, &handle).expect("stub delete");
     }
 }

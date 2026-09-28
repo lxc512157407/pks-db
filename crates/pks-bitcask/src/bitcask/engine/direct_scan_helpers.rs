@@ -13,6 +13,18 @@ impl super::PksEngine {
     where
         F: FnMut(i64, u8, &[u8]),
     {
+        self.scan_direct_foreach_ptr(ns_name, |key, fmt, data, _ptr| {
+            f(key, fmt, data);
+        })
+    }
+
+    /// ptr 感知变体（P1-S1，codeview 2026-09-27）：回调额外携带每条记录的
+    /// record_ptr（扫描时刻的版本号）。rotate 清理凭它做 offset re-check——
+    /// append-only 下 ptr 单调，`当前 ptr == 扫描 ptr ⇔ scan 后无并发写`。
+    pub fn scan_direct_foreach_ptr<F>(&self, ns_name: &str, mut f: F) -> EngineResult<()>
+    where
+        F: FnMut(i64, u8, &[u8], u64),
+    {
         let ns = self.get_ns_runtime(ns_name)?;
         let di_guard = ns.direct_index.read();
         let di = match di_guard.as_ref() {
@@ -76,14 +88,14 @@ impl super::PksEngine {
             let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
 
             if record_type == format::TAG_VLOG_INSERT {
-                self.process_vlog_insert(slice, header_size, key_len, &mut f);
+                self.process_vlog_insert(slice, header_size, key_len, record_ptr, &mut f);
                 continue;
             }
 
             if record_type != format::TAG_INSERT {
                 continue;
             }
-            self.process_inline_insert(slice, header_size, key_len, &mut f);
+            self.process_inline_insert(slice, header_size, key_len, record_ptr, &mut f);
         }
         Ok(())
     }
@@ -150,9 +162,15 @@ impl super::PksEngine {
     }
 
     /// 解析 VLogInsert 记录并回调：从 vlog 读出值后调用 f。
-    fn process_vlog_insert<F>(&self, slice: &[u8], header_size: usize, key_len: usize, f: &mut F)
-    where
-        F: FnMut(i64, u8, &[u8]),
+    fn process_vlog_insert<F>(
+        &self,
+        slice: &[u8],
+        header_size: usize,
+        key_len: usize,
+        record_ptr: u64,
+        f: &mut F,
+    ) where
+        F: FnMut(i64, u8, &[u8], u64),
     {
         let vlog_ref_start = header_size + key_len;
         let vlog_ref_end = vlog_ref_start + 10;
@@ -184,16 +202,22 @@ impl super::PksEngine {
                     let key = i64::from_le_bytes([
                         v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8],
                     ]);
-                    f(key, fmt, &v[9..]);
+                    f(key, fmt, &v[9..], record_ptr);
                 }
             }
         }
     }
 
     /// 解析内联 Insert 记录并回调：值直接跟在 key 后。
-    fn process_inline_insert<F>(&self, slice: &[u8], header_size: usize, key_len: usize, f: &mut F)
-    where
-        F: FnMut(i64, u8, &[u8]),
+    fn process_inline_insert<F>(
+        &self,
+        slice: &[u8],
+        header_size: usize,
+        key_len: usize,
+        record_ptr: u64,
+        f: &mut F,
+    ) where
+        F: FnMut(i64, u8, &[u8], u64),
     {
         let value_len_offset = header_size + key_len;
         let value_start = value_len_offset + 4;
@@ -225,7 +249,7 @@ impl super::PksEngine {
                         value_bytes[7],
                         value_bytes[8],
                     ]);
-                    f(key, fmt, &value_bytes[9..]);
+                    f(key, fmt, &value_bytes[9..], record_ptr);
                 }
             }
         }

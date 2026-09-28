@@ -1,7 +1,7 @@
 //! pax_blocks.rs 补测（基线 40%）：块构建/扫描/投影/点查/typed 解码
 
-use crate::pax_backend::pax_blocks::{PaxBlock, column_get_compact, hex_encode};
 use crate::pax_backend::PaxTable;
+use crate::pax_backend::pax_blocks::{PaxBlock, column_get_compact, hex_encode};
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use serde_json::json;
 use std::collections::HashMap;
@@ -57,11 +57,7 @@ mod block_tests {
     fn rotate_and_scan_rows() {
         let block = build_sample_block(5);
         assert_eq!(block.row_count, 5);
-        let rows = block.scan_rows(&[
-            "id".to_string(),
-            "score".to_string(),
-            "name".to_string(),
-        ]);
+        let rows = block.scan_rows(&["id".to_string(), "score".to_string(), "name".to_string()]);
         assert_eq!(rows.len(), 5);
         assert_eq!(rows[0].key, 0);
         assert_eq!(rows[4].values[1], pks_common::value::CompactValue::I64(40));
@@ -70,12 +66,12 @@ mod block_tests {
     #[test]
     fn scan_rows_projected_two_cols() {
         let block = build_sample_block(4);
-        let rows = block.scan_rows_projected(
-            &[0, 2],
-            &["id".to_string(), "name".to_string()],
-        );
+        let rows = block.scan_rows_projected(&[0, 2], &["id".to_string(), "name".to_string()]);
         assert_eq!(rows.len(), 4);
-        assert_eq!(rows[0].field_names.as_ref(), &["id".to_string(), "name".to_string()]);
+        assert_eq!(
+            rows[0].field_names.as_ref(),
+            &["id".to_string(), "name".to_string()]
+        );
         assert_eq!(rows[0].values.len(), 2);
     }
 

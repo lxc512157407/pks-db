@@ -111,7 +111,7 @@ fn create_test_row(key: i64, value: i64) -> Row {
         key,
         field_names: Arc::new(vec!["field1".to_string()]),
         values: vec![CompactValue::I64(value)].into(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 fn create_simple_response(table: &str, id: i64) -> DsqpResponse {

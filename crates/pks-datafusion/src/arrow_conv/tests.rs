@@ -32,6 +32,7 @@ fn demo_entity() -> EntityDef {
 
 fn row(key: i64, field_names: Arc<Vec<String>>, values: Vec<CompactValue>) -> Row {
     Row {
+    system_values: std::collections::HashMap::new(),
         key,
         field_names,
         values: smallvec::SmallVec::from_vec(values),

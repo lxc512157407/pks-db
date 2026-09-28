@@ -37,7 +37,7 @@ fn make_row(key: i64, names: &[&str], values: &[CompactValue]) -> Row {
         key,
         field_names: Arc::new(names.iter().map(|s| s.to_string()).collect()),
         values: values.iter().cloned().collect(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 // ════════════════════════════════════════════════════════════════════════

@@ -126,15 +126,23 @@ impl super::PaxTable {
             if has_schema && col_idx < field_types.len() {
                 match &field_types[col_idx] {
                     FieldType::Vector { .. } => {
-                        let (data, _zmin, _zmax) =
-                            Self::build_gen_col_vector(rows, col_idx, &mut null_bitmap, &mut null_count);
+                        let (data, _zmin, _zmax) = Self::build_gen_col_vector(
+                            rows,
+                            col_idx,
+                            &mut null_bitmap,
+                            &mut null_count,
+                        );
                         col.data = data;
                         col.null_bitmap = null_bitmap;
                         continue;
                     }
                     FieldType::Uuid => {
-                        let (data, _zmin, _zmax) =
-                            Self::build_gen_col_uuid(rows, col_idx, &mut null_bitmap, &mut null_count);
+                        let (data, _zmin, _zmax) = Self::build_gen_col_uuid(
+                            rows,
+                            col_idx,
+                            &mut null_bitmap,
+                            &mut null_count,
+                        );
                         col.data = data;
                         col.null_bitmap = null_bitmap;
                         continue;
@@ -206,9 +214,13 @@ impl super::PaxTable {
                             &mut null_count,
                             n,
                         ),
-                        None => {
-                            Self::build_gen_col_i64(rows, col_idx, &mut null_bitmap, &mut null_count, n)
-                        }
+                        None => Self::build_gen_col_i64(
+                            rows,
+                            col_idx,
+                            &mut null_bitmap,
+                            &mut null_count,
+                            n,
+                        ),
                     }
                 }
             };
@@ -235,4 +247,5 @@ impl super::PaxTable {
             .sum();
         block.estimated_size = col_size + block.keys.len() * 8 + block.deleted.len();
         block
-    }}
+    }
+}

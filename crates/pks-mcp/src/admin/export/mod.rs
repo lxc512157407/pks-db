@@ -26,4 +26,6 @@ mod formats;
 mod handlers;
 
 pub use handlers::*;
+#[cfg(feature = "datafusion-integration")]
+pub use handlers::{handle_export_table, handle_export_query};
 pub(crate) use formats::*;

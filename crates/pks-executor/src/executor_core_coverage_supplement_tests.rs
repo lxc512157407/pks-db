@@ -320,10 +320,13 @@ fn test_insert_empty_array() {
     let db = make_db();
     create_test_table(&db, "users");
 
+    // 现行 data 契约（request.rs：Array 直接行数组）：空数组 = 0 行插入。
+    // （旧写法 {"rows": [], "fields": [...]} 会被当单行平对象，rows/fields
+    // 成了字面列名 → 触发 NOT NULL 校验失败——这正是旧测试挂掉的原因。）
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".to_string(),
-        data: json!({"rows": [], "fields": ["id", "name", "age"]}),
+        data: json!([]),
         ..Default::default()
     };
 
@@ -343,23 +346,21 @@ fn test_insert_without_primary_key() {
     let db = make_db();
     create_test_table(&db, "users");
 
-    // 不提供主键，应该自动生成
+    // 不提供主键：引擎对缺 PK 的行自动分配（fixture 的 id 非自增也如此），
+    // 保持历史语义——插入成功。
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".to_string(),
-        data: json!({
-            "rows": [{
-                "name": "auto_user",
-                "age": 25
-            }],
-            "fields": ["name", "age"]
-        }),
+        data: json!([{
+            "name": "auto_user",
+            "age": 25
+        }]),
         ..Default::default()
     };
 
     let result = exec_as_admin(&db, &req);
 
-    // 验证成功
+    // 验证成功（缺 PK 自动分配）
     assert!(result.is_ok());
     let response = result.unwrap();
     assert_eq!(response.status, "success");
@@ -371,7 +372,7 @@ fn test_insert_batch() {
     let db = make_db();
     create_test_table(&db, "users");
 
-    // 批量插入
+    // 批量插入（现行契约：Array 直接行数组）
     let mut rows = vec![];
     for i in 1..=5 {
         rows.push(json!({
@@ -384,10 +385,7 @@ fn test_insert_batch() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".to_string(),
-        data: json!({
-            "rows": rows,
-            "fields": ["id", "name", "age"]
-        }),
+        data: json!(rows),
         ..Default::default()
     };
 
@@ -411,10 +409,7 @@ fn test_insert_duplicate_primary_key() {
     let req1 = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".to_string(),
-        data: json!({
-            "rows": [{"id": 1, "name": "user1", "age": 20}],
-            "fields": ["id", "name", "age"]
-        }),
+        data: json!([{"id": 1, "name": "user1", "age": 20}]),
         ..Default::default()
     };
 
@@ -425,17 +420,14 @@ fn test_insert_duplicate_primary_key() {
     let req2 = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".to_string(),
-        data: json!({
-            "rows": [{"id": 1, "name": "user1_updated", "age": 21}],
-            "fields": ["id", "name", "age"]
-        }),
+        data: json!([{"id": 1, "name": "user1_updated", "age": 21}]),
         ..Default::default()
     };
 
     let result2 = exec_as_admin(&db, &req2);
 
-    // 验证处理（可能覆盖或报错）
-    assert!(result2.is_ok());
+    // 验证处理：现行语义对重复主键报错拒绝（非静默覆盖/upsert）
+    assert!(result2.is_err());
 }
 
 /// 测试 insert 缺少字段
@@ -444,21 +436,19 @@ fn test_insert_missing_fields() {
     let db = make_db();
     create_test_table(&db, "users");
 
-    // 只提供部分字段
+    // 只提供部分字段：age 为 NOT NULL、无 default，按 2026-09-26 补漏语义
+    // （对齐 MySQL 1364）缺列必须拒绝，不再静默落 NULL。
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".to_string(),
-        data: json!({
-            "rows": [{"id": 1, "name": "partial_user"}],
-            "fields": ["id", "name"]
-        }),
+        data: json!([{"id": 1, "name": "partial_user"}]),
         ..Default::default()
     };
 
     let result = exec_as_admin(&db, &req);
 
-    // 验证成功（缺失字段应该有默认值）
-    assert!(result.is_ok());
+    // 验证被拒绝（缺失 NOT NULL 列且无 DEFAULT）
+    assert!(result.is_err());
 }
 
 /// 测试 insert 不存在的表

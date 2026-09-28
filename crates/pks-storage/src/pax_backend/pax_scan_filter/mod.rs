@@ -3,8 +3,8 @@
 //! 将 PaxTable::scan_filtered 中的各逻辑块提取为独立方法，
 //! 每个子函数不超过 30 行，保持原有业务逻辑不变。
 
-use pks_common::value::{CompactValue, Row};
 use pks_common::protocol_types::FilterOp;
+use pks_common::value::{CompactValue, Row};
 use serde_json::Value;
 use smallvec::SmallVec;
 use std::collections::HashMap;
@@ -34,6 +34,6 @@ pub(crate) use free_fns::*;
 pub(crate) use scan_filter_impl::*;
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod r23_scan_filter_direct_tests;
+#[cfg(test)]
+mod tests;

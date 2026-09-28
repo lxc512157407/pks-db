@@ -120,10 +120,10 @@ impl super::PaxTable {
             }
 
             let bitmap = payload
-        .get(0..8)
-        .and_then(|s| s.try_into().ok())
-        .map(u64::from_le_bytes)
-        .unwrap_or(0);
+                .get(0..8)
+                .and_then(|s| s.try_into().ok())
+                .map(u64::from_le_bytes)
+                .unwrap_or(0);
             let mut pos = 8usize;
 
             // ── schema 驱动快路径：全字段 present + 全定长 → unsafe 裸读 ──
@@ -184,7 +184,9 @@ impl super::PaxTable {
                     FieldType::Decimal { scale, .. } => *scale,
                     _ => 0,
                 };
-                let ColAcc::Str(buf) = acc else { unreachable!() };
+                let ColAcc::Str(buf) = acc else {
+                    unreachable!()
+                };
                 let bf = bloom.get_or_create(field_name, num_rows as u32);
                 let mut values = Vec::with_capacity(num_rows);
                 let mut min_v: Option<i128> = None;
@@ -205,8 +207,10 @@ impl super::PaxTable {
                     }
                 }
                 let null_count = col.null_bitmap.iter().filter(|&&n| n).count();
-                let zone_min = min_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
-                let zone_max = max_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
+                let zone_min =
+                    min_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
+                let zone_max =
+                    max_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
                 col.zone_map = Some(ZoneMap {
                     min: zone_min,
                     max: zone_max,
@@ -245,7 +249,11 @@ impl super::PaxTable {
     }
 
     /// 按列类型分配 typed buffer（build_block_from_raw 辅助）
-    pub(crate) fn alloc_accs(num_cols: usize, num_rows: usize, col_kinds: &[ColKind]) -> Vec<ColAcc> {
+    pub(crate) fn alloc_accs(
+        num_cols: usize,
+        num_rows: usize,
+        col_kinds: &[ColKind],
+    ) -> Vec<ColAcc> {
         (0..num_cols)
             .map(|ci| match col_kinds[ci] {
                 ColKind::I64 => ColAcc::I64(Vec::with_capacity(num_rows), i64::MAX, i64::MIN),
@@ -348,7 +356,9 @@ impl super::PaxTable {
                         }
                     }
                     match (min_s, max_s) {
-                        (Some(a), Some(b)) => (ColumnValue::Str(a.into()), ColumnValue::Str(b.into())),
+                        (Some(a), Some(b)) => {
+                            (ColumnValue::Str(a.into()), ColumnValue::Str(b.into()))
+                        }
                         // 全 null（理论不可达：null_count < num_rows 已保证）保守无统计
                         _ => (ColumnValue::Null, ColumnValue::Null),
                     }
@@ -364,4 +374,5 @@ impl super::PaxTable {
                 col.data = TypedColumn::Str(std::sync::Arc::new(buf));
             }
         }
-    }}
+    }
+}

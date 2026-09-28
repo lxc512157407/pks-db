@@ -43,7 +43,8 @@ impl PksEngine {
     }
 
     /// 从持久化 journal 恢复 namespace、hash index、live_keys、record_count 和字段索引。
-    fn recover_runtime_state(&self) -> EngineResult<()> {
+    /// pub(crate)：compact 原子换入后需复用同一恢复路径重建内存索引。
+    pub(crate) fn recover_runtime_state(&self) -> EngineResult<()> {
         let num_shards = self.index_shard_count();
         let records = self.regions.recovery_scan()?;
         for (payload, _) in &records {
@@ -236,16 +237,25 @@ mod engine_open_recovery_tests {
 
     /// 引擎基「文件」路径（PksEngine::open 是文件基语义：region 0 = 该文件，
     /// 传目录本身 = Journal::open 打开目录 → Access Denied，open_path 注释实锤）
+    ///
+    /// P1-S5（codeview 2026-09-27）：**路径必须同 tag 稳定**——原实现把
+    /// `SystemTime::now().as_nanos()` 拼进文件名，每次调用返回**不同**路径，
+    /// 于是「写库 → drop → reopen」三步实际打开了两个互不相干的文件，
+    /// reopen 恒等于空库 → 全表 NamespaceNotFound。该缺陷被 `#[ignore]`
+    /// 标为「产品缺陷最小重现」，实为 **fixture 自身缺陷**（已用
+    /// `recovery_scan` 逐帧诊断确认：Namespace/Insert frame 均正确持久化
+    /// 与回放，引擎 reopen 语义无误）。路径唯一性由 tag + pid 保证。
     fn tmp_base(tag: &str) -> std::path::PathBuf {
+        let p = tmp_base_path(tag);
+        // 上一轮失败可能留下残留文件：reopen 语义测试必须先从干净状态起。
+        let _ = std::fs::remove_file(&p);
+        p
+    }
+
+    /// 同 tag 的稳定路径（不清残留——供 reopen 测试持有同一路径反复使用）。
+    fn tmp_base_path(tag: &str) -> std::path::PathBuf {
         let mut p = std::env::temp_dir();
-        p.push(format!(
-            "pks_r4_open_{tag}_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
+        p.push(format!("pks_r4_open_{tag}_{}", std::process::id()));
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         p
     }
@@ -261,22 +271,23 @@ mod engine_open_recovery_tests {
         let _ = std::fs::remove_file(tmp_base(tag));
     }
 
-    #[ignore = "🔴 产品缺陷最小重现（2026-09-17 R4）：reopen 后 NamespaceNotFound——
-        namespace frame 在 flush+drop+reopen 后未被恢复（recover_runtime_state 只回放
-        到 Insert/Remove 等 frame，Namespace frame 持久化或回放缺口待 engine 域定位）。
-        断言本体保留为契约文档；归 engine 域裁决后去除 ignore。"]
+    /// P1-S5：reopen 恢复闭环（namespace / 数据 / 计数）。
+    ///
+    /// 2026-09-27 解除 ignore：原「产品缺陷」实为 fixture 每次生成新路径
+    /// （见 `tmp_base` 注释），修正后引擎 reopen 语义经本测试验证正确。
     #[test]
     fn reopen_recovers_namespace_data_and_count() {
-        let tag = "recover";
+        let base = tmp_base("recover");
         {
-            let e = PksEngine::open(&tmp_base(tag)).unwrap();
+            let e = PksEngine::open(&base).unwrap();
             e.create_namespace("rec").unwrap();
-            let pairs: Vec<(Vec<u8>, Vec<u8>)> =
-                (1..=5).map(|i| (key(i), format!("v{i}").into_bytes())).collect();
+            let pairs: Vec<(Vec<u8>, Vec<u8>)> = (1..=5)
+                .map(|i| (key(i), format!("v{i}").into_bytes()))
+                .collect();
             e.insert_many("rec", &pairs).unwrap();
             e.flush().unwrap();
         } // drop：engine 关闭
-        let e2 = PksEngine::open(&tmp_base(tag)).unwrap();
+        let e2 = PksEngine::open(&base).unwrap();
         assert_eq!(e2.record_count("rec").unwrap(), 5, "record_count 恢复");
         assert_eq!(
             e2.get("rec", &key(3)).unwrap(),
@@ -284,18 +295,16 @@ mod engine_open_recovery_tests {
             "数据恢复"
         );
         assert_eq!(e2.iter("rec").unwrap().len(), 5, "iter 全量恢复");
-        let _ = std::fs::remove_file(tmp_base(tag));
+        drop(e2);
+        let _ = std::fs::remove_file(&base);
     }
 
-    #[ignore = "🔴 产品缺陷最小重现（2026-09-17 R4）：reopen 后 NamespaceNotFound——
-        namespace frame 在 flush+drop+reopen 后未被恢复（recover_runtime_state 只回放
-        到 Insert/Remove 等 frame，Namespace frame 持久化或回放缺口待 engine 域定位）。
-        断言本体保留为契约文档；归 engine 域裁决后去除 ignore。"]
+    /// P1-S5：Remove tombstone 重放——删除不得复活。
     #[test]
     fn reopen_keeps_remove_tombstone_no_resurrection() {
-        let tag = "tomb";
+        let base = tmp_base("tomb");
         {
-            let e = PksEngine::open(&tmp_base(tag)).unwrap();
+            let e = PksEngine::open(&base).unwrap();
             e.create_namespace("tb").unwrap();
             e.insert("tb", &key(1), b"v1").unwrap();
             e.insert("tb", &key(2), b"v2").unwrap();
@@ -303,30 +312,36 @@ mod engine_open_recovery_tests {
             e.remove("tb", &key(1)).unwrap();
             e.flush().unwrap();
         }
-        let e2 = PksEngine::open(&tmp_base(tag)).unwrap();
-        assert!(e2.get("tb", &key(1)).unwrap().is_none(), "Remove 重放：删除不复活");
+        let e2 = PksEngine::open(&base).unwrap();
+        assert!(
+            e2.get("tb", &key(1)).unwrap().is_none(),
+            "Remove 重放：删除不复活"
+        );
         assert_eq!(e2.record_count("tb").unwrap(), 1, "只剩 key=2");
-        let _ = std::fs::remove_file(tmp_base(tag));
+        drop(e2);
+        let _ = std::fs::remove_file(&base);
     }
 
-    #[ignore = "🔴 产品缺陷最小重现（2026-09-17 R4）：reopen 后 NamespaceNotFound——
-        namespace frame 在 flush+drop+reopen 后未被恢复（recover_runtime_state 只回放
-        到 Insert/Remove 等 frame，Namespace frame 持久化或回放缺口待 engine 域定位）。
-        断言本体保留为契约文档；归 engine 域裁决后去除 ignore。"]
+    /// P1-S5：覆盖写重放取最新值（同 key 重复 Insert 不得重复计数）。
     #[test]
     fn reopen_overwritten_key_takes_latest() {
-        let tag = "owr";
+        let base = tmp_base("owr");
         {
-            let e = PksEngine::open(&tmp_base(tag)).unwrap();
+            let e = PksEngine::open(&base).unwrap();
             e.create_namespace("ow").unwrap();
             e.insert("ow", &key(1), b"old").unwrap();
             e.insert("ow", &key(1), b"new").unwrap();
             e.flush().unwrap();
         }
-        let e2 = PksEngine::open(&tmp_base(tag)).unwrap();
-        assert_eq!(e2.get("ow", &key(1)).unwrap(), Some(b"new".to_vec()), "覆盖恢复取最新");
+        let e2 = PksEngine::open(&base).unwrap();
+        assert_eq!(
+            e2.get("ow", &key(1)).unwrap(),
+            Some(b"new".to_vec()),
+            "覆盖恢复取最新"
+        );
         assert_eq!(e2.record_count("ow").unwrap(), 1, "重放去重：count=1");
-        let _ = std::fs::remove_file(tmp_base(tag));
+        drop(e2);
+        let _ = std::fs::remove_file(&base);
     }
 
     #[test]
@@ -335,6 +350,9 @@ mod engine_open_recovery_tests {
         let b = PksEngine::open_memory().unwrap();
         a.create_namespace("ns").unwrap();
         a.insert("ns", &key(1), b"a").unwrap();
-        assert!(b.get("ns", &key(1)).is_err(), "b 无该 namespace（实例隔离）");
+        assert!(
+            b.get("ns", &key(1)).is_err(),
+            "b 无该 namespace（实例隔离）"
+        );
     }
 }

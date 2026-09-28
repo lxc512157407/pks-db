@@ -28,8 +28,12 @@ fn list_roundtrip_varlen_null_empty() {
     // 子列值域同型（Arrow offset 模型约束：单一子列帧单型——
     // 混型经 from_values 类型提升，不在此测）
     let rows: Vec<ColumnValue> = vec![
-        ColumnValue::List(vec![ColumnValue::I64(1), ColumnValue::I64(2), ColumnValue::I64(3)]),
-        ColumnValue::Null, // 行级 null
+        ColumnValue::List(vec![
+            ColumnValue::I64(1),
+            ColumnValue::I64(2),
+            ColumnValue::I64(3),
+        ]),
+        ColumnValue::Null,         // 行级 null
         ColumnValue::List(vec![]), // 空列表（合法态，与 null 区分）
         ColumnValue::List(vec![ColumnValue::I64(7)]),
         ColumnValue::Null,
@@ -47,7 +51,10 @@ fn list_roundtrip_varlen_null_empty() {
 
     let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
     let nulls = &back.columns[0].null_bitmap;
-    assert!(nulls.get(1).copied().unwrap_or(false) && nulls.get(4).copied().unwrap_or(false), "行 1/4 应 null");
+    assert!(
+        nulls.get(1).copied().unwrap_or(false) && nulls.get(4).copied().unwrap_or(false),
+        "行 1/4 应 null"
+    );
     for (i, want) in expect.iter().enumerate() {
         let got = back.columns[0].get(i);
         match want {
@@ -68,9 +75,8 @@ fn list_roundtrip_varlen_null_empty() {
 fn list_nested_list_recursive() {
     let rows: Vec<ColumnValue> = (0..20)
         .map(|i| {
-            let inner_nums: Vec<ColumnValue> = (0..(i % 4))
-                .map(|j| ColumnValue::I64(i * 10 + j))
-                .collect();
+            let inner_nums: Vec<ColumnValue> =
+                (0..(i % 4)).map(|j| ColumnValue::I64(i * 10 + j)).collect();
             ColumnValue::List(vec![
                 ColumnValue::List(inner_nums),
                 // 子列同型约束（Arrow 语义）：标记值 10000+i 表达"第二子列表"存在
@@ -87,7 +93,11 @@ fn list_nested_list_recursive() {
     write_pax_block_v5(&mut buf, &block).expect("写块");
     let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
     for (i, want) in expect.iter().enumerate() {
-        assert_eq!(back.columns[0].get(i), Some(want.clone()), "row {i} 结构相等（二层嵌套）");
+        assert_eq!(
+            back.columns[0].get(i),
+            Some(want.clone()),
+            "row {i} 结构相等（二层嵌套）"
+        );
     }
 }
 
@@ -97,7 +107,10 @@ fn struct_roundtrip_field_names_preserved() {
     let mk_row = |i: i64| {
         ColumnValue::Struct(vec![
             ("id".to_string(), ColumnValue::I64(i)),
-            ("name".to_string(), ColumnValue::Str(format!("user-{i}").into())),
+            (
+                "name".to_string(),
+                ColumnValue::Str(format!("user-{i}").into()),
+            ),
             ("score".to_string(), ColumnValue::F64(i as f64 * 0.5)),
         ])
     };
@@ -114,12 +127,19 @@ fn struct_roundtrip_field_names_preserved() {
     assert_eq!(lane_of(&buf, n), 14, "STRUCT 列应落 enc 14");
 
     let (back, _) = read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
-    assert!(back.columns[0].null_bitmap.get(7).copied().unwrap_or(false), "行 7 应 null");
+    assert!(
+        back.columns[0].null_bitmap.get(7).copied().unwrap_or(false),
+        "行 7 应 null"
+    );
     for (i, want) in expect.iter().enumerate() {
         if matches!(want, ColumnValue::Null) {
             continue;
         }
-        assert_eq!(back.columns[0].get(i), Some(want.clone()), "row {i} 字段名+值结构相等");
+        assert_eq!(
+            back.columns[0].get(i),
+            Some(want.clone()),
+            "row {i} 字段名+值结构相等"
+        );
     }
 }
 
@@ -129,7 +149,10 @@ fn struct_child_count_mismatch_rejected() {
     // 手构坏帧：field_count=1、名 "a"、无 validity、子帧 data_count=999 ≠ 本帧
     let n = 4usize;
     let mut col = ColumnBlock::from_values(vec![
-        ColumnValue::Struct(vec![("a".to_string(), ColumnValue::I64(1))]);
+        ColumnValue::Struct(vec![(
+            "a".to_string(),
+            ColumnValue::I64(1)
+        )]);
         n
     ]);
     col.finalize();
@@ -146,7 +169,10 @@ fn struct_child_count_mismatch_rejected() {
     buf[0..4].copy_from_slice(&crc.to_le_bytes());
     let r = read_pax_block_v5_from_slice(&buf, 1, None);
     let err = r.err().expect("data_count 不等应报错");
-    assert!(err.to_string().contains("data_count"), "错误应含 data_count：{err}");
+    assert!(
+        err.to_string().contains("data_count"),
+        "错误应含 data_count：{err}"
+    );
 }
 
 /// §7.7 注入②：深度 33 → 写侧拒绝

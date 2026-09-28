@@ -24,7 +24,10 @@ fn scan_entity() -> EntityDef {
             },
             FieldDef {
                 name: "price".into(),
-                field_type: FieldType::Decimal { precision: 10, scale: 2 },
+                field_type: FieldType::Decimal {
+                    precision: 10,
+                    scale: 2,
+                },
                 ..Default::default()
             },
         ],
@@ -49,13 +52,15 @@ fn scan_filtered_projected_combined() {
     let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
     b.create_table(&scan_entity()).unwrap();
     for i in 0..30 {
-        b.insert("t", i, scan_row(i, &format!("u{i}"), i as i128 * 100)).unwrap();
+        b.insert("t", i, scan_row(i, &format!("u{i}"), i as i128 * 100))
+            .unwrap();
     }
 
     let mut filters = HashMap::new();
     filters.insert("id".to_string(), serde_json::json!(12));
     let fields = vec!["name".to_string(), "price".to_string()];
-    let rows = StorageBackend::scan_filtered_projected(&b, "t", &filters, &fields).expect("过滤投影");
+    let rows =
+        StorageBackend::scan_filtered_projected(&b, "t", &filters, &fields).expect("过滤投影");
     assert_eq!(rows.len(), 1, "id=12 恰一行");
     assert_eq!(rows[0].key, 12);
     // 投影只组装 name/price 两列
@@ -70,7 +75,8 @@ fn scan_projected_includes_buffer_rows_with_decimal_norm() {
     let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
     b.create_table(&scan_entity()).unwrap();
     for i in 0..5 {
-        b.insert("t", i, scan_row(i, &format!("u{i}"), 1234)).unwrap();
+        b.insert("t", i, scan_row(i, &format!("u{i}"), 1234))
+            .unwrap();
     }
     let fields = vec!["id".to_string(), "price".to_string()];
     let rows = StorageBackend::scan_projected(&b, "t", &fields).expect("投影扫描");
@@ -88,13 +94,11 @@ fn scan_columns_missing_column_block_nulls() {
     let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
     b.create_table(&scan_entity()).unwrap();
     for i in 0..8 {
-        b.insert("t", i, scan_row(i, &format!("u{i}"), 100)).unwrap();
+        b.insert("t", i, scan_row(i, &format!("u{i}"), 100))
+            .unwrap();
     }
     // 投影含未知字段 → 该列全 Null chunk（语义与旧逐值路径一致）
-    let fields = vec![
-        "id".to_string(),
-        "ghost".to_string(),
-    ];
+    let fields = vec!["id".to_string(), "ghost".to_string()];
     let chunks = StorageBackend::scan_columns(&b, "t", &fields).expect("列直出");
     assert!(!chunks.is_empty());
     let total: usize = chunks.iter().map(|c| c.num_rows()).sum();
@@ -108,7 +112,8 @@ fn scan_filtered_empty_fields_falls_back_full() {
     let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
     b.create_table(&scan_entity()).unwrap();
     for i in 0..6 {
-        b.insert("t", i, scan_row(i, &format!("u{i}"), i as i128)).unwrap();
+        b.insert("t", i, scan_row(i, &format!("u{i}"), i as i128))
+            .unwrap();
     }
     let mut filters = HashMap::new();
     filters.insert("name".to_string(), serde_json::json!("u3"));

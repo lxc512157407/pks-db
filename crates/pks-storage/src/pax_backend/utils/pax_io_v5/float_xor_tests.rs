@@ -2,13 +2,16 @@
 
 #[cfg(test)]
 use super::*;
-use crate::columnar_store::types::TypedColumn;
 use crate::columnar_store::ColumnBlock;
+use crate::columnar_store::types::TypedColumn;
 use std::sync::Arc;
 
 fn f64_col(vals: Vec<f64>) -> ColumnBlock {
     let mut col = ColumnBlock::from_values(
-        vals.iter().cloned().map(crate::columnar_store::ColumnValue::F64).collect(),
+        vals.iter()
+            .cloned()
+            .map(crate::columnar_store::ColumnValue::F64)
+            .collect(),
     );
     col.finalize();
     col.compute_zone_map();
@@ -17,7 +20,10 @@ fn f64_col(vals: Vec<f64>) -> ColumnBlock {
 
 fn f32_col(vals: Vec<f32>) -> ColumnBlock {
     let mut col = ColumnBlock::from_values(
-        vals.iter().cloned().map(crate::columnar_store::ColumnValue::F32).collect(),
+        vals.iter()
+            .cloned()
+            .map(crate::columnar_store::ColumnValue::F32)
+            .collect(),
     );
     col.finalize();
     col.compute_zone_map();
@@ -91,7 +97,10 @@ fn xor_roundtrip_f64(vals: Vec<f64>, expect_lane: u8) {
         for (i, (got, want)) in v.iter().zip(vals.iter()).enumerate() {
             let want_bits = want.to_bits();
             let got_bits = got.unwrap_or(f64::NAN).to_bits();
-            assert_eq!(got_bits, want_bits, "F64 row {i} 位模式逐位相等（NaN payload 保留）");
+            assert_eq!(
+                got_bits, want_bits,
+                "F64 row {i} 位模式逐位相等（NaN payload 保留）"
+            );
         }
     } else {
         panic!("参考读侧应解出 F64");
@@ -103,7 +112,10 @@ fn xor_random_falls_back_to_fixed() {
     // 随机位模式无收益 → 回落 fixed（车道判活负例）
     let mut s = 88172645463325252u64;
     let mut rnd = move || {
-        s ^= s << 13; s ^= s >> 7; s ^= s << 17; s
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
     };
     let junk: Vec<f64> = (0..500).map(|_| f64::from_bits(rnd())).collect();
     xor_roundtrip_f64(junk, 6);

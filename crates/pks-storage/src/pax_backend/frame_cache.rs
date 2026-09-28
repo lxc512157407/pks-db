@@ -23,8 +23,8 @@
 
 use crate::columnar_store::ColumnBlock;
 use moka::sync::Cache as MokaCache;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 static FRAME_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
 static FRAME_CACHE_MISSES: AtomicU64 = AtomicU64::new(0);

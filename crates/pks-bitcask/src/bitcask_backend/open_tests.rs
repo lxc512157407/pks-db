@@ -38,7 +38,7 @@ fn sample_row(key: i64) -> Row {
             CompactValue::String(format!("v{}", key)),
         ]
         .into(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 mod open_path_tests {

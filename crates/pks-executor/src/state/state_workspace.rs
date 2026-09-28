@@ -22,6 +22,13 @@ impl DsqpExecutor {
         {
             crate::auth::stamp_insert_row(&mut values, &p)?;
         }
+        // 显式事务路径：与自动提交路径（execute_insert_locked）对齐，缓冲前先
+        // 自动生成 $vector（表声明 embed 字段 / 全局 embed 命中文本时）。
+        // fail-fast：嵌入失败则整条 insert 失败回滚，保证 SQL 行与向量同事务一致
+        // （AI 原生库的核心卖点）。否则 $vector 缺位，COMMIT 时索引虽可由
+        // rebuild_indexes 重生成一次，但**行本身的 VECTOR 列恒为 NULL**，
+        // 违背「行 VECTOR 列是权威真值」原则。
+        self.auto_embed_if_needed(table, &mut values)?;
         let mut ws = self.txn_workspace.lock();
         let tw = ws.entry(txn_id.to_string()).or_default();
         tw.table_mut(table).pending.insert(

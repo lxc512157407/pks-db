@@ -29,7 +29,7 @@ fn v3_payload(key: i64, id: i64, v: &str) -> Vec<u8> {
         key,
         field_names: names2(),
         values: vec![CompactValue::I64(id), CompactValue::String(v.to_string())].into(),
-    };
+     system_values: std::collections::HashMap::new()};
     let full = serialize_row_safe(&row, true); // [V3][key 8B][bitmap 8B][values]
     full[9..].to_vec()
 }
@@ -40,7 +40,7 @@ fn v2_payload(key: i64, id: i64, v: &str) -> Vec<u8> {
         key,
         field_names: names2(),
         values: vec![CompactValue::I64(id), CompactValue::String(v.to_string())].into(),
-    };
+     system_values: std::collections::HashMap::new()};
     let full = serialize_row_v2(&row, &names2());
     full[9..].to_vec()
 }
@@ -64,7 +64,7 @@ mod v3_tests {
             key: 1,
             field_names: names2(),
             values: vec![CompactValue::Null, CompactValue::Null].into(),
-        };
+         system_values: std::collections::HashMap::new()};
         let full = serialize_row_safe(&row, true);
         let data = &full[9..]; // 剥 format(1B)+key(8B)，bitmap 起
         let decoded = fast_scan_values_v3(1, data, &names2(), &types2()).unwrap();
@@ -81,7 +81,7 @@ mod v3_tests {
             key: 99,
             field_names: names2(),
             values: vec![CompactValue::Null, CompactValue::String("hello".to_string())].into(),
-        };
+         system_values: std::collections::HashMap::new()};
         let full = serialize_row_safe(&row, true);
         let data = &full[9..];
 
@@ -107,7 +107,7 @@ mod v3_tests {
             key: 77,
             field_names: names2(),
             values: vec![CompactValue::Null, CompactValue::String("v2n".to_string())].into(),
-        };
+         system_values: std::collections::HashMap::new()};
         let full = serialize_row_v2(&row, &names2());
         let data = &full[9..];
 
@@ -225,7 +225,7 @@ mod dispatched_tests {
             key: 1,
             field_names: names.clone(),
             values: vec![CompactValue::I64(11), CompactValue::String("p3".to_string())].into(),
-        };
+         system_values: std::collections::HashMap::new()};
         let v3_full = serialize_row_safe(&row, true);
         let row3 = deserialize_row_prepared(&v3_full, &names, &types).expect("prepared V3 失败");
         assert_eq!(row3.values[0], CompactValue::I64(11));
@@ -247,7 +247,7 @@ mod dispatched_tests {
             key: 1,
             field_names: names2(),
             values: vec![CompactValue::I64(9), CompactValue::String("opt".to_string())].into(),
-        };
+         system_values: std::collections::HashMap::new()};
         let v3_full = serialize_row_safe(&row, true);
         let out = deserialize_row_projected_opt(&v3_full, &names, &types, &[1], &projected_fn)
             .expect("V3 投影 opt 失败");
@@ -274,7 +274,7 @@ mod dispatched_tests {
             key: 2,
             field_names: names2(),
             values: vec![CompactValue::I64(5), CompactValue::String("sd".to_string())].into(),
-        };
+         system_values: std::collections::HashMap::new()};
         let bin_full = serialize_row_safe(&row, false);
         assert_eq!(bin_full[0], 0x01); // FORMAT_BINCODE
         let decoded = deserialize_row_shared(&bin_full, &names).expect("自描述解码失败");

@@ -65,7 +65,7 @@ impl BitcaskBackend {
                     key,
                     field_names: self.cached_field_names(table),
                     values: SmallVec::new(),
-                },
+                 system_values: std::collections::HashMap::new()},
             )
         } else {
             // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
@@ -76,10 +76,17 @@ impl BitcaskBackend {
                 key,
                 field_names: names,
                 values,
-            }
+                system_values: std::collections::HashMap::new(),
+             }
         };
 
+        // AI 原生系统列（`$vector*`）：并入 `system_values` 并跳过位置循环（理由同
+        // `update_with_txn_impl`——`Row::set` 对非 schema 字段会追加进位置数组）。
+        crate::bitcask_backend::utils::merge_system_columns(&mut row, atomic_data);
         for (k, v) in atomic_data {
+            if pks_common::value::is_vector_system_column(k) {
+                continue;
+            }
             if let Some(op) = parse_update_operation(v) {
                 if let Some(existing_val) = row.get_mut(k) {
                     apply_update_operation_to_value(existing_val, &op)?;

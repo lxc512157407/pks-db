@@ -33,7 +33,7 @@ use crate::columnar_store::BLOCK_SIZE;
 use crate::pax_backend::pax_table::PaxTable;
 use pks_common::entity::EntityDef;
 
-use super::super::pax_io::{PAX_MAGIC, CompressionAlgo};
+use super::super::pax_io::{CompressionAlgo, PAX_MAGIC};
 use super::super::pax_io_v5::{write_header_v5, write_pax_block_v5};
 use super::{PAX_HEADER_SIZE, PXI_MAGIC, PXI_VERSION, PXS_MAGIC};
 
@@ -74,9 +74,7 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
         bytes
             .get(8..12)
             .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的条目数")
-            })?,
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的条目数"))?,
     ) as usize;
     if bytes.len() < 12 + count * 28 {
         return Err(io::Error::new(
@@ -126,7 +124,10 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
 /// 块帧头 O(1) 直读（row_count 在 crc+block_len 之后 = offset+8）。
 fn read_pax_idx_v3(bytes: &[u8], idx_path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>> {
     if bytes.len() < 28 {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx v3: 头截断"));
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "pax.idx v3: 头截断",
+        ));
     }
     let num_blocks = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
     // 基表起点 = 头 28B + bloom 参数 11B（stats_mode=3 时）
@@ -134,7 +135,10 @@ fn read_pax_idx_v3(bytes: &[u8], idx_path: &Path) -> io::Result<Option<Vec<(u64,
     let mut pos = 28 + if stats_mode == 3 { 11 } else { 0 };
     let base_end = pos + num_blocks * 28;
     if bytes.len() < base_end {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx v3: 基表截断"));
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "pax.idx v3: 基表截断",
+        ));
     }
     // .pax 本体：row_count 直读源（v5 块帧 [crc][block_len][row_count] → offset+8）。
     // 路径推导不能用 with_extension（双后缀 .pax.idx 会被错误替换为 .pax.pax）
@@ -197,16 +201,22 @@ fn read_pax_idx_stats_v3(
     pos += num_indexed * 4; // col_ids
     // bloom 条目变长跳过：num_blocks × num_indexed 条
     for _ in 0..nb * num_indexed {
-        let Some(&present) = bytes.get(pos) else { return Ok(None) };
+        let Some(&present) = bytes.get(pos) else {
+            return Ok(None);
+        };
         pos += 1;
         if present != 0 {
-            let Some(len_bytes) = bytes.get(pos..pos + 4) else { return Ok(None) };
+            let Some(len_bytes) = bytes.get(pos..pos + 4) else {
+                return Ok(None);
+            };
             let bm_len = u32::from_le_bytes(len_bytes.try_into().unwrap()) as usize;
             pos += 4 + bm_len;
         }
     }
     // 列统计节
-    let Some(stat_cols_b) = bytes.get(pos..pos + 4) else { return Ok(None) };
+    let Some(stat_cols_b) = bytes.get(pos..pos + 4) else {
+        return Ok(None);
+    };
     let stat_cols = u32::from_le_bytes(stat_cols_b.try_into().unwrap()) as usize;
     pos += 4;
     if stat_cols != num_columns {
@@ -258,7 +268,7 @@ pub fn read_pax_idx_blooms(path: &Path) -> Option<Vec<Vec<u8>>> {
     if bytes.len() < 28 || bytes.get(0..4) != Some(PXI_MAGIC) {
         return None;
     }
-    let version = u32::from_le_bytes(bytes[4..8].try_into().ok()?) ;
+    let version = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
     if version != 3 {
         return None;
     }
@@ -324,9 +334,7 @@ pub fn read_pax_idx_stats(
         bytes
             .get(8..12)
             .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的条目数")
-            })?,
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的条目数"))?,
     ) as usize;
     if count != num_blocks {
         return Ok(None); // 与文件头不一致，交 read_pax_idx 交叉校验
@@ -354,9 +362,7 @@ pub fn read_pax_idx_stats(
         bytes
             .get(base_end + 8..base_end + 12)
             .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的列数")
-            })?,
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的列数"))?,
     ) as usize;
     if file_num_columns != num_columns {
         return Ok(None); // 列数与 schema 不符，降级

@@ -4,7 +4,7 @@ mod aggregate_helpers;
 mod having_filter;
 
 #[cfg(feature = "approx-query")]
-use aggregate_helpers::build_approx_results;
+use having_filter::build_approx_results;
 use aggregate_helpers::{
     GroupedRows, compute_agg_value_joined, matches_having,
 };

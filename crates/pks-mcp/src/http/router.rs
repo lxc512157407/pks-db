@@ -67,7 +67,7 @@ where
                 );
                 return Ok(rate_limited_response());
             }
-            http_dsqp::handle_dsqp_post(req, server, sessions).await?
+            http_dsqp::handle_dsqp_post(req, server, sessions, api_key).await?
         }
         ("GET", "/dsqp") => http_dsqp::handle_dsqp_get_sse(req, sessions).await?,
         ("DELETE", "/dsqp") => http_dsqp::handle_dsqp_delete(req, sessions).await?,

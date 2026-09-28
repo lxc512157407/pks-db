@@ -180,7 +180,11 @@ pub fn zone_overlaps_hint(zm: &ZoneMap, hint: &pks_common::storage_backend::Rang
 /// （is_low=false 判 `zone_v OP high`）。OP = >=（Inclusive）/ >（Exclusive）。
 // 双向端点 × 含/不含 × 数值/字符串三轴枚举是判定矩阵本体，拆分散射矩阵行
 #[allow(clippy::cognitive_complexity)]
-fn bound_satisfied(zone_v: &ColumnValue, bound: &pks_common::storage_backend::RangeBound, is_low: bool) -> bool {
+fn bound_satisfied(
+    zone_v: &ColumnValue,
+    bound: &pks_common::storage_backend::RangeBound,
+    is_low: bool,
+) -> bool {
     use pks_common::storage_backend::{NumericOrStr, RangeBound};
 
     // 低界：需 block_max >= low（含）或 > low（不含）；高界：需 block_min <= high 或 < high
@@ -399,7 +403,10 @@ mod tests {
     fn in_filter_prunes_block_when_all_members_outside_zone() {
         let (block, idx) = block_with_owner_zone("t1:alice", "t1:carol");
         let filters = in_filter(&["t2:dave", "t2:erin"]);
-        assert!(!block_may_match(&block, &filters, &idx), "全组不在区间应剪块");
+        assert!(
+            !block_may_match(&block, &filters, &idx),
+            "全组不在区间应剪块"
+        );
     }
 
     /// 空 $in：恒不命中 → 剪块（与 FilterOp::In([]) 求值一致，无误剪风险）。
@@ -481,8 +488,14 @@ mod overlap_hint_boundary_tests {
     #[test]
     fn wide_window_overlaps_all_blocks() {
         let h = hint(Some((true, 10957)), Some((false, 40_000)));
-        assert!(zone_overlaps_hint(&zm_i64(10_900, 11_100), &h), "全域窗口必须命中低块");
-        assert!(zone_overlaps_hint(&zm_i64(39_000, 41_000), &h), "全域窗口必须命中高块");
+        assert!(
+            zone_overlaps_hint(&zm_i64(10_900, 11_100), &h),
+            "全域窗口必须命中低块"
+        );
+        assert!(
+            zone_overlaps_hint(&zm_i64(39_000, 41_000), &h),
+            "全域窗口必须命中高块"
+        );
     }
 
     /// Q1 形态：`<= '1998-09-02'`（日序数 ~10867）——块 [10900,11100] 的
@@ -493,9 +506,15 @@ mod overlap_hint_boundary_tests {
     fn q1_shipdate_window_cuts_only_high_blocks() {
         // Q1 谓词 <= 10867：低块 [10900,11100] 应剪（min 已超上界）
         let h = hint(None, Some((true, 10_867)));
-        assert!(!zone_overlaps_hint(&zm_i64(10_900, 11_100), &h), "min>上界 必须判交空");
+        assert!(
+            !zone_overlaps_hint(&zm_i64(10_900, 11_100), &h),
+            "min>上界 必须判交空"
+        );
         // 高块 [10500,10700] 应保留（max=10700 <= 10867 在界内）
-        assert!(zone_overlaps_hint(&zm_i64(10_500, 10_700), &h), "max<=上界 必须保留");
+        assert!(
+            zone_overlaps_hint(&zm_i64(10_500, 10_700), &h),
+            "max<=上界 必须保留"
+        );
     }
 
     /// 邻界不误剪：块 [100,200] vs ">= 200"（Inclusive）——交点恰在端点，保留。
@@ -514,8 +533,14 @@ mod overlap_hint_boundary_tests {
     fn tpch_q1_scenario_must_not_cut() {
         let h = hint(None, Some((true, 10_867)));
         // 数据域典型块：1992-01-01≈8401 .. 1997-12-31≈10666
-        assert!(zone_overlaps_hint(&zm_i64(8_401, 8_800), &h), "1992 块必须保留");
-        assert!(zone_overlaps_hint(&zm_i64(10_600, 10_666), &h), "1997 尾块必须保留");
+        assert!(
+            zone_overlaps_hint(&zm_i64(8_401, 8_800), &h),
+            "1992 块必须保留"
+        );
+        assert!(
+            zone_overlaps_hint(&zm_i64(10_600, 10_666), &h),
+            "1997 尾块必须保留"
+        );
     }
 
     /// 邻界 Exclusive：块 [100,200] vs "> 200"——交空（块内最大 200 不 > 200）。

@@ -8,18 +8,22 @@
 
 use super::super::backend_helpers::{apply_atomic_column_update, compact_values_to_map};
 use super::super::*;
+use pks_common::backend_utils::Transaction;
 use pks_common::entity::EntityDef;
 use pks_common::error::PksError;
+use pks_common::storage_backend::StorageBackend;
 use pks_common::value::{CompactValue, Row};
-use pks_common::storage_backend::{StorageBackend};
-use pks_common::backend_utils::{Transaction};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
 impl PaxBackend {
-
-    pub(crate) fn insert__shell(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+    pub(crate) fn insert__shell(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+    ) -> PksResult<()> {
         self.insert_with_txn(table, key, values, None)
     }
 
@@ -35,6 +39,31 @@ impl PaxBackend {
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Insert(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
+        // P1-S4 修复：双通道混写一致性——JSON 通道必须回写热区。
+        //
+        // 读路径（`get__shell` 点查、`scan*` 的 merge_rows_by_key）都是
+        // **bitcask 热区优先**：热区行覆盖 pax 冷区同键行。而本方法是唯一
+        // 一个只写 pax、不碰热区的写通道（`update_with_txn__shell` /
+        // `delete_with_txn__shell` 均已同步热区），于是出现
+        //   `insert_binary(k, 旧值)` → `insert(k, 新值)` → `get(k)` 仍读旧值
+        // 的静默陈旧读——新值只存在于冷区，被热区行永久遮住。
+        //
+        // 修：key 确实在热区时同步热区。**守卫理由同 update_with_txn__shell**：
+        // 只有热区真的持有该 key 才同步，避免给全新 key 凭空造热区副本
+        // （JSON 通道新行的归属仍是 pax 冷区，热区不因此膨胀）。
+        // 语义取**列合并**（`update_with_txn`）而非整行替换：insert 的
+        // values 可能是部分列，合并不会把热区已有列抹成 Null（与 pax 侧
+        // `update_row` 的合并语义对齐；需要整行替换的调用方走 `replace`）。
+        // 事务归属一并透传——bitcask 侧快照/rollback 与冷区快照同 txn_id。
+        if pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?.is_some() {
+            pks_common::storage_backend::StorageBackend::update_with_txn(
+                &self.bitcask,
+                table,
+                key,
+                values.clone(),
+                txn_id,
+            )?;
+        }
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
@@ -58,7 +87,11 @@ impl PaxBackend {
         Ok(())
     }
 
-    pub(crate) fn insert_many__shell(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
+    pub(crate) fn insert_many__shell(
+        &self,
+        table: &str,
+        rows: &[(i64, HashMap<String, Value>)],
+    ) -> PksResult<()> {
         for (key, values) in rows {
             self.wal_append(table, *key, wal_codec::PaxWalOp::Insert(values.clone()))
                 .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
@@ -73,7 +106,12 @@ impl PaxBackend {
         Ok(())
     }
 
-    pub(crate) fn insert_binary__shell(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+    pub(crate) fn insert_binary__shell(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> PksResult<()> {
         // nopk 高水位保险（见 next_nopk_keys）：任何直写本表的 key 自动推高
         // 水位，防绕过分配接口的写入（如 WAL replay、复制流）压低水位撞键
         self.touch_nopk_hwm(table, key as u64);
@@ -115,10 +153,7 @@ impl PaxBackend {
         }
         // 分配：O(1) fetch_add（热路径；entry 持有期间条目不被移除——
         // nopk_hwm 无删除路径，drop_table 亦不清理，见其文档）
-        let entry = self
-            .nopk_hwm
-            .get(table)
-            .expect("entry just ensured above");
+        let entry = self.nopk_hwm.get(table).expect("entry just ensured above");
         let base = entry.fetch_add(n, Ordering::SeqCst);
         Ok(base..base + n)
     }
@@ -147,7 +182,12 @@ impl PaxBackend {
         Ok(())
     }
 
-    pub(crate) fn replace_binary__shell(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+    pub(crate) fn replace_binary__shell(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> PksResult<()> {
         pks_common::storage_backend::StorageBackend::replace_binary(
             &self.bitcask,
             table,
@@ -167,7 +207,11 @@ impl PaxBackend {
         Ok(())
     }
 
-    pub(crate) fn insert_many_binary__shell(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> PksResult<()> {
+    pub(crate) fn insert_many_binary__shell(
+        &self,
+        table: &str,
+        rows: &[(i64, &[CompactValue])],
+    ) -> PksResult<()> {
         const BULK_THRESHOLD: usize = 8192;
         /// 热区水位上限：超过即强制旋转到列存（防持续写入热表的热区无界增长，
         /// 见 insert_many_binary 尾部注释与 issue 台账）
@@ -178,7 +222,11 @@ impl PaxBackend {
         {
             return Ok(());
         }
-        pks_common::storage_backend::StorageBackend::insert_many_binary(&self.bitcask, table, rows)?;
+        pks_common::storage_backend::StorageBackend::insert_many_binary(
+            &self.bitcask,
+            table,
+            rows,
+        )?;
         // 🔴 热区水位上限（docs/issues/pax-block-tombstone-no-reclaim.md 第二泄漏面）：
         // 持续写入使表级 EWMA 恒 ≥500（is_hot 常真）→ TTL 扫描的常态 rotate 永不
         // 触发 → bitcask 热区无界增长（实测小批量 churn 1.6MB/轮线性）。水位超限
@@ -260,7 +308,12 @@ impl PaxBackend {
         Ok(())
     }
 
-    pub(crate) fn delete_with_txn__shell(&self, table: &str, key: i64, txn_id: Option<&str>) -> PksResult<()> {
+    pub(crate) fn delete_with_txn__shell(
+        &self,
+        table: &str,
+        key: i64,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Delete)

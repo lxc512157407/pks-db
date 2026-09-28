@@ -7,6 +7,24 @@
 > plan40 插件挂载点、plan41 测试武器库全谱系盘点、plan42 testhub 测试平台；另有分布式/流式/权限收官专项。
 > 提交明细：`git log v0.9.2..HEAD`
 
+### 安全/稳定性：全仓 Code Review P0-P1 修复批（2026-09-27，docs/code-review-20260927.md）
+- **P0-S1 bitcask compact 崩溃丢库**：compact 重构为「产物先行 + 原子换入」——存活载荷先写临时 journal → fsync → 原子 rename 换入 → 重建内存态，任意崩溃点旧数据完整（pks-bitcask engine/mod.rs；compact 10 测 ✓）
+- **P0-D1 Raft apply-before-commit**：Leader apply 移到多数派 commit 达成之后；Follower 增内存日志镜像 `log_entries`，两侧均只 apply `(last_applied, commit_index]` 区间，任何节点永不 apply 未 commit 日志（pks-distributed --lib 337 测 ✓）
+- **P0-X1 SM9 会话劫持**：会话复用前断言 principal.id 一致，不匹配强制重新 issue（含跨用户劫持回归测试）
+- **P0-X2 CTAS/别名绕过列安全**：列安全按源列判定（输出列→源列映射），`SELECT salary AS x` 别名不再绕过；CTAS 物化前从逻辑计划抽取源列、无权限列在 BulkInsert 前丢弃（pks-auth 20 测 / pks-datafusion CTAS 3 测 / pks-executor 4 测 ✓）
+- **P1 批（第二轮 5 项）**：Raft persist 失败 apply 前返回 Err、bitcask 删除改 offset CAS（并发写竞态重放收敛）、session id 熵退化修复（fill_random 失败兜底 splitmix64）、SM2 ECDH invalid-curve/无穷远点防御
+- **P1 批（第四轮 4 项）**：rotate cleanup 改 offset re-check（scan→cleanup 窗口内并发新写不再被删，`remove_if_ptr` 条件删除原语）、Raft replicate_batch 加 Leader 身份复核（stale leader 拒写日志）、HTTP Bearer 兜底超管收窄（仅全局 Key 匹配/纯 dev 模式；只配 per-user Key 时 `Bearer garbage` 不再等于超管）、AuthZHook 内部表豁免从 `__` 前缀改封闭系统表名单（`__exfil` 仿冒表未认证写 fail-closed）
+- **P1 批（第五轮 2 项）**：钩子 panic 隔离（P1-H2，`pks-hooks` HookRegistry 全挂载点 `catch_unwind`：可短路点 panic → fail-closed 拒绝/`is_leader`=false/改写型=true，观测点只跳过该钩子；新增 `hook_panic_count()` 留痕）；reopen 缺口（P1-S5）解除 3 个 `#[ignore]`——根因是测试 fixture 每次生成新临时路径（`tmp_base` 含 `as_nanos()`），非引擎缺陷，逐帧诊断确认 reopen 语义正确
+- **P1 批（第六轮 1 项）**：读路径钩子收敛（P1-H1）——`on_query`/`before_scan` 从散落在 select_core 的 JOIN/单表两处上移到 `execute_dispatch` 单一咽喉点，按 `is_read_op` 名单覆盖 Select/Aggregate/Columnar/Vector/Graph/KG/Spatial 等 30 个读操作，此前完全绕过读钩子的 Aggregate、compound、PK 点查短路、Arrow 直通等路径全部过闸（Deny 防火墙不再 fail-open）；散落调用已删除，避免审计重复记账与限流双倍扣减
+- **🆕 P0-S6 事务 rollback 静默失效**（第七轮新发现）：`PaxBackend` 的 `begin → 写 → rollback` 之后数据**完全不恢复**且不报错。根因是 P4.R1 重构后遗症——写侧快照用 V3 格式（字段名不内嵌），读侧 `do_rollback` 却用无 schema 的兼容版 `deserialize_row`（恒返回 None，`if let Some(row)` 静默跳过）。修：改用带实例级 entity_graph 的 `deserialize_row_with_graph`。新增 3 项回滚回归测试（纯 pax 键 / 热区键 / 删除恢复）
+- **P1 批（第七轮 4 项 + tls 断链）**：
+  - **P1-D3 LeaderOnly 写静默丢失**（真相比原判断更严重：`send_heartbeat` 从不推进 commit_index，叠加"只 apply 已 commit"后 LeaderOnly 写入返回 Ok 但永不 apply）：新增 `advance_commit_index_from_match`（按 match_index 中位数推进 + Figure-8 当期项检查）与 `apply_committed_local`，心跳末尾推进并 apply
+  - **P1-D4 成员变更门禁**：`propose_membership_change` 加"一次只允许一个在途变更"约束 + `acked_count < majority()` 时不 apply config（原为无条件生效，并发变更可脑裂）
+  - **P1-S4 双写通道一致性**：JSON 通道 `insert_with_txn` 在热区持有该 key 时同步回写热区（此前 binary 先写→JSON 后写会读到旧值，写入对读者不可见）。⚠️ 语义变更：热区不再无条件遮蔽 JSON 写入，既有 `r22_hot_tail_and_misc_arms` 断言已同步修订
+  - **P1-X1 定性修正**：生产存储加密（`pks-bitcask::secure_record`）本就是 SM4-GCM(AAD)，报告原指控不成立；真正的问题是 `pks-storage` 的公开 `Encryptor` 通道里躺着一个非 AEAD 的 `Sm4CbcEncryptor` 且被 deprecated 注释推荐。新增 `Sm4GcmEncryptor`（AEAD，篡改密文/tag 必拒），`Sm4CbcEncryptor` 标记 deprecated
+  - **tls feature 构建断链**（第四轮登记）：`pks-config` 的 `TlsSection` 补 `tls_min_version` 字段（默认 "1.3"）——`pks-mcp/http/server.rs:102` 引用了它但字段从未落地，`--features tls` 此前直接编译失败
+- 修复明细与验证证据见报告 §9；遗留 P1 清单见报告 §9.3；**当前成熟度评级见报告 §10**
+
 ### 架构：workspace crate 拆分（plan34，S1-S6 收官 2026-08-25）
 - **26 个成员 crate 落位**：四契约 crate 先行（pks-common 等）→ pks-config / pks-engine / pks-executor / pks-distributed / pks-sql-compat / pks-datafusion / pks-mcp 分批外迁；root 只剩 facade（保号：bins/benches/examples/跨域集成 tests 全留根，`pub use pks_x as x` 重导出下游零感知）
 - **审计修复批**（8-26）：feature 转发 ×4 断链补齐 + CI failpoints/mcp-sdk 修复 + embedding 接线 + CDC 安全网补回

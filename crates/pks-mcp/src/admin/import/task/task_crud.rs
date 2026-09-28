@@ -1,8 +1,8 @@
 //! 任务 CRUD（自 task.rs 1:1 下沉）：create/list/detail。
 
-use super::BoxRes;
-use super::foreign::parse_query_params;
-use super::upload::parse_body;
+use crate::admin::import::BoxRes;
+use crate::admin::import::foreign::parse_query_params;
+use crate::admin::import::upload::parse_body;
 use crate::admin::{err, ok};
 use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;

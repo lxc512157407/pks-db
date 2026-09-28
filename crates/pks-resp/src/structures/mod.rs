@@ -118,5 +118,12 @@ pub(crate) use pax_persist::*;
 pub(crate) use zset_io::*;
 pub(crate) use zset_tree::*;
 
+// 定向公开出口：文件拆分（50bfddce）后 io_core/zset_tree 转私有模块，
+// examples/l2_cold_bench.rs（plan56 L2 冷路径微基准）经此引用这三项；
+// 其余内部项维持 pub(crate) 不外泄。
+pub use io_core::StructureIo;
+pub use zset_tree::zset_tree_drop_keep_pax_pub;
+pub use zset_tree::zset_tree_invalidate_pub;
+
 #[cfg(test)]
 mod tests;

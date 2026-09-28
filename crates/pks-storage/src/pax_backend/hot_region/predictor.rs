@@ -15,10 +15,14 @@
 //! - `HotEntryMeta`：per-key 元数据（ref_count + expires_at + EWMA freq）
 //! - `HeatPredictor`：per-table 学习率预测器（动态 TTL + 淘汰统计）
 
+use super::{
+    DEFAULT_TTL_MS, EVICT_HIT_RATIO_TOO_HIGH, EVICT_HIT_RATIO_TOO_LOW, EWMA_ALPHA_MILLI,
+    MAX_TTL_MS, MIN_TTL_MS, TTL_GROW_DIVISOR, TTL_GROW_FACTOR, TTL_SHRINK_DIVISOR,
+    TTL_SHRINK_FACTOR,
+};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use super::{EWMA_ALPHA_MILLI, DEFAULT_TTL_MS, MIN_TTL_MS, MAX_TTL_MS, EVICT_HIT_RATIO_TOO_HIGH, EVICT_HIT_RATIO_TOO_LOW, TTL_GROW_FACTOR, TTL_SHRINK_FACTOR, TTL_GROW_DIVISOR, TTL_SHRINK_DIVISOR};
 
 /// - 基于淘汰命中率反馈调优（淘汰后被再读 = TTL 太短）
 pub struct HeatPredictor {

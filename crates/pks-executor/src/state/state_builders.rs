@@ -82,7 +82,10 @@ impl DsqpExecutor {
                 }
             }
         }
-        self.column_security = security;
+        self.column_security = security.clone();
+        // P0-X2：同时写入进程级策略，供跨 crate 的 CTAS 物化路径
+        // （pks-datafusion Router，不持有 executor）复用同一策略裁定需丢弃源列。
+        crate::auth::column_security::set_global_column_security(security);
         self
     }
 

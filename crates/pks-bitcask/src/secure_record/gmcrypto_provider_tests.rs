@@ -4,7 +4,7 @@
 //! gmcrypto_provider.rs 此前 0% 覆盖（全代码库无测试触及）。provider 方法（sm3/sm4/sm9）
 //! 需 from_env + 多个环境变量，留给 tests/ 集成测试。
 
-use super::{DEFAULT_SM9_USER_ID, decode_hex_32, load_sm9_user_id};
+use super::{DEFAULT_SM9_USER_ID, GmCryptoProvider, decode_hex_32, load_sm9_user_id};
 
 // ===== decode_hex_32 =====
 
@@ -88,4 +88,41 @@ fn load_sm9_user_id_uses_env_when_set() {
     unsafe {
         std::env::remove_var("PKSDB_SM9_USER_ID");
     }
+}
+
+// ===== P1-X4（B）：加密密钥文件 roundtrip =====
+
+use tempfile::tempdir;
+
+/// create_key_file → from_key_file 往返：相同口令可还原 Provider。
+#[test]
+fn keyfile_create_from_roundtrip() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("pks.keyfile");
+    let pass = "correct horse battery staple";
+
+    let secrets = GmCryptoProvider::create_key_file(&path, pass).expect("create key file");
+
+    // 内层明文主密钥格式合法（SM4 32 hex / SM9 64 hex）
+    assert_eq!(secrets.sm4_key_hex.len(), 32);
+    assert_eq!(secrets.sm9_master_hex.len(), 64);
+
+    // 相同口令可还原（构造成功 = SM4/SM9 主密钥还原成功）
+    let provider = GmCryptoProvider::from_key_file(&path, pass).expect("from_key_file 应成功");
+    let _ = provider;
+
+    // 文件已写盘且非空
+    let meta = std::fs::metadata(&path).expect("文件应存在");
+    assert!(meta.len() > 0);
+}
+
+/// 错误口令 → from_key_file 返回 Err（SM4-GCM 认证失败），绝不成功。
+#[test]
+fn keyfile_wrong_passphrase_rejected() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("pks.keyfile");
+
+    GmCryptoProvider::create_key_file(&path, "right-pass").expect("create");
+    let r = GmCryptoProvider::from_key_file(&path, "wrong-pass");
+    assert!(r.is_err(), "错误口令必须被拒绝（SM4-GCM 认证失败）");
 }

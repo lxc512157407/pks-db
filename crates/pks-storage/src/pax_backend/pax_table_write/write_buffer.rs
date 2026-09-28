@@ -275,9 +275,7 @@ impl super::PaxTable {
                             block
                                 .columns
                                 .get(ci)
-                                .map(|cb| {
-                                    super::pax_blocks::column_get_compact(cb, *off as usize)
-                                })
+                                .map(|cb| super::pax_blocks::column_get_compact(cb, *off as usize))
                                 .unwrap_or(CompactValue::Null)
                         })
                         .collect();
@@ -313,4 +311,5 @@ impl super::PaxTable {
         }
         self.buffer_compact = batch;
         live
-    }}
+    }
+}

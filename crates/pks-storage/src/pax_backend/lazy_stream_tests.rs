@@ -3,11 +3,11 @@
 //! 写 pax 文件 → LazyPaxSource::open → LazyChunkStream 迭代，
 //! 覆盖 delta_free/estimated_rows/partitions/next 消费链。
 
+use crate::columnar_store::types::ColumnValue;
 use crate::pax_backend::utils::pax_lazy::LazyPaxSource;
 use crate::pax_backend::utils::pax_stream::PaxStreamTableWriter;
-use crate::columnar_store::types::ColumnValue;
-use pks_common::storage_backend::ColumnarChunk;
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
+use pks_common::storage_backend::ColumnarChunk;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -65,9 +65,9 @@ mod lazy_stream_tests {
             Arc::clone(&src),
             None,
             entity_orders(),
-            vec![],       // 全列
+            vec![],         // 全列
             HashSet::new(), // 无 delta key
-            vec![],       // 无 tail
+            vec![],         // 无 tail
             "ls".to_string(),
             false,
             Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）
@@ -114,7 +114,11 @@ mod lazy_stream_tests {
             let chunk = chunk.expect("chunk 解码失败");
             keys.extend(chunk.keys.iter().copied());
         }
-        assert!(keys.is_empty(), "不相交范围应全剪枝，实际返回 {} 行", keys.len());
+        assert!(
+            keys.is_empty(),
+            "不相交范围应全剪枝，实际返回 {} 行",
+            keys.len()
+        );
 
         // 相交范围：只返回相交块（第一块 [0,1023] 与 [500,∞) 相交，第二块 [1024,1499] 也相交）
         let stream = crate::pax_backend::pax_lazy_stream::LazyChunkStream::new(
@@ -132,7 +136,11 @@ mod lazy_stream_tests {
         while let Some(chunk) = stream.next_chunk() {
             count += chunk.expect("chunk 解码失败").num_rows();
         }
-        assert!(count > 0 && count <= 1500, "相交范围应有部分行返回：{}", count);
+        assert!(
+            count > 0 && count <= 1500,
+            "相交范围应有部分行返回：{}",
+            count
+        );
     }
 
     /// keys_only（COUNT 优化语义）：零投影消费不 panic
@@ -151,7 +159,7 @@ mod lazy_stream_tests {
             HashSet::new(),
             vec![],
             "ls_keys".to_string(),
-            true, // keys_only,
+            true,       // keys_only,
             Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）
         );
         let mut rows = 0usize;
@@ -179,9 +187,12 @@ mod lazy_stream_tests {
                     pks_common::value::CompactValue::I64((i % 50) + 1),
                 ]
                 .into(),
-            })
+             system_values: std::collections::HashMap::new()})
             .collect();
-        let tail = vec![ColumnarChunk::from_rows(rows, &["id".to_string(), "qty".to_string()])];
+        let tail = vec![ColumnarChunk::from_rows(
+            rows,
+            &["id".to_string(), "qty".to_string()],
+        )];
 
         let stream = crate::pax_backend::pax_lazy_stream::LazyChunkStream::new(
             Arc::clone(&src),
@@ -195,6 +206,9 @@ mod lazy_stream_tests {
             Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）
         );
         assert_eq!(stream.partitions(), src.num_blocks() + 1, "分区 = 块 + 尾");
-        assert!(!stream.delta_free(), "有 tail 时按非 delta-free 语义（或有尾块）");
+        assert!(
+            !stream.delta_free(),
+            "有 tail 时按非 delta-free 语义（或有尾块）"
+        );
     }
 }

@@ -108,6 +108,7 @@ mod tests {
         use crate::storage::pks_backend::CompactValue;
         use smallvec::smallvec;
         Arc::new(Row {
+    system_values: std::collections::HashMap::new(),
             key,
             field_names: Arc::new(vec!["id".to_string(), "name".to_string()]),
             values: smallvec![

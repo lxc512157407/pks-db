@@ -142,9 +142,10 @@ impl DsqpExecutor {
         if let Some(registry) = self.hook_registry.as_ref()
             && !registry.is_empty() {
                 let qctx = crate::hooks::QueryCtx {
-                    statement: req.table.clone(),
+                    statement: req.query_description(),
                     tables: vec![req.table.clone()],
                     principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+                    column_source_map: self.column_source_map(req),
                 };
                 registry.run_on_result(&qctx, &mut resp.data);
             }

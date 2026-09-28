@@ -109,8 +109,8 @@ mod wal_codec_tests {
 }
 
 mod core_tests {
-    use pks_bitcask::core::StorageCore;
     use crate::pax_backend::core::PaxCore;
+    use pks_bitcask::core::StorageCore;
 
     #[test]
     fn put_get_delete_roundtrip() {
@@ -147,11 +147,11 @@ mod backup_tests {
 
 /// backup_table/restore_table 真实往返（冷块经 LocalFile 持久化后备份到第二目录再恢复）
 mod backup_roundtrip_tests {
-    use crate::pax_backend::backup::BackupManager;
     use crate::pax_backend::PaxBackend;
     use crate::pax_backend::PaxTable;
-    use crate::tiered_store::backends::local_file::LocalFileBlockPersistence;
+    use crate::pax_backend::backup::BackupManager;
     use crate::tiered_store::TieredStore;
+    use crate::tiered_store::backends::local_file::LocalFileBlockPersistence;
     use crate::tiered_store::config::TieredConfig;
     use pks_common::entity::{EntityDef, FieldDef, FieldType};
     use pks_common::storage_backend::StorageBackend;
@@ -173,10 +173,7 @@ mod backup_roundtrip_tests {
     }
 
     /// 构造 PaxBackend，其内一张表已有 1 个 cold block（经 LocalFile primary 落盘）
-    fn backend_with_cold_block(
-        table: &str,
-        primary_dir: &std::path::Path,
-    ) -> Arc<PaxBackend> {
+    fn backend_with_cold_block(table: &str, primary_dir: &std::path::Path) -> Arc<PaxBackend> {
         let persistence = Arc::new(LocalFileBlockPersistence::new(primary_dir).unwrap());
         let mut table_obj = PaxTable::new(&one_field_entity(table));
         // 极小 warm_budget → demote 后必触发 evict（冷落盘）
@@ -201,7 +198,9 @@ mod backup_roundtrip_tests {
         let deleted = std::mem::take(&mut table_obj.blocks[0].deleted);
         let row_count = table_obj.blocks[0].row_count;
         let columns = std::mem::take(&mut table_obj.blocks[0].columns);
-        table_obj.tiered.demote_block(0, keys, deleted, row_count, &columns);
+        table_obj
+            .tiered
+            .demote_block(0, keys, deleted, row_count, &columns);
         table_obj.blocks[0].evicted = true;
         table_obj.blocks[0].columns = columns;
         table_obj.blocks[0].columns.clear();
@@ -210,7 +209,10 @@ mod backup_roundtrip_tests {
 
         let backend = PaxBackend::try_new().unwrap();
         // 同 crate 测试可访问私有字段：直接注入带 persistence 的表
-        backend.tables.insert(table.to_string(), Arc::new(parking_lot::Mutex::new(table_obj)));
+        backend.tables.insert(
+            table.to_string(),
+            Arc::new(parking_lot::Mutex::new(table_obj)),
+        );
         Arc::new(backend)
     }
 
@@ -221,7 +223,8 @@ mod backup_roundtrip_tests {
         let table = "bk_roundtrip";
 
         let primary = backend_with_cold_block(table, primary_tmp.path());
-        let backup_persistence = Arc::new(LocalFileBlockPersistence::new(backup_tmp.path()).unwrap());
+        let backup_persistence =
+            Arc::new(LocalFileBlockPersistence::new(backup_tmp.path()).unwrap());
 
         // primary 需要 as_any downcast 成功 → 必须以 dyn StorageBackend 装箱
         let primary_dyn: Arc<dyn StorageBackend> = primary;
@@ -235,7 +238,11 @@ mod backup_roundtrip_tests {
 
         // 恢复（写回 primary 的 persistence）
         let restore_stats = manager.restore_table(table).unwrap();
-        assert!(!restore_stats.has_errors(), "恢复不应报错: {:?}", restore_stats.errors);
+        assert!(
+            !restore_stats.has_errors(),
+            "恢复不应报错: {:?}",
+            restore_stats.errors
+        );
         assert_eq!(restore_stats.blocks_backed_up, 1, "应有 1 个块被恢复");
     }
 
@@ -246,7 +253,8 @@ mod backup_roundtrip_tests {
 
         let backend = PaxBackend::try_new().unwrap();
         let primary_dyn: Arc<dyn StorageBackend> = Arc::new(backend);
-        let backup_persistence = Arc::new(LocalFileBlockPersistence::new(backup_tmp.path()).unwrap());
+        let backup_persistence =
+            Arc::new(LocalFileBlockPersistence::new(backup_tmp.path()).unwrap());
         let _ = primary_tmp; // primary 目录未用（无表）
         let manager = BackupManager::new(primary_dyn, backup_persistence);
 

@@ -30,4 +30,18 @@ impl super::PksEngine {
         })?;
         Ok(result)
     }
+
+    /// ptr 感知变体（P1-S1）：返回 (key, format, payload, record_ptr)。
+    /// record_ptr 是扫描时刻的版本号，供 rotate 清理做 offset re-check。
+    /// 调用契约同 [`Self::scan_raw_fmt_direct`]。
+    pub fn scan_raw_fmt_direct_with_ptr(
+        &self,
+        ns_name: &str,
+    ) -> EngineResult<Vec<(i64, u8, Vec<u8>, u64)>> {
+        let mut result = Vec::new();
+        self.scan_direct_foreach_ptr(ns_name, |key, fmt, data, ptr| {
+            result.push((key, fmt, data.to_vec(), ptr));
+        })?;
+        Ok(result)
+    }
 }

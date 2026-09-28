@@ -1,7 +1,7 @@
 //! 行形态归一辅助（自 scan_impl.rs 1:1 下沉）：Decimal/F64 列 buffer 归一。
 
-use super::*;
 pub(super) use super::PaxTable;
+use super::*;
 impl super::PaxTable {
     /// plan28：Decimal 列的 buffer 行形态归一。
     ///
@@ -74,9 +74,7 @@ impl super::PaxTable {
                 other => {
                     if let Some(v) = other
                         .as_str()
-                        .and_then(|s| {
-                            pks_common::decimal::parse_decimal_to_i128(s, scale)
-                        })
+                        .and_then(|s| pks_common::decimal::parse_decimal_to_i128(s, scale))
                     {
                         *other = CompactValue::Decimal128(v, scale);
                     }

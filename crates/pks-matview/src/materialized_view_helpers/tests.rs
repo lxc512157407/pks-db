@@ -381,3 +381,4 @@ fn test_agg_fn_variants() {
     assert!(matches!(AggFn::Count, AggFn::Count));
     assert!(matches!(AggFn::Sum, AggFn::Sum));
     assert!(matches!(AggFn::Avg, AggFn::Avg));
+}

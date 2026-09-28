@@ -1,19 +1,17 @@
 use super::*;
-use crate::protocol::operation::DsqpOperation;
 use crate::protocol::DsqpRequest;
+use crate::protocol::operation::DsqpOperation;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 fn executor() -> DsqpExecutor {
-    let storage = Arc::new(
-        pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
-    );
+    let storage = Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
     // Plan 23 S23.0：fail-closed——无 Authorizer 拒 DML，测试注入默认 RBAC
     let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
-        crate::auth::rbac::RbacAuthorizer::new(Arc::new(
-            crate::auth::rbac::RoleRegistry::default(),
-        )),
+        crate::auth::rbac::RbacAuthorizer::new(
+            Arc::new(crate::auth::rbac::RoleRegistry::default()),
+        ),
     ));
     // 建表：id PK + name
     e.entity_graph.insert(
@@ -36,7 +34,9 @@ fn executor() -> DsqpExecutor {
             ..Default::default()
         },
     );
-    let _ = e.storage.create_table(&e.entity_graph.get("users").unwrap());
+    let _ = e
+        .storage
+        .create_table(&e.entity_graph.get("users").unwrap());
     e
 }
 
@@ -105,12 +105,7 @@ fn insert_select_update_delete_full_cycle() {
         assert!(resp.error.is_none(), "{:?}", resp.error);
 
         // Select
-        let r = req_f(
-            DsqpOperation::Select,
-            "users",
-            json!({}),
-            filter_id(1),
-        );
+        let r = req_f(DsqpOperation::Select, "users", json!({}), filter_id(1));
         let resp = e.execute(&r).expect("select");
         assert!(resp.error.is_none());
         assert!(!resp.data.is_empty(), "能查回刚插入的行");
@@ -126,22 +121,12 @@ fn insert_select_update_delete_full_cycle() {
         assert!(resp.error.is_none(), "{:?}", resp.error);
 
         // Delete
-        let r = req_f(
-            DsqpOperation::Delete,
-            "users",
-            json!({}),
-            filter_id(1),
-        );
+        let r = req_f(DsqpOperation::Delete, "users", json!({}), filter_id(1));
         let resp = e.execute(&r).expect("delete");
         assert!(resp.error.is_none(), "{:?}", resp.error);
 
         // 删后查空
-        let r = req_f(
-            DsqpOperation::Select,
-            "users",
-            json!({}),
-            filter_id(1),
-        );
+        let r = req_f(DsqpOperation::Select, "users", json!({}), filter_id(1));
         let resp = e.execute(&r).expect("select after delete");
         assert!(resp.data.is_empty(), "删除后不可见");
     })
@@ -184,12 +169,7 @@ fn idempotency_key_replays_first_response() {
         assert!(resp2.error.is_none(), "幂等回放不报错");
 
         // 二次 body 不应生效（表里只有 id=5）
-        let r3 = req_f(
-            DsqpOperation::Select,
-            "users",
-            json!({}),
-            filter_id(6),
-        );
+        let r3 = req_f(DsqpOperation::Select, "users", json!({}), filter_id(6));
         let resp3 = e.execute(&r3).expect("select id6");
         assert!(resp3.data.is_empty(), "幂等重放不执行第二次插入");
     })
@@ -208,12 +188,7 @@ fn dry_run_returns_validation_without_side_effect() {
         let resp = e.execute(&r).expect("dry run");
         let _ = resp;
         // dry_run 不落盘
-        let r2 = req_f(
-            DsqpOperation::Select,
-            "users",
-            json!({}),
-            filter_id(77),
-        );
+        let r2 = req_f(DsqpOperation::Select, "users", json!({}), filter_id(77));
         let resp2 = e.execute(&r2).expect("select");
         assert!(resp2.data.is_empty(), "dry_run 不产生副作用");
     })

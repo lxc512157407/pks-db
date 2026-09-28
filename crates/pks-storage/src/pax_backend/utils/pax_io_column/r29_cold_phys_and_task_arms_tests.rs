@@ -2,8 +2,8 @@
 
 #[cfg(test)]
 use super::*;
-use crate::columnar_store::types::TypedColumn;
 use crate::columnar_store::ColumnBlock;
+use crate::columnar_store::types::TypedColumn;
 use std::sync::Arc;
 
 fn region_bytes(payload: &[u8]) -> Vec<u8> {

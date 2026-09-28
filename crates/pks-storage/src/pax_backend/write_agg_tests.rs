@@ -106,9 +106,30 @@ mod write_tests {
     #[test]
     fn build_block_from_values_with_nulls() {
         let rows: Vec<(i64, Vec<serde_json::Value>)> = vec![
-            (1, vec![json!(1), json!(10), json!(0.5), json!("a"), json!(true)]),
-            (2, vec![json!(2), serde_json::Value::Null, json!(1.5), json!("b"), json!(false)]),
-            (3, vec![json!(3), json!(30), serde_json::Value::Null, json!("c"), json!(true)]),
+            (
+                1,
+                vec![json!(1), json!(10), json!(0.5), json!("a"), json!(true)],
+            ),
+            (
+                2,
+                vec![
+                    json!(2),
+                    serde_json::Value::Null,
+                    json!(1.5),
+                    json!("b"),
+                    json!(false),
+                ],
+            ),
+            (
+                3,
+                vec![
+                    json!(3),
+                    json!(30),
+                    serde_json::Value::Null,
+                    json!("c"),
+                    json!(true),
+                ],
+            ),
         ];
         let names = vec![
             "id".to_string(),
@@ -140,8 +161,18 @@ mod write_tests {
     #[test]
     fn build_block_json_date_string_not_zeroed() {
         let rows: Vec<(i64, Vec<serde_json::Value>)> = vec![
-            (1, vec![json!("2013-06-15"), json!("00:18:11"), json!("2013-06-15 00:18:11")]),
-            (2, vec![json!("1970-01-01"), json!("23:59:59"), json!("not-a-date")]),
+            (
+                1,
+                vec![
+                    json!("2013-06-15"),
+                    json!("00:18:11"),
+                    json!("2013-06-15 00:18:11"),
+                ],
+            ),
+            (
+                2,
+                vec![json!("1970-01-01"), json!("23:59:59"), json!("not-a-date")],
+            ),
         ];
         let names = vec!["d".to_string(), "t".to_string(), "ts".to_string()];
         let types = vec![FieldType::Date, FieldType::Time, FieldType::Timestamp];
@@ -170,8 +201,14 @@ mod write_tests {
     #[test]
     fn build_block_compact_first_row_wins() {
         let rows: Vec<(i64, Vec<CompactValue>)> = vec![
-            (1, vec![CompactValue::I64(1), CompactValue::String("x".to_string())]),
-            (2, vec![CompactValue::I64(2), CompactValue::String("y".to_string())]),
+            (
+                1,
+                vec![CompactValue::I64(1), CompactValue::String("x".to_string())],
+            ),
+            (
+                2,
+                vec![CompactValue::I64(2), CompactValue::String("y".to_string())],
+            ),
         ];
         let names = vec!["id".to_string(), "v".to_string()];
         // field_types 空 → 推断模式
@@ -193,9 +230,7 @@ mod write_tests {
     /// build_block_from_raw_v2/v3：经 serialize_row_v2 / encode_v3 序列化的字节重建块
     #[test]
     fn build_block_from_raw_v2_and_v3() {
-        use pks_bitcask::bitcask_backend::serialize::{
-            deserialize_row_shared, serialize_row_safe,
-        };
+        use pks_bitcask::bitcask_backend::serialize::{deserialize_row_shared, serialize_row_safe};
 
         let names = vec!["id".to_string(), "v".to_string()];
         let types = vec![FieldType::I64, FieldType::String];
@@ -203,6 +238,7 @@ mod write_tests {
             key: 1,
             field_names: Arc::new(names.clone()),
             values: vec![CompactValue::I64(1), CompactValue::String("x".to_string())].into(),
+            system_values: std::collections::HashMap::new(),
         };
 
         // schema_available=true → V3 格式（schema 表写路径）
@@ -323,11 +359,34 @@ mod mixed_type_write_tests {
         EntityDef {
             table_name: table.to_string(),
             fields: vec![
-                FieldDef { name: "d".to_string(), field_type: FieldType::Date, ..Default::default() },
-                FieldDef { name: "ts".to_string(), field_type: FieldType::Timestamp, ..Default::default() },
-                FieldDef { name: "dec".to_string(), field_type: FieldType::Decimal { precision: 10, scale: 2 }, ..Default::default() },
-                FieldDef { name: "j".to_string(), field_type: FieldType::Json, ..Default::default() },
-                FieldDef { name: "b".to_string(), field_type: FieldType::Bytes, ..Default::default() },
+                FieldDef {
+                    name: "d".to_string(),
+                    field_type: FieldType::Date,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "ts".to_string(),
+                    field_type: FieldType::Timestamp,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "dec".to_string(),
+                    field_type: FieldType::Decimal {
+                        precision: 10,
+                        scale: 2,
+                    },
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "j".to_string(),
+                    field_type: FieldType::Json,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "b".to_string(),
+                    field_type: FieldType::Bytes,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         }
@@ -392,24 +451,30 @@ mod mixed_type_write_tests {
         let rows: Vec<PksRow> = (0..3)
             .map(|i| PksRow {
                 key: i,
-                field_names: Arc::new(vec!["d".into(), "ts".into(), "dec".into(), "j".into(), "b".into()]),
+                field_names: Arc::new(vec![
+                    "d".into(),
+                    "ts".into(),
+                    "dec".into(),
+                    "j".into(),
+                    "b".into(),
+                ]),
                 values: vec![
                     CompactValue::String("2019-01-02".to_string()),
                     CompactValue::String("2019-01-02 00:00:00".to_string()),
                     CompactValue::String("10.00".to_string()),
                     CompactValue::Json(json!({"x": i})),
                     CompactValue::String("data".to_string()),
-                ].into(),
+                ]
+                .into(),
+                system_values: HashMap::new(),
             })
             .collect();
         let e = mixed_entity("row_mixed");
         let names: Vec<String> = e.fields.iter().map(|f| f.name.clone()).collect();
         let types: Vec<FieldType> = e.fields.iter().map(|f| f.field_type.clone()).collect();
 
-        let compact_rows: Vec<(i64, Vec<CompactValue>)> = rows
-            .iter()
-            .map(|r| (r.key, r.values.to_vec()))
-            .collect();
+        let compact_rows: Vec<(i64, Vec<CompactValue>)> =
+            rows.iter().map(|r| (r.key, r.values.to_vec())).collect();
         let block = PaxTable::build_block_only(compact_rows, &names, &types);
         assert_eq!(block.row_count, 3);
     }
@@ -452,10 +517,7 @@ mod table_scan_tests {
         let t = table_with_rows(8);
         let mut filters = HashMap::new();
         filters.insert("score".to_string(), json!(4)); // i=4 → score 4
-        let rows = t.scan_filtered_projected(
-            &filters,
-            &["id".to_string(), "score".to_string()],
-        );
+        let rows = t.scan_filtered_projected(&filters, &["id".to_string(), "score".to_string()]);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].key, 4);
         assert_eq!(rows[0].values.len(), 2);

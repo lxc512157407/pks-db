@@ -3,8 +3,8 @@
 //! temporal 字符串字面量转换、Decimal 字符串解析、Bool 混合列。
 
 use super::*;
-use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use crate::columnar_store::ColumnValue;
+use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use pks_common::value::CompactValue;
 use std::collections::HashMap;
 
@@ -45,11 +45,7 @@ fn f64_slow_path_widens_i64_u64_and_nulls() {
         (3, cvs(vec![CompactValue::Null])),
         (4, cvs(vec![CompactValue::I64(-5)])),
     ]);
-    let block = PaxTable::build_block_generic(
-        &rows,
-        &["f".to_string()],
-        &[FieldType::F64],
-    );
+    let block = PaxTable::build_block_generic(&rows, &["f".to_string()], &[FieldType::F64]);
     let col = &block.columns[0];
     assert_eq!(col.row_count, 4);
     assert!(col.null_bitmap[2], "Null 行标记");
@@ -70,11 +66,7 @@ fn i64_slow_path_widens_u64_marks_junk_null() {
         (3, cvs(vec![CompactValue::I64(7)])),
         (4, cvs(vec![CompactValue::Null])),
     ]);
-    let block = PaxTable::build_block_generic(
-        &rows,
-        &["i".to_string()],
-        &[FieldType::I64],
-    );
+    let block = PaxTable::build_block_generic(&rows, &["i".to_string()], &[FieldType::I64]);
     let col = &block.columns[0];
     assert_eq!(col.row_count, 4);
     assert!(!col.null_bitmap[0], "U64 宽化入列（TPCH B 轮实锤语义）");
@@ -88,16 +80,15 @@ fn i64_slow_path_widens_u64_marks_junk_null() {
 #[test]
 fn temporal_string_literals_convert_to_epoch() {
     let rows = rows_of(vec![
-        (1, cvs(vec![CompactValue::SmallStr(
-            pks_common::value::SmallStr::new("2019-01-02").unwrap(),
-        )])),
+        (
+            1,
+            cvs(vec![CompactValue::SmallStr(
+                pks_common::value::SmallStr::new("2019-01-02").unwrap(),
+            )]),
+        ),
         (2, cvs(vec![CompactValue::Null])),
     ]);
-    let block = PaxTable::build_block_generic(
-        &rows,
-        &["d".to_string()],
-        &[FieldType::Date],
-    );
+    let block = PaxTable::build_block_generic(&rows, &["d".to_string()], &[FieldType::Date]);
     let col = &block.columns[0];
     assert!(!col.null_bitmap[0], "日期字符串转换成功");
     assert!(col.null_bitmap[1]);
@@ -113,7 +104,10 @@ fn decimal_strings_parse_to_scaled_i128() {
     let block = PaxTable::build_block_generic(
         &rows,
         &["dec".to_string()],
-        &[FieldType::Decimal { precision: 10, scale: 2 }],
+        &[FieldType::Decimal {
+            precision: 10,
+            scale: 2,
+        }],
     );
     let col = &block.columns[0];
     assert_eq!(col.row_count, 2);
@@ -136,11 +130,7 @@ fn bool_mixed_column_marks_junk_null() {
         (3, cvs(vec![CompactValue::Null])),
         (4, cvs(vec![CompactValue::I64(1)])),
     ]);
-    let block = PaxTable::build_block_generic(
-        &rows,
-        &["b".to_string()],
-        &[FieldType::Bool],
-    );
+    let block = PaxTable::build_block_generic(&rows, &["b".to_string()], &[FieldType::Bool]);
     let col = &block.columns[0];
     assert!(!col.null_bitmap[0] && !col.null_bitmap[1]);
     assert!(col.null_bitmap[2], "Null 标记");

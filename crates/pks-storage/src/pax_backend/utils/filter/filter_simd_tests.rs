@@ -1,12 +1,12 @@
 //! utils/filter.rs 补测（5.96%→）：SIMD i64 过滤全算子 + key range 提取 + FilterOp 解析
 
 mod filter_simd_tests {
+    use crate::columnar_store::block::ColumnBlock;
     use crate::columnar_store::types::ColumnValue;
     use crate::pax_backend::utils::filter::{
-        column_value_to_f64, extract_key_range, parse_filter_op, simd_cmp_i64, simd_filter_i64,
-        simd_filter_i64_eq, SimdCmp,
+        SimdCmp, column_value_to_f64, extract_key_range, parse_filter_op, simd_cmp_i64,
+        simd_filter_i64, simd_filter_i64_eq,
     };
-    use crate::columnar_store::block::ColumnBlock;
 
     fn col(vals: &[i64]) -> ColumnBlock {
         let v: Vec<ColumnValue> = vals.iter().map(|&x| ColumnValue::I64(x)).collect();
@@ -102,6 +102,10 @@ mod filter_simd_tests {
     fn value_to_f64() {
         assert_eq!(column_value_to_f64(&ColumnValue::I64(3)), 3.0);
         assert_eq!(column_value_to_f64(&ColumnValue::F64(2.5)), 2.5);
-        assert_eq!(column_value_to_f64(&ColumnValue::Null), 0.0, "Null → 0 保守");
+        assert_eq!(
+            column_value_to_f64(&ColumnValue::Null),
+            0.0,
+            "Null → 0 保守"
+        );
     }
 }

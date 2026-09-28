@@ -11,13 +11,13 @@
 //!       注释显式说明不变式，不利于后续审计。
 //! 修复方向：为每个 unsafe 块添加 SAFETY 注释，或改用 get() 让编译器推导。
 
-use pks_common::entity::FieldType;
-use pks_bitcask::bloom::FieldBloomFilters;
 use crate::columnar_store::BLOCK_SIZE;
 use crate::columnar_store::types::{ColumnValue, TypedColumn, VarLenBuffer};
 use crate::columnar_store::zone_map::ZoneMap;
-use crate::pax_parallel::adaptive_threshold;
 use crate::pax_backend::sharded_key_index::ShardedKeyIndex;
+use crate::pax_parallel::adaptive_threshold;
+use pks_bitcask::bloom::FieldBloomFilters;
+use pks_common::entity::FieldType;
 use pks_common::value::CompactValue;
 use rayon::prelude::*;
 use serde_json::Value;
@@ -122,28 +122,27 @@ mod gen_cols_temporal;
 // raw 字节路径 + 累加器/finalize
 mod raw_build;
 // 解码族：快路径 / 慢路径 / 字符串慢路径
-mod fast_decode;
 mod decode_slow;
 mod decode_str;
+mod fast_decode;
 // 写缓冲与重聚簇
 mod write_buffer;
 
 // 层级修正：拆分后子模块的 super 少一层，re-export 父模块符号
 pub(super) use super::PaxTable;
-pub(super) use super::pax_blocks;
 pub(super) use super::TypedColumnSlice;
+pub(super) use super::pax_blocks;
 pub(super) use value_columns::*;
 pub(super) use value_columns_str::*;
 
-
 #[cfg(test)]
-mod pax_write_buffer_tests;
+mod pax_recluster_with_key_tests;
 #[cfg(test)]
 mod pax_write_block_build_tests;
 #[cfg(test)]
-mod pax_write_d9_typed_column_tests;
+mod pax_write_buffer_tests;
 #[cfg(test)]
-mod pax_recluster_with_key_tests;
+mod pax_write_d9_typed_column_tests;
 #[cfg(test)]
 mod pax_write_deep_value_column_tests;
 #[cfg(test)]

@@ -369,7 +369,7 @@ mod link_identity_write_through_tests {
                     .iter()
                     .map(|n| CompactValue::String(values[n].as_str().unwrap_or_default().to_string()))
                     .collect::<SmallVec<[CompactValue; 8]>>(),
-            };
+             system_values: std::collections::HashMap::new()};
             self.tables.write().unwrap().entry(table.to_string()).or_default().insert(key, row);
             Ok(())
         }

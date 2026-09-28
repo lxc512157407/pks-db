@@ -5,21 +5,23 @@
 use super::super::pax_io::{
     CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING, ENC_TAG_V4_DICT,
     ENC_TAG_V4_FIXED, ENC_TAG_V4_VAR, ENC_TAG_V5_FORBP, PHYS_BOOL, PHYS_BYTES, PHYS_DATE,
-    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I32, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I64,
-    PHYS_IPV4, PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME,
-    PHYS_TIMESTAMP, PHYS_U32, PHYS_U64, PHYS_U8, PHYS_U16, PHYS_UUID,
+    PHYS_DEC128, PHYS_F32, PHYS_F64, PHYS_I4, PHYS_I8, PHYS_I16, PHYS_I32, PHYS_I64, PHYS_IPV4,
+    PHYS_IPV6, PHYS_JSON, PHYS_MAC, PHYS_POINT, PHYS_RECT, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP,
+    PHYS_U8, PHYS_U16, PHYS_U32, PHYS_U64, PHYS_UUID,
 };
 use super::super::pax_io_read::{read_deleted_from_slice, read_keys_from_slice};
+use super::helpers::{
+    eof, read_u32_from, read_u64_from, require_len, take_byte, take_slice, with_zstd_decompressor,
+};
+use super::skip::skip_column_block_from_slice;
+use super::v4::{read_v4_dict_column, read_v4_fixed_column, read_v4_var_column};
+use super::v5::read_v5_forbp_column;
 use crate::column_chunk_secure::open_column_chunk_if_secure;
 use crate::columnar_store::types::TypedColumn;
 use crate::columnar_store::{ColumnBlock, ColumnValue, Encoding};
 use crate::pax_backend::pax_blocks::PaxBlock;
 use crate::zone_map::ZoneMap;
 use std::io::{self};
-use super::v4::{read_v4_dict_column, read_v4_fixed_column, read_v4_var_column};
-use super::v5::read_v5_forbp_column;
-use super::helpers::{eof, read_u32_from, read_u64_from, require_len, take_byte, take_slice, with_zstd_decompressor};
-use super::skip::skip_column_block_from_slice;
 
 /// 读块（块内串行，逐列整帧解析）。
 /// `projected: Some(&[col_idx])` 只解投影列，非投影列 `skip_column_block_from_slice`
@@ -39,7 +41,10 @@ pub fn read_pax_block_parallel(
         ));
     }
     if row_count == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "row_count 0 is not a valid block"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "row_count 0 is not a valid block",
+        ));
     }
 
     let keys = read_keys_from_slice(data, &mut pos, row_count)?;
@@ -150,7 +155,11 @@ pub(crate) fn bitmap_to_nulls(bitmap: &[u8], n: usize) -> Vec<bool> {
             break;
         }
         let hi = (lo + 8).min(n);
-        let bits = b & if hi - lo == 8 { 0xFF } else { (1u16 << (hi - lo)) as u8 - 1 };
+        let bits = b & if hi - lo == 8 {
+            0xFF
+        } else {
+            (1u16 << (hi - lo)) as u8 - 1
+        };
         for k in 0..(hi - lo) {
             out.push((bits >> k) & 1 == 1);
         }
@@ -164,14 +173,22 @@ pub(crate) fn bitmap_to_nulls(bitmap: &[u8], n: usize) -> Vec<bool> {
 /// FieldType 穿透——与老路径 Decimal128 读回占位 scale=0 同语义）。
 /// 复杂度来自 10+ 种物理变体的逐宽度构造分支。
 #[allow(clippy::cognitive_complexity)]
-pub(crate) fn fixed_raw_to_typed(phys: u8, width: u8, raw: &[u8], n: usize) -> io::Result<TypedColumn> {
+pub(crate) fn fixed_raw_to_typed(
+    phys: u8,
+    width: u8,
+    raw: &[u8],
+    n: usize,
+) -> io::Result<TypedColumn> {
     let expect = n
         .checked_mul(width as usize)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "v4 width overflow"))?;
     if raw.len() != expect {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("v4 data size mismatch: expected {expect}, got {}", raw.len()),
+            format!(
+                "v4 data size mismatch: expected {expect}, got {}",
+                raw.len()
+            ),
         ));
     }
     let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
@@ -180,49 +197,63 @@ pub(crate) fn fixed_raw_to_typed(phys: u8, width: u8, raw: &[u8], n: usize) -> i
         PHYS_I64 if width == 8 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(8) {
-                v.push(i64::from_le_bytes(c.try_into().map_err(|_| bad("v4 I64 chunk"))?));
+                v.push(i64::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 I64 chunk"))?,
+                ));
             }
             Ok(TypedColumn::I64(std::sync::Arc::new(v)))
         }
         PHYS_F64 if width == 8 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(8) {
-                v.push(f64::from_le_bytes(c.try_into().map_err(|_| bad("v4 F64 chunk"))?));
+                v.push(f64::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 F64 chunk"))?,
+                ));
             }
             Ok(TypedColumn::F64(std::sync::Arc::new(v)))
         }
         PHYS_I32 if width == 4 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(4) {
-                v.push(i32::from_le_bytes(c.try_into().map_err(|_| bad("v4 I32 chunk"))?));
+                v.push(i32::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 I32 chunk"))?,
+                ));
             }
             Ok(TypedColumn::I32(std::sync::Arc::new(v)))
         }
         PHYS_U64 if width == 8 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(8) {
-                v.push(u64::from_le_bytes(c.try_into().map_err(|_| bad("v4 U64 chunk"))?));
+                v.push(u64::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 U64 chunk"))?,
+                ));
             }
             Ok(TypedColumn::U64(std::sync::Arc::new(v)))
         }
         PHYS_U32 if width == 4 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(4) {
-                v.push(u32::from_le_bytes(c.try_into().map_err(|_| bad("v4 U32 chunk"))?));
+                v.push(u32::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 U32 chunk"))?,
+                ));
             }
             Ok(TypedColumn::U32(v))
         }
         PHYS_DATE if width == 4 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(4) {
-                v.push(i32::from_le_bytes(c.try_into().map_err(|_| bad("v4 Date chunk"))?));
+                v.push(i32::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 Date chunk"))?,
+                ));
             }
             Ok(TypedColumn::Date(std::sync::Arc::new(v)))
         }
         PHYS_TIME | PHYS_TIMESTAMP if width == 8 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(8) {
-                v.push(i64::from_le_bytes(c.try_into().map_err(|_| bad("v4 Time chunk"))?));
+                v.push(i64::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 Time chunk"))?,
+                ));
             }
             if phys == PHYS_TIME {
                 Ok(TypedColumn::Time(std::sync::Arc::new(v)))
@@ -255,9 +286,9 @@ pub(crate) fn fixed_raw_to_typed(phys: u8, width: u8, raw: &[u8], n: usize) -> i
             if let Some(odd) = pending {
                 buf.push((odd << 4) as u8 & 0xF0);
             }
-            Ok(TypedColumn::I4(pks_common::columnar_types::I4Buffer::from_packed(
-                buf, n,
-            )))
+            Ok(TypedColumn::I4(
+                pks_common::columnar_types::I4Buffer::from_packed(buf, n),
+            ))
         }
         PHYS_I8 if width == 1 => {
             let mut v = Vec::with_capacity(n);
@@ -269,7 +300,9 @@ pub(crate) fn fixed_raw_to_typed(phys: u8, width: u8, raw: &[u8], n: usize) -> i
         PHYS_I16 if width == 2 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(2) {
-                v.push(i16::from_le_bytes(c.try_into().map_err(|_| bad("v4 I16 chunk"))?));
+                v.push(i16::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 I16 chunk"))?,
+                ));
             }
             Ok(TypedColumn::I16(v))
         }
@@ -277,42 +310,54 @@ pub(crate) fn fixed_raw_to_typed(phys: u8, width: u8, raw: &[u8], n: usize) -> i
         PHYS_U16 if width == 2 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(2) {
-                v.push(u16::from_le_bytes(c.try_into().map_err(|_| bad("v4 U16 chunk"))?));
+                v.push(u16::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 U16 chunk"))?,
+                ));
             }
             Ok(TypedColumn::U16(v))
         }
         PHYS_F32 if width == 4 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(4) {
-                v.push(f32::from_le_bytes(c.try_into().map_err(|_| bad("v4 F32 chunk"))?));
+                v.push(f32::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 F32 chunk"))?,
+                ));
             }
             Ok(TypedColumn::F32(v))
         }
         PHYS_UUID if width == 16 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(16) {
-                v.push(u128::from_le_bytes(c.try_into().map_err(|_| bad("v4 UUID chunk"))?));
+                v.push(u128::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 UUID chunk"))?,
+                ));
             }
             Ok(TypedColumn::Uuid(v))
         }
         PHYS_IPV4 if width == 4 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(4) {
-                v.push(u32::from_le_bytes(c.try_into().map_err(|_| bad("v4 IPv4 chunk"))?));
+                v.push(u32::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 IPv4 chunk"))?,
+                ));
             }
             Ok(TypedColumn::IPv4(v))
         }
         PHYS_IPV6 if width == 16 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(16) {
-                v.push(u128::from_le_bytes(c.try_into().map_err(|_| bad("v4 IPv6 chunk"))?));
+                v.push(u128::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 IPv6 chunk"))?,
+                ));
             }
             Ok(TypedColumn::IPv6(v))
         }
         PHYS_MAC if width == 8 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(8) {
-                v.push(u64::from_le_bytes(c.try_into().map_err(|_| bad("v4 MacAddr chunk"))?));
+                v.push(u64::from_le_bytes(
+                    c.try_into().map_err(|_| bad("v4 MacAddr chunk"))?,
+                ));
             }
             Ok(TypedColumn::MacAddr(v))
         }
@@ -331,9 +376,12 @@ pub(crate) fn fixed_raw_to_typed(phys: u8, width: u8, raw: &[u8], n: usize) -> i
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(32) {
                 let xmin = f64::from_le_bytes(c[0..8].try_into().map_err(|_| bad("v4 Rect xmin"))?);
-                let ymin = f64::from_le_bytes(c[8..16].try_into().map_err(|_| bad("v4 Rect ymin"))?);
-                let xmax = f64::from_le_bytes(c[16..24].try_into().map_err(|_| bad("v4 Rect xmax"))?);
-                let ymax = f64::from_le_bytes(c[24..32].try_into().map_err(|_| bad("v4 Rect ymax"))?);
+                let ymin =
+                    f64::from_le_bytes(c[8..16].try_into().map_err(|_| bad("v4 Rect ymin"))?);
+                let xmax =
+                    f64::from_le_bytes(c[16..24].try_into().map_err(|_| bad("v4 Rect xmax"))?);
+                let ymax =
+                    f64::from_le_bytes(c[24..32].try_into().map_err(|_| bad("v4 Rect ymax"))?);
                 v.push([xmin, ymin, xmax, ymax]);
             }
             Ok(TypedColumn::Rect(v))

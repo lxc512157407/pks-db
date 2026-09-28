@@ -177,6 +177,10 @@ impl PksDb {
     /// 恢复行为完全对等（此前 open_with_config 完全缺失恢复 → 表丢失、AUTO_ID 归零覆盖既有数据）。
     pub(crate) fn recover_from_disk(&self) -> PksResult<()> {
         // F9: load_vector_stores 内部失败现已记录日志，不阻塞启动
+        // ⚠️ 已知一致性局限（AI 原生 Code Review 记录）：`.pksv` 仅在显式 flush/shutdown
+        // 落盘，不在 commit 链路内；崩溃未 flush 时向量会与已提交行不一致（丢失/陈旧）。
+        // 根本修复需 `$vector` 随行持久化（耐久写路径 values_to_compact 只投影 schema
+        // 字段，`$vector` 非 schema 列 → 当前不落盘），属存储层改动，单独立项。
         #[cfg(feature = "vector-search")]
         vector_persist::load_vector_stores(&self.persist_dir, &self.executor);
         // BATCH-42-🔴-1：学习态恢复（宪法红线 4；失败保持冷启动不阻塞启动）
@@ -251,6 +255,14 @@ impl PksDb {
                 crate::error::PksError::IoError(format!("failed to persist auto_id.dat: {}", e))
             })?;
         }
+        // AI 原生一致性修复：全文（BM25）索引纯内存、零持久化，重启后静默为空 →
+        // `SELECT ... WHERE text MATCH 'x'` 全表漏召回（用户无感的数据丢失）。
+        // 文本列是 schema 字段（耐久行里有值），故可在此以耐久行为权威真值重建。
+        // 必须置于 entity_graph 加载 + 各表 storage 注册之后，否则为空表清单空转。
+        self.executor.rebuild_text_indexes_on_recover();
+        // 选项 A 终态：向量随行耐久落盘于 Row.system_values，重启后从耐久行重建 HNSW。
+        // `.pksv` 不再是正确性依赖，仅作可选检查点加速（见 docs/design/vector-durability.md）。
+        self.executor.rebuild_vector_indexes_on_recover();
         Ok(())
     }
 

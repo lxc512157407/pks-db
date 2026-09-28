@@ -37,8 +37,7 @@ fn cluster_buffer_cap_rejects_overflow() {
     let pax_path = dir.join("cap.pax");
     let entity = cluster_entity();
     let mut w =
-        PaxStreamTableWriter::create(&pax_path, &entity, 8, CompressionAlgo::Lz4, false)
-            .unwrap();
+        PaxStreamTableWriter::create(&pax_path, &entity, 8, CompressionAlgo::Lz4, false).unwrap();
     let row = |k: i64| serde_json::json!({"pk": k, "v": k});
     w.push_row(1, row(1)).unwrap();
     w.push_row(2, row(2)).unwrap();

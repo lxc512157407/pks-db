@@ -17,22 +17,26 @@ use crate::zone_map::ZoneMap;
 use pks_common::column_value::ColumnValue;
 use pks_common::storage_backend::VarLenBuffer;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::super::pax_io::PHYS_STR as PHYS_STR_LOCAL;
-use super::codec::{nested_depth, try_fsst_raw, try_list_raw, try_struct_raw, try_vector_raw};
-use super::lanes::{try_zstd_var, v5_lane_record, VAR_ZSTD_ENABLED, VAR_ZSTD_LOCK};
-use super::xor::try_float_xor_raw;
 use super::super::pax_io::{
-    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw, PAX_MAGIC, PHYS_DATE, PHYS_I32,
-    PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    PAX_MAGIC, PHYS_DATE, PHYS_I32, PHYS_I64, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    try_dict_raw, try_forbp_raw, typed_fixed_raw, typed_var_raw,
 };
 use super::super::pax_io_column::{bitmap_to_nulls, fixed_raw_to_typed};
 use super::super::pax_io_read::read_keys_from_slice;
-use super::{ENC_V5_DICT, ENC_V5_FIXED, ENC_V5_FLOAT_XOR, ENC_V5_FORBP, ENC_V5_FSST, ENC_V5_LIST, ENC_V5_STRUCT, ENC_V5_VAR, ENC_V5_VECTOR, FLAG_HAS_VALIDITY, FLAG_VAR_ZSTD, NESTED_MAX_DEPTH, PHYS_NESTED};
-use super::xor::float_bits;
+use super::codec::{nested_depth, try_fsst_raw, try_list_raw, try_struct_raw, try_vector_raw};
 use super::encode_aux::{rebuild_dict_v5, varint_offsets, write_zone_map_v5};
+use super::lanes::{VAR_ZSTD_ENABLED, VAR_ZSTD_LOCK, try_zstd_var, v5_lane_record};
+use super::xor::float_bits;
+use super::xor::try_float_xor_raw;
+use super::{
+    ENC_V5_DICT, ENC_V5_FIXED, ENC_V5_FLOAT_XOR, ENC_V5_FORBP, ENC_V5_FSST, ENC_V5_LIST,
+    ENC_V5_STRUCT, ENC_V5_VAR, ENC_V5_VECTOR, FLAG_HAS_VALIDITY, FLAG_VAR_ZSTD, NESTED_MAX_DEPTH,
+    PHYS_NESTED,
+};
 
 // ============================================================================
 // 常量（与 pks-format/constants.rs 同值——跨实现对拍由参考读侧保证；
@@ -92,13 +96,13 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
             } else {
                 (ENC_V5_FIXED, phys, width, vec![width], raw)
             }
-        } else if let Some((codebook, refs)) =
-            try_fsst_raw(&col.data, &col.null_bitmap)
-        {
+        } else if let Some((codebook, refs)) = try_fsst_raw(&col.data, &col.null_bitmap) {
             // FSST 车道（batch-2，§4.3.2）：短重复串（≤8B）符号表——码本比 dict
             // 天然小 3B（u8 计数 vs u32）+ 引用流同宽，短串场景恒优先 dict
             (ENC_V5_FSST, PHYS_STR_LOCAL, 0, codebook, refs)
-        } else if let Some((phys, codebook_v4, codes_v4)) = try_dict_raw(&col.data, &col.null_bitmap) {
+        } else if let Some((phys, codebook_v4, codes_v4)) =
+            try_dict_raw(&col.data, &col.null_bitmap)
+        {
             // v5 dict 重编：码本条目 len 收窄 u32→u8（条目 >255B 时本车道不适用），
             // 码流按 null_bitmap 重编——真实符号 1..=distinct（v4 首现序 0 起 +1），
             // null 行恒 0（v5 的 0 号保留语义；v4 靠 validity 屏蔽撞码不可延续）
@@ -106,9 +110,10 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
                 Some((enc_specific, codes_v5)) => (ENC_V5_DICT, phys, 0, enc_specific, codes_v5),
                 None => {
                     // 条目超长等不适用 → 回落 var 车道
-                    let (phys, offsets_raw, bytes_raw) = typed_var_raw(&col.data).ok_or_else(
-                        || io::Error::new(io::ErrorKind::InvalidData, "v5 var fallback failed"),
-                    )?;
+                    let (phys, offsets_raw, bytes_raw) =
+                        typed_var_raw(&col.data).ok_or_else(|| {
+                            io::Error::new(io::ErrorKind::InvalidData, "v5 var fallback failed")
+                        })?;
                     let offsets = varint_offsets(&offsets_raw, n);
                     let (bytes_c, vz) = try_zstd_var(bytes_raw);
                     var_zstd |= vz;
@@ -133,7 +138,13 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
             child.compute_zone_map();
             let mut child_frame = build_v5_frame(&child)?;
             // LIST 行级 null 恒走 validity（enc 特有已含 offsets）
-            (ENC_V5_LIST, PHYS_NESTED, 0, off_spec, std::mem::take(&mut child_frame))
+            (
+                ENC_V5_LIST,
+                PHYS_NESTED,
+                0,
+                off_spec,
+                std::mem::take(&mut child_frame),
+            )
         } else if let Some((field_names, cols)) = try_struct_raw(&col.data, &col.null_bitmap) {
             // STRUCT 嵌套帧（batch-4，§4.3.5）：enc 特有 = field_count+字段名节；
             // 数据载荷 = 各字段子帧串联（每帧 data_count 恒等由构造保证）
@@ -190,7 +201,11 @@ pub(crate) fn build_v5_frame(col: &ColumnBlock) -> io::Result<Vec<u8>> {
     };
 
     // FSST 帧强制 flags=0（null 走 0xFF 哨兵，无 validity 位图——§4.3.2）
-    let flags = if enc_tag == ENC_V5_FSST { 0 } else { flags | if var_zstd { FLAG_VAR_ZSTD } else { 0 } };
+    let flags = if enc_tag == ENC_V5_FSST {
+        0
+    } else {
+        flags | if var_zstd { FLAG_VAR_ZSTD } else { 0 }
+    };
     // 恒 has_stats=0 族（附录 D）：
     // - LIST/STRUCT（§4.3.4/4.3.5——无统计语义）
     // - POINT/RECT（32B 超 zone_map 16B——附录 D 明文）

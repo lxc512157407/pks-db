@@ -146,13 +146,25 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> PksResult<Vec<u8>
 }
 
 /// SM2 密钥交换（简化版 ECDH）
-pub fn sm2_ecdh(keypair: &Sm2KeyPair, peer_public: &EcPoint) -> [u8; 32] {
+///
+/// 🔴 invalid-curve 防御（codeview 2026-09-27 P1-X5，与 [`sm2_decrypt`] 的 🔴-1
+/// 修复同源）：`peer_public` 可能位于另一条曲线的小阶子群上——对长期私钥做错误
+/// 曲线标量乘后，共享密钥派生结果的成败即预言机信号，攻击者可经 CRT 迭代恢复
+/// 私钥（`scalar_mul_ct` 的 Montgomery ladder 对任意输入点运算、不做点验证，
+/// 常数时间只防时序、不防数学上的小阶子群约束缺失）。与解密路径一致：
+/// `is_on_curve` 对无穷远点返回 true（见 ec.rs:281），需双重检查。
+pub fn sm2_ecdh(keypair: &Sm2KeyPair, peer_public: &EcPoint) -> PksResult<[u8; 32]> {
     let curve = Sm2Curve::params();
+    if peer_public.is_infinity() || !curve.is_on_curve(peer_public) {
+        return Err(crate::error::PksError::CryptoError(
+            "SM2 ECDH 失败：对端公钥不是曲线上的有效点（invalid-curve 防御）".into(),
+        ));
+    }
     // d 是秘密长期私钥，走常量时间 Montgomery ladder，CRYPTO-001 修复
     let shared = curve.scalar_mul_ct(&keypair.private_key, peer_public);
     // 用 SM3 哈希共享点作为会话密钥
     let mut hasher = Sm3Hash::new();
     hasher.update(&shared.x.v.to_bytes_be());
     hasher.update(&shared.y.v.to_bytes_be());
-    hasher.finalize()
+    Ok(hasher.finalize())
 }

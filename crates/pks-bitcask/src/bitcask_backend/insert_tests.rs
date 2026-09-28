@@ -19,7 +19,7 @@ fn make_row(key: i64, field_names: &[&str], values: Vec<CompactValue>) -> Row {
         key,
         field_names: Arc::new(field_names.iter().map(|s| s.to_string()).collect()),
         values: values.into(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 /// 所有写路径测试的前置：注册带 id/value 字段的 schema。

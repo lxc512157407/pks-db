@@ -102,7 +102,7 @@ fn make_row(key: i64, data: &[(&str, serde_json::Value)]) -> Row {
         key,
         field_names: Arc::new(field_names),
         values: values.into(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 // ========================================================================

@@ -20,7 +20,10 @@ mod cv_roundtrip_tests {
 
     #[test]
     fn i64_roundtrip() {
-        assert_eq!(rt(ColumnValue::I64(-987654321)), ColumnValue::I64(-987654321));
+        assert_eq!(
+            rt(ColumnValue::I64(-987654321)),
+            ColumnValue::I64(-987654321)
+        );
         assert_eq!(rt(ColumnValue::I64(0)), ColumnValue::I64(0));
         assert_eq!(rt(ColumnValue::I64(i64::MIN)), ColumnValue::I64(i64::MIN));
     }
@@ -43,7 +46,10 @@ mod cv_roundtrip_tests {
             rt(ColumnValue::Str("hello 世界".to_string())),
             ColumnValue::Str("hello 世界".to_string())
         );
-        assert_eq!(rt(ColumnValue::Str(String::new())), ColumnValue::Str(String::new()));
+        assert_eq!(
+            rt(ColumnValue::Str(String::new())),
+            ColumnValue::Str(String::new())
+        );
     }
 
     /// Decimal128：unscaled 值往返保留；scale 不入字节流（由 schema 携带，

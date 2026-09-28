@@ -8,7 +8,10 @@ mod pax_io_read_err_tests {
     #[test]
     fn v3_too_small_err() {
         assert!(read_pax_block_v3_from_slice(&[], 2, None).is_err());
-        assert!(read_pax_block_v3_from_slice(&[1, 2], 2, None).is_err(), "<4 字节拒");
+        assert!(
+            read_pax_block_v3_from_slice(&[1, 2], 2, None).is_err(),
+            "<4 字节拒"
+        );
     }
 
     /// CRC 篡改 → mismatch 报错（corruption 检测）

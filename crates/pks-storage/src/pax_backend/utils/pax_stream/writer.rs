@@ -33,10 +33,10 @@ use crate::columnar_store::BLOCK_SIZE;
 use crate::pax_backend::pax_table::PaxTable;
 use pks_common::entity::EntityDef;
 
-use super::super::pax_io::{PAX_MAGIC, CompressionAlgo};
+use super::super::pax_io::{CompressionAlgo, PAX_MAGIC};
 use super::super::pax_io_v5::{write_header_v5, write_pax_block_v5};
-use super::{PAX_HEADER_SIZE, PXI_MAGIC, PXI_VERSION, PXS_MAGIC};
 use super::finish::cluster_buffer_cap;
+use super::{PAX_HEADER_SIZE, PXI_MAGIC, PXI_VERSION, PXS_MAGIC};
 
 /// 流式 .pax 表 writer。
 ///
@@ -240,7 +240,10 @@ impl PaxStreamTableWriter {
         Ok(())
     }
 
-    pub fn write_block(&mut self, block: crate::pax_backend::pax_blocks::PaxBlock) -> io::Result<()> {
+    pub fn write_block(
+        &mut self,
+        block: crate::pax_backend::pax_blocks::PaxBlock,
+    ) -> io::Result<()> {
         let offset = self.next_offset;
         let key_min = block.keys.iter().copied().min().unwrap_or(0);
         let key_max = block.keys.iter().copied().max().unwrap_or(0);
@@ -250,10 +253,10 @@ impl PaxStreamTableWriter {
         // write_idx=false 时 stats_tmp 为空组——跳过（idx 未启用）
         if self.stats_tmp.len() == self.num_columns {
             for (ci, col) in block.columns.iter().enumerate() {
-            let (nc, dc) = match &col.zone_map {
-                Some(zm) => (zm.null_count as u32, zm.distinct_count as u32),
-                None => (block.row_count as u32, 0),
-            };
+                let (nc, dc) = match &col.zone_map {
+                    Some(zm) => (zm.null_count as u32, zm.distinct_count as u32),
+                    None => (block.row_count as u32, 0),
+                };
                 self.stats_tmp[ci].write_all(&nc.to_le_bytes())?;
                 self.stats_tmp[ci].write_all(&dc.to_le_bytes())?;
             }

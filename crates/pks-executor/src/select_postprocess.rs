@@ -83,6 +83,40 @@ impl DsqpExecutor {
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
         row_to_map(row, field_list, security)
     }
+
+    /// P0-X2：为 `on_result` 列安全钩子构建 输出列 -> 源列（base column）映射。
+    ///
+    /// 列安全策略按源列注册（`allow_role(table, "salary", ..)`），结果行按输出列名
+    /// 索引。`SELECT salary` 输出键=源列 `salary`，恒等映射即可让源列策略生效；
+    /// `SELECT *` 无 fields → 返回 None（退化为按输出列名查，向后兼容）。
+    ///
+    /// 别名投影（`salary AS x`）的源列解析依赖上游 SQL 计划给出的
+    /// `输出列->源列` 关系；当 `req.fields` 携带源列名时本函数自然覆盖，携带
+    /// 别名名时由 `ColumnSecurity::filter_row` 的 `output_key_of` 回退到输出列名
+    /// （与旧行为一致，避免误把无关输出列当源列）。
+    pub(super) fn column_source_map(
+        &self,
+        req: &DsqpRequest,
+    ) -> Option<HashMap<String, String>> {
+        let fields = req.fields.get(&req.table).filter(|f| !f.is_empty())?;
+        let base_cols: Vec<String> = self
+            .get_entity(&req.table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+            .unwrap_or_default();
+        let mut map = HashMap::new();
+        for f in fields {
+            // 仅对真实基列做恒等映射；非基列（别名/表达式输出）不强行映射，
+            // 留给上游计划层或更精确的映射（避免把无关输出列误认为源列）。
+            if base_cols.iter().any(|c| c == f) {
+                map.insert(f.clone(), f.clone());
+            }
+        }
+        if map.is_empty() {
+            None
+        } else {
+            Some(map)
+        }
+    }
 }
 
 /// Row to Map helper (projection + hidden filter + sensitive mask)

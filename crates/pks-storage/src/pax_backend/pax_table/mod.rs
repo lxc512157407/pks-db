@@ -3,14 +3,14 @@
 //! PaxTable 是一张表的 PAX 存储，包含多个 PaxBlock 和写缓冲区
 
 use super::sharded_key_index::ShardedKeyIndex;
-use pks_common::entity::{EntityDef, FieldDef, FieldType};
-use pks_common::error::{PksError, PksResult};
 use crate::aeris_filter::AerisFilter;
-use crate::columnar_store::{ColumnValue, BLOCK_SIZE};
+use crate::columnar_store::{BLOCK_SIZE, ColumnValue};
 use crate::pax_double_buffer::DirtyBitmap;
 use crate::pax_incremental::BlockDirtyMap;
-use pks_common::value::{CompactValue, Row};
 use crate::tiered_store::{BlockPersistence, TieredStore};
+use pks_common::entity::{EntityDef, FieldDef, FieldType};
+use pks_common::error::{PksError, PksResult};
+use pks_common::value::{CompactValue, Row};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -60,11 +60,22 @@ pub struct PaxTable {
     /// 写代际 seq（plan46 §4.1：v5 头原子性 seq，与 idx v3 配对校验）。
     /// 每次 flush 成功 bump；v4 文件加载后从 0 起（首个 v5 flush = 1）。
     pub seq: u64,
+    /// per-key 系统列通道（AI 原生 `$vector` / `$vector_*`）。
+    ///
+    /// **不进入** `field_names` / `values` 位置数组——位置契约零冲击；逻辑
+    /// schema 字段与既有按位置读取/过滤/SELECT 代码完全不变。系统列只在此
+    /// 侧车以行主键（非 block/offset）为维度承载：块旋转/重建/重排/回收后
+    /// 仍按 key 有效，无需搬运。
+    ///
+    /// 与 bitcask 行值 envelope 的 system section（`row_codec.rs`）语义同构，
+    /// 是 PAX（列存无「非 schema 字段」落点）侧的对等载体。空表/非向量表
+    /// 恒空，字节与内存零开销。见 docs/design/vector-durability.md §6.2/§6.3。
+    pub system_values: FxHashMap<i64, HashMap<String, CompactValue>>,
 }
 
 // 层级修正：子模块 super 少一层
-pub(super) use super::utils;
 pub(super) use super::pax_blocks;
+pub(super) use super::utils;
 
 // ===== 模块拆分（2026-09-26，自原 899 行单文件按层拆出）=====
 // 构造/持久化注入
@@ -83,8 +94,8 @@ pub(crate) use table_write::*;
 #[cfg(test)]
 mod delete_row_tests;
 #[cfg(test)]
-mod update_row_tests;
+mod r25_lifecycle_and_reclaim_tests;
 #[cfg(test)]
 mod tombstone_reclaim_tests;
 #[cfg(test)]
-mod r25_lifecycle_and_reclaim_tests;
+mod update_row_tests;

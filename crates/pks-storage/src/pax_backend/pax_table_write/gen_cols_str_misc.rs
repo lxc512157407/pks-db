@@ -44,8 +44,8 @@ impl super::PaxTable {
                 }
                 CompactValue::Null => {
                     if let Some(slot) = null_bitmap.get_mut(i) {
-                    *slot = true;
-                }
+                        *slot = true;
+                    }
                     *null_count += 1;
                 }
                 CompactValue::I64(x) => as_str = Some(std::borrow::Cow::Owned(x.to_string())),
@@ -53,11 +53,11 @@ impl super::PaxTable {
                 CompactValue::F64(x) => as_str = Some(std::borrow::Cow::Owned(x.to_string())),
                 CompactValue::Bool(b) => as_str = Some(std::borrow::Cow::Owned(b.to_string())),
                 // plan28：schemaless/Str 列收到定点数 → canonical 字符串落 Str
-                CompactValue::Decimal128(v, scale) => as_str = Some(
-                    std::borrow::Cow::Owned(
+                CompactValue::Decimal128(v, scale) => {
+                    as_str = Some(std::borrow::Cow::Owned(
                         pks_common::decimal::format_decimal_i128(*v, *scale),
-                    ),
-                ),
+                    ))
+                }
                 // batch-3：Str 列收到向量 → JSON 数组文本（Display 同口径）
                 CompactValue::Vector(v) => {
                     let items: Vec<String> = v.iter().map(|f| format!("{f}")).collect();
@@ -105,13 +105,18 @@ impl super::PaxTable {
                 CompactValue::Bool(b) => buf.push(*b),
                 CompactValue::Null => {
                     if let Some(slot) = null_bitmap.get_mut(i) {
-                    *slot = true;
-                }
+                        *slot = true;
+                    }
                     *null_count += 1;
                     buf.push(false);
                 }
                 _ => buf.push(false),
             }
         }
-        (TypedColumn::Bool(std::sync::Arc::new(buf)), ColumnValue::Null, ColumnValue::Null)
-    }}
+        (
+            TypedColumn::Bool(std::sync::Arc::new(buf)),
+            ColumnValue::Null,
+            ColumnValue::Null,
+        )
+    }
+}

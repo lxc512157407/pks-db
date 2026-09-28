@@ -2,6 +2,7 @@
 
 //! PAX 持久化：文件写入、序列化、LZ4 压缩
 
+use super::consts::{CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING};
 use crate::column_chunk_secure::seal_column_chunk_if_enabled;
 use crate::columnar_store::{BLOCK_SIZE, ColumnBlock, ColumnValue};
 use crate::pax_backend::pax_blocks::PaxBlock;
@@ -9,7 +10,6 @@ use crate::zone_map::ZoneMap;
 use std::fs::File;
 use std::io::{self, BufWriter, Write as IoWrite};
 use std::path::Path;
-use super::consts::{CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING};
 
 /// 尝试把列块编码成 v4 帧（定宽/变长）。None = 不在覆盖集（罕见变体回退
 /// 老 tag 流路径）。
@@ -91,7 +91,7 @@ pub fn flush_table_to_file_with(
         write_field_names(w, field_names)?;
         for block in &table.blocks {
             #[cfg(feature = "failpoints")]
-        fail::fail_point!("pax_block_write", |_| {
+            fail::fail_point!("pax_block_write", |_| {
                 Err(std::io::Error::new(
                     std::io::ErrorKind::Other,
                     "injected pax_block_write failure",

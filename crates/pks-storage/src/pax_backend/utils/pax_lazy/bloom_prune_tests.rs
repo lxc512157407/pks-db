@@ -2,8 +2,6 @@ use super::*;
 
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
 
-
-
 /// 端到端：pax_stream 物化（idx v3 含真 bloom 位图）→ open →
 
 /// 点查剪枝——存在 key 不剪所在块 / 不存在 key 剪掉全部含可能块
@@ -11,21 +9,13 @@ use pks_common::entity::{EntityDef, FieldDef, FieldType};
 #[test]
 
 fn bloom_prune_end_to_end() {
-
     let dir = std::env::temp_dir().join(format!(
-
         "bloomprune_{:?}_{}",
-
         std::thread::current().id(),
-
         std::time::SystemTime::now()
-
             .duration_since(std::time::UNIX_EPOCH)
-
             .unwrap()
-
             .subsec_nanos()
-
     ));
 
     std::fs::create_dir_all(&dir).unwrap();
@@ -33,13 +23,11 @@ fn bloom_prune_end_to_end() {
     let path = dir.join("t.pax");
 
     let entity = EntityDef {
-
         table_name: "t".into(),
 
         cluster_by: None,
 
         fields: vec![FieldDef {
-
             name: "id".into(),
 
             field_type: FieldType::I64,
@@ -47,11 +35,9 @@ fn bloom_prune_end_to_end() {
             primary_key: true,
 
             ..Default::default()
-
         }],
 
         ..Default::default()
-
     };
 
     // 24 块 × BLOCK_SIZE(1024) 行，key = 100000.. 跨块分布
@@ -59,44 +45,27 @@ fn bloom_prune_end_to_end() {
     let n = 24 * crate::columnar_store::BLOCK_SIZE;
 
     let mut w = super::super::pax_stream::PaxStreamTableWriter::create(
-
         &path,
-
         &entity,
-
         n as u64,
-
         crate::pax_backend::utils::CompressionAlgo::Zstd,
-
         true, // write_idx——bloom 条目实生成
-
     )
-
     .expect("流创建");
 
     for i in 0..n {
-
         w.push_row(
-
             i as i64 + 100_000,
-
             serde_json::json!({ "id": i as i64 + 100_000 }),
-
         )
-
         .expect("写行");
-
     }
 
     w.finish().expect("finish");
 
-
-
     let src = LazyPaxSource::open(&path, &entity).expect("open");
 
     assert_eq!(src.num_blocks(), 24, "24 块");
-
-
 
     // 存在 key（块 9 内 ≈ offset 9000）：所在块必不被剪（bloom 无假阴性）
 
@@ -112,8 +81,6 @@ fn bloom_prune_end_to_end() {
 
     // ——3 块 key 连续 100000..124575，区间剪枝此例全含，bloom 负责块间分离
 
-
-
     // 不存在 key（区间内空洞）：所有块都不含 → 全剪（假阳性率 1% 容忍
 
     // 个别块未剪——断言至少剪掉 2 块）
@@ -124,8 +91,6 @@ fn bloom_prune_end_to_end() {
 
     assert_eq!(pruned_ghost.len(), 24, "区间外 key 全剪");
 
-
-
     // 区间内空洞 key：bloom 负责块间分离——全块不含该 key。
 
     // key 域连续无空洞（100000..124575），构造负例：不存在的整数落在
@@ -134,20 +99,14 @@ fn bloom_prune_end_to_end() {
 
     // 的块间分离由"存在 key 不剪所在块"+"区间外全剪"两断言覆盖）
 
-
-
     let _ = std::fs::remove_dir_all(&dir);
-
 }
-
-
 
 /// bloom 缺位降级：write_idx=false 无 .idx → open 走 v1/缺位 → 恒不剪枝
 
 #[test]
 
 fn bloom_absent_degrades_to_no_prune() {
-
     // 复用 end_to_end 的文件（其 idx 是 v3 带 bloom）——本测验 v1 语义：
 
     // 直接构造无 idx 场景太重；改验 API 短路：blooms=None → 空集。
@@ -157,19 +116,12 @@ fn bloom_absent_degrades_to_no_prune() {
     // read_pax_idx_blooms 返回 None → 剪枝空集
 
     let dir = std::env::temp_dir().join(format!(
-
         "bloomabs_{:?}_{}",
-
         std::thread::current().id(),
-
         std::time::SystemTime::now()
-
             .duration_since(std::time::UNIX_EPOCH)
-
             .unwrap()
-
             .subsec_nanos()
-
     ));
 
     std::fs::create_dir_all(&dir).unwrap();
@@ -177,13 +129,11 @@ fn bloom_absent_degrades_to_no_prune() {
     let path = dir.join("t.pax");
 
     let entity = EntityDef {
-
         table_name: "t".into(),
 
         cluster_by: None,
 
         fields: vec![FieldDef {
-
             name: "id".into(),
 
             field_type: FieldType::I64,
@@ -191,48 +141,28 @@ fn bloom_absent_degrades_to_no_prune() {
             primary_key: true,
 
             ..Default::default()
-
         }],
 
         ..Default::default()
-
     };
 
     let n = 100usize;
 
     let mut w = super::super::pax_stream::PaxStreamTableWriter::create(
-
         &path,
-
         &entity,
-
         n as u64,
-
         crate::pax_backend::utils::CompressionAlgo::Zstd,
-
         true,
-
     )
-
     .expect("流创建");
 
     for i in 0..n {
-
-        w.push_row(
-
-            i as i64,
-
-            serde_json::json!({ "id": i as i64 }),
-
-        )
-
-        .expect("写行");
-
+        w.push_row(i as i64, serde_json::json!({ "id": i as i64 }))
+            .expect("写行");
     }
 
     w.finish().expect("finish");
-
-
 
     // 正常 v3：ghost（区间外）全剪
 
@@ -257,6 +187,4 @@ fn bloom_absent_degrades_to_no_prune() {
     assert!(src2.bloom_prunable_blocks(-1).is_empty(), "v1 降级恒不剪");
 
     let _ = std::fs::remove_dir_all(&dir);
-
 }
-

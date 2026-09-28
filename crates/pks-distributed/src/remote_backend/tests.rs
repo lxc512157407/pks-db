@@ -95,6 +95,7 @@ impl StorageBackend for MockStorage {
             .map(|t| {
                 t.keys()
                     .map(|k| Row {
+    system_values: std::collections::HashMap::new(),
                         key: *k,
                         field_names: std::sync::Arc::new(Vec::new()),
                         values: smallvec::smallvec![],
@@ -122,6 +123,7 @@ impl StorageBackend for MockStorage {
                 t.keys()
                     .filter(|k| **k >= start && **k <= end)
                     .map(|k| Row {
+    system_values: std::collections::HashMap::new(),
                         key: *k,
                         field_names: std::sync::Arc::new(Vec::new()),
                         values: smallvec::smallvec![],

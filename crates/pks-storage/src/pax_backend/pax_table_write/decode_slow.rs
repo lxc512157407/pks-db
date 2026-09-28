@@ -62,7 +62,10 @@ impl super::PaxTable {
                 }
                 *pos += 8;
             } else {
-                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                if let Some(nb) = null_bitmaps
+                    .get_mut(field_idx)
+                    .and_then(|nb| nb.get_mut(row_idx))
+                {
                     *nb = true;
                 }
                 acc.push(0);
@@ -95,7 +98,10 @@ impl super::PaxTable {
                 row_idx,
             );
         } else {
-            if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+            if let Some(nb) = null_bitmaps
+                .get_mut(field_idx)
+                .and_then(|nb| nb.get_mut(row_idx))
+            {
                 *nb = true;
             }
             acc.push(0);
@@ -125,8 +131,9 @@ impl super::PaxTable {
             CompactValue::U64(x) => x as i64,
             CompactValue::F64(x) => x as i64,
             _ => {
-                if let Some(nb) =
-                    null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx))
+                if let Some(nb) = null_bitmaps
+                    .get_mut(field_idx)
+                    .and_then(|nb| nb.get_mut(row_idx))
                 {
                     *nb = true;
                 }
@@ -177,7 +184,10 @@ impl super::PaxTable {
                 }
                 *pos += 8;
             } else {
-                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                if let Some(nb) = null_bitmaps
+                    .get_mut(field_idx)
+                    .and_then(|nb| nb.get_mut(row_idx))
+                {
                     *nb = true;
                 }
                 acc.push(0.0);
@@ -211,7 +221,10 @@ impl super::PaxTable {
                 row_idx,
             );
         } else {
-            if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+            if let Some(nb) = null_bitmaps
+                .get_mut(field_idx)
+                .and_then(|nb| nb.get_mut(row_idx))
+            {
                 *nb = true;
             }
             acc.push(0.0);
@@ -240,7 +253,10 @@ impl super::PaxTable {
             CompactValue::I64(x) => x as f64,
             CompactValue::U64(x) => x as f64,
             _ => {
-                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                if let Some(nb) = null_bitmaps
+                    .get_mut(field_idx)
+                    .and_then(|nb| nb.get_mut(row_idx))
+                {
                     *nb = true;
                 }
                 0.0
@@ -278,7 +294,10 @@ impl super::PaxTable {
                 acc.push(b != 0);
                 *pos += 1;
             } else {
-                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                if let Some(nb) = null_bitmaps
+                    .get_mut(field_idx)
+                    .and_then(|nb| nb.get_mut(row_idx))
+                {
                     *nb = true;
                 }
                 acc.push(false);
@@ -289,7 +308,10 @@ impl super::PaxTable {
                 acc.push(b != 0);
                 *pos += 2;
             } else {
-                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                if let Some(nb) = null_bitmaps
+                    .get_mut(field_idx)
+                    .and_then(|nb| nb.get_mut(row_idx))
+                {
                     *nb = true;
                 }
                 acc.push(false);
@@ -303,16 +325,23 @@ impl super::PaxTable {
             match cv {
                 CompactValue::Bool(b) => acc.push(b),
                 _ => {
-                    if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                    if let Some(nb) = null_bitmaps
+                        .get_mut(field_idx)
+                        .and_then(|nb| nb.get_mut(row_idx))
+                    {
                         *nb = true;
                     }
                     acc.push(false);
                 }
             }
         } else {
-            if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+            if let Some(nb) = null_bitmaps
+                .get_mut(field_idx)
+                .and_then(|nb| nb.get_mut(row_idx))
+            {
                 *nb = true;
             }
             acc.push(false);
         }
-    }}
+    }
+}

@@ -110,7 +110,10 @@ fn table_has_field_queries_entity_graph() {
     assert!(StorageBackend::table_has_field(&b, "users", "age"));
     assert!(StorageBackend::table_has_field(&b, "users", "name"));
     assert!(!StorageBackend::table_has_field(&b, "users", "nope"));
-    assert!(!StorageBackend::table_has_field(&b, "ghost", "age"), "未知表 false");
+    assert!(
+        !StorageBackend::table_has_field(&b, "ghost", "age"),
+        "未知表 false"
+    );
 }
 
 /// scan_columns 列直出：pax 行 + 热区行合并（热区同 key 覆盖 pax 旧行）。
@@ -120,7 +123,8 @@ fn scan_columns_direct_and_hot_merge() {
     let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
     b.create_table(&api_entity()).unwrap();
     for i in 0..10 {
-        b.insert("users", i, row(i, &format!("u{i}"), 20 + i)).unwrap();
+        b.insert("users", i, row(i, &format!("u{i}"), 20 + i))
+            .unwrap();
     }
 
     let fields = vec!["id".to_string(), "name".to_string()];
@@ -138,7 +142,8 @@ fn scan_columns_pruned_with_hints() {
     let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
     b.create_table(&api_entity()).unwrap();
     for i in 0..10 {
-        b.insert("users", i, row(i, &format!("u{i}"), 20 + i)).unwrap();
+        b.insert("users", i, row(i, &format!("u{i}"), 20 + i))
+            .unwrap();
     }
 
     let fields = vec!["id".to_string()];
@@ -167,8 +172,8 @@ fn scan_columns_pruned_with_hints() {
             high: Some(RangeBound::Inclusive(NumericOrStr::I64(2000))),
         },
     );
-    let chunks =
-        StorageBackend::scan_columns_pruned(&b, "users", &fields, &hints_out).expect("交空保守放行");
+    let chunks = StorageBackend::scan_columns_pruned(&b, "users", &fields, &hints_out)
+        .expect("交空保守放行");
     let total_rows: usize = chunks.iter().map(|c| c.num_rows()).sum();
     assert!(total_rows <= 10, "保守放行不放大行数");
 }

@@ -42,7 +42,7 @@ fn insert_rows(backend: &BitcaskBackend, table: &str, keys: &[i64]) {
                 CompactValue::String(format!("v{}", k)),
             ]
             .into(),
-        };
+         system_values: std::collections::HashMap::new()};
         backend.insert_row_impl(table, &row).unwrap();
     }
 }

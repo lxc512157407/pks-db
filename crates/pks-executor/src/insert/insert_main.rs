@@ -351,8 +351,9 @@ impl DsqpExecutor {
                 }
             }
         }
-        // Auto-embed：缺失 $vector 时自动生成（统一入口）
-        self.auto_embed_if_needed(&req.table, &mut values);
+        // Auto-embed：缺失 $vector 时自动生成（统一入口）。
+        // fail-fast：嵌入失败则整条 insert 失败，保证 SQL 行与向量同事务一致。
+        self.auto_embed_if_needed(&req.table, &mut values)?;
         Ok((key, values))
     }
 }

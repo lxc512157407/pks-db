@@ -16,7 +16,7 @@ fn row2(key: i64, id: i64, v: &str) -> Row {
         key,
         field_names: Arc::new(vec!["id".to_string(), "v".to_string()]),
         values: vec![CompactValue::I64(id), CompactValue::String(v.to_string())].into(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 /// BINCODE 格式完整 value：[0x01][key 8B][自描述 payload]

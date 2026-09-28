@@ -14,6 +14,7 @@ use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::bm25::{RrfParams, reciprocal_rank_fusion};
+use pks_common::value::CompactValue;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -104,7 +105,7 @@ impl DsqpExecutor {
                 ..Default::default()
             },
         );
-        let data: Vec<HashMap<String, Value>> = fused
+        let mut data: Vec<HashMap<String, Value>> = fused
             .into_iter()
             .take(k)
             .map(|(id, score)| {
@@ -114,6 +115,21 @@ impl DsqpExecutor {
                 row
             })
             .collect();
+        // AI 原生：with_vector 精确回读 —— 从耐久行 system_values 取原向量逐位回带。
+        if req.with_vector {
+            for row in data.iter_mut() {
+                if let Some(id) = row.get("_id").and_then(|v| v.as_i64()) {
+                    if let Ok(Some(r)) = self.storage.get(&req.table, id) {
+                        if let Some(CompactValue::Vector(v)) = r.system_values.get("$vector") {
+                            row.insert(
+                                "$vector".into(),
+                                json!(v.iter().map(|x| *x as f64).collect::<Vec<f64>>()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
         let total = data.len() as u64;
 
         Ok(DsqpResponse {

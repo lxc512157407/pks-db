@@ -5,8 +5,17 @@ fn table_with_rows(n: i64) -> crate::pax_backend::PaxTable {
     let entity = EntityDef {
         table_name: "w".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "v".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -21,7 +30,10 @@ fn table_with_rows(n: i64) -> crate::pax_backend::PaxTable {
 #[test]
 fn flush_buffer_moves_rows_to_blocks() {
     let mut t = table_with_rows(50);
-    assert!(!t.buffer.is_empty() || t.blocks.is_empty(), "插入后行在 buffer");
+    assert!(
+        !t.buffer.is_empty() || t.blocks.is_empty(),
+        "插入后行在 buffer"
+    );
     t.flush_buffer();
     // flush 后行进块（小批量可能并块）
     assert!(t.scan_all().len() >= 50, "flush 不丢行");

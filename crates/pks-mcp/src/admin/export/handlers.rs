@@ -8,6 +8,7 @@
 //!
 //! 依赖 feature `datafusion-integration`。
 
+use super::formats::{audit_export, export_batches, file_ext};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::header::HeaderValue;
@@ -238,4 +239,3 @@ where
     }
 }
 
-/// 把 RecordBatch 列表导出为指定格式的字节。

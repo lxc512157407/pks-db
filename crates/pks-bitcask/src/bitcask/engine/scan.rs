@@ -104,6 +104,31 @@ impl super::PksEngine {
         Ok(())
     }
 
+    /// ptr 感知逐值遍历（P1-S1，codeview 2026-09-27）：回调携带
+    /// (key 字节, value, record_ptr)。与 `for_each_value` 同语义（同
+    /// `read_value_at` 读取路径），但直接从索引取 (key → ptr) 对，
+    /// 供 rotate 清理在加密/DI 未启用的回退路径也能做 offset re-check。
+    pub fn for_each_value_with_ptr<F>(&self, ns_name: &str, mut f: F) -> EngineResult<()>
+    where
+        F: FnMut(&[u8], &[u8], u64),
+    {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let expected_ns = ns.id;
+        // 先收集快照再读值：遍历时持分片读锁，read_value_at 走 region IO，
+        // 不在锁内做 IO（与 for_each_value 先 collect 再读的形态一致）。
+        let mut entries: Vec<(Vec<u8>, u64)> = Vec::new();
+        ns.index.for_each_entry(|key, ptr| {
+            entries.push((key.to_vec(), ptr));
+        });
+        entries.sort_unstable_by_key(|(_, ptr)| *ptr);
+        for (key, ptr) in entries {
+            if let Some(value) = self.read_value_at(ptr, expected_ns)? {
+                f(&key, &value, ptr);
+            }
+        }
+        Ok(())
+    }
+
     /// 跨所有 Region 查找字段值落在 `[low, high]` 区间内的记录指针。
     ///
     /// 遍历 `regions.metas()`（含 Active Region），调用各 Region 的

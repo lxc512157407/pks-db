@@ -57,4 +57,3 @@ pub fn column_value_to_f64(cv: &ColumnValue) -> f64 {
         _ => cv.as_f64().unwrap_or(0.0),
     }
 }
-

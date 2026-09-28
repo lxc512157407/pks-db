@@ -11,6 +11,7 @@ fn mk_row(vals: Vec<(&str, CompactValue)>) -> crate::storage::pks_backend::Row {
     let names: Vec<String> = vals.iter().map(|(n, _)| n.to_string()).collect();
     let values: Vec<_> = vals.into_iter().map(|(_, cv)| cv).collect();
     crate::storage::pks_backend::Row {
+    system_values: std::collections::HashMap::new(),
         key: 1,
         values: values.into(),
         field_names: std::sync::Arc::new(names),

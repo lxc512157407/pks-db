@@ -36,8 +36,8 @@ impl super::PaxTable {
                 }
                 None => {
                     if let Some(slot) = null_bitmap.get_mut(i) {
-                    *slot = true;
-                }
+                        *slot = true;
+                    }
                     *null_count += 1;
                     buf.push(0);
                 }
@@ -45,7 +45,11 @@ impl super::PaxTable {
         }
         let zone_min = min_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
         let zone_max = max_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
-        (TypedColumn::Decimal128(std::sync::Arc::new(buf), scale), zone_min, zone_max)
+        (
+            TypedColumn::Decimal128(std::sync::Arc::new(buf), scale),
+            zone_min,
+            zone_max,
+        )
     }
 
     /// build_block_generic 辅助：F64 列构建（含 B9 fast-path：首非Null为 F64 则纯 F64 提取）。
@@ -124,8 +128,8 @@ impl super::PaxTable {
                     }
                 } else {
                     if let Some(slot) = null_bitmap.get_mut(i) {
-                    *slot = true;
-                }
+                        *slot = true;
+                    }
                     *null_count += 1;
                     buf.push(0.0);
                 }
@@ -188,12 +192,13 @@ impl super::PaxTable {
                 }
                 CompactValue::Null => {
                     if let Some(slot) = null_bitmap.get_mut(i) {
-                    *slot = true;
-                }
+                        *slot = true;
+                    }
                     *null_count += 1;
                     buf.push(0.0);
                 }
                 _ => buf.push(0.0),
             }
         }
-    }}
+    }
+}

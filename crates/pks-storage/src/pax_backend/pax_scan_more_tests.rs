@@ -10,9 +10,22 @@ mod pax_scan_more_tests {
         EntityDef {
             table_name: "sc".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "grp".into(), field_type: FieldType::I64, ..Default::default() },
-                FieldDef { name: "tag".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "grp".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "tag".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         }

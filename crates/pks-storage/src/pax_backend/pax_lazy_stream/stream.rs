@@ -31,17 +31,18 @@ use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
 
+use crate::pax_backend::pax_table_scan::lazy_block_chunk;
+use crate::pax_backend::utils::pax_lazy::LazyPaxSource;
 use pks_common::entity::EntityDef;
 use pks_common::error::{PksError, PksResult};
 use pks_common::storage_backend::ColumnarChunk;
 use pks_common::storage_backend::NullMask as NullMaskAlias;
-use crate::pax_backend::pax_table_scan::lazy_block_chunk;
-use crate::pax_backend::utils::pax_lazy::LazyPaxSource;
-
 
 /// 十八期：null 掩码行 gather（delta 尾块 key_range 行过滤用）
 fn mask_gather(bits: &[bool], live: &[usize]) -> Vec<bool> {
-    live.iter().map(|&i| bits.get(i).copied().unwrap_or(true)).collect()
+    live.iter()
+        .map(|&i| bits.get(i).copied().unwrap_or(true))
+        .collect()
 }
 
 /// 批量解码窗口（fetch_add 一次独占领取的块数；批内 rayon 块级并行）。
@@ -241,7 +242,9 @@ impl LazyChunkStream {
             }
 
             // 独占领取一个块区间
-            let start = self.block_cursor.fetch_add(PARALLEL_BATCH, Ordering::Relaxed);
+            let start = self
+                .block_cursor
+                .fetch_add(PARALLEL_BATCH, Ordering::Relaxed);
             if start >= self.src.num_blocks() {
                 return self.next_tail();
             }
@@ -274,57 +277,59 @@ impl LazyChunkStream {
                     return Ok(None);
                 }
                 match self.src.read_block_projected(i, key_range, projected) {
-                Ok(None) => Ok(None), // 剪枝跳过
-                Ok(Some(block)) => {
-                    // BATCH-15 八期：delta 空短路——delta_keys.is_empty() 时
-                    // all() 恒 false（空集无元素可覆盖），逐 key HashSet 查询
-                    // （块 keys 数量级 8192）整体跳过。只读查询 delta 恒空。
-                    if !delta_keys.is_empty()
-                        && block.keys.iter().all(|k| delta_keys.contains(k))
-                    {
-                        return Ok(None); // delta 全覆盖，整块跳过
-                    }
-                    // BATCH-15 七期：列级 zone 剪枝（解块后、物化前）。hint 列
-                    // 必须在投影集内 zone map 才被解出（v5 跳帧不解非投影列），
-                    // provider 侧保证：fields 含谓词列（DF 语义 FilterExec 引用
-                    // 投影列），build_lazy_stream 的 fields==out_fields 同源。
-                    // 无 hint 块照旧；判交空记 skipped 计数器（与 eager 口径齐）。
-                    if !col_hints.is_empty() {
-                        super::super::utils::zone_map_record_check();
-                        let pruned = col_hints.iter().any(|(ci, h)| {
-                            block
-                                .columns
-                                .get(*ci)
-                                .and_then(|c| c.zone_map.as_ref())
-                                .is_some_and(|zm| !super::super::utils::zone_overlaps_hint(zm, h))
-                        });
-                        if pruned {
-                            super::super::utils::zone_map_record_skip();
-                            return Ok(None);
+                    Ok(None) => Ok(None), // 剪枝跳过
+                    Ok(Some(block)) => {
+                        // BATCH-15 八期：delta 空短路——delta_keys.is_empty() 时
+                        // all() 恒 false（空集无元素可覆盖），逐 key HashSet 查询
+                        // （块 keys 数量级 8192）整体跳过。只读查询 delta 恒空。
+                        if !delta_keys.is_empty()
+                            && block.keys.iter().all(|k| delta_keys.contains(k))
+                        {
+                            return Ok(None); // delta 全覆盖，整块跳过
+                        }
+                        // BATCH-15 七期：列级 zone 剪枝（解块后、物化前）。hint 列
+                        // 必须在投影集内 zone map 才被解出（v5 跳帧不解非投影列），
+                        // provider 侧保证：fields 含谓词列（DF 语义 FilterExec 引用
+                        // 投影列），build_lazy_stream 的 fields==out_fields 同源。
+                        // 无 hint 块照旧；判交空记 skipped 计数器（与 eager 口径齐）。
+                        if !col_hints.is_empty() {
+                            super::super::utils::zone_map_record_check();
+                            let pruned = col_hints.iter().any(|(ci, h)| {
+                                block
+                                    .columns
+                                    .get(*ci)
+                                    .and_then(|c| c.zone_map.as_ref())
+                                    .is_some_and(|zm| {
+                                        !super::super::utils::zone_overlaps_hint(zm, h)
+                                    })
+                            });
+                            if pruned {
+                                super::super::utils::zone_map_record_skip();
+                                return Ok(None);
+                            }
+                        }
+                        if projected == Some(&[] as &[usize]) {
+                            // keys_only：0 列 chunk，行数由 keys 携带（delta 行级排除照常）
+                            Ok(Some(ColumnarChunk {
+                                keys: block
+                                    .keys
+                                    .iter()
+                                    .filter(|k| !delta_keys.contains(k))
+                                    .copied()
+                                    .collect(),
+                                columns: Vec::new(),
+                                field_names: Vec::new(),
+                            }))
+                        } else {
+                            let chunk = lazy_block_chunk(&block, entity, fields, delta_keys);
+                            Ok(Some(chunk))
                         }
                     }
-                    if projected == Some(&[] as &[usize]) {
-                        // keys_only：0 列 chunk，行数由 keys 携带（delta 行级排除照常）
-                        Ok(Some(ColumnarChunk {
-                            keys: block
-                                .keys
-                                .iter()
-                                .filter(|k| !delta_keys.contains(k))
-                                .copied()
-                                .collect(),
-                            columns: Vec::new(),
-                            field_names: Vec::new(),
-                        }))
-                    } else {
-                        let chunk = lazy_block_chunk(&block, entity, fields, delta_keys);
-                        Ok(Some(chunk))
-                    }
+                    Err(e) => Err(PksError::IoContext {
+                        context: format!("lazy block read failed (table {table})"),
+                        source: e,
+                    }),
                 }
-                Err(e) => Err(PksError::IoContext {
-                    context: format!("lazy block read failed (table {table})"),
-                    source: e,
-                }),
-            }
             })
             .filter_map(|r| match r {
                 Ok(Some(chunk)) => Some(Ok(chunk)),
@@ -379,10 +384,16 @@ impl LazyChunkStream {
                                     values: keep.iter().map(|&i| values[i]).collect(),
                                     nulls: NullMaskAlias::new(mask_gather(nulls.bits(), &keep)),
                                 },
-                                ChunkColumn::SharedI64 { values, nulls } => ChunkColumn::SharedI64 {
-                                    values: std::sync::Arc::new(keep.iter().map(|&i| values[i]).collect()),
-                                    nulls: std::sync::Arc::new(NullMaskAlias::new(mask_gather(nulls.bits(), &keep))),
-                                },
+                                ChunkColumn::SharedI64 { values, nulls } => {
+                                    ChunkColumn::SharedI64 {
+                                        values: std::sync::Arc::new(
+                                            keep.iter().map(|&i| values[i]).collect(),
+                                        ),
+                                        nulls: std::sync::Arc::new(NullMaskAlias::new(
+                                            mask_gather(nulls.bits(), &keep),
+                                        )),
+                                    }
+                                }
                                 _ => {
                                     // 其他变体逐值 Compact 重组（尾块行数 =
                                     // delta 行数，量级小，无热路径顾虑）

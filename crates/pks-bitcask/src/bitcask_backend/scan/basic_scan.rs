@@ -153,6 +153,38 @@ impl BitcaskBackend {
         Ok(result)
     }
 
+    /// ptr 感知变体（P1-S1，codeview 2026-09-27）：返回 (key, fmt, payload, record_ptr)。
+    /// record_ptr 为扫描时刻版本号，rotate 清理凭它做 offset re-check——
+    /// 版本已变的 key 不删（并发新写原样保留，下轮 rotate 再处理）。
+    pub fn scan_raw_fmt_with_ptr_impl(&self, table: &str) -> PksResult<Vec<(i64, u8, Vec<u8>, u64)>> {
+        if self.secure_provider.read().is_none()
+            && let Ok(result) = self.engine.scan_raw_fmt_direct_with_ptr(table)
+        {
+            return Ok(result);
+        }
+        let mut result: Vec<(i64, u8, Vec<u8>, u64)> = Vec::new();
+        self.engine
+            .for_each_value_with_ptr(table, |_key_bytes, value_bytes, ptr| {
+                let opened = self.open_value_bytes(value_bytes);
+                let value_bytes = opened.as_deref().unwrap_or(value_bytes);
+                // 格式覆盖与 scan_raw_fmt_impl 一致（BINCODE/V2/V3 同布局：
+                // [format 1B][key 8B][payload]；key 以解密后内容为准）。
+                if !value_bytes.is_empty()
+                    && (value_bytes[0] == crate::bitcask::format::FORMAT_BINCODE
+                        || value_bytes[0] == crate::bitcask::format::FORMAT_V2
+                        || value_bytes[0] == pks_common::binary_codec::FORMAT_V3)
+                    && value_bytes.len() > 9
+                    && let Ok(key_bytes) = value_bytes[1..9].try_into()
+                {
+                    let key = i64::from_le_bytes(key_bytes);
+                    let fmt = value_bytes[0];
+                    let raw = value_bytes[9..].to_vec();
+                    result.push((key, fmt, raw, ptr));
+                }
+            })?;
+        Ok(result)
+    }
+
     /// 带格式字节的原始扫描：返回 (key, fmt, payload)
     ///
     /// 用于 rotate_hot_to_cold 直解路径，需要 fmt 区分 V2 / 自描述格式。

@@ -31,7 +31,7 @@ fn full_row(key: i64, v: i64, s: &str) -> Row {
             CompactValue::String(s.into()),
         ]
         .into(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 fn get_v(b: &BitcaskBackend, table: &str, key: i64) -> Option<i64> {

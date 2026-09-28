@@ -144,11 +144,19 @@ where
     let policy = session_store.policy();
     let (session_id, session_new, last_auth) = match existing_session {
         Some(sid) => {
-            // 复用：能 get_session 到说明会话有效（含 idle/TTL）；get 不到则重发
             match session_store.get_session(&sid) {
-                Some(s) => (sid.to_string(), false, s.last_auth),
+                // 🔴 会话绑定校验（codeview 2026-09-27 P0-X1）：复用前必须断言
+                // 会话属于本次验签通过的同一 principal。修复前：任意持合法 SM9
+                // 密钥的用户 B 携带用户 A 的 X-PKS-Session 头，B 的验签独立通过
+                // 即复用 A 的会话（且响应把 A 的会话 id 回显给 B）→ 跨用户会话
+                // 劫持。不匹配时强制 issue 新会话（A 的会话不受影响）。
+                Some(s) if s.principal.id == principal.id => (sid.to_string(), false, s.last_auth),
+                // 会话失效，或不属于当前 principal：本次 SM9 验签已通过，直接发新会话
+                Some(_) => {
+                    let s = session_store.issue(principal.clone());
+                    (s.id, true, s.last_auth)
+                }
                 None => {
-                    // 旧会话已失效，但本次 SM9 验签已通过，直接发新会话
                     let s = session_store.issue(principal.clone());
                     (s.id, true, s.last_auth)
                 }
@@ -274,6 +282,17 @@ where
         return Ok(super::http_helpers::rate_limited_response());
     }
 
+    // P1-X3 配套：把已认证的会话 id 注入请求头——下游 handle_dsqp_post 内的
+    // resolve_principal 走 session 分支解析出本主体（与客户端后续请求自带
+    // X-PKS-Session 的形态一致；auth_sessions 即全局会话存储，见 server.rs
+    // set_global_sessions），不再落 Bearer 链。修复前首个 SM9 请求无会话头，
+    // Bearer 兜底（旧：恒超管）会覆盖 scope 内的 SM9 主体；兜底收窄后则会
+    // 匿名化——注入会话头让两条路径都拿到正确主体。
+    let mut req = req;
+    if let Ok(val) = hyper::header::HeaderValue::from_str(&session_id) {
+        req.headers_mut().insert(HEADER_SESSION_ID, val);
+    }
+
     // 3. 在 scope_with_auth 内分发到下游 handler（同时注入 task-local Principal
     //    + 会话新鲜度快照，供 leader_dml 前置的 freshness 钩子消费）
     use hyper::Method;
@@ -288,7 +307,9 @@ where
         match (Method::POST, p_for_dispatch.as_str()) {
             // 收割（plan24）：旧 /mcp 引擎已删（主路由 410），SM9 面只留 /dsqp 与
             // /sql；MCP 协议（含 SM9 认证）走 /mcp 旁路（http.rs Wave A 接线）。
-            (_, "/dsqp") => super::http_dsqp::handle_dsqp_post(req, server, sessions).await,
+            // P1-X3：SM9 面身份已由本会话确立（scope 内 task-local），
+            // resolve_principal 的 Bearer 兜底不可达；api_key 传 None 即可。
+            (_, "/dsqp") => super::http_dsqp::handle_dsqp_post(req, server, sessions, &None).await,
             #[cfg(feature = "sql-compat")]
             (_, "/sql") => super::http_sql::handle_sql_post_internal(req, server).await,
             _ => Ok(super::http_helpers::not_found_response()),
@@ -490,5 +511,51 @@ mod tests {
             }
             _ => panic!(),
         }
+    }
+
+    /// 🔴 回归测试（codeview 2026-09-27 P0-X1）：用户 B 携带用户 A 的会话头
+    /// 必须不能复用 A 的会话——应为其新发会话，且 A 的原会话不受影响。
+    #[tokio::test]
+    async fn session_hijack_cross_principal_issues_new_session() {
+        let master = Sm9MasterKey::generate().unwrap();
+        let auth1 = Sm9Authenticator::new(master.master_public);
+        let auth2 = Sm9Authenticator::new(master.master_public);
+        let store = SessionStore::default();
+        let body = br#"{}"#;
+        let now = sm9_auth::now_secs();
+
+        // 用户 A 正常认证，拿到会话 sid_a
+        let (req_a, _) =
+            make_signed_request(&auth1, &master, "agent@a", body, "POST", "/dsqp", now, "na");
+        let sid_a = match authenticate(req_a, &Some(Arc::new(auth1)), &store).await.unwrap()
+        {
+            Sm9AuthOutcome::Authenticated { session_id, .. } => session_id,
+            _ => panic!(),
+        };
+
+        // 攻击者 B 用自己的合法 SM9 密钥验签，但携带 A 的会话头
+        let (mut req_b, _) =
+            make_signed_request(&auth2, &master, "agent@b", body, "POST", "/dsqp", now, "nb");
+        req_b.headers_mut().insert(
+            HEADER_SESSION_ID,
+            hyper::header::HeaderValue::from_str(&sid_a).unwrap(),
+        );
+        match authenticate(req_b, &Some(Arc::new(auth2)), &store).await.unwrap() {
+            Sm9AuthOutcome::Authenticated {
+                principal,
+                session_new,
+                session_id,
+                ..
+            } => {
+                assert_eq!(principal.id, "agent@b", "B 的身份应来自 B 自己的验签");
+                assert!(session_new, "B 不得复用 A 的会话——必须新发");
+                assert_ne!(session_id, sid_a, "新会话 id 不得等于 A 的会话 id");
+            }
+            _ => panic!(),
+        }
+
+        // A 的原会话应完好且仍归属于 A
+        let restored = store.get(&sid_a).expect("A 的会话不应被 B 的请求破坏");
+        assert_eq!(restored.id, "agent@a");
     }
 }

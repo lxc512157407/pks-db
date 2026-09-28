@@ -156,13 +156,11 @@ impl DsqpExecutor {
         }
         #[cfg(feature = "fulltext")]
         {
-            let text_val = values
-                .get("$text")
-                .or_else(|| values.get("content"))
-                .or_else(|| values.get("text"))
-                .or_else(|| values.get("body"))
-                .or_else(|| values.get("description"))
-                .or_else(|| values.get("title"));
+            // 复用 utils::TEXT_INDEX_FIELDS 单一事实来源——重启重建索引
+            // （rebuild_text_indexes_on_recover）走同一清单，避免字段优先级漂移。
+            let text_val = crate::utils::TEXT_INDEX_FIELDS
+                .iter()
+                .find_map(|f| values.get(*f));
             if let Some(text_val) = text_val
                 && let Some(text) = text_val.as_str()
                 && !text.is_empty()

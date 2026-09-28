@@ -78,7 +78,7 @@ impl BitcaskBackend {
             key,
             field_names: field_names.clone(),
             values: values.to_vec().into(),
-        };
+         system_values: std::collections::HashMap::new()};
         BitcaskBackend::insert_row_with_txn_impl(self, table, &row, txn_id)
     }
 

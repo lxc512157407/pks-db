@@ -45,29 +45,115 @@ fn r31_v4_family_pins() {
     let wide_u64 = u64::MAX / n as u64;
     let wide_t = (1i64 << 48) / n as i64; // 8B 宽阈值 = 48bit
     let cases: Vec<(&str, ColumnBlock, u32)> = vec![
-        ("I64", cb(TypedColumn::I64(Arc::new((0..n as i64).map(|i| i * wide_i64).collect()))), ENC_TAG_V4_FIXED),
+        (
+            "I64",
+            cb(TypedColumn::I64(Arc::new(
+                (0..n as i64).map(|i| i * wide_i64).collect(),
+            ))),
+            ENC_TAG_V4_FIXED,
+        ),
         // F64 步进数列高位稳定 → FLOAT_XOR 胜出（batch-2 车道；宽域随机 F64 仍 FIXED）
-        ("F64", cb(TypedColumn::F64(Arc::new((0..n as i64).map(|i| i as f64 * 0.5).collect()))), 10),
-        ("I32", cb(TypedColumn::I32(Arc::new((0..n as i32).collect()))), ENC_TAG_V5_FORBP),
-        ("U64", cb(TypedColumn::U64(Arc::new((0..n as u64).map(|i| i * wide_u64).collect()))), ENC_TAG_V4_FIXED),
-        ("U32", cb(TypedColumn::U32((0..n as u32).map(|i| i * 7).collect())), ENC_TAG_V5_FORBP),
-        ("Date", cb(TypedColumn::Date(Arc::new((19000..19000 + n as i32).collect()))), ENC_TAG_V5_FORBP),
-        ("Time", cb(TypedColumn::Time(Arc::new((0..n as i64).map(|i| 86_399_000_000i64 + i * wide_t).collect()))), ENC_TAG_V4_FIXED),
-        ("Timestamp", cb(TypedColumn::Timestamp(Arc::new((0..n as i64).map(|i| 1_700_000_000_000i64 + i * wide_t).collect()))), ENC_TAG_V4_FIXED),
-        ("Bool", cb(TypedColumn::Bool(Arc::new((0..n).map(|i| i % 2 == 0).collect()))), ENC_TAG_V4_FIXED),
-        ("Dec128", cb(TypedColumn::Decimal128(Arc::new((0..n as i128).map(|i| i * 1000).collect()), 0)), ENC_TAG_V5_FORBP),
+        (
+            "F64",
+            cb(TypedColumn::F64(Arc::new(
+                (0..n as i64).map(|i| i as f64 * 0.5).collect(),
+            ))),
+            10,
+        ),
+        (
+            "I32",
+            cb(TypedColumn::I32(Arc::new((0..n as i32).collect()))),
+            ENC_TAG_V5_FORBP,
+        ),
+        (
+            "U64",
+            cb(TypedColumn::U64(Arc::new(
+                (0..n as u64).map(|i| i * wide_u64).collect(),
+            ))),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "U32",
+            cb(TypedColumn::U32((0..n as u32).map(|i| i * 7).collect())),
+            ENC_TAG_V5_FORBP,
+        ),
+        (
+            "Date",
+            cb(TypedColumn::Date(Arc::new(
+                (19000..19000 + n as i32).collect(),
+            ))),
+            ENC_TAG_V5_FORBP,
+        ),
+        (
+            "Time",
+            cb(TypedColumn::Time(Arc::new(
+                (0..n as i64)
+                    .map(|i| 86_399_000_000i64 + i * wide_t)
+                    .collect(),
+            ))),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "Timestamp",
+            cb(TypedColumn::Timestamp(Arc::new(
+                (0..n as i64)
+                    .map(|i| 1_700_000_000_000i64 + i * wide_t)
+                    .collect(),
+            ))),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "Bool",
+            cb(TypedColumn::Bool(Arc::new(
+                (0..n).map(|i| i % 2 == 0).collect(),
+            ))),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "Dec128",
+            cb(TypedColumn::Decimal128(
+                Arc::new((0..n as i128).map(|i| i * 1000).collect()),
+                0,
+            )),
+            ENC_TAG_V5_FORBP,
+        ),
         // Str 短重复串(≤8B) → FSST 胜出（batch-2 车道顺序：FSST 先于 dict）
         ("Str", cb_str(vec!["aa"; n]), 11),
         ("Bytes", cb_bytes(n), ENC_TAG_V4_VAR),
         // 窄域补钉：同为 I64/U64/Time/Timestamp，span 位宽 < 阈值时 FORBP 必须胜出
-        ("I64·窄域", cb(TypedColumn::I64(Arc::new((0..n as i64).collect()))), ENC_TAG_V5_FORBP),
-        ("U64·窄域", cb(TypedColumn::U64(Arc::new((0..n as u64).map(|i| i * 100).collect()))), ENC_TAG_V5_FORBP),
-        ("Time·窄域", cb(TypedColumn::Time(Arc::new((86_399_000_000i64..86_399_000_000 + n as i64).collect()))), ENC_TAG_V5_FORBP),
-        ("Timestamp·窄域", cb(TypedColumn::Timestamp(Arc::new((1_700_000_000_000i64..1_700_000_000_000 + n as i64).collect()))), ENC_TAG_V5_FORBP),
+        (
+            "I64·窄域",
+            cb(TypedColumn::I64(Arc::new((0..n as i64).collect()))),
+            ENC_TAG_V5_FORBP,
+        ),
+        (
+            "U64·窄域",
+            cb(TypedColumn::U64(Arc::new(
+                (0..n as u64).map(|i| i * 100).collect(),
+            ))),
+            ENC_TAG_V5_FORBP,
+        ),
+        (
+            "Time·窄域",
+            cb(TypedColumn::Time(Arc::new(
+                (86_399_000_000i64..86_399_000_000 + n as i64).collect(),
+            ))),
+            ENC_TAG_V5_FORBP,
+        ),
+        (
+            "Timestamp·窄域",
+            cb(TypedColumn::Timestamp(Arc::new(
+                (1_700_000_000_000i64..1_700_000_000_000 + n as i64).collect(),
+            ))),
+            ENC_TAG_V5_FORBP,
+        ),
     ];
     for (name, col, expect) in cases {
         let tag = enc_tag_of_block(&col);
-        assert_eq!(tag, expect, "{name} 覆盖集漂移：期望 enc {expect} 实得 {tag}");
+        assert_eq!(
+            tag, expect,
+            "{name} 覆盖集漂移：期望 enc {expect} 实得 {tag}"
+        );
     }
 }
 
@@ -80,24 +166,97 @@ fn r31_v4_family_pins() {
 fn r31_fallback_family_pins() {
     let n = 24usize;
     let cases: Vec<(&str, ColumnBlock, u32)> = vec![
-        ("I4", cb_vals((0..n).map(|i| crate::columnar_store::ColumnValue::I4((i % 12) as i8 - 6)).collect()), ENC_TAG_V4_FIXED),
-        ("I8", cb(TypedColumn::I8((0..n as i8).collect())), ENC_TAG_V4_FIXED),
-        ("I16", cb(TypedColumn::I16((0..n as i16).collect())), ENC_TAG_V4_FIXED),
-        ("U8", cb(TypedColumn::U8((0..n as u8).collect())), ENC_TAG_V4_FIXED),
-        ("U16", cb(TypedColumn::U16((0..n as u16).collect())), ENC_TAG_V4_FIXED),
+        (
+            "I4",
+            cb_vals(
+                (0..n)
+                    .map(|i| crate::columnar_store::ColumnValue::I4((i % 12) as i8 - 6))
+                    .collect(),
+            ),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "I8",
+            cb(TypedColumn::I8((0..n as i8).collect())),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "I16",
+            cb(TypedColumn::I16((0..n as i16).collect())),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "U8",
+            cb(TypedColumn::U8((0..n as u8).collect())),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "U16",
+            cb(TypedColumn::U16((0..n as u16).collect())),
+            ENC_TAG_V4_FIXED,
+        ),
         // F32 步进数列 → FLOAT_XOR（batch-2 车道演化）
-        ("F32", cb(TypedColumn::F32((0..n).map(|i| i as f32 * 0.25).collect())), 10),
-        ("Uuid", cb(TypedColumn::Uuid((0..n as u128).collect())), ENC_TAG_V4_FIXED),
-        ("IPv4", cb(TypedColumn::IPv4((0..n as u32).collect())), ENC_TAG_V4_FIXED),
-        ("IPv6", cb(TypedColumn::IPv6((0..n as u128).map(|i| i << 96).collect())), ENC_TAG_V4_FIXED),
-        ("MacAddr", cb(TypedColumn::MacAddr((0..n as u64).collect())), ENC_TAG_V4_FIXED),
-        ("Point", cb(TypedColumn::Point((0..n).map(|i| [i as f64, i as f64 * 2.0]).collect())), ENC_TAG_V4_FIXED),
-        ("Rect", cb(TypedColumn::Rect((0..n).map(|i| [i as f64, 0.0, i as f64 + 1.0, 1.0]).collect())), ENC_TAG_V4_FIXED),
-        ("Json", cb_vals((0..n).map(|i| crate::columnar_store::ColumnValue::Json(format!("{{\"k\":{i}}}").into_bytes())).collect()), ENC_TAG_V4_VAR),
+        (
+            "F32",
+            cb(TypedColumn::F32((0..n).map(|i| i as f32 * 0.25).collect())),
+            10,
+        ),
+        (
+            "Uuid",
+            cb(TypedColumn::Uuid((0..n as u128).collect())),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "IPv4",
+            cb(TypedColumn::IPv4((0..n as u32).collect())),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "IPv6",
+            cb(TypedColumn::IPv6((0..n as u128).map(|i| i << 96).collect())),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "MacAddr",
+            cb(TypedColumn::MacAddr((0..n as u64).collect())),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "Point",
+            cb(TypedColumn::Point(
+                (0..n).map(|i| [i as f64, i as f64 * 2.0]).collect(),
+            )),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "Rect",
+            cb(TypedColumn::Rect(
+                (0..n)
+                    .map(|i| [i as f64, 0.0, i as f64 + 1.0, 1.0])
+                    .collect(),
+            )),
+            ENC_TAG_V4_FIXED,
+        ),
+        (
+            "Json",
+            cb_vals(
+                (0..n)
+                    .map(|i| {
+                        crate::columnar_store::ColumnValue::Json(
+                            format!("{{\"k\":{i}}}").into_bytes(),
+                        )
+                    })
+                    .collect(),
+            ),
+            ENC_TAG_V4_VAR,
+        ),
     ];
     for (name, col, expect) in cases {
         let tag = enc_tag_of_block(&col);
-        assert_eq!(tag, expect, "{name} 覆盖集漂移：期望 enc {expect} 实得 {tag}");
+        assert_eq!(
+            tag, expect,
+            "{name} 覆盖集漂移：期望 enc {expect} 实得 {tag}"
+        );
     }
 }
 
@@ -148,8 +307,8 @@ fn cb_bytes(n: usize) -> ColumnBlock {
     // n 条定长 3B 二进制：offsets 0,3,6,...（from_raw 自校验单调性）
     let bytes: Vec<u8> = (0..n * 3).map(|i| (i % 251) as u8).collect();
     let offsets: Vec<u32> = (0..=n).map(|i| (i * 3) as u32).collect();
-    let vlb = pks_common::storage_backend::VarLenBuffer::from_raw(bytes, offsets)
-        .expect("合法 vlb");
+    let vlb =
+        pks_common::storage_backend::VarLenBuffer::from_raw(bytes, offsets).expect("合法 vlb");
     cb(TypedColumn::Bytes(vlb))
 }
 
@@ -161,8 +320,10 @@ fn r31_new_variants_roundtrip() {
     let roundtrip = |col: ColumnBlock| -> ColumnBlock {
         let mut buf: Vec<u8> = Vec::new();
         crate::pax_backend::utils::pax_io_v5::write_pax_block_v5(&mut buf, &block_of(col))
-        .expect("写块");
-        let (back, _) = crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&buf, 1, None).expect("读回");
+            .expect("写块");
+        let (back, _) =
+            crate::pax_backend::utils::pax_io_v5::read_pax_block_v5_from_slice(&buf, 1, None)
+                .expect("读回");
         back.columns.into_iter().next().unwrap()
     };
 
@@ -207,14 +368,22 @@ fn r31_new_variants_roundtrip() {
         }
         other => panic!("U8 读回变体错: {other:?}"),
     }
-    match roundtrip(cb(TypedColumn::U16((0..n as u16).map(|i| i + 60_000).collect()))).data {
+    match roundtrip(cb(TypedColumn::U16(
+        (0..n as u16).map(|i| i + 60_000).collect(),
+    )))
+    .data
+    {
         TypedColumn::U16(v) => {
             assert_eq!(v[0], 60_000);
             assert_eq!(v[n - 1], 60_000 + n as u16 - 1);
         }
         other => panic!("U16 读回变体错: {other:?}"),
     }
-    match roundtrip(cb(TypedColumn::F32((0..n).map(|i| i as f32 * 0.25 - 3.0).collect()))).data {
+    match roundtrip(cb(TypedColumn::F32(
+        (0..n).map(|i| i as f32 * 0.25 - 3.0).collect(),
+    )))
+    .data
+    {
         TypedColumn::F32(v) => {
             assert_eq!(v[0], -3.0);
             assert_eq!(v[n - 1], (n - 1) as f32 * 0.25 - 3.0);
@@ -223,7 +392,9 @@ fn r31_new_variants_roundtrip() {
     }
 
     // Uuid/IPv6（u128）、IPv4（u32）、MacAddr（u64）
-    let uuids: Vec<u128> = (0..n as u128).map(|i| i * 0x0101_0101_0101_0101_0101_0101_0101_0101).collect();
+    let uuids: Vec<u128> = (0..n as u128)
+        .map(|i| i * 0x0101_0101_0101_0101_0101_0101_0101_0101)
+        .collect();
     match roundtrip(cb(TypedColumn::Uuid(uuids.clone()))).data {
         TypedColumn::Uuid(v) => assert_eq!(v, uuids),
         other => panic!("Uuid 读回变体错: {other:?}"),
@@ -245,7 +416,9 @@ fn r31_new_variants_roundtrip() {
     }
 
     // Point/Rect：f64 平铺 roundtrip
-    let pts: Vec<[f64; 2]> = (0..n).map(|i| [i as f64 * 1.5, -(i as f64) * 0.5]).collect();
+    let pts: Vec<[f64; 2]> = (0..n)
+        .map(|i| [i as f64 * 1.5, -(i as f64) * 0.5])
+        .collect();
     match roundtrip(cb(TypedColumn::Point(pts.clone()))).data {
         TypedColumn::Point(v) => assert_eq!(v, pts),
         other => panic!("Point 读回变体错: {other:?}"),
@@ -259,7 +432,9 @@ fn r31_new_variants_roundtrip() {
     }
 
     // Json：变长车道 roundtrip
-    let jsons: Vec<Vec<u8>> = (0..n).map(|i| format!("{{\"k\":{i}}}").into_bytes()).collect();
+    let jsons: Vec<Vec<u8>> = (0..n)
+        .map(|i| format!("{{\"k\":{i}}}").into_bytes())
+        .collect();
     let json_col = cb_vals(
         jsons
             .iter()

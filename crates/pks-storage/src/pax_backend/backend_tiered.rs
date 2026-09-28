@@ -27,6 +27,10 @@ impl PaxBackend {
             }
 
             let pax_path = path.join(format!("{}.pax", name));
+            // 系统列旁车：系统列变更不一定触发块脏标记（只改 `$vector` 的 update
+            // 不碰位置列），故不挂在下方 dirty_blocks 分支内，独立于位置列增量单独
+            // 落盘（仅非空时写；空则清理残留）。见 docs/design/vector-durability.md。
+            utils::flush_system_values_to_file(&table, &pax_path)?;
             let total_blocks = table.blocks.len();
             let dirty_blocks = table.block_dirty.dirty_blocks();
 
@@ -296,14 +300,9 @@ impl PaxBackend {
     }
 
     /// 替换单表 TieredStore 配置（测试专用：逼出 Hot→Warm 降级路径）。
-    pub fn set_table_tiered_config(
-        &self,
-        table: &str,
-        config: crate::tiered_store::TieredConfig,
-    ) {
+    pub fn set_table_tiered_config(&self, table: &str, config: crate::tiered_store::TieredConfig) {
         if let Some(t) = self.tables.get(table) {
             t.lock().tiered = crate::tiered_store::TieredStore::new(config);
         }
     }
-
 }

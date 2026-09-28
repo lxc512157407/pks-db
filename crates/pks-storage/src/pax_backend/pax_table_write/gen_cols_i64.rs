@@ -94,8 +94,8 @@ impl super::PaxTable {
                     }
                     _ => {
                         if let Some(slot) = null_bitmap.get_mut(i) {
-                    *slot = true;
-                }
+                            *slot = true;
+                        }
                         *null_count += 1;
                         buf.push(0);
                     }
@@ -149,8 +149,8 @@ impl super::PaxTable {
                 }
                 CompactValue::Null => {
                     if let Some(slot) = null_bitmap.get_mut(i) {
-                    *slot = true;
-                }
+                        *slot = true;
+                    }
                     *null_count += 1;
                     buf.push(0);
                 }
@@ -158,11 +158,12 @@ impl super::PaxTable {
                 // 否则值 0 会冒充真实数据（2026-08-24 复查 fast/slow 对齐时补）
                 _ => {
                     if let Some(slot) = null_bitmap.get_mut(i) {
-                    *slot = true;
-                }
+                        *slot = true;
+                    }
                     *null_count += 1;
                     buf.push(0);
                 }
             }
         }
-    }}
+    }
+}

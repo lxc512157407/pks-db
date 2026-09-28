@@ -17,10 +17,10 @@ use std::collections::BTreeMap;
 pub enum ArtNode {
     #[default]
     Empty,
-    Leaf {
+    Leaf  {
         key: i64,
         value: usize,
-    },
+},
     Inner {
         // Box<ArtNode> 而非 Arc<ArtNode>：ART 由 AltIndex 独占所有权，
         // 不需要共享/COW 语义。Box 消除 Arc::make_mut 的引用计数检查开销。
@@ -41,10 +41,10 @@ impl ArtNode {
             // → 数据被丢弃。🟠-3 修复（审计报告 27）：补全 Empty 分支，并对理论上
             // 不应发生的冲突打 warn 而非静默丢弃。
             match self {
-                ArtNode::Leaf {
+                ArtNode::Leaf  {
                     key: leaf_key,
                     value: leaf_value,
-                } => {
+} => {
                     if *leaf_key == key {
                         *leaf_value = value;
                     } else {
@@ -77,10 +77,10 @@ impl ArtNode {
             ArtNode::Empty => {
                 *self = ArtNode::Leaf { key, value };
             }
-            ArtNode::Leaf {
+            ArtNode::Leaf  {
                 key: leaf_key,
                 value: leaf_value,
-            } => {
+} => {
                 if *leaf_key == key {
                     *leaf_value = value;
                     return;
@@ -109,17 +109,18 @@ impl ArtNode {
     pub fn lookup(&self, key: i64, depth: usize) -> Option<usize> {
         if depth >= 8 {
             return match self {
-                ArtNode::Leaf { key: lk, value } if *lk == key => Some(*value),
+                ArtNode::Leaf  { key: lk, value,
+} if *lk == key => Some(*value),
                 _ => None,
             };
         }
         let key_bytes = key.to_be_bytes();
         match self {
             ArtNode::Empty => None,
-            ArtNode::Leaf {
+            ArtNode::Leaf  {
                 key: leaf_key,
                 value,
-            } => {
+} => {
                 if *leaf_key == key {
                     Some(*value)
                 } else {
@@ -175,7 +176,8 @@ mod art_inline_r16_tests {
     #[test]
     fn depth_eight_paths_inline() {
         // depth>=8：同 key Leaf 更新、异 key no-op（🟠-3 修复语义）
-        let mut leaf = ArtNode::Leaf { key: 7, value: 1 };
+        let mut leaf = ArtNode::Leaf  { key: 7, value: 1,
+};
         leaf.insert(7, 2, 8);
         assert_eq!(leaf.lookup(7, 8), Some(2), "同 key 深度 8 更新");
         leaf.insert(8, 3, 8); // 异 key：warn + 丢弃

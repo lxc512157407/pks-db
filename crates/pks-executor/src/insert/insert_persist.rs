@@ -18,6 +18,7 @@ use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 #[cfg(feature = "fulltext")]
 use crate::storage::bm25::TextPostingIndex;
+use pks_common::value::is_vector_system_column;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -99,9 +100,19 @@ impl DsqpExecutor {
                         (*k, cvs)
                     })
                     .collect();
-            if !all_compatible {
-                // 类型布局不配对（如 String 写 I64 列）：整批走原逐行路径，
-                // 保持热区"原样保留"宽容语义（pax rotate 时才标 null）。
+            // #16 修复：批内若携带 AI 原生系统列（$vector/$vector_*），必须走
+            // hashmap_to_row 路径（insert_many_with_txn → insert_many__shell →
+            // hashmap_to_row → extract_system_columns），把 $vector 写入
+            // Row.system_values 随行耐久段。否则直灌二进制路径只序列化 schema
+            // 位置数组，$vector 被 values_to_compact 丢弃（不在 field_names 中），
+            // 向量仅进向量 store、不进系统段，with_vector 回读在重启后取不到原向量。
+            let batch_has_system_cols = batch_refs.iter().any(|(_, values)| {
+                values.keys().any(|k| is_vector_system_column(k))
+            });
+            if !all_compatible || batch_has_system_cols {
+                // 类型布局不配对（如 String 写 I64 列），或含系统列需填充
+                // system_values：整批走 hashmap_to_row 路径，保持热区"原样保留"
+                // 宽容语义，并确保 $vector 随行耐久。
                 return self
                     .storage
                     .insert_many_with_txn(&req.table, batch_refs, None);

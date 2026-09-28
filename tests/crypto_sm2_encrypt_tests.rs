@@ -181,8 +181,8 @@ fn ecdh_both_parties_derive_identical_shared_secret() {
     let alice = Sm2KeyPair::generate().expect("Alice 密钥生成应成功");
     let bob = Sm2KeyPair::generate().expect("Bob 密钥生成应成功");
 
-    let alice_shared = sm2_ecdh(&alice, &bob.public_key);
-    let bob_shared = sm2_ecdh(&bob, &alice.public_key);
+    let alice_shared = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
+    let bob_shared = sm2_ecdh(&bob, &alice.public_key).expect("曲线上的对端公钥，ECDH 应成功");
 
     assert_eq!(alice_shared, bob_shared, "ECDH 双方应派生相同共享密钥");
 }
@@ -193,7 +193,7 @@ fn ecdh_output_is_32_byte_nonzero_digest() {
     let alice = Sm2KeyPair::generate().expect("密钥生成应成功");
     let bob = Sm2KeyPair::generate().expect("密钥生成应成功");
 
-    let shared = sm2_ecdh(&alice, &bob.public_key);
+    let shared = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
 
     assert_eq!(shared.len(), 32, "ECDH 输出应为 32 字节");
     assert_ne!(shared, [0u8; 32], "ECDH 输出不应全零");
@@ -205,8 +205,8 @@ fn ecdh_is_deterministic_for_same_inputs() {
     let alice = Sm2KeyPair::generate().expect("密钥生成应成功");
     let bob = Sm2KeyPair::generate().expect("密钥生成应成功");
 
-    let s1 = sm2_ecdh(&alice, &bob.public_key);
-    let s2 = sm2_ecdh(&alice, &bob.public_key);
+    let s1 = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
+    let s2 = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
 
     assert_eq!(s1, s2, "ECDH 相同输入应产生相同输出");
 }
@@ -218,8 +218,8 @@ fn ecdh_different_peers_yield_different_secrets() {
     let bob = Sm2KeyPair::generate().expect("Bob 密钥生成应成功");
     let carol = Sm2KeyPair::generate().expect("Carol 密钥生成应成功");
 
-    let with_bob = sm2_ecdh(&alice, &bob.public_key);
-    let with_carol = sm2_ecdh(&alice, &carol.public_key);
+    let with_bob = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
+    let with_carol = sm2_ecdh(&alice, &carol.public_key).expect("曲线上的对端公钥，ECDH 应成功");
 
     assert_ne!(with_bob, with_carol, "不同对端应派生不同共享密钥");
 }
@@ -280,8 +280,8 @@ proptest! {
         let alice = Sm2KeyPair::generate().expect("Alice 密钥生成应成功");
         let bob = Sm2KeyPair::generate().expect("Bob 密钥生成应成功");
 
-        let s_ab = sm2_ecdh(&alice, &bob.public_key);
-        let s_ba = sm2_ecdh(&bob, &alice.public_key);
+        let s_ab = sm2_ecdh(&alice, &bob.public_key).expect("曲线上的对端公钥，ECDH 应成功");
+        let s_ba = sm2_ecdh(&bob, &alice.public_key).expect("曲线上的对端公钥，ECDH 应成功");
 
         prop_assert_eq!(s_ab, s_ba, "ECDH 交换律必须成立");
     }

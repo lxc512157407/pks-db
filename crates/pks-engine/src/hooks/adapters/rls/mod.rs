@@ -20,8 +20,8 @@ pub use policy_types::*;
 pub use resolver::*;
 pub use rls_hook::*;
 
-#[cfg(test)]
-mod tests;
-
+// 顺手修复（codeview 2026-09-27）：`#[cfg(test)] mod tests;` 悬空引用——
+// tests.rs 不存在（拆分收官 5f66e2bb 遗留），distributed feature 的 test
+// 构建 E0583 断链。实际测试在 coverage_tests.rs，删除悬空声明。
 #[cfg(test)]
 mod coverage_tests;

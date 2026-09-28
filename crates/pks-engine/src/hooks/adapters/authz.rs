@@ -31,6 +31,18 @@ impl AuthzHook {
     }
 }
 
+/// P1-X6（codeview 2026-09-27）：内部表豁免从「`__` 前缀名字级」收窄为
+/// 「封闭系统表名单」。前缀匹配下，任何旁路（未来代码路径/内部 API 误用）
+/// 建出的 `__exfil` 表都会让**未认证写**过闸门；封闭名单只放行协议层
+/// `SYSTEM_TABLES` 精确表名 + schema 自存储命名空间——名单外 `__` 表与
+/// 普通表同走 fail-closed。DDL 侧本就双重设防（协议层 validate_table_name
+/// 拒 `__`/`_pks_` 前缀；storage 层 validate_table_name_system 精确白名单），
+/// 本判定是闸门侧的第三层。
+fn is_internal_write_exempt(table: &str) -> bool {
+    pks_protocol::system_tables::is_system_table(table)
+        || table == pks_common::entity::SCHEMA_NAMESPACE
+}
+
 impl PksHook for AuthzHook {
     fn name(&self) -> &'static str {
         "authz"
@@ -39,14 +51,15 @@ impl PksHook for AuthzHook {
         let principal = match &ctx.principal {
             Some(p) => p,
             None => {
-                // CR-2026-09-08-P14：内部表（`__` 前缀：用户目录/审计/CDC 等系统表）
+                // CR-2026-09-08-P14：内部表（用户目录/审计/CDC 等系统表）
                 // 的 ensure/写是**节点内部写**（build 期 ensure_user_tables、审计
                 // writer、registry 回灌），无外部请求上下文属正常——按"表级系统
                 // 写"放行，不适用外部请求的 fail-closed。用户表维持 fail-closed
                 //（无认证的 DML 一律拒，语义不变）。此前系统表 ensure 也被拦，
                 // 分布式 build 直接失败（真 E2E 首跑暴露；单节点路径不经
                 // leader_dml 闸门故未察觉）。
-                if ctx.table.starts_with("__") {
+                // P1-X6：豁免判定从 `__` 前缀收窄为封闭名单（见函数注释）。
+                if is_internal_write_exempt(&ctx.table) {
                     return GateAction::Continue;
                 }
                 return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
@@ -95,8 +108,8 @@ impl PksHook for AuthzHook {
             }
         }
         // principal 走 task-local（与 HookCtx::request 同源）
-        // 内部表豁免同单条版（CR-2026-09-08-P14，见 before_gate 注释）
-        if first.table.starts_with("__") {
+        // 内部表豁免同单条版（CR-2026-09-08-P14 + P1-X6 封闭名单，见 before_gate 注释）
+        if is_internal_write_exempt(&first.table) {
             return GateAction::Continue;
         }
         let Some(principal) = crate::auth::principal_context::current() else {
@@ -196,6 +209,32 @@ mod coverage_tests {
         assert!(matches!(hook.before_gate(&c), GateAction::Continue));
     }
 
+    /// P1-X6 攻击面回归：`__` 前缀但不在封闭名单的表（`__exfil`/`__cdc` 等
+    /// 仿冒名），无 principal 一律 fail-closed——前缀豁免时代这些表未认证写
+    /// 会被放行。名单内系统表（含 `__schema` 自存储命名空间）仍豁免。
+    #[test]
+    fn authz_non_whitelist_double_underscore_table_rejected() {
+        let hook = AuthzHook::new(Arc::new(MockAuthorizer::allow()));
+        for t in ["__exfil", "__cdc", "__audit_log_x", "__fake"] {
+            match hook.before_gate(&HookCtx::request(WalOpType::Insert, t, 1)) {
+                GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
+                    assert!(msg.contains("未认证"), "table={t} msg={msg}");
+                }
+                other => panic!("仿冒内部表 {t} 未认证写应拒，got {other:?}"),
+            }
+        }
+        // 封闭名单成员仍豁免（SYSTEM_TABLES 精确名 + __schema 命名空间）
+        for t in ["__audit_log", "__pks_users", "__pks_intent_policy", "__schema"] {
+            assert!(
+                matches!(
+                    hook.before_gate(&HookCtx::request(WalOpType::Insert, t, 1)),
+                    GateAction::Continue
+                ),
+                "名单内系统表 {t} 应保持豁免"
+            );
+        }
+    }
+
     /// 未知操作类型（map_wal_op_to_dsqp → None）→ 拒（fail-closed）
     #[test]
     fn authz_unknown_op_rejected() {
@@ -237,7 +276,7 @@ mod coverage_tests {
         assert!(matches!(hook.before_gate_many(&[]), GateAction::Continue));
         // 内部表豁免：放行且不触 authorizer
         assert!(matches!(
-            hook.before_gate_many(&[entry(WalOpType::Insert, "__cdc", 1)]),
+            hook.before_gate_many(&[entry(WalOpType::Insert, "__pks_cdc", 1)]),
             GateAction::Continue
         ));
         assert_eq!(a.calls.load(Ordering::Relaxed), 0, "内部表豁免不应查 RBAC");

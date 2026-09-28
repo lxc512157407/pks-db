@@ -34,7 +34,11 @@ fn i64_column_number_string_bool_null_matrix() {
     assert_eq!(b.row_count, 4);
     let back = scan1(&b, "v");
     assert_eq!(back[0].to_json_value().as_i64(), Some(42));
-    assert_eq!(back[1].to_json_value().as_i64(), Some(777), "数字字符串 parse");
+    assert_eq!(
+        back[1].to_json_value().as_i64(),
+        Some(777),
+        "数字字符串 parse"
+    );
     assert_eq!(back[2].to_json_value().as_i64(), Some(1), "true→1");
     assert_eq!(back[3], CompactValue::Null, "Null 直传");
 }
@@ -45,7 +49,11 @@ fn i64_column_dirty_string_zero_not_null() {
     // 的语义差异——两路径都按产品行为锁定）
     let rows = rows_of(vec![(1, serde_json::json!("not_a_num"))]);
     let b = build_block_json(rows, &["v"], &[FieldType::I64]);
-    assert_eq!(b.columns[0].null_bitmap, vec![false], "普通 I64 列脏串不标 null");
+    assert_eq!(
+        b.columns[0].null_bitmap,
+        vec![false],
+        "普通 I64 列脏串不标 null"
+    );
     let back = scan1(&b, "v");
     assert_eq!(back[0].to_json_value().as_i64(), Some(0));
 }
@@ -112,8 +120,16 @@ fn date_column_iso_string_converted_not_zeroed() {
     ]);
     let b = build_block_json(rows, &["d"], &[FieldType::Date]);
     let back = scan1(&b, "d");
-    assert_eq!(back[0].to_json_value().as_i64(), Some(15871), "2013-06-15 距 epoch 天数");
-    assert_eq!(back[1].to_json_value().as_i64(), Some(1), "1970-01-02 = 1 天");
+    assert_eq!(
+        back[0].to_json_value().as_i64(),
+        Some(15871),
+        "2013-06-15 距 epoch 天数"
+    );
+    assert_eq!(
+        back[1].to_json_value().as_i64(),
+        Some(1),
+        "1970-01-02 = 1 天"
+    );
     assert_eq!(back[2], CompactValue::Null, "脏日期标 null 不清零");
 }
 
@@ -139,10 +155,21 @@ fn decimal_column_parse_and_dirty_null() {
         (3, serde_json::json!("abc")),
         (4, serde_json::Value::Null),
     ]);
-    let b = build_block_json(rows, &["m"], &[FieldType::Decimal { precision: 10, scale: 2 }]);
+    let b = build_block_json(
+        rows,
+        &["m"],
+        &[FieldType::Decimal {
+            precision: 10,
+            scale: 2,
+        }],
+    );
     let back = scan1(&b, "m");
     assert_eq!(back[0].to_json_value().as_str(), Some("12.34"));
-    assert_eq!(back[1].to_json_value().as_str(), Some("7.00"), "整数补 scale 位");
+    assert_eq!(
+        back[1].to_json_value().as_str(),
+        Some("7.00"),
+        "整数补 scale 位"
+    );
     assert_eq!(back[2], CompactValue::Null, "脏 decimal 标 null");
     assert_eq!(back[3], CompactValue::Null);
 }
@@ -179,19 +206,38 @@ fn col_kind_classification_matrix() {
     // Decimal→Str 关键防清零映射（TPC-H 2026-08-21 实锤：归 I64 会被
     // unwrap_or(0) 清零）——此断言是回归锚
     assert_eq!(
-        ColKind::from_field_type(&FT::Decimal { precision: 38, scale: 4 }),
+        ColKind::from_field_type(&FT::Decimal {
+            precision: 38,
+            scale: 4
+        }),
         ColKind::Str
     );
     for ft in [FT::I64, FT::Serial, FT::Date, FT::Timestamp, FT::Uuid] {
         assert_eq!(ColKind::from_field_type(&ft), ColKind::I64);
     }
     // from_compact_value（无 schema first-row-wins）
-    assert_eq!(ColKind::from_compact_value(&CompactValue::I64(1)), ColKind::I64);
-    assert_eq!(ColKind::from_compact_value(&CompactValue::F64(1.0)), ColKind::F64);
-    assert_eq!(ColKind::from_compact_value(&CompactValue::Bool(true)), ColKind::Bool);
+    assert_eq!(
+        ColKind::from_compact_value(&CompactValue::I64(1)),
+        ColKind::I64
+    );
+    assert_eq!(
+        ColKind::from_compact_value(&CompactValue::F64(1.0)),
+        ColKind::F64
+    );
+    assert_eq!(
+        ColKind::from_compact_value(&CompactValue::Bool(true)),
+        ColKind::Bool
+    );
     let ss = pks_common::value::SmallStr::new("x").unwrap();
-    assert_eq!(ColKind::from_compact_value(&CompactValue::SmallStr(ss)), ColKind::Str);
-    assert_eq!(ColKind::from_compact_value(&CompactValue::Null), ColKind::I64, "Null→I64 兜底");
+    assert_eq!(
+        ColKind::from_compact_value(&CompactValue::SmallStr(ss)),
+        ColKind::Str
+    );
+    assert_eq!(
+        ColKind::from_compact_value(&CompactValue::Null),
+        ColKind::I64,
+        "Null→I64 兜底"
+    );
 }
 
 #[test]
@@ -199,8 +245,17 @@ fn insert_compact_batch_flush_compact_lifecycle() {
     let entity = EntityDef {
         table_name: "cb".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "s".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "s".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -211,13 +266,18 @@ fn insert_compact_batch_flush_compact_lifecycle() {
                 i,
                 vec![
                     CompactValue::I64(i),
-                    CompactValue::SmallStr(pks_common::value::SmallStr::new(&format!("s{i}")).unwrap()),
+                    CompactValue::SmallStr(
+                        pks_common::value::SmallStr::new(&format!("s{i}")).unwrap(),
+                    ),
                 ],
             )
         })
         .collect();
     t.insert_compact_batch(rows);
-    assert!(!t.buffer_compact.is_empty(), "<BLOCK_SIZE 行进 buffer_compact（满载 chunk 直接建块不落地）");
+    assert!(
+        !t.buffer_compact.is_empty(),
+        "<BLOCK_SIZE 行进 buffer_compact（满载 chunk 直接建块不落地）"
+    );
     t.flush_buffer_compact();
     assert_eq!(t.scan_all().len(), 40, "flush 后全行可扫");
     let blocks_before = t.blocks.len();

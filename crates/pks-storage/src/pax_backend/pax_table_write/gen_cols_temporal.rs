@@ -19,7 +19,8 @@ impl super::PaxTable {
                 CompactValue::U64(x) => Some(*x as i64),
                 CompactValue::String(s) => match kind {
                     TemporalKind::Date => {
-                        pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(s).map(|d| d as i64)
+                        pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(s)
+                            .map(|d| d as i64)
                     }
                     TemporalKind::Time => {
                         pks_common::entity::extended_types::ExtendedValue::time_str_to_us(s)
@@ -30,14 +31,20 @@ impl super::PaxTable {
                 },
                 CompactValue::SmallStr(s) => match kind {
                     TemporalKind::Date => {
-                        pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(s.as_str())
-                            .map(|d| d as i64)
+                        pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(
+                            s.as_str(),
+                        )
+                        .map(|d| d as i64)
                     }
                     TemporalKind::Time => {
-                        pks_common::entity::extended_types::ExtendedValue::time_str_to_us(s.as_str())
+                        pks_common::entity::extended_types::ExtendedValue::time_str_to_us(
+                            s.as_str(),
+                        )
                     }
                     TemporalKind::Timestamp => {
-                        pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(s.as_str())
+                        pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(
+                            s.as_str(),
+                        )
                     }
                 },
                 _ => None,
@@ -47,8 +54,16 @@ impl super::PaxTable {
         let mut max_v = i64::MIN;
         let (has_data, days, i64s) = {
             // 同一 buffer 逻辑分两个物化面（Date→i32 days；Time/Timestamp→i64）
-            let mut days: Vec<i32> = Vec::with_capacity(if matches!(kind, TemporalKind::Date) { n } else { 0 });
-            let mut i64s: Vec<i64> = Vec::with_capacity(if matches!(kind, TemporalKind::Date) { 0 } else { n });
+            let mut days: Vec<i32> = Vec::with_capacity(if matches!(kind, TemporalKind::Date) {
+                n
+            } else {
+                0
+            });
+            let mut i64s: Vec<i64> = Vec::with_capacity(if matches!(kind, TemporalKind::Date) {
+                0
+            } else {
+                n
+            });
             // buf 仅承载哨兵判空（原实现以 buf 判 has_data；两物理面取并集口径）
             for (i, (_, cvs)) in rows.iter().enumerate() {
                 let slice = cvs.as_ref();
@@ -92,14 +107,10 @@ impl super::PaxTable {
                     ColumnValue::Date(min_v as i32),
                     ColumnValue::Date(max_v as i32),
                 ),
-                TemporalKind::Time => (
-                    ColumnValue::Time(min_v),
-                    ColumnValue::Time(max_v),
-                ),
-                TemporalKind::Timestamp => (
-                    ColumnValue::Timestamp(min_v),
-                    ColumnValue::Timestamp(max_v),
-                ),
+                TemporalKind::Time => (ColumnValue::Time(min_v), ColumnValue::Time(max_v)),
+                TemporalKind::Timestamp => {
+                    (ColumnValue::Timestamp(min_v), ColumnValue::Timestamp(max_v))
+                }
             }
         } else {
             (ColumnValue::Null, ColumnValue::Null)
@@ -196,9 +207,6 @@ impl super::PaxTable {
                 }
             }
         }
-        (
-            TypedColumn::Uuid(buf),
-            ColumnValue::Null,
-            ColumnValue::Null,
-        )
-    }}
+        (TypedColumn::Uuid(buf), ColumnValue::Null, ColumnValue::Null)
+    }
+}

@@ -190,6 +190,7 @@ impl Row {
             key,
             field_names: Arc::new(field_names.to_vec()),
             values,
+            system_values: HashMap::new(),
         }
     }
 
@@ -203,6 +204,7 @@ impl Row {
             key,
             field_names,
             values,
+            system_values: HashMap::new(),
         }
     }
 }

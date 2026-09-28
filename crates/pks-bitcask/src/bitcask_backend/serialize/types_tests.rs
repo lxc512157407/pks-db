@@ -15,7 +15,7 @@ fn make_row(key: i64, fields: &[&str], values: Vec<CompactValue>) -> Row {
         key,
         field_names: Arc::new(fields.iter().map(|s| s.to_string()).collect()),
         values: values.into(),
-    }
+     system_values: std::collections::HashMap::new()}
 }
 
 /// 全值域行：覆盖 encode_value_to_bytes 的各 tag 分支

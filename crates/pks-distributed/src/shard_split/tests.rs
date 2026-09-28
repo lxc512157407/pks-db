@@ -66,6 +66,7 @@ impl StorageBackend for FullRowStorage {
         let data = self.data.lock();
         if let Some(vals) = data.get(table).and_then(|t| t.get(&key)) {
             Ok(Some(Arc::new(Row {
+    system_values: std::collections::HashMap::new(),
                 key,
                 field_names: Arc::new(vec!["v".into()]),
                 values: vals.iter().cloned().collect(),
@@ -108,6 +109,7 @@ impl StorageBackend for FullRowStorage {
             .map(|t| {
                 t.iter()
                     .map(|(k, v)| Row {
+    system_values: std::collections::HashMap::new(),
                         key: *k,
                         field_names: Arc::new(vec!["v".into()]),
                         values: v.iter().cloned().collect(),
@@ -134,6 +136,7 @@ impl StorageBackend for FullRowStorage {
                 t.iter()
                     .filter(|(k, _)| **k >= start && **k <= end)
                     .map(|(k, v)| Row {
+    system_values: std::collections::HashMap::new(),
                         key: *k,
                         field_names: Arc::new(vec!["v".into()]),
                         values: v.iter().cloned().collect(),
