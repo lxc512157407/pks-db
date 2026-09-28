@@ -13,6 +13,8 @@
 #   - QuorumIntersection   单步成员变更期新旧配置多数派必相交        (Membership ↔ membership.rs)
 #   - WALDurability        已提交 LSN 必已落盘（commit 不得越过 flush） (WALRecovery ↔ wal.rs + storage 恢复协议)
 #   - NoApplyUncommitted   绝不回放未提交（applied 不得越过 committed） (WALRecovery)
+#   - WALLiveNoStarve      进度性：在线且内存有未提交日志时，终将提交（committed 追上 mem）
+#                        (WALRecovery_live —— Liveness 补强版，用强公平性 SF_ 钉住 Flush/Commit/Apply)
 #   - NoWriteWriteConflict SI 先提交者胜，写写冲突必 abort          (SITransaction ↔ transaction.rs)
 #   - NoStaleTermInflation 任期被抬高 ⟹ 必来自“日志足够新”的候选人 = 陈旧孤立节点
 #                          无法打断健康 Leader                     (ElectionPreVote ↔ election.rs + replication/election.rs)
@@ -110,3 +112,11 @@ jobs:
       # 脚本退出码非 0 即整体失败（安全规约违例 / 负向规约未按预期触发）。
       - name: Run all TLA+ specs (TLC)
         run: bash scripts/run-tlaplus.sh
+
+      # 规约 ↔ 实现 自动漂移检测：闭合 SPEC_IMPL_MAP.md 的"静默漂移"盲区。
+      # TLC 重跑只关心规约能否通过，不会发现"文档指向的生产符号/文件已被
+      # 重命名或删除"。本步解析对照文档，逐一核对引用的 .rs 文件与 snake_case
+      # 符号是否仍存在，任一缺失即失败（fail），迫使 reviewer 同步更新文档。
+      - name: Spec↔Impl drift detection (SPEC_IMPL_MAP)
+        run: python3 scripts/spec-impl-drift-check.py
+        shell: bash

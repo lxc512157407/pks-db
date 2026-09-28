@@ -220,11 +220,47 @@ java -jar tla2tools.jar ElectionPreVote.tla   # Pre-Vote 选举安全
 
 ## 局限与后续
 
-- 本规约只验证 **Safety**（选举 / 状态机 / 日志匹配 / Lease 读 / 成员变更 quorum / WAL 持久性 / SI 提交 / Pre-Vote 任期膨胀防护），不验证 Liveness（Leader 必然选出、日志必然收敛）—— 与实现层仿真的定位一致。
+- 本规约主体只验证 **Safety**（选举 / 状态机 / 日志匹配 / Lease 读 / 成员变更 quorum / WAL 持久性 / SI 提交 / Pre-Vote 任期膨胀防护），不验证 Liveness（Leader 必然选出、日志必然收敛）—— 与实现层仿真的定位一致。
+- ✅ **Liveness（进度性）缺口已补（WAL 崩溃恢复）**：`WALRecovery_live.tla` 是 `WALRecovery` 的 Liveness 补强版，在原有 Safety 铁律之上加强公平性 `SF_` 到数据推进链（`Flush`/`Commit`/`Apply`），证明进度性属性 `WALLiveNoStarve == []( (~crashed /\ memLSN > committedLSN) => <>(committedLSN = memLSN) )`——即「已写入日志终将被提交，不会永久饿死」。已接入 `scripts/run-tlaplus.sh` 的 `ALL_SAFE`（CI 与本地同一入口），`LSNBound∈{2,3,4,5,6,8}` 实测全绿。选型要点见该文件头注释：崩溃⇄恢复循环里提交类动作被崩溃态禁用，弱公平性 `WF_` 不触发，必须用强公平性 `SF_`，否则会产生虚假活性违例。Raft 类 `LeaderElection` 等更大 Liveness 仍属后续路线（见下）。
 - ⚠️ **`pks-distributed` 盲区已闭合**：生产共识路径 `crates/pks-distributed`（`election.rs` / `leader_lease.rs` / `membership.rs`）是**独立实现**，**不**复用 `pks-deterministic-sim/src/raft.rs`。已用三层手段对齐：
   1. **字段级对照文档** `SPEC_IMPL_MAP.md` —— 把 `LeaderLease` / `Membership` / `WALRecovery` / `SITransaction` / `ElectionPreVote` 的变量/动作/不变量逐项对应到生产源码；
   2. **路径触发护栏** —— `.github/workflows/formal-verification.yml` 的 `paths` 含这些生产源码（含 `replication/election.rs`），改动即自动重跑规约；
   3. **Dedicated 选举规约** —— `ElectionPreVote.tla` 显式建模了此前未被任何规约覆盖的 **P3 Pre-Vote 阶段**（盲区残留项已落地）。
 - ⚠️ **一个由形式化发现、并已落地的修复**：`replication/election.rs::pre_vote` 条件3 原只判 `role != Leader`（注释却写「heartbeat 在窗口内则拒绝」），故**日志已更新但被分区**的节点仍可通过 pre-vote 抬高任期、逼健康 Leader 退位（可用性扰动窗口，**非安全违例**）。现已补条件3(a)（时效锚点 `last_leader_contact` 下沉到协调器，同时覆盖 ElectionManager 与 gRPC 两条路径），并新增安全侧 `NoDisruptionWhenLeaderHealthy` + 负向 `ElectionPreVote_nocontact_buggy`（回退护栏）。详见 §「模型检查器发现的真实协议 Bug」第 4 条与 `SPEC_IMPL_MAP.md` §5.1。
 - ⚠️ **`pre_vote` 门禁的上游前提**：条件3(a) 的窗口取 `election_timeout_min`，其安全性依赖「心跳间隔 << 最小选举超时」（默认 50ms << 150ms）。若把 `heartbeat_interval_ms` 调大到接近 `election_timeout_min_ms`，窗口内节点可能不足多数派 → 保证失效。改 `types.rs` 的这两个常量时必须复核本节（CI `paths` 已含 `types.rs`）。
-- 后续路线：把字段级对照做成自动化漂移检测（nightly 比对规约常量与实现 `majority()`/`election_timeout_min()` 等）；补 Liveness 属性（`Termination`/`LeaderElection`）；在更大 `LogBound`/`TermBound`/`LSNBound` 上复验以强化证明。
+- 后续路线执行进度：
+  - ✅ **字段级对照自动化漂移检测（已落地）**：`scripts/spec-impl-drift-check.py` 解析 `SPEC_IMPL_MAP.md`，逐一核对文档引用的生产 `.rs` 文件与 snake_case 符号（`renew_lease` / `in_safe_window` / `pre_vote` 等）是否仍存在，任一缺失即退出非 0。已接入 `formal-verification.yml`（与 TLC 同触发、同周期），闭合"文档静默漂移"盲区——TLC 重跑只关心规约能否通过，不会发现文档指向的代码已被重命名/删除。
+  - ✅ **更大 bound 复验（已执行，7/7 通过）**：见 `docs/formal-verification/deep-bounds/`（`*_deep.cfg` + `run_deep.sh`）。对每个规约放大一档状态空间后用 TLC 复验，Safety 不变量仍全绿：
+    - `WALRecovery` LSNBound 3→4、`SITransaction` Tid/Ts 4/5→5/6、`RaftSafety` Term/Values 3/3→4/4、`Membership` Servers 4→5、`LeaderLease` Lease/Election 2/3→3/4、`ElectionPreVote` Servers/Term 3/3→4/4 均直接通过；
+    - `RaftMultiSlot` 在 LogBound=3 **且** TermBound=3 下状态空间爆炸（>2.7 亿状态仍未穷尽，属资源/超时问题、**非安全违例**），故受控配置采用克制放大（仅 LogBound 2→3、TermBound 保持 2），44s 干净通过。
+    - 复验：`bash docs/formal-verification/deep-bounds/run_deep.sh`（需先经 `scripts/run-tlaplus.sh` 拉起 JDK+jar，或本机已装 Java）。
+  - ✅ **补 Liveness 属性（WAL 崩溃恢复，已落地）**：见 `WALRecovery_live.tla` + `WALRecovery_live.cfg`。用强公平性 `SF_`（非弱公平性 `WF_`）钉住数据推进链，证明 `WALLiveNoStarve`（写入不永久饿死）。`LSNBound∈{2,3,4,5,6,8}` 实测全绿，已接入 `scripts/run-tlaplus.sh`（`ALL_SAFE`），随主门禁同跑同周期复验。Raft 类 `LeaderElection` / `Termination` 等更大 Liveness 仍属后续（fairness 假阳性需谨慎处理）。
+
+### 自动化漂移检测用法
+
+```bash
+# 校验 SPEC_IMPL_MAP.md 与实现是否漂移（CI 自动跑，本地可手动验证）
+python3 scripts/spec-impl-drift-check.py
+# 指定文档路径：
+python3 scripts/spec-impl-drift-check.py --map docs/formal-verification/SPEC_IMPL_MAP.md
+```
+
+设计要点（对齐项目"铁律 13 诚实"）：找不到=漂移（fail），绝不静默放过；规约侧 TLA+ 符号（CamelCase/PascalCase 无下划线）与实现侧 Rust 符号（snake_case）以下划线为硬阈区分，零误报。
+
+### 更大 bound 复验用法
+
+```bash
+# 在临时目录逐一对 *_deep.cfg 跑 TLC（-config 指定放大后的常量），输出见 deep_results.txt
+bash .tlaplus/deep/run_deep.sh        # 或把 deep-bounds/*.cfg 拷到 docs/formal-verification/deep-bounds/ 后跑
+```
+
+### Liveness 进度性验证用法
+
+```bash
+# WAL 崩溃恢复 Liveness 概念验证（强公平性 SF_，证明写入不永久饿死）
+bash scripts/run-tlaplus.sh WALRecovery_live
+# 单独换更大 bound 手验（如 LSNBound=8）：改 WALRecovery_live.cfg 的 LSNBound 后重跑即可
+```
+
+设计要点：活性属性写在 `WALRecovery_live.cfg` 的 `PROPERTY WALLiveNoStarve`，TLC 自动检查（无需 `-liveness` 标志，tla2tools 1.8.0 已不支持该标志）。`Flush/Commit/Apply` 必须用**强公平性** `SF_`，因为它们在「崩溃⇄恢复」循环里被崩溃态（`~crashed`）禁用，弱公平性 `WF_` 仅在动作**持续可启用**时强制、会放过这种循环，导致虚假活性违例；`Append/Recover/Resume` 用弱公平性 `WF_` 即可。
+

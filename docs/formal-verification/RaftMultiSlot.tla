@@ -249,6 +249,7 @@ Crash(s) ==
   /\ UNCHANGED <<currentTerm, diskLog, votedFor>>
 
 Recover(s) ==
+  /\ ~alive[s]                                \* 仅可对"已崩溃"节点做恢复；禁止对在线节点重置
   /\ alive' = [alive EXCEPT ![s] = TRUE]
   /\ log' = [log EXCEPT ![s] = diskLog[s]]      \* 从 WAL 重载
   /\ state' = [state EXCEPT ![s] = Follower]
