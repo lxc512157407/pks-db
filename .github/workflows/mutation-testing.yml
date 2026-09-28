@@ -2,11 +2,12 @@
 #
 # 背景：PKS-DB 测试规模大，但"测试本身能否抓住 bug"需要变异测试量化。
 # scripts/run-mutants-pilot.sh 已完成环境搭建（试点 pks-sql-compat 纯函数 crate），
-# 但此前从未接入 CI。本工作流把它接成 nightly 信号，作为"测试套件质量"度量，
-# 定位为**非阻断**（报告上传为 artifact；missed 变异体不直接 red PR）。
+# 本工作流把它接成 nightly 信号，作为"测试套件质量"度量，定位为**非阻断**
+# （报告上传为 artifact；missed 变异体不直接 red PR）。2026-09-29 起扩为多 crate 矩阵
+# （pks-sql-compat / pks-format / pks-crypto），逐步把变异门禁覆盖面从单 crate 拓开。
 #
 # 触发：每日 UTC 04:00 nightly + 手动 workflow_dispatch（可指定 target）；
-#       改 scripts/run-mutants-pilot.sh 或 crates/pks-sql-compat/** 时也触发。
+#       改 scripts/run-mutants-pilot.sh 或 crates/{pks-sql-compat,pks-format,pks-crypto}/** 时也触发。
 #
 # 注：cargo-mutants 经 cargo-binstall 优先取预编译二进制（GitHub runner 上快），
 #     缺失则回退 cargo install 源码编译。
@@ -26,6 +27,8 @@ on:
     paths:
       - 'scripts/run-mutants-pilot.sh'
       - 'crates/pks-sql-compat/**'
+      - 'crates/pks-format/**'
+      - 'crates/pks-crypto/**'
 
 concurrency:
   group: mutation-testing-${{ github.repository }}-${{ github.ref }}
@@ -33,9 +36,19 @@ concurrency:
 
 jobs:
   mutants:
-    name: cargo-mutants pilot
+    name: cargo-mutants (${{ matrix.target }})
     timeout-minutes: 90
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: pks-sql-compat
+            features: sql-compat
+          - target: pks-format
+            features: ""
+          - target: pks-crypto
+            features: ""
     steps:
       - uses: actions/checkout@v4
 
@@ -59,14 +72,15 @@ jobs:
 
       - name: Run mutation testing pilot
         env:
-          MUTANTS_TARGET: ${{ github.event.inputs.target || 'pks-sql-compat' }}
+          MUTANTS_TARGET: ${{ matrix.target }}
+          MUTANTS_FEATURES: ${{ matrix.features }}
         run: bash scripts/run-mutants-pilot.sh
 
       - name: Upload mutation report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mutants-pilot-report
+          name: mutants-${{ matrix.target }}-report
           path: |
             benches/reports/mutants_pilot_*.md
             benches/reports/mutants_pilot.log

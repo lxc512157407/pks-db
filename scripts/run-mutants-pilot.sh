@@ -12,6 +12,10 @@
 set -euo pipefail
 
 TARGET="${MUTANTS_TARGET:-pks-sql-compat}"
+# 可选特性（不同 crate 需不同 features 才能跑起其测试；缺省空=不带 --features）。
+# 经验（2026-09-03）：pks-sql-compat 不带 sql-compat 时默认特性下 cargo test 实跑 0 条
+# → baseline 恒过 → 656 全 missed。故每个 target 必须显式带上能激活其测试的 features。
+FEATURES="${MUTANTS_FEATURES:-}"
 # 可选限核：MUTANTS_JOBS=N → cargo mutants -j N（默认全核；机上有 soak 等长跑任务时限核跑）
 JOBS_ARGS=()
 if [[ -n "${MUTANTS_JOBS:-}" ]]; then
@@ -33,7 +37,7 @@ if ! cargo mutants --version &>/dev/null; then
 fi
 
 # 2. 跑变异测试（限 30 分钟，避免 overnight）
-echo "▶ 运行变异测试（target=${TARGET}, gitignore=true, features=sql-compat）..."
+echo "▶ 运行变异测试（target=${TARGET}, gitignore=true, features='${FEATURES:-<无>}'）..."
 cd "crates/${TARGET}"
 # --gitignore：不拷贝 gitignore 匹配文件（tpch_data/49G、target-*/等），否则每路
 # worker 整份拷贝巨型目录，6 路并发曾两次打爆 D:/F: 盘（os error 112，2026-09-03）
@@ -45,7 +49,11 @@ set +e
 # -- --lib：仅跑 lib 单测（sql-compat 下 35 条）。tests/ 下 census8/10/12 为外部会话
 # WIP 孤儿（import 的 19 个 preprocess_* 未在 lib 导出/实现，E0432 编译失败，2026-09-03），
 # 挂全量 cargo test 会连坐 baseline；待其补齐导出后撤掉本参数纳入积分。
-cargo mutants --timeout 30 --gitignore true --features sql-compat "${JOBS_ARGS[@]}" -- --lib 2>&1 | tee "../../${REPORT_DIR}/mutants_pilot.log"
+FEATURES_ARGS=()
+if [[ -n "${FEATURES}" ]]; then
+    FEATURES_ARGS=(--features "${FEATURES}")
+fi
+cargo mutants --timeout 30 --gitignore true "${FEATURES_ARGS[@]}" "${JOBS_ARGS[@]}" -- --lib 2>&1 | tee "../../${REPORT_DIR}/mutants_pilot.log"
 MUTANTS_EXIT=$?
 set -e
 echo "▶ cargo-mutants 退出码：${MUTANTS_EXIT}（0=全杀，2=存在 missed）"
@@ -73,6 +81,7 @@ REPORT_DATE=$(date +%Y-%m-%d\ %H:%M:%S)
     printf '# 变异测试试点报告\n\n'
     printf -- '- 日期：%s\n' "${REPORT_DATE}"
     printf -- '- Target：%s\n' "${TARGET}"
+    printf -- '- Features：%s\n' "${FEATURES:-<无>}"
     printf -- '- 超时：30 分钟\n\n'
     printf '## 结果\n\n'
     printf -- '- 总变异体：%s\n' "${TOTAL}"
