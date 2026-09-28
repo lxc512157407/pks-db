@@ -195,7 +195,70 @@ CI `paths` 已含 `types.rs` 与 `replication/{mod,follower,snapshot,lifecycle}.
 
 ---
 
-## 6. 如何使用本对照表
+## 6. `RaftMultiSlot.tla` ↔ `crates/pks-deterministic-sim/src/raft.rs`（生产同构参考模型）
+
+**对应安全性质**：`ElectionSafety`（单任期至多一个 Leader）+ `StateMachineSafety`（已提交
+条目顺序一致）+ `LogMatchingLite`（相同 index/term 的日志前缀一致）。
+
+| 规约（TLA+） | 参考实现（`pks-deterministic-sim/src/raft.rs`） | 一致性核对点 |
+|---|---|---|
+| `currentTerm` | `RaftNode.current_term: u64`（raft.rs:46） | 任期来源一致 |
+| `log` / `entries` | `RaftNode.log: Vec<LogEntry>` + `append()`（raft.rs:93） | 状态/动作对应 |
+| `commitIndex` | `RaftNode.commit_index: usize`（raft.rs:50） | 状态对应 |
+| `state`（Follower/Candidate/Leader） | `node.role`（`become_candidate` / `become_leader`） | 角色对应 |
+| `RequestVote`（含 Election Restriction） | `request_vote` 携带 `last_log_term` / `last_log_index`（raft.rs:158-159） | 投票守卫对应 |
+| `AppendEntries` + `leader_commit` | `append_entries`（raft.rs:170-171）→ `commit_index` 推进（421-436） | 动作对应 |
+| `BecomeLeader` | `current_term += 1`（raft.rs:443）+ Leader 追加本任期条目（527） | 选主动作对应 |
+| `ElectionSafety` | `fresh()`（raft.rs:145-149）要求新 Leader 日志最新 → 不会有两个同任期 Leader | 安全对应 |
+| `StateMachineSafety` | `apply_committed()`（raft.rs:107）单调前推 `last_applied` | 状态机安全 |
+| `LogMatchingLite` | `append_entries` 的 `prev_log_term` 校验（生产侧 `replication/follower.rs:43-47`） | 日志匹配对应 |
+
+> ✅ **已交叉验证**：`RaftMultiSlot` 与 `pks-deterministic-sim/src/raft.rs` 同构（README 明示）；
+> 生产侧 term-commit 规则见 §7 表。改 `raft.rs` 或 `pks-distributed` 选举/提交路径时须复核本表与 §7。
+
+---
+
+## 7. `RaftMultiSlot_live.tla` ↔ `crates/pks-deterministic-sim/src/raft.rs` + `crates/pks-distributed/src/replication/`（Liveness 补强 + 假设桥）
+
+**对应进度性性质**：`RaftLeaderLive`（□◇ 存在 Leader，不会永久无主）+ `RaftTermination`
+（◇ 存在 commitIndex>0，写入终被提交）。
+
+**假设桥（铁律 13：假设须显式、诚实）**——本 Liveness 规约在 `TimeoutL` 上引入三道闸门与
+“每任期至多一条写”抽象。下表逐项说明每条假设究竟是**实现侧真实性质**还是**有限模型抽象**：
+
+| 模型假设 | 性质类别 | 实现侧证据 |
+|---|---|---|
+| 日志不少于任何节点（含崩溃 `diskLog`）→ 杜绝落后节点抢高 term | ✅ 接地 | `ElectionPreVote.tla` §5 `NoStaleTermInflation` / `StaleCannotReachQuorum` + Election Restriction（`replication/election.rs` 条件1&2）；生产侧 `current_term` / `last_log_term` 守卫 |
+| 按任期提交规则：新 Leader 须先有**本任期**条目才能提交旧任期 | ✅ 接地 | 参考模型 `raft.rs:145-149,421-436`（仅提交 `term == current_term` 的条目）；生产侧 `replication/replicate/progress.rs:100-107` 的 Figure 8 安全检查 |
+| 无主时才发起/重启选举（有主则跟随心跳） | ⚠️ 建模抽象 | 实现靠“收到 Leader 消息刷新 `last_leader_contact` + 心跳窗口”隐式保证，非硬闸门；对应 §5 的 `inWindow` 语义 |
+| 至多一个候选（防并发候选→分裂投票死锁） | ⚠️ 建模抽象 | 真实 Raft 用**随机化选举超时**避免并发候选，保证“**最终**”而非“有界”无并发；模型把它强化为硬闸门以便有限可判定 |
+| 每任期至多一条写（`LeaderAppend` 守卫 `LastTerm # currentTerm`） | ⚠️ 建模抽象 | 有限状态空间需要；实现允许多条（参考模型 `raft.rs:527` 循环 append）；不弱化安全性，仅限制未提交日志深度 |
+
+> ⚠️ **诚实边界**：✅ 项是实现侧**已形式化/单测**的真实性质，桥是实的；⚠️ 项是**有限模型为可判定性
+> 引入的抽象**，真实系统靠“随机超时 + 64 位 term 永不耗尽 + 网络最终稳定”自然满足，但本规约
+> **未对实现侧证明**这些抽象前提成立。要让该 Liveness 证明对生产有端到端意义，须补一项实现侧
+> 验证：在 `pks-distributed` 的确定性仿真/集成测试里断言“随机超时下终将选出唯一 Leader 并提交”
+> （即把 ⚠️ 抽象替换为可观测的端到端活性测试，见 `tests/three_node_cluster_tests.rs` 一类）。
+
+---
+
+## 8. `WALRecovery_live.tla` ↔ `crates/pks-common/src/wal.rs` + storage 恢复协议（见 §3 + Liveness）
+
+**对应进度性性质**：`WALLiveNoStarve`（`[]( (~crashed /\\ memLSN > committedLSN) => <>(committedLSN = memLSN) )`，
+即已写入日志终将被提交，不永久饿死）。
+
+| 规约（TLA+） | 实现侧 | 一致性核对点 |
+|---|---|---|
+| `Flush` / `Commit` / `Apply`（强公平性 `SF_`） | `group_commit.rs` / `shared_wal.rs` 的 fsync 与提交推进（见 §3） | 动作对应 |
+| `WALLiveNoStarve` | 崩溃⇄恢复循环里 `committedLSN` 单调追上 `memLSN`（须 `durableLSN` 先推进） | 进度性对应 |
+
+> 本规约复用 §3 的全部 Safety 铁律，仅补强进度性（用 `SF_` 钉住 `Flush/Commit/Apply`，
+> 因为这些动作在崩溃态被禁用，`WF_` 会放过导致虚假活性违例）。改 storage 恢复/提交路径时
+> 须同时复核 §3 与本条。
+
+---
+
+## 9. 如何使用本对照表
 
 1. **改下述任一生产源码前**，先读对应小节，确认改动是否触及表中“一致性核对点”：
    - `crates/pks-distributed/src/leader_lease.rs` → §1
@@ -203,6 +266,10 @@ CI `paths` 已含 `types.rs` 与 `replication/{mod,follower,snapshot,lifecycle}.
    - `crates/pks-common/src/wal.rs` 及 storage 恢复逻辑 → §3
    - `crates/pks-common/src/transaction.rs` 及并发控制层 → §4
    - `crates/pks-distributed/src/election.rs` + `src/replication/election.rs` → §5（含 pre-vote 缝隙）
+   - `crates/pks-deterministic-sim/src/raft.rs`（生产同构参考模型）→ §6（`RaftMultiSlot` Safety）
+   - `crates/pks-deterministic-sim/src/raft.rs` + `crates/pks-distributed/src/replication/`
+     （含 `replication/replicate/progress.rs` 的 Figure 8 检查）→ §7（`RaftMultiSlot_live` Liveness + 假设桥）
+   - `crates/pks-common/src/wal.rs` 及 storage 恢复逻辑 → §3 + §8（`WALRecovery_live` Liveness）
 2. **跑对应规约**：`bash scripts/run-tlaplus.sh <SpecName>`（或 CI 自动触发）。
 3. **规约漂移告警**：若生产逻辑放宽了表中约束（如 membership 允许多节点变更、WAL 允许
    commit-before-flush、去掉 pre-vote 门禁），对应的 `*_buggy` 负向测试会从“抓到违例”变为
