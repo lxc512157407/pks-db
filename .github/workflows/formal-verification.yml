@@ -58,6 +58,7 @@ on:
     paths:
       - 'docs/formal-verification/**'
       - 'scripts/run-tlaplus.sh'
+      - 'scripts/spec-impl-drift-check.py'
       - '.github/workflows/formal-verification.yml'
       # 生产共识 / 事务源码：变更即触发对应规约重验（盲区护栏，见文件头）
       - 'crates/pks-distributed/src/leader_lease.rs'
@@ -77,6 +78,7 @@ on:
     paths:
       - 'docs/formal-verification/**'
       - 'scripts/run-tlaplus.sh'
+      - 'scripts/spec-impl-drift-check.py'
       - '.github/workflows/formal-verification.yml'
       - 'crates/pks-distributed/src/leader_lease.rs'
       - 'crates/pks-distributed/src/membership.rs'

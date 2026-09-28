@@ -280,7 +280,35 @@ CI `paths` 已含 `types.rs` 与 `replication/{mod,follower,snapshot,lifecycle}.
 
 ---
 
-## 9. 如何使用本对照表
+## 9. 行为一致性护栏（behavior-check）
+
+`scripts/spec-impl-drift-check.py` 默认只做**符号存在性**校验（规约引用的 `snake_case` 实现符号
+是否仍在源码里）。符号在 ≠ 行为对：实现可能保留函数名却悄悄改掉了关键安全不变量。
+本节用 `[behavior-check]` 指令把**可静态核查的行为标记**钉死——脚本会 grep 指定实现文件，
+确认该行为标记字符串仍存在；一旦实现重构把这段护栏删掉/改名，CI 即报漂移。
+
+指令语法（行内，大小写/空白敏感，按字面子串匹配）：
+
+```
+[behavior-check] "<精确子串>" in `crates/<path>/<file>.rs`
+```
+
+### 9.1 term-commit 规则（Raft Figure 8）的两条行为护栏
+
+映射 §6 / §7 的 term-commit 不变量（Leader 不能直接提交前任 term 条目，须先以本 term 的
+noop 建立权威）。对应生产侧两条可 grep 的行为标记：
+
+- **护航 noop（上任即追加本 term noop）**：`become_leader` 内必须存在 Figure 8 noop 追加。
+  [behavior-check] "Figure 8: 新 Leader 追加一条本 term 的 noop entry" in `crates/pks-distributed/src/replication/election.rs`
+- **提交门禁（非本 term 条目拒绝推进 commit_index）**：`advance_commit_index` 一族必须存在
+  “条目 term != current_term 则拒绝推进”的早退。
+  [behavior-check] "Figure 8: 拒绝推进 commit_index（条目非 current_term，等 noop commit 间接推进）" in `crates/pks-distributed/src/replication/replicate/progress.rs`
+
+> 诚实边界：behavior-check 是“行为标记存在性”而非“行为正确性”证明——它防止护栏被**无意识地
+> 整段删除/改名**（最危险的回归形态），但不替代 TLA+ 形式化或 `raft` 确定性仿真里对 term-commit
+> 的端到端验证。两者互补：形式化证性质，behavior-check 防“性质实现被删”。
+
+## 10. 如何使用本对照表
 
 1. **改下述任一生产源码前**，先读对应小节，确认改动是否触及表中“一致性核对点”：
    - `crates/pks-distributed/src/leader_lease.rs` → §1
