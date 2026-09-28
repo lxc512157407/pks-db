@@ -109,6 +109,9 @@ impl ReplicationCoordinator {
                 commit_index: sm_applied.index,
                 match_index,
                 next_index,
+                // P3 Pre-Vote 条件3：启动时未知任何 Leader（无时效锚点）→ pre_vote 视为
+                // 「无近期 Leader 接触」而允许投票，与修复前行为一致。
+                last_leader_contact: None,
             }),
             leader_change_hooks: parking_lot::RwLock::new(Vec::new()),
             replication_gate: parking_lot::Mutex::new(()),

@@ -108,6 +108,17 @@ impl ReplicationCoordinator {
         self.inner.lock().known_leader
     }
 
+    /// 距上次确认收到合法 Leader 消息的时长（ms），`None` = 本进程启动以来尚未收到。
+    ///
+    /// P3 Pre-Vote 条件3（`pre_vote`）的观测面：`pre_vote` 在
+    /// `该时长 < election_timeout_min` 时拒绝探票。运维排查「Follower 为何拒票」时看这里。
+    pub fn millis_since_leader_contact(&self) -> Option<u128> {
+        self.inner
+            .lock()
+            .last_leader_contact
+            .map(|t| t.elapsed().as_millis())
+    }
+
     /// Leader 的 RPC 地址（用于客户端重定向）
     pub fn leader_addr(&self) -> Option<std::net::SocketAddr> {
         let leader_id = self.inner.lock().known_leader?;

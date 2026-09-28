@@ -128,8 +128,10 @@ run_negative_spec() {
 
 # 安全规约（期望 No error）：Raft 选举/复制/日志匹配、Lease 读、单步成员变更、WAL 持久性、SI 提交、Pre-Vote 选举
 ALL_SAFE=(RaftSafety RaftMultiSlot LeaderLease Membership WALRecovery SITransaction ElectionPreVote)
-# 负向规约（期望违例）：放宽关键约束，证明规约敏感性；ElectionPreVote_hole 额外形式化展示生产缝隙
-ALL_NEGATIVE=(Membership_buggy WALRecovery_buggy SITransaction_buggy ElectionPreVote_buggy ElectionPreVote_hole)
+# 负向规约（期望违例）：放宽关键约束，证明规约敏感性。
+#   ElectionPreVote_nocontact_buggy 额外是「pre_vote 条件3(a) 缺失」的模型——
+#   回退该门禁的实现会被它精确写照（违反 NoDisruptionWhenLeaderHealthy）。
+ALL_NEGATIVE=(Membership_buggy WALRecovery_buggy SITransaction_buggy ElectionPreVote_buggy ElectionPreVote_nocontact_buggy)
 
 if [ $# -ge 1 ]; then
   if [ "$1" = "--negative" ]; then

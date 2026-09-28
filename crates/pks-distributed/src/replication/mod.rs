@@ -124,6 +124,24 @@ struct RaftInner {
     match_index: std::collections::HashMap<NodeId, u64>,
     /// 各 Follower 的 next_index（下一次发送 AppendEntries 的起始 index）
     next_index: std::collections::HashMap<NodeId, u64>,
+    /// 最近一次「确认收到合法 Leader 消息」的单调时刻。
+    ///
+    /// `pre_vote()` 条件3 的时效锚点：距此未超过**最小选举超时**时，本节点认为
+    /// Leader 仍活着，因而拒绝别人的 pre-vote（Raft 论文 §9.6 / Ongaro 博士论文
+    /// 的 disruptive-server 防护）。
+    ///
+    /// 刷新点（三处，均代表「Leader 此刻确实可达」）：
+    /// - `handle_append_entries`：term ≥ current_term 的合法 Leader 消息（含空心跳）；
+    /// - `handle_install_snapshot`：合法快照安装（Leader 仍在）；
+    /// - `become_leader`：本节点即 Leader。
+    ///
+    /// **为何必须放在协调器而非 ElectionManager**：`pre_vote()` 有两条调用路径——
+    /// `ElectionManager::handle_request_vote`（进程内）与 `grpc_transport::server`
+    /// （入站 RPC **直连协调器**，绕过 ElectionManager）。只有下沉到协调器才能覆盖两者。
+    ///
+    /// 不上盘、不跨重启保留：重启后为 `None` = 「尚未听到任何 Leader」→ 允许投票，
+    /// 与修复前行为一致（保守方向：重启节点本就需重新同步，不应因旧时间戳拒票）。
+    last_leader_contact: Option<std::time::Instant>,
 }
 
 mod accessors;

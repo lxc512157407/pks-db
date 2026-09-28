@@ -17,13 +17,18 @@
 #   - NoStaleTermInflation 任期被抬高 ⟹ 必来自“日志足够新”的候选人 = 陈旧孤立节点
 #                          无法打断健康 Leader                     (ElectionPreVote ↔ election.rs + replication/election.rs)
 #   - StaleCannotReachQuorum 陈旧候选人拿不到多数派                 (ElectionPreVote)
+#   - NoDisruptionWhenLeaderHealthy 存在“能触达多数派”的健康 Leader 时任期不得被抬高
+#                          （= 健康 Leader 不被 pre-vote 打断）      (ElectionPreVote，条件3(a) 的成果)
 #
-# ⚠️ 已知缝隙（本轮形式化**发现**，非假设）：ElectionPreVote_hole 规约证明
-#    `replication/election.rs::pre_vote` 的条件3 是简化版（只判 `role != Leader`，
-#    而注释写的是“Leader heartbeat 在窗口内则拒绝”）——故一个**日志已更新但被分区**
-#    的节点仍可通过 pre-vote 抬高任期、逼健康 Leader 退位（可用性扰动窗口，
-#    非安全违例）。该负向用例在 CI 里**期望**被 TLC 抓到
-#    `NoDisruptionWhenLeaderHealthy` 违例；修复方向见 SPEC_IMPL_MAP.md §5。
+# 📌 本轮已落地的修复（原为形式化发现的缝隙）：`replication/election.rs::pre_vote` 条件3
+#    此前只判 `role != Leader`（跟随者恒真），使**日志已更新但被分区**的节点可凑够
+#    pre-vote 多数派、抬高任期、逼健康 Leader 退位。现已补条件3(a)「距上次合法 Leader
+#    消息 < election_timeout_min → 拒绝」，时效锚点下沉到协调器（`last_leader_contact`，
+#    由 handle_append_entries / handle_install_snapshot / become_leader 刷新），
+#    从而同时覆盖两条 pre_vote 调用路径（ElectionManager 与 gRPC 直连）。
+#    安全侧 `ElectionPreVote` 现证明 `NoDisruptionWhenLeaderHealthy`；
+#    负向 `ElectionPreVote_nocontact_buggy`（= 条件3(a) 缺失，即修复前实现）**期望**
+#    TLC 抓到该不变量违例——若它不再违例，说明安全侧门禁失效。详见 SPEC_IMPL_MAP.md §5.1。
 #
 # 规约与实现同构：docs/formal-verification/RaftMultiSlot.tla ↔
 # crates/pks-deterministic-sim/src/raft.rs（真实多槽 Raft）。
@@ -53,6 +58,13 @@ on:
       - 'crates/pks-distributed/src/membership.rs'
       - 'crates/pks-distributed/src/election.rs'
       - 'crates/pks-distributed/src/replication/election.rs'
+      # pre_vote 条件3(a) 的时效锚点与刷新点：改这三处会直接影响 NoDisruptionWhenLeaderHealthy
+      - 'crates/pks-distributed/src/replication/mod.rs'
+      - 'crates/pks-distributed/src/replication/follower.rs'
+      - 'crates/pks-distributed/src/replication/snapshot.rs'
+      - 'crates/pks-distributed/src/replication/lifecycle.rs'
+      # 选举超时配置（条件3(a) 窗口的下游常量来源）
+      - 'crates/pks-distributed/src/types.rs'
       - 'crates/pks-common/src/wal.rs'
       - 'crates/pks-common/src/transaction.rs'
   pull_request:
@@ -64,6 +76,11 @@ on:
       - 'crates/pks-distributed/src/membership.rs'
       - 'crates/pks-distributed/src/election.rs'
       - 'crates/pks-distributed/src/replication/election.rs'
+      - 'crates/pks-distributed/src/replication/mod.rs'
+      - 'crates/pks-distributed/src/replication/follower.rs'
+      - 'crates/pks-distributed/src/replication/snapshot.rs'
+      - 'crates/pks-distributed/src/replication/lifecycle.rs'
+      - 'crates/pks-distributed/src/types.rs'
       - 'crates/pks-common/src/wal.rs'
       - 'crates/pks-common/src/transaction.rs'
   schedule:

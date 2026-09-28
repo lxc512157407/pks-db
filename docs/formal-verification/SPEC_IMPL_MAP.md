@@ -122,40 +122,76 @@ disruptive server 防护）。
 |---|---|---|
 | `currentTerm` | `ReplicationCoordinator::current_term()`（`replication/accessors.rs`） | 状态对应 |
 | `leader` / `leaderTerm` | 协调器认知的 Leader（`known_leader`）及其当选任期 | 状态对应 |
-| `leaderHealthy` | 当前 Leader 存活、仍在发 heartbeat（建模用抽象） | 事件对应 |
+| `leaderHealthy` | 当前 Leader 存活、仍能触达多数派（建模用抽象；见 `HealthyReachesMajority`） | 事件对应 |
+| `inWindow`（心跳窗口节点集合） | `RaftInner::last_leader_contact`（`replication/mod.rs`）+ `ReplicationConfig::election_timeout_min()`：`now - last_leader_contact < min` ⇒ 在窗口内 | 状态对应（**本轮新增**） |
 | `PreVoteAttempt` | `start_election()` 先 `broadcast_request_vote(pre_vote=true)`；对端 `handle_request_vote` → `pre_vote()`（**不改 term / voted_for / 不 step down**） | 动作一一对应 |
-| `candFresh`（条件1&2 是否通过） | `pre_vote()` 条件1 `term >= inner.current_term`（`replication/election.rs:184-187`）+ 条件2 Election Restriction `(cand_last_term,cand_last_index) >= (my_last_term,my_last_index)`（:188-198） | ✅ 通过则全体授予，否则只得自己 1 票（对应 `broadcast_request_vote` 里 `let mut votes = 1;` + 对端累加） |
+| `candidate ∉ inWindow` | 候选人自身须已 `should_start_election()` 为真（即它自己距 Leader 心跳 ≥ 自身超时 ≥ min） | 动作守卫对应 |
+| `candFresh`（条件1&2 是否通过） | `pre_vote()` 条件1 `term >= inner.current_term`（`replication/election.rs`）+ 条件2 Election Restriction `(cand_last_term,cand_last_index) >= (my_last_term,my_last_index)` | ✅ 通过则窗口外对端授予，否则只得自己 1 票 |
+| 授予集 `G ⊆ (Servers \ inWindow) \ {cand}` | **条件3(a)**：`if let Some(contact) = inner.last_leader_contact && contact.elapsed() < self.config.read().replication.election_timeout_min() { return false; }` | **本轮修复**：窗口内节点拒绝授予 ⇒ 授予集**只可能是窗口外节点** |
 | `preVoteGrants` / `majority` | `broadcast_request_vote()` 返回含自己的票数；`start_election` 里 `let majority = self.node_count / 2 + 1;` | ✅ `majority` 数值与 `membership.rs`、单测口径一致（3→2、4→3） |
-| `BecomeCandidate`（门禁 = `preVotePassed`） | `if pre_votes < majority { return; }` 之后才 `term = current_term + 1; coordinator.become_candidate(term)`（`election.rs:208-237`） | **核心**：任期自增被 pre-vote 结果门控 |
+| `BecomeCandidate`（门禁 = `preVotePassed`） | `if pre_votes < majority { return; }` 之后才 `term = current_term + 1; coordinator.become_candidate(term)` | **核心**：任期自增被 pre-vote 结果门控 |
 | `bumpFresh`（历史变量） | 无直接字段；抽象「最近一次任期自增来自新鲜候选人」这一**历史事实**，供不变量检验 | 提示：代码只有在 pre-vote 过半后才自增，故该事实恒真 |
+| `ProbeWindow` | Leader 持续心跳（`send_heartbeat`）→ 窗口内节点集合随时间变化，但健康时恒 ≥ majority | 环境抽象 |
+| `LeaderCrash` / `WindowShrink` | Leader 失联 → 各节点心跳窗口陆续过期（`ElectionTimer`） | 事件对应 |
+| `ElectLeader` | `become_leader(term)`（`replication/election.rs`）→ 刷新 `last_leader_contact`，窗口重建为全体 | 动作对应 |
 | `NoStaleTermInflation` | `pre_vote()` 条件2（Election Restriction）挡下日志落后的候选人 | 代码级保证 |
 | `StaleCannotReachQuorum` | 同上：陈旧候选人只拿 1 票 < majority | 代码级保证 |
-| `ElectLeader` | `become_leader(term)`（`replication/election.rs:26`） | 动作对应 |
+| `NoDisruptionWhenLeaderHealthy` | 条件3(a) 的窗口算术：`preVoteGrants <= n - \|inWindow\| <= n - majority < majority` | **本轮新增**，代码级保证 |
+| `HealthyReachesMajority` | 「健康」定义；对应「心跳间隔 << 最小选举超时」（默认 50ms << 150ms，见 `types.rs`） | 配置前提，改常量须复核 |
 
-### ⚠️ 5.1 形式化**发现**的缝隙：条件3 简化导致「已更新日志但被分区」的节点仍可打断 Leader
+### ✅ 5.1 条件3 缝隙：已发现 → 已修复（含形式化护栏）
 
-`replication/election.rs:199-202` 的注释写：
+**原缺陷**（`replication/election.rs::pre_vote` 条件3）：注释写「本节点认为当前 Leader 还活着
+（heartbeat 在窗口内）→ 拒绝 pre-vote」，实现却只做 `inner.role != NodeRole::Leader`
+（**只有 Leader 自己拒绝**）。后果：一个**日志已更新**（条件1&2 均通过）但被分区于 Leader 的节点，
+向多数派探票时会得到**跟随者的授予**（跟随者 `role != Leader` 恒真）→ pre-vote 过半 → 自增任期 →
+发 `RequestVote(term+1)` → 健康 Leader `step_down_to_follower` → **被打断**。
+性质：**可用性扰动窗口**（一次多余重选），**不是安全性违例**（不选双 Leader、不丢已提交数据）。
 
-> 条件3: 本节点认为当前 Leader 还活着（heartbeat 在窗口内）→ 拒绝 pre-vote
+**本轮修复（已落地）**：
 
-但实现只做 `inner.role != NodeRole::Leader`（**只有 Leader 自己拒绝**），**没有**「最近收到过
-Leader heartbeat → 拒绝」这一条。后果：一个**日志已更新**（条件1&2 均通过）但被分区于 Leader
-的节点，向多数派探票时会得到**跟随者的授予**（跟随者 `role != Leader` 恒真），pre-vote 过半 →
-自增任期 → 发 `RequestVote(term+1)` → 健康 Leader `step_down_to_follower(term+1)` → **被打断**。
+1. **时效锚点下沉到协调器**（关键）：`RaftInner::last_leader_contact: Option<Instant>`
+   （`crates/pks-distributed/src/replication/mod.rs`），在三处「Leader 此刻确实可达」刷新：
+   - `handle_append_entries`（term ≥ current_term 的合法 Leader 消息，含空心跳）；
+   - `handle_install_snapshot`（合法快照安装）；
+   - `become_leader`（本节点即 Leader）。
+   **为何必须在协调器**：`pre_vote()` 有**两条**调用路径——`ElectionManager::handle_request_vote`
+   （进程内）与 `grpc_transport::server`（入站 RPC **直连协调器**，绕过 ElectionManager）。
+   只有下沉才能同时覆盖两者（只改 `ElectionManager` 会漏掉 gRPC 面）。
+2. **条件3 补 (a)**：`pre_vote()` 在条件1&2 之后、`role != Leader` 之前，加入
+   「距上次合法 Leader 消息 < `election_timeout_min` → 拒绝」（Raft 论文 §9.6 / Ongaro 博士论文
+   的安全规则；用**最小**选举超时而非上限，是「仍安全且对合法选举最不打扰」的取法）。
+3. **观测面**：`ReplicationCoordinator::millis_since_leader_contact()`
+   （`replication/accessors.rs`），供测试与运维排查「Follower 为何拒票」。
+4. **形式化护栏**：
+   - 安全侧 `ElectionPreVote.tla` 新增 `NoDisruptionWhenLeaderHealthy`（+ `HealthyReachesMajority`），
+     并用**可穷举的集合关系**证明（见下）；TLC：448 distinct states，**No error**。
+   - 负向 `ElectionPreVote_nocontact_buggy.tla` = **条件3(a) 缺失**（即修复前实现）的模型，
+     TLC 在 `leaderHealthy=TRUE` 抓到 `NoDisruptionWhenLeaderHealthy` 违例（72 states）。
+     **它同时是回退护栏**：若有人删掉条件3(a)，该用例的违例就是对实现的精确写照。
+5. **单元测试**（`replication/election.rs::tests`，4 例）：
+   窗口内拒票 / 窗口过期放行（保 Liveness）/ 无 Leader 接触照授（保持修复前行为）/
+   条件1&2 未被破坏。
 
-- 该缝隙已由 `ElectionPreVote_hole.tla` **形式化展示**：TLC 在 `leaderHealthy=TRUE` 时抓到
-  `NoDisruptionWhenLeaderHealthy`（=「存在健康 Leader 任期不得抬高」）违例。CI/脚本期望此违例。
-- 性质与影响：这是**可用性扰动窗口**（一次多余重选），**不是安全性违例**（不会选出双 Leader、
-  不会丢已提交数据）。触发需要「分区足够短、期间无新提交（否则日志变旧 → 条件2 挡下）」，
-  属窄窗口。
-- **修复方向**（若需闭合）：在 `pre_vote()` 条件3 里补「最近 heartbeat 在窗口内 → 拒绝」检查，
-  需协调器暴露 leader-contact 时效（`election.rs` 的 `ElectionTimer` 有 `last_heartbeat`，
-  但 `pre_vote()` 在协调器侧，需把「距上次合法 Leader 消息的时长」下沉到协调器）。
-  修复后 `ElectionPreVote.tla` 可增设安全侧不变量 `NoDisruptionWhenLeaderHealthy` 并转正为
-  期望 `No error`。
+**安全性论证（本规约形式化为可穷举的集合关系，而非直接假设）**：
+「Leader 健康」定义为仍能触达多数派，即 `|inWindow| ≥ majority`（前提：心跳间隔 << 最小选举超时，
+故窗口内节点确实 ≥ 多数派）。已与 Leader 失联的候选人在窗口外，只能从窗口外节点拉票，即
+`G ⊆ (Servers \ inWindow) \ {cand}`，于是
+
+```
+preVoteGrants <= 1 + (n - |inWindow| - 1) = n - |inWindow| <= n - majority < majority
+```
+
+故**健康 Leader 期间 pre-vote 永远无法过半**，任期不会被抬高。等价地：健康 Leader 能触达的多数派
+M_L 与任何 pre-vote 多数派 Q 必有交集（`|M_L| + |Q| > n`），交集中的节点必拒绝。
+
+**上游配置前提（改 `types.rs` 须复核）**：`heartbeat_interval_ms` 必须 << `election_timeout_min_ms`
+（默认 50ms << 150ms）。若把心跳间隔调大到接近最小选举超时，窗口内节点可能不足多数派 → 保证失效。
+CI `paths` 已含 `types.rs` 与 `replication/{mod,follower,snapshot,lifecycle}.rs`。
 
 > **改 `election.rs` / `replication/election.rs` 的选举、pre-vote、投票逻辑时，必须对照本表
-> 复核**；尤其：`majority` 口径、pre-vote 的“不改 term”语义、以及上面条件3 的取舍。
+> 复核**；尤其：`majority` 口径、pre-vote 的“不改 term”语义、条件3(a) 的窗口常量来源，
+> 以及 `last_leader_contact` 的三个刷新点是否仍全覆盖「合法 Leader 消息」的入口。
 
 ---
 

@@ -26,11 +26,12 @@ VARIABLES
   leader,
   leaderTerm,
   leaderHealthy,
+  inWindow,
   candFresh,
   preVoteGrants,
   bumpFresh
 
-vars == <<currentTerm, leader, leaderTerm, leaderHealthy, candFresh, preVoteGrants, bumpFresh>>
+vars == <<currentTerm, leader, leaderTerm, leaderHealthy, inWindow, candFresh, preVoteGrants, bumpFresh>>
 
 preVotePassed == preVoteGrants >= majority
 
@@ -39,15 +40,25 @@ Init ==
   /\ leader = CHOOSE s \in Servers : TRUE
   /\ leaderTerm = 1
   /\ leaderHealthy = TRUE
+  /\ inWindow = Servers
   /\ candFresh = FALSE
   /\ preVoteGrants = 0
   /\ bumpFresh = TRUE
 
+ProbeWindow ==
+  /\ leaderHealthy
+  /\ \E W \in {S \in SUBSET Servers : Cardinality(S) >= majority} :
+       /\ inWindow' = W
+  /\ preVoteGrants' = 0
+  /\ UNCHANGED <<currentTerm, leader, leaderTerm, leaderHealthy, candFresh, bumpFresh>>
+
 PreVoteAttempt ==
-  /\ \E f \in BOOLEAN :
-       /\ candFresh' = f
-       /\ preVoteGrants' = IF f THEN Cardinality(Servers) ELSE 1
-  /\ UNCHANGED <<currentTerm, leader, leaderTerm, leaderHealthy, bumpFresh>>
+  \E c \in (Servers \ inWindow) :
+    \E f \in BOOLEAN :
+      \E G \in SUBSET ((Servers \ inWindow) \ {c}) :
+        /\ candFresh' = f
+        /\ preVoteGrants' = IF f THEN 1 + Cardinality(G) ELSE 1
+        /\ UNCHANGED <<currentTerm, leader, leaderTerm, leaderHealthy, inWindow, bumpFresh>>
 
 \* [BUG] 去掉 pre-vote 门禁：不自增前先探票，而是无条件自增任期。
 \* 真实代码的对应：删掉 start_election 里 `if pre_votes < majority { return; }` 这一段。
@@ -55,25 +66,39 @@ BecomeCandidate ==
   /\ currentTerm < TermBound
   /\ currentTerm' = currentTerm + 1
   /\ bumpFresh' = candFresh
-  /\ UNCHANGED <<leader, leaderTerm, leaderHealthy, candFresh, preVoteGrants>>
+  /\ UNCHANGED <<leader, leaderTerm, leaderHealthy, inWindow, candFresh, preVoteGrants>>
 
 LeaderCrash ==
   /\ leaderHealthy
   /\ leaderHealthy' = FALSE
-  /\ UNCHANGED <<currentTerm, leader, leaderTerm, candFresh, preVoteGrants, bumpFresh>>
+  /\ \E W \in SUBSET Servers : inWindow' = W
+  /\ preVoteGrants' = 0
+  /\ UNCHANGED <<currentTerm, leader, leaderTerm, candFresh, bumpFresh>>
+
+WindowShrink ==
+  /\ ~leaderHealthy
+  /\ \E W \in SUBSET Servers :
+       /\ Cardinality(W) <= Cardinality(inWindow)
+       /\ inWindow' = W
+  /\ preVoteGrants' = 0
+  /\ UNCHANGED <<currentTerm, leader, leaderTerm, leaderHealthy, candFresh, bumpFresh>>
 
 ElectLeader ==
   /\ ~leaderHealthy
   /\ currentTerm > leaderTerm
-  /\ leader' = CHOOSE s \in Servers : TRUE
+  /\ \E l \in Servers : leader' = l
   /\ leaderTerm' = currentTerm
   /\ leaderHealthy' = TRUE
-  /\ UNCHANGED <<currentTerm, candFresh, preVoteGrants, bumpFresh>>
+  /\ inWindow' = Servers
+  /\ preVoteGrants' = 0
+  /\ UNCHANGED <<currentTerm, candFresh, bumpFresh>>
 
 Next ==
+  \/ ProbeWindow
   \/ PreVoteAttempt
   \/ BecomeCandidate
   \/ LeaderCrash
+  \/ WindowShrink
   \/ ElectLeader
 
 Spec == Init /\ [][Next]_vars
@@ -84,6 +109,7 @@ TypeOK ==
   /\ leaderTerm \in 1..TermBound
   /\ leaderTerm <= currentTerm
   /\ leaderHealthy \in BOOLEAN
+  /\ inWindow \in SUBSET Servers
   /\ candFresh \in BOOLEAN
   /\ preVoteGrants \in 0..Cardinality(Servers)
   /\ bumpFresh \in BOOLEAN

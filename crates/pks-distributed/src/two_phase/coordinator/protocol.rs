@@ -227,8 +227,12 @@ impl TwoPhaseCoordinator {
     }
 
     /// 访问 commit log（测试用）
+    ///
+    /// `pub(crate)`（原 `pub(super)`）：文件拆分后 `two_phase::tests` 是
+    /// `two_phase::coordinator` 的**兄弟**模块，`pub(super)` 对它不可见 →
+    /// `cargo test -p pks-distributed --lib` 整体编译失败（E0624，4 处）。
     #[cfg(test)]
-    pub(super) fn commit_log(&self) -> &Arc<CommitLog> {
+    pub(crate) fn commit_log(&self) -> &Arc<CommitLog> {
         &self.commit_log
     }
 }

@@ -117,5 +117,5 @@ if ($args.Count -ge 1) {
     Run-Negative-Spec 'WALRecovery_buggy'
     Run-Negative-Spec 'SITransaction_buggy'
     Run-Negative-Spec 'ElectionPreVote_buggy'
-    Run-Negative-Spec 'ElectionPreVote_hole'
+    Run-Negative-Spec 'ElectionPreVote_nocontact_buggy'
 }

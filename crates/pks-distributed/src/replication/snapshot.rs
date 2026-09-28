@@ -48,6 +48,9 @@ impl ReplicationCoordinator {
 
         inner.role = NodeRole::Follower;
         inner.known_leader = Some(request.leader_id);
+        // P3 Pre-Vote 条件3 时效锚点：合法快照安装同样证明 Leader 此刻可达
+        // （此处已过 term 检查与快照新鲜度守卫，必为合法 Leader 请求）。
+        inner.last_leader_contact = Some(std::time::Instant::now());
 
         let response_term = inner.current_term;
         drop(inner);

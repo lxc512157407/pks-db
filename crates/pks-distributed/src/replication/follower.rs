@@ -32,6 +32,12 @@ impl ReplicationCoordinator {
         };
         inner.role = NodeRole::Follower;
         inner.known_leader = Some(request.leader_id);
+        // P3 Pre-Vote 条件3 时效锚点（唯一入口）：此处已过 `term < current_term` 的
+        // 过期过滤（步骤 1 提前返回），故必为**合法 Leader 消息**（含空心跳）。
+        // `pre_vote()` 据此拒绝「Leader 仍在窗口内活着」时的探票——若缺这一条，
+        // 一个日志已更新但被分区的节点可凭跟随者的无脑授予凑够 pre-vote 多数派，
+        // 抬高任期并迫使仍能触达多数派的健康 Leader 退位。
+        inner.last_leader_contact = Some(std::time::Instant::now());
 
         // 🟠-3 修复：prevLogIndex/prevLogTerm 一致性检查。
         // 此前仅比较 index（prev_log_index <= commit_index），不查 term，导致日志分叉场景下

@@ -29,6 +29,10 @@ impl ReplicationCoordinator {
         inner.current_term = term;
         inner.role = NodeRole::Leader;
         inner.known_leader = Some(local_id);
+        // P3 Pre-Vote 条件3：本节点即 Leader，Leader 显然「活着」→ 刷新时效锚点。
+        // （本节点在任期内本就因 `role != Leader` 拒绝他人 pre-vote；此处在退位后
+        //   仍能挡住紧随其后的扰动性探票，属纵深防御。）
+        inner.last_leader_contact = Some(std::time::Instant::now());
         // 重置所有 Follower 的 next_index 到 next_log_index
         let next = inner.next_log_index;
         for ni in inner.next_index.values_mut() {
@@ -196,9 +200,27 @@ impl ReplicationCoordinator {
         if !log_ok {
             return false;
         }
-        // 条件3: 本节点认为当前 Leader 还活着（heartbeat 在窗口内）→ 拒绝 pre-vote
-        // 如果 Leader 还活着，不需要重新选举
-        // （简化检查：role 不是 Leader 时即可能同意；Leader 自己不会同意别人的 pre-vote）
+        // 条件3: 本节点认为当前 Leader 还活着（**最近**收到过合法 Leader 消息）→ 拒绝 pre-vote。
+        //
+        // Raft 论文 §9.6 / Ongaro 博士论文：若在**最小选举超时**窗口内收到过当前 Leader
+        // 的合法消息，就不授予投票（也不推进任期）。此前的实现只判 `role != Leader`，
+        // 与「注释声明要防 disruptive server」的语义不符：跟随者 `role != Leader` 恒真，
+        // 于是**日志已更新但被分区**的节点也能拿到跟随者的无脑授予 → pre-vote 过半 →
+        // 抬高任期 → 迫使**仍能触达多数派**的健康 Leader 退位（可用性扰动）。
+        //
+        // 安全性论证（为何 `election_timeout_min` 足够）：健康 Leader 能触达多数派 M_L，
+        // 其中每个节点距上次心跳 < min（前提：心跳间隔 << 最小选举超时）。任何 pre-vote
+        // 多数派 Q 与 M_L 必有交集（|M_L| + |Q| > n），交集中的节点必拒绝 → pre-vote
+        // 无法过半，任期不会被抬高。
+        //
+        // 锁序：与 `send_heartbeat` 一致（持 inner 后取 config 读锁）；全仓无「持 config
+        // 写锁再取 inner」的嵌套（membership 的 `config.write()` 是语句级临时量），故无死锁环。
+        if let Some(contact) = inner.last_leader_contact
+            && contact.elapsed() < self.config.read().replication.election_timeout_min()
+        {
+            return false;
+        }
+        // Leader 自己也不会同意别人的 pre-vote（本节点在任期内）。
         inner.role != NodeRole::Leader
     }
 
@@ -385,5 +407,160 @@ impl ReplicationCoordinator {
         }
 
         Ok(ack_count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! P3 Pre-Vote 条件3（Leader-contact 时效门禁）的行为锚定。
+    //!
+    //! 背景：原实现条件3 只判 `role != Leader`，跟随者恒真 → 「日志已更新但被分区」
+    //! 的节点可凑够 pre-vote 多数派、抬高任期、迫使健康 Leader 退位。修复后在
+    //! `pre_vote()` 补「距上次合法 Leader 消息 < election_timeout_min → 拒绝」。
+    use super::*;
+    use crate::distributed::state_machine::PksDbStateMachine;
+    use crate::distributed::transport::{
+        AppendEntriesRequest, PassthroughTransport, ReplicationTransport,
+    };
+    use crate::distributed::types::{ClusterConfig, NodeAddr};
+    use crate::integration_tests::TestStorage;
+    use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// 三节点协调器（本节点 n1，初始 Follower）。
+    ///
+    /// 必须非单机：单机模式初始即 `Leader`，`pre_vote` 会因 `role == Leader` 直接拒绝，
+    /// 无法隔离出条件3 的时效分支。
+    fn make_three_node_coordinator(min_ms: u64, max_ms: u64) -> ReplicationCoordinator {
+        let addrs: Vec<NodeAddr> = (1u64..=3)
+            .map(|i| {
+                NodeAddr::new(
+                    NodeId::new(i),
+                    format!("127.0.0.1:{}", 19300 + i).parse().unwrap(),
+                )
+            })
+            .collect();
+        let mut config = ClusterConfig::three_node(1, addrs);
+        config.replication.election_timeout_min_ms = min_ms;
+        config.replication.election_timeout_max_ms = max_ms;
+
+        let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+        let sm = Arc::new(PksDbStateMachine::new(Arc::new(TestStorage::new())));
+        let hlc = Arc::new(crate::HlcClock::new(NodeId::new(1)));
+        ReplicationCoordinator::new(config, transport, sm, hlc)
+    }
+
+    /// 来自 n2 的合法心跳（空 entries；prev=0 在空日志上必然匹配）。
+    fn heartbeat(term: u64) -> AppendEntriesRequest {
+        AppendEntriesRequest {
+            shard_id: 0,
+            term,
+            leader_id: NodeId::new(2),
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![],
+            leader_commit: 0,
+            leader_hlc_ts: 0,
+        }
+    }
+
+    /// 来自 n2、携带一条 index=1 条目的合法 AppendEntries（推进 next_log_index 到 2）。
+    fn append_one(term: u64) -> AppendEntriesRequest {
+        let wal = WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t1".into(),
+            1,
+            vec![1u8],
+        );
+        AppendEntriesRequest {
+            shard_id: 0,
+            term,
+            leader_id: NodeId::new(2),
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![RaftLogEntry::new(term, 1, wal)],
+            leader_commit: 1,
+            leader_hlc_ts: 0,
+        }
+    }
+
+    /// 无任何 Leader 接触 → 时效分支不触发 → 授予（修复前行为，须保持）。
+    #[test]
+    fn pre_vote_granted_without_leader_contact() {
+        let coord = make_three_node_coordinator(150, 300);
+        assert_eq!(
+            coord.role(),
+            NodeRole::Follower,
+            "三节点非单机应初始为 Follower"
+        );
+        assert_eq!(
+            coord.millis_since_leader_contact(),
+            None,
+            "尚未收到任何合法 Leader 消息"
+        );
+        assert!(
+            coord.pre_vote(1, 0, 0),
+            "无 Leader 接触时应授予（陈旧候选人由条件2 挡，不靠条件3）"
+        );
+    }
+
+    /// 核心修复：刚收到合法 Leader 心跳 → 条件3 时效门禁生效 → 拒绝 pre-vote。
+    ///
+    /// 该候选人的 `cand_last_term=1` 已满足条件1&2（日志不旧），若按修复前的简化条件3
+    /// 会得到 `true` —— 正是「已更新日志但被分区」的节点打断健康 Leader 的充要一环。
+    #[test]
+    fn pre_vote_rejected_when_leader_contact_recent() {
+        let coord = make_three_node_coordinator(150, 300);
+        assert!(
+            coord.handle_append_entries(heartbeat(1)).success,
+            "合法心跳应被接受"
+        );
+
+        assert!(
+            !coord.pre_vote(1, 0, 1),
+            "距上次 Leader 心跳 < election_timeout_min 时必须拒绝 pre-vote（条件3）"
+        );
+        assert!(
+            coord
+                .millis_since_leader_contact()
+                .is_some_and(|ms| ms < 150),
+            "应已记录到 Leader 接触且仍在窗口内"
+        );
+    }
+
+    /// 窗口过期（Leader 真失联）后放行 → 不破坏 Liveness（否则故障切换做不了）。
+    #[test]
+    fn pre_vote_granted_after_election_timeout_elapsed() {
+        let coord = make_three_node_coordinator(20, 40);
+        assert!(coord.handle_append_entries(heartbeat(1)).success);
+        assert!(!coord.pre_vote(1, 0, 1), "窗口内应拒绝");
+
+        std::thread::sleep(Duration::from_millis(30));
+
+        assert!(
+            coord.pre_vote(1, 0, 1),
+            "超过 election_timeout_min 后应放行（Leader 真失联时须能重选）"
+        );
+    }
+
+    /// 条件1/2 未被修复破坏：`min=0` 使时效分支恒不触发，隔离出 term/日志两条判断。
+    #[test]
+    fn pre_vote_still_enforces_term_and_log_restriction() {
+        let coord = make_three_node_coordinator(0, 0);
+        assert!(
+            coord.handle_append_entries(append_one(5)).success,
+            "带条目的合法 AppendEntries 应被接受"
+        );
+
+        // 条件1：候选人 term 4 < 本机 5 → 拒
+        assert!(!coord.pre_vote(4, 1, 5), "term 落后必须拒绝");
+        // 条件2：候选人 last_log_term 4 < 本机 5 → 拒
+        assert!(!coord.pre_vote(5, 1, 4), "日志更旧必须拒绝");
+        // 对照：term 与日志均满足 → 授予（证明上面的拒绝确由条件1/2 造成）
+        assert!(coord.pre_vote(5, 1, 5), "term 与日志均满足时应授予");
     }
 }
