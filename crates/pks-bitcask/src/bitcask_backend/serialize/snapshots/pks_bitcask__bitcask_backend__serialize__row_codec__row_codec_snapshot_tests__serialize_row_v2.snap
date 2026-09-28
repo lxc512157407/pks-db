@@ -1,0 +1,5 @@
+---
+source: crates/pks-bitcask/src/bitcask_backend/serialize/row_codec.rs
+expression: hex(&bytes)
+---
+03 2a 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 78

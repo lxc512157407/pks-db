@@ -520,3 +520,66 @@ mod system_section_tests {
 }
 
 
+/// 行序列化字节快照（差距 #11：编解码面长尾回归）。
+///
+/// 与 `format/encode_snapshot_tests.rs` 同口径：只快照**纯函数**输出字节。
+/// 行布局是「V2 bitmap / 自描述 / 系统段」三种形态的叠加——字段宽度、bitmap
+/// 位序或系统段标记一位之差，即可让已落盘数据读不出（成对改编解码时功能
+/// 测试仍绿）。快照把整条字节序列固化，任何漂移显形于 diff。
+#[cfg(test)]
+mod row_codec_snapshot_tests {
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// V2 格式（`schema_available=true`）：`FORMAT_V2(1) + key(8, LE) + bitmap(8, LE) + values`。
+    #[test]
+    fn snapshot_serialize_row_v2() {
+        let row = Row {
+            key: 42,
+            field_names: Arc::new(vec!["a".to_string(), "b".to_string()]),
+            values: smallvec::smallvec![CompactValue::I64(1), CompactValue::String("x".to_string())],
+            system_values: HashMap::new(),
+        };
+        let bytes = serialize_row_safe(&row, true);
+        insta::assert_snapshot!("serialize_row_v2", hex(&bytes));
+    }
+
+    /// 自描述格式（`schema_available=false` → FORMAT_BINCODE，字段名内嵌于字节流）。
+    /// 该形态是 rollback/重启后免外部 schema 恢复字段名的关键路径。
+    #[test]
+    fn snapshot_serialize_row_self_describing() {
+        let row = Row {
+            key: 7,
+            field_names: Arc::new(vec!["a".to_string()]),
+            values: smallvec::smallvec![CompactValue::I64(9)],
+            system_values: HashMap::new(),
+        };
+        let bytes = serialize_row_safe(&row, false);
+        insta::assert_snapshot!("serialize_row_self_describing", hex(&bytes));
+    }
+
+    /// 带系统列（`$vector`）：主负载之后追加系统段——段标记与端锚定位置必须稳定。
+    #[test]
+    fn snapshot_serialize_row_with_system_section() {
+        let mut sys = HashMap::new();
+        sys.insert(
+            "$vector".to_string(),
+            CompactValue::Vector(vec![0.5f32, -1.0, 2.5, 3.25].into_boxed_slice()),
+        );
+        let row = Row {
+            key: 42,
+            field_names: Arc::new(vec!["a".to_string()]),
+            values: smallvec::smallvec![CompactValue::I64(1)],
+            system_values: sys,
+        };
+        let bytes = serialize_row_safe(&row, true);
+        insta::assert_snapshot!("serialize_row_with_system_section", hex(&bytes));
+    }
+}
