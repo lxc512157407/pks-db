@@ -1,4 +1,4 @@
-# 一键运行 PKS-DB 的 TLA+ 形式化验证（TLC model checker）。
+﻿# 一键运行 PKS-DB 的 TLA+ 形式化验证（TLC model checker）。
 #
 # 机器无 Java 时自动下载 Azul Zulu JDK 17（cdn.azul.com，CN 网络可用）；
 # tla2tools.jar 自动从 ghproxy.net（优先）/ GitHub release 下载。
@@ -108,9 +108,11 @@ if ($args.Count -ge 1) {
 } else {
     Run-Spec 'RaftSafety'
     Run-Spec 'RaftMultiSlot'
+    Run-Spec 'RaftMultiSlot_live'
     Run-Spec 'LeaderLease'
     Run-Spec 'Membership'
     Run-Spec 'WALRecovery'
+    Run-Spec 'WALRecovery_live'
     Run-Spec 'SITransaction'
     Run-Spec 'ElectionPreVote'
     Run-Negative-Spec 'Membership_buggy'

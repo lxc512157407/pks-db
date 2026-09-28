@@ -1006,6 +1006,20 @@
           "command": "wsl bash scripts/wsl/sqlancer-wrapper.sh --num-threads 2 --timeout-seconds 1800 pks 2>&1; $LASTEXITCODE = 0"
         }
       ]
+    },
+    {
+      "name": "formal_verification",
+      "_comment": "TLA+ 形式化验证（2026-09-29 接夜巡）：与 CI formal-verification.yml 同源，调 scripts/run-tlaplus.ps1（Windows 原生，复用已入 PATH 的 Java 17 + 已下好的 tla2tools.jar）。9 安全规约 + 5 负向规约，任一安全规约违例 / 任一负向未触发违例 → 脚本 exit 1 → 任务非零退出进 failures 台账。约 2 分钟轻量；min_minutes_left 15 防收尾前插队。",
+      "gate": {
+        "min_minutes_left": 15,
+        "time_skip_message": "formal_verification skipped, less than 15 min left"
+      },
+      "tasks": [
+        {
+          "label": "tlaplus_model_check",
+          "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-tlaplus.ps1"
+        }
+      ]
     }
   ]
 }
