@@ -60,6 +60,9 @@ proptest = "1.0"
 tempfile = "3"
 # principal_ctx 测试的 #[tokio::test] 需要
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread"] }
+# 差距 #11：核心值编解码字节快照回归——insta diff 审核替代手维护断言
+# （与根包 / pks-deterministic-sim 同版本锁定，零网络可解析）
+insta = "1.48.0"
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]

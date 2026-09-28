@@ -14,6 +14,9 @@
 pub mod batch_decode;
 pub mod decoding;
 pub mod encoding;
+// 差距 #11：核心值编解码字节快照回归（insta diff 审核替代手维护断言）
+#[cfg(test)]
+mod snapshot_tests;
 /// Plan34 批 C：pks_codec 下沉 pks-common（操作层序列化适配层，无 storage 类型依赖）。
 /// 此处 re-export 保持 `crate::storage::binary_codec::pks_codec` 路径零改动。
 pub use crate::pks_codec;

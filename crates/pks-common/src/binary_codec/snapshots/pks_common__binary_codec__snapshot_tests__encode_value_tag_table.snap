@@ -1,0 +1,16 @@
+---
+source: crates/pks-common/src/binary_codec/snapshot_tests.rs
+expression: rendered
+---
+            null : 00
+       bool_true : 01 01
+      bool_false : 01 00
+        i64_neg1 : 02 ff ff ff ff ff ff ff 7f
+         u64_max : 03 ff ff ff ff ff ff ff ff
+        f64_zero : 04 00 00 00 00 00 00 00 80
+      f64_neg1p5 : 04 ff ff ff ff ff ff 07 40
+      f64_pos1p5 : 04 00 00 00 00 00 00 f8 bf
+     smallstr_hi : 05 02 00 00 00 68 69
+    string_hello : 05 05 00 00 00 68 65 6c 6c 6f
+  decimal_250_00 : 05 06 00 00 00 32 35 30 2e 30 30
+         json_k1 : 07 01 00 00 00 05 01 00 00 00 6b 02 01 00 00 00 00 00 00 80

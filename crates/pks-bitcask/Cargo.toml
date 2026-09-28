@@ -71,6 +71,9 @@ tempfile = "3"
 # plan41 W1 差距 1：loom 确定性并发仿真（txn_journal_model.rs；
 # 枚举模式 RUSTFLAGS="--cfg loom" + 本 crate 无 tokio 依赖，可独立跑）
 loom = "0.5"
+# 差距 #11：复杂输出（编解码字节布局）快照回归——insta diff 审核替代手维护断言。
+# 与根包/ pks-deterministic-sim 同版本锁定（零网络可解析）。
+insta = "1.48.0"
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]

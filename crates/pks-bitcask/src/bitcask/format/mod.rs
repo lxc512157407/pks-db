@@ -13,6 +13,9 @@ mod encode;
 mod decode_tests;
 #[cfg(test)]
 mod encode_posting_tests;
+// 差距 #11：编解码字节快照回归（insta diff 审核替代手维护断言）
+#[cfg(test)]
+mod encode_snapshot_tests;
 mod frame_reader;
 
 // ── 重导出所有公共类型 ──────────────────────────────────────────────────

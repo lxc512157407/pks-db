@@ -41,7 +41,7 @@
 | L4 模糊测试 | cargo-fuzz target | 38 target + 已落库 10 crash / 9 oom | ✅ 极强（真抓到过） |
 | L5 SQL 一致性 | sqllogictest + SQLancer TLP | 8,143 `.slt` + TLP 在役 | ✅ 成熟 |
 | L6 并发模型 | loom 算法级枚举 | 7 模型文件 + 32 文件引用 | ✅ 成熟（算法级） |
-| L7 故障注入/混沌 | failpoint + nemesis（周期 CI） | 28 failpoint 文件 + 周 cron | ✅ 成熟 / 🟡 部分 |
+| L7 故障注入/混沌 | failpoint + nemesis（周期 CI） | 15 生产文件 / 20 命名注入点 / 61 注入测试 + 周 cron | ✅ 成熟 / 🟡 部分 |
 | L8 确定性全集群仿真 | `pks-deterministic-sim`（真实 Raft 升级） | 单进程多节点 + 真实 Raft 状态机 + 线性一致检查器 | ✅ 生产协议模型 |
 | L9 形式化验证 | TLA+ Raft Safety + Lease 读安全 + 单步成员变更 + WAL 崩溃恢复 + SI 事务 + Pre-Vote 选举 | `RaftSafety.tla` + `RaftMultiSlot.tla` + `LeaderLease.tla` + `Membership.tla` + `WALRecovery.tla` + `SITransaction.tla` + `ElectionPreVote.tla`（+ 五份负向用例 + `SPEC_IMPL_MAP.md`），TLC 实跑通过 + CI 接入（含生产源码路径触发护栏）；含形式化发现并修复的 `pre_vote` 条件3 缝隙 + 生产单元测试 4 例 | ✅ 生产级（规约 + TLC + CI + 实现修复） |
 
@@ -63,10 +63,10 @@
 | 5 | 崩溃/持久化/故障注入 | ✅ | failpoint + db_stress + 分区注入 |
 | 6 | 模糊测试 | ✅ | 38 target + 真实 crash/oom |
 | 7 | SQL/语义一致性 | ✅ | SLT 行业语料 + SQLancer TLP |
-| 8 | 分布式线性一致/混沌 | 🟡 | 内联 porcupine + nemesis(周期 CI) |
+| 8 | 分布式线性一致/混沌 | 🟡 | 内联 porcupine 线性一致检测器（`ci.yml` 根包 `--all-targets` 覆盖）+ 单机 Jepsen 式 nemesis（周 cron），残留=多节点 Jepsen，详见 §9 |
 | 9 | 确定性全系统仿真 | ✅ | `pks-deterministic-sim`（本轮新建，真实 Raft，全种子+崩溃全绿，见 §6.1） |
 | 10 | 形式化验证 | ✅ | TLA+ `RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction` + `ElectionPreVote`（TLC 实跑通过 + CI 接入，含五份负向敏感性用例 + `SPEC_IMPL_MAP.md` 字段级对照 + 生产源码路径触发护栏）；并产出一次**真实实现修复**（`pre_vote` 条件3 时效门禁） |
-| 11 | 快照/长尾回归 | 🟡 | insta 已破零（见 §8），待扩面 |
+| 11 | 快照/长尾回归 | ✅ | insta 机制落地并真实采用：bitcask 编解码 9 快照 + pks-common 值编解码 3 快照（含敏感性证明），详见 §8 |
 | 12 | 覆盖率/CI 编排 | ✅ | 多 job + 平台矩阵 + 60% 门 |
 
 ### 3.2 单元测试 vs 集成测试（通用规则，保留）
@@ -248,21 +248,49 @@ no-op 已提交、隐式追认其前条目）时服务 → history 必然线性�
 
 ---
 
-## 8. 快照/长尾回归（差距 #11 🟡，insta 已破零）
+## 8. 快照/长尾回归（差距 #11 ✅ 已闭合：insta 机制落地并真实采用）
 
-全仓 `insta::`/`assert_snapshot` 曾为 **0**。本轮在 `pks-deterministic-sim` 的
-`trace_snapshot_is_stable` 测试里首次引入 insta（依赖已锁定 1.48.0，零网络可解析），**破零**。
+全仓 `insta::`/`assert_snapshot` 曾为 **0**。现已从"破零演示"推进到**在真实生产模块上采用**
+（依赖锁定 1.48.0，零网络可解析）：
+
+- `pks-deterministic-sim`：`trace_snapshot_is_stable`（集群仿真 trace 渲染）——首个引例。
+- `pks-bitcask`：`bitcask/format/encode_snapshot_tests.rs`——**帧与 payload 编解码字节** 9 张快照
+  （`encode_frame` 3 + `encode_insert_payload` 2 + remove / vlog / namespace 4）。
+- `pks-common`：`binary_codec/snapshot_tests.rs`——**核心值编解码字节** 3 张快照
+  （保序 i64 边界表、全变体 tag 表、F64 总序边界）。
+
+**为什么首选落在编解码**：字节格式是"静默破坏"风险最高的面——字段宽度 / TAG / CRC 覆盖范围一位之差，
+功能测试常仍全绿（编码/解码成对改动互相抵消），但已落盘数据可能读不出、或排序语义静默翻转
+（`CompactValue` 刻意保证"字节序 == 数值序"）。快照把整条字节序列固化为可 diff 基线。
+
+**敏感性已证（非摆设）**：受控实验——把 `TAG_INSERT` 由 `0x00` 改成 `0x09`，相关 2 张快照**立即变红**；
+还原后 12/12 全绿。证明基线是"承重"的，而非空转。
 
 **项目快照标准（新约定）**：复杂输出（查询计划、编解码、trace 渲染）优先用 insta 把"手维护断言"
-转成"快照 diff 审核"。新增快照走 `cargo insta review` 流程，`.snap` 文件随源码提交。
+转成"快照 diff 审核"。新增快照走 `cargo insta review` 流程，`.snap` 文件随源码提交；
+有意变更线格式时先 review 再接受，**禁止无脑 `INSTA_UPDATE=always` 覆盖**。
 
 ---
 
-## 9. 混沌/线性一致常态化（差距 #8 🟡，P2 已固化）
+## 9. 混沌/线性一致常态化（差距 #8 🟡：单机面已固化，多节点 Jepsen 属交付级、明确挂起）
 
-`tests/chaos_nemesis_tests.rs`（负载 + 故障 + 守恒律 L1/L2 三合一，Jepsen/TiPocket 式单机最小混沌）
-已固化进**周期性 CI**：`.github/workflows/chaos-nemesis.yml`（每周一 UTC 02:00 + 手动触发），
-跑 `--features sql-full,nemesis-faults -- --test-threads=1 --ignored`。语义：只选 pre 类注入点、排空后守恒律对账、防假绿（100% 注入必须出现可见故障）。
+已具备（**均为真实现，非骨架**）：
+
+- **线性一致检测器**：`tests/porcupine_checker.rs`（Wing & Gong 1988 区间回溯，与 Jepsen 生态
+  porcupine 同算法谱系）——检测器自测（已知可/不可线性化历史）+ 真并发历史判定。由 `ci.yml`
+  根包 `cargo test --all-targets` 覆盖，并登记为本机夜巡 `benches/tasks.json` 的
+  `linearizability_checker` 任务（`plan41-wiring-guard.yml` 守护其挂载不被重构丢失）。
+- **单机 Jepsen 式 nemesis**：`tests/chaos_nemesis_tests.rs`（负载 + 故障 + 守恒律 L1/L2 三合一），
+  固化进**周期 CI** `.github/workflows/chaos-nemesis.yml`（每周一 UTC 02:00 + 手动触发），
+  跑 `--features sql-full,nemesis-faults -- --test-threads=1 --ignored`。语义：只选 pre 类注入点、
+  排空后守恒律对账、防假绿（100% 注入必须出现可见故障）。
+- **小时级深跑**：`benches/chaos_deep_run.ps1`（周度档 ≈1h+ 对账；人工触发，宁缺毋滥）。
+- **多节点正确性**：由 L8 `pks-deterministic-sim`（单进程多节点 + 真实 Raft + 线性一致检查器）
+  **确定性**覆盖——与混沌互补（前者穷举可控场景，后者随机注入）。
+
+**唯一残留（明确非阻塞）**：真实多进程集群 + 网络分区注入（Jepsen 本体形态）——属部署级测试，
+需真实集群编排，**刻意留到分布式形态对外交付时**再上；当前以"内联检测器 + 单机 nemesis +
+确定性多节点仿真"三层覆盖。故本维度维持 🟡（单机 ✅ / 多节点 ⏳）。
 
 ---
 

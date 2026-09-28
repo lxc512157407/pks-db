@@ -1,0 +1,5 @@
+---
+source: crates/pks-bitcask/src/bitcask/format/encode_snapshot_tests.rs
+expression: hex(&buf)
+---
+80 01 00 06 00 75 73 65 72 3a 31 05 00 00 00 61 6c 69 63 65 00 00 00 00 00 00 00 00

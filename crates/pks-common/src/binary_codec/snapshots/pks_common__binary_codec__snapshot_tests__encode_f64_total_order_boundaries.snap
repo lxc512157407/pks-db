@@ -1,0 +1,10 @@
+---
+source: crates/pks-common/src/binary_codec/snapshot_tests.rs
+expression: rendered
+---
+    -inf : 04 ff ff ff ff ff ff 0f 00
+      -1 : 04 ff ff ff ff ff ff 0f 40
+      -0 : 04 ff ff ff ff ff ff ff 7f
+       0 : 04 00 00 00 00 00 00 00 80
+       1 : 04 00 00 00 00 00 00 f0 bf
+     inf : 04 00 00 00 00 00 00 f0 ff
