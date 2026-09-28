@@ -10,7 +10,7 @@
 
 测试体系评估结论（见 `docs/test-system-audit-20260928.md`）：
 
-- **类型广度已与顶级开源同台**：12 个必备维度里 8 项成熟、2 项部分、2 项（确定性全系统仿真 / 形式化）曾缺失。
+- **类型广度已与顶级开源同台**：12 个必备维度里 8 项成熟、2 项部分、2 项（确定性全系统仿真 / 形式化）曾缺失——**本轮已闭合为 10 项成熟、2 项部分、0 项缺失**（见 §3.1）。
 - **治理成熟度中等**：全量测试 segfault、规范文档漂移、临时资产堆积这三类"成长的烦恼"是主要短板。
 - **本轮（v2.0 同期）已闭合的差距**：见第 6 / 8 节——确定性全集群仿真 `pks-deterministic-sim` 已挂**真实 Raft**（全种子 + 崩溃场景线性一致全绿），TLA+ 七规约（`RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction` + `ElectionPreVote`）+ 五份负向用例 + `SPEC_IMPL_MAP.md` 字段级对照文档**已用 TLC 实跑通过并接入 CI**（含生产源码路径触发护栏），天花板差距从 ❌ 升为 ✅。此外，形式化**发现并修复**了 `replication/election.rs::pre_vote` 条件3 的真实缝隙（健康 Leader 可被 pre-vote 打断），同步补上生产单元测试 4 例与负向回退护栏 `ElectionPreVote_nocontact_buggy.tla`。
 
@@ -20,7 +20,7 @@
 
 测试体系的对标基准（来自评估）：
 
-- **FoundationDB** — 确定性全系统仿真（DeterministicSimulation），本版 §8 的追赶目标
+- **FoundationDB** — 确定性全系统仿真（DeterministicSimulation），本版 §6.1 的追赶目标（已落地）
 - **CockroachDB / TiDB / TiKV** — roachtest、TiPocket 混沌、SQLancer TLP 蜕变测试、差分对拍
 - **SQLite / DuckDB** — sqllogictest 行业语料
 - **RocksDB** — failpoint + db_stress 崩溃持久化
@@ -64,9 +64,9 @@
 | 6 | 模糊测试 | ✅ | 38 target + 真实 crash/oom |
 | 7 | SQL/语义一致性 | ✅ | SLT 行业语料 + SQLancer TLP |
 | 8 | 分布式线性一致/混沌 | 🟡 | 内联 porcupine + nemesis(周期 CI) |
-| 9 | 确定性全系统仿真 | 🟡 | `pks-deterministic-sim`（本轮新建） |
+| 9 | 确定性全系统仿真 | ✅ | `pks-deterministic-sim`（本轮新建，真实 Raft，全种子+崩溃全绿，见 §6.1） |
 | 10 | 形式化验证 | ✅ | TLA+ `RaftSafety` + `RaftMultiSlot` + `LeaderLease` + `Membership` + `WALRecovery` + `SITransaction` + `ElectionPreVote`（TLC 实跑通过 + CI 接入，含五份负向敏感性用例 + `SPEC_IMPL_MAP.md` 字段级对照 + 生产源码路径触发护栏）；并产出一次**真实实现修复**（`pre_vote` 条件3 时效门禁） |
-| 11 | 快照/长尾回归 | 🟡 | insta 已破零（见 §10），待扩面 |
+| 11 | 快照/长尾回归 | 🟡 | insta 已破零（见 §8），待扩面 |
 | 12 | 覆盖率/CI 编排 | ✅ | 多 job + 平台矩阵 + 60% 门 |
 
 ### 3.2 单元测试 vs 集成测试（通用规则，保留）
@@ -313,7 +313,7 @@ fn test_cache_insert_retrieves_value() {
 - [x] nemesis 周期 CI（P2 混沌常态化）
 - [x] insta 破零（差距 #11）
 - [ ] 根因清零全量 segfault（仍依赖分片规避）
-- [ ] TEST_STANDARDS 重写对齐现状（本版）
+- [x] TEST_STANDARDS 重写对齐现状（本版）
 
 ### 中期（1 个月）
 
