@@ -134,6 +134,18 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 
 ---
 
+## 🧪 测试与验证
+
+| 文档 | 说明 |
+|:---|:---|
+| [测试组织标准 v2.0](TEST_STANDARDS.md) | 测试体系分层标准（描述现状）+ 差距清单与路线图 |
+| [形式化验证（TLA+）](formal-verification/README.md) | Raft / Lease / WAL / 事务 / 选举 Safety 规约 + TLC 实跑结果 + 负向用例 |
+| [规约↔实现字段级对照](formal-verification/SPEC_IMPL_MAP.md) | 改生产共识/事务源码时的复核清单 |
+| [测试体系评估](test-system-audit-20260928.md) | 对比顶级开源数据库的 12 维覆盖度评估（含当日更新补记） |
+| [测试资产清理 SOP](test-asset-cleanup-sop.md) | 堆积资产治理流程 + 配套 `scripts/scan-test-assets.sh` |
+
+---
+
 ## 📊 项目统计
 
 | 指标 | 数值 | 测量口径 |
