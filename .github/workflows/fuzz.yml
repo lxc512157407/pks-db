@@ -95,6 +95,7 @@ jobs:
           - pax_compress_fuzz
           - pax_multitable_opseq_fuzz
           - pax_opseq_fuzz
+          - pax_reader_fuzz
           - persist_codec_fuzz
           - pgwire_frame_fuzz
           - rbac_authz_fuzz
@@ -216,6 +217,7 @@ jobs:
           - pax_compress_fuzz
           - pax_multitable_opseq_fuzz
           - pax_opseq_fuzz
+          - pax_reader_fuzz
           - persist_codec_fuzz
           - pgwire_frame_fuzz
           - rbac_authz_fuzz
