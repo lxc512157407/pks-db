@@ -85,15 +85,14 @@ where
 
     // P0 收口（codeview 2026-09-29）：原实现无任何上限 collect——dev 模式或
     // 任一持 Key 调用方用 chunked 慢速流灌大 body 即可 OOM 进程。
-    // Limited 流中封顶（32MB，与协议端点同限）。
-    let collected = match http_body_util::Limited::new(
+    // 流中封顶（32MB，与协议端点同限）。
+    let collected = match crate::mcp::http::collect_capped(
         req.into_body(),
         crate::mcp::http::MAX_BODY_BYTES,
     )
-    .collect()
     .await
     {
-        Ok(c) => c.to_bytes(),
+        Ok(b) => b,
         Err(_) => {
             return Ok(json_response(
                 StatusCode::PAYLOAD_TOO_LARGE,

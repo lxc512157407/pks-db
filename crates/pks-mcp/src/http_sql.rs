@@ -44,16 +44,15 @@ where
         }
     }
 
-    // P0 收口：Limited 流中封顶（chunked 绕不过，OOM 窗口消除），post-collect
+    // P0 收口：流中封顶（chunked 绕不过，OOM 窗口消除），post-collect
     // 长度检查随之移除。
-    let body_bytes = match http_body_util::Limited::new(
+    let body_bytes = match crate::mcp::http::collect_capped(
         req.into_body(),
         crate::mcp::http::MAX_BODY_BYTES,
     )
-    .collect()
     .await
     {
-        Ok(c) => c.to_bytes(),
+        Ok(b) => b,
         Err(_) => {
             let error_resp = SqlResponse::error(format!(
                 "请求体读取失败或超过 {} bytes 上限",

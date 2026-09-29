@@ -57,11 +57,47 @@ const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
 /// 请求体硬上限（32MB，codeview 2026-09-29 统一收口）。
 ///
-/// 所有 `into_body().collect()` 都必须经 [`http_body_util::Limited`] 以本值
-/// 封顶——Content-Length 预检可被 chunked 绕过（声明小、实发大），
-/// collect 全额缓冲后检查则留 OOM 窗口；Limited 在流中越过即断。
+/// 所有 `into_body().collect()` 都必须经 [`collect_capped`] 以本值封顶——
+/// Content-Length 预检可被 chunked 绕过（声明小、实发大），collect 全额
+/// 缓冲后检查则留 OOM 窗口；流中越过即断。
 /// 适用面：/dsqp（单条+批量）、/sql、admin /api/config PUT、快照导入。
 pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+/// 流式有界收集：逐 frame 累计，越过 `cap` 即断流返回 Err。
+///
+/// 不用 `http_body_util::Limited`：根 crate 的 feature 联合面下依赖版本
+/// 统一使 `Limited<B>: Body` 的 bound 推导失败（E0599，2026-09-30 实锤，
+/// 单 crate 面可编译故此前的定向验证没拦住）。本函数只依赖 `BodyExt`
+/// supertrait 蕴含的 `Data: Buf`（`into_data` + `copy_to_bytes`），全部
+/// feature 面可编译；语义等价：流中封顶，越过即断（错误细节丢弃，与
+/// 各调用点原 `Err(_) =>` 处理一致）。
+pub async fn collect_capped<B>(
+    body: B,
+    cap: usize,
+) -> Result<hyper::body::Bytes, std::io::Error>
+where
+    B: http_body_util::BodyExt + Unpin,
+{
+    use http_body_util::BodyExt as _;
+    use hyper::body::Buf as _;
+    let mut body = body;
+    let mut total = 0usize;
+    let mut chunks: Vec<hyper::body::Bytes> = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|_| std::io::Error::other("body read error"))?;
+        if let Ok(mut data) = frame.into_data() {
+            let n = data.remaining();
+            total = total.saturating_add(n);
+            if total > cap {
+                return Err(std::io::Error::other(format!(
+                    "body exceeds {cap} bytes"
+                )));
+            }
+            chunks.push(data.copy_to_bytes(n));
+        }
+    }
+    Ok(chunks.concat().into())
+}
 
 /// 最大批量请求数量
 pub const MAX_BATCH_COUNT: usize = 1000;

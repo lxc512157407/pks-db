@@ -1,7 +1,7 @@
 /// HTTP DSQP 协议处理
 ///
 /// 提供 DSQP 协议的 HTTP 端点，支持同步和 SSE 流式响应。
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
 use serde_json::json;
@@ -74,16 +74,15 @@ where
 
     let session_id = crate::mcp::http::extract_or_create_session(&req, sessions);
 
-    // 读取请求体（P0 收口：Limited 流中封顶——chunked 声明小实发大绕不过，
-    // collect 全额缓冲的 OOM 窗口消除；下方 post-collect 长度检查随之移除）
-    let body_bytes = match http_body_util::Limited::new(
+    // 读取请求体（P0 收口：流中封顶——chunked 声明小实发大绕不过，
+    // collect 全额缓冲的 OOM 窗口消除）
+    let body_bytes = match crate::mcp::http::collect_capped(
         req.into_body(),
         crate::mcp::http::MAX_BODY_BYTES,
     )
-    .collect()
     .await
     {
-        Ok(collected) => collected.to_bytes(),
+        Ok(b) => b,
         Err(_) => {
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
