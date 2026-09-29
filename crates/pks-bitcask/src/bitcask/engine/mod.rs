@@ -309,38 +309,46 @@ impl PksEngine {
             .map_err(|_| EngineError::Io(std::io::Error::other("write barrier poisoned")))?;
         self.regions.sync()?;
 
-        // 1. 计算最新 live 记录（保留原始 payload + 原 offset，供内存模式重建）。
-        //    保留原始 payload（含 VLog 引用）而非重新编码，避免 vlog 重复写入、
-        //    也保证磁盘模式换入后索引直接指向既有 vlog 数据。
-        let all_records = self.regions.recovery_scan()?;
-        let mut latest: HashMap<(u16, Vec<u8>), (Vec<u8>, u64)> = HashMap::new();
-        for (payload, offset) in &all_records {
-            if let Ok(rec) = format::decode_record(payload) {
+        // 1. 第一遍流式扫描：只保留每个活跃 key 的**最新帧定位**
+        //    （region_id, offset, payload_len）——value 不驻留内存。
+        //    P2 有界化（codeview 2026-09-29）：原实现 recovery_scan 全量载入
+        //    所有 payload 再建 latest map，内存峰值 = O(整个库)；大库 compact
+        //    一次即可 OOM。现峰值 = O(活跃 key 数 × (key + 16B 定位))，
+        //    与 value 大小解耦（value 只在第二遍逐条流过）。
+        //    HashMap 的 insert-last-wins 语义天然取"最新帧"；Remove 即刻移除。
+        let mut live: HashMap<(u16, Vec<u8>), (u64, usize)> = HashMap::new();
+        self.regions.recovery_scan_streaming(|_region, payload, ptr| {
+            if let Ok(rec) = format::decode_record(&payload) {
                 match rec {
-                    format::Record::Insert { ns_id, key, .. } => {
-                        latest.insert((ns_id, key.to_vec()), (payload.clone(), *offset));
-                    }
-                    format::Record::VLogInsert { ns_id, key, .. } => {
-                        latest.insert((ns_id, key.to_vec()), (payload.clone(), *offset));
+                    format::Record::Insert { ns_id, key, .. }
+                    | format::Record::VLogInsert { ns_id, key, .. } => {
+                        live.insert((ns_id, key.to_vec()), (ptr, payload.len()));
                     }
                     format::Record::Remove { ns_id, key } => {
-                        latest.remove(&(ns_id, key.to_vec()));
+                        live.remove(&(ns_id, key.to_vec()));
                     }
                     _ => {}
                 }
             }
-        }
+        })?;
 
         if self.regions.memory {
-            // 内存模式：无文件语义，沿用原地重建（清空索引 + 按 latest 重放）。
+            // 内存模式：无文件语义，沿用原地重建（清空索引 + 按 live 重放）。
             // 内存模式无崩溃恢复语义，进程退出即数据全失，不构成持久化丢库。
             self.reset_index_only()?;
-            for ((ns_id, key), (payload, _)) in &latest {
+            for ((ns_id, key), (ptr, len)) in &live {
                 let name = match self.namespace_current_name(*ns_id) {
                     Some(n) => n,
                     None => continue,
                 };
-                if let Ok(rec) = format::decode_record(payload) {
+                let payload = match self.regions.read_payload_at(*ptr, *len) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "compact re-read failed; record skipped");
+                        continue;
+                    }
+                };
+                if let Ok(rec) = format::decode_record(&payload) {
                     match rec {
                         format::Record::Insert { value, .. } => {
                             let _ = self.insert_unlocked(&name, key, &value);
@@ -402,9 +410,13 @@ impl PksEngine {
                 let payload = format::encode_namespace_payload(*ns_id, name.as_bytes(), fields)?;
                 tmp.append(&payload)?;
             }
-            // 再写所有 live 记录的原始 payload（保留 VLog 引用，零拷贝）
-            for (payload, _) in latest.values() {
-                tmp.append(payload)?;
+            // 再写所有 live 记录的原始 payload（保留 VLog 引用，零拷贝）。
+            // P2 有界化：第二遍按第一遍的 (ptr, len) 定位**逐条回读**——
+            // payload 流过即写，不在内存积聚。回读失败必须 fail-closed：
+            // 静默跳过 = swap 后该记录物理丢失（P0-S1 同级事故）。
+            for ((_ns_id, _key), (ptr, len)) in live.iter() {
+                let payload = self.regions.read_payload_at(*ptr, *len)?;
+                tmp.append(&payload)?;
             }
             tmp.sync()?; // 临时 journal 完整落盘后再换入
         }

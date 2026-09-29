@@ -318,4 +318,78 @@ impl Journal {
 
         Ok(results)
     }
+
+    /// 流式恢复扫描（P2 有界化，codeview 2026-09-29）：逐帧回调 `on_frame`，
+    /// **零积聚**——调用方只留自己需要的最小信息（如 compact 第一遍只留
+    /// key→(region, offset, len) 小索引），内存峰值由回调方决定。
+    ///
+    /// 帧损坏语义与 [`Self::recovery_scan`] 一致：CRC 错/截断尾 warn 后停扫
+    /// （返回 Ok——已回调的帧有效），其余 IO 错误返回 Err。
+    /// ephemeral 模式从内存 Vec 解帧，同语义。
+    pub fn recovery_scan_streaming<F>(&self, mut on_frame: F) -> std::io::Result<()>
+    where
+        F: FnMut(Vec<u8>, u64),
+    {
+        if self.is_ephemeral() {
+            let mut writer = self.writer.lock();
+            writer.flush_batch()?;
+            let bytes = match &writer.backend {
+                super::types::WriteBackend::Mem(v) => v.clone(),
+                super::types::WriteBackend::File(_) => {
+                    unreachable!("is_ephemeral 为真时 backend 必为 Mem")
+                }
+            };
+            drop(writer);
+            let mut cursor = std::io::Cursor::new(&bytes);
+            let mut offset = 0u64;
+            let mut valid = 0usize;
+            loop {
+                match format::read_frame(&mut cursor, &mut offset) {
+                    Ok(Some((payload, payload_offset))) => {
+                        on_frame(payload, payload_offset);
+                        valid += 1;
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        tracing::warn!(
+                            offset,
+                            error = %e,
+                            "ephemeral streaming scan hit corruption ({valid} valid records)"
+                        );
+                        break;
+                    }
+                }
+            }
+            return Ok(());
+        }
+
+        let file = File::open(&self.path)?;
+        let mut reader = BufReader::new(file);
+        let mut offset = 0u64;
+        let mut valid = 0usize;
+        loop {
+            match format::read_frame(&mut reader, &mut offset) {
+                Ok(Some((payload, payload_offset))) => {
+                    on_frame(payload, payload_offset);
+                    valid += 1;
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    if e.kind() == std::io::ErrorKind::InvalidData
+                        || e.kind() == std::io::ErrorKind::UnexpectedEof
+                    {
+                        tracing::warn!(
+                            path = %self.path.display(),
+                            offset,
+                            error = %e,
+                            "streaming scan hit data corruption, stopping ({valid} valid records)"
+                        );
+                        break;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
 }

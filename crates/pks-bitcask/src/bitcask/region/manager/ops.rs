@@ -108,6 +108,38 @@ impl RegionManager {
         Ok(records)
     }
 
+    /// 流式恢复扫描（P2 有界化，codeview 2026-09-29）：按 region id 升序逐帧
+    /// 回调 `on_frame(region_id, payload, record_ptr)`，零积聚。
+    /// 损坏语义与 [`Self::recovery_scan`] 一致（坏帧停该 region，继续下一个）。
+    pub fn recovery_scan_streaming<F>(&self, mut on_frame: F) -> std::io::Result<()>
+    where
+        F: FnMut(u16, Vec<u8>, u64),
+    {
+        let regions = self.regions.read();
+        let mut ids: Vec<u16> = regions.keys().copied().collect();
+        ids.sort_unstable();
+        for region_id in ids {
+            if let Some(journal) = regions.get(&region_id) {
+                journal.recovery_scan_streaming(|payload, offset| {
+                    on_frame(region_id, payload, pack_record_ptr(region_id, offset));
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 按 record_ptr 回读单条 payload（`payload_len` 由第一遍扫描时记录——
+    /// 帧布局 header(8)+payload+crc(4) 使回读必须知道长度，无法从 offset
+    /// 单独推导）。compact 第二遍逐条回读写临时 journal 用。
+    pub fn read_payload_at(&self, record_ptr: u64, payload_len: usize) -> std::io::Result<Vec<u8>> {
+        let (region_id, offset) = unpack_record_ptr(record_ptr);
+        let regions = self.regions.read();
+        let journal = regions
+            .get(&region_id)
+            .ok_or_else(|| std::io::Error::other("region not found during compact re-read"))?;
+        journal.read_at(offset, payload_len)
+    }
+
     pub fn sync(&self) -> std::io::Result<()> {
         for journal in self.regions.read().values() {
             journal.sync()?;
