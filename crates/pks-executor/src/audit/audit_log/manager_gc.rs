@@ -7,10 +7,6 @@ impl AuditLogManager {
     /// （`max_entries × gc_trigger_ratio`，默认 0.8）立即 purge，不等大周期
     /// （`gc_interval_secs`）到点——高写入速率下把热表峰值从 max_entries
     /// 压到 max_entries × ratio，削掉 (1-ratio) 的峰值内存。
-    ///
-    /// # Panics
-    ///
-    /// - 若 `storage.clone()` 失败（StorageBackend clone 实现异常）
     pub fn start_retention_gc(&mut self, cfg: RetentionConfig, storage: Arc<dyn StorageBackend>) {
         // 快速检查间隔：双时钟里的小周期（0/超大 = 不快速检查，仅到点 GC）
         let check_interval = if cfg.gc_check_interval_secs > 0 {
@@ -110,121 +106,140 @@ impl AuditLogManager {
         cfg: &RetentionConfig,
         head_hash: &Arc<parking_lot::Mutex<[u8; 32]>>,
     ) -> PksResult<usize> {
-        // 1. 扫描全表，收集待清除记录（超期 ∪ FIFO 超量）
+        // 1. 扫描全表，按 key 序识别 purge 集合。
+        //
+        // P1 修复（codeview 2026-09-29）：purge 集合必须是**链首连续前缀**。
+        // 链上每行的 prev_hash 引用前一行（SM3 链），删除中段行会让其后所有行
+        // 从 head_hash 起校验断裂——verify_audit_chain 恒 Err = 真篡改被噪声
+        // 淹没（告警疲劳即掩盖攻击）。时钟回拨/异常时间戳可让中段行"超期"，
+        // 此类行只能等链首推进到它时再删。FIFO 超量驱逐同理：驱逐目标数按
+        // 前缀位置判定（原实现 sorted[..n] 本就是前缀，与超期并集后才可能
+        // 出现中段洞——现统一按前缀裁定，两类条件一次遍历取交集边界）。
         let cutoff_ts = make_cutoff_timestamp(cfg.retention_days);
         let rows = storage.scan(SYS_AUDIT_LOG)?;
         let mut sorted = rows;
         sorted.sort_unstable_by_key(|a| a.key);
 
-        // 识别超期记录：timestamp < cutoff_ts（ISO 8601 字典序 = 时间序）
-        let expired: Vec<Row> = sorted
-            .iter()
-            .filter(|r| {
-                row_field_str(r, fields::TIMESTAMP)
-                    .map(|ts| ts < cutoff_ts.as_str())
-                    .unwrap_or(false)
-            })
-            .cloned()
-            .collect();
-
-        // FIFO 驱逐目标（高低水位滞回，2026-09-05 soak v9 优化）：
-        // 旧逻辑删到恰好 max_entries，导致"提前触发"在 trigger_line 处白跑
-        // （此时表 < max_entries，overflow=0）。改为删到 max_entries ×
-        // gc_low_watermark_ratio（默认 0.5），触发线与低水位之间留出接收窗口，
-        // 水位不在触发线附近抖动、GC 不空转。低水位 clamp 到 ≤ trigger_ratio
-        //（配置反序时取小者，保证删完一定低于触发线）。
-        let target_entries: u64 = if cfg.max_entries > 0 {
+        // FIFO 驱逐目标数（高低水位滞回，2026-09-05 soak v9 优化）：删到
+        // max_entries × low_ratio，触发线与低水位之间留出接收窗口。
+        let overflow_n: usize = if cfg.max_entries > 0 {
             let low_ratio = cfg
                 .gc_low_watermark_ratio
                 .clamp(0.0, cfg.gc_trigger_ratio.clamp(0.0, 1.0));
-            (cfg.max_entries as f64 * low_ratio) as u64
+            let target_entries = (cfg.max_entries as f64 * low_ratio) as u64;
+            sorted.len().saturating_sub(target_entries as usize)
         } else {
             0
         };
-        let overflow: Vec<Row> = if cfg.max_entries > 0 && sorted.len() as u64 > target_entries
-        {
-            let overflow_n = (sorted.len() as u64 - target_entries) as usize;
-            sorted[..overflow_n.min(sorted.len())].to_vec()
-        } else {
-            Vec::new()
-        };
 
-        // 并集去重（两集合都按 key 升序，线性合并）
-        let mut to_purge = Vec::with_capacity(expired.len() + overflow.len());
-        let (mut i, mut j) = (0usize, 0usize);
-        while i < expired.len() || j < overflow.len() {
-            let take_expired = j >= overflow.len()
-                || (i < expired.len() && expired[i].key <= overflow[j].key);
-            let row = if take_expired {
-                let r = expired[i].clone();
-                i += 1;
-                r
-            } else {
-                let r = overflow[j].clone();
-                j += 1;
-                r
-            };
-            if to_purge.last().map(|l: &Row| l.key != row.key).unwrap_or(true) {
-                to_purge.push(row);
+        // 链首连续前缀：从表头逐行判定（超期 ∪ FIFO 超量），遇到第一条
+        // 不 eligible 的行即停。
+        let mut to_purge: Vec<Row> = Vec::with_capacity(overflow_n.min(sorted.len()));
+        for (idx, r) in sorted.iter().enumerate() {
+            let is_expired = row_field_str(r, fields::TIMESTAMP)
+                .map(|ts| ts < cutoff_ts.as_str())
+                .unwrap_or(false);
+            if !(is_expired || idx < overflow_n) {
+                break;
             }
+            to_purge.push(r.clone());
         }
 
         if to_purge.is_empty() {
             return Ok(0);
         }
 
-        // 2. 归档到 WORM 文件（保留原始 prev_hash，完整链副本）
+        // 2. 归档到 WORM 文件（保留原始 prev_hash，完整链副本）。
+        //    P1 修复（归档完整率 100%）：任何一行转换/序列化失败 → **整轮中止**
+        //    （原实现静默跳过该行但仍删除 = 该行合规证据永久丢失，仅剩一条
+        //    tracing 留痕）。
         let archive_path = build_archive_path(&cfg.archive_dir);
         if let Some(parent) = archive_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut worm_data = Vec::new();
         for row in &to_purge {
-            if let Some(entry) = row_to_entry(row.clone())
-                && let Ok(line) = serde_json::to_string(&entry)
-            {
-                worm_data.extend_from_slice(line.as_bytes());
-                worm_data.push(b'\n');
-            }
+            let entry = row_to_entry(row.clone()).ok_or_else(|| {
+                crate::error::PksError::Internal(format!(
+                    "audit retention: row_to_entry failed (key={})，本轮 purge 中止（fail-closed，未删除任何数据）",
+                    row.key
+                ))
+            })?;
+            let line = serde_json::to_string(&entry).map_err(|e| {
+                crate::error::PksError::Internal(format!(
+                    "audit retention: WORM serialize failed (key={})，本轮 purge 中止（fail-closed，未删除任何数据）: {e}",
+                    row.key
+                ))
+            })?;
+            worm_data.extend_from_slice(line.as_bytes());
+            worm_data.push(b'\n');
         }
         crate::storage::io_util::pks_sync_append(&archive_path, &worm_data)
             .map_err(|e| crate::error::PksError::Internal(format!("WORM archive write failed: {e}")))?;
         tracing::info!(
             archive = %archive_path.display(),
             count = to_purge.len(),
-            "审计 retention：待清除记录已归档到 WORM（超期 ∪ FIFO 超量）"
+            "审计 retention：待清除记录已归档到 WORM（链首连续前缀）"
         );
 
-        // 3. 计算 new_head_hash（最后一条被删记录的 prev_hash）
-        //    删除头部 R1..Rk 后，尾部从 R(k+1) 开始，其 prev_hash 恰好 = Hk。
-        //    verify 应从 Hk 开始，故 head_hash 更新为 Hk。
-        let new_head = to_purge
-            .last()
-            .and_then(|row| row_to_entry(row.clone()))
-            .and_then(|entry| entry.prev_hash)
-            .and_then(|hex| hex_to_bytes32(&hex).ok())
-            .unwrap_or([0u8; 32]);
-
-        // 4. 从热表删除（特权路径：storage 层直接 delete_binary）
+        // 3+4. 从热表删除（特权路径：storage 层直接 delete_binary），随后把
+        //      head_hash 推进到**实际删除**的最后一行。
+        //
+        //      P1 修复（fail-closed 对齐实际删除位）：原实现删除失败仅 warn
+        //      跳过但 head_hash 照推到预定末行 → 校验从新锚点起永久断裂。
+        //      正确不变量：head_hash == 最后一行已删行的链哈希 ⇔ 热表恰为
+        //      该位置之后的连续后缀。故删除必须按序、失败即停（后续行删除
+        //      会制造空洞），head 只推进到实际删除位置——部分失败时热表仍是
+        //      连续后缀，verify 从对齐后的锚点起校验恒绿。
+        let mut deleted = 0usize;
+        let mut new_head = *head_hash.lock();
         for row in &to_purge {
-            if let Err(e) = storage.delete_binary(SYS_AUDIT_LOG, row.key) {
-                tracing::warn!(
-                    key = row.key,
-                    error = %e,
-                    "审计 retention：删除待清除记录失败（fail-open，跳过）"
-                );
+            match storage.delete_binary(SYS_AUDIT_LOG, row.key) {
+                Ok(()) => {
+                    deleted += 1;
+                    // 该行的 prev_hash 字段即校验锚点（含自身链哈希语义，
+                    // 见 verify_audit_chain 的 expected/actual 对拍）
+                    if let Some(entry) = row_to_entry(row.clone())
+                        && let Some(hex) = entry.prev_hash
+                        && let Ok(b) = hex_to_bytes32(&hex)
+                    {
+                        new_head = b;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        key = row.key,
+                        deleted,
+                        error = %e,
+                        "审计 retention：删除失败，本轮中止（head_hash 停在实际删除位置，下轮重试余量）"
+                    );
+                    break;
+                }
             }
+        }
+
+        if deleted == 0 {
+            return Err(crate::error::PksError::Internal(
+                "audit retention: 首行删除失败，head_hash 未推进，热表未变".into(),
+            ));
         }
 
         // 5. 持久化 head_hash 到 .chain_head（重启恢复用）+ 更新内存
         persist_head_hash(&cfg.archive_dir, &new_head)?;
         *head_hash.lock() = new_head;
 
+        if deleted < to_purge.len() {
+            return Err(crate::error::PksError::Internal(format!(
+                "audit retention: 部分删除（{deleted}/{}），head_hash 已对齐实际删除位置，余量下轮重试",
+                to_purge.len()
+            )));
+        }
+
         tracing::info!(
-            purged = to_purge.len(),
+            purged = deleted,
             "审计 retention：热表清除完成，head_hash 已更新"
         );
-        Ok(to_purge.len())
+        Ok(deleted)
     }
 
     /// 关闭 retention GC 线程（唤醒 + join）。
