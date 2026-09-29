@@ -19,6 +19,9 @@
 //! 5. `txn_journal_full`  bitcask txn_journal 完整状态机 I1-I4：并发 begin 收敛/
 //!                        undo-before-begin no-op/pending_undo 原子/commit 移除
 //!                        （rollback phantom 的 journal 侧锚）
+//! 6. `raft_replication`  Raft 复制层 commit 侧（match/next/commit + Figure 8）+ P0-D1
+//!                         apply-after-commit 状态机安全（last_applied ≤ commit_index、
+//!                         apply 仅消费 ≤ commit 的 pending、严格按序无空洞）
 //!
 //! 跑法：
 //! - 枚举模式（穷举全交错）：`RUSTFLAGS="--cfg loom" cargo test -p pks-loom-models`

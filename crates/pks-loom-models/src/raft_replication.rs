@@ -20,6 +20,8 @@
 //! 2. **next_index ≥ match_index + 1**（失败重试路径回退后仍满足）
 //! 3. **commit_index ≤ match_index**（不超前于多数派已确认的最高 index）
 //! 4. **Figure 8 安全**（commit 推进仅对 current_term 条目——旧 term 被拒绝）
+//! 5. **apply-after-commit 状态机安全（P0-D1）**：last_applied ≤ commit_index
+//!    始终成立；apply 仅消费 ≤ commit_index 的 pending 条目且严格按序无空洞
 
 use loom::sync::atomic::{AtomicU64, Ordering};
 use loom::sync::{Arc, Mutex};
@@ -386,4 +388,156 @@ fn raft_ack_advance_never_lowers_next_index() {
     m.advance_next_index_after_ack(peer_id);
     assert_eq!(m.peers[&peer_id].next_index, 10, "高 mi ACK 应推进 ni=mi+1");
     assert!(m.inv_match_le_next());
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 模型 9-11：apply-after-commit 状态机安全（P0-D1 d4137c3b 回归防线）
+// ─────────────────────────────────────────────────────────────────
+//
+// P0-D1 把"apply 移到 commit 判定之后"真实落地：RaftInner 增 pending_apply
+// 队列 + last_applied 水位（本地日志内存镜像），Leader/Follower 共用
+// apply_pending_upto 消费点——持久化→入队→推进 commit→按序补 apply。
+// 崩溃恢复 commit=sm_applied 随之语义归位。本模型即此不变量的穷举防线：
+//
+//   A. last_applied ≤ commit_index 始终成立（State Machine Safety：
+//      状态机永不应用未提交条目——Raft 安全性核心，违反即分叉）
+//   B. pending 队首恒 ≥ last_applied + 1（入队/出队连续，无空洞无重复）
+//   C. apply 仅消费 ≤ commit_index 的 pending 条目，且严格按序
+//
+// 与前 8 个 commit 侧模型互补：那些防"commit 推进错"，这些防"apply 越界"。
+
+/// P0-D1 状态机安全模型（与生产 pending_apply + last_applied 同构）
+struct ApplyInner {
+    /// 已提交最大 index（多数派确认）
+    commit_index: u64,
+    /// 已应用（落到状态机）最大 index
+    last_applied: u64,
+    /// 已复制成功待 apply 的 index 队列（按序、连续，队首 = last_applied+1）
+    pending: Vec<u64>,
+}
+
+impl ApplyInner {
+    fn new() -> Self {
+        Self { commit_index: 0, last_applied: 0, pending: Vec::new() }
+    }
+
+    /// replicate 成功入队：必须连续（idx == last_applied + queued + 1）
+    fn replicate_success(&mut self, idx: u64) {
+        let expected = self.last_applied + self.pending.len() as u64 + 1;
+        assert_eq!(idx, expected, "replicate 入队必须连续（got {got}, expected {exp}）",
+                   got = idx, exp = expected);
+        self.pending.push(idx);
+    }
+
+    /// 多数派确认后推进 commit（单调，不回退）
+    fn advance_commit(&mut self, new_commit: u64) {
+        if new_commit > self.commit_index {
+            self.commit_index = new_commit;
+        }
+    }
+
+    /// apply_pending_upto：按序消费 pending 中 ≤ commit 的条目（P0-D1 消费点）
+    /// 返回本次 apply 条目数
+    fn apply_pending_upto(&mut self) -> usize {
+        let mut applied = 0;
+        while let Some(&front) = self.pending.first() {
+            if front > self.commit_index {
+                break; // 未提交，禁止 apply（State Machine Safety）
+            }
+            let idx = self.pending.remove(0);
+            assert_eq!(idx, self.last_applied + 1,
+                       "apply 必须按序无空洞（idx={a}, last_applied={b}）",
+                       a = idx, b = self.last_applied);
+            self.last_applied = idx;
+            applied += 1;
+        }
+        applied
+    }
+
+    /// 不变量 A：last_applied ≤ commit_index
+    fn inv_applied_le_commit(&self) -> bool {
+        self.last_applied <= self.commit_index
+    }
+    /// 不变量 B：pending 连续（队首 ≥ last_applied+1）
+    fn inv_pending_contiguous(&self) -> bool {
+        self.pending.first().map_or(true, |&f| f >= self.last_applied + 1)
+    }
+}
+
+// 模型 9：复制/提交驱动 与 apply 驱动并发下，状态机安全不变量 A/B 对所有交错成立
+#[test]
+fn raft_apply_after_commit_safe_under_concurrency() {
+    loom::model(|| {
+        let state = Arc::new(Mutex::new(ApplyInner::new()));
+        let log_len = 8u64; // 模拟 8 条日志（index 1..=8）
+
+        // 线程 A（Leader 复制+提交驱动）：顺序入队 1..=8 并提交、补 apply
+        let s1 = state.clone();
+        let t1 = thread::spawn(move || {
+            for idx in 1..=log_len {
+                let mut st = s1.lock().unwrap();
+                st.replicate_success(idx);
+                st.advance_commit(idx); // 多数派达成 → 提交
+                st.apply_pending_upto(); // commit 后补 apply（P0-D1 消费点）
+                assert!(st.inv_applied_le_commit(), "不变量 A 在 A 线程临界区内成立");
+                assert!(st.inv_pending_contiguous(), "不变量 B 在 A 线程临界区内成立");
+            }
+        });
+
+        // 线程 B（Follower 侧 apply 驱动）：并发消费 pending
+        let s2 = state.clone();
+        let t2 = thread::spawn(move || {
+            for _ in 0..(log_len as usize) {
+                let mut st = s2.lock().unwrap();
+                let n = st.apply_pending_upto();
+                if n > 0 {
+                    assert!(st.inv_applied_le_commit(), "不变量 A 在 B 线程临界区内成立");
+                }
+            }
+        });
+
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        let st = state.lock().unwrap();
+        // 终态：8 条全提交且全 apply，无遗留未提交 pending
+        assert_eq!(st.last_applied, log_len, "全部条目应已 apply（got {got}）", got = st.last_applied);
+        assert!(st.pending.is_empty(), "不应有遗留 pending");
+        assert!(st.inv_applied_le_commit());
+    });
+}
+
+// 模型 10：拒绝分支——未提交条目不得 apply（State Machine Safety 单测防线）
+#[test]
+fn raft_apply_rejects_uncommitted_entry() {
+    let mut st = ApplyInner::new();
+    st.replicate_success(1);
+    st.replicate_success(2);
+    st.advance_commit(1); // 仅提交到 1
+    assert_eq!(st.apply_pending_upto(), 1, "只应 apply 已提交的 index 1");
+    assert_eq!(st.last_applied, 1, "index 2 未提交，不得 apply");
+    assert_eq!(st.apply_pending_upto(), 0, "未提交条目必须留在 pending（不得 apply）");
+    assert_eq!(st.last_applied, 1);
+    st.advance_commit(2); // 提交到 2
+    assert_eq!(st.apply_pending_upto(), 1, "提交后才补 apply index 2");
+    assert_eq!(st.last_applied, 2);
+    assert!(st.pending.is_empty());
+    assert!(st.inv_applied_le_commit());
+}
+
+// 模型 11：连续性与单调性——apply 严格按序无空洞、commit 单调不回退
+#[test]
+fn raft_apply_no_gap_and_monotonic() {
+    let mut st = ApplyInner::new();
+    st.replicate_success(1);
+    st.replicate_success(2);
+    st.replicate_success(3);
+    st.advance_commit(3);
+    assert_eq!(st.apply_pending_upto(), 3, "按序 apply 1,2,3");
+    assert_eq!(st.last_applied, 3);
+    assert!(st.pending.is_empty());
+    // commit 单调：低位提案不回退
+    st.advance_commit(1);
+    assert_eq!(st.commit_index, 3, "stale 低位提案不得回退 commit");
+    assert!(st.inv_applied_le_commit());
 }

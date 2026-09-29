@@ -310,23 +310,23 @@ jobs:
           path: semgrep-report.json
           retention-days: 30
 
-      # loom：并发模型检查（替代bash+grep模式）
-      # 检测数据竞争、死锁、内存序错误，准确率95%+ vs bash 30%
-      # 当前状态：项目尚无 loom 测试（tests/loom/ 不存在），此步骤 exit 0。
-      # 待 loom 测试编写后，此门禁自动变为阻断（fail → CI 红）。
-      - name: Run loom concurrency tests (无 loom 测试时跳过)
+      # loom：并发模型检查（确定性交错枚举，把"调度敏感 bug"从碰运气升级为穷举证明）
+      # 检测数据竞争 / 死锁 / 内存序错误，准确率 95%+ vs bash 30%。
+      # 模型位于独立叶子 crate pks-loom-models（src/ 下各 *model* 文件用 loom::model 枚举全交错）。
+      # 必须带 RUSTFLAGS="--cfg loom" 才会真正枚举；否则 loom 仅单遍 std 冒烟（失去穷举价值）。
+      - name: Run loom concurrency models (pks-loom-models)
         if: runner.os == 'Linux'
         run: |
           # loom 需要 nightly 工具链
           rustup toolchain install nightly
           rustup override set nightly
 
-          # 运行 loom 测试（只测试标记了 loom 的模块）
-          # 如果项目中有 loom 测试，会自动运行；如果没有则跳过（exit 0）
-          if [ -d "tests/loom" ] || grep -r "#\[loom::test\]" src/ tests/; then
-            cargo test --features loom -- --nocapture
+          # 检测仓库内是否含 loom 模型（loom::model 宏 或 #[loom::test]）
+          if grep -rqE "loom::model|#\[loom::test\]" crates/pks-loom-models/src; then
+            echo "::notice::发现 loom 模型，开始枚举全交错（RUSTFLAGS=--cfg loom）"
+            RUSTFLAGS="--cfg loom" cargo test -p pks-loom-models -- --nocapture
           else
-            echo "::notice::项目尚无 loom 测试（tests/loom/ 不存在），跳过。"
+            echo "::notice::未发现 loom 模型，跳过。"
           fi
 
       # 功能缺失检测（吸取 rust-lint + rust-guardian 设计思想）
