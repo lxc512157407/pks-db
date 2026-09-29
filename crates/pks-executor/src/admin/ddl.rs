@@ -5,6 +5,53 @@
 use crate::error::PksResult;
 use crate::protocol::DsqpResponse;
 use serde_json::{Value, json};
+/// 单字段 JSON → FieldDef 解析（create_table 的 fields[] 元素与 alter_add_column
+/// 的 field 参数共享同一解析器——两入口字段契约零漂移）。
+pub(super) fn parse_field_def(f: &Value) -> PksResult<crate::entity::FieldDef> {
+    let name = f
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| crate::error::PksError::ValidationError("field missing name".into()))?;
+    let ft_str = f
+        .get("field_type")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| crate::error::PksError::ValidationError("field missing field_type".into()))?;
+    let field_type = match ft_str.to_lowercase().as_str() {
+        "i64" | "int64" | "int" => crate::entity::FieldType::I64,
+        "f64" | "float64" | "float" => crate::entity::FieldType::F64,
+        "string" | "str" => crate::entity::FieldType::String,
+        "bool" | "boolean" => crate::entity::FieldType::Bool,
+        "bytes" | "binary" => crate::entity::FieldType::Bytes,
+        // spec §四/§8.3：object 类型 = 嵌套字段（select/filters 点号路径
+        // 的 schema 判别依据，D6 连带补齐——此前建表无法声明 Json 字段）
+        "json" | "object" => crate::entity::FieldType::Json,
+        _ => {
+            return Err(crate::error::PksError::ValidationError(format!(
+                "unknown field_type: {}",
+                ft_str
+            )));
+        }
+    };
+    Ok(crate::entity::FieldDef {
+        name: name.to_string(),
+        field_type,
+        primary_key: f
+            .get("primary_key")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        nullable: f.get("nullable").and_then(|v| v.as_bool()).unwrap_or(false),
+        sensitive: f
+            .get("sensitive")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        hidden: f.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false),
+        indexed: f.get("indexed").and_then(|v| v.as_bool()).unwrap_or(false),
+        zone_map: f.get("zone_map").and_then(|v| v.as_bool()).unwrap_or(false),
+        embed: f.get("embed").and_then(|v| v.as_bool()).unwrap_or(false),
+        ..Default::default()
+    })
+}
+
 pub(super) fn execute_create_table(
     storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
     args: &Value,
@@ -22,50 +69,7 @@ pub(super) fn execute_create_table(
 
     let mut fields = Vec::with_capacity(fields_arr.len());
     for f in fields_arr {
-        let name = f
-            .get("name")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| crate::error::PksError::ValidationError("field missing name".into()))?;
-        let ft_str = f
-            .get("field_type")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                crate::error::PksError::ValidationError("field missing field_type".into())
-            })?;
-        let field_type = match ft_str.to_lowercase().as_str() {
-            "i64" | "int64" | "int" => crate::entity::FieldType::I64,
-            "f64" | "float64" | "float" => crate::entity::FieldType::F64,
-            "string" | "str" => crate::entity::FieldType::String,
-            "bool" | "boolean" => crate::entity::FieldType::Bool,
-            "bytes" | "binary" => crate::entity::FieldType::Bytes,
-            // spec §四/§8.3：object 类型 = 嵌套字段（select/filters 点号路径
-            // 的 schema 判别依据，D6 连带补齐——此前建表无法声明 Json 字段）
-            "json" | "object" => crate::entity::FieldType::Json,
-            _ => {
-                return Err(crate::error::PksError::ValidationError(format!(
-                    "unknown field_type: {}",
-                    ft_str
-                )));
-            }
-        };
-        fields.push(crate::entity::FieldDef {
-            name: name.to_string(),
-            field_type,
-            primary_key: f
-                .get("primary_key")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            nullable: f.get("nullable").and_then(|v| v.as_bool()).unwrap_or(false),
-            sensitive: f
-                .get("sensitive")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            hidden: f.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false),
-            indexed: f.get("indexed").and_then(|v| v.as_bool()).unwrap_or(false),
-            zone_map: f.get("zone_map").and_then(|v| v.as_bool()).unwrap_or(false),
-            embed: f.get("embed").and_then(|v| v.as_bool()).unwrap_or(false),
-            ..Default::default()
-        });
+        fields.push(parse_field_def(f)?);
     }
 
     // 可选 relations（plan31 2.3）。

@@ -847,6 +847,34 @@ AI 不仅能查数据，还能：
   "action": "stats"
 }
 
+// 加列（2026-09-29 新增：schema 演进，元数据级零块重写；旧行该列读回 null）
+// NOT NULL 且无 default 的列会被强制降级为 nullable（V3 短行补 null 语义，
+// 响应 forced_nullable: true 并审计留痕）——物理上无法回填旧行 NOT NULL。
+{
+  "operation": "admin",
+  "action": "alter_add_column",
+  "table_name": "users",
+  "field": {"name": "email", "field_type": "string"}
+}
+
+// 列改名（被 relation 声明引用的列拒绝改名——会断 JOIN 路径；
+// _pks_uid/_pks_owner 系统列禁改）
+{
+  "operation": "admin",
+  "action": "alter_rename_column",
+  "table_name": "users",
+  "old_name": "name",
+  "new_name": "display_name"
+}
+
+// 表改名（namespace 级零数据迁移；自重命名为 no-op；不可变系统表拒绝）
+{
+  "operation": "admin",
+  "action": "alter_rename_table",
+  "table_name": "users",
+  "new_name": "members"
+}
+
 // 备份
 {
   "operation": "admin",

@@ -24,6 +24,11 @@ use intent_policy::{
     execute_set_intent_policy,
 };
 
+use alter::{
+    execute_alter_add_column, execute_alter_rename_column, execute_alter_rename_table,
+};
+
+mod alter;
 mod ddl;
 mod intent_policy;
 
@@ -100,6 +105,12 @@ pub mod actions {
     pub const CREATE_TABLE: &str = "create_table";
     pub const LIST_TABLES: &str = "list_tables";
     pub const GET_STATS: &str = "get_stats";
+    // ALTER 三动作（2026-09-29）：DSQP Admin 面补齐 schema 演进能力——与引擎
+    // Plan52（pks-engine/src/alter.rs）同语义。此前内核已有此能力但仅 SQL
+    // router 路径可达，DSQP（面向 AI Agent 的一等协议面）反而缺失。
+    pub const ALTER_ADD_COLUMN: &str = "alter_add_column";
+    pub const ALTER_RENAME_COLUMN: &str = "alter_rename_column";
+    pub const ALTER_RENAME_TABLE: &str = "alter_rename_table";
     pub const GET_INTENT_POLICY: &str = "get_intent_policy";
     pub const SET_INTENT_POLICY: &str = "set_intent_policy";
     pub const ADD_INTENT_LABEL: &str = "add_intent_label";
@@ -115,6 +126,9 @@ pub mod actions {
         CREATE_TABLE,
         LIST_TABLES,
         GET_STATS,
+        ALTER_ADD_COLUMN,
+        ALTER_RENAME_COLUMN,
+        ALTER_RENAME_TABLE,
         GET_INTENT_POLICY,
         SET_INTENT_POLICY,
         ADD_INTENT_LABEL,
@@ -143,6 +157,14 @@ pub fn dispatch_admin_action(
     match action {
         actions::CREATE_TABLE => execute_create_table(storage, args, entity_registrar),
         actions::LIST_TABLES => execute_list_tables(storage),
+        // ALTER 三动作需 executor 全句柄（entity_graph/cache/persist/audit），
+        // 共享层（仅 storage）不可达——与 backup/restore 同款 executor-bound 拒绝。
+        actions::ALTER_ADD_COLUMN | actions::ALTER_RENAME_COLUMN | actions::ALTER_RENAME_TABLE => {
+            Err(crate::error::PksError::ValidationError(
+                "alter actions require the executor-bound dispatch path; use DsqpExecutor::execute_admin"
+                    .into(),
+            ))
+        }
         // "stats" 是 spec §2.10 的 action 名；get_stats 为历史名，双形态兼容
         "stats" | actions::GET_STATS => execute_get_stats(storage),
         actions::GET_INTENT_POLICY => execute_get_intent_policy(storage, args),
@@ -252,6 +274,12 @@ impl DsqpExecutor {
             actions::SET_APPROVAL_TICKET => self.admin_set_approval_ticket(&req.data),
             actions::REVOKE_APPROVAL_TICKET => self.admin_revoke_approval_ticket(&req.data),
             actions::LIST_APPROVAL_TICKETS => self.admin_list_approval_tickets(),
+            // ALTER 三动作（2026-09-29）：与引擎 Plan52 同语义的 schema 演进。
+            // 非毁灭性（元数据级，零块重写/零数据迁移），不入意图闸门危险集，
+            // 与 create_table 同档：超管闸门（上方 is_super_admin）+ 审计留痕。
+            actions::ALTER_ADD_COLUMN => execute_alter_add_column(self, &req.data),
+            actions::ALTER_RENAME_COLUMN => execute_alter_rename_column(self, &req.data),
+            actions::ALTER_RENAME_TABLE => execute_alter_rename_table(self, &req.data),
             // F46 接线（spec §2.10）：admin backup/restore 委托独立
             // Backup/Restore 操作的完整实现（向量快照 + KV 刷盘 + 原子写）。
             // 此前为 TODO stub（"待 dispatch 接线"），spec 明文功能不可用。

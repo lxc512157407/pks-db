@@ -96,3 +96,6 @@ proptest = "1.0"
 serial_test = "3.5.0"
 # 差距 #11 补强（task #3）：查询计划模块 insta 快照回归
 insta = "1.48.0"
+# admin alter 三动作测试用 PaxBackend 真实路径（BitcaskBackend 的 alter_*
+# 是 no-op 壳——schema 由 PaxBackend 维护，裸 bitcask 后端验不到存储层变更）
+pks-storage = { path = "../pks-storage" }

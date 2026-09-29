@@ -260,3 +260,258 @@ fn dispatch_action_stats_aliases_and_create_table_validation() {
     assert_eq!(resp.status, "success");
     assert!(graph.contains_key("reg_t"), "registrar 闭包被调用");
 }
+
+// ===== admin ALTER 三动作（2026-09-29：DSQP 面补齐 schema 演进）=====
+//
+// 存储后端用 PaxBackend 真实路径（BitcaskBackend 的 alter_* 是 no-op 壳——
+// schema 由 PaxBackend 维护，裸 bitcask 验不到存储层变更）。
+// 语义对齐锚点：pks-engine/src/alter.rs（Plan52）+ pks-datafusion
+// router/alter_table_tests（SQL 路径 8/8）。
+
+/// PaxBackend 后端 + admin 建表 helper（fields 简写：name:type）
+fn pax_executor() -> DsqpExecutor {
+    let storage: Arc<dyn crate::storage::pks_backend::StorageBackend> =
+        Arc::new(pks_storage::pax_backend::PaxBackend::new());
+    DsqpExecutor::new(storage).with_admin_enabled(true)
+}
+
+fn create_table_via_admin(
+    e: &DsqpExecutor,
+    table: &str,
+    fields: &[(&str, &str)],
+    relations: Option<Value>,
+) {
+    let mut args = json!({
+        "table_name": table,
+        "fields": fields
+            .iter()
+            .map(|(n, t)| json!({"name": n, "field_type": t}))
+            .collect::<Vec<_>>(),
+    });
+    if let Some(rels) = relations {
+        args["relations"] = rels;
+    }
+    as_admin(e, |e| {
+        let resp = e
+            .execute_admin(&admin_req(actions::CREATE_TABLE, args))
+            .unwrap();
+        assert_eq!(resp.status, "success", "create_table {table}: {:?}", resp.error);
+    });
+}
+
+#[test]
+fn admin_alter_add_column_happy_and_forced_nullable() {
+    let e = pax_executor();
+    create_table_via_admin(&e, "t1", &[("id", "int64"), ("name", "string")], None);
+
+    as_admin(&e, |e| {
+        // 普通 add column
+        let resp = e
+            .execute_admin(&admin_req(
+                actions::ALTER_ADD_COLUMN,
+                json!({"table_name": "t1", "field": {"name": "score", "field_type": "f64"}}),
+            ))
+            .unwrap();
+        assert_eq!(resp.status, "success", "{:?}", resp.error);
+        assert_eq!(resp.data[0]["column"], "score");
+        assert_eq!(resp.data[0]["forced_nullable"], false);
+        // entity_graph 尾追加（Ref 作用域化：dashmap Ref 持 shard 读锁，
+        // 跨下一次 execute_admin 的 get_mut 同 key 会同线程死锁）
+        {
+            let ent = e.entity_graph.get("t1").unwrap();
+            assert_eq!(ent.fields.len(), 3);
+            assert_eq!(ent.fields[2].name, "score");
+        }
+
+        // NOT NULL 无 DEFAULT → 强制 nullable（V3 短行补 Null 语义）
+        let resp = e
+            .execute_admin(&admin_req(
+                actions::ALTER_ADD_COLUMN,
+                json!({"table_name": "t1", "field": {"name": "tag", "field_type": "string", "nullable": false}}),
+            ))
+            .unwrap();
+        assert_eq!(resp.status, "success");
+        assert_eq!(resp.data[0]["forced_nullable"], true, "NOT NULL 无 DEFAULT 必须降级");
+        {
+            let ent = e.entity_graph.get("t1").unwrap();
+            assert!(ent.fields.iter().any(|f| f.name == "tag" && f.nullable));
+        }
+    });
+}
+
+#[test]
+fn admin_alter_add_column_error_matrix() {
+    let e = pax_executor();
+    create_table_via_admin(&e, "t2", &[("id", "int64")], None);
+
+    as_admin(&e, |e| {
+        // 重复列名
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_ADD_COLUMN,
+                json!({"table_name": "t2", "field": {"name": "id", "field_type": "int64"}}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+        // 系统列名保留
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_ADD_COLUMN,
+                json!({"table_name": "t2", "field": {"name": "_pks_uid", "field_type": "string"}}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("system column"), "{err}");
+        // 表不存在
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_ADD_COLUMN,
+                json!({"table_name": "nope", "field": {"name": "x", "field_type": "int64"}}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("not found") || err.to_string().contains("nope"), "{err}");
+        // 非法 field_type（复用 create_table 的字段解析契约）
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_ADD_COLUMN,
+                json!({"table_name": "t2", "field": {"name": "x", "field_type": "weird"}}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("unknown field_type"), "{err}");
+    });
+}
+
+#[test]
+fn admin_alter_rename_column_happy_and_errors() {
+    let e = pax_executor();
+    // t3.id 被 relation 引用（key → t4.id）；t3.name 未被引用
+    create_table_via_admin(&e, "t4", &[("id", "int64")], None);
+    create_table_via_admin(
+        &e,
+        "t3",
+        &[("id", "int64"), ("name", "string")],
+        Some(json!([{"target_table": "t4", "key": "id", "target_key": "id"}])),
+    );
+
+    as_admin(&e, |e| {
+        // happy：未被引用的列可改名
+        let resp = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_COLUMN,
+                json!({"table_name": "t3", "old_name": "name", "new_name": "label"}),
+            ))
+            .unwrap();
+        assert_eq!(resp.status, "success", "{:?}", resp.error);
+        // Ref 作用域化：跨下方 execute_admin 持有会死锁（dashmap 同 key get_mut）
+        {
+            let ent = e.entity_graph.get("t3").unwrap();
+            assert!(ent.fields.iter().any(|f| f.name == "label"));
+            assert!(!ent.fields.iter().any(|f| f.name == "name"));
+        }
+
+        // 被 relation 引用的列拒绝改名
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_COLUMN,
+                json!({"table_name": "t3", "old_name": "id", "new_name": "id2"}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("referenced by a relation"), "{err}");
+
+        // 旧列不存在 / 新名冲突 / 系统列禁改
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_COLUMN,
+                json!({"table_name": "t3", "old_name": "ghost", "new_name": "x"}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("ghost"), "{err}");
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_COLUMN,
+                json!({"table_name": "t3", "old_name": "label", "new_name": "id"}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_COLUMN,
+                json!({"table_name": "t3", "old_name": "_pks_uid", "new_name": "x"}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("system column"), "{err}");
+    });
+}
+
+#[test]
+fn admin_alter_rename_table_happy_and_errors() {
+    let e = pax_executor();
+    create_table_via_admin(&e, "t5", &[("id", "int64")], None);
+    create_table_via_admin(&e, "t6", &[("id", "int64")], None);
+
+    as_admin(&e, |e| {
+        // 自重命名 no-op（BATCH-23 语义）
+        let resp = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_TABLE,
+                json!({"table_name": "t5", "new_name": "t5"}),
+            ))
+            .unwrap();
+        assert_eq!(resp.status, "success");
+        assert_eq!(resp.data[0]["renamed"], false);
+
+        // happy：改名后旧键消失、新键在、entity.table_name 同步
+        let resp = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_TABLE,
+                json!({"table_name": "t5", "new_name": "t5_renamed"}),
+            ))
+            .unwrap();
+        assert_eq!(resp.status, "success", "{:?}", resp.error);
+        assert!(!e.entity_graph.contains_key("t5"));
+        {
+            let ent = e.entity_graph.get("t5_renamed").unwrap();
+            assert_eq!(ent.table_name, "t5_renamed");
+        }
+
+        // 新名已占用 / 旧表不存在
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_TABLE,
+                json!({"table_name": "t5_renamed", "new_name": "t6"}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("must be free"), "{err}");
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_TABLE,
+                json!({"table_name": "ghost", "new_name": "ghost2"}),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("ghost"), "{err}");
+
+        // 非法表名（路径遍历防护）
+        let err = e
+            .execute_admin(&admin_req(
+                actions::ALTER_RENAME_TABLE,
+                json!({"table_name": "t6", "new_name": "../escape"}),
+            ))
+            .unwrap_err();
+        assert!(!err.to_string().is_empty());
+    });
+}
+
+#[test]
+fn admin_alter_shared_layer_rejects_executor_bound() {
+    // 共享分发层（仅 storage 句柄）必须显式拒绝，不得静默假成功
+    let storage: Arc<dyn crate::storage::pks_backend::StorageBackend> = Arc::new(
+        pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+    );
+    for a in [
+        actions::ALTER_ADD_COLUMN,
+        actions::ALTER_RENAME_COLUMN,
+        actions::ALTER_RENAME_TABLE,
+    ] {
+        let err = dispatch_admin_action(&storage, a, &json!({}), None).unwrap_err();
+        assert!(err.to_string().contains("executor-bound"), "{a}: {err}");
+    }
+}
