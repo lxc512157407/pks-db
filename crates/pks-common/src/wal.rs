@@ -385,4 +385,78 @@ mod coverage_tests {
             "不同 op 校验和不同"
         );
     }
+
+    // ── 属性测试：WALRecovery.tla 的「记录层」经验 counterpart ───────────────
+    // 形式化证明（TLA+ WALRecovery）论证了崩溃恢复算法层面不变量；这里在**记录层**
+    // 实证其基石不变量：任何合法 WalEntry 校验和自洽，且任一字段被篡改（未重算）
+    // 必被 verify_checksum 检出——即脏/撕裂记录绝不会被静默重放（对应 ARIES 崩溃
+    // 恢复的 first-line 防线）。单点硬编码篡改测试见 wal_entry_checksum_verify_and_tamper，
+    // 本组用 proptest 在字段空间全域加权覆盖。
+    use proptest::prelude::*;
+
+    prop_compose! {
+        fn arb_entry()(
+            lsn in any::<u64>(),
+            txn_id in any::<u64>(),
+            prev_lsn in any::<u64>(),
+            op_byte in 0u8..16,
+            table in proptest::collection::vec(any::<u8>(), 0..32)
+                .prop_map(|b| String::from_utf8_lossy(&b).into_owned()),
+            key in any::<i64>(),
+            data in proptest::collection::vec(any::<u8>(), 0..64),
+        ) -> WalEntry {
+            let op_type = WalOpType::from_u8(op_byte).expect("op_byte ∈ 0..16 必为合法变体");
+            WalEntry::new(
+                WalLsn(lsn), TxnId(txn_id), WalLsn(prev_lsn),
+                op_type, table, key, data,
+            )
+        }
+    }
+
+    proptest! {
+        /// 不变量 #1：任意合法 WalEntry 校验和自洽（new() 自动算）。
+        #[test]
+        fn wal_entry_checksum_invariant_holds(e in arb_entry()) {
+            prop_assert!(
+                e.verify_checksum(),
+                "new() 自动算校验和，任意合法 entry 必过校验（record-tier 崩溃安全基石）"
+            );
+        }
+
+        /// 不变量 #2：任一字段被篡改（却不重算校验和）→ verify 必失败。
+        /// 对应 WALRecovery 的「脏记录必被检出」——绝不能静默重放撕裂/损坏记录。
+        #[test]
+        fn wal_entry_single_field_tamper_detected(mut e in arb_entry(), which in 0u8..7) {
+            match which {
+                0 => e.lsn = WalLsn(e.lsn.get() ^ 0x8000_0000_0000_0001),
+                1 => e.txn_id = TxnId(e.txn_id.get().wrapping_add(1)),
+                2 => e.prev_lsn = WalLsn(e.prev_lsn.get().wrapping_add(1)),
+                3 => {
+                    let b = e.op_type as u8;
+                    e.op_type = WalOpType::from_u8((b.wrapping_add(1)) % 16)
+                        .expect("b+1 mod 16 仍合法");
+                }
+                4 => {
+                    if !e.table.is_empty() {
+                        e.table.remove(0);
+                    } else {
+                        e.table.push('x');
+                    }
+                }
+                5 => e.key = e.key ^ 0x7fff_ffff_ffff_ffff,
+                6 => {
+                    if !e.data.is_empty() {
+                        e.data[0] ^= 0x01;
+                    } else {
+                        e.data.push(0xAB);
+                    }
+                }
+                _ => unreachable!(),
+            }
+            prop_assert!(
+                !e.verify_checksum(),
+                "字段篡改后校验和必须失败（脏记录不应通过验证被重放）"
+            );
+        }
+    }
 }
