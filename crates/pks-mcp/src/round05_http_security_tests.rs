@@ -521,4 +521,168 @@ mod headers_attack_tests {
             "无效 UTF-8 body 应该被拒绝"
         );
     }
+
+    // ── P0-A：via_principal 信任边界（codeview 2026-09-29）──────────────
+
+    use http_body_util::BodyExt as _;
+
+    /// 带主键表 p0a_t(id PK, v) 的测试库。
+    ///
+    /// 注意：**用户注册表必须在把库交给 `McpServer::new` 之前挂载**——
+    /// `PksDb::open_memory` 会把进程级 global registry 重挂到新库
+    /// （builder_init.rs），任何"先注册用户、后建库"的顺序都会把注册表
+    /// 抹空（纯 dev 语义复活 → 伪造放行）。registry 内部持有 storage 的
+    /// Arc，db move 进 McpServer 后注册表仍有效。
+    fn make_p0a_db() -> PksDb {
+        let db = PksDb::open_memory().unwrap();
+        let _ = db.create_table(crate::entity::EntityDef {
+            table_name: "p0a_t".to_string(),
+            fields: vec![
+                crate::entity::FieldDef {
+                    name: "id".to_string(),
+                    field_type: crate::entity::FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                crate::entity::FieldDef {
+                    name: "v".to_string(),
+                    field_type: crate::entity::FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        db
+    }
+
+    fn make_p0a_server() -> McpServer {
+        McpServer::new(make_p0a_db())
+    }
+
+    /// 集群转发端同款 body（grpc_node_client 注入 to_forward_json 形态），
+    /// roles 参数化——攻击场景伪造 super_admin，对照场景注入受限 read_only。
+    fn p0a_insert_body(roles: &[&str]) -> String {
+        serde_json::json!({
+            "operation": "insert",
+            "table": "p0a_t",
+            "data": {"id": 1, "v": "x"},
+            "via_principal": {
+                "id": "forwarded-user",
+                "kind": "user",
+                "roles": roles,
+                "enabled": true
+            }
+        })
+        .to_string()
+    }
+
+    async fn p0a_body_json(
+        server: &McpServer,
+        api_key: &Option<String>,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> serde_json::Value {
+        let sessions = SessionManager::new();
+        let req = make_dsqp(body, headers);
+        let resp = handle_dsqp_post(req, server, &sessions, api_key)
+            .await
+            .unwrap();
+        let bytes = resp
+            .into_body()
+            .collect()
+            .await
+            .expect("collect body")
+            .to_bytes();
+        serde_json::from_slice(&bytes).expect("response json")
+    }
+
+    /// 对照组（转发还原语义保留）：集群 Key Bearer + via_principal(read_only)
+    /// → 还原后的**转发身份**优先于集群 Key 兜底的 super_admin——RBAC
+    /// fail-closed 拒写。若实现错误地回退 auth_principal（集群 Key ≡ 超管），
+    /// 此写会成功 = 转发降权失效。
+    #[tokio::test]
+    async fn p0a_cluster_key_forwards_reduced_principal_not_super_admin() {
+        let server = make_p0a_server();
+        let v = p0a_body_json(
+            &server,
+            &Some("cluster-key".to_string()),
+            &[("authorization", "Bearer cluster-key")],
+            &p0a_insert_body(&["read_only"]),
+        )
+        .await;
+        assert!(
+            v.get("error").is_some(),
+            "via_principal(read_only) 应优先于集群 Key 兜底 super_admin（转发降权语义），实际: {v}"
+        );
+    }
+
+    /// 攻击组（P0-A 核心）：per-user Key 持有者在 body 伪造
+    /// via_principal(roles=["super_admin"]) → 不信任，按其真实身份
+    /// （read_only，非集群成员）走 RBAC fail-closed 拒写。
+    /// 修复前：via_principal 无条件信任 → 一行 JSON 全线旁路 RBAC。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn p0a_forged_via_principal_dropped_for_per_user_key() {
+        use crate::auth::user_registry;
+        // 先建库（避免 open_memory 重挂 global registry 抹掉用户目录），把
+        // mallory 注册进**本库**并挂载注册表，最后才把库交给 McpServer。
+        let reg_db = make_p0a_db();
+        user_registry::ensure_user_tables(reg_db.storage().as_ref(), &reg_db.entity_graph())
+            .expect("ensure");
+        user_registry::write_user_row(
+            reg_db.storage().as_ref(),
+            &user_registry::UserEntry {
+                user_id: "p0a-mallory".into(),
+                kind: "user".into(),
+                roles: vec!["read_only".into()],
+                enabled: true,
+                tenant_id: String::new(),
+                created_at: 0,
+            },
+        )
+        .expect("write user");
+        let (_cred_id, user_key) =
+            user_registry::create_api_key_credential(reg_db.storage().as_ref(), "p0a-mallory", 0)
+                .expect("cred");
+        let reg = user_registry::global();
+        reg.attach_storage(reg_db.storage());
+        reg.reload_from_storage().expect("reload");
+
+        // 前置不变量：注册表非空 → is_pure_dev_mode 必须为 false（否则本测试
+        // 的"非集群成员"前提不成立，伪造请求会走 dev 放行）。
+        assert!(
+            !crate::mcp::http_security::is_pure_dev_mode(&None),
+            "注册表应非空（mallory 已注册），纯 dev 模式应已关闭"
+        );
+        assert!(
+            !crate::mcp::http_security::is_cluster_key_auth(
+                &{
+                    let bearer = format!("Bearer {user_key}");
+                    let mut b = Request::builder()
+                        .method(hyper::Method::POST)
+                        .uri("/dsqp");
+                    b = b.header("authorization", bearer.as_str());
+                    b.body(Full::new(Bytes::new())).expect("req")
+                },
+                &None
+            ),
+            "per-user Key Bearer 不得判为集群成员"
+        );
+
+        // 用**同一个库**构造 server（make_p0a_server() 会再建空库重挂注册表）
+        let server = McpServer::new(reg_db);
+        let auth = format!("Bearer {user_key}");
+        let v = p0a_body_json(
+            &server,
+            &None,
+            &[("authorization", auth.as_str())],
+            &p0a_insert_body(&["super_admin"]),
+        )
+        .await;
+        assert!(
+            v.get("error").is_some(),
+            "per-user Key 伪造 via_principal(super_admin) 不得提权，应 RBAC 拒写，实际: {v}"
+        );
+    }
 }

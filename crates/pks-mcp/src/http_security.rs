@@ -186,6 +186,35 @@ pub fn is_pure_dev_mode(api_key: &Option<String>) -> bool {
     api_key.is_none() && crate::auth::user_registry::global().list_users().is_empty()
 }
 
+/// 请求是否以「全局集群 Key」身份通过认证（P0-A，codeview 2026-09-29）。
+///
+/// 集群成员判据（与 [`resolve_principal`] 的超管兜底同一口径，P1-X3）：
+/// - Bearer 与服务端全局 Key **常数时间**匹配；或
+/// - 纯 dev 模式（未配全局 Key 且用户注册表为空——无 RBAC 语境，
+///   转发身份还原与既有 dev 语义一致）。
+///
+/// **用途**：`/dsqp` 的 body `via_principal`（集群转发身份还原）只在此判定
+/// 为真时可信——per-user Key / 会话 / OAuth / 匿名都**不是**集群成员，
+/// 其携带的 `via_principal` 一律丢弃（防伪造提权：read_only 持钥者在 body
+/// 塞 `{"via_principal":{"roles":["super_admin"]}}` 一行 JSON 即全线旁路
+/// RBAC）。集群转发端（GrpcNodeClient::send_dsqp）本就携带全局 Key
+/// （`Authorization: Bearer <PKS_SERVER_API_KEY>`），真实转发链路不受影响。
+///
+/// 必须在 body collect **之前**调用（`req.into_body()` 会 move 掉 headers）。
+pub fn is_cluster_key_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
+    if let Some(bearer) = bearer_value(req) {
+        let global_matched: bool = match api_key {
+            Some(k) => bearer.as_bytes().ct_eq(k.as_bytes()).into(),
+            None => false,
+        };
+        if global_matched {
+            return true;
+        }
+        // per-user Key / 垃圾 Bearer：不是集群身份，继续按 dev 语义兜底判定
+    }
+    is_pure_dev_mode(api_key)
+}
+
 /// 会话头 → 实时刷新后的 Principal（plan31 2.1）。
 ///
 /// SessionStore 存的是签发时快照；roles/enabled 每请求从 UserRegistry
@@ -468,6 +497,55 @@ mod tests {
         assert_eq!(p.id, "p1x3-bob");
         assert!(!p.is_super_admin());
         assert_eq!(src, "api_key");
+    }
+
+    // ── P0-A：via_principal 信任边界（codeview 2026-09-29）──────────────
+
+    /// is_cluster_key_auth 矩阵：全局 Key 匹配=集群成员；per-user Key/垃圾
+    /// Bearer=不是；纯 dev（无 Key + 空注册表）=成员（dev 转发语义保留）。
+    #[test]
+    #[serial_test::serial]
+    fn p0a_cluster_key_auth_matrix() {
+        use crate::auth::user_registry;
+
+        // 全局 Key 配置：匹配 → 集群成员；不匹配 → 不是
+        let api_key = Some("global-secret".to_string());
+        assert!(is_cluster_key_auth(&bearer_req("global-secret"), &api_key));
+        assert!(!is_cluster_key_auth(&bearer_req("garbage"), &api_key));
+
+        // 纯 dev（无 Key + 空注册表）→ 集群成员（attach 干净空库刷新进程注册表）
+        let dev_db = crate::engine::PksDb::open_memory().expect("db");
+        let reg = user_registry::global();
+        reg.attach_storage(dev_db.storage());
+        reg.reload_from_storage().expect("reload");
+        assert!(
+            is_cluster_key_auth(&bearer_req(""), &None),
+            "纯 dev 应视为集群成员（本地转发语义保留）"
+        );
+
+        // per-user Key（无全局 Key + 注册表非空）→ 不是集群成员（P0-A 核心）
+        user_registry::ensure_user_tables(dev_db.storage().as_ref(), &dev_db.entity_graph())
+            .expect("ensure");
+        user_registry::write_user_row(
+            dev_db.storage().as_ref(),
+            &user_registry::UserEntry {
+                user_id: "p0a-carol".into(),
+                kind: "user".into(),
+                roles: vec!["read_only".into()],
+                enabled: true,
+                tenant_id: String::new(),
+                created_at: 0,
+            },
+        )
+        .expect("write user");
+        let _ =
+            user_registry::create_api_key_credential(dev_db.storage().as_ref(), "p0a-carol", 0)
+                .expect("cred");
+        reg.reload_from_storage().expect("reload");
+        assert!(
+            !is_cluster_key_auth(&bearer_req("anything"), &None),
+            "per-user Key 不是集群成员，其 via_principal 不得被信任（P0-A 核心）"
+        );
     }
 
     // ── Round 5: 认证边界测试 ──────────────────────────────────────────

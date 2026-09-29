@@ -85,16 +85,12 @@ impl DsqpExecutor {
         rows: Vec<Row>,
         req: &DsqpRequest,
         need_projection: bool,
-    ) -> DsqpResponse {
+    ) -> crate::error::PksResult<DsqpResponse> {
         // 1. 排序
         let sorted_rows = match self.apply_sorting(rows, req) {
             Ok(r) => r,
             Err(_) => {
-                return DsqpResponse::from_error(
-                    "select",
-                    &req.table,
-                    &crate::error::PksError::Internal("sort failed".into()),
-                );
+                return Err(crate::error::PksError::Internal("sort failed".into()));
             }
         };
         // 2. 投影（A69: 提前到分页前，以便 distinct 在分页前去重）
@@ -147,9 +143,9 @@ impl DsqpExecutor {
                     principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
                     column_source_map: self.column_source_map(req),
                 };
-                registry.run_on_result(&qctx, &mut resp.data);
+                registry.run_on_result(&qctx, &mut resp.data)?;
             }
-        resp
+        Ok(resp)
     }
 
     /// K13: 128-bit 哈希去重（两组独立 u64 → 碰撞概率 ≈ 2^-128），消除每行

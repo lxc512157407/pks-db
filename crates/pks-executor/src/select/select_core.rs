@@ -47,7 +47,7 @@ impl DsqpExecutor {
                     principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
                     column_source_map: self.column_source_map(req),
                 };
-                registry.run_on_result(&qctx, &mut resp.data);
+                registry.run_on_result(&qctx, &mut resp.data)?;
             }
             return Ok(resp);
         }
@@ -74,7 +74,7 @@ impl DsqpExecutor {
                     principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
                     column_source_map: self.column_source_map(req),
                 };
-                registry.run_on_result(&qctx, &mut resp.data);
+                registry.run_on_result(&qctx, &mut resp.data)?;
             }
             return Ok(resp);
         }
@@ -128,7 +128,7 @@ impl DsqpExecutor {
         }
 
         // 7. 后处理（排序/投影/distinct/分页）
-        Ok(self.post_process_select(rows, req, need_projection))
+        self.post_process_select(rows, req, need_projection)
     }
 
     /// A39: 构造查询计划器并生成执行计划

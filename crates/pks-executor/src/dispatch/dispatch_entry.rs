@@ -293,6 +293,6 @@ impl DsqpExecutor {
         } else {
             crate::storage::pks_backend::utils::filter::filter_rows(rows, &filters)
         };
-        Ok(self.post_process_select(rows, req, true))
+        self.post_process_select(rows, req, true)
     }
 }

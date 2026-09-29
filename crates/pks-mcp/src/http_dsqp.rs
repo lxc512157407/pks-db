@@ -53,7 +53,10 @@ where
     // P1-X3：api_key 透传给 resolve_principal，超管兜底仅限全局 Key 匹配/纯 dev。
     let (auth_principal, _auth_source) =
         crate::mcp::http_security::resolve_principal(&req, api_key);
-    eprintln!("PROBE dsqp principal: {:?} source={}", auth_principal.as_ref().map(|p| (p.id.clone(), p.roles.clone())), _auth_source);
+
+    // P0-A：集群成员判定必须在 body collect 之前（into_body 会 move 掉
+    // headers）——via_principal 只在「全局集群 Key 认证 / 纯 dev」时可信。
+    let cluster_key_authed = crate::mcp::http_security::is_cluster_key_auth(&req, api_key);
 
     // 检查 Content-Length 是否超过上限（防止内存耗尽）
     if let Some(content_len) = req.headers().get("content-length")
@@ -116,9 +119,19 @@ where
     let is_batch = body_str.trim_start().starts_with('[');
 
     if is_batch {
-        // 批量响应：逐条原生 DSQP 直调 call_dsqp（旧路径借 JSON-RPC 分发器，
-        // 原生 body 无 method 字段必 -32700——批量转发链路同款静默丢结果 bug）
-        let responses = crate::mcp::http::handle_batch(body_str, server);
+        // 批量响应：逐条**身份感知**分发（P0-A，codeview 2026-09-29）。
+        // 原实现调 handle_batch → 逐条直调 call_dsqp，完全绕过身份逻辑
+        // （不提取 via_principal、不 scope auth_principal）→ call_dsqp 的
+        // "无身份注入 super_admin" 兜底让批量 /dsqp 恒以超管执行。现与单条
+        // 路径共用同一身份管线（信封语义不变：数组解包 + 数量上限 + 逐条）。
+        let responses = dispatch_batch_with_identity(
+            body_str,
+            server,
+            dsqp_version_header.clone(),
+            auth_principal,
+            cluster_key_authed,
+        )
+        .await;
         Ok(session_json_response(
             StatusCode::OK,
             &responses,
@@ -135,28 +148,26 @@ where
         // call_dsqp；带 JSON-RPC 信封（method 字段）的请求明确指引 /mcp
         //（MCP 协议端点是 rmcp 引擎的职责，不在 /dsqp 混装两套协议）。
         //
-        // 【转发身份还原（P0 修复 扫描 #2）】：集群内部转发（Follower→Leader）的
-        // body 带 `via_principal` 字段（grpc_node_client 注入的原始用户 Principal）。
-        // 提取并 scope 进 task-local，让闸门按**原始用户**鉴权——否则转发请求
-        // 以集群身份直通 = 受限用户经 Follower 提权。
-        //
-        // 信任边界：请求已过 check_auth（集群共享 API Key）。外部用户无该 Key
-        // 到不了这里；持该 Key 即集群成员，其转发的 via_principal 可信。
-        // 提取后从 body 剥除该字段（不透传给 executor 的请求解析）。
-        // via_principal（集群转发）优先；否则回退 API key 身份（外部请求）。
-        let (principal, cleaned_body) = extract_via_principal(body_str);
-        // P20c：提取并 scope 转发 hop 计数（跨节点链式递增）。
-        // 双通道：task-local（scope）+ thread-local（executor 线程切换时兜底）
-        let hops = extract_forward_hops(body_str);
-        let effective_principal = principal.or(auth_principal);
-        let version_header = dsqp_version_header.clone();
-        let _thread_hops = crate::distributed::grpc_node_client::set_thread_hops(hops);
-        let response = crate::auth::principal_context::scope(effective_principal, async {
-            // P20c：hop 计数 scope 贯穿整个处理链（后续转发 → send_dsqp 读到递增后的值）
-            crate::distributed::grpc_node_client::scope_forward_hops(hops, async {
-                dispatch_native_dsqp(&cleaned_body, server, version_header)
-            }).await
-        })
+        // 【转发身份还原（P0 修复 扫描 #2）+ 信任边界收窄（P0-A，codeview
+        // 2026-09-29）】：集群内部转发（Follower→Leader）的 body 带
+        // `via_principal` 字段（grpc_node_client 注入的原始用户 Principal），
+        // 提取并 scope 进 task-local，让闸门按**原始用户**鉴权。信任边界：
+        // `via_principal` 仅在请求以**全局集群 Key** 认证（或纯 dev 模式）时
+        // 可信——这正是集群转发端 send_dsqp 实际携带的凭证
+        // （`Authorization: Bearer <PKS_SERVER_API_KEY>`）。修复前信任边界
+        // 注释声称"请求已过 check_auth（集群共享 API Key）"，但 plan31 把
+        // 入口门放宽为 auth_pass_with_user_keys（per-user Key/会话也放行），
+        // 注释与闸门脱节：只配 per-user Key 的部署里，read_only 持钥者在
+        // body 塞 `{"via_principal":{"roles":["super_admin"]}}` 即全线旁路
+        // RBAC。修复后非集群成员携带的 via_principal 一律丢弃（warn 留痕），
+        // 按其真实认证身份执行；字段仍剥除（不透传 executor）。
+        let response = dispatch_dsqp_with_identity(
+            body_str,
+            server,
+            dsqp_version_header.clone(),
+            auth_principal,
+            cluster_key_authed,
+        )
         .await;
         Ok(session_json_response(
             StatusCode::OK,
@@ -164,6 +175,92 @@ where
             &session_id,
         ))
     }
+}
+
+/// 单条原生 DSQP 的身份感知分发（单条与批量路径**共用**——两条路必须同构，
+/// 否则未走身份管线的路径就是绕过认证的旁路，P0-A 的批量漏洞即此教训）。
+///
+/// 步骤：①剥除 `via_principal` 并按信任边界裁定（仅集群 Key 认证/纯 dev
+/// 可信，见 [`is_cluster_key_auth`]）；②提取转发 hop 计数；③scope 生效
+/// 身份后进入 [`dispatch_native_dsqp`]。
+async fn dispatch_dsqp_with_identity(
+    body_str: &str,
+    server: &McpServer,
+    header_version: Option<String>,
+    auth_principal: Option<crate::auth::Principal>,
+    cluster_key_authed: bool,
+) -> serde_json::Value {
+    let (forwarded_principal, cleaned_body) = extract_via_principal(body_str);
+    let effective_principal = if cluster_key_authed {
+        // via_principal（集群转发）优先；否则回退 API key 身份（外部请求）。
+        forwarded_principal.or(auth_principal)
+    } else {
+        if forwarded_principal.is_some() {
+            tracing::warn!(
+                "via_principal dropped: request not authenticated with cluster key (per-user key/session/anonymous)"
+            );
+        }
+        auth_principal
+    };
+    // P20c：提取并 scope 转发 hop 计数（跨节点链式递增）。
+    // 双通道：task-local（scope）+ thread-local（executor 线程切换时兜底）
+    let hops = extract_forward_hops(body_str);
+    let _thread_hops = crate::distributed::grpc_node_client::set_thread_hops(hops);
+    crate::auth::principal_context::scope(effective_principal, async {
+        // P20c：hop 计数 scope 贯穿整个处理链（后续转发 → send_dsqp 读到递增后的值）
+        crate::distributed::grpc_node_client::scope_forward_hops(hops, async {
+            dispatch_native_dsqp(&cleaned_body, server, header_version)
+        })
+        .await
+    })
+    .await
+}
+
+/// 批量原生 DSQP 的身份感知分发。信封语义与 `handle_batch` 一致（数组解包 +
+/// 数量上限 + 逐条业务分发，错误形状透传），但逐条走
+/// [`dispatch_dsqp_with_identity`] 身份管线——批量绝不是免认证旁路。
+async fn dispatch_batch_with_identity(
+    body_str: &str,
+    server: &McpServer,
+    header_version: Option<String>,
+    auth_principal: Option<crate::auth::Principal>,
+    cluster_key_authed: bool,
+) -> serde_json::Value {
+    let requests: Vec<serde_json::Value> = match serde_json::from_str(body_str) {
+        Ok(arr) => arr,
+        Err(e) => {
+            return json!({
+                "error": { "code": -32700, "message": format!("Parse error: {}", e) }
+            });
+        }
+    };
+    if requests.is_empty() {
+        return json!({
+            "error": { "code": -32600, "message": "Invalid Request: batch array must not be empty" }
+        });
+    }
+    if requests.len() > crate::mcp::http::MAX_BATCH_COUNT {
+        return json!({
+            "error": { "code": -32603, "message": format!("Batch too large: {} requests (max {})", requests.len(), crate::mcp::http::MAX_BATCH_COUNT) }
+        });
+    }
+    let mut responses = Vec::with_capacity(requests.len());
+    for r in &requests {
+        // 单条身份分发（经 dispatch_native_dsqp 的 method 守卫，JSON-RPC
+        // 信封条目按 -32600 指引 /mcp，与单条路径一致）
+        let item = r.to_string();
+        responses.push(
+            dispatch_dsqp_with_identity(
+                &item,
+                server,
+                header_version.clone(),
+                auth_principal.clone(),
+                cluster_key_authed,
+            )
+            .await,
+        );
+    }
+    serde_json::Value::Array(responses)
 }
 
 /// 单条原生 DSQP body → `call_dsqp` 直调（/dsqp 唯一合法载荷形态）。

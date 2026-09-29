@@ -129,8 +129,19 @@ impl PksRmcpHandler {
     }
 
     /// DSQP v1.5 统一操作入口（9 操作路由，见 registry dsqp_execute schema）。
+    ///
+    /// P0-A 二层修复（codeview 2026-09-29）：本引擎验证出的真实身份
+    /// （`with_principal` 注入：API Key ≡ super_admin / SM9 验签 principal）
+    /// 此前只存在字段里从未 scope 进 task-local——call_dsqp 落到"无身份 →
+    /// 注入 super_admin"兜底，**任何经 /mcp 执行的 DSQP（含 SM9 受限角色）
+    /// 都是超管**。现在执行前把字段身份 + auth 快照 scope 进 task-local，
+    /// 与"到达本引擎的请求全部带真实身份"的身份模型注释对齐。
     fn dsqp_execute(&self, Parameters(args): Parameters<Value>) -> Result<String, String> {
-        self.inner.call_dsqp(&args)
+        crate::auth::principal_context::scope_with_auth_sync(
+            self.principal.clone(),
+            self.auth.clone(),
+            || self.inner.call_dsqp(&args),
+        )
     }
 
     /// 创建表（注册实体 schema）。

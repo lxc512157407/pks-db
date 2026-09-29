@@ -82,7 +82,7 @@ impl DsqpExecutor {
                         principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
                         column_source_map: self.column_source_map(req),
                     };
-                    registry.run_on_result(&qctx, &mut resp.data);
+                    registry.run_on_result(&qctx, &mut resp.data)?;
                 }
             return Ok(Some(resp));
         }

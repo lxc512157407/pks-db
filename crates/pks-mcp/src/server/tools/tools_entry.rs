@@ -209,26 +209,47 @@ impl crate::server::McpServer {
         // DSQP v1.6 错误信封统一（spec §标准错误码体系）：执行失败不再是纯文本
         // Err——包装成结构化 DsqpResponse（error/error_code/retryable），AI 可程序化
         // 处理。error_code 由 PksError 统一映射（DsqpResponse::from_error）。
-        // S23.0 fail-closed 适配：call_dsqp 是本地直调入口（无网络面），
-        // rmcp_engine 的 OAuth/API Key 认证层不在此路径上。本地直调 =
-        // 可信管理通道，注入 super_admin 身份（与 plan31 2.1 直调入口定位
-        // 一致）。无此注入则 S23.0 后所有 DML 被权限闸门拒（anonymous）。
-        let resp = match crate::auth::principal_context::scope_with_auth_sync(
-            Some(crate::auth::Principal::super_admin("mcp-local-direct")),
-            None,
-            || self.db.execute(&req),
-        ) {
-            Ok(r) => r,
-            Err(e) => {
-                let table = req.table.as_str();
-                let envelope = crate::protocol::DsqpResponse::from_error(
-                    &req.operation.to_string(),
-                    table,
-                    &e,
-                );
-                return serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string());
+        //
+        // S23.0 fail-closed 适配 + P0-A 二层修复（codeview 2026-09-29）：身份
+        // 策略 = **尊重已 scope 的身份，仅无身份时注入 super_admin**。原实现
+        // 无条件覆盖为 `mcp-local-direct`/super_admin——而 /dsqp HTTP handler、
+        // SM9 中间件等边界认证后 scope 的真实身份在最后一跳（本函数）被踩掉，
+        // PROBE 实证闸门收到的恒是 mcp-local-direct：整个 /dsqp 面（per-user
+        // Key / 会话 / via_principal 还原）实际都以超管执行，边界认证形同虚设。
+        // 无身份（嵌入式宿主直调/MCP 工具直连，无网络认证边界）保留
+        // "本地直调 = 可信管理通道"语义注入 super_admin（plan31 2.1）。
+        let resp = if crate::auth::principal_context::current().is_some() {
+            // 边界已认证：原样执行（task-local 身份与 auth 快照保持不变）
+            match self.db.execute(&req) {
+                Ok(r) => serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?,
+                Err(e) => {
+                    let table = req.table.as_str();
+                    let envelope = crate::protocol::DsqpResponse::from_error(
+                        &req.operation.to_string(),
+                        table,
+                        &e,
+                    );
+                    return serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string());
+                }
+            }
+        } else {
+            match crate::auth::principal_context::scope_with_auth_sync(
+                Some(crate::auth::Principal::super_admin("mcp-local-direct")),
+                None,
+                || self.db.execute(&req),
+            ) {
+                Ok(r) => serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?,
+                Err(e) => {
+                    let table = req.table.as_str();
+                    let envelope = crate::protocol::DsqpResponse::from_error(
+                        &req.operation.to_string(),
+                        table,
+                        &e,
+                    );
+                    return serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string());
+                }
             }
         };
-        serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())
+        Ok(resp)
     }
 }

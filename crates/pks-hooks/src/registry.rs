@@ -306,21 +306,42 @@ impl HookRegistry {
     /// 执行 `on_result`（结果组装完/返回前，可改写）。
     /// **零成本短路**：hooks 空时 O(1) 跳过（batch 零接触，逐字节不变）。
     ///
-    /// 改写点：panic 只跳过该钩子（P1-H2）。注意 rows 可能已被 panic 的
-    /// 钩子部分改写——改写型钩子应对自己的中间态负责；registry 保证的是
-    /// "不击穿调用栈"。安全关键调用方可用 [`hook_panic_count`] 事后校验。
+    /// P1-H2 语义细化（codeview 2026-09-29）：on_result 上挂的并非纯观测——
+    /// MaskingHook/ColumnSecurityHook 是**安全改写型**（脱敏/删列）。改写型
+    /// 钩子 panic = 出口过滤不可信，**fail-closed 拒绝响应**（绝不把可能
+    /// 未脱敏的原始数据返回客户端）；能力未知（`mutates_result` 也 panic）
+    /// 按改写型保守处理。声明 `mutates_result()==false` 的观测型 panic 仍只
+    /// 跳过该钩子。链不中断：后续钩子（含审计类）照常执行，由调用方统一
+    /// 放弃响应——审计/观测钩子的留痕不因前序 panic 丢失。
+    ///
+    /// 返回 `Err(PermissionDenied)`：rows 内容不可信，调用方**必须**放弃本
+    /// 响应（不得把 rows 返回客户端）。
     pub fn run_on_result(
         &self,
         ctx: &QueryCtx,
         rows: &mut [std::collections::HashMap<String, serde_json::Value>],
-    ) {
+    ) -> Result<(), pks_common::error::PksError> {
         if self.is_empty() {
-            return;
+            return Ok(());
         }
+        let mut unsafe_rows: Option<&'static str> = None;
         for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             let name = hook.name();
-            let _ = isolate_hook("on_result", name, || hook.on_result(ctx, &mut *rows));
+            let mutates =
+                isolate_hook("mutates_result", name, || hook.mutates_result()).unwrap_or(true);
+            if isolate_hook("on_result", name, || hook.on_result(ctx, &mut *rows)).is_none()
+                && mutates
+                && unsafe_rows.is_none()
+            {
+                unsafe_rows = Some(name);
+            }
         }
+        if let Some(name) = unsafe_rows {
+            return Err(pks_common::error::PksError::PermissionDenied(format!(
+                "响应被拒绝（fail-closed）：出口改写型钩子 `{name}` 异常，数据未能确认脱敏"
+            )));
+        }
+        Ok(())
     }
 
     /// 是否存在任一改写型 on_result 钩子（plan51 P0-b；registry 空时 false）。
