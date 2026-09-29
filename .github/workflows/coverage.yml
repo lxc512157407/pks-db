@@ -1,0 +1,56 @@
+# 覆盖率可见性工作流（tarpaulin，source-based coverage）
+#
+# 定位：测试体系的"仪表盘"——让每次 PR/push 都能看到核心 crate 的测试覆盖率，
+# 而不是盲目相信"测试很多"。与变异测试(cargo-mutants)/fuzz/loom/Miri 互补：
+# 那些是"质量深度"，本工作是"广度可见性"。
+#
+# 设计取舍（避免 CI 红但不可靠）：
+# - 仅对**规模小、纯 Rust、本会话重点打磨**的 crate 跑覆盖率，避免对整个巨型
+#   workspace 插桩导致超时（如需扩面，往 --packages 追加 crate 名即可）。
+# - 信息性产出：上传 coverage XML 产物 + 打印摘要，**不设 --fail-under 硬阈值**，
+#   避免覆盖率小幅波动误伤合入（阈值治理是独立课题，不在本 workflow 范围内）。
+# - 新 workflow 默认不是 required status check，即使本 job 异常也不阻断合入。
+name: Coverage (tarpaulin)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  coverage:
+    name: Tarpaulin coverage (scoped crates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (nightly, for source-based coverage)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-tarpaulin
+        run: cargo install cargo-tarpaulin
+
+      - name: Run tarpaulin on scoped crates
+        run: |
+          cargo tarpaulin \
+            --verbose \
+            --packages pks-deterministic-sim pks-loom-models pks-format \
+            --out Xml --output-dir coverage \
+            --timeout 120
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 14
+          if-no-files-found: ignore
