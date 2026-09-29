@@ -49,7 +49,7 @@ impl ReplicationCoordinator {
             let inner = self.inner.lock();
             if inner.pending_apply.iter().any(|e| e.membership.is_some()) {
                 return Err(PksError::Internal(
-                    "membership change already in flight（上一条成员变更尚未 commit），请等待后再试"
+                    "membership change already in flight (previous change not yet committed); retry after it settles"
                         .into(),
                 ));
             }
@@ -119,7 +119,7 @@ impl ReplicationCoordinator {
                 let committed = self.inner.lock().commit_index >= index;
                 if !committed {
                     return Err(PksError::Internal(format!(
-                        "membership change not committed（acked {acked_count}，未过半），配置未切换，请重试"
+                        "membership change not committed (acked {acked_count}, below majority); config not switched, retry"
                     )));
                 }
 
@@ -140,7 +140,7 @@ impl ReplicationCoordinator {
                 }
             }
             Err(e) => {
-                tracing::warn!(error = %e, "成员变更复制失败");
+                tracing::warn!(error = %e, "membership change replication failed");
                 return Err(PksError::Internal(format!(
                     "membership change replication failed: {}",
                     e

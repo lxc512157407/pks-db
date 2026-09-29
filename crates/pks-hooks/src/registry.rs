@@ -338,7 +338,7 @@ impl HookRegistry {
         }
         if let Some(name) = unsafe_rows {
             return Err(pks_common::error::PksError::PermissionDenied(format!(
-                "响应被拒绝（fail-closed）：出口改写型钩子 `{name}` 异常，数据未能确认脱敏"
+                "response rejected (fail-closed): result-mutating hook `{name}` panicked; masking could not be confirmed"
             )));
         }
         Ok(())

@@ -164,6 +164,12 @@ fn drop_table_destructive_requires_why_at_gate() {
     })
 }
 
+// P2 测试基建修复（codeview 2026-09-29）：本测试断言 VectorCompact 真实现，
+// 而该实现被 #[cfg(feature = "vector-search")] 门控、executor default features
+// 为空——默认面下此测试必落 B80 兜底臂（8be33557 改写断言时未配门控，
+// 一直以"基线失败"身份存在）。门控后默认面全绿；feature 面随
+// --features vector-search 跑。
+#[cfg(feature = "vector-search")]
 #[test]
 fn unimplemented_operation_returns_err() {
     let e = executor();

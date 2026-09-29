@@ -220,7 +220,7 @@ impl AuditLogManager {
 
         if deleted == 0 {
             return Err(crate::error::PksError::Internal(
-                "audit retention: 首行删除失败，head_hash 未推进，热表未变".into(),
+                "audit retention: first-row delete failed; head_hash unchanged, hot table intact".into(),
             ));
         }
 
@@ -230,7 +230,7 @@ impl AuditLogManager {
 
         if deleted < to_purge.len() {
             return Err(crate::error::PksError::Internal(format!(
-                "audit retention: 部分删除（{deleted}/{}），head_hash 已对齐实际删除位置，余量下轮重试",
+                "audit retention: partial delete ({deleted}/{}); head_hash aligned to actual deletion point, remainder retried next cycle",
                 to_purge.len()
             )));
         }

@@ -83,7 +83,7 @@ impl ReplicationCoordinator {
             // 分配阶段丢失 Leader 身份的竞态窗口由这里关闭。
             if inner.role != NodeRole::Leader {
                 return Err(crate::error::PksError::Internal(format!(
-                    "replicate_batch on non-Leader node (role={:?}, term={})，写入应路由至 Leader",
+                    "replicate_batch on non-Leader node (role={:?}, term={}); writes must be routed to the Leader",
                     inner.role, inner.current_term
                 )));
             }
@@ -91,7 +91,7 @@ impl ReplicationCoordinator {
             // 且 heartbeat 不可达）——拒绝新写入防内存无界。
             if inner.pending_apply.len() >= super::progress::MAX_PENDING_APPLY {
                 return Err(crate::error::PksError::Internal(
-                    "commit lag: pending apply queue full（commit 长期未推进），请稍后重试".into(),
+                    "commit lag: pending apply queue full (commit_index not advancing); retry later".into(),
                 ));
             }
             let term = inner.current_term;
@@ -177,7 +177,7 @@ impl ReplicationCoordinator {
             }
             self.notify_leader_change(None, self.inner.lock().current_term);
             return Err(crate::error::PksError::Internal(
-                "本地 Raft 日志持久化失败，本节点已退位（日志空洞，不可继续担任 Leader），写入未 committed，请重试".to_string(),
+                "local Raft log persist failed; this node has stepped down (log gap disqualifies Leader), write not committed; retry".to_string(),
             ));
         }
 

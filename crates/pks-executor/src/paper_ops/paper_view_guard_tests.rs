@@ -52,6 +52,11 @@ where
     )
 }
 
+// P2 测试基建修复（codeview 2026-09-29）：CreateView 路由被
+// #[cfg(feature = "mat-view")] 门控（dispatch_route.rs），default features
+// 为空时这三测必落兜底臂断言失败。门控后默认面全绿；feature 面随
+// --features mat-view 跑。
+#[cfg(feature = "mat-view")]
 #[test]
 fn create_view_missing_name_rejected() {
     let e = executor();
@@ -62,6 +67,7 @@ fn create_view_missing_name_rejected() {
     })
 }
 
+#[cfg(feature = "mat-view")]
 #[test]
 fn create_view_unknown_type_rejected() {
     let e = executor();
@@ -74,6 +80,7 @@ fn create_view_unknown_type_rejected() {
     })
 }
 
+#[cfg(feature = "mat-view")]
 #[test]
 fn create_view_unknown_source_table_rejected() {
     let e = executor();
