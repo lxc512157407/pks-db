@@ -6147,6 +6147,7 @@ dependencies = [
  "pks-datafusion",
  "pks-distributed",
  "pks-executor",
+ "pks-format",
  "pks-fulltext",
  "pks-graph",
  "pks-mcp",
