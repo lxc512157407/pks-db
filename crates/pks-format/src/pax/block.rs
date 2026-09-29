@@ -19,34 +19,41 @@ impl Block {
         let block_len = u32::from_le_bytes(data[4..8].try_into().unwrap());
         let row_count = u32::from_le_bytes(data[8..12].try_into().unwrap());
 
+        // 块有效区间 = [0, block_end)，其中 block_end = 4(CRC) + block_len。
+        // 必须先于 CRC 切片校验，否则畸形 block_len 会让 data[4..4+block_len] 越界 panic。
+        let block_end = 4 + block_len as usize;
+        if block_end > data.len() {
+            return Err(PaxError::UnexpectedEof { context: "block body (block_len exceeds data)" });
+        }
+
         // CRC 覆盖范围：从 block_len 字段到块尾（不含 CRC 自身 4B）
-        let computed = crate::Crc32::new().checksum(&data[4..4 + block_len as usize]);
+        let computed = crate::Crc32::new().checksum(&data[4..block_end]);
         if computed != crc_stored {
             return Err(PaxError::BlockCrcMismatch { block_offset: file_offset, expected: crc_stored, actual: computed });
         }
 
         let mut pos = 12usize;
-        // keys: i64 × row_count
+        // keys: i64 × row_count——必须落在块有效区间内
+        // （block_len 太小声明不下这么多 key 属畸形，返回 Err 而非越界 panic）
         let mut keys = Vec::with_capacity(row_count as usize);
         for _ in 0..row_count {
+            if pos + 8 > block_end {
+                return Err(PaxError::UnexpectedEof { context: "block keys exceed block_len" });
+            }
             let key = i64::from_le_bytes(data[pos..pos + 8].try_into().unwrap());
             keys.push(key);
             pos += 8;
         }
-        // deleted 位图：⌈row_count/8⌉ 字节
+        // deleted 位图：⌈row_count/8⌉ 字节，且必须落在块有效区间内
         let del_len = (row_count as usize + 7) / 8;
-        if pos + del_len > data.len() {
-            return Err(PaxError::UnexpectedEof { context: "deleted bitmap" });
+        if pos + del_len > block_end {
+            return Err(PaxError::UnexpectedEof { context: "deleted bitmap exceeds block_len" });
         }
         let deleted = data[pos..pos + del_len].to_vec();
         pos += del_len;
 
-        // 列帧区域：截止到块尾（块尾 = 块首 + 4 + block_len）——不能划到切片尾，
-        // 否则多块文件会把后续块的字节并进本块（演练抓到的跳块 bug）
-        let block_end = 4 + block_len as usize;
-        if data.len() < block_end {
-            return Err(PaxError::UnexpectedEof { context: "block body (block_len exceeds data)" });
-        }
+        // 列帧区域：截止到块尾（不能划到切片尾，否则多块文件会把后续块字节并进本块）
+        // 此时 pos ≤ block_end 已由上面两道检查保证，切片恒合法。
         let column_data = data[pos..block_end].to_vec();
 
         // 返回块总长（含 CRC 4B）——调用方按此跳块

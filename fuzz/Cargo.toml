@@ -40,6 +40,13 @@ pks-mcp = { path = "../crates/pks-mcp" }
 # plan41.1 §5 P0 pks-executor 表达式求值面 fuzz（2026-09-18）：
 # parse_compound_conditions × 任意行求值不 panic + 求值器代数不变式（Not/Nor/AllOf/Like 互补）
 pks-executor = { path = "../crates/pks-executor" }
+# plan41 测试体系补齐：PAX v5 参考读取器（冻结格式可执行规格）对畸形/截断输入的
+# 鲁棒性 fuzz——任意字节喂入解码路径必须永不 panic / OOB 读 / 死循环。
+pks-format = { path = "../crates/pks-format" }
+
+[[bin]]
+name = "pax_reader_fuzz"
+path = "fuzz_targets/pax_reader_fuzz.rs"
 
 [[bin]]
 name = "dsqp_json_fuzz"
