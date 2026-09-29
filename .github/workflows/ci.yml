@@ -400,7 +400,7 @@ jobs:
         run: cargo test --test sql_dsqp_parity --features sql-full -- --test-threads=2
 
   # ──────────────────────────────────────────────────────────────────────
-  # sqllogictest 差分测试（tests/slt/*.slt）
+  # sqllogictest 差分测试（corpus/pks-native/*.slt）
   # 外部可执行验证格式：SQL → 期望结果网格。骨架期覆盖基础 CRUD；
   # 样例持续累加（新用例只加 .slt 文件，runner 零改动）。
   # 后续拼图：SQLite/DuckDB 跨引擎对拍（生成期望结果再回归）。
@@ -413,7 +413,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Run sqllogictest suites (tests/slt/*.slt)
+      - name: Run sqllogictest suites (corpus/pks-native/*.slt)
         run: cargo test --test sqllogictest_runner --features sql-full -- --test-threads=2
 
   # ──────────────────────────────────────────────────────────────────────

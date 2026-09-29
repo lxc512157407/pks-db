@@ -23,6 +23,13 @@ macro_rules! declare_dsqp_operations {
         }
 
         impl DsqpOperation {
+            /// 全部操作变体（宏单源生成，与 enum 定义零漂移）。
+            ///
+            /// 供闸门分类守卫测试使用（pks-executor dispatch：每个操作必须
+            /// 显式归入 写闸门 / 读闸门 / 豁免名单 之一——新增变体漏分类 =
+            /// 静默游离于钩子体系外，P1-H1 教训）。
+            pub const ALL: &'static [DsqpOperation] = &[$(Self::$variant),*];
+
             /// MCP2 修复：返回所有操作变体的规范名称列表。
             ///
             /// 用于 MCP `resources/read` 与 `initialize` 自动派生操作清单，

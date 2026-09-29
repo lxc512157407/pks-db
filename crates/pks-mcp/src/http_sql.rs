@@ -44,11 +44,21 @@ where
         }
     }
 
-    let collected = req.into_body().collect().await;
-    let body_bytes = match collected {
+    // P0 收口：Limited 流中封顶（chunked 绕不过，OOM 窗口消除），post-collect
+    // 长度检查随之移除。
+    let body_bytes = match http_body_util::Limited::new(
+        req.into_body(),
+        crate::mcp::http::MAX_BODY_BYTES,
+    )
+    .collect()
+    .await
+    {
         Ok(c) => c.to_bytes(),
         Err(_) => {
-            let error_resp = SqlResponse::error("请求体读取失败".to_string());
+            let error_resp = SqlResponse::error(format!(
+                "请求体读取失败或超过 {} bytes 上限",
+                crate::mcp::http::MAX_BODY_BYTES
+            ));
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &serde_json::to_value(&error_resp)
@@ -56,14 +66,6 @@ where
             ));
         }
     };
-    if body_bytes.len() > MAX_BODY_SIZE {
-        let error_resp =
-            SqlResponse::error(format!("Body too large: exceeds {} bytes", MAX_BODY_SIZE));
-        return Ok(json_response(
-            StatusCode::BAD_REQUEST,
-            &serde_json::to_value(&error_resp).unwrap_or_else(|_| json!({"error": "序列化失败"})),
-        ));
-    }
     let mut buf = body_bytes.to_vec();
     let sql_request = match simd_json::serde::from_slice::<SqlRequest>(&mut buf) {
         Ok(req) => req,

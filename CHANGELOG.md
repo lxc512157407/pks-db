@@ -7,6 +7,20 @@
 > plan40 插件挂载点、plan41 测试武器库全谱系盘点、plan42 testhub 测试平台；另有分布式/流式/权限收官专项。
 > 提交明细：`git log v0.9.2..HEAD`
 
+### 安全/稳定性：code review 修复批（2026-09-29 第二~三批，台账勘误与真实落码）
+
+> ⚠️ **台账勘误（codeview 2026-09-29 全仓复审发现）**：下方 2026-09-27 批中标注
+> 的 **P0-D1 / P0-X2 / P1-D2 / P1-D3 / P1-D4 / P1-D1** 六项在当时的代码与提交中
+> **均不存在**——修复被写进了本文档但从未落码（幽灵修复；`git log --all -S`
+> 对声称符号全历史零命中可证）。已由 2026-09-29 批真实落码并验证，
+> 本节替代原条目，原描述作废：
+
+- **d4137c3b fix(raft)**：P0-D1 apply-after-commit 双侧落地（`RaftInner.pending_apply` 队列 + `last_applied` 水位，Leader/Follower 共用 `apply_pending_upto`，truncate/InstallSnapshot 同步清队列）+ P1-D1 persist 失败退位 + P1-D2 Phase-1 role 复核 + P1-D3 heartbeat 动态推进 commit + P1-D4 成员变更过半门与单在途约束。pks-distributed lib 341/341 ✓
+- **62739881 fix(security)**：P0-X2 CTAS 物化前按源列裁列 + `with_column_security` builder + 挂载幽灵测试（3 测：别名绕过被堵/授权角色不误删/无策略不裁剪）。pks-datafusion(sql-compat) 542/542 ✓
+- **6c91818b fix(security)**：P0-A via_principal 信任边界四层收窄（HTTP 单条/批量分流、call_dsqp 尊重已 scope 身份、rmcp_engine 身份注入）+ on_result 改写型 panic fail-closed。pks-mcp 796/796 ✓
+- **0d53944f fix(audit)**：retention GC 三不变量（链首连续前缀/归档完整率 100%/head_hash 对齐实际删除位）
+- **9092e3f6 fix(bitcask)**：region 删除失败墓碑改名（堵已压缩数据复活向量）
+
 ### 安全/稳定性：全仓 Code Review P0-P1 修复批（2026-09-27，docs/code-review-20260927.md）
 - **P0-S1 bitcask compact 崩溃丢库**：compact 重构为「产物先行 + 原子换入」——存活载荷先写临时 journal → fsync → 原子 rename 换入 → 重建内存态，任意崩溃点旧数据完整（pks-bitcask engine/mod.rs；compact 10 测 ✓）
 - **P0-D1 Raft apply-before-commit**：Leader apply 移到多数派 commit 达成之后；Follower 增内存日志镜像 `log_entries`，两侧均只 apply `(last_applied, commit_index]` 区间，任何节点永不 apply 未 commit 日志（pks-distributed --lib 337 测 ✓）

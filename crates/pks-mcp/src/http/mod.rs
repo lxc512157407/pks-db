@@ -55,6 +55,14 @@ use crate::distributed::leader_redirect::is_write_operation;
 #[allow(dead_code)]
 const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
+/// 请求体硬上限（32MB，codeview 2026-09-29 统一收口）。
+///
+/// 所有 `into_body().collect()` 都必须经 [`http_body_util::Limited`] 以本值
+/// 封顶——Content-Length 预检可被 chunked 绕过（声明小、实发大），
+/// collect 全额缓冲后检查则留 OOM 窗口；Limited 在流中越过即断。
+/// 适用面：/dsqp（单条+批量）、/sql、admin /api/config PUT、快照导入。
+pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+
 /// 最大批量请求数量
 pub const MAX_BATCH_COUNT: usize = 1000;
 

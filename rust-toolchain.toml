@@ -1,3 +1,10 @@
 [toolchain]
+# codeview 2026-09-29：锁版本尝试与回滚记录——
+# 1) "stable" 不锁版本 = 不同时间 clone 得到不同编译器，构建可重现性差（登记的债务）；
+# 2) 锁 "1.97.1" 后本机该工具链组件被一次中断的 rustup 同步破坏（网络不可达无法恢复）；
+# 3) 锁 "1.97.0" 本地可构建，但 serde_json 依赖面在 1.97.0 下 4 处 admin/alter.rs
+#    E0277（1.97.1 下的既有写法），锁它需要连带改与本次无关的第三方调用面。
+# 结论：网络恢复后按「锁 1.97.1 + rustup toolchain install 1.97.1 + 全量验证」
+# 三步重做；本文件暂保持 stable 不阻塞本机构建与 CI。
 channel = "stable"
 components = ["clippy", "rustfmt"]

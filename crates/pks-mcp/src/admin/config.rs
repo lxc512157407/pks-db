@@ -83,12 +83,24 @@ where
     let agent_id = crate::mcp::http::extract_agent_id(&req);
     let admin_decision = crate::mcp::http_security::admin_gate(&req);
 
-    let collected = match req.into_body().collect().await {
+    // P0 收口（codeview 2026-09-29）：原实现无任何上限 collect——dev 模式或
+    // 任一持 Key 调用方用 chunked 慢速流灌大 body 即可 OOM 进程。
+    // Limited 流中封顶（32MB，与协议端点同限）。
+    let collected = match http_body_util::Limited::new(
+        req.into_body(),
+        crate::mcp::http::MAX_BODY_BYTES,
+    )
+    .collect()
+    .await
+    {
         Ok(c) => c.to_bytes(),
         Err(_) => {
             return Ok(json_response(
-                StatusCode::BAD_REQUEST,
-                &err("Body read error"),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &err(&format!(
+                    "Body read error or exceeds {} bytes",
+                    crate::mcp::http::MAX_BODY_BYTES
+                )),
             ));
         }
     };

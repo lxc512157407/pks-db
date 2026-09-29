@@ -148,10 +148,10 @@ where
         // Admin API for Dashboard (/api/*)
         // 只暴露 DSQP 无法覆盖的聚合只读端点
         // ============================================
-        ("GET", "/metrics") => {
-            // Prometheus 原生抓取端口（免 auth，K8s scraper 直接访问）
-            admin::system::handle_metrics(server)
-        }
+        // （/metrics 的免 auth 分支已删——codeview 2026-09-29：上方 :79 的
+        // check_auth 分支先命中，这里恒不可达。指标含集群拓扑，鉴权与协议
+        // 端点同门是有意设计；K8s scraper 在 scrape_config 配同 key 即可。
+        // 保留死分支会让未来重构误开匿名指标面。）
         ("GET" | "POST" | "PUT" | "DELETE", path) if path.starts_with("/api/") => {
             route_admin_api(req, server, api_key, limiter, client_addr).await
         }

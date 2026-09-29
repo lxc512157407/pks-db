@@ -74,26 +74,25 @@ where
 
     let session_id = crate::mcp::http::extract_or_create_session(&req, sessions);
 
-    // 读取请求体
-    let body_bytes = match req.into_body().collect().await {
+    // 读取请求体（P0 收口：Limited 流中封顶——chunked 声明小实发大绕不过，
+    // collect 全额缓冲的 OOM 窗口消除；下方 post-collect 长度检查随之移除）
+    let body_bytes = match http_body_util::Limited::new(
+        req.into_body(),
+        crate::mcp::http::MAX_BODY_BYTES,
+    )
+    .collect()
+    .await
+    {
         Ok(collected) => collected.to_bytes(),
         Err(_) => {
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &json!({
-                    "error": { "code": -32700, "message": "Body read error" }
+                    "error": { "code": -32700, "message": format!("Body read error or exceeds {} bytes", crate::mcp::http::MAX_BODY_BYTES) }
                 }),
             ));
         }
     };
-    if body_bytes.len() > MAX_BODY_SIZE {
-        return Ok(json_response(
-            StatusCode::BAD_REQUEST,
-            &json!({
-                "error": { "code": -32700, "message": format!("Exceeds {} bytes", MAX_BODY_SIZE) }
-            }),
-        ));
-    }
     let body_str = match std::str::from_utf8(&body_bytes) {
         Ok(s) => s,
         Err(_) => {

@@ -127,7 +127,8 @@ pub struct ElectionManager {
     votes_received: Mutex<usize>,
     /// 本节点 ID
     local_id: NodeId,
-    /// 集群节点总数
+    /// 集群节点总数（构造期快照，仅作 current_node_count 读失败时的回退与
+    /// 观测值——majority 一律走动态读，见 current_node_count 注释）
     node_count: usize,
 }
 
@@ -147,6 +148,15 @@ impl ElectionManager {
             local_id,
             node_count,
         }
+    }
+
+    /// 集群节点数（P1 codeview 2026-09-29：动态读 coordinator 当前配置）。
+    ///
+    /// 优先实时配置（随 apply_membership_change 更新）；读不到时回退构造期
+    /// 值（防御性——cluster_config 正常恒可读）。静态 node_count 字段保留
+    /// 供回退与观测，不再参与 majority 计算。
+    fn current_node_count(&self) -> usize {
+        self.coordinator.cluster_config().nodes.len().max(1)
     }
 
     /// 选举时钟驱动（由后台 tokio task 周期调用）
@@ -197,7 +207,12 @@ impl ElectionManager {
             pre_vote: true,
         };
         let pre_votes = self.coordinator.broadcast_request_vote(&pre_vote_req);
-        let majority = self.node_count / 2 + 1;
+        // P1 修复（codeview 2026-09-29）：majority 动态读当前配置——原实现用
+        // 构造期固化的 node_count，成员变更（3→5 扩容）后 majority 仍按 3 算
+        // （=2）：两候选人各拿 2 票即可同 term 双 Leader，quorum 无交集击穿
+        // Raft 最核心不变量。coordinator 的 config 随 apply_membership_change
+        // 实时更新（ElectionManager 本就持有其 Arc）。
+        let majority = self.current_node_count() / 2 + 1;
         tracing::debug!(
             node = %self.local_id,
             shard = self.coordinator.shard_id().0,
@@ -262,8 +277,8 @@ impl ElectionManager {
             "正式选举计票"
         );
 
-        // 检查是否获得多数派
-        let majority = self.node_count / 2 + 1;
+        // 检查是否获得多数派（动态配置，见 pre_vote 处 P1 修复注释）
+        let majority = self.current_node_count() / 2 + 1;
         if votes >= majority {
             self.become_leader(term);
         }

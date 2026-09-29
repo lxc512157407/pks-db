@@ -102,19 +102,26 @@ impl AsyncDB for PksSqlLogic {
     }
 }
 
-/// 逐文件跑 tests/slt/ 下全部 .slt 样例。
+/// 逐文件跑 corpus/pks-native/ 下全部 .slt 样例。
+///
+/// （codeview 2026-09-29 修复：d8433cab 把 tests/slt/basis.slt 移到
+/// corpus/pks-native/ 时漏改 runner 路径——tests/slt 目录已不存在，
+/// 本测试在 fresh clone 上 `read_dir` 必炸，CI sqllogictest job 恒红。）
 #[tokio::test]
 async fn run_sqllogictest_suites() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/slt");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("corpus/pks-native");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("tests/slt 目录应存在")
+        .expect("corpus/pks-native 目录应存在")
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|ext| ext == "slt"))
         .collect();
     files.sort();
 
-    assert!(!files.is_empty(), "tests/slt 应至少有一个 .slt 文件");
+    assert!(
+        !files.is_empty(),
+        "corpus/pks-native 应至少有一个 .slt 文件"
+    );
 
     for file in files {
         let mut runner = sqllogictest::Runner::new(|| async { Ok::<_, PksSqlLogicError>(PksSqlLogic::new()) });
