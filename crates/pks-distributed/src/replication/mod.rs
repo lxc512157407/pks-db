@@ -142,6 +142,22 @@ struct RaftInner {
     /// 不上盘、不跨重启保留：重启后为 `None` = 「尚未听到任何 Leader」→ 允许投票，
     /// 与修复前行为一致（保守方向：重启节点本就需重新同步，不应因旧时间戳拒票）。
     last_leader_contact: Option<std::time::Instant>,
+    /// P0-D1：已 persist 但尚未 apply 的日志条目（按 index 升序，本地日志的
+    /// 内存镜像）。apply 严格发生在 commit 判定**之后**（State Machine Safety）：
+    /// - Leader：replicate_batch 将新批入队；majority 达成或 heartbeat 追认
+    ///   commit 后，由 `apply_pending_upto` 按序消化（progress.rs）；
+    /// - Follower：handle_append_entries persist 后入队，`leader_commit` 推进
+    ///   后消化；
+    /// - 条目 apply 成功即出队，稳态内存有界（≤ 在途未提交量）；
+    ///   上限 `MAX_PENDING_APPLY`（progress.rs）对 LeaderOnly 长期不 commit
+    ///   做背压（Phase-1 拒绝新写入）。
+    /// 日志分叉截断（truncate_divergent_entries）与快照安装（InstallSnapshot）
+    /// 必须同步清理本队列——队列是日志的镜像，日志截到哪队列清到哪。
+    pending_apply: std::collections::VecDeque<RaftLogEntry>,
+    /// P0-D1：本节点状态机已按序应用到的日志 index（`apply_pending_upto`
+    /// 维护）。与 SM 内部 applied_indices（(index,term) 精确去重集）互补：
+    /// 前者是顺序水位（O(1) 跳过已应用前缀 + 重传出队），后者兜乱序重放幂等。
+    last_applied: u64,
 }
 
 mod accessors;

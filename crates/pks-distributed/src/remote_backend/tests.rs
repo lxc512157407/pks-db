@@ -209,9 +209,16 @@ fn multi_node_insert_routes_to_leader() {
             },
         ],
     );
-    let hook = Arc::new(super::super::wal_hook::RaftReplicationHook::new(Arc::new(
-        ReplicationCoordinator::new(config.clone(), transport, sm, hlc),
-    )));
+    let coordinator = Arc::new(ReplicationCoordinator::new(
+        config.clone(),
+        transport,
+        sm,
+        hlc,
+    ));
+    // 模拟 Node 1 是 Leader——P1-D2 role 复核后，Follower 角色的复制被拒绝，
+    // 写入前必须显式选主（多节点 config 构造的 coordinator 初始为 Follower）。
+    coordinator.become_leader(1);
+    let hook = Arc::new(super::super::wal_hook::RaftReplicationHook::new(coordinator));
 
     let backend = RemoteShardBackend::new(local_a.clone(), config, hook, rpc);
 
@@ -265,6 +272,8 @@ fn p1_3_dml_routes_through_raft_hook() {
         sm,
         hlc,
     ));
+    // P1-D2：多节点 config 初始为 Follower，写入前显式选主。
+    coordinator.become_leader(1);
     let hook = Arc::new(super::super::wal_hook::RaftReplicationHook::new(
         coordinator,
     )) as Arc<dyn WalReplicationHook>;
@@ -654,6 +663,8 @@ fn multi_node_update_delete_route_through_hook() {
         as Arc<dyn super::super::state_machine::RaftStateMachine>;
     let hlc = Arc::new(HlcClock::new(NodeId::new(1)));
     let coordinator = Arc::new(ReplicationCoordinator::new(config.clone(), transport, sm, hlc));
+    // P1-D2：多节点 config 初始为 Follower，写入前显式选主。
+    coordinator.become_leader(1);
     let hook = Arc::new(super::super::wal_hook::RaftReplicationHook::new(coordinator))
         as Arc<dyn WalReplicationHook>;
 

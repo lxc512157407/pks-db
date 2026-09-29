@@ -4,7 +4,7 @@ use super::ReplicationCoordinator;
 use crate::distributed::transport::{
     AppendEntriesRequest, AppendEntriesResponse, ReplicationTransport, TransportError,
 };
-use crate::distributed::types::{AckLevel, NodeId, RaftLogEntry};
+use crate::distributed::types::{AckLevel, NodeId, NodeRole, RaftLogEntry};
 use crate::error::PksResult;
 use crate::storage::wal::WalEntry;
 use std::sync::Arc;
@@ -78,6 +78,22 @@ impl ReplicationCoordinator {
         // 1. 分配 term/index
         let (term, start_index, raft_entries) = {
             let mut inner = self.inner.lock();
+            // P1-D2：角色复核与 index 分配同锁（⟺ 与选举原子互斥）。
+            // 已退位节点不得继续占用 index 空间/向 Follower 发旧 term 请求——
+            // 分配阶段丢失 Leader 身份的竞态窗口由这里关闭。
+            if inner.role != NodeRole::Leader {
+                return Err(crate::error::PksError::Internal(format!(
+                    "replicate_batch on non-Leader node (role={:?}, term={})，写入应路由至 Leader",
+                    inner.role, inner.current_term
+                )));
+            }
+            // P0-D1 背压：pending 队列超上限 = commit 长期未推进（如 LeaderOnly
+            // 且 heartbeat 不可达）——拒绝新写入防内存无界。
+            if inner.pending_apply.len() >= super::progress::MAX_PENDING_APPLY {
+                return Err(crate::error::PksError::Internal(
+                    "commit lag: pending apply queue full（commit 长期未推进），请稍后重试".into(),
+                ));
+            }
             let term = inner.current_term;
             let start = inner.next_log_index;
             let raft_entries: Vec<RaftLogEntry> = entries
@@ -150,15 +166,26 @@ impl ReplicationCoordinator {
         });
 
         if !persist_done {
-            tracing::warn!("本地 Raft 日志持久化线程异常退出");
+            // P1-D1：本地 Raft 日志持久化失败 = 本节点日志出现空洞。此时若继续
+            // 以 Leader 身份推进后续批次，commit 越过空洞条目时本地状态机将
+            // 永久缺失该条目（副本静默分叉）。行业惯例（etcd/raft-rs）：本地
+            // 存储故障的 Leader 退位停写，等待选举选出健康的 Leader。
+            // 退位后由 notify_leader_change(None) 同步路由层，写入将路由至新 Leader。
+            {
+                let mut inner = self.inner.lock();
+                inner.role = NodeRole::Follower;
+            }
+            self.notify_leader_change(None, self.inner.lock().current_term);
+            return Err(crate::error::PksError::Internal(
+                "本地 Raft 日志持久化失败，本节点已退位（日志空洞，不可继续担任 Leader），写入未 committed，请重试".to_string(),
+            ));
         }
 
-        // Apply 到本地状态机（fsync 与复制均已完成）
-        // CR-2026-09-06-E5（Leader 侧）：membership 条目随批 apply 到本地 config。
-        self.apply_membership_entries(&raft_entries);
-        for entry in &raft_entries {
-            self.state_machine.apply(entry)?;
-        }
+        // P0-D1：条目先入 pending 队列（本地日志内存镜像），apply 推迟到
+        // commit 判定之后——未过半/复制失败/LeaderOnly 未追认的条目一律
+        // 不进状态机（State Machine Safety：Leader 退位后新 Leader 截断
+        // 该后缀时，本地状态机与日志保持一致，副本才不会永久分叉）。
+        self.push_pending(&raft_entries);
 
         match replication_result {
             Ok(acked_count) => {
@@ -187,7 +214,8 @@ impl ReplicationCoordinator {
                         }
                     }
                     AckLevel::LeaderOnly => {
-                        // 不等待 ACK，commit_index 由后台 heartbeat 推进
+                        // 不等待 ACK，commit_index 由后台 heartbeat 按多数派
+                        // match_index 追认推进（P1-D3），pending 随之消化。
                         // ⚠️ LeaderOnly 风险：Leader crash 时未复制的写入会丢，仅在容忍丢数据的场景使用
                     }
                 }
@@ -207,6 +235,11 @@ impl ReplicationCoordinator {
                 )));
             }
         }
+
+        // P0-D1：commit 已判定（Majority/Parallel 达成）→ 按序 apply
+        // (last_applied, commit_index]——含此前 LeaderOnly 批次被本批 commit
+        // 追认的前缀，保证状态机无空洞。
+        self.apply_pending_upto()?;
 
         Ok(raft_entries.iter().map(|e| (e.term, e.index)).collect())
     }

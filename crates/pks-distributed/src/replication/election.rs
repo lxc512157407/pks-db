@@ -297,6 +297,8 @@ impl ReplicationCoordinator {
             .collect();
 
         let mut ack_count = 1; // 自己算一票
+        // P1-D3：收集成功 ACK 的 match_index，循环后统一合并并驱动 commit 推进。
+        let mut matched: Vec<(NodeId, u64)> = Vec::new();
         // 🟠-17.10 修复：prev_log_term 应从本地日志查真实值，不是填当前 term。
         // 与 replicate_to_followers 一致：用 term_for_index(prev_log_index)。
         // 原实现填 term（当前任期）→ Follower handle_append_entries 仍校验 prevLogTerm
@@ -385,13 +387,7 @@ impl ReplicationCoordinator {
                 Ok(resp) => {
                     if resp.success {
                         ack_count += 1;
-                        // 追赶成功：推进该 peer 的 next_index 到 match+1
-                        if resp.match_index + 1 > peer_next {
-                            self.inner
-                                .lock()
-                                .next_index
-                                .insert(*peer_id, resp.match_index + 1);
-                        }
+                        matched.push((*peer_id, resp.match_index));
                     } else {
                         // CR-2026-09-06-#24-FollowerCatchUp：heartbeat 收到失败
                         // 响应时也应回退 next_index——否则 replicate_batch 失败后
@@ -403,6 +399,30 @@ impl ReplicationCoordinator {
                 Err(e) => {
                     tracing::trace!(peer = %peer_id, error = %e, "heartbeat 失败");
                 }
+            }
+        }
+
+        // P1-D3：心跳 ACK = 复制进度。统一 max-merge match/next_index（含
+        // #24b 的 next_index 推进）后，按「第 majority 高的 match_index」
+        // 推进 commit（advance_commit_index_multi 内含 Figure 8 检查），并
+        // 消化 pending 队列——LeaderOnly 写（replicate_batch 不等 ACK）由此
+        // 获得 commit 通道与 apply 时机。
+        if !matched.is_empty() {
+            self.update_match_index_from_responses(matched);
+        }
+        let majority = self.config.read().replication.majority();
+        let mut positions: Vec<u64> = {
+            let inner = self.inner.lock();
+            let mut v: Vec<u64> = inner.match_index.values().copied().collect();
+            // Leader 自身持有 [1, next_log_index) 全部条目
+            v.push(inner.next_log_index.saturating_sub(1));
+            v
+        };
+        positions.sort_unstable_by(|a, b| b.cmp(a));
+        if let Some(&candidate) = positions.get(majority.saturating_sub(1)) {
+            if candidate > 0 {
+                self.advance_commit_index_multi(candidate, majority);
+                let _ = self.apply_pending_upto();
             }
         }
 

@@ -43,6 +43,18 @@ impl ReplicationCoordinator {
             ));
         }
 
+        // P1-D4：单步变更一次一个在途——上一条变更条目尚未 commit（仍挂
+        // pending 队列）时拒绝新提案。并发 Add/Remove 各自部分生效 = 脑裂向量。
+        {
+            let inner = self.inner.lock();
+            if inner.pending_apply.iter().any(|e| e.membership.is_some()) {
+                return Err(PksError::Internal(
+                    "membership change already in flight（上一条成员变更尚未 commit），请等待后再试"
+                        .into(),
+                ));
+            }
+        }
+
         {
             let config = self.config.read();
             if let Err(reason) = config.validate_membership_change(&change) {
@@ -99,7 +111,22 @@ impl ReplicationCoordinator {
                 self.update_match_index(&entries);
                 self.advance_commit_index_multi(index, acked_count);
 
-                self.config.write().apply_membership_change(&change);
+                // P1-D4：配置生效必须以 commit 达成为前提。advance_commit_index_multi
+                // 内部过半门未过（ACK 不足半数 / Figure 8 拒推旧 term 条目）时
+                // commit_index 停在 index 之下，此时不得切换 Cnew——原实现
+                // `Ok(acked_count)` 分支无条件 apply（replicate_to_followers 自计
+                // 1 票，零 ACK 也返回 Ok），并发变更部分生效 = 脑裂向量。
+                let committed = self.inner.lock().commit_index >= index;
+                if !committed {
+                    return Err(PksError::Internal(format!(
+                        "membership change not committed（acked {acked_count}，未过半），配置未切换，请重试"
+                    )));
+                }
+
+                // P0-D1：变更条目入 pending 队列，config 切换随 apply_pending_upto
+                // 在 commit 后统一生效（与 DML 同一消费点，不再提前应用）。
+                self.push_pending(&entries);
+                self.apply_pending_upto()?;
 
                 let mut inner = self.inner.lock();
                 if change.is_add() {

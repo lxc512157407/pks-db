@@ -109,7 +109,7 @@ impl ReplicationCoordinator {
             };
         }
 
-        // 4. 应用日志条目到状态机（锁已在步骤 2 释放）
+        // 4. 持久化日志条目（apply 统一延后到 commit 推进之后——见步骤 6）
         let match_index = if request.entries.is_empty() {
             // Heartbeat
             request.prev_log_index
@@ -121,26 +121,6 @@ impl ReplicationCoordinator {
             if let Some(resp) = self.truncate_divergent_entries(&request.entries, request.shard_id)
             {
                 return resp;
-            }
-
-            // CR-2026-09-06-E5：成员变更条目的 Follower 侧应用。
-            // membership.rs:36-39 的设计文档声明 Follower"立即 apply_membership_change"，
-            // 但实现从未接线——Leader 提交成员变更后单方面切 config，Follower 停在
-            // 旧配置 → 新旧节点对 majority 的认知不同 → 单步变更的安全性前提被破坏。
-            // 此处按文档契约接线：收到 membership 条目即应用（apply_membership_change
-            // 幂等：已存在的 Add 跳过、不存在的 Remove 无效果，重放安全）。
-            // 注意：成员变更先于 state machine apply——它不进存储引擎（只是 config）。
-            for entry in &request.entries {
-                if let Some(ref change) = entry.membership {
-                    let new_count = self.config.write().apply_membership_change(change);
-                    tracing::info!(
-                        index = entry.index,
-                        kind = ?change.kind,
-                        target = ?change.target_id(),
-                        new_node_count = new_count,
-                        "Follower 应用成员变更（Raft 日志驱动）"
-                    );
-                }
             }
 
             // Follower 先持久化完整 Raft 日志（含 WalEntry 数据），再 Apply
@@ -157,9 +137,12 @@ impl ReplicationCoordinator {
                 };
             }
 
-            if let Some(resp) = self.apply_entries_on_follower(&request.entries, request.shard_id) {
-                return resp;
-            }
+            // P0-D1：persist 成功的条目入 pending 队列（本地日志内存镜像）。
+            // apply 推迟到 commit 推进之后（步骤 6）——收到未 commit 的条目
+            // 就 apply 是 State Machine Safety 违例：Leader 后来放弃/被覆盖的
+            // 日志会先落在本机状态机里，新 Leader 截断该后缀时本机无法回滚。
+            self.push_pending(&request.entries);
+
             request
                 .entries
                 .last()
@@ -168,10 +151,12 @@ impl ReplicationCoordinator {
         };
 
         // 5. 更新 commitIndex + next_log_index
-        {
+        let commit_advanced = {
             let mut inner = self.inner.lock();
+            let mut advanced = false;
             if request.leader_commit > inner.commit_index {
                 inner.commit_index = request.leader_commit.min(match_index);
+                advanced = true;
             }
             // 内存模式（无 log_store）下，next_log_index 不由 persist_entries 更新，
             // 必须在此显式推进，否则后续 AppendEntries 的 prev_ok 检查
@@ -179,6 +164,15 @@ impl ReplicationCoordinator {
             if match_index >= inner.next_log_index {
                 inner.next_log_index = match_index + 1;
             }
+            advanced
+        };
+
+        // 6.（P0-D1）commit 推进后按序补 apply (last_applied, commit_index]——
+        // 覆盖本批新条目与此前批次被心跳追认的前缀，保证状态机无空洞。
+        // apply 失败拒绝本次消息（Leader 降级 next_index 重试），条目留在
+        // pending 队首等待下次 commit 推进时重试。
+        if commit_advanced && let Some(resp) = self.apply_committed_on_follower(request.shard_id) {
+            return resp;
         }
 
         AppendEntriesResponse {
@@ -226,24 +220,25 @@ impl ReplicationCoordinator {
                         match_index: 0,
                     });
                 }
+                // P0-D1：日志截断必须同步清理 pending 队列——队列是日志的
+                // 镜像，已截掉的分叉后缀（含更旧 term 的未提交条目）绝不可
+                // 再 apply（否则借尸还魂进状态机）。
+                self.purge_pending_from(entry.index);
                 break; // truncate 已删掉该 index 及之后全部
             }
         }
         None
     }
 
-    /// Follower 端顺序 Apply 一批条目。
+    /// Follower 端：commit 推进后按序补 apply（P0-D1）。
     ///
-    /// 任一条目 Apply 失败时返回 `Some(拒绝响应)`，调用方应直接 return；
-    /// 全部成功返回 `None`。
-    fn apply_entries_on_follower(
-        &self,
-        entries: &[RaftLogEntry],
-        shard_id: u32,
-    ) -> Option<AppendEntriesResponse> {
+    /// 返回 `Some(拒绝响应)` 表示 apply 失败，调用方应直接 return（Leader 会
+    /// 降级 next_index 重试）；失败的条目留在 pending 队首（persist 已保证
+    /// 日志里有它），下次 commit 推进时从队首重试。
+    fn apply_committed_on_follower(&self, shard_id: u32) -> Option<AppendEntriesResponse> {
         // plan41 §11.19：⑥节点 apply 环节注入点（容错恢复核心——nemesis 验证
         // "apply 中途故障 → Leader 重试/重启后 WAL 重放恢复一致性"）。
-        // failpoints 关闭时零开销；注入形态 = apply 整批拒绝（成功位置不受控）。
+        // failpoints 关闭时零开销；注入形态 = 本轮 apply 整体拒绝（成功位置不受控）。
         #[cfg(feature = "failpoints")]
         fail::fail_point!("follower_apply_entries", |_| {
             Some(AppendEntriesResponse {
@@ -254,20 +249,17 @@ impl ReplicationCoordinator {
             })
         });
 
-        for entry in entries {
-            if let Err(e) = self.state_machine.apply(entry) {
-                tracing::error!(
-                    error = %e,
-                    index = entry.index,
-                    "Follower Apply 失败"
-                );
-                return Some(AppendEntriesResponse {
-                    shard_id,
-                    term: self.inner.lock().current_term,
-                    success: false,
-                    match_index: 0,
-                });
-            }
+        if let Err(e) = self.apply_pending_upto() {
+            tracing::error!(
+                error = %e,
+                "Follower Apply 失败（条目留在 pending 队首，等待 commit 推进重试）"
+            );
+            return Some(AppendEntriesResponse {
+                shard_id,
+                term: self.inner.lock().current_term,
+                success: false,
+                match_index: 0,
+            });
         }
         None
     }

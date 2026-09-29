@@ -96,6 +96,12 @@ impl ReplicationCoordinator {
                 if request.last_included_index > inner.commit_index {
                     inner.commit_index = request.last_included_index;
                 }
+                // P0-D1：快照全量覆盖状态机——SM 状态即 last_included 处。
+                // pending 队列整体清空（>last_included 的日志已随下方 truncate
+                // 删除，≤last_included 的已包含在快照里）；apply 水位对齐快照
+                // 边界，后续由 AppendEntries 按新日志重新同步。
+                inner.pending_apply.clear();
+                inner.last_applied = request.last_included_index;
                 // P1-2: 更新 next_log_index + 快照边界 + 截断旧日志
                 inner.next_log_index =
                     inner.next_log_index.max(request.last_included_index + 1);

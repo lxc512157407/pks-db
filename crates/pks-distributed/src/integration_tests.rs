@@ -509,6 +509,13 @@ fn three_node_majority_replication() {
     // Leader 数据已写入
     assert_eq!(s1.count("users").unwrap(), 3);
 
+    // P0-D1 语义归位：Follower 改为 commit 后才 apply（State Machine Safety），
+    // 需 Leader 广播 commit（AppendEntries 携带 leader_commit）驱动 Follower
+    // 从 pending 队列按序补 apply——修复前"收到即 apply"正是要消除的违例。
+    for _ in 0..3 {
+        let _ = c1.send_heartbeat();
+    }
+
     // Majority 一致性：至少 Leader + 1 个 Follower 有数据
     // Node3 可能尚未收到（取决于 HashMap 迭代顺序，心跳会最终同步）
     let follower_count = s2.count("users").unwrap().max(s3.count("users").unwrap());
@@ -744,6 +751,11 @@ fn follower_apply_in_order() {
 
     // Leader 数据已写入
     assert_eq!(s1.count("orders").unwrap(), 5);
+
+    // P0-D1 语义归位：广播 commit 驱动 Follower 按序补 apply（见 three_node_majority_replication 注释）
+    for _ in 0..3 {
+        let _ = c1.send_heartbeat();
+    }
 
     // Majority 一致性：至少 Leader + 1 个 Follower 有数据
     let follower_count = s2.count("orders").unwrap().max(s3.count("orders").unwrap());

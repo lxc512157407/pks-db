@@ -125,3 +125,80 @@ impl ReplicationCoordinator {
         }
     }
 }
+
+// ─── P0-D1：pending apply 队列（已 persist 未 commit 条目的内存镜像）──────
+
+/// LeaderOnly 长期不 commit 时的背压上限。达到即拒绝新写入（Phase-1 门），
+/// 直到 heartbeat 追认 commit 消化队列。正常 Majority 流水线下队列长度
+/// ≤ 在途未提交批（个位数），此上限仅防病态场景撑爆内存。
+pub(crate) const MAX_PENDING_APPLY: usize = 100_000;
+
+impl ReplicationCoordinator {
+    /// 将 persist 成功的条目按 index 升序插入 pending 队列（去重：重传的同
+    /// index 条目不重复入队——truncate 后的重放由 truncate 路径清理保证）。
+    pub(crate) fn push_pending(&self, entries: &[RaftLogEntry]) {
+        let mut inner = self.inner.lock();
+        for entry in entries {
+            let pos = inner
+                .pending_apply
+                .partition_point(|e| e.index < entry.index);
+            if pos < inner.pending_apply.len() && inner.pending_apply[pos].index == entry.index {
+                continue; // 重传重复
+            }
+            inner.pending_apply.insert(pos, entry.clone());
+        }
+        if inner.pending_apply.len() > MAX_PENDING_APPLY {
+            tracing::error!(
+                len = inner.pending_apply.len(),
+                commit_index = inner.commit_index,
+                "pending_apply 超上限：commit 长期未推进（LeaderOnly 无 heartbeat？），新写入将被拒绝"
+            );
+        }
+    }
+
+    /// 把队列中 `≤ commit_index` 的条目按 index 序 apply 到状态机（成员变更
+    /// 条目同时应用 config），成功即出队并推进 `last_applied` 水位。
+    ///
+    /// 双侧共用消费点：
+    /// - Leader：replicate_batch 的 commit 判定后 / heartbeat 的 commit 推进后；
+    /// - Follower：handle_append_entries 的 `leader_commit` 推进后。
+    ///
+    /// apply 失败：条目**留在队首**（不丢——persist 已保证日志里有它），
+    /// 返回 Err 由调用方拒绝本次请求；下次 commit 推进时从队首重试。
+    /// （注意：SM 的 applied_indices 在 apply_wal_entry 之前 insert，apply 中途
+    /// 失败后重试会被 (index,term) 去重跳过——该 SM 侧缺陷独立登记，非本函数引入。）
+    pub(crate) fn apply_pending_upto(&self) -> PksResult<()> {
+        loop {
+            let entry = {
+                let inner = self.inner.lock();
+                match inner.pending_apply.front() {
+                    Some(e) if e.index <= inner.commit_index => Some(e.clone()),
+                    _ => None,
+                }
+            };
+            let Some(entry) = entry else {
+                return Ok(());
+            };
+            if entry.index > self.inner.lock().last_applied {
+                // 成员变更条目：config 是其唯一状态（wal_entry 为占位，
+                // 不进存储状态机）；幂等（Add 已存在跳过 / Remove 不存在无效）。
+                if let Some(ref change) = entry.membership {
+                    self.config.write().apply_membership_change(change);
+                }
+                self.state_machine.apply(&entry)?;
+                let mut inner = self.inner.lock();
+                if entry.index > inner.last_applied {
+                    inner.last_applied = entry.index;
+                }
+            }
+            self.inner.lock().pending_apply.pop_front();
+        }
+    }
+
+    /// 日志截断到 `from_index` 时同步清理队列（`≥ from_index` 的条目已被
+    /// 新 Leader 的日志取代，绝不可再 apply——否则截掉的分叉后缀借尸还魂）。
+    pub(crate) fn purge_pending_from(&self, from_index: u64) {
+        let mut inner = self.inner.lock();
+        inner.pending_apply.retain(|e| e.index < from_index);
+    }
+}

@@ -112,6 +112,10 @@ impl ReplicationCoordinator {
                 // P3 Pre-Vote 条件3：启动时未知任何 Leader（无时效锚点）→ pre_vote 视为
                 // 「无近期 Leader 接触」而允许投票，与修复前行为一致。
                 last_leader_contact: None,
+                // P0-D1：启动恢复态——SM 已重放到 sm_applied.index（WAL/日志重放），
+                // commit_index 同源（恢复只重放已提交前缀），pending 队列从空开始。
+                pending_apply: std::collections::VecDeque::new(),
+                last_applied: sm_applied.index,
             }),
             leader_change_hooks: parking_lot::RwLock::new(Vec::new()),
             replication_gate: parking_lot::Mutex::new(()),

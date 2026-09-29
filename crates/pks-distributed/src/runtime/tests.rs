@@ -227,6 +227,17 @@ fn multi_raft_build_creates_per_shard_coordinators() {
 }
 
 /// B2：on_batch_flushed 按 shard 分发——不同 table+key 的写入走不同 coordinator。
+/// P1-D2 语义归位的测试引导：给默认 coordinator 与全部 per-shard coordinator
+/// 显式选主。Multi-Raft 下每个 shard 组独立选主、测试环境无背景选举线程，
+/// 而 replicate_batch 现在拒绝 Follower 角色的复制（P1-D2 role 复核）——
+/// 凡经 hook/coordinator 写入的测试必须先选主。
+fn elect_all_shard_leaders(rt: &DistributedRuntime) {
+    rt.coordinator.become_leader(1);
+    for (_, c) in rt.shard_coordinators_snapshot() {
+        c.become_leader(1);
+    }
+}
+
 #[test]
 fn multi_raft_hook_dispatches_by_shard() {
     let (config, router) = make_multi_shard_env(1);
@@ -239,6 +250,7 @@ fn multi_raft_hook_dispatches_by_shard() {
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
         .shard_router(router)
         .build();
+    elect_all_shard_leaders(&rt);
 
     // 找出两个落入不同 shard 的 (table, key)
     let mut distinct_shards: Vec<(String, i64, ShardId)> = Vec::new();
@@ -316,6 +328,7 @@ fn multi_raft_log_files_isolated_per_shard() {
         .shard_router(router)
         .raft_dir(tmp.path().to_path_buf())
         .build();
+    elect_all_shard_leaders(&rt);
 
     // 提交一条写入到某个 shard
     let hook = rt.replication_hook();
@@ -370,6 +383,7 @@ fn multi_raft_three_node_end_to_end() {
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
         .shard_router(router.clone())
         .build();
+    elect_all_shard_leaders(&rt);
 
     // 写入 8 张表（表级分片 → 分散到不同 shard；4 分片 → 每分片 ~2 张表）
     let mut entries = Vec::new();
@@ -799,7 +813,9 @@ fn split_persists_shard_map_json() {
         .raft_dir(tmp.path().to_path_buf())
         .build();
 
-    // split 4→8
+    // split 4→8（P1-D2：split 的 ShardConfigChange 条目也要过 coordinator
+    // 复制，先给现有 coordinator 选主）
+    elect_all_shard_leaders(&rt);
     rt.split_shards(&["users".to_string()])
         .expect("split 应成功");
     assert_eq!(router_clone.config().shard_count, 8);
@@ -836,6 +852,7 @@ fn restart_recovers_shard_map_from_json() {
         )
         .raft_dir(tmp.path().to_path_buf())
         .build();
+    elect_all_shard_leaders(&rt1); // P1-D2：split 写入前选主
     rt1.split_shards(&["users".to_string()])
         .expect("split 应成功");
     assert_eq!(router1_clone.config().shard_count, 8);
@@ -887,8 +904,7 @@ fn d3_dml_path_records_shard_write_count() {
     );
 
     // 发 5 批写入
-    let coordinator = rt.coordinator.clone();
-    coordinator.become_leader(1);
+    elect_all_shard_leaders(&rt);
     for i in 0..5 {
         let entry = crate::storage::wal::WalEntry::new(
             WalLsn(0),
