@@ -21,6 +21,7 @@ impl PksSqlRouter {
             db,
             ctx,
             cache: DataFusionCache::new(),
+            column_security: None,
         }
     }
 
@@ -34,12 +35,25 @@ impl PksSqlRouter {
             db,
             ctx,
             cache: DataFusionCache::new(),
+            column_security: None,
         }
     }
 
     /// 自定义执行缓存参数（TTL 秒 / 最大条目数）。
     pub fn with_cache_config(mut self, ttl_secs: u64, max_entries: u64) -> Self {
         self.cache = DataFusionCache::with_config(ttl_secs, max_entries);
+        self
+    }
+
+    /// P0-X2：注入列安全执行器——CTAS 物化前按【源列】裁定、按【输出列】丢弃，
+    /// 堵住 `CREATE TABLE t AS SELECT salary AS x FROM employees` 把受保护列
+    /// 以别名物化进无策略新表的绕过。优先于进程级 `global_column_security()`
+    /// （后者由 executor 装配点写入，见 `pks-auth::column_security` 模块注释）。
+    pub fn with_column_security(
+        mut self,
+        sec: crate::auth::column_security::ColumnSecurity,
+    ) -> Self {
+        self.column_security = Some(sec);
         self
     }
 

@@ -197,6 +197,30 @@ impl ColumnSecurity {
         }
     }
 
+    /// 限定符缺失（聚合输出/表达式列等无法解析源表）时的保守判定。
+    ///
+    /// 该列名在任一策略表受限且主体在**所有**受限表上均无可见角色 → 不可见；
+    /// 只要在任一受限表上可见（或根本无表受限）→ 可见。跨表同名列场景下
+    /// 宁可多留不误删——与 `role_allows`（有精确表名时按表裁定）互补。
+    pub fn role_allows_unqualified(&self, source_col: &str, principal: &Principal) -> bool {
+        if principal.is_super_admin() {
+            return true;
+        }
+        let mut restricted = false;
+        for table in self.policy.tables() {
+            if let Some(roles) = self.policy.allowed_roles(table, source_col) {
+                if roles.is_empty() {
+                    continue; // 空列表 = 全角色可见，不构成受限
+                }
+                restricted = true;
+                if principal.roles.iter().any(|r| roles.contains(r)) {
+                    return true;
+                }
+            }
+        }
+        !restricted
+    }
+
     /// 过滤单行：移除对当前主体不可见的列。
     ///
     /// - `super_admin` 可见所有列（策略不适用）。

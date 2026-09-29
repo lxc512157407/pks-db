@@ -18,6 +18,69 @@ use super::{ForeignLocalizationInfo, PksSqlRouter, RouteResult, RouterError, ROW
 
 impl PksSqlRouter {
 
+    /// P0-X2：CTAS 物化前需丢弃的【输出列】集合。
+    ///
+    /// 裁定链：逻辑计划投影抽取 `输出列 -> (源表, 源列)` → `role_allows` 按**源列**
+    /// 判角色门 → 不可见者按**输出列**丢弃（`salary AS x` 按 "employees".salary 裁定、
+    /// 按 "x" 丢弃——新表无自身策略，必须在写入前裁，查询期过滤救不了物化）。
+    /// 限定符/投影不可解析（聚合、表达式列）时退化为按输出列名的保守判定
+    /// （`role_allows_unqualified`）。
+    ///
+    /// 策略来源：Router 自身注入（`with_column_security`）优先，缺省回退进程级
+    /// `global_column_security()`（executor 装配点写入）；皆缺省或策略为空 →
+    /// 不裁剪（原行为）。主体取 task-local principal（MCP/DSQP 入口已 scope）；
+    /// 无主体按空角色主体裁定（fail-closed：受限列一律丢弃）。
+    fn ctas_columns_to_drop(
+        &self,
+        plan: &datafusion::logical_expr::LogicalPlan,
+    ) -> std::collections::HashSet<String> {
+        use crate::auth::column_security::{ColumnSecurity, global_column_security};
+        use crate::auth::principal_context;
+
+        let sec: &ColumnSecurity = match self.column_security.as_ref() {
+            Some(sec) => sec,
+            None => match global_column_security() {
+                Some(g) => g,
+                None => return std::collections::HashSet::new(),
+            },
+        };
+        if sec.is_permissive() {
+            return std::collections::HashSet::new();
+        }
+        let principal = principal_context::current().unwrap_or_else(|| {
+            // 无主体上下文（内部直调）：按空角色主体 fail-closed。
+            crate::auth::Principal {
+                id: "anonymous".into(),
+                kind: crate::auth::PrincipalKind::User,
+                tenant_id: None,
+                roles: Vec::new(),
+                enabled: true,
+            }
+        });
+
+        let out_to_src = ctas_projection_map(plan);
+        let mut drop = std::collections::HashSet::new();
+        if out_to_src.is_empty() {
+            // 投影不可解析：对全部输出列做按列名的保守判定
+            for f in plan.schema().fields() {
+                if !sec.role_allows_unqualified(f.name(), &principal) {
+                    drop.insert(f.name().clone());
+                }
+            }
+            return drop;
+        }
+        for (out, (rel, src)) in out_to_src {
+            let allowed = match rel {
+                Some(t) => sec.role_allows(&t, &src, &principal),
+                None => sec.role_allows_unqualified(&src, &principal),
+            };
+            if !allowed {
+                drop.insert(out);
+            }
+        }
+        drop
+    }
+
     /// 路由内核：简单查询（含 UPDATE 等可转译写）→ DSQP 转译执行；否则 DataFusion 兜底 + 写缓存。
     ///
     /// **外部表路由**（plans/2.dashboard数据导入导出.md Phase 1-3）：
@@ -387,6 +450,9 @@ impl PksSqlRouter {
                     // 逻辑计划 schema 仅作空结果回退（clone 出 DFSchema 副本，
                     // df 本体随后 move 进 execute_stream）
                     let logical_schema = df.schema().clone();
+                    // P0-X2：物化前裁定需丢弃的输出列（必须在 df move 进
+                    // execute_stream 之前取逻辑计划）。
+                    let ctas_drop = self.ctas_columns_to_drop(df.logical_plan());
                     let stream = df.execute_stream().await?;
                     use futures::stream::StreamExt;
 
@@ -395,6 +461,8 @@ impl PksSqlRouter {
                     let mut stream = stream;
                     while let Some(batch_result) = stream.next().await {
                         let batch = batch_result?;
+                        // P0-X2：受保护列在进入内存/落表前即裁掉（流内逐批投影）
+                        let batch = project_out_columns(batch, &ctas_drop)?;
                         let batch_rows = batch.num_rows();
                         row_count += batch_rows;
                         if row_count > MAX_MATERIALIZE_ROWS {
@@ -444,6 +512,11 @@ impl PksSqlRouter {
 
                     let mut fields = Vec::new();
                     for f in schema.fields() {
+                        if ctas_drop.contains(f.name()) {
+                            // P0-X2：空 batches 回退路径的 schema 兜底——物理批已在
+                            // 流循环裁过，这里挡住逻辑 schema 残留的受保护列。
+                            continue;
+                        }
                         let field_type = arrow_type_to_field_type(f.data_type())?;
                         fields.push(FieldDef {
                             name: f.name().clone(),
@@ -856,4 +929,80 @@ impl PksSqlRouter {
 
         Ok(None)
     }
+}
+
+/// P0-X2：从逻辑计划顶层（或其单输入链上的首个）Projection 抽取
+/// `输出列 -> (源表限定符, 源列)`。
+///
+/// - `Expr::Column` / `Expr::Alias(Column)` → 取列自身的 relation/name；
+/// - 表达式列（函数、算术等）→ 源列回退为输出列名（按名保守判定）；
+/// - 顶层非投影 → 沿**单输入**链向下探（LIMIT/SubqueryAlias/Sort 包装），最多 4 层，
+///   仍无则返回空映射（调用方对全部输出列走按列名保守判定）。
+fn ctas_projection_map(
+    plan: &datafusion::logical_expr::LogicalPlan,
+) -> std::collections::HashMap<String, (Option<String>, String)> {
+    use datafusion::logical_expr::{Expr, LogicalPlan};
+    let mut cur = plan;
+    for _ in 0..4 {
+        if let LogicalPlan::Projection(p) = cur {
+            let mut map = std::collections::HashMap::new();
+            for (i, expr) in p.expr.iter().enumerate() {
+                let Some(out_field) = p.schema.fields().get(i) else {
+                    break;
+                };
+                let out = out_field.name().clone();
+                let (rel, src_col) = match expr {
+                    Expr::Column(c) => (
+                        c.relation.as_ref().map(|r| r.table().to_string()),
+                        Some(c.name.clone()),
+                    ),
+                    Expr::Alias(a) => match a.expr.as_ref() {
+                        Expr::Column(c) => (
+                            c.relation.as_ref().map(|r| r.table().to_string()),
+                            Some(c.name.clone()),
+                        ),
+                        _ => (None, None),
+                    },
+                    _ => (None, None),
+                };
+                let src = src_col.unwrap_or_else(|| out.clone());
+                map.insert(out, (rel, src));
+            }
+            return map;
+        }
+        if cur.inputs().len() != 1 {
+            break;
+        }
+        cur = cur.inputs()[0];
+    }
+    std::collections::HashMap::new()
+}
+
+/// P0-X2：从 RecordBatch 移除需丢弃的输出列（保序投影）。无命中原样返回。
+///
+/// 投影失败必须报错（fail-closed）：静默回退为保留原 batch 会把受保护列
+/// 泄漏进新表——宁可 CTAS 失败，不可越权物化。
+fn project_out_columns(
+    batch: RecordBatch,
+    drop: &std::collections::HashSet<String>,
+) -> Result<RecordBatch, RouterError> {
+    if drop.is_empty() {
+        return Ok(batch);
+    }
+    let schema = batch.schema();
+    let keep: Vec<usize> = schema
+        .fields()
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !drop.contains(f.name()))
+        .map(|(i, _)| i)
+        .collect();
+    if keep.len() == schema.fields().len() {
+        return Ok(batch);
+    }
+    batch.project(&keep).map_err(|e| {
+        RouterError::Dsqp(crate::error::PksError::Internal(format!(
+            "CTAS column-security projection failed: {e}"
+        )))
+    })
 }

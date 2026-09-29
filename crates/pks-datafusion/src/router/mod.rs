@@ -78,6 +78,13 @@ pub struct PksSqlRouter {
     db: Arc<PksDb>,
     ctx: Arc<PksSessionContext>,
     cache: DataFusionCache,
+    /// P0-X2：CTAS 物化前按【源列】裁列的列安全执行器。
+    ///
+    /// 物化的新表**无自身列安全策略**，`SELECT salary AS x` 若不在写入前按源列
+    /// 裁定、按输出列丢弃，受保护列会以别名落入新表绕过 ColumnSecurity。
+    /// None 时回退进程级 `global_column_security()`（executor 装配点
+    /// `state_builders.rs` 写入）；两者皆缺省 = 不裁剪（原行为）。
+    column_security: Option<crate::auth::column_security::ColumnSecurity>,
 }
 
 /// 将连接串中的密码替换为 `***`，用于列表展示。
@@ -131,3 +138,5 @@ mod alter_table_tests;
 mod mask_conn_str_tests;
 #[cfg(test)]
 mod ctas_ndjson_null_tests;
+#[cfg(test)]
+mod ctas_column_security_tests;
