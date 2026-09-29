@@ -147,7 +147,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     if data[pos] > 38 {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
-                            format!("v5 dec128 scale {} > 38 invalid (v1.11 值域)", data[pos]),
+                            pks_common::i18n::msg("v5 dec128 scale {0} > 38 invalid (v1.11 range)", &[&data[pos].to_string()]),
                         ));
                     }
                     (Some(data[pos]), 1)
@@ -156,9 +156,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 } else {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!(
-                            "v5 dec128 帧尾账目双解释均不合法 (zm_new={zm_new}, zm_old={zm_old})——帧损坏"
-                        ),
+                        pks_common::i18n::msg("v5 dec128 frame-tail accounting has no legal interpretation (zm_new={0}, zm_old={1}) — frame corrupt", &[&zm_new.to_string(), &zm_old.to_string()]),
                     ));
                 }
             } else {
@@ -212,7 +210,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                     if data[pos] > 38 {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
-                            format!("v5 dec128 scale {} > 38 invalid (v1.11 值域)", data[pos]),
+                            pks_common::i18n::msg("v5 dec128 scale {0} > 38 invalid (v1.11 range)", &[&data[pos].to_string()]),
                         ));
                     }
                     (Some(data[pos]), 1)
@@ -221,9 +219,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 } else {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!(
-                            "v5 dec128 forbp 帧尾账目双解释均不合法 (zm_new={zm_new}, zm_old={zm_old})——帧损坏"
-                        ),
+                        pks_common::i18n::msg("v5 dec128 forbp frame-tail accounting has no legal interpretation (zm_new={0}, zm_old={1}) — frame corrupt", &[&zm_new.to_string(), &zm_old.to_string()]),
                     ));
                 }
             } else {
@@ -440,8 +436,9 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 if decompressed.len() != bytes_len {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!(
-                            "v5 var zstd raw_len {raw_len} != offsets 尾 {bytes_len}（possible corruption）"
+                        pks_common::i18n::msg(
+                            "v5 var zstd raw_len {0} != offsets tail {1} (possible corruption)",
+                            &[&raw_len.to_string(), &bytes_len.to_string()],
                         ),
                     ));
                 }
@@ -691,7 +688,7 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 // f16/f8 帧格式已定义但本版读臂未实现——响亮报错（不留静默错读路径）
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "v5 vector f16/f8 解码未实现（batch-3 首版仅 f32）",
+                    "v5 vector f16/f8 decode not implemented (batch-3 first release: f32 only)",
                 ));
             }
             pos += 3;

@@ -47,7 +47,7 @@ impl LazyPaxSource {
         if data.len() < 32 || data.get(0..4) != Some(b"PAX1") {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "lazy: 非法 PAX 魔数",
+                pks_common::i18n::msg("lazy: invalid PAX magic", &[]),
             ));
         }
         let num_columns = u32::from_le_bytes(
@@ -56,7 +56,7 @@ impl LazyPaxSource {
                 .ok_or_else(|| {
                     std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
-                        "lazy: 截断的 num_columns",
+                        pks_common::i18n::msg("lazy: truncated num_columns", &[]),
                     )
                 })?,
         ) as usize;
@@ -65,13 +65,13 @@ impl LazyPaxSource {
                 || {
                     std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
-                        "lazy: 截断的 num_blocks",
+                        pks_common::i18n::msg("lazy: truncated num_blocks", &[]),
                     )
                 },
             )?) as usize;
         let version =
             u32::from_le_bytes(data.get(4..8).and_then(|s| s.try_into().ok()).ok_or_else(
-                || std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "lazy: 截断的版本号"),
+                || std::io::Error::new(std::io::ErrorKind::UnexpectedEof, pks_common::i18n::msg("lazy: truncated version", &[])),
             )?);
         let format_v5 = version == 5;
 
@@ -81,7 +81,7 @@ impl LazyPaxSource {
             if data.len() < 40 {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
-                    "lazy: v5 头截断（需 40B）",
+                    pks_common::i18n::msg("lazy: v5 header truncated (40B required)", &[]),
                 ));
             }
             40usize
@@ -92,7 +92,7 @@ impl LazyPaxSource {
             if pos + 4 > data.len() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
-                    "lazy: 字段名长度截断",
+                    pks_common::i18n::msg("lazy: truncated field-name length", &[]),
                 ));
             }
             let name_len = u32::from_le_bytes(
@@ -101,7 +101,7 @@ impl LazyPaxSource {
                     .ok_or_else(|| {
                         std::io::Error::new(
                             std::io::ErrorKind::UnexpectedEof,
-                            "lazy: 截断的字段名长度",
+                            pks_common::i18n::msg("lazy: truncated field-name length", &[]),
                         )
                     })?,
             ) as usize;
@@ -122,10 +122,9 @@ impl LazyPaxSource {
         if blocks.len() != num_blocks {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!(
-                    "lazy: idx 块数 {} 与文件头 {} 不符",
-                    blocks.len(),
-                    num_blocks
+                pks_common::i18n::msg(
+                    "lazy: idx block count {0} mismatches file header {1}",
+                    &[&blocks.len().to_string(), &num_blocks.to_string()],
                 ),
             ));
         }
@@ -264,9 +263,13 @@ impl LazyPaxSource {
         if start > end || end > self.mmap.len() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!(
-                    "idx 块偏移越界 {start}..{end}（文件 {} 字节，possible corruption）",
-                    self.mmap.len()
+                pks_common::i18n::msg(
+                    "idx block offset out of bounds {0}..{1} (file {2} bytes, possible corruption)",
+                    &[
+                        &start.to_string(),
+                        &end.to_string(),
+                        &self.mmap.len().to_string(),
+                    ],
                 ),
             ));
         }
@@ -302,7 +305,7 @@ impl LazyPaxSource {
         } else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "lazy: PAX version <5 已退出生产读路径（120/120 全量迁移完成，plan46 §4.6）",
+                "lazy: PAX version <5 retired from production read path (120/120 migrated, plan46 §4.6)",
             ));
         };
         // estimated_size 归零的旧块（未走 register 估算路径）按行×列近似计费

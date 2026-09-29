@@ -23,3 +23,55 @@ membership change replication failed	成员变更复制失败
 #
 # ── 通用（pks-distributed 面共用）──────────────────────────────
 table not found: {0}	表 {0} 不存在
+#
+# ── pks-storage：PAX lazy 读路径 ───────────────────────────────
+lazy: invalid PAX magic	lazy：非法 PAX 魔数
+lazy: truncated num_columns	lazy：截断的 num_columns
+lazy: truncated num_blocks	lazy：截断的 num_blocks
+lazy: truncated version	lazy：截断的版本号
+lazy: v5 header truncated (40B required)	lazy：v5 头截断（需 40B）
+lazy: truncated field-name length	lazy：截断的字段名长度
+lazy: idx block count {0} mismatches file header {1}	lazy：idx 块数 {0} 与文件头 {1} 不符
+idx block offset out of bounds {0}..{1} (file {2} bytes, possible corruption)	idx 块偏移越界 {0}..{1}（文件 {2} 字节，疑似损坏）
+lazy: PAX version <5 retired from production read path (120/120 migrated, plan46 §4.6)	lazy：PAX version <5 已退出生产读路径（120/120 全量迁移完成，plan46 §4.6）
+load_table_from_file: PAX version {0} retired from production read path (120/120 migrated, plan46 §4.6); v4 backup restore via git revert	load_table_from_file：PAX version {0} 已退出生产读路径（120/120 全量迁移完成，plan46 §4.6）；v4 备份恢复走 git revert
+lazy delta tail-block lock poisoned	lazy delta 尾块锁中毒
+#
+# ── pks-storage：pax.idx / pax_stream ─────────────────────────
+pax.idx: invalid magic	pax.idx：非法魔数
+pax.idx: truncated version	pax.idx：截断的版本号
+pax.idx: truncated entry count	pax.idx：截断的条目数
+pax.idx: entry count mismatches file length	pax.idx：条目数与文件长度不符
+pax.idx: entry read out of bounds	pax.idx：条目读取越界
+pax.idx v3: truncated header	pax.idx v3：头截断
+pax.idx v3: truncated base table	pax.idx v3：基表截断
+pax.idx v3: invalid idx path	pax.idx v3：非法 idx 路径
+pax.idx v3 base table lacks row_count; must read .pax block header: {0}	pax.idx v3 基表无 row_count，需读 .pax 块头：{0}
+pax.idx v3 base entry {0} offset out of bounds vs .pax	pax.idx v3 基表条目 {0} offset 越界 .pax
+pax.idx: truncated stats-section magic	pax.idx：截断的统计节 magic
+pax.idx: truncated mode byte	pax.idx：截断的 mode 字节
+pax.idx: truncated column count	pax.idx：截断的列数
+pax.idx: truncated null_count	pax.idx：截断的 null_count
+pax.idx: truncated distinct_count	pax.idx：截断的 distinct_count
+pax.idx: truncated cv tail_len	pax.idx：截断的 cv tail_len
+pax_stream: cluster_by column {0} not in entity fields	pax_stream：cluster_by 列 {0} 不在实体字段
+pax_stream: block count mismatch — expected {0}, wrote {1} (wrong total_rows?)	pax_stream：块数不符——期望 {0} 实写 {1}（total_rows 传错？）
+idx v3 column {0} stats count mismatch: wrote {1} entries	idx v3 列{0}统计条数不符：实写 {1} 条
+pax_stream::push_row: row value must be a JSON object	pax_stream::push_row：行值必须是 JSON 对象
+pax_stream: cluster buffer {0} rows reached cap {1} (cluster memory bound = whole table; PKS_CLUSTER_BUFFER_MAX_ROWS tunable; larger scales need external sort — BATCH-15/BATCH-49)	pax_stream：cluster buffer {0} 行达上限 {1}（聚类内存界=全表行；PKS_CLUSTER_BUFFER_MAX_ROWS 可调，更大规模需外部排序——BATCH-15/BATCH-49）
+#
+# ── pks-storage：v4/v5 编解码 ────────────────────────────────
+v4 var offsets invariant check failed (possible corruption)	v4 var offsets 不变量校验失败（疑似损坏）
+v4 dict offsets invariant check failed (possible corruption)	v4 dict offsets 不变量校验失败（疑似损坏）
+v5 dec128 scale {0} > 38 invalid (v1.11 range)	v5 dec128 scale {0} > 38 非法（v1.11 值域）
+v5 dec128 frame-tail accounting has no legal interpretation (zm_new={0}, zm_old={1}) — frame corrupt	v5 dec128 帧尾账目双解释均不合法 (zm_new={0}, zm_old={1})——帧损坏
+v5 dec128 forbp frame-tail accounting has no legal interpretation (zm_new={0}, zm_old={1}) — frame corrupt	v5 dec128 forbp 帧尾账目双解释均不合法 (zm_new={0}, zm_old={1})——帧损坏
+v5 var zstd raw_len {0} != offsets tail {1} (possible corruption)	v5 var zstd raw_len {0} != offsets 尾 {1}（疑似损坏）
+v5 vector f16/f8 decode not implemented (batch-3 first release: f32 only)	v5 vector f16/f8 解码未实现（batch-3 首版仅 f32）
+#
+# ── pks-storage：压缩与安全列存 ───────────────────────────────
+FSST blob length out of bounds	FSST blob 长度越界
+FSST string sequence truncated	FSST 字符串序列截断
+FSST string count insufficient (bitmask mismatches sequence)	FSST 字符串数不足（位掩码与序列不匹配）
+ColumnChunkSecureRecord: truncated payload_len	ColumnChunkSecureRecord：截断的 payload_len
+jsonbin non-Json payload: {0}	jsonbin 非 Json 载荷：{0}

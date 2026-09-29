@@ -51,8 +51,9 @@ pub fn load_table_from_file(
     if version != 5 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!(
-                "load_table_from_file: PAX version {version} 已退出生产读路径——                 120/120 全量迁移完成（plan46 §4.6 迁移完成即删）；v4 备份恢复走 git revert"
+            pks_common::i18n::msg(
+                "load_table_from_file: PAX version {0} retired from production read path (120/120 migrated, plan46 §4.6); v4 backup restore via git revert",
+                &[&version.to_string()],
             ),
         ));
     }

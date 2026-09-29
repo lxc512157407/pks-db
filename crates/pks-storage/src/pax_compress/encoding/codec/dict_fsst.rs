@@ -212,7 +212,7 @@ pub(crate) fn decode_fsst(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
         None => {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "FSST blob 长度越界",
+                pks_common::i18n::msg("FSST blob length out of bounds", &[]),
             ))
         }
     };
@@ -237,7 +237,7 @@ pub(crate) fn decode_fsst(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
             None => {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
-                    "FSST 字符串序列截断",
+                    pks_common::i18n::msg("FSST string sequence truncated", &[]),
                 ))
             }
         };
@@ -261,7 +261,7 @@ pub(crate) fn decode_fsst(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "FSST 字符串数不足（位掩码与序列不匹配）",
+                pks_common::i18n::msg("FSST string count insufficient (bitmask mismatches sequence)", &[]),
             ));
         }
     }

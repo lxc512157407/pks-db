@@ -52,14 +52,14 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
     if bytes.len() < 12 || bytes.get(0..4) != Some(PXI_MAGIC) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "pax.idx: 非法魔数",
+            pks_common::i18n::msg("pax.idx: invalid magic", &[]),
         ));
     }
     let version = u32::from_le_bytes(
         bytes
             .get(4..8)
             .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的版本号"))?,
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, pks_common::i18n::msg("pax.idx: truncated version", &[])))?,
     );
     if version == 3 {
         return read_pax_idx_v3(&bytes, path);
@@ -74,12 +74,12 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
         bytes
             .get(8..12)
             .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的条目数"))?,
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, pks_common::i18n::msg("pax.idx: truncated entry count", &[])))?,
     ) as usize;
     if bytes.len() < 12 + count * 28 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
-            "pax.idx: 条目数与文件长度不符",
+            pks_common::i18n::msg("pax.idx: entry count mismatches file length", &[]),
         ));
     }
     let mut out = Vec::with_capacity(count);
@@ -110,7 +110,7 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
-                    "pax.idx: 条目读取越界",
+                    pks_common::i18n::msg("pax.idx: entry read out of bounds", &[]),
                 ));
             }
         }
@@ -126,7 +126,7 @@ fn read_pax_idx_v3(bytes: &[u8], idx_path: &Path) -> io::Result<Option<Vec<(u64,
     if bytes.len() < 28 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
-            "pax.idx v3: 头截断",
+            pks_common::i18n::msg("pax.idx v3: truncated header", &[]),
         ));
     }
     let num_blocks = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
@@ -137,7 +137,7 @@ fn read_pax_idx_v3(bytes: &[u8], idx_path: &Path) -> io::Result<Option<Vec<(u64,
     if bytes.len() < base_end {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
-            "pax.idx v3: 基表截断",
+            pks_common::i18n::msg("pax.idx v3: truncated base table", &[]),
         ));
     }
     // .pax 本体：row_count 直读源（v5 块帧 [crc][block_len][row_count] → offset+8）。
@@ -146,12 +146,15 @@ fn read_pax_idx_v3(bytes: &[u8], idx_path: &Path) -> io::Result<Option<Vec<(u64,
         .to_str()
         .and_then(|s| s.strip_suffix(".idx"))
         .map(Path::new)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "pax.idx v3: 非法 idx 路径"))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, pks_common::i18n::msg("pax.idx v3: invalid idx path", &[])))?
         .to_path_buf();
     let pax = std::fs::read(&pax_path).map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("pax.idx v3 基表无 row_count，需读 .pax 块头：{e}"),
+            pks_common::i18n::msg(
+                "pax.idx v3 base table lacks row_count; must read .pax block header: {0}",
+                &[&e.to_string()],
+            ),
         )
     })?;
     let mut out = Vec::with_capacity(num_blocks);
@@ -165,7 +168,10 @@ fn read_pax_idx_v3(bytes: &[u8], idx_path: &Path) -> io::Result<Option<Vec<(u64,
         if rc_off + 4 > pax.len() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("pax.idx v3 基表条目 {i} offset 越界 .pax"),
+                pks_common::i18n::msg(
+                    "pax.idx v3 base entry {0} offset out of bounds vs .pax",
+                    &[&i.to_string()],
+                ),
             ));
         }
         let row_count = u32::from_le_bytes(pax[rc_off..rc_off + 4].try_into().unwrap());
@@ -322,7 +328,7 @@ pub fn read_pax_idx_stats(
         bytes
             .get(4..8)
             .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的版本号"))?,
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, pks_common::i18n::msg("pax.idx: truncated version", &[])))?,
     );
     if version == 3 {
         return read_pax_idx_stats_v3(&bytes, num_blocks, num_columns);
@@ -334,7 +340,7 @@ pub fn read_pax_idx_stats(
         bytes
             .get(8..12)
             .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的条目数"))?,
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, pks_common::i18n::msg("pax.idx: truncated entry count", &[])))?,
     ) as usize;
     if count != num_blocks {
         return Ok(None); // 与文件头不一致，交 read_pax_idx 交叉校验
@@ -349,7 +355,7 @@ pub fn read_pax_idx_stats(
             .get(base_end..base_end + 4)
             .and_then(|s| s.try_into().ok())
             .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的统计节 magic")
+                io::Error::new(io::ErrorKind::UnexpectedEof, pks_common::i18n::msg("pax.idx: truncated stats-section magic", &[]))
             })?,
     ) != PXS_MAGIC
     {
@@ -357,12 +363,12 @@ pub fn read_pax_idx_stats(
     }
     let mode = *bytes
         .get(base_end + 4)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的 mode 字节"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, pks_common::i18n::msg("pax.idx: truncated mode byte", &[])))?;
     let file_num_columns = u32::from_le_bytes(
         bytes
             .get(base_end + 8..base_end + 12)
             .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的列数"))?,
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, pks_common::i18n::msg("pax.idx: truncated column count", &[])))?,
     ) as usize;
     if file_num_columns != num_columns {
         return Ok(None); // 列数与 schema 不符，降级
@@ -393,7 +399,7 @@ pub fn read_pax_idx_stats(
                     .get(pos..pos + 8)
                     .and_then(|s| s.try_into().ok())
                     .ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的 null_count")
+                        io::Error::new(io::ErrorKind::UnexpectedEof, pks_common::i18n::msg("pax.idx: truncated null_count", &[]))
                     })?,
             );
             let distinct = u64::from_le_bytes(
@@ -403,7 +409,7 @@ pub fn read_pax_idx_stats(
                     .ok_or_else(|| {
                         io::Error::new(
                             io::ErrorKind::UnexpectedEof,
-                            "pax.idx: 截断的 distinct_count",
+                            pks_common::i18n::msg("pax.idx: truncated distinct_count", &[]),
                         )
                     })?,
             );
@@ -422,7 +428,7 @@ pub fn read_pax_idx_stats(
                         .ok_or_else(|| {
                             io::Error::new(
                                 io::ErrorKind::UnexpectedEof,
-                                "pax.idx: 截断的 cv tail_len",
+                                pks_common::i18n::msg("pax.idx: truncated cv tail_len", &[]),
                             )
                         })?,
                 ) as usize;

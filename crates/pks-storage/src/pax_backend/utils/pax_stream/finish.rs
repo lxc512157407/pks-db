@@ -49,7 +49,10 @@ impl PaxStreamTableWriter {
             let ci = col_idx.ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("pax_stream: cluster_by 列 {cb} 不在实体字段"),
+                    pks_common::i18n::msg(
+                        "pax_stream: cluster_by column {0} not in entity fields",
+                        &[&cb],
+                    ),
                 )
             })?;
             self.cluster_rows.sort_by(|a, b| {
@@ -83,9 +86,12 @@ impl PaxStreamTableWriter {
         if self.blocks_written != self.expected_blocks {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!(
-                    "pax_stream: 块数不符——期望 {} 实写 {}（total_rows 传错？）",
-                    self.expected_blocks, self.blocks_written
+                pks_common::i18n::msg(
+                    "pax_stream: block count mismatch — expected {0}, wrote {1} (wrong total_rows?)",
+                    &[
+                        &self.expected_blocks.to_string(),
+                        &self.blocks_written.to_string(),
+                    ],
                 ),
             ));
         }
@@ -135,7 +141,10 @@ impl PaxStreamTableWriter {
                 if bytes.len() != self.blocks_written as usize * 8 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("idx v3 列{ci}统计条数不符：实写 {} 条", bytes.len() / 8),
+                        pks_common::i18n::msg(
+                            "idx v3 column {0} stats count mismatch: wrote {1} entries",
+                            &[&ci.to_string(), &(bytes.len() / 8).to_string()],
+                        ),
                     ));
                 }
                 idx.write_all(&bytes)?;

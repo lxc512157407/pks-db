@@ -351,7 +351,7 @@ impl LazyChunkStream {
             let mut g = match slot.lock() {
                 Ok(g) => g,
                 Err(_) => {
-                    return Some(Err(PksError::Internal("lazy delta 尾块锁中毒".into())));
+                    return Some(Err(PksError::Internal(pks_common::i18n::msg("lazy delta tail-block lock poisoned", &[]))));
                 }
             };
             g.take()?

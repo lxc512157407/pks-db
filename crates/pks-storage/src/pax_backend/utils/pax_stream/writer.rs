@@ -192,7 +192,7 @@ impl PaxStreamTableWriter {
         let Some(map) = row.as_object() else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "pax_stream::push_row: 行值必须是 JSON 对象",
+                pks_common::i18n::msg("pax_stream::push_row: row value must be a JSON object", &[]),
             ));
         };
         let vec: Vec<Value> = self
@@ -212,10 +212,12 @@ impl PaxStreamTableWriter {
             if self.cluster_rows.len() >= cluster_buffer_cap() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!(
-                        "pax_stream: cluster buffer {} 行达上限 {}（聚类内存界=全表行；PKS_CLUSTER_BUFFER_MAX_ROWS 可调，更大规模需外部排序——BATCH-15 三十期/BATCH-49 登记）",
-                        self.cluster_rows.len(),
-                        cluster_buffer_cap()
+                    pks_common::i18n::msg(
+                        "pax_stream: cluster buffer {0} rows reached cap {1} (cluster memory bound = whole table; PKS_CLUSTER_BUFFER_MAX_ROWS tunable; larger scales need external sort — BATCH-15/BATCH-49)",
+                        &[
+                            &self.cluster_rows.len().to_string(),
+                            &cluster_buffer_cap().to_string(),
+                        ],
                     ),
                 ));
             }

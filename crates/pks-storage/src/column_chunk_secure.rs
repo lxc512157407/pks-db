@@ -126,7 +126,7 @@ fn read_payload_len(data: &[u8]) -> io::Result<usize> {
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::UnexpectedEof,
-                    "ColumnChunkSecureRecord: 截断的 payload_len",
+                    pks_common::i18n::msg("ColumnChunkSecureRecord: truncated payload_len", &[]),
                 )
             })?,
     ) as usize)

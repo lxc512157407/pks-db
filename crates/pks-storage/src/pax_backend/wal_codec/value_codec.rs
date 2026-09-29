@@ -183,7 +183,10 @@ pub(crate) fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_jso
                 CompactValue::Json(v) => Ok(v),
                 other => Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("jsonbin 非 Json 载荷: {other:?}"),
+                    pks_common::i18n::msg(
+                        "jsonbin non-Json payload: {0}",
+                        &[&format!("{other:?}")],
+                    ),
                 )),
             }
         }

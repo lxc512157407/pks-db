@@ -107,7 +107,7 @@ pub(crate) fn read_v4_var_column(
         || {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                "v4 var offsets 不变量校验失败（possible corruption）",
+                "v4 var offsets invariant check failed (possible corruption)",
             )
         },
     )?;
@@ -254,7 +254,7 @@ pub(crate) fn read_v4_dict_column(
         pks_common::storage_backend::VarLenBuffer::from_raw(bytes, offsets).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                "v4 dict offsets 不变量校验失败（possible corruption）",
+                "v4 dict offsets invariant check failed (possible corruption)",
             )
         })?;
 

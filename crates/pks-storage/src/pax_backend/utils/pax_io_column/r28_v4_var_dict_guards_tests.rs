@@ -111,7 +111,7 @@ fn r28_var_guards() {
     assert!(
         read_err(&f, "不变量")
             .to_string()
-            .contains("不变量校验失败"),
+            .contains("invariant check failed"),
         "实际消息见上"
     );
     // 未知 phys（变长只认 STR/BYTES）——内容合法，只错 phys 位
