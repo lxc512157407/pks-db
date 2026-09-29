@@ -38,9 +38,10 @@ impl ReplicationCoordinator {
         change: crate::membership::MembershipChange,
     ) -> PksResult<()> {
         if !self.is_leader() {
-            return Err(PksError::Internal(
-                "non-Leader node cannot propose membership change".into(),
-            ));
+            return Err(PksError::Internal(pks_common::i18n::msg(
+                "non-Leader node cannot propose membership change",
+                &[],
+            )));
         }
 
         // P1-D4：单步变更一次一个在途——上一条变更条目尚未 commit（仍挂
@@ -48,10 +49,10 @@ impl ReplicationCoordinator {
         {
             let inner = self.inner.lock();
             if inner.pending_apply.iter().any(|e| e.membership.is_some()) {
-                return Err(PksError::Internal(
-                    "membership change already in flight (previous change not yet committed); retry after it settles"
-                        .into(),
-                ));
+                return Err(PksError::Internal(pks_common::i18n::msg(
+                    "membership change already in flight (previous change not yet committed); retry after it settles",
+                    &[],
+                )));
             }
         }
 
@@ -74,13 +75,13 @@ impl ReplicationCoordinator {
                 if already_converged {
                     tracing::info!(
                         node = %change.target_id(),
-                        "成员变更幂等重入：节点已在集群配置中（此前 propose 已生效），跳过"
+                        "membership change idempotent re-entry: node already in cluster config (previous propose took effect), skipping"
                     );
                     return Ok(());
                 }
-                return Err(PksError::Internal(format!(
-                    "membership change validation failed: {}",
-                    reason
+                return Err(PksError::Internal(pks_common::i18n::msg(
+                    "membership change validation failed: {0}",
+                    &[&reason],
                 )));
             }
         }
@@ -118,8 +119,9 @@ impl ReplicationCoordinator {
                 // 1 票，零 ACK 也返回 Ok），并发变更部分生效 = 脑裂向量。
                 let committed = self.inner.lock().commit_index >= index;
                 if !committed {
-                    return Err(PksError::Internal(format!(
-                        "membership change not committed (acked {acked_count}, below majority); config not switched, retry"
+                    return Err(PksError::Internal(pks_common::i18n::msg(
+                        "membership change not committed (acked {0}, below majority); config not switched, retry",
+                        &[&acked_count.to_string()],
                     )));
                 }
 
@@ -141,9 +143,9 @@ impl ReplicationCoordinator {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "membership change replication failed");
-                return Err(PksError::Internal(format!(
-                    "membership change replication failed: {}",
-                    e
+                return Err(PksError::Internal(pks_common::i18n::msg(
+                    "membership change replication failed: {0}",
+                    &[&e.to_string()],
                 )));
             }
         }

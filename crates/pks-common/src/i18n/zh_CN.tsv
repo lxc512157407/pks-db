@@ -1,0 +1,25 @@
+# PKS-DB zh_CN 错误消息目录（方案 A；msgid = 英文原文模板，docs/i18n-design.md §4.3）
+# 格式：英文原文模板<TAB>zh_CN 文本；{0}..{n} 为占位符；# 开头为注释行
+# 目录缺行时运行时回退英文模板——漂移不致命；CI 门禁校验条目形态。
+# S2 参考迁移范围：pks-distributed 错误面（replicate_batch 闸门 / membership /
+# follower / election；其余 crate 分批跟进）
+#
+# ── distributed：replicate_batch 闸门与安全门 ──────────────────
+replicate_batch on non-Leader node (role={0}, term={1}); writes must be routed to the Leader	replicate_batch 在非 Leader 节点执行（role={0}, term={1}）；写入必须路由至 Leader
+commit lag: pending apply queue full (commit_index not advancing); retry later	提交滞后：待应用队列已满（commit_index 长期未推进）；请稍后重试
+local Raft log persist failed; this node has stepped down (log gap disqualifies Leader), write not committed; retry	本地 Raft 日志持久化失败；本节点已退位（日志空洞不可担任 Leader），写入未提交；请重试
+Raft replication below majority ({0}/{1}), write not committed; retry	Raft 复制未达多数派（{0}/{1}），写入未提交；请重试
+Raft replication failed ({0}), write not committed; retry	Raft 复制失败（{0}），写入未提交；请重试
+#
+# ── distributed：membership 变更门 ─────────────────────────────
+non-Leader node cannot propose membership change	非 Leader 节点不能发起成员变更
+membership change already in flight (previous change not yet committed); retry after it settles	已有成员变更在途（上一条尚未提交）；待其收敛后重试
+membership change not committed (acked {0}, below majority); config not switched, retry	成员变更未提交（确认 {0} 票，未过半）；配置未切换，请重试
+membership change validation failed: {0}	成员变更校验失败：{0}
+membership change replication failed: {0}	成员变更复制失败：{0}
+#
+# ── distributed：观察日志（warn 级）────────────────────────────
+membership change replication failed	成员变更复制失败
+#
+# ── 通用（pks-distributed 面共用）──────────────────────────────
+table not found: {0}	表 {0} 不存在

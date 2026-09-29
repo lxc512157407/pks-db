@@ -82,17 +82,18 @@ impl ReplicationCoordinator {
             // 已退位节点不得继续占用 index 空间/向 Follower 发旧 term 请求——
             // 分配阶段丢失 Leader 身份的竞态窗口由这里关闭。
             if inner.role != NodeRole::Leader {
-                return Err(crate::error::PksError::Internal(format!(
-                    "replicate_batch on non-Leader node (role={:?}, term={}); writes must be routed to the Leader",
-                    inner.role, inner.current_term
+                return Err(crate::error::PksError::Internal(pks_common::i18n::msg(
+                    "replicate_batch on non-Leader node (role={0}, term={1}); writes must be routed to the Leader",
+                    &[&format!("{:?}", inner.role), &inner.current_term.to_string()],
                 )));
             }
             // P0-D1 背压：pending 队列超上限 = commit 长期未推进（如 LeaderOnly
             // 且 heartbeat 不可达）——拒绝新写入防内存无界。
             if inner.pending_apply.len() >= super::progress::MAX_PENDING_APPLY {
-                return Err(crate::error::PksError::Internal(
-                    "commit lag: pending apply queue full (commit_index not advancing); retry later".into(),
-                ));
+                return Err(crate::error::PksError::Internal(pks_common::i18n::msg(
+                    "commit lag: pending apply queue full (commit_index not advancing); retry later",
+                    &[],
+                )));
             }
             let term = inner.current_term;
             let start = inner.next_log_index;
@@ -176,9 +177,10 @@ impl ReplicationCoordinator {
                 inner.role = NodeRole::Follower;
             }
             self.notify_leader_change(None, self.inner.lock().current_term);
-            return Err(crate::error::PksError::Internal(
-                "local Raft log persist failed; this node has stepped down (log gap disqualifies Leader), write not committed; retry".to_string(),
-            ));
+            return Err(crate::error::PksError::Internal(pks_common::i18n::msg(
+                "local Raft log persist failed; this node has stepped down (log gap disqualifies Leader), write not committed; retry",
+                &[],
+            )));
         }
 
         // P0-D1：条目先入 pending 队列（本地日志内存镜像），apply 推迟到
@@ -205,11 +207,11 @@ impl ReplicationCoordinator {
                                 acked_count,
                                 majority,
                                 entries = raft_entries.len(),
-                                "Raft 写入未达 majority：Leader 本地已持久化但未 committed，拒绝向客户端报告成功"
+                                "Raft write below majority: leader persisted locally but not committed; refusing to report success"
                             );
-                            return Err(crate::error::PksError::Internal(format!(
-                                "Raft 复制未达多数派（{}/{}），写入未 committed，请重试",
-                                acked_count, majority
+                            return Err(crate::error::PksError::Internal(pks_common::i18n::msg(
+                                "Raft replication below majority ({0}/{1}), write not committed; retry",
+                                &[&acked_count.to_string(), &majority.to_string()],
                             )));
                         }
                     }
@@ -227,11 +229,11 @@ impl ReplicationCoordinator {
                 tracing::warn!(
                     error = %e,
                     entries = raft_entries.len(),
-                    "Raft 复制失败：Leader 本地已持久化但 commit_index 未推进，拒绝向客户端报告成功"
+                    "Raft replication failed: leader persisted locally but commit_index not advanced; refusing to report success"
                 );
-                return Err(crate::error::PksError::Internal(format!(
-                    "Raft 复制失败（{}），写入未 committed，请重试",
-                    e
+                return Err(crate::error::PksError::Internal(pks_common::i18n::msg(
+                    "Raft replication failed ({0}), write not committed; retry",
+                    &[&e.to_string()],
                 )));
             }
         }

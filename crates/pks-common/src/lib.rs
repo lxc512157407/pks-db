@@ -27,6 +27,7 @@ pub mod protocol_types;
 pub mod pks_codec;
 pub mod principal;
 pub mod io_util;
+pub mod i18n;
 pub mod lock_util;
 pub mod saga_types;
 pub mod storage_backend;
