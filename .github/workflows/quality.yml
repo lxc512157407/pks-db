@@ -89,7 +89,11 @@ jobs:
   # 2026-08-21 摘除 continue-on-error（此前为 informational，从未真正阻断）。
   miri:
     name: Miri (crypto module, blocking)
-    timeout-minutes: 60
+    # 本地实测 scoped 模块集 ~31min（95 测试）；CI 冷启动另有 sysroot 构建 +
+    # miri-rustc 编译开销（crypto-gm 拉 pks-gpu），120min 留足裕量。
+    # 全量 crypto-gm lib 在 Miri 下需数小时（SM2/SM9 密钥生成类测试解释执行极慢），
+    # 不可行——故按模块 scoped：覆盖 unsafe 最密集的域运算/分组密码/哈希路径。
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -97,10 +101,25 @@ jobs:
         with:
           components: miri
 
-      - name: Miri test (crypto module only)
-        run: "cargo +nightly miri test --lib crypto::"
+      - name: Miri test (crypto module, scalar fallback paths)
+        # 2026-09-29 修复：原命令 `cargo +nightly miri test --lib crypto::`（无 --features）
+        # 在默认 features 下 sm3/sm4/field/sm2 模块根本未编译，匹配到 0 个测试，
+        # 恒绿、无阻断力（空门禁）。加 --features crypto-gm 让门禁真正编译并执行
+        # crypto 纯 Rust 标量回退路径（Miri 模拟基线 CPU 不命中 AVX2/BMI2/ADX，
+        # 自动走标量分支），检测越界/未初始化/泄漏类 UB。
+        # 模块 scoped + 本地实测（WSL nightly）：95 passed / 0 failed，~31min。
+        # sm2/sm9 密钥生成类测试解释执行需数小时，不入阻断门禁（定期全量跑留作后续）。
+        # PROPTEST_CASES=8：残留 proptest-harness 测试（名字不含 proptest）降载至 8 case。
+        run: "cargo +nightly miri test -p pks-crypto --lib --features crypto-gm -- crypto::sm3 crypto::sm4 crypto::big_int crypto::constant_time_tests crypto::field --skip proptest"
         env:
           MIRIFLAGS: "-Zmiri-disable-isolation"
+          # proptest 的 FileFailurePersistence 在 runner 启动时会无条件 current_dir()，
+          # 即便 -Zmiri-disable-isolation 已放开文件系统，不同 nightly 行为不一；
+          # 关掉持久化彻底规避，确保本门禁稳定（不影响普通 cargo test 中的 proptest）。
+          PROPTEST_FAILURE_PERSISTENCE: "0"
+          # Miri 解释执行下 proptest 默认 256 case 过慢；阻断门禁降载至 8 case
+          #（UB 检测关心的是执行路径覆盖而非统计强度，全量 case 在常规 cargo test 跑）。
+          PROPTEST_CASES: "8"
 
   # ── TSan 线程数据竞争检测（plan41 W2-7，差距 5 后半）──
   # TSan 需要 nightly + -Zsanitizer=thread；Windows MSVC 无 TSan，仅 Linux。

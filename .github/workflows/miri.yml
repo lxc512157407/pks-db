@@ -15,10 +15,15 @@
 #   选它是因为：(1) 零依赖 → Miri 编译/解释开销可控；(2) 它是形式化验证（TLA+）的同构
 #   参考实现核心，内存安全直接关乎"仿真取证"的可信度。
 #
-# 后续扩展（已在质量路线图，非本期）：unsafe 密集 crate（如 pks-crypto 的 SM2/SM9 BMI2/
+# 后续扩展（已在质量路线图）：unsafe 密集 crate（如 pks-crypto 的 SM2/SM9 BMI2/
 # ADX 内联汇编、pks-storage/pks-bitcask 的手动内存布局）接入 Miri。注意：x86 专用 intrinsic
-# （_mulx / _adc / BMI2 / ADX）Miri 当前不模拟，需改为在"纯 Rust 回退路径"上跑 Miri，或
-# 仅对 crate 中 Miri 友好的 unsafe 模块启用——避免 intrinsic panic 误伤整门禁。
+# （_mulx / _adc / BMI2 / ADX）Miri 当前不模拟，但经运行时分发（is_x86_feature_detected!）
+# 自动走纯 Rust 标量回退路径，Miri 下即可执行——故"intrinsic 硬阻塞"不成立。
+# 2026-09-29 落地：crypto BMI2/ADX 标量回退路径已在 quality.yml 的 miri job 以
+# --features crypto-gm + 模块 scoped（sm3/sm4/big_int/constant_time/field）启用并
+# 阻断（本地实测 95 passed / 0 failed，~31min；全量 lib 需数小时不可行）；
+# pks-common binary_codec SIMD 标量回退路径已在下方 miri-common-simd job
+# 以 binary_codec::simd::tests 启用（本地 WSL 实测 9/9 通过）。
 #
 # 触发：本文件 / pks-deterministic-sim 变更时；外加每周一 UTC 06:30 周期复验；workflow_dispatch 手动触发。
 
@@ -29,10 +34,12 @@ on:
     branches: [main, master]
     paths:
       - 'crates/pks-deterministic-sim/**'
+      - 'crates/pks-common/**'
       - '.github/workflows/miri.yml'
   pull_request:
     paths:
       - 'crates/pks-deterministic-sim/**'
+      - 'crates/pks-common/**'
       - '.github/workflows/miri.yml'
   schedule:
     - cron: '30 6 * * 1'   # 每周一 UTC 06:30 周期复验
@@ -64,4 +71,29 @@ jobs:
         run: cargo +nightly miri test -p pks-deterministic-sim miri_smoke_raft
         env:
           # Miri 默认不打印逐次访问；保留调试信息便于定位潜在 UB。
+          MIRIFLAGS: '-Zmiri-disable-isolation'
+
+  # 2026-09-29 扩展：pks-common binary_codec SIMD 标量回退路径 UB 检测。
+  # 背景：binary_codec/simd.rs 用 #[target_feature(enable="avx2")] + is_x86_feature_detected!
+  # 运行时分发；Miri 模拟基线 CPU 不命中 AVX2 → 自动走纯 Rust 标量回退分支。
+  # 本 job 只跑 simd.rs 内的 #[test] 单元测试（binary_codec::simd::tests），
+  # 显式排除 insta 快照测试（insta 在 Miri 下会 spawn cargo 子进程取 workspace，
+  # 与 Miri 不兼容，属测试框架限制而非被测代码 UB）。本地 WSL 实测 9/9 通过。
+  miri-common-simd:
+    name: Miri (pks-common binary_codec SIMD scalar fallback)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly + Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      - name: Miri setup
+        run: cargo miri setup
+
+      - name: Run Miri on SIMD scalar fallback (plain unit tests only)
+        run: cargo +nightly miri test -p pks-common --lib binary_codec::simd::tests
+        env:
           MIRIFLAGS: '-Zmiri-disable-isolation'
