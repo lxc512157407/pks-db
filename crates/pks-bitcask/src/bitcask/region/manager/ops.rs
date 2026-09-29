@@ -248,7 +248,35 @@ impl RegionManager {
         let old_ids: Vec<u16> = regions.keys().copied().filter(|id| *id != 0).collect();
         for id in old_ids {
             regions.remove(&id);
-            let _ = std::fs::remove_file(super::super::helpers::region_path(&self.base_path, id));
+            let path = super::super::helpers::region_path(&self.base_path, id);
+            // P1 修复（codeview 2026-09-29）：删除失败静默吞错 = 已压缩数据
+            // 复活向量——discover_region_ids 以目录枚举为权威，残留的
+            // `.r{N}.journal` 在重启后被重新发现、按 id 升序重放，陈旧 Insert
+            // 以"最后写入"身份覆盖压缩后状态（墓碑清除过的行复活且指向旧
+            // offset）。改为：删除失败 → 墓碑改名（`.obsolete` 后缀退出
+            // discover 的 `.journal` 匹配集，重启不复活）；改名也失败
+            // （Windows 句柄未释放）→ error 留痕供运维介入，绝不静默。
+            if let Err(e) = std::fs::remove_file(&path) {
+                let file_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("region");
+                let tombstone = path.with_file_name(format!("{file_name}.obsolete"));
+                match std::fs::rename(&path, &tombstone) {
+                    Ok(()) => tracing::warn!(
+                        path = %path.display(),
+                        tombstone = %tombstone.display(),
+                        error = %e,
+                        "region 文件删除失败，已墓碑改名退出发现集（重启不复活旧数据）"
+                    ),
+                    Err(e2) => tracing::error!(
+                        path = %path.display(),
+                        error = %e,
+                        rename_error = %e2,
+                        "region 文件删除与墓碑改名均失败：该文件重启时将被重新发现并重放（数据复活风险），需人工清理"
+                    ),
+                }
+            }
         }
     }
 }
