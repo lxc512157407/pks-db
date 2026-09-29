@@ -59,9 +59,9 @@ impl Sm4Cipher {
         const GCM_MAX_NONCE_USES: u64 = 1u64 << 32;
         let count = self.gcm_nonce_count.fetch_add(1, Ordering::Relaxed);
         if count >= GCM_MAX_NONCE_USES {
-            return Err(PksError::ValidationError(format!(
-                "GCM 密钥 nonce 使用次数 {} 超过 NIST SP 800-38D 上限 2^32（birthday bound），请更换密钥",
-                count
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "GCM nonce use count {0} exceeded NIST SP 800-38D limit 2^32 (birthday bound); rotate the key",
+                &[&count.to_string()],
             )));
         }
         Ok(())

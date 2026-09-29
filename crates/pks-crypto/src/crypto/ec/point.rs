@@ -67,35 +67,43 @@ impl EcPoint {
     pub fn from_uncompressed_bytes(bytes: &[u8], p: U256) -> crate::error::PksResult<Self> {
         use crate::error::PksError;
         if bytes.len() != 65 {
-            return Err(PksError::ValidationError(format!(
-                "EcPoint 未压缩编码必须 65 字节，实际 {}",
-                bytes.len()
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "EcPoint uncompressed encoding must be 65 bytes, got {0}",
+                &[&bytes.len().to_string()],
             )));
         }
         // bytes.len() == 65 已校验；使用 get 双保险
         let first_byte = *bytes.first().ok_or_else(|| {
-            PksError::ValidationError("EcPoint 编码为空".into())
+            PksError::ValidationError(pks_common::i18n::msg("EcPoint encoding empty", &[]))
         })?;
         if first_byte != 0x04 {
-            return Err(PksError::ValidationError(
-                "EcPoint 未压缩编码必须以 0x04 开头".into(),
-            ));
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "EcPoint uncompressed encoding must start with 0x04",
+                &[],
+            )));
         }
         let x = U256::from_bytes_be(
             bytes.get(1..33).ok_or_else(|| {
-                PksError::ValidationError("EcPoint x 坐标截断".into())
+                PksError::ValidationError(pks_common::i18n::msg(
+                    "EcPoint x coordinate truncated",
+                    &[],
+                ))
             })?,
         )?;
         let y = U256::from_bytes_be(
             bytes.get(33..65).ok_or_else(|| {
-                PksError::ValidationError("EcPoint y 坐标截断".into())
+                PksError::ValidationError(pks_common::i18n::msg(
+                    "EcPoint y coordinate truncated",
+                    &[],
+                ))
             })?,
         )?;
         // Fp 元素要求 v < p
         if !x.lt(&p) || !y.lt(&p) {
-            return Err(PksError::ValidationError(
-                "EcPoint 坐标超出素数域范围".into(),
-            ));
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "EcPoint coordinate out of prime-field range",
+                &[],
+            )));
         }
         Ok(EcPoint::new(Fp::new(x, p), Fp::new(y, p)))
     }

@@ -50,19 +50,21 @@ pub fn fill_random(buf: &mut [u8]) -> PksResult<()> {
     // 修复：按平台给出准确的失败源，帮助运维定位真实故障。
     #[cfg(target_os = "windows")]
     {
-        Err(PksError::Internal(
-            "fill_random: Windows 系统随机源 BCryptGenRandom 失败。\
-             密码学操作需要安全随机源，无法降级到伪随机数生成器。"
-                .to_string(),
-        ))
+        Err(PksError::Internal(pks_common::i18n::msg(
+            "fill_random: Windows system random source BCryptGenRandom failed. \
+             Cryptographic operations require a secure random source; \
+             no fallback to a pseudo-random generator.",
+            &[],
+        )))
     }
     #[cfg(not(target_os = "windows"))]
     {
-        Err(PksError::Internal(
-            "fill_random: Unix 系统随机源 /dev/urandom 读取失败。\
-             密码学操作需要安全随机源，无法降级到伪随机数生成器。"
-                .to_string(),
-        ))
+        Err(PksError::Internal(pks_common::i18n::msg(
+            "fill_random: Unix system random source /dev/urandom read failed. \
+             Cryptographic operations require a secure random source; \
+             no fallback to a pseudo-random generator.",
+            &[],
+        )))
     }
 }
 

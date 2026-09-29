@@ -220,7 +220,7 @@ pub fn cp_abe_encrypt(
 ) -> PksResult<(Vec<u8>, CpAbeCiphertext)> {
     if policy.is_empty() {
         return Err(PksError::InvalidOperation(
-            "CP-ABE 加密：策略属性集不能为空".into(),
+            pks_common::i18n::msg("CP-ABE encryption: policy attribute set must not be empty", &[]),
         ));
     }
     let curve = Sm9Curve::params();
@@ -297,9 +297,9 @@ pub fn cp_abe_decrypt(
     // 1. 检查用户属性集满足策略（AND 门：全部策略属性必须存在）
     for policy_attr in &ciphertext.policy {
         if !user_key.attributes.contains(policy_attr) {
-            return Err(PksError::CryptoError(format!(
-                "CP-ABE 解密失败：用户缺少策略属性 '{}'",
-                policy_attr
+            return Err(PksError::CryptoError(pks_common::i18n::msg(
+                "CP-ABE decryption failed: user lacks policy attribute '{0}'",
+                &[policy_attr],
             )));
         }
     }
@@ -315,7 +315,7 @@ pub fn cp_abe_decrypt(
         .find(|(a, _)| a == first_policy)
         .map(|(_, pt)| pt)
         .ok_or_else(|| {
-            PksError::CryptoError("CP-ABE 解密：内部错误——用户密钥缺少策略属性份".into())
+            PksError::CryptoError(pks_common::i18n::msg("CP-ABE decryption: internal error — user key lacks policy attribute share", &[]))
         })?;
 
     // 找密文中对应 C_{p_1}
@@ -324,19 +324,19 @@ pub fn cp_abe_decrypt(
         .iter()
         .find(|(a, _)| a == first_policy)
         .map(|(_, pt)| pt)
-        .ok_or_else(|| PksError::CryptoError("CP-ABE 解密：内部错误——密文缺少策略属性份".into()))?;
+        .ok_or_else(|| PksError::CryptoError(pks_common::i18n::msg("CP-ABE decryption: internal error — ciphertext lacks policy attribute share", &[])))?;
 
     // 3. 配对计算（🟠-4：攻击者可控的密文点必须先验证 on-curve）
     // e(D_{p_1}, C_{p_1}) = e([(α+r)·H1⁻¹]·P1, [s·H1]·P2) = e(P1,P2)^(s(α+r))
     // c_attr 和 c0 来自密文，攻击者可构造任意 G2 点喂入 pairing
     if !super::g2::ec2_is_on_curve(c_attr, &curve) {
         return Err(PksError::CryptoError(
-            "CP-ABE 解密失败：C_{p_1} 不是 SM9 G2 曲线上的有效点".into(),
+            pks_common::i18n::msg("CP-ABE decryption failed: C_{p_1} is not a valid SM9 G2 curve point", &[]),
         ));
     }
     if !super::g2::ec2_is_on_curve(&ciphertext.c0, &curve) {
         return Err(PksError::CryptoError(
-            "CP-ABE 解密失败：C_0 不是 SM9 G2 曲线上的有效点".into(),
+            pks_common::i18n::msg("CP-ABE decryption failed: C_0 is not a valid SM9 G2 curve point", &[]),
         ));
     }
     let num = sm9_pairing(d_attr, c_attr, &curve);
@@ -364,14 +364,14 @@ pub fn cp_abe_decrypt(
             // 🟠-4：c_j 来自密文（攻击者可控），配对前验证 on-curve
             if !super::g2::ec2_is_on_curve(c_j, &curve) {
                 return Err(PksError::CryptoError(
-                    "CP-ABE 解密失败：C_{p_j} 不是 SM9 G2 曲线上的有效点".into(),
+                    pks_common::i18n::msg("CP-ABE decryption failed: C_{p_j} is not a valid SM9 G2 curve point", &[]),
                 ));
             }
             let num_j = sm9_pairing(d_j, c_j, &curve);
             let ratio_j = num_j.mul(&den_inv);
             if ratio_j != gt_blinder {
                 return Err(PksError::CryptoError(
-                    "CP-ABE 解密失败：属性配对验证不一致，密文或密钥损坏".into(),
+                    pks_common::i18n::msg("CP-ABE decryption failed: attribute pairing verification inconsistent; ciphertext or key corrupt", &[]),
                 ));
             }
         }

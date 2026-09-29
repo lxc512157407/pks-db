@@ -43,10 +43,10 @@ impl Sm2Signature {
         // from_public_key_bytes（SPKI 导入）设 private_key=U256::ZERO；
         // d=0 时 s = k mod n 直接泄漏 nonce k（两个方程两个未知数 d,k → 私钥恢复）。
         if keypair.private_key.is_zero() {
-            return Err(crate::error::PksError::CryptoError(
-                "SM2 签名失败：密钥对不含有效私钥（SPKI 导入的 public-only keypair 不可签名）"
-                    .into(),
-            ));
+            return Err(crate::error::PksError::CryptoError(pks_common::i18n::msg(
+                "SM2 signing failed: keypair has no private key (public-only keypair from SPKI cannot sign)",
+                &[],
+            )));
         }
 
         let curve = Sm2Curve::params();
@@ -88,9 +88,10 @@ impl Sm2Signature {
             }
         }
 
-        Err(crate::error::PksError::CryptoError(
-            "SM2 签名失败：连续 16 次 k 均不合法（概率 ≈ 2^-4096，疑似 RNG 故障)".into(),
-        ))
+        Err(crate::error::PksError::CryptoError(pks_common::i18n::msg(
+            "SM2 signing failed: 16 consecutive invalid k (probability ≈ 2^-4096, suspected RNG failure)",
+            &[],
+        )))
     }
 
     /// 用指定的随机数 k 进行签名（确定性签名，仅供 KAT 测试）
@@ -134,9 +135,10 @@ impl Sm2Signature {
             &g,
         )
         .ok_or_else(|| {
-            crate::error::PksError::CryptoError(
-                "确定性签名 k 不合法（k=0 / k≥n / r=0 / r+d=0 / s=0）".into(),
-            )
+            crate::error::PksError::CryptoError(pks_common::i18n::msg(
+                "deterministic signing k invalid (k=0 / k≥n / r=0 / r+d=0 / s=0)",
+                &[],
+            ))
         })?;
         Ok(Self { r, s })
     }

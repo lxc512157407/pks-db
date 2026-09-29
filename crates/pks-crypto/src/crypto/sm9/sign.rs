@@ -139,9 +139,9 @@ impl Sm9Signature {
     /// 用 SM9 曲线（G1）参数还原点，并校验点在曲线上，防注入非法点导致验签异常。
     pub fn from_bytes(bytes: &[u8]) -> PksResult<Self> {
         if bytes.len() != 97 {
-            return Err(PksError::ValidationError(format!(
-                "Sm9Signature 编码必须 97 字节，实际 {}",
-                bytes.len()
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "Sm9Signature encoding must be 97 bytes, got {0}",
+                &[&bytes.len().to_string()],
             )));
         }
         let h = U256::from_bytes_be(&bytes[..32])?;
@@ -166,9 +166,10 @@ impl Sm9Signature {
     /// 5. S = [l] · dB
     pub fn sign(user_key: &Sm9UserKey, message: &[u8]) -> PksResult<Self> {
         if !super::pairing::sm9_pairing_available() {
-            return Err(PksError::InvalidOperation(
-                "SM9 签名需要标准 G1×G2 非退化配对，当前构建未实现 G2/Fp2 点模型".into(),
-            ));
+            return Err(PksError::InvalidOperation(pks_common::i18n::msg(
+                "SM9 signing requires standard G1×G2 non-degenerate pairing; G2/Fp2 point model not implemented in this build",
+                &[],
+            )));
         }
         let curve = Sm9Curve::params();
 
@@ -216,9 +217,10 @@ impl Sm9Signature {
 
             return Ok(Self { h, s });
         }
-        Err(PksError::CryptoError(
-            "SM9 签名随机数生成失败（超过最大重试次数）".into(),
-        ))
+        Err(PksError::CryptoError(pks_common::i18n::msg(
+            "SM9 signing random generation failed (max retries exceeded)",
+            &[],
+        )))
     }
 
     /// 验签（GM/T 0044 标准算法）

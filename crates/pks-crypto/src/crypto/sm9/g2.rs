@@ -90,15 +90,16 @@ impl EcPoint2 {
     pub fn from_uncompressed_bytes(bytes: &[u8]) -> crate::error::PksResult<Self> {
         use crate::error::PksError;
         if bytes.len() != 129 {
-            return Err(PksError::ValidationError(format!(
-                "EcPoint2 未压缩编码必须 129 字节，实际 {}",
-                bytes.len()
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "EcPoint2 uncompressed encoding must be 129 bytes, got {0}",
+                &[&bytes.len().to_string()],
             )));
         }
         if bytes[0] != 0x04 {
-            return Err(PksError::ValidationError(
-                "EcPoint2 未压缩编码必须以 0x04 开头".into(),
-            ));
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "EcPoint2 uncompressed encoding must start with 0x04",
+                &[],
+            )));
         }
         let curve = Sm9Curve::params();
         let xa = U256::from_bytes_be(&bytes[1..33])?;
@@ -107,18 +108,20 @@ impl EcPoint2 {
         let yb = U256::from_bytes_be(&bytes[97..129])?;
         // Fp 元素要求 v < p
         if !xa.lt(&curve.p) || !xb.lt(&curve.p) || !ya.lt(&curve.p) || !yb.lt(&curve.p) {
-            return Err(PksError::ValidationError(
-                "EcPoint2 坐标超出素数域范围".into(),
-            ));
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "EcPoint2 coordinate out of prime-field range",
+                &[],
+            )));
         }
         let point = EcPoint2::new(
             Fp2::new(Fp::new(xa, curve.p), Fp::new(xb, curve.p)),
             Fp2::new(Fp::new(ya, curve.p), Fp::new(yb, curve.p)),
         );
         if !ec2_is_on_curve(&point, &curve) {
-            return Err(PksError::ValidationError(
-                "EcPoint2 还原的点不在 SM9 扭转曲线上".into(),
-            ));
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "EcPoint2 reconstructed point not on SM9 twisted curve",
+                &[],
+            )));
         }
         Ok(point)
     }

@@ -67,7 +67,7 @@ pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>>
         return Ok(result);
     }
     Err(crate::error::PksError::CryptoError(
-        "SM2 加密随机数生成失败（超过最大重试次数）".into(),
+        pks_common::i18n::msg("SM2 encryption random generation failed (max retries exceeded)", &[]),
     ))
 }
 
@@ -75,12 +75,12 @@ pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>>
 pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> PksResult<Vec<u8>> {
     if ciphertext.len() < 65 + 32 {
         return Err(crate::error::PksError::CryptoError(
-            "SM2 密文长度不足（最小 97 字节）".into(),
+            pks_common::i18n::msg("SM2 ciphertext too short (minimum 97 bytes)", &[]),
         ));
     }
     if ciphertext[0] != 0x04 {
         return Err(crate::error::PksError::CryptoError(
-            "SM2 密文格式错误：首字节应为 0x04".into(),
+            pks_common::i18n::msg("SM2 ciphertext malformed: first byte must be 0x04", &[]),
         ));
     }
 
@@ -106,7 +106,7 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> PksResult<Vec<u8>
     // 故需额外显式拒绝无穷远点（双重检查）。
     if c1.is_infinity() || !curve.is_on_curve(&c1) {
         return Err(crate::error::PksError::CryptoError(
-            "SM2 解密失败：C1 不是曲线上的有效点（invalid-curve 防御）".into(),
+            pks_common::i18n::msg("SM2 decryption failed: C1 is not a valid curve point (invalid-curve defense)", &[]),
         ));
     }
 
@@ -140,7 +140,7 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> PksResult<Vec<u8>
         Ok(plaintext)
     } else {
         Err(crate::error::PksError::CryptoError(
-            "SM2 解密失败：C3 哈希验证不通过".into(),
+            pks_common::i18n::msg("SM2 decryption failed: C3 hash verification failed", &[]),
         ))
     }
 }
@@ -157,7 +157,7 @@ pub fn sm2_ecdh(keypair: &Sm2KeyPair, peer_public: &EcPoint) -> PksResult<[u8; 3
     let curve = Sm2Curve::params();
     if peer_public.is_infinity() || !curve.is_on_curve(peer_public) {
         return Err(crate::error::PksError::CryptoError(
-            "SM2 ECDH 失败：对端公钥不是曲线上的有效点（invalid-curve 防御）".into(),
+            pks_common::i18n::msg("SM2 ECDH failed: peer public key is not a valid curve point (invalid-curve defense)", &[]),
         ));
     }
     // d 是秘密长期私钥，走常量时间 Montgomery ladder，CRYPTO-001 修复

@@ -95,7 +95,7 @@ impl Sm2KeyPair {
         let d = U256::from_bytes_be(bytes)?;
         if d.is_zero() || !d.lt(&curve.n) {
             return Err(PksError::ValidationError(
-                "SM2 私钥不在有效范围 [1, n-1]".into(),
+                pks_common::i18n::msg("SM2 private key not in valid range [1, n-1]", &[]),
             ));
         }
         // dG：d 是秘密私钥，固定基 G，走常量时间 8-bit comb 表，CRYPTO-001 修复
@@ -136,9 +136,9 @@ impl Sm2KeyPair {
     /// SPKI 导入时使用，返回的 `Sm2KeyPair` 不包含有效私钥。
     pub fn from_public_key_bytes(pub_bytes: &[u8]) -> PksResult<Self> {
         if pub_bytes.len() != 65 || pub_bytes[0] != 0x04 {
-            return Err(PksError::ValidationError(format!(
-                "SM2 公钥必须为 65 字节非压缩格式（首字节 0x04），实际 {} 字节",
-                pub_bytes.len()
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "SM2 public key must be 65-byte uncompressed (first byte 0x04), got {0} bytes",
+                &[&pub_bytes.len().to_string()]
             )));
         }
         let curve = Sm2Curve::params();
@@ -296,7 +296,7 @@ impl Sm2KeyPair {
         // 若 d=0，s = (1+0)⁻¹·(k+r·0) = k mod n，直接泄漏 nonce k。
         if self.private_key.is_zero() {
             return Err(crate::error::PksError::CryptoError(
-                "SM2 批量签名失败：密钥对不含有效私钥（public-only keypair 不可签名）".into(),
+                pks_common::i18n::msg("SM2 batch signing failed: keypair has no private key (public-only keypair cannot sign)", &[]),
             ));
         }
         let curve = Sm2Curve::params();

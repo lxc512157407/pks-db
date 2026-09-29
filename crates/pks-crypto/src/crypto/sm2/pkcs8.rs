@@ -35,10 +35,9 @@ pub fn import_pkcs8_pem(pem_str: &str) -> PksResult<Sm2KeyPair> {
     let pem_data = pem::parse(pem_str)
         .map_err(|e| PksError::ValidationError(format!("PEM parse failed: {}", e)))?;
     if pem_data.tag() != PEM_LABEL {
-        return Err(PksError::ValidationError(format!(
-            "期望 PEM 标签 '{}'，实际 '{}'",
-            PEM_LABEL,
-            pem_data.tag()
+        return Err(PksError::ValidationError(pks_common::i18n::msg(
+            "expected PEM label '{0}', got '{1}'",
+            &[PEM_LABEL, pem_data.tag()],
         )));
     }
     let priv_bytes = decode_private_key_info(pem_data.contents())?;
@@ -124,9 +123,9 @@ fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
     let (algo_end, oid_tlv) = parse_algorithm_identifier(pki_inner, pos)
         .ok_or_else(|| PksError::ValidationError("PKCS#8: AlgorithmIdentifier parse failed".into()))?;
     if oid_tlv != SM2_OID_DER {
-        return Err(PksError::ValidationError(format!(
-            "PKCS#8: 算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {:02X?}）",
-            oid_tlv
+        return Err(PksError::ValidationError(pks_common::i18n::msg(
+            "PKCS#8: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0:02X?})",
+            &[format!("{:02X?}", oid_tlv)],
         )));
     }
 
@@ -150,9 +149,9 @@ fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
     })?;
 
     if priv_raw.len() != 32 {
-        return Err(PksError::ValidationError(format!(
-            "SM2 私钥必须 32 字节，实际 {}",
-            priv_raw.len()
+        return Err(PksError::ValidationError(pks_common::i18n::msg(
+            "SM2 private key must be 32 bytes, got {0}",
+            &[&priv_raw.len().to_string()],
         )));
     }
 

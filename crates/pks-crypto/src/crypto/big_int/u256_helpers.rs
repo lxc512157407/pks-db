@@ -26,7 +26,7 @@ impl U256 {
                 .get(range)
                 .and_then(|s| s.try_into().ok())
                 .map(u64::from_be_bytes)
-                .ok_or_else(|| PksError::ValidationError("U256: 定长切片构造失败".into()))
+                .ok_or_else(|| PksError::ValidationError(pks_common::i18n::msg("U256: fixed-size slice construction failed", &[])))
         };
         Ok(Self {
             words: [

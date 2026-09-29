@@ -51,7 +51,7 @@ pub fn sm9_wrap(
 ) -> PksResult<(Vec<u8>, Vec<u8>)> {
     if !super::pairing::sm9_pairing_available() {
         return Err(PksError::InvalidOperation(
-            "SM9 密钥封装需要标准 G1×G2 非退化配对，当前构建未实现 G2/Fp2 点模型".into(),
+            pks_common::i18n::msg("SM9 key encapsulation requires standard G1×G2 non-degenerate pairing; G2/Fp2 point model not implemented in this build", &[]),
         ));
     }
     let curve = Sm9Curve::params();
@@ -69,7 +69,7 @@ pub(crate) fn sm9_wrap_with_g_precomp(
 ) -> PksResult<(Vec<u8>, Vec<u8>)> {
     if !super::pairing::sm9_pairing_available() {
         return Err(PksError::InvalidOperation(
-            "SM9 密钥封装需要标准 G1×G2 非退化配对，当前构建未实现 G2/Fp2 点模型".into(),
+            pks_common::i18n::msg("SM9 key encapsulation requires standard G1×G2 non-degenerate pairing; G2/Fp2 point model not implemented in this build", &[]),
         ));
     }
     let curve = Sm9Curve::params();
@@ -251,7 +251,7 @@ fn sm9_wrap_with_g(
         return Ok((key, encapsulation));
     }
     Err(PksError::CryptoError(
-        "SM9 密钥封装随机数生成失败（超过最大重试次数）".into(),
+        pks_common::i18n::msg("SM9 key encapsulation random generation failed (max retries exceeded)", &[]),
     ))
 }
 
@@ -269,12 +269,12 @@ pub fn sm9_unwrap(
 ) -> PksResult<Vec<u8>> {
     if !super::pairing::sm9_pairing_available() {
         return Err(PksError::InvalidOperation(
-            "SM9 密钥解封需要标准 G1×G2 非退化配对，当前构建未实现 G2/Fp2 点模型".into(),
+            pks_common::i18n::msg("SM9 key decapsulation requires standard G1×G2 non-degenerate pairing; G2/Fp2 point model not implemented in this build", &[]),
         ));
     }
     if encapsulation.len() != 65 || encapsulation[0] != 0x04 {
         return Err(PksError::CryptoError(
-            "SM9 封装数据格式错误：长度应为 65 字节且首字节为 0x04".into(),
+            pks_common::i18n::msg("SM9 wrapped data malformed: must be 65 bytes with first byte 0x04", &[]),
         ));
     }
 
@@ -288,7 +288,7 @@ pub fn sm9_unwrap(
     // 反证：❌ pairing 内部不做点验证，对任意 G1/G2 点都执行 Miller loop。
     if r_point.is_infinity() || !crate::crypto::ec::is_on_curve_sm9_g1(&r_point, &curve) {
         return Err(PksError::CryptoError(
-            "SM9 解封失败：R 不是 SM9 G1 曲线上的有效点（invalid-curve 防御）".into(),
+            pks_common::i18n::msg("SM9 decapsulation failed: R is not a valid SM9 G1 curve point (invalid-curve defense)", &[]),
         ));
     }
 

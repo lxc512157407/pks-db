@@ -181,15 +181,15 @@ pub(crate) fn validate_gcm_lengths(aad: &[u8], data: &[u8]) -> PksResult<()> {
     let data_bits = gcm_bit_len(data.len())?;
     // 🟠-6 修复：单消息长度上限（NIST SP 800-38D），防止 counter 回绕致 keystream 重用
     if data_bits > GCM_MAX_MESSAGE_BITS {
-        return Err(PksError::ValidationError(format!(
-            "GCM 明文长度 {} bits 超过 NIST SP 800-38D 上限 {} bits",
-            data_bits, GCM_MAX_MESSAGE_BITS
+        return Err(PksError::ValidationError(pks_common::i18n::msg(
+            "GCM plaintext length {0} bits exceeds NIST SP 800-38D limit {1} bits",
+            &[&data_bits.to_string(), &GCM_MAX_MESSAGE_BITS.to_string()],
         )));
     }
     if aad_bits > GCM_MAX_MESSAGE_BITS {
-        return Err(PksError::ValidationError(format!(
-            "GCM AAD 长度 {} bits 超过 NIST SP 800-38D 上限 {} bits",
-            aad_bits, GCM_MAX_MESSAGE_BITS
+        return Err(PksError::ValidationError(pks_common::i18n::msg(
+            "GCM AAD length {0} bits exceeds NIST SP 800-38D limit {1} bits",
+            &[&aad_bits.to_string(), &GCM_MAX_MESSAGE_BITS.to_string()],
         )));
     }
     Ok(())

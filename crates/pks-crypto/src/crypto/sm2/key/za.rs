@@ -51,10 +51,9 @@ pub fn compute_za(public_key: &EcPoint, id: &[u8]) -> PksResult<[u8; 32]> {
         .checked_mul(8)
         .ok_or_else(|| PksError::ValidationError("ID length overflow".into()))?;
     if id_bits > u16::MAX as usize {
-        return Err(PksError::ValidationError(format!(
-            "ID 长度 {} 超过 SM2 上限 {} 字节",
-            id.len(),
-            8191
+        return Err(PksError::ValidationError(pks_common::i18n::msg(
+            "ID length {0} exceeds SM2 limit {1} bytes",
+            &[&id.len().to_string(), "8191"],
         )));
     }
     let entl = (id_bits as u16).to_be_bytes();

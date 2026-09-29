@@ -41,9 +41,10 @@ pub fn kdf(key_material: &[u8], out_len: usize) -> PksResult<Vec<u8>> {
         // 虽信息泄露量小（1-2 bit），但合规场景（密评/等保）可能被审计标记，
         // 符合"错误消息应最小化信息泄露"的防御原则。
         if hash.iter().all(|&b| b == 0) {
-            return Err(PksError::CryptoError(
-                "KDF 派生失败：输出块无效（密钥材料可能无效或退化）".into(),
-            ));
+            return Err(PksError::CryptoError(pks_common::i18n::msg(
+                "KDF derivation failed: invalid output block (key material may be invalid or degenerate)",
+                &[],
+            )));
         }
 
         result.extend_from_slice(&hash);

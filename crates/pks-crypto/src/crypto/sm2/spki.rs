@@ -38,10 +38,9 @@ pub fn import_spki_pem(pem_str: &str) -> PksResult<Sm2KeyPair> {
     let pem_data = pem::parse(pem_str)
         .map_err(|e| PksError::ValidationError(format!("PEM parse failed: {}", e)))?;
     if pem_data.tag() != SPKI_PEM_LABEL {
-        return Err(PksError::ValidationError(format!(
-            "期望 PEM 标签 '{}'，实际 '{}'",
-            SPKI_PEM_LABEL,
-            pem_data.tag()
+        return Err(PksError::ValidationError(pks_common::i18n::msg(
+            "expected PEM label '{0}', got '{1}'",
+            &[SPKI_PEM_LABEL, pem_data.tag()],
         )));
     }
     decode_spki_der(pem_data.contents())
@@ -88,16 +87,16 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
     let (algo_end, oid_tlv) = parse_algorithm_identifier(spki_inner, 0)
         .ok_or_else(|| PksError::ValidationError("SPKI: AlgorithmIdentifier parse failed".into()))?;
     if oid_tlv != SM2_OID_DER {
-        return Err(PksError::ValidationError(format!(
-            "SPKI: 算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {:02X?}）",
-            oid_tlv
+        return Err(PksError::ValidationError(pks_common::i18n::msg(
+            "SPKI: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0:02X?})",
+            &[format!("{:02X?}", oid_tlv)],
         )));
     }
 
     // 提取 BIT STRING：跳过 tag(0x03) + length + unused_bits(0x00)
     if algo_end + 3 >= spki_inner.len() || spki_inner[algo_end] != 0x03 {
         return Err(PksError::ValidationError(
-            "SPKI: BIT STRING 标签缺失".into(),
+            pks_common::i18n::msg("SPKI: BIT STRING tag missing", &[]),
         ));
     }
     let (bitstring_len, len_bytes) = decode_der_length(&spki_inner[algo_end + 1..])
@@ -105,7 +104,7 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
     // BIT STRING: unused_bits(1) + data
     if bitstring_len < 1 {
         return Err(PksError::ValidationError(
-            "SPKI: BIT STRING 数据为空".into(),
+            pks_common::i18n::msg("SPKI: BIT STRING data empty", &[]),
         ));
     }
     let data_start = algo_end + 1 + len_bytes + 1; // 跳过 tag + length + unused_bits
@@ -113,17 +112,16 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
     let data_end = data_start + data_len;
     if data_end > spki_inner.len() {
         return Err(PksError::ValidationError(
-            "SPKI: BIT STRING 数据越界".into(),
+            pks_common::i18n::msg("SPKI: BIT STRING data out of bounds", &[]),
         ));
     }
     let pub_data = &spki_inner[data_start..data_end];
 
     // 期望 65 字节非压缩格式 (04 || x || y)
     if pub_data.len() != 65 || pub_data[0] != 0x04 {
-        return Err(PksError::ValidationError(format!(
-            "SM2 SPKI 公钥必须为 65 字节非压缩格式（首字节 0x04），实际 {} 字节，首字节 0x{:02x}",
-            pub_data.len(),
-            pub_data[0]
+        return Err(PksError::ValidationError(pks_common::i18n::msg(
+            "SM2 SPKI public key must be 65-byte uncompressed (first byte 0x04), got {0} bytes, first byte 0x{1:02x}",
+            &[&pub_data.len().to_string(), &format!("0x{:02x}", pub_data[0])],
         )));
     }
 

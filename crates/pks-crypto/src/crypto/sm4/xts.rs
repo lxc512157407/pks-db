@@ -84,7 +84,7 @@ impl Sm4Xts {
         k2.copy_from_slice(&key[16..]);
         if k1 == k2 {
             return Err(PksError::ValidationError(
-                "SM4-XTS: key1 和 key2 必须不同（相同密钥退化为 ECB 级安全性）".into(),
+                pks_common::i18n::msg("SM4-XTS: key1 and key2 must differ (identical keys degrade to ECB-level security)", &[]),
             ));
         }
         Ok(Sm4Xts {

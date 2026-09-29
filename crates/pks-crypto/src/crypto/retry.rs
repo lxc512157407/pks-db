@@ -41,8 +41,8 @@ where
             Err(Some(e)) => return Err(e),
         }
     }
-    Err(PksError::CryptoError(format!(
-        "{} 随机数生成失败（超过最大重试次数 {}）",
-        ctx, max_retries
+    Err(PksError::CryptoError(pks_common::i18n::msg(
+        "{0} random generation failed (exceeded max retries {1})",
+        &[&ctx, &max_retries.to_string()],
     )))
 }
