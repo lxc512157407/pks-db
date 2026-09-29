@@ -1590,7 +1590,7 @@ debug = "line-tables-only"
 # plan34 🟠-5 收口（2026-08-27）：lints 上收 [workspace.lints]——26 成员 crate
 # 经 `lints.workspace = true` 继承，cognitive_complexity=deny 不再只辖根包。
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("failpoints"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("failpoints"))', 'cfg(fuzzing)'] }
 # BATCH-12：TypedColumn::len 重复 match 分支（Vector/List/Struct 各写两遍）编译通过
 # 数轮无人察觉——该 lint 恰好抓这类复制粘贴残留。warn 摸底（同 unwrap_used 策略）。
 unreachable_patterns = "warn"

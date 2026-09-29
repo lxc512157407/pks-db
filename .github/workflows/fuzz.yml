@@ -99,7 +99,12 @@ jobs:
           - persist_codec_fuzz
           - pgwire_frame_fuzz
           - rbac_authz_fuzz
+          - resp_parser_fuzz
           - secure_record_fuzz
+          - sm2_verify_fuzz
+          - sm3_hash_fuzz
+          - sm4_roundtrip_fuzz
+          - field_arith_fuzz
           - sm9_key_fuzz
           - spatial_pksr_fuzz
           - sql_parse_fuzz
@@ -221,7 +226,12 @@ jobs:
           - persist_codec_fuzz
           - pgwire_frame_fuzz
           - rbac_authz_fuzz
+          - resp_parser_fuzz
           - secure_record_fuzz
+          - sm2_verify_fuzz
+          - sm3_hash_fuzz
+          - sm4_roundtrip_fuzz
+          - field_arith_fuzz
           - sm9_key_fuzz
           - spatial_pksr_fuzz
           - sql_parse_fuzz

@@ -43,6 +43,9 @@ pks-executor = { path = "../crates/pks-executor" }
 # plan41 测试体系补齐：PAX v5 参考读取器（冻结格式可执行规格）对畸形/截断输入的
 # 鲁棒性 fuzz——任意字节喂入解码路径必须永不 panic / OOB 读 / 死循环。
 pks-format = { path = "../crates/pks-format" }
+# 2026-09-29 测试体系完善：RESP2 协议解析器 fuzz（resp_parser_fuzz）——不可信
+# 网络输入经 feed_bytes（cfg(fuzzing) 专用入口）驱动同步解析核心 parse_command。
+pks-resp = { path = "../crates/pks-resp" }
 
 [[bin]]
 name = "pax_reader_fuzz"
@@ -299,5 +302,39 @@ doc = false
 [[bin]]
 name = "mcp_batch_fuzz"
 path = "fuzz_targets/mcp_batch_fuzz.rs"
+test = false
+doc = false
+
+# plan41 测试体系补全（2026-09-29）：国密原语 fuzz 落地——
+# SM3/SM4/SM2 此前在 fuzz.yml 规划过（sm3_hash/sm4_roundtrip/sm2_verify 曾因
+# target 不存在被摘掉），属密码学 crate 最高价值 fuzz 面；field_arith 覆盖
+# Fp 域运算纯 Rust 路径（BMI2/ADX runner 上经运行时分发走优化路径）。
+[[bin]]
+name = "sm3_hash_fuzz"
+path = "fuzz_targets/sm3_hash_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "sm4_roundtrip_fuzz"
+path = "fuzz_targets/sm4_roundtrip_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "sm2_verify_fuzz"
+path = "fuzz_targets/sm2_verify_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "field_arith_fuzz"
+path = "fuzz_targets/field_arith_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "resp_parser_fuzz"
+path = "fuzz_targets/resp_parser_fuzz.rs"
 test = false
 doc = false

@@ -6153,6 +6153,7 @@ dependencies = [
  "pks-mcp",
  "pks-pgwire",
  "pks-protocol",
+ "pks-resp",
  "pks-spatial",
  "pks-sql-compat",
  "pks-storage",

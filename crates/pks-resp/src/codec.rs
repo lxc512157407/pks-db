@@ -191,6 +191,18 @@ impl RespReadBuf {
         Self { buf: Vec::with_capacity(8 * 1024), pos: 0 }
     }
 
+    /// 直接向内部缓冲注入原始字节（fuzz / 单元测试专用入口）。
+    ///
+    /// 生产代码只经 `read_commands`（异步 socket 补货）填充缓冲；此方法把
+    /// 同步解析核心（parse_command / take_command）暴露给 cargo-fuzz 与
+    /// crate 内单元测试，对不可信网络输入做畸形/截断/超长鲁棒性验证。
+    /// `cfg(fuzzing)` 由 cargo-fuzz 对整张依赖图设置，生产构建不含此方法。
+    #[cfg(any(test, fuzzing))]
+    #[doc(hidden)]
+    pub fn feed_bytes(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+    }
+
     /// 补货并解析一批命令。返回 Ok(None) = 对端关闭；协议错透传。
     pub async fn read_commands<R: AsyncReadExt + Unpin>(
         &mut self,
@@ -398,6 +410,72 @@ mod tests {
     async fn decode(input: &[u8]) -> Option<Command> {
         let mut r = BufReader::new(input);
         read_command(&mut r).await.unwrap()
+    }
+
+    // ── feed_bytes + take_command 同步路径鲁棒性（resp_parser_fuzz 的常驻回归版）──
+    // fuzz counterpart 见 fuzz/fuzz_targets/resp_parser_fuzz.rs：畸形/截断/超长
+    // 输入下解析器不得 panic、不得死循环。
+
+    /// 确定性伪随机字节（LCG）全量驱动同步解析：262 组畸形输入
+    #[test]
+    fn feed_bytes_malformed_input_never_panics() {
+        let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+        for case in 0..262u64 {
+            let len = (case % 64 + 1) as usize;
+            let mut data = Vec::with_capacity(len);
+            for _ in 0..len {
+                s = s
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                data.push((s >> 33) as u8);
+            }
+            let mut rb = RespReadBuf::new();
+            rb.feed_bytes(&data);
+            let mut guard = 0;
+            while let Some(_cmd) = rb.take_command() {
+                guard += 1;
+                assert!(guard < 10_000, "take_command must terminate");
+            }
+        }
+    }
+
+    /// 定向对抗样本：协议错 / 截断 / 越界长度 / 负长度 / 溢出 / 超长行
+    #[test]
+    fn feed_bytes_adversarial_samples() {
+        let long_inline = vec![b'x'; 70_000];
+        let samples: Vec<&[u8]> = vec![
+            b"*",
+            b"*\r",
+            b"*\r\n",
+            b"*-\r\n",
+            b"*1025\r\n",
+            b"*999999999999999999999\r\n",
+            b"*1\r\n$",
+            b"*1\r\n$\r\n",
+            b"*1\r\n$-1\r\n",
+            b"*1\r\n$-2\r\n",
+            b"*1\r\n$4\r\nPIN",
+            b"*1\r\n$4\r\nPINX",
+            b"*1\r\n$4\r\nPING\r",
+            b"*1\r\n$4\r\nPING\n",
+            b"*1\r\nX4\r\nPING\r\n",
+            b"$5\r\nhello\r\n",
+            b"\r\n\r\n\r\n",
+            b" ",
+            b"*2\r\n$4\r\nPING\r\n",
+            b"*1\r\n$0\r\n\r\n",
+            &[b'*'; 40],
+            &long_inline,
+        ];
+        for s in samples {
+            let mut rb = RespReadBuf::new();
+            rb.feed_bytes(s);
+            let mut guard = 0;
+            while let Some(_cmd) = rb.take_command() {
+                guard += 1;
+                assert!(guard < 10_000, "take_command must terminate");
+            }
+        }
     }
 
     /// Array of Bulk：redis-cli 主路径
