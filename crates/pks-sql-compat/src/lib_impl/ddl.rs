@@ -180,15 +180,18 @@ impl SqlCompatPlugin {
                 }
             }
 
-            // ALTER TABLE - 引擎层零列级改表能力，诚实化报错（#15 修复）。
+            // ALTER TABLE - 兼容翻译层不透传，诚实化报错（#15 修复）。
             // 原先返回 success:true 会误导用户以为已生效。
+            // 2026-09-29 更正消息：内核自 Plan52 起已支持 RENAME TABLE /
+            // RENAME COLUMN / ADD COLUMN（PaxTable 元数据级，经 pks-datafusion
+            // router SQL 路径提供）——本层拒绝是翻译面范围决策，非内核能力缺失。
             Statement::AlterTable { .. } => {
                 let execution_time = start.elapsed().as_micros() as u64;
                 SqlResponse {
                     success: false,
                     rows: vec![],
                     message: Some(
-                        "ALTER TABLE not yet supported: the PKS-DB kernel has no column-level ALTER capability; manage schemas via the DSQP schema API".into(),
+                        "ALTER TABLE not yet supported by the sql-compat translation layer; the kernel itself supports ADD/RENAME COLUMN and RENAME TABLE via the router SQL path (Plan52) — use that path, or rebuild the table for column drop/type change".into(),
                     ),
                     execution_time_us: Some(execution_time),
                 }
