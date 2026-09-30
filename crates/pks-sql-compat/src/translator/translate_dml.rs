@@ -25,8 +25,9 @@ pub(crate) fn translate_insert(
         match user_cols {
             Some(user_cols) if user_cols.len() == row_width => user_cols,
             _ => {
-                return Err(format!(
-                    "INSERT INTO {table_name} 无列清单且无法确定列序（schema 用户列数与 VALUES 不匹配，VALUES {row_width} 列）"
+                return Err(pks_common::i18n::msg(
+                    "INSERT INTO {0} has no column list and the column order cannot be determined (schema user column count does not match VALUES, VALUES has {1} columns)",
+                    &[&table_name, &row_width.to_string()],
                 ));
             }
         }

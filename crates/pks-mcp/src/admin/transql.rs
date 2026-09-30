@@ -23,7 +23,7 @@ pub fn handle_transql_info(server: &McpServer) -> Result<Response<Full<Bytes>>, 
         Err(_) => {
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &super::err("TransQL 引擎锁已中毒"),
+                &super::err(&pks_common::i18n::msg("TransQL engine lock poisoned", &[])),
             ));
         }
     };

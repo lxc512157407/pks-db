@@ -51,7 +51,13 @@ pub async fn serve_http(
                     Some(Arc::new(a))
                 }
                 Err(e) => {
-                    eprintln!("  WARNING: PKS_SM9_MASTER_PUBLIC 解析失败，SM9 认证不可用: {e}");
+                    eprintln!(
+                        "{}",
+                        pks_common::i18n::msg(
+                            "WARNING: PKS_SM9_MASTER_PUBLIC parse failed, SM9 authentication unavailable: {0}",
+                            &[&e.to_string()],
+                        )
+                    );
                     None
                 }
             },
@@ -109,8 +115,9 @@ pub async fn serve_http(
                 ],
                 "1.3" => vec![&tokio_rustls::rustls::version::TLS13],
                 other => {
-                    return Err(format!(
-                        "invalid security.tls_min_version {other:?}: 支持 1.2 / 1.3 / 空串(默认)"
+                    return Err(pks_common::i18n::msg(
+                        "invalid security.tls_min_version {0}: supported values are 1.2 / 1.3 / empty string (default)",
+                        &[&format!("{:?}", other)],
                     )
                     .into());
                 }
@@ -165,7 +172,13 @@ pub async fn serve_http(
                 eprintln!("启动回收：{n} 个孤儿迁移任务（Running → Paused）")
             }
             Ok(_) => {}
-            Err(e) => eprintln!("启动孤儿任务回收失败（不影响启动）: {e}"),
+            Err(e) => eprintln!(
+                "{}",
+                pks_common::i18n::msg(
+                    "failed to reclaim orphan tasks at startup (does not affect startup): {0}",
+                    &[&e.to_string()]
+                )
+            ),
         }
         crate::datafusion::start_scheduler(std::sync::Arc::clone(&server.db));
     }

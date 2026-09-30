@@ -41,8 +41,10 @@ impl ColumnFrame {
                 } else if ok(zm_old) && !ok(zm_new) {
                     (0, 0)
                 } else {
-                    return Err(PaxError::FormatViolation(format!(
-                        "DEC128 帧尾账目双解释均不合法 (zm_new={zm_new}, zm_old={zm_old})——帧损坏")));
+                    return Err(PaxError::FormatViolation(pks_common::i18n::msg(
+                        "DEC128 frame-tail accounting illegal under both interpretations (zm_new={0}, zm_old={1}) - frame corrupted",
+                        &[&zm_new.to_string(), &zm_old.to_string()],
+                    )));
                 };
                 pos += scale_skip;
                 let vbytes = vals_len;
@@ -218,8 +220,10 @@ impl ColumnFrame {
             } else if ok(zm_old) && !ok(zm_new) {
                 (0, 0)
             } else {
-                return Err(PaxError::FormatViolation(format!(
-                    "DEC128 forbp 帧尾账目双解释均不合法 (zm_new={zm_new}, zm_old={zm_old})——帧损坏")));
+                return Err(PaxError::FormatViolation(pks_common::i18n::msg(
+                    "DEC128 forbp frame-tail accounting illegal under both interpretations (zm_new={0}, zm_old={1}) - frame corrupted",
+                    &[&zm_new.to_string(), &zm_old.to_string()],
+                )));
             }
         } else { (0, 0) };
         pos += scale_skip;

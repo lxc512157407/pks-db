@@ -20,9 +20,9 @@ pub fn extract_filters_from_expr(
 ) -> Result<HashMap<String, serde_json::Value>, String> {
     const MAX_EXPR_DEPTH: usize = 100;
     if expr_depth(expr) > MAX_EXPR_DEPTH {
-        return Err(format!(
-            "WHERE 表达式嵌套过深 (>{})，交 DataFusion 处理",
-            MAX_EXPR_DEPTH
+        return Err(pks_common::i18n::msg(
+            "WHERE expression nested too deep (>{0}), falling back to DataFusion",
+            &[&MAX_EXPR_DEPTH.to_string()],
         ));
     }
     let mut filters = HashMap::new();
@@ -84,7 +84,10 @@ pub(crate) fn translate_plain_expr(
             // 非列表达式（常量/一元包裹）返回空串 → 空字段过滤器会被 DSQP 忽略 → 返回全表。
             // 交 DataFusion 处理（正确处理 WHERE 子句）。
             if field.is_empty() {
-                return Err("WHERE 条件左值非列引用，交 DataFusion 处理".into());
+                return Err(pks_common::i18n::msg(
+                    "WHERE left-hand side is not a column reference, falling back to DataFusion",
+                    &[],
+                ));
             }
             let (op_str, value) = extract_binary_op_filter(op, right)?;
 
@@ -108,13 +111,15 @@ pub(crate) fn translate_plain_expr(
                 }
                 // 已有裸值（$eq）再叠加任何条件，或已有对象再叠加 $eq → 交 DataFusion
                 (true, Some(_)) => {
-                    return Err(format!(
-                        "字段 {field} 重复出现 $eq 或 $eq 叠加范围条件，DSQP filter 语法无法合并，交 DataFusion 处理"
+                    return Err(pks_common::i18n::msg(
+                        "field {0} repeats $eq or combines $eq with a range condition, not mergeable in DSQP filter syntax, falling back to DataFusion",
+                        &[&field],
                     ));
                 }
                 (false, Some(serde_json::Value::Object(obj))) if obj.contains_key(&op_str) => {
-                    return Err(format!(
-                        "字段 {field} 重复出现算子 {op_str}，语义依赖求值顺序，交 DataFusion 处理"
+                    return Err(pks_common::i18n::msg(
+                        "field {0} repeats operator {1}, semantics depend on evaluation order, falling back to DataFusion",
+                        &[&field, &op_str],
                     ));
                 }
                 (false, Some(serde_json::Value::Object(_))) => {
@@ -125,8 +130,9 @@ pub(crate) fn translate_plain_expr(
                 }
                 // 已有裸值（$eq）+ 范围条件 → 交 DataFusion（裸值与对象无法并存）
                 (false, Some(_)) => {
-                    return Err(format!(
-                        "字段 {field} 同时出现 $eq 裸值与范围条件，DSQP filter 语法无法合并，交 DataFusion 处理"
+                    return Err(pks_common::i18n::msg(
+                        "field {0} combines a bare $eq value with a range condition, not mergeable in DSQP filter syntax, falling back to DataFusion",
+                        &[&field],
                     ));
                 }
             }
@@ -140,9 +146,10 @@ pub(crate) fn translate_plain_expr(
         // 让上层 translate 失败 → router 兜底到 DataFusion。
         // （此前是 `_ => {}` 静默丢弃，导致这些过滤被忽略、错误返回全表。）
         _ => {
-            return Err(
-                "不支持的 WHERE 表达式（IN/IS NULL/LIKE/函数等），交 DataFusion 处理".into(),
-            );
+            return Err(pks_common::i18n::msg(
+                "unsupported WHERE expression (IN/IS NULL/LIKE/functions, etc.), falling back to DataFusion",
+                &[],
+            ));
         }
     }
     Ok(())

@@ -182,9 +182,10 @@ pub fn sql_data_type_to_field_type(
                 length: size.map(|s| s as usize),
             },
             sqlparser::ast::ArrayElemTypeDef::None => {
-                return Err(
-                    "裸 ARRAY 无元素类型（请写 ARRAY<INT> / INT[] 显式元素类型）".into(),
-                );
+                return Err(pks_common::i18n::msg(
+                    "bare ARRAY has no element type (write ARRAY<INT> / INT[] with an explicit element type)",
+                    &[],
+                ));
             }
         },
         // STRUCT（DuckDB `STRUCT(a INT)` 括号形 / BigQuery `STRUCT<a INT64>` 尖括号形）
@@ -221,15 +222,16 @@ pub fn sql_data_type_to_field_type(
                 format!("VECTOR 维度 '{dim_raw}' 非法（须 1~65535 的整数）")
             })?;
             if dim == 0 {
-                return Err("VECTOR 维度不能为 0".into());
+                return Err(pks_common::i18n::msg("VECTOR dimension cannot be 0", &[]));
             }
             FieldType::Vector { dim }
         }
         // 其余未覆盖 → 显式报错（注释撒谎清扫 2026-09-09：原注释称"兜底 String"，
         // 但实现直接 return Err；错误消息也自相矛盾。行为本身合理，但注释误导维护者）。
         _ => {
-            return Err(format!(
-                "SQL 类型 '{dt}' 暂未映射到 PKS-DB FieldType，请通过 DSQP schema API 指定类型"
+            return Err(pks_common::i18n::msg(
+                "SQL type '{0}' is not yet mapped to a PKS-DB FieldType, specify the type via the DSQP schema API",
+                &[&dt.to_string()],
             ));
         }
     })

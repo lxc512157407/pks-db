@@ -64,8 +64,12 @@ pub fn handle_audit_verify(server: &McpServer) -> Result<Response<Full<Bytes>>, 
             })),
         )),
         Err(msg) => {
-            // 降级模式（storage 未 attach）≠ 链断裂：区分三态防误导
-            let unavailable = msg.contains("未 attach");
+            // 降级模式（storage 未 attach）≠ 链断裂：区分三态防误导。
+            // 判据锚定 executor 侧模板（audit_log/manager_query.rs）双 locale
+            // 形态：zh_CN 下经目录渲染为"审计 storage 未 attach，无法校验"，
+            // En 下为英文模板原文——两个子串都查（凭记忆只写单侧 = 必错）。
+            let unavailable =
+                msg.contains("audit storage not attached") || msg.contains("未 attach");
             if unavailable {
                 Ok(json_response(
                     StatusCode::OK,

@@ -8,5 +8,8 @@ description = "PAX v5 format: from-scratch reference reader (plan46 §7.9 delive
 # 分层定位（写算分离前置约束）：本 crate 只描述盘上字节（plan46 §4.7.3 边界），
 # 计算节点只依赖本 crate 即可读 PAX 文件，不背 PaxBackend 写路径依赖树。
 # 零外部依赖纪律：CRC32/SipHash 等自实现，不引第三方 crate（fuzzing 载体 + 开源发布前置）。
+# 例外（2026-09-30 用户拍板）：pks-common（i18n 错误消息本地化）——workspace
+# 内 path 依赖，i18n::msg 为独立子模块，不引入存储引擎语义。
 
 [dependencies]
+pks-common = { path = "../pks-common" }

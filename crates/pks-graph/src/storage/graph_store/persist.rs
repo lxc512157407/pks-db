@@ -456,7 +456,7 @@ mod coverage_tests {
         std::fs::write(&path, &bad).unwrap();
         let err = match GraphStore::load(&path) {
             Err(e) => e,
-            Ok(_) => panic!("坏 magic 必须拒载"),
+            Ok(_) => panic!("bad magic must be rejected on load"),
         };
         assert!(err.to_string().contains("magic"), "坏 magic 拒载：{err}");
 
@@ -466,7 +466,7 @@ mod coverage_tests {
         std::fs::write(&path, &bad).unwrap();
         let err = match GraphStore::load(&path) {
             Err(e) => e,
-            Ok(_) => panic!("版本不兼容必须拒载"),
+            Ok(_) => panic!("incompatible version must be rejected on load"),
         };
         assert!(err.to_string().contains("version"), "版本不兼容拒载：{err}");
     }
@@ -486,7 +486,7 @@ mod coverage_tests {
         std::fs::write(&path, &data).unwrap();
         let err = match GraphStore::load(&path) {
             Err(e) => e,
-            Ok(_) => panic!("超额声明必须拒载"),
+            Ok(_) => panic!("declared count exceeding capacity must be rejected on load"),
         };
         assert!(err.to_string().contains("capacity"), "超额声明拒载：{err}");
     }
@@ -496,7 +496,7 @@ mod coverage_tests {
         let r = GraphStore::load(Path::new("Z:/definitely/not/exist.pksg"));
         let err_msg = match r {
             Err(e) => e.to_string(),
-            Ok(_) => panic!("缺文件必须报错"),
+            Ok(_) => panic!("missing file must be reported as an error"),
         };
         assert!(err_msg.contains("read failed") || err_msg.contains("Io"), "缺文件 IO 错误：{err_msg}");
     }

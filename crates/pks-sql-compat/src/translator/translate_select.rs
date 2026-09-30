@@ -15,7 +15,10 @@ pub(crate) fn translate_select(query: Query) -> Result<DsqpRequest, String> {
     if let Some(cols) = fields.get(&table_name) {
         let uniq = cols.iter().collect::<std::collections::HashSet<_>>();
         if cols.len() != uniq.len() {
-            return Err("投影含重复列名，DSQP 行模型（键去重）无法表达，交 DataFusion 处理".into());
+            return Err(pks_common::i18n::msg(
+                "projection contains duplicate column names, inexpressible in the DSQP row model (key dedup), falling back to DataFusion",
+                &[],
+            ));
         }
     }
 
@@ -33,7 +36,10 @@ pub(crate) fn translate_select(query: Query) -> Result<DsqpRequest, String> {
         .as_ref()
         .is_some_and(|ob| matches!(&ob.kind, sqlparser::ast::OrderByKind::Expressions(e) if !e.is_empty()));
     if has_order_by && order_by.is_empty() {
-        return Err("ORDER BY 键无法转译（序号/表达式形态），交 DataFusion 处理".into());
+        return Err(pks_common::i18n::msg(
+            "ORDER BY key cannot be translated (ordinal/expression form), falling back to DataFusion",
+            &[],
+        ));
     }
 
     Ok(DsqpRequest {
@@ -73,10 +79,14 @@ fn extract_projection(
                         //   而非原列名，导致值对不上（random/aggregates 17 条 mismatch）。
                         // 解决方案：所有 ExprWithAlias 一律拒绝 DSQP，整体交 DataFusion。
                         let col = extract_column_name(expr);
-                        Err(format!(
-                            "投影别名 {}{}，DSQP 行键无别名语义，交 DataFusion 处理",
-                            alias.value,
-                            if col.is_empty() { "".to_string() } else { format!(" (原列名 {col})") }
+                        let origin = if col.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {}", pks_common::i18n::msg("(source column {0})", &[&col]))
+                        };
+                        Err(pks_common::i18n::msg(
+                            "projection alias {0}{1}, DSQP row keys carry no alias semantics, falling back to DataFusion",
+                            &[&alias.value, &origin],
                         ))
                     }
                     sqlparser::ast::SelectItem::ExprWithAliases { .. } => {

@@ -54,9 +54,9 @@ where
     {
         Ok(b) => b,
         Err(_) => {
-            let error_resp = SqlResponse::error(format!(
-                "请求体读取失败或超过 {} bytes 上限",
-                crate::mcp::http::MAX_BODY_BYTES
+            let error_resp = SqlResponse::error(pks_common::i18n::msg(
+                "failed to read request body or exceeded the {0} bytes limit",
+                &[&crate::mcp::http::MAX_BODY_BYTES.to_string()],
             ));
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,

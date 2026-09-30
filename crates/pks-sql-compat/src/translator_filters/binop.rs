@@ -26,7 +26,10 @@ pub fn extract_binary_op_filter(
     };
 
     if is_binary_family_literal(right) {
-        return Err("WHERE 条件含 MySQL 二进制族字面量，交 DataFusion 处理".to_string());
+        return Err(pks_common::i18n::msg(
+            "WHERE condition contains a MySQL binary-family literal, falling back to DataFusion",
+            &[],
+        ));
     }
 
     let value = extract_expr_value(right)?

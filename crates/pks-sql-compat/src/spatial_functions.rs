@@ -107,13 +107,12 @@ fn parse_col_bbox_args(
 ) -> Result<(String, [f64; 4]), String> {
     let arg_list = match args {
         FunctionArguments::List(list) => &list.args,
-        _ => return Err(format!("ST_{} argument format not supported (List form required)", st_name)),
+        _ => return Err(pks_common::i18n::msg("{0} argument format not supported (List form required)", &[&st_name.to_string()])),
     };
     if arg_list.len() != 5 {
-        return Err(format!(
-            "ST_{} 需要 5 个参数：(col, xmin, ymin, xmax, ymax)，实际 {} 个",
-            st_name,
-            arg_list.len()
+        return Err(pks_common::i18n::msg(
+            "{0} requires 5 arguments: (col, xmin, ymin, xmax, ymax), got {1}",
+            &[&st_name.to_string(), &arg_list.len().to_string()],
         ));
     }
     // 第一个参数必须是列名
@@ -143,12 +142,12 @@ fn parse_col_bbox_args(
 fn parse_dwithin_args(args: &FunctionArguments) -> Result<(String, f64, f64, f64), String> {
     let arg_list = match args {
         FunctionArguments::List(list) => &list.args,
-        _ => return Err("ST_DWithin 参数格式不支持".into()),
+        _ => return Err(pks_common::i18n::msg("ST_DWithin argument format not supported", &[])),
     };
     if arg_list.len() != 4 {
-        return Err(format!(
-            "ST_DWithin 需要 4 个参数：(col, x, y, radius)，实际 {} 个",
-            arg_list.len()
+        return Err(pks_common::i18n::msg(
+            "ST_DWithin requires 4 arguments: (col, x, y, radius), got {0}",
+            &[&arg_list.len().to_string()],
         ));
     }
     let col = arg_list
@@ -213,9 +212,9 @@ fn parse_bbox_from_expr(expr: &Expr) -> Result<[f64; 4], String> {
     let val = extract_expr_value(expr)?.ok_or("bbox argument must be a string literal or constant")?;
     // 单个数字？不支持
     if let Some(n) = val.as_f64() {
-        return Err(format!(
-            "bbox 不能是单个数字 {}，需 'BOX(xmin ymin,xmax ymax)' 字符串",
-            n
+        return Err(pks_common::i18n::msg(
+            "bbox cannot be a single number {0}, a 'BOX(xmin ymin,xmax ymax)' string is required",
+            &[&n.to_string()],
         ));
     }
     Err("bbox argument format not supported".into())
@@ -284,10 +283,9 @@ fn parse_box_string(s: &str) -> Result<[f64; 4], String> {
     };
 
     if nums.len() != 4 {
-        return Err(format!(
-            "BOX 需要 4 个数字 (xmin ymin, xmax ymax)，实际 {} 个: {:?}",
-            nums.len(),
-            nums
+        return Err(pks_common::i18n::msg(
+            "BOX requires 4 numbers (xmin ymin, xmax ymax), got {0}: {1}",
+            &[&nums.len().to_string(), &format!("{:?}", nums)],
         ));
     }
     Ok([nums[0], nums[1], nums[2], nums[3]])

@@ -9,7 +9,10 @@ pub(crate) fn load_certs(
     path: &str,
 ) -> Result<Vec<tokio_rustls::rustls::pki_types::CertificateDer<'static>>, String> {
     if path.is_empty() {
-        return Err("[tls] cert_path 为空（enabled=true 时必填）".into());
+        return Err(pks_common::i18n::msg(
+            "[tls] cert_path is empty (required when enabled=true)",
+            &[],
+        ));
     }
     let data = std::fs::read(path).map_err(|e| format!("读取证书失败 {path}: {e}"))?;
     let mut reader = std::io::BufReader::new(&data[..]);
@@ -23,7 +26,10 @@ pub(crate) fn load_key(
     path: &str,
 ) -> Result<tokio_rustls::rustls::pki_types::PrivateKeyDer<'static>, String> {
     if path.is_empty() {
-        return Err("[tls] key_path 为空（enabled=true 时必填）".into());
+        return Err(pks_common::i18n::msg(
+            "[tls] key_path is empty (required when enabled=true)",
+            &[],
+        ));
     }
     let data = std::fs::read(path).map_err(|e| format!("读取私钥失败 {path}: {e}"))?;
     let mut reader = std::io::BufReader::new(&data[..]);

@@ -351,7 +351,7 @@ mod features_tests {
             }
             Err(_) => {
                 let v = s.verify_watermark(WATERMARK_PAYLOAD);
-                assert!(!v.detected, "未嵌入成功则不得谎报检出");
+                assert!(!v.detected, "must not falsely report detection when embedding did not succeed");
             }
         }
     }

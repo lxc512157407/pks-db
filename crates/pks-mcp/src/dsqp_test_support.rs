@@ -20,8 +20,15 @@ pub fn dsqp_error_text(result: &Result<String, String>) -> String {
     match result {
         Err(e) => e.clone(),
         Ok(body) => {
-            let parsed: Value = serde_json::from_str(body)
-                .unwrap_or_else(|e| panic!("响应不是合法 JSON: {e}\nbody={body}"));
+            let parsed: Value = serde_json::from_str(body).unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    pks_common::i18n::msg(
+                        "response is not valid JSON: {0}; body={1}",
+                        &[&e.to_string(), body],
+                    )
+                )
+            });
             let status = parsed
                 .get("status")
                 .and_then(|v| v.as_str())
