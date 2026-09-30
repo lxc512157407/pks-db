@@ -136,7 +136,7 @@ impl ReplicationCoordinator {
             tracing::info!(
                 peer = ?peer_id,
                 last_included,
-                "P1-2: peer next_index <= last_included_index，改发 InstallSnapshot"
+                "peer next_index <= last_included_index; sending install_snapshot instead"
             );
             // 构造快照请求（先创建快照再发）
             match self.create_snapshot() {
@@ -151,11 +151,11 @@ impl ReplicationCoordinator {
                         done: true, // 单次发送完整快照
                     };
                     if let Err(e) = self.install_snapshot_to_peer(peer_id, req) {
-                        tracing::warn!(peer = ?peer_id, error = %e, "InstallSnapshot 失败");
+                        tracing::warn!(peer = ?peer_id, error = %e, "install_snapshot failed");
                     }
                 }
                 Err(e) => {
-                    tracing::warn!(peer = ?peer_id, error = %e, "创建快照失败，无法 InstallSnapshot");
+                    tracing::warn!(peer = ?peer_id, error = %e, "snapshot creation failed; cannot install_snapshot");
                 }
             }
         }
@@ -207,7 +207,7 @@ impl ReplicationCoordinator {
                             peer = %peer_id,
                             ni,
                             batch_start = start_index,
-                            "peer 落后于本批首条，停止重试（等待 heartbeat 对齐后由后续批补齐）"
+                            "peer behind batch start; stopping retries (later batches catch up after heartbeat aligns)"
                         );
                         break;
                     }
@@ -279,7 +279,7 @@ impl ReplicationCoordinator {
                     // 仍失败则跳过（heartbeat 会后续补齐）。
                 }
                 Err(e) => {
-                    tracing::warn!(peer = %peer_id, error = %e, "Follower 复制失败");
+                    tracing::warn!(peer = %peer_id, error = %e, "follower replication failed");
                 }
             }
             // 注：并行模式无提前返回优化（已全部发出），

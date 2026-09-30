@@ -43,7 +43,7 @@ fn validate_manifest_shards(mf: &BackupManifest, path: &std::path::Path) -> PksR
         if max.saturating_sub(min) > 60 {
             tracing::warn!(
                 drift_secs = max - min,
-                "D8 cluster_restore: 各 shard 快照时间差超过 60s，恢复点可能非完全一致"
+                "cluster_restore: shard snapshot timestamps drift over 60s; restore point may not be fully consistent"
             );
         }
     }
@@ -92,7 +92,7 @@ impl DistributedRuntime {
                 file = %file.display(),
                 index = snap.last_included_index,
                 bytes = snap.data.len(),
-                "D8 cluster_backup: shard_0 快照已写入"
+                "cluster_backup: shard_0 snapshot written"
             );
             return Ok(());
         }
@@ -114,7 +114,7 @@ impl DistributedRuntime {
                 file = %file.display(),
                 index = snap.last_included_index,
                 bytes = snap.data.len(),
-                "D8 cluster_backup: shard 快照已写入"
+                "cluster_backup: shard snapshot written"
             );
         }
         manifest.shard_count = manifest.shards.len() as u32;
@@ -123,7 +123,7 @@ impl DistributedRuntime {
         tracing::info!(
             manifest = %mf.display(),
             shard_count = manifest.shard_count,
-            "D8 cluster_backup: manifest.json 已写入"
+            "cluster_backup: manifest.json written"
         );
         Ok(())
     }
@@ -141,12 +141,12 @@ impl DistributedRuntime {
             match serde_json::from_slice(&std::fs::read(&manifest_path)?) {
                 Ok(m) => Some(m),
                 Err(e) => {
-                    tracing::warn!(error = %e, "D8 cluster_restore: manifest.json 解析失败，退回逐文件恢复");
+                    tracing::warn!(error = %e, "cluster_restore: manifest.json parse failed; falling back to per-file restore");
                     None
                 }
             }
         } else {
-            tracing::warn!("D8 cluster_restore: manifest.json 不存在，退回逐文件恢复");
+            tracing::warn!("cluster_restore: manifest.json missing; falling back to per-file restore");
             None
         };
 
@@ -164,7 +164,7 @@ impl DistributedRuntime {
             tracing::info!(
                 file = %file.display(),
                 index = snap.last_included_index,
-                "D8 cluster_restore: shard_0 已恢复"
+                "cluster_restore: shard_0 restored"
             );
             return Ok(());
         }
@@ -190,7 +190,7 @@ impl DistributedRuntime {
                 shard = sid.0,
                 file = %file.display(),
                 index = snap.last_included_index,
-                "D8 cluster_restore: shard 已恢复"
+                "cluster_restore: shard restored"
             );
         }
         Ok(())

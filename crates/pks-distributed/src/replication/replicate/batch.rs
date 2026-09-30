@@ -157,7 +157,7 @@ impl ReplicationCoordinator {
             {
                 Ok(()) => true,
                 Err(e) => {
-                    tracing::error!(error = %e, "Leader 本地 Raft 日志持久化失败");
+                    tracing::error!(error = %e, "leader local raft log persistence failed");
                     false
                 }
             });
@@ -268,7 +268,7 @@ impl ReplicationCoordinator {
                     kind = ?change.kind,
                     target = ?change.target_id(),
                     new_node_count = new_count,
-                    "Leader 应用成员变更（Raft 日志驱动）"
+                    "leader applied membership change (raft log driven)"
                 );
             }
         }

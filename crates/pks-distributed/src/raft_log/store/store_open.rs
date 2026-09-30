@@ -109,7 +109,7 @@ impl RaftLogStore {
             max_batch_size = self.max_batch_size,
             max_batch_wait_ms = self.max_batch_wait.as_millis(),
             flush_bytes = self.flush_bytes_threshold,
-            "raft_log 配置已热更新"
+            "raft_log config hot-updated"
         );
     }
 

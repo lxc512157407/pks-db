@@ -163,7 +163,7 @@ impl SharedWal for PalfWal {
         if matches!(ack_level, AckLevel::Majority | AckLevel::Parallel) {
             tracing::debug!(
                 ?ack_level,
-                "PalfWal: Majority 模式无 local 后端，仅内存写入（测试模式）"
+                "palfwal majority mode has no local backend; in-memory write only (test mode)"
             );
         }
         Ok(lsns)

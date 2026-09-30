@@ -221,7 +221,7 @@ impl ShardManager {
             old_count,
             new_count = plan.new_config.shard_count,
             migration_steps = plan.steps.len(),
-            "分片配置已切换（ShardMap + ShardConfig 同步更新）"
+            "shard config switched (shardmap + shardconfig updated)"
         );
     }
 }

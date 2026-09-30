@@ -84,7 +84,7 @@ impl SnapshotManager {
         tracing::info!(
             index = snapshot.last_included_index,
             bytes = snapshot.data.len(),
-            "Leader 快照创建完成"
+            "leader snapshot created"
         );
 
         // 2. 推送到所有 Follower
@@ -111,7 +111,7 @@ impl SnapshotManager {
                         tracing::info!(
                             peer = %peer_id,
                             index = snapshot.last_included_index,
-                            "快照推送到 Follower 完成"
+                            "snapshot pushed to follower"
                         );
                     }
                     // CR-2026-09-06-#4：Follower 收到快照但恢复失败——不计入成功，
@@ -120,11 +120,11 @@ impl SnapshotManager {
                         tracing::warn!(
                             peer = %peer_id,
                             index = snapshot.last_included_index,
-                            "快照推送到 Follower 后恢复失败（install_ok=false），下轮重推"
+                            "follower restore after snapshot failed (install_ok=false); repushing next round"
                         );
                     }
                     Err(e) => {
-                        tracing::warn!(peer = %peer_id, error = %e, "快照推送失败");
+                        tracing::warn!(peer = %peer_id, error = %e, "snapshot push failed");
                     }
                 }
             }

@@ -181,7 +181,7 @@ impl HlcClock {
                 remote_ts = remote.physical_ts,
                 local_now = system_now,
                 drift_us = remote.physical_ts.saturating_sub(system_now),
-                "HLC 时钟漂移超过阈值，进入降级模式"
+                "hlc clock drift exceeds threshold; entering degraded mode"
             );
         }
 
@@ -267,7 +267,7 @@ impl HlcClock {
             persisted_physical = persisted_physical,
             persisted_logical = persisted_logical,
             recovered_physical = inner.last_physical_us,
-            "HLC 状态已恢复"
+            "hlc state recovered"
         );
         Ok(())
     }

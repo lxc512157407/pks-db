@@ -158,7 +158,7 @@ impl NodeRpcClient for GrpcNodeClient {
             // 拒绝整个请求。
             match serde_json::to_value(filters) {
                 Ok(v) => body["filters"] = v,
-                Err(e) => tracing::warn!(error = %e, "filters 序列化失败，按无过滤下发"),
+                Err(e) => tracing::warn!(error = %e, "filters serialization failed; sending without filters"),
             }
         }
         let resp = self.send_dsqp(target, &body.to_string())?;

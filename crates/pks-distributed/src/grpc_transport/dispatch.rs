@@ -112,7 +112,7 @@ pub(crate) async fn handle_grpc_request(
                         }
                     };
                 if let Err(e) = auth.verify_message(&signed) {
-                    tracing::warn!(error = %e, "gRPC 节点签名验证失败");
+                    tracing::warn!(error = %e, "node signature verification failed");
                     return Ok(grpc_http_response(hyper::StatusCode::FORBIDDEN, None, format!(
                             "节点签名验证失败: {}",
                             e
@@ -124,10 +124,10 @@ pub(crate) async fn handle_grpc_request(
                 // 允许未签名对端直连（滚动升级兼容）。升级完成后应恢复 false。
                 if auth.allow_legacy_unsigned() {
                     tracing::debug!(
-                        "gRPC 请求缺少节点签名 header，但 allow_legacy_unsigned=true，放行"
+                        "node signature header missing; allow_legacy_unsigned enabled, passing through"
                     );
                 } else {
-                    tracing::warn!("gRPC 请求缺少节点签名 header");
+                    tracing::warn!("node signature header missing");
                     return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, "缺少节点签名".to_string()));
                 }
             }

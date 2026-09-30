@@ -93,7 +93,7 @@ impl RemoteShardBackend {
                 crate::distributed::leader_lease::ReadMode::LeaseRead => Ok(()),
                 crate::distributed::leader_lease::ReadMode::ReadIndex
                 | crate::distributed::leader_lease::ReadMode::RedirectToLeader => {
-                    tracing::warn!("Follower lease 已过期，拒绝本地非一致读；请重路由到 Leader");
+                    tracing::warn!("follower lease expired; refusing local non-consistent read, reroute to leader");
                     Err(crate::error::PksError::DatabaseError(
                         "Follower lease 已过期，读取需重路由到 Leader 以保证线性一致".into(),
                     ))
@@ -180,11 +180,11 @@ impl RemoteShardBackend {
                 Ok(Err(e)) => {
                     // 🟠-17.8: 部分分片失败必须传播——返回不完整结果当完整结果是静默数据丢失。
                     // 对齐 count 路径（L1262-1264）用 ?? 传播错误的语义。
-                    tracing::error!(error = %e, "跨分片 scan 分片失败——返回错误而非不完整结果");
+                    tracing::error!(error = %e, "cross-shard scan shard failed; returning error instead of partial results");
                     return Err(e);
                 }
                 Err(e) => {
-                    tracing::error!(panic = ?e, "跨分片 scan 线程 panic");
+                    tracing::error!(panic = ?e, "cross-shard scan thread panicked");
                     return Err(PksError::Internal(
                         "cross-shard scan thread panicked".into(),
                     ));

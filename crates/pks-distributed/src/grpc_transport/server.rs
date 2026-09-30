@@ -80,7 +80,7 @@ impl RaftGrpcServer {
         use tokio::net::TcpListener;
 
         let listener = TcpListener::bind(self.listen_addr).await?;
-        tracing::info!(addr = %self.listen_addr, "Raft gRPC server 启动");
+        tracing::info!(addr = %self.listen_addr, "raft grpc server started");
 
         let handler = self.handler.clone();
         let node_auth = self.node_auth.clone();
@@ -104,7 +104,7 @@ impl RaftGrpcServer {
                     .await
                     && !e.to_string().contains("connection closed")
                 {
-                    tracing::warn!(peer = %peer_addr, error = %e, "gRPC 连接错误");
+                    tracing::warn!(peer = %peer_addr, error = %e, "grpc connection error");
                 }
             });
         }
@@ -177,7 +177,7 @@ impl RpcHandler for MultiShardRpcHandler {
                 AppendEntriesResponseProto::from(&resp)
             }
             Err(e) => {
-                tracing::warn!(error = %e, "AppendEntries proto→transport 解码失败");
+                tracing::warn!(error = %e, "appendentries proto decode failed");
                 AppendEntriesResponseProto {
                     shard_id: self.default_coordinator.shard_id().0,
                     term: self.default_coordinator.current_term(),
@@ -234,7 +234,7 @@ impl RpcHandler for CoordinatorRpcHandler {
             }
             Err(e) => {
                 // 不静默产生全零请求：返回 success=false 让 Leader 重试
-                tracing::warn!(error = %e, "AppendEntries proto→transport 解码失败");
+                tracing::warn!(error = %e, "appendentries proto decode failed");
                 AppendEntriesResponseProto {
                     shard_id: self.coordinator.shard_id().0,
                     term: self.coordinator.current_term(),

@@ -134,11 +134,11 @@ impl ReplicationCoordinator {
                 if change.is_add() {
                     inner.match_index.insert(change.target_id(), 0);
                     inner.next_index.insert(change.target_id(), index + 1);
-                    tracing::info!(node = %change.target_id(), index, "新节点加入，已初始化 match/next_index");
+                    tracing::info!(node = %change.target_id(), index, "node added; match/next_index initialized");
                 } else if change.is_remove() {
                     inner.match_index.remove(&change.target_id());
                     inner.next_index.remove(&change.target_id());
-                    tracing::info!(node = %change.target_id(), index, "节点移除，已清理 match/next_index");
+                    tracing::info!(node = %change.target_id(), index, "node removed; match/next_index cleaned up");
                 }
             }
             Err(e) => {

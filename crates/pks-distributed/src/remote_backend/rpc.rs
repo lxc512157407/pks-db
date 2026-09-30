@@ -147,7 +147,7 @@ impl crate::distributed::two_phase::RemoteBackendHandle for LocalBackendHandle {
         match self.backend.begin(txn_id) {
             Ok(_) => Ok(true),
             Err(e) => {
-                tracing::warn!(txn_id = %txn_id, error = %e, "2PC prepare begin 失败");
+                tracing::warn!(txn_id = %txn_id, error = %e, "2pc prepare begin failed");
                 Ok(false)
             }
         }

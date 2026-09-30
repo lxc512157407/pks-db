@@ -186,7 +186,7 @@ impl RaftReplicationHook {
                     tracing::warn!(
                         tables = ?tables,
                         table_level = ?effective,
-                        "请求级 LeaderOnly 覆盖了表级配置，Leader 宕机时此批数据可能丢失"
+                        "request-level leaderonly overrides table-level config; batch data may be lost if leader crashes"
                     );
                 }
                 AckLevel::LeaderOnly

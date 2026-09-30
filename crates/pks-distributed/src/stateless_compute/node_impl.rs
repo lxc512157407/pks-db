@@ -102,7 +102,7 @@ impl StatelessComputeNode {
             wal_last_lsn = wal_last,
             applied_lsn = applied,
             pending = wal_last.saturating_sub(applied),
-            "StatelessComputeNode 启动中"
+            "stateless compute node starting"
         );
 
         // 增量重放（预热本地缓存）。无 local_cache 时跳过（纯无状态计算节点无需重放）。
@@ -113,7 +113,7 @@ impl StatelessComputeNode {
             tracing::info!(
                 node_id = ?self.node_id,
                 entries = entries.len(),
-                "重放增量日志预热本地缓存"
+                "replaying incremental log to warm local cache"
             );
             let mut last_ok_lsn = applied;
             for entry in &entries {
@@ -131,7 +131,7 @@ impl StatelessComputeNode {
             let desc = crate::distributed::scaler::ComputeNodeDesc::new(node_id, rpc_addr);
             scaler.register(desc);
             let _ = scaler.mark_serving(node_id);
-            tracing::info!(node_id = ?node_id, "计算节点已注册到 ClusterScaler");
+            tracing::info!(node_id = ?node_id, "compute node registered to cluster scaler");
 
             // 后台心跳线程：每 10s 更新 heartbeat + 清零请求数
             let scaler = scaler.clone();
@@ -146,7 +146,7 @@ impl StatelessComputeNode {
                             desc.inc_requests(); // 周期清零 + 记录活跃
                         }
                     }
-                    tracing::info!(node_id = ?node_id, "心跳线程退出");
+                    tracing::info!(node_id = ?node_id, "heartbeat thread exiting");
                 })
                 .expect("心跳线程 spawn 失败");
         }
@@ -163,7 +163,7 @@ impl StatelessComputeNode {
         }
         self.running
             .store(false, std::sync::atomic::Ordering::Release);
-        tracing::info!(node_id = ?self.node_id, "StatelessComputeNode 已停止");
+        tracing::info!(node_id = ?self.node_id, "stateless compute node stopped");
     }
 
     /// 是否在运行
@@ -266,7 +266,7 @@ fn replay_one_entry(
                             lsn = entry.lsn.0,
                             table = %entry.table,
                             error = %e,
-                            "增量重放：应用 entry 失败，跳过"
+                            "incremental replay: entry apply failed; skipping"
                         );
                         None
                     } else {
@@ -278,7 +278,7 @@ fn replay_one_entry(
                         node_id = ?node_id,
                         lsn = entry.lsn.0,
                         error = %e,
-                        "增量重放：PaxWalEntry 解码失败，跳过"
+                        "incremental replay: paxwalentry decode failed; skipping"
                     );
                     None
                 }

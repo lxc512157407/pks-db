@@ -56,7 +56,7 @@ impl TwoPhaseCoordinator {
                     tracing::warn!(
                         txn_id = %txn_id,
                         state = ?state,
-                        "2PC in_flight 条目超时泄漏，清扫（中止语义由 recover() 兜底）"
+                        "2pc in_flight entry leaked past timeout; evicting (abort semantics covered by recover)"
                     );
                 }
                 !stale
@@ -166,7 +166,7 @@ impl TwoPhaseCoordinator {
         self.in_flight
             .write()
             .insert(txn_id.to_string(), (Instant::now(), TwoPhaseState::Committed));
-        tracing::info!(txn_id = %txn_id, "2PC 事务已提交");
+        tracing::info!(txn_id = %txn_id, "2pc transaction committed");
         Ok(())
     }
 

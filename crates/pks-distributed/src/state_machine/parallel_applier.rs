@@ -84,7 +84,7 @@ impl ParallelApplier {
             tracing::debug!(
                 index = entry.index,
                 next,
-                "ParallelApplier: hole 检测，缓冲到 pending"
+                "hole detected; buffering entry to pending"
             );
             let mut pending = self.pending.lock();
             pending.insert(entry.index, entry.clone());

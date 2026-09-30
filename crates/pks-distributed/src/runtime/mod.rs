@@ -327,7 +327,7 @@ impl DistributedRuntime {
         if hot.is_empty() {
             return Ok(());
         }
-        tracing::info!(?hot, threshold = threshold, "D3: 触发自动分裂");
+        tracing::info!(?hot, threshold = threshold, "auto split triggered");
         // split_shards 对全集群生效（shard_count 翻倍），传空表 = 作用于全部表。
         let _report = self.split_shards(&[])?;
         Ok(())

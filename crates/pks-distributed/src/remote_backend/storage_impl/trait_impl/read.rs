@@ -9,7 +9,7 @@ impl RemoteShardBackend {
         // Lease 过期时本地读可能读到过期数据，但 get_raw 用于原始二进制访问，
         // 不值得为此引入 remote_get_raw 接口。Phase 2 分片后改为分片感知路由。
         if !self.should_read_locally() {
-            tracing::debug!("Follower get_raw 在 Lease 过期期间执行，可能读到过期数据");
+            tracing::debug!("follower get_raw ran during lease expiry; may read stale data");
         }
         self.local.get_raw(table, key)
     }

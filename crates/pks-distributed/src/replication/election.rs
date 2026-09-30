@@ -78,9 +78,9 @@ impl ReplicationCoordinator {
         if let Err(e) = self.persist_entries(&entries, true) {
             // noop 丢失只影响 Figure 8 窗口的收敛速度（下批写入会补齐），不破坏
             // 安全性；但必须显式可见，不能静默吞掉。
-            tracing::error!(error = %e, "新 Leader noop entry 持久化失败");
+            tracing::error!(error = %e, "new leader noop entry persistence failed");
         }
-        tracing::info!(term, noop_index, "新 Leader 追加 Figure 8 noop entry");
+        tracing::info!(term, noop_index, "new leader appended figure-8 noop entry");
         if let Ok(acked_count) = self.replicate_to_followers(term, &entries, AckLevel::Majority) {
             self.update_match_index(&entries);
             self.advance_commit_index_multi(noop_index, acked_count);
@@ -160,7 +160,7 @@ impl ReplicationCoordinator {
                 cand_last_index,
                 my_last_term,
                 my_last_index,
-                "Election Restriction: 候选人日志更旧，拒绝投票"
+                "election restriction: candidate log older; refusing vote"
             );
             return false;
         }
@@ -256,7 +256,7 @@ impl ReplicationCoordinator {
                     }
                 }
                 Err(e) => {
-                    tracing::warn!(peer = %peer_id, error = %e, "RequestVote 失败");
+                    tracing::warn!(peer = %peer_id, error = %e, "request_vote rpc failed");
                 }
             }
         }
@@ -339,7 +339,7 @@ impl ReplicationCoordinator {
                 match store.lock().recover_entries_from(from) {
                     Ok(entries) => entries,
                     Err(e) => {
-                        tracing::warn!(peer = %peer_id, error = %e, "heartbeat 追赶条目读取失败，退化为空心跳");
+                        tracing::warn!(peer = %peer_id, error = %e, "heartbeat catch-up entry read failed; degrading to empty heartbeat");
                         Vec::new()
                     }
                 }
@@ -352,7 +352,7 @@ impl ReplicationCoordinator {
                     peer = %peer_id,
                     peer_next,
                     leader_next = next_index,
-                    "内存模式无历史条目可追赶，落后 Follower 维持空心跳降级（P6 边界，生产必用 with_persistence）"
+                    "in-memory mode has no history to catch up; lagging follower keeps empty heartbeat (p6 boundary; production must use with_persistence)"
                 );
                 Vec::new()
             } else {

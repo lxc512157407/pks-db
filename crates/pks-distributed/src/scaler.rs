@@ -263,7 +263,7 @@ impl ClusterScaler {
             .get_mut(&node_id)
             .ok_or_else(|| PksError::Internal(format!("node {} is not in the cluster", node_id)))?;
         desc.state = ComputeNodeState::Draining;
-        tracing::info!(node_id = ?node_id, "节点开始 draining");
+        tracing::info!(node_id = ?node_id, "node draining started");
         Ok(())
     }
 
@@ -283,7 +283,7 @@ impl ClusterScaler {
         // D9：拓扑动态感知 — 新节点上线，触发即时 rebalance 吸收
         self.force_rebalance
             .store(true, std::sync::atomic::Ordering::Release);
-        tracing::info!(node_id = ?node_id, "节点开始 serving，已触发 rebalance 标志");
+        tracing::info!(node_id = ?node_id, "node serving; rebalance flag set");
         Ok(())
     }
 
@@ -294,7 +294,7 @@ impl ClusterScaler {
             .get_mut(&node_id)
             .ok_or_else(|| PksError::Internal(format!("node {} is not in the cluster", node_id)))?;
         desc.state = ComputeNodeState::Failed;
-        tracing::warn!(node_id = ?node_id, "节点标记为 failed");
+        tracing::warn!(node_id = ?node_id, "node marked as failed");
         Ok(())
     }
 

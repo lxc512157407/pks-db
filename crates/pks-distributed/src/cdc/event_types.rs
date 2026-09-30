@@ -190,7 +190,7 @@ impl CdcStream for LocalCdcStream {
         tracing::debug!(
             consumer = %position.consumer_id,
             last_lsn = position.last_lsn,
-            "CDC commit（骨架：仅记录日志）"
+            "cdc commit (skeleton: log only)"
         );
         Ok(())
     }

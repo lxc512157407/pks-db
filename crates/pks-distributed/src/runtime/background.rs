@@ -110,13 +110,13 @@ impl DistributedRuntime {
                         }
 
                         if sm.should_compact() {
-                            tracing::info!(shard = ?sid, "触发日志压缩（snapshot compaction）");
+                            tracing::info!(shard = ?sid, "log compaction triggered");
                             match sm.create_and_push() {
                                 Ok(pushed) => {
-                                    tracing::info!(shard = ?sid, pushed, "快照推送完成");
+                                    tracing::info!(shard = ?sid, pushed, "snapshot push completed");
                                 }
                                 Err(e) => {
-                                    tracing::warn!(shard = ?sid, error = %e, "快照创建/推送失败");
+                                    tracing::warn!(shard = ?sid, error = %e, "snapshot create/push failed");
                                 }
                             }
                         }
@@ -152,7 +152,7 @@ impl DistributedRuntime {
                             tracing::warn!(
                                 ?hot_shards,
                                 threshold,
-                                "D3 自动分裂判定：发现热点 shard（写入次数 ≥ 阈值），执行分裂"
+                                "auto split triggered: hot shards reached write threshold"
                             );
                             // 🟠-2 修复（batch 07 审计）：调用 split_trigger 执行分裂。
                             // 原实现仅打印 warn 并清空计数，auto_split=true 时代码路径
@@ -192,13 +192,13 @@ impl DistributedRuntime {
                             crate::distributed::scaler::AutoScaleAction::ScaleOut {
                                 count, ..
                             } => {
-                                tracing::info!(count, "D6 自动扩容判定：ScaleOut，触发 rebalance");
+                                tracing::info!(count, "auto scale-out decision; triggering rebalance");
                                 if let Some(ref cb) = *trigger.lock() {
                                     cb(*count as i32);
                                 }
                             }
                             crate::distributed::scaler::AutoScaleAction::ScaleIn { nodes } => {
-                                tracing::info!(?nodes, "D6 自动缩容判定：ScaleIn，触发 rebalance");
+                                tracing::info!(?nodes, "auto scale-in decision; triggering rebalance");
                                 if let Some(ref cb) = *trigger.lock() {
                                     // ScaleIn: 负数表示缩减（-nodes.len()）
                                     let shrink = nodes.len() as i32;
@@ -228,7 +228,7 @@ impl DistributedRuntime {
         let local_node = match self.config.local_addr() {
             Some(n) => n,
             None => {
-                tracing::error!("无法启动 Raft 服务端：本节点不在集群配置中");
+                tracing::error!("cannot start raft server: node not in cluster config");
                 return;
             }
         };
@@ -278,7 +278,7 @@ impl DistributedRuntime {
                 {
                     Ok(rt) => rt,
                     Err(e) => {
-                        tracing::error!(error = %e, "Raft gRPC runtime 创建失败");
+                        tracing::error!(error = %e, "raft grpc runtime creation failed");
                         return;
                     }
                 };

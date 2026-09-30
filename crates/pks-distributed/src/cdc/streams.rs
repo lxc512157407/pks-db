@@ -58,7 +58,7 @@ impl CdcStream for SharedWalCdcStream {
         tracing::debug!(
             consumer = %position.consumer_id,
             last_lsn = position.last_lsn,
-            "SharedWalCdcStream commit（骨架：仅记录日志）"
+            "sharedwal cdc stream commit (skeleton: log only)"
         );
         Ok(())
     }

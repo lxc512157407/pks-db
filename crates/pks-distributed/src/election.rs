@@ -218,14 +218,14 @@ impl ElectionManager {
             shard = self.coordinator.shard_id().0,
             pre_votes,
             majority,
-            "Pre-Vote 计票"
+            "pre-vote tally"
         );
         if pre_votes < majority {
             tracing::info!(
                 node = %self.local_id,
                 pre_votes,
                 majority,
-                "Pre-Vote 未获多数派，放弃选举（避免 disruptive）"
+                "pre-vote below majority; aborting election to stay non-disruptive"
             );
             return;
         }
@@ -235,7 +235,7 @@ impl ElectionManager {
         tracing::info!(
             node = %self.local_id,
             term,
-            "Pre-Vote 通过，发起正式 Leader 选举（Candidate）"
+            "pre-vote granted; starting formal leader election"
         );
 
         // 更新状态
@@ -274,7 +274,7 @@ impl ElectionManager {
             term,
             formal_votes = votes,
             majority,
-            "正式选举计票"
+            "formal election tally"
         );
 
         // 检查是否获得多数派（动态配置，见 pre_vote 处 P1 修复注释）
@@ -289,7 +289,7 @@ impl ElectionManager {
         tracing::info!(
             node = %self.local_id,
             term,
-            "当选 Leader"
+            "elected leader"
         );
         {
             let mut state = self.state.lock();
@@ -373,7 +373,7 @@ impl ElectionManager {
                 node = %self.local_id,
                 leader = %leader_id,
                 term,
-                "收到 Leader heartbeat，重置选举计时器"
+                "leader heartbeat received; election timer reset"
             );
         }
     }

@@ -73,14 +73,14 @@ impl DistributedRuntime {
         {
             tracing::warn!(
                 error = %e,
-                "ShardConfigChange Raft 提交失败（本节点已切，其他节点可能未同步）"
+                "shardconfigchange raft commit failed (local node switched; peers may be unsynced)"
             );
         }
 
         tracing::info!(
             rows_migrated = report.rows_migrated,
             rows_failed = report.rows_failed,
-            "分片迁移完成，本节点已切路由+重建 coordinator，ShardConfigChange 已提交全集群"
+            "shard migration completed; local routing switched, coordinator rebuilt, shardconfigchange committed cluster-wide"
         );
         Ok(report)
     }
@@ -111,17 +111,17 @@ impl DistributedRuntime {
                             router.update_config(config.clone());
                             tracing::info!(
                                 shard_count = config.shard_count,
-                                "从 shard_map.json 恢复分片配置"
+                                "shard config restored from shard_map.json"
                             );
                         }
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, path = %path.display(), "shard_map.json 解析失败，用默认配置");
+                        tracing::warn!(error = %e, path = %path.display(), "shard_map.json parse failed; using default config");
                     }
                 }
             }
             Err(e) => {
-                tracing::warn!(error = %e, path = %path.display(), "shard_map.json 读取失败");
+                tracing::warn!(error = %e, path = %path.display(), "shard_map.json read failed");
             }
         }
     }

@@ -173,7 +173,7 @@ impl SharedWal for LocalSharedWal {
             tracing::warn!(
                 start_lsn,
                 truncate_point,
-                "SharedWal read_from 请求的 LSN 可能已被截断"
+                "sharedwal read_from start_lsn may already be truncated"
             );
         }
         let reader = WalReader::open(&self.wal_path)?;
@@ -194,7 +194,7 @@ impl SharedWal for LocalSharedWal {
         tracing::debug!(
             below_lsn = _below_lsn,
             last_lsn = self.last_lsn(),
-            "LocalSharedWal truncate（由 checkpoint 机制实际截断）"
+            "localsharedwal truncate (actual truncation handled by checkpoint)"
         );
         Ok(())
     }

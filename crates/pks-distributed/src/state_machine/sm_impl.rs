@@ -114,7 +114,7 @@ impl PksDbStateMachine {
             });
         }
 
-        tracing::info!(applied_count, max_lsn, "从 WAL 重放恢复完成");
+        tracing::info!(applied_count, max_lsn, "wal replay recovery completed");
 
         applied_count
     }
@@ -261,7 +261,7 @@ impl PksDbStateMachine {
         if crate::protocol::system_tables::is_immutable_table(&entry.table) {
             tracing::warn!(
                 table = %entry.table,
-                "分布式回放跳过 drop_table：目标为不可变系统表"
+                "distributed replay skipping drop_table: target is an immutable system table"
             );
             return Ok(());
         }
@@ -281,14 +281,14 @@ impl PksDbStateMachine {
             crate::shard_router::ShardConfig,
             crate::shard_router::ShardMap,
         )> = serde_json::from_slice(&entry.data) else {
-            tracing::warn!("ShardConfigChange 反序列化失败，跳过");
+            tracing::warn!("shardconfigchange deserialization failed; skipping");
             return;
         };
         if let Some(hook) = self.shard_config_hook.lock().as_ref() {
             hook(&config, &map);
         } else {
             tracing::warn!(
-                "ShardConfigChange apply 但无 shard_config_hook，路由未切换（单节点？）"
+                "shardconfigchange applied without shard_config_hook; routing not switched (single node?)"
             );
         }
     }
@@ -296,7 +296,7 @@ impl PksDbStateMachine {
     /// Apply CreateRole：反序列化 Role → registry.create_role。
     pub(crate) fn apply_create_role(&self, entry: &WalEntry) -> PksResult<()> {
         let Some(registry) = self.acl_change_hook.lock().clone() else {
-            tracing::debug!("CreateRole apply 但无 acl_change_hook，跳过");
+            tracing::debug!("create_role applied without acl_change_hook; skipping");
             return Ok(());
         };
         let role: crate::auth::rbac::Role = serde_json::from_slice(&entry.data).map_err(|e| {
@@ -309,7 +309,7 @@ impl PksDbStateMachine {
     /// Apply DropRole：解码 role_name → registry.drop_role。
     pub(crate) fn apply_drop_role(&self, entry: &WalEntry) -> PksResult<()> {
         let Some(registry) = self.acl_change_hook.lock().clone() else {
-            tracing::debug!("DropRole apply 但无 acl_change_hook，跳过");
+            tracing::debug!("drop_role applied without acl_change_hook; skipping");
             return Ok(());
         };
         let role_name = String::from_utf8(entry.data.clone())
@@ -321,7 +321,7 @@ impl PksDbStateMachine {
     /// Apply GrantPermission：反序列化 (role_name, permission) → registry.grant_permission。
     pub(crate) fn apply_grant_permission(&self, entry: &WalEntry) -> PksResult<()> {
         let Some(registry) = self.acl_change_hook.lock().clone() else {
-            tracing::debug!("GrantPermission apply 但无 acl_change_hook，跳过");
+            tracing::debug!("grant_permission applied without acl_change_hook; skipping");
             return Ok(());
         };
         let (role_name, permission): (String, crate::auth::rbac::Permission) =
@@ -335,7 +335,7 @@ impl PksDbStateMachine {
     /// Apply RevokePermission：反序列化 (role_name, privilege, resource) → registry.revoke_permission。
     pub(crate) fn apply_revoke_permission(&self, entry: &WalEntry) -> PksResult<()> {
         let Some(registry) = self.acl_change_hook.lock().clone() else {
-            tracing::debug!("RevokePermission apply 但无 acl_change_hook，跳过");
+            tracing::debug!("revoke_permission applied without acl_change_hook; skipping");
             return Ok(());
         };
         let (role_name, privilege, resource): (

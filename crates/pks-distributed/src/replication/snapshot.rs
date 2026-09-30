@@ -87,7 +87,7 @@ impl ReplicationCoordinator {
                 tracing::error!(
                     error = %e,
                     index = request.last_included_index,
-                    "InstallSnapshot 恢复失败（返回失败响应，Leader 将重试）"
+                    "install_snapshot restore failed (returning failure response; leader will retry)"
                 );
             }
             Ok(_) => {
@@ -114,7 +114,7 @@ impl ReplicationCoordinator {
                 tracing::info!(
                     index = request.last_included_index,
                     term = request.last_included_term,
-                    "InstallSnapshot 完成"
+                    "install_snapshot completed"
                 );
             }
         }
@@ -141,7 +141,7 @@ impl ReplicationCoordinator {
         if let Some(ref store) = self.log_store
             && let Err(e) = store.lock().truncate(truncate_from)
         {
-            tracing::warn!(error = %e, from_index = truncate_from, "快照后清理 Raft 日志失败");
+            tracing::warn!(error = %e, from_index = truncate_from, "failed to truncate raft log after snapshot");
         }
         Ok(snapshot)
     }
@@ -185,7 +185,7 @@ impl ReplicationCoordinator {
             tracing::info!(
                 next_log_index = inner.next_log_index,
                 applied,
-                "Raft 状态恢复完成"
+                "raft state recovery completed"
             );
         }
 
@@ -211,7 +211,7 @@ impl ReplicationCoordinator {
     pub fn recover_from_log_store(&self) -> usize {
         let entries = self.recover_log_entries();
         if entries.is_empty() {
-            tracing::info!("raft_log.dat 为空，无需恢复");
+            tracing::info!("raft_log.dat empty; nothing to recover");
             return 0;
         }
 
@@ -270,7 +270,7 @@ impl ReplicationCoordinator {
             skipped_uncommitted,
             max_index,
             max_term,
-            "从 raft_log.dat 崩溃恢复完成（未提交事务数据变更已过滤）"
+            "crash recovery from raft_log.dat completed (uncommitted txn mutations filtered)"
         );
 
         applied_count
@@ -314,7 +314,7 @@ impl ReplicationCoordinator {
                     txn_id,
                     op = ?op,
                     table = %entry.wal_entry.table,
-                    "崩溃恢复跳过未提交事务的数据变更（避免幻影数据）"
+                    "crash recovery skipped uncommitted transaction mutation (phantom data avoidance)"
                 );
                 continue;
             }
@@ -331,7 +331,7 @@ impl ReplicationCoordinator {
                     term = entry.term,
                     kind = ?change.kind,
                     new_node_count = new_count,
-                    "崩溃恢复重放成员变更到本地 config"
+                    "crash recovery replayed membership change into local config"
                 );
                 // membership 条目不进状态机（不落存储引擎数据），计 applied 继续
                 applied_count += 1;
@@ -341,7 +341,7 @@ impl ReplicationCoordinator {
                 tracing::warn!(
                     error = %e,
                     index = entry.index,
-                    "崩溃恢复 Apply 失败（跳过）"
+                    "crash recovery apply failed (skipping)"
                 );
             } else {
                 applied_count += 1;

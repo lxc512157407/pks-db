@@ -27,7 +27,7 @@ impl RaftLogStore {
         self.last_included_term.store(term, Ordering::Relaxed);
         // 🟠-17.7: 持久化到 raft_snapshot_meta.dat（16 字节小端: index + term）
         if let Err(e) = Self::write_snapshot_meta(&self.dir, index, term) {
-            tracing::error!(error = %e, "持久化 raft_snapshot_meta.dat 失败——重启后快照边界可能丢失");
+            tracing::error!(error = %e, "failed to persist raft_snapshot_meta.dat; snapshot boundary may be lost on restart");
         }
     }
 

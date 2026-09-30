@@ -42,7 +42,7 @@ impl RaftLogStore {
                     tracing::trace!(max_index, pending = pending.len(), "raft_log fsync 完成");
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, "raft_log fsync 失败");
+                    tracing::warn!(error = %e, "raft_log fsync failed");
                 }
             }
 
@@ -52,7 +52,7 @@ impl RaftLogStore {
 
         // 关闭时做最后一次 fsync
         let _ = sync_file.sync_all();
-        tracing::info!("raft_log fsync 线程退出");
+        tracing::info!("raft_log fsync thread exiting");
     }
 
     /// 追加一批完整的 RaftLogEntry

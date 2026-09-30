@@ -267,11 +267,11 @@ impl DistributedRuntime {
                             rows_migrated = report.rows_migrated,
                             rows_failed = report.rows_failed,
                             new_target,
-                            "D6 rebalance 执行成功"
+                            "rebalance completed"
                         );
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, "D6 rebalance 执行失败");
+                        tracing::warn!(error = %e, "rebalance failed");
                     }
                 }
             }
@@ -291,7 +291,7 @@ impl DistributedRuntime {
             if let Some(rt) = weak.upgrade()
                 && let Err(e) = rt.trigger_split_if_hot()
             {
-                tracing::warn!(error = %e, "D3 自动分裂执行失败");
+                tracing::warn!(error = %e, "auto split failed");
             }
         });
         *self.split_trigger.lock() = Some(trigger);

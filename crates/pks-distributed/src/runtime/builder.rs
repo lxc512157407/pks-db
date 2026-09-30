@@ -288,7 +288,7 @@ impl DistributedRuntimeBuilder {
         // 多节点场景下 apply 已提交条目，commit_index 等 Leader AppendEntries 更新。
         if self.raft_dir.is_some() {
             let recovered = coordinator.recover_from_log_store();
-            tracing::info!(recovered_entries = recovered, "Raft 崩溃恢复完成");
+            tracing::info!(recovered_entries = recovered, "raft crash recovery completed");
         }
 
         // P1-1: 构建 WAL 复制 Hook

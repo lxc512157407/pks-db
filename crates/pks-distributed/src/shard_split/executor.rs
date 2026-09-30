@@ -113,7 +113,7 @@ impl MigrationExecutor {
             skipped = report.rows_skipped,
             failed = report.rows_failed,
             sources = report.sources_processed,
-            "迁移执行完成"
+            "migration completed"
         );
 
         // 关键正确性：搬完数据后必须切换路由表（ShardMap + ShardConfig）。
@@ -222,7 +222,7 @@ impl MigrationExecutor {
                         table = %table,
                         key = row.key,
                         error = %e,
-                        "迁移后删除旧数据失败（不影响正确性）"
+                        "failed to delete stale row after migration (no correctness impact)"
                     );
                 }
                 report.rows_migrated += 1;

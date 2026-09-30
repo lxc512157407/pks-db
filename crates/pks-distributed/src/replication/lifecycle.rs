@@ -73,7 +73,7 @@ impl ReplicationCoordinator {
             match store.load() {
                 Ok((t, v)) => (t, v),
                 Err(e) => {
-                    tracing::warn!(error = %e, "raft_state 恢复失败，使用默认值");
+                    tracing::warn!(error = %e, "raft_state recovery failed; using defaults");
                     (0, None)
                 }
             }
@@ -164,7 +164,7 @@ impl ReplicationCoordinator {
                 (inner.current_term, inner.voted_for)
             };
             if let Err(e) = store.save(term, voted) {
-                tracing::warn!(error = %e, "raft_state 持久化失败");
+                tracing::warn!(error = %e, "raft_state persistence failed");
             }
         }
     }
@@ -193,11 +193,11 @@ impl ReplicationCoordinator {
         if let Some(ref store) = self.log_store {
             match store.lock().recover_all_entries() {
                 Ok(entries) => {
-                    tracing::info!(count = entries.len(), "从 raft_log.dat 恢复日志条目");
+                    tracing::info!(count = entries.len(), "log entries recovered from raft_log.dat");
                     entries
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, "raft_log 恢复失败，返回空列表");
+                    tracing::warn!(error = %e, "raft_log recovery failed; returning empty list");
                     Vec::new()
                 }
             }

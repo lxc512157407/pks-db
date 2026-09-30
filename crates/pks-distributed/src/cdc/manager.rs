@@ -78,7 +78,7 @@ impl DistributedCdcManager {
         }
         tracing::info!(
             peer_count = remotes.len(),
-            "D9: 已注册 peer 远程观察者（CDC 跨节点事件流接线）"
+            "cdc peer observers registered"
         );
     }
 
@@ -109,7 +109,7 @@ impl DistributedCdcManager {
         tracing::debug!(
             peer_count = pushed,
             event_count = changeset.events.len(),
-            "D9: CDC changeset 已 fan-out 到 peer observer"
+            "cdc changeset fanned out to peer observers"
         );
         pushed
     }

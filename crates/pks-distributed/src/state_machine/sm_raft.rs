@@ -22,7 +22,7 @@ impl RaftStateMachine for PksDbStateMachine {
                 tracing::debug!(
                     index = entry.index,
                     term = entry.term,
-                    "跳过已 Apply 的日志条目（幂等保护）"
+                    "skipping already-applied log entry (idempotence guard)"
                 );
                 return Ok(());
             }
@@ -72,7 +72,7 @@ impl RaftStateMachine for PksDbStateMachine {
             bytes = data.len(),
             index,
             term,
-            "快照创建完成"
+            "snapshot created"
         );
 
         Ok(Snapshot {
@@ -211,7 +211,7 @@ impl RaftStateMachine for PksDbStateMachine {
             }
             tracing::info!(
                 table_count = snapshot_tables.len(),
-                "快照恢复后已重置 table_generations（清空+重初始化）"
+                "table_generations reset after snapshot restore (cleared and re-initialized)"
             );
         }
 
@@ -219,7 +219,7 @@ impl RaftStateMachine for PksDbStateMachine {
             index = snapshot.last_included_index,
             term = snapshot.last_included_term,
             bytes = snapshot.data.len(),
-            "快照恢复完成"
+            "snapshot restore completed"
         );
 
         Ok(())

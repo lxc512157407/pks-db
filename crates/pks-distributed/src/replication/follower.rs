@@ -98,7 +98,7 @@ impl ReplicationCoordinator {
             tracing::warn!(
                 prev_log_index = request.prev_log_index,
                 first_index = first.index,
-                "拒绝制造日志空洞的 AppendEntries（first.index != prev+1）"
+                "refusing append_entries that would create a log hole (first.index != prev+1)"
             );
             let inner = self.inner.lock();
             return AppendEntriesResponse {
@@ -128,7 +128,7 @@ impl ReplicationCoordinator {
             // 持久化失败必须拒绝本次 AppendEntries——原实现吞错后照常 apply 并回
             // success，崩溃恢复时这些条目不存在 → 已 ACK 数据静默丢失。
             if let Err(e) = self.persist_entries(&request.entries, true) {
-                tracing::error!(error = %e, "Follower Raft 日志持久化失败，拒绝本次 AppendEntries");
+                tracing::error!(error = %e, "follower raft log persistence failed; refusing this append_entries");
                 return AppendEntriesResponse {
                     shard_id: request.shard_id,
                     term: self.inner.lock().current_term,
@@ -205,11 +205,10 @@ impl ReplicationCoordinator {
                     index = entry.index,
                     local_term = existing_term,
                     leader_term = entry.term,
-                    "日志分叉：截断从 index {} 开始的冲突条目",
-                    entry.index
+                    "log divergence: truncating conflicting entries from index"
                 );
                 if let Err(e) = store.lock().truncate(entry.index) {
-                    tracing::error!(error = %e, "截断分叉日志失败");
+                    tracing::error!(error = %e, "failed to truncate divergent log");
                     // 🟠-17.9 修复：truncate 失败时拒绝本次 AppendEntries。
                     // 原实现只 break 循环但继续 persist_entries+apply——新条目
                     // 追加到未被截断的旧分叉后缀之上→日志破裂。
@@ -252,7 +251,7 @@ impl ReplicationCoordinator {
         if let Err(e) = self.apply_pending_upto() {
             tracing::error!(
                 error = %e,
-                "Follower Apply 失败（条目留在 pending 队首，等待 commit 推进重试）"
+                "follower apply failed (entry kept at pending head; retrying on commit advance)"
             );
             return Some(AppendEntriesResponse {
                 shard_id,

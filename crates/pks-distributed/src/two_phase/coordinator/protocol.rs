@@ -33,7 +33,7 @@ impl TwoPhaseCoordinator {
 
                         // 持久化 Prepare 记录
                         if let Err(e) = self.commit_log.log_prepare(txn_id, shard) {
-                            tracing::error!(txn_id = %txn_id, shard = ?shard, "2PC prepare log 失败: {}", e);
+                            tracing::error!(txn_id = %txn_id, shard = ?shard, error = %e, "2pc prepare log failed");
                             return (shard, Vote::Nack);
                         }
 
@@ -65,7 +65,7 @@ impl TwoPhaseCoordinator {
                     match h.join() {
                         Ok(v) => Some(v),
                         Err(panic_payload) => {
-                            tracing::error!(?panic_payload, "2PC 并发 RPC 线程 panic");
+                            tracing::error!(?panic_payload, "2pc concurrent rpc thread panicked");
                             None
                         }
                     }
@@ -117,13 +117,13 @@ impl TwoPhaseCoordinator {
             match result {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
-                    tracing::error!(txn_id = %txn_id, error = %e, "2PC commit 部分参与者失败");
+                    tracing::error!(txn_id = %txn_id, error = %e, "2pc commit failed on some participants");
                     if first_err.is_none() {
                         first_err = Some(e);
                     }
                 }
                 Err(e) => {
-                    tracing::error!(txn_id = %txn_id, panic = ?e, "2PC commit 线程 panic");
+                    tracing::error!(txn_id = %txn_id, panic = ?e, "2pc commit thread panicked");
                     if first_err.is_none() {
                         first_err = Some(PksError::Internal(format!(
                             "2PC commit 线程 panic: {:?}",
@@ -175,10 +175,10 @@ impl TwoPhaseCoordinator {
             match result {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
-                    tracing::warn!(txn_id = %txn_id, error = %e, "2PC rollback 部分参与者失败（best-effort）");
+                    tracing::warn!(txn_id = %txn_id, error = %e, "2pc rollback failed on some participants (best-effort)");
                 }
                 Err(e) => {
-                    tracing::warn!(txn_id = %txn_id, panic = ?e, "2PC rollback 线程 panic（best-effort）");
+                    tracing::warn!(txn_id = %txn_id, panic = ?e, "2pc rollback thread panicked (best-effort)");
                 }
             }
         }
@@ -210,9 +210,9 @@ impl TwoPhaseCoordinator {
         let mut recovered = Vec::new();
 
         for txn_id in in_doubt {
-            tracing::warn!(txn_id = %txn_id, "2PC 恢复：中止 in-doubt 事务");
+            tracing::warn!(txn_id = %txn_id, "2pc recovery: aborting in-doubt transaction");
             if let Err(e) = self.local_backend.rollback(&txn_id) {
-                tracing::error!(txn_id = %txn_id, "2PC 恢复 rollback 失败: {}", e);
+                tracing::error!(txn_id = %txn_id, error = %e, "2pc recovery rollback failed");
             }
             let _ = self.commit_log.log_decision(&txn_id, false);
             recovered.push(txn_id);

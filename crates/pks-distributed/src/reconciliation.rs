@@ -206,15 +206,15 @@ impl ReconciliationHook {
                     tracing::error!(
                         span = ?report.span,
                         outcomes = ?report.outcomes,
-                        "对账发现日志分叉（RECONCILE_DIVERGENCE）——摘要不一致，需人工/运维介入"
+                        "reconciliation found log divergence; digest mismatch, manual intervention required"
                     );
                 } else {
-                    tracing::debug!(span = ?report.span, "对账通过");
+                    tracing::debug!(span = ?report.span, "reconciliation passed");
                 }
             }
             Err(e) => {
                 // 探测自身失败（本地日志读失败等）：告警但不算分叉。
-                tracing::warn!("对账探测失败（非分叉）: {}", e);
+                tracing::warn!(error = %e, "reconciliation probe failed (not divergence)");
             }
         }
     }

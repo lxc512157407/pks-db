@@ -138,7 +138,7 @@ impl GrpcNodeClient {
         // 可能使 target 漂回本机（peer_addrs 不含本机 → unknown node）。
         // 检测到转发目标为本机 → 直接返回 OK（走本地路径，调用方会重路由）。
         if target == self.local_id {
-            tracing::debug!(target = ?target, "转发目标为本机，跳过 RPC（调用方会走本地路径）");
+            tracing::debug!(target = ?target, "forward target is local node; skipping rpc (caller takes local path)");
             return Ok(r#"{"status":"ok","data":[]}"#.to_string());
         }
 

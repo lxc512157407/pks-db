@@ -30,15 +30,15 @@ pub(super) fn install_shard_config_hook(
                     Ok(json) => {
                         let path = dir.join("shard_map.json");
                         if let Err(e) = std::fs::write(&path, json) {
-                            tracing::warn!(error = %e, "shard_map.json 写入失败");
+                            tracing::warn!(error = %e, "shard_map.json write failed");
                         }
                     }
-                    Err(e) => tracing::warn!(error = %e, "shard_map.json 序列化失败"),
+                    Err(e) => tracing::warn!(error = %e, "shard_map.json serialization failed"),
                 }
             }
             tracing::info!(
                 shard_count = config.shard_count,
-                "ShardConfigChange apply：router 切换 + 持久化"
+                "shardconfigchange applied: router switched + persisted"
             );
         }
     });
@@ -96,7 +96,7 @@ pub(super) fn open_persistence(
             tracing::warn!(
                 error = %e,
                 dir = %dir.display(),
-                "RaftLogStore 打开失败，退化为内存模式（崩溃即丢日志）"
+                "raftlogstore open failed; degrading to in-memory mode (logs lost on crash)"
             );
             None
         }
@@ -107,7 +107,7 @@ pub(super) fn open_persistence(
             tracing::warn!(
                 error = %e,
                 dir = %dir.display(),
-                "RaftStateStore 打开失败，退化为内存模式（崩溃即丢任期/投票）"
+                "raftstatestore open failed; degrading to in-memory mode (term/votes lost on crash)"
             );
             None
         }
@@ -156,8 +156,8 @@ pub(super) fn build_multi_shard_coordinators(
     }
     tracing::info!(
         shard_count = shard_coord_map.len() + 1,
-        "Multi-Raft：已为 {} 个分片建立独立 coordinator（shared-leader 模式）",
-        shard_coord_map.len()
+        per_shard_coordinators = shard_coord_map.len(),
+        "multi-raft: per-shard coordinators built (shared-leader mode)"
     );
 }
 

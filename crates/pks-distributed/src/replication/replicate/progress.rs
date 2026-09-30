@@ -109,7 +109,7 @@ impl ReplicationCoordinator {
                     last_index,
                     last_term = ?last_term,
                     current_term = inner.current_term,
-                    "Figure 8: 拒绝推进 commit_index（条目非 current_term，等 noop commit 间接推进）"
+                    "figure 8: refusing to advance commit_index (entry not from current_term; wait for noop commit)"
                 );
                 return;
             }
@@ -119,7 +119,7 @@ impl ReplicationCoordinator {
                     commit_index = last_index,
                     ack_count,
                     majority,
-                    "commitIndex 推进到多数派确认位置"
+                    "commit_index advanced to majority-acknowledged position"
                 );
             }
         }
@@ -151,7 +151,7 @@ impl ReplicationCoordinator {
             tracing::error!(
                 len = inner.pending_apply.len(),
                 commit_index = inner.commit_index,
-                "pending_apply 超上限：commit 长期未推进（LeaderOnly 无 heartbeat？），新写入将被拒绝"
+                "pending_apply over limit: commit stalled long-term (leaderonly without heartbeat?); new writes will be refused"
             );
         }
     }
