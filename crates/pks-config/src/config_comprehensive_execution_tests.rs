@@ -338,7 +338,7 @@ mod config_validate_tests {
 
         // Assert
         assert!(result.is_err(), "版本不匹配应该校验失败");
-        assert!(result.unwrap_err().to_string().contains("不支持的配置版本"));
+        { let e = result.unwrap_err().to_string(); assert!(e.contains("不支持的配置版本") || e.contains("unsupported config version"), "{e}"); }
     }
 
     /// 测试：校验 Bitcask region_size_mb = 0

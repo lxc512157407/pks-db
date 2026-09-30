@@ -81,7 +81,7 @@ async fn freshness_hook_blocks_stale_write() {
     match action {
         GateAction::ShortCircuit(Err(crate::error::PksError::PermissionDenied(msg))) => {
             assert!(
-                msg.contains("重签") || msg.contains("新鲜"),
+                msg.contains("re-sign") || msg.contains("freshness") || msg.contains("重签") || msg.contains("新鲜"),
                 "拒绝信息应提示重签/新鲜度，实际: {}",
                 msg
             );
@@ -612,7 +612,7 @@ async fn ownership_gate_mode_and_fail_closed_matrix() {
     match action {
         GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
             assert!(
-                msg.contains("第 2/2 行"),
+                msg.contains("row 2/2") || msg.contains("第 2/2 行"),
                 "批量拒绝应定位到不匹配行（实际 {msg}）"
             );
         }

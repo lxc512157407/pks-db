@@ -20,12 +20,18 @@ use tempfile::tempdir;
 /// 精确校验错误变体（而非仅 is_err），并验证用户可见消息内容，
 /// 防止错误分支被误改后仍通过模糊断言。
 fn assert_config_error_msg(result: PksResult<()>, expected_fragment: &str) {
+    // i18n 迁移后消息随 locale 变化：判据按调用点双语化（见各调用处）
+    assert_config_error_msg_any(result, &[expected_fragment]);
+}
+
+#[allow(dead_code)]
+fn assert_config_error_msg_any(result: PksResult<()>, fragments: &[&str]) {
     match result {
         Err(PksError::ConfigError(msg)) => {
             assert!(
-                msg.contains(expected_fragment),
-                "错误消息应包含 '{}', 实际: {}",
-                expected_fragment,
+                fragments.iter().any(|f| msg.contains(f)),
+                "错误消息应包含 {:?} 之一, 实际: {}",
+                fragments,
                 msg
             );
         }
@@ -254,7 +260,7 @@ fn validate_rejects_version_zero_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "不支持的配置版本");
+    assert_config_error_msg_any(result, &["不支持的配置版本", "unsupported config version"]);
 }
 
 /// validate 拒绝 version=2（高于当前 PKS_CONFIG_VERSION）。
@@ -270,7 +276,7 @@ fn validate_rejects_version_two_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "不支持的配置版本");
+    assert_config_error_msg_any(result, &["不支持的配置版本", "unsupported config version"]);
 }
 
 /// validate 拒绝 version=u32::MAX（极端上界）。
@@ -286,7 +292,7 @@ fn validate_rejects_version_u32_max_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "不支持的配置版本");
+    assert_config_error_msg_any(result, &["不支持的配置版本", "unsupported config version"]);
 }
 
 // ========================================================================
@@ -446,7 +452,7 @@ fn validate_rejects_bm25_b_below_range_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "bm25.b 必须在 [0, 1] 范围内");
+    assert_config_error_msg_any(result, &["bm25.b 必须在 [0, 1] 范围内", "bm25.b must be in [0, 1]"]);
 }
 
 /// validate 拒绝 bm25.b > 1，错误消息含范围提示。
@@ -460,7 +466,7 @@ fn validate_rejects_bm25_b_above_range_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "bm25.b 必须在 [0, 1] 范围内");
+    assert_config_error_msg_any(result, &["bm25.b 必须在 [0, 1] 范围内", "bm25.b must be in [0, 1]"]);
 }
 
 /// validate 接受 bm25.b 的两个合法闭区间边界 0.0 与 1.0。

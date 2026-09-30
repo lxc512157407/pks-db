@@ -142,7 +142,7 @@ fn rls_deny_all_short_circuits_denied() {
 
         GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
 
-            assert!(msg.contains("全表拒绝"));
+            assert!(msg.contains("entire table") || msg.contains("全表拒绝"));
 
         }
 
@@ -322,7 +322,7 @@ fn rls_batch_heterogeneous_rejected() {
 
         GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
 
-            assert!(msg.contains("异构批量"));
+            assert!(msg.contains("heterogeneous") || msg.contains("异构批量"));
 
         }
 
@@ -424,9 +424,9 @@ fn rls_batch_predicate_denies_foreign_row_with_position() {
 
             GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
 
-                assert!(msg.contains("RLS 批量拒绝"), "文案前缀缺失：{msg}");
+                assert!(msg.contains("RLS batch rejected") || msg.contains("RLS 批量拒绝"), "文案前缀缺失：{msg}");
 
-                assert!(msg.contains("第 2/2 行"), "行号定位缺失：{msg}");
+                assert!(msg.contains("row 2/2") || msg.contains("第 2/2 行"), "行号定位缺失：{msg}");
 
             }
 
@@ -524,7 +524,7 @@ fn rls_batch_heterogeneous_op_type_rejected() {
 
         GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
 
-            assert!(msg.contains("异构批量"), "文案缺失：{msg}");
+            assert!(msg.contains("heterogeneous") || msg.contains("异构批量"), "文案缺失：{msg}");
 
         }
 
@@ -562,7 +562,7 @@ fn rls_batch_unauthenticated_denied_before_owner_io() {
 
         GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
 
-            assert!(msg.contains("批量未认证"), "文案缺失：{msg}");
+            assert!(msg.contains("unauthenticated") || msg.contains("批量未认证"), "文案缺失：{msg}");
 
         }
 
@@ -718,9 +718,9 @@ fn ownership_gate_batch_empty_heterogeneous_orphan_position() {
 
             GateAction::ShortCircuit(Err(PksError::PermissionDenied(msg))) => {
 
-                assert!(msg.contains("存量行无归属"), "孤儿行文案缺失：{msg}");
+                assert!(msg.contains("no owner") || msg.contains("存量行无归属"), "孤儿行文案缺失：{msg}");
 
-                assert!(msg.contains("第 2/2 行"), "行号定位缺失：{msg}");
+                assert!(msg.contains("row 2/2") || msg.contains("第 2/2 行"), "行号定位缺失：{msg}");
 
             }
 

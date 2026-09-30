@@ -27,7 +27,7 @@ fn sandbox_check_unregistered_agent_denied() {
     let mut reg = SandboxRegistry::new();
     let result = reg.check("unknown", "select", "agent_mem");
     assert!(!result.allowed);
-    assert!(result.reason.contains("未注册"));
+    assert!(result.reason.contains("not registered") || result.reason.contains("未注册"));
 }
 
 #[test]

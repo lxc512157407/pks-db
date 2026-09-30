@@ -240,5 +240,5 @@ fn open_rejects_bad_magic() {
 
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
 
-    assert!(err.to_string().contains("魔数"));
+    assert!(err.to_string().contains("magic") || err.to_string().contains("魔数"));
 }

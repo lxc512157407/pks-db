@@ -98,7 +98,7 @@ fn transact_saga_minimal_steps_passes_field_building() {
     // 字段构建已通过——执行层可能报错，但不应包含 "requires 'steps' array"
     if let Err(e) = &result {
         assert!(
-            !e.contains("requires 'steps' array") && !e.contains("反序列化失败"),
+            !e.contains("requires 'steps' array") && !e.contains("反序列化失败") && !e.contains("deserialization failed"),
             "字段构建阶段不应报错，实际: {}",
             e
         );
@@ -434,7 +434,7 @@ fn legacy_select_builds_request_correctly() {
     // legacy 构建已通过，执行可能返回空结果但不应报构建错误
     if let Err(e) = &result {
         assert!(
-            !e.contains("missing operation") && !e.contains("反序列化失败"),
+            !e.contains("missing operation") && !e.contains("反序列化失败") && !e.contains("deserialization failed"),
             "legacy select 构建不应报错: {}",
             e
         );
@@ -612,7 +612,7 @@ fn legacy_with_data_passes() {
     // legacy insert 路径——构建通过，执行可能成功或失败
     if let Err(e) = &result {
         assert!(
-            !e.contains("missing operation") && !e.contains("反序列化失败"),
+            !e.contains("missing operation") && !e.contains("反序列化失败") && !e.contains("deserialization failed"),
             "data 路径不应报构建错误: {}",
             e
         );

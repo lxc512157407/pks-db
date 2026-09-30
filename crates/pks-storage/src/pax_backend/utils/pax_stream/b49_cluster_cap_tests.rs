@@ -45,7 +45,7 @@ fn cluster_buffer_cap_rejects_overflow() {
     let err = r3.expect_err("第 3 行超 cap=2 必须报错（BATCH-49 防御）");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     assert!(
-        err.to_string().contains("上限"),
+        err.to_string().contains("cap") || err.to_string().contains("上限"),
         "错误须指明上限语义与可调 env: {err}"
     );
     unsafe { std::env::remove_var("PKS_CLUSTER_BUFFER_MAX_ROWS") };

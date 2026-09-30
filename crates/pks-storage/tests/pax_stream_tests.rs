@@ -170,7 +170,7 @@ fn pax_stream_rejects_wrong_total_rows() {
         w.push_row(i, row_json(i)).unwrap();
     }
     let err = w.finish().unwrap_err();
-    assert!(err.to_string().contains("块数不符"), "got: {err}");
+    assert!(err.to_string().contains("block count mismatch") || err.to_string().contains("块数不符"), "got: {err}");
 }
 
 #[test]

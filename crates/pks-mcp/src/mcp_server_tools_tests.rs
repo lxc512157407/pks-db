@@ -26,7 +26,7 @@ fn assert_build_ok(result: &Result<String, String>, context: &str) {
         assert!(
             !e.contains("missing 'operation'")
                 && !e.contains("requires 'steps' array")
-                && !e.contains("反序列化失败")
+                && !e.contains("反序列化失败") && !e.contains("deserialization failed")
                 && !e.contains("unknown operation")
                 && !e.contains("unknown transact mode"),
             "{} — build 阶段不应报错: {}",

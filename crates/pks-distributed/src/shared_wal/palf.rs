@@ -273,7 +273,7 @@ mod coverage_tests {
             .append(&[wal_entry(1)], AckLevel::LeaderOnly)
             .unwrap_err();
         assert!(
-            err.to_string().contains("只有 Leader"),
+            err.to_string().contains("only the Leader") || err.to_string().contains("只有 Leader"),
             "非 Leader 追加应拒：{err}"
         );
 

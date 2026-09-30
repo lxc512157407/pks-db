@@ -15,7 +15,7 @@ fn r26_read_pax_idx_guards() {
     // 魔数非法 → Err
     std::fs::write(&path, b"XXXX____XYZX").unwrap();
     let e = read_pax_idx(&path).expect_err("坏魔数应拒");
-    assert!(e.to_string().contains("非法魔数"), "实际: {e}");
+    assert!(e.to_string().contains("invalid magic") || e.to_string().contains("非法魔数"), "实际: {e}");
 
     // 版本不支持 → Err
     let mut b = b"PXI1".to_vec();
@@ -31,7 +31,7 @@ fn r26_read_pax_idx_guards() {
     b.extend_from_slice(&999u32.to_le_bytes());
     std::fs::write(&path, &b).unwrap();
     let e = read_pax_idx(&path).expect_err("长度失配应拒");
-    assert!(e.to_string().contains("条目数与文件长度不符"), "实际: {e}");
+    assert!(e.to_string().contains("entry count mismatches") || e.to_string().contains("条目数与文件长度不符"), "实际: {e}");
 
     // 最小合法 v1 头（零条目）→ Ok(Some(空))
     let mut b = b"PXI1".to_vec();
