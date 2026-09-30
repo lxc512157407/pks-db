@@ -166,7 +166,7 @@ impl Journal {
                 Err(e) => {
                     // 清理性动作失败：mmap/写位置已 publish，journal 可用。
                     // 后台线程持有旧句柄会在其下次 IO 时暴露错误（可重试 swap）。
-                    tracing::warn!(error = %e, "swap: try_clone 后台句柄失败（数据已安全）");
+                    tracing::warn!(error = %e, "swap: try_clone background handle failed (data already safe)");
                 }
             }
         }
@@ -184,7 +184,7 @@ impl Journal {
 
         // 6. 清理临时 swap 文件（清理性失败不影响数据安全）
         if let Err(e) = fs::remove_file(self.path.with_extension("tmp_swap")) {
-            tracing::warn!(error = %e, "swap: 清理 tmp_swap 残留失败（下次 swap 覆盖重建）");
+            tracing::warn!(error = %e, "swap: cleanup of leftover tmp_swap failed (overwritten on next swap)");
         }
 
         Ok(())

@@ -299,13 +299,13 @@ impl RegionManager {
                         path = %path.display(),
                         tombstone = %tombstone.display(),
                         error = %e,
-                        "region 文件删除失败，已墓碑改名退出发现集（重启不复活旧数据）"
+                        "region file deletion failed; tombstone-renamed out of discovery set (no stale data revival on restart)"
                     ),
                     Err(e2) => tracing::error!(
                         path = %path.display(),
                         error = %e,
                         rename_error = %e2,
-                        "region 文件删除与墓碑改名均失败：该文件重启时将被重新发现并重放（数据复活风险），需人工清理"
+                        "region file deletion and tombstone rename both failed; file will be rediscovered and replayed on restart (data revival risk), manual cleanup required"
                     ),
                 }
             }

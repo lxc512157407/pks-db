@@ -52,7 +52,7 @@ impl super::PksEngine {
             if let Ok(Some(current)) = self.get(ns_name, key) {
                 let name = ns.name.clone();
                 if let Err(e) = self.insert_unlocked(&name, key, &current) {
-                    tracing::warn!(error = %e, "remove_if_ptr: CAS 竞态后重放新值失败（内存态正确，replay 有墓碑误杀风险）");
+                    tracing::warn!(error = %e, "remove_if_ptr: replay of current value after CAS race failed (in-memory state correct; tombstone may kill it on replay)");
                 }
             }
             Ok(false)
@@ -100,7 +100,7 @@ impl super::PksEngine {
                 // insert_unlocked 是无屏障内核，同 insert/compact 注释。
                 if let (Ok(Some(current)), name) = (self.get(ns_name, key), ns.name.clone()) {
                     if let Err(e) = self.insert_unlocked(&name, key, &current) {
-                        tracing::warn!(error = %e, "remove: CAS 竞态后重放新值失败（内存态正确，replay 有墓碑误杀风险）");
+                        tracing::warn!(error = %e, "remove: replay of current value after CAS race failed (in-memory state correct; tombstone may kill it on replay)");
                     }
                 }
                 Ok(true)

@@ -159,9 +159,9 @@ impl BitcaskBackend {
         // OOM 面回归）。WARN 把"没开"变成可观测事实（与审计 GC 双 0 WARN 同构）。
         if gc_worker.is_none() {
             tracing::warn!(
-                "bitcask 后台 GC 未启用（profile gc_background_thread=false，内存模式）：\
-                 region 只增不减，长驻场景建议显式开启 gc_background_thread 或换用 \
-                 Server 档 profile"
+                "bitcask background GC not enabled (profile gc_background_thread=false, memory mode): \
+                 regions grow unbounded; enable gc_background_thread explicitly or switch to the \
+                 Server profile for long-running workloads"
             );
         }
 
@@ -249,9 +249,9 @@ impl BitcaskBackend {
         // 文件将持续累积（磁盘无限增）。WARN 提示长驻部署显式开启。
         if gc_worker.is_none() {
             tracing::warn!(
-                "bitcask 后台 GC 未启用（profile gc_background_thread=false，磁盘模式）：\
-                 WAL region 文件只增不减，长驻场景建议显式开启 gc_background_thread \
-                 或换用 Server 档 profile"
+                "bitcask background GC not enabled (profile gc_background_thread=false, disk mode): \
+                 WAL region files grow unbounded; enable gc_background_thread explicitly or switch \
+                 to the Server profile for long-running workloads"
             );
         }
 

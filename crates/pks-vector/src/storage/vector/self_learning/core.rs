@@ -138,7 +138,7 @@ impl SelfLearningEngine {
                 few_shot_pred = fs_pred,
                 final_loss = losses.last().unwrap_or(&0.0),
                 loss_steps = losses.len(),
-                "FewShot: 适应与收敛监控"
+                "FewShot: adaptation and convergence monitoring"
             );
         }
         self.cached_few_shot_pred = fs_pred;
@@ -152,7 +152,7 @@ impl SelfLearningEngine {
             severity = result.severity,
             details = %result.details,
             action = ?result.action,
-            "DriftDetector: 漂移检测结果"
+            "DriftDetector: drift detection result"
         );
         result
     }
@@ -199,12 +199,12 @@ impl SelfLearningEngine {
         ewma_recommendation: &Option<(String, f64)>,
     ) {
         if let Some((ewma_name, ewma_latency)) = ewma_recommendation {
-            tracing::debug!(fp, ewma_strategy = %ewma_name, ewma_latency, "SEFRQO: EWMA 推荐");
+            tracing::debug!(fp, ewma_strategy = %ewma_name, ewma_latency, "SEFRQO: EWMA recommendation");
         }
 
         let comparison = self.query_learner.get_strategy_comparison(fp);
         for (name, avg_latency, best_latency, ewma_latency) in &comparison {
-            tracing::debug!(fp, strategy = %name, avg_us = avg_latency, best_us = best_latency, ewma_us = ewma_latency, "SEFRQO: 历史策略比较");
+            tracing::debug!(fp, strategy = %name, avg_us = avg_latency, best_us = best_latency, ewma_us = ewma_latency, "SEFRQO: strategy history comparison");
         }
         if let Some(pred) = lethe_pred {
             tracing::debug!(task_id = %task_id, lethe_prediction = pred, "lethe prior signal");
@@ -225,7 +225,7 @@ impl SelfLearningEngine {
                 ewma_strategy = %ewma_name,
                 base_us = base_latency,
                 ewma_us = ewma_latency,
-                "SEFRQO: EWMA 推荐更优，切换策略"
+                "SEFRQO: EWMA recommendation is better, switching strategy"
             );
             return Some((ewma_name.clone(), ewma_latency as u64));
         }
@@ -254,7 +254,7 @@ impl SelfLearningEngine {
                 task_id = %task_id,
                 lethe_pred = pred,
                 adjusted_ef,
-                "Lethe 调参"
+                "Lethe: ef_search tuning"
             );
         }
 
@@ -262,7 +262,7 @@ impl SelfLearningEngine {
         if fs_pred > 0.0 {
             let adjusted_ef = (rec.ef_search as f32 * (1.0 + fs_pred * 0.2)) as usize;
             rec.ef_search = adjusted_ef;
-            tracing::debug!(fs_pred, adjusted_ef, "FewShot 调参");
+            tracing::debug!(fs_pred, adjusted_ef, "FewShot: ef_search tuning");
         }
 
         rec
@@ -322,7 +322,7 @@ impl SelfLearningEngine {
             tracing::warn!(
                 adwin_drift_count = self.adwin.drift_count(),
                 adwin_window_mean = self.adwin.window_mean(),
-                "ADWIN 检测到准确率分布突变（已与 DriftDetector 融合投票）"
+                "ADWIN detected accuracy distribution change (fused voting with DriftDetector)"
             );
         }
 
@@ -334,13 +334,13 @@ impl SelfLearningEngine {
                 self.drift_detector.record_accuracy(0.3);
                 tracing::warn!(
                     ddm_level = %"Drift",
-                    "DDM 检测到错误率漂移（已与 DriftDetector 融合投票）"
+                    "DDM detected error-rate drift (fused voting with DriftDetector)"
                 );
             }
             DdmLevel::Warning => {
                 tracing::debug!(
                     ddm_level = %"Warning",
-                    "DDM 警告：错误率可能即将漂移"
+                    "DDM warning: error rate may drift soon"
                 );
             }
             DdmLevel::Stable => {}
@@ -407,7 +407,7 @@ impl SelfLearningEngine {
             task = ?task_output.task,
             prediction = task_output.prediction,
             confidence = task_output.confidence,
-            "Gen-DBA: 任务输出"
+            "Gen-DBA: task output"
         );
 
         self.unified_learner.transfer_knowledge(
@@ -417,7 +417,7 @@ impl SelfLearningEngine {
         let qc_train_count = self
             .unified_learner
             .get_task_train_count(LearningTask::QueryClassification);
-        tracing::debug!(qc_train_count, "Gen-DBA: 查询分类任务训练次数");
+        tracing::debug!(qc_train_count, "Gen-DBA: query classification task train count");
     }
 
     fn feedback_estune(
@@ -439,7 +439,7 @@ impl SelfLearningEngine {
             | (if has_filter { 1 } else { 0 });
         let decision = self.estune.record_segment(config_id, accuracy * 1000.0);
         if let EarlyStopDecision::Stop(early_stop_score) = decision {
-            tracing::debug!(config_id, early_stop_score, "ESTune: 配置触发早停");
+            tracing::debug!(config_id, early_stop_score, "ESTune: early stop triggered for config");
         }
         self.estune.complete_config(config_id, accuracy * 1000.0);
         let (stopped, completed, best) = self.estune.stats();
@@ -447,7 +447,7 @@ impl SelfLearningEngine {
             early_stopped = stopped,
             completed_configs = completed,
             best_perf = best,
-            "ESTune 调优统计"
+            "ESTune tuning statistics"
         );
     }
 }

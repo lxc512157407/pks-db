@@ -45,17 +45,17 @@ impl GmCryptoProvider {
         let sm4_key = load_sm4_key_from_env()?;
         let sm9_master = load_sm9_master().or_else(|| {
             tracing::error!(
-                "PKSDB_SM9_MASTER_KEY 未设置，GmCryptoProvider 无法创建。\
-                 请设置环境变量 PKSDB_SM9_MASTER_KEY（64 字符十六进制字符串）"
+                "PKSDB_SM9_MASTER_KEY not set; cannot create GmCryptoProvider. \
+                 Set env PKSDB_SM9_MASTER_KEY (64-character hex string)"
             );
             None
         })?;
         // P1-X4（B）告警：主密钥经明文 env 落地是 at-rest 暴露。生产应改用加密密钥文件
         // （`GmCryptoProvider::from_key_file`），口令经 Argon2id 派生 KEK 解密。
         tracing::warn!(
-            "PKSDB 主密钥经明文环境变量（PKSDB_SM4_KEY / PKSDB_SM9_MASTER_KEY）落地，\
-             存在 at-rest 暴露风险。生产部署请改用加密密钥文件（from_key_file），\
-             口令经 Argon2id 派生 KEK 解密，明文 env 路径视为 deprecated。"
+            "master key landed in plaintext env (PKSDB_SM4_KEY / PKSDB_SM9_MASTER_KEY), \
+             at-rest exposure risk; use encrypted key file (from_key_file) in production, \
+             passphrase derives KEK via Argon2id; plaintext env path is deprecated"
         );
         let user_id = load_sm9_user_id();
         let sm9_user = sm9_master.generate_user_key(&user_id).ok()?;
@@ -302,7 +302,7 @@ impl GmCryptoProvider {
                     s
                 }
                 Err(e) => {
-                    tracing::error!("PKSDB_KEYFILE_PASSPHRASE_FILE 读取失败: {e}");
+                    tracing::error!(error = %e, "failed to read PKSDB_KEYFILE_PASSPHRASE_FILE");
                     return None;
                 }
             },
@@ -310,7 +310,7 @@ impl GmCryptoProvider {
                 Ok(p) => p,
                 Err(_) => {
                     tracing::error!(
-                        "密钥文件已配置（PKSDB_KEYFILE）但缺少口令（PKSDB_KEYFILE_PASSPHRASE / _FILE）"
+                        "key file configured (PKSDB_KEYFILE) but passphrase missing (PKSDB_KEYFILE_PASSPHRASE / _FILE)"
                     );
                     return None;
                 }
@@ -319,7 +319,7 @@ impl GmCryptoProvider {
         match Self::from_key_file(Path::new(&path), &passphrase) {
             Ok(p) => Some(p),
             Err(e) => {
-                tracing::error!("从密钥文件构造 Provider 失败（口令错误或文件损坏）: {e}");
+                tracing::error!(error = %e, "failed to construct provider from key file (wrong passphrase or corrupted file)");
                 None
             }
         }
