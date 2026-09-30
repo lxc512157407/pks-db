@@ -26,14 +26,38 @@
   - **测试断言迁移**：A 类（耦合已迁移消息的断言）27 处已双语判据化
     （6397c340，locale 无关）；B 类 ~20 处（消息源码未迁移）留作未来
     源码迁移批的联动项；mcp_input_validation 17 处本就双语无需动；
-  - **tracing 日志消息**：实测 443 处（warn/error 292 + info/debug 151）——
-    设计文档对照表既定口径"结构化字段用码/英文，显示层才本地化"，
-    日志文本英文化优先级靠后且无目录回退兜底，登记为独立立项；
+  - **tracing 日志消息**：✅ 已完成（见下方独立条目，2026-09-30 五批
+    提交 ~397 处；初测 443 为裸宏形态并入后的口径，实测存量少于此
+    因部分点位已在错误面批次先行英文化）；
   - pks-common 11 处全在测试模块，源码迁移为 0；
   - entity_persist.rs（同事 WIP）点位跳过，待其入库后补；
   - attrs.rs 历史 NUL 字节缺陷已修（edb10d07 顺带，建议登记 BATCH）。
 - 卫生守卫：catalog_hygiene_guard 常驻（70b22b9a）——占位符格式/集合
   一致性/重复键/坏行/空翻译五类漂移进不了主干（首跑抓 8 处真违规）。
+
+### 国际化：tracing 日志结构化改造（2026-09-30，i18n-tracing-plan 第一+二步合并落地）
+
+> 5 子代理并行批次，~397 处中文日志按三形态改造：数据拆字段进消息体
+> 退化为 ≤8 词英文锚（字段名 ASCII snake_case，只搬运既有数据）。
+
+- pks-distributed 145（22f05c64）：复制/选举/成员变更/快照/2PC/分片
+  观测全族；reconciliation/setup/2PC 四处消息体数据拆具名字段；
+- pks-vector 14 + pks-bitcask 13（a6862b89）：自学习组件/密钥文件/
+  墓碑语义锚化；
+- pks-engine 62 + pks-storage 18（c5d33203）：builder/审计持久化/
+  WAL replay（replayed 字段）/分层存储；**此提交首版因目录级 git add
+  误卷同事 alter.rs/sequence.rs WIP，soft reset 后以精确路径重做**——
+  过程在 commit message 如实记录（与 e824df9c 同因的第二次教训）；
+- pks-executor 31 + pks-auth 21 + pks-mcp 20（cc466482）：审计 GC/
+  RBAC/SM9/HTTP 会话，维度校验与档位字段化；
+- pks-datafusion 40 + pks-common 21 + 小 crate 12（d07959c0）：迁移
+  调度/过滤器解析上限字段化/幂等缓存。
+- 同事 WIP 域内残留 33 处已逐文件清点留档（router 18/entity_persist 7/
+  ctor 4/state 3/dispatch_intent 1），待其入库后补。
+- 验证：各批 cargo check 0 错 · distributed 341/341 · engine 143/143 ·
+  bitcask 1097/1097 · auth 152/152 · mcp 796/796。storage/common 测试
+  面当时的编译错为同事 EntityDef-indexes WIP 中间态（非本批回归，已提交
+  树自洽已验证）。
 
 ### 安全/稳定性：code review 修复批（2026-09-29 第二~三批，台账勘误与真实落码）
 
