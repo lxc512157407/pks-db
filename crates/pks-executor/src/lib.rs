@@ -123,6 +123,8 @@ pub mod secondary_index;
 /// SQL 二级索引的惰性内存哈希索引（#3 索引 MVP）。
 pub mod sql_index;
 pub mod sql_index_expr;
+/// 父表侧外键参照动作强制（ON DELETE / ON UPDATE，#45 FK 体系的父表半边）。
+mod referential;
 pub mod cache;
 /// FFX 执行引擎（Plan34 S4-2 折叠入 executor）
 pub mod execution;

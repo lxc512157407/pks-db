@@ -10,6 +10,7 @@
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::referential;
 use crate::storage::Row;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -143,6 +144,33 @@ impl DsqpExecutor {
             if has_fks {
                 self.enforce_foreign_keys(&req.table, &merged_rows)?;
             }
+            // 父表侧 ON UPDATE 参照动作（引用键变化的行才触发）：
+            // (旧行值, 新行值) 对由 rows 与 merged_rows 按位构造。
+            if self.is_referenced_by_any(&req.table) {
+                let changed: Vec<(
+                    std::collections::HashMap<String, serde_json::Value>,
+                    std::collections::HashMap<String, serde_json::Value>,
+                )> = rows
+                    .iter()
+                    .zip(merged_rows.iter())
+                    .map(|(old_row, new_map)| {
+                        (referential::row_to_value_map(old_row), new_map.clone())
+                    })
+                    .collect();
+                self.enforce_referential_actions_on_update(&req.table, &changed, txn_id)?;
+            }
+        } else if self.is_referenced_by_any(&req.table) {
+            // 本表无 UNIQUE/CHECK/FK 但被子表引用：仍需计算合并行以判定引用键
+            // 是否变化（如纯父表被 UPDATE 引用列）。
+            let mut changed: Vec<(
+                std::collections::HashMap<String, serde_json::Value>,
+                std::collections::HashMap<String, serde_json::Value>,
+            )> = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let merged = self.merge_patch_row(req, row.key, &data_map)?;
+                changed.push((referential::row_to_value_map(row), merged));
+            }
+            self.enforce_referential_actions_on_update(&req.table, &changed, txn_id)?;
         }
 
 

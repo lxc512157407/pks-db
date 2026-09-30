@@ -32,7 +32,17 @@ pub fn translate_statement_to_dsqp_with_schema(
             let source = insert
                 .source
                 .ok_or_else(|| "INSERT missing VALUES source".to_string())?;
-            translate_insert(table_name, columns, *source, schema_columns)
+            // upsert 形态：REPLACE INTO / INSERT OR REPLACE|IGNORE / ON CONFLICT /
+            // ON DUPLICATE KEY UPDATE 都落入 Insert.on / replace_into / or 字段。
+            translate_insert(
+                table_name,
+                columns,
+                *source,
+                schema_columns,
+                insert.on,
+                insert.replace_into,
+                insert.or,
+            )
         }
 
         // UPDATE - sqlparser 0.62 结构

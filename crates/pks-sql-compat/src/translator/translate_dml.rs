@@ -1,11 +1,21 @@
 use super::*;
 use crate::translator_filters::{extract_column_name, extract_expr_value, extract_filters_from_expr};
+use pks_common::protocol_types::request::UpsertClause;
 /// 转译 INSERT（支持单行和多行 VALUES）
+///
+/// upsert 形态：
+/// - `REPLACE INTO` → `replace_into == true`
+/// - `INSERT OR REPLACE | INSERT OR IGNORE`（SQLite）→ `or`
+/// - `INSERT ... ON CONFLICT DO UPDATE | DO NOTHING`（PostgreSQL）→ `on`
+/// - `INSERT ... ON DUPLICATE KEY UPDATE`（MySQL）→ `on`
 pub(crate) fn translate_insert(
     table_name: String,
     columns: Vec<String>,
     source: Query,
     schema_columns: &dyn Fn(&str) -> Option<Vec<String>>,
+    on: Option<sqlparser::ast::OnInsert>,
+    replace_into: bool,
+    or_conflict: Option<sqlparser::ast::SqliteOnConflict>,
 ) -> Result<DsqpRequest, String> {
     // 从 source 中提取所有行 VALUES
     let all_rows = extract_values_from_query(source)?;
@@ -59,12 +69,7 @@ pub(crate) fn translate_insert(
                 data.insert(col.clone(), value.clone());
             }
         }
-        Ok(DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: table_name,
-            data: serde_json::json!(data),
-            ..Default::default()
-        })
+        build_insert_request(table_name, serde_json::json!(data), on, replace_into, or_conflict)
     } else {
         // 多行：构造 Value::Array 批量数据
         let rows: Vec<HashMap<String, serde_json::Value>> = all_rows
@@ -80,13 +85,160 @@ pub(crate) fn translate_insert(
             })
             .collect();
 
-        Ok(DsqpRequest {
-            operation: DsqpOperation::BulkInsert, // 多行用 BulkInsert
-            table: table_name,
-            data: serde_json::json!(rows),
-            ..Default::default()
-        })
+        build_insert_request(
+            table_name,
+            serde_json::json!(rows),
+            on,
+            replace_into,
+            or_conflict,
+        )
     }
+}
+
+/// 根据 upsert 形态决定 operation 与 `upsert` 冲突子句，构造 `DsqpRequest`。
+///
+/// `excluded` 用于解析 `ON CONFLICT DO UPDATE SET col = excluded.col` 中的
+/// `excluded` 引用（对位输入行的值）。多行场景下取首行作为解析基准
+/// （批量 + 带 excluded 引用的组合极罕见，见 docs 限制说明）。
+fn build_insert_request(
+    table_name: String,
+    data: serde_json::Value,
+    on: Option<sqlparser::ast::OnInsert>,
+    replace_into: bool,
+    or_conflict: Option<sqlparser::ast::SqliteOnConflict>,
+) -> Result<DsqpRequest, String> {
+    let is_bulk = matches!(&data, serde_json::Value::Array(_));
+    // excluded 解析基准：单行取 data 本身，多行取首元素
+    let excluded: HashMap<String, serde_json::Value> = match &data {
+        serde_json::Value::Object(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        serde_json::Value::Array(arr) => arr
+            .first()
+            .and_then(|v| v.as_object())
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default(),
+        _ => HashMap::new(),
+    };
+
+    // 解析冲突动作 → (operation, upsert_clause)
+    let (operation, upsert) = resolve_upsert_mode(replace_into, or_conflict, on.as_ref(), &excluded)?;
+    // 批量 → Bulk* 变体
+    let operation = match operation {
+        DsqpOperation::Upsert if is_bulk => DsqpOperation::BulkUpsert,
+        DsqpOperation::Insert if is_bulk => DsqpOperation::BulkInsert,
+        other => other,
+    };
+
+    Ok(DsqpRequest {
+        operation,
+        table: table_name,
+        data,
+        upsert,
+        ..Default::default()
+    })
+}
+
+/// 解析 upsert 冲突动作，返回 (operation, upsert 子句)。
+fn resolve_upsert_mode(
+    replace_into: bool,
+    or_conflict: Option<sqlparser::ast::SqliteOnConflict>,
+    on: Option<&sqlparser::ast::OnInsert>,
+    excluded: &HashMap<String, serde_json::Value>,
+) -> Result<(DsqpOperation, Option<UpsertClause>), String> {
+    use sqlparser::ast::{OnConflictAction, SqliteOnConflict};
+    // 优先 ON CONFLICT / ON DUPLICATE KEY UPDATE（PostgreSQL / MySQL）
+    if let Some(on) = on {
+        match on {
+            sqlparser::ast::OnInsert::OnConflict(oc) => match &oc.action {
+                OnConflictAction::DoNothing => {
+                    return Ok((DsqpOperation::Upsert, Some(UpsertClause::DoNothing)));
+                }
+                OnConflictAction::DoUpdate(do_update) => {
+                    let map = resolve_upsert_assignments(&do_update.assignments, excluded)?;
+                    return Ok((DsqpOperation::Upsert, Some(UpsertClause::Update(map))));
+                }
+            },
+            sqlparser::ast::OnInsert::DuplicateKeyUpdate(assignments) => {
+                let map = resolve_upsert_assignments(assignments, excluded)?;
+                return Ok((DsqpOperation::Upsert, Some(UpsertClause::Update(map))));
+            }
+            // OnInsert 标记为 non_exhaustive，保留通配臂以兼容未来变体
+            &_ => {}
+        }
+    }
+    // SQLite 风格 INSERT OR ...
+    if let Some(or_c) = or_conflict {
+        match or_c {
+            SqliteOnConflict::Replace => {
+                return Ok((DsqpOperation::Upsert, Some(UpsertClause::Replace)));
+            }
+            SqliteOnConflict::Ignore => {
+                return Ok((DsqpOperation::Upsert, Some(UpsertClause::DoNothing)));
+            }
+            // ROLLBACK/ABORT/FAIL：冲突即报错——退化为普通 INSERT（冲突触发 PK 报错），
+            // 不进入 upsert 语义。
+            SqliteOnConflict::Rollback | SqliteOnConflict::Abort | SqliteOnConflict::Fail => {
+                return Ok((DsqpOperation::Insert, None));
+            }
+        }
+    }
+    // MySQL REPLACE INTO
+    if replace_into {
+        return Ok((DsqpOperation::Upsert, Some(UpsertClause::Replace)));
+    }
+    // 普通 INSERT
+    Ok((DsqpOperation::Insert, None))
+}
+
+/// 解析 upsert SET 赋值列表（ON CONFLICT DO UPDATE SET ... / ON DUPLICATE KEY UPDATE ...）。
+///
+/// 支持：字面量常量、`NULL`、以及 `excluded.<col>`（对位输入行值）。
+/// 其余非常量表达式（列引用/运算/函数）显式报错（半更新比报错更危险）。
+fn resolve_upsert_assignments(
+    assignments: &[sqlparser::ast::Assignment],
+    excluded: &HashMap<String, serde_json::Value>,
+) -> Result<HashMap<String, serde_json::Value>, String> {
+    let mut map = HashMap::new();
+    for a in assignments {
+        let col = extract_target_column(&a.target)?;
+        let value = match &a.value {
+            sqlparser::ast::Expr::Value(v) if matches!(v.value, sqlparser::ast::Value::Null) => {
+                serde_json::Value::Null
+            }
+            sqlparser::ast::Expr::CompoundIdentifier(parts) if parts.len() == 2 => {
+                let first = parts[0].value.to_ascii_lowercase();
+                if first == "excluded" {
+                    let ref_col = parts[1].value.to_ascii_lowercase();
+                    match excluded.get(&ref_col) {
+                        Some(v) => v.clone(),
+                        None => {
+                            return Err(format!(
+                                "upsert SET {col} = excluded.{ref_col}: column not present in the inserted row"
+                            ))
+                        }
+                    }
+                } else {
+                    match extract_expr_value(&a.value)? {
+                        Some(v) => v,
+                        None => {
+                            return Err(format!(
+                                "upsert SET {col}: only literal values or excluded.<col> are supported"
+                            ))
+                        }
+                    }
+                }
+            }
+            _ => match extract_expr_value(&a.value)? {
+                Some(v) => v,
+                None => {
+                    return Err(format!(
+                        "upsert SET {col}: only literal values or excluded.<col> are supported; got a non-constant expression"
+                    ))
+                }
+            },
+        };
+        map.insert(col, value);
+    }
+    Ok(map)
 }
 
 /// 转译 UPDATE

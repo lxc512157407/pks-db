@@ -98,10 +98,18 @@ impl DsqpExecutor {
             })
             .collect();
 
+        // 4.5 父表侧外键参照动作强制（ON DELETE RESTRICT/CASCADE/SET NULL/...）：
+        // 在主路径删除之前执行——Restrict/NoAction 违例拒绝整个 DELETE；
+        // Cascade/SetNull/SetDefault 的子行修正在此先行落账。无任何子表引用
+        // 本表时零扫描跳过。
+        let txn_id = req.transaction_id();
+        if self.is_referenced_by_any(&req.table) {
+            self.enforce_referential_actions_on_delete(&req.table, &rows, txn_id)?;
+        }
+
         // 5. 执行删除（OCC 工作集：显式事务缓冲，自动提交直接写存储）
         let count = rows.len();
         let table = &req.table;
-        let txn_id = req.transaction_id();
         let mut deleted_keys: Vec<i64> = Vec::with_capacity(count);
         // 🟠-17.13 修复：保存**所有**匹配行的旧值用于审计（等保 Old/New Value）。
         // 原实现只取 rows.first()——多行 DELETE 只记第一行，其余行的值变更对审计不可见。

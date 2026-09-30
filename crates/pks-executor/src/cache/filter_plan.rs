@@ -27,6 +27,8 @@ pub enum FilterOp {
     Lt(Value),
     /// IN 列表
     In(Vec<Value>),
+    /// NOT IN 列表
+    Nin(Vec<Value>),
 }
 
 /// 编译后的过滤计划（可直接执行，无需再次解析）
@@ -54,6 +56,7 @@ impl FilterPlan {
                 FilterOp::Gt(lo) => serde_json::json!({ "$gte": lo }),
                 FilterOp::Lt(hi) => serde_json::json!({ "$lte": hi }),
                 FilterOp::In(items) => serde_json::json!({ "$in": items }),
+                FilterOp::Nin(items) => serde_json::json!({ "$nin": items }),
             };
             map.insert(field.clone(), v);
         }
@@ -63,22 +66,28 @@ impl FilterPlan {
 
 /// 规范化单个 Value 用于指纹计算（🟠-3 修复）。
 ///
-/// `$in` 是集合语义——`{ "$in": [1,2,3] }` 与 `{ "$in": [3,1,2] }`
+/// `$in` / `$nin` 均为集合语义——`{ "$in": [1,2,3] }` 与 `{ "$in": [3,1,2] }`
 /// 查询结果完全相同，应命中同一缓存条目。排序数组元素后重组，
 /// 使不同顺序产生相同指纹。其他操作符（$gte/$lte/$gt/$lt）天然顺序无关。
 fn normalize_value_for_fp(v: &Value) -> Value {
-    if let Value::Object(map) = v
-        && let Some(Value::Array(items)) = map.get("$in")
-    {
-        let mut sorted = items.clone();
-        sorted.sort_by(|a, b| {
-            serde_json::to_string(a)
-                .unwrap_or_default()
-                .cmp(&serde_json::to_string(b).unwrap_or_default())
-        });
+    if let Value::Object(map) = v {
         let mut normalized = map.clone();
-        normalized.insert("$in".into(), Value::Array(sorted));
-        return Value::Object(normalized);
+        let mut changed = false;
+        for op in ["$in", "$nin"] {
+            if let Some(Value::Array(items)) = map.get(op) {
+                let mut sorted = items.clone();
+                sorted.sort_by(|a, b| {
+                    serde_json::to_string(a)
+                        .unwrap_or_default()
+                        .cmp(&serde_json::to_string(b).unwrap_or_default())
+                });
+                normalized.insert(op.into(), Value::Array(sorted));
+                changed = true;
+            }
+        }
+        if changed {
+            return Value::Object(normalized);
+        }
     }
     v.clone()
 }
@@ -146,6 +155,9 @@ fn compile_single_filter(v: &Value) -> FilterOp {
         }
         if let Some(items) = map.get("$in").and_then(|i| i.as_array()) {
             return FilterOp::In(items.clone());
+        }
+        if let Some(items) = map.get("$nin").and_then(|i| i.as_array()) {
+            return FilterOp::Nin(items.clone());
         }
     }
     // 默认等值

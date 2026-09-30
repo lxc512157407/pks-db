@@ -15,6 +15,25 @@ pub enum UpdateMode {
     Put,
 }
 
+/// Upsert 冲突动作（对应 SQL 的 `ON CONFLICT ... DO UPDATE/DO NOTHING`、
+/// `ON DUPLICATE KEY UPDATE`、`REPLACE INTO`、`INSERT OR REPLACE/IGNORE`）。
+///
+/// 仅当 `operation` 为 `Upsert` / `BulkUpsert` 时生效；缺省 `None` 表示整行覆盖语义
+/// （等价于 `REPLACE INTO`）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub enum UpsertClause {
+    /// 冲突时整行覆盖（REPLACE INTO / INSERT OR REPLACE，或默认语义）。
+    /// 与既有 upsert 行为一致：用输入行全量替换已存在行。
+    #[default]
+    Replace,
+    /// 冲突时跳过（ON CONFLICT DO NOTHING / INSERT OR IGNORE）：
+    /// 已存在则原样返回，不写入。
+    DoNothing,
+    /// 冲突时按指定列更新（ON CONFLICT DO UPDATE SET ... / ON DUPLICATE KEY UPDATE ...）。
+    /// 值为已解析的列→值映射；`excluded.col` 在翻译期即对位输入行求值。
+    Update(HashMap<String, Value>),
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DsqpRequest {
     pub operation: DsqpOperation,
@@ -213,6 +232,9 @@ pub struct DsqpRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<String>,
     // ── DSQP v1.6 `x-` 命名空间扩展点（spec 变更日志 :1843）──
+    /// Upsert 冲突动作（见 [`UpsertClause`]）。仅 operation 为 Upsert/BulkUpsert 时生效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upsert: Option<UpsertClause>,
     /// 客户端自定义扩展键（wire 上即顶层 `x-*` 字段；serde flatten 收集）。
     /// 引擎不解释内容——透传到审计 extend（`x_extensions` 键）与响应回显。
     /// 非 `x-` 前缀的未知字段仍被 serde 忽略（deny 不开，向前兼容）。
@@ -360,6 +382,7 @@ impl Default for DsqpRequest {
             meta: None,
             response_format: None,
             protocol_version: None,
+            upsert: None,
             x_extensions: std::collections::HashMap::new(),
         }
     }

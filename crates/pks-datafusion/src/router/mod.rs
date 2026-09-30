@@ -90,6 +90,12 @@ pub struct PksSqlRouter {
     /// SAVEPOINT / ROLLBACK TO / RELEASE 以及 DML 缓冲都据此把写请求挂到对应
     /// 事务工作集上。
     active_txn_id: parking_lot::Mutex<Option<String>>,
+    /// #7 端到端鉴权联动开关：开启后 `route()` 在每条 DML/查询执行前，按当前
+    /// task-local `Principal`（来自 `scope_principal`）对照 `RoleRegistry` 做
+    /// RBAC 校验——GRANT 后放行、REVOKE 后拒绝。默认关闭，避免影响既有测试
+    /// （它们多以匿名/超管身份直跑）；SQL 兼容测试套件用 `new_enforcing()` 开启
+    /// 以验证「GRANT 后查询真放行」的端到端链路。
+    rbac_enforced: bool,
 }
 
 /// 将连接串中的密码替换为 `***`，用于列表展示。
@@ -131,6 +137,7 @@ pub fn mask_conn_str(conn_str: &str) -> String {
 
 mod apis;
 mod judge;
+mod procedural;
 mod route;
 
 #[cfg(test)]
@@ -165,3 +172,5 @@ mod sequence_tests;
 mod alter_drop_column_tests;
 #[cfg(test)]
 mod index_tests;
+#[cfg(test)]
+mod sql_compat_integration_tests;

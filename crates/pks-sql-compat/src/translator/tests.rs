@@ -756,3 +756,83 @@ fn test_order_by_unextractable_rejects() {
     let err = translate_err("SELECT * FROM t ORDER BY COUNT(*), id DESC");
     assert!(err.contains("ORDER BY"), "实际: {err}");
 }
+
+// ── #54 行级 upsert SQL 翻译 ──
+use pks_common::protocol_types::request::UpsertClause;
+use std::collections::HashMap as StdHashMap;
+
+/// 把 `{"k": v}` 形式的 serde_json::Value 转成 `HashMap<String, Value>`（UpsertClause::Update 的实际类型）。
+fn upsert_map(pairs: serde_json::Value) -> StdHashMap<String, serde_json::Value> {
+    pairs
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+#[test]
+fn test_upsert_replace_into() {
+    let req = translate_ok("REPLACE INTO t (a, b) VALUES (1, 2)");
+    assert!(matches!(req.operation, DsqpOperation::Upsert), "op={:?}", req.operation);
+    assert_eq!(req.upsert, Some(UpsertClause::Replace));
+    assert_eq!(req.data, serde_json::json!({"a": 1, "b": 2}));
+}
+
+#[test]
+fn test_upsert_insert_or_replace() {
+    let req = translate_ok("INSERT OR REPLACE INTO t (a, b) VALUES (1, 2)");
+    assert!(matches!(req.operation, DsqpOperation::Upsert));
+    assert_eq!(req.upsert, Some(UpsertClause::Replace));
+}
+
+#[test]
+fn test_upsert_insert_or_ignore() {
+    let req = translate_ok("INSERT OR IGNORE INTO t (a, b) VALUES (1, 2)");
+    assert!(matches!(req.operation, DsqpOperation::Upsert));
+    assert_eq!(req.upsert, Some(UpsertClause::DoNothing));
+}
+
+#[test]
+fn test_upsert_on_conflict_do_nothing() {
+    let req = translate_ok("INSERT INTO t (a, b) VALUES (1, 2) ON CONFLICT (a) DO NOTHING");
+    assert!(matches!(req.operation, DsqpOperation::Upsert));
+    assert_eq!(req.upsert, Some(UpsertClause::DoNothing));
+}
+
+#[test]
+fn test_upsert_on_conflict_do_update_literal() {
+    let req = translate_ok("INSERT INTO t (a, b) VALUES (1, 2) ON CONFLICT (a) DO UPDATE SET b = 3");
+    assert!(matches!(req.operation, DsqpOperation::Upsert));
+    assert_eq!(req.upsert, Some(UpsertClause::Update(upsert_map(serde_json::json!({"b": 3})))));
+}
+
+#[test]
+fn test_upsert_on_conflict_do_update_excluded() {
+    // excluded.b 对位输入行 b=2
+    let req = translate_ok("INSERT INTO t (a, b) VALUES (1, 2) ON CONFLICT (a) DO UPDATE SET b = excluded.b");
+    assert!(matches!(req.operation, DsqpOperation::Upsert));
+    assert_eq!(req.upsert, Some(UpsertClause::Update(upsert_map(serde_json::json!({"b": 2})))));
+}
+
+#[test]
+fn test_upsert_on_duplicate_key_update() {
+    let req = translate_ok("INSERT INTO t (a, b) VALUES (1, 2) ON DUPLICATE KEY UPDATE b = 5");
+    assert!(matches!(req.operation, DsqpOperation::Upsert));
+    assert_eq!(req.upsert, Some(UpsertClause::Update(upsert_map(serde_json::json!({"b": 5})))));
+}
+
+#[test]
+fn test_upsert_bulk_on_conflict_do_nothing() {
+    let req = translate_ok("INSERT INTO t (a, b) VALUES (1, 2), (3, 4) ON CONFLICT (a) DO NOTHING");
+    assert!(matches!(req.operation, DsqpOperation::BulkUpsert), "op={:?}", req.operation);
+    assert_eq!(req.upsert, Some(UpsertClause::DoNothing));
+}
+
+#[test]
+fn test_upsert_plain_insert_unchanged() {
+    // 普通 INSERT 不应带 upsert 子句
+    let req = translate_ok("INSERT INTO t (a, b) VALUES (1, 2)");
+    assert!(matches!(req.operation, DsqpOperation::Insert));
+    assert_eq!(req.upsert, None);
+}

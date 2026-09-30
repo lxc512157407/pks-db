@@ -134,17 +134,25 @@ impl SqlIndexStore {
         if filters.is_empty() || entity.indexes.is_empty() {
             return Ok(None);
         }
-        // 选一个可用的普通列索引：其全部键列都作为「等值字面量」出现在 filters 中。
-        let usable = entity.indexes.values().find(|idx| {
-            if idx.has_expression_key() {
-                return false;
-            }
-            let cols = idx.plain_key_columns();
-            !cols.is_empty()
-                && cols
-                    .iter()
-                    .all(|c| filters.contains_key(*c) && is_equality_literal(&filters[*c]))
-        });
+    // 选一个可用的普通列索引：其全部键列都作为「等值字面量」或「$in/$nin 列表」出现在
+    // filters 中。单列 / 多列索引均支持等值、`$in`、`$nin` 下推；多列索引通过候选集笛卡尔积
+    // 组合复合键（#48 质量深化补完）。
+    let usable = entity.indexes.values().find(|idx| {
+        if idx.has_expression_key() {
+            return false;
+        }
+        let cols = idx.plain_key_columns();
+        !cols.is_empty()
+            && cols.iter().all(|c| {
+                let v = match filters.get(*c) {
+                    Some(v) => v,
+                    None => return false,
+                };
+                // 单列 / 多列索引均支持等值、`$in`、`$nin` 下推：
+                // 多列索引此前仅等值（#48 质量深化补完——笛卡尔积组合候选键）。
+                is_equality_literal(v) || is_in_list(v) || is_nin_list(v)
+            })
+    });
         let idx = match usable {
             Some(i) => i,
             None => return Ok(None),
@@ -162,30 +170,61 @@ impl SqlIndexStore {
             Some(c) => c,
             None => return Ok(None),
         };
-        // 由 filters 组装复合键。
-        let mut parts: Vec<String> = Vec::with_capacity(idx.keys.len());
-        for kp in &idx.keys {
-            if let IndexKeyPart::Column(c) = kp {
-                parts.push(filters.get(c).unwrap().to_string());
-            }
+        let cols = idx.plain_key_columns();
+
+        // 组装各键列的候选值集合：等值字面量 → 单值；`$in` → 列表；`$nin` → 「索引该列
+        // 全部去重值 − 排除集」。单列与多列索引统一经笛卡尔积组合为复合键候选：
+        // 单列退化为原「并集 / 全键−排除集」语义；多列则取各列候选的笛卡尔积（#48 质量深化）。
+        let mut col_candidate_sets: Vec<Vec<String>> = Vec::with_capacity(cols.len());
+        for c in &cols {
+            let v = filters.get(*c).expect("usable 已保证每列均出现在 filters 中");
+            let set = if is_equality_literal(v) {
+                vec![v.to_string()]
+            } else if let Value::Object(o) = v {
+                if let Some(arr) = o.get("$in").and_then(|a| a.as_array()) {
+                    if arr.is_empty() {
+                        Vec::new() // $in 空列表 → 无候选，整体必为空
+                    } else {
+                        arr.iter().map(|x| x.to_string()).collect()
+                    }
+                } else if let Some(arr) = o.get("$nin").and_then(|a| a.as_array()) {
+                    // $nin：取该列在索引中的去重值域，剔除排除项。
+                    let col_pos = cols.iter().position(|x| x == c).unwrap_or(0);
+                    let domain = distinct_column_values(&cache, &idx.name, col_pos);
+                    let excl: HashSet<String> = arr.iter().map(|x| x.to_string()).collect();
+                    domain.into_iter().filter(|s| !excl.contains(s)).collect()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+            col_candidate_sets.push(set);
         }
-        let key = parts.join(&KEY_SEP.to_string());
-        let keys = match cache.maps.get(&idx.name).and_then(|m| m.get(&key)) {
-            Some(k) => k.clone(),
-            None => return Ok(None),
-        };
-        if keys.is_empty() {
+        // 笛卡尔积 → 复合键候选（单列即单键）。空候选集（如 $in 空 / $nin 排除全部）→ 无命中。
+        let candidates = cartesian_keys(&col_candidate_sets, KEY_SEP);
+        if candidates.is_empty() {
             return Ok(None);
         }
-        let mut hit_rows: Vec<Row> = Vec::with_capacity(keys.len());
-        for k in keys {
-            if let Ok(Some(arc_row)) = storage.get(table, k) {
-                hit_rows.push((*arc_row).clone());
+
+        // 收集命中行（按存储行 key 去重，避免 $in 多值命中同一行重复）。
+        let mut seen: HashSet<i64> = HashSet::new();
+        let mut hit_rows: Vec<Row> = Vec::new();
+        for cand in &candidates {
+            if let Some(keys) = cache.maps.get(&idx.name).and_then(|m| m.get(cand)) {
+                for k in keys {
+                    if seen.insert(*k) {
+                        if let Ok(Some(arc_row)) = storage.get(table, *k) {
+                            hit_rows.push((*arc_row).clone());
+                        }
+                    }
+                }
             }
         }
         if hit_rows.is_empty() {
             return Ok(None);
         }
+        // 经 filter_rows 二次过滤（含 $in/$nin/范围 等运算符对象），保证结果精确。
         let filtered = filter_rows(hit_rows, filters);
         if filtered.is_empty() {
             Ok(None)
@@ -285,4 +324,70 @@ fn row_json(row: &Row, col: &str) -> Option<Value> {
 /// 判断过滤值是否为「等值字面量」（纯标量，而非带 `$gt` 等运算符的对象）。
 fn is_equality_literal(v: &Value) -> bool {
     !v.is_object()
+}
+
+/// 是否为 `$in` 列表算子（IN 下推用）：对象 `{"$in": [...]}`，且数组非空。
+fn is_in_list(v: &Value) -> bool {
+    matches!(
+        v,
+        Value::Object(o) if o.get("$in").and_then(|a| a.as_array()).map_or(false, |a| !a.is_empty())
+    )
+}
+
+/// 是否为 `$nin` 列表算子（NOT IN 下推用）：对象 `{"$nin": [...]}`，且数组非空。
+fn is_nin_list(v: &Value) -> bool {
+    matches!(
+        v,
+        Value::Object(o) if o.get("$nin").and_then(|a| a.as_array()).map_or(false, |a| !a.is_empty())
+    )
+}
+
+/// 取某复合键索引中第 `col_pos` 列的去重值域（来自已构建的内存倒排表）。
+///
+/// 遍历该索引所有复合键，按 `KEY_SEP` 切分后取第 `col_pos` 段，去重返回。
+/// `$nin` 下推时用于求「该列全部去重值 − 排除集」中的「全部去重值」部分。
+fn distinct_column_values(
+    cache: &TableIndexCache,
+    idx_name: &str,
+    col_pos: usize,
+) -> Vec<String> {
+    let mut set: HashSet<String> = HashSet::new();
+    if let Some(map) = cache.maps.get(idx_name) {
+        for key in map.keys() {
+            let parts: Vec<&str> = key.split(KEY_SEP).collect();
+            if let Some(p) = parts.get(col_pos) {
+                set.insert((*p).to_string());
+            }
+        }
+    }
+    set.into_iter().collect()
+}
+
+/// 多列候选集的笛卡尔积 → 复合键字符串列表（以 `sep` 拼接）。
+///
+/// 单列索引时 `sets` 只有一个元素，退化为该列候选集本身（`sep` 不起作用），与单键
+/// 下推的「并集 / 全键−排除集」语义一致；多列索引则取各列候选的笛卡尔积（#48 质量深化）。
+/// 任一列候选集为空 → 整体无候选（返回空 vec）。
+fn cartesian_keys(sets: &[Vec<String>], sep: char) -> Vec<String> {
+    if sets.is_empty() {
+        return Vec::new();
+    }
+    let mut acc: Vec<String> = vec![String::new()];
+    for set in sets {
+        if set.is_empty() {
+            return Vec::new();
+        }
+        let mut next: Vec<String> = Vec::with_capacity(acc.len() * set.len());
+        for prefix in &acc {
+            for s in set {
+                if prefix.is_empty() {
+                    next.push(s.clone());
+                } else {
+                    next.push(format!("{}{}{}", prefix, sep, s));
+                }
+            }
+        }
+        acc = next;
+    }
+    acc
 }

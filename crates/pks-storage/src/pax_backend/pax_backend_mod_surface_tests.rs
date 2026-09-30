@@ -27,6 +27,7 @@ fn mod_entity() -> EntityDef {
         relations: HashMap::new(),
         mode: Default::default(),
         cluster_by: None,
+        ..Default::default()
     }
 }
 

@@ -23,6 +23,15 @@ impl PksSqlRouter {
     /// - 表行数 < [`ROW_THRESHOLD`] → `true`（小表，DataFusion 优化器开销不划算）
     /// - 否则（大表无索引全扫）→ `false`（落到 DataFusion，避免潜在负优化）
     pub(crate) fn should_route_to_dsqp(&self, req: &crate::protocol::DsqpRequest) -> bool {
+        // Upsert / BulkUpsert 只能由 DSQP 执行器处理（DataFusion 无对应语义）；
+        // 表存在即放行（不存在时 executor 会给出 TableNotFound）。不受行数阈值影响——
+        // upsert 走主键点查短路，大表同样 O(1)。
+        if matches!(
+            req.operation,
+            crate::protocol::DsqpOperation::Upsert | crate::protocol::DsqpOperation::BulkUpsert
+        ) {
+            return self.db.get_entity(&req.table).is_some();
+        }
         // 命中 PK/indexed 等值 → DSQP 稳赢，直接放行
         if self.filter_hits_index(req) {
             return true;

@@ -520,9 +520,10 @@ fn test_filter_eq_plus_range_errs_to_datafusion() {
 
 fn test_filter_unsupported_exprs_err() {
 
-    // IN / IS NULL / LIKE / NOT / 非比较算子 → Err 交 DataFusion
-
-    assert!(where_filters("id IN (1,2)").is_err());
+    // IS NULL / LIKE / NOT / 非比较算子 → Err 交 DataFusion。
+    // IN 不再在此断言：#48 起 `col IN (常量列表)` 直译为 DSQP $in 过滤
+    // （见 test_extract_in_list_translates_to_in_operator），非常量元素/
+    // NOT IN 才回退（见 test_extract_in_list_falls_back_to_datafusion）。
 
     assert!(where_filters("name IS NULL").is_err());
 
@@ -582,17 +583,24 @@ fn test_filter_expr_depth_boundaries() {
 
     };
 
-    // Nested 深度恰 100：过深度闸 → 落"不支持表达式"分支（按消息区分两道防线）
+    // Nested 深度恰 100：过深度闸 → 落"不支持表达式"分支（按消息区分两道防线；
+    // 断言 locale 解耦：En 模板/zh 目录双语判据，同 6397c340 批做法）
 
     let err = extract_filters_from_expr(&nest(99)).unwrap_err();
 
-    assert!(err.contains("不支持"), "depth 100 应过闸: {err}");
+    assert!(
+        err.contains("不支持") || err.contains("unsupported WHERE expression"),
+        "depth 100 应过闸: {err}"
+    );
 
     // Nested 深度 101：嵌套过深
 
     let err = extract_filters_from_expr(&nest(100)).unwrap_err();
 
-    assert!(err.contains("嵌套过深"), "depth 101 应拒绝: {err}");
+    assert!(
+        err.contains("嵌套过深") || err.contains("nested too deep"),
+        "depth 101 应拒绝: {err}"
+    );
 
 
 
@@ -632,17 +640,24 @@ fn test_filter_expr_depth_boundaries() {
 
     };
 
-    // depth 100：恰过闸 → 叶子 Identifier 不支持（> 改 >= 时此处变"嵌套过深"→变异被杀）
+    // depth 100：恰过闸 → 叶子 Identifier 不支持（> 改 >= 时此处变"嵌套过深"→变异被杀；
+    // 断言 locale 解耦：En/zh 双语判据）
 
     let err = extract_filters_from_expr(&chain(100)).unwrap_err();
 
-    assert!(err.contains("不支持"), "depth 100 恰过闸: {err}");
+    assert!(
+        err.contains("不支持") || err.contains("unsupported WHERE expression"),
+        "depth 100 恰过闸: {err}"
+    );
 
     // depth 101：嵌套过深
 
     let err = extract_filters_from_expr(&chain(101)).unwrap_err();
 
-    assert!(err.contains("嵌套过深"), "depth 101 应拒绝: {err}");
+    assert!(
+        err.contains("嵌套过深") || err.contains("nested too deep"),
+        "depth 101 应拒绝: {err}"
+    );
 
 }
 
@@ -803,6 +818,90 @@ fn test_extract_column_name_shapes() {
         _ => panic!("expected unnamed"),
 
     }
+
+}
+
+
+
+#[test]
+
+fn test_extract_in_list_translates_to_in_operator() {
+
+    // `col IN (a, b, c)` → DSQP `{"$in": [a, b, c]}` 集合过滤（索引下推可命中）。
+
+    let f = where_filters("cat IN ('a', 'b', 'c')").expect("IN 应被直译而非回退");
+
+    assert_eq!(f.get("cat"), Some(&json!({ "$in": ["a", "b", "c"] })), "IN 列表应转译为 $in 算子对象");
+
+
+
+    // 数值 IN 列表同样成立。
+
+    let f = where_filters("id IN (1, 2, 3)").expect("IN 应被直译而非回退");
+
+    assert_eq!(f.get("id"), Some(&json!({ "$in": [1, 2, 3] })));
+
+}
+
+
+
+#[test]
+
+fn test_extract_in_list_falls_back_to_datafusion() {
+
+    // 含非常量元素（子查询）→ 直译失败（Err）→ router 回退 DataFusion，不静默丢过滤。
+
+    assert!(where_filters("cat IN (SELECT x FROM other)").is_err(), "IN 子查询不应被直译");
+
+}
+
+
+
+#[test]
+
+fn test_extract_not_in_list_translates_to_nin_operator() {
+
+    // `col NOT IN (a, b, c)` → DSQP `{"$nin": [a, b, c]}` 否定集合过滤（真实现，非回退）；
+
+    // DSQP 协议解析层（object_ops.rs）已把 `$nin` 解析为 `FilterOp::Nin`，行匹配 `!values.contains(val)`。
+
+    let f = where_filters("cat NOT IN ('a', 'b', 'c')").expect("NOT IN 应被直译为 $nin 而非回退");
+
+    assert_eq!(
+
+        f.get("cat"),
+
+        Some(&json!({ "$nin": ["a", "b", "c"] })),
+
+        "NOT IN 列表应转译为 $nin 算子对象"
+
+    );
+
+
+
+    // 数值 NOT IN 列表同样成立。
+
+    let f = where_filters("id NOT IN (1, 2, 3)").expect("NOT IN 应被直译为 $nin 而非回退");
+
+    assert_eq!(f.get("id"), Some(&json!({ "$nin": [1, 2, 3] })));
+
+}
+
+
+
+#[test]
+
+fn test_extract_not_in_list_falls_back_on_non_constant() {
+
+    // NOT IN 含非常量元素（子查询）→ 直译失败，回退 DataFusion。
+
+    assert!(
+
+        where_filters("cat NOT IN (SELECT x FROM other)").is_err(),
+
+        "NOT IN 子查询不应被直译"
+
+    );
 
 }
 

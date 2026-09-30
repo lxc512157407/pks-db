@@ -327,10 +327,16 @@ mod tests {
             let r = run(&p, "TRUNCATE TABLE mt");
             assert!(!r.success);
             assert!(r.message.as_deref().unwrap().contains("TRUNCATE TABLE not yet supported"));
-            // ALTER TABLE：诚实化 success:false
+            // ALTER TABLE：诚实化 success:false（消息自 6fe05c8d 起更正为
+            // "is not handled by the sql-compat translation layer"——拒绝是
+            // 翻译面范围决策，非内核能力缺失，Plan52 轻量子集经 router 路径可达）
             let r = run(&p, "ALTER TABLE mt ADD COLUMN c INT");
             assert!(!r.success);
-            assert!(r.message.as_deref().unwrap().contains("ALTER TABLE not yet supported"));
+            assert!(r
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("ALTER TABLE is not handled by the sql-compat translation layer"));
         }
 
         #[test]

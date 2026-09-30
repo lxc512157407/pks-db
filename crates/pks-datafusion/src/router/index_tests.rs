@@ -11,6 +11,7 @@ use super::*;
 use crate::auth::rbac::{Permission, Privilege, Resource, Role};
 use crate::auth::{Principal, PrincipalKind, scope_principal};
 use crate::protocol::{DsqpOperation, DsqpRequest};
+use datafusion::arrow::array::{Array, Int64Array};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -676,4 +677,182 @@ async fn index_pushdown_routes_to_dsqp_on_indexed_filter() {
     let mut ids: Vec<i64> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     ids.sort_unstable();
     assert_eq!(ids, vec![1, 3], "下推路径应返回全部 cat='a' 的行");
+}
+
+/// #d 索引下推质量深化：单键列索引支持 `IN (...)` 列表下推（等价于把列 IN 展开为
+/// 候选键并集，经二次过滤保证精确）。
+///
+/// 端到端验证：SQL `WHERE cat IN (...)` 经 translator 直译为 DSQP `{"$in":[...]}` 过滤，
+/// cost-arbiter 据此判定索引可用 → 走 `RouteResult::Dsqp` 下推路径（不再回退 DataFusion）。
+#[tokio::test]
+async fn index_pushdown_in_list_routes_to_dsqp_on_indexed_filter() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    setup_cat_table(&router, &db, "t_pin").await;
+    router
+        .execute("CREATE INDEX idx_pin_cat ON t_pin(cat)")
+        .await
+        .expect("create index");
+
+    // SQL 层（强断言）：WHERE cat IN ('a','b') 必须走 Dsqp 下推路径并返回 id=1,2,3。
+    let result = router
+        .execute("SELECT id FROM t_pin WHERE cat IN ('a', 'b')")
+        .await
+        .expect("execute IN select");
+    let mut ids = match result {
+        RouteResult::Dsqp(resp) => resp
+            .data
+            .iter()
+            .map(|r| r.get("id").and_then(|v| v.as_i64()).unwrap())
+            .collect::<Vec<i64>>(),
+        RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
+            panic!("cat IN (...) 应经 $in 直译走 Dsqp 索引下推，而非回退 DataFusion")
+        }
+    };
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 2, 3], "cat IN (a,b) 应返回全部命中索引 cat 属于 a/b 的行");
+
+    // resolver 层：IN 过滤应直接命中索引并返回全部匹配行 key（1,2,3）。
+    let mut filters = HashMap::new();
+    filters.insert("cat".to_string(), json!({ "$in": ["a", "b"] }));
+    let keys = db
+        .executor
+        .sql_index_probe_keys("t_pin", &filters)
+        .expect("resolver 应命中 cat IN 索引");
+    let mut ids: Vec<i64> = keys.into_iter().collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 2, 3], "resolver 对 cat IN (...) 应返回全部命中行 key");
+
+    // 反例：IN 列表不含任何已存在 cat → 命中空集。
+    let mut f2 = HashMap::new();
+    f2.insert("cat".to_string(), json!({ "$in": ["z"] }));
+    assert!(
+        db.executor.sql_index_probe_keys("t_pin", &f2).is_none(),
+        "IN 列表全不命中时应返回 None（回退查询路径）"
+    );
+}
+
+/// #d 索引下推质量深化（续）：单键列索引支持 `NOT IN (...)` 列表下推。
+///
+/// `WHERE cat NOT IN ('a','b')` 经 sqlparser→DSQP 直译为 `{"$nin": ["a","b"]}`，
+/// `probe` 走「索引全键集 − $nin 排除集」实现否定语义下推，router 据此判走 `RouteResult::Dsqp`。
+/// 本表 cat 取值：id1=a, id2=b, id3=a, id4=c → NOT IN ('a','b') 仅命中 id=4。
+#[tokio::test]
+async fn index_pushdown_not_in_list_routes_to_dsqp_on_indexed_filter() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    setup_cat_table(&router, &db, "t_pnin").await;
+    router
+        .execute("CREATE INDEX idx_pnin_cat ON t_pnin(cat)")
+        .await
+        .expect("create index");
+
+    // SQL 层（强断言）：WHERE cat NOT IN ('a','b') 必须走 Dsqp 下推路径并返回 id=4。
+    let result = router
+        .execute("SELECT id FROM t_pnin WHERE cat NOT IN ('a', 'b')")
+        .await
+        .expect("execute NOT IN select");
+    let mut ids = match result {
+        RouteResult::Dsqp(resp) => resp
+            .data
+            .iter()
+            .map(|r| r.get("id").and_then(|v| v.as_i64()).unwrap())
+            .collect::<Vec<i64>>(),
+        RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
+            panic!("cat NOT IN (...) 应经 $nin 直译走 Dsqp 索引下推，而非回退 DataFusion")
+        }
+    };
+    ids.sort_unstable();
+    assert_eq!(ids, vec![4], "cat NOT IN (a,b) 应返回仅 cat=c 的 id=4 行");
+
+    // resolver 层：NOT IN 过滤应直接命中索引并返回排除后的行 key（仅 id=4）。
+    let mut filters = HashMap::new();
+    filters.insert("cat".to_string(), json!({ "$nin": ["a", "b"] }));
+    let keys = db
+        .executor
+        .sql_index_probe_keys("t_pnin", &filters)
+        .expect("resolver 应命中 cat NOT IN 索引");
+    let mut ids: Vec<i64> = keys.into_iter().collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![4], "resolver 对 cat NOT IN (a,b) 应返回排除后的行 key=4");
+
+    // 反例：NOT IN 覆盖全部已存在 cat → 命中空集 → 返回 None（回退查询路径）。
+    let mut f2 = HashMap::new();
+    f2.insert("cat".to_string(), json!({ "$nin": ["a", "b", "c"] }));
+    assert!(
+        db.executor.sql_index_probe_keys("t_pnin", &f2).is_none(),
+        "NOT IN 覆盖全部 cat 时应返回 None（回退查询路径）"
+    );
+}
+
+/// #48 索引下推质量深化（补完）：**多列索引**支持 `IN (...)` 与 `NOT IN (...)` 跨列组合下推。
+///
+/// 此前 `probe` 仅单键列索引支持 `$in`/`$nin`；多键列索引仅等值（避免笛卡尔积复杂度）。
+/// 现统一为「逐列候选集 + 笛卡尔积」：单列退化为原并集/全键−排除集语义，多列取各列候选
+/// 笛卡尔积组合复合键（再由 `filter_rows` 二次精确过滤）。`router` 据此判走 `RouteResult::Dsqp`。
+///
+/// 本表复合取值（cat,val）：id1=(a,10), id2=(a,20), id3=(b,10), id4=(b,20)。
+/// `WHERE cat IN ('a','b') AND val NOT IN (10)` → 跨列组合：cat 候选{a,b} × val 候选{20} =
+/// 复合键 {a␟20, b␟20} → 命中 id=2,4。
+#[tokio::test]
+async fn index_pushdown_not_in_list_multi_column_routes_to_dsqp() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE t_pmn (id INTEGER, cat TEXT, val INTEGER)")
+        .await
+        .expect("create");
+    let data = [
+        (1i64, "a", 10i64),
+        (2i64, "a", 20i64),
+        (3i64, "b", 10i64),
+        (4i64, "b", 20i64),
+    ];
+    for (id, cat, val) in data {
+        let mut v = HashMap::new();
+        v.insert("id".to_string(), json!(id));
+        v.insert("cat".to_string(), json!(cat));
+        v.insert("val".to_string(), json!(val));
+        db.storage().insert("t_pmn", id, v).expect("insert");
+    }
+    router
+        .execute("CREATE INDEX idx_pmn_cat_val ON t_pmn(cat, val)")
+        .await
+        .expect("create multi-column index");
+
+    // SQL 层（强断言）：跨列 $in/$nin 组合必须走 Dsqp 索引下推路径，返回 id=2,4。
+    let result = router
+        .execute("SELECT id FROM t_pmn WHERE cat IN ('a', 'b') AND val NOT IN (10)")
+        .await
+        .expect("execute multi-column IN/NOT IN select");
+    let mut ids = match result {
+        RouteResult::Dsqp(resp) => resp
+            .data
+            .iter()
+            .map(|r| r.get("id").and_then(|v| v.as_i64()).unwrap())
+            .collect::<Vec<i64>>(),
+        RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
+            panic!("跨列 $in/$nin 组合应走 Dsqp 索引下推，而非回退 DataFusion")
+        }
+    };
+    ids.sort_unstable();
+    assert_eq!(
+        ids, vec![2, 4],
+        "cat IN(a,b) ∧ val NOT IN(10) 应经笛卡尔积复合键返回 id=2,4"
+    );
+
+    // resolver 层：组合过滤直接命中多列索引并返回行 key {2,4}。
+    let mut filters = HashMap::new();
+    filters.insert("cat".to_string(), json!({ "$in": ["a", "b"] }));
+    filters.insert("val".to_string(), json!({ "$nin": [10] }));
+    let keys = db
+        .executor
+        .sql_index_probe_keys("t_pmn", &filters)
+        .expect("resolver 应命中多列索引跨列 $in/$nin 组合");
+    let mut ids: Vec<i64> = keys.into_iter().collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids, vec![2, 4],
+        "resolver 对跨列 $in/$nin 组合应返回 id=2,4（笛卡尔积复合键）"
+    );
 }

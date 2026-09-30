@@ -5,7 +5,10 @@
 //! schema_lock → 校验 → storage 物理操作 → entity_graph/relation_graph →
 //! table_handle → 双缓存失效 → entity_graph.json 持久化 → 审计。
 
+use pks_common::entity::CheckConstraint;
 use pks_common::entity::FieldDef;
+use pks_common::entity::FieldType;
+use pks_common::entity::ForeignKeyConstraint;
 use pks_common::entity::IndexKeyPart;
 use pks_common::entity::IndexMeta;
 
@@ -39,6 +42,46 @@ pub enum AlterOp {
     /// 之后的列下标前移 1，而既有行仍按旧位存 → 必须走 storage 物理列移除
     /// （`alter_drop_column`），只改 EntityDef 即全表读错位。
     DropColumn { table: String, column: String },
+    /// #54 ADD CONSTRAINT：UNIQUE（建唯一索引）。
+    AddUniqueConstraint {
+        table: String,
+        name: Option<String>,
+        columns: Vec<String>,
+    },
+    /// #54 ADD CONSTRAINT：CHECK（挂入 entity.checks，写路径 fail-closed 求值）。
+    AddCheckConstraint {
+        table: String,
+        name: Option<String>,
+        expr: String,
+    },
+    /// #54 ADD CONSTRAINT：FOREIGN KEY（挂入 entity.foreign_keys）。
+    AddForeignKey { table: String, fk: ForeignKeyConstraint },
+    /// #54 ADD CONSTRAINT：PRIMARY KEY（仅单列且表当前无 PK 时设置字段标识）。
+    AddPrimaryKey { table: String, columns: Vec<String> },
+    /// #54 DROP CONSTRAINT：按名在 indexes / checks / foreign_keys 中查找并移除。
+    DropConstraint {
+        table: String,
+        name: String,
+        if_exists: bool,
+    },
+    /// #54 DROP FOREIGN KEY：从 foreign_keys 移除。
+    DropForeignKey {
+        table: String,
+        name: String,
+        if_exists: bool,
+    },
+    /// #56 MODIFY/CHANGE COLUMN：元数据级列类型重写 + 可选重命名。
+    /// 改写 field_type/nullable/default/auto_increment，new_name 非空时同步改名。
+    /// 现有行二进制表示不变，新类型自此刻起用于读取（物理重写属引擎级，best-effort）。
+    ModifyColumn {
+        table: String,
+        column: String,
+        new_name: Option<String>,
+        field_type: FieldType,
+        nullable: bool,
+        default: Option<serde_json::Value>,
+        auto_increment: bool,
+    },
 }
 
 /// 系统列保护：_pks_uid/_pks_owner 禁止改名（运行时身份/归属语义）。
@@ -71,6 +114,47 @@ impl super::PksDb {
                 self.alter_drop_default_impl(table, column)
             }
             AlterOp::DropColumn { table, column } => self.alter_drop_column_impl(table, column),
+            AlterOp::AddUniqueConstraint {
+                table,
+                name,
+                columns,
+            } => self.alter_add_unique_constraint_impl(table, name, columns),
+            AlterOp::AddCheckConstraint {
+                table,
+                name,
+                expr,
+            } => self.alter_add_check_constraint_impl(table, name, expr),
+            AlterOp::AddForeignKey { table, fk } => self.alter_add_foreign_key_impl(table, fk),
+            AlterOp::AddPrimaryKey { table, columns } => {
+                self.alter_add_primary_key_impl(table, columns)
+            }
+            AlterOp::DropConstraint {
+                table,
+                name,
+                if_exists,
+            } => self.alter_drop_constraint_impl(table, name, if_exists),
+            AlterOp::DropForeignKey {
+                table,
+                name,
+                if_exists,
+            } => self.alter_drop_foreign_key_impl(table, name, if_exists),
+            AlterOp::ModifyColumn {
+                table,
+                column,
+                new_name,
+                field_type,
+                nullable,
+                default,
+                auto_increment,
+            } => self.alter_modify_column_impl(
+                table,
+                column,
+                new_name,
+                field_type,
+                nullable,
+                default,
+                auto_increment,
+            ),
         }
     }
 
@@ -431,6 +515,12 @@ impl super::PksDb {
     /// UNIQUE 索引在落盘前扫描既有行预检重复键；写后失效执行器内存索引 + 落盘 + 审计。
     pub fn create_index(&self, meta: IndexMeta, if_not_exists: bool) -> PksResult<()> {
         let _guard = self.schema_lock.lock();
+        self.create_index_inner(meta, if_not_exists)
+    }
+
+    /// `create_index` 的无锁内部实现（调用方需已持有 `schema_lock`，
+    /// 例如 `alter_table` 内复用，避免重复加锁死锁）。
+    fn create_index_inner(&self, meta: IndexMeta, if_not_exists: bool) -> PksResult<()> {
         let index_name = meta.name.clone();
         let table_owned = meta.table.clone();
         let table = table_owned.as_str();
@@ -713,6 +803,352 @@ impl super::PksDb {
         field.default = None;
         drop(entity_ref);
         self.finish_metadata_alter(&table, "alter_drop_default", &column, None)
+    }
+
+    // === #54 ADD / DROP CONSTRAINT 实现 ===
+
+    /// #54 ADD CONSTRAINT (UNIQUE)：复用 `create_index_inner` 建唯一索引
+    /// （`create_index` 自带加锁；此处已在 `alter_table` 锁内，故调无锁内部版）。
+    fn alter_add_unique_constraint_impl(
+        &self,
+        table: String,
+        name: Option<String>,
+        columns: Vec<String>,
+    ) -> PksResult<()> {
+        if columns.is_empty() {
+            return Err(PksError::ValidationError(
+                "ADD CONSTRAINT UNIQUE requires at least one column".into(),
+            ));
+        }
+        let index_name = name.unwrap_or_else(|| format!("uniq_{}_{}", table, columns.join("_")));
+        let keys: Vec<IndexKeyPart> = columns
+            .iter()
+            .map(|c| IndexKeyPart::Column(c.clone()))
+            .collect();
+        let meta = IndexMeta {
+            name: index_name,
+            table: table.clone(),
+            keys,
+            unique: true,
+            include: vec![],
+            predicate: None,
+            using: None,
+            with_options: std::collections::HashMap::new(),
+            concurrently: false,
+        };
+        self.create_index_inner(meta, false)
+    }
+
+    /// #54 ADD CONSTRAINT (CHECK)：挂入 `entity.checks`，写路径 fail-closed 求值。
+    ///
+    /// SQL 标准语义（PG/MySQL 同）：ADD 时**校验存量行**——任一存量行使 CHECK
+    /// 求值为 FALSE/不可求值则 ADD 整体失败（constraint 未挂上），避免"挂上后
+    /// 存量违例行继续躺着、约束只拦新写入"的半吊子状态。求值复用写路径同一
+    /// 表达式求值器（`sql_index_expr::eval_predicate`），口径一致。
+    fn alter_add_check_constraint_impl(
+        &self,
+        table: String,
+        name: Option<String>,
+        expr: String,
+    ) -> PksResult<()> {
+        if !self.entity_graph.contains_key(&table) {
+            return Err(PksError::TableNotFound(table));
+        }
+        // 存量行预检（fail-closed：求值 FALSE/不可求值即拒）
+        {
+            let entity = self.entity_graph.get(&table).unwrap();
+            let cname_preview =
+                name.clone().unwrap_or_else(|| format!("chk_{}_{}", table, entity.checks.len() + 1));
+            let rows = self.storage().scan(&table)?;
+            for row in &rows {
+                let resolve = |c: &str| -> Option<serde_json::Value> {
+                    // 大小写不敏感列解析（与 executor enforce_row_constraints 同口径）
+                    let target = c.to_ascii_lowercase();
+                    row.iter()
+                        .find(|(n, _)| n.to_ascii_lowercase() == target)
+                        .map(|(_, v)| v.to_json_value())
+                };
+                if !pks_executor::sql_index_expr::eval_predicate(&expr, &resolve) {
+                    return Err(PksError::ValidationError(format!(
+                        "check constraint '{}' is violated by existing row key={} in table '{}' (rows_affected: {})",
+                        cname_preview,
+                        row.key,
+                        table,
+                        rows.len()
+                    )));
+                }
+            }
+        }
+        let mut entity = self
+            .entity_graph
+            .get_mut(&table)
+            .ok_or_else(|| PksError::TableNotFound(table.clone()))?;
+        let cname = name.unwrap_or_else(|| format!("chk_{}_{}", table, entity.checks.len() + 1));
+        entity.checks.insert(
+            cname.clone(),
+            CheckConstraint {
+                name: cname.clone(),
+                expr: expr.clone(),
+            },
+        );
+        drop(entity);
+        self.finish_metadata_alter(
+            &table,
+            "alter_add_check_constraint",
+            &cname,
+            Some(&serde_json::json!({"expr": expr})),
+        )
+    }
+
+    /// #54 ADD CONSTRAINT (FOREIGN KEY)：挂入 `entity.foreign_keys`。
+    fn alter_add_foreign_key_impl(
+        &self,
+        table: String,
+        fk: ForeignKeyConstraint,
+    ) -> PksResult<()> {
+        if !self.entity_graph.contains_key(&table) {
+            return Err(PksError::TableNotFound(table.clone()));
+        }
+        // 存量孤儿行预检（SQL 标准语义）：ADD FK 时子表既有行在父表引用列中
+        // 必须存在（NULL 豁免），任一孤儿 → ADD 整体失败。
+        {
+            let child = self.entity_graph.get(&table).unwrap();
+            let _ = child; // 仅确认表存在；键集合用父表全扫构建
+            let parent_rows = self.storage().scan(&fk.ref_table)?;
+            let mut parent_keys: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
+            for prow in &parent_rows {
+                let mut parts = Vec::with_capacity(fk.ref_columns.len());
+                let mut ok = true;
+                for rc in &fk.ref_columns {
+                    let target = rc.to_ascii_lowercase();
+                    match prow
+                        .iter()
+                        .find(|(n, _)| n.to_ascii_lowercase() == target)
+                        .map(|(_, v)| v.to_json_value())
+                    {
+                        Some(v) if !v.is_null() => parts.push(v.to_string()),
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    parent_keys.insert(parts.join("\u{1f}"));
+                }
+            }
+            let child_rows = self.storage().scan(&table)?;
+            for row in &child_rows {
+                let mut parts = Vec::with_capacity(fk.columns.len());
+                let mut all_present = true;
+                for lc in &fk.columns {
+                    let target = lc.to_ascii_lowercase();
+                    match row
+                        .iter()
+                        .find(|(n, _)| n.to_ascii_lowercase() == target)
+                        .map(|(_, v)| v.to_json_value())
+                    {
+                        Some(v) if !v.is_null() => parts.push(v.to_string()),
+                        _ => {
+                            all_present = false;
+                            break;
+                        }
+                    }
+                }
+                if !all_present {
+                    continue; // NULL 豁免（与写路径 enforce_foreign_keys 同口径）
+                }
+                let key = parts.join("\u{1f}");
+                if !parent_keys.contains(&key) {
+                    return Err(PksError::ValidationError(format!(
+                        "foreign key '{}' is violated by existing row key={} in table '{}': value ({}) not found in parent table '{}'",
+                        fk.name,
+                        row.key,
+                        table,
+                        key,
+                        fk.ref_table
+                    )));
+                }
+            }
+        }
+        let mut entity = self
+            .entity_graph
+            .get_mut(&table)
+            .ok_or_else(|| PksError::TableNotFound(table.clone()))?;
+        entity
+            .foreign_keys
+            .insert(fk.name.clone(), fk.clone());
+        drop(entity);
+        self.finish_metadata_alter(
+            &table,
+            "alter_add_foreign_key",
+            &fk.name,
+            Some(&serde_json::json!({"ref_table": fk.ref_table})),
+        )
+    }
+
+    /// #54 ADD CONSTRAINT (PRIMARY KEY)：仅单列且当前无 PK 时设置字段标识。
+    fn alter_add_primary_key_impl(
+        &self,
+        table: String,
+        columns: Vec<String>,
+    ) -> PksResult<()> {
+        if columns.len() != 1 {
+            return Err(PksError::ValidationError(
+                "ALTER ADD PRIMARY KEY: only single-column primary key is supported".into(),
+            ));
+        }
+        let col = &columns[0];
+        if !self.entity_graph.contains_key(&table) {
+            return Err(PksError::TableNotFound(table.clone()));
+        }
+        let mut entity = self
+            .entity_graph
+            .get_mut(&table)
+            .ok_or_else(|| PksError::TableNotFound(table.clone()))?;
+        if entity.primary_key().is_some() {
+            return Err(PksError::ValidationError(format!(
+                "table '{}' already has a primary key",
+                table
+            )));
+        }
+        let field = entity
+            .fields
+            .iter_mut()
+            .find(|f| &f.name == col)
+            .ok_or_else(|| PksError::FieldNotFound(col.clone()))?;
+        field.primary_key = true;
+        drop(entity);
+        self.finish_metadata_alter(&table, "alter_add_primary_key", col, None)
+    }
+
+    /// #54 DROP CONSTRAINT：按名在 indexes / checks / foreign_keys 中查找并移除。
+    fn alter_drop_constraint_impl(
+        &self,
+        table: String,
+        name: String,
+        if_exists: bool,
+    ) -> PksResult<()> {
+        if !self.entity_graph.contains_key(&table) {
+            return Err(PksError::TableNotFound(table.clone()));
+        }
+        let mut entity = self
+            .entity_graph
+            .get_mut(&table)
+            .ok_or_else(|| PksError::TableNotFound(table.clone()))?;
+        let removed = entity.indexes.remove(&name).is_some()
+            || entity.checks.remove(&name).is_some()
+            || entity.foreign_keys.remove(&name).is_some();
+        drop(entity);
+        if !removed {
+            if if_exists {
+                return Ok(());
+            }
+            return Err(PksError::ValidationError(format!(
+                "constraint '{}' does not exist on table '{}'",
+                name, table
+            )));
+        }
+        self.finish_metadata_alter(&table, "alter_drop_constraint", &name, None)
+    }
+
+    /// #54 DROP FOREIGN KEY：从 `foreign_keys` 移除。
+    fn alter_drop_foreign_key_impl(
+        &self,
+        table: String,
+        name: String,
+        if_exists: bool,
+    ) -> PksResult<()> {
+        if !self.entity_graph.contains_key(&table) {
+            return Err(PksError::TableNotFound(table.clone()));
+        }
+        let mut entity = self
+            .entity_graph
+            .get_mut(&table)
+            .ok_or_else(|| PksError::TableNotFound(table.clone()))?;
+        let removed = entity.foreign_keys.remove(&name).is_some();
+        drop(entity);
+        if !removed {
+            if if_exists {
+                return Ok(());
+            }
+            return Err(PksError::ValidationError(format!(
+                "foreign key '{}' does not exist on table '{}'",
+                name, table
+            )));
+        }
+        self.finish_metadata_alter(&table, "alter_drop_foreign_key", &name, None)
+    }
+
+    /// #56 MODIFY/CHANGE COLUMN：元数据级列类型重写 + 可选重命名。
+    ///
+    /// 仅改 EntityDef 字段元数据（field_type/nullable/default/auto_increment），
+    /// 不改 PAX 块结构；现有行二进制表示保持不变，新类型自此刻起用于读取
+    /// （best-effort）。物理级数据重写（按新类型重编码既有行）属 Plan53 引擎级，
+    /// 不在本路径范围内。改名时同步物理层 PaxTable 列元数据。
+    fn alter_modify_column_impl(
+        &self,
+        table: String,
+        column: String,
+        new_name: Option<String>,
+        field_type: FieldType,
+        nullable: bool,
+        default: Option<serde_json::Value>,
+        auto_increment: bool,
+    ) -> PksResult<()> {
+        if !self.entity_graph.contains_key(&table) {
+            return Err(PksError::TableNotFound(table.clone()));
+        }
+        let mut entity = self
+            .entity_graph
+            .get_mut(&table)
+            .ok_or_else(|| PksError::TableNotFound(table.clone()))?;
+        // 系统列保护：禁止改写 _pks_uid/_pks_owner 的类型或改名
+        if is_system_column(&column) {
+            return Err(PksError::PermissionDenied(format!(
+                "column '{}' is a system column, MODIFY/CHANGE forbidden",
+                column
+            )));
+        }
+        // 新名冲突检查（排除自身）：先于可变借用，避免借用冲突
+        if let Some(nn) = &new_name {
+            if entity
+                .fields
+                .iter()
+                .any(|f| f.name == *nn && f.name != column)
+            {
+                return Err(PksError::ValidationError(format!(
+                    "column '{}' already exists in table '{}'",
+                    nn, table
+                )));
+            }
+        }
+        let field = entity
+            .fields
+            .iter_mut()
+            .find(|f| f.name == column)
+            .ok_or_else(|| PksError::FieldNotFound(column.clone()))?;
+        // AUTO_INCREMENT 强制 NOT NULL
+        let nullable = if auto_increment { false } else { nullable };
+        field.field_type = field_type;
+        field.nullable = nullable;
+        field.default = default;
+        field.auto_increment = auto_increment;
+        if let Some(nn) = &new_name {
+            field.name = nn.clone();
+        }
+        // 释放 entity_graph 的借用，再走 storage 物理层（避免同时持有两把锁）
+        drop(entity);
+        // 物理层 PaxTable 元数据同步（改名需重建列元数据）
+        if let Some(nn) = &new_name {
+            self.storage
+                .alter_rename_column(&table, &column, nn)
+                .map_err(|e| {
+                    PksError::DatabaseError(format!("alter_rename_column storage failure: {e}"))
+                })?;
+        }
+        self.finish_metadata_alter(&table, "alter_modify_column", &column, None)
     }
 
     /// 元数据级 ALTER 的公共收尾：缓存失效 + entity_graph 持久化 + 审计。

@@ -14,6 +14,7 @@
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
+use pks_common::protocol_types::request::UpsertClause;
 #[cfg(feature = "fulltext")]
 use crate::storage::bm25::TextPostingIndex;
 use serde_json::{Value, json};
@@ -62,8 +63,9 @@ impl DsqpExecutor {
             }
             data
         } else {
-            // M1: 更新分支提取为独立方法
-            self.execute_upsert_update(req, &existing)?
+            // M1: 更新分支提取为独立方法；冲突动作来自 req.upsert（缺省 = 整行覆盖）。
+            let clause = req.upsert.clone().unwrap_or_default();
+            self.execute_upsert_update(req, &existing, &clause)?
         };
 
         let total = result.len() as u64;
@@ -80,10 +82,17 @@ impl DsqpExecutor {
     }
 
     /// M1: Upsert 更新分支（从 execute_upsert 提取）
+    ///
+    /// `clause` 决定冲突时的写入语义：
+    /// - `Replace`（默认）：整行覆盖（同 REPLACE INTO）。
+    /// - `DoNothing`：跳过写入，原样返回已存在行（action = "unchanged"）。
+    /// - `Update(map)`：仅按 `map` 指定列合并写入（ON CONFLICT DO UPDATE /
+    ///   ON DUPLICATE KEY UPDATE）。
     fn execute_upsert_update(
         &self,
         req: &DsqpRequest,
         existing: &[crate::storage::pks_backend::Row],
+        clause: &UpsertClause,
     ) -> PksResult<Vec<HashMap<String, Value>>> {
         // A72: 更新所有匹配行（原来只更新第一条）
         let data_map = req.data_map();
@@ -96,23 +105,48 @@ impl DsqpExecutor {
         for row in existing {
             let key = row.key;
 
-            self.gsi_remove(key);
-            if has_operators {
-                self.storage
-                    .update_atomic_with_txn(&req.table, key, &data_map, txn_id)?;
-            } else {
-                self.storage
-                    .update_with_txn(&req.table, key, data_map.clone(), txn_id)?;
+            match clause {
+                UpsertClause::DoNothing => {
+                    // 冲突时跳过写入：返回已存在行原样
+                    if let Some(existing_row) = self.storage.get(&req.table, key)? {
+                        let mut row_data: HashMap<String, Value> = (*existing_row)
+                            .iter()
+                            .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                            .collect();
+                        row_data.insert("upsert_action".into(), json!("unchanged"));
+                        updated.push(row_data);
+                    }
+                    continue;
+                }
+                UpsertClause::Replace => {
+                    self.gsi_remove(key);
+                    if has_operators {
+                        self.storage
+                            .update_atomic_with_txn(&req.table, key, &data_map, txn_id)?;
+                    } else {
+                        self.storage
+                            .update_with_txn(&req.table, key, data_map.clone(), txn_id)?;
+                    }
+                }
+                UpsertClause::Update(map) => {
+                    self.gsi_remove(key);
+                    self.storage
+                        .update_atomic_with_txn(&req.table, key, map, txn_id)?;
+                }
             }
 
             // 索引同步：清理旧索引，重建新索引（含 auto-embed）
+            let write_map: &HashMap<String, Value> = match clause {
+                UpsertClause::Update(map) => map,
+                _ => &data_map,
+            };
             let _index_write_guard = self
                 .index_rebuild_lock
                 .write()
                 .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
             self.remove_vector_index(&req.table, key);
             self.remove_text_index(&req.table, key);
-            let mut row_data = data_map.clone();
+            let mut row_data = write_map.clone();
             if let Some(existing_row) = self.storage.get(&req.table, key)? {
                 for (k, v) in existing_row.iter() {
                     row_data

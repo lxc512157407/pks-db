@@ -23,7 +23,16 @@ impl PksSqlRouter {
             cache: DataFusionCache::new(),
             column_security: None,
             active_txn_id: parking_lot::Mutex::new(None),
+            rbac_enforced: false,
         }
+    }
+
+    /// #7 端到端鉴权联动：构造默认开启 RBAC 强制校验的 router（测试/显式模式用），
+    /// 使 `route()` 在执行前按当前 `Principal` 对照 `RoleRegistry` 做权限门。
+    pub fn new_enforcing(db: Arc<PksDb>) -> Self {
+        let mut r = Self::new(db);
+        r.rbac_enforced = true;
+        r
     }
 
     /// 跨请求 SQL 事务路径：复用已存在的 `PksSessionContext`（来自 `TxnSessionRegistry`）。
@@ -38,6 +47,7 @@ impl PksSqlRouter {
             cache: DataFusionCache::new(),
             column_security: None,
             active_txn_id: parking_lot::Mutex::new(None),
+            rbac_enforced: false,
         }
     }
 
@@ -59,6 +69,7 @@ impl PksSqlRouter {
             cache: DataFusionCache::new(),
             column_security: None,
             active_txn_id: parking_lot::Mutex::new(Some(txn_id.into())),
+            rbac_enforced: false,
         }
     }
 

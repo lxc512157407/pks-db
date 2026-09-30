@@ -240,20 +240,23 @@ impl PksSessionContext {
         self.views_bootstrapped.store(true, Ordering::Relaxed);
     }
 
-    /// 注册单张表。
+    /// 注册单张表（已存在则强制替换注册）。
     ///
-    /// **不做 `table_exist` 短路**：DataFusion 对同名表注册即替换（deregister+register），
-    /// 因此显式调用本方法等价于"用最新 `entity` 重注册"。这是 ALTER ADD/DROP COLUMN
-    /// 后让后续 SELECT 命中新 schema 的关键（否则旧的 `PksTableProvider` 持有注册时的
-    /// 字段快照，已删列仍可见）。
-    /// 幂等守卫由调用方（如 `register_all`）自行处理。
+    /// **强制替换语义**（ALTER ADD/DROP COLUMN 后刷新 provider 的关键）：旧的
+    /// `PksTableProvider` 持有注册时的字段快照，不替换则已删列仍可见。
+    /// DataFusion `SessionContext::register_table` 对已存在表**报错而非替换**
+    /// （`The table ... already exists`，register_table_idempotent 测试实锤——
+    /// 原注释「注册即替换」为事实性错误），故此处先 deregister 再 register：
+    /// 重复调用幂等，且总是用最新 `entity` 重建 provider。
     pub fn register_table(
         &self,
         table: &str,
         entity: Arc<EntityDef>,
     ) -> datafusion::common::Result<()> {
+        // 已存在先摘除（不存在时忽略——deregister 对缺失表是 no-op）
+        let _ = self.ctx.deregister_table(table);
         let provider = PksTableProvider::new(Arc::clone(&self.storage), table, entity);
-        let _replaced = self.ctx.register_table(
+        self.ctx.register_table(
             table.to_string(),
             Arc::new(provider) as Arc<dyn TableProvider>,
         )?;

@@ -251,6 +251,31 @@ impl DsqpExecutor {
                 _ => f.to_string(),
             }
         };
+        // SQL 语义：投影列必须存在于表 schema（大小写不敏感），不存在即报错——
+        // 否则 DROP COLUMN 后 SELECT 已删列会被 scan_projected 静默补空
+        // （field_index miss 被 filter_map 丢弃），假成功比报错更危险。
+        // 嵌套路径（a.b）校验根字段；$ 系统列（$vector 等）不在此校验。
+        if let Some(names) = &entity_field_names
+            && let Some(fl) = field_list
+        {
+            for f in fl {
+                let root = f.split('.').next().unwrap_or(f);
+                if root.starts_with('$') {
+                    continue;
+                }
+                if !names
+                    .iter()
+                    .any(|n| n == root || n.eq_ignore_ascii_case(root))
+                {
+                    return Err(crate::error::PksError::FieldNotFound(format!(
+                        "column '{}' does not exist in table '{}' ({} columns)",
+                        f,
+                        req.table,
+                        names.len()
+                    )));
+                }
+            }
+        }
         // D6：点号项（嵌套路径，如 address.city）不下推存储层——下推按顶层
         // 列名合成会产出 null 列；只下推根字段，嵌套求值在 row_to_map。
         let pushdown_fields: Option<Vec<String>> = field_list.map(|fl| {
