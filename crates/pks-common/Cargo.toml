@@ -58,6 +58,8 @@ calamine = { version = "0.26", optional = true }
 rstest = "0.26.1"
 proptest = "1.0"
 tempfile = "3"
+# i18n 目录↔源码双向对拍守卫（tests/i18n_catalog_sync.rs；树内已有版本）
+regex = "1.13"
 # principal_ctx 测试的 #[tokio::test] 需要
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread"] }
 # 差距 #11：核心值编解码字节快照回归——insta diff 审核替代手维护断言

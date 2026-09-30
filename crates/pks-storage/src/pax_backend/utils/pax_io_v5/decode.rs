@@ -688,7 +688,10 @@ pub fn read_column_block_v5_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, 
                 // f16/f8 帧格式已定义但本版读臂未实现——响亮报错（不留静默错读路径）
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
+                    pks_common::i18n::msg(
                     "v5 vector f16/f8 decode not implemented (batch-3 first release: f32 only)",
+                    &[],
+                ),
                 ));
             }
             pos += 3;

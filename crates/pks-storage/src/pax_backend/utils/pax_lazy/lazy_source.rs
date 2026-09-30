@@ -305,7 +305,10 @@ impl LazyPaxSource {
         } else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "lazy: PAX version <5 retired from production read path (120/120 migrated, plan46 §4.6)",
+                pks_common::i18n::msg(
+                    "lazy: PAX version <5 retired from production read path (120/120 migrated, plan46 §4.6)",
+                    &[],
+                ),
             ));
         };
         // estimated_size 归零的旧块（未走 register 估算路径）按行×列近似计费

@@ -86,12 +86,15 @@ static ZH_CN_TSV: &str = include_str!("zh_CN.tsv");
 fn catalog() -> &'static HashMap<&'static str, &'static str> {
     static CATALOG: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        let mut m = HashMap::new();
-        for line in ZH_CN_TSV.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
+        // 预分配（2026-09-30）：条目数一次数清，避免 HashMap 渐进 rehash
+        // 的重复分配。phf/build.rs 编译期整表方案评估过——构建链复杂度
+        // 超过冷启动收益（构建仅进程一次、微秒级），不采纳。
+        let lines: Vec<&str> = ZH_CN_TSV
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            .collect();
+        let mut m = HashMap::with_capacity(lines.len());
+        for line in lines {
             // TSV 两列（模板列在前）；文本列允许含空格（含全角），不允许含制表符
             let Some((msgid, text)) = line.split_once('\t') else {
                 continue;
@@ -149,10 +152,21 @@ fn substitute(template: &str, args: &[&str]) -> String {
 ///
 /// - En 或目录缺行 → 英文模板填参（fallback 永远可用）
 /// - ZhCn 且目录命中 → 中文模板填参
+///
+/// En 快路径（2026-09-30）：无占位符模板（不含 `{`）直接整串返回，
+/// 跳过 substitute 的逐段拷贝。返回类型维持 String（Cow 方案会破坏
+/// 236 处调用点，错误路径上一次分配不值得 API 变更）。
 pub fn msg(en_template: &str, args: &[&str]) -> String {
+    // En：永不查目录（旧逻辑），无占位符时直接整串返回（快路径，
+    // 跳过 substitute 逐段拷贝）；有占位符走 substitute 填参。
     if current_locale() == Locale::En {
-        return substitute(en_template, args);
+        return if args.is_empty() || !en_template.contains('{') {
+            en_template.to_owned()
+        } else {
+            substitute(en_template, args)
+        };
     }
+    // ZhCn：空参也必须查目录——zh 模板可能无占位符但文本不同。
     match catalog().get(en_template) {
         Some(zh) => substitute(zh, args),
         None => substitute(en_template, args),

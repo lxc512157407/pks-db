@@ -19,7 +19,6 @@ membership change validation failed: {0}	成员变更校验失败：{0}
 membership change replication failed: {0}	成员变更复制失败：{0}
 #
 # ── distributed：观察日志（warn 级）────────────────────────────
-membership change replication failed	成员变更复制失败
 #
 # ── 通用（pks-distributed 面共用）──────────────────────────────
 table not found: {0}	表 {0} 不存在
@@ -103,6 +102,7 @@ SM2 batch signing failed: keypair has no private key (public-only keypair cannot
 ID length {0} exceeds SM2 limit {1} bytes	ID 长度 {0} 超过 SM2 上限 {1} 字节
 expected PEM label '{0}', got '{1}'	期望 PEM 标签 '{0}'，实际 '{1}'
 PKCS#8: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0})	PKCS#8：算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {0}）
+SPKI: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0})	SPKI：算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {0}）
 SM2 private key must be 32 bytes, got {0}	SM2 私钥必须 32 字节，实际 {0}
 SM2 signing failed: keypair has no private key (public-only keypair from SPKI cannot sign)	SM2 签名失败：密钥对不含有效私钥（SPKI 导入的 public-only keypair 不可签名）
 SM2 signing failed: 16 consecutive invalid k (probability ≈ 2^-4096, suspected RNG failure)	SM2 签名失败：连续 16 次 k 均不合法（概率 ≈ 2^-4096，疑似 RNG 故障）
@@ -160,6 +160,7 @@ database host IPv6 malformed: {0}	数据库主机 IPv6 格式无法解析：{0}
 database IP points to restricted intranet: {0}	数据库 IP 指向受限内网：{0}
 database host DNS resolution returned restricted intranet address: {0} -> {1}	数据库主机 DNS 解析返回受限内网地址：{0} -> {1}
 database host DNS resolution failed: {0}	数据库主机 DNS 解析失败：{0}
+DNS resolution failed: {0}	DNS 解析失败：{0}
 #
 # ── pks-bitcask：gmcrypto 密钥文件 ──────────────────────────
 argon2 parameters invalid: {0}	argon2 参数非法：{0}
@@ -198,7 +199,6 @@ index type mismatch, expected RTreeIndex	索引类型不匹配，期望 RTreeInd
 R-Tree query requires query_mbr or query_point	R-Tree 查询需要 query_mbr 或 query_point
 table '{0}' is an immutable system table (append-only); operation {1} is forbidden (only select/insert allowed)	表 '{0}' 为不可变系统表（append-only），禁止 {1} 操作（仅允许 select/insert）
 # ── pks-distributed：非测试错误点位（44 处，2026-09-30 方案 A 迁移；两处 remote DSQP rejected 共用同一模板）──
-forwarding hop limit exceeded (leader knowledge cycle), refusing to forward	转发跳数超限（leader 认知环），拒绝转发
 forwarding hop limit exceeded ({0}): leader knowledge cycle, target {1}	forwarding hop limit exceeded ({0}): leader 认知环，目标 {1}
 remote node returned error: {0} body={1}	远程节点返回错误: {0} body={1}
 remote DSQP rejected: {0}	远程 DSQP 拒绝: {0}
