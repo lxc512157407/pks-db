@@ -218,7 +218,7 @@ impl PaxBackend {
         // （已存在的 namespace 跳过），失败仅 warn——热区写入时仍会重试。
         for name in &table_names {
             if let Err(e) = backend.bitcask.ensure_namespace(name) {
-                tracing::warn!(table = %name, error = %e, "预建 bitcask namespace 失败（写入时重试）");
+                tracing::warn!(table = %name, error = %e, "bitcask namespace pre-creation failed, will retry on write");
             }
         }
 
@@ -259,7 +259,7 @@ impl PaxBackend {
                         tracing::warn!(
                             table = %name,
                             error = %e,
-                            "lazy 打开失败，降级 eager 全量加载"
+                            "lazy open failed, degrading to eager full load"
                         );
                     }
                 }
@@ -287,7 +287,7 @@ impl PaxBackend {
             if let Err(e) = utils::load_system_values_from_file(&mut table, &pax_path) {
                 tracing::warn!(
                     table = %name, error = %e,
-                    "PAX 系统列旁车加载失败，跳过（WAL replay 兜底）"
+                    "PAX system column sidecar load failed, skipped (WAL replay covers)"
                 );
             }
             if let Some(ref p) = *backend.block_persistence.read() {

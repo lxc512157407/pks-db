@@ -33,7 +33,7 @@ impl PksDbBuilder {
                 tracing::warn!(
                     config_path = %cfg_path.display(),
                     error = %e,
-                    "加载 pks.toml 配置失败，使用默认插件注册"
+                    "pks.toml load failed, using default plugin registry"
                 );
             }
         }
@@ -49,7 +49,7 @@ impl PksDbBuilder {
                     tracing::info!(
                         local_id = cluster.local_id.0,
                         node_count = cluster.node_count(),
-                        "从 pks.toml [cluster] 段加载集群配置"
+                        "cluster config loaded from pks.toml [cluster]"
                     );
                     self.cluster_config = Some(cluster);
                 }
@@ -59,8 +59,8 @@ impl PksDbBuilder {
                 Err(e) => {
                     tracing::error!(
                         error = %e,
-                        "pks.toml [cluster] 段解析失败，集群配置未注入。\
-                         请修正节点地址配置后重启"
+                        "pks.toml [cluster] parse failed, cluster config not injected. \
+                         fix node address config and restart"
                     );
                 }
             }
@@ -115,7 +115,7 @@ impl PksDbBuilder {
                     ) {
                         Ok(p) => Some(p.into_arc()),
                         Err(e) => {
-                            tracing::warn!(error = %e, "创建 LocalFileBlockPersistence 失败，冷层回退 None");
+                            tracing::warn!(error = %e, "LocalFileBlockPersistence creation failed, cold tier disabled");
                             None
                         }
                     }

@@ -261,7 +261,7 @@ impl PaxBackend {
             // 崩溃即丢"的整批数据伪装成成功；返回 false 回退 bitcask 路径（其写入
             // 自带同步确认语义）。
             if let Err(e) = self.wal_sync() {
-                tracing::error!(error = %e, table, "批量插入 WAL 同步屏障失败，回退 bitcask 路径");
+                tracing::error!(error = %e, table, "batch insert WAL sync barrier failed, falling back to bitcask path");
                 return false;
             }
         }
@@ -351,7 +351,7 @@ impl PaxBackend {
             // 同步屏障失败必须回退（同 bulk_insert_columnar：屏障失败 = WAL 未
             // 确认落盘，继续注册数据块会把整批数据伪装成已持久化）。
             if let Err(e) = self.wal_sync() {
-                tracing::error!(error = %e, table, "批量插入 WAL 同步屏障失败，回退 bitcask 路径");
+                tracing::error!(error = %e, table, "batch insert WAL sync barrier failed, falling back to bitcask path");
                 return false;
             }
         }

@@ -18,7 +18,7 @@ impl PksDb {
         let engine_type = if registry.has_engine("pax") {
             "pax"
         } else if registry.has_engine("bitcask") {
-            tracing::warn!("pax 未注册（PluginConfig 禁用），open_with_config 回退 bitcask");
+            tracing::warn!("pax not registered (disabled in PluginConfig), open_with_config falls back to bitcask");
             "bitcask"
         } else {
             "pax"
@@ -50,12 +50,12 @@ impl PksDb {
                 retention_cfg,
             )
         } else {
-            tracing::info!("audit.enabled=false：审计表仅建 schema，不启动 writer（纯日志模式）");
+            tracing::info!("audit disabled: schema only, writer not started");
             audit_manager
                 .attach_storage_schema_only(Arc::clone(&storage), &entity_graph, &relation_graph)
         };
         if let Err(e) = attach_result {
-            tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
+            tracing::warn!(error = %e, "audit table init failed, degrading to log-only");
         }
         let audit_manager = Arc::new(audit_manager);
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
@@ -161,18 +161,18 @@ impl PksDb {
                 db.storage().as_ref(),
                 &db.entity_graph(),
             ) {
-                tracing::warn!(error = %e, "user tables ensure 失败（用户认证面降级为不可用）");
+                tracing::warn!(error = %e, "user tables ensure failed, user auth degraded to unavailable");
             } else {
                 let reg = crate::auth::user_registry::global();
                 reg.attach_storage(db.storage());
                 if let Err(e) = reg.reload_from_storage() {
-                    tracing::warn!(error = %e, "user registry 启动加载失败（per-user 认证降级）");
+                    tracing::warn!(error = %e, "user registry startup load failed, per-user auth degraded");
                 }
                 if let Err(e) = crate::auth::user_registry::load_custom_roles_into(
                     role_registry.as_ref(),
                     db.storage().as_ref(),
                 ) {
-                    tracing::warn!(error = %e, "custom roles 启动回灌失败");
+                    tracing::warn!(error = %e, "custom roles restore failed");
                 }
             }
         }
@@ -217,7 +217,7 @@ impl PksDb {
         if !report.failed.is_empty() {
             tracing::warn!(
                 fields = ?report.failed.iter().map(|f| f.field.as_str()).collect::<Vec<_>>(),
-                "部分配置字段应用失败，已回退旧值（详见返回报告）"
+                "some config fields failed to apply, reverted to old values (see report)"
             );
         }
         self.config_holder.store(config);

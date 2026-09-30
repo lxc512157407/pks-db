@@ -93,7 +93,7 @@ impl PksDb {
                 new_value: None,
             },
         ) {
-            tracing::error!(error = %e, table = %entity.table_name, "create_table 审计写入失败（合规证据丢失）");
+            tracing::error!(error = %e, table = %entity.table_name, "create_table audit write failed, compliance evidence lost");
         }
         Ok(())
     }
@@ -150,7 +150,7 @@ impl PksDb {
                 new_value: None,
             },
         ) {
-            tracing::error!(error = %e, table = %table, "drop_table 审计写入失败（合规证据丢失）");
+            tracing::error!(error = %e, table = %table, "drop_table audit write failed, compliance evidence lost");
         }
         Ok(())
     }
@@ -187,14 +187,14 @@ impl PksDb {
                     other => {
                         tracing::warn!(
                             table = other,
-                            "clear_all_schemas: 未知不可变系统表，跳过重建"
+                            "clear_all_schemas: unknown immutable system table, rebuild skipped"
                         );
                         continue;
                     }
                 };
                 // 🟡-17a.2: create_table 失败不再静默吞
                 if let Err(e) = storage.create_table(&entity) {
-                    tracing::error!(error = %e, table = %t, "clear_all_schemas: 重建不可变系统表失败");
+                    tracing::error!(error = %e, table = %t, "clear_all_schemas: immutable system table rebuild failed");
                 }
                 crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity);
             }

@@ -89,7 +89,7 @@ pub fn load_system_values_from_file(
                 table = %table.table_name,
                 path = %sys_path.display(),
                 error = %e,
-                "PAX 系统列旁车解析失败，跳过（WAL replay 兜底）"
+                "PAX system column sidecar parse failed, skipped (WAL replay covers)"
             );
             return Ok(0);
         }

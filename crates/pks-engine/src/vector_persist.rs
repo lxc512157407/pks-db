@@ -31,7 +31,7 @@ pub fn save_vector_stores(
     let stores = match executor.vector_stores().read() {
         Ok(s) => s,
         Err(e) => {
-            tracing::warn!("获取向量索引锁失败: {}", e);
+            tracing::warn!(error = %e, "vector store lock acquisition failed");
             return Ok(());
         }
     };
@@ -46,12 +46,12 @@ pub fn save_vector_stores(
             || file_name.contains("..")
             || file_name.contains('\0')
         {
-            tracing::warn!("跳过可疑向量存储 key（含路径字符，防穿越）: {}", key);
+            tracing::warn!(key = %key, "suspicious vector store key skipped (path chars, traversal guard)");
             continue;
         }
         let path = vec_dir.join(&file_name);
         if let Err(e) = crate::storage::vector::save_store(&store, &path) {
-            tracing::warn!("向量索引 {} 持久化失败: {}", key, e);
+            tracing::warn!(key = %key, error = %e, "vector index persist failed");
         }
     }
     Ok(())
@@ -73,7 +73,7 @@ pub fn load_vector_stores(persist_dir: &Option<std::path::PathBuf>, executor: &D
     let mut stores = match executor.vector_stores().write() {
         Ok(s) => s,
         Err(e) => {
-            tracing::error!(error = %e, "F9: vector_stores 写锁中毒，跳过向量索引加载");
+            tracing::error!(error = %e, "F9: vector_stores write lock poisoned, vector index load skipped");
             return;
         }
     };
@@ -84,7 +84,7 @@ pub fn load_vector_stores(persist_dir: &Option<std::path::PathBuf>, executor: &D
             tracing::error!(
                 vec_dir = %vec_dir.display(),
                 error = %e,
-                "F9: 读取向量目录失败，向量索引不会被恢复"
+                "F9: vector dir read failed, vector indexes will not be restored"
             );
             return;
         }
@@ -107,7 +107,7 @@ pub fn load_vector_stores(persist_dir: &Option<std::path::PathBuf>, executor: &D
                     tracing::warn!(
                         path = %path.display(),
                         error = %e,
-                        "F9: 加载向量索引文件失败，已跳过（文件损坏或版本不兼容？）"
+                        "F9: vector index file load failed, skipped (corrupt or incompatible version?)"
                     );
                 }
             }

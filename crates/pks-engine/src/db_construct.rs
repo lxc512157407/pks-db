@@ -39,7 +39,7 @@ impl PksDb {
         {
             use crate::protocol::audit_table::ensure_audit_log_table;
             if let Err(e) = ensure_audit_log_table(&storage, &entity_graph, &relation_graph) {
-                tracing::warn!(error = %e, "审计表 schema 补注册失败（Select __audit_log 将不可用）");
+                tracing::warn!(error = %e, "audit table schema registration failed, Select __audit_log unavailable");
             }
         }
         // 下一代 Region 架构：从 BitcaskBackend 提取 RegionManager 视图，注入 executor
@@ -209,7 +209,7 @@ impl PksDb {
         // 优先从持久化文件加载每张表的 max_id；文件不存在才 per-table 全表扫描。
         let auto_id_loaded = crate::executor::load_auto_id_from_file(&self.executor, path);
         if auto_id_loaded {
-            tracing::debug!("从 auto_id.dat 恢复 per-table AUTO_ID");
+            tracing::debug!("per-table AUTO_ID restored from auto_id.dat");
         }
 
         let entities: Vec<_> = self

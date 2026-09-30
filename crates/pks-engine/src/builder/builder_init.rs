@@ -16,7 +16,7 @@ impl PksDbBuilder {
             local_storage.as_ref(),
             &db.entity_graph(),
         ) {
-            tracing::warn!(error = %e, "user tables ensure 失败（用户认证面降级为不可用）");
+            tracing::warn!(error = %e, "user tables ensure failed, user auth degraded to unavailable");
             return;
         }
         let reg = crate::auth::user_registry::global();
@@ -24,7 +24,7 @@ impl PksDbBuilder {
         reg.attach_storage(db.storage());
         match reg.reload_from_storage() {
             Ok(n) => tracing::info!(users = n, "user registry loaded"),
-            Err(e) => tracing::warn!(error = %e, "user registry 启动加载失败（per-user 认证降级）"),
+            Err(e) => tracing::warn!(error = %e, "user registry startup load failed, per-user auth degraded"),
         }
         match crate::auth::user_registry::load_custom_roles_into(
             role_registry,
@@ -32,7 +32,7 @@ impl PksDbBuilder {
         ) {
             Ok(n) if n > 0 => tracing::info!(roles = n, "custom roles restored"),
             Ok(_) => {}
-            Err(e) => tracing::warn!(error = %e, "custom roles 加载失败（沿用内置角色）"),
+            Err(e) => tracing::warn!(error = %e, "custom roles load failed, builtin roles kept"),
         }
     }
 
@@ -41,14 +41,14 @@ impl PksDbBuilder {
             db.storage().as_ref(),
             &db.entity_graph(),
         ) {
-            tracing::warn!(error = %e, "user tables ensure 失败（用户认证面降级为不可用）");
+            tracing::warn!(error = %e, "user tables ensure failed, user auth degraded to unavailable");
             return;
         }
         let reg = crate::auth::user_registry::global();
         reg.attach_storage(db.storage());
         match reg.reload_from_storage() {
             Ok(n) => tracing::info!(users = n, "user registry loaded"),
-            Err(e) => tracing::warn!(error = %e, "user registry 启动加载失败（per-user 认证降级）"),
+            Err(e) => tracing::warn!(error = %e, "user registry startup load failed, per-user auth degraded"),
         }
         match crate::auth::user_registry::load_custom_roles_into(
             role_registry,
@@ -56,7 +56,7 @@ impl PksDbBuilder {
         ) {
             Ok(n) if n > 0 => tracing::info!(roles = n, "custom roles restored"),
             Ok(_) => {}
-            Err(e) => tracing::warn!(error = %e, "custom roles 启动回灌失败"),
+            Err(e) => tracing::warn!(error = %e, "custom roles restore failed"),
         }
     }
 
@@ -68,12 +68,12 @@ impl PksDbBuilder {
     pub(crate) fn reload_identity_links(db: &PksDb) {
         let reg = crate::auth::identity_group::global_registry();
         if let Err(e) = reg.load_from_storage(db.storage().as_ref()) {
-            tracing::warn!(error = %e, "identity_links 启动加载失败（组判定降级为单元素组）");
+            tracing::warn!(error = %e, "identity_links startup load failed, group resolution degraded to singleton");
         }
         // plan38 S2：属性表（validity 时间窗等）在 load_from_storage 尾部已随行
         // 加载；此处显式容错再试一次幂等（links 表缺失场景下 attrs 也未加载）。
         if let Err(e) = reg.load_attrs_from_storage(db.storage().as_ref()) {
-            tracing::warn!(error = %e, "identity_attrs 启动加载失败（委派窗口按永久有效降级）");
+            tracing::warn!(error = %e, "identity_attrs startup load failed, delegation windows treated as always valid");
         }
     }
 
@@ -135,7 +135,7 @@ impl PksDbBuilder {
         if let Some(ref cdc) = db.cdc_manager {
             cdc.set_local_observer(Arc::clone(&db.executor.observers));
             if let Err(e) = db.wire_cdc_peer_observers() {
-                tracing::warn!(error = %e, "D9: wire_cdc_peer_observers 接线失败（非致命）");
+                tracing::warn!(error = %e, "D9: wire_cdc_peer_observers failed (non-fatal)");
             }
         }
 
@@ -187,7 +187,7 @@ impl PksDbBuilder {
         let (rpc, router) = match (self.rpc_client.take(), self.shard_router.take()) {
             (Some(rpc), Some(router)) => (rpc, router),
             _ => {
-                tracing::warn!("stateless_mode=true 但未提供 rpc/shard_router，回退非计算节点模式");
+                tracing::warn!("stateless_mode=true without rpc/shard_router, falling back to non-compute mode");
                 return None;
             }
         };

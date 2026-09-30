@@ -86,7 +86,7 @@ impl WriteLogger for AuditLogManagerLogger {
                 op = %ctx.operation,
                 table = %ctx.table,
                 trace_id = ?ctx.trace_id,
-                "审计日志写入失败（不阻塞主路径，但合规证据已丢失，请检查存储/磁盘）"
+                "audit log write failed (main path not blocked), compliance evidence lost, check storage/disk"
             );
         }
     }

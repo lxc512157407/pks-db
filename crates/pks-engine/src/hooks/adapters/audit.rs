@@ -185,7 +185,7 @@ impl PksHook for AuditValueHook {
         if let Err(e) = self.audit_manager.audit(principal_id, input) {
             tracing::error!(
                 error = %e,
-                "AuditValueHook 审计写入失败（after_wal，合规证据丢失）"
+                "AuditValueHook audit write failed (after_wal), compliance evidence lost"
             );
         }
     }

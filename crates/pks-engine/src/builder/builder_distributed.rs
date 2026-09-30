@@ -45,7 +45,7 @@ impl PksDbBuilder {
             let mgr = Arc::new(crate::distributed::cdc::DistributedCdcManager::new(
                 cluster_config.local_id,
             ));
-            tracing::info!("D9: cdc_enabled=true，已自动构造 DistributedCdcManager");
+            tracing::info!("D9: cdc_enabled=true, DistributedCdcManager auto-constructed");
             self.cdc_manager = Some(mgr);
         }
 
@@ -80,7 +80,7 @@ impl PksDbBuilder {
                 runtime.reconciliation_hook(),
             ) {
                 reg.register(recon_hook);
-                tracing::info!("对账钩子已挂载（after_batch，每 1024 批探测一次）");
+                tracing::info!("reconciliation hook mounted (after_batch, probe every 1024 batches)");
             }
         }
 
@@ -129,7 +129,7 @@ impl PksDbBuilder {
             }
             tracing::info!(
                 shards = runtime.shard_ids().len(),
-                "P3: per-shard Leader 路由已接线（动态认知优先于静态 ShardMap）"
+                "P3: per-shard leader routing wired, dynamic knowledge over static ShardMap"
             );
         }
 
@@ -140,7 +140,7 @@ impl PksDbBuilder {
             %local_id,
             node_count,
             single_node = is_single,
-            "分布式运行时已启用，storage 已包装为 RemoteShardBackend"
+            "distributed runtime enabled, storage wrapped as RemoteShardBackend"
         );
 
         // 集群级 split 协调：从 shard_map.json 恢复（审查 #2）。
@@ -259,7 +259,7 @@ impl PksDbBuilder {
                 scaler.register(desc);
             }
             scaler.set_target_count(cluster_config.nodes.len());
-            tracing::info!(local_id = ?cluster_config.local_id, "D6: auto_scale=true，ClusterScaler 已构造并注册节点");
+            tracing::info!(local_id = ?cluster_config.local_id, "D6: auto_scale=true, ClusterScaler constructed with nodes registered");
         }
         scaler
     }
@@ -324,7 +324,7 @@ impl PksDbBuilder {
         // PksResult，调用方可以处理错误。此前 expect 会导致进程崩溃。
         let commit_log = Arc::new(crate::distributed::two_phase::CommitLog::open(&commit_log_path)
             .or_else(|e| {
-                tracing::warn!(error = %e, path = ?commit_log_path, "打开 2PC CommitLog 失败，跨分片事务将无法持久化");
+                tracing::warn!(error = %e, path = ?commit_log_path, "2PC commit log open failed, cross-shard txns will not persist");
                 crate::distributed::two_phase::CommitLog::open(
                     std::env::temp_dir().join(format!("pks-2pc-{}.log", std::process::id())),
                 )

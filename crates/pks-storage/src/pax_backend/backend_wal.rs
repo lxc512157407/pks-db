@@ -156,17 +156,17 @@ impl PaxBackend {
                         tracing::info!(
                             path = %wal_path.display(),
                             entry_index,
+                            replayed = count,
                             error = %e,
-                            "WAL replay 在尾部撕裂帧停止（已重放 {} 条有效记录）",
-                            count
+                            "WAL replay stopped at torn tail frame"
                         );
                     } else {
                         tracing::warn!(
                             path = %wal_path.display(),
                             entry_index,
+                            replayed = count,
                             error = %e,
-                            "WAL replay 在帧损坏处停止（已重放 {} 条有效记录）",
-                            count
+                            "WAL replay stopped at corrupted frame"
                         );
                     }
                     break;
@@ -179,9 +179,9 @@ impl PaxBackend {
                         path = %wal_path.display(),
                         entry_index,
                         lsn = entry.lsn.0,
+                        replayed = count,
                         error = %e,
-                        "WAL replay 解码失败，在损坏帧停止（已重放 {} 条有效记录）",
-                        count
+                        "WAL replay decode failed, stopping at corrupted frame"
                     );
                     break;
                 }

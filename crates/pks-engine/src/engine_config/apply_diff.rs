@@ -393,7 +393,7 @@ impl PksDb {
         if !report.unwired_sections.is_empty() {
             tracing::warn!(
                 sections = %report.unwired_sections.join(", "),
-                "以下已变更配置段尚未接入运行时，本次修改不会生效（plan26 阶段 2 接线）"
+                "changed config sections not wired to runtime, this update has no effect (plan26 phase 2)"
             );
         }
         report

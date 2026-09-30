@@ -48,9 +48,9 @@ fn init_embed_manager(config: &PksConfig) -> AutoEmbedManager {
                         }
                         Err(e) => {
                             tracing::warn!(
-                                "初始化向量服务 {} 失败: {}, 使用 Dummy",
-                                embed_config.provider,
-                                e
+                                provider = %embed_config.provider,
+                                error = %e,
+                                "embed service init failed, using dummy"
                             );
                         }
                     }
@@ -61,8 +61,8 @@ fn init_embed_manager(config: &PksConfig) -> AutoEmbedManager {
 
     // 默认使用 Dummy
     tracing::info!(
-        "未配置向量服务，使用 DummyProvider (dim={})",
-        embed_config.dimension.max(256)
+        dimension = embed_config.dimension.max(256),
+        "no embed service configured, using DummyProvider"
     );
     AutoEmbedManager::new_dummy(embed_config.dimension.max(256))
 }

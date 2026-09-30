@@ -246,10 +246,10 @@ impl PaxBackend {
             }
         }
         if stale_skipped > 0 {
-            tracing::debug!(table = %table_name, stale_skipped, "rotate cleanup 跳过 scan 后被重写的 key（下轮 rotate 处理）");
+            tracing::debug!(table = %table_name, stale_skipped, "rotate cleanup skipped keys rewritten after scan (next rotate handles)");
         }
         if failed > 0 {
-            tracing::warn!(table = %table_name, failed, "rotate cleanup 部分失败（journal append 错误？）——残留 key 将被下轮 rotate 或 DROP 清理");
+            tracing::warn!(table = %table_name, failed, "rotate cleanup partially failed (journal append error?), leftover keys handled by next rotate or DROP");
         }
     }
     /// key 是否可安全删除（清理闸门）。

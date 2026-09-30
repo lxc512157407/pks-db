@@ -124,7 +124,7 @@ impl PaxBackend {
                     std::thread::sleep(interval);
 
                     let Some(backend) = weak.upgrade() else {
-                        tracing::debug!("PaxBackend 已释放，TTL 扫描线程退出");
+                        tracing::debug!("PaxBackend released, TTL scanner thread exiting");
                         return;
                     };
 
@@ -150,21 +150,21 @@ impl PaxBackend {
                                     table = %table,
                                     evictable = total,
                                     rotated,
-                                    "TTL 扫描触发 rotate 完成"
+                                    "TTL scan rotate completed"
                                 );
                                 // 记录淘汰事件（反馈学习率）
                                 // 暂无法精确判断 was_reaccessed，保守记 miss
                                 backend.hot_region.record_eviction(&table, false);
                             }
                             Err(e) => {
-                                tracing::warn!(table = %table, error = %e, "TTL 扫描 rotate 失败");
+                                tracing::warn!(table = %table, error = %e, "TTL scan rotate failed");
                             }
                         }
                     }
                 }
             });
         if let Err(e) = spawned {
-            tracing::error!(error = %e, "TTL scanner thread spawn 失败（内存/线程资源耗尽？），TTL 自动淘汰不可用");
+            tracing::error!(error = %e, "TTL scanner thread spawn failed (memory/thread exhaustion?), TTL eviction unavailable");
         }
     }
 
@@ -186,7 +186,7 @@ impl PaxBackend {
                 loop {
                     std::thread::sleep(interval);
                     let Some(storage_arc) = weak.upgrade() else {
-                        tracing::debug!("PaxBackend 已释放，Cold GC 线程退出");
+                        tracing::debug!("PaxBackend released, cold GC thread exiting");
                         return;
                     };
                     // downcast 失败说明 storage 不是 PaxBackend（调用方契约破坏），
@@ -194,7 +194,7 @@ impl PaxBackend {
                     let Some(pax_backend) = storage_arc.as_any().downcast_ref::<PaxBackend>()
                     else {
                         tracing::error!(
-                            "start_cold_gc: storage is not PaxBackend, cold GC 线程退出"
+                            "start_cold_gc: storage is not PaxBackend, cold GC thread exiting"
                         );
                         return;
                     };
@@ -210,7 +210,7 @@ impl PaxBackend {
                 }
             });
         if let Err(e) = spawned {
-            tracing::error!(error = %e, "Cold GC thread spawn 失败（内存/线程资源耗尽？），冷块 GC 不可用");
+            tracing::error!(error = %e, "cold GC thread spawn failed (memory/thread exhaustion?), cold block GC unavailable");
         }
     }
 

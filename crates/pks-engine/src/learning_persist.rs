@@ -25,11 +25,11 @@ fn write_json(path: &std::path::Path, value: &serde_json::Value) {
     let tmp = path.with_extension("json.tmp");
     // 原子换名：先写临时文件再 rename，半截写不污染旧快照（类别 2 物理兑现）。
     if let Err(e) = std::fs::write(&tmp, serde_json::to_vec(value).unwrap_or_default()) {
-        tracing::warn!(path = %path.display(), error = %e, "B42: 学习态写盘失败（保持旧快照）");
+        tracing::warn!(path = %path.display(), error = %e, "B42: learning state write failed, old snapshot kept");
         return;
     }
     if let Err(e) = std::fs::rename(&tmp, path) {
-        tracing::warn!(path = %path.display(), error = %e, "B42: 学习态原子换名失败");
+        tracing::warn!(path = %path.display(), error = %e, "B42: learning state atomic rename failed");
     }
 }
 
@@ -41,7 +41,7 @@ pub fn save_learning_state(persist_dir: &Option<std::path::PathBuf>, executor: &
     };
     let ldir = learning_dir(dir);
     if std::fs::create_dir_all(&ldir).is_err() {
-        tracing::warn!(dir = %ldir.display(), "B42: 学习态目录创建失败");
+        tracing::warn!(dir = %ldir.display(), "B42: learning state dir creation failed");
         return;
     }
 
@@ -72,14 +72,14 @@ pub fn save_learning_state(persist_dir: &Option<std::path::PathBuf>, executor: &
                     Ok(v) => {
                         map.insert(key.replace("::", "__"), v);
                     }
-                    Err(e) => tracing::warn!(key = %key, error = %e, "B42: 自学习快照序列化失败"),
+                    Err(e) => tracing::warn!(key = %key, error = %e, "B42: self-learning snapshot serialization failed"),
                 }
             }
             if !map.is_empty() {
                 write_json(&ldir.join("self_learning.json"), &serde_json::Value::Object(map));
             }
         } else {
-            tracing::warn!("B42: vector_stores 锁中毒，自学习快照跳过（不影响其余学习态落盘）");
+            tracing::warn!("B42: vector_stores lock poisoned, self-learning snapshot skipped (other learning state unaffected)");
         }
     }
 
@@ -132,10 +132,10 @@ pub fn load_learning_state(persist_dir: &Option<std::path::PathBuf>, executor: &
                     (Some(d), Some(b), Some(u)) => {
                         pks_fulltext::tokenizer::restore_tokenizer_state(&d, &b, &u);
                     }
-                    _ => tracing::warn!("B42: tokenizer.json 形态不符，分词器保持冷启动"),
+                    _ => tracing::warn!("B42: tokenizer.json malformed, tokenizer stays cold-start"),
                 }
             }
-            Err(e) => tracing::warn!(error = %e, "B42: tokenizer.json 解析失败，保持冷启动"),
+            Err(e) => tracing::warn!(error = %e, "B42: tokenizer.json parse failed, staying cold-start"),
         }
     }
 
@@ -151,12 +151,12 @@ pub fn load_learning_state(persist_dir: &Option<std::path::PathBuf>, executor: &
                         if let Some(store) = stores.get_mut(&key) {
                             store.lock().restore_self_learning(&snap);
                         } else {
-                            tracing::warn!(key = %key, "B42: 快照对应存储不存在，跳过恢复");
+                            tracing::warn!(key = %key, "B42: snapshot target store missing, restore skipped");
                         }
                     }
                 }
             }
-            Err(e) => tracing::warn!(error = %e, "B42: self_learning.json 解析失败，保持冷启动"),
+            Err(e) => tracing::warn!(error = %e, "B42: self_learning.json parse failed, staying cold-start"),
         }
     }
 

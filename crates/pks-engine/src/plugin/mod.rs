@@ -100,7 +100,7 @@ fn register_core_plugin_for_init(
 /// Plan34 破环#4：原为 PluginRegistry 私有方法，随装配逻辑移出契约 crate。
 fn register_core_plugin(registry: &PluginRegistry, plugin: std::sync::Arc<dyn Plugin>, name: &str) {
     if let Err(e) = registry.register(plugin) {
-        tracing::error!("核心插件 {} 注册失败: {:?}", name, e);
+        tracing::error!(plugin = %name, error = ?e, "core plugin registration failed");
     }
 }
 

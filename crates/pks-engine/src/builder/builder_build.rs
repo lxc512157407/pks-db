@@ -16,7 +16,7 @@ impl PksDbBuilder {
         {
             tracing::warn!(
                 engine = %self.engine,
-                "默认引擎未注册（PluginConfig 禁用），回退 bitcask"
+                "default engine not registered, falling back to bitcask"
             );
             self.engine = "bitcask".to_string();
         }
@@ -77,7 +77,7 @@ impl PksDbBuilder {
                     retention_cfg,
                 )
             } else {
-                tracing::info!("audit.enabled=false：审计表仅建 schema，不启动 writer（纯日志模式）");
+                tracing::info!("audit disabled: schema only, writer not started");
                 audit_manager.attach_storage_schema_only(
                     Arc::clone(&local_storage),
                     &tmp_entity_graph,
@@ -85,7 +85,7 @@ impl PksDbBuilder {
                 )
             };
             if let Err(e) = attach_result {
-                tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
+                tracing::warn!(error = %e, "audit table init failed, degrading to log-only");
             }
         }
         let audit_manager = Arc::new(audit_manager);

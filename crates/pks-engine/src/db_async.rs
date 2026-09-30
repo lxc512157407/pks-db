@@ -71,7 +71,7 @@ impl PksDb {
                             op = %op_str,
                             table = %table_str,
                             panic = %msg,
-                            "F12: 批量执行任务 panic，已转为错误响应并保留原始 idx"
+                            "F12: batch task panicked, converted to error response with original idx"
                         );
                         crate::protocol::DsqpResponse {
                             status: "error".into(),
@@ -124,7 +124,7 @@ impl PksDb {
             match res {
                 Ok(r) => indexed.push(r),
                 Err(e) => {
-                    tracing::error!(error = %e, "批量执行任务被运行时取消（panic 已上游捕获）");
+                    tracing::error!(error = %e, "batch task cancelled by runtime (panic already captured upstream)");
                     indexed.push((
                         expected,
                         crate::protocol::DsqpResponse {
