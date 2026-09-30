@@ -274,3 +274,45 @@ rls hook: batch unauthenticated request denied	rls 钩子：批量未认证请�
 RLS batch rejected: {0} (table={1}, key={2}, row {3}/{4}): {5}	RLS 批量拒绝：{0} (table={1}, key={2}, 第 {3}/{4} 行): {5}
 {0} (table={1}, key={2}, row {3}/{4}: existing row has no owner)	{0}（table={1}, key={2}, 第 {3}/{4} 行：存量行无归属）
 {0} (table={1}, key={2}, row {3}/{4})	{0}（table={1}, key={2}, 第 {3}/{4} 行）
+#
+# ── pks-executor ──
+security_policy JSON deserialization failed: {0}	security_policy JSON 反序列化失败: {0}
+security_policy intent_labels contains invalid label '{0}' (expected ^[a-z][a-z0-9_]*$)	security_policy intent_labels 含非法标签 '{0}'（需 ^[a-z][a-z0-9_]*$）
+intent_labels count {0} exceeds label_cap {1}	intent_labels 数量 {0} 超过 label_cap {1}
+intent_labels contains invalid label '{0}' (expected ^[a-z][a-z0-9_]*$)	intent_labels 含非法标签 '{0}'（需 ^[a-z][a-z0-9_]*$）
+get_intent_policy missing table	get_intent_policy 缺少 table
+set_intent_policy missing table	set_intent_policy 缺少 table
+set_intent_policy missing policy	set_intent_policy 缺少 policy
+add_intent_label missing table	add_intent_label 缺少 table
+add_intent_label label object requires label_id	add_intent_label 的 label 对象需含 label_id
+add_intent_label missing label	add_intent_label 缺少 label
+invalid label '{0}' (expected ^[a-z][a-z0-9_]*$)	非法标签 '{0}'（需 ^[a-z][a-z0-9_]*$）
+revoke_intent_label missing table	revoke_intent_label 缺少 table
+revoke_intent_label missing label_id	revoke_intent_label 缺少 label_id
+{0} missing path	{0} 缺少 path
+approval ticket deserialization failed (requires ticket_id/token/allowed_why/max_rows/subject): {0}	approval ticket 反序列化失败（需 ticket_id/token/allowed_why/max_rows/subject）: {0}
+audit retention: row_to_entry failed (key={0}); purge aborted this round (fail-closed, no data deleted)	audit retention: row_to_entry failed (key={0})，本轮 purge 中止（fail-closed，未删除任何数据）
+audit retention: WORM serialize failed (key={0}); purge aborted this round (fail-closed, no data deleted): {1}	audit retention: WORM serialize failed (key={0})，本轮 purge 中止（fail-closed，未删除任何数据）: {1}
+#
+# ── pks-auth ───────────────────────────────────────────────────
+identity attribute management is super-admin only (the delegation window is the trust root and cannot be self-attested)	身份属性管理仅超管可用（委派窗口是信任根，不能自证）
+agent_id/attr_key must not be empty	agent_id/attr_key 不得为空
+{0} value must be a Unix-seconds string (got {1})	{0} 值必须为 Unix 秒数字符串（实际 {1}）
+identity attribute management is super-admin only	身份属性管理仅超管可用
+identity link management is super-admin only (agents cannot self-attest ownership)	身份组映射管理仅超管可用（agent 不能自证归属）
+agent_id/user_id must not be empty	agent_id/user_id 不得为空
+identity mapping management is super-admin only (external identities are the trust root and cannot self-attest)	身份映射管理仅超管可用（外部身份信任根不能自证）
+proxy-specified {0} must be a string (type mismatch)	代写指定的 {0} 必须为字符串（实际类型不匹配）
+RBAC not enabled: only super-admin is allowed through (fail-closed placeholder)	RBAC 未启用：仅超管放行（fail-closed 占位）
+builtin roles cannot be created via WAL	不能通过 WAL 创建内置角色
+builtin role cannot be dropped: {0}	不能删除内置角色: {0}
+RLS enforced: no principal context, access denied (fail-closed)	RLS enforced：无 principal 上下文，拒绝访问（fail-closed）
+RLS denied: tenant column {0} value must be a string, type mismatch (value={1})	RLS 拒绝：tenant 列 {0} 的值必须为字符串，实际类型不匹配（value={1}）
+RLS denied: principal {0} (tenant={1}) attempted to access rows of tenant={2}	RLS 拒绝：主体 {0}（tenant={1}）试图访问 tenant={2} 的行
+timestamp outside tolerance window (ts={0}, now={1}, skew>={2})	时间戳超出容差窗口 (ts={0}, now={1}, skew>={2})
+replay detected: nonce already used ({0})	重放检测：nonce 已被使用 ({0})
+SM9 signature verification failed (id={0})	SM9 签名验证失败 (id={0})
+hex contains illegal character: {0}	hex 含非法字符: {0}
+Authorization header is not the SM9 scheme	Authorization 头不是 SM9 scheme
+node message timestamp outside window: timestamp={0}, now={1}, window={2}s	节点消息时间戳超出窗口：timestamp={0}，now={1}，窗口={2}s
+node message SM9 signature verification failed (ibe_id={0})	节点消息 SM9 验签失败 (ibe_id={0})

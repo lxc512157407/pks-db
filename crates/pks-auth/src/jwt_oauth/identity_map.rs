@@ -319,7 +319,10 @@ fn require_super_admin() -> pks_common::error::PksResult<()> {
     match crate::principal_context::current() {
         Some(p) if p.is_super_admin() => Ok(()),
         _ => Err(pks_common::error::PksError::PermissionDenied(
-            "身份映射管理仅超管可用（外部身份信任根不能自证）".into(),
+            pks_common::i18n::msg(
+                "identity mapping management is super-admin only (external identities are the trust root and cannot self-attest)",
+                &[],
+            ),
         )),
     }
 }

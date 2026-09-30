@@ -12,9 +12,12 @@ pub fn stamp_insert_row(
             row.insert(OWNER_FIELD.into(), Value::String(s.to_string()));
             return Ok(());
         }
-        return Err(pks_common::error::PksError::ValidationError(format!(
-            "代写指定的 {OWNER_FIELD} 必须为字符串（实际类型不匹配）"
-        )));
+        return Err(pks_common::error::PksError::ValidationError(
+            pks_common::i18n::msg(
+                "proxy-specified {0} must be a string (type mismatch)",
+                &[OWNER_FIELD],
+            ),
+        ));
     }
     row.insert(OWNER_FIELD.into(), Value::String(owner_value(p)));
     Ok(())

@@ -7,6 +7,25 @@
 > plan40 插件挂载点、plan41 测试武器库全谱系盘点、plan42 testhub 测试平台；另有分布式/流式/权限收官专项。
 > 提交明细：`git log v0.9.2..HEAD`
 
+### 国际化：i18n 方案 A 全量迁移（2026-09-30，docs/i18n-design.md §4.3 S2 落地）
+
+> 目标：源码英文原文模板 + zh_CN 翻译目录（编译期 include_str!）+ 错误码契约。
+> 基建于 558e715f 立范（pks-common::i18n + msg() 形态 + 缺行回退英文）；本条目
+> 汇总非测试错误点位 309 处（脚本正规提取，归一化后唯一模板 290）的分批迁移：
+
+- **pks-storage 48 处**（16d6f7ff）：PAX lazy/idx/stream/v4/v5/FSST/安全列存全族
+- **pks-crypto 64 处**（e8e8fd25）：SM2/SM4/SM9/CP-ABE 国密全族 + EC/KDF/RNG
+- **pks-distributed 44 处 + pks-engine 30 处 + obs 16 + bitcask 17 + config 11
+  + spatial 3 + protocol 1**（e824df9c）：grpc 转发/raft_log/2PC/分片边界/
+  钩子拒绝/内网守卫/密钥文件/env 校验等
+- **pks-executor + pks-auth**（本日收官提交）：admin/intent/audit 与 RBAC/RLS/
+  SM9 认证族
+- 附带修复：net_guard 括号结构（迁移脚本误伤后逐处人工复核）、根面
+  AddrParseError 类型推断断点、{n:?} 占位符格式与 substitute 契约不一致
+- 未含：测试断言迁移（428 文件中文断言改码/模板判据，独立批次）与 tracing
+  日志消息（低优先）；pks-common 11 处全在测试模块，源码迁移为 0
+- entity_persist.rs（同事 WIP）4 处点位本批跳过，待其入库后补
+
 ### 安全/稳定性：code review 修复批（2026-09-29 第二~三批，台账勘误与真实落码）
 
 > ⚠️ **台账勘误（codeview 2026-09-29 全仓复审发现）**：下方 2026-09-27 批中标注

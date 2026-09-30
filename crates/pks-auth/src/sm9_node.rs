@@ -106,9 +106,13 @@ impl SignedNodeMessage {
         // abs_diff 双向：|now - timestamp| > window 即拒绝，过去/未来都挡。
         let now = now_secs();
         if now.abs_diff(self.timestamp) > replay_window_secs {
-            return Err(PksError::PermissionDenied(format!(
-                "节点消息时间戳超出窗口：timestamp={}，now={}，窗口={}s",
-                self.timestamp, now, replay_window_secs
+            return Err(PksError::PermissionDenied(pks_common::i18n::msg(
+                "node message timestamp outside window: timestamp={0}, now={1}, window={2}s",
+                &[
+                    &self.timestamp.to_string(),
+                    &now.to_string(),
+                    &replay_window_secs.to_string(),
+                ],
             )));
         }
         // 2. 验签（nonce 去重见 verify_with_replay）
@@ -135,9 +139,13 @@ impl SignedNodeMessage {
         // 1. 时间戳窗口（与 verify 同判：abs_diff 双向挡过去/未来）
         let now = now_secs();
         if now.abs_diff(self.timestamp) > replay_window_secs {
-            return Err(PksError::PermissionDenied(format!(
-                "节点消息时间戳超出窗口：timestamp={}，now={}，窗口={}s",
-                self.timestamp, now, replay_window_secs
+            return Err(PksError::PermissionDenied(pks_common::i18n::msg(
+                "node message timestamp outside window: timestamp={0}, now={1}, window={2}s",
+                &[
+                    &self.timestamp.to_string(),
+                    &now.to_string(),
+                    &replay_window_secs.to_string(),
+                ],
             )));
         }
         // 2. 验签（失败即拒，nonce 不登记——伪造签名不烧 nonce）
@@ -159,9 +167,9 @@ impl SignedNodeMessage {
         );
         let ok = Sm9Signature::verify(master_public, self.from.ibe_id.as_bytes(), &message, &sig);
         if !ok {
-            return Err(PksError::PermissionDenied(format!(
-                "节点消息 SM9 验签失败 (ibe_id={})",
-                self.from.ibe_id
+            return Err(PksError::PermissionDenied(pks_common::i18n::msg(
+                "node message SM9 signature verification failed (ibe_id={0})",
+                &[&self.from.ibe_id],
             )));
         }
 

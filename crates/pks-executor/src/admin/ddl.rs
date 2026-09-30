@@ -148,25 +148,27 @@ pub(super) fn execute_create_table(
     if let Some(policy_val) = args.get("security_policy") {
         let policy: crate::intent_gate::IntentPolicy = serde_json::from_value(policy_val.clone())
             .map_err(|e| {
-            crate::error::PksError::ValidationError(format!(
-                "security_policy JSON 反序列化失败: {}",
-                e
+            crate::error::PksError::ValidationError(pks_common::i18n::msg(
+                "security_policy JSON deserialization failed: {0}",
+                &[&e.to_string()],
             ))
         })?;
         // 标签晋升防蠕变：校验标签格式 + 上限。
         for label in &policy.intent_labels {
             if !crate::protocol::is_valid_why_label(label) {
-                return Err(crate::error::PksError::ValidationError(format!(
-                    "security_policy intent_labels 含非法标签 '{}'（需 ^[a-z][a-z0-9_]*$）",
-                    label
+                return Err(crate::error::PksError::ValidationError(pks_common::i18n::msg(
+                    "security_policy intent_labels contains invalid label '{0}' (expected ^[a-z][a-z0-9_]*$)",
+                    &[&label.as_str()],
                 )));
             }
         }
         if policy.intent_labels.len() > policy.label_cap {
-            return Err(crate::error::PksError::ValidationError(format!(
-                "intent_labels 数量 {} 超过 label_cap {}",
-                policy.intent_labels.len(),
-                policy.label_cap
+            return Err(crate::error::PksError::ValidationError(pks_common::i18n::msg(
+                "intent_labels count {0} exceeds label_cap {1}",
+                &[
+                    &policy.intent_labels.len().to_string(),
+                    &policy.label_cap.to_string(),
+                ],
             )));
         }
         let store = crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));

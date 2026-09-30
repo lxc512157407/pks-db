@@ -291,7 +291,10 @@ impl DsqpExecutor {
                     .get("path")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| {
-                        crate::error::PksError::ValidationError(format!("{action} 缺少 path"))
+                        crate::error::PksError::ValidationError(pks_common::i18n::msg(
+                            "{0} missing path",
+                            &[action],
+                        ))
                     })?;
                 crate::protocol::validate::validate_backup_path(path)?;
                 let inner = DsqpRequest {
@@ -330,8 +333,9 @@ impl DsqpExecutor {
     fn admin_set_approval_ticket(&self, args: &Value) -> PksResult<DsqpResponse> {
         let t: crate::intent_gate::approval::ApprovalTicket = serde_json::from_value(args.clone())
             .map_err(|e| {
-                crate::error::PksError::ValidationError(format!(
-                    "approval ticket 反序列化失败（需 ticket_id/token/allowed_why/max_rows/subject）: {e}"
+                crate::error::PksError::ValidationError(pks_common::i18n::msg(
+                    "approval ticket deserialization failed (requires ticket_id/token/allowed_why/max_rows/subject): {0}",
+                    &[&e.to_string()],
                 ))
             })?;
         if t.ticket_id.is_empty() || t.token.is_empty() {

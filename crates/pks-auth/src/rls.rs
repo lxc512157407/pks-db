@@ -72,7 +72,10 @@ pub fn apply_rls_filters(
         // 🟠-18.102: 无 principal 上下文 → fail-closed（拒绝而非跳过 RLS）
         // 后台任务/内部调用如需访问 RLS 表，必须显式设置 system principal。
         return Err(pks_common::error::PksError::PermissionDenied(
-            "RLS enforced：无 principal 上下文，拒绝访问（fail-closed）".into(),
+            pks_common::i18n::msg(
+                "RLS enforced: no principal context, access denied (fail-closed)",
+                &[],
+            ),
         ));
     };
     let Some(my_tenant) = &principal.tenant_id else {
@@ -85,16 +88,18 @@ pub fn apply_rls_filters(
         // 做越权比对也不注入正确条件，存储层匹配异常/全扫可致隔离失效。
         // 现改为 fail-loud：拒绝非字符串 tenant 值。
         let existing_str = existing.as_str().ok_or_else(|| {
-            pks_common::error::PksError::PermissionDenied(format!(
-                "RLS 拒绝：tenant 列 {} 的值必须为字符串，实际类型不匹配（value={}）",
-                col, existing
+            pks_common::error::PksError::PermissionDenied(pks_common::i18n::msg(
+                "RLS denied: tenant column {0} value must be a string, type mismatch (value={1})",
+                &[col, &existing.to_string()],
             ))
         })?;
         if existing_str != my_tenant.as_str() {
-            return Err(pks_common::error::PksError::PermissionDenied(format!(
-                "RLS 拒绝：主体 {}（tenant={}）试图访问 tenant={} 的行",
-                principal.id, my_tenant, existing_str
-            )));
+            return Err(pks_common::error::PksError::PermissionDenied(
+                pks_common::i18n::msg(
+                    "RLS denied: principal {0} (tenant={1}) attempted to access rows of tenant={2}",
+                    &[&principal.id, &my_tenant.to_string(), existing_str],
+                ),
+            ));
         }
         // 值匹配 → 已有正确的 tenant 条件，无需重复注入
         return Ok(true);

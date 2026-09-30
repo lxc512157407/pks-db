@@ -24,7 +24,7 @@ pub fn parse_sm9_scheme(auth_header: &str) -> PksResult<String> {
     let lower = h.to_ascii_lowercase();
     if !lower.starts_with("sm9 ") {
         return Err(PksError::ValidationError(
-            "Authorization 头不是 SM9 scheme".into(),
+            pks_common::i18n::msg("Authorization header is not the SM9 scheme", &[]),
         ));
     }
     let rest = h[4..].trim_start(); // 跳过 "sm9 "

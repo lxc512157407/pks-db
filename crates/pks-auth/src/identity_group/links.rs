@@ -113,12 +113,15 @@ pub fn link_identity(
     let p = principal_context::current();
     if !p.as_ref().is_some_and(|p| p.is_super_admin()) {
         return Err(pks_common::error::PksError::PermissionDenied(
-            "身份组映射管理仅超管可用（agent 不能自证归属）".into(),
+            pks_common::i18n::msg(
+                "identity link management is super-admin only (agents cannot self-attest ownership)",
+                &[],
+            ),
         ));
     }
     if agent_id.is_empty() || user_id.is_empty() {
         return Err(pks_common::error::PksError::ValidationError(
-            "agent_id/user_id 不得为空".into(),
+            pks_common::i18n::msg("agent_id/user_id must not be empty", &[]),
         ));
     }
     ensure_identity_links_table(storage, entity_graph)?;
@@ -141,7 +144,10 @@ pub fn unlink_identity(
     let p = principal_context::current();
     if !p.as_ref().is_some_and(|p| p.is_super_admin()) {
         return Err(pks_common::error::PksError::PermissionDenied(
-            "身份组映射管理仅超管可用（agent 不能自证归属）".into(),
+            pks_common::i18n::msg(
+                "identity link management is super-admin only (agents cannot self-attest ownership)",
+                &[],
+            ),
         ));
     }
     registry.unlink(agent_id);

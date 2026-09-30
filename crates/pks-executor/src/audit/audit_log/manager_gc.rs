@@ -160,15 +160,15 @@ impl AuditLogManager {
         let mut worm_data = Vec::new();
         for row in &to_purge {
             let entry = row_to_entry(row.clone()).ok_or_else(|| {
-                crate::error::PksError::Internal(format!(
-                    "audit retention: row_to_entry failed (key={})，本轮 purge 中止（fail-closed，未删除任何数据）",
-                    row.key
+                crate::error::PksError::Internal(pks_common::i18n::msg(
+                    "audit retention: row_to_entry failed (key={0}); purge aborted this round (fail-closed, no data deleted)",
+                    &[&row.key.to_string()],
                 ))
             })?;
             let line = serde_json::to_string(&entry).map_err(|e| {
-                crate::error::PksError::Internal(format!(
-                    "audit retention: WORM serialize failed (key={})，本轮 purge 中止（fail-closed，未删除任何数据）: {e}",
-                    row.key
+                crate::error::PksError::Internal(pks_common::i18n::msg(
+                    "audit retention: WORM serialize failed (key={0}); purge aborted this round (fail-closed, no data deleted): {1}",
+                    &[&row.key.to_string(), &e.to_string()],
                 ))
             })?;
             worm_data.extend_from_slice(line.as_bytes());

@@ -64,7 +64,7 @@ impl RoleRegistry {
     pub fn create_role(&self, role: Role) -> PksResult<()> {
         if role.is_builtin {
             return Err(PksError::PermissionDenied(
-                "不能通过 WAL 创建内置角色".into(),
+                pks_common::i18n::msg("builtin roles cannot be created via WAL", &[]),
             ));
         }
         if let Ok(mut roles) = self.roles.write() {
@@ -80,10 +80,9 @@ impl RoleRegistry {
     /// 删除角色（保护内置角色；幂等：不存在则跳过）
     pub fn drop_role(&self, name: &str) -> PksResult<()> {
         if Role::builtin_roles().iter().any(|r| r.name == name) {
-            return Err(PksError::PermissionDenied(format!(
-                "不能删除内置角色: {}",
-                name
-            )));
+            return Err(PksError::PermissionDenied(
+                pks_common::i18n::msg("builtin role cannot be dropped: {0}", &[name]),
+            ));
         }
         if let Ok(mut roles) = self.roles.write()
             && roles.remove(name).is_none()

@@ -104,9 +104,13 @@ impl ReplayWindow {
     pub fn check_timestamp(&self, ts: u64) -> PksResult<()> {
         let now = now_secs();
         if now.abs_diff(ts) > self.max_skew_secs {
-            return Err(PksError::PermissionDenied(format!(
-                "时间戳超出容差窗口 (ts={ts}, now={now}, skew>={})",
-                self.max_skew_secs
+            return Err(PksError::PermissionDenied(pks_common::i18n::msg(
+                "timestamp outside tolerance window (ts={0}, now={1}, skew>={2})",
+                &[
+                    &ts.to_string(),
+                    &now.to_string(),
+                    &self.max_skew_secs.to_string(),
+                ],
             )));
         }
         Ok(())
@@ -122,8 +126,9 @@ impl ReplayWindow {
             }
         };
         if seen.contains_key(nonce) {
-            return Err(PksError::PermissionDenied(format!(
-                "重放检测：nonce 已被使用 ({nonce})"
+            return Err(PksError::PermissionDenied(pks_common::i18n::msg(
+                "replay detected: nonce already used ({0})",
+                &[nonce],
             )));
         }
         // 🟠-2 修复（内存膨胀）：低频持续发送不同 nonce 时，旧实现仅靠
@@ -214,8 +219,9 @@ impl Sm9Authenticator {
         //    抢先占位，令随后同 nonce 的合法消息被误拒（烧 nonce DoS）。
         let ok = Sm9Signature::verify(&self.master_public, id.as_bytes(), canonical_req, sig);
         if !ok {
-            return Err(PksError::PermissionDenied(format!(
-                "SM9 签名验证失败 (id={id})"
+            return Err(PksError::PermissionDenied(pks_common::i18n::msg(
+                "SM9 signature verification failed (id={0})",
+                &[id],
             )));
         }
         // 3. nonce 防重放（验签通过后登记）
@@ -310,9 +316,9 @@ fn hex_nibble(c: u8) -> PksResult<u8> {
         b'0'..=b'9' => Ok(c - b'0'),
         b'a'..=b'f' => Ok(c - b'a' + 10),
         b'A'..=b'F' => Ok(c - b'A' + 10),
-        _ => Err(PksError::ValidationError(format!(
-            "hex 含非法字符: {:?}",
-            c as char
+        _ => Err(PksError::ValidationError(pks_common::i18n::msg(
+            "hex contains illegal character: {0}",
+            &[&format!("{:?}", c as char)],
         ))),
     }
 }

@@ -95,7 +95,7 @@ impl Authorizer for DenyAllAuthorizer {
             return Ok(AuthzDecision::Allow);
         }
         Err(PksError::PermissionDenied(
-            "RBAC 未启用：仅超管放行（fail-closed 占位）".into(),
+            pks_common::i18n::msg("RBAC not enabled: only super-admin is allowed through (fail-closed placeholder)", &[]),
         ))
     }
 }

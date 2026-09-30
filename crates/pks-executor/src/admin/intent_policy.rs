@@ -10,7 +10,10 @@ pub(super) fn execute_get_intent_policy(
     args: &Value,
 ) -> PksResult<DsqpResponse> {
     let table = args.get("table").and_then(|v| v.as_str()).ok_or_else(|| {
-        crate::error::PksError::ValidationError("get_intent_policy 缺少 table".into())
+        crate::error::PksError::ValidationError(pks_common::i18n::msg(
+            "get_intent_policy missing table",
+            &[],
+        ))
     })?;
     let store = crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
     let policy = store.get(table)?;
@@ -33,29 +36,40 @@ pub(super) fn execute_set_intent_policy(
     args: &Value,
 ) -> PksResult<DsqpResponse> {
     let table = args.get("table").and_then(|v| v.as_str()).ok_or_else(|| {
-        crate::error::PksError::ValidationError("set_intent_policy 缺少 table".into())
+        crate::error::PksError::ValidationError(pks_common::i18n::msg(
+            "set_intent_policy missing table",
+            &[],
+        ))
     })?;
     let policy_val = args.get("policy").ok_or_else(|| {
-        crate::error::PksError::ValidationError("set_intent_policy 缺少 policy".into())
+        crate::error::PksError::ValidationError(pks_common::i18n::msg(
+            "set_intent_policy missing policy",
+            &[],
+        ))
     })?;
     let mut policy: crate::intent_gate::IntentPolicy = serde_json::from_value(policy_val.clone())
         .map_err(|e| {
-        crate::error::PksError::ValidationError(format!("security_policy JSON 反序列化失败: {}", e))
+        crate::error::PksError::ValidationError(pks_common::i18n::msg(
+            "security_policy JSON deserialization failed: {0}",
+            &[&e.to_string()],
+        ))
     })?;
     // 标签晋升防蠕变：格式 + 上限校验。
     for label in &policy.intent_labels {
         if !crate::protocol::is_valid_why_label(label) {
-            return Err(crate::error::PksError::ValidationError(format!(
-                "intent_labels 含非法标签 '{}'（需 ^[a-z][a-z0-9_]*$）",
-                label
+            return Err(crate::error::PksError::ValidationError(pks_common::i18n::msg(
+                "intent_labels contains invalid label '{0}' (expected ^[a-z][a-z0-9_]*$)",
+                &[&label.as_str()],
             )));
         }
     }
     if policy.intent_labels.len() > policy.label_cap {
-        return Err(crate::error::PksError::ValidationError(format!(
-            "intent_labels 数量 {} 超过 label_cap {}",
-            policy.intent_labels.len(),
-            policy.label_cap
+        return Err(crate::error::PksError::ValidationError(pks_common::i18n::msg(
+            "intent_labels count {0} exceeds label_cap {1}",
+            &[
+                &policy.intent_labels.len().to_string(),
+                &policy.label_cap.to_string(),
+            ],
         )));
     }
     // 标签到期时间默认值：未设 TTL 时补 7 天（防蠕变）。
@@ -93,7 +107,10 @@ pub(super) fn execute_add_intent_label(
     args: &Value,
 ) -> PksResult<DsqpResponse> {
     let table = args.get("table").and_then(|v| v.as_str()).ok_or_else(|| {
-        crate::error::PksError::ValidationError("add_intent_label 缺少 table".into())
+        crate::error::PksError::ValidationError(pks_common::i18n::msg(
+            "add_intent_label missing table",
+            &[],
+        ))
     })?;
     // spec §2.10：label 双形态——字符串或 {label_id, description} 对象
     let label = match args.get("label") {
@@ -103,21 +120,23 @@ pub(super) fn execute_add_intent_label(
             .and_then(|v| v.as_str())
             .map(String::from)
             .ok_or_else(|| {
-                crate::error::PksError::ValidationError(
-                    "add_intent_label 的 label 对象需含 label_id".into(),
-                )
+                crate::error::PksError::ValidationError(pks_common::i18n::msg(
+                    "add_intent_label label object requires label_id",
+                    &[],
+                ))
             })?,
         _ => {
-            return Err(crate::error::PksError::ValidationError(
-                "add_intent_label 缺少 label".into(),
-            ));
+            return Err(crate::error::PksError::ValidationError(pks_common::i18n::msg(
+                "add_intent_label missing label",
+                &[],
+            )));
         }
     };
     let label = &label;
     if !crate::protocol::is_valid_why_label(label) {
-        return Err(crate::error::PksError::ValidationError(format!(
-            "非法标签 '{}'（需 ^[a-z][a-z0-9_]*$）",
-            label
+        return Err(crate::error::PksError::ValidationError(pks_common::i18n::msg(
+            "invalid label '{0}' (expected ^[a-z][a-z0-9_]*$)",
+            &[&label.as_str()],
         )));
     }
     let ttl_secs = args
@@ -173,7 +192,10 @@ pub(super) fn execute_revoke_intent_label(
     args: &Value,
 ) -> PksResult<DsqpResponse> {
     let table = args.get("table").and_then(|v| v.as_str()).ok_or_else(|| {
-        crate::error::PksError::ValidationError("revoke_intent_label 缺少 table".into())
+        crate::error::PksError::ValidationError(pks_common::i18n::msg(
+            "revoke_intent_label missing table",
+            &[],
+        ))
     })?;
     // spec §2.10：label_id 形态（{"label_id":"bulk_migration"}）；label 为兼容
     let label = match args.get("label_id").and_then(|v| v.as_str()) {
@@ -183,7 +205,10 @@ pub(super) fn execute_revoke_intent_label(
             .and_then(|v| v.as_str())
             .map(String::from)
             .ok_or_else(|| {
-                crate::error::PksError::ValidationError("revoke_intent_label 缺少 label_id".into())
+                crate::error::PksError::ValidationError(pks_common::i18n::msg(
+                    "revoke_intent_label missing label_id",
+                    &[],
+                ))
             })?,
     };
 
