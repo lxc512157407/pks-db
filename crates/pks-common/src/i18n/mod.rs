@@ -103,14 +103,45 @@ fn catalog() -> &'static HashMap<&'static str, &'static str> {
 }
 
 /// 把 `{0}..{n}` 占位符按序替换为参数。
+///
+/// 单遍扫描（2026-09-30 优化）：原实现逐参数 `String::replace`，有双重代价——
+/// ①N 个参数 = N 次全串扫描 + N 次重建（每次 `out = out.replace(...)` 都
+/// 重新分配）；②**二次替换隐患**：参数文本里若含 `{1}` 这类字面量，会被
+/// 后续轮次的 replace 再次吞掉（如 `msg("{0} {1}", &["{1}", "x"])` 旧实现
+/// 输出 "x x" 而非 "{1} x"）。单遍法一次扫描、参数内容原样拷贝永不重扫，
+/// 两个问题同时消除。
+///
+/// 边界语义（与守卫 `catalog_hygiene_guard` 的契约一致）：
+/// - `{n}` 越界（n ≥ args.len()）或非数字（`{name}`/`{1:?}`）→ 按原样保留
+/// - `{` 无配对 `}` → 原样保留
 fn substitute(template: &str, args: &[&str]) -> String {
     if args.is_empty() {
         return template.to_string();
     }
-    let mut out = template.to_string();
-    for (i, a) in args.iter().enumerate() {
-        out = out.replace(&format!("{{{i}}}"), a);
+    let mut out = String::with_capacity(template.len() + args.iter().map(|a| a.len()).sum::<usize>());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        // 累积 `{` 之前的字面量
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        match after_open.find('}') {
+            Some(close) => {
+                let index = &after_open[..close];
+                match index.parse::<usize>().ok().filter(|&i| i < args.len()) {
+                    Some(i) => out.push_str(args[i]),
+                    // 非法占位符形态 / 索引越界：原样保留 `{...}` 段
+                    None => out.push_str(&rest[open..open + close + 2]),
+                }
+                rest = &after_open[close + 1..];
+            }
+            // 未闭合 `{`：剩余整体按字面量保留
+            None => {
+                out.push_str(&rest[open..]);
+                return out;
+            }
+        }
     }
+    out.push_str(rest);
     out
 }
 
@@ -188,6 +219,46 @@ mod tests {
         assert_eq!(Locale::from_str("zh_CN"), Some(Locale::ZhCn));
         assert_eq!(Locale::from_str("en-US"), Some(Locale::En));
         assert_eq!(Locale::from_str("fr"), None);
+    }
+
+    // ── substitute 边界语义（单遍扫描实现契约）──────────────────
+
+    #[test]
+    fn substitute_arg_containing_placeholder_not_resubstituted() {
+        // 旧逐参 replace 实现会输出 "x x"（参数文本被后续轮二次吞掉）；
+        // 单遍扫描必须原样保留参数内容。
+        assert_eq!(substitute("{0} {1}", &["{1}", "x"]), "{1} x");
+    }
+
+    #[test]
+    fn substitute_out_of_range_index_kept_verbatim() {
+        assert_eq!(substitute("{0} and {5}", &["a"]), "a and {5}");
+    }
+
+    #[test]
+    fn substitute_non_numeric_placeholder_kept_verbatim() {
+        // 守卫禁止这些形态进目录，但 fallback 路径（未登记模板）仍可能到达。
+        // `{0:?}` 是整体非法形态（parse 不出索引）→ 整段原样保留，
+        // 不拆成 "{0}" + "{:?}" 逐段解释（那是旧 replace 实现的语义）。
+        assert_eq!(substitute("{name} {0:?}", &["v"]), "{name} {0:?}");
+        assert_eq!(substitute("{0} then {bad}", &["v"]), "v then {bad}");
+    }
+
+    #[test]
+    fn substitute_unclosed_brace_kept_verbatim() {
+        assert_eq!(substitute("a {0} b {", &["X"]), "a X b {");
+        assert_eq!(substitute("{0} {", &["X"]), "X {");
+    }
+
+    #[test]
+    fn substitute_repeated_index() {
+        assert_eq!(substitute("{0}/{0}", &["r"]), "r/r");
+    }
+
+    #[test]
+    fn substitute_empty_template_and_no_args() {
+        assert_eq!(substitute("", &[]), "");
+        assert_eq!(substitute("plain text", &[]), "plain text");
     }
 
     /// 目录卫生守卫（设计文档 §5"目录漂移需 CI 检查"的落地）。
