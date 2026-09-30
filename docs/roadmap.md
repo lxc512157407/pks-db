@@ -1404,8 +1404,32 @@ Phase 2: 图谱增强检索
 | **多模态（图片/音频向量）** | 文本占 90%+ AI 应用场景；图片/音频是利基需求 | pks-rust 的 media.rs 已有图片预处理；向量类型扩展留到 v4.x |
 | **RAG 评估框架** | Galileo/Braintrust 等独立工具已成熟；评估是应用层关注点 | 生态集成: 提供 Python SDK 的评估数据导出接口 |
 | **DiskANN** | 十亿级是极端场景；嵌入式数据库先解决持久化 | v3.3 先做 HNSW 持久化；DiskANN 留到 v4.x 大规模扩展 |
-| **ALTER TABLE（列删减/类型变更）** | DROP COLUMN、列类型变更需重写全部 block（PAX 列存列在 block 内紧凑排列），属引擎级工程，未实现。**轻量子集已实现**（Plan52）：RENAME TABLE / RENAME COLUMN / ADD COLUMN 走 PaxTable 元数据路径（尾追加列，旧行按 V3 短行语义补 Null，零块重写），SQL 路径经 pks-datafusion router（`sql-compat` feature，`router/alter_table_tests` 8/8）；DSQP 路径经 Admin action `alter_add_column` / `alter_rename_column` / `alter_rename_table`（2026-09-29 补齐，executor 侧与引擎 Plan52 同语义，`admin_cov_tests` 覆盖）。CREATE/DROP TABLE 已支持，类型 DDL（Date/Decimal/Enum 等）已通过 Plan 1 字段映射接通 | 加列/改名/表改名：SQL `ALTER TABLE ... ADD/RENAME COLUMN`（router 路径）或 DSQP Admin alter 三动作；删列/类型变更：**建新表→导入→删旧表**。DSQP 侧建表走 Admin action `create_table`（经 `POST /dsqp`，非独立 /schema 路由），删表走 DSQP `drop_table` 操作或 SQL `DROP TABLE`。注意：sql_compat 兼容翻译层对 ALTER TABLE 仍整体拒绝，其"内核无列级 ALTER 能力"错误消息自 Plan52 起已过时（待修，见 ALTER 行为一致性） |
+| **ALTER TABLE（列删减/类型变更）** | DROP COLUMN、列类型变更需重写全部 block（PAX 列存列在 block 内紧凑排列），属引擎级工程，未实现（Plan53）。**轻量子集已实现并持续补齐**：Plan52 的 RENAME TABLE / RENAME COLUMN / ADD COLUMN 走 PaxTable 元数据路径（零块重写）；2026-09-29 进一步补齐 ALTER COLUMN `SET NOT NULL` / `DROP NOT NULL` / `SET DEFAULT` / `DROP DEFAULT` 元数据操作（仅改 EntityDef，PaxBackend entity_graph 为共享 Arc 无需块重写）。SQL 路径经 pks-datafusion router；DSQP 路径经 Admin action（executor 侧与引擎同语义，`admin_cov_tests` 覆盖）。CREATE/DROP TABLE 已支持，类型 DDL（Date/Decimal/Enum 等）已通过 Plan 1 字段映射接通 | 轻量演进：SQL `ALTER TABLE ... ADD/RENAME COLUMN` 或 DSQP Admin alter 三动作 + 2026-09-29 的 SET/DROP NOT NULL/DEFAULT；删列/类型变更：**建新表→导入→删旧表**（`swap_to_local`）。sql_compat 兼容翻译层（pgwire 路径）对 ALTER 仍整体拒绝并指引走 router 路径（其"内核无列级 ALTER 能力"消息自 Plan52 起已过时，2026-09-29 已校正文案）。详见下方「SQL 兼容性现状」 |
 | **外部 DB binlog CDC** | PKS-DB 定位是 AI Agent **主存储**（非外部 DB 从库/缓存）。实时 binlog 复制与主存储定位冲突 | 外部数据走**导入/本地化**路径（`swap_to_local`）；集群内部变更广播由内核 CDC（`ObserverSystem` + `CdcStream` + `CdcHook after_wal`）覆盖，已满足产品需求 |
+
+### SQL 兼容性现状（2026-09-29 审计结论）
+
+对比传统 SQL（MySQL/PostgreSQL 方言），HTTP `/sql` 主面经 `pks-datafusion` router（DSQP + DataFusion 双路径）已对齐**读面与大部分写/元数据面**；`sql-compat` 插件（pgwire 路径）面较窄（仅 SELECT + 简单 DML + CREATE/DROP TABLE）。审计发现的缺口按「本期补齐 / 此前已具备 / 引擎级待规划」三类处置：
+
+**本期已补齐（2026-09-29）：**
+- **建表约束诚实化**：UNIQUE / CHECK / FOREIGN KEY / REFERENCES 此前被解析后**静默忽略**（用户以为有约束、实际无 enforcement，属正确性陷阱）。现改为显式拒绝并给出可操作指引（router `route.rs` 列级+表级约束 + sql-compat `ddl.rs`）。CHECK/UNIQUE/FK 的 enforcement 列为后续（需索引/扫描基础设施）。
+- **ALTER 元数据级操作**：新增 `ALTER TABLE ... ALTER COLUMN col SET NOT NULL | DROP NOT NULL | SET DEFAULT <字面量> | DROP DEFAULT`，仅改 `EntityDef` 元数据（PaxBackend 的 entity_graph 是注入共享 Arc，无需 PAX 块重写）。引擎 `AlterOp` 新增 4 变体 + router 解析 + 持久化 + 审计（`pks-engine/src/alter.rs`）。
+- **多语句（`;` 分隔）拆分执行**：`execute()` 对 `parse_sql` 返回多条语句逐条执行（末条结果返回），每条走完整缓存/失效逻辑；实现上不复用 `execute` 递归（规避 async fn 递归须 Box::pin 的编译错误），改为逐条直接走 `route`。
+- **GRANT / REVOKE 诚实化**：SQL 层不做授权语句，显式报错指引走 DSQP admin API（RBAC 通道）。
+- **CREATE VIEW 持久化（审计缺口 #10）**：视图定义（`CREATE VIEW` 全文）落 persist 根的 `views.json`（避开 PaxBackend 对 `schemas/*.json` 的 EntityDef 扫描），`PksDb.views` 注册表 + `create_view`/`drop_view` 方法 + `load_views` 恢复；`PksSessionContext::ensure_views_registered` 在会话**首次 `route`** 时据 `views` 重注册进 DF catalog，使其**跨重启可见可查**。CREATE OR REPLACE / OR ALTER 先删后建、IF NOT EXISTS 幂等、DROP VIEW 摘除 catalog 注册并删除持久化定义。引擎侧 `pks-engine`（lib/construct/persist/ddl）+ router 拦截 `Statement::CreateView` / `Statement::Drop { object_type: View }` 协同完成。
+- **约束诚实化补丁（sqlparser 0.62 适配）**：补齐 `PRIMARY KEY USING INDEX` / `UNIQUE USING INDEX` 两张 PostgreSQL 专有表级约束变体（显式拒绝，避免静默忽略 PK/UNIQUE 的正确性陷阱）；并修复多语句拆分的 async 递归编译错误。注：编译实际对齐 **sqlparser 0.62.0**（Cargo.lock 解析），审计时按 0.45 读取 AST 的结论已据此校正——例如 `DROP VIEW` 在 0.62 归并为 `Statement::Drop { object_type: ObjectType::View }`，已按此形态接线。
+
+**此前已实现（审计时一度误判为缺口，已确认）：**
+- `UPDATE ... SET col = col + 1` / `SET a = b` / `SET x = 7*6` 等非字面量赋值：provider `update_impl` 已通过 `eval_expr_with_row` 支持表达式逐行求值（含列引用/算术/比较；子查询等不支持时逐行报错而非静默跳过）。
+
+**引擎级 / 待规划（非本期，附推荐替代路径）：**
+- **CREATE INDEX / DROP INDEX（二级索引引擎）**：无二级索引基础设施，DF 仅能规划逻辑计划、执行报 NotImplemented。→ 走全表扫描 + 应用层索引，或等二级索引引擎（路线图未排期）。
+- **ALTER DROP COLUMN / CHANGE / MODIFY COLUMN（列删减/类型变更，Plan53）**：需 PAX 块重写。→ **建新表 → 导入 → 删旧表**（`swap_to_local`）；DSQP Admin 已开放 ADD/RENAME COLUMN/DEFAULT 等轻量动作。
+- **MERGE INTO / ON CONFLICT DO UPDATE / ON DUPLICATE KEY UPDATE**：DF 可规划 MERGE 但 provider 无 `merge_insert`。→ `INSERT OR REPLACE`（按 PK upsert）当前可用；MERGE 列为待规划。
+- **SAVEPOINT / 嵌套事务、DECLARE CURSOR / FETCH、多语句事务块（BEGIN 内含多条）**：跨请求事务（BEGIN/COMMIT/ROLLBACK）已支持，细粒度 SAVEPOINT/游标未实现。
+- **存储过程 / 函数 / 触发器 / 事件 / SEQUENCE**：可编程性整块缺失，路线图未排期。
+
+> 原则：所有「未实现」项均**显式报错**而非静默失败（自 2026-09-29 起杜绝静默忽略）；引擎级项给出可追溯的替代路径，不假装支持。
 
 ### AI 原生能力版本总览
 

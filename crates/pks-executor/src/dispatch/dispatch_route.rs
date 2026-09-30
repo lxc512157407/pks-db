@@ -23,6 +23,10 @@ impl DsqpExecutor {
             DsqpOperation::Begin => self.execute_begin(req)?,
             DsqpOperation::Commit => self.execute_commit(req)?,
             DsqpOperation::Rollback => self.execute_rollback(req)?,
+            // B-8：子事务保存点
+            DsqpOperation::Savepoint => self.execute_savepoint(req)?,
+            DsqpOperation::RollbackToSavepoint => self.execute_rollback_to_savepoint(req)?,
+            DsqpOperation::ReleaseSavepoint => self.execute_release_savepoint(req)?,
             DsqpOperation::Saga => self.execute_saga(req)?,
             DsqpOperation::Pipeline => self.execute_pipeline(req)?,
 

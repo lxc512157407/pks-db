@@ -124,7 +124,7 @@ impl super::PksDb {
         let json = match std::fs::read_to_string(&path) {
             Ok(j) => j,
             Err(e) => {
-                tracing::warn!(error = %e, "读取 sequences.json 失败，跳过序列恢复");
+                tracing::warn!(error = %e, "sequences.json read failed, sequence restore skipped");
                 return;
             }
         };
@@ -134,7 +134,7 @@ impl super::PksDb {
                     self.sequences.insert(k, v);
                 }
             }
-            Err(e) => tracing::warn!(error = %e, "解析 sequences.json 失败，跳过序列恢复"),
+            Err(e) => tracing::warn!(error = %e, "sequences.json parse failed, sequence restore skipped"),
         }
     }
 }

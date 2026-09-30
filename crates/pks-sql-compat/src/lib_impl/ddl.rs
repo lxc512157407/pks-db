@@ -191,7 +191,7 @@ impl SqlCompatPlugin {
                     success: false,
                     rows: vec![],
                     message: Some(
-                        "ALTER TABLE not yet supported by the sql-compat translation layer; the kernel itself supports ADD/RENAME COLUMN and RENAME TABLE via the router SQL path (Plan52) — use that path, or rebuild the table for column drop/type change".into(),
+                        "ALTER TABLE is not handled by the sql-compat translation layer (pgwire path); use the HTTP /sql router path instead. The kernel supports: RENAME TABLE, RENAME COLUMN, ADD COLUMN, and metadata-only ALTER COLUMN ... SET/DROP NOT NULL and SET/DROP DEFAULT. DROP COLUMN / type change remain engine-level (Plan53) — use the rebuild-table workflow (create new table → import → drop old) or the DSQP admin API.".into(),
                     ),
                     execution_time_us: Some(execution_time),
                 }
@@ -259,7 +259,23 @@ impl SqlCompatPlugin {
                                     nullable = false;
                                 }
                             }
-                            _ => {} // 其余约束（UNIQUE/CHECK/REFERENCES）暂忽略
+                            // 约束诚实化（2026-09-29，填补审计缺口 #1）：列级 UNIQUE /
+                            // CHECK / FOREIGN KEY 此前被 `_ => {}` 静默忽略——用户以为
+                            // 约束生效实际从不 enforcement。现显式拒绝并给出可操作指引。
+                            ColumnOption::Unique { .. }
+                            | ColumnOption::Check(_)
+                            | ColumnOption::ForeignKey { .. } => {
+                                return SqlResponse {
+                                    success: false,
+                                    rows: vec![],
+                                    message: Some(format!(
+                                        "column '{}' declares UNIQUE / CHECK / FOREIGN KEY: PKS-DB does not yet enforce these constraints. Drop the constraint, or enforce it at the application layer / via the DSQP admin API",
+                                        col.name
+                                    )),
+                                    execution_time_us: Some(execution_time),
+                                };
+                            }
+                            _ => {} // 其余选项（CharacterSet/Comment/OnUpdate 等）暂忽略
                         }
                     }
                     if primary_key {

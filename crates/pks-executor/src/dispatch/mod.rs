@@ -54,7 +54,7 @@ fn dsqp_to_wal_op(op: &DsqpOperation) -> crate::storage::wal::WalOpType {
 /// + 写 dedup 索引，写面入闸）、AltIndexBuild（建索引）、CamalTune（调优
 /// 状态写入）。守卫测试 `dispatch_gate_classification` 强制每个变体显式
 /// 分类，新增操作漏登记 = 编译期测试红。
-fn is_write_op(op: &DsqpOperation) -> bool {
+pub(crate) fn is_write_op(op: &DsqpOperation) -> bool {
     matches!(
         op,
         DsqpOperation::Insert
@@ -174,6 +174,9 @@ mod gate_classification_tests {
         DsqpOperation::Begin,
         DsqpOperation::Commit,
         DsqpOperation::Rollback,
+        DsqpOperation::Savepoint,
+        DsqpOperation::RollbackToSavepoint,
+        DsqpOperation::ReleaseSavepoint,
         DsqpOperation::Saga,
         DsqpOperation::Metrics,
         DsqpOperation::CamalStatus,

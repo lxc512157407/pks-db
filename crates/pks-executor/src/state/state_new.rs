@@ -138,6 +138,7 @@ impl DsqpExecutor {
             gsi: parking_lot::RwLock::new(
                 crate::storage::secondary_index::GlobalSecondaryIndex::new(),
             ),
+            sql_indexes: crate::sql_index::SqlIndexStore::new(),
             observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
             adaptive_router: {
                 #[cfg(feature = "learned-index")]
@@ -222,6 +223,7 @@ impl DsqpExecutor {
             txn_write_guards: parking_lot::Mutex::new(HashMap::new()),
             held_write_tables: RwLock::new(HashMap::new()),
             txn_workspace: parking_lot::Mutex::new(HashMap::new()),
+            txn_savepoints: parking_lot::Mutex::new(HashMap::new()),
             cdc_manager: {
                 #[cfg(feature = "distributed")]
                 {

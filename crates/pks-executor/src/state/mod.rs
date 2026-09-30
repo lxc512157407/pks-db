@@ -179,6 +179,11 @@ pub struct DsqpExecutor {
     pub(crate) cache_manager: Arc<crate::cache::CacheManager>,
     /// B81: 实例级全局二级索引（替代全局 GSI）
     pub(crate) gsi: parking_lot::RwLock<crate::storage::secondary_index::GlobalSecondaryIndex>,
+    /// #3 索引 MVP：SQL `CREATE INDEX` 的惰性内存哈希索引（实例级隔离）。
+    ///
+    /// 元数据权威存储于 `EntityDef.indexes`（随 schema 持久化）；此处仅持构建后的
+    /// 内存倒排表，写即失效、惰性重建，保证查询走索引点查且正确性不降级。
+    pub(crate) sql_indexes: crate::sql_index::SqlIndexStore,
     /// B126: 实例级观察者系统（替代全局 observer statics）
     pub observers: Arc<crate::storage::observer::ObserverSystem>,
     /// Phase 4: CDC 变更数据捕获管理器（None = 未启用 CDC）
@@ -318,6 +323,15 @@ pub struct DsqpExecutor {
     /// 自动提交（无 txn_id）不走工作集，直接读写存储（行为不变）。
     pub(crate) txn_workspace:
         parking_lot::Mutex<HashMap<String, crate::write_buffer::TxnWorkspace>>,
+    /// B-8：事务保存点栈（子事务）。txn_id → 栈顶在后的保存点列表。
+    ///
+    /// 每个保存点是一份**内存工作集**（`TxnWorkspace`）的克隆快照——保存点
+    /// 只回滚"未提交写缓冲"，不碰存储层事务（`storage.begin` 由外层
+    /// BEGIN/COMMIT/ROLLBACK 掌管）。`ROLLBACK TO SAVEPOINT` 把工作集恢复为该
+    /// 快照；`RELEASE SAVEPOINT` 弹栈（连同其后所有保存点一并销毁，符合 PG
+    /// 嵌套语义）。栈空 / 事务未激活 → 操作被清晰拒绝（fail-closed）。
+    pub(crate) txn_savepoints:
+        parking_lot::Mutex<HashMap<String, Vec<crate::transaction::Savepoint>>>,
     /// 🟡-2 修复：per-table 自增 ID 计数器（替代全局 `static AUTO_ID`）。
     ///
     /// **背景**：原全局 `AUTO_ID: AtomicU64` 让所有表共享一个计数器空间，

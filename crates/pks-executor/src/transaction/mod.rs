@@ -22,9 +22,12 @@ mod txn_lifecycle;
 mod txn_workspace;
 // 写持久化与索引重建
 mod txn_persist;
+// B-8：子事务保存点（SAVEPOINT / ROLLBACK TO / RELEASE）
+mod txn_savepoint;
 
 pub(crate) use txn_lifecycle::*;
 pub(crate) use txn_persist::*;
+pub(crate) use txn_savepoint::*;
 pub(crate) use txn_workspace::*;
 
 #[cfg(test)]

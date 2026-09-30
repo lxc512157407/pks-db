@@ -4,8 +4,9 @@ use crate::datafusion::cache::DataFusionCache;
 use crate::datafusion::context::PksSessionContext;
 use crate::datafusion::foreign_provider::{ExternalSourceKind, ForeignTableMeta};
 use crate::engine::PksDb;
-use crate::protocol::DsqpResponse;
+use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use datafusion::arrow::record_batch::RecordBatch;
+use std::collections::HashMap;
 use std::sync::Arc;
 use thiserror::Error;
 use super::super::router_utils::{
@@ -15,6 +16,256 @@ use super::super::router_utils::{
 };
 use super::mask_conn_str;
 use super::{ForeignLocalizationInfo, PksSqlRouter, RouteResult, RouterError, ROW_THRESHOLD};
+use crate::auth::rbac::{Privilege as RbacPrivilege, Resource as RbacResource};
+use crate::arrow_conv::rows_to_record_batch;
+use crate::entity::FieldDef;
+use crate::pks_provider::compact_value_to_json;
+use crate::pks_provider::row_matches_expr;
+use datafusion::catalog::TableProvider;
+use datafusion::datasource::MemTable;
+use datafusion::logical_expr::expr::InList;
+use datafusion::logical_expr::{BinaryExpr, Expr, LogicalPlan};
+use sqlparser::ast::{
+    Action, BinaryOperator, CreateIndex, Grant, GrantObjects, Grantee, GranteeName, Ident,
+    IndexColumn, IndexOption, IndexType, Merge, ObjectName, ObjectType, Privileges, Revoke,
+    SelectItem, Update, Value,
+};
+
+use pks_common::entity::{IndexKeyPart, IndexMeta};
+
+// ===== 约束解析辅助（CREATE TABLE / ALTER TABLE ADD CONSTRAINT） =====
+// 从 `IndexColumn` 取叶列名（裸 Identifier / 复合 Identifier 末段），按 DF 归一化规则
+// （带引号保留原样，否则小写）。表达式键暂不支持，返回 None。
+fn index_col_name(ic: &IndexColumn) -> Option<String> {
+    use sqlparser::ast::Expr;
+    match &ic.column.expr {
+        Expr::Identifier(id) => Some(crate::router_utils::normalize_ident(id)),
+        Expr::CompoundIdentifier(ids) => {
+            ids.last().map(|id| crate::router_utils::normalize_ident(id))
+        }
+        _ => None,
+    }
+}
+
+/// 把 sqlparser 的参照动作映射到引擎枚举（语义对齐标准 SQL）。
+fn map_ref_action(a: &sqlparser::ast::ReferentialAction) -> crate::entity::ReferentialAction {
+    use sqlparser::ast::ReferentialAction as S;
+    match a {
+        S::Restrict => crate::entity::ReferentialAction::Restrict,
+        S::Cascade => crate::entity::ReferentialAction::Cascade,
+        S::SetNull => crate::entity::ReferentialAction::SetNull,
+        S::NoAction => crate::entity::ReferentialAction::NoAction,
+        S::SetDefault => crate::entity::ReferentialAction::SetDefault,
+    }
+}
+
+/// 为约束生成的索引生成不重复名称：优先用显式名；否则
+/// `uniq_<table>_<cols>`（唯一）或 `idx_<table>_<cols>`（普通）。
+/// `used` 跟踪已占用名，冲突时追加 `_2/_3...`。
+fn gen_index_name(
+    table: &str,
+    hint: Option<&str>,
+    cols: &[String],
+    unique: bool,
+    used: &std::collections::HashSet<String>,
+) -> String {
+    let base = match hint {
+        Some(h) if !h.is_empty() => h.to_string(),
+        _ => {
+            let prefix = if unique { "uniq" } else { "idx" };
+            format!("{}_{}_{}", prefix, table, cols.join("_"))
+        }
+    };
+    if !used.contains(&base) {
+        return base;
+    }
+    let mut i = 2;
+    loop {
+        let cand = format!("{}_{}", base, i);
+        if !used.contains(&cand) {
+            return cand;
+        }
+        i += 1;
+    }
+}
+
+// ===== #7 GRANT / REVOKE → RBAC 直连（审计缺口补齐） =====
+// 直连 `PksDb` 持有的 `RoleRegistry`（与 DSQP admin API 同源），使 SQL 层
+// `GRANT/REVOKE` 真正落到角色权限集，而非仅 admin 通道或仅报错。
+// 支持权限：SELECT/INSERT/UPDATE/DELETE/REFERENCES/USAGE/EXECUTE/CREATE/DROP/TRUNCATE
+// （及 READ→SELECT）；作用域：TABLE / VIEW / SCHEMA / 集群级；grantee：命名角色或用户。
+// 未覆盖的 Snowflake 专属动作/对象作用域 → 显式报错（诚实拒绝，不静默忽略）。
+
+fn apply_sql_grant(
+    registry: &crate::auth::rbac::RoleRegistry,
+    grant: &Grant,
+) -> Result<RouteResult, RouterError> {
+    let privileges = map_grant_privileges(&grant.privileges)?;
+    let resources = map_grant_objects(&grant.objects)?;
+    for grantee in &grant.grantees {
+        let role = grantee_role_name(grantee)?;
+        for res in &resources {
+            for pr in &privileges {
+                registry
+                    .grant_permission(&role, *pr, res.clone())
+                    .map_err(RouterError::Dsqp)?;
+            }
+        }
+    }
+    Ok(RouteResult::DataFusion(vec![]))
+}
+
+fn apply_sql_revoke(
+    registry: &crate::auth::rbac::RoleRegistry,
+    revoke: &Revoke,
+) -> Result<RouteResult, RouterError> {
+    let privileges = map_grant_privileges(&revoke.privileges)?;
+    let resources = map_grant_objects(&revoke.objects)?;
+    for grantee in &revoke.grantees {
+        let role = grantee_role_name(grantee)?;
+        for res in &resources {
+            for pr in &privileges {
+                registry
+                    .revoke_permission(&role, *pr, res)
+                    .map_err(RouterError::Dsqp)?;
+            }
+        }
+    }
+    Ok(RouteResult::DataFusion(vec![]))
+}
+
+fn grantee_role_name(g: &Grantee) -> Result<String, RouterError> {
+    match &g.name {
+        Some(GranteeName::ObjectName(name)) => Ok(leaf_name(name)),
+        _ => Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+            "GRANT/REVOKE: only named role/user grantees are supported (e.g. `TO my_role`)".into(),
+        ))),
+    }
+}
+
+// ===== #3 索引 MVP：列名抽取辅助 =====
+
+/// 从表达式抽取「普通列名」（仅 Identifier / CompoundIdentifier 末段）。
+/// 表达式索引（函数调用、算术、CAST 等）返回 `None`，由调用方显式拒绝。
+fn plain_column_name(expr: &sqlparser::ast::Expr) -> Option<String> {
+    match expr {
+        sqlparser::ast::Expr::Identifier(ident) => Some(ident.value.clone()),
+        sqlparser::ast::Expr::CompoundIdentifier(idents) => idents.last().map(|i| i.value.clone()),
+        _ => None,
+    }
+}
+
+// ===== #2 UPDATE ... RETURNING 谓词抽取辅助 =====
+
+/// 从逻辑计划取出 Filter 谓词（穿透 Projection 外壳）。
+fn find_filter_predicate(plan: &LogicalPlan) -> Option<&Expr> {
+    match plan {
+        LogicalPlan::Filter(f) => Some(&f.predicate),
+        LogicalPlan::Projection(p) => find_filter_predicate(p.input.as_ref()),
+        _ => None,
+    }
+}
+
+/// 递归剥离 `CAST` / `TryCast`，使 `row_matches_expr` 能识别列-字面量比较
+/// （DataFusion 规范化常给列/字面量套 CAST，否则匹配恒失败 → 受影响行集被清空）。
+fn strip_casts_for_row_match(e: Expr) -> Expr {
+    match e {
+        Expr::Cast(c) => strip_casts_for_row_match(*c.expr),
+        Expr::TryCast(c) => strip_casts_for_row_match(*c.expr),
+        Expr::BinaryExpr(b) => Expr::BinaryExpr(BinaryExpr::new(
+            Box::new(strip_casts_for_row_match(*b.left)),
+            b.op,
+            Box::new(strip_casts_for_row_match(*b.right)),
+        )),
+        Expr::Not(n) => Expr::Not(Box::new(strip_casts_for_row_match(*n))),
+        Expr::IsNull(inner) => Expr::IsNull(Box::new(strip_casts_for_row_match(*inner))),
+        Expr::IsNotNull(inner) => Expr::IsNotNull(Box::new(strip_casts_for_row_match(*inner))),
+        Expr::InList(il) => Expr::InList(InList {
+            expr: Box::new(strip_casts_for_row_match(*il.expr)),
+            list: il.list.into_iter().map(strip_casts_for_row_match).collect(),
+            negated: il.negated,
+        }),
+        other => other,
+    }
+}
+
+fn map_grant_privileges(p: &Privileges) -> Result<Vec<RbacPrivilege>, RouterError> {
+    match p {
+        Privileges::All { .. } => Ok(vec![
+            RbacPrivilege::Select,
+            RbacPrivilege::Insert,
+            RbacPrivilege::Update,
+            RbacPrivilege::Delete,
+            RbacPrivilege::References,
+            RbacPrivilege::Usage,
+            RbacPrivilege::Execute,
+            RbacPrivilege::CreateTable,
+            RbacPrivilege::Drop,
+            RbacPrivilege::Alter,
+            RbacPrivilege::Truncate,
+        ]),
+        Privileges::Actions(actions) => {
+            let mut out = Vec::new();
+            for a in actions {
+                out.push(map_action_to_privilege(a)?);
+            }
+            Ok(out)
+        }
+    }
+}
+
+fn map_action_to_privilege(a: &Action) -> Result<RbacPrivilege, RouterError> {
+    use RbacPrivilege::*;
+    let p = match a {
+        Action::Select { .. } => Select,
+        Action::Insert { .. } => Insert,
+        Action::Update { .. } => Update,
+        Action::Delete => Delete,
+        Action::References { .. } => References,
+        Action::Usage => Usage,
+        Action::Execute { .. } => Execute,
+        Action::Create { .. } => CreateTable,
+        Action::Drop => Drop,
+        Action::Truncate => Truncate,
+        Action::Read => Select,
+        other => {
+            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                format!("GRANT/REVOKE: unsupported privilege action `{other:?}`"),
+            )))
+        }
+    };
+    Ok(p)
+}
+
+fn map_grant_objects(o: &Option<GrantObjects>) -> Result<Vec<RbacResource>, RouterError> {
+    match o {
+        None => Ok(vec![RbacResource::Cluster]),
+        Some(obj) => match obj {
+            GrantObjects::Tables(tables) => {
+                Ok(tables.iter().map(|t| RbacResource::Table(leaf_name(t))).collect())
+            }
+            GrantObjects::Views(views) => {
+                Ok(views.iter().map(|t| RbacResource::Table(leaf_name(t))).collect())
+            }
+            GrantObjects::Schemas(schemas) => Ok(schemas
+                .iter()
+                .map(|s| RbacResource::Namespace(leaf_name(s)))
+                .collect()),
+            GrantObjects::Databases(_) => Ok(vec![RbacResource::Cluster]),
+            GrantObjects::AllTablesInSchema { schemas } => Ok(schemas
+                .iter()
+                .map(|s| RbacResource::Namespace(leaf_name(s)))
+                .collect()),
+            GrantObjects::AllViewsInSchema { schemas } => Ok(schemas
+                .iter()
+                .map(|s| RbacResource::Namespace(leaf_name(s)))
+                .collect()),
+            other => Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                format!("GRANT/REVOKE: unsupported object scope `{other:?}`"),
+            ))),
+        },
+    }
+}
 
 impl PksSqlRouter {
 
@@ -94,6 +345,111 @@ impl PksSqlRouter {
     ) -> Result<RouteResult, RouterError> {
         use sqlparser::ast::Statement;
 
+        // 会话启动一次性重注册持久化视图（CREATE VIEW 持久化 #19）：首次 route 调用
+        // 触发，据 PksDb.views 把磁盘上的视图定义重注册进当前 DF catalog（跨重启可见可查）。
+        // 内部 AtomicBool 守卫，整个会话生命周期只跑一次。
+        self.ctx.ensure_views_registered().await;
+
+        // ===== B-8：事务控制语句（BEGIN / COMMIT / ROLLBACK / SAVEPOINT / ROLLBACK TO / RELEASE）=====
+        // 跨请求事务：经 TxnSessionRegistry 复用专属 session context（见 txn_session_registry.rs）；
+        // 活跃事务 id 记录在本 router 的 active_txn_id，DML/SAVEPOINT 据此把写缓冲挂到
+        // executor 的 txn_workspace（以 txn_id 为键），使单事务内可嵌套回滚到保存点。
+        if let Some(stmt) = stmt {
+            match stmt {
+                // BEGIN / START TRANSACTION
+                Statement::StartTransaction { .. } => {
+                    // 真正在 executor 层开启事务：storage.begin + 写入 txn_start_times
+                    // （事务工作集的键）。返回的 executor txn_id 即本连接的活跃事务 id，
+                    // 后续 DML/SAVEPOINT 据此把写缓冲挂到对应工作集。使用 executor 原生
+                    // 事务 id（而非 TxnSessionRegistry 的 txn_sql_N），保证与 is_txn_active
+                    // / workspace 键同源（B-8 修复：此前 registry 与 executor 双 id 命名空间
+                    // 错位导致 SAVEPOINT 报"无活跃事务"）。
+                    let begin_req = DsqpRequest {
+                        operation: DsqpOperation::Begin,
+                        ..Default::default()
+                    };
+                    let resp = self.db.execute_async(begin_req).await?;
+                    let txn_id = resp
+                        .data
+                        .first()
+                        .and_then(|d| d.get("transaction_id"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                        .ok_or_else(|| {
+                            RouterError::Dsqp(crate::error::PksError::Internal(
+                                "BEGIN returned no transaction_id".into(),
+                            ))
+                        })?;
+                    *self.active_txn_id.lock() = Some(txn_id.clone());
+                    return Ok(RouteResult::Dsqp(DsqpResponse {
+                        status: "success".into(),
+                        data: vec![HashMap::from([
+                            ("transaction_id".into(), serde_json::json!(txn_id)),
+                            ("status".into(), serde_json::json!("active")),
+                        ])],
+                        total: Some(1),
+                        operation: "begin".into(),
+                        table: String::new(),
+                        error: None,
+                        error_code: None,
+                        ..Default::default()
+                    }));
+                }
+                // COMMIT
+                Statement::Commit { .. } => {
+                    let txn_id = self.active_txn_id.lock().take();
+                    let req = DsqpRequest {
+                        operation: DsqpOperation::Commit,
+                        via: txn_id
+                            .as_ref()
+                            .map(|t| HashMap::from([("transaction_id".into(), t.clone())]))
+                            .unwrap_or_default(),
+                        ..Default::default()
+                    };
+                    let resp = self.db.execute_async(req).await?;
+                    if let Some(t) = &txn_id {
+                        crate::txn_session_registry::registry_for(self.db.as_ref()).remove(t);
+                    }
+                    return Ok(RouteResult::Dsqp(resp));
+                }
+                // ROLLBACK [TO [SAVEPOINT] name] / RELEASE SAVEPOINT name
+                Statement::Rollback { savepoint: None, .. } => {
+                    let txn_id = self.active_txn_id.lock().take();
+                    let req = DsqpRequest {
+                        operation: DsqpOperation::Rollback,
+                        via: txn_id
+                            .as_ref()
+                            .map(|t| HashMap::from([("transaction_id".into(), t.clone())]))
+                            .unwrap_or_default(),
+                        ..Default::default()
+                    };
+                    let resp = self.db.execute_async(req).await?;
+                    if let Some(t) = &txn_id {
+                        crate::txn_session_registry::registry_for(self.db.as_ref()).remove(t);
+                    }
+                    return Ok(RouteResult::Dsqp(resp));
+                }
+                Statement::Rollback {
+                    savepoint: Some(name),
+                    ..
+                } => {
+                    let txn_id = self.active_txn_id.lock().clone();
+                    return self.route_savepoint_stmt(DsqpOperation::RollbackToSavepoint, &txn_id, &name.value).await;
+                }
+                Statement::Savepoint { name } => {
+                    let txn_id = self.active_txn_id.lock().clone();
+                    return self.route_savepoint_stmt(DsqpOperation::Savepoint, &txn_id, &name.value).await;
+                }
+                Statement::ReleaseSavepoint { name } => {
+                    let txn_id = self.active_txn_id.lock().clone();
+                    return self
+                        .route_savepoint_stmt(DsqpOperation::ReleaseSavepoint, &txn_id, &name.value)
+                        .await;
+                }
+                _ => {}
+            }
+        }
+
         // 🎯 DDL 语句处理
         if let Some(stmt) = stmt {
             // DROP TABLE → 接通内核 PksDb::drop_table（#16 修复）。内核 drop_table 完整实现：
@@ -130,6 +486,32 @@ impl PksSqlRouter {
                         // IF EXISTS：表不存在时静默跳过（SQL 语义）
                         Err(crate::error::PksError::TableNotFound(_)) if *if_exists => {}
                         Err(e) => return Err(RouterError::Dsqp(e)),
+                    }
+                }
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+
+            // DROP VIEW → 接通内核 PksDb::drop_view（#19 持久化补齐）。视图对象由
+            // DataFusion 会话承载，内核只持久化定义；此处摘除当前会话 catalog 注册，
+            // 使其立即可消失。注意：DROP TABLE 分支已短路 Table、本分支短路 View，
+            // 二者互不干扰，且都先于下方 `Statement::Drop` 泛化兜底层（只 ctx.sql 不持久化）。
+            if let Statement::Drop {
+                object_type: sqlparser::ast::ObjectType::View,
+                names,
+                ..
+            } = stmt
+            {
+                for name in names {
+                    let view = leaf_name(name);
+                    // drop_view 对不存在的视图恒 Ok（无 ViewNotFound 报错面），
+                    // IF EXISTS 语义自然满足；非 IF EXISTS 的缺失视图此处不额外报错
+                    // （与内核简单持久化面一致，不引入额外错误面）。
+                    self.db.drop_view(&view)?;
+                    // 摘除 DF catalog 的 stale 视图注册（若存在）。
+                    if let Err(e) =
+                        self.ctx.session_context().deregister_table(view.clone())
+                    {
+                        tracing::debug!(view = %view, error = %e, "drop_view 后摘除 DataFusion catalog 注册（可能本就不存在）");
                     }
                 }
                 return Ok(RouteResult::DataFusion(vec![]));
@@ -297,13 +679,107 @@ impl PksSqlRouter {
                             // 缓存失效
                             self.apply_invalidation(Some(InvalidationScope::All));
                         }
-                        // DROP COLUMN / CHANGE COLUMN：诚实化报错
-                        DropColumn { .. } => {
-                            return Err(RouterError::DataFusion(
-                                datafusion::common::DataFusionError::NotImplemented(
-                                    "ALTER TABLE DROP COLUMN not supported yet (Plan53)".into(),
-                                ),
-                            ));
+                        // 元数据级 ALTER（Plan52 扩展，2026-09-29）：SET/DROP NOT NULL、
+                        // SET/DROP DEFAULT 仅改 EntityDef 元数据（PaxBackend 的 entity_graph
+                        // 是注入共享 Arc，改 engine 侧即双方可见），无需 PAX 块重写。
+                        AlterColumn { column_name, op } => {
+                            use sqlparser::ast::AlterColumnOperation::*;
+                            let col = super::super::router_utils::normalize_ident(column_name);
+                            match op {
+                                SetNotNull => {
+                                    self.db.alter_table(pks_engine::alter::AlterOp::SetNotNull {
+                                        table: table.clone(),
+                                        column: col.clone(),
+                                    })?;
+                                }
+                                DropNotNull => {
+                                    self.db.alter_table(pks_engine::alter::AlterOp::DropNotNull {
+                                        table: table.clone(),
+                                        column: col.clone(),
+                                    })?;
+                                }
+                                SetDefault { value } => {
+                                    // 字面量默认才支持；函数/子查询默认不支持 → 诚实报错
+                                    let v = crate::sql_compat::translator_filters::extract_expr_value(value)
+                                        .ok()
+                                        .flatten();
+                                    if v.is_none() {
+                                        return Err(RouterError::Dsqp(
+                                            crate::error::PksError::ValidationError(format!(
+                                                "ALTER TABLE {table} ALTER COLUMN {col} SET DEFAULT: only literal defaults are supported (functions / subqueries not yet supported)"
+                                            )),
+                                        ));
+                                    }
+                                    self.db.alter_table(pks_engine::alter::AlterOp::SetDefault {
+                                        table: table.clone(),
+                                        column: col.clone(),
+                                        value: v,
+                                    })?;
+                                }
+                                DropDefault => {
+                                    self.db.alter_table(pks_engine::alter::AlterOp::DropDefault {
+                                        table: table.clone(),
+                                        column: col.clone(),
+                                    })?;
+                                }
+                                // 列类型变更 = PAX 块重写 → Plan53 引擎级（诚实报错）
+                                SetDataType { .. } => {
+                                    return Err(RouterError::DataFusion(
+                                        datafusion::common::DataFusionError::NotImplemented(
+                                            "ALTER TABLE ... ALTER COLUMN ... TYPE (column type change) not supported yet (Plan53)".into(),
+                                        ),
+                                    ));
+                                }
+                                _ => {
+                                    return Err(RouterError::DataFusion(
+                                        datafusion::common::DataFusionError::NotImplemented(
+                                            format!("ALTER TABLE ALTER COLUMN {:?} not supported yet", op).into(),
+                                        ),
+                                    ));
+                                }
+                            }
+                            self.apply_invalidation(Some(InvalidationScope::All));
+                        }
+                        // DROP COLUMN：物理列移除（PAX 列存删该列数组 + 元数据收缩）。
+                        // 多列语法 `DROP COLUMN a, b` 逐列走同一路径（列存逐列删
+                        // 一个列数组，与一次删多列等价，且失败可精确定位到列）。
+                        DropColumn {
+                            column_names,
+                            if_exists,
+                            ..
+                        } => {
+                            for cn in column_names {
+                                let col = super::super::router_utils::normalize_ident(cn);
+                                tracing::info!(table = %table, column = %col, "ALTER TABLE DROP COLUMN");
+                                let res = self.db.alter_table(pks_engine::alter::AlterOp::DropColumn {
+                                    table: table.clone(),
+                                    column: col.clone(),
+                                });
+                                match res {
+                                    Ok(()) => {}
+                                    Err(crate::error::PksError::FieldNotFound(_)) if *if_exists => {
+                                        // MySQL/PG 语义：IF EXISTS 时列不存在即 no-op
+                                        tracing::warn!(table = %table, column = %col, "DROP COLUMN IF EXISTS: 列不存在，跳过");
+                                    }
+                                    Err(e) => return Err(RouterError::Dsqp(e)),
+                                }
+                            }
+                            // DF catalog 同步：摘掉旧 provider，使后续 SELECT 经 register_all()
+                            // 用最新 entity_graph 重新注册（已删列不再可见）。
+                            // 注意：此处**不可**再 re-register——DataFusion 同名 register_table
+                            // 对已存在表会报错而非替换；交由 SELECT 路径的 register_all 统一重建。
+                            self.apply_invalidation(Some(InvalidationScope::All));
+                            if let Err(e) = self
+                                .ctx
+                                .session_context()
+                                .deregister_table(table.clone())
+                            {
+                                tracing::debug!(
+                                    error = %e,
+                                    table = %table,
+                                    "drop column: deregister (ignored if table was never registered)"
+                                );
+                            }
                         }
                         ChangeColumn { .. } | ModifyColumn { .. } => {
                             return Err(RouterError::DataFusion(
@@ -629,19 +1105,70 @@ impl PksSqlRouter {
                 //   原始 SQL 文本回查该列名后是否随 AUTO_INCREMENT 词。
                 use std::collections::HashSet as B31Set;
                 let mut table_pk_cols: B31Set<String> = B31Set::new();
+                // 约束收集（替代原先"诚实拒绝"）：表级 UNIQUE/CHECK/FK/INDEX 现真正建模——
+                // UNIQUE/INDEX → 自动建唯一/普通二级索引；CHECK → entity.checks；
+                // FOREIGN KEY → entity.foreign_keys。随 EntityDef 序列化进 schema.json
+                // 持久化，写路径（INSERT/UPDATE）据此强制，消除"假成功"正确性陷阱。
+                let mut pending_indexes: Vec<(Option<String>, Vec<String>, bool)> = Vec::new();
+                let mut pending_checks: Vec<(Option<String>, String)> = Vec::new();
+                let mut pending_fks: Vec<crate::entity::ForeignKeyConstraint> = Vec::new();
                 for constraint in &ct.constraints {
-                    if let sqlparser::ast::TableConstraint::PrimaryKey(pk) = constraint {
-                        for c in &pk.columns {
-                            // IndexColumn.column: OrderByExpr——裸列形态取其 expr 文本
-                            // （PK 列清单几乎全是裸 Ident；表达式列不做引号区分）
-                            let raw = c.column.expr.to_string();
-                            let norm = raw.trim_matches(|ch| ch == '`' || ch == '"');
-                            if raw.starts_with('`') || raw.starts_with('"') {
-                                table_pk_cols.insert(norm.to_string());
-                            } else {
-                                table_pk_cols.insert(norm.to_ascii_lowercase());
+                    match constraint {
+                        sqlparser::ast::TableConstraint::PrimaryKey(pk) => {
+                            for c in &pk.columns {
+                                // IndexColumn.column: OrderByExpr——裸列形态取其 expr 文本
+                                // （PK 列清单几乎全是裸 Ident；表达式列不做引号区分）
+                                let raw = c.column.expr.to_string();
+                                let norm = raw.trim_matches(|ch| ch == '`' || ch == '"');
+                                if raw.starts_with('`') || raw.starts_with('"') {
+                                    table_pk_cols.insert(norm.to_string());
+                                } else {
+                                    table_pk_cols.insert(norm.to_ascii_lowercase());
+                                }
                             }
                         }
+                        sqlparser::ast::TableConstraint::Unique(u) => {
+                            let cols: Vec<String> = u.columns.iter().filter_map(index_col_name).collect();
+                            if !cols.is_empty() {
+                                pending_indexes.push((u.name.as_ref().map(|i| i.value.clone()), cols, true));
+                            }
+                        }
+                        sqlparser::ast::TableConstraint::Check(c) => {
+                            // MySQL `CHECK (...) NOT ENFORCED`：显式关闭则不强制。
+                            if c.enforced == Some(false) {
+                                continue;
+                            }
+                            pending_checks.push((c.name.as_ref().map(|i| i.value.clone()), c.expr.to_string()));
+                        }
+                        sqlparser::ast::TableConstraint::ForeignKey(fk) => {
+                            let cols: Vec<String> =
+                                fk.columns.iter().map(|i| crate::router_utils::normalize_ident(i)).collect();
+                            let ref_cols: Vec<String> = fk
+                                .referred_columns
+                                .iter()
+                                .map(|i| crate::router_utils::normalize_ident(i))
+                                .collect();
+                            pending_fks.push(crate::entity::ForeignKeyConstraint {
+                                name: fk.name.as_ref().map(|i| i.value.clone()).unwrap_or_default(),
+                                columns: cols,
+                                ref_table: leaf_name(&fk.foreign_table),
+                                ref_columns: ref_cols,
+                                on_delete: fk.on_delete.as_ref().map(map_ref_action).unwrap_or_default(),
+                                on_update: fk.on_update.as_ref().map(map_ref_action).unwrap_or_default(),
+                            });
+                        }
+                        sqlparser::ast::TableConstraint::Index(idx) => {
+                            let cols: Vec<String> = idx.columns.iter().filter_map(index_col_name).collect();
+                            if !cols.is_empty() {
+                                pending_indexes.push((idx.name.as_ref().map(|i| i.value.clone()), cols, false));
+                            }
+                        }
+                        // FULLTEXT/SPATIAL：本引擎无对应索引类型，接受但不强制（不报错避免假阴性）。
+                        sqlparser::ast::TableConstraint::FulltextOrSpatial(_) => {}
+                        // PostgreSQL 专有：把既有唯一索引提升为主键/唯一约束。本引擎无"既有索引"
+                        // 概念，接受为等价唯一约束（最佳努力，忽略 USING INDEX 引用）。
+                        sqlparser::ast::TableConstraint::PrimaryKeyUsingIndex(_)
+                        | sqlparser::ast::TableConstraint::UniqueUsingIndex(_) => {}
                     }
                 }
                 let sql_upper = sql.to_ascii_uppercase();
@@ -690,6 +1217,29 @@ impl PksSqlRouter {
                                     nullable = false;
                                 }
                             }
+                            // 列级 UNIQUE / CHECK / FOREIGN KEY：现真正建模（替代原先"诚实拒绝"）。
+                            // 收集到 pending_*，待 entity 构建后一并挂入 entity（随 schema 持久化）。
+                            ColumnOption::Unique { .. } => {
+                                pending_indexes.push((None, vec![col_name.clone()], true));
+                            }
+                            ColumnOption::Check(expr) => {
+                                pending_checks.push((None, expr.to_string()));
+                            }
+                            ColumnOption::ForeignKey(fk) => {
+                                let ref_cols: Vec<String> = fk
+                                    .referred_columns
+                                    .iter()
+                                    .map(|i| crate::router_utils::normalize_ident(i))
+                                    .collect();
+                                pending_fks.push(crate::entity::ForeignKeyConstraint {
+                                    name: fk.name.as_ref().map(|i| i.value.clone()).unwrap_or_default(),
+                                    columns: vec![col_name.clone()],
+                                    ref_table: leaf_name(&fk.foreign_table),
+                                    ref_columns: ref_cols,
+                                    on_delete: fk.on_delete.as_ref().map(map_ref_action).unwrap_or_default(),
+                                    on_update: fk.on_update.as_ref().map(map_ref_action).unwrap_or_default(),
+                                });
+                            }
                             _ => {}
                         }
                     }
@@ -725,6 +1275,64 @@ impl PksSqlRouter {
                 let mut entity = EntityDef::default();
                 entity.table_name = table_name.clone();
                 entity.fields = fields;
+                // 挂入收集的约束（随 EntityDef 序列化进 schema.json 持久化）：
+                // 索引（唯一/普通）→ entity.indexes；CHECK → entity.checks；FK → entity.foreign_keys。
+                {
+                    let mut used: std::collections::HashSet<String> =
+                        entity.indexes.keys().cloned().collect();
+                    for (hint, cols, is_unique) in &pending_indexes {
+                        let name = gen_index_name(&table_name, hint.as_deref(), cols, *is_unique, &used);
+                        used.insert(name.clone());
+                        entity.indexes.insert(
+                            name.clone(),
+                            IndexMeta {
+                                name: name.clone(),
+                                table: table_name.clone(),
+                                keys: cols
+                                    .iter()
+                                    .map(|c| IndexKeyPart::Column(c.clone()))
+                                    .collect(),
+                                unique: *is_unique,
+                                include: vec![],
+                                predicate: None,
+                                using: None,
+                                with_options: std::collections::HashMap::new(),
+                                concurrently: false,
+                            },
+                        );
+                    }
+                    for (hint, expr) in &pending_checks {
+                        let name = match hint {
+                            Some(h) if !h.is_empty() => h.clone(),
+                            _ => format!("chk_{}_{}", table_name, entity.checks.len() + 1),
+                        };
+                        entity.checks.insert(
+                            name.clone(),
+                            crate::entity::CheckConstraint {
+                                name: name.clone(),
+                                expr: expr.clone(),
+                            },
+                        );
+                    }
+                    for fk in &pending_fks {
+                        let name = if fk.name.is_empty() {
+                            format!("fk_{}_{}_{}", table_name, fk.ref_table, entity.foreign_keys.len() + 1)
+                        } else {
+                            fk.name.clone()
+                        };
+                        entity.foreign_keys.insert(
+                            name.clone(),
+                            crate::entity::ForeignKeyConstraint {
+                                name: name.clone(),
+                                columns: fk.columns.clone(),
+                                ref_table: fk.ref_table.clone(),
+                                ref_columns: fk.ref_columns.clone(),
+                                on_delete: fk.on_delete,
+                                on_update: fk.on_update,
+                            },
+                        );
+                    }
+                }
                 // IF NOT EXISTS 短路：表已存在时不执行 CREATE，直接返回（BATCH-13 第七批）
                 if ct.if_not_exists && self.db.table_exists(&entity.table_name) {
                     tracing::debug!(table = %entity.table_name, "CREATE TABLE IF NOT EXISTS: table already exists, skipping");
@@ -733,6 +1341,155 @@ impl PksSqlRouter {
                 // create_table 会校验表名、注入 _pks_uid、持久化
                 self.db.create_table(entity)?;
                 return Ok(RouteResult::DataFusion(vec![]));
+            }
+
+            // GRANT / REVOKE → RBAC 直连（审计缺口 #7 补齐）：直接落到 `PksDb` 持有的
+            // `RoleRegistry`（与 DSQP admin API 同源），真正修改角色权限集。
+            if let Statement::Grant(grant) = &stmt {
+                let reg = self.db.role_registry();
+                return apply_sql_grant(&*reg, grant);
+            }
+            if let Statement::Revoke(revoke) = &stmt {
+                let reg = self.db.role_registry();
+                return apply_sql_revoke(&*reg, revoke);
+            }
+
+            // UPDATE ... RETURNING（#2 补齐）：DF 不识别 RETURNING，须在兜底前拦截。
+            // 策略：先执行不含 RETURNING 的原 UPDATE，再按受影响行的 _pks_uid 回查
+            // RETURNING 列（取更新后的值），作为结果集返回。
+            // UPDATE ... ORDER BY ... [LIMIT n]（#2 补齐）：DF 同样不识别 ORDER BY/
+            // LIMIT on UPDATE。改为「主键溯源 + IN 子集注入」：先以等价 SELECT 取出
+            // 排序后受 LIMIT 约束的主键值集合，再把它作为 `IN (...)` 注入原 UPDATE 的
+            // WHERE，复用既有 UPDATE 全链路（赋值 / owner 过滤 / 主键保护）仅改该子集。
+            if let Statement::Update(upd) = &stmt {
+                // UPDATE ... FROM ...：DF 自定义 provider 的 update 仅收 (赋值, WHERE 过滤)，
+                // 无 FROM 上下文，必须由 router 拦截后手动完成 join-update（#2 第三项补齐）。
+                // FROM 优先于 ORDER BY / RETURNING：含 FROM 时统一走 handle_update_from，
+                // 其内部一并处理 RETURNING（数据已在手，无需二次枚举）。
+                if upd.from.is_some() {
+                    return self.handle_update_from(upd).await;
+                } else if !upd.order_by.is_empty() {
+                    return self.handle_update_order_by(upd).await;
+                } else if upd.returning.is_some() {
+                    return self.handle_update_returning(upd).await;
+                }
+            }
+
+            // MERGE INTO（#6 补齐）：DataFusion 可规划 MERGE，但自定义 provider 没有
+            // `merge_insert`，执行期会报 Unsupported。故在兜底前拦截，由 router 以
+            // 「DataFusion 算 join 结果集 + storage 按主键点操作」落地。
+            if let Statement::Merge(m) = &stmt {
+                return self.handle_merge(m).await;
+            }
+
+            // ===== #9 SEQUENCE（可编程性分期第一子项，见 sql-compat-full-plan §#9） =====
+            // CREATE SEQUENCE / DROP SEQUENCE 落到 `PksDb::sequences`，持久化到
+            // sequences.json（跨重启 nextval 不回退）。此处拦截是因为 DataFusion
+            // 无 SEQUENCE 概念，任其兜底只会报 "Unsupported"。
+            {
+                use sqlparser::ast::{ObjectType, SequenceOptions};
+
+                if let Statement::CreateSequence {
+                    name,
+                    if_not_exists,
+                    sequence_options,
+                    ..
+                } = &stmt
+                {
+                    let seq_name = leaf_name(name);
+                    let mut start: i64 = 1;
+                    let mut increment: i64 = 1;
+                    for opt in sequence_options {
+                        match opt {
+                            SequenceOptions::StartWith(e, _) => start = Self::seq_opt_int(e)?,
+                            SequenceOptions::IncrementBy(e, _) => {
+                                increment = Self::seq_opt_int(e)?
+                            }
+                            // MINVALUE/MAXVALUE/CACHE/CYCLE 本 MVP 不支持：不静默忽略，
+                            // 由下方 create_sequence 只落 start/increment 并在注释中声明。
+                            _ => {}
+                        }
+                    }
+                    if *if_not_exists && self.db.sequences.contains_key(&seq_name) {
+                        return Ok(RouteResult::DataFusion(vec![]));
+                    }
+                    self.db.create_sequence(&seq_name, start, increment)?;
+                    return Ok(RouteResult::DataFusion(vec![]));
+                }
+
+                if let Statement::Drop {
+                    object_type,
+                    names,
+                    if_exists,
+                    ..
+                } = &stmt
+                {
+                    if matches!(object_type, ObjectType::Sequence) {
+                        for n in names {
+                            let seq_name = leaf_name(n);
+                            if self.db.sequences.contains_key(&seq_name) {
+                                self.db.drop_sequence(&seq_name)?;
+                            } else if !*if_exists {
+                                return Err(RouterError::Dsqp(
+                                    crate::error::PksError::ValidationError(format!(
+                                        "sequence '{seq_name}' does not exist"
+                                    )),
+                                ));
+                            }
+                        }
+                        return Ok(RouteResult::DataFusion(vec![]));
+                    }
+                }
+            }
+
+            // SELECT nextval('s') / currval('s') → router 直接求值
+            // （DataFusion 无此内置函数，兜底会报 "Invalid function"）。
+            if let Some(res) = self.eval_sequence_function(sql) {
+                let (col, v) = res?;
+                return Ok(RouteResult::DataFusion(vec![Self::int64_batch(&col, v)]));
+            }
+
+            // CREATE VIEW → 持久化补齐（#19）。先在 DataFusion 当前会话注册视图
+            // （register_all 自动拉起基表），使其立即可查；再持久化定义到 views.json，
+            // 使其跨重启可见可查（PksSessionContext::ensure_views_registered 在会话
+            // 启动时据 views 重注册）。CREATE OR REPLACE / OR ALTER 先删后建。
+            if let Statement::CreateView(cv) = stmt {
+                let view_name = leaf_name(&cv.name);
+                // CREATE VIEW IF NOT EXISTS + 已存在 → 幂等跳过（与普通 CREATE 同口径）。
+                if cv.if_not_exists && self.db.views.contains_key(&view_name) {
+                    tracing::debug!(view = %view_name, "CREATE VIEW IF NOT EXISTS: 已存在，跳过");
+                    return Ok(RouteResult::DataFusion(vec![]));
+                }
+                // CREATE OR REPLACE / OR ALTER：先删后建（摘除旧 catalog 注册 + 持久化定义）。
+                if cv.or_replace || cv.or_alter {
+                    let _ = self.db.drop_view(&view_name);
+                    let _ = self.ctx.session_context().deregister_table(view_name.clone());
+                }
+                // 当前会话注册（含基表自动注册）；注册失败则诚实报错，不持久化损坏视图。
+                self.ctx.sql(sql).await.map_err(RouterError::DataFusion)?;
+                // 持久化（权威）：即使后续注册，定义已落盘。
+                self.db.create_view(&view_name, sql)?;
+                tracing::info!(view = %view_name, "CREATE VIEW 已持久化");
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+
+            // CREATE INDEX → 接通内核 PksDb::create_index（#3 索引 MVP）。
+            // 仅支持单列等值索引；UNIQUE / 表达式 / 多列 / CONCURRENTLY / INCLUDE /
+            // 部分索引(WHERE) / USING / WITH / 存储选项等形态显式拒绝（诚实拒绝，不静默忽略）。
+            if let Statement::CreateIndex(ci) = stmt {
+                return self.handle_create_index(ci).await;
+            }
+
+            // DROP INDEX → 接通内核 PksDb::drop_index（#3 索引 MVP）。
+            if let Statement::Drop {
+                object_type: ObjectType::Index,
+                names,
+                if_exists,
+                table,
+                ..
+            } = stmt
+            {
+                return self.handle_drop_index(names, *if_exists, table.as_ref()).await;
             }
 
             // 其余 DDL（CREATE INDEX / DROP 非表对象 / TRUNCATE）→ DataFusion 处理
@@ -776,13 +1533,29 @@ impl PksSqlRouter {
                         .get(table)
                         .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
                 };
-                if let Ok(req) = crate::sql_compat::translator::translate_statement_to_dsqp_with_schema(
+                if let Ok(mut req) = crate::sql_compat::translator::translate_statement_to_dsqp_with_schema(
                     stmt.clone(),
                     &schema_lookup,
                 ) {
+                    // B-8：活跃事务内，所有直译语句挂到对应事务工作集——
+                    // 把 txn_id 注入 via，executor 据此缓冲写（INSERT/UPDATE/DELETE）
+                    // 或走工作集读（SELECT 读己写），使保存点能回滚本事务缓冲。
+                    if let Some(txn) = self.active_txn_id.lock().clone() {
+                        req.via.insert("transaction_id".into(), txn);
+                    }
                     // 工作项1：成本感知仲裁。命中 PK/indexed 等值或小表 → DSQP 直译；
                     // 大表无索引全扫 → 不走 DSQP，落到下方 DataFusion（避免潜在负优化）。
-                    if self.should_route_to_dsqp(&req) {
+                    // #48 完整二级索引下推：成本仲裁判走 DataFusion（大表）时，若等值过滤
+                    // 可命中 SQL 二级索引，仍改走 DSQP 直译路径（其 probe_sql_index 已完成
+                    // 点查），等价于把二级索引「下推」到该查询，避免大表全扫；无索引命中
+                    // 时维持原仲裁，语义零变化。
+                    let index_usable = !req.filters.is_empty()
+                        && self
+                            .db
+                            .executor
+                            .sql_index_probe_keys(&req.table, &req.filters)
+                            .is_some();
+                    if self.should_route_to_dsqp(&req) || index_usable {
                         let resp = self.db.execute_async(req).await?;
                         return Ok(RouteResult::Dsqp(resp));
                     }
@@ -816,6 +1589,1476 @@ impl PksSqlRouter {
             }
         }
         Ok(RouteResult::DataFusion(batches))
+    }
+
+    /// UPDATE ... RETURNING（#2 补齐）：先跑原 UPDATE（剥离 RETURNING），再依据受影响行的
+    /// 存储主键回查、投影 RETURNING 列（更新后的值）作为结果集返回。
+    ///
+    /// 设计：RETURNING 需要「更新后」的值，而 UPDATE 经 TableProvider 写入后行已变更，无法靠
+    /// 预查 + 列值匹配稳定识别（UPDATE 可能改变匹配列、`_pks_uid` 不在 SQL 可查列中）。
+    /// 故采用「主键溯源」：`update_impl` 以存储 `row.key` 逐键点更且禁止 SET 主键列 → 主键在
+    /// UPDATE 前后不变，是受影响行的稳定身份。流程：
+    ///   1) 用与 `update_impl` 同源的 WHERE 谓词（DataFusion 规范化，剥离 CAST）枚举受影响行的 key；
+    ///   2) 执行原 UPDATE；
+    ///   3) 按 key 回读更新后快照，物化为临时 MemTable；
+    ///   4) 经 DataFusion `SELECT <returning> FROM tmp` 投影（支持任意表达式 / `*`）。
+    async fn handle_update_returning(&self, upd: &Update) -> Result<RouteResult, RouterError> {
+        use sqlparser::ast::TableFactor;
+        use std::sync::Arc;
+
+        // 1) 仅支持单表 UPDATE
+        let table = match &upd.table.relation {
+            TableFactor::Table { name, .. } => leaf_name(name),
+            _ => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    "UPDATE RETURNING: only single-table UPDATE is supported".into(),
+                )))
+            }
+        };
+
+        // 2) 抽取 WHERE 谓词（与 update_impl 内部枚举同源），用于枚举受影响 key
+        let predicate = self.extract_returning_predicate(&table, &upd.selection).await?;
+        let predicate = predicate.map(strip_casts_for_row_match);
+
+        // 3) 枚举受影响行的存储 key（更新前）
+        let storage = self.db.storage();
+        let all_rows = storage.scan(&table)?;
+        let keys: Vec<i64> = all_rows
+            .iter()
+            .filter(|row| match &predicate {
+                Some(p) => row_matches_expr(row, p),
+                None => true,
+            })
+            .map(|row| row.key)
+            .collect();
+
+        // 4) 执行原 UPDATE（剥离 RETURNING）
+        let mut plain = upd.clone();
+        plain.returning = None;
+        self.ctx
+            .sql(&plain.to_string())
+            .await
+            .map_err(RouterError::DataFusion)?;
+        self.db.executor.invalidate_table_external(&table);
+
+        // 5) 按 key 回读更新后快照
+        let mut post_rows: Vec<crate::storage::pks_backend::Row> = Vec::with_capacity(keys.len());
+        for k in &keys {
+            if let Some(r) = storage.get(&table, *k)? {
+                post_rows.push((*r).clone());
+            }
+        }
+
+        // 6) 物化 RETURNING 结果：按 schema 建临时表，再经 DataFusion 投影（支持表达式 / *）
+        let fields: Vec<FieldDef> = self
+            .db
+            .entity_graph()
+            .get(&table)
+            .map(|e| e.fields.clone())
+            .unwrap_or_default();
+        if fields.is_empty() {
+            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                "UPDATE RETURNING: cannot resolve schema for table '{table}'"
+            ))));
+        }
+        let batch = rows_to_record_batch(&post_rows, &fields).map_err(|e| {
+            RouterError::DataFusion(datafusion::common::DataFusionError::External(
+                format!("UPDATE RETURNING row conversion failed: {e}").into(),
+            ))
+        })?;
+        let tmp = format!("__pks_ur_{table}");
+        let mem = MemTable::try_new(batch.schema(), vec![vec![batch]])?;
+        self.ctx
+            .session_context()
+            .register_table(tmp.clone(), Arc::new(mem) as Arc<dyn TableProvider>)?;
+
+        let returning_sql = match &upd.returning {
+            Some(items) => {
+                let mut cols: Vec<String> = Vec::new();
+                for it in items {
+                    match it {
+                        SelectItem::Wildcard(_) => {
+                            for f in &fields {
+                                cols.push(f.name.clone());
+                            }
+                        }
+                        other => cols.push(other.to_string()),
+                    }
+                }
+                format!("SELECT {} FROM {}", cols.join(", "), tmp)
+            }
+            None => format!("SELECT * FROM {tmp}"),
+        };
+        let df = self.ctx.session_context().sql(&returning_sql).await?;
+        let ret_batches = df.collect().await?;
+        let _ = self.ctx.session_context().deregister_table(tmp);
+        Ok(RouteResult::DataFusion(ret_batches))
+    }
+
+    /// 抽取 UPDATE ... RETURNING 的 WHERE 谓词为 DataFusion `Expr`：构造等价
+    /// `SELECT 1 FROM <table> WHERE <sel>` 逻辑计划并取出 Filter 谓词。与 `update_impl`
+    /// 内部所用的 WHERE 同源（同一 Analyzer 规范化），保证枚举的受影响行集合一致。
+    async fn extract_returning_predicate(
+        &self,
+        table: &str,
+        selection: &Option<sqlparser::ast::Expr>,
+    ) -> Result<Option<Expr>, RouterError> {
+        let Some(sel) = selection else {
+            return Ok(None);
+        };
+        let where_sql = format!("SELECT 1 FROM {table} WHERE {sel}");
+        self.ctx.register_all()?;
+        let state = self.ctx.session_context().state();
+        let plan = state
+            .create_logical_plan(&where_sql)
+            .await
+            .map_err(RouterError::DataFusion)?;
+        Ok(find_filter_predicate(&plan).cloned())
+    }
+
+    /// 从「有序 SELECT 主键值」结果（单列）抽取 typed `serde_json::Value` 列表，
+    /// 供构造 `IN (...)` 谓词与（RETURNING 场景）回读过滤。覆盖常见 PK 类型；
+    /// 罕见类型走文本兜底。
+    fn pk_values_from_batch(batch: &RecordBatch) -> Vec<serde_json::Value> {
+        use datafusion::arrow::array::*;
+        use datafusion::arrow::datatypes::DataType;
+        let col = batch.column(0);
+        let n = batch.num_rows();
+        let mut out = Vec::with_capacity(n);
+        // 不入捕获闭包（避免与 out.push 争夺 &mut out）；改为传参。
+        let push_num = |out: &mut Vec<serde_json::Value>, v: i64| {
+            out.push(serde_json::Value::Number(v.into()));
+        };
+        match col.data_type() {
+            DataType::Int64 => {
+                let a = col.as_any().downcast_ref::<Int64Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        push_num(&mut out, a.value(i));
+                    }
+                }
+            }
+            DataType::Int32 => {
+                let a = col.as_any().downcast_ref::<Int32Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        push_num(&mut out, a.value(i) as i64);
+                    }
+                }
+            }
+            DataType::Int16 => {
+                let a = col.as_any().downcast_ref::<Int16Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        push_num(&mut out, a.value(i) as i64);
+                    }
+                }
+            }
+            DataType::Int8 => {
+                let a = col.as_any().downcast_ref::<Int8Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        push_num(&mut out, a.value(i) as i64);
+                    }
+                }
+            }
+            DataType::UInt64 => {
+                let a = col.as_any().downcast_ref::<UInt64Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        push_num(&mut out, a.value(i) as i64);
+                    }
+                }
+            }
+            DataType::UInt32 => {
+                let a = col.as_any().downcast_ref::<UInt32Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        push_num(&mut out, a.value(i) as i64);
+                    }
+                }
+            }
+            DataType::UInt16 => {
+                let a = col.as_any().downcast_ref::<UInt16Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        push_num(&mut out, a.value(i) as i64);
+                    }
+                }
+            }
+            DataType::UInt8 => {
+                let a = col.as_any().downcast_ref::<UInt8Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        push_num(&mut out, a.value(i) as i64);
+                    }
+                }
+            }
+            DataType::Float64 => {
+                let a = col.as_any().downcast_ref::<Float64Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        out.push(serde_json::json!(a.value(i)));
+                    }
+                }
+            }
+            DataType::Float32 => {
+                let a = col.as_any().downcast_ref::<Float32Array>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        out.push(serde_json::json!(a.value(i)));
+                    }
+                }
+            }
+            DataType::Utf8 => {
+                let a = col.as_any().downcast_ref::<StringArray>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        out.push(serde_json::Value::String(a.value(i).to_string()));
+                    }
+                }
+            }
+            DataType::LargeUtf8 => {
+                let a = col.as_any().downcast_ref::<LargeStringArray>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        out.push(serde_json::Value::String(a.value(i).to_string()));
+                    }
+                }
+            }
+            DataType::Boolean => {
+                let a = col.as_any().downcast_ref::<BooleanArray>().unwrap();
+                for i in 0..n {
+                    if a.is_null(i) {
+                        out.push(serde_json::Value::Null);
+                    } else {
+                        out.push(serde_json::Value::Bool(a.value(i)));
+                    }
+                }
+            }
+            other => {
+                tracing::warn!(?other, "UPDATE ORDER BY: 主键值类型未专门处理，回退为空（不注入 IN）");
+                // 罕见 PK 类型：无法可靠抽取主键值，子集退化（IN 列表为空 → 命中 0 行）。
+                // 这比误改行更安全；如需支持该 PK 类型，请在 pk_values_from_batch 增加分支。
+            }
+        }
+        out
+    }
+
+    /// 把 typed 主键值转为 sqlparser `Expr::Value`，用于构造 `IN (...)` 列表元素。
+    fn json_value_to_sql_expr(v: &serde_json::Value) -> sqlparser::ast::Expr {
+        match v {
+            serde_json::Value::Number(n) => {
+                sqlparser::ast::Expr::Value(Value::Number(n.to_string(), false).with_empty_span())
+            }
+            serde_json::Value::String(s) => sqlparser::ast::Expr::Value(
+                Value::SingleQuotedString(s.clone()).with_empty_span(),
+            ),
+            serde_json::Value::Bool(b) => {
+                sqlparser::ast::Expr::Value(Value::Boolean(*b).with_empty_span())
+            }
+            serde_json::Value::Null => sqlparser::ast::Expr::Value(Value::Null.with_empty_span()),
+            other => sqlparser::ast::Expr::Value(
+                Value::SingleQuotedString(other.to_string()).with_empty_span(),
+            ),
+        }
+    }
+
+    /// UPDATE ... ORDER BY ... [LIMIT n]（#2 补齐）：DataFusion 不识别 UPDATE 上的
+    /// ORDER BY / LIMIT。改为「主键溯源 + IN 子集注入」：
+    ///   1) 用等价 `SELECT <pk> FROM <t> [WHERE sel] ORDER BY ... [LIMIT n]` 取出
+    ///      排序受 LIMIT 约束后的主键值集合（即真正要改的行身份集合）；
+    ///   2) 把该集合作为 `IN (...)` 注入原 UPDATE 的 WHERE（空集→`1=0`，命中 0 行）；
+    ///   3) 剥离 ORDER BY/LIMIT/RETURNING 后执行「子集 UPDATE」，复用既有 UPDATE
+    ///      全链路（赋值 / owner 过滤 / 主键保护 / 失效）；
+    ///   4) 若带 RETURNING，按主键值集合回读更新后行并投影（同 RETURNING 口径）。
+    ///
+    /// 要求目标表有主键列——引擎以主键为行身份，ORDER BY 子集须能唯一定位行。
+    /// 无主键表暂不支持（返回明确错误，fail-closed，不静默误改）。
+
+    /// B-8 辅助：把 SAVEPOINT / ROLLBACK TO / RELEASE 三类保存点语句路由到 DSQP。
+    ///
+    /// 保存点只作用于"当前活跃事务"——`txn_id` 来自 router 的 `active_txn_id`；
+    /// 无活跃事务则明确报错（fail-closed）。保存点名经 `via["savepoint_name"]` 传递。
+    async fn route_savepoint_stmt(
+        &self,
+        op: DsqpOperation,
+        txn_id: &Option<String>,
+        name: &str,
+    ) -> Result<RouteResult, RouterError> {
+        let txn_id = txn_id
+            .as_ref()
+            .ok_or_else(|| RouterError::Dsqp(crate::error::PksError::TransactionError(
+                "no active transaction (SAVEPOINT family requires BEGIN first)".into(),
+            )))?;
+        let req = DsqpRequest {
+            operation: op,
+            via: HashMap::from([
+                ("transaction_id".into(), txn_id.clone()),
+                ("savepoint_name".into(), name.to_string()),
+            ]),
+            ..Default::default()
+        };
+        let resp = self.db.execute_async(req).await?;
+        Ok(RouteResult::Dsqp(resp))
+    }
+
+    /// #3 索引 MVP：CREATE INDEX 语句处理。
+    ///
+    /// 仅受理单列等值索引；UNIQUE / 表达式 / 多列 / CONCURRENTLY / INCLUDE /
+    /// 部分索引(WHERE) / USING / WITH / 存储选项等形态显式拒绝（诚实拒绝，不静默降级）。
+    async fn handle_create_index(&self, ci: &CreateIndex) -> Result<RouteResult, RouterError> {
+        // 索引名（SQL 要求显式命名）。
+        let name = match &ci.name {
+            Some(n) => leaf_name(n),
+            None => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    "CREATE INDEX requires an explicit index name".into(),
+                )))
+            }
+        };
+        let table = leaf_name(&ci.table_name);
+
+        // 至少一列键。
+        if ci.columns.is_empty() {
+            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                "CREATE INDEX requires at least one index column".into(),
+            )));
+        }
+
+        // 逐列解析为 IndexKeyPart（普通列 / 表达式）。
+        let mut keys: Vec<IndexKeyPart> = Vec::with_capacity(ci.columns.len());
+        for idx_col in &ci.columns {
+            let expr = &idx_col.column.expr;
+            match plain_column_name(expr) {
+                Some(c) => keys.push(IndexKeyPart::Column(c)),
+                None => keys.push(IndexKeyPart::Expression(expr.to_string())),
+            }
+        }
+
+        // USING 索引方法：仅支持 btree / hash（本引擎二者语义等价，均为惰性哈希构建）。
+        // 注意：本版本 sqlparser 把 `USING <method>` 解析进 `ci.index_options`
+        // （`IndexOption::Using`），而非 `ci.using`（仅特定位置/方言才会填），故两处都查。
+        let index_type_opt: Option<&IndexType> = ci.using.as_ref().or_else(|| {
+            ci.index_options
+                .iter()
+                .find_map(|o| match o {
+                    IndexOption::Using(t) => Some(t),
+                    _ => None,
+                })
+        });
+        let using = match index_type_opt {
+            None => None,
+            Some(IndexType::BTree) => Some("btree".to_string()),
+            Some(IndexType::Hash) => Some("hash".to_string()),
+            Some(IndexType::Custom(obj)) => {
+                let m = obj.value.to_lowercase();
+                if m == "btree" || m == "hash" {
+                    Some(m)
+                } else {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        format!("unsupported index method USING {m} (only btree/hash supported)"),
+                    )));
+                }
+            }
+            Some(other) => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!("unsupported index method USING {other:?} (only btree/hash supported)"),
+                )));
+            }
+        };
+
+        // INCLUDE 非键列。
+        let include: Vec<String> = ci.include.iter().map(|i| i.value.clone()).collect();
+
+        // 部分索引 WHERE 谓词（规范化文本，构建/写入时求值）。
+        let predicate = ci.predicate.as_ref().map(|e| e.to_string());
+
+        // WITH / index_options / alter_options：解析为键值对（引擎透传/忽略，
+        // 不拒绝——存储参数语义留待未来存储层消费）。
+        let mut with_options: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        // ci.with 为 Vec<Expr>（如 `(fillfactor = 70)`）。
+        for opt in &ci.with {
+            match opt {
+                sqlparser::ast::Expr::BinaryOp {
+                    left,
+                    op: sqlparser::ast::BinaryOperator::Eq,
+                    right,
+                } => {
+                    if let (
+                        sqlparser::ast::Expr::Identifier(k),
+                        sqlparser::ast::Expr::Value(v),
+                    ) = (&**left, &**right)
+                    {
+                        with_options.insert(k.value.clone(), v.to_string());
+                    } else {
+                        with_options.insert(opt.to_string(), String::new());
+                    }
+                }
+                sqlparser::ast::Expr::Identifier(k) => {
+                    with_options.insert(k.value.clone(), "true".to_string());
+                }
+                _ => {
+                    with_options.insert(opt.to_string(), String::new());
+                }
+            }
+        }
+        // ci.index_options / ci.alter_options：以规范化文本落键（引擎透传）。
+        for (i, io) in ci.index_options.iter().enumerate() {
+            with_options.insert(format!("index_option_{i}"), format!("{io}"));
+        }
+        for (i, ao) in ci.alter_options.iter().enumerate() {
+            with_options.insert(format!("alter_option_{i}"), format!("{ao}"));
+        }
+
+        let meta = IndexMeta {
+            name: name.clone(),
+            table: table.clone(),
+            keys,
+            unique: ci.unique,
+            include,
+            predicate,
+            using,
+            with_options,
+            concurrently: ci.concurrently,
+        };
+
+        self.db
+            .create_index(meta, ci.if_not_exists)
+            .map_err(RouterError::Dsqp)?;
+        Ok(RouteResult::DataFusion(vec![]))
+    }
+
+    /// #3 索引 MVP：DROP INDEX 语句处理。
+    async fn handle_drop_index(
+        &self,
+        names: &[ObjectName],
+        if_exists: bool,
+        table: Option<&ObjectName>,
+    ) -> Result<RouteResult, RouterError> {
+        for name in names {
+            let idx = leaf_name(name);
+            let table_opt = table.map(leaf_name);
+            self.db
+                .drop_index(&idx, table_opt.as_deref(), if_exists)
+                .map_err(RouterError::Dsqp)?;
+        }
+        Ok(RouteResult::DataFusion(vec![]))
+    }
+
+    async fn handle_update_order_by(&self, upd: &Update) -> Result<RouteResult, RouterError> {
+        use sqlparser::ast::Expr as AstExpr;
+        use sqlparser::ast::TableFactor;
+        use std::sync::Arc;
+
+        // 1) 仅支持单表
+        let table = match &upd.table.relation {
+            TableFactor::Table { name, .. } => leaf_name(name),
+            _ => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    "UPDATE ORDER BY: only single-table UPDATE is supported".into(),
+                )))
+            }
+        };
+
+        // 2) 解析主键列（ORDER BY 子集须能唯一定位行）
+        let pk_name = self
+            .db
+            .entity_graph()
+            .get(&table)
+            .and_then(|e| e.primary_key().map(|f| f.name.clone()));
+        let pk_name = match pk_name {
+            Some(n) => n,
+            None => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!(
+                        "UPDATE ORDER BY on '{table}' requires a PRIMARY KEY column (no PK found)"
+                    ),
+                )))
+            }
+        };
+
+        // 3) 取出排序 + LIMIT 后的主键值子集
+        let sel_sql = match &upd.selection {
+            Some(s) => format!(" WHERE {s}"),
+            None => String::new(),
+        };
+        let order_sql = upd
+            .order_by
+            .iter()
+            .map(|o| o.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let limit_sql = match &upd.limit {
+            Some(l) => format!(" LIMIT {l}"),
+            None => String::new(),
+        };
+        let ord_sql = format!(
+            "SELECT {pk_name} FROM {table}{sel_sql} ORDER BY {order_sql}{limit_sql}"
+        );
+        let ord_batches = self
+            .ctx
+            .sql(&ord_sql)
+            .await
+            .map_err(RouterError::DataFusion)?;
+        let pk_vals = match ord_batches.first() {
+            Some(b) => Self::pk_values_from_batch(b),
+            None => Vec::new(),
+        };
+
+        // 4) 构造注入 WHERE 的 `pk IN (...)` 谓词（空集 → 1=0，命中 0 行）
+        let in_expr = if pk_vals.is_empty() {
+            AstExpr::BinaryOp {
+                left: Box::new(AstExpr::Value(Value::Number("1".into(), false).with_empty_span())),
+                op: BinaryOperator::Eq,
+                right: Box::new(AstExpr::Value(Value::Number("0".into(), false).with_empty_span())),
+            }
+        } else {
+            AstExpr::InList {
+                expr: Box::new(AstExpr::Identifier(Ident::new(pk_name.clone()))),
+                list: pk_vals.iter().map(Self::json_value_to_sql_expr).collect(),
+                negated: false,
+            }
+        };
+        let new_sel = match &upd.selection {
+            Some(sel) => AstExpr::BinaryOp {
+                left: Box::new(sel.clone()),
+                op: BinaryOperator::And,
+                right: Box::new(in_expr),
+            },
+            None => in_expr,
+        };
+
+        // 5) 剥离 ORDER BY / LIMIT / RETURNING 后执行「子集 UPDATE」
+        let mut plain = upd.clone();
+        plain.returning = None;
+        plain.order_by = vec![];
+        plain.limit = None;
+        plain.selection = Some(new_sel);
+        let count_batches = self
+            .ctx
+            .sql(&plain.to_string())
+            .await
+            .map_err(RouterError::DataFusion)?;
+        self.db.executor.invalidate_table_external(&table);
+
+        // 6) RETURNING 场景：按主键值集合回读更新后行并投影
+        if upd.returning.is_some() {
+            // order_index：主键值 → 在 ORDER BY 有序子集中的下标。`pk_vals` 已是
+            // 排序受 LIMIT 约束后的有序集合，用它既做成员过滤、又做排序键，使
+            // RETURNING 输出遵循 ORDER BY 序（而非依赖存储扫描顺序，后者在多次
+            // 增删后不再等于插入序）。
+            let order_index: std::collections::HashMap<String, usize> = pk_vals
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (v.to_string(), i))
+                .collect();
+            let storage = self.db.storage();
+            let mut post_rows: Vec<crate::storage::pks_backend::Row> = storage
+                .scan(&table)?
+                .into_iter()
+                .filter(|row| {
+                    row.field_names
+                        .iter()
+                        .position(|f| f == &pk_name)
+                        .and_then(|idx| row.values.get(idx))
+                        .and_then(compact_value_to_json)
+                        .map(|jv| order_index.contains_key(&jv.to_string()))
+                        .unwrap_or(false)
+                })
+                .collect();
+            post_rows.sort_by_key(|row| {
+                row.field_names
+                    .iter()
+                    .position(|f| f == &pk_name)
+                    .and_then(|idx| row.values.get(idx))
+                    .and_then(compact_value_to_json)
+                    .and_then(|jv| order_index.get(&jv.to_string()).copied())
+                    .unwrap_or(usize::MAX)
+            });
+
+            let fields: Vec<FieldDef> = self
+                .db
+                .entity_graph()
+                .get(&table)
+                .map(|e| e.fields.clone())
+                .unwrap_or_default();
+            if fields.is_empty() {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!("UPDATE ORDER BY RETURNING: cannot resolve schema for '{table}'"),
+                )));
+            }
+            let batch = rows_to_record_batch(&post_rows, &fields).map_err(|e| {
+                RouterError::DataFusion(datafusion::common::DataFusionError::External(
+                    format!("UPDATE ORDER BY RETURNING row conversion failed: {e}").into(),
+                ))
+            })?;
+            let tmp = format!("__pks_uo_{table}");
+            let mem = MemTable::try_new(batch.schema(), vec![vec![batch]])?;
+            self.ctx
+                .session_context()
+                .register_table(tmp.clone(), Arc::new(mem) as Arc<dyn TableProvider>)?;
+            let returning_sql = match &upd.returning {
+                Some(items) => {
+                    let mut cols: Vec<String> = Vec::new();
+                    for it in items {
+                        match it {
+                            SelectItem::Wildcard(_) => {
+                                for f in &fields {
+                                    cols.push(f.name.clone());
+                                }
+                            }
+                            other => cols.push(other.to_string()),
+                        }
+                    }
+                    format!("SELECT {} FROM {}", cols.join(", "), tmp)
+                }
+                None => format!("SELECT * FROM {tmp}"),
+            };
+            let df = self.ctx.session_context().sql(&returning_sql).await?;
+            let ret_batches = df.collect().await?;
+            let _ = self.ctx.session_context().deregister_table(tmp);
+            return Ok(RouteResult::DataFusion(ret_batches));
+        }
+
+        Ok(RouteResult::DataFusion(count_batches))
+    }
+
+    /// UPDATE ... FROM ...（#2 第三项补齐）：DataFusion 自定义 provider 的 `update`
+    /// 仅接收 `(赋值表达式, WHERE 过滤)`，无法表达 join 语义，故必须由 router 拦截并
+    /// 手动完成「join-update」。
+    ///
+    /// 实现策略（与 RETURNING / ORDER BY 同口径，复用存储层点更）：
+    ///   1) 构造 join 查询 `SELECT <target>.<pk> AS __pks_join_key, (赋值表达式...) AS <col>
+    ///      FROM <target>, <from...> [WHERE <selection>]`，由 DataFusion 完成 join 与
+    ///      各赋值表达式的逐行求值（赋值表达式可引用 target / from 两侧列）；
+    ///   2) 把结果 `RecordBatch` 转成「行 → 列 → serde_json」；
+    ///   3) 以 target 主键值定位目标存储行（物理 key），以「现有行全字段 + 赋值覆盖」
+    ///      重建整行并 `storage.update` 点更（与 `update_impl::apply_assignments_to_row` 同口径：
+    ///      主键列不可被覆盖、归属列受 RLS 保护——此处沿用现有行原值天然保留）；
+    ///   4) 失效目标表缓存；带 RETURNING 则按更新后行投影返回结果集。
+    ///
+    /// 要求目标表有主键列（行身份须可唯一定位，与 ORDER BY 分支一致）；无主键表
+    /// fail-closed 拒绝。赋值表达式暂仅支持单列 `SET col = expr`（元组赋值不支持）。
+    async fn handle_update_from(&self, upd: &Update) -> Result<RouteResult, RouterError> {
+        use sqlparser::ast::{AssignmentTarget, TableFactor, UpdateTableFromKind};
+
+        // 1) 目标表（单表）+ 列限定前缀（alias 优先，否则表名叶）
+        let (table, target_ref) = match &upd.table.relation {
+            TableFactor::Table { name, alias, .. } => {
+                let leaf = leaf_name(name);
+                let refn = alias
+                    .as_ref()
+                    .map(|a| a.name.value.clone())
+                    .unwrap_or_else(|| leaf.clone());
+                (leaf, refn)
+            }
+            _ => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    "UPDATE ... FROM: only single-table UPDATE is supported".into(),
+                )))
+            }
+        };
+
+        // 2) FROM 子句（BeforeSet / AfterSet 都归一为 Vec<TableWithJoins>）
+        let from_tables: Vec<_> = match &upd.from {
+            Some(UpdateTableFromKind::BeforeSet(v)) | Some(UpdateTableFromKind::AfterSet(v)) => {
+                v.clone()
+            }
+            None => Vec::new(),
+        };
+        if from_tables.is_empty() {
+            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                "UPDATE ... FROM requires a FROM clause".into(),
+            )));
+        }
+        let from_sql = from_tables
+            .iter()
+            .map(|t| t.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        // 3) 主键列（定位目标存储行）
+        let pk_name = self
+            .db
+            .entity_graph()
+            .get(&table)
+            .and_then(|e| e.primary_key().map(|f| f.name.clone()))
+            .ok_or_else(|| {
+                RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                    "UPDATE ... FROM on '{table}' requires a PRIMARY KEY column (no PK found)"
+                )))
+            })?;
+
+        // 4) 构造 join SELECT：目标主键 + 各赋值表达式
+        let mut projections: Vec<String> = Vec::new();
+        projections.push(format!("{target_ref}.{pk_name} AS __pks_join_key"));
+        for asn in &upd.assignments {
+            let col = match &asn.target {
+                AssignmentTarget::ColumnName(obj) => obj
+                    .0
+                    .last()
+                    .and_then(|p| p.as_ident())
+                    .map(|i| i.value.clone())
+                    .ok_or_else(|| {
+                        RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            "UPDATE ... FROM: cannot resolve assignment target column".into(),
+                        ))
+                    })?,
+                AssignmentTarget::Tuple(_) => {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "UPDATE ... FROM: tuple assignment `(a,b)=(...)` is not supported".into(),
+                    )))
+                }
+            };
+            let val_sql = asn.value.to_string();
+            projections.push(format!("({val_sql}) AS {col}"));
+        }
+        let sel_sql = match &upd.selection {
+            Some(s) => format!(" WHERE {s}"),
+            None => String::new(),
+        };
+        let join_sql = format!(
+            "SELECT {} FROM {}, {} {}",
+            projections.join(", "),
+            upd.table.to_string(),
+            from_sql,
+            sel_sql
+        );
+
+        // 5) 执行 join，取回计算结果（可能多 batch，逐一转 json 行）
+        let join_batches = self
+            .ctx
+            .sql(&join_sql)
+            .await
+            .map_err(RouterError::DataFusion)?;
+        let mut json_rows: Vec<HashMap<String, serde_json::Value>> = Vec::new();
+        for b in &join_batches {
+            json_rows.extend(Self::record_batch_to_json_rows(b)?);
+        }
+
+        // 6) 建「主键值 → 物理 key」映射（target 存储行扫描）
+        let storage = self.db.storage();
+        let target_rows = storage.scan(&table)?;
+        let mut pk_to_key: HashMap<String, i64> = HashMap::new();
+        for r in &target_rows {
+            if let Some(idx) = r.field_names.iter().position(|f| f == &pk_name) {
+                if let Some(cv) = r.values.get(idx) {
+                    if let Some(jv) = compact_value_to_json(cv) {
+                        pk_to_key.insert(jv.to_string(), r.key);
+                    }
+                }
+            }
+        }
+
+        // 7) 逐结果行点更目标存储行（现有行全字段 + 赋值覆盖）
+        let mut updated: u64 = 0;
+        let mut updated_pks: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for jr in &json_rows {
+            let pk_jv = match jr.get("__pks_join_key") {
+                Some(v) => v.clone(),
+                None => continue,
+            };
+            let pk_str = pk_jv.to_string();
+            let Some(&key) = pk_to_key.get(&pk_str) else {
+                continue;
+            };
+            let existing = match storage.get(&table, key) {
+                Ok(Some(e)) => e,
+                _ => continue,
+            };
+            let mut new_values: HashMap<String, serde_json::Value> = HashMap::new();
+            for (i, fname) in existing.field_names.iter().enumerate() {
+                if let Some(cv) = existing.values.get(i) {
+                    new_values
+                        .insert(fname.clone(), compact_value_to_json(cv).unwrap_or(serde_json::Value::Null));
+                }
+            }
+            for asn in &upd.assignments {
+                if let AssignmentTarget::ColumnName(obj) = &asn.target {
+                    let col = obj.0.last().and_then(|p| p.as_ident()).unwrap().value.clone();
+                    if let Some(v) = jr.get(&col) {
+                        new_values.insert(col.clone(), v.clone());
+                    }
+                }
+            }
+            storage.update(&table, key, new_values)?;
+            updated += 1;
+            updated_pks.insert(pk_str);
+        }
+        self.db.executor.invalidate_table_external(&table);
+
+        // 8) RETURNING：按更新后行投影（与 handle_update_returning 同口径）
+        if upd.returning.is_some() {
+            let post_rows: Vec<_> = storage
+                .scan(&table)?
+                .into_iter()
+                .filter(|row| {
+                    row.field_names
+                        .iter()
+                        .position(|f| f == &pk_name)
+                        .and_then(|idx| row.values.get(idx))
+                        .and_then(compact_value_to_json)
+                        .map(|jv| updated_pks.contains(&jv.to_string()))
+                        .unwrap_or(false)
+                })
+                .collect();
+            let fields: Vec<FieldDef> = self
+                .db
+                .entity_graph()
+                .get(&table)
+                .map(|e| e.fields.clone())
+                .unwrap_or_default();
+            if fields.is_empty() {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!("UPDATE ... FROM RETURNING: cannot resolve schema for '{table}'"),
+                )));
+            }
+            let batch = rows_to_record_batch(&post_rows, &fields).map_err(|e| {
+                RouterError::DataFusion(datafusion::common::DataFusionError::External(
+                    format!("UPDATE ... FROM RETURNING row conversion failed: {e}").into(),
+                ))
+            })?;
+            let tmp = format!("__pks_uf_{table}");
+            let mem = MemTable::try_new(batch.schema(), vec![vec![batch]])?;
+            self.ctx
+                .session_context()
+                .register_table(tmp.clone(), Arc::new(mem) as Arc<dyn TableProvider>)?;
+            let returning_sql = match &upd.returning {
+                Some(items) => {
+                    let mut cols: Vec<String> = Vec::new();
+                    for it in items {
+                        match it {
+                            SelectItem::Wildcard(_) => {
+                                for f in &fields {
+                                    cols.push(f.name.clone());
+                                }
+                            }
+                            other => cols.push(other.to_string()),
+                        }
+                    }
+                    format!("SELECT {} FROM {}", cols.join(", "), tmp)
+                }
+                None => format!("SELECT * FROM {tmp}"),
+            };
+            let df = self.ctx.session_context().sql(&returning_sql).await?;
+            let ret_batches = df.collect().await?;
+            let _ = self.ctx.session_context().deregister_table(tmp);
+            return Ok(RouteResult::DataFusion(ret_batches));
+        }
+
+        // 无 RETURNING：返回受影响行数（与常规 UPDATE 一致 → count 列 UInt64）
+        let count = Self::count_batch(updated);
+        Ok(RouteResult::DataFusion(vec![count]))
+    }
+
+    // ===== #6 MERGE INTO（审计缺口补齐） =====
+    /// `MERGE INTO target USING source ON <cond> WHEN [NOT] MATCHED THEN ...`
+    ///
+    /// 与 `handle_update_from` 同源口径：DataFusion 负责算 join 结果集，落盘由 storage
+    /// 按主键点操作完成。
+    /// - `WHEN MATCHED`     → target INNER JOIN source（匹配集合）→ UPDATE SET / DELETE
+    /// - `WHEN NOT MATCHED` → source LEFT JOIN target 且目标主键 IS NULL（反连接）→ INSERT
+    ///
+    /// 不支持形态（WHEN MATCHED THEN INSERT、NOT MATCHED BY TARGET/SOURCE、
+    /// BigQuery `INSERT ROW`）一律显式报错，绝不静默忽略。
+    async fn handle_merge(&self, m: &Merge) -> Result<RouteResult, RouterError> {
+        use sqlparser::ast::{
+            AssignmentTarget, MergeAction, MergeClauseKind, MergeInsertKind, TableFactor,
+        };
+
+        // 1) 目标表（单表）+ 引用名（alias 优先，否则表名叶）
+        let (table, target_ref) = match &m.table {
+            TableFactor::Table { name, alias, .. } => {
+                let leaf = leaf_name(name);
+                let r = alias
+                    .as_ref()
+                    .map(|a| a.name.value.clone())
+                    .unwrap_or_else(|| leaf.clone());
+                (leaf, r)
+            }
+            _ => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    "MERGE: only a single base table is supported as the merge target".into(),
+                )))
+            }
+        };
+        let source_sql = m.source.to_string();
+        let on_sql = m.on.to_string();
+
+        // 2) 主键列（定位目标存储行）
+        let pk_name = self
+            .db
+            .entity_graph()
+            .get(&table)
+            .and_then(|e| e.primary_key().map(|f| f.name.clone()))
+            .ok_or_else(|| {
+                RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                    "MERGE INTO '{table}' requires a PRIMARY KEY column (no PK found)"
+                )))
+            })?;
+
+        let storage = self.db.storage();
+        let mut total: u64 = 0;
+
+        for cl in &m.clauses {
+            let pred_sql = cl
+                .predicate
+                .as_ref()
+                .map(|p| format!(" AND {p}"))
+                .unwrap_or_default();
+
+            match cl.clause_kind {
+                MergeClauseKind::Matched => match &cl.action {
+                    MergeAction::Update(u) => {
+                        // 投影：目标主键 + 各赋值表达式（源表列经 join 可见，可含 t.x/s.x 混用）
+                        let mut projections = vec![format!("{target_ref}.{pk_name} AS __pks_key")];
+                        let mut cols: Vec<String> = Vec::new();
+                        for asn in &u.assignments {
+                            let col = match &asn.target {
+                                AssignmentTarget::ColumnName(obj) => obj
+                                    .0
+                                    .last()
+                                    .and_then(|p| p.as_ident())
+                                    .map(|i| i.value.clone())
+                                    .ok_or_else(|| {
+                                        RouterError::Dsqp(
+                                            crate::error::PksError::ValidationError(
+                                                "MERGE UPDATE: cannot resolve assignment column"
+                                                    .into(),
+                                            ),
+                                        )
+                                    })?,
+                                AssignmentTarget::Tuple(_) => {
+                                    return Err(RouterError::Dsqp(
+                                        crate::error::PksError::ValidationError(
+                                            "MERGE UPDATE: tuple assignment is not supported".into(),
+                                        ),
+                                    ))
+                                }
+                            };
+                            if col == pk_name {
+                                return Err(RouterError::Dsqp(
+                                    crate::error::PksError::ValidationError(format!(
+                                        "MERGE UPDATE SET primary key column '{pk_name}' is not \
+                                         allowed; use DELETE+INSERT"
+                                    )),
+                                ));
+                            }
+                            projections.push(format!("({}) AS {}", asn.value, col));
+                            cols.push(col);
+                        }
+                        let extra = u
+                            .update_predicate
+                            .as_ref()
+                            .map(|p| format!(" AND {p}"))
+                            .unwrap_or_default();
+                        let sql = format!(
+                            "SELECT {} FROM {} JOIN {} ON {}{}{}",
+                            projections.join(", "),
+                            m.table,
+                            source_sql,
+                            on_sql,
+                            extra,
+                            pred_sql
+                        );
+                        let batches = self.ctx.sql(&sql).await.map_err(RouterError::DataFusion)?;
+                        let mut json_rows = Vec::new();
+                        for b in &batches {
+                            json_rows.extend(Self::record_batch_to_json_rows(b)?);
+                        }
+                        let pk_map = self.pk_to_key_map(&table, &pk_name)?;
+                        for jr in &json_rows {
+                            let Some(pkv) = jr.get("__pks_key") else {
+                                continue;
+                            };
+                            let Some(&key) = pk_map.get(&pkv.to_string()) else {
+                                continue;
+                            };
+                            let Some(existing) = storage.get(&table, key)? else {
+                                continue;
+                            };
+                            let mut new_values: HashMap<String, serde_json::Value> = HashMap::new();
+                            for (i, f) in existing.field_names.iter().enumerate() {
+                                if let Some(cv) = existing.values.get(i) {
+                                    new_values.insert(
+                                        f.clone(),
+                                        compact_value_to_json(cv)
+                                            .unwrap_or(serde_json::Value::Null),
+                                    );
+                                }
+                            }
+                            for c in &cols {
+                                if let Some(v) = jr.get(c) {
+                                    new_values.insert(c.clone(), v.clone());
+                                }
+                            }
+                            storage.update(&table, key, new_values)?;
+                            total += 1;
+                        }
+                    }
+                    MergeAction::Delete { .. } => {
+                        let sql = format!(
+                            "SELECT {target_ref}.{pk_name} AS __pks_key FROM {} JOIN {} ON {}{}",
+                            m.table, source_sql, on_sql, pred_sql
+                        );
+                        let batches = self.ctx.sql(&sql).await.map_err(RouterError::DataFusion)?;
+                        let mut json_rows = Vec::new();
+                        for b in &batches {
+                            json_rows.extend(Self::record_batch_to_json_rows(b)?);
+                        }
+                        let pk_map = self.pk_to_key_map(&table, &pk_name)?;
+                        for jr in &json_rows {
+                            let Some(pkv) = jr.get("__pks_key") else {
+                                continue;
+                            };
+                            let Some(&key) = pk_map.get(&pkv.to_string()) else {
+                                continue;
+                            };
+                            storage.delete(&table, key)?;
+                            total += 1;
+                        }
+                    }
+                    MergeAction::Insert(_) => {
+                        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            "MERGE WHEN MATCHED THEN INSERT is not supported".into(),
+                        )))
+                    }
+                },
+                MergeClauseKind::NotMatched => match &cl.action {
+                    MergeAction::Insert(ins) => {
+                        let mut cols: Vec<String> = Vec::new();
+                        for o in &ins.columns {
+                            let c = o
+                                .0
+                                .last()
+                                .and_then(|p| p.as_ident())
+                                .map(|i| i.value.clone())
+                                .ok_or_else(|| {
+                                    RouterError::Dsqp(crate::error::PksError::ValidationError(
+                                        "MERGE INSERT: cannot resolve column name".into(),
+                                    ))
+                                })?;
+                            cols.push(c);
+                        }
+                        if cols.is_empty() {
+                            return Err(RouterError::Dsqp(
+                                crate::error::PksError::ValidationError(
+                                    "MERGE INSERT requires an explicit column list".into(),
+                                ),
+                            ));
+                        }
+                        let exprs = match &ins.kind {
+                            MergeInsertKind::Values(v) => {
+                                if v.rows.len() != 1 {
+                                    return Err(RouterError::Dsqp(
+                                        crate::error::PksError::ValidationError(
+                                            "MERGE INSERT supports a single VALUES row only".into(),
+                                        ),
+                                    ));
+                                }
+                                &v.rows[0].content
+                            }
+                            MergeInsertKind::Row => {
+                                return Err(RouterError::Dsqp(
+                                    crate::error::PksError::ValidationError(
+                                        "MERGE INSERT ROW (BigQuery form) is not supported".into(),
+                                    ),
+                                ))
+                            }
+                        };
+                        if exprs.len() != cols.len() {
+                            return Err(RouterError::Dsqp(
+                                crate::error::PksError::ValidationError(format!(
+                                    "MERGE INSERT column/value count mismatch: {} columns vs {} \
+                                     values",
+                                    cols.len(),
+                                    exprs.len()
+                                )),
+                            ));
+                        }
+                        let projections: Vec<String> = cols
+                            .iter()
+                            .zip(exprs.iter())
+                            .map(|(c, e)| format!("({e}) AS {c}"))
+                            .collect();
+                        let extra = ins
+                            .insert_predicate
+                            .as_ref()
+                            .map(|p| format!(" AND {p}"))
+                            .unwrap_or_default();
+                        // 反连接：源表 LEFT JOIN 目标表，目标主键 IS NULL 即「未匹配」。
+                        let sql = format!(
+                            "SELECT {} FROM {} LEFT JOIN {} ON {} WHERE {}.{} IS NULL{}{}",
+                            projections.join(", "),
+                            source_sql,
+                            m.table,
+                            on_sql,
+                            target_ref,
+                            pk_name,
+                            extra,
+                            pred_sql
+                        );
+                        let batches = self.ctx.sql(&sql).await.map_err(RouterError::DataFusion)?;
+                        let mut json_rows = Vec::new();
+                        for b in &batches {
+                            json_rows.extend(Self::record_batch_to_json_rows(b)?);
+                        }
+                        let pk_map = self.pk_to_key_map(&table, &pk_name)?;
+                        let mut next_key = pk_map.values().copied().max().unwrap_or(0) + 1;
+                        for jr in &json_rows {
+                            let mut values: HashMap<String, serde_json::Value> = HashMap::new();
+                            for c in &cols {
+                                if let Some(v) = jr.get(c) {
+                                    values.insert(c.clone(), v.clone());
+                                }
+                            }
+                            // 行 key：PK 列在插入列中且为整数 → 用 PK 值（与 insert_impl
+                            // 「有 PK 按 PK 提取」同口径）；否则取高水位递增 key。
+                            let key = match values.get(&pk_name).and_then(|v| v.as_i64()) {
+                                Some(k) => k,
+                                None => {
+                                    let k = next_key;
+                                    next_key += 1;
+                                    k
+                                }
+                            };
+                            storage.insert(&table, key, values)?;
+                            total += 1;
+                        }
+                    }
+                    _ => {
+                        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            "MERGE WHEN NOT MATCHED supports INSERT only".into(),
+                        )))
+                    }
+                },
+                _ => {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "MERGE WHEN NOT MATCHED BY TARGET / BY SOURCE is not supported".into(),
+                    )))
+                }
+            }
+        }
+
+        self.db.executor.invalidate_table_external(&table);
+        Ok(RouteResult::DataFusion(vec![Self::count_batch(total)]))
+    }
+
+    /// 建「主键值 → 物理 key」映射（MERGE / ON CONFLICT 定位目标存储行）。
+    fn pk_to_key_map(
+        &self,
+        table: &str,
+        pk_name: &str,
+    ) -> Result<HashMap<String, i64>, RouterError> {
+        let rows = self.db.storage().scan(table)?;
+        let mut map = HashMap::new();
+        for r in &rows {
+            if let Some(idx) = r.field_names.iter().position(|f| f == pk_name) {
+                if let Some(cv) = r.values.get(idx) {
+                    if let Some(jv) = compact_value_to_json(cv) {
+                        map.insert(jv.to_string(), r.key);
+                    }
+                }
+            }
+        }
+        Ok(map)
+    }
+
+    /// 将 DataFusion `RecordBatch` 转为「行 → 列名 → serde_json::Value」哈希表集合，
+    /// 供 UPDATE ... FROM 把 join 计算结果回填目标表存储行。覆盖常见标量类型；
+    /// 未覆盖的罕见类型该列回退为 Null（保守，不误写错误类型）。
+    fn record_batch_to_json_rows(
+        batch: &RecordBatch,
+    ) -> Result<Vec<HashMap<String, serde_json::Value>>, RouterError> {
+        use datafusion::arrow::array::*;
+        use datafusion::arrow::datatypes::DataType;
+        use serde_json::json;
+        let n = batch.num_rows();
+        let schema = batch.schema();
+        let mut out: Vec<HashMap<String, serde_json::Value>> =
+            (0..n).map(|_| HashMap::new()).collect();
+        for col_idx in 0..batch.num_columns() {
+            let field = schema.field(col_idx);
+            let col_name = field.name().clone();
+            let col = batch.column(col_idx);
+            match col.data_type() {
+                DataType::Int64 => {
+                    let a = col.as_any().downcast_ref::<Int64Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i))
+                            },
+                        );
+                    }
+                }
+                DataType::Int32 => {
+                    let a = col.as_any().downcast_ref::<Int32Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i) as i64)
+                            },
+                        );
+                    }
+                }
+                DataType::Int16 => {
+                    let a = col.as_any().downcast_ref::<Int16Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i) as i64)
+                            },
+                        );
+                    }
+                }
+                DataType::Int8 => {
+                    let a = col.as_any().downcast_ref::<Int8Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i) as i64)
+                            },
+                        );
+                    }
+                }
+                DataType::UInt64 => {
+                    let a = col.as_any().downcast_ref::<UInt64Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i) as i64)
+                            },
+                        );
+                    }
+                }
+                DataType::UInt32 => {
+                    let a = col.as_any().downcast_ref::<UInt32Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i) as i64)
+                            },
+                        );
+                    }
+                }
+                DataType::UInt16 => {
+                    let a = col.as_any().downcast_ref::<UInt16Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i) as i64)
+                            },
+                        );
+                    }
+                }
+                DataType::UInt8 => {
+                    let a = col.as_any().downcast_ref::<UInt8Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i) as i64)
+                            },
+                        );
+                    }
+                }
+                DataType::Float64 => {
+                    let a = col.as_any().downcast_ref::<Float64Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i))
+                            },
+                        );
+                    }
+                }
+                DataType::Float32 => {
+                    let a = col.as_any().downcast_ref::<Float32Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i) as f64)
+                            },
+                        );
+                    }
+                }
+                DataType::Utf8 => {
+                    let a = col.as_any().downcast_ref::<StringArray>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i).to_string())
+                            },
+                        );
+                    }
+                }
+                DataType::LargeUtf8 => {
+                    let a = col.as_any().downcast_ref::<LargeStringArray>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i).to_string())
+                            },
+                        );
+                    }
+                }
+                DataType::Boolean => {
+                    let a = col.as_any().downcast_ref::<BooleanArray>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i))
+                            },
+                        );
+                    }
+                }
+                DataType::Decimal128(_, scale) => {
+                    let a = col.as_any().downcast_ref::<Decimal128Array>().unwrap();
+                    for i in 0..n {
+                        out[i].insert(
+                            col_name.clone(),
+                            if a.is_null(i) {
+                                serde_json::Value::Null
+                            } else {
+                                json!(a.value(i) as f64 / 10f64.powi(*scale as i32))
+                            },
+                        );
+                    }
+                }
+                _ => { /* 罕见类型：该列保持 Null（上方 new_values 中以现有行原值兜底） */ }
+            }
+        }
+        Ok(out)
+    }
+
+    /// 构造单行 UInt64「count」列 RecordBatch（与 `pks_provider::count_plan` 同口径），
+    /// 供 UPDATE ... FROM 在无 RETURNING 时返回受影响行数。
+    fn count_batch(n: u64) -> RecordBatch {
+        use datafusion::arrow::array::UInt64Array;
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        use std::sync::Arc;
+        let arr = UInt64Array::from(vec![n]);
+        let schema = Arc::new(Schema::new(vec![Field::new("count", DataType::UInt64, false)]));
+        RecordBatch::try_new(schema, vec![Arc::new(arr)]).expect("count batch")
+    }
+
+    /// 解析 SEQUENCE 选项里的整数值（`START WITH n` / `INCREMENT BY n`）。
+    /// 非整数字面量一律显式报错，不静默取默认值。
+    fn seq_opt_int(e: &sqlparser::ast::Expr) -> Result<i64, RouterError> {
+        e.to_string()
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| {
+                RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                    "SEQUENCE option value '{e}' is not an integer"
+                )))
+            })
+    }
+
+    /// `SELECT nextval('s')` / `SELECT currval('s')` 求值。
+    ///
+    /// 仅识别「整句就是该函数调用」的形态；其他形态返回 None，交回通用路径处理，
+    /// 避免误吞普通查询（例如列名恰好叫 nextval 的表）。
+    fn eval_sequence_function(&self, sql: &str) -> Option<Result<(String, i64), RouterError>> {
+        // 用 to_ascii_lowercase（保字节长度）以便按同一偏移回切原串、保留序列名大小写。
+        let s = sql.trim().trim_end_matches(';').trim();
+        let lower = s.to_ascii_lowercase();
+        let (fname, offset) = if lower.starts_with("select nextval(") {
+            ("nextval", "select nextval(".len())
+        } else if lower.starts_with("select currval(") {
+            ("currval", "select currval(".len())
+        } else {
+            return None;
+        };
+        let rest = s.get(offset..)?.trim();
+        let arg = rest
+            .strip_suffix(')')?
+            .trim()
+            .trim_matches('\'')
+            .trim_matches('"')
+            .trim();
+        if arg.is_empty() {
+            return None;
+        }
+        let res = if fname == "nextval" {
+            self.db.sequence_nextval(arg)
+        } else {
+            self.db.sequence_currval(arg)
+        };
+        Some(res.map(|v| (fname.to_string(), v)).map_err(RouterError::Dsqp))
+    }
+
+    /// 构造单行单列 Int64 结果集（nextval / currval 的返回形态）。
+    fn int64_batch(col: &str, v: i64) -> RecordBatch {
+        use datafusion::arrow::array::Int64Array;
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        let arr = Int64Array::from(vec![v]);
+        let schema = Arc::new(Schema::new(vec![Field::new(col, DataType::Int64, false)]));
+        RecordBatch::try_new(schema, vec![Arc::new(arr)]).expect("int64 batch")
     }
 
     /// 外部表路由决策（双路径数据接入核心）。

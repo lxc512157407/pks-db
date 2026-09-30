@@ -24,19 +24,7 @@ pub(crate) async fn update_impl(
             format!("table '{}' is an immutable system table, UPDATE is forbidden", provider.table).into(),
         ));
     }
-    // assignments 分两类：字面量（静态模板，一次转换）与非常量表达式
-    // （P3 支持：逐行代入求值——`SET col = col + 1`/`SET a = b`/`SET x = 7*6`）
-    let mut updates: HashMap<String, serde_json::Value> = HashMap::new();
-    let mut row_exprs: Vec<(String, Expr)> = Vec::new();
-    for (col, expr) in &assignments {
-        if let Some(v) = expr_to_json_value(expr) {
-            updates.insert(col.clone(), v);
-        } else {
-            // 非字面量：交逐行求值器（eval_expr_with_row 支持的算术/列引用
-            // 形态）；完全不支持的形态求值时返回 None → 逐行报错
-            row_exprs.push((col.clone(), expr.clone()));
-        }
-    }
+    let (mut updates, row_exprs) = split_assignments(&assignments);
     // 归属列不可 SET（B7）：UPDATE 永不改归属（整行重写以原行 owner 为准，
     // 下面"以 existing 为基础合并"天然保留原归属，此处剥离防显式 SET 走私）。
     crate::auth::strip_owner_from_update(&mut updates);
@@ -149,43 +137,116 @@ pub(crate) async fn update_impl(
 
     let mut updated: u64 = 0;
     for row in &rows {
-        // Row.key 是 i64 主键；storage.update 签名是 (table, key, HashMap<字段,Value>)
-        // 先取原行 → 合并 updates → 整行重写
-        if let Ok(Some(existing)) = provider.storage.get(&provider.table, row.key) {
-            // existing 是 Arc<Row>，以原行为基础应用 updates 覆盖
-            let mut new_values: HashMap<String, serde_json::Value> = HashMap::new();
-            for (i, fname) in existing.field_names.iter().enumerate() {
-                if let Some(cv) = existing.values.get(i) {
-                    new_values.insert(
-                        fname.clone(),
-                        compact_value_to_json(cv).unwrap_or(serde_json::Value::Null),
-                    );
-                }
-            }
-            // 覆盖被 SET 的字段：字面量模板 + 表达式逐行求值（P3：SET col = col + 1
-            // 等非常量赋值按本行现值代入求值；求值失败报错而非静默跳过）
-            for (k, v) in &updates {
-                new_values.insert(k.clone(), v.clone());
-            }
-            for (col, expr) in &row_exprs {
-                match eval_expr_with_row(expr, &existing) {
-                    Some(v) => {
-                        new_values.insert(col.clone(), v);
-                    }
-                    None => {
-                        return Err(DataFusionError::NotImplemented(format!(
-                            "UPDATE SET {col} = {expr:?}：表达式无法对行 key={} 求值（支持列引用/字面量/算术/比较；子查询等不支持）",
-                            row.key
-                        )));
-                    }
-                }
-            }
-            provider.storage
-                .update(&provider.table, row.key, new_values)
-                .map_err(|e| {
-                    DataFusionError::External(format!("PKS update failed: {e}").into())
-                })?;
+        if apply_assignments_to_row(provider, row, &updates, &row_exprs)? {
             updated += 1;
+        }
+    }
+    Ok(count_plan(state, updated).await?)
+}
+
+/// 拆分 assignments 为字面量模板 + 逐行表达式（与 `update_impl` 同口径）。
+fn split_assignments(
+    assignments: &[(String, Expr)],
+) -> (
+    HashMap<String, serde_json::Value>,
+    Vec<(String, Expr)>,
+) {
+    let mut updates: HashMap<String, serde_json::Value> = HashMap::new();
+    let mut row_exprs: Vec<(String, Expr)> = Vec::new();
+    for (col, expr) in assignments {
+        if let Some(v) = expr_to_json_value(expr) {
+            updates.insert(col.clone(), v);
+        } else {
+            row_exprs.push((col.clone(), expr.clone()));
+        }
+    }
+    (updates, row_exprs)
+}
+
+/// 对单行应用 UPDATE assignments（字面量模板 + 表达式逐行求值），整行重写。
+/// 返回 `true` 表示该行存在并被更新；`false` 表示 key 已不存在（无操作）。
+pub(crate) fn apply_assignments_to_row(
+    provider: &PksTableProvider,
+    row: &crate::storage::pks_backend::Row,
+    updates: &HashMap<String, serde_json::Value>,
+    row_exprs: &[(String, Expr)],
+) -> datafusion::common::Result<bool> {
+    if let Ok(Some(existing)) = provider.storage.get(&provider.table, row.key) {
+        // existing 是 Arc<Row>，以原行为基础应用 updates 覆盖
+        let mut new_values: HashMap<String, serde_json::Value> = HashMap::new();
+        for (i, fname) in existing.field_names.iter().enumerate() {
+            if let Some(cv) = existing.values.get(i) {
+                new_values.insert(
+                    fname.clone(),
+                    compact_value_to_json(cv).unwrap_or(serde_json::Value::Null),
+                );
+            }
+        }
+        // 覆盖被 SET 的字段：字面量模板 + 表达式逐行求值（P3：SET col = col + 1
+        // 等非常量赋值按本行现值代入求值；求值失败报错而非静默跳过）
+        for (k, v) in updates {
+            new_values.insert(k.clone(), v.clone());
+        }
+        for (col, expr) in row_exprs {
+            match eval_expr_with_row(expr, &existing) {
+                Some(v) => {
+                    new_values.insert(col.clone(), v);
+                }
+                None => {
+                    return Err(DataFusionError::NotImplemented(format!(
+                        "UPDATE SET {col} = {expr:?}：表达式无法对行 key={} 求值（支持列引用/字面量/算术/比较；子查询等不支持）",
+                        row.key
+                    )));
+                }
+            }
+        }
+        provider
+            .storage
+            .update(&provider.table, row.key, new_values)
+            .map_err(|e| DataFusionError::External(format!("PKS update failed: {e}").into()))?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+/// 仅更新指定 key 集合的行（供 `UPDATE ... ORDER BY ... LIMIT` 等需要精确控制
+/// 受影响行集的场景）。赋值拆分 / 归属剥离 / 主键保护口径与 `update_impl` 一致。
+pub(crate) async fn update_rows_by_keys(
+    provider: &PksTableProvider,
+    state: &dyn datafusion::catalog::Session,
+    assignments: Vec<(String, Expr)>,
+    keys: &[i64],
+) -> datafusion::common::Result<Arc<dyn ExecutionPlan>> {
+    if crate::protocol::system_tables::is_immutable_table(&provider.table) {
+        return Err(DataFusionError::External(
+            format!(
+                "table '{}' is an immutable system table, UPDATE is forbidden",
+                provider.table
+            )
+            .into(),
+        ));
+    }
+    let (mut updates, row_exprs) = split_assignments(&assignments);
+    crate::auth::strip_owner_from_update(&mut updates);
+    if let Some(pk) = provider.entity.primary_key().map(|f| f.name.clone()) {
+        if updates.contains_key(&pk) {
+            return Err(DataFusionError::NotImplemented(format!(
+                "UPDATE SET primary key column '{}' is not allowed; use DELETE+INSERT",
+                pk
+            )));
+        }
+    }
+    let mut updated: u64 = 0;
+    for key in keys {
+        let row = provider
+            .storage
+            .get(&provider.table, *key)
+            .map_err(|e| DataFusionError::External(format!("PKS get failed: {e}").into()))?;
+        if let Some(row) = row {
+            if apply_assignments_to_row(provider, &row, &updates, &row_exprs)? {
+                updated += 1;
+            }
         }
     }
     Ok(count_plan(state, updated).await?)

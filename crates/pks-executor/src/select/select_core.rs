@@ -91,8 +91,10 @@ impl DsqpExecutor {
         if !filters.is_empty() {
             self.ensure_global_secondary_index(&req.table)?;
         }
-        // 6. GSI 点查短路 + 扫描调度
-        let gsi_hit = self.probe_gsi(req, &filters);
+        // 6. GSI 点查短路 + 扫描调度（GSI 命中后用其点查结果；否则尝试 SQL 二级索引命中）
+        let gsi_hit = self
+            .probe_gsi(req, &filters)
+            .or_else(|| self.probe_sql_index(req, &filters));
         let (rows, need_projection) = self.fetch_rows(req, &plan, &filters, gsi_hit)?;
 
         // OCC 工作集合并：显式事务合并 pending 写入（read-your-writes）。
@@ -309,4 +311,208 @@ impl DsqpExecutor {
             _ => Ok((self.execute_filtered_scan(req)?, true)),
         }
     }
+
+    /// #3 索引 MVP：探测 SQL 二级索引命中。
+    ///
+    /// 仅当实体存在 `CREATE INDEX` 索引且过滤条件命中索引列时，委托
+    /// [`crate::sql_index::SqlIndexStore::probe`] 做惰性内存哈希点查；否则返回 `None`
+    /// 让上层回退到 GSI / 全表扫描。任何异常一律降级为 `None`（正确性优先）。
+    pub(crate) fn probe_sql_index(
+        &self,
+        req: &crate::protocol::DsqpRequest,
+        filters: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> Option<Vec<crate::storage::pks_backend::Row>> {
+        let entity = self.get_entity(&req.table)?;
+        self.sql_indexes
+            .probe(&req.table, filters, &self.storage, &entity)
+            .ok()
+            .flatten()
+    }
+
+    /// #3 索引 MVP：使指定表的 SQL 二级索引内存缓存失效。
+    ///
+    /// 由 PksDb（CREATE/DROP INDEX 后）或本执行器（表写操作后置）调用；下次查询
+    /// 重新惰性构建（回退全扫语义），保证索引不返回陈旧行。
+    pub fn invalidate_sql_index(&self, table: &str) {
+        self.sql_indexes.mark_dirty(table);
+    }
+
+    /// #3 索引 MVP：移除指定表的 SQL 二级索引内存缓存（DROP INDEX 后调用）。
+    pub fn drop_sql_index_cache(&self, table: &str) {
+        self.sql_indexes.drop_table(table);
+    }
+
+    /// #3 索引增强：建 UNIQUE 索引前的既有重复键预检（委托 [`crate::sql_index::SqlIndexStore`]）。
+    ///
+    /// 返回 `Some(dup_key)` 表示已存在重复键（应拒绝建唯一索引），`None` 表示可安全建立。
+    pub fn index_unique_violation_on_create(
+        &self,
+        table: &str,
+        meta: &crate::entity::IndexMeta,
+    ) -> PksResult<Option<Vec<serde_json::Value>>> {
+        let entity = match self.get_entity(table) {
+            Some(e) => e,
+            None => return Ok(None),
+        };
+        self.sql_indexes
+            .unique_violation_existing(table, meta, &self.storage, &entity)
+    }
+
+    /// #48 完整二级索引下推：探测 SQL 二级索引命中的存储行 key 列表。
+    ///
+    /// 供 router 在「本应走 DataFusion」的查询前调用——若等值过滤可命中存在的内存索引，
+    /// 返回命中行 key，router 据此把该查询改走 DSQP 直译路径（其 `probe_sql_index`
+    /// 已完成点查），等价于将二级索引「下推」到该查询，避免大表全扫。
+    /// 无命中 / 无索引 / 不可靠时返回 `None`，调用方维持原 DataFusion 路径，语义不变。
+    pub fn sql_index_probe_keys(
+        &self,
+        table: &str,
+        filters: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> Option<Vec<i64>> {
+        let entity = self.get_entity(table)?;
+        let rows = self
+            .sql_indexes
+            .probe(table, filters, &self.storage, &entity)
+            .ok()
+            .flatten()?;
+        if rows.is_empty() {
+            return None;
+        }
+        Some(rows.iter().map(|r| r.key).collect())
+    }
+
+    /// #3 索引增强：写路径 UNIQUE 强制（委托 [`crate::sql_index::SqlIndexStore::enforce_unique`]）。
+    ///
+    /// 返回 `true` 表示存在重复键（应拒绝写入）。`exclude_row_key` 用于 UPDATE：排除正在被
+    /// 更新的旧行自身（其旧值必然与本行新值「重复」，须豁免，否则 UPDATE 自身会被误判违例）。
+    pub fn enforce_unique_index(
+        &self,
+        table: &str,
+        meta: &crate::entity::IndexMeta,
+        new_values: &std::collections::HashMap<String, serde_json::Value>,
+        exclude_row_key: Option<i64>,
+    ) -> PksResult<bool> {
+        self.sql_indexes
+            .enforce_unique(table, meta, &self.storage, new_values, exclude_row_key)
+    }
+
+    /// #45 延伸：写路径 CHECK 约束强制（列级/表级统一经 `entity.checks`）。
+    ///
+    /// 对单行值集合逐一求值 CHECK 表达式（复用索引表达式求值器）；结果为 FALSE 或
+    /// 不可求值（NULL/不支持表达式）一律拒绝（fail-closed，杜绝"假成功"）。
+    /// 列名解析大小写不敏感——CHECK 标识符可能与存储列名大小写不同。
+    pub fn enforce_row_constraints(
+        &self,
+        table: &str,
+        values: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> PksResult<()> {
+        let entity = match self.get_entity(table) {
+            Some(e) => e,
+            None => return Ok(()),
+        };
+        if entity.checks.is_empty() {
+            return Ok(());
+        }
+        // 大小写不敏感的列解析闭包：CHECK 表达式标识符可能与存储列名大小写不同。
+        let resolver: &crate::sql_index_expr::ColumnResolver<'_> =
+            &|c: &str| -> Option<serde_json::Value> {
+                let target = c.to_ascii_lowercase();
+                values
+                    .iter()
+                    .find(|(k, _)| k.to_ascii_lowercase() == target)
+                    .map(|(_, v)| v.clone())
+            };
+        for chk in entity.checks.values() {
+            // CHECK 通过条件：谓词为 TRUE。FALSE / 不可求值（NULL/不支持表达式）→ 拒绝。
+            if !crate::sql_index_expr::eval_predicate(&chk.expr, resolver) {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "CHECK constraint '{}' failed on table '{}'",
+                    chk.name, table
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// #45 延伸：写路径外键（FOREIGN KEY）强制（经 `entity.foreign_keys`）。
+    ///
+    /// 批量校验：每个 FK 扫描一次父表、构建引用键集合，再校验本批所有行——
+    /// 避免逐行扫描父表。本表 FK 列任一为 NULL/缺失 → 视为 NULL，豁免（标准 SQL 语义）。
+    /// 父表不存在 → 直接报错（写入时父表必须存在）。
+    pub fn enforce_foreign_keys(
+        &self,
+        table: &str,
+        rows: &[std::collections::HashMap<String, serde_json::Value>],
+    ) -> PksResult<()> {
+        let entity = match self.get_entity(table) {
+            Some(e) => e,
+            None => return Ok(()),
+        };
+        if entity.foreign_keys.is_empty() {
+            return Ok(());
+        }
+        for fk in entity.foreign_keys.values() {
+            // 父表存在性预检（建表时未校验父表存在性，因父表可能后建）。
+            if self.get_entity(&fk.ref_table).is_none() {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "FOREIGN KEY '{}' references table '{}' which does not exist",
+                    fk.name, fk.ref_table
+                )));
+            }
+            let parent_rows = self.storage.scan(&fk.ref_table)?;
+            // 构建父表引用键集合（复合键以 U+001F 拼接；任一引用列 NULL → 该父行不计入）。
+            let mut parent_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for prow in &parent_rows {
+                let mut parts: Vec<String> = Vec::with_capacity(fk.ref_columns.len());
+                let mut ok = true;
+                for rc in &fk.ref_columns {
+                    match row_value(prow, rc) {
+                        Some(v) if !v.is_null() => parts.push(v.to_string()),
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    parent_keys.insert(parts.join("\u{1f}"));
+                }
+            }
+            // 校验本表每一行：FK 列任一 NULL/缺失 → 豁免。
+            for values in rows {
+                let mut local_parts: Vec<String> = Vec::with_capacity(fk.columns.len());
+                let mut all_present = true;
+                for lc in &fk.columns {
+                    match values.get(lc) {
+                        Some(v) if !v.is_null() => local_parts.push(v.to_string()),
+                        _ => {
+                            all_present = false;
+                            break;
+                        }
+                    }
+                }
+                if !all_present {
+                    continue;
+                }
+                let key = local_parts.join("\u{1f}");
+                if !parent_keys.contains(&key) {
+                    return Err(crate::error::PksError::ValidationError(format!(
+                        "FOREIGN KEY constraint '{}' failed: value ({}) not found in parent table '{}' ({})",
+                        fk.name,
+                        key,
+                        fk.ref_table,
+                        fk.ref_columns.join(",")
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 行取列值 → JSON（供外键父表扫描）。列名精确匹配。
+fn row_value(row: &crate::storage::pks_backend::Row, col: &str) -> Option<serde_json::Value> {
+    let names = row.field_names.as_ref();
+    let pos = names.iter().position(|n| n == col)?;
+    row.values.get(pos).map(|cv| cv.to_json_value())
 }

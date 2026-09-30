@@ -48,6 +48,18 @@ pub trait StorageBackend: Send + Sync {
         ))
     }
 
+    /// 摘列（ALTER TABLE DROP COLUMN）。默认同上。
+    ///
+    /// 与 `alter_add_column` **不对称**：ADD 只尾追加（旧行缺尾列读侧补 Null，
+    /// 天然正确），DROP 摘中间列会让后续列下标前移，必须做物理列移除，只改
+    /// 元数据即按位读错位。故实现方须物理删除该列位置的数据，不得以元数据
+    /// 摘除冒充。PaxBackend 覆盖（列存：删掉该列数组，零行重写）。
+    fn alter_drop_column(&self, _table: &str, _column: &str) -> crate::error::PksResult<()> {
+        Err(crate::error::PksError::NotImplemented(
+            "alter_drop_column not supported by this storage backend".into(),
+        ))
+    }
+
     /// 全二进制写入（核心接口）
     fn insert_binary(
         &self,

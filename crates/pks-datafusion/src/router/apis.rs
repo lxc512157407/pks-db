@@ -22,6 +22,7 @@ impl PksSqlRouter {
             ctx,
             cache: DataFusionCache::new(),
             column_security: None,
+            active_txn_id: parking_lot::Mutex::new(None),
         }
     }
 
@@ -36,6 +37,28 @@ impl PksSqlRouter {
             ctx,
             cache: DataFusionCache::new(),
             column_security: None,
+            active_txn_id: parking_lot::Mutex::new(None),
+        }
+    }
+
+    /// 跨请求 SQL 事务路径（B-8 配套）：在 `with_context` 基础上显式绑定本 router
+    /// 实例所属的活跃事务 id。后续 DML/SAVEPOINT 语句据此把写缓冲挂到对应事务
+    /// 工作集（executor 侧 `txn_workspace` 以 txn_id 为键）。
+    ///
+    /// 调用方（HTTP handler）应在每次请求按 `transaction_id` 从
+    /// `TxnSessionRegistry` 取回 context 与 txn_id，分别传入 `with_context` /
+    /// 本方法，使同一事务的多条 SQL 落到同一工作集。
+    pub fn with_active_txn(
+        db: Arc<PksDb>,
+        ctx: Arc<PksSessionContext>,
+        txn_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            db,
+            ctx,
+            cache: DataFusionCache::new(),
+            column_security: None,
+            active_txn_id: parking_lot::Mutex::new(Some(txn_id.into())),
         }
     }
 
@@ -352,6 +375,33 @@ impl PksSqlRouter {
 
         // 1. 解析一次
         let parsed = crate::sql_compat::parser::parse_sql(sql).ok();
+        // 多语句（';' 分隔）：逐条递归执行，仅返回末条结果（SQL 客户端惯例）。
+        // 每条子语句走完整缓存/失效逻辑；解析失败的单条由 route 正常报错。
+        let n = parsed.as_ref().map(|s| s.len()).unwrap_or(0);
+        if n > 1 {
+            // 多语句（';' 分隔）：逐条执行，仅返回末条结果（SQL 客户端惯例）。
+            // 每条子语句直接走 route（含写/DDL 失效），不复用 execute 递归——
+            // async fn 直接递归须 Box::pin（未来大小无限），且子语句恒为单条、
+            // 无需再判多语句，直接 route 更明确。
+            let mut last = RouteResult::DataFusion(vec![]);
+            for sub in parsed.iter().flatten() {
+                let sub_sql = sub.to_string();
+                let sub_stmt = Some(sub);
+                let write_scope = sub_stmt
+                    .and_then(write_invalidation_for_stmt)
+                    .or_else(|| super::super::router_utils::copy_scope_from_text(&sub_sql));
+                let r = match self.route(&sub_sql, sub_stmt).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        self.apply_invalidation(write_scope);
+                        return Err(e);
+                    }
+                };
+                self.apply_invalidation(write_scope);
+                last = r;
+            }
+            return Ok(last);
+        }
         let stmt = parsed
             .as_ref()
             .and_then(|s| if s.len() == 1 { Some(&s[0]) } else { None });

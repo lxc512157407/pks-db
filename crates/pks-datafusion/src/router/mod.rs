@@ -85,6 +85,11 @@ pub struct PksSqlRouter {
     /// None 时回退进程级 `global_column_security()`（executor 装配点
     /// `state_builders.rs` 写入）；两者皆缺省 = 不裁剪（原行为）。
     column_security: Option<crate::auth::column_security::ColumnSecurity>,
+    /// B-8：当前连接/会话的活跃事务 id（跨请求事务由 `TxnSessionRegistry` 持有
+    /// context，本字段仅记录"本 router 实例属于哪个事务"）。自动提交模式为 `None`。
+    /// SAVEPOINT / ROLLBACK TO / RELEASE 以及 DML 缓冲都据此把写请求挂到对应
+    /// 事务工作集上。
+    active_txn_id: parking_lot::Mutex<Option<String>>,
 }
 
 /// 将连接串中的密码替换为 `***`，用于列表展示。
@@ -140,3 +145,23 @@ mod mask_conn_str_tests;
 mod ctas_ndjson_null_tests;
 #[cfg(test)]
 mod ctas_column_security_tests;
+#[cfg(test)]
+mod create_view_tests;
+#[cfg(test)]
+mod grant_revoke_tests;
+#[cfg(test)]
+mod update_returning_tests;
+#[cfg(test)]
+mod update_order_by_tests;
+#[cfg(test)]
+mod savepoint_tests;
+#[cfg(test)]
+mod update_from_tests;
+#[cfg(test)]
+mod merge_tests;
+#[cfg(test)]
+mod sequence_tests;
+#[cfg(test)]
+mod alter_drop_column_tests;
+#[cfg(test)]
+mod index_tests;

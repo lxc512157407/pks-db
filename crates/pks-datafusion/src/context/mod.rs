@@ -21,6 +21,7 @@ use crate::storage::pks_backend::StorageBackend;
 use datafusion::catalog::TableProvider;
 use datafusion::execution::session_state::{SessionState, SessionStateBuilder};
 use datafusion::prelude::SessionContext;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 #[cfg(feature = "sql-compat")]
@@ -42,6 +43,12 @@ pub struct PksSessionContext {
     /// 从外部源（ListingTable/Postgres…）替换为 PKS 本地表 provider，后续查询即走 DSQP 快路径。
     /// 与 `foreign_tables` 一一对应（同一注册名）。
     foreign_providers: Arc<dashmap::DashMap<String, Arc<ForeignTableProvider>>>,
+    /// 视图注册表（2026-09-29，CREATE VIEW 持久化）：视图名 → 完整 CREATE VIEW 文本。
+    /// 由 `PksDb.views` 克隆而来（Arc 共享），会话启动时据其重注册进 DF catalog，
+    /// 使持久化视图跨重启可见可查。
+    views: Arc<dashmap::DashMap<String, String>>,
+    /// 视图是否已在本会话重注册（一次性守卫，避免每次查询重复注册）。
+    views_bootstrapped: Arc<AtomicBool>,
 }
 
 mod ctor;

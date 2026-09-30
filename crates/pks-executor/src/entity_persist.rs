@@ -29,9 +29,9 @@ pub fn save_entity_graph(
                 match d.parent() {
                     Some(p) => p.to_path_buf(),
                     None => {
-                        return Err(crate::error::PksError::IoError(format!(
-                            "persist_dir 是文件路径但无法获取父目录: {:?}",
-                            d
+                        return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+                            "persist_dir is a file path but has no parent directory: {0}",
+                            &[&format!("{:?}", d)],
                         )));
                     }
                 }
@@ -46,9 +46,9 @@ pub fn save_entity_graph(
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => {
-            return Err(crate::error::PksError::IoError(format!(
-                "创建 schemas 目录失败: {}",
-                e
+            return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+                "failed to create schemas directory: {0}",
+                &[&e.to_string()],
             )));
         }
     }
@@ -71,9 +71,9 @@ pub fn save_entity_graph(
     // 保证 rename 前数据已落盘（POSIX rename 不保证 file data 先于目录项持久化）。
     // 🟡-1 修复：tmp 文件名嵌入 PID + ThreadId，避免并发 DDL 写同一 tmp 文件导致覆盖。
     if let Err(e) = crate::storage::io_util::pks_atomic_write(&path, json.as_bytes()) {
-        return Err(crate::error::PksError::IoError(format!(
-            "原子写入 entity_graph.json 失败: {}",
-            e
+        return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+            "atomic write of entity_graph.json failed: {0}",
+            &[&e.to_string()],
         )));
     }
 
@@ -93,9 +93,9 @@ pub fn load_entity_graph(
                 match d.parent() {
                     Some(p) => p.to_path_buf(),
                     None => {
-                        return Err(crate::error::PksError::IoError(format!(
-                            "persist_dir 是文件路径但无法获取父目录: {:?}",
-                            d
+                        return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+                            "persist_dir is a file path but has no parent directory: {0}",
+                            &[&format!("{:?}", d)],
                         )));
                     }
                 }
@@ -125,6 +125,96 @@ pub fn load_entity_graph(
     }
 
     Ok(())
+}
+
+/// 视图注册表持久化格式（2026-09-29，CREATE VIEW 持久化）。
+#[derive(Serialize, Deserialize, Default)]
+struct ViewSnapshot {
+    views: std::collections::HashMap<String, String>,
+}
+
+/// 保存视图注册表到持久化目录（原子写入 schemas/views.json）。
+pub fn save_views(
+    persist_dir: &Option<std::path::PathBuf>,
+    views: &Arc<DashMap<String, String>>,
+) -> PksResult<()> {
+    let dir = match persist_dir {
+        Some(d) => {
+            if d.is_file() {
+                match d.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => {
+                        return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+                            "persist_dir is a file path but has no parent directory: {0}",
+                            &[&format!("{:?}", d)],
+                        )));
+                    }
+                }
+            } else {
+                d.clone()
+            }
+        }
+        None => return Ok(()),
+    };
+    // 🔴 落盘到 persist 根目录（非 schemas/）：PaxBackend 的 backend_persist 会扫描
+    // `schemas/*.json` 当作 EntityDef 反序列化，views.json 若落 schemas/ 会被误解析
+    // 为表 schema 而失败（缺 table_name 字段）。置于 persist 根避开该扫描；
+    // 同时 backend_persist 也显式跳过 views.json（防御性双保险）。
+    let map: std::collections::HashMap<String, String> = views
+        .iter()
+        .map(|e| (e.key().clone(), e.value().clone()))
+        .collect();
+    let snapshot = ViewSnapshot { views: map };
+    let path = dir.join("views.json");
+    let json = serde_json::to_string_pretty(&snapshot).map_err(|e| {
+        crate::error::PksError::Internal(format!("failed to serialize views: {}", e))
+    })?;
+    if let Err(e) = crate::storage::io_util::pks_atomic_write(&path, json.as_bytes()) {
+        return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+            "atomic write of views.json failed: {0}",
+            &[&e.to_string()],
+        )));
+    }
+    Ok(())
+}
+
+/// 从持久化目录加载视图注册表。文件不存在时静默跳过（首次启动）。
+pub fn load_views(persist_dir: &Option<std::path::PathBuf>, views: &Arc<DashMap<String, String>>) {
+    let dir = match persist_dir {
+        Some(d) => {
+            if d.is_file() {
+                match d.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => return,
+                }
+            } else {
+                d.clone()
+            }
+        }
+        None => return,
+    };
+    // 与 save_views 对称：views.json 落在 persist 根目录（非 schemas/）。
+    let path = dir.join("views.json");
+    if !path.exists() {
+        return;
+    }
+    let json = match std::fs::read_to_string(&path) {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::warn!(error = %e, "读取 views.json 失败，跳过视图恢复");
+            return;
+        }
+    };
+    let snapshot: ViewSnapshot = match serde_json::from_str(&json) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(error = %e, "解析 views.json 失败，跳过视图恢复");
+            return;
+        }
+    };
+    for (name, sql) in snapshot.views {
+        views.insert(name, sql);
+    }
 }
 
 /// 清空所有 entity 的 schema 文件
@@ -162,6 +252,11 @@ pub fn clear_entity_schemas(persist_dir: &Option<std::path::PathBuf>) {
                 "F11: 清空 schemas 目录失败，重启可能重现已清除的幽灵表 schema"
             );
         }
+    }
+    // 同步清理视图注册表（CREATE VIEW 持久化，与 schema 同属 DDL 元数据）。
+    let views_path = dir.join("views.json");
+    if views_path.exists() {
+        let _ = std::fs::remove_file(&views_path);
     }
 }
 

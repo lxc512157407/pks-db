@@ -134,13 +134,53 @@ impl DsqpExecutor {
 
         // 调用方已持表写锁（execute_insert / execute_upsert 入口取锁）。
 
+        // UNIQUE 索引写路径强制：建表时收集的 unique 索引元数据（含多列 / 表达式键）。
+        // 预取一次，避免每行重复取 entity；本就为空时（无 unique 索引）零开销跳过。
+        let unique_indexes: Vec<crate::entity::IndexMeta> = self
+            .get_entity(&req.table)
+            .map(|e| e.indexes.values().filter(|idx| idx.unique).cloned().collect())
+            .unwrap_or_default();
+        // 批内去重：跟踪本批已计算的唯一索引复合键，避免「批量插入多行互相撞键、
+        // 但各自落库前都查不到对方」的漏检（storage 全扫只含已提交数据）。
+        let mut batch_seen: std::collections::HashMap<String, std::collections::HashSet<String>> =
+            std::collections::HashMap::new();
+
         // 批量生成 key 和构建 values
         let mut results = Vec::with_capacity(rows.len());
         let mut batch = Vec::with_capacity(rows.len());
         for row_data in &rows {
             let (key, values) = self.prepare_row_for_insert(req, row_data, &pk_field_name)?;
+            // UNIQUE 索引写路径强制：新行值与「既有存储数据 + 本批已处理行」冲突则拒。
+            for idx in &unique_indexes {
+                let Some(ck) = self.sql_indexes.compute_index_key_string(&idx, &values) else {
+                    continue; // 新行键为 NULL / 不可求值，UNIQUE 不计重复
+                };
+                let seen = batch_seen.entry(idx.name.clone()).or_default();
+                if seen.contains(&ck) {
+                    return Err(PksError::DuplicateKey(format!(
+                        "UNIQUE constraint failed on index '{}' for table '{}' (duplicate within batch)",
+                        idx.name, req.table
+                    )));
+                }
+                if self.enforce_unique_index(&req.table, idx, &values, None)? {
+                    return Err(PksError::DuplicateKey(format!(
+                        "UNIQUE constraint failed on index '{}' for table '{}'",
+                        idx.name, req.table
+                    )));
+                }
+                seen.insert(ck);
+            }
+            // CHECK 约束强制（列级/表级）：任一 CHECK 求值 FALSE / 不可求值 → 拒绝（fail-closed）。
+            self.enforce_row_constraints(&req.table, &values)?;
             batch.push((key, values.clone()));
             results.push(values);
+        }
+
+        // 外键批量强制：父表扫描一次，校验本批所有行（FK 列任一 NULL 则豁免）。
+        {
+            let all_values: Vec<std::collections::HashMap<String, serde_json::Value>> =
+                batch.iter().map(|(_, v)| v.clone()).collect();
+            self.enforce_foreign_keys(&req.table, &all_values)?;
         }
 
         // K9：批量写入（单次 journal append + 批量索引/缓存更新），

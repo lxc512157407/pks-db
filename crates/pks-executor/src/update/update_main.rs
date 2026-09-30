@@ -102,6 +102,50 @@ impl DsqpExecutor {
         // 提取所有 key
         let keys: Vec<i64> = rows.iter().map(|r| r.key).collect();
 
+        // UNIQUE 索引写路径强制：UPDATE 后若某行新值与其他行（排除自身）在 UNIQUE 索引键上
+        // 冲突则拒绝。新值 = 旧行合并 data_map（PATCH 保留未更新字段，PUT 整行替换）。
+        // 同时强制 CHECK（合并后完整行）与外键（父表扫描一次，校验本批受影响行）。
+        // 注：enforce_unique_index 扫 storage，覆盖自动提交主路径；显式事务未落盘行不计入
+        // （与既有 OCC 语义一致，属已知边界）。
+        let unique_indexes: Vec<crate::entity::IndexMeta> = self
+            .get_entity(&req.table)
+            .map(|e| e.indexes.values().filter(|idx| idx.unique).cloned().collect())
+            .unwrap_or_default();
+        let entity_for_checks = self.get_entity(&req.table);
+        let has_checks = entity_for_checks
+            .as_ref()
+            .map(|e| !e.checks.is_empty())
+            .unwrap_or(false);
+        let has_fks = entity_for_checks
+            .as_ref()
+            .map(|e| !e.foreign_keys.is_empty())
+            .unwrap_or(false);
+        if !unique_indexes.is_empty() || has_checks || has_fks {
+            let mut merged_rows: Vec<std::collections::HashMap<String, serde_json::Value>> =
+                Vec::with_capacity(rows.len());
+            for row in &rows {
+                let merged = self.merge_patch_row(req, row.key, &data_map)?;
+                for idx in &unique_indexes {
+                    if self.enforce_unique_index(&req.table, idx, &merged, Some(row.key))? {
+                        return Err(PksError::DuplicateKey(format!(
+                            "UNIQUE constraint failed on index '{}' for table '{}' (update would duplicate)",
+                            idx.name, req.table
+                        )));
+                    }
+                }
+                // CHECK 约束强制（用合并后完整行）
+                if has_checks {
+                    self.enforce_row_constraints(&req.table, &merged)?;
+                }
+                merged_rows.push(merged);
+            }
+            // 外键批量强制（父表扫描一次，校验所有受影响行）
+            if has_fks {
+                self.enforce_foreign_keys(&req.table, &merged_rows)?;
+            }
+        }
+
+
         // OCC 工作集：显式事务缓冲到工作集（不写存储），自动提交直接写。
         self.persist_update_batch(req, &keys, &data_map, txn_id, has_operators)?;
 

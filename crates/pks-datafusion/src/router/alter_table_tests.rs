@@ -146,13 +146,30 @@ async fn alter_add_column_duplicate_rejected() {
 }
 
 #[tokio::test]
-async fn alter_drop_column_not_yet() {
+async fn alter_drop_column_now_supported() {
     let db = Arc::new(PksDb::open_memory().expect("open_memory"));
     let router = PksSqlRouter::new(Arc::clone(&db));
     setup_with_row(&router, &db, "t_dropcol").await;
 
-    let r = router
+    router
         .execute("ALTER TABLE t_dropcol DROP COLUMN b")
-        .await;
-    assert!(r.is_err(), "DROP COLUMN 本期应明确报错（Plan53）");
+        .await
+        .expect("DROP COLUMN 现已支持（#4 第一期）");
+
+    // 已删列不可查，剩余列可查且数据行保留
+    assert!(
+        router.execute("SELECT b FROM t_dropcol").await.is_err(),
+        "已删列必须不可查"
+    );
+    let ok = router
+        .execute("SELECT a FROM t_dropcol")
+        .await
+        .expect("select remaining col");
+    let n = match &ok {
+        RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => {
+            b.iter().map(|x| x.num_rows()).sum::<usize>()
+        }
+        RouteResult::Dsqp(resp) => resp.data.len(),
+    };
+    assert_eq!(n, 1, "DROP COLUMN 后数据行必须保留");
 }

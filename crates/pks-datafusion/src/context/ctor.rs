@@ -10,6 +10,7 @@ use crate::storage::pks_backend::StorageBackend;
 use datafusion::catalog::TableProvider;
 use datafusion::execution::session_state::{SessionState, SessionStateBuilder};
 use datafusion::prelude::SessionContext;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 #[cfg(feature = "sql-compat")]
 use crate::sql_compat::functions::*;
@@ -181,7 +182,7 @@ impl PksSessionContext {
                     tracing::debug!(
                         table = %name,
                         localized = meta.localized,
-                        "从 __foreign_tables 恢复外部表元数据"
+                        "restored external table metadata from __foreign_tables"
                     );
                     foreign_tables.insert(name, Arc::new(RwLock::new(meta)));
                 }
@@ -189,7 +190,7 @@ impl PksSessionContext {
             // 首次启动时 __foreign_tables 表不存在 → 忽略
             Err(crate::error::PksError::TableNotFound(_)) => {}
             Err(e) => {
-                tracing::warn!(error = %e, "加载 __foreign_tables 失败（忽略，使用空元数据）");
+                tracing::warn!(error = %e, "failed to load __foreign_tables (ignored, using empty metadata)");
             }
         }
 
@@ -199,18 +200,58 @@ impl PksSessionContext {
             entity_graph: db.entity_graph(),
             foreign_tables,
             foreign_providers: Arc::new(dashmap::DashMap::new()),
+            views: db.views.clone(),
+            views_bootstrapped: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// 注册单张表（若已注册则跳过）。
+    /// 会话启动一次性重注册持久化视图（CREATE VIEW 持久化，2026-09-29）。
+    ///
+    /// 遍历 `db.views`（构造时克隆进本结构），对每个视图定义调 `self.sql` 重注册进
+    /// DataFusion catalog。基表由 `sql` 内部的 `register_all` 自动拉起，故视图引用的
+    /// 表无需手动注册。幂等：已注册（`table_exist`）跳过；`views_bootstrapped` 守卫
+    /// 确保整个会话生命周期只跑一次（首次 `route` 调用触发）。
+    ///
+    /// 失败容错：单个视图注册失败（如定义引用了已删除的基表）只记 warn 不中断会话——
+    /// 与 `register_foreign_all` 同口径，避免一个坏视图拖垮整个 catalog。
+    pub async fn ensure_views_registered(&self) {
+        if self.views_bootstrapped.load(Ordering::Relaxed) {
+            return;
+        }
+        // 先快照再迭代：释放迭代读锁，避免任何潜在的同 map 写回死锁（dashmap 不可重入）。
+        let entries: Vec<(String, String)> = self
+            .views
+            .iter()
+            .map(|r| (r.key().clone(), r.value().clone()))
+            .collect();
+        for (name, sql) in entries {
+            if self.ctx.table_exist(&name).unwrap_or(false) {
+                continue;
+            }
+            match self.sql(&sql).await {
+                Ok(_) => tracing::debug!(view = %name, "view re-registered on session start"),
+                Err(e) => tracing::warn!(
+                    view = %name,
+                    error = %e,
+                    "view re-registration failed on session start (base table may be missing, skipped)"
+                ),
+            }
+        }
+        self.views_bootstrapped.store(true, Ordering::Relaxed);
+    }
+
+    /// 注册单张表。
+    ///
+    /// **不做 `table_exist` 短路**：DataFusion 对同名表注册即替换（deregister+register），
+    /// 因此显式调用本方法等价于"用最新 `entity` 重注册"。这是 ALTER ADD/DROP COLUMN
+    /// 后让后续 SELECT 命中新 schema 的关键（否则旧的 `PksTableProvider` 持有注册时的
+    /// 字段快照，已删列仍可见）。
+    /// 幂等守卫由调用方（如 `register_all`）自行处理。
     pub fn register_table(
         &self,
         table: &str,
         entity: Arc<EntityDef>,
     ) -> datafusion::common::Result<()> {
-        if self.ctx.table_exist(table)? {
-            return Ok(());
-        }
         let provider = PksTableProvider::new(Arc::clone(&self.storage), table, entity);
         let _replaced = self.ctx.register_table(
             table.to_string(),

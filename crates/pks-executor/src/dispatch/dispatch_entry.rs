@@ -219,6 +219,16 @@ impl DsqpExecutor {
         // 路由分发
         let response = self.route_operation(req)?;
 
+        // #3 索引 MVP：任何对该表的写都使 SQL 二级索引内存缓存失效，
+        // 下次查询重新惰性构建（回退全扫语义），保证索引不返回陈旧行。
+        // dry_run/explain 不落盘故不失效；is_write_op 覆盖 INSERT/UPDATE/DELETE/MERGE 等。
+        if super::is_write_op(&req.operation)
+            && !req.dry_run.unwrap_or(false)
+            && !req.explain.unwrap_or(false)
+        {
+            self.sql_indexes.mark_dirty(&req.table);
+        }
+
         // 后置处理（含写后缓存失效：handle_write_side_effects 已覆盖 invalidate_table）
         let result = self.finalize_response(req, response, gen_before);
         _sentinel.mark_cleaned();

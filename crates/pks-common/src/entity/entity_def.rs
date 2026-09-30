@@ -20,6 +20,136 @@ pub struct EntityDef {
     /// 报错 = 全部表静默消失）。
     #[serde(default)]
     pub cluster_by: Option<String>,
+    /// SQL `CREATE INDEX` 创建的二级索引元数据（#3 索引增强版）。
+    ///
+    /// 以索引名为键（含 CREATE TABLE 内联 UNIQUE / CREATE UNIQUE INDEX 自动生成的唯一索引）。
+    /// 随 EntityDef 一起序列化进 `schema.json` 持久化。
+    /// serde(default) 必须保留：存量 schema json 无此键，缺失时须落空 Map 而非报错。
+    #[serde(default)]
+    pub indexes: HashMap<String, IndexMeta>,
+    /// CHECK 约束（列级/表级统一存储）：约束名 → 约束定义。
+    /// 写路径（INSERT/UPDATE）逐行求值表达式，结果为 FALSE/NULL 则拒绝写入。
+    /// serde(default)：存量 schema json 无此键，缺失时落空 Map。
+    #[serde(default)]
+    pub checks: HashMap<String, CheckConstraint>,
+    /// 外键约束：约束名 → 约束定义。
+    /// 写路径（INSERT/UPDATE）校验子表外键列值在父表引用列中存在（NULL 豁免）；
+    /// 父表删除/更新时按 on_delete/on_update 动作处理（默认 RESTRICT）。
+    /// serde(default)：存量 schema json 无此键，缺失时落空 Map。
+    #[serde(default)]
+    pub foreign_keys: HashMap<String, ForeignKeyConstraint>,
+}
+
+/// 参照动作（FOREIGN KEY 的 ON DELETE / ON UPDATE）。
+///
+/// 语义对齐标准 SQL：NO ACTION 与 RESTRICT 在本引擎等价（立即拒绝破坏引用完整性的写）；
+/// CASCADE 级联；SET NULL 置空；SET DEFAULT 置默认值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ReferentialAction {
+    NoAction,
+    Restrict,
+    Cascade,
+    SetNull,
+    SetDefault,
+}
+
+impl Default for ReferentialAction {
+    fn default() -> Self {
+        ReferentialAction::NoAction
+    }
+}
+
+/// CHECK 约束定义（列级 `col INT CHECK (col > 0)` 与表级 `CHECK (a > b)` 统一）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct CheckConstraint {
+    /// 约束名（CREATE TABLE 自动命名为 `chk_<table>_<n>`，显式 `CONSTRAINT name` 用原名）。
+    pub name: String,
+    /// 规范化后的 CHECK 表达式文本（如 `age > 0`、`price >= 0 AND price <= 100`）。
+    /// 写路径经 [`crate::sql_index_expr::eval_predicate`] 对同一行求值。
+    pub expr: String,
+}
+
+/// 外键约束定义。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ForeignKeyConstraint {
+    /// 约束名（自动命名为 `fk_<table>_<ref_table>_<n>`）。
+    pub name: String,
+    /// 子表（本表）外键列（有序，与 `ref_columns` 一一对应）。
+    pub columns: Vec<String>,
+    /// 父表名（被引用表）。
+    pub ref_table: String,
+    /// 父表被引用列（有序，与 `columns` 一一对应；通常为目标表主键/唯一键）。
+    pub ref_columns: Vec<String>,
+    /// ON DELETE 参照动作（默认 NO ACTION = RESTRICT）。
+    #[serde(default)]
+    pub on_delete: ReferentialAction,
+    /// ON UPDATE 参照动作（默认 NO ACTION = RESTRICT）。
+    #[serde(default)]
+    pub on_update: ReferentialAction,
+}
+
+/// SQL `CREATE INDEX` 索引键的一部分。
+///
+/// - `Column`：普通列（最常见，支撑单列 / 多列等值索引）。
+/// - `Expression`：表达式索引（如 `lower(name)`、`a + b`），存储规范化后的表达式文本，
+///   构建 / 写入时经求值器计算键。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub enum IndexKeyPart {
+    Column(String),
+    Expression(String),
+}
+
+/// SQL `CREATE INDEX` 创建的二级索引元数据（#3 索引增强版）。
+///
+/// 统一承载全部形态：单列 / 多列 / 表达式 / UNIQUE / INCLUDE / 部分索引(WHERE) /
+/// USING / WITH / CONCURRENTLY。随 `EntityDef` 一起序列化进 `schema.json` 持久化。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct IndexMeta {
+    /// 索引名（`CREATE INDEX <name>`）。
+    pub name: String,
+    /// 所属表名（冗余存储，便于反查）。
+    pub table: String,
+    /// 索引键（至少 1 项）：单列 / 多列 / 表达式。
+    pub keys: Vec<IndexKeyPart>,
+    /// 是否声明 UNIQUE（写入时强制唯一约束）。
+    #[serde(default)]
+    pub unique: bool,
+    /// `INCLUDE` 的非键列（索引覆盖列），用于 index-only 扫描避免回表。
+    #[serde(default)]
+    pub include: Vec<String>,
+    /// 部分索引的 `WHERE` 谓词（规范化文本）；仅命中谓词的行入索引。
+    #[serde(default)]
+    pub predicate: Option<String>,
+    /// `USING` 索引方法（`btree` / `hash`）；`None` 表示引擎默认（hash 等值）。
+    #[serde(default)]
+    pub using: Option<String>,
+    /// `WITH` 存储参数（键值对），按引擎语义解释 / 透传。
+    #[serde(default)]
+    pub with_options: HashMap<String, String>,
+    /// `CREATE INDEX CONCURRENTLY`：本引擎索引为惰性构建（本就非阻塞），语义等价，接受。
+    #[serde(default)]
+    pub concurrently: bool,
+}
+
+impl IndexMeta {
+    /// 取所有「普通列」形式的键列名（用于路由判定哪些等值过滤可走索引）。
+    /// 表达式键不在此列（其匹配需查询侧显式出现同一表达式，由 planner 处理）。
+    pub fn plain_key_columns(&self) -> Vec<&str> {
+        self.keys
+            .iter()
+            .filter_map(|k| match k {
+                IndexKeyPart::Column(c) => Some(c.as_str()),
+                IndexKeyPart::Expression(_) => None,
+            })
+            .collect()
+    }
+
+    /// 是否存在表达式键（用于判断是否需要在构建 / 写路径求值）。
+    pub fn has_expression_key(&self) -> bool {
+        self.keys
+            .iter()
+            .any(|k| matches!(k, IndexKeyPart::Expression(_)))
+    }
 }
 
 impl Default for EntityDef {
@@ -30,6 +160,9 @@ impl Default for EntityDef {
             relations: HashMap::new(),
             mode: NamespaceMode::Region,
             cluster_by: None,
+            indexes: HashMap::new(),
+            checks: HashMap::new(),
+            foreign_keys: HashMap::new(),
         }
     }
 }
@@ -37,6 +170,18 @@ impl Default for EntityDef {
 impl EntityDef {
     pub fn primary_key(&self) -> Option<&FieldDef> {
         self.fields.iter().find(|f| f.primary_key)
+    }
+
+    /// 返回本表所有 SQL 二级索引所覆盖的「普通列」名集合（不含表达式键）。
+    /// 用于路由判定：等值查询命中这些列时走 DSQP 直译（索引点查）。
+    pub fn indexed_columns(&self) -> std::collections::HashSet<String> {
+        let mut set = std::collections::HashSet::new();
+        for idx in self.indexes.values() {
+            for c in idx.plain_key_columns() {
+                set.insert(c.to_string());
+            }
+        }
+        set
     }
 
     pub fn find_field(&self, name: &str) -> Option<&FieldDef> {

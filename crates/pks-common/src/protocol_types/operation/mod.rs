@@ -94,6 +94,9 @@ macro_rules! declare_dsqp_operations {
                 | Self::Begin
                 | Self::Commit
                 | Self::Rollback
+                | Self::Savepoint
+                | Self::RollbackToSavepoint
+                | Self::ReleaseSavepoint
                 | Self::DropTable
                 | Self::Admin // 管理操作不依赖 table 字段（由 action 路由）
                 | Self::Remember // DSQP spec §2.6-2.9 非表操作（见上方注释）
@@ -169,6 +172,13 @@ declare_dsqp_operations! {
     Begin => "begin",
     Commit => "commit",
     Rollback => "rollback",
+    // B-8 SQL 兼容性缺口补齐：子事务保存点（SUBTRANSACTION SAVEPOINT）。
+    // 三个变体对应 PG/MySQL 的 SAVEPOINT name / ROLLBACK TO [SAVEPOINT] name /
+    // RELEASE [SAVEPOINT] name。仅操作内存工作集快照（不碰存储层事务，外层
+    // BEGIN/COMMIT/ROLLBACK 仍掌全局），使单事务内可细粒度回滚到任意检查点。
+    Savepoint => "savepoint",
+    RollbackToSavepoint => "rollback_to_savepoint",
+    ReleaseSavepoint => "release_savepoint",
 
     // Deduplication operations
     DedupCheck => "dedup_check",

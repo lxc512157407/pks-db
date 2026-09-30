@@ -120,6 +120,9 @@ pub mod field_security;
 /// 全局二级索引（Plan34 S4-批C 随迁：原 src/storage/secondary_index，
 /// 生产消费方仅本域 state.rs/select_gsi.rs；root storage 原位转发保零改动）。
 pub mod secondary_index;
+/// SQL 二级索引的惰性内存哈希索引（#3 索引 MVP）。
+pub mod sql_index;
+pub mod sql_index_expr;
 pub mod cache;
 /// FFX 执行引擎（Plan34 S4-2 折叠入 executor）
 pub mod execution;

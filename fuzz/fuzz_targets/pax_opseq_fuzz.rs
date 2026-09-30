@@ -98,6 +98,7 @@ fn make_entity() -> EntityDef {
         ],
         relations: HashMap::new(),
         mode: Default::default(),
+        indexes: Default::default(),
     }
 }
 

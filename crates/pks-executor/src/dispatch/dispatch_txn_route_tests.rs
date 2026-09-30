@@ -151,3 +151,152 @@ fn aggregate_routes_on_empty_table() {
         let _ = resp;
     })
 }
+
+// ===== B-8：子事务保存点（SAVEPOINT / ROLLBACK TO / RELEASE）=====
+
+/// 在事务内插入一行（缓冲到工作集，不立即落盘）。
+fn insert_in_txn(e: &DsqpExecutor, txn: &str, id: i64) {
+    let mut r = req(
+        DsqpOperation::Insert,
+        "acct",
+        HashMap::from([("transaction_id".into(), txn.to_string())]),
+    );
+    r.data = json!({"data": {"id": id}});
+    let resp = e.execute(&r).expect("insert in txn");
+    assert!(resp.error.is_none(), "insert in txn failed: {:?}", resp.error);
+}
+
+/// 构造带 savepoint_name 的保存点类请求。
+fn savepoint_req(e: &DsqpExecutor, txn: &str, name: &str, op: DsqpOperation) -> DsqpRequest {
+    let _ = e; // 仅占位，保持签名对称
+    req(
+        op,
+        "acct",
+        HashMap::from([
+            ("transaction_id".into(), txn.to_string()),
+            ("savepoint_name".into(), name.to_string()),
+        ]),
+    )
+}
+
+/// 从扫描结果提取逻辑 id 列（存储 key 为自增 i64，与逻辑 id 不同；断言须比较逻辑值）。
+fn logical_ids(rows: &[crate::storage::pks_backend::Row]) -> Vec<i64> {
+    use crate::storage::pks_backend::types::CompactValue;
+    rows.iter()
+        .map(|r| {
+            let idx = r
+                .field_names
+                .iter()
+                .position(|f| f == "id")
+                .expect("acct has id column");
+            match &r.values[idx] {
+                CompactValue::I64(v) => *v,
+                other => panic!("acct.id expected I64, got {other:?}"),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn savepoint_snapshot_then_rollback_to_unwinds_pending_writes() {
+    let e = executor();
+    as_admin(&e, |e| {
+        let txn = begin_txn(e);
+        insert_in_txn(e, &txn, 1);
+        // SAVEPOINT sp1
+        e.execute(&savepoint_req(e, &txn, "sp1", DsqpOperation::Savepoint))
+            .expect("savepoint sp1");
+        insert_in_txn(e, &txn, 2); // 保存点之后的写
+
+        // 回滚到 sp1：工作集应只剩 id=1 的 pending
+        e.execute(&savepoint_req(e, &txn, "sp1", DsqpOperation::RollbackToSavepoint))
+            .expect("rollback to savepoint");
+
+        let ws = e.peek_workspace(&txn).expect("workspace exists");
+        let pending: Vec<i64> = ws.table("acct").unwrap().pending.keys().copied().collect();
+        assert!(
+            pending.contains(&1),
+            "rolled-back workspace keeps id=1: {pending:?}"
+        );
+        assert!(
+            !pending.contains(&2),
+            "rolled-back workspace drops id=2: {pending:?}"
+        );
+
+        // COMMIT：只有 id=1 落盘
+        let via = HashMap::from([("transaction_id".into(), txn.clone())]);
+        e.execute(&req(DsqpOperation::Commit, "acct", via))
+            .expect("commit");
+        let rows = e.storage.scan("acct").expect("scan");
+        let keys = logical_ids(&rows);
+        assert!(keys.contains(&1), "id=1 persisted: {keys:?}");
+        assert!(!keys.contains(&2), "id=2 rolled back, not persisted: {keys:?}");
+    })
+}
+
+#[test]
+fn release_savepoint_destroys_nested_savepoints() {
+    let e = executor();
+    as_admin(&e, |e| {
+        let txn = begin_txn(e);
+        insert_in_txn(e, &txn, 1);
+        e.execute(&savepoint_req(e, &txn, "sp1", DsqpOperation::Savepoint))
+            .expect("sp1");
+        insert_in_txn(e, &txn, 2);
+        e.execute(&savepoint_req(e, &txn, "sp2", DsqpOperation::Savepoint))
+            .expect("sp2");
+
+        // RELEASE sp1 → sp2 一并销毁（嵌套在其内）
+        e.execute(&savepoint_req(e, &txn, "sp1", DsqpOperation::ReleaseSavepoint))
+            .expect("release sp1");
+        let rb_sp2 = savepoint_req(e, &txn, "sp2", DsqpOperation::RollbackToSavepoint);
+        assert!(
+            e.execute(&rb_sp2).is_err(),
+            "sp2 已被 release 销毁，回滚应失败"
+        );
+
+        let via = HashMap::from([("transaction_id".into(), txn.clone())]);
+        e.execute(&req(DsqpOperation::Commit, "acct", via))
+            .expect("commit");
+    })
+}
+
+#[test]
+fn savepoint_without_active_txn_rejected() {
+    let e = executor();
+    as_admin(&e, |e| {
+        let r = savepoint_req(e, "nonexistent_txn", "sp", DsqpOperation::Savepoint);
+        let err = e.execute(&r).unwrap_err();
+        assert!(
+            err.to_string().contains("no active transaction")
+                || err.to_string().contains("transaction"),
+            "{err}"
+        );
+    })
+}
+
+#[test]
+fn rollback_to_savepoint_keeps_outer_txn_active() {
+    let e = executor();
+    as_admin(&e, |e| {
+        let txn = begin_txn(e);
+        insert_in_txn(e, &txn, 10);
+        e.execute(&savepoint_req(e, &txn, "sp", DsqpOperation::Savepoint))
+            .expect("savepoint");
+        insert_in_txn(e, &txn, 20);
+        e.execute(&savepoint_req(e, &txn, "sp", DsqpOperation::RollbackToSavepoint))
+            .expect("rollback to");
+        // 外层事务仍活跃：可继续写并提交
+        insert_in_txn(e, &txn, 30);
+        let via = HashMap::from([("transaction_id".into(), txn.clone())]);
+        e.execute(&req(DsqpOperation::Commit, "acct", via))
+            .expect("commit succeeds (outer txn alive)");
+        let rows = e.storage.scan("acct").expect("scan");
+        let mut keys = logical_ids(&rows);
+        keys.sort();
+        // 保存点之后的第 2 条写（自增 key=2）被回滚，仅首条(key=1)与回滚后新写(key=3)落盘。
+        assert_eq!(keys.len(), 2, "恰好 2 行落盘: {keys:?}");
+        assert!(keys.contains(&1), "首条写保留: {keys:?}");
+        assert!(!keys.contains(&2), "保存点之后的写被回滚: {keys:?}");
+    })
+}

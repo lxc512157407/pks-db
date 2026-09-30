@@ -6,6 +6,8 @@
 //! table_handle → 双缓存失效 → entity_graph.json 持久化 → 审计。
 
 use pks_common::entity::FieldDef;
+use pks_common::entity::IndexKeyPart;
+use pks_common::entity::IndexMeta;
 
 use crate::error::{PksError, PksResult};
 
@@ -31,6 +33,12 @@ pub enum AlterOp {
         value: Option<serde_json::Value>,
     },
     DropDefault { table: String, column: String },
+    /// 摘列（ALTER TABLE DROP COLUMN）。
+    ///
+    /// 与 SetNotNull/SetDefault 等纯元数据操作**不同**：列schema 缩减会让被删列
+    /// 之后的列下标前移 1，而既有行仍按旧位存 → 必须走 storage 物理列移除
+    /// （`alter_drop_column`），只改 EntityDef 即全表读错位。
+    DropColumn { table: String, column: String },
 }
 
 /// 系统列保护：_pks_uid/_pks_owner 禁止改名（运行时身份/归属语义）。
@@ -62,6 +70,7 @@ impl super::PksDb {
             AlterOp::DropDefault { table, column } => {
                 self.alter_drop_default_impl(table, column)
             }
+            AlterOp::DropColumn { table, column } => self.alter_drop_column_impl(table, column),
         }
     }
 
@@ -295,6 +304,311 @@ impl super::PksDb {
             },
         ) {
             tracing::error!(error = %e, table = %table, "alter_add_column 审计写入失败");
+        }
+        Ok(())
+    }
+
+    fn alter_drop_column_impl(&self, table: String, column: String) -> PksResult<()> {
+        // 1. 系统列保护 + 列存在性（alter_field_check 只读，不持锁跨调用）
+        self.alter_field_check(&table, &column)?;
+
+        // 2. 主键列保护：主键是行定位的唯一锚点，摘掉即全行不可寻址
+        let pk_name = self
+            .entity_graph
+            .get(&table)
+            .and_then(|e| e.primary_key().map(|f| f.name.clone()));
+        if pk_name.as_deref() == Some(column.as_str()) {
+            return Err(PksError::ValidationError(format!(
+                "column '{}' is the PRIMARY KEY of table '{}'; drop forbidden",
+                column, table
+            )));
+        }
+
+        // 3. 单列保护：删除后不得使表无任何用户列（系统列 _pks_* 不计入）
+        let user_fields = self
+            .entity_graph
+            .get(&table)
+            .map(|e| e.fields.iter().filter(|f| !is_system_column(&f.name)).count())
+            .unwrap_or(0);
+        if user_fields <= 1 {
+            return Err(PksError::ValidationError(format!(
+                "cannot drop column '{}': table '{}' must keep at least one user column",
+                column, table
+            )));
+        }
+
+        // 4. relation 引用检查：被关系声明引用的列摘掉会断 JOIN 路径，拒绝
+        if self.relation_graph.is_column_referenced(&table, &column) {
+            return Err(PksError::ValidationError(format!(
+                "column '{}' is referenced by a relation; drop not supported yet",
+                column
+            )));
+        }
+
+        // 4.5 级联清理：键列 / INCLUDE 列 / 表达式键引用本列的 SQL 二级索引会随列摘除而失效
+        // （列不在后 compute_key 取不到该列 → 行被静默跳过 → 索引结果错误，构成跨
+        // 存储‑引擎边界的数据正确性风险）。按 SQL 标准 CASCADE 语义级联删除依赖索引，
+        // 并失效执行器内存索引缓存，避免陈旧倒排残留污染后续查询。
+        {
+            let dependent: Vec<String> = {
+                let eg = self
+                    .entity_graph
+                    .get(&table)
+                    .expect("table existence checked by alter_field_check");
+                eg.indexes
+                    .values()
+                    .filter(|idx| {
+                        idx.keys.iter().any(|k| match k {
+                            IndexKeyPart::Column(c) => c == &column,
+                            IndexKeyPart::Expression(e) => e.contains(&column),
+                        }) || idx.include.iter().any(|c| c == &column)
+                    })
+                    .map(|idx| idx.name.clone())
+                    .collect()
+            };
+            if !dependent.is_empty() {
+                let mut eg = self
+                    .entity_graph
+                    .get_mut(&table)
+                    .expect("table existence checked by alter_field_check");
+                for name in &dependent {
+                    eg.indexes.remove(name);
+                }
+                drop(eg);
+                // 失效执行器内存索引缓存（避免陈旧倒排残留）
+                self.executor.drop_sql_index_cache(&table);
+                self.executor.invalidate_sql_index(&table);
+            }
+        }
+
+        // 5. entity_graph 摘列（V3 列序绑定，位置随 storage 同步收缩）
+        let mut entity_ref = self
+            .entity_graph
+            .get_mut(&table)
+            .ok_or_else(|| PksError::TableNotFound(table.clone()))?;
+        let pos = entity_ref
+            .fields
+            .iter()
+            .position(|f| f.name == column)
+            .expect("existence checked by alter_field_check");
+        entity_ref.fields.remove(pos);
+        drop(entity_ref);
+
+        // 6. storage 物理列移除（PAX 列存：删列数组 + 缓冲区位置槽，零行重写）
+        self.storage
+            .alter_drop_column(&table, &column)
+            .map_err(|e| PksError::DatabaseError(format!("alter_drop_column storage failure: {e}")))?;
+
+        // 7-9. 缓存失效 + 持久化 + 审计
+        self.executor.clear_plan_cache();
+        self.cache_manager
+            .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
+        crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
+        if let Err(e) = self.executor.audit_manager.audit(
+            "system",
+            crate::protocol::audit_log::AuditInput {
+                operation: "alter_drop_column",
+                table: &table,
+                filters: &std::collections::HashMap::new(),
+                result: "success",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+                extend: None,
+                old_value: Some(&serde_json::Value::String(column.clone())),
+                new_value: None,
+            },
+        ) {
+            tracing::error!(error = %e, table = %table, "alter_drop_column 审计写入失败");
+        }
+        Ok(())
+    }
+
+    /// #3 索引增强：CREATE INDEX 执行（支持单列/多列/表达式/UNIQUE/INCLUDE/
+    /// 部分索引/USING/WITH/CONCURRENTLY 全部形态）。
+    ///
+    /// 元数据（统一 `IndexMeta`）写入 `EntityDef.indexes`，随 `schema.json` 持久化；
+    /// UNIQUE 索引在落盘前扫描既有行预检重复键；写后失效执行器内存索引 + 落盘 + 审计。
+    pub fn create_index(&self, meta: IndexMeta, if_not_exists: bool) -> PksResult<()> {
+        let _guard = self.schema_lock.lock();
+        let index_name = meta.name.clone();
+        let table_owned = meta.table.clone();
+        let table = table_owned.as_str();
+
+        // 1. 表存在性
+        if !self.entity_graph.contains_key(table) {
+            return Err(PksError::TableNotFound(table.to_string()));
+        }
+        // 2. 键列存在性 + 系统列保护（仅普通列键可校验；表达式键的列引用留待写路径求值）
+        {
+            let entity = self.entity_graph.get(table).unwrap();
+            for kp in &meta.keys {
+                if let IndexKeyPart::Column(c) = kp {
+                    if is_system_column(c) {
+                        return Err(PksError::PermissionDenied(format!(
+                            "column '{}' is a system column, cannot create index on it",
+                            c
+                        )));
+                    }
+                    if !entity.fields.iter().any(|f| f.name == *c) {
+                        return Err(PksError::FieldNotFound(c.clone()));
+                    }
+                }
+            }
+            for inc in &meta.include {
+                if !entity.fields.iter().any(|f| f.name == *inc) {
+                    return Err(PksError::FieldNotFound(inc.clone()));
+                }
+            }
+        }
+        // 3. 索引名唯一性（同一表内）
+        {
+            let entity = self.entity_graph.get(table).unwrap();
+            if entity.indexes.contains_key(&meta.name) {
+                if if_not_exists {
+                    return Ok(()); // 幂等短路
+                }
+                return Err(PksError::ValidationError(format!(
+                    "index '{}' already exists on table '{}'",
+                    meta.name, table
+                )));
+            }
+        }
+        // 4. UNIQUE 预检：扫描既有行，确保无重复键（NULL 不计重复，符合 SQL 语义）
+        if meta.unique {
+            if let Some(dup) =
+                self.executor
+                    .index_unique_violation_on_create(table, &meta)?
+            {
+                return Err(PksError::ValidationError(format!(
+                    "CREATE UNIQUE INDEX '{}' failed: duplicate key {:?} already exists",
+                    meta.name, dup
+                )));
+            }
+        }
+        // 5. 元数据写入：表级 entity_graph 插入索引定义
+        {
+            let mut entity = self.entity_graph.get_mut(table).unwrap();
+            entity.indexes.insert(meta.name.clone(), meta);
+            drop(entity);
+        }
+        // 6. 持久化 + 缓存失效 + 内存索引失效 + 审计
+        crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
+        self.executor.clear_plan_cache();
+        self.cache_manager
+            .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
+        self.executor.invalidate_sql_index(table);
+        if let Err(e) = self.executor.audit_manager.audit(
+            "system",
+            crate::protocol::audit_log::AuditInput {
+                operation: "create_index",
+                table,
+                filters: &std::collections::HashMap::new(),
+                result: "success",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+                extend: None,
+                old_value: None,
+                new_value: Some(&serde_json::json!({"index": index_name})),
+            },
+        ) {
+            tracing::error!(error = %e, table = %table, "create_index 审计写入失败");
+        }
+        Ok(())
+    }
+
+    /// #3 索引 MVP：DROP INDEX 执行。
+    ///
+    /// 摘除 `EntityDef.indexes` 中对应索引定义（持久化 + 缓存失效 + 内存索引失效）。
+    /// `table` 可空（未提供时跨表查找索引名）；`if_exists` 时索引不存在则静默跳过。
+    pub fn drop_index(
+        &self,
+        name: &str,
+        table: Option<&str>,
+        if_exists: bool,
+    ) -> PksResult<()> {
+        let _guard = self.schema_lock.lock();
+
+        // 1. 定位索引所属表
+        let target_table: String = match table {
+            Some(t) => {
+                if !self.entity_graph.contains_key(t) {
+                    if if_exists {
+                        return Ok(());
+                    }
+                    return Err(PksError::TableNotFound(t.to_string()));
+                }
+                t.to_string()
+            }
+            None => {
+                // 未提供表名：跨表查找包含该索引名的表
+                match self
+                    .entity_graph
+                    .iter()
+                    .find(|e| e.indexes.contains_key(name))
+                {
+                    Some(e) => e.key().clone(),
+                    None => {
+                        if if_exists {
+                            return Ok(()); // IF EXISTS：索引不存在静默跳过
+                        }
+                        return Err(PksError::ValidationError(format!(
+                            "index '{}' does not exist",
+                            name
+                        )));
+                    }
+                }
+            }
+        };
+        if !self.entity_graph.contains_key(&target_table) {
+            if if_exists {
+                return Ok(());
+            }
+            return Err(PksError::TableNotFound(target_table));
+        }
+
+        // 2. 摘除索引元数据
+        {
+            let mut entity = self.entity_graph.get_mut(&target_table).unwrap();
+            if entity.indexes.remove(name).is_none() {
+                if if_exists {
+                    drop(entity);
+                    return Ok(());
+                }
+                drop(entity);
+                return Err(PksError::ValidationError(format!(
+                    "index '{}' does not exist on table '{}'",
+                    name, target_table
+                )));
+            }
+            drop(entity);
+        }
+        // 3. 持久化 + 缓存失效 + 内存索引移除 + 审计
+        crate::executor::entity_persist::save_entity_graph(
+            &self.persist_dir,
+            &self.entity_graph,
+        )?;
+        self.executor.clear_plan_cache();
+        self.cache_manager
+            .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, target_table));
+        self.executor.drop_sql_index_cache(&target_table);
+        if let Err(e) = self.executor.audit_manager.audit(
+            "system",
+            crate::protocol::audit_log::AuditInput {
+                operation: "drop_index",
+                table: &target_table,
+                filters: &std::collections::HashMap::new(),
+                result: "success",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+                extend: None,
+                old_value: Some(&serde_json::json!({"index": name})),
+                new_value: None,
+            },
+        ) {
+            tracing::error!(error = %e, table = %target_table, "drop_index 审计写入失败");
         }
         Ok(())
     }

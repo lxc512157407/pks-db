@@ -166,7 +166,7 @@ impl PaxBackend {
                 tracing::warn!(
                     table = %table,
                     leftover = leftover.len(),
-                    "drop_table: bitcask 复核发现残留，补清"
+                    "drop_table: bitcask recheck found leftovers, cleaning up"
                 );
                 for (k, _, _) in &leftover {
                     let _ = pks_common::storage_backend::StorageBackend::delete(
@@ -180,7 +180,7 @@ impl PaxBackend {
                     tracing::error!(
                         table = %table,
                         recheck = recheck.len(),
-                        "drop_table: 补清后仍有残留（journal append 持续失败？）——需人工介入"
+                        "drop_table: leftovers persist after cleanup (journal append failing?) — manual intervention required"
                     );
                 }
             }
@@ -199,7 +199,7 @@ impl PaxBackend {
             if let Err(e) = std::fs::remove_file(&pax_path)
                 && e.kind() != std::io::ErrorKind::NotFound
             {
-                tracing::warn!(path = %pax_path.display(), error = %e, "drop_table: .pax 删除失败（表可能复活，请人工清理）");
+                tracing::warn!(path = %pax_path.display(), error = %e, "drop_table: failed to delete .pax (table may resurrect, manual cleanup required)");
                 return Err(PksError::Io(e));
             }
             let schema_path = self
@@ -209,7 +209,7 @@ impl PaxBackend {
             if let Err(e) = std::fs::remove_file(&schema_path)
                 && e.kind() != std::io::ErrorKind::NotFound
             {
-                tracing::warn!(path = %schema_path.display(), error = %e, "drop_table: schema json 删除失败（表定义可能复活，请人工清理）");
+                tracing::warn!(path = %schema_path.display(), error = %e, "drop_table: failed to delete schema json (table definition may resurrect, manual cleanup required)");
                 return Err(PksError::Io(e));
             }
         }
@@ -284,6 +284,20 @@ impl PaxBackend {
             .ok_or_else(|| PksError::TableNotFound(table.to_string()))?;
         let mut pax = table_arc.lock();
         pax.add_column(field)?;
+
+        // bitcask 热区 schema 同步
+        self.bitcask.update_ns_schema(table)?;
+        Ok(())
+    }
+
+    pub(crate) fn alter_drop_column__shell(&self, table: &str, column: &str) -> PksResult<()> {
+        let table_arc = self
+            .tables
+            .get(table)
+            .map(|t| t.clone())
+            .ok_or_else(|| PksError::TableNotFound(table.to_string()))?;
+        let mut pax = table_arc.lock();
+        pax.drop_column(column)?;
 
         // bitcask 热区 schema 同步
         self.bitcask.update_ns_schema(table)?;

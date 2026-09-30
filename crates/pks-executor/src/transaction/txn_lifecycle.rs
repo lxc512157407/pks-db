@@ -224,6 +224,8 @@ impl DsqpExecutor {
         if let Ok(mut fin) = self.txn_finalized().write() {
             fin.insert(txn_id.to_string(), std::time::Instant::now());
         }
+        // B-8：COMMIT 终结事务，清理其保存点栈（防止跨事务泄漏）。
+        self.txn_savepoints.lock().remove(txn_id);
 
         tracing::info!(txn_id = %txn_id, table = %req.table, "transaction committed (A63)");
 
@@ -298,6 +300,8 @@ impl DsqpExecutor {
                 PksError::TransactionError(format!("failed to acquire transaction timetable lock (rollback): {}", e))
             })?
             .remove(txn_id);
+        // B-8：ROLLBACK 终结事务，清理其保存点栈（防止跨事务泄漏）。
+        self.txn_savepoints.lock().remove(txn_id);
 
         // 3. 构建响应
         Ok(DsqpResponse {

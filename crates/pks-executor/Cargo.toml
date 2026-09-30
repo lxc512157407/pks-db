@@ -38,6 +38,7 @@ pks-gpu = { path = "../pks-gpu", optional = true }
 pks-ai = { path = "../pks-ai", optional = true }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
+sqlparser = "0.62"
 dashmap = "7.0.0-rc2"
 parking_lot = "0.12"
 once_cell = "1"

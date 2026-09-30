@@ -45,17 +45,22 @@ impl PksSqlRouter {
     /// `{字段名: cond}`（translator.rs:363 `filters.insert(field, value)`），key 即字段名——
     /// 直接遍历 keys 与 EntityDef 的 PK / indexed 字段求交，任一命中即说明能走索引/O(1)
     /// 路径，DSQP 稳赢 DataFusion。
+    ///
+    /// #3 索引 MVP：除 PAX `indexed` 字段外，亦识别 SQL `CREATE INDEX` 创建的二级索引列
+    /// （`EntityDef.indexes`），使等值查询命中 SQL 索引列时同样走 DSQP 直译（走索引点查）。
     pub(crate) fn filter_hits_index(&self, req: &crate::protocol::DsqpRequest) -> bool {
         use std::collections::HashSet;
         let Some(entity) = self.db.get_entity(&req.table) else {
             return false;
         };
         let pk_name = entity.primary_key().map(|f| f.name.clone());
-        let indexed: HashSet<String> = entity
+        let mut indexed: HashSet<String> = entity
             .indexed_fields()
             .iter()
             .map(|f| f.name.clone())
             .collect();
+        // 纳入 SQL 二级索引覆盖的列
+        indexed.extend(entity.indexed_columns());
         req.filters
             .keys()
             .any(|f| Some(f) == pk_name.as_ref() || indexed.contains(f))

@@ -21,6 +21,12 @@ pub mod schema;
 
 // 重新导出所有公共类型和函数，保持外部 crate::entity::* 引用兼容
 pub use entity_def::EntityDef;
+pub use entity_def::IndexKeyPart;
+pub use entity_def::IndexMeta;
+// SQL 约束（CHECK / FOREIGN KEY / 引用动作）类型导出
+pub use entity_def::CheckConstraint;
+pub use entity_def::ForeignKeyConstraint;
+pub use entity_def::ReferentialAction;
 pub use field::{FieldDef, FieldType};
 pub use graph::{JoinHop, RelationEdge, RelationGraph, find_join_path, find_join_paths};
 pub use registry::{clear_entities, get_entity, list_entities, register_entity, remove_entity};

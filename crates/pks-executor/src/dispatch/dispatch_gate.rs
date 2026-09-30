@@ -127,6 +127,9 @@ impl DsqpExecutor {
             DsqpOperation::Begin
                 | DsqpOperation::Commit
                 | DsqpOperation::Rollback
+                | DsqpOperation::Savepoint
+                | DsqpOperation::RollbackToSavepoint
+                | DsqpOperation::ReleaseSavepoint
                 | DsqpOperation::ColumnarCreate
                 | DsqpOperation::ColumnarInsert
                 | DsqpOperation::ColumnarScan

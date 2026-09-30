@@ -48,6 +48,12 @@ impl StorageBackend for PaxBackend {
         self.alter_add_column__shell(table, field)
     }
 
+    /// 摘列（ALTER TABLE DROP COLUMN）：表级 Mutex 内做 PaxTable 物理列移除
+    /// （列存：删掉该位置的列数组 + 写缓冲区位置槽），零行重写。
+    fn alter_drop_column(&self, table: &str, column: &str) -> PksResult<()> {
+        self.alter_drop_column__shell(table, column)
+    }
+
     /// P4.R1：接收 PksDb 创建的 entity_graph Arc，替换自身空 DashMap。
     ///
     /// 使 storage 层的 schema 查询（compact_values_to_map / WAL 重放建表）

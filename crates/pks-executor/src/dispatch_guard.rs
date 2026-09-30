@@ -113,7 +113,14 @@ impl DsqpExecutor {
         // 已验证身份只从 task-local 取（边界认证后注入）；无值=未认证=匿名
         let principal =
             crate::auth::principal_context::current().unwrap_or_else(Principal::anonymous);
-        eprintln!("PROBE authorize: id={} roles={:?} op={:?}", principal.id, principal.roles, req.operation);
+        // 调试探针（pks-ban-code E2E 引入）：默认静默，PKS_PROBE=1 才输出——
+        // 无条件 eprintln 会刷穿上游 CLI 的用户输出（banCode agent 每任务 4-6 行）。
+        if std::env::var("PKS_PROBE").as_deref() == Ok("1") {
+            eprintln!(
+                "PROBE authorize: id={} roles={:?} op={:?}",
+                principal.id, principal.roles, req.operation
+            );
+        }
         let ctx = crate::auth::AuthorizationContext {
             operation: req.operation.clone(),
             table: req.table.clone(),
