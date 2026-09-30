@@ -107,8 +107,10 @@ impl GpuContext {
         }
         let k_clamped = k.min(n);
         if k_clamped > 256 {
+            // pks-gpu 铁律：不依赖任何 pks-* crate（Cargo.toml 头注），无法接
+            // i18n 目录——按 i18n 政策"英文源码"侧处理，zh 本地化留待铁律变更。
             return Err(format!(
-                "topk: k={k_clamped} 超过单 workgroup 双调排序容量 256——请分块选择或降低 k"
+                "topk: k={k_clamped} exceeds single-workgroup bitonic sort capacity 256 — chunk the selection or lower k"
             ));
         }
         self.wait_fence()?;

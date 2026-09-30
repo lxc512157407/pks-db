@@ -316,3 +316,58 @@ hex contains illegal character: {0}	hex 含非法字符: {0}
 Authorization header is not the SM9 scheme	Authorization 头不是 SM9 scheme
 node message timestamp outside window: timestamp={0}, now={1}, window={2}s	节点消息时间戳超出窗口：timestamp={0}，now={1}，窗口={2}s
 node message SM9 signature verification failed (ibe_id={0})	节点消息 SM9 验签失败 (ibe_id={0})
+# ── 漏扫补录：distributed/engine/executor/auth（多行 Err( 形态，2026-09-30）──
+cold block checksum mismatch: table={0} block_idx={1} lsn={2} — data may be corrupt in the cold tier, migration refused	冷块校验和失败：table={0} block_idx={1} lsn={2} —— 数据可能在冷层已损坏，拒绝迁移
+base64 decode failed: {0}	base64 解码失败: {0}
+SignedNodeMessage deserialization failed: {0}	SignedNodeMessage 反序列化失败: {0}
+gRPC frame too short (< 5 bytes)	gRPC 帧过短 (< 5 字节)
+gRPC compression not supported	gRPC 压缩不支持
+gRPC frame length mismatch	gRPC 帧长度不匹配
+gRPC returned error status: {0} body={1}	gRPC 返回错误状态: {0} body={1}
+follower lease expired; read must reroute to leader for linearizability	Follower lease 已过期，读取需重路由到 Leader 以保证线性一致
+heartbeat failed	heartbeat 失败
+cannot remove the last node of the cluster	不能移除集群中最后一个节点
+vote request to peer failed: {0}	对 peer 的 vote 请求失败: {0}
+{0} Follower SQL read failed (replication apply or read path abnormal): {1}	{0} Follower SQL 读失败（复制 apply 或读路径异常）: {1}
+audit storage not attached; chain verification impossible	审计 storage 未 attach，无法校验
+SM3 hash chain broken: key={0} expected={1} actual={2}	SM3 哈希链断裂：key={0} 期望={1} 实际={2}
+token lifecycle audit write failed	token 生命周期审计写入失败
+B42: adaptive.json parse failed; keeping cold start	B42: adaptive.json 解析失败，保持冷启动
+builtin roles must not be created via WAL	内置角色不可经 WAL 创建
+invalid security.rls_mode value '{0}' (valid: off | owner | strict)	security.rls_mode 非法值 '{0}'（合法：off | owner | strict）
+S point of Sm9Signature is not on the SM9 G1 curve	Sm9Signature 的 S 点不在 SM9 G1 曲线上
+# ── 漏扫补录：sql-compat/vector/mcp/graph/format ──
+WHERE expression nested too deep (>{0}), falling back to DataFusion	WHERE 表达式嵌套过深 (>{0})，交 DataFusion 处理
+WHERE left-hand side is not a column reference, falling back to DataFusion	WHERE 条件左值非列引用，交 DataFusion 处理
+field {0} repeats $eq or combines $eq with a range condition, not mergeable in DSQP filter syntax, falling back to DataFusion	字段 {0} 重复出现 $eq 或 $eq 叠加范围条件，DSQP filter 语法无法合并，交 DataFusion 处理
+field {0} repeats operator {1}, semantics depend on evaluation order, falling back to DataFusion	字段 {0} 重复出现算子 {1}，语义依赖求值顺序，交 DataFusion 处理
+field {0} combines a bare $eq value with a range condition, not mergeable in DSQP filter syntax, falling back to DataFusion	字段 {0} 同时出现 $eq 裸值与范围条件，DSQP filter 语法无法合并，交 DataFusion 处理
+unsupported WHERE expression (IN/IS NULL/LIKE/functions, etc.), falling back to DataFusion	不支持的 WHERE 表达式（IN/IS NULL/LIKE/函数等），交 DataFusion 处理
+WHERE condition contains a MySQL binary-family literal, falling back to DataFusion	WHERE 条件含 MySQL 二进制族字面量，交 DataFusion 处理
+{0} requires 5 arguments: (col, xmin, ymin, xmax, ymax), got {1}	ST_{0} 需要 5 个参数：(col, xmin, ymin, xmax, ymax)，实际 {1} 个
+{0} argument format not supported (List form required)	ST_{0} 参数格式不支持（需要 List 形态）
+ST_DWithin argument format not supported	ST_DWithin 参数格式不支持
+ST_DWithin requires 4 arguments: (col, x, y, radius), got {0}	ST_DWithin 需要 4 个参数：(col, x, y, radius)，实际 {0} 个
+bbox cannot be a single number {0}, a 'BOX(xmin ymin,xmax ymax)' string is required	bbox 不能是单个数字 {0}，需 'BOX(xmin ymin,xmax ymax)' 字符串
+BOX requires 4 numbers (xmin ymin, xmax ymax), got {0}: {1}	BOX 需要 4 个数字 (xmin ymin, xmax ymax)，实际 {0} 个: {1}
+bare ARRAY has no element type (write ARRAY<INT> / INT[] with an explicit element type)	裸 ARRAY 无元素类型（请写 ARRAY<INT> / INT[] 显式元素类型）
+VECTOR dimension cannot be 0	VECTOR 维度不能为 0
+SQL type '{0}' is not yet mapped to a PKS-DB FieldType, specify the type via the DSQP schema API	SQL 类型 '{0}' 暂未映射到 PKS-DB FieldType，请通过 DSQP schema API 指定类型
+projection contains duplicate column names, inexpressible in the DSQP row model (key dedup), falling back to DataFusion	投影含重复列名，DSQP 行模型（键去重）无法表达，交 DataFusion 处理
+ORDER BY key cannot be translated (ordinal/expression form), falling back to DataFusion	ORDER BY 键无法转译（序号/表达式形态），交 DataFusion 处理
+(source column {0})	(原列名 {0})
+projection alias {0}{1}, DSQP row keys carry no alias semantics, falling back to DataFusion	投影别名 {0}{1}，DSQP 行键无别名语义，交 DataFusion 处理
+INSERT INTO {0} has no column list and the column order cannot be determined (schema user column count does not match VALUES, VALUES has {1} columns)	INSERT INTO {0} 无列清单且无法确定列序（schema 用户列数与 VALUES 不匹配，VALUES {1} 列）
+invalid security.tls_min_version {0}: supported values are 1.2 / 1.3 / empty string (default)	invalid security.tls_min_version {0}: 支持 1.2 / 1.3 / 空串(默认)
+failed to reclaim orphan tasks at startup (does not affect startup): {0}	启动孤儿任务回收失败（不影响启动）: {0}
+[tls] cert_path is empty (required when enabled=true)	[tls] cert_path 为空（enabled=true 时必填）
+[tls] key_path is empty (required when enabled=true)	[tls] key_path 为空（enabled=true 时必填）
+failed to read request body or exceeded the {0} bytes limit	请求体读取失败或超过 {0} bytes 上限
+TransQL engine lock poisoned	TransQL 引擎锁已中毒
+response is not valid JSON: {0}; body={1}	响应不是合法 JSON: {0}; body={1}
+DEC128 frame-tail accounting illegal under both interpretations (zm_new={0}, zm_old={1}) - frame corrupted	DEC128 帧尾账目双解释均不合法 (zm_new={0}, zm_old={1})——帧损坏
+DEC128 forbp frame-tail accounting illegal under both interpretations (zm_new={0}, zm_old={1}) - frame corrupted	DEC128 forbp 帧尾账目双解释均不合法 (zm_new={0}, zm_old={1})——帧损坏
+node signature missing	缺少节点签名
+table={0}, from_shard={1}: old shard has no leader, skipped	table={0}, from_shard={1}：旧分片无 Leader，跳过
+table={0}, from_shard={1}, old_leader={2}: scan failed: {3}	table={0}, from_shard={1}, old_leader={2}：扫描失败：{3}
+WARNING: PKS_SM9_MASTER_PUBLIC parse failed, SM9 authentication unavailable: {0}	WARNING：PKS_SM9_MASTER_PUBLIC 解析失败，SM9 认证不可用：{0}

@@ -235,7 +235,10 @@ fn sql_layer_three_node_end_to_end() {
             },
         ) {
             Ok(r) => eprintln!("[E2E诊断] vote {peer:?}: granted={}", r.vote_granted),
-            Err(e) => eprintln!("[E2E诊断] vote {peer:?}: Err={e}"),
+            Err(e) => eprintln!(
+                "[E2E诊断] vote {peer:?}: Err={}",
+                pks_common::i18n::msg("vote request to peer failed: {0}", &[&e.to_string()])
+            ),
         }
     }
 
@@ -323,7 +326,10 @@ fn sql_layer_three_node_end_to_end() {
                     "{label} Follower 读应含 id=1/2/3: {ids:?}"
                 );
             }
-            Err(e) => panic!("{label} Follower SQL 读失败（复制 apply 或读路径异常）: {e}"),
+            Err(e) => panic!("{}", pks_common::i18n::msg(
+                "{0} Follower SQL read failed (replication apply or read path abnormal): {1}",
+                &[label, &e.to_string()]
+            )),
         }
     }
 

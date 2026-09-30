@@ -121,9 +121,9 @@ impl BlockPersistence for SharedWalBlockPersistence {
         // 但读取路径从不验证——静默腐败会被直接 promote 到热区覆盖好数据。
         // verify_checksum() 在 checksum 不匹配时返回 false，映射为 Err 阻断迁移。
         if !entry.verify_checksum() {
-            return Err(format!(
-                "冷块校验和失败：table={} block_idx={} lsn={} —— 数据可能在冷层已损坏，拒绝迁移",
-                table, block_idx, lsn
+            return Err(pks_common::i18n::msg(
+                "cold block checksum mismatch: table={0} block_idx={1} lsn={2} — data may be corrupt in the cold tier, migration refused",
+                &[table, &block_idx.to_string(), &lsn.to_string()],
             ));
         }
 

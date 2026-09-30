@@ -146,9 +146,9 @@ impl MigrationExecutor {
             let old_leader = match self.router.shard_leader(*from_shard) {
                 Some(node) => node,
                 None => {
-                    report.errors.push(format!(
-                        "table={}, from_shard={}: 旧分片无 Leader，跳过",
-                        table, from_shard
+                    report.errors.push(pks_common::i18n::msg(
+                        "table={0}, from_shard={1}: old shard has no leader, skipped",
+                        &[table, &from_shard.to_string()],
                     ));
                     continue;
                 }
@@ -161,9 +161,14 @@ impl MigrationExecutor {
             let rows = match self.rpc.remote_scan(old_leader, table, &HashMap::new()) {
                 Ok(rows) => rows,
                 Err(e) => {
-                    report.errors.push(format!(
-                        "table={}, from_shard={}, old_leader={}: 扫描失败: {}",
-                        table, from_shard, old_leader, e
+                    report.errors.push(pks_common::i18n::msg(
+                        "table={0}, from_shard={1}, old_leader={2}: scan failed: {3}",
+                        &[
+                            table,
+                            &from_shard.to_string(),
+                            &old_leader.to_string(),
+                            &e.to_string(),
+                        ],
                     ));
                     continue;
                 }

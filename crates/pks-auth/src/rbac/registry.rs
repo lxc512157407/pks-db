@@ -205,7 +205,11 @@ mod registry_tests {
         let reg = RoleRegistry::default();
         let builtin = Role::builtin_roles().remove(0);
         let r = reg.create_role(builtin);
-        assert!(matches!(r, Err(PksError::PermissionDenied(_))), "内置角色不可经 WAL 创建");
+        assert!(
+            matches!(r, Err(PksError::PermissionDenied(_))),
+            "{}",
+            pks_common::i18n::msg("builtin roles must not be created via WAL", &[])
+        );
     }
 
     #[test]

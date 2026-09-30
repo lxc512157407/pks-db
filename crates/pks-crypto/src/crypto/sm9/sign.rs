@@ -149,9 +149,10 @@ impl Sm9Signature {
         let s = EcPoint::from_uncompressed_bytes(&bytes[32..97], curve.p)?;
         // 校验还原的点在 SM9 G1 曲线上（防注入）
         if !super::super::ec::is_on_curve_sm9_g1(&s, &curve) {
-            return Err(PksError::ValidationError(
-                "Sm9Signature 的 S 点不在 SM9 G1 曲线上".into(),
-            ));
+            return Err(PksError::ValidationError(pks_common::i18n::msg(
+                "S point of Sm9Signature is not on the SM9 G1 curve",
+                &[],
+            )));
         }
         Ok(Self { h, s })
     }

@@ -80,15 +80,24 @@ pub(crate) fn encode_grpc_frame(body: &[u8]) -> Vec<u8> {
 /// 解码 gRPC 帧：返回消息体
 pub(crate) fn decode_grpc_frame(frame: &[u8]) -> Result<&[u8], TransportError> {
     if frame.len() < 5 {
-        return Err(TransportError::Other("gRPC 帧过短 (< 5 字节)".into()));
+        return Err(TransportError::Other(pks_common::i18n::msg(
+            "gRPC frame too short (< 5 bytes)",
+            &[],
+        )));
     }
     let compressed = frame[0] != 0;
     if compressed {
-        return Err(TransportError::Other("gRPC 压缩不支持".into()));
+        return Err(TransportError::Other(pks_common::i18n::msg(
+            "gRPC compression not supported",
+            &[],
+        )));
     }
     let msg_len = u32::from_be_bytes([frame[1], frame[2], frame[3], frame[4]]) as usize;
     if frame.len() < 5 + msg_len {
-        return Err(TransportError::Other("gRPC 帧长度不匹配".into()));
+        return Err(TransportError::Other(pks_common::i18n::msg(
+            "gRPC frame length mismatch",
+            &[],
+        )));
     }
     Ok(&frame[5..5 + msg_len])
 }
@@ -256,10 +265,9 @@ impl GrpcTransport {
             .map_err(|e| TransportError::Other(format!("response read failed: {}", e)))?;
 
         if !status.is_success() {
-            return Err(TransportError::Other(format!(
-                "gRPC 返回错误状态: {} body={}",
-                status,
-                String::from_utf8_lossy(&resp_body)
+            return Err(TransportError::Other(pks_common::i18n::msg(
+                "gRPC returned error status: {0} body={1}",
+                &[&status.to_string(), &String::from_utf8_lossy(&resp_body)],
             )));
         }
 

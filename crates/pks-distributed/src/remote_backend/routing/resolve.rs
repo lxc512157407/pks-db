@@ -95,7 +95,10 @@ impl RemoteShardBackend {
                 | crate::distributed::leader_lease::ReadMode::RedirectToLeader => {
                     tracing::warn!("follower lease expired; refusing local non-consistent read, reroute to leader");
                     Err(crate::error::PksError::DatabaseError(
-                        "Follower lease 已过期，读取需重路由到 Leader 以保证线性一致".into(),
+                        pks_common::i18n::msg(
+                            "follower lease expired; read must reroute to leader for linearizability",
+                            &[],
+                        ),
                     ))
                 }
             }

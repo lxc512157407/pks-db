@@ -167,7 +167,7 @@ impl DsqpExecutor {
                 new_value: None,
             };
             if let Err(e) = audit_mgr.audit(&audit_subject, input) {
-                tracing::warn!(error = %e, kind = ev.kind, "token 生命周期审计写入失败");
+                tracing::warn!(error = %e, kind = ev.kind, "{}", pks_common::i18n::msg("token lifecycle audit write failed", &[]));
             }
         };
         let g = crate::intent_gate::GateRequest {

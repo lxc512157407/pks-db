@@ -397,7 +397,7 @@ impl ReplicationCoordinator {
                     }
                 }
                 Err(e) => {
-                    tracing::trace!(peer = %peer_id, error = %e, "heartbeat 失败");
+                    tracing::trace!(peer = %peer_id, error = %e, "{}", pks_common::i18n::msg("heartbeat failed", &[]));
                 }
             }
         }

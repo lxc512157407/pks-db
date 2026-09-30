@@ -95,9 +95,9 @@ pub(crate) async fn handle_grpc_request(
                 ) {
                     Ok(b) => b,
                     Err(e) => {
-                        return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, format!(
-                                "base64 解码失败: {}",
-                                e
+                        return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, pks_common::i18n::msg(
+                                "base64 decode failed: {0}",
+                                &[&e.to_string()],
                             )));
                     }
                 };
@@ -105,9 +105,9 @@ pub(crate) async fn handle_grpc_request(
                     match postcard::from_bytes(&sig_bytes) {
                         Ok(m) => m,
                         Err(e) => {
-                            return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, format!(
-                                    "SignedNodeMessage 反序列化失败: {}",
-                                    e
+                            return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, pks_common::i18n::msg(
+                                    "SignedNodeMessage deserialization failed: {0}",
+                                    &[&e.to_string()],
                                 )));
                         }
                     };
@@ -128,7 +128,7 @@ pub(crate) async fn handle_grpc_request(
                     );
                 } else {
                     tracing::warn!("node signature header missing");
-                    return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, "缺少节点签名".to_string()));
+                    return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, pks_common::i18n::msg("node signature missing", &[])));
                 }
             }
         }

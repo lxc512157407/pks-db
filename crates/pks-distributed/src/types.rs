@@ -366,7 +366,10 @@ impl ClusterConfig {
                     return Err(format!("node {} does not exist", change.node.id));
                 }
                 if self.nodes.len() <= 1 {
-                    return Err("不能移除集群中最后一个节点".into());
+                    return Err(pks_common::i18n::msg(
+                        "cannot remove the last node of the cluster",
+                        &[],
+                    ));
                 }
                 Ok(())
             }

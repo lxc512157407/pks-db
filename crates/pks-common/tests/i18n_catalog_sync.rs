@@ -3,7 +3,7 @@
 //! 运行时"目录缺行回退英文"让漂移不致命，但也会让漂移**静默**——
 //! v4.rs 事故实证（源码改了英文却没登记目录，条目成死条目/调用点
 //! 永远走英文）。本测试从 workspace 根扫描全部非测试源码的
-//! `i18n::msg("...")` 调用点，与 zh_CN.tsv 键集合做双向 diff：
+//! `msg(...)` 调用点，与 zh_CN.tsv 键集合做双向 diff：
 //!
 //! - 源码有、目录无 → 运行时静默回退英文（zh 用户看到英文）
 //! - 目录有、源码无 → 死条目（msgid 已被重构/删除，翻译成摆设）
@@ -28,8 +28,9 @@ fn workspace_root() -> PathBuf {
         .expect("workspace root")
 }
 
-/// 扫描全部非测试 .rs 源码，提取 `i18n::msg("模板"` 的字面量 msgid。
-/// 多行感知：msg( 与模板串之间允许跨行空白。
+/// 扫描全部源码（含 tests/ 目录与 _tests 文件——测试发射的消息同样走
+/// 目录，漏登记会在断言 locale 切换时静默变英文），提取 msg 调用的
+/// 的字面量 msgid。多行感知：msg( 与模板串之间允许跨行空白。
 fn collect_source_msgids(root: &PathBuf) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let crates_dir = root.join("crates");
@@ -40,13 +41,13 @@ fn collect_source_msgids(root: &PathBuf) -> BTreeSet<String> {
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                if name == "target" || name == "tests" {
-                    continue; // tests/ 目录整目录跳过；集成测试自身不算源码面
+                if name == "target" {
+                    continue;
                 }
                 stack.push(p);
                 continue;
             }
-            if !name.ends_with(".rs") || name.contains("_tests") || name == "tests.rs" {
+            if !name.ends_with(".rs") {
                 continue;
             }
             let Ok(src) = std::fs::read_to_string(&p) else { continue };

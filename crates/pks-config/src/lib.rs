@@ -286,9 +286,9 @@ impl PksConfig {
         }
         // 默认行级安全模式枚举校验（非法值 fail-loud，对齐 hnsw.metric 式校验）
         if crate::auth::RlsMode::parse(&self.security.rls_mode).is_none() {
-            return Err(PksError::ConfigError(format!(
-                "security.rls_mode 非法值 '{}'（合法：off | owner | strict）",
-                self.security.rls_mode
+            return Err(PksError::ConfigError(pks_common::i18n::msg(
+                "invalid security.rls_mode value '{0}' (valid: off | owner | strict)",
+                &[&self.security.rls_mode],
             )));
         }
         // B121: 配置项上限约束，防止超大值导致资源耗尽

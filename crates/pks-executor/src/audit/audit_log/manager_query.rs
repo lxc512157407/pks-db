@@ -43,7 +43,12 @@ impl AuditLogManager {
     pub fn verify_audit_chain(&self) -> Result<(), String> {
         let storage = match self.storage.as_ref().and_then(|w| w.upgrade()) {
             Some(s) => s,
-            None => return Err("审计 storage 未 attach，无法校验".into()),
+            None => {
+                return Err(pks_common::i18n::msg(
+                    "audit storage not attached; chain verification impossible",
+                    &[],
+                ))
+            }
         };
         // 🟡-17.23 修复：原实现 scan() 全表加载到内存后排序，审计表增长时 OOM。
         // 改为按 key 范围分批 scan_range（后端已按 key 有序返回），跨批维持 prev 游标，
@@ -83,11 +88,13 @@ impl AuditLogManager {
                             format!("prev_hash of key={} is not valid hex: {}", row.key, hex)
                         })?;
                         if actual != expected {
-                            return Err(format!(
-                                "SM3 哈希链断裂：key={} 期望={} 实际={}",
-                                row.key,
-                                bytes32_to_hex(&expected),
-                                bytes32_to_hex(&actual)
+                            return Err(pks_common::i18n::msg(
+                                "SM3 hash chain broken: key={0} expected={1} actual={2}",
+                                &[
+                                    &row.key.to_string(),
+                                    &bytes32_to_hex(&expected),
+                                    &bytes32_to_hex(&actual),
+                                ],
                             ));
                         }
                         prev = actual;

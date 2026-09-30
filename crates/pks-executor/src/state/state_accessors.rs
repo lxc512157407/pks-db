@@ -42,7 +42,7 @@ impl DsqpExecutor {
         let v: serde_json::Value = match serde_json::from_str(text) {
             Ok(v) => v,
             Err(e) => {
-                tracing::warn!(error = %e, "B42: adaptive.json 解析失败，保持冷启动");
+                tracing::warn!(error = %e, "{}", pks_common::i18n::msg("B42: adaptive.json parse failed; keeping cold start", &[]));
                 return;
             }
         };
