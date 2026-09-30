@@ -253,7 +253,7 @@ impl PksConfig {
             tracing::warn!(
                 path = ?path.as_ref(),
                 unused_fields = ?unused,
-                "配置文件存在未知字段（已忽略，不阻止启动，可能是拼写错误）"
+                "config file has unknown fields (ignored, startup continues, possibly a typo)"
             );
         }
 
@@ -369,13 +369,13 @@ impl PksConfig {
             if self.audit.dir != AuditConfig::default().dir {
                 tracing::warn!(
                     dir = %self.audit.dir,
-                    "[audit].dir 已废弃（v2 审计改用内置表 __audit_log），此配置值不再生效"
+                    "[audit].dir deprecated (v2 audit uses built-in table __audit_log), value has no effect"
                 );
             }
             if self.audit.fsync_interval_secs != AuditConfig::default().fsync_interval_secs {
                 tracing::warn!(
                     fsync_interval_secs = self.audit.fsync_interval_secs,
-                    "[audit].fsync_interval_secs 已废弃（v2 审计改用内置表 __audit_log），此配置值不再生效"
+                    "[audit].fsync_interval_secs deprecated (v2 audit uses built-in table __audit_log), value has no effect"
                 );
             }
         }

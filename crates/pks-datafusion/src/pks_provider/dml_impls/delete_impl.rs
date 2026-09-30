@@ -186,7 +186,7 @@ pub(crate) async fn delete_from_impl(
                     table = %provider.table,
                     key = row.key,
                     error = %e,
-                    "delete_from: 单行删除失败（已跳过，继续处理剩余行）"
+                    "delete_from: single-row delete failed, skipped"
                 );
             }
         }
@@ -196,7 +196,7 @@ pub(crate) async fn delete_from_impl(
             table = %provider.table,
             deleted,
             failed,
-            "delete_from: {} 行删除失败（部分成功）",
+            "delete_from: {} row deletes failed, partial success",
             failed
         );
     }

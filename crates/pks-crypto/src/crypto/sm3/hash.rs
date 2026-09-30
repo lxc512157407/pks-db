@@ -257,7 +257,7 @@ impl Sm3Hash {
                 tracing::debug!(
                     batch_size = messages.len(),
                     threshold,
-                    "A78: SM3 批量哈希走 GPU 路径"
+                    "a78: SM3 batch hash on GPU path"
                 );
                 Self::gpu_batch_hash(messages)
             } else {
@@ -265,7 +265,7 @@ impl Sm3Hash {
                     batch_size = messages.len(),
                     threshold,
                     gpu_available = gpu_ok,
-                    "A78: SM3 批量哈希走 CPU 路径（未达阈值或 GPU 不可用）"
+                    "a78: SM3 batch hash on CPU path (below threshold or GPU unavailable)"
                 );
                 Self::batch_hash(messages)
             };

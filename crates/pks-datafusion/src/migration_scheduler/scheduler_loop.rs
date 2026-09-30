@@ -4,11 +4,11 @@ use super::*;
 /// 每 60 秒检查一次所有启用的调度规则，匹配则触发迁移任务。
 pub fn start_scheduler(db: Arc<PksDb>) {
     tokio::spawn(async move {
-        tracing::info!("迁移调度器已启动（每 60 秒检查一次）");
+        tracing::info!("migration scheduler started (checking every 60 seconds)");
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             if let Err(e) = tick(Arc::clone(&db)).await {
-                tracing::warn!(error = %e, "调度器 tick 失败");
+                tracing::warn!(error = %e, "scheduler tick failed");
             }
         }
     });
@@ -37,13 +37,13 @@ pub async fn tick(db: Arc<PksDb>) -> PksResult<()> {
         let matched = match cron_match(&rule.cron, &now) {
             Ok(m) => m,
             Err(e) => {
-                tracing::warn!(rule_id = %rule.rule_id, cron = %rule.cron, error = %e, "cron 解析失败，跳过");
+                tracing::warn!(rule_id = %rule.rule_id, cron = %rule.cron, error = %e, "cron parse failed, skipped");
                 continue;
             }
         };
 
         if matched {
-            tracing::info!(rule_id = %rule.rule_id, cron = %rule.cron, "调度规则匹配，触发迁移任务");
+            tracing::info!(rule_id = %rule.rule_id, cron = %rule.cron, "schedule rule matched, migration task triggered");
             trigger_from_schedule(Arc::clone(&db), rule.clone()).await?;
 
             // 更新 last_run_at
@@ -103,7 +103,7 @@ pub async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) -> PksRes
     let task_id = task.task_id.clone();
 
     if let Err(e) = create_task(db.as_ref(), &task) {
-        tracing::warn!(rule_id = %rule.rule_id, error = %e, "创建调度任务失败");
+        tracing::warn!(rule_id = %rule.rule_id, error = %e, "failed to create scheduled task");
         return Err(e);
     }
 
@@ -128,7 +128,7 @@ pub async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) -> PksRes
         while attempt <= max_retries {
             if attempt > 0 {
                 let backoff = retry_backoff * (1u64 << (attempt - 1));
-                tracing::info!(task_id = %task_id, attempt, backoff_secs = backoff, "重试等待中...");
+                tracing::info!(task_id = %task_id, attempt, backoff_secs = backoff, "retry backoff waiting");
                 tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
             }
 
@@ -139,7 +139,7 @@ pub async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) -> PksRes
                 Ok(stats) => {
                     rows_processed = stats.rows_copied;
                     status = TaskStatus::Completed;
-                    tracing::info!(task_id = %task_id, rows = rows_processed, "调度任务完成");
+                    tracing::info!(task_id = %task_id, rows = rows_processed, "scheduled task completed");
 
                     // 增量同步成功后更新 last_sync_time
                     if rule.incremental && timestamp_field.is_some() && rows_processed > 0 {
@@ -152,7 +152,7 @@ pub async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) -> PksRes
                 Err(e) => {
                     last_err = e.to_string();
                     status = TaskStatus::Failed;
-                    tracing::warn!(task_id = %task_id, attempt, error = %last_err, "调度任务执行失败");
+                    tracing::warn!(task_id = %task_id, attempt, error = %last_err, "scheduled task execution failed");
                     attempt += 1;
                 }
             }
@@ -170,7 +170,7 @@ pub async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) -> PksRes
                 "rows_processed": rows_processed,
             });
             if let Err(e) = notify_webhook(&url, &payload).await {
-                tracing::warn!(task_id = %task_id, url = %url, error = %e, "通知 webhook 失败");
+                tracing::warn!(task_id = %task_id, url = %url, error = %e, "failed to notify webhook");
             }
         }
     });

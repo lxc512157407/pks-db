@@ -92,7 +92,7 @@ impl TypedColumn {
             warn!(
                 scale,
                 n = values.len(),
-                "from_values: Decimal128 混 scale 输入（typed 列单一 scale 契约被违反），整列退化 null"
+                "from_values: Decimal128 mixed-scale input violates typed column single-scale contract, whole column null"
             );
             // 全行标 null（含 Null 行——提前返回跳过了第二遍的 Null 标记）
             for i in 0..values.len() {
@@ -121,7 +121,7 @@ impl TypedColumn {
                         *slot = true;
                     }
                     v.push(0);
-                    warn!(row = i, "from_values: 浮点混入 Decimal128 列（无精确整数语义），该行退化 null");
+                    warn!(row = i, "from_values: float into Decimal128 column has no exact integer semantics, row null");
                 }
                 other => {
                     let rescaled =
@@ -136,7 +136,7 @@ impl TypedColumn {
                             warn!(
                                 row = i,
                                 scale,
-                                "from_values: Decimal128 混入值重标度失败（溢出或无整数语义），该行退化 null"
+                                "from_values: Decimal128 rescale failed (overflow or non-integer), row null"
                             );
                         }
                     }

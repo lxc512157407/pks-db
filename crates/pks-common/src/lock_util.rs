@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 /// 降级运行（而非级联 panic）是数据库引擎的合理策略——引擎应尽可能保持可用。
 pub fn lock_or_recover<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|poisoned| {
-        tracing::error!("Mutex 中毒（持锁线程 panic），降级恢复继续运行");
+        tracing::error!("mutex poisoned by panicking thread, recovered to keep running");
         poisoned.into_inner()
     })
 }
@@ -26,7 +26,7 @@ pub fn lock_or_recover<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 /// 容忍 std::sync::RwLock 中毒（读锁）
 pub fn read_or_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     lock.read().unwrap_or_else(|poisoned| {
-        tracing::error!("RwLock 读锁中毒（持锁线程 panic），降级恢复继续运行");
+        tracing::error!("rwlock read lock poisoned by panicking thread, recovered to keep running");
         poisoned.into_inner()
     })
 }
@@ -34,7 +34,7 @@ pub fn read_or_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
 /// 容忍 std::sync::RwLock 中毒（写锁）
 pub fn write_or_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(|poisoned| {
-        tracing::error!("RwLock 写锁中毒（持锁线程 panic），降级恢复继续运行");
+        tracing::error!("rwlock write lock poisoned by panicking thread, recovered to keep running");
         poisoned.into_inner()
     })
 }

@@ -64,7 +64,7 @@ impl Sm4Xts {
             warn!(
                 target: "crypto::sm4::xts",
                 key_prefix = format!("{:02X}{:02X}{:02X}{:02X}", k1[0], k1[1], k1[2], k1[3]),
-                "SM4-XTS: key1==key2 退化为 ECB 级安全性（应使用 new_checked 拒绝）"
+                "SM4-XTS: key1==key2 degrades to ECB-level security (use new_checked to reject)"
             );
         }
         Ok(Sm4Xts {

@@ -156,7 +156,7 @@ impl PksTableProvider {
                         table = %self.table,
                         key = row.key,
                         error = %e,
-                        "truncate_table: 单行删除失败（已跳过，继续处理剩余行）"
+                        "truncate_table: single-row delete failed, skipped"
                     );
                 }
             }
@@ -166,7 +166,7 @@ impl PksTableProvider {
                 table = %self.table,
                 total = rows.len(),
                 failed,
-                "truncate_table: {} 行删除失败（truncate 不完整）",
+                "truncate_table: {} row deletes failed, truncate incomplete",
                 failed
             );
         }

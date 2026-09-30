@@ -9,14 +9,14 @@ pub(crate) enum SpatialOpKind {
 pub(crate) fn parse_bbox_op(arr: &[Value], kind: SpatialOpKind) -> FilterOp {
     if arr.len() != 4 {
         tracing::error!(
-            "空间谓词需要恰好 4 个数字 [xmin,ymin,xmax,ymax]，实际 {} 个，降级为 Eq(Null)",
-            arr.len()
+            got = arr.len(),
+            "spatial predicate requires exactly 4 numbers [xmin,ymin,xmax,ymax], degraded to Eq(Null)"
         );
         return FilterOp::Eq(Value::Null);
     }
     let coords: Vec<f64> = arr.iter().filter_map(|v| v.as_f64()).collect();
     if coords.len() != 4 {
-        tracing::error!("空间谓词参数含非数字，降级为 Eq(Null)");
+        tracing::error!("spatial predicate argument is not a number, degraded to Eq(Null)");
         return FilterOp::Eq(Value::Null);
     }
     // len==4 已校验；get 兜底 0.0 消除 panic 家族索引
@@ -36,8 +36,8 @@ pub(crate) fn parse_bbox_op(arr: &[Value], kind: SpatialOpKind) -> FilterOp {
 pub(crate) fn parse_near_op(arr: &[Value]) -> FilterOp {
     if arr.len() < 2 || arr.len() > 3 {
         tracing::error!(
-            "$near 需要 [x, y] 或 [x, y, k]，实际 {} 个元素，降级为 Eq(Null)",
-            arr.len()
+            got = arr.len(),
+            "$near requires [x, y] or [x, y, k], degraded to Eq(Null)"
         );
         return FilterOp::Eq(Value::Null);
     }
@@ -48,7 +48,7 @@ pub(crate) fn parse_near_op(arr: &[Value]) -> FilterOp {
     match (x, y) {
         (Some(x), Some(y)) => FilterOp::Near(x, y, k),
         _ => {
-            tracing::error!("$near 坐标参数含非数字，降级为 Eq(Null)");
+            tracing::error!("$near coordinate argument is not a number, degraded to Eq(Null)");
             FilterOp::Eq(Value::Null)
         }
     }
@@ -59,8 +59,8 @@ pub(crate) fn parse_between_op(arr: &[Value]) -> FilterOp {
     // B25: $between 需要恰好 2 个元素，不能静默忽略多余参数。
     if arr.len() != 2 {
         tracing::error!(
-            "$between 需要恰好两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）",
-            arr
+            args = ?arr,
+            "$between requires exactly two numeric arguments, degraded to Eq(Null) (never matches)"
         );
         return FilterOp::Eq(Value::Null);
     }
@@ -71,8 +71,8 @@ pub(crate) fn parse_between_op(arr: &[Value]) -> FilterOp {
         _ => {
             // A-82-2: 参数无效降级为 Eq(Null) 而非 Eq(整个过滤器对象)
             tracing::error!(
-                "$between 需要两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）",
-                arr
+                args = ?arr,
+                "$between requires two numeric arguments, degraded to Eq(Null) (never matches)"
             );
             FilterOp::Eq(Value::Null)
         }

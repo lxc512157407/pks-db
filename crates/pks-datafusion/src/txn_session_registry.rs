@@ -102,7 +102,7 @@ impl TxnSessionRegistry {
                 )));
             }
         }
-        tracing::info!(txn_id = %txn_id, "SQL 跨请求事务已开始");
+        tracing::info!(txn_id = %txn_id, "sql cross-request transaction started");
         Ok((txn_id, ctx))
     }
 
@@ -127,7 +127,7 @@ impl TxnSessionRegistry {
             .ok()
             .and_then(|mut m| m.remove(txn_id).map(|e| e.ctx));
         if removed.is_some() {
-            tracing::info!(txn_id = %txn_id, "SQL 跨请求事务已结束（注销 context）");
+            tracing::info!(txn_id = %txn_id, "sql cross-request transaction ended, context unregistered");
         }
         removed
     }
@@ -163,7 +163,7 @@ impl TxnSessionRegistry {
         if let Ok(mut m) = self.entries.write() {
             for id in &expired {
                 m.remove(id);
-                tracing::warn!(txn_id = %id, "SQL 跨请求事务超时未提交，已强制注销");
+                tracing::warn!(txn_id = %id, "sql cross-request transaction expired, forcibly unregistered");
             }
         }
     }

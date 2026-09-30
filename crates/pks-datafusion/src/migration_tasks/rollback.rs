@@ -111,7 +111,7 @@ pub async fn rollback_version(
     tracing::warn!(
         version_id,
         script = %script,
-        "版本无 key 区间，回退到 rollback_script（注意：整表 DELETE 会影响其它版本数据）"
+        "version has no key range, falling back to rollback_script (full-table delete may affect other versions)"
     );
 
     // 执行回滚脚本（通常是 DELETE FROM <table> WHERE ...）

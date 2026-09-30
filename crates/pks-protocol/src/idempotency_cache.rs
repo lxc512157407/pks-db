@@ -103,7 +103,7 @@ impl IdempotencyCache {
                     tracing::debug!(
                         idempotency_key = key,
                         cache_age_secs = cached.cached_at.elapsed().as_secs(),
-                        "幂等缓存命中（已完成）"
+                        "idempotency cache hit (completed)"
                     );
                     IdempotencyHit::Hit(resp)
                 }
@@ -118,7 +118,7 @@ impl IdempotencyCache {
                 cached_at: Instant::now(),
             },
         );
-        tracing::debug!(idempotency_key = key, "幂等缓存未命中，已插入 sentinel");
+        tracing::debug!(idempotency_key = key, "idempotency cache miss, sentinel inserted");
         IdempotencyHit::Miss
     }
 
@@ -137,7 +137,7 @@ impl IdempotencyCache {
         tracing::debug!(
             idempotency_key = key,
             status = &response.status,
-            "幂等缓存已最终化"
+            "idempotency cache finalized"
         );
     }
 
@@ -158,7 +158,7 @@ impl IdempotencyCache {
             tracing::debug!(
                 idempotency_key = key,
                 cache_age_secs = cached.cached_at.elapsed().as_secs(),
-                "幂等缓存命中"
+                "idempotency cache hit"
             );
             return *resp;
         }
@@ -191,7 +191,7 @@ impl IdempotencyCache {
             self.cache.invalidate(key);
             tracing::debug!(
                 idempotency_key = key,
-                "移除 pending sentinel（错误路径清理）"
+                "removed pending sentinel (error path cleanup)"
             );
         }
     }

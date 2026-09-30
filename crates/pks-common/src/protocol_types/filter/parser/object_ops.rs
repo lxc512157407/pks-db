@@ -83,8 +83,8 @@ pub(crate) fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
             Some(arr) => {
                 tracing::warn!(
                     len = arr.len(),
-                    "$in 列表过长（max {}），降级为 Eq(Null)（永不匹配）",
-                    MAX_IN_LIST_ITEMS
+                    max = MAX_IN_LIST_ITEMS,
+                    "$in list too long, degraded to Eq(Null) (never matches)"
                 );
                 mismatch()
             }
@@ -95,8 +95,8 @@ pub(crate) fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
             Some(arr) => {
                 tracing::warn!(
                     len = arr.len(),
-                    "$nin 列表过长（max {}），降级为 Eq(Null)（永不匹配）",
-                    MAX_IN_LIST_ITEMS
+                    max = MAX_IN_LIST_ITEMS,
+                    "$nin list too long, degraded to Eq(Null) (never matches)"
                 );
                 mismatch()
             }
@@ -138,7 +138,7 @@ pub(crate) fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
                         tracing::warn!(
                             pattern = s,
                             error = %e,
-                            "$regex 模式编译失败，降级为 Eq(Null)（永不匹配）"
+                            "$regex pattern compilation failed, degraded to Eq(Null) (never matches)"
                         );
                         mismatch()
                     }
@@ -147,8 +147,8 @@ pub(crate) fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
             Some(s) => {
                 tracing::warn!(
                     len = s.len(),
-                    "$regex 模式过长（max {} 字符），降级为 Eq(Null)（永不匹配）",
-                    MAX_REGEX_LEN
+                    max = MAX_REGEX_LEN,
+                    "$regex pattern too long, degraded to Eq(Null) (never matches)"
                 );
                 mismatch()
             }
@@ -167,8 +167,8 @@ pub(crate) fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
             Some(arr) => {
                 tracing::warn!(
                     len = arr.len(),
-                    "$all 列表过长（max {}），降级为 Eq(Null)（永不匹配）",
-                    MAX_IN_LIST_ITEMS
+                    max = MAX_IN_LIST_ITEMS,
+                    "$all list too long, degraded to Eq(Null) (never matches)"
                 );
                 mismatch()
             }

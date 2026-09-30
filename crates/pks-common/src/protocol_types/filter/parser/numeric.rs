@@ -9,8 +9,8 @@ pub(crate) fn check_filter_limits(key: &str, cond_count: &mut usize, depth: usiz
     if *cond_count > MAX_TOTAL_CONDITIONS {
         tracing::error!(
             key = %key,
-            "filter 总条件数超过 {} 上限，已降级为 Eq(Null)（永不匹配正常数据）",
-            MAX_TOTAL_CONDITIONS
+            limit = MAX_TOTAL_CONDITIONS,
+            "filter condition count exceeds limit, degraded to Eq(Null) (never matches)"
         );
         return Some(FilterOp::Eq(Value::Null));
     }
@@ -18,8 +18,9 @@ pub(crate) fn check_filter_limits(key: &str, cond_count: &mut usize, depth: usiz
     if depth >= MAX_FILTER_DEPTH {
         tracing::error!(
             key = %key,
-            "filter 嵌套深度超过 {} 层，已降级为 Eq(Null)（永不匹配正常数据）",
-            MAX_FILTER_DEPTH
+            depth = depth,
+            max_depth = MAX_FILTER_DEPTH,
+            "filter nesting depth exceeds limit, degraded to Eq(Null) (never matches)"
         );
         return Some(FilterOp::Eq(Value::Null));
     }
@@ -43,7 +44,7 @@ pub(crate) fn parse_numeric_op(op: &Value, ctor: fn(f64) -> FilterOp, op_name: &
         Some(v) => ctor(v),
         None => {
             // A-82-2: 类型不匹配降级为 Eq(Null)（永不匹配）
-            tracing::error!("{} 值不是有效数字，降级为 Eq(Null)（永不匹配）", op_name);
+            tracing::error!(op = op_name, "operator value is not a valid number, degraded to Eq(Null) (never matches)");
             FilterOp::Eq(Value::Null)
         }
     }
@@ -88,7 +89,7 @@ pub(crate) fn try_numeric_ops(map: &serde_json::Map<String, Value>) -> Option<Fi
     // 裁剪路径消费；AllOf 仅兜底其余组合（$gt+$gte / $gte+$lt 等）。
     tracing::debug!(
         ops = numeric_ops.len(),
-        "filter 含多个数值运算符，合成 AllOf（同值 AND）"
+        "filter has multiple numeric operators, composed into AllOf (same-value AND)"
     );
     Some(FilterOp::AllOf(numeric_ops))
 }

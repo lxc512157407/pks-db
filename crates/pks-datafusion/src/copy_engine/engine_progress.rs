@@ -263,7 +263,7 @@ impl<'a> CopyEngine<'a> {
 
         // 5a. 持久化到 __foreign_tables 系统表（失败不阻塞复制结果）
         if let Err(e) = persist_foreign_table_meta(self.db, &meta) {
-            tracing::warn!(error = %e, table = %pks_table, "持久化外部表元数据失败（不影响复制结果）");
+            tracing::warn!(error = %e, table = %pks_table, "failed to persist foreign table meta, copy result unaffected");
         }
 
         // 5b. 同步更新内存中的 ForeignTableMeta DashMap

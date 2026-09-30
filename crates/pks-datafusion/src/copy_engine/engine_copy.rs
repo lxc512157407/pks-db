@@ -308,7 +308,7 @@ impl<'a> CopyEngine<'a> {
                 last_copy_at: Some(now.clone()),
             };
             if let Err(e) = persist_foreign_table_meta(self.db, &meta) {
-                tracing::warn!(error = %e, table = %pks_table, "持久化外部表元数据失败");
+                tracing::warn!(error = %e, table = %pks_table, "failed to persist foreign table meta");
             }
             if let Some(handle) = self.session.get_foreign_table_meta(pks_table)
                 && let Ok(mut m) = handle.write() {

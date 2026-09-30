@@ -304,8 +304,8 @@ impl PluginRegistry {
         // 为避免引入 regex 依赖，手工校验三段式格式；非法名称直接拒绝，避免裸名跨类别冲突。
         if !is_valid_plugin_name(&name) {
             tracing::warn!(
-                "插件名 '{}' 不符合铁律 25 格式 (category:vendor.name)，将在 CI 阻断",
-                name
+                plugin_name = %name,
+                "plugin name violates iron rule 25 format (category:vendor.name), will be blocked in CI"
             );
             return Err(RegistryError::InvalidName(name));
         }

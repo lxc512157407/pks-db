@@ -67,7 +67,7 @@ impl PksSessionContext {
                 let meta = match entry.value().read() {
                     Ok(m) => m.clone(),
                     Err(_) => {
-                        tracing::warn!(table = %entry.key(), "外部表 meta 锁中毒，跳过重注册");
+                        tracing::warn!(table = %entry.key(), "foreign table meta lock poisoned, skip re-register");
                         return None;
                     }
                 };
@@ -86,16 +86,16 @@ impl PksSessionContext {
                 Ok(true) => continue,
                 Ok(false) => {}
                 Err(e) => {
-                    tracing::warn!(table = %name, error = %e, "table_exist 查询失败，跳过重注册");
+                    tracing::warn!(table = %name, error = %e, "table_exist check failed, skip re-register");
                     continue;
                 }
             }
-            tracing::info!(table = %name, source_id = %meta.source_id, "重启恢复：重注册外部表进 catalog");
+            tracing::info!(table = %name, source_id = %meta.source_id, "restart recovery: re-register foreign table into catalog");
             if let Err(e) = self.register_from_meta(&meta).await {
                 tracing::warn!(
                     table = %name,
                     error = %e,
-                    "外部表重注册失败（忽略，该表联邦查询暂不可用）"
+                    "foreign table re-register failed (ignored, federation unavailable for this table)"
                 );
             }
         }

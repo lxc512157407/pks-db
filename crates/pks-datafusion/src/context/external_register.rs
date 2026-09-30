@@ -123,7 +123,7 @@ impl PksSessionContext {
             // 原生 provider 未进 catalog（罕见：格式不支持 / 注册失败被吞）→ 仅记元数据
             tracing::warn!(
                 table = name,
-                "wrap_foreign_provider: catalog 中无原生 provider，仅登记元数据（无 swap_to_local 能力）"
+                "wrap_foreign_provider: no native provider in catalog, metadata only (no swap_to_local)"
             );
         }
         self.foreign_tables
@@ -192,13 +192,13 @@ impl PksSessionContext {
                             {
                                 Ok(p) => Some(p),
                                 Err(e) => {
-                                    tracing::warn!(error = %e, table = %table, "PostgresTableFactory::table_provider 失败");
+                                    tracing::warn!(error = %e, table = %table, "PostgresTableFactory::table_provider failed");
                                     None
                                 }
                             }
                         }
                         Err(e) => {
-                            tracing::warn!(error = %e, "PostgresConnectionPool::new 失败");
+                            tracing::warn!(error = %e, "PostgresConnectionPool::new failed");
                             None
                         }
                     }
@@ -220,13 +220,13 @@ impl PksSessionContext {
                             {
                                 Ok(p) => Some(p),
                                 Err(e) => {
-                                    tracing::warn!(error = %e, table = %table, "MySQLTableFactory::table_provider 失败");
+                                    tracing::warn!(error = %e, table = %table, "MySQLTableFactory::table_provider failed");
                                     None
                                 }
                             }
                         }
                         Err(e) => {
-                            tracing::warn!(error = %e, "MySQLConnectionPool::new 失败");
+                            tracing::warn!(error = %e, "MySQLConnectionPool::new failed");
                             None
                         }
                     }
@@ -250,20 +250,20 @@ impl PksSessionContext {
                             {
                                 Ok(p) => Some(p),
                                 Err(e) => {
-                                    tracing::warn!(error = %e, table = %table, "SqliteTableFactory::table_provider 失败");
+                                    tracing::warn!(error = %e, table = %table, "SqliteTableFactory::table_provider failed");
                                     None
                                 }
                             }
                         }
                         Err(e) => {
-                            tracing::warn!(error = %e, "SqliteConnectionPoolFactory::build 失败");
+                            tracing::warn!(error = %e, "SqliteConnectionPoolFactory::build failed");
                             None
                         }
                     }
                 }
                 ExternalSourceKind::Generic { conn_str, table } => {
                     // 通用 ODBC/JDBC 暂不直接支持，需走 PG/MySQL 兼容协议。
-                    tracing::warn!(table = %table, conn = %conn_str, "Generic 外部源暂不支持直连，请改用 Postgres/MySql 协议接入");
+                    tracing::warn!(table = %table, conn = %conn_str, "generic external source unsupported, use postgres/mysql protocol");
                     None
                 }
                 _ => None,

@@ -306,7 +306,7 @@ impl Sm9Signature {
                 batch_size = signatures.len(),
                 threshold,
                 gpu_available = gpu_ok,
-                "A78: SM9 批量验签走 CPU 并行逐个路径"
+                "a78: SM9 batch verify on CPU parallel per-signature path"
             );
             return Self::batch_verify_signatures_cpu(master_public, ids, messages, signatures);
         }
@@ -314,7 +314,7 @@ impl Sm9Signature {
         tracing::debug!(
             batch_size = signatures.len(),
             threshold,
-            "A78: SM9 批量验签走批量配对路径"
+                "a78: SM9 batch verify on batch pairing path"
         );
 
         // H49: 数学合并批量配对经 plan58 Task 1 判结构性不适用（哈希等式无等式可合并），

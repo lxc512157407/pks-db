@@ -192,7 +192,7 @@ impl MigrationExecutor {
     ) -> PksResult<CopyStats> {
         // 1. 标记 Running
         if let Err(e) = update_task_status(&self.db, task_id, TaskStatus::Running) {
-            tracing::warn!(error = %e, task_id, "更新任务状态为 Running 失败（继续执行）");
+            tracing::warn!(error = %e, task_id, "failed to set task status running, continuing");
         }
 
         // 2. 读取断点续传起点 + §十 性能调优配置（从持久化任务读取）
@@ -230,7 +230,7 @@ impl MigrationExecutor {
             let total_rows = match count_source_rows(ctx, external_table).await {
                 Ok(n) => n,
                 Err(e) => {
-                    tracing::warn!(error = %e, task_id, "探测源行数失败，进度条将显示相对进度");
+                    tracing::warn!(error = %e, task_id, "failed to count source rows, progress will be relative");
                     0
                 }
             };
@@ -238,7 +238,7 @@ impl MigrationExecutor {
                 && let Err(e) = crate::datafusion::migration_tasks::set_task_total_rows(
                     &self.db, task_id, total_rows,
                 ) {
-                    tracing::warn!(error = %e, task_id, "写入 total_rows 失败（不影响复制）");
+                    tracing::warn!(error = %e, task_id, "failed to persist total_rows, copy unaffected");
                 }
         }
 
@@ -266,7 +266,7 @@ impl MigrationExecutor {
                         0,
                         rows_processed,
                     ) {
-                        tracing::warn!(error = %e, "更新任务进度失败（不影响复制）");
+                        tracing::warn!(error = %e, task_id = task_id_owned, "failed to update task progress, copy unaffected");
                     }
                 },
                 &move || match crate::datafusion::migration_tasks::get_task(
@@ -304,7 +304,7 @@ impl MigrationExecutor {
                             );
                         }
                     if let Err(e) = update_task_status(&self.db, task_id, TaskStatus::Completed) {
-                        tracing::warn!(error = %e, task_id, "更新任务状态为 Completed 失败");
+                        tracing::warn!(error = %e, task_id, "failed to set task status completed");
                     }
 
                     // 记录版本
@@ -330,7 +330,7 @@ impl MigrationExecutor {
                         key_range_max: stats.key_range_max,
                     };
                     if let Err(e) = create_version(&self.db, &version) {
-                        tracing::warn!(error = %e, version_id, "创建版本记录失败");
+                        tracing::warn!(error = %e, version_id, "failed to create version record");
                     }
                 }
 

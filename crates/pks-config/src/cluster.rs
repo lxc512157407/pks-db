@@ -142,7 +142,7 @@ impl ClusterConfigSection {
 
         if nodes.is_empty() {
             // 启用了 cluster 但未配节点 → 退化为单节点
-            tracing::warn!("[cluster].enabled=true 但 nodes 为空，退化为单节点模式");
+            tracing::warn!("[cluster].enabled=true but nodes empty, falling back to single-node mode");
             return Ok(Some(ClusterConfig::single_node()));
         }
 
@@ -154,7 +154,7 @@ impl ClusterConfigSection {
             tracing::warn!(
                 replication_factor = rf,
                 node_count = nodes.len(),
-                "[cluster].replication_factor > 节点数，多数派按实际节点数计算"
+                "[cluster].replication_factor exceeds node count, majority computed from actual node count"
             );
         }
         let replication = ReplicationConfig {

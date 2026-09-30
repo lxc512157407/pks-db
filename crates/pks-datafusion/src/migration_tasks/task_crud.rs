@@ -58,13 +58,13 @@ pub fn recover_orphan_tasks(db: &PksDb) -> PksResult<usize> {
         match update_task_status(db, task_id, TaskStatus::Paused) {
             Ok(()) => tracing::info!(
                 %task_id,
-                "启动回收：Running → Paused（进程重启前的孤儿任务）"
+                "startup recovery: running -> paused (orphan before process restart)"
             ),
-            Err(e) => tracing::warn!(%task_id, error = %e, "回收孤儿任务失败"),
+            Err(e) => tracing::warn!(%task_id, error = %e, "failed to recover orphan task"),
         }
     }
     if n > 0 {
-        tracing::info!(recovered = n, "启动孤儿任务回收完成");
+        tracing::info!(recovered = n, "orphan task recovery finished");
     }
     Ok(n)
 }
