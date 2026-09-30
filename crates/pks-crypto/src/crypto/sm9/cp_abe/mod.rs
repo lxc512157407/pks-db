@@ -8,7 +8,7 @@
 //! - **Setup**：主密钥 α，公钥 `Y = e(P1,P2)^α`
 //! - **KeyGen(S)**：随机 r；`D = [r]·P1`，`D_i = [(α+r)·H1(i)⁻¹]·P1`
 //! - **Encrypt(AND 策略 P, K)**：随机 s；`C̃ = Y^s`，`C_0 = [s]·P2`，`C_j = [s·H1(p_j)]·P2`
-//! - **Decrypt(S ⊇ P)**：`Y^s = e(D_{p_1}, C_{p_1}) / e(D, C_0)`
+//! - **Decrypt(S ⊇ P)**：`Y^s = e(D_{p_1}, C_p1) / e(D, C_0)`
 //!
 //! ## 成熟度边界 [Partial]
 //!
@@ -283,7 +283,7 @@ pub fn cp_abe_encrypt(
 /// # 步骤（见 docs/sm9_cp_abe_research.md §4.3）
 /// 1. 检查 user_key.attributes ⊇ ciphertext.policy
 /// 2. 取第一个策略属性 p_1：
-///    - e(D_{p_1}, C_{p_1}) = e(P1,P2)^(s(α+r))（属性哈希消去）
+///    - e(D_{p_1}, C_p1) = e(P1,P2)^(s(α+r))（属性哈希消去）
 ///    - e(D, C_0) = e(P1,P2)^(rs)（盲化份配对）
 ///    - 商 = e(P1,P2)^(sα) = Y^s
 /// 3. 对称密钥 K = KDF(Y^s || policy)
@@ -318,7 +318,7 @@ pub fn cp_abe_decrypt(
             PksError::CryptoError(pks_common::i18n::msg("CP-ABE decryption: internal error — user key lacks policy attribute share", &[]))
         })?;
 
-    // 找密文中对应 C_{p_1}
+    // 找密文中对应 C_p1
     let c_attr = ciphertext
         .c_components
         .iter()
@@ -327,11 +327,11 @@ pub fn cp_abe_decrypt(
         .ok_or_else(|| PksError::CryptoError(pks_common::i18n::msg("CP-ABE decryption: internal error — ciphertext lacks policy attribute share", &[])))?;
 
     // 3. 配对计算（🟠-4：攻击者可控的密文点必须先验证 on-curve）
-    // e(D_{p_1}, C_{p_1}) = e([(α+r)·H1⁻¹]·P1, [s·H1]·P2) = e(P1,P2)^(s(α+r))
+    // e(D_{p_1}, C_p1) = e([(α+r)·H1⁻¹]·P1, [s·H1]·P2) = e(P1,P2)^(s(α+r))
     // c_attr 和 c0 来自密文，攻击者可构造任意 G2 点喂入 pairing
     if !super::g2::ec2_is_on_curve(c_attr, &curve) {
         return Err(PksError::CryptoError(
-            pks_common::i18n::msg("CP-ABE decryption failed: C_{p_1} is not a valid SM9 G2 curve point", &[]),
+            pks_common::i18n::msg("CP-ABE decryption failed: C_p1 is not a valid SM9 G2 curve point", &[]),
         ));
     }
     if !super::g2::ec2_is_on_curve(&ciphertext.c0, &curve) {
@@ -346,7 +346,7 @@ pub fn cp_abe_decrypt(
     let den_inv = den.inv();
     let gt_blinder = num.mul(&den_inv);
 
-    // 5. 验证：对剩余策略属性，检查 e(D_{p_j}, C_{p_j}) / e(D, C_0) == Y^s
+    // 5. 验证：对剩余策略属性，检查 e(D_{p_j}, C_pj) / e(D, C_0) == Y^s
     // AND 门语义——全部属性须验证一致
     for policy_attr in ciphertext.policy.iter().skip(1) {
         let d_j = user_key
@@ -364,7 +364,7 @@ pub fn cp_abe_decrypt(
             // 🟠-4：c_j 来自密文（攻击者可控），配对前验证 on-curve
             if !super::g2::ec2_is_on_curve(c_j, &curve) {
                 return Err(PksError::CryptoError(
-                    pks_common::i18n::msg("CP-ABE decryption failed: C_{p_j} is not a valid SM9 G2 curve point", &[]),
+                    pks_common::i18n::msg("CP-ABE decryption failed: C_pj is not a valid SM9 G2 curve point", &[]),
                 ));
             }
             let num_j = sm9_pairing(d_j, c_j, &curve);

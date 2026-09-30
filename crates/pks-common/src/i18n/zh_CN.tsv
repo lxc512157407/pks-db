@@ -102,7 +102,7 @@ SM2 public key must be 65-byte uncompressed (first byte 0x04), got {0} bytes	SM2
 SM2 batch signing failed: keypair has no private key (public-only keypair cannot sign)	SM2 批量签名失败：密钥对不含有效私钥（public-only keypair 不可签名）
 ID length {0} exceeds SM2 limit {1} bytes	ID 长度 {0} 超过 SM2 上限 {1} 字节
 expected PEM label '{0}', got '{1}'	期望 PEM 标签 '{0}'，实际 '{1}'
-PKCS#8: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0:02X?})	PKCS#8：算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {0:02X?}）
+PKCS#8: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0})	PKCS#8：算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {0}）
 SM2 private key must be 32 bytes, got {0}	SM2 私钥必须 32 字节，实际 {0}
 SM2 signing failed: keypair has no private key (public-only keypair from SPKI cannot sign)	SM2 签名失败：密钥对不含有效私钥（SPKI 导入的 public-only keypair 不可签名）
 SM2 signing failed: 16 consecutive invalid k (probability ≈ 2^-4096, suspected RNG failure)	SM2 签名失败：连续 16 次 k 均不合法（概率 ≈ 2^-4096，疑似 RNG 故障）
@@ -110,7 +110,7 @@ deterministic signing k invalid (k=0 / k≥n / r=0 / r+d=0 / s=0)	确定性签�
 SPKI: BIT STRING tag missing	SPKI：BIT STRING 标签缺失
 SPKI: BIT STRING data empty	SPKI：BIT STRING 数据为空
 SPKI: BIT STRING data out of bounds	SPKI：BIT STRING 数据越界
-SM2 SPKI public key must be 65-byte uncompressed (first byte 0x04), got {0} bytes, first byte 0x{1:02x}	SM2 SPKI 公钥必须为 65 字节非压缩格式（首字节 0x04），实际 {0} 字节，首字节 {1}
+SM2 SPKI public key must be 65-byte uncompressed (first byte 0x04), got {0} bytes, first byte 0x{1}	SM2 SPKI 公钥必须为 65 字节非压缩格式（首字节 0x04），实际 {0} 字节，首字节 0x{1}
 #
 # ── pks-crypto：SM4 ─────────────────────────────────────────
 GCM nonce use count {0} exceeded NIST SP 800-38D limit 2^32 (birthday bound); rotate the key	GCM 密钥 nonce 使用次数 {0} 超过 NIST SP 800-38D 上限 2^32（birthday bound），请更换密钥
@@ -139,15 +139,15 @@ CP-ABE encryption: policy attribute set must not be empty	CP-ABE 加密：策略
 CP-ABE decryption failed: user lacks policy attribute '{0}'	CP-ABE 解密失败：用户缺少策略属性 '{0}'
 CP-ABE decryption: internal error — user key lacks policy attribute share	CP-ABE 解密：内部错误——用户密钥缺少策略属性份
 CP-ABE decryption: internal error — ciphertext lacks policy attribute share	CP-ABE 解密：内部错误——密文缺少策略属性份
-CP-ABE decryption failed: C_{p_1} is not a valid SM9 G2 curve point	CP-ABE 解密失败：C_{p_1} 不是 SM9 G2 曲线上的有效点
+CP-ABE decryption failed: C_p1 is not a valid SM9 G2 curve point	CP-ABE 解密失败：C_p1 不是 SM9 G2 曲线上的有效点
 CP-ABE decryption failed: C_0 is not a valid SM9 G2 curve point	CP-ABE 解密失败：C_0 不是 SM9 G2 曲线上的有效点
-CP-ABE decryption failed: C_{p_j} is not a valid SM9 G2 curve point	CP-ABE 解密失败：C_{p_j} 不是 SM9 G2 曲线上的有效点
+CP-ABE decryption failed: C_pj is not a valid SM9 G2 curve point	CP-ABE 解密失败：C_pj 不是 SM9 G2 曲线上的有效点
 CP-ABE decryption failed: attribute pairing verification inconsistent; ciphertext or key corrupt	CP-ABE 解密失败：属性配对验证不一致，密文或密钥损坏
 #
 # ── pks-obs：net_guard 内网守卫 ──────────────────────────────
 URL has leading or trailing whitespace	URL 包含前导或尾部空白字符
 only http:// and https:// protocols are supported	仅支持 http:// 和 https:// 协议
-host contains whitespace or control characters: {0:?}	host 含空白或控制字符：{0:?}
+host contains whitespace or control characters: {0}	host 含空白或控制字符：{0}
 URL points to restricted intranet address: {0}	URL 指向受限内网地址：{0}
 IPv6 address points to restricted intranet: {0}	IPv6 地址指向受限内网：{0}
 IPv6 address malformed (unparseable): {0}	IPv6 地址格式非法（无法解析）：{0}
@@ -193,7 +193,7 @@ cluster.auto_split_threshold must be >= 1	cluster.auto_split_threshold 必须大
 [cluster] node {0} (id={1}) address '{2}' parse failed: {3}. Check the [cluster.nodes] config; format must be host:port	[cluster] 节点 {0} (id={1}) 地址 '{2}' 解析失败：{3}。请检查 [cluster.nodes] 配置，格式应为 host:port
 #
 # ── pks-spatial / pks-protocol ──────────────────────────────
-R-Tree supports only Point/Rect columns, got {0:?}	R-Tree 仅支持 Point/Rect 列，实际为 {0:?}
+R-Tree supports only Point/Rect columns, got {0}	R-Tree 仅支持 Point/Rect 列，实际为 {0}
 index type mismatch, expected RTreeIndex	索引类型不匹配，期望 RTreeIndex
 R-Tree query requires query_mbr or query_point	R-Tree 查询需要 query_mbr 或 query_point
 table '{0}' is an immutable system table (append-only); operation {1} is forbidden (only select/insert allowed)	表 '{0}' 为不可变系统表（append-only），禁止 {1} 操作（仅允许 select/insert）

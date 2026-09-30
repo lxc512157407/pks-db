@@ -189,4 +189,68 @@ mod tests {
         assert_eq!(Locale::from_str("en-US"), Some(Locale::En));
         assert_eq!(Locale::from_str("fr"), None);
     }
+
+    /// 目录卫生守卫（设计文档 §5"目录漂移需 CI 检查"的落地）。
+    ///
+    /// 迁移期实证翻过的车（每条守卫都有真实案例）：
+    /// 1. 非 `{n}` 占位符（`{}`/`{name}`/`{1:?}`）——substitute 只认数字索引，
+    ///    其余原样漏出（protocol 批 `{1:?}` 实锤）；
+    /// 2. en/zh 两侧占位符集合不一致——渲染缺参或漏参（engine 批复核发现）；
+    /// 3. 重复键——TSV 后行覆盖前行，静默丢翻译；
+    /// 4. 坏行（无制表符）——加载时静默 skip，条目失踪。
+    /// 5. 空翻译列——zh_CN 下渲染出空消息。
+    #[test]
+    fn catalog_hygiene_guard() {
+        let mut seen: HashMap<&'static str, ()> = HashMap::new();
+        let mut non_comment = 0usize;
+        for line in ZH_CN_TSV.lines() {
+            let line = line.trim_end_matches('\r');
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            non_comment += 1;
+            let (en, zh) = line
+                .split_once('\t')
+                .unwrap_or_else(|| panic!("目录坏行（缺制表符分隔）: {line:?}"));
+            let en = en.trim();
+            let zh = zh.trim();
+            assert!(!en.is_empty(), "空英文模板: {line:?}");
+            assert!(!zh.is_empty(), "空中文翻译: {line:?}");
+            assert!(
+                seen.insert(en, ()).is_none(),
+                "目录重复键（后行覆盖前行）: {en:?}"
+            );
+            let ph = |s: &str| -> Vec<String> {
+                let mut v = Vec::new();
+                let mut rest = s;
+                while let Some(i) = rest.find('{') {
+                    let Some(j) = rest[i..].find('}') else { break };
+                    v.push(rest[i..=i + j].to_string());
+                    rest = &rest[i + j + 1..];
+                }
+                v
+            };
+            for (side, s) in [("en", en), ("zh", zh)] {
+                for p in ph(s) {
+                    let idx_ok = p[1..p.len() - 1]
+                        .chars()
+                        .all(|c| c.is_ascii_digit())
+                        && p.len() > 2;
+                    assert!(
+                        idx_ok,
+                        "占位符必须为纯数字索引 {{n}}（substitute 不认其它形态），{side} 侧 {p:?} @ {en:?}"
+                    );
+                }
+            }
+            let mut en_ph = ph(en);
+            let mut zh_ph = ph(zh);
+            en_ph.sort();
+            zh_ph.sort();
+            assert_eq!(
+                en_ph, zh_ph,
+                "en/zh 占位符集合不一致（渲染将缺参/漏参）: {en:?}"
+            );
+        }
+        assert!(non_comment > 200, "目录条目异常减少: {non_comment}");
+    }
 }

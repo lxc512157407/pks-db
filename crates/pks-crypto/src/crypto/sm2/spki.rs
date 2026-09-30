@@ -88,7 +88,7 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
         .ok_or_else(|| PksError::ValidationError("SPKI: AlgorithmIdentifier parse failed".into()))?;
     if oid_tlv != SM2_OID_DER {
         return Err(PksError::ValidationError(pks_common::i18n::msg(
-            "SPKI: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0:02X?})",
+            "SPKI: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0})",
             &[format!("{:02X?}", oid_tlv)],
         )));
     }
@@ -120,7 +120,7 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
     // 期望 65 字节非压缩格式 (04 || x || y)
     if pub_data.len() != 65 || pub_data[0] != 0x04 {
         return Err(PksError::ValidationError(pks_common::i18n::msg(
-            "SM2 SPKI public key must be 65-byte uncompressed (first byte 0x04), got {0} bytes, first byte 0x{1:02x}",
+            "SM2 SPKI public key must be 65-byte uncompressed (first byte 0x04), got {0} bytes, first byte 0x{1}",
             &[&pub_data.len().to_string(), &format!("0x{:02x}", pub_data[0])],
         )));
     }

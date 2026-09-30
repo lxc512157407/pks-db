@@ -103,16 +103,16 @@ fn r28_var_guards() {
             .contains("offsets size mismatch")
     );
     // from_raw 不变量：cumsum 后尾偏移 6 ≠ bytes.len 1（消息在 from_raw 内部）
+    // 判据 locale 稳定：en 模板含 "invariant"，zh_CN 目录模板含 "不变量"。
     let mut off = Vec::new();
     for d in [0u32, 5, 1] {
         off.extend_from_slice(&d.to_le_bytes());
     }
     let f = v4_var_frame(2, PHYS_STR, &validity, &off, b"x");
+    let msg = read_err(&f, "不变量").to_string();
     assert!(
-        read_err(&f, "不变量")
-            .to_string()
-            .contains("invariant check failed"),
-        "实际消息见上"
+        msg.contains("invariant") || msg.contains("不变量"),
+        "实际消息见上: {msg}"
     );
     // 未知 phys（变长只认 STR/BYTES）——内容合法，只错 phys 位
     let mut off1 = Vec::new();

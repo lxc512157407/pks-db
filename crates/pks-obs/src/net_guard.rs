@@ -65,7 +65,7 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
     // 在 URL 层就是非法 host；放行后 http 客户端的宽容解析可能指向内网。
     if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(PksError::ValidationError(
-            pks_common::i18n::msg("host contains whitespace or control characters: {0:?}", &[&format!("{:?}", host)])
+            pks_common::i18n::msg("host contains whitespace or control characters: {0}", &[&format!("{:?}", host)])
         ));
     }
 

@@ -124,7 +124,7 @@ fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
         .ok_or_else(|| PksError::ValidationError("PKCS#8: AlgorithmIdentifier parse failed".into()))?;
     if oid_tlv != SM2_OID_DER {
         return Err(PksError::ValidationError(pks_common::i18n::msg(
-            "PKCS#8: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0:02X?})",
+            "PKCS#8: algorithm OID mismatch (expected SM2 1.2.156.10197.1.301, got {0})",
             &[format!("{:02X?}", oid_tlv)],
         )));
     }

@@ -98,7 +98,7 @@ impl IndexPlugin for RTreeIndexPlugin {
             other => {
                 return Err(pks_common::PksError::ValidationError(
                     pks_common::i18n::msg(
-                        "R-Tree supports only Point/Rect columns, got {0:?}",
+                        "R-Tree supports only Point/Rect columns, got {0}",
                         &[&format!("{:?}", other.column_type())],
                     ),
                 ));
