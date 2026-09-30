@@ -224,7 +224,7 @@ pub(crate) fn two_pc_prepare(server: &McpServer, v: &serde_json::Value) -> Optio
     match storage.begin(&txn_id) {
         Ok(_) => Some(json!({"vote": "ack"})),
         Err(e) => {
-            tracing::warn!(txn_id = %txn_id, error = %e, "2PC prepare 失败");
+            tracing::warn!(txn_id = %txn_id, error = %e, "2PC prepare failed");
             Some(json!({"vote": "nack"}))
         }
     }

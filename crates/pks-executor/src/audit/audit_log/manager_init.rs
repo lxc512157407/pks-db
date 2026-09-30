@@ -46,9 +46,12 @@ impl AuditLogManager {
             // "全量保留"合规语义不打断行为，但显式 WARN——夜巡 transcript
             // 是事实源，长驻场景缺 GC 必在死前被看见。
             tracing::warn!(
-                "审计 GC 未配置（retention_days=0, max_entries=0）：审计热表（含访问记录，\
-                 同池）将无限累积。定价参考 ~0.11MB/条（10000 条≈1.1GB）。长驻场景建议\
-                 pks.toml 配置任一阈值 >0；合规要求全量保留则忽略本警告"
+                retention_days = 0,
+                max_entries = 0,
+                "audit GC not configured: audit hot table (including access log, \
+                 same pool) grows unbounded. ~0.11MB per entry (~1.1GB per 10000). \
+                 Set either threshold >0 in pks.toml for long-running deployments; \
+                 ignore this warning if full retention is required"
             );
             return None;
         }
@@ -118,7 +121,7 @@ impl AuditLogManager {
         let max_key = match storage.scan_range(SYS_AUDIT_LOG, 0, i64::MAX) {
             Ok(rows) => rows.iter().map(|r| r.key).max().unwrap_or(0),
             Err(e) => {
-                tracing::warn!(error = %e, "审计表 range scan 失败恢复 next_key，从零开始");
+                tracing::warn!(error = %e, "audit table range scan failed, next_key restarting from zero");
                 0
             }
         };

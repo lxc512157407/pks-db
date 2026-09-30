@@ -93,7 +93,7 @@ where
 
     // 持久化到 __foreign_tables（重启后恢复）
     if let Err(e) = crate::datafusion::persist_foreign_table_meta(&server.db, &meta) {
-        tracing::warn!(error = %e, "持久化外部表元数据失败");
+        tracing::warn!(error = %e, "failed to persist foreign table metadata");
     }
 
     Ok(json_response(
@@ -143,7 +143,7 @@ where
     // 重启后 load_foreign_tables 会把已注销的表重新加载回来）
     if let Err(e) = crate::datafusion::copy_engine::delete_foreign_table_meta(&server.db, source_id)
     {
-        tracing::warn!(source_id = %source_id, error = %e, "删除持久化外部表元数据失败");
+        tracing::warn!(source_id = %source_id, error = %e, "failed to delete persisted foreign table metadata");
     }
 
     Ok(json_response(
@@ -331,7 +331,7 @@ where
 
     if let Some(meta) = meta_to_persist {
         if let Err(e) = crate::datafusion::persist_foreign_table_meta(&server.db, &meta) {
-            tracing::warn!(error = %e, "持久化更新后的外部表元数据失败");
+            tracing::warn!(error = %e, "failed to persist updated foreign table metadata");
         }
     }
 

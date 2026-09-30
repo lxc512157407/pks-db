@@ -233,7 +233,7 @@ impl DsqpExecutor {
                         tracing::debug!(
                             table = %table,
                             error = %e,
-                            "recover: 跳过全文索引重建（scan 失败）"
+                            "recover: skipping fulltext index rebuild (scan failed)"
                         );
                         continue;
                     }
@@ -277,7 +277,7 @@ impl DsqpExecutor {
                         tracing::debug!(
                             table = %table,
                             error = %e,
-                            "recover: 跳过向量索引重建（scan 失败）"
+                            "recover: skipping vector index rebuild (scan failed)"
                         );
                         continue;
                     }
@@ -308,7 +308,7 @@ impl DsqpExecutor {
                     Err(e) => {
                         tracing::error!(
                             error = %e,
-                            "recover: vector_stores 写锁中毒，跳过向量索引重建"
+                            "recover: vector_stores write lock poisoned, skipping vector index rebuild"
                         );
                         return;
                     }
@@ -335,8 +335,9 @@ impl DsqpExecutor {
                                 table = %table,
                                 field = %field_name,
                                 key = key,
-                                "recover: 向量维度不匹配，跳过（expected {}, actual {}）",
-                                expected, vector.len()
+                                expected = expected,
+                                actual = vector.len(),
+                                "recover: vector dimension mismatch, skipping"
                             );
                             continue;
                         }
@@ -345,7 +346,7 @@ impl DsqpExecutor {
                                 table = %table,
                                 field = %field_name,
                                 key = key,
-                                "recover: 向量插入失败（含 NaN/Inf），跳过"
+                                "recover: vector insert failed (contains NaN/Inf), skipping"
                             );
                             continue;
                         }
@@ -366,7 +367,7 @@ impl DsqpExecutor {
             Err(e) => {
                 tracing::error!(
                     error = %e,
-                    "recover: text_indexes 写锁中毒，跳过全文索引重建"
+                    "recover: text_indexes write lock poisoned, skipping fulltext index rebuild"
                 );
                 return;
             }

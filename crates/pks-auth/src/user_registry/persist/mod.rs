@@ -36,13 +36,13 @@ pub fn load_custom_roles_into(
         let Some(role_json) = get("role_json") else {
             tracing::warn!(
                 key = row.key,
-                "{} 脏数据行跳过（role_json 缺失）",
-                SYS_ROLES
+                table = SYS_ROLES,
+                "dirty row skipped (role_json missing)"
             );
             continue;
         };
         let Ok(role) = serde_json::from_str::<crate::rbac::Role>(&role_json) else {
-            tracing::warn!(key = row.key, "{} 角色反序列化失败跳过", SYS_ROLES);
+            tracing::warn!(key = row.key, table = SYS_ROLES, "role deserialization failed, skipped");
             continue;
         };
         if role.is_builtin {

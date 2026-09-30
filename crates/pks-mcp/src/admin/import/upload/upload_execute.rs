@@ -150,7 +150,7 @@ where
 
         // 持久化到 __foreign_tables
         if let Err(e) = crate::datafusion::persist_foreign_table_meta(&server.db, &meta) {
-            tracing::warn!(error = %e, "持久化外部表元数据失败");
+            tracing::warn!(error = %e, "failed to persist foreign table metadata");
         }
 
         task_source = format!("database: {db_type}://{host}:{port}/{database}/{table}");

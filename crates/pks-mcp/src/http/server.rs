@@ -185,7 +185,7 @@ pub async fn serve_http(
                 }
                 return;
             }
-            tracing::warn!("Phase 3a: 无法监听 SIGTERM，回退到 Ctrl+C");
+            tracing::warn!("Phase 3a: SIGTERM listen unavailable, falling back to Ctrl+C");
         }
         // Non-Unix 或 SIGTERM 安装失败：仅 Ctrl+C
         let _ = tokio::signal::ctrl_c().await;

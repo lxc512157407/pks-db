@@ -140,7 +140,7 @@ impl RbacAuthorizer {
                             op = %ctx.operation,
                             table = %ctx.table,
                             role = %role.name,
-                            "S23.1: RBAC 显式拒绝（deny_ops）"
+                            "S23.1: RBAC explicit deny (deny_ops)"
                         );
                         return Some(AuthzDecision::Deny);
                     }
@@ -187,7 +187,7 @@ impl Authorizer for RbacAuthorizer {
                     principal_id = %principal.id,
                     op = %ctx.operation,
                     table = %ctx.table,
-                    "S23.1: RBAC 无法映射操作，拒绝"
+                    "S23.1: RBAC cannot map operation, denying"
                 );
                 return Ok(AuthzDecision::Deny);
             }
@@ -206,7 +206,7 @@ impl Authorizer for RbacAuthorizer {
             principal_id = %principal.id,
             op = %ctx.operation,
             table = %ctx.table,
-            "S23.1: RBAC 授权拒绝（权限不足或表不匹配）"
+            "S23.1: RBAC authorization denied (insufficient privilege or table mismatch)"
         );
         Ok(AuthzDecision::Deny)
     }

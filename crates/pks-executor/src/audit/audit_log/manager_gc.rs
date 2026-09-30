@@ -42,7 +42,7 @@ impl AuditLogManager {
                         break;
                     }
                     let Some(storage_arc) = weak.upgrade() else {
-                        tracing::debug!("AuditLogManager 已释放，retention GC 线程退出");
+                        tracing::debug!("AuditLogManager dropped, retention GC thread exiting");
                         return;
                     };
                     // 判定是否该 purge：大周期到点，或水位达到提前触发线
@@ -59,11 +59,11 @@ impl AuditLogManager {
                             tracing::info!(
                                 purged = n,
                                 trigger = if due_by_watermark { "watermark" } else { "interval" },
-                                "审计 retention GC：热表瘦身完成（双时钟触发）"
+                                "audit retention GC: hot table purge complete"
                             );
                         }
                         Err(e) => {
-                            tracing::warn!(error = %e, "审计 retention GC 清除失败（fail-open，下轮重试）")
+                            tracing::warn!(error = %e, "audit retention GC purge failed, fail-open, will retry")
                         }
                     }
                     last_purge = std::time::Instant::now();
@@ -179,7 +179,7 @@ impl AuditLogManager {
         tracing::info!(
             archive = %archive_path.display(),
             count = to_purge.len(),
-            "审计 retention：待清除记录已归档到 WORM（链首连续前缀）"
+            "audit retention: purged records archived to WORM"
         );
 
         // 3+4. 从热表删除（特权路径：storage 层直接 delete_binary），随后把
@@ -211,7 +211,7 @@ impl AuditLogManager {
                         key = row.key,
                         deleted,
                         error = %e,
-                        "审计 retention：删除失败，本轮中止（head_hash 停在实际删除位置，下轮重试余量）"
+                        "audit retention: delete failed, aborting this round"
                     );
                     break;
                 }
@@ -237,7 +237,7 @@ impl AuditLogManager {
 
         tracing::info!(
             purged = deleted,
-            "审计 retention：热表清除完成，head_hash 已更新"
+            "audit retention: hot table purge complete, head_hash updated"
         );
         Ok(deleted)
     }

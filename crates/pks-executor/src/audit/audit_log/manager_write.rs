@@ -72,7 +72,7 @@ impl AuditLogManager {
             tracing::warn!(
                 error = %e,
                 count = row_refs.len(),
-                "审计日志批量落表失败（fail-open：审计条目丢失）"
+                "audit log batch insert failed (fail-open: entries lost)"
             );
         }
     }
@@ -113,7 +113,7 @@ impl AuditLogManager {
                 // 分配单调 key（与 timestamp 时序一致），随 entry 一起入队
                 let key = self.next_key.fetch_add(1, Ordering::SeqCst);
                 if tx.send(AuditEntryWithKey { key, entry }).is_err() {
-                    tracing::warn!("审计 channel 已关闭，审计条目未落表（fail-open）");
+                    tracing::warn!("audit channel closed, audit entry dropped (fail-open)");
                 }
             }
             None => {
@@ -122,7 +122,7 @@ impl AuditLogManager {
                     agent = %entry.agent_id,
                     op = %entry.operation,
                     table = %entry.table,
-                    "审计 manager 未 attach storage，审计条目仅日志（降级模式）"
+                    "audit manager storage not attached, audit entry logged only (degraded mode)"
                 );
             }
         }
@@ -178,14 +178,14 @@ impl AuditLogManager {
             Some(tx) => {
                 let key = self.next_key.fetch_add(1, Ordering::SeqCst);
                 if tx.send(AuditEntryWithKey { key, entry }).is_err() {
-                    tracing::warn!("审计 channel 已关闭，访问记录未落表（fail-open）");
+                    tracing::warn!("audit channel closed, access log dropped (fail-open)");
                 }
             }
             None => {
                 tracing::debug!(
                     agent = %entry.agent_id,
                     path = %entry.table,
-                    "审计 manager 未 attach storage，访问记录仅日志（降级模式）"
+                    "audit manager storage not attached, access log logged only (degraded mode)"
                 );
             }
         }
@@ -227,13 +227,13 @@ impl AuditLogManager {
             Some(tx) => {
                 let key = self.next_key.fetch_add(1, Ordering::SeqCst);
                 if tx.send(AuditEntryWithKey { key, entry }).is_err() {
-                    tracing::warn!("审计 channel 已关闭，配置变更记录未落表（fail-open）");
+                    tracing::warn!("audit channel closed, config change record dropped (fail-open)");
                 }
             }
             None => {
                 tracing::debug!(
                     agent = %entry.agent_id,
-                    "审计 manager 未 attach storage，配置变更记录仅日志（降级模式）"
+                    "audit manager storage not attached, config change logged only (degraded mode)"
                 );
             }
         }

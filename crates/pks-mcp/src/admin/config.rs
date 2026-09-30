@@ -153,7 +153,7 @@ where
             crate::mcp::http_security::AdminGateDecision::DevAllowed => {
                 tracing::warn!(
                     fields = ?b_class,
-                    "开发模式（未配置任何 API key）：B 类配置变更放行"
+                    "dev mode (no API key configured): class-B config changes allowed"
                 );
             }
             crate::mcp::http_security::AdminGateDecision::Deny(msg) => {
@@ -263,7 +263,7 @@ pub fn handle_reload_config<B>(req: Request<B>, server: &McpServer) -> BoxRes {
             crate::mcp::http_security::AdminGateDecision::DevAllowed => {
                 tracing::warn!(
                     fields = ?b_class,
-                    "开发模式（未配置任何 API key）：B 类配置变更放行"
+                    "dev mode (no API key configured): class-B config changes allowed"
                 );
             }
             crate::mcp::http_security::AdminGateDecision::Deny(msg) => {

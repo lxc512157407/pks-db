@@ -242,7 +242,8 @@ impl IdentityGroupRegistry {
                 _ => {
                     tracing::warn!(
                         key = row.key,
-                        "identity_links 脏数据行跳过（字段缺失/非字符串）"
+                        table = "identity_links",
+                        "identity_links dirty row skipped (missing fields or non-string values)"
                     );
                 }
             }
@@ -284,7 +285,7 @@ impl IdentityGroupRegistry {
                     self.attrs.entry(a).or_default().insert(k, v);
                     n += 1;
                 }
-                _ => tracing::warn!(key = row.key, "identity_attrs 脏数据行跳过"),
+                _ => tracing::warn!(key = row.key, table = "identity_attrs", "identity_attrs dirty row skipped"),
             }
         }
         Ok(n)

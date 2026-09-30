@@ -58,7 +58,9 @@ pub fn lint_rls_storage(storage: &dyn pks_common::storage_backend::StorageBacken
     if mode == RlsMode::Off {
         if multi_user {
             tracing::info!(
-                "rls_mode=off 且多用户形态：数据仅盖章不过滤，建议 pks.toml [security].rls_mode = \"owner\""
+                rls_mode = "off",
+                multi_user = true,
+                "rls_mode=off with multi-user deployment: data stamped but not filtered; set pks.toml [security].rls_mode = \"owner\""
             );
         }
         return;
@@ -71,14 +73,16 @@ pub fn lint_rls_storage(storage: &dyn pks_common::storage_backend::StorageBacken
         .collect();
     match (mode, unprotected.is_empty()) {
         (RlsMode::Owner, false) => tracing::warn!(
+            rls_mode = "owner",
             tables = ?unprotected,
-            "rls_mode=owner：以下存量表无归属列，读放行（未按 owner 过滤）。\
-             重建表或等待迁移 API 补列后自动纳入保护"
+            "rls_mode=owner: existing tables without owner column are readable unfiltered; \
+             recreate tables or wait for migration API to add the column"
         ),
         (RlsMode::Strict, false) => tracing::warn!(
+            rls_mode = "strict",
             tables = ?unprotected,
-            "rls_mode=strict：以下表无归属列，对非管理员不可见（fail-closed）。\
-             若非预期，请补归属列或改用 owner 档"
+            "rls_mode=strict: tables without owner column are hidden from non-admins (fail-closed); \
+             add owner column or switch to owner mode if unexpected"
         ),
         _ => {}
     }

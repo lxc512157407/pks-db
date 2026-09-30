@@ -340,7 +340,7 @@ where
             )
             .await
         {
-            tracing::warn!(task_id = %task_id_spawn, error = %e, "迁移任务执行失败");
+            tracing::warn!(task_id = %task_id_spawn, error = %e, "migration task execution failed");
         }
     });
 
@@ -390,7 +390,7 @@ pub(crate) fn audit_migration(
     ) {
         tracing::error!(
             error = %e, operation, table, rows,
-            "审计日志写入失败！migration 操作已执行但未被记录（合规证据丢失）"
+            "audit log write failed; migration executed but not recorded (compliance evidence lost)"
         );
     }
 }

@@ -263,10 +263,10 @@ impl DsqpExecutor {
                     entity_graph,
                 ) {
                     tracing::error!(error = %e, table = %entity.table_name,
-                        "admin create_table: entity graph 落盘失败（重开后 schema 丢失）");
+                        "admin create_table: entity graph persist failed");
                 }
                 if let Err(e) = crate::executor::save_auto_id_to_file(self, dir) {
-                    tracing::warn!(error = %e, "admin create_table: auto_id 落盘失败");
+                    tracing::warn!(error = %e, "admin create_table: auto_id persist failed");
                 }
             }
         };

@@ -98,7 +98,7 @@ impl DsqpExecutor {
                     error = %e,
                     operation = %req.operation,
                     table = %req.table,
-                    "审计日志写入失败！操作已执行但未被记录（可能是锁中毒）"
+                    "audit log write failed; operation executed but not recorded (possible lock poisoning)"
                 );
             }
         }

@@ -116,7 +116,7 @@ pub(super) fn audit_import(
     ) {
         tracing::error!(
             error = %e, table = target_table, source, rows,
-            "审计日志写入失败！import 操作已执行但未被记录（合规证据丢失）"
+            "audit log write failed; import executed but not recorded (compliance evidence lost)"
         );
     }
 }
@@ -152,7 +152,7 @@ pub(super) fn audit_localize(
     ) {
         tracing::error!(
             error = %e, table = pks_table, rows,
-            "审计日志写入失败！localize 操作已执行但未被记录（合规证据丢失）"
+            "audit log write failed; localize executed but not recorded (compliance evidence lost)"
         );
     }
 }

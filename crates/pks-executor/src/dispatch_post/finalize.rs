@@ -96,7 +96,7 @@ impl DsqpExecutor {
             if poisoned {
                 tracing::warn!(
                     table = %req.table,
-                    "缓存写入被 generation fencing 拦截（读窗口内有写提交，防中毒）"
+                    "cache write blocked by generation fencing (poison prevention)"
                 );
             } else if self.ttl_manager.has_table_ttl(&req.table) {
                 // TTL 表不进结果缓存：缓存失效只挂写路径，TTL 过期不触发

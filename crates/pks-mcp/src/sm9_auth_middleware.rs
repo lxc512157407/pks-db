@@ -83,7 +83,7 @@ where
             authenticate_sm9(req, sm9_auth.as_ref().unwrap(), session_store)
                 .await
                 .map_err(|e| {
-                    tracing::warn!(error = %e, "SM9 用户认证失败");
+                    tracing::warn!(error = %e, "SM9 user authentication failed");
                     unauthorized_response()
                 })
         }

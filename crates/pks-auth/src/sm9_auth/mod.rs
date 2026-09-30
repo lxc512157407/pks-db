@@ -121,7 +121,7 @@ impl ReplayWindow {
         let mut seen = match self.seen.lock() {
             Ok(g) => g,
             Err(p) => {
-                tracing::error!("ReplayWindow 锁中毒，恢复并继续 nonce 检查");
+                tracing::error!("ReplayWindow lock poisoned, recovered and continuing nonce check");
                 p.into_inner()
             }
         };

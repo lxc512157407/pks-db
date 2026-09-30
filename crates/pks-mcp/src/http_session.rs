@@ -48,7 +48,7 @@ impl SessionManager {
             tracing::error!(
                 active = self.sessions.len(),
                 max = MAX_SESSIONS,
-                "B106: Session 容量已满，拒绝创建新 session"
+                "B106: session capacity full, rejecting new session"
             );
             // 返回空字符串表示失败，调用方应检查
             return String::new();
@@ -131,7 +131,7 @@ pub fn generate_session_id() -> String {
 fn try_generate_session_id() -> Option<String> {
     let mut bytes = [0u8; 16]; // 128 bits
     if let Err(e) = crate::crypto::rng::fill_random(&mut bytes) {
-        tracing::error!(error = %e, "CSPRNG 不可用，拒绝创建 session ID");
+        tracing::error!(error = %e, "CSPRNG unavailable, refusing to create session ID");
         return None;
     }
     Some(format!(

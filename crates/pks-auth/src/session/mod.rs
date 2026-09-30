@@ -432,7 +432,8 @@ fn generate_session_id() -> String {
         // 注意：不用 pks_crypto 的 SM3——它在 crypto-gm feature 门控内，
         // pks-auth 单独编译（不启用国密 feature）时不可用。
         tracing::error!(
-            "CSPRNG 不可用（重试 {RETRIES} 次均失败）：session id 降级为多源熵混合，请排查系统随机源"
+            retries = RETRIES,
+            "CSPRNG unavailable (all retries failed): session id degraded to multi-source entropy mixing, check system randomness source"
         );
         static FALLBACK_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         use std::sync::atomic::Ordering;

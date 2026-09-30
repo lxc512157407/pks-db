@@ -73,7 +73,7 @@ impl ColumnSecurityPolicy {
             tracing::warn!(
                 table = %table,
                 column = %column,
-                "ColumnSecurityPolicy.allow_role 收到空角色名，已忽略（避免误配成拒绝所有）"
+                "ColumnSecurityPolicy.allow_role empty role name ignored (avoids deny-all misconfiguration)"
             );
             return self;
         }
@@ -94,7 +94,7 @@ impl ColumnSecurityPolicy {
         if role.is_empty() {
             tracing::warn!(
                 table = %table,
-                "allow_role_for_columns 收到空角色名，已忽略"
+                "allow_role_for_columns empty role name ignored"
             );
             return self;
         }

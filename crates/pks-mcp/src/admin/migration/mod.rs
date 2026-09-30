@@ -358,7 +358,7 @@ where
             )
             .await
         {
-            tracing::warn!(task_id = %task_id_spawn, error = %e, "迁移任务执行失败");
+            tracing::warn!(task_id = %task_id_spawn, error = %e, "migration task execution failed");
         }
     });
 

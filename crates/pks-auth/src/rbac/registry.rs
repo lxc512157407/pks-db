@@ -69,7 +69,7 @@ impl RoleRegistry {
         }
         if let Ok(mut roles) = self.roles.write() {
             if roles.contains_key(&role.name) {
-                tracing::debug!(role = %role.name, "CreateRole 幂等跳过");
+                tracing::debug!(role = %role.name, "CreateRole idempotent skip");
                 return Ok(());
             }
             roles.insert(role.name.clone(), role);
@@ -87,7 +87,7 @@ impl RoleRegistry {
         if let Ok(mut roles) = self.roles.write()
             && roles.remove(name).is_none()
         {
-            tracing::debug!(role = %name, "DropRole 幂等跳过");
+            tracing::debug!(role = %name, "DropRole idempotent skip");
         }
         Ok(())
     }
@@ -106,7 +106,7 @@ impl RoleRegistry {
                     .iter()
                     .any(|p| p.privilege == privilege && p.resource == resource)
                 {
-                    tracing::debug!(role = %role_name, "GrantPermission 幂等跳过");
+                    tracing::debug!(role = %role_name, "GrantPermission idempotent skip");
                     return Ok(());
                 }
                 role.permissions.push(Permission {
@@ -137,7 +137,7 @@ impl RoleRegistry {
                 role.permissions
                     .retain(|p| !(p.privilege == privilege && &p.resource == resource));
                 if role.permissions.len() == before {
-                    tracing::debug!(role = %role_name, "RevokePermission 幂等跳过");
+                    tracing::debug!(role = %role_name, "RevokePermission idempotent skip");
                 }
             } else {
                 return Err(PksError::Internal(format!("role not found: {}", role_name)));

@@ -115,7 +115,7 @@ pub(super) fn execute_alter_add_column(
             new_value: Some(&json!({"column": field.name, "field_type": format!("{:?}", field.field_type)})),
         },
     ) {
-        tracing::error!(error = %e, table = %table, "alter_add_column 审计写入失败");
+        tracing::error!(error = %e, table = %table, "alter_add_column audit write failed");
     }
 
     Ok(DsqpResponse {
@@ -223,7 +223,7 @@ pub(super) fn execute_alter_rename_column(
             new_value: Some(&json!({"column": new})),
         },
     ) {
-        tracing::error!(error = %e, table = %table, "alter_rename_column 审计写入失败");
+        tracing::error!(error = %e, table = %table, "alter_rename_column audit write failed");
     }
 
     Ok(DsqpResponse {
@@ -328,7 +328,7 @@ pub(super) fn execute_alter_rename_table(
             new_value: Some(&serde_json::Value::String(new.clone())),
         },
     ) {
-        tracing::error!(error = %e, table = %old, "alter_rename_table 审计写入失败");
+        tracing::error!(error = %e, table = %old, "alter_rename_table audit write failed");
     }
 
     Ok(DsqpResponse {

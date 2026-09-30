@@ -99,7 +99,7 @@ impl DsqpExecutor {
         let rows = match self.storage.scan(table) {
             Ok(r) => r,
             Err(e) => {
-                tracing::warn!(table = %table, error = %e, "auto_id 碰撞自愈：扫表取 max(key) 失败");
+                tracing::warn!(table = %table, error = %e, "auto_id collision heal: scan for max key failed");
                 return None;
             }
         };
@@ -109,10 +109,10 @@ impl DsqpExecutor {
         // 若落盘前有并发 insert，其键必小于本键（fetch_add 全序），dat 仍覆盖——
         // 至多下轮重启多一次对请求方不可见的自愈。
         let key = self.next_auto_id(table) as i64;
-        tracing::info!(table = %table, max_key, new_key = key, "auto_id 碰撞自愈：计数器推高+新键已分配");
+        tracing::info!(table = %table, max_key, new_key = key, "auto_id collision heal: counter advanced and new key allocated");
         if let Some(ref dir) = self.persist_dir
             && let Err(e) = crate::executor::save_auto_id_to_file(self, dir) {
-                tracing::warn!(table = %table, error = %e, "auto_id 自愈后落盘失败（内存计数器已修复，不影响本次写入）");
+                tracing::warn!(table = %table, error = %e, "auto_id heal persist failed (in-memory counter fixed, write unaffected)");
             }
         Some(key)
     }

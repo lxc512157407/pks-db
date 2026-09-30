@@ -121,7 +121,7 @@ impl IdentityMapRegistry {
                     });
                     n += 1;
                 }
-                _ => tracing::warn!(key = row.key, "identity_map 脏数据行跳过"),
+                _ => tracing::warn!(key = row.key, table = "identity_map", "identity_map dirty row skipped"),
             }
         }
         Ok(n)

@@ -70,7 +70,7 @@ impl McpServer {
                         tracing::warn!(
                             len = line.len(),
                             max = MAX_STDIO_LINE,
-                            "stdio 请求行过大，拒绝"
+                            "stdio request line too large, rejected"
                         );
                         line.clear();
                         let _ = writeln!(

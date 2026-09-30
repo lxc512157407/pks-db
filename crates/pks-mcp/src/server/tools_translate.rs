@@ -35,7 +35,7 @@ pub fn translate_filter_value(v: &Value, depth: usize) -> Value {
         tracing::warn!(
             depth = depth,
             max = MAX_FILTER_NESTED_DEPTH,
-            "过滤器嵌套过深，停止递归翻译（防止栈溢出）"
+            "filter nesting too deep, stopping recursive translation (stack overflow guard)"
         );
         return v.clone();
     }

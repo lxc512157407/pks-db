@@ -191,8 +191,8 @@ pub fn scan_registry_data(
                 ) else {
                     tracing::warn!(
                         key = row.key,
-                        "{} 脏数据行跳过（user_id/kind 缺失）",
-                        SYS_USERS
+                        table = SYS_USERS,
+                        "dirty row skipped (user_id/kind missing)"
                     );
                     continue;
                 };
@@ -231,8 +231,8 @@ pub fn scan_registry_data(
                 ) else {
                     tracing::warn!(
                         key = row.key,
-                        "{} 脏数据行跳过（字段缺失）",
-                        SYS_CREDENTIALS
+                        table = SYS_CREDENTIALS,
+                        "dirty row skipped (fields missing)"
                     );
                     continue;
                 };

@@ -223,7 +223,7 @@ pub(super) async fn resume_migration_task(task_id: &str, server: &McpServer) -> 
             )
             .await;
         if let Err(e) = result {
-            tracing::error!(error = %e, "恢复任务执行失败");
+            tracing::error!(error = %e, "resume task execution failed");
         }
     });
 

@@ -106,7 +106,7 @@ impl super::McpServer {
                                 tracing::warn!(
                                     key = %k,
                                     error = %e,
-                                    "B54: compensation 反序列化失败，该补偿步骤被跳过"
+                                    "B54: compensation deserialization failed, skipping this step"
                                 );
                             }
                         }
