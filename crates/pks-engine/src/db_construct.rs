@@ -115,6 +115,8 @@ impl PksDb {
             executor,
             entity_graph,
             relation_graph,
+            views: Arc::new(dashmap::DashMap::new()),
+            sequences: Arc::new(dashmap::DashMap::new()),
             schema_lock: Arc::new(parking_lot::Mutex::new(())),
             persist_dir,
             registry,
@@ -191,6 +193,12 @@ impl PksDb {
             &self.entity_graph,
             &self.relation_graph,
         )?;
+        // 2026-09-29：恢复视图注册表（CREATE VIEW 持久化）。落 views.json；
+        // 恢复后 PksSessionContext 建会话时据此重注册进 DF catalog。
+        crate::executor::entity_persist::load_views(&self.persist_dir, &self.views);
+        // 恢复 SEQUENCE 注册表（#9 可编程性子项）：落 sequences.json，
+        // 使 nextval() 跨重启不回退。
+        self.load_sequences();
 
         let path = match self.persist_dir.as_ref() {
             Some(p) => p.as_path(),

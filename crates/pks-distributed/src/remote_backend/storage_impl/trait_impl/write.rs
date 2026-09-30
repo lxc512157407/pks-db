@@ -113,10 +113,9 @@ impl RemoteShardBackend {
                     }
                     None => {
                         if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
-                            return Err(PksError::PermissionDenied(format!(
-                                "表 '{}'：写入需要已认证主体（{}）",
-                                table,
-                                crate::auth::DENY_OR_MISSING
+                            return Err(PksError::PermissionDenied(pks_common::i18n::msg(
+                                "table '{0}': write requires an authenticated principal ({1})",
+                                &[table, crate::auth::DENY_OR_MISSING],
                             )));
                         }
                         rows.to_vec()

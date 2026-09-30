@@ -274,9 +274,9 @@ impl PksConfig {
     /// 校验配置合法性
     pub fn validate(&self) -> PksResult<()> {
         if self.version != PKS_CONFIG_VERSION {
-            return Err(PksError::ConfigError(format!(
-                "不支持的配置版本: {}，期望: {}",
-                self.version, PKS_CONFIG_VERSION
+            return Err(PksError::ConfigError(pks_common::i18n::msg(
+                "unsupported config version: {0}, expected: {1}",
+                &[&self.version.to_string(), &PKS_CONFIG_VERSION.to_string()],
             )));
         }
         if self.bitcask.region_size_mb == 0 {
@@ -311,9 +311,10 @@ impl PksConfig {
             return Err(PksError::ConfigError("bm25.k1 must be > 0".to_string()));
         }
         if !(0.0..=1.0).contains(&self.bm25.b) {
-            return Err(PksError::ConfigError(
-                "bm25.b 必须在 [0, 1] 范围内".to_string(),
-            ));
+            return Err(PksError::ConfigError(pks_common::i18n::msg(
+                "bm25.b must be in [0, 1]",
+                &[],
+            )));
         }
         if self.semantic_cache.max_entries == 0 {
             return Err(PksError::ConfigError(
@@ -345,13 +346,13 @@ impl PksConfig {
         // keyring 缺失即报错、MongoDB keyfile 缺失即拒启）：显式请求加密而能力
         // 不在编 = 一律拒绝，不再提供假降级路径。
         if self.bitcask.enable_encryption && !cfg!(feature = "crypto-gm") {
-            return Err(PksError::ConfigError(
-                "bitcask.enable_encryption=true，但编译时未启用 crypto-gm feature：\
-                 所有加密 provider（gmcrypto/internal）均不在此编译面。\
-                 加密是显式安全请求，不做静默降级（fail-closed）。\
-                 请启用 crypto-gm feature，或将 enable_encryption 设为 false"
-                    .to_string(),
-            ));
+            return Err(PksError::ConfigError(pks_common::i18n::msg(
+                "bitcask.enable_encryption=true but crypto-gm feature is not enabled in this build: \
+                 no encryption provider (gmcrypto/internal) is compiled in. \
+                 Encryption is an explicit security request with no silent degradation (fail-closed). \
+                 Enable the crypto-gm feature, or set enable_encryption to false",
+                &[],
+            )));
         }
 
         // 🟠-4（审计批次 03）：废弃的 audit 字段告警。
@@ -381,9 +382,10 @@ impl PksConfig {
 
         // plan26 3.3：cluster 段阈值下限（0 会让后台线程每 30s 必触发分裂）
         if self.cluster.auto_split_threshold == 0 {
-            return Err(PksError::ConfigError(
-                "cluster.auto_split_threshold 必须大于等于 1".to_string(),
-            ));
+            return Err(PksError::ConfigError(pks_common::i18n::msg(
+                "cluster.auto_split_threshold must be >= 1",
+                &[],
+            )));
         }
 
         Ok(())

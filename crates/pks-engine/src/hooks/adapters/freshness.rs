@@ -53,10 +53,12 @@ impl PksHook for FreshnessHook {
             session::FreshnessResult::Fresh => GateAction::Continue,
             session::FreshnessResult::Expired => {
                 // 理论不可达：会话 TTL 在 issue/get 时已校验；防御性短路
-                GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                    "会话已过期，请重新 SM9 认证（session={}）",
-                    snapshot.session_id
-                ))))
+                GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                    pks_common::i18n::msg(
+                        "session expired, please re-authenticate with SM9 (session={0})",
+                        &[&snapshot.session_id],
+                    ),
+                )))
             }
             session::FreshnessResult::Stale { since_auth, window } => {
                 tracing::info!(
@@ -66,12 +68,22 @@ impl PksHook for FreshnessHook {
                     since_auth,
                     window,
                     session = %snapshot.session_id,
-                    "新鲜度门：敏感操作距上次验签超窗，要求重签"
+                    "{}",
+                    pks_common::i18n::msg(
+                        "freshness gate: sensitive operation exceeds the window since last full signature verification; re-signature required",
+                        &[],
+                    )
                 );
-                GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                    "操作 {:?} 需更近的 SM9 验签（距上次 {}s > 窗口 {}s），请重签刷新会话",
-                    ctx.op_type, since_auth, window
-                ))))
+                GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                    pks_common::i18n::msg(
+                        "operation {0} requires a more recent SM9 signature (last {1}s ago > window {2}s); re-sign to refresh the session",
+                        &[
+                            &format!("{:?}", ctx.op_type),
+                            &since_auth.to_string(),
+                            &window.to_string(),
+                        ],
+                    ),
+                )))
             }
         }
     }
@@ -146,7 +158,11 @@ impl PksHook for IntentDefenseHook {
             table = %ctx.table,
             op = ?ctx.op_type,
             principal = ?ctx.principal.as_ref().map(|p| p.id.as_str()),
-            "意图防线：enforce 表写入缺意图放行戳（绕过 DSQP 意图闸门），已拦截"
+            "{}",
+            pks_common::i18n::msg(
+                "intent defense: enforce-mode table write lacks the intent pass stamp (bypassing the DSQP intent gate); blocked",
+                &[],
+            )
         );
         GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
             "intent defense: table '{}' is under enforce-mode intent governance; \

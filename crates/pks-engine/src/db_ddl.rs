@@ -112,10 +112,12 @@ impl PksDb {
         // 不可变表保护（第三层防御）：__audit_log 等表禁止 DROP。
         // 第一层（validate_request）覆盖 DSQP DropTable；此层覆盖公共 API 与分布式回放。
         if crate::protocol::system_tables::is_immutable_table(table) {
-            return Err(crate::error::PksError::PermissionDenied(format!(
-                "表 '{}' 为不可变系统表（append-only），禁止 drop",
-                table
-            )));
+            return Err(crate::error::PksError::PermissionDenied(
+                pks_common::i18n::msg(
+                    "table '{0}' is an immutable system table (append-only); drop is forbidden",
+                    &[table],
+                ),
+            ));
         }
 
         // 删除 storage 中的表
@@ -215,5 +217,26 @@ impl PksDb {
                 new_value: None,
             },
         );
+    }
+
+    /// 创建视图（2026-09-29，CREATE VIEW 持久化）。
+    ///
+    /// 仅将视图定义（完整 `CREATE VIEW` 文本）存入 `views` 注册表并落 `views.json`。
+    /// 实际视图对象由 DataFusion 会话承载（router 层先 `ctx.sql(create_view_sql)` 注册进
+    /// 当前会话 catalog，再调本方法持久化）；PksSessionContext 建会话时据 `views` 重注册，
+    /// 使其跨重启可见可查。`schema_lock` 串行化以避免与并发 DDL 竞争持久化文件。
+    pub fn create_view(&self, name: &str, sql: &str) -> PksResult<()> {
+        let _guard = self.schema_lock.lock();
+        self.views.insert(name.to_string(), sql.to_string());
+        crate::executor::entity_persist::save_views(&self.persist_dir, &self.views)?;
+        Ok(())
+    }
+
+    /// 删除视图（持久化同步）。
+    pub fn drop_view(&self, name: &str) -> PksResult<()> {
+        let _guard = self.schema_lock.lock();
+        self.views.remove(name);
+        crate::executor::entity_persist::save_views(&self.persist_dir, &self.views)?;
+        Ok(())
     }
 }

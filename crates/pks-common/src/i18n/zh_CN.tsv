@@ -143,3 +143,134 @@ CP-ABE decryption failed: C_{p_1} is not a valid SM9 G2 curve point	CP-ABE 解�
 CP-ABE decryption failed: C_0 is not a valid SM9 G2 curve point	CP-ABE 解密失败：C_0 不是 SM9 G2 曲线上的有效点
 CP-ABE decryption failed: C_{p_j} is not a valid SM9 G2 curve point	CP-ABE 解密失败：C_{p_j} 不是 SM9 G2 曲线上的有效点
 CP-ABE decryption failed: attribute pairing verification inconsistent; ciphertext or key corrupt	CP-ABE 解密失败：属性配对验证不一致，密文或密钥损坏
+#
+# ── pks-obs：net_guard 内网守卫 ──────────────────────────────
+URL has leading or trailing whitespace	URL 包含前导或尾部空白字符
+only http:// and https:// protocols are supported	仅支持 http:// 和 https:// 协议
+host contains whitespace or control characters: {0:?}	host 含空白或控制字符：{0:?}
+URL points to restricted intranet address: {0}	URL 指向受限内网地址：{0}
+IPv6 address points to restricted intranet: {0}	IPv6 地址指向受限内网：{0}
+IPv6 address malformed (unparseable): {0}	IPv6 地址格式非法（无法解析）：{0}
+IP address points to restricted intranet: {0}	IP 地址指向受限内网：{0}
+DNS resolution returned restricted intranet address: {0} -> {1}	DNS 解析返回受限内网地址：{0} -> {1}
+database host points to restricted intranet address: {0}	数据库主机指向受限内网地址：{0}
+database host IPv6 points to restricted intranet: {0}	数据库主机 IPv6 指向受限内网：{0}
+database host IPv6 resolution returned restricted intranet address: {0} -> {1}	数据库主机 IPv6 解析返回受限内网地址：{0} -> {1}
+database host IPv6 malformed: {0}	数据库主机 IPv6 格式无法解析：{0}
+database IP points to restricted intranet: {0}	数据库 IP 指向受限内网：{0}
+database host DNS resolution returned restricted intranet address: {0} -> {1}	数据库主机 DNS 解析返回受限内网地址：{0} -> {1}
+database host DNS resolution failed: {0}	数据库主机 DNS 解析失败：{0}
+#
+# ── pks-bitcask：gmcrypto 密钥文件 ──────────────────────────
+argon2 parameters invalid: {0}	argon2 参数非法：{0}
+argon2 KEK derivation failed: {0}	argon2 派生 KEK 失败：{0}
+reading key file {0} failed: {1}	读取密钥文件 {0} 失败：{1}
+key file JSON parse failed: {0}	密钥文件 JSON 解析失败：{0}
+key file magic mismatch (possibly not a PKS-DB key file)	密钥文件魔数不匹配（可能不是 PKS-DB 密钥文件）
+key file version unsupported: {0} (expected {1})	密钥文件版本不支持：{0}（期望 {1}）
+unsupported KDF algorithm: {0}	不支持的 KDF 算法：{0}
+key file salt length invalid	密钥文件盐长度非法
+key file blob is not hex	密钥文件 blob 非 hex
+key file inner parse failed (passphrase may be wrong): {0}	密钥文件内层解析失败（口令可能错误）：{0}
+sm4_key_hex length invalid	sm4_key_hex 长度非法
+sm9_master_hex length invalid	sm9_master_hex 长度非法
+CryptoGuard initialization failed	CryptoGuard 初始化失败
+SM9 user key generation failed: {0}	生成 SM9 用户密钥失败：{0}
+inner serialization failed: {0}	序列化内层失败：{0}
+key file serialization failed: {0}	序列化密钥文件失败：{0}
+writing key file {0} failed: {1}	写入密钥文件 {0} 失败：{1}
+#
+# ── pks-config ──────────────────────────────────────────────
+env PKS_HNSW_METRIC value '{0}' invalid; options: cosine/l2/inner_product	环境变量 PKS_HNSW_METRIC 值 '{0}' 无效，可选: cosine/l2/inner_product
+env PKS_BM25_VARIANT value '{0}' invalid; options: classic/bm25l/bm25plus	环境变量 PKS_BM25_VARIANT 值 '{0}' 无效，可选: classic/bm25l/bm25plus
+env PKS_SEMANTIC_CACHE_METRIC value '{0}' invalid	环境变量 PKS_SEMANTIC_CACHE_METRIC 值 '{0}' 无效
+actuate_whitelist contains invalid element '{0}' (allowed: letters, digits, underscore, hyphen, dot, colon, slash, @)	actuate_whitelist 包含非法元素 '{0}'（仅允许字母、数字、下划线、连字符、点号、冒号、斜杠、@）
+security.rls_mode invalid value '{0}' (valid: off | owner | strict)	security.rls_mode 非法值 '{0}'（合法：off | owner | strict）
+unsupported config version: {0}, expected: {1}	不支持的配置版本：{0}，期望：{1}
+bm25.b must be in [0, 1]	bm25.b 必须在 [0, 1] 范围内
+bitcask.enable_encryption=true but crypto-gm feature is not enabled in this build: no encryption provider (gmcrypto/internal) is compiled in. Encryption is an explicit security request with no silent degradation (fail-closed). Enable the crypto-gm feature, or set enable_encryption to false	bitcask.enable_encryption=true，但编译时未启用 crypto-gm feature：所有加密 provider（gmcrypto/internal）均不在此编译面。加密是显式安全请求，不做静默降级（fail-closed）。请启用 crypto-gm feature，或将 enable_encryption 设为 false
+cluster.auto_split_threshold must be >= 1	cluster.auto_split_threshold 必须大于等于 1
+[cluster] node {0} (id={1}) address '{2}' parse failed: {3}. Check the [cluster.nodes] config; format must be host:port	[cluster] 节点 {0} (id={1}) 地址 '{2}' 解析失败：{3}。请检查 [cluster.nodes] 配置，格式应为 host:port
+#
+# ── pks-spatial / pks-protocol ──────────────────────────────
+R-Tree supports only Point/Rect columns, got {0:?}	R-Tree 仅支持 Point/Rect 列，实际为 {0:?}
+index type mismatch, expected RTreeIndex	索引类型不匹配，期望 RTreeIndex
+R-Tree query requires query_mbr or query_point	R-Tree 查询需要 query_mbr 或 query_point
+table '{0}' is an immutable system table (append-only); operation {1} is forbidden (only select/insert allowed)	表 '{0}' 为不可变系统表（append-only），禁止 {1} 操作（仅允许 select/insert）
+# ── pks-distributed：非测试错误点位（44 处，2026-09-30 方案 A 迁移；两处 remote DSQP rejected 共用同一模板）──
+forwarding hop limit exceeded (leader knowledge cycle), refusing to forward	转发跳数超限（leader 认知环），拒绝转发
+forwarding hop limit exceeded ({0}): leader knowledge cycle, target {1}	forwarding hop limit exceeded ({0}): leader 认知环，目标 {1}
+remote node returned error: {0} body={1}	远程节点返回错误: {0} body={1}
+remote DSQP rejected: {0}	远程 DSQP 拒绝: {0}
+remote DSQP status is not success: {0}	远程 DSQP 状态非 success: {0}
+remote DSQP rejected: {0} (full: {1})	远程 DSQP 拒绝: {0} (full: {1})
+HLC state file corrupt (less than 16 bytes)	HLC 状态文件损坏（不足 16 字节）
+SM9 user private key not configured on this node; cannot sign outbound messages	本节点未配置 SM9 用户私钥，无法对出站消息签名
+unknown node identity: {0} (not in the peer_identities allowlist)	未知节点身份: {0}（不在 peer_identities 允许列表中）
+raft_log fsync timed out after 30s	raft_log fsync 超时 30s
+raft_log sync timed out	raft_log sync 超时
+raft_log entry exceeds 256MB cap ({0} bytes), refusing to write	raft_log entry 超过 256MB 上限（{0} bytes），拒绝写入
+raft_log entry_len exceeds 256MB cap ({0} bytes); log file appears corrupt	raft_log entry_len 超过 256MB 上限（{0} bytes），日志文件疑似损坏
+WalEntry deserialization failed	WalEntry 反序列化失败
+remote_fetch_block not configured: this RPC client does not support storage-compute split cold block reads	remote_fetch_block 未配置：当前 RPC 客户端不支持存算分离冷块读取
+remote_store_block not configured: this RPC client does not support storage-compute split cold block writes	remote_store_block 未配置：当前 RPC 客户端不支持存算分离冷块写入
+PassthroughRpc: single-node mode must not call remote_insert	PassthroughRpc: 单节点模式不应调用 remote_insert
+PassthroughRpc: single-node mode must not call remote_update	PassthroughRpc: 单节点模式不应调用 remote_update
+remote_delete must not be called in single-node mode	不应在单节点模式下调用 remote_delete
+PassthroughRpc: single-node mode must not call remote_prepare	PassthroughRpc: 单节点模式不应调用 remote_prepare
+PassthroughRpc: single-node mode must not call remote_commit	PassthroughRpc: 单节点模式不应调用 remote_commit
+PassthroughRpc: single-node mode must not call remote_rollback	PassthroughRpc: 单节点模式不应调用 remote_rollback
+table '{0}': write requires an authenticated principal ({1})	表 '{0}'：写入需要已认证主体（{1}）
+clock drift exceeded (CLOCK_SKEW_EXCEEDED), refusing write	时钟漂移超限（CLOCK_SKEW_EXCEEDED），拒绝写入
+D8 cluster_restore: manifest declares shard {0} but the file is missing: {1}	D8 cluster_restore: manifest 声明 shard {0} 但文件缺失: {1}
+D8 cluster_restore: shard_0 snapshot file missing: {0}	D8 cluster_restore: shard_0 快照文件缺失: {0}
+D8 cluster_restore: shard {0} snapshot file missing: {1}	D8 cluster_restore: shard {0} 快照文件缺失: {1}
+split/rebalance requires rpc_client (builder.with_rpc)	split/rebalance 需要 rpc_client（builder.with_rpc）
+shard split failed: current shard_count is 0	分片分裂失败：当前 shard_count 为 0
+shard split failed: target shard_count={0} exceeds cap {1}	分片分裂失败：目标 shard_count={0} 超过上限 {1}
+shard merge failed: current shard_count={0} < 2, cannot halve	分片合并失败：当前 shard_count={0} < 2，无法减半
+rebalance failed: target_count must not be 0	重平衡失败：target_count 不能为 0
+rebalance failed: target shard_count={0} exceeds cap {1}	重平衡失败：目标 shard_count={0} 超过上限 {1}
+PalfWal: only the Leader may append log entries	PalfWal: 只有 Leader 可以追加日志
+StatelessComputeNode is already running	StatelessComputeNode 已在运行
+CreateTable: failed to deserialize EntityDef: {0}	CreateTable 反序列化 EntityDef 失败: {0}
+snapshot declares {0} tables, exceeding cap {1} (rejecting CPU exhaustion)	快照声明 {0} 个表，超过上限 {1}（拒绝 CPU 耗尽）
+snapshot data truncated: table name	快照数据截断: 表名
+snapshot declares table {0} with {1} rows, exceeding cap {2} (rejecting CPU exhaustion)	快照声明表 {0} 有 {1} 行，超过上限 {2}（拒绝 CPU 耗尽）
+snapshot data truncated: row data	快照数据截断: 行数据
+2PC transaction {0} vetoed at Prepare phase ({1} of {2} participants voted no or timed out)	2PC 事务 {0} Prepare 阶段被否决（{2} 个参与者中有 {1} 个投票反对或超时）
+2PC commit: no cached ops_by_shard (txn_id={0}, prepare may not have been called)	2PC commit: 无缓存的 ops_by_shard（txn_id={0}，可能未先 prepare）
+2PC: cannot compute shard (table={0}, key={1})	2PC: 无法计算分片 (table={0}, key={1})
+#
+# ── pks-engine：builder/db 门面错误 ─────────────────────────
+[storage].cold_tier = "object_store" requires the object-store feature	[storage].cold_tier = "object_store" 需启用 object-store feature
+async execution failed: {0}	异步执行失败: {0}
+async transaction execution failed: {0}	异步事务执行失败: {0}
+cluster_backup requires the distributed feature and an initialized distributed runtime	cluster_backup 需要 distributed feature 且已初始化分布式运行时
+cluster_restore requires the distributed feature and an initialized distributed runtime	cluster_restore 需要 distributed feature 且已初始化分布式运行时
+table '{0}' is an immutable system table (append-only); drop is forbidden	表 '{0}' 为不可变系统表（append-only），禁止 drop
+wire_cdc_peer_observers requires an initialized cdc_manager	wire_cdc_peer_observers 需要 cdc_manager 已初始化
+wire_cdc_peer_observers requires an initialized distributed runtime	wire_cdc_peer_observers 需要 distributed 运行时已初始化
+storage engine '{0}' is not registered	存储引擎 '{0}' 未注册
+failed to create vectors directory: {0}	创建向量目录失败: {0}
+#
+# ── pks-engine：hooks 适配器（authz/freshness/rls）──────────
+leader_dml authz hook: unauthenticated request denied (fail-closed)	leader_dml 权限钩子：未认证请求被拒绝（fail-closed）
+leader_dml authz hook: unknown operation type {0}	leader_dml 权限钩子：未知操作类型 {0}
+permission denied: {0} is not authorized to perform {2} on {1}	权限拒绝：{0} 无权对 {1} 执行 {2}
+batch gate rejected: heterogeneous batch ({0}/{1}) vs ({2}/{3}); split the batch upstream	批量闸门拒绝：异构批量 ({0}/{1}) 与 ({2}/{3})，请上层拆批
+leader_dml authz hook: batch unauthenticated request denied (fail-closed)	leader_dml 权限钩子：批量未认证请求被拒绝（fail-closed）
+leader_dml authz hook: batch unknown operation type {0}	leader_dml 权限钩子：批量未知操作类型 {0}
+permission denied: {0} is not authorized to perform batch {2} on {1} ({3} rows)	权限拒绝：{0} 无权对 {1} 执行批量 {2}（{3} 行）
+session expired, please re-authenticate with SM9 (session={0})	会话已过期，请重新 SM9 认证（session={0}）
+freshness gate: sensitive operation exceeds the window since last full signature verification; re-signature required	新鲜度门：敏感操作距上次验签超窗，要求重签
+operation {0} requires a more recent SM9 signature (last {1}s ago > window {2}s); re-sign to refresh the session	操作 {0} 需更近的 SM9 验签（距上次 {1}s > 窗口 {2}s），请重签刷新会话
+intent defense: enforce-mode table write lacks the intent pass stamp (bypassing the DSQP intent gate); blocked	意图防线：enforce 表写入缺意图放行戳（绕过 DSQP 意图闸门），已拦截
+rls hook: unauthenticated request denied	rls 钩子：未认证请求被拒绝
+RLS denied: {0} denied on entire table {1}	RLS 拒绝：{0} 对 {1} 全表拒绝
+RLS batch rejected: heterogeneous batch ({0}/{1}) vs ({2}/{3})	RLS 批量拒绝：异构批量 ({0}/{1}) 与 ({2}/{3})
+RLS denied: batch denied on entire table ({0} rows, table={1})	RLS 拒绝：批量全表拒绝（{0} 行, table={1}）
+rls hook: batch unauthenticated request denied	rls 钩子：批量未认证请求被拒绝
+RLS batch rejected: {0} (table={1}, key={2}, row {3}/{4}): {5}	RLS 批量拒绝：{0} (table={1}, key={2}, 第 {3}/{4} 行): {5}
+{0} (table={1}, key={2}, row {3}/{4}: existing row has no owner)	{0}（table={1}, key={2}, 第 {3}/{4} 行：存量行无归属）
+{0} (table={1}, key={2}, row {3}/{4})	{0}（table={1}, key={2}, 第 {3}/{4} 行）

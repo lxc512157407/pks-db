@@ -22,10 +22,9 @@ pub fn save_vector_stores(
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => {
-            return Err(crate::error::PksError::IoError(format!(
-                "创建向量目录失败: {}",
-                e
-            )));
+            return Err(crate::error::PksError::IoError(
+                pks_common::i18n::msg("failed to create vectors directory: {0}", &[&e.to_string()]),
+            ));
         }
     }
 

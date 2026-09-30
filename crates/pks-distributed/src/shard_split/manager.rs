@@ -39,16 +39,15 @@ impl ShardManager {
         let old_count = router.config().shard_count;
         if old_count == 0 {
             return Err(PksError::Internal(
-                "分片分裂失败：当前 shard_count 为 0".into(),
+                pks_common::i18n::msg("shard split failed: current shard_count is 0", &[]).into(),
             ));
         }
 
         let new_count = old_count * 2;
         if new_count > Self::MAX_SHARD_COUNT {
-            return Err(PksError::Internal(format!(
-                "分片分裂失败：目标 shard_count={} 超过上限 {}",
-                new_count,
-                Self::MAX_SHARD_COUNT
+            return Err(PksError::Internal(pks_common::i18n::msg(
+                "shard split failed: target shard_count={0} exceeds cap {1}",
+                &[&new_count.to_string(), &Self::MAX_SHARD_COUNT.to_string()],
             )));
         }
         // split 不读负载（纯分裂，Leader 分布应保持稳定）
@@ -73,9 +72,9 @@ impl ShardManager {
     ) -> PksResult<MigrationPlan> {
         let old_count = router.config().shard_count;
         if old_count < 2 {
-            return Err(PksError::Internal(format!(
-                "分片合并失败：当前 shard_count={} < 2，无法减半",
-                old_count
+            return Err(PksError::Internal(pks_common::i18n::msg(
+                "shard merge failed: current shard_count={0} < 2, cannot halve",
+                &[&old_count.to_string()],
             )));
         }
 
@@ -105,14 +104,13 @@ impl ShardManager {
     ) -> PksResult<MigrationPlan> {
         if target_count == 0 {
             return Err(PksError::Internal(
-                "重平衡失败：target_count 不能为 0".into(),
+                pks_common::i18n::msg("rebalance failed: target_count must not be 0", &[]).into(),
             ));
         }
         if target_count > Self::MAX_SHARD_COUNT {
-            return Err(PksError::Internal(format!(
-                "重平衡失败：目标 shard_count={} 超过上限 {}",
-                target_count,
-                Self::MAX_SHARD_COUNT
+            return Err(PksError::Internal(pks_common::i18n::msg(
+                "rebalance failed: target shard_count={0} exceeds cap {1}",
+                &[&target_count.to_string(), &Self::MAX_SHARD_COUNT.to_string()],
             )));
         }
         Self::build_migration_plan(

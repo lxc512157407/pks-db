@@ -138,9 +138,9 @@ fn apply_hnsw_env<R: EnvReader>(cfg: &mut HnswConfig, env: &R) -> PksResult<()> 
             "l2" | "euclidean" => DistanceMetric::L2,
             "inner_product" | "innerproduct" | "dot" => DistanceMetric::InnerProduct,
             _ => {
-                return Err(PksError::ConfigError(format!(
-                    "环境变量 PKS_HNSW_METRIC 值 '{}' 无效，可选: cosine/l2/inner_product",
-                    v
+                return Err(PksError::ConfigError(pks_common::i18n::msg(
+                    "env PKS_HNSW_METRIC value '{0}' invalid; options: cosine/l2/inner_product",
+                    &[&v],
                 )));
             }
         };
@@ -165,9 +165,9 @@ fn apply_bm25_env<R: EnvReader>(cfg: &mut Bm25Config, env: &R) -> PksResult<()> 
             "bm25l" => Bm25Variant::Bm25L,
             "bm25+" | "bm25plus" => Bm25Variant::Bm25Plus,
             _ => {
-                return Err(PksError::ConfigError(format!(
-                    "环境变量 PKS_BM25_VARIANT 值 '{}' 无效，可选: classic/bm25l/bm25plus",
-                    v
+                return Err(PksError::ConfigError(pks_common::i18n::msg(
+                    "env PKS_BM25_VARIANT value '{0}' invalid; options: classic/bm25l/bm25plus",
+                    &[&v],
                 )));
             }
         };
@@ -207,9 +207,9 @@ fn apply_semantic_cache_env<R: EnvReader>(cfg: &mut SemanticCacheConfig, env: &R
             "l2" | "euclidean" => DistanceMetric::L2,
             "inner_product" | "innerproduct" | "dot" => DistanceMetric::InnerProduct,
             _ => {
-                return Err(PksError::ConfigError(format!(
-                    "环境变量 PKS_SEMANTIC_CACHE_METRIC 值 '{}' 无效",
-                    v
+                return Err(PksError::ConfigError(pks_common::i18n::msg(
+                    "env PKS_SEMANTIC_CACHE_METRIC value '{0}' invalid",
+                    &[&v],
                 )));
             }
         };
@@ -253,9 +253,9 @@ fn apply_security_env<R: EnvReader>(cfg: &mut SecurityConfig, env: &R) -> PksRes
                     || c == '/' // 版本/路径分隔（如 api/v1）
                     || c == '@' // 实例/环境标识（如 notify@prod）
             }) {
-                return Err(PksError::ConfigError(format!(
-                    "actuate_whitelist 包含非法元素 '{}'（仅允许字母、数字、下划线、连字符、点号、冒号、斜杠、@）",
-                    trimmed
+                return Err(PksError::ConfigError(pks_common::i18n::msg(
+                    "actuate_whitelist contains invalid element '{0}' (allowed: letters, digits, underscore, hyphen, dot, colon, slash, @)",
+                    &[trimmed],
                 )));
             }
         }
@@ -264,9 +264,9 @@ fn apply_security_env<R: EnvReader>(cfg: &mut SecurityConfig, env: &R) -> PksRes
     // 默认行级安全模式（off/owner/strict；非法值 fail-loud 拒绝启动）
     if let Some(v) = read_env::<String, R>(env, "security", "rls_mode")? {
         if crate::auth::RlsMode::parse(&v).is_none() {
-            return Err(PksError::ConfigError(format!(
-                "security.rls_mode 非法值 '{}'（合法：off | owner | strict）",
-                v
+            return Err(PksError::ConfigError(pks_common::i18n::msg(
+                "security.rls_mode invalid value '{0}' (valid: off | owner | strict)",
+                &[&v],
             )));
         }
         cfg.rls_mode = v.to_ascii_lowercase();

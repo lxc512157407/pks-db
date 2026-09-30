@@ -54,10 +54,12 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> pks_common::error:
         if super::system_tables::is_immutable_table(&req.table)
             && !super::system_tables::is_op_allowed_on_immutable(&req.operation)
         {
-            return Err(pks_common::error::PksError::PermissionDenied(format!(
-                "表 '{}' 为不可变系统表（append-only），禁止 {:?} 操作（仅允许 select/insert）",
-                req.table, req.operation
-            )));
+            return Err(pks_common::error::PksError::PermissionDenied(
+                pks_common::i18n::msg(
+                    "table '{0}' is an immutable system table (append-only); operation {1} is forbidden (only select/insert allowed)",
+                    &[&req.table, &format!("{:?}", req.operation)],
+                ),
+            ));
         }
     }
     // VAL1：绝对上限兜底 — 即使调用方传入 u64::MAX，也按 ABSOLUTE_MAX_LIMIT 截断

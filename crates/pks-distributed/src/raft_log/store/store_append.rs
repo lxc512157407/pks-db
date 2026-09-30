@@ -117,7 +117,7 @@ impl RaftLogStore {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        "raft_log fsync 超时 30s",
+                        pks_common::i18n::msg("raft_log fsync timed out after 30s", &[]),
                     ));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -163,7 +163,7 @@ impl RaftLogStore {
             Ok(result) => result,
             Err(_) => Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "raft_log sync 超时",
+                pks_common::i18n::msg("raft_log sync timed out", &[]),
             )),
         }
     }

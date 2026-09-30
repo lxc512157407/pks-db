@@ -90,7 +90,7 @@ impl StatelessComputeNode {
     pub fn start(&self) -> PksResult<()> {
         if self.running.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return Err(crate::error::PksError::Internal(
-                "StatelessComputeNode 已在运行".into(),
+                pks_common::i18n::msg("StatelessComputeNode is already running", &[]).into(),
             ));
         }
 

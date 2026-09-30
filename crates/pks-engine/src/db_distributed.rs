@@ -119,14 +119,16 @@ impl PksDb {
     #[cfg(feature = "distributed")]
     pub fn wire_cdc_peer_observers(&self) -> PksResult<()> {
         let cdc = self.cdc_manager.as_ref().ok_or_else(|| {
-            crate::error::PksError::Internal(
-                "wire_cdc_peer_observers 需要 cdc_manager 已初始化".into(),
-            )
+            crate::error::PksError::Internal(pks_common::i18n::msg(
+                "wire_cdc_peer_observers requires an initialized cdc_manager",
+                &[],
+            ))
         })?;
         let runtime = self.distributed.as_ref().ok_or_else(|| {
-            crate::error::PksError::Internal(
-                "wire_cdc_peer_observers 需要 distributed 运行时已初始化".into(),
-            )
+            crate::error::PksError::Internal(pks_common::i18n::msg(
+                "wire_cdc_peer_observers requires an initialized distributed runtime",
+                &[],
+            ))
         })?;
         runtime.wire_cdc_peer_observers(cdc);
         Ok(())

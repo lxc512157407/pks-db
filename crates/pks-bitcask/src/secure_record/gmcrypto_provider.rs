@@ -133,12 +133,12 @@ pub struct KeyFileSecrets {
 /// Argon2id 从口令派生 KEK（SM4-128）。
 fn derive_kek(passphrase: &str, salt: &[u8], m_kib: u32, t: u32, p: u32) -> PksResult<[u8; KEK_LEN]> {
     let params = Params::new(m_kib, t, p, None)
-        .map_err(|e| PksError::ValidationError(format!("argon2 参数非法: {e}")))?;
+        .map_err(|e| PksError::ValidationError(pks_common::i18n::msg("argon2 parameters invalid: {0}", &[&e.to_string()])))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut kek = [0u8; KEK_LEN];
     argon2
         .hash_password_into(passphrase.as_bytes(), salt, &mut kek)
-        .map_err(|e| PksError::ValidationError(format!("argon2 派生 KEK 失败: {e}")))?;
+        .map_err(|e| PksError::ValidationError(pks_common::i18n::msg("argon2 KEK derivation failed: {0}", &[&e.to_string()])))?;
     Ok(kek)
 }
 
@@ -162,34 +162,34 @@ impl GmCryptoProvider {
     /// 口令错误会自然触发 SM4-GCM 认证失败（返回 Err），不会回退到明文 env。
     pub fn from_key_file(path: &Path, passphrase: &str) -> PksResult<Self> {
         let raw = std::fs::read_to_string(path)
-            .map_err(|e| PksError::StorageError(format!("读取密钥文件 {} 失败: {e}", path.display())))?;
+            .map_err(|e| PksError::StorageError(pks_common::i18n::msg("reading key file {0} failed: {1}", &[&path.display().to_string(), &e.to_string()])))?;
         let outer: KeyFileOuter = serde_json::from_str(&raw)
-            .map_err(|e| PksError::StorageError(format!("密钥文件 JSON 解析失败: {e}")))?;
+            .map_err(|e| PksError::StorageError(pks_common::i18n::msg("key file JSON parse failed: {0}", &[&e.to_string()])))?;
 
         if outer.magic != KEYFILE_MAGIC {
             return Err(PksError::StorageError(
-                "密钥文件魔数不匹配（可能不是 PKS-DB 密钥文件）".into(),
+                pks_common::i18n::msg("key file magic mismatch (possibly not a PKS-DB key file)", &[]).into(),
             ));
         }
         if outer.version != KEYFILE_VERSION {
-            return Err(PksError::StorageError(format!(
-                "密钥文件版本不支持: {}（期望 {}）",
-                outer.version, KEYFILE_VERSION
+            return Err(PksError::StorageError(pks_common::i18n::msg(
+                "key file version unsupported: {0} (expected {1})",
+                &[&outer.version.to_string(), &KEYFILE_VERSION.to_string()],
             )));
         }
         if outer.kdf.alg != "argon2id" {
-            return Err(PksError::StorageError(format!(
-                "不支持的 KDF 算法: {}",
-                outer.kdf.alg
+            return Err(PksError::StorageError(pks_common::i18n::msg(
+                "unsupported KDF algorithm: {0}",
+                &[&outer.kdf.alg],
             )));
         }
 
         let salt = hex_to_fixed::<KF_SALT_LEN>(&outer.kdf.salt_hex)
-            .ok_or_else(|| PksError::StorageError("密钥文件盐长度非法".into()))?;
+            .ok_or_else(|| PksError::StorageError(pks_common::i18n::msg("key file salt length invalid", &[]).into()))?;
         let kek = derive_kek(passphrase, &salt, outer.kdf.m_kib, outer.kdf.t, outer.kdf.p)?;
 
         let blob = hex::decode(&outer.blob)
-            .map_err(|_| PksError::StorageError("密钥文件 blob 非 hex".into()))?;
+            .map_err(|_| PksError::StorageError(pks_common::i18n::msg("key file blob is not hex", &[]).into()))?;
         // AAD：优先用文件冗余存储值，回退到常量（兼容手工生成）。
         let aad: &[u8] = if outer.aad.is_empty() {
             KEYFILE_AAD
@@ -199,20 +199,20 @@ impl GmCryptoProvider {
         let inner_json = super::provider_utils::sm4_gcm_decrypt(&kek, aad, &blob)?;
 
         let inner: KeyFileInner = serde_json::from_slice(&inner_json)
-            .map_err(|e| PksError::StorageError(format!("密钥文件内层解析失败（口令可能错误）: {e}")))?;
+            .map_err(|e| PksError::StorageError(pks_common::i18n::msg("key file inner parse failed (passphrase may be wrong): {0}", &[&e.to_string()])))?;
 
         let sm4_key = hex_to_fixed::<16>(&inner.sm4_key_hex)
-            .ok_or_else(|| PksError::StorageError("sm4_key_hex 长度非法".into()))?;
+            .ok_or_else(|| PksError::StorageError(pks_common::i18n::msg("sm4_key_hex length invalid", &[]).into()))?;
         let sm9_bytes = hex_to_fixed::<32>(&inner.sm9_master_hex)
-            .ok_or_else(|| PksError::StorageError("sm9_master_hex 长度非法".into()))?;
+            .ok_or_else(|| PksError::StorageError(pks_common::i18n::msg("sm9_master_hex length invalid", &[]).into()))?;
         let sm9_master = Sm9MasterKey::from_private_key(&sm9_bytes)?;
 
         let guard = CryptoGuard::new()
-            .or_else(|_| Err(PksError::StorageError("CryptoGuard 初始化失败".into())))?;
+            .or_else(|_| Err(PksError::StorageError(pks_common::i18n::msg("CryptoGuard initialization failed", &[]).into())))?;
         let user_id = load_sm9_user_id();
         let sm9_user = sm9_master
             .generate_user_key(&user_id)
-            .map_err(|e| PksError::StorageError(format!("生成 SM9 用户密钥失败: {e}")))?;
+            .map_err(|e| PksError::StorageError(pks_common::i18n::msg("SM9 user key generation failed: {0}", &[&e.to_string()])))?;
 
         Ok(Self { guard, sm4_key, sm9_master, sm9_user })
     }
@@ -250,7 +250,7 @@ impl GmCryptoProvider {
             sm9_master_hex: secrets.sm9_master_hex.clone(),
         };
         let inner_json = serde_json::to_vec(&inner)
-            .map_err(|e| PksError::StorageError(format!("序列化内层失败: {e}")))?;
+            .map_err(|e| PksError::StorageError(pks_common::i18n::msg("inner serialization failed: {0}", &[&e.to_string()])))?;
         let blob = super::provider_utils::sm4_gcm_encrypt(&kek, &inner_json, KEYFILE_AAD)?;
 
         let outer = KeyFileOuter {
@@ -267,10 +267,10 @@ impl GmCryptoProvider {
             blob: hex::encode(blob),
         };
         let out = serde_json::to_string_pretty(&outer)
-            .map_err(|e| PksError::StorageError(format!("序列化密钥文件失败: {e}")))?;
+            .map_err(|e| PksError::StorageError(pks_common::i18n::msg("key file serialization failed: {0}", &[&e.to_string()])))?;
 
         std::fs::write(path, out).map_err(|e| {
-            PksError::StorageError(format!("写入密钥文件 {} 失败: {e}", path.display()))
+            PksError::StorageError(pks_common::i18n::msg("writing key file {0} failed: {1}", &[&path.display().to_string(), &e.to_string()]))
         })?;
         // 尽量收紧权限（Unix）；Windows 忽略。
         #[cfg(unix)]

@@ -200,9 +200,9 @@ impl PluginRegistryExt for PluginRegistry {
         &self,
         engine_type: &str,
     ) -> crate::error::PksResult<std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>> {
-        let mut result = Err(crate::error::PksError::DatabaseError(format!(
-            "存储引擎 '{engine_type}' 未注册"
-        )));
+        let mut result = Err(crate::error::PksError::DatabaseError(
+            pks_common::i18n::msg("storage engine '{0}' is not registered", &[engine_type]),
+        ));
         self.for_each_plugin(|plugin| {
             if result.is_err()
                 && plugin.category() == PluginCategory::Storage
@@ -220,9 +220,9 @@ impl PluginRegistryExt for PluginRegistry {
         engine_type: &str,
         path: &std::path::Path,
     ) -> crate::error::PksResult<std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>> {
-        let mut result = Err(crate::error::PksError::DatabaseError(format!(
-            "存储引擎 '{engine_type}' 未注册"
-        )));
+        let mut result = Err(crate::error::PksError::DatabaseError(
+            pks_common::i18n::msg("storage engine '{0}' is not registered", &[engine_type]),
+        ));
         self.for_each_plugin(|plugin| {
             if result.is_err()
                 && plugin.category() == PluginCategory::Storage

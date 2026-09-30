@@ -113,13 +113,15 @@ impl PksHook for OwnershipGateHook {
                         None | Some(RowOwnerLookup::Missing) => continue,
                         Some(RowOwnerLookup::NullOwner) => {
                             return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
-                                format!(
-                                    "{}（table={}, key={}, 第 {}/{} 行：存量行无归属）",
-                                    crate::auth::DENY_OR_MISSING,
-                                    first.table,
-                                    entry.key,
-                                    i + 1,
-                                    entries.len()
+                                pks_common::i18n::msg(
+                                    "{0} (table={1}, key={2}, row {3}/{4}: existing row has no owner)",
+                                    &[
+                                        crate::auth::DENY_OR_MISSING,
+                                        &first.table,
+                                        &entry.key.to_string(),
+                                        &(i + 1).to_string(),
+                                        &entries.len().to_string(),
+                                    ],
                                 ),
                             )));
                         }
@@ -129,13 +131,15 @@ impl PksHook for OwnershipGateHook {
                                 .is_some_and(|a| group.iter().any(|e| e == a));
                             if !in_group {
                                 return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
-                                    format!(
-                                        "{}（table={}, key={}, 第 {}/{} 行）",
-                                        crate::auth::DENY_OR_MISSING,
-                                        first.table,
-                                        entry.key,
-                                        i + 1,
-                                        entries.len()
+                                    pks_common::i18n::msg(
+                                        "{0} (table={1}, key={2}, row {3}/{4})",
+                                        &[
+                                            crate::auth::DENY_OR_MISSING,
+                                            &first.table,
+                                            &entry.key.to_string(),
+                                            &(i + 1).to_string(),
+                                            &entries.len().to_string(),
+                                        ],
                                     ),
                                 )));
                             }

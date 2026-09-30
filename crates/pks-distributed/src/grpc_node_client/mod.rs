@@ -154,10 +154,11 @@ impl GrpcNodeClient {
                 target = ?target,
                 hop_count,
                 max_hops = self.max_hops,
-                "转发跳数超限（leader 认知环），拒绝转发"
+                "forwarding hop limit exceeded (leader knowledge cycle), refusing to forward"
             );
-            return Err(PksError::Internal(format!(
-                "forwarding hop limit exceeded ({hop_count}): leader 认知环，目标 {target}"
+            return Err(PksError::Internal(pks_common::i18n::msg(
+                "forwarding hop limit exceeded ({0}): leader knowledge cycle, target {1}",
+                &[&hop_count.to_string(), &target.to_string()],
             )));
         }
 
@@ -218,9 +219,9 @@ impl GrpcNodeClient {
             .map_err(|e| PksError::Internal(format!("response read failed: {}", e)))?;
 
         if !status.is_success() {
-            return Err(PksError::Internal(format!(
-                "远程节点返回错误: {} body={}",
-                status, body
+            return Err(PksError::Internal(pks_common::i18n::msg(
+                "remote node returned error: {0} body={1}",
+                &[&status.to_string(), &body],
             )));
         }
 
@@ -245,15 +246,15 @@ fn check_dsqp_success(body: &str) -> PksResult<()> {
     let v: serde_json::Value = serde_json::from_str(body)
         .map_err(|e| PksError::Internal(format!("DSQP response parsing failed: {}", e)))?;
     if v.get("error").is_some() {
-        return Err(PksError::Internal(format!(
-            "远程 DSQP 拒绝: {}",
-            v["error"]["message"].as_str().unwrap_or("unknown")
+        return Err(PksError::Internal(pks_common::i18n::msg(
+            "remote DSQP rejected: {0}",
+            &[v["error"]["message"].as_str().unwrap_or("unknown")],
         )));
     }
     if v.get("status").is_some_and(|s| s.as_str() != Some("success")) {
-        return Err(PksError::Internal(format!(
-            "远程 DSQP 状态非 success: {}",
-            v["status"].as_str().unwrap_or("unknown")
+        return Err(PksError::Internal(pks_common::i18n::msg(
+            "remote DSQP status is not success: {0}",
+            &[v["status"].as_str().unwrap_or("unknown")],
         )));
     }
     Ok(())

@@ -20,7 +20,11 @@ impl DistributedRuntime {
         let rpc: Arc<dyn crate::distributed::remote_backend::NodeRpcClient> =
             self.rpc_client.clone().ok_or_else(|| {
                 crate::error::PksError::Internal(
-                    "split/rebalance 需要 rpc_client（builder.with_rpc）".into(),
+                    pks_common::i18n::msg(
+                        "split/rebalance requires rpc_client (builder.with_rpc)",
+                        &[],
+                    )
+                    .into(),
                 )
             })?;
         Ok((router, rpc))

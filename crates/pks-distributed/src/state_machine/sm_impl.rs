@@ -153,8 +153,9 @@ impl PksDbStateMachine {
                 let _freeze_guard = self.snapshot_freeze.lock();
                 let entity: crate::entity::EntityDef = serde_json::from_slice(&entry.data)
                     .map_err(|e| {
-                        crate::error::PksError::Internal(format!(
-                            "CreateTable 反序列化 EntityDef 失败: {e}"
+                        crate::error::PksError::Internal(pks_common::i18n::msg(
+                            "CreateTable: failed to deserialize EntityDef: {0}",
+                            &[&e.to_string()],
                         ))
                     })?;
                 self.storage.create_table(&entity)?;

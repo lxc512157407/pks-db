@@ -52,7 +52,11 @@ impl ReplicationCoordinator {
         // P0-3: 时钟降级拒绝写入
         if self.hlc.health() == crate::distributed::hlc::ClockHealth::Degraded {
             return Err(crate::error::PksError::Internal(
-                "时钟漂移超限（CLOCK_SKEW_EXCEEDED），拒绝写入".into(),
+                pks_common::i18n::msg(
+                    "clock drift exceeded (CLOCK_SKEW_EXCEEDED), refusing write",
+                    &[],
+                )
+                .into(),
             ));
         }
 

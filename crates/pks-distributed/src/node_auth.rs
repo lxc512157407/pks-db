@@ -138,7 +138,11 @@ impl NodeAuthenticator {
     pub fn sign_message(&self, body: Vec<u8>, now_secs: u64) -> PksResult<SignedNodeMessage> {
         let key = self.config.local_user_key.as_ref().ok_or_else(|| {
             crate::error::PksError::InvalidOperation(
-                "本节点未配置 SM9 用户私钥，无法对出站消息签名".into(),
+                pks_common::i18n::msg(
+                    "SM9 user private key not configured on this node; cannot sign outbound messages",
+                    &[],
+                )
+                .into(),
             )
         })?;
         SignedNodeMessage::sign(self.config.local_identity.clone(), body, key, now_secs)
@@ -162,10 +166,12 @@ impl NodeAuthenticator {
             }
         }
 
-        Err(crate::error::PksError::PermissionDenied(format!(
-            "未知节点身份: {:?}（不在 peer_identities 允许列表中）",
-            msg.from
-        )))
+        Err(crate::error::PksError::PermissionDenied(
+            pks_common::i18n::msg(
+                "unknown node identity: {0} (not in the peer_identities allowlist)",
+                &[&format!("{:?}", msg.from)],
+            ),
+        ))
     }
 
     /// 🟠-3 辅助：是否允许未签名对端直连（滚动升级兼容）。

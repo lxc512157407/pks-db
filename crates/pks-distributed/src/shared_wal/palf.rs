@@ -130,7 +130,8 @@ impl SharedWal for PalfWal {
     fn append(&self, entries: &[WalEntry], ack_level: AckLevel) -> PksResult<Vec<u64>> {
         if !self.is_leader.load(std::sync::atomic::Ordering::Acquire) {
             return Err(crate::error::PksError::Internal(
-                "PalfWal: 只有 Leader 可以追加日志".into(),
+                pks_common::i18n::msg("PalfWal: only the Leader may append log entries", &[])
+                    .into(),
             ));
         }
 

@@ -130,11 +130,13 @@ impl TwoPhaseCoordinator {
             self.in_flight
                 .write()
                 .insert(txn_id.to_string(), (Instant::now(), TwoPhaseState::Aborted));
-            return Err(PksError::TransactionError(format!(
-                "2PC 事务 {} Prepare 阶段被否决（{} 个参与者中有 {} 个投票反对或超时）",
-                txn_id,
-                votes.len(),
-                votes.values().filter(|v| **v != Vote::Ack).count(),
+            return Err(PksError::TransactionError(pks_common::i18n::msg(
+                "2PC transaction {0} vetoed at Prepare phase ({1} of {2} participants voted no or timed out)",
+                &[
+                    txn_id,
+                    &votes.values().filter(|v| **v != Vote::Ack).count().to_string(),
+                    &votes.len().to_string(),
+                ],
             )));
         }
 
@@ -155,9 +157,9 @@ impl TwoPhaseCoordinator {
     /// Phase 2: Commit — 向所有参与者发送提交决定
     pub fn commit(&self, txn_id: &str) -> PksResult<()> {
         let ops_by_shard = self.ops_cache.write().remove(txn_id).map(|(_, ops)| ops).ok_or_else(|| {
-            PksError::Internal(format!(
-                "2PC commit: 无缓存的 ops_by_shard（txn_id={}，可能未先 prepare）",
-                txn_id
+            PksError::Internal(pks_common::i18n::msg(
+                "2PC commit: no cached ops_by_shard (txn_id={0}, prepare may not have been called)",
+                &[txn_id],
             ))
         })?;
         self.commit_all(txn_id, &ops_by_shard)?;

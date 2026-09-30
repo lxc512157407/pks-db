@@ -194,9 +194,9 @@ impl TwoPhaseCoordinator {
                 .shard_router
                 .compute_shard_id(&op.table, op.key)
                 .ok_or_else(|| {
-                    PksError::Internal(format!(
-                        "2PC: 无法计算分片 (table={}, key={})",
-                        op.table, op.key
+                    PksError::Internal(pks_common::i18n::msg(
+                        "2PC: cannot compute shard (table={0}, key={1})",
+                        &[&op.table, &op.key.to_string()],
                     ))
                 })?;
             map.entry(shard).or_default().push(op.clone());

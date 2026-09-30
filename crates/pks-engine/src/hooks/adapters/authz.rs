@@ -63,15 +63,20 @@ impl PksHook for AuthzHook {
                     return GateAction::Continue;
                 }
                 return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
-                    "leader_dml 权限钩子：未认证请求被拒绝（fail-closed）".into(),
+                    pks_common::i18n::msg(
+                        "leader_dml authz hook: unauthenticated request denied (fail-closed)",
+                        &[],
+                    ),
                 )));
             }
         };
         let Some(op) = map_wal_op_to_dsqp(&ctx.op_type) else {
-            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                "leader_dml 权限钩子：未知操作类型 {:?}",
-                ctx.op_type
-            ))));
+            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                pks_common::i18n::msg(
+                    "leader_dml authz hook: unknown operation type {0}",
+                    &[&format!("{:?}", ctx.op_type)],
+                ),
+            )));
         };
         let authz_ctx = AuthorizationContext {
             operation: op,
@@ -80,10 +85,12 @@ impl PksHook for AuthzHook {
         };
         match self.authorizer.authorize(principal, &authz_ctx) {
             Ok(decision) if decision.is_allow() => GateAction::Continue,
-            Ok(_) => GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                "权限拒绝：{} 无权对 {} 执行 {:?}",
-                principal.id, ctx.table, ctx.op_type
-            )))),
+            Ok(_) => GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                pks_common::i18n::msg(
+                    "permission denied: {0} is not authorized to perform {2} on {1}",
+                    &[&principal.id, &ctx.table, &format!("{:?}", ctx.op_type)],
+                ),
+            ))),
             Err(e) => GateAction::ShortCircuit(Err(e)),
         }
     }
@@ -101,10 +108,17 @@ impl PksHook for AuthzHook {
         let first = &entries[0];
         for e in entries.iter().skip(1) {
             if e.table != first.table || e.op_type != first.op_type {
-                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                    "批量闸门拒绝：异构批量 ({:?}/{}) 与 ({:?}/{})，请上层拆批",
-                    first.op_type, first.table, e.op_type, e.table
-                ))));
+                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                    pks_common::i18n::msg(
+                        "batch gate rejected: heterogeneous batch ({0}/{1}) vs ({2}/{3}); split the batch upstream",
+                        &[
+                            &format!("{:?}", first.op_type),
+                            &first.table,
+                            &format!("{:?}", e.op_type),
+                            &e.table,
+                        ],
+                    ),
+                )));
             }
         }
         // principal 走 task-local（与 HookCtx::request 同源）
@@ -114,14 +128,19 @@ impl PksHook for AuthzHook {
         }
         let Some(principal) = crate::auth::principal_context::current() else {
             return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
-                "leader_dml 权限钩子：批量未认证请求被拒绝（fail-closed）".into(),
+                pks_common::i18n::msg(
+                    "leader_dml authz hook: batch unauthenticated request denied (fail-closed)",
+                    &[],
+                ),
             )));
         };
         let Some(op) = map_wal_op_to_dsqp(&first.op_type) else {
-            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                "leader_dml 权限钩子：批量未知操作类型 {:?}",
-                first.op_type
-            ))));
+            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                pks_common::i18n::msg(
+                    "leader_dml authz hook: batch unknown operation type {0}",
+                    &[&format!("{:?}", first.op_type)],
+                ),
+            )));
         };
         let authz_ctx = AuthorizationContext {
             operation: op,
@@ -130,13 +149,17 @@ impl PksHook for AuthzHook {
         };
         match self.authorizer.authorize(&principal, &authz_ctx) {
             Ok(decision) if decision.is_allow() => GateAction::Continue,
-            Ok(_) => GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                "权限拒绝：{} 无权对 {} 执行批量 {:?}（{} 行）",
-                principal.id,
-                first.table,
-                first.op_type,
-                entries.len()
-            )))),
+            Ok(_) => GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                pks_common::i18n::msg(
+                    "permission denied: {0} is not authorized to perform batch {2} on {1} ({3} rows)",
+                    &[
+                        &principal.id,
+                        &first.table,
+                        &format!("{:?}", first.op_type),
+                        &entries.len().to_string(),
+                    ],
+                ),
+            ))),
             Err(e) => GateAction::ShortCircuit(Err(e)),
         }
     }

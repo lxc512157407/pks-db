@@ -50,7 +50,10 @@ impl PksDb {
     pub fn cluster_backup(&self, path: &str) -> PksResult<()> {
         let runtime = self.distributed.as_ref().ok_or_else(|| {
             crate::error::PksError::Internal(
-                "cluster_backup 需要 distributed feature 且已初始化分布式运行时".into(),
+                pks_common::i18n::msg(
+                    "cluster_backup requires the distributed feature and an initialized distributed runtime",
+                    &[],
+                ),
             )
         })?;
         runtime.cluster_backup(std::path::Path::new(path))
@@ -61,7 +64,10 @@ impl PksDb {
     pub fn cluster_restore(&self, path: &str) -> PksResult<()> {
         let runtime = self.distributed.as_ref().ok_or_else(|| {
             crate::error::PksError::Internal(
-                "cluster_restore 需要 distributed feature 且已初始化分布式运行时".into(),
+                pks_common::i18n::msg(
+                    "cluster_restore requires the distributed feature and an initialized distributed runtime",
+                    &[],
+                ),
             )
         })?;
         runtime.cluster_restore(std::path::Path::new(path))

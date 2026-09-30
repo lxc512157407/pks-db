@@ -113,14 +113,16 @@ impl ClusterConfigSection {
             // 🟠-2：节点地址解析失败不再 continue 静默跳过，直接返回 Err。
             // 集群拓扑是安全关键配置——少一个节点可能导致 replication_factor
             // 无法达到多数派，集群静默降级为不可用。fail-loud 优于 fail-open。
-            let addr: SocketAddr = n.rpc_addr.parse().map_err(|e| {
-                PksError::ConfigError(format!(
-                    "[cluster] 节点 {} (id={}) 地址 '{}' 解析失败: {}。\
-                     请检查 [cluster.nodes] 配置，格式应为 host:port",
-                    nodes.len() + 1,
-                    n.id,
-                    n.rpc_addr,
-                    e
+            let addr: SocketAddr = n.rpc_addr.parse().map_err(|e: std::net::AddrParseError| {
+                PksError::ConfigError(pks_common::i18n::msg(
+                    "[cluster] node {0} (id={1}) address '{2}' parse failed: {3}. \
+                     Check the [cluster.nodes] config; format must be host:port",
+                    &[
+                        &(nodes.len() + 1).to_string(),
+                        &n.id.to_string(),
+                        &n.rpc_addr,
+                        &e.to_string(),
+                    ],
                 ))
             })?;
             nodes.push(NodeAddr {

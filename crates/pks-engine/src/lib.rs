@@ -137,6 +137,7 @@ mod engine_config;
 mod config_holder;
 mod table_handles;
 pub mod alter;
+pub mod sequence;
 pub mod learner;
 pub use learner::{NoopUnifiedLearner, TableStatsSnapshot, UnifiedLearner};
 /// plan45 S4a：全局内存仲裁记账骨架（零降级，只可观测；S4b/c 分期接降级）。
@@ -167,6 +168,16 @@ pub struct PksDb {
     ///
     /// 共享给所有衍生 DsqpExecutor（async/backup/restore），替代全局 ENTITY_GRAPH。
     pub entity_graph: Arc<dashmap::DashMap<String, EntityDef>>,
+    /// 视图注册表（实例级，2026-09-29 补齐 CREATE VIEW 持久化）。
+    ///
+    /// 键 = 视图名，值 = 完整 `CREATE VIEW ... AS SELECT ...` 文本。
+    /// 此前 CREATE VIEW 仅 DataFusion 会话内存级（重启即失，`entity_graph` 不知情）。
+    /// 现存入本表并落 `views.json`，PksSessionContext 建会话时重注册进 DF catalog，
+    /// 使其跨重启可见可查。与 entity_graph 同属 schema 元数据，受 schema_lock 保护。
+    pub views: Arc<dashmap::DashMap<String, String>>,
+    /// SEQUENCE 注册表（#9 可编程性分期子项）：序列名 → 定义。
+    /// 与 views 同属 schema 元数据，落 `sequences.json`，受 schema_lock 保护。
+    pub sequences: Arc<dashmap::DashMap<String, crate::sequence::SequenceDef>>,
     /// 关系图实例（实例级隔离，Plan 4 P4.R1：替代全局 RELATION_GRAPH）
     ///
     /// 与 entity_graph 同源，由 PksDb 持有共享 Arc，所有衍生 executor 注入同一份引用。

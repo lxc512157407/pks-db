@@ -30,7 +30,7 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
     // 0.5. 检查原始URL是否有前导或尾部空白（防止 trim 后绕过）
     if url != trimmed_url {
         return Err(PksError::ValidationError(
-            "URL 包含前导或尾部空白字符".into(),
+            pks_common::i18n::msg("URL has leading or trailing whitespace", &[]),
         ));
     }
 
@@ -38,7 +38,7 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
     let url_lower = trimmed_url.to_lowercase();
     if !url_lower.starts_with("http://") && !url_lower.starts_with("https://") {
         return Err(PksError::ValidationError(
-            "仅支持 http:// 和 https:// 协议".into(),
+            pks_common::i18n::msg("only http:// and https:// protocols are supported", &[]),
         ));
     }
 
@@ -64,10 +64,9 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
     // `127.0.0.1 .evil.com`（空格分隔）、`host\r\n.evil.com`（CRLF 注入）等
     // 在 URL 层就是非法 host；放行后 http 客户端的宽容解析可能指向内网。
     if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(PksError::ValidationError(format!(
-            "host 含空白或控制字符: {:?}",
-            host
-        )));
+        return Err(PksError::ValidationError(
+            pks_common::i18n::msg("host contains whitespace or control characters: {0:?}", &[&format!("{:?}", host)])
+        ));
     }
 
     // 2.7. 空 host（`http://:`、`http:///path`）拒绝。
@@ -80,10 +79,9 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
 
     // 3. host 层检查：拦截内网域名、私有段 IP、云元数据服务
     if is_unsafe_host(host) {
-        return Err(PksError::ValidationError(format!(
-            "URL 指向受限内网地址: {}",
-            host
-        )));
+        return Err(PksError::ValidationError(
+            pks_common::i18n::msg("URL points to restricted intranet address: {0}", &[host]),
+        ));
     }
 
     // 4. IPv6 特殊处理：优先用标准库 parse（覆盖 8 段完整、:: 压缩、前导零、
@@ -94,10 +92,9 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         if let Ok(ip) = bracketless.parse::<std::net::Ipv6Addr>() {
             let ip = std::net::IpAddr::V6(ip);
             if crate::net_guard_core::is_ip_unsafe(ip) {
-                return Err(PksError::ValidationError(format!(
-                    "IPv6 地址指向受限内网: {}",
-                    host
-                )));
+                return Err(PksError::ValidationError(
+                    pks_common::i18n::msg("IPv6 address points to restricted intranet: {0}", &[bracketless]),
+                ));
             }
             // 公网 IPv6：parse 成功且黑名单未命中 → 放行（下面的文本层
             // 辅助检查针对的是 parse 不认的畸形形式）
@@ -108,10 +105,9 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         // 拒绝——标准库 parser 覆盖全部合法 IPv6 书写，parse 失败的 host 交给
         // HTTP 客户端只会产生解析层差分（http 客户端宽容解析可能指向内网）。
         // 旧的文本层 normalize_ipv6/is_unsafe_ipv6 回退已被此规则取代。
-        return Err(PksError::ValidationError(format!(
-            "IPv6 地址格式非法（无法解析）: {}",
-            host
-        )));
+        return Err(PksError::ValidationError(
+            pks_common::i18n::msg("IPv6 address malformed (unparseable): {0}", &[host]),
+        ));
     }
 
     Ok(())
@@ -147,10 +143,9 @@ pub fn resolve_and_validate(url: &str) -> PksResult<Vec<std::net::SocketAddr>> {
     // 3. 如果 host 本身就是 IP 地址，直接检查
     if let Ok(ip) = host.parse::<IpAddr>() {
         if is_ip_unsafe(ip) {
-            return Err(PksError::ValidationError(format!(
-                "IP 地址指向受限内网: {}",
-                host
-            )));
+            return Err(PksError::ValidationError(
+                pks_common::i18n::msg("IP address points to restricted intranet: {0}", &[&ip.to_string()]),
+            ));
         }
         // 🟡-4 修复（API 一致性）：文档约定返回解析结果供调用方 IP pinning，
         // 原先对直接 IP 输入返回空 Vec，调用方拿不到可连接地址。补回该地址。
@@ -164,18 +159,19 @@ pub fn resolve_and_validate(url: &str) -> PksResult<Vec<std::net::SocketAddr>> {
         for addr in addrs {
             resolved = true;
             if is_ip_unsafe(addr.ip()) {
-                return Err(PksError::ValidationError(format!(
-                    "DNS 解析返回受限内网地址: {} -> {}",
-                    host,
-                    addr.ip()
-                )));
+                return Err(PksError::ValidationError(
+                    pks_common::i18n::msg(
+                        "DNS resolution returned restricted intranet address: {0} -> {1}",
+                        &[host, &addr.ip().to_string()],
+                    ),
+                ));
             }
             safe_addrs.push(addr);
         }
     }
 
     if !resolved {
-        return Err(PksError::ValidationError(format!("DNS resolution failed: {}", host)));
+        return Err(PksError::ValidationError(pks_common::i18n::msg("DNS resolution failed: {0}", &[host])));
     }
 
     Ok(safe_addrs)
@@ -264,10 +260,9 @@ pub fn validate_db_host(host: &str) -> PksResult<()> {
 
     // 1. 文本层检查：拦截内网域名、私有段 IP、云元数据、link-local
     if is_unsafe_host(host) {
-        return Err(PksError::ValidationError(format!(
-            "数据库主机指向受限内网地址: {}",
-            host
-        )));
+        return Err(PksError::ValidationError(
+            pks_common::i18n::msg("database host points to restricted intranet address: {0}", &[host])
+        ));
     }
 
     // 2. IPv6 特殊处理（规范化 + IPv4 映射地址检查）
@@ -286,10 +281,9 @@ pub fn validate_db_host(host: &str) -> PksResult<()> {
         let addr_part = trimmed.split('%').next().unwrap_or(trimmed);
         if let Ok(ip) = addr_part.parse::<IpAddr>() {
             if is_ip_unsafe(ip) {
-                return Err(PksError::ValidationError(format!(
-                    "数据库主机 IPv6 指向受限内网: {}",
-                    host
-                )));
+                return Err(PksError::ValidationError(
+                    pks_common::i18n::msg("database host IPv6 points to restricted intranet: {0}", &[addr_part]),
+                ));
             }
             return Ok(());
         }
@@ -297,10 +291,9 @@ pub fn validate_db_host(host: &str) -> PksResult<()> {
         // 形态拒绝（fail-closed）——原实现在这里静默 return Ok 是放行漏洞。
         let normalized = normalize_ipv6(host);
         if is_unsafe_ipv6(&normalized) || is_ipv4_mapped_unsafe(host) {
-            return Err(PksError::ValidationError(format!(
-                "数据库主机 IPv6 指向受限内网: {}",
-                host
-            )));
+            return Err(PksError::ValidationError(
+                pks_common::i18n::msg("database host IPv6 points to restricted intranet: {0}", &[host]),
+            ));
         }
         // 括号剥过/zone 剥过仍无法判定为合法 IPv6 的串按未知主机处理：
         // 走 DNS 解析兜底（与域名同路径），解析失败 = 拒绝。
@@ -314,28 +307,27 @@ pub fn validate_db_host(host: &str) -> PksResult<()> {
                 .flatten()
             {
                 if is_ip_unsafe(addr.ip()) {
-                    return Err(PksError::ValidationError(format!(
-                        "数据库主机 IPv6 解析返回受限内网地址: {} -> {}",
-                        host,
-                        addr.ip()
-                    )));
+                    return Err(PksError::ValidationError(
+                        pks_common::i18n::msg(
+                            "database host IPv6 resolution returned restricted intranet address: {0} -> {1}",
+                            &[host, &addr.ip().to_string()],
+                        ),
+                    ));
                 }
             }
             return Ok(());
         }
-        return Err(PksError::ValidationError(format!(
-            "数据库主机 IPv6 格式无法解析: {}",
-            host
-        )));
+        return Err(PksError::ValidationError(
+            pks_common::i18n::msg("database host IPv6 malformed: {0}", &[host]),
+        ));
     }
 
     // 3. 若 host 本身就是 IP 地址，直接判定
     if let Ok(ip) = host.parse::<IpAddr>() {
         if is_ip_unsafe(ip) {
-            return Err(PksError::ValidationError(format!(
-                "数据库 IP 指向受限内网: {}",
-                host
-            )));
+            return Err(PksError::ValidationError(
+                pks_common::i18n::msg("database IP points to restricted intranet: {0}", &[&ip.to_string()]),
+            ));
         }
         return Ok(());
     }
@@ -346,20 +338,20 @@ pub fn validate_db_host(host: &str) -> PksResult<()> {
         for addr in addrs {
             resolved = true;
             if is_ip_unsafe(addr.ip()) {
-                return Err(PksError::ValidationError(format!(
-                    "数据库主机 DNS 解析返回受限内网地址: {} -> {}",
-                    host,
-                    addr.ip()
-                )));
+                return Err(PksError::ValidationError(
+                    pks_common::i18n::msg(
+                        "database host DNS resolution returned restricted intranet address: {0} -> {1}",
+                        &[host, &addr.ip().to_string()],
+                    ),
+                ));
             }
         }
     }
 
     if !resolved {
-        return Err(PksError::ValidationError(format!(
-            "数据库主机 DNS 解析失败: {}",
-            host
-        )));
+        return Err(PksError::ValidationError(
+            pks_common::i18n::msg("database host DNS resolution failed: {0}", &[host])
+        ));
     }
 
     Ok(())

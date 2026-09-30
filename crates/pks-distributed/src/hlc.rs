@@ -246,7 +246,7 @@ impl HlcClock {
         if data.len() < 16 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "HLC 状态文件损坏（不足 16 字节）",
+                pks_common::i18n::msg("HLC state file corrupt (less than 16 bytes)", &[]),
             ));
         }
         let persisted_physical = u64::from_le_bytes([

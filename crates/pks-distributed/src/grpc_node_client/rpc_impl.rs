@@ -98,9 +98,12 @@ impl NodeRpcClient for GrpcNodeClient {
         let resp_json: serde_json::Value = serde_json::from_str(&resp)
             .map_err(|e| PksError::Internal(format!("JSON parsing failed: {}", e)))?;
         if let Some(err) = resp_json.get("error") {
-            return Err(PksError::Internal(format!(
-                "远程 DSQP 拒绝: {} (full: {err})",
-                err["message"].as_str().unwrap_or("unknown")
+            return Err(PksError::Internal(pks_common::i18n::msg(
+                "remote DSQP rejected: {0} (full: {1})",
+                &[
+                    err["message"].as_str().unwrap_or("unknown"),
+                    &err.to_string(),
+                ],
             )));
         }
 
@@ -163,9 +166,12 @@ impl NodeRpcClient for GrpcNodeClient {
         let resp_json: serde_json::Value = serde_json::from_str(&resp)
             .map_err(|e| PksError::Internal(format!("JSON parsing failed: {}", e)))?;
         if let Some(err) = resp_json.get("error") {
-            return Err(PksError::Internal(format!(
-                "远程 DSQP 拒绝: {} (full: {err})",
-                err["message"].as_str().unwrap_or("unknown")
+            return Err(PksError::Internal(pks_common::i18n::msg(
+                "remote DSQP rejected: {0} (full: {1})",
+                &[
+                    err["message"].as_str().unwrap_or("unknown"),
+                    &err.to_string(),
+                ],
             )));
         }
 

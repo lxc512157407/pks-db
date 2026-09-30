@@ -34,7 +34,10 @@ impl PksHook for RlsHook {
             Some(p) => p,
             None => {
                 return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
-                    "rls 钩子：未认证请求被拒绝".into(),
+                    pks_common::i18n::msg(
+                        "rls hook: unauthenticated request denied",
+                        &[],
+                    ),
                 )));
             }
         };
@@ -43,10 +46,12 @@ impl PksHook for RlsHook {
             return GateAction::Continue;
         }
         if let RlsPolicy::DenyAll = self.policy.as_ref() {
-            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                "RLS 拒绝：{} 对 {} 全表拒绝",
-                principal.id, ctx.table
-            ))));
+            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                pks_common::i18n::msg(
+                    "RLS denied: {0} denied on entire table {1}",
+                    &[&principal.id, &ctx.table],
+                ),
+            )));
         }
         // 2. 行级策略：单行求值
         let owner = self.resolver.lookup(&ctx.table, ctx.key);
@@ -78,10 +83,17 @@ impl PksHook for RlsHook {
         // 异构批量防御：与 AuthzHook::before_gate_many 同样的拆批语义
         for e in entries.iter().skip(1) {
             if e.table != first.table || e.op_type != first.op_type {
-                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                    "RLS 批量拒绝：异构批量 ({:?}/{}) 与 ({:?}/{})",
-                    first.op_type, first.table, e.op_type, e.table
-                ))));
+                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                    pks_common::i18n::msg(
+                        "RLS batch rejected: heterogeneous batch ({0}/{1}) vs ({2}/{3})",
+                        &[
+                            &format!("{:?}", first.op_type),
+                            &first.table,
+                            &format!("{:?}", e.op_type),
+                            &e.table,
+                        ],
+                    ),
+                )));
             }
         }
         // ★ 关键顺序：策略短路**在**取 principal 之前
@@ -91,18 +103,22 @@ impl PksHook for RlsHook {
         match self.policy.as_ref() {
             RlsPolicy::AllowAll => return GateAction::Continue,
             RlsPolicy::DenyAll => {
-                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                    "RLS 拒绝：批量全表拒绝（{} 行, table={}）",
-                    entries.len(),
-                    first.table
-                ))));
+                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                    pks_common::i18n::msg(
+                        "RLS denied: batch denied on entire table ({0} rows, table={1})",
+                        &[&entries.len().to_string(), &first.table],
+                    ),
+                )));
             }
             RlsPolicy::RowPredicate(_) => {} // fallthrough：需 principal
         }
         // principal 走 task-local（与 AuthzHook 同源）
         let Some(principal) = crate::auth::principal_context::current() else {
             return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
-                "rls 钩子：批量未认证请求被拒绝".into(),
+                pks_common::i18n::msg(
+                    "rls hook: batch unauthenticated request denied",
+                    &[],
+                ),
             )));
         };
         // 2. 批量 owner 解析（一次 IO 调用，而非 N 次）
@@ -119,15 +135,19 @@ impl PksHook for RlsHook {
             match policy.eval_row(&principal, owner_ref) {
                 RlsDecision::Allow => continue,
                 RlsDecision::Deny(reason) => {
-                    return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
-                        "RLS 批量拒绝：{} (table={}, key={}, 第 {}/{} 行): {}",
-                        principal.id,
-                        first.table,
-                        entry.key,
-                        i + 1,
-                        entries.len(),
-                        reason
-                    ))));
+                    return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                        pks_common::i18n::msg(
+                            "RLS batch rejected: {0} (table={1}, key={2}, row {3}/{4}): {5}",
+                            &[
+                                &principal.id,
+                                &first.table,
+                                &entry.key.to_string(),
+                                &(i + 1).to_string(),
+                                &entries.len().to_string(),
+                                &reason,
+                            ],
+                        ),
+                    )));
                 }
             }
         }

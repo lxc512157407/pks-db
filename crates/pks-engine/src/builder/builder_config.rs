@@ -97,7 +97,10 @@ impl PksDbBuilder {
                 #[cfg(not(feature = "object-store"))]
                 {
                     return Err(PksError::ConfigError(
-                        "[storage].cold_tier = \"object_store\" 需启用 object-store feature".into(),
+                        pks_common::i18n::msg(
+                            "[storage].cold_tier = \"object_store\" requires the object-store feature",
+                            &[],
+                        ),
                     ));
                 }
             }

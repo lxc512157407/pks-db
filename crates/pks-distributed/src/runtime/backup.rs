@@ -28,10 +28,9 @@ fn validate_manifest_shards(mf: &BackupManifest, path: &std::path::Path) -> PksR
     for entry in &mf.shards {
         let file = path.join(format!("shard_{}.snap", entry.shard_id));
         if !file.exists() {
-            return Err(crate::error::PksError::Internal(format!(
-                "D8 cluster_restore: manifest 声明 shard {} 但文件缺失: {}",
-                entry.shard_id,
-                file.display()
+            return Err(crate::error::PksError::Internal(pks_common::i18n::msg(
+                "D8 cluster_restore: manifest declares shard {0} but the file is missing: {1}",
+                &[&entry.shard_id.to_string(), &file.display().to_string()],
             )));
         }
     }
@@ -155,8 +154,9 @@ impl DistributedRuntime {
             // 单 group：恢复 shard_0
             let file = path.join("shard_0.snap");
             let json = std::fs::read(&file).map_err(|e| {
-                crate::error::PksError::Internal(format!(
-                    "D8 cluster_restore: shard_0 快照文件缺失: {e}"
+                crate::error::PksError::Internal(pks_common::i18n::msg(
+                    "D8 cluster_restore: shard_0 snapshot file missing: {0}",
+                    &[&e.to_string()],
                 ))
             })?;
             let snap: crate::distributed::state_machine::Snapshot = serde_json::from_slice(&json)?;
@@ -178,10 +178,9 @@ impl DistributedRuntime {
             let file = path.join(format!("shard_{}.snap", sid.0));
             if !file.exists() {
                 // 有 manifest 的已在上一步校验；无 manifest 的此处也报错而非跳过。
-                return Err(crate::error::PksError::Internal(format!(
-                    "D8 cluster_restore: shard {} 快照文件缺失: {}",
-                    sid.0,
-                    file.display()
+                return Err(crate::error::PksError::Internal(pks_common::i18n::msg(
+                    "D8 cluster_restore: shard {0} snapshot file missing: {1}",
+                    &[&sid.0.to_string(), &file.display().to_string()],
                 )));
             }
             let json = std::fs::read(&file)?;

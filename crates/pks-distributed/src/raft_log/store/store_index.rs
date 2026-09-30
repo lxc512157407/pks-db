@@ -95,8 +95,9 @@ impl RaftLogStore {
                     if entry_len > MAX_ENTRY_LEN {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
-                            format!(
-                                "raft_log entry_len 超过 256MB 上限（{entry_len} bytes），日志文件疑似损坏"
+                            pks_common::i18n::msg(
+                                "raft_log entry_len exceeds 256MB cap ({0} bytes); log file appears corrupt",
+                                &[&entry_len.to_string()],
                             ),
                         ));
                     }
@@ -105,7 +106,10 @@ impl RaftLogStore {
                     file.read_exact(&mut wal_data)?;
 
                     let (wal_entry, wal_consumed) = Self::decode_wal_entry(&wal_data).ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidData, "WalEntry 反序列化失败")
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            pks_common::i18n::msg("WalEntry deserialization failed", &[]),
+                        )
                     })?;
 
                     // membership 反序列化（向后兼容：旧条目没有额外字节）

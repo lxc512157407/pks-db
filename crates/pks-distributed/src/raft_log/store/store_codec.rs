@@ -13,9 +13,9 @@ impl RaftLogStore {
         if wal_buf.len() > MAX_ENTRY_LEN {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!(
-                    "raft_log entry 超过 256MB 上限（{} bytes），拒绝写入",
-                    wal_buf.len()
+                pks_common::i18n::msg(
+                    "raft_log entry exceeds 256MB cap ({0} bytes), refusing to write",
+                    &[&wal_buf.len().to_string()],
                 ),
             ));
         }

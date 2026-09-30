@@ -96,10 +96,12 @@ impl IndexPlugin for RTreeIndexPlugin {
                 RTreeIndex::build_from_rects(rects, row_ids, self.config.clone())
             }
             other => {
-                return Err(pks_common::PksError::ValidationError(format!(
-                    "R-Tree 仅支持 Point/Rect 列，实际为 {:?}",
-                    other.column_type()
-                )));
+                return Err(pks_common::PksError::ValidationError(
+                    pks_common::i18n::msg(
+                        "R-Tree supports only Point/Rect columns, got {0:?}",
+                        &[&format!("{:?}", other.column_type())],
+                    ),
+                ));
             }
         };
         Ok(Box::new(tree))
@@ -107,7 +109,7 @@ impl IndexPlugin for RTreeIndexPlugin {
 
     fn search(&self, index: &dyn Any, query: &IndexQuery<'_>) -> PksResult<Vec<IndexHit>> {
         let tree = index.downcast_ref::<RTreeIndex>().ok_or_else(|| {
-            pks_common::PksError::StorageError("索引类型不匹配，期望 RTreeIndex".into())
+            pks_common::PksError::StorageError(pks_common::i18n::msg("index type mismatch, expected RTreeIndex", &[]).into())
         })?;
 
         // 按查询类型分派
@@ -156,14 +158,14 @@ impl IndexPlugin for RTreeIndexPlugin {
             }
         } else {
             Err(pks_common::PksError::StorageError(
-                "R-Tree 查询需要 query_mbr 或 query_point".into(),
+                pks_common::i18n::msg("R-Tree query requires query_mbr or query_point", &[]).into(),
             ))
         }
     }
 
     fn persist(&self, index: &dyn Any, path: &std::path::Path) -> PksResult<()> {
         let tree = index.downcast_ref::<RTreeIndex>().ok_or_else(|| {
-            pks_common::PksError::StorageError("索引类型不匹配，期望 RTreeIndex".into())
+            pks_common::PksError::StorageError(pks_common::i18n::msg("index type mismatch, expected RTreeIndex", &[]).into())
         })?;
         tree.save_to_path(path).map_err(pks_common::PksError::StorageError)
     }

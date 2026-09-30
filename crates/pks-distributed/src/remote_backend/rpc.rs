@@ -80,7 +80,11 @@ pub trait NodeRpcClient: Send + Sync {
     ) -> PksResult<Vec<u8>> {
         let _ = (target, table, block_idx, handle);
         Err(PksError::ConfigError(
-            "remote_fetch_block 未配置：当前 RPC 客户端不支持存算分离冷块读取".into(),
+            pks_common::i18n::msg(
+                "remote_fetch_block not configured: this RPC client does not support storage-compute split cold block reads",
+                &[],
+            )
+            .into(),
         ))
     }
 
@@ -97,7 +101,11 @@ pub trait NodeRpcClient: Send + Sync {
     ) -> PksResult<Vec<u8>> {
         let _ = (target, table, block_idx, warm_bytes);
         Err(PksError::ConfigError(
-            "remote_store_block 未配置：当前 RPC 客户端不支持存算分离冷块写入".into(),
+            pks_common::i18n::msg(
+                "remote_store_block not configured: this RPC client does not support storage-compute split cold block writes",
+                &[],
+            )
+            .into(),
         ))
     }
 }
@@ -167,7 +175,11 @@ impl NodeRpcClient for PassthroughRpc {
         _field_names: &[String],
     ) -> PksResult<()> {
         Err(PksError::Internal(
-            "PassthroughRpc: 单节点模式不应调用 remote_insert".into(),
+            pks_common::i18n::msg(
+                "PassthroughRpc: single-node mode must not call remote_insert",
+                &[],
+            )
+            .into(),
         ))
     }
 
@@ -180,7 +192,11 @@ impl NodeRpcClient for PassthroughRpc {
         _field_names: &[String],
     ) -> PksResult<()> {
         Err(PksError::Internal(
-            "PassthroughRpc: 单节点模式不应调用 remote_update".into(),
+            pks_common::i18n::msg(
+                "PassthroughRpc: single-node mode must not call remote_update",
+                &[],
+            )
+            .into(),
         ))
     }
 
@@ -201,7 +217,11 @@ impl NodeRpcClient for PassthroughRpc {
         // 🟠-17.25 修复：与其他 remote_* 方法一致返回 Err——不应在单节点模式下静默成功。
         // 原实现返回 Ok(()) → 调用方认为已删但实际未删。
         Err(crate::error::PksError::Internal(
-            "不应在单节点模式下调用 remote_delete".into(),
+            pks_common::i18n::msg(
+                "remote_delete must not be called in single-node mode",
+                &[],
+            )
+            .into(),
         ))
     }
 
@@ -212,19 +232,31 @@ impl NodeRpcClient for PassthroughRpc {
         _ops: &[(String, i64, Vec<u8>)],
     ) -> PksResult<bool> {
         Err(PksError::Internal(
-            "PassthroughRpc: 单节点模式不应调用 remote_prepare".into(),
+            pks_common::i18n::msg(
+                "PassthroughRpc: single-node mode must not call remote_prepare",
+                &[],
+            )
+            .into(),
         ))
     }
 
     fn remote_commit(&self, _target: NodeId, _txn_id: &str) -> PksResult<()> {
         Err(PksError::Internal(
-            "PassthroughRpc: 单节点模式不应调用 remote_commit".into(),
+            pks_common::i18n::msg(
+                "PassthroughRpc: single-node mode must not call remote_commit",
+                &[],
+            )
+            .into(),
         ))
     }
 
     fn remote_rollback(&self, _target: NodeId, _txn_id: &str) -> PksResult<()> {
         Err(PksError::Internal(
-            "PassthroughRpc: 单节点模式不应调用 remote_rollback".into(),
+            pks_common::i18n::msg(
+                "PassthroughRpc: single-node mode must not call remote_rollback",
+                &[],
+            )
+            .into(),
         ))
     }
 }

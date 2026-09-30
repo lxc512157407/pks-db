@@ -129,9 +129,9 @@ impl RaftStateMachine for PksDbStateMachine {
         // 实际表名/行数读取有截断守卫会提前退出，这里补齐顶层对称校验省 CPU。
         const MAX_SNAPSHOT_TABLES: u32 = 1_000_000;
         if table_count > MAX_SNAPSHOT_TABLES {
-            return Err(crate::error::PksError::CapacityExceeded(format!(
-                "快照声明 {} 个表，超过上限 {}（拒绝 CPU 耗尽）",
-                table_count, MAX_SNAPSHOT_TABLES
+            return Err(crate::error::PksError::CapacityExceeded(pks_common::i18n::msg(
+                "snapshot declares {0} tables, exceeding cap {1} (rejecting CPU exhaustion)",
+                &[&table_count.to_string(), &MAX_SNAPSHOT_TABLES.to_string()],
             )));
         }
         // Bug 2 修复：收集快照中的表名，用于后续重初始化 generation。
@@ -142,7 +142,7 @@ impl RaftStateMachine for PksDbStateMachine {
             let name_len = read_u32(data, &mut pos)? as usize;
             if pos + name_len > data.len() {
                 return Err(crate::error::PksError::Internal(
-                    "快照数据截断: 表名".into(),
+                    pks_common::i18n::msg("snapshot data truncated: table name", &[]).into(),
                 ));
             }
             let table = std::str::from_utf8(&data[pos..pos + name_len])
@@ -157,9 +157,13 @@ impl RaftStateMachine for PksDbStateMachine {
             // table_count 已有 100 万上限，此处对 row_count 加 1 亿/表上限。
             const MAX_SNAPSHOT_ROWS_PER_TABLE: u32 = 100_000_000;
             if row_count > MAX_SNAPSHOT_ROWS_PER_TABLE {
-                return Err(crate::error::PksError::CapacityExceeded(format!(
-                    "快照声明表 {} 有 {} 行，超过上限 {}（拒绝 CPU 耗尽）",
-                    table, row_count, MAX_SNAPSHOT_ROWS_PER_TABLE
+                return Err(crate::error::PksError::CapacityExceeded(pks_common::i18n::msg(
+                    "snapshot declares table {0} with {1} rows, exceeding cap {2} (rejecting CPU exhaustion)",
+                    &[
+                        &table,
+                        &row_count.to_string(),
+                        &MAX_SNAPSHOT_ROWS_PER_TABLE.to_string(),
+                    ],
                 )));
             }
             for _ in 0..row_count {
@@ -167,7 +171,7 @@ impl RaftStateMachine for PksDbStateMachine {
                 let val_len = read_u32(data, &mut pos)? as usize;
                 if pos + val_len > data.len() {
                     return Err(crate::error::PksError::Internal(
-                        "快照数据截断: 行数据".into(),
+                        pks_common::i18n::msg("snapshot data truncated: row data", &[]).into(),
                     ));
                 }
                 let val = data[pos..pos + val_len].to_vec();

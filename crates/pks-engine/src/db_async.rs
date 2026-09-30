@@ -21,10 +21,9 @@ impl PksDb {
         })
         .await
             .unwrap_or_else(|e| {
-                Err(crate::error::PksError::DatabaseError(format!(
-                    "异步执行失败: {}",
-                    e
-                )))
+                Err(crate::error::PksError::DatabaseError(
+                    pks_common::i18n::msg("async execution failed: {0}", &[&e.to_string()]),
+                ))
             })
     }
 
@@ -166,10 +165,9 @@ impl PksDb {
         })
         .await
         .unwrap_or_else(|e| {
-            Err(crate::error::PksError::DatabaseError(format!(
-                "异步事务执行失败: {}",
-                e
-            )))
+            Err(crate::error::PksError::DatabaseError(
+                pks_common::i18n::msg("async transaction execution failed: {0}", &[&e.to_string()]),
+            ))
         })
     }
 }
