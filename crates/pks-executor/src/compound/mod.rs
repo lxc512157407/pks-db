@@ -49,12 +49,52 @@ impl DsqpExecutor {
         }
 
         // 2. 收集所有涉及的表
+        // 🔴 SLT 全量实锤（2026-10-04，3.4 万条 no-association-path 失败族根因）：
+        // filters 的非 `$` 键有**两种协议语义**——多表查询时是表名（`{"users":{"id":1}}`），
+        // 单表查询时是**列名**（翻译层 OR/BETWEEN 展开产物 `{"col3":{"$gte":3}}`，
+        // translator_filters/entry.rs）。此前无条件把键收进 all_tables，单表列名被
+        // 误判成 join 表 → validate_join_paths 报 "no association path from tab0 to col3"
+        // → 单表查询全灭。判定标准对齐 detect_join_tables（utils.rs:110）：**键必须是
+        // 已注册实体**才算表名；fields 键同守卫（fields 的键是"表→投影列"映射，但
+        // 客户端也可能传裸列清单，非实体键一律按本表处理，不进 JOIN 判定）。
+        //
+        // 连带修复（同根因第二面）：非实体的列名键此前留在 `table_filters["<列名>"]`
+        // 无效槽里——single_table 路径只取 `table_filters[req.table]` 作主表过滤，
+        // 顶层列过滤被**静默丢弃**（实测 `id>=2` + $or 只返回 $or 匹配行）。列名键
+        // 语义上就是主表列过滤，归并进主表槽。
+        let mut table_filters = table_filters;
+        let mut main_stf = table_filters.remove(&req.table).unwrap_or_default();
+        let mut retabled: HashMap<String, HashMap<String, Value>> = HashMap::new();
+        for (t, f) in table_filters.drain() {
+            if self.get_entity(&t).is_some() && t != req.table {
+                retabled.insert(t, f);
+            } else {
+                // 列名键：`table_filters[<列名>] = {谓词}`——以列名为键、谓词整体
+                // 重组为值，并入主表过滤（保持 `{列名 → 谓词对象}` 形态，与
+                // `table_filters[req.table]` 的值结构一致）。
+                let pred: serde_json::Map<String, Value> = f
+                    .into_iter()
+                    .map(|(k, v)| (k, v))
+                    .collect();
+                main_stf.insert(
+                    t,
+                    Value::Object(pred),
+                );
+            }
+        }
+        retabled.insert(req.table.clone(), main_stf);
+        let table_filters = retabled;
+
         let mut all_tables: HashSet<String> = std::iter::once(req.table.clone()).collect();
         for t in table_filters.keys() {
-            all_tables.insert(t.clone());
+            if t != &req.table && self.get_entity(t).is_some() {
+                all_tables.insert(t.clone());
+            }
         }
         for t in req.fields.keys() {
-            all_tables.insert(t.clone());
+            if t != &req.table && self.get_entity(t).is_some() {
+                all_tables.insert(t.clone());
+            }
         }
 
         // 3. 检测是否需要 JOIN
@@ -197,6 +237,36 @@ mod compound_route_tests {
             let resp = e.execute(&compound_req(filters)).expect("not query");
             assert!(resp.error.is_none());
             assert_eq!(resp.total, Some(1), "非 fruit → tool 单行");
+        })
+    }
+
+    /// SLT 全量 2026-10-04 回归锚点（3.4 万条 no-association-path 失败族根因）：
+    /// 单表 OR 查询的顶层过滤键是**列名**（翻译层 OR/BETWEEN 展开产物，
+    /// `{"col3":{"$gte":3}}` 形态，与 SLT `WHERE col3>=3 AND (col4 IS NULL OR ...)`
+    /// 同构）——键不是实体，不得判进 JOIN。修复前：列名被收进 all_tables →
+    /// "no association path from items to cat" 报错全灭；修复后走单表复合路径。
+    #[test]
+    fn single_table_column_keys_not_misjudged_as_join() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let filters = HashMap::from([
+                // 顶层单列过滤：键 "id" 是列名（恰好也不是实体名）
+                ("id".to_string(), json!({"$gte": 2})),
+                // OR 复合：分支内键也是列名
+                ("$or".to_string(), json!([
+                    {"cat": "fruit"},
+                    {"id": 99}
+                ])),
+            ]);
+            let resp = e.execute(&compound_req(filters)).expect("single-table compound query");
+            assert!(
+                resp.error.is_none(),
+                "列名键不得被判成 join 表: {:?}",
+                resp.error
+            );
+            // UNION 语义（single_table.rs 注释）：stf 基础集 {2,3}（id>=2）
+            // ∪ $or 匹配 {1}（fruit）= {1,2,3}
+            assert_eq!(resp.total, Some(3), "id>=2 ∪ (fruit ∪ id=99) → {{1,2,3}}");
         })
     }
 }
