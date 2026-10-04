@@ -2474,3 +2474,36 @@ async fn df_compat_regen_double_minus_not_comment() {
     let msg = r.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(!msg.contains("EOF"), "双负号被当注释: {msg}");
 }
+
+// ===== SQL AND×OR 组合语义修复锚点（2026-10-04，SLT 最大 mismatch 族）=====
+// `A AND (B OR C)` 此前直译为 DSQP `{A, $or:[B,C]}`，而执行层 $or 是并集
+// 契约（B9/B23）→ 返回 `A ∪ (B∨C)` 而非 SQL 的 `A ∩ (B∨C)`（SLT 实锤：
+// 期望 0 行返回全表 10 行）。修复 = 翻译层该形态 fail-closed 回退 DataFusion。
+// 红态：停用拦截（AND_OR_OFF=1）→ 断言全红（值错）。
+#[tokio::test]
+async fn sql_and_or_combo_falls_back_to_datafusion() {
+    use crate::auth::{Principal, scope_principal};
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE andor_t (pk INT, col0 INT, col1 INT, col4 INT)").await.expect("create");
+    // SLT 原句骨架：col4 IS NULL AND (...col4 > 36 OR ...)——NULL 三值逻辑下
+    // `NULL AND x` = 非真 → 0 行；并集误译会返回全表。
+    exec(&router, "INSERT INTO andor_t (pk, col0, col1, col4) VALUES (0, 10, 20, NULL), (1, 11, 21, NULL), (2, 12, 22, 5)").await.expect("insert");
+
+    let rows = scope_principal(Some(Principal::super_admin("t")), router.execute_rows(
+        "SELECT pk FROM andor_t WHERE (col1 < 56.16) AND (col4 IS NULL AND (col4 > 36.50 OR col0 > 45) OR col0 > 74 OR (col0 > 43))"
+    )).await.expect("query must succeed (DF fallback)");
+    // DF 正确求值：行0/1 的 col1<56 ✓ 且 col4 IS NULL ∧(col4>36=NULL→nontrue ∨ col0>45=no)…整体非真；col0>74/43 均 no → 0 行
+    assert_eq!(rows.len(), 0, "AND×OR must intersect, not union: got {rows:?}");
+
+    // 对照：纯 OR（无顶层 AND 平铺键）直译路径不受影响，仍正确
+    let rows = scope_principal(Some(Principal::super_admin("t")), router.execute_rows(
+        "SELECT pk FROM andor_t WHERE col0 = 10 OR col0 = 11"
+    )).await.expect("pure or");
+    assert_eq!(rows.len(), 2, "pure OR keeps DSQP translation: {rows:?}");
+
+    // 对照：AND × NOT（$not 排除语义正确）仍直译不受影响
+    let rows = scope_principal(Some(Principal::super_admin("t")), router.execute_rows(
+        "SELECT pk FROM andor_t WHERE col1 < 56 AND NOT (col0 = 10)"
+    )).await.expect("and not");
+    assert_eq!(rows.len(), 2, "AND×NOT keeps DSQP translation: {rows:?}");
+}

@@ -25,9 +25,12 @@ pub fn extract_filters_from_expr(
             &[&MAX_EXPR_DEPTH.to_string()],
         ));
     }
-    let mut filters = HashMap::new();
-    translate_expr_to_filters(expr, &mut filters)?;
-    Ok(filters)
+    let frag = translate_expr_to_fragment(expr)?;
+    let map = match frag {
+        serde_json::Value::Object(m) => m.into_iter().collect(),
+        _ => HashMap::new(),
+    };
+    Ok(map)
 }
 
 /// 计算表达式递归深度
@@ -42,41 +45,266 @@ pub(crate) fn expr_depth(expr: &Expr) -> usize {
     }
 }
 
-/// 递归转译表达式为 filters
+/// 递归转译 WHERE 表达式为 filter 片段（JSON 对象）。
+///
+/// 与旧版 `translate_expr_to_filters`（`&mut HashMap` 平铺合并）不同，本函数返回一棵
+/// filter 片段，使跨字段的逻辑组合（`OR` / `NOT` / `NOT BETWEEN` / `NOT SIMILAR TO`）
+/// 能原生表达为顶层逻辑键 `$or` / `$not`（filter_rows / eval_filter_op_logical 已支持）。
+/// 平铺（单字段）片段与旧版逐字段 HashMap 等价，下游 `extract_filters_from_*` 会再转回
+/// `HashMap<String, Value>`，调用方（translate_select / translate_dml）零改动。
+pub fn translate_expr_to_fragment(
+    expr: &Expr,
+) -> Result<serde_json::Value, String> {
+    match expr {
+        // 逻辑 AND：先合并左右两个片段（同字段算子按 AND 合并）。
+        Expr::BinaryOp {
+            op: sqlparser::ast::BinaryOperator::And,
+            left,
+            right,
+        } => {
+            let l = translate_expr_to_fragment(left)?;
+            let r = translate_expr_to_fragment(right)?;
+            // 🔴 SQL AND × OR 组合禁直译（SLT 全量实锤，2026-10-04）：
+            // 合并产物若为「平铺字段键 + 顶层 $or 并存」（`A AND (B OR C)`），
+            // DSQP 执行面（compound 层）对 $or 的既定语义是**并集**
+            // （B9/B23 契约：父级过滤 ∪ or 匹配，or_union/join_e2e_cov
+            // 测试锚定）——而 SQL AND 是**交集**。直译即值错（SLT
+            // `col1<56 AND (... OR ...)` 返回全表 10 行 vs 期望 0 行实锤）。
+            // fail-closed 拒绝，交 DataFusion 执行（正确性优先；DSQP 直连
+            // 协议契约不动）。注意只拦 `$or`——`$not/$nor` 在执行层是
+            // 排除语义（`A AND NOT B` = 基础集减 B，正确），放行直译。
+            let has_flat_field_key = |v: &serde_json::Value| {
+                v.as_object()
+                    .is_some_and(|m| m.keys().any(|k| !k.starts_with('$')))
+            };
+            let has_or_key = |v: &serde_json::Value| {
+                v.as_object().is_some_and(|m| m.contains_key("$or"))
+            };
+            if (has_flat_field_key(&l) && has_or_key(&r))
+                || (has_flat_field_key(&r) && has_or_key(&l))
+            {
+                return Err(pks_common::i18n::msg(
+                    "AND combined with OR at top level cannot be translated to DSQP compound filters (DSQP $or is union-semantics by contract); falling back to DataFusion",
+                    &[],
+                ));
+            }
+            merge_fragments(l, r)
+        }
+
+        // 逻辑 OR：生成顶层 `$or` 片段（分支间为 OR，分支内多字段为 AND）。
+        Expr::BinaryOp {
+            op: sqlparser::ast::BinaryOperator::Or,
+            left,
+            right,
+        } => {
+            let l = translate_expr_to_fragment(left)?;
+            let r = translate_expr_to_fragment(right)?;
+            Ok(json!({ "$or": [l, r] }))
+        }
+
+        // 表达式级 `NOT (expr)`：生成顶层 `$not` 片段。
+        Expr::UnaryOp {
+            op: sqlparser::ast::UnaryOperator::Not,
+            expr,
+        } => {
+            let inner = translate_expr_to_fragment(expr)?;
+            Ok(json!({ "$not": inner }))
+        }
+
+        // `col [NOT] BETWEEN lo AND hi`：
+        //   正向 → 单字段 `{"col": {"$gte": lo, "$lte": hi}}`（解析层 $gte+$lte 合成 Between）。
+        //   负向 → `{"$or": [{"col":{"$lt":lo}}, {"col":{"$gt":hi}}]}`（顶层逻辑键）。
+        // 左操作数须为列引用；lo/hi 须为常量（NULL/非常量 → 交 DataFusion）。
+        Expr::Between {
+            expr,
+            negated,
+            low,
+            high,
+        } => {
+            let field = extract_column_name(expr);
+            if field.is_empty() {
+                return Err(pks_common::i18n::msg(
+                    "WHERE left-hand side of BETWEEN is not a column reference, falling back to DataFusion",
+                    &[],
+                ));
+            }
+            let lo = match extract_expr_value(low)? {
+                Some(v) => v,
+                None => {
+                    return Err(pks_common::i18n::msg(
+                        "BETWEEN lower bound is not a constant value, falling back to DataFusion",
+                        &[],
+                    ))
+                }
+            };
+            let hi = match extract_expr_value(high)? {
+                Some(v) => v,
+                None => {
+                    return Err(pks_common::i18n::msg(
+                        "BETWEEN upper bound is not a constant value, falling back to DataFusion",
+                        &[],
+                    ))
+                }
+            };
+            if *negated {
+                Ok(json!({
+                    "$or": [
+                        obj_with(field.clone(), json!({"$lt": lo})),
+                        obj_with(field.clone(), json!({"$gt": hi}))
+                    ]
+                }))
+            } else {
+                Ok(obj_with(field, json!({"$gte": lo, "$lte": hi})))
+            }
+        }
+
+        // `col [NOT] SIMILAR TO 'pat'`：DSQP `$regex`（SIMILAR TO 为整串锚定匹配，
+        // 故把 SQL 通配 `%`→`.*`、`_`→`.` 并包 `^...$`）。含 ESCAPE 子句或非常量
+        // pattern → 交 DataFusion。
+        Expr::SimilarTo {
+            negated,
+            expr,
+            pattern,
+            escape_char,
+            ..
+        } => {
+            if escape_char.is_some() {
+                return Err(pks_common::i18n::msg(
+                    "SIMILAR TO with ESCAPE clause is not supported in DSQP filter translation, falling back to DataFusion",
+                    &[],
+                ));
+            }
+            let field = extract_column_name(expr);
+            if field.is_empty() {
+                return Err(pks_common::i18n::msg(
+                    "WHERE left-hand side of SIMILAR TO is not a column reference, falling back to DataFusion",
+                    &[],
+                ));
+            }
+            let pat = match extract_expr_value(pattern)? {
+                Some(serde_json::Value::String(s)) => s,
+                _ => {
+                    return Err(pks_common::i18n::msg(
+                        "SIMILAR TO pattern must be a constant string literal, falling back to DataFusion",
+                        &[],
+                    ))
+                }
+            };
+            let regex = similar_to_to_regex(&pat);
+            if *negated {
+                Ok(json!({ "$not": obj_with(field, json!({"$regex": regex})) }))
+            } else {
+                Ok(obj_with(field, json!({"$regex": regex})))
+            }
+        }
+
+        Expr::Nested(e) => translate_expr_to_fragment(e),
+
+        // 其它：先尝试空间转译（写临时 map），否则走单字段片段翻译器。
+        _ => {
+            let mut tmp: HashMap<String, serde_json::Value> = HashMap::new();
+            if crate::spatial_functions::try_translate_spatial_expr(expr, &mut tmp)? {
+                return Ok(serde_json::Value::Object(tmp.into_iter().collect()));
+            }
+            translate_plain_expr(expr)
+        }
+    }
+}
+
+/// 保持旧公开 API（返回平铺 HashMap），内部委托新的片段翻译器。
 pub fn translate_expr_to_filters(
     expr: &Expr,
     filters: &mut HashMap<String, serde_json::Value>,
 ) -> Result<(), String> {
-    match expr {
-        // 逻辑运算 AND：必须先于通用 BinaryOp 层匹配，否则会被下面的比较臂吞掉。
-        Expr::BinaryOp {
-            op: BinaryOperator::And,
-            left,
-            right,
-        } => {
-            translate_expr_to_filters(left, filters)?;
-            translate_expr_to_filters(right, filters)?;
-        }
-
-        // v5.0: PostGIS 空间表达式（ST_* 函数 && <@ 操作符）优先识别
-        _ => {
-            // 先尝试空间转译，成功则跳过后续分支
-            let handled = crate::spatial_functions::try_translate_spatial_expr(expr, filters)?;
-            if handled {
-                return Ok(());
-            }
-            // 非空间表达式，走原有逻辑
-            translate_plain_expr(expr, filters)?;
+    let frag = translate_expr_to_fragment(expr)?;
+    if let serde_json::Value::Object(m) = frag {
+        for (k, v) in m {
+            filters.insert(k, v);
         }
     }
     Ok(())
 }
 
-/// 处理普通（非空间）二元比较表达式。
+/// 合并两个 AND 片段（均为 filter 对象）。同字段且均为算子对象时，合并其算子键
+/// （如 `{"$gte":0}` + `{"$lte":9}` → `{"$gte":0,"$lte":9}`）；其余冲突（含重复算子键、
+/// 顶层逻辑键碰撞）交 DataFusion。
+fn merge_fragments(
+    a: serde_json::Value,
+    b: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let mut base = match a {
+        serde_json::Value::Object(m) => m,
+        _ => {
+            return Ok(b);
+        }
+    };
+    if let serde_json::Value::Object(bm) = b {
+        for (k, v) in bm {
+            match base.get(&k) {
+                None => {
+                    base.insert(k, v);
+                }
+                Some(av) => match (av, &v) {
+                    (serde_json::Value::Object(ao), serde_json::Value::Object(vo)) => {
+                        let mut merged = ao.clone();
+                        for (kk, vv) in vo {
+                            if merged.contains_key(kk) {
+                                return Err(pks_common::i18n::msg(
+                                    "field {0} repeats operator {1} in AND, semantics depend on evaluation order, falling back to DataFusion",
+                                    &[&k, kk],
+                                ));
+                            }
+                            merged.insert(kk.clone(), vv.clone());
+                        }
+                        base.insert(k, serde_json::Value::Object(merged));
+                    }
+                    _ => {
+                        return Err(pks_common::i18n::msg(
+                            "conflicting filter on field {0}, falling back to DataFusion",
+                            &[&k],
+                        ));
+                    }
+                },
+            }
+        }
+    }
+    Ok(serde_json::Value::Object(base))
+}
+
+/// 构造单字段 filter 片段 `{"field": val}`（避免 `json!` 动态键 `=>` 语法兼容性问题）。
+fn obj_with(field: String, val: serde_json::Value) -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    m.insert(field, val);
+    serde_json::Value::Object(m)
+}
+
+/// SQL `SIMILAR TO` 模式 → POSIX 正则近似：整串锚定（`^...$`），`%`→`.*`、`_`→`.`，
+/// 其余正则元字符转义。解析层 `$regex` 会在编译期校验，非法模式安全降级为 Eq(Null)。
+fn similar_to_to_regex(pat: &str) -> String {
+    let mut body = String::with_capacity(pat.len() * 2);
+    for c in pat.chars() {
+        match c {
+            '%' => body.push_str(".*"),
+            '_' => body.push('.'),
+            c @ ('(' | ')' | '[' | ']' | '{' | '}' | '^' | '$' | '.' | '*' | '+' | '?' | '|' | '\\') => {
+                body.push('\\');
+                body.push(c);
+            }
+            c => body.push(c),
+        }
+    }
+    format!("^{}$", body)
+}
+
+/// 处理普通（非空间、单字段）表达式，返回 filter 片段（JSON 对象）。
+///
+/// 与旧版不同：不再直接写入 `&mut HashMap`，而是构建局部 map 后整体返回，便于
+/// `translate_expr_to_fragment` 统一组合（AND/OR/NOT）。各比较臂仍借 `merge_filter`
+/// 复用「裸值 $eq / 对象算子 / 同字段范围合并」的既有限制与校验。
 pub(crate) fn translate_plain_expr(
     expr: &Expr,
-    filters: &mut HashMap<String, serde_json::Value>,
-) -> Result<(), String> {
+) -> Result<serde_json::Value, String> {
+    let mut filters: HashMap<String, serde_json::Value> = HashMap::new();
     match expr {
         // 二元比较：age > 18
         Expr::BinaryOp { left, op, right } => {
@@ -91,17 +319,12 @@ pub(crate) fn translate_plain_expr(
             }
             let (op_str, value) = extract_binary_op_filter(op, right)?;
             // 等值用裸值、范围/集合算子用对象；同字段多条件合并见 merge_filter。
-            merge_filter(&field, &op_str, value, filters)?;
+            merge_filter(&field, &op_str, value, &mut filters)?;
         }
 
         // `col IN (v1, v2, …)`：转译为 DSQP `{"$in": [v1, v2, …]}` 集合过滤，
         // 可命中二级索引下推（sql_index::probe 的 $in 候选键并集展开）。
-        // `col NOT IN (…)`：转译为 DSQP `{"$nin": […]}`——DSQP 协议解析层（object_ops.rs）
-        // 已把 `$nin` 解析为 `FilterOp::Nin`（行匹配 `!values.contains(val)`），且校验层
-        // （dispatch_validate）已放行 `$nin`，故可真实现（非语法吞掉）。单键索引下推
-        // 由 sql_index::probe 支持（$nin = 全键集 − $in 命中集）。
-        // - 左侧须为列引用；任一元素非常量（NULL/子查询/函数）或含 MySQL 二进制族字面量
-        //   → 交 DataFusion（与 WHERE 等值同口径，避免二进制串相等语义路径回归）。
+        // `col NOT IN (…)`：转译为 DSQP `{"$nin": […]}`.
         Expr::InList {
             expr,
             list,
@@ -133,20 +356,20 @@ pub(crate) fn translate_plain_expr(
                     }
                 }
             }
-            // NOT IN → $nin；IN → $in。merge_filter 按算子产出对象过滤，
-            // 同字段范围∩$in/$nin 的合并约束与 $gt/$lte 同口径。
             let op = if *negated { "$nin" } else { "$in" };
-            merge_filter(&field, op, json!(values), filters)?;
+            merge_filter(&field, op, json!(values), &mut filters)?;
         }
 
         Expr::Nested(e) => {
-            translate_expr_to_filters(e, filters)?;
+            let inner = translate_expr_to_fragment(e)?;
+            if let serde_json::Value::Object(m) = inner {
+                for (k, v) in m {
+                    filters.insert(k, v);
+                }
+            }
         }
 
-        // `col IS NULL` → DSQP `{"$is_null": true}`。行级求值器（filter_rows /
-        // eval_filter_op）已原生支持 FilterOp::IsNull；DSQP 解析层 parse_filter 与
-        // 校验层 dispatch_validate 均已放行 $is_null，故可真实现（不再回退 DataFusion）。
-        // 左侧须为列引用，否则交 DataFusion（与等值/IN 同口径）。
+        // `col IS NULL` → DSQP `{"$is_null": true}`。
         Expr::IsNull(expr) => {
             let field = extract_column_name(expr);
             if field.is_empty() {
@@ -155,12 +378,11 @@ pub(crate) fn translate_plain_expr(
                     &[],
                 ));
             }
-            merge_filter(&field, "$is_null", json!(true), filters)?;
+            merge_filter(&field, "$is_null", json!(true), &mut filters)?;
         }
 
-        // `col IS NOT NULL` → DSQP `{"$is_null": false}`（行级求值为 !v.is_null()）。
-        // 注意：不能用 $exists:true（其语义恒为「匹配所有行」，会错误包含 NULL 行），
-        // 必须用 $is_null:false 才得到「非空」语义。
+        // `col IS NOT NULL` → DSQP `{"$is_null": false}`（必须用 $is_null:false，
+        // 不能用 $exists:true——后者恒匹配所有行，会错误包含 NULL 行）。
         Expr::IsNotNull(expr) => {
             let field = extract_column_name(expr);
             if field.is_empty() {
@@ -169,15 +391,11 @@ pub(crate) fn translate_plain_expr(
                     &[],
                 ));
             }
-            merge_filter(&field, "$is_null", json!(false), filters)?;
+            merge_filter(&field, "$is_null", json!(false), &mut filters)?;
         }
 
         // `col LIKE 'pat'` / `col NOT LIKE 'pat'` → DSQP `{"$like": "pat"}` /
-        // `{"$not_like": "pat"}`。行级求值用 wildcard_match（% 任意序列 / _ 单字符，
-        // 与 SQL LIKE 通配语义一致）；DSQP 解析层与校验层已放行 $like/$not_like。
-        // pattern 须为常量字符串字面量（extract_expr_value 取字符串），含 ESCAPE 子句或
-        // 非常量（列引用/函数）则交 DataFusion——DSQP $like 不消费 ESCAPE 转义，强行
-        // 翻译会让 `LIKE 'a!%' ESCAPE '!'` 误把 % 当通配，故安全回退。
+        // `{"$not_like": "pat"}`。含 ESCAPE 子句或非常量 pattern 则交 DataFusion。
         Expr::Like {
             negated,
             expr,
@@ -208,21 +426,56 @@ pub(crate) fn translate_plain_expr(
                 }
             };
             let op = if *negated { "$not_like" } else { "$like" };
-            merge_filter(&field, op, json!(pat), filters)?;
+            merge_filter(&field, op, json!(pat), &mut filters)?;
         }
 
-        // 不支持的 WHERE 表达式（其它函数 / 子查询 / ILike / SimilarTo 等）：返回 Err，
+        // `col ILIKE 'pat'` / `col NOT ILIKE 'pat'` → DSQP 大小写无关 `{"$ilike": "pat"}` /
+        // `{"$not_ilike": "pat"}`（SQL ILike 不区分大小写；引擎 `$like` 区分，故专用算子）。
+        // 含 ESCAPE 子句或非常量 pattern 则交 DataFusion。
+        Expr::ILike {
+            negated,
+            expr,
+            pattern,
+            escape_char,
+            ..
+        } => {
+            let field = extract_column_name(expr);
+            if field.is_empty() {
+                return Err(pks_common::i18n::msg(
+                    "WHERE left-hand side of ILIKE is not a column reference, falling back to DataFusion",
+                    &[],
+                ));
+            }
+            if escape_char.is_some() {
+                return Err(pks_common::i18n::msg(
+                    "ILIKE with ESCAPE clause is not supported in DSQP filter translation, falling back to DataFusion",
+                    &[],
+                ));
+            }
+            let pat = match extract_expr_value(pattern)? {
+                Some(serde_json::Value::String(s)) => s,
+                _ => {
+                    return Err(pks_common::i18n::msg(
+                        "ILIKE pattern must be a constant string literal, falling back to DataFusion",
+                        &[],
+                    ))
+                }
+            };
+            let op = if *negated { "$not_ilike" } else { "$ilike" };
+            merge_filter(&field, op, json!(pat), &mut filters)?;
+        }
+
+        // 不支持的 WHERE 表达式（其它函数 / 子查询等）：返回 Err，
         // 让上层 translate 失败 → router 兜底到 DataFusion。
-        // （IS NULL / IS NOT NULL / LIKE / NOT LIKE 现已直译；此前是 `_ => {}` 静默丢弃，
-        //  导致这些过滤被忽略、错误返回全表。）
+        // （Between / SimilarTo / Or / Not / Nested / ILike 已由上方各臂处理。）
         _ => {
             return Err(pks_common::i18n::msg(
-                "unsupported WHERE expression (functions, subqueries, ILike, SimilarTo, etc.), falling back to DataFusion",
+                "unsupported WHERE expression (functions, subqueries, ILike, etc.), falling back to DataFusion",
                 &[],
             ));
         }
     }
-    Ok(())
+    Ok(serde_json::Value::Object(filters.into_iter().collect()))
 }
 
 /// 将单字段条件合并进 `filters`（处理裸值 `$eq` 与对象算子的并存约束）。
