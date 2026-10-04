@@ -1,0 +1,185 @@
+//! G-17 pgwire v2：事务语义测试（route_and_execute 层，不起 socket）。
+//!
+//! 覆盖（plan60 §10.4 G-17 ①验收对齐）：
+//! - BEGIN; INSERT; ROLLBACK → 数据不变（写缓冲挂 txn_workspace，回滚真撤写）
+//! - BEGIN; INSERT; COMMIT → 数据可见（工作集落盘）
+//! - SAVEPOINT / ROLLBACK TO → 嵌套回滚到保存点
+//! - 事务外 SAVEPOINT → 25P01 拒绝
+//! - 自动提交路径回归守护：不 BEGIN 直接写立即生效
+//! - ROLLBACK TO 标签语义：Execution（连接保持事务态），非 TransactionEnd
+//!
+//! 数据可见性经 `PksSqlRouter::execute_rows` 断言（pub API，DSQP/DataFusion
+//! 双路统一 JSON 行）；协议层标签断言用 matches!（Response 变体 + Tag 文本）。
+
+#![cfg(test)]
+
+use super::*;
+use std::sync::Arc;
+
+type TestHandles = (Arc<PksSessionContext>, Arc<PksDb>, Arc<PksSqlRouter>);
+
+fn new_handles() -> TestHandles {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let ctx = Arc::new(PksSessionContext::new(&db));
+    let router = Arc::new(PksSqlRouter::with_context(Arc::clone(&db), Arc::clone(&ctx)));
+    (ctx, db, router)
+}
+
+/// 以 super_admin 跑 pgwire 分型路由（与 wire 层同入口，含事务命令拦截）。
+async fn exec(
+    (ctx, db, router): &TestHandles,
+    sql: &str,
+) -> PgWireResult<Vec<Response>> {
+    route_and_execute(ctx, db, router, sql, 10_000).await
+}
+
+/// 读取当前行数（execute_rows 走 router 公共面；super_admin 作用域防匿名门）。
+async fn row_count(router: &Arc<PksSqlRouter>, sql: &str) -> usize {
+    crate::auth::principal_context::scope_with_auth(
+        Some(Principal::super_admin("pgwire-test")),
+        None,
+        router.execute_rows(sql),
+    )
+    .await
+    .expect("execute_rows")
+    .len()
+}
+
+/// 断言 Response 变体携带的 CommandComplete 标签（经框架同款 From<Tag> 转换，
+/// with_rows 产物带行数后缀，如 "INSERT 1"）。
+fn expect_tag(resps: Vec<Response>, want: &str) {
+    let resp = resps.into_iter().next().expect("single response");
+    let tag = match resp {
+        Response::Execution(t) => t,
+        Response::TransactionStart(t) => t,
+        Response::TransactionEnd(t) => t,
+        other => panic!("expected Execution/Txn response, got {other:?}"),
+    };
+    let cc: pgwire::messages::response::CommandComplete = tag.into();
+    assert_eq!(cc.tag, want, "CommandComplete tag mismatch");
+}
+
+// ── 验收①：BEGIN; INSERT; ROLLBACK → 数据不变 ──
+
+#[tokio::test]
+async fn g17_begin_insert_rollback_data_absent() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t (id INT, v INT)").await.expect("create");
+
+    expect_tag(exec(&h, "BEGIN").await.expect("begin"), "BEGIN");
+    assert!(h.2.active_txn().is_some(), "router 应持有活跃事务 id");
+
+    let ins = exec(&h, "INSERT INTO t VALUES (1, 10)").await.expect("insert");
+    // 事务内写仍回 INSERT 标签（rows_affected 来自 DsqpResponse）
+    expect_tag(ins, "INSERT 1");
+
+    expect_tag(exec(&h, "ROLLBACK").await.expect("rollback"), "ROLLBACK");
+    assert!(h.2.active_txn().is_none(), "回滚后活跃事务应清空");
+    assert_eq!(row_count(&h.2, "SELECT * FROM t").await, 0, "ROLLBACK 必须真撤写");
+}
+
+// ── 验收②：BEGIN; INSERT; COMMIT → 数据可见 ──
+
+#[tokio::test]
+async fn g17_begin_insert_commit_data_present() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t (id INT, v INT)").await.expect("create");
+
+    expect_tag(exec(&h, "BEGIN").await.expect("begin"), "BEGIN");
+    exec(&h, "INSERT INTO t VALUES (1, 10)").await.expect("insert");
+    expect_tag(exec(&h, "COMMIT").await.expect("commit"), "COMMIT");
+    assert!(h.2.active_txn().is_none(), "提交后活跃事务应清空");
+    assert_eq!(row_count(&h.2, "SELECT * FROM t").await, 1, "COMMIT 后数据可见");
+}
+
+// ── 验收③：SAVEPOINT 嵌套回滚 ──
+
+#[tokio::test]
+async fn g17_savepoint_rollback_to_keeps_earlier_writes() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t (id INT, v INT)").await.expect("create");
+
+    exec(&h, "BEGIN").await.expect("begin");
+    exec(&h, "INSERT INTO t VALUES (1, 10)").await.expect("insert a");
+    expect_tag(exec(&h, "SAVEPOINT s1").await.expect("savepoint"), "SAVEPOINT");
+    exec(&h, "INSERT INTO t VALUES (2, 20)").await.expect("insert b");
+    // ROLLBACK TO 保留 a、撤销 b——连接保持事务态（Execution 标签，非终结）
+    expect_tag(
+        exec(&h, "ROLLBACK TO SAVEPOINT s1").await.expect("rollback to"),
+        "ROLLBACK",
+    );
+    assert!(h.2.active_txn().is_some(), "ROLLBACK TO 后事务仍在");
+    expect_tag(exec(&h, "COMMIT").await.expect("commit"), "COMMIT");
+    assert_eq!(
+        row_count(&h.2, "SELECT * FROM t").await,
+        1,
+        "ROLLBACK TO 只保留保存点前的写"
+    );
+}
+
+#[tokio::test]
+async fn g17_savepoint_without_txn_rejected_25p01() {
+    let h = new_handles();
+    let err = exec(&h, "SAVEPOINT orphan").await.expect_err("must reject");
+    let msg = format!("{err}");
+    assert!(msg.contains("25P01"), "事务外 SAVEPOINT 应 25P01: {msg}");
+    assert!(msg.contains("no active transaction"), "错误须指明无活跃事务: {msg}");
+}
+
+#[tokio::test]
+async fn g17_release_savepoint_within_txn() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t (id INT, v INT)").await.expect("create");
+
+    exec(&h, "BEGIN").await.expect("begin");
+    exec(&h, "SAVEPOINT s1").await.expect("savepoint");
+    expect_tag(exec(&h, "RELEASE SAVEPOINT s1").await.expect("release"), "RELEASE");
+    exec(&h, "INSERT INTO t VALUES (1, 10)").await.expect("insert");
+    exec(&h, "COMMIT").await.expect("commit");
+    assert_eq!(row_count(&h.2, "SELECT * FROM t").await, 1);
+}
+
+// ── 回归守护：自动提交路径不受事务改造影响 ──
+
+#[tokio::test]
+async fn g17_autocommit_write_still_immediate() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t (id INT, v INT)").await.expect("create");
+    // 事务外直接写 → 立即落库（不进任何工作集）
+    exec(&h, "INSERT INTO t VALUES (1, 10)").await.expect("insert");
+    assert!(h.2.active_txn().is_none(), "自动提交不应留下活跃事务");
+    assert_eq!(row_count(&h.2, "SELECT * FROM t").await, 1);
+}
+
+#[tokio::test]
+async fn g17_autocommit_rollback_without_begin_is_noop_success() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t (id INT, v INT)").await.expect("create");
+    exec(&h, "INSERT INTO t VALUES (1, 10)").await.expect("insert");
+    // 无活跃事务 ROLLBACK：PG 语义为 warning + 成功（ROLLBACK tag），不报错
+    expect_tag(exec(&h, "ROLLBACK").await.expect("rollback noop"), "ROLLBACK");
+    assert_eq!(row_count(&h.2, "SELECT * FROM t").await, 1, "数据不受无事务 ROLLBACK 影响");
+}
+
+// ── 协议面：SET 空回不受影响；事务命令在 begin/commit 前缀族全覆盖 ──
+
+#[tokio::test]
+async fn g17_start_transaction_and_end_forms() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t (id INT, v INT)").await.expect("create");
+    // START TRANSACTION 等价 BEGIN
+    expect_tag(exec(&h, "START TRANSACTION").await.expect("start txn"), "BEGIN");
+    exec(&h, "INSERT INTO t VALUES (1, 10)").await.expect("insert");
+    // END 等价 COMMIT
+    expect_tag(exec(&h, "END").await.expect("end"), "COMMIT");
+    assert_eq!(row_count(&h.2, "SELECT * FROM t").await, 1);
+}
+
+#[tokio::test]
+async fn g17_set_session_command_still_accepted() {
+    let h = new_handles();
+    expect_tag(
+        exec(&h, "SET statement_timeout = 5000").await.expect("set"),
+        "SET",
+    );
+}

@@ -1,0 +1,533 @@
+# plan60：SQL 标准覆盖缺口收编——实施文档
+
+> 日期：2026-10-01（SQL 覆盖面全面盘点后立项）  
+> 状态：**执行中**——M1 快赢 + M2 高价值 + §10.4 速修完成；M3：G-02 诚实子集完成（storage 钩子挂账）、**G-06 ✅（2026-10-02）**、**G-07 ✅（2026-10-02）**、**G-08 ✅（2026-10-02）**、**G-09 ✅（2026-10-02，多结果集挂账）**、**G-10 ✅（2026-10-02，行级恢复挂账）**、**G-12 ✅（2026-10-02，深语义挂账子计划）**、**G-13 ✅（2026-10-02，DEFERRED 诚实拒绝+挂账）**、**G-14 ✅（2026-10-02，MATCH PARTIAL 诚实拒绝）**、**G-15 ✅（2026-10-02，诚实拒绝版，会话级挂账）**、**G-16 ⏸ 评估挂账（2026-10-02）**、**G-17 ①事务 ✅（2026-10-02，②SCRAM/TLS ③per-user 评估挂账）**、**G-18 ✅（2026-10-02，声明面注册版，spatial 执行语义挂账）**  
+> 关联：plan34（workspace crate 拆分）/ plan53（事务路线，注意 §3-G02 陈旧引用勘误）/ architecture.md SQL 兼容章节 / AUDIT-SOP  
+> 基线来源：2026-10-01 会话对 `pks-sql-compat/src/lib_impl/*` 与 `pks-datafusion/src/router/*` 的逐文件代码证据盘点（非印象式评估）
+
+---
+
+## 0. 文档定位与使用方式
+
+本文档是 **SQL 标准覆盖缺口的实施清单**：每个工作项（G-xx）都给出代码证据（file:line）、技术方案、涉及文件、验收标准与难度预估。执行者按以下方式使用：
+
+1. 按 §4 里程碑顺序取工作项；
+2. 每项先读「现状证据」定位代码，再按 §5 统一实施模式操作；
+3. 完成后按 §6 回归纪律验证，翻本项状态；
+4. **不要去"修" §2 设计性边界**——那些是有意为之的架构决定，改它们 = 破坏无状态约束。
+
+---
+
+## 1. 基线：已完成并验证的能力（2026-10-01）
+
+### 1.1 两路径架构（理解一切覆盖面问题的前提）
+
+| 路径                     | 入口                                                                         | 执行引擎                      | 特征                                                                         |
+| ---------------------- | -------------------------------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------- |
+| **plugin**（pgwire/MCP） | `SqlCompatPlugin::execute`（`crates/pks-sql-compat/src/lib_impl/plugin.rs`） | **DSQP-only**             | 单语句、无状态、无跨请求会话                                                             |
+| **HTTP /sql router**   | `PksSqlRouter`（`crates/pks-datafusion/src/router/mod.rs`）                  | **DSQP + DataFusion 双路由** | 简单 SQL 走 DSQP 直译，复杂 SQL（JOIN/子查询/聚合）走 DataFusion，带执行缓存与成本感知路由（大表阈值 100k 行） |
+
+覆盖面结论：**plugin 路径是精选子集（诚实报错 + 指引 router），router 路径继承 DataFusion 的 SQL 能力（分析型 SELECT 覆盖 90%+）**。
+
+### 1.2 已验证能力清单（有测试佐证）
+
+**查询（plugin 简单 / router 全量）：**
+
+- 单表 `WHERE / LIMIT / OFFSET / ORDER BY`（含序号映射、NULLS FIRST/LAST）——plugin ✅
+- JOIN（inner/left/right/full/cross）、子查询、派生表、聚合 + GROUP BY + HAVING、窗口函数、CTE/递归 CTE、DISTINCT、UNION/INTERSECT/EXCEPT——router ✅（DataFusion）
+- 函数库：数值/字符串/日期（`date_functions`）/数学/空间/UUID/数组/decimal ✅
+
+**DML：**
+
+- INSERT VALUES / 多行 ✅
+- INSERT...SELECT：plugin 🟡（表达式投影受限，`dml_enh.rs:136`）→ router ✅
+- UPDATE 字面量/表达式赋值、`UPDATE...FROM`、`UPDATE RETURNING`、`UPDATE ORDER BY`——router ✅（`update_from_tests.rs` 等）
+- DELETE + WHERE / RETURNING ✅
+- **UPSERT 6 形态**（REPLACE INTO / INSERT OR REPLACE / INSERT OR IGNORE / ON DUPLICATE KEY UPDATE / ON CONFLICT DO NOTHING / DO UPDATE SET col=excluded.col）✅ —— 任务 #77，2026-10-01 收口
+- **MERGE 基础形态**（MATCHED UPDATE/DELETE、NOT MATCHED INSERT）✅ —— 任务 #76，2026-10-01 收口
+- **MERGE 进阶形态**（NOT MATCHED BY TARGET / BY SOURCE 差集 UPDATE/DELETE、BigQuery INSERT ROW）✅ —— plan60 G-01，2026-10-02 收口（router + plugin 双路径；MATCHED THEN INSERT 维持诚实拒绝）
+- **UPDATE/MERGE 元组赋值 `(a,b)=(...)`** ✅ —— plan60 G-04，2026-10-02 收口（router 全部三条 UPDATE 路径）
+- **plugin 多语句批处理**（分号分隔、顺序执行、失败即停、batch 聚合）✅ —— plan60 G-03，2026-10-02 收口
+- **plugin ALTER ADD/DROP CONSTRAINT** ✅ —— plan60 G-05，2026-10-02 收口
+
+**DDL 与约束：**
+
+- CREATE TABLE（列/表级约束）、CREATE INDEX（多列/表达式/UNIQUE/INCLUDE/部分索引）、CREATE VIEW（会话内 + 重注册持久化）、DROP、TRUNCATE、ALTER TABLE ADD/DROP COLUMN（router）✅
+- 内联 PK / NOT NULL / UNIQUE / CHECK / FOREIGN KEY 写路径 fail-closed 强制 ✅ —— 任务 #78，2026-10-01 收口（引擎 `insert_main.rs:154-183`：`enforce_unique_index` + `enforce_row_constraints` + `enforce_foreign_keys`）
+- FK 父侧动作（CASCADE/RESTRICT）✅（`referential.rs`）
+
+**事务与扩展（router）：**
+
+- BEGIN/COMMIT/ROLLBACK/SAVEPOINT/RELEASE 跨请求事务（`TxnSessionRegistry` + `savepoint_tests.rs`）✅
+- COPY TO/FROM（CSV/NDJSON/Excel）、外部表联邦查询（`read_csv_auto`、`foreign_table_routing_tests.rs`）✅
+- 序列 SEQUENCE/nextval（`sequence_tests.rs`）✅；GRANT/REVOKE 🟡（部分 privilege/object，`route.rs:287/318`）
+- 存储过程 CALL 🟡（仅字面参数，`procedural.rs:687`）
+
+**数据类型：** 数值/整型/浮点/DECIMAL、字符串、日期时间、布尔、空间 ✅；JSON/ARRAY/UUID router 🟡
+
+**回归基线：** `pks-sql-compat --lib` 全量 **259 passed / 0 failed**（2026-10-02，含 G-01 进阶 4 + G-03 批处理 2 + G-05 约束 1 等新增）；router `--features sql-compat --lib` **675/675**（2026-10-02，G-08 收口后；此前 3 个触发器 `@a` 族浮动红灯系 `Arc::as_ptr` 指针复用幽灵触发器，G-08 db_key 修复后未再浮出）。
+
+---
+
+## 2. 设计性边界（非缺口，禁止"修复"）
+
+这些边界是 plugin 路径**无状态、单语句**的架构约束决定的，代码里已做"诚实报错 + 指引 router"处理。后续执行者看到这些报错**不要试图在 plugin 路径实现**：
+
+| 边界                                 | 证据                  | 说明                                                               |
+| ---------------------------------- | ------------------- | ---------------------------------------------------------------- |
+| plugin 路径无事务                       | `plugin.rs:89-100`  | BEGIN/COMMIT/SAVEPOINT 需要跨请求会话状态，plugin 路径结构上无法承载；router 路径已完整支持 |
+| plugin 路径复杂 SELECT                 | `plugin.rs:136-142` | 聚合/GROUP BY/JOIN/子查询需要 DataFusion；plugin 只有 DSQP 执行层             |
+| plugin 路径 CREATE MATERIALIZED VIEW | `ddl.rs:199`        | 物化视图维护需要 router 侧 `pks-matview` 扩展                               |
+| plugin 复杂 ALTER                    | `ddl.rs:1015`       | 指引 router 路径                                                     |
+
+---
+
+## 3. 缺口工作项（按优先级）
+
+> 每项格式：优先级 / 路径 / 现状证据 / 方案 / 涉及文件 / 验收标准 / 难度。
+
+### G-01 MERGE 进阶形态 —— P0，router 为主 + plugin 差集扩展 ✅ 2026-10-02
+
+> **完成记录**：router（route.rs `handle_merge`：BY SOURCE 差集 DELETE/UPDATE、BY TARGET 等价 INSERT、INSERT ROW 过滤 `_pks_*` 系统列）+ plugin（merge.rs：循环收集命中 PK 集 → 循环后 `全目标 − 命中集` 差集逐行执行；INSERT ROW 改写为源同名列投影）。**裁定：`MATCHED THEN INSERT` 维持诚实拒绝**——非主流形态，sqlparser 解析层与 plugin 双层拦截，router 显式报错。
+
+**现状证据（两路径均拒绝）：**
+
+- `route.rs:3146`：`MERGE WHEN NOT MATCHED BY TARGET / BY SOURCE is not supported`
+- `route.rs:3032`：`MERGE WHEN MATCHED THEN INSERT is not supported`
+- `route.rs:3073`：`MERGE INSERT ROW (BigQuery form) is not supported`
+- `merge.rs:104/226/259/310`：plugin 路径对应报错
+
+**价值：** `NOT MATCHED BY SOURCE` 是 SQL Server 生态标准同步形态（源侧删除 → 目标侧对应动作），数据同步场景刚需。
+
+**方案：**
+
+1. **Router**（主战场）：现有 MERGE 是 route.rs 手写编排器（~1690-3160 行，用引擎原语编排而非 DF 原生 merge_insert——DF 47 执行期报 Unsupported，见 `route.rs:1717` 注释）。扩展编排器：
+   - `NOT MATCHED BY SOURCE THEN UPDATE/DELETE`：目标行集 − 命中集 = 未被源匹配集，对该差集执行动作；
+   - `INSERT ROW`（BigQuery）：`MergeInsertKind::Row` 等价改写为 VALUES 单行形态；
+   - `MATCHED INSERT`：非主流形态，评估后决定支持或维持诚实拒绝（需在本文档翻状态时记录裁定）。
+2. **Plugin**：`merge.rs` 的 `handle_merge` 增加差集分支（先 SELECT 全目标 PK 集，减去命中集，逐行执行 UPDATE/DELETE 动作）。`INSERT ROW` 同样改写。
+
+**涉及文件：** `pks-datafusion/src/router/route.rs`（MERGE 分支）、`pks-sql-compat/src/lib_impl/merge.rs`、测试 `router/merge_tests.rs`、`lib_impl/compat_integration_tests.rs`。
+
+**验收标准：**
+
+- `MERGE ... WHEN NOT MATCHED BY SOURCE THEN DELETE`：源中已删除的行从目标删除；
+- `... THEN UPDATE SET v='gone'`：差集行被更新；
+- BigQuery `INSERT ROW` 形态可执行；
+- 红绿验证：改动前上述 SQL 报错（已有诚实报错），改动后通过。
+
+**难度：中**（编排器骨架已存在，主要是差集计算与动作分发）。
+
+---
+
+### G-02 ALTER COLUMN TYPE（改列类型）—— P0，engine 级 🟡 诚实子集完成 2026-10-02
+
+> **完成记录（诚实子集，fail-closed）**：①翻译层全通——PksDialect 开启 `supports_alter_column_type_using`（USING 解析）、router/plugin 把 `SET DATA TYPE` 翻译到引擎新 `AlterOp::ChangeColumnType`；②引擎按 fail-closed 裁定：**同型重述 no-op 成功；真实类型变更诚实拒绝**。证据：bitcask 热区与 PAX 块均按 `PaxTable.field_types` 槽位编解码，元数据先行 + 逐行 update 重写实测产生位重解释损坏（42.0 → 4.631e18）——忠实重编码必须动 storage 层。  
+> **剩余工作项（storage 钩子）**：`alter_column_type` 需同步重编码 热区 + PAX 块 + WAL 并过 failpoint 崩溃安全验证；`using_cast` 语义（兼容性矩阵：拓宽放行 / 收窄跨族需 USING）已在翻译层就绪，钩子落地即启用。
+
+**现状证据：**
+
+- `route.rs:860-864`：`ALTER TABLE ... ALTER COLUMN ... TYPE (column type change) not supported yet (Plan53)`
+- `ddl.rs:882`：plugin 路径同样报错。
+
+**⚠️ 勘误：** 代码注释引用的 "Plan53" 是**陈旧引用**——`plan53-super-mvcc-txn-roadmap.md` 实际是事务能力路线图，不覆盖列类型变更。**本缺口由 plan60 接管**，实施时应顺手修正两处注释的引用为 Plan60。
+
+**方案（列类型变更 = PAX 块重写）：**
+
+1. 引擎级新增 `AlterOp::ChangeColumnType`（`pks-engine` alter 模块）；
+2. 重写路径：事务内 读旧块 → 值 cast → 写新块（崩溃安全：重写中途失败可回滚，复用现有事务栈）；
+3. 兼容性矩阵：widening（int→bigint、float→double）直接放行；narrowing / 跨族（int→text）要求显式 `USING <cast 表达式>`，无 USING 且不兼容时诚实报错；
+4. router（`route.rs:844-871`）与 plugin（`ddl.rs:876-890`）把 `ALTER COLUMN TYPE` 翻译到该 AlterOp。
+
+**涉及文件：** `pks-engine/src/alter*`、`pks-executor`（块重写）、`route.rs`、`ddl.rs`。
+
+**验收标准：**
+
+- `ALTER TABLE t ALTER COLUMN c TYPE BIGINT` widening 成功且数据保真；
+- `TYPE TEXT` 等 cast 成功；不兼容 cast 无 USING 报错、带 USING 成功；
+- 大表重写中途注入故障（failpoints feature）后表状态一致（旧类型完整或新类型完整，无半程态）。
+
+**难度：高**（存储层重写 + 崩溃安全）。
+
+---
+
+### G-03 plugin 多语句批处理 —— P1，plugin ✅ 2026-10-02
+
+> **完成记录**：`SqlCompatPlugin::execute` 拆 `execute_one`，分号多语句顺序执行、失败即停、聚合为 `SqlResponse.batch`（新字段）；pgwire DDL 分支只读 `success/message` 不受影响。注意：事务控制语句在批内同样按既定边界拒绝。
+
+**现状证据：** `plugin.rs:77-81`：`only single-statement queries are supported (batch statements not yet supported)`。
+
+**方案：**
+
+- pgwire simple query 协议天然是批处理形态（分号分隔多语句）；
+- 语义选择：**顺序执行 + 失败即停**（对齐 PG simple query 的非自动回滚行为；与 plugin 无状态约束不冲突——不引入跨请求状态，批内顺序即可）；
+- 每条语句独立走现有 execute 主链，响应聚合为逐条结果列表（`SqlResponse` 需扩展批形态或返回 `Vec<SqlResponse>`，注意 pgwire 层协议适配）。
+
+**涉及文件：** `plugin.rs` 主链、pgwire 层响应封装。
+
+**验收标准：** `CREATE TABLE...; INSERT...; SELECT...` 三连发全部执行、逐条返回结果；第 2 条语法错时第 1 条已生效（该语义写入文档）。
+
+**难度：低-中**（主链复用，工作量在响应聚合与协议适配）。
+
+---
+
+### G-04 UPDATE / MERGE 元组赋值 `(a,b)=(...)` —— P1，router ✅ 2026-10-02
+
+> **完成记录**：超出计划两处——除 UPDATE FROM / MERGE UPDATE（`expand_assignment` 展开为逐列投影）外，普通 UPDATE 路径（DataFusion planner 报 "Tuples are not supported"）也以 `expand_update_assignments` 在 AST 展开后内联走兜底执行（避免 async fn 递归）。长度不等/嵌套元组诚实报错。
+
+**现状证据：** `route.rs:2718`（UPDATE FROM）、`route.rs:2943`（MERGE UPDATE）：`tuple assignment ... is not supported`。
+
+**方案：** sqlparser 0.62 中该形态是赋值右侧的元组表达式，拆解为逐列赋值（`SET (a,b)=(1,2)` ≡ `SET a=1, b=2`）。注意长度不等、嵌套元组要诚实报错。
+
+**涉及文件：** `route.rs` 两处赋值解析分支。
+
+**验收标准：** 元组赋值与逐列赋值结果逐字段一致；长度不匹配报错。
+
+**难度：低**（纯翻译层，快赢项）。
+
+---
+
+### G-05 plugin 路径 ALTER TABLE ADD/DROP CONSTRAINT —— P1，plugin ✅ 2026-10-02
+
+> **完成记录**：`ddl.rs` 的 AddConstraint（Unique/Check/FK/PK）与 DropConstraint/DropForeignKey 接线在途代码中已落地，本次补齐验收测试（ADD UNIQUE 后违规插入被拒）。
+
+**现状证据：** `ddl.rs:996`：`ALTER ADD CONSTRAINT {constraint:?} not supported`（router 路径已支持，见 `router/alter_table_tests.rs`）。
+
+**方案：** plugin 的 `handle_ddl_statement` 把 ADD/DROP CONSTRAINT 接到引擎 AlterOp——**对齐 router 已有同源实现**（router 已走通，plugin 只是没接线）。
+
+**涉及文件：** `ddl.rs` ALTER 分支。
+
+**验收标准：** plugin 路径 `ALTER TABLE ADD UNIQUE/FOREIGN KEY/CHECK` 后违规写入被拒；DROP CONSTRAINT 后放行。与 router 路径行为一致。
+
+**难度：低**（照抄 router 接线，快赢项）。
+
+---
+
+### G-06 information_schema 元数据视图 —— P1，router —— **✅ 2026-10-02 收口**
+
+**现状证据：** `engine_introspect` 有自省 API，但 `information_schema.tables / columns / key_column_usage` 等标准元数据视图未完整暴露。
+
+**价值：** ORM 生态兼容（Hibernate / SQLAlchemy / Django / Superset）的探查查询全依赖 information_schema，这是"能被工具连上"的门槛。
+
+**方案：** 在 `PksSessionContext` 注册 information_schema 视图（DataFusion catalog 层），从 `EntityDef`（fields/indexes/checks/foreign_keys）投影标准列。
+
+**涉及文件：** `pks-datafusion/src/context/`、`pks-engine` 元数据访问器。
+
+**验收标准：** ORM 风格探查 SQL（如 `SELECT column_name, data_type FROM information_schema.columns WHERE table_name='t'`）返回正确元数据；约束元数据可见。
+
+**难度：中**。
+
+**收口注记（2026-10-02）：** 关闭 DF 原生 `with_information_schema(true)`（原生 provider 硬编码短路无法替换），自建 `PksInformationSchemaProvider`（`context/information_schema_ext.rs`）注册进默认 catalog：原生 7 张虚拟表 1:1 复刻（tables/columns/views/schemata 等，`columns.data_type` 由 Arrow Debug 记法改为标准 SQL 名，隐藏 `_` 前缀系统列）+ 新增 4 张约束视图（table_constraints/key_column_usage/referential_constraints/check_constraints，从 EntityDef 投影，PK 约束名用 MySQL 口径 "PRIMARY"）。10 个测试（`router/information_schema_tests.rs`），router 全量 661 无回归。
+
+
+### G-08 触发器（CREATE TRIGGER）端到端 —— P2，router+engine —— **✅ 2026-10-02 收口**
+
+**收口注记（2026-10-02）：** 盘点发现基础设施远超文档记录——`#9 触发器真执行`此前已实现（CREATE TRIGGER 登记 `TRIGGERS` 全局目录、`fire_dml_triggers_from_stmt` 挂接写路径 6 调用点、AFTER/BEFORE 语义、防递归 depth 参数），方案①③④大半已存在。本轮收口真实差距 6 项：①**db_key 幽灵触发器根因**——`Arc::as_ptr` 指针复用使跨测试残留触发器复活到新实例（既有 3 个 `@a` 族浮动红灯的统一根源），改 `PksDb.instance_id`（进程级 AtomicU64 单调递增，永不复用）；②DROP TRIGGER DDL（此前掉进泛化兜底报错）；③DROP TABLE 级联清理（幽灵触发器第二根源）；④NEW 行上下文——INSERT VALUES 逐行提取（AST 列清单 + 位置回退），`replace_new_refs` 字节级大小写不敏感替换（前缀守卫排除 `renew.id`，多字节 UTF-8 安全）；⑤递归保护真生效（`trigger_depth` scope-guard，触发器体 route 再入期间挂接点跳过）；⑥**DDL 持久化**——`PksDb.triggers`（name→DDL 原文）落 `triggers.json`（persist 根，与 views.json 同模式），recover_from_disk 恢复 + router 首次 route 时 AtomicBool 守卫一次性重放（自解析 AST 后带 `Some(stmt)` 走分发链——route 不自行解析，`stmt=None` 落 DataFusion 兜底会报 Unsupported）。**测试 7 个**（NEW 引用/多行逐行/DROP TRIGGER/DROP TABLE 级联/递归保护/双实例隔离/reopen 持久化 roundtrip）全绿，红绿举证（停用 NEW 替换+级联清理 → 4 红）证明 load-bearing；全量 **675 passed / 0 failed**，`@a` 族浮动红灯未再浮出。**挂账**：UPDATE/DELETE 触发器 OLD/NEW 引用（需执行器行数据）；INSTEAD OF 语义；plugin（DSQP-only）路径无触发器。顺手修复 file_reader_r15d 测试 `data.csv` 同名临时文件并发互删 flaky（write_csv 纳秒唯一后缀，一行）。
+
+**方案（分四步）：** ①盘点 TrigOp 与 pks-hooks 现状写出差距报告；②CREATE TRIGGER DDL 持久化；③写路径事件分发挂接；④BEFORE/AFTER 语义与 NEW/OLD 引用。
+
+**验收标准：** `CREATE TRIGGER ... AFTER INSERT ON t ...` 后向 t 插入一行，audit 表自动出现记录（端到端测试）。✅ `g08_new_ref_insert_trigger_writes_row_value` 等覆盖。
+
+**难度：高**。
+
+---
+
+### G-09 存储过程 CALL 增强 —— P2，router —— **✅ 2026-10-02 收口（三项，多结果集挂账）**
+
+**收口注记（2026-10-02）：** 方案四步完成前三步：①**表达式实参** + ②**scalar 子查询实参**一次改动覆盖——`bind_call_args` 改 async 复用 `eval_scalar`（算术/scalar 子查询/InList/Between 全继承），**subst 存求值结果的 SQL 字面量**（`scalar_to_sql_literal`：单引号成对转义）而非表达式原文——避免把 DataFusion 不支持的形态（如 VALUES 内子查询，实测报 `ScalarSubqueryExpr evaluated before the subquery was executed`）带入 DML 执行；③**过程体内游标**——execute_block 加 `Statement::Declare/Fetch/Close` 三分支复用顶层 handler，handle_declare 加 subst 参数（体内 DECLARE 的查询代入 @param，顶层传空 map 语义不变）。**坑**：sqlparser 0.62 的 `parse_fetch_statement` direction else 分支强制 `parse_number_value`——裸 `FETCH c` 报 "Expected: a concrete value"（报错列号误导到游标名），必须 `FETCH NEXT FROM c` 显式方向。④**多结果集返回挂账**：RouteResult 单结果集形态涉及 HTTP API/pgwire/缓存协议层扩展，超出单工作项范围，待协议 v2。**测试 3 个**（表达式实参/scalar 子查询实参/体内游标含 @param 代入与 FETCH 窗口断言）全绿，红绿举证（回退仅字面量求值 → 表达式/子查询 2 红、cursor 对照绿）证明 load-bearing。
+
+**方案：** 依次支持：表达式实参 → scalar 子查询实参 → 游标 → 多结果集返回。
+
+**难度：高**。
+
+---
+
+### G-10 生成列 GENERATED ALWAYS AS —— P2，router+plugin
+
+**方案：** CREATE TABLE 捕获生成表达式（sqlparser `GeneratedAs`）→ 写路径求值填充 → 生成列不可显式写入校验。
+
+**难度：中**。
+
+—— **✅ 2026-10-02 收口**（基础设施先行，本次补齐校验 + 持久化）：
+
+捕获（CREATE TABLE → `pending_generated` + `ColumnOption::Generated`）、求值（`apply_generated_columns` 挂 INSERT/Update/BulkInsert/BulkUpsert DSQP 直译路径，链式生成列支持）、运行期目录（GENERATED_COLUMNS 按 instance_id 键控）在本项启动前已实现（`generated_column_computed_on_insert` 等 4 测试）。本次收口三项：
+
+1. **显式写入校验**（route.rs INSERT 分发前）：GENERATED ALWAYS 生成列命中 INSERT 列清单即拒绝（含显式 NULL）。sqlparser 0.62 表名字段是 `ins.table: TableObject`（枚举，`TableObject::TableName(ObjectName)` 模式匹配），**不是** `table_name`。无列清单位置对位 INSERT 无法区分"用户给值"与"翻译器全列填充"，维持现状挂账。
+2. **持久化**（triggers.json 同款模式）：`PksDb.generated_columns: Arc<DashMap<String, Vec<(String,String)>>>` → `generated_columns.json`（persist 根目录，原子写）→ `recover_from_disk` 恢复 → router 首次 route 重注册进 GENERATED_COLUMNS；DROP TABLE 级联清理（运行期目录 + 落盘同步）；`clear_entity_schemas` / backend_persist schemas 扫描防御跳过。
+3. **顺手修复 reopen 表结构恢复 bug**（普通表同样受益）：bitcask（vlog/journal）与 pax.wal 双存储源固化时序不同步——会话末尾 bitcask 已固化 CREATE 而 pax.wal 未固化时，reopen 重放后 bitcask.entity_graph 已有表而 `PaxBackend.tables` 未注册（半注册态），recover 的 create_table 撞 bitcask "already exists" 被容忍分支吞掉 → 表永久缺 tables 注册 → scan "table not found"（成败 50/50 flaky，G-10 测试数字级实锤）。修复：`PaxBackend::create_table__shell` 对 already-exists 区分 tables 是否已有该表——没有则补齐注册（半注册→完整），有才保持报错。
+
+**测试**（`sql_compat_integration_tests.rs`，+3）：`g10_generated_column_explicit_write_rejected`（显式写/显式 NULL 均拒）+ `g10_generated_columns_persist_across_reopen`（reopen 后校验随重注册复活 + 回填值验证）+ `g10_drop_table_cascades_generated_columns`（DROP 重建后 reopen：表恢复 + v1 生成列定义不复活）。红绿举证：`G10_RED_VERIFY=1` 停用 INSERT 校验 → 2 红（校验/重注册验收）1 绿（cascade 的"不拒绝"语义自洽）→ 恢复转绿。全量回归 **681 passed / 0 failed**（678 基线 + 3）。
+
+**挂账**：① reopen 后**写路径行级可见性**存在既有存储层问题——DROP 重建表 reopen 后恢复行在新 INSERT 时丢失、生成列回填路径的新行同样可能不可见（普通表对照复现，B48 rotate 产物丢弃 / B49 deleted_keys tombstone 拦截链路，与生成列功能无关）——行级恢复单独立项；② DataFusion 复杂写路径（INSERT...SELECT）不触发生成列；③ 无列清单位置对位 INSERT 的显式写入区分。
+
+---
+
+### G-11 PIVOT / UNPIVOT —— P2，router
+
+**方案：** DataFusion 原生不支持 PIVOT；需自研改写（PIVOT → 聚合 + 条件表达式）或等上游。建议**等上游**，本文档仅挂账。
+
+**难度：高（外部依赖）**。
+
+---
+
+### G-12 CREATE SCHEMA / 自定义类型（ENUM、域）—— P2，全路径
+
+**方案：** schema = EntityDef 命名空间前缀（表名 `schema.table` 限定解析）；ENUM/域 = `FieldType` 扩展 + 值域校验。影响面大（parser/translator/engine 三层），建议单独开子计划再动。
+
+**难度：高**。
+
+—— **✅ 2026-10-02 评估浅层收编**（三项盘点 + 一项实施 + 两项挂账）：
+
+- **CREATE SCHEMA**：router 已有透传分支（`route.rs` CREATE SCHEMA → DF + IF NOT EXISTS 容忍），能建"名字"但没有 schema.table 限定解析语义——深语义维持**单独子计划**建议，不在本项展开。
+- **ENUM**：基础设施本就全链路就绪——`FieldType::Enum{values}`（pks-common field.rs）、DSQP 翻译器 `ENUM('a','b')` 映射（type_map.rs:104，MySQL/ClickHouse 方言）、sqlparser `Keyword::ENUM` 主分支解析（无方言门控）、router CREATE TABLE 经 `sql_data_type_to_field_type` 产出 Enum 字段。**唯一真实缺口 = 值域校验**（非 NULL 行值必须 ∈ 枚举集合，全库无检查）——本项实施：
+  - `enforce_row_constraints`（pks-executor select_core.rs）加 ENUM 值域段：与 CHECK 同入口 fail-closed，NULL 豁免，严格区分大小写（比 MySQL 归一存储更严的取舍——宁可拒绝不静默改写）。
+  - **顺手修复门控漏洞**：update_main.rs 与 insert_upsert.rs 的外层条件（`has_checks || has_fks || unique/referenced`）与内层 `if has_checks` 双重门控原本把 ENUM-only 表的 UPDATE / ON CONFLICT DO UPDATE 完全挡在校验之外——补 `has_enum` 条件放行。INSERT 主路径本就无条件调用，无需改。
+  - 测试 3 个（`g12_` 前缀，router 集成）：INSERT 值域（合法/非法/NULL/大小写/缺列）、UPDATE 值域（回归锚点：门控修复前 ENUM-only 表 UPDATE 绕过）、reopen 后值域复活（FieldType::Enum 随 schema JSON 持久化）。
+  - **红绿举证双段**：①停用 select_core Enum 段 → 3 红（'bogus' 直写落库 rows_affected=1）；②恢复后单独撤 update 门控 → 仅 update 红、insert/reopen 绿（隔离证明门控修复 load-bearing）；③全恢复 → 3 绿。
+- **CREATE TYPE / CREATE DOMAIN**：sqlparser 0.62 可解析（`Statement::CreateType` / `CreateDomain`）但 router 无分支，落 DF 兜底诚实报错——完整实现**挂账子计划**。
+- **既有红灯顺手修**：`router_proptest.rs` 2 个失败（`SELECT *` 被判复杂 vs simple 断言）——非本项引入：2026-09-15 通配投影交 DF 的契约变更（列序漂移实锤）后测试断言过期，且前序回归全走 `--lib` 从未覆盖 tests 目录。对齐契约修测试（生成器/catalog 清单去掉通配 + 通配入 complex 清单），11/11 绿。
+- 回归：lib 684 passed / 0 failed（681 基线 + 3）零回归。
+
+**挂账**：①CREATE SCHEMA 深语义（schema.table 限定解析）；②CREATE DOMAIN 完整实现（域约束/默认值/类型别名）；③CREATE TYPE 完整实现——均单独子计划。
+
+---
+
+### 小缺口速修清单（随手项，可并入相邻工作项）
+
+| 缺口                                       | 证据                   | 说明                                              |
+| ---------------------------------------- | -------------------- | ----------------------------------------------- |
+| GRANT/REVOKE 扩展 privilege / object scope | `route.rs:287/318`   | 按需补枚举分支                                         |
+| 索引方法仅 btree/hash                         | `route.rs:2368-2374` | gin/fulltext 等挂账（`pks-fulltext` 有底层能力，缺 DDL 接线） |
+| plugin INSERT...SELECT 表达式投影             | `dml_enh.rs:136`     | 列映射歧义问题，评估后决定支持或维持指引 router                     |
+
+---
+
+## 4. 里程碑与执行顺序
+
+按「快赢 → 高价值 → 深水区」排序：
+
+| 里程碑        | 工作项                                               | 理由                     |
+| ---------- | ------------------------------------------------- | ---------------------- |
+| **M1 快赢**  | G-04（元组赋值）→ G-05（plugin ADD CONSTRAINT）           | 纯翻译层/照抄接线，1-2 天量级，先攒信心 |
+| **M2 高价值** | G-01（MERGE 进阶）→ G-03（plugin 批处理）                  | 数据同步场景刚需；pgwire 客户端兼容  |
+| **M3 深水区** | G-02（ALTER COLUMN TYPE）→ G-06（information_schema） | 存储重写 / ORM 门槛，工作量大但价值高 |
+| **M4 按需**  | G-07 → G-08 → G-09 → G-10 → G-12（→ G-11 等上游）      | 低频 / 大工程，按用户需求拉动       |
+
+**每完成一项：** 翻本节状态（`待执行` → `✅ 日期`），并同步 §1.2 基线清单。
+
+---
+
+## 5. 统一实施模式（每个工作项的操作套路）
+
+### 5.1 Router 路径工作项五步法
+
+1. **解析确认**：确认 sqlparser 0.62 能解析该语法。不能则改 `parser/dialect.rs`（PksDialect → MySqlDialect → GenericDialect → Generic+分区剥离 的四级 fallback，见 `parser/parse_sql.rs`）。⚠️ sqlparser 0.62 无 `supports_insert_or` 之类开关，`INSERT OR` 是无条件解析的——加方言方法前先查参考源码。
+2. **定位报错点**：route.rs 对应 Statement 分支的现有诚实报错位置（本文档各工作项已给 file:line）。
+3. **实现**：DataFusion 原生支持则透传 DF；DF 不支持（如 MERGE）则用引擎原语编排（参照现有 MERGE 编排器模式）。
+4. **测试**：`router/<feature>_tests.rs` 加集成测试。**红绿验证**：先跑一次确认当前确实报错（红），再实现翻绿——防止测试空转。
+5. **回归**：按 §6 命令跑。
+
+### 5.2 Plugin 路径工作项判定树
+
+```
+该 SQL 形态 DSQP 可表达吗（单表/字面量/引擎原语可编排）？
+├─ 是 → 在 translator / dml_enh / merge.rs 用引擎原语实现等价编排
+└─ 否 → 保持诚实报错 + 明确指引 router 路径（禁止静默吞/降级/丢语义）
+测试一律加到 lib_impl/compat_integration_tests.rs
+```
+
+### 5.3 Plugin 测试脚手架模板（可直接复制）
+
+```rust
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod my_feature_tests {
+    use crate::engine::PksDbBuilder;
+    use crate::{SqlCompatPlugin, SqlResponse};
+    use pks_auth::principal_context::scope_with_auth_sync;
+    use pks_auth::Principal;
+
+    fn plugin() -> SqlCompatPlugin {
+        let db = PksDbBuilder::memory().build().expect("build db");
+        SqlCompatPlugin::new(Arc::new(db))
+    }
+
+    fn run(p: &SqlCompatPlugin, sql: &str) -> SqlResponse {
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        scope_with_auth_sync(Some(Principal::super_admin("test")), None, || {
+            rt.block_on(p.execute(sql))
+        })
+    }
+    // run_ok / run_err(sql, needle) 辅助见 compat_integration_tests.rs
+}
+```
+
+---
+
+## 6. 测试与回归纪律
+
+### 6.1 隔离构建命令（必须，避免污染共享 target）
+
+```bash
+# plugin 路径（pks-sql-compat）
+CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCREMENTAL=0 \
+  cargo test -p pks-sql-compat --lib --features sql-compat,datafusion-integration -- --test-threads=1
+
+# router 路径（pks-datafusion，default features 已含 datafusion-integration）
+CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCREMENTAL=0 \
+  cargo test -p pks-datafusion --lib -- --test-threads=1
+```
+
+
+### 6.2 已知陷阱（前序会话实锤，勿重复踩）
+
+| 陷阱                                                                                                                                                                                                                  | 规避                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `--test-threads` 并行下 bitcask 临时目录偶发 `IO: 拒绝访问 (os error 5)` flake                                                                                                                                                   | 一律 `--test-threads=1`                                                        |
+| `cargo test -p pks-sql-compat` 不带 `--lib` 会在 `rewrite_proptest` 独立 target 编译失败（既有问题）                                                                                                                                | 加 `--lib`                                                                    |
+| sqlparser 0.62 AST 形状：`Merge.table/source` 非 Box；`MergeAction::Delete` 是结构变体（`Delete { .. }`）；`Parens` 内容字段名是 `content` 非 `.0`；`Value::Number(String, bool)`；`Span` 未导出（用 `Value: Into<ValueWithSpan>` 的 `.into()`） | 改 AST 匹配前先查参考源码                                                              |
+| 参考源码位置                                                                                                                                                                                                              | `/f/datachain/sqlparser-src/sqlparser-0.62.0/`（持久）或 `/tmp/sqlparser-0.62.0/` |
+| 引擎 UPDATE 的 DSQP 过滤键须为**裸列名**（不含 `t.` 表限定）                                                                                                                                                                          | 构造请求时 `rsplit('.').next()` 去前缀                                               |
+
+### 6.3 验收纪律
+
+- **红绿验证**：新增测试先证明能失败（红）再翻绿，防测试空转；
+- 改动完成跑对应 crate `--lib` 全量，对照基线（pks-sql-compat：252 passed）确认无回归；
+- 每个工作项的验收标准（§3 各项）逐条勾销才可翻状态。
+
+---
+
+## 7. 工作约束（会话裁定，沿用）
+
+1. **改动不提交**：留在工作树待审阅（用户「先不提交」裁定）；
+2. **`stash@{0}: r58-wip` 保留勿动**；
+3. **隔离构建**：全程 `CARGO_TARGET_DIR=/f/datachain/pks-iso-target`；
+4. **不碰他人未跟踪文件**（工作树含大量在途改动）；
+5. 涉及崩溃恢复 / 耐久性的改动（G-02）适用红绿举证与脏工作区隔离纪律（参考 `rust-red-green-verify` skill 精神）。
+
+---
+
+## 8. 附录：覆盖面矩阵快照（2026-10-01）
+
+| 功能簇                                                                                                                                                   | plugin           | router                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------- |
+| 单表 CRUD + WHERE/LIMIT/ORDER                                                                                                                           | ✅                | ✅                                     |
+| JOIN / 子查询 / 聚合 / 窗口 / CTE / 集合运算                                                                                                                     | ❌（指引 router）     | ✅                                     |
+| UPSERT 6 形态                                                                                                                                           | ✅                | ✅                                     |
+| MERGE 基础（MATCHED UPD/DEL + NOT MATCHED INS）                                                                                                           | ✅                | ✅                                     |
+| MERGE 进阶（BY SOURCE / BY TARGET / INSERT ROW）                                                                                                          | ✅（G-01）          | ✅（G-01；MATCHED INS 维持诚实拒绝）            |
+| 约束（PK/UNIQUE/CHECK/FK）运行时强制                                                                                                                           | ✅                | ✅                                     |
+| ALTER ADD/DROP COLUMN                                                                                                                                 | ❌（指引 router）     | ✅                                     |
+| ALTER ADD/DROP CONSTRAINT                                                                                                                             | ✅（G-05）          | ✅                                     |
+| ALTER COLUMN TYPE                                                                                                                                     | ❌                | ❌ → **G-02**                          |
+| 事务（BEGIN/SAVEPOINT/...）                                                                                                                               | ❌（设计边界）          | ✅                                     |
+| 多语句批处理                                                                                                                                                | ✅（G-03，顺序执行失败即停） | —                                     |
+| COPY / 外部表 / 联邦查询                                                                                                                                     | ❌（设计边界）          | ✅                                     |
+| 序列 / GRANT/REVOKE / CALL                                                                                                                              | ❌                | 🟡                                    |
+| 触发器（INSERT AFTER/BEFORE + NEW 引用 + 持久化）✅ G-08 / 生成列（校验+持久化 ✅ G-10） / PIVOT / 自定义类型（ENUM 值域校验 ✅ G-12，CREATE TYPE/DOMAIN 挂账） / SCHEMA（透传 ✅ G-12，限定解析挂账） | 部分               | ❌ → **G-08 ✅ / G-09~G-10 ✅ / G-12 ✅** |
+| information_schema                                                                                                                                    | ❌                | ✅（G-06；原生 7 表复刻 + 约束 4 视图，标准类型名）      |
+| DEFAULT 字面量                                                                                                                                           | ✅                | ✅                                     |
+| DEFAULT 确定性函数（NOW/CURRENT\_*）                                                                                                                         | ✅（G-07，每行求值）     | ✅（G-07，每行求值）                          |
+
+**定性结论：** 实用业务 SQL（CRUD + 约束 + DDL + UPSERT + 基础 MERGE）plugin 路径已覆盖核心入门 80-90%；分析型 SELECT 由 router→DataFusion 覆盖 90%+；短板集中在**写路径高级 SQL**（MERGE 全形态、ALTER 改类型、触发器、过程式）与**元数据暴露**。M1-M3 完成后短板基本关闭。
+
+---
+
+## 9. 目标口径校准：做完本计划能到"95%"吗？（2026-10-01 追加）
+
+**结论：取决于"标准"的口径。三种口径三个答案：**
+
+| 口径                      | 分母                                                     | plan60 全做完后预估*    | 到 95% 的可行性                                     |
+| ----------------------- | ------------------------------------------------------ | ----------------- | ---------------------------------------------- |
+| SQL:2016/2023 完整标准      | ~1500-1800 编号特性（9 部分，含 PSM/MM/OLAP/GIS/时序等 optional 包） | ~55-65%           | **不可行**——行业无任何数据库达到（PostgreSQL 全集覆盖通常也只估 ~70%） |
+| Core SQL（一致性强制子集）       | ~400+ 特性                                               | ~80%              | 差 §9.1 的 4 项特性，追加 G-13~G-16 后可望 ~90%           |
+| 实用业务 SQL（ORM/BI/业务语料分布） | 语料 pass-rate                                           | M1-M4 全做完 ~90-95% | **可达标**——前提是把 95% 定义为语料 pass-rate 并补齐语料        |
+
+\* 粗估，仅供排期参考；硬数字必须走 §9.3 的语料测量。
+
+### 9.1 plan60 做完后仍缺的（代码证据，2026-10-01 核实）
+
+- **DEFERRABLE / INITIALLY DEFERRED 约束**：全库无实现痕迹；
+- **FK MATCH FULL / PARTIAL**：仅 simple 语义（`schema.rs` 无 match 字段）；
+- **TEMPORARY / 全局临时表**：DDL 无处理分支；
+- **COLLATE 运行时排序规则**：仅 NCHAR 类型映射（`type_map.rs:155`），无 collation 语义；
+- **CREATE ASSERTION / CREATE DOMAIN**：无；
+- **PIVOT/UNPIVOT**：G-11 本身即"等上游挂账"，plan60 完成后仍缺；
+- **SQL/PSM 深水区**（异常处理 / 动态 SQL / 多结果集）：G-09 只做浅层增强；
+- 好消息：**GROUPING SETS/CUBE/ROLLUP** 方言已开（`dialect.rs:35`，router→DataFusion 继承执行）；**AUTO_INCREMENT** 已支持（BATCH-31，`ddl.rs:454-481`）。
+
+### 9.2 候选追加项（目标 Core SQL 90%+ 时启动，编号接续 G-12）
+
+- **G-13 DEFERRABLE 约束**：schema 增 deferrable/initially 字段 + 约束校验迁移到事务提交时点（P1，中）；  
+  —— **✅ 2026-10-02 浅层收编**：此前 characteristics 被**整体静默忽略**——`INITIALLY DEFERRED` 被当 IMMEDIATE 用（静默语义错误）。现 router/plugin 双侧收编语义分层：**IMMEDIATE 类全接受**（裸 `DEFERRABLE` 标准默认即 INITIALLY IMMEDIATE，与"语句执行时强制"现行为零差；接受≠忽略，FK 照常强制）；**`INITIALLY DEFERRED` 诚实拒绝**（表级 FK / 列级 REFERENCES / 表级 UNIQUE / 表级 PK / ALTER ADD FK 全形态；plugin 侧建表统一预扫）。挂账：事务提交时点校验（需事务缓冲重放机制，依赖 TxnSession 深水区）——单独子计划。测试 2 个（g13\_：DEFERRABLE/INITIALLY IMMEDIATE 接受且孤儿仍拒；三形态 DEFERRED 拒绝且表不存在）。红绿举证（G13_RED_VERIFY 放行 → 红 → 恢复绿）。
+- **G-14 FK MATCH FULL/PARTIAL**：schema 增 match 语义 + `enforce_foreign_keys` 分支（P1，低）；  
+  —— **✅ 2026-10-02 收口**：`ForeignKeyConstraint.match_kind: FkMatchKind{Simple,Full,Partial}`（serde default=Simple，旧 schema JSON 兼容）；router 三处 FK 构建（ALTER ADD/建表表级/列级 REFERENCES）+ plugin 侧四处（lib_impl/ddl.rs）全部透传；`enforce_foreign_keys` 实现 MATCH 语义——Simple 任一 NULL 豁免（默认不变）、**Full 部分 NULL 拒绝**（复合键不允许"半引用"，全 NULL 豁免）、Partial 建表/ALTER **诚实拒绝**（业界无实现，PG 同；执行层遇 schema API 残留值防御降级 Simple + warn）。测试 3 个（g14\_：FULL 部分NULL拒/全NULL豁免/完整引用成功；SIMPLE 显式+默认豁免+孤儿仍拒；PARTIAL 表级+列级建表拒绝）。红绿举证双段（停用 Full 拒绝+Partial 建表放行 → 2 红 1 绿自洽 → 恢复 3 绿）。**连带修复**：4 处既有测试构建点补 `..Default::default()`（referential.rs×3/insert_deep_tests.rs×1，pks-engine tests×2 显式 match_kind）+ `bulk_insert_data_arrow_requires_feature` 改**双态 cfg 覆盖**（联合编译 feature unification 使 payload_formats 生效，此前该测试在联合回归恒红——第一次全量回归即存在，被 tail 截断未见于记录）。回归 688/0（datafusion）+ 1023/0（executor，含双态 +2）。
+- **G-15 TEMPORARY 表**：会话级表注册与生命周期管理（P1，中）；  
+  —— **✅ 2026-10-02 收口（诚实拒绝版）**：此前 `ct.temporary` 被完全忽略——`CREATE TEMPORARY/TEMP TABLE` **静默建成持久表**（用户以为会话结束即消失，实际落盘跨会话可见，静默语义错误比拒绝更糟）。现 router + plugin（lib_impl/ddl.rs）建表入口双拦截：temporary=true → ValidationError（TEMP/TEMPORARY 两种形态都拒，拒绝后表不得存在——同名普通表不受影响）。完整会话级临时表（隔离命名空间+断连清理）**依赖连接级会话模型（pgwire v2 G-17）**，挂账独立子计划——不在无会话地基上盖楼。测试 1 个（g15_temporary_table_rejected：双形态拒绝+表不存在+普通表可建）。
+- **G-16 COLLATE**：列级 collation 元数据 + 排序执行路径（P2，高）。  
+  —— **⏸ 2026-10-02 评估挂账**（决策记录）：DDL 层现状已兼容——`ColumnOption::Collation` 落既有 `_ => {}` 静默接受（MySQL 语料 `col VARCHAR COLLATE ...` 建表不断链）；真缺口 = **执行语义**（ORDER BY COLLATE / 字符串比较按 collation），需 DataType→collation 元数据贯穿存储/扫描 + DataFusion 排序表达式改写，而 DataFusion 自身 collation 支持不完整——"高"难度确认为真。**不收编理由**：为零 DDL 保真（回显 COLLATE 子句）不值得动 FieldDef 全链路结构（arrow_conv/bitcask 编码/serde 兼容）；P2 优先级最低。**触发条件**：语料实测出现 COLLATE 比较语义 mismatch 簇，或 DataFusion 上游补齐 collation 支持时再立项。
+
+### 9.3 量化验收（"95%"的唯一有效形式）
+
+任何覆盖率百分比结论必须挂靠**可测语料 pass-rate**，拒绝印象式达标：
+
+1. 现有 SLT 语料（`PKS_SLT_CORPUS_SPEC`）全量跑测 → 拿基线 pass-rate；
+2. 补 ORM 探查/迁移语料（G-06 information_schema 完成后可跑 Hibernate/SQLAlchemy/Superset 类语句）；
+3. 目标改写为可验收形式：**"实用语料 pass-rate ≥ 95%"**——M1-M4 + 语料补齐后测量验收，未达标的失败语料回流为新工作项。
+
+---
+
+## 10. 与 MySQL / PostgreSQL 对标：能否独立当传统数据库？（2026-10-01 追加）
+
+### 10.1 已具备的传统数据库支柱（代码证据核实）
+
+| 支柱         | 证据                                                                                                                                                                                | 对标                 |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| PG 线协议     | `pks-pgwire`：simple + extended query（Parse/Bind/Execute）；v1.1 放行 Query/DML/DDL，v1.2 目录网关（pg_catalog/information_schema/version/SET），psql/JDBC/DBeaver/Metabase/sqlsmith 可连**可读写** | ≈ PG 入口生态 ✅        |
+| ACID       | OCC + RR + 表级 2PL + SAVEPOINT + read-your-writes（plan53 论证取舍）                                                                                                                     | ✅                  |
+| WAL / 崩溃恢复 | `pks_storage::wal` + GroupCommit + failpoints 故障注入测试                                                                                                                              | ✅                  |
+| 复制 / HA    | `pks-distributed`：Raft（election/leader lease/redirect/membership/CDC），统一日志流（Raft Log = WAL）                                                                                       | **强于** MySQL 异步主从  |
+| 备份 / PITR  | `db_backup.rs` + PITR 版本提取 + backup/restore failpoints 测试                                                                                                                         | ✅                  |
+| 分析引擎       | router→DataFusion（JOIN/窗口/CTE/聚合/GROUPING SETS/CUBE/ROLLUP）                                                                                                                       | **超出** MySQL，对齐 PG |
+| 多协议        | HTTP /sql、MCP、RESP（Redis）——超出传统 DB 的接入面                                                                                                                                           | 独有                 |
+| 其他         | AUTO_INCREMENT（BATCH-31）、部分索引、表达式索引、序列、执行缓存、成本路由                                                                                                                                  | ✅                  |
+
+### 10.2 与 MySQL/PG 的差距（按大件排序）
+
+1. **MySQL 线协议 ❌**（最大件）：MySQL 客户端/驱动生态完全无法直连（仅有把 MySQL 当外部数据源**读**的能力，`external_register.rs`）。平替 MySQL 需协议网关（大工程）或生态迁移到 PG 协议。
+2. **pgwire 无事务 ❌→✅（G-17 ①，2026-10-02 收口）**：~~`core_exec.rs:109` BEGIN/COMMIT/EXPLAIN/SHOW 仍拒~~ 事务命令现经 per-connection `PksSqlRouter` 真执行（详见 §10.4 G-17 收口注记）。EXPLAIN/SHOW 仍拒（v1.2 边界维持）。
+3. **pgwire 不放行 MERGE ❌（接线缺口，速修级）**：`classify_sql`（`core_exec.rs:95-99`）只认 Insert/Update/Delete，MERGE 落 Unsupported——plugin 路径已实现的 MERGE（#76）在 pgwire 够不着。
+4. **认证/安全 🟡**：cleartext 密码（=PKS_SERVER_API_KEY）、连接即 super_admin、无 TLS/SCRAM、无 per-user RBAC 映射（PG user→PKS Principal 留 v2）。PG/MySQL 均有完整 user/role/密码/TLS 体系。
+5. **过程式语言 🟡**：PL/pgSQL / MySQL 存储过程+触发器 vs 我们 CALL 浅层（`procedural.rs:687`，G-09）+ 触发器 INSERT 端到端已通（G-08 ✅：AFTER/BEFORE + NEW 引用 + 持久化；UPDATE/DELETE 的 OLD/NEW 与 INSTEAD OF 挂账）。
+6. **FULLTEXT/SPATIAL 索引 🟡→🟢 声明面（G-18 ✅）**：建表 FULLTEXT/SPATIAL 约束已注册进 schema（using: fulltext/rtree），fulltext 白名单列有真索引（写路径自动维护）；spatial 执行语义挂账（R-Tree 仅 columnar 表）。
+7. Core SQL 缺口：DEFERRABLE INITIALLY DEFERRED / COLLATE 执行语义（§9.2 G-13/G-16 收编中——G-14 FK MATCH ✅ / G-15 TEMPORARY 诚实拒绝 ✅）。
+8. **运维生态 🟡**：`pks-obs` 有 metrics/监控/k8s；缺 LOCK TABLE、在线 DDL、逻辑复制消费端、pg_dump 级 dump 工具。
+9. **文档债务（速修级）**：`pks-pgwire/src/lib.rs` 头注释仍写"v1 纯只读 / Bind 不支持"——与代码（v1.1 已支持写、v1.2 目录网关）矛盾，已过时需更新。
+
+### 10.3 结论：能否"单独一个库"满足传统数据库需求？分层回答
+
+| 场景                                          | 结论                     | 依据                                                                                     |
+| ------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------- |
+| A. 现代架构：HTTP/MCP 读写 + pgwire 供 BI/psql 分析接入 | ✅ **今天基本可以**           | 全部支柱已具备                                                                                |
+| B. 传统应用主库：JDBC/ORM 直连读写+事务                  | 🟡→**基本可 ✅（G-17 ① 后）** | 事务语义已通（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 真执行+回滚真撤写）；余 SCRAM/TLS、per-user 认证面（挂账，不阻塞功能验收） |
+| C. 平替 MySQL                                 | ❌ 当前不可行                | 无 MySQL 线协议                                                                            |
+| D. 企业级 DBA 运维体系                             | 🟡 部分具备                | Raft/备份/obs 有，工具链成熟度待验证                                                                |
+
+### 10.4 新增工作项（编号接续 §9.2）
+
+- **G-17 pgwire v2：传统客户端完整体验（P0，本计划最高杠杆项）**  
+  内容：①BEGIN/COMMIT/ROLLBACK/SAVEPOINT 放行并接 TxnSessionRegistry（连接级会话）；②SCRAM-SHA-256 + TLS；③PG user → PKS Principal per-user 映射（去 super_admin-per-connection）；④MERGE classify 接线（并入本项或提前速修）。  
+  验收：JDBC 事务回滚语义正确；psql 内 BEGIN...ROLLBACK 后数据不变；非 super_admin 用户权限受限。  
+  难度：高（连接级会话状态 + 认证面）。  
+  —— **✅ 2026-10-02 收口（①事务 + ④速修先行；②③评估挂账）**：
+  - **①事务（本批主体）**：pgwire 放弃"每请求拼 DsqpRequest"，改为 **per-connection `PksSqlRouter` 委托**——`PksPgWireHandlers` 新增 `router: Arc<PksSqlRouter>`（`with_context(db, ctx)` 复用连接 ctx，事务状态零额外开销）；serve 层每连接 new handlers（连接级 ctx+router，事务状态归属连接，跨连接零共享）；事务命令（BEGIN/START TRANSACTION/COMMIT/END/ROLLBACK/ABORT/SAVEPOINT/ROLLBACK TO/RELEASE）在 `execute_txn_command` 里 parse 分发后委托 `router.execute()`——route() 的 B-8 事务分支自管 `active_txn_id`（HTTP 路径语义 1:1 复用，TxnSessionRegistry 连接场景下不需要）。事务内 DML 经 `execute_write` 注入 `via.transaction_id` 挂 executor `txn_workspace`（复刻 route.rs B-8 语义）。**顺带修复 3 个既有缺陷**：(a) `ROLLBACK TO SAVEPOINT` 被旧前缀匹配当整事务 ROLLBACK（协议空回下直接错语义）；(b) SAVEPOINT/RELEASE 根本不在放行面（classify Unsupported）；(c) 无活跃事务 COMMIT/ROLLBACK——executor 强制 transaction_id 非空（DSQP validation），PG 语义应为 no-op 成功，现 pgwire 侧协议面直回。
+  - **验收对照**：psql/JDBC `BEGIN...ROLLBACK` 后数据不变 ✅（txn_workspace 撤写）；`BEGIN...COMMIT` 后可见 ✅；SAVEPOINT 嵌套回滚 ✅；自动提交路径回归守护 ✅。测试 9 个（txn_semantics_tests.rs，route_and_execute 层）。**红绿举证**：撤 DML via 注入 → 恰好 2 红（rollback 撤写/savepoint 回滚）而 commit 路径保持绿 → 注入 load-bearing 实锤。
+  - **已知边界（诚实注记，v1 语义）**：事务内 SELECT 走 DataFusion 读存储快照，**读不到本事务未提交写**（读己写挂账——需 SELECT 也进 DSQP 直译带 via，或 DsqpResponse→DataRow 列序/类型管线，后者 DsqpResponse 无 schema 信息是硬伤）；事务内 DDL 即时生效（ROLLBACK 不撤 DDL）；连接断开未提交的工作集缓冲随 executor 生命周期清理（无 per-connection GC）。
+  - **②SCRAM-SHA-256 + TLS ⏸ 评估挂账**：pgwire crate 0.40 自带 scram feature 与 TLS 支持，技术上可行；不做的理由——(a) 认证面是安全加固不是 SQL 语义，不改变任何查询结果；(b) SCRAM verifier 存储与 TLS 证书管理需要产品配置面设计（证书路径/密钥轮转），超出本计划范围；(c) cleartext 认证在 TLS 终结部署（部署层证书）下已是常见可接受形态。**触发条件**：生产部署要求 wire 加密或防中间人时立项。
+  - **③per-user 映射 ⏸ 评估挂账**：需 user 管理面（用户注册/角色绑定/密码存储）——产品级特性，与"SQL 标准缺口"正交。现契约（单一 API Key = 全权凭证）与 HTTP 入口一致，安全模型自洽。**触发条件**：多租户/细粒度 RBAC 走 wire 面的需求出现时立项（与 ② 同一子计划）。
+  - **④MERGE classify ✅（前序速修完成）**。lib.rs 头注释已同步 v1.3 实况（顺带删除 B49 拆分残留的死副本 catalog_gateway.rs）。
+- **G-18 FULLTEXT/SPATIAL DDL 接线 ✅（2026-10-02，声明面注册版）**：建表约束 `FULLTEXT KEY/SPATIAL INDEX`（**须具名**，sqlparser 0.62 无名 FULLTEXT/SPATIAL 不构成表约束）不再静默 `=> {}`——收集进 `pending_fs_indexes` 并注册进 `entity.indexes`（`using: "fulltext"` / `"rtree"`），router 与 plugin 双入口同构。真实语义分层：(a) fulltext 白名单列（TEXT_INDEX_FIELDS：content/text/body/description/title/$text，已从 `pub(crate)` 升 `pub` 并经 `pks_engine::executor` 转发导出）背后有真索引——写路径自动维护 TextPostingIndex，DSQP TextSearch 可查；(b) 非白名单列/spatial 仅声明面（warn 注记无执行路径——R-Tree 只服务 columnar 表的显式重建模型，主存储无 spatial 执行管道，SPATIAL 建表时表必空无法立即建树）。ALTER ADD FULLTEXT/SPATIAL 保持接受+声明细粒度 warn（AlterOp 无 AddIndex 变体）。测试 4 个（具名约束注册/白名单列/非白名单列接受/普通索引 using=None 防漂移）。**红绿举证**：G18_RED_VERIFY 门控撤收集分支 → 恰好 3 红（元数据注册测试）而普通索引测试保持绿。
+- **速修清单追加**（✅ 2026-10-02 完成）：①MERGE 已加进 `classify_sql` 的 Dml 臂（含 `write_command_name` 的 MERGE 标签）；②`pks-pgwire/src/lib.rs` 头注释已更新至 v1.2 实况。
+
+---
+
+*文档结束。执行时从 §4 M1 第一项（G-04）开始。*
