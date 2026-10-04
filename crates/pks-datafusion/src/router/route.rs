@@ -47,6 +47,118 @@ fn index_col_name(ic: &IndexColumn) -> Option<String> {
     }
 }
 
+/// 把 UPDATE / MERGE 的赋值展开为逐列 `(列名, 右侧表达式 SQL)` 列表。
+///
+/// 元组赋值 `SET (a,b) = (1,2)` 等价拆分为 `SET a=1, b=2`：
+/// - 右侧必须是 `Expr::Tuple`，否则诚实报错；
+/// - 列数与值数必须相等，否则诚实报错；
+/// - 嵌套元组（`(a,(b,c))=...`）不支持，诚实报错。
+fn expand_assignment(
+    asn: &sqlparser::ast::Assignment,
+) -> Result<Vec<(String, String)>, RouterError> {
+    use sqlparser::ast::{AssignmentTarget, Expr};
+    match &asn.target {
+        AssignmentTarget::ColumnName(obj) => {
+            let col = obj
+                .0
+                .last()
+                .and_then(|p| p.as_ident())
+                .map(|i| i.value.clone())
+                .ok_or_else(|| {
+                    RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "UPDATE: cannot resolve assignment target column".into(),
+                    ))
+                })?;
+            Ok(vec![(col, asn.value.to_string())])
+        }
+        AssignmentTarget::Tuple(cols) => {
+            let exprs = match &asn.value {
+                Expr::Tuple(e) => e,
+                _ => {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "tuple assignment `(a,b)=(...)` requires a tuple value `(...)` on the right-hand side".into(),
+                    )))
+                }
+            };
+            if cols.len() != exprs.len() {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!(
+                        "tuple assignment `(a,b)=(...)`: column count ({}) and value count ({}) mismatch",
+                        cols.len(),
+                        exprs.len()
+                    ),
+                )));
+            }
+            let mut out = Vec::with_capacity(cols.len());
+            for (c, e) in cols.iter().zip(exprs.iter()) {
+                if matches!(e, Expr::Tuple(_)) {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "nested tuple assignment `(a,(b,c))=(...)` is not supported".into(),
+                    )));
+                }
+                let col = c
+                    .0
+                    .last()
+                    .and_then(|p| p.as_ident())
+                    .map(|i| i.value.clone())
+                    .ok_or_else(|| {
+                        RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            "UPDATE: cannot resolve tuple assignment column".into(),
+                        ))
+                    })?;
+                out.push((col, e.to_string()));
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// 把 UPDATE 语句中的元组赋值 `(a,b)=(1,2)` 展开为逐列赋值 `a=1, b=2`。
+/// 返回新 `Update` AST；若本句不含元组则等价克隆原句（调用方可安全重新派发）。
+/// 普通 UPDATE（无 FROM/ORDER BY/RETURNING）会直达 DataFusion，而其 planner 不支持
+/// 元组赋值（报 "Tuples are not supported"），故在派发前展开后重派发（G-04 快赢）。
+fn expand_update_assignments(upd: &sqlparser::ast::Update) -> sqlparser::ast::Update {
+    use sqlparser::ast::{Assignment, AssignmentTarget, Expr, Ident, ObjectName};
+    let mut expanded: Vec<Assignment> = Vec::with_capacity(upd.assignments.len());
+    let mut changed = false;
+    for asn in &upd.assignments {
+        match &asn.target {
+            AssignmentTarget::Tuple(cols) => {
+                if let Expr::Tuple(vals) = &asn.value {
+                    if cols.len() == vals.len() {
+                        changed = true;
+                        for (c, v) in cols.iter().zip(vals.iter()) {
+                            let col = c
+                                .0
+                                .last()
+                                .and_then(|p| p.as_ident())
+                                .map(|i| i.value.clone())
+                                .unwrap_or_default();
+                            expanded.push(Assignment {
+                                target: AssignmentTarget::ColumnName(ObjectName(vec![
+                                    sqlparser::ast::ObjectNamePart::Identifier(Ident::new(col)),
+                                ])),
+                                value: v.clone(),
+                            });
+                            continue;
+                        }
+                        continue;
+                    }
+                }
+                // 长度不等或右值非元组：保留原样，交由下游诚实报错
+                expanded.push(asn.clone());
+            }
+            _ => expanded.push(asn.clone()),
+        }
+    }
+    if !changed {
+        return upd.clone();
+    }
+    let mut new_upd = upd.clone();
+    new_upd.assignments = expanded;
+    new_upd
+}
+
 /// 把 sqlparser 的参照动作映射到引擎枚举（语义对齐标准 SQL）。
 fn map_ref_action(a: &sqlparser::ast::ReferentialAction) -> crate::entity::ReferentialAction {
     use sqlparser::ast::ReferentialAction as S;
@@ -57,6 +169,47 @@ fn map_ref_action(a: &sqlparser::ast::ReferentialAction) -> crate::entity::Refer
         S::NoAction => crate::entity::ReferentialAction::NoAction,
         S::SetDefault => crate::entity::ReferentialAction::SetDefault,
     }
+}
+
+/// G-14：把 sqlparser 的 FK MATCH 类型映射到引擎枚举。
+/// `MATCH PARTIAL` 本引擎不支持（业界无实现，PG 同样拒绝）——此处**不**拒绝，
+/// 由调用方在建表/ALTER 执行点转 ValidationError（诚实报错优于静默降级）。
+fn map_match_kind(
+    m: Option<&sqlparser::ast::ConstraintReferenceMatchKind>,
+) -> Result<crate::entity::FkMatchKind, String> {
+    use sqlparser::ast::ConstraintReferenceMatchKind as S;
+    Ok(match m {
+        None | Some(S::Simple) => crate::entity::FkMatchKind::Simple,
+        Some(S::Full) => crate::entity::FkMatchKind::Full,
+        Some(S::Partial) => {
+            return Err(
+                "MATCH PARTIAL is not supported (no major engine implements it; use MATCH FULL or MATCH SIMPLE)"
+                    .to_string(),
+            )
+        }
+    })
+}
+
+/// G-13：约束 characteristics 语义收编——IMMEDIATE 类全接受（`DEFERRABLE`
+/// 不带 INITIALLY 时标准默认就是 INITIALLY IMMEDIATE，与本引擎"语句执行时
+/// 强制"的现行为语义一致，零行为差）；`INITIALLY DEFERRED` 诚实拒绝
+/// （延迟到事务提交时点校验需要事务缓冲重放机制，挂账独立子计划）——
+/// 此前 characteristics 被整体静默忽略，DEFERRED 被当 IMMEDIATE 用（静默语义错误）。
+fn ensure_not_deferred(
+    c: Option<&sqlparser::ast::ConstraintCharacteristics>,
+) -> Result<(), String> {
+    if let Some(ch) = c {
+        if matches!(
+            ch.initially,
+            Some(sqlparser::ast::DeferrableInitial::Deferred)
+        ) {
+            return Err(
+                "INITIALLY DEFERRED constraint checking is not supported (constraints are enforced per statement); use INITIALLY IMMEDIATE (the default)"
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// #56 解析 MODIFY/CHANGE COLUMN 的新类型与选项，返回
@@ -71,6 +224,8 @@ fn resolve_modify_column(
         crate::entity::FieldType,
         bool,
         Option<serde_json::Value>,
+        // G-07：函数默认值规范形（NOW/CURRENT_*），与字面量 default 互斥
+        Option<String>,
         bool,
     ),
     RouterError,
@@ -88,6 +243,7 @@ fn resolve_modify_column(
     };
     let mut nullable = true;
     let mut default_value: Option<serde_json::Value> = None;
+    let mut default_expr: Option<String> = None;
     let mut auto_increment = false;
     for opt in options {
         match opt {
@@ -97,6 +253,10 @@ fn resolve_modify_column(
                 default_value = crate::sql_compat::translator_filters::extract_expr_value(expr)
                     .ok()
                     .flatten();
+                if default_value.is_none() {
+                    default_expr =
+                        crate::sql_compat::translator_filters::deterministic_default_expr(expr);
+                }
             }
             DialectSpecific(tokens) => {
                 if tokens
@@ -110,7 +270,7 @@ fn resolve_modify_column(
             _ => {}
         }
     }
-    Ok((field_type, nullable, default_value, auto_increment))
+    Ok((field_type, nullable, default_value, default_expr, auto_increment))
 }
 
 /// 为约束生成的索引生成不重复名称：优先用显式名；否则
@@ -452,6 +612,61 @@ impl PksSqlRouter {
         // 内部 AtomicBool 守卫，整个会话生命周期只跑一次。
         self.ctx.ensure_views_registered().await;
 
+        // G-08 持久化：会话启动一次性重放持久化触发器 DDL（triggers.json 已由
+        // recover_from_disk 恢复进 db.triggers，此处逐条重注册进运行期 TRIGGERS
+        // 目录）。swap(true) 先置位再重放，重放递归进入 route 时不会再入。
+        if !self
+            .triggers_reregistered
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            self.reregister_persisted_triggers().await;
+        }
+
+        // ===== G-19：PIVOT / UNPIVOT 翻译 =====
+        // sqlparser 能解析 PIVOT/UNPIVOT，但 DataFusion 55 没有对应逻辑计划，
+        // 透传 = "This feature is not implemented"。PIVOT 本质是语法糖（等价于
+        // 带 CASE WHEN 的聚合 / UNION ALL），故在此展开成 DF 已支持的形态
+        // （与 MERGE / UPDATE ... FROM 同款翻译层做法，不碰上游）。
+        // 展开后 **AST 与 SQL 文本同源**——DSQP 路径消费 AST、DF 兜底消费文本。
+        let pivot_buf: Option<(String, sqlparser::ast::Statement)> =
+            if stmt.is_some_and(super::pivot::has_pivot_or_unpivot) {
+                let mut s2 = stmt.expect("条件已判定为 Some").clone();
+                match self.rewrite_pivot_unpivot(&mut s2).await {
+                    Ok(true) => Some((s2.to_string(), s2)),
+                    Ok(false) => None,
+                    Err(msg) => {
+                        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            msg,
+                        )))
+                    }
+                }
+            } else {
+                None
+            };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &pivot_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
+        // ===== DF 兼容形态改写（B 轨速赢，2026-10-04）=====
+        // SQLite 宽松形态 → DF 可执行形态：①SELECT 输出列撞名（SQLite/MySQL/PG
+        // 均允许，SLT 比值不比名）→ 撞名项加 `__pks_dupN` 后缀；②一元 `+` 全类型
+        // no-op（SQLite 语义，语料大量用于文本列）→ 递归剥除。AST 与文本同源
+        // 改写（同 G-19 PIVOT 纪律）。无命中零开销（needs 前置检查）。
+        let df_compat_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) if super::df_compat::needs_df_compat_rewrite(s) => {
+                let mut s2 = s.clone();
+                super::df_compat::rewrite_df_compat(&mut s2);
+                let text = super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                Some((text, s2))
+            }
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &df_compat_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
         // #7 端到端鉴权联动：开启 RBAC 强制时，在每条数据操作执行前按当前 task-local
         // `Principal` 对照 `RoleRegistry` 做权限门——GRANT 后放行、REVOKE 后拒绝。
         // 超管直放行；匿名/未授权主体 fail-closed 拒绝。默认关闭，避免影响既有测试。
@@ -578,12 +793,30 @@ impl PksSqlRouter {
                     let table = leaf_name(&name);
                     match self.db.drop_table(&table) {
                         Ok(()) => {
+                            // G-08：级联清理该表的触发器（TRIGGERS 目录是运行期
+                            // 内存态，内核 drop_table 不知情）——不然表重建后
+                            // 幽灵触发器复活，旧触发器体打到新表上。
+                            self.drop_triggers_for_table(&table);
+                            // G-10：级联清理该表的生成列定义（运行期目录 + 持久化镜像），
+                            // 避免同名表重建时旧生成表达式复活。
+                            let gen_removed = super::procedural::take_generated_columns_for_table(
+                                &self.db, &table,
+                            );
+                            let _ = self.db.drop_generated_columns(&table);
+                            if gen_removed {
+                                tracing::info!(table = %table, "DROP TABLE: 级联清理生成列定义");
+                            }
                             // 摘除 DF catalog 的 stale 注册：PksTableProvider 持有建注册时的
                             // schema 快照，内核 drop 不碰 DF catalog；不摘的话同名 CREATE 后
                             // register_all 的 table_exist 幂等守卫会跳过重注册，SELECT * 打到
                             // 旧 provider → 旧列集（DuckDB SLT eq_ineq_join 8 条 mismatch 实锤）。
                             // 仅当前会话 ctx；跨会话（TxnSessionRegistry）的 stale 注册由各会话
                             // register_all 时 table_exist 同样遮蔽——多会话 DDL 传播是已知边界。
+                            // G-15：临时表 DROP 后摘除会话别名（按物理名反查）。
+                            // 不摘的话逻辑名继续映射到已删物理表，后续 INSERT/SELECT
+                            // 打到"存在过的临时表"上，报的是表不存在——语义与用户
+                            // 书写不符（用户写的是逻辑名）。
+                            self.unregister_temp_table(&table);
                             if let Err(e) =
                                 self.ctx.session_context().deregister_table(table.clone())
                             {
@@ -614,6 +847,14 @@ impl PksSqlRouter {
             {
                 for name in names {
                     let view = leaf_name(name);
+                    // 物化视图兼容（2026-10-03）：views 带 MATERIALIZED: marker 的
+                    // 名字，其本体是物化表——除定义外还要 drop 表本体。
+                    if let Some(def) = self.db.views.get(&view)
+                        && def.starts_with("MATERIALIZED:")
+                    {
+                        drop(def);
+                        let _ = self.db.drop_table(&view);
+                    }
                     // drop_view 对不存在的视图恒 Ok（无 ViewNotFound 报错面），
                     // IF EXISTS 语义自然满足；非 IF EXISTS 的缺失视图此处不额外报错
                     // （与内核简单持久化面一致，不引入额外错误面）。
@@ -697,11 +938,42 @@ impl PksSqlRouter {
             if let Statement::CreateTrigger(ct) = stmt {
                 return self.handle_create_trigger(sql, ct).await;
             }
+            if let Statement::DropTrigger(dt) = stmt {
+                return self.handle_drop_trigger(dt).await;
+            }
+            // G-10：GENERATED ALWAYS 生成列不可显式写入——INSERT 列清单命中生成列
+            // 名即拒绝（标准语义：生成列由引擎计算填充，任何显式赋值都拒绝，包括 NULL）。
+            // 无列清单的位置对位 INSERT 无法区分"用户给值"与"翻译器全列填充"，
+            // 维持现状（生成值回填覆盖），在 plan60 注记中挂账说明。
+            if let Statement::Insert(ins) = stmt {
+                if let sqlparser::ast::TableObject::TableName(tn) = &ins.table {
+                    let table = leaf_name(tn);
+                    let gen_cols = super::procedural::generated_columns_for(&self.db, &table);
+                    if !gen_cols.is_empty() {
+                        for g in &gen_cols {
+                            if ins
+                                .columns
+                                .iter()
+                                .any(|c| {
+                                    let cs = leaf_name(c);
+                                    cs.eq_ignore_ascii_case(g)
+                                })
+                            {
+                                return Err(RouterError::Dsqp(
+                                    crate::error::PksError::ValidationError(format!(
+                                        "INSERT: column '{g}' is a GENERATED ALWAYS column and cannot be written explicitly"
+                                    )),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
             if let Statement::Call(func) = stmt {
                 return self.handle_call(sql, func).await;
             }
             if let Statement::Declare { stmts } = stmt {
-                return self.handle_declare(sql, stmts).await;
+                return self.handle_declare(sql, stmts, &HashMap::new()).await;
             }
             if let Statement::Fetch { name, direction, .. } = stmt {
                 return self.handle_fetch(sql, name, direction).await;
@@ -774,6 +1046,9 @@ impl PksSqlRouter {
                             // 解析列选项（NOT NULL / DEFAULT 等）
                             let mut nullable = true;
                             let mut default_value: Option<serde_json::Value> = None;
+                            // G-07：函数默认值（NOW/CURRENT_TIMESTAMP 等）规范形，
+                            // 存入 FieldDef.default_expr，INSERT 缺列时每行求值
+                            let mut default_expr_text: Option<String> = None;
                             // BATCH-31：ALTER ADD COLUMN 的自增标记（MySQL 侧
                             // 加自增列的语料形态，保持与 CREATE 循环同口径）
                             let mut auto_increment = false;
@@ -786,6 +1061,11 @@ impl PksSqlRouter {
                                         default_value = crate::sql_compat::translator_filters::extract_expr_value(expr)
                                             .ok()
                                             .flatten();
+                                        // G-07：非字面量函数默认值（NOW/CURRENT_*）捕获规范形
+                                        if default_value.is_none() {
+                                            default_expr_text =
+                                                crate::sql_compat::translator_filters::deterministic_default_expr(expr);
+                                        }
                                     }
                                     DialectSpecific(tokens) => {
                                         if tokens.iter().any(|t| {
@@ -803,6 +1083,7 @@ impl PksSqlRouter {
                                 field_type,
                                 nullable,
                                 default: default_value,
+                                default_expr: default_expr_text,
                                 auto_increment,
                                 ..Default::default()
                             };
@@ -834,14 +1115,21 @@ impl PksSqlRouter {
                                     })?;
                                 }
                                 SetDefault { value } => {
-                                    // 字面量默认才支持；函数/子查询默认不支持 → 诚实报错
+                                    // 字面量默认 → 静态 default；G-07：函数默认值
+                                    // （NOW/CURRENT_TIMESTAMP/CURRENT_DATE/CURRENT_TIME）
+                                    // → default_expr（每行插入时刻求值）；其余诚实报错
                                     let v = crate::sql_compat::translator_filters::extract_expr_value(value)
                                         .ok()
                                         .flatten();
-                                    if v.is_none() {
+                                    let dexpr = if v.is_none() {
+                                        crate::sql_compat::translator_filters::deterministic_default_expr(value)
+                                    } else {
+                                        None
+                                    };
+                                    if v.is_none() && dexpr.is_none() {
                                         return Err(RouterError::Dsqp(
                                             crate::error::PksError::ValidationError(format!(
-                                                "ALTER TABLE {table} ALTER COLUMN {col} SET DEFAULT: only literal defaults are supported (functions / subqueries not yet supported)"
+                                                "ALTER TABLE {table} ALTER COLUMN {col} SET DEFAULT: only literal or deterministic function defaults are supported (subqueries / volatile functions not yet supported)"
                                             )),
                                         ));
                                     }
@@ -849,6 +1137,7 @@ impl PksSqlRouter {
                                         table: table.clone(),
                                         column: col.clone(),
                                         value: v,
+                                        default_expr: dexpr,
                                     })?;
                                 }
                                 DropDefault => {
@@ -857,13 +1146,32 @@ impl PksSqlRouter {
                                         column: col.clone(),
                                     })?;
                                 }
-                                // 列类型变更 = PAX 块重写 → Plan53 引擎级（诚实报错）
-                                SetDataType { .. } => {
-                                    return Err(RouterError::DataFusion(
-                                        datafusion::common::DataFusionError::NotImplemented(
-                                            "ALTER TABLE ... ALTER COLUMN ... TYPE (column type change) not supported yet (Plan53)".into(),
-                                        ),
-                                    ));
+                                // 列类型变更（plan60 G-02）：翻译到引擎 ChangeColumnType
+                                // （兼容性判定 + 行级物理 cast 重写；收窄/跨族需 USING 授权）。
+                                SetDataType {
+                                    data_type,
+                                    using,
+                                    ..
+                                } => {
+                                    use crate::sql_compat::translator::sql_data_type_to_field_type;
+                                    let field_type = match sql_data_type_to_field_type(data_type) {
+                                        Ok(ft) => ft,
+                                        Err(e) => {
+                                            return Err(RouterError::Dsqp(
+                                                crate::error::PksError::ValidationError(format!(
+                                                    "ALTER TABLE {table} ALTER COLUMN {col} TYPE: {e}"
+                                                )),
+                                            ));
+                                        }
+                                    };
+                                    self.db.alter_table(
+                                        pks_engine::alter::AlterOp::ChangeColumnType {
+                                            table: table.clone(),
+                                            column: col.clone(),
+                                            field_type,
+                                            using_cast: using.is_some(),
+                                        },
+                                    )?;
                                 }
                                 _ => {
                                     return Err(RouterError::DataFusion(
@@ -931,7 +1239,7 @@ impl PksSqlRouter {
                             } else {
                                 None
                             };
-                            let (ft, nullable, default, ai) =
+                            let (ft, nullable, default, default_expr, ai) =
                                 resolve_modify_column(data_type, options)?;
                             self.db.alter_table(pks_engine::alter::AlterOp::ModifyColumn {
                                 table: table.clone(),
@@ -940,6 +1248,7 @@ impl PksSqlRouter {
                                 field_type: ft,
                                 nullable,
                                 default,
+                                default_expr,
                                 auto_increment: ai,
                             })?;
                             self.apply_invalidation(Some(InvalidationScope::All));
@@ -951,7 +1260,7 @@ impl PksSqlRouter {
                             ..
                         } => {
                             let col = normalize_ident(col_name);
-                            let (ft, nullable, default, ai) =
+                            let (ft, nullable, default, default_expr, ai) =
                                 resolve_modify_column(data_type, options)?;
                             self.db.alter_table(pks_engine::alter::AlterOp::ModifyColumn {
                                 table: table.clone(),
@@ -960,6 +1269,7 @@ impl PksSqlRouter {
                                 field_type: ft,
                                 nullable,
                                 default,
+                                default_expr,
                                 auto_increment: ai,
                             })?;
                             self.apply_invalidation(Some(InvalidationScope::All));
@@ -996,6 +1306,15 @@ impl PksSqlRouter {
                                     })?;
                                 }
                                 ForeignKey(fk) => {
+                                    // G-14：MATCH PARTIAL 建表/ALTER 时诚实拒绝
+                                    // G-13：INITIALLY DEFERRED 诚实拒绝（IMMEDIATE 类接受）
+                                    let match_kind = map_match_kind(fk.match_kind.as_ref()).map_err(|e| {
+                                        RouterError::Dsqp(crate::error::PksError::ValidationError(e)
+                                        )
+                                    })?;
+                                    ensure_not_deferred(fk.characteristics.as_ref()).map_err(|e| {
+                                        RouterError::Dsqp(crate::error::PksError::ValidationError(e))
+                                    })?;
                                     let entity_fk = crate::entity::ForeignKeyConstraint {
                                         name: fk
                                             .name
@@ -1019,6 +1338,7 @@ impl PksSqlRouter {
                                             .as_ref()
                                             .map(map_ref_action)
                                             .unwrap_or_default(),
+                                        match_kind,
                                     };
                                     self.db.alter_table(pks_engine::alter::AlterOp::AddForeignKey {
                                         table: table.clone(),
@@ -1036,7 +1356,25 @@ impl PksSqlRouter {
                                         columns: cols,
                                     })?;
                                 }
-                                // Index / FulltextOrSpatial / *UsingIndex：接受但不强制建二级索引
+                                // Index / FulltextOrSpatial / *UsingIndex：接受但不强制建二级索引。
+                                // G-18：FulltextOrSpatial 从无声忽略升级为有声 warn（schema
+                                // 注册需 engine 侧 AddIndex op，挂账）——普通 Index 的 ALTER
+                                // 忽略维持既有行为（同缺 AddIndex op）。
+                                FulltextOrSpatial(fos) => {
+                                    let cols: Vec<String> = fos
+                                        .columns
+                                        .iter()
+                                        .filter_map(index_col_name)
+                                        .collect();
+                                    tracing::warn!(
+                                        table = %table,
+                                        fulltext = fos.fulltext,
+                                        columns = ?cols,
+                                        "ALTER ADD FULLTEXT/SPATIAL INDEX accepted but not enforced \
+                                         (no AddIndex op on engine alter surface; build-table constraint \
+                                         registration is the G-18 covered path)"
+                                    );
+                                }
                                 _ => {
                                     tracing::info!(
                                         constraint = ?constraint,
@@ -1123,6 +1461,19 @@ impl PksSqlRouter {
                     )));
                 }
 
+                // G-15 深语义：会话级临时表。此前 ct.temporary 被完全忽略，
+                // `CREATE TEMPORARY TABLE` 会静默建成**持久表**（用户以为会话
+                // 结束即消失，实际落盘且跨会话可见）；plan60 M4 先改成诚实拒绝；
+                // 此处收口为真语义——落到会话私有物理名 `pg_temp_<sid>_<name>`，
+                // 本会话的名称解析把逻辑名映射到它（见 router/temp_tables.rs），
+                // 会话结束（close_session / Drop）自动清理。副作用：临时表自然
+                // 遮蔽同名持久表（PG 语义），且物理名不含逻辑名 → 跨会话不可见。
+                let temp_logical: Option<String> = if ct.temporary {
+                    Some(leaf_name(&ct.name).to_ascii_lowercase())
+                } else {
+                    None
+                };
+
                 /// DEFAULT 表达式 → JSON 字面量（字面量/负数/布尔；函数调用等
                 /// 非字面量默认值不支持，返回 None 由 INSERT 缺列按普通缺列处理）
                 fn default_expr_to_json(expr: &sqlparser::ast::Expr) -> Option<serde_json::Value> {
@@ -1131,7 +1482,13 @@ impl PksSqlRouter {
                         .flatten()
                 }
 
-                let table_name = leaf_name(&ct.name);
+                // 临时表：物理名（会话私有）；普通表：逻辑名本身。
+                // 下游（EntityDef.table_name / DF 注册 / 失效范围）一律用物理名，
+                // 逻辑名只活在本会话的 temp_tables 映射里供名称解析反查。
+                let table_name = match &temp_logical {
+                    Some(l) => self.temp_physical_name(l),
+                    None => leaf_name(&ct.name),
+                };
 
                 // CREATE TABLE ... LIKE 源表（BATCH-22）：克隆源表 schema 建新表
                 // （MySQL/Snowflake/Redshift 标准语义）。此前 runner 把
@@ -1387,11 +1744,18 @@ impl PksSqlRouter {
                 // FOREIGN KEY → entity.foreign_keys。随 EntityDef 序列化进 schema.json
                 // 持久化，写路径（INSERT/UPDATE）据此强制，消除"假成功"正确性陷阱。
                 let mut pending_indexes: Vec<(Option<String>, Vec<String>, bool)> = Vec::new();
+                // G-18：FULLTEXT/SPATIAL 约束收集（is_fulltext, 名称提示, 列）——
+                // 建表装配时注册进 entity.indexes（元数据如实入 schema）
+                let mut pending_fs_indexes: Vec<(bool, Option<String>, Vec<String>)> = Vec::new();
                 let mut pending_checks: Vec<(Option<String>, String)> = Vec::new();
                 let mut pending_fks: Vec<crate::entity::ForeignKeyConstraint> = Vec::new();
                 for constraint in &ct.constraints {
                     match constraint {
                         sqlparser::ast::TableConstraint::PrimaryKey(pk) => {
+                            // G-13：INITIALLY DEFERRED 诚实拒绝（IMMEDIATE 类接受）
+                            ensure_not_deferred(pk.characteristics.as_ref()).map_err(|e| {
+                                RouterError::Dsqp(crate::error::PksError::ValidationError(e))
+                            })?;
                             for c in &pk.columns {
                                 // IndexColumn.column: OrderByExpr——裸列形态取其 expr 文本
                                 // （PK 列清单几乎全是裸 Ident；表达式列不做引号区分）
@@ -1405,6 +1769,10 @@ impl PksSqlRouter {
                             }
                         }
                         sqlparser::ast::TableConstraint::Unique(u) => {
+                            // G-13：INITIALLY DEFERRED 诚实拒绝（IMMEDIATE 类接受）
+                            ensure_not_deferred(u.characteristics.as_ref()).map_err(|e| {
+                                RouterError::Dsqp(crate::error::PksError::ValidationError(e))
+                            })?;
                             let cols: Vec<String> = u.columns.iter().filter_map(index_col_name).collect();
                             if !cols.is_empty() {
                                 pending_indexes.push((u.name.as_ref().map(|i| i.value.clone()), cols, true));
@@ -1418,6 +1786,14 @@ impl PksSqlRouter {
                             pending_checks.push((c.name.as_ref().map(|i| i.value.clone()), c.expr.to_string()));
                         }
                         sqlparser::ast::TableConstraint::ForeignKey(fk) => {
+                            // G-14：MATCH PARTIAL 建表时诚实拒绝（对齐 PG 行为）
+                            // G-13：INITIALLY DEFERRED 诚实拒绝（IMMEDIATE 类接受）
+                            let match_kind = map_match_kind(fk.match_kind.as_ref()).map_err(|e| {
+                                RouterError::Dsqp(crate::error::PksError::ValidationError(e))
+                            })?;
+                            ensure_not_deferred(fk.characteristics.as_ref()).map_err(|e| {
+                                RouterError::Dsqp(crate::error::PksError::ValidationError(e))
+                            })?;
                             let cols: Vec<String> =
                                 fk.columns.iter().map(|i| crate::router_utils::normalize_ident(i)).collect();
                             let ref_cols: Vec<String> = fk
@@ -1432,6 +1808,7 @@ impl PksSqlRouter {
                                 ref_columns: ref_cols,
                                 on_delete: fk.on_delete.as_ref().map(map_ref_action).unwrap_or_default(),
                                 on_update: fk.on_update.as_ref().map(map_ref_action).unwrap_or_default(),
+                                match_kind,
                             });
                         }
                         sqlparser::ast::TableConstraint::Index(idx) => {
@@ -1440,8 +1817,25 @@ impl PksSqlRouter {
                                 pending_indexes.push((idx.name.as_ref().map(|i| i.value.clone()), cols, false));
                             }
                         }
-                        // FULLTEXT/SPATIAL：本引擎无对应索引类型，接受但不强制（不报错避免假阴性）。
-                        sqlparser::ast::TableConstraint::FulltextOrSpatial(_) => {}
+                        // G-18 FULLTEXT/SPATIAL：不再静默忽略——收集后在建表装配时
+                        // 注册进 entity.indexes（using: "fulltext"/"rtree"），使 schema
+                        // 如实反映 DDL。真实语义分层：
+                        // - fulltext 白名单列（content/text/body/description/title/$text）：
+                        //   背后有真索引——写路径按 TEXT_INDEX_FIELDS 自动维护
+                        //   TextPostingIndex（pks-fulltext），DSQP TextSearch 可查；
+                        // - fulltext 非白名单列 / spatial：仅声明面（warn 注记无执行路径，
+                        //   R-Tree 只服务 columnar 表，主存储无 spatial 执行管道）。
+                        sqlparser::ast::TableConstraint::FulltextOrSpatial(fos) => {
+                            let cols: Vec<String> =
+                                fos.columns.iter().filter_map(index_col_name).collect();
+                            if !cols.is_empty() {
+                                pending_fs_indexes.push((
+                                    fos.fulltext,
+                                    fos.opt_index_name.as_ref().map(|i| i.value.clone()),
+                                    cols,
+                                ));
+                            }
+                        }
                         // PostgreSQL 专有：把既有唯一索引提升为主键/唯一约束。本引擎无"既有索引"
                         // 概念，接受为等价唯一约束（最佳努力，忽略 USING INDEX 引用）。
                         sqlparser::ast::TableConstraint::PrimaryKeyUsingIndex(_)
@@ -1452,7 +1846,13 @@ impl PksSqlRouter {
                 // 收集本表生成列定义（列名, 生成表达式文本）；CREATE TABLE 完成后一并登记。
                 let mut pending_generated: Vec<(String, String)> = Vec::new();
                 for col in &ct.columns {
-                    let field_type = match sql_data_type_to_field_type(&col.data_type) {
+                    // CREATE DOMAIN / CREATE TYPE 解糖（见 router/domains.rs）：
+                    // 命中已注册的用户定义类型时，列类型换成**基类型**，并把域的
+                    // CHECK / NOT NULL / DEFAULT 一并落到本列上。必须在
+                    // `sql_data_type_to_field_type` 之前做——后者不认识 Custom 类型名。
+                    let resolved =
+                        super::domains::resolve_column_type(self.db.as_ref(), &col.data_type, &col.name.value);
+                    let field_type = match sql_data_type_to_field_type(&resolved.base) {
                         Ok(ft) => ft,
                         Err(e) => {
                             return Err(RouterError::Dsqp(crate::error::PksError::Internal(
@@ -1470,10 +1870,23 @@ impl PksSqlRouter {
                         primary_key = true;
                         nullable = false;
                     }
+                    // 域声明 NOT NULL → 列级 NOT NULL（可被列上的显式 NULL 覆盖？
+                    // 不：域的 NOT NULL 是类型的固有属性，列上无法放宽——PG 同）
+                    if resolved.not_null {
+                        nullable = false;
+                    }
+                    // 域/枚举解糖出的 CHECK（域 CHECK 的 `VALUE` 已替换为列名）：
+                    // 复用既有 CHECK 强制链路（写路径逐行求值），不新增写路径逻辑。
+                    for c in &resolved.checks {
+                        pending_checks.push((None, c.clone()));
+                    }
                     // DEFAULT 列默认值（2026-09-08 实锤修复：此前 ColumnOption::Default
                     // 被丢弃 → FieldDef.default 恒 None → INSERT 缺列时 DSQP 路径
                     // 插 Null（应填默认值）。test_default_not_null 语料 v=NULL/42 差异）
                     let mut default_value: Option<serde_json::Value> = None;
+                    // G-07：函数默认值（NOW/CURRENT_TIMESTAMP 等）规范形，
+                    // 存入 FieldDef.default_expr，INSERT 缺列时每行求值
+                    let mut default_expr_text: Option<String> = None;
                     // BATCH-31：MySQL AUTO_INCREMENT 落 DialectSpecific(Vec<Token>)
                     let mut auto_increment = false;
                     // 生成列（GENERATED ALWAYS AS (expr)）：解析期暂存至 pending_generated，
@@ -1489,6 +1902,11 @@ impl PksSqlRouter {
                             }
                             ColumnOption::Default(expr) => {
                                 default_value = default_expr_to_json(expr);
+                                // G-07：非字面量函数默认值（NOW/CURRENT_*）捕获规范形
+                                if default_value.is_none() {
+                                    default_expr_text =
+                                        crate::sql_compat::translator_filters::deterministic_default_expr(expr);
+                                }
                             }
                             ColumnOption::DialectSpecific(tokens) => {
                                 if tokens.iter().any(|t| {
@@ -1510,6 +1928,14 @@ impl PksSqlRouter {
                                 pending_checks.push((None, expr.expr.to_string()));
                             }
                             ColumnOption::ForeignKey(fk) => {
+                                // G-14：MATCH PARTIAL 建表时诚实拒绝（对齐 PG 行为）
+                                // G-13：INITIALLY DEFERRED 诚实拒绝（IMMEDIATE 类接受）
+                                let match_kind = map_match_kind(fk.match_kind.as_ref()).map_err(|e| {
+                                    RouterError::Dsqp(crate::error::PksError::ValidationError(e))
+                                })?;
+                                ensure_not_deferred(fk.characteristics.as_ref()).map_err(|e| {
+                                    RouterError::Dsqp(crate::error::PksError::ValidationError(e))
+                                })?;
                                 let ref_cols: Vec<String> = fk
                                     .referred_columns
                                     .iter()
@@ -1522,6 +1948,7 @@ impl PksSqlRouter {
                                     ref_columns: ref_cols,
                                     on_delete: fk.on_delete.as_ref().map(map_ref_action).unwrap_or_default(),
                                     on_update: fk.on_update.as_ref().map(map_ref_action).unwrap_or_default(),
+                                    match_kind,
                                 });
                             }
                             // 生成列：GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]。
@@ -1566,7 +1993,17 @@ impl PksSqlRouter {
                         field_type,
                         primary_key,
                         nullable,
-                        default: default_value,
+                        // 域 DEFAULT：列上未显式写 DEFAULT 时才生效（列级显式声明优先）。
+                        // 只有**字面量**能进 `default`（它存的是 JSON 值）；非字面量
+                        // 表达式不塞进 `default_expr`（那里走函数求值链路，塞字面量
+                        // 会改变语义），故忽略并记 debug——不做半吊子兜底。
+                        default: default_value.or_else(|| {
+                            resolved
+                                .default
+                                .as_deref()
+                                .and_then(super::domains::literal_text_to_json)
+                        }),
+                        default_expr: default_expr_text,
                         auto_increment,
                         ..Default::default()
                     });
@@ -1600,6 +2037,53 @@ impl PksSqlRouter {
                             },
                         );
                     }
+                    // G-18：FULLTEXT/SPATIAL 约束元数据注册（using 如实标记类型）。
+                    // fulltext 白名单列背后有真索引（写路径自动维护 TextPostingIndex）；
+                    // spatial/非白名单列仅声明面——warn 明示，不做假加速承诺。
+                    for (is_fulltext, hint, cols) in &pending_fs_indexes {
+                        let using = if *is_fulltext { "fulltext" } else { "rtree" };
+                        let name = gen_index_name(&table_name, hint.as_deref(), cols, false, &used);
+                        used.insert(name.clone());
+                        if *is_fulltext {
+                            for col in cols {
+                                if !pks_engine::executor::TEXT_INDEX_FIELDS.contains(&col.as_str()) {
+                                    tracing::warn!(
+                                        table = %table_name,
+                                        column = %col,
+                                        "FULLTEXT index declared on non-whitelist column: no auto \
+                                         TextPostingIndex will be maintained (auto fulltext covers \
+                                         content/text/body/description/title/$text only); \
+                                         MATCH...AGAINST UDF still works (row-level scoring)"
+                                    );
+                                }
+                            }
+                        } else {
+                            tracing::warn!(
+                                table = %table_name,
+                                columns = ?cols,
+                                "SPATIAL index declared on regular table: R-Tree indexes apply to \
+                                 columnar tables only (ColumnarCreate/Insert + SpatialBuildIndex); \
+                                 no spatial acceleration on the primary store (metadata registered)"
+                            );
+                        }
+                        entity.indexes.insert(
+                            name.clone(),
+                            IndexMeta {
+                                name: name.clone(),
+                                table: table_name.clone(),
+                                keys: cols
+                                    .iter()
+                                    .map(|c| IndexKeyPart::Column(c.clone()))
+                                    .collect(),
+                                unique: false,
+                                include: vec![],
+                                predicate: None,
+                                using: Some(using.to_string()),
+                                with_options: std::collections::HashMap::new(),
+                                concurrently: false,
+                            },
+                        );
+                    }
                     for (hint, expr) in &pending_checks {
                         let name = match hint {
                             Some(h) if !h.is_empty() => h.clone(),
@@ -1628,6 +2112,7 @@ impl PksSqlRouter {
                                 ref_columns: fk.ref_columns.clone(),
                                 on_delete: fk.on_delete,
                                 on_update: fk.on_update,
+                                match_kind: fk.match_kind,
                             },
                         );
                     }
@@ -1639,6 +2124,11 @@ impl PksSqlRouter {
                 }
                 // create_table 会校验表名、注入 _pks_uid、持久化
                 self.db.create_table(entity)?;
+                // G-15：建表成功后才登记临时表别名——失败不登记（否则逻辑名会
+                // 映射到一张并不存在的物理表，后续 DML 全打到空表上）。
+                if let Some(l) = temp_logical {
+                    self.register_temp_table(&l, &table_name);
+                }
                 // 登记生成列到运行期目录（仅当该表确实存在生成列定义时）。
                 if !pending_generated.is_empty() {
                     super::procedural::register_generated_columns(
@@ -1662,15 +2152,148 @@ impl PksSqlRouter {
                 ..
             } = stmt
             {
-                match self.ctx.sql(sql).await {
-                    Ok(b) => return Ok(RouteResult::DataFusion(b)),
+                // G-12 深语义：schema 是**库级命名空间**，落实例级注册表（跨
+                // router/请求可见），而不是只透传给 DataFusion（DF catalog 是
+                // 会话级，换个连接就看不见了，且本引擎的表名编码不走 DF schema）。
+                let name = match schema_name {
+                    sqlparser::ast::SchemaName::Simple(n) => n.to_string(),
+                    // AUTHORIZATION 子句需要角色/授权模型支撑——不做半吊子实现。
+                    _ => {
+                        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            "CREATE SCHEMA ... AUTHORIZATION is not supported (no authorization identifier model)".into(),
+                        )))
+                    }
+                };
+                let reg = super::schemas::schema_registry_for(self.db.as_ref());
+                match reg.create(&name) {
+                    Ok(()) => {}
                     Err(e) if *if_not_exists => {
-                        tracing::debug!(sql, "CREATE SCHEMA IF NOT EXISTS: DF 已存在/忽略");
+                        tracing::debug!(schema = %name, "CREATE SCHEMA IF NOT EXISTS: 已存在，忽略");
                         return Ok(RouteResult::DataFusion(vec![]));
                     }
-                    Err(e) => return Err(RouterError::DataFusion(e)),
+                    Err(e) => {
+                        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            e,
+                        )))
+                    }
+                }
+                // 同步到 DF catalog（best-effort）：让 `CREATE SCHEMA` 之后
+                // DataFusion 侧的 schema 视图也一致；失败不影响本引擎语义
+                // （名称解析不依赖 DF schema），故只记 debug。
+                if let Err(e) = self.ctx.sql(sql).await {
+                    tracing::debug!(schema = %name, error = %e, "CREATE SCHEMA: DF catalog 同步失败（不影响 PKS 命名空间）");
+                }
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+            // DROP SCHEMA [IF EXISTS] name [CASCADE|RESTRICT]
+            if let Statement::Drop {
+                object_type: sqlparser::ast::ObjectType::Schema,
+                names,
+                if_exists,
+                cascade,
+                ..
+            } = stmt
+            {
+                let name = names
+                    .first()
+                    .map(|n| n.to_string())
+                    .unwrap_or_default();
+                match self.drop_schema(&name, *if_exists, *cascade).await {
+                    Ok(dropped) => {
+                        tracing::info!(schema = %name, dropped, "DROP SCHEMA 完成");
+                        return Ok(RouteResult::DataFusion(vec![]));
+                    }
+                    Err(msg) => {
+                        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            msg,
+                        )))
+                    }
                 }
             }
+            // CREATE DOMAIN / CREATE TYPE（用户定义类型）：
+            // 此前 sqlparser 能解析但 router 无分支 → 落 DF 兜底报 not implemented。
+            // 这里登记到实例级类型注册表；**建表期解糖**（`CREATE TABLE` 列类型命中
+            // 域名时展开成基类型 + CHECK），故不碰引擎类型系统。见 router/domains.rs。
+            if let Statement::CreateDomain(cd) = stmt {
+                let name = super::domains::normalize_type_name(&cd.name);
+                // 限定名（s.pos）不做——域不支持 schema 限定（注册表是扁平的）。
+                if cd.name.0.len() > 1 {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "schema-qualified domain names are not supported (domains live in a flat namespace)".into(),
+                    )));
+                }
+                let (checks, not_null, default) =
+                    super::domains::extract_domain_constraints(&cd.constraints);
+                let def = super::domains::DomainDef {
+                    base: cd.data_type.clone(),
+                    checks,
+                    not_null,
+                    default: default.or_else(|| cd.default.as_ref().map(|e| e.to_string())),
+                };
+                let reg = super::domains::type_registry_for(self.db.as_ref());
+                if let Err(msg) = reg.create_domain(&name, def) {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(msg)));
+                }
+                tracing::info!(domain = %name, "CREATE DOMAIN 已登记");
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+            if let Statement::CreateType { name, representation } = stmt {
+                let key = super::domains::normalize_type_name(name);
+                if name.0.len() > 1 {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "schema-qualified type names are not supported (user types live in a flat namespace)".into(),
+                    )));
+                }
+                // `CREATE TYPE n AS <base>`：representation 为 None 时 sqlparser
+                // 给出的形态取决于上游；先按可识别的 representation 处理，其余
+                // （Composite / Range / base type 的 input-output）诚实拒绝。
+                let def = super::domains::type_def_from_representation(representation)
+                    .map_err(|msg| {
+                        RouterError::Dsqp(crate::error::PksError::ValidationError(msg))
+                    })?;
+                let reg = super::domains::type_registry_for(self.db.as_ref());
+                if let Err(msg) = reg.create_type(&key, def) {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(msg)));
+                }
+                tracing::info!(r#type = %key, "CREATE TYPE 已登记");
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+            // DROP DOMAIN [IF EXISTS] name [CASCADE|RESTRICT]
+            if let Statement::DropDomain(dd) = stmt {
+                let name = super::domains::normalize_type_name(&dd.name);
+                let reg = super::domains::type_registry_for(self.db.as_ref());
+                if !reg.drop_domain(&name) {
+                    if dd.if_exists {
+                        return Ok(RouteResult::DataFusion(vec![]));
+                    }
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        format!("domain \"{name}\" does not exist"),
+                    )));
+                }
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+            // DROP TYPE [IF EXISTS] name —— sqlparser 0.62 无 DropType 变体，
+            // 走通用 Drop（object_type = Type）。
+            if let Statement::Drop {
+                object_type: sqlparser::ast::ObjectType::Type,
+                names,
+                if_exists,
+                ..
+            } = stmt
+            {
+                let name = super::domains::normalize_type_name(&names[0]);
+                let reg = super::domains::type_registry_for(self.db.as_ref());
+                if !reg.drop_type(&name) {
+                    if *if_exists {
+                        return Ok(RouteResult::DataFusion(vec![]));
+                    }
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        format!("type \"{name}\" does not exist"),
+                    )));
+                }
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+
             if let Statement::CreateDatabase {
                 db_name: _,
                 if_not_exists: _,
@@ -1700,6 +2323,35 @@ impl PksSqlRouter {
             // 排序后受 LIMIT 约束的主键值集合，再把它作为 `IN (...)` 注入原 UPDATE 的
             // WHERE，复用既有 UPDATE 全链路（赋值 / owner 过滤 / 主键保护）仅改该子集。
             if let Statement::Update(upd) = &stmt {
+                // G-04 快赢：普通 UPDATE 元组赋值 `(a,b)=(...)` 会直达 DataFusion 而报
+                // "Tuples are not supported"。此处先展开为逐列赋值再重新派发（展开后已无元组，
+                // 二次派发走常规路径）。FROM/ORDER BY/RETURNING 各路径已用 expand_assignment 处理。
+                if upd
+                    .assignments
+                    .iter()
+                    .any(|a| matches!(a.target, sqlparser::ast::AssignmentTarget::Tuple(_)))
+                {
+                    // 展开为逐列赋值后直接走 DataFusion 兜底执行（与函数末尾默认路径同语义：
+                    // 执行 + 写失效 + AFTER 触发器），避免递归调用 async fn route。
+                    let new_upd = expand_update_assignments(upd);
+                    let new_stmt = sqlparser::ast::Statement::Update(new_upd);
+                    let new_sql = new_stmt.to_string();
+                    let batches = self
+                        .ctx
+                        .sql(&new_sql)
+                        .await
+                        .map_err(RouterError::DataFusion)?;
+                    if let Some(
+                        super::super::router_utils::InvalidationScope::Tables(ts),
+                    ) = write_invalidation_for_stmt(&new_stmt)
+                    {
+                        for t in &ts {
+                            self.db.executor.invalidate_table_external(t);
+                        }
+                    }
+                    self.fire_dml_triggers_from_stmt(&new_stmt, false, None).await?;
+                    return Ok(RouteResult::DataFusion(batches));
+                }
                 // UPDATE ... FROM ...：DF 自定义 provider 的 update 仅收 (赋值, WHERE 过滤)，
                 // 无 FROM 上下文，必须由 router 拦截后手动完成 join-update（#2 第三项补齐）。
                 // FROM 优先于 ORDER BY / RETURNING：含 FROM 时统一走 handle_update_from，
@@ -1787,6 +2439,38 @@ impl PksSqlRouter {
                 return Ok(RouteResult::DataFusion(vec![Self::int64_batch(&col, v)]));
             }
 
+            // CREATE MATERIALIZED VIEW（2026-10-03 OLAP 追评 ③）：
+            // 物化语义 = CTAS 真表 + 定义持久化（views 存 MATERIALIZED: 前缀
+            // marker，ensure_views_registered 据此跳过虚拟视图注册——表本体已
+            // 在盘上）。REFRESH MATERIALIZED VIEW 在 apis::execute 前置文本
+            // 拦截（sqlparser 0.62 无该 Statement 变体），drop 表后重放定义。
+            // 选型注：pks-matview crate 的受限模型（Projection/Filter/Aggregate
+            // 三型 + observer 增量）不覆盖任意 SQL；CTAS 复用路线天然支持
+            // 任意查询物化，与 PG 手动 REFRESH 语义一致（不承诺自动增量）。
+            if let Statement::CreateView(cv) = stmt
+                && cv.materialized
+            {
+                let view_name = leaf_name(&cv.name);
+                // 重名冲突：与既有表/视图/物化视图任一撞名都诚实拒绝
+                if !cv.or_replace && self.db.table_exists(&view_name) {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        format!("materialized view '{view_name}' already exists (use CREATE OR REPLACE MATERIALIZED VIEW to replace)"),
+                    )));
+                }
+                if cv.or_replace {
+                    let _ = self.db.drop_table(&view_name);
+                    let _ = self.db.drop_view(&view_name);
+                    let _ = self.ctx.session_context().deregister_table(view_name.clone());
+                }
+                // 改写为 CTAS 重派发（复用既有物化链路：batches→EntityDef→批量写）
+                let ctas_sql = format!("CREATE TABLE {view_name} AS {}", cv.query);
+                Box::pin(self.route(&ctas_sql, None)).await?;
+                // 定义持久化（marker 前缀；REFRESH 与重启重建的依据）
+                self.db.create_view(&view_name, &format!("MATERIALIZED:{sql}"))?;
+                tracing::info!(view = %view_name, "CREATE MATERIALIZED VIEW 已物化并持久化定义");
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+
             // CREATE VIEW → 持久化补齐（#19）。先在 DataFusion 当前会话注册视图
             // （register_all 自动拉起基表），使其立即可查；再持久化定义到 views.json，
             // 使其跨重启可见可查（PksSessionContext::ensure_views_registered 在会话
@@ -1836,9 +2520,10 @@ impl PksSqlRouter {
             if let Statement::Truncate(truncate) = stmt {
                 if let Some(target) = truncate.table_names.first() {
                     let table = leaf_name(&target.name);
-                    self.fire_dml_triggers_from_stmt(stmt, true).await?;
+                    // TRUNCATE 无行级上下文（标准里也不提供 OLD/NEW）→ 语句级触发
+                    self.fire_dml_triggers_from_stmt(stmt, true, None).await?;
                     self.truncate_table_rows(&table).await?;
-                    self.fire_dml_triggers_from_stmt(stmt, false).await?;
+                    self.fire_dml_triggers_from_stmt(stmt, false, None).await?;
                     return Ok(RouteResult::Dsqp(crate::protocol::DsqpResponse {
                         status: "ok".into(),
                         operation: "truncate".into(),
@@ -1927,10 +2612,14 @@ impl PksSqlRouter {
                     if self.should_route_to_dsqp(&req) || index_usable {
                         // #9 触发器真挂载：DML 执行**前**触发 BEFORE 触发器
                         // （失败则中止原 DML，不执行 execute_async）。
-                        self.fire_dml_triggers_from_stmt(stmt, true).await?;
+                        // G-08 深语义：行上下文（OLD/NEW）必须在**写执行前**捕获——
+                        // UPDATE/DELETE 的 OLD 是变更前的值，语句落库后就读不到了。
+                        let row_ctx = self.capture_dml_row_ctx(stmt).await;
+                        self.fire_dml_triggers_from_stmt(stmt, true, Some(&row_ctx)).await?;
                         let resp = self.db.execute_async(req).await?;
-                        // DML 成功后触发匹配的 AFTER 触发器。
-                        self.fire_dml_triggers_from_stmt(stmt, false).await?;
+                        // DML 成功后触发匹配的 AFTER 触发器（复用写前捕获的上下文：
+                        // AFTER 触发器看到的 OLD 仍是变更前的值，符合 SQL 语义）。
+                        self.fire_dml_triggers_from_stmt(stmt, false, Some(&row_ctx)).await?;
                         return Ok(RouteResult::Dsqp(resp));
                     }
                 }
@@ -1943,6 +2632,14 @@ impl PksSqlRouter {
             self.rewrite_udf_calls(sql)
         } else {
             sql.to_string()
+        };
+        // G-08 深语义：DF 兜底**写**路径也要在写执行前捕获行上下文——
+        // 转译失败的 UPDATE/DELETE（如 `SET v = v + 5` 这类表达式赋值走不到
+        // DSQP）同样需要 OLD/NEW；写一旦落库，OLD 就再也读不到了。
+        // 只对写语句捕获（查询返回空上下文，零副作用）。
+        let df_row_ctx = match stmt {
+            Some(s) if is_dml_stmt(s) => self.capture_dml_row_ctx(s).await,
+            _ => super::procedural::DmlRowCtx::default(),
         };
         let batches = self.ctx.sql(&effective_sql).await?;
         // P2x 修复（写结果被缓存 → 同文写静默 no-op）：兜底执行不区分读写——
@@ -1970,7 +2667,10 @@ impl PksSqlRouter {
         }
         // #9 触发器真挂载：DF 通道 DML（兜底写路径）成功后触发匹配的 AFTER 触发器。
         if let Some(s) = stmt {
-            self.fire_dml_triggers_from_stmt(s, false).await?;
+            // 复用写前捕获的行上下文（写语句才有；查询路径是 default 空上下文，
+            // 与"没有触发器匹配"等价，行为不变）。
+            self.fire_dml_triggers_from_stmt(s, false, Some(&df_row_ctx))
+                .await?;
         }
         Ok(RouteResult::DataFusion(batches))
     }
@@ -2702,25 +3402,10 @@ impl PksSqlRouter {
         let mut projections: Vec<String> = Vec::new();
         projections.push(format!("{target_ref}.{pk_name} AS __pks_join_key"));
         for asn in &upd.assignments {
-            let col = match &asn.target {
-                AssignmentTarget::ColumnName(obj) => obj
-                    .0
-                    .last()
-                    .and_then(|p| p.as_ident())
-                    .map(|i| i.value.clone())
-                    .ok_or_else(|| {
-                        RouterError::Dsqp(crate::error::PksError::ValidationError(
-                            "UPDATE ... FROM: cannot resolve assignment target column".into(),
-                        ))
-                    })?,
-                AssignmentTarget::Tuple(_) => {
-                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
-                        "UPDATE ... FROM: tuple assignment `(a,b)=(...)` is not supported".into(),
-                    )))
-                }
-            };
-            let val_sql = asn.value.to_string();
-            projections.push(format!("({val_sql}) AS {col}"));
+            // 元组赋值 `(a,b)=(1,2)` 展开为逐列投影（G-04）
+            for (col, val_sql) in expand_assignment(asn)? {
+                projections.push(format!("({val_sql}) AS {col}"));
+            }
         }
         let sel_sql = match &upd.selection {
             Some(s) => format!(" WHERE {s}"),
@@ -2893,6 +3578,26 @@ impl PksSqlRouter {
         };
         let source_sql = m.source.to_string();
         let on_sql = m.on.to_string();
+        // 源表引用名（alias 优先，否则表名叶），用于 INSERT ROW / BY SOURCE 等需引用源列的场景
+        let source_ref = match &m.source {
+            TableFactor::Table { name, alias, .. } => alias
+                .as_ref()
+                .map(|a| a.name.value.clone())
+                .unwrap_or_else(|| leaf_name(name)),
+            TableFactor::Derived { alias, .. } => alias
+                .as_ref()
+                .map(|a| a.name.value.clone())
+                .ok_or_else(|| {
+                    RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "MERGE source subquery requires an alias".into(),
+                    ))
+                })?,
+            _ => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    "MERGE: unsupported source table factor".into(),
+                )))
+            }
+        };
 
         // 2) 主键列（定位目标存储行）
         let pk_name = self
@@ -2923,38 +3628,19 @@ impl PksSqlRouter {
                         let mut projections = vec![format!("{target_ref}.{pk_name} AS __pks_key")];
                         let mut cols: Vec<String> = Vec::new();
                         for asn in &u.assignments {
-                            let col = match &asn.target {
-                                AssignmentTarget::ColumnName(obj) => obj
-                                    .0
-                                    .last()
-                                    .and_then(|p| p.as_ident())
-                                    .map(|i| i.value.clone())
-                                    .ok_or_else(|| {
-                                        RouterError::Dsqp(
-                                            crate::error::PksError::ValidationError(
-                                                "MERGE UPDATE: cannot resolve assignment column"
-                                                    .into(),
-                                            ),
-                                        )
-                                    })?,
-                                AssignmentTarget::Tuple(_) => {
+                            // 元组赋值 `(a,b)=(1,2)` 展开为逐列投影（G-04）
+                            for (col, val_sql) in expand_assignment(asn)? {
+                                if col == pk_name {
                                     return Err(RouterError::Dsqp(
-                                        crate::error::PksError::ValidationError(
-                                            "MERGE UPDATE: tuple assignment is not supported".into(),
-                                        ),
-                                    ))
+                                        crate::error::PksError::ValidationError(format!(
+                                            "MERGE UPDATE SET primary key column '{pk_name}' is not \
+                                             allowed; use DELETE+INSERT"
+                                        )),
+                                    ));
                                 }
-                            };
-                            if col == pk_name {
-                                return Err(RouterError::Dsqp(
-                                    crate::error::PksError::ValidationError(format!(
-                                        "MERGE UPDATE SET primary key column '{pk_name}' is not \
-                                         allowed; use DELETE+INSERT"
-                                    )),
-                                ));
+                                projections.push(format!("({val_sql}) AS {col}"));
+                                cols.push(col);
                             }
-                            projections.push(format!("({}) AS {}", asn.value, col));
-                            cols.push(col);
                         }
                         let extra = u
                             .update_predicate
@@ -3033,30 +3719,19 @@ impl PksSqlRouter {
                         )))
                     }
                 },
-                MergeClauseKind::NotMatched => match &cl.action {
+                MergeClauseKind::NotMatched | MergeClauseKind::NotMatchedByTarget => match &cl.action {
                     MergeAction::Insert(ins) => {
-                        let mut cols: Vec<String> = Vec::new();
-                        for o in &ins.columns {
-                            let c = o
-                                .0
-                                .last()
-                                .and_then(|p| p.as_ident())
-                                .map(|i| i.value.clone())
-                                .ok_or_else(|| {
-                                    RouterError::Dsqp(crate::error::PksError::ValidationError(
-                                        "MERGE INSERT: cannot resolve column name".into(),
-                                    ))
-                                })?;
-                            cols.push(c);
-                        }
-                        if cols.is_empty() {
-                            return Err(RouterError::Dsqp(
-                                crate::error::PksError::ValidationError(
-                                    "MERGE INSERT requires an explicit column list".into(),
-                                ),
-                            ));
-                        }
-                        let exprs = match &ins.kind {
+                        let schema_fields: Vec<String> = self
+                            .db
+                            .entity_graph()
+                            .get(&table)
+                            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+                            .unwrap_or_default();
+                        // 解析插入列与值表达式：
+                        // - VALUES 形态：列来自显式列清单，值来自单 VALUES 行；
+                        // - BigQuery INSERT ROW 形态：列 = 目标表全部列，值 = 源表同名列
+                        //   （等价改写为单 VALUES 行，复用下方反连接逻辑）。
+                        let (cols, exprs): (Vec<String>, Vec<String>) = match &ins.kind {
                             MergeInsertKind::Values(v) => {
                                 if v.rows.len() != 1 {
                                     return Err(RouterError::Dsqp(
@@ -3065,16 +3740,83 @@ impl PksSqlRouter {
                                         ),
                                     ));
                                 }
-                                &v.rows[0].content
+                                let c: Vec<String> = ins
+                                    .columns
+                                    .iter()
+                                    .map(|o| {
+                                        o.0.last()
+                                            .and_then(|p| p.as_ident())
+                                            .map(|i| i.value.clone())
+                                            .ok_or_else(|| {
+                                                RouterError::Dsqp(
+                                                    crate::error::PksError::ValidationError(
+                                                        "MERGE INSERT: cannot resolve column name".into(),
+                                                    ),
+                                                )
+                                            })
+                                    })
+                                    .collect::<Result<Vec<_>, _>>()?;
+                                if c.is_empty() {
+                                    return Err(RouterError::Dsqp(
+                                        crate::error::PksError::ValidationError(
+                                            "MERGE INSERT requires an explicit column list".into(),
+                                        ),
+                                    ));
+                                }
+                                let e: Vec<String> =
+                                    v.rows[0].content.iter().map(|x| x.to_string()).collect();
+                                (c, e)
                             }
                             MergeInsertKind::Row => {
-                                return Err(RouterError::Dsqp(
-                                    crate::error::PksError::ValidationError(
-                                        "MERGE INSERT ROW (BigQuery form) is not supported".into(),
-                                    ),
-                                ))
+                                if !ins.columns.is_empty() {
+                                    return Err(RouterError::Dsqp(
+                                        crate::error::PksError::ValidationError(
+                                            "MERGE INSERT ROW (BigQuery form) does not accept an explicit column list".into(),
+                                        ),
+                                    ));
+                                }
+                                if schema_fields.is_empty() {
+                                    return Err(RouterError::Dsqp(
+                                        crate::error::PksError::ValidationError(format!(
+                                            "MERGE INSERT ROW: cannot resolve target schema for '{table}'"
+                                        )),
+                                    ));
+                                }
+                                // 仅取用户列（排除系统 _pks_* 列）：INSERT ROW 由源同名列取值，
+                                // 系统列（_pks_uid/_pks_owner 等）由 storage 自动维护，源表无这些列。
+                                let user_fields: Vec<String> = schema_fields
+                                    .iter()
+                                    .filter(|f| !f.starts_with("_pks_"))
+                                    .cloned()
+                                    .collect();
+                                if user_fields.is_empty() {
+                                    return Err(RouterError::Dsqp(
+                                        crate::error::PksError::ValidationError(format!(
+                                            "MERGE INSERT ROW: target '{table}' has no user columns"
+                                        )),
+                                    ));
+                                }
+                                let e: Vec<String> = user_fields
+                                    .iter()
+                                    .map(|f| format!("{source_ref}.{f}"))
+                                    .collect();
+                                (user_fields.clone(), e)
                             }
                         };
+                        if exprs.len() != cols.len() {
+                            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                                "MERGE INSERT column/value count mismatch: {} columns vs {} values",
+                                cols.len(),
+                                exprs.len()
+                            ))));
+                        }
+                        if cols.is_empty() {
+                            return Err(RouterError::Dsqp(
+                                crate::error::PksError::ValidationError(
+                                    "MERGE INSERT requires an explicit column list".into(),
+                                ),
+                            ));
+                        }
                         if exprs.len() != cols.len() {
                             return Err(RouterError::Dsqp(
                                 crate::error::PksError::ValidationError(format!(
@@ -3141,11 +3883,108 @@ impl PksSqlRouter {
                         )))
                     }
                 },
-                _ => {
-                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
-                        "MERGE WHEN NOT MATCHED BY TARGET / BY SOURCE is not supported".into(),
-                    )))
-                }
+                MergeClauseKind::NotMatchedBySource => match &cl.action {
+                    MergeAction::Delete { .. } => {
+                        // 源被包成 __pks_src（带 __pks_hit 标记列）作反连接右表，故 ON 子句中
+                        // 引用原源别名（如 src.id）的部分需同步改写为 __pks_src.id。
+                        let on_sql_src = on_sql.replace(&format!("{source_ref}."), "__pks_src.");
+                        // 差集：目标 LEFT JOIN 源 ON 命中条件，源标记 IS NULL = 未被源匹配
+                        let src_wrapped = format!(
+                            "(SELECT *, 1 AS __pks_hit FROM ({source_sql})) AS __pks_src"
+                        );
+                        let sql = format!(
+                            "SELECT {target_ref}.{pk_name} AS __pks_key FROM {} LEFT JOIN {} ON {} \
+                             WHERE __pks_src.__pks_hit IS NULL{}",
+                            m.table,
+                            src_wrapped,
+                            on_sql_src,
+                            pred_sql
+                        );
+                        let batches = self.ctx.sql(&sql).await.map_err(RouterError::DataFusion)?;
+                        let mut json_rows = Vec::new();
+                        for b in &batches {
+                            json_rows.extend(Self::record_batch_to_json_rows(b)?);
+                        }
+                        let pk_map = self.pk_to_key_map(&table, &pk_name)?;
+                        for jr in &json_rows {
+                            let Some(pkv) = jr.get("__pks_key") else { continue };
+                            let Some(&key) = pk_map.get(&pkv.to_string()) else { continue };
+                            storage.delete(&table, key)?;
+                            total += 1;
+                        }
+                    }
+                    MergeAction::Update(u) => {
+                        // 源被包成 __pks_src（带 __pks_hit 标记列），ON 子句源别名需同步改写
+                        let on_sql_src = on_sql.replace(&format!("{source_ref}."), "__pks_src.");
+                        let mut projections = vec![format!("{target_ref}.{pk_name} AS __pks_key")];
+                        let mut cols: Vec<String> = Vec::new();
+                        for asn in &u.assignments {
+                            // 元组赋值 `(a,b)=(1,2)` 展开为逐列投影（G-04）
+                            for (col, val_sql) in expand_assignment(asn)? {
+                                if col == pk_name {
+                                    return Err(RouterError::Dsqp(
+                                        crate::error::PksError::ValidationError(format!(
+                                            "MERGE UPDATE SET primary key column '{pk_name}' is not \
+                                             allowed; use DELETE+INSERT"
+                                        )),
+                                    ));
+                                }
+                                projections.push(format!("({val_sql}) AS {col}"));
+                                cols.push(col);
+                            }
+                        }
+                        let src_wrapped = format!(
+                            "(SELECT *, 1 AS __pks_hit FROM ({source_sql})) AS __pks_src"
+                        );
+                        let extra = u
+                            .update_predicate
+                            .as_ref()
+                            .map(|p| format!(" AND {p}"))
+                            .unwrap_or_default();
+                        let sql = format!(
+                            "SELECT {} FROM {} LEFT JOIN {} ON {}{} WHERE __pks_src.__pks_hit IS NULL{}",
+                            projections.join(", "),
+                            m.table,
+                            src_wrapped,
+                            on_sql_src,
+                            extra,
+                            pred_sql
+                        );
+                        let batches = self.ctx.sql(&sql).await.map_err(RouterError::DataFusion)?;
+                        let mut json_rows = Vec::new();
+                        for b in &batches {
+                            json_rows.extend(Self::record_batch_to_json_rows(b)?);
+                        }
+                        let pk_map = self.pk_to_key_map(&table, &pk_name)?;
+                        for jr in &json_rows {
+                            let Some(pkv) = jr.get("__pks_key") else { continue };
+                            let Some(&key) = pk_map.get(&pkv.to_string()) else { continue };
+                            let Some(existing) = storage.get(&table, key)? else { continue };
+                            let mut new_values: HashMap<String, serde_json::Value> = HashMap::new();
+                            for (i, f) in existing.field_names.iter().enumerate() {
+                                if let Some(cv) = existing.values.get(i) {
+                                    new_values.insert(
+                                        f.clone(),
+                                        compact_value_to_json(cv)
+                                            .unwrap_or(serde_json::Value::Null),
+                                    );
+                                }
+                            }
+                            for c in &cols {
+                                if let Some(v) = jr.get(c) {
+                                    new_values.insert(c.clone(), v.clone());
+                                }
+                            }
+                            storage.update(&table, key, new_values)?;
+                            total += 1;
+                        }
+                    }
+                    _ => {
+                        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            "MERGE WHEN NOT MATCHED BY SOURCE supports UPDATE/DELETE only".into(),
+                        )))
+                    }
+                },
             }
         }
 
@@ -3632,4 +4471,16 @@ fn project_out_columns(
             "CTAS column-security projection failed: {e}"
         )))
     })
+}
+
+/// G-08：是否为会产生行级 OLD/NEW 上下文的写语句（INSERT/UPDATE/DELETE）。
+///
+/// 用于 DF 兜底写路径——只有写语句需要在执行前捕获行上下文；查询捕获是空操作。
+fn is_dml_stmt(s: &sqlparser::ast::Statement) -> bool {
+    matches!(
+        s,
+        sqlparser::ast::Statement::Insert(_)
+            | sqlparser::ast::Statement::Update(_)
+            | sqlparser::ast::Statement::Delete(_)
+    )
 }

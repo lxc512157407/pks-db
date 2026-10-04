@@ -36,7 +36,7 @@ pub use super::router_utils::{
 const ROW_THRESHOLD: u64 = 100_000;
 
 /// 路由执行结果：标记走了哪条路径，便于上层处理与观测。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum RouteResult {
     /// 走了 DSQP 直译路径（简单查询）。
     Dsqp(DsqpResponse),
@@ -44,6 +44,13 @@ pub enum RouteResult {
     DataFusion(Vec<RecordBatch>),
     /// 命中执行缓存（复杂查询重复执行，跳过 DataFusion）。
     DataFusionCacheHit(Vec<RecordBatch>),
+    /// G-09：存储过程 `CALL` 返回的**多结果集**（过程体内有多条 SELECT，每条
+    /// 各成一个结果集——MySQL 存储过程语义）。
+    ///
+    /// 只在结果集 **≥2** 时才产出本变体；单结果集仍走上面三种原始形态，
+    /// 既有消费方（pgwire / HTTP / 测试断言）零感知零回归。内部元素可以是
+    /// 上述任意形态（各结果集独立走自己的执行路径）。
+    Multi(Vec<RouteResult>),
 }
 
 /// 路由执行错误。
@@ -96,6 +103,20 @@ pub struct PksSqlRouter {
     /// （它们多以匿名/超管身份直跑）；SQL 兼容测试套件用 `new_enforcing()` 开启
     /// 以验证「GRANT 后查询真放行」的端到端链路。
     rbac_enforced: bool,
+    /// G-08 触发器递归深度：触发器体 route 再入时 >0，DML 触发器挂接点直接
+    /// 跳过（防触发器互写爆栈）。原 depth 参数恒 0 未生效，此为真正生效版。
+    trigger_depth: parking_lot::Mutex<u32>,
+    /// G-08 持久化：持久化触发器重注册守卫（router 生命周期只重放一次）。
+    /// route 开头 swap(true) 后再重放，重放递归进入 route 时不会再入。
+    triggers_reregistered: std::sync::atomic::AtomicBool,
+    /// G-15 深语义：会话 id——临时表物理名的命名空间分片（`pg_temp_<sid>_<name>`）。
+    /// 未显式绑定时 `new()` 自动分配，作用域即本 router 实例生命周期；pgwire 用
+    /// `with_session_id(conn_id)` 绑成连接级。
+    session_id: String,
+    /// G-15 深语义：会话级临时表映射（逻辑名小写 → 会话私有物理名）。
+    /// 空映射时名称解析整段短路（见 `temp_tables::resolve_temp_names`），
+    /// 既有路径零开销零行为差。
+    temp_tables: parking_lot::Mutex<TempTableMap>,
 }
 
 /// 将连接串中的密码替换为 `***`，用于列表展示。
@@ -136,9 +157,16 @@ pub fn mask_conn_str(conn_str: &str) -> String {
 }
 
 mod apis;
+mod df_compat;
 mod judge;
+mod pivot;
+mod domains;
 mod procedural;
 mod route;
+mod schemas;
+mod temp_tables;
+
+pub(crate) use temp_tables::{TempTableMap, next_session_id};
 
 #[cfg(test)]
 mod cost_routing_tests;
@@ -163,6 +191,10 @@ mod update_order_by_tests;
 #[cfg(test)]
 mod savepoint_tests;
 #[cfg(test)]
+mod schema_tests;
+#[cfg(test)]
+mod domain_type_tests;
+#[cfg(test)]
 mod update_from_tests;
 #[cfg(test)]
 mod merge_tests;
@@ -174,3 +206,15 @@ mod alter_drop_column_tests;
 mod index_tests;
 #[cfg(test)]
 mod sql_compat_integration_tests;
+#[cfg(test)]
+mod information_schema_tests;
+#[cfg(test)]
+mod default_expr_tests;
+#[cfg(test)]
+mod temp_table_tests;
+#[cfg(test)]
+mod pivot_tests;
+#[cfg(test)]
+mod call_multi_result_tests;
+#[cfg(test)]
+mod trigger_old_new_tests;

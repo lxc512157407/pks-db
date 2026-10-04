@@ -2411,3 +2411,66 @@ async fn slt_repro_create_then_insert_df_visibility() {
     assert_eq!(rows.len(), 1, "REPLACE keeps single row");
     assert_eq!(rows[0]["y"], json!("replaced"));
 }
+
+// ===== DF 兼容形态改写验收（B 轨速赢，2026-10-04：SLT 撞名 ~1.1 万 + 一元 + ~7 千失败族）=====
+// 覆盖探针实测的失败形态（df_compat.rs 头注释）：撞名别名 / DISTINCT 裸列重复 /
+// 隐式名撞显式别名 / 聚合同别名 / 一元 + 文本列（投影 + WHERE）/ 嵌套一元 + + 36。
+// 红绿举证：停用 df_compat 改写（DF_COMPAT_OFF=1 环境变量或回退接线）→ 撞名与
+// 一元 + 文本形态全红（DF 规划期拒绝）。
+#[tokio::test]
+async fn df_compat_rewrite_unary_plus_and_dup_names() {
+    use crate::auth::{Principal, scope_principal};
+    let (db, router) = new_router().await;
+    let _ = db;
+    let q = |sql: &'static str| {
+        let r = &router;
+        async move {
+            scope_principal(Some(Principal::super_admin("t")), r.execute_rows(sql))
+                .await
+                .expect("query must succeed after df-compat rewrite")
+                .len()
+        }
+    };
+    exec(&router, "CREATE TABLE probe_t (col0 INT, col2 INT, name TEXT)").await.expect("create");
+    exec(&router, "INSERT INTO probe_t (col0, col2, name) VALUES (1, 2, 'x')").await.expect("insert");
+
+    // 一元 + 文本列（SQLite 全类型 no-op）：投影处
+    assert_eq!(q("SELECT + name FROM probe_t").await, 1, "unary + on text column must be no-op");
+    // 一元 + 文本列：WHERE 处（语料高频形态）
+    assert_eq!(q("SELECT col0 FROM probe_t WHERE + name IS NOT NULL").await, 1, "unary + in WHERE must be no-op");
+    // 嵌套一元 +（`+ + 36`）
+    assert_eq!(q("SELECT + + 36 AS v FROM probe_t").await, 1, "nested unary + must strip fully");
+
+    // 撞名别名（SLT 台账最高频形态）
+    assert_eq!(q("SELECT -0 AS c0, col2 * 60 AS c0 FROM probe_t").await, 1, "duplicate alias must not fail planning");
+    // DISTINCT 裸列重复
+    assert_eq!(q("SELECT DISTINCT col2, col2 FROM probe_t").await, 1, "DISTINCT dup bare column must not fail");
+    // 表达式隐式名撞显式别名（语料原句形态）
+    assert_eq!(q("SELECT -90 AS col1, col2 * CAST(-1 AS INTEGER) col1 FROM probe_t").await, 1, "implicit name colliding alias must not fail");
+    // 聚合同别名
+    assert_eq!(q("SELECT SUM(col2) s, COUNT(col2) s FROM probe_t").await, 1, "aggregate dup alias must not fail");
+}
+
+// b44 P7 形态回归锚点：嵌套一元负号 `- - col0` + 一元 `+` 序列（`+ - 25 + + 96`）。
+// 改写剥 `+` 后 AST 重渲染产生 `--col0` 粘连（sqlparser UnaryOp Display 无空格），
+// 被 SQL 词法器当行注释吞到 EOF——sanitize_rendered_sql 拆 `- -` 防护。
+// 红态实锤：无防护时 route 层 ParserError("Expected: an expression, found: EOF")。
+#[tokio::test]
+async fn df_compat_regen_double_minus_not_comment() {
+    let sql = "SELECT ALL - col0, col2 AS col0 FROM tab0 WHERE - 64 NOT BETWEEN NULL AND - - col0 * + - 25 + + 96";
+    let stmts = crate::sql_compat::parser::parse_sql(sql).expect("parse");
+    let mut st = stmts.into_iter().next().expect("one statement");
+    super::df_compat::rewrite_df_compat(&mut st);
+    let sanitized = super::df_compat::sanitize_rendered_sql(&st.to_string());
+    let reparsed = crate::sql_compat::parser::parse_sql(&sanitized);
+    assert!(
+        reparsed.is_ok(),
+        "sanitize 后必须可回放: {:?} | text={sanitized}",
+        reparsed.err()
+    );
+    // route 层端到端：不得再报 EOF（tab0 不存在是预期错误，只断言不是 ParserError）
+    let (_db, router) = new_router().await;
+    let r = router.execute(sql).await;
+    let msg = r.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(!msg.contains("EOF"), "双负号被当注释: {msg}");
+}
