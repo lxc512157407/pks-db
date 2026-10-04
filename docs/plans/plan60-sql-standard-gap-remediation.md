@@ -474,6 +474,22 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 2. 补 ORM 探查/迁移语料（G-06 information_schema 完成后可跑 Hibernate/SQLAlchemy/Superset 类语句）；
 3. 目标改写为可验收形式：**"实用语料 pass-rate ≥ 95%"**——M1-M4 + 语料补齐后测量验收，未达标的失败语料回流为新工作项。
 
+### 9.3.1 基线实测（2026-10-04，§9.3 首次全量落地）
+
+**SLT 全量（gregrahn/sqllogictest，622 文件实跑 468）**：**425.9 万查询 pass-rate 97.1%**（pass 413.4 万 + 已认可语料错误 1323 / 总 425.9 万；mismatch 6.1 万 / exec_err 6.2 万 / 条件跳过 118.5 万不计分母），用时 5.7h（`SLT_FILES=@all`，台账 `target/slt-ledger-plan60/`）。**95% 目标在此语料已达标**；但分母以分析型 SELECT 为主（random/index 族），写路径与 DDL 覆盖薄，不能外推为"全面 95%"。
+
+**错误指纹 Top 归类（回流工作项）**：
+1. `Projections require unique expression names`（DF 规划期，11422 条）——DF 上游限制，重复表达式投影去重改写（router 翻译层可做）；
+2. `Unary operator '+' only supports numeric`（7075 条）——SQLite 一元 + 用于字符串→数值强转语义，翻译层补 cast 改写；
+3. `no association path found from tabX to colY`（DSQP 校验，~3.4 万条）——DSQP 直译路径的多表关联列解析失败后未回退 DF（fallback 缺失，含关联引用的语句被判进直译路径）；
+4. `Schema contains qualified field name cor0.colX and unqualified`（~1700 条）——相关子查询列名歧义（DF 上游）。
+
+**evidence 语言面（plan60 相关）修复与发现（2026-10-04）**：
+- ✅ **SLT runner halt 孤儿条件缺陷修复**（`slt_corpus_runner.rs`）：crate parser 把 `onlyif X halt` 惯用法的条件烘焙进 halt 后**首条 statement/query 记录本体**（halt 不消费条件），crate `should_skip` 见任一 onlyif 不含本引擎即跳——`onlyif mssql halt / onlyif oracle halt` 排他惯用法（evidence 6 文件）把 CREATE TABLE 误跳过，全文件级联 table not found（`slt_lang_replace.test` 0/13 全灭实锤）。修复 = halt 未停我们时记孤儿条件数，下一 statement/query 到达时剥前缀（`halt_orphan_conds`）。修后 replace **6/6 全绿**、droptrigger 报错消失、25 runner 单测无回归。**引擎 REPLACE 语义本身无恙**（router 层复现测试 `slt_repro_create_then_insert_df_visibility` 为证，UPSERT 6 形态声明不被本事件动摇）。
+- ✅ **CREATE TRIGGER 重名静默覆盖 → 诚实拒绝**（`procedural.rs` `handle_create_trigger`：HashMap insert 前查重，SQLite/PG 语义对齐；SLT slt_lang_createtrigger.test:28 实锤）。
+- 📋 **挂账①UPDATE 0 行命中报错 vs SQL no-op 语义**：引擎层有意设计（OrphanResurrection 契约——"断链前的 success+0 行收紧为显式异常态"，`update_main.rs:213`，3 处测试锚定：`executor_core_coverage_supplement_tests.rs:596` / `db_stress.rs` / `isolation_matrix_v2_tests.rs`）。SQL 标准（PG/SQLite）0 行 UPDATE 是 no-op 成功。**处置选项：SQL 翻译层把 0 行 error 吞转 success+rows_affected=0（只动 SQL 面不动引擎契约），或维持现状按方言差异记账——需裁定**。
+- 📋 **挂账②UPDATE 未知列静默成功**：引擎 PATCH 合并语义无 schema 校验（`update_write.rs:92` `merge_patch_row` 直接合并 data_map），SQLite 拒绝 `UPDATE t1 SET z='foo'`（列不存在）。**处置：SQL 翻译层（router+plugin 双路径）加 EntityDef 列存在性校验，引擎 API 层 PATCH 语义不动**——量小，可并入下次 SQL 兼容批次。
+
 ---
 
 ## 10. 与 MySQL / PostgreSQL 对标：能否独立当传统数据库？（2026-10-01 追加）

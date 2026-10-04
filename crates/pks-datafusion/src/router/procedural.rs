@@ -81,6 +81,19 @@ enum Scalar {
     Str(String),
 }
 
+/// G-09：把求值后的标量转回 SQL 字面量文本（供 @param 语句替换）。
+/// 表达式/子查询实参求值成标量后，替换进语句的是**字面量**而非表达式原文。
+fn scalar_to_sql_literal(s: &Scalar) -> String {
+    match s {
+        Scalar::Null => "NULL".to_string(),
+        Scalar::Bool(b) => b.to_string(),
+        Scalar::Int(i) => i.to_string(),
+        Scalar::Float(f) => f.to_string(),
+        // 单引号成对转义（SQL 标准字面量）。
+        Scalar::Str(t) => format!("'{}'", t.replace('\'', "''")),
+    }
+}
+
 /// WHILE 循环最大迭代次数（防失控死循环）。
 const MAX_WHILE_ITERS: usize = 10_000;
 
@@ -432,10 +445,15 @@ struct CursorState {
     pos: usize,
 }
 
-/// 库级隔离的目录：外键 = `PksDb` 实例指针（usize），内键 = 对象名。
-type DbKey = usize;
+/// 库级隔离的目录：外键 = PksDb 实例唯一 id，内键 = 对象名。
+///
+/// **不得用 `Arc::as_ptr` 作键**：指针在实例 drop 后被新分配复用，旧实例
+/// 残留的触发器/过程（含未解析的 `@a` 变量）会"幽灵复活"到不相干的新
+/// 实例上（跨测试浮动红灯 + 重开库幽灵对象的根源）。改用 PksDb.instance_id
+/// （进程内单调递增，永不复用）。
+type DbKey = u64;
 fn db_key(db: &Arc<PksDb>) -> DbKey {
-    Arc::as_ptr(db) as DbKey
+    db.instance_id
 }
 
 static PROC_CATALOG: Lazy<Mutex<HashMap<DbKey, HashMap<String, ProcDef>>>> =
@@ -453,7 +471,9 @@ static GENERATED_COLUMNS: Lazy<Mutex<HashMap<DbKey, HashMap<String, Vec<(String,
     Lazy::new(|| Mutex::new(HashMap::new()));
 
 /// 把某表的生成列定义登记进运行期目录（CREATE TABLE 解析期调用）。
-/// 空表（无生成列）直接忽略，不占目录项。
+/// 空表（无生成列）直接忽略，不占目录项。G-10：同步镜像到 `PksDb.generated_columns`
+/// 并落 `generated_columns.json`（落盘失败仅告警——运行期目录已登记，功能不受阻，
+/// 下次任意建表会重新落盘收敛）。
 pub(crate) fn register_generated_columns(
     db: &Arc<PksDb>,
     table: &str,
@@ -467,7 +487,30 @@ pub(crate) fn register_generated_columns(
         .unwrap()
         .entry(db_key(db))
         .or_default()
-        .insert(table.to_string(), cols);
+        .insert(table.to_string(), cols.clone());
+    if let Err(e) = db.register_generated_columns(table, cols) {
+        tracing::warn!(table = %table, error = %e, "生成列定义落盘失败");
+    }
+}
+
+/// 取某表的生成列名列表（无生成列返回空 vec）。供 INSERT 显式写入校验使用。
+pub(crate) fn generated_columns_for(db: &Arc<PksDb>, table: &str) -> Vec<String> {
+    GENERATED_COLUMNS
+        .lock()
+        .unwrap()
+        .get(&db_key(db))
+        .and_then(|m| m.get(table))
+        .map(|cols| cols.iter().map(|(n, _)| n.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// G-10 DROP TABLE 级联：移除某表的生成列运行期定义，返回是否确有清理。
+pub(crate) fn take_generated_columns_for_table(db: &Arc<PksDb>, table: &str) -> bool {
+    let mut reg = GENERATED_COLUMNS.lock().unwrap();
+    match reg.get_mut(&db_key(db)) {
+        Some(m) => m.remove(table).is_some(),
+        None => false,
+    }
 }
 
 /// 取对象名的叶段（去掉 schema 前缀）。
@@ -593,7 +636,7 @@ impl PksSqlRouter {
     /// CREATE TRIGGER：登记进目录并**真挂载 DML 钩子**（#9 触发器真执行）。
     pub(crate) async fn handle_create_trigger(
         &self,
-        _sql: &str,
+        sql: &str,
         ct: &CreateTrigger,
     ) -> Result<RouteResult, RouterError> {
         let table = leaf_name(&ct.table_name);
@@ -630,14 +673,136 @@ impl PksSqlRouter {
             body_stmts,
             exec_proc,
         };
-        TRIGGERS
-            .lock()
-            .unwrap()
-            .entry(db_key(&self.db))
-            .or_default()
-            .insert(ct.name.to_string(), def);
+        // 重名拒绝（SLT slt_lang_createtrigger.test:28 实锤）：SQLite/PG 语义
+        // CREATE TRIGGER 同名已存在即报错，静默覆盖会让旧触发器体被悄悄替换。
+        {
+            let mut guard = TRIGGERS.lock().unwrap();
+            let catalog = guard.entry(db_key(&self.db)).or_default();
+            if catalog.contains_key(&ct.name.to_string()) {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!("CREATE TRIGGER: trigger '{}' already exists", ct.name),
+                )));
+            }
+            catalog.insert(ct.name.to_string(), def);
+        }
+        // G-08 持久化：DDL 原文镜像到 db.triggers 并落 triggers.json（与 CREATE VIEW
+        // 持久化同口径：落盘失败传播错误）。单语句输入 sql 即原文；多语句输入时
+        // execute 已按子语句 to_string 拆分，AST 往返文本可被同一 parser 重放。
+        self.db.create_trigger(&ct.name.to_string(), sql)?;
         tracing::info!(trigger = %ct.name, table = %table, "CREATE TRIGGER: 已登记（真挂载 DML 钩子）");
         Ok(RouteResult::DataFusion(vec![]))
+    }
+
+    /// DROP TRIGGER：从目录移除触发器（G-08 补齐：此前 DROP TRIGGER 无处理分支，
+    /// 掉进泛化兜底层报错）。
+    pub(crate) async fn handle_drop_trigger(
+        &self,
+        dt: &sqlparser::ast::DropTrigger,
+    ) -> Result<RouteResult, RouterError> {
+        let name = leaf_name(&dt.trigger_name);
+        let removed = TRIGGERS
+            .lock()
+            .unwrap()
+            .get_mut(&db_key(&self.db))
+            .and_then(|m| m.remove(&name));
+        match removed {
+            Some(_) => {
+                // G-08 持久化同步（与 DROP VIEW 同口径：吞错不阻断——运行期目录已移除，
+                // 落盘失败由后续任意触发器 DDL 重新落盘收敛）。
+                let _ = self.db.drop_trigger(&name);
+                tracing::info!(trigger = %name, "DROP TRIGGER: 已移除");
+                Ok(RouteResult::DataFusion(vec![]))
+            }
+            None if dt.if_exists => Ok(RouteResult::DataFusion(vec![])),
+            None => Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                format!("DROP TRIGGER: trigger '{name}' is not registered"),
+            ))),
+        }
+    }
+
+    /// DROP TABLE 级联清理：移除目标表的所有触发器。
+    ///
+    /// 触发器目录是运行期内存态（内核 drop_table 不知情）；表删除后若不清理，
+    /// 同名表重建时旧触发器复活（幽灵触发器——旧体语句打到新表上）。
+    pub(crate) fn drop_triggers_for_table(&self, table: &str) {
+        let removed_names: Vec<String> = {
+            let mut reg = TRIGGERS.lock().unwrap();
+            match reg.get_mut(&db_key(&self.db)) {
+                Some(m) => {
+                    let names: Vec<String> = m
+                        .iter()
+                        .filter(|(_, t)| t.table == table)
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    let before = m.len();
+                    m.retain(|_, t| t.table != table);
+                    let removed = before - m.len();
+                    if removed > 0 {
+                        tracing::info!(table = %table, removed, "DROP TABLE: 级联清理触发器");
+                    }
+                    names
+                }
+                None => vec![],
+            }
+        };
+        // G-08 持久化同步：级联移除的触发器从 DDL 注册表摘除并落盘（吞错同 DROP TRIGGER）。
+        if !removed_names.is_empty() {
+            let _ = self.db.drop_triggers(&removed_names);
+        }
+    }
+
+    /// G-08 持久化：重启后重注册持久化触发器。
+    ///
+    /// 遍历 `db.triggers`（load_triggers 自 triggers.json 恢复），逐条把 CREATE
+    /// TRIGGER DDL 重放给 route——复用 handle_create_trigger 全部登记逻辑。DDL
+    /// 文本均为 AST 往返文本，可被同一 parser 重新解析。重放失败（如触发器目标表
+    /// 已不存在）仅告警不阻断启动。由 route 开头的 AtomicBool 守卫一次性调用。
+    pub(crate) async fn reregister_persisted_triggers(&self) {
+        let ddls: Vec<(String, String)> = self
+            .db
+            .triggers
+            .iter()
+            .map(|e| (e.key().clone(), e.value().clone()))
+            .collect();
+        for (name, ddl) in ddls {
+            // route 不自行解析（stmt=None 会落 DataFusion 兜底报 Unsupported）——
+            // 与 execute 同一 parser 先解析出 AST，再带 Some(stmt) 走完整分发链。
+            match crate::sql_compat::parser::parse_sql(&ddl) {
+                Ok(parsed) if !parsed.is_empty() => {
+                    let stmt = &parsed[0];
+                    match Box::pin(self.route(&ddl, Some(stmt))).await {
+                        Ok(_) => {
+                            tracing::debug!(trigger = %name, "持久化触发器已重注册");
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                trigger = %name,
+                                error = %e,
+                                "持久化触发器重注册失败（目标表可能已删除），跳过"
+                            );
+                        }
+                    }
+                }
+                _ => {
+                    tracing::warn!(trigger = %name, "持久化触发器 DDL 解析失败，跳过重注册");
+                }
+            }
+        }
+        // G-10：持久化生成列重注册（纯内存操作：db.generated_columns → 运行期目录）。
+        let gens: Vec<(String, Vec<(String, String)>)> = self
+            .db
+            .generated_columns
+            .iter()
+            .map(|e| (e.key().clone(), e.value().clone()))
+            .collect();
+        if !gens.is_empty() {
+            let mut reg = GENERATED_COLUMNS.lock().unwrap();
+            let m = reg.entry(db_key(&self.db)).or_default();
+            for (table, cols) in gens {
+                m.insert(table, cols);
+            }
+            tracing::debug!("持久化生成列已重注册进运行期目录");
+        }
     }
 
     /// CALL <proc>：查目录；已登记则绑定实参（@name 占位符）后按其执行体真执行，
@@ -666,15 +831,33 @@ impl PksSqlRouter {
             return Ok(RouteResult::DataFusion(vec![]));
         }
         // 绑定 CALL 实参 → `scope`（条件求值标量）与 `subst`（@param → 实参文本，用于语句替换）。
-        let (scope, subst) = self.bind_call_args(&def.params, func)?;
-        match self.execute_block(&def.body, &scope, &subst).await? {
-            ExecOut::Completed(r) | ExecOut::Returned(r) => Ok(r),
+        let (scope, subst) = self.bind_call_args(&def.params, func).await?;
+        let mut sets: Vec<RouteResult> = Vec::new();
+        match self
+            .execute_block(&def.body, &scope, &subst, &mut sets)
+            .await?
+        {
+            ExecOut::Completed(r) | ExecOut::Returned(r) => {
+                // G-09 多结果集：过程体里多条 SELECT → 多个结果集按序返回。
+                // 只有一个结果集时仍返回原形态（既有消费方零感知）。
+                if sets.len() > 1 {
+                    Ok(RouteResult::Multi(sets))
+                } else {
+                    Ok(r)
+                }
+            }
         }
     }
 
-    /// 将 CALL 实参绑定到形式参数：位置或命名匹配，缺省走默认值；
-    /// 返回 `scope`（条件求值用标量）与 `subst`（文本替换用 @param → 实参文本）。
-    fn bind_call_args(
+/// 将 CALL 实参绑定到形式参数：位置或命名匹配，缺省走默认值；
+/// 返回 `scope`（条件求值用标量）与 `subst`（文本替换用 @param → 实参文本）。
+///
+/// G-09：实参不再限于字面量——复用 `eval_scalar`（支持算术表达式 /
+/// scalar 子查询 / InList / Between 等），子查询里的既有 @param 按绑定
+/// 顺序代入（先绑定的参数可被后续实参表达式引用）。subst 存**求值结果的
+/// SQL 字面量**而非表达式原文：语句替换后执行链只见字面量，避免把
+/// DataFusion 不支持的形态（如 VALUES 内子查询）带入 DML 执行。
+async fn bind_call_args(
         &self,
         params: &[ProcParam],
         func: &Function,
@@ -715,11 +898,11 @@ impl PksSqlRouter {
                 // IN / INOUT / VARIADIC 按输入代入（值域用于条件求值，文本用于语句替换）。
                 ArgMode::In | ArgMode::InOut | ArgMode::Variadic => match value_expr {
                     Some(e) => {
-                        let sc = expr_to_scalar(&e).map_err(|m| {
-                            RouterError::Dsqp(crate::error::PksError::ValidationError(m))
-                        })?;
-                        scope.insert(key.clone(), sc);
-                        subst.insert(key, e.to_string());
+                        // G-09：表达式实参走 eval_scalar（算术/scalar 子查询等）；
+                        // 子查询文本代入既有 @param 后经 route 求值。
+                        let sc = self.eval_scalar(&e, &scope, &subst).await?;
+                        subst.insert(key.clone(), scalar_to_sql_literal(&sc));
+                        scope.insert(key, sc);
                     }
                     None => {
                         return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
@@ -753,8 +936,17 @@ impl PksSqlRouter {
         }
         let scope: HashMap<String, Scalar> = HashMap::new();
         let subst: HashMap<String, String> = HashMap::new();
-        match Box::pin(self.execute_block(&def.body, &scope, &subst)).await? {
-            ExecOut::Completed(r) | ExecOut::Returned(r) => Ok(r),
+        let mut sets: Vec<RouteResult> = Vec::new();
+        match Box::pin(self.execute_block(&def.body, &scope, &subst, &mut sets)).await? {
+            // 与 CALL 同款：多结果集 ≥2 才包成 Multi（此处用于 CALL 之外的
+            // 过程体执行入口，保持两处语义一致）。
+            ExecOut::Completed(r) | ExecOut::Returned(r) => {
+                if sets.len() > 1 {
+                    Ok(RouteResult::Multi(sets))
+                } else {
+                    Ok(r)
+                }
+            }
         }
     }
 
@@ -765,6 +957,9 @@ impl PksSqlRouter {
         stmts: &[Statement],
         scope: &HashMap<String, Scalar>,
         subst: &HashMap<String, String>,
+        // G-09 多结果集累加器：过程体内每条**产生结果集的语句**（当前为 SELECT）
+        // 的结果按执行顺序入列；非查询语句（DML/DDL/控制流）不产生结果集。
+        sets: &mut Vec<RouteResult>,
     ) -> Result<ExecOut, RouterError> {
         let mut last = RouteResult::DataFusion(vec![]);
         for stmt in stmts {
@@ -791,7 +986,7 @@ impl PksSqlRouter {
                         }
                     }
                     if let Some(block) = taken {
-                        match Box::pin(self.execute_block(block.statements(), scope, subst)).await? {
+                        match Box::pin(self.execute_block(block.statements(), scope, subst, sets)).await? {
                             ExecOut::Returned(r) => return Ok(ExecOut::Returned(r)),
                             ExecOut::Completed(r) => last = r,
                         }
@@ -814,7 +1009,7 @@ impl PksSqlRouter {
                             )));
                         }
                         match Box::pin(
-                            self.execute_block(while_stmt.while_block.statements(), scope, subst),
+                            self.execute_block(while_stmt.while_block.statements(), scope, subst, sets),
                         )
                         .await?
                         {
@@ -847,7 +1042,7 @@ impl PksSqlRouter {
                         }
                     }
                     if let Some(block) = matched.or(case_stmt.else_block.as_ref()) {
-                        match Box::pin(self.execute_block(block.statements(), scope, subst)).await? {
+                        match Box::pin(self.execute_block(block.statements(), scope, subst, sets)).await? {
                             ExecOut::Returned(r) => return Ok(ExecOut::Returned(r)),
                             ExecOut::Completed(r) => last = r,
                         }
@@ -856,6 +1051,17 @@ impl PksSqlRouter {
                 Statement::Return(_) => {
                     return Ok(ExecOut::Returned(last));
                 }
+                // G-09：游标语句在过程体内生效——复用顶层 handler。
+                // DECLARE 的查询文本先代入 @param（顶层路径传空 map 语义不变）。
+                Statement::Declare { stmts } => {
+                    Box::pin(self.handle_declare("", stmts, subst)).await?;
+                }
+                Statement::Fetch { name, direction, .. } => {
+                    last = Box::pin(self.handle_fetch("", name, direction)).await?;
+                }
+                Statement::Close { cursor } => {
+                    Box::pin(self.handle_close("", cursor)).await?;
+                }
                 // 普通语句：将 @param 占位符替换为实参文本后，走完整 router 链路真执行。
                 // （sqlparser 将过程体/分支体内的 BEGIN...END 扁平化为语句序列，无需专门处理块语句。）
                 _ => {
@@ -863,6 +1069,12 @@ impl PksSqlRouter {
                     let sql_text = substitute_text_params(&raw, subst);
                     // Box::pin 打断 `route → handle_call → execute_block → route` 异步递归链（E0733）。
                     let res = Box::pin(self.route(&sql_text, None)).await?;
+                    // G-09：SELECT 语句产生一个结果集（MySQL 存储过程语义：
+                    // 过程体里每条无 INTO 的 SELECT 各返回一个结果集给客户端）。
+                    // DML/DDL 只产生 rows_affected，不构成结果集。
+                    if matches!(stmt, Statement::Query(_)) {
+                        sets.push(res.clone());
+                    }
                     last = res;
                 }
             }
@@ -1157,10 +1369,14 @@ impl PksSqlRouter {
     }
 
     /// DECLARE CURSOR FOR <query>：物化查询结果为内存批次并登记游标（带位置）。
+    ///
+    /// G-09：`subst` 用于过程体内声明游标时代入 @param（顶层声明传空 map，
+    /// 查询文本不变）。
     pub(crate) async fn handle_declare(
         &self,
         _sql: &str,
         stmts: &[Declare],
+        subst: &HashMap<String, String>,
     ) -> Result<RouteResult, RouterError> {
         for d in stmts {
             let query = match &d.for_query {
@@ -1175,7 +1391,7 @@ impl PksSqlRouter {
                     )))
                 }
             };
-            let query_sql = query.to_string();
+            let query_sql = substitute_text_params(&query.to_string(), subst);
             let batches = self.ctx.sql(&query_sql).await.map_err(RouterError::DataFusion)?;
             let mut cursors = CURSORS.lock().unwrap();
             cursors.entry(db_key(&self.db)).or_default().insert(
@@ -1249,13 +1465,25 @@ impl PksSqlRouter {
     }
 
     /// #9 触发器真挂载：在 DML 执行**前(before=true)/后(before=false)** 据当前语句触发匹配触发器。
-    /// 从 `route()` 的写路径调用；depth 防止触发器体内 DML 再次触发导致无限递归；
+    /// 从 `route()` 的写路径调用；触发器体内 DML 的 route 再入会把 trigger_depth
+    /// 置 >0，本挂接点直接跳过（防触发器互写无限递归爆栈——原实现 depth 参数
+    /// 恒 0，「防递归」注释从未真正生效，G-08 补实）；
     /// `instead_of` 触发器本 MVP 仅登记、暂不在此执行（替代语义待补）。
+    ///
+    /// `ctx`：**在写执行前**捕获的行上下文（[`Self::capture_dml_row_ctx`]），
+    /// 供触发器体引用 `OLD.<col>` / `NEW.<col>`。UPDATE/DELETE 的 OLD 是变更前
+    /// 的行，语句执行后就读不到了——故必须由调用方在写之前捕获并在这里传入。
+    /// 传 `None` 时按语句内部形态尽力兜底（INSERT VALUES 的 NEW），行为同改造前。
     pub(crate) async fn fire_dml_triggers_from_stmt(
         &self,
         stmt: &Statement,
         before: bool,
+        ctx: Option<&DmlRowCtx>,
     ) -> Result<(), RouterError> {
+        // G-08 递归保护（真正生效版）：触发器体执行期间 depth>0，不再触发。
+        if *self.trigger_depth.lock() > 0 {
+            return Ok(());
+        }
         let op = match stmt {
             Statement::Insert(_) => TrigOp::Insert,
             Statement::Update(_) => TrigOp::Update,
@@ -1271,7 +1499,20 @@ impl PksSqlRouter {
             } else {
                 TriggerPhase::After
             };
-            self.fire_dml_triggers(&t, op, phase, 0).await?;
+            // 调用方未传上下文时兜底：INSERT VALUES 的 NEW 可直接从语句提取
+            // （无需读表），其余形态退化为语句级触发。
+            let fallback;
+            let ctx = match ctx {
+                Some(c) => c,
+                None => {
+                    fallback = DmlRowCtx {
+                        old: vec![],
+                        new: insert_values_rows(stmt),
+                    };
+                    &fallback
+                }
+            };
+            self.fire_dml_triggers(&t, op, phase, ctx).await?;
         }
         Ok(())
     }
@@ -1295,17 +1536,17 @@ impl PksSqlRouter {
     }
 
     /// 触发匹配表/事件/阶段的触发器（执行体语句或 EXECUTE PROCEDURE）。
+    ///
+    /// G-08：`ctx` 为行上下文（OLD/NEW 各行）。有行时 FOR EACH ROW 逐行触发
+    /// （每行把触发器体中的 `OLD.<col>` / `NEW.<col>` 替换为该行值后路由执行）；
+    /// 无行（如 TRUNCATE、行上下文求不出）保持语句级触发——不猜测、不静默丢引用。
     async fn fire_dml_triggers(
         &self,
         table: &str,
         op: TrigOp,
         phase: TriggerPhase,
-        depth: usize,
+        ctx: &DmlRowCtx,
     ) -> Result<(), RouterError> {
-        // 防递归：触发器体内 DML 不再触发更多触发器。
-        if depth > 0 {
-            return Ok(());
-        }
         let want_after = matches!(phase, TriggerPhase::After);
         let matched: Vec<TriggerDef> = {
             let trig = TRIGGERS.lock().unwrap();
@@ -1323,17 +1564,49 @@ impl PksSqlRouter {
                 None => vec![],
             }
         };
-        for t in matched {
-            if let Some(proc) = &t.exec_proc {
-                self.execute_proc_by_name(proc).await?;
-            } else {
-                for s in &t.body_stmts {
-                    let sql_text = s.to_string();
-                    Box::pin(self.route(&sql_text, Some(s))).await?;
+        // 触发器体 route 再入期间 depth>0 → 内层 DML 的触发器挂接点跳过
+        // （防互写递归）。scope-guard 保证提前返回/出错时也正确复位。
+        *self.trigger_depth.lock() += 1;
+        let result = async {
+            for t in matched {
+                if let Some(proc) = &t.exec_proc {
+                    self.execute_proc_by_name(proc).await?;
+                } else {
+                    if ctx.has_rows() {
+                        // FOR EACH ROW：逐行触发。`OLD.<col>` / `NEW.<col>`
+                        // 各自替换成该行的变更前后值；OLD 与 NEW 按索引对齐
+                        // （同一条 WHERE 在同一时点求值，行序一致）。
+                        let n = ctx.old.len().max(ctx.new.len());
+                        for idx in 0..n {
+                            let old = ctx.old.get(idx);
+                            let new = ctx.new.get(idx);
+                            for s in &t.body_stmts {
+                                let mut sql_text = s.to_string();
+                                if let Some(r) = old {
+                                    sql_text = replace_row_refs(&sql_text, r, "old");
+                                }
+                                if let Some(r) = new {
+                                    sql_text = replace_row_refs(&sql_text, r, "new");
+                                }
+                                Box::pin(self.route(&sql_text, None)).await?;
+                            }
+                        }
+                    } else {
+                        // 无行上下文（TRUNCATE / 行上下文求不出）：语句级触发，
+                        // 体里的 OLD./NEW. 引用原样保留 → 下游报 unknown column
+                        // 而不是拿错的值静默执行。
+                        for s in &t.body_stmts {
+                            let sql_text = s.to_string();
+                            Box::pin(self.route(&sql_text, Some(s))).await?;
+                        }
+                    }
                 }
             }
+            Ok(())
         }
-        Ok(())
+        .await;
+        *self.trigger_depth.lock() -= 1;
+        result
     }
 
     /// TRUNCATE 真清空表：逐主键删除（绕开全表 DELETE 的 intent_gate，且**不经** route 的
@@ -1641,6 +1914,129 @@ fn dml_target_table(stmt: &Statement) -> Option<String> {
     }
 }
 
+// ────────────────── G-08：触发器 NEW 引用支持 ──────────────────
+
+/// INSERT VALUES 的行上下文：一行 NEW 值（列名小写 → 值的 SQL 字面量文本）。
+type NewRowCtx = Vec<(String, String)>;
+
+/// 从 INSERT 语句提取 VALUES 行上下文（G-08 NEW 引用）：
+/// 每行产出 `(列名小写, 值 SQL 文本)` 列表。非 VALUES 源（INSERT...SELECT /
+/// DEFAULT VALUES 等）或列清单缺失（全列 VALUES 依赖位置匹配）时按位置回退；
+/// 无法建行上下文返回空 vec（语句级触发，NEW 引用保持原文由下游报错）。
+fn insert_values_rows(stmt: &Statement) -> Vec<NewRowCtx> {
+    let Statement::Insert(ins) = stmt else {
+        return vec![];
+    };
+    let Some(source) = &ins.source else {
+        return vec![];
+    };
+    let sqlparser::ast::SetExpr::Values(values) = source.body.as_ref() else {
+        return vec![];
+    };
+    let cols: Vec<String> = ins
+        .columns
+        .iter()
+        .map(|c| {
+            match c.0.last() {
+                Some(sqlparser::ast::ObjectNamePart::Identifier(i)) => {
+                    i.value.to_ascii_lowercase()
+                }
+                _ => String::new(),
+            }
+        })
+        .collect();
+    values
+        .rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let col = cols
+                        .get(i)
+                        .cloned()
+                        .unwrap_or_else(|| format!("col{}", i + 1));
+                    (col, e.to_string())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// 触发器体语句文本中 `<prefix>.<col>`（大小写不敏感）→ 该行值的 SQL 字面量替换。
+/// `prefix` 为 `"new"` 或 `"old"`（G-08 OLD/NEW 引用）。
+///
+/// - 前缀守卫：`.` 前一字符不得为标识符成分（排除 `renew.id` / `a_new.id`）；
+/// - 列未命中（引用了行上下文里没有的列）→ 原样保留，由下游报 unknown column；
+/// - 字节级扫描：多字节字符（≥0x80）不会与 ASCII 前缀字母相撞，切片点均落在
+///   char 边界（匹配起点是 ASCII、终点是 ASCII 标识符字符），UTF-8 安全。
+fn replace_row_refs(text: &str, row: &NewRowCtx, prefix: &str) -> String {
+    if row.is_empty() {
+        return text.to_string();
+    }
+    let lower = text.to_ascii_lowercase();
+    let b = lower.as_bytes();
+    let p = prefix.as_bytes();
+    let plen = p.len();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize; // 尚未复制的原文片段起点
+    let mut i = 0usize;
+    while i + plen + 1 <= b.len() {
+        if &b[i..i + plen] == p
+            && b[i + plen] == b'.'
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
+        {
+            let mut j = i + plen + 1;
+            while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+                j += 1;
+            }
+            if j > i + plen + 1 {
+                let col = &lower[i + plen + 1..j]; // 切点均为 ASCII 字符边界
+                if let Some((_, val)) = row.iter().find(|(c, _)| c == col) {
+                    out.push_str(&text[last..i]);
+                    out.push_str(val);
+                    last = j;
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// 兼容旧调用点：NEW 引用替换。
+fn replace_new_refs(text: &str, row: &NewRowCtx) -> String {
+    replace_row_refs(text, row, "new")
+}
+
+// ────────────────── G-08 深语义：UPDATE/DELETE 的 OLD/NEW 行上下文 ──────────────────
+
+/// 一条 DML 的行上下文：OLD（变更前）与 NEW（变更后）**按索引对齐**。
+///
+/// 语义（SQL 标准 / PG 口径）：
+/// - INSERT：OLD 空，NEW = 待插入行；
+/// - UPDATE：OLD = 命中 WHERE 的变更前行，NEW = 同批行的变更后值；
+/// - DELETE：OLD = 命中的行，NEW 空；
+/// - 其它（TRUNCATE 等）或无法求值时两者皆空 → 退化为语句级触发（原行为）。
+#[derive(Debug, Default, Clone)]
+pub(crate) struct DmlRowCtx {
+    pub old: Vec<NewRowCtx>,
+    pub new: Vec<NewRowCtx>,
+}
+
+impl DmlRowCtx {
+    fn empty() -> Self {
+        Self::default()
+    }
+    fn has_rows(&self) -> bool {
+        !self.old.is_empty() || !self.new.is_empty()
+    }
+}
+
+
 /// 将 SQL 文本中 `name(args)` 形式的 UDF 调用替换为 `(body)`，并把形参替换为实参。
 fn rewrite_one_udf(sql: &str, name: &str, params: &[String], body: &str) -> String {
     let b = sql.as_bytes();
@@ -1758,4 +2154,148 @@ fn replace_word(s: &str, word: &str, rep: &str) -> String {
 /// 是否为标识符合法字符（用于整词边界判断）。
 fn is_ident_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
+}
+
+// ────────────────── G-08 深语义：OLD/NEW 行上下文（impl 块） ──────────────────
+impl PksSqlRouter {
+/// 在 DML **执行前**捕获行上下文（OLD/NEW）。
+///
+/// 必须在写执行之前调用：UPDATE/DELETE 的 OLD 是**变更前**的行，语句一旦
+/// 落库就再也读不到（这也是本能力此前挂账的根因——执行器不回吐行数据）。
+/// 做法是把 OLD/NEW 都化成一条 SELECT 交由路由真执行（UPDATE 的 NEW 用
+/// `SELECT <新表达式/原列> FROM t WHERE <原条件>`，让引擎自己求值——
+/// 比在 router 里手算表达式更准，也不重复实现一套表达式求值）。
+pub(crate) async fn capture_dml_row_ctx(&self, stmt: &Statement) -> DmlRowCtx {
+    let Some(table) = dml_target_table(stmt) else {
+        return DmlRowCtx::empty();
+    };
+    match stmt {
+        // INSERT ... VALUES：NEW 由 VALUES 文本直接构成（无 OLD）
+        Statement::Insert(_) => {
+            let rows = insert_values_rows(stmt);
+            if rows.is_empty() {
+                DmlRowCtx::empty()
+            } else {
+                DmlRowCtx { old: vec![], new: rows }
+            }
+        }
+        // UPDATE：OLD = 变更前整行；NEW = 赋值后的行
+        Statement::Update(u) => {
+            let where_sql = match u.selection.as_ref() {
+                Some(w) => format!(" WHERE {}", w),
+                None => String::new(),
+            };
+            let cols = self.table_columns(&table);
+            if cols.is_empty() {
+                return DmlRowCtx::empty();
+            }
+            // 赋值映射：列小写 → 新值表达式文本（仅单列赋值；元组/多列赋值
+            // 形态不支持 → NEW 退化为 OLD，保证 OLD 引用仍然可用）
+            let mut assigns: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
+            for a in &u.assignments {
+                // sqlparser 0.62：`AssignmentTarget::ColumnName(单列)` /
+                // `Tuple(多列)`。元组形态（`(a,b) = (...)`）不做半吊子映射：
+                // 清表 → NEW 退化为 OLD（OLD 引用仍然可用，NEW 引用原样保留
+                // 由下游报 unknown column，而不是拿错值静默写库）。
+                let col = match &a.target {
+                    sqlparser::ast::AssignmentTarget::ColumnName(name) => name
+                        .0
+                        .last()
+                        .and_then(|p| match p {
+                            sqlparser::ast::ObjectNamePart::Identifier(i) => {
+                                Some(i.value.to_ascii_lowercase())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_default(),
+                    sqlparser::ast::AssignmentTarget::Tuple(_) => String::new(),
+                };
+                if col.is_empty() {
+                    assigns.clear();
+                    break;
+                }
+                assigns.insert(col, a.value.to_string());
+            }
+            let old_sql = format!("SELECT * FROM {table}{where_sql}");
+            let old = self.select_rows_as_ctx(&old_sql).await;
+            if old.is_empty() {
+                return DmlRowCtx::empty();
+            }
+            // NEW：赋值的列取新表达式，`AS 列名` 保证与 OLD 的键同名同序
+            let proj = cols
+                .iter()
+                .map(|c| match assigns.get(&c.to_ascii_lowercase()) {
+                    Some(expr) => format!("{expr} AS {c}"),
+                    None => c.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let new_sql = format!("SELECT {proj} FROM {table}{where_sql}");
+            let new = self.select_rows_as_ctx(&new_sql).await;
+            DmlRowCtx { old, new }
+        }
+        // DELETE：OLD = 命中行（无 NEW）
+        Statement::Delete(d) => {
+            let where_sql = match d.selection.as_ref() {
+                Some(w) => format!(" WHERE {}", w),
+                None => String::new(),
+            };
+            let sql = format!("SELECT * FROM {table}{where_sql}");
+            let old = self.select_rows_as_ctx(&sql).await;
+            DmlRowCtx { old, new: vec![] }
+        }
+        _ => DmlRowCtx::empty(),
+    }
+}
+
+/// 表列清单（跳过 `_pks_*` 系统列）。
+fn table_columns(&self, table: &str) -> Vec<String> {
+    self.db
+        .entity_graph
+        .get(table)
+        .map(|e| {
+            e.value()
+                .fields
+                .iter()
+                .map(|f| f.name.clone())
+                .filter(|n| !n.starts_with("_pks_"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 执行 SELECT 并把结果行转成行上下文（列名小写 → SQL 字面量文本）。
+async fn select_rows_as_ctx(&self, sql: &str) -> Vec<NewRowCtx> {
+    let rows = match Box::pin(self.execute_rows(sql)).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::debug!(sql, error = %e, "触发器行上下文 SELECT 失败（退化为语句级触发）");
+            return vec![];
+        }
+    };
+    rows.iter()
+        .map(|r| {
+            let mut ctx: NewRowCtx = Vec::new();
+            if let Some(obj) = r.as_object() {
+                for (k, v) in obj {
+                    ctx.push((k.to_ascii_lowercase(), json_to_sql_literal(v)));
+                }
+            }
+            ctx
+        })
+        .collect()
+}
+
+}
+
+/// JSON 值 → SQL 字面量文本（供触发器体替换 OLD./NEW. 引用后执行）。
+fn json_to_sql_literal(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => "NULL".to_string(),
+        serde_json::Value::Bool(b) => if *b { "TRUE".to_string() } else { "FALSE".to_string() },
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) => format!("'{}'", s.replace('\'', "''")),
+        other => format!("'{}'", other.to_string().replace('\'', "''")),
+    }
 }

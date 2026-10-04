@@ -234,6 +234,31 @@ impl AsyncDB for PksSltDb {
             RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => {
                 render_batches(&batches)
             }
+            // G-09：多结果集（CALL 过程体多条 SELECT）。SLT 记录只能比对一个
+            // 结果集，取**首个**（与客户端逐集消费的首集口径一致）；语料里
+            // 出现多结果集 CALL 的场合极少，不做拼接（拼接会把两个不同
+            // schema 的结果混成一个，比对必 mismatch）。
+            RouteResult::Multi(sets) => match sets.first() {
+                Some(RouteResult::Dsqp(resp)) => {
+                    if resp.status == "error" {
+                        return Err(SltError(format!(
+                            "DSQP status=error [{sql}]: {}",
+                            resp.error.clone().unwrap_or_else(|| "<no message>".into())
+                        )));
+                    }
+                    render_dsqp_rows(&resp.data, sql)
+                }
+                Some(RouteResult::DataFusion(batches))
+                | Some(RouteResult::DataFusionCacheHit(batches)) => render_batches(batches),
+                Some(RouteResult::Multi(inner)) => match inner.first() {
+                    Some(RouteResult::Dsqp(resp)) => render_dsqp_rows(&resp.data, sql),
+                    Some(RouteResult::DataFusion(batches))
+                    | Some(RouteResult::DataFusionCacheHit(batches)) => render_batches(batches),
+                    // 嵌套 Multi 里既非 DSQP 也非 DataFusion：无行、无列
+                    _ => (vec![], 0),
+                },
+                None => (vec![], 0),
+            },
         };
         Ok(DBOutput::Rows {
             types: vec![DefaultColumnType::Text; n_cols],
@@ -315,15 +340,40 @@ fn json_cell(v: &serde_json::Value) -> String {
             }
         }
         Value::String(s) => s.clone(),
+        // 数组（pg-regress 口径，2026-10-03）：PG 文本协议渲染 `{a,b}`（嵌套
+        // 数组 `{{a,b},{c}}`、NULL 元素留空），serde_json 默认 to_string 是
+        // `[a,b]` JSON 形态 → 全量成片 mismatch。仅 Tf（PG）模式启用——
+        // SQLite 基线（01 模式）数组罕见且历史口径保留 JSON 形态不动。
+        Value::Array(items) if matches!(bool_style(), BoolStyle::Tf) => {
+            let inner: Vec<String> = items
+                .iter()
+                .map(|v| match v {
+                    Value::Null => String::new(),
+                    Value::String(s) => s.clone(),
+                    Value::Array(_) => json_cell(v), // 嵌套数组递归（{{..}} 形态）
+                    other => other.to_string(),
+                })
+                .collect();
+            format!("{{{}}}", inner.join(","))
+        }
         other => other.to_string(),
     }
 }
 
 /// SQLite `printf("%!.15g")` 仿真：15 位有效数字、去尾零、强制小数点/指数形态。
 /// 语料期望值是 2011 年前后 SQLite 用该口径 pin 的，渲染口径必须对齐才有可比性。
+/// 非有限值按语料源分流（2026-10-03 格式层二波）：SQLite 口径 NaN→NULL、
+/// ±inf→Inf/-Inf；PG 口径（SLT_BOOL_STYLE=tf）NaN→NaN、±inf→Infinity/
+/// -Infinity——pg-regress pinned 的 float8/numeric 特殊值文本（37+ 项
+/// mismatch 的口径差）。Infinity 渲染对齐在 arrow_conv 出口（f64_to_json），
+/// 此处 json Number 里的非有限值只会是绕过该出口的路径，按同口径兜底。
 fn sqlite_real_fmt(x: f64) -> String {
     if x.is_nan() {
-        return "NULL".to_string(); // SQLite 把 NaN 输出为 NULL
+        return if matches!(bool_style(), BoolStyle::Tf) {
+            "NaN".to_string()
+        } else {
+            "NULL".to_string() // SQLite 把 NaN 输出为 NULL
+        };
     }
     if x.is_infinite() {
         return if x > 0.0 { "Inf" } else { "-Inf" }.to_string();
@@ -671,7 +721,7 @@ struct LedgerEntry {
     detail: String,
 }
 
-#[derive(serde::Serialize, Default)]
+#[derive(serde::Serialize, Default, Clone)]
 struct FileStats {
     file: String,
     bytes: u64,
@@ -689,6 +739,16 @@ struct FileStats {
     /// 毒化发生处（statement 行号）；None = 未毒化
     poisoned_at: Option<u32>,
     parse_error: bool,
+}
+
+impl FileStats {
+    /// 台账 global 用副本：汇总来自逐文件累加，file 名留空表示"全局"。
+    fn clone_for_ledger(&self) -> Self {
+        Self {
+            file: String::new(),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1148,6 +1208,8 @@ fn strip_psql_artifacts(script: &str) -> String {
         Head,
         /// 块体进行中
         Body,
+        /// 不可执行块剔除中（psql 变量 COPY）——吃到空行止，块整体丢弃
+        SkipBlock,
     }
 
     fn is_header(line: &str) -> bool {
@@ -1162,6 +1224,20 @@ fn strip_psql_artifacts(script: &str) -> String {
     fn is_copy_terminator(line: &str) -> bool {
         let t = line.trim();
         t == "# psql-cmd: \\." || t == "\\."
+    }
+
+    /// psql 变量引用 COPY（`COPY ... FROM :'filename'` 形态）：数据文件
+    /// （PG 源仓 data/ 目录）不在语料仓——转换器只转了 .slt 没带数据。
+    /// 这类语句不可执行且不可降级（表会空），**整块删除**并打标记行，
+    /// 上层据此落 skip_ext_require 账（区分于"表空导致的成片 mismatch 伪影"，
+    /// pg-regress 2026-10-03 全量 2512 项 fixture 级联的根源之一）。
+    fn is_var_ref_copy(line: &str) -> bool {
+        let t = line.trim();
+        if !t.to_ascii_uppercase().starts_with("COPY ") {
+            return false;
+        }
+        // :'var' 或 :"var"（psql 变量引用两种引用形态）
+        t.contains(":'") || t.contains(":\"")
     }
 
     let mut out: Vec<String> = Vec::new();
@@ -1190,6 +1266,10 @@ fn strip_psql_artifacts(script: &str) -> String {
                     buf.clear();
                     st = St::Top;
                     out.push(line.to_string());
+                } else if is_var_ref_copy(line) {
+                    // psql 变量 COPY（数据文件不在语料仓）：头连体整块剔除
+                    buf.clear();
+                    st = St::SkipBlock;
                 } else if is_meta {
                     // 形态 3：\./元命令是块内首行 → 删行，后随语句继承头
                 } else {
@@ -1214,6 +1294,13 @@ fn strip_psql_artifacts(script: &str) -> String {
                     buf.push(line.to_string());
                 }
             }
+            St::SkipBlock => {
+                // psql 变量 COPY 块：连体全吞（含结果体），空行止
+                if line.is_empty() {
+                    st = St::Top;
+                    out.push(String::new());
+                }
+            }
         }
     }
     // 文件末尾未闭合块：Body 收块；Head（空块）丢弃
@@ -1234,6 +1321,71 @@ fn strip_psql_artifacts(script: &str) -> String {
 /// scripts/fetch_duckdb_data_dir.sh）。目录不存在时保持占位原样——语句
 /// 照常 exec_err（与数据未搬运前行为一致，不毒化台账）。
 fn replace_data_dir(script: &str, corpus_root: &std::path::Path) -> String {
+    // PG 语料（pg-regress）：psql 变量链 `\getenv abs_srcdir` →
+    // `\set filename :abs_srcdir '/data/xxx.data'` → `COPY t FROM :'filename'`。
+    // 数据文件已从 PG 源仓拉齐到 <root>/../pg-regress/data/（2026-10-03，
+    // 18 文件）。此处把三步变量链物化成真实路径：
+    // 1) `\set var :abs_srcdir '/data/x'` → var := <data_dir>/x
+    // 2) `COPY ... FROM :'var'` → COPY ... FROM '<真实路径>'
+    // 文件不存在的（road.data 等 PG 构建时生成式）变量置空 → COPY 块由
+    // strip_psql_artifacts 的 SkipBlock 剔除（诚实 skip 而非空表伪影）。
+    let pg_data = corpus_root.join("data");
+    if pg_data.is_dir() && corpus_root.file_name().map(|n| n == "pg-regress").unwrap_or(false) {
+        let mut vars: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut out_lines: Vec<String> = Vec::with_capacity(script.lines().count());
+        for line in script.lines() {
+            let t = line.trim();
+            // \set filename :abs_srcdir '/data/onek.data'（注释化/裸两形态）
+            let set_match = t
+                .strip_prefix("# psql-cmd: ")
+                .unwrap_or(t)
+                .strip_prefix("\\set ")
+                .and_then(|rest| {
+                    let mut it = rest.split_whitespace();
+                    let var = it.next()?;
+                    let val = it.next()?;
+                    if val == ":abs_srcdir" {
+                        let path_lit = it.next()?.trim_matches('\'');
+                        let fname = path_lit.rsplit('/').next()?;
+                        Some((var.to_string(), fname.to_string()))
+                    } else {
+                        None
+                    }
+                });
+            if let Some((var, fname)) = set_match {
+                let full = pg_data.join(&fname);
+                if full.is_file() {
+                    vars.insert(var, full.to_string_lossy().replace('\\', "/"));
+                } else {
+                    vars.insert(var, String::new()); // 不存在 → 置空触发剔除
+                }
+                continue; // \set 行删除
+            }
+            // COPY ... FROM :'filename' → 实路径
+            let up = t.to_ascii_uppercase();
+            if up.starts_with("COPY ") && t.contains(":'") {
+                let mut replaced = t.to_string();
+                let mut missing = false;
+                for (var, path) in &vars {
+                    let needle = format!(":'{var}'");
+                    if replaced.contains(&needle) {
+                        if path.is_empty() {
+                            missing = true;
+                        } else {
+                            replaced = replaced.replace(&needle, &format!("'{path}'"));
+                        }
+                    }
+                }
+                if !missing && replaced != t {
+                    out_lines.push(replaced);
+                    continue;
+                }
+                // 变量没解析到/文件缺：原样保留 → SkipBlock 剔除路径
+            }
+            out_lines.push(line.to_string());
+        }
+        return out_lines.join("\n") + "\n";
+    }
     let data_dir = corpus_root
         .parent()
         .map(|p| p.join("duckdb-data"))
@@ -1601,14 +1753,45 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
     let mut entries_this_file = 0usize;
     // halt 门控用 pending 条件队列（经典语义，见 conditions_skip_for_us 注释）
     let mut pending_conds: Vec<Condition> = Vec::new();
+    // halt 惯用法孤儿条件数（2026-10-04 修复）：crate parser 把 `onlyif X halt`
+    // 的条件连同 halt 一起烘焙进**下一 statement/query 记录本体**（halt 不消费
+    // 条件、statement 产出才 mem::take），crate 的 should_skip 按任一 onlyif
+    // 不含本引擎即跳——`onlyif mssql halt / onlyif oracle halt` 惯用法（引擎
+    // 排他用，evidence/*.test 6 文件实锤）会把紧随其后的 CREATE TABLE 误跳过
+    // （RecordOutput::Nothing），全文件级联 table not found（slt_lang_replace
+    // 0/13 实锤——引擎 REPLACE 链路本身正常，router 层复现测试为证）。
+    // 经典语义里该条件已被 halt 消费：未停我们的 halt 其条件按计数从下一
+    // 记录前缀剥离（parser 按出现序累积，镜像队列与之同序）。记录级合法条件
+    // （`onlyif sqlite` 直挂查询，不经 halt 配对）不进本计数、不受影响。
+    let mut halt_orphan_conds: usize = 0;
 
-    for rec in records {
+    for mut rec in records {
+        // 孤儿条件一次性剥离：烘焙条件只挂 halt 后**首条** statement/query
+        // （parser 在该记录产出时 mem::take 清空累积）。若中间隔了纯
+        // Condition 记录（`halt 对 / onlyif sqlite / query`），剥离保持挂起
+        // 直到该 query 到达——前缀计数剥离后 onlyif sqlite 保留，语义精确。
+        if halt_orphan_conds > 0 {
+            match &mut rec {
+                Record::Statement { conditions, .. } | Record::Query { conditions, .. } => {
+                    let n = halt_orphan_conds.min(conditions.len());
+                    conditions.drain(..n);
+                    halt_orphan_conds = 0;
+                    ledger.bump("halt_orphan_cond_stripped");
+                }
+                _ => {}
+            }
+        }
         match rec {
             Record::Condition(c) => {
                 pending_conds.push(c);
             }
             Record::Halt { .. } => {
                 let skip = conditions_skip_for_us(&pending_conds);
+                // 未停我们的 halt：其条件按经典语义已消费——记入孤儿计数，
+                // 待下一 statement/query 到达时剥前缀（见循环头注释）。
+                if skip {
+                    halt_orphan_conds += pending_conds.len();
+                }
                 pending_conds.clear();
                 if !skip {
                     break;
@@ -3485,28 +3668,47 @@ fn collect_tests(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// 展开逗号分隔的文件/目录/@all 为 .test 文件列表（相对语料根）。
+///
+/// 顺序语义（2026-10-03）：**按 spec 出现顺序展开**——@all 段内部排序（确定性），
+/// 显式条目保持书写顺序。支持"fixture 前缀"用法：
+/// `SLT_FILES="test_setup.slt,@all"` 让共享 fixture（PG 语料的 tenk1/onek 等）
+/// 先建表，后续文件不再假失败。同名条目保留首次出现（dedup keep-first）。
 fn expand_file_list(spec: &str, corpus_root: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
+    let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut push_sorted = |dir_like: Vec<PathBuf>, out: &mut Vec<PathBuf>, seen: &mut std::collections::HashSet<PathBuf>| {
+        let mut sorted = dir_like;
+        sorted.sort();
+        for p in sorted {
+            if seen.insert(p.clone()) {
+                out.push(p);
+            }
+        }
+    };
     for item in spec.split(',') {
         let item = item.trim();
         if item.is_empty() {
             continue;
         }
         if item == "@all" {
-            collect_tests(corpus_root, &mut out);
+            let mut collected: Vec<PathBuf> = Vec::new();
+            collect_tests(corpus_root, &mut collected);
+            push_sorted(collected, &mut out, &mut seen);
             continue;
         }
         let p = corpus_root.join(item);
         if p.is_dir() {
-            collect_tests(&p, &mut out);
+            let mut collected: Vec<PathBuf> = Vec::new();
+            collect_tests(&p, &mut collected);
+            push_sorted(collected, &mut out, &mut seen);
         } else if p.is_file() {
-            out.push(p);
+            if seen.insert(p.clone()) {
+                out.push(p);
+            }
         } else {
             eprintln!("[slt-corpus] 警告: 条目不存在，跳过 [{item}]");
         }
     }
-    out.sort();
-    out.dedup();
     // 毒文件排除（SLT_SKIP_FILES=逗号分隔的相对路径文件名）：
     // 用于跳过已知会同步死循环/卡死的文件（tokio timeout 打不断同步物化）
     let skip: Vec<String> = std::env::var("SLT_SKIP_FILES")
@@ -3547,20 +3749,37 @@ struct LedgerJson<'a> {
 
 /// plan57 修复三件之一（2026-09-24）：台账落盘抽函数——起跑门熔断（startup_halt）
 /// 与正常收尾共用同一落账路径，"无产出"从此可查账（B33 四连零 RUN 误判根源）。
-fn write_ledger_files(manifest: &Path, ledger: &Ledger, corpus_root: &Path, spec: &str) {
-    let ledger_dir = manifest.join(env_or("SLT_LEDGER_DIR", "target/slt-ledger"));
+///
+/// 🔴 台账归零 bug 修复（2026-10-02，§9.3 硬数字门禁前置）：此前本函数内部
+/// 硬编码 `FileStats::default()` / `elapsed_secs: 0.0` / `pass_rate: 0.0`——
+/// **汇总值从不传入**，落盘的 JSON/MD 恒显示"queries 总数 0 / 通过率 0.0%"，
+/// 而 stdout 打印的真实汇总是另一套（实测同一次 RUN：stdout 数千 queries，
+/// 台账 0）。后果：任何基于台账的通过率门禁/趋势对比全部失真（0 < 任何下限
+/// → 门禁恒红，或人工看台账误判"语料没跑"）。现在由调用方传入真汇总值。
+fn write_ledger_files(
+    manifest: &Path,
+    ledger: &Ledger,
+    corpus_root: &Path,
+    spec: &str,
+    global: &FileStats,
+    elapsed_secs: f64,
+    pass_rate: f64,
+    dir_suffix: &str,
+) {
+    let ledger_dir =
+        manifest.join(format!("{}{dir_suffix}", env_or("SLT_LEDGER_DIR", "target/slt-ledger")));
     std::fs::create_dir_all(&ledger_dir).expect("创建台账目录");
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let g = FileStats::default();
+    let g = global.clone_for_ledger();
     let js = LedgerJson {
         generated_unix: ts,
         corpus_root: corpus_root.to_string_lossy().to_string(),
         files_spec: spec.to_string(),
-        elapsed_secs: 0.0,
-        pass_rate: 0.0,
+        elapsed_secs,
+        pass_rate,
         global: &g,
         kind_counts: &ledger.kind_counts,
         fingerprints: &ledger.fingerprints,
@@ -3726,7 +3945,17 @@ async fn slt_corpus_sweep() {
             "",
             format!("起跑门熔断：可用提交/物理内存低于 {min_avail_commit_mb}MB（plan57：无产出≠挂死，落账可查）"),
         );
-        write_ledger_files(&manifest, &ledger, &corpus_root, &spec);
+        // 起跑门熔断：无执行即无汇总（与"跑了但零 queries"区分开）
+        write_ledger_files(
+            &manifest,
+            &ledger,
+            &corpus_root,
+            &spec,
+            &FileStats::default(),
+            0.0,
+            0.0,
+            "",
+        );
         return;
     }
     let files = expand_file_list(&spec, &corpus_root);
@@ -3869,6 +4098,49 @@ async fn slt_corpus_sweep() {
         // plan57 P1 边界量化探针（SLT_BOUNDARY_STATS=1 启用，默认关零开销）：
         // 每文件边界采系统可用内存 + 单文件耗时——症候 A 累积模型判据曲线
         // （38 文件 soak 时看斜率：单调下跌 + 耗时失速 = 累积坐实；平直 = 证伪）。
+        // ── 增量落盘（2026-10-03，挂账清偿）：每 N 个文件把当前台账写为
+        // `.partial` 快照——原实现只在**末尾**一次性落盘，长跑批被杀（rc=124/
+        // watchdog/黑屏）即颗粒无收（SLT 8.6h 全量的进度保全缺口，oltp-track
+        // 决策文档 §五 沉淀方法第三条即此）。N 默认 10，SLT_LEDGER_EVERY 可调；
+        // 0 = 关闭（回到旧行为）。快照复用 write_ledger_files 的 latest 覆盖
+        // 语义，最终跑完的正式台账不受影响（.partial 前缀可区分）。
+        let ledger_every: usize = env_or("SLT_LEDGER_EVERY", "10").parse().unwrap_or(10);
+        if ledger_every > 0 && (i + 1) % ledger_every == 0 {
+            let partial_g = ledger
+                .files
+                .iter()
+                .fold(FileStats::default(), |mut acc, s| {
+                    acc.bytes += s.bytes;
+                    acc.stmts += s.stmts;
+                    acc.stmts_ok += s.stmts_ok;
+                    acc.stmts_err += s.stmts_err;
+                    acc.queries += s.queries;
+                    acc.queries_pass += s.queries_pass;
+                    acc.queries_mismatch += s.queries_mismatch;
+                    acc.queries_corpus_error += s.queries_corpus_error;
+                    acc.queries_exec_err += s.queries_exec_err;
+                    acc.queries_skipped += s.queries_skipped;
+                    acc.queries_poisoned += s.queries_poisoned;
+                    acc
+                });
+            let pr = if partial_g.queries > 0 {
+                partial_g.queries_pass as f64 / partial_g.queries as f64 * 100.0
+            } else {
+                0.0
+            };
+            // "-partial" 目录后缀：与正式 latest 区分；被杀后从 partial 续读进度
+            let _ = write_ledger_files(
+                &manifest,
+                &ledger,
+                &corpus_root,
+                &format!("{spec} [PARTIAL {}/{}]", i + 1, runnable.len()),
+                &partial_g,
+                t0.elapsed().as_secs_f64(),
+                pr,
+                "-partial",
+            );
+            eprintln!("[slt-corpus] 增量台账已落 ({}/{})", i + 1, runnable.len());
+        }
         if boundary_stats_on {
             let dt = file_t0.elapsed().as_secs_f64();
             let free = boundary_avail_phys_mb()
@@ -3950,7 +4222,16 @@ async fn slt_corpus_sweep() {
     }
 
     // ---- 台账落盘 ----
-    write_ledger_files(&manifest, &ledger, &corpus_root, &spec);
+    write_ledger_files(
+        &manifest,
+        &ledger,
+        &corpus_root,
+        &spec,
+        &g,
+        elapsed.as_secs_f64(),
+        pass_rate,
+        "",
+    );
 
     // ---- 断言门 ----
     // require 依赖不满足的文件级跳过（skip_ext_require，DuckDB SkipTest 同款
@@ -4013,6 +4294,19 @@ mod psql_artifact_tests {
         assert!(!out.contains("psql-cmd"), "terminator dropped: {out}");
         // 体收块：数据行成块 + copy 新块（statement ok 头补上）
         assert!(out.contains("statement ok\ncopy header_copytest"), "new block header: {out}");
+    }
+
+    /// psql 变量 COPY（`COPY t FROM :'var'`）整块剔除：数据文件不在语料仓，
+    /// 不可执行——头连体吞掉，后续块保留。
+    #[test]
+    fn form4_var_ref_copy_block_removed() {
+        let input = "statement ok\n\\set filename :abs_srcdir '/data/onek.data'\nCOPY onek FROM :'filename';\n\nquery TT\nSELECT 1, 2;\n----\n1 2\n";
+        let out = strip_psql_artifacts(input);
+        assert!(
+            !out.to_ascii_uppercase().contains("COPY ONEK"),
+            "变量 COPY 块须整块剔除: {out}"
+        );
+        assert!(out.contains("SELECT 1, 2"), "后续块保留: {out}");
     }
 
     #[test]
@@ -4090,5 +4384,75 @@ mod comma_join_parens_tests {
         assert!(!is_comma_join_parens(
             "WITH t AS (SELECT x, x/100000 AS y FROM (VALUES ROW(4), ROW(5)) AS v(x)) SELECT x FROM t;"
         ));
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// expand_file_list 顺序语义（2026-10-03 改动锁定：spec 顺序展开 +
+// @all 内部排序 + dedup keep-first——fixture 前缀用法的回归防线）
+// ═══════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod expand_file_list_order_tests {
+    use super::*;
+    use std::fs;
+
+    fn mk_corpus(dir: &tempfile::TempDir, files: &[&str]) {
+        fs::create_dir_all(dir.path()).unwrap();
+        for f in files {
+            fs::write(dir.path().join(f), "").unwrap();
+        }
+    }
+
+    /// 显式条目保持书写顺序（不排序）——fixture 前缀先于 @all 的用法依赖此。
+    #[test]
+    fn explicit_entries_keep_spec_order() {
+        let dir = tempfile::tempdir().unwrap();
+        mk_corpus(&dir, &["zebra.slt", "alpha.slt", "middle.slt"]);
+        let out = expand_file_list("zebra.slt,alpha.slt", dir.path());
+        let names: Vec<String> = out
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["zebra.slt", "alpha.slt"], "显式条目按书写顺序");
+    }
+
+    /// @all 展开内部排序（确定性）。
+    #[test]
+    fn all_expansion_is_sorted() {
+        let dir = tempfile::tempdir().unwrap();
+        mk_corpus(&dir, &["zebra.slt", "alpha.slt", "middle.slt"]);
+        let out = expand_file_list("@all", dir.path());
+        let names: Vec<String> = out
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["alpha.slt", "middle.slt", "zebra.slt"], "@all 内部排序");
+    }
+
+    /// fixture 前缀用法：`fixture.slt,@all` 中 fixture 排第一，
+    /// 且 fixture 不因 @all 再收一遍（dedup keep-first）。
+    #[test]
+    fn fixture_prefix_then_all() {
+        let dir = tempfile::tempdir().unwrap();
+        mk_corpus(&dir, &["test_setup.slt", "aaa.slt", "zzz.slt"]);
+        let out = expand_file_list("test_setup.slt,@all", dir.path());
+        let names: Vec<String> = out
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names.first().unwrap(), "test_setup.slt", "fixture 排第一");
+        assert_eq!(names.len(), 3, "无重复（dedup keep-first）");
+        let dup = names.iter().filter(|n| *n == "test_setup.slt").count();
+        assert_eq!(dup, 1, "fixture 不被 @all 二次收入");
+    }
+
+    /// 不存在的条目跳过不报错（原语义保留）。
+    #[test]
+    fn missing_entry_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        mk_corpus(&dir, &["real.slt"]);
+        let out = expand_file_list("ghost.slt,real.slt", dir.path());
+        assert_eq!(out.len(), 1, "不存在的条目跳过");
     }
 }

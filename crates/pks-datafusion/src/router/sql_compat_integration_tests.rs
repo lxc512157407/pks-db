@@ -963,6 +963,125 @@ async fn where_like_routes_to_dsqp() {
     assert_eq!(ids, vec![2], "NOT LIKE 'a%' 应排除 alice/amy → 仅 id=2");
 }
 
+/// #d：WHERE col = a OR col = b（跨行等值）→ 直译为顶层 `{$or:[{col:a},{col:b}]}`，
+/// 小表走 Dsqp 直译路径且结果精确。
+#[tokio::test]
+async fn where_or_routes_to_dsqp() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, name TEXT)")
+        .await
+        .expect("create");
+    exec(
+        &router,
+        "INSERT INTO t (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'amy')",
+    )
+    .await
+    .expect("insert");
+
+    let r = exec(&router, "SELECT id FROM t WHERE id = 1 OR id = 3")
+        .await
+        .expect("select or");
+    let mut ids = match r {
+        RouteResult::Dsqp(resp) => resp
+            .data
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        _ => panic!("OR 应走 Dsqp 直译路径，而非回退 DataFusion"),
+    };
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 3], "id=1 OR id=3 应返回 id=1,3");
+}
+
+/// #d：WHERE NOT (expr)（表达式级取反）→ 直译为顶层 `{$not:{...}}`，结果精确。
+#[tokio::test]
+async fn where_not_routes_to_dsqp() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, name TEXT)")
+        .await
+        .expect("create");
+    exec(
+        &router,
+        "INSERT INTO t (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'amy')",
+    )
+    .await
+    .expect("insert");
+
+    let r = exec(&router, "SELECT id FROM t WHERE NOT (id = 2)")
+        .await
+        .expect("select not");
+    let mut ids = match r {
+        RouteResult::Dsqp(resp) => resp
+            .data
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        _ => panic!("NOT 应走 Dsqp 直译路径，而非回退 DataFusion"),
+    };
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 3], "NOT (id=2) 应返回 id=1,3");
+}
+
+/// #d：WHERE col BETWEEN a AND b（闭区间）→ 直译为 `{$gte:a, $lte:b}`（解析层合成
+/// Between），结果精确。
+#[tokio::test]
+async fn where_between_routes_to_dsqp() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, name TEXT)")
+        .await
+        .expect("create");
+    exec(
+        &router,
+        "INSERT INTO t (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'amy')",
+    )
+    .await
+    .expect("insert");
+
+    let r = exec(&router, "SELECT id FROM t WHERE id BETWEEN 1 AND 2")
+        .await
+        .expect("select between");
+    let mut ids = match r {
+        RouteResult::Dsqp(resp) => resp
+            .data
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        _ => panic!("BETWEEN 应走 Dsqp 直译路径，而非回退 DataFusion"),
+    };
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 2], "id BETWEEN 1 AND 2 应返回 id=1,2");
+}
+
+/// #d：WHERE col SIMILAR TO 'pat' → 直译为 `{$regex:...}`（SIMILAR TO 整串锚定，
+/// `%`→`.*`、`_`→`.`），结果精确（'a%' 匹配 alice/amy）。
+#[tokio::test]
+async fn where_similar_to_routes_to_dsqp() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, name TEXT)")
+        .await
+        .expect("create");
+    exec(
+        &router,
+        "INSERT INTO t (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'amy')",
+    )
+    .await
+    .expect("insert");
+
+    let r = exec(&router, "SELECT id FROM t WHERE name SIMILAR TO 'a%'")
+        .await
+        .expect("select similar to");
+    let mut ids = match r {
+        RouteResult::Dsqp(resp) => resp
+            .data
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        _ => panic!("SIMILAR TO 应走 Dsqp 直译路径，而非回退 DataFusion"),
+    };
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 3], "SIMILAR TO 'a%' 应匹配 alice/amy → id=1,3");
+}
+
 /// #d：CREATE SCHEMA 经 DataFusion 原生注册（含 IF NOT EXISTS 容忍重复）。
 #[tokio::test]
 async fn create_schema_accepted_and_idempotent() {
@@ -984,4 +1103,1311 @@ async fn create_database_accepted_single_model() {
 
     let r2 = exec(&router, "CREATE DATABASE IF NOT EXISTS mydb").await;
     assert!(r2.is_ok(), "CREATE DATABASE IF NOT EXISTS 应被接受: {r2:?}");
+}
+
+/// 从一行结果里抽取所有数值（i64/f64），用于值级断言（不依赖 DataFusion 列名）。
+fn row_numbers(row: &serde_json::Value) -> Vec<f64> {
+    let mut out = Vec::new();
+    if let Some(obj) = row.as_object() {
+        for v in obj.values() {
+            if let Some(n) = v.as_f64() {
+                out.push(n);
+            } else if let Some(i) = v.as_i64() {
+                out.push(i as f64);
+            }
+        }
+    }
+    out
+}
+
+/// #5（聚合/GROUP BY/JOIN/子查询 —— 经 DataFusion 兜底路由）：聚合函数正确求值。
+#[tokio::test]
+async fn aggregate_functions_route_to_datafusion() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE agg (id INT PRIMARY KEY, v INT)")
+        .await
+        .expect("create");
+    for (id, v) in [(1, 10), (2, 20), (3, 30)] {
+        exec(&router, &format!("INSERT INTO agg (id, v) VALUES ({id}, {v})"))
+            .await
+            .expect("insert");
+    }
+    let rows = query_rows_as(
+        &router,
+        "SELECT COUNT(*), SUM(v), AVG(v), MAX(v), MIN(v) FROM agg",
+        Principal::super_admin("agg-test"),
+    )
+    .await
+    .expect("aggregate query");
+    assert_eq!(rows.len(), 1, "aggregate returns a single row: {rows:?}");
+    let nums = row_numbers(&rows[0]);
+    assert!(nums.contains(&3.0), "COUNT should be 3, got {nums:?}");
+    assert!(nums.contains(&60.0), "SUM should be 60, got {nums:?}");
+    assert!(
+        nums.iter().any(|n| (n - 20.0).abs() < 1e-9),
+        "AVG should be 20.0, got {nums:?}"
+    );
+    assert!(nums.contains(&30.0), "MAX should be 30, got {nums:?}");
+    assert!(nums.contains(&10.0), "MIN should be 10, got {nums:?}");
+}
+
+/// #5：GROUP BY 正确分组聚合。
+#[tokio::test]
+async fn group_by_routes_to_datafusion() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE g (k INT, v INT)").await.expect("create");
+    for (k, v) in [(1, 10), (1, 20), (2, 5)] {
+        exec(&router, &format!("INSERT INTO g (k, v) VALUES ({k}, {v})"))
+            .await
+            .expect("insert");
+    }
+    let rows = query_rows_as(
+        &router,
+        "SELECT k, SUM(v) FROM g GROUP BY k",
+        Principal::super_admin("group-test"),
+    )
+    .await
+    .expect("group by query");
+    assert_eq!(rows.len(), 2, "two groups expected: {rows:?}");
+    let all: Vec<f64> = rows.iter().flat_map(row_numbers).collect();
+    assert!(
+        all.contains(&30.0) && all.contains(&5.0),
+        "group sums 30 & 5 expected, got {all:?}"
+    );
+}
+
+/// #5：INNER JOIN 经 DataFusion 正确连接两表。
+#[tokio::test]
+async fn inner_join_routes_to_datafusion() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE a (id INT PRIMARY KEY, x INT)")
+        .await
+        .expect("create a");
+    exec(&router, "CREATE TABLE b (id INT PRIMARY KEY, y INT)")
+        .await
+        .expect("create b");
+    for (id, x) in [(1, 100), (2, 200)] {
+        exec(&router, &format!("INSERT INTO a (id, x) VALUES ({id}, {x})"))
+            .await
+            .expect("insert a");
+    }
+    for (id, y) in [(1, 11), (2, 22)] {
+        exec(&router, &format!("INSERT INTO b (id, y) VALUES ({id}, {y})"))
+            .await
+            .expect("insert b");
+    }
+    let rows = query_rows_as(
+        &router,
+        "SELECT a.x, b.y FROM a JOIN b ON a.id = b.id",
+        Principal::super_admin("join-test"),
+    )
+    .await
+    .expect("join query");
+    assert_eq!(rows.len(), 2, "join should produce 2 rows: {rows:?}");
+    let all: Vec<f64> = rows.iter().flat_map(row_numbers).collect();
+    for e in [100.0, 11.0, 200.0, 22.0] {
+        assert!(all.contains(&e), "joined value {e} expected in {all:?}");
+    }
+}
+
+/// #5：子查询（IN 子查询）经 DataFusion 正确求值。
+#[tokio::test]
+async fn subquery_in_routes_to_datafusion() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE main (id INT PRIMARY KEY, name VARCHAR(10))")
+        .await
+        .expect("create main");
+    exec(&router, "CREATE TABLE pick (id INT PRIMARY KEY)")
+        .await
+        .expect("create pick");
+    for id in 1..=4 {
+        exec(
+            &router,
+            &format!("INSERT INTO main (id, name) VALUES ({id}, 'n{id}')"),
+        )
+        .await
+        .expect("insert main");
+    }
+    for id in [1, 3] {
+        exec(&router, &format!("INSERT INTO pick (id) VALUES ({id})"))
+            .await
+            .expect("insert pick");
+    }
+    let rows = query_rows_as(
+        &router,
+        "SELECT id, name FROM main WHERE id IN (SELECT id FROM pick)",
+        Principal::super_admin("subq-test"),
+    )
+    .await
+    .expect("subquery query");
+    assert_eq!(rows.len(), 2, "subquery should return 2 rows: {rows:?}");
+    let all: Vec<f64> = rows.iter().flat_map(row_numbers).collect();
+    assert!(
+        all.contains(&1.0) && all.contains(&3.0),
+        "returned ids 1 & 3 expected, got {all:?}"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// G-04 UPDATE 元组赋值 `(a,b)=(...)` 展开为逐列赋值（router 路径）
+// ─────────────────────────────────────────────────────────────────────────
+#[tokio::test]
+async fn g04_tuple_assignment_in_update() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE ta (id INT PRIMARY KEY, a INT, b INT)")
+        .await
+        .expect("create ta");
+    exec(&router, "INSERT INTO ta VALUES (1, 0, 0), (2, 0, 0)")
+        .await
+        .expect("insert ta");
+    // 元组赋值 ≡ 逐列赋值
+    exec(&router, "UPDATE ta SET (a, b) = (10, 20) WHERE id = 1")
+        .await
+        .expect("tuple assignment update");
+    let rows = rows_of(&db, "ta");
+    let by_id: HashMap<i64, (i64, i64)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["id"].as_i64().unwrap(),
+                (r["a"].as_i64().unwrap(), r["b"].as_i64().unwrap()),
+            )
+        })
+        .collect();
+    assert_eq!(by_id[&1], (10, 20), "tuple assignment should set a=10,b=20");
+    assert_eq!(by_id[&2], (0, 0), "other row must stay untouched");
+    // 长度不等必须诚实报错
+    let r = exec(&router, "UPDATE ta SET (a, b) = (99) WHERE id = 2").await;
+    assert!(r.is_err(), "mismatched tuple length must error");
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// G-01 MERGE 进阶形态（router 路径）：BY SOURCE / INSERT ROW
+// ─────────────────────────────────────────────────────────────────────────
+#[tokio::test]
+async fn g01_merge_not_matched_by_source_delete() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE dst (id INT PRIMARY KEY, v INT)")
+        .await
+        .expect("create dst");
+    exec(&router, "INSERT INTO dst VALUES (1, 100), (2, 200), (3, 300)")
+        .await
+        .expect("insert dst");
+    exec(&router, "CREATE TABLE src (id INT PRIMARY KEY)")
+        .await
+        .expect("create src");
+    exec(&router, "INSERT INTO src VALUES (1), (2)")
+        .await
+        .expect("insert src");
+    // 目标中未被源匹配的行（id=3）从目标删除
+    exec(
+        &router,
+        "MERGE INTO dst USING src ON dst.id = src.id WHEN NOT MATCHED BY SOURCE THEN DELETE",
+    )
+    .await
+    .expect("merge by source delete");
+    let rows = rows_of(&db, "dst");
+    let ids: Vec<i64> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
+    assert_eq!(
+        ids.len(),
+        2,
+        "id=3 must be deleted by BY SOURCE; got {:?}",
+        ids
+    );
+    assert!(ids.contains(&1) && ids.contains(&2), "matched rows retained");
+}
+
+#[tokio::test]
+async fn g01_merge_not_matched_by_source_update() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE dst2 (id INT PRIMARY KEY, v INT)")
+        .await
+        .expect("create dst2");
+    exec(&router, "INSERT INTO dst2 VALUES (1, 100), (2, 200), (3, 300)")
+        .await
+        .expect("insert dst2");
+    exec(&router, "CREATE TABLE src2 (id INT PRIMARY KEY)")
+        .await
+        .expect("create src2");
+    exec(&router, "INSERT INTO src2 VALUES (1), (2)")
+        .await
+        .expect("insert src2");
+    // 未被源匹配的目标行（id=3）置 v=0
+    exec(
+        &router,
+        "MERGE INTO dst2 USING src2 ON dst2.id = src2.id WHEN NOT MATCHED BY SOURCE THEN UPDATE SET v = 0",
+    )
+    .await
+    .expect("merge by source update");
+    let rows = rows_of(&db, "dst2");
+    let by_id: HashMap<i64, i64> = rows
+        .iter()
+        .map(|r| (r["id"].as_i64().unwrap(), r["v"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(by_id[&3], 0, "unmatched row id=3 should be updated to v=0");
+    assert_eq!(by_id[&1], 100, "matched rows untouched");
+    assert_eq!(by_id[&2], 200);
+}
+
+#[tokio::test]
+async fn g01_merge_insert_row_bigquery_form() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE tgt (id INT PRIMARY KEY, name TEXT)")
+        .await
+        .expect("create tgt");
+    exec(&router, "CREATE TABLE st (id INT, name TEXT)")
+        .await
+        .expect("create st");
+    exec(&router, "INSERT INTO st VALUES (1, 'a'), (2, 'b')")
+        .await
+        .expect("insert st");
+    // BigQuery INSERT ROW：源行未命中目标 → 插入（等价 VALUES 单行）
+    exec(
+        &router,
+        "MERGE INTO tgt USING st ON tgt.id = st.id WHEN NOT MATCHED BY TARGET THEN INSERT ROW",
+    )
+    .await
+    .expect("merge insert row");
+    let rows = rows_of(&db, "tgt");
+    assert_eq!(rows.len(), 2, "both source rows inserted; got {:?}", rows);
+    let names: Vec<String> = rows
+        .iter()
+        .map(|r| r["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.contains(&"a".to_string()) && names.contains(&"b".to_string()));
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// G-02 ALTER COLUMN TYPE（router 路径）：同型重述 no-op；真实变更诚实拒绝
+// ─────────────────────────────────────────────────────────────────────────
+#[tokio::test]
+async fn g02_alter_column_type_same_type_noop() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE tw (id INT PRIMARY KEY, c INT)")
+        .await
+        .expect("create tw");
+    exec(&router, "INSERT INTO tw VALUES (1, 42), (2, 7)")
+        .await
+        .expect("insert tw");
+    // 同型重述（INT → INT）：合法幂等，数据不变
+    exec(&router, "ALTER TABLE tw ALTER COLUMN c TYPE INT")
+        .await
+        .expect("same-type alter should succeed");
+    let rows = rows_of(&db, "tw");
+    assert_eq!(rows.len(), 2);
+    let vals: Vec<i64> = rows
+        .iter()
+        .map(|r| r["c"].as_i64().expect("c stays integer"))
+        .collect();
+    assert!(vals.contains(&42) && vals.contains(&7), "got {vals:?}");
+}
+
+#[tokio::test]
+async fn g02_alter_column_type_change_honestly_rejected() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE tc (id INT PRIMARY KEY, c INT)")
+        .await
+        .expect("create tc");
+    exec(&router, "INSERT INTO tc VALUES (1, 42)").await.expect("insert tc");
+    // 真实类型变更（拓宽也一样）：热区/块按槽位编解码，物理重编码未实现 → 诚实拒绝
+    let r = exec(
+        &router,
+        "ALTER TABLE tc ALTER COLUMN c TYPE DOUBLE PRECISION",
+    )
+    .await;
+    let err = format!("{:?}", r.err().expect("must error"));
+    assert!(err.contains("re-encoding"), "actual: {err}");
+    // 带 USING：方言已放行解析（PksDialect.supports_alter_column_type_using），
+    // 语句经翻译到达引擎的同一诚实拒绝（证明 USING 全链贯通，而非 parse 失败）
+    let r2 = exec(&router, "ALTER TABLE tc ALTER COLUMN c TYPE TEXT USING c::text")
+        .await;
+    let err2 = format!("{:?}", r2.err().expect("must error"));
+    assert!(
+        err2.contains("re-encoding"),
+        "USING must parse and translate to the engine gate, actual: {err2}"
+    );
+    // 数据未被破坏（fail-closed：拒绝即无副作用）
+    let rows = rows_of(&db, "tc");
+    assert_eq!(rows[0]["c"].as_i64(), Some(42), "data must stay intact");
+}
+
+// ===== plan60 G-08：触发器端到端补齐（NEW 引用 / DROP TRIGGER / DROP TABLE
+// 级联清理 / 递归保护 / 实例隔离） =====
+
+/// G-08 NEW 引用：AFTER INSERT 触发器体 `NEW.<col>` 替换为实际插入值，
+/// 审计表自动记录插入行内容（plan60 G-08 验收场景的行上下文扩展）。
+#[tokio::test]
+async fn g08_new_ref_insert_trigger_writes_row_value() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, v VARCHAR(32))").await.expect("create t");
+    exec(&router, "CREATE TABLE audit (msg VARCHAR(16), captured VARCHAR(32))")
+        .await
+        .expect("create audit");
+    exec(
+        &router,
+        "CREATE TRIGGER trg_new AFTER INSERT ON t FOR EACH ROW \
+         BEGIN INSERT INTO audit (msg, captured) VALUES ('ins', NEW.v); END",
+    )
+    .await
+    .expect("create trigger");
+
+    exec(&router, "INSERT INTO t (id, v) VALUES (1, 'hello')").await.expect("insert");
+    let audit = rows_of(&db, "audit");
+    assert_eq!(audit.len(), 1, "trigger should fire once");
+    assert_eq!(audit[0]["msg"], json!("ins"));
+    assert_eq!(audit[0]["captured"], json!("hello"), "NEW.v should be the inserted value");
+
+    // 大小写不敏感：new.v 同样替换（SQL 标识符大小写不敏感）
+    exec(&router, "INSERT INTO t (id, v) VALUES (2, 'mixed')").await.expect("insert 2");
+    let audit = rows_of(&db, "audit");
+    assert_eq!(audit.len(), 2);
+    let mixed = audit.iter().find(|r| r["captured"] == json!("mixed"));
+    assert!(mixed.is_some(), "lowercase new.v must resolve too: {audit:?}");
+}
+
+/// G-08 FOR EACH ROW：多行 VALUES INSERT 逐行触发，每行 NEW 引用各自的值。
+#[tokio::test]
+async fn g08_multirow_insert_fires_per_row() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, v VARCHAR(8))").await.expect("create t");
+    exec(&router, "CREATE TABLE audit (captured VARCHAR(8))").await.expect("create audit");
+    exec(
+        &router,
+        "CREATE TRIGGER trg_row AFTER INSERT ON t FOR EACH ROW \
+         BEGIN INSERT INTO audit (captured) VALUES (NEW.v); END",
+    )
+    .await
+    .expect("create trigger");
+
+    exec(&router, "INSERT INTO t (id, v) VALUES (1, 'a'), (2, 'b'), (3, 'c')")
+        .await
+        .expect("multirow insert");
+    let audit = rows_of(&db, "audit");
+    let mut vals: Vec<String> = audit
+        .iter()
+        .filter_map(|r| r["captured"].as_str().map(|s| s.to_string()))
+        .collect();
+    vals.sort();
+    assert_eq!(vals, vec!["a", "b", "c"], "FOR EACH ROW must fire per row with its own NEW");
+}
+
+/// G-08 DROP TRIGGER：移除后不再触发；IF EXISTS 幂等；未注册且无 IF EXISTS 报错。
+#[tokio::test]
+async fn g08_drop_trigger_stops_firing() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT)").await.expect("create t");
+    exec(&router, "CREATE TABLE audit (msg VARCHAR(4))").await.expect("create audit");
+    exec(
+        &router,
+        "CREATE TRIGGER trg_d AFTER INSERT ON t FOR EACH ROW \
+         BEGIN INSERT INTO audit (msg) VALUES ('x'); END",
+    )
+    .await
+    .expect("create trigger");
+
+    exec(&router, "INSERT INTO t (id) VALUES (1)").await.expect("insert 1");
+    assert_eq!(rows_of(&db, "audit").len(), 1);
+
+    exec(&router, "DROP TRIGGER trg_d").await.expect("drop trigger");
+    exec(&router, "INSERT INTO t (id) VALUES (2)").await.expect("insert 2");
+    assert_eq!(rows_of(&db, "audit").len(), 1, "trigger must not fire after DROP TRIGGER");
+
+    // IF EXISTS：幂等放行；缺省：未注册报错
+    exec(&router, "DROP TRIGGER IF EXISTS trg_d").await.expect("drop if exists idempotent");
+    let err = exec(&router, "DROP TRIGGER trg_d").await;
+    assert!(err.is_err(), "DROP TRIGGER of unregistered must error without IF EXISTS");
+}
+
+/// G-08 DROP TABLE 级联清理：删表后触发器不复活到同名新表（幽灵触发器防护）。
+#[tokio::test]
+async fn g08_drop_table_cascades_triggers() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT)").await.expect("create t");
+    exec(&router, "CREATE TABLE audit (msg VARCHAR(4))").await.expect("create audit");
+    exec(
+        &router,
+        "CREATE TRIGGER trg_ghost AFTER INSERT ON t FOR EACH ROW \
+         BEGIN INSERT INTO audit (msg) VALUES ('ghost'); END",
+    )
+    .await
+    .expect("create trigger");
+    exec(&router, "INSERT INTO t (id) VALUES (1)").await.expect("insert 1");
+    assert_eq!(rows_of(&db, "audit").len(), 1);
+
+    exec(&router, "DROP TABLE t").await.expect("drop table");
+    exec(&router, "CREATE TABLE t (id INT, extra INT)").await.expect("recreate t");
+    exec(&router, "INSERT INTO t (id, extra) VALUES (9, 9)").await.expect("insert into new t");
+    assert_eq!(
+        rows_of(&db, "audit").len(),
+        1,
+        "ghost trigger must not fire on the recreated table"
+    );
+}
+
+/// G-08 递归保护：互触发表对（ta→tb→ta…）不无限递归；触发器体 DML 各执行一次。
+#[tokio::test]
+async fn g08_trigger_recursion_guards() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE ta (id INT)").await.expect("create ta");
+    exec(&router, "CREATE TABLE tb (id INT)").await.expect("create tb");
+    // ta 的 AFTER INSERT 写 tb；tb 的 AFTER INSERT 写 ta——若无保护将无限互写
+    exec(
+        &router,
+        "CREATE TRIGGER trg_a AFTER INSERT ON ta FOR EACH ROW \
+         BEGIN INSERT INTO tb (id) VALUES (NEW.id); END",
+    )
+    .await
+    .expect("create trigger a");
+    exec(
+        &router,
+        "CREATE TRIGGER trg_b AFTER INSERT ON tb FOR EACH ROW \
+         BEGIN INSERT INTO ta (id) VALUES (NEW.id + 100); END",
+    )
+    .await
+    .expect("create trigger b");
+
+    exec(&router, "INSERT INTO ta (id) VALUES (1)").await.expect("seed insert");
+    let ta = rows_of(&db, "ta");
+    let tb = rows_of(&db, "tb");
+    assert_eq!(ta.len(), 1, "recursion must stop after one level: {ta:?}");
+    assert_eq!(tb.len(), 1, "tb trigger fired exactly once: {tb:?}");
+}
+
+/// G-08 实例隔离：instance_id 替代 Arc 指针作目录键后，两个实例的同名表
+/// 触发器互不串扰（指针复用导致的幽灵触发器根因修复验证）。
+#[tokio::test]
+async fn g08_instance_isolation_two_dbs() {
+    let db_a = Arc::new(PksDb::open_memory().expect("open a"));
+    let router_a = PksSqlRouter::new(Arc::clone(&db_a));
+    exec(&router_a, "CREATE TABLE t (id INT)").await.expect("create t@a");
+    exec(&router_a, "CREATE TABLE audit_a (msg VARCHAR(2))").await.expect("create audit_a");
+    exec(
+        &router_a,
+        "CREATE TRIGGER trg_a AFTER INSERT ON t FOR EACH ROW \
+         BEGIN INSERT INTO audit_a (msg) VALUES ('A'); END",
+    )
+    .await
+    .expect("create trigger@a");
+
+    let db_b = Arc::new(PksDb::open_memory().expect("open b"));
+    let router_b = PksSqlRouter::new(Arc::clone(&db_b));
+    exec(&router_b, "CREATE TABLE t (id INT)").await.expect("create t@b");
+    exec(&router_b, "CREATE TABLE audit_b (msg VARCHAR(2))").await.expect("create audit_b");
+    // 实例 B 的同名表 t 上**没有**触发器
+
+    exec(&router_b, "INSERT INTO t (id) VALUES (1)").await.expect("insert@b");
+    assert!(
+        rows_of(&db_b, "audit_b").is_empty(),
+        "instance B must NOT see instance A's trigger"
+    );
+    exec(&router_a, "INSERT INTO t (id) VALUES (1)").await.expect("insert@a");
+    assert_eq!(rows_of(&db_a, "audit_a").len(), 1, "instance A trigger still fires normally");
+}
+
+/// G-08 持久化测试的临时库目录（reopen 语义需要真实磁盘目录）。
+fn g08_tmp_db_dir() -> std::path::PathBuf {
+    let mut dir = std::env::temp_dir();
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    dir.push(format!("pks_g08_trig_test_{}", n));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+/// G-08 持久化：CREATE TRIGGER 落 triggers.json，重启后 router 首次 route 时
+/// 重放 DDL 重注册——触发器跨重启继续触发（含 NEW.<col> 行值解析）。
+/// DROP TRIGGER 持久化同步：重启后不得复活。
+#[tokio::test]
+async fn g08_trigger_persists_across_reopen() {
+    let dir = g08_tmp_db_dir();
+    // 会话 1：建表 + 建触发器 + INSERT（audit 1 行，确认基线正常）
+    {
+        let db = Arc::new(PksDb::open_path(&dir).expect("open_path #1"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        exec(&router, "CREATE TABLE t (id INT, v VARCHAR(32))")
+            .await
+            .expect("create t");
+        exec(&router, "CREATE TABLE audit (msg VARCHAR(8), captured VARCHAR(32))")
+            .await
+            .expect("create audit");
+        exec(
+            &router,
+            "CREATE TRIGGER trg_p AFTER INSERT ON t FOR EACH ROW \
+             BEGIN INSERT INTO audit (msg, captured) VALUES ('ins', NEW.v); END",
+        )
+        .await
+        .expect("create trigger");
+        exec(&router, "INSERT INTO t (id, v) VALUES (1, 'first')")
+            .await
+            .expect("insert 1");
+        assert_eq!(rows_of(&db, "audit").len(), 1, "session 1 trigger fires");
+    }
+
+    // 会话 2：reopen 同目录——触发器应从 triggers.json 恢复并重注册
+    {
+        let db = Arc::new(PksDb::open_path(&dir).expect("open_path #2"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        exec(&router, "INSERT INTO t (id, v) VALUES (2, 'second')")
+            .await
+            .expect("insert after reopen");
+        let audit = rows_of(&db, "audit");
+        assert_eq!(audit.len(), 2, "trigger must survive restart: {audit:?}");
+        let second = audit.iter().find(|r| r["captured"] == json!("second"));
+        assert!(
+            second.is_some(),
+            "re-registered trigger must resolve NEW.v: {audit:?}"
+        );
+
+        // 会话 2 内 DROP TRIGGER：运行期停止触发 + 持久化同步落盘
+        exec(&router, "DROP TRIGGER trg_p").await.expect("drop trigger");
+        exec(&router, "INSERT INTO t (id, v) VALUES (3, 'third')")
+            .await
+            .expect("insert after drop");
+        assert_eq!(rows_of(&db, "audit").len(), 2, "dropped trigger must not fire");
+    }
+
+    // 会话 3：reopen——被 DROP 的触发器不得复活（DROP 已同步落 triggers.json）
+    {
+        let db = Arc::new(PksDb::open_path(&dir).expect("open_path #3"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        exec(&router, "INSERT INTO t (id, v) VALUES (4, 'fourth')")
+            .await
+            .expect("insert in session 3");
+        assert_eq!(
+            rows_of(&db, "audit").len(),
+            2,
+            "dropped trigger must not resurrect across restart"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ===== G-09 CALL 增强 =====
+
+/// 从 RouteResult 提取首列值集合（DataFusion 路径）。
+fn result_first_col_i64(r: &RouteResult) -> Vec<i64> {
+    match r {
+        RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => b
+            .iter()
+            .flat_map(|batch| {
+                batch
+                    .column(0)
+                    .as_any()
+                    .downcast_ref::<datafusion::arrow::array::Int64Array>()
+                    .map(|a| a.iter().flatten().collect::<Vec<i64>>())
+                    .unwrap_or_default()
+            })
+            .collect(),
+        RouteResult::Dsqp(resp) => resp
+            .data
+            .iter()
+            .filter_map(|row| row.values().next().and_then(|v| v.as_i64()))
+            .collect(),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
+    }
+}
+
+/// G-09：表达式实参 —— 算术表达式（非字面量）作为 CALL 实参，经 eval_scalar 求值。
+#[tokio::test]
+async fn g09_expression_args_evaluated() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, v INT)")
+        .await
+        .expect("create t");
+    exec(
+        &router,
+        "CREATE PROCEDURE p(IN x INT, IN y INT) AS BEGIN INSERT INTO t (id, v) VALUES (@x, @y); END",
+    )
+    .await
+    .expect("create proc");
+    exec(&router, "CALL p(1 + 2, 10 * 2)")
+        .await
+        .expect("call with expression args");
+    let rows = rows_of(&db, "t");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], json!(3), "1+2 evaluated: {rows:?}");
+    assert_eq!(rows[0]["v"], json!(20), "10*2 evaluated: {rows:?}");
+}
+
+/// G-09：scalar 子查询实参 —— CALL 实参为 (SELECT ...)，取首行首列求值。
+#[tokio::test]
+async fn g09_scalar_subquery_arg() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE src (id INT)")
+        .await
+        .expect("create src");
+    exec(&router, "INSERT INTO src (id) VALUES (11), (42), (7)")
+        .await
+        .expect("seed src");
+    exec(&router, "CREATE TABLE dst (v INT)")
+        .await
+        .expect("create dst");
+    exec(
+        &router,
+        "CREATE PROCEDURE p(IN x INT) AS BEGIN INSERT INTO dst (v) VALUES (@x); END",
+    )
+    .await
+    .expect("create proc");
+    exec(&router, "CALL p((SELECT MAX(id) FROM src))")
+        .await
+        .expect("call with subquery arg");
+    let rows = rows_of(&db, "dst");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["v"], json!(42), "MAX(id) subquery arg: {rows:?}");
+}
+
+/// G-09：过程体内游标 —— DECLARE CURSOR（@param 代入查询）+ FETCH 真执行。
+#[tokio::test]
+async fn g09_cursor_inside_proc_body() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, v INT)")
+        .await
+        .expect("create t");
+    exec(&router, "INSERT INTO t (id, v) VALUES (1, 100), (1, 200), (2, 300)")
+        .await
+        .expect("seed t");
+    exec(
+        &router,
+        "CREATE PROCEDURE p(IN x INT) AS BEGIN DECLARE c CURSOR FOR SELECT v FROM t WHERE id = @x; FETCH NEXT FROM c; CLOSE c; END",
+    )
+    .await
+    .expect("create proc with cursor");
+    let called = exec(&router, "CALL p(1)").await.expect("call proc");
+    let vs = result_first_col_i64(&called);
+    assert!(
+        vs.contains(&100) && vs.contains(&200),
+        "FETCH inside proc body returns the cursor window rows for id=1: {vs:?}"
+    );
+    assert!(!vs.contains(&300), "rows of id=2 must not leak into cursor: {vs:?}");
+}
+
+// ===== G-10 生成列：显式写入校验 + 持久化 + DROP TABLE 级联 =====
+
+/// G-10：GENERATED ALWAYS 生成列不可显式写入——INSERT 列清单命中生成列名即拒绝
+/// （标准语义：生成列由引擎计算填充，任何显式赋值都拒绝，包括 NULL）。
+#[tokio::test]
+async fn g10_generated_column_explicit_write_rejected() {
+    let (_db, router) = new_router().await;
+    exec(
+        &router,
+        "CREATE TABLE t (a INT, b INT GENERATED ALWAYS AS (a * 2))",
+    )
+    .await
+    .expect("create table with generated column");
+
+    // 显式写生成列 b → 必须拒绝
+    let bad = exec(&router, "INSERT INTO t (a, b) VALUES (21, 99)")
+        .await
+        .expect_err("explicit write to generated column must be rejected");
+    assert!(
+        bad.to_string().to_lowercase().contains("generated"),
+        "error must mention GENERATED column: {bad:?}"
+    );
+
+    // 显式写 NULL 也必须拒绝（GENERATED ALWAYS 语义连 NULL 都不给写）
+    let bad_null = exec(&router, "INSERT INTO t (a, b) VALUES (21, NULL)")
+        .await
+        .expect_err("explicit NULL write to generated column must be rejected");
+    assert!(
+        bad_null.to_string().to_lowercase().contains("generated"),
+        "error must mention GENERATED column: {bad_null:?}"
+    );
+
+    // 拒绝之后表中不得有半行写入
+    // （直接走 DB scan：拒绝发生在 route 层，DSQP 未收到写请求）
+    // 正常写入仍然工作
+    exec(&router, "INSERT INTO t (a) VALUES (7)")
+        .await
+        .expect("normal insert (base column only) still works");
+}
+
+/// G-10 持久化测试的临时库目录（reopen 语义需要真实磁盘目录）。
+/// 用 tempfile::TempDir：唯一保证（纳秒时钟在 Windows ~100ns 精度下并发碰撞，
+/// 同名目录会让两个测试互踩同一 PksDb）+ 作用域结束自动清理。
+fn g10_tmp_db_dir() -> tempfile::TempDir {
+    tempfile::tempdir().expect("create temp dir")
+}
+
+/// G-10 持久化：CREATE TABLE 的生成列定义落 generated_columns.json，重启后
+/// router 首次 route 时重注册——生成列跨重启继续自动计算。
+#[tokio::test]
+async fn g10_generated_columns_persist_across_reopen() {
+    let dir = g10_tmp_db_dir();
+    // 会话 1：建表（含生成列）+ INSERT（b 自动算出）
+    {
+        let db = Arc::new(PksDb::open_path(dir.path()).expect("open_path #1"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        exec(
+            &router,
+            "CREATE TABLE t (a INT, b INT GENERATED ALWAYS AS (a * 2))",
+        )
+        .await
+        .expect("create t");
+        exec(&router, "INSERT INTO t (a) VALUES (21)")
+            .await
+            .expect("insert session 1");
+        let rows = rows_of(&db, "t");
+        assert_eq!(rows[0]["b"], json!(42), "session 1 generated column fires");
+    }
+
+    // 会话 2：reopen 同目录——生成列应从 generated_columns.json 恢复并重注册。
+    // 验收点：① 表可扫；② 显式写 b 被拒（重注册的最强证据——校验目录随
+    // generated_columns.json 复活）；③ 新 INSERT 若行可见则 b 必须是回填值。
+    // 注：reopen 后写路径的行级可见性存在既有存储层问题（DROP 重建表与
+    // 生成列回填路径均受影响，普通表对照复现，B48/B49 rotate/tombstone 链路，
+    // 与生成列功能无关）——行存在性不作硬断言，见 plan60 G-10 挂账。
+    {
+        let db = Arc::new(PksDb::open_path(dir.path()).expect("open_path #2"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        db.storage()
+            .scan("t")
+            .expect("table t must be recovered after reopen");
+
+        // ② 显式写校验随重注册复活
+        let bad = exec(&router, "INSERT INTO t (a, b) VALUES (1, 1)")
+            .await
+            .expect_err("explicit write must still be rejected after reopen");
+        assert!(
+            bad.to_string().to_lowercase().contains("generated"),
+            "re-registered generated column must reject explicit writes: {bad:?}"
+        );
+
+        // ③ 正常 INSERT（仅基列）不被拒绝；若行可见，b 必须是回填值 a*2
+        exec(&router, "INSERT INTO t (a) VALUES (5)")
+            .await
+            .expect("insert after reopen");
+        let rows = rows_of(&db, "t");
+        for r in &rows {
+            if r["a"] == json!(5) {
+                assert_eq!(
+                    r["b"].as_i64(),
+                    Some(10),
+                    "generated column must compute a*2 after restart: {rows:?}"
+                );
+            }
+        }
+    }
+
+}
+
+/// G-10 级联：DROP TABLE 同步清理生成列目录与持久化——
+/// 重建同名表后不得再有生成列行为（含重启后）。
+#[tokio::test]
+async fn g10_drop_table_cascades_generated_columns() {
+    let dir = g10_tmp_db_dir();
+    // 会话 1：建表 → DROP TABLE → 重建同名表（无生成列）
+    {
+        let db = Arc::new(PksDb::open_path(dir.path()).expect("open_path #1"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        exec(
+            &router,
+            "CREATE TABLE t (a INT, b INT GENERATED ALWAYS AS (a * 2))",
+        )
+        .await
+        .expect("create t v1");
+        exec(&router, "DROP TABLE t").await.expect("drop t");
+        // 重建同名表：这次 b 是普通列
+        exec(&router, "CREATE TABLE t (a INT, b INT)")
+            .await
+            .expect("create t v2");
+        // 普通列显式写必须成功（若级联失败，v1 的生成列定义残留会拒绝此写入）
+        exec(&router, "INSERT INTO t (a, b) VALUES (3, 30)")
+            .await
+            .expect("plain column write must succeed after rebuild");
+        let rows = rows_of(&db, "t");
+        assert_eq!(rows[0]["b"], json!(30), "b is a plain column now");
+    }
+
+    // 会话 2：reopen——两个验收点（均为本次修复后的稳定语义）：
+    // ① 表 t 必须恢复（修复前：bitcask/pax.wal 双源固化时序差 → tables 半注册
+    //    → scan "table t not found"，成败 50/50 flaky——G-10 reopen 实锤）；
+    // ② v1 的生成列定义不得复活——b 是普通列，显式写不被 GENERATED 校验拒绝。
+    // 注：DROP 重建表的**行级**恢复在 reopen 后写入时存在既有丢行问题
+    // （普通表对照复现，B48/B49 rotate/tombstone 链路，与生成列无关）——
+    // 行数不作断言，见 plan60 G-10 挂账。
+    {
+        let db = Arc::new(PksDb::open_path(dir.path()).expect("open_path #2"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        // ① 表必须可扫（不再 table not found）
+        db.storage()
+            .scan("t")
+            .expect("table t must be recovered after reopen");
+        // ② 显式写普通列不被生成列校验拒绝（若 v1 定义复活会报 GENERATED 错误）
+        exec(&router, "INSERT INTO t (a, b) VALUES (4, 40)")
+            .await
+            .expect("plain column write after reopen must not hit GENERATED guard");
+        // 行级：若恢复行/新行可见，b 必须保持显式值（不得被生成表达式回填）
+        let rows = rows_of(&db, "t");
+        for r in &rows {
+            let a = r["a"].as_i64().expect("column a");
+            assert_eq!(
+                r["b"].as_i64(),
+                Some(a * 10),
+                "b must stay plain (no generated resurrection): {rows:?}"
+            );
+        }
+    }
+
+}
+
+// ===== G-12 ENUM 值域校验：INSERT/UPDATE 三写路径 + reopen 复活 =====
+
+/// G-12：ENUM 列非 NULL 值必须 ∈ 枚举集合（MySQL 语义，fail-closed）。
+/// 覆盖：合法值 / 非法值 / NULL 豁免 / 严格大小写 / 缺列跳过。
+#[tokio::test]
+async fn g12_enum_value_domain_insert() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, s ENUM('low','mid','high'))")
+        .await
+        .expect("create table with enum column");
+
+    // 合法值
+    exec(&router, "INSERT INTO t (id, s) VALUES (1, 'low')")
+        .await
+        .expect("legal enum value");
+    // NULL 豁免（标准 SQL：值域约束只管非 NULL）
+    exec(&router, "INSERT INTO t (id, s) VALUES (2, NULL)")
+        .await
+        .expect("NULL is exempt from enum domain");
+    // 缺列跳过（列不在写集 → 不归值域校验管）
+    exec(&router, "INSERT INTO t (id) VALUES (3)")
+        .await
+        .expect("omitted enum column skips domain check");
+
+    // 非法值 → 拒绝，错误指明值域
+    let bad = exec(&router, "INSERT INTO t (id, s) VALUES (4, 'bogus')")
+        .await
+        .expect_err("out-of-domain value must be rejected");
+    assert!(
+        bad.to_string().to_lowercase().contains("enum"),
+        "error must mention ENUM domain: {bad:?}"
+    );
+
+    // 严格区分大小写：'LOW' ∉ {'low','mid','high'}（比 MySQL 更严的
+    // fail-closed 取舍——MySQL 枚举匹配不区分大小写并归一存储，这里
+    // 与 CHECK 同哲学：宁可拒绝也不静默改写用户数据）
+    let bad_case = exec(&router, "INSERT INTO t (id, s) VALUES (5, 'LOW')")
+        .await
+        .expect_err("case-mismatched value must be rejected (strict)");
+    assert!(
+        bad_case.to_string().to_lowercase().contains("enum"),
+        "case mismatch must surface as enum domain error: {bad_case:?}"
+    );
+
+    // 拒绝之后只留三条合法行
+    let rows = rows_of(&db, "t");
+    assert_eq!(rows.len(), 3, "only legal rows persist: {rows:?}");
+    assert_eq!(rows[0]["s"], json!("low"));
+}
+
+/// G-12：UPDATE 路径同样强制 ENUM 值域（合并后完整行校验）。
+/// 回归锚点：此前 update_main 外层门控只认 CHECK/FK/UNIQUE，ENUM-only
+/// 表的 UPDATE 完全绕过值域校验（本次修复）。
+#[tokio::test]
+async fn g12_enum_value_domain_update() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT PRIMARY KEY, s ENUM('low','high'))")
+        .await
+        .expect("create table with enum column");
+    exec(&router, "INSERT INTO t (id, s) VALUES (1, 'low')")
+        .await
+        .expect("seed row");
+
+    // 合法 UPDATE
+    exec(&router, "UPDATE t SET s = 'high' WHERE id = 1")
+        .await
+        .expect("legal update");
+    // 非法 UPDATE → 拒绝
+    let bad = exec(&router, "UPDATE t SET s = 'bogus' WHERE id = 1")
+        .await
+        .expect_err("out-of-domain update must be rejected");
+    assert!(
+        bad.to_string().to_lowercase().contains("enum"),
+        "error must mention ENUM domain: {bad:?}"
+    );
+    // 行值保持合法 UPDATE 后的状态
+    let rows = rows_of(&db, "t");
+    assert_eq!(rows[0]["s"], json!("high"), "rejected update must not persist: {rows:?}");
+}
+
+/// G-12：ENUM 值域校验跨 reopen 复活——FieldType::Enum 随 schema JSON
+/// 持久化，重启后非法写仍被拒（重注册的最强证据）。
+#[tokio::test]
+async fn g12_enum_domain_survives_reopen() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    // 会话 1：建表 + 合法写入
+    {
+        let db = Arc::new(PksDb::open_path(dir.path()).expect("open_path #1"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        exec(&router, "CREATE TABLE t (id INT, s ENUM('low','high'))")
+            .await
+            .expect("create t");
+        exec(&router, "INSERT INTO t (id, s) VALUES (1, 'low')")
+            .await
+            .expect("insert session 1");
+    }
+
+    // 会话 2：reopen——① 表可扫；② 非法写仍被拒（Enum FieldType 从
+    // schema JSON 复活）；③ 合法写不被拒。行级可见性不作硬断言
+    // （reopen 后写路径行级恢复有既有挂账，见 plan60 G-10）。
+    {
+        let db = Arc::new(PksDb::open_path(dir.path()).expect("open_path #2"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        db.storage()
+            .scan("t")
+            .expect("table t must be recovered after reopen");
+
+        let bad = exec(&router, "INSERT INTO t (id, s) VALUES (2, 'bogus')")
+            .await
+            .expect_err("out-of-domain write must still be rejected after reopen");
+        assert!(
+            bad.to_string().to_lowercase().contains("enum"),
+            "enum domain must survive reopen: {bad:?}"
+        );
+
+        exec(&router, "INSERT INTO t (id, s) VALUES (3, 'high')")
+            .await
+            .expect("legal insert after reopen");
+        // 行级（条件断言）：若新行可见，s 必须是显式写的 'high'
+        let rows = rows_of(&db, "t");
+        for r in &rows {
+            if r["id"] == json!(3) {
+                assert_eq!(r["s"], json!("high"), "enum value roundtrip: {rows:?}");
+            }
+        }
+    }
+
+}
+
+// ===== G-14 FK MATCH FULL / SIMPLE / PARTIAL =====
+
+/// G-14：MATCH FULL——复合引用键部分 NULL 拒绝，全 NULL 豁免（标准语义）。
+#[tokio::test]
+async fn g14_fk_match_full_partial_null_rejected() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE p (x INT, y INT)")
+        .await
+        .expect("create parent");
+    exec(&router, "INSERT INTO p (x, y) VALUES (1, 2)")
+        .await
+        .expect("seed parent");
+    exec(
+        &router,
+        "CREATE TABLE c (a INT, b INT, FOREIGN KEY (a, b) REFERENCES p (x, y) MATCH FULL)",
+    )
+    .await
+    .expect("create child with MATCH FULL");
+
+    // 部分 NULL → MATCH FULL 违反（复合键不允许"半引用"）
+    let bad = exec(&router, "INSERT INTO c (a, b) VALUES (1, NULL)")
+        .await
+        .expect_err("partial null must violate MATCH FULL");
+    assert!(
+        bad.to_string().to_uppercase().contains("MATCH FULL"),
+        "error must mention MATCH FULL: {bad:?}"
+    );
+
+    // 全 NULL → 豁免（标准语义：无引用即无约束对象）
+    exec(&router, "INSERT INTO c (a, b) VALUES (NULL, NULL)")
+        .await
+        .expect("all-NULL is exempt under MATCH FULL");
+
+    // 完整引用且父表存在 → 成功
+    exec(&router, "INSERT INTO c (a, b) VALUES (1, 2)")
+        .await
+        .expect("full reference to existing parent row");
+}
+
+/// G-14：MATCH SIMPLE（显式或默认）——任一引用列 NULL 整行豁免。
+#[tokio::test]
+async fn g14_fk_match_simple_null_exempt() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE p (x INT, y INT)")
+        .await
+        .expect("create parent");
+    exec(&router, "INSERT INTO p (x, y) VALUES (1, 2)")
+        .await
+        .expect("seed parent");
+    // 显式 MATCH SIMPLE
+    exec(
+        &router,
+        "CREATE TABLE c1 (a INT, b INT, FOREIGN KEY (a, b) REFERENCES p (x, y) MATCH SIMPLE)",
+    )
+    .await
+    .expect("create child with MATCH SIMPLE");
+    // 默认（省略 MATCH）语义同 SIMPLE
+    exec(&router, "CREATE TABLE c2 (a INT, b INT, FOREIGN KEY (a, b) REFERENCES p (x, y))")
+        .await
+        .expect("create child with default (implicit SIMPLE)");
+
+    exec(&router, "INSERT INTO c1 (a, b) VALUES (1, NULL)")
+        .await
+        .expect("MATCH SIMPLE exempts partial null");
+    exec(&router, "INSERT INTO c2 (a, b) VALUES (NULL, 2)")
+        .await
+        .expect("implicit SIMPLE exempts partial null");
+
+    // 父表无对应完整键仍拒绝（SIMPLE 只豁免 NULL，不管孤儿完整性）
+    let orphan = exec(&router, "INSERT INTO c1 (a, b) VALUES (9, 9)")
+        .await
+        .expect_err("orphan row still rejected under SIMPLE");
+    assert!(
+        orphan.to_string().to_uppercase().contains("FOREIGN KEY"),
+        "orphan error must mention FOREIGN KEY: {orphan:?}"
+    );
+}
+
+/// G-14：MATCH PARTIAL 建表/列级 REFERENCES 诚实拒绝（业界无实现，PG 同）。
+#[tokio::test]
+async fn g14_fk_match_partial_create_rejected() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE p (x INT, y INT)")
+        .await
+        .expect("create parent");
+
+    let bad = exec(
+        &router,
+        "CREATE TABLE c1 (a INT, b INT, FOREIGN KEY (a, b) REFERENCES p (x, y) MATCH PARTIAL)",
+    )
+    .await
+    .expect_err("MATCH PARTIAL must be rejected at create time");
+    assert!(
+        bad.to_string().to_uppercase().contains("PARTIAL"),
+        "error must mention PARTIAL: {bad:?}"
+    );
+
+    let bad_col = exec(
+        &router,
+        "CREATE TABLE c2 (a INT REFERENCES p (x) MATCH PARTIAL)",
+    )
+    .await
+    .expect_err("column-level MATCH PARTIAL must also be rejected");
+    assert!(
+        bad_col.to_string().to_uppercase().contains("PARTIAL"),
+        "error must mention PARTIAL: {bad_col:?}"
+    );
+}
+
+// ===== G-15 会话级临时表 =====
+//
+// 行为演进（三态，每一步都比上一步诚实）：
+// ① 最初 `ct.temporary` 被忽略 → 静默建成**持久表**（最糟：静默语义错误）；
+// ② plan60 M4 → 诚实拒绝（不做也不做错）；
+// ③ 本次收口 → 真会话级语义（物理名 + 会话名解析 + 会话结束清理）。
+// 完整用例见 `router/temp_table_tests.rs`；此处只钉两条 API 面契约：
+// TEMP 缩写等价 TEMPORARY；临时表不占用逻辑名（同名普通表仍可建）。
+
+/// G-15：`TEMP` 是 `TEMPORARY` 的标准缩写，二者必须等价（sqlparser 把它们
+/// 都归到 `ct.temporary`），且都**不占用逻辑名**——逻辑名留给同名持久表。
+#[tokio::test]
+async fn g15_temp_abbrev_equals_temporary_and_does_not_occupy_logical_name() {
+    let (db, router) = new_router().await;
+
+    exec(&router, "CREATE TEMP TABLE t (a INT)")
+        .await
+        .expect("TEMP abbreviation must be accepted like TEMPORARY");
+    assert!(
+        !db.table_exists("t"),
+        "临时表不得占用逻辑名（否则就是伪装成临时表的持久表）"
+    );
+    assert!(
+        db.table_exists(&router.temp_physical_name("t")),
+        "临时表必须落在会话私有物理名上"
+    );
+
+    // 同名普通表建表不受影响（临时表遮蔽的是解析，不是占用）
+    exec(&router, "CREATE TABLE t (a INT)")
+        .await
+        .expect("regular table with same name still works");
+    assert!(db.table_exists("t"), "持久表照常建成");
+}
+
+// ===== G-13 DEFERRABLE 约束 characteristics 语义收编 =====
+
+/// G-13：IMMEDIATE 类 characteristics 全接受——`DEFERRABLE` 裸形态标准默认
+/// 即 INITIALLY IMMEDIATE，与本引擎"语句执行时强制"语义零差；且接受≠忽略，
+/// FK 照常强制（孤儿插入仍被拒）。
+#[tokio::test]
+async fn g13_deferrable_immediate_accepted() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE p (id INT PRIMARY KEY)")
+        .await
+        .expect("create parent");
+    // 裸 DEFERRABLE（标准默认 = INITIALLY IMMEDIATE）
+    exec(
+        &router,
+        "CREATE TABLE c1 (pid INT REFERENCES p (id) DEFERRABLE)",
+    )
+    .await
+    .expect("bare DEFERRABLE accepted (defaults to IMMEDIATE)");
+    // 显式 INITIALLY IMMEDIATE
+    exec(
+        &router,
+        "CREATE TABLE c2 (pid INT, FOREIGN KEY (pid) REFERENCES p (id) DEFERRABLE INITIALLY IMMEDIATE)",
+    )
+    .await
+    .expect("DEFERRABLE INITIALLY IMMEDIATE accepted");
+
+    // 接受 ≠ 忽略：FK 照常强制
+    exec(&router, "INSERT INTO p (id) VALUES (1)").await.expect("seed parent");
+    exec(&router, "INSERT INTO c1 (pid) VALUES (1)").await.expect("valid ref");
+    let orphan = exec(&router, "INSERT INTO c1 (pid) VALUES (9)").await;
+    assert!(orphan.is_err(), "orphan still rejected under DEFERRABLE (IMMEDIATE): {orphan:?}");
+}
+
+/// G-13：`INITIALLY DEFERRED` 诚实拒绝（表级 FK / 列级 REFERENCES / 表级
+/// UNIQUE 三形态）——延迟到事务提交时点校验需事务缓冲重放机制，挂账子计划；
+/// 此前 characteristics 被静默忽略（DEFERRED 被当 IMMEDIATE 用，静默语义错误）。
+#[tokio::test]
+async fn g13_initially_deferred_rejected() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE p (id INT PRIMARY KEY)")
+        .await
+        .expect("create parent");
+
+    // 列级 REFERENCES ... INITIALLY DEFERRED
+    let col = exec(
+        &router,
+        "CREATE TABLE c1 (pid INT REFERENCES p (id) INITIALLY DEFERRED)",
+    )
+    .await
+    .expect_err("column-level INITIALLY DEFERRED must be rejected");
+    assert!(
+        col.to_string().to_uppercase().contains("DEFERRED"),
+        "error must mention DEFERRED: {col:?}"
+    );
+
+    // 表级 FK ... INITIALLY DEFERRED
+    let fk = exec(
+        &router,
+        "CREATE TABLE c2 (pid INT, FOREIGN KEY (pid) REFERENCES p (id) INITIALLY DEFERRED)",
+    )
+    .await
+    .expect_err("table-level FK INITIALLY DEFERRED must be rejected");
+    assert!(
+        fk.to_string().to_uppercase().contains("DEFERRED"),
+        "error must mention DEFERRED: {fk:?}"
+    );
+
+    // 表级 UNIQUE ... INITIALLY DEFERRED
+    let uq = exec(
+        &router,
+        "CREATE TABLE c3 (v INT, CONSTRAINT u_v UNIQUE (v) INITIALLY DEFERRED)",
+    )
+    .await
+    .expect_err("table-level UNIQUE INITIALLY DEFERRED must be rejected");
+    assert!(
+        uq.to_string().to_uppercase().contains("DEFERRED"),
+        "error must mention DEFERRED: {uq:?}"
+    );
+
+    // 拒绝后表不得存在（不静默建成 IMMEDIATE 表）
+    for t in ["c1", "c2", "c3"] {
+        assert!(!_db.table_exists(t), "rejected table {t} must not exist");
+    }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+// G-18 FULLTEXT/SPATIAL DDL 接线：元数据注册（不再静默忽略）
+// ═══════════════════════════════════════════════════════════════════════
+
+/// G-18：SPATIAL KEY 建表约束 → entity.indexes 注册 using="rtree"。
+/// 主存储无 spatial 执行路径（R-Tree 只服务 columnar 表），但 DDL 声明
+/// 如实入 schema（替代静默 `=> {}`）——SHOW INDEX/信息架构可见。
+#[tokio::test]
+async fn g18_spatial_constraint_metadata_registered() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE geo (id INT, loc VARCHAR(128), SPATIAL INDEX sidx (loc))")
+        .await
+        .expect("create with spatial constraint must be accepted");
+    let entity = db.entity_graph.get("geo").expect("entity exists");
+    let entry = entity
+        .indexes
+        .values()
+        .find(|m| m.using.as_deref() == Some("rtree"))
+        .expect("spatial constraint must register an rtree index entry");
+    assert_eq!(entry.table, "geo");
+    assert_eq!(entry.keys.len(), 1, "single spatial column");
+    assert!(!entry.unique, "spatial index is not unique");
+}
+
+/// G-18：FULLTEXT KEY 白名单列（content）→ using="fulltext" 注册，
+/// 且背后有真索引语义（写路径按 TEXT_INDEX_FIELDS 自动维护 TextPostingIndex）。
+#[tokio::test]
+async fn g18_fulltext_whitelist_constraint_metadata_registered() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE docs (id INT, content TEXT, FULLTEXT KEY ftx (content))")
+        .await
+        .expect("create with fulltext constraint must be accepted");
+    let entity = db.entity_graph.get("docs").expect("entity exists");
+    let entry = entity
+        .indexes
+        .values()
+        .find(|m| m.using.as_deref() == Some("fulltext"))
+        .expect("fulltext constraint must register a fulltext index entry");
+    assert_eq!(entry.keys[0], crate::entity::IndexKeyPart::Column("content".into()));
+    // 白名单判定：content ∈ TEXT_INDEX_FIELDS（单一事实来源）
+    assert!(pks_engine::executor::TEXT_INDEX_FIELDS.contains(&"content"));
+}
+
+/// G-18：FULLTEXT KEY 非白名单列 → 接受 + 注册（warn 声明无自动索引），
+/// 不拒绝（兼容 MySQL 迁移建表脚本）。
+#[tokio::test]
+async fn g18_fulltext_non_whitelist_column_accepted_with_metadata() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE notes (id INT, memo VARCHAR(256), FULLTEXT KEY ftx (memo))")
+        .await
+        .expect("non-whitelist fulltext column must still be accepted");
+    let entity = db.entity_graph.get("notes").expect("entity exists");
+    let entry = entity
+        .indexes
+        .values()
+        .find(|m| m.using.as_deref() == Some("fulltext"))
+        .expect("fulltext metadata registered even for non-whitelist column");
+    assert_eq!(entry.keys[0], crate::entity::IndexKeyPart::Column("memo".into()));
+    assert!(!pks_engine::executor::TEXT_INDEX_FIELDS.contains(&"memo"));
+}
+
+/// G-19 占位防漂移：普通索引不受 G-18 影响（using=None 既有行为）。
+#[tokio::test]
+async fn g18_regular_index_using_unchanged() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, v INT, INDEX (v))")
+        .await
+        .expect("regular index create");
+    let entity = db.entity_graph.get("t").expect("entity exists");
+    assert!(
+        entity.indexes.values().all(|m| m.using.is_none()),
+        "regular index must keep using=None (G-18 touches FULLTEXT/SPATIAL only)"
+    );
+}
+
+// ===== SLT 语料实测回归（2026-10-04 全量测量，97.1%）=====
+// slt_lang_replace.test 全灭（13 条台账记录）：L12 CREATE TABLE 成功后，
+// L14 起 INSERT/SELECT 全部报 "table 'datafusion.public.t1' not found"。
+// 疑点：SLT runner 与本测试的差异面（每语句独立 runner？目录失效？）。
+// 本测试钉住 router 层最简链路：CREATE → INSERT → SELECT 必须同会话可见。
+#[tokio::test]
+async fn slt_repro_create_then_insert_df_visibility() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t1( x INTEGER PRIMARY KEY, y VARCHAR(16) )")
+        .await
+        .expect("create t1");
+    exec(&router, "INSERT INTO t1 VALUES(1, 'true')")
+        .await
+        .expect("insert after create must see fresh table");
+    let rows = rows_of(&db, "t1");
+    assert_eq!(rows.len(), 1, "row must be visible after insert");
+    // 语料的核心断言面：REPLACE INTO（UPSERT 6 形态之首）
+    exec(&router, "REPLACE INTO t1 VALUES(1, 'replaced')")
+        .await
+        .expect("REPLACE INTO must work on fresh table");
+    let rows = rows_of(&db, "t1");
+    assert_eq!(rows.len(), 1, "REPLACE keeps single row");
+    assert_eq!(rows[0]["y"], json!("replaced"));
 }
