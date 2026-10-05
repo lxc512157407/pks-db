@@ -667,6 +667,31 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
+        // ===== 相关标量子查询 decorrelation（select1 主族，2026-10-05）=====
+        // DF 54/55 物理计划器不支持相关标量子查询（collect_scalar_subqueries 只收
+        // outer_ref_columns 为空的）。AST 级改写为「CTE 基座 + 聚合 CTE + LEFT JOIN
+        // 回连」等价形态（值级手验过，见 df_decorrelate.rs 头注释）。约束严格：
+        // 顶层投影位、单表外层、纯相关合取谓词、一元聚合——不满足不改写（保持
+        // 诚实报错，宁报错不误值）。改写后语句含 CTE → is_complex_statement 判
+        // complex 走 DF（正是目标路径）。
+        let decorr_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) if super::df_decorrelate::has_decorrelatable_subquery(s) => {
+                let mut s2 = s.clone();
+                if super::df_decorrelate::rewrite_decorrelated(&mut s2) {
+                    let text =
+                        super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                    Some((text, s2))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &decorr_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
         // #7 端到端鉴权联动：开启 RBAC 强制时，在每条数据操作执行前按当前 task-local
         // `Principal` 对照 `RoleRegistry` 做权限门——GRANT 后放行、REVOKE 后拒绝。
         // 超管直放行；匿名/未授权主体 fail-closed 拒绝。默认关闭，避免影响既有测试。

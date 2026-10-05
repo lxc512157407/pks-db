@@ -2615,15 +2615,155 @@ async fn scalar_subquery_support_boundary() {
     // 非相关聚合 CROSS JOIN（decorrelation 改写的目标形态之一）：必须成功
     let r3 = q("SELECT ss_t.a, agg.cnt FROM ss_t CROSS JOIN (SELECT count(*) AS cnt FROM ss_t) agg").await;
     assert_eq!(r3.expect("cross-join aggregate must work").len(), 2);
-    // 相关标量子查询（select1 主形态）：当前已知不支持——断言报错而非静默值错
-    //（挂账项修复后此断言翻转为成功 + 值校验）。
+    // 相关标量子查询（select1 主形态）：2026-10-05 decorrelation 改写落地——
+    // 断言从「必须报错」翻转为「必须成功且值正确」（数据 ss_t b∈{2,5}：
+    // b=2 行 count(x.b<2)=0；b=5 行 count(x.b<5)=1）。
     let r4 = q("SELECT a, (SELECT count(*) FROM ss_t AS x WHERE x.b < ss_t.b) FROM ss_t").await;
-    match r4 {
-        Ok(rows) => panic!("correlated scalar subquery now supported — flip this anchor and add value assertions: {rows:?}"),
-        Err(e) => assert!(
-            e.to_string().contains("not implemented") || e.to_string().contains("not supported"),
-            "应报 not implemented 而非其他错误: {e}"
-        ),
-    }
+    let rows = r4.expect("correlated scalar subquery must decorrelate (2026-10-05 anchor flip)");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let counts: Vec<i64> = {
+        let mut v: Vec<i64> = rows
+            .iter()
+            .map(|r| {
+                r.as_object()
+                    .map(|o| o.values().filter_map(|x| x.as_i64()).sum::<i64>())
+                    .unwrap_or(-1)
+                    - r.get("a").and_then(|x| x.as_i64()).unwrap_or(0)
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(counts, vec![0, 1], "count(x.b<ss_t.b) 应 {{0,1}}: {rows:?}");
 }
 
+
+// decorrelation 目标形态手验（select1 主族）：相关谓词→JOIN 条件 + 行号分组 + LEFT JOIN 回连
+#[tokio::test]
+async fn probe_decorrelation_full_shape() {
+    use crate::auth::{Principal, scope_principal};
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t1 (a INT, b INT, c INT, d INT, e INT)").await.expect("create");
+    exec(&router, "INSERT INTO t1 (a,b,c,d,e) VALUES (1,10,100,5,0),(2,20,50,6,0),(3,30,80,7,0)").await.expect("insert");
+    let q = |sql: &'static str| {
+        let r = &router;
+        async move {
+            scope_principal(Some(Principal::super_admin("t")), r.execute_rows(sql)).await
+                .map(|v| format!("{:?}", v))
+                .unwrap_or_else(|e| format!("ERR {}", e.to_string().chars().take(80).collect::<String>()))
+        }
+    };
+    // 形态1：count + 单键不等式 x.b<t1.b。期望：b=10→0, b=20→1, b=30→2
+    eprintln!("[DC1] {}", q(
+        "WITH __pks_base AS (SELECT *, ROW_NUMBER() OVER () AS __pks_rn FROM t1), __pks_c0 AS (SELECT __pks_base.__pks_rn AS __pks_c0_rn, count(*) AS __pks_c0 FROM __pks_base JOIN t1 AS x ON x.b < __pks_base.b GROUP BY __pks_base.__pks_rn) SELECT __pks_base.b, COALESCE(__pks_c0.__pks_c0, 0) FROM __pks_base LEFT JOIN __pks_c0 ON __pks_c0.__pks_c0_rn = __pks_base.__pks_rn"
+    ).await);
+    // 形态2：sum + 多键（x.c>t1.c AND x.d<t1.d）——无匹配行 sum 为 NULL
+    eprintln!("[DC2] {}", q(
+        "WITH __pks_base AS (SELECT *, ROW_NUMBER() OVER () AS __pks_rn FROM t1), __pks_c0 AS (SELECT __pks_base.__pks_rn AS rn, sum(x.a) AS s FROM __pks_base JOIN t1 AS x ON x.c > __pks_base.c AND x.d < __pks_base.d GROUP BY __pks_base.__pks_rn) SELECT __pks_base.b, __pks_c0.s FROM __pks_base LEFT JOIN __pks_c0 ON __pks_c0.rn = __pks_base.__pks_rn"
+    ).await);
+    // 对照：直接窗口改写不可行的形态（多键）证明此 JOIN 形态是通用解
+    eprintln!("[DC3 外层带 WHERE/ORDER] {}", q(
+        "WITH __pks_base AS (SELECT *, ROW_NUMBER() OVER () AS __pks_rn FROM t1), __pks_c0 AS (SELECT __pks_base.__pks_rn AS rn, count(*) AS c FROM __pks_base JOIN t1 AS x ON x.b < __pks_base.b GROUP BY __pks_base.__pks_rn) SELECT __pks_base.b, COALESCE(__pks_c0.c, 0) FROM __pks_base LEFT JOIN __pks_c0 ON __pks_c0.rn = __pks_base.__pks_rn WHERE __pks_base.a > 1 ORDER BY __pks_base.b DESC"
+    ).await);
+}
+
+// ===== 相关标量子查询 decorrelation 值级锚点（select1 主族，2026-10-05）=====
+// DF 不支持相关标量子查询物理计划；改写为 CTE 基座 + 聚合 CTE + LEFT JOIN 回连。
+// 数据按手工可验算的值设计。红态：禁用改写 → "not implemented" 报错全红。
+#[tokio::test]
+async fn scalar_subquery_decorrelation_rewrites() {
+    use crate::auth::{Principal, scope_principal};
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t1 (a INT, b INT, c INT, d INT, e INT)").await.expect("create");
+    // b 递增（count x.b<t1.b 可验算）；c/d 交错（多键谓词可验算）
+    exec(&router, "INSERT INTO t1 (a,b,c,d,e) VALUES (1,10,100,5,0),(2,20,50,6,0),(3,30,80,7,0)").await.expect("insert");
+    let q = |sql: &'static str| {
+        let r = &router;
+        async move {
+            scope_principal(Some(Principal::super_admin("t")), r.execute_rows(sql)).await
+        }
+    };
+
+    // 1. 单键 count（select1 高频形态）：b=10→0, b=20→1, b=30→2
+    let rows = q("SELECT b, (SELECT count(*) FROM t1 AS x WHERE x.b < t1.b) FROM t1").await
+        .expect("correlated count must decorrelate");
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let get = |r: &serde_json::Value, k: &str| r.get(k).cloned().unwrap_or(serde_json::Value::Null);
+    // 值断言（输出列名可能带 __pks 后缀——按值集合比对，SLT 比值不比名同款）
+    let mut counts: Vec<i64> = rows.iter().map(|r| {
+        r.as_object().map(|o| o.values().filter_map(|v| v.as_i64()).sum::<i64>()).unwrap_or(-1) - r.get("b").and_then(|v| v.as_i64()).unwrap_or(0)
+    }).collect();
+    counts.sort();
+    assert_eq!(counts, vec![0, 1, 2], "count(x.b<t1.b) 期望 {{0,1,2}}: {rows:?}");
+
+    // 2. 多键谓词（x.c>t1.c AND x.d<t1.d）：逐行验算（同一 x 行须同时满足两键）
+    //    行1(c=100,d=5): x.c>100 无 → 0
+    //    行2(c=50,d=6):  x=(1,10,100,5) c=100>50 且 d=5<6 → 1
+    //    行3(c=80,d=7):  x=(1,10,100,5) c=100>80 且 d=5<7 → 1
+    //    首版断言验算错（键须同行成立），引擎输出 [0,1,1] 正确——修正期望值。
+    let rows = q("SELECT (SELECT count(*) FROM t1 AS x WHERE x.c > t1.c AND x.d < t1.d) FROM t1").await
+        .expect("multi-key correlated count");
+    let total: i64 = rows.iter().map(|r| r.as_object().and_then(|o| o.values().next()).and_then(|v| v.as_i64()).unwrap_or(-1)).sum();
+    assert_eq!(total, 2, "多键 count 逐行 {{0,1,1}} 总和 2: {rows:?}");
+
+    // 3. sum 保持 NULL（无匹配行）
+    let rows = q("SELECT (SELECT sum(x.a) FROM t1 AS x WHERE x.c > t1.c AND x.d < t1.d) FROM t1").await
+        .expect("correlated sum");
+    // 期望值集合 {1,1,null}（LEFT JOIN 后行序不保证——集合比对，SLT 同款口径）
+    let mut vals: Vec<String> = rows.iter().map(|r| r.to_string()).collect();
+    vals.sort();
+    let expected = vec![
+        "{\"__pks_sq0\":1}".to_string(),
+        "{\"__pks_sq0\":1}".to_string(),
+        "{\"__pks_sq0\":null}".to_string(),
+    ];
+    assert_eq!(vals, expected, "sum 应为 {{1,1,null}}: {vals:?}");
+    // 4. WHERE 子句保留（外层过滤后 decorrelation 仍正确）
+    let rows = q("SELECT b FROM t1 WHERE a > 1 AND (SELECT count(*) FROM t1 AS x WHERE x.b < t1.b) >= 0").await;
+    // 注意：WHERE 里的相关子查询不在本改写面（谓词位）——此句不改写，可能仍报错；
+    // 只断言不改写时的行为不崩（错误或结果均可，记录边界）。
+    let _ = rows;
+
+    // 5. 非相关子查询：DF 原生支持，不走改写
+    let rows = q("SELECT a, (SELECT count(*) FROM t1) FROM t1").await
+        .expect("noncorrelated stays native");
+    assert_eq!(rows.len(), 3);
+}
+
+// 🔴 ORDER BY 位置引用锚点（decorrelation 改写的关键修复，select1 mismatch 实锤）：
+// sqlparser 0.62 的 ORDER BY 装在 Query 级（Query.order_by），Select 级 sort_by
+// 恒空——首版改写静默丢 ORDER BY（期望 [0,1] 输出 [1,0]）。位置引用
+//（ORDER BY 1）解析为对应投影文本再排序。
+#[tokio::test]
+async fn decorr_order_by_position_ref_preserved() {
+    use crate::auth::{Principal, scope_principal};
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t1 (a INT, b INT, c INT, d INT, e INT)").await.expect("create");
+    exec(&router, "INSERT INTO t1 (a,b,c,d,e) VALUES (1,10,100,5,0),(2,20,50,6,0)").await.expect("insert");
+    let counts = |rows: &Vec<serde_json::Value>| -> Vec<i64> {
+        rows.iter()
+            .map(|r| r.as_object().and_then(|o| o.values().next()).and_then(|v| v.as_i64()).unwrap_or(-1))
+            .collect()
+    };
+    let r1 = scope_principal(Some(Principal::super_admin("t")), router.execute_rows(
+        "SELECT (SELECT count(*) FROM t1 AS x WHERE x.b<t1.b) FROM t1 ORDER BY 1"
+    )).await.expect("order by 1 asc");
+    assert_eq!(counts(&r1), vec![0, 1], "ORDER BY 1 升序: {r1:?}");
+    let r2 = scope_principal(Some(Principal::super_admin("t")), router.execute_rows(
+        "SELECT (SELECT count(*) FROM t1 AS x WHERE x.b<t1.b) FROM t1 ORDER BY 1 DESC"
+    )).await.expect("order by 1 desc");
+    assert_eq!(counts(&r2), vec![1, 0], "ORDER BY 1 DESC: {r2:?}");
+}
+
+// 探针：无子查询 + 多位置 ORDER BY 的原生 DF 行为（select1 L1530 族）
+#[tokio::test]
+async fn probe_native_multi_order_by_pos() {
+    use crate::auth::{Principal, scope_principal};
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t1 (a INT, b INT, c INT, d INT, e INT)").await.expect("create");
+    exec(&router, "INSERT INTO t1 (a,b,c,d,e) VALUES (1,10,100,5,0)").await.expect("insert");
+    let r1 = scope_principal(Some(Principal::super_admin("t")), router.execute_rows(
+        "SELECT abs(a), d, e, a+b*2+c*3+d*4, CASE a+1 WHEN b THEN 111 ELSE 555 END, b-c, a FROM t1 WHERE (a>b-2 AND a<b+2) AND d NOT BETWEEN 110 AND 150 ORDER BY 3,2,7,6,4,1,5"
+    )).await;
+    eprintln!("[MO1] {:?}", r1.map(|v| format!("OK {}", v.len())).map_err(|e| e.to_string().chars().take(100).collect::<String>()));
+}

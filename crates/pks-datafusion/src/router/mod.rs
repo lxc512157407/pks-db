@@ -158,6 +158,7 @@ pub fn mask_conn_str(conn_str: &str) -> String {
 
 mod apis;
 mod df_compat;
+mod df_decorrelate;
 mod judge;
 mod pivot;
 mod domains;

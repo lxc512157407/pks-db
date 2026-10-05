@@ -1,0 +1,445 @@
+//! 相关标量子查询 decorrelation 改写（select1 主族，2026-10-05）。
+//!
+//! ## 背景
+//! DF 54/55 物理计划器只收集**非相关**标量子查询（`collect_scalar_subqueries`
+//! 的 `outer_ref_columns.is_empty()` 门），投影位的相关标量子查询（select1-3
+//! 语料 ~5000 条）一律 "not implemented"；LATERAL 路径的 decorrelate 规则对
+//! `count(*) + 相关谓词` 形态同样失败（探针实证，见 §9.3.3 台账）。
+//!
+//! ## 改写（等价形态手验：probe_decorrelation_full_shape 三形态值全对）
+//! ```sql
+//! SELECT a, (SELECT count(*) FROM t1 x WHERE x.b < t1.b) FROM t1
+//! ```
+//! →
+//! ```sql
+//! WITH __pks_base AS (SELECT *, ROW_NUMBER() OVER () AS __pks_rn FROM t1),
+//!      __pks_sq0 AS (SELECT b.__pks_rn AS __pks_sq0_rn, count(*) AS __pks_sq0
+//!                    FROM __pks_base b JOIN t1 x ON x.b < b.b
+//!                    GROUP BY b.__pks_rn)
+//! SELECT b.a, COALESCE(__pks_sq0.__pks_sq0, 0) FROM __pks_base b
+//! LEFT JOIN __pks_sq0 ON __pks_sq0.__pks_sq0_rn = b.__pks_rn
+//! ```
+//!
+//! ## 约束（不满足则不改写，保持诚实报错——宁报错不误值）
+//! - 只处理**顶层 SELECT 投影位**的裸相关标量子查询；外层须单表 FROM
+//!   （可带别名）、无 JOIN、无既有 CTE、无 GROUP BY/HAVING/DISTINCT。
+//! - 子查询 = 单表（可带别名）+ 可选 WHERE + 单聚合投影
+//!   （count(*)/count(col)/sum|min|max|avg(col)）+ 无 GROUP/HAVING/ORDER。
+//! - WHERE 须为空或**纯相关合取**：每个合取项是 `内表列 六比较 外表列`
+//!   （或反向）；不允许内表列 vs 常量以外的混合（常量比较本改写不搬移，
+//!   留在子查询 WHERE 里同样不支持——parse 阶段直接拒绝，保持原报错）。
+//! - 外层引用改写 = 文本前缀替换（`外表限定.` → `b.`），含字符串字面量的
+//!   表达式不替换（保守跳过整个子查询）。
+//! - count → COALESCE(...,0)（无匹配行 = 0）；sum/min/max/avg 保持 NULL。
+//! - 语义等价锚点：`scalar_subquery_decorrelation_rewrites`（值级断言）。
+
+use sqlparser::ast::{
+    BinaryOperator, Expr, FunctionArg, FunctionArgExpr, GroupByExpr, Query, SelectItem, SetExpr,
+    Statement, TableFactor,
+};
+
+const BASE_CTE: &str = "__pks_base";
+const RN_COL: &str = "__pks_rn";
+
+/// 顶层 SELECT 上下文（FROM 单表，可带别名）。
+struct OuterCtx {
+    table: String,
+    alias: Option<String>,
+}
+
+impl OuterCtx {
+    fn from_select(sel: &sqlparser::ast::Select) -> Option<Self> {
+        if sel.from.len() != 1 || !sel.from[0].joins.is_empty() {
+            return None;
+        }
+        let twj = &sel.from[0];
+        let (table, alias) = match &twj.relation {
+            TableFactor::Table { name, alias, .. } => {
+                let s = name.to_string();
+                let leaf = s.rsplit('.').next().unwrap_or(&s).to_string();
+                (leaf, alias.as_ref().map(|a| a.name.value.clone()))
+            }
+            _ => return None,
+        };
+        Some(OuterCtx { table, alias })
+    }
+
+    /// 外表限定符（别名优先——谓词里用别名引用）。
+    fn qualifier(&self) -> &str {
+        self.alias.as_deref().unwrap_or(&self.table)
+    }
+
+    fn is_outer_qualifier(&self, q: &str) -> bool {
+        q == self.table || self.alias.as_deref() == Some(q)
+    }
+}
+
+/// 已解析的相关聚合子查询。
+struct CorrelatedAggregate {
+    inner_table: String,
+    inner_alias: String,
+    /// 合取谓词（原样 AST）
+    conjuncts: Vec<Expr>,
+    /// 聚合名（小写）
+    agg: String,
+    /// 聚合参数文本（None = `*`）
+    agg_arg: Option<String>,
+}
+
+impl CorrelatedAggregate {
+    fn parse(sq: &Query, outer: &OuterCtx) -> Option<Self> {
+        if sq.with.is_some() {
+            return None;
+        }
+        let SetExpr::Select(sel) = &*sq.body else {
+            return None;
+        };
+        // 单投影聚合
+        let agg_expr = match sel.projection.first()? {
+            SelectItem::UnnamedExpr(Expr::Function(f)) => f,
+            _ => return None,
+        };
+        let agg = agg_expr.name.to_string().to_lowercase();
+        if !matches!(agg.as_str(), "count" | "sum" | "min" | "max" | "avg") {
+            return None;
+        }
+        if agg_expr.filter.is_some() || !agg_expr.within_group.is_empty() || agg_expr.over.is_some() {
+            return None;
+        }
+        let list = match &agg_expr.args {
+            sqlparser::ast::FunctionArguments::List(l) => l,
+            _ => return None,
+        };
+        if list.duplicate_treatment.is_some() || !list.clauses.is_empty() {
+            return None;
+        }
+        let agg_arg = match list.args.first() {
+            None => return None,
+            Some(FunctionArg::Unnamed(FunctionArgExpr::Wildcard)) => None,
+            Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(e))) if expr_is_plain(e) => {
+                Some(e.to_string())
+            }
+            _ => return None,
+        };
+        if agg_arg.is_none() && agg != "count" {
+            return None; // sum/min/max/avg 必须有参数
+        }
+        // 子查询 FROM：单表，可带别名
+        if sel.from.len() != 1 || !sel.from[0].joins.is_empty() {
+            return None;
+        }
+        let twj = &sel.from[0];
+        let (inner_table, inner_alias) = match &twj.relation {
+            TableFactor::Table { name, alias, .. } => {
+                let s = name.to_string();
+                let leaf = s.rsplit('.').next().unwrap_or(&s).to_string();
+                (leaf, alias.as_ref().map(|a| a.name.value.clone()))
+            }
+            _ => return None,
+        };
+        let inner_alias = inner_alias.unwrap_or_else(|| inner_table.clone());
+        match &sel.group_by {
+            GroupByExpr::Expressions(e, _) if e.is_empty() => {}
+            _ => return None,
+        }
+        if sel.having.is_some() || sel.distinct.is_some() {
+            return None;
+        }
+        // WHERE：拆合取，每项须是「内表列 六比较 外表列」（或反向）
+        let mut conjuncts = Vec::new();
+        if let Some(w) = &sel.selection {
+            flatten_and(w, &mut conjuncts);
+        }
+        let mut correlated = false;
+        for c in &conjuncts {
+            let Expr::BinaryOp { left, right, op } = c else {
+                return None;
+            };
+            if !matches!(
+                op,
+                BinaryOperator::Gt
+                    | BinaryOperator::GtEq
+                    | BinaryOperator::Lt
+                    | BinaryOperator::LtEq
+                    | BinaryOperator::Eq
+                    | BinaryOperator::NotEq
+            ) {
+                return None;
+            }
+            let lq = col_qualifier(left);
+            let rq = col_qualifier(right);
+            match (lq, rq) {
+                (Some(lq), Some(rq)) if lq == inner_alias && outer.is_outer_qualifier(&rq) => {
+                    correlated = true;
+                }
+                (Some(lq), Some(rq)) if outer.is_outer_qualifier(&lq) && rq == inner_alias => {
+                    correlated = true;
+                }
+                _ => return None,
+            }
+        }
+        if !correlated {
+            return None; // 非相关：DF 原生支持，不改写
+        }
+        Some(CorrelatedAggregate {
+            inner_table,
+            inner_alias,
+            conjuncts,
+            agg,
+            agg_arg,
+        })
+    }
+}
+
+/// 表达式是否为「可安全文本化的_plain」形态（列引用/数字/字符串）——
+/// 聚合参数只接受这些（算术或函数聚合参数本改写不支持，保持原报错）。
+fn expr_is_plain(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::Identifier(_) | Expr::CompoundIdentifier(_) | Expr::Value(_)
+    )
+}
+
+/// 合取展平（递归 AND）。
+fn flatten_and(e: &Expr, out: &mut Vec<Expr>) {
+    if let Expr::BinaryOp {
+        op: BinaryOperator::And,
+        left,
+        right,
+    } = e
+    {
+        flatten_and(left, out);
+        flatten_and(right, out);
+    } else {
+        out.push(e.clone());
+    }
+}
+
+/// `q.col` 复合标识符的限定符。
+fn col_qualifier(e: &Expr) -> Option<String> {
+    if let Expr::CompoundIdentifier(parts) = e {
+        if parts.len() == 2 {
+            return Some(parts[0].value.clone());
+        }
+    }
+    None
+}
+
+/// 语句是否含可改写形态（便宜前置判定）。
+pub(crate) fn has_decorrelatable_subquery(stmt: &Statement) -> bool {
+    let Statement::Query(q) = stmt else {
+        return false;
+    };
+    if q.with.is_some() {
+        return false;
+    }
+    let SetExpr::Select(sel) = &*q.body else {
+        return false;
+    };
+    let Some(outer) = OuterCtx::from_select(sel) else {
+        return false;
+    };
+    if !matches!(&sel.group_by, GroupByExpr::Expressions(e, _) if e.is_empty())
+        || sel.having.is_some()
+        || sel.distinct.is_some()
+    {
+        return false;
+    }
+    // 🔴 WHERE 含子查询（EXISTS/IN/标量）时放弃改写（select1 L6931 实锤）：
+    // 投影位改走 LEFT JOIN 后，WHERE 里的相关子查询与 JOIN 组合触发 DF
+    // type_coercion（"Int64 is not Struct"——比原 not implemented 更难诊断）。
+    // 保持原语句走原生路径（诚实报错），不引入新错误形态。
+    if sel
+        .selection
+        .as_ref()
+        .is_some_and(crate::router_utils::expr_has_subquery)
+    {
+        return false;
+    }
+    sel.projection.iter().any(|item| match item {
+        SelectItem::UnnamedExpr(Expr::Subquery(sq)) => {
+            CorrelatedAggregate::parse(sq, &outer).is_some()
+        }
+        _ => false,
+    })
+}
+
+/// 表达式文本化并把外表限定引用统一改为 `b.` 前缀。
+/// 含字符串字面量时返回 None（保守：调用方放弃该部分改写）。
+fn render_with_base_refs(e: &Expr, outer_qual: &str) -> Option<String> {
+    let text = e.to_string();
+    if text.contains('\'') {
+        return None;
+    }
+    let prefix = format!("{outer_qual}.");
+    Some(text.replace(&prefix, "b."))
+}
+
+/// 执行改写。返回是否发生改动（调用方重渲染文本，AST/文本同源分发）。
+pub(crate) fn rewrite_decorrelated(stmt: &mut Statement) -> bool {
+    if !has_decorrelatable_subquery(stmt) {
+        return false;
+    }
+    let Statement::Query(q) = stmt else {
+        return false;
+    };
+    let SetExpr::Select(sel) = &*q.body else {
+        return false;
+    };
+    let Some(outer) = OuterCtx::from_select(sel) else {
+        return false;
+    };
+    let outer_qual = outer.qualifier().to_string();
+
+    let mut cte_defs: Vec<String> = Vec::new();
+    let mut join_clauses: Vec<String> = Vec::new();
+    let mut proj_texts: Vec<String> = Vec::new();
+
+    for item in &sel.projection {
+        let subq = match item {
+            SelectItem::UnnamedExpr(Expr::Subquery(sq)) => sq.as_ref(),
+            other => {
+                let t = other.to_string();
+                if t.contains('\'') {
+                    return false; // 字符串字面量：保守放弃整条改写
+                }
+                proj_texts.push(t.replace(&format!("{outer_qual}."), "b."));
+                continue;
+            }
+        };
+        let Some(corr) = CorrelatedAggregate::parse(subq, &outer) else {
+            // 解析中途失败（与 has 判定不一致的防御）：保持原样
+            proj_texts.push(item.to_string());
+            continue;
+        };
+        let sq_name = format!("__pks_sq{}", cte_defs.len());
+        let rn_alias = format!("{sq_name}_rn");
+
+        // 聚合文本
+        let agg_text = match (&corr.agg[..], &corr.agg_arg) {
+            ("count", None) => "count(*)".to_string(),
+            (_, Some(a)) => format!("{}({})", corr.agg, a),
+            _ => return false,
+        };
+
+        // JOIN ON 合取（外表引用 → b.）
+        let mut on_parts: Vec<String> = Vec::new();
+        for c in &corr.conjuncts {
+            match render_with_base_refs(c, &outer_qual) {
+                Some(t) => on_parts.push(t),
+                None => return false,
+            }
+        }
+        let on_text = if on_parts.is_empty() {
+            "TRUE".to_string()
+        } else {
+            on_parts.join(" AND ")
+        };
+
+        // JOIN 目标：显式别名时 `表 别名`，否则裸表名
+        let join_target = if corr.inner_alias == corr.inner_table {
+            corr.inner_table.clone()
+        } else {
+            format!("{} {}", corr.inner_table, corr.inner_alias)
+        };
+
+        cte_defs.push(format!(
+            "{sq_name} AS (SELECT b.{RN_COL} AS {rn_alias}, {agg_text} AS {sq_name} \
+             FROM {BASE_CTE} b JOIN {join_target} ON {on_text} GROUP BY b.{RN_COL})"
+        ));
+        join_clauses.push(format!(
+            "LEFT JOIN {sq_name} ON {sq_name}.{rn_alias} = b.{RN_COL}"
+        ));
+        if corr.agg == "count" {
+            proj_texts.push(format!("COALESCE({sq_name}.{sq_name}, 0)"));
+        } else {
+            proj_texts.push(format!("{sq_name}.{sq_name}"));
+        }
+    }
+
+    if cte_defs.is_empty() {
+        return false;
+    }
+
+    // LIMIT/OFFSET（Query 级）原样透传——渲染文本回填
+    let limit_text = match &q.limit_clause {
+        Some(lc) => format!(" {lc}"),
+        None => String::new(),
+    };
+
+    // 外层 WHERE / ORDER BY 原样（外表面引用改 b.）。🔴 ORDER BY 位置引用
+    //（`ORDER BY 1`）必须解析为对应投影文本——字面量 `1` 是常量排序 no-op
+    //（select1 mismatch 实锤：期望 [0,1] 输出 [1,0]，ORDER BY 完全失效）。
+    let where_text = match &sel.selection {
+        Some(w) => match render_with_base_refs(w, &outer_qual) {
+            Some(t) => format!(" WHERE {t}"),
+            None => return false,
+        },
+        None => String::new(),
+    };
+    // 🔴 ORDER BY 装在 Query 级（sqlparser 0.62：Query.order_by，Select 级
+    // sort_by 恒空——首版改写静默丢 ORDER BY，select1 mismatch 实锤：
+    // 期望 [0,1] 输出 [1,0]）。位置引用（ORDER BY 1）解析为对应投影文本。
+    let order_items: &[sqlparser::ast::OrderByExpr] = match &q.order_by {
+        Some(ob) => match &ob.kind {
+            sqlparser::ast::OrderByKind::All(_) => return false,
+            sqlparser::ast::OrderByKind::Expressions(es) => es,
+        },
+        None => &[],
+    };
+    let order_text = if !order_items.is_empty() {
+        let mut items: Vec<String> = Vec::new();
+        for o in order_items {
+            let is_pos_ref = matches!(
+                &o.expr,
+                Expr::Value(v) if v.value.to_string().chars().all(|c| c.is_ascii_digit()) && !v.value.to_string().is_empty()
+            );
+            let base_text = if is_pos_ref {
+                let idx: usize = o.expr.to_string().parse().unwrap_or(0);
+                if idx == 0 || idx > proj_texts.len() {
+                    return false; // 越界位置引用：放弃改写
+                }
+                proj_texts[idx - 1].clone()
+            } else {
+                let t = o.expr.to_string();
+                if t.contains('\'') {
+                    return false;
+                }
+                t.replace(&format!("{outer_qual}."), "b.")
+            };
+            let dir = match o.options.asc {
+                Some(true) => " ASC",
+                Some(false) => " DESC",
+                None => "",
+            };
+            let nulls = match &o.options.nulls_first {
+                Some(true) => " NULLS FIRST",
+                Some(false) => " NULLS LAST",
+                None => "",
+            };
+            items.push(format!("{base_text}{dir}{nulls}"));
+        }
+        format!(" ORDER BY {}", items.join(", "))
+    } else {
+        String::new()
+    };
+
+    let sql = format!(
+        "WITH {BASE_CTE} AS (SELECT *, ROW_NUMBER() OVER () AS {RN_COL} FROM {table}), {ctes} \
+         SELECT {projs} FROM {BASE_CTE} b {joins}{tail}",
+        table = outer.table,
+        ctes = cte_defs.join(", "),
+        projs = proj_texts.join(", "),
+        joins = join_clauses.join(" "),
+        tail = format!("{where_text}{order_text}{limit_text}"),
+    );
+
+    // 重新解析为 AST（文本即真理：DSQP/DF 双路径同源）
+    match crate::sql_compat::parser::parse_sql(&sql) {
+        Ok(mut stmts) if stmts.len() == 1 => {
+            *stmt = stmts.swap_remove(0);
+            true
+        }
+        _ => false, // 改写产物不可解析：放弃改写，保持原语句（诚实报错）
+    }
+}
