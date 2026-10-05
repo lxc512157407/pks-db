@@ -490,6 +490,21 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 - 📋 **挂账①UPDATE 0 行命中报错 vs SQL no-op 语义**：引擎层有意设计（OrphanResurrection 契约——"断链前的 success+0 行收紧为显式异常态"，`update_main.rs:213`，3 处测试锚定：`executor_core_coverage_supplement_tests.rs:596` / `db_stress.rs` / `isolation_matrix_v2_tests.rs`）。SQL 标准（PG/SQLite）0 行 UPDATE 是 no-op 成功。**处置选项：SQL 翻译层把 0 行 error 吞转 success+rows_affected=0（只动 SQL 面不动引擎契约），或维持现状按方言差异记账——需裁定**。
 - 📋 **挂账②UPDATE 未知列静默成功**：引擎 PATCH 合并语义无 schema 校验（`update_write.rs:92` `merge_patch_row` 直接合并 data_map），SQLite 拒绝 `UPDATE t1 SET z='foo'`（列不存在）。**处置：SQL 翻译层（router+plugin 双路径）加 EntityDef 列存在性校验，引擎 API 层 PATCH 语义不动**——量小，可并入下次 SQL 兼容批次。
 
+### 9.3.2 指纹回流修复批次（2026-10-04 下午，§9.3.1 四大指纹 + 级联发现，五连修）
+
+§9.3.1 指纹 1/2/3 全部修复，并带出三个级联语义缺陷（exec_err 消除后暴露的 mismatch 族）。每批独立提交、红绿验证、三 crate 回归：
+
+| # | 提交 | 修复 | SLT 收益（抽样口径） |
+|---|---|---|---|
+| 1 | `b5d71975` | **compound 列名误判 join 表**：filters 非 `$` 键双语义（多表=表名/单表=列名），`all_tables` 收集无 `get_entity` 守卫，单表列名被判 join 表 → `no association path` 全灭；连带列名键 stf 静默丢弃（同根第二面） | 指纹 3（~3.4 万 exec_err）归零；between/1 文件 pass 9360→9520 |
+| 2 | `df_compat` 批（撞名+一元+） | **DF 兼容形态改写**：SELECT 撞名投影加 `__pks_dupN` 后缀（SQLite/MySQL/PG 均允许撞名，SLT 比值不比名）；SQLite 一元 `+` 全类型 no-op 剥除（VisitorMut 递归，嵌套 `+ + 36` 一并）；`sanitize_rendered_sql` 防 AST 重渲染双负号粘连（`--col0` 被词法器当行注释，b44 P7 实锤） | 指纹 1（11422）+ 指纹 2（7075）归零；三文件 exec_err 2090→0 |
+| 3 | `f364c831` | **SQL AND×OR 组合禁直译**：`A AND (B OR C)` 直译产物 `{A,$or:[B,C]}` 在执行层是并集契约（B9/B23 有意设计，DSQP Agent 面契约不动），SQL AND 是交集——直译即值错。翻译层该形态 fail-closed 回退 DF；只拦 `$or`，`$not/$nor` 排除语义正确放行 | 三文件 mismatch 3649→884（-76%） |
+| 4 | `ae19bd7a` | **嵌套逻辑键求值递归**：翻译层 OR 左结合产物 `{"$or":[{"$or":[...]}]}`，`eval_filter_op_logical` 四臂对子条件直接 `row.get(键)`——嵌套逻辑键必 None → 恒 false → 整查询静默空集（L40046 期望 10 行 got 0）。修 = 提取 `eval_condition` 递归 | 三文件 mismatch 884→244（-72%）；`orderby_nosort/12` 首个满分 |
+| 5 | `08362f0e` | **同字段跨类别多算子 AllOf**：`match_object_operator` 顺序 return——numeric 先命中即返回，`$gt+$in` 跨类别第二算子静默丢（期望 130 行返回 571）。修 = 全类别收集合成 `AllOf`（数值类内部 AllOf 的跨类别补齐）。顺手修 zh_CN.tsv L375 `{0:?}` 占位符笔误（hygiene 守卫抓出） | 三文件 **30025/30025 全满分** |
+
+**抽样面扩展验证**：另抽 4 文件（in/100×3 + in/1000，旧基线合计 6583 条失败）+ commute 域最差文件（旧 475 bad）——**全部满分**。7+1 文件累计 80030/80030。修复族在 index 全域泛化。
+**全量基线重测**：v2 台账后台运行中（`target/slt-ledger-baseline-v2/`），完成后此处登记新 pass-rate。
+
 ---
 
 ## 10. 与 MySQL / PostgreSQL 对标：能否独立当传统数据库？（2026-10-01 追加）
