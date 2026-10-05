@@ -504,7 +504,15 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 | 6 | `bbf47361` | **无名子查询投影撞名改写**（select1 次族）：DF 54.1 子查询自动名=首字段名，两个不同 WHERE 的 `count(*)` 子查询都叫 "count(*)" → planning 撞名。改写按近似自动名分组、重复组第 2 个起加 `__pks_dupN`。判定收窄两轮（首版破坏 information_schema/pivot；同文本 DF 自动去重无需改写）。**主族挂账**：DF 54/55 物理计划器只支持非相关标量子查询（`collect_scalar_subqueries` 的 `outer_ref_columns.is_empty()` 门），相关的 not implemented——通用相关谓词→JOIN 聚合改写（decorrelation）为非平凡工程，宁报错不误值，`scalar_subquery_support_boundary` 锚点钉住边界 | select1 次族归零（待全量后 SLT 复跑确认）；主族 ~300 条登记挂账 |
 
 **抽样面扩展验证**：另抽 4 文件（in/100×3 + in/1000，旧基线合计 6583 条失败）+ commute 域最差文件（旧 475 bad）——**全部满分**。7+1 文件累计 80030/80030。修复族在 index 全域泛化。
-**全量基线重测**：v2 台账后台运行中（`target/slt-ledger-baseline-v2/`），完成后此处登记新 pass-rate。
+
+### 9.3.3 全量基线 v2（2026-10-05，§9.3.2 五连修 + bbf47361 后）
+
+**SLT 全量（@all，622 文件实跑 622）**：**572.9 万查询 pass-rate 99.85%**（pass 572.03 万 / 总 572.89 万；含已认可语料错误口径 99.87%），用时 7.7h（台账 `target/slt-ledger-baseline-full-v2/`）。**对比 v1 基线 97.1% → 99.85%**（注意：v2 分母 572.9 万 vs v1 425.9 万——v1 的条件跳过 118.5 万在 v2 中大部分转为实跑；两条口径不可直接相除，但同文件族抽样对拍：index 域 bad 12.3 万级 → 2940）。
+
+**剩余失败分布（bad = mismatch + exec_err，共 7310）**：
+- `select1/2/3.test`：1545+3320 条 —— **ScalarSubquery 主族**（相关标量子查询，DF 上游 not implemented，挂账 decorrelation 改写）；
+- `index` 域 2940 + `random` 域 2487 —— 长尾多族，单族量级已降到百位（下轮指纹聚类再收敛）；
+- 主族修复（通用相关谓词→JOIN 聚合改写）预期可再收 ~5000 条，触及 99.9%+。
 
 ---
 
