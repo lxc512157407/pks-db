@@ -2551,3 +2551,79 @@ async fn nested_or_logical_key_evaluates() {
         2, "not arm"
     );
 }
+
+// select1.test 次族锚点：两个无名标量子查询投影（DF 自动名 "<subquery>" 撞车，
+// planning 期 unique-names 拒绝）。改写给无名复杂表达式加 __pks_exprN 别名——
+// 错误族应从 "Projections require unique expression names" 转移（不再撞名；
+// 投影位标量子查询的物理计划支持是另一族，见主族挂账）。
+#[tokio::test]
+async fn df_compat_two_anon_subqueries_no_name_collision() {
+    use crate::auth::{Principal, scope_principal};
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE anon_t (a INT, b INT, c INT)").await.expect("create");
+    exec(&router, "INSERT INTO anon_t (a, b, c) VALUES (1, 2, 3), (4, 5, 6)").await.expect("insert");
+    // select1 L232 原句骨架：两个不同 WHERE 的 count(*) 子查询——DF 54.1 自动名
+    // 都是 "count(*)"（首字段名）→ 撞名。改写给重复组第 2 个起加 __pks_dupN。
+    // 相关子查询的物理计划是另一族（主族挂账）；本测试只锚"不再撞名"。
+    let r = scope_principal(Some(Principal::super_admin("t")), router.execute_rows(
+        "SELECT (SELECT count(*) FROM anon_t AS x WHERE x.b < anon_t.b), (SELECT count(*) FROM anon_t AS x WHERE x.c > anon_t.c) FROM anon_t"
+    )).await;
+    match r {
+        Ok(rows) => assert_eq!(rows.len(), 2, "subqueries resolved: {rows:?}"),
+        Err(e) => {
+            let msg = e.to_string();
+            assert!(!msg.contains("unique expression names"), "撞名仍在（改写未生效）: {msg}");
+        }
+    }
+    // 同文本子查询：DF 自动去重，不触发改写也不撞（防过度改写回归锚点）
+    let r2 = scope_principal(Some(Principal::super_admin("t")), router.execute_rows(
+        "SELECT (SELECT count(*) FROM anon_t), (SELECT count(*) FROM anon_t) FROM anon_t"
+    )).await;
+    assert!(r2.is_ok(), "同文本子查询本就不撞（DF 去重）: {:?}", r2.err());
+    // 普通无名表达式（算术）不触发（information_schema/pivot 回归锚点）
+    let r3 = scope_principal(Some(Principal::super_admin("t")), router.execute_rows(
+        "SELECT a+b, a+b FROM anon_t"
+    )).await;
+    assert!(r3.is_ok(), "普通无名表达式不该被改写破坏: {:?}", r3.err());
+}
+
+// ===== 投影位标量子查询支持边界锚点（select1.test 主族挂账的实证依据，2026-10-04）=====
+// DF 55.1 物理计划器 `collect_scalar_subqueries`（physical_planner.rs:292）只收集
+// `outer_ref_columns.is_empty()` 的**非相关**标量子查询——相关的直接 "not
+// implemented"；LATERAL 路径的 decorrelate_lateral_join 对 `count(*) + 相关谓词`
+// 形态同样失败。本测试钉住边界：非相关全支持（行为锚点），相关的是挂账项
+// （plan60 §9.2 G-13+ 候选——通用相关谓词→JOIN 聚合改写，非平凡工程，部分
+// 覆盖的改写器会引入静默值错，宁报错不误值）。
+#[tokio::test]
+async fn scalar_subquery_support_boundary() {
+    use crate::auth::{Principal, scope_principal};
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE ss_t (a INT, b INT, c INT)").await.expect("create");
+    exec(&router, "INSERT INTO ss_t (a, b, c) VALUES (1, 2, 3), (4, 5, 6)").await.expect("insert");
+    let q = |sql: &'static str| {
+        let r = &router;
+        async move {
+            scope_principal(Some(Principal::super_admin("t")), r.execute_rows(sql)).await
+        }
+    };
+    // 非相关标量子查询（投影位）：DF 支持，必须成功
+    let r1 = q("SELECT a, (SELECT count(*) FROM ss_t) FROM ss_t").await;
+    assert_eq!(r1.expect("noncorrelated scalar subquery must work").len(), 2);
+    // 聚合谓词（WHERE 位标量）：必须成功
+    let r2 = q("SELECT a FROM ss_t WHERE b > (SELECT avg(b) FROM ss_t)").await;
+    assert_eq!(r2.expect("aggregate predicate must work").len(), 1);
+    // 非相关聚合 CROSS JOIN（decorrelation 改写的目标形态之一）：必须成功
+    let r3 = q("SELECT ss_t.a, agg.cnt FROM ss_t CROSS JOIN (SELECT count(*) AS cnt FROM ss_t) agg").await;
+    assert_eq!(r3.expect("cross-join aggregate must work").len(), 2);
+    // 相关标量子查询（select1 主形态）：当前已知不支持——断言报错而非静默值错
+    //（挂账项修复后此断言翻转为成功 + 值校验）。
+    let r4 = q("SELECT a, (SELECT count(*) FROM ss_t AS x WHERE x.b < ss_t.b) FROM ss_t").await;
+    match r4 {
+        Ok(rows) => panic!("correlated scalar subquery now supported — flip this anchor and add value assertions: {rows:?}"),
+        Err(e) => assert!(
+            e.to_string().contains("not implemented") || e.to_string().contains("not supported"),
+            "应报 not implemented 而非其他错误: {e}"
+        ),
+    }
+}
+

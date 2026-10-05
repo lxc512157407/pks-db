@@ -44,6 +44,31 @@ pub(crate) fn needs_df_compat_rewrite(stmt: &Statement) -> bool {
                     }
                 }
             }
+            // 🔴 无名标量子查询投影的自动名撞车（select1.test 实锤，2026-10-04）：
+            // DF 54.1 对投影位 ScalarSubquery 的自动名 = 子查询 schema 首字段名
+            //（expr.rs:3096）——两个不同文本的 `count(*)` 子查询自动名都是
+            // "count(*)" → 规划期 unique-names 拒绝（同文本的会被去重）。
+            // 静态近似判定：无名**子查询**投影 ≥2（不同文本）即需改写。普通
+            // 无名表达式（算术/CASE/函数）自动名含表达式文本不撞，不触发
+            //（首版"任何无名复杂表达式 ≥2"过度改写，information_schema/
+            // pivot 两个既有测试实锤后收窄至此）。
+            let mut subq_autonames: std::collections::HashMap<String, u32> =
+                std::collections::HashMap::new();
+            for item in &sel.projection {
+                if let SelectItem::UnnamedExpr(
+                    expr @ Expr::Subquery(_),
+                ) = item
+                {
+                    // 近似 DF 自动名：子查询首个投影的输出名（裸列名/聚合函数
+                    // 文本/别名）。无投影信息时用 "*" 兜底（必与其他 "*" 撞，
+                    // 保守触发改写）。
+                    let name = subquery_first_field_name(expr);
+                    *subq_autonames.entry(name).or_insert(0) += 1;
+                }
+            }
+            if subq_autonames.values().any(|c| *c >= 2) {
+                return true;
+            }
         }
     }
     false
@@ -79,6 +104,19 @@ fn output_name(item: &SelectItem) -> Option<String> {
         SelectItem::ExprWithAlias { alias, .. } => Some(alias.value.clone()),
         SelectItem::UnnamedExpr(Expr::Identifier(id)) => Some(id.value.clone()),
         _ => None,
+    }
+}
+
+/// 近似 DF 54.1 对标量子查询的自动名（schema 首字段名，expr.rs:3096）：
+/// 取子查询首个投影的输出描述——裸列名 / 函数文本 / 别名；取不到时 "*"
+//（保守视为与其他 "*" 撞名，触发改写）。
+fn subquery_first_field_name(expr: &Expr) -> String {
+    let Expr::Subquery(q) = expr else { return "*".into() };
+    let SetExpr::Select(sel) = &*q.body else { return "*".into() };
+    match sel.projection.first() {
+        Some(SelectItem::ExprWithAlias { alias, .. }) => alias.value.clone(),
+        Some(SelectItem::UnnamedExpr(e)) => e.to_string(),
+        _ => "*".into(),
     }
 }
 
@@ -210,7 +248,24 @@ fn dedup_projection_names(stmt: &mut Statement, changed: &mut bool) {
     let SetExpr::Select(sel) = &mut *q.body else { return };
     let mut seen: HashSet<String> = HashSet::new();
     let mut dup_idx = 0u32;
+    // 🔴 无名子查询投影按近似自动名分组，重复组第 2 个起加 __pks_dupN
+    //（select1.test 次族；判定依据见 needs_df_compat_rewrite 内注释）。
+    let mut subq_autonames: HashSet<String> = HashSet::new();
     for item in sel.projection.iter_mut() {
+        if let SelectItem::UnnamedExpr(expr @ Expr::Subquery(_)) = item {
+            let name = subquery_first_field_name(expr);
+            if !subq_autonames.insert(name) {
+                let new_alias = format!("__pks_dup{dup_idx}");
+                dup_idx += 1;
+                *item = SelectItem::ExprWithAlias {
+                    expr: std::mem::replace(expr, Expr::Value(ast_value_placeholder())),
+                    alias: sqlparser::ast::Ident::new(new_alias),
+                };
+                *changed = true;
+                // 已改写为带别名项，跳过下方通用撞名判定
+                continue;
+            }
+        }
         let Some(name) = output_name(item) else { continue };
         if seen.insert(name) {
             continue;
