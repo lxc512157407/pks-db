@@ -372,7 +372,9 @@ table={0}, from_shard={1}: old shard has no leader, skipped	table={0}, from_shar
 table={0}, from_shard={1}, old_leader={2}: scan failed: {3}	table={0}, from_shard={1}, old_leader={2}：扫描失败：{3}
 WARNING: PKS_SM9_MASTER_PUBLIC parse failed, SM9 authentication unavailable: {0}	WARNING：PKS_SM9_MASTER_PUBLIC 解析失败，SM9 认证不可用：{0}
 # ── 漏扫补录：同事 WIP 域（entity_persist/ctor/ddl，2026-09-30 经授权在停顿窗口处理）──
-persist_dir is a file path but has no parent directory: {0}	persist_dir 是文件路径但无法获取父目录：{0:?}
+persist_dir is a file path but has no parent directory: {0}	persist_dir 是文件路径但无法获取父目录：{0}
 failed to create schemas directory: {0}	创建 schemas 目录失败：{0}
 atomic write of entity_graph.json failed: {0}	原子写入 entity_graph.json 失败：{0}
 atomic write of views.json failed: {0}	原子写入 views.json 失败：{0}
+atomic write of triggers.json failed: {0}	原子写入 triggers.json 失败：{0}
+atomic write of generated_columns.json failed: {0}	原子写入 generated_columns.json 失败：{0}

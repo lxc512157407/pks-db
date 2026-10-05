@@ -160,3 +160,21 @@ fn parse_near_non_numeric_degrades() {
         other => panic!("expected Eq(Null), got {:?}", other),
     }
 }
+
+// 🔴 跨类别多算子 AND（SLT in/1000 L3315 族）：$gt+$in 不得丢 $in
+#[test]
+fn cross_category_gt_in_composes_allof() {
+    let filter = serde_json::json!({"$gt": 4217, "$in": [6458, 5873, 5432, 1148]});
+    let op = parse_filter("col3", &filter);
+    match &op {
+        FilterOp::AllOf(ops) => assert_eq!(ops.len(), 2, "gt+in 双算子: {ops:?}"),
+        other => panic!("expected AllOf, got {other:?}"),
+    }
+    // 语义：6458 命中（>4217 ∧ in）；1148 不命中（<4217）；9999 不命中（>4217 但不在 in）
+    use crate::backend_utils::eval_filter_op;
+    use crate::value::CompactValue;
+    let eval = |n| eval_filter_op(&CompactValue::I64(n), &op);
+    assert!(eval(6458));
+    assert!(!eval(1148));
+    assert!(!eval(9999));
+}

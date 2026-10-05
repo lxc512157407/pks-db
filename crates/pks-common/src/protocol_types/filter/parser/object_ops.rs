@@ -13,23 +13,33 @@ pub(crate) fn match_object_operator(
     depth: usize,
     cond_count: &mut usize,
 ) -> FilterOp {
-    // 数值/范围运算符（$gt/$gte/$lt/$lte/$between），支持多键 AND 组合
+    // 🔴 跨类别多算子 AND 修复（SLT in/1000 L3315 族实锤，2026-10-04）：
+    // `col3 > 4217 AND col3 IN (...)` 翻译产物 `{"col3":{"$gt":4217,"$in":[...]}}`
+    // 此前顺序 return——numeric 先命中即整体返回，`$in` **静默丢弃**
+    //（期望 130 行返回 571）。数值类内部已 AllOf（SLT commute 修复），但
+    // numeric × in/like 等跨类别组合仍丢。修：收集全部类别算子，多于一个
+    // 合成 AllOf（同字段多算子 AND 的语义载体，eval 对同一值逐个求值）。
+    let mut collected: Vec<FilterOp> = Vec::new();
+
+    // 数值/范围运算符（$gt/$gte/$lt/$lte/$between），内部多键已 AND 合成
     if let Some(op) = try_numeric_ops(map) {
-        return op;
+        collected.push(op);
     }
 
     // v5.0: 空间谓词
     if let Some(op) = try_spatial_op(map) {
-        return op;
+        collected.push(op);
     }
 
-    // 剩余算子均为「取值→构造」的简单映射，用 match 一次分发
+    // 「取值→构造」简单映射批
     for (op_key, mapped) in [
         ("$in", map.get("$in")),
         ("$nin", map.get("$nin")),
         ("$ne", map.get("$ne")),
         ("$like", map.get("$like")),
         ("$not_like", map.get("$not_like")),
+        ("$ilike", map.get("$ilike")),
+        ("$not_ilike", map.get("$not_ilike")),
         ("$is_null", map.get("$is_null")),
         ("$exists", map.get("$exists")),
         ("$regex", map.get("$regex")),
@@ -39,17 +49,26 @@ pub(crate) fn match_object_operator(
         ("$size", map.get("$size")),
     ] {
         if let Some(op) = mapped {
-            return build_simple_op(op_key, op);
+            collected.push(build_simple_op(op_key, op));
         }
     }
 
     // $nor 在 Object 分支也支持（从对象内取数组）
     if let Some(op) = try_nor_op(map, depth, cond_count) {
-        return op;
+        collected.push(op);
     }
 
-    // 无任何已知算子键：整体作为等值匹配
-    FilterOp::Eq(value.clone())
+    match collected.len() {
+        0 => FilterOp::Eq(value.clone()),
+        1 => collected.pop().expect("len==1 checked"),
+        _ => {
+            tracing::debug!(
+                ops = collected.len(),
+                "cross-category operators on one field, composed into AllOf (AND)"
+            );
+            FilterOp::AllOf(collected)
+        }
+    }
 }
 
 /// 把简单算子键+值映射为 FilterOp（无递归、无类型校验降级的那批）。
@@ -109,6 +128,14 @@ pub(crate) fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
         },
         "$not_like" => match op.as_str() {
             Some(s) => FilterOp::NotLike(s.to_string()),
+            None => mismatch(),
+        },
+        "$ilike" => match op.as_str() {
+            Some(s) => FilterOp::ILike(s.to_string()),
+            None => mismatch(),
+        },
+        "$not_ilike" => match op.as_str() {
+            Some(s) => FilterOp::NotILike(s.to_string()),
             None => mismatch(),
         },
         "$is_null" => match op.as_bool() {
