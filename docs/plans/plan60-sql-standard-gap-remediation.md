@@ -509,6 +509,11 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **SLT 全量（@all，622 文件实跑 622）**：**572.9 万查询 pass-rate 99.85%**（pass 572.03 万 / 总 572.89 万；含已认可语料错误口径 99.87%），用时 7.7h（台账 `target/slt-ledger-baseline-full-v2/`）。**对比 v1 基线 97.1% → 99.85%**（注意：v2 分母 572.9 万 vs v1 425.9 万——v1 的条件跳过 118.5 万在 v2 中大部分转为实跑；两条口径不可直接相除，但同文件族抽样对拍：index 域 bad 12.3 万级 → 2940）。
 
+### 9.3.4 主族 decorrelation 攻坚（2026-10-05 深夜）
+
+**ScalarSubquery 主族改写落地**（`df_decorrelate.rs`，AST 级）：相关标量子查询 → CTE 基座（ROW_NUMBER 行号）+ 聚合 CTE（相关谓词→JOIN ON）+ LEFT JOIN 回连。SLT select1/2/3：**659/654/2124 → 918/943/3070（+1618 条）**。历程含两轮关键修复：①ORDER BY 位置引用（sqlparser 0.62 装在 Query.order_by，Select.sort_by 恒空——首版静默丢排序致 156 条值错）；②EXISTS 共存排除（WHERE 含子查询与 JOIN 组合触发 DF type_coercion）。约束严格（宁报错不误值）：顶层投影位/单表外层/纯相关合取/一元聚合。
+剩余（原生 DF 边界，全量 v2 既有失败非改写引入）：118 条 WHERE 含子查询、31 条多位置 ORDER BY type_coercion、少量其他。预估全量基线 v3：99.85% → ~99.9%。
+
 **剩余失败分布（bad = mismatch + exec_err，共 7310）**：
 - `select1/2/3.test`：1545+3320 条 —— **ScalarSubquery 主族**（相关标量子查询，DF 上游 not implemented，挂账 decorrelation 改写）；
 - `index` 域 2940 + `random` 域 2487 —— 长尾多族，单族量级已降到百位（下轮指纹聚类再收敛）；
