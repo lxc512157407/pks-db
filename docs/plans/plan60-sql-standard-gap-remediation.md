@@ -501,6 +501,7 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 | 3 | `f364c831` | **SQL AND×OR 组合禁直译**：`A AND (B OR C)` 直译产物 `{A,$or:[B,C]}` 在执行层是并集契约（B9/B23 有意设计，DSQP Agent 面契约不动），SQL AND 是交集——直译即值错。翻译层该形态 fail-closed 回退 DF；只拦 `$or`，`$not/$nor` 排除语义正确放行 | 三文件 mismatch 3649→884（-76%） |
 | 4 | `ae19bd7a` | **嵌套逻辑键求值递归**：翻译层 OR 左结合产物 `{"$or":[{"$or":[...]}]}`，`eval_filter_op_logical` 四臂对子条件直接 `row.get(键)`——嵌套逻辑键必 None → 恒 false → 整查询静默空集（L40046 期望 10 行 got 0）。修 = 提取 `eval_condition` 递归 | 三文件 mismatch 884→244（-72%）；`orderby_nosort/12` 首个满分 |
 | 5 | `08362f0e` | **同字段跨类别多算子 AllOf**：`match_object_operator` 顺序 return——numeric 先命中即返回，`$gt+$in` 跨类别第二算子静默丢（期望 130 行返回 571）。修 = 全类别收集合成 `AllOf`（数值类内部 AllOf 的跨类别补齐）。顺手修 zh_CN.tsv L375 `{0:?}` 占位符笔误（hygiene 守卫抓出） | 三文件 **30025/30025 全满分** |
+| 6 | `bbf47361` | **无名子查询投影撞名改写**（select1 次族）：DF 54.1 子查询自动名=首字段名，两个不同 WHERE 的 `count(*)` 子查询都叫 "count(*)" → planning 撞名。改写按近似自动名分组、重复组第 2 个起加 `__pks_dupN`。判定收窄两轮（首版破坏 information_schema/pivot；同文本 DF 自动去重无需改写）。**主族挂账**：DF 54/55 物理计划器只支持非相关标量子查询（`collect_scalar_subqueries` 的 `outer_ref_columns.is_empty()` 门），相关的 not implemented——通用相关谓词→JOIN 聚合改写（decorrelation）为非平凡工程，宁报错不误值，`scalar_subquery_support_boundary` 锚点钉住边界 | select1 次族归零（待全量后 SLT 复跑确认）；主族 ~300 条登记挂账 |
 
 **抽样面扩展验证**：另抽 4 文件（in/100×3 + in/1000，旧基线合计 6583 条失败）+ commute 域最差文件（旧 475 bad）——**全部满分**。7+1 文件累计 80030/80030。修复族在 index 全域泛化。
 **全量基线重测**：v2 台账后台运行中（`target/slt-ledger-baseline-v2/`），完成后此处登记新 pass-rate。
