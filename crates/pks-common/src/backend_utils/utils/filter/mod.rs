@@ -108,6 +108,8 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
         FilterOp::Nin(arr) => !arr.iter().any(|av| v.eq_json(av)),
         FilterOp::Like(pattern) => v.as_str().is_some_and(|s| wildcard_match(s, pattern)),
         FilterOp::NotLike(pattern) => v.as_str().is_none_or(|s| !wildcard_match(s, pattern)),
+        FilterOp::ILike(pattern) => v.as_str().is_some_and(|s| wildcard_match_ci(s, pattern)),
+        FilterOp::NotILike(pattern) => v.as_str().is_none_or(|s| !wildcard_match_ci(s, pattern)),
         FilterOp::IsNull(is_null) => {
             if *is_null {
                 v.is_null()
@@ -220,29 +222,41 @@ fn eval_spatial_intersects(v: &CompactValue, xmin: f64, ymin: f64, xmax: f64, ym
 /// pub 是为了供 compound/helpers.rs 的 row_matches_conditions 调用，
 /// 后者需要在 Row 上对嵌套逻辑 op 求值。
 pub fn eval_filter_op_logical(row: &Row, op: &FilterOp) -> bool {
+    /// 单个子条件的求值：字段键走字段路径；嵌套逻辑键（$or 组内再嵌 $or——
+    /// 翻译层 OR 左结合递归产物，SLT L40046 族实锤）递归回本函数。旧实现
+    /// 对嵌套逻辑键 `row.get("$or")`=None → 恒 false，含该形态的整条查询
+    /// 静默返回空集（期望 10 行 got 0）。
+    fn eval_condition(row: &Row, k: &str, c: &FilterOp) -> bool {
+        match c {
+            FilterOp::Or(_) | FilterOp::And(_) | FilterOp::Nor(_) | FilterOp::Not(_) => {
+                eval_filter_op_logical(row, c)
+            }
+            _ => row.get(k).is_some_and(|v| eval_filter_op(v, c)),
+        }
+    }
     match op {
         // $or: 任一条件组全部满足即通过
         FilterOp::Or(groups) => groups.iter().any(|conds| {
             conds
                 .iter()
-                .all(|(k, c)| row.get(k).is_some_and(|v| eval_filter_op(v, c)))
+                .all(|(k, c)| eval_condition(row, k, c))
         }),
         // $and: 所有条件组都必须全部满足
         FilterOp::And(groups) => groups.iter().all(|conds| {
             conds
                 .iter()
-                .all(|(k, c)| row.get(k).is_some_and(|v| eval_filter_op(v, c)))
+                .all(|(k, c)| eval_condition(row, k, c))
         }),
         // $nor: 所有条件组都不满足（任一组全满足则排除该行）
         FilterOp::Nor(groups) => !groups.iter().any(|conds| {
             conds
                 .iter()
-                .all(|(k, c)| row.get(k).is_some_and(|v| eval_filter_op(v, c)))
+                .all(|(k, c)| eval_condition(row, k, c))
         }),
         // $not: 子条件取反（子条件全为真时该操作符返回 false）
         FilterOp::Not(conds) => !conds
             .iter()
-            .all(|(k, c)| row.get(k).is_some_and(|v| eval_filter_op(v, c))),
+            .all(|(k, c)| eval_condition(row, k, c)),
         _ => false,
     }
 }
@@ -290,6 +304,12 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                         }
                         FilterOp::NotLike(ref pattern) => {
                             row_val.as_str().is_none_or(|s| !wildcard_match(s, pattern))
+                        }
+                        FilterOp::ILike(ref pattern) => {
+                            row_val.as_str().is_some_and(|s| wildcard_match_ci(s, pattern))
+                        }
+                        FilterOp::NotILike(ref pattern) => {
+                            row_val.as_str().is_none_or(|s| !wildcard_match_ci(s, pattern))
                         }
                         FilterOp::IsNull(is_null) => {
                             if is_null {
@@ -391,6 +411,40 @@ pub(crate) fn wildcard_match(s: &str, pattern: &str) -> bool {
         }
     }
     // s 耗尽：pattern 尾部剩余必须全为 %（吞尾语义）
+    while pi < p_len && pv[pi] == b'%' as char {
+        pi += 1;
+    }
+    pi == p_len
+}
+
+/// 大小写无关的 `wildcard_match`（SQL `ILike` 语义）：先把 pattern 与待匹配串
+/// 都按 Unicode 小写归一后再走同一回溯算法。`%`/`_` 仍按字符语义处理。
+pub(crate) fn wildcard_match_ci(s: &str, pattern: &str) -> bool {
+    const MAX_PATTERN_CHARS: usize = 4096;
+    if pattern.chars().count() > MAX_PATTERN_CHARS {
+        return false;
+    }
+    let sv: Vec<char> = s.chars().flat_map(|c| c.to_lowercase()).collect();
+    let pv: Vec<char> = pattern.chars().flat_map(|c| c.to_lowercase()).collect();
+    let (s_len, p_len) = (sv.len(), pv.len());
+    let (mut si, mut pi) = (0usize, 0usize);
+    let (mut star_pi, mut star_si) = (usize::MAX, 0usize);
+    while si < s_len {
+        if pi < p_len && pv[pi] == b'%' as char {
+            star_pi = pi;
+            star_si = si;
+            pi += 1;
+        } else if pi < p_len && (pv[pi] == b'_' as char || pv[pi] == sv[si]) {
+            si += 1;
+            pi += 1;
+        } else if star_pi != usize::MAX {
+            star_si += 1;
+            si = star_si;
+            pi = star_pi + 1;
+        } else {
+            return false;
+        }
+    }
     while pi < p_len && pv[pi] == b'%' as char {
         pi += 1;
     }

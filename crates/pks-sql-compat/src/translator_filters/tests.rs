@@ -520,16 +520,12 @@ fn test_filter_eq_plus_range_errs_to_datafusion() {
 
 fn test_filter_unsupported_exprs_err() {
 
-    // IS NULL / LIKE / NOT / 非比较算子 → Err 交 DataFusion。
-    // IN 不再在此断言：#48 起 `col IN (常量列表)` 直译为 DSQP $in 过滤
-    // （见 test_extract_in_list_translates_to_in_operator），非常量元素/
-    // NOT IN 才回退（见 test_extract_in_list_falls_back_to_datafusion）。
-
-    assert!(where_filters("name IS NULL").is_err());
-
-    assert!(where_filters("name LIKE 'a%'").is_err());
-
-    assert!(where_filters("NOT (age > 5)").is_err());
+    // 真正不可直译的形态 → Err 交 DataFusion。
+    // 下列形态已陆续直译、不再在此断言（各自有专项用例）：
+    // - IN 常量列表 → $in（#48，见 test_extract_in_list_translates_to_in_operator）
+    // - IS NULL / IS NOT NULL / LIKE → $is_null / $like（15c908e9，见
+    //   where_is_null_routes_to_dsqp / where_like_routes_to_dsqp 端到端）
+    // - NOT (expr) → $not 片段（15c908e9，translate_expr_to_fragment）
 
     // 算术左侧：column 提取为空串 → 显式 Err 交 DataFusion（SLT 修复⑦同族：
 
@@ -538,8 +534,6 @@ fn test_filter_unsupported_exprs_err() {
     let err = where_filters("age + 1 > 5").expect_err("非列引用左值应显式拒绝");
 
     assert!(err.contains("DataFusion") || err.contains("列引用"), "{err}");
-
-    assert!(where_filters("name IS NOT NULL").is_err());
 
 }
 
@@ -890,18 +884,78 @@ fn test_extract_not_in_list_translates_to_nin_operator() {
 
 
 #[test]
-
 fn test_extract_not_in_list_falls_back_on_non_constant() {
-
     // NOT IN 含非常量元素（子查询）→ 直译失败，回退 DataFusion。
-
     assert!(
-
         where_filters("cat NOT IN (SELECT x FROM other)").is_err(),
-
         "NOT IN 子查询不应被直译"
-
     );
-
 }
 
+#[test]
+fn test_ilike_translates_to_case_insensitive_operator() {
+    // `col ILIKE 'pat'` → DSQP 大小写无关算子 `$ilike`
+    let f = where_filters("name ILIKE 'abc%'").unwrap();
+    assert_eq!(
+        f.get("name"),
+        Some(&json!({"$ilike": "abc%"})),
+        "ILIKE 应映射 $ilike"
+    );
+
+    // `col NOT ILIKE 'pat'` → `$not_ilike`
+    let f = where_filters("name NOT ILIKE 'abc%'").unwrap();
+    assert_eq!(
+        f.get("name"),
+        Some(&json!({"$not_ilike": "abc%"})),
+        "NOT ILIKE 应映射 $not_ilike"
+    );
+}
+
+#[test]
+fn test_ilike_with_escape_falls_back_to_datafusion() {
+    // ILIKE + ESCAPE 子句在 DSQP 直译不支持 → 回退
+    assert!(
+        where_filters("name ILIKE 'a#_b' ESCAPE '#'").is_err(),
+        "带 ESCAPE 的 ILIKE 不应被直译"
+    );
+}
+
+#[test]
+fn test_or_not_between_similar_to_translate() {
+    // OR → 顶层 $or
+    let f = where_filters("a = 1 OR b = 2").unwrap();
+    assert!(f.contains_key("$or"), "OR 应生成顶层 $or");
+    // NOT (expr) → 顶层 $not
+    let f = where_filters("NOT (a = 1)").unwrap();
+    assert!(f.contains_key("$not"), "NOT 应生成顶层 $not");
+    // BETWEEN → 范围算子
+    let f = where_filters("age BETWEEN 10 AND 20").unwrap();
+    assert_eq!(
+        f.get("age"),
+        Some(&json!({"$gte": 10, "$lte": 20})),
+        "BETWEEN 应展开为 $gte/$lte"
+    );
+    // NOT BETWEEN → $or 两个越界
+    let f = where_filters("age NOT BETWEEN 10 AND 20").unwrap();
+    assert!(f.contains_key("$or"), "NOT BETWEEN 应生成 $or");
+    // SIMILAR TO → $regex（整串锚定）
+    let f = where_filters("name SIMILAR TO 'a%'").unwrap();
+    assert_eq!(f.get("name"), Some(&json!({"$regex": "^a.*$"})), "SIMILAR TO 应映射 $regex");
+}
+
+
+// B3 形态探针：OR 链内含两个 AND 组（SLT L40046 族）
+#[test]
+fn probe_b3_or_chain_two_and_groups() {
+    let f = where_filters("col1 < 69.8 OR col0 >= 99 OR col1 >= 72.35 AND col3 > 57 AND col3 <= 36 OR col1 < 98.68 AND col4 < 70.76");
+    eprintln!("[B3-FILTERS] {:?}", f);
+    // 对照 C4（三支 OR 含一个 AND 组）
+    let f2 = where_filters("col0 >= 99 OR col1 < 1.5 AND col4 < 1.5 OR col3 < 5");
+    eprintln!("[C4-FILTERS] {:?}", f2);
+}
+
+#[test]
+fn probe_or_top_and_branches() {
+    let f = where_filters("(col4 <= 1908.1) AND col3 > 9206 AND col0 >= 4875 OR col3 > 8093 AND col0 >= 2814 OR col3 > 4217 AND (col3 IN (6458,5873,5432,1148))");
+    eprintln!("[ORTOP] {:#?}", f);
+}

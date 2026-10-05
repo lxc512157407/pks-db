@@ -2507,3 +2507,47 @@ async fn sql_and_or_combo_falls_back_to_datafusion() {
     )).await.expect("and not");
     assert_eq!(rows.len(), 2, "AND×NOT keeps DSQP translation: {rows:?}");
 }
+
+// ===== 嵌套 $or 求值修复锚点（2026-10-04，SLT L40046 族）=====
+// 翻译层 OR 左结合递归产物 `{"$or":[{"$or":[...]}, {...}]}`（多支 OR 链），
+// 执行层 eval_filter_op_logical 对子条件直接 row.get(键)——嵌套逻辑键
+// "$or" 查字段必 None → 恒 false → 整条查询静默空集（SLT 实锤：期望 10 行
+// got 0，col0>=99 明明命中）。修复 = 子条件遇逻辑键递归求值。
+// 数据用 SLT orderby_nosort/10/slt_good_12.test L7-8 原值。
+#[tokio::test]
+async fn nested_or_logical_key_evaluates() {
+    use crate::auth::{Principal, scope_principal};
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE tab0 (pk INT, col0 INT, col1 FLOAT, col2 TEXT, col3 INT, col4 FLOAT, col5 TEXT)").await.expect("create");
+    exec(&router, "INSERT INTO tab0 VALUES(0,212,202.62,'nshdy',212,208.79,'wsxfc')").await.expect("i0");
+    exec(&router, "INSERT INTO tab0 VALUES(1,213,203.64,'xwfuo',213,209.26,'lyswz')").await.expect("i1");
+    let q = |sql: &'static str| {
+        let r = &router;
+        async move {
+            scope_principal(Some(Principal::super_admin("t")), r.execute_rows(sql))
+                .await
+                .expect("query")
+                .len()
+        }
+    };
+    // SLT L40046 原句（col0>=99 全命中 → 2 行；嵌套 $or 恒 false 时 0 行）
+    assert_eq!(
+        q("SELECT pk FROM tab0 WHERE col4 IS NULL OR (col1 < 69.8 OR col0 >= 99 OR ((col1 >= 72.35)) AND col3 > 57 AND col3 <= 36 OR col1 < 98.68 AND col4 < 70.76 OR (col0 = 65)) OR (col4 <= 32.94) AND col1 > 11.57").await,
+        2, "nested $or must not short-circuit to empty"
+    );
+    // 最小嵌套形态：三支 OR 链（翻译产物双深嵌套 $or）
+    assert_eq!(
+        q("SELECT pk FROM tab0 WHERE (col1 < 69.8 OR col0 >= 99 OR col1 >= 72.35 AND col3 > 57 AND col3 <= 36 OR col1 < 98.68 AND col4 < 70.76)").await,
+        2, "pure nested OR chain"
+    );
+    // 对照：嵌套 $and 内含 $or（And 臂同款修复）
+    assert_eq!(
+        q("SELECT pk FROM tab0 WHERE col3 > 57 AND (col0 >= 99 OR col1 < 1.5)").await,
+        2, "nested and(or)"
+    );
+    // 对照：嵌套 $not（Not 臂同款修复）——col0=65 取反应命中 212/213
+    assert_eq!(
+        q("SELECT pk FROM tab0 WHERE NOT (col0 = 65)").await,
+        2, "not arm"
+    );
+}
