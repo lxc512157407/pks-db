@@ -33,21 +33,30 @@
 
 ### Redis 线（redis-benchmark：20 并发 × 10000 请求）
 
-| 场景 | 真实 Redis 7.x（WSL loopback） | PKS resp（WSL2 NAT） | A/B |
+| 场景 | 真实 Redis 7.x（WSL loopback） | PKS resp（同工具） | A/B |
 |:--|---:|---:|---:|
-| SET | 227,273 | 62,500 | 0.28x |
-| GET | 243,902 | 63,984 | 0.26x |
-| INCR | 192,308 | 63,694 | 0.33x |
-| SADD | 270,270 | 60,567 | 0.22x |
-| HSET | 238,095 | 57,143 | 0.24x |
-| ZADD | 285,714 | 54,765 | 0.19x |
-| LPUSH | 223,533 | 31,402 | 0.14x |
+| SET（无流水线） | 227,273 | 62,500 | 0.28x |
+| GET（无流水线） | 243,902 | 63,984 | 0.26x |
+| INCR（无流水线） | 192,308 | 63,694 | 0.33x |
+| SADD（无流水线） | 270,270 | 60,567 | 0.22x |
+| HSET（无流水线） | 238,095 | 57,143 | 0.24x |
+| ZADD（无流水线） | 285,714 | 54,765 | 0.19x |
+| **SET（流水线 -P 16）** | —（canonical 口径 1.1M） | **1,044,167** | ≈同档 |
+| **GET（流水线 -P 16）** | —（canonical 口径 1.2M） | **918,312** | ≈同档 |
+| **PING（流水线 -P 16）** | — | **1,235,358** | — |
 
-**读法（照 canonical 纪律）**：本组 A 臂 = redis-benchmark（C 客户端）× NAT 虚网卡，
-网络税与客户端实现差异全部计入 PKS，**不能单独下结论**。同机同客户端四臂口径的
-权威数据见 `redis_compare_canonical.md`（2026-09-21）：resp_compare_bench 同客户端下
-PKS/Redis ≈ **0.60~1.26x**（PING 1.26x、HGET 0.99x、ZADD 0.60x）。两份合读：
-真实差距 ≈ 今天 A/B 的 2~4 倍之内，结构化命令（ZADD/大 value）是已知短板。
+**归因修正（RTT 实测推翻初版"NAT 税"判断）**：裸 PING 往返实测 PKS(NAT) p50=0.089ms
+vs loopback p50=0.068ms——**网络税仅 +0.02ms，可忽略**。无流水线 0.2~0.3x 的真实原因
+是 PKS resp **单请求处理延迟 ~0.3ms vs Redis ~0.07ms（≈4x）**（每请求跨 tokio worker
+调度/锁的开销）；而流水线模式下 PKS 立即回到**百万 QPS 档**（SET 104 万/GET 92 万/
+PING 124 万），吞吐能力与 Redis 同数量级。结论：批量/流水线生态（缓存击穿回源、
+session 批量操作）不弱；逐请求同步生态（严格往返的客户端）是短板。
+
+### MySQL 线补注（重要，别过度解读）
+
+两端 mysqlslap 同速（4.6ms/查询，4 并发摊薄）实际是 **mysqlslap 客户端自身瓶颈封顶**
+（真实 MySQL 也只跑到 4.6ms/查询），本组只能证明 PKS 不慢于客户端瓶颈，
+**不能证明执行面同速**。执行面速度看 PG 线分解。
 
 ### PG 线（pgbench 14.24 自定义脚本：4 客户端 × 50 事务，1 万行表）
 
@@ -59,11 +68,22 @@ PKS/Redis ≈ **0.60~1.26x**（PING 1.26x、HGET 0.99x、ZADD 0.60x）。两份�
 | B | **真实 PostgreSQL 14.24** | loopback 无税 | **1,541.7** | 2.60ms |
 | A | **PKS pgwire** | WSL2 NAT 税 | **122.6** | 32.64ms |
 
-**A/B ≈ 0.08x**。差距主因（按证据排序，非网络税为主——redis 线 NAT 全税也只压到
-0.2~0.3x）：① pgwire 无 extended-protocol 预处理缓存，每条 UPDATE/SELECT 走
-「parse→转译→DSQP 执行」全流程（pgwire lib.rs v1.2 边界：EXPLAIN/SHOW 拒绝，
-prepared 走 NoopHandler 兜底）；② DSQP 单条 DML 独立开事务提交；③ NAT 税。
-真实语义对照需四臂化（同客户端 Rust 驱动 + 进程内嵌入执行面）后才能拆干净——挂账。
+**A/B ≈ 0.08x——真短板，且已定位**。psql `\timing` 单语句分解（客户端视角，RTT 0.089ms
+可忽略；两端同脚本同表）：
+
+| 语句 | PKS pgwire | 真实 PG 14.24 | 差距 |
+|:--|---:|---:|---:|
+| `SELECT bal WHERE id=?`（点查，稳定态） | **12.8ms** | **0.16ms** | ≈80x |
+| `UPDATE SET bal=? WHERE id=?` | 7.2~7.8ms | 1.5~1.8ms | ≈4.5x |
+| `BEGIN` | 0.17ms | 0.12ms | 同档 |
+| `COMMIT` | 0.23ms | 1.02ms | 反超（PKS COMMIT 未落盘为快路径，见 pgwire G-17 注记） |
+
+**根因（按证据）**：① pgwire 对简单 SELECT 直接进 `PksSessionContext::sql_dataframe`
+→ DataFusion 每语句全量 rewrite/plan（~13ms），**没有先过 `PksSqlRouter` 的 DSQP
+快路径**（HTTP /sql 路径的 router.execute 本就具备简单→DSQP/复杂→DataFusion 双路
+判定——wire 面没复用它）；② DSQP 每条 UPDATE 独立转译+执行 ~7ms、无语句级
+parse/plan 缓存。修复路径明确：wire 面 SELECT 先走 router 双路判定 + 语句缓存，
+预估可把点查拉回毫秒级（10~80x 改善空间）；③ NAT 税已实测排除。
 
 ## 三、今日发现清单（真实客户端打出来的）
 
