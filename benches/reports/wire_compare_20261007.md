@@ -151,7 +151,7 @@ parse/plan 缓存。修复路径明确：wire 面 SELECT 先走 router 双路判
 | F6 | 修复 | 一期握手 `discard_rest` 死锁（真客户端不可连） | ✅ 已修（完整解析 HandshakeResponse41） |
 | F7 | 已知 | 事务内 SELECT 读不到未提交写（读己写） | 沿用既有挂账（router B-8 工作集读面） |
 | F8 | perf | wire 面 SELECT 直连 DataFusion（无 DSQP 快路径），点查 13ms | ✅ mywire 已修（903cbd25）：router.execute 双路接线，点查 0.22ms（58x）；**pgwire 同款待接线**（文件在同事 G-17 WIP） |
-| F9 | perf | ephemeral 读路径抢 journal writer 互斥锁（journal/reader.rs:112），并发 GET 串行化 | **根因已定位，实施挂起**（pks-bitcask 同事 WIP 在途）：Mem 模式读切片免锁改造；release 构建 +26% 已兑现 |
+| F9 | perf | ephemeral 读路径抢 journal writer 互斥锁（journal/reader.rs:112），并发 GET 串行化 | **微基准实锤 + 三案设计完成，实施挂起（同事 WIP 区）**：`prof_ephemeral_get --release` 实测串行命中 2.0M ops/s vs 8 线程并行 0.41M ops/s（5x 退化；未命中并行 5.1M 无冲突——精确指向 read_value_at 命中分支的锁）。另发现 is_ephemeral() 自身也锁 writer（open.rs:110），ephemeral 分支实为双重锁。修法三案：① try_lock 快路径（无竞争省排队，不解决高并发互斥）② flush 后快照轨 ArcSwap（发布 O(n) clone，写多场景不可接受）③ **append-only 共享缓冲**（Vec 只追加前缀稳定，快照 = Arc+原子长度，发布 O(1)，读零锁零拷贝；涉及 WriteBackend/append/flush/compact 协同改造）。推荐 ③，实施前置：同事 journal 批（SAFETY 注释 +11 行）落地后动工 |
 | F10 | 口径 | v1 对打 PKS 无 PK vs 真实 PG 带 PK（点查全表扫 vs 索引） | ✅ v2 已同口径重测；另发现无 PK 万行点查 10-13ms（DF 全扫兜底，成本仲裁有意设计，但 DF 扫描本身偏慢——独立挂账） |
 | F11 | 口径 | v1 用 debug 构建 vs 参照物优化构建 | ✅ v2 全部 release；三档持久化口径补测后"5x 反超"修正为**组提交口径 1.45x**（B2=flush2 实测 0.129s，见 §二 MySQL 线） |
 
