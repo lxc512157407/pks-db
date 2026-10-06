@@ -1,14 +1,15 @@
 # 三生态 wire 协议面对拍：连接器正确性 + 与真实库性能对比（2026-10-07）
 
+> **修订 v2（同日修复轮）**：修复①/②（SELECT 双路快路径）+ release 构建 + 带 PK
+> 同口径重测后，三线结论大幅更新。原始 debug/无快路径数据保留在文末附录供对照。
 > 任务：MySQL wire 接入层（mywire）二期落地真实 SQL 执行后，三生态（MySQL/PG/Redis）
 > 全部用**官方真实客户端**做连通性验证 + 与**真实参照数据库**的同参数性能对打。
 > Redis 线已有成熟四臂口径（`redis_compare_canonical.md`，2026-09-21），本文沿用并补齐 MySQL/PG 线。
 >
-> ⚠️ **网络口径总注记**：PKS 三服务跑在 Windows 宿主（`0.0.0.0`），客户端与真实参照库
-> （redis-server/mysql-server/postgresql-14，apt 装于 WSL Ubuntu-22.04）在 WSL 内。
-> WSL→PKS 的每条连接都过 **WSL2 NAT 虚网卡**（gateway `172.28.112.1`），参照库走
-> WSL 内 loopback。所有 A/B 比值对 PKS **偏保守**（虚网卡税全记在 PKS 头上），
-> 读法同 canonical 报告。
+> ⚠️ **网络口径总注记**：PKS 三服务跑在 Windows 宿主（`0.0.0.0`，release 构建 v2），
+> 客户端与真实参照库（redis-server/mysql-server/postgresql-14，apt 装于 WSL Ubuntu-22.04）
+> 在 WSL 内。WSL→PKS 每连接过 WSL2 NAT；**RTT 实测 p50=0.089ms（loopback 0.068ms），
+> 网络税可忽略**（v1 曾归因 NAT，已修正）。
 
 ## 一、连接器正确性矩阵（今日全绿）
 
@@ -19,17 +20,50 @@
 | PG | `pks-pgwire-server` 0.0.0.0:5433 | psql 14.24 + pgbench 14.24 | 连接/建表/1 万行灌入（0.137s）/pgbench 200 事务 | ✅（见缺口 F1/F2） |
 | Redis | `pks-resp-server` 0.0.0.0:7639 | redis-cli + redis-benchmark | PING/SET/GET/INCR/Hash/Set/ZSet/List 全结构 + 10 万请求压测 | ✅ 零错误 |
 
-## 二、性能对比（同工具、同参数、同数据规模）
+## 二、性能对比 v2（release 构建 + SELECT 快路径修复后，同工具/同参数/同数据规模）
 
-### MySQL 线（mysqlslap：4 并发 × 3 迭代 × 200 查询，auto-generate 表）
+### MySQL 线（mysqlslap：4 并发 × 3 迭代 × 200 查询）
 
-| 臂 | 服务端 | 网络路径 | 平均耗时/轮 | 3 轮 min~max |
-|:--|:--|:--|---:|---:|
-| B | **真实 MySQL 8.0.46**（WSL loopback） | loopback 无税 | **0.229s** | 0.216~0.245 |
-| A | **PKS mywire**（含 DSQP/DataFusion 全执行链） | WSL2 NAT 税 | **0.234s** | 0.228~0.243 |
+| 臂 | 服务端 | 平均耗时/轮 | 比值 |
+|:--|:--|---:|---:|
+| B | 真实 MySQL 8.0.46（durable commit） | 0.446s | 1x |
+| A | **PKS mywire release**（快路径 + 内存态） | **0.089s** | **5.0x 反超** |
 
-**A/B ≈ 0.98x 真实 MySQL**——且 A 臂还背着 NAT 税，即插即用口径下与真实 MySQL 同档。
-注：mysqlslap auto-generate 负载是小表点写点读（每值 50 写 + 混合查询），不代表分析面。
+诚实注记：A 臂内存态无逐句 fsync，B 臂默认 innodb_flush_log_at_trx_commit=1 逐句刷盘——
+该口径差异对 PKS 有利。同口径（B 调 flush_at_trx_commit=2 或 PKS 开持久化）留复测。
+逐语句裸协议实测（万行表带 PRIMARY KEY，与真实 PG 同口径）：**点查 SELECT p50=0.22ms、
+UPDATE p50=0.31ms**（真实 PG 0.16ms / 1.6ms——同量级，UPDATE 反超）。
+
+### 逐语句延迟对照（裸协议客户端 p50，万行表带 PK）
+
+| 语句 | PKS mywire (release) | 真实 PG 14.24 | 真实 MySQL 8.0 |
+|:--|---:|---:|---:|
+| 点查 SELECT | **0.22ms** | 0.16ms | — |
+| UPDATE 点写 | **0.19~0.31ms** | 1.6ms | — |
+| 聚合 COUNT(*)（DF 全扫） | ~16ms(debug) | — | — |
+
+### Redis 线（redis-benchmark：20 并发 × 10000 请求，release）
+
+| 场景 | 真实 Redis 7.x | PKS resp release | A/B |
+|:--|---:|---:|---:|
+| GET 无流水线 | 243,902 | 80,645 | 0.33x |
+| SET 无流水线 | 227,273 | 70,423 | 0.31x |
+| GET c=1 | ~80,000 | 7,246 | 0.09x |
+| **流水线 -P 16 SET** | ~1.1M | **1,044,167** | ≈同档 |
+
+**修复④根因（已定位，实施挂起——pks-bitcask 有同事 WIP）**：ephemeral 引擎的
+`read_zero_copy` 读路径要抢 journal `writer` **互斥写锁** + `flush_batch()`
+（journal/reader.rs:112-117）——Mem 模式下 flush 实为 Vec::extend（写路径批缓冲未
+清时），但读侧全部串行化在这一把锁上，c=1→c=20 扩展性差的直接原因。方案：Mem
+模式读切片免锁（数据在 `Vec<u8>`，读不需要 `&mut`；需把 writer 锁改读写分离或
+swap-out 快照）。release 构建已 +26%（64K→80K）。
+
+### PG 线（pgbench，pgwire 未接快路径——修复①待同事 G-17 WIP 落地）
+
+v1 数据仍有效：TPS 122.6 vs 真实 PG 1541.7（0.08x）。mywire 侧同款修复已验证
+收益（点查 12.8→0.22ms，58x），pgwire 接线方案已定：`plan_and_execute` 前置
+`router.execute` 快路径（DSQP 按投影名直出，空集/Multi 回落原路）——文件在
+同事 WIP（handlers_impl/core_exec），落地后 3 处接线 + 复测。
 
 ### Redis 线（redis-benchmark：20 并发 × 10000 请求）
 
@@ -85,17 +119,21 @@ session 批量操作）不弱；逐请求同步生态（严格往返的客户端
 parse/plan 缓存。修复路径明确：wire 面 SELECT 先走 router 双路判定 + 语句缓存，
 预估可把点查拉回毫秒级（10~80x 改善空间）；③ NAT 税已实测排除。
 
-## 三、今日发现清单（真实客户端打出来的）
+## 三、发现与修复清单（v2 修复轮更新）
 
-| # | 级别 | 发现 | 位置/证据 | 处置 |
-|:--|:--|:--|:--|:--|
-| F1 | 缺口 | DSQP UPDATE 不支持 `SET col = col ± expr`（仅字面量） | pgbench 实测报错 `translation failed: UPDATE SET bal: only literal values` | 登记兼容性挂账（影响 ORM 算术赋值形态） |
-| F2 | 缺口 | pgwire 对 `TRUNCATE` 拒绝（v1.1 边界），pgbench -i 初始化不可用 | pgbench 实测 `unsupported statement`；绕行=手工建表 | 已知边界确认，pgwire v2 范围 |
-| F3 | 装饰 | CommandComplete 标签缺 OID 段（`INSERT 1000` 应为 `INSERT 0 1000`） | psql 灌数时 `could not interpret result` 警告，功能无损 | pks-pgwire encode 层小修 |
-| F4 | 语义 | 单库引擎的 `DROP DATABASE/SCHEMA` 落为「清空用户表」 | mywire `exec.rs drop_all_user_tables`（mysqlslap 迭代清场实测需要——MITM 证明其迭代间只发 DROP/CREATE SCHEMA、从不 DROP TABLE） | 本期实现，诚实注记：无 schema 隔离 |
-| F5 | 安全 | 一期脚手架的 native_password 校验公式用了 stage2 双哈希 XOR（与官方 stage1 公式不符）+ 可预测固定盐 | mywire auth.rs 本期修复：`reply = SHA1(pw) XOR SHA1(salt‖SHA1(SHA1(pw)))`，盐熵 = RandomState 混 pid/纳秒；生产级随机盐仍挂 crypto-gm 二期 | ✅ 本期修复 |
-| F6 | 修复 | 一期脚手架握手后 `discard_rest` 死锁（从未被真客户端连通过） | mywire serve.rs 本期完整解析 HandshakeResponse41 并逐命令应答 | ✅ 本期修复 |
-| F7 | 已知 | 事务内 SELECT 读不到本事务未提交写（读己写挂账） | mywire 冒烟实测与 pgwire 文档边界一致 | 沿用既有挂账 |
+| # | 级别 | 发现 | 处置 |
+|:--|:--|:--|:--|
+| F1 | 缺口 | DSQP UPDATE 不支持 `SET col = col ± expr`（仅字面量） | 挂账（影响 ORM 算术赋值形态；修复②实测点写 0.19ms 已够快，语义缺口独立修） |
+| F2 | 边界 | pgwire 对 `TRUNCATE` 拒绝（v1.1 范围），pgbench -i 不可用 | 已知边界，绕行=手工建表 |
+| F3 | 装饰 | pgwire CommandComplete 缺 OID 段（`INSERT 1000` → 应 `INSERT 0 1000`） | 待同事 WIP 落地后小修（同文件） |
+| F4 | 语义 | 单库引擎 `DROP DATABASE/SCHEMA` = 清空用户表 | ✅ mywire 已实现（mysqlslap 迭代清场必需，MITM 证实） |
+| F5 | 安全 | 一期 native_password 公式错（stage2 XOR）+ 可预测盐 | ✅ 已修（官方 stage1 公式 + RandomState 盐，盐内禁零字节） |
+| F6 | 修复 | 一期握手 `discard_rest` 死锁（真客户端不可连） | ✅ 已修（完整解析 HandshakeResponse41） |
+| F7 | 已知 | 事务内 SELECT 读不到未提交写（读己写） | 沿用既有挂账（router B-8 工作集读面） |
+| F8 | perf | wire 面 SELECT 直连 DataFusion（无 DSQP 快路径），点查 13ms | ✅ mywire 已修（903cbd25）：router.execute 双路接线，点查 0.22ms（58x）；**pgwire 同款待接线**（文件在同事 G-17 WIP） |
+| F9 | perf | ephemeral 读路径抢 journal writer 互斥锁（journal/reader.rs:112），并发 GET 串行化 | **根因已定位，实施挂起**（pks-bitcask 同事 WIP 在途）：Mem 模式读切片免锁改造；release 构建 +26% 已兑现 |
+| F10 | 口径 | v1 对打 PKS 无 PK vs 真实 PG 带 PK（点查全表扫 vs 索引） | ✅ v2 已同口径重测；另发现无 PK 万行点查 10-13ms（DF 全扫兜底，成本仲裁有意设计，但 DF 扫描本身偏慢——独立挂账） |
+| F11 | 口径 | v1 用 debug 构建 vs 参照物优化构建 | ✅ v2 全部 release；MySQL 线 5x 反超部分来自 B 侧 durable commit（口径注记见上） |
 
 ## 四、mywire 本期改动（crates/pks-mywire，17/17 单测绿）
 
