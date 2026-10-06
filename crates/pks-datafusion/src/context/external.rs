@@ -133,6 +133,16 @@ impl PksSessionContext {
         ctx.register_udf(create_array_contains_udf().expect("array_contains_udf"));
         ctx.register_udf(create_is_valid_enum_udf().expect("is_valid_enum_udf"));
         ctx.register_udf(create_generate_uuid_udf().expect("generate_uuid_udf"));
+
+        // 注册 JSONB 操作符面 UDF（handoff ②，2026-10-06）：PG JSON 操作符
+        // `->`/`->>`/`#>`/`#>>`/`@>`/`<@` 由 df_jsonop 改写为下列 UDF 调用。
+        ctx.register_udf(create_json_get_udf().expect("json_get_udf"));
+        ctx.register_udf(create_json_get_text_udf().expect("json_get_text_udf"));
+        ctx.register_udf(create_json_path_get_udf().expect("json_path_get_udf"));
+        ctx.register_udf(create_json_path_get_text_udf().expect(
+            "json_path_get_text_udf",
+        ));
+        ctx.register_udf(create_json_contains_udf().expect("json_contains_udf"));
     }
 }
 

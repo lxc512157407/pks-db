@@ -39,6 +39,8 @@ pub mod sql_compat {
     pub use crate::translator_filters;
     #[cfg(feature = "datafusion-integration")]
     pub use crate::array_enum_uuid_functions;
+    #[cfg(feature = "datafusion-integration")]
+    pub use crate::jsonb_functions;
 }
 
 #[cfg(feature = "sql-compat")]
@@ -113,6 +115,8 @@ pub use lib_impl::plugin::*;
 pub(crate) use lib_impl::ddl::{extract_column_name, extract_column_name_from_order_by};
 
 pub mod array_enum_uuid_functions;
+#[cfg(feature = "datafusion-integration")]
+pub mod jsonb_functions;
 #[cfg(feature = "datafusion-integration")]
 pub mod date_functions;
 pub mod decimal_functions;

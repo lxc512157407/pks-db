@@ -2767,3 +2767,115 @@ async fn probe_native_multi_order_by_pos() {
     )).await;
     eprintln!("[MO1] {:?}", r1.map(|v| format!("OK {}", v.len())).map_err(|e| e.to_string().chars().take(100).collect::<String>()));
 }
+
+// ===== handoff ②：JSONB 操作符面端到端（PG JSON 操作符 → UDF 改写） =====
+
+/// JSONB 操作符经 df_jsonop 改写为 UDF 后，端到端真实求值：
+/// `->` / `->>` / `#>` / `#>>` / `@>`（及嵌套、WHERE 过滤）。
+#[tokio::test]
+async fn jsonb_operators_end_to_end() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE t (id INT, j TEXT)")
+        .await
+        .expect("create");
+    exec(
+        &router,
+        "INSERT INTO t (id, j) VALUES (1, '{\"a\":\"hello\",\"c\":[1,2],\"n\":42}')",
+    )
+    .await
+    .expect("insert json");
+
+    let admin = Principal::super_admin("jsonb");
+
+    // `->` 对象字段取 JSON 文本（字符串带引号）
+    let rows = query_rows_as(&router, "SELECT j -> 'a' AS r FROM t", admin.clone())
+        .await
+        .expect("select ->");
+    assert_eq!(rows.len(), 1, "one row");
+    assert_eq!(rows[0]["r"], json!("\"hello\""), "-> returns JSON text of string value");
+
+    // `->>` 对象字段取 text（字符串去引号）
+    let rows = query_rows_as(&router, "SELECT j ->> 'a' AS r FROM t", admin.clone())
+        .await
+        .expect("select ->>");
+    assert_eq!(rows[0]["r"], json!("hello"), "->> strips quotes on string");
+
+    // `->>` 数值原样
+    let rows = query_rows_as(&router, "SELECT j ->> 'n' AS r FROM t", admin.clone())
+        .await
+        .expect("select ->> number");
+    assert_eq!(rows[0]["r"], json!("42"), "->> keeps number as text");
+
+    // `->` 数组下标（嵌套）：j->'c' -> 1 = 2
+    let rows = query_rows_as(&router, "SELECT j -> 'c' -> 1 AS r FROM t", admin.clone())
+        .await
+        .expect("select nested ->");
+    assert_eq!(rows[0]["r"], json!("2"), "nested array index -> 2");
+
+    // `#>` 路径取子对象 JSON 文本
+    let rows = query_rows_as(&router, "SELECT j #> '{c,0}' AS r FROM t", admin.clone())
+        .await
+        .expect("select #>");
+    assert_eq!(rows[0]["r"], json!("1"), "#> path into array -> 1");
+
+    // `#>>` 路径取 text
+    let rows = query_rows_as(&router, "SELECT j #>> '{c,1}' AS r FROM t", admin.clone())
+        .await
+        .expect("select #>>");
+    assert_eq!(rows[0]["r"], json!("2"), "#>> path text -> 2");
+
+    // `@>` JSON 包含（对象子集）→ true
+    let rows = query_rows_as(
+        &router,
+        "SELECT j @> '{\"a\":\"hello\"}' AS r FROM t",
+        admin.clone(),
+    )
+    .await
+    .expect("select @>");
+    assert_eq!(rows[0]["r"], json!(true), "@> subset match");
+
+    // `<@` 反向包含：`'{"a":"hello"}' <@ j` ≡ `j @> '{"a":"hello"}'`
+    let rows = query_rows_as(
+        &router,
+        "SELECT '{\"a\":\"hello\"}' <@ j AS r FROM t",
+        admin.clone(),
+    )
+    .await
+    .expect("select <@");
+    assert_eq!(rows[0]["r"], json!(true), "<@ reversed containment");
+
+    // `@>` 不匹配 → false
+    let rows = query_rows_as(
+        &router,
+        "SELECT j @> '{\"z\":1}' AS r FROM t",
+        admin.clone(),
+    )
+    .await
+    .expect("select @> false");
+    assert_eq!(rows[0]["r"], json!(false), "@> non-match -> false");
+
+    // WHERE 过滤中的 JSON 操作符：`j @> '{"a":"hello"}'` 命中 id=1
+    let rows = query_rows_as(
+        &router,
+        "SELECT id FROM t WHERE j @> '{\"a\":\"hello\"}'",
+        admin.clone(),
+    )
+    .await
+    .expect("where @>");
+    assert_eq!(rows.len(), 1, "where @> filters to the matching row");
+    assert_eq!(rows[0]["id"], json!(1));
+
+    // `->>` 在 WHERE 比较中：取出 text 后等值。
+    // 注意：PG 中 `->>` 优先级高于 `=`，但 PksDialect 当前把 `->>` 解析得比 `=` 松，
+    // 故 `j ->> 'a' = 'hello'` 会被解析成 `j ->> ('a' = 'hello')`（已知边界，见
+    // plan ② 收尾说明）。此处用显式括号表达预期语义，验证「取 text 后等值」链路。
+    let rows = query_rows_as(
+        &router,
+        "SELECT id FROM t WHERE (j ->> 'a') = 'hello'",
+        admin.clone(),
+    )
+    .await
+    .expect("where ->> compare");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], json!(1));
+}

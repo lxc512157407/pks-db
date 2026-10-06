@@ -667,6 +667,24 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
+        // ===== JSON 操作符改写（handoff ②，2026-10-06）=====
+        // PG JSON 操作符（`->`/`->>`/`#>`/`#>>`/`@>`/`<@`）→ UDF 调用，使
+        // DataFusion 可执行。AST 与文本同源改写（同 df_compat 纪律）。无命中
+        // 零开销（needs 前置检查）。置于 df_compat 之后、decorrelate 之前。
+        let jsonop_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) if super::df_jsonop::needs_jsonop_rewrite(s) => {
+                let mut s2 = s.clone();
+                super::df_jsonop::rewrite_jsonop(&mut s2);
+                let text = super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                Some((text, s2))
+            }
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &jsonop_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
         // ===== 相关标量子查询 decorrelation（select1 主族，2026-10-05）=====
         // DF 54/55 物理计划器不支持相关标量子查询（collect_scalar_subqueries 只收
         // outer_ref_columns 为空的）。AST 级改写为「CTE 基座 + 聚合 CTE + LEFT JOIN

@@ -8,7 +8,7 @@
 //! - UUID 生成函数：GENERATE_UUID
 
 // 重新导出各子模块的公共函数
-use super::{array_enum_uuid_functions, date_functions, decimal_functions};
+use super::{array_enum_uuid_functions, date_functions, decimal_functions, jsonb_functions};
 
 // 重新导出日期时间函数
 pub use date_functions::{
@@ -23,6 +23,12 @@ pub use decimal_functions::{
 // 重新导出Array、Enum、UUID函数
 pub use array_enum_uuid_functions::{
     array_contains_impl, array_get_impl, array_length_impl, generate_uuid_impl, is_valid_enum_impl,
+};
+
+// 重新导出JSONB操作符面函数
+pub use jsonb_functions::{
+    json_contains_impl, json_get_impl, json_get_text_impl, json_path_get_impl,
+    json_path_get_text_impl,
 };
 
 #[cfg(feature = "datafusion-integration")]
@@ -328,6 +334,32 @@ pub fn create_generate_uuid_udf() -> Result<ScalarUDF, String> {
     Ok(array_enum_uuid_functions::generate_uuid_udf())
 }
 
+/// JSONB 操作符面（`->`/`->>`/`#>`/`#>>`/`@>`/`<@`）→ UDF（handoff ②）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_json_get_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::json_get_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_json_get_text_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::json_get_text_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_json_path_get_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::json_path_get_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_json_path_get_text_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::json_path_get_text_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_json_contains_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::json_contains_udf())
+}
+
 #[cfg(all(test, feature = "datafusion-integration"))]
 mod coverage_tests {
     //! plan41 批 22：functions.rs 首覆盖——UDF 工厂全员构造与命名。
@@ -354,6 +386,11 @@ mod coverage_tests {
             (create_array_get_udf, "array_get"),
             (create_array_contains_udf, "array_contains"),
             (create_generate_uuid_udf, "generate_uuid"),
+            (create_json_get_udf, "json_get"),
+            (create_json_get_text_udf, "json_get_text"),
+            (create_json_path_get_udf, "json_path_get"),
+            (create_json_path_get_text_udf, "json_path_get_text"),
+            (create_json_contains_udf, "json_contains"),
             (create_if_udf, "if"),
             (create_truncate_udf, "truncate"),
             (create_etag_udf, "etag"),
