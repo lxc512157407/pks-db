@@ -206,6 +206,8 @@ mod alter_drop_column_tests;
 #[cfg(test)]
 mod index_tests;
 #[cfg(test)]
+mod range_index_tests;
+#[cfg(test)]
 mod sql_compat_integration_tests;
 #[cfg(test)]
 mod information_schema_tests;

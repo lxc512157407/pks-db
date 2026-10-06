@@ -20,6 +20,8 @@ use crate::storage::pks_backend::{Row, StorageBackend};
 use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::ops::Bound;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Arc;
 
 /// 复合键各部分的拼接分隔符（U+001F UNIT SEPARATOR，不会出现在合法列值文本中）。
@@ -30,6 +32,12 @@ const KEY_SEP: char = '\u{1f}';
 pub struct SqlIndexStore {
     /// table -> 内存倒排表（含脏标记）。
     caches: DashMap<String, TableIndexCache>,
+    /// table -> 失效纪元（单调递增）。写路径 bump；缓存条目携带构建时的纪元，
+    /// 使用前比对——关闭「build 全表扫描期间并发写、随后 insert 覆盖脏信号」的
+    /// 竞态窗口（仅 `caches.remove` 不够：remove 与并发 build 的 insert 竞序时，
+    /// 不含该写的陈旧缓存会被装入并标记 valid）。陈旧缓存最多被弃用重建，
+    /// 绝不带病服役（写丢失比中毒安全）。
+    epochs: DashMap<String, Arc<AtomicU64>>,
 }
 
 /// 单表的内存倒排表。
@@ -37,8 +45,94 @@ pub struct SqlIndexStore {
 struct TableIndexCache {
     /// 是否已从 storage 构建（false = 脏，下次查询重建）。
     valid: bool,
+    /// 构建时的失效纪元（epoch 栅栏）：使用前与 store 当前纪元比对，不匹配即陈旧。
+    epoch: u64,
+    /// 构建时全表行数（范围路径 cost gate 的分母）。
+    row_count: usize,
     /// index_name -> (composite_key_string -> row keys)
     maps: HashMap<String, HashMap<String, Vec<i64>>>,
+    /// 🔴 有序索引面（Phase 1 有序化，2026-10-05）：index_name -> 有序复合键 BTreeMap。
+    /// 与 `maps` 同源同数据，但键为**类型感知全序复合键**（数值按数值序、字符串按
+    /// 字典序、布尔次之、NULL 最前），使「前缀等值 + 末列范围」（最左前缀语义，
+    /// `status=1 AND ts BETWEEN a AND b`）能走 BTreeMap 范围切分而非全键枚举。
+    sorted: HashMap<String, std::collections::BTreeMap<OrdKeyTuple, Vec<i64>>>,
+}
+
+/// 复合键的单列有序键分量：类型感知全序（跨类型可比较，保证 BTreeMap 全序成立）。
+///
+/// 序：NULL < 布尔 < 数值 < 字符串（同类型按自然序；数值统一 f64 排序——
+/// 既有索引键语义为值文本，此处仅供范围切分用，与 `maps` 的哈希面互不影响）。
+#[derive(Clone, Debug, PartialEq, PartialOrd)]
+enum OrdKeyPart {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+}
+
+impl OrdKeyPart {
+    /// 从 JSON 值构造有序键分量（数组/对象返回 None——不参与有序索引，行跳过）。
+    fn from_value(v: &Value) -> Option<Self> {
+        match v {
+            Value::Null => Some(OrdKeyPart::Null),
+            Value::Bool(b) => Some(OrdKeyPart::Bool(*b)),
+            Value::Number(n) => n.as_f64().map(OrdKeyPart::Num),
+            Value::String(s) => Some(OrdKeyPart::Str(s.clone())),
+            _ => None,
+        }
+    }
+}
+
+/// 全序包装：PartialOrd 的 NaN 边界兜底（NaN 视作最小，与 NULL 之间——
+/// 实践中 NaN 不入索引，防御性处理避免 BTreeMap panic）。
+#[derive(Clone, Debug, PartialEq)]
+struct OrdKeyTuple(Vec<OrdKeyPart>);
+
+impl Eq for OrdKeyTuple {}
+
+impl Ord for OrdKeyTuple {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let mut a = self.0.iter();
+        let mut b = other.0.iter();
+        loop {
+            match (a.next(), b.next()) {
+                (None, None) => return std::cmp::Ordering::Equal,
+                (None, Some(_)) => return std::cmp::Ordering::Less,
+                (Some(_), None) => return std::cmp::Ordering::Greater,
+                (Some(x), Some(y)) => {
+                    let ord = ord_part(x, y);
+                    if ord != std::cmp::Ordering::Equal {
+                        return ord;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl PartialOrd for OrdKeyTuple {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// 单分量全序比较（NaN 归一化为 Null 档，避免 partial_cmp 的 None panic）。
+fn ord_part(a: &OrdKeyPart, b: &OrdKeyPart) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (OrdKeyPart::Null, OrdKeyPart::Null) => Ordering::Equal,
+        (OrdKeyPart::Null, _) => Ordering::Less,
+        (_, OrdKeyPart::Null) => Ordering::Greater,
+        (OrdKeyPart::Bool(x), OrdKeyPart::Bool(y)) => x.cmp(y),
+        (OrdKeyPart::Bool(_), OrdKeyPart::Num(_) | OrdKeyPart::Str(_)) => Ordering::Less,
+        (OrdKeyPart::Num(_) | OrdKeyPart::Str(_), OrdKeyPart::Bool(_)) => Ordering::Greater,
+        (OrdKeyPart::Num(x), OrdKeyPart::Num(y)) => {
+            x.partial_cmp(y).unwrap_or_else(|| Ordering::Equal)
+        }
+        (OrdKeyPart::Num(_), OrdKeyPart::Str(_)) => Ordering::Less,
+        (OrdKeyPart::Str(_), OrdKeyPart::Num(_)) => Ordering::Greater,
+        (OrdKeyPart::Str(x), OrdKeyPart::Str(y)) => x.cmp(y),
+    }
 }
 
 impl SqlIndexStore {
@@ -47,13 +141,37 @@ impl SqlIndexStore {
     }
 
     /// 标记某表索引缓存失效（任意写后调用）。下次查询重新惰性构建。
+    ///
+    /// 先 bump 纪元再 remove：纪元是正确性栅栏（并发 build 扫描期间发生的写
+    /// 由此被察觉），remove 只是省内存的优化——两者顺序不可颠倒（先 remove 后
+    /// bump 会留出「新缓存装入但纪元未变」的窗口）。
     pub fn mark_dirty(&self, table: &str) {
+        self.bump_epoch(table);
         self.caches.remove(table);
     }
 
-    /// 移除某表的索引缓存（DROP INDEX 后调用）。
+    /// 移除某表的索引缓存（DROP INDEX 后调用）。同样先 bump 纪元（对「DDL 与
+    /// 并发 build 竞争」的防御与 mark_dirty 同理）。
     pub fn drop_table(&self, table: &str) {
+        self.bump_epoch(table);
         self.caches.remove(table);
+    }
+
+    /// 推进某表失效纪元（写路径失效信号）。
+    fn bump_epoch(&self, table: &str) -> u64 {
+        self.epochs
+            .entry(table.to_string())
+            .or_insert_with(|| Arc::new(AtomicU64::new(0)))
+            .fetch_add(1, AtomicOrdering::SeqCst)
+            + 1
+    }
+
+    /// 读取某表当前失效纪元（无记录视为 0）。
+    fn current_epoch(&self, table: &str) -> u64 {
+        self.epochs
+            .get(table)
+            .map(|e| e.load(AtomicOrdering::SeqCst))
+            .unwrap_or(0)
     }
 
     /// 计算某行在给定索引下的复合键字符串；任一键列 NULL / 不可求值则返回 `None`
@@ -94,10 +212,16 @@ impl SqlIndexStore {
         if entity.indexes.is_empty() {
             return Ok(());
         }
+        let epoch_before = self.current_epoch(table);
         let rows: Vec<Row> = storage.scan(table)?;
-        let mut cache = TableIndexCache::default();
+        let mut cache = TableIndexCache {
+            row_count: rows.len(),
+            ..Default::default()
+        };
         for idx in entity.indexes.values() {
             let mut map: HashMap<String, Vec<i64>> = HashMap::new();
+            let mut sorted: std::collections::BTreeMap<OrdKeyTuple, Vec<i64>> =
+                std::collections::BTreeMap::new();
             for row in &rows {
                 // 部分索引：谓词不满足则跳过。
                 if let Some(pred) = &idx.predicate {
@@ -111,10 +235,23 @@ impl SqlIndexStore {
                     continue;
                 };
                 map.entry(key).or_default().push(row.key);
+                // 有序面：各键列原值 → OrdKeyTuple（数组/对象/求值失败不入有序面，
+                // 范围路径跳过这些行——它们经 filter_rows 二次过滤兜底保证正确性）。
+                if let Some(ord_key) = ord_key_of(idx, r) {
+                    sorted.entry(ord_key).or_default().push(row.key);
+                }
             }
             cache.maps.insert(idx.name.clone(), map);
+            cache.sorted.insert(idx.name.clone(), sorted);
+        }
+        // 纪元栅栏：扫描期间若有写（bump 纪元），本次构建结果不可信——弃装，
+        // 本次 probe 回退全扫（正确性优先），下次查询重新构建。
+        let epoch_after = self.current_epoch(table);
+        if epoch_after != epoch_before {
+            return Ok(());
         }
         cache.valid = true;
+        cache.epoch = epoch_after;
         self.caches.insert(table.to_string(), cache);
         Ok(())
     }
@@ -133,6 +270,13 @@ impl SqlIndexStore {
     ) -> PksResult<Option<Vec<Row>>> {
         if filters.is_empty() || entity.indexes.is_empty() {
             return Ok(None);
+        }
+        // 🔴 范围下推路径（Phase 1 有序化，2026-10-05）：「前缀列全部等值/IN +
+        // 下一列范围（$gt/$gte/$lt/$lte 任意组合）」——经典复合索引最左前缀语义
+        //（`status=1 AND ts BETWEEN a AND b` 不再全表扫）。命中走 BTreeMap 范围
+        // 切分；不满足形态回退下方哈希等值路径（语义不变）。
+        if let Some(rows) = self.probe_range(table, filters, storage, entity)? {
+            return Ok(Some(rows));
         }
     // 选一个可用的普通列索引：其全部键列都作为「等值字面量」或「$in/$nin 列表」出现在
     // filters 中。单列 / 多列索引均支持等值、`$in`、`$nin` 下推；多列索引通过候选集笛卡尔积
@@ -158,10 +302,12 @@ impl SqlIndexStore {
             None => return Ok(None),
         };
 
+        // 缓存可用性 = 已构建 且 纪元未前进（纪元前进说明构建后有写，或构建装入了
+        // 并发写竞态下的陈旧快照——两者都必须重建）。
         let need_build = self
             .caches
             .get(table)
-            .map(|c| !c.valid)
+            .map(|c| !c.valid || c.epoch != self.current_epoch(table))
             .unwrap_or(true);
         if need_build {
             self.build(table, storage, entity)?;
@@ -225,6 +371,134 @@ impl SqlIndexStore {
             return Ok(None);
         }
         // 经 filter_rows 二次过滤（含 $in/$nin/范围 等运算符对象），保证结果精确。
+        let filtered = filter_rows(hit_rows, filters);
+        if filtered.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(filtered))
+        }
+    }
+
+    /// 有序范围探测（Phase 1 有序化）：「等值/IN 前缀连续列 + 紧邻下一列范围」
+    /// 的最左前缀查询走 `sorted` BTreeMap 范围切分（`status=1 AND ts BETWEEN a AND b`
+    /// 不再全表扫）。前缀可为空（单列索引纯范围）。不满足形态返回 `Ok(None)`，
+    /// 调用方回退哈希等值路径 / 全表扫描，语义不变。
+    ///
+    /// 正确性策略（保守放宽 + 复滤兜底，"多扫不算错，漏扫才是错"）：
+    /// - 边界一律按**闭区间**收集（下界 Included、上界收集到 `<= hi`），忽略
+    ///   $gt/$lt 的严格性——精确判定交给 `filter_rows` 复滤。f64 精度塌缩
+    ///   （>2^53 的 i64）与混型边界只会导致**过包含**（多取几行再被滤掉），
+    ///   欠包含（漏行）不可能发生。
+    /// - 前缀候选值或范围边界不可序化（数组/对象）→ 整条放弃范围路径（返回
+    ///   None），绝不跳过个别行——跳行 = 漏行 = 错结果。
+    /// - 范围算子为纯数值语义（`filter_rows` 的 Gt/Lt 走 `as_f64`），字符串行
+    ///   本就不被复滤命中；但字符串**界值**同理放弃（OrdKeyPart::Str 与数值列
+    ///   的全序交错会切错区间），回退全扫保证正确。
+    /// - cost gate：切分命中行键数超过表行数 30% → 放弃（逐行 `storage.get`
+    ///   比批量扫描更贵，不做"全表扫的昂贵版"）。
+    fn probe_range(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+        storage: &Arc<dyn StorageBackend>,
+        entity: &crate::entity::EntityDef,
+    ) -> PksResult<Option<Vec<Row>>> {
+        if entity.indexes.is_empty() {
+            return Ok(None);
+        }
+        // 形态匹配 + 选索引：跳过表达式键索引；取「前缀最长且形态合法」者。
+        let mut best: Option<(&IndexMeta, usize, Vec<Vec<OrdKeyPart>>)> = None; // (索引, 范围列下标, 前缀组合)
+        for idx in entity.indexes.values() {
+            if idx.has_expression_key() {
+                continue;
+            }
+            let cols = idx.plain_key_columns();
+            let Some((range_pos, prefix_sets)) = range_shape_of(&cols, filters) else {
+                continue;
+            };
+            // 前缀更长者优先（更精确的切分）；同长保持首个（HashMap 无序，择一即可）。
+            if best.as_ref().is_none_or(|(_, _, p)| p.len() < prefix_sets.len()) {
+                best = Some((idx, range_pos, prefix_sets));
+            }
+        }
+        let Some((idx, range_pos, prefix_sets)) = best else {
+            return Ok(None);
+        };
+
+        // 缓存可用性：与 probe 同一纪元栅栏。
+        let need_build = self
+            .caches
+            .get(table)
+            .map(|c| !c.valid || c.epoch != self.current_epoch(table))
+            .unwrap_or(true);
+        if need_build {
+            self.build(table, storage, entity)?;
+        }
+        let cache = match self.caches.get(table) {
+            Some(c) => c,
+            None => return Ok(None), // 构建期间有并发写被栅栏弃装 → 回退全扫
+        };
+        let Some(sorted) = cache.sorted.get(&idx.name) else {
+            return Ok(None);
+        };
+
+        // 范围列的边界（保守闭区间）：任何 $gt/$gte 取最小者当下界，任何
+        // $lt/$lte 取最大者当上界。非数值界 = filter_rows 复滤语义外 → 放弃。
+        let range_col = idx.plain_key_columns()[range_pos].to_string();
+        let (lo, hi) = match numeric_bounds_of(filters.get(&range_col)) {
+            Some(b) => b,
+            None => return Ok(None),
+        };
+
+        // 前缀组合 → 逐组合切子空间并集（同前缀元组在 BTreeMap 中连续）。
+        // 空前缀（单列/首列纯范围）= 单一全空间组合，同样进入循环。
+        let prefix_combos: Vec<Vec<OrdKeyPart>> = if prefix_sets.is_empty() {
+            vec![Vec::new()]
+        } else {
+            cartesian_parts(&prefix_sets)
+        };
+        let mut seen: HashSet<i64> = HashSet::new();
+        let mut hit_keys: Vec<i64> = Vec::new();
+        for prefix in prefix_combos {
+            let Ok(lower) = make_probe_bound(&prefix, lo) else {
+                return Ok(None); // 边界不可序化（理论上 lo 已过滤，防御）
+            };
+            for (tuple, keys) in sorted
+                .range((Bound::Included(lower), Bound::Unbounded))
+            {
+                // 前缀失配 → 已越过该组合的连续区间，切下一个组合。
+                if !tuple_has_prefix(tuple, &prefix) {
+                    break;
+                }
+                // 第 range_pos 分量越过上界（闭）→ 该组合区间结束。
+                if ord_part(&tuple.0[range_pos], &OrdKeyPart::Num(hi)) == std::cmp::Ordering::Greater
+                {
+                    break;
+                }
+                for k in keys {
+                    if seen.insert(*k) {
+                        hit_keys.push(*k);
+                    }
+                }
+            }
+        }
+
+        // cost gate：命中过多时逐行点查劣于批量扫描，放弃下推。
+        const MAX_SELECTIVITY: f64 = 0.30;
+        if hit_keys.len() as f64 > MAX_SELECTIVITY * cache.row_count.max(1) as f64 {
+            return Ok(None);
+        }
+
+        let mut hit_rows: Vec<Row> = Vec::with_capacity(hit_keys.len());
+        for k in &hit_keys {
+            if let Ok(Some(arc_row)) = storage.get(table, *k) {
+                hit_rows.push((*arc_row).clone());
+            }
+        }
+        if hit_rows.is_empty() {
+            return Ok(None);
+        }
+        // 复滤兜底：闭区间放宽 + f64 精度 + 前缀 $in 语义都在这里精确化。
         let filtered = filter_rows(hit_rows, filters);
         if filtered.is_empty() {
             Ok(None)
@@ -363,6 +637,168 @@ fn distinct_column_values(
     set.into_iter().collect()
 }
 
+/// 从行值构造索引的有序复合键（各键列原值 → OrdKeyTuple）。
+/// 任一分量不可序化（数组/对象）时返回 None——该行不入有序面（范围路径
+/// 覆盖不到，由 filter_rows 二次过滤与全扫兜底保证正确性）。
+/// 范围形态匹配：给定索引键列与过滤条件，若存在「前缀连续列全部等值/IN +
+/// 紧邻下一列含范围算子（$gt/$gte/$lt/$lte）」返回 `(范围列下标, 前缀候选集)`。
+///
+/// - 前缀列接受等值字面量或 `$in` 列表（`$nin` 语义为差集，非连续区间，不受理）。
+/// - 跳列（a 等值、b 无约束、c 范围）不命中——BTreeMap 复合键的连续性只对
+///   前缀成立，中列无界的行散布在全键空间。
+/// - 无范围列（纯前缀等值）不命中——那是哈希面的职责，避免两条路径重叠。
+fn range_shape_of<'a>(
+    cols: &[&'a str],
+    filters: &HashMap<String, Value>,
+) -> Option<(usize, Vec<Vec<OrdKeyPart>>)> {
+    let mut prefix_sets: Vec<Vec<OrdKeyPart>> = Vec::new();
+    for (pos, col) in cols.iter().enumerate() {
+        let Some(v) = filters.get(*col) else {
+            break; // 该列无约束 → 前缀到此为止；下一列必须是范围列
+        };
+        if is_equality_literal(v) {
+            match OrdKeyPart::from_value(v) {
+                Some(p) => prefix_sets.push(vec![p]),
+                None => return None, // 不可序化前缀值 → 整条放弃
+            }
+        } else if is_in_list(v) {
+            let empty: Vec<Value> = Vec::new();
+            let arr = v.get("$in").and_then(|a| a.as_array()).unwrap_or(&empty);
+            let mut set: Vec<OrdKeyPart> = Vec::with_capacity(arr.len());
+            for item in arr {
+                match OrdKeyPart::from_value(item) {
+                    Some(p) => set.push(p),
+                    None => return None,
+                }
+            }
+            if set.is_empty() {
+                return None; // $in 空列表 → 无候选（交由哈希面返回空/全扫）
+            }
+            prefix_sets.push(set);
+        } else if has_range_op(v) {
+            // 前缀结束，本列是范围列：检查前缀非空性由调用侧语义决定（空前缀 =
+            // 单列/首列纯范围，合法）。
+            return Some((pos, prefix_sets));
+        } else {
+            // 其他算子（$nin/$ne/like 等）不构成连续区间，前缀断裂。
+            break;
+        }
+    }
+    None
+}
+
+/// 过滤值是否含范围算子（对象且至少含 $gt/$gte/$lt/$lte 之一）。
+fn has_range_op(v: &Value) -> bool {
+    v.as_object().is_some_and(|o| {
+        o.contains_key("$gt") || o.contains_key("$gte") || o.contains_key("$lt") || o.contains_key("$lte")
+    })
+}
+
+/// 提取范围列的保守闭区间边界（任何 $gt/$gte 取最小为 lo，任何 $lt/$lte 取最大
+/// 为 hi）。非数值界返回 None——filter_rows 的范围算子是纯数值语义（as_f64），
+/// 字符串界切出的区间必与复滤结果不符，放弃范围路径回退全扫。
+fn numeric_bounds_of(v: Option<&Value>) -> Option<(f64, f64)> {
+    let obj = v?.as_object()?;
+    let mut lo = f64::NEG_INFINITY;
+    let mut hi = f64::INFINITY;
+    let mut has = false;
+    for key in ["$gt", "$gte", "$lt", "$lte"] {
+        match obj.get(key) {
+            None => continue,
+            Some(b) => {
+                // 界存在但非数值：filter_rows 范围算子是纯数值语义（as_f64），
+                // 切出的区间必与复滤结果不符——整体放弃回退全扫。
+                let Some(bound) = b.as_f64() else {
+                    return None;
+                };
+                if !bound.is_finite() {
+                    return None; // ±∞ 不可能出现在 JSON Number，防御
+                }
+                has = true;
+                match key {
+                    "$gt" | "$gte" => {
+                        if bound > lo {
+                            lo = bound;
+                        }
+                    }
+                    _ => {
+                        if bound < hi {
+                            hi = bound;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !has || lo > hi {
+        return None; // 无范围算子，或矛盾区间（lo > hi，复滤必空——交全扫兜底）
+    }
+    Some((lo, hi))
+}
+
+/// 由前缀组合与下界构造 BTreeMap 探测起点（前缀分量 + 下界分量）。
+/// 下界已由 numeric_bounds_of 保证数值，此函数理论上不失败（防御性 Option）。
+fn make_probe_bound(prefix: &[OrdKeyPart], lo: f64) -> Result<OrdKeyTuple, ()> {
+    let mut parts = prefix.to_vec();
+    parts.push(OrdKeyPart::Num(lo));
+    Ok(OrdKeyTuple(parts))
+}
+
+/// 元组是否以给定前缀开头（逐分量 ord_part 全等）。
+fn tuple_has_prefix(tuple: &OrdKeyTuple, prefix: &[OrdKeyPart]) -> bool {
+    if tuple.0.len() < prefix.len() {
+        return false;
+    }
+    tuple
+        .0
+        .iter()
+        .zip(prefix.iter())
+        .all(|(a, b)| ord_part(a, b) == std::cmp::Ordering::Equal)
+}
+
+/// 有序键分量的笛卡尔积（`cartesian_keys` 的 OrdKeyPart 版）。
+fn cartesian_parts(sets: &[Vec<OrdKeyPart>]) -> Vec<Vec<OrdKeyPart>> {
+    let mut acc: Vec<Vec<OrdKeyPart>> = vec![Vec::new()];
+    for set in sets {
+        if set.is_empty() {
+            return Vec::new();
+        }
+        let mut next: Vec<Vec<OrdKeyPart>> = Vec::with_capacity(acc.len() * set.len());
+        for prefix in &acc {
+            for part in set {
+                let mut p = prefix.clone();
+                p.push(part.clone());
+                next.push(p);
+            }
+        }
+        acc = next;
+    }
+    acc
+}
+
+/// 从行值构造索引的有序复合键（各键列原值 → OrdKeyTuple）。
+/// 任一分量不可序化（数组/对象）时返回 None——该行不入有序面（范围路径
+/// 覆盖不到，由 filter_rows 二次过滤与全扫兜底保证正确性）。
+fn ord_key_of(meta: &IndexMeta, resolve: &ColumnResolver<'_>) -> Option<OrdKeyTuple> {
+    let mut parts: Vec<OrdKeyPart> = Vec::with_capacity(meta.keys.len());
+    for kp in &meta.keys {
+        match kp {
+            IndexKeyPart::Column(c) => {
+                let v = resolve(c)?;
+                if v.is_null() { return None; } // NULL 不入有序面（与哈希面 compute_key 口径一致）
+                parts.push(OrdKeyPart::from_value(&v)?);
+            }
+            IndexKeyPart::Expression(expr) => {
+                let v = eval_key(expr, resolve)?;
+                if v.is_null() { return None; }
+                parts.push(OrdKeyPart::from_value(&v)?);
+            }
+        }
+    }
+    if parts.is_empty() { return None; }
+    Some(OrdKeyTuple(parts))
+}
+
 /// 多列候选集的笛卡尔积 → 复合键字符串列表（以 `sep` 拼接）。
 ///
 /// 单列索引时 `sets` 只有一个元素，退化为该列候选集本身（`sep` 不起作用），与单键
@@ -390,4 +826,576 @@ fn cartesian_keys(sets: &[Vec<String>], sep: char) -> Vec<String> {
         acc = next;
     }
     acc
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 单元测试（Phase 1 有序化 + epoch 栅栏 + cost gate）
+// ─────────────────────────────────────────────────────────────────────────────
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+    use pks_common::transaction::{Transaction, TransactionStatus};
+    use pks_common::value::CompactValue;
+    use serde_json::json;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering as StdAtomicOrdering};
+
+    // ── 测试基建 ────────────────────────────────────────────────────────────
+
+    /// (status i64, ts i64) 两列键索引元数据。
+    fn idx_meta(name: &str, table: &str, cols: &[&str]) -> IndexMeta {
+        IndexMeta {
+            name: name.into(),
+            table: table.into(),
+            keys: cols
+                .iter()
+                .map(|c| IndexKeyPart::Column(c.to_string()))
+                .collect(),
+            unique: false,
+            include: vec![],
+            predicate: None,
+            using: None,
+            with_options: HashMap::new(),
+            concurrently: false,
+        }
+    }
+
+    /// 表 (id, status, ts)，全部 I64。
+    fn entity_with(table: &str, indexes: Vec<IndexMeta>) -> EntityDef {
+        EntityDef {
+            table_name: table.into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "status".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "ts".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+            ],
+            indexes: indexes.into_iter().map(|m| (m.name.clone(), m)).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// 20 行数据：id=ts，status=1 → ts 1..10，status=2 → ts 11..20。
+    /// 行数取 20 使 3 行命中 = 15%（cost gate 30% 之下）而 10 行命中 = 50%（之上）。
+    fn insert_20_rows(storage: &Arc<dyn StorageBackend>, table: &str) {
+        for ts in 1..=20i64 {
+            let status = if ts <= 10 { 1 } else { 2 };
+            let mut v = HashMap::new();
+            v.insert("id".to_string(), json!(ts));
+            v.insert("status".to_string(), json!(status));
+            v.insert("ts".to_string(), json!(ts));
+            storage.insert(table, ts, v).expect("insert");
+        }
+    }
+
+    fn filters_of(pairs: Vec<(&str, Value)>) -> HashMap<String, Value> {
+        pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    }
+
+    fn sorted_row_keys(rows: &Option<Vec<Row>>) -> Vec<i64> {
+        rows.as_ref()
+            .expect("应命中索引路径")
+            .iter()
+            .map(|r| r.key)
+            .collect()
+    }
+
+    // ── OrdKeyTuple 全序性质 ───────────────────────────────────────────────
+
+    #[test]
+    fn ord_key_part_total_order_null_bool_num_str() {
+        use std::cmp::Ordering;
+        let null = OrdKeyPart::Null;
+        let f = OrdKeyPart::Bool(false);
+        let t = OrdKeyPart::Bool(true);
+        let n1 = OrdKeyPart::Num(1.0);
+        let n2 = OrdKeyPart::Num(2.0);
+        let s_a = OrdKeyPart::Str("a".into());
+        let s_b = OrdKeyPart::Str("b".into());
+        // 跨类型：NULL < Bool < Num < Str
+        assert_eq!(ord_part(&null, &f), Ordering::Less);
+        assert_eq!(ord_part(&f, &t), Ordering::Less);
+        assert_eq!(ord_part(&t, &n1), Ordering::Less);
+        assert_eq!(ord_part(&n1, &n2), Ordering::Less);
+        assert_eq!(ord_part(&n2, &s_a), Ordering::Less);
+        assert_eq!(ord_part(&s_a, &s_b), Ordering::Less);
+        // 反对称 / 自反
+        assert_eq!(ord_part(&s_b, &n2), Ordering::Greater);
+        assert_eq!(ord_part(&n1, &n1), Ordering::Equal);
+    }
+
+    #[test]
+    fn ord_key_tuple_prefix_shorter_is_less() {
+        use std::cmp::Ordering;
+        let short = OrdKeyTuple(vec![OrdKeyPart::Num(1.0)]);
+        let long = OrdKeyTuple(vec![OrdKeyPart::Num(1.0), OrdKeyPart::Str("x".into())]);
+        assert_eq!(short.cmp(&long), Ordering::Less);
+        assert_eq!(long.cmp(&short), Ordering::Greater);
+        assert_eq!(short.cmp(&short), Ordering::Equal);
+        // 复合键：首列定序，次列决胜
+        let a = OrdKeyTuple(vec![OrdKeyPart::Num(1.0), OrdKeyPart::Num(2.0)]);
+        let b = OrdKeyTuple(vec![OrdKeyPart::Num(1.0), OrdKeyPart::Num(3.0)]);
+        assert_eq!(a.cmp(&b), Ordering::Less);
+    }
+
+    #[test]
+    fn tuple_has_prefix_and_cartesian_parts() {
+        let t = OrdKeyTuple(vec![OrdKeyPart::Num(1.0), OrdKeyPart::Num(5.0)]);
+        let p_ok = vec![OrdKeyPart::Num(1.0)];
+        let p_no = vec![OrdKeyPart::Num(2.0)];
+        assert!(tuple_has_prefix(&t, &p_ok));
+        assert!(!tuple_has_prefix(&t, &p_no));
+        assert!(tuple_has_prefix(&t, &[]), "空前缀恒匹配");
+        // 笛卡尔积：2 × 2
+        let sets = vec![
+            vec![OrdKeyPart::Num(1.0), OrdKeyPart::Num(2.0)],
+            vec![OrdKeyPart::Str("a".into()), OrdKeyPart::Str("b".into())],
+        ];
+        assert_eq!(cartesian_parts(&sets).len(), 4);
+        assert_eq!(cartesian_parts(&[]).len(), 1, "空集列表 = 单一空前缀");
+    }
+
+    // ── range_shape_of / numeric_bounds_of 纯函数 ──────────────────────────
+
+    #[test]
+    fn range_shape_prefix_eq_then_range() {
+        let filters = filters_of(vec![
+            ("status", json!(1)),
+            ("ts", json!({"$gte": 2, "$lte": 4})),
+        ]);
+        let cols = vec!["status", "ts"];
+        let (pos, sets) = range_shape_of(&cols, &filters).expect("形态应命中");
+        assert_eq!(pos, 1);
+        assert_eq!(sets, vec![vec![OrdKeyPart::Num(1.0)]]);
+    }
+
+    #[test]
+    fn range_shape_rejects_prefix_only_and_skip_column() {
+        // 仅前缀无范围 → None（哈希面职责）
+        let only_eq = filters_of(vec![("status", json!(1))]);
+        assert!(range_shape_of(&["status", "ts"], &only_eq).is_none());
+        // 跳列（status 等值、ts 无约束、extra 范围）→ None
+        let skip = filters_of(vec![("status", json!(1)), ("extra", json!({"$gt": 5}))]);
+        assert!(range_shape_of(&["status", "ts", "extra"], &skip).is_none());
+        // $nin 断裂前缀 → None
+        let nin = filters_of(vec![
+            ("status", json!({"$nin": [1]})),
+            ("ts", json!({"$gt": 5})),
+        ]);
+        assert!(range_shape_of(&["status", "ts"], &nin).is_none());
+    }
+
+    #[test]
+    fn range_shape_single_column_pure_range() {
+        let filters = filters_of(vec![("ts", json!({"$gt": 5}))]);
+        let (pos, sets) = range_shape_of(&["ts"], &filters).expect("单列纯范围应命中");
+        assert_eq!(pos, 0);
+        assert!(sets.is_empty(), "空前缀");
+    }
+
+    #[test]
+    fn numeric_bounds_closed_conservative_and_rejects() {
+        // 闭区间保守：$gt 也收（严格性交复滤）
+        let (lo, hi) = numeric_bounds_of(Some(&json!({"$gt": 1, "$lt": 5}))).expect("双界");
+        assert_eq!((lo, hi), (1.0, 5.0));
+        // 单侧界
+        let (lo, _) = numeric_bounds_of(Some(&json!({"$gte": 2}))).expect("下界");
+        assert_eq!(lo, 2.0);
+        // 字符串界 → 放弃
+        assert!(numeric_bounds_of(Some(&json!({"$gte": "abc"}))).is_none());
+        assert!(numeric_bounds_of(Some(&json!({"$gte": "abc", "$lte": 5}))).is_none());
+        // 矛盾区间 → 放弃
+        assert!(numeric_bounds_of(Some(&json!({"$gte": 9, "$lte": 1}))).is_none());
+        // 无范围键 → None
+        assert!(numeric_bounds_of(Some(&json!({"$ne": 1}))).is_none());
+        assert!(numeric_bounds_of(None).is_none());
+    }
+
+    // ── probe_range 端到端（BitcaskBackend 内存后端） ───────────────────────
+
+    fn setup(
+        table: &str,
+        indexes: Vec<IndexMeta>,
+    ) -> (SqlIndexStore, Arc<dyn StorageBackend>, EntityDef) {
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
+        let entity = entity_with(table, indexes);
+        storage.create_table(&entity).expect("create_table");
+        insert_20_rows(&storage, table);
+        (SqlIndexStore::new(), storage, entity)
+    }
+
+    #[test]
+    fn probe_range_prefix_eq_and_range_hits() {
+        let (store, storage, entity) = setup("t1", vec![idx_meta("i1", "t1", &["status", "ts"])]);
+        // status=1 AND 2<=ts<=4 → id {2,3,4}（原始切分 3/20 = 15%，cost gate 之下）
+        let rows = store
+            .probe(
+                "t1",
+                &filters_of(vec![("status", json!(1)), ("ts", json!({"$gte": 2, "$lte": 4}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn probe_range_strict_bounds_refined_by_filter_rows() {
+        let (store, storage, entity) = setup("t2", vec![idx_meta("i1", "t2", &["status", "ts"])]);
+        // 切分闭区间保守收 [2,5]（4/20 = 20%），$gt/$lt 严格性由 filter_rows 精确化 → {3,4}
+        let rows = store
+            .probe(
+                "t2",
+                &filters_of(vec![("status", json!(1)), ("ts", json!({"$gt": 2, "$lt": 5}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![3, 4]);
+    }
+
+    #[test]
+    fn probe_range_in_prefix_multi_subspace() {
+        let (store, storage, entity) = setup("t3", vec![idx_meta("i1", "t3", &["status", "ts"])]);
+        // status IN (1,2) AND ts<=3 → {1,2,3}（status=2 子空间无低 ts 行，空切分）
+        let rows = store
+            .probe(
+                "t3",
+                &filters_of(vec![
+                    ("status", json!({"$in": [1, 2]})),
+                    ("ts", json!({"$lte": 3})),
+                ]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn probe_range_single_column_pure_range() {
+        let (store, storage, entity) = setup("t4", vec![idx_meta("its", "t4", &["ts"])]);
+        // ts>=18 → 3/20 = 15% → 命中 {18,19,20}
+        let rows = store
+            .probe(
+                "t4",
+                &filters_of(vec![("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![18, 19, 20]);
+        // ts>18 → 严格性复滤后 {19,20}
+        let rows = store
+            .probe(
+                "t4",
+                &filters_of(vec![("ts", json!({"$gt": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![19, 20]);
+    }
+
+    #[test]
+    fn probe_range_falls_back_on_prefix_only_and_bad_bounds() {
+        let (store, storage, entity) = setup("t5", vec![idx_meta("i1", "t5", &["status", "ts"])]);
+        // 仅前缀等值（无范围算子）→ 范围路径不命中，哈希面缺 ts 也不命中 → None
+        let out = store
+            .probe("t5", &filters_of(vec![("status", json!(1))]), &storage, &entity)
+            .expect("probe");
+        assert!(out.is_none(), "prefix-only 应回退全扫（Phase 1 范围形态不含）");
+        // 字符串界 → 放弃范围路径 → None
+        let out = store
+            .probe(
+                "t5",
+                &filters_of(vec![("status", json!(1)), ("ts", json!({"$gte": "abc"}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert!(out.is_none(), "非数值界应整体放弃");
+    }
+
+    #[test]
+    fn probe_range_cost_gate_rejects_wide_hits() {
+        let (store, storage, entity) = setup("t6", vec![idx_meta("i1", "t6", &["status", "ts"])]);
+        // status=1 原始切分 10/20 = 50% > 30% → cost gate 拒绝 → None
+        let out = store
+            .probe(
+                "t6",
+                &filters_of(vec![("status", json!(1)), ("ts", json!({"$gte": 1, "$lte": 10}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert!(out.is_none(), "命中面过宽应回退全扫");
+        // 收窄到 3/20 = 15% → 命中
+        let rows = store
+            .probe(
+                "t6",
+                &filters_of(vec![("status", json!(1)), ("ts", json!({"$gte": 2, "$lte": 4}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn probe_range_skips_null_key_rows_correctly() {
+        let (store, storage, entity) = setup("t7", vec![idx_meta("i1", "t7", &["status", "ts"])]);
+        // 补一行 ts=NULL：不入有序面；查询 2<=ts<=4 不应包含它（null 不满足范围）
+        let mut v = HashMap::new();
+        v.insert("id".to_string(), json!(99));
+        v.insert("status".to_string(), json!(1));
+        v.insert("ts".to_string(), Value::Null);
+        storage.insert("t7", 99, v).expect("insert null row");
+        store.mark_dirty("t7"); // 模拟 dispatch 写后失效
+        let rows = store
+            .probe(
+                "t7",
+                &filters_of(vec![("status", json!(1)), ("ts", json!({"$gte": 2, "$lte": 4}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn mark_dirty_then_rebuild_sees_new_rows() {
+        let (store, storage, entity) = setup("t8", vec![idx_meta("its", "t8", &["ts"])]);
+        // 首查建缓存
+        let rows = store
+            .probe(
+                "t8",
+                &filters_of(vec![("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![18, 19, 20]);
+        // 写 + 失效（模拟 dispatch_entry 写后置位）
+        let mut v = HashMap::new();
+        v.insert("id".to_string(), json!(21));
+        v.insert("status".to_string(), json!(1));
+        v.insert("ts".to_string(), json!(99));
+        storage.insert("t8", 21, v).expect("insert");
+        store.mark_dirty("t8");
+        // 重建后新行可见（4/21 = 19%，cost gate 之下）
+        let rows = store
+            .probe(
+                "t8",
+                &filters_of(vec![("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![18, 19, 20, 21]);
+    }
+
+    // ── epoch 栅栏 ──────────────────────────────────────────────────────────
+
+    /// 委托 BitcaskBackend 的包装后端：`armed` 置位时下一次 scan 触发
+    /// 「扫描中途并发写」（mark_dirty = bump 纪元 + remove），确定性复现
+    /// 「build 扫描期间发生写 → remove 被随后的 insert 覆盖」的交错窗口。
+    struct ScanRaceBackend {
+        inner: pks_bitcask::bitcask_backend::BitcaskBackend,
+        store: Arc<SqlIndexStore>,
+        armed: AtomicBool,
+    }
+
+    impl StorageBackend for ScanRaceBackend {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn open(&self, _path: &Path) -> PksResult<()> {
+            Ok(())
+        }
+        fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
+            self.inner.create_table(entity)
+        }
+        fn drop_table(&self, table: &str) -> PksResult<()> {
+            self.inner.drop_table(table)
+        }
+        fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+            self.inner.insert_binary(table, key, values)
+        }
+        fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
+            self.inner.get_raw(table, key)
+        }
+        fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
+            self.inner.get(table, key)
+        }
+        fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+            self.inner.update_binary(table, key, updates)
+        }
+        fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+            self.inner.update(table, key, values)
+        }
+        fn update_atomic(
+            &self,
+            table: &str,
+            key: i64,
+            atomic: &HashMap<String, Value>,
+        ) -> PksResult<()> {
+            self.inner.update_atomic(table, key, atomic)
+        }
+        fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
+            self.inner.delete_binary(table, key)
+        }
+        fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
+            let rows = self.inner.scan(table)?;
+            if self.armed.swap(false, StdAtomicOrdering::SeqCst) {
+                // 扫描期间并发写落盘：dispatch 语义 = mark_dirty（bump 纪元 + remove）
+                self.store.mark_dirty(table);
+            }
+            Ok(rows)
+        }
+        fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+            self.inner.scan_raw(table)
+        }
+        fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
+            self.inner.scan_projected(table, fields)
+        }
+        fn scan_filtered(
+            &self,
+            table: &str,
+            filters: &HashMap<String, Value>,
+        ) -> PksResult<Vec<Row>> {
+            self.inner.scan_filtered(table, filters)
+        }
+        fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
+            self.inner.scan_range(table, start, end)
+        }
+        fn count(&self, table: &str) -> PksResult<u64> {
+            self.inner.count(table)
+        }
+        fn flush(&self) -> PksResult<()> {
+            self.inner.flush()
+        }
+        fn begin(&self, txn_id: &str) -> PksResult<Transaction> {
+            self.inner.begin(txn_id)
+        }
+        fn commit(&self, txn_id: &str) -> PksResult<()> {
+            self.inner.commit(txn_id)
+        }
+        fn rollback(&self, txn_id: &str) -> PksResult<()> {
+            self.inner.rollback(txn_id)
+        }
+    }
+
+    #[test]
+    fn epoch_fence_discards_cache_built_over_concurrent_write() {
+        let table = "t9";
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
+        let entity = entity_with(table, vec![idx_meta("its", table, &["ts"])]);
+        storage.create_table(&entity).expect("create_table");
+        insert_20_rows(&storage, table);
+        let store = Arc::new(SqlIndexStore::new());
+        let racing: Arc<dyn StorageBackend> = Arc::new(ScanRaceBackend {
+            inner: pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+            store: Arc::clone(&store),
+            armed: AtomicBool::new(true),
+        });
+
+        // 正常建一次缓存（纪元对齐）
+        let rows = store
+            .probe(
+                table,
+                &filters_of(vec![("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![18, 19, 20]);
+        let e0 = store.current_epoch(table);
+        {
+            let c = store.caches.get(table).expect("cache installed");
+            assert!(c.valid && c.epoch == e0, "装机后纪元应与当前一致");
+        }
+
+        // 使缓存失效，迫使下一次 probe 走 build（竞态注入点在 build 的 scan 内）
+        store.mark_dirty(table);
+        // 竞态场景：scan 中途 mark_dirty（remove + bump）
+        // ——旧代码下随后的 insert(valid=true) 会覆盖脏信号装入陈旧缓存；
+        //   新代码下 build 收尾复核纪元发现前进 → 弃装。
+        let out = store
+            .probe(
+                table,
+                &filters_of(vec![("ts", json!({"$gte": 18}))]),
+                &racing,
+                &entity,
+            )
+            .expect("probe");
+        assert!(out.is_none(), "栅栏触发后本次探测应回退（缓存未装机）");
+        assert!(
+            store.caches.get(table).is_none(),
+            "纪元前进的构建结果不得装机（陈旧快照不得覆盖脏信号）"
+        );
+
+        // 无竞态的下一次 probe 正常重建并命中
+        let rows = store
+            .probe(
+                table,
+                &filters_of(vec![("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![18, 19, 20]);
+    }
+
+    #[test]
+    fn probe_rejects_stale_epoch_cache_installed_manually() {
+        // 使用侧防线：手动推进纪元（等价于竞态残余：装机时错过 remove 的陈旧缓存），
+        // probe 必须拒绝使用并重建。
+        let (store, storage, entity) = setup("t10", vec![idx_meta("its", "t10", &["ts"])]);
+        store
+            .probe(
+                "t10",
+                &filters_of(vec![("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        store.bump_epoch("t10"); // 纪元前进（模拟错过 remove 的陈旧装机）
+        {
+            let c = store.caches.get("t10").expect("cache");
+            assert!(c.epoch != store.current_epoch("t10"), "前置：缓存纪元应过期");
+        }
+        let rows = store
+            .probe(
+                "t10",
+                &filters_of(vec![("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(
+            sorted_row_keys(&rows),
+            vec![18, 19, 20],
+            "过期缓存不得影响结果"
+        );
+        {
+            let c = store.caches.get("t10").expect("rebuilt cache");
+            assert_eq!(c.epoch, store.current_epoch("t10"), "重建后纪元应重新对齐");
+        }
+    }
 }
