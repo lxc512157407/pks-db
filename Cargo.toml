@@ -29,7 +29,7 @@ all-features = true
 # 的 target 目录约定（fuzz/target/）在挂靠后会重定向到 workspace 根 target，
 # 且本机 nightly 缺 rustc 组件无法端到端验证（pre-existing），未验证变更不入库。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-format", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-resp", "crates/pks-mcp", "crates/pks-loom-models", "plugins/obs-prometheus", "plugins/sec-xinchuang", "plugins/sec-pqc",
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-format", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-resp", "crates/pks-mywire", "crates/pks-mcp", "crates/pks-loom-models", "plugins/obs-prometheus", "plugins/sec-xinchuang", "plugins/sec-pqc",
     "scripts/gen_data", "fuzz", "crates/pks-deterministic-sim"]
 exclude = [
     "fuzz",

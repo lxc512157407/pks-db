@@ -1,0 +1,13 @@
+[package]
+name = "pks-mywire"
+version = "0.1.0"
+edition = "2021"
+description = "PKS-DB MySQL wire-protocol 接入层（三生态矩阵 mywire 入口，一期文本协议）"
+
+# 一期（2026-10-06 脚手架）：仅依赖 pks-engine（存储），不碰 pks-datafusion
+# （同事 RBAC/会话地基 WIP 在途）。SQL 执行待 PksSqlRouter 接线后补。
+[dependencies]
+pks-engine = { path = "../pks-engine" }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "io-util", "macros"] }
+bytes = "1"
+sha1 = "0.10"
