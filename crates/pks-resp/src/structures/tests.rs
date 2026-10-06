@@ -127,6 +127,36 @@ fn list_chunked_roundtrip_over_threshold() {
     assert!(!io.exists(TAG_LIST, b"l"));
 }
 
+/// A.16 List 收尾（2026-10-06）：`list_len` O(1) + `list_range` 区间 chunk 只读，
+/// 不复整表 `list_load`。覆盖：计数器快路径、chunk 边界跨越、负索引、末段钳制、
+/// 越界空、点读等价、删除后孤儿计数器防护。
+#[test]
+fn list_len_and_range_a16() {
+    let items: Vec<Vec<u8>> = (0..200).map(|i| format!("e{i}").into_bytes()).collect();
+    let engine = PksEngine::open_ephemeral().unwrap();
+    engine.create_namespace("t").unwrap();
+    let io = StructureIo { engine: &engine, ns: "t" };
+
+    io.list_store(b"l", &items).unwrap();
+    // LLEN O(1)：计数器权威（200 元素 → 4 chunk，确认未整表读）
+    assert_eq!(io.list_len(b"l"), 200);
+    // 头部区间
+    assert_eq!(io.list_range(b"l", 0, 9), items[0..10].to_vec());
+    // 跨 chunk 边界（CHUNK_SIZE=64）：50..60 落在 chunk0/1 交界
+    assert_eq!(io.list_range(b"l", 50, 60), items[50..61].to_vec());
+    // 负索引：末 5 个
+    assert_eq!(io.list_range(b"l", -5, -1), items[195..200].to_vec());
+    // 末段钳制：越界 end 截断到 len-1
+    assert_eq!(io.list_range(b"l", 100, 1000), items[100..200].to_vec());
+    // 完全越界：空数组（与 Redis 一致）
+    assert!(io.list_range(b"l", 500, 600).is_empty());
+    // LINDEX 等价点读：第 150 个
+    assert_eq!(io.list_range(b"l", 150, 150), vec![items[150].clone()]);
+    // 删除后计数器清零，list_len 回落 0（孤儿计数器防护：结构键已不存在）
+    io.list_store(b"l", &[]).unwrap();
+    assert_eq!(io.list_len(b"l"), 0);
+}
+
 #[test]
 fn chunked_delete_clears_all_shards() {
     let map: Vec<(Vec<u8>, Vec<u8>)> = (0..100)

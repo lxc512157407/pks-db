@@ -82,22 +82,15 @@ pub(crate) fn cmd_lrange(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> 
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let items = io(h).list_load(key);
-    let Ok(start) = String::from_utf8_lossy(&rest[1]).parse::<isize>() else {
+    // A.16 List 收尾：区间读 O(范围)，不再整表 load（list_range 内部处理负索引/越界）
+    let Ok(start) = String::from_utf8_lossy(&rest[1]).parse::<i64>() else {
         return Reply::err("value is not an integer or out of range");
     };
-    let Ok(stop) = String::from_utf8_lossy(&rest[2]).parse::<isize>() else {
+    let Ok(stop) = String::from_utf8_lossy(&rest[2]).parse::<i64>() else {
         return Reply::err("value is not an integer or out of range");
     };
-    let len = items.len() as isize;
-    let start = if start < 0 { len + start } else { start };
-    let stop = if stop < 0 { len + stop } else { stop };
-    if start > stop || start >= len {
-        return Reply::Array(vec![]);
-    }
-    let start = start.max(0) as usize;
-    let stop = (stop + 1).min(len) as usize;
-    Reply::Array(items[start..stop].iter().map(|v| Reply::Bulk(Some(v.clone()))).collect())
+    let items = io(h).list_range(key, start, stop);
+    Reply::Array(items.iter().map(|v| Reply::Bulk(Some(v.clone()))).collect())
 }
 
 pub(crate) fn cmd_llen(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
@@ -106,7 +99,7 @@ pub(crate) fn cmd_llen(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    Reply::Integer(io(h).list_load(key).len() as i64)
+    Reply::Integer(io(h).list_len(key) as i64)
 }
 
 pub(crate) fn cmd_lindex(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
@@ -115,16 +108,16 @@ pub(crate) fn cmd_lindex(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> 
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
-    let items = io(h).list_load(key);
-    let Ok(idx) = String::from_utf8_lossy(&rest[1]).parse::<isize>() else {
+    // A.16 List 收尾：单点读 O(1)，不再整表 load（list_range 处理负索引/越界）
+    let Ok(idx) = String::from_utf8_lossy(&rest[1]).parse::<i64>() else {
         return Reply::err("value is not an integer or out of range");
     };
-    let len = items.len() as isize;
-    let idx = if idx < 0 { len + idx } else { idx };
-    if idx < 0 || idx >= len {
-        return Reply::Bulk(None);
+    let items = io(h).list_range(key, idx, idx);
+    if items.is_empty() {
+        Reply::Bulk(None)
+    } else {
+        Reply::Bulk(Some(items[0].clone()))
     }
-    Reply::Bulk(Some(items[idx as usize].clone()))
 }
 
 pub(crate) fn cmd_ltrim(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {

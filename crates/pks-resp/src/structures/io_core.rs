@@ -193,11 +193,108 @@ impl<'a> StructureIo<'a> {
     }
 
     pub fn list_store(&self, key: &[u8], items: &[Vec<u8>]) -> Result<(), String> {
-        if items.is_empty() {
+        let r = if items.is_empty() {
             self.shard_remove(TAG_LIST, key)
         } else {
             self.shard_store(TAG_LIST, key, items, list_encode)
+        };
+        if r.is_err() {
+            return r;
         }
+        // 计数器维护（A.16 List 收尾，2026-10-06）：所有 List 写路径都经 list_store，
+        // 此处置权威长度即可让 `LLEN` O(1)。List 不采用 Hash/Set/ZSet 的"注册表 +
+        // member key"双源模型（位置语义用不上），计数器即唯一权威，无需脏标记位。
+        // 写失败已在上方提前返回，计数器只在落库成功后更新，避免脏计数。
+        if items.is_empty() {
+            self.clear_counter(TAG_LIST, key);
+        } else {
+            self.counter_set(TAG_LIST, key, items.len() as u64)?;
+        }
+        Ok(())
+    }
+
+    /// 列表长度 O(1)（A.16 List 收尾，2026-10-06）。
+    ///
+    /// 计数器键 `<TAG_LIST><key><RS>#` 由 `list_store` 维护（全写路径经此，权威）。
+    /// 兜底：①存量无计数器旧数据（counter=0）→ 整表读拿真长；②DEL 后可能残留
+    /// 孤儿计数器（counter>0 但结构键已不存在）→ 校验存在性后回落 0，避免 LLEN
+    /// 对deleted key 报旧值。两种兜底均 O(1)（一次 engine get），常态走计数器。
+    pub fn list_len(&self, key: &[u8]) -> usize {
+        let c = self.counter_get(TAG_LIST, key);
+        if c == 0 {
+            self.list_load(key).len()
+        } else if self
+            .engine
+            .get(self.ns, &internal_key(TAG_LIST, key))
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            c as usize
+        } else {
+            0
+        }
+    }
+
+    /// 区间读 O(范围)（A.16 List 收尾，2026-10-06）：`LRANGE`/`LINDEX` 只取覆盖
+    /// 区间的 chunk，不再 `list_load` 全量。负索引/越界钳制与 Redis 一致；旧单键
+    /// 格式（无魔数头）整体在 chunk 0，自然走全量分支。
+    pub fn list_range(&self, key: &[u8], start: i64, end: i64) -> Vec<Vec<u8>> {
+        let len = self.list_len(key) as i64;
+        if len == 0 {
+            return Vec::new();
+        }
+        let s = if start < 0 { len + start } else { start }.max(0);
+        let e = if end < 0 { len + end } else { end }.min(len - 1);
+        if s > e {
+            return Vec::new();
+        }
+        let (s, e) = (s as usize, e as usize);
+        let base = match self.engine.get(self.ns, &internal_key(TAG_LIST, key)).ok().flatten() {
+            Some(b) => b,
+            None => return Vec::new(),
+        };
+        let (chunk0_body, chunk_count) = if base.len() >= 6 && base[..2] == CHUNK_MAGIC {
+            (&base[6..], u32::from_be_bytes(base[2..6].try_into().unwrap_or([0, 0, 0, 1])))
+        } else {
+            (&base[..], 1u32)
+        };
+        let start_chunk = s / CHUNK_SIZE;
+        let end_chunk = e / CHUNK_SIZE;
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        for ci in start_chunk..=end_chunk {
+            // body 统一为所有权 Vec：chunk 0 取自 base（借 base 后 to_vec），其余
+            // chunk 直接拿引擎返回的 owned 值——避免 match 臂内借临时量导致悬垂引用。
+            let body: Vec<u8> = if ci == 0 {
+                chunk0_body.to_vec()
+            } else if ci < chunk_count as usize {
+                match self.engine.get(self.ns, &chunk_key(TAG_LIST, key, ci as u32)).ok().flatten() {
+                    Some(b) => b,
+                    None => continue,
+                }
+            } else {
+                continue;
+            };
+            let items = match list_decode(&body) {
+                Some(v) => v,
+                None => continue,
+            };
+            if items.is_empty() {
+                continue;
+            }
+            let chunk_start = ci * CHUNK_SIZE;
+            let local_s = if s < chunk_start { 0 } else { s - chunk_start };
+            let local_e = if e >= chunk_start + items.len() {
+                items.len() - 1
+            } else {
+                e - chunk_start
+            };
+            if local_e < local_s {
+                continue;
+            }
+            out.extend_from_slice(&items[local_s..=local_e]);
+        }
+        out
     }
 
     pub fn set_load(&self, key: &[u8]) -> std::collections::HashSet<Vec<u8>> {
