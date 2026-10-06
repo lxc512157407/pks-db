@@ -21,3 +21,6 @@ pub mod auth;
 pub mod exec;
 pub mod protocol;
 pub mod serve;
+
+#[cfg(test)]
+mod serve_tests;

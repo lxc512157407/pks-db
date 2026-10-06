@@ -17,7 +17,7 @@ pks-auth = { path = "../pks-auth" }
 pks-executor = { path = "../pks-executor" }
 sqlparser = { version = "0.62" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-tokio = { version = "1", features = ["net", "rt-multi-thread", "io-util", "macros"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "io-util", "macros", "time"] }
 bytes = "1"
 sha1 = "0.10"
 tracing = "0.1"
