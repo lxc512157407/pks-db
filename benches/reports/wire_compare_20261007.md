@@ -22,15 +22,20 @@
 
 ## 二、性能对比 v2（release 构建 + SELECT 快路径修复后，同工具/同参数/同数据规模）
 
-### MySQL 线（mysqlslap：4 并发 × 3 迭代 × 200 查询）
+### MySQL 线（mysqlslap：4 并发 × 3 迭代 × 200 查询）——三档持久化口径
 
-| 臂 | 服务端 | 平均耗时/轮 | 比值 |
+| 臂 | 服务端（持久化口径） | 平均耗时/轮 | 相对真实 MySQL |
 |:--|:--|---:|---:|
-| B | 真实 MySQL 8.0.46（durable commit） | 0.446s | 1x |
-| A | **PKS mywire release**（快路径 + 内存态） | **0.089s** | **5.0x 反超** |
+| B1 | 真实 MySQL 8.0.46（durable commit，flush=1） | 0.446s | 1x |
+| B2 | 真实 MySQL 8.0.46（组提交，flush=2） | 0.129s | 2.9x faster |
+| A1 | **PKS mywire release**（内存态） | **0.089s** | **B2 的 1.45x** |
+| A2 | PKS resp 参照：持久化模式逐写落盘代价 | SET 26.7K vs ephemeral 52.1K | 持久 ≈ ephemeral 的 0.51x |
 
-诚实注记：A 臂内存态无逐句 fsync，B 臂默认 innodb_flush_log_at_trx_commit=1 逐句刷盘——
-该口径差异对 PKS 有利。同口径（B 调 flush_at_trx_commit=2 或 PKS 开持久化）留复测。
+诚实结论（三档口径）：PKS 内存态对 MySQL 组提交口径（同为"写进 OS 层不逐句
+fsync"）为 **1.45x 反超**——不是 v2 初版的 5x（那是对 durable 的不公平比较）。
+若 PKS 开持久化逐写落盘，参照 resp 实测 ~2x 折损，预计落在 MySQL durable 与
+组提交之间——同量级互有胜负。**"5x 反超"作废，以本表为准。**
+
 逐语句裸协议实测（万行表带 PRIMARY KEY，与真实 PG 同口径）：**点查 SELECT p50=0.22ms、
 UPDATE p50=0.31ms**（真实 PG 0.16ms / 1.6ms——同量级，UPDATE 反超）。
 
@@ -148,7 +153,7 @@ parse/plan 缓存。修复路径明确：wire 面 SELECT 先走 router 双路判
 | F8 | perf | wire 面 SELECT 直连 DataFusion（无 DSQP 快路径），点查 13ms | ✅ mywire 已修（903cbd25）：router.execute 双路接线，点查 0.22ms（58x）；**pgwire 同款待接线**（文件在同事 G-17 WIP） |
 | F9 | perf | ephemeral 读路径抢 journal writer 互斥锁（journal/reader.rs:112），并发 GET 串行化 | **根因已定位，实施挂起**（pks-bitcask 同事 WIP 在途）：Mem 模式读切片免锁改造；release 构建 +26% 已兑现 |
 | F10 | 口径 | v1 对打 PKS 无 PK vs 真实 PG 带 PK（点查全表扫 vs 索引） | ✅ v2 已同口径重测；另发现无 PK 万行点查 10-13ms（DF 全扫兜底，成本仲裁有意设计，但 DF 扫描本身偏慢——独立挂账） |
-| F11 | 口径 | v1 用 debug 构建 vs 参照物优化构建 | ✅ v2 全部 release；MySQL 线 5x 反超部分来自 B 侧 durable commit（口径注记见上） |
+| F11 | 口径 | v1 用 debug 构建 vs 参照物优化构建 | ✅ v2 全部 release；三档持久化口径补测后"5x 反超"修正为**组提交口径 1.45x**（B2=flush2 实测 0.129s，见 §二 MySQL 线） |
 
 ## 四、mywire 本期改动（crates/pks-mywire，17/17 单测绿）
 
