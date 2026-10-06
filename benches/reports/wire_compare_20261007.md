@@ -49,14 +49,29 @@ UPDATE p50=0.31ms**（真实 PG 0.16ms / 1.6ms——同量级，UPDATE 反超）
 | GET 无流水线 | 243,902 | 80,645 | 0.33x |
 | SET 无流水线 | 227,273 | 70,423 | 0.31x |
 | GET c=1 | ~80,000 | 7,246 | 0.09x |
-| **流水线 -P 16 SET** | ~1.1M | **1,044,167** | ≈同档 |
+| **SET 流水线 -P 16** | **2,439,805** | **1,044,167** | **0.43x** |
+| GET 流水线 -P 16 | 2,777,778 | 918,312 | 0.33x |
+| PING 流水线 -P 16 | 3,448,828 | 1,235,358 | 0.36x |
 
-**修复④根因（已定位，实施挂起——pks-bitcask 有同事 WIP）**：ephemeral 引擎的
-`read_zero_copy` 读路径要抢 journal `writer` **互斥写锁** + `flush_batch()`
-（journal/reader.rs:112-117）——Mem 模式下 flush 实为 Vec::extend（写路径批缓冲未
-清时），但读侧全部串行化在这一把锁上，c=1→c=20 扩展性差的直接原因。方案：Mem
-模式读切片免锁（数据在 `Vec<u8>`，读不需要 `&mut`；需把 writer 锁改读写分离或
-swap-out 快照）。release 构建已 +26%（64K→80K）。
+**🔴 与 canonical（2026-09-21）"同档/部分反超"结论的对账（重要，测量学教训）**：
+
+canonical 的 A/B 臂用**自研 Rust 客户端**（resp_compare_bench），其自身吞吐上限
+~1.1-1.3M ops/s（canonical 自己注记"B/C ≈ 0.5~0.7 = Rust 客户端比 redis-benchmark
+慢 30~50%"）——**A 臂（PKS）与 B 臂（Redis）双双被客户端天花板封顶**，封顶线附近
+的互有胜负（SET 1.09x / GET 0.98x / PING 1.26x）读起来像"同档反超"；B 臂 Redis 还
+多背 WSL2 虚网卡税。今天换 redis-benchmark（快 30~50%）双端同用、双端无实质网络税
+（PKS 侧 NAT RTT 实测 89µs，P16 摊薄后非瓶颈），Redis 真值 2.44M 浮出——
+**PKS 流水线真实位置 ≈ Redis 的 0.36~0.43x**（绝对值仍是百万级 QPS）。
+"全面超过"是客户端天花板 + Redis 被税两个测量学因素叠加的印象，canonical 的
+注记方向正确但 C 臂数据当时未填，反超成了主印象。本节即 C 臂补齐。
+
+**逐请求差距（0.33x）与流水线差距（0.43x）的共同根因 F9（已定位，实施挂起——
+pks-bitcask 有同事 WIP）**：ephemeral 引擎的 `read_zero_copy` 读路径要抢 journal
+`writer` **互斥写锁** + `flush_batch()`（journal/reader.rs:112-117）——Mem 模式下
+flush 实为 Vec::extend（写路径批缓冲未清时），但读侧全部串行化在这一把锁上，
+c=1→c=20 扩展性差（7K→80K）的直接原因。方案：Mem 模式读切片免锁（数据在
+`Vec<u8>`，读不需要 `&mut`；需把 writer 锁改读写分离或 swap-out 快照）。
+release 构建已 +26%（64K→80K）。
 
 ### PG 线（pgbench，pgwire 未接快路径——修复①待同事 G-17 WIP 落地）
 
