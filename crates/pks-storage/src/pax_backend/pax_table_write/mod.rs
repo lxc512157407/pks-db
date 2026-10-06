@@ -4,12 +4,9 @@
 //! 批量路径采用 fork-join：chunk 数超阈值时 rayon 并行构建 block 数据（CPU 密集），
 //! 再串行注册到表（&mut self，避免数据竞争）。
 //!
-//! 审计 AUDIT-2026-08-10-BATCH5-2.3：unsafe 块 SAFETY 注释
-//! 状态：⚠️ 已确认（非阻塞）
-//! 原因：多处 `slice.get_unchecked(col_idx)` 假设 col_idx < slice.len()，
-//!       调用方已通过 `if col_idx < slice.len()` 守卫，但未用 `// SAFETY:`
-//!       注释显式说明不变式，不利于后续审计。
-//! 修复方向：为每个 unsafe 块添加 SAFETY 注释，或改用 get() 让编译器推导。
+//! 列构建路径（gen_cols_*）的 `col_idx` 索引：调用方已用 `if col_idx < len` 守卫，
+//! 现统一用安全索引 `slice.get(col_idx).unwrap_or(&CompactValue::Null)` /
+//! `get(col_idx).unwrap()`，边界由编译器保证，无需 `unsafe` / SAFETY 注释。
 
 use crate::columnar_store::BLOCK_SIZE;
 use crate::columnar_store::types::{ColumnValue, TypedColumn, VarLenBuffer};

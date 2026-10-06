@@ -15,11 +15,7 @@ impl super::PaxTable {
         let mut max_v: Option<i128> = None;
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
-            let cv = if col_idx < slice.len() {
-                unsafe { slice.get_unchecked(col_idx) }
-            } else {
-                &CompactValue::Null
-            };
+            let cv = slice.get(col_idx).unwrap_or(&CompactValue::Null);
             // 各变体统一取文本形态再 parse（Number 不走 as_f64，保精度）；
             // 脏值（parse 失败）置 null 位而非静默 0.00（与 Arrow 出口语义一致）
             let text: Option<std::borrow::Cow<'_, str>> = match cv {
@@ -68,7 +64,7 @@ impl super::PaxTable {
         for (_, cvs) in rows.iter() {
             let s = cvs.as_ref();
             if col_idx < s.len() {
-                let cv = unsafe { s.get_unchecked(col_idx) };
+                let cv = s.get(col_idx).unwrap();
                 if !matches!(cv, CompactValue::Null) {
                     first_non_null_is_f64 = matches!(cv, CompactValue::F64(_));
                     break;
@@ -117,7 +113,7 @@ impl super::PaxTable {
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
             if col_idx < slice.len() {
-                let cv = unsafe { slice.get_unchecked(col_idx) };
+                let cv = slice.get(col_idx).unwrap();
                 if let CompactValue::F64(x) = cv {
                     buf.push(*x);
                     if *x < *min_v {
@@ -155,11 +151,7 @@ impl super::PaxTable {
     ) {
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
-            let cv = if col_idx < slice.len() {
-                unsafe { slice.get_unchecked(col_idx) }
-            } else {
-                &CompactValue::Null
-            };
+            let cv = slice.get(col_idx).unwrap_or(&CompactValue::Null);
             match cv {
                 CompactValue::F64(x) => {
                     buf.push(*x);

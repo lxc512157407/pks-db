@@ -13,7 +13,7 @@ impl super::PksEngine {
 
     /// ns 已解析的裸读（scan.rs 批量回放用）：无 direct_index 短路、
     /// miss 提前返回零 region 访问，命中走 read_value_at。
-    pub(crate) fn get_unchecked(
+    pub(crate) fn get_raw(
         &self,
         ns: &NamespaceRuntime,
         key: &[u8],
@@ -27,7 +27,7 @@ impl super::PksEngine {
 
     /// get/get_many 共享的判定链（29-🟠-12 MGET 对齐）：direct_index 8 字节
     /// 短路 → 哈希索引 miss 提前返回（零 region 访问）→ 命中走 read_value_at。
-    /// 修复前 get_many→get_unchecked 恒走 read_value_at，miss 也付 region
+    /// 修复前 get_many→get_raw 恒走 read_value_at，miss 也付 region
     /// RwLock + 解析（MGET 对 Redis 0.60x 的主要价差——miss 密集负载下）。
     pub(crate) fn get_inner(&self, ns_name: &str, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
         let ns = self.get_ns_runtime(ns_name)?;
@@ -138,7 +138,7 @@ impl super::PksEngine {
     }
 
     pub fn get_many(&self, ns_name: &str, keys: &[&[u8]]) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
-        // OPT-1 advise 每批一次（修复前逐 key 调 get_unchecked 连 advise 都没有，
+        // OPT-1 advise 每批一次（修复前逐 key 调 get_raw 连 advise 都没有，
         // 但 read_value_at 内的 region 锁争用是逐 key 的——本循环主要省的是
         // miss key 的 region 访问：index miss 提前返回，零 region 锁）。
         let _ = self.regions.advise_all(ScanMode::PointLookup);

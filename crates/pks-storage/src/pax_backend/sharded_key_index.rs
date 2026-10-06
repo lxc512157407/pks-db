@@ -15,12 +15,10 @@ const SHARD_MASK: usize = KEY_INDEX_SHARDS - 1;
 
 /// 计算某个 key 属于哪个分片
 #[inline]
-// =============================================================================
-// SAFETY 注释
-// =============================================================================
-// Page 指针直接访问：边界由调用方保证（page_offset + size <= page_size），跨线程访问通过 RwLock 同步
-// =============================================================================
-
+/// 计算某个 key 属于哪个分片
+///
+/// 经 `SHARD_MASK`(=KEY_INDEX_SHARDS-1, 2 的幂) 位掩码，结果恒落在
+/// `[0, KEY_INDEX_SHARDS)`，故下游 `self.shards[shard_of(key)]` 索引不会越界（无需 unsafe）。
 fn shard_of(key: i64) -> usize {
     // 直接用 key 的比特位做路由（i64 → usize），避免 FxHash 开销
     let bits = key as u64;
@@ -77,7 +75,10 @@ impl SeqFastPath {
             self.data.resize(keys.len(), None);
             for (offset, &key) in keys.iter().enumerate() {
                 let idx = (key - self.base) as usize;
-                unsafe { *self.data.get_unchecked_mut(idx) = Some((block_idx, offset)) };
+                // is_sequential 已保证 key-base ∈ [0, keys.len()-1]，且上方
+                // data.resize(keys.len(), …) 已分配等长空间；用 [] 索引（越界将在
+                // debug 下 panic，作为不变量被破坏的早期信号）。
+                self.data[idx] = Some((block_idx, offset));
             }
             return true;
         }
@@ -112,15 +113,9 @@ impl SeqFastPath {
             return None;
         }
         let idx = diff as usize;
-        if idx >= self.data.len() {
-            return None;
-        }
-        let slot = unsafe { self.data.get_unchecked(idx) };
-        if slot.is_some() {
-            Some(unsafe { slot.unwrap_unchecked() })
-        } else {
-            None
-        }
+        // diff>=0 已由上方保证；idx 越界（含 key-base 的 i64 减法环绕成超大正数）
+        // 由 get 返回 None 兜住，不会走到 OOB 读。
+        self.data.get(idx).copied().flatten()
     }
 }
 
@@ -162,15 +157,15 @@ impl ShardedKeyIndex {
                 return Some(v);
             }
         }
-        // fallback: shards HashMap
-        let shard = unsafe { self.shards.get_unchecked(shard_of(key)) };
+        // fallback: shards HashMap（shard_of 经掩码恒在 [0, KEY_INDEX_SHARDS) 内）
+        let shard = &self.shards[shard_of(key)];
         shard.lock().get(&key).copied()
     }
 
     #[inline]
     pub fn insert(&self, key: i64, value: (usize, usize)) {
         // 单条 insert 不走 seq fast path（批量才走 insert_block_keys）
-        let shard = unsafe { self.shards.get_unchecked(shard_of(key)) };
+        let shard = &self.shards[shard_of(key)];
         shard.lock().insert(key, value);
     }
 
@@ -190,13 +185,13 @@ impl ShardedKeyIndex {
         let mut groups: Vec<Vec<(i64, usize)>> =
             (0..KEY_INDEX_SHARDS).map(|_| Vec::new()).collect();
         for (offset, &key) in keys.iter().enumerate() {
-            unsafe { groups.get_unchecked_mut(shard_of(key)) }.push((key, offset));
+            groups[shard_of(key)].push((key, offset));
         }
         for (i, group) in groups.iter().enumerate() {
             if group.is_empty() {
                 continue;
             }
-            let mut map = unsafe { self.shards.get_unchecked(i).lock() };
+            let mut map = self.shards[i].lock();
             map.reserve(group.len());
             for &(key, offset) in group {
                 map.insert(key, (block_idx, offset));
@@ -220,7 +215,7 @@ impl ShardedKeyIndex {
                 return;
             }
         }
-        let shard = unsafe { self.shards.get_unchecked(shard_of(key)) };
+        let shard = &self.shards[shard_of(key)];
         shard.lock().remove(&key);
     }
 
@@ -284,13 +279,8 @@ impl SeqFastPath {
             return None;
         }
         let idx = diff as usize;
-        if idx >= self.data.len() {
-            return None;
-        }
-        if unsafe { self.data.get_unchecked(idx) }.is_none() {
-            return None; // 已删除或不存在
-        }
-        Some(unsafe { self.data.get_unchecked_mut(idx) })
+        // 同上：diff>=0 且 idx 越界由 get_mut 的 None 分支兜住，无 OOB。
+        self.data.get_mut(idx).filter(|s| s.is_some())
     }
 }
 

@@ -27,7 +27,7 @@ impl super::PksEngine {
             .collect();
         let mut result = Vec::with_capacity(keys.len());
         for key in keys {
-            if let Some(value) = self.get_unchecked(&ns, &key)? {
+            if let Some(value) = self.get_raw(&ns, &key)? {
                 result.push((key, value));
             }
         }

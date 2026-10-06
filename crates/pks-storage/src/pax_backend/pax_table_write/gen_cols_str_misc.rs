@@ -21,11 +21,7 @@ impl super::PaxTable {
         let bf = bloom.get_or_create(field_name, n as u32);
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
-            let cv = if col_idx < slice.len() {
-                unsafe { slice.get_unchecked(col_idx) }
-            } else {
-                &CompactValue::Null
-            };
+            let cv = slice.get(col_idx).unwrap_or(&CompactValue::Null);
             let mut as_str: Option<std::borrow::Cow<str>> = None;
             match cv {
                 CompactValue::String(s) => {
@@ -96,11 +92,7 @@ impl super::PaxTable {
         let mut buf = Vec::with_capacity(rows.len());
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
-            let cv = if col_idx < slice.len() {
-                unsafe { slice.get_unchecked(col_idx) }
-            } else {
-                &CompactValue::Null
-            };
+            let cv = slice.get(col_idx).unwrap_or(&CompactValue::Null);
             match cv {
                 CompactValue::Bool(b) => buf.push(*b),
                 CompactValue::Null => {

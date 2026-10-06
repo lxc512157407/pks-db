@@ -11,10 +11,17 @@
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
+/// # Safety
+/// 调用方必须已确认运行时有 AVX2+FMA 支持（否则执行这些 intrinsic 触发 `#UD`
+/// 非法指令异常）。长度由 `n = a.len().min(b.len())` 截断，主循环不会越界读 `b`
+/// （与 distance_neon.rs 🟠-18.64 修复一致）；尾部已用 `get` 安全补算。
 unsafe fn distance_l2_avx2(a: &[f32], b: &[f32]) -> f32 {
     unsafe {
         use std::arch::x86_64::*;
-        let n = a.len();
+        debug_assert_eq!(a.len(), b.len(), "vector dimensions must match");
+        // 🟠-18.64 同款修复（与 distance_neon.rs 对齐）：取 min 防止 a.len() > b.len()
+        // 时 SIMD load 越界（UB）。主循环按 n 读取 b，绝不越界。
+        let n = a.len().min(b.len());
         // 向量化策略：256-bit AVX2 寄存器一次容纳 8 个 f32，用单个累加器 sum 收集
         // 每趟的平方差，循环体内 4 条 SIMD 指令即可完成"加载-相减-平方-累加"，
         // 比 8 次标量迭代少一个数量级的指令吞吐。
@@ -49,9 +56,16 @@ unsafe fn distance_l2_avx2(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
+/// # Safety
+/// aarch64 上 NEON 为标配指令集（无需运行时探测）。长度由
+/// `n = a.len().min(b.len())` 截断，主循环不会越界读 `b`（与 🟠-18.64 修复一致）；
+/// 尾部已用 `get` 安全补算。
 unsafe fn distance_l2_neon(a: &[f32], b: &[f32]) -> f32 {
     use std::arch::aarch64::*;
-    let n = a.len();
+    debug_assert_eq!(a.len(), b.len(), "vector dimensions must match");
+    // 🟠-18.64 同款修复（与 distance_neon.rs 对齐）：取 min 防止 a.len() > b.len()
+    // 时 NEON load 越界（UB）。主循环按 n 读取 b，绝不越界。
+    let n = a.len().min(b.len());
     // 向量化策略：NEON 的 128-bit 寄存器一次容纳 4 个 f32，宽度是 AVX2 的一半，
     // 因此主循环步长改为 4；vdupq_n_f32(0.0) 等价于 AVX2 的 setzero 清零累加器。
     let mut sum = vdupq_n_f32(0.0);
@@ -110,10 +124,17 @@ pub(crate) fn distance_l2_simd(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
+/// # Safety
+/// 调用方必须已确认运行时有 AVX2+FMA 支持（否则执行这些 intrinsic 触发 `#UD`
+/// 非法指令异常）。长度由 `n = a.len().min(b.len())` 截断，主循环不会越界读 `b`
+/// （与 distance_neon.rs 🟠-18.64 修复一致）；尾部已用 `get` 安全补算。
 unsafe fn distance_cosine_avx2(a: &[f32], b: &[f32]) -> f32 {
     unsafe {
         use std::arch::x86_64::*;
-        let n = a.len();
+        debug_assert_eq!(a.len(), b.len(), "vector dimensions must match");
+        // 🟠-18.64 同款修复（与 distance_neon.rs 对齐）：取 min 防止 a.len() > b.len()
+        // 时 SIMD load 越界（UB）。主循环按 n 读取 b，绝不越界。
+        let n = a.len().min(b.len());
         // 余弦距离一次遍历需要同时累积三个量：点积 dot、a 的平方范数、b 的平方范数。
         // 用三个独立累加器在同一次循环内推进，避免对内存三次扫描，保住 cache 局部性；
         // 否则三次独立遍历会让数据反复被驱逐出 L1，吞吐骤降。
@@ -167,9 +188,16 @@ unsafe fn distance_cosine_avx2(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
+/// # Safety
+/// aarch64 上 NEON 为标配指令集（无需运行时探测）。长度由
+/// `n = a.len().min(b.len())` 截断，主循环不会越界读 `b`（与 🟠-18.64 修复一致）；
+/// 尾部已用 `get` 安全补算。
 unsafe fn distance_cosine_neon(a: &[f32], b: &[f32]) -> f32 {
     use std::arch::aarch64::*;
-    let n = a.len();
+    debug_assert_eq!(a.len(), b.len(), "vector dimensions must match");
+    // 🟠-18.64 同款修复（与 distance_neon.rs 对齐）：取 min 防止 a.len() > b.len()
+    // 时 NEON load 越界（UB）。主循环按 n 读取 b，绝不越界。
+    let n = a.len().min(b.len());
     // 向量化策略同 AVX2 版：三累加器单循环推进，步长改为 NEON 的 4 lane，
     // 同样为了保住 cache 局部性，避免三趟扫描。
     let mut dot = vdupq_n_f32(0.0);
@@ -241,10 +269,17 @@ pub(crate) fn distance_cosine_simd(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
+/// # Safety
+/// 调用方必须已确认运行时有 AVX2+FMA 支持（否则执行这些 intrinsic 触发 `#UD`
+/// 非法指令异常）。长度由 `n = a.len().min(b.len())` 截断，主循环不会越界读 `b`
+/// （与 distance_neon.rs 🟠-18.64 修复一致）；尾部已用 `get` 安全补算。
 unsafe fn distance_ip_avx2(a: &[f32], b: &[f32]) -> f32 {
     unsafe {
         use std::arch::x86_64::*;
-        let n = a.len();
+        debug_assert_eq!(a.len(), b.len(), "vector dimensions must match");
+        // 🟠-18.64 同款修复（与 distance_neon.rs 对齐）：取 min 防止 a.len() > b.len()
+        // 时 SIMD load 越界（UB）。主循环按 n 读取 b，绝不越界。
+        let n = a.len().min(b.len());
         // 向量化策略：内积只需一个累加器 dot，是三种度量里最轻的；
         // 步长 8 与 L2/Cosine 保持一致，便于在调用方统一尾部处理与归约逻辑。
         let mut dot = _mm256_setzero_ps();
@@ -275,9 +310,16 @@ unsafe fn distance_ip_avx2(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
+/// # Safety
+/// aarch64 上 NEON 为标配指令集（无需运行时探测）。长度由
+/// `n = a.len().min(b.len())` 截断，主循环不会越界读 `b`（与 🟠-18.64 修复一致）；
+/// 尾部已用 `get` 安全补算。
 unsafe fn distance_ip_neon(a: &[f32], b: &[f32]) -> f32 {
     use std::arch::aarch64::*;
-    let n = a.len();
+    debug_assert_eq!(a.len(), b.len(), "vector dimensions must match");
+    // 🟠-18.64 同款修复（与 distance_neon.rs 对齐）：取 min 防止 a.len() > b.len()
+    // 时 NEON load 越界（UB）。主循环按 n 读取 b，绝不越界。
+    let n = a.len().min(b.len());
     // 向量化策略：NEON 单累加器，步长 4，与 L2/Cosine 的 NEON 版对齐，
     // 保持跨度量实现一致性，便于审查与回归测试覆盖。
     let mut dot = vdupq_n_f32(0.0);

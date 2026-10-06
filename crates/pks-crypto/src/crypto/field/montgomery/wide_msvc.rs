@@ -10,6 +10,10 @@
 #[inline]
 #[allow(dead_code)]
 unsafe fn add_product_adx(r: &mut [u64; 8], offset: usize, a: u64, b: u64) {
+    // SAFETY: 本 fn 仅被 mul_wide_bmi2_adx_msvc_unchecked（携带 #[target_feature(enable="bmi2,adx")]）
+    // 调用，故 _mulx_u64/_addcarryx_u64 所需的 BMI2/ADX 指令在运行时必然可用；调用方再经
+    // is_x86_feature_detected!("bmi2") 门控（见 tests）。r[offset]/r[offset+1]/r[idx] 索引：
+    // offset=i+j≤6（i,j≤3）、r 长 8，且 while 循环 `idx<8` 守卫保证 r[idx] 永不越界。
     unsafe {
         let mut hi = 0u64;
         let lo = std::arch::x86_64::_mulx_u64(a, b, &mut hi);
@@ -34,6 +38,9 @@ unsafe fn add_product_adx(r: &mut [u64; 8], offset: usize, a: u64, b: u64) {
 #[target_feature(enable = "bmi2,adx")]
 #[allow(dead_code)]
 unsafe fn mul_wide_bmi2_adx_msvc_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
+    // SAFETY: 本 fn 携带 #[target_feature(enable="bmi2,adx")] 且为 unsafe fn，仅经
+    // is_x86_feature_detected!("bmi2") 运行时检测后调用（tests）。a/b 均为固定长 [u64;4]，
+    // 循环索引 i/j 来自 iter().enumerate() 范围 [0,3]，add_product_adx 内部 bounds 已证。
     unsafe {
         let mut r = [0u64; 8];
         for (i, ai) in a.iter().enumerate() {
@@ -54,6 +61,11 @@ unsafe fn mul_wide_bmi2_adx_msvc_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 
 #[target_feature(enable = "bmi2")]
 #[allow(dead_code)]
 unsafe fn mul_wide_mulx_msvc_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
+    // SAFETY: 内联汇编仅读写本函数局部 result([u64;8]) 与入参 a/b([u64;4]) 的寄存器，
+    // options(nostack) 且不做函数调用/不触碰栈；a[0..3]/b[0..3] 经 in(reg) 传入，目标地址
+    // r=result.as_mut_ptr() 合法（result 为本 fn 局部数组）。所有偏移 [{r}+0..56] 落在
+    // 8×8=64 字节内（result 长 8）。本 fn 携带 #[target_feature(enable="bmi2")] 且为
+    // unsafe fn，仅经 is_x86_feature_detected!("bmi2") 门控调用。
     unsafe {
         let mut result = [0u64; 8];
         let r = result.as_mut_ptr();

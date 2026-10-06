@@ -16,7 +16,7 @@ impl super::PaxTable {
         for (_, cvs) in rows.iter() {
             let s = cvs.as_ref();
             if col_idx < s.len() {
-                let cv = unsafe { s.get_unchecked(col_idx) };
+                let cv = s.get(col_idx).unwrap();
                 if !matches!(cv, CompactValue::Null) {
                     first_non_null_is_i64 = matches!(cv, CompactValue::I64(_));
                     break;
@@ -67,7 +67,7 @@ impl super::PaxTable {
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
             if col_idx < slice.len() {
-                let cv = unsafe { slice.get_unchecked(col_idx) };
+                let cv = slice.get(col_idx).unwrap();
                 // U64 与 I64 同属 ColKind::I64（typed_get_compact 对 U 列产 U64、
                 // I 列产 I64），recluster 全表物化会把两种块混进同一 chunk——
                 // 此处只认 I64 会把 U64 行静默标 null+清零（TPCH SF=0.5 B 轮
@@ -122,11 +122,7 @@ impl super::PaxTable {
     ) {
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
-            let cv = if col_idx < slice.len() {
-                unsafe { slice.get_unchecked(col_idx) }
-            } else {
-                &CompactValue::Null
-            };
+            let cv = slice.get(col_idx).unwrap_or(&CompactValue::Null);
             match cv {
                 CompactValue::I64(x) => {
                     buf.push(*x);

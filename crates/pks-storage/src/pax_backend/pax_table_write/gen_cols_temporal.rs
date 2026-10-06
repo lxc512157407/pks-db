@@ -67,11 +67,7 @@ impl super::PaxTable {
             // buf 仅承载哨兵判空（原实现以 buf 判 has_data；两物理面取并集口径）
             for (i, (_, cvs)) in rows.iter().enumerate() {
                 let slice = cvs.as_ref();
-                let cv = if col_idx < slice.len() {
-                    unsafe { slice.get_unchecked(col_idx) }
-                } else {
-                    &CompactValue::Null
-                };
+                let cv = slice.get(col_idx).unwrap_or(&CompactValue::Null);
                 match to_i64(cv) {
                     Some(v) => {
                         if matches!(kind, TemporalKind::Date) {
@@ -136,11 +132,7 @@ impl super::PaxTable {
         let mut buf: Vec<Box<[f32]>> = Vec::with_capacity(rows.len());
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
-            let cv = if col_idx < slice.len() {
-                unsafe { slice.get_unchecked(col_idx) }
-            } else {
-                &CompactValue::Null
-            };
+            let cv = slice.get(col_idx).unwrap_or(&CompactValue::Null);
             match cv {
                 CompactValue::Vector(v) => buf.push(v.clone()),
                 CompactValue::Null => {
@@ -180,11 +172,7 @@ impl super::PaxTable {
         let mut buf = Vec::with_capacity(rows.len());
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
-            let cv = if col_idx < slice.len() {
-                unsafe { slice.get_unchecked(col_idx) }
-            } else {
-                &CompactValue::Null
-            };
+            let cv = slice.get(col_idx).unwrap_or(&CompactValue::Null);
             let v: Option<u128> = match cv {
                 CompactValue::SmallStr(s) => match ExtendedValue::uuid(s.as_str()) {
                     Ok(ExtendedValue::Uuid(bytes)) => Some(u128::from_be_bytes(bytes)),
