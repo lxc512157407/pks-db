@@ -514,6 +514,15 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 **ScalarSubquery 主族改写落地**（`df_decorrelate.rs`，AST 级）：相关标量子查询 → CTE 基座（ROW_NUMBER 行号）+ 聚合 CTE（相关谓词→JOIN ON）+ LEFT JOIN 回连。SLT select1/2/3：**659/654/2124 → 918/943/3070（+1618 条）**。历程含两轮关键修复：①ORDER BY 位置引用（sqlparser 0.62 装在 Query.order_by，Select.sort_by 恒空——首版静默丢排序致 156 条值错）；②EXISTS 共存排除（WHERE 含子查询与 JOIN 组合触发 DF type_coercion）。约束严格（宁报错不误值）：顶层投影位/单表外层/纯相关合取/一元聚合。
 剩余（原生 DF 边界，全量 v2 既有失败非改写引入）：118 条 WHERE 含子查询、31 条多位置 ORDER BY type_coercion、少量其他。预估全量基线 v3：99.85% → ~99.9%。
 
+### 9.3.5 二级索引有序面 Phase 1+2（2026-10-06，c7da747d + ef544a46）
+
+**性能面补全（非 SLT 正确性批）**：SqlIndexStore 两级进化——
+- **Phase 1（c7da747d）**：`probe_range` 最左前缀+末列范围下推（前缀等值/IN 连续 + 紧邻范围列走 BTreeMap 范围切分，`status=1 AND ts BETWEEN` 不再全表扫）；类型感知全序（NULL<Bool<Num<Str）；闭区间保守收集 + filter_rows 复滤（多扫不算错，漏扫才是错）；epoch 栅栏（per-table AtomicU64，build 前后复核，扫描期间有写即弃装——写丢失比中毒安全）；cost gate（命中 >30% 表行数回退全扫）。
+- **Phase 2（ef544a46）**：增量维护账本（三态 Insert/Delete/Update 含旧行值）替代写即失效——自动提交写路径逐行记账（先落盘后记账），probe 前 ensure_cache_current 兑现；epoch 栅栏继续兜底（兑现前纪元前进即放弃，宁重建不用半账）。enforce_unique 缓存化：键桶点查替代每行全表扫（原批插 N 行 = N 次 storage.scan 的真实缺陷）。
+- **不收编判定固化**（sql_index.rs 文件头）：持久化不做（缓存定位，重启一次全表扫与惰性构建自洽，落盘引入脏启动新问题）；AltIndex/GSI 不收敛（服务面/键空间/生命周期各异）；ORDER BY 消费有序性长期挂账（触发条件：索引前缀序=输出序的实测热点）。
+- 测试：executor sql_index 21/21（全序性质/形态边界/栅栏确定性/增量对拍全量重建[哈希面+有序面+row_count 三对拍]/enforce_unique 缓存判重）；router range_index 5/5；回归 index 30+pushdown 21+secondary 16+delete 11+update 14+insert 22+dispatch 25+unique 6 全绿。
+
+
 **剩余失败分布（bad = mismatch + exec_err，共 7310）**：
 - `select1/2/3.test`：1545+3320 条 —— **ScalarSubquery 主族**（相关标量子查询，DF 上游 not implemented，挂账 decorrelation 改写）；
 - `index` 域 2940 + `random` 域 2487 —— 长尾多族，单族量级已降到百位（下轮指纹聚类再收敛）；
