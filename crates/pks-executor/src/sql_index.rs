@@ -26,7 +26,7 @@
 //!   与本结构服务不同查询面（AltIndexLookup 协议 op / GSI select 路径），键空间
 //!   与生命周期各异（GSI 有 gsi_record_ptr 48 位编码契约）；强收敛 = 三方共用
 //!   键语义，任一方改动殃及全部——待出现真实重复维护成本再立项。
-//! - **ORDER BY 消费有序性不做（Phase 1 挂账转长期）**：`sorted` 面已按全序排布，
+//! - **ORDER BY 消费有序性已做（1bb23c43：apply_sorting 已序短路，详见 plan60 §9.3.5）**：`sorted` 面已按全序排布，
 //!   但 SELECT 的 ORDER BY 在 router/DataFusion 层（需要对 sort 键 = 索引前缀的
 //!   查询改走 executor + 跳过排序算子），收益场景窄（小表 Dsqp 路径本就内存排序），
 //!   大表排序在 DataFusion。触发条件：出现「索引前缀序 = 输出序」的实测热点再立项。
