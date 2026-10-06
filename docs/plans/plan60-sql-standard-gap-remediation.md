@@ -519,7 +519,8 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 **性能面补全（非 SLT 正确性批）**：SqlIndexStore 两级进化——
 - **Phase 1（c7da747d）**：`probe_range` 最左前缀+末列范围下推（前缀等值/IN 连续 + 紧邻范围列走 BTreeMap 范围切分，`status=1 AND ts BETWEEN` 不再全表扫）；类型感知全序（NULL<Bool<Num<Str）；闭区间保守收集 + filter_rows 复滤（多扫不算错，漏扫才是错）；epoch 栅栏（per-table AtomicU64，build 前后复核，扫描期间有写即弃装——写丢失比中毒安全）；cost gate（命中 >30% 表行数回退全扫）。
 - **Phase 2（ef544a46）**：增量维护账本（三态 Insert/Delete/Update 含旧行值）替代写即失效——自动提交写路径逐行记账（先落盘后记账），probe 前 ensure_cache_current 兑现；epoch 栅栏继续兜底（兑现前纪元前进即放弃，宁重建不用半账）。enforce_unique 缓存化：键桶点查替代每行全表扫（原批插 N 行 = N 次 storage.scan 的真实缺陷）。
-- **不收编判定固化**（sql_index.rs 文件头）：持久化不做（缓存定位，重启一次全表扫与惰性构建自洽，落盘引入脏启动新问题）；AltIndex/GSI 不收敛（服务面/键空间/生命周期各异）；ORDER BY 消费有序性长期挂账（触发条件：索引前缀序=输出序的实测热点）。
+- **不收编判定固化**（sql_index.rs 文件头）：持久化不做（缓存定位，重启一次全表扫与惰性构建自洽，落盘引入脏启动新问题）；AltIndex/GSI 不收敛（服务面/键空间/生命周期各异）。
+- **ORDER BY 消费有序性（1bb23c43，挂账当日关闭）**：apply_sorting 前置 `rows_already_sorted`——用与 sort_by 完全相同的多键比较器（含 NULLS FIRST/LAST 绝对位次与 DESC）逐邻对检测，已序即跳过 O(n log n) 排序。probe_range 出口行天然按索引前缀序（BTreeMap 范围迭代 + storage.get 保序），`ORDER BY (前缀列.., 范围列)` 查询零改动受益；事后检测零接口侵入（相比传递来源标志），对一切已序来源通用，不满足退回稳定排序无副作用。测试 7 项（ASC/DESC/多键决胜/NULL 位次/空单行/缺列/混型）。
 - 测试：executor sql_index 21/21（全序性质/形态边界/栅栏确定性/增量对拍全量重建[哈希面+有序面+row_count 三对拍]/enforce_unique 缓存判重）；router range_index 5/5；回归 index 30+pushdown 21+secondary 16+delete 11+update 14+insert 22+dispatch 25+unique 6 全绿。
 
 
