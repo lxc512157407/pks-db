@@ -696,12 +696,19 @@ impl SqlIndexStore {
             return Ok(None);
         };
 
-        // 范围列的边界（保守闭区间）：任何 $gt/$gte 取最小者当下界，任何
-        // $lt/$lte 取最大者当上界。非数值界 = filter_rows 复滤语义外 → 放弃。
-        let range_col = idx.plain_key_columns()[range_pos].to_string();
-        let (lo, hi) = match numeric_bounds_of(filters.get(&range_col)) {
-            Some(b) => b,
-            None => return Ok(None),
+        // 形态 A（有范围列）：保守闭区间边界（$gt/$gte 取最小为 lo，$lt/$lte
+        // 取最大为 hi；非数值界 = 复滤语义外 → 放弃）。
+        // 形态 B（prefix-only，range_pos == 键列数）：无范围列，区间退化为
+        // 前缀本身（下界 = prefix 精确元组，上界靠 prefix 失配 break）。
+        let idx_cols = idx.plain_key_columns();
+        let prefix_only = range_pos >= idx_cols.len();
+        let (lo, hi) = if prefix_only {
+            (f64::NEG_INFINITY, f64::INFINITY)
+        } else {
+            match numeric_bounds_of(filters.get(idx_cols[range_pos])) {
+                Some(b) => b,
+                None => return Ok(None),
+            }
         };
 
         // 前缀组合 → 逐组合切子空间并集（同前缀元组在 BTreeMap 中连续）。
@@ -714,8 +721,16 @@ impl SqlIndexStore {
         let mut seen: HashSet<i64> = HashSet::new();
         let mut hit_keys: Vec<i64> = Vec::new();
         for prefix in prefix_combos {
-            let Ok(lower) = make_probe_bound(&prefix, lo) else {
-                return Ok(None); // 边界不可序化（理论上 lo 已过滤，防御）
+            // 形态 A：下界 = 前缀 + lo 数值分量（区间从 lo 起）；
+            // 形态 B：下界 = 前缀精确元组（OrdKeyTuple 前缀更短更小，从 >=prefix
+            // 起保证等值行不漏；区间终点靠 prefix 失配 break）。
+            let lower = if prefix_only {
+                OrdKeyTuple(prefix.clone())
+            } else {
+                match make_probe_bound(&prefix, lo) {
+                    Ok(b) => b,
+                    Err(()) => return Ok(None), // 边界不可序化（理论上 lo 已过滤，防御）
+                }
             };
             for (tuple, keys) in sorted
                 .range((Bound::Included(lower), Bound::Unbounded))
@@ -725,7 +740,10 @@ impl SqlIndexStore {
                     break;
                 }
                 // 第 range_pos 分量越过上界（闭）→ 该组合区间结束。
-                if ord_part(&tuple.0[range_pos], &OrdKeyPart::Num(hi)) == std::cmp::Ordering::Greater
+                // 形态 B 无范围列（range_pos 越界），此检查短路跳过。
+                if !prefix_only
+                    && ord_part(&tuple.0[range_pos], &OrdKeyPart::Num(hi))
+                        == std::cmp::Ordering::Greater
                 {
                     break;
                 }
@@ -949,13 +967,14 @@ fn distinct_column_values(
 /// 从行值构造索引的有序复合键（各键列原值 → OrdKeyTuple）。
 /// 任一分量不可序化（数组/对象）时返回 None——该行不入有序面（范围路径
 /// 覆盖不到，由 filter_rows 二次过滤与全扫兜底保证正确性）。
-/// 范围形态匹配：给定索引键列与过滤条件，若存在「前缀连续列全部等值/IN +
-/// 紧邻下一列含范围算子（$gt/$gte/$lt/$lte）」返回 `(范围列下标, 前缀候选集)`。
+/// 范围形态匹配：给定索引键列与过滤条件，两种命中形态——
+/// A.「前缀连续列全部等值/IN + 紧邻下一列含范围算子」返回 `(范围列下标, 前缀候选集)`；
+/// B.（Phase 1b）全部键列等值/IN、无范围列 → 返回 `(cols.len(), 前缀候选集)`，
+///    调用侧切前缀闭区间（等值点查也能走有序面，与哈希面语义等价、互为冗余）。
 ///
 /// - 前缀列接受等值字面量或 `$in` 列表（`$nin` 语义为差集，非连续区间，不受理）。
 /// - 跳列（a 等值、b 无约束、c 范围）不命中——BTreeMap 复合键的连续性只对
 ///   前缀成立，中列无界的行散布在全键空间。
-/// - 无范围列（纯前缀等值）不命中——那是哈希面的职责，避免两条路径重叠。
 fn range_shape_of<'a>(
     cols: &[&'a str],
     filters: &HashMap<String, Value>,
@@ -992,6 +1011,15 @@ fn range_shape_of<'a>(
             // 其他算子（$nin/$ne/like 等）不构成连续区间，前缀断裂。
             break;
         }
+    }
+    // Phase 1b（2026-10-06）：prefix-only 命中——全部键列都等值/IN 且无范围列。
+    // 返回 range_pos = cols.len() 表示「无范围列」，调用侧切前缀闭区间
+    //（与范围路径同一套 BTreeMap 前缀机制，不再要求必须有范围算子）。
+    // 注意：仅当循环自然耗尽（没有 break 早退）才允许命中——break 意味着
+    // 存在无约束/不可受理的中间列（跳列形态），BTreeMap 连续性对部分前缀
+    // 不成立，必须拒绝。
+    if prefix_sets.len() == cols.len() {
+        return Some((cols.len(), prefix_sets));
     }
     None
 }
@@ -1293,9 +1321,15 @@ mod tests {
 
     #[test]
     fn range_shape_rejects_prefix_only_and_skip_column() {
-        // 仅前缀无范围 → None（哈希面职责）
+        // 部分前缀（status 等值、ts 无约束）→ 仍 None（跳列：前缀未耗尽全部
+        // 键列且无范围列承接，BTreeMap 连续性只对完整前缀成立）
         let only_eq = filters_of(vec![("status", json!(1))]);
         assert!(range_shape_of(&["status", "ts"], &only_eq).is_none());
+        // Phase 1b：全键等值（prefix-only）→ 命中，range_pos = 键列数
+        let full_eq = filters_of(vec![("status", json!(1)), ("ts", json!(3))]);
+        let (pos, sets) = range_shape_of(&["status", "ts"], &full_eq).expect("全键等值命中");
+        assert_eq!(pos, 2, "range_pos = cols.len() 表示无范围列");
+        assert_eq!(sets.len(), 2);
         // 跳列（status 等值、ts 无约束、extra 范围）→ None
         let skip = filters_of(vec![("status", json!(1)), ("extra", json!({"$gt": 5}))]);
         assert!(range_shape_of(&["status", "ts", "extra"], &skip).is_none());
@@ -1423,11 +1457,21 @@ mod tests {
     #[test]
     fn probe_range_falls_back_on_prefix_only_and_bad_bounds() {
         let (store, storage, entity) = setup("t5", vec![idx_meta("i1", "t5", &["status", "ts"])]);
-        // 仅前缀等值（无范围算子）→ 范围路径不命中，哈希面缺 ts 也不命中 → None
+        // 部分前缀（status 等值、ts 无约束）→ 跳列不命中，哈希面缺 ts 也不命中 → None
         let out = store
             .probe("t5", &filters_of(vec![("status", json!(1))]), &storage, &entity)
             .expect("probe");
-        assert!(out.is_none(), "prefix-only 应回退全扫（Phase 1 范围形态不含）");
+        assert!(out.is_none(), "部分前缀（键列不全）仍回退全扫（Phase 1b 仅收全键等值）");
+        // Phase 1b：全键等值（status=1 AND ts=3）→ 有序面前缀闭区间命中 {3}
+        let rows = store
+            .probe(
+                "t5",
+                &filters_of(vec![("status", json!(1)), ("ts", json!(3))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![3], "全键等值经有序面命中");
         // 字符串界 → 放弃范围路径 → None
         let out = store
             .probe(
@@ -1438,6 +1482,44 @@ mod tests {
             )
             .expect("probe");
         assert!(out.is_none(), "非数值界应整体放弃");
+    }
+
+    /// Phase 1b：prefix-only 端到端——IN 前缀组合 + 单列索引等值点查。
+    #[test]
+    fn probe_range_prefix_only_in_and_single_column() {
+        let (store, storage, entity) = setup("t5b", vec![idx_meta("i1", "t5b", &["status", "ts"])]);
+        // status IN (1,2) AND ts=15 → {15}（两个前缀子空间，各自等值点）
+        let rows = store
+            .probe(
+                "t5b",
+                &filters_of(vec![("status", json!({"$in": [1, 2]})), ("ts", json!(15))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![15], "IN 前缀 + 等值末列命中");
+        // 全键 IN × IN：status IN (1,2) AND ts IN (15,17) → {15,17}
+        let rows = store
+            .probe(
+                "t5b",
+                &filters_of(vec![
+                    ("status", json!({"$in": [1, 2]})),
+                    ("ts", json!({"$in": [15, 17]})),
+                ]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        let mut ids = sorted_row_keys(&rows);
+        ids.sort_unstable();
+        assert_eq!(ids, vec![15, 17], "全键 IN 笛卡尔组合命中");
+
+        // 单列索引等值点查（传统哈希面形态）现在也能走有序面
+        let (s2, st2, e2) = setup("t5c", vec![idx_meta("i_ts", "t5c", &["ts"])]);
+        let rows = s2
+            .probe("t5c", &filters_of(vec![("ts", json!(7))]), &st2, &e2)
+            .expect("probe");
+        assert_eq!(sorted_row_keys(&rows), vec![7], "单列等值点查经有序面命中");
     }
 
     #[test]
