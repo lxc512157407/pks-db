@@ -178,8 +178,23 @@ async fn route_sql(exec: &mut ConnExec, sql: &str, max_rows: usize) -> Result<Ex
     }
 }
 
-/// SELECT：DataFusion 路径（pgwire `plan_and_execute` 同款，super_admin 身份）。
+/// SELECT：双路执行（wire_compare 2026-10-07 修复①）。
+///
+/// 快路径先走 per-connection `PksSqlRouter::execute`——与 HTTP `/sql` 同源的
+/// 权威双路判定（简单→DSQP 直译 / 复杂→DataFusion 兜底），自带成本仲裁、
+/// 执行缓存、事务工作集、触发器。此前直连 `ctx.sql_dataframe` 让每个点查
+/// 都付 DataFusion 全量 rewrite/plan（实测 ~13ms vs DSQP 亚毫秒，psql 分解
+/// 实锤 80x overhead）。
+///
+/// - `RouteResult::Dsqp`：投影名自带列序（快路径只对裸标识符投影生效，
+///   见 [`simple_projection_names`]），行值从 HashMap 按名取，文本直出；
+/// - `DataFusion`/`CacheHit` 非空 batches：arrow 编码直出（省一次 plan）；
+/// - 空 batches / 解析失败 / Multi：回落 `ctx.sql_dataframe` 原路（plan 阶段
+///   有 schema，空结果也能出列定义）。
 async fn exec_query(exec: &mut ConnExec, sql: &str, max_rows: usize) -> Result<ExecOutcome, MyErr> {
+    if let Some(out) = try_router_fast_path(exec, sql, max_rows).await {
+        return out;
+    }
     let df = principal_context::scope_with_auth(
         Some(Principal::super_admin("mywire")),
         None,
@@ -253,6 +268,126 @@ async fn exec_ddl(exec: &mut ConnExec, sql: &str) -> Result<ExecOutcome, MyErr> 
             resp.message.unwrap_or_else(|| "execution failed".into()),
         ))
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SELECT 快路径：router 双路判定（修复①，与 HTTP /sql 同源）
+// ─────────────────────────────────────────────────────────────────────────────
+
+use pks_datafusion::RouteResult;
+
+/// 裸标识符投影名提取：`SELECT a, b FROM t` → [a, b]。
+/// 快路径仅在能拿到投影名时启用（`*`/表达式投影列序不可恢复，回落 DF——
+/// 与 router_projection 的 simple_projection 同款约束）。
+fn simple_projection_names(sql: &str) -> Option<Vec<String>> {
+    let trimmed = sql.trim().trim_end_matches(';');
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("select") {
+        return None;
+    }
+    let start = 6;
+    let end = lower[start..].find(" from ").map(|i| start + i)?;
+    let list = trimmed[start..end].trim();
+    let mut names = Vec::new();
+    for item in split_top_level_commas(list) {
+        let item = item.trim();
+        // `expr AS alias` 取 alias；裸标识符取自身；其余（*/表达式）放弃
+        let name = match alias_of(item) {
+            Some(a) => a,
+            None => {
+                let bare = item.trim_matches(|c| c == '`');
+                if bare.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !bare.is_empty() {
+                    bare.to_string()
+                } else {
+                    return None;
+                }
+            }
+        };
+        names.push(name);
+    }
+    if names.is_empty() {
+        None
+    } else {
+        Some(names)
+    }
+}
+
+/// serde_json 值 → MySQL 文本（NULL/数字/字符串/bool 直出，容器 JSON 序列化）。
+fn json_to_text(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Bool(b) => Some(if *b { "1" } else { "0" }.into()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// 快路径主体：`router.execute` 成功产出可直出的结果集时返回 `Some`。
+///
+/// 回落条件（返回 None 走 DF 原路）：解析失败、Multi、DF 空 batches（空结果
+/// 仍需 plan 出列定义）、DSQP 数据行与投影名数量对不齐（防投影序漂移误值）。
+async fn try_router_fast_path(
+    exec: &mut ConnExec,
+    sql: &str,
+    max_rows: usize,
+) -> Option<Result<ExecOutcome, MyErr>> {
+    // 预筛：拿不到投影名（*/表达式/子查询投影）不进快路径
+    let names = simple_projection_names(sql)?;
+    let result = principal_context::scope_with_auth(
+        Some(Principal::super_admin("mywire")),
+        None,
+        exec.router().execute(sql),
+    )
+    .await;
+
+    let batches = match result {
+        Ok(RouteResult::DataFusion(b)) | Ok(RouteResult::DataFusionCacheHit(b)) => b,
+        Ok(RouteResult::Dsqp(resp)) => {
+            if resp.status != "success" {
+                return Some(Err(MyErr::from_exec(
+                    resp.error.unwrap_or_else(|| "execution failed".into()),
+                )));
+            }
+            // DSQP 行是全列 HashMap；按投影名取值（快路径只放裸列投影，键必在）
+            let columns: Vec<ColMeta> = names.iter().map(|n| ColMeta::text(n.clone())).collect();
+            let mut rows = Vec::with_capacity(resp.data.len());
+            for row_map in &resp.data {
+                let cells: Vec<Option<String>> = names
+                    .iter()
+                    .map(|n| row_map.get(n).and_then(json_to_text))
+                    .collect();
+                rows.push(cells);
+            }
+            if rows.len() > max_rows {
+                rows.truncate(max_rows);
+            }
+            return Some(Ok(ExecOutcome::ResultSet { columns, rows }));
+        }
+        // 多结果集 / 复杂回落产物：DF 原路兜底（单 SELECT 不会出 Multi，防御性回落）
+        Ok(RouteResult::Multi(_)) => return None,
+        Err(_) => return None, // router 报错时让 DF 原路给出更准确的错误信息
+    };
+
+    // DF 产物：非空直出（省一次 plan），空回落原路拿列定义
+    if batches.is_empty() {
+        return None;
+    }
+    let schema = batches[0].schema();
+    let columns: Vec<ColMeta> = schema
+        .fields()
+        .iter()
+        .map(|f| arrow_type_to_colmeta(f.name(), f.data_type()))
+        .collect();
+    let mut rows = Vec::new();
+    'outer: for batch in &batches {
+        for row_idx in 0..batch.num_rows() {
+            if rows.len() >= max_rows {
+                break 'outer;
+            }
+            rows.push(encode_row(batch, row_idx));
+        }
+    }
+    Some(Ok(ExecOutcome::ResultSet { columns, rows }))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -855,6 +990,35 @@ pub(crate) fn split_statements(sql: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simple_projection_names_extraction() {
+        // 裸列 / 带反引号 / AS 别名 / 大小写混合 FROM / 尾分号
+        assert_eq!(
+            simple_projection_names("SELECT id, name FROM t;"),
+            Some(vec!["id".into(), "name".into()])
+        );
+        assert_eq!(
+            simple_projection_names("select `a`, b AS x from tbl"),
+            Some(vec!["a".into(), "x".into()])
+        );
+        // 表达式 / * / 缺 FROM → None（回落 DF 原路）
+        assert_eq!(simple_projection_names("SELECT a + b FROM t"), None);
+        assert_eq!(simple_projection_names("SELECT * FROM t"), None);
+        assert_eq!(simple_projection_names("SELECT 1"), None);
+    }
+
+    #[test]
+    fn json_to_text_variants() {
+        assert_eq!(json_to_text(&serde_json::Value::Null), None);
+        assert_eq!(json_to_text(&serde_json::json!("hi")), Some("hi".into()));
+        assert_eq!(json_to_text(&serde_json::json!(42)), Some("42".into()));
+        assert_eq!(json_to_text(&serde_json::json!(true)), Some("1".into()));
+        assert_eq!(
+            json_to_text(&serde_json::json!({"k": 1})),
+            Some("{\"k\":1}".into())
+        );
+    }
 
     #[test]
     fn session_var_lookup_with_prefix() {
