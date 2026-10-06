@@ -1,0 +1,918 @@
+//! MySQL wire SQL 执行链（镜像 `pks-pgwire` core_exec/handlers_impl 同构面）。
+//!
+//! 零新执行路径，四臂路由与 pgwire 完全同源：
+//! - SELECT → `PksSessionContext::sql_dataframe`（DataFusion，super_admin 身份）
+//! - INSERT/UPDATE/DELETE → `translate_statement_to_dsqp_with_schema` →
+//!   `PksDb::execute_async`（事务活跃时注入 `via.transaction_id` 挂 txn_workspace）
+//! - DDL/MERGE → `SqlCompatPlugin::execute`（plugin 内部 DDL 分流）
+//! - BEGIN/COMMIT/ROLLBACK/SAVEPOINT 族 → per-connection `PksSqlRouter::execute`
+//!
+//! 另含 MySQL 会话网关（SET/USE/SHOW/@@变量/函数探测查询）——mysql CLI/Connector-J
+//! 连接握手必发的兼容面（@@version_comment / SHOW VARIABLES / SET NAMES），
+//! 与 pgwire 的 catalog gateway 同构定位：协议面组成，不是查询引擎能力。
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use datafusion::arrow;
+use datafusion::arrow::array::*;
+use datafusion::arrow::datatypes::DataType;
+use datafusion::arrow::record_batch::RecordBatch;
+use pks_auth::{principal_context, Principal};
+use pks_datafusion::{PksSessionContext, PksSqlRouter};
+use pks_engine::PksDb;
+use pks_sql_compat::parser::parse_sql;
+use pks_sql_compat::translator::translate_statement_to_dsqp_with_schema;
+use pks_sql_compat::SqlCompatPlugin;
+use sqlparser::ast::Statement;
+
+use crate::protocol::{
+    ColMeta, CHARSET_BINARY, MYSQL_TYPE_BLOB, MYSQL_TYPE_DATETIME, MYSQL_TYPE_DATE,
+    MYSQL_TYPE_DOUBLE, MYSQL_TYPE_FLOAT, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_LONG, MYSQL_TYPE_NEWDECIMAL,
+    MYSQL_TYPE_NULL, MYSQL_TYPE_SHORT, MYSQL_TYPE_TIME, MYSQL_TYPE_TINY, MYSQL_TYPE_VAR_STRING,
+};
+
+/// 连接序号（进程内单调）：per-connection router 的会话 id 来源（G-15 临时表
+/// 物理名不撞，语义同 pgwire）。
+static CONN_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// 每连接执行三件套（镜像 `PksPgWireHandlers::new`：连接级 ctx + router，
+/// 事务/临时表随连接生命周期，跨连接零共享）。
+pub(crate) struct ConnExec {
+    ctx: Arc<PksSessionContext>,
+    db: Arc<PksDb>,
+    router: Arc<PksSqlRouter>,
+    /// 当前库（USE/COM_INIT_DB 更新；单库语义仅记录）。
+    pub current_db: String,
+    /// 连接 id（CONNECTION_ID() 探测应答用）。
+    pub conn_id: u64,
+}
+
+impl ConnExec {
+    pub fn new(db: Arc<PksDb>) -> Self {
+        let ctx = Arc::new(PksSessionContext::new(&db));
+        let conn_id = CONN_SEQ.fetch_add(1, Ordering::Relaxed);
+        let router = Arc::new(
+            PksSqlRouter::with_context(Arc::clone(&db), Arc::clone(&ctx))
+                .with_session_id(format!("m{conn_id}")),
+        );
+        Self {
+            ctx,
+            db,
+            router,
+            current_db: String::new(),
+            conn_id,
+        }
+    }
+
+    /// 事务是否活跃（OK/EOF 包 status 位的 IN_TRANS 来源）。
+    pub fn txn_active(&self) -> bool {
+        self.router.active_txn().is_some()
+    }
+
+    pub(crate) fn db(&self) -> &Arc<PksDb> {
+        &self.db
+    }
+
+    fn ctx(&self) -> &Arc<PksSessionContext> {
+        &self.ctx
+    }
+
+    fn router(&self) -> &Arc<PksSqlRouter> {
+        &self.router
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 错误与结果形态
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// MySQL 协议面错误（ERR 包三元组）。
+pub(crate) struct MyErr {
+    pub code: u16,
+    pub sqlstate: &'static str,
+    pub msg: String,
+}
+
+impl MyErr {
+    pub fn parse(msg: impl Into<String>) -> Self {
+        Self { code: 1064, sqlstate: "42000", msg: msg.into() }
+    }
+    pub fn not_supported(msg: impl Into<String>) -> Self {
+        Self { code: 1235, sqlstate: "42000", msg: msg.into() }
+    }
+    pub fn internal(msg: impl Into<String>) -> Self {
+        Self { code: 1105, sqlstate: "HY000", msg: msg.into() }
+    }
+    /// 消息里含表不存在指纹时升格 1146/42S02（驱动据此判别）。
+    pub fn from_exec(msg: String) -> Self {
+        let lower = msg.to_ascii_lowercase();
+        if lower.contains("not found") || lower.contains("no such table") || lower.contains("不存在") {
+            Self { code: 1146, sqlstate: "42S02", msg }
+        } else {
+            Self { code: 1105, sqlstate: "HY000", msg }
+        }
+    }
+}
+
+/// 单条语句的执行结果（MySQL 协议形态二分：结果集 / OK）。
+pub(crate) enum ExecOutcome {
+    ResultSet { columns: Vec<ColMeta>, rows: Vec<Vec<Option<String>>> },
+    Ok { affected: u64, insert_id: u64 },
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 主路由：会话网关 → 事务命令 → SQL 分型（Query/DML/DDL）
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub(crate) async fn execute(
+    exec: &mut ConnExec,
+    sql: &str,
+    max_rows: usize,
+) -> Result<ExecOutcome, MyErr> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 });
+    }
+    if let Some(out) = session_gateway(exec, trimmed) {
+        return out;
+    }
+    // ── CREATE/DROP DATABASE（schema）：单库引擎语义。
+    //    CREATE = 接受即 OK；DROP = 清空所有用户表（`__` 前缀系统表保留）——
+    //    mysqlslap 迭代间只发 DROP/CREATE SCHEMA 清场、从不 DROP TABLE
+    //   （MITM 实测），no-op 会撞 create_table refuses to overwrite。
+    let lower_full = trimmed.to_ascii_lowercase();
+    if lower_full.starts_with("create database") || lower_full.starts_with("create schema") {
+        return Ok(ExecOutcome::Ok { affected: 1, insert_id: 0 });
+    }
+    if lower_full.starts_with("drop database") || lower_full.starts_with("drop schema") {
+        return drop_all_user_tables(exec).await;
+    }
+    if is_txn_command(trimmed) {
+        return exec_txn_command(exec, trimmed).await;
+    }
+    route_sql(exec, trimmed, max_rows).await
+}
+
+/// SQL 分型（镜像 pgwire `classify_sql` + `route_and_execute`）。
+async fn route_sql(exec: &mut ConnExec, sql: &str, max_rows: usize) -> Result<ExecOutcome, MyErr> {
+    let parsed = parse_sql(sql).map_err(|e| MyErr::parse(format!("parse error: {e}")))?;
+    let Some(stmt) = parsed.into_iter().next() else {
+        return Err(MyErr::parse("empty statement"));
+    };
+    match stmt {
+        Statement::Query(_) => exec_query(exec, sql, max_rows).await,
+        Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) => {
+            exec_dml(exec, &stmt).await
+        }
+        // DDL/MERGE：与 pgwire 同道（SqlCompatPlugin 内部按 DDL_STATEMENT 分流）
+        Statement::Merge(_)
+        | Statement::CreateTable(_)
+        | Statement::Drop { .. }
+        | Statement::CreateIndex { .. }
+        | Statement::AlterTable { .. } => exec_ddl(exec, sql).await,
+        _ => Err(MyErr::not_supported(format!(
+            "statement not supported via wire gateway: {:.80}",
+            sql
+        ))),
+    }
+}
+
+/// SELECT：DataFusion 路径（pgwire `plan_and_execute` 同款，super_admin 身份）。
+async fn exec_query(exec: &mut ConnExec, sql: &str, max_rows: usize) -> Result<ExecOutcome, MyErr> {
+    let df = principal_context::scope_with_auth(
+        Some(Principal::super_admin("mywire")),
+        None,
+        exec.ctx().sql_dataframe(sql),
+    )
+    .await
+    .map_err(|e| MyErr::internal(format!("plan/execute failed: {e}")))?;
+
+    let schema = arrow::datatypes::SchemaRef::from(df.schema().as_arrow().clone());
+    let batches = df
+        .collect()
+        .await
+        .map_err(|e| MyErr::internal(format!("execution failed: {e}")))?;
+
+    let columns: Vec<ColMeta> = schema
+        .fields()
+        .iter()
+        .map(|f| arrow_type_to_colmeta(f.name(), f.data_type()))
+        .collect();
+    let mut rows = Vec::new();
+    'batches: for batch in &batches {
+        for row_idx in 0..batch.num_rows() {
+            if rows.len() >= max_rows {
+                break 'batches;
+            }
+            rows.push(encode_row(batch, row_idx));
+        }
+    }
+    Ok(ExecOutcome::ResultSet { columns, rows })
+}
+
+/// INSERT/UPDATE/DELETE：DSQP 转译 → executor（pgwire `execute_write` DML 臂同款）。
+async fn exec_dml(exec: &mut ConnExec, stmt: &Statement) -> Result<ExecOutcome, MyErr> {
+    let db = Arc::clone(exec.db());
+    // 无列清单 INSERT 需要 schema 列序对位（与 SqlCompatPlugin 同款）
+    let schema_lookup = |table: &str| -> Option<Vec<String>> {
+        db.entity_graph_handle()
+            .get(table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+    };
+    let mut request = translate_statement_to_dsqp_with_schema(stmt.clone(), &schema_lookup)
+        .map_err(MyErr::internal)?;
+    // 事务活跃 → 写缓冲挂事务工作集（B-8 语义，与 pgwire route.rs 同源）
+    if let Some(txn) = exec.router().active_txn() {
+        request.via.insert("transaction_id".into(), txn);
+    }
+    let resp = principal_context::scope_with_auth(
+        Some(Principal::super_admin("mywire")),
+        None,
+        db.execute_async(request),
+    )
+    .await
+    .map_err(|e| MyErr::internal(format!("execution failed: {e}")))?;
+    if resp.status != "success" {
+        return Err(MyErr::from_exec(
+            resp.error.unwrap_or_else(|| "execution failed".into()),
+        ));
+    }
+    let affected = resp.rows_affected.unwrap_or(0);
+    Ok(ExecOutcome::Ok { affected, insert_id: 0 })
+}
+
+/// DDL/MERGE：SqlCompatPlugin（pgwire `execute_write` DDL 臂同款）。
+async fn exec_ddl(exec: &mut ConnExec, sql: &str) -> Result<ExecOutcome, MyErr> {
+    let plugin = SqlCompatPlugin::new(Arc::clone(exec.db()));
+    let resp = plugin.execute(sql).await;
+    if resp.success {
+        Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 })
+    } else {
+        Err(MyErr::from_exec(
+            resp.message.unwrap_or_else(|| "execution failed".into()),
+        ))
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 事务命令（G-17 v2 同款：per-connection router 真执行）
+// ─────────────────────────────────────────────────────────────────────────────
+
+fn is_txn_command(sql: &str) -> bool {
+    let lower = sql.trim().to_ascii_lowercase();
+    lower.starts_with("begin")
+        || lower.starts_with("start transaction")
+        || lower == "commit"
+        || lower.starts_with("commit ")
+        || lower == "rollback"
+        || lower.starts_with("rollback ")
+        || lower.starts_with("savepoint ")
+        || lower.starts_with("release savepoint")
+        || lower.starts_with("release ")
+}
+
+async fn exec_txn_command(exec: &mut ConnExec, sql: &str) -> Result<ExecOutcome, MyErr> {
+    let lower = sql.trim().to_ascii_lowercase();
+    let txn_active = exec.txn_active();
+    let is_commit_like = lower.starts_with("commit") || lower.starts_with("rollback");
+    // MySQL 语义：无活跃事务的 COMMIT/ROLLBACK 是成功 no-op（带 warning）——
+    // 与 pgwire execute_txn_command 的 no-op 分支同构
+    if is_commit_like && !txn_active {
+        return Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 });
+    }
+    principal_context::scope_with_auth(
+        Some(Principal::super_admin("mywire")),
+        None,
+        exec.router().execute(sql),
+    )
+    .await
+    .map(|_| ExecOutcome::Ok { affected: 0, insert_id: 0 })
+    .map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("no active transaction") || msg.contains("SAVEPOINT") {
+            MyErr { code: 1305, sqlstate: "42000", msg }
+        } else {
+            MyErr::internal(format!("transaction command failed: {msg}"))
+        }
+    })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 会话网关：SET / USE / SHOW / @@变量 / 函数探测（mysql CLI / Connector-J 握手必发面）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// 服务端变量表（Connector-J 连接探针 + mysql CLI 首查的覆盖集）。
+/// 值形态对齐 MySQL 8 默认；transaction_isolation 为协议面展示值（执行语义
+/// 由 executor 事务工作集承担）。
+const SESSION_VARS: &[(&str, &str)] = &[
+    ("auto_increment_increment", "1"),
+    ("autocommit", "1"),
+    ("character_set_client", "utf8mb4"),
+    ("character_set_connection", "utf8mb4"),
+    ("character_set_database", "utf8mb4"),
+    ("character_set_results", "utf8mb4"),
+    ("character_set_server", "utf8mb4"),
+    ("character_set_system", "utf8"),
+    ("collation_connection", "utf8mb4_general_ci"),
+    ("collation_database", "utf8mb4_general_ci"),
+    ("collation_server", "utf8mb4_general_ci"),
+    ("init_connect", ""),
+    ("interactive_timeout", "28800"),
+    ("license", "Commercial"),
+    ("lower_case_table_names", "0"),
+    ("max_allowed_packet", "67108864"),
+    ("net_write_timeout", "60"),
+    ("performance_schema", "0"),
+    ("sql_mode", "STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION"),
+    ("system_time_zone", "UTC"),
+    ("time_zone", "SYSTEM"),
+    ("transaction_isolation", "REPEATABLE-READ"),
+    ("tx_isolation", "REPEATABLE-READ"),
+    ("transaction_read_only", "0"),
+    ("version", "8.0.36-PKS"),
+    ("version_comment", "PKS-DB MySQL wire protocol gateway"),
+    ("version_compile_machine", "x86_64"),
+    ("version_compile_os", "Win64"),
+    ("wait_timeout", "28800"),
+];
+
+fn session_var(name: &str) -> Option<&'static str> {
+    let bare = name
+        .rsplit_once('.')
+        .map(|(_, n)| n) // @@session.x / @@global.x → x
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    SESSION_VARS.iter().find(|(k, _)| *k == bare).map(|(_, v)| *v)
+}
+
+/// 会话网关判定与应答；未命中返回 None（走常规路由）。
+fn session_gateway(
+    exec: &mut ConnExec,
+    sql: &str,
+) -> Option<Result<ExecOutcome, MyErr>> {
+    let lower = sql.to_ascii_lowercase();
+
+    // ── SET 一律接受（v1 会话无状态；autocommit=0 的隐式事务语义不跟踪，
+    //    显式 BEGIN/COMMIT 走 router 真事务——诚实注记）
+    if lower.starts_with("set ") || lower == "set" {
+        return Some(Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 }));
+    }
+    // ── USE <db>：记录库名（单库语义，SELECT DATABASE() 展示用）
+    if lower.starts_with("use ") {
+        let name = sql[3..].trim().trim_matches(|c| c == '`' || c == ';' || c == '\'');
+        exec.current_db = name.to_string();
+        return Some(Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 }));
+    }
+    if lower == "use" {
+        return Some(Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 }));
+    }
+
+    // ── SHOW 族（仅 mysql CLI / Connector-J 握手必发的子集；其余拒绝）
+    if lower.starts_with("show ") {
+        return Some(show_gateway(exec, &lower, sql));
+    }
+
+    // ── SELECT @@var / 探测函数（无 FROM 才拦；带 FROM 的混合查询走引擎）
+    if lower.starts_with("select") && !lower.contains(" from ") {
+        if let Some(out) = probe_select_gateway(exec, sql, &lower) {
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// DROP DATABASE/SCHEMA 的单库语义落地：清空所有用户表（`__` 前缀系统表保留）。
+/// 逐表走 SqlCompatPlugin 的 DROP TABLE 路径（与显式 DDL 同管道）；单表失败
+/// 尽力而为继续清剩余（丢库语义优先清场）。
+async fn drop_all_user_tables(exec: &mut ConnExec) -> Result<ExecOutcome, MyErr> {
+    let names: Vec<String> = exec
+        .db()
+        .entity_graph()
+        .iter()
+        .map(|e| e.key().clone())
+        .filter(|n| !n.starts_with("__"))
+        .collect();
+    let plugin = SqlCompatPlugin::new(Arc::clone(exec.db()));
+    let mut dropped = 0u64;
+    for name in &names {
+        let sql = format!("DROP TABLE `{name}`");
+        let resp = plugin.execute(&sql).await;
+        if resp.success {
+            dropped += 1;
+        }
+    }
+    Ok(ExecOutcome::Ok { affected: dropped, insert_id: 0 })
+}
+
+/// SHOW 族网关：DATABASES/TABLES/VARIABLES/ENGINES/STATUS 等最小兼容面。
+fn show_gateway(exec: &mut ConnExec, lower: &str, sql: &str) -> Result<ExecOutcome, MyErr> {
+    // SHOW DATABASES / SHOW SCHEMAS
+    if lower.starts_with("show databases") || lower.starts_with("show schemas") {
+        let dbname = if exec.current_db.is_empty() { "default" } else { exec.current_db.as_str() };
+        return Ok(text_resultset(
+            &["Database".to_string()],
+            vec![vec![Some(dbname.to_string())]],
+        ));
+    }
+    // SHOW TABLES [FROM db] / SHOW FULL TABLES
+    if lower.starts_with("show full tables") || lower.starts_with("show tables") {
+        let mut names: Vec<String> = exec
+            .db()
+            .entity_graph()
+            .iter()
+            .map(|e| e.key().clone())
+            .collect();
+        names.sort();
+        let dbpart = if exec.current_db.is_empty() { "default" } else { exec.current_db.as_str() };
+        let columns = vec![ColMeta::text(format!("Tables_in_{dbpart}"))];
+        let rows = names.into_iter().map(|n| vec![Some(n)]).collect();
+        return Ok(ExecOutcome::ResultSet { columns, rows });
+    }
+    // SHOW VARIABLES [LIKE 'pat' | WHERE ...] / SHOW GLOBAL|SESSION VARIABLES
+    if lower.contains("variables") {
+        let pattern = like_pattern_after(lower, "variables");
+        let columns = vec![ColMeta::text("Variable_name"), ColMeta::text("Value")];
+        let rows: Vec<Vec<Option<String>>> = SESSION_VARS
+            .iter()
+            .filter(|(k, _)| pattern.as_deref().map_or(true, |p| like_match(p, k)))
+            .map(|(k, v)| vec![Some(k.to_string()), Some(v.to_string())])
+            .collect();
+        return Ok(ExecOutcome::ResultSet { columns, rows });
+    }
+    // SHOW STATUS → 空集（协议形态合法）
+    if lower.contains("status") {
+        return Ok(text_resultset(
+            &["Variable_name".to_string(), "Value".to_string()],
+            Vec::new(),
+        ));
+    }
+    // SHOW ENGINES → 单行 PKS
+    if lower.starts_with("show engines") {
+        return Ok(text_resultset(
+            &[
+                "Engine".into(), "Support".into(), "Comment".into(),
+                "Transactions".into(), "XA".into(), "Savepoints".into(),
+            ],
+            vec![vec![
+                Some("PKS".into()), Some("DEFAULT".into()),
+                Some("PAX columnar engine".into()), Some("YES".into()),
+                Some("NO".into()), Some("NO".into()),
+            ]],
+        ));
+    }
+    // SHOW WARNINGS / SHOW ERRORS → 空集
+    if lower.starts_with("show warnings") || lower.starts_with("show errors") {
+        return Ok(text_resultset(
+            &["Level".into(), "Code".into(), "Message".into()],
+            Vec::new(),
+        ));
+    }
+    // SHOW CHARSET / SHOW CHARACTER SET
+    if lower.starts_with("show charset") || lower.contains("character set") {
+        return Ok(text_resultset(
+            &["Charset".into(), "Description".into(), "Default collation".into(), "Maxlen".into()],
+            vec![vec![
+                Some("utf8mb4".into()), Some("UTF-8 Unicode".into()),
+                Some("utf8mb4_general_ci".into()), Some("4".into()),
+            ]],
+        ));
+    }
+    // SHOW PROCESSLIST → 空集
+    if lower.starts_with("show processlist") || lower.starts_with("show full processlist") {
+        return Ok(text_resultset(
+            &["Id".into(), "User".into(), "Host".into(), "db".into(),
+              "Command".into(), "Time".into(), "State".into(), "Info".into()],
+            Vec::new(),
+        ));
+    }
+    Err(MyErr::not_supported(format!("SHOW statement not supported via wire gateway: {:.60}", sql)))
+}
+
+/// SELECT 无 FROM 且含 @@变量 / 探测函数 → 单行结果集；否则 None。
+fn probe_select_gateway(
+    exec: &mut ConnExec,
+    sql: &str,
+    lower: &str,
+) -> Option<Result<ExecOutcome, MyErr>> {
+    let select_list = select_list_of(sql, lower)?;
+    let items = split_top_level_commas(select_list);
+    if items.is_empty() {
+        return None;
+    }
+    let mut columns = Vec::with_capacity(items.len());
+    let mut cells: Vec<Option<String>> = Vec::with_capacity(items.len());
+    for item in &items {
+        let item_l = item.to_ascii_lowercase();
+        if let Some(tok) = extract_var_token(item) {
+            let colname = alias_of(item).unwrap_or_else(|| tok.clone());
+            columns.push(ColMeta::text(colname));
+            cells.push(session_var(&tok).map(str::to_string));
+            continue;
+        }
+        // 探测函数：DATABASE() / USER() / CURRENT_USER() / CONNECTION_ID() / VERSION()
+        let bare = item_l.trim();
+        let known = [
+            "database()",
+            "user()",
+            "current_user()",
+            "connection_id()",
+            "version()",
+            "current_user",
+            "current_role",
+        ];
+        if known.iter().any(|k| bare.starts_with(k)) {
+            let colname = alias_of(item).unwrap_or_else(|| item.trim().to_string());
+            let value = match bare {
+                b if b.starts_with("database()") || b == "current_role" => {
+                    if exec.current_db.is_empty() { None } else { Some(exec.current_db.clone()) }
+                }
+                b if b.starts_with("user()") || b.starts_with("current_user") => {
+                    Some("root@localhost".to_string())
+                }
+                b if b.starts_with("connection_id()") => Some(exec.conn_id.to_string()),
+                b if b.starts_with("version()") => {
+                    Some(session_var("version").unwrap_or("").to_string())
+                }
+                _ => None,
+            };
+            columns.push(ColMeta::text(colname));
+            cells.push(value);
+            continue;
+        }
+        // 含未知表达式 → 非纯探测查询，交引擎
+        return None;
+    }
+    Some(Ok(ExecOutcome::ResultSet { columns, rows: vec![cells] }))
+}
+
+/// 提取 `SELECT` 与 `FROM`（或 `LIMIT`/结尾）之间的列表；无 FROM 时为整段尾部。
+fn select_list_of<'a>(sql: &'a str, lower: &str) -> Option<&'a str> {
+    let start = lower.find("select")? + "select".len();
+    let head_end = lower[start..]
+        .find(" from ")
+        .map(|i| start + i)
+        .unwrap_or(sql.len());
+    // 探测查询尾部常带 LIMIT n（mysql CLI `select @@version_comment limit 1`）——剥离
+    let end = lower[start..head_end]
+        .find(" limit ")
+        .map(|i| start + i)
+        .unwrap_or(head_end);
+    let list = sql[start..end].trim();
+    if list.is_empty() {
+        return None;
+    }
+    Some(list.trim_end_matches(';').trim())
+}
+
+/// 顶层逗号分割（括号深度感知；探测查询列表够用）。
+fn split_top_level_commas(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut cur = String::new();
+    let mut in_str: Option<char> = None;
+    for c in s.chars() {
+        match (in_str, c) {
+            (None, '(') => { depth += 1; cur.push(c); }
+            (None, ')') => { depth = depth.saturating_sub(1); cur.push(c); }
+            (None, '\'' | '"' | '`') => { in_str = Some(c); cur.push(c); }
+            (Some(q), c) if c == q => { in_str = None; cur.push(c); }
+            (Some(_), _) => cur.push(c),
+            (None, ',') if depth == 0 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+/// 提取 `@@name` / `@@session.name` token。
+fn extract_var_token(item: &str) -> Option<String> {
+    let idx = item.find("@@")?;
+    let rest = &item[idx + 2..];
+    let tok: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.')
+        .collect();
+    if tok.is_empty() {
+        return None;
+    }
+    Some(tok)
+}
+
+/// `AS alias` 别名（item 内最后一段）。
+fn alias_of(item: &str) -> Option<String> {
+    let lower = item.to_ascii_lowercase();
+    let pos = lower.rfind(" as ")?;
+    let alias = item[pos + 4..].trim().trim_matches(|c| c == '`' || c == '\'');
+    if alias.is_empty() { None } else { Some(alias.to_string()) }
+}
+
+/// LIKE 模式提取（`show variables like 'x%'`）。
+fn like_pattern_after(lower: &str, kw: &str) -> Option<String> {
+    let idx = lower.find(kw)? + kw.len();
+    let rest = &lower[idx..];
+    let lpos = rest.find("like")? + 4;
+    let tail = rest[lpos..].trim();
+    let quote = tail.chars().next()?;
+    if quote != '\'' && quote != '"' {
+        return None;
+    }
+    let end = tail[1..].find(quote)? + 1;
+    Some(tail[1..end].to_string())
+}
+
+/// SQL LIKE 匹配（% 通配任意串、_ 通配单字符，大小写不敏感；无 regex 依赖）。
+fn like_match(pattern: &str, name: &str) -> bool {
+    like_match_naive(pattern, name)
+}
+
+/// 无 regex 的 LIKE 匹配实现。
+fn like_match_naive(pattern: &str, name: &str) -> bool {
+    fn go(p: &[char], n: &[char]) -> bool {
+        match (p.first(), n.first()) {
+            (None, None) => true,
+            (Some('%'), _) => go(&p[1..], n) || (!n.is_empty() && go(p, &n[1..])),
+            (Some('_'), Some(_)) => go(&p[1..], &n[1..]),
+            (Some(a), Some(b)) => {
+                a.eq_ignore_ascii_case(b) && go(&p[1..], &n[1..])
+            }
+            _ => false,
+        }
+    }
+    let p: Vec<char> = pattern.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    go(&p, &n)
+}
+
+fn text_resultset(names: &[String], rows: Vec<Vec<Option<String>>>) -> ExecOutcome {
+    ExecOutcome::ResultSet {
+        columns: names.iter().map(|n| ColMeta::text(n.clone())).collect(),
+        rows,
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Arrow → MySQL 文本编码（pgwire encode.rs 同源逻辑的 MySQL 形态）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Arrow DataType → MySQL 列类型码 + 列元数据。
+fn arrow_type_to_colmeta(name: &str, dt: &DataType) -> ColMeta {
+    use DataType::*;
+    let (col_type, charset, col_len, decimals) = match dt {
+        Boolean => (MYSQL_TYPE_TINY, CHARSET_BINARY, 1, 0),
+        Int8 | Int16 | UInt8 => (MYSQL_TYPE_SHORT, CHARSET_BINARY, 6, 0),
+        Int32 | UInt16 => (MYSQL_TYPE_LONG, CHARSET_BINARY, 11, 0),
+        Int64 | UInt32 | UInt64 => (MYSQL_TYPE_LONGLONG, CHARSET_BINARY, 21, 0),
+        Float16 | Float32 => (MYSQL_TYPE_FLOAT, CHARSET_BINARY, 12, 31),
+        Float64 => (MYSQL_TYPE_DOUBLE, CHARSET_BINARY, 22, 31),
+        Decimal128(_, _) | Decimal256(_, _) => (MYSQL_TYPE_NEWDECIMAL, CHARSET_BINARY, 65, 31),
+        Date32 | Date64 => (MYSQL_TYPE_DATE, CHARSET_BINARY, 10, 0),
+        Time32(_) | Time64(_) => (MYSQL_TYPE_TIME, CHARSET_BINARY, 10, 0),
+        Timestamp(_, _) => (MYSQL_TYPE_DATETIME, CHARSET_BINARY, 19, 0),
+        Utf8 | LargeUtf8 => (MYSQL_TYPE_VAR_STRING, 33, 1024, 0),
+        Binary | LargeBinary | FixedSizeBinary(_) => (MYSQL_TYPE_BLOB, CHARSET_BINARY, 65535, 0),
+        Null => (MYSQL_TYPE_NULL, CHARSET_BINARY, 0, 0),
+        _ => (MYSQL_TYPE_VAR_STRING, 33, 1024, 0),
+    };
+    ColMeta {
+        name: name.to_string(),
+        col_type,
+        charset,
+        col_len,
+        flags: 0,
+        decimals,
+    }
+}
+
+/// 单列非空值 → 文本（与 pgwire value_to_text 同款匹配 + arrow 显示格式兜底）。
+fn value_to_text(array: &dyn Array, dt: &DataType, row: usize) -> String {
+    use arrow::datatypes::{
+        Float32Type, Float64Type, Int16Type, Int32Type,
+        Int64Type, Int8Type, UInt16Type, UInt32Type, UInt64Type, UInt8Type,
+    };
+    macro_rules! prim {
+        ($ty:ty) => {
+            array
+                .as_any()
+                .downcast_ref::<PrimitiveArray<$ty>>()
+                .map(|a| a.value(row).to_string())
+        };
+    }
+    match dt {
+        DataType::Boolean => array
+            .as_any()
+            .downcast_ref::<BooleanArray>()
+            .map(|a| if a.value(row) { "1" } else { "0" }.to_string()),
+        DataType::Int8 => prim!(Int8Type),
+        DataType::Int16 => prim!(Int16Type),
+        DataType::Int32 => prim!(Int32Type),
+        DataType::Int64 => prim!(Int64Type),
+        DataType::UInt8 => prim!(UInt8Type),
+        DataType::UInt16 => prim!(UInt16Type),
+        DataType::UInt32 => prim!(UInt32Type),
+        DataType::UInt64 => prim!(UInt64Type),
+        DataType::Float32 => prim!(Float32Type),
+        DataType::Float64 => prim!(Float64Type),
+        DataType::Decimal128(_, scale) => array
+            .as_any()
+            .downcast_ref::<Decimal128Array>()
+            .map(|a| format_decimal(a.value(row), *scale as i32)),
+        DataType::Decimal256(_, _) => array
+            .as_any()
+            .downcast_ref::<Decimal256Array>()
+            .map(|a| a.value(row).to_string()),
+        DataType::Utf8 => array
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .map(|a| a.value(row).to_string()),
+        DataType::LargeUtf8 => array
+            .as_any()
+            .downcast_ref::<LargeStringArray>()
+            .map(|a| a.value(row).to_string()),
+        // 时间/二进制/嵌套容器 → arrow 显示格式兜底（与 DataFusion 打印一致）
+        _ => arrow::util::display::ArrayFormatter::try_new(
+            array,
+            &arrow::util::display::FormatOptions::default(),
+        )
+        .ok()
+        .map(|f| f.value(row).to_string()),
+    }
+    .unwrap_or_default()
+}
+
+/// i128 + scale → 定点文本（NEWDECIMAL 文本形态）。
+fn format_decimal(v: i128, scale: i32) -> String {
+    if scale <= 0 {
+        return format!("{v}{}", "0".repeat((-scale) as usize));
+    }
+    let neg = v < 0;
+    let abs = v.unsigned_abs().to_string();
+    let scale = scale as usize;
+    let (int_part, frac_part) = if abs.len() > scale {
+        abs.split_at(abs.len() - scale)
+    } else {
+        ("0", &abs[..])
+    };
+    let frac = format!("{:0>width$}", frac_part, width = scale);
+    let sign = if neg { "-" } else { "" };
+    format!("{sign}{int_part}.{frac}")
+}
+
+/// 单行编码（pgwire encode_row 同款：NULL → None，非空 → 文本）。
+fn encode_row(batch: &RecordBatch, row_idx: usize) -> Vec<Option<String>> {
+    batch
+        .schema()
+        .fields()
+        .iter()
+        .enumerate()
+        .map(|(col, field)| {
+            let column = batch.column(col);
+            if column.is_null(row_idx) {
+                None
+            } else {
+                Some(value_to_text(column, field.data_type(), row_idx))
+            }
+        })
+        .collect()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 多语句分割（CLIENT_MULTI_STATEMENTS；引号/注释感知）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// 顶层 `;` 分割（'..' ".." `..` 字面量、`--`/`#`/`/* */` 注释感知）。
+pub(crate) fn split_statements(sql: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = sql.chars().peekable();
+    let mut in_str: Option<char> = None;
+    while let Some(c) = chars.next() {
+        match (in_str, c) {
+            (None, '\'') => { in_str = Some('\''); cur.push(c); }
+            (None, '"') => { in_str = Some('"'); cur.push(c); }
+            (None, '`') => { in_str = Some('`'); cur.push(c); }
+            (Some(q), c) => {
+                cur.push(c);
+                // 反斜杠转义（MySQL 字符串语义）与引号闭合
+                if c == '\\' && in_str != Some('`') {
+                    if let Some(next) = chars.next() { cur.push(next); }
+                } else if c == q {
+                    in_str = None;
+                }
+            }
+            (None, '-') if chars.peek() == Some(&'-') => {
+                // `--` 注释到行尾（MySQL 要求后随空白，宽松处理）
+                chars.next();
+                cur.push_str("--");
+                while let Some(n) = chars.next() {
+                    cur.push(n);
+                    if n == '\n' { break; }
+                }
+            }
+            (None, '#') => {
+                cur.push('#');
+                while let Some(n) = chars.next() {
+                    cur.push(n);
+                    if n == '\n' { break; }
+                }
+            }
+            (None, '/') if chars.peek() == Some(&'*') => {
+                chars.next();
+                cur.push_str("/*");
+                let mut closed = false;
+                while let Some(n) = chars.next() {
+                    cur.push(n);
+                    if n == '*' && chars.peek() == Some(&'/') {
+                        cur.push(chars.next().unwrap_or('/'));
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed { in_str = Some('\u{0}'); } // 未闭合块注释：吞余下内容
+            }
+            (None, ';') => {
+                if !cur.trim().is_empty() {
+                    out.push(cur.trim().to_string());
+                }
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    // 未闭合引号/块注释的字面前缀也作为一条语句保留（parse 层会报错，客户端可见）
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_var_lookup_with_prefix() {
+        assert_eq!(session_var("version_comment").unwrap(), "PKS-DB MySQL wire protocol gateway");
+        assert_eq!(session_var("session.character_set_client").unwrap(), "utf8mb4");
+        assert_eq!(session_var("global.max_allowed_packet").unwrap(), "67108864");
+        assert!(session_var("no_such_var").is_none());
+    }
+
+    #[test]
+    fn like_matching() {
+        assert!(like_match_naive("sql_mode", "sql_mode"));
+        assert!(like_match_naive("%mode", "sql_mode"));
+        assert!(like_match_naive("character_set%", "character_set_client"));
+        assert!(like_match_naive("char_set%", "character_set_client") == false);
+        assert!(like_match_naive("lower_case_table_names", "LOWER_CASE_TABLE_NAMES"));
+    }
+
+    #[test]
+    fn split_statements_respects_quotes_and_comments() {
+        let sql = "SELECT ';' ; SELECT \"a;b\"; -- c;oment\nSELECT 3; # x;y\nSELECT 4 /* ; */ ;";
+        let parts = split_statements(sql);
+        assert_eq!(
+            parts,
+            vec![
+                "SELECT ';'".to_string(),
+                "SELECT \"a;b\"".to_string(),
+                "-- c;oment\nSELECT 3".to_string(),
+                "# x;y\nSELECT 4 /* ; */".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn split_single_statement_no_semicolon() {
+        assert_eq!(split_statements("SELECT 1"), vec!["SELECT 1".to_string()]);
+        assert!(split_statements("   ").is_empty());
+    }
+
+    #[test]
+    fn extract_var_and_alias() {
+        assert_eq!(extract_var_token("@@session.autocommit").as_deref(), Some("session.autocommit"));
+        assert_eq!(alias_of("@@version_comment AS vc").as_deref(), Some("vc"));
+        // 无 AS → None（列名回退由调用方 probe_select_gateway 用 token 兜底）
+        assert_eq!(alias_of("@@version_comment").as_deref(), None);
+    }
+
+    #[test]
+    fn top_level_comma_split_with_parens() {
+        let items = split_top_level_commas("CONCAT(a, b), @@version, f(x, y) AS z");
+        assert_eq!(items.len(), 3);
+    }
+
+    #[test]
+    fn decimal_formatting() {
+        assert_eq!(format_decimal(12345, 2), "123.45");
+        assert_eq!(format_decimal(-5, 2), "-0.05");
+        assert_eq!(format_decimal(100, 0), "100");
+        assert_eq!(format_decimal(7, 3), "0.007");
+    }
+}

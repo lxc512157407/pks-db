@@ -2,12 +2,22 @@
 name = "pks-mywire"
 version = "0.1.0"
 edition = "2021"
-description = "PKS-DB MySQL wire-protocol 接入层（三生态矩阵 mywire 入口，一期文本协议）"
+description = "PKS-DB MySQL wire-protocol 接入层（三生态矩阵 mywire 入口，文本协议 + 真实 SQL 执行）"
 
-# 一期（2026-10-06 脚手架）：仅依赖 pks-engine（存储），不碰 pks-datafusion
-# （同事 RBAC/会话地基 WIP 在途）。SQL 执行待 PksSqlRouter 接线后补。
+# 二期（2026-10-07）：接真实 SQL 执行，镜像 pks-pgwire 执行链——
+# SELECT→PksSessionContext(DataFusion) / DML→DSQP 转译 / DDL→SqlCompatPlugin /
+# 事务→per-connection PksSqlRouter，零新执行路径。
 [dependencies]
 pks-engine = { path = "../pks-engine" }
+# datafusion 直依赖用于 arrow 类型与文本编码（同 pgwire 布局）
+datafusion = { version = "55" }
+pks-datafusion = { path = "../pks-datafusion", features = ["sql-compat"] }
+pks-sql-compat = { path = "../pks-sql-compat", features = ["sql-compat"] }
+pks-auth = { path = "../pks-auth" }
+pks-executor = { path = "../pks-executor" }
+sqlparser = { version = "0.62" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
 tokio = { version = "1", features = ["net", "rt-multi-thread", "io-util", "macros"] }
 bytes = "1"
 sha1 = "0.10"
+tracing = "0.1"

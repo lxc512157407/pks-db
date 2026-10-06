@@ -1,137 +1,449 @@
-//! 一期服务骨架：TCP 监听 → 初始握手 → native_password 认证 → COM_QUERY 循环。
+//! MySQL wire 服务（二期）：真实认证 + SQL 执行接线。
 //!
-//! 范围：报文封帧 + 协议状态机骨架已通；SQL 执行是 `execute_placeholder`
-//! （回显 + OK 包骨架）。真实执行待接 `PksSqlRouter`（pks-datafusion，同事
-//! 会话地基 WIP 落地后接线，见 handoff ③/④）。
+//! 执行链镜像 `pks-pgwire`（零新执行路径）——SELECT→DataFusion / DML→DSQP /
+//! DDL→SqlCompatPlugin / 事务→per-connection router，见 [`crate::exec`]。
+//!
+//! 协议面：初始握手 v10 → `mysql_native_password` 认证（异插件客户端走
+//! AuthSwitchRequest 降级）→ 文本协议命令循环（COM_QUERY/COM_PING/COM_QUIT/
+//! COM_INIT_DB/COM_FIELD_LIST/COM_STATISTICS）。
+//!
+//! 修复（2026-10-07）：一期脚手架的 `discard_rest` 在握手后阻塞读到连接关闭——
+//! 真实客户端（发完 HandshakeResponse 等 OK 包）与服务端（等更多字节）互相死等，
+//! 从未被真客户端连通过。本期按协议完整解析握手响应并逐命令应答。
 
-use bytes::BytesMut;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use bytes::{BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::auth::gen_salt;
-use crate::protocol::{encode_packet, parse_com, Com};
+use crate::auth::{gen_salt, verify_native_password};
+use pks_engine::PksDb;
+use crate::exec::{execute as exec_execute, split_statements, ConnExec, ExecOutcome};
+use crate::protocol::{
+    auth_switch_request, column_definition, decode_packet, eof_packet, encode_packet, err_packet,
+    ok_packet, parse_com, parse_handshake_response, put_lenenc_int, resultset_row,
+    resultset_terminator, ColMeta, Com, AUTH_PLUGIN_NAME, CHARSET_UTF8, CLIENT_DEPRECATE_EOF,
+    CLIENT_SSL, MAX_PAYLOAD, MYSQL_TYPE_VAR_STRING, SERVER_CAPABILITIES, SERVER_MORE_RESULTS_EXISTS,
+    SERVER_STATUS_AUTOCOMMIT, SERVER_STATUS_IN_TRANS,
+};
 
-/// 监听并逐连接服务（一期单线程 accept + spawn 每连接任务）。
-pub async fn serve(addr: &str) -> std::io::Result<()> {
-    let listener = TcpListener::bind(addr).await?;
-    loop {
-        let (sock, _peer) = listener.accept().await?;
-        tokio::spawn(async move { handle_conn(sock).await });
+/// 线程 id 分配（握手包 thread id 字段 + COM_STATISTICS 的 Questions 计数）。
+static THREAD_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// MySQL wire 端点配置（对齐 PgWireConfig 语义：同一凭证面、fail-closed）。
+#[derive(Debug, Clone)]
+pub struct MyWireConfig {
+    /// 监听地址。默认 `127.0.0.1:7306`（MySQL 3306 + 4000 偏移，7xxx 家族：
+    /// pgwire 7432 / resp 7639，避免与真 MySQL 冲突）。
+    pub addr: String,
+    /// 认证密码（native_password 口令面）。`None` 时从 `PKS_SERVER_API_KEY`
+    /// 读取（与 HTTP/pgwire 入口同源）；两者都缺 → 拒绝所有登录（fail-closed，
+    /// wire 面向网络无免密模式——与 pgwire 同一安全模型）。
+    pub api_key: Option<Arc<str>>,
+    /// 单查询返回行数上限（内存保护；超出静默截断）。
+    pub max_rows: usize,
+}
+
+impl Default for MyWireConfig {
+    fn default() -> Self {
+        Self {
+            addr: "127.0.0.1:7306".to_string(),
+            api_key: None,
+            max_rows: 10_000,
+        }
     }
 }
 
-async fn handle_conn(mut sock: TcpStream) {
-    let salt = gen_salt();
-    // 初始握手（seq=0）
-    let handshake = build_initial_handshake(&salt);
-    let mut out = BytesMut::new();
-    encode_packet(0, &handshake, &mut out);
-    if sock.write_all(&out).await.is_err() {
-        return;
+impl MyWireConfig {
+    fn effective_api_key(&self) -> Option<Arc<str>> {
+        self.api_key
+            .clone()
+            .or_else(|| std::env::var("PKS_SERVER_API_KEY").ok().map(Arc::from))
     }
-    // 读 HandshakeResponse（≥4 字节头；一期不解析用户名/密码，直接 OK）
-    let mut hdr = [0u8; 4];
-    if sock.read_exact(&mut hdr).await.is_err() {
-        return;
-    }
-    let _len = (hdr[0] as usize) | ((hdr[1] as usize) << 8) | ((hdr[2] as usize) << 16);
-    let _resp_seq = hdr[3];
-    // 消费掉响应体（一期不校验，占位接受）
-    let _ = discard_rest(&mut sock).await;
+}
 
-    // 认证成功 OK 包（seq=2）
-    let mut ok = BytesMut::new();
-    encode_packet(2, &[0x00], &mut ok);
-    if sock.write_all(&ok).await.is_err() {
-        return;
-    }
+/// 启动 MySQL wire 服务（阻塞直至 listener 错误——通常随进程生命周期）。
+pub async fn serve(db: Arc<PksDb>, cfg: MyWireConfig) -> std::io::Result<()> {
+    let listener = TcpListener::bind(&cfg.addr).await?;
+    serve_listener(db, &cfg, listener).await
+}
 
-    // 命令循环
-    let mut seq: u8 = 3;
+/// 已绑定 listener 版本（集成测试用 `127.0.0.1:0` 拿临时端口）。
+pub async fn serve_listener(
+    db: Arc<PksDb>,
+    cfg: &MyWireConfig,
+    listener: TcpListener,
+) -> std::io::Result<()> {
+    let api_key = cfg.effective_api_key();
+    if api_key.is_none() {
+        tracing::warn!(
+            "MySQL wire starting WITHOUT API key: all logins will be rejected \
+             (set PKS_SERVER_API_KEY or MyWireConfig::api_key)"
+        );
+    }
+    tracing::info!(
+        addr = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(),
+        "MySQL wire server listening"
+    );
+    let max_rows = cfg.max_rows;
     loop {
-        let mut h = [0u8; 4];
-        if sock.read_exact(&mut h).await.is_err() {
-            break;
+        let (sock, peer) = match listener.accept().await {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(error = %e, "MySQL wire accept failed");
+                continue;
+            }
+        };
+        let api_key = api_key.clone();
+        let db = Arc::clone(&db);
+        tokio::spawn(async move {
+            if let Err(e) = handle_conn(sock, db, api_key, max_rows).await {
+                tracing::debug!(peer = %peer, error = %e, "MySQL wire connection closed with error");
+            }
+        });
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 连接处理：握手 → 认证 → 命令循环
+// ─────────────────────────────────────────────────────────────────────────────
+
+async fn handle_conn(
+    mut sock: TcpStream,
+    db: Arc<PksDb>,
+    api_key: Option<Arc<str>>,
+    max_rows: usize,
+) -> std::io::Result<()> {
+    let salt = gen_salt();
+    let thread_id = THREAD_SEQ.fetch_add(1, Ordering::Relaxed);
+
+    // ── 初始握手 v10（seq=0）
+    let mut out = BytesMut::new();
+    encode_packet(0, &build_initial_handshake(thread_id, &salt), &mut out);
+    sock.write_all(&out).await?;
+
+    // ── 读 HandshakeResponse（真实客户端：发完即等 OK——一期脚手架在此
+    //    discard_rest 死锁，本期完整解析）
+    let mut rbuf = BytesMut::with_capacity(256);
+    let Some((_, payload)) = read_packet(&mut sock, &mut rbuf).await? else {
+        return Ok(());
+    };
+    let mut seq: u8 = 1;
+
+    // SSLRequest：32 字节能力前缀 + CLIENT_SSL（本端不宣告 TLS——部署层终结）。
+    // caps 是 int<4>（[0..4]），与 parse_handshake_response 同一布局。
+    if payload.len() == 32 {
+        let caps = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
+        if caps & CLIENT_SSL != 0 {
+            write_one(
+                &mut sock,
+                seq,
+                &err_packet(
+                    1043,
+                    "08S01",
+                    "TLS not supported by this endpoint (terminate TLS at deployment layer)",
+                ),
+            )
+            .await?;
+            return Ok(());
         }
-        let plen = (h[0] as usize) | ((h[1] as usize) << 8) | ((h[2] as usize) << 16);
-        let cseq = h[3];
-        let mut body = vec![0u8; plen];
-        if sock.read_exact(&mut body).await.is_err() {
-            break;
+    }
+
+    let resp = match parse_handshake_response(&payload) {
+        Ok(r) => r,
+        Err(e) => {
+            write_one(&mut sock, seq.wrapping_add(1), &err_packet(1043, "08S01", &e)).await?;
+            return Ok(());
         }
+    };
+
+    // ── 认证：插件协商（异插件 → AuthSwitchRequest 降到 native）+ 口令校验。
+    //    fail-closed：未配置 API Key 拒绝所有登录（与 pgwire 同一安全模型）。
+    let auth_reply = if resp.plugin.as_deref() == Some(AUTH_PLUGIN_NAME) {
+        resp.auth_reply.clone()
+    } else {
+        write_one(&mut sock, seq.wrapping_add(1), &auth_switch_request(&salt)).await?;
+        seq = seq.wrapping_add(2);
+        let Some((_, reply)) = read_packet(&mut sock, &mut rbuf).await? else {
+            return Ok(());
+        };
+        reply
+    };
+    let authed = api_key
+        .as_ref()
+        .map(|key| verify_native_password(&salt, key.as_bytes(), &auth_reply))
+        .unwrap_or(false);
+    if !authed {
+        let hint = if api_key.is_none() {
+            "no API key configured on server (set PKS_SERVER_API_KEY)".to_string()
+        } else {
+            "using password: YES".to_string()
+        };
+        write_one(
+            &mut sock,
+            seq.wrapping_add(1),
+            &err_packet(
+                1045,
+                "28000",
+                &format!("Access denied for user '{}' ({hint})", resp.username),
+            ),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    // ── 认证成功 OK
+    let mut out = BytesMut::new();
+    encode_packet(
+        seq.wrapping_add(1),
+        &ok_packet(0, 0, SERVER_STATUS_AUTOCOMMIT),
+        &mut out,
+    );
+    sock.write_all(&out).await?;
+    let client_deprecate_eof = resp.capabilities & CLIENT_DEPRECATE_EOF != 0;
+
+    // ── 命令循环（每连接独立执行上下文：事务/临时表随连接生命周期）
+    let mut exec = ConnExec::new(db);
+    if let Some(d) = resp.database {
+        exec.current_db = d;
+    }
+
+    loop {
+        let Some((cmd_seq, body)) = read_packet(&mut sock, &mut rbuf).await? else {
+            return Ok(());
+        };
         match parse_com(&body) {
-            Com::Query(q) => {
-                let resp = execute_placeholder(&q);
-                let mut o = BytesMut::new();
-                encode_packet(cseq.wrapping_add(1), &resp, &mut o);
-                if sock.write_all(&o).await.is_err() {
-                    break;
+            Com::Query(sql) => {
+                if !handle_query(
+                    &mut sock,
+                    &mut exec,
+                    max_rows,
+                    cmd_seq,
+                    &sql,
+                    client_deprecate_eof,
+                )
+                .await?
+                {
+                    return Ok(());
                 }
             }
             Com::Ping => {
-                let mut o = BytesMut::new();
-                encode_packet(cseq.wrapping_add(1), &[0x00], &mut o);
-                let _ = sock.write_all(&o).await;
+                write_one(
+                    &mut sock,
+                    cmd_seq.wrapping_add(1),
+                    &ok_packet(0, 0, status_flags(&exec)),
+                )
+                .await?;
             }
-            Com::Quit => break,
-            Com::Unknown(_) => {
-                let err = build_error("command not supported (scaffold)");
-                let mut o = BytesMut::new();
-                encode_packet(cseq.wrapping_add(1), &err, &mut o);
-                let _ = sock.write_all(&o).await;
-                break;
+            Com::Quit => return Ok(()),
+            Com::InitDb(name) => {
+                exec.current_db = name;
+                write_one(
+                    &mut sock,
+                    cmd_seq.wrapping_add(1),
+                    &ok_packet(0, 0, status_flags(&exec)),
+                )
+                .await?;
+            }
+            Com::Statistics => {
+                let stats = format!(
+                    "Uptime: 0  Threads: 1  Questions: {}  Slow queries: 0  Opens: 0  \
+                     Flush tables: 1  Open tables: 0  Queries per second avg: 0.000",
+                    THREAD_SEQ.load(Ordering::Relaxed)
+                );
+                write_one(&mut sock, cmd_seq.wrapping_add(1), stats.as_bytes()).await?;
+            }
+            // COM_FIELD_LIST：mysql CLI 自动补全用——entity_graph 直出列名
+            Com::FieldList => {
+                let table = String::from_utf8_lossy(&body[1..])
+                    .split('\0')
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let columns: Vec<ColMeta> = exec
+                    .db()
+                    .entity_graph_handle()
+                    .get(&table)
+                    .map(|e| {
+                        e.fields
+                            .iter()
+                            .map(|f| ColMeta {
+                                name: f.name.clone(),
+                                col_type: MYSQL_TYPE_VAR_STRING,
+                                charset: CHARSET_UTF8,
+                                col_len: 1024,
+                                flags: 0,
+                                decimals: 0,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if columns.is_empty() {
+                    write_one(
+                        &mut sock,
+                        cmd_seq.wrapping_add(1),
+                        &err_packet(1146, "42S02", &format!("Table '{table}' doesn't exist")),
+                    )
+                    .await?;
+                } else {
+                    let mut pb = PacketBuf::new(cmd_seq);
+                    for c in &columns {
+                        pb.push(&column_definition(c));
+                    }
+                    pb.push(&eof_packet(status_flags(&exec)));
+                    sock.write_all(&pb.buf).await?;
+                }
+            }
+            Com::Unknown(c) => {
+                write_one(
+                    &mut sock,
+                    cmd_seq.wrapping_add(1),
+                    &err_packet(1047, "08S01", &format!("Unknown command {c}")),
+                )
+                .await?;
             }
         }
-        seq = seq.wrapping_add(1);
     }
 }
 
-/// 一期占位：OK 包骨架 + 查询回显。真实执行待接 PksSqlRouter。
-fn execute_placeholder(q: &str) -> Vec<u8> {
-    let msg = format!(
-        "PKS-MyWire scaffold: received query `{}` (execution wiring pending)",
-        q
-    );
-    let mut r = vec![0x00u8]; // OK 包类型
-    r.extend_from_slice(msg.as_bytes());
-    r
+/// COM_QUERY：多语句分割逐条执行；遇错即停但连接保留（MySQL 语义）。
+/// 返回 false = 连接应关闭（当前恒 true，保留扩展点）。
+async fn handle_query(
+    sock: &mut TcpStream,
+    exec: &mut ConnExec,
+    max_rows: usize,
+    cmd_seq: u8,
+    sql: &str,
+    client_deprecate_eof: bool,
+) -> std::io::Result<bool> {
+    let stmts = split_statements(sql);
+    let mut pb = PacketBuf::new(cmd_seq);
+    if stmts.is_empty() {
+        pb.push(&ok_packet(0, 0, status_flags(exec)));
+        sock.write_all(&pb.buf).await?;
+        return Ok(true);
+    }
+    for (i, stmt) in stmts.iter().enumerate() {
+        let more = i + 1 < stmts.len();
+        let status = status_flags(exec) | if more { SERVER_MORE_RESULTS_EXISTS } else { 0 };
+        match exec_execute(exec, stmt, max_rows).await {
+            Ok(ExecOutcome::ResultSet { columns, rows }) => {
+                encode_resultset(&mut pb, &columns, &rows, status, client_deprecate_eof);
+            }
+            Ok(ExecOutcome::Ok { affected, insert_id, .. }) => {
+                pb.push(&ok_packet(affected, insert_id, status));
+            }
+            Err(e) => {
+                pb.push(&err_packet(e.code, e.sqlstate, &e.msg));
+                break; // 多语句遇错即停
+            }
+        }
+    }
+    sock.write_all(&pb.buf).await?;
+    Ok(true)
 }
 
-fn build_error(msg: &str) -> Vec<u8> {
-    let mut e = vec![0xffu8]; // ERR 包
-    e.extend_from_slice(msg.as_bytes());
-    e
+/// 结果集：列数 → N 列定义 → 终结包 → 行包 → 终结包。
+fn encode_resultset(
+    pb: &mut PacketBuf,
+    columns: &[ColMeta],
+    rows: &[Vec<Option<String>>],
+    status: u16,
+    deprecate_eof: bool,
+) {
+    let mut cnt = Vec::new();
+    put_lenenc_int(columns.len() as u64, &mut cnt);
+    pb.push(&cnt);
+    for c in columns {
+        pb.push(&column_definition(c));
+    }
+    pb.push(&resultset_terminator(deprecate_eof, status));
+    for r in rows {
+        pb.push(&resultset_row(r));
+    }
+    pb.push(&resultset_terminator(deprecate_eof, status));
 }
 
-/// 极简初始握手（Protocol::10），mysql_native_password。仅骨架，字段为最小
-/// 可解析集；完整能力协商/字符集/插件名偏移待二期补全。
-fn build_initial_handshake(salt: &[u8; 20]) -> Vec<u8> {
-    let mut p = Vec::new();
+/// 逐包推进 seq 的应答缓冲（一次 write_all 落地整批，减少 syscall）。
+struct PacketBuf {
+    buf: BytesMut,
+    seq: u8,
+}
+
+impl PacketBuf {
+    fn new(cmd_seq: u8) -> Self {
+        Self { buf: BytesMut::new(), seq: cmd_seq }
+    }
+
+    fn push(&mut self, payload: &[u8]) {
+        self.seq = self.seq.wrapping_add(1);
+        encode_packet(self.seq, payload, &mut self.buf);
+    }
+}
+
+/// 事务/自动提交状态位（OK/EOF 包尾部）。
+fn status_flags(exec: &ConnExec) -> u16 {
+    SERVER_STATUS_AUTOCOMMIT
+        | if exec.txn_active() { SERVER_STATUS_IN_TRANS } else { 0 }
+}
+
+/// 读一个完整报文（含 0xFFFFFF continuation 合并）；连接关闭 → None。
+async fn read_packet(
+    sock: &mut TcpStream,
+    buf: &mut BytesMut,
+) -> std::io::Result<Option<(u8, Vec<u8>)>> {
+    let (seq, mut payload) = loop {
+        if let Some(x) = decode_packet(buf) {
+            break x;
+        }
+        let n = sock.read_buf(buf).await?;
+        if n == 0 {
+            return Ok(None);
+        }
+    };
+    let mut full = payload.len() == MAX_PAYLOAD;
+    while full {
+        let (_next_seq, part) = loop {
+            if let Some(x) = decode_packet(buf) {
+                break x;
+            }
+            let n = sock.read_buf(buf).await?;
+            if n == 0 {
+                return Ok(None);
+            }
+        };
+        payload.extend_from_slice(&part);
+        full = part.len() == MAX_PAYLOAD;
+    }
+    Ok(Some((seq, payload)))
+}
+
+async fn write_one(sock: &mut TcpStream, seq: u8, payload: &[u8]) -> std::io::Result<()> {
+    let mut out = BytesMut::new();
+    encode_packet(seq, payload, &mut out);
+    sock.write_all(&out).await
+}
+
+/// 极简初始握手（Protocol::10），mysql_native_password。字段最小可解析集；
+/// 完整能力协商/字符集细节二期补全（能力位已按真实客户端需要宣告）。
+fn build_initial_handshake(thread_id: u64, salt: &[u8; 20]) -> Vec<u8> {
+    let mut p = Vec::with_capacity(72);
     p.push(0x0a); // Protocol::10
-    p.extend_from_slice(b"PKS-MyWire-0.1\0");
-    p.extend_from_slice(&[0x01, 0x00, 0x00, 0x00]); // thread_id (4)
-    p.extend_from_slice(&salt[0..8]); // 盐前半
+    p.extend_from_slice(b"8.0.36-PKS\0");
+    p.extend_from_slice(&(thread_id as u32).to_le_bytes());
+    p.extend_from_slice(&salt[0..8]); // auth-plugin-data-part-1
     p.push(0x00); // filler
-    p.extend_from_slice(&[0x21, 0xf7]); // 能力低位 CLIENT_PROTOCOL_41|SECURE_CONNECTION
-    p.push(0x00); // charset
-    p.extend_from_slice(&[0x00, 0x00]); // status flags
-    p.extend_from_slice(&[0x00, 0x00]); // 能力高位
-    p.push(0x15); // auth-plugin-data 长度
+    p.extend_from_slice(&(SERVER_CAPABILITIES as u16).to_le_bytes()); // 能力低位
+    p.push(45); // charset utf8mb4_general_ci
+    p.extend_from_slice(&SERVER_STATUS_AUTOCOMMIT.to_le_bytes());
+    p.extend_from_slice(&((SERVER_CAPABILITIES >> 16) as u16).to_le_bytes()); // 能力高位
+    p.push(21); // auth-plugin-data 长度（20 盐 + NUL）
     p.extend_from_slice(&[0x00; 10]); // reserved
-    p.extend_from_slice(&salt[8..20]); // 盐后半
+    p.extend_from_slice(&salt[8..20]); // auth-plugin-data-part-2
     p.push(0x00);
-    p.extend_from_slice(b"mysql_native_password\0");
+    p.extend_from_slice(AUTH_PLUGIN_NAME.as_bytes());
+    p.push(0x00);
     p
-}
-
-/// 读尽当前连接剩余字节（一期不解析 HandshakeResponse 体，仅丢弃）。
-async fn discard_rest(sock: &mut TcpStream) -> std::io::Result<()> {
-    let mut buf = [0u8; 1024];
-    loop {
-        match sock.read(&mut buf).await {
-            Ok(0) => return Ok(()),
-            Ok(_) => continue,
-            Err(e) => return Err(e),
-        }
-    }
 }
