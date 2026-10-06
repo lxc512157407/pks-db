@@ -17,7 +17,7 @@ impl DsqpExecutor {
         mut rows: Vec<Row>,
         req: &DsqpRequest,
     ) -> PksResult<Vec<Row>> {
-        if !req.order_by.is_empty() {
+        if !req.order_by.is_empty() && !rows_already_sorted(&rows, &req.order_by) {
             let orders = &req.order_by;
             rows.sort_by(|a, b| {
                 for order in orders {
@@ -240,6 +240,43 @@ pub(super) fn compact_value_opt_cmp_with_nulls(
     }
 }
 
+/// 已序检测（索引有序性消费，Phase 2 收尾 2026-10-06）：用与 [`Self::apply_sorting`]
+/// **完全相同的多键比较器**逐邻对检查，全序列非降序 = 已按本次 ORDER BY 排好。
+///
+/// 动机：`probe_range` 的行来自 BTreeMap 范围迭代 + `storage.get` 保序点查，
+/// 出口天然按索引前缀列有序——ORDER BY (前缀列..., 范围列) 的查询整段已序。
+/// 与「推断行来源 + 传递标志」的方案相比，事后检测不侵入任何接口，且对
+/// 一切已序来源（含巧合有序的全扫）通用；不满足时退回原 sort_by（sort_by
+/// 是稳定排序，对已序输入无副作用）。
+///
+/// 判定用同一比较器而非按值重算序，保证「跳过排序」与「执行排序」的结果
+/// 在任何值域（含 NULL/混型）下逐字节一致——比较器自身就是排序语义的单一
+/// 事实来源。
+fn rows_already_sorted(rows: &[Row], orders: &[crate::protocol::OrderBy]) -> bool {
+    if rows.len() < 2 {
+        return true;
+    }
+    for w in rows.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        for order in orders {
+            let cmp = compact_value_opt_cmp_with_nulls(
+                a.get(&order.field),
+                b.get(&order.field),
+                order.nulls_first,
+                order.direction == SortDirection::Desc,
+            );
+            if cmp == std::cmp::Ordering::Greater {
+                return false; // 存在逆序邻对 → 需要排序
+            }
+            if cmp == std::cmp::Ordering::Less {
+                break; // 本键已分出先后，后续键无需比较
+            }
+            // Equal → 继续比较次级键
+        }
+    }
+    true
+}
+
 /// 原值级比较（无 null 位次语义）
 fn compact_value_opt_cmp_inner(
     a: Option<&CompactValue>,
@@ -436,5 +473,123 @@ mod decimal_order_tests {
         // ASC 全序：[0] < [1] < [999] < [NULL]
         let c = CompactValue::Json(json!([999]));
         assert_eq!(compact_value_opt_cmp(Some(&c), Some(&a)), Ordering::Less);
+    }
+}
+
+/// 已序检测（索引有序性消费）单元测试：跳过排序的语义等价性矩阵。
+#[cfg(test)]
+mod rows_already_sorted_tests {
+    use super::rows_already_sorted;
+    use crate::protocol::{OrderBy, SortDirection};
+    use crate::storage::pks_backend::{CompactValue, Row};
+    use std::sync::Arc;
+
+    fn row(key: i64, vals: &[(&str, CompactValue)]) -> Row {
+        Row {
+            key,
+            field_names: Arc::new(vals.iter().map(|(k, _)| k.to_string()).collect()),
+            values: vals.iter().map(|(_, v)| v.clone()).collect(),
+            system_values: Default::default(),
+        }
+    }
+
+    fn order(field: &str, desc: bool, nulls_first: Option<bool>) -> OrderBy {
+        OrderBy {
+            field: field.into(),
+            direction: if desc {
+                SortDirection::Desc
+            } else {
+                SortDirection::Asc
+            },
+            nulls_first,
+        }
+    }
+
+    /// ASC 已序 → true（probe_range 出口的天然形态）。
+    #[test]
+    fn asc_sorted_rows_detected() {
+        let rows = vec![
+            row(1, &[("ts", CompactValue::I64(2))]),
+            row(2, &[("ts", CompactValue::I64(5))]),
+            row(3, &[("ts", CompactValue::I64(9))]),
+        ];
+        assert!(rows_already_sorted(&rows, &[order("ts", false, None)]));
+    }
+
+    /// 存在逆序邻对 → false（需排序）。
+    #[test]
+    fn unsorted_rows_rejected() {
+        let rows = vec![
+            row(1, &[("ts", CompactValue::I64(5))]),
+            row(2, &[("ts", CompactValue::I64(2))]),
+        ];
+        assert!(!rows_already_sorted(&rows, &[order("ts", false, None)]));
+    }
+
+    /// DESC 已序 → true；同一序列按 ASC 判 → false（方向参与判定）。
+    #[test]
+    fn desc_sorted_detected_and_asc_mismatch() {
+        let rows = vec![
+            row(1, &[("ts", CompactValue::I64(9))]),
+            row(2, &[("ts", CompactValue::I64(5))]),
+            row(3, &[("ts", CompactValue::I64(2))]),
+        ];
+        assert!(rows_already_sorted(&rows, &[order("ts", true, None)]));
+        assert!(!rows_already_sorted(&rows, &[order("ts", false, None)]));
+    }
+
+    /// 多键：首键相等时次键决胜（复合索引前缀 + 范围列的典型形态）。
+    #[test]
+    fn multi_key_tiebreak() {
+        let rows = vec![
+            row(1, &[("status", CompactValue::I64(1)), ("ts", CompactValue::I64(2))]),
+            row(2, &[("status", CompactValue::I64(1)), ("ts", CompactValue::I64(7))]),
+            row(3, &[("status", CompactValue::I64(2)), ("ts", CompactValue::I64(1))]),
+        ];
+        let orders = [order("status", false, None), order("ts", false, None)];
+        assert!(rows_already_sorted(&rows, &orders));
+        // 次键逆序 → false
+        let bad = vec![
+            row(1, &[("status", CompactValue::I64(1)), ("ts", CompactValue::I64(7))]),
+            row(2, &[("status", CompactValue::I64(1)), ("ts", CompactValue::I64(2))]),
+        ];
+        assert!(!rows_already_sorted(&bad, &orders));
+    }
+
+    /// NULL 位次参与判定（DuckDB 语料同款语义：显式 NULLS FIRST/LAST 是绝对位次）。
+    #[test]
+    fn nulls_position_participates() {
+        let rows = vec![
+            row(1, &[("ts", CompactValue::Null)]),
+            row(2, &[("ts", CompactValue::I64(5))]),
+        ];
+        // 默认（nulls last）：NULL 在前 = 逆序 → false
+        assert!(!rows_already_sorted(&rows, &[order("ts", false, None)]));
+        // NULLS FIRST：NULL 在前 = 正序 → true
+        assert!(rows_already_sorted(&rows, &[order("ts", false, Some(true))]));
+    }
+
+    /// 空/单行平凡已序；排序键列缺失（值 None）按比较器语义判定。
+    #[test]
+    fn trivial_and_missing_column() {
+        let empty: Vec<Row> = vec![];
+        assert!(rows_already_sorted(&empty, &[order("ts", false, None)]));
+        let single = vec![row(1, &[("ts", CompactValue::I64(1))])];
+        assert!(rows_already_sorted(&single, &[order("ts", false, None)]));
+        // 两行都缺列：None == None → Equal → 已序（与 sort_by 排序结果一致：
+        // 稳定排序对全 Equal 输入不变）
+        let missing = vec![row(1, &[]), row(2, &[])];
+        assert!(rows_already_sorted(&missing, &[order("ts", false, None)]));
+    }
+
+    /// 跨类型值（I64 vs String）：与 sort_by 同比较器的全序语义——只要比较器
+    /// 能给出非 Greater 判定即视为已序，这里锁「混型不 panic 且判定确定」。
+    #[test]
+    fn mixed_types_no_panic() {
+        let rows = vec![
+            row(1, &[("v", CompactValue::I64(1))]),
+            row(2, &[("v", CompactValue::String("a".into()))]),
+        ];
+        let _ = rows_already_sorted(&rows, &[order("v", false, None)]);
     }
 }
