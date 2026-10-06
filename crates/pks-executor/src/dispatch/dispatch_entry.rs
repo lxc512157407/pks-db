@@ -219,12 +219,21 @@ impl DsqpExecutor {
         // 路由分发
         let response = self.route_operation(req)?;
 
-        // #3 索引 MVP：任何对该表的写都使 SQL 二级索引内存缓存失效，
-        // 下次查询重新惰性构建（回退全扫语义），保证索引不返回陈旧行。
-        // dry_run/explain 不落盘故不失效；is_write_op 覆盖 INSERT/UPDATE/DELETE/MERGE 等。
+        // 索引缓存维护（Phase 2 增量化，2026-10-06）：
+        // - 自动提交写：**不失效**。route_operation 内部的写路径（insert/delete/
+        //   update/upsert 主路径）已逐行调 record_write 记账，下次 probe 时增量
+        //   兑现（替代全表重建）。此处只对「没走主路径记账的写形态」兜底。
+        // - 显式事务（transaction_id 存在）：写缓冲在 OCC 工作集，行值与主路径
+        //   不同步——mark_dirty 兜底（COMMIT 后由 txn_lifecycle 的既有失效接管）。
+        // - dry_run/explain 不落盘，不失效（原语义保留）。
+        // - 失败的写（response 是 error）：主路径可能已记了部分账——mark_dirty
+        //   兜底清掉，宁重建不用半账。
+        let is_txn = req.transaction_id().is_some();
+        let is_err = response.status == "error";
         if super::is_write_op(&req.operation)
             && !req.dry_run.unwrap_or(false)
             && !req.explain.unwrap_or(false)
+            && (is_txn || is_err)
         {
             self.sql_indexes.mark_dirty(&req.table);
         }

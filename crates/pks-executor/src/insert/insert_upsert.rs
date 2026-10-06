@@ -101,6 +101,76 @@ impl DsqpExecutor {
             .values()
             .any(|v| crate::protocol::parse_update_operation(v).is_some());
 
+        // 约束强制（写入前 fail-closed，与 update_main 同口径）：UNIQUE（合并行、
+        // 排除自身 key）、CHECK（合并后完整行）、外键（子表侧批量）、父表侧
+        // ON UPDATE 参照动作。合并行 = 写入值 + 既有行缺失列（与下方 rebuild 的
+        // 合并口径一致）。DoNothing 不写入，天然豁免。此前更新分支完全绕过约束
+        // ——upsert 是绕过 CHECK/FK/UNIQUE 的旁路写入（2026-10-01 补齐）。
+        if !matches!(clause, UpsertClause::DoNothing) {
+            let unique_indexes: Vec<crate::entity::IndexMeta> = self
+                .get_entity(&req.table)
+                .map(|e| e.indexes.values().filter(|idx| idx.unique).cloned().collect())
+                .unwrap_or_default();
+            let has_checks = self
+                .get_entity(&req.table)
+                .map(|e| !e.checks.is_empty())
+                .unwrap_or(false);
+            let has_fks = self
+                .get_entity(&req.table)
+                .map(|e| !e.foreign_keys.is_empty())
+                .unwrap_or(false);
+            // G-12：ENUM 值域校验与 CHECK 同住 enforce_row_constraints——
+            // 外层门控放行 ENUM-only 表，否则 ON CONFLICT DO UPDATE 绕过值域校验。
+            let has_enum = self.get_entity(&req.table).map(|e| {
+                e.fields
+                    .iter()
+                    .any(|f| matches!(&f.field_type, crate::entity::FieldType::Enum { .. }))
+            })
+            .unwrap_or(false);
+            let referenced = self.is_referenced_by_any(&req.table);
+            if !unique_indexes.is_empty() || has_checks || has_fks || referenced || has_enum {
+                let write_map: &HashMap<String, Value> = match clause {
+                    UpsertClause::Update(map) => map,
+                    _ => &data_map,
+                };
+                let mut merged_rows =
+                    Vec::with_capacity(existing.len());
+                let mut changed_rows =
+                    Vec::with_capacity(existing.len());
+                for row in existing {
+                    let mut merged = write_map.clone();
+                    for (k, v) in row.iter() {
+                        merged
+                            .entry(k.to_string())
+                            .or_insert_with(|| v.to_json_value());
+                    }
+                    for idx in &unique_indexes {
+                        if self.enforce_unique_index(&req.table, idx, &merged, Some(row.key))? {
+                            return Err(PksError::DuplicateKey(format!(
+                                "UNIQUE constraint failed on index '{}' for table '{}' (upsert would duplicate)",
+                                idx.name, req.table
+                            )));
+                        }
+                    }
+                    // CHECK 约束 + ENUM 值域强制（合并后完整行）
+                    if has_checks || has_enum {
+                        self.enforce_row_constraints(&req.table, &merged)?;
+                    }
+                    if referenced {
+                        changed_rows
+                            .push((crate::referential::row_to_value_map(row), merged.clone()));
+                    }
+                    merged_rows.push(merged);
+                }
+                if has_fks {
+                    self.enforce_foreign_keys(&req.table, &merged_rows)?;
+                }
+                if referenced {
+                    self.enforce_referential_actions_on_update(&req.table, &changed_rows, txn_id)?;
+                }
+            }
+        }
+
         let mut updated = Vec::new();
         for row in existing {
             let key = row.key;
@@ -164,6 +234,23 @@ impl DsqpExecutor {
                     .iter()
                     .map(|(k, v)| (k.to_string(), v.to_json_value()))
                     .collect();
+                // SQL 二级索引增量记账（Phase 2）：upsert 更新分支 = Update 账
+                // （旧行 row 持有、新行 new_row 落盘后读取，摘旧加新精确）。
+                // 仅自动提交（显式事务 txn_id 走 dispatch 兜底 mark_dirty）。
+                if txn_id.is_none()
+                    && let Some(entity) = self.get_entity(&req.table)
+                {
+                    let old_map: HashMap<String, Value> = row
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                        .collect();
+                    let new_map: HashMap<String, Value> = (*new_row)
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                        .collect();
+                    self.sql_indexes
+                        .record_write(&req.table, &entity, key, Some(&old_map), Some(&new_map));
+                }
                 row_data.insert("upsert_action".into(), json!("updated"));
                 updated.push(row_data);
             }

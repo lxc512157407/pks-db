@@ -5,12 +5,31 @@
 //! - 本结构仅持有**构建后的内存倒排表**：`index_name -> (composite_key -> Vec<row_key>)`。
 //!   composite_key 为各键列（或表达式求值结果）的规范化拼接，支持单列 / 多列 / 表达式键。
 //! - **惰性构建**：首次命中某索引查询时，从 `storage.scan` 全表构建，之后复用。
-//! - **写即失效**：任意写调用 [`SqlIndexStore::mark_dirty`]，下次查询重新惰性构建（回退全扫语义）。
+//! - **增量维护（Phase 2，2026-10-06）**：自动提交写路径逐行记账（三态 Insert/
+//!   Delete/Update 账目含旧行值+新行值），下次查询前在 [`SqlIndexStore::ensure_cache_current`]
+//!   重放进缓存——替代「写即失效全表重建」。显式事务（OCC 缓冲）与写失败路径仍走
+//!   mark_dirty 兜底（宁重建不用半账）；epoch 栅栏（Phase 1）继续做正确性防线。
+//! - **写即失效（兜底路径）**：无法逐行得知新值的写调用 [`SqlIndexStore::mark_dirty`]，
+//!   下次查询重新惰性构建（回退全扫语义）。
 //! - **部分索引**：`predicate` 不满足的行不入索引（构建 / 写路径均校验）。
 //! - **INCLUDE**：元数据持久化并随索引维护；索引覆盖扫描（index-only）优化待请求投影打通后启用。
 //! - **UNIQUE**：[`SqlIndexStore::unique_violation_existing`]（建索引预检）与
-//!   [`SqlIndexStore::enforce_unique`]（写路径强制）保证唯一约束。
+//!   [`SqlIndexStore::enforce_unique`]（写路径强制，Phase 2 起优先走缓存键桶点查，
+//!   回退全表扫）保证唯一约束。
 //! - **安全回退**：任何无法可靠命中的情况一律返回 `None`，调用方回退到全表扫描，保证正确性。
+//!
+//! # 与相邻索引机制的边界（不收编判定，2026-10-06 固化）
+//! - **持久化不做**：本结构定位是「查询加速缓存」，权威数据在 storage + schema.json
+//!   （IndexMeta 已持久化）。重启重建 = 一次全表扫的成本，与惰性构建语义自洽；
+//!   落盘倒排表反而引入「索引↔数据不一致时谁赢」的新正确性问题（脏启动）。
+//! - **AltIndex/GSI 不收敛**：dedup 域（写面入闸）与分布式全局 Secondary（plan41）
+//!   与本结构服务不同查询面（AltIndexLookup 协议 op / GSI select 路径），键空间
+//!   与生命周期各异（GSI 有 gsi_record_ptr 48 位编码契约）；强收敛 = 三方共用
+//!   键语义，任一方改动殃及全部——待出现真实重复维护成本再立项。
+//! - **ORDER BY 消费有序性不做（Phase 1 挂账转长期）**：`sorted` 面已按全序排布，
+//!   但 SELECT 的 ORDER BY 在 router/DataFusion 层（需要对 sort 键 = 索引前缀的
+//!   查询改走 executor + 跳过排序算子），收益场景窄（小表 Dsqp 路径本就内存排序），
+//!   大表排序在 DataFusion。触发条件：出现「索引前缀序 = 输出序」的实测热点再立项。
 
 use crate::entity::{IndexKeyPart, IndexMeta};
 use crate::error::PksResult;
@@ -38,7 +57,144 @@ pub struct SqlIndexStore {
     /// 不含该写的陈旧缓存会被装入并标记 valid）。陈旧缓存最多被弃用重建，
     /// 绝不带病服役（写丢失比中毒安全）。
     epochs: DashMap<String, Arc<AtomicU64>>,
+    /// table -> 增量维护写账本（Phase 2，2026-10-06）：自动提交写路径把
+    /// (行键, 新行值/None=删) 记入账本而非直接 bump 纪元；下一次 probe 时
+    /// 「按当前纪元重放账本」兑现增量——替代「写即失效全表重建」。
+    ///
+    /// 正确性不变式（与 epoch 栅栏一体）：
+    /// - probe 用缓存前校验 `cache.epoch == current_epoch`；不等即重建（全量）。
+    /// - 增量兑现完成后，缓存纪元推进到兑现时刻，等价于「账本并入缓存」。
+    /// - 兑现发现纪元与预期不符（并发重建/失效交错）→ 丢弃增量，全量重建兜底。
+    /// - 账本无界的兜底：超过 [`LEDGER_HARD_CAP`]（防泄漏）或无法逐行得知
+    ///   新值的路径（显式事务 COMMIT 批量刷盘），仍走 mark_dirty（失效重建）。
+    ledgers: DashMap<String, Vec<LedgerEntry>>,
 }
+
+/// 单条增量写账（自动提交路径）。三态：
+/// - `Insert`：新行落盘（缓存加键）；
+/// - `Delete`：行被删（缓存按旧行值摘键）；
+/// - `Update`：行改写（先按旧行值摘键，再按新行值加键）。
+/// 摘旧键必须靠旧行值精确重算——调用方（delete/update 主路径）都持有旧行。
+struct LedgerEntry {
+    row_key: i64,
+    old_values: Option<HashMap<String, Value>>,
+    new_values: Option<HashMap<String, Value>>,
+}
+
+/// 重放一条账目进缓存（哈希面 + 有序面 + row_count 同步维护）。
+/// 返回 row_count 增量（Insert +1 / Delete -1 / Update 0）。
+/// 部分索引谓词不满足 / 键 NULL / 不可序化的行不入面（与 build 同口径）。
+fn apply_ledger_entry(
+    cache: &mut TableIndexCache,
+    entity: &crate::entity::EntityDef,
+    entry: &LedgerEntry,
+) -> i64 {
+    let mut delta = 0i64;
+    for idx in entity.indexes.values() {
+        // 旧键摘除（Delete/Update）：按旧行值重算键后从两面移除 row_key。
+        if let Some(old_vals) = entry.old_values.as_ref() {
+            let r_old: &ColumnResolver<'_> = &|c: &str| old_vals.get(c).cloned();
+            if let Some(old_key) = eval_entry_key(idx, r_old) {
+                remove_row_from_maps(cache, &idx.name, &old_key, entry.row_key);
+                if let Some(ord) = ord_key_of(idx, r_old) {
+                    remove_row_from_sorted(cache, &idx.name, &ord, entry.row_key);
+                }
+            }
+        }
+        // 新键加入（Insert/Update）。
+        if let Some(new_vals) = entry.new_values.as_ref() {
+            let r_new: &ColumnResolver<'_> = &|c: &str| new_vals.get(c).cloned();
+            if let Some(new_key) = eval_entry_key(idx, r_new) {
+                cache
+                    .maps
+                    .entry(idx.name.clone())
+                    .or_default()
+                    .entry(new_key)
+                    .or_default()
+                    .push(entry.row_key);
+                if let Some(ord) = ord_key_of(idx, r_new) {
+                    cache
+                        .sorted
+                        .entry(idx.name.clone())
+                        .or_default()
+                        .entry(ord)
+                        .or_default()
+                        .push(entry.row_key);
+                }
+            }
+        }
+    }
+    match (entry.old_values.is_some(), entry.new_values.is_some()) {
+        (false, true) => delta += 1,  // Insert
+        (true, false) => delta -= 1,  // Delete
+        _ => {}
+    }
+    delta
+}
+
+/// 账目重放的键求值（含部分索引谓词校验，与 build 同口径）。
+fn eval_entry_key(meta: &IndexMeta, resolve: &ColumnResolver<'_>) -> Option<String> {
+    if let Some(pred) = &meta.predicate {
+        if !eval_predicate(pred, resolve) {
+            return None;
+        }
+    }
+    let mut parts: Vec<String> = Vec::with_capacity(meta.keys.len());
+    for kp in &meta.keys {
+        match kp {
+            IndexKeyPart::Column(c) => {
+                let v = resolve(c)?;
+                if v.is_null() {
+                    return None;
+                }
+                parts.push(v.to_string());
+            }
+            IndexKeyPart::Expression(expr) => {
+                let v = eval_key(expr, resolve)?;
+                if v.is_null() {
+                    return None;
+                }
+                parts.push(v.to_string());
+            }
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join(&KEY_SEP.to_string()))
+}
+
+/// 从哈希面某复合键桶中移除行键（桶空则删桶）。
+fn remove_row_from_maps(cache: &mut TableIndexCache, idx_name: &str, key: &str, row_key: i64) {
+    if let Some(map) = cache.maps.get_mut(idx_name) {
+        if let Some(bucket) = map.get_mut(key) {
+            bucket.retain(|k| *k != row_key);
+            if bucket.is_empty() {
+                map.remove(key);
+            }
+        }
+    }
+}
+
+/// 从有序面某有序键桶中移除行键（桶空则删桶）。
+fn remove_row_from_sorted(
+    cache: &mut TableIndexCache,
+    idx_name: &str,
+    key: &OrdKeyTuple,
+    row_key: i64,
+) {
+    if let Some(sorted) = cache.sorted.get_mut(idx_name) {
+        if let Some(bucket) = sorted.get_mut(key) {
+            bucket.retain(|k| *k != row_key);
+            if bucket.is_empty() {
+                sorted.remove(key);
+            }
+        }
+    }
+}
+
+/// 增量账本单表硬上限：超过即放弃增量（转失效重建），防长尾写把账本养大。
+const LEDGER_HARD_CAP: usize = 10_000;
 
 /// 单表的内存倒排表。
 #[derive(Default)]
@@ -148,6 +304,7 @@ impl SqlIndexStore {
     pub fn mark_dirty(&self, table: &str) {
         self.bump_epoch(table);
         self.caches.remove(table);
+        self.ledgers.remove(table);
     }
 
     /// 移除某表的索引缓存（DROP INDEX 后调用）。同样先 bump 纪元（对「DDL 与
@@ -155,6 +312,116 @@ impl SqlIndexStore {
     pub fn drop_table(&self, table: &str) {
         self.bump_epoch(table);
         self.caches.remove(table);
+        self.ledgers.remove(table);
+    }
+
+    /// 增量维护入口（Phase 2，自动提交写路径）：记录一条三态账目（Insert=
+    /// 仅 new；Delete=仅 old；Update=old+new），**不**触发失效。下一次 probe
+    /// 时经 [`Self::ensure_cache_current`] 重放进缓存。
+    ///
+    /// 调用前提：该写**已成功落盘**（先 persist 后记账——失败路径不得记账）。
+    /// 摘旧键依赖旧行值（Update/Delete 必须传，否则增量不准——宁可让调用方
+    /// 不记账 + mark_dirty 兜底）。
+    /// 超过 [`LEDGER_HARD_CAP`] 时放弃增量（mark_dirty 转失效重建，防泄漏）。
+    pub fn record_write(
+        &self,
+        table: &str,
+        entity: &crate::entity::EntityDef,
+        row_key: i64,
+        old_values: Option<&HashMap<String, Value>>,
+        new_values: Option<&HashMap<String, Value>>,
+    ) {
+        // 无索引的表记账无意义（无缓存可兑现），直接短路。
+        if entity.indexes.is_empty() {
+            return;
+        }
+        let mut ledger = self.ledgers.entry(table.to_string()).or_default();
+        if ledger.len() >= LEDGER_HARD_CAP {
+            drop(ledger);
+            self.mark_dirty(table);
+            return;
+        }
+        ledger.push(LedgerEntry {
+            row_key,
+            old_values: old_values.cloned(),
+            new_values: new_values.cloned(),
+        });
+    }
+
+    /// probe 前置：确保缓存「已构建且反映全部已记账写」，返回缓存是否就绪。
+    /// true 时调用方可直接 `self.caches.get(table)` 取用（就绪窗口内纪元不变）。
+    /// 三种情形：
+    /// 1. 无缓存 / 纪元不符 → 全量 build（既有栅栏语义）；
+    /// 2. 缓存新鲜但有未兑现账本 → 重放账本进缓存（增量维护），随后清账；
+    /// 3. 缓存新鲜且账本空 → 直接用。
+    ///
+    /// 重放是纯缓存侧变更（不碰 storage），与 mark_dirty 的交错安全：
+    /// - 兑现期间 mark_dirty：纪元前进 + remove 等待写锁，重放结果要么整体
+    ///   生效前被移除、要么下次 probe 判 `epoch != cur` 走全量重建——不会
+    ///   用到半新半旧缓存（重放在单一 get_mut 写锁内原子完成）；
+    /// - 兑现期间新写记账：take 已取走旧账本，新写进新 Vec，下次 probe 再兑现；
+    /// - 重放前二次校验纪元：已前进则整体放弃（正确性优先）。
+    fn ensure_cache_current(
+        &self,
+        table: &str,
+        storage: &Arc<dyn StorageBackend>,
+        entity: &crate::entity::EntityDef,
+    ) -> PksResult<bool> {
+        if entity.indexes.is_empty() {
+            return Ok(false);
+        }
+        let cur = self.current_epoch(table);
+        let need_full_build = match self.caches.get(table) {
+            Some(c) => !c.valid || c.epoch != cur,
+            None => true,
+        };
+        if need_full_build {
+            self.build(table, storage, entity)?;
+            // build 后仍不新鲜 = 构建期间有并发写被栅栏弃装 → 调用方回退全扫。
+            if !self.cache_fresh_at(table, cur) {
+                return Ok(false);
+            }
+        }
+        // 账本兑现：take 取走账本，逐条重放进缓存。
+        let ledger = match self.ledgers.get_mut(table) {
+            Some(mut l) if !l.is_empty() => std::mem::take(&mut *l),
+            _ => return Ok(self.cache_fresh_at(table, cur)),
+        };
+        if self.current_epoch(table) != cur {
+            // 兑现前纪元已前进（并发失效）：放弃增量。账本无需放回——
+            // mark_dirty 已清账且缓存将全量重建。
+            return Ok(false);
+        }
+        let replayed = {
+            let Some(mut cache) = self.caches.get_mut(table) else {
+                return Ok(false);
+            };
+            if !(cache.valid && cache.epoch == cur) {
+                false
+            } else {
+                let mut row_count_delta: i64 = 0;
+                for entry in &ledger {
+                    row_count_delta += apply_ledger_entry(&mut cache, entity, entry);
+                }
+                if row_count_delta != 0 {
+                    cache.row_count =
+                        (cache.row_count as i64 + row_count_delta).max(0) as usize;
+                }
+                true
+            }
+        };
+        if !replayed {
+            return Ok(false); // 缓存在 take 与 get_mut 之间被并发移除 → 回退全扫
+        }
+        Ok(self.cache_fresh_at(table, cur))
+    }
+
+    /// 缓存是否「已装机且纪元等于 `cur`」（栅栏弃装 / 并发失效时为 false）。
+    fn cache_fresh_at(&self, table: &str, cur: u64) -> bool {
+        match self.caches.get(table) {
+            Some(c) => c.valid && c.epoch == cur,
+            None => false,
+        }
     }
 
     /// 推进某表失效纪元（写路径失效信号）。
@@ -302,19 +569,12 @@ impl SqlIndexStore {
             None => return Ok(None),
         };
 
-        // 缓存可用性 = 已构建 且 纪元未前进（纪元前进说明构建后有写，或构建装入了
-        // 并发写竞态下的陈旧快照——两者都必须重建）。
-        let need_build = self
-            .caches
-            .get(table)
-            .map(|c| !c.valid || c.epoch != self.current_epoch(table))
-            .unwrap_or(true);
-        if need_build {
-            self.build(table, storage, entity)?;
+        // 缓存可用性 = 已构建 且 纪元未前进（增量账本在此兑现，Phase 2）。
+        if !self.ensure_cache_current(table, storage, entity)? {
+            return Ok(None);
         }
-        let cache = match self.caches.get(table) {
-            Some(c) => c,
-            None => return Ok(None),
+        let Some(cache) = self.caches.get(table) else {
+            return Ok(None);
         };
         let cols = idx.plain_key_columns();
 
@@ -425,18 +685,12 @@ impl SqlIndexStore {
             return Ok(None);
         };
 
-        // 缓存可用性：与 probe 同一纪元栅栏。
-        let need_build = self
-            .caches
-            .get(table)
-            .map(|c| !c.valid || c.epoch != self.current_epoch(table))
-            .unwrap_or(true);
-        if need_build {
-            self.build(table, storage, entity)?;
+        // 缓存可用性：与 probe 同一纪元栅栏 + 增量账本兑现（Phase 2）。
+        if !self.ensure_cache_current(table, storage, entity)? {
+            return Ok(None); // 栅栏弃装 / 兑现中并发失效 → 回退全扫
         }
-        let cache = match self.caches.get(table) {
-            Some(c) => c,
-            None => return Ok(None), // 构建期间有并发写被栅栏弃装 → 回退全扫
+        let Some(cache) = self.caches.get(table) else {
+            return Ok(None);
         };
         let Some(sorted) = cache.sorted.get(&idx.name) else {
             return Ok(None);
@@ -557,6 +811,7 @@ impl SqlIndexStore {
         table: &str,
         meta: &IndexMeta,
         storage: &Arc<dyn StorageBackend>,
+        entity: &crate::entity::EntityDef,
         new_values: &HashMap<String, Value>,
         exclude_row_key: Option<i64>,
     ) -> PksResult<bool> {
@@ -566,8 +821,62 @@ impl SqlIndexStore {
         let Some(new_key) = self.compute_index_key_string(meta, new_values) else {
             return Ok(false); // 新行键为 NULL / 不可求值，UNIQUE 不计重复
         };
-        let new_parts: Vec<String> = new_key.split(KEY_SEP).map(|s| s.to_string()).collect();
 
+        // 🔴 Phase 2 缓存化：键桶点查替代全表扫（此前批插 N 行 = N 次
+        // storage.scan——每行 UNIQUE 校验全表扫一遍，真实性能缺陷）。
+        // 缓存含**未兑现账本**时不得用于唯一判定（本批前序行的账可能还没进
+        // 缓存）——先强制兑现（ensure_cache_current），仍拿不到新鲜缓存或
+        // 账本非空（并发写在途）则回退全表扫（正确性优先）。
+        let cache_ready = self.ensure_cache_current(table, storage, entity)?
+            && !self.ledgers.get(table).map(|l| !l.is_empty()).unwrap_or(false);
+        if cache_ready {
+            if let Some(cache) = self.caches.get(table) {
+                // 键桶存在 → 撞键判定（排除自身）；键桶/索引面不存在 → 无撞键。
+                if let Some(bucket) = cache
+                    .maps
+                    .get(&meta.name)
+                    .and_then(|m| m.get(&new_key))
+                {
+                    return Ok(bucket.iter().any(|k| Some(*k) != exclude_row_key));
+                }
+                return Ok(false);
+            }
+        }
+
+
+        // 回退路径（无新鲜缓存 / 账本在途）：全表扫语义（与原实现一致）。
+        self.scan_unique_collision(table, meta, storage, &new_key, exclude_row_key)
+    }
+
+    /// [`Self::enforce_unique`] 的无 EntityDef 回退（表未注册的不应发生路径）：
+    /// 仅做原全表扫语义，不触碰缓存。
+    pub fn enforce_unique_fallback(
+        &self,
+        table: &str,
+        meta: &IndexMeta,
+        storage: &Arc<dyn StorageBackend>,
+        new_values: &HashMap<String, Value>,
+        exclude_row_key: Option<i64>,
+    ) -> PksResult<bool> {
+        if !meta.unique {
+            return Ok(false);
+        }
+        let Some(new_key) = self.compute_index_key_string(meta, new_values) else {
+            return Ok(false);
+        };
+        self.scan_unique_collision(table, meta, storage, &new_key, exclude_row_key)
+    }
+
+    /// 全表扫唯一冲突检测（缓存化路径与回退路径共用的原语义）。
+    fn scan_unique_collision(
+        &self,
+        table: &str,
+        meta: &IndexMeta,
+        storage: &Arc<dyn StorageBackend>,
+        new_key: &str,
+        exclude_row_key: Option<i64>,
+    ) -> PksResult<bool> {
+        let new_parts: Vec<String> = new_key.split(KEY_SEP).map(|s| s.to_string()).collect();
         let rows: Vec<Row> = storage.scan(table)?;
         for row in &rows {
             if let Some(excl) = exclude_row_key {
@@ -1397,5 +1706,215 @@ mod tests {
             let c = store.caches.get("t10").expect("rebuilt cache");
             assert_eq!(c.epoch, store.current_epoch("t10"), "重建后纪元应重新对齐");
         }
+    }
+
+    // ── Phase 2：增量维护（ledger 兑现） ────────────────────────────────────
+
+    fn v3(id: i64, status: i64, ts: i64) -> HashMap<String, Value> {
+        HashMap::from([
+            ("id".to_string(), json!(id)),
+            ("status".to_string(), json!(status)),
+            ("ts".to_string(), json!(ts)),
+        ])
+    }
+
+    /// 增量对拍金标准：任意账目序列（Insert/Delete/Update 混合）经 ensure_cache_current
+    /// 兑现后的缓存，必须与「丢弃缓存全量重建」完全一致（哈希面 + 有序面 + row_count）。
+    #[test]
+    fn incremental_replay_equals_full_rebuild() {
+        let (store, storage, entity) = setup("t_inc1", vec![idx_meta("i1", "t_inc1", &["status", "ts"])]);
+        // 首查建缓存（status=2 前缀 + ts>=18：命中 {18,19,20}，3/20=15% 过 cost gate）
+        let rows = store
+            .probe(
+                "t_inc1",
+                &filters_of(vec![("status", json!(2)), ("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        let mut ids0 = sorted_row_keys(&rows);
+        ids0.sort_unstable();
+        assert_eq!(ids0, vec![18, 19, 20]);
+
+        // 账目序列（契约：先落盘后记账——record_write 的账目必须与存储一致，
+        // 否则复滤会按存储真值纠正）：Insert + Update（改键列）+ Delete + Insert（复用被删 key）
+        storage.insert("t_inc1", 21, v3(21, 2, 99)).expect("persist");
+        store.record_write("t_inc1", &entity, 21, None, Some(&v3(21, 2, 99)));          // Insert
+        storage.insert("t_inc1", 21, v3(21, 1, 5)).expect("persist");
+        store.record_write("t_inc1", &entity, 21, Some(&v3(21, 2, 99)), Some(&v3(21, 1, 5))); // Update 改键列
+        storage.delete("t_inc1", 3).expect("persist");
+        store.record_write("t_inc1", &entity, 3, Some(&v3(3, 1, 3)), None);              // Delete
+        storage.insert("t_inc1", 3, v3(3, 2, 77)).expect("persist");
+        store.record_write("t_inc1", &entity, 3, None, Some(&v3(3, 2, 77)));            // Insert 复用被删 key
+
+        // 增量兑现后查询：status=2 AND ts>=18 → {18,19,20,3}（21 已改 status=1 摘出，3→status=2/ts=77 加入）
+        let rows = store
+            .probe(
+                "t_inc1",
+                &filters_of(vec![("status", json!(2)), ("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        let mut ids = sorted_row_keys(&rows);
+        ids.sort_unstable();
+        assert_eq!(ids, vec![3, 18, 19, 20], "Update 摘旧加新 + Delete + Insert 复用 key");
+
+        // 对拍：同一存储上全新 store 全量重建，两者键桶必须一致。
+        let fresh = SqlIndexStore::new();
+        let _ = fresh
+            .probe(
+                "t_inc1",
+                &filters_of(vec![("status", json!(2)), ("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        let (inc_cache, fresh_cache) = (
+            store.caches.get("t_inc1").expect("inc cache"),
+            fresh.caches.get("t_inc1").expect("fresh cache"),
+        );
+        // row_count 一致（20 基础 +2 -1 +... 净 +1 = 21）
+        assert_eq!(inc_cache.row_count, fresh_cache.row_count);
+        // 哈希面键桶集合一致（按 key 排序后逐桶比对行键集合）
+        let inc_map = inc_cache.maps.get("i1").expect("hash face");
+        let fresh_map = fresh_cache.maps.get("i1").expect("hash face");
+        let mut inc_keys: Vec<_> = inc_map.iter().collect();
+        let mut fresh_keys: Vec<_> = fresh_map.iter().collect();
+        inc_keys.sort_by(|a, b| a.0.cmp(b.0));
+        fresh_keys.sort_by(|a, b| a.0.cmp(b.0));
+        let normalize = |v: &Vec<i64>| {
+            let mut s = v.clone();
+            s.sort_unstable();
+            s
+        };
+        assert_eq!(
+            inc_keys
+                .iter()
+                .map(|(k, v)| (k.clone(), normalize(v)))
+                .collect::<Vec<_>>(),
+            fresh_keys
+                .iter()
+                .map(|(k, v)| (k.clone(), normalize(v)))
+                .collect::<Vec<_>>(),
+            "增量兑现后的哈希面必须与全量重建一致"
+        );
+        // 有序面同样对拍
+        let inc_sorted = inc_cache.sorted.get("i1").expect("sorted face");
+        let fresh_sorted = fresh_cache.sorted.get("i1").expect("sorted face");
+        assert_eq!(
+            inc_sorted
+                .iter()
+                .map(|(k, v)| (format!("{:?}", k), normalize(v)))
+                .collect::<Vec<_>>(),
+            fresh_sorted
+                .iter()
+                .map(|(k, v)| (format!("{:?}", k), normalize(v)))
+                .collect::<Vec<_>>(),
+            "增量兑现后的有序面必须与全量重建一致"
+        );
+        // 账本已清空
+        assert!(
+            store.ledgers.get("t_inc1").map(|l| l.is_empty()).unwrap_or(true),
+            "兑现后账本应清空"
+        );
+    }
+
+    /// mark_dirty 优先于增量：显式失效后账本被清、缓存被移除。
+    #[test]
+    fn mark_dirty_clears_ledger_and_cache() {
+        let (store, storage, entity) = setup("t_inc2", vec![idx_meta("i1", "t_inc2", &["status", "ts"])]);
+        store
+            .probe(
+                "t_inc2",
+                &filters_of(vec![("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        store.record_write("t_inc2", &entity, 21, None, Some(&v3(21, 2, 99)));
+        store.mark_dirty("t_inc2");
+        assert!(store.caches.get("t_inc2").is_none(), "缓存应移除");
+        assert!(
+            store.ledgers.get("t_inc2").map(|l| l.is_empty()).unwrap_or(true),
+            "账本应清空"
+        );
+    }
+
+    /// ledger 兑现期间的并发失效（纪元前进）：整体放弃增量、probe 回退、缓存不半新半旧。
+    #[test]
+    fn ledger_replay_aborts_on_epoch_advance() {
+        let (store, storage, entity) = setup("t_inc3", vec![idx_meta("i1", "t_inc3", &["status", "ts"])]);
+        store
+            .probe(
+                "t_inc3",
+                &filters_of(vec![("status", json!(2)), ("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        // 记账后手工 bump 纪元（模拟兑现窗口内并发写失败兜底触发 mark_dirty 路径的前半）
+        store.record_write("t_inc3", &entity, 21, None, Some(&v3(21, 2, 99)));
+        store.bump_epoch("t_inc3");
+        // 不 remove 缓存（纯纪元前进）：probe 必须判定陈旧 → 全量重建后正确
+        let rows = store
+            .probe(
+                "t_inc3",
+                &filters_of(vec![("status", json!(2)), ("ts", json!({"$gte": 18}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        // 重建自 storage（账目 21 从未落盘）→ {18,19,20}，不含 21
+        let mut ids = sorted_row_keys(&rows);
+        ids.sort_unstable();
+        assert_eq!(ids, vec![18, 19, 20], "纪元前进后按存储真值重建，不残留账目 21");
+    }
+
+    /// enforce_unique 缓存化：记账兑现后键桶点查正确判重（批内 + 既有行），
+    /// 且不触发全表扫（行为等价性由结果断言承载）。
+    #[test]
+    fn enforce_unique_uses_incremental_cache() {
+        let mut u_meta = idx_meta("u1", "t_inc4", &["status"]);
+        u_meta.unique = true;
+        let (store, storage, entity) = setup("t_inc4", vec![u_meta]);
+        // 触发建缓存（任意可用查询形态）
+        store
+            .probe(
+                "t_inc4",
+                &filters_of(vec![("status", json!(1)), ("ts", json!({"$gte": 2, "$lte": 4}))]),
+                &storage,
+                &entity,
+            )
+            .expect("probe");
+        // 既有行 status=1 → 撞键
+        assert!(
+            store
+                .enforce_unique("t_inc4", &entity.indexes["u1"], &storage, &entity, &v3(50, 1, 0), None)
+                .expect("enforce"),
+            "status=1 已存在（10 行），应判撞键"
+        );
+        // status=7 不存在 → 不撞
+        assert!(
+            !store
+                .enforce_unique("t_inc4", &entity.indexes["u1"], &storage, &entity, &v3(51, 7, 0), None)
+                .expect("enforce"),
+            "status=7 无既有行，不撞"
+        );
+        // 记账 Insert status=7 落盘前账目 → enforce_unique 强制兑现后应判撞
+        store.record_write("t_inc4", &entity, 51, None, Some(&v3(51, 7, 0)));
+        assert!(
+            store
+                .enforce_unique("t_inc4", &entity.indexes["u1"], &storage, &entity, &v3(52, 7, 0), None)
+                .expect("enforce"),
+            "账目中的 status=7 必须计入判重（兑现后键桶点查）"
+        );
+        // 排除自身：UPDATE 自身不变键 → 不撞
+        assert!(
+            !store
+                .enforce_unique("t_inc4", &entity.indexes["u1"], &storage, &entity, &v3(51, 7, 0), Some(51))
+                .expect("enforce"),
+            "排除自身行键后不撞"
+        );
     }
 }

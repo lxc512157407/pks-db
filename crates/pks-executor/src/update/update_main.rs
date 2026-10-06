@@ -117,11 +117,20 @@ impl DsqpExecutor {
             .as_ref()
             .map(|e| !e.checks.is_empty())
             .unwrap_or(false);
+        // G-12：ENUM 值域校验与 CHECK 同住 enforce_row_constraints（fail-closed），
+        // 外层门控必须把"仅有 ENUM 字段"的表也放进来——否则 ENUM-only 表的
+        // UPDATE 完全绕过值域校验（非法值直写落库）。
+        let has_enum = entity_for_checks.as_ref().map(|e| {
+            e.fields
+                .iter()
+                .any(|f| matches!(&f.field_type, crate::entity::FieldType::Enum { .. }))
+        })
+        .unwrap_or(false);
         let has_fks = entity_for_checks
             .as_ref()
             .map(|e| !e.foreign_keys.is_empty())
             .unwrap_or(false);
-        if !unique_indexes.is_empty() || has_checks || has_fks {
+        if !unique_indexes.is_empty() || has_checks || has_fks || has_enum {
             let mut merged_rows: Vec<std::collections::HashMap<String, serde_json::Value>> =
                 Vec::with_capacity(rows.len());
             for row in &rows {
@@ -134,8 +143,8 @@ impl DsqpExecutor {
                         )));
                     }
                 }
-                // CHECK 约束强制（用合并后完整行）
-                if has_checks {
+                // CHECK 约束 + ENUM 值域强制（用合并后完整行）
+                if has_checks || has_enum {
                     self.enforce_row_constraints(&req.table, &merged)?;
                 }
                 merged_rows.push(merged);
@@ -179,6 +188,32 @@ impl DsqpExecutor {
 
         // 索引更新：仅自动提交路径（显式事务延迟到 COMMIT 刷盘后）
         self.rebuild_update_indexes(req, &keys, &data_map, txn_id, needs_index_rebuild)?;
+
+        // SQL 二级索引增量记账（Phase 2，2026-10-06）：自动提交路径，旧行值
+        // （rows）与新行值（collect_updated_rows 产物，与 keys 按位对应）成对
+        // 记账——UPDATE 摘旧键+加新键精确可算。显式事务走 txn_id 分支不记账
+        // （COMMIT 后由 txn_lifecycle 既有 mark_dirty 接管）。
+        if txn_id.is_none() {
+            let updated =
+                self.collect_updated_rows(req, &keys, &rows, &data_map, txn_id, needs_index_rebuild)?;
+            if let Some(entity) = self.get_entity(&req.table) {
+                for (old_row, new_map) in rows.iter().zip(updated.iter()) {
+                    let old_map: std::collections::HashMap<String, serde_json::Value> = old_row
+                        .field_names
+                        .iter()
+                        .zip(old_row.values.iter())
+                        .map(|(n, v)| (n.clone(), v.to_json_value()))
+                        .collect();
+                    self.sql_indexes.record_write(
+                        &req.table,
+                        &entity,
+                        old_row.key,
+                        Some(&old_map),
+                        Some(new_map),
+                    );
+                }
+            }
+        }
 
         // ── 收集更新后的数据（无锁）──
         // 自动提交：从存储读更新后的行。显式事务：从匹配行 + data_map 构造（行在缓冲里，存储读不到）。

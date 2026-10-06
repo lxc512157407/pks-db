@@ -417,8 +417,28 @@ impl DsqpExecutor {
         new_values: &std::collections::HashMap<String, serde_json::Value>,
         exclude_row_key: Option<i64>,
     ) -> PksResult<bool> {
-        self.sql_indexes
-            .enforce_unique(table, meta, &self.storage, new_values, exclude_row_key)
+        let entity = match self.get_entity(table) {
+            Some(e) => e,
+            // 表未注册（不应发生）：保守回退全表扫语义——传仅含本索引的空 EntityDef
+            // 会让缓存化短路失效，直接构造只含该索引的临时定义走原语义。
+            None => {
+                return self.sql_indexes.enforce_unique_fallback(
+                    table,
+                    meta,
+                    &self.storage,
+                    new_values,
+                    exclude_row_key,
+                );
+            }
+        };
+        self.sql_indexes.enforce_unique(
+            table,
+            meta,
+            &self.storage,
+            &entity,
+            new_values,
+            exclude_row_key,
+        )
     }
 
     /// #45 延伸：写路径 CHECK 约束强制（列级/表级统一经 `entity.checks`）。
@@ -435,7 +455,13 @@ impl DsqpExecutor {
             Some(e) => e,
             None => return Ok(()),
         };
-        if entity.checks.is_empty() {
+        // G-12 评估收编：ENUM 值域校验（MySQL 语义：非 NULL 值必须 ∈ 枚举集合）。
+        // 与 CHECK 同入口（fail-closed），覆盖 INSERT/UPSERT/UPDATE 三条写路径。
+        let has_enum_fields = entity
+            .fields
+            .iter()
+            .any(|f| matches!(&f.field_type, crate::entity::FieldType::Enum { .. }));
+        if entity.checks.is_empty() && !has_enum_fields {
             return Ok(());
         }
         // 大小写不敏感的列解析闭包：CHECK 表达式标识符可能与存储列名大小写不同。
@@ -453,6 +479,49 @@ impl DsqpExecutor {
                 return Err(crate::error::PksError::ValidationError(format!(
                     "CHECK constraint '{}' failed on table '{}'",
                     chk.name, table
+                )));
+            }
+        }
+        // ENUM 值域：列声明为 ENUM('a','b',...) 时，非 NULL 行值必须 ∈ 集合
+        // （NULL 豁免——标准 SQL 语义，NOT NULL 由独立机制强制；严格区分大小写）。
+        for f in &entity.fields {
+            let crate::entity::FieldType::Enum { values: allowed } = &f.field_type else {
+                continue;
+            };
+            let Some(v) = values
+                .iter()
+                .find(|(k, _)| k.to_ascii_lowercase() == f.name.to_ascii_lowercase())
+                .map(|(_, v)| v)
+            else {
+                continue; // 列未出现在本行写集中 → 不归本函数管（NOT NULL/默认值另行处理）
+            };
+            if v.is_null() {
+                continue;
+            }
+            let Some(s) = v.as_str() else {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "ENUM value domain violation on table '{}': column '{}' received non-string value {} (allowed: {})",
+                    table,
+                    f.name,
+                    v,
+                    allowed
+                        .iter()
+                        .map(|a| format!("'{a}'"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            };
+            if !allowed.iter().any(|a| a == s) {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "ENUM value domain violation on table '{}': column '{}' received '{}' (allowed: {})",
+                    table,
+                    f.name,
+                    s,
+                    allowed
+                        .iter()
+                        .map(|a| format!("'{a}'"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 )));
             }
         }
@@ -484,6 +553,12 @@ impl DsqpExecutor {
                     fk.name, fk.ref_table
                 )));
             }
+            // G-14：MATCH PARTIAL 建表时已诚实拒绝（业界无实现，PG 同）；schema API
+            // 直接设置的残留值在此防御降级 Simple——不静默假装实现了部分匹配。
+            if matches!(fk.match_kind, crate::entity::FkMatchKind::Partial) {
+                tracing::warn!(constraint = %fk.name,
+                    "FK MATCH PARTIAL not supported, degrading to SIMPLE semantics");
+            }
             let parent_rows = self.storage.scan(&fk.ref_table)?;
             // 构建父表引用键集合（复合键以 U+001F 拼接；任一引用列 NULL → 该父行不计入）。
             let mut parent_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -503,21 +578,31 @@ impl DsqpExecutor {
                     parent_keys.insert(parts.join("\u{1f}"));
                 }
             }
-            // 校验本表每一行：FK 列任一 NULL/缺失 → 豁免。
+            // 校验本表每一行（G-14 MATCH 语义决定 NULL 豁免规则）：
+            // - Simple（默认/省略 MATCH）：任一 FK 列 NULL/缺失 → 整行豁免；
+            // - Full：全 NULL → 豁免；**部分 NULL** → 违反（复合键不允许"半引用"）；
+            // - Partial：防御降级 Simple（见上方 warn）。
             for values in rows {
                 let mut local_parts: Vec<String> = Vec::with_capacity(fk.columns.len());
-                let mut all_present = true;
+                let mut null_count = 0usize;
                 for lc in &fk.columns {
                     match values.get(lc) {
                         Some(v) if !v.is_null() => local_parts.push(v.to_string()),
-                        _ => {
-                            all_present = false;
-                            break;
-                        }
+                        _ => null_count += 1,
                     }
                 }
-                if !all_present {
-                    continue;
+                let all_present = null_count == 0;
+                let all_null = null_count == fk.columns.len();
+                match fk.match_kind {
+                    crate::entity::FkMatchKind::Full if !all_present && !all_null => {
+                        return Err(crate::error::PksError::ValidationError(format!(
+                            "FOREIGN KEY '{}' MATCH FULL violation: reference columns ({}) must be all NULL or all non-NULL, partial null is not allowed",
+                            fk.name,
+                            fk.columns.join(", ")
+                        )));
+                    }
+                    _ if !all_present => continue, // Simple / 全 NULL（Full）/ Partial 降级 → 豁免
+                    _ => {}
                 }
                 let key = local_parts.join("\u{1f}");
                 if !parent_keys.contains(&key) {

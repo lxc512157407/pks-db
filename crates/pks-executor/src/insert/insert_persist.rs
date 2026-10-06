@@ -191,6 +191,15 @@ impl DsqpExecutor {
             self.rebuild_insert_secondary_indexes(req, batch_refs)?;
         }
 
+        // SQL 二级索引增量记账（Phase 2，2026-10-06）：自动提交路径逐行记账，
+        // 下次 probe 增量兑现（替代写即失效全表重建）。显式事务上方已短路。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for (key, values) in batch_refs {
+                self.sql_indexes
+                    .record_write(&req.table, &entity, *key, None, Some(values));
+            }
+        }
+
         // _pks_uid 回填。
         // ⚠️ 注释撒谎清扫（2026-09-09）：注释声称"显式事务延迟到 COMMIT 后"，
         // 但实际：①execute_insert_locked 末尾无条件调用 spawn_insert_uid_backfill

@@ -155,6 +155,19 @@ impl DsqpExecutor {
                 // 新行被前世过期时间误杀（DELETE/UPDATE 的 TTL 过滤误判新行过期）。
                 self.ttl_manager.remove(table, row.key);
             }
+            // SQL 二级索引增量记账（Phase 2）：旧行值已在手上，摘旧键精确可算。
+            if let Some(entity) = self.get_entity(table) {
+                for row in &rows {
+                    let old_map: HashMap<String, Value> = row
+                        .field_names
+                        .iter()
+                        .zip(row.values.iter())
+                        .map(|(n, v)| (n.clone(), v.to_json_value()))
+                        .collect();
+                    self.sql_indexes
+                        .record_write(table, &entity, row.key, Some(&old_map), None);
+                }
+            }
         }
 
         // 6. 构建响应（携带所有被删行的 id 以便 observer 事件推送）
