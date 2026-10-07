@@ -409,6 +409,16 @@ impl DsqpExecutor {
         // Auto-embed：缺失 $vector 时自动生成（统一入口）。
         // fail-fast：嵌入失败则整条 insert 失败，保证 SQL 行与向量同事务一致。
         self.auto_embed_if_needed(&req.table, &mut values)?;
+        // plan61 P0.2：代理主键可见化——nopk 表的分配键同步回填 `_pks_seq`
+        // 列（建表层注入，见 db_ddl.rs）。列值与物理 Row.key 恒一致，SQL 面
+        // SELECT/WHERE 可定位行。用户显式给了值则不覆盖；有 PK 表不适用。
+        if pk_field_name.is_none()
+            && let Some(entity) = self.get_entity(&req.table)
+            && entity.fields.iter().any(|f| f.name == "_pks_seq")
+            && !matches!(values.get("_pks_seq"), Some(serde_json::Value::Number(_)))
+        {
+            values.insert("_pks_seq".to_string(), json!(key));
+        }
         Ok((key, values))
     }
 }

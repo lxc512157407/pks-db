@@ -1,4 +1,5 @@
 use super::*;
+use pks_common::error::PksError;
 impl PksDb {
     /// 创建表（注册实体）
     ///
@@ -36,6 +37,26 @@ impl PksDb {
                 field_type: crate::entity::field::FieldType::String,
                 primary_key: false,
                 nullable: true, // insert 时留空，后台异步回填
+                ..Default::default()
+            });
+        }
+        // plan61 P0.2（2026-10-08）：无主键表注入代理主键列 `_pks_seq`——
+        // INSERT 的 nopk 分支（next_nopk_keys 高水位分配）会把分配键同步
+        // 回填进该列，使代理主键对 SQL 可见（SELECT/WHERE 定位行），完成
+        // 「业务键降普通列 + seq:i64 代理主键」模式从 RESP 到 SQL 建表层的
+        // 迁移（测量门②已判 2.3%，不扩 trait，收尾即止）。
+        // I64 + 尾追加（bitcask V3 列序绑定）；与 _pks_uid/_pks_owner 同款
+        // 注入纪律：有用户字段、未重复定义才注入。
+        let has_pk = entity.fields.iter().any(|f| f.primary_key);
+        if has_user_fields
+            && !has_pk
+            && !entity.fields.iter().any(|f| f.name == "_pks_seq")
+        {
+            entity.fields.push(crate::entity::field::FieldDef {
+                name: "_pks_seq".into(),
+                field_type: crate::entity::field::FieldType::I64,
+                primary_key: false,
+                nullable: true, // insert 分配后回填；存量行为空
                 ..Default::default()
             });
         }
@@ -306,5 +327,50 @@ impl PksDb {
             &self.generated_columns,
         )?;
         Ok(())
+    }
+
+    /// OPTIMIZE TABLE（plan61 P0.3-① 用户通道，2026-10-08）：按主键全表重排
+    /// 为单一 sorted run——跨批次块重叠压实 + deleted 行物理清除。
+    ///
+    /// 直通 PaxBackend::recluster_table_by_pk（rotate 强制 + 事务拒绝 + 全局
+    /// 重排一体）；非 PaxBackend（分布式 ShardBackend）返回不支持。
+    /// 与自动调度器（`start_pk_compactor`）同一收敛点，DDL 是显式触发面。
+    /// 返回 (存活行数, 重叠率降幅)。
+    pub async fn optimize_table(&self, table: &str) -> PksResult<(usize, f64)> {
+        // Arc<dyn>（'static）整体 move 进闭包，内部 downcast_ref 借用——
+        // trait 无 as_any_arc，整弧 downcast 不可用，此为标准替代。
+        let storage: Arc<dyn crate::storage::pks_backend::StorageBackend> =
+            self.storage_handle().clone();
+        let probe = |s: &Arc<dyn crate::storage::pks_backend::StorageBackend>| {
+            s.as_any()
+                .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+                .map(|pax| pax.pk_overlap_ratio(table))
+        };
+        let Some(before) = probe(&storage) else {
+            return Err(PksError::InvalidOperation(
+                "OPTIMIZE TABLE requires a PaxBackend storage".into(),
+            ));
+        };
+        let table_owned = table.to_string();
+        let run = move || {
+            let pax = storage
+                .as_any()
+                .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+                .ok_or_else(|| {
+                    PksError::InvalidOperation(
+                        "OPTIMIZE TABLE requires a PaxBackend storage".into(),
+                    )
+                })?;
+            pax.recluster_table_by_pk(&table_owned)
+        };
+        // recluster 持表锁做全表重建——spawn_blocking 让出执行线程
+        let alive = tokio::task::spawn_blocking(run)
+            .await
+            .map_err(|e| PksError::Internal(format!("optimize join error: {e}")))??;
+        // 复用闭包内 backend：重取重叠率（storage 已 move，经 alive 路径外的
+        // storage 副本——storage_handle 每 call 可再取）
+        let after = probe(self.storage_handle());
+        let drop_amt = after.map_or(before, |a| before - a);
+        Ok((alive, drop_amt))
     }
 }
