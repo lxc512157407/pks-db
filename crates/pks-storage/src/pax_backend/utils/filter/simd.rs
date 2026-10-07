@@ -104,14 +104,25 @@ pub(crate) fn simd_filter_i64_slice(slice: &[i64], target: i64, cmp: SimdCmp) ->
 
     // AVX2 快路径
     if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: `simd_filter_i64_avx2` 仅在运行时 `is_x86_feature_detected!("avx2")`
+        // 通过后才被调用，保证当前 CPU 支持 AVX2；其读取的 `slice` 与写入的
+        // `matches` 均为调用方持有的有效借用，无别名冲突。
         unsafe { simd_filter_i64_avx2(slice, target, cmp, &mut matches) };
     } else {
+        // SAFETY: SSE2 是 x86_64 基线指令集（目标平台强制可用），
+        // `simd_filter_i64_sse2` 的 `slice`/`matches` 均为有效借用。
         unsafe { simd_filter_i64_sse2(slice, target, cmp, &mut matches) };
     }
     matches
 }
 
 /// AVX2 实现：一次处理 4 个 i64
+///
+/// # Safety
+/// 调用方必须保证当前 CPU 支持 AVX2（`is_x86_feature_detected!("avx2")`），本函数
+/// 经 `#[target_feature(enable = "avx2")]` 编译，内部仅执行 AVX2 寄存器 intrinsics，
+/// 不会越界：`slice` 在 `while i + 4 <= len` 守卫下每轮读 4×8=32 字节，尾部标量
+/// 路径 `i < len` 逐元素读；`matches` 为有效 `&mut Vec`，仅做 push。
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_op_in_unsafe_fn)]
 pub(crate) unsafe fn simd_filter_i64_avx2(
@@ -146,6 +157,11 @@ pub(crate) unsafe fn simd_filter_i64_avx2(
 }
 
 /// SSE2 实现：一次处理 2 个 i64
+///
+/// # Safety
+/// SSE2 是 x86_64 基线指令集，目标平台恒可用；本函数经 `#[target_feature(enable = "sse2")]`
+/// 编译，内部仅执行 SSE2 寄存器 intrinsics。`slice` 在 `while i + 2 <= len` 守卫下
+/// 每轮读 2×8=16 字节，尾部 `i < len` 逐元素读；`matches` 为有效 `&mut Vec`，仅做 push。
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_op_in_unsafe_fn)]
 pub(crate) unsafe fn simd_filter_i64_sse2(
@@ -182,6 +198,11 @@ pub(crate) unsafe fn simd_filter_i64_sse2(
 }
 
 /// AVX2 比较掩码：返回低 4 位为 lane mask（bit i = lane i 命中）
+///
+/// # Safety
+/// 本函数经 `#[target_feature(enable = "avx2")]` 编译，调用方必须保证当前 CPU 支持
+/// AVX2。内部 intrinsics 仅对寄存器操作数 `vals`/`target`（`__m256i`）做比较/位运算，
+/// 不访问任何内存，无指针别名风险。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn simd_cmp_mask_avx2(
@@ -192,6 +213,8 @@ unsafe fn simd_cmp_mask_avx2(
     #![allow(unused_unsafe)] // Edition 2024: target_feature fn body 已 unsafe，内部 unsafe 块被编译器视为冗余但 SSE intrinsics 仍需显式 unsafe 上下文
     use std::arch::x86_64::*;
     // _mm256_movemask_epi8 每 lane 8 bit，右移 0/8/16/24 取最高位
+    // SAFETY: 本函数是 `#[target_feature(enable = "avx2")]`，AVX2 已启用；
+    // 所有 intrinsics 仅作用于寄存器操作数，不读/写任何内存，无别名问题。
     let mask_bytes = unsafe {
         match cmp {
             SimdCmp::Eq => _mm256_movemask_epi8(_mm256_cmpeq_epi64(vals, target)),
@@ -233,6 +256,11 @@ unsafe fn simd_cmp_mask_avx2(
 }
 
 /// SSE2 比较掩码：返回低 2 位为 lane mask
+///
+/// # Safety
+/// SSE2 是 x86_64 基线指令集，恒可用；本函数经 `#[target_feature(enable = "sse2")]`
+/// 编译，内部 intrinsics 仅对寄存器操作数 `vals`/`target`（`__m128i`）做比较/位运算，
+/// 不访问内存，无别名风险。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 pub(crate) unsafe fn simd_cmp_mask_sse2(
@@ -242,6 +270,8 @@ pub(crate) unsafe fn simd_cmp_mask_sse2(
 ) -> u32 {
     #![allow(unused_unsafe)]
     use std::arch::x86_64::*;
+    // SAFETY: `#[target_feature(enable = "sse2")]`（x86_64 基线，恒可用），
+    // intrinsics 仅作用于寄存器操作数，不读/写内存，无别名问题。
     let mask_bytes = unsafe {
         match cmp {
             SimdCmp::Eq => _mm_movemask_epi8(_mm_cmpeq_epi64(vals, target)),

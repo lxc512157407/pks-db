@@ -49,6 +49,30 @@ impl ColumnBlock {
         }
     }
 
+    /// O(1) 外扩 zone_map（plan ④ 更新写放大摊薄，2026-10-07）：原地更新热路径
+    /// 专用——把新值并入现有 min/max，**只放宽不收窄**，保证基于 zone_map 的
+    /// 范围剪枝永不产生假阴性（不会错误跳过含目标值的块）。
+    ///
+    /// 为什么安全：把某值改到原 min 以下时，旧 min 仍保留（范围变宽），查询
+    /// `WHERE col < 旧min` 仍不会剪掉该块；把值改到原 max 以上同理。min/max 只会
+    /// 变宽或不变，绝不缩窄 → 剪枝方向永远保守（多查，不少查）。
+    ///
+    /// 精确 min/max 由 checkpoint/merge 时的全量 `compute_zone_map` 收敛
+    /// （见 `flush_table_to_file`），此处只做廉价的增量放宽。Vector 列 zone_map=None，
+    /// 直接 no-op（剪枝本就保守放行）。distinct_count/null_count 不在此更新
+    /// （仅用于 advisory 优化，stale 不影响正确性）。
+    pub fn widen_zone_map(&mut self, val: &ColumnValue) {
+        if let Some(ref mut zm) = self.zone_map {
+            let mut min = Some(zm.min.clone());
+            let mut max = Some(zm.max.clone());
+            Self::update_min_max(val, &mut min, &mut max);
+            if let (Some(m), Some(x)) = (min, max) {
+                zm.min = m;
+                zm.max = x;
+            }
+        }
+    }
+
     /// 更新最小/最大值
     pub(crate) fn update_min_max(
         val: &ColumnValue,
@@ -121,5 +145,49 @@ impl ColumnBlock {
         // 回退：异构列走原始多通行
         self.compute_zone_map();
         self.auto_encode();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// plan ④（2026-10-07）：验证 widen_zone_map 只放宽不收窄——这是把全列重扫
+    /// 换成 O(1) 外扩后，范围剪枝仍不丢行的正确性基石。
+    #[test]
+    fn widen_zone_map_only_broadens() {
+        let mut col = ColumnBlock::new();
+        for v in [10i64, 50, 100] {
+            col.push(ColumnValue::I64(v));
+        }
+        col.row_count = 3;
+        col.finalize();
+        col.compute_zone_map();
+        assert_eq!(col.zone_map.as_ref().unwrap().min, ColumnValue::I64(10));
+        assert_eq!(col.zone_map.as_ref().unwrap().max, ColumnValue::I64(100));
+
+        // 低于原 min：min 放宽到 5，max 不变（避免把值改到 min 以下时剪枝假阴性丢行）
+        col.widen_zone_map(&ColumnValue::I64(5));
+        assert_eq!(col.zone_map.as_ref().unwrap().min, ColumnValue::I64(5));
+        assert_eq!(col.zone_map.as_ref().unwrap().max, ColumnValue::I64(100));
+
+        // 高于原 max：max 放宽到 200，min 不变
+        col.widen_zone_map(&ColumnValue::I64(200));
+        assert_eq!(col.zone_map.as_ref().unwrap().min, ColumnValue::I64(5));
+        assert_eq!(col.zone_map.as_ref().unwrap().max, ColumnValue::I64(200));
+
+        // 区间内值：min/max 均不变
+        col.widen_zone_map(&ColumnValue::I64(42));
+        assert_eq!(col.zone_map.as_ref().unwrap().min, ColumnValue::I64(5));
+        assert_eq!(col.zone_map.as_ref().unwrap().max, ColumnValue::I64(200));
+    }
+
+    /// None zone_map（Vector 列类比）：widen 必须安全 no-op，绝不 panic 或造出假统计。
+    #[test]
+    fn widen_zone_map_none_is_noop() {
+        let mut col = ColumnBlock::new();
+        col.zone_map = None;
+        col.widen_zone_map(&ColumnValue::I64(1));
+        assert!(col.zone_map.is_none());
     }
 }

@@ -47,7 +47,7 @@ pub mod sql_compat {
 use crate::engine::PksDb;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "sql-compat")]
-use sqlparser::ast::{Expr, ObjectName, Statement};
+use sqlparser::ast::{Delete, Expr, Insert, Merge, ObjectName, Statement, Update};
 use crate::SqlResponse;
 
 /// SQL 兼容插件（Feature gate 控制）
@@ -63,22 +63,123 @@ impl SqlCompatPlugin {
         Self { db }
     }
 
-    /// 执行 SQL 查询（核心入口）
+    /// 执行 SQL（核心入口）。
+    ///
+    /// 支持分号分隔的多语句批处理（G-03）：逐条顺序执行、失败即停，结果聚合为
+    /// `SqlResponse.batch`。单语句请求保持原有单一响应形态（pgwire 等消费方兼容）。
     pub async fn execute(&self, sql: &str) -> SqlResponse {
         let start = std::time::Instant::now();
 
-        // Step 1: 解析 SQL
+        // Step 1: 解析 SQL（支持多语句）
         let statements = match crate::sql_compat::parser::parse_sql(sql) {
             Ok(stmts) => stmts,
             Err(e) => return SqlResponse::error(format!("SQL parsing failed: {}", e)),
         };
+        if statements.is_empty() {
+            return SqlResponse::error("empty SQL statement".into());
+        }
 
-        // 仅支持单语句查询
-        let statement = if statements.len() == 1 {
-            statements.into_iter().next().unwrap()
-        } else {
-            return SqlResponse::error("only single-statement queries are supported (batch statements not yet supported)".into());
-        };
+        // 单语句：保持原有行为（响应形态不变，pgwire 等消费方无需改造）
+        if statements.len() == 1 {
+            return self.execute_one(statements.into_iter().next().unwrap(), sql, start).await;
+        }
+
+        // 多语句批处理：顺序执行、失败即停（G-03）。
+        // 语义对齐 PG simple query 的非自动回滚行为——plugin 路径无跨请求事务，
+        // 批内顺序执行即可；某条失败后停止执行剩余语句，已生效的副作用不回滚。
+        let mut results: Vec<SqlResponse> = Vec::with_capacity(statements.len());
+        for stmt in statements {
+            let r = self.execute_one(stmt, sql, start).await;
+            let ok = r.success;
+            results.push(r);
+            if !ok {
+                break;
+            }
+        }
+        let all_ok = results.iter().all(|r| r.success);
+        SqlResponse {
+            success: all_ok,
+            rows: vec![],
+            message: if all_ok {
+                None
+            } else {
+                Some(format!(
+                    "batch aborted after {} statement(s); see `batch` field for per-statement results",
+                    results.len()
+                ))
+            },
+            execution_time_us: None,
+            batch: Some(results),
+        }
+    }
+
+    /// 执行单条语句（G-03 批处理拆分出的公共路径）。
+    async fn execute_one(
+        &self,
+        statement: Statement,
+        sql: &str,
+        start: std::time::Instant,
+    ) -> SqlResponse {
+        // D 梯队边界诚实化：事务控制语句（BEGIN/START TRANSACTION / COMMIT / ROLLBACK /
+        // SAVEPOINT / RELEASE SAVEPOINT）在 plugin（pgwire/MCP）路径不被支持——该路径
+        // 是单语句、无状态、无跨请求会话的，无法承载跨语句事务或保存点栈。明确指向
+        // HTTP /sql router 路径（其经 executor 原生事务 + TxnSessionRegistry
+        // 支持跨请求事务与 SAVEPOINT / ROLLBACK TO / RELEASE），而非静默走入翻译器
+        // 的"unsupported SQL type" 兜底。
+        if matches!(
+            statement,
+            Statement::StartTransaction { .. }
+                | Statement::Commit { .. }
+                | Statement::Rollback { .. }
+                | Statement::Savepoint { .. }
+                | Statement::ReleaseSavepoint { .. }
+        ) {
+            return SqlResponse::error(
+                "transactions (BEGIN/START TRANSACTION/COMMIT/ROLLBACK/SAVEPOINT/RELEASE) are not supported on the pgwire/MCP plugin path, which is single-statement and stateless; use the HTTP /sql router path, which supports transactional execution".into(),
+            );
+        }
+
+        // Item 4 DML 增强拦截：INSERT...SELECT / UPDATE 表达式赋值 / DELETE RETURNING。
+        // 这些形态基础转译器无法表达为纯 DSQP；plugin 路径无 DataFusion，故在此用
+        // 引擎原语等价实现（见 lib_impl/dml_enh.rs）。
+        if let Statement::Insert { 0: insert } = &statement {
+            if crate::lib_impl::dml_enh::is_insert_select(insert) {
+                return self.handle_insert_select(insert.clone()).await;
+            }
+        }
+        if let Statement::Update { 0: update } = &statement {
+            if update
+                .assignments
+                .iter()
+                .any(|a| !crate::lib_impl::dml_enh::is_literal_expr(&a.value))
+            {
+                return self.handle_update_expr(update.clone()).await;
+            }
+        }
+        if let Statement::Delete { 0: delete } = &statement {
+            if delete.returning.is_some() {
+                return self.handle_delete_returning(delete.clone()).await;
+            }
+        }
+
+        // MERGE INTO ... USING ... ON ... WHEN ...：plugin 路径无 DataFusion，用引擎原语
+        // 等价编排（见 lib_impl/merge.rs）。必须在基础转译器之前拦截，否则会落入
+        // "unsupported SQL type" 兜底。
+        if let Statement::Merge(merge) = &statement {
+            return self.handle_merge(merge).await;
+        }
+
+        // Item 5 plugin 边界诚实化：聚合/GROUP BY/JOIN/子查询需要 DataFusion，
+        // 而 plugin（pgwire/MCP）路径只有 DSQP 执行层、无 DataFusion。这类查询若走
+        // 基础转译器可能静默丢结果或抛晦涩错误，故在此结构性探测并给出清晰指引，
+        // 要求改走 HTTP /sql router 路径（DataFusion 兜底）。
+        if matches!(statement, Statement::Query(_))
+            && crate::lib_impl::dml_enh::is_complex_select(&statement)
+        {
+            return SqlResponse::error(
+                "this query uses aggregates/GROUP BY/JOIN/subqueries which require the HTTP /sql router path (DataFusion-backed); the pgwire/MCP plugin path is DSQP-only".into(),
+            );
+        }
 
         // Step 2: 尝试转译为 DsqpRequest（用于DML语句）
         // 无列清单 INSERT 需要 schema 列序对位 VALUES（🔴 静默丢数据修复）。
@@ -104,7 +205,6 @@ impl SqlCompatPlugin {
 
         // Step 4: 执行 DsqpRequest（复用现有执行层）
         let dsqp_request = translation_result.unwrap();
-        
 
         match self.db.execute_async(dsqp_request).await {
             Ok(response) => {
@@ -120,6 +220,7 @@ impl SqlCompatPlugin {
                     rows,
                     message: response.error,
                     execution_time_us: Some(execution_time),
+                    batch: None,
                 }
             }
             Err(e) => SqlResponse::error(format!("execution failed: {}", e)),

@@ -15,6 +15,9 @@ pub fn load_table_from_file(
     entity: &EntityDef,
 ) -> io::Result<super::super::pax_table::PaxTable> {
     let file = File::open(path)?;
+    // SAFETY: `file` 以只读方式打开，且 `mmap` 借用 `file`（`Mmap` 持有 `File` 句柄），
+    // 在 `mmap` 存活期间 `file` 不会被 drop；本函数不会写或截断了该文件，故
+    // 内存映射的底层文件内容保持稳定，无 UB。
     let mmap = unsafe { Mmap::map(&file)? };
     let data = &mmap[..];
     let mut pos = 0;

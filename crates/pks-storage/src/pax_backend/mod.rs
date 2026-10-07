@@ -62,6 +62,10 @@ pub mod utils;
 pub mod wal_codec;
 #[cfg(test)]
 mod write_agg_tests;
+#[cfg(test)]
+mod cold_flush_sort_tests;
+mod bulk_cluster_cost_tests;
+mod orderliness_audit_tests;
 /// 重导出：供外部（benchmark 等）直接使用 PaxWalEntry/PaxWalOp 类型
 pub use wal_codec::{PaxWalEntry, PaxWalOp};
 
@@ -127,6 +131,7 @@ use serde_json::Value;
 const SPECULATIVE_MAX_ROWS: u64 = 16384;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -272,6 +277,55 @@ pub struct PaxBackend {
     /// WAL replay / 后续写入（delta 层），扫描时与磁盘基线（stable 层）合并
     /// ——TiFlash DeltaTree 同构：行 delta + 列 stable。
     lazy_sources: dashmap::DashMap<String, Arc<utils::pax_lazy::LazyPaxSource>>,
+
+    /// 冷区下刷「主键升序」开关（实验特性，**默认关**）。
+    ///
+    /// 动机见 `docs/design/orderliness-audit-20261007.md`：巡检证明「冷区主键
+    /// 天然有序」是**写入到达序的副产品**，不是架构保证——回填历史 / 多源并行
+    /// 导入 / 乱序到达会让每个块的 min/max 覆盖全域 ⇒ zone_map 剪枝归零
+    /// （随机组实测 0.0%，倒序/顺序组 46.7%）。
+    ///
+    /// 打开后：`rotate_hot_to_cold` 与 `bulk_insert_columnar` 在**构建 PAX 块前**
+    /// 按主键升序排列输入行 ⇒ 块内非降 + 块区间不重叠（zone_map 分区复活，
+    /// 且未来可块内二分——注意「能剪」与「能二分」是两件事，降序只能剪不能二分，
+    /// 故统一排**升序**）。
+    ///
+    /// 成本形态：只搬 `(i64, u8, Vec<u8>)` 元组本身（24~32B/行），**不拷 payload
+    /// 堆内存**（Vec 移动是指针搬运）。bulk 直写路径实测 34.5 ns/行；rotate 路径
+    /// 基线本就约 517 ns/行 ⇒ 同一笔绝对成本只占约 +7%。
+    ///
+    /// 与 `cluster_by` 的关系：`recluster_table(Some(col))` 是**显式**聚类（可按
+    /// 非主键列）；本开关是**隐式**按主键排序，无需 DDL、无需重排全表。
+    pub(crate) sort_cold_flush_by_pk: AtomicBool,
+}
+
+/// `sort_cold_flush_by_pk` 的进程级默认值来源。
+///
+/// **默认开**（2026-10-07 起）：冷区下刷默认按主键升序，换取 zone_map 跨块
+/// 剪枝 + 未来块内二分。用环境变量 `PKS_PAX_COLD_FLUSH_SORT_PK=0|false|off`
+/// 可覆盖回默认关（退回「到达序」布局）。读一次即定，运行期改由
+/// `set_sort_cold_flush_by_pk` 按实例调整。
+pub(crate) fn cold_flush_pk_sort_default() -> bool {
+    std::env::var("PKS_PAX_COLD_FLUSH_SORT_PK")
+        .map(|v| !matches!(v.as_str(), "0" | "false" | "FALSE" | "off"))
+        .unwrap_or(true)
+}
+
+// ===== 外部加速层接口（查询加速缓存落盘版本键，plan ③ 2026-10-06） =====
+//
+// `table_seq` 暴露 PAX v5 头的写代际（每次 flush 成功 bump、跨重启持久），
+// 供 SQL 二级索引缓存等加速层做「版本键」校验：落盘缓存记录的 seq 与当前
+// storage seq 一致 ⇒ 数据自落盘后未变 ⇒ 缓存可安全复用；不一致 ⇒ 数据已变
+// ⇒ 缓存须重建。**永不读陈旧快照**。表不存在返回 0（等价于「无版本」，调用方
+// 按未开落盘处理）。仅读 `tables` 注册表 + 单表 `seq`，不触发任何写/IO。
+impl PaxBackend {
+    /// 取某表当前写代际 seq（PAX v5 头，持久）。表不存在返回 0。
+    pub fn table_seq(&self, table: &str) -> u64 {
+        match self.tables.get(table) {
+            Some(t) => t.lock().seq,
+            None => 0,
+        }
+    }
 }
 
 // ===== 模块拆分（2026-09-26，自原 1815 行 mod.rs 拆出 impl 分族）=====

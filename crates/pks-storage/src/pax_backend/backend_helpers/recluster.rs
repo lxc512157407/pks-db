@@ -103,26 +103,39 @@ impl PaxBackend {
             }
         }
     }
-    /// 审计 AUDIT-2026-09-20-BATCH8-8.3：rotate 重复注册防护。
-    ///
-    /// 根因：spawn_hot_region_cleanup 的 engine.remove 是 rayon 异步且吞错，
-    /// 删除滞后期间下一次 rotate 的 scan_raw_fmt_bitcask 会重扫到上轮已旋转
-    /// 的旧行，无防护的再注册会让同一行在多个块重复存在（实测 lineitem 6M 行
-    /// 膨胀到 2049 万，+242%）。key 已在 key_index = 该行已进列存 = 重复搬运，
-    /// 软删新块对应行（与 delete_row 同语义，scan 侧按 deleted 过滤，零数据搬动）。
-    /// 竞态安全：调用点持有表锁，key_index 读取与新块注册在同一临界区内。
-    pub(crate) fn drop_duplicate_rows_in_blocks(
-        t: &mut super::PaxTable,
-        blocks: &mut [crate::pax_backend::pax_blocks::PaxBlock],
-    ) {
-        for block in blocks.iter_mut() {
-            for (offset, &key) in block.keys.iter().enumerate() {
-                if t.key_index.get(key).is_some() {
-                    block.deleted[offset] = true;
+/// 审计 AUDIT-2026-09-20-BATCH8-8.3：rotate 重复 key 归并——**旧让位新**。
+///
+/// 背景（原版缺陷，2026-10-03 修复）：原实现"key 已在 key_index → 软删**新**
+/// 行"，对两类场景一刀切错了半边：
+/// 1. **重扫场景**（原防御目标）：spawn_hot_region_cleanup 滞后期间，下轮
+///    rotate 重扫到上轮已旋转旧行——旧/新行是**同一份数据**，谁活都对；
+/// 2. **热区新版本场景**（原版净丢更新）：冷区旧版 + 热区新版（UPDATE 重
+///    定向写入）→ 原版软删新版、cleanup 再删热区 → **两版皆失**（实测
+///    `hot_redirect_diag_tests.rs`：save/reopen 后 get 返回 None）。
+///
+/// 统一语义：热区行永远是该 key 的**最新版本**（读路径热区优先、写路径
+/// 热区覆盖的既定约定）→ 注册时 key 冲突 = 软删**旧块行**，新行接管
+/// key_index。重扫场景下旧块行软删（值与新行相同，数据无损；空间由
+/// batch-4/5 compaction 与 delete_row 同生命周期回收）。
+/// 竞态安全：调用点持有表锁，key_index 读取/写入与块注册在同一临界区内。
+pub(crate) fn drop_duplicate_rows_in_blocks(
+    t: &mut super::PaxTable,
+    blocks: &mut [crate::pax_backend::pax_blocks::PaxBlock],
+) {
+    // 先收集新行 key 集（借用分割：blocks 迭代与 t 可变操作分开）
+    let new_keys: Vec<i64> = blocks.iter().flat_map(|b| b.keys.iter().copied()).collect();
+    // 旧让位：软删 key_index 中已存在的旧行（值被同 key 新行取代）
+    for &key in &new_keys {
+        if let Some((old_block, old_off)) = t.key_index.get(key) {
+            if let Some(block) = t.blocks.get_mut(old_block) {
+                if old_off < block.deleted.len() && !block.deleted[old_off] {
+                    block.deleted[old_off] = true;
+                    t.block_dirty.mark_block_dirty(old_block);
                 }
             }
         }
     }
+}
     /// plan33 W2：设聚类键并全表重排（v1 唯一设键通道）。
     ///
     /// - `cluster_by = Some(col)`：验证列存在且类型受支持（数值/日期族，
@@ -183,6 +196,37 @@ impl PaxBackend {
             Ok(t.total_rows)
         }
     }
+
+    /// 压实（跨批次全局有序）：按**主键**把全表冷区重排成一个全局不重叠的 sorted run。
+    ///
+    /// 与 `recluster_table(Some(col))`（按命名列聚类）对称，但排序键是行主键本身，
+    /// 无需 DDL、无需 `cluster_by` 列声明。写路径 `sort_cold_flush_by_pk` 只保证
+    /// 块内有序 + 同批次块间不重叠；本方法是把多批次 sorted run 归并成全局一个的
+    /// 「压实」动作——zone_map 跨块剪枝彻底生效 + 全表可块内二分。
+    ///
+    /// 实现：强制旋转热区（全量行并入冷区）→ 拒绝活跃事务（409 语义）→ 持表锁调
+    /// `PaxTable::recluster_sorted_by_pk`。返回存活行数。
+    pub fn recluster_table_by_pk(&self, table: &str) -> PksResult<usize> {
+        // 强制旋转热区（重排要求全量行在 blocks/buffer，bitcask 里的行
+        // 旋转后并入）——与 save 同款 force 语义
+        self.rotate_hot_to_cold_force(table)?;
+
+        // 事务拒绝（409 语义，plan33 §W2）：重排会清空重建 blocks/key_index，
+        // 活跃事务的快照引用将悬空。全表独占操作，任一活跃事务即拒绝。
+        if !self.transactions.read().is_empty() {
+            return Err(PksError::TransactionError(format!(
+                "recluster_table_by_pk '{}' rejected: active transaction in progress",
+                table
+            )));
+        }
+
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::TableNotFound(table.to_string()));
+        };
+        let mut t = table_arc.lock();
+        Ok(t.recluster_sorted_by_pk())
+    }
+
     /// fallback 行（非 V2/V3 自描述格式）：scan 出 CompactValue 后批量插入。
     pub(crate) fn register_fallback_rows(
         &self,
@@ -267,6 +311,21 @@ impl PaxBackend {
         }
 
         // Phase 2: 锁外并行构建 blocks（无竞争，rayon 全速跑）
+        //
+        // ── 冷区下刷「主键升序」开关（默认关）──
+        // 与 rotate 路径同语义：`sort_cold_flush_by_pk` 时先把 (key, row) 向量按
+        // 主键升序重排，再交给 par_chunks 顺序切块 ⇒ 块内非降 + 块区间不重叠。
+        // **这里只拷 24B/行的胖指针元组**，`Vec<CompactValue>` 的堆内存不搬。
+        // 放在 WAL 之后：WAL 条目自带 key，重排不影响 replay 语义。
+        let rows_sorted = if self.sort_cold_flush_by_pk() {
+            let mut s: Vec<(i64, &[CompactValue])> = rows.to_vec();
+            s.sort_unstable_by_key(|(k, _)| *k);
+            Some(s)
+        } else {
+            None
+        };
+        let rows: &[(i64, &[CompactValue])] = rows_sorted.as_deref().unwrap_or(rows);
+
         let adaptive_bs = super::pax_table_write::adaptive_block_size(rows.len());
 
         use rayon::prelude::*;

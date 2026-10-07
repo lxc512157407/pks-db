@@ -89,7 +89,7 @@ fn pax_incremental_checkpoint_tracks_dirty_blocks() {
     let dirty = ckpt.dirty_blocks();
     assert_eq!(dirty, vec![2, 4]);
     assert_eq!(ckpt.dirty_count(), 2);
-    assert!(!ckpt.should_merge()); // 2 < 64
+    assert!(!ckpt.should_merge_dirty(2, 100_000)); // 2 < 64
 }
 
 #[test]
@@ -98,10 +98,10 @@ fn pax_incremental_checkpoint_respects_merge_threshold() {
 
     ckpt.mark_block_dirty(0);
     ckpt.mark_block_dirty(1);
-    assert!(!ckpt.should_merge());
+    assert!(!ckpt.should_merge_dirty(2, 100_000));
 
     ckpt.mark_block_dirty(2);
-    assert!(ckpt.should_merge());
+    assert!(ckpt.should_merge_dirty(3, 100_000));
 }
 
 #[test]

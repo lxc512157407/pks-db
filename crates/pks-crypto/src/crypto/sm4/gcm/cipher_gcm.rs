@@ -87,6 +87,9 @@ impl Sm4Cipher {
         while offset + 128 <= data.len() {
             let counters = Self::gen_8_counters(&counter);
             // 8 块计数器并行加密（ECB，同一轮密钥）
+            // SAFETY: 进入 AVX2 路径前已通过 `super::avx2::has_avx2()` 运行时检测，CPU
+            // 支持 AVX2（`encrypt_8blocks_avx2` 的 # Safety 要求）。`self.rk` 为 `[u32; 32]`、
+            // `counters` 为 `[[u8; 16]; 8]`（由 `gen_8_counters` 生成），均满足该 unsafe fn 的不变量。
             let keystreams = unsafe { super::avx2::encrypt_8blocks_avx2(&self.rk, &counters) };
             // keystream XOR 明文（8 块 = 128 字节）
             for (idx, ks) in keystreams.iter().enumerate() {

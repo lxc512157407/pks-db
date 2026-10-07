@@ -61,6 +61,9 @@ mod tests {
             )]),
             mode: crate::entity::relation::NamespaceMode::Region,
             cluster_by: Some("id".into()),
+            indexes: HashMap::new(),
+            checks: HashMap::new(),
+            foreign_keys: HashMap::new(),
         }
     }
 

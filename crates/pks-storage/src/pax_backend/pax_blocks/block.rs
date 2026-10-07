@@ -161,4 +161,39 @@ impl PaxBlock {
 
          })
     }
+
+    /// 点查（投影窄化）：从指定行只读取 `col_indices` 列出的列，组装成 field_names=proj_fields 子集的 Row。
+    ///
+    /// 冷区点查窄化（plan ②，2026-10-07）：`SELECT a,b FROM t WHERE pk=?` 之类查询
+    /// 只需少数列，原 `get_row` 会物化整行所有列（PAX 列存全部列读一遍）。
+    /// 本方法只读取投影列索引，减少 PAX 列存的列读取量（延迟物化下沉到块级点查）。
+    /// `proj_fields` 必须与 `col_indices` 一一对应（同顺序、同长度），由调用方（PaxTable）保证。
+    pub fn get_row_projected(
+        &self,
+        offset: usize,
+        col_indices: &[usize],
+        proj_fields: &Arc<Vec<String>>,
+    ) -> Option<Row> {
+        if offset >= self.row_count || self.deleted[offset] {
+            return None;
+        }
+        let key = self.keys[offset];
+        let mut values = smallvec::SmallVec::with_capacity(col_indices.len());
+        for &col_idx in col_indices {
+            let cv = if col_idx < self.columns.len() {
+                column_get_compact(&self.columns[col_idx], offset)
+            } else {
+                CompactValue::Null
+            };
+            values.push(cv);
+        }
+        Some(Row {
+            key,
+            field_names: Arc::clone(proj_fields),
+            values,
+
+         system_values: std::collections::HashMap::new(),
+
+         })
+    }
 }

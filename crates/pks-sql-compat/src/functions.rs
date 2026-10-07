@@ -360,6 +360,25 @@ pub fn create_json_contains_udf() -> Result<ScalarUDF, String> {
     Ok(jsonb_functions::json_contains_udf())
 }
 
+/// MySQL `GET_LOCK(name, timeout)`（③ 收编，2026-10-08）：进程级简化咨询锁，
+/// 返回 1=获取 / 0=争用 / NULL=非法入参。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_get_lock_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::get_lock_udf())
+}
+
+/// MySQL `RELEASE_LOCK(name)`（③ 收编，2026-10-08）：返回 1=释放 / 0=未持。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_release_lock_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::release_lock_udf())
+}
+
+/// MySQL `EXTRACTVALUE(xml, xpath)`（③ 收编，2026-10-08）：受限 XPath 文本抽取。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_extractvalue_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::extractvalue_udf())
+}
+
 #[cfg(all(test, feature = "datafusion-integration"))]
 mod coverage_tests {
     //! plan41 批 22：functions.rs 首覆盖——UDF 工厂全员构造与命名。
@@ -425,6 +444,9 @@ mod coverage_tests {
             (create_time_udf, "time"),
             (create_date_udf, "date"),
             (create_timestamp_udf, "timestamp"),
+            (create_get_lock_udf, "get_lock"),
+            (create_release_lock_udf, "release_lock"),
+            (create_extractvalue_udf, "extractvalue"),
         ];
         for (factory, expected_name) in cases {
             let udf = factory().unwrap_or_else(|e| panic!("{expected_name} 构造失败: {e}"));

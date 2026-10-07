@@ -1,5 +1,56 @@
 use super::*;
 impl PaxBackend {
+    /// plan28 W8 补口：bitcask 热区行按 schema 归一 Decimal/F64 列形态。
+    ///
+    /// 热区行来自 bitcask 行存（无 schema 解码），Decimal 字段停留在
+    /// 字符串/数字形态；而 pax 行扫描（rows_scan）与块路径都产出
+    /// `CompactValue::Decimal128`。同一列旋转前后形态漂移会让 DSQP 聚合
+    /// 的 i128 精确通道（decimal_field）失效、ORDER BY 落入 (Str,Str)
+    /// 字典序（"9.99" > "10.00"）、canonical 输出补零缺位。
+    ///
+    /// 归一语义与 `PaxTable::normalize_decimal_row` / `normalize_f64_string_row`
+    /// 逐字相同（按行内字段名对齐 schema——热区行可能是投影裁剪后的子集）；
+    /// 无 schema 的表 / 无 Decimal+F64 列的表零开销跳过；幂等（已是
+    /// Decimal128 的值原样保留，脏字符串保持原样——写入侧已置 null 位）。
+    pub(crate) fn normalize_hot_rows(&self, table: &str, rows: &mut [Row]) {
+        if rows.is_empty() {
+            return;
+        }
+        let Some(entity) = self.entity_graph.read().get(table).map(|e| e.value().clone()) else {
+            return;
+        };
+        let has_decimal_or_f64 = entity
+            .fields
+            .iter()
+            .any(|f| matches!(f.field_type, pks_common::entity::FieldType::Decimal { .. } | pks_common::entity::FieldType::F64));
+        if !has_decimal_or_f64 {
+            return;
+        }
+        for row in rows.iter_mut() {
+            let mut dec: Vec<(usize, u8)> = Vec::new();
+            let mut f64s: Vec<usize> = Vec::new();
+            for (i, name) in row.field_names.iter().enumerate() {
+                match entity
+                    .fields
+                    .iter()
+                    .find(|f| &f.name == name)
+                    .map(|f| &f.field_type)
+                {
+                    Some(pks_common::entity::FieldType::Decimal { scale, .. }) => {
+                        dec.push((i, *scale));
+                    }
+                    Some(pks_common::entity::FieldType::F64) => f64s.push(i),
+                    _ => {}
+                }
+            }
+            if dec.is_empty() && f64s.is_empty() {
+                continue;
+            }
+            PaxTable::normalize_decimal_row(&dec, row);
+            PaxTable::normalize_f64_string_row(&f64s, row);
+        }
+    }
+
     /// 全表扫描
     pub(crate) fn do_scan(&self, table: &str) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
@@ -106,7 +157,9 @@ impl PaxBackend {
     }
     /// 全表扫描 bitcask 热区
     pub(crate) fn scan_bitcask(&self, table: &str) -> PksResult<Vec<Row>> {
-        StorageBackend::scan(&self.bitcask, table)
+        let mut rows = StorageBackend::scan(&self.bitcask, table)?;
+        self.normalize_hot_rows(table, &mut rows);
+        Ok(rows)
     }
     /// 投影扫描 bitcask 热区
     pub(crate) fn scan_projected_bitcask(
@@ -114,7 +167,9 @@ impl PaxBackend {
         table: &str,
         fields: &[String],
     ) -> PksResult<Vec<Row>> {
-        StorageBackend::scan_projected(&self.bitcask, table, fields)
+        let mut rows = StorageBackend::scan_projected(&self.bitcask, table, fields)?;
+        self.normalize_hot_rows(table, &mut rows);
+        Ok(rows)
     }
     /// 过滤扫描 bitcask 热区
     pub(crate) fn scan_filtered_bitcask(
@@ -122,7 +177,9 @@ impl PaxBackend {
         table: &str,
         filters: &HashMap<String, Value>,
     ) -> PksResult<Vec<Row>> {
-        StorageBackend::scan_filtered(&self.bitcask, table, filters)
+        let mut rows = StorageBackend::scan_filtered(&self.bitcask, table, filters)?;
+        self.normalize_hot_rows(table, &mut rows);
+        Ok(rows)
     }
     /// 过滤+投影扫描 bitcask 热区（P0 修复：scan_filtered_projected 合并时
     /// 热区返回全列导致投影错位——SELECT name 返回整行。修复：热区结果
@@ -163,6 +220,7 @@ impl PaxBackend {
 
              });
         }
+        self.normalize_hot_rows(table, &mut projected);
         Ok(projected)
     }
     /// 原始二进制扫描 bitcask 热区
@@ -188,7 +246,9 @@ impl PaxBackend {
         start: i64,
         end: i64,
     ) -> PksResult<Vec<Row>> {
-        StorageBackend::scan_range(&self.bitcask, table, start, end)
+        let mut rows = StorageBackend::scan_range(&self.bitcask, table, start, end)?;
+        self.normalize_hot_rows(table, &mut rows);
+        Ok(rows)
     }
     /// 合并 pax 和 bitcask 的行，bitcask 数据优先（更新更及时）。
     ///

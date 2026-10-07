@@ -90,6 +90,33 @@ mod block_tests {
     }
 
     #[test]
+    fn get_row_projected_subset() {
+        let block = build_sample_block(6);
+        let proj_fields =
+            std::sync::Arc::new(vec!["id".to_string(), "name".to_string()]);
+        let row = block
+            .get_row_projected(2, &[0, 2], &proj_fields)
+            .expect("offset 2 应有行");
+        assert_eq!(row.key, 2);
+        // field_names 仅为投影子集（不含 score）
+        assert_eq!(
+            row.field_names.as_ref(),
+            &["id".to_string(), "name".to_string()]
+        );
+        assert_eq!(row.values.len(), 2);
+        // 值对应 id=2 / name=n2（score 列未被读取）
+        assert_eq!(row.values[0], pks_common::value::CompactValue::I64(2));
+        assert_eq!(
+            row.values[1],
+            pks_common::value::CompactValue::String("n2".to_string())
+        );
+        // 越界 offset 返回 None
+        assert!(block
+            .get_row_projected(99, &[0, 2], &proj_fields)
+            .is_none());
+    }
+
+    #[test]
     fn column_get_compact_i64_and_str() {
         let block = build_sample_block(3);
         let id_col = &block.columns[0];

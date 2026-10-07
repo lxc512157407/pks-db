@@ -68,10 +68,17 @@ mod bin_udf_impl {
             // BATCH-49 修复：原实现仅支持标量且把多值 concat 进单串——
             // `select bin(col) from 多行表` 直接 "supports scalar args only"
             //（bug15583 语句实锤）。MySQL bin() 逐行输出二进制字符串。
-            let n = args.number_rows.max(1);
             let first = args.args.first().cloned().unwrap_or(ColumnarValue::Scalar(
                 ScalarValue::Int64(None),
             ));
+            // 边界修正（csv.slt 实锤）：n 取输入数组真实长度，不能用
+            // number_rows.max(1) 兜底——空数组（0 行 batch）时 number_rows=0，
+            // 强成 1 后对长度 0 数组 try_from_array(0) 触发 BinaryArray::value(0)
+            // 越界 panic（arrow byte_array.rs:343）。
+            let n = match &first {
+                ColumnarValue::Scalar(_) => 1,
+                ColumnarValue::Array(arr) => arr.len(),
+            };
             let values: Vec<Option<String>> = (0..n)
                 .map(|i| {
                     let sv = match &first {
@@ -142,6 +149,36 @@ mod bin_udf_tests {
                 assert_eq!(sa.value(2), "11111111", "bin(255)");
             }
             other => panic!("array 入参必须产 array: {other:?}"),
+        }
+    }
+
+    /// 回归钉（csv.slt）：空数组（0 行 batch）入参必须产出**长度 0** 的数组，
+    /// 不得因 number_rows.max(1) 兜底而对长度 0 数组 try_from_array(0) 越界
+    /// panic（arrow byte_array.rs:343 BinaryArray::value(0)）。
+    #[test]
+    fn bin_empty_array_no_panic() {
+        use super::bin_udf_impl::BinUdf;
+        use datafusion::arrow::array::{Array, ArrayRef, Int64Array};
+        use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl};
+        use std::sync::Arc;
+        let udf = BinUdf::new();
+        let arr: ArrayRef = Arc::new(Int64Array::from(Vec::<Option<i64>>::new()));
+        let out = udf
+            .invoke_with_args(ScalarFunctionArgs {
+                args: vec![ColumnarValue::Array(arr)],
+                arg_fields: vec![],
+                number_rows: 0,
+                return_field: Arc::new(datafusion::arrow::datatypes::Field::new(
+                    "o",
+                    datafusion::arrow::datatypes::DataType::Utf8,
+                    true,
+                )),
+                config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+            })
+            .expect("invoke on empty array");
+        match out {
+            ColumnarValue::Array(a) => assert_eq!(a.len(), 0, "空数组入参必须产长度 0 数组"),
+            ColumnarValue::Scalar(_) => panic!("空数组入参不得产出标量"),
         }
     }
 }

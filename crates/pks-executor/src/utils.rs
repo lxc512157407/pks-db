@@ -21,7 +21,9 @@ use std::collections::HashMap;
 /// ⚠️ 单一事实来源：在线插入（`index_text_if_present`）与重启重建
 /// （`rebuild_text_indexes_on_recover`）必须共用同一份清单，否则会出现
 /// "插入时按 A 建索引、重启后按 B 重建" 的语义漂移（检索结果前后不一致）。
-pub(crate) const TEXT_INDEX_FIELDS: &[&str] =
+/// G-18：升为 pub + lib.rs re-export——SQL DDL 层（FULLTEXT 约束注册）
+/// 据此判定声明列是否有真索引在背后（pks-datafusion/plugin 引用同一清单）。
+pub const TEXT_INDEX_FIELDS: &[&str] =
     &["$text", "content", "text", "body", "description", "title"];
 
 /// 独立函数：提取单表过滤条件（不需要实例，但需要 entity_graph 判定表名归属）
@@ -30,6 +32,13 @@ pub fn extract_table_filters(
     table: &str,
     entity_graph: &DashMap<String, EntityDef>,
 ) -> HashMap<String, Value> {
+    // 复合逻辑键（$or/$and/$not/$nor）：必须原样保留。
+    // 修复（2026-10-03）：原 `!k.starts_with('$')` 把它们当"系统键"剥掉，
+    // 复合谓词 DELETE/SELECT 的 filters 沦为空 → 触发"提供了却解析不出"拒绝
+    // （或 router 层吞错转 DF 兜底后静默零删）。存储层 scan_filtered /
+    // row_matches_filters 对逻辑键有专门求值分支（eval_filter_op_logical），
+    // $ 前缀里只有这四个是过滤语义——其余（$req 级系统键）仍剥。
+    const LOGICAL_KEYS: [&str; 4] = ["$or", "$and", "$not", "$nor"];
     // 1. 多表格式：filters 以表名为 key
     match filters.get(table) {
         Some(Value::Object(map)) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -39,7 +48,7 @@ pub fn extract_table_filters(
                 .iter()
                 .filter(|(k, v)| {
                     *k != table
-                        && !k.starts_with('$')
+                        && (LOGICAL_KEYS.contains(&k.as_str()) || !k.starts_with('$'))
                         && !(entity_graph.contains_key(*k) && v.is_object())
                 })
                 .map(|(k, v)| (k.clone(), v.clone()))
@@ -521,14 +530,19 @@ mod utils_tests {
         assert!(!out.contains_key("orders"));
     }
 
-    /// $ 操作符前缀键排除
+    /// $ 键分两类（2026-10-03 语义修正）：逻辑键（$or/$and/$not/$nor）**保留**
+    /// ——存储层 scan_filtered/row_matches_filters 有专门求值分支，剥掉会让
+    /// 复合谓词 DELETE 沦为空 filters（SLT delete_mixed 实锤：混合谓词被
+    /// 升级路径吞掉/静默零删）；非逻辑 $ 键（系统键）仍排除。
     #[test]
-    fn extract_excludes_dollar_keys() {
+    fn extract_keeps_logical_dollar_keys_excludes_others() {
         let mut filters = HashMap::new();
         filters.insert("$or".to_string(), json!([]));
+        filters.insert("$req".to_string(), json!("sys"));
         filters.insert("age".to_string(), json!(1));
         let out = extract_table_filters(&filters, "t", &graph());
-        assert!(!out.contains_key("$or"));
+        assert!(out.contains_key("$or"), "逻辑键 $or 必须保留（复合谓词求值依赖）");
+        assert!(!out.contains_key("$req"), "非逻辑 $ 键仍排除");
         assert!(out.contains_key("age"));
     }
 

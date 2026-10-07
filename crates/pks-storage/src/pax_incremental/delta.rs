@@ -6,6 +6,10 @@
 
 use std::io;
 
+use pks_common::column_value::ColumnValue;
+use pks_common::pks_codec::{deserialize as pks_deserialize, serialize as pks_serialize};
+use serde::{Deserialize, Serialize};
+
 const DELTA_PAYLOAD_MAGIC: &[u8; 4] = b"PDR2";
 const TAG_RUN_LENGTH: u8 = 1;
 const MIN_REPEAT_RUN: usize = 4;
@@ -285,6 +289,46 @@ fn encoded_run_length_size(runs: &[RunLength]) -> usize {
     size
 }
 
+// ============================================================================
+// Cell Patch Set（方案 B：逻辑 cell overlay，DuckDB per-column change 同构）
+//
+// 设计：增量腿不再为脏块写整块 v5 帧，而只写"真正变更的 cell"列表。
+// 复用 `pks_codec`（postcard，serde 二进制、varint 紧凑、自描述）序列化
+// `CellPatchSet`——无需自写长度协议；`ColumnValue` 已 derive Serialize/Deserialize。
+// 外层仍走 `encode_delta_payload`/`decode_delta_payload`（RLE 信封），`.pax_delta`
+// 信封（magic/CRC/按 block_idx 索引）完全不动，仅 payload 前加 1 字节 kind 前缀。
+// ============================================================================
+
+/// 增量块载荷类型：0 = 整块 v5 帧（旧路径，覆盖删除/追加/无 overlay 块）；
+/// 1 = cell patch 集（方案 B：只含变更的 cell）。
+pub const DELTA_KIND_FULL_BLOCK: u8 = 0;
+/// 见 `DELTA_KIND_FULL_BLOCK`。
+pub const DELTA_KIND_CELL_PATCH: u8 = 1;
+
+/// 单个变更的 cell：列索引 + 行偏移 + 新值（逻辑，非字节级）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CellChange {
+    pub col: u32,
+    pub row: u32,
+    pub value: ColumnValue,
+}
+
+/// 一个脏块的 cell 变更集合（只含真正变更的 cell，不含未变 cell）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct CellPatchSet {
+    pub changes: Vec<CellChange>,
+}
+
+/// 把 `CellPatchSet` 序列化为字节（postcard，自描述；外层再由调用方 RLE 包裹）。
+pub fn encode_cell_patch_set(set: &CellPatchSet) -> pks_common::error::PksResult<Vec<u8>> {
+    pks_serialize(set)
+}
+
+/// 从字节还原 `CellPatchSet`（postcard）。
+pub fn decode_cell_patch_set(bytes: &[u8]) -> pks_common::error::PksResult<CellPatchSet> {
+    pks_deserialize(bytes)
+}
+
 // ────────────────── 覆盖测试 ──────────────────
 
 #[cfg(test)]
@@ -348,5 +392,42 @@ mod delta_tests {
         let stored = encode_delta_payload(&raw);
         assert!(stored.len() < raw.len(), "RLE 应压缩重复数据：{} vs 100", stored.len());
         assert_eq!(decode_delta_payload(&stored).unwrap(), raw);
+    }
+
+    /// CellPatchSet 往返：多类型值 + 多 cell（方案 B 核心序列化复用 pks_codec）
+    #[test]
+    fn cell_patch_set_roundtrip() {
+        let set = CellPatchSet {
+            changes: vec![
+                CellChange { col: 0, row: 3, value: ColumnValue::I64(42) },
+                CellChange { col: 1, row: 3, value: ColumnValue::Str("new".into()) },
+                CellChange { col: 2, row: 7, value: ColumnValue::F64(3.14) },
+                CellChange { col: 3, row: 0, value: ColumnValue::Null },
+                CellChange {
+                    col: 4,
+                    row: 1,
+                    value: ColumnValue::List(vec![ColumnValue::I32(1), ColumnValue::I32(2)]),
+                },
+            ],
+        };
+        let bytes = encode_cell_patch_set(&set).expect("encode");
+        let back = decode_cell_patch_set(&bytes).expect("decode");
+        assert_eq!(back, set);
+    }
+
+    /// CellPatchSet 经 RLE 信封包裹后仍可往返（与 .pax_delta 实际落盘路径一致）
+    #[test]
+    fn cell_patch_set_through_rle_envelope() {
+        let set = CellPatchSet {
+            changes: vec![CellChange {
+                col: 1,
+                row: 5,
+                value: ColumnValue::Str("alpha".into()),
+            }],
+        };
+        let inner = encode_cell_patch_set(&set).unwrap();
+        let enveloped = encode_delta_payload(&inner);
+        let decoded = decode_delta_payload(&enveloped).unwrap();
+        assert_eq!(decode_cell_patch_set(&decoded).unwrap(), set);
     }
 }

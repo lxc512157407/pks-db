@@ -113,3 +113,33 @@ pub fn extract_column_name(expr: &Expr) -> String {
         _ => String::new(),
     }
 }
+
+/// 确定性时间函数默认值识别（plan60 G-07，2026-10-02）。
+///
+/// `DEFAULT NOW()` / `DEFAULT CURRENT_TIMESTAMP`（含 `CURRENT_TIMESTAMP(6)`
+/// 带精度形态）等命中后返回**规范形**（`"CURRENT_TIMESTAMP"` 等，供
+/// `ExtendedValue::eval_default_expr` 求值）；其余表达式（子查询/算术/未知
+/// 函数）返回 None——调用方维持既有行为（CREATE 静默缺省 / ALTER 诚实报错）。
+///
+/// sqlparser 0.62 形态覆盖：`Expr::Function`（带括号调用）、`Expr::Identifier`
+/// / `Expr::CompoundIdentifier`（PG 无括号 `DEFAULT CURRENT_TIMESTAMP`——
+/// 部分 fallback 方言解析为标识符）。
+pub fn deterministic_default_expr(expr: &Expr) -> Option<String> {
+    let raw = match expr {
+        Expr::Function(f) => f.name.to_string(),
+        Expr::Identifier(id) => id.value.clone(),
+        Expr::CompoundIdentifier(ids) => {
+            // schema 限定名取末段（CURRENT_TIMESTAMP 不会带限定，防御性取尾）
+            ids.last().map(|i| i.value.clone())?
+        }
+        _ => return None,
+    };
+    let upper = raw.to_ascii_uppercase();
+    match upper.as_str() {
+        "NOW" | "NOW()" | "CURRENT_TIMESTAMP" | "CURRENT_TIMESTAMP()" | "CURRENT_DATE"
+        | "CURRENT_DATE()" | "CURRENT_TIME" | "CURRENT_TIME()" => {
+            Some(upper.trim_end_matches("()").to_string())
+        }
+        _ => None,
+    }
+}

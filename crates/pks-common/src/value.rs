@@ -74,7 +74,8 @@ impl SmallStr {
 
     #[inline]
     pub fn as_str(&self) -> &str {
-        // 安全：new() / from_bytes() 已保证 buf[..len] 是合法 UTF-8
+        // SAFETY: `new()` / `from_bytes()` 已保证 `buf[..len]` 是合法 UTF-8，
+        // 故 from_utf8_unchecked 不会违反 UTF-8 不变式（也见结构体 `# 安全性` 文档）。
         unsafe { std::str::from_utf8_unchecked(self.as_bytes()) }
     }
 }

@@ -70,6 +70,25 @@ impl PaxTable {
         }
     }
 
+    /// sort 开关打开的写路径（`insert_with_txn__shell` 只落 bitcask）专用：把 AI 原生
+    /// 系统列（`$vector` / `$vector_*`）抽进 `system_values`，与 `insert_row` 同契约
+    /// （携带则覆盖、不携带则清空该 key 既有系统列）。
+    ///
+    /// 为什么需要：冷区落盘只有 `insert_row` 这一条写通道会抽系统列进 `system_values`，
+    /// 而 `system_values` 是向量经 `.pax.sys` 旁车耐久的**唯一**落点（列存块无「非
+    /// schema 字段」落点）。`sort_cold_flush_by_pk` 默认开后，单行走 bitcask、绕过
+    /// `insert_row` —— 若不在此补抽，`save()` 落盘时向量无法进旁车、reopen 丢向量
+    /// （真实生产路径，非测试特例）。`rotate`/`recluster` 不触碰此 map，故旁车在 save
+    /// 时正确。
+    pub(crate) fn sync_system_values(&mut self, key: i64, values: &HashMap<String, Value>) {
+        let sys = pks_common::value::extract_system_columns(values);
+        if sys.is_empty() {
+            self.system_values.remove(&key);
+        } else {
+            self.system_values.insert(key, sys);
+        }
+    }
+
     /// Binary path: CompactValue 直通 buffer（零转换）
     pub fn insert_compact_row(&mut self, key: i64, values: &[CompactValue]) {
         self.buffer_compact.push((key, values.to_vec()));
@@ -180,8 +199,16 @@ impl PaxTable {
                             ColumnValue::Str(s) => Some(s.clone()),
                             _ => None,
                         };
+                        // plan ④（2026-10-07）：原地更新热路径用 O(1) 外扩替代全列
+                        // 重扫的 compute_zone_map——把每更新一次的整列扫描（≈512 行/
+                        // 列）摊到 checkpoint/merge 的精确重算。min/max 只放宽不收窄，
+                        // 范围剪枝永不假阴性。精确收敛见 flush_table_to_file。
+                        // 先 widen（借用）再 set（move），避免 clone。
+                        col.widen_zone_map(&cv);
                         col.set(offset, cv);
-                        col.compute_zone_map();
+                        // 方案 B cell delta：记录值变更 cell 坐标（删除/追加不在此列）。
+                        // 只借 cell_overlay 字段（与 block 的 blocks 借用不相交）。
+                        Self::record_cell_change(&mut self.cell_overlay, block_idx, col_idx, offset);
                         // D28 修复：块级 bloom 必须吸收原地更新的新字符串值。
                         // bloom 只加不删（旧值残留为无害假阳性，块内逐行求值
                         // 兜底），漏加则等值查询被陈旧 bloom 整块排除——
@@ -232,6 +259,42 @@ impl PaxTable {
     }
 
     /// 删除一行
+    /// 方案 B cell delta：记录一次值变更 cell 坐标（去重）。
+    /// 仅在 `update_row` 的"块内值替换"路径调用；删除/追加不在此列。
+    // 注意：签名只借 `cell_overlay` 字段，而非 `&mut self` 整体——
+    // update_row/delete_row 在持有 `block = self.blocks.get_mut(...)` 借用期间
+    // 也要调用本函数，若借整体 self 会与 block 的 disjoint 借用冲突（E0499）。
+    pub(crate) fn record_cell_change(
+        cell_overlay: &mut FxHashMap<usize, BlockCellOverlay>,
+        block_idx: usize,
+        col_idx: usize,
+        row_offset: usize,
+    ) {
+        let entry = cell_overlay
+            .entry(block_idx)
+            .or_insert_with(BlockCellOverlay::new);
+        if !entry
+            .cells
+            .iter()
+            .any(|&(c, r)| c == col_idx && r == row_offset)
+        {
+            entry.cells.push((col_idx, row_offset));
+        }
+    }
+
+    /// 方案 B cell delta：标记某块发生结构性变更（删除）→ 该块增量腿强制整块帧，
+    /// 防止 cell patch 漏掉删除导致数据丢失。
+    // 同 record_cell_change：只借 `cell_overlay` 字段，避免与 `block` 借用冲突。
+    pub(crate) fn mark_block_structural(
+        cell_overlay: &mut FxHashMap<usize, BlockCellOverlay>,
+        block_idx: usize,
+    ) {
+        cell_overlay
+            .entry(block_idx)
+            .or_insert_with(BlockCellOverlay::new)
+            .has_delete = true;
+    }
+
     pub fn delete_row(&mut self, key: i64) -> bool {
         // AI 原生系统列随行删除：sidecar 条目与该 key 同行生命周期（幂等移除，
         // 不存在时无操作）。先于下方可能提前返回的位置路径处理，避免遗漏。
@@ -266,6 +329,7 @@ impl PaxTable {
             && !block.deleted[offset]
         {
             block.deleted[offset] = true;
+            Self::mark_block_structural(&mut self.cell_overlay, block_idx);
             self.key_index.remove(key);
             self.block_dirty.mark_block_dirty(block_idx);
             self.reclaim_if_sparse(block_idx);

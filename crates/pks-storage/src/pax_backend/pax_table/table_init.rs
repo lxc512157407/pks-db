@@ -25,9 +25,11 @@ impl PaxTable {
             aeris: AerisFilter::new(),
             dirty: DirtyBitmap::new(entity.fields.len()),
             block_dirty: BlockDirtyMap::new(),
+            cell_overlay: FxHashMap::default(),
             tiered: TieredStore::with_default(),
             persistence: None,
             cluster_by: None,
+            sort_flush_by_pk: false,
             seq: 0,
             system_values: FxHashMap::default(),
         }

@@ -115,6 +115,10 @@ fn binary_insert_after_json_write_is_visible() {
 #[test]
 fn json_insert_new_key_does_not_create_hot_shadow() {
     let b = new_backend();
+    // 本测试守护「JSON 通道新键不造热区副本」的路由契约（sort_cold_flush_by_pk
+    // 关时单行走 pax、bitcask 守卫只同步已存在热区键）。默认开后单行走 bitcask，
+    // 该断言不再成立（新键主副本本就在热区）；故显式关开关以守护原契约。
+    b.set_sort_cold_flush_by_pk(false);
     b.insert("dual", 7, json_row("only", 1)).unwrap();
     let hot = StorageBackend::get(&b.bitcask, "dual", 7).unwrap();
     assert!(hot.is_none(), "JSON 通道新键不应落热区（保持单通道归属）");

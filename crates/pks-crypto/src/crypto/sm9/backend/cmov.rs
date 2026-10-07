@@ -26,6 +26,9 @@ pub fn cmov_u64_asm(a: u64, b: u64, mask: u64) -> u64 {
     // 纯算术方式，无分支。asm! 黑盒防止 LLVM 优化器"智能"地
     // 将其转回有分支的条件选择。
     let result: u64;
+    // SAFETY: 纯寄存器内算术 asm（`xor`/`and`/`xor`），`options(pure, nomem, nostack,
+    // preserves_flags)` 声明无内存访问、无栈操作、不改标志；所有操作数均为寄存器
+    // 输入/输出（a/b/mask 以值传入，tmp/result 为 lateout），不读写任何内存，无悬垂指针。
     unsafe {
         core::arch::asm! {
             "xor {tmp}, {a}, {b}",
@@ -48,6 +51,10 @@ pub fn cmov_u64_asm(a: u64, b: u64, mask: u64) -> u64 {
 pub fn cmov_u64_asm(a: u64, b: u64, mask: u64) -> u64 {
     // ARM 上同样使用纯算术实现，asm! 黑盒防止优化
     let result: u64;
+    // SAFETY: 纯寄存器内算术 asm（`eor`/`and`/`eor`，AArch64 CSEL 等价），
+    // `options(pure, nomem, nostack, preserves_flags)` 声明无内存访问、无栈操作、
+    // 不改标志；所有操作数均为寄存器输入/输出（a/b/mask 以值传入，tmp/result 为
+    // lateout），不读写任何内存，无悬垂指针。
     unsafe {
         core::arch::asm! {
             "eor {tmp}, {a}, {b}",
@@ -74,6 +81,9 @@ pub fn cmov_u64_asm(a: u64, b: u64, mask: u64) -> u64 {
     // 相同算法：result = a ^ mask & (a ^ b)
     // 使用黑盒防止 LLVM 优化
     let result: u64;
+    // SAFETY: 作为优化屏障的纯寄存器 asm（`options(nomem, nostack, preserves_flags)`），
+    // 仅用 inout 寄存器操作数（r0/r1/r2）做无副作用屏障，不访问任何内存、不触碰栈；
+    // 随后的 `a ^ (mask & (a ^ b))` 为纯 Rust 计算，与 asm 无内存别名。
     unsafe {
         // 使用 asm! 作为优化屏障，即使内部是纯 Rust 计算
         // 防止 LLVM 将其变为分支

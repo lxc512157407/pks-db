@@ -348,8 +348,23 @@ impl DsqpExecutor {
         filters: &std::collections::HashMap<String, serde_json::Value>,
     ) -> Option<Vec<crate::storage::pks_backend::Row>> {
         let entity = self.get_entity(&req.table)?;
+        // 计算 index-only 所需覆盖列集合 = 投影列 ∪ ORDER BY 列；SELECT *（无显式
+        // fields）视为全部列 → 必然不覆盖 → 回退取全行（保留既有语义）。
+        let mut required: std::collections::HashSet<String> = match req
+            .fields
+            .get(&req.table)
+            .filter(|f| !f.is_empty())
+        {
+            Some(cols) => cols.iter().cloned().collect(),
+            None => entity.fields.iter().map(|f| f.name.clone()).collect(),
+        };
+        for ob in &req.order_by {
+            required.insert(ob.field.clone());
+        }
+        let proj: Option<&std::collections::HashSet<String>> =
+            if required.is_empty() { None } else { Some(&required) };
         self.sql_indexes
-            .probe(&req.table, filters, &self.storage, &entity)
+            .probe_projected(&req.table, filters, &self.storage, &entity, proj)
             .ok()
             .flatten()
     }

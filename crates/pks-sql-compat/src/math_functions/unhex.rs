@@ -83,7 +83,7 @@ mod unhex_udf_impl {
                     ColumnarValue::Scalar(_) => 1,
                 })
                 .max()
-                .unwrap_or(1);
+                .unwrap_or(0);
             let rows = args
                 .args
                 .iter()

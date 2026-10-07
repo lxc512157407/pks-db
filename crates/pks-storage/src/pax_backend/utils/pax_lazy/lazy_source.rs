@@ -40,6 +40,8 @@ impl LazyPaxSource {
     /// 依赖 idx 定位，顺序解析整文件的兜底留给 eager 路径）。
     pub fn open(pax_path: &Path, entity: &EntityDef) -> std::io::Result<Self> {
         let file = std::fs::File::open(pax_path)?;
+        // SAFETY: `file` 以只读方式打开，`mmap` 持有该 `File` 句柄，在 `mmap` 存活期间
+        // `file` 不会被 drop；本函数不会写/截断底层文件，映射内容保持稳定，无 UB。
         let mmap = unsafe { Mmap::map(&file)? };
         let data = &mmap[..];
 

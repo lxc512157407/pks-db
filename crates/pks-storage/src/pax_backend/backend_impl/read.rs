@@ -17,6 +17,33 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+/// plan28 W8：把 chunk 中 Decimal 字段的 `Compact` 列升级为 typed `Decimal128`。
+///
+/// `schema_names`/`schema_types` 为表 schema 序（PaxTable.field_names/field_types）；
+/// 投影列按字段名对齐 schema，不在 schema 中的投影列跳过（升级只认 Decimal，
+/// 其余类型传什么都不触发）。已 typed/shared 的列在 [`ColumnarChunk::
+/// upgrade_decimal_columns`] 内部幂等跳过。
+fn upgrade_chunk_decimal_columns(
+    chunks: &mut [pks_common::storage_backend::ColumnarChunk],
+    schema_names: &[String],
+    schema_types: &[pks_common::entity::FieldType],
+) {
+    for chunk in chunks.iter_mut() {
+        let proj_types: Vec<pks_common::entity::FieldType> = chunk
+            .field_names
+            .iter()
+            .map(|n| {
+                schema_names
+                    .iter()
+                    .position(|s| s == n)
+                    .and_then(|i| schema_types.get(i).cloned())
+                    .unwrap_or(pks_common::entity::FieldType::I64)
+            })
+            .collect();
+        chunk.upgrade_decimal_columns(&proj_types);
+    }
+}
+
 impl PaxBackend {
     pub(crate) fn get__shell(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         // 先查 bitcask 热区（刚写入 + 未旋转的 sealed region）
@@ -34,6 +61,35 @@ impl PaxBackend {
         };
         let mut t = table_arc.lock();
         if let Some(row) = t.get_with_promote(key) {
+            // A6: 冷→热自动提升
+            self.hot_region.register(table, key);
+            return Ok(Some(Arc::new(row)));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn get_projected__shell(
+        &self,
+        table: &str,
+        key: i64,
+        projection: &[String],
+    ) -> PksResult<Option<Arc<Row>>> {
+        // 先查 bitcask 热区（行存：投影不省 I/O，但统一返回窄化 Row 以保持契约一致）。
+        // projection 列名须为 row.field_names 子集；解析不到（或为空）则原样返回整行。
+        let hot = pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?;
+        if let Some(row) = hot {
+            // ref+TTL: touch 学习率（与 get__shell 一致）
+            self.hot_region.touch(table, key);
+            self.touch_heat(table);
+            return Ok(Some(project_row_arc(row, projection)));
+        }
+
+        // miss 查 pax 列存（投影窄化点查：key 所在块若被降级 Warm，先 force 回提再读）
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::TableNotFound(table.to_string()));
+        };
+        let mut t = table_arc.lock();
+        if let Some(row) = t.get_with_promote_projected(key, projection) {
             // A6: 冷→热自动提升
             self.hot_region.register(table, key);
             return Ok(Some(Arc::new(row)));
@@ -110,12 +166,16 @@ impl PaxBackend {
 
         // 2. pax 列直出（promote_warm_blocks 与 do_scan 一致：先提升 evicted 块）
         self.promote_warm_blocks(table);
-        let pax_chunks = {
+        let (pax_chunks, schema_names, schema_types) = {
             let Some(table_arc) = self.tables.get(table) else {
                 return Err(PksError::TableNotFound(table.to_string()));
             };
             let t = table_arc.lock();
-            t.scan_columns(fields, &hot_keys)
+            (
+                t.scan_columns(fields, &hot_keys),
+                t.field_names.clone(),
+                t.field_types.clone(),
+            )
         };
 
         // 3. 热区行转列追加（覆盖语义已由第 2 步剔除保证）
@@ -134,6 +194,10 @@ impl PaxBackend {
                 &field_names,
             ));
         }
+        // plan28 W8：Decimal 列 schema 感知升级——热区行/行缓冲尾块转列后
+        // 停留在 Compact（字符串形态），与旋转块的 typed Decimal128 形态漂移；
+        // 已 typed 的块列原样跳过（幂等）。
+        upgrade_chunk_decimal_columns(&mut chunks, &schema_names, &schema_types);
         Ok(chunks)
     }
 
@@ -152,12 +216,16 @@ impl PaxBackend {
 
         // 2. pax 列直出（带剪枝）
         self.promote_warm_blocks(table);
-        let pax_chunks = {
+        let (pax_chunks, schema_names, schema_types) = {
             let Some(table_arc) = self.tables.get(table) else {
                 return Err(PksError::TableNotFound(table.to_string()));
             };
             let t = table_arc.lock();
-            t.scan_columns_pruned(fields, &hot_keys, hints)
+            (
+                t.scan_columns_pruned(fields, &hot_keys, hints),
+                t.field_names.clone(),
+                t.field_types.clone(),
+            )
         };
 
         // 3. 热区行转列追加（无 zone map，不参与剪枝——FilterExec 兜底）
@@ -176,6 +244,8 @@ impl PaxBackend {
                 &field_names,
             ));
         }
+        // plan28 W8：Decimal 列 schema 感知升级（与 scan_columns__shell 同口径）
+        upgrade_chunk_decimal_columns(&mut chunks, &schema_names, &schema_types);
         Ok(chunks)
     }
 
@@ -358,4 +428,31 @@ impl PaxBackend {
         let hot_rows = self.scan_bitcask(table)?;
         Ok(hot_rows.len() as u64)
     }
+}
+
+/// 将整行 `Arc<Row>` 投影到 `projection` 列出的列（列名须为其 field_names 子集）。
+/// 投影列解析不到（或为空）时原样返回整行。供 `get_projected__shell` 热区路径复用。
+fn project_row_arc(row: Arc<Row>, projection: &[String]) -> Arc<Row> {
+    let mut col_indices: Vec<usize> = Vec::with_capacity(projection.len());
+    let mut proj_fields: Vec<String> = Vec::with_capacity(projection.len());
+    for name in projection {
+        if let Some(idx) = row.field_names.iter().position(|f| f == name) {
+            col_indices.push(idx);
+            proj_fields.push(name.clone());
+        }
+    }
+    if col_indices.is_empty() {
+        return row;
+    }
+    let mut values = smallvec::SmallVec::with_capacity(col_indices.len());
+    for idx in col_indices {
+        let cv = row.values.get(idx).cloned().unwrap_or(CompactValue::Null);
+        values.push(cv);
+    }
+    Arc::new(Row {
+        key: row.key,
+        field_names: Arc::new(proj_fields),
+        values,
+        system_values: row.system_values.clone(),
+    })
 }

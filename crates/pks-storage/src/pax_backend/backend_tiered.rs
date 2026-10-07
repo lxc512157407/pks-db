@@ -38,11 +38,17 @@ impl PaxBackend {
                 continue;
             }
 
-            if self.incremental.should_merge() || !pax_path.exists() {
+            // plan ④（2026-10-07）：合并判定改用单表视角的脏块占比
+            // （should_merge_dirty），避免用 backend 级跨表累积脏块数误判；
+            // 大表稀疏更新不被绝对阈值过早整表重写，小表/中表密集更新及时合并。
+            if self.incremental.should_merge_dirty(dirty_blocks.len(), total_blocks)
+                || !pax_path.exists()
+            {
                 let fnames = table.field_names.clone();
                 utils::flush_table_to_file(&mut table, &pax_path, &fnames)?;
                 table.dirty.reset();
                 table.block_dirty.reset();
+                table.cell_overlay.clear(); // 方案 B：全量 flush 后清空 cell 叠加层
                 self.incremental.reset();
                 self.incremental.remove_delta(&pax_path).ok();
                 self.incremental_stats.lock().record_full(total_blocks);
@@ -67,15 +73,86 @@ impl PaxBackend {
                 // 真实脏标记 + wal_checkpoint 轮转 WAL（下次 checkpoint 连 .old 一并
                 // 清除）→ 增量保存的数据重启后永久丢失且调用方拿到 Ok。修复：把表的
                 // 脏块镜像进 backend 级地图再写 delta；backend 级不 reset——累积脏块
-                // 数正是 should_merge() 触发整块合并的判定依据（满 64 脏块走全量分支）。
+                // 数仍是 write_delta 写盘块列表的来源；合并判定现已改由单表视角的
+                // should_merge_dirty(dirty_blocks.len(), total_blocks) 承担（见上方分支）。
                 for &bi in &dirty_blocks {
                     self.incremental.mark_block_dirty(bi);
                 }
                 self.incremental
                     .write_delta(&pax_path, total_blocks as u32, |w, block_idx| {
+                        // 方案 B cell delta（2026-10-07）：块内纯值变更 → 写 cell patch
+                        // （只含变更 cell，IO 远小于整块帧）；含删除/追加或 overlay 空 →
+                        // 退化为整块帧（旧路径，零退化）。kind 前缀区分两种 payload。
+                        //
+                        // 密度守卫（benchmark 实测，见 docs/design/cell-delta-benchmark-20261007.md）：
+                        // cell patch 每个 cell 独立 postcard 编码、无列压缩；整块帧享有列压缩。
+                        // 实测交叉点≈变更 cell 占块 cell 的 25%——高于此 cell patch 反而更大更慢
+                        // （100% 时达整块的 4.5×）。故：占比 ≤20% 直接走 cell patch（典型 schema
+                        // 必赢，且不额外付出整块编码开销）；>20% 才编码整块帧做精确比价取较小者，
+                        // 保证 .pax_delta 永不比整块差。
+                        const CELL_PATCH_MAX_RATIO: f64 = 0.20;
+                        if let Some(ov) = table.cell_overlay.get(&block_idx)
+                            && !ov.has_delete
+                            && !ov.cells.is_empty()
+                        {
+                            if let Some(block) = table.blocks.get(block_idx) {
+                                use crate::pax_incremental::delta::{
+                                    encode_cell_patch_set, CellChange, CellPatchSet,
+                                    DELTA_KIND_CELL_PATCH, DELTA_KIND_FULL_BLOCK,
+                                };
+                                use pks_common::column_value::ColumnValue;
+                                let mut changes = Vec::with_capacity(ov.cells.len());
+                                for &(col, row) in &ov.cells {
+                                    if col < block.columns.len() && row < block.row_count {
+                                        let value = block.columns[col]
+                                            .get(row)
+                                            .unwrap_or(ColumnValue::Null);
+                                        changes.push(CellChange {
+                                            col: col as u32,
+                                            row: row as u32,
+                                            value,
+                                        });
+                                    }
+                                }
+                                let inner = encode_cell_patch_set(&CellPatchSet { changes })
+                                    .map_err(|e| {
+                                        std::io::Error::new(
+                                            std::io::ErrorKind::Other,
+                                            format!("cell patch encode: {e}"),
+                                        )
+                                    })?;
+                                // 密度守卫：稀疏 → 直接 cell patch；密集 → 编码整块帧比价取小者。
+                                let total_cells =
+                                    block.row_count.saturating_mul(block.columns.len());
+                                let ratio = if total_cells == 0 {
+                                    f64::INFINITY
+                                } else {
+                                    ov.cells.len() as f64 / total_cells as f64
+                                };
+                                if ratio <= CELL_PATCH_MAX_RATIO {
+                                    w.push(DELTA_KIND_CELL_PATCH);
+                                    w.extend_from_slice(&inner);
+                                    return Ok(());
+                                }
+                                // 高密度：cell patch 可能比整块更大（无列压缩）→ 比价后取较小者。
+                                let mut full = Vec::new();
+                                full.push(DELTA_KIND_FULL_BLOCK);
+                                crate::pax_backend::utils::pax_io_v5::write_pax_block_v5(
+                                    &mut full, block,
+                                )?;
+                                if inner.len() + 1 < full.len() {
+                                    w.push(DELTA_KIND_CELL_PATCH);
+                                    w.extend_from_slice(&inner);
+                                } else {
+                                    w.extend_from_slice(&full);
+                                }
+                                return Ok(());
+                            }
+                        }
+                        // 旧路径：整块 v5 帧（kind=0 前缀）
+                        use crate::pax_incremental::delta::DELTA_KIND_FULL_BLOCK;
+                        w.push(DELTA_KIND_FULL_BLOCK);
                         if let Some(block) = table.blocks.get(block_idx) {
-                            // batch-1：delta 块切 v5 块帧（与 .pax 主体同格式；
-                            // 旧 v3 delta 残留由回放失败静默降级兜底——基线+WAL 可恢复）
                             crate::pax_backend::utils::pax_io_v5::write_pax_block_v5(w, block)
                         } else {
                             Ok(())

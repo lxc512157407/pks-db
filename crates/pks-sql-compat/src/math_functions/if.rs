@@ -117,15 +117,29 @@ mod if_udf_impl {
                 )));
             }
 
-            let len = args
+            // 边界修正（ctype_* 文件实锤）：不能用 max().unwrap_or(1) 兜底——
+            // 当任一数组参数长度为 0 时，该值会被标量贡献的 1 抬成 1，随后对
+            // 长度 0 的列做 [0] 索引越界 panic（if.rs:152）。正确做法：n 取
+            // 数组的真实最大长度；无数组参数（全标量）才广播为 1；若仅存在
+            // 空数组则结果为 0 行。
+            let array_max = args
                 .args
                 .iter()
-                .map(|a| match a {
-                    ColumnarValue::Array(arr) => arr.len(),
-                    ColumnarValue::Scalar(_) => 1,
+                .filter_map(|a| match a {
+                    ColumnarValue::Array(arr) => Some(arr.len()),
+                    ColumnarValue::Scalar(_) => None,
                 })
                 .max()
-                .unwrap_or(1);
+                .unwrap_or(0);
+            let len = if array_max == 0 {
+                if args.args.iter().any(|a| matches!(a, ColumnarValue::Array(_))) {
+                    0
+                } else {
+                    1
+                }
+            } else {
+                array_max
+            };
 
             let rows: Vec<Vec<ScalarValue>> = args
                 .args
@@ -149,9 +163,12 @@ mod if_udf_impl {
 
             let mut outs: Vec<ScalarValue> = Vec::with_capacity(len);
             for i in 0..len {
-                let cond = &rows[0][i];
-                let then = &rows[1][i];
-                let else_ = &rows[2][i];
+                // 安全索引：正常情况下各列长度均为 len（标量已广播），get 必中；
+                // 防御性 unwrap_or 仅兜底病理性长度错位，杜绝越界 panic。
+                let null = ScalarValue::Null;
+                let cond = rows[0].get(i).unwrap_or(&null);
+                let then = rows[1].get(i).unwrap_or(&null);
+                let else_ = rows[2].get(i).unwrap_or(&null);
 
                 let cond_bool = cond_to_bool(cond);
                 let result = match cond_bool {
@@ -270,5 +287,65 @@ mod if_udf_tests {
 
         let t = vec![DataType::Boolean, DataType::Int64, DataType::Float64];
         assert_eq!(if_return_type(&t).unwrap(), DataType::Float64);
+    }
+
+    /// 回归钉（ctype_* 文件）：空数组（0 行 batch）入参必须产出**长度 0**
+    /// 的结果数组，不得因 max().unwrap_or(1) 兜底而对长度 0 列做 [0] 索引
+    /// 越界 panic（if.rs:152）。
+    #[test]
+    fn if_empty_array_no_panic() {
+        use super::if_udf_impl::IfUdf;
+        use datafusion::arrow::array::{Array, ArrayRef, BooleanArray, Int64Array};
+        use datafusion::arrow::datatypes::{DataType, Field};
+        use datafusion::common::ScalarValue;
+        use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl};
+        use std::sync::Arc;
+        let udf = IfUdf::new();
+        let empty_bool: ArrayRef = Arc::new(BooleanArray::from(Vec::<Option<bool>>::new()));
+        let empty_i64: ArrayRef = Arc::new(Int64Array::from(Vec::<Option<i64>>::new()));
+        let out = udf
+            .invoke_with_args(ScalarFunctionArgs {
+                args: vec![
+                    ColumnarValue::Array(empty_bool),
+                    ColumnarValue::Array(empty_i64.clone()),
+                    ColumnarValue::Array(empty_i64),
+                ],
+                arg_fields: vec![
+                    Arc::new(Field::new("c", DataType::Boolean, true)),
+                    Arc::new(Field::new("t", DataType::Int64, true)),
+                    Arc::new(Field::new("e", DataType::Int64, true)),
+                ],
+                number_rows: 0,
+                return_field: Arc::new(Field::new("o", DataType::Int64, true)),
+                config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+            })
+            .expect("invoke on empty arrays");
+        match out {
+            ColumnarValue::Array(a) => assert_eq!(a.len(), 0, "空数组入参必须产长度 0 数组"),
+            ColumnarValue::Scalar(_) => panic!("空数组入参不得产出标量"),
+        }
+        // 全标量（无数组参数）应产长度 1 的输出且不 panic（既有设计：
+        // build_if_array 恒产 Array，由 DF 广播，标量入参不再特判为 Scalar）。
+        let sc = udf
+            .invoke_with_args(ScalarFunctionArgs {
+                args: vec![
+                    ColumnarValue::Scalar(ScalarValue::Boolean(Some(true))),
+                    ColumnarValue::Scalar(ScalarValue::Int64(Some(1))),
+                    ColumnarValue::Scalar(ScalarValue::Int64(Some(0))),
+                ],
+                arg_fields: vec![
+                    Arc::new(Field::new("c", DataType::Boolean, true)),
+                    Arc::new(Field::new("t", DataType::Int64, true)),
+                    Arc::new(Field::new("e", DataType::Int64, true)),
+                ],
+                number_rows: 1,
+                return_field: Arc::new(Field::new("o", DataType::Int64, true)),
+                config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+            })
+            .expect("invoke on all scalars");
+        match sc {
+            ColumnarValue::Array(a) => assert_eq!(a.len(), 1, "全标量产长度 1 数组"),
+            ColumnarValue::Scalar(_) => {} // 若未来改为标量产标量亦接受
+        }
     }
 }

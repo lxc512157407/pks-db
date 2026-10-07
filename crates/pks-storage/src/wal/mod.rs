@@ -24,6 +24,7 @@ pub mod group_commit_io;
 #[cfg(test)]
 mod group_commit_io_tests;
 pub mod reader;
+pub(crate) mod timer_resolution_guard;
 pub mod types;
 
 // plan41 W1 差距 1：loom 确定性仿真（WAL GroupCommit 窗口交错模型）

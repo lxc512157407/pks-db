@@ -220,12 +220,21 @@ impl DsqpExecutor {
                         let defaults: HashMap<String, Value> = if nullify {
                             HashMap::new()
                         } else {
+                            // G-07：字面量 default 直取；函数默认值（default_expr）
+                            // 每行动作时刻求值（SQL 标准语义）
                             self.get_entity(&child_table)
                                 .map(|e| {
                                     e.fields
                                         .iter()
                                         .filter_map(|f| {
-                                            f.default.clone().map(|d| (f.name.clone(), d))
+                                            if let Some(d) = &f.default {
+                                                Some((f.name.clone(), d.clone()))
+                                            } else if let Some(expr) = &f.default_expr {
+                                                pks_common::entity::ExtendedValue::eval_default_expr(expr)
+                                                    .map(|v| (f.name.clone(), v))
+                                            } else {
+                                                None
+                                            }
                                         })
                                         .collect()
                                 })
@@ -334,7 +343,8 @@ impl DsqpExecutor {
         nullify: bool,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        // 列默认值预解析（SetDefault 用；列无 default 落 Null，与 SQL 缺省行为一致）
+        // 列默认值预解析（SetDefault 用；列无 default 落 Null，与 SQL 缺省行为一致）。
+        // G-07：字面量 default 直取；函数默认值（default_expr）每行动作时刻求值。
         let defaults: HashMap<String, Value> = if nullify {
             HashMap::new()
         } else {
@@ -342,7 +352,16 @@ impl DsqpExecutor {
                 .map(|e| {
                     e.fields
                         .iter()
-                        .filter_map(|f| f.default.clone().map(|d| (f.name.clone(), d)))
+                        .filter_map(|f| {
+                            if let Some(d) = &f.default {
+                                Some((f.name.clone(), d.clone()))
+                            } else if let Some(expr) = &f.default_expr {
+                                pks_common::entity::ExtendedValue::eval_default_expr(expr)
+                                    .map(|v| (f.name.clone(), v))
+                            } else {
+                                None
+                            }
+                        })
                         .collect()
                 })
                 .unwrap_or_default()
@@ -457,6 +476,7 @@ mod referential_tests {
                 ref_columns: vec!["id".into()],
                 on_delete,
                 on_update,
+                ..Default::default()
             },
         );
         e.entity_graph.insert("parent".into(), parent.clone());
@@ -687,6 +707,7 @@ mod referential_tests {
                     ref_columns: vec!["code".into()],
                     on_delete: ReferentialAction::NoAction,
                     on_update,
+                    ..Default::default()
                 },
             );
             e.entity_graph.insert("parent".into(), parent.clone());
@@ -774,6 +795,7 @@ mod referential_tests {
                 ref_columns: vec!["id".into()],
                 on_delete: ReferentialAction::Cascade,
                 on_update: ReferentialAction::NoAction,
+                ..Default::default()
             },
         );
         e.entity_graph.insert("dept".into(), dept.clone());

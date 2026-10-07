@@ -69,8 +69,37 @@ pub struct CheckConstraint {
     pub expr: String,
 }
 
+/// 外键 MATCH 语义（G-14，标准 SQL `<match type>`：FULL | PARTIAL | SIMPLE）。
+///
+/// 决定引用列为 NULL 时的豁免规则：
+/// - `Simple`（默认，绝大多数 DB 的行为）：任一引用列 NULL → 整行豁免；
+/// - `Full`：全 NULL → 豁免；**部分 NULL** → 违反（报错）——复合键不允许"半引用"；
+/// - `Partial`：部分 NULL 时用非 NULL 子集匹配——**业界无实现**（PG 明确不支持，
+///   MySQL 连语法都不收），本引擎建表时诚实拒绝（对齐 PG），执行层遇残留值防御降级 Simple。
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub enum FkMatchKind {
+    /// `MATCH SIMPLE`（省略 MATCH 子句时的标准默认）。
+    #[default]
+    Simple,
+    /// `MATCH FULL`：部分 NULL 复合引用键拒绝。
+    Full,
+    /// `MATCH PARTIAL`：本引擎不支持（建表拒绝；字段保留仅为前向兼容）。
+    Partial,
+}
+
+impl FkMatchKind {
+    /// 规范化文本（错误消息 / 显示用）。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FkMatchKind::Simple => "SIMPLE",
+            FkMatchKind::Full => "FULL",
+            FkMatchKind::Partial => "PARTIAL",
+        }
+    }
+}
+
 /// 外键约束定义。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct ForeignKeyConstraint {
     /// 约束名（自动命名为 `fk_<table>_<ref_table>_<n>`）。
     pub name: String,
@@ -86,6 +115,9 @@ pub struct ForeignKeyConstraint {
     /// ON UPDATE 参照动作（默认 NO ACTION = RESTRICT）。
     #[serde(default)]
     pub on_update: ReferentialAction,
+    /// MATCH 语义（G-14；缺省/旧 schema JSON 反序列化 → Simple，与标准默认一致）。
+    #[serde(default)]
+    pub match_kind: FkMatchKind,
 }
 
 /// SQL `CREATE INDEX` 索引键的一部分。

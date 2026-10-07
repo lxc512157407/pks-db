@@ -178,3 +178,99 @@ fn scan_columns_pruned_with_hints() {
     let total_rows: usize = chunks.iter().map(|c| c.num_rows()).sum();
     assert!(total_rows <= 10, "保守放行不放大行数");
 }
+
+/// 冷区点查窄化（plan ②）：行旋转到列存 blocks 后，投影点查只物化所需列，
+/// 返回的 Row field_names 为投影子集，值与整行 get 一致。
+#[test]
+fn get_projected_narrows_cold_zone_point_query() {
+    use pks_common::value::CompactValue;
+    let dir = tempfile::tempdir().unwrap();
+    let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+    for i in 0..50 {
+        StorageBackend::insert_binary(
+            &b,
+            "users",
+            i,
+            &[
+                CompactValue::I64(i),
+                CompactValue::String(format!("u{i}")),
+                CompactValue::I64(20 + i),
+            ],
+        )
+        .unwrap();
+    }
+    // 旋到冷区，使点查命中冷区窄化路径
+    let rotated = b.rotate_hot_to_cold_force("users").expect("旋转");
+    assert!(rotated > 0, "有行可旋");
+
+    // 投影点查：只要 name + age（不含 id），field_names 应为子集
+    let r = StorageBackend::get_projected(
+        &b,
+        "users",
+        7,
+        &["name".to_string(), "age".to_string()],
+    )
+    .expect("投影点查")
+    .expect("命中");
+    assert_eq!(
+        r.field_names.as_ref(),
+        &["name".to_string(), "age".to_string()],
+        "冷区窄化：field_names 仅为投影子集"
+    );
+    assert_eq!(r.get("name").unwrap().as_str(), Some("u7"));
+    assert_eq!(r.get("age").unwrap().as_i64(), Some(27));
+
+    // 对照：整行 get 保留全部 3 列，值一致
+    let full = StorageBackend::get(&b, "users", 7).expect("整行").expect("命中");
+    assert_eq!(full.field_names.as_ref().len(), 3, "整行保留全部列");
+    assert_eq!(full.get("name").unwrap().as_str(), Some("u7"));
+    assert_eq!(full.get("age").unwrap().as_i64(), Some(27));
+}
+
+/// 热区点查投影：行仍在热区（未旋转），投影窄化走整行 get 再裁剪，
+/// 返回子集 field_names。
+#[test]
+fn get_projected_hot_zone_returns_subset() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+    b.insert("users", 1, row(1, "alice", 30)).unwrap();
+
+    let r = StorageBackend::get_projected(
+        &b,
+        "users",
+        1,
+        &["name".to_string()],
+    )
+    .expect("投影点查")
+    .expect("命中");
+    assert_eq!(
+        r.field_names.as_ref(),
+        &["name".to_string()],
+        "热区投影：field_names 为子集"
+    );
+    assert_eq!(r.get("name").unwrap().as_str(), Some("alice"));
+    assert!(r.get("age").is_none(), "未投影列不出现");
+}
+
+/// 投影列完全未知（全都不在 schema）：退化为整行 get，不丢列。
+#[test]
+fn get_projected_unknown_columns_falls_back_to_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = PaxBackend::new_with_wal(dir.path()).expect("new_with_wal");
+    b.create_table(&api_entity()).unwrap();
+    b.insert("users", 1, row(1, "alice", 30)).unwrap();
+
+    let r = StorageBackend::get_projected(
+        &b,
+        "users",
+        1,
+        &["ghost".to_string()],
+    )
+    .expect("点查")
+    .expect("命中");
+    // col_indices 为空 → 退回整行 get（保留全部 schema 列）
+    assert_eq!(r.field_names.as_ref().len(), 3, "未知列投影回退整行");
+    assert_eq!(r.get("name").unwrap().as_str(), Some("alice"));
+}

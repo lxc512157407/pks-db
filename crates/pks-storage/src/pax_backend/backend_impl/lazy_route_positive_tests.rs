@@ -121,6 +121,10 @@ fn r22_lazy_delta_tail_hints_iter() {
     let dir = tempfile::tempdir().unwrap();
     make_lazy_dir(dir.path(), 30);
     let b2 = PaxBackend::open_path_lazy(dir.path()).expect("open lazy");
+    // 本测试守护「lazy 开库后单写 → delta 尾块入流（不走 rotate）」语义，依赖单行走
+    // pax buffer（sort_cold_flush_by_pk 关时）。默认开后单行走 bitcask、不进 pax
+    // delta 层，断言不再成立；故显式关开关以守护 delta 尾契约。
+    b2.set_sort_cold_flush_by_pk(false);
     // delta 尾：lazy 开库后写入（WAL 记账 + delta 表 buffer）
     b2.insert("users", 100, row(100)).unwrap();
 

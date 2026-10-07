@@ -31,12 +31,21 @@ pub fn has_avx2() -> bool {
     !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("avx2")
 }
 
+/// # Safety
+/// 调用者须确保 CPU 支持 AVX2（函数体使用 `_mm256_i32gather_epi32`）。gather 的索引
+/// 来自 `a8` 的字节（`b0..b3 ∈ 0..=255`），而 `T0..T3` 均为 `[u32; 256]`，索引恒在界内
+/// 不越界；`T*.as_ptr() as *const i32` 仅做 u32↔i32 同布局（4 字节小端、无填充）的
+/// 类型重解释，不产生 value-bit 重排，属合法 punning（详见下方注释）。
+///
 /// AVX2 gather 并行 T-table 变换
 ///
 /// 输入 8 个打包的 32-bit 值，输出 8 个 T(x) 结果。
 /// 每个字节位置用一条 gather 指令并行查 8 个 T-table 条目，4 路异或合并。
 #[target_feature(enable = "avx2")]
 unsafe fn transform_t_avx2(a8: __m256i) -> __m256i {
+    // SAFETY: 本函数 `#[target_feature(enable = "avx2")]`，CPU 支持得到保证；4 路 gather
+    // 的索引为 `a8` 的字节（0..=255），落在 `T0..T3`（`[u32; 256]`）界内；`as *const i32`
+    // 为 u32/i32 同布局类型重解释（无 UB）。所有其它 `_mm256_*` 均为 AVX2 intrinsic。
     unsafe {
         // 提取 4 个字节位置（每个位置打包 8 个块的对应字节）
         let mask_ff = _mm256_set1_epi32(0xFF);
@@ -78,6 +87,11 @@ unsafe fn transform_t_avx2(a8: __m256i) -> __m256i {
 /// 否则在不支持 AVX2 的 CPU 上执行会产生 `SIGILL`（非法指令）。
 #[target_feature(enable = "avx2")]
 pub unsafe fn encrypt_8blocks_avx2(rk: &[u32; 32], blocks: &[[u8; 16]; 8]) -> [[u8; 16]; 8] {
+    // SAFETY: 本函数 `#[target_feature(enable = "avx2")]`，所有 `_mm256_*` 为 AVX2
+    // intrinsic，CPU 支持得到保证。`_mm256_loadu_si256`/`_mm256_storeu_si256` 的目标
+    // `words` 为 `[i32; 8]`（恰 32 字节），非对齐读写安全；`rk` 为 `[u32; 32]`，循环
+    // `i ∈ 0..8` 仅访问 `rk[i*4..i*4+3] ∈ 0..31`；`blocks` 为 `[&[u8;16];8]`，字节偏移
+    // `j*4..j*4+3` 在 16 字节块内，均不越界。
     unsafe {
         // 转置：x[j] = {block[0].word[j], block[1].word[j], ..., block[7].word[j]}
         let zero: __m256i = _mm256_setzero_si256();
@@ -170,5 +184,9 @@ pub unsafe fn encrypt_8blocks_avx2(rk: &[u32; 32], blocks: &[[u8; 16]; 8]) -> [[
 /// 否则在不支持 AVX2 的 CPU 上执行会产生 `SIGILL`（非法指令）。
 #[target_feature(enable = "avx2")]
 pub unsafe fn decrypt_8blocks_avx2(rk_rev: &[u32; 32], blocks: &[[u8; 16]; 8]) -> [[u8; 16]; 8] {
+    // SAFETY: 调用 `encrypt_8blocks_avx2`（unsafe fn），其 # Safety 要求 AVX2 支持——
+    // 由本函数自身 `#[target_feature(enable = "avx2")]` 与公开 # Safety 约定（调用方
+    // 用 `has_avx2()` 检测）共同保证；`rk_rev` 为 `[u32; 32]`、`blocks` 为 `[&[u8;16];8]`，
+    // 满足被调用方的不变量。
     unsafe { encrypt_8blocks_avx2(rk_rev, blocks) }
 }

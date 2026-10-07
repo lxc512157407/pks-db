@@ -186,6 +186,14 @@ pub struct FieldDef {
     /// 项目无旧数据（该文件自述），尾部追加安全。
     #[serde(default)]
     pub auto_increment: bool,
+    /// 确定性时间函数默认表达式（plan60 G-07）：`DEFAULT NOW()` /
+    /// `CURRENT_TIMESTAMP` / `CURRENT_DATE` / `CURRENT_TIME` 捕获为规范形
+    /// （如 `"CURRENT_TIMESTAMP"`），INSERT 缺列填充时刻求值（SQL 标准：函数
+    /// 默认值按行插入时刻求值，ALTER/CREATE 时刻求值存死是语义错误）。
+    /// 与 `default`（静态字面量）互斥：设置一方时另一方为 None。
+    /// 加在字段尾部 + serde(default)，理由同 auto_increment。
+    #[serde(default)]
+    pub default_expr: Option<String>,
 }
 
 impl Default for FieldDef {
@@ -203,6 +211,7 @@ impl Default for FieldDef {
             embed: false,
             max_length: None,
             auto_increment: false,
+            default_expr: None,
         }
     }
 }
@@ -396,6 +405,7 @@ mod tests {
             sensitive: true,
             hidden: false,
             default: None,
+            default_expr: None,
             indexed: true,
             zone_map: false,
             embed: false,

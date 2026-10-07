@@ -712,6 +712,9 @@ fn test_recluster_zone_map_shrinks() {
     for &i in &keys {
         backend.insert("users", i, make_user_values(i)).unwrap();
     }
+    // 默认开下（sort_cold_flush_by_pk）单行走 bitcask、不直写 pax，冷区须由
+    // rotate 物化；否则 `key_zone_spread` 读不到任何冷块。强制旋转得到 PK 升序冷布局。
+    backend.rotate_hot_to_cold_force("users").unwrap();
 
     // 乱序态：每块 age 覆盖接近全域（age = 25 + id%50 ∈ [25,74]）
     let before = key_zone_spread(&backend, "users", "age");
@@ -768,6 +771,8 @@ fn test_pax_flush_load_plain_roundtrip() {
         for i in 0..2000i64 {
             backend.insert("users", i, make_user_values(i)).unwrap();
         }
+        // 默认开下单行走 bitcask，须旋转物化冷区才能 flush 出 2000 行（否则 pax 空表）。
+        backend.rotate_hot_to_cold_force("users").unwrap();
         let entity = make_test_entity();
         let fnames: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
         let t = backend.tables.get("users").unwrap();
@@ -1060,6 +1065,11 @@ fn test_pruned_chunk_count_clustered_vs_unsorted() {
     // age zone 铺满 [25,74] -> 谓词 age∈[30,40] 全 16 块命中
     let unsorted = PaxBackend::new();
     unsorted.create_table(&make_test_entity()).unwrap();
+    // 对照组须走「固定 BLOCK_SIZE 非聚类冷布局」：sort 开关打开时单行走 bitcask、
+    // rotate 用 adaptive_block_size（大块），会与聚类侧（recluster 固定 1024）的块粒度
+    // 不对齐，使「聚类减少 chunk」的判据失真。故显式关开关，单行走 pax 固定块——
+    // 这正是默认翻面前的自然非聚类布局，与聚类侧粒度一致、比较公平。
+    unsorted.set_sort_cold_flush_by_pk(false);
     let mut keys: Vec<i64> = (0..16000).collect();
     make_rng_shuffle(&mut keys);
     for &i in &keys {

@@ -20,7 +20,7 @@ impl DsqpExecutor {
             return Ok(Some(resp));
         }
 
-        if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
+        if let Some(row) = self.try_pk_lookup_projected(&req.table, &filters, req)? {
             // §2.1 TTL：PK 点查同样过滤过期行（与主扫描路径同口径——
             // 此前短路路径绕过 TTL，过期数据经 PK 点查永久可读）
             if self.ttl_manager.has_ttl(&req.table, row.key)
@@ -101,6 +101,56 @@ impl DsqpExecutor {
             && let Some(pk_val) = filters.get(&pk.name)
             && let Some(key) = pk_val.as_i64()
         {
+            return self.storage.get(table, key);
+        }
+        Ok(None)
+    }
+
+    /// 主键点查（投影窄化，plan ②，2026-10-07）：SELECT 主键短路的窄化读版本。
+    ///
+    /// 当「投影列 ∪ 过滤引用列」是 schema 列的真子集时，走 `storage.get_projected`
+    /// 只物化所需列（冷区列存块级只读这些列）；否则退回整行 `get`（与 `try_pk_lookup`
+    /// 完全一致，覆盖 SELECT *、复合过滤、投影列覆盖全列等情形）。
+    ///
+    /// 安全边界：复合过滤（$or/$and/...）引用的列不在顶层 keys 枚举内，无法保证全收集，
+    /// 故含复合过滤时直接整行 get，绝不为窄化而漏列。
+    pub(crate) fn try_pk_lookup_projected(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+        req: &DsqpRequest,
+    ) -> PksResult<Option<std::sync::Arc<Row>>> {
+        if let Some(entity) = self.get_entity(table)
+            && let Some(pk) = entity.primary_key()
+            && let Some(pk_val) = filters.get(&pk.name)
+            && let Some(key) = pk_val.as_i64()
+        {
+            // 显式投影列（SELECT 列表）；无投影（SELECT *）为 None。
+            // ★ 只有显式投影才允许窄化：SELECT * 需要全部列，绝不能窄化到
+            // PK 列（否则 row_to_json 按 Row 自身 field_names 输出会丢列——
+            // 这是 plan ② 初版踩中的致命回归）。
+            let projection = req.fields.get(table).filter(|f| !f.is_empty());
+            if let Some(proj) = projection {
+                let mut needed: Vec<String> = proj.iter().cloned().collect();
+                // 过滤引用列（含 RLS/owner 注入列）：二次过滤必须可见，纳入所需集。
+                for k in filters.keys() {
+                    if !k.starts_with('$') && !needed.iter().any(|n| n == k) {
+                        needed.push(k.clone());
+                    }
+                }
+                let has_compound = filters
+                    .keys()
+                    .any(|k| matches!(k.as_str(), "$or" | "$and" | "$not" | "$nor"));
+                let schema_cols: Vec<&String> = entity.fields.iter().map(|f| &f.name).collect();
+                let can_narrow = !has_compound
+                    && needed
+                        .iter()
+                        .all(|n| schema_cols.iter().any(|c| c.as_str() == n.as_str()))
+                    && needed.len() < schema_cols.len();
+                if can_narrow {
+                    return self.storage.get_projected(table, key, &needed);
+                }
+            }
             return self.storage.get(table, key);
         }
         Ok(None)

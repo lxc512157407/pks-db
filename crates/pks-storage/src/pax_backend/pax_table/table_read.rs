@@ -114,4 +114,90 @@ impl PaxTable {
         }
         self.get(key)
     }
+
+    /// 点查（投影窄化，plan ②，2026-10-07）。
+    ///
+    /// 语义同 `get`，但只物化 `projection` 列出的列，返回 field_names 为该子集的 Row。
+    /// 解析列名到 schema 列索引（跳过表中不存在的列；若全部不存在则退回整行 `get`）。
+    /// - 热区（buffer_compact/buffer）命中：行存内存结构，直接走整行 `get` 再投影（无 I/O 收益损失）。
+    /// - 冷区（已旋转列存）：`key_index` 定位 (block, offset)，经 `PaxBlock::get_row_projected`
+    ///   只读投影列——这是窄化的实际收益点（宽表点查不再物化全部列）。
+    /// 调用方（PaxBackend）保证 `projection` 中的列均为本表真实 schema 列，且 ⊂ 全列。
+    pub fn get_projected(&self, key: i64, projection: &[String]) -> Option<Row> {
+        let field_names = &self.field_names_arc;
+        let mut col_indices: Vec<usize> = Vec::with_capacity(projection.len());
+        let mut proj_fields: Vec<String> = Vec::with_capacity(projection.len());
+        for name in projection {
+            if let Some(idx) = field_names.iter().position(|f| f == name) {
+                col_indices.push(idx);
+                proj_fields.push(name.clone());
+            }
+        }
+        if col_indices.is_empty() {
+            return self.get(key);
+        }
+        let proj_fields_arc = Arc::new(proj_fields);
+        // 热区命中（buffer_compact/buffer，行存内存结构）：整行 get 后投影。
+        // 无 I/O 收益，但保持与 get 完全一致的 LWW 语义（先查 buffer_compact 再 buffer）。
+        if self.in_hot(key) {
+            let full = self.get(key)?;
+            return Some(project_row(full, &col_indices, &proj_fields_arc));
+        }
+        // 冷区（已旋转列存）：窄化块读。
+        if let Some((block_idx, offset)) = self.key_index.get(key)
+            && let Some(block) = self.blocks.get(block_idx)
+        {
+            if block.evicted {
+                tracing::error!(
+                    table = %self.table_name, key, block_idx,
+                    "get_projected hit an evicted shell block (point-lookup path lacks forced re-fetch) — the row is temporarily invisible, data incomplete!"
+                );
+                return None;
+            }
+            return block
+                .get_row_projected(offset, &col_indices, &proj_fields_arc)
+                .map(|r| self.attach_system_values(r));
+        }
+        None
+    }
+
+    /// key 是否落在热区写缓冲（buffer_compact / buffer）中。
+    fn in_hot(&self, key: i64) -> bool {
+        self.buffer_compact.iter().any(|(k, _)| *k == key)
+            || self.buffer.iter().any(|(k, _)| *k == key)
+    }
+
+    /// 点查（投影窄化 + 单块 force 回提）：同 `get_with_promote` 的回提语义，但走 `get_projected`。
+    pub fn get_with_promote_projected(
+        &mut self,
+        key: i64,
+        projection: &[String],
+    ) -> Option<Row> {
+        if let Some((block_idx, _)) = self.key_index.get(key)
+            && self.blocks.get(block_idx).is_some_and(|b| b.evicted)
+        {
+            self.ensure_block_hot_force(block_idx);
+        }
+        self.get_projected(key, projection)
+    }
+}
+
+/// 将整行 `full` 投影到 `col_indices` 指定的列（与 `proj_fields_arc` 一一对应），
+/// 返回 field_names 为子集的 Row（保留 system_values）。供 `get_projected` 热区路径复用。
+fn project_row(
+    full: Row,
+    col_indices: &[usize],
+    proj_fields_arc: &Arc<Vec<String>>,
+) -> Row {
+    let mut values = smallvec::SmallVec::with_capacity(col_indices.len());
+    for &idx in col_indices {
+        let cv = full.values.get(idx).cloned().unwrap_or(CompactValue::Null);
+        values.push(cv);
+    }
+    Row {
+        key: full.key,
+        field_names: Arc::clone(proj_fields_arc),
+        values,
+        system_values: full.system_values,
+    }
 }

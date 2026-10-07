@@ -63,6 +63,7 @@ pub fn translate_statement_to_dsqp_with_schema(
 
         // 🎯 DDL 语句支持（返回特殊标记，交由 DDL 处理器处理）
         Statement::CreateTable { .. } => Err("DDL_STATEMENT:CREATE_TABLE".into()),
+        Statement::CreateView { .. } => Err("DDL_STATEMENT:CREATE_VIEW".into()),
         Statement::CreateIndex { .. } => Err("DDL_STATEMENT:CREATE_INDEX".into()),
         Statement::AlterTable { .. } => Err("DDL_STATEMENT:ALTER_TABLE".into()),
         Statement::Drop { .. } => Err("DDL_STATEMENT:DROP".into()),
@@ -96,7 +97,7 @@ pub(crate) fn extract_object_name(obj_name: &sqlparser::ast::ObjectName) -> Stri
 }
 
 /// 从 INSERT 的 TableObject 提取表名（仅支持 TableObject::TableName）。
-fn insert_table_name(table: &sqlparser::ast::TableObject) -> Result<String, String> {
+pub(crate) fn insert_table_name(table: &sqlparser::ast::TableObject) -> Result<String, String> {
     use sqlparser::ast::TableObject;
     match table {
         TableObject::TableName(name) => {
@@ -111,7 +112,7 @@ fn insert_table_name(table: &sqlparser::ast::TableObject) -> Result<String, Stri
 }
 
 /// 从 DELETE 的 FromTable 提取首表名。
-fn delete_table_name(from: &sqlparser::ast::FromTable) -> Result<String, String> {
+pub(crate) fn delete_table_name(from: &sqlparser::ast::FromTable) -> Result<String, String> {
     use sqlparser::ast::FromTable;
     let twj = match from {
         FromTable::WithFromKeyword(t) | FromTable::WithoutKeyword(t) => t,

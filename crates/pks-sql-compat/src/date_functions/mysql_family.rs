@@ -37,7 +37,7 @@ pub(crate) mod mysql_date_family {
                 ColumnarValue::Scalar(_) => 1,
             })
             .max()
-            .unwrap_or(1);
+            .unwrap_or(0);
         args.args
             .iter()
             .map(|a| match a {

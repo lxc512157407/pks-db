@@ -54,9 +54,12 @@ pub(super) fn execute_alter_add_column(
     //   响应 forced_nullable:true + 审计留痕——无法回填旧行 NOT NULL）
     // - 显式 nullable:false 且有 default → 保留 NOT NULL（引擎 Plan52 同款）
     let declared = field_val.get("nullable").and_then(|v| v.as_bool());
-    let forced_nullable = declared == Some(false) && field.default.is_none();
+    // G-07：函数默认值（default_expr）也算"有默认"——旧行短读虽补 Null，
+    // 但新插入缺列时会求值填充，语义上与静态 default 同级。
+    let has_default = field.default.is_some() || field.default_expr.is_some();
+    let forced_nullable = declared == Some(false) && !has_default;
     match declared {
-        Some(false) if field.default.is_none() => field.nullable = true,
+        Some(false) if !has_default => field.nullable = true,
         Some(false) => {} // NOT NULL + default：保留
         _ => field.nullable = true, // 未声明 / 显式 true：可空
     }

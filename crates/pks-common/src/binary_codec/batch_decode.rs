@@ -17,6 +17,8 @@ pub fn decode_batch_i64(bytes: &[u8], results: &mut Vec<i64>) {
     #[cfg(target_arch = "x86_64")]
     {
         if !crate::arch::force_scalar() && is_x86_feature_detected!("avx2") {
+            // SAFETY: 已通过 is_x86_feature_detected!("avx2") 确认运行时有 AVX2 支持；
+            // 被调 simd 函数仅按整 8 字节块读取，不会越界。
             unsafe {
                 simd::decode_batch_i64_simd(bytes, results);
                 return;
@@ -42,6 +44,8 @@ pub fn decode_batch_f64(bytes: &[u8], results: &mut Vec<f64>) {
     #[cfg(target_arch = "x86_64")]
     {
         if !crate::arch::force_scalar() && is_x86_feature_detected!("avx2") {
+            // SAFETY: 已通过 is_x86_feature_detected!("avx2") 确认运行时有 AVX2 支持；
+            // 被调 simd 函数仅按整 8 字节块读取，不会越界。
             unsafe {
                 simd::decode_batch_f64_simd(bytes, results);
                 return;

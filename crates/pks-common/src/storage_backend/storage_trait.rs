@@ -267,6 +267,24 @@ pub trait StorageBackend: Send + Sync {
     /// JSON 兼容读取
     fn get(&self, table: &str, key: i64) -> crate::error::PksResult<Option<std::sync::Arc<Row>>>;
 
+    /// 投影点查（plan ②，2026-10-07）：只物化 `projection` 指定的列。
+    ///
+    /// 默认实现退化为整行 `get`——对所有未覆盖的后端（bitcask 行存、远程分片、
+    /// 测试 mock 等）零行为变更。只有冷区列存后端（PaxBackend）覆盖之以在块级只读
+    /// 投影列（延迟物化下沉到冷区点查），真正减少列读取量。
+    ///
+    /// 约定：`projection` 中的列名须均为该表真实 schema 列；覆盖方返回的 Row 其
+    /// `field_names` 应为 `projection` 的子集（顺序一致）；默认方直接返回 `get` 的整行。
+    /// 调用方需保证 `projection` 覆盖二次过滤与输出所需列。
+    fn get_projected(
+        &self,
+        table: &str,
+        key: i64,
+        _projection: &[String],
+    ) -> crate::error::PksResult<Option<std::sync::Arc<Row>>> {
+        self.get(table, key)
+    }
+
     /// 全二进制更新（核心接口）
     fn update_binary(
         &self,

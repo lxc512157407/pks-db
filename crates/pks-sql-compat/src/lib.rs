@@ -83,6 +83,9 @@ pub struct SqlResponse {
     pub rows: Vec<serde_json::Value>,
     pub message: Option<String>,
     pub execution_time_us: Option<u64>,
+    /// 多语句批处理（G-03）：逐条结果列表。单语句请求为 `None`，保持向后兼容。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<Vec<SqlResponse>>,
 }
 
 impl SqlResponse {
@@ -93,6 +96,7 @@ impl SqlResponse {
             rows,
             message: None,
             execution_time_us: None,
+            batch: None,
         }
     }
 
@@ -103,6 +107,7 @@ impl SqlResponse {
             rows: vec![],
             message: Some(message),
             execution_time_us: None,
+            batch: None,
         }
     }
 }
@@ -321,41 +326,104 @@ mod tests {
         }
 
         #[test]
-        fn test_honest_failures_index_truncate_alter() {
+        fn test_create_index_and_truncate_now_supported() {
             let p = plugin();
-            // CREATE INDEX：诚实化 success:false
-            let r = run(&p, "CREATE INDEX idx ON mt (a)");
-            assert!(!r.success);
-            assert!(r.message.as_deref().unwrap().contains("CREATE INDEX not yet supported"));
-            // TRUNCATE：诚实化 success:false
+            // 建表
+            let r = run(&p, "CREATE TABLE mt (id INT NOT NULL PRIMARY KEY, v VARCHAR(20))");
+            assert!(r.success, "create failed: {:?}", r.message);
+            // CREATE INDEX：现已接通内核 PksDb::create_index，success:true
+            let r = run(&p, "CREATE INDEX idx_mt_v ON mt (v)");
+            assert!(r.success, "create index failed: {:?}", r.message);
+            assert!(
+                r.message.as_deref().unwrap().contains("executed successfully"),
+                "actual: {:?}",
+                r.message
+            );
+            // TRUNCATE：现已接通内核真实清空，success:true（消除"已实现却报未支持"）
             let r = run(&p, "TRUNCATE TABLE mt");
-            assert!(!r.success);
-            assert!(r.message.as_deref().unwrap().contains("TRUNCATE TABLE not yet supported"));
-            // ALTER TABLE：诚实化 success:false（消息自 6fe05c8d 起更正为
-            // "is not handled by the sql-compat translation layer"——拒绝是
-            // 翻译面范围决策，非内核能力缺失，Plan52 轻量子集经 router 路径可达）
+            assert!(r.success, "truncate failed: {:?}", r.message);
+            assert!(
+                r.message.as_deref().unwrap().contains("executed successfully"),
+                "actual: {:?}",
+                r.message
+            );
+            // ALTER TABLE：现已接通内核 PksDb::alter_table（Task #72），
+            // ADD COLUMN 真实成功（消除"已实现却报未支持"）。
             let r = run(&p, "ALTER TABLE mt ADD COLUMN c INT");
-            assert!(!r.success);
-            assert!(r
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("ALTER TABLE is not handled by the sql-compat translation layer"));
+            assert!(r.success, "alter add column failed: {:?}", r.message);
+            assert!(
+                r.message.as_deref().unwrap().contains("executed successfully"),
+                "actual: {:?}",
+                r.message
+            );
+            // 新列可用：插入带 c 的行
+            let r = run(&p, "INSERT INTO mt (id, v, c) VALUES (1, 'x', 9)");
+            assert!(r.success, "insert into new column failed: {:?}", r.message);
+            // 查询回读确认 c 已落位
+            let r = run(&p, "SELECT * FROM mt WHERE id = 1");
+            eprintln!("DEBUG mt SELECT * rows={:?}", r.rows);
+            let r = run(&p, "SELECT id FROM mt WHERE id = 1");
+            eprintln!("DEBUG mt SELECT id rows={:?}", r.rows);
+            let r = run(&p, "SELECT c FROM mt WHERE id = 1");
+            assert!(r.success);
+            eprintln!("DEBUG mt SELECT c rows={:?} msg={:?}", r.rows, r.message);
+            assert_eq!(r.rows.len(), 1, "expected 1 row with new column, got {:?}", r.rows);
+            assert_eq!(r.rows[0]["c"], serde_json::json!(9), "new column value must persist");
         }
 
         #[test]
-        fn test_drop_non_table_object_falls_to_generic_ddl() {
+        fn test_drop_index_plugin_path() {
             let p = plugin();
-            // DROP INDEX：translate 返回 DDL marker 但 Drop 分支只匹配 Table → 落 _ 兜底
-            let r = run(&p, "DROP INDEX some_idx");
-            assert!(!r.success);
+            let r = run(&p, "CREATE TABLE di (id INT NOT NULL PRIMARY KEY, v INT)");
+            assert!(r.success);
+            let r = run(&p, "CREATE INDEX idx_di_v ON di (v)");
+            assert!(r.success, "create index failed: {:?}", r.message);
+            // DROP INDEX：现已接通内核 PksDb::drop_index，success:true（不再落通用 DDL 兜底）
+            let r = run(&p, "DROP INDEX idx_di_v");
+            assert!(r.success, "drop index failed: {:?}", r.message);
             assert!(
-                r.message
-                    .as_deref()
-                    .unwrap()
-                    .contains("not yet supported for execution"),
+                r.message.as_deref().unwrap().contains("executed successfully"),
                 "actual: {:?}",
                 r.message
+            );
+            // DROP 不存在的索引（无 IF EXISTS）→ failed
+            let r = run(&p, "DROP INDEX idx_di_v");
+            assert!(!r.success, "dropping missing index should fail without IF EXISTS");
+            // DROP IF EXISTS 不存在 → 静默 success
+            let r = run(&p, "DROP INDEX IF EXISTS idx_di_v");
+            assert!(r.success, "if-exists drop should succeed: {:?}", r.message);
+        }
+
+        #[test]
+        fn test_truncate_plugin_path_deletes_all_rows() {
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE tt (id INT NOT NULL PRIMARY KEY, v VARCHAR(20))");
+            assert!(r.success);
+            // 插入 3 行
+            for i in 1..=3 {
+                let r = run(&p, &format!("INSERT INTO tt (id, v) VALUES ({i}, 'row{i}')"));
+                assert!(r.success, "insert {i} failed: {:?}", r.message);
+            }
+            // 截断前能查到 3 行
+            let r = run(&p, "SELECT id FROM tt");
+            assert!(r.success);
+            assert_eq!(
+                r.rows.len(),
+                3,
+                "expected 3 rows before truncate, got {:?}",
+                r.rows
+            );
+            // TRUNCATE 真实清空
+            let r = run(&p, "TRUNCATE TABLE tt");
+            assert!(r.success, "truncate failed: {:?}", r.message);
+            // 截断后 0 行
+            let r = run(&p, "SELECT id FROM tt");
+            assert!(r.success);
+            assert_eq!(
+                r.rows.len(),
+                0,
+                "expected 0 rows after truncate, got {:?}",
+                r.rows
             );
         }
 
@@ -366,10 +434,12 @@ mod tests {
             let r = run(&p, "SELEC * FROM");
             assert!(!r.success);
             assert!(r.message.as_deref().unwrap().contains("SQL parsing failed"));
-            // 多语句
-            let r = run(&p, "SELECT 1; SELECT 2");
-            assert!(!r.success);
-            assert!(r.message.as_deref().unwrap().contains("single-statement"));
+            // 多语句（G-03）：现在支持顺序执行、聚合为 batch（不再诚实拒绝）
+            let r = run(&p, "CREATE TABLE mt (id INT); INSERT INTO mt VALUES (1); SELECT * FROM mt");
+            assert!(r.success, "multi-statement should now execute: {:?}", r.message);
+            let batch = r.batch.as_deref().expect("multi-statement returns a batch");
+            assert_eq!(batch.len(), 3, "three statements => three per-statement results");
+            assert!(batch.iter().all(|b| b.success), "all three statements should succeed");
             // 翻译失败（UPDATE 无 WHERE，非 DDL marker）
             let r = run(&p, "UPDATE t SET a = 1");
             assert!(!r.success);
@@ -395,6 +465,448 @@ mod tests {
                 "actual: {:?}",
                 r.message
             );
+        }
+
+        #[test]
+        fn test_plugin_create_table_inline_unique_rejects_duplicate() {
+            let p = plugin();
+            // 内联列级 UNIQUE：建模进 entity.indexes(unique=true)，写路径 enforce_unique_index 自动强制
+            let r = run(&p, "CREATE TABLE tu (id INT UNIQUE, v INT)");
+            assert!(r.success, "create failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO tu (id, v) VALUES (1, 10)");
+            assert!(r.success, "first insert failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO tu (id, v) VALUES (1, 20)");
+            assert!(
+                !r.success,
+                "duplicate UNIQUE id must be rejected: {:?}",
+                r.message
+            );
+            // 仅首行留存（证明约束真实 enforced，而非仅建模）
+            let r = run(&p, "SELECT id FROM tu");
+            assert!(r.success);
+            assert_eq!(
+                r.rows.len(),
+                1,
+                "only the first row should persist, got {:?}",
+                r.rows
+            );
+        }
+
+        #[test]
+        fn test_plugin_create_table_inline_check_rejects_violation() {
+            let p = plugin();
+            // 列级 CHECK (age > 0)：建模进 entity.checks，写路径 enforce_row_constraints 自动强制
+            let r = run(&p, "CREATE TABLE tc (id INT, age INT CHECK (age > 0))");
+            assert!(r.success, "create failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO tc (id, age) VALUES (1, 5)");
+            assert!(r.success, "valid insert failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO tc (id, age) VALUES (2, -1)");
+            assert!(
+                !r.success,
+                "CHECK (age > 0) violation must be rejected: {:?}",
+                r.message
+            );
+            let r = run(&p, "SELECT id FROM tc");
+            assert!(r.success);
+            assert_eq!(
+                r.rows.len(),
+                1,
+                "only the valid row should persist, got {:?}",
+                r.rows
+            );
+        }
+
+        #[test]
+        fn test_plugin_create_table_table_level_check_rejects_violation() {
+            let p = plugin();
+            // 表级 CHECK (lo < hi)：先前被 `ct.constraints` 静默忽略，现经 TableConstraint::Check 建模
+            let r = run(&p, "CREATE TABLE tl (id INT, lo INT, hi INT, CHECK (lo < hi))");
+            assert!(r.success, "create failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO tl (id, lo, hi) VALUES (1, 1, 2)");
+            assert!(r.success, "valid insert failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO tl (id, lo, hi) VALUES (2, 9, 2)");
+            assert!(
+                !r.success,
+                "table-level CHECK (lo < hi) violation must be rejected: {:?}",
+                r.message
+            );
+            let r = run(&p, "SELECT id FROM tl");
+            assert!(r.success);
+            assert_eq!(
+                r.rows.len(),
+                1,
+                "only the valid row should persist, got {:?}",
+                r.rows
+            );
+        }
+
+        #[test]
+        fn test_plugin_create_table_inline_foreign_key_rejects_orphan() {
+            let p = plugin();
+            // 列级 FOREIGN KEY：建模进 entity.foreign_keys，写路径 enforce_foreign_keys 自动强制
+            let r = run(&p, "CREATE TABLE pp (id INT PRIMARY KEY)");
+            assert!(r.success, "create parent failed: {:?}", r.message);
+            let r = run(&p, "CREATE TABLE cc (id INT PRIMARY KEY, pid INT REFERENCES pp(id))");
+            assert!(r.success, "create child with FK failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO pp (id) VALUES (1)");
+            assert!(r.success, "parent insert failed: {:?}", r.message);
+            // 合法引用：父表存在对应键
+            let r = run(&p, "INSERT INTO cc (id, pid) VALUES (1, 1)");
+            assert!(r.success, "valid FK reference failed: {:?}", r.message);
+            // 孤儿引用：父表无对应键 → 拒
+            let r = run(&p, "INSERT INTO cc (id, pid) VALUES (2, 999)");
+            assert!(
+                !r.success,
+                "orphan FK reference must be rejected: {:?}",
+                r.message
+            );
+            let r = run(&p, "SELECT id FROM cc");
+            assert!(r.success);
+            assert_eq!(
+                r.rows.len(),
+                1,
+                "only the valid FK row should persist, got {:?}",
+                r.rows
+            );
+        }
+
+        #[test]
+        fn test_plugin_insert_select_copies_rows() {
+            let p = plugin();
+            // 源表 + 数据
+            let r = run(&p, "CREATE TABLE src (id INT PRIMARY KEY, v VARCHAR(10))");
+            assert!(r.success, "create src failed: {:?}", r.message);
+            for i in 1..=3 {
+                let r = run(&p, &format!("INSERT INTO src (id, v) VALUES ({i}, 'v{i}')"));
+                assert!(r.success, "insert src {i} failed: {:?}", r.message);
+            }
+            // 目标表（不同列名，验证位置对位）
+            let r = run(&p, "CREATE TABLE dst (a INT PRIMARY KEY, b VARCHAR(10))");
+            assert!(r.success, "create dst failed: {:?}", r.message);
+            // INSERT...SELECT：从 src 搬运到 dst
+            let r = run(&p, "INSERT INTO dst (a, b) SELECT id, v FROM src");
+            assert!(r.success, "insert-select failed: {:?}", r.message);
+            // 目标表应有 3 行
+            let r = run(&p, "SELECT a FROM dst");
+            assert!(r.success);
+            assert_eq!(r.rows.len(), 3, "expected 3 rows in dst, got {:?}", r.rows);
+        }
+
+        #[test]
+        fn test_plugin_update_expression_assignment() {
+            let p = plugin();
+            let r = run(
+                &p,
+                "CREATE TABLE tu2 (id INT PRIMARY KEY, price INT)",
+            );
+            assert!(r.success, "create failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO tu2 (id, price) VALUES (1, 10)");
+            assert!(r.success, "insert 1 failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO tu2 (id, price) VALUES (2, 20)");
+            assert!(r.success, "insert 2 failed: {:?}", r.message);
+            // 表达式赋值：price = price * 2（仅 id=1）
+            let r = run(&p, "UPDATE tu2 SET price = price * 2 WHERE id = 1");
+            assert!(r.success, "update expr failed: {:?}", r.message);
+            // 验证 id=1 翻倍、id=2 不变
+            let r = run(&p, "SELECT id, price FROM tu2");
+            assert!(r.success);
+            assert_eq!(r.rows.len(), 2, "expected 2 rows, got {:?}", r.rows);
+            let mut by_id: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+            for row in &r.rows {
+                if let (Some(id), Some(price)) = (row.get("id").and_then(|v| v.as_i64()), row.get("price").and_then(|v| v.as_i64())) {
+                    by_id.insert(id, price);
+                }
+            }
+            assert_eq!(by_id.get(&1).copied(), Some(20), "id=1 price should double to 20");
+            assert_eq!(by_id.get(&2).copied(), Some(20), "id=2 price should stay 20");
+        }
+
+        #[test]
+        fn test_plugin_delete_returning() {
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE td (id INT PRIMARY KEY, v VARCHAR(10))");
+            assert!(r.success, "create failed: {:?}", r.message);
+            for i in 1..=3 {
+                let r = run(&p, &format!("INSERT INTO td (id, v) VALUES ({i}, 'v{i}')"));
+                assert!(r.success, "insert {i} failed: {:?}", r.message);
+            }
+            // DELETE ... RETURNING 捕获被删行（id=1）
+            let r = run(&p, "DELETE FROM td WHERE id = 1 RETURNING id, v");
+            assert!(r.success, "delete returning failed: {:?}", r.message);
+            assert_eq!(r.rows.len(), 1, "expected 1 returned row, got {:?}", r.rows);
+            assert_eq!(r.rows[0]["id"], serde_json::json!(1));
+            assert_eq!(r.rows[0]["v"], serde_json::json!("v1"));
+            // 表中剩余 2 行
+            let r = run(&p, "SELECT id FROM td");
+            assert!(r.success);
+            assert_eq!(r.rows.len(), 2, "expected 2 rows left, got {:?}", r.rows);
+        }
+
+        #[test]
+        fn test_plugin_complex_select_rejected_with_datafusion_hint() {
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE cpx (id INT PRIMARY KEY, v INT)");
+            assert!(r.success, "create failed: {:?}", r.message);
+
+            // 聚合查询：plugin 路径只有 DSQP 执行层、无 DataFusion，应被诚实拒绝
+            // 并指向 HTTP /sql router 路径，而非静默丢结果。
+            let r = run(&p, "SELECT COUNT(*) FROM cpx");
+            assert!(!r.success, "complex aggregate SELECT must be rejected by plugin path");
+            let msg = r.message.as_deref().unwrap_or_default();
+            assert!(
+                msg.contains("DataFusion") && msg.contains("/sql"),
+                "rejection must point to the HTTP /sql router path: {msg}"
+            );
+
+            // JOIN 查询同样应被拒绝
+            let r = run(
+                &p,
+                "SELECT a.id FROM cpx a JOIN cpx b ON a.id = b.id",
+            );
+            assert!(!r.success, "JOIN SELECT must be rejected by plugin path");
+            assert!(
+                r.message.as_deref().unwrap_or_default().contains("DataFusion"),
+                "join rejection must mention DataFusion: {:?}",
+                r.message
+            );
+
+            // 普通 SELECT 不受影响（不触发复杂查询边界）
+            let r = run(&p, "SELECT * FROM cpx");
+            assert!(r.success, "plain SELECT should still work on plugin path: {:?}", r.message);
+        }
+
+        #[test]
+        fn test_plugin_distinct_cte_window_rejected_with_datafusion_hint() {
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE dcv (id INT PRIMARY KEY, v INT)");
+            assert!(r.success, "create failed: {:?}", r.message);
+
+            // DISTINCT：DSQP 行模型无法表达去重语义，应诚实拒绝并指向 router。
+            let r = run(&p, "SELECT DISTINCT v FROM dcv");
+            assert!(!r.success, "SELECT DISTINCT must be rejected by plugin path");
+            assert!(
+                r.message.as_deref().unwrap_or_default().contains("DataFusion"),
+                "distinct rejection must mention DataFusion: {:?}",
+                r.message
+            );
+
+            // CTE（WITH ...）：DSQP 无临时关系，应诚实拒绝。
+            let r = run(&p, "WITH t AS (SELECT id FROM dcv) SELECT id FROM t");
+            assert!(!r.success, "CTE (WITH) must be rejected by plugin path");
+            assert!(
+                r.message.as_deref().unwrap_or_default().contains("DataFusion"),
+                "cte rejection must mention DataFusion: {:?}",
+                r.message
+            );
+
+            // 窗口函数（OVER）：DSQP 无窗口语义，应诚实拒绝。
+            let r = run(
+                &p,
+                "SELECT id, SUM(v) OVER (PARTITION BY id) FROM dcv",
+            );
+            assert!(!r.success, "window function must be rejected by plugin path");
+            assert!(
+                r.message.as_deref().unwrap_or_default().contains("DataFusion"),
+                "window rejection must mention DataFusion: {:?}",
+                r.message
+            );
+
+            // 普通 SELECT 不受影响
+            let r = run(&p, "SELECT * FROM dcv");
+            assert!(r.success, "plain SELECT should still work: {:?}", r.message);
+        }
+
+        // ─── Item 4 DML 增强边界验收（2026-10-01）：约束继承 + 路由不误伤 ───
+
+        #[test]
+        fn test_plugin_insert_select_inherits_check_constraint() {
+            // INSERT...SELECT 的目标表带 CHECK：违例源行必须让整个写入被拒
+            // （走 DsqpOperation::Insert/BulkInsert → executor 约束链，不应旁路）
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE src_c (id INT PRIMARY KEY, v INT)");
+            assert!(r.success);
+            for (id, v) in [(1, 5), (2, -9)] {
+                let r = run(&p, &format!("INSERT INTO src_c (id, v) VALUES ({id}, {v})"));
+                assert!(r.success, "seed src {id}: {:?}", r.message);
+            }
+            let r = run(&p, "CREATE TABLE dst_c (id INT PRIMARY KEY, v INT CHECK (v >= 0))");
+            assert!(r.success, "create dst: {:?}", r.message);
+            let r = run(&p, "INSERT INTO dst_c (id, v) SELECT id, v FROM src_c");
+            assert!(
+                !r.success,
+                "含 CHECK 违例源行的 INSERT...SELECT 必须失败（约束继承），got: {:?}",
+                r.message
+            );
+            // 目标表不得残留部分写入（失败即整体拒绝）
+            let r = run(&p, "SELECT id FROM dst_c");
+            assert!(r.success);
+            assert_eq!(r.rows.len(), 0, "违例批不得部分落库: {:?}", r.rows);
+        }
+
+        #[test]
+        fn test_plugin_update_expr_inherits_check_constraint() {
+            // UPDATE 表达式赋值（dml_enh 路径）产出违 CHECK 的新值必须被拒
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE tu_c (id INT PRIMARY KEY, price INT CHECK (price <= 100))");
+            assert!(r.success);
+            let r = run(&p, "INSERT INTO tu_c (id, price) VALUES (1, 80)");
+            assert!(r.success);
+            // 80 * 2 = 160 > 100 → CHECK 违例，逐行 UPDATE 应被 executor 拒
+            let r = run(&p, "UPDATE tu_c SET price = price * 2 WHERE id = 1");
+            assert!(!r.success, "表达式赋值产出违 CHECK 值必须被拒（约束继承）");
+            // 原值保留
+            let r = run(&p, "SELECT price FROM tu_c WHERE id = 1");
+            assert!(r.success);
+            assert_eq!(r.rows[0]["price"], serde_json::json!(80), "违例更新不得生效");
+        }
+
+        #[test]
+        fn test_plugin_literal_update_not_intercepted() {
+            // 字面量赋值必须仍走直译路径（不被 dml_enh 拦截）：同值断言 + 成功
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE tu_lit (id INT PRIMARY KEY, v INT)");
+            assert!(r.success);
+            let r = run(&p, "INSERT INTO tu_lit (id, v) VALUES (1, 7)");
+            assert!(r.success);
+            let r = run(&p, "UPDATE tu_lit SET v = 9 WHERE id = 1");
+            assert!(r.success, "字面量 UPDATE 走直译不应失败: {:?}", r.message);
+            let r = run(&p, "SELECT v FROM tu_lit WHERE id = 1");
+            assert_eq!(r.rows[0]["v"], serde_json::json!(9), "字面量更新生效");
+        }
+
+        #[test]
+        fn test_plugin_update_expr_integer_preserved() {
+            // eval_key 求值走 f64 再回 JSON：整数结果必须保真为 i64（json_num
+            // fract==0 分支），不得变 12.0（下游类型/显示会漂移）
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE tu_i (id INT PRIMARY KEY, price INT)");
+            assert!(r.success);
+            let r = run(&p, "INSERT INTO tu_i (id, price) VALUES (1, 6)");
+            assert!(r.success);
+            let r = run(&p, "UPDATE tu_i SET price = price * 2 WHERE id = 1");
+            assert!(r.success, "{:?}", r.message);
+            let r = run(&p, "SELECT price FROM tu_i WHERE id = 1");
+            assert_eq!(
+                r.rows[0]["price"],
+                serde_json::json!(12),
+                "整数求值结果必须保真为 12 而非 12.0"
+            );
+        }
+
+        // ─── Task #72：ALTER TABLE 全形态验收（plugin 路径接通内核 PksDb::alter_table）───
+
+        #[test]
+        fn test_plugin_alter_table_add_rename_drop_column() {
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE at1 (id INT NOT NULL PRIMARY KEY, a INT, b INT)");
+            assert!(r.success, "create failed: {:?}", r.message);
+            // ADD COLUMN
+            let r = run(&p, "ALTER TABLE at1 ADD COLUMN c INT");
+            assert!(r.success, "add column failed: {:?}", r.message);
+            // RENAME COLUMN
+            let r = run(&p, "ALTER TABLE at1 RENAME COLUMN a TO a2");
+            assert!(r.success, "rename column failed: {:?}", r.message);
+            // RENAME TABLE
+            let r = run(&p, "ALTER TABLE at1 RENAME TO at1_renamed");
+            assert!(r.success, "rename table failed: {:?}", r.message);
+            // 新 schema 可写可查（证明 entity_graph 已变更）
+            let r = run(&p, "INSERT INTO at1_renamed (id, a2, b, c) VALUES (1, 10, 20, 30)");
+            assert!(r.success, "insert into altered schema failed: {:?}", r.message);
+            let r = run(&p, "SELECT a2, b, c FROM at1_renamed WHERE id = 1");
+            assert!(r.success);
+            eprintln!("DEBUG at1_renamed rows={:?} msg={:?}", r.rows, r.message);
+            assert_eq!(r.rows.len(), 1, "expected 1 row, got {:?}", r.rows);
+            assert_eq!(r.rows[0]["a2"], serde_json::json!(10));
+            assert_eq!(r.rows[0]["b"], serde_json::json!(20));
+            assert_eq!(r.rows[0]["c"], serde_json::json!(30));
+            // DROP COLUMN
+            let r = run(&p, "ALTER TABLE at1_renamed DROP COLUMN b");
+            assert!(r.success, "drop column failed: {:?}", r.message);
+            let r = run(&p, "INSERT INTO at1_renamed (id, a2, c) VALUES (2, 11, 31)");
+            assert!(r.success, "insert after drop column failed: {:?}", r.message);
+        }
+
+        #[test]
+        fn test_plugin_alter_table_set_not_null_and_unique_constraint() {
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE at2 (id INT NOT NULL PRIMARY KEY, v INT)");
+            assert!(r.success, "create failed: {:?}", r.message);
+            // ALTER COLUMN v SET NOT NULL
+            let r = run(&p, "ALTER TABLE at2 ALTER COLUMN v SET NOT NULL");
+            assert!(r.success, "set not null failed: {:?}", r.message);
+            // 显式 NULL 应被拒
+            let r = run(&p, "INSERT INTO at2 (id, v) VALUES (1, NULL)");
+            assert!(!r.success, "NOT NULL violation must be rejected");
+            // 合法值可插入
+            let r = run(&p, "INSERT INTO at2 (id, v) VALUES (1, 5)");
+            assert!(r.success, "valid insert failed: {:?}", r.message);
+            // ADD CONSTRAINT UNIQUE (v)
+            let r = run(&p, "ALTER TABLE at2 ADD CONSTRAINT uq_v UNIQUE (v)");
+            assert!(r.success, "add unique constraint failed: {:?}", r.message);
+            // 重复 v=5 应被拒
+            let r = run(&p, "INSERT INTO at2 (id, v) VALUES (2, 5)");
+            assert!(!r.success, "duplicate UNIQUE v must be rejected");
+            // DROP CONSTRAINT
+            let r = run(&p, "ALTER TABLE at2 DROP CONSTRAINT uq_v");
+            assert!(r.success, "drop constraint failed: {:?}", r.message);
+            // 解除后可重复
+            let r = run(&p, "INSERT INTO at2 (id, v) VALUES (2, 5)");
+            assert!(r.success, "after drop constraint duplicate should be allowed: {:?}", r.message);
+        }
+
+        // ─── Task #73：CREATE/DROP VIEW（plugin 路径持久化，查询走 router）───
+
+        #[test]
+        fn test_plugin_create_drop_view_persists() {
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE vt (id INT NOT NULL PRIMARY KEY, v INT)");
+            assert!(r.success, "create failed: {:?}", r.message);
+            // CREATE VIEW：plugin 路径持久化定义文本（不建 DataFusion 会话）
+            let r = run(&p, "CREATE VIEW v_vt AS SELECT id, v FROM vt");
+            assert!(r.success, "create view failed: {:?}", r.message);
+            assert!(
+                r.message.as_deref().unwrap().contains("persisted"),
+                "actual: {:?}",
+                r.message
+            );
+            // DROP VIEW：持久化同步移除
+            let r = run(&p, "DROP VIEW v_vt");
+            assert!(r.success, "drop view failed: {:?}", r.message);
+        }
+
+        #[test]
+        fn test_plugin_create_materialized_view_rejected_on_plugin_path() {
+            let p = plugin();
+            let r = run(&p, "CREATE MATERIALIZED VIEW mv AS SELECT 1");
+            assert!(!r.success, "materialized view must be rejected on plugin path");
+            assert!(
+                r.message.as_deref().unwrap().contains("HTTP /sql router"),
+                "actual: {:?}",
+                r.message
+            );
+        }
+
+        // ─── Task #74：事务语句诚实化边界（plugin 路径单语句无状态）───
+
+        #[test]
+        fn test_plugin_transaction_statements_rejected_with_router_hint() {
+            let p = plugin();
+            for sql in [
+                "BEGIN",
+                "START TRANSACTION",
+                "COMMIT",
+                "ROLLBACK",
+                "SAVEPOINT s1",
+                "RELEASE SAVEPOINT s1",
+            ] {
+                let r = run(&p, sql);
+                assert!(!r.success, "{sql} must be rejected by plugin path");
+                let msg = r.message.as_deref().unwrap_or_default();
+                assert!(
+                    msg.to_lowercase().contains("router"),
+                    "{sql} rejection must point to the HTTP /sql router path: {msg}"
+                );
+            }
         }
     }
 }

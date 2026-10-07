@@ -51,7 +51,7 @@ fn create_test_table(db: &PksDb, name: &str) {
                 embed: false,
                 max_length: None,
                 auto_increment: false,
-
+                default_expr: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -66,7 +66,7 @@ fn create_test_table(db: &PksDb, name: &str) {
                 embed: false,
                 max_length: None,
                 auto_increment: false,
-
+                default_expr: None,
             },
             FieldDef {
                 name: "age".to_string(),
@@ -81,13 +81,16 @@ fn create_test_table(db: &PksDb, name: &str) {
                 embed: false,
                 max_length: None,
                 auto_increment: false,
-
+                default_expr: None,
             },
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
         // plan46 v1.13 新增字段：本测试表无聚类语义（与其他 EntityDef 字面量同口径）
         cluster_by: None,
+        checks: HashMap::new(),
+        foreign_keys: HashMap::new(),
+        indexes: HashMap::new(),
     };
 
     db.create_table(entity).expect("create_table failed");

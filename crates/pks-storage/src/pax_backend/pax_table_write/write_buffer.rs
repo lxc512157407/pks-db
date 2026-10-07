@@ -1,4 +1,13 @@
 use super::*;
+
+/// recluster 重排用的行定位：块内偏移 / 两个写缓冲尾行。
+#[derive(Clone, Copy)]
+enum ReclusterLoc {
+    Block(u32, u32),
+    Buf(u32),
+    BufC(u32),
+}
+
 impl super::PaxTable {
     /// 注册已构建的 block 到表（join 阶段：串行，&mut self）
     ///
@@ -98,7 +107,12 @@ impl super::PaxTable {
         if self.buffer_compact.is_empty() {
             return;
         }
-        let rows = std::mem::take(&mut self.buffer_compact);
+        let mut rows = std::mem::take(&mut self.buffer_compact);
+        // 冷区下刷主键升序：把本批排成 **sorted run**（LSM memtable flush 同构）。
+        // 注意作用域：只保证**本块内部**升序（块内二分的前提），跨块仍可能重叠。
+        if self.sort_flush_by_pk {
+            rows.sort_unstable_by_key(|(k, _)| *k);
+        }
         let block =
             Self::build_block_from_compact_values(&rows, &self.field_names, &self.field_types);
         self.register_block(block);
@@ -108,11 +122,17 @@ impl super::PaxTable {
     ///
     /// 满载 chunk 直接从 CompactValue 构建二进制（零 ColumnValue），
     /// 剩余 < BLOCK_SIZE 行转 ColumnValue 存入 buffer_compact（查询路径需要）。
-    pub fn insert_compact_batch(&mut self, rows: Vec<(i64, Vec<CompactValue>)>) {
+    pub fn insert_compact_batch(&mut self, mut rows: Vec<(i64, Vec<CompactValue>)>) {
         if rows.is_empty() {
             return;
         }
         self.dirty.mark_all_dirty();
+
+        // 冷区下刷主键升序：整批先排成全局升序再切块 ⇒ 本批内**块间也不重叠**
+        // （与 rotate / bulk 直写同源：一次拿到全批 firstname，能排全序）。
+        if self.sort_flush_by_pk {
+            rows.sort_unstable_by_key(|(k, _)| *k);
+        }
 
         // 满载 chunk 直接构建二进制（跳过 ColumnValue，跳过 buffer_compact）
         let mut chunks: Vec<Vec<(i64, Vec<CompactValue>)>> = Vec::new();
@@ -160,6 +180,10 @@ impl super::PaxTable {
         if self.buffer.is_empty() {
             return;
         }
+        // 冷区下刷主键升序：本批排成 sorted run（见 `sort_flush_by_pk` 文档的作用域注记）
+        if self.sort_flush_by_pk {
+            self.buffer.sort_unstable_by_key(|(k, _)| *k);
+        }
         let block =
             Self::build_block_from_values(&self.buffer, &self.field_names, &self.field_types);
         self.register_block(block);
@@ -181,6 +205,87 @@ impl super::PaxTable {
     /// 无操作）。表锁由调用方持有（独占，backend 层保证）。
     ///
     /// 返回重排存活行数（deleted 行在 gather 处跳过 = 全表压实语义）。
+    /// 取某定位处的 (key, 全列 CompactValue)；块内已软删行返回 None。
+    fn recluster_row_for_loc(&self, loc: ReclusterLoc) -> Option<(i64, Vec<CompactValue>)> {
+        match loc {
+            ReclusterLoc::Block(bi, off) => {
+                let block = &self.blocks[bi as usize];
+                if block.deleted.get(off as usize).copied().unwrap_or(false) {
+                    return None;
+                }
+                let values: Vec<CompactValue> = (0..self.field_names.len())
+                    .map(|ci| {
+                        block
+                            .columns
+                            .get(ci)
+                            .map(|cb| super::pax_blocks::column_get_compact(cb, off as usize))
+                            .unwrap_or(CompactValue::Null)
+                    })
+                    .collect();
+                Some((block.keys[off as usize], values))
+            }
+            ReclusterLoc::Buf(i) => {
+                let (key, vals) = &self.buffer[i as usize];
+                let values: Vec<CompactValue> = (0..self.field_names.len())
+                    .map(|ci| {
+                        vals.get(ci)
+                            .map(|v| CompactValue::from_json_value(v.clone()))
+                            .unwrap_or(CompactValue::Null)
+                    })
+                    .collect();
+                Some((*key, values))
+            }
+            ReclusterLoc::BufC(i) => {
+                let (key, cvs) = &self.buffer_compact[i as usize];
+                let values: Vec<CompactValue> = (0..self.field_names.len())
+                    .map(|ci| cvs.get(ci).cloned().unwrap_or(CompactValue::Null))
+                    .collect();
+                Some((*key, values))
+            }
+        }
+    }
+
+    /// 受界重建：输入已按目标序排好的 (key, 全列值)，逐行 gather 攒满 BLOCK_SIZE
+    /// 建块注册；尾批落 buffer_compact。调用前旧块/buffer 由本函数 take（不再读）。
+    /// 等价于一次全表压实（deleted 行已在输入中过滤）。返回存活行数。
+    fn recluster_rebuild(&mut self, rows: Vec<(i64, Vec<CompactValue>)>) -> usize {
+        // 旧块/buffer 接管到本地（gather 仍要读，函数结束 drop）。tiered/aeris
+        // 必须一并重置：旧块的 warm/cold 副本与 min/max 统计按 block_idx 组织，
+        // 重排后新块占用相同 idx——若残留，后续淘汰回提（promote_block/warm_blocks、
+        // get_cold_handle→旧文件）会捞回重排前的旧数据（数据回退）。cold 持久化后端
+        // 挂在 PaxTable.persistence（不在 TieredStore 内），整替不断链。
+        let old_blocks = std::mem::take(&mut self.blocks);
+        let old_buffer = std::mem::take(&mut self.buffer);
+        let old_buffer_compact = std::mem::take(&mut self.buffer_compact);
+        self.key_index = ShardedKeyIndex::new();
+        self.total_rows = 0;
+        self.block_dirty = crate::pax_incremental::BlockDirtyMap::new();
+        self.tiered = crate::tiered_store::TieredStore::with_default();
+        self.aeris = crate::aeris_filter::AerisFilter::new();
+        self.dirty.mark_all_dirty();
+
+        // 受界重建：按排序序逐行 gather（deleted 行已过滤 = 压实不复活），
+        // 攒满 BLOCK_SIZE 建块注册；尾批 < BLOCK_SIZE 落 buffer_compact
+        // （与 insert_compact_batch 尾部语义一致）。
+        let field_names = self.field_names.clone();
+        let field_types = self.field_types.clone();
+        let mut batch: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(BLOCK_SIZE);
+        let mut live = 0usize;
+        for (key, values) in rows {
+            batch.push((key, values));
+            live += 1;
+            if batch.len() == BLOCK_SIZE {
+                let block =
+                    Self::build_block_from_compact_values(&batch, &field_names, &field_types);
+                self.register_block(block);
+                batch.clear();
+            }
+        }
+        self.buffer_compact = batch;
+        let _ = (old_blocks, old_buffer, old_buffer_compact); // 释放旧数据
+        live
+    }
+
     pub fn recluster_sorted(&mut self) -> usize {
         let Some(key_name) = self.cluster_by.clone() else {
             return 0;
@@ -192,12 +297,6 @@ impl super::PaxTable {
         // 1. 键索引：只读键列 + 行定位（内存受界的核心）。
         //    键值 → 可比序（null 尾部稳定；F64/I64/U64 统一 f64 域比较——
         //    重排只求聚类不求精确全序，等值相邻即可）。
-        #[derive(Clone, Copy)]
-        enum Loc {
-            Block(u32, u32),
-            Buf(u32),
-            BufC(u32),
-        }
         let key_of = |v: &CompactValue| -> Option<f64> {
             match v {
                 CompactValue::I64(x) => Some(*x as f64),
@@ -206,7 +305,7 @@ impl super::PaxTable {
                 _ => None, // Null/Str/其它 → null 键尾部
             }
         };
-        let mut keyed: Vec<(Option<f64>, Loc)> = Vec::new();
+        let mut keyed: Vec<(Option<f64>, ReclusterLoc)> = Vec::new();
         for (bi, block) in self.blocks.iter().enumerate() {
             for off in 0..block.row_count {
                 let cv = block
@@ -214,7 +313,7 @@ impl super::PaxTable {
                     .get(key_col)
                     .map(|cb| super::pax_blocks::column_get_compact(cb, off))
                     .unwrap_or(CompactValue::Null);
-                keyed.push((key_of(&cv), Loc::Block(bi as u32, off as u32)));
+                keyed.push((key_of(&cv), ReclusterLoc::Block(bi as u32, off as u32)));
             }
         }
         // buffer（JSON）与 buffer_compact 尾行
@@ -223,11 +322,11 @@ impl super::PaxTable {
                 .get(key_col)
                 .map(|v| CompactValue::from_json_value(v.clone()))
                 .unwrap_or(CompactValue::Null);
-            keyed.push((key_of(&cv), Loc::Buf(i as u32)));
+            keyed.push((key_of(&cv), ReclusterLoc::Buf(i as u32)));
         }
         for (i, (_, cvs)) in self.buffer_compact.iter().enumerate() {
             let cv = cvs.get(key_col).cloned().unwrap_or(CompactValue::Null);
-            keyed.push((key_of(&cv), Loc::BufC(i as u32)));
+            keyed.push((key_of(&cv), ReclusterLoc::BufC(i as u32)));
         }
         if keyed.is_empty() {
             return 0;
@@ -240,76 +339,44 @@ impl super::PaxTable {
             (None, None) => std::cmp::Ordering::Equal,
         });
 
-        // 2. 源移交 + 清旧状态。旧块/buffer 先 take 到本地（gather 仍要读，
-        //    函数结束 drop）。tiered/aeris 必须一并重置：旧块的 warm/cold 副本
-        //    与 min/max 统计按 block_idx 组织，重排后新块占用相同 idx——若残留，
-        //    后续淘汰回提（promote_block/warm_blocks、get_cold_handle→旧文件）
-        //    会捞回重排前的旧数据（数据回退）。cold 持久化后端挂在
-        //    PaxTable.persistence（不在 TieredStore 内），整替不断链。
-        let old_blocks = std::mem::take(&mut self.blocks);
-        let old_buffer = std::mem::take(&mut self.buffer);
-        let old_buffer_compact = std::mem::take(&mut self.buffer_compact);
-        self.key_index = ShardedKeyIndex::new();
-        self.total_rows = 0;
-        self.block_dirty = crate::pax_incremental::BlockDirtyMap::new();
-        self.tiered = crate::tiered_store::TieredStore::with_default();
-        self.aeris = crate::aeris_filter::AerisFilter::new();
-        self.dirty.mark_all_dirty();
+        let rows: Vec<(i64, Vec<CompactValue>)> =
+            keyed.iter().filter_map(|(_, loc)| self.recluster_row_for_loc(*loc)).collect();
+        self.recluster_rebuild(rows)
+    }
 
-        // 3. 受界重建：按排序序逐行 gather（deleted 行跳过 = 压实不复活），
-        //    攒满 BLOCK_SIZE 建块注册；尾批 < BLOCK_SIZE 落 buffer_compact
-        //    （与 insert_compact_batch 尾部语义一致）。
-        let field_names = self.field_names.clone();
-        let field_types = self.field_types.clone();
-        let mut batch: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(BLOCK_SIZE);
-        let mut live = 0usize;
-        for (_, loc) in &keyed {
-            let row = match loc {
-                Loc::Block(bi, off) => {
-                    let block = &old_blocks[*bi as usize];
-                    if block.deleted.get(*off as usize).copied().unwrap_or(false) {
-                        continue;
-                    }
-                    let values: Vec<CompactValue> = (0..field_names.len())
-                        .map(|ci| {
-                            block
-                                .columns
-                                .get(ci)
-                                .map(|cb| super::pax_blocks::column_get_compact(cb, *off as usize))
-                                .unwrap_or(CompactValue::Null)
-                        })
-                        .collect();
-                    (block.keys[*off as usize], values)
+    /// 按**主键（row key, i64）**全表重排，产出**跨批次全局有序**的 sorted run。
+    ///
+    /// 与 `recluster_sorted`（按命名列聚类）对称，但排序键是行主键本身——
+    /// 无需 DDL、无需 `cluster_by` 列声明，对所有表天然可用。作用：把
+    /// `sort_cold_flush_by_pk` 下刷产生的「每个块自身是 sorted run、但块间可能
+    /// 重叠」的布局，压实成一个**全局不重叠**的 sorted run（zone_map 跨块剪枝
+    /// 彻底生效 + 全表可块内二分）。
+    ///
+    /// 语义不变（行集合/点查值不变），仅物理顺序 + deleted 行物理清除（压实）。
+    /// 调用方须持表锁且不在活跃事务内（backend 层 `recluster_table_by_pk` 负责
+    /// 强制旋转 + 事务拒绝）。返回重排后存活行数。
+    pub fn recluster_sorted_by_pk(&mut self) -> usize {
+        let mut keyed: Vec<(i64, ReclusterLoc)> = Vec::new();
+        for (bi, block) in self.blocks.iter().enumerate() {
+            for off in 0..block.row_count {
+                if block.deleted.get(off as usize).copied().unwrap_or(false) {
+                    continue;
                 }
-                Loc::Buf(i) => {
-                    let (key, vals) = &old_buffer[*i as usize];
-                    let values: Vec<CompactValue> = (0..field_names.len())
-                        .map(|ci| {
-                            vals.get(ci)
-                                .map(|v| CompactValue::from_json_value(v.clone()))
-                                .unwrap_or(CompactValue::Null)
-                        })
-                        .collect();
-                    (*key, values)
-                }
-                Loc::BufC(i) => {
-                    let (key, cvs) = &old_buffer_compact[*i as usize];
-                    let values: Vec<CompactValue> = (0..field_names.len())
-                        .map(|ci| cvs.get(ci).cloned().unwrap_or(CompactValue::Null))
-                        .collect();
-                    (*key, values)
-                }
-            };
-            batch.push(row);
-            live += 1;
-            if batch.len() == BLOCK_SIZE {
-                let block =
-                    Self::build_block_from_compact_values(&batch, &field_names, &field_types);
-                self.register_block(block);
-                batch.clear();
+                keyed.push((block.keys[off as usize], ReclusterLoc::Block(bi as u32, off as u32)));
             }
         }
-        self.buffer_compact = batch;
-        live
+        for (i, (k, _)) in self.buffer.iter().enumerate() {
+            keyed.push((*k, ReclusterLoc::Buf(i as u32)));
+        }
+        for (i, (k, _)) in self.buffer_compact.iter().enumerate() {
+            keyed.push((*k, ReclusterLoc::BufC(i as u32)));
+        }
+        if keyed.is_empty() {
+            return 0;
+        }
+        keyed.sort_by_key(|(k, _)| *k);
+        let rows: Vec<(i64, Vec<CompactValue>)> =
+            keyed.iter().filter_map(|(_, loc)| self.recluster_row_for_loc(*loc)).collect();
+        self.recluster_rebuild(rows)
     }
 }

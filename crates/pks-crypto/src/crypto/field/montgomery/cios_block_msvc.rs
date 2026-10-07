@@ -17,9 +17,11 @@
 
 use crate::crypto::big_int::U256;
 
-/// 4-limb 乘加链 asm 原语：`t[O..O+4] += x[0..4] * y`，返回最高 carry。
-///
-/// 语义等价于 Rust `add_mul_vvw_4_at`。仅在 `manual-bench + x86_64-msvc` 下编译。
+/// # Safety
+/// 调用者必须确保目标 CPU 支持 BMI2（汇编使用 `mulx` 指令）。`t` 必须指向至少 8 个
+/// 连续可写的 u64（即 `[u64; 8]`），`offset` 必须满足 `offset + 4 <= 8`
+/// （调用方保证 `offset ∈ {0,1,2,3}`），以便 asm 访问 `t[offset..offset+4]` 不越界。
+/// `x` 必须指向 4 个连续有效的 u64（`[u64; 4]`）。`t` 与 `x` 不得重叠（asm 读 x 同时写 t）。
 #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
 #[target_feature(enable = "bmi2")]
 #[allow(dead_code)]
@@ -35,6 +37,12 @@ pub(crate) unsafe fn add_mul_vvw_4_at_msvc_asm_unchecked(
     // 最终 carry 通过 r8 写出。
     let carry: u64;
 
+    // SAFETY: asm 仅使用 BMI2 `mulx` 与标准 `add`/`adc`/`xor`/`mov`；本函数已标注
+    // #[target_feature(enable = "bmi2")]，CPU 支持得到保证。`t_ptr` 由
+    // t.as_mut_ptr().wrapping_add(offset) 得到，调用方保证 offset ∈ {0,1,2,3} 且 t 为
+    // [u64;8]，故访问 t[offset..offset+4] 共 4 个 u64 不越界；`x_ptr` 指向 &[u64;4] 的
+    // 4 个有效 u64；t 与 x 不重叠。除显式列出的 r8/rax/rdx/r9/r10 外不触碰其它寄存器，
+    // 且无栈操作（options(nostack) 正确）。
     unsafe {
         std::arch::asm!(
             // rdx 作为 MULX 隐式源操作数，装入单 limb y。
@@ -120,10 +128,11 @@ fn add64_with_carry(a: u64, b: u64, carry: u64) -> (u64, u64) {
     (s2, (c1 as u64) | (c2 as u64))
 }
 
-/// 组合版 CIOS：乘加链走 asm 原语，m 计算与 carry 合并走 Rust。
-///
-/// 与历史 `cios_msvc::montgomery_mul_cios_msvc_asm_unchecked` 返回结构一致：
-/// 返回 (`[t4..t7]`, head_carry)，供 `subtract_p_with_head` 收尾。
+/// # Safety
+/// 调用者必须确保目标 CPU 支持 BMI2：本函数体经由 `add_mul_vvw_4_at_msvc_asm_unchecked`
+/// 间接执行 `mulx` 指令。此外 `a`/`b`/`p` 必须是合法的 `U256`，`n0_inv` 必须是对应模数
+/// `p` 的 Montgomery 因子 n0'（见 `cios_core::montgomery_n0_inv`），否则仅结果错误、
+/// 不涉及内存安全。局部 `t` 为 [u64;8]，循环内 `offset = i ∈ 0..4` 满足不越界约束。
 #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
 #[allow(dead_code)]
 pub(crate) unsafe fn montgomery_mul_cios_msvc_blocked_unchecked(
@@ -137,10 +146,15 @@ pub(crate) unsafe fn montgomery_mul_cios_msvc_blocked_unchecked(
 
     for i in 0..4 {
         // 乘法阶段：t[i..] += a * b[i]
+        // SAFETY: `add_mul_vvw_4_at_msvc_asm_unchecked` 要求 BMI2（mulx），由本函数
+        // # Safety 约定由调用方保证；`offset = i ∈ 0..4` 配合局部 `t = [u64;8]` 保证
+        // t[i..i+4] 不越界；`x` 为 a.words / p.words（各 4 个有效 u64），与 t 不重叠。
         let c1 = unsafe { add_mul_vvw_4_at_msvc_asm_unchecked(&mut t, i, &a.words, b.words[i]) };
         // m = t[i] · n0' mod 2^64（消低 limb 的 Montgomery 因子）
         let m = t[i].wrapping_mul(n0_inv);
         // 约简阶段：t[i..] += p * m
+        // SAFETY: 同上——要求 BMI2 由调用方保证，offset = i ∈ 0..4 不越界，
+        // x = p.words（4 个有效 u64），与 t 不重叠。
         let c2 = unsafe { add_mul_vvw_4_at_msvc_asm_unchecked(&mut t, i, &p.words, m) };
         // round 末尾：t[i+4] = c1 + c2 + carry
         let (sum, c) = add64_with_carry(c1, c2, carry);

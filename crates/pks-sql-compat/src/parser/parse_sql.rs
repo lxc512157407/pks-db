@@ -64,9 +64,29 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
                             }
                         }
                     } else {
-                        return Err(format!(
-                            "SQL parsing failed (PostgreSQL: {pg_err}, MySQL: {mysql_err}, Generic: {generic_err})"
-                        ));
+                        // 第四级-b：窗口帧 EXCLUDE 文本手术（gap-map §仍缺-1）。
+                        // sqlparser 0.62 的 parse_window_frame 不认 EXCLUDE 尾段
+                        // → 含 EXCLUDE 的语句三方言必败落此。可改写形态（NO
+                        // OTHERS 剥段 / SUM·COUNT·AVG 差分）改写后重 parse；
+                        // ROWS 帧等其余形态原样返回 → 保留三方言原始报错
+                        // （诚实拒绝，零扰动）。
+                        let rewritten =
+                            super::rewrite_frame_exclude::rewrite_frame_exclude(sql);
+                        if rewritten != sql {
+                            match parse_with(&sqlparser::dialect::GenericDialect {}, &rewritten)
+                            {
+                                Ok(stmts) => stmts,
+                                Err(e) => {
+                                    return Err(format!(
+                                        "SQL parsing failed (PostgreSQL: {pg_err}, MySQL: {mysql_err}, Generic: {generic_err}, Generic-frame-exclude: {e})"
+                                    ));
+                                }
+                            }
+                        } else {
+                            return Err(format!(
+                                "SQL parsing failed (PostgreSQL: {pg_err}, MySQL: {mysql_err}, Generic: {generic_err})"
+                            ));
+                        }
                     }
                 }
             },
@@ -74,4 +94,44 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     };
     rewrite_order_by_all_in_stmts(&mut stmts);
     Ok(stmts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_sql;
+
+    /// 第四级-b：窗口帧 EXCLUDE 手术（gap-map §仍缺-1）。sqlparser 0.62 三方言
+    /// 均不认 EXCLUDE 尾段 → 落第四级差分改写后可 parse，AST 不含 EXCLUDE。
+    #[test]
+    fn frame_exclude_fourth_level_rewrite() {
+        let stmts = parse_sql(
+            "SELECT SUM(v) OVER (PARTITION BY g ORDER BY d RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM t",
+        )
+        .expect("frame-exclude 差分改写后必须可 parse");
+        let rendered = stmts[0].to_string();
+        assert!(
+            !rendered.to_ascii_uppercase().contains("EXCLUDE"),
+            "AST 不得残留 EXCLUDE: {rendered}"
+        );
+        assert!(rendered.contains("RANGE BETWEEN CURRENT ROW AND CURRENT ROW"), "{rendered}");
+    }
+
+    #[test]
+    fn frame_exclude_no_others_fourth_level() {
+        let stmts = parse_sql("SELECT count(*) OVER (ORDER BY d EXCLUDE NO OTHERS) FROM t")
+            .expect("NO OTHERS 剥段后必须可 parse");
+        assert!(!stmts[0].to_string().to_ascii_uppercase().contains("EXCLUDE"));
+    }
+
+    /// 诚实拒绝：ROWS 帧 + GROUP 不可文本表达 → 原样落三方言报错（错误消息保
+    /// 持既有格式，不带 frame-exclude 层）。
+    #[test]
+    fn frame_exclude_rows_honest_reject() {
+        let err = parse_sql(
+            "SELECT sum(v) OVER (ORDER BY d ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM t",
+        )
+        .unwrap_err();
+        assert!(!err.contains("Generic-frame-exclude"), "{err}");
+        assert!(err.contains("Generic:"), "{err}");
+    }
 }

@@ -2,4 +2,10 @@
 
 #[cfg(feature = "sql-compat")]
 pub mod ddl;
+#[cfg(feature = "sql-compat")]
+pub mod dml_enh;
+#[cfg(feature = "sql-compat")]
+pub mod merge;
+#[cfg(all(test, feature = "datafusion-integration"))]
+pub mod compat_integration_tests;
 pub mod plugin;

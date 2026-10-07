@@ -18,7 +18,16 @@ use super::delta::{decode_delta_payload, encode_delta_payload};
 /// 增量文件魔数 "PDELTA"
 const DELTA_MAGIC: &[u8; 6] = b"PDELTA";
 /// 增量文件版本
-const DELTA_VERSION: u32 = 1;
+// 2 = 方案 B cell delta：payload 前加 1 字节 kind 前缀（0=整块帧 / 1=cell patch）。
+// 旧版（v1）delta 无 kind 前缀，read_delta 校验版本不符 → Err → 静默降级基线+WAL。
+const DELTA_VERSION: u32 = 2;
+/// 触发合并的脏块占比阈值（脏块数 / 总块数）。仅当脏块数达到
+/// `MERGE_MIN_DIRTY` 且总块数足够大时启用：让脏块占比高的表（小表/中表密集
+/// 更新、或单窗口更新面较大）及时合并，避免反复增量写接近全表的脏块；
+/// 对大表稀疏更新（占比极低）则继续走廉价增量腿，不被绝对阈值过早触发整表重写。
+const MERGE_RATIO_THRESHOLD: f64 = 0.25;
+/// 触发合并的最小脏块数：低于此值合并的固定开销不划算，一律走增量腿。
+const MERGE_MIN_DIRTY: usize = 8;
 
 /// 增量文件头
 #[repr(C, packed)]
@@ -47,7 +56,7 @@ struct DeltaBlockHeader {
 //
 // 接入状态（防误报说明，Q26 已交叉验证）：
 // - 此结构体是 `PaxBackend.incremental` 字段（pax_backend/mod.rs:47）
-// - `should_merge()` / `dirty_blocks()` 在 `save_incremental` 路径中被调用（pax_backend/mod.rs:95-104）
+// - `should_merge_dirty(dirty_count, total_blocks)` / `dirty_blocks()` 在 `save_incremental` 路径中被调用（backend_tiered.rs）
 // - `mark_block_dirty()` 在 PaxTable flush 时被调用
 // - `#[allow(dead_code)]` 仅用于抑制 `delta_suffix` 字段的 lint
 //   （该字段预留用于未来增量文件命名，当前 save_incremental 用固定路径）
@@ -103,9 +112,33 @@ impl IncrementalCheckpoint {
         self.block_dirty.dirty_count()
     }
 
-    /// 是否应该合并（脏块数 >= 阈值）
-    pub fn should_merge(&self) -> bool {
-        self.block_dirty.dirty_count() >= self.merge_threshold
+    /// 是否应该合并（按脏块占比 + 绝对阈值兜底）
+    ///
+    /// `dirty_count` 与 `total_blocks` 均为**单表**视角（调用方传入当前表的
+    /// 本窗口脏块数与总块数），避免 backend 级跨表累积脏块数误判合并时机。
+    ///
+    /// 判定顺序：
+    /// 1. 脏块数为 0：不合并。
+    /// 2. 脏块数 >= 绝对阈值 `merge_threshold`（默认 64）：无条件合并（兜底，
+    ///    防止 backend 级脏块无限累积 + 兼容旧行为）。
+    /// 3. 脏块数 >= `MERGE_MIN_DIRTY` 且脏块占比 >= `MERGE_RATIO_THRESHOLD`：
+    ///    及时合并（小表/中表密集更新、或单窗口更新面较大时，避免反复增量写
+    ///    接近全表的脏块）。
+    /// 4. 否则不合并（走廉价增量腿，只写本窗口脏块）。
+    pub fn should_merge_dirty(&self, dirty_count: usize, total_blocks: usize) -> bool {
+        if dirty_count == 0 {
+            return false;
+        }
+        if dirty_count >= self.merge_threshold {
+            return true;
+        }
+        if dirty_count >= MERGE_MIN_DIRTY {
+            let ratio = dirty_count as f64 / total_blocks.max(1) as f64;
+            if ratio >= MERGE_RATIO_THRESHOLD {
+                return true;
+            }
+        }
+        false
     }
 
     /// 重置脏标记
@@ -169,6 +202,9 @@ impl IncrementalCheckpoint {
             total_blocks,
             reserved: [0u8; 10],
         };
+        // SAFETY: `header` 是已完整初始化的 `DeltaFileHeader`（`#[repr(C, packed)]`、`Copy`），
+        // 取其地址转为 `*const u8` 并构造 `size_of::<DeltaFileHeader>()` 字节的切片，仅读取
+        // 结构体自身内存；该切片仅在 `header` 存活的本作用域内用于 `write_all`，无悬垂/别名，读不越界。
         unsafe {
             let header_bytes = std::slice::from_raw_parts(
                 &header as *const _ as *const u8,
@@ -196,6 +232,9 @@ impl IncrementalCheckpoint {
             block_index: block_idx as u32,
             payload_len: payload.len() as u32,
         };
+        // SAFETY: `bh` 是已初始化的 `DeltaBlockHeader`（`#[repr(C, packed)]`、`Copy`），取地址转
+        // `*const u8` 并构造 `size_of::<DeltaBlockHeader>()` 字节切片，仅读结构体自身内存；切片在
+        // `bh` 存活作用域内用于 `write_all`，无悬垂/别名，读不越界。
         unsafe {
             let bh_bytes = std::slice::from_raw_parts(
                 &bh as *const _ as *const u8,
@@ -227,12 +266,28 @@ impl IncrementalCheckpoint {
         }
 
         // 解析头（使用 read_unaligned 避免 packed 结构体的 UB）
+        // SAFETY: 上方已校验 `data.len() >= size_of::<DeltaFileHeader>()`，`data.as_ptr()` 指向
+        // 至少 `size_of` 字节的有效内存，`read_unaligned` 读不越界；`DeltaFileHeader` 为
+        // `#[repr(C, packed)]`，字段可能未对齐，必须用 `read_unaligned` 而非读引用。
         let header: DeltaFileHeader =
             unsafe { std::ptr::read_unaligned(data.as_ptr() as *const DeltaFileHeader) };
         if &header.magic != DELTA_MAGIC {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Invalid delta magic",
+            ));
+        }
+        // 方案 B（2026-10-07）：版本不符（旧版 v1 无 kind 前缀）拒绝回放 →
+        // 调用方按损坏路径静默降级基线+WAL，避免把旧格式 payload 误当 cell patch。
+        // header 是 packed 结构体，取字段引用未对齐（E0793），先拷到局部变量。
+        let header_version = header.version;
+        if header_version != DELTA_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "delta version {} != expected {} (stale delta, downgrade to baseline+WAL)",
+                    header_version, DELTA_VERSION
+                ),
             ));
         }
 
@@ -277,6 +332,9 @@ impl IncrementalCheckpoint {
             if pos + bh_size > data.len() {
                 break;
             }
+            // SAFETY: 循环顶部已 `if pos + bh_size > data.len() { break }`，故 `data[pos..]` 至少
+            // `bh_size = size_of::<DeltaBlockHeader>()` 字节有效，`read_unaligned` 读不越界；
+            // `DeltaBlockHeader` 为 `#[repr(C, packed)]`，字段可能未对齐，须用 `read_unaligned`。
             let bh: DeltaBlockHeader = unsafe {
                 std::ptr::read_unaligned(data[pos..].as_ptr() as *const DeltaBlockHeader)
             };
@@ -357,9 +415,53 @@ mod incremental_checkpoint_tests {
         let cp = IncrementalCheckpoint::new().with_merge_threshold(3);
         cp.mark_block_dirty(0);
         cp.mark_block_dirty(1);
-        assert!(!cp.should_merge(), "2 < 3 不合并");
+        // 旧签名 should_merge() 已移除；改用单表视角的 should_merge_dirty。
+        // 传大 total_blocks 使占比不触发，仅验证绝对阈值兜底。
+        assert!(!cp.should_merge_dirty(2, 1000), "2 < 3 不合并");
         cp.mark_block_dirty(2);
-        assert!(cp.should_merge(), "3 >= 3 触发合并");
+        assert!(cp.should_merge_dirty(3, 1000), "3 >= 3 触发合并");
+    }
+
+    // ───────────── plan ④（2026-10-07）：should_merge_dirty 占比判定 ─────────────
+
+    #[test]
+    fn should_merge_dirty_zero_never() {
+        let cp = IncrementalCheckpoint::new();
+        assert!(!cp.should_merge_dirty(0, 1000));
+    }
+
+    #[test]
+    fn should_merge_dirty_below_min_never() {
+        // 脏块数 < MERGE_MIN_DIRTY(8)：即使占比高也不合并（合并固定开销不划算）
+        let cp = IncrementalCheckpoint::new();
+        assert!(!cp.should_merge_dirty(5, 10)); // 50% 但 < 8
+        assert!(!cp.should_merge_dirty(7, 50)); // 14% 且 < 8
+    }
+
+    #[test]
+    fn should_merge_dirty_ratio_triggers_small_table() {
+        // 小表/中表密集更新：脏块占比超 25% 触发合并（避免反复增量写接近全表的脏块）
+        let cp = IncrementalCheckpoint::new();
+        assert!(cp.should_merge_dirty(45, 50)); // 90%
+        assert!(cp.should_merge_dirty(20, 50)); // 40%
+        assert!(cp.should_merge_dirty(13, 50)); // 26%
+    }
+
+    #[test]
+    fn should_merge_dirty_ratio_not_triggers_sparse() {
+        // 稀疏更新（占比不足且低于绝对阈值）不合并：走廉价增量腿只写本窗口脏块
+        let cp = IncrementalCheckpoint::new();
+        assert!(!cp.should_merge_dirty(8, 50)); // 16% < 25%，且 < 64 绝对阈值
+        assert!(!cp.should_merge_dirty(20, 1000)); // 2% < 25%，且 < 64 绝对阈值
+        assert!(!cp.should_merge_dirty(10, 1000)); // 1% < 25%，且 < 64 绝对阈值
+    }
+
+    #[test]
+    fn should_merge_dirty_absolute_cap_dominates_large_table() {
+        // 大表：绝对阈值 64 仍为硬上限（占比极小也合并，兼容旧行为 + 防脏块无限累积）
+        let cp = IncrementalCheckpoint::new();
+        assert!(cp.should_merge_dirty(64, 100_000)); // 0.064% 但 >= 阈值
+        assert!(cp.should_merge_dirty(200, 100_000));
     }
 
     #[test]
@@ -369,26 +471,28 @@ mod incremental_checkpoint_tests {
         assert_eq!(cp.dirty_count(), 100);
         cp.reset();
         assert_eq!(cp.dirty_count(), 0);
-        assert!(!cp.should_merge());
+        assert!(!cp.should_merge_dirty(0, 1000));
     }
 
     #[test]
     fn default_threshold_is_64() {
         let cp = IncrementalCheckpoint::new();
         cp.mark_all_dirty(63);
-        assert!(!cp.should_merge(), "63 < 64");
+        assert!(!cp.should_merge_dirty(63, 100_000), "63 < 64");
         cp.mark_block_dirty(100);
-        assert!(cp.should_merge(), "64 >= 64");
+        assert!(cp.should_merge_dirty(64, 100_000), "64 >= 64");
     }
 
     // ─── 深靶补测（mutation 前置）：增量文件读写闭环 + 加固错误路径 ───
     // DeltaFileHeader 布局（packed）：magic[6]+version u32+num_dirty u32+total u32+reserved[10]=28B
     // DeltaBlockHeader 布局（packed）：block_index u32+payload_len u32=8B
 
+    // 方案 B（2026-10-07）：拼头一律用当前 DELTA_VERSION，使损坏测试穿过版本
+    // 闸门、命中各自的损坏分支；旧版 v1 头的拒绝由专门的 delta_stale_version_downgrade 测覆盖。
     fn craft_header(num_dirty: u32, total: u32) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"PDELTA");
-        b.extend_from_slice(&1u32.to_le_bytes());
+        b.extend_from_slice(&DELTA_VERSION.to_le_bytes());
         b.extend_from_slice(&num_dirty.to_le_bytes());
         b.extend_from_slice(&total.to_le_bytes());
         b.extend_from_slice(&[0u8; 10]);
@@ -464,6 +568,26 @@ mod incremental_checkpoint_tests {
         let err = cp.read_delta(&pax, |_, _| Ok(0)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert!(err.to_string().contains("magic"));
+    }
+
+    /// 方案 B 安全边界：盘上残留的旧版 v1 delta（无 kind 前缀）被版本校验拒绝，
+    /// 调用方据此静默降级基线+WAL，绝不把旧格式 payload 误当 cell patch 回放。
+    #[test]
+    fn delta_stale_version_downgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let pax = dir.path().join("stale.pax");
+        let cp = IncrementalCheckpoint::new();
+        // 手工拼一个版本=1 的旧头（craft_header 现只产 v2）。
+        let mut b = Vec::new();
+        b.extend_from_slice(b"PDELTA");
+        b.extend_from_slice(&1u32.to_le_bytes()); // 旧版本号
+        b.extend_from_slice(&1u32.to_le_bytes()); // num_dirty
+        b.extend_from_slice(&1u32.to_le_bytes()); // total
+        b.extend_from_slice(&[0u8; 10]);
+        std::fs::write(cp.delta_path(&pax), &b).unwrap();
+        let err = cp.read_delta(&pax, |_, _| Ok(0)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("stale delta"));
     }
 
     /// 18-🔴-3 加固锁：num_dirty_blocks 超 1M 上界 → 拒绝（防畸形头 OOM）。

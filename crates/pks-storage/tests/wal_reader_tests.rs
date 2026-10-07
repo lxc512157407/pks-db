@@ -83,10 +83,6 @@ fn encode_wal_entry(lsn: u64, op: u8, table: &str, key: i64, entry_data: &[u8]) 
     buf.extend_from_slice(&0u64.to_le_bytes());
 
     // prev_lsn (8 bytes LE) — ARIES
-    // txn_id (8 bytes LE)
-    buf.extend_from_slice(&0u64.to_le_bytes());
-
-    // prev_lsn (8 bytes LE)
     buf.extend_from_slice(&0u64.to_le_bytes());
 
     // op type (1 byte)
@@ -298,12 +294,18 @@ fn wal_reader_invalid_op_type() {
     assert!(entries[0].is_err(), "非法 op type 应报错");
 }
 
-/// op type = 8（超出 ARIES 合法范围 0..=7，非法；op=0 现为 Begin 已合法）
+/// op type = 200（超出枚举上界 0..=15，非法）。
+/// 历史注：原断言 op=8 非法——WalOpType 后扩至 16 变体（CreateTable=8 起），
+/// op=8 已是合法 CreateTable；非法边界改用 200（任何扩展都到不了）。
 #[test]
 fn wal_reader_op_type_above_max_is_invalid() {
+    let data = encode_wal_entry(1, 200, "t", 0, &[]);
+    let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
+    assert!(entries[0].is_err(), "op=200 应报错");
+    // op=8 现为合法 CreateTable（原断言过时，此处正向钉死新语义）
     let data = encode_wal_entry(1, 8, "t", 0, &[]);
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
-    assert!(entries[0].is_err(), "op=8 应报错");
+    assert!(entries[0].is_ok(), "op=8 (CreateTable) 现为合法操作");
 }
 
 /// op type = 0（Begin，现在是合法的 ARIES 操作）
@@ -416,4 +418,13 @@ fn wal_reader_open_valid_file() {
     assert_eq!(e.lsn, WalLsn(42));
     assert_eq!(e.table, "test_table");
     assert_eq!(e.key, 123);
+}
+
+#[test]
+fn zzz_debug_three_entries() {
+    let data = simple_entry(42, WalOpType::Insert, "users", 100);
+    println!("data.len()={}", data.len());
+    for (i, e) in WalReader::from_bytes(data).enumerate() {
+        println!("[dbg] entry#{i}: {:?}", e.map(|x| (x.lsn.0, x.op_type as u8, x.table.clone(), x.key)));
+    }
 }

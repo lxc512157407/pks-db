@@ -11,7 +11,10 @@ pub mod extract_table;
 pub mod parse_sql;
 pub mod rewrite_copy;
 pub mod rewrite_files;
+pub mod rewrite_frame_exclude;
 pub mod rewrite_match_against;
+pub mod rewrite_mode_within_group;
+pub mod rewrite_numeric_special;
 pub mod rewrite_mysql;
 pub mod rewrite_partition;
 
@@ -20,7 +23,10 @@ pub use extract_table::*;
 pub use parse_sql::*;
 pub use rewrite_copy::*;
 pub use rewrite_files::*;
+pub use rewrite_frame_exclude::*;
 pub use rewrite_match_against::*;
+pub use rewrite_mode_within_group::*;
+pub use rewrite_numeric_special::*;
 pub use rewrite_mysql::*;
 pub use rewrite_partition::*;
 

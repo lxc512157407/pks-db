@@ -193,6 +193,12 @@ impl PaxBackend {
                 if path.file_name().and_then(|n| n.to_str()) == Some("views.json") {
                     continue; // engine 层视图注册表（CREATE VIEW 持久化），非 EntityDef
                 }
+                if path.file_name().and_then(|n| n.to_str()) == Some("triggers.json") {
+                    continue; // engine 层触发器注册表（G-08 持久化），非 EntityDef
+                }
+                if path.file_name().and_then(|n| n.to_str()) == Some("generated_columns.json") {
+                    continue; // engine 层生成列注册表（G-10 持久化），非 EntityDef
+                }
                 if path.extension().and_then(|e| e.to_str()) == Some("json") {
                     let json = std::fs::read_to_string(&path)?;
                     let entity: pks_common::entity::EntityDef = serde_json::from_str(&json)

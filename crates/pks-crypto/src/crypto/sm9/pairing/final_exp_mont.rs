@@ -288,6 +288,14 @@ pub fn final_exponentiation_mont(f: &Fp12) -> Fp12 {
     let p = f.a.a.a.p;
     debug_assert_eq!(p, SM9_P, "final_exp_mont 仅支持 SM9 素数 p");
 
+    // 退化输入处理（2026-10-02）：Miller loop 对退化配对（如 G1×G1 调试配对
+    // 的生成元自乘）可产生 f=0——0 的任意正次幂仍为 0，数学上良定义，直接
+    // 返回零。否则 easy part 的 norm.inv() 会触发 Fp::inv() 零元素 panic
+    // （🟡-18.68 fail-fast 语义保留给真正异常的调用方，退化配对走显式分支）。
+    if f.is_zero() {
+        return Fp12::zero(p);
+    }
+
     let f_mont = fp12_to_mont(f);
     final_exponentiation_from_mont(&f_mont)
 }

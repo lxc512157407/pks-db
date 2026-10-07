@@ -345,9 +345,24 @@ impl DsqpExecutor {
                         // 静默落 NULL（存储短行读侧补 Null），SELECT 物化即炸
                         // non-nullable contains nulls（MTR 语料三分法 55 处同族）。
                         // 现补齐代码对齐注释（MySQL 1364 同义）。
-                        if let Some(default) = &field.default {
+                        // G-07：字面量 default 直接填；函数默认值（default_expr，
+                        // 如 CURRENT_TIMESTAMP）每行插入时刻求值——SQL 标准语义
+                        // （存表达式不存值）。求值失败/无默认 → NOT NULL 校验拒绝。
+                        let default_filled = if let Some(default) = &field.default {
                             values.insert(field.name.clone(), default.clone());
-                        } else if !field.nullable && !field.auto_increment {
+                            true
+                        } else if let Some(expr) = &field.default_expr {
+                            match pks_common::entity::ExtendedValue::eval_default_expr(expr) {
+                                Some(v) => {
+                                    values.insert(field.name.clone(), v);
+                                    true
+                                }
+                                None => false,
+                            }
+                        } else {
+                            false
+                        };
+                        if !default_filled && !field.nullable && !field.auto_increment {
                             return Err(PksError::ValidationError(format!(
                                 "NOT NULL constraint failed: {}.{} (missing column, no DEFAULT)",
                                 req.table, field.name

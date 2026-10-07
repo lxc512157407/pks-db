@@ -12,16 +12,23 @@
 //! - **写即失效（兜底路径）**：无法逐行得知新值的写调用 [`SqlIndexStore::mark_dirty`]，
 //!   下次查询重新惰性构建（回退全扫语义）。
 //! - **部分索引**：`predicate` 不满足的行不入索引（构建 / 写路径均校验）。
-//! - **INCLUDE**：元数据持久化并随索引维护；索引覆盖扫描（index-only）优化待请求投影打通后启用。
+//! - **INCLUDE / index-only**：元数据持久化并随索引维护；覆盖列值（`key 列 + INCLUDE 列`）
+//!   同时落进内存缓存旁路。**请求投影（及 ORDER BY 列）⊆ 覆盖列时**，`probe_projected`
+//!   直接从缓存合成 `Row`，完全绕开 `storage.get` 冷区拼行（治最差 #3、缓解 #1），
+//!   与 `fetch_rows` 直接返回 probe 结果的既有契约一致，不动扫描内核。
 //! - **UNIQUE**：[`SqlIndexStore::unique_violation_existing`]（建索引预检）与
 //!   [`SqlIndexStore::enforce_unique`]（写路径强制，Phase 2 起优先走缓存键桶点查，
 //!   回退全表扫）保证唯一约束。
 //! - **安全回退**：任何无法可靠命中的情况一律返回 `None`，调用方回退到全表扫描，保证正确性。
 //!
 //! # 与相邻索引机制的边界（不收编判定，2026-10-06 固化）
-//! - **持久化不做**：本结构定位是「查询加速缓存」，权威数据在 storage + schema.json
-//!   （IndexMeta 已持久化）。重启重建 = 一次全表扫的成本，与惰性构建语义自洽；
-//!   落盘倒排表反而引入「索引↔数据不一致时谁赢」的新正确性问题（脏启动）。
+//! - **持久化（plan ③，2026-10-06 落地）**：重启重建 = 一次全表扫的成本，对大表是真实痛点。
+//!   现支持**落盘加速缓存**（`PKS_INDEX_CACHE_DIR` 开启，默认关闭，零行为变更）：
+//!   内存倒排表（含 index-only 覆盖列旁路）落盘，版本键 = `PaxBackend::table_seq`
+//!   （PAX 头写代际，跨重启持久）。加载时**三重校验**（magic/版本 ∧ 身份(table) ∧
+//!   FNV 校验和 ∧ seq 匹配）——任一不过 ⇒ 删文件 ⇒ 重建，**永不读陈旧快照**（mirror
+//!   plan56 大 ZSet 物化表范式）。纯读表重启 = 瞬时加载；写后首查触发一次重建闭窗。
+//!   未开目录 / storage 非 PaxBackend（如分布式 ShardBackend）⇒ 优雅降级不落盘。
 //! - **AltIndex/GSI 不收敛**：dedup 域（写面入闸）与分布式全局 Secondary（plan41）
 //!   与本结构服务不同查询面（AltIndexLookup 协议 op / GSI select 路径），键空间
 //!   与生命周期各异（GSI 有 gsi_record_ptr 48 位编码契约）；强收敛 = 三方共用
@@ -37,7 +44,10 @@ use crate::sql_index_expr::{eval_key, eval_predicate, ColumnResolver};
 use crate::storage::pks_backend::utils::filter::filter_rows;
 use crate::storage::pks_backend::{Row, StorageBackend};
 use dashmap::DashMap;
+use pks_common::value::CompactValue;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use smallvec::SmallVec;
 use std::collections::{HashMap, HashSet};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -124,12 +134,53 @@ fn apply_ledger_entry(
             }
         }
     }
+    // 覆盖索引列值同步（index-only 合成用）：与 maps/sorted 同源维护。
+    sync_included(
+        &mut cache.included,
+        entity,
+        entry.row_key,
+        entry.new_values.as_ref(),
+        entry.old_values.as_ref(),
+    );
     match (entry.old_values.is_some(), entry.new_values.is_some()) {
         (false, true) => delta += 1,  // Insert
         (true, false) => delta -= 1,  // Delete
         _ => {}
     }
     delta
+}
+
+/// 增量账本兑现时同步覆盖索引列值（index-only 合成用）：Delete/Update 摘旧、
+/// Insert/Update 加新，与 `maps`/`sorted` 同源维护，保证覆盖列值不陈旧。
+fn sync_included(
+    included: &mut HashMap<String, HashMap<i64, HashMap<String, Value>>>,
+    entity: &crate::entity::EntityDef,
+    row_key: i64,
+    new_values: Option<&HashMap<String, Value>>,
+    old_values: Option<&HashMap<String, Value>>,
+) {
+    if old_values.is_some() {
+        for idx in entity.indexes.values() {
+            if let Some(inc) = included.get_mut(&idx.name) {
+                inc.remove(&row_key);
+            }
+        }
+    }
+    if let Some(new) = new_values {
+        for idx in entity.indexes.values() {
+            let covered: Vec<String> = idx
+                .plain_key_columns()
+                .iter()
+                .map(|c| c.to_string())
+                .chain(idx.include.iter().cloned())
+                .collect();
+            let mut cv = HashMap::with_capacity(covered.len());
+            for c in &covered {
+                cv.insert(c.clone(), new.get(c).cloned().unwrap_or(Value::Null));
+            }
+            included.entry(idx.name.clone()).or_default().insert(row_key, cv);
+        }
+    }
 }
 
 /// 账目重放的键求值（含部分索引谓词校验，与 build 同口径）。
@@ -212,13 +263,23 @@ struct TableIndexCache {
     /// 字典序、布尔次之、NULL 最前），使「前缀等值 + 末列范围」（最左前缀语义，
     /// `status=1 AND ts BETWEEN a AND b`）能走 BTreeMap 范围切分而非全键枚举。
     sorted: HashMap<String, std::collections::BTreeMap<OrdKeyTuple, Vec<i64>>>,
+    /// 🔴 覆盖索引列值旁路（index-only，2026-10-06 打通）：index_name -> 行键 ->
+    /// 列名 -> 值。仅存「键列 + INCLUDE 列」的覆盖列值；命中覆盖索引且请求投影
+    /// ⊆ 覆盖列时，直接用本表合成 `Row`，完全绕开 `storage.get` 冷区拼行
+    /// （治最差 #3、缓解 #1）。与 `maps`/`sorted` 同源、随 build / 增量账本同步维护。
+    included: HashMap<String, HashMap<i64, HashMap<String, Value>>>,
+    /// 🔴 落盘恢复标记（plan ③ 索引缓存落盘，2026-10-06）：true = 本缓存是从
+    /// 盘上文件加载的（非本次进程 build）。用于关闭「seq 一致但漏了重启前未 flush
+    /// 写」的理论陈旧窗口——`record_write` 见到此标记即转 mark_dirty 触发一次
+    /// 全量重建（该写 + 可能被 WAL 找回的早前写一并纳入），重建后清零。
+    loaded_from_disk: bool,
 }
 
 /// 复合键的单列有序键分量：类型感知全序（跨类型可比较，保证 BTreeMap 全序成立）。
 ///
 /// 序：NULL < 布尔 < 数值 < 字符串（同类型按自然序；数值统一 f64 排序——
 /// 既有索引键语义为值文本，此处仅供范围切分用，与 `maps` 的哈希面互不影响）。
-#[derive(Clone, Debug, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, PartialEq, PartialOrd, Serialize, Deserialize)]
 enum OrdKeyPart {
     Null,
     Bool(bool),
@@ -241,7 +302,7 @@ impl OrdKeyPart {
 
 /// 全序包装：PartialOrd 的 NaN 边界兜底（NaN 视作最小，与 NULL 之间——
 /// 实践中 NaN 不入索引，防御性处理避免 BTreeMap panic）。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct OrdKeyTuple(Vec<OrdKeyPart>);
 
 impl Eq for OrdKeyTuple {}
@@ -305,6 +366,8 @@ impl SqlIndexStore {
         self.bump_epoch(table);
         self.caches.remove(table);
         self.ledgers.remove(table);
+        // 落盘缓存随内存缓存一并失效（best-effort，避免陈旧文件被 restart 误载）。
+        remove_persisted_cache(table);
     }
 
     /// 移除某表的索引缓存（DROP INDEX 后调用）。同样先 bump 纪元（对「DDL 与
@@ -313,6 +376,7 @@ impl SqlIndexStore {
         self.bump_epoch(table);
         self.caches.remove(table);
         self.ledgers.remove(table);
+        remove_persisted_cache(table);
     }
 
     /// 增量维护入口（Phase 2，自动提交写路径）：记录一条三态账目（Insert=
@@ -333,6 +397,13 @@ impl SqlIndexStore {
     ) {
         // 无索引的表记账无意义（无缓存可兑现），直接短路。
         if entity.indexes.is_empty() {
+            return;
+        }
+        // 落盘缓存刚从盘加载（loaded_from_disk）：任何写都触发全量重建，关闭
+        // 「seq 一致但漏了重启前未 flush 写」的理论陈旧窗口——该写 + 可能被 WAL
+        // 找回的早前写一并纳入。重建后 loaded_from_disk 清零，恢复正常增量。
+        if self.caches.get(table).map(|c| c.loaded_from_disk) == Some(true) {
+            self.mark_dirty(table);
             return;
         }
         let mut ledger = self.ledgers.entry(table.to_string()).or_default();
@@ -376,10 +447,22 @@ impl SqlIndexStore {
             None => true,
         };
         if need_full_build {
-            self.build(table, storage, entity)?;
-            // build 后仍不新鲜 = 构建期间有并发写被栅栏弃装 → 调用方回退全扫。
-            if !self.cache_fresh_at(table, cur) {
-                return Ok(false);
+            // 落盘缓存加载（restart 后首查，且内存无缓存）：序列号对齐则免全表扫，直接装机。
+            let loaded = if self.caches.get(table).is_none() {
+                resolve_storage_seq(storage, table).and_then(|seq| load_persisted_cache(table, seq))
+            } else {
+                None
+            };
+            if let Some(loaded) = loaded {
+                self.caches.insert(table.to_string(), loaded);
+            } else {
+                // 无可用盘缓存（未开落盘 / 加载失败 / 版本错配 / 缓存陈旧）⇒ 全量 build。
+                // 注意：内存陈旧缓存（epoch 不符）也走此分支 —— 必须重建，绝不沿用陈旧缓存。
+                self.build(table, storage, entity)?;
+                // build 后仍不新鲜 = 构建期间有并发写被栅栏弃装 → 调用方回退全扫。
+                if !self.cache_fresh_at(table, cur) {
+                    return Ok(false);
+                }
             }
         }
         // 账本兑现：take 取走账本，逐条重放进缓存。
@@ -413,7 +496,18 @@ impl SqlIndexStore {
         if !replayed {
             return Ok(false); // 缓存在 take 与 get_mut 之间被并发移除 → 回退全扫
         }
-        Ok(self.cache_fresh_at(table, cur))
+        let fresh = self.cache_fresh_at(table, cur);
+        // 落盘：增量刚兑现（缓存新鲜）→ 写盘快照，restart 免重建。
+        // （replayed=true 时 loaded_from_disk 必为 false：若加载后无写则 ledger 空
+        //  走早前短路返回；若有写则 record_write 守卫已 mark_dirty 走 build。）
+        if fresh {
+            if let Some(seq) = resolve_storage_seq(storage, table) {
+                if let Some(c) = self.caches.get(table) {
+                    persist_cache(table, &c, seq);
+                }
+            }
+        }
+        Ok(fresh)
     }
 
     /// 缓存是否「已装机且纪元等于 `cur`」（栅栏弃装 / 并发失效时为 false）。
@@ -485,10 +579,18 @@ impl SqlIndexStore {
             row_count: rows.len(),
             ..Default::default()
         };
+        let mut included: HashMap<String, HashMap<i64, HashMap<String, Value>>> = HashMap::new();
         for idx in entity.indexes.values() {
+            let covered_cols: Vec<String> = idx
+                .plain_key_columns()
+                .iter()
+                .map(|c| c.to_string())
+                .chain(idx.include.iter().cloned())
+                .collect();
             let mut map: HashMap<String, Vec<i64>> = HashMap::new();
             let mut sorted: std::collections::BTreeMap<OrdKeyTuple, Vec<i64>> =
                 std::collections::BTreeMap::new();
+            let mut inc: HashMap<i64, HashMap<String, Value>> = HashMap::new();
             for row in &rows {
                 // 部分索引：谓词不满足则跳过。
                 if let Some(pred) = &idx.predicate {
@@ -507,10 +609,18 @@ impl SqlIndexStore {
                 if let Some(ord_key) = ord_key_of(idx, r) {
                     sorted.entry(ord_key).or_default().push(row.key);
                 }
+                // 覆盖索引列值（key 列 + INCLUDE 列）：index-only 直接从缓存合成 Row 用。
+                let mut cv = HashMap::with_capacity(covered_cols.len());
+                for c in &covered_cols {
+                    cv.insert(c.clone(), row_json(row, c).unwrap_or(Value::Null));
+                }
+                inc.insert(row.key, cv);
             }
             cache.maps.insert(idx.name.clone(), map);
             cache.sorted.insert(idx.name.clone(), sorted);
+            included.insert(idx.name.clone(), inc);
         }
+        cache.included = included;
         // 纪元栅栏：扫描期间若有写（bump 纪元），本次构建结果不可信——弃装，
         // 本次 probe 回退全扫（正确性优先），下次查询重新构建。
         let epoch_after = self.current_epoch(table);
@@ -520,6 +630,12 @@ impl SqlIndexStore {
         cache.valid = true;
         cache.epoch = epoch_after;
         self.caches.insert(table.to_string(), cache);
+        // 落盘新鲜快照（restart 免全表扫）；未开落盘 / seq 不可解析 ⇒ 静默跳过。
+        if let Some(seq) = resolve_storage_seq(storage, table) {
+            if let Some(c) = self.caches.get(table) {
+                persist_cache(table, &c, seq);
+            }
+        }
         Ok(())
     }
 
@@ -528,12 +644,28 @@ impl SqlIndexStore {
     /// 仅当存在「全部键列为普通列、且均出现在等值 filters 中」的索引时才尝试点查；
     /// 表达式键索引需查询侧显式出现同表达式（planner 职责，见 pushdown 任务），此处不强行命中。
     /// 返回命中的行（经 `filter_rows` 二次过滤）；无命中 / 无索引 / 不可靠时返回 `None` 回退全扫。
+    /// 查询路径入口（Router / 部分调用方）：等价于 `probe_projected(.., None)`，
+    /// 不做覆盖索引 index-only 合成（返回全行，与既有语义一致）。
     pub fn probe(
         &self,
         table: &str,
         filters: &HashMap<String, Value>,
         storage: &Arc<dyn StorageBackend>,
         entity: &crate::entity::EntityDef,
+    ) -> PksResult<Option<Vec<Row>>> {
+        self.probe_projected(table, filters, storage, entity, None)
+    }
+
+    /// 查询路径入口（executor 直连）：命中覆盖索引且 `required`（投影列 ∪ ORDER BY 列）
+    /// ⊆ 覆盖列时，直接从内存索引合成 `Row`，绕开 `storage.get` 冷区拼行（index-only）。
+    /// `required = None` 退化为原语义（回存储取全行）。
+    pub fn probe_projected(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+        storage: &Arc<dyn StorageBackend>,
+        entity: &crate::entity::EntityDef,
+        required: Option<&HashSet<String>>,
     ) -> PksResult<Option<Vec<Row>>> {
         if filters.is_empty() || entity.indexes.is_empty() {
             return Ok(None);
@@ -542,7 +674,7 @@ impl SqlIndexStore {
         // 下一列范围（$gt/$gte/$lt/$lte 任意组合）」——经典复合索引最左前缀语义
         //（`status=1 AND ts BETWEEN a AND b` 不再全表扫）。命中走 BTreeMap 范围
         // 切分；不满足形态回退下方哈希等值路径（语义不变）。
-        if let Some(rows) = self.probe_range(table, filters, storage, entity)? {
+        if let Some(rows) = self.probe_range(table, filters, storage, entity, required)? {
             return Ok(Some(rows));
         }
     // 选一个可用的普通列索引：其全部键列都作为「等值字面量」或「$in/$nin 列表」出现在
@@ -613,18 +745,38 @@ impl SqlIndexStore {
             return Ok(None);
         }
 
-        // 收集命中行（按存储行 key 去重，避免 $in 多值命中同一行重复）。
+        // 收集命中行键（按存储行 key 去重，避免 $in 多值命中同一行重复）。
         let mut seen: HashSet<i64> = HashSet::new();
-        let mut hit_rows: Vec<Row> = Vec::new();
+        let mut hit_keys: Vec<i64> = Vec::new();
         for cand in &candidates {
             if let Some(keys) = cache.maps.get(&idx.name).and_then(|m| m.get(cand)) {
                 for k in keys {
                     if seen.insert(*k) {
-                        if let Ok(Some(arc_row)) = storage.get(table, *k) {
-                            hit_rows.push((*arc_row).clone());
-                        }
+                        hit_keys.push(*k);
                     }
                 }
+            }
+        }
+        if hit_keys.is_empty() {
+            return Ok(None);
+        }
+        // 🔴 index-only 覆盖索引：请求列 ⊆ 覆盖列时直接从内存索引合成，绕开 storage.get 冷区拼行。
+        if let Some(req_cols) = required {
+            if index_covers(idx, req_cols) {
+                if let Some(rows) = synthesize_rows(&*cache, &idx.name, &hit_keys, req_cols) {
+                    let filtered = filter_rows(rows, filters);
+                    if filtered.is_empty() {
+                        return Ok(None);
+                    }
+                    return Ok(Some(filtered));
+                }
+            }
+        }
+        // 回退：从存储拼行（既有语义）。
+        let mut hit_rows: Vec<Row> = Vec::with_capacity(hit_keys.len());
+        for k in &hit_keys {
+            if let Ok(Some(arc_row)) = storage.get(table, *k) {
+                hit_rows.push((*arc_row).clone());
             }
         }
         if hit_rows.is_empty() {
@@ -662,6 +814,7 @@ impl SqlIndexStore {
         filters: &HashMap<String, Value>,
         storage: &Arc<dyn StorageBackend>,
         entity: &crate::entity::EntityDef,
+        required: Option<&HashSet<String>>,
     ) -> PksResult<Option<Vec<Row>>> {
         if entity.indexes.is_empty() {
             return Ok(None);
@@ -761,6 +914,18 @@ impl SqlIndexStore {
             return Ok(None);
         }
 
+        // 🔴 index-only 覆盖索引：请求列 ⊆ 覆盖列时直接从内存索引合成，绕开 storage.get 冷区拼行。
+        if let Some(req_cols) = required {
+            if index_covers(idx, req_cols) {
+                if let Some(rows) = synthesize_rows(&*cache, &idx.name, &hit_keys, req_cols) {
+                    let filtered = filter_rows(rows, filters);
+                    if filtered.is_empty() {
+                        return Ok(None);
+                    }
+                    return Ok(Some(filtered));
+                }
+            }
+        }
         let mut hit_rows: Vec<Row> = Vec::with_capacity(hit_keys.len());
         for k in &hit_keys {
             if let Ok(Some(arc_row)) = storage.get(table, *k) {
@@ -1168,6 +1333,286 @@ fn cartesian_keys(sets: &[Vec<String>], sep: char) -> Vec<String> {
 // ─────────────────────────────────────────────────────────────────────────────
 // 单元测试（Phase 1 有序化 + epoch 栅栏 + cost gate）
 // ─────────────────────────────────────────────────────────────────────────────
+/// 判断请求所需列集合是否被某索引覆盖（键列 + INCLUDE 列）。
+/// 大小写不敏感：请求列经 translator 小写化，实体列名保名。
+fn index_covers(idx: &IndexMeta, required: &HashSet<String>) -> bool {
+    let covered: HashSet<String> = idx
+        .plain_key_columns()
+        .iter()
+        .map(|c| c.to_lowercase())
+        .chain(idx.include.iter().map(|c| c.to_lowercase()))
+        .collect();
+    required.iter().all(|c| covered.contains(&c.to_lowercase()))
+}
+
+/// 从覆盖索引列值旁路合成命中行（index-only）：完全绕开 `storage.get` 冷区拼行。
+/// 返回 `None` 表示某命中行在旁路缺失（应回退全扫，正确性优先）。
+fn synthesize_rows(
+    cache: &TableIndexCache,
+    idx_name: &str,
+    hit_keys: &[i64],
+    required: &HashSet<String>,
+) -> Option<Vec<Row>> {
+    let included = cache.included.get(idx_name)?;
+    // 输出列序稳定（按列名排序）；下游按 HashMap 投影，顺序无关正确性。
+    let mut cols: Vec<String> = required.iter().cloned().collect();
+    cols.sort();
+    let mut rows = Vec::with_capacity(hit_keys.len());
+    for &k in hit_keys {
+        let cv = included.get(&k)?;
+        let mut names: Vec<String> = Vec::with_capacity(cols.len());
+        let mut values: SmallVec<[CompactValue; 8]> = SmallVec::new();
+        for c in &cols {
+            let v = cv.get(c).cloned().unwrap_or(Value::Null);
+            names.push(c.clone());
+            values.push(CompactValue::from_json_value(v));
+        }
+        rows.push(Row {
+            key: k,
+            field_names: Arc::new(names),
+            values,
+            system_values: HashMap::new(),
+        });
+    }
+    Some(rows)
+}
+
+// ── plan ③：SQL 二级索引缓存落盘（restart 免全表扫，2026-10-06） ──────────
+//
+// 设计（mirror plan56 大 ZSet 物化表「版本键 + 三重校验防陈旧快照」范式）：
+// - 落盘内容 = 内存倒排表（maps / sorted / included）+ 版本键 seq + 身份 table。
+// - 版本键 = `storage.table_seq`（PAX v5 头写代际，跨重启持久）。落盘时记录
+//   seq；加载时与当前 storage seq 比对：一致 ⇒ 数据未变 ⇒ 复用；不一致 ⇒ 陈旧
+//   ⇒ 删文件重建。**永不读陈旧快照**。
+// - 三重校验（任一不过 ⇒ 当无文件 ⇒ 重建）：magic/格式版本 ∧ 身份(table 名) ∧
+//   FNV 校验和 ∧ seq 匹配。坏文件/陈旧文件一律删除，绝不带病服役。
+// - 门控：env `PKS_INDEX_CACHE_DIR` 未设 ⇒ 关闭落盘（零行为变更，ephemeral 口径）。
+// - 降级：storage 非 PaxBackend（如分布式 ShardBackend）⇒ `resolve_storage_seq`
+//   返回 None ⇒ 不落盘（分布式一致性由 Raft 另管）。
+// - 闭窗：盘上缓存以 seq 为准，但「重启前已提交（WAL 找回）却未 flush 的写」
+//   可能不在盘上缓存中。加载后 `loaded_from_disk=true`，`record_write` 见此标记
+//   即 mark_dirty 触发一次全量重建，将该写 + 早前写一并纳入；纯读表则永远
+//   instant + 正确（见 record_write 守卫注释）。
+//
+// 与 Phase 2 增量账本的关系：账本解决「进程内写即失效」；本模块解决「重启重建」。
+// 二者正交——账本不落盘（重启即空），本模块落盘的是「账本已兑现后的新鲜快照」。
+
+const IDX_CACHE_MAGIC: u32 = 0x504B_4943; // "PKIC"
+const IDX_CACHE_VERSION: u32 = 1;
+
+/// 落盘目录（None = 关闭落盘）。读 env 而非 static：装配期可注入，测试可 override。
+fn idx_cache_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("PKS_INDEX_CACHE_DIR")
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// 表名 → 稳定 64 位 FNV-1a（跨重启稳定；用作文件名 + 分片子目录）。
+fn idx_cache_hash(table: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in table.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// 分片子目录（hash 高 8 位 → 256 子目录，单目录文件数治理）。
+fn idx_cache_shard(dir: &std::path::Path, table: &str) -> std::path::PathBuf {
+    dir.join(format!("{:02x}", (idx_cache_hash(table) >> 56) as u8))
+}
+
+/// 落盘文件完整路径（文件名 = hash16；碰撞由 load 身份校验兜底）。
+fn idx_cache_path(dir: &std::path::Path, table: &str) -> std::path::PathBuf {
+    idx_cache_shard(dir, table).join(format!("{:016x}.idxcache", idx_cache_hash(table)))
+}
+
+/// 盘上缓存结构（含版本键 + 身份 + 三重校验所需字段）。与内存 `TableIndexCache`
+/// 解耦，便于格式演进（新增字段不影响旧版校验逻辑）。
+///
+/// 注意：serde_json 不支持非字符串 map 键，故 `sorted`（`OrdKeyTuple` 键）与
+/// `included`（行键 i64 键）以「键值对序列」落盘，加载时重建为 BTreeMap/HashMap。
+#[derive(Serialize, Deserialize)]
+struct PersistedCache {
+    magic: u32,
+    version: u32,
+    table: String,
+    seq: u64,
+    row_count: usize,
+    maps: HashMap<String, HashMap<String, Vec<i64>>>,
+    sorted: HashMap<String, Vec<(OrdKeyTuple, Vec<i64>)>>,
+    included: HashMap<String, Vec<(i64, HashMap<String, Value>)>>,
+}
+
+/// 轻量内容校验和（FNV-1a 64，无新依赖，足以侦测落盘损坏/截断）。
+fn fnv64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// 版本键来源：storage 向下转型 PaxBackend 取 table_seq；非 PaxBackend ⇒ None（降级不落盘）。
+fn resolve_storage_seq(storage: &Arc<dyn StorageBackend>, table: &str) -> Option<u64> {
+    storage
+        .as_any()
+        .downcast_ref::<pks_storage::pax_backend::PaxBackend>()
+        .map(|p| p.table_seq(table))
+}
+
+/// 落盘当前内存缓存到指定目录（原子写 tmp + rename）；返回是否成功。
+/// 调用点：build 成功 / ledger replay 成功后。
+fn persist_cache_to(dir: &std::path::Path, table: &str, cache: &TableIndexCache, seq: u64) -> bool {
+    let shard = idx_cache_shard(dir, table);
+    if std::fs::create_dir_all(&shard).is_err() {
+        return false;
+    }
+    let payload = PersistedCache {
+        magic: IDX_CACHE_MAGIC,
+        version: IDX_CACHE_VERSION,
+        table: table.to_string(),
+        seq,
+        row_count: cache.row_count,
+        maps: cache.maps.clone(),
+        sorted: cache
+            .sorted
+            .iter()
+            .map(|(name, btm)| {
+                (
+                    name.clone(),
+                    btm.iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect(),
+        included: cache
+            .included
+            .iter()
+            .map(|(name, m)| {
+                (
+                    name.clone(),
+                    m.iter().map(|(k, v)| (*k, v.clone())).collect::<Vec<_>>(),
+                )
+            })
+            .collect(),
+    };
+    let Ok(body) = serde_json::to_vec(&payload) else {
+        return false;
+    };
+    let crc = fnv64(&body);
+    let mut buf = Vec::with_capacity(8 + body.len());
+    buf.extend_from_slice(&crc.to_le_bytes());
+    buf.extend_from_slice(&body);
+    let final_path = idx_cache_path(dir, table);
+    let tmp = shard.join(format!(".{:016x}.tmp", idx_cache_hash(table)));
+    if std::fs::write(&tmp, &buf).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    if std::fs::rename(&tmp, &final_path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+/// 从指定目录加载落盘缓存并三重校验。`expected_seq` = 当前 storage seq；不一致 ⇒ 陈旧
+/// ⇒ 删文件 ⇒ None。返回内存缓存（valid=true, epoch=0, loaded_from_disk=true）。
+/// 任何失败 ⇒ None（调用方走全扫）。
+fn load_persisted_cache_from(
+    dir: &std::path::Path,
+    table: &str,
+    expected_seq: u64,
+) -> Option<TableIndexCache> {
+    let path = idx_cache_path(dir, table);
+    let buf = std::fs::read(&path).ok()?;
+    if buf.len() < 8 {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    let crc = u64::from_le_bytes(buf[..8].try_into().ok()?);
+    let body = &buf[8..];
+    if fnv64(body) != crc {
+        let _ = std::fs::remove_file(&path); // 损坏/截断：清掉走重建
+        return None;
+    }
+    let payload: PersistedCache = serde_json::from_slice(body).ok()?;
+    // 三重校验：magic/版本 ∧ 身份(table) ∧ seq 匹配
+    if payload.magic != IDX_CACHE_MAGIC || payload.version != IDX_CACHE_VERSION {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    if payload.table != table {
+        let _ = std::fs::remove_file(&path); // 身份错配（hash 碰撞/挪用）：拒载
+        return None;
+    }
+    if payload.seq != expected_seq {
+        let _ = std::fs::remove_file(&path); // 版本错配：数据已变 ⇒ 陈旧 ⇒ 弃用重建
+        return None;
+    }
+    let sorted: HashMap<String, std::collections::BTreeMap<OrdKeyTuple, Vec<i64>>> = payload
+        .sorted
+        .into_iter()
+        .map(|(name, pairs)| {
+            (
+                name,
+                pairs
+                    .into_iter()
+                    .collect::<std::collections::BTreeMap<OrdKeyTuple, Vec<i64>>>(),
+            )
+        })
+        .collect();
+    let included: HashMap<String, HashMap<i64, HashMap<String, Value>>> = payload
+        .included
+        .into_iter()
+        .map(|(name, pairs)| {
+            (
+                name,
+                pairs
+                    .into_iter()
+                    .collect::<HashMap<i64, HashMap<String, Value>>>(),
+            )
+        })
+        .collect();
+    Some(TableIndexCache {
+        valid: true,
+        epoch: 0,
+        row_count: payload.row_count,
+        maps: payload.maps,
+        sorted,
+        included,
+        loaded_from_disk: true,
+    })
+}
+
+/// 删除指定目录下的落盘文件（mark_dirty / drop_table）。best-effort。
+fn remove_persisted_cache_at(dir: &std::path::Path, table: &str) {
+    let _ = std::fs::remove_file(idx_cache_path(dir, table));
+}
+
+/// 落盘当前内存缓存（启用时）。原子写 tmp + rename；返回是否成功。
+fn persist_cache(table: &str, cache: &TableIndexCache, seq: u64) -> bool {
+    match idx_cache_dir() {
+        Some(d) => persist_cache_to(&d, table, cache, seq),
+        None => false,
+    }
+}
+
+/// 加载落盘缓存并三重校验（启用时）；未开落盘 ⇒ None（调用方走全扫）。
+fn load_persisted_cache(table: &str, expected_seq: u64) -> Option<TableIndexCache> {
+    idx_cache_dir().and_then(|d| load_persisted_cache_from(&d, table, expected_seq))
+}
+
+/// 失效时删除落盘文件（mark_dirty / drop_table）。best-effort。
+fn remove_persisted_cache(table: &str) {
+    if let Some(dir) = idx_cache_dir() {
+        remove_persisted_cache_at(&dir, table);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1998,5 +2443,208 @@ mod tests {
                 .expect("enforce"),
             "排除自身行键后不撞"
         );
+    }
+
+    /// index-only 覆盖索引：命中覆盖索引且请求列 ⊆ 覆盖列时，直接从内存索引合成 Row，
+    /// 绕开 storage.get 拼行——以 `field_names` 列数作为「走 index-only 还是回存储」的
+    /// 判别锚点（storage.get 返回全表列，index-only 只返回覆盖列）。
+    #[test]
+    fn probe_projected_index_only_synthesizes_covered_columns() {
+        use crate::entity::{EntityDef, FieldDef, FieldType};
+        let table = "t_io";
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
+        // 表 (id, status, ts, note)；索引 (status, ts) INCLUDE (note)
+        let entity = EntityDef {
+            table_name: table.into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "status".into(), field_type: FieldType::I64, ..Default::default() },
+                FieldDef { name: "ts".into(), field_type: FieldType::I64, ..Default::default() },
+                FieldDef { name: "note".into(), field_type: FieldType::String, ..Default::default() },
+            ],
+            indexes: {
+                let mut m = std::collections::HashMap::new();
+                let meta = IndexMeta {
+                    name: "i_io".into(),
+                    table: table.into(),
+                    keys: vec![IndexKeyPart::Column("status".into()), IndexKeyPart::Column("ts".into())],
+                    unique: false,
+                    include: vec!["note".into()],
+                    predicate: None,
+                    using: None,
+                    with_options: HashMap::new(),
+                    concurrently: false,
+                };
+                m.insert(meta.name.clone(), meta);
+                m
+            },
+            ..Default::default()
+        };
+        storage.create_table(&entity).expect("create_table");
+        // 20 行：id=ts，status=1 → ts 1..10，status=2 → ts 11..20，note="n{ts}"
+        for ts in 1..=20i64 {
+            let status = if ts <= 10 { 1 } else { 2 };
+            let mut v = HashMap::new();
+            v.insert("id".to_string(), json!(ts));
+            v.insert("status".to_string(), json!(status));
+            v.insert("ts".to_string(), json!(ts));
+            v.insert("note".to_string(), json!(format!("n{}", ts)));
+            storage.insert(table, ts, v).expect("insert");
+        }
+
+        let store = SqlIndexStore::new();
+        // 覆盖查询：status=1 AND ts=3，投影 {status, ts, note}（均为覆盖列）→ index-only
+        let req_cols: HashSet<String> =
+            ["status", "ts", "note"].iter().map(|s| s.to_string()).collect();
+        let rows = store
+            .probe_projected(
+                table,
+                &filters_of(vec![("status", json!(1)), ("ts", json!(3))]),
+                &storage,
+                &entity,
+                Some(&req_cols),
+            )
+            .expect("probe_projected")
+            .expect("应命中覆盖索引");
+        assert_eq!(rows.len(), 1, "status=1 AND ts=3 命中 1 行");
+        let r = &rows[0];
+        // index-only 合成：field_names 仅含覆盖列（3 个），不全表列（4 个）——证明绕开 storage.get
+        assert_eq!(r.field_names.len(), 3, "index-only 只含覆盖列，不回存储拼全行");
+        let mut names = r.field_names.iter().cloned().collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, vec!["note", "status", "ts"]);
+        let get = |r: &Row, c: &str| {
+            r.field_names
+                .iter()
+                .position(|n| n == c)
+                .map(|p| r.values[p].to_json_value())
+        };
+        assert_eq!(get(r, "status"), Some(json!(1)));
+        assert_eq!(get(r, "ts"), Some(json!(3)));
+        assert_eq!(get(r, "note"), Some(json!("n3")));
+
+        // 反向：请求列含非覆盖列（id 不在索引覆盖集）→ 回退 storage.get，field_names 为全表列
+        let req_all: HashSet<String> =
+            ["status", "ts", "id"].iter().map(|s| s.to_string()).collect();
+        let rows_all = store
+            .probe_projected(
+                table,
+                &filters_of(vec![("status", json!(1)), ("ts", json!(3))]),
+                &storage,
+                &entity,
+                Some(&req_all),
+            )
+            .expect("probe_projected")
+            .expect("应命中");
+        assert_eq!(rows_all.len(), 1);
+        assert_eq!(rows_all[0].field_names.len(), 4, "含非覆盖列 → 回退全行");
+    }
+
+    // ── plan ③：索引缓存落盘 / 三重校验（显式目录，完全隔离） ────────────────
+
+    /// 唯一临时目录（每调用一个，避免并行测试互相污染）。
+    fn temp_idx_dir() -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let p = std::env::temp_dir()
+            .join(format!("pks_idxcache_{}_{}", std::process::id(), n));
+        let _ = std::fs::create_dir_all(&p);
+        p
+    }
+
+    /// 代表性内存缓存（maps / sorted / included 三件套都填，便于校验原样恢复）。
+    fn sample_cache() -> TableIndexCache {
+        let mut maps: HashMap<String, HashMap<String, Vec<i64>>> = HashMap::new();
+        maps.insert(
+            "i1".to_string(),
+            HashMap::from([("1\u{1f}3".to_string(), vec![1, 2])]),
+        );
+        let mut sorted: HashMap<String, std::collections::BTreeMap<OrdKeyTuple, Vec<i64>>> =
+            HashMap::new();
+        let mut btm = std::collections::BTreeMap::new();
+        btm.insert(OrdKeyTuple(vec![OrdKeyPart::Num(1.0)]), vec![1]);
+        sorted.insert("i1".to_string(), btm);
+        let mut included: HashMap<String, HashMap<i64, HashMap<String, Value>>> = HashMap::new();
+        included.insert(
+            "i1".to_string(),
+            HashMap::from([(
+                1i64,
+                HashMap::from([
+                    ("status".to_string(), json!(1)),
+                    ("ts".to_string(), json!(3)),
+                    ("note".to_string(), json!("n3")),
+                ]),
+            )]),
+        );
+        TableIndexCache {
+            valid: true,
+            epoch: 0,
+            row_count: 2,
+            maps,
+            sorted,
+            included,
+            loaded_from_disk: false,
+        }
+    }
+
+    #[test]
+    fn idx_cache_roundtrip_and_triple_validation() {
+        let dir = temp_idx_dir();
+        let cache = sample_cache();
+        // 落盘（seq=10）
+        assert!(persist_cache_to(&dir, "t_x", &cache, 10), "落盘应成功");
+
+        // 三重校验通过：seq 匹配 ⇒ 加载成功，数据完整、loaded_from_disk=true
+        let loaded = load_persisted_cache_from(&dir, "t_x", 10).expect("应加载成功");
+        assert!(loaded.loaded_from_disk, "从盘加载须置标记（闭窗用）");
+        assert_eq!(loaded.row_count, 2);
+        assert_eq!(loaded.maps, cache.maps, "maps 应原样恢复");
+        assert_eq!(loaded.sorted, cache.sorted, "sorted 应原样恢复");
+        assert_eq!(loaded.included, cache.included, "included 应原样恢复");
+
+        // 版本错配（数据已变，seq != 10）⇒ 陈旧 ⇒ 拒载（防脏索引带病服役）
+        assert!(
+            load_persisted_cache_from(&dir, "t_x", 11).is_none(),
+            "seq 错配须拒载（防陈旧）"
+        );
+        // 身份错配（用别的表名加载同一文件）⇒ 拒载（文件已被上一行 seq 错配删除，
+        // 此处加载不存在的文件同样返回 None，验证身份校验路径不 panic）
+        assert!(
+            load_persisted_cache_from(&dir, "t_other", 10).is_none(),
+            "身份错配须拒载"
+        );
+        // 重新落盘，准备校验和篡改测试（seq/身份拒绝会删文件，须重建）
+        assert!(persist_cache_to(&dir, "t_x", &cache, 10), "重落盘应成功");
+        // 校验和失败（篡改文件末字节）⇒ 拒载
+        let p = idx_cache_path(&dir, "t_x");
+        let mut bytes = std::fs::read(&p).unwrap();
+        *bytes.last_mut().unwrap() ^= 0xFF;
+        std::fs::write(&p, &bytes).unwrap();
+        assert!(
+            load_persisted_cache_from(&dir, "t_x", 10).is_none(),
+            "损坏文件须拒载"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn idx_cache_disabled_when_dir_unset() {
+        // 未设 PKS_INDEX_CACHE_DIR ⇒ 包装函数静默不落盘/不加载（零行为变更）。
+        let cache = sample_cache();
+        assert!(!persist_cache("t_nodir", &cache, 10));
+        assert!(load_persisted_cache("t_nodir", 10).is_none());
+    }
+
+    #[test]
+    fn idx_cache_remove_on_invalidate() {
+        // 失效删除：落盘后 remove_persisted_cache_at 应使文件消失。
+        let dir = temp_idx_dir();
+        let cache = sample_cache();
+        assert!(persist_cache_to(&dir, "t_r", &cache, 10));
+        assert!(idx_cache_path(&dir, "t_r").exists(), "落盘后文件应存在");
+        remove_persisted_cache_at(&dir, "t_r");
+        assert!(!idx_cache_path(&dir, "t_r").exists(), "失效后文件应删除");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

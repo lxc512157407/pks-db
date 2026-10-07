@@ -48,8 +48,17 @@ impl PaxBackend {
         let count = scanned.len();
         let scan_ptrs: std::collections::HashMap<i64, u64> =
             scanned.iter().map(|(k, _, _, p)| (*k, *p)).collect();
-        let raw_rows: Vec<(i64, u8, Vec<u8>)> =
+        let mut raw_rows: Vec<(i64, u8, Vec<u8>)> =
             scanned.into_iter().map(|(k, f, v, _)| (k, f, v)).collect();
+        // ── 冷区下刷「主键升序」开关（默认关，见 PaxBackend::sort_cold_flush_by_pk）──
+        // 度量依据：`docs/design/orderliness-audit-20261007.md`。巡检证明冷区有序性
+        // 只是「写入到达序」的副产品，不是架构保证（随机到达组剪枝归零 0.0%）。
+        // 本处早于 V2/V3 分离 ⇒ V2/V3/fallback 三路都拿到升序输入，
+        // 由 adaptive_bs 顺序切块 ⇒ 块内非降 + 块区间不重叠。
+        // 排序只搬 (i64,u8,Vec<u8>) 元组本身，Vec 的移动不触碰 payload 堆内存。
+        if self.sort_cold_flush_by_pk() {
+            raw_rows.sort_unstable_by_key(|(k, _, _)| *k);
+        }
         if std::env::var("B48_PROBE").is_ok() {
             let mut mn = i64::MAX;
             let mut mx = i64::MIN;
@@ -70,9 +79,20 @@ impl PaxBackend {
 
         // 1.5 投机列拼装消费：尝试用预拼好的 blocks 跳过 V2/V3 处理
         //    集合校验：keys(投机器) == keys(热区) → 命中白捡；不等 → 丢弃回退
+        //
+        //    ★ 冷区排序开关打开时**不参与消费**：投机块由 DashMap 迭代序攒批拼成
+        //    （`speculative_columns.rs` 的 `staging.iter()`），块间/块内均无法保证
+        //    全局升序；若照单收下会把刚排好的布局重新打乱（比不排更糟——付出了
+        //    排序成本却没拿到有序性）。故与"集合不等"同处理：take 后丢弃走主路径。
         let raw_keys: std::collections::HashSet<i64> =
             raw_rows.iter().map(|(k, _, _)| *k).collect();
-        if let Some((mut spec_blocks, staging)) = self.speculative_columns.take(table) {
+        let harvested = if self.sort_cold_flush_by_pk() {
+            drop(self.speculative_columns.take(table));
+            None
+        } else {
+            self.speculative_columns.take(table)
+        };
+        if let Some((mut spec_blocks, staging)) = harvested {
             let spec_keys: std::collections::HashSet<i64> = spec_blocks
                 .iter()
                 .flat_map(|b| b.keys.iter().copied())

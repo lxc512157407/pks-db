@@ -59,5 +59,57 @@ impl ColumnarChunk {
         self.columns.len() == self.field_names.len()
             && self.columns.iter().all(|c| c.len() == self.keys.len())
     }
+
+    /// Schema 感知 Decimal 列升级（plan28 W8 验收门补口）。
+    ///
+    /// 背景：行格式 chunk（bitcask 热区行 / pax 行缓冲尾块）经 `from_rows`
+    /// 转列后，Decimal 字段停留在 `Compact`（字符串/数字形态）——而块旋转后
+    /// 同一列是 typed `Decimal128` 变体。同一列两种形态让 scan_columns 的
+    /// 消费方（谓词/聚合/排序/Arrow 出口）在攒批旋转前后语义漂移。
+    ///
+    /// `proj_field_types` 必须与 `field_names` 一一对应（调用方按 schema 对齐
+    /// 投影序）；非 Decimal 字段与已 typed/shared 的列原样跳过（幂等）。
+    ///
+    /// 转换语义与写路径 `build_gen_col_decimal` 逐字对齐：各变体统一取文本
+    /// 形态再 parse（Number 不走 as_f64，保精度）；脏值（parse 失败）置 null
+    /// 位而非静默 0。
+    pub fn upgrade_decimal_columns(&mut self, proj_field_types: &[crate::entity::FieldType]) {
+        for (ci, col) in self.columns.iter_mut().enumerate() {
+            let Some(crate::entity::FieldType::Decimal { scale, .. }) = proj_field_types.get(ci)
+            else {
+                continue;
+            };
+            let ChunkColumn::Compact(vals) = col else {
+                continue;
+            };
+            let n = vals.len();
+            let mut values = Vec::with_capacity(n);
+            let mut nulls: Vec<bool> = Vec::with_capacity(n);
+            for v in vals.iter() {
+                let text: Option<std::borrow::Cow<'_, str>> = match v {
+                    CompactValue::Null => None,
+                    other => Some(match other.as_str() {
+                        Some(s) => std::borrow::Cow::Borrowed(s),
+                        None => std::borrow::Cow::Owned(other.to_string()),
+                    }),
+                };
+                match text.and_then(|t| crate::decimal::parse_decimal_to_i128(&t, *scale)) {
+                    Some(raw) => {
+                        nulls.push(false);
+                        values.push(raw);
+                    }
+                    None => {
+                        nulls.push(true);
+                        values.push(0);
+                    }
+                }
+            }
+            *col = ChunkColumn::Decimal128 {
+                values,
+                scale: *scale,
+                nulls: nulls.into(),
+            };
+        }
+    }
 }
 

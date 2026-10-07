@@ -321,7 +321,7 @@ fn extract_table_from_table_factor(table: &sqlparser::ast::TableFactor) -> Resul
 }
 
 /// 提取目标列名
-fn extract_target_column(target: &sqlparser::ast::AssignmentTarget) -> Result<String, String> {
+pub(crate) fn extract_target_column(target: &sqlparser::ast::AssignmentTarget) -> Result<String, String> {
     match target {
         sqlparser::ast::AssignmentTarget::ColumnName(obj_name) => Ok(extract_object_name(obj_name)),
         _ => Err("unsupported assignment target".into()),

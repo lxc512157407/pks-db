@@ -137,6 +137,7 @@ fn insert_data_arrow_on_insert_rejected() {
 }
 
 #[test]
+#[cfg(not(feature = "payload_formats"))]
 fn bulk_insert_data_arrow_requires_feature() {
     let e = tx_executor();
     as_admin(&e, |e| {
@@ -147,6 +148,26 @@ fn bulk_insert_data_arrow_requires_feature() {
         assert!(
             err.to_string().contains("payload_formats"),
             "fail-closed 拒绝: {err}"
+        );
+    })
+}
+
+/// feature 开启态的双态覆盖（G-14 收口补）：cargo feature unification——
+/// 联合编译 `-p pks-executor -p pks-datafusion` 时 pks-engine 链会开
+/// pks-executor/payload_formats，此时该断言必须走 decode 失败臂而非
+/// "not compiled in" 臂（否则联合回归恒红）。
+#[test]
+#[cfg(feature = "payload_formats")]
+fn bulk_insert_data_arrow_requires_feature() {
+    let e = tx_executor();
+    as_admin(&e, |e| {
+        let mut ins = req(DsqpOperation::BulkInsert, None);
+        ins.data = json!({"rows": []});
+        ins.data_arrow = Some("AAAA".into()); // 非法 IPC 载荷 → decode 失败
+        let err = e.execute(&ins).expect_err("decode 失败仍 fail-closed 拒绝");
+        assert!(
+            err.to_string().contains("data_arrow"),
+            "feature 开启时错误应来自 data_arrow decode: {err}"
         );
     })
 }

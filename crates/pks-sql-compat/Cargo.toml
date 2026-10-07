@@ -10,12 +10,16 @@ publish = false
 pks-common = { path = "../pks-common" }
 pks-protocol = { path = "../pks-protocol" }
 pks-engine = { path = "../pks-engine" }
+# Item 4 DML 增强（UPDATE 表达式赋值）复用引擎的标量表达式求值器（无循环依赖）。
+pks-executor = { path = "../pks-executor" }
 
 sqlparser = { version = "0.62", optional = true }
 chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 csv = "1"
+# G-18：FULLTEXT/SPATIAL 约束注册的 warn 日志（与 route 侧同款语义分层日志）
+tracing = "0.1"
 
 # datafusion-integration 面（87 处 cfg 门：函数实现 ScalarValue/DataType）
 datafusion = { version = "55", optional = true }

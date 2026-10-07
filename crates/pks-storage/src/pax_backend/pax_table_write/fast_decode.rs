@@ -84,6 +84,9 @@ impl super::PaxTable {
         let field_sz = tag_off + 8;
         if *pos + field_sz <= plen {
             let encoded =
+                // SAFETY: 进入此分支已满足 `*pos + field_sz <= plen`，而 `field_sz = tag_off + 8`，
+                // 故从 `payload.as_ptr().add(*pos + tag_off)` 读 8 字节（u64）不越界；
+                // `read_unaligned` 容忍 `pos + tag_off` 可能未对齐的偏移。
                 unsafe { (payload.as_ptr().add(*pos + tag_off) as *const u64).read_unaligned() };
             // V2: XOR 解码; V3: raw LE 直读
             let val = if tag_off == 1 {
@@ -126,6 +129,9 @@ impl super::PaxTable {
         let field_sz = tag_off + 8;
         if *pos + field_sz <= plen {
             let raw =
+                // SAFETY: 进入此分支已满足 `*pos + field_sz <= plen`，而 `field_sz = tag_off + 8`，
+                // 故从 `payload.as_ptr().add(*pos + tag_off)` 读 8 字节（u64）不越界；
+                // `read_unaligned` 容忍 `pos + tag_off` 可能未对齐的偏移。
                 unsafe { (payload.as_ptr().add(*pos + tag_off) as *const u64).read_unaligned() };
             // V2: XOR sign-flip; V3: raw IEEE 754 bits
             let val = if tag_off == 1 {

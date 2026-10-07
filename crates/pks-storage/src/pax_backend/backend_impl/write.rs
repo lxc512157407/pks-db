@@ -17,6 +17,63 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+/// V3 布局配对判定（与 executor `v3_layout_compatible` + bitcask `hashmap_to_row`
+/// 的 F64 矫正同源）：bitcask 序列化 encode 按值运行时类型写裸字节、decode 按
+/// schema FieldType 读（`fast_scan_values_v3`），布局不一致即数据错位（如 String
+/// 写进 I64 列：encode 4B len+bytes，decode 读 8B 定长）。故仅当每个 schema 字段
+/// 的运行时值与 schema 类型布局一致，才允许本行走 bitcask V3；否则须回落 pax
+/// `insert_row` 原样保留（与 executor `persist_insert_batch` 的「降级走 pax buffer
+/// JSON 对类型不匹配原样保留」契约一致）。
+fn values_v3_layout_compatible(
+    field_names: &[String],
+    field_types: &[pks_common::entity::FieldType],
+    values: &std::collections::HashMap<String, Value>,
+) -> bool {
+    use pks_common::entity::FieldType;
+    use pks_common::value::CompactValue;
+    for (i, fname) in field_names.iter().enumerate() {
+        let Some(ft) = field_types.get(i) else {
+            continue;
+        };
+        let Some(v) = values.get(fname) else {
+            continue;
+        };
+        if v.is_null() {
+            continue;
+        }
+        // 与 bitcask `hashmap_to_row` 的 F64 列字符串值矫正一致：F64 列的字符串值
+        // → CompactValue::F64（V3 布局与 schema 配对）。其余列（I64/Bool）的
+        // 字符串值不做矫正，保持原样（pax 侧亦如此）。
+        let cv = if matches!(ft, FieldType::F64) {
+            if let Value::String(s) = v {
+                if let Ok(f) = s.parse::<f64>() {
+                    CompactValue::F64(f)
+                } else {
+                    CompactValue::from_json_value(v.clone())
+                }
+            } else {
+                CompactValue::from_json_value(v.clone())
+            }
+        } else {
+            CompactValue::from_json_value(v.clone())
+        };
+        let ok = match &cv {
+            CompactValue::Null => true,
+            CompactValue::I64(_) => matches!(ft, FieldType::I64),
+            CompactValue::F64(_) => matches!(ft, FieldType::F64),
+            CompactValue::Bool(_) => matches!(ft, FieldType::Bool),
+            CompactValue::SmallStr(_) | CompactValue::String(_) => {
+                !matches!(ft, FieldType::I64 | FieldType::F64 | FieldType::Bool)
+            }
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
 impl PaxBackend {
     pub(crate) fn insert__shell(
         &self,
@@ -39,6 +96,59 @@ impl PaxBackend {
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Insert(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
+        // 冷区下刷「主键升序」开关（默认开，见 `PaxBackend::set_sort_cold_flush_by_pk`）：
+        // 打开时类型正确的写 upsert 到 bitcask 热区、**不直写 pax**，由 `rotate_hot_to_cold`
+        // （全局排序后切块）重建「块间不重叠」的全局有序 pax 块——这是 zone_map 跨块
+        // 剪枝 + 块内二分的唯一来源。仅块内排序（每 1024 行窗口各自排）无法改善跨块
+        // 剪枝（块区间互相重叠），故不能靠「insert_row 时排 buffer」实现全局有序。
+        // 旧 pax 同键行在 rotate 去重阶段让位（软删），LWW 不破。
+        //
+        // 类型不配对的写（如 String 写进 I64 列）**不能**经 bitcask V3 往返：V3 按
+        // schema 类型直读裸字节，而运行时值是变长（len+bytes），错位/静默丢值。这类
+        // 「降级」行与 executor `persist_insert_batch` 的降级契约同源——其文档约定
+        // "pax buffer JSON 对类型不匹配原样保留（dual_channel 契约）"。故此处令其回落到
+        // 下方 pax `insert_row` 原样保留路径（与 OFF 分支同源），rotate 仍会从 pax+bitcask
+        // 并集重建全局有序块，正确性不受影响。
+        let sort_on = self
+            .tables
+            .get(table)
+            .map(|a| a.lock().sort_flush_by_pk)
+            .unwrap_or(false);
+        // 是否把本行送 bitcask V3：sort 开 且 值类型与 schema 布局配对（可安全往返）。
+        let route_bitcask = sort_on
+            && self
+                .tables
+                .get(table)
+                .map(|a| {
+                    let t = a.lock();
+                    values_v3_layout_compatible(&t.field_names, &t.field_types, &values)
+                })
+                .unwrap_or(false);
+        if route_bitcask {
+            // 排序开关打开 + 类型正确：upsert 到热区，跳过 pax 直写；rotate 重建有序 pax。
+            // 含"新行"与"已存在行更新"两种情形——都走热区 upsert，rotate 时
+            // 全局排序后切块；旧 pax 同键行在去重阶段软删让位。
+            pks_common::storage_backend::StorageBackend::insert_with_txn(
+                &self.bitcask,
+                table,
+                key,
+                values.clone(),
+                txn_id,
+            )?;
+            // AI 原生系统列耐久（见 `PaxTable::sync_system_values`）：sort 开关打开时写只
+            // 落 bitcask，绕过 `insert_row`（唯一抽系统列进 `t.system_values` 的写通道），
+            // 否则 `save()` 落盘时向量无法经 `.pax.sys` 旁车耐久、reopen 丢向量。仅当本
+            // 行携带系统列才锁表更新，避免无向量热路径每写一把表锁。
+            if values
+                .keys()
+                .any(|k| pks_common::value::is_vector_system_column(k))
+            {
+                if let Some(table_arc) = self.tables.get(table) {
+                    let mut t = table_arc.lock();
+                    t.sync_system_values(key, &values);
+                }
+            }
+        } else {
         // P1-S4 修复：双通道混写一致性——JSON 通道必须回写热区。
         //
         // 读路径（`get__shell` 点查、`scan*` 的 merge_rows_by_key）都是
@@ -81,6 +191,7 @@ impl PaxBackend {
             }
         } else {
             t.insert_row(key, values);
+        }
         }
         // A3: 注册热区条目（ref+TTL 追踪）
         self.hot_region.register(table, key);

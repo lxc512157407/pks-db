@@ -40,6 +40,13 @@ impl Dialect for PksDialect {
         true
     }
 
+    /// 开启 `ALTER COLUMN ... TYPE <t> USING <expr>` 的 USING 解析（plan60 G-02）。
+    /// PG 方言默认开、其余方言关——PksDialect 以 PG 为基座，保持开启以承载
+    /// 列类型变更的跨族 cast 授权子句。
+    fn supports_alter_column_type_using(&self) -> bool {
+        true
+    }
+
     // Dialect trait 的三个必需方法（无默认实现），行为与 PostgreSqlDialect 一致
     fn is_delimited_identifier_start(&self, ch: char) -> bool {
         PostgreSqlDialect {}.is_delimited_identifier_start(ch)

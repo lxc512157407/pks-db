@@ -60,6 +60,18 @@ pub fn flush_table_to_file_with(
         }
     }
 
+    // plan ④（2026-10-07）更新写放大摊薄：原地更新热路径只做 O(1) 外扩
+    // （`widen_zone_map`），min/max 是放宽后的保守值。此处（checkpoint/merge
+    // 全量落盘）只对**脏块**精确重算 zone_map，把"每更新一次的整列扫描"收敛到
+    // 低频检查点，且保持剪枝精度不退化。仅脏块参与，全表重写成本不变量级。
+    for bi in table.block_dirty.dirty_blocks() {
+        if let Some(block) = table.blocks.get_mut(bi) {
+            for col in block.columns.iter_mut() {
+                col.compute_zone_map();
+            }
+        }
+    }
+
     // 18-🔴-1 原子写：复用 io_util::pks_atomic_write_stream（write tmp → fsync →
     // rename → fsync 父目录，tmp 路径嵌入 PID+TID 避免并发碰撞）。
     // 原实现直接 File::create(path) 会立即把现有文件截断为 0 字节，若写入过程中

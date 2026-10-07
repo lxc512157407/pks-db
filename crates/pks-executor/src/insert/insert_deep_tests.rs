@@ -284,3 +284,234 @@ fn ins_req_t(table: &str, data: serde_json::Value) -> DsqpRequest {
 
 // 显式事务分支（buffer_insert 工作集缓冲）代码未动，
 // 既有 insert_txn / OCC 深测覆盖，不重复造测试。
+
+// ─── upsert 更新分支约束强制回归（2026-10-01：此前更新分支绕过全部约束）───
+// 与 update_main 同口径：UNIQUE（合并行、排除自身）、CHECK（合并后完整行）、
+// 外键（子表侧）。DoNothing 不写入天然豁免。
+
+mod upsert_constraint_tests {
+    use super::*;
+    use crate::protocol::operation::DsqpOperation;
+    use pks_common::entity::{
+        CheckConstraint, EntityDef, FieldDef, FieldType, ForeignKeyConstraint, IndexKeyPart,
+        IndexMeta,
+    };
+
+    fn constrained_executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let mut entity = EntityDef {
+            table_name: "uc".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "email".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        // UNIQUE(email) + CHECK(age >= 0) + FK(dept → dept.id)
+        entity.indexes.insert(
+            "uniq_uc_email".into(),
+            IndexMeta {
+                name: "uniq_uc_email".into(),
+                table: "uc".into(),
+                keys: vec![IndexKeyPart::Column("email".into())],
+                unique: true,
+                include: vec![],
+                predicate: None,
+                using: None,
+                with_options: HashMap::new(),
+                concurrently: false,
+            },
+        );
+        entity.checks.insert(
+            "chk_uc_age".into(),
+            CheckConstraint { name: "chk_uc_age".into(), expr: "age >= 0".into() },
+        );
+        entity.foreign_keys.insert(
+            "fk_uc_dept".into(),
+            ForeignKeyConstraint {
+                name: "fk_uc_dept".into(),
+                columns: vec!["dept".into()],
+                ref_table: "dept".into(),
+                ref_columns: vec!["id".into()],
+                on_delete: pks_common::entity::ReferentialAction::default(),
+                on_update: pks_common::entity::ReferentialAction::default(),
+                ..Default::default()
+            },
+        );
+        let mut dept = EntityDef {
+            table_name: "dept".into(),
+            fields: vec![FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+            ..Default::default()
+        };
+        dept.fields.push(FieldDef { name: "dept".into(), field_type: FieldType::I64, ..Default::default() });
+        // 表 schema 加 dept 列（FK 引用）
+        entity.fields.push(FieldDef { name: "dept".into(), field_type: FieldType::I64, ..Default::default() });
+        e.entity_graph.insert("uc".into(), entity.clone());
+        e.entity_graph.insert("dept".into(), dept.clone());
+        let _ = e.storage.create_table(&entity);
+        let _ = e.storage.create_table(&dept);
+        // 父表 dept: id=1 存在
+        let _ = e.storage.replace_binary(
+            "dept",
+            1,
+            &[pks_common::value::CompactValue::I64(1), pks_common::value::CompactValue::I64(1)],
+        );
+        // 既有行：id=1, email=a@x, age=20, dept=1
+        let _ = e.storage.replace_binary(
+            "uc",
+            1,
+            &[
+                pks_common::value::CompactValue::I64(1),
+                pks_common::value::CompactValue::String("a@x".into()),
+                pks_common::value::CompactValue::I64(20),
+                pks_common::value::CompactValue::I64(1),
+            ],
+        );
+        // 既有行：id=2, email=b@x, age=30, dept=1
+        let _ = e.storage.replace_binary(
+            "uc",
+            2,
+            &[
+                pks_common::value::CompactValue::I64(2),
+                pks_common::value::CompactValue::String("b@x".into()),
+                pks_common::value::CompactValue::I64(30),
+                pks_common::value::CompactValue::I64(1),
+            ],
+        );
+        e
+    }
+
+    fn up_req(data: serde_json::Value, clause: Option<pks_common::protocol_types::request::UpsertClause>) -> DsqpRequest {
+        DsqpRequest {
+            operation: DsqpOperation::Upsert,
+            table: "uc".into(),
+            via: HashMap::new(),
+            data,
+            upsert: clause,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn upsert_update_branch_rejects_unique_violation() {
+        let e = constrained_executor();
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || {
+                // 冲突 id=1 存在 → 走更新分支；把 email 改成行 2 已占的 b@x → UNIQUE 违例须拒
+                let err = e
+                    .execute(&up_req(
+                        json!({"id": 1, "email": "b@x", "age": 25, "dept": 1}),
+                        None,
+                    ))
+                    .unwrap_err();
+                assert!(
+                    err.to_string().contains("uniq_uc_email"),
+                    "upsert 更新分支 UNIQUE 违例须拒: {err}"
+                );
+                // 原行未动
+                let row = e.storage.get("uc", 1).unwrap().unwrap();
+                let m: HashMap<String, serde_json::Value> =
+                    row.iter().map(|(k, v)| (k.to_string(), v.to_json_value())).collect();
+                assert_eq!(m["email"], json!("a@x"), "违例写入不得生效");
+            },
+        );
+    }
+
+    #[test]
+    fn upsert_update_branch_rejects_check_violation() {
+        let e = constrained_executor();
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || {
+                // 合并行 age=-5 违 CHECK(age >= 0)（PATCH 合并后完整行判定）
+                let err = e
+                    .execute(&up_req(json!({"id": 1, "age": -5}), None))
+                    .unwrap_err();
+                assert!(
+                    err.to_string().contains("chk_uc_age"),
+                    "upsert 更新分支 CHECK 违例须拒: {err}"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn upsert_update_branch_rejects_fk_orphan() {
+        let e = constrained_executor();
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || {
+                // dept=99 父表不存在 → FK 违例须拒
+                let err = e
+                    .execute(&up_req(json!({"id": 1, "dept": 99}), None))
+                    .unwrap_err();
+                assert!(
+                    err.to_string().contains("fk_uc_dept"),
+                    "upsert 更新分支 FK 孤儿须拒: {err}"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn upsert_update_branch_compliant_write_passes() {
+        let e = constrained_executor();
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || {
+                // 合法更新（保持 email 不撞、age 合法、dept 存在）
+                let resp = e
+                    .execute(&up_req(json!({"id": 1, "age": 26, "dept": 1, "email": "a@x"}), None))
+                    .unwrap();
+                assert!(resp.error.is_none(), "{:?}", resp.error);
+                let row = e.storage.get("uc", 1).unwrap().unwrap();
+                let m: HashMap<String, serde_json::Value> =
+                    row.iter().map(|(k, v)| (k.to_string(), v.to_json_value())).collect();
+                assert_eq!(m["age"], json!(26), "合法 upsert 更新应生效");
+            },
+        );
+    }
+
+    #[test]
+    fn upsert_do_nothing_bypasses_constraints() {
+        let e = constrained_executor();
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || {
+                // DoNothing：即便值违反约束也不写入（原样返回），无约束错误
+                let resp = e
+                    .execute(&up_req(
+                        json!({"id": 1, "age": -5}),
+                        Some(pks_common::protocol_types::request::UpsertClause::DoNothing),
+                    ))
+                    .unwrap();
+                assert!(
+                    resp.error.is_none(),
+                    "DoNothing 不写入不应触发约束: {:?}",
+                    resp.error
+                );
+                let row = e.storage.get("uc", 1).unwrap().unwrap();
+                let m: HashMap<String, serde_json::Value> = row
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                    .collect();
+                assert_eq!(m["age"], json!(20), "原行保持不动");
+            },
+        );
+    }
+}
+                

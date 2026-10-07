@@ -160,6 +160,19 @@ impl DsqpExecutor {
                 regex::Regex::new(&format!("^{}$", regex_pattern))
                     .map_or(true, |re| !re.is_match(s))
             }
+            FilterOp::ILike(pattern) => {
+                let s = val.as_str().unwrap_or("");
+                let regex_pattern = Self::like_pattern_to_regex(pattern);
+                // 大小写无关：归一为小写后再匹配（ILike 语义）。
+                let ci = format!("^{}$", regex_pattern).to_lowercase();
+                regex::Regex::new(&ci).is_ok_and(|re| re.is_match(&s.to_lowercase()))
+            }
+            FilterOp::NotILike(pattern) => {
+                let s = val.as_str().unwrap_or("");
+                let regex_pattern = Self::like_pattern_to_regex(pattern);
+                let ci = format!("^{}$", regex_pattern).to_lowercase();
+                regex::Regex::new(&ci).map_or(true, |re| !re.is_match(&s.to_lowercase()))
+            }
             FilterOp::IsNull(is_null) => {
                 if *is_null {
                     val.is_null()

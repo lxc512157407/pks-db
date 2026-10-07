@@ -15,6 +15,9 @@ pub enum FilterOp {
     Nin(Vec<Value>),
     Like(String),
     NotLike(String),
+    /// 大小写无关 LIKE（SQL `ILike` 语义）；求值走 `wildcard_match_ci`。
+    ILike(String),
+    NotILike(String),
     IsNull(bool),
     Exists(bool),
     Regex(String),
@@ -90,6 +93,8 @@ mod tests {
             FilterOp::Nin(vec![Value::from(2)]),
             FilterOp::Like("%x%".into()),
             FilterOp::NotLike("y%".into()),
+            FilterOp::ILike("%x%".into()),
+            FilterOp::NotILike("y%".into()),
             FilterOp::IsNull(true),
             FilterOp::Exists(false),
             FilterOp::Regex("^a".into()),

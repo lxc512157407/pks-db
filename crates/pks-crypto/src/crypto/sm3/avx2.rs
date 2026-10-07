@@ -67,6 +67,10 @@ macro_rules! p1_256 {
 
 // ════════════════════ SIMD 状态加载/存储 ════════════════════
 
+/// # Safety
+/// 调用者须确保 CPU 支持 AVX2（函数体调用 AVX2 intrinsic）。`states` 为固定长度
+/// `&[[u32; 8]; 8]`，`idx` 必须 `< 8`，以保证 `states[k][idx]` 不越界。
+///
 /// 从 8 个消息的状态中提取第 idx 个字，打包成 `__m256i`。
 ///
 /// 返回向量的 lane k = `states[k][idx]`。
@@ -86,6 +90,12 @@ unsafe fn load_lane(states: &[[u32; 8]; 8], idx: usize) -> __m256i {
     )
 }
 
+/// # Safety
+/// 调用者须确保 CPU 支持 AVX2（函数体调用 AVX2 intrinsic）。`states` 为固定长度
+/// `&mut [[u32; 8]; 8]`，`idx` 必须 `< 8`，以保证 `states[k][idx]` 写入不越界；
+/// 临时数组 `tmp` 大小恰为 8（`__m256i` 占 32 字节），`_mm256_storeu_si256`
+/// 为非对齐存储，目标对齐足够。
+///
 /// 将 SIMD 结果 XOR 到 8 个消息的第 idx 个状态字。
 ///
 /// SM3 压缩函数最终输出为 `state[i] ^= ABCDEFGH[i]`，
@@ -94,6 +104,9 @@ unsafe fn load_lane(states: &[[u32; 8]; 8], idx: usize) -> __m256i {
 #[target_feature(enable = "avx2")]
 unsafe fn store_lane_xor(states: &mut [[u32; 8]; 8], idx: usize, v: __m256i) {
     // load_lane 是 unsafe fn（被 target_feature 标注），调用需 unsafe 块
+    // SAFETY: `load_lane` 要求 AVX2（由本函数 # Safety 约定保证）且 `idx < 8`（本函数已
+    // 校验）。`_mm256_storeu_si256` 写入 `tmp`（`[i32; 8]`，恰 32 字节，`as_mut_ptr()`
+    // 合法），非对齐存储安全；随后按 `k ∈ 0..8` 写回 `states[k][idx]`，不越界。
     unsafe {
         let orig = load_lane(states, idx);
         let result = _mm256_xor_si256(v, orig);
@@ -107,6 +120,11 @@ unsafe fn store_lane_xor(states: &mut [[u32; 8]; 8], idx: usize, v: __m256i) {
 
 // ════════════════════ 消息扩展（SIMD） ════════════════════
 
+/// # Safety
+/// 调用者须确保 CPU 支持 AVX2（函数体调用 AVX2 intrinsic）。`blocks` 为固定长度
+/// `&[&[u8; 64]; 8]`，循环内 `off = i * 4`（`i ∈ 0..16`）最大为 60，`off + 3 = 63`
+/// 仍在 64 字节块内，且 `blocks[0..7]` 均存在，读取不越界。
+///
 /// 将 8 个消息块的前 16 个 u32（大端）转置为 16 个 `__m256i`。
 ///
 /// 初始版本用标量转置（128 次内存读取 + 16 次 SIMD 构造）。
@@ -173,6 +191,11 @@ unsafe fn load_w0_15(blocks: &[&[u8; 64]; 8]) -> [__m256i; 68] {
     w
 }
 
+/// # Safety
+/// 调用者须确保 CPU 支持 AVX2（函数体调用 AVX2 intrinsic）。`w` 为固定长度
+/// `&mut [__m256i; 68]`，循环 `j ∈ 16..68` 仅访问 `w[j-16]`、`w[j-9]`、`w[j-3]`、
+/// `w[j-13]`、`w[j-6]`，其下标均在 `0..68` 范围内，不越界。
+///
 /// SIMD 消息扩展递推 W[16..68]。
 ///
 /// 所有依赖在 SIMD lane 内独立，递推公式可直接用 SIMD 指令逐 lane 计算。
@@ -236,6 +259,10 @@ macro_rules! sm3_simd_round {
 
 pub unsafe fn compress_8_blocks(states: &mut [[u32; 8]; 8], blocks: &[&[u8; 64]; 8]) {
     // load_w0_15/expand_w16_67/load_lane/store_lane_xor 均为 unsafe fn，调用需 unsafe 块
+    // SAFETY: 本函数 `#[target_feature(enable = "avx2")]`，CPU 支持得到保证；所有
+    // `_mm256_*` 调用均为 AVX2 intrinsic，处于本 target_feature 上下文内为安全调用。
+    // 各 helper 的 `# Safety` 切片/索引不变量在本函数均满足：`states`/`blocks` 为固定
+    // 大小数组，`idx ∈ 0..8`、`j` 范围与 `w` 长度 68 均已约束，无越界。
     unsafe {
         // 1. 消息扩展（SIMD）
         let mut w = load_w0_15(blocks);

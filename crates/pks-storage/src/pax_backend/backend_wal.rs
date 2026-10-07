@@ -188,13 +188,13 @@ impl PaxBackend {
             };
             // B86: 传播闭包内部错误。
             // CR-2026-09-06-D2：物理乱序容忍——按帧到达（物理文件）序 apply。
-            // GroupCommitWal 并发写下 LSN 分配与 channel send 有交错窗口，
-            // WAL 文件内相邻两条可能出现 lsn 倒置（如 ...lsn=7, lsn=6）。
-            // 崩溃恢复的 apply_fn 是"同 key last-write-wins"语义：乱序对同 key
-            // 会回放出错误终态。此处在 apply 前对相邻 lsn 倒置告警（数据面不改，
-            // 排查依据），完整的按 LSN 排序回放属于 WAL 写路径串行化改造（登记
-            // 为后续工作，不在本次修复内——改写路径需动 GroupCommitWal 临界区，
-            // 风险面大，先以观测性收敛）。
+            // 【2026-10-02 勘误】原注释称"LSN 分配与 channel send 有交错窗口
+            // ……完整排序回放登记为后续工作"——该窗口已被同日 D4 修复关闭
+            // （group_commit.rs send_gate，commit c1c22c1d：分配+checksum+send
+            // 临界区内串行化，物理序恒=LSN 序）。端到端语义判据已验证：
+            // tests/wal_ordering_e2e_tests.rs（并发 UPDATE→重开→同 key 终值
+            // ==最大 LSN 提交值，5/5 绿）。下方告警保留：D4 之前落盘的存量
+            // WAL 文件仍可能含倒置帧，回放遇之告警是正确的观测性行为。
             if entry.lsn.0 <= last_applied_lsn {
                 tracing::warn!(
                     lsn = entry.lsn.0,

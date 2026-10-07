@@ -170,6 +170,7 @@ fn field_def_construct_all_fields() {
         sensitive: true,
         hidden: false,
         default: Some(default_val.clone()),
+        default_expr: None,
         indexed: true,
         zone_map: true,
         embed: false,
@@ -205,6 +206,8 @@ fn field_def_serde_roundtrip_full() {
         default: Some(serde_json::Value::Number(
             serde_json::Number::from_f64(99.5).unwrap(),
         )),
+        // G-07：函数默认值表达式随 serde 往返保留
+        default_expr: Some("CURRENT_TIMESTAMP".into()),
         indexed: false,
         zone_map: true,
         embed: true,
@@ -221,6 +224,7 @@ fn field_def_serde_roundtrip_full() {
     assert_eq!(restored.name, "score");
     assert_eq!(restored.field_type, FieldType::F64);
     assert!(restored.hidden, "hidden 应保留 true");
+    assert_eq!(restored.default_expr.as_deref(), Some("CURRENT_TIMESTAMP"), "default_expr 应随 serde 往返保留");
     assert!(restored.zone_map);
     assert!(restored.embed);
 }
@@ -265,6 +269,7 @@ fn field_def_clone_preserves_all_fields() {
         sensitive: true,
         hidden: true,
         default: Some(serde_json::Value::String("default_str".into())),
+        default_expr: None,
         indexed: true,
         zone_map: false,
         embed: false,
@@ -301,6 +306,7 @@ fn field_def_debug_contains_fields() {
         sensitive: false,
         hidden: false,
         default: None,
+        default_expr: None,
         indexed: true,
         zone_map: false,
         embed: true,
@@ -331,6 +337,7 @@ fn field_def_default_none_roundtrip() {
         sensitive: false,
         hidden: false,
         default: None,
+        default_expr: None,
         indexed: false,
         zone_map: false,
         embed: false,

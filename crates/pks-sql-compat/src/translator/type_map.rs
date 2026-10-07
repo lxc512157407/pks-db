@@ -152,6 +152,16 @@ pub fn sql_data_type_to_field_type(
             FieldType::Bytes
         }
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("fixed") => FieldType::String,
+        // PG 专有基础类型别名（pg-regress fixture 根修二阶段，2026-10-03）：
+        // `name`（63 字节内部标识符）/`path`/`point` 等几何文本/`oid`（无符号
+        // 行标识）。sqlparser 走 Custom，此前落 `_ => Err` → test_setup.slt 的
+        // onek/road 等建表全败 → pg-regress 全量 fixture 级联（2512 项表缺的
+        // 主源）。语义：name→String（标识符本就是文本）；oid→I64（int4 的
+        // 表亲，行标识按整数）；path→String（几何文本形态，与 GEOMETRY 族
+        // Bytes 口径并存——path 在 PG 是文本可读形式）。
+        Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("name") => FieldType::String,
+        Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("oid") => FieldType::I64,
+        Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("path") => FieldType::String,
         // NCHAR/NCHAR VARYING/NVARCHAR（国家标准字符集，fk_datatypes.slt）——sqlparser
         // 无对应枚举走 Custom；语义=定长/变长字符串 → String（BATCH-19）
         Dt::Custom(name, _)

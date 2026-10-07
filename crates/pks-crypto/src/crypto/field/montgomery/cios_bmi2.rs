@@ -68,6 +68,12 @@ const fn inv_mod_2_64_odd_const(x: u64) -> u64 {
 
 const SM9_N0_INV: u64 = inv_mod_2_64_odd_const(SM9_P_WORDS[0]).wrapping_neg();
 
+/// # Safety
+/// 调用者须确保 CPU 支持 BMI2+ADX：本函数整体标注 `#[target_feature(enable = "bmi2,adx")]`，
+/// 使 LLVM 自由使用 MULX/ADCX/ADOX。函数体本身为纯 Rust 算术（无裸指针/asm），
+/// `a`/`b`/`p` 为合法 `U256`；循环/`const generic` `I ∈ 0..3` 保证 `t`（局部 `[u64;8]`）
+/// 的索引 `I` 与 `I+4 ≤ 7` 不越界。
+///
 /// BMI2+ADX 自动优化版 CIOS：与 baseline 代码完全相同，
 /// 只是整体标注 target_feature，让 LLVM 自由使用 MULX/ADCX/ADOX。
 #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]

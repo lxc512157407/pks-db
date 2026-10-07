@@ -232,12 +232,24 @@ impl GroupCommitWal {
     }
 
     /// 攒批：非阻塞收集更多请求
+    ///
+    /// adaptive（2026-10-03）：首条请求到手后若通道**当前无积压**，立即结束
+    /// 攒批 flush——不空等满窗口。原实现固定等满 max_wait（1ms），而
+    /// `recv_timeout` 的超时唤醒在 Windows 被定时器粒度取整（实测 15.6ms，
+    /// timeBeginPeriod(1) 也只影响 Sleep 路径、不治内核对象等待），
+    /// 单线程同步写被拖到 ~16ms/op（fsync 地板仅 0.9ms）。
+    /// 通道有积压（并发写场景）时 recv_timeout 立即返回数据、不受粒度
+    /// 影响，攒批收益完整保留——即"空闲快闪、繁忙合批"。
     fn collect_batch(
         rx: &crossbeam_channel::Receiver<WalWriteRequest>,
         batch: &mut Vec<WalWriteRequest>,
         max_batch: usize,
         max_wait: Duration,
     ) {
+        // 空闲快路径：此刻无并发积压 → 不等窗口，直接 flush 这一批（通常 1 条）
+        if batch.len() >= max_batch || rx.is_empty() {
+            return;
+        }
         let deadline = Instant::now() + max_wait;
         while batch.len() < max_batch {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -248,6 +260,11 @@ impl GroupCommitWal {
                 Ok(req) => batch.push(req),
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => break,
                 Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            }
+            // 每收到一条后再探积压：生产者停止喂料即提前 flush，
+            // 避免窗口尾段的纯空等（同一定时器取整问题）。
+            if rx.is_empty() {
+                break;
             }
         }
     }

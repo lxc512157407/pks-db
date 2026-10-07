@@ -25,6 +25,9 @@ pub fn fp2_mul(a: &Fp2Mont, b: &Fp2Mont) -> Fp2Mont {
     {
         cpufeatures::new!(avx2_cap, "avx2", "bmi2", "adx");
         if avx2_cap::get() {
+            // SAFETY: `fp2_mul_avx2` 要求 AVX2+BMI2+ADX，进入此分支前已通过
+            // `cpufeatures::new!(avx2_cap, "avx2","bmi2","adx")` 运行时检测保证 CPU 支持；
+            // `a`/`b` 为合法 `Fp2Mont`，满足该 unsafe fn 的 # Safety 约定。
             return unsafe { avx2::fp2_mul_avx2(a, b) };
         }
     }
@@ -38,6 +41,9 @@ pub fn fp2_sqr(a: &Fp2Mont) -> Fp2Mont {
     {
         cpufeatures::new!(avx2_cap, "avx2", "bmi2", "adx");
         if avx2_cap::get() {
+            // SAFETY: `fp2_sqr_avx2` 要求 AVX2+BMI2+ADX，进入此分支前已通过
+            // `cpufeatures::new!(avx2_cap, "avx2","bmi2","adx")` 运行时检测保证 CPU 支持；
+            // `a` 为合法 `Fp2Mont`，满足该 unsafe fn 的 # Safety 约定。
             return unsafe { avx2::fp2_sqr_avx2(a) };
         }
     }

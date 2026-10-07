@@ -255,6 +255,11 @@ pub fn montgomery_mul_cios_asm_experiment(a: &U256, b: &U256, p: &U256) -> U256 
     {
         if std::arch::is_x86_feature_detected!("bmi2") {
             let n0_inv = montgomery_n0_inv(p);
+            // SAFETY: `montgomery_mul_cios_msvc_blocked_unchecked` 要求 BMI2（mulx），
+            // 进入此分支前已通过 `is_x86_feature_detected!("bmi2")` 运行时检测；且本路径
+            // 仅在 `feature = "manual-bench" + x86_64 + msvc` 下编译。`a`/`b`/`p` 为合法
+            // `U256`，`n0_inv = montgomery_n0_inv(p)` 为对应模数的 Montgomery 因子，满足
+            // 该 unsafe fn 的 # Safety 约定。
             let (x, head) = unsafe {
                 cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(a, b, p, n0_inv)
             };
@@ -274,6 +279,11 @@ pub fn montgomery_mul_cios_blocked_experiment(a: &U256, b: &U256, p: &U256) -> U
     {
         if std::arch::is_x86_feature_detected!("bmi2") {
             let n0_inv = montgomery_n0_inv(p);
+            // SAFETY: `montgomery_mul_cios_msvc_blocked_unchecked` 要求 BMI2（mulx），
+            // 进入此分支前已通过 `is_x86_feature_detected!("bmi2")` 运行时检测；且本路径
+            // 仅在 `feature = "manual-bench" + x86_64 + msvc` 下编译。`a`/`b`/`p` 为合法
+            // `U256`，`n0_inv = montgomery_n0_inv(p)` 为对应模数的 Montgomery 因子，满足
+            // 该 unsafe fn 的 # Safety 约定。
             let (x, head) = unsafe {
                 cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(a, b, p, n0_inv)
             };

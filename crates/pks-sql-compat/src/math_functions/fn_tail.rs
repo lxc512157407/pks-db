@@ -110,7 +110,7 @@ mod fn_tail_impl {
                     ColumnarValue::Scalar(_) => 1,
                 })
                 .max()
-                .unwrap_or(1);
+                .unwrap_or(0);
             let rows = args
                 .args
                 .iter()
@@ -137,7 +137,7 @@ mod fn_tail_impl {
                     })
                     .ok()
             };
-            for i in 0..len.max(1) {
+            for i in 0..len {
                 let v = match name {
                     "sec_to_time" => {
                         let n = scalar_at(&rows, 0, i).to_string().trim().parse::<i64>().ok();

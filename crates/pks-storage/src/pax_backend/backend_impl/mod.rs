@@ -126,6 +126,15 @@ impl StorageBackend for PaxBackend {
         self.get__shell(table, key)
     }
 
+    fn get_projected(
+        &self,
+        table: &str,
+        key: i64,
+        projection: &[String],
+    ) -> PksResult<Option<Arc<Row>>> {
+        self.get_projected__shell(table, key, projection)
+    }
+
     fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
         self.update_binary__shell(table, key, updates)
     }

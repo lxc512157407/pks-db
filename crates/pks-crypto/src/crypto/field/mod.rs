@@ -33,6 +33,9 @@ pub fn sm2_modmul_fused(
     #[cfg(target_arch = "x86_64")]
     {
         if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("adx") {
+            // SAFETY: `sm2_modmul_fused_bmi2` 仅使用 MULX/ADCX/ADOX 指令，要求 BMI2+ADX。
+            // 进入此分支前已通过 `is_x86_feature_detected!("bmi2"/"adx")` 运行时检测，
+            // 且 `force_scalar()` 为 false，CPU 支持得到保证；`a`/`b` 为合法对齐引用。
             return unsafe { sm2_solinas_bmi2::sm2_modmul_fused_bmi2(a, b) };
         }
     }
@@ -62,6 +65,9 @@ pub fn sm2_modsqr_fused(a: &super::big_int::U256) -> super::big_int::U256 {
     #[cfg(target_arch = "x86_64")]
     {
         if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("adx") {
+            // SAFETY: `sm2_modsqr_fused_bmi2` 仅使用 MULX/ADCX/ADOX 指令，要求 BMI2+ADX。
+            // 进入此分支前已通过 `is_x86_feature_detected!("bmi2"/"adx")` 运行时检测，
+            // 且 `force_scalar()` 为 false，CPU 支持得到保证；`a` 为合法对齐引用。
             return unsafe { sm2_solinas_bmi2::sm2_modsqr_fused_bmi2(a) };
         }
     }

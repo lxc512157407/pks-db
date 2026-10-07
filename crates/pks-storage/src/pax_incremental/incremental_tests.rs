@@ -98,17 +98,17 @@ mod incremental_checkpoint_tests {
         for i in 0..63 {
             ck.mark_block_dirty(i);
         }
-        assert!(!ck.should_merge(), "63 < 64 不应合并");
+        assert!(!ck.should_merge_dirty(63, 100_000), "63 < 64 不应合并");
         ck.mark_block_dirty(63);
-        assert!(ck.should_merge(), "64 >= 64 应合并");
+        assert!(ck.should_merge_dirty(64, 100_000), "64 >= 64 应合并");
 
         // 自定义阈值 3
         let ck3 = IncrementalCheckpoint::new().with_merge_threshold(3);
         ck3.mark_block_dirty(0);
         ck3.mark_block_dirty(1);
-        assert!(!ck3.should_merge());
+        assert!(!ck3.should_merge_dirty(2, 100_000));
         ck3.mark_block_dirty(2);
-        assert!(ck3.should_merge());
+        assert!(ck3.should_merge_dirty(3, 100_000));
     }
 
     #[test]
@@ -118,7 +118,7 @@ mod incremental_checkpoint_tests {
         assert_eq!(ck.dirty_count(), 100);
         ck.reset();
         assert_eq!(ck.dirty_count(), 0);
-        assert!(!ck.should_merge());
+        assert!(!ck.should_merge_dirty(0, 1000));
     }
 
     #[test]

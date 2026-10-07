@@ -292,6 +292,23 @@ fn eval_like_notlike_exists_null_semantics() {
 }
 
 #[test]
+fn eval_ilike_notilike_case_insensitive() {
+    let s = CompactValue::String("HelloWorld".into());
+    // ILike 大小写无关：不同大小写的 pattern 都能匹配
+    assert!(eval_filter_op(&s, &FilterOp::ILike("hello%".into())));
+    assert!(eval_filter_op(&s, &FilterOp::ILike("HELLO%".into())));
+    assert!(eval_filter_op(&s, &FilterOp::ILike("%WORLD".into())));
+    // 无通配符 → 要求全串相等（大小写无关），"HelloWorld" ≠ "hello"
+    assert!(!eval_filter_op(&s, &FilterOp::ILike("hello".into())));
+    // 不匹配的 pattern
+    assert!(!eval_filter_op(&s, &FilterOp::ILike("world%".into())));
+    // NotILike 大小写无关取反
+    assert!(!eval_filter_op(&s, &FilterOp::NotILike("hello%".into())));
+    assert!(eval_filter_op(&s, &FilterOp::NotILike("xyz%".into())));
+}
+
+
+#[test]
 fn eval_allof_requires_all_subops() {
     // AllOf：同值多算子 AND（S7 刀⑦修复的语义锚）
     let v = CompactValue::I64(40);

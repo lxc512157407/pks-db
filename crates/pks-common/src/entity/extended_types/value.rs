@@ -138,6 +138,26 @@ impl ExtendedValue {
         ExtendedValue::Timestamp(duration.as_secs() as i64)
     }
 
+    /// 确定性时间默认表达式求值（plan60 G-07，2026-10-02）。
+    ///
+    /// `FieldDef.default_expr`（规范形：`CURRENT_TIMESTAMP` / `CURRENT_DATE` /
+    /// `CURRENT_TIME` / `NOW`）在 INSERT 缺列填充时刻调用——SQL 标准要求函数
+    /// 默认值按行插入时刻求值。输出为对应 ISO 字符串（写路径经
+    /// `iso_ts_to_secs` / `iso_date_to_days` / `time_str_to_us` 同链解析，
+    /// 与普通 INSERT 字符串字面量完全同构，无需新增编码分支）。
+    /// 未知表达式返回 None（调用方按"无默认"走 NOT NULL 校验）。
+    pub fn eval_default_expr(expr: &str) -> Option<serde_json::Value> {
+        let now = chrono::Utc::now().naive_utc();
+        match expr.trim().to_ascii_uppercase().as_str() {
+            "CURRENT_TIMESTAMP" | "NOW" => {
+                Some(serde_json::json!(now.format("%Y-%m-%d %H:%M:%S").to_string()))
+            }
+            "CURRENT_DATE" => Some(serde_json::json!(now.format("%Y-%m-%d").to_string())),
+            "CURRENT_TIME" => Some(serde_json::json!(now.format("%H:%M:%S").to_string())),
+            _ => None,
+        }
+    }
+
     /// 创建 Decimal 值
     pub fn decimal(precision: u8, scale: u8, value: &str) -> Result<Self, String> {
         // 验证精度设置

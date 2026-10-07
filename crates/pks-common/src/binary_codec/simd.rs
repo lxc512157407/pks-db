@@ -19,6 +19,9 @@
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub(crate) unsafe fn decode_batch_i64_simd(bytes: &[u8], results: &mut Vec<i64>) {
+    // SAFETY: 见函数级 `# 安全性`：调用方已确认运行时有 AVX2 支持；主循环
+    // `while i + 8 <= n`（n = bytes.len()/8）保证 `_mm256_loadu_si256` 读取的
+    // i*8..i*8+32 字节恒在 `bytes` 范围内，storeu 仅写本地 `buf`。
     unsafe {
         use std::arch::x86_64::*;
 
@@ -61,6 +64,9 @@ pub(crate) unsafe fn decode_batch_i64_simd(bytes: &[u8], results: &mut Vec<i64>)
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub(crate) unsafe fn decode_batch_f64_simd(bytes: &[u8], results: &mut Vec<f64>) {
+    // SAFETY: 见函数级 `# 安全性`：调用方已确认运行时有 AVX2 支持；主循环
+    // `while i + 4 <= n`（n = bytes.len()/8）保证 `_mm256_loadu_si256` 读取的
+    // i*8..i*8+32 字节恒在 `bytes` 范围内，storeu 仅写本地 `buf`。
     unsafe {
         use std::arch::x86_64::*;
 

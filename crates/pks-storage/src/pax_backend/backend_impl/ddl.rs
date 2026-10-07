@@ -102,8 +102,27 @@ impl PaxBackend {
         // Plan34 S3-b：DSQP 校验已 crate 化（pks-protocol），storage 直引跨 crate 路径
         pks_protocol::validate::validate_table_name_system(&entity.table_name)?;
 
-        // 同步在 bitcask 热区创建 namespace（insert/get/scan 需要）
-        pks_common::storage_backend::StorageBackend::create_table(&self.bitcask, entity)?;
+        // 同步在 bitcask 热区创建 namespace（insert/get/scan 需要）。
+        // already-exists 容忍（G-10 reopen 修复）：bitcask（vlog/journal）与
+        // pax.wal 双存储源的固化时序不同步——会话末尾若 bitcask 已固化 CREATE
+        // 而 pax.wal 尚未固化，reopen 重放后 bitcask.entity_graph 已有该表而
+        // PaxBackend.tables 尚未注册；此时 recover_from_disk 的 create_table 会
+        // 撞上 bitcask "already exists"，若直接报错会被 recover 的 ValidationError
+        // 容忍分支吞掉 → 表永久缺 tables 注册 → scan "table not found"（G-10
+        // drop+重建+reopen 测试数字级实锤，成败 50/50 flaky）。
+        // 处置：bitcask 已有 + tables 没有 = 半注册状态，补齐 tables 注册继续；
+        // bitcask 已有 + tables 也有 = 真正的重复建表，保持报错语义。
+        if let Err(pks_common::error::PksError::ValidationError(msg)) =
+            pks_common::storage_backend::StorageBackend::create_table(&self.bitcask, entity)
+        {
+            if self.tables.contains_key(&entity.table_name) {
+                return Err(pks_common::error::PksError::ValidationError(msg));
+            }
+            tracing::info!(
+                table = %entity.table_name,
+                "create_table: bitcask namespace already exists but pax tables missing (reopen half-registered), re-registering"
+            );
+        }
 
         self.tables.insert(
             entity.table_name.clone(),
@@ -267,6 +286,10 @@ impl PaxBackend {
         let mut pax = table_arc.lock();
         pax.rename_column(old, new)?;
 
+        // 🔴 修复（RENAME COLUMN 热区 schema 同步）：同 alter_add_column__shell，
+        // 先重同步 bitcask 的 entity_graph，确保热写路径 cached_field_names 与
+        // update_ns_schema 注册的是最新字段名（rename 后旧名已不存在）。
+        self.sync_entity_graph();
         // bitcask 热区 schema 同步
         self.bitcask.update_ns_schema(table)?;
         Ok(())
@@ -285,6 +308,16 @@ impl PaxBackend {
         let mut pax = table_arc.lock();
         pax.add_column(field)?;
 
+        // 🔴 修复（ALTER ADD COLUMN 后写新列值丢失）：PaxTable 的 field_names 已
+        // 追加新列，但 bitcask 热区的 entity_graph 是 build 期 `sync_entity_graph`
+        // 注入的快照（与 PaxBackend.entity_graph / PksDb.entity_graph 同源，但 ALTER
+        // 只改了 PksDb 侧、未重新同步），故 bitcask 的 entity_graph 仍缺新列。
+        // `update_ns_schema` 据此注册了缺列的 namespace schema，热写路径
+        // `cached_field_names` 也据此装配 Row——新列值（位置越界无名字映射）被
+        // 静默丢弃，`SELECT *` 回读不到。此处先 `sync_entity_graph()` 把已含新列的
+        // PaxBackend.entity_graph 重新注入 bitcask，再 `update_ns_schema`，使
+        // 热区 schema 与写路径缓存都包含新列。
+        self.sync_entity_graph();
         // bitcask 热区 schema 同步
         self.bitcask.update_ns_schema(table)?;
         Ok(())
@@ -299,6 +332,10 @@ impl PaxBackend {
         let mut pax = table_arc.lock();
         pax.drop_column(column)?;
 
+        // 🔴 修复（DROP COLUMN 热区 schema 同步）：同 alter_add_column__shell，
+        // 先重同步 bitcask 的 entity_graph，使热写路径与 update_ns_schema 注册
+        // 的是摘列后的最新字段名（避免残留被删列名导致映射错位）。
+        self.sync_entity_graph();
         // bitcask 热区 schema 同步
         self.bitcask.update_ns_schema(table)?;
         Ok(())

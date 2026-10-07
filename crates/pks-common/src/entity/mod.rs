@@ -26,6 +26,7 @@ pub use entity_def::IndexMeta;
 // SQL 约束（CHECK / FOREIGN KEY / 引用动作）类型导出
 pub use entity_def::CheckConstraint;
 pub use entity_def::ForeignKeyConstraint;
+pub use entity_def::FkMatchKind;
 pub use entity_def::ReferentialAction;
 pub use field::{FieldDef, FieldType};
 pub use graph::{JoinHop, RelationEdge, RelationGraph, find_join_path, find_join_paths};

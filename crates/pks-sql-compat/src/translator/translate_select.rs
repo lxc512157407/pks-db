@@ -42,6 +42,25 @@ pub(crate) fn translate_select(query: Query) -> Result<DsqpRequest, String> {
         ));
     }
 
+    // 🔴 DISTINCT 去重：DSQP 行模型（HashMap 键天然去重）不等于 SQL DISTINCT 语义，
+    // 且多列/表达式去重无法表达。静默忽略会返回错误（非去重）结果，故拒绝 DSQP
+    // 交 DataFusion（保真去重语义）。
+    let is_distinct = matches!(*query.body, SetExpr::Select(ref s) if s.distinct.is_some());
+    if is_distinct {
+        return Err(pks_common::i18n::msg(
+            "SELECT DISTINCT requires deduplication semantics not expressible in the DSQP row model, falling back to DataFusion",
+            &[],
+        ));
+    }
+
+    // CTE（WITH ...）：DSQP 无递归/临时关系，交 DataFusion。
+    if query.with.is_some() {
+        return Err(pks_common::i18n::msg(
+            "WITH / CTE is not supported in the DSQP translation path, falling back to DataFusion",
+            &[],
+        ));
+    }
+
     Ok(DsqpRequest {
         operation: DsqpOperation::Select,
         table: table_name,

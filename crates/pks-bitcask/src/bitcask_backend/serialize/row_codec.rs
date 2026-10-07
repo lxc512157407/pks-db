@@ -139,6 +139,13 @@ fn try_parse_system_section(
     }
     let count = u32::from_le_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
     pos += 4;
+    // 每个条目至少消耗 3B（klen 2B + key ≥0B + value tag ≥1B）。若 count 超出剩余
+    // 字节的理论上限，此 0xFE 必为行数据中的偶然字节而非真实系统段（端锚定校验
+    // 之前的候选），直接拒绝——否则 with_capacity(u32 巨值) 会 OOM abort
+    // （测试进程 0xc0000409 崩溃的根因）。
+    if count > (bytes.len() - pos) / 3 {
+        return None;
+    }
     let mut map: HashMap<String, CompactValue> = HashMap::with_capacity(count);
     for _ in 0..count {
         if pos + 2 > bytes.len() {

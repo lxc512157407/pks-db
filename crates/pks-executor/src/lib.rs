@@ -179,6 +179,13 @@ mod write_buffer;
 // 从 state.rs 导出 DsqpExecutor
 pub use state::DsqpExecutor;
 
+/// G-18：全文索引字段白名单（单一事实来源）。
+///
+/// 写路径按此清单自动维护 TextPostingIndex（`index_text_if_present`），
+/// 重启重建共用同一清单。SQL DDL 层（FULLTEXT 约束注册）据此判定
+/// "声明列是否有真索引在背后"——清单内容见 utils.rs 注释。
+pub use utils::TEXT_INDEX_FIELDS;
+
 mod globals;
 pub use globals::{load_auto_id_from_file, save_auto_id_to_file};
 #[cfg(feature = "distributed")]

@@ -124,12 +124,20 @@ pub(super) fn simd_sum_f64(slice: &[f64]) -> f64 {
         return 0.0;
     }
     if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: 仅当运行时 `is_x86_feature_detected!("avx2")` 通过才调用 AVX2 函数；
+        // `slice` 是有效借用，被调函数内部以 `i + 4 <= len` 守卫保证不越界。
         unsafe { simd_sum_f64_avx2(slice) }
     } else {
         slice.iter().sum()
     }
 }
 
+/// f64 SIMD 累加内核（AVX2）。
+///
+/// # Safety
+/// 调用方必须保证当前 CPU 支持 AVX2（`is_x86_feature_detected!("avx2")`）。
+/// `slice` 为有效切片；循环以 `i + 4 <= len` 守卫，`_mm256_loadu_pd` 每次读
+/// 4×8=32 字节不越界；水平归约写入固定大小 `[f64; 4]` 的 `buf`，`storeu` 不越界。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn simd_sum_f64_avx2(slice: &[f64]) -> f64 {
@@ -138,12 +146,14 @@ unsafe fn simd_sum_f64_avx2(slice: &[f64]) -> f64 {
     let len = slice.len();
     let mut i = 0;
     while i + 4 <= len {
+        // SAFETY: `i + 4 <= len` 保证 `slice[i..i+4]` 有效，`loadu` 读 4×8=32 字节不越界；loadu 允许未对齐。
         let vals = unsafe { _mm256_loadu_pd(slice[i..].as_ptr()) };
         acc = _mm256_add_pd(acc, vals);
         i += 4;
     }
     // 水平归约
     let mut buf = [0f64; 4];
+    // SAFETY: `buf` 固定为 `[f64; 4]`（32 字节）有效内存，`storeu` 写入 32 字节不越界；loadu/storeu 允许未对齐。
     unsafe { _mm256_storeu_pd(buf.as_mut_ptr(), acc) };
     let mut sum = buf[0] + buf[1] + buf[2] + buf[3];
     // 标量尾部
@@ -166,12 +176,20 @@ pub(super) fn simd_sum_i64(slice: &[i64]) -> i64 {
         return 0;
     }
     if !pks_common::arch::force_scalar() && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: 仅当运行时 `is_x86_feature_detected!("avx2")` 通过才调用 AVX2 函数；
+        // `slice` 有效，被调函数内部以 `i + 4 <= len` 守卫保证不越界。
         unsafe { simd_sum_i64_avx2(slice) }
     } else {
         slice.iter().sum()
     }
 }
 
+/// i64 SIMD 累加内核（AVX2）。
+///
+/// # Safety
+/// 调用方必须保证当前 CPU 支持 AVX2（`is_x86_feature_detected!("avx2")`）。
+/// `slice` 为有效切片；循环以 `i + 4 <= len` 守卫，`_mm256_loadu_si256` 每次读
+/// 4×8=32 字节不越界；水平归约写入固定大小 `[i64; 4]` 的 `buf`，`storeu` 不越界。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn simd_sum_i64_avx2(slice: &[i64]) -> i64 {
@@ -180,12 +198,14 @@ unsafe fn simd_sum_i64_avx2(slice: &[i64]) -> i64 {
     let len = slice.len();
     let mut i = 0;
     while i + 4 <= len {
+        // SAFETY: `i + 4 <= len` 保证 `slice[i..i+4]` 有效，`loadu_si256` 读 32 字节不越界；loadu 允许未对齐。
         let vals = unsafe { _mm256_loadu_si256(slice[i..].as_ptr() as *const __m256i) };
         acc = _mm256_add_epi64(acc, vals);
         i += 4;
     }
     // 水平归约
     let mut buf = [0i64; 4];
+    // SAFETY: `buf` 固定为 `[i64; 4]`（32 字节）有效内存，`storeu_si256` 写入 32 字节不越界；loadu/storeu 允许未对齐。
     unsafe { _mm256_storeu_si256(buf.as_mut_ptr() as *mut __m256i, acc) };
     let mut sum = buf[0]
         .wrapping_add(buf[1])

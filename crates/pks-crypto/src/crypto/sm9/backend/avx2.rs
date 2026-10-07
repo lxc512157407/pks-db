@@ -35,6 +35,13 @@ const SM9_P: U256 = U256 {
     ],
 };
 
+/// # Safety
+/// 调用者须确保 CPU 支持 BMI2 与 ADX：函数体使用 `_mulx_u64`（BMI2）及
+/// `_addcarry_u64` 的 ADCX/ADOX 双进位链（ADX）。`a`/`b` 为合法 `U256`，仅访问
+/// `a.words[j]`/`b.words[i]`（`j,i ∈ 0..4`，落在 `[u64;4]` 界内）；局部 `t` 为
+/// `[u64;5]`，约简循环写入 `t[j]`/`t[j+1]`（`j ≤ 3` 故 `j+1 ≤ 4`）不越界。
+/// 不触碰调用方的任何指针/内存。
+///
 /// 使用 MULX/ADCX/ADOX 指令的 Montgomery 乘法（256-bit × 256-bit → 256-bit）
 ///
 /// 算法：CIOS（Coarsely Integrated Operand Scanning）方法
@@ -105,6 +112,11 @@ unsafe fn montgomery_mul_bmi2(a: &U256, b: &U256) -> U256 {
     U256 { words: final_words }
 }
 
+/// # Safety
+/// 本函数仅使用 `_subborrow_u64`（x86_64 基线 intrinsic，无需额外 target feature）。
+/// `a`/`b` 为合法 `U256`，循环 `i ∈ 0..4` 仅访问 `a.words[i]`/`b.words[i]`/`res.words[i]`
+/// （均为 `[u64;4]`），不越界；调用方保证传入有效引用即可。
+///
 /// 常量时间 U256 减法，返回 (borrow, a - b)
 #[inline(always)]
 unsafe fn sub_borrow_u256(a: &U256, b: &U256) -> (u8, U256) {
@@ -120,6 +132,12 @@ unsafe fn sub_borrow_u256(a: &U256, b: &U256) -> (u8, U256) {
     (borrow, res)
 }
 
+/// # Safety
+/// 调用者须确保 CPU 支持 AVX2+BMI2+ADX：本函数标注
+/// `#[target_feature(enable = "avx2,bmi2,adx")]`，内部经 `montgomery_mul_bmi2`
+/// 间接使用 MULX/ADCX/ADOX（要求 BMI2+ADX），且同 context 提供 AVX2 以使该标注合法。
+/// `a`/`b` 为合法 `Fp2Mont`，其内部 `U256` 字段的固定大小访问不越界。
+///
 /// Fp2 Karatsuba 乘法（AVX2/BMI2 优化）
 ///
 /// 与 serial 版本结构相同，但底层 Fp 乘法使用 montgomery_mul_bmi2。
@@ -160,6 +178,12 @@ pub unsafe fn fp2_mul_avx2(a: &Fp2Mont, b: &Fp2Mont) -> Fp2Mont {
     }
 }
 
+/// # Safety
+/// 调用者须确保 CPU 支持 AVX2+BMI2+ADX：本函数标注
+/// `#[target_feature(enable = "avx2,bmi2,adx")]`，内部经 `montgomery_mul_bmi2`
+/// 间接使用 MULX/ADCX/ADOX（要求 BMI2+ADX）。`a` 为合法 `Fp2Mont`，内部 `U256` 字段
+/// 的固定大小访问不越界。
+///
 /// Fp2 平方（AVX2/BMI2 优化）
 #[target_feature(enable = "avx2,bmi2,adx")]
 pub unsafe fn fp2_sqr_avx2(a: &Fp2Mont) -> Fp2Mont {

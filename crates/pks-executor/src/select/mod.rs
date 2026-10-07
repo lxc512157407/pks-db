@@ -50,3 +50,5 @@ mod select_deep_tests;
 mod select_more_tests;
 #[cfg(test)]
 mod select_route_tests;
+#[cfg(test)]
+mod select_pk_projection_tests;

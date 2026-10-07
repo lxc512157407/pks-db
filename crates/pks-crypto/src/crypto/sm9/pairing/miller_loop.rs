@@ -76,13 +76,17 @@ pub(crate) fn miller_loop(p: &EcPoint, q: &EcPoint, n: &U256, curve: &Sm9Curve) 
         f = f.sqr();
         let (l, v2) = double_and_line(&v, q, curve);
         let v_line = vertical_line(&v2, q, p_val);
-        f = f.mul(&l).mul(&v_line.inv());
+        // 退化输入守卫（2026-10-02）：p==q 的调试用 G1×G1 自配对会走到
+        // v2.x==q.x 的退化垂直线（v_line=0），Fp12::inv() 触发 🟡-18.68
+        // fail-fast panic。数学上垂直线除法本就假设 p≠q；退化时跳过该除法
+        // （等价除以 1），保证确定性且不 panic。
+        f = if v_line.is_zero() { f.mul(&l) } else { f.mul(&l).mul(&v_line.inv()) };
         v = v2;
 
         if bit {
             let (l, v_new) = add_and_line(&v, p, q, curve);
             let v_line = vertical_line(&v_new, q, p_val);
-            f = f.mul(&l).mul(&v_line.inv());
+            f = if v_line.is_zero() { f.mul(&l) } else { f.mul(&l).mul(&v_line.inv()) };
             v = v_new;
         }
     });

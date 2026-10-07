@@ -108,6 +108,9 @@ impl Sm4Cipher {
                 group[filled].copy_from_slice(chunk);
                 filled += 1;
                 if filled == 8 {
+                    // SAFETY: 进入此分支前已通过 `avx2::has_avx2()` 运行时检测，CPU 支持 AVX2
+                    // （`encrypt_8blocks_avx2` 的 # Safety 要求）。`self.rk` 为 `[u32; 32]`、
+                    // `group` 为 `[[u8; 16]; 8]`，均满足该 unsafe fn 的不变量。
                     let enc = unsafe { avx2::encrypt_8blocks_avx2(&self.rk, &group) };
                     for blk in &enc {
                         out.extend_from_slice(blk);
@@ -155,6 +158,9 @@ impl Sm4Cipher {
                 group[filled].copy_from_slice(chunk);
                 filled += 1;
                 if filled == 8 {
+                    // SAFETY: 进入此分支前已通过 `avx2::has_avx2()` 运行时检测，CPU 支持 AVX2
+                    // （`decrypt_8blocks_avx2` 的 # Safety 要求）。`self.rk_rev` 为 `[u32; 32]`、
+                    // `group` 为 `[[u8; 16]; 8]`，均满足该 unsafe fn 的不变量。
                     let dec = unsafe { avx2::decrypt_8blocks_avx2(&self.rk_rev, &group) };
                     for blk in &dec {
                         out.extend_from_slice(blk);
@@ -199,6 +205,9 @@ impl Sm4Cipher {
                 group[filled].copy_from_slice(chunk);
                 filled += 1;
                 if filled == 8 {
+                    // SAFETY: 进入此分支前已通过 `sbox_avx2_ct::has_avx2()` 运行时检测，CPU
+                    // 支持 AVX2（`encrypt_8blocks_ct` 的 # Safety 要求）。`self.rk` 为
+                    // `[u32; 32]`、`group` 为 `[[u8; 16]; 8]`，满足该 unsafe fn 的不变量。
                     let enc = unsafe { sbox_avx2_ct::encrypt_8blocks_ct(&self.rk, &group) };
                     for blk in &enc {
                         out.extend_from_slice(blk);
@@ -240,6 +249,9 @@ impl Sm4Cipher {
                 group[filled].copy_from_slice(chunk);
                 filled += 1;
                 if filled == 8 {
+                    // SAFETY: 进入此分支前已通过 `sbox_avx2_ct::has_avx2()` 运行时检测，CPU
+                    // 支持 AVX2（`decrypt_8blocks_ct` 的 # Safety 要求）。`self.rk_rev` 为
+                    // `[u32; 32]`、`group` 为 `[[u8; 16]; 8]`，满足该 unsafe fn 的不变量。
                     let dec = unsafe { sbox_avx2_ct::decrypt_8blocks_ct(&self.rk_rev, &group) };
                     for blk in &dec {
                         out.extend_from_slice(blk);

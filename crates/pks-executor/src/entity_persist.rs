@@ -178,6 +178,188 @@ pub fn save_views(
     Ok(())
 }
 
+/// 生成列注册表持久化格式（G-10：GENERATED ALWAYS AS (expr) 定义持久化）。
+#[derive(Serialize, Deserialize, Default)]
+struct GeneratedColumnsSnapshot {
+    tables: std::collections::HashMap<String, Vec<(String, String)>>,
+}
+
+/// 保存生成列注册表到持久化目录（原子写入 persist 根目录 generated_columns.json）。
+/// 与 save_triggers/save_views 同模式：落 persist 根目录避开 EntityDef 扫描。
+pub fn save_generated_columns(
+    persist_dir: &Option<std::path::PathBuf>,
+    generated: &Arc<DashMap<String, Vec<(String, String)>>>,
+) -> PksResult<()> {
+    let dir = match persist_dir {
+        Some(d) => {
+            if d.is_file() {
+                match d.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => {
+                        return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+                            "persist_dir is a file path but has no parent directory: {0}",
+                            &[&format!("{:?}", d)],
+                        )));
+                    }
+                }
+            } else {
+                d.clone()
+            }
+        }
+        None => return Ok(()),
+    };
+    let map: std::collections::HashMap<String, Vec<(String, String)>> = generated
+        .iter()
+        .map(|e| (e.key().clone(), e.value().clone()))
+        .collect();
+    let snapshot = GeneratedColumnsSnapshot { tables: map };
+    let path = dir.join("generated_columns.json");
+    let json = serde_json::to_string_pretty(&snapshot).map_err(|e| {
+        crate::error::PksError::Internal(format!("failed to serialize generated columns: {}", e))
+    })?;
+    if let Err(e) = crate::storage::io_util::pks_atomic_write(&path, json.as_bytes()) {
+        return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+            "atomic write of generated_columns.json failed: {0}",
+            &[&e.to_string()],
+        )));
+    }
+    Ok(())
+}
+
+/// 从持久化目录加载生成列注册表。文件不存在时静默跳过（首次启动）。
+pub fn load_generated_columns(
+    persist_dir: &Option<std::path::PathBuf>,
+    generated: &Arc<DashMap<String, Vec<(String, String)>>>,
+) {
+    let dir = match persist_dir {
+        Some(d) => {
+            if d.is_file() {
+                match d.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => return,
+                }
+            } else {
+                d.clone()
+            }
+        }
+        None => return,
+    };
+    let path = dir.join("generated_columns.json");
+    if !path.exists() {
+        return;
+    }
+    let json = match std::fs::read_to_string(&path) {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::warn!(error = %e, "读取 generated_columns.json 失败，跳过生成列恢复");
+            return;
+        }
+    };
+    let snapshot: GeneratedColumnsSnapshot = match serde_json::from_str(&json) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(error = %e, "解析 generated_columns.json 失败，跳过生成列恢复");
+            return;
+        }
+    };
+    for (table, cols) in snapshot.tables {
+        generated.insert(table, cols);
+    }
+}
+
+/// 触发器注册表持久化格式（G-08：CREATE TRIGGER DDL 持久化）。
+#[derive(Serialize, Deserialize, Default)]
+struct TriggerSnapshot {
+    triggers: std::collections::HashMap<String, String>,
+}
+
+/// 保存触发器注册表到持久化目录（原子写入 persist 根目录 triggers.json）。
+///
+/// 与 save_views 对称：落 persist 根目录（非 schemas/），避开 backend_persist
+/// 的 `schemas/*.json` EntityDef 扫描；backend_persist 另显式跳过 triggers.json
+/// （防御性双保险）。
+pub fn save_triggers(
+    persist_dir: &Option<std::path::PathBuf>,
+    triggers: &Arc<DashMap<String, String>>,
+) -> PksResult<()> {
+    let dir = match persist_dir {
+        Some(d) => {
+            if d.is_file() {
+                match d.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => {
+                        return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+                            "persist_dir is a file path but has no parent directory: {0}",
+                            &[&format!("{:?}", d)],
+                        )));
+                    }
+                }
+            } else {
+                d.clone()
+            }
+        }
+        None => return Ok(()),
+    };
+    let map: std::collections::HashMap<String, String> = triggers
+        .iter()
+        .map(|e| (e.key().clone(), e.value().clone()))
+        .collect();
+    let snapshot = TriggerSnapshot { triggers: map };
+    let path = dir.join("triggers.json");
+    let json = serde_json::to_string_pretty(&snapshot).map_err(|e| {
+        crate::error::PksError::Internal(format!("failed to serialize triggers: {}", e))
+    })?;
+    if let Err(e) = crate::storage::io_util::pks_atomic_write(&path, json.as_bytes()) {
+        return Err(crate::error::PksError::IoError(pks_common::i18n::msg(
+            "atomic write of triggers.json failed: {0}",
+            &[&e.to_string()],
+        )));
+    }
+    Ok(())
+}
+
+/// 从持久化目录加载触发器注册表。文件不存在时静默跳过（首次启动）。
+pub fn load_triggers(
+    persist_dir: &Option<std::path::PathBuf>,
+    triggers: &Arc<DashMap<String, String>>,
+) {
+    let dir = match persist_dir {
+        Some(d) => {
+            if d.is_file() {
+                match d.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => return,
+                }
+            } else {
+                d.clone()
+            }
+        }
+        None => return,
+    };
+    // 与 save_triggers 对称：triggers.json 落在 persist 根目录（非 schemas/）。
+    let path = dir.join("triggers.json");
+    if !path.exists() {
+        return;
+    }
+    let json = match std::fs::read_to_string(&path) {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::warn!(error = %e, "读取 triggers.json 失败，跳过触发器恢复");
+            return;
+        }
+    };
+    let snapshot: TriggerSnapshot = match serde_json::from_str(&json) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(error = %e, "解析 triggers.json 失败，跳过触发器恢复");
+            return;
+        }
+    };
+    for (name, sql) in snapshot.triggers {
+        triggers.insert(name, sql);
+    }
+}
+
 /// 从持久化目录加载视图注册表。文件不存在时静默跳过（首次启动）。
 pub fn load_views(persist_dir: &Option<std::path::PathBuf>, views: &Arc<DashMap<String, String>>) {
     let dir = match persist_dir {
@@ -257,6 +439,16 @@ pub fn clear_entity_schemas(persist_dir: &Option<std::path::PathBuf>) {
     let views_path = dir.join("views.json");
     if views_path.exists() {
         let _ = std::fs::remove_file(&views_path);
+    }
+    // 同步清理触发器注册表（G-08 CREATE TRIGGER 持久化）。
+    let triggers_path = dir.join("triggers.json");
+    if triggers_path.exists() {
+        let _ = std::fs::remove_file(&triggers_path);
+    }
+    // 同步清理生成列注册表（G-10 GENERATED ALWAYS 持久化）。
+    let generated_path = dir.join("generated_columns.json");
+    if generated_path.exists() {
+        let _ = std::fs::remove_file(&generated_path);
     }
 }
 

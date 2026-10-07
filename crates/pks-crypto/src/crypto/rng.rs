@@ -12,6 +12,9 @@ pub fn fill_random(buf: &mut [u8]) -> PksResult<()> {
     #[cfg(target_os = "windows")]
     {
         #[link(name = "bcrypt")]
+        // SAFETY: 声明 Windows 系统库 `bcrypt` 中 `BCryptGenRandom` 的 FFI 签名，采用稳定且
+        // 向后兼容的 `system` ABI。函数签名（参数类型/调用约定）与 Windows SDK 一致；此处仅
+        // 声明、不调用，实际调用点的指针/长度不变量在使用处另行保证。
         unsafe extern "system" {
             fn BCryptGenRandom(
                 hAlgorithm: *mut core::ffi::c_void,
@@ -21,6 +24,10 @@ pub fn fill_random(buf: &mut [u8]) -> PksResult<()> {
             ) -> i32;
         }
         const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x00000002;
+        // SAFETY: `BCryptGenRandom` 是 Windows 稳定的系统加密 API，使用 `system` ABI。
+        // `pbBuffer` 指向 `buf` 的有效可变切片，`cbBuffer = buf.len()` 与切片长度完全一致，
+        // 该函数恰好写入 cbBuffer 字节，不会越界；`hAlgorithm` 传 null 配合
+        // BCRYPT_USE_SYSTEM_PREFERRED_RNG 标志是合法用法；`buf` 借用存活于本次调用期间，无悬垂指针。
         let status = unsafe {
             BCryptGenRandom(
                 core::ptr::null_mut(),

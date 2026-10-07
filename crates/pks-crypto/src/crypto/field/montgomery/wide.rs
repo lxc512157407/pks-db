@@ -34,6 +34,11 @@ fn has_bmi2() -> bool {
     !pks_common::arch::force_scalar() && std::arch::is_x86_feature_detected!("bmi2")
 }
 
+/// # Safety
+/// 调用者须确保 CPU 支持 BMI2（函数体使用 `mulx` 指令）。`a`/`b` 必须为有效的
+/// `&[u64; 4]`（各 4 个 u64）；函数内部按该定长访问 `b[0..3]`、`a[0..3]` 及结果
+/// `[u64; 8]` 的 0..56 字节偏移，不得传入更短的切片。
+///
 /// MULX 加速 256x256 → 512 宽乘 (x86_64 + BMI2)
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 #[target_feature(enable = "bmi2")]
@@ -42,6 +47,11 @@ unsafe fn mul_wide_mulx_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
     let r = result.as_mut_ptr();
     let b_ptr = b.as_ptr();
 
+    // SAFETY: 本函数 `#[target_feature(enable = "bmi2")]`，`mulx` 指令的 CPU 支持得到保证。
+    // `r` 指向局部 `[u64; 8]`（64 字节），asm 仅访问偏移 0..56（即元素 0..7），写入不越界；
+    // `b_ptr` 指向 `&[u64; 4]`，仅读取偏移 0..24（元素 0..3），不越界；`a[0..3]` 为合法索引。
+    // `result`（r）与 `b` 指向不同内存，无别名冲突；`options(nostack)` 正确（未触碰栈），
+    // 临时寄存器 rax/rdx/r9 均声明为 out/scratch。
     std::arch::asm!(
         // i=0: a[0] * b[0..3]
         "mov {a0}, %rdx",
@@ -127,6 +137,9 @@ pub fn mul_wide_fast(a: &U256, b: &U256) -> [u64; 8] {
     #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
     {
         if has_bmi2() {
+            // SAFETY: `mul_wide_mulx_unchecked` 要求 BMI2（mulx），进入此分支前已通过
+            // `has_bmi2()` 运行时检测（`is_x86_feature_detected!("bmi2")`）保证 CPU 支持；
+            // `a.words`/`b.words` 均为 `[u64; 4]`，满足该 unsafe fn 的 # Safety 约定。
             unsafe {
                 return mul_wide_mulx_unchecked(&a.words, &b.words);
             }

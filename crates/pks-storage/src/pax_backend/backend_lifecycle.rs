@@ -1,4 +1,6 @@
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 impl PaxBackend {
     /// F-1 诊断访问器（BATCH-46，2026-09-25）：集成测试需要直接问 bitcask 热区
     /// scan 视图（点查 vs 扫描的分野定位）。#[doc(hidden)] 测试专用，生产码勿用。
@@ -32,9 +34,38 @@ impl PaxBackend {
             speculative_columns: speculative_columns::SpeculativeColumns::new(SPECULATIVE_MAX_ROWS),
             block_persistence: parking_lot::RwLock::new(None),
             lazy_sources: dashmap::DashMap::new(),
+            sort_cold_flush_by_pk: AtomicBool::new(super::cold_flush_pk_sort_default()),
         };
         backend.sync_entity_graph();
         Ok(backend)
+    }
+
+    /// **冷区下刷主键排序**开关读写（实验特性，默认关）。
+    ///
+    /// 打开后 rotate / bulk 直写在构建 PAX 块前按主键**升序**落块，换取
+    /// 块内非降 + 块区间不重叠（zone_map 分区复活 + 未来可块内二分）。
+    /// 语义不变：**同样的行集合、同样的查询结果**，只是物理顺序不同。
+    ///
+    /// 何时该开：主键不是按到达序单调分配（回填历史 / 多源并行导入 /
+    /// 乱序到达 / 非自增业务主键），且查询常落在主键范围上。
+    /// 何时不必开：主键本来就是自增 seq / 时间序 UUID 且纯追加——此时现状
+    /// 布局已天然升序，付排序成本没有增量收益（`bulk-cluster-sort-cost` §结论1）。
+    ///
+    /// 注：显式 `recluster_table(Some(col))`（plan33 W2）是更强的 clustering
+    /// （可按非主键列 + 全表压实），与本开关互补而非替代。
+    pub fn set_sort_cold_flush_by_pk(&self, on: bool) {
+        self.sort_cold_flush_by_pk.store(on, Ordering::Relaxed);
+        // 单行走廊（insert_row → flush_buffer / insert_compact_batch）直接读
+        // 各 PaxTable 的 `sort_flush_by_pk` 副本，不读本原子开关；运行期切换
+        // 必须显式下发到所有已加载表，否则已建表不感知（建表时
+        // `create_pax_table` 已按当时档位初始化，这里兜底覆盖运行期变更）。
+        for entry in self.tables.iter() {
+            entry.value().lock().sort_flush_by_pk = on;
+        }
+    }
+    /// 见 [`Self::set_sort_cold_flush_by_pk`]
+    pub fn sort_cold_flush_by_pk(&self) -> bool {
+        self.sort_cold_flush_by_pk.load(Ordering::Relaxed)
     }
 
     /// 创建带 WAL 持久化的引擎
@@ -90,6 +121,7 @@ impl PaxBackend {
             speculative_columns: speculative_columns::SpeculativeColumns::new(SPECULATIVE_MAX_ROWS),
             block_persistence: parking_lot::RwLock::new(None),
             lazy_sources: dashmap::DashMap::new(),
+            sort_cold_flush_by_pk: AtomicBool::new(super::cold_flush_pk_sort_default()),
         };
         backend.sync_entity_graph();
         Ok(backend)
@@ -203,6 +235,10 @@ impl PaxBackend {
         if let Some(ref p) = *self.block_persistence.read() {
             table.persistence = Some(Arc::clone(p));
         }
+        // 冷区下刷「主键升序」开关：建表时同步 backend 当前档位（之后在
+        // 本 backend 生命周期内创建的所有表都继承该设置；运行期再切换由
+        // rotate / bulk 两条冷区路径直接读 backend 原子开关，不依赖此拷贝）。
+        table.sort_flush_by_pk = self.sort_cold_flush_by_pk();
         parking_lot::Mutex::new(table)
     }
 
