@@ -290,10 +290,17 @@ mod mod_tests {
         let b = std::sync::Arc::new(PaxBackend::new_with_wal(dir.path()).unwrap());
         b.create_table(&entity3("cmp_life")).unwrap();
         b.insert_binary("cmp_life", 1, &[CompactValue::I64(1), CompactValue::I64(1), CompactValue::String("x".into())]).unwrap();
-        b.start_pk_compactor(std::time::Duration::from_secs(3600), 0.1);
+        // 签名 = start_pk_compactor(&self, storage: Arc<dyn StorageBackend>, interval, threshold)
+        // （holder + Weak 生命周期版——start_cold_gc 同款）
+        let holder: std::sync::Arc<dyn pks_common::storage_backend::StorageBackend> = {
+            let strong: std::sync::Arc<PaxBackend> = std::sync::Arc::clone(&b);
+            strong
+        };
+        b.start_pk_compactor(std::sync::Arc::clone(&holder), std::time::Duration::from_secs(3600), 0.1);
+        drop(holder); // 线程只持 weak：drop 后 upgrade 失败退出（不阻塞测试结束）
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert_eq!(b.scan("cmp_life").unwrap().len(), 1, "未到间隔数据不动");
-        drop(b); // weak.upgrade 失败 → 线程退出（不阻塞测试结束）
+        drop(b);
     }
 
     /// 诊断接口：diag_block_counts / diag_bitcask_counts / wal_is_enabled

@@ -248,6 +248,40 @@ impl PksDbBuilder {
         if is_persistent_build {
             db.recover_from_disk()?;
         }
+
+        // plan61 P0.3-① 装配：`[storage].auto_compaction` 开 ⇒ build 末起 PK
+        // 压实后台线程（只持久实例有意义——内存实例无冷区块可压）。放 recover
+        // 之后：首轮扫描须看得见恢复注册的表。downcast 非 PaxBackend
+        // （bitcask 引擎/RemoteShard）⇒ 跳过（冷区块概念仅 PAX 有）。
+        Self::start_auto_compaction_if_enabled(&db);
         Ok(db)
+    }
+
+    /// plan61 P0.3-①：按 `[storage].auto_compaction` 装配 PK compactor。
+    ///
+    /// 读 config_holder 当前生效配置（用户注入的 PksConfig 在此前已原子替换）；
+    /// **默认关 ⇒ 零行为变更**（装配缺口的保守默认，opt-in 开门）。
+    /// 线程自身带 Weak upgrade + 事务拒绝 + 忙等，db 释放后自动退出。
+    fn start_auto_compaction_if_enabled(db: &PksDb) {
+        let cfg = db.config_holder.load();
+        let section = &cfg.storage.auto_compaction;
+        if !section.enabled {
+            return;
+        }
+        let Some(pax) = db
+            .storage
+            .as_any()
+            .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+        else {
+            tracing::debug!("auto_compaction enabled but engine is not PaxBackend; skipping");
+            return;
+        };
+        let interval = std::time::Duration::from_secs(section.interval_secs.max(1));
+        pax.start_pk_compactor(Arc::clone(&db.storage), interval, section.overlap_threshold);
+        tracing::info!(
+            interval_secs = section.interval_secs,
+            overlap_threshold = section.overlap_threshold,
+            "auto PK-compaction scheduler started ([storage].auto_compaction)"
+        );
     }
 }

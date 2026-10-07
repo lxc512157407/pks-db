@@ -382,4 +382,162 @@ impl PaxBackend {
             t.lock().tiered = crate::tiered_store::TieredStore::new(config);
         }
     }
+
+    /// plan61 P0.3-①：块重叠率（0.0~1.0）——相邻块 key 区间交叠的块对占比。
+    ///
+    /// 压实触发判据：`sort_cold_flush_by_pk` 产出「块内有序、同批块间不重叠」
+    /// 的 sorted run，但**跨批次**块互相重叠（cold-flush-pk-sort §5 约束）。
+    /// 重叠对数 / (块数-1) 越高，zone_map 跨块剪枝越失效——超过阈值的表是
+    /// compaction（`recluster_table_by_pk` 全局重排）的受益对象。
+    /// 块数 < 2 返回 0（无重叠面）。读 `blocks` 短持锁，O(块数)。
+    pub fn pk_overlap_ratio(&self, table: &str) -> f64 {
+        let Some(t) = self.tables.get(table) else {
+            return 0.0;
+        };
+        let t = t.lock();
+        let n = t.blocks.len();
+        if n < 2 {
+            return 0.0;
+        }
+        // 各块 key 区间（keys 有序时首尾即 min/max；无序时扫描——判据用，成本可忍）
+        let ranges: Vec<(i64, i64)> = t
+            .blocks
+            .iter()
+            .map(|b| {
+                let mut lo = i64::MAX;
+                let mut hi = i64::MIN;
+                for &k in &b.keys {
+                    if k < lo {
+                        lo = k;
+                    }
+                    if k > hi {
+                        hi = k;
+                    }
+                }
+                (lo, hi)
+            })
+            .collect();
+        // 全对判定（非仅相邻对）：sort_flush_by_pk 的跨批重叠形态 = 新批次块
+        // 与**任意**旧批次块区间交叠（实测 block[2]=[2048,3071] 与 block[4]
+        // =[2048,3071] 同域，但相邻对恰好错开——相邻判定会漏成 0）。
+        // 区间按 lo 排序后线性扫描：对每块只与「hi 尚未越界」的先行块比较，
+        // 最坏 O(n²)（n=块数，千级以内可忍）。
+        let mut overlaps = 0usize;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let (a_lo, a_hi) = ranges[i];
+                let (b_lo, b_hi) = ranges[j];
+                if a_hi >= b_lo && b_hi >= a_lo {
+                    overlaps += 1;
+                }
+            }
+        }
+        // 归一分母 = 总对数 C(n,2)（"多少比例的块对互相重叠"）
+        let total_pairs = n * (n - 1) / 2;
+        overlaps as f64 / total_pairs as f64
+    }
+
+    /// plan61 P0.3-③：表是否**全局按主键升序**（块内 sorted ∧ 块间不重叠）。
+    ///
+    /// DataFusion provider 据此声明输出有序（`PksScanExec::with_pk_ordering`
+    /// ⇒ 优化器免 SortExec）。compaction / OPTIMIZE 后的表恒 true；跨批
+    /// 未压实的表 false（宁可多排不可错序——声明错序 = 静默错结果）。
+    /// O(块数)（区间线性扫 + sorted 标记读），短持锁。
+    pub fn is_globally_pk_sorted(&self, table: &str) -> bool {
+        let Some(t) = self.tables.get(table) else {
+            return false;
+        };
+        let t = t.lock();
+        let mut prev_hi: Option<i64> = None;
+        for block in t.blocks.iter() {
+            if !block.sorted_by_pk {
+                return false;
+            }
+            let mut lo = i64::MAX;
+            let mut hi = i64::MIN;
+            for &k in &block.keys {
+                if k < lo {
+                    lo = k;
+                }
+                if k > hi {
+                    hi = k;
+                }
+            }
+            if let Some(p) = prev_hi {
+                if lo <= p {
+                    return false; // 块间重叠（共享边界键也算——同键双份非法序）
+                }
+            }
+            prev_hi = Some(hi);
+        }
+        true
+    }
+
+    /// plan61 P0.3-①：PK 压实调度器（后台线程，TTL scanner 同款模式）。
+    ///
+    /// 每 `interval` 扫一轮：块重叠率 ≥ `threshold` 的表 → 无活跃事务时触发
+    /// `recluster_table_by_pk`（全局重排为单一 sorted run）。触发后该表从本轮
+    /// 候选消失（重排后重叠率归零），自然限频；同一轮多表串行压实，避免
+    /// 峰值内存叠加（recluster 峰值 ≈ 2× 单表）。
+    ///
+    /// 线程模型：std::thread + sleep + Weak upgrade（`start_ttl_scanner` 同款，
+    /// backend 释放后自动退出）。**签名与 `start_cold_gc` 对齐**——`&self` +
+    /// `storage: Arc<dyn StorageBackend>` 参数（装配层手里只有 trait 对象弧，
+    /// `self: &Arc<Self>` 在 crate 外不可达；线程内 upgrade 出 trait 弧再
+    /// downcast 回 PaxBackend）。默认**不自动启动**——由 server 装配层显式
+    /// 调用（与 TTL scanner 同一装配约定），测试可直接调用。
+    pub fn start_pk_compactor(
+        &self,
+        storage: Arc<dyn pks_common::storage_backend::StorageBackend>,
+        interval: std::time::Duration,
+        threshold: f64,
+    ) {
+        let weak = Arc::downgrade(&storage);
+        let spawned = std::thread::Builder::new()
+            .name("pks-pk-compactor".into())
+            .spawn(move || loop {
+                std::thread::sleep(interval);
+                // upgrade trait 弧 → downcast 回 PaxBackend（本 crate 内私有
+                // 字段 tables 可直读；backend 已释放 ⇒ 线程退出）
+                let Some(holder) = weak.upgrade() else {
+                    tracing::debug!("PaxBackend released, PK compactor thread exiting");
+                    return;
+                };
+                let Some(backend) = holder
+                    .as_any()
+                    .downcast_ref::<crate::pax_backend::PaxBackend>()
+                else {
+                    tracing::debug!("PK compactor: storage is not PaxBackend, exiting");
+                    return;
+                };
+                // 候选收集：重叠率过阈的表（快照排序稳定，避免压实过程改集合）
+                let candidates: Vec<String> = backend
+                    .tables
+                    .iter()
+                    .map(|e| e.key().clone())
+                    .filter(|t| backend.pk_overlap_ratio(t) >= threshold)
+                    .collect();
+                for table in candidates {
+                    // recluster_table_by_pk 自带事务拒绝（409 语义）——忙碌表
+                    // 本轮跳过，下轮再试；失败仅 warn 不退出线程。
+                    match backend.recluster_table_by_pk(&table) {
+                        Ok(alive) => tracing::info!(
+                            table = %table,
+                            alive_rows = alive,
+                            "auto pk-compaction completed (overlap threshold {})",
+                            threshold
+                        ),
+                        Err(pks_common::error::PksError::TransactionError(_)) => {}
+                        Err(e) => tracing::warn!(
+                            table = %table,
+                            error = %e,
+                            "auto pk-compaction failed, will retry next round"
+                        ),
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "PK compactor thread spawn failed (memory/thread exhaustion?), auto compaction unavailable");
+        }
+    }
 }

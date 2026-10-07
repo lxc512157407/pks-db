@@ -260,6 +260,39 @@ pub struct StorageConfig {
     pub object_store: ObjectStoreConfig,
     /// `[storage.rpc]` 段（仅 cold_tier = "rpc" 时生效）
     pub rpc: RpcStorageConfig,
+    /// `[storage.auto_compaction]` 段（plan61 P0.3-① 装配，2026-10-08）：
+    /// 冷区块 PK 压实调度器。默认**关**——builder 装配时读本段，
+    /// 开启才起后台 compactor 线程（`PaxBackend::start_pk_compactor`）。
+    pub auto_compaction: AutoCompactionConfig,
+}
+
+/// 冷区块 PK 压实调度配置（`[storage.auto_compaction]`，plan61 P0.3 装配缺口补线）。
+///
+/// 背景：rotate 出的冷区块在 `sort_cold_flush_by_pk` 默认开下**批内**有序，
+/// 但**跨批**块间键区间仍互叠（PROBE 实测 18000 行乱序 overlap 0.1176 / 17 块）；
+/// 全局有序唯一手段 = `recluster_table_by_pk`（全表重排，O(N) 有界内存）。
+/// 调度器每 `interval_secs` 扫一轮，重叠率 ≥ `overlap_threshold` 且无活跃事务的
+/// 表触发一次压实（线程自带 Weak upgrade + 事务拒绝 + 忙碌等下轮）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AutoCompactionConfig {
+    /// 是否启用后台压实（默认 false——默认值不动产品行为，opt-in）
+    pub enabled: bool,
+    /// 扫描轮间隔秒（默认 300 = 5min；聚合场景可下调，写密集勿过频——
+    /// 压实是 O(N) 有界内存操作，与前台写抢锁）
+    pub interval_secs: u64,
+    /// 触发压实的块重叠率阈值（默认 0.1；0.0 = 任何重叠即压，1.0 = 永不压）
+    pub overlap_threshold: f64,
+}
+
+impl Default for AutoCompactionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_secs: 300,
+            overlap_threshold: 0.1,
+        }
+    }
 }
 
 /// 速率限制配置（`[rate_limit]` 段，plan26 3.4）。
@@ -368,8 +401,31 @@ mod coverage_tests {
     }
 
     #[test]
-    fn learning_defaults_anchor() {
-        let c = LearningConfig::default();
+    fn auto_compaction_defaults_anchor_and_toml_roundtrip() {
+        // 默认关（装配缺口的保守默认：opt-in 才起后台线程，默认零行为变更）
+        let d = AutoCompactionConfig::default();
+        assert!(!d.enabled, "auto_compaction 默认关");
+        assert!(d.interval_secs > 0, "间隔非零（max(1) 兜底前锚）");
+        assert!(
+            (0.0..=1.0).contains(&d.overlap_threshold),
+            "阈值 ∈ [0,1]（0=任何重叠即压，1=永不压）"
+        );
+        // TOML 往返：显式开启的配置可序列化回来（builder 读 pks.toml 的路径）
+        let on = AutoCompactionConfig {
+            enabled: true,
+            interval_secs: 60,
+            overlap_threshold: 0.25,
+        };
+        let toml_str = toml::to_string(&on).expect("serialize");
+        let back: AutoCompactionConfig = toml::from_str(&toml_str).expect("deserialize");
+        assert_eq!(on, back, "TOML 往返恒等");
+        // serde(default)：空段 ⇒ 全默认（缺字段不炸）
+        let empty: AutoCompactionConfig = toml::from_str("").expect("empty section");
+        assert!(!empty.enabled, "空段 = 默认关");
+    }
+
+    #[test]
+    fn learning_defaults_anchor() {        let c = LearningConfig::default();
         // 学习率量级锚（过大发散过小不收敛）
         assert!(c.unified_learning_rate > 0.0 && c.unified_learning_rate < 1.0);
         assert!(c.litune_learning_rate > 0.0 && c.litune_learning_rate < 1.0);

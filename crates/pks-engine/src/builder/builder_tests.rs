@@ -40,6 +40,36 @@ fn with_pks_config_stored() {
     assert_eq!(b.pks_config.as_ref().unwrap().bitcask.region_size_mb, 777);
 }
 
+/// plan61 P0.3 装配：auto_compaction 默认关 ⇒ build 成功且零后台行为（冒烟）。
+/// 真·收敛集成（enabled→乱序表被后台压实）在 pks-storage 侧
+/// pk_compactor_converges_overlapping_batches 已锁；此处只锁 builder 装配面
+/// 的"默认关不炸/不启"契约。
+#[test]
+fn auto_compaction_disabled_by_default_builds_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = PksDbBuilder::persistent(dir.path())
+        .build()
+        .expect("默认配置 build 应成功");
+    // 默认关 ⇒ 无断言可许（线程无 handle）；能走到这里即装配分支未 panic
+    drop(db);
+}
+
+/// plan61 P0.3 装配：enabled=true 的持久实例 build 成功（装配函数真跑通：
+/// config_holder → downcast PaxBackend → start_pk_compactor 不 panic）。
+/// 收敛行为由 storage 侧测试覆盖（避免墙钟 flaky 双写）。
+#[test]
+fn auto_compaction_enabled_build_smoke() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = crate::config::PksConfig::default();
+    cfg.storage.auto_compaction.enabled = true;
+    cfg.storage.auto_compaction.interval_secs = 3600; // 不在本测试窗口内触发
+    let db = PksDbBuilder::persistent(dir.path())
+        .with_pks_config(cfg)
+        .build()
+        .expect("auto_compaction enabled build 应成功");
+    drop(db);
+}
+
 /// memory() build 冒烟（轻量：默认 registry + 内存引擎可直接构建）
 #[test]
 fn memory_build_smoke() {
