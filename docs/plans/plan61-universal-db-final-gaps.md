@@ -22,7 +22,7 @@
 
 ## 二、P1（接近生产必需）
 
-1. **隔离级可声明化 + 死锁检测**：SET TRANSACTION 现 no-op（route.rs:915）；死锁仅 5s 超时。oltp-track-decision 自估 1.0 人月（不含 SSI，2 人月省掉）。
+1. **隔离级可声明化 + 死锁检测**。【✅已收口 2026-10-08，commit ac5ed419】①SET TRANSACTION ISOLATION LEVEL 从 no-op 升级为落态（`IsolationLevel` 枚举 + route `Set::SetTransaction` modes 解析 + executor 会话默认态 + begin 回显；READ UNCOMMITTED/SNAPSHOT 诚实拒绝——引擎无脏读实现）；commit 分级（RC 跳 OCC first-committer-wins / RR·SR 执行；默认 RR 保持历史校验语义无倒退）。②wait-for 死锁检测（`wait_for` 边表 + `check_wait_cycle` holder 链走环）：交叉持锁**立即**返回 Deadlock 错误，不等 5s 超时；虚阴防护测试锚定（holder 不在等待=排队非死锁）。12 项测试（common 3 解析/默认/分级 + executor 4 落态/回显/分级/事务内SET + route 3 端到端 + 死锁并发 2）；executor 1070 / storage 1336 / common 802 全绿。
 2. **SQL 兼容长尾**：mtr v5 17305 err 中 Top30≈5000 已归类，约七成长尾待指纹归类；③⑤ 方法已验证可复制。点名小项：INSERT RETURNING、ALTER COLUMN TYPE 真实变更（G-02 storage 钩子）。
 3. **plan53 super-MVCC**：三项正解（OCC 乐观验证 / key 级写写验证 / 文件快照 AS OF）已定未施，排期在 plan46 batch-1 后。
 
@@ -46,10 +46,11 @@ PG L3（追平 PG 通用 OLTP 水位）/ PAX v6 / SSI（省 2 人月）/ 替代�
 ## 六、执行顺序
 
 ~~测量门（已完成）→ P0.1 持久化索引 → P0.4 写并发缓解评估 → P0.3 Item1 收尾三件 → P0.2 Item2 收尾 → P1.1 隔离可声明化 → 其余按梯队。~~
-**2026-10-08 状态：P0 全批次收口**（§一四项 ✅）。下一梯队在 P1：
-P1.1 隔离级可声明化（SET TRANSACTION 接线 + 死锁检测升级，自估 1.0 人月）为最高顺位；
-P1.2 SQL 长尾指纹归类；P1.3 plan53 super-MVCC 三正解。F9 案③（读读 journal 串行）
-待同事 journal WIP 合流后动工（脏面冲突不可预先做）。
+**2026-10-08 状态：P0 全批次 + P1.1 收口**（§一四项 ✅ + §二.1 ✅）。P0 剩余仅
+F9 案③（读读 journal 串行，阻塞于同事 journal WIP 脏面，不可预先做）。
+下一顺位：P1.2 SQL 长尾指纹归类（mtr v5 17305 err 约七成长尾，③⑤ 方法已验证
+可复制）；P1.3 plan53 super-MVCC 三正解（排期在 plan46 batch-1 后）；
+P2/P3 梯队见下。
 
 ## 七、执行日志（滚动追加）
 
@@ -81,3 +82,4 @@ P0.3 压实调度器实现完整但**全局零调用方**——同样问题也�
 装配决策前 compactor 逻辑本身已有回归保护。
 - 2026-10-08 02:00 终态：P0.1 增量持久化格式落库 0fce622e（delta 追加 + 超帽全量收敛 + torn-tail 纪律，取代去抖方案；bench C2 稳态 260ms→0.14ms）。P0.3 compactor 测试 87a00522（端到端收敛 3s + 弱引用退出，论域踩坑：单行走廊不触发 rotate，批量路径才转块）。**plan61 P0 批 4 提交全部落库**：42db6393/c0cf065c/87a00522/0fce622e。遗留：①装配缺口三案待拍板（plan61 §八）②P0.3-②块内二分接线（照抄 bitcask SortedFieldIndex）③P0.4 方案B（ZSet快照MVCC）+F9案③（阻塞同事 journal WIP）。
 - 2026-10-08 03:00 **装配缺口已按方案②落地（9e8b964d）**：`[storage.auto_compaction]`（enabled 默认关 / interval_secs=300 / threshold=0.1），builder persistent build 末尾条件装配（非 Pax 引擎跳过），pks 模板默认关 + production 模板开。start_pk_compactor 签名对齐 start_cold_gc（&self + storage 弧，装配层可调）。TTL scanner 装配保持现状（其触发依赖 TTL 列语义，另立小项）。
+- 2026-10-08 04:00 P0.3-② 收益量化完成（bdbd2928）：同事已完整实现块内二分（pk_row_range_of partition_point 两级收窄 + 块自证 sorted_by_pk + 扫描路径接入），我补端到端墙钟量化——PK 窗口扫描 **19.8x**（8192 行/3.125% 窗口/20 轮中位），补上 §3.5 只有逻辑访问量的缺口。乱序组 8192 键多扫 = 设计行为（keys 面无 values 复滤，权威在 FilterExec）。
