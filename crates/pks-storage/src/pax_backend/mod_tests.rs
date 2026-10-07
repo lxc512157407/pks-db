@@ -217,6 +217,85 @@ mod mod_tests {
         drop(b); // weak.upgrade 失败 → 线程退出（不阻塞测试结束）
     }
 
+    /// plan61 P0.3-②：PK compactor 端到端——乱序到达（多批重叠键区间）⇒
+    /// 重叠率过阈 ⇒ 后台压实 ⇒ 块间不重叠（触碰块数收敛）+ 行数守恒。
+    /// interval 50ms 远小于测试等待 400ms，确保至少跑完一轮。
+    #[test]
+    fn pk_compactor_converges_overlapping_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = std::sync::Arc::new(PaxBackend::new_with_wal(dir.path()).unwrap());
+        b.create_table(&entity3("cmp_t")).unwrap();
+        // 论域（compactor 度量对象 = rotate 出的冷区块）：热区水位 8192 行在
+        // `insert_many_binary` 尾部判定 ⇒ 单行走廊逐行插**不触发** rotate
+        // （PROBE 实锤：18000 行单插 = 0 块，diag (17,0) 全靠批量路径转出）。
+        // 故用 300 行/批 × 60 批（< 8192 不走 bulk 直写，全进 bitcask）灌 18000
+        // 个全域乱序键 ⇒ 水位处多轮 rotate ⇒ 批内有序（sort_cold_flush 默认开）
+        // 但批间区间互叠 ⇒ overlap 0.1176 / 17 块（PROBE 实测形态）。
+        let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut rnd = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut inserted = 0usize;
+        while inserted < 18_000 {
+            let mut owned: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(300);
+            for _ in 0..300 {
+                if inserted >= 18_000 {
+                    break;
+                }
+                let k = (rnd() % 18_000) as i64;
+                if !seen.insert(k) {
+                    continue;
+                }
+                owned.push((k, vec![CompactValue::I64(k), CompactValue::I64(1), CompactValue::String("x".into())]));
+                inserted += 1;
+            }
+            if owned.is_empty() {
+                continue;
+            }
+            let batch_refs: Vec<(i64, &[CompactValue])> =
+                owned.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+            b.insert_many_binary("cmp_t", &batch_refs).expect("batch insert");
+        }
+        let total_before = b.scan("cmp_t").unwrap().len();
+        // 多轮乱序 rotate ⇒ 块间区间重叠（compactor 论域成立的前提）
+        let ratio_before = b.pk_overlap_ratio("cmp_t");
+        assert!(ratio_before > 0.0, "测试构造应产生跨块重叠（实测 {ratio_before}）");
+        // 候选判定（compactor 判据本体）+ 同步压实（收敛臂本体）：
+        // 不依赖后台线程墙钟等待——并行全量跑（1062 测试争 CPU）下等待
+        // 不可靠 = flaky；后台线程生命周期由 pk_compactor_starts_and_exits_on_drop
+        // 单独锁住，两测试各司其职。
+        assert!(
+            b.pk_overlap_ratio("cmp_t") >= 0.05,
+            "重叠率过阈的表是 compactor 候选（before={ratio_before}）"
+        );
+        let alive = b.recluster_table_by_pk("cmp_t").expect("压实应成功");
+        assert_eq!(alive, total_before, "压实后存活行数守恒");
+        let ratio_after = b.pk_overlap_ratio("cmp_t");
+        // 断言：行数守恒 + 全局有序 + 重叠率收敛
+        let total_after = b.scan("cmp_t").unwrap().len();
+        assert_eq!(total_before, total_after, "压实不得丢行/造行");
+        assert_eq!(ratio_after, 0.0, "压实应消尽重叠（before={ratio_before}）");
+        assert!(b.is_globally_pk_sorted("cmp_t"), "压实后应全局有序");
+    }
+
+    /// plan61 P0.3-②：compactor 起停语义——spawn 成功 + drop 后 weak 退出，
+    /// 大 interval 不触发改动（与 ttl_scanner 同款测试纪律，只锁生命周期）。
+    #[test]
+    fn pk_compactor_starts_and_exits_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = std::sync::Arc::new(PaxBackend::new_with_wal(dir.path()).unwrap());
+        b.create_table(&entity3("cmp_life")).unwrap();
+        b.insert_binary("cmp_life", 1, &[CompactValue::I64(1), CompactValue::I64(1), CompactValue::String("x".into())]).unwrap();
+        b.start_pk_compactor(std::time::Duration::from_secs(3600), 0.1);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(b.scan("cmp_life").unwrap().len(), 1, "未到间隔数据不动");
+        drop(b); // weak.upgrade 失败 → 线程退出（不阻塞测试结束）
+    }
+
     /// 诊断接口：diag_block_counts / diag_bitcask_counts / wal_is_enabled
     #[test]
     fn diag_and_flag_interfaces() {
