@@ -5,10 +5,12 @@
 //! OCC 冲突三臂（并发删行 Some→None）、H5 TTL 随缓冲携带落盘后补注册、
 //! embed 字段触发辅助索引重建（table_needs_aux_index 的 has_embed 臂）、
 //! begin/rollback 侧锁中毒传播（B76 全口）。
+//! plan61 P1.1 增补：隔离级声明落态 + commit 分级校验。
 
 use super::DsqpExecutor;
 use crate::protocol::operation::DsqpOperation;
 use crate::protocol::DsqpRequest;
+use pks_common::backend_utils::IsolationLevel;
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -326,4 +328,72 @@ fn poisoned_finalized_unknown_commit_propagates() {
         let err = r.err().expect("中毒 finalized 锁必须报 Err");
         assert!(err.to_string().contains("finalized lock"), "{err}");
     })
+}
+
+// ===== plan61 P1.1：隔离级声明落态 + 分级语义 =====
+
+#[test]
+fn isolation_level_default_and_set_roundtrip() {
+    let e = executor();
+    // 默认 RR（与 OCC first-committer-wins 历史语义对齐）
+    assert_eq!(e.current_isolation_level(), IsolationLevel::RepeatableRead);
+    // SET 落态：合法值改会话默认
+    e.set_isolation_level(IsolationLevel::ReadCommitted);
+    assert_eq!(e.current_isolation_level(), IsolationLevel::ReadCommitted);
+    e.set_isolation_level(IsolationLevel::Serializable);
+    assert_eq!(e.current_isolation_level(), IsolationLevel::Serializable);
+}
+
+#[test]
+fn begin_response_carries_isolation_level() {
+    let e = executor();
+    e.set_isolation_level(IsolationLevel::ReadCommitted);
+    as_admin(&e, |e| {
+        let resp = e.execute(&req(DsqpOperation::Begin, None)).expect("begin");
+        // plan61 P1.1：begin 响应回显生效隔离级（客户端可确认 SET 已落态）
+        let echoed = resp.data[0]
+            .get("isolation_level")
+            .and_then(|v| v.as_str())
+            .expect("begin 响应须携带 isolation_level");
+        assert_eq!(echoed, "read committed", "begin 应回显 SET 后的级");
+    });
+}
+
+#[test]
+fn occ_check_skipped_under_read_committed() {
+    // 分级行为锚点：RC 下 commit 不跑 first-committer-wins 校验
+    // （语句级快照语义）；RR/SR 跑。行为面由 commits_with_occ_check 门控，
+    // 此处锁死该分级谓词（commit 路径按它跳过 validate_occ_read_set）。
+    let e = executor();
+    e.set_isolation_level(IsolationLevel::ReadCommitted);
+    assert!(
+        !e.current_isolation_level().commits_with_occ_check(),
+        "RC 提交应跳 OCC 行级校验"
+    );
+    e.set_isolation_level(IsolationLevel::RepeatableRead);
+    assert!(
+        e.current_isolation_level().commits_with_occ_check(),
+        "RR 提交应执行 OCC 行级校验"
+    );
+    e.set_isolation_level(IsolationLevel::Serializable);
+    assert!(
+        e.current_isolation_level().commits_with_occ_check(),
+        "SR 提交应执行 OCC 行级校验（RR 校验 + 非 SSI 注记）"
+    );
+}
+
+#[test]
+fn set_txn_isolation_overrides_session_default() {
+    let e = executor();
+    let txn = as_admin(&e, |e| begin(e));
+    // 会话默认 RR；对指定 txn 覆写为 RC（事务内 SET TRANSACTION 语义）
+    e.set_txn_isolation_level(&txn, IsolationLevel::ReadCommitted);
+    assert_eq!(
+        e.current_isolation_level(),
+        IsolationLevel::ReadCommitted,
+        "事务内 SET 覆写会话默认（PG 事务内 SET 语义）"
+    );
+    as_admin(&e, |e| {
+        let _ = e.execute(&req(DsqpOperation::Rollback, Some(&txn)));
+    });
 }

@@ -27,7 +27,7 @@ impl DsqpExecutor {
             })?
             .insert(txn_id.clone(), std::time::Instant::now());
 
-        tracing::info!(txn_id = %txn_id, table = %req.table, "transaction started (A63, L8 TTL={}s)", TXN_TTL_SECS);
+        tracing::info!(txn_id = %txn_id, table = %req.table, isolation = %self.current_isolation_level().as_sql_keyword(), "transaction started (A63, L8 TTL={}s)", TXN_TTL_SECS);
 
         // 3. 构建响应
         Ok(DsqpResponse {
@@ -36,6 +36,9 @@ impl DsqpExecutor {
                 ("transaction_id".into(), json!(txn_id)),
                 ("status".into(), json!("active")),
                 ("ttl_seconds".into(), json!(TXN_TTL_SECS)),
+                // plan61 P1.1：回显本事务生效的隔离级（客户端 SET TRANSACTION 后
+                // 可经此确认声明已落态——不再静默 no-op）。
+                ("isolation_level".into(), json!(self.current_isolation_level().as_sql_keyword())),
             ])],
             total: Some(1),
             operation: "begin".into(),
@@ -44,6 +47,46 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+
+    /// plan61 P1.1：读当前会话默认隔离级（SET TRANSACTION 落点权威值；
+    /// 事务内 SET 即时覆写）。
+    pub fn current_isolation_level(&self) -> pks_common::backend_utils::IsolationLevel {
+        self.default_isolation_level
+            .read()
+            .map(|l| *l)
+            .unwrap_or_default()
+    }
+
+    /// plan61 P1.1：设置会话默认隔离级（合法值由 [`IsolationLevel::
+    /// from_sql_keyword`] 预解析——非法值在 route 层拒绝，不达此处）。
+    /// 若同一 executor 正有活跃事务（executor 事务态），同步覆写 storage
+    /// 侧 Transaction 记录（诊断/快照语义面；提交校验强度读的是本 getter）。
+    pub fn set_isolation_level(
+        &self,
+        level: pks_common::backend_utils::IsolationLevel,
+    ) {
+        if let Ok(mut cur) = self.default_isolation_level.write() {
+            *cur = level;
+        }
+    }
+
+    /// plan61 P1.1（事务内 SET TRANSACTION 语义）：对**指定 txn_id** 覆写
+    /// 隔离级——begin 后、commit 前生效（PG 事务内 SET 语义）。无活跃
+    /// storage 事务记录时仅落会话默认（事务外 SET = 下次 begin 生效）。
+    pub fn set_txn_isolation_level(
+        &self,
+        txn_id: &str,
+        level: pks_common::backend_utils::IsolationLevel,
+    ) {
+        self.set_isolation_level(level);
+        if let Some(pax) = self
+            .storage
+            .as_any()
+            .downcast_ref::<pks_storage::pax_backend::PaxBackend>()
+        {
+            let _ = pax.set_txn_isolation(txn_id, level);
+        }
     }
 
     /// 提交事务
@@ -151,11 +194,19 @@ impl DsqpExecutor {
             // 计算写值 → 提交即覆盖对方成果（丢失更新）。此前引擎只校验
             // 写写互斥（2PL 表级锁），未做读集校验 → tpcc 守恒律违例暴露。
             //
+            // plan61 P1.1 分级：RC 不防丢失更新（语句级快照）⇒ 跳校验；
+            // RR/SR 执行 first-committer-wins 行级校验（SR 额外语义注记：
+            // 非 SSI——无 predicate/predicate-lock，plan61 §五 明确不做）。
+            let occ_check = self
+                .current_isolation_level()
+                .commits_with_occ_check();
             // 冲突路径必须**完整 abort 清理**（与 execute_rollback 对称）：
             // 释放表写锁 + 清 TTL 时间表 + 失效结果缓存。提前裸返回会泄漏
             // 表写锁 → 后续所有需要该表锁的事务卡到 TABLE_LOCK_TIMEOUT，
             // 高冲突负载下表现为全局挂死（tpcc 4 线程实测死锁）。
-            if let Err(occ_err) = self.validate_occ_read_set(txn_id, &workspace) {
+            if occ_check
+                && let Err(occ_err) = self.validate_occ_read_set(txn_id, &workspace)
+            {
                 self.storage.rollback(txn_id)?;
                 self.release_all_write_locks(txn_id);
                 for table in workspace.tables.keys() {
