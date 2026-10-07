@@ -255,6 +255,18 @@ pub(crate) async fn scan_impl(
             if let Some(allowed) = &lazy_owner_allowed {
                 plan = plan.with_owner_allowed(allowed.clone());
             }
+            // plan61 P0.3-③：全局 PK 有序表声明输出序（免 SortExec）——
+            // compaction/OPTIMIZE 后布局满足（块内 sorted ∧ 块间不重叠，
+            // backend 判定权威）；判定失败不声明（宁可多排不可错序）。
+            if let Some(pk_name) = pk_ordering_column(provider)
+                && provider
+                    .storage
+                    .as_any()
+                    .downcast_ref::<crate::storage::pks_backend::PaxBackend>()
+                    .is_some_and(|pax| pax.is_globally_pk_sorted(&provider.table))
+            {
+                plan = plan.with_pk_ordering(&pk_name);
+            }
             return Ok(Arc::new(plan));
         }
         // lazy 源竞态消失（表被并发重开等极端情况）→ 落 eager 路径兜底
@@ -279,9 +291,28 @@ pub(crate) async fn scan_impl(
             (chunks, target_fields.to_vec(), schema)
         };
     let _ = mem_projection; // 投影索引已由 projected/空投影分支消化，不再下传
-    Ok(Arc::new(crate::datafusion::pks_scan_exec::PksScanExec::new(
+    let mut plan = crate::datafusion::pks_scan_exec::PksScanExec::new(
         chunks,
         out_fields,
         out_schema,
-    )))
+    );
+    // plan61 P0.3-③（eager 路径同款）：全局 PK 有序 ⇒ 声明输出序免 SortExec。
+    if let Some(pk_name) = pk_ordering_column(provider)
+        && provider
+            .storage
+            .as_any()
+            .downcast_ref::<crate::storage::pks_backend::PaxBackend>()
+            .is_some_and(|pax| pax.is_globally_pk_sorted(&provider.table))
+    {
+        plan = plan.with_pk_ordering(&pk_name);
+    }
+    Ok(Arc::new(plan))
+}
+
+/// plan61 P0.3-③：可声明的 PK 列名——表有单列主键且该列在**当前投影**
+/// （visible + 投影序）内才有效（不在投影 = schema 没这列，声明无处落）。
+/// 返回 None = 不声明。
+fn pk_ordering_column(provider: &PksTableProvider) -> Option<String> {
+    let pk = provider.visible_fields.iter().find(|f| f.primary_key)?;
+    Some(pk.name.clone())
 }

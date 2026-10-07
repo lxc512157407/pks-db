@@ -139,6 +139,42 @@ impl PksScanExec {
         self
     }
 
+    /// plan61 P0.3-③：声明输出按 PK 列升序（免 SortExec）。
+    ///
+    /// **前提由调用方保证**：chunk 序列全局按主键升序（块内 sorted +
+    /// 块间不重叠——compaction / OPTIMIZE 后的布局）。声明进
+    /// `EquivalenceProperties::add_orderings` 后，DataFusion 优化器对
+    /// `ORDER BY <pk>` 的物理计划自动消掉 SortExec（enforce_distribution /
+    /// enforce_sorting 阶段查排序等价类命中即跳过）。
+    ///
+    /// `pk_arrow_name` = PK 列在 Arrow schema 里的字段名（FieldDef.name 同源）。
+    /// 列不在 schema（hidden/裁掉）时 no-op——宁可多排不可错序。
+    pub fn with_pk_ordering(mut self, pk_arrow_name: &str) -> Self {
+        let Ok(idx) = self.schema.index_of(pk_arrow_name) else {
+            return self;
+        };
+        let sort_expr = datafusion::physical_expr::PhysicalSortExpr {
+            expr: std::sync::Arc::new(
+                datafusion::physical_expr::expressions::Column::new(pk_arrow_name, idx),
+            ),
+            options: datafusion::arrow::compute::SortOptions {
+                descending: false,
+                nulls_first: false,
+            },
+        };
+        // properties 独占（构造点刚建、无克隆共享）——新建带序等价类的
+        // properties 整替，绕开 PlanProperties 字段私有性。
+        let mut eq = EquivalenceProperties::new(Arc::clone(&self.schema));
+        eq.add_orderings([std::iter::once(sort_expr)]);
+        self.properties = Arc::new(PlanProperties::new(
+            eq,
+            self.properties.partitioning.clone(),
+            self.properties.emission_type,
+            self.properties.boundedness,
+        ));
+        self
+    }
+
     /// 分区数（两种源统一口径）
     pub(crate) fn partition_count(&self) -> usize {
         match &self.source {

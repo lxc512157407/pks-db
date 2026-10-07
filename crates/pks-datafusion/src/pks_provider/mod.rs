@@ -246,3 +246,5 @@ mod provider_push_filter_tests;
 mod provider_range_hints_tests;
 #[cfg(test)]
 mod provider_trait_dml_tests;
+#[cfg(test)]
+mod pk_ordering_tests;
