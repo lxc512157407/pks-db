@@ -156,6 +156,9 @@ impl RaftLogStore {
                     entries.push(RaftLogEntry {
                         term,
                         index,
+                        // shard 归属由持有方（coordinator 恢复路径）按自身 shard 打标，
+                        // 日志文件本身按 shard 分文件存储、不冗余该字段。
+                        shard_id: 0,
                         wal_entry,
                         membership,
                     });

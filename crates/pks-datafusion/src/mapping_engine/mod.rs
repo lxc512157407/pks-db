@@ -7,7 +7,7 @@
 //! - `MappingEngine`：给定源 Schema + 目标 EntityDef，自动推断 FieldMapping 列表 + 风险报告。
 //!
 //! 使用方式：
-//! ```
+//! ```text
 //! let engine = MappingEngine::new();
 //! let result = engine.infer(&source_schema, &target_entity);
 //! for m in result.mappings { ... }

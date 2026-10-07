@@ -138,6 +138,8 @@ impl Journal {
             .open(&self.path)?;
 
         let new_len = new_file.metadata()?.len();
+        // SAFETY: `new_file` 已成功打开且可读（append 模式），Mmap::map 映射其全部字节；
+        // swap 后该文件不会再被截断/resize，旧映射已被新映射整体替换。
         let new_mmap = unsafe { Mmap::map(&new_file)? };
 
         // CR-2026-09-06-#5：swap 尾段（步骤 5/6）失败不再让 journal 卡在

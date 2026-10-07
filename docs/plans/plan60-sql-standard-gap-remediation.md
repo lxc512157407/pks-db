@@ -530,6 +530,28 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 - `index` 域 2940 + `random` 域 2487 —— 长尾多族，单族量级已降到百位（下轮指纹聚类再收敛）；
 - 主族修复（通用相关谓词→JOIN 聚合改写）预期可再收 ~5000 条，触及 99.9%+。
 
+### 9.3.6 mysql-mtr 全量基线 v5（2026-10-07，panic 根因批量修复后）
+
+**背景**：mysql-mtr SLT 语料（1403 文件）跑批曾被两处未捕获 panic 拖死进程（`bin.rs` 空数组越界 → csv.slt EXIT=101；`if.rs` 同类 → ctype_\*）。根因是 `let len = ...max().unwrap_or(1)` 把空数组（0 行）强成 1 后再索引越界，与 L1/L2 能力缺口无关，纯防御性边界 bug。
+
+**修复**：bin.rs/if.rs 两处定点修 + 同源模式批量扩展 16 处（etag/format/hex/insert/like_range/`locate:110` 语义保留/match_against/mod_op/pad/repeat/unhex/truncate/fn_tail/spatial×2/date_functions/mysql_family），`unwrap_or(1)→unwrap_or(0)`（全标量入参 `max()` 仍返 `Some(1)` 行为不变，仅空数组从错误 1 变正确 0）。`pks-sql-compat` lib 测试 **309 passed / 0 failed**。
+
+**基线 v5（@all，跳过 `create.slt`/`create-big_myisam.slt`/`join_nested.slt` 三死循环文件 → 实跑 1400）**：
+- statements 总数 **75853**；stmt ok / err = **57583 / 17305** → **语句级通过率 75.9%**（queries 总数 0，语句级口径）。
+- 进程 EXIT=0，全量 17305 err 中 **0 处** `BinaryArray` / `index out of bounds` / `if.rs` 越界 panic —— 修复彻底。
+- 用时 1166.1s（19.4min 含编译），台账 `target/slt-ledger-mtr-baseline-v5/`。
+
+**错误指纹归类（Top30 累计 ~5000，占 17305 的 ~30%）**：
+1. **catalog 跨文件状态**（487+385+284+181+83 ≈ 1340）：`table '...t1' not found` / `t1 already exists` / `mysql__user not found` —— mysql-mtr 语料强顺序依赖（后续文件假设前置文件建的表存在），PKS 每文件新建独立 session（`PksSltDb::new()`）不跨文件泄漏 catalog，致 not found / already exists 冲突。与 create.slt 死循环同源（跨文件状态），**固有摩擦非能力缺口**。
+2. **MySQL 方言解析器不支持**（290+246+216+202+198+190+175+140+125+119+113+111+107+106+105+101+97+84+81 ≈ 2500+）：`ParserError Expected: …`、`Unsupported ast node: Prepare/Coll…/Conv…` —— PKS（DataFusion 内核）不认 MySQL 专有语法。合理拒绝（诚实拒绝之一），非缺口。
+3. **未实现函数**（107+97+82 ≈ 286）：`release_lock`/`get_lock`/`extractvalue` —— MySQL 专有函数，可收编但优先级低。
+4. **规划器/类型强制**（279+165+126 ≈ 570）：`Failed to coerce arguments`/`type_coercion`/`Column in SELECT must be in GROUP BY` —— 类型系统差异与 GROUP BY 严格模式。
+5. **information_schema 缺失**（107）：`column_statistics not found` —— 系统表未实现。
+
+**结论**：75.9% 是 mysql-mtr 语料的"诚实基线"——PKS 不声称 MySQL 平替，大量 err 属合理拒绝与跨文件 catalog 摩擦，真正的可收编能力缺口（未实现函数/系统表/类型强制）占比有限。本批 panic 修复的最大价值是**让全量跑批不再被单点崩溃打断**，使基线可测量、可回归，而非提升通过率数字本身。
+
+**遗留**：create.slt 在 @all 上下文死循环（跨文件 catalog 状态 bug）仍靠 `SLT_SKIP_FILES` 绕过；真正 root-cause 应另立任务，后把 create.slt 移出跳过清单。
+
 ---
 
 ## 10. 与 MySQL / PostgreSQL 对标：能否独立当传统数据库？（2026-10-01 追加）

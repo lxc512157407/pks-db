@@ -36,7 +36,10 @@ fn make_user_entity() -> EntityDef {
         ],
         relations: HashMap::new(),
         mode: Default::default(),
-    }
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+}
 }
 
 /// PAX flush 后 save，重新 open 应能读到混合路径写入的全部数据。

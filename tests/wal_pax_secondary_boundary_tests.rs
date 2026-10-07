@@ -102,7 +102,10 @@ fn make_test_entity(table_name: &str) -> EntityDef {
         ],
         relations: HashMap::new(),
         mode: Default::default(),
-    }
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+}
 }
 
 /// 构造一行 user 数据

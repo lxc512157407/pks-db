@@ -94,6 +94,10 @@ impl PksDbStateMachine {
             let raft_entry = RaftLogEntry {
                 term: 0, // 重启时 term 未知，从 Leader 的 AppendEntries 学习
                 index: entry.lsn.0,
+                // 本地 WAL 重放：shard 归属不可知（WAL 按 shard 分文件，调用方
+                // 逐 shard 重放时每条只属于自己的 shard），去重键以 0 填充不会
+                // 与运行期 Raft apply 的键冲突（恢复前 applied_indices 已清空）。
+                shard_id: 0,
                 wal_entry: entry.clone(),
                 membership: None,
             };

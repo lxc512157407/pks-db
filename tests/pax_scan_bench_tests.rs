@@ -50,7 +50,10 @@ fn setup() -> (PksDb, PksDb) {
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+};
 
     let db_bc = PksDb::open_memory().expect("Bitcask 实例创建失败");
     db_bc

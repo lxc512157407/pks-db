@@ -128,6 +128,7 @@ pub fn is_gpu_available() -> bool {
 #[cfg(feature = "gpu")]
 fn detect_vulkan_device() -> bool {
     use ash::vk;
+    // SAFETY: ash::Entry::load() 仅加载 Vulkan 动态库入口，无前置不变量，失败由 match Err 跳过。
     let entry = match unsafe { ash::Entry::load() } {
         Ok(e) => e,
         Err(_) => return false,
@@ -136,13 +137,16 @@ fn detect_vulkan_device() -> bool {
         .application_name(c"pks-db")
         .api_version(vk::API_VERSION_1_0);
     let create_info = vk::InstanceCreateInfo::default().application_info(&app_info);
+    // SAFETY: entry 合法；create_info 合法（含 ApplicationInfo）；本函数为探测，成功实例在末尾 destroy_instance 释放。
     let instance = match unsafe { entry.create_instance(&create_info, None) } {
         Ok(i) => i,
         Err(_) => return false,
     };
+    // SAFETY: instance 合法；枚举物理设备无副作用。
     let physical_devices = match unsafe { instance.enumerate_physical_devices() } {
         Ok(d) => d,
         Err(_) => {
+            // SAFETY: instance 为合法但枚举失败的探测实例，提前释放避免泄漏。
             unsafe {
                 instance.destroy_instance(None);
             }
@@ -150,11 +154,13 @@ fn detect_vulkan_device() -> bool {
         }
     };
     let has_compute = physical_devices.iter().any(|&pd| {
+        // SAFETY: instance 与 pd（来自 enumerate_physical_devices）均合法；查询队列族属性无副作用。
         let props = unsafe { instance.get_physical_device_queue_family_properties(pd) };
         props
             .iter()
             .any(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE))
     });
+    // SAFETY: instance 为合法探测实例，函数返回前释放（仅查询 compute 能力，不持有其他资源）。
     unsafe {
         instance.destroy_instance(None);
     }

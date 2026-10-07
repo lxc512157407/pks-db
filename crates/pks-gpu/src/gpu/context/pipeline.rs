@@ -13,6 +13,7 @@ fn load_shader_module(
         .map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
     let info = vk::ShaderModuleCreateInfo::default().code(&words);
+    // SAFETY: device 合法；info 含合法 SPIR-V 字序列（已按 4 字节对齐转 u32），创建 shader module 句柄。
     unsafe { device.create_shader_module(&info, None) }
         .map_err(|e| format!("Failed to create shader module: {}", e))
 }
@@ -24,6 +25,7 @@ fn create_ds_layout(
     bindings: &[vk::DescriptorSetLayoutBinding],
 ) -> Result<vk::DescriptorSetLayout, String> {
     let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(bindings);
+    // SAFETY: device 合法；info 含合法 bindings 切片，创建 descriptor set layout 句柄。
     unsafe { device.create_descriptor_set_layout(&info, None) }
         .map_err(|e| format!("Failed to create descriptor set layout: {}", e))
 }
@@ -42,6 +44,7 @@ fn create_pipeline_layout_inner(
     let info = vk::PipelineLayoutCreateInfo::default()
         .set_layouts(std::slice::from_ref(ds_layout))
         .push_constant_ranges(std::slice::from_ref(&push_range));
+    // SAFETY: device 合法；info 含合法 set_layouts 与 push_constant_ranges，创建 pipeline layout 句柄。
     unsafe { device.create_pipeline_layout(&info, None) }
         .map_err(|e| format!("Failed to create pipeline layout: {}", e))
 }
@@ -61,6 +64,7 @@ fn create_pipeline_from_shader(
     let info = vk::ComputePipelineCreateInfo::default()
         .stage(stage)
         .layout(pipeline_layout);
+    // SAFETY: device/pipeline_cache 合法；info 引用已创建的 shader module 与 pipeline layout，创建 compute pipeline；pipelines[0] 必然存在。
     let pipelines = unsafe { device.create_compute_pipelines(pipeline_cache, &[info], None) }
         .map_err(|(_, e)| format!("Failed to create pipeline: {}", e))?;
     Ok(pipelines[0])
@@ -78,6 +82,7 @@ fn create_desc_pool(
     let info = vk::DescriptorPoolCreateInfo::default()
         .pool_sizes(&pool_sizes)
         .max_sets(1);
+    // SAFETY: device 合法；info 含合法 pool_sizes 与 max_sets，创建 descriptor pool 句柄。
     unsafe { device.create_descriptor_pool(&info, None) }
         .map_err(|e| format!("Failed to create descriptor pool: {}", e))
 }
@@ -104,6 +109,7 @@ pub(crate) fn create_full_pipeline(
     let pipeline_layout = create_pipeline_layout_inner(device, &ds_layout, push_size)?;
     let shader = load_shader_module(device, spirv_bytes)?;
     let pipeline = create_pipeline_from_shader(device, shader, pipeline_layout, pipeline_cache)?;
+    // SAFETY: shader 为刚创建的 module 且尚未被其他 pipeline 引用（pipeline 已造好，module 可立即销毁）。
     unsafe {
         device.destroy_shader_module(shader, None);
     }

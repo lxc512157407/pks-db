@@ -67,7 +67,10 @@ fn setup_test_entities() -> (DashMap<String, EntityDef>, RelationGraph) {
             ),
         ]),
         mode: NamespaceMode::Region,
-    };
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+};
 
     let orders = EntityDef {
         table_name: "orders".into(),
@@ -245,7 +248,10 @@ fn entity_schema_serialization_roundtrip() {
         }],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+};
     let bytes = serialize_entity(&def).unwrap();
     let restored = deserialize_entity(&bytes).unwrap();
     assert_eq!(restored.table_name, "test");

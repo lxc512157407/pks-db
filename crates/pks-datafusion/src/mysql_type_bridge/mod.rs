@@ -50,6 +50,7 @@ use std::sync::Arc;
 mod analyzer;
 mod bytes_bitop;
 mod text_rewrite;
+pub mod ordered_set_udaf;
 
 pub use analyzer::*;
 pub use bytes_bitop::*;

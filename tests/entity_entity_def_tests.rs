@@ -33,7 +33,10 @@ fn make_entity() -> EntityDef {
         ],
         relations: std::collections::HashMap::new(),
         mode: NamespaceMode::Region,
-    }
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+}
 }
 
 // ---------------------------------------------------------------------------
@@ -479,7 +482,10 @@ fn entitydef_serde_roundtrip_via_json() {
         ],
         relations: std::collections::HashMap::new(),
         mode: NamespaceMode::Legacy,
-    };
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+};
 
     let json = serde_json::to_string(&original).expect("序列化应成功");
     let restored: EntityDef = serde_json::from_str(&json).expect("反序列化应成功");

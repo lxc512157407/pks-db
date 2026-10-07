@@ -64,7 +64,10 @@ fn make_simple_entity(table: &str) -> EntityDef {
         }],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    }
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+}
 }
 
 /// 构造带单条出边关系的 EntityDef。
@@ -88,7 +91,10 @@ fn make_entity_with_edge(table: &str, target: &str) -> EntityDef {
             },
         )]),
         mode: NamespaceMode::Region,
-    }
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+}
 }
 
 /// 构造本地 entity_graph + relation_graph 并注册给定实体列表。
@@ -788,7 +794,10 @@ proptest! {
             fields,
             relations: HashMap::new(),
             mode,
-        };
+                    checks: std::collections::HashMap::new(),
+            foreign_keys: std::collections::HashMap::new(),
+            indexes: std::collections::HashMap::new(),
+};
 
         // Act — postcard roundtrip
         let bytes = serialize_entity(&original).expect("序列化应成功");
@@ -824,7 +833,10 @@ proptest! {
             fields,
             relations: HashMap::new(),
             mode: NamespaceMode::Region,
-        };
+                    checks: std::collections::HashMap::new(),
+            foreign_keys: std::collections::HashMap::new(),
+            indexes: std::collections::HashMap::new(),
+};
 
         // Act — JSON roundtrip
         let json = serde_json::to_string(&original).expect("JSON 序列化应成功");

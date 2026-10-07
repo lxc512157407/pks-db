@@ -101,7 +101,14 @@ fn main() {
     //    消"事后补雪崩"；一条 aesdec ≈ 数轮乘法混合）。
     //    仅对拍小键 fast path（≤15B，覆盖 RESP 13B 键形态）；运行时检测指令集。
     #[target_feature(enable = "aes")]
+    /// # Safety
+    /// 仅在 `is_x86_feature_detected!("aes")` 为 true 时被调用（见下方 if 分支），
+    /// 因此运行时有 AES-NI 支持；函数体内仅读取 `key[..n]`（n = key.len().min(15) ≤ 15，
+    /// 不会越界），`_mm_loadu_si128` 读取的是长度 16 且已完全初始化的局部缓冲 `k`，
+    /// 其余 intrinsics 仅在寄存器间运算，无指针解引用。
     unsafe fn aes_hash(key: &[u8], seed: u64) -> u64 {
+        // SAFETY: 已确认运行时有 AES-NI；k 为 16 字节局部缓冲，所有字段在 _mm_loadu_si128
+        // 读取前均已初始化；其余 intrinsics 仅做寄存器运算，不涉及裸指针解引用。
         unsafe {
         use std::arch::x86_64::*;
         let mut k = [0u8; 16];
@@ -126,6 +133,7 @@ fn main() {
             let t = Instant::now();
             let mut sink = 0u64;
             for k in keys.iter().cycle().take(N) {
+                // SAFETY: 本分支由 is_x86_feature_detected!("aes") 守护，aes_hash 要求的 AES-NI 运行时已确认。
                 sink = black_box_sink(sink ^ unsafe { aes_hash(k, seed) });
             }
             std::hint::black_box(&sink);
@@ -135,6 +143,7 @@ fn main() {
         // 探测链质量核验（AES 版 vs 自研 vs ahash 同口径）
         let mask2 = mask;
         for (hname, hf) in [
+            // SAFETY: 此闭包内的 aes_hash 调用处于 is_x86_feature_detected!("aes") 守护分支，AES-NI 运行时已确认。
             ("自研AES版", Box::new(move |k: &[u8]| unsafe { aes_hash(k, seed) })
                 as Box<dyn Fn(&[u8]) -> u64>),
         ] {

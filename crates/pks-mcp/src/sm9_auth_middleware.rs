@@ -311,7 +311,7 @@ where
             // resolve_principal 的 Bearer 兜底不可达；api_key 传 None 即可。
             (_, "/dsqp") => super::http_dsqp::handle_dsqp_post(req, server, sessions, &None).await,
             #[cfg(feature = "sql-compat")]
-            (_, "/sql") => super::http_sql::handle_sql_post_internal(req, server).await,
+            (_, "/sql") => super::http_sql::handle_sql_post_internal(req, server, &None).await,
             _ => Ok(super::http_helpers::not_found_response()),
         }
     })

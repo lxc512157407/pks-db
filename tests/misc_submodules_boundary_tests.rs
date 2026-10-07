@@ -93,7 +93,10 @@ fn entity_with_fields(table_name: &str, fields: Vec<FieldDef>) -> EntityDef {
         fields,
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    }
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+}
 }
 
 fn test_temp_root() -> PathBuf {
@@ -453,7 +456,10 @@ fn entity_graph_find_join_path_prefers_matching_via_key() {
         fields: vec![],
         relations,
         mode: NamespaceMode::Region,
-    });
+                checks: std::collections::HashMap::new(),
+            foreign_keys: std::collections::HashMap::new(),
+            indexes: std::collections::HashMap::new(),
+});
     let via = HashMap::from([("source".to_string(), "tenant_id".to_string())]);
 
     // Act

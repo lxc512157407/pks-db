@@ -6,6 +6,8 @@ pub(crate) const SQLSTATE_NOT_SUPPORTED: &str = "0A000";
 pub(crate) const SQLSTATE_INTERNAL: &str = "XX000";
 /// SQLSTATE：invalid password / 认证失败
 pub(crate) const SQLSTATE_INVALID_AUTH: &str = "28P01";
+/// SQLSTATE：事务外使用 SAVEPOINT 族（G-17 v2，PG 附录 A）
+pub(crate) const SQLSTATE_NO_ACTIVE_TXN: &str = "25P01";
 
 pub(crate) fn user_error(sqlstate: &str, message: impl Into<String>) -> PgWireError {
     PgWireError::UserError(Box::new(ErrorInfo::new(
@@ -94,7 +96,10 @@ pub(crate) fn classify_sql(sql: &str) -> PgWireResult<SqlCategory> {
                 Ok(SqlCategory::Query)
             } else if matches!(
                 stmt,
-                Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_)
+                Statement::Insert(_)
+                    | Statement::Update(_)
+                    | Statement::Delete(_)
+                    | Statement::Merge(_)
             ) {
                 Ok(SqlCategory::Dml)
             } else if matches!(
@@ -123,6 +128,7 @@ pub(crate) fn write_command_name(stmt: &sqlparser::ast::Statement) -> String {
         Statement::Insert(_) => "INSERT".into(),
         Statement::Update(_) => "UPDATE".into(),
         Statement::Delete(_) => "DELETE".into(),
+        Statement::Merge(_) => "MERGE".into(),
         Statement::CreateTable(_) => "CREATE TABLE".into(),
         Statement::Drop { object_type, .. } => format!("DROP {object_type}"),
         _ => "EXECUTE".into(),
@@ -133,10 +139,18 @@ pub(crate) fn write_command_name(stmt: &sqlparser::ast::Statement) -> String {
 ///
 /// - DML（INSERT/UPDATE/DELETE）：translate_statement_to_dsqp_with_schema →
 ///   `PksDb::execute_async`——DsqpResponse.rows_affected 进 CommandComplete 标签；
+///   G-17 v2：`router` 存在且事务活跃时（per-connection router 的
+///   `active_txn()` 非 None），注入 `via.transaction_id` 把写缓冲挂到 executor
+///   `txn_workspace`——ROLLBACK 真撤写、COMMIT 落盘（与 route.rs:2237 同款语义）；
 /// - DDL（CREATE/DROP/ALTER）：转译器不支持（SqlCompatPlugin 内部按
 ///   `DDL_STATEMENT:` 前缀分流到 handle_ddl_statement），走 plugin.execute 同款
-///   语义，标签不带行数。
-pub(crate) async fn execute_write(db: &Arc<PksDb>, sql: &str) -> PgWireResult<Tag> {
+///   语义，标签不带行数。DDL 不进事务工作集（v1 语义：事务内 DDL 即时生效，
+///   ROLLBACK 不撤 DDL——诚实注记）。
+pub(crate) async fn execute_write(
+    db: &Arc<PksDb>,
+    router: Option<&PksSqlRouter>,
+    sql: &str,
+) -> PgWireResult<Tag> {
     let parsed = parse_sql(sql)
         .map_err(|e| user_error(SQLSTATE_SYNTAX, format!("parse error: {e}")))?;
     let Some(statement) = parsed.into_iter().next() else {
@@ -154,10 +168,14 @@ pub(crate) async fn execute_write(db: &Arc<PksDb>, sql: &str) -> PgWireResult<Ta
                     .get(table)
                     .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
             };
-            let request = translate_statement_to_dsqp_with_schema(statement, &schema_lookup)
+            let mut request = translate_statement_to_dsqp_with_schema(statement, &schema_lookup)
                 .map_err(|msg| {
                     user_error(SQLSTATE_INTERNAL, format!("translation failed: {msg}"))
                 })?;
+            // G-17 v2：事务活跃 → 写缓冲挂事务工作集（B-8 语义同 route.rs）
+            if let Some(txn) = router.and_then(|r| r.active_txn()) {
+                request.via.insert("transaction_id".into(), txn);
+            }
             // super_admin 身份执行（与读面一致）：execute_async 内部捕获 task-local
             // principal——不设 scope 时是 anonymous，写权限会被授权层拒绝
             let resp = principal_context::scope_with_auth(

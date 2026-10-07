@@ -18,6 +18,7 @@ impl GpuContext {
         hash_buf: vk::Buffer,
         hash_bytes: u64,
     ) -> Result<vk::DescriptorSet, String> {
+        // SAFETY: self.sm3_desc_pool 为合法 descriptor pool；reset 清空后由后续 write 重新填充。
         unsafe {
             self.device
                 .reset_descriptor_pool(self.sm3_desc_pool, vk::DescriptorPoolResetFlags::empty())
@@ -26,6 +27,7 @@ impl GpuContext {
         let ds_alloc = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(self.sm3_desc_pool)
             .set_layouts(std::slice::from_ref(&self.sm3_descriptor_set_layout));
+        // SAFETY: self.sm3_desc_pool 与 ds_alloc.set_layouts（sm3_descriptor_set_layout）合法；分配 1 个描述符集，ds[0] 必然存在。
         let ds = unsafe { self.device.allocate_descriptor_sets(&ds_alloc) }
             .map_err(|e| format!("Failed to allocate SM3 descriptor sets: {}", e))?;
         let msg_info = vk::DescriptorBufferInfo::default()
@@ -48,6 +50,7 @@ impl GpuContext {
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(std::slice::from_ref(&hash_info)),
         ];
+        // SAFETY: writes 中每个 WriteDescriptorSet 指向合法 descriptor set 与已 bind 内存的 buffer（msg/hash 容量已校验）；dst_binding 在 layout 范围内，更新无副作用。
         unsafe {
             self.device.update_descriptor_sets(&writes, &[]);
         }

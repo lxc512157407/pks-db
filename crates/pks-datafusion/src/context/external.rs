@@ -39,6 +39,7 @@ impl PksSessionContext {
 
     /// 🎯 注册自定义 SQL 函数（新类型系统支持）
     #[cfg(feature = "sql-compat")]
+    #[cfg(any(test, feature = "sql-compat"))]
     pub(crate) fn register_custom_functions(ctx: &SessionContext) {
         use datafusion::logical_expr::ScalarUDF;
 
@@ -102,6 +103,9 @@ impl PksSessionContext {
         ctx.register_udf(create_time_udf().expect("time_udf"));
         ctx.register_udf(create_date_udf().expect("date_udf"));
         ctx.register_udf(create_timestamp_udf().expect("timestamp_udf"));
+        // PG ordered-set 聚合补齐（OLAP 追评 gap1）：percentile_disc / mode
+        // ——DF 55 内置只有 percentile_cont，PG 分析迁移三件套缺两个。
+        crate::datafusion::mysql_type_bridge::ordered_set_udaf::register_ordered_set_aggs(ctx);
         // etag（MySQL HeatWave 列指纹，确定性哈希；BATCH-28）
         ctx.register_udf(create_etag_udf().expect("etag_udf"));
         // like_range_min/max（MySQL 模式范围扫描边界；BATCH-28）
@@ -143,6 +147,10 @@ impl PksSessionContext {
             "json_path_get_text_udf",
         ));
         ctx.register_udf(create_json_contains_udf().expect("json_contains_udf"));
+        // MySQL 咨询锁 / XML 抽取（③ 收编，2026-10-08）
+        ctx.register_udf(create_get_lock_udf().expect("get_lock_udf"));
+        ctx.register_udf(create_release_lock_udf().expect("release_lock_udf"));
+        ctx.register_udf(create_extractvalue_udf().expect("extractvalue_udf"));
     }
 }
 

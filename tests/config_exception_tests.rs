@@ -458,7 +458,12 @@ fn env_parse_error_display_contains_full_context() {
         "Display 应包含非法原值: {}",
         msg
     );
-    assert!(msg.contains("解析失败"), "Display 应说明解析失败: {}", msg);
+    // 契约对齐：错误文案统一英文（"parse failed"），与全库错误串风格一致
+    assert!(
+        msg.contains("parse failed"),
+        "Display 应说明解析失败: {}",
+        msg
+    );
 }
 
 /// TOML 解析错误的 Debug 输出比 Display 更详细（铁律 19 分离）

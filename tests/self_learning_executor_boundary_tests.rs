@@ -1607,10 +1607,14 @@ fn field_security_hidden_field_returns_none() {
             max_length: None,
             auto_increment: false,
 
-        }],
+                    default_expr: None,
+}],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
     entity_graph.insert("users".into(), entity);
     let security = FieldSecurity::from_table("users", &[], &entity_graph);
 
@@ -1643,10 +1647,14 @@ fn field_security_sensitive_field_returns_masked() {
             max_length: None,
             auto_increment: false,
 
-        }],
+                    default_expr: None,
+}],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
     entity_graph.insert("users".into(), entity);
     let security = FieldSecurity::from_table("users", &[], &entity_graph);
 

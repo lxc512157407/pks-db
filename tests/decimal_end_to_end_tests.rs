@@ -326,13 +326,21 @@ fn decimal_persistence_roundtrip() {
         .expect("scan_columns after reload");
     let chunk = &chunks[0];
     let amt_idx = chunk.field_names.iter().position(|n| n == "d_amount").unwrap();
+    // plan32 G0/G2：重载块干净 → scan_columns 走零拷贝共享快路径，产出
+    // SharedDecimal128（语义与 owned Decimal128 逐值等价，见 ChunkColumn 文档）。
+    let check = |values: &[i128], scale: u8, nulls: &[bool]| {
+        assert_eq!(scale, 2);
+        assert_eq!(values, [25000, 25000, 0, -10050, 9999999]);
+        assert_eq!(nulls, [false, false, true, false, false]);
+    };
     match &chunk.columns[amt_idx] {
         ChunkColumn::Decimal128 { values, scale, nulls } => {
-            assert_eq!(*scale, 2);
-            assert_eq!(*values, vec![25000, 25000, 0, -10050, 9999999]);
-            assert_eq!(nulls.to_vec(), vec![false, false, true, false, false]);
+            check(values, *scale, &nulls.to_vec());
         }
-        other => panic!("重载后 d_amount 应为 Decimal128，实际变体 {}", chunk_variant_name(other)),
+        ChunkColumn::SharedDecimal128 { values, scale, nulls } => {
+            check(values, *scale, &nulls.to_vec());
+        }
+        other => panic!("重载后 d_amount 应为 Decimal128(Shared)，实际变体 {}", chunk_variant_name(other)),
     }
 }
 
@@ -578,9 +586,10 @@ async fn decimal_dsqp_aggregates() {
     assert_eq!(row.get("n"), Some(&json!("0.20")), "MIN {:?}", row);
 }
 
-/// 2b：v1 文件兼容读（验收门补项）——PAX_VERSION 2 对 v1 头放行，
-/// 字段名/块/列数据布局 v1→v2 未变（只有 CV tag 5 与版本号是新增）。
-/// 构造法：save 产出 v2 文件 → 二进制改头版本号为 1 → open_path 须照常加载。
+/// 2b：v5 落盘 + v1 拒读（plan46 §4.6 退役契约修订）——save 产 v5 头；
+/// v1/v2/v4 头在 120/120 迁移完成后已从生产读路径退役（load 直接
+/// InvalidData 拒绝）。本用例锁定三点：①save 产 v5；②v5 正常打开且
+/// Decimal 列 typed Decimal128 数据完好；③v1 头文件必须被拒读。
 #[test]
 fn decimal_v1_file_backward_compat() {
     use pks_db::storage::pax_backend::PaxBackend;
@@ -597,25 +606,36 @@ fn decimal_v1_file_backward_compat() {
         backend.save(tmp.path()).expect("save");
     }
 
-    // 头布局：magic 4B + version LE u32 @ offset 4。v2 → v1。
+    // 头布局：magic 4B + version LE u32 @ offset 4。save 须产 v5（plan46 迁移后）。
     let pax_file = tmp.path().join("dec_e2e.pax");
     let mut bytes = std::fs::read(&pax_file).expect("read pax file");
     assert_eq!(&bytes[0..4], b"PAX1", "magic");
-    assert_eq!(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), 2, "save 须产 v2");
-    bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
-    std::fs::write(&pax_file, &bytes).expect("write v1 header");
+    assert_eq!(
+        u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+        5,
+        "save 须产 v5（plan46 §4.6 全量迁移后的生产版本）"
+    );
 
-    // v1 头必须被接受且数据完好（123.45 → unscaled 12345 @ scale 2）
-    let backend = PaxBackend::open_path(tmp.path()).expect("v1 文件应兼容打开");
+    // v5 正常打开：数据完好（123.45 → unscaled 12345 @ scale 2）
+    let backend = PaxBackend::open_path(tmp.path()).expect("v5 文件应正常打开");
     let chunks = backend
         .scan_columns("dec_e2e", &["d_amount".to_string()])
-        .expect("scan v1 file");
+        .expect("scan v5 file");
     let chunk = &chunks[0];
     let amt_idx = chunk.field_names.iter().position(|n| n == "d_amount").unwrap();
+    let check = |values: &[i128], scale: u8| {
+        assert_eq!((values, scale), (&[12345i128][..], 2));
+    };
     match &chunk.columns[amt_idx] {
-        ChunkColumn::Decimal128 { values, scale, .. } => {
-            assert_eq!((values.as_slice(), *scale), (&[12345i128][..], 2));
-        }
-        other => panic!("v1 文件 Decimal 列应为 Decimal128，实际 {}", chunk_variant_name(other)),
+        ChunkColumn::Decimal128 { values, scale, .. } => check(values, *scale),
+        ChunkColumn::SharedDecimal128 { values, scale, .. } => check(values, *scale),
+        other => panic!("Decimal 列应为 Decimal128(Shared)，实际 {}", chunk_variant_name(other)),
     }
+
+    // v1 头改写后必须拒读——v1 已退役（120/120 迁移，plan46 §4.6），
+    // 静默兼容会掩盖「旧引擎误写新库」的数据错位风险。
+    bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+    std::fs::write(&pax_file, &bytes).expect("write v1 header");
+    let result = PaxBackend::open_path(tmp.path());
+    assert!(result.is_err(), "v1 头已退役，open_path 必须拒绝");
 }

@@ -233,7 +233,13 @@ proptest! {
             "误判率单调性不变量违反: {:.6} -> {:.6}", fp_after_base, fp_after_additional);
     }
 
-    /// 不变量 12: 参数敏感性 - 不同参数产生不同配置
+    /// 不变量 12: 参数敏感性 - 配置随需求单调 + 同参数确定性
+    ///
+    /// 契约对齐（2026-10-02 重写）：num_bits/num_hashes 是量化值——不同参数
+    /// 合法地落在同一量化桶（反例：261 items@2.09% 与 225 items@1.12% 同桶），
+    /// 原断言"不同参数必产生不同配置"在数学上不成立。真保证：
+    /// ①预期元素更多（误判率同）→ num_bits 不缩水；②目标误判率更低（元素同）
+    /// → num_bits 不缩水；③同参数构造结果确定。
     #[test]
     fn prop_bloom_parameter_sensitivity(
         items1 in 100u32..1000,
@@ -241,19 +247,39 @@ proptest! {
         fp_rate1 in 0.001f64..0.1f64,
         fp_rate2 in 0.001f64..0.1f64
     ) {
-        // 过滤相同参数的情况
-        if items1 == items2 && (fp_rate1 - fp_rate2).abs() < f64::EPSILON {
-            return Ok(());
-        }
-
         let bf1 = BloomFilter::new(items1, fp_rate1);
         let bf2 = BloomFilter::new(items2, fp_rate2);
 
-        // 不同参数应产生不同配置（高概率）
-        let same_config = bf1.num_bits() == bf2.num_bits() &&
-                         bf1.num_hashes() == bf2.num_hashes();
+        // ① items 单调（fp 取两者较大者，排除 fp 差异的干扰）
+        let (n_lo, n_hi, fp) = if items1 <= items2 {
+            (items1, items2, fp_rate1.max(fp_rate2))
+        } else {
+            (items2, items1, fp_rate1.max(fp_rate2))
+        };
+        if n_lo < n_hi {
+            let lo = BloomFilter::new(n_lo, fp);
+            let hi = BloomFilter::new(n_hi, fp);
+            prop_assert!(hi.num_bits() >= lo.num_bits(),
+                "items 更多时 num_bits 不应缩水: {n_lo}→{}, {n_hi}→{}", lo.num_bits(), hi.num_bits());
+        }
 
-        prop_assert!(!same_config, "参数敏感性不变量违反: 不同参数产生了相同配置");
+        // ② fp 单调（items 取两者较小者，排除 items 差异的干扰）
+        let (fp_lo, fp_hi, n) = if fp_rate1 <= fp_rate2 {
+            (fp_rate1, fp_rate2, items1.min(items2))
+        } else {
+            (fp_rate2, fp_rate1, items1.min(items2))
+        };
+        if fp_lo < fp_hi {
+            let strict = BloomFilter::new(n, fp_lo);
+            let loose = BloomFilter::new(n, fp_hi);
+            prop_assert!(strict.num_bits() >= loose.num_bits(),
+                "误判率更低时 num_bits 不应更少: fp {fp_lo}→{}, fp {fp_hi}→{}", strict.num_bits(), loose.num_bits());
+        }
+
+        // ③ 确定性：同参数同配置
+        let bf3 = BloomFilter::new(items1, fp_rate1);
+        prop_assert_eq!(bf1.num_bits(), bf3.num_bits(), "同参数 num_bits 必须确定");
+        prop_assert_eq!(bf1.num_hashes(), bf3.num_hashes(), "同参数 num_hashes 必须确定");
     }
 }
 

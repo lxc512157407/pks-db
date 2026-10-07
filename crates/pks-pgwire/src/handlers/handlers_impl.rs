@@ -1,6 +1,11 @@
 use crate::pg_catalog::PgCatalogSnapshot;
 use super::*;
 /// PG wire 连接 handlers 聚合体。`Clone` 廉价（全 Arc 字段），每连接一个副本。
+///
+/// G-17 pgwire v2：serve 层每连接构建一份本结构（连接级 `ctx` + `router`），
+/// 事务命令（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 族）委托 `router.execute()`
+/// 真执行——router 的 B-8 事务分支自管 `active_txn_id`，连接关闭即随连接
+/// 消亡，跨连接零共享。
 #[derive(Clone)]
 pub struct PksPgWireHandlers {
     /// 共享会话上下文：DataFusion SessionContext 并发安全；v1.1 写面经
@@ -9,17 +14,32 @@ pub struct PksPgWireHandlers {
     ctx: Arc<PksSessionContext>,
     /// 写面执行句柄：DML/DDL 走 DSQP executor（rows_affected 从 DsqpResponse 取）
     db: Arc<PksDb>,
+    /// G-17 v2 连接级 SQL 路由器：事务命令的执行体（复用同一 ctx，`with_context`
+    /// 构造——事务活跃时 DML/SAVEPOINT 经它注入 executor 事务工作集）。
+    router: Arc<PksSqlRouter>,
     api_key: Option<Arc<str>>,
     max_rows: usize,
     server_version: String,
 }
 
+/// 连接序号（进程内单调）：G-15 会话级临时表的会话 id 来源——每连接一个
+/// router，连接 id 即会话 id，临时表物理名 `pg_temp_c<N>_<name>` 天然不撞。
+static CONN_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 impl PksPgWireHandlers {
     pub fn new(db: Arc<PksDb>, api_key: Option<Arc<str>>, max_rows: usize) -> Self {
         let ctx = Arc::new(PksSessionContext::new(&db));
+        // G-15：绑定连接级会话 id，使 `CREATE TEMPORARY TABLE` 在本连接内可用、
+        // 跨连接不可见、连接关闭（router Drop）自动清理——PG 的会话级语义。
+        let conn_id = CONN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let router = Arc::new(
+            PksSqlRouter::with_context(Arc::clone(&db), Arc::clone(&ctx))
+                .with_session_id(format!("c{conn_id}")),
+        );
         Self {
             ctx,
             db,
+            router,
             api_key,
             max_rows,
             // libpq 系驱动把 server_version 开头解析为 PG 主版本号，低于 9.0 直接
@@ -46,6 +66,7 @@ impl PgWireServerHandlers for PksPgWireHandlers {
         Arc::new(PksSimpleQueryHandler {
             ctx: Arc::clone(&self.ctx),
             db: Arc::clone(&self.db),
+            router: Arc::clone(&self.router),
             max_rows: self.max_rows,
         })
     }
@@ -54,6 +75,7 @@ impl PgWireServerHandlers for PksPgWireHandlers {
         Arc::new(PksExtendedQueryHandler {
             ctx: Arc::clone(&self.ctx),
             db: Arc::clone(&self.db),
+            router: Arc::clone(&self.router),
             max_rows: self.max_rows,
         })
     }
@@ -66,6 +88,7 @@ impl PgWireServerHandlers for PksPgWireHandlers {
 struct PksSimpleQueryHandler {
     ctx: Arc<PksSessionContext>,
     db: Arc<PksDb>,
+    router: Arc<PksSqlRouter>,
     max_rows: usize,
 }
 
@@ -91,7 +114,7 @@ impl SimpleQueryHandler for PksSimpleQueryHandler {
         if sql.is_empty() || sql == ";" {
             return Ok(vec![Response::EmptyQuery]);
         }
-        route_and_execute(&self.ctx, &self.db, sql, self.max_rows).await
+        route_and_execute(&self.ctx, &self.db, &self.router, sql, self.max_rows).await
     }
 }
 
@@ -99,18 +122,24 @@ impl SimpleQueryHandler for PksSimpleQueryHandler {
 ///
 /// v1.1 写面：INSERT/UPDATE/DELETE 转译 DSQP 经 executor 执行（rows_affected
 /// 进 CommandComplete 标签）；CREATE TABLE/DROP TABLE 同道（DDL 转译失败时由
-/// executor 报错）。EXPLAIN/SHOW/BEGIN 等仍 0A000 拒绝（v1.1 放行面仅三类）。
+/// executor 报错）。EXPLAIN/SHOW 仍 0A000 拒绝（放行面仅三类）。
 ///
 /// v1.2 目录网关：pg_catalog/information_schema 查询 + version()/SHOW
 /// server_version_num 在 classify 之前拦截——目录是 pgwire 协议面的组成
 /// （sqlsmith/psql/BI 工具连上就拉），不是查询引擎能力，快照直出。
+///
+/// G-17 pgwire v2：BEGIN/COMMIT/ROLLBACK/SAVEPOINT 族由目录网关的会话命令
+/// 分支拦截，委托 `router`（per-connection `PksSqlRouter`）真执行——事务
+/// 工作集挂 executor `txn_workspace`，ROLLBACK 真撤写；事务内 DML 经
+/// `execute_write` 注入 `via.transaction_id` 同挂工作集。
 pub(crate) async fn route_and_execute(
     ctx: &PksSessionContext,
     db: &Arc<PksDb>,
+    router: &Arc<PksSqlRouter>,
     sql: &str,
     max_rows: usize,
 ) -> PgWireResult<Vec<Response>> {
-    if let Some(resp) = try_catalog_gateway(ctx, db, sql, max_rows).await {
+    if let Some(resp) = try_catalog_gateway(ctx, db, router, sql, max_rows).await {
         return resp;
     }
     match classify_sql(sql)? {
@@ -119,7 +148,7 @@ pub(crate) async fn route_and_execute(
             Ok(vec![query_response(fields, rows)])
         }
         SqlCategory::Dml | SqlCategory::Ddl => {
-            let tag = execute_write(db, sql).await?;
+            let tag = execute_write(db, Some(router), sql).await?;
             Ok(vec![Response::Execution(tag)])
         }
         SqlCategory::Unsupported => {
@@ -128,7 +157,7 @@ pub(crate) async fn route_and_execute(
             }
             Err(user_error(
                 SQLSTATE_NOT_SUPPORTED,
-                "unsupported statement: v1.1 allows Query/DML/DDL only (EXPLAIN/SHOW/BEGIN are rejected)",
+                "unsupported statement: v1.2 allows Query/DML/DDL/txn-commands (EXPLAIN/SHOW are rejected)",
             ))
         }
     }
@@ -167,9 +196,14 @@ pub(crate) fn is_session_command(sql: &str) -> bool {
         || lower == "commit" || lower.starts_with("commit;")
         || lower.starts_with("commit ")
         || lower == "end" || lower.starts_with("end;")
+        || lower.starts_with("end ")
         || lower == "rollback" || lower.starts_with("rollback;")
         || lower.starts_with("rollback ")
         || lower.starts_with("abort")
+        // G-17 v2：保存点族放行（无活跃事务由 execute_txn_command 转 25P01）
+        || lower.starts_with("savepoint")
+        || lower.starts_with("release savepoint")
+        || lower.starts_with("release ")
 }
 
 /// 目录查询判定（Parse 放行 + 网关粗筛共用）：
@@ -209,6 +243,7 @@ pub(crate) fn is_catalog_query(sql: &str) -> bool {
 async fn try_catalog_gateway(
     ctx: &PksSessionContext,
     db: &Arc<PksDb>,
+    router: &Arc<PksSqlRouter>,
     sql: &str,
     max_rows: usize,
 ) -> Option<PgWireResult<Vec<Response>>> {
@@ -222,24 +257,14 @@ async fn try_catalog_gateway(
     //    语义由 max_rows/客户端自己兜。SET 是握手足足的兼容面，拒了整个
     //    PG 生态工具都进不来。
     if is_session_command(trimmed) {
-        // 事务命令走框架 TransactionStart/End（ReadyForQuery 带正确 TxnStatus：
-        // BEGIN→'T'，COMMIT/ROLLBACK→'I'——pqxx/libpq 按此字节确认事务态）。
-        // v1 语义：事务内写仍即时生效（autocommit 内核），ROLLBACK 不撤写——
-        // 协议面兼容优先（sqlsmith/psql 脚本能跑），回滚语义是已登记能力缺口。
-        if lower.starts_with("begin") || lower.starts_with("start transaction") {
-            return Some(Ok(vec![Response::TransactionStart(
-                pgwire::api::results::Tag::new("BEGIN"),
-            )]));
-        }
-        if lower.starts_with("commit") || lower.starts_with("end") {
-            return Some(Ok(vec![Response::TransactionEnd(
-                pgwire::api::results::Tag::new("COMMIT"),
-            )]));
-        }
-        if lower.starts_with("rollback") || lower.starts_with("abort") {
-            return Some(Ok(vec![Response::TransactionEnd(
-                pgwire::api::results::Tag::new("ROLLBACK"),
-            )]));
+        // G-17 pgwire v2：事务命令委托 per-connection router 真执行——
+        // BEGIN → executor 开事务（txn_id 入 router.active_txn_id）；
+        // 事务内 DML 注入 via.transaction_id 挂 txn_workspace；
+        // COMMIT 落盘 / ROLLBACK 撤工作集 / SAVEPOINT 族按保存点语义。
+        // ReadyForQuery 的 TxnStatus 仍由框架按 Response 变体维护
+        //（TransactionStart→'T'，TransactionEnd→'I'）。
+        if !lower.starts_with("set ") && !lower.starts_with("reset ") {
+            return Some(execute_txn_command(router, trimmed).await);
         }
         // SET/RESET：接受即成功（v1 会话无状态）
         return Some(Ok(vec![Response::Execution(pgwire::api::results::Tag::new("SET"))]));
@@ -352,6 +377,112 @@ async fn try_catalog_gateway(
     // （目录表未注册 DF，会报 table not found，与 v1.1 行为一致可预期）
     let _ = ctx;
     None
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// G-17 pgwire v2：事务命令真执行（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 族）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// 事务命令执行：per-connection `PksSqlRouter` 委托。
+///
+/// 语义（与 HTTP /sql 路径同源，route.rs B-8 事务分支）：
+/// - BEGIN → executor 开事务，`transaction_id` 入 router（连接级状态）
+/// - COMMIT → 工作集落盘；ROLLBACK → 工作集丢弃（真撤写）
+/// - SAVEPOINT / ROLLBACK TO / RELEASE → 保存点族（无活跃事务 → 25P01 拒绝）
+///
+/// 命令标签（CommandComplete 第一段）与 ReadyForQuery 的 TxnStatus 分离：
+/// 协议状态字节由框架按 Response 变体维护（TransactionStart→'T'，
+/// TransactionEnd→'I'），本函数只负责执行与标签。
+///
+/// Parse 失败的兜底：is_session_command 已按前缀放行（BEGIN WORK 等方言
+/// 形态 sqlparser 或有不吃），parse 不出时按前缀空回——保持 v1 对 pqxx/
+/// sqlsmith 的兼容面不因本改造收窄。
+async fn execute_txn_command(
+    router: &Arc<PksSqlRouter>,
+    sql: &str,
+) -> PgWireResult<Vec<Response>> {
+    use sqlparser::ast::Statement;
+
+    let parsed = crate::sql_compat::parser::parse_sql(sql).ok();
+    let first = parsed.as_deref().and_then(|s| s.first());
+    // PG 语义：无活跃事务的 COMMIT/ROLLBACK 是 no-op 成功（Warning + 正常标签，
+    // ReadyForQuery 保持 'I'）。executor 的 Commit/Rollback 强制要求
+    // transaction_id（DSQP validation "transaction_id must not be empty"），
+    // 无事务时跳过 executor 直接回协议成功——驱动的多余 COMMIT 不炸连接。
+    let txn_active = router.active_txn().is_some();
+    let is_commit_like = matches!(
+        first,
+        Some(Statement::Commit { .. }) | Some(Statement::Rollback { savepoint: None, .. })
+    );
+    if is_commit_like && !txn_active {
+        let lower = sql.trim().to_ascii_lowercase();
+        let tag = if lower.starts_with("rollback") || lower.starts_with("abort") {
+            "ROLLBACK"
+        } else {
+            "COMMIT"
+        };
+        return Ok(vec![Response::TransactionEnd(pgwire::api::results::Tag::new(tag))]);
+    }
+    match first {
+        Some(Statement::StartTransaction { .. }) => {
+            run_txn(router, sql).await?;
+            Ok(vec![Response::TransactionStart(pgwire::api::results::Tag::new("BEGIN"))])
+        }
+        Some(Statement::Commit { .. }) => {
+            run_txn(router, sql).await?;
+            Ok(vec![Response::TransactionEnd(pgwire::api::results::Tag::new("COMMIT"))])
+        }
+        Some(Statement::Rollback { savepoint: None, .. }) => {
+            run_txn(router, sql).await?;
+            Ok(vec![Response::TransactionEnd(pgwire::api::results::Tag::new("ROLLBACK"))])
+        }
+        Some(Statement::Rollback { savepoint: Some(_), .. }) => {
+            run_txn(router, sql).await?;
+            // ROLLBACK TO SAVEPOINT 不是事务终结——回 Execution（连接仍在 'T' 态）
+            Ok(vec![Response::Execution(pgwire::api::results::Tag::new("ROLLBACK"))])
+        }
+        Some(Statement::Savepoint { .. }) => {
+            run_txn(router, sql).await?;
+            Ok(vec![Response::Execution(pgwire::api::results::Tag::new("SAVEPOINT"))])
+        }
+        Some(Statement::ReleaseSavepoint { .. }) => {
+            run_txn(router, sql).await?;
+            Ok(vec![Response::Execution(pgwire::api::results::Tag::new("RELEASE"))])
+        }
+        // parse 失败/多语句/未识别事务形态 → v1 空回兜底（前缀判定已由
+        // is_session_command 保证 begin/commit/rollback 三族之一）
+        _ => {
+            let lower = sql.trim().to_ascii_lowercase();
+            if lower.starts_with("begin") || lower.starts_with("start transaction") {
+                Ok(vec![Response::TransactionStart(pgwire::api::results::Tag::new("BEGIN"))])
+            } else if lower.starts_with("rollback") || lower.starts_with("abort") {
+                Ok(vec![Response::TransactionEnd(pgwire::api::results::Tag::new("ROLLBACK"))])
+            } else {
+                Ok(vec![Response::TransactionEnd(pgwire::api::results::Tag::new("COMMIT"))])
+            }
+        }
+    }
+}
+
+/// 单条事务命令执行（super_admin 身份，与读写面同一凭证语义）。
+/// 错误映射：executor 报"no active transaction"（SAVEPOINT 族事务外）
+/// → SQLSTATE 25P01；其余 → XX000 内部错误。
+async fn run_txn(router: &Arc<PksSqlRouter>, sql: &str) -> PgWireResult<()> {
+    principal_context::scope_with_auth(
+        Some(Principal::super_admin("pgwire")),
+        None,
+        router.execute(sql),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("no active transaction") {
+            user_error(SQLSTATE_NO_ACTIVE_TXN, msg)
+        } else {
+            user_error(SQLSTATE_INTERNAL, format!("transaction command failed: {msg}"))
+        }
+    })
 }
 
 // ── extended query（tokio-postgres/psycopg3/JDBC 默认路径）──

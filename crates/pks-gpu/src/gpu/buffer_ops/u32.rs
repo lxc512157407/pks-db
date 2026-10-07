@@ -43,6 +43,7 @@ impl GpuContext {
             }
             m
         } else {
+            // SAFETY: buf 是本 ctx 持有的有效 vk::Buffer 句柄（create_buffer 创建且尚未销毁），取其 memoryRequirements 无副作用。
             let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
             if data_bytes > mem_reqs.size {
                 return Err(format!(
@@ -61,8 +62,10 @@ impl GpuContext {
             let alloc_info = vk::MemoryAllocateInfo::default()
                 .allocation_size(mem_reqs.size)
                 .memory_type_index(mem_type);
+            // SAFETY: alloc_info 基于 buf 的 mem_reqs（data 容量边界已校验）与合法 mem_type_index；self.device 有效。
             let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
                 .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+            // SAFETY: buf 与刚分配的 memory 同 device、类型匹配；旧路径首次绑定合法。
             unsafe {
                 self.device
                     .bind_buffer_memory(buf, memory, 0)
@@ -72,6 +75,7 @@ impl GpuContext {
             memory
         };
         // map + copy（已绑定内存复用，零分配）
+        // SAFETY: memory 是 HOST_VISIBLE|HOST_COHERENT 合法分配，大小 mem_reqs.size >= data_bytes（data 容量已校验）；copy_nonoverlapping 写入 data.len() 个 u32（=data_bytes 字节）落在映射区内；ptr 来自成功 map_memory，随后 unmap 配对。
         unsafe {
             let ptr = self
                 .device
@@ -97,6 +101,7 @@ impl GpuContext {
         let memory = if let Some(m) = existing {
             m
         } else {
+            // SAFETY: buf 是本 ctx 持有的有效 vk::Buffer 句柄（create_buffer 创建且尚未销毁），取其 memoryRequirements 无副作用。
             let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
             let mem_type = self
                 .find_memory_type(
@@ -107,8 +112,10 @@ impl GpuContext {
             let alloc_info = vk::MemoryAllocateInfo::default()
                 .allocation_size(mem_reqs.size)
                 .memory_type_index(mem_type);
+            // SAFETY: alloc_info 基于 buf 的 mem_reqs（data 容量边界已校验）与合法 mem_type_index；self.device 有效。
             let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
                 .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+            // SAFETY: buf 与刚分配的 memory 同 device、类型匹配；旧路径首次绑定合法。
             unsafe {
                 self.device
                     .bind_buffer_memory(buf, memory, 0)
@@ -117,6 +124,7 @@ impl GpuContext {
             self.buffer_mem.write().insert(raw, memory);
             memory
         };
+        // SAFETY: buf 有效且尚未绑定内存，取其 memoryRequirements 用于容量换算。
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
         // #32 FIX: 校验 count 不超过 buffer 实际内存容量
         let max_u32_count = (mem_reqs.size / std::mem::size_of::<u32>() as u64) as usize;
@@ -126,6 +134,7 @@ impl GpuContext {
                 count, max_u32_count, mem_reqs.size
             ));
         }
+        // SAFETY: memory 为 HOST_VISIBLE|HOST_COHERENT 合法分配；map 范围 mem_reqs.size 覆盖 count 个 u32（count<=max_u32_count 已校验 L133）；from_raw_parts 读 count 个 u32 不越界；随后 unmap 配对。
         unsafe {
             let ptr = self
                 .device

@@ -195,6 +195,8 @@ impl super::super::PksEngine {
             .enumerate()
             .map(|(i, (key, _))| (key.as_slice(), all_offsets[i]))
             .collect();
+        // SAFETY: `engine_ptr` 由 `self as *const Self` 得到，self 由 Arc<PksEngine> 持有，
+        // 闭包 `key_at_offset` 在当前线程同步执行（replace_batch 同步调用），期间 self 不会释放。
         let engine_ptr = self as *const Self;
         let results = ns
             .index

@@ -33,7 +33,10 @@ fn make_entity() -> EntityDef {
         fields,
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    }
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+}
 }
 
 fn make_row(seq: i64) -> HashMap<String, Value> {

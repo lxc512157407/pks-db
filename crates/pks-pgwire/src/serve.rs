@@ -123,7 +123,6 @@ pub async fn serve_listener(db: Arc<PksDb>, cfg: &PgWireConfig, listener: TcpLis
     }
     tracing::info!(addr = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(), "PG wire server listening");
 
-    let handlers = PksPgWireHandlers::new(db, api_key, cfg.max_rows);
     loop {
         let (socket, peer) = match listener.accept().await {
             Ok(v) => v,
@@ -133,7 +132,11 @@ pub async fn serve_listener(db: Arc<PksDb>, cfg: &PgWireConfig, listener: TcpLis
                 continue;
             }
         };
-        let handlers = handlers.clone();
+        // G-17 pgwire v2：每连接独立 handlers（连接级 PksSessionContext +
+        // PksSqlRouter）——事务命令（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 族）的
+        // 活跃事务状态归属本连接，连接关闭即随连接消亡，跨连接零共享。
+        // ctx/db 本就是 Arc 共享底层 storage，每连接初始化仅注册目录，开销可控。
+        let handlers = PksPgWireHandlers::new(Arc::clone(&db), api_key.clone(), cfg.max_rows);
         tokio::spawn(async move {
             if let Err(e) = pgwire::tokio::process_socket(socket, None, handlers).await {
                 tracing::debug!(peer = %peer, error = %e, "PG wire connection closed with error");

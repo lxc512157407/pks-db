@@ -295,7 +295,12 @@ fn crack_threshold_zero_allows_global_crack_all() {
     let cfg = CrackIvfConfig {
         dim: 4,
         metric: DistanceMetric::L2,
-        split_threshold: 50,
+        // 契约对齐：crack_all 触发需同时过两道门——
+        //   ①向量数 ≥ split_threshold（BATCH16-🟡-10 数据集规模门）
+        //   ②cracking_allowed()（crack_threshold 门，本测试的对象）
+        // 原 split_threshold=50 + 10 向量连①都不过，crack_threshold=0 形同虚设。
+        // 降为 5 使①通过（10 ≥ 5），隔离②的语义验证。
+        split_threshold: 5,
         crack_threshold: 0,
         ..Default::default()
     };

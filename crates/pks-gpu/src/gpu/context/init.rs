@@ -35,8 +35,10 @@ impl GpuContext {
     /// 初始化 GPU 设备
     pub fn new() -> Result<Self, String> {
         let entry =
+            // SAFETY: ash::Entry::load() 仅加载 Vulkan 动态库入口，无前置不变量，失败由 map_err 处理。
             unsafe { ash::Entry::load() }.map_err(|e| format!("Failed to load Vulkan: {}", e))?;
         let instance = Self::create_instance(&entry)?;
+        // SAFETY: instance 为合法 vk::Instance 句柄，枚举物理设备无副作用。
         let physical_devices = unsafe { instance.enumerate_physical_devices() }
             .map_err(|e| format!("Failed to enumerate devices: {}", e))?;
         let (physical_device, queue_family_index) =
@@ -119,6 +121,7 @@ impl GpuContext {
             .application_name(c"pks-db")
             .api_version(vk::API_VERSION_1_0);
         let create_info = vk::InstanceCreateInfo::default().application_info(&app_info);
+        // SAFETY: entry 为合法 ash::Entry；create_info 合法（含 ApplicationInfo），创建 instance 句柄。
         unsafe { entry.create_instance(&create_info, None) }
             .map_err(|e| format!("Failed to create instance: {}", e))
     }
@@ -128,6 +131,7 @@ impl GpuContext {
         physical_devices: &[vk::PhysicalDevice],
     ) -> Result<(vk::PhysicalDevice, u32), String> {
         for &pd in physical_devices {
+            // SAFETY: instance 与 pd（来自 enumerate_physical_devices）均为合法句柄，查询队列族属性无副作用。
             let props = unsafe { instance.get_physical_device_queue_family_properties(pd) };
             for (i, q) in props.iter().enumerate() {
                 if q.queue_flags.contains(vk::QueueFlags::COMPUTE) {
@@ -149,8 +153,10 @@ impl GpuContext {
             .queue_priorities(&queue_priorities);
         let device_create_info =
             vk::DeviceCreateInfo::default().queue_create_infos(std::slice::from_ref(&queue_info));
+        // SAFETY: instance 与 physical_device 合法；device_create_info 合法（含 queue 信息），创建逻辑设备。
         let device = unsafe { instance.create_device(physical_device, &device_create_info, None) }
             .map_err(|e| format!("Failed to create device: {}", e))?;
+        // SAFETY: device 合法；get_device_queue 取已创建的队列句柄，queue_family_index 在范围内。
         let queue = unsafe { device.get_device_queue(queue_family_index, 0) };
         Ok((device, queue))
     }
@@ -160,6 +166,7 @@ impl GpuContext {
         queue_family_index: u32,
     ) -> Result<BaseResources, String> {
         let pipeline_cache =
+            // SAFETY: device 合法；默认 PipelineCacheCreateInfo 合法，创建 pipeline cache 句柄。
             unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }
                 .map_err(|e| format!("Failed to create pipeline cache: {}", e))?;
         let l2 = create_full_pipeline(
@@ -173,11 +180,13 @@ impl GpuContext {
             let info = vk::CommandPoolCreateInfo::default()
                 .queue_family_index(queue_family_index)
                 .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
+            // SAFETY: device 合法；info 含合法 queue_family_index 与 flags，创建命令池句柄。
             unsafe { device.create_command_pool(&info, None) }
                 .map_err(|e| format!("Failed to create command pool: {}", e))?
         };
         let fence = {
             let info = vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
+            // SAFETY: device 合法；info 含 SIGNALED 初始标志，创建 fence 句柄。
             unsafe { device.create_fence(&info, None) }
                 .map_err(|e| format!("Failed to create fence: {}", e))?
         };
@@ -186,6 +195,7 @@ impl GpuContext {
                 .command_pool(command_pool)
                 .level(vk::CommandBufferLevel::PRIMARY)
                 .command_buffer_count(1);
+            // SAFETY: device 合法；info 引用刚创建的 command_pool，分配 1 个 PRIMARY 命令缓冲，[0] 必然存在。
             unsafe { device.allocate_command_buffers(&info) }
                 .map_err(|e| format!("Failed to allocate command buffer: {}", e))?[0]
         };

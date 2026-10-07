@@ -271,7 +271,8 @@ fn smoke_entity() -> EntityDef {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -286,7 +287,8 @@ fn smoke_entity() -> EntityDef {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         ..Default::default()
     }

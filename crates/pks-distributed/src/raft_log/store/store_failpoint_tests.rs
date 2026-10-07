@@ -210,6 +210,8 @@ fn make_test_entry(index: u64, term: u64, table: &str, key: i64) -> RaftLogEntry
 
         index,
 
+        shard_id: 0,
+
         wal_entry,
 
         membership: None,

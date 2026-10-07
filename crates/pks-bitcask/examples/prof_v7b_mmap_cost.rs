@@ -31,6 +31,8 @@ fn main() {
         let f = tempfile::tempfile().expect("tf");
         let d_create = t.elapsed();
         let t = Instant::now();
+        // SAFETY: f 是由 tempfile 创建且可读的临时文件，映射期间不会被截断或 resize；
+        // 后续访问由 mmap 自身边界（mmap.len()）保护，无悬垂指针。
         let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
         let d_map = t.elapsed();
         drop((m, f));

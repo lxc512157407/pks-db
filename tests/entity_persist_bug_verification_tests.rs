@@ -444,7 +444,10 @@ fn create_test_entity(name: &str) -> EntityDef {
         fields: vec![],
         relations: std::collections::HashMap::new(),
         mode: Default::default(),
-    }
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+}
 }
 
 fn setup_temp_dir() -> (TempDir, PathBuf) {

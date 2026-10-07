@@ -287,12 +287,16 @@ fn v2_watch_with_stop_action() {
 #[serial]
 fn v2_allowed_ops_whitelist_rejects() {
     // 安全：白名单外操作应被拒绝（不依赖 executor）
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量写入不会与其它测试竞争；
+    // set_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅改测试专用变量。
     unsafe {
         std::env::set_var("PKS_MCP_ALLOWED_OPS", "query,select");
     }
     let srv = make_server();
     let result =
         srv.call_dsqp(&json!({"operation": "insert", "table": "t1", "data": {"_data": []}}));
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量清除不会与其它测试竞争；
+    // remove_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅清测试专用变量。
     unsafe {
         std::env::remove_var("PKS_MCP_ALLOWED_OPS");
     }
@@ -311,11 +315,15 @@ fn v2_allowed_ops_whitelist_rejects() {
 #[test]
 #[serial]
 fn v2_allowed_ops_empty_string_allows_all() {
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量写入不会与其它测试竞争；
+    // set_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅改测试专用变量。
     unsafe {
         std::env::set_var("PKS_MCP_ALLOWED_OPS", "");
     }
     let srv = make_server();
     let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1"}));
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量清除不会与其它测试竞争；
+    // remove_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅清测试专用变量。
     unsafe {
         std::env::remove_var("PKS_MCP_ALLOWED_OPS");
     }
@@ -328,6 +336,8 @@ fn v2_allowed_ops_empty_string_allows_all() {
 
 #[test]
 fn v2_debug_log_path_no_panic() {
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量写入不会与其它测试竞争；
+    // set_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅改测试专用变量。
     unsafe {
         std::env::set_var("PKS_MCP_DEBUG", "1");
     }
@@ -336,6 +346,8 @@ fn v2_debug_log_path_no_panic() {
         "operation": "query", "table": "debug_table",
         "filters": {"age": 30}, "select": ["debug_table.name"], "data": {"key": "value"}
     }));
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量清除不会与其它测试竞争；
+    // remove_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅清测试专用变量。
     unsafe {
         std::env::remove_var("PKS_MCP_DEBUG");
     }
@@ -344,12 +356,16 @@ fn v2_debug_log_path_no_panic() {
 
 #[test]
 fn v2_debug_log_with_pagination() {
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量写入不会与其它测试竞争；
+    // set_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅改测试专用变量。
     unsafe {
         std::env::set_var("PKS_MCP_DEBUG", "1");
     }
     let srv = make_server();
     let result =
         srv.call_dsqp(&json!({"operation": "query", "table": "t1", "page": 3, "page_size": 25}));
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量清除不会与其它测试竞争；
+    // remove_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅清测试专用变量。
     unsafe {
         std::env::remove_var("PKS_MCP_DEBUG");
     }

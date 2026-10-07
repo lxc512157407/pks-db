@@ -43,9 +43,12 @@ impl Journal {
         // access denied / os error 5）。空 journal 改用临时文件占位映射，后续 ensure_mmap
         // 会在首次读取时用 writer.file 重新映射真实文件（与 VLogSegment::open 一致）。
         let mmap = if write_pos > 0 {
+            // SAFETY: `file` 已成功 open 且可读，Mmap::map 映射其当前全部字节；
+            // 映射期间不会被截断/resize（仅追加写入），越界读取由 ensure_mmap 重建映射处理。
             unsafe { Mmap::map(&file)? }
         } else {
             let empty_file = tempfile::tempfile()?;
+            // SAFETY: `empty_file` 为新建且可读的临时文件，映射零长内容无悬垂与别名问题。
             unsafe { Mmap::map(&empty_file)? }
         };
 
@@ -92,6 +95,7 @@ impl Journal {
             // ephemeral 无 mmap；MmapState 需要占位——空 Vec 无法转 Mmap，
             // 用 tempfile 0 字节占位映射（一次性的，µs 后即被读路径绕过）
             mmap_state: ArcSwap::from_pointee(MmapState {
+                // SAFETY: 临时文件有效且可读，映射其内容；ephemeral 模式读路径走 mem 分支，不依赖此映射。
                 mmap: unsafe { Mmap::map(&tempfile::tempfile()?)? },
                 len: 0,
             }),

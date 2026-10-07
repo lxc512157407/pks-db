@@ -181,6 +181,10 @@ mod mcp_production_stability_tests;
 #[cfg(all(test, feature = "http-server"))]
 mod http_attack_tests;
 
+/// `/sql` 端点 RBAC 端到端回归（身份管线三层链路：scope → identity_aware → 门）。
+#[cfg(all(test, feature = "sql-compat", feature = "datafusion-integration"))]
+mod http_sql_rbac_tests;
+
 #[cfg(all(test, feature = "http-server"))]
 mod round05_http_security_tests;
 

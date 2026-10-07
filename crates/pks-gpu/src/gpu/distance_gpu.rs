@@ -27,6 +27,7 @@ impl GpuContext {
         buf2: vk::Buffer,
         range2: u64,
     ) -> Result<vk::DescriptorSet, String> {
+        // SAFETY: desc_pool 为合法 descriptor pool；reset 清空后其内容与布局由后续 write 重新填充。
         unsafe {
             self.device
                 .reset_descriptor_pool(desc_pool, vk::DescriptorPoolResetFlags::empty())
@@ -35,6 +36,7 @@ impl GpuContext {
         let ds_alloc = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(desc_pool)
             .set_layouts(std::slice::from_ref(ds_layout));
+        // SAFETY: desc_pool 与 ds_alloc.set_layouts（来自已创建的 descriptor set layout）合法；分配 1 个描述符集，ds[0] 必然存在。
         let ds = unsafe { self.device.allocate_descriptor_sets(&ds_alloc) }
             .map_err(|e| format!("Failed to allocate descriptor sets: {}", e))?;
         let infos = [
@@ -60,6 +62,7 @@ impl GpuContext {
                     .buffer_info(std::slice::from_ref(&infos[i]))
             })
             .collect();
+        // SAFETY: writes 中每个 WriteDescriptorSet 指向合法 descriptor set 与已 bind 内存的 buffer（buf0..2 容量已校验）；dst_binding 在 layout 范围内，更新无副作用。
         unsafe {
             self.device.update_descriptor_sets(&writes, &[]);
         }

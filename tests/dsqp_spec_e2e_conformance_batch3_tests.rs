@@ -158,16 +158,16 @@ fn c3_kg_add_and_query_triple() {
     let server = setup();
 
     // kg_add（spec §2.7：subject/predicate/object 顶层字段）
-    let v = call(&server, json!({"operation":"graph","action":"kg_add",
+    let v = call(&server, json!({"operation":"graph","action":"kg_add","table":"kg_spec",
                "subject":"Rust","predicate":"是","object":"编程语言"}));
     assert_eq!(v["status"], "success", "kg_add: {v}");
 
-    let v = call(&server, json!({"operation":"graph","action":"kg_add",
+    let v = call(&server, json!({"operation":"graph","action":"kg_add","table":"kg_spec",
                "subject":"张三","predicate":"管理","object":"李四"}));
     assert_eq!(v["status"], "success", "kg_add 二: {v}");
 
     // kg_query（按 subject 查三元组）
-    let v = call(&server, json!({"operation":"graph","action":"kg_query",
+    let v = call(&server, json!({"operation":"graph","action":"kg_query","table":"kg_spec",
                "subject":"Rust"}));
     assert_eq!(v["status"], "success", "kg_query: {v}");
     let s = serde_json::to_string(&v).unwrap();
@@ -183,13 +183,13 @@ fn c3_kg_path_query() {
     let server = setup();
 
     // 造链条：张三 -管理-> 李四 -管理-> 王五
-    let _ = call(&server, json!({"operation":"graph","action":"kg_add",
+    let _ = call(&server, json!({"operation":"graph","action":"kg_add","table":"kg_spec",
                "subject":"张三","predicate":"管理","object":"李四"}));
-    let _ = call(&server, json!({"operation":"graph","action":"kg_add",
+    let _ = call(&server, json!({"operation":"graph","action":"kg_add","table":"kg_spec",
                "subject":"李四","predicate":"管理","object":"王五"}));
 
     // kg_path（spec §2.7：subject + predicates 逗号链）
-    let v = call(&server, json!({"operation":"graph","action":"kg_path",
+    let v = call(&server, json!({"operation":"graph","action":"kg_path","table":"kg_spec",
                "subject":"张三","predicates":"管理"}));
     assert_eq!(v["status"], "success", "kg_path: {v}");
     let s = serde_json::to_string(&v).unwrap();
@@ -201,19 +201,19 @@ fn c3_kg_path_query() {
 fn c3_kg_transitive_closure_and_forward_reason() {
     let server = setup();
 
-    let _ = call(&server, json!({"operation":"graph","action":"kg_add",
+    let _ = call(&server, json!({"operation":"graph","action":"kg_add","table":"kg_spec",
                "subject":"A","predicate":"knows","object":"B"}));
-    let _ = call(&server, json!({"operation":"graph","action":"kg_add",
+    let _ = call(&server, json!({"operation":"graph","action":"kg_add","table":"kg_spec",
                "subject":"B","predicate":"knows","object":"C"}));
 
     // 传递闭包（max_depth 触发路由；实现契约：subject+predicate（沿哪条
     // 关系闭包）+max_depth，见 kg_reasoning.rs execute_kg_transitive_closure）
-    let v = call(&server, json!({"operation":"graph","action":"kg_query",
+    let v = call(&server, json!({"operation":"graph","action":"kg_query","table":"kg_spec",
                "subject":"A","predicate":"knows","max_depth":3}));
     assert_eq!(v["status"], "success", "kg 传递闭包: {v}");
 
     // 前向推理
-    let v = call(&server, json!({"operation":"graph","action":"kg_reason",
+    let v = call(&server, json!({"operation":"graph","action":"kg_reason","table":"kg_spec",
                "subject":"A"}));
     assert_eq!(v["status"], "success", "kg_forward_reason: {v}");
 }
@@ -222,10 +222,10 @@ fn c3_kg_transitive_closure_and_forward_reason() {
 fn c3_kg_stats() {
     let server = setup();
 
-    let _ = call(&server, json!({"operation":"graph","action":"kg_add",
+    let _ = call(&server, json!({"operation":"graph","action":"kg_add","table":"kg_spec",
                "subject":"X","predicate":"rel","object":"Y"}));
 
-    let v = call(&server, json!({"operation":"graph","action":"kg_stats"}));
+    let v = call(&server, json!({"operation":"graph","action":"kg_stats","table":"kg_spec"}));
     assert_eq!(v["status"], "success", "kg_stats: {v}");
 }
 

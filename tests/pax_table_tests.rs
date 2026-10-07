@@ -36,7 +36,8 @@ fn make_entity() -> EntityDef {
             max_length: None,
             auto_increment: false,
 
-        },
+            default_expr: None,
+},
         FieldDef {
             name: "name".into(),
             field_type: FieldType::String,
@@ -51,7 +52,8 @@ fn make_entity() -> EntityDef {
             max_length: None,
             auto_increment: false,
 
-        },
+                    default_expr: None,
+},
         FieldDef {
             name: "score".into(),
             field_type: FieldType::F64,
@@ -66,7 +68,8 @@ fn make_entity() -> EntityDef {
             max_length: None,
             auto_increment: false,
 
-        },
+                    default_expr: None,
+},
     ];
     e
 }

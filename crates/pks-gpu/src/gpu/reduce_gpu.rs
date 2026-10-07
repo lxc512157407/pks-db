@@ -161,6 +161,7 @@ impl GpuContext {
         scratch_buf: vk::Buffer,
         scratch_bytes: u64,
     ) -> Result<vk::DescriptorSet, String> {
+        // SAFETY: self.reduce_desc_pool 为合法 descriptor pool；reset 清空后由后续 write 重新填充。
         unsafe {
             self.device
                 .reset_descriptor_pool(self.reduce_desc_pool, vk::DescriptorPoolResetFlags::empty())
@@ -169,6 +170,7 @@ impl GpuContext {
         let ds_alloc = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(self.reduce_desc_pool)
             .set_layouts(std::slice::from_ref(&self.reduce_descriptor_set_layout));
+        // SAFETY: self.reduce_desc_pool 与 ds_alloc.set_layouts（reduce_descriptor_set_layout）合法；分配 1 个描述符集，ds[0] 必然存在。
         let ds = unsafe { self.device.allocate_descriptor_sets(&ds_alloc) }
             .map_err(|e| format!("Failed to allocate reduce descriptor sets: {}", e))?;
         let infos = [
@@ -194,6 +196,7 @@ impl GpuContext {
                     .buffer_info(std::slice::from_ref(&infos[i]))
             })
             .collect();
+        // SAFETY: writes 中每个 WriteDescriptorSet 指向合法 descriptor set 与已 bind 内存的 buffer（data/result/scratch 容量已校验）；dst_binding 在 layout 范围内，更新无副作用。
         unsafe {
             self.device.update_descriptor_sets(&writes, &[]);
         }

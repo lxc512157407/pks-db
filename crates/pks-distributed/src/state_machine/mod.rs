@@ -111,7 +111,7 @@ pub struct PksDbStateMachine {
     /// 键含 term（CR-2026-09-06-E3）：分叉重放的新 term 条目不被旧 term 的
     /// 同 index 记录误吞（详见 apply 注释）。
     /// restore_snapshot 时清空（快照已含全部状态，旧 set 作废）。
-    applied_indices: parking_lot::Mutex<std::collections::HashSet<(u64, u64)>>,
+    applied_indices: parking_lot::Mutex<std::collections::HashSet<(u64, u64, u64)>>,
     /// 缓存失效回调（Phase 2 分布式缓存中毒修复）。
     ///
     /// 当 DML 经 Raft apply 时（Leader 本地 apply + Follower 复制 apply 都走

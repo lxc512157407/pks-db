@@ -49,6 +49,8 @@ async fn route_unlocalized_external_to_datafusion() {
         }
         RouteResult::Dsqp(_) => panic!("未本地化外部表不应走 DSQP 路径"),
         RouteResult::DataFusionCacheHit(_) => panic!("首次查询不应命中缓存"),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     }
 }
 
@@ -104,6 +106,8 @@ async fn route_localized_external_to_dsqp() {
         }
         RouteResult::DataFusion(_) => panic!("已本地化外部表应走 DSQP 快路径"),
         RouteResult::DataFusionCacheHit(_) => panic!("首次查询不应命中缓存"),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     }
 }
 
@@ -143,6 +147,8 @@ async fn route_pure_local_table_to_dsqp() {
         }
         RouteResult::DataFusion(_) => panic!("纯本地表简单查询应走 DSQP 路径"),
         RouteResult::DataFusionCacheHit(_) => panic!("首次查询不应命中缓存"),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     }
 }
 
@@ -221,6 +227,8 @@ async fn qualify_routes_to_datafusion() {
             batches.iter().map(|b| b.num_rows()).sum::<usize>()
         }
         RouteResult::Dsqp(_) => panic!("QUALIFY 必须走 DataFusion，不能走 DSQP 转译"),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     };
     assert_eq!(n, 2, "QUALIFY 过滤后应为 2 行，got {n}");
 }
@@ -276,5 +284,7 @@ async fn drop_table_then_recreate_selects_new_schema() {
                 assert!(row.contains_key(col), "DSQP 路径缺列 {col}，实际行: {row:?}");
             }
         }
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     }
 }

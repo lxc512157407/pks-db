@@ -186,8 +186,9 @@ fn build_node(id: u64, segment: u16, dir: &std::path::Path) -> NodeRig {
 /// - P28：批量 insert 的 compact 展开改 schema 序（HashMap 随机序与
 ///   apply 侧 schema 位置对齐冲突 = 每次运行随机的字段互换）
 ///
-/// 已知残余：选举瞬态窗口内首个请求可能撞 hop 熔断（快速失败），
-/// 测试侧 3×500ms 重试通常可过；偶发全撞时整跑失败（~1/5）。
+/// 残余窗口（收敛判定后 → 写入间 Leader 退位的 TOCTOU）：insert 侧 3×500ms
+/// 重试兜底；DDL 同款重试（共识幂等：replicate 失败重做共识，已 apply 则
+/// 本地 ValidationError 被吞，见 ddl.rs create_table__shell 幂等容错）。
 #[test]
 fn sql_layer_control_plane_three_node_e2e() {
     // 控制面强制鉴权（铁律 20）：测试进程内设集群共享 key——GrpcNodeClient
@@ -213,12 +214,37 @@ fn sql_layer_control_plane_three_node_e2e() {
     // 真选举自组织：等待各 shard 组选出 Leader（election timeout 量级，留足余量）
     wait_leaders_elected(&[&n1, &n2, &n3]);
 
-    // DDL：N1 建表一次（经 Raft 复制到 N2/N3；真选举拓扑下 DDL 分片语义
-    // 由目标 shard leader 的 coordinator 复制——本 E2E 的核心断言面）
-    scope_with_auth_sync(Some(Principal::super_admin("e2e")), None, || {
-        n1.db.create_table(entity_user())
-    })
-    .expect("N1 建表（含 DDL 复制）应成功");
+    // DDL：嵌入路径语义 = DDL 由 Leader 的 coordinator 发起共识（DML 有 P20a
+    // 自动转发，DDL 各层无自动转发——控制面/嵌入 API 同口径，调用方须发给
+    // Leader）。解析当前全局 Leader 并在其上建表；重试（3 次 × 500ms）容忍
+    // 选举瞬态（Leader 退位重选后 known_leader 更新前的窗口）。
+    let mut ddl_ok = false;
+    for attempt in 0..3 {
+        let leader_id = n1
+            .runtime
+            .coordinator
+            .known_leader()
+            .expect("选举已收敛，known_leader 应非 None");
+        // rig 与节点 id 一一对应（build_node(1/2/3)）
+        let leader_rig = match leader_id.0 {
+            1 => &n1,
+            2 => &n2,
+            _ => &n3,
+        };
+        match scope_with_auth_sync(Some(Principal::super_admin("e2e")), None, || {
+            leader_rig.db.create_table(entity_user())
+        }) {
+            Ok(_) => {
+                ddl_ok = true;
+                break;
+            }
+            Err(e) => {
+                eprintln!("[E2E] create_table 第 {attempt} 次失败: {e}，重试");
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+    assert!(ddl_ok, "建表（含 DDL 复制）3 次重试后仍失败");
 
     // DDL 复制最终一致窗口：第三节点 apply 完成前的 insert 到达会 not found
     //（replicate 返回 = 多数派已 apply，不保证全员；重选后的 shard 还需
@@ -316,46 +342,74 @@ fn wait_ctrl_ready(port: u16) {
     panic!("控制面 {port} 未就绪");
 }
 
-/// 等待集群各 shard 组选举收敛：判据 = 三节点 × (默认+各 shard) 的 coordinator
-/// 角色两态分布稳定（每 shard 组恰有 Leader，且任一节点视角不再变化）。
-/// 实现从简：轮询 n1 各 coordinator 的 known Leader（Follower 认知非 None）
-/// 或本机是 Leader——真选举下（背景心跳驱动）10s 内必收敛。
+/// 等待集群各 shard 组选举收敛。判据 = **每个节点** × (全局 + 各 shard) 的
+/// coordinator 均满足「本机是 Leader **或** 已认知 Leader（known_leader 非
+/// None，即收到过合法心跳/选票）」。
+///
+/// 历史：旧判据 B 用「任一节点的全局 coordinator 有 known_leader」近似放行
+/// 全部组——term=0 且非 Leader 的 coordinator（从未参与任何选举）会被放过，
+/// 后续 DDL/写路由无法解析目标 Leader，直接落本地 replicate_batch 撞
+/// 「非 Leader 拒写」（生产形态快速失败，P20 语义正确，测试就绪判据错了）。
+/// 表现为偶发：DDL 无重试直接炸（~1/5），或 insert 3 次重试全撞窗口。
 fn wait_leaders_elected(rigs: &[&NodeRig]) {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     loop {
-        let mut resolved = 0;
-        let total;
-        {
-            let rt = rigs[0].runtime.clone();
-            let shards = rt.shard_coordinators_snapshot();
-            total = 1 + shards.len();
-            // 判据 A：本机某 coordinator 是 Leader
-            if rt.coordinator.stats().role.is_leader() {
+        let mut resolved = 0usize;
+        let mut total = 0usize;
+        for rig in rigs {
+            let rt = rig.runtime.clone();
+            // 全局组
+            total += 1;
+            if group_converged(&rt.coordinator) {
                 resolved += 1;
             }
-            for (_, c) in &shards {
-                if c.stats().role.is_leader() {
+            // 各 shard 组（与全局同类型 coordinator，同一判据）
+            for (_, c) in rt.shard_coordinators_snapshot() {
+                total += 1;
+                if group_converged(&c) {
                     resolved += 1;
                 }
             }
-            // 判据 B（Leader 在别节点）：known leader 认知建立（心跳已到）
-            // ——任一节点视角，本机是 Follower 但收到过合法心跳即算该组收敛
-            if resolved < total && rigs.iter().any(|r| {
-                !r.runtime.coordinator.stats().role.is_leader()
-                    && r.runtime.coordinator.known_leader().is_some()
-            }) {
-                resolved = total; // 至少 shard0 已收敛，近似放行（DDL 写会重试路由）
-            }
         }
-        if resolved >= total {
-            eprintln!("[E2E] 选举收敛（{resolved}/{total} 视角满足）");
+        if total > 0 && resolved >= total {
+            eprintln!("[E2E] 选举收敛（{resolved}/{total} 组全员视角满足）");
             return;
         }
         if std::time::Instant::now() > deadline {
-            panic!("背景选举超时：{resolved}/{total} shard 组无 Leader 收敛");
+            for rig in rigs {
+                let rt = rig.runtime.clone();
+                let st = rt.coordinator.stats();
+                if !group_converged(&rt.coordinator) {
+                    eprintln!(
+                        "[E2E诊断] 全局组未收敛: role={:?} term={} known={:?} contact={:?}",
+                        st.role,
+                        st.current_term,
+                        rt.coordinator.known_leader(),
+                        rt.coordinator.millis_since_leader_contact()
+                    );
+                }
+                for (sid, c) in rt.shard_coordinators_snapshot() {
+                    let st = c.stats();
+                    if !group_converged(&c) {
+                        eprintln!(
+                            "[E2E诊断] shard{sid} 未收敛: role={:?} term={} known={:?} contact={:?}",
+                            st.role,
+                            st.current_term,
+                            c.known_leader(),
+                            c.millis_since_leader_contact()
+                        );
+                    }
+                }
+            }
+            panic!("背景选举超时：{resolved}/{total} 组未全员收敛");
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// 单组收敛判据：本机是 Leader，或已认知本组合法 Leader（心跳/选票已到）
+fn group_converged(c: &ReplicationCoordinator) -> bool {
+    c.stats().role.is_leader() || c.known_leader().is_some()
 }
 
 /// TCP 探测本机端口可连（Raft server 就绪探针）

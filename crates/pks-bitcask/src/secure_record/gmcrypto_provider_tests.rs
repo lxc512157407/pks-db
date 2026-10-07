@@ -60,6 +60,8 @@ use serial_test::serial;
 #[test]
 #[serial]
 fn load_sm9_user_id_defaults_when_env_unset() {
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量清除不会与其它测试竞争；
+    // remove_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅清测试专用变量。
     unsafe {
         std::env::remove_var("PKSDB_SM9_USER_ID");
     }
@@ -77,6 +79,8 @@ fn load_sm9_user_id_defaults_when_env_unset() {
 #[test]
 #[serial]
 fn load_sm9_user_id_uses_env_when_set() {
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量写入不会与其它测试竞争；
+    // set_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅改测试专用变量。
     unsafe {
         std::env::set_var("PKSDB_SM9_USER_ID", "custom-id");
     }
@@ -85,6 +89,8 @@ fn load_sm9_user_id_uses_env_when_set() {
 
     assert_eq!(uid, b"custom-id".to_vec(), "应读取环境变量值");
 
+    // SAFETY: 测试以 #[serial] 串行执行，进程级环境变量清除不会与其它测试竞争；
+    // remove_var 在 edition 2024 下为 unsafe（全局 env 竞态），此处仅清测试专用变量。
     unsafe {
         std::env::remove_var("PKSDB_SM9_USER_ID");
     }

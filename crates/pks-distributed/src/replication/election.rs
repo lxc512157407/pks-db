@@ -56,6 +56,7 @@ impl ReplicationCoordinator {
         let noop = RaftLogEntry {
             term,
             index: noop_index,
+            shard_id: self.shard_id().0 as u64,
             wal_entry: crate::storage::wal::WalEntry::new(
                 WalLsn(0),
                 TxnId(0),

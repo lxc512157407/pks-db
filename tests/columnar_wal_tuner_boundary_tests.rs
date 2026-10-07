@@ -82,13 +82,15 @@ mod column_value_tests {
     use super::*;
     use pks_db::storage::columnar_store::compare_values;
 
-    // as_i64 仅 Int64 返回 Some
+    // as_i64 宽松数值转换语义（数值/时间/Bool/Decimal/数字字符串 → Some；容器与 Null → None）
     #[test]
     fn columnvalue_as_i64_returns_none_for_non_int_types() {
-        assert!(ColumnValue::F64(1.0).as_i64().is_none());
-        assert!(ColumnValue::Str("x".into()).as_i64().is_none());
-        assert!(ColumnValue::Bool(true).as_i64().is_none());
+        assert_eq!(ColumnValue::F64(1.0).as_i64(), Some(1));
+        assert_eq!(ColumnValue::Bool(true).as_i64(), Some(1));
+        assert_eq!(ColumnValue::Str("42".into()).as_i64(), Some(42));
+        assert_eq!(ColumnValue::Str("x".into()).as_i64(), None);
         assert!(ColumnValue::Null.as_i64().is_none());
+        assert!(ColumnValue::Bytes(vec![1]).as_i64().is_none());
     }
 
     // as_i64 对 Int64 边界值正确
@@ -109,7 +111,8 @@ mod column_value_tests {
         assert_eq!(ColumnValue::I64(42).as_f64(), Some(42.0));
         assert!(ColumnValue::Null.as_f64().is_none());
         assert!(ColumnValue::Str("x".into()).as_f64().is_none());
-        assert!(ColumnValue::Bool(true).as_f64().is_none());
+        // 契约对齐：Bool 走 as_i64 宽松通道 → Some(1.0)
+        assert_eq!(ColumnValue::Bool(true).as_f64(), Some(1.0));
     }
 
     // as_str / as_bool / is_null 边界
@@ -595,12 +598,12 @@ mod columnar_table_tests {
         assert_eq!(distinct, Some(ColumnValue::I64(3)));
     }
 
-    // aggregate 不存在列
+    // aggregate 不存在列 — 契约对齐：columns.get 失败 → None（与 column_stats 空 Vec 语义分层）
     #[test]
     fn columnar_table_aggregate_nonexistent_column() {
         let table = make_int64_table();
         let result = table.aggregate("nonexistent", &Aggregation::Count);
-        assert_eq!(result, Some(ColumnValue::I64(0)));
+        assert!(result.is_none());
     }
 
     // column_stats 不存在列返回空
@@ -612,6 +615,7 @@ mod columnar_table_tests {
     }
 
     // finalize 后 zone_map 被计算
+    // 契约对齐：insert_row 逐行成块（每行一个 row_count=1 的块），10 行 → 10 块
     #[test]
     fn columnar_table_finalize_computes_zone_maps() {
         let mut table = make_int64_table();
@@ -619,8 +623,8 @@ mod columnar_table_tests {
         table.finalize();
 
         let stats = table.column_stats("a");
-        assert_eq!(stats.len(), 1);
-        assert!(stats[0].zone_map.is_some());
+        assert_eq!(stats.len(), 10);
+        assert!(stats.iter().all(|s| s.zone_map.is_some()));
     }
 }
 
@@ -838,16 +842,16 @@ mod zero_copy_column_tests {
 
     // 空块提取：同质检查对空 data 返回 true（vacuously true），
     // 故 extract_*_slice 返回 Some(空 Vec)；extract_str_refs 返回空 Vec。
+    // 契约对齐（两阶段定型设计）：空块定型为 I64（最常见整数列）——
+    // i64 视角同质且切片 Some(空)；f64/bool 视角非同质 → None。
     #[test]
     fn zerocopy_empty_block() {
         let block = ColumnBlock::new();
-        // 空 data：all(_) 与 any(_) 在空迭代器上的语义决定结果
         assert!(block.is_homogeneous_i64());
-        assert!(block.is_homogeneous_f64());
+        assert!(!block.is_homogeneous_f64());
         assert_eq!(block.as_i64_slice(), Some(&[][..]));
-        assert_eq!(block.as_f64_slice(), Some(&[][..]));
-        // extract_bool_slice 用 any(!Bool) 判定，空迭代器 any=false → Some(空)
-        assert_eq!(block.as_bool_slice(), Some(&[][..]));
+        assert_eq!(block.as_f64_slice(), None);
+        assert_eq!(block.as_bool_slice(), None);
         assert!(block.extract_str_refs().is_empty());
     }
 
@@ -858,6 +862,8 @@ mod zero_copy_column_tests {
         block.push(ColumnValue::I64(1));
         block.push(ColumnValue::I64(2));
         block.push(ColumnValue::I64(3));
+        // 契约对齐：push 只进 pending，零拷贝访问器需 finalize 归一化
+        block.finalize();
         assert!(block.is_homogeneous_i64());
         let slice = block.as_i64_slice().expect("同质 i64 应返回 Some");
         assert_eq!(slice, vec![1, 2, 3]);
@@ -869,18 +875,21 @@ mod zero_copy_column_tests {
         let mut block = ColumnBlock::new();
         block.push(ColumnValue::I64(1));
         block.push(ColumnValue::Str("x".into()));
+        block.finalize();
+        // 契约对齐：非数字 Str 把整列抬到 Str → i64 视角非同质
         assert!(!block.is_homogeneous_i64());
         assert!(block.as_i64_slice().is_none());
     }
 
-    // 含 Null 后同质检查失败
+    // 含 Null 不破坏同质性（契约对齐：Null 零值占位、槽位保留，null_bitmap 承载）
     #[test]
     fn zerocopy_null_breaks_homogeneity() {
         let mut block = ColumnBlock::new();
         block.push(ColumnValue::I64(1));
         block.push(ColumnValue::Null);
-        assert!(!block.is_homogeneous_i64());
-        assert!(block.as_i64_slice().is_none());
+        block.finalize();
+        assert!(block.is_homogeneous_i64());
+        assert_eq!(block.as_i64_slice(), Some(&[1, 0][..]));
     }
 
     // Float64 提取
@@ -889,6 +898,7 @@ mod zero_copy_column_tests {
         let mut block = ColumnBlock::new();
         block.push(ColumnValue::F64(1.5));
         block.push(ColumnValue::F64(2.5));
+        block.finalize();
         let slice = block.as_f64_slice().expect("同质 f64 应返回 Some");
         assert_eq!(slice.len(), 2);
         assert!((slice[0] - 1.5).abs() < f64::EPSILON);
@@ -901,6 +911,7 @@ mod zero_copy_column_tests {
         block.push(ColumnValue::Bool(true));
         block.push(ColumnValue::Bool(false));
         block.push(ColumnValue::Bool(true));
+        block.finalize();
         let slice = block.as_bool_slice().expect("同质 bool 应返回 Some");
         assert_eq!(slice, vec![true, false, true]);
     }
@@ -912,6 +923,7 @@ mod zero_copy_column_tests {
         block.push(ColumnValue::Str("hello".into()));
         block.push(ColumnValue::Null);
         block.push(ColumnValue::Str("world".into()));
+        block.finalize();
         let refs = block.extract_str_refs();
         assert_eq!(refs.len(), 3);
         assert_eq!(refs[0], Some("hello"));
@@ -1177,6 +1189,13 @@ fn build_wal_record_bytes(
 }
 
 // 完整版：允许指定 txn_id / prev_lsn（ARIES Undo 链字段）。
+// 线格式契约（对齐 reader.rs read_entry / R16 encode_entry）：
+// lsn(8) + txn_id(8) + prev_lsn(8) + op(1) + table_len(2) + table + key(8)
+// + data_len(4) + data + checksum(4)；checksum = crc32(lsn|txn|prev|op|table|key|data)，
+// 与 WalEntry::new / validate_checksum_full 同口径。
+// 修复记录：此前本 helper 把 txn_id/prev_lsn 写了两遍、末尾追加了第二个
+// 自算 checksum（合并事故），导致 record_len 与 reader 解析错位——6 个
+// walreader_* 测试因此全红。现收敛为单一权威布局。
 fn build_wal_record_bytes_full(
     lsn: u64,
     txn_id: u64,
@@ -1199,12 +1218,9 @@ fn build_wal_record_bytes_full(
     let mut body = Vec::new();
     // LSN
     body.extend_from_slice(&lsn.to_le_bytes());
-    // ARIES: 事务字段
+    // ARIES: 事务字段（txn_id + prev_lsn，仅一次）
     body.extend_from_slice(&txn_id.to_le_bytes());
     body.extend_from_slice(&prev_lsn.to_le_bytes());
-    // ARIES: txn_id + prev_lsn
-    body.extend_from_slice(&0u64.to_le_bytes());
-    body.extend_from_slice(&0u64.to_le_bytes());
     // op_type
     body.push(op_type as u8);
     // table string
@@ -1216,19 +1232,8 @@ fn build_wal_record_bytes_full(
     // data
     body.extend_from_slice(&(entry_data.len() as u32).to_le_bytes());
     body.extend_from_slice(entry_data);
-    // checksum (crc32fast over lsn..data，由 WalEntry::new 计算)
+    // checksum（crc32fast over lsn|txn|prev|op|table|key|data，由 WalEntry::new 计算）
     body.extend_from_slice(&entry.checksum.to_le_bytes());
-    // checksum (crc32fast over all fields except checksum itself)
-    let mut hasher = crc32fast::Hasher::new();
-    hasher.update(&lsn.to_le_bytes());
-    hasher.update(&0u64.to_le_bytes()); // txn_id
-    hasher.update(&0u64.to_le_bytes()); // prev_lsn
-    hasher.update(&[op_type as u8]);
-    hasher.update(table_bytes);
-    hasher.update(&key.to_le_bytes());
-    hasher.update(entry_data);
-    let cs = hasher.finalize();
-    body.extend_from_slice(&cs.to_le_bytes());
     body
 }
 

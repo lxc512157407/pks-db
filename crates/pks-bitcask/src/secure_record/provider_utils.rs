@@ -171,6 +171,9 @@ fn fill_os_random(buf: &mut [u8]) -> Result<(), ()> {
         fn BCryptGenRandom(h: *mut std::ffi::c_void, p: *mut u8, n: u32, f: u32) -> i32;
     }
     let status =
+        // SAFETY: `buf.as_mut_ptr()` 指向 `buf.len()` 字节的可写内存，`n` 等于其长度；
+        // 标志 2 为 BCRYPT_USE_SYSTEM_PREFERRED_RNG，忽略 h 参数（传入 null 安全）；
+        // BCryptGenRandom 具有稳定的 C ABI，无未定义行为。
         unsafe { BCryptGenRandom(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32, 2) };
     if status == 0 { Ok(()) } else { Err(()) }
 }

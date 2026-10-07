@@ -366,13 +366,13 @@ async fn version_rollback_missing_version_id() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-/// version_rollback 幽灵 version_id 返回错误（表不存在）
+/// version_rollback 幽灵 version_id：幂等语义（50bfddce 起）——版本不存在不报错，
+/// 返回 200 OK + `{executed: false, message: "version ... does not exist"}`。
 #[tokio::test]
 async fn version_rollback_ghost_version() {
     let srv = make_server();
     let body = json!({"version_id": "ghost_123"});
     let req = make_json_request("/api/migration/versions/rollback", body);
     let resp = crate::admin::migration::handle_version_rollback(req, &srv).await.expect("handler");
-    // 表不存在会返回 500 或 400，取决于实现
-    assert!(resp.status() == StatusCode::BAD_REQUEST || resp.status() == StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(resp.status(), StatusCode::OK, "幽灵版本走幂等跳过而非报错");
 }

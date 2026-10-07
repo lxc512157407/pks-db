@@ -53,6 +53,7 @@ pub struct PksSessionContext {
 
 mod ctor;
 pub use ctor::*;
+mod information_schema_ext;
 mod external;
 mod external_lifecycle;
 mod external_meta;
@@ -81,3 +82,7 @@ mod mask_error_tests;
 mod context_foreign_lifecycle_r15e_tests;
 #[cfg(test)]
 mod b49_bit_bridge_scope_tests;
+#[cfg(test)]
+mod dedup_uppercase_from_regression_tests;
+#[cfg(test)]
+mod frame_exclude_e2e_tests;

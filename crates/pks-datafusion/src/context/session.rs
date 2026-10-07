@@ -128,6 +128,13 @@ impl PksSessionContext {
             //（三层探针实录见 mysql_type_bridge.rs 头）
             let s = self.rewrite_bit_arith_text(sql);
             let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(&s);
+            // 窗口帧 EXCLUDE 手术（gap-map §仍缺-1）：sqlparser 0.62/DF 54 均不认
+            // EXCLUDE 尾段——不解除则本管道内依赖 parse 的后续改写（order_by_all
+            // 等）连同 DF 兜底解析全部失败。可改写形态差分改写（NO OTHERS 剥段 /
+            // SUM·COUNT·AVG full−peer(+self)），ROWS 帧等其余形态原样返回零扰动
+            // （诚实拒绝 = DF 报真实 ParserError）。挂在 order_by_all 之前：后者
+            // 内嵌 parse_sql 往返，EXCLUDE 在场时其 parse 必败改写失效
+            let s = crate::sql_compat::parser::rewrite_frame_exclude(&s);
             let s = crate::sql_compat::parser::rewrite_order_by_all(&s);
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
@@ -140,6 +147,14 @@ impl PksSessionContext {
             // CAST AS DATETIME/UCASE）先于 DATE±INTERVAL——两者作用面不相交
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
             let s = crate::sql_compat::parser::rewrite_match_against(&s);
+            // numeric ±Infinity/NaN 降级（pg-olap-gap-map §修复路线②）：
+            // Decimal128 无法表示 inf/nan，字面量 cast 折叠/执行双失败
+            // （pg-regress 580+）。语义论证：特殊值无数字精度可言，降级
+            // Float64 不丢有效数字且 inf/NaN 算术与 PG numeric 特殊值一致。
+            let s = crate::sql_compat::parser::rewrite_numeric_special_literals(&s);
+            // OLAP 追评 gap1：mode() 无参 WITHIN GROUP 形态改写为带参（DF 55
+            // 的 builtin ordered-set 名单拦无参形态，见 rewrite_mode_within_group.rs）
+            let s = crate::sql_compat::parser::rewrite_mode_within_group(&s);
             let s = crate::sql_compat::parser::rewrite_date_interval_elevation(&s);
             // BATCH-49：重复投影名消重（MySQL 允许重复别名/同推导名并列，
             // DF validate_unique_names 在 SqlToRel 即拒——规则层不可达，
@@ -188,6 +203,8 @@ impl PksSessionContext {
             //（三层探针实录见 mysql_type_bridge.rs 头）
             let s = self.rewrite_bit_arith_text(sql);
             let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(&s);
+            // 窗口帧 EXCLUDE 手术：见 sql() 同款注释（gap-map §仍缺-1）
+            let s = crate::sql_compat::parser::rewrite_frame_exclude(&s);
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
             let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
@@ -197,6 +214,9 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
             let s = crate::sql_compat::parser::rewrite_match_against(&s);
+            // OLAP 追评 gap1：mode() 无参 WITHIN GROUP 形态改写为带参（DF 55
+            // 的 builtin ordered-set 名单拦无参形态，见 rewrite_mode_within_group.rs）
+            let s = crate::sql_compat::parser::rewrite_mode_within_group(&s);
             let s = crate::sql_compat::parser::rewrite_date_interval_elevation(&s);
             // BATCH-49：重复投影名消重（MySQL 允许重复别名/同推导名并列，
             // DF validate_unique_names 在 SqlToRel 即拒——规则层不可达，

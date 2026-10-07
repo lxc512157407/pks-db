@@ -92,6 +92,8 @@ impl QueryParser for PksQueryParser {
 pub(crate) struct PksExtendedQueryHandler {
     pub(crate) ctx: Arc<PksSessionContext>,
     pub(crate) db: Arc<PksDb>,
+    /// G-17 v2：连接级路由器（事务命令执行体 + DML 事务注入源）
+    pub(crate) router: Arc<PksSqlRouter>,
     pub(crate) max_rows: usize,
 }
 
@@ -137,7 +139,7 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
             &portal.parameters,
             binary,
         );
-        route_and_execute(&self.ctx, &self.db, &sql, self.max_rows)
+        route_and_execute(&self.ctx, &self.db, &self.router, &sql, self.max_rows)
             .await
             .map(|mut rs| rs.pop().expect("route_and_execute 必返回单响应"))
     }

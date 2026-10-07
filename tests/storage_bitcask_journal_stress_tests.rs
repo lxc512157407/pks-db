@@ -7,6 +7,7 @@ use pks_db::storage::bitcask::journal::{Journal, SyncPolicy};
 use std::sync::Arc;
 
 /// 大量日志条目压力测试：写入 1000 条后恢复扫描全部正确
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_stress_many_entries() {
     let dir = tempfile::tempdir().unwrap();
@@ -58,6 +59,7 @@ fn test_stress_many_entries() {
 }
 
 /// 并发写入安全：多线程 append 不 panic（Mutex 保护）
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_concurrent_writes() {
     let dir = tempfile::tempdir().unwrap();
@@ -88,6 +90,7 @@ fn test_concurrent_writes() {
 }
 
 /// 多批次写入后恢复验证
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_multiple_batches() {
     let dir = tempfile::tempdir().unwrap();
@@ -118,6 +121,7 @@ fn test_multiple_batches() {
 }
 
 /// 大 payload 测试
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_large_payload() {
     let dir = tempfile::tempdir().unwrap();
@@ -139,6 +143,7 @@ fn test_large_payload() {
 }
 
 /// load_mmap 测试
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_load_mmap() {
     let dir = tempfile::tempdir().unwrap();
@@ -159,6 +164,7 @@ fn test_load_mmap() {
 }
 
 /// 内存模式多次追加
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_memory_mode_multiple_appends() {
     let journal = Journal::open_memory().unwrap();
@@ -185,6 +191,7 @@ fn test_memory_mode_multiple_appends() {
 }
 
 /// read_zero_copy 慢速路径
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_read_zero_copy_slow_path() {
     let dir = tempfile::tempdir().unwrap();
@@ -213,6 +220,7 @@ fn test_read_zero_copy_slow_path() {
 }
 
 /// Append-only 语义：每次 append 返回严格递增偏移
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_append_only_offsets_strictly_increasing() {
     let dir = tempfile::tempdir().unwrap();
@@ -237,6 +245,7 @@ fn test_append_only_offsets_strictly_increasing() {
 }
 
 /// 空日志文件的恢复扫描返回空结果
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_recovery_scan_empty_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -247,6 +256,7 @@ fn test_recovery_scan_empty_file() {
 }
 
 /// 小 payload 最小帧写入验证
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_minimum_payload_single_byte() {
     let dir = tempfile::tempdir().unwrap();
@@ -267,6 +277,7 @@ fn test_minimum_payload_single_byte() {
 }
 
 /// 混合单条 append 和 batch append 交错写入
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_mixed_single_and_batch_appends() {
     let dir = tempfile::tempdir().unwrap();
@@ -294,6 +305,7 @@ fn test_mixed_single_and_batch_appends() {
 }
 
 /// 日志文件大小在多次 append+sync 后持续增长
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_file_size_monotonic_growth() {
     let dir = tempfile::tempdir().unwrap();

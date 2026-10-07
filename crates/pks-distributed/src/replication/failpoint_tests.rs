@@ -143,6 +143,7 @@ fn make_entry(index: u64, term: u64) -> RaftLogEntry {
     RaftLogEntry {
         term,
         index,
+        shard_id: 0,
         wal_entry: WalEntry::new(
             WalLsn(index),
             TxnId(0),

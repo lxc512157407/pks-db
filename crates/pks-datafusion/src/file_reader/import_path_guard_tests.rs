@@ -34,10 +34,14 @@ fn tempdir_file_accepted() {
 
     // 测试进程内串行使用安全
 
+    // SAFETY: 测试进程内串行使用，进程级环境变量写入不会竞争；set_var 在 edition
+    // 2024 下为 unsafe（全局 env 竞态），此处仅改测试专用变量 PKS_IMPORT_DIR。
     unsafe { std::env::set_var("PKS_IMPORT_DIR", dir.path()) };
 
     let r = validate_import_path(p.to_str().unwrap());
 
+    // SAFETY: 测试进程内串行使用，进程级环境变量清除不会竞争；remove_var 在 edition
+    // 2024 下为 unsafe（全局 env 竞态），此处仅清测试专用变量 PKS_IMPORT_DIR。
     unsafe { std::env::remove_var("PKS_IMPORT_DIR") };
 
     assert!(r.is_ok(), "显式白名单内应过: {:?}", r.err());

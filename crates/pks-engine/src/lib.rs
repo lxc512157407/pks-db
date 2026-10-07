@@ -175,6 +175,21 @@ pub struct PksDb {
     /// 现存入本表并落 `views.json`，PksSessionContext 建会话时重注册进 DF catalog，
     /// 使其跨重启可见可查。与 entity_graph 同属 schema 元数据，受 schema_lock 保护。
     pub views: Arc<dashmap::DashMap<String, String>>,
+    /// 触发器注册表（G-08 持久化子项）。
+    ///
+    /// 键 = 触发器名，值 = 完整 `CREATE TRIGGER ...` DDL 原文。
+    /// 运行期真目录在 router 层（`TRIGGERS` 全局表，按 instance_id 隔离）；
+    /// 本表是 DDL 文本的持久化镜像：CREATE/DROP TRIGGER、DROP TABLE 级联时
+    /// 同步落 `triggers.json`，重启后由 router 首次 route 时重放 DDL 重注册。
+    /// 与 views 同属 schema 元数据，受 schema_lock 保护。
+    pub triggers: Arc<dashmap::DashMap<String, String>>,
+    /// 生成列注册表（G-10 持久化子项）。
+    ///
+    /// 键 = 表名，值 = [(生成列名, 生成表达式文本)]。运行期真目录在 router 层
+    /// （`GENERATED_COLUMNS` 全局表，按 instance_id 隔离）；本表是定义的持久化
+    /// 镜像：CREATE TABLE 登记时同步落 `generated_columns.json`，重启后由
+    /// router 首次 route 时重注册进运行期目录（纯内存操作，无需重放 DDL）。
+    pub generated_columns: Arc<dashmap::DashMap<String, Vec<(String, String)>>>,
     /// SEQUENCE 注册表（#9 可编程性分期子项）：序列名 → 定义。
     /// 与 views 同属 schema 元数据，落 `sequences.json`，受 schema_lock 保护。
     pub sequences: Arc<dashmap::DashMap<String, crate::sequence::SequenceDef>>,
@@ -216,6 +231,18 @@ pub struct PksDb {
     /// 惰性构建（get_or_init）并 downcast 取回。
     #[cfg(feature = "datafusion-integration")]
     pub sql_txn_registry_slot: std::sync::OnceLock<Arc<dyn std::any::Any + Send + Sync>>,
+    /// SQL schema 命名空间注册表槽（实例级，跨 HTTP 请求共享）。
+    ///
+    /// 让 `CREATE SCHEMA` / schema 限定名（`s.t`）在实例范围内一致可见——
+    /// schema 是库级对象，不能随单个 router（连接）生命周期消失。
+    /// 与 `sql_txn_registry_slot` 同款类型擦除（L4 ↛ L5）。
+    #[cfg(feature = "datafusion-integration")]
+    pub sql_schema_registry_slot: std::sync::OnceLock<Arc<dyn std::any::Any + Send + Sync>>,
+    /// SQL 用户定义类型（DOMAIN / TYPE）注册表槽（实例级，跨 HTTP 请求共享）。
+    ///
+    /// `CREATE DOMAIN` / `CREATE TYPE` 是库级对象，不能随单个 router 消失。
+    #[cfg(feature = "datafusion-integration")]
+    pub sql_type_registry_slot: std::sync::OnceLock<Arc<dyn std::any::Any + Send + Sync>>,
     /// 分布式运行时（启用 distributed feature 时可用）
     #[cfg(feature = "distributed")]
     pub distributed: Option<Arc<crate::distributed::runtime::DistributedRuntime>>,
@@ -243,6 +270,22 @@ pub struct PksDb {
     /// plan31 2.1：实例持有 RoleRegistry 引用（管理面 CRUD 用；与
     /// executor/AuthzHook/state_machine 共享同一份实例）。
     pub(crate) role_registry: Arc<crate::auth::rbac::RoleRegistry>,
+    /// 实例唯一 id（进程内单调递增，永不复用）。
+    ///
+    /// router 层静态目录（PROC_CATALOG / TRIGGERS / UDF_CATALOG / CURSORS /
+    /// GENERATED_COLUMNS）以此为键做实例隔离。**不得用 Arc 指针地址**：指针
+    /// 在实例 drop 后会被新分配复用，旧实例残留的目录条目（触发器/过程体里
+    /// 的 `@a` 等未解析变量）会"幽灵复活"到不相干的新实例上——跨测试 `@a`
+    /// 浮动红灯的根源。单调 id 从机制上消除复用。
+    pub instance_id: u64,
+}
+
+/// PksDb 实例 id 分配器（进程内单调递增）。
+static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// 取下一个实例 id（db_construct 构造点调用）。
+pub fn next_instance_id() -> u64 {
+    NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 // ===== 模块拆分（2026-09-26，自原 1507 行 lib.rs 拆出 impl 分族）=====

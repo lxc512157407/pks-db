@@ -108,6 +108,7 @@ fn sample_mem_mb() -> u64 {
     }
 }
 
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn soak_mixed_workload_roundtrip() {
     let dur_secs: u64 = std::env::var("SOAK_DURATION_SECS")
@@ -274,6 +275,7 @@ fn soak_mixed_workload_roundtrip() {
 /// 对账：live_main = 累计插入 - 累计删除，count 聚合每 50 轮核验。
 /// 内存：库存有界下的残余斜率 = __audit_log WORM 累积（设计内）+ 未知项
 /// （=泄漏）。报告分相归因：t 中点截断斜率作审计定价基线。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn soak_churn_workload_bounded() {
     if std::env::var("SOAK_CHURN").ok().as_deref() != Some("1") {
@@ -507,6 +509,7 @@ fn txn_call(server: &McpServer, op: DsqpOperation, table: &str,
 ///      成功 commit、奇数轮尾插一个必然失败的 op 核验整批回滚）
 /// 对账口径：committed_inserts - rolled_back 全不计；rollback 后 count 不变。
 /// 偶发泄漏探针：句柄数采样（事务对象/计时表残留会使句柄单调涨）。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn soak_txn_workload() {
     if std::env::var("SOAK_TXN").ok().as_deref() != Some("1") {
@@ -757,6 +760,7 @@ fn soak_txn_workload() {
 ///
 /// 对账口径：live = inserted - deleted，count 聚合每 30 轮核验。
 /// 内存：peak_mem 预算门同其他 soak。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn soak_diurnal_peak_valley() {
     if std::env::var("SOAK_DIURNAL").ok().as_deref() != Some("1") {

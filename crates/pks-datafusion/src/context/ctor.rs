@@ -24,14 +24,11 @@ impl PksSessionContext {
     pub fn new(db: &PksDb) -> Self {
         // 调大递归限制：sqlite-slt 语料大量复杂子查询（plan41 刀2）
         // 默认 50 不够会报 RecursionLimitExceeded
-        // information_schema 开启（BATCH-26）：DF 默认 false——tables/columns/
-        // schemata/views 虚拟表全 not found（MySQL 语料 51 条根因：SELECT ...
-        // FROM information_schema.tables 等）。DF 自带实现按注册 catalog 自动
-        // 展开表/列清单；MySQL 专有扩展列（table_comment 等）不在 DF 表面，
-        // 那部分错误会转为列缺失（语料期正确暴露能力边界）
+        // information_schema（BATCH-26 曾开启 DF 原生实现；plan60 G-06 起改用
+        // 自定义 provider——原生在 schema_for_ref 硬编码短路不可扩展，缺约束
+        // 视图且 data_type 为 Arrow Debug 记法。见 information_schema_ext.rs）
         let config = datafusion::prelude::SessionConfig::new()
-            .set_usize("datafusion.sql_parser.recursion_limit", 200)
-            .with_information_schema(true);
+            .set_usize("datafusion.sql_parser.recursion_limit", 200);
         let ctx = SessionContext::new_with_state(
             Self::state_with_pks_rules(
                 SessionStateBuilder::new_with_default_features()
@@ -53,10 +50,9 @@ impl PksSessionContext {
     /// ——那是存储层开销，报告口径须分开记录（plan36 文档已注明）。
     pub fn new_with_runtime(db: &PksDb, rt: Arc<datafusion::execution::runtime_env::RuntimeEnv>) -> Self {
         // 调大递归限制：sqlite-slt 语料大量复杂子查询（plan41 刀2）
-        // information_schema 开启（BATCH-26，与 new() 同口径）
+        // information_schema（BATCH-26→G-06）：与 new() 同口径，自定义 provider 接管
         let config = datafusion::prelude::SessionConfig::new()
-            .set_usize("datafusion.sql_parser.recursion_limit", 200)
-            .with_information_schema(true);
+            .set_usize("datafusion.sql_parser.recursion_limit", 200);
         let ctx = SessionContext::new_with_state(
             Self::state_with_pks_rules(
                 SessionStateBuilder::new_with_default_features()
@@ -109,6 +105,22 @@ impl PksSessionContext {
                 *rule = std::sync::Arc::new(
                     crate::datafusion::dml_safe_cse::DmlSafeCommonSubexprEliminate,
                 );
+            }
+        }
+        // simplify_expressions fail-open 包装（2026-10-03，pg-olap-gap-map §修复路线①）：
+        // 内置规则在常量折叠遇到不支持的字面量 cast（如 `'inf'::numeric` →
+        // Decimal128，PG 14+ numeric ±Infinity 语义未支持）时返回 Err，**中止
+        // 整个查询计划**——pg-regress 全量 580 处同因失败（最大单项）。优化器
+        // 规则不应因折叠失败放弃计划：fail-open 保留原表达式，把"计划期崩溃"
+        // 降级为"执行期按行求值"（部分查询可执行成功，其余得到干净的执行期
+        // 错误而非优化器崩溃）。规则名保持原名，与日志/规则序兼容。
+        for rule in logical_rules.iter_mut() {
+            if rule.name() == "simplify_expressions" {
+                *rule = std::sync::Arc::new(FailOpenSimplifyExpressions {
+                    inner: std::sync::Arc::new(
+                        datafusion::optimizer::simplify_expressions::SimplifyExpressions::new(),
+                    ),
+                });
             }
         }
         // 表尾兜底：投影位 uncorrelated IN-subquery → LeftMark join（DF55 内建
@@ -193,6 +205,13 @@ impl PksSessionContext {
                 tracing::warn!(error = %e, "failed to load __foreign_tables (ignored, using empty metadata)");
             }
         }
+
+        // 🎯 plan60 G-06：注册自定义 information_schema provider（约束视图 +
+        //    标准 SQL 类型名；须在会话使用前装配，entity_graph 此时可用）
+        super::information_schema_ext::PksInformationSchemaProvider::install(
+            &ctx,
+            db.entity_graph(),
+        );
 
         Self {
             ctx,
@@ -366,5 +385,48 @@ impl PksSessionContext {
         bytes_all.sort();
         bytes_all.dedup();
         bytes_all
+    }
+}
+
+// ========================================================================
+// simplify_expressions fail-open 包装（pg-olap-gap-map §修复路线①）
+// ========================================================================
+
+/// 包装内置 `SimplifyExpressions`：折叠失败时保留原计划而非中止查询。
+/// 见 `state_with_pks_rules` 内注释（pg-regress 580 处计划期崩溃的根治）。
+#[derive(Debug)]
+struct FailOpenSimplifyExpressions {
+    inner: std::sync::Arc<dyn datafusion::optimizer::OptimizerRule + Send + Sync>,
+}
+
+impl datafusion::optimizer::OptimizerRule for FailOpenSimplifyExpressions {
+    fn name(&self) -> &str {
+        "simplify_expressions"
+    }
+
+    fn apply_order(&self) -> Option<datafusion::optimizer::ApplyOrder> {
+        self.inner.apply_order()
+    }
+
+    fn supports_rewrite(&self) -> bool {
+        self.inner.supports_rewrite()
+    }
+
+    fn rewrite(
+        &self,
+        plan: datafusion::logical_expr::LogicalPlan,
+        config: &dyn datafusion::optimizer::OptimizerConfig,
+    ) -> datafusion::common::Result<datafusion::common::tree_node::Transformed<datafusion::logical_expr::LogicalPlan>>
+    {
+        match self.inner.rewrite(plan.clone(), config) {
+            Ok(t) => Ok(t),
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "simplify_expressions 常量折叠失败，fail-open 保留原计划（执行期按行求值）"
+                );
+                Ok(datafusion::common::tree_node::Transformed::no(plan))
+            }
+        }
     }
 }

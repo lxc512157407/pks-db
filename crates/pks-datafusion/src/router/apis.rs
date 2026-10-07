@@ -24,6 +24,10 @@ impl PksSqlRouter {
             column_security: None,
             active_txn_id: parking_lot::Mutex::new(None),
             rbac_enforced: false,
+            trigger_depth: parking_lot::Mutex::new(0),
+            triggers_reregistered: std::sync::atomic::AtomicBool::new(false),
+            session_id: super::next_session_id(),
+            temp_tables: parking_lot::Mutex::new(Default::default()),
         }
     }
 
@@ -33,6 +37,28 @@ impl PksSqlRouter {
         let mut r = Self::new(db);
         r.rbac_enforced = true;
         r
+    }
+
+    /// #7 生产入口构造：身份感知 router——**当前 task 存在已验证 Principal 时**
+    /// 开启 RBAC 强制，否则保持宽松语义。
+    ///
+    /// 语义：HTTP `/sql` 入口已在 `principal_context::scope` 内执行（身份必经
+    /// task-local 注入），此处读到 `Some` 即 enforcing——GRANT 后放行、REVOKE 后
+    /// 拒绝、匿名（scope 无身份）在 `enforce_rbac` fail-closed 拒绝。嵌入式宿主/
+    /// 集成测试直调 handler 无 scope，读到 `None` → 与 `new()` 宽松语义一致，
+    /// 既有直调面零影响。生产与嵌入式的分界线是「是否有身份上下文」，而非调用
+    /// 方编译开关。
+    pub fn new_identity_aware(db: Arc<PksDb>) -> Self {
+        let mut r = Self::new(db);
+        r.rbac_enforced = crate::auth::current_principal().is_some();
+        r
+    }
+
+    /// #7 builder 版：显式开启 RBAC 强制（`with_context`/`with_active_txn` 等
+    /// 事务路径构造后按身份补开，与 `new_identity_aware` 同判据由调用方掌握）。
+    pub fn with_rbac_enforced(mut self) -> Self {
+        self.rbac_enforced = true;
+        self
     }
 
     /// 跨请求 SQL 事务路径：复用已存在的 `PksSessionContext`（来自 `TxnSessionRegistry`）。
@@ -48,6 +74,10 @@ impl PksSqlRouter {
             column_security: None,
             active_txn_id: parking_lot::Mutex::new(None),
             rbac_enforced: false,
+            trigger_depth: parking_lot::Mutex::new(0),
+            triggers_reregistered: std::sync::atomic::AtomicBool::new(false),
+            session_id: super::next_session_id(),
+            temp_tables: parking_lot::Mutex::new(Default::default()),
         }
     }
 
@@ -70,6 +100,10 @@ impl PksSqlRouter {
             column_security: None,
             active_txn_id: parking_lot::Mutex::new(Some(txn_id.into())),
             rbac_enforced: false,
+            trigger_depth: parking_lot::Mutex::new(0),
+            triggers_reregistered: std::sync::atomic::AtomicBool::new(false),
+            session_id: super::next_session_id(),
+            temp_tables: parking_lot::Mutex::new(Default::default()),
         }
     }
 
@@ -94,6 +128,16 @@ impl PksSqlRouter {
     /// 访问执行缓存（用于失效/观测，如 Phase 3 的 DELETE 事件失效）。
     pub fn cache(&self) -> &DataFusionCache {
         &self.cache
+    }
+
+    /// G-17 pgwire v2：读取当前活跃事务 id。
+    ///
+    /// pgwire 连接层把事务命令（BEGIN/COMMIT/…）委托给 per-connection router
+    /// 执行（`route()` 的 B-8 事务分支自管 `active_txn_id`），DML 侧执行前据此
+    /// 判定"是否在事务内"并注入 `via.transaction_id`。只读视图，清空仍由
+    /// `route()` 的 COMMIT/ROLLBACK 分支负责。
+    pub fn active_txn(&self) -> Option<String> {
+        self.active_txn_id.lock().clone()
     }
 
     /// 执行 SQL 并返回 JSON 行（统一 DSQP 与 DataFusion 两种结果，供 HTTP/外部消费）。
@@ -127,6 +171,57 @@ impl PksSqlRouter {
             RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => Ok(
                 crate::datafusion::arrow_conv::record_batches_to_rows(&batches),
             ),
+            // G-09 多结果集：`CALL` 的过程体返回多个结果集时，按序拼接成一个行序列
+            // （HTTP JSON / 脚本消费面没有"多结果集"容器，拼接是这里唯一无损顺序的
+            // 表示；需要逐结果集边界的调用方请用下面的 `execute_multi`）。
+            RouteResult::Multi(sets) => {
+                let mut out = Vec::new();
+                for s in sets {
+                    out.extend(self.rows_of_result(s)?);
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// 逐结果集执行（G-09 多结果集）：与 `execute_rows` 同语义，但**保留结果集
+    /// 边界**——`CALL` 返回 N 个结果集时返回 N 段行向量。需要区分各结果集
+    /// （MySQL 客户端多结果集协议、逐集 schema 校验）的消费方用本接口。
+    pub async fn execute_multi(&self, sql: &str) -> Result<Vec<Vec<serde_json::Value>>, RouterError> {
+        match self.execute(sql).await? {
+            RouteResult::Multi(sets) => {
+                let mut out = Vec::with_capacity(sets.len());
+                for s in sets {
+                    out.push(self.rows_of_result(s)?);
+                }
+                Ok(out)
+            }
+            other => Ok(vec![self.rows_of_result(other)?]),
+        }
+    }
+
+    /// 单个 `RouteResult` → JSON 行（与 `execute_rows` 各分支同口径，抽出来供
+    /// 多结果集路径复用，避免两处口径漂移）。
+    fn rows_of_result(&self, r: RouteResult) -> Result<Vec<serde_json::Value>, RouterError> {
+        match r {
+            RouteResult::Dsqp(resp) => {
+                let data = super::super::router_projection::reorder_rows_by_projection("", &resp.data)
+                    .unwrap_or(resp.data);
+                Ok(data
+                    .into_iter()
+                    .map(|m| serde_json::Value::Object(m.into_iter().collect()))
+                    .collect())
+            }
+            RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => Ok(
+                crate::datafusion::arrow_conv::record_batches_to_rows(&batches),
+            ),
+            RouteResult::Multi(sets) => {
+                let mut out = Vec::new();
+                for s in sets {
+                    out.extend(self.rows_of_result(s)?);
+                }
+                Ok(out)
+            }
         }
     }
 
@@ -355,37 +450,114 @@ impl PksSqlRouter {
     pub async fn execute(&self, sql: &str) -> Result<RouteResult, RouterError> {
         use super::super::router_utils::InvalidationScope;
 
+        // REFRESH MATERIALIZED VIEW 前置拦截（2026-10-03 OLAP 追评 ③）：
+        // sqlparser 0.62 无该 Statement 变体（parse 失败落 DF 兜底同样失败），
+        // 文本形态前置识别：drop 物化表 → 重放持久化定义重建。marker = views
+        // 的 MATERIALIZED: 前缀（route.rs CREATE MATERIALIZED VIEW 分支写入）。
+        {
+            let t = sql.trim_start();
+            let up = t.to_ascii_uppercase();
+            if up.starts_with("REFRESH MATERIALIZED VIEW ") {
+                let name = t["REFRESH MATERIALIZED VIEW ".len()..].trim().trim_end_matches(';').trim();
+                if name.is_empty() {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "REFRESH MATERIALIZED VIEW requires a view name".into(),
+                    )));
+                }
+                let def = self.db.views.get(name).map(|d| d.clone()).filter(|d| d.starts_with("MATERIALIZED:"));
+                let Some(def) = def else {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        format!("materialized view '{name}' not found"),
+                    )));
+                };
+                let create_sql = def.strip_prefix("MATERIALIZED:").unwrap_or(&def);
+                // 重建：drop 表 → 原定义重放（CREATE 路径自带重名拒绝，故先 drop）
+                let _ = self.db.drop_table(name);
+                let _ = self.db.drop_view(name);
+                let _ = self.ctx.session_context().deregister_table(name.to_string());
+                // 重放需带 AST：stmt=None 会落 DF 兜底，而 DF 55 不支持
+                // MATERIALIZED VIEW 语法（"Materialized views not supported"）。
+                // parse_sql 拿 AST 后走 route → 命中 CREATE MV 分支（改写 CTAS 物化）。
+                let stmts = crate::sql_compat::parser::parse_sql(create_sql)
+                    .map_err(|e| RouterError::Dsqp(crate::error::PksError::ValidationError(e)))?;
+                let stmt = stmts.first();
+                Box::pin(self.route(create_sql, stmt)).await?;
+                // 重建后失效 MV 表缓存：否则 TTL 内同文 SELECT 命中旧物化结果
+                // （重建 = 表内容全变，等价一次全表重写）。
+                self.cache.invalidate_table(name);
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+        }
+
         // 0. 执行缓存命中（复杂查询重复）→ 直接返回，不解析
         if let Some(cached) = self.cache.get_execution(sql) {
             return Ok(RouteResult::DataFusionCacheHit((*cached).clone()));
         }
+
+        // G-15：本会话已登记临时表时**不走 AST 缓存快路径**。缓存里存的是
+        // 未经临时表名称解析的原始 AST（键 = 原始 SQL 全文），命中即意味着
+        // `SELECT * FROM tmp` 拿到的仍是逻辑名 AST——解析到持久表或无表，
+        // 临时表形同不存在。临时表是低频用法，这里宁可每次重解析。
+        let temp_active = self.has_temp_tables();
+
+        // G-12：schema 限定名（`s.t`）启发式预检。缓存快路径里存的是**未经
+        // 限定名解析**的原始 AST——命中即 `SELECT * FROM s.t` 仍按裸表 `t` 走，
+        // 限定名形同虚设（与临时表同款陷阱）。判定为保守启发式：宁可误报
+        // （只是少走一次缓存快路径、多解析一次），不可漏报（静默语义错误）。
+        // 漏改写只发生在 2 段 ObjectName 上，`1.5` / 字符串里的点都不会被改写。
+        let maybe_qualified = super::schemas::looks_qualified(sql);
 
         // AST 缓存：键 = 原始 SQL 全文。🔴 原"模式键"（字面量折叠成 ?）把同形
         // 不同值的 SQL 复用成同一棵含旧字面量的 AST——`INSERT VALUES (2,…)`
         // 会执行成缓存的 `(1,…)`（Duplicate PK），`WHERE id=2` 会静默查出
         // `id=1` 的结果（sqllogictest 骨架接入时实锤）。同一文本 ↔ 同一 AST
         // 是健全键；字面量不同 → 键不同 → 重新解析（解析开销本就远小于执行）。
-        if let Some(cached_ast) = self.cache.get_ast_pattern(sql) {
-            tracing::debug!(sql, "SQL AST 缓存命中，复用解析结果");
-            // 使用缓存的AST，跳过解析步骤
-            let stmt = Some(&*cached_ast); // Arc<Statement> -> &Statement
-            // 继续原有流程（失败路径先失效再传错，BATCH-45，见下方第 3 步注释）
-            let write_scope = stmt
-                .and_then(write_invalidation_for_stmt)
-                .or_else(|| super::super::router_utils::copy_scope_from_text(sql));
-            let result = match self.route(sql, stmt).await {
-                Ok(r) => r,
-                Err(e) => {
-                    self.apply_invalidation(write_scope);
-                    return Err(e);
-                }
-            };
-            self.apply_invalidation(write_scope);
-            return Ok(result);
+        // G-15：有临时表时跳过本快路径（理由见上方 `temp_active` 注释）。
+        // G-12：含限定名时同样跳过（理由见上方 `maybe_qualified` 注释）。
+        if !temp_active && !maybe_qualified {
+            if let Some(cached_ast) = self.cache.get_ast_pattern(sql) {
+                tracing::debug!(sql, "SQL AST 缓存命中，复用解析结果");
+                // 使用缓存的AST，跳过解析步骤
+                let stmt = Some(&*cached_ast); // Arc<Statement> -> &Statement
+                // 继续原有流程（失败路径先失效再传错，BATCH-45，见下方第 3 步注释）
+                let write_scope = stmt
+                    .and_then(write_invalidation_for_stmt)
+                    .or_else(|| super::super::router_utils::copy_scope_from_text(sql));
+                let result = match self.route(sql, stmt).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        self.apply_invalidation(write_scope);
+                        return Err(e);
+                    }
+                };
+                self.apply_invalidation(write_scope);
+                return Ok(result);
+            }
         }
 
         // 1. 解析一次
         let parsed = crate::sql_compat::parser::parse_sql(sql).ok();
+
+        // G-15：会话级临时表名称解析——把语句里引用到的临时表**逻辑名**改写为
+        // 会话私有物理名，并同步重生成 SQL 文本。二者必须同源：DSQP 直译路径
+        // 消费 AST、DataFusion 兜底路径消费 SQL 文本，只改其一 = 同一条语句在
+        // 两条路径上打到不同的表（静默语义错误）。无临时表时整段短路（零开销）。
+        // G-12：schema 限定名解析（`s.t` → `s__t`）。先于临时表解析——限定名
+        // 展平后才是单段物理名；无限定名时整段短路。
+        let (eff_sql, parsed) = if maybe_qualified {
+            let (s, v) = self.resolve_schema_names(sql, parsed.unwrap_or_default());
+            (s, Some(v))
+        } else {
+            (sql.to_string(), parsed)
+        };
+        let (eff_sql, parsed) = if temp_active {
+            let (s, v) = self.resolve_temp_names(&eff_sql, parsed.unwrap_or_default());
+            (s, Some(v))
+        } else {
+            (eff_sql, parsed)
+        };
+        // 后续一律用改写后的文本（无改写时与原文逐字节相同）。
+        let sql: &str = &eff_sql;
         // 多语句（';' 分隔）：逐条递归执行，仅返回末条结果（SQL 客户端惯例）。
         // 每条子语句走完整缓存/失效逻辑；解析失败的单条由 route 正常报错。
         let n = parsed.as_ref().map(|s| s.len()).unwrap_or(0);
@@ -417,9 +589,12 @@ impl PksSqlRouter {
             .as_ref()
             .and_then(|s| if s.len() == 1 { Some(&s[0]) } else { None });
 
-        // 缓存解析结果（键 = 原始 SQL 全文，见上方注释）
-        if let Some(stmt) = stmt {
-            self.cache.put_ast_pattern(sql.to_string(), Arc::new(stmt.clone()));
+        // 缓存解析结果（键 = SQL 全文，见上方注释）。G-15：临时表会话里存的是
+        // **改写后**的 AST，其键（改写后文本）与原始文本不同，不会被快路径误命中。
+        if !temp_active {
+            if let Some(stmt) = stmt {
+                self.cache.put_ast_pattern(sql.to_string(), Arc::new(stmt.clone()));
+            }
         }
 
         // 2. 从同一 AST 预计算写/DDL 失效范围（AST 解析失败的方言 COPY——

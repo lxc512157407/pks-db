@@ -382,9 +382,12 @@ fn cli_exec_valid_json_nonexistent_db_returns_error() {
     assert!(result.is_err(), "不存在的数据库应返回 Err");
     match result.unwrap_err() {
         CliError::Exec(msg) => {
+            // 契约对齐（2026-10-02）：cmd_exec 走 open-or-create（PksDbBuilder::
+            // persistent 自建目录）——不存在的库不再在打开面报错，而是进入执行面
+            // 以 "table not found" 失败（select 的表在新建空库中不存在）。
             assert!(
-                msg.contains("打开数据库失败") || msg.contains("数据库") || msg.contains("failed to open database"),
-                "错误信息应提及数据库打开失败: {}",
+                msg.contains("table not found") || msg.contains("failed to open database"),
+                "应报表不存在（open-or-create 语义）或打开失败: {}",
                 msg
             );
         }
@@ -415,13 +418,15 @@ fn cli_exec_json_with_special_chars() {
 
     cleanup_temp_test_file(&special_json);
 
-    // 应该失败（数据库不存在），但 JSON 解析应该成功
+    // 应该失败（新库中表不存在），但 JSON 解析应该成功
     match result {
         Err(CliError::Exec(msg)) => {
-            // 期望的结果：数据库不存在，但 JSON 解析成功
+            // 契约对齐（2026-10-02）：open-or-create 语义下 JSON 解析成功后进入
+            // 执行面，以 "table not found" 失败——特殊字符表名经 JSON→DSQP 链路
+            // 完整传递（走到执行阶段即证明解析未坏）。
             assert!(
-                msg.contains("打开数据库失败") || msg.contains("数据库") || msg.contains("failed to open database"),
-                "应该是数据库打开失败，而非 JSON 解析失败: {}",
+                msg.contains("table not found") || msg.contains("打开数据库失败") || msg.contains("failed to open database"),
+                "应报表不存在（open-or-create 语义），而非 JSON 解析失败: {}",
                 msg
             );
         }
@@ -476,9 +481,10 @@ fn cli_stats_nonexistent_db_returns_error() {
     assert!(result.is_err(), "不存在的数据库应返回 Err");
     match result.unwrap_err() {
         CliError::Exec(msg) => {
+            // 契约对齐：cmd_stats 有存在性预检，报 "database does not exist"
             assert!(
-                msg.contains("打开数据库失败") || msg.contains("数据库") || msg.contains("failed to open database"),
-                "错误信息应提及数据库打开失败: {}",
+                msg.contains("does not exist") || msg.contains("打开数据库失败") || msg.contains("failed to open database"),
+                "错误信息应提及数据库不存在: {}",
                 msg
             );
         }

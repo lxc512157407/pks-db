@@ -53,6 +53,9 @@ fn entity() -> EntityDef {
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
+        checks: HashMap::new(),
+        foreign_keys: HashMap::new(),
+        indexes: HashMap::new(),
     }
 }
 

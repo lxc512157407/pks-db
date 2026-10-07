@@ -117,12 +117,14 @@ pub(crate) fn try_push_filter_with_scalar(
         (Expr::Column(c), Expr::Literal(s, _)) => (c.name.clone(), s),
         _ => return None, // 字面量在左 / 非列-字面量 → 不下推
     };
-    // Decimal128：JSON 无 i128——值槽放字符串占位（build_push_filters 的 DSQP
-    // 侧不会收到它：Decimal 列范围下推在 is_numeric_field+parse_numeric_op
-    // 已另有处理；此处仅为让 hint 提取拿到 ScalarValue）
+    // Decimal128：JSON 无 i128——值槽放 canonical 十进制字符串（字面量同 scale
+    // 格式化）。eq_json 的 Decimal128×String 分支按 scale 精确 parse 比对
+    // （250.00 == unscaled 25000@2），Str 行（未旋转热区）走字符串等值分支——
+    // 两种行形态都命中。此前 json!("") 占位使 $eq 点查下推恒 0 行（下推声明
+    // Exact 后 DataFusion 不再兜底过滤——probe 恒假 = 静默吞掉全部结果）。
     let value = match scalar {
-        ScalarValue::Decimal128(Some(_), _, _) => {
-            scalar_to_json(scalar).unwrap_or(serde_json::json!(""))
+        ScalarValue::Decimal128(Some(v), _, scale) => {
+            serde_json::json!(pks_common::decimal::format_decimal_i128(*v, *scale as u8))
         }
         _ => scalar_to_json(scalar)?,
     };

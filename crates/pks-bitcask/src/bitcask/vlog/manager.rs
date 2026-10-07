@@ -191,6 +191,8 @@ impl VLogManager {
             } else {
                 let segment_path = vlog_segment_path(&self.base_path, vlog_ref.segment_id);
                 let file = File::open(&segment_path)?;
+                // SAFETY: `file` 为已打开且可读的封存 segment 文件；后续只读、不会被截断/resize，
+                // 越界读取由下方 `end > mmap.len()` 校验拦截。
                 let new_mmap = Arc::new(unsafe { Mmap::map(&file)? });
                 sealed.insert(vlog_ref.segment_id, new_mmap.clone());
                 new_mmap

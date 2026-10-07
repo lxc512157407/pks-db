@@ -79,17 +79,18 @@ fn r26_red2_dummy_provider_same_instance_deterministic() {
 
 #[test]
 fn r27_o3_art_insert_at_max_depth_into_empty_creates_leaf() {
-    // 修复前：在 depth>=8 对 Empty 节点静默 return → 数据丢失。
-    // 修复后：Empty 分支创建 Leaf。
+    // 契约对齐（🟠-3 修订版，2026-10-02）：Empty 在 max depth=8 保持 no-op——
+    // i64 的 8 个 be-byte 在 depth 8 已全部消费，两个不同 key 必然在更早深度
+    // 分歧，Empty@depth8 在真实插入路径不可达；创建 Leaf 反而引入无意义节点
+    // （实现注释 art.rs："Empty 保持 no-op 避免创建无意义 Leaf"）。
+    // 数据不丢的保证由「不同 key 不会在 depth 8 才首次分歧」承担，Leaf 命中
+    // 同 key 更新 / 异 key warn 的语义由下方与 r27_o3_art_insert_at_max_depth_
+    // updates_matching_leaf 覆盖。
     let mut node = ArtNode::Empty;
-    // i64 的 8 be-byte 已全部消费，直接对根节点用 depth=8 插入
     node.insert(42i64, 999, 8);
     match &node {
-        ArtNode::Leaf { key, value } => {
-            assert_eq!(*key, 42);
-            assert_eq!(*value, 999, "Empty 节点在 max depth 应变成 Leaf，不丢弃");
-        }
-        other => panic!("期望 Leaf，得到 {:?}", other),
+        ArtNode::Empty => {} // 预期：no-op，节点保持 Empty
+        other => panic!("Empty 在 max depth 应保持 no-op，得到 {:?}", other),
     }
 }
 

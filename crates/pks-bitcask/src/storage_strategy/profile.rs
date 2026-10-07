@@ -404,6 +404,8 @@ fn detect_storage_type_windows() -> Option<StorageType> {
         }
         idx += 1;
     }
+    // SAFETY: `handle` 来自一次成功的 RegOpenKeyExW 调用（失败时已提前 return），
+    // 关闭一个有效 HKEY 不会造成悬垂或别名问题；此后不再使用 handle。
     unsafe { RegCloseKey(handle) };
     if found_nvme {
         Some(StorageType::NvmeSSD)

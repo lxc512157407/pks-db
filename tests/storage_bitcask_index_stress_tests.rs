@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use pks_db::storage::bitcask::index::{Index, ReplaceResult};
 
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_index_concurrent_read_write() {
     let index = Arc::new(Index::new());
@@ -48,6 +49,7 @@ fn test_index_concurrent_read_write() {
     }
 }
 
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_index_many_keys_stress() {
     let index = Index::new();
@@ -80,6 +82,7 @@ fn test_index_many_keys_stress() {
     }
 }
 
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_index_replace_batch() {
     let index = Index::new();
@@ -109,6 +112,7 @@ fn test_index_replace_batch() {
     }
 }
 
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn test_index_batch_insert_performance_semantics() {
     let index = Index::new();

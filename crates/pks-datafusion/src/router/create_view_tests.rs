@@ -18,6 +18,8 @@ fn row_count(r: &RouteResult) -> usize {
             b.iter().map(|x| x.num_rows()).sum()
         }
         RouteResult::Dsqp(resp) => resp.data.len(),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     }
 }
 

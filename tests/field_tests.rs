@@ -28,7 +28,8 @@ fn sample_field_def() -> FieldDef {
         embed: true,
         max_length: None,
         auto_increment: false,
-    }
+        default_expr: None,
+}
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -237,7 +238,8 @@ fn proptest_field_def_flags_roundtrip_identity() {
             max_length: None,
             auto_increment: false,
 
-        };
+                default_expr: None,
+};
         let json = serde_json::to_string(&original).expect("serialize");
         let restored: FieldDef = serde_json::from_str(&json).expect("deserialize");
         prop_assert_eq!(restored.primary_key, primary_key);

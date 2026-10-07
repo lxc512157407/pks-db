@@ -290,13 +290,19 @@ impl VamanaGraph {
                 }
             }
         }
-        best.into_sorted_vec()
+        // 修复（2026-10-02）：into_sorted_vec 对 BinaryHeap<Reverse<(-dist, idx)>>
+        // 产出的是内部元组升序 = -dist 升序 = **距离降序**（最远优先），与
+        // ANN top-k 惯例（最近优先）相反——diskann_build_multiple_search_topk
+        // 断言 results[0] 应为最近邻时实锤。改为按距离显式升序排序。
+        let mut results: Vec<(u64, f32)> = best
             .into_iter()
             .filter_map(|std::cmp::Reverse((OrderedFloat(d), idx))| {
                 // B13: 防御 best heap 中残留的越界 idx
                 self.nodes.get(idx as usize).map(|node| (node.id, -d))
             })
-            .collect()
+            .collect();
+        results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        results
     }
 
     pub fn len(&self) -> usize {

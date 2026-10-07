@@ -606,10 +606,14 @@ fn test_ttl_bridge_register_and_has() {
             max_length: None,
             auto_increment: false,
 
-        }],
+                    default_expr: None,
+}],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     db.create_table(entity).expect("create_table failed");
 
@@ -642,10 +646,14 @@ fn test_ttl_bridge_is_expired() {
             max_length: None,
             auto_increment: false,
 
-        }],
+                    default_expr: None,
+}],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     db.create_table(entity).expect("create_table failed");
 
@@ -689,10 +697,14 @@ fn test_ttl_bridge_boundary_values() {
             max_length: None,
             auto_increment: false,
 
-        }],
+                    default_expr: None,
+}],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     db.create_table(entity).expect("create_table failed");
 

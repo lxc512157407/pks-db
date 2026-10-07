@@ -70,7 +70,11 @@ impl TryFrom<AppendEntriesRequestProto> for AppendEntriesRequest {
     fn try_from(p: AppendEntriesRequestProto) -> Result<Self, Self::Error> {
         let mut entries = Vec::with_capacity(p.entries.len());
         for e in p.entries {
-            entries.push(e.try_into()?);
+            let mut entry: RaftLogEntry = e.try_into()?;
+            // Multi-Raft：条目的 shard 归属以请求级 shard_id 为准（RaftLogEntry
+            // 自身的日志索引空间按 shard 独立，状态机 apply 去重依赖此字段）。
+            entry.shard_id = p.shard_id as u64;
+            entries.push(entry);
         }
         Ok(Self {
             shard_id: p.shard_id,
@@ -326,6 +330,7 @@ mod tests {
             entries: vec![RaftLogEntry {
                 term: 5,
                 index: 11,
+                shard_id: 0,
                 wal_entry: make_entry(11, 1),
                 membership: None,
             }],

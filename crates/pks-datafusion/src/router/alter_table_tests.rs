@@ -38,6 +38,8 @@ async fn alter_rename_table_basic() {
             b.iter().map(|x| x.num_rows()).sum::<usize>()
         }
         RouteResult::Dsqp(resp) => resp.data.len(),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     };
     assert_eq!(rows, 1, "rename 后数据必须完整（1 行）");
 
@@ -90,6 +92,8 @@ async fn alter_rename_column() {
             b.iter().map(|x| x.num_rows()).sum::<usize>()
         }
         RouteResult::Dsqp(resp) => resp.data.len(),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     };
     assert_eq!(rows, 1, "rename column 后数据必须保留");
 }
@@ -130,6 +134,8 @@ async fn alter_add_column_old_rows_null() {
         RouteResult::Dsqp(resp) => {
             assert_eq!(resp.data.len(), 1, "旧行保留");
         }
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     }
 }
 
@@ -170,6 +176,8 @@ async fn alter_drop_column_now_supported() {
             b.iter().map(|x| x.num_rows()).sum::<usize>()
         }
         RouteResult::Dsqp(resp) => resp.data.len(),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     };
     assert_eq!(n, 1, "DROP COLUMN 后数据行必须保留");
 }

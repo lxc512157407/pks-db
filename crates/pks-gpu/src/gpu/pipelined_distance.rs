@@ -41,6 +41,7 @@ struct PipelinedResourceGuard<'a> {
 #[cfg(feature = "gpu")]
 impl<'a> Drop for PipelinedResourceGuard<'a> {
     fn drop(&mut self) {
+        // SAFETY: Drop 仅清理本 guard 拥有的 Vulkan 对象（chunk buffers/query_buf/desc_pool/cmd_bufs/fences）；成功路径已将对应 handle 置 null 使这些分支跳过，与显式销毁互斥，无重复释放；device 存活期。
         unsafe {
             // 销毁未消耗的 chunk buffers
             for cbs in self.chunk_bufs.iter_mut().flatten() {
@@ -102,8 +103,10 @@ impl GpuContext {
         // 自包含：创建双 fence（SIGNALED 初始状态）
         let fence_info = vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
         let fences = [
+            // SAFETY: device 合法；fence_info 含 SIGNALED 初始标志，创建 fence 句柄。
             unsafe { self.device.create_fence(&fence_info, None) }
                 .map_err(|e| format!("create fence 0: {}", e))?,
+            // SAFETY: device 合法；fence_info 含 SIGNALED 初始标志，创建 fence 句柄。
             unsafe { self.device.create_fence(&fence_info, None) }
                 .map_err(|e| format!("create fence 1: {}", e))?,
         ];
@@ -113,6 +116,7 @@ impl GpuContext {
             .command_pool(self.command_pool)
             .level(vk::CommandBufferLevel::PRIMARY)
             .command_buffer_count(2);
+        // SAFETY: device 合法；cb_alloc 引用已创建的 command_pool，分配 2 个 PRIMARY 命令缓冲，cmd_bufs_vec[0]/[1] 必然存在。
         let cmd_bufs_vec = unsafe { self.device.allocate_command_buffers(&cb_alloc) }
             .map_err(|e| format!("alloc cmd bufs: {}", e))?;
         let _cmd_bufs = [cmd_bufs_vec[0], cmd_bufs_vec[1]];
@@ -125,6 +129,7 @@ impl GpuContext {
             let info = vk::DescriptorPoolCreateInfo::default()
                 .pool_sizes(&pool_sizes)
                 .max_sets(num_chunks as u32);
+            // SAFETY: device 合法；info 含合法 pool_sizes（num_chunks*3）与 max_sets（num_chunks），创建临时 descriptor pool。
             unsafe { self.device.create_descriptor_pool(&info, None) }
                 .map_err(|e| format!("temp desc pool: {}", e))?
         };
@@ -135,6 +140,7 @@ impl GpuContext {
             let alloc_info = vk::DescriptorSetAllocateInfo::default()
                 .descriptor_pool(tmp_desc_pool)
                 .set_layouts(&layouts);
+            // SAFETY: device 合法；alloc_info 引用刚创建的 tmp_desc_pool 与 num_chunks 个 layout；分配 num_chunks 个 set，ds[0..] 必然存在。
             unsafe { self.device.allocate_descriptor_sets(&alloc_info) }
                 .map_err(|e| format!("alloc desc sets: {}", e))?
         };
@@ -198,6 +204,7 @@ impl GpuContext {
         guard.query_buf = vk::Buffer::null(); // 成功路径已消费，Drop 跳过
 
         // 清理自包含资源（desc_pool 隐式释放所有 descriptor sets）
+        // SAFETY: device 存活期；tmp_desc_pool/cmd_bufs/fences 均为本函数自包含创建、且成功路径已显式消费置 null 避免重复释放。
         unsafe {
             self.device.destroy_descriptor_pool(tmp_desc_pool, None);
             self.device
@@ -214,6 +221,7 @@ impl GpuContext {
     }
 
     fn wait_distance_slot(&self, slot: usize, fences: &[vk::Fence; 2]) -> Result<(), String> {
+        // SAFETY: fences[slot] 为合法 vk::Fence；有限 5s 超时避免 GPU hang 永久阻塞。
         unsafe {
             // 🟠-18.144: 原实现用 u64::MAX 无限超时，GPU hang/TDR 会永久冻结整个进程。
             // 对齐 buffer_ops.rs BUG-GPU-01 修复：改为 5 秒有限超时。
@@ -279,6 +287,7 @@ impl GpuContext {
         push: &[u8],
         wg: u32,
     ) -> Result<(), String> {
+        // SAFETY: cmd_buf 为本 ctx 拥有的合法命令缓冲（未并发录制）；pipeline/desc_set/push 均有效，push 字节数匹配 pipeline_layout 的 push constant 范围；录制顺序符合 Vulkan 规则。
         unsafe {
             self.device
                 .reset_command_buffer(cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
@@ -331,6 +340,7 @@ impl GpuContext {
         fence: vk::Fence,
         cmd_buf: vk::CommandBuffer,
     ) -> Result<(), String> {
+        // SAFETY: fence 与 cmd_buf 合法；reset_fences→queue_submit 顺序使用，单次提交无并发竞争。
         unsafe {
             self.device
                 .reset_fences(&[fence])
@@ -372,6 +382,7 @@ impl GpuContext {
                     .buffer_info(std::slice::from_ref(&infos[i]))
             })
             .collect();
+        // SAFETY: writes 中各 WriteDescriptorSet 指向合法 descriptor set 与已 bind 内存的 buffer（query/data/dist 容量已校验）；dst_binding 在 layout 范围内，更新无副作用。
         unsafe {
             self.device.update_descriptor_sets(&writes, &[]);
         }

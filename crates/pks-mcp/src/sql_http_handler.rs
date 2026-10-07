@@ -108,13 +108,18 @@ pub async fn handle_sql_post(sql_request: SqlRequest, db: &Arc<PksDb>) -> SqlRes
     // ─── 自动提交路径（默认）：每请求新建 router ──────────────────────────────
     #[cfg(feature = "datafusion-integration")]
     {
-        let router = crate::datafusion::PksSqlRouter::new(Arc::clone(db));
+        // #7 生产接线：身份感知构造——HTTP 入口（http_sql.rs）已把请求身份注入
+        // task-local scope，此处读到身份即 enforcing（RBAC 门）；嵌入式/测试直调
+        // 无 scope → 与 new() 宽松语义一致。
+        let router = crate::datafusion::PksSqlRouter::new_identity_aware(Arc::clone(db));
         return match router.execute_rows(&sql_request.sql).await {
             Ok(rows) => SqlResponse {
                 success: true,
                 rows,
                 message: None,
                 execution_time_us: Some(start.elapsed().as_micros() as u64),
+            
+            batch: None,
             },
             Err(e) => SqlResponse::error(format!("execution failed: {e}")),
         };
@@ -155,6 +160,8 @@ async fn handle_txn_control(
                         "transaction started; include {{\"transaction_id\": \"{txn_id}\"}} in subsequent requests until COMMIT/ROLLBACK"
                     )),
                     execution_time_us: Some(start.elapsed().as_micros() as u64),
+                
+                batch: None,
                 },
                 Err(e) => SqlResponse::error(format!("transaction begin failed: {e}")),
             }
@@ -182,6 +189,8 @@ async fn handle_txn_control(
                                 "transaction {kind} completed (txn_id={txn_id})"
                             )),
                             execution_time_us: Some(start.elapsed().as_micros() as u64),
+                        
+                        batch: None,
                         },
                         Err(e) => SqlResponse::error(format!(
                             "DataFusion error during transaction {kind} (context already dropped): {e}"
@@ -208,13 +217,19 @@ async fn execute_in_txn(
     let registry = crate::datafusion::txn_session_registry::registry_for(db);
     match registry.get(txn_id) {
         Some(ctx) => {
-            let router = crate::datafusion::PksSqlRouter::with_context(Arc::clone(db), ctx);
+            // 事务路径同身份感知：scope 内（HTTP 入口）即 enforcing，直调宽松。
+            let mut router = crate::datafusion::PksSqlRouter::with_context(Arc::clone(db), ctx);
+            if crate::auth::current_principal().is_some() {
+                router = router.with_rbac_enforced();
+            }
             match router.execute_rows(sql).await {
                 Ok(rows) => SqlResponse {
                     success: true,
                     rows,
                     message: Some(format!("(executed in transaction {txn_id})")),
                     execution_time_us: Some(start.elapsed().as_micros() as u64),
+                
+                batch: None,
                 },
                 Err(e) => SqlResponse::error(format!("in-transaction execution failed: {e}")),
             }

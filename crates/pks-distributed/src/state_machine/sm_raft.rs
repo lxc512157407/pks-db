@@ -18,8 +18,12 @@ impl RaftStateMachine for PksDbStateMachine {
         // 内存代价：(u64,u64) 16 字节 vs 原 u64 8 字节，快照恢复时清空重建。
         {
             let mut applied = self.applied_indices.lock();
-            if !applied.insert((entry.index, entry.term)) {
+            // Multi-Raft：各 shard 日志索引空间相互独立且共享本状态机——去重键
+            // 必须含 shard_id，否则跨 shard 同 (index,term) 的不同条目会被误判
+            // 重复而静默丢弃（副本 schema/数据静默缺失）。
+            if !applied.insert((entry.shard_id, entry.index, entry.term)) {
                 tracing::debug!(
+                    shard = entry.shard_id,
                     index = entry.index,
                     term = entry.term,
                     "skipping already-applied log entry (idempotence guard)"

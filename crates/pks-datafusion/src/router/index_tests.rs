@@ -47,6 +47,8 @@ async fn select_data(
         RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
             panic!("expected Dsqp path for small-table SELECT: {sql}")
         }
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     }
 }
 
@@ -708,6 +710,8 @@ async fn index_pushdown_in_list_routes_to_dsqp_on_indexed_filter() {
         RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
             panic!("cat IN (...) 应经 $in 直译走 Dsqp 索引下推，而非回退 DataFusion")
         }
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     };
     ids.sort_unstable();
     assert_eq!(ids, vec![1, 2, 3], "cat IN (a,b) 应返回全部命中索引 cat 属于 a/b 的行");
@@ -761,6 +765,8 @@ async fn index_pushdown_not_in_list_routes_to_dsqp_on_indexed_filter() {
         RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
             panic!("cat NOT IN (...) 应经 $nin 直译走 Dsqp 索引下推，而非回退 DataFusion")
         }
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     };
     ids.sort_unstable();
     assert_eq!(ids, vec![4], "cat NOT IN (a,b) 应返回仅 cat=c 的 id=4 行");
@@ -834,6 +840,8 @@ async fn index_pushdown_not_in_list_multi_column_routes_to_dsqp() {
         RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
             panic!("跨列 $in/$nin 组合应走 Dsqp 索引下推，而非回退 DataFusion")
         }
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     };
     ids.sort_unstable();
     assert_eq!(

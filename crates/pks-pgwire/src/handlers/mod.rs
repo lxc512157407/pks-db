@@ -20,7 +20,7 @@ use postgres_types::Type as PgType;
 
 use crate::auth::principal_context;
 use crate::auth::Principal;
-use crate::datafusion::PksSessionContext;
+use crate::datafusion::{PksSessionContext, PksSqlRouter};
 use crate::engine::PksDb;
 use crate::pgwire::encode::{record_batches_to_data_rows, schema_to_field_infos};
 /// SQLSTATE：语法/解析错误（PG 附录 A errcodes）
@@ -28,9 +28,9 @@ use crate::pgwire::encode::{record_batches_to_data_rows, schema_to_field_infos};
 // 错误构造/SQL 分类/execute_write/plan_and_execute/query_response
 mod core_exec;
 // PksPgWireHandlers + PgWireServerHandlers + SimpleQueryHandler + route_and_execute
+// （catalog 网关/is_session_command/is_catalog_query/事务命令执行同在此文件；
+// 原 catalog_gateway.rs 为 B49 拆分残留的死副本，G-17 v2 时已删除）
 mod handlers_impl;
-// catalog gateway / session 命令
-mod catalog_gateway;
 // QueryParser/ExtendedQueryHandler trait 实现 + PksPrepared
 mod prepared;
 // 占位符计数/替换/二进制解码
@@ -47,3 +47,5 @@ mod pure_fn_tests;
 mod classify_sql_tests;
 #[cfg(test)]
 mod pgwire_frame_proptests;
+#[cfg(test)]
+mod txn_semantics_tests;

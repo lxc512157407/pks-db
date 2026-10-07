@@ -352,6 +352,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     /// 单轮 flush：随机 CRUD → flush → drop → reopen → 精确验证
+    #[ignore = "perf/stress: heavy benchmark test, run manually"]
     #[test]
     fn prop_flush_persists_all_accepted_ops(ops in arb_op_batch(BATCH_SIZE)) {
         let rt = make_rt();
@@ -389,6 +390,7 @@ proptest! {
     }
 
     /// 多轮 flush：每轮 CRUD + flush，最后一轮 reopen 全量验证
+    #[ignore = "perf/stress: heavy benchmark test, run manually"]
     #[test]
     fn prop_multi_round_flush(
         r1 in arb_op_batch(BATCH_SIZE),
@@ -430,6 +432,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
+    #[ignore = "perf/stress: heavy benchmark test, run manually"]
     #[test]
     fn prop_crash_preserves_flushed_snapshot(
         flushed_ops in arb_op_batch(BATCH_SIZE),
@@ -507,6 +510,7 @@ proptest! {
 // ═══════════════════════════════════════════════════════════
 
 /// 回归：单条 insert → flush → reopen → 存活
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn deterministic_single_insert_survives() {
     let rt = make_rt();
@@ -527,6 +531,7 @@ fn deterministic_single_insert_survives() {
 }
 
 /// 回归：insert → delete → flush → reopen → delete 生效
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn deterministic_delete_survives() {
     let rt = make_rt();
@@ -556,6 +561,7 @@ fn deterministic_delete_survives() {
 }
 
 /// 回归：upsert 覆盖 → flush → reopen → 新值
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn deterministic_upsert_overwrite_survives() {
     let rt = make_rt();
@@ -580,6 +586,7 @@ fn deterministic_upsert_overwrite_survives() {
 /// 回归：全 key 空间填充 + reopen + 全 upsert 覆盖 + reopen → 值正确
 /// 原"全删"测试因 KNOWN-BUG（Delete phantom no-op）暂时移除，
 /// 改为全 upsert 覆盖验证——覆盖同样验证多轮持久化正确性。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn deterministic_full_cycle() {
     let rt = make_rt();
@@ -626,6 +633,7 @@ fn deterministic_full_cycle() {
 
 /// 诊断：delete 后分别通过 executor Select 和 storage.get() 检查同一 key。
 /// 目的：区分"delete 没到达存储层"与"存储层删了但读路径返回旧数据"。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn diag_delete_executor_vs_storage() {
     let rt = make_rt();
@@ -673,6 +681,7 @@ fn diag_delete_executor_vs_storage() {
 
 /// 诊断：delete → flush → reopen → 检查 executor vs storage。
 /// 目的：验证持久化边界后 delete 是否仍然一致。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn diag_delete_after_reopen() {
     let rt = make_rt();

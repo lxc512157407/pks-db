@@ -20,6 +20,7 @@ const GPU_DROP_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(feature = "gpu")]
 impl Drop for GpuContext {
     fn drop(&mut self) {
+        // SAFETY: self.fence 为合法 vk::Fence；drop 期间仅等待其信号（超时 best-effort 继续销毁），device/instance 此刻仍存活。
         unsafe {
             // B45: 改用 fence + wait_for_fences 配超时，避免 device_wait_idle 永久阻塞
             // 超时后记录错误但仍继续销毁资源（best-effort cleanup）
@@ -45,6 +46,7 @@ impl Drop for GpuContext {
 impl GpuContext {
     /// 释放所有 GPU 资源（按依赖反序销毁）
     pub(crate) fn destroy_gpu_resources(&mut self) {
+        // SAFETY: 资源按依赖反序销毁，device/instance 此刻仍存活；各子资源句柄均本 ctx 拥有。
         unsafe {
             self.destroy_ec_pool();
             self.destroy_scan_resources();
@@ -67,6 +69,7 @@ impl GpuContext {
     /// destroy_ec_pool 等通过 destroy_buffer 归还的条目在此一并释放。
     fn destroy_buffer_pool(&mut self) {
         let drained = self.buffer_pool.drain_all();
+        // SAFETY: drained 条目为本 ctx 拥有的 (buffer, memory)；device 存活期逐一销毁，无并发访问。
         unsafe {
             for entry in drained {
                 self.device.destroy_buffer(entry.buffer, None);
@@ -88,6 +91,7 @@ impl GpuContext {
     }
 
     fn destroy_cos_resources(&mut self) {
+        // SAFETY: cos_* 资源句柄本 ctx 拥有，且在 device.destroy_device 之前（本函数之外）销毁；顺序合法。
         unsafe {
             self.device
                 .destroy_descriptor_pool(self.cos_desc_pool, None);
@@ -100,6 +104,7 @@ impl GpuContext {
     }
 
     fn destroy_topk_resources(&mut self) {
+        // SAFETY: topk_* 资源句柄本 ctx 拥有，device 存活期销毁。
         unsafe {
             self.device
                 .destroy_descriptor_pool(self.topk_desc_pool, None);
@@ -112,6 +117,7 @@ impl GpuContext {
     }
 
     fn destroy_scan_resources(&mut self) {
+        // SAFETY: scan_* 资源句柄本 ctx 拥有，device 存活期销毁。
         unsafe {
             self.device
                 .destroy_descriptor_pool(self.scan_desc_pool, None);
@@ -124,6 +130,7 @@ impl GpuContext {
     }
 
     fn destroy_reduce_resources(&mut self) {
+        // SAFETY: reduce_* 资源句柄本 ctx 拥有，device 存活期销毁。
         unsafe {
             self.device
                 .destroy_descriptor_pool(self.reduce_desc_pool, None);
@@ -136,6 +143,7 @@ impl GpuContext {
     }
 
     fn destroy_sm3_resources(&mut self) {
+        // SAFETY: sm3_* 资源句柄本 ctx 拥有，device 存活期销毁。
         unsafe {
             self.device
                 .destroy_descriptor_pool(self.sm3_desc_pool, None);
@@ -148,6 +156,7 @@ impl GpuContext {
     }
 
     fn destroy_sm9_resources(&mut self) {
+        // SAFETY: sm9_* 资源句柄本 ctx 拥有，device 存活期销毁。
         unsafe {
             self.device
                 .destroy_descriptor_pool(self.sm9_desc_pool, None);
@@ -160,6 +169,7 @@ impl GpuContext {
     }
 
     fn destroy_sm2_resources(&mut self) {
+        // SAFETY: sm2_* 资源句柄本 ctx 拥有，device 存活期销毁。
         unsafe {
             self.device
                 .destroy_descriptor_pool(self.sm2_desc_pool, None);
@@ -172,6 +182,7 @@ impl GpuContext {
     }
 
     fn destroy_base_resources(&mut self) {
+        // SAFETY: 基础资源句柄本 ctx 拥有；随后 destroy_device/destroy_instance 在 destroy_gpu_resources 中执行，顺序合法。
         unsafe {
             self.device.destroy_descriptor_pool(self.desc_pool, None);
             self.device.destroy_fence(self.fence, None);

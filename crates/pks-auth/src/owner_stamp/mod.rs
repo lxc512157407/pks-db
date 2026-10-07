@@ -141,6 +141,7 @@ pub fn owner_field_def() -> FieldDef {
         sensitive: false,
         hidden: true,
         default: None,
+        default_expr: None,
         indexed: false,
         zone_map: true,
         embed: false,

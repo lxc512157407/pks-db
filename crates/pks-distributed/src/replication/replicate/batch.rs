@@ -101,12 +101,14 @@ impl ReplicationCoordinator {
             }
             let term = inner.current_term;
             let start = inner.next_log_index;
+            let shard = self.shard_id().0;
             let raft_entries: Vec<RaftLogEntry> = entries
                 .into_iter()
                 .enumerate()
                 .map(|(i, wal_entry)| RaftLogEntry {
                     term,
                     index: start + i as u64,
+                    shard_id: shard as u64,
                     wal_entry,
                     membership: None,
                 })

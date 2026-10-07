@@ -209,10 +209,17 @@ impl ReplicationCoordinator {
     /// - 幂等：已 Apply 的条目不会重复执行（由 `PksDbStateMachine::apply` 的幂等保护保证）
     /// - 未 fsync 的尾部数据可能丢失（page cache 丢失），符合 Raft 持久化承诺
     pub fn recover_from_log_store(&self) -> usize {
-        let entries = self.recover_log_entries();
+        let mut entries = self.recover_log_entries();
         if entries.is_empty() {
             tracing::info!("raft_log.dat empty; nothing to recover");
             return 0;
+        }
+        // Multi-Raft：日志文件按 shard 分文件存储、不冗余 shard 字段——恢复重放
+        // 前按本 coordinator 的 shard 打标，保证状态机 apply 去重键 (shard,index,term)
+        // 正确（跨 shard 同 (index,term) 是不同条目，绝不可互相吞掉）。
+        let shard = self.shard_id().0 as u64;
+        for e in &mut entries {
+            e.shard_id = shard;
         }
 
         let sm_applied = self.state_machine.last_applied();

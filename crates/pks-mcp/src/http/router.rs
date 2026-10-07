@@ -85,7 +85,7 @@ where
                 );
                 return Ok(rate_limited_response());
             }
-            http_sql::handle_sql_post_internal(req, server).await?
+            http_sql::handle_sql_post_internal(req, server, api_key).await?
         }
         _ => not_found_response(),
     };

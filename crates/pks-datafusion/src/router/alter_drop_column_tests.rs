@@ -127,6 +127,8 @@ async fn drop_column_then_sql_select_returns_new_schema() {
             b.iter().map(|x| x.num_rows()).sum::<usize>()
         }
         RouteResult::Dsqp(resp) => resp.data.len(),
+        // G-09：这些断言场景均非 CALL，不会产出多结果集——留作显式不可达分支。
+        RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
     };
     assert_eq!(n, 3, "删列后 SELECT 投影应返回全部 3 行");
 

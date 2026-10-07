@@ -34,6 +34,10 @@ pub enum AlterOp {
         table: String,
         column: String,
         value: Option<serde_json::Value>,
+        /// plan60 G-07：确定性时间函数默认表达式规范形（"CURRENT_TIMESTAMP" 等）。
+        /// 与 value 互斥（设置一方清另一方）；INSERT 缺列填充时刻求值。
+        #[allow(dead_code)]
+        default_expr: Option<String>,
     },
     DropDefault { table: String, column: String },
     /// 摘列（ALTER TABLE DROP COLUMN）。
@@ -71,8 +75,11 @@ pub enum AlterOp {
         if_exists: bool,
     },
     /// #56 MODIFY/CHANGE COLUMN：元数据级列类型重写 + 可选重命名。
-    /// 改写 field_type/nullable/default/auto_increment，new_name 非空时同步改名。
-    /// 现有行二进制表示不变，新类型自此刻起用于读取（物理重写属引擎级，best-effort）。
+    /// 改写 field_type/nullable/default/default_expr/auto_increment，
+    /// new_name 非空时同步改名。现有行二进制表示不变，新类型自此刻起用于
+    /// 读取（物理重写属引擎级，best-effort）。
+    /// G-07：`default`（静态字面量）与 `default_expr`（函数默认值，如
+    /// CURRENT_TIMESTAMP，每行插入时刻求值）互斥。
     ModifyColumn {
         table: String,
         column: String,
@@ -80,7 +87,22 @@ pub enum AlterOp {
         field_type: FieldType,
         nullable: bool,
         default: Option<serde_json::Value>,
+        default_expr: Option<String>,
         auto_increment: bool,
+    },
+    /// plan60 G-02：`ALTER COLUMN ... TYPE`（PG 语法）列类型变更。
+    ///
+    /// **诚实子集（fail-closed）**：同型重述（新旧 FieldType 相同）→ no-op 成功；
+    /// 真实类型变更 → 诚实拒绝——bitcask 热区与 PAX 块均按 `PaxTable.field_types`
+    /// 槽位编解码，忠实重编码必须动 storage 层（热区 + 块 + WAL + 崩溃安全
+    /// failpoint 验证），为 Plan60 §3-G02 后续 storage 钩子工作项。`USING` 授权
+    /// 已在方言/翻译层打通（`using_cast`），待 storage 钩子落地即启用 cast 语义。
+    ChangeColumnType {
+        table: String,
+        column: String,
+        field_type: FieldType,
+        /// 用户是否显式提供 `USING` 子句（授权收窄/跨族 cast；待 storage 钩子启用）
+        using_cast: bool,
     },
 }
 
@@ -109,7 +131,8 @@ impl super::PksDb {
                 table,
                 column,
                 value,
-            } => self.alter_set_default_impl(table, column, value),
+                default_expr,
+            } => self.alter_set_default_impl(table, column, value, default_expr),
             AlterOp::DropDefault { table, column } => {
                 self.alter_drop_default_impl(table, column)
             }
@@ -145,6 +168,7 @@ impl super::PksDb {
                 field_type,
                 nullable,
                 default,
+                default_expr,
                 auto_increment,
             } => self.alter_modify_column_impl(
                 table,
@@ -153,8 +177,15 @@ impl super::PksDb {
                 field_type,
                 nullable,
                 default,
+                default_expr,
                 auto_increment,
             ),
+            AlterOp::ChangeColumnType {
+                table,
+                column,
+                field_type,
+                using_cast,
+            } => self.alter_change_column_type_impl(table, column, field_type, using_cast),
         }
     }
 
@@ -772,6 +803,7 @@ impl super::PksDb {
         table: String,
         column: String,
         value: Option<serde_json::Value>,
+        default_expr: Option<String>,
     ) -> PksResult<()> {
         self.alter_field_check(&table, &column)?;
         let mut entity_ref = self
@@ -783,7 +815,9 @@ impl super::PksDb {
             .iter_mut()
             .find(|f| f.name == column)
             .expect("existence checked");
-        field.default = value;
+        // G-07：字面量默认与函数默认表达式互斥——设置一方清另一方
+        field.default = if default_expr.is_some() { None } else { value };
+        field.default_expr = default_expr;
         drop(entity_ref);
         self.finish_metadata_alter(&table, "alter_set_default", &column, None)
     }
@@ -801,6 +835,7 @@ impl super::PksDb {
             .find(|f| f.name == column)
             .expect("existence checked");
         field.default = None;
+        field.default_expr = None;
         drop(entity_ref);
         self.finish_metadata_alter(&table, "alter_drop_default", &column, None)
     }
@@ -1095,6 +1130,7 @@ impl super::PksDb {
         field_type: FieldType,
         nullable: bool,
         default: Option<serde_json::Value>,
+        default_expr: Option<String>,
         auto_increment: bool,
     ) -> PksResult<()> {
         if !self.entity_graph.contains_key(&table) {
@@ -1133,7 +1169,9 @@ impl super::PksDb {
         let nullable = if auto_increment { false } else { nullable };
         field.field_type = field_type;
         field.nullable = nullable;
-        field.default = default;
+        // G-07：字面量默认与函数默认表达式互斥
+        field.default = if default_expr.is_some() { None } else { default };
+        field.default_expr = default_expr;
         field.auto_increment = auto_increment;
         if let Some(nn) = &new_name {
             field.name = nn.clone();
@@ -1149,6 +1187,57 @@ impl super::PksDb {
                 })?;
         }
         self.finish_metadata_alter(&table, "alter_modify_column", &column, None)
+    }
+
+    /// plan60 G-02：`ALTER COLUMN ... TYPE` —— 诚实子集（fail-closed）。
+    ///
+    /// **同型重述**（新 FieldType 与现类型相同，如 `INT TYPE INT`、
+    /// `VARCHAR(10) TYPE VARCHAR(20)` 均映射 `FieldType::String`）：no-op 成功。
+    ///
+    /// **真实类型变更**：诚实拒绝。证据（2026-10-02 实测）：bitcask 热区与 PAX
+    /// 块均按 `PaxTable.field_types` 槽位编解码——entity 元数据先行更新 +
+    /// 逐行 update 重写会让新值按新类型编码、旧读路径按旧槽位解码（f64 位型
+    /// 被 i64 槽重解释 → 42.0 读成 4.631e18）。忠实重编码必须动 storage 层
+    /// （热区 + 块 + WAL 一致性 + 崩溃安全 failpoint 验证），是 Plan60 §3-G02
+    /// 的后续 storage 钩子工作项；即便 `USING` 已授权也不能绕过——授权解决的
+    /// 是"语义上是否允许 cast"，重编码缺失时执行只会产生损坏数据。
+    fn alter_change_column_type_impl(
+        &self,
+        table: String,
+        column: String,
+        field_type: FieldType,
+        _using_cast: bool,
+    ) -> PksResult<()> {
+        if !self.entity_graph.contains_key(&table) {
+            return Err(PksError::TableNotFound(table.clone()));
+        }
+        if is_system_column(&column) {
+            return Err(PksError::PermissionDenied(format!(
+                "column '{column}' is a system column, ALTER TYPE forbidden"
+            )));
+        }
+        let old_type = {
+            let entity = self
+                .entity_graph
+                .get(&table)
+                .ok_or_else(|| PksError::TableNotFound(table.clone()))?;
+            let field = entity
+                .fields
+                .iter()
+                .find(|f| f.name == column)
+                .ok_or_else(|| PksError::FieldNotFound(column.clone()))?;
+            field.field_type.clone()
+        };
+        if old_type == field_type {
+            // 同型重述：no-op（合法且幂等，不触任何物理数据）
+            self.finish_metadata_alter(&table, "alter_change_column_type", &column, None)?;
+            return Ok(());
+        }
+        Err(PksError::ValidationError(format!(
+            "ALTER COLUMN {column} TYPE: changing type from {old_type:?} to {field_type:?} \
+             requires physical re-encoding of existing rows (PAX blocks + hot region + WAL), \
+             which is not yet implemented (Plan60 §3-G02 storage-layer work item)"
+        )))
     }
 
     /// 元数据级 ALTER 的公共收尾：缓存失效 + entity_graph 持久化 + 审计。

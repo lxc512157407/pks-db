@@ -1404,7 +1404,7 @@ Phase 2: 图谱增强检索
 | **多模态（图片/音频向量）** | 文本占 90%+ AI 应用场景；图片/音频是利基需求 | pks-rust 的 media.rs 已有图片预处理；向量类型扩展留到 v4.x |
 | **RAG 评估框架** | Galileo/Braintrust 等独立工具已成熟；评估是应用层关注点 | 生态集成: 提供 Python SDK 的评估数据导出接口 |
 | **DiskANN** | 十亿级是极端场景；嵌入式数据库先解决持久化 | v3.3 先做 HNSW 持久化；DiskANN 留到 v4.x 大规模扩展 |
-| **ALTER TABLE（列删减/类型变更）** | DROP COLUMN、列类型变更需重写全部 block（PAX 列存列在 block 内紧凑排列），属引擎级工程，未实现（Plan53）。**轻量子集已实现并持续补齐**：Plan52 的 RENAME TABLE / RENAME COLUMN / ADD COLUMN 走 PaxTable 元数据路径（零块重写）；2026-09-29 进一步补齐 ALTER COLUMN `SET NOT NULL` / `DROP NOT NULL` / `SET DEFAULT` / `DROP DEFAULT` 元数据操作（仅改 EntityDef，PaxBackend entity_graph 为共享 Arc 无需块重写）。SQL 路径经 pks-datafusion router；DSQP 路径经 Admin action（executor 侧与引擎同语义，`admin_cov_tests` 覆盖）。CREATE/DROP TABLE 已支持，类型 DDL（Date/Decimal/Enum 等）已通过 Plan 1 字段映射接通 | 轻量演进：SQL `ALTER TABLE ... ADD/RENAME COLUMN` 或 DSQP Admin alter 三动作 + 2026-09-29 的 SET/DROP NOT NULL/DEFAULT；删列/类型变更：**建新表→导入→删旧表**（`swap_to_local`）。sql_compat 兼容翻译层（pgwire 路径）对 ALTER 仍整体拒绝并指引走 router 路径（其"内核无列级 ALTER 能力"消息自 Plan52 起已过时，2026-09-29 已校正文案）。详见下方「SQL 兼容性现状」 |
+| **ALTER TABLE（列删减/类型变更）** | 列类型变更的**物理数据重写**需重写全部 block（PAX 列存列在 block 内紧凑排列），属引擎级工程，未实现（Plan53）。**轻量子集已实现并持续补齐**：Plan52 的 RENAME TABLE / RENAME COLUMN / ADD COLUMN 走 PaxTable 元数据路径（零块重写）；2026-09-29 补齐 ALTER COLUMN `SET NOT NULL` / `DROP NOT NULL` / `SET DEFAULT` / `DROP DEFAULT` 元数据操作；**2026-09-30 补齐 DROP COLUMN（物理列移除，PAX 删该列数组零行重写，淘汰块存在时诚实拒绝）**、MODIFY/CHANGE COLUMN 元数据级类型重写（物理重编码属 Plan53）、ALTER ADD/DROP CONSTRAINT（UNIQUE/CHECK/FK/PK，CHECK/FK 落库即生效并校验存量行，`alter_add_constraint_regression` 覆盖）。SQL 路径经 pks-datafusion router；DSQP 路径经 Admin action（executor 侧与引擎同语义，`admin_cov_tests` 覆盖）。CREATE/DROP TABLE 已支持，类型 DDL（Date/Decimal/Enum 等）已通过 Plan 1 字段映射接通 | 轻量演进：SQL `ALTER TABLE ... ADD/RENAME/DROP COLUMN`、`MODIFY/CHANGE COLUMN`、`ADD/DROP CONSTRAINT`，或 DSQP Admin alter 动作；类型物理重编码：**建新表→导入→删旧表**（`swap_to_local`）。sql_compat 兼容翻译层（pgwire 路径）对 ALTER 仍整体拒绝并指引走 router 路径。详见下方「SQL 兼容性现状」 |
 | **外部 DB binlog CDC** | PKS-DB 定位是 AI Agent **主存储**（非外部 DB 从库/缓存）。实时 binlog 复制与主存储定位冲突 | 外部数据走**导入/本地化**路径（`swap_to_local`）；集群内部变更广播由内核 CDC（`ObserverSystem` + `CdcStream` + `CdcHook after_wal`）覆盖，已满足产品需求 |
 
 ### SQL 兼容性现状（2026-09-29 审计结论）
@@ -1422,12 +1422,13 @@ Phase 2: 图谱增强检索
 **此前已实现（审计时一度误判为缺口，已确认）：**
 - `UPDATE ... SET col = col + 1` / `SET a = b` / `SET x = 7*6` 等非字面量赋值：provider `update_impl` 已通过 `eval_expr_with_row` 支持表达式逐行求值（含列引用/算术/比较；子查询等不支持时逐行报错而非静默跳过）。
 
-**引擎级 / 待规划（非本期，附推荐替代路径）：**
-- **CREATE INDEX / DROP INDEX（二级索引引擎）**：无二级索引基础设施，DF 仅能规划逻辑计划、执行报 NotImplemented。→ 走全表扫描 + 应用层索引，或等二级索引引擎（路线图未排期）。
-- **ALTER DROP COLUMN / CHANGE / MODIFY COLUMN（列删减/类型变更，Plan53）**：需 PAX 块重写。→ **建新表 → 导入 → 删旧表**（`swap_to_local`）；DSQP Admin 已开放 ADD/RENAME COLUMN/DEFAULT 等轻量动作。
-- **MERGE INTO / ON CONFLICT DO UPDATE / ON DUPLICATE KEY UPDATE**：DF 可规划 MERGE 但 provider 无 `merge_insert`。→ `INSERT OR REPLACE`（按 PK upsert）当前可用；MERGE 列为待规划。
-- **SAVEPOINT / 嵌套事务、DECLARE CURSOR / FETCH、多语句事务块（BEGIN 内含多条）**：跨请求事务（BEGIN/COMMIT/ROLLBACK）已支持，细粒度 SAVEPOINT/游标未实现。
-- **存储过程 / 函数 / 触发器 / 事件 / SEQUENCE**：可编程性整块缺失，路线图未排期。
+**引擎级 / 待规划（非本期，附推荐替代路径；2026-09-30 批量勘误——多条已随 #3/#45/#9 落地，从"缺口清单"移出）：**
+- ~~**CREATE INDEX / DROP INDEX（二级索引引擎）**~~：**已实现（#3 索引增强）**——单列/多列/表达式/UNIQUE/INCLUDE/部分索引(WHERE)/USING/WITH/CONCURRENTLY 全形态；惰性内存哈希索引 + 等值/IN 列表下推（`sql_index`/`index_tests` 覆盖）。
+- ~~**ALTER DROP COLUMN / CHANGE / MODIFY COLUMN**~~：**已实现**——DROP COLUMN 物理列移除（PAX 删列数组，淘汰块诚实拒绝）；MODIFY/CHANGE 元数据级类型重写（物理重编码仍属 Plan53，需重写时建新表→导入→删旧表）。
+- ~~**MERGE INTO / ON CONFLICT DO UPDATE / ON DUPLICATE KEY UPDATE**~~：**已实现**——`UpsertClause` 三态（Replace/DoNothing/Update）+ `excluded` 引用翻译期求值（`sql_compat_integration_tests` 端到端覆盖）。
+- ~~**SAVEPOINT / 嵌套事务、DECLARE CURSOR / FETCH、多语句事务块**~~：**已实现（B-8 / #9）**——SAVEPOINT/ROLLBACK TO/RELEASE 走事务工作集快照；DECLARE CURSOR/FETCH/CLOSE 服务端流式游标（`savepoint_tests` 覆盖）。
+- ~~**存储过程 / 函数 / 触发器 / SEQUENCE**~~：**已实现（#9 过程化引擎，2026-09-30）**——CREATE PROCEDURE/CALL 真执行、CREATE FUNCTION、CREATE TRIGGER 真挂 DML 钩子、SEQUENCE（`procedural.rs`/`sequence_tests`）。EVENT 因 sqlparser 0.62 无该语法仍不支持。
+- **列类型物理重编码（Plan53）**：MODIFY/CHANGE 目前仅元数据级（best-effort 读侧解释），按新类型重编码既有行数据仍属引擎级工程。→ 需要强一致时**建新表→导入→删旧表**（`swap_to_local`）。
 
 > 原则：所有「未实现」项均**显式报错**而非静默失败（自 2026-09-29 起杜绝静默忽略）；引擎级项给出可追溯的替代路径，不假装支持。
 

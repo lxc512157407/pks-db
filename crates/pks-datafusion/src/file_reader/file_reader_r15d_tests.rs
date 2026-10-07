@@ -440,7 +440,18 @@ fn write_csv(name: &str) -> std::path::PathBuf {
 
     std::fs::create_dir_all(&dir).unwrap();
 
-    let p = dir.join(name);
+    // 并发隔离：同 pid 目录下多测试共用同一 name 会互删（read_file 尾部
+    // remove_file 删掉 preview 测试正在读的 data.csv → COUNT 0 行 flaky）。
+    // 在 stem 与扩展名之间拼纳秒后缀（"data.csv"→"data_<ns>.csv"，
+    // "fake.xlsx" 的假后缀语义保持），调用点无需感知。
+    let ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let p = match name.rsplit_once('.') {
+        Some((stem, ext)) => dir.join(format!("{}_{}.{}", stem, ns, ext)),
+        None => dir.join(format!("{}_{}", name, ns)),
+    };
 
     std::fs::write(
 

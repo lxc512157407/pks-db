@@ -122,6 +122,7 @@ fn add_foreign_key_rejects_existing_orphan_rows() {
                 ref_columns: vec!["v".into()],
                 on_delete: pks_engine::entity::ReferentialAction::default(),
                 on_update: pks_engine::entity::ReferentialAction::default(),
+                match_kind: pks_engine::entity::FkMatchKind::default(),
             },
         })
         .unwrap_err();
@@ -151,6 +152,7 @@ fn add_foreign_key_rejects_existing_orphan_rows() {
             ref_columns: vec!["v".into()],
             on_delete: pks_engine::entity::ReferentialAction::default(),
             on_update: pks_engine::entity::ReferentialAction::default(),
+            match_kind: pks_engine::entity::FkMatchKind::default(),
         },
     })
     .expect("孤儿行清除后 ADD FK 应成功");

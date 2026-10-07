@@ -200,37 +200,31 @@ impl RemoteShardBackend {
                 if self.config.replication.is_single_node() {
                     return self.local.count(table);
                 }
-                // 多分片：并行 count 各分片，求和
-                let shards = router.shard_ids();
-                let local_id = self.config.local_id;
-                let rpc = Arc::clone(&self.rpc);
-
-                let handles: Vec<_> = shards
-                    .into_iter()
-                    .filter_map(|shard| {
-                        let leader = router.shard_leader(shard)?;
-                        let table_s = table.to_string();
-                        let rpc = Arc::clone(&rpc);
-                        let local = Arc::clone(&self.local);
-                        Some(std::thread::spawn(move || -> PksResult<u64> {
-                            if leader == local_id {
-                                local.count(&table_s)
-                            } else {
-                                // 远程 count：用 scan + len 近似（remote_count 方法未在 RPC trait 中定义）
-                                let rows = rpc.remote_scan(leader, &table_s, &HashMap::new())?;
-                                Ok(rows.len() as u64)
-                            }
-                        }))
-                    })
-                    .collect();
-
-                let mut total: u64 = 0;
-                for h in handles {
-                    total += h.join().map_err(|_| {
-                        PksError::Internal("cross-shard count thread panicked".into())
-                    })??;
+                // CR-2026-09-08-P19/P26 对齐（count 版）：一张表只存在于一个
+                // shard（分片键 = 表名哈希）。原实现枚举**全部** shard 并按
+                // 静态 shard_leader 扇出裸 scan——本机（动态 Leader）把 count
+                // 拆给静态 leader（Follower），对端读 lease 过期再 redirect 回
+                // 本机，本机对每个 redirect 又走一次 count → 指数放大读转发
+                // 风暴直至 5s 超时（E2E 实证：107 次转发/32 次超时/3 节点互转）。
+                // 当前 Multi-Raft 拓扑每个 shard 组 = 全集群（本机持有全量副
+                // 本）→ 本地 count 即全量，零转发。
+                let target_shard = router
+                    .compute_shard_id(table, 0)
+                    .unwrap_or(crate::distributed::shard_router::ShardId::new(0));
+                if self.shard_coordinators.read().contains_key(&target_shard) {
+                    return self.local.count(table);
                 }
-                Ok(total)
+                // 非成员拓扑（shard 组 ⊂ 集群，未来局部副本）：只 count 该表
+                // 所在 shard，目标用动态认知解析（P18b 同款），解析回本机则
+                // 本地 count（竞态兜底，防自转发环）。
+                match self.resolve_target_shard_leader(&target_shard) {
+                    Some(leader) if leader != self.config.local_id => {
+                        // 远程 count：用 scan + len 近似（remote_count 方法未在 RPC trait 中定义）
+                        let rows = self.rpc.remote_scan(leader, table, &HashMap::new())?;
+                        Ok(rows.len() as u64)
+                    }
+                    _ => self.local.count(table),
+                }
             }
         }
     }

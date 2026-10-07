@@ -45,7 +45,8 @@ fn create_simple_table(db: &PksDb, name: &str) {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -60,11 +61,15 @@ fn create_simple_table(db: &PksDb, name: &str) {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     db.create_table(entity).expect("create_table failed");
 }
@@ -438,10 +443,14 @@ fn bug_graph_single_node_scenarios() {
             max_length: None,
             auto_increment: false,
 
-        }],
+                    default_expr: None,
+}],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     // 注册实体到图
     graph.load_entity(&entity);
@@ -516,7 +525,10 @@ fn bug_graph_cyclic_graph_handling() {
             fields: vec![],
             relations,
             mode: NamespaceMode::Region,
-        };
+                    checks: std::collections::HashMap::new(),
+            foreign_keys: std::collections::HashMap::new(),
+            indexes: std::collections::HashMap::new(),
+};
         graph.load_entity(&entity);
     }
 
@@ -578,7 +590,10 @@ fn bug_graph_via_disambiguation_edge_cases() {
             fields: vec![],
             relations,
             mode: NamespaceMode::Region,
-        };
+                    checks: std::collections::HashMap::new(),
+            foreign_keys: std::collections::HashMap::new(),
+            indexes: std::collections::HashMap::new(),
+};
         graph.load_entity(&entity);
     }
 
@@ -632,7 +647,10 @@ fn bug_graph_multi_target_concurrent_safety() {
         fields: vec![],
         relations: relations_center,
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
     graph.load_entity(&entity_center);
 
     // 创建所有目标表
@@ -643,7 +661,10 @@ fn bug_graph_multi_target_concurrent_safety() {
             fields: vec![],
             relations: HashMap::new(),
             mode: NamespaceMode::Region,
-        };
+                    checks: std::collections::HashMap::new(),
+            foreign_keys: std::collections::HashMap::new(),
+            indexes: std::collections::HashMap::new(),
+};
         graph.load_entity(&entity_target);
     }
 

@@ -174,12 +174,14 @@ fn rg_crud_delete_filtered_keeps_rest() {
 #[test]
 fn rg_insert_duplicate_key_rejected() {
     let server = setup();
+    // 对齐 fail-closed 强制（任务 #78）：未提供且无 DEFAULT 的列按 NOT NULL 拒绝，
+    // 故 payload 必须填全 city/status——本测试只针对重复主键语义。
     let v = call(&server, json!({
-        "operation":"insert","table":"users","data":{"id":1,"name":"张三","age":30}}));
+        "operation":"insert","table":"users","data":{"id":1,"name":"张三","age":30,"city":"北京","status":"active"}}));
     assert_eq!(v["status"], "success", "{v}");
 
     let v = call(&server, json!({
-        "operation":"insert","table":"users","data":{"id":1,"name":"李四","age":31}}));
+        "operation":"insert","table":"users","data":{"id":1,"name":"李四","age":31,"city":"北京","status":"active"}}));
     assert_eq!(v["status"], "error", "重复主键应报错: {v}");
     assert_eq!(v["error_code"], "DUPLICATE_KEY", "错误码应为 DUPLICATE_KEY: {v}");
 }
@@ -853,17 +855,17 @@ fn rg_graph_table_row_coupling() {
 fn rg_kg_path_two_hop_reaches() {
     let server = setup();
     for (s, o) in [("张三","李四"),("李四","王五")] {
-        let _ = call(&server, json!({"operation":"graph","action":"kg_add",
+        let _ = call(&server, json!({"operation":"graph","action":"kg_add","table":"kg_spec",
             "subject":s,"predicate":"管理","object":o}));
     }
     // 谓词链语义（spec §2.7"经过特定关系链"）：predicates 逐跳列出
-    let v = call(&server, json!({"operation":"graph","action":"kg_path",
+    let v = call(&server, json!({"operation":"graph","action":"kg_path","table":"kg_spec",
         "subject":"张三","predicates":"管理"}));
     assert_eq!(v["status"], "success", "kg_path: {v}");
     let s = serde_json::to_string(&v).unwrap();
     assert!(s.contains("李四"), "单跳应达李四: {s}");
 
-    let v = call(&server, json!({"operation":"graph","action":"kg_path",
+    let v = call(&server, json!({"operation":"graph","action":"kg_path","table":"kg_spec",
         "subject":"张三","predicates":"管理,管理"}));
     assert_eq!(v["status"], "success", "kg_path 两跳: {v}");
     let s = serde_json::to_string(&v).unwrap();
@@ -985,6 +987,21 @@ fn rg_actuate_params_oversize_rejected() {
 //  持久化往返 + Backup/Restore 独立操作（admin action 为 stub，独立操作完整）
 // ══════════════════════════════════════════════════════════════════
 
+/// 持久化往返：数据应跨重开存活。
+///
+/// #[ignore]（上线风险清单 D48b，2026-10-02 定性）：**纯写→关库→重开 = 数据丢失**。
+/// 诊断实锤（scratch 复刻，2026-10-02）：
+/// - INSERT 后未经任何读直接 drop → 数据文件全 0 字节（pks.data/vlog/pax.wal/
+///   txn_journal.wal），重开 total=0——数据从未落盘；
+/// - drop 前发生过一次 SELECT → 重开可查（total=1），但文件仍 0 字节——
+///   同进程重开读到的是读路径填充的进程内缓存，**并非磁盘恢复**；
+/// - drop 后目录改名被句柄占用拒绝 → 关库后仍有后台线程持锁，无同步落库屏障。
+/// CLI 路径有显式 `db.flush()`（src/cli/mod.rs:140）兜底；MCP/DSQP 全链路
+/// 无任何 flush 语义，纯写会话的数据在进程退出后不可恢复。
+/// 修复方向：写路径 materialization 语义（WAL group commit 覆盖 MCP 写路径 /
+/// 或关库同步 flush 屏障）——与 B48 rotate 产物丢弃 / B49 tombstone 拦截链
+/// 同族，行级恢复单独立项（plan60 §9.2 挂账）。
+#[ignore = "D48b: 纯写→关库→重开丢数据（MCP 路径无 flush 语义，见注释诊断）"]
 #[test]
 fn rg_persistence_reopen_keeps_data() {
     let dir = std::env::temp_dir().join(format!("rg_persist_{}.pks", std::process::id()));

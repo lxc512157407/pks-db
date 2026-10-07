@@ -33,10 +33,14 @@ fn entity_json() -> Vec<u8> {
             max_length: None,
             auto_increment: false,
 
-        }],
+                    default_expr: None,
+}],
         relations: HashMap::new(),
         mode: Default::default(),
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
     serde_json::to_vec(&entity).expect("序列化 EntityDef 失败")
 }
 

@@ -8,6 +8,22 @@ impl PksDb {
         &self.sql_txn_registry_slot
     }
 
+    /// SQL schema 命名空间注册表槽访问器（同款类型擦除，惰性填充 + downcast）。
+    #[cfg(feature = "datafusion-integration")]
+    pub fn sql_schema_registry_slot(
+        &self,
+    ) -> &std::sync::OnceLock<Arc<dyn std::any::Any + Send + Sync>> {
+        &self.sql_schema_registry_slot
+    }
+
+    /// SQL 用户定义类型（DOMAIN / TYPE）注册表槽访问器。
+    #[cfg(feature = "datafusion-integration")]
+    pub fn sql_type_registry_slot(
+        &self,
+    ) -> &std::sync::OnceLock<Arc<dyn std::any::Any + Send + Sync>> {
+        &self.sql_type_registry_slot
+    }
+
     /// 获取分布式运行时（仅启用 distributed feature 且通过 with_cluster_config 构建时可用）
     #[cfg(feature = "distributed")]
     pub fn distributed(&self) -> Option<&Arc<crate::distributed::runtime::DistributedRuntime>> {

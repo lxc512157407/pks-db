@@ -11,11 +11,16 @@ use pks_db::storage::columnar_store::types::ColumnValue;
 use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
 
 /// 用一系列值构造 ColumnBlock（自动维护 null_bitmap / row_count）
+///
+/// 契约对齐（两阶段设计）：push 只进 pending 缓冲，零拷贝访问器只对
+/// finalize() 归一化后的定型块有效——与 columnar_store_zero_copy_invariant
+/// 测试的 block_from 同款处理。
 fn block_from(values: Vec<ColumnValue>) -> ColumnBlock {
     let mut b = ColumnBlock::new();
     for v in values {
         b.push(v);
     }
+    b.finalize();
     b
 }
 
@@ -33,9 +38,12 @@ fn homogeneous_i64_all_int64_is_true() {
 
 #[test]
 fn homogeneous_i64_false_when_contains_non_int64() {
-    // Arrange — 含 Float64 / Null / String 均破坏同质性
+    // Arrange — 契约对齐（TypedColumn 归一化语义，conversion.rs detect_target_type）：
+    // - I64+F64 → 整列提升 F64 → is_homogeneous_i64 false
+    // - I64+Null → Null 跳过（null_bitmap 承载），列保持 I64 → homogeneous true
+    // - I64+非数字 Str → 整列提升 Str → false
     assert!(!block_from(vec![ColumnValue::I64(1), ColumnValue::F64(2.0)]).is_homogeneous_i64());
-    assert!(!block_from(vec![ColumnValue::I64(1), ColumnValue::Null]).is_homogeneous_i64());
+    assert!(block_from(vec![ColumnValue::I64(1), ColumnValue::Null]).is_homogeneous_i64());
     assert!(
         !block_from(vec![ColumnValue::I64(1), ColumnValue::Str("x".into())]).is_homogeneous_i64()
     );
@@ -61,8 +69,11 @@ fn homogeneous_f64_all_float64_is_true() {
 
 #[test]
 fn homogeneous_f64_false_when_contains_non_float64() {
-    assert!(!block_from(vec![ColumnValue::F64(1.0), ColumnValue::I64(2)]).is_homogeneous_f64());
-    assert!(!block_from(vec![ColumnValue::F64(1.0), ColumnValue::Null]).is_homogeneous_f64());
+    // 契约对齐：I64 数值提升进 F64 列（rank 单调升）；Null 不破坏同质性
+    assert!(block_from(vec![ColumnValue::F64(1.0), ColumnValue::I64(2)]).is_homogeneous_f64());
+    assert!(block_from(vec![ColumnValue::F64(1.0), ColumnValue::Null]).is_homogeneous_f64());
+    // 非数字 Str 才把列抬到 Str（f64 同质性破坏）
+    assert!(!block_from(vec![ColumnValue::F64(1.0), ColumnValue::Str("x".into())]).is_homogeneous_f64());
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -111,14 +122,17 @@ fn extract_f64_slice_homogeneous_returns_all_values_in_order() {
 
 #[test]
 fn extract_f64_slice_non_homogeneous_returns_none() {
-    let block = block_from(vec![ColumnValue::F64(1.0), ColumnValue::I64(2)]);
+    // Arrange — 非数字 Str 把列抬到 Str → f64 视角非同质
+    let block = block_from(vec![ColumnValue::F64(1.0), ColumnValue::Str("x".into())]);
+    // Act + Assert
     assert_eq!(block.as_f64_slice(), None);
 }
 
 #[test]
 fn extract_f64_slice_empty_block_returns_empty_vec() {
+    // 契约对齐：空块定型为 I64（最常见整数列），f64 视角非同质 → None
     let block = ColumnBlock::new();
-    assert_eq!(block.as_f64_slice(), Some(&[][..]));
+    assert_eq!(block.as_f64_slice(), None);
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -133,10 +147,11 @@ fn extract_bool_slice_all_bool_returns_values_in_order() {
 
 #[test]
 fn extract_bool_slice_with_non_bool_returns_none() {
-    // Arrange — 含 Null / Int64 / Float64 / String 均破坏
+    // Arrange — 契约对齐：Bool+Null 保持 Bool 列（Null 零值占位、槽位保留）→ Some；
+    // Bool+I64 抬到 I64 列 → None
     assert_eq!(
         block_from(vec![ColumnValue::Bool(true), ColumnValue::Null]).as_bool_slice(),
-        None
+        Some(&[true, false][..])
     );
     assert_eq!(
         block_from(vec![ColumnValue::Bool(true), ColumnValue::I64(1)]).as_bool_slice(),
@@ -146,10 +161,10 @@ fn extract_bool_slice_with_non_bool_returns_none() {
 
 #[test]
 fn extract_bool_slice_empty_block_returns_empty_vec() {
-    // Arrange — 空列 any() 为 false，返回 Some(空 Vec)
+    // 契约对齐：空块定型为 I64 → bool 视角非同质 → None
     let block = ColumnBlock::new();
     // Act + Assert
-    assert_eq!(block.as_bool_slice(), Some(&[][..]));
+    assert_eq!(block.as_bool_slice(), None);
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -191,7 +206,8 @@ fn extract_str_refs_non_string_non_null_types_return_none() {
 
 #[test]
 fn extract_str_refs_mixed_column_preserves_positions() {
-    // Arrange — 混合列：每类变体各一个，验证位置对应
+    // Arrange — 混合列：契约对齐（保底不丢数据）——I64 归一化为字符串 "1"，
+    // Null 走 null_bitmap → None，位置严格对应
     let block = block_from(vec![
         ColumnValue::Str("s".into()),
         ColumnValue::I64(1),
@@ -201,7 +217,7 @@ fn extract_str_refs_mixed_column_preserves_positions() {
     // Act + Assert
     assert_eq!(
         block.extract_str_refs(),
-        vec![Some("s"), None, None, Some("t")]
+        vec![Some("s"), Some("1"), None, Some("t")]
     );
 }
 

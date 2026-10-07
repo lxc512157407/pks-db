@@ -69,9 +69,12 @@ impl VLogSegment {
         // 若 profiling 证实 mmap 重建延迟 > 5% P99，再改为：
         //   sealed_mmaps 存 Arc<Mmap>，reopen 时先 try_borrow，失败才 Mmap::map。
         let mmap = if write_pos > 0 {
+            // SAFETY: `file` 已成功 open 且可读，Mmap::map 映射其当前全部字节；
+            // 映射期间该文件不会被截断或 resize（仅追加写入），越界读取由 ensure_mmap 重建映射处理。
             unsafe { Mmap::map(&file)? }
         } else {
             let empty_file = tempfile::tempfile()?;
+            // SAFETY: `empty_file` 为新建且可读的临时文件，映射零长内容无悬垂与别名问题。
             unsafe { Mmap::map(&empty_file)? }
         };
 
@@ -93,6 +96,7 @@ impl VLogSegment {
     ///
     /// mmap_state 用 0 字节占位映射；读路径 is_mem() 分支直接从 Vec 切片。
     pub(super) fn open_ephemeral(id: u16) -> std::io::Result<Self> {
+        // SAFETY: 临时文件有效且可读，映射其内容；ephemeral 模式读路径走 mem 分支，不依赖此映射。
         let placeholder = unsafe { Mmap::map(&tempfile::tempfile()?)? };
         Ok(Self {
             id,
@@ -152,6 +156,8 @@ impl VLogSegment {
             return Ok(());
         }
         let new_mmap = match &self.backend {
+            // SAFETY: `f` 为已打开且可读的 segment 文件；映射期间不会被截断/resize，
+            // 越界读取由 ensure_mmap 的 bounds 检查与 load 后 mmap.len() 校验拦截。
             crate::bitcask::journal::WriteBackend::File(f) => unsafe { Mmap::map(f)? },
             crate::bitcask::journal::WriteBackend::Mem(_) => {
                 unreachable!("ephemeral 已在函数开头短路")

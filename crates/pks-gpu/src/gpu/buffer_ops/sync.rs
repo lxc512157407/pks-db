@@ -29,6 +29,7 @@ impl GpuContext {
     /// 超时返回 Err 让调用方回退，而非无限阻塞。
     pub(crate) fn wait_fence(&self) -> Result<(), String> {
         const FENCE_TIMEOUT_NS: u64 = 5_000_000_000; // 5s
+        // SAFETY: self.fence 是本 ctx 拥有的合法 vk::Fence 句柄；wait_for_fences 仅阻塞等待信号，无内存写；超时返回 Err 交由调用方回退。
         unsafe {
             match self
                 .device
@@ -46,6 +47,7 @@ impl GpuContext {
     /// 重置 fence + 提交命令 + 等待完成
     pub(crate) fn submit_and_wait(&self) -> Result<(), String> {
         const FENCE_TIMEOUT_NS: u64 = 5_000_000_000; // 5s
+        // SAFETY: self.fence/self.cmd_buf/self.queue 均为本 ctx 拥有的合法 Vulkan 对象；reset_fences→queue_submit→wait_for_fences 顺序使用，cmd_buf 已正确录制，无并发访问。
         unsafe {
             self.device
                 .reset_fences(&[self.fence])
@@ -77,6 +79,7 @@ impl GpuContext {
         push_data: &[u8],
         workgroup_count: u32,
     ) -> Result<(), String> {
+        // SAFETY: self.cmd_buf 为本 ctx 拥有的合法 PRIMARY 命令缓冲区（未并发录制）；pipeline/descriptor_sets/push_data 均有效，push_data 字节数匹配 pipeline_layout 的 push constant 范围；录制顺序符合 Vulkan 命令缓冲规则。
         unsafe {
             self.device
                 .reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)

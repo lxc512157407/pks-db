@@ -72,6 +72,10 @@ impl TryFrom<RaftLogEntryProto> for RaftLogEntry {
         Ok(Self {
             term: p.term,
             index: p.index,
+            // 线上 RaftLogEntryProto 不携带 shard（AppendEntriesRequestProto 在
+            // 请求级携带 shard_id，TryFrom<AppendEntriesRequestProto> 逐条覆写；
+            // 快照路径由 recover_from_log_store 按 coordinator shard 重打标）。
+            shard_id: 0,
             wal_entry: wal_entry.try_into()?,
             // CR-2026-09-06-MembershipWire：解码侧还原 membership（旧版对端
             // 未编码此字段时为 None，普通条目语义不变；未知枚举值丢弃）。

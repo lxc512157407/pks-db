@@ -32,7 +32,10 @@ fn any_column_name() -> impl Strategy<Value = String> {
 }
 
 fn any_simple_select() -> impl Strategy<Value = String> {
-    any_table_name().prop_map(|t| format!("SELECT * FROM {t}"))
+    // 契约对齐（2026-09-15 拍板，complexity.rs proj_has_nonsimple_expr）：`*`
+    // 通配投影交 DataFusion（DSQP 出口无投影名 → 列序漂移），属**复杂**形态。
+    // 简单 SELECT 生成器改为裸列投影。
+    (any_table_name(), any_column_name()).prop_map(|(t, c)| format!("SELECT {c} FROM {t}"))
 }
 
 fn any_select_with_columns() -> impl Strategy<Value = String> {
@@ -44,8 +47,9 @@ fn any_select_with_columns() -> impl Strategy<Value = String> {
 }
 
 fn any_select_with_where() -> impl Strategy<Value = String> {
+    // 同 any_simple_select 契约：通配投影交 DF,裸列才算简单形态
     (any_table_name(), any_column_name(), anyi32())
-        .prop_map(|(t, c, v)| format!("SELECT * FROM {t} WHERE {c} > {v} AND {c} < {v} + 100"))
+        .prop_map(|(t, c, v)| format!("SELECT {c} FROM {t} WHERE {c} > {v} AND {c} < {v} + 100"))
 }
 
 fn anyi32() -> impl Strategy<Value = i32> {
@@ -247,12 +251,14 @@ mod enum_boundary_tests {
             "SELECT CASE WHEN a > 0 THEN 1 ELSE 0 END FROM t",
             "SELECT * FROM t UNION SELECT * FROM t",
             "SELECT * FROM (SELECT * FROM t) AS d",  // §11.20 修复：Derived 分支
+            // 2026-09-15 契约：`*` 通配交 DataFusion（DSQP 出口 HashMap 键序随机，
+            // `*` 无投影名可恢复 → 列序漂移，leading_zeros2 语料实锤）
+            "SELECT * FROM t",
         ];
         for sql in complex {
             assert!(is_complex_statement(&parse_one(sql)), "should be complex: {sql}");
         }
         let simple = [
-            "SELECT * FROM t",
             "SELECT a FROM t",
             "SELECT a, b FROM t",
             "SELECT a FROM t WHERE x = 1",

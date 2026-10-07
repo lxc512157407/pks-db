@@ -297,6 +297,11 @@ mod builder_config_tests {
     }
 
     /// 测试：Builder创建持久化数据库
+    ///
+    /// 契约对齐（2026-10-02 重写）：嵌入式引擎的两个**同时打开**实例各自持有
+    /// open 时刻的目录快照（独立 entity_graph），并发实例间无共享内存可见性——
+    /// 原"db1 建表、同存活的 db2 立即可见"的前提不成立。真契约是
+    /// **顺序 reopen**：db1 建表 + flush + drop 后，重开的 db2 应恢复该表。
     #[test]
     fn test_builder_persistent_db() {
         // Arrange
@@ -306,14 +311,11 @@ mod builder_config_tests {
 
         // Act: 创建持久化数据库
         let db1 = PksDbBuilder::persistent(&temp_dir).build();
-        let db2 = PksDbBuilder::persistent(&temp_dir).build();
 
-        // Assert: 两个持久化数据库应该共享数据
+        // Assert: 第一个持久化数据库应该成功
         assert!(db1.is_ok(), "第一个持久化数据库应该成功");
-        assert!(db2.is_ok(), "第二个持久化数据库应该成功");
 
         let db1 = db1.unwrap();
-        let db2 = db2.unwrap();
 
         // 在db1创建表
         let entity = EntityDef {
@@ -333,12 +335,16 @@ mod builder_config_tests {
 
         db1.create_table(entity).unwrap();
         db1.flush().unwrap();
+        drop(db1);
 
-        // db2应该能看到这个表
+        // 顺序 reopen：db2 应恢复 db1 落盘的表
+        let db2 = PksDbBuilder::persistent(&temp_dir)
+            .build()
+            .expect("重开应成功");
         let tables = db2.list_tables();
         assert!(
             tables.contains(&"persistent_test".to_string()),
-            "持久化数据库应该共享数据"
+            "持久化数据库应该共享数据（顺序 reopen 可见）"
         );
 
         // tempdir自动清理

@@ -47,7 +47,8 @@ fn kv_entity() -> EntityDef {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "val".to_string(),
                 field_type: FieldType::I64,
@@ -62,7 +63,8 @@ fn kv_entity() -> EntityDef {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         ..Default::default()
     }

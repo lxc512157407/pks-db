@@ -119,6 +119,9 @@ pub struct RaftLogEntry {
     pub term: u64,
     /// Raft 日志序号（全局递增，从 1 开始）
     pub index: u64,
+    /// 所属 shard（Multi-Raft：各 shard 日志索引空间独立，状态机 apply 去重
+    /// 必须含 shard 维度，否则跨 shard 同 (index,term) 条目被误判重复而静默丢弃）
+    pub shard_id: u64,
     /// 现有 ARIES WAL 条目（含 LSN、txn_id、table、key、data 等）
     pub wal_entry: WalEntry,
     /// 成员变更载荷（P1-2）：`Some(_)` 表示此条目是成员变更，`None` 表示普通数据条目
@@ -130,6 +133,7 @@ impl RaftLogEntry {
         Self {
             term,
             index,
+            shard_id: 0, // 单 group 默认；Multi-Raft 路径由 replicate_batch 显式填充
             wal_entry,
             membership: None,
         }
@@ -146,6 +150,8 @@ impl RaftLogEntry {
         Self {
             term,
             index,
+            // 成员变更条目同样默认 shard 0；Multi-Raft 路径由 replicate_batch 显式填充
+            shard_id: 0,
             wal_entry: WalEntry::new(
                 WalLsn(0),
                 TxnId(

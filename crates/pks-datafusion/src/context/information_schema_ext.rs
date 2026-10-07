@@ -58,6 +58,10 @@ const INFO_TABLES: &[&str] = &[
     "key_column_usage",
     "referential_constraints",
     "check_constraints",
+    // ⑤ 收编（2026-10-08）：MySQL 8 直方图统计视图；PKS 暂未采集列统计，空表占位
+    // （语句级语料只求不报错，返回 0 行与 MySQL 空库行为一致）。
+    "column_statistics",
+    "column_stat",
 ];
 
 /// PKS 的 information_schema SchemaProvider。
@@ -497,6 +501,19 @@ impl PksInformationSchemaProvider {
         )?])
     }
 
+    /// information_schema.column_statistics / column_stat（⑤ 收编，2026-10-08）：
+    /// MySQL 8 直方图统计视图；PKS 暂未采集列统计，返回 0 行空表（schema 对齐
+    /// MySQL 8 四列）。语句级语料只求不报错，空库返回 0 行与 MySQL 行为一致。
+    fn build_column_statistics(&self) -> datafusion::common::Result<Vec<RecordBatch>> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("schema_name", DataType::Utf8, false),
+            Field::new("table_name", DataType::Utf8, false),
+            Field::new("column_name", DataType::Utf8, false),
+            Field::new("histogram", DataType::Utf8, true),
+        ]));
+        Ok(vec![empty_batch(&schema)?])
+    }
+
     /// 约束三元组迭代器：(catalog, schema, 约束名, 表名, 类型)。
     fn iter_constraints(&self) -> Vec<(String, String, String, String, &'static str)> {
         let mut out = Vec::new();
@@ -626,6 +643,8 @@ impl SchemaProvider for PksInformationSchemaProvider {
             "key_column_usage" => self.build_key_column_usage()?,
             "referential_constraints" => self.build_referential_constraints()?,
             "check_constraints" => self.build_check_constraints()?,
+            "column_statistics" => self.build_column_statistics()?,
+            "column_stat" => self.build_column_statistics()?,
             _ => return Ok(None),
         };
         // 各构建函数自带 schema；从首批取（构建函数保证非空批列表）

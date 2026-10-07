@@ -26,7 +26,10 @@ fn test_entity_def_empty_table_name() {
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let json = serde_json::to_string(&entity).unwrap();
     let restored: EntityDef = serde_json::from_str(&json).unwrap();
@@ -43,7 +46,10 @@ fn test_entity_def_very_long_table_name() {
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let json = serde_json::to_string(&entity).unwrap();
     let restored: EntityDef = serde_json::from_str(&json).unwrap();
@@ -72,7 +78,10 @@ fn test_entity_def_special_chars_table_name() {
             fields: vec![],
             relations: HashMap::new(),
             mode: NamespaceMode::Region,
-        };
+                    checks: std::collections::HashMap::new(),
+            foreign_keys: std::collections::HashMap::new(),
+            indexes: std::collections::HashMap::new(),
+};
 
         let json = serde_json::to_string(&entity).unwrap();
         let restored: EntityDef = serde_json::from_str(&json).unwrap();
@@ -89,7 +98,10 @@ fn test_entity_def_empty_fields() {
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let json = serde_json::to_string(&entity).unwrap();
     let restored: EntityDef = serde_json::from_str(&json).unwrap();
@@ -115,7 +127,8 @@ fn test_entity_def_very_large_fields() {
             max_length: None,
             auto_increment: false,
 
-        })
+                    default_expr: None,
+})
         .collect();
 
     let entity = EntityDef {
@@ -124,7 +137,10 @@ fn test_entity_def_very_large_fields() {
         fields: large_fields,
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let json = serde_json::to_string(&entity).unwrap();
     let restored: EntityDef = serde_json::from_str(&json).unwrap();
@@ -140,7 +156,10 @@ fn test_entity_def_empty_relations() {
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let json = serde_json::to_string(&entity).unwrap();
     let restored: EntityDef = serde_json::from_str(&json).unwrap();
@@ -169,7 +188,10 @@ fn test_entity_def_very_large_relations() {
         fields: vec![],
         relations: large_relations,
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let json = serde_json::to_string(&entity).unwrap();
     let restored: EntityDef = serde_json::from_str(&json).unwrap();
@@ -197,7 +219,8 @@ fn test_entity_def_primary_key_method() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -212,11 +235,15 @@ fn test_entity_def_primary_key_method() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let pk = entity.primary_key();
     assert!(pk.is_some());
@@ -240,10 +267,14 @@ fn test_entity_def_primary_key_method() {
             max_length: None,
             auto_increment: false,
 
-        }],
+                    default_expr: None,
+}],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     assert!(no_pk_entity.primary_key().is_none());
 }
@@ -269,7 +300,8 @@ fn test_entity_def_find_field() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -284,11 +316,15 @@ fn test_entity_def_find_field() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     // 查找存在的字段
     assert!(entity.find_field("id").is_some());
@@ -322,7 +358,8 @@ fn test_entity_def_indexed_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "status".to_string(),
                 field_type: FieldType::String,
@@ -337,7 +374,8 @@ fn test_entity_def_indexed_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -352,11 +390,15 @@ fn test_entity_def_indexed_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let indexed = entity.indexed_fields();
     assert_eq!(indexed.len(), 2);
@@ -386,7 +428,8 @@ fn test_entity_def_zone_map_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "timestamp".to_string(),
                 field_type: FieldType::I64,
@@ -401,7 +444,8 @@ fn test_entity_def_zone_map_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -416,11 +460,15 @@ fn test_entity_def_zone_map_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let zone_map = entity.zone_map_fields();
     assert_eq!(zone_map.len(), 2);
@@ -450,7 +498,8 @@ fn test_entity_def_embed_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "content".to_string(),
                 field_type: FieldType::String,
@@ -465,7 +514,8 @@ fn test_entity_def_embed_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "id".to_string(),
                 field_type: FieldType::I64,
@@ -480,11 +530,15 @@ fn test_entity_def_embed_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let embed = entity.embed_fields();
     assert_eq!(embed.len(), 2);
@@ -514,7 +568,8 @@ fn test_entity_def_hidden_field_names() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "token".to_string(),
                 field_type: FieldType::String,
@@ -529,7 +584,8 @@ fn test_entity_def_hidden_field_names() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -544,11 +600,15 @@ fn test_entity_def_hidden_field_names() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let hidden = entity.hidden_field_names();
     assert_eq!(hidden.len(), 2);
@@ -578,7 +638,8 @@ fn test_entity_def_sensitive_field_names() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "email".to_string(),
                 field_type: FieldType::String,
@@ -593,7 +654,8 @@ fn test_entity_def_sensitive_field_names() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -608,11 +670,15 @@ fn test_entity_def_sensitive_field_names() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let sensitive = entity.sensitive_field_names();
     assert_eq!(sensitive.len(), 2);
@@ -642,7 +708,8 @@ fn test_entity_def_validate_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -657,11 +724,15 @@ fn test_entity_def_validate_fields() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     // 验证存在的字段
     assert!(
@@ -698,7 +769,8 @@ fn test_field_def_empty_name() {
         max_length: None,
         auto_increment: false,
 
-    };
+            default_expr: None,
+};
 
     let json = serde_json::to_string(&field).unwrap();
     let restored: FieldDef = serde_json::from_str(&json).unwrap();
@@ -723,7 +795,8 @@ fn test_field_def_very_long_name() {
         max_length: None,
         auto_increment: false,
 
-    };
+            default_expr: None,
+};
 
     let json = serde_json::to_string(&field).unwrap();
     let restored: FieldDef = serde_json::from_str(&json).unwrap();
@@ -757,7 +830,8 @@ fn test_field_def_all_types() {
             max_length: None,
             auto_increment: false,
 
-        };
+                    default_expr: None,
+};
 
         let json = serde_json::to_string(&field).unwrap();
         let restored: FieldDef = serde_json::from_str(&json).unwrap();
@@ -791,7 +865,8 @@ fn test_field_def_all_bool_combinations() {
                                     max_length: None,
                                     auto_increment: false,
 
-                                };
+                                                                    default_expr: None,
+};
 
                                 let json = serde_json::to_string(&field).unwrap();
                                 let restored: FieldDef = serde_json::from_str(&json).unwrap();
@@ -842,7 +917,8 @@ fn test_field_def_default_values() {
             max_length: None,
             auto_increment: false,
 
-        };
+                    default_expr: None,
+};
 
         let json = serde_json::to_string(&field).unwrap();
         let restored: FieldDef = serde_json::from_str(&json).unwrap();
@@ -955,7 +1031,10 @@ fn test_namespace_mode_default() {
         fields: vec![],
         relations: HashMap::new(),
         mode: NamespaceMode::default(),
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     assert_eq!(entity.mode, NamespaceMode::Region);
 }
@@ -981,7 +1060,8 @@ fn test_schema_serialize_deserialize() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
             FieldDef {
                 name: "name".to_string(),
                 field_type: FieldType::String,
@@ -996,7 +1076,8 @@ fn test_schema_serialize_deserialize() {
                 max_length: None,
                 auto_increment: false,
 
-            },
+                            default_expr: None,
+},
         ],
         relations: {
             let mut map = HashMap::new();
@@ -1012,7 +1093,10 @@ fn test_schema_serialize_deserialize() {
             map
         },
         mode: NamespaceMode::Region,
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
 
     let serialized = serialize_entity(&entity);
     if serialized.is_err() {
@@ -1070,7 +1154,8 @@ fn test_unicode_field_names() {
             max_length: None,
             auto_increment: false,
 
-        };
+                    default_expr: None,
+};
 
         let json = serde_json::to_string(&field).unwrap();
         let restored: FieldDef = serde_json::from_str(&json).unwrap();

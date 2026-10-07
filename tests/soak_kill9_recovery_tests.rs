@@ -127,6 +127,7 @@ fn wait_signal(path: &Path, timeout: Duration) {
 
 /// kill -9 子模式：写 N 条 + flush → 落 READY 信号 → 继续写未 flush 尾批
 /// （父进程在 READY 后硬杀——模拟写中途断电）。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn child_kill9_writer() {
     let Ok(db_path) = std::env::var("SOAK_KILL9_PATH") else {
@@ -150,6 +151,7 @@ fn child_kill9_writer() {
 }
 
 /// 重启 RSS 子模式：open→churn→采样→drop→reopen→churn→采样→落结果文件。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn child_restart_rss() {
     let Ok(db_path) = std::env::var("SOAK_RSS_PATH") else {
@@ -197,6 +199,7 @@ fn spawn_child(test_name: &str, envs: &[(&str, &str)]) -> std::process::Child {
 
 /// kill -9 恢复正确性：flush 集（0..200）在硬杀后必须完整存活；
 /// reopen 不允许 panic/结构损坏；未 flush 尾批允许丢（不断言其存活）。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn kill9_recovery_preserves_durability() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -221,6 +224,7 @@ fn kill9_recovery_preserves_durability() {
 
 /// 重启 RSS 基线：第二次 open+churn 后工作集与第一次差 < 64MB
 /// （粗基线防"重开叠加常驻泄漏"；精确泄漏归因归 soak 遥测，此处只防回归）。
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn restart_rss_baseline_stable() {
     let dir = tempfile::tempdir().expect("tempdir");

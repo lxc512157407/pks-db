@@ -29,6 +29,8 @@ impl Journal {
         let file_len = writer.backend.data_len();
 
         let new_mmap = match &writer.backend {
+            // SAFETY: `f` 为已打开且可读的 journal 文件；映射期间不会被截断/resize，
+            // 越界读取由调用方（read_at/read_zero_copy）的 mmap.len() 校验拦截。
             super::types::WriteBackend::File(f) => unsafe { memmap2::Mmap::map(f)? },
             super::types::WriteBackend::Mem(_) => unreachable!("ephemeral 已在函数开头短路"),
         };
@@ -239,8 +241,11 @@ impl Journal {
         let state = self.mmap_state.load();
         let start = offset as usize;
         if start < state.mmap.len() {
+            // SAFETY: 前一行已校验 `start < state.mmap.len()`，as_ptr().add(start)
+            // 落在 mmap 映射区域内，是有效指针，不会越界。
             let ptr = unsafe { state.mmap.as_ptr().add(start) };
             #[cfg(target_arch = "x86_64")]
+            // SAFETY: `ptr` 指向已校验的 mmap 内有效内存；_mm_prefetch 仅做只读预取提示，无写入。
             unsafe {
                 std::arch::x86_64::_mm_prefetch(ptr as *const i8, std::arch::x86_64::_MM_HINT_T0);
             }

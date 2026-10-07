@@ -1814,6 +1814,17 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
                 // 双守卫：①timeout 60s 取消永不返回的毒语句（drop future 停止
                 // 执行释放中间结果）；②执行后内存检查（6GB 阈值）拦已完成但
                 // 吃掉大量内存的黑洞语句，中断本文件防雪上加霜。
+                // 🔍 诊断（2026-10-08）：执行前打印语句；进程被 timeout 杀掉时，
+                // 最后一行 [STMT-START] 即挂死/超时的嫌疑语句（配合 SLT_DEBUG_STMT）。
+                if std::env::var("SLT_DEBUG_STMT").is_ok() {
+                    let end = sql.len().min(80);
+                    let end = if sql.is_char_boundary(end) {
+                        end
+                    } else {
+                        sql.ceil_char_boundary(end)
+                    };
+                    eprintln!("[STMT-START] sql={}", &sql[..end]);
+                }
                 let out = match tokio::time::timeout(
                     Duration::from_secs(STMT_TIMEOUT_SECS),
                     runner.apply_record(rec.clone()),
@@ -1936,9 +1947,20 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
                 // `create table t1 (a bit)` 探针链实锤：3 stmts ok + select
                 // table not found）。修复 = 复用第一次的 out，不再二次执行。
                 if std::env::var("SLT_DEBUG_STMT").is_ok() {
+                    // 🔴 修复（2026-10-07）：原 `&sql[..sql.len().min(60)]` 按字节硬切，
+                    // 当 SQL 含多字节字符（如 create.slt 末尾西里尔文触发器名
+                    // `имя_триггера_в_кодировке_утф8`）时落在字符中间 → panic
+                    // "end byte index N is not a char boundary"。改用 char 边界安全前缀，
+                    // 既不再 panic，又不截断半个字符。
+                    let end = sql.len().min(60);
+                    let end = if sql.is_char_boundary(end) {
+                        end
+                    } else {
+                        sql.ceil_char_boundary(end)
+                    };
                     eprintln!(
                         "[STMT-DBG] expected={:?} out={:?} sql={}",
-                        expected, out, &sql[..sql.len().min(60)]
+                        expected, out, &sql[..end]
                     );
                 }
                 match out {

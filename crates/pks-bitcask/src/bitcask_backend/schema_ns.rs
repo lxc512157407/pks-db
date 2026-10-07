@@ -94,6 +94,16 @@ impl BitcaskBackend {
         self.engine
             .regions
             .register_ns_schema(ns_id, field_names, field_types);
+        // 🔴 修复（ALTER ADD/RENAME/DROP COLUMN + 写新列值丢失）：本方法经
+        // alter_{add,rename,drop}_column__shell 同步 bitcask 热区 schema，但此前
+        // 只更新了 regions 的 namespace schema，**未失效 BitcaskBackend 自身的
+        // `schema_cache`**。该缓存由 `cached_field_names`/`cached_field_types`
+        // 在热写入路径（insert_binary__shell 等）读取，仅在 create/drop table
+        // 与 inject_entity_graph 时清空。于是 ADD COLUMN 后首次写入仍用旧
+        // field_names=[id,v] 装配 Row，而 values 数组含新列（位置越界无名字
+        // 映射）被静默丢弃——`SELECT *` 回读不到新列。此处统一失效缓存，使
+        // 后续 `cached_field_names` 从已更新的 entity_graph 重建（含新列）。
+        self.invalidate_schema_cache();
         Ok(())
     }
 

@@ -116,6 +116,8 @@ impl PksDb {
             entity_graph,
             relation_graph,
             views: Arc::new(dashmap::DashMap::new()),
+            triggers: Arc::new(dashmap::DashMap::new()),
+            generated_columns: Arc::new(dashmap::DashMap::new()),
             sequences: Arc::new(dashmap::DashMap::new()),
             schema_lock: Arc::new(parking_lot::Mutex::new(())),
             persist_dir,
@@ -127,6 +129,10 @@ impl PksDb {
             ttl_manager,
             #[cfg(feature = "datafusion-integration")]
             sql_txn_registry_slot: std::sync::OnceLock::new(),
+            #[cfg(feature = "datafusion-integration")]
+            sql_schema_registry_slot: std::sync::OnceLock::new(),
+            #[cfg(feature = "datafusion-integration")]
+            sql_type_registry_slot: std::sync::OnceLock::new(),
             #[cfg(feature = "distributed")]
             distributed: None,
             #[cfg(feature = "distributed")]
@@ -140,6 +146,7 @@ impl PksDb {
             #[cfg(feature = "distributed")]
             compute_node,
             hook_registry,
+            instance_id: crate::next_instance_id(),
             role_registry: role_registry
                 .unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default())),
             admin_enabled,
@@ -196,6 +203,16 @@ impl PksDb {
         // 2026-09-29：恢复视图注册表（CREATE VIEW 持久化）。落 views.json；
         // 恢复后 PksSessionContext 建会话时据此重注册进 DF catalog。
         crate::executor::entity_persist::load_views(&self.persist_dir, &self.views);
+        // G-08：恢复触发器 DDL 注册表（CREATE TRIGGER 持久化）。落 triggers.json；
+        // 恢复后 router 首次 route 时逐条重放 DDL 重注册进运行期 TRIGGERS 目录。
+        crate::executor::entity_persist::load_triggers(&self.persist_dir, &self.triggers);
+        // G-10：恢复生成列注册表（GENERATED ALWAYS AS (expr) 定义持久化）。
+        // 落 generated_columns.json；恢复后 router 首次 route 时重注册进
+        // 运行期 GENERATED_COLUMNS 目录（纯内存操作）。
+        crate::executor::entity_persist::load_generated_columns(
+            &self.persist_dir,
+            &self.generated_columns,
+        );
         // 恢复 SEQUENCE 注册表（#9 可编程性子项）：落 sequences.json，
         // 使 nextval() 跨重启不回退。
         self.load_sequences();
@@ -234,7 +251,10 @@ impl PksDb {
             // 此类错误容忍；其他真实错误（IO/损坏）必须传播，否则 entity_graph 有表而 storage 无注册。
             match self.storage.create_table(e) {
                 Ok(()) => {}
-                Err(crate::error::PksError::ValidationError(_)) => {} // 已注册，正常恢复路径
+                // 已注册，正常恢复路径（bitcask 侧 schema 从 journal 恢复先行，
+                // PaxBackend.tables 的半注册补齐由 PaxBackend::create_table__shell
+                // 的 already-exists 容忍分支处理——G-10 reopen 修复）。
+                Err(crate::error::PksError::ValidationError(_)) => {}
                 Err(e) => return Err(e),
             }
             // 仅在 auto_id 文件未加载成功时，per-table 全表扫描取 max(id) 恢复该表计数器

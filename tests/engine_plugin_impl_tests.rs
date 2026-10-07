@@ -256,5 +256,11 @@ fn registry_discovers_real_bitcask_and_pax_plugins() {
         registry.contains("protocol:pks.dsqp"),
         "registry 应包含 dsqp 协议插件"
     );
-    assert_eq!(registry.count(), 4, "with_defaults 应注册恰好 4 个核心插件");
+    // 契约对齐：with_defaults 现注册 spatial 门控的第 5 个核心插件
+    // RTreeIndexPlugin（"index:pks.rtree"，default features 含 spatial）
+    assert!(
+        registry.contains("index:pks.rtree"),
+        "registry 应包含 rtree 索引插件"
+    );
+    assert_eq!(registry.count(), 5, "with_defaults 应注册恰好 5 个核心插件");
 }

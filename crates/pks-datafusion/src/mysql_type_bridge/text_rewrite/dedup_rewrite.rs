@@ -113,7 +113,14 @@ pub(crate) fn dedup_projection_names(sql: &str) -> String {
                     break;
                 }
                 _ => {
-                    if depth == 0 && c == b'f' && find_kw(i, "from") == Some(i) {
+                    // OLAP-2026-10-03 修复：预判字符必须大小写不敏感——原 `c == b'f'`
+                    // 对大写 FROM 失明，终点扫描越过 FROM 把 GROUP BY 列吞进投影列表，
+                    // `GROUP BY a.x, b.y` 的第二列被判重追加 `as __pks_dup2` 产出非法
+                    // SQL（ParserError "found: as"）。小写 from 同样由 to_ascii_lowercase 覆盖。
+                    if depth == 0
+                        && c.to_ascii_lowercase() == b'f'
+                        && find_kw(i, "from") == Some(i)
+                    {
                         list_end = i;
                         break;
                     }

@@ -33,6 +33,7 @@ fn make_scalars(n: usize) -> Vec<U256> {
         .collect()
 }
 
+#[ignore = "perf/stress: heavy benchmark test, run manually"]
 #[test]
 fn sm2_gpu_large_batch_perf() {
     let curve = Sm2Curve::params();

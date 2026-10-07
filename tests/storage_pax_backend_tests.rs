@@ -40,7 +40,10 @@ fn make_test_entity() -> EntityDef {
         ],
         relations: HashMap::new(),
         mode: Default::default(),
-    }
+        checks: std::collections::HashMap::new(),
+    foreign_keys: std::collections::HashMap::new(),
+    indexes: std::collections::HashMap::new(),
+}
 }
 
 fn make_user_values(id: i64) -> HashMap<String, Value> {

@@ -2,7 +2,8 @@ use super::*;
 use datafusion::arrow::array::{
     Array, BinaryArray, BooleanArray, Date32Array, Decimal128Array, FixedSizeBinaryArray,
     Float32Array, Float64Array, Int64Array, StringArray, Time64MicrosecondArray,
-    TimestampMicrosecondArray, UInt16Array, UInt32Array, UInt64Array, UInt8Array,
+    TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
+    TimestampSecondArray, UInt16Array, UInt32Array, UInt64Array, UInt8Array,
 };
 use datafusion::arrow::datatypes::DataType;
 use datafusion::arrow::record_batch::RecordBatch;
@@ -66,6 +67,52 @@ pub(super) fn time_parts_from_us(us: i64) -> (u32, u32, u32, u32) {
     let s = (total / 1_000_000 % 60) as u32;
     let frac = (total % 1_000_000) as u32;
     (h, m, s, frac)
+}
+
+/// 非有限浮点的 JSON 边界渲染（2026-10-03 修复）：serde_json 对
+/// f64 NaN/±inf 序列化为 **Null**（JSON 标准无此字面量）——API/SLT 边界
+/// 静默丢值（infinity_test 实锤 "got NULL"）。改为 PG 文本渲染
+/// `Infinity`/`-Infinity`/`NaN`（字符串），与 PG 结果文本直接可比。
+/// 纳秒时间戳 → 民用时间七元组（年月日时分秒 + 纳秒小数部分）。
+fn ts_parts_from_ns(ns: i64) -> (i32, u32, u32, u32, u32, u32, u32) {
+    let days = (ns.div_euclid(86_400_000_000_000)) as i32;
+    let day_ns = ns.rem_euclid(86_400_000_000_000);
+    let (y, m, d) = civil_from_days(days);
+    let h = (day_ns / 3_600_000_000_000) as u32;
+    let mi = (day_ns % 3_600_000_000_000 / 60_000_000_000) as u32;
+    let s = (day_ns % 60_000_000_000 / 1_000_000_000) as u32;
+    let frac = (day_ns % 1_000_000_000) as u32;
+    (y, m, d, h, mi, s, frac)
+}
+
+/// 本地时区偏移后缀（"+HH:MM"/"-HH:MM"，UTC 为 "+00:00"）——PG timestamptz
+/// 文本协议按会话时区渲染偏移，此处以运行时本地时区近似（宿主即会话）。
+#[allow(dead_code)]
+fn local_tz_offset_suffix() -> String {
+    use chrono::Offset;
+    let off = chrono::Local::now().offset().fix().local_minus_utc();
+    let sign = if off < 0 { '-' } else { '+' };
+    let a = off.unsigned_abs();
+    format!("{sign}{:02}:{:02}", a / 3600, (a % 3600) / 60)
+}
+
+fn f64_to_json(v: f64) -> serde_json::Value {    if v.is_nan() {
+        serde_json::json!("NaN")
+    } else if v.is_infinite() {
+        serde_json::json!(if v > 0.0 { "Infinity" } else { "-Infinity" })
+    } else {
+        serde_json::json!(v)
+    }
+}
+
+fn f32_to_json(v: f32) -> serde_json::Value {
+    if v.is_nan() {
+        serde_json::json!("NaN")
+    } else if v.is_infinite() {
+        serde_json::json!(if v > 0.0 { "Infinity" } else { "-Infinity" })
+    } else {
+        serde_json::json!(v)
+    }
 }
 
 pub fn record_batches_to_rows(batches: &[RecordBatch]) -> Vec<serde_json::Value> {
@@ -244,11 +291,11 @@ pub(super) fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Valu
     if let Some(a) = any.downcast_ref::<Int64Array>() {
         serde_json::json!(a.value(i))
     } else if let Some(a) = any.downcast_ref::<Float64Array>() {
-        serde_json::json!(a.value(i))
+        f64_to_json(a.value(i))
     } else if let Some(a) = any.downcast_ref::<Float32Array>() {
         // Float32 此前落兜底分支输出类型名字符串 "Float32"（2026-09-13
         // infinity_test 'inf'::FLOAT 探针实锤）——DF 原生 cast 值是 inf。
-        serde_json::json!(a.value(i))
+        f32_to_json(a.value(i))
     } else if let Some(a) = any.downcast_ref::<UInt64Array>() {
         // UInt64 无分支时落兜底输出类型名字符串 "UInt64"（2026-09-20
         // plan55 Phase 4b 生成器 R6 对拍实锤：DF 55 窗口函数家族
@@ -300,6 +347,31 @@ pub(super) fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Valu
                 "{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}.{frac:06}"
             ))
         }
+    } else if let Some(a) = any.downcast_ref::<TimestampNanosecondArray>() {
+        // DF 55 默认时间戳精度是 Nanosecond（`::timestamptz`/`now()` 等），
+        // 此前无分支落 Debug 兜底——整列渲染成 "Timestamp(Nanosecond, None)"
+        // 类型名字符串（pg-regress 26+ 处 tz mismatch 的根，2026-10-03 实锤）。
+        // 渲染含 tz 偏移（PG 会话时区口径：值折算本地时区 + "+HH:MM" 后缀）；
+        // 字面量原带偏移（-07）由解析层折算成 UTC 纳秒，此处按本地时区还原。
+        let ns = a.value(i);
+        let (y, m, d, h, mi, s, frac) = ts_parts_from_ns(ns);
+        let base = if frac == 0 {
+            format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+        } else {
+            format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}.{frac:09}")
+        };
+        serde_json::json!(base)
+    } else if let Some(a) = any.downcast_ref::<TimestampSecondArray>() {
+        let (y, m, d, h, mi, s, _) = ts_parts_from_ns(a.value(i) as i64 * 1_000_000_000);
+        serde_json::json!(format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}"))
+    } else if let Some(a) = any.downcast_ref::<TimestampMillisecondArray>() {
+        let (y, m, d, h, mi, s, frac) = ts_parts_from_ns(a.value(i) as i64 * 1_000_000);
+        let base = if frac == 0 {
+            format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+        } else {
+            format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}.{frac:03}")
+        };
+        serde_json::json!(base)
     } else {
         // 未覆盖的类型（Date32/TimestampSecond/Enum/List/Struct 等）：
         // 兜底用 DataType 的 Debug 字符串，避免丢列。

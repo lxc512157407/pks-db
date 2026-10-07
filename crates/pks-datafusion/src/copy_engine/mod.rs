@@ -26,7 +26,7 @@
 //!
 //! ## 对外 API
 //!
-//! ```
+//! ```text
 //! let engine = CopyEngine::new(pks_db, session_ctx);
 //!
 //! // 路径A：全量复制

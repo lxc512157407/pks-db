@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use prost::Message as ProstMessage;
 
-use super::{HEADER_NODE_SIGNATURE, NodeAuthOpt};
+use super::{HEADER_NODE_SIGNATURE, NodeAuthOpt, PATH_APPEND_ENTRIES, PATH_INSTALL_SNAPSHOT, PATH_REQUEST_VOTE};
 use super::transport::{decode_grpc_frame, encode_grpc_frame, grpc_http_response, RpcHandler};
 use crate::distributed::w3c_trace::{self, HEADER_TRACEPARENT};
 #[cfg(feature = "crypto-gm")]

@@ -54,10 +54,14 @@ fn ensure_test_table(db: &PksDb, name: &str) {
             max_length: None,
             auto_increment: false,
 
-        }],
+                    default_expr: None,
+}],
         relations: HashMap::new(),
         mode: Default::default(),
-    };
+            checks: std::collections::HashMap::new(),
+        foreign_keys: std::collections::HashMap::new(),
+        indexes: std::collections::HashMap::new(),
+};
     db.create_table(entity).expect("建表失败");
 }
 

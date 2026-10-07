@@ -152,6 +152,8 @@ impl super::PksEngine {
             return;
         }
         if let Some(ms) = mmap_arc.as_ref() {
+            // SAFETY: 前一行已校验 `next_start < mmap_len`，as_ptr().add(next_start)
+            // 落在 mmap 映射区域内，是有效指针；_mm_prefetch 仅做只读预取提示，无写入。
             unsafe {
                 std::arch::x86_64::_mm_prefetch(
                     ms.mmap.as_ptr().add(next_start) as *const i8,

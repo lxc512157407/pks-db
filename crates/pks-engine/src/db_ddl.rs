@@ -239,4 +239,72 @@ impl PksDb {
         crate::executor::entity_persist::save_views(&self.persist_dir, &self.views)?;
         Ok(())
     }
+
+    /// 登记触发器 DDL 并落 `triggers.json`（G-08 CREATE TRIGGER 持久化）。
+    ///
+    /// 与 create_view 对称：仅将触发器 DDL 原文存入 `triggers` 注册表并落盘；
+    /// 运行期真目录在 router 层（`TRIGGERS` 全局表）。`schema_lock` 串行化。
+    pub fn create_trigger(&self, name: &str, ddl: &str) -> PksResult<()> {
+        let _guard = self.schema_lock.lock();
+        self.triggers.insert(name.to_string(), ddl.to_string());
+        crate::executor::entity_persist::save_triggers(&self.persist_dir, &self.triggers)?;
+        Ok(())
+    }
+
+    /// 移除触发器 DDL 注册并落盘同步（G-08 DROP TRIGGER）。
+    pub fn drop_trigger(&self, name: &str) -> PksResult<()> {
+        let _guard = self.schema_lock.lock();
+        self.triggers.remove(name);
+        crate::executor::entity_persist::save_triggers(&self.persist_dir, &self.triggers)?;
+        Ok(())
+    }
+
+    /// 批量移除触发器 DDL 注册并落盘同步（G-08 DROP TABLE 级联，一次落盘）。
+    pub fn drop_triggers(&self, names: &[String]) -> PksResult<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.schema_lock.lock();
+        for n in names {
+            self.triggers.remove(n);
+        }
+        crate::executor::entity_persist::save_triggers(&self.persist_dir, &self.triggers)?;
+        Ok(())
+    }
+
+    /// 登记生成列定义并落 `generated_columns.json`（G-10 CREATE TABLE 持久化）。
+    ///
+    /// 运行期真目录在 router 层（`GENERATED_COLUMNS` 全局表）；本方法维护
+    /// PksDb 持久化镜像。空定义直接忽略（不占目录项，不落盘）。
+    pub fn register_generated_columns(
+        &self,
+        table: &str,
+        cols: Vec<(String, String)>,
+    ) -> PksResult<()> {
+        if cols.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.schema_lock.lock();
+        self.generated_columns.insert(table.to_string(), cols);
+        crate::executor::entity_persist::save_generated_columns(
+            &self.persist_dir,
+            &self.generated_columns,
+        )?;
+        Ok(())
+    }
+
+    /// 移除某表的生成列定义并落盘同步（G-10 DROP TABLE 级联）。
+    /// 表不存在定义时不动文件（幂等）。
+    pub fn drop_generated_columns(&self, table: &str) -> PksResult<()> {
+        if !self.generated_columns.contains_key(table) {
+            return Ok(());
+        }
+        let _guard = self.schema_lock.lock();
+        self.generated_columns.remove(table);
+        crate::executor::entity_persist::save_generated_columns(
+            &self.persist_dir,
+            &self.generated_columns,
+        )?;
+        Ok(())
+    }
 }
