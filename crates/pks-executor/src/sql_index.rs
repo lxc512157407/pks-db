@@ -82,14 +82,6 @@ pub struct SqlIndexStore {
     /// - 账本无界的兜底：超过 [`LEDGER_HARD_CAP`]（防泄漏）或无法逐行得知
     ///   新值的路径（显式事务 COMMIT 批量刷盘），仍走 mark_dirty（失效重建）。
     ledgers: DashMap<String, Vec<LedgerEntry>>,
-    /// table -> 落盘去抖债务计数（plan61 P0.1 C2 根治，2026-10-07）：每次账本
-    /// 兑现不再无条件全量重写快照（serde_json 全量 = 19.5MB/次，实测 270ms/写），
-    /// 攒 [`PERSIST_DEBT_HARD_CAP`] 次兑现才写一次。正确性论证：热区写不动
-    /// `table_seq`（仅 pax flush +1），seq 门本就挡不住热区写——陈旧净由
-    /// `correct_loaded_cache_from_recovery` 兜住（recovery keys 含 bitcask 热区，
-    /// 对账幂等 remove-then-add）。去抖最坏效果 = 重启时多对账几笔写，无正确性
-    /// 损失；debt 超帽强制全量写（防无限增长），回到现状一次付清。
-    persist_debts: DashMap<String, u32>,
 }
 
 /// 单条增量写账（自动提交路径）。三态：
@@ -259,11 +251,6 @@ fn remove_row_from_sorted(
 /// 增量账本单表硬上限：超过即放弃增量（转失效重建），防长尾写把账本养大。
 const LEDGER_HARD_CAP: usize = 10_000;
 
-/// 落盘去抖帽：账本兑现次数攒到此数即强制全量重写快照（止损：重启对账量
-/// 与 debt 成正比，8192 笔上限对齐 CORRECTION_RECONCILE_CAP——去抖攒下的
-/// 债务恰能被对账帽内的点查消化，两级阈值同量纲）。
-const PERSIST_DEBT_HARD_CAP: u32 = 8_192;
-
 /// 单表的内存倒排表。
 #[derive(Default)]
 struct TableIndexCache {
@@ -378,7 +365,7 @@ impl SqlIndexStore {
         self.bump_epoch(table);
         self.caches.remove(table);
         self.ledgers.remove(table);
-        self.persist_debts.remove(table);
+        
         // 落盘缓存随内存缓存一并失效（best-effort，避免陈旧文件被 restart 误载）。
         remove_persisted_cache(table);
     }
@@ -389,7 +376,7 @@ impl SqlIndexStore {
         self.bump_epoch(table);
         self.caches.remove(table);
         self.ledgers.remove(table);
-        self.persist_debts.remove(table);
+        
         remove_persisted_cache(table);
     }
 
@@ -491,7 +478,7 @@ impl SqlIndexStore {
             if let Some((loaded, corrected)) = loaded {
                 self.caches.insert(table.to_string(), loaded);
                 // 对账已收敛盘上快照与本进程视图 ⇒ 去抖债务清零起点。
-                self.persist_debts.insert(table.to_string(), 0);
+                
                 // 对账动过键 ⇒ 快照自愈落盘（下次重启免对账；best-effort，失败仅损失下次对账）
                 if corrected
                     && let Some(seq) = resolve_storage_seq(storage, table)
@@ -691,7 +678,7 @@ impl SqlIndexStore {
                 persist_cache(table, &c, seq);
             }
         }
-        self.persist_debts.insert(table.to_string(), 0);
+        
         Ok(())
     }
 
@@ -2962,6 +2949,9 @@ mod tests {
             .map(|v| v.len())
             .unwrap_or(0);
         assert_eq!(bucket_new, 14, "收敛快照应含全部 14 行真实键");
+        // 环境卫生：清除 env 门控，防止污染后续依赖「未设目录」的测试
+        //（全套串行跑时 idx_cache_disabled_when_dir_unset 曾被本测试漏清害挂）
+        unsafe { std::env::remove_var("PKS_INDEX_CACHE_DIR"); }
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir_db);
         let _ = std::fs::remove_dir_all(&dir_idx);
