@@ -65,6 +65,8 @@ mod write_agg_tests;
 #[cfg(test)]
 mod cold_flush_sort_tests;
 mod bulk_cluster_cost_tests;
+#[cfg(test)]
+mod pk_binary_search_benefit_tests;
 mod orderliness_audit_tests;
 /// 重导出：供外部（benchmark 等）直接使用 PaxWalEntry/PaxWalOp 类型
 pub use wal_codec::{PaxWalEntry, PaxWalOp};
