@@ -167,3 +167,91 @@ fn ne_operator_excludes() {
         assert_eq!(ids(&resp).len(), 4, "排除 id=3");
     })
 }
+
+// F12（wire_compare 2026-10-07）：pgwire 文本参数代换产物 = 字符串探针打 INT 列
+// （`WHERE id = '5000'`）。scan/eq_json 已修，此处验证 executor 完整 select 链
+// （含 PK 短路/GSI/scan 调度）对字符串探针不静默丢行。
+#[test]
+fn select_string_probe_on_pk_int_column() {
+    let e = executor();
+    let mut f = HashMap::new();
+    f.insert("id".into(), json!("3"));
+    let resp = as_admin(&e, |e| e.execute(&sel_req(f, None, vec![])).expect("exec"));
+    assert_eq!(resp.status, "success", "resp error: {:?}", resp.error);
+    assert_eq!(resp.total, Some(1), "字符串探针 '3' 须命中 I64 主键行");
+
+    // 数值探针对照（原行为不回归）
+    let mut f2 = HashMap::new();
+    f2.insert("id".into(), json!(3));
+    let resp2 = as_admin(&e, |e| e.execute(&sel_req(f2, None, vec![])).expect("exec2"));
+    assert_eq!(resp2.total, Some(1));
+}
+
+// F14（wire_compare 2026-10-07）：数字字符串探针必须走 PK O(1) 短路而非全表扫
+// （实测 '4321' 10.9ms vs 裸值 0.26ms——as_i64 对字符串 None 回退 scan 全表）。
+#[test]
+fn pk_short_circuit_accepts_numeric_string_probe() {
+    let e = executor();
+    // extract_pk_key：字符串数字与数值探针等价
+    let mut f = HashMap::new();
+    f.insert("id".into(), json!("3"));
+    let key = e.extract_pk_key("sel", &f);
+    assert_eq!(key, Some(3), "字符串探针 '3' 必须提取出 PK i64");
+    // 非数字字符串不是 PK（None，回退普通过滤语义）
+    let mut f2 = HashMap::new();
+    f2.insert("id".into(), json!("abc"));
+    assert_eq!(e.extract_pk_key("sel", &f2), None);
+    // try_pk_lookup 直达
+    let row = as_admin(&e, |e| e.try_pk_lookup("sel", &f));
+    assert!(row.is_ok_and(|r| r.is_some()), "字符串探针走 PK 点查");
+}
+
+// F7'（wire_compare 2026-10-07 v4）：显式事务读己写——UPDATE 挂工作集后，
+// 同事务 SELECT 同 key 必须读到 pending 行（autocommit 语义对照组不变）。
+#[test]
+fn txn_update_then_select_reads_own_write() {
+    let e = executor();
+
+    // 开事务（同 pgwire run_txn：executor Begin 产 txn_id）
+    let begin = DsqpRequest {
+        operation: DsqpOperation::Begin,
+        table: String::new(),
+        via: HashMap::new(),
+        data: json!({}),
+        filters: HashMap::new(),
+        ..Default::default()
+    };
+    let resp = as_admin(&e, |e| e.execute(&begin).expect("begin"));
+    let txn_id = resp.data.first()
+        .and_then(|m| m.get("transaction_id"))
+        .and_then(|v| v.as_str())
+        .expect("txn_id in begin resp")
+        .to_string();
+
+    // UPDATE id=3 挂工作集（via.transaction_id）
+    let mut f = HashMap::new();
+    f.insert("id".into(), json!(3));
+    let up_req = DsqpRequest {
+        operation: DsqpOperation::Update,
+        table: "sel".into(),
+        via: HashMap::from([("transaction_id".to_string(), txn_id.clone())]),
+        data: json!({"v": 999}),
+        filters: f.clone(),
+        ..Default::default()
+    };
+    let up = as_admin(&e, |e| e.execute(&up_req).expect("update"));
+    assert_eq!(up.rows_affected, Some(1), "update 匹配 1 行");
+
+    // 同事务 SELECT 同 key：必须读到 v=999（read-your-writes）
+    let sel = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "sel".into(),
+        via: HashMap::from([("transaction_id".to_string(), txn_id.clone())]),
+        data: json!({}),
+        filters: f,
+        ..Default::default()
+    };
+    let sr = as_admin(&e, |e| e.execute(&sel).expect("select"));
+    assert_eq!(sr.total, Some(1), "事务内 SELECT 须命中 pending 行，实得 {:?}", sr.data);
+    assert_eq!(sr.data.first().and_then(|m| m.get("v")).and_then(|v| v.as_i64()), Some(999));
+}

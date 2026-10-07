@@ -99,7 +99,7 @@ impl DsqpExecutor {
         if let Some(entity) = self.get_entity(table)
             && let Some(pk) = entity.primary_key()
             && let Some(pk_val) = filters.get(&pk.name)
-            && let Some(key) = pk_val.as_i64()
+            && let Some(key) = json_probe_as_i64(pk_val)
         {
             return self.storage.get(table, key);
         }
@@ -123,7 +123,7 @@ impl DsqpExecutor {
         if let Some(entity) = self.get_entity(table)
             && let Some(pk) = entity.primary_key()
             && let Some(pk_val) = filters.get(&pk.name)
-            && let Some(key) = pk_val.as_i64()
+            && let Some(key) = json_probe_as_i64(pk_val)
         {
             // 显式投影列（SELECT 列表）；无投影（SELECT *）为 None。
             // ★ 只有显式投影才允许窄化：SELECT * 需要全部列，绝不能窄化到
@@ -161,7 +161,7 @@ impl DsqpExecutor {
         let entity = self.get_entity(table)?;
         let pk = entity.primary_key()?;
         let pk_val = filters.get(&pk.name)?;
-        pk_val.as_i64()
+        json_probe_as_i64(pk_val)
     }
 
     /// 主键点查的工作集解析：pending → snapshot → 存储读取后建快照。
@@ -196,9 +196,30 @@ impl DsqpExecutor {
             if let Some(pw) = tw.pending.get(&key) {
                 match pw {
                     crate::write_buffer::PendingWrite::Delete { .. } => ResolveResult::Deleted,
-                    crate::write_buffer::PendingWrite::Insert { values, .. }
-                    | crate::write_buffer::PendingWrite::Update { values, .. } => {
+                    crate::write_buffer::PendingWrite::Insert { values, .. } => {
                         let row = self.build_row_from_values(table, key, values.clone());
+                        ResolveResult::Rows(filter_rows(vec![row], filters))
+                    }
+                    // F7'（wire_compare 2026-10-07 v4）：Update 的 pending 只存
+                    // delta（SET 的字段），未修改列（含 PK）不在 values 里——
+                    // 直接 build_row_from_values 会把缺列填 Null，`WHERE id = N`
+                    // 过滤恒 miss（事务内读己写 SELECT 0 行，psycopg2/psql 实证）。
+                    // 必须与存储旧行 PATCH 合并（put_mode 语义在 flush 侧处理，
+                    // 读侧一律按 patch 合并展示——读面语义）。
+                    crate::write_buffer::PendingWrite::Update { values, .. } => {
+                        let base = self
+                            .storage
+                            .get(table, key)
+                            .ok()
+                            .flatten()
+                            .map(|r| (*r).clone());
+                        let row = match base {
+                            Some(mut old) => {
+                                Self::merge_values_into_row(&mut old, values);
+                                old
+                            }
+                            None => self.build_row_from_values(table, key, values.clone()),
+                        };
                         ResolveResult::Rows(filter_rows(vec![row], filters))
                     }
                 }
@@ -307,8 +328,14 @@ impl DsqpExecutor {
                     // 对称）。替换后重查：不再匹配则从结果移除，语义与补入分支
                     // 对齐；替换/移除后 key 不在结果里时走下方补入分支亦安全
                     // （其 row_matches 会再次把关）。
+                    //
+                    // F7'（wire_compare 2026-10-07 v4）：Update pending 只存 delta，
+                    // build_row_from_values 会把未修改列（含 WHERE 引用列）填 Null
+                    // → row_matches 恒 miss（事务内读己写 SELECT 丢行）。与补入
+                    // 分支同款：存储行 / snapshot 行为 base 做 PATCH 合并。
                     if let Some(pos) = storage_rows.iter().position(|r| r.key == *key) {
-                        let new_row = self.build_row_from_values(table, *key, values.clone());
+                        let mut new_row = storage_rows[pos].clone();
+                        Self::merge_values_into_row(&mut new_row, values);
                         if Self::row_matches(&new_row, filters) {
                             if let Some(row) = storage_rows.get_mut(pos) {
                                 *row = new_row;
@@ -404,5 +431,18 @@ impl DsqpExecutor {
         }
         let filtered = filter_rows(vec![row.clone()], filters);
         !filtered.is_empty()
+    }
+}
+
+/// JSON 探针 → i64（F14，wire_compare 2026-10-07）：数值直取；**数字字符串
+/// 解析后取用**——pgwire 文本参数代换产物是 `'4321'`（带引号 SQL 字面量 →
+/// JSON String "4321"），PK 短路的 `as_i64()` 对其返回 None → 回退
+/// scan_filtered 全表逐行，实测点查 10.9ms vs 裸值 0.26ms（40x 慢路径）。
+/// 与 eq_json 的数值列 vs 字符串探针分支（pks-common value.rs）同源语义。
+fn json_probe_as_i64(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.parse::<i64>().ok(),
+        _ => None,
     }
 }

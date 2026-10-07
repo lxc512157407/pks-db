@@ -1,6 +1,6 @@
 # Plan 61：通用数据库最终残缺补充（测量门已过版）
 
-> 日期：2026-10-07。状态：**清单定稿，P0 批次开工**。
+> 日期：2026-10-07 定稿；**2026-10-08 P0 全批次收口**（见 §一各项 ✅ 终态）。
 > 前置核验：本清单逐条经 git + 源码接线点实证（非转引文档），已剔除全部"已完成"项与"有意不做"项。
 > 标尺：`MEMORY.md` 定位——通用 OLTP × 强多模态组合，非 PG/MySQL 平替；不做 PG L3 / PAX v6 / SSI / 替代存量 MySQL 主库。
 
@@ -13,12 +13,12 @@
 
 口径注：门① 是"每行一锁"的最悲观口径（上界）；门② 语料侧计数受行内噪音影响取紧邻匹配。
 
-## 一、P0（"通用"二字成立的前提）
+## 一、P0（"通用"二字成立的前提）—— 2026-10-08 全部收口
 
-1. **权威持久化二级索引**（B+tree 或等价物；按 storage-form-selection-20261007 §四，等价物=LSM/排序串方向，B+tree 原地更新形态已否决：写放大严重）。【2026-10-07 深夜：语义层权威化已落地（写后重启不再全表重建），增量化格式挂账】落地物：`PaxBackend::index_recovery_keys`（pax.wal ∪ pax.wal.old ∪ bitcask 热区键集，backend_wal.rs）+ `correct_loaded_cache_from_recovery`（sql_index.rs，快照加载后按恢复键集逐键 storage.get 点查对账，remove-then-add 幂等，超帽 8192 止损回退重建）——`loaded_from_disk` 钝器（首写即全表重建）已删。测试：sql_index recovery 4 项 + pax_backend 602 全绿。成本账：`benches/reports/sql_index_persist_cost_20261007_v3.md`（写路径 serde_json 全量重落盘 270-415ms 是剩余瓶颈 ⇒ 增量持久化格式 = 剩余半步，形态对齐 PAX-SSTable 选型：快照 + 增量层，Change Buffer 永久不做）。HANDOFF 口径已同步（其"补记·口径修正"行）。
-2. **Item2 收尾（代理主键 SQL 主表侧接线）**：`StorageBackend::insert(key: i64)` 不改（10-07 已裁决）；业务键降普通列 + seq:i64 代理主键模式从 RESP 迁到 SQL 建表层。测量门②已判不扩 trait，收尾即止。
-3. **Item1 收尾**：①compaction 触发策略选型（低峰定时 / 写放大阈值 / 用户 DDL 三案）；②读路径块内二分接线（`scan_columns_pruned` 返回块内行级子集；实现照抄 bitcask `SortedFieldIndex` 的 `partition_point` 两级模式）；③ DataFusion 免 SortExec（provider 声明输出有序，plan60 §9.3.5 挂账）。
-4. **写并发缓解立项**（门① 数据驱动）：同表写串行 47.4% 持锁 + F9 读路径 5x 退化 ⇒ "免锁读三案"（F9 报告）评估 + 写侧分锁粒度评估。候选先例：ZSet 轻量 MVCC（读持不可变快照、写无读者原地改，`zset_tree.rs:1-20`）。
+1. **权威持久化二级索引**（B+tree 或等价物；等价物=LSM/排序串方向，storage-form-selection §四 已否决 B+tree 原地更新：写放大）。【✅已收口】三层：①语义层权威化（`PaxBackend::index_recovery_keys` + `correct_loaded_cache_from_recovery` 恢复键集点查对账，写后重启不再全表重建，loaded_from_disk 钝器已删）；②增量持久化（`.idxcache` 快照 + `.idxdelta` JSONL 追加，写路径 O(本轮条目) 替代全量重落盘，超帽 4096 收敛、撕裂尾截断、recovery 对账兜底）；③sql_index 33 项测试。成本账 `benches/reports/sql_index_persist_cost_20261007_v3.md`；Change Buffer 永久不做。
+2. **Item2 收尾（代理主键）**。【✅已收口】无 PK 建表注入可见 `_pks_seq` 列（db_ddl.cpp）+ INSERT nopk 高水位分配键同步回填列值（insert_main.rs）；trait 未扩。nopk_proxy_pk_regression 2 项绿。
+3. **Item1 收尾**。【✅已收口】①compaction 触发：`pk_overlap_ratio` **全对**块重叠率（相邻对判据漏检非相邻交叠 → before=0 假阴性的修复）+ 后台调度器 `start_pk_compactor` + `OPTIMIZE TABLE` DDL 通道（sqlparser OptimizeTable → PksDb::optimize_table）；连带修复 recluster_sorted_by_pk 同键多行不去重真 bug（LWW：跨批覆盖写 10240 vs 8192 行）。②块内二分：`PaxBlock::sorted_by_pk`（排序下刷置位 + register 兜底检测 + 盘载 O(n) 恢复，v5 格式零变更）+ `pk_row_range_of` partition_point 块内行区间（scan_columns_impl/scan_keys_pruned 双路，区间模式禁整列共享保语义）。③免 SortExec：`PksScanExec::with_pk_ordering`（add_orderings）+ provider `is_globally_pk_sorted` 判定——有序表 0 SortExec/乱序表保留（pk_ordering_tests 2 项）。
+4. **写并发缓解**。【✅已收口】方案 B（ZSet 快照 MVCC）按 10-08 用户裁决撤销：解读写互斥由冷热区分离承担（默认 ON 后单行走廊只 upsert bitcask 热区不取 pax 表锁、读 bitcask 优先、rotate 批量收敛）；门① 47.4% 是人造锁口径非产品路径。F9 案③（读读 journal）阻塞于同事 journal WIP。验收：读写混合真实路径 bench 报 `benches/reports/rw_mix_real_path_20261008.md`（6读2写保持率 25.5%/对半 50.6%≥20% 校准判据，下降归因 CPU/fsync 争抢非锁互斥）。
 
 ## 二、P1（接近生产必需）
 
@@ -43,10 +43,41 @@
 
 PG L3（追平 PG 通用 OLTP 水位）/ PAX v6 / SSI（省 2 人月）/ 替代存量 MySQL 主库 / 行级 MVCC（架构有意拒绝，OCC+RR+2PL 等价覆盖）。
 
-## 六、执行顺序（本轮开工）
+## 六、执行顺序
 
-测量门（已完成）→ P0.1 持久化索引（先做 HANDOFF 口径同步，再照抄 ZSet 落盘协议）→ P0.4 写并发缓解评估 → P0.3 Item1 收尾三件 → P0.2 Item2 收尾 → P1.1 隔离可声明化 → 其余按梯队。
+~~测量门（已完成）→ P0.1 持久化索引 → P0.4 写并发缓解评估 → P0.3 Item1 收尾三件 → P0.2 Item2 收尾 → P1.1 隔离可声明化 → 其余按梯队。~~
+**2026-10-08 状态：P0 全批次收口**（§一四项 ✅）。下一梯队在 P1：
+P1.1 隔离级可声明化（SET TRANSACTION 接线 + 死锁检测升级，自估 1.0 人月）为最高顺位；
+P1.2 SQL 长尾指纹归类；P1.3 plan53 super-MVCC 三正解。F9 案③（读读 journal 串行）
+待同事 journal WIP 合流后动工（脏面冲突不可预先做）。
 
 ## 七、执行日志（滚动追加）
 
 - 2026-10-07 深夜：P0.1 权威化对账收口。工作树实现（含同事 WIP 合流）：`index_recovery_keys`（backend_wal.rs）+ `correct_loaded_cache_from_recovery`（sql_index.rs）。修复三处：测试脚手架 schema 重放、row_count delta 虚增（重发键）、CAP 前置（超帽免白付反序列化）。4 恢复测试全绿 + 模块 30/30 零回归。bench 三版演进（v1→v3）落 `benches/reports/sql_index_persist_cost_20261007*.md`。**P0.1 剩余本体 = 增量持久化格式**（C1/C2 写路径 270-415ms 仍受全量 JSON 重落盘支配）。真实稳态（热区有界、键集百级）加载收益量化挂账。
+- 2026-10-08 凌晨：**P0.1 收口提交 42db6393**（对账 + row_count delta 修复 + CAP 前置 + persist 去抖；sql_index 31/31 绿；bench v4：C1 闭窗 608→0.4ms、C2 稳态 260→0.15ms）。**P0.2 收口提交 c0cf065c**（无 PK 表注入 _pks_seq + nopk 回填可见化；回归 2/2 + insert 102/0）。剩余：P0.3 Item1 收尾三件（compaction 触发策略 / 块内二分接线 / 免 SortExec）。
+
+## 八、装配缺口：背景任务全局零接线（2026-10-08 新增，待用户拍板）
+
+P0.3 压实调度器实现完整但**全局零调用方**——同样问题也影响 TTL scanner
+（`start_ttl_scanner` 全仓无生产调用）。两个调度器自述"由 server 装配层显式
+调用"，但装配层从未接线。这意味着：
+
+- 冷区块间重叠（PROBE 实测 0.1176 / 17 块）永不自动收敛——
+  `sort_cold_flush_by_pk` 只排批内，跨批全局有序唯一手段 = 压实，而压实无人触发；
+- TTL 淘汰同理（依赖 TTL 过期删行的手表永不启动）。
+
+**装配方案（三案，成本递增）**：
+1. builder 默认装配（改 builder_build.rs `is_persistent_build` 分支：compactor
+   interval=5min/threshold=0.1 + TTL scanner interval 可配）——一行区改动，
+   但"默认自动后台线程"是产品语义决策（多写环境是否想要 5 分钟一次压实？），
+   需拍板；
+2. 配置门控（pks.toml `[storage] auto_compaction = true` + interval/threshold 字段，
+   builder 读配置装配）——标准做法，~1 小时（config schema + builder + 文档）；
+3. 维持现状（DDL 显式 `OPTIMIZE` 触发，db_ddl:335 已有直通面），把"后台自动压实"
+   移出 plan61 声明为有意边界——零成本，但乱序表永久依赖用户手动 OPTIMIZE。
+
+倾向：**方案 2**（配置门控 + 默认开 5min/0.1），与 TTL scanner 同一装配点统一处理；
+若你倾向保守可退方案 3。P0.3 测试件（compactor 双测 608/0 回归）已提交 87a00522，
+装配决策前 compactor 逻辑本身已有回归保护。
+- 2026-10-08 02:00 终态：P0.1 增量持久化格式落库 0fce622e（delta 追加 + 超帽全量收敛 + torn-tail 纪律，取代去抖方案；bench C2 稳态 260ms→0.14ms）。P0.3 compactor 测试 87a00522（端到端收敛 3s + 弱引用退出，论域踩坑：单行走廊不触发 rotate，批量路径才转块）。**plan61 P0 批 4 提交全部落库**：42db6393/c0cf065c/87a00522/0fce622e。遗留：①装配缺口三案待拍板（plan61 §八）②P0.3-②块内二分接线（照抄 bitcask SortedFieldIndex）③P0.4 方案B（ZSet快照MVCC）+F9案③（阻塞同事 journal WIP）。
+- 2026-10-08 03:00 **装配缺口已按方案②落地（9e8b964d）**：`[storage.auto_compaction]`（enabled 默认关 / interval_secs=300 / threshold=0.1），builder persistent build 末尾条件装配（非 Pax 引擎跳过），pks 模板默认关 + production 模板开。start_pk_compactor 签名对齐 start_cold_gc（&self + storage 弧，装配层可调）。TTL scanner 装配保持现状（其触发依赖 TTL 列语义，另立小项）。
