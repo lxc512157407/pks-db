@@ -215,4 +215,62 @@ impl PaxBackend {
     pub fn wal_current_lsn(&self) -> u64 {
         self.wal.as_ref().map_or(0, |w| w.current_lsn())
     }
+
+    /// 索引恢复键集（plan61 P0.1 权威持久化二级索引，2026-10-07）：
+    /// `pax.wal` ∪ `pax.wal.old` 中该表的全部行键 ∪ bitcask 热区该表行键。
+    ///
+    /// 用途：executor 侧落盘索引缓存加载后，以本键集圈定「快照扫描之后可能
+    /// 变过的键」，逐键 `storage.get` 点查对账（存储重启态即真相）——加速层
+    /// 永不允许成为事实源（BATCH-29），本方法只圈键不供值。
+    ///
+    /// 键集三源的理由：
+    /// - `pax.wal`：快照后未轮转的写（与 open 路径重放面完全一致——correction
+    ///   对齐的正是「backend 自己恢复出来的状态」）；
+    /// - `pax.wal.old`：快照后发生轮转、尚未被下次轮转清理的上一段（轮转不
+    ///   flush 数据表，这段里的 bitcask 路由写在重启后经 bitcask 自身恢复仍
+    ///   存活，漏圈 = 缓存假阴性）；
+    /// - bitcask 热区：WAL 条目可能已随两次轮转消失、但 bitcask journal 自身
+    ///   持久的行（热区水位受 HOT_REGION_MAX_ROWS 强制旋转约束，有界）。
+    ///
+    /// 撕裂尾纪律与 [`Self::wal_replay`] 一致：读到首个损坏帧即停止该文件
+    /// （backend open 路径对 pax.wal 同款停止——键集与存储恢复面保持一致，
+    /// 撕裂帧之后的写两边都看不见，缓存不会比存储更「新」）。
+    /// WAL 关闭（ephemeral / 聚类共识模式）返回空集：pax.wal 不存在即空，
+    /// bitcask 热区仍扫（ephemeral 下进程内热区照常有值，对账幂等无害）。
+    pub fn index_recovery_keys(&self, table: &str) -> PksResult<Vec<i64>> {
+        let mut keys: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        let wal_path = self.data_dir.join("pax.wal");
+        let old_path = wal_path.with_extension("wal.old");
+        for path in [wal_path, old_path] {
+            if !path.exists() {
+                continue;
+            }
+            let reader = match WalReader::open(&path) {
+                Ok(r) => r,
+                Err(_) => continue, // 打不开（权限/占用）：该源放弃，键集欠收由点查对账兜正确性
+            };
+            for entry in reader {
+                let entry = match entry {
+                    Ok(e) => e,
+                    Err(_) => break, // 撕裂/损坏尾：停止本文件（同 wal_replay 纪律）
+                };
+                let pax_entry = match wal_codec::PaxWalEntry::decode(&entry.data) {
+                    Ok(pe) => pe,
+                    Err(_) => break,
+                };
+                if pax_entry.table == table {
+                    keys.insert(pax_entry.key);
+                }
+            }
+        }
+        // bitcask 热区行键（bounded：HOT_REGION_MAX_ROWS 水位强制旋转约束）
+        if let Ok(rows) =
+            pks_common::storage_backend::StorageBackend::scan(&self.bitcask, table)
+        {
+            for row in rows {
+                keys.insert(row.key);
+            }
+        }
+        Ok(keys.into_iter().collect())
+    }
 }

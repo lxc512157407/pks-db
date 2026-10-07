@@ -22,13 +22,17 @@
 //! - **安全回退**：任何无法可靠命中的情况一律返回 `None`，调用方回退到全表扫描，保证正确性。
 //!
 //! # 与相邻索引机制的边界（不收编判定，2026-10-06 固化）
-//! - **持久化（plan ③，2026-10-06 落地）**：重启重建 = 一次全表扫的成本，对大表是真实痛点。
-//!   现支持**落盘加速缓存**（`PKS_INDEX_CACHE_DIR` 开启，默认关闭，零行为变更）：
-//!   内存倒排表（含 index-only 覆盖列旁路）落盘，版本键 = `PaxBackend::table_seq`
-//!   （PAX 头写代际，跨重启持久）。加载时**三重校验**（magic/版本 ∧ 身份(table) ∧
-//!   FNV 校验和 ∧ seq 匹配）——任一不过 ⇒ 删文件 ⇒ 重建，**永不读陈旧快照**（mirror
-//!   plan56 大 ZSet 物化表范式）。纯读表重启 = 瞬时加载；写后首查触发一次重建闭窗。
-//!   未开目录 / storage 非 PaxBackend（如分布式 ShardBackend）⇒ 优雅降级不落盘。
+//! - **持久化（plan ③ 落地 2026-10-06；plan61 P0.1 权威化 2026-10-07）**：重启重建 = 一次全表扫
+//!   的成本，对大表是真实痛点。落盘目录 `PKS_INDEX_CACHE_DIR`（默认关，零行为变更）：
+//!   内存倒排表（含 index-only 覆盖列旁路）快照落盘，版本键 = `PaxBackend::table_seq`
+//!   （PAX 头写代际，跨重启持久）。加载三重校验（magic/版本 ∧ 身份(table) ∧ FNV 校验和 ∧
+//!   seq 匹配）——任一不过 ⇒ 删文件 ⇒ 重建，**永不读陈旧快照**（mirror plan56 大 ZSet
+//!   物化表范式）。**权威化（plan61 P0.1）**：快照之后、崩溃之前的写不再触发全表重建——
+//!   加载后按 `PaxBackend::index_recovery_keys`（pax.wal ∪ pax.wal.old ∪ bitcask 热区
+//!   的该表行键，与 backend 自身恢复面对齐）逐键 `storage.get` 点查对账
+//!   （[`Self::correct_loaded_cache_from_recovery`]，remove-then-add 幂等），键数超帽
+//!   回退全扫重建。写过的表重启 = 快照加载 + 有界对账，不再是全表扫。未开目录 /
+//!   storage 非 PaxBackend（如分布式 ShardBackend）⇒ 优雅降级不落盘。
 //! - **AltIndex/GSI 不收敛**：dedup 域（写面入闸）与分布式全局 Secondary（plan41）
 //!   与本结构服务不同查询面（AltIndexLookup 协议 op / GSI select 路径），键空间
 //!   与生命周期各异（GSI 有 gsi_record_ptr 48 位编码契约）；强收敛 = 三方共用
@@ -78,6 +82,14 @@ pub struct SqlIndexStore {
     /// - 账本无界的兜底：超过 [`LEDGER_HARD_CAP`]（防泄漏）或无法逐行得知
     ///   新值的路径（显式事务 COMMIT 批量刷盘），仍走 mark_dirty（失效重建）。
     ledgers: DashMap<String, Vec<LedgerEntry>>,
+    /// table -> 落盘去抖债务计数（plan61 P0.1 C2 根治，2026-10-07）：每次账本
+    /// 兑现不再无条件全量重写快照（serde_json 全量 = 19.5MB/次，实测 270ms/写），
+    /// 攒 [`PERSIST_DEBT_HARD_CAP`] 次兑现才写一次。正确性论证：热区写不动
+    /// `table_seq`（仅 pax flush +1），seq 门本就挡不住热区写——陈旧净由
+    /// `correct_loaded_cache_from_recovery` 兜住（recovery keys 含 bitcask 热区，
+    /// 对账幂等 remove-then-add）。去抖最坏效果 = 重启时多对账几笔写，无正确性
+    /// 损失；debt 超帽强制全量写（防无限增长），回到现状一次付清。
+    persist_debts: DashMap<String, u32>,
 }
 
 /// 单条增量写账（自动提交路径）。三态：
@@ -247,6 +259,11 @@ fn remove_row_from_sorted(
 /// 增量账本单表硬上限：超过即放弃增量（转失效重建），防长尾写把账本养大。
 const LEDGER_HARD_CAP: usize = 10_000;
 
+/// 落盘去抖帽：账本兑现次数攒到此数即强制全量重写快照（止损：重启对账量
+/// 与 debt 成正比，8192 笔上限对齐 CORRECTION_RECONCILE_CAP——去抖攒下的
+/// 债务恰能被对账帽内的点查消化，两级阈值同量纲）。
+const PERSIST_DEBT_HARD_CAP: u32 = 8_192;
+
 /// 单表的内存倒排表。
 #[derive(Default)]
 struct TableIndexCache {
@@ -268,11 +285,6 @@ struct TableIndexCache {
     /// ⊆ 覆盖列时，直接用本表合成 `Row`，完全绕开 `storage.get` 冷区拼行
     /// （治最差 #3、缓解 #1）。与 `maps`/`sorted` 同源、随 build / 增量账本同步维护。
     included: HashMap<String, HashMap<i64, HashMap<String, Value>>>,
-    /// 🔴 落盘恢复标记（plan ③ 索引缓存落盘，2026-10-06）：true = 本缓存是从
-    /// 盘上文件加载的（非本次进程 build）。用于关闭「seq 一致但漏了重启前未 flush
-    /// 写」的理论陈旧窗口——`record_write` 见到此标记即转 mark_dirty 触发一次
-    /// 全量重建（该写 + 可能被 WAL 找回的早前写一并纳入），重建后清零。
-    loaded_from_disk: bool,
 }
 
 /// 复合键的单列有序键分量：类型感知全序（跨类型可比较，保证 BTreeMap 全序成立）。
@@ -366,6 +378,7 @@ impl SqlIndexStore {
         self.bump_epoch(table);
         self.caches.remove(table);
         self.ledgers.remove(table);
+        self.persist_debts.remove(table);
         // 落盘缓存随内存缓存一并失效（best-effort，避免陈旧文件被 restart 误载）。
         remove_persisted_cache(table);
     }
@@ -376,6 +389,7 @@ impl SqlIndexStore {
         self.bump_epoch(table);
         self.caches.remove(table);
         self.ledgers.remove(table);
+        self.persist_debts.remove(table);
         remove_persisted_cache(table);
     }
 
@@ -399,13 +413,10 @@ impl SqlIndexStore {
         if entity.indexes.is_empty() {
             return;
         }
-        // 落盘缓存刚从盘加载（loaded_from_disk）：任何写都触发全量重建，关闭
-        // 「seq 一致但漏了重启前未 flush 写」的理论陈旧窗口——该写 + 可能被 WAL
-        // 找回的早前写一并纳入。重建后 loaded_from_disk 清零，恢复正常增量。
-        if self.caches.get(table).map(|c| c.loaded_from_disk) == Some(true) {
-            self.mark_dirty(table);
-            return;
-        }
+        // 盘上加载的缓存不再触发全量重建（plan61 P0.1 权威化，2026-10-07）：
+        // 快照与当前存储态之间的差由加载侧 WAL/热区对账修正闭环
+        // （correct_loaded_cache_from_recovery），本进程内新写照常走增量账本，
+        // 下次 probe 兑现——热路径零改动。
         let mut ledger = self.ledgers.entry(table.to_string()).or_default();
         if ledger.len() >= LEDGER_HARD_CAP {
             drop(ledger);
@@ -447,16 +458,49 @@ impl SqlIndexStore {
             None => true,
         };
         if need_full_build {
-            // 落盘缓存加载（restart 后首查，且内存无缓存）：序列号对齐则免全表扫，直接装机。
+            // 落盘缓存加载（restart 后首查，且内存无缓存）：序列号对齐则免全表扫，
+            // 随后按恢复键集（pax.wal ∪ pax.wal.old ∪ bitcask 热区）点查对账，
+            // 把「快照之后、崩溃之前」的写补进缓存（plan61 P0.1 权威化）。
             let loaded = if self.caches.get(table).is_none() {
-                resolve_storage_seq(storage, table).and_then(|seq| load_persisted_cache(table, seq))
+                // CAP 前置（plan61 P0.1 性能修正）：恢复键集超帽时直接放弃加载分支
+                // 走 build——否则先付 19.5MB 级反序列化再被对账弃用，白亏一次加载
+                // （bench 实测 884ms vs 544ms 的差额即此）。
+                let recovery_within_cap = storage
+                    .as_any()
+                    .downcast_ref::<pks_storage::pax_backend::PaxBackend>()
+                    .and_then(|b| b.index_recovery_keys(table).ok())
+                    .is_none_or(|keys| keys.len() <= CORRECTION_RECONCILE_CAP);
+                if !recovery_within_cap {
+                    None
+                } else {
+                    resolve_storage_seq(storage, table)
+                        .and_then(|seq| load_persisted_cache(table, seq))
+                        .map(|mut c| {
+                            // 增量层重放（plan61 P0.1）：快照 + .idxdelta 尾巴，
+                            // 坏行截断（撕裂纪律）；重放后照走对账闭环兜正确性。
+                            if let Some(dir) = idx_cache_dir() {
+                                replay_delta_into(&dir, table, &mut c, entity);
+                            }
+                            c
+                        })
+                        .and_then(|c| correct_loaded_cache_from_recovery(c, table, storage, entity))
+                }
             } else {
                 None
             };
-            if let Some(loaded) = loaded {
+            if let Some((loaded, corrected)) = loaded {
                 self.caches.insert(table.to_string(), loaded);
+                // 对账已收敛盘上快照与本进程视图 ⇒ 去抖债务清零起点。
+                self.persist_debts.insert(table.to_string(), 0);
+                // 对账动过键 ⇒ 快照自愈落盘（下次重启免对账；best-effort，失败仅损失下次对账）
+                if corrected
+                    && let Some(seq) = resolve_storage_seq(storage, table)
+                    && let Some(c) = self.caches.get(table)
+                {
+                    persist_cache(table, &c, seq);
+                }
             } else {
-                // 无可用盘缓存（未开落盘 / 加载失败 / 版本错配 / 缓存陈旧）⇒ 全量 build。
+                // 无可用盘缓存（未开落盘 / 加载失败 / 版本错配 / 对账超帽）⇒ 全量 build。
                 // 注意：内存陈旧缓存（epoch 不符）也走此分支 —— 必须重建，绝不沿用陈旧缓存。
                 self.build(table, storage, entity)?;
                 // build 后仍不新鲜 = 构建期间有并发写被栅栏弃装 → 调用方回退全扫。
@@ -497,13 +541,23 @@ impl SqlIndexStore {
             return Ok(false); // 缓存在 take 与 get_mut 之间被并发移除 → 回退全扫
         }
         let fresh = self.cache_fresh_at(table, cur);
-        // 落盘：增量刚兑现（缓存新鲜）→ 写盘快照，restart 免重建。
-        // （replayed=true 时 loaded_from_disk 必为 false：若加载后无写则 ledger 空
-        //  走早前短路返回；若有写则 record_write 守卫已 mark_dirty 走 build。）
+        // 增量持久化（plan61 P0.1 剩余半步，2026-10-08）：账本兑现后 delta
+        // 追加（O(本轮条目)），替代每次全量快照重写（O(全表)，270-415ms 的
+        // 结构性成本）。delta 条数超帽 ⇒ 一次全量快照收敛 + 清 delta（摊还）。
+        // 正确性由加载侧 recovery 对账闭环兜住——delta 丢失最坏多补几键。
         if fresh {
-            if let Some(seq) = resolve_storage_seq(storage, table) {
-                if let Some(c) = self.caches.get(table) {
-                    persist_cache(table, &c, seq);
+            let already_compacted = if let Some(dir) = idx_cache_dir() {
+                append_delta(&dir, table, &ledger);
+                delta_len(&dir, table) >= DELTA_COMPACT_CAP
+            } else {
+                false
+            };
+            if already_compacted
+                && let Some(seq) = resolve_storage_seq(storage, table)
+                && let Some(c) = self.caches.get(table)
+            {
+                if let Some(dir) = idx_cache_dir() {
+                    persist_snapshot_compact(&dir, table, &c, seq);
                 }
             }
         }
@@ -631,11 +685,13 @@ impl SqlIndexStore {
         cache.epoch = epoch_after;
         self.caches.insert(table.to_string(), cache);
         // 落盘新鲜快照（restart 免全表扫）；未开落盘 / seq 不可解析 ⇒ 静默跳过。
+        // 全量 build 产出的快照已包含此前全部写 ⇒ debt 清零。
         if let Some(seq) = resolve_storage_seq(storage, table) {
             if let Some(c) = self.caches.get(table) {
                 persist_cache(table, &c, seq);
             }
         }
+        self.persist_debts.insert(table.to_string(), 0);
         Ok(())
     }
 
@@ -1389,13 +1445,16 @@ fn synthesize_rows(
 // - 门控：env `PKS_INDEX_CACHE_DIR` 未设 ⇒ 关闭落盘（零行为变更，ephemeral 口径）。
 // - 降级：storage 非 PaxBackend（如分布式 ShardBackend）⇒ `resolve_storage_seq`
 //   返回 None ⇒ 不落盘（分布式一致性由 Raft 另管）。
-// - 闭窗：盘上缓存以 seq 为准，但「重启前已提交（WAL 找回）却未 flush 的写」
-//   可能不在盘上缓存中。加载后 `loaded_from_disk=true`，`record_write` 见此标记
-//   即 mark_dirty 触发一次全量重建，将该写 + 早前写一并纳入；纯读表则永远
-//   instant + 正确（见 record_write 守卫注释）。
+// - 权威化（plan61 P0.1，2026-10-07）：快照加载后按恢复键集点查对账
+//   （correct_loaded_cache_from_recovery）——快照扫描后至崩溃前的写由
+//   `PaxBackend::index_recovery_keys`（pax.wal ∪ pax.wal.old ∪ bitcask 热区，
+//   与 backend open 路径重放面对齐）圈键，逐键 storage.get 取重启后存储真相，
+//   remove-then-add 幂等修正。键数超 CORRECTION_RECONCILE_CAP ⇒ 放弃修正
+//   ⇒ 全扫重建（成本同级，宁重建不陈旧）。对账后的缓存自愈落盘。
 //
-// 与 Phase 2 增量账本的关系：账本解决「进程内写即失效」；本模块解决「重启重建」。
-// 二者正交——账本不落盘（重启即空），本模块落盘的是「账本已兑现后的新鲜快照」。
+// 与 Phase 2 增量账本的关系：账本解决「进程内写即失效」；本模块解决「重启重建」，
+// 且对账面覆盖显式事务（COMMIT 批量刷盘走 mark_dirty 的写）——WAL 不区分路径，
+// 对账按存储真相逐键收敛，两机制正交。对账修正无需账本落盘（账本仍进程内）。
 
 const IDX_CACHE_MAGIC: u32 = 0x504B_4943; // "PKIC"
 const IDX_CACHE_VERSION: u32 = 1;
@@ -1425,6 +1484,124 @@ fn idx_cache_shard(dir: &std::path::Path, table: &str) -> std::path::PathBuf {
 /// 落盘文件完整路径（文件名 = hash16；碰撞由 load 身份校验兜底）。
 fn idx_cache_path(dir: &std::path::Path, table: &str) -> std::path::PathBuf {
     idx_cache_shard(dir, table).join(format!("{:016x}.idxcache", idx_cache_hash(table)))
+}
+
+// ── plan61 P0.1 剩余半步：增量持久化格式（2026-10-08）─────────────────────
+//
+// 动机：bench sql_index_persist_cost_20261007_v3 实测 C1/C2 写路径 270-415ms
+// 全部由 serde_json 全量快照重落盘支配（19.5MB/次）。根治 = 快照 + 增量层
+//（PAX-SSTable 同构）：
+// - `.idxcache`：全量快照（build/compaction 时写，O(全表)）；
+// - `.idxdelta`：JSONL 追加日志（每轮账本兑现后 append，O(本轮条目)）；
+// - 加载 = 快照 + delta 逐行重放（同 apply_ledger_entry 语义），任何坏行
+//   停止该处（尾部撕裂纪律，同 wal_replay）；
+// - 正确性不依赖 delta 完整：加载后照走 recovery 对账闭环
+//   （correct_loaded_cache_from_recovery）——delta 丢失/损坏最坏退化为
+//   对账多补几键，绝不读陈旧快照（BATCH-29 纪律不破）；
+// - delta 条数超 DELTA_COMPACT_CAP ⇒ 全量快照 + 清 delta（摊还）。
+
+/// delta 追加日志条数上限：超过即一次全量快照收敛 + 清空 delta。
+/// 量级对齐 LEDGER_HARD_CAP（内存账本同一失速线）。
+const DELTA_COMPACT_CAP: usize = 4096;
+
+/// delta 文件路径（与快照同分片子目录）。
+fn idx_delta_path(dir: &std::path::Path, table: &str) -> std::path::PathBuf {
+    idx_cache_shard(dir, table).join(format!("{:016x}.idxdelta", idx_cache_hash(table)))
+}
+
+/// delta 行（JSONL）。字段语义与 LedgerEntry 一致（三态）。
+#[derive(Serialize, Deserialize)]
+struct DeltaLine {
+    row_key: i64,
+    old_values: Option<HashMap<String, Value>>,
+    new_values: Option<HashMap<String, Value>>,
+}
+
+/// 追加一批账目到 delta 日志（best-effort：失败仅损失增量持久化，快照+对账
+/// 兜底不受影响）。快照不存在（未落盘/已失效）静默跳过——不孤儿生长 delta。
+fn append_delta(dir: &std::path::Path, table: &str, ledger: &[LedgerEntry]) {
+    if ledger.is_empty() {
+        return;
+    }
+    let shard = idx_cache_shard(dir, table);
+    if !shard.exists() {
+        return;
+    }
+    let path = idx_delta_path(dir, table);
+    let mut buf = String::with_capacity(ledger.len() * 128);
+    for e in ledger {
+        if let Ok(line) = serde_json::to_string(&DeltaLine {
+            row_key: e.row_key,
+            old_values: e.old_values.clone(),
+            new_values: e.new_values.clone(),
+        }) {
+            buf.push_str(&line);
+            buf.push('\n');
+        }
+    }
+    use std::io::Write;
+    let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    else {
+        return;
+    };
+    let _ = f.write_all(buf.as_bytes());
+}
+
+/// 全量快照收敛：写快照 + 清 delta（超帽摊还 / compaction 点调用）。
+/// 快照失败保留 delta（下次再试）；成功才清。
+fn persist_snapshot_compact(dir: &std::path::Path, table: &str, cache: &TableIndexCache, seq: u64) {
+    if persist_cache_to(dir, table, cache, seq) {
+        let _ = std::fs::remove_file(idx_delta_path(dir, table));
+    }
+}
+
+/// 重放 delta 进缓存（加载路径）。返回重放条数；文件缺失 = 0。
+/// 坏行（JSON 解析失败）停止该处——尾部撕裂纪律；已重放部分保留
+///（加载后对账闭环兜正确性）。
+fn replay_delta_into(
+    dir: &std::path::Path,
+    table: &str,
+    cache: &mut TableIndexCache,
+    entity: &crate::entity::EntityDef,
+) -> usize {
+    let Ok(content) = std::fs::read_to_string(idx_delta_path(dir, table)) else {
+        return 0;
+    };
+    let mut n = 0usize;
+    let mut delta: i64 = 0;
+    for line in content.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(dl) = serde_json::from_str::<DeltaLine>(line) else {
+            break; // 坏行/撕裂尾：停止（已重放部分有效）
+        };
+        let entry = LedgerEntry {
+            row_key: dl.row_key,
+            old_values: dl.old_values,
+            new_values: dl.new_values,
+        };
+        delta += apply_ledger_entry(cache, entity, &entry);
+        n += 1;
+        if n >= DELTA_COMPACT_CAP {
+            break; // 超帽防御：残余交给对账闭环
+        }
+    }
+    if delta != 0 {
+        cache.row_count = (cache.row_count as i64 + delta).max(0) as usize;
+    }
+    n
+}
+
+/// delta 当前条数（超帽判定用；文件缺失 = 0）。
+fn delta_len(dir: &std::path::Path, table: &str) -> usize {
+    let Ok(content) = std::fs::read_to_string(idx_delta_path(dir, table)) else {
+        return 0;
+    };
+    content.lines().filter(|l| !l.is_empty()).count()
 }
 
 /// 盘上缓存结构（含版本键 + 身份 + 三重校验所需字段）。与内存 `TableIndexCache`
@@ -1519,8 +1696,122 @@ fn persist_cache_to(dir: &std::path::Path, table: &str, cache: &TableIndexCache,
     true
 }
 
+/// 对账修正帽：恢复键集超过此数 ⇒ 放弃修正走全扫重建（点查对账成本与重建
+/// 同级时的止损线；量级对齐 HOT_REGION_MAX_ROWS 水位 + 常规 WAL 尾）。
+const CORRECTION_RECONCILE_CAP: usize = 8192;
+
+/// 落盘缓存加载后的恢复对账（plan61 P0.1 权威化核心，2026-10-07）。
+///
+/// 快照建于某次扫描；扫描后至崩溃前的写由 [`PaxBackend::index_recovery_keys`]
+/// 圈键（pax.wal ∪ pax.wal.old ∪ bitcask 热区，与 backend open 路径重放面对齐），
+/// 逐键 `storage.get` 取**重启后存储真相**：有行 ⇒ remove-then-add（幂等 upsert，
+/// 消化「快照已见旧值 / WAL 追写同键」两种交错）；无行 ⇒ 全面摘除（消化快照后
+/// 删除）。键值一律以点查为准——WAL 的 Update 是部分列（update_with_txn 注释），
+/// 不做 op 值重建，绕开全部合并语义坑。
+///
+/// 返回 `Some((修正后缓存, 是否动过键))`；任何失败（降级面 / 恢复键超帽 / 摘旧
+/// 键不可重建 / 点查失败）⇒ `None`（调用方回退全扫重建——加速层永不允许带病
+/// 服役，BATCH-29）。WAL 关闭（ephemeral/聚类）⇒ 键集为空 ⇒ 原样返回。
+fn correct_loaded_cache_from_recovery(
+    mut cache: TableIndexCache,
+    table: &str,
+    storage: &Arc<dyn StorageBackend>,
+    entity: &crate::entity::EntityDef,
+) -> Option<(TableIndexCache, bool)> {
+    let backend = storage
+        .as_any()
+        .downcast_ref::<pks_storage::pax_backend::PaxBackend>()?;
+    let keys = backend.index_recovery_keys(table).ok()?;
+    if keys.len() > CORRECTION_RECONCILE_CAP {
+        return None;
+    }
+    if keys.is_empty() {
+        return Some((cache, false));
+    }
+    let mut delta: i64 = 0;
+    for k in keys {
+        // 摘旧（included 同源重建旧键；键列不在覆盖面 ⇒ 无法精确摘除 ⇒ 放弃修正）
+        let removed = remove_row_key_everywhere(&mut cache, entity, k)?;
+        match storage.get(table, k) {
+            Ok(Some(row)) => {
+                let vals: HashMap<String, Value> = row
+                    .field_names
+                    .iter()
+                    .zip(row.values.iter())
+                    .map(|(n, v)| (n.clone(), v.to_json_value()))
+                    .collect();
+                let entry = LedgerEntry {
+                    row_key: k,
+                    old_values: None,
+                    new_values: Some(vals),
+                };
+                apply_ledger_entry(&mut cache, entity, &entry);
+                // row_count 口径：重发键（快照已见、WAL 重写）remove-then-add 后
+                // 行数不变，只有真新增才 +1——apply_ledger_entry 的 Insert 分支
+                // 无法区分「新增」与「对账重发」，delta 由 removed 在此判定。
+                if !removed {
+                    delta += 1;
+                }
+            }
+            Ok(None) => {
+                if removed {
+                    delta -= 1;
+                }
+            }
+            Err(_) => return None,
+        }
+    }
+    if delta != 0 {
+        cache.row_count = (cache.row_count as i64 + delta).max(0) as usize;
+    }
+    Some((cache, true))
+}
+
+/// 按**行键**（非索引键）从缓存全部索引面摘除该行：maps / sorted / included。
+/// 旧索引键经 `included` 覆盖值重建（build 与增量账本同源保证：行在 maps/sorted
+/// ⇒ 行在 included）。返回 `None` = 重建失败（表达式键引用未覆盖列等）⇒ 调用方
+/// 放弃修正走全扫；`Some(false)` = 行本就不在任何索引面（no-op）。
+fn remove_row_key_everywhere(
+    cache: &mut TableIndexCache,
+    entity: &crate::entity::EntityDef,
+    row_key: i64,
+) -> Option<bool> {
+    let mut removed_any = false;
+    for idx in entity.indexes.values() {
+        let old_vals = match cache.included.get_mut(&idx.name) {
+            Some(inc) => inc.remove(&row_key),
+            None => None,
+        };
+        let Some(vals) = old_vals else {
+            continue; // 行不在该索引面 ⇒ 同源不变式 ⇒ maps/sorted 亦无
+        };
+        let r: &ColumnResolver<'_> = &|c: &str| vals.get(c).cloned();
+        let key_str = eval_entry_key(idx, r)?;
+        if let Some(buckets) = cache.maps.get_mut(&idx.name)
+            && let Some(bucket) = buckets.get_mut(&key_str)
+        {
+            bucket.retain(|k| *k != row_key);
+            if bucket.is_empty() {
+                buckets.remove(&key_str);
+            }
+        }
+        if let Some(ord) = ord_key_of(idx, r) {
+            if let Some(btm) = cache.sorted.get_mut(&idx.name)
+                && let Some(bucket) = btm.get_mut(&ord)
+            {
+                bucket.retain(|k| *k != row_key);
+                if bucket.is_empty() {
+                    btm.remove(&ord);
+                }
+            }
+        }
+        removed_any = true;
+    }
+    Some(removed_any)
+}
+
 /// 从指定目录加载落盘缓存并三重校验。`expected_seq` = 当前 storage seq；不一致 ⇒ 陈旧
-/// ⇒ 删文件 ⇒ None。返回内存缓存（valid=true, epoch=0, loaded_from_disk=true）。
+/// ⇒ 删文件 ⇒ None。返回内存缓存（valid=true, epoch=0）。
 /// 任何失败 ⇒ None（调用方走全扫）。
 fn load_persisted_cache_from(
     dir: &std::path::Path,
@@ -1584,13 +1875,14 @@ fn load_persisted_cache_from(
         maps: payload.maps,
         sorted,
         included,
-        loaded_from_disk: true,
     })
 }
 
 /// 删除指定目录下的落盘文件（mark_dirty / drop_table）。best-effort。
+/// 快照与 delta 一并清（增量层依附快照存在）。
 fn remove_persisted_cache_at(dir: &std::path::Path, table: &str) {
     let _ = std::fs::remove_file(idx_cache_path(dir, table));
+    let _ = std::fs::remove_file(idx_delta_path(dir, table));
 }
 
 /// 落盘当前内存缓存（启用时）。原子写 tmp + rename；返回是否成功。
@@ -1619,6 +1911,7 @@ mod tests {
     use crate::entity::{EntityDef, FieldDef, FieldType};
     use pks_common::transaction::{Transaction, TransactionStatus};
     use pks_common::value::CompactValue;
+    use pks_storage::pax_backend::PaxBackend;
     use serde_json::json;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering as StdAtomicOrdering};
@@ -2584,8 +2877,137 @@ mod tests {
             maps,
             sorted,
             included,
-            loaded_from_disk: false,
         }
+    }
+
+
+    /// 增量持久化（plan61 P0.1 剩余半步，2026-10-08）：写路径 delta 追加
+    /// 替代全量重写——语义锁死三件事：
+    /// 1. 稳态写后**盘上快照不重写**（delta 追加了条目，快照仍旧 10 行）；
+    /// 2. 加载 = 快照 + delta 重放（含新行）；
+    /// 3. delta 超帽 ⇒ 全量快照收敛 + delta 清空。
+    #[test]
+    fn delta_log_appends_instead_of_full_rewrite() {
+        let dir_db = temp_idx_dir();
+        let dir_idx = temp_idx_dir();
+        unsafe { std::env::set_var("PKS_INDEX_CACHE_DIR", &dir_idx); }
+        let (backend, entity) = persistent_backend(&dir_db, "t_dl", 1..=10);
+        let storage: Arc<dyn StorageBackend> = Arc::new(backend);
+        let store = SqlIndexStore::new();
+        build_and_persist_snapshot(&dir_db, &dir_idx, "t_dl", &entity, &storage, &store);
+        let f1 = HashMap::from([("status".to_string(), json!(1))]);
+
+        // 稳态写 + 查询兑现 ×3：delta 追加 3 行、快照不重写（仍旧 10 行）
+        for i in 11..=13i64 {
+            let mut v = HashMap::new();
+            v.insert("id".to_string(), json!(i));
+            v.insert("status".to_string(), json!(1));
+            v.insert("ts".to_string(), json!(i));
+            storage.insert("t_dl", i, v.clone()).expect("insert");
+            store.record_write("t_dl", &entity, i, None, Some(&v));
+            let _ = store.probe("t_dl", &f1, &storage, &entity).expect("probe ok");
+        }
+        assert_eq!(delta_len(&dir_idx, "t_dl"), 3, "三次兑现应追加 3 条 delta");
+        let loaded = load_persisted_cache_from(&dir_idx, "t_dl", 0).expect("旧快照可加载");
+        let bucket_old = loaded
+            .maps
+            .get("i_status")
+            .and_then(|m| m.get("1"))
+            .map(|v| v.len())
+            .unwrap_or(0);
+        assert_eq!(bucket_old, 10, "盘上快照应仍是旧 10 行（未被全量重写）");
+
+        // 加载 = 快照 + delta 重放 ⇒ 含全部 13 行
+        let mut with_delta = load_persisted_cache_from(&dir_idx, "t_dl", 0).expect("快照可加载");
+        let replayed = replay_delta_into(&dir_idx, "t_dl", &mut with_delta, &entity);
+        assert_eq!(replayed, 3, "应重放 3 条 delta");
+        let bucket_all = with_delta
+            .maps
+            .get("i_status")
+            .and_then(|m| m.get("1"))
+            .map(|v| v.len())
+            .unwrap_or(0);
+        assert_eq!(bucket_all, 13, "快照+delta 应含全部 13 行");
+
+        // 超帽收敛：手工灌满 delta ⇒ 下次兑现触发全量快照 + 清 delta
+        let fat: Vec<LedgerEntry> = (0..DELTA_COMPACT_CAP as i64)
+            .map(|i| LedgerEntry {
+                row_key: 10_000 + i,
+                old_values: None,
+                new_values: Some(HashMap::from([
+                    ("id".to_string(), json!(10_000 + i)),
+                    ("status".to_string(), json!(9)),
+                    ("ts".to_string(), json!(10_000 + i)),
+                ])),
+            })
+            .collect();
+        append_delta(&dir_idx, "t_dl", &fat);
+        assert!(delta_len(&dir_idx, "t_dl") >= DELTA_COMPACT_CAP, "灌满 delta 帽");
+        let mut v = HashMap::new();
+        v.insert("id".to_string(), json!(14));
+        v.insert("status".to_string(), json!(1));
+        v.insert("ts".to_string(), json!(14));
+        storage.insert("t_dl", 14, v.clone()).expect("insert");
+        store.record_write("t_dl", &entity, 14, None, Some(&v));
+        let _ = store.probe("t_dl", &f1, &storage, &entity).expect("probe ok");
+        assert!(
+            !idx_delta_path(&dir_idx, "t_dl").exists(),
+            "超帽兑现后 delta 应被全量快照收敛清空"
+        );
+        let reloaded = load_persisted_cache_from(&dir_idx, "t_dl", 0).expect("收敛后快照可加载");
+        let bucket_new = reloaded
+            .maps
+            .get("i_status")
+            .and_then(|m| m.get("1"))
+            .map(|v| v.len())
+            .unwrap_or(0);
+        assert_eq!(bucket_new, 14, "收敛快照应含全部 14 行真实键");
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir_db);
+        let _ = std::fs::remove_dir_all(&dir_idx);
+    }
+
+    /// delta 撕裂尾纪律：坏行停止该处、已重放部分有效（加载后对账兜底）。
+    #[test]
+    fn delta_torn_tail_stops_replay() {
+        let dir = temp_idx_dir();
+        let entity = entity_with("t_torn", vec![idx_meta("i_s", "t_torn", &["status"])]);
+        // shard 目录须存在（append_delta 的孤儿守卫看 shard）；无快照文件也行
+        std::fs::create_dir_all(idx_cache_shard(&dir, "t_torn")).unwrap();
+        let path = idx_delta_path(&dir, "t_torn");
+        // 首行完整、次行撕裂（半个 JSON）、第三行完整（应不被重放）
+        std::fs::write(
+            &path,
+            "{\"row_key\":1,\"old_values\":null,\"new_values\":{\"status\":1}}\n{\"row_key\":2,\"new\":\n{\"row_key\":3,\"old_values\":null,\"new_values\":{\"status\":3}}\n",
+        )
+        .unwrap();
+        let mut c = TableIndexCache::default();
+        let n = replay_delta_into(&dir, "t_torn", &mut c, &entity);
+        assert_eq!(n, 1, "坏行应截断重放（只重放首行，n={n}）");
+        let bucket = c
+            .maps
+            .get("i_s")
+            .and_then(|m| m.get("1"))
+            .map(|v| v.len())
+            .unwrap_or(0);
+        assert_eq!(bucket, 1, "已重放部分应有效");
+    }
+
+    /// delta 依附快照：快照不存在（未落盘 shard 缺失）时 append_delta 静默
+    /// 跳过，不孤儿生长 delta 文件。
+    #[test]
+    fn delta_no_orphan_without_snapshot() {
+        let dir = temp_idx_dir();
+        let e = LedgerEntry {
+            row_key: 1,
+            old_values: None,
+            new_values: Some(HashMap::from([("status".to_string(), json!(1))])),
+        };
+        append_delta(&dir, "t_orp", &[e]);
+        assert!(
+            !idx_delta_path(&dir, "t_orp").exists(),
+            "无快照时不应孤儿生长 delta"
+        );
     }
 
     #[test]
@@ -2595,9 +3017,8 @@ mod tests {
         // 落盘（seq=10）
         assert!(persist_cache_to(&dir, "t_x", &cache, 10), "落盘应成功");
 
-        // 三重校验通过：seq 匹配 ⇒ 加载成功，数据完整、loaded_from_disk=true
+        // 三重校验通过：seq 匹配 ⇒ 加载成功，数据完整
         let loaded = load_persisted_cache_from(&dir, "t_x", 10).expect("应加载成功");
-        assert!(loaded.loaded_from_disk, "从盘加载须置标记（闭窗用）");
         assert_eq!(loaded.row_count, 2);
         assert_eq!(loaded.maps, cache.maps, "maps 应原样恢复");
         assert_eq!(loaded.sorted, cache.sorted, "sorted 应原样恢复");
@@ -2647,4 +3068,214 @@ mod tests {
         assert!(!idx_cache_path(&dir, "t_r").exists(), "失效后文件应删除");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    // ── plan61 P0.1：落盘缓存加载 + WAL/热区恢复对账（权威化） ────────────────
+    //
+    // 真实 PaxBackend（WAL 开）+ 真实重启（drop → new_with_wal 同目录重开）。
+    // 快照/对账用 dir-explicit 函数直调（不经 env 门控——env::set_var 在
+    // edition 2024 为 unsafe 且进程全局，会污染并行测试）。
+
+    /// 持久 backend（WAL 开）+ 建表 + 写行（id=ts，status 1→ts≤10 / 2→其余，
+    /// 与 entity_with 布局一致）。
+    fn persistent_backend(
+        dir: &Path,
+        table: &str,
+        rows: std::ops::RangeInclusive<i64>,
+    ) -> (PaxBackend, EntityDef) {
+        let entity = entity_with(table, vec![idx_meta("i_status", table, &["status"])]);
+        let backend = PaxBackend::new_with_wal(dir).expect("persistent backend");
+        backend.create_table(&entity).expect("create_table");
+        for ts in rows {
+            let status = if ts <= 10 { 1 } else { 2 };
+            let mut v = HashMap::new();
+            v.insert("id".to_string(), json!(ts));
+            v.insert("status".to_string(), json!(status));
+            v.insert("ts".to_string(), json!(ts));
+            backend.insert(table, ts, v).expect("insert");
+        }
+        (backend, entity)
+    }
+
+    /// 测试脚手架：快照构建（probe 驱动 build + dir-explicit 落盘 @seq=0）。
+    /// 返回 store（缓存已装机）与 storage 句柄。
+    fn build_and_persist_snapshot(
+        dir_db: &Path,
+        dir_idx: &Path,
+        table: &str,
+        entity: &EntityDef,
+        storage: &Arc<dyn StorageBackend>,
+        store: &SqlIndexStore,
+    ) {
+        let filters = HashMap::from([("status".to_string(), json!(1))]);
+        let rows = store
+            .probe(table, &filters, storage, entity)
+            .expect("probe ok")
+            .expect("build 命中");
+        assert_eq!(rows.len(), 10, "status=1 基线 10 行");
+        // build 后缓存装机（epoch=0）；显式落盘 @seq=0（bitcask 路由，pax 从未 flush）
+        let cache = store.caches.get(table).expect("build 后缓存应在");
+        assert!(persist_cache_to(dir_idx, table, &cache, 0), "快照落盘应成功");
+    }
+
+    /// 对账后装载：load（seq 门）→ correct → 手工装机（模拟 ensure_cache_current
+    /// 的加载分支，绕开 env 门控）。返回 (store, storage)。
+    fn reload_with_correction(
+        dir_db: &Path,
+        dir_idx: &Path,
+        table: &str,
+        entity: &EntityDef,
+    ) -> (SqlIndexStore, Arc<dyn StorageBackend>) {
+        let backend = PaxBackend::open_path(dir_db).expect("reopen");
+        // 忠实重启：open_path = schema 装载 + .pax 加载 + pax.wal 回放三合一
+        //（裸 new_with_wal 不回放 WAL 且 tables 空，pax 侧数据不可见，对账会把
+        // 全部键误摘——与真实 PksDb 重启行为不符；schema 由 open_path 从
+        // schemas/*.json 装载，快照期 create_table 已持久化）。
+        let storage: Arc<dyn StorageBackend> = Arc::new(backend);
+        let store = SqlIndexStore::new();
+        let loaded = load_persisted_cache_from(dir_idx, table, 0).expect("快照应通过 seq 门");
+        let (corrected, changed) = correct_loaded_cache_from_recovery(loaded, table, &storage, entity)
+            .expect("对账应成功");
+        assert!(changed, "快照后有写 ⇒ 对账必动键");
+        store.caches.insert(table.to_string(), corrected);
+        (store, storage)
+    }
+
+    #[test]
+    fn recovery_correction_finds_post_snapshot_writes() {
+        let dir_db = temp_idx_dir();
+        let dir_idx = temp_idx_dir();
+        let (backend, entity) = persistent_backend(&dir_db, "t1", 1..=10);
+        let storage: Arc<dyn StorageBackend> = Arc::new(backend);
+        let store = SqlIndexStore::new();
+        build_and_persist_snapshot(&dir_db, &dir_idx, "t1", &entity, &storage, &store);
+
+        // 快照后追加写（WAL，bitcask 路由，pax 未 flush ⇒ seq 保持 0）
+        for ts in 11..=15 {
+            let mut v = HashMap::new();
+            v.insert("id".to_string(), json!(ts));
+            v.insert("status".to_string(), json!(1));
+            v.insert("ts".to_string(), json!(ts));
+            storage.insert("t1", ts, v).expect("post-snapshot insert");
+        }
+        drop(store);
+        drop(storage);
+
+        // 重启：同目录重开 backend + 新 store → 加载快照 + 对账
+        let (store2, storage2) = reload_with_correction(&dir_db, &dir_idx, "t1", &entity);
+        let filters = HashMap::from([("status".to_string(), json!(1))]);
+        let rows = store2
+            .probe("t1", &filters, &storage2, &entity)
+            .expect("probe ok")
+            .expect("重启后 status=1 应命中");
+        assert_eq!(rows.len(), 15, "重启后须看到快照后追加的 5 行（对账修正）");
+        // 幂等性：对账对快照已有的键 remove-then-add，桶内不得重复
+        let cache = store2.caches.get("t1").expect("缓存已装机");
+        let bucket = cache
+            .maps
+            .get("i_status")
+            .and_then(|m| m.get("1"))
+            .expect("status=1 桶应存在");
+        assert_eq!(bucket.len(), 15, "桶内行键不得重复（remove-then-add 幂等）");
+        assert_eq!(cache.row_count, 15);
+        drop(storage2);
+        let _ = std::fs::remove_dir_all(&dir_db);
+        let _ = std::fs::remove_dir_all(&dir_idx);
+    }
+
+    #[test]
+    fn recovery_correction_removes_post_snapshot_deletes() {
+        let dir_db = temp_idx_dir();
+        let dir_idx = temp_idx_dir();
+        let (backend, entity) = persistent_backend(&dir_db, "t2", 1..=10);
+        let storage: Arc<dyn StorageBackend> = Arc::new(backend);
+        let store = SqlIndexStore::new();
+        build_and_persist_snapshot(&dir_db, &dir_idx, "t2", &entity, &storage, &store);
+
+        // 快照后删除 ts=5（WAL Delete 条目）
+        storage.delete("t2", 5).expect("post-snapshot delete");
+        drop(store);
+        drop(storage);
+
+        let (store2, storage2) = reload_with_correction(&dir_db, &dir_idx, "t2", &entity);
+        let filters = HashMap::from([("status".to_string(), json!(1))]);
+        let rows = store2
+            .probe("t2", &filters, &storage2, &entity)
+            .expect("probe ok")
+            .expect("status=1 应命中");
+        assert_eq!(rows.len(), 9, "删除须对账摘除（9 行，不含已删 ts=5）");
+        assert!(
+            rows.iter().all(|r| r.key != 5),
+            "已删行不得出现在索引命中中"
+        );
+        drop(storage2);
+        let _ = std::fs::remove_dir_all(&dir_db);
+        let _ = std::fs::remove_dir_all(&dir_idx);
+    }
+
+    #[test]
+    fn recovery_correction_follows_moved_key_on_update() {
+        let dir_db = temp_idx_dir();
+        let dir_idx = temp_idx_dir();
+        let (backend, entity) = persistent_backend(&dir_db, "t3", 1..=10);
+        let storage: Arc<dyn StorageBackend> = Arc::new(backend);
+        let store = SqlIndexStore::new();
+        build_and_persist_snapshot(&dir_db, &dir_idx, "t3", &entity, &storage, &store);
+
+        // 快照后部分列更新：ts=7 的 status 1→3（键搬家：旧桶摘除、新桶加入）
+        let upd = HashMap::from([("status".to_string(), json!(3))]);
+        storage.update("t3", 7, upd).expect("post-snapshot update");
+        drop(store);
+        drop(storage);
+
+        let (store2, storage2) = reload_with_correction(&dir_db, &dir_idx, "t3", &entity);
+        let old = store2
+            .probe("t3", &HashMap::from([("status".to_string(), json!(1))]), &storage2, &entity)
+            .expect("probe ok")
+            .expect("status=1 应命中");
+        assert_eq!(old.len(), 9, "旧键桶须摘除 ts=7");
+        assert!(old.iter().all(|r| r.key != 7), "更新行不得留在旧键桶");
+        let new = store2
+            .probe("t3", &HashMap::from([("status".to_string(), json!(3))]), &storage2, &entity)
+            .expect("probe ok")
+            .expect("status=3 应命中");
+        assert_eq!(new.len(), 1, "新键桶须收入 ts=7");
+        assert_eq!(new[0].key, 7);
+        drop(storage2);
+        let _ = std::fs::remove_dir_all(&dir_db);
+        let _ = std::fs::remove_dir_all(&dir_idx);
+    }
+
+    #[test]
+    fn recovery_correction_idempotent_on_resent_key() {
+        let dir_db = temp_idx_dir();
+        let dir_idx = temp_idx_dir();
+        let (backend, entity) = persistent_backend(&dir_db, "t4", 1..=10);
+        let storage: Arc<dyn StorageBackend> = Arc::new(backend);
+        let store = SqlIndexStore::new();
+        build_and_persist_snapshot(&dir_db, &dir_idx, "t4", &entity, &storage, &store);
+
+        // 快照后重写同键同值（WAL 再来一条 Insert(5)——快照与 WAL 双源同键）
+        let mut v = HashMap::new();
+        v.insert("id".to_string(), json!(5));
+        v.insert("status".to_string(), json!(1));
+        v.insert("ts".to_string(), json!(5));
+        storage.insert("t4", 5, v).expect("re-insert same key");
+        drop(store);
+        drop(storage);
+
+        let (store2, storage2) = reload_with_correction(&dir_db, &dir_idx, "t4", &entity);
+        let cache = store2.caches.get("t4").expect("缓存已装机");
+        let bucket = cache
+            .maps
+            .get("i_status")
+            .and_then(|m| m.get("1"))
+            .expect("status=1 桶应存在");
+        assert_eq!(bucket.len(), 10, "同键重写不得产生重复条目（10 行原样）");
+        assert_eq!(bucket.iter().filter(|k| **k == 5).count(), 1, "行键 5 恰一次");
+        assert_eq!(cache.row_count, 10, "row_count 不因重复对账虚增");
+        drop(storage2);
+        let _ = std::fs::remove_dir_all(&dir_db);
+        let _ = std::fs::remove_dir_all(&dir_idx);
+    }
+
 }
