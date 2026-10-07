@@ -41,6 +41,13 @@ where
     // Bug修复：类型保持。原先无条件返回 F64，导致 I64/U64 字段经 $inc 后类型被污染
     // （如 5 → 6.0），破坏类型一致性，且让 as_i64() 提取失败。
     // 修复后：若原始值是整数类型且结果仍是精确整数值，保持原整数类型。
+    //
+    // F1 连带（wire_compare 2026-10-08）：整数列原子运算产出**非整数**时
+    // （如 INT 列 `SET v = v / 5` = 5.4）必须**显式报错**而非静默改写槽位
+    // 为 F64——V3 行格式 typeless，反序列化按 entity schema 列类型解码，
+    // 运行时类型与列类型错配时 F64 位模式被按 I64 读回（实测 5.4 →
+    // 4617765877924338074，全表 scan 脏值）。调用方（translator 算术赋值）
+    // 由此把错误面上抛为 SQL 错误，半安全失败优于静默脏数据。
     match value {
         CompactValue::I64(_) => {
             if result.is_finite()
@@ -49,7 +56,11 @@ where
             {
                 return Ok(CompactValue::I64(i));
             }
-            Ok(CompactValue::F64(result))
+            Err(PksError::ValidationError(
+                "atomic arithmetic on integer column produced non-integer result; \
+                 cast the column to a float type first"
+                    .into(),
+            ))
         }
         CompactValue::U64(_) => {
             if result.is_finite()
@@ -59,8 +70,13 @@ where
             {
                 return Ok(CompactValue::U64(u));
             }
-            Ok(CompactValue::F64(result))
+            Err(PksError::ValidationError(
+                "atomic arithmetic on unsigned integer column produced non-integer result; \
+                 cast the column to a float type first"
+                    .into(),
+            ))
         }
+        // 原生 F64/Decimal 列：结果即浮点，类型一致
         _ => Ok(CompactValue::F64(result)),
     }
 }

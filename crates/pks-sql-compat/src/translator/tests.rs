@@ -836,3 +836,41 @@ fn test_upsert_plain_insert_unchanged() {
     assert!(matches!(req.operation, DsqpOperation::Insert));
     assert_eq!(req.upsert, None);
 }
+
+// F1（wire_compare 挂账修复，2026-10-08）：`SET col = col ± 常量` 算术赋值
+// 翻译为引擎原子算子对象（$add/$sub/$mul/$div），走 update_atomic 路径。
+#[test]
+fn test_update_arith_self_assignment_to_atomic_ops() {
+    let req = translate_ok("UPDATE users SET age = age + 1 WHERE id = 1");
+    assert_eq!(req.data.get("age"), Some(&serde_json::json!({"$add": 1})));
+
+    let req = translate_ok("UPDATE users SET age = age - 5 WHERE id = 1");
+    assert_eq!(req.data.get("age"), Some(&serde_json::json!({"$sub": 5})));
+
+    let req = translate_ok("UPDATE users SET score = score * 2 WHERE id = 1");
+    assert_eq!(req.data.get("score"), Some(&serde_json::json!({"$mul": 2})));
+
+    let req = translate_ok("UPDATE users SET bal = bal / 3 WHERE id = 1");
+    assert_eq!(req.data.get("bal"), Some(&serde_json::json!({"$div": 3})));
+
+    // 混合：字面量 + 算术同一语句
+    let req = translate_ok("UPDATE users SET note = 'x', age = age + 1 WHERE id = 1");
+    assert_eq!(req.data.get("note"), Some(&serde_json::json!("x")));
+    assert_eq!(req.data.get("age"), Some(&serde_json::json!({"$add": 1})));
+}
+
+#[test]
+fn test_update_arith_cross_column_and_non_numeric_rejected() {
+    // 跨列运算（col1 = col2 + 1）不在 DSQP 单行 RMW 语义面——显式报错
+    let err = translate_err("UPDATE users SET a = b + 1 WHERE id = 1");
+    assert!(
+        err.contains("only literal values") || err.contains("non-constant"),
+        "unexpected error: {err}"
+    );
+    // 非数值常量（字符串拼接语义）不猜——拒绝
+    let err = translate_err("UPDATE users SET a = a + 'x' WHERE id = 1");
+    assert!(
+        err.contains("only literal values") || err.contains("non-constant"),
+        "unexpected error: {err}"
+    );
+}

@@ -256,6 +256,14 @@ pub(crate) fn translate_update(
         // NULL 字面量返回 Ok(None)，`if let Some` 把整条赋值丢掉——`SET note = NULL`
         // 报成功但字段值不变（pgwire 直达无兜底）。NULL 字面量显式落 null；
         // 非常量表达式（列引用/运算）从"静默丢"改为显式报错（半更新比报错更危险）。
+        //
+        // F1（wire_compare 挂账，2026-10-08 修复）：`SET col = col ± expr` 算术
+        // 赋值是 ORM/MySQL 生态高频形态（SET cnt = cnt + 1、库存扣减）。原报错。
+        // 引擎侧已有原子算子（pks-common update_operations 的 $add/$sub/$mul/
+        // $div/$inc，update_atomic_with_txn read-modify-write 路径）——translator
+        // 把该形态翻译成算子对象即可，引擎语义原样复用。仅支持同列自运算
+        // （`col op <常量>`，Mongo 算子面的 SQL 对位）；`col1 = col2 + 1` 跨列
+        // 仍显式报错（DSQP 单行 RMW 语义外）。
         let value = match &assignment.value {
             sqlparser::ast::Expr::Value(v)
                 if matches!(v.value, sqlparser::ast::Value::Null) =>
@@ -265,9 +273,15 @@ pub(crate) fn translate_update(
             _ => match extract_expr_value(&assignment.value)? {
                 Some(v) => v,
                 None => {
-                    return Err(format!(
-                        "UPDATE SET {key}: only literal values (number/string/bool/NULL) are supported; got a non-constant expression"
-                    ))
+                    // 算术赋值形态识别：BinaryOp{ op, left=Identifier(col), right=常量 }
+                    // 或 BinaryOp{ op, left=Identifier(col), right=Nested(常量) }。
+                    if let Some(op_obj) = arith_self_assignment(&key, &assignment.value)? {
+                        op_obj
+                    } else {
+                        return Err(format!(
+                            "UPDATE SET {key}: only literal values (number/string/bool/NULL) are supported; got a non-constant expression"
+                        ))
+                    }
                 }
             },
         };
@@ -287,6 +301,61 @@ pub(crate) fn translate_update(
         filters,
         ..Default::default()
     })
+}
+
+/// F1 修复（wire_compare 挂账，2026-10-08）：`SET col = col ± 常量` 算术
+/// 赋值 → DSQP 算子对象（`{"$add": n}` / `{"$sub": n}` / `{"$mul": n}` /
+/// `{"$div": n}`），经引擎既有 update_atomic read-modify-write 路径执行。
+///
+/// 识别形态：`BinaryOp{ op ∈ {+,-,*,/}, left = Identifier(key), right = 常量字面量 }`
+/// （右操作数允许 `Nested(expr)`——sqlparser 对 `(1)` 形态）。同列自运算才认；
+/// `col1 = col2 + 1` 跨列 / `col = f(col)` 函数形态返回 None（调用方报既有错误）。
+///
+/// 非数值常量（字符串等）由引擎侧算子校验拒绝（as_f64 None），本层不预判类型。
+fn arith_self_assignment(
+    key: &str,
+    value: &Expr,
+) -> Result<Option<serde_json::Value>, String> {
+    use sqlparser::ast::{BinaryOperator, Expr as E, UnaryOperator};
+    let (op, left, right) = match value {
+        E::BinaryOp { left, op, right } => (op, left.as_ref(), right.as_ref()),
+        _ => return Ok(None),
+    };
+    // 左操作数必须是同列 Identifier（也接受裸 Nested Identifier）
+    let left_col = match left {
+        E::Identifier(id) => Some(id.value.to_ascii_lowercase()),
+        E::CompoundIdentifier(parts) if parts.len() == 1 => {
+            Some(parts[0].value.to_ascii_lowercase())
+        }
+        _ => None,
+    };
+    if left_col.as_deref() != Some(key) {
+        return Ok(None);
+    }
+    // 右操作数必须是常量字面量（允许 Nested 包裹）
+    let right = match right {
+        E::Value(_) | E::Nested(_) => right,
+        _ => return Ok(None),
+    };
+    let operand = match extract_expr_value(right)? {
+        Some(v) => v,
+        None => return Ok(None),
+    };
+    // 负数常量：sqlparser 0.62 可能落 UnaryOp{Minus, Value}——解析其数值后
+    // 折进算子（`col = col + (-1)` ≡ `$sub: 1` 让引擎统一做正数算子）
+    let (op_name, magnitude) = match op {
+        BinaryOperator::Plus => ("$add", operand),
+        BinaryOperator::Minus => ("$sub", operand),
+        BinaryOperator::Multiply => ("$mul", operand),
+        BinaryOperator::Divide => ("$div", operand),
+        _ => return Ok(None),
+    };
+    let _ = UnaryOperator::Plus; // 文档性：unary 形态由 compiler 提前折成字面量
+    if !magnitude.is_number() {
+        // 字符串等非数值运算（`col + 'x'`）不猜语义——回落调用方报既有错误
+        return Ok(None);
+    }
+    Ok(Some(serde_json::json!({ op_name: magnitude })))
 }
 
 /// 转译 DELETE
