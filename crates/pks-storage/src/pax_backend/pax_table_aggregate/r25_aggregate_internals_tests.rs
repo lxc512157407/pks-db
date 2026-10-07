@@ -31,6 +31,7 @@ fn blk(n: usize, deleted_rows: &[usize]) -> PaxBlock {
         evicted: false,
 
         estimated_size: 0,
+            sorted_by_pk: false,
     }
 }
 

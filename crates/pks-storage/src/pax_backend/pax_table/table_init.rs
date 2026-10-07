@@ -11,12 +11,20 @@ impl PaxTable {
             .enumerate()
             .map(|(i, name)| (name.clone(), i))
             .collect();
+        // plan61 P0.3-②：主键字段名（块内二分判据——PK hint 命中此列时
+        // `keys` 数组即该列物理载体，sorted 块可 partition_point 收窄行区间）
+        let pk_field_name = entity
+            .fields
+            .iter()
+            .find(|f| f.primary_key)
+            .map(|f| f.name.clone());
         PaxTable {
             table_name: entity.table_name.clone(),
             field_names,
             field_names_arc,
             field_types,
             field_index,
+            pk_field_name,
             blocks: Vec::new(),
             buffer: Vec::with_capacity(BLOCK_SIZE),
             buffer_compact: Vec::with_capacity(BLOCK_SIZE),

@@ -68,13 +68,15 @@ pub fn read_pax_block_parallel(
 
     Ok((
         PaxBlock {
-            keys,
+            keys: keys.clone(),
             columns,
             deleted,
             row_count,
             bloom: None,
             evicted: false,
             estimated_size: 0,
+            // 盘载路径 O(n) 检测恢复（v5 格式不落盘本标记，plan61 P0.3-②）
+            sorted_by_pk: keys.windows(2).all(|w| w[0] <= w[1]),
         },
         pos,
     ))

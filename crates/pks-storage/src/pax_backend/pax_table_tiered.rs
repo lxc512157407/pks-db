@@ -268,6 +268,7 @@ mod r24_tiered_roundtrip_tests {
             bloom: None,
             evicted: false,
             estimated_size: estimated,
+            sorted_by_pk: false,
         }
     }
 

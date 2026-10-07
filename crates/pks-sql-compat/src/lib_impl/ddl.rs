@@ -450,6 +450,35 @@ impl SqlCompatPlugin {
                 return self.handle_alter_table(&alter).await;
             }
 
+            // OPTIMIZE TABLE（plan61 P0.3-①，2026-10-08）：按主键全表压实——
+            // 跨批次块重叠归零（zone_map 跨块剪枝 + 块内二分彻底生效）+ deleted
+            // 行物理清除。ClickHouse/Databricks 同名语句同语义（重排存储布局）。
+            // WHERE/ZORDER BY 等附加子句本内核无对应物，忽略（非错误——
+            // 压实语义由主键序唯一决定）。
+            Statement::OptimizeTable { name, .. } => {
+                let execution_time = start.elapsed().as_micros() as u64;
+                let table = extract_object_name(&name);
+                match self.db.optimize_table(&table).await {
+                    Ok((alive, overlap_drop)) => SqlResponse {
+                        success: true,
+                        rows: vec![],
+                        message: Some(format!(
+                            "OPTIMIZE TABLE {table} completed: {alive} rows compacted, \
+                             block overlap ratio reduced by {overlap_drop:.2}"
+                        )),
+                        execution_time_us: Some(execution_time),
+                        batch: None,
+                    },
+                    Err(e) => SqlResponse {
+                        success: false,
+                        rows: vec![],
+                        message: Some(format!("OPTIMIZE TABLE {table} failed: {e}")),
+                        execution_time_us: Some(execution_time),
+                        batch: None,
+                    },
+                }
+            }
+
             // CREATE TABLE — 接通内核 PksDb::create_table（#16 类型 DDL）。
             // 解析列定义（含类型/NOT NULL/PRIMARY KEY）→ 构造 EntityDef → create_table。
             // 存储层对所有类型已实现（FieldType/Arrow/ExtendedValue/编码），本处补 SQL 转译闭环。

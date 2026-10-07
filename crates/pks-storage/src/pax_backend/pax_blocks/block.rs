@@ -16,6 +16,14 @@ pub struct PaxBlock {
     pub evicted: bool,
     /// M2: 缓存的内存估算（register 时算一次，避免每次 estimate 全列扫描）
     pub estimated_size: usize,
+    /// 块内主键升序标记（plan61 P0.3-②，块内二分前提）。
+    /// true = keys 非降序 ⇒ PK 范围可用 `partition_point` 收窄行区间。
+    /// 设定点 = 排序下刷产块（flush_buffer/flush_buffer_compact/
+    /// insert_compact_batch 的 sort 分支、rotate/bulk/recluster 全局序产块）；
+    /// `register_block` 对未标记块做 O(n) 检测兜底（盘载旧块/无序到达）。
+    /// 删除标记不影响有序性（软删不挪 key）。**内存态，不落盘**——v5 格式
+    /// 零变更，重启后由 register 检测恢复。
+    pub sorted_by_pk: bool,
 }
 
 impl PaxBlock {
@@ -29,6 +37,7 @@ impl PaxBlock {
             bloom: None,
             evicted: false,
             estimated_size: 0,
+            sorted_by_pk: false,
         }
     }
 

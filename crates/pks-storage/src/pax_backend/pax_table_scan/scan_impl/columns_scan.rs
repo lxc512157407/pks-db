@@ -69,13 +69,24 @@ impl super::PaxTable {
             {
                 continue;
             }
-            let keys: Vec<i64> = (0..block.row_count)
-                .filter(|&o| {
-                    !block.deleted.get(o).copied().unwrap_or(true)
-                        && !exclude_keys.contains(&block.keys[o])
-                })
-                .map(|o| block.keys[o])
-                .collect();
+            // plan61 P0.3-② 块内二分（键面同款）：PK hint × sorted 块行区间收窄
+            let pk_range = self.pk_row_range_of(block, hints);
+            if pk_range == Some((0, 0)) {
+                continue;
+            }
+            let keys: Vec<i64> = {
+                let range_iter: Box<dyn Iterator<Item = usize>> = match pk_range {
+                    Some((lo, hi)) => Box::new(lo..hi),
+                    None => Box::new(0..block.row_count),
+                };
+                range_iter
+                    .filter(|&o| {
+                        !block.deleted.get(o).copied().unwrap_or(true)
+                            && !exclude_keys.contains(&block.keys[o])
+                    })
+                    .map(|o| block.keys[o])
+                    .collect()
+            };
             if keys.is_empty() {
                 continue;
             }
@@ -109,6 +120,74 @@ impl super::PaxTable {
             .chain(self.buffer_compact.iter().map(|(k, _)| *k))
             .filter(|k| !exclude_keys.contains(k))
             .collect()
+    }
+
+    /// plan61 P0.3-②：sorted 块的 PK hint 行区间收窄。
+    ///
+    /// 判据齐备（主键字段有数值 hint + 块 `sorted_by_pk`）时用 `partition_point`
+    /// 在块 keys 上二分出 `[lo, hi)` 行区间；任何不齐备（无 PK / hint 非数值 /
+    /// 块无序）返回 `None` = 全块扫描（保守多扫不算错，漏扫才是错）。
+    /// 区间语义与 zone_overlaps_hint 同源：Inclusive/Exclusive 端点精确处理。
+    /// bitcask SortedFieldIndex 的 partition_point 两级模式（第一级）在此同款。
+    pub(crate) fn pk_row_range_of(
+        &self,
+        block: &crate::pax_backend::pax_blocks::PaxBlock,
+        hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
+    ) -> Option<(usize, usize)> {
+        use pks_common::storage_backend::{NumericOrStr, RangeBound};
+        if !block.sorted_by_pk || block.row_count == 0 {
+            return None;
+        }
+        let pk_name = self.pk_field_name.as_ref()?;
+        let hint = hints.get(pk_name)?;
+        let bound_to_i64 = |b: &RangeBound| -> Option<i64> {
+            match b {
+                RangeBound::Inclusive(v) | RangeBound::Exclusive(v) => match v {
+                    NumericOrStr::I64(i) => Some(*i),
+                    NumericOrStr::U64(u) => i64::try_from(*u).ok(),
+                    NumericOrStr::F64(f) if f.fract() == 0.0 && f.is_finite() => {
+                        Some(*f as i64)
+                    }
+                    // 小数 F64/Decimal 对整型 keys：Inclusive 端点保守取整收窄
+                    // （floor(low)/ceil(high) 外扩一格语义在调用侧处理，此处
+                    // 精确返回 None 退全块——窄化收益不值得引入取整边界 bug 面）
+                    _ => None,
+                },
+            }
+        };
+        // F64 小数端点的 Inclusive 收窄需 ceil/floor——为关死边界 bug 面，
+        // 仅整数域启用（判据见上）；数值族其余（U64 超 i64 / Decimal）同理保守。
+        let lo = match &hint.low {
+            None => 0usize,
+            Some(b @ RangeBound::Inclusive(_)) => {
+                let v = bound_to_i64(b)?;
+                // keys 非降 ⇒ 首个 >= v 的位置
+                block.keys.partition_point(|&k| k < v)
+            }
+            Some(b @ RangeBound::Exclusive(_)) => {
+                let v = bound_to_i64(b)?;
+                // 首个 > v 的位置
+                block.keys.partition_point(|&k| k <= v)
+            }
+        };
+        let hi = match &hint.high {
+            None => block.row_count,
+            Some(b @ RangeBound::Inclusive(_)) => {
+                let v = bound_to_i64(b)?;
+                // 首个 > v 的位置（含 v 的行都保留）
+                block.keys.partition_point(|&k| k <= v)
+            }
+            Some(b @ RangeBound::Exclusive(_)) => {
+                let v = bound_to_i64(b)?;
+                // 首个 >= v 的位置（含 v 的行排除）
+                block.keys.partition_point(|&k| k < v)
+            }
+        };
+        if lo >= hi {
+            // 区间空：块内无行命中（块级 zone 剪枝漏掉时由这里兜住整跳）
+            return Some((0, 0));
+        }
+        Some((lo, hi))
     }
 
     /// 扫描主路径：blocks/buffer/buffer_compact 三级数据源的列装配，
@@ -189,21 +268,35 @@ impl super::PaxTable {
                         && c.data.len() == block.row_count
                         && c.null_bitmap.len() == block.row_count
                 });
+            // plan61 P0.3-② 块内二分：PK hint × sorted 块 → 行区间收窄。
+            // 区间空 = 整块跳过（zone 剪枝漏网兜底）；None = 判据不齐退全块。
+            let pk_range = self.pk_row_range_of(block, hints);
+            if pk_range == Some((0, 0)) {
+                continue;
+            }
             if block_clean && !block.columns.is_empty() && block.row_count > 0 {
-                let keys = block.keys.clone();
+                // 行区间收窄时禁用整列共享（共享 = 全块行，与区间子集矛盾），
+                // 统一走逐区间 gather——语义正确优先于零拷贝。
+                let keys = match pk_range {
+                    Some((lo, hi)) => block.keys[lo..hi].to_vec(),
+                    None => block.keys.clone(),
+                };
+                let all_rows: Vec<usize> = match pk_range {
+                    Some((lo, hi)) => (lo..hi).collect(),
+                    None => (0..block.row_count).collect(),
+                };
                 let mut columns: Vec<ChunkColumn> = Vec::with_capacity(col_indices.len());
-                let all_rows: Vec<usize> = (0..block.row_count).collect();
                 for &col_idx in &col_indices {
                     if col_idx >= block.columns.len() {
                         // 投影列不在本块：全 Null（语义与 gather 路径一致）
                         columns.push(ChunkColumn::Compact(vec![
                             CompactValue::Null;
-                            block.row_count
+                            all_rows.len()
                         ]));
                         continue;
                     }
                     let cb = &block.columns[col_idx];
-                    match shared_chunk_column(cb) {
+                    match if pk_range.is_some() { None } else { shared_chunk_column(cb) } {
                         Some(col) => columns.push(col),
                         // backing 不在共享集（窄整数/I4/Json/Uuid/…）：该列回退
                         // 逐行 gather（live = 全行恒等序列），块内其余列仍共享
@@ -222,12 +315,17 @@ impl super::PaxTable {
                 });
                 continue;
             }
-            let live: Vec<usize> = (0..block.row_count)
-                .filter(|&o| {
+            let live: Vec<usize> = {
+                let base: Box<dyn Iterator<Item = usize>> = match pk_range {
+                    Some((lo, hi)) => Box::new(lo..hi),
+                    None => Box::new(0..block.row_count),
+                };
+                base.filter(|&o| {
                     !block.deleted.get(o).copied().unwrap_or(true)
                         && !exclude_keys.contains(&block.keys[o])
                 })
-                .collect();
+                .collect()
+            };
             if live.is_empty() {
                 continue;
             }

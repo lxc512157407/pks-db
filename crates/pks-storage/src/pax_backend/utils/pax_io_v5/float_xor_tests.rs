@@ -81,6 +81,7 @@ fn xor_roundtrip_f64(vals: Vec<f64>, expect_lane: u8) {
         bloom: None,
         evicted: false,
         estimated_size: 0,
+            sorted_by_pk: false,
     };
     let mut raw = Vec::new();
     write_pax_block_v5(&mut raw, &block).expect("写块");
@@ -146,6 +147,7 @@ fn xor_f32_lane() {
         bloom: None,
         evicted: false,
         estimated_size: 0,
+            sorted_by_pk: false,
     };
     let mut raw = Vec::new();
     write_pax_block_v5(&mut raw, &block).expect("写块");

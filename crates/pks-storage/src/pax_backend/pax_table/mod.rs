@@ -54,6 +54,10 @@ pub struct PaxTable {
     pub field_types: Vec<FieldType>,
     /// field_name → field_index 映射
     pub field_index: FxHashMap<String, usize>,
+    /// 主键字段名（plan61 P0.3-② 块内二分判据）：PK hint 命中此列时，块
+    /// `keys` 数组即该列的物理载体——sorted 块可用 partition_point 收窄行区间。
+    /// 无主键表为 None（块内二分不启用）。
+    pub pk_field_name: Option<String>,
     /// 已旋转的列式块
     pub blocks: Vec<super::pax_blocks::PaxBlock>,
     /// 写缓冲区（按 schema 字段顺序排列的 Vec<Value>，零 hash lookup）

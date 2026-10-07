@@ -290,13 +290,15 @@ fn read_pax_block_v5_frame_cached_inner(
     }
     Ok((
         PaxBlock {
-            keys,
+            keys: keys.clone(),
             deleted,
             columns,
             row_count,
             estimated_size: 0,
             bloom: None,
             evicted: false,
+            // 盘载路径 O(n) 检测恢复（v5 格式不落盘本标记，plan61 P0.3-②）
+            sorted_by_pk: keys.windows(2).all(|w| w[0] <= w[1]),
         },
         block_end,
     ))
@@ -409,13 +411,15 @@ fn read_pax_block_v5_inner(
 
     Ok((
         PaxBlock {
-            keys,
+            keys: keys.clone(),
             columns,
             deleted,
             row_count,
             bloom: None,
             evicted: false,
             estimated_size: 0,
+            // 盘载路径 O(n) 检测恢复（v5 格式不落盘本标记，plan61 P0.3-②）
+            sorted_by_pk: keys.windows(2).all(|w| w[0] <= w[1]),
         },
         block_end,
     ))

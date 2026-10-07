@@ -43,6 +43,7 @@ fn i64_block(vals: Vec<i64>, deleted: Vec<bool>) -> PaxBlock {
         evicted: false,
 
         estimated_size: 0,
+            sorted_by_pk: false,
     }
 }
 
@@ -354,4 +355,49 @@ fn r23_scalar_missing_col_and_logical_proj() {
     assert_eq!(rows.len(), 3, "deleted 短表按 get 兜底不剪行");
 
     assert_eq!(rows[0].field_names.as_ref(), &vec!["p".to_string()]);
+}
+
+// F12（wire_compare 2026-10-07）：数值块 + 字符串探针——scan_filtered 必须命中
+#[test]
+fn scan_filtered_string_probe_on_int_column() {
+    use pks_common::entity::{EntityDef, FieldDef};
+    use std::collections::HashMap;
+    let entity = EntityDef {
+        table_name: "t".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".into(),
+                field_type: pks_common::entity::FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "bal".into(),
+                field_type: pks_common::entity::FieldType::I64,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let mut t = PaxTable::new(&entity);
+    for i in 1..=10i64 {
+        let mut m = HashMap::new();
+        m.insert("id".to_string(), serde_json::json!(i));
+        m.insert("bal".to_string(), serde_json::json!(100));
+        t.insert_row(i, m);
+    }
+
+    // 字符串探针（pgwire 文本参数代换形态）
+    let mut f = HashMap::new();
+    f.insert("id".to_string(), serde_json::json!("5"));
+    assert_eq!(t.scan_filtered(&f).len(), 1, "块内 I64(5) vs 字符串探针 '5'");
+
+    // buffer 路径（不 rotate，直接 buffer 扫描）
+    let mut f2 = HashMap::new();
+    f2.insert("id".to_string(), serde_json::json!("7"));
+    assert_eq!(t.scan_buffer_filtered(&f2).len(), 1, "buffer I64(7) vs '7'");
+
+    // 数值对照（原行为不回归）
+    let mut f3 = HashMap::new();
+    f3.insert("id".to_string(), serde_json::json!(5));
+    assert_eq!(t.scan_filtered(&f3).len(), 1);
 }

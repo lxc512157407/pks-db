@@ -18,6 +18,7 @@ fn roundtrip_col(vals: Vec<ColumnValue>) -> Vec<ColumnValue> {
         bloom: None,
         evicted: false,
         estimated_size: 0,
+            sorted_by_pk: false,
     };
     let mut buf = Vec::new();
     write_pax_block_v5(&mut buf, &block).expect("写块");
@@ -186,6 +187,7 @@ fn matrix_illegal_combo_rejected() {
         bloom: None,
         evicted: false,
         estimated_size: 0,
+            sorted_by_pk: false,
     };
     let mut buf = Vec::new();
     write_pax_block_v5(&mut buf, &block).expect("写块");

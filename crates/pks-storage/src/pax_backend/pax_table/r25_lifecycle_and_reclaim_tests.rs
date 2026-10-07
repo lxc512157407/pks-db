@@ -150,6 +150,7 @@ fn int_block(keys: Vec<i64>) -> super::super::pax_blocks::PaxBlock {
         evicted: false,
 
         estimated_size: 0,
+            sorted_by_pk: false,
     }
 }
 

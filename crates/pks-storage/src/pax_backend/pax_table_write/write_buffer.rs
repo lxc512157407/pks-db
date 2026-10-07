@@ -45,6 +45,12 @@ impl super::PaxTable {
         let est_size = col_size + block.keys.len() * 8 + block.deleted.len();
         let mut block = block;
         block.estimated_size = est_size;
+        // plan61 P0.3-② 统一兜底：生产点未显式标记的块在此 O(n) 检测（含
+        // rotate/recluster/盘载直推 register 的所有路径——recluster 全局序
+        // 产块显式置位走快路径，其余在此收敛，零漏标）。
+        if !block.sorted_by_pk {
+            block.sorted_by_pk = block.keys.windows(2).all(|w| w[0] <= w[1]);
+        }
 
         self.tiered.register_hot(block_idx, est_size);
         self.blocks.push(block);
@@ -94,6 +100,12 @@ impl super::PaxTable {
         // push blocks（设置 estimated_size）
         let mut blocks = blocks;
         // B11: estimated_size 已在 build 阶段 fuse，此处无需重算
+        // plan61 P0.3-② 统一兜底：未显式标记的块 O(n) 检测（同 register_block）
+        for block in blocks.iter_mut() {
+            if !block.sorted_by_pk {
+                block.sorted_by_pk = block.keys.windows(2).all(|w| w[0] <= w[1]);
+            }
+        }
         self.blocks.append(&mut blocks);
 
         // R1: rebalance 只调一次（B8: 大批量跳过 rebalance，因为没进 hot 就不需要 demote）
@@ -110,11 +122,13 @@ impl super::PaxTable {
         let mut rows = std::mem::take(&mut self.buffer_compact);
         // 冷区下刷主键升序：把本批排成 **sorted run**（LSM memtable flush 同构）。
         // 注意作用域：只保证**本块内部**升序（块内二分的前提），跨块仍可能重叠。
-        if self.sort_flush_by_pk {
+        let sorted = self.sort_flush_by_pk;
+        if sorted {
             rows.sort_unstable_by_key(|(k, _)| *k);
         }
-        let block =
+        let mut block =
             Self::build_block_from_compact_values(&rows, &self.field_names, &self.field_types);
+        block.sorted_by_pk = sorted;
         self.register_block(block);
     }
 
@@ -130,7 +144,8 @@ impl super::PaxTable {
 
         // 冷区下刷主键升序：整批先排成全局升序再切块 ⇒ 本批内**块间也不重叠**
         // （与 rotate / bulk 直写同源：一次拿到全批 firstname，能排全序）。
-        if self.sort_flush_by_pk {
+        let batch_sorted = self.sort_flush_by_pk;
+        if batch_sorted {
             rows.sort_unstable_by_key(|(k, _)| *k);
         }
 
@@ -154,16 +169,18 @@ impl super::PaxTable {
                         Self::build_block_from_compact_values(chunk, field_names, field_types)
                     })
                     .collect();
-                for block in built {
+                for mut block in built {
+                    block.sorted_by_pk = batch_sorted;
                     self.register_block(block);
                 }
             } else {
                 for chunk in &chunks {
-                    let block = Self::build_block_from_compact_values(
+                    let mut block = Self::build_block_from_compact_values(
                         chunk,
                         &self.field_names,
                         &self.field_types,
                     );
+                    block.sorted_by_pk = batch_sorted;
                     self.register_block(block);
                 }
             }
@@ -181,11 +198,13 @@ impl super::PaxTable {
             return;
         }
         // 冷区下刷主键升序：本批排成 sorted run（见 `sort_flush_by_pk` 文档的作用域注记）
-        if self.sort_flush_by_pk {
+        let sorted = self.sort_flush_by_pk;
+        if sorted {
             self.buffer.sort_unstable_by_key(|(k, _)| *k);
         }
-        let block =
+        let mut block =
             Self::build_block_from_values(&self.buffer, &self.field_names, &self.field_types);
+        block.sorted_by_pk = sorted;
         self.register_block(block);
         self.buffer.clear();
     }
@@ -356,21 +375,30 @@ impl super::PaxTable {
     /// 调用方须持表锁且不在活跃事务内（backend 层 `recluster_table_by_pk` 负责
     /// 强制旋转 + 事务拒绝）。返回重排后存活行数。
     pub fn recluster_sorted_by_pk(&mut self) -> usize {
-        let mut keyed: Vec<(i64, ReclusterLoc)> = Vec::new();
+        // 同 key 多行去重（LWW：后写胜）：块追加路径（insert_compact_batch /
+        // flush_buffer*）不去重——跨批覆盖写会留双份行（批 B upsert 同键在
+        // 新块、批 A 旧行仍在旧块，实测 4096+6144=10240）。rotate 路径靠
+        // drop_duplicate_rows_in_blocks 提前去重故未暴露；本路径在收集处
+        // 用 HashMap 保序去重——同 key 取**遍历序最后**的 loc（blocks 按
+        // 注册序 = 写达序，后注册 = 后写 = 胜）。
+        let mut dedup: std::collections::HashMap<i64, ReclusterLoc> =
+            std::collections::HashMap::with_capacity(self.total_rows);
         for (bi, block) in self.blocks.iter().enumerate() {
             for off in 0..block.row_count {
                 if block.deleted.get(off as usize).copied().unwrap_or(false) {
                     continue;
                 }
-                keyed.push((block.keys[off as usize], ReclusterLoc::Block(bi as u32, off as u32)));
+                dedup.insert(block.keys[off as usize], ReclusterLoc::Block(bi as u32, off as u32));
             }
         }
+        // buffer/buffer_compact 再晚于块 ⇒ 同键覆盖块内 loc（后写胜）
         for (i, (k, _)) in self.buffer.iter().enumerate() {
-            keyed.push((*k, ReclusterLoc::Buf(i as u32)));
+            dedup.insert(*k, ReclusterLoc::Buf(i as u32));
         }
         for (i, (k, _)) in self.buffer_compact.iter().enumerate() {
-            keyed.push((*k, ReclusterLoc::BufC(i as u32)));
+            dedup.insert(*k, ReclusterLoc::BufC(i as u32));
         }
+        let mut keyed: Vec<(i64, ReclusterLoc)> = dedup.into_iter().collect();
         if keyed.is_empty() {
             return 0;
         }

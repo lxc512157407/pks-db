@@ -52,6 +52,7 @@ fn block_with_cols(cols: Vec<ColumnBlock>, n: usize) -> PaxBlock {
         evicted: false,
 
         estimated_size: 0,
+            sorted_by_pk: false,
     }
 }
 

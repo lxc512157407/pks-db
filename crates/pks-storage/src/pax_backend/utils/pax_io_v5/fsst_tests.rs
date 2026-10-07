@@ -29,6 +29,7 @@ fn block_of(col: ColumnBlock) -> crate::pax_backend::pax_blocks::PaxBlock {
         bloom: None,
         evicted: false,
         estimated_size: 0,
+            sorted_by_pk: false,
     }
 }
 

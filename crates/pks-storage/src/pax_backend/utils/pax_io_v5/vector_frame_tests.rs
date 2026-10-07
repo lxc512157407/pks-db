@@ -29,6 +29,7 @@ fn block_of(col: ColumnBlock) -> crate::pax_backend::pax_blocks::PaxBlock {
         bloom: None,
         evicted: false,
         estimated_size: 0,
+            sorted_by_pk: false,
     }
 }
 
@@ -187,6 +188,7 @@ fn vector_predicate_recall_baseline() {
         bloom: None,
         evicted: false,
         estimated_size: 0,
+            sorted_by_pk: false,
     };
     // 帧写读 roundtrip（ VECTOR 帧真身路径）
     let mut buf = Vec::new();

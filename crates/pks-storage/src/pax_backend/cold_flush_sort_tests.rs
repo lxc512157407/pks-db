@@ -502,4 +502,201 @@ mod cold_flush_sort {
             "压实不应比 ON 触碰更多块：r={touch_r} on={touch_on}"
         );
     }
+
+    // ── plan61 P0.3-①②（2026-10-08）：块内二分 + 压实触发 ───────────────────
+
+    /// P0.3-②：sorted_by_pk 标记三面闭环——排序下刷显式置位、无序下刷不置、
+    /// register 兜底检测与显式置位一致。标记是块内二分的前提（判据齐才走
+    /// partition_point，否则退全块——语义安全网）。
+    #[test]
+    fn sorted_by_pk_flag_set_and_detected() {
+        let (b_on, _d1) = backend();
+        b_on.set_sort_cold_flush_by_pk(true);
+
+        // 排序下刷：显式置位路径
+        let n: i64 = crate::columnar_store::BLOCK_SIZE as i64 * 2 + 5;
+        let mut rows = Vec::with_capacity(n as usize);
+        for k in 0..n {
+            rows.push((k, vec![CompactValue::I64(k), CompactValue::I64(k)]));
+        }
+        let arc = b_on.tables.get("sortcase").unwrap();
+        {
+            let mut t = arc.lock();
+            t.insert_compact_batch(rows);
+        }
+        {
+            let t = arc.lock();
+            assert!(
+                t.blocks.iter().all(|blk| blk.sorted_by_pk),
+                "排序开关 ON 的下刷块应全部带 sorted_by_pk 标记"
+            );
+        }
+
+        // 无序下刷：兜底检测路径（OFF + 乱序键 → 检测应得 false）。
+        // ⚠️ 默认已翻 ON（2026-10-07），OFF 场景必须显式关——否则 rotate
+        // 全局排序使全部块有序，测不到“检测不虚报”的负样本。
+        let (b_off, _d2) = backend();
+        b_off.set_sort_cold_flush_by_pk(false);
+        let keys = shuffled_keys();
+        for k in &keys {
+            b_off.insert("sortcase", *k, row(*k)).unwrap();
+        }
+        b_off.rotate_hot_to_cold("sortcase").unwrap();
+        {
+            let arc = b_off.tables.get("sortcase").unwrap();
+            let t = arc.lock();
+            // 乱序键集洗牌后每块几乎必乱——至少存在一个未标记块（1024 行/块
+            // 全序概率 ~0）；被洗成恰好块内有序的块标记 true 也对（检测诚实）。
+            assert!(
+                t.blocks.iter().any(|blk| !blk.sorted_by_pk),
+                "乱序下刷应存在未标记块（兜底检测不虚报有序）"
+            );
+        }
+    }
+
+    /// P0.3-②：pk_row_range_of 行区间正确性——闭/开端点、区间空、判据不齐
+    /// 退 None 四态。直接构造 PaxTable 驱动（不经 backend，单测面最小）。
+    #[test]
+    fn pk_row_range_bounds_semantics() {
+        use crate::pax_backend::pax_table::PaxTable;
+        use pks_common::storage_backend::{NumericOrStr, RangeBound, RangeHint};
+        let mut table = PaxTable::new(&entity());
+        table.sort_flush_by_pk = true;
+        let mut rows = Vec::new();
+        for k in (0..1024i64).step_by(1) {
+            rows.push((k, vec![CompactValue::I64(k), CompactValue::I64(k)]));
+        }
+        table.insert_compact_batch(rows);
+
+        let block = { table.blocks[0].clone() };
+        let mk_hint = |lo: Option<RangeBound>, hi: Option<RangeBound>| {
+            let mut m = HashMap::new();
+            m.insert(
+                "id".to_string(),
+                RangeHint { low: lo, high: hi },
+            );
+            m
+        };
+        // 无 hint（判据不齐）→ None
+        assert!(table.pk_row_range_of(&block, &HashMap::new()).is_none());
+        // 无 PK hint（hint 在非主键列）→ None
+        {
+            let mut m = HashMap::new();
+            m.insert(
+                "ts".to_string(),
+                RangeHint {
+                    low: Some(RangeBound::Inclusive(NumericOrStr::I64(0))),
+                    high: None,
+                },
+            );
+            assert!(table.pk_row_range_of(&block, &m).is_none());
+        }
+        // 闭区间 [100, 200] → 行区间 [100, 201)
+        let h = mk_hint(
+            Some(RangeBound::Inclusive(NumericOrStr::I64(100))),
+            Some(RangeBound::Inclusive(NumericOrStr::I64(200))),
+        );
+        assert_eq!(table.pk_row_range_of(&block, &h), Some((100, 201)));
+        // 开区间 (100, 200) → 行区间 [101, 200)
+        let h = mk_hint(
+            Some(RangeBound::Exclusive(NumericOrStr::I64(100))),
+            Some(RangeBound::Exclusive(NumericOrStr::I64(200))),
+        );
+        assert_eq!(table.pk_row_range_of(&block, &h), Some((101, 200)));
+        // 单侧无界 → 半开全集
+        let h = mk_hint(Some(RangeBound::Inclusive(NumericOrStr::I64(1000))), None);
+        assert_eq!(table.pk_row_range_of(&block, &h), Some((1000, 1024)));
+        // 区间空（lo > hi）→ (0,0) = 整块跳
+        let h = mk_hint(
+            Some(RangeBound::Inclusive(NumericOrStr::I64(5000))),
+            Some(RangeBound::Inclusive(NumericOrStr::I64(6000))),
+        );
+        assert_eq!(table.pk_row_range_of(&block, &h), Some((0, 0)));
+        // F64 非整数端点 → 保守 None（整型 keys 不做小数收窄）
+        let h = mk_hint(
+            Some(RangeBound::Inclusive(NumericOrStr::F64(100.5))),
+            None,
+        );
+        assert!(table.pk_row_range_of(&block, &h).is_none());
+    }
+
+    /// P0.3-②：scan_columns_pruned 块内二分端到端——排序块 + PK hint 时
+    /// 返回 chunk 只含区间内行（键集合精确等于窗口），无 hint 返回全量。
+    /// 语义等价锚点：收窄结果 ⊆ 全量结果 且 键集合 == 窗口键集合。
+    #[test]
+    fn scan_columns_pruned_uses_pk_row_range() {
+        let (b, _d) = backend();
+        b.set_sort_cold_flush_by_pk(true);
+        for k in 0..N {
+            b.insert("sortcase", k, row(k)).unwrap();
+        }
+        b.rotate_hot_to_cold("sortcase").unwrap();
+
+        use pks_common::storage_backend::{NumericOrStr, RangeBound, RangeHint};
+        let mut hints = HashMap::new();
+        hints.insert(
+            "id".to_string(),
+            RangeHint {
+                low: Some(RangeBound::Inclusive(NumericOrStr::I64(Q_LO))),
+                high: Some(RangeBound::Inclusive(NumericOrStr::I64(Q_HI))),
+            },
+        );
+        let fields = vec!["id".to_string(), "ts".to_string()];
+        let arc = b.tables.get("sortcase").unwrap();
+        let t = arc.lock();
+        let chunks = t.scan_columns_pruned(&fields, &Default::default(), &hints);
+        let got: Vec<i64> = chunks.iter().flat_map(|c| c.keys.iter().copied()).collect();
+        let expect: Vec<i64> = (Q_LO..=Q_HI).collect();
+        assert_eq!(got, expect, "收窄扫描键集合应精确等于窗口");
+
+        // 无 hint = 全量（收窄不改变默认语义）
+        let all = t.scan_columns_pruned(&fields, &Default::default(), &HashMap::new());
+        let total: usize = all.iter().map(|c| c.num_rows()).sum();
+        assert_eq!(total as i64, N, "无 hint 全量 N 行");
+    }
+
+    /// P0.3-①：pk_overlap_ratio + recluster_table_by_pk（OPTIMIZE 同收敛点）
+    /// —— 跨批次重叠 > 0 → 压实 → 归零；行集合不变。
+    ///
+    /// ⚠️ 不能经 rotate_hot_to_cold 造“跨批重叠”：rotate 是**全表重建**
+    ///（scan 全量重切块，文档 3.1）——第二次 rotate 会把第一批一并重排，
+    /// 顺带完成压实（before=0 实测坐实）。真实跨批重叠来自不重建的块追加
+    /// 路径（flush_buffer / insert_compact_batch 批次），此处用 PaxTable 直驱。
+    #[test]
+    fn overlap_ratio_and_compaction_roundtrip() {
+        let (b, _d) = backend();
+        let arc = b.tables.get("sortcase").unwrap();
+        // 批 A：0..N/2（批内有序，经 insert_compact_batch 排序分支——开关
+        // 默认 ON 使各批自身 sorted run）
+        {
+            let mut t = arc.lock();
+            let rows_a: Vec<(i64, Vec<CompactValue>)> = (0..N / 2)
+                .map(|k| (k, vec![CompactValue::I64(k), CompactValue::I64(k)]))
+                .collect();
+            t.insert_compact_batch(rows_a);
+        }
+        // 批 B：N/4..N（与批 A 键区间交叠 [N/4, N/2)）——追加块与批 A 块重叠
+        {
+            let mut t = arc.lock();
+            let rows_b: Vec<(i64, Vec<CompactValue>)> = (N / 4..N)
+                .map(|k| (k, vec![CompactValue::I64(k), CompactValue::I64(k)]))
+                .collect();
+            t.insert_compact_batch(rows_b);
+        }
+
+        let before = b.pk_overlap_ratio("sortcase");
+        assert!(
+            before > 0.0,
+            "跨批次交叠写应产生块重叠（before={before}）"
+        );
+        let alive = b.recluster_table_by_pk("sortcase").expect("压实应成功");
+        // 批 B 的 [N/4, N/2) 与批 A 重叠——LWW 无重复键（同键批 B 胜），
+        // 存活行 = |0..N/2 ∪ N/4..N| = N
+        assert_eq!(alive as i64, N, "压实后存活行数 = N（键并集）");
+        let after = b.pk_overlap_ratio("sortcase");
+        assert_eq!(after, 0.0, "压实后块重叠率应归零（after={after}）");
+
+        let scan_n = StorageBackend::scan(&b, "sortcase").unwrap().len();
+        assert_eq!(scan_n as i64, N);
+    }
 }
