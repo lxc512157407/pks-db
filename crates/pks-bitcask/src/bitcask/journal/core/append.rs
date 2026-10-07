@@ -71,11 +71,36 @@ impl Journal {
             ))
         });
 
-        let mut writer = self.writer.lock();
+        let mut writer = self.writer.write();
 
         // WriteThrough 模式：直接写
         if matches!(self.sync_policy, SyncPolicy::WriteThrough) {
             return self.append_batch_writethrough(&mut writer, payloads);
+        }
+
+        // F9（wire_compare 2026-10-07）：ephemeral 直写——与 append() 的 Mem 分支
+        // 同款（读者不再 flush_batch，batch_buf 缓冲对读者不可见即数据丢失）。
+        if writer.backend.is_mem() {
+            let mut offsets = Vec::with_capacity(payloads.len());
+            for payload in payloads {
+                let payload_offset = writer
+                    .write_pos
+                    .checked_add(format::FRAME_HEADER_SIZE as u64)
+                    .ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "L29: bitcask journal payload offset overflow",
+                        )
+                    })?;
+                offsets.push(AllocatedOffset::new(payload_offset));
+                let backend = &mut writer.backend;
+                let WriteBackend::Mem(v) = backend else {
+                    unreachable!("is_mem 为真时 backend 必为 Mem")
+                };
+                format::encode_frame(v, payload)?;
+                writer.write_pos = v.len() as u64;
+            }
+            return Ok(BatchResult { offsets });
         }
 
         // Group commit：缓冲

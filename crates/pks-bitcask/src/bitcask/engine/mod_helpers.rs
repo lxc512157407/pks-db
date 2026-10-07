@@ -38,7 +38,7 @@ impl super::PksEngine {
             for meta in self.regions.metas() {
                 if let Some(journal) = self.regions.get_journal(meta.id) {
                     {
-                        let mut writer = journal.writer.lock();
+                        let mut writer = journal.writer.write();
                         let needs_update = writer.batch_max_bytes != batch_bytes
                             || writer.batch_max_count != batch_count
                             || writer.flush_interval_ms != flush_interval_ms;
@@ -62,7 +62,7 @@ impl super::PksEngine {
     ) -> EngineResult<()> {
         for meta in self.regions.metas() {
             if let Some(journal) = self.regions.get_journal(meta.id) {
-                let mut writer = journal.writer.lock();
+                let mut writer = journal.writer.write();
                 // memtable_size 对应 batch 缓冲区大小
                 writer.batch_max_bytes = memtable_size;
                 // batch_count 对应单批次最大记录数
@@ -99,7 +99,7 @@ impl super::PksEngine {
     pub fn set_flush_interval_ms(&self, ms: u64) {
         for meta in self.regions.metas() {
             if let Some(journal) = self.regions.get_journal(meta.id) {
-                let mut writer = journal.writer.lock();
+                let mut writer = journal.writer.write();
                 writer.flush_interval_ms = ms;
             }
         }
@@ -117,7 +117,7 @@ impl super::PksEngine {
         let batch_count = (batch_bytes / 256).clamp(64, 8192);
         for meta in self.regions.metas() {
             if let Some(journal) = self.regions.get_journal(meta.id) {
-                let mut writer = journal.writer.lock();
+                let mut writer = journal.writer.write();
                 writer.batch_max_bytes = batch_bytes;
                 writer.batch_max_count = batch_count;
             }
@@ -130,7 +130,7 @@ impl super::PksEngine {
             if meta.state != RegionState::Sealed
                 && let Some(journal) = self.regions.get_journal(meta.id)
             {
-                let writer = journal.writer.lock();
+                let writer = journal.writer.write();
                 return writer.flush_interval_ms;
             }
         }

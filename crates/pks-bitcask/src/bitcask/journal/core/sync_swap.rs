@@ -42,13 +42,13 @@ impl Journal {
                     "L30: AsyncFlush mode without IO worker",
                 )
             })?;
-            let mut writer = self.writer.lock();
+            let mut writer = self.writer.write();
             // 1. 把前台 batch_buf swap 到后台队列（数据仍在内存）
             Self::async_flush_from_tx(&aio.tx, &mut writer)?;
             // 2. 发送 Sync 任务，等待后台 write_all + sync_data 完成
             Self::wait_io_task(&aio.tx, AsyncTask::Sync)?;
         } else {
-            let mut writer = self.writer.lock();
+            let mut writer = self.writer.write();
             writer.flush_batch()?;
             writer.backend.sync_data()?;
         }
@@ -89,7 +89,7 @@ impl Journal {
             ))
         });
 
-        let mut writer = self.writer.lock();
+        let mut writer = self.writer.write();
 
         // 1. flush 前台缓冲
         if matches!(self.sync_policy, SyncPolicy::AsyncFlush) {
@@ -194,7 +194,7 @@ impl Journal {
 
     /// 获取当前写入位置
     pub fn write_pos(&self) -> u64 {
-        self.writer.lock().write_pos
+        self.writer.write().write_pos
     }
 
     /// 获取文件路径
@@ -204,7 +204,7 @@ impl Journal {
 
     /// 文件大小
     pub fn file_size(&self) -> u64 {
-        self.writer.lock().write_pos
+        self.writer.write().write_pos
     }
 
     /// 根据 ScanMode 设置 mmap 预取策略（eMMC 读优化）
@@ -242,7 +242,7 @@ impl Drop for Journal {
         if let Some(aio) = aio {
             // AsyncFlush：把前台缓冲 swap 到后台，然后关闭线程并 join
             {
-                let mut writer = self.writer.lock();
+                let mut writer = self.writer.write();
                 let _ = Self::async_flush_from_tx(&aio.tx, &mut writer);
             }
             // 通知后台线程退出
@@ -256,7 +256,7 @@ impl Drop for Journal {
         } else {
             // STORAGE-001 修复：drop 时先 flush 缓冲区再 sync_data 确保数据落盘
             {
-                let mut writer = self.writer.lock();
+                let mut writer = self.writer.write();
                 let _ = writer.flush_batch();
                 // flush_batch 只刷到 OS page cache，Drop 必须额外调用 sync_data
                 // 确保进程异常终止时数据不丢失（ephemeral 后端为 no-op）

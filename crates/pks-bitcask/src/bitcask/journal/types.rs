@@ -364,9 +364,12 @@ pub(crate) struct AsyncIoWorker {
 pub struct Journal {
     pub(crate) path: PathBuf,
     /// 写入互斥：单写入者模型
-    /// 使用 parking_lot::Mutex 替代 std::sync::Mutex：
-    /// Windows 上 std Mutex 有竞争时需内核态切换（~1-2µs），parking_lot 用户态自旋（~100ns）
-    pub(crate) writer: parking_lot::Mutex<JournalWriter>,
+    /// 使用 parking_lot::RwLock（F9，wire_compare 2026-10-07）：ephemeral 读路径
+    /// 曾抢 writer 互斥锁导致并发 GET 串行化（8 线程 0.41M vs 串行 2.0M ops/s）。
+    /// Mem 模式 append 已改直写（绕过 batch_buf，数据立即可见），读侧只需
+    /// read guard 并行切片——Vec realloc 与读者由 RwLock 写锁互斥保安全。
+    /// parking_lot 用户态自旋（~100ns）不进内核态。
+    pub(crate) writer: parking_lot::RwLock<JournalWriter>,
     /// mmap 读状态（ArcSwap 实现无锁读取）
     pub(crate) mmap_state: arc_swap::ArcSwap<MmapState>,
     pub(crate) sync_policy: SyncPolicy,

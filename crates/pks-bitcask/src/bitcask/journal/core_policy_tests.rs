@@ -94,7 +94,7 @@ fn groupcommit_threshold_triggers_autoflush() {
     )
     .unwrap();
     // 压低阈值：每 1 条即达 batch_max_count → append 内触发 auto_flush
-    j.writer.lock().batch_max_count = 1;
+    j.writer.write().batch_max_count = 1;
 
     j.append(&payload(1)).unwrap();
     j.append(&payload(2)).unwrap();
@@ -179,7 +179,7 @@ fn asyncflush_end_to_end_drain_on_sync() {
         .unwrap();
     let j = Journal::open(&dir.path().join("j.journal"), SyncPolicy::AsyncFlush).unwrap();
     // 每条即达阈值 → append 触发 async_flush（swap batch_buf → channel）
-    j.writer.lock().batch_max_count = 1;
+    j.writer.write().batch_max_count = 1;
 
     j.append(&payload(1)).unwrap();
     j.append(&payload(2)).unwrap();
@@ -217,7 +217,7 @@ fn swap_file_asyncflush_drains_pending_writes() {
         .tempdir()
         .unwrap();
     let j = Journal::open(&dir.path().join("j.journal"), SyncPolicy::AsyncFlush).unwrap();
-    j.writer.lock().batch_max_count = 100; // 不触发阈值，把数据压在缓冲/队列里
+    j.writer.write().batch_max_count = 100; // 不触发阈值，把数据压在缓冲/队列里
     j.append(&payload(1)).unwrap();
     j.append(&payload(2)).unwrap();
 

@@ -54,7 +54,7 @@ impl Journal {
 
         Ok(Self {
             path: path.to_path_buf(),
-            writer: parking_lot::Mutex::new(JournalWriter::new(file)),
+            writer: parking_lot::RwLock::new(JournalWriter::new(file)),
             mmap_state: ArcSwap::from_pointee(MmapState {
                 mmap,
                 len: write_pos,
@@ -91,7 +91,7 @@ impl Journal {
     pub fn open_ephemeral() -> std::io::Result<Self> {
         Ok(Self {
             path: PathBuf::from("<ephemeral>"),
-            writer: parking_lot::Mutex::new(JournalWriter::new_ephemeral()),
+            writer: parking_lot::RwLock::new(JournalWriter::new_ephemeral()),
             // ephemeral 无 mmap；MmapState 需要占位——空 Vec 无法转 Mmap，
             // 用 tempfile 0 字节占位映射（一次性的，µs 后即被读路径绕过）
             mmap_state: ArcSwap::from_pointee(MmapState {
@@ -105,9 +105,9 @@ impl Journal {
         })
     }
 
-    /// 是否 ephemeral（纯内存）模式
+    /// 是否 ephemeral（纯内存）模式（F9：read guard——只读探测不阻塞读者）
     pub fn is_ephemeral(&self) -> bool {
-        self.writer.lock().backend.is_mem()
+        self.writer.read().backend.is_mem()
     }
 
     /// 追加写入单条记录，返回 payload 在文件中的偏移（AllocatedOffset，数据可能尚未落盘）。
@@ -125,11 +125,35 @@ impl Journal {
             ))
         });
 
-        let mut writer = self.writer.lock();
+        let mut writer = self.writer.write();
 
         // WriteThrough 模式：直接 write + fsync，不缓冲
         if matches!(self.sync_policy, SyncPolicy::WriteThrough) {
             return self.append_writethrough(&mut writer, payload);
+        }
+
+        // F9（wire_compare 2026-10-07）：ephemeral 直写——绕过 batch_buf 写进
+        // backend Vec，数据写入即对读者可见（读者只拿 read guard 并行切片，
+        // 不再 flush_batch 对齐 offset）。副作用：Mem 模式 batch_buf 恒空，
+        // flush_batch/sync 全为 no-op（WriteBackend 的 Mem 分支本就如此）。
+        if writer.backend.is_mem() {
+            let payload_offset = writer
+                .write_pos
+                .checked_add(format::FRAME_HEADER_SIZE as u64)
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "L29: bitcask journal payload offset overflow",
+                    )
+                })?;
+            let backend = &mut writer.backend;
+            let WriteBackend::Mem(v) = backend else {
+                unreachable!("is_mem 为真时 backend 必为 Mem")
+            };
+            format::encode_frame(v, payload)?;
+            // 不变式：Mem 模式 write_pos == Vec 长度（打开时 0=空，此后逐次同步）
+            writer.write_pos = v.len() as u64;
+            return Ok(AllocatedOffset::new(payload_offset));
         }
 
         // OnFlush / GroupCommit / AsyncFlush：缓冲到 batch_buf

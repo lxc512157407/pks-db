@@ -28,6 +28,7 @@ impl PksEngine {
             namespace_names: RwLock::new(HashMap::new()),
             ns_lookup_cache: arc_swap::ArcSwap::from_pointee(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
+            point_advise_done: std::sync::atomic::AtomicBool::new(false),
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
@@ -190,6 +191,7 @@ impl PksEngine {
             namespace_names: RwLock::new(HashMap::new()),
             ns_lookup_cache: arc_swap::ArcSwap::from_pointee(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
+            point_advise_done: std::sync::atomic::AtomicBool::new(false),
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
@@ -217,6 +219,7 @@ impl PksEngine {
             namespace_names: RwLock::new(HashMap::new()),
             ns_lookup_cache: arc_swap::ArcSwap::from_pointee(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
+            point_advise_done: std::sync::atomic::AtomicBool::new(false),
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
             camal_cache: std::sync::OnceLock::new(),

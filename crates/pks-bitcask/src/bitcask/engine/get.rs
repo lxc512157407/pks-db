@@ -4,9 +4,19 @@ use crate::bitcask::vlog::ScanMode;
 
 impl super::PksEngine {
     pub fn get(&self, ns_name: &str, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
-        // OPT-1: 点查路径禁用 mmap 预读，减少 eMMC 带宽浪费
-        let _ = self.regions.advise_all(ScanMode::PointLookup);
-        let _ = self.vlog.advise_access_pattern(ScanMode::PointLookup);
+        // OPT-1: 点查路径禁用 mmap 预读，减少 eMMC 带宽浪费。
+        // Redis 线优化（wire_compare 2026-10-07）：madvise 只在 Linux/Android
+        // 生效，且内核对同一映射重复 madvise 本就近幂等——每命令全 region
+        // 遍历抢锁是 Windows/ephemeral 点查热路径的纯损耗（ephemeral 无 mmap
+        // 直接短路，持久模式 8 shards × 每 GET 一次 RwLock 读）。改为
+        // 惰性一次性：首个 get 设置后 AtomicBool 记账，后续命令零开销。
+        // 语义：全生命期 PointLookup 提示不变（RESP/KV 点查负载形态稳定；
+        // 分析扫描走 scan 路径自己的 advise，不受影响）。
+        if !self.point_advise_done.load(std::sync::atomic::Ordering::Acquire) {
+            let _ = self.regions.advise_all(ScanMode::PointLookup);
+            let _ = self.vlog.advise_access_pattern(ScanMode::PointLookup);
+            self.point_advise_done.store(true, std::sync::atomic::Ordering::Release);
+        }
 
         self.get_inner(ns_name, key)
     }

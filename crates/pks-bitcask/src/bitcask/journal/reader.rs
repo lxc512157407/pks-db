@@ -24,7 +24,7 @@ impl Journal {
 
         // 需要刷新 mmap：先 flush 缓冲，再重新 mmap
         // parking_lot::Mutex::lock 不返回 Result（不会中毒），直接获取 guard
-        let mut writer = self.writer.lock();
+        let mut writer = self.writer.write();
         writer.flush_batch()?;
         let file_len = writer.backend.data_len();
 
@@ -45,11 +45,10 @@ impl Journal {
 
     /// 从 mmap 读取指定范围的字节
     pub fn read_at(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
-        // Plan 42: ephemeral 读路径——锁 writer 从 Vec 切片（读写串行，测试场景可接受）
+        // Plan 42: ephemeral 读路径——read guard 从 Vec 切片（F9：读写分离后
+        // 并发读互不阻塞；Mem 模式 append 直写，无需 flush_batch 对齐）
         if self.is_ephemeral() {
-            let mut writer = self.writer.lock();
-            // 先 flush 批缓冲，保证 offset 对齐到已"落盘"（进 Vec）数据
-            writer.flush_batch()?;
+            let writer = self.writer.read();
             return match &writer.backend {
                 super::types::WriteBackend::Mem(v) => {
                     let start = offset as usize;
@@ -110,11 +109,10 @@ impl Journal {
     where
         F: FnOnce(&[u8]) -> R,
     {
-        // Plan 42: ephemeral 读路径——锁 writer 从 Vec 切片。
-        // "零拷贝"语义在 Mem 模式下退化为引用切片（回调内仍是零拷贝，但需持锁）
+        // Plan 42: ephemeral 读路径——read guard 从 Vec 切片（F9 读写分离）。
+        // "零拷贝"语义在 Mem 模式下保持：回调内引用切片零拷贝，并发读者互不阻塞
         if self.is_ephemeral() {
-            let mut writer = self.writer.lock();
-            writer.flush_batch()?;
+            let writer = self.writer.read();
             return match &writer.backend {
                 super::types::WriteBackend::Mem(v) => {
                     let start = offset as usize;
@@ -201,7 +199,7 @@ impl Journal {
     {
         let mut out: Vec<Option<R>> = Vec::with_capacity(reads.len());
         if self.is_ephemeral() {
-            let mut writer = self.writer.lock();
+            let mut writer = self.writer.write();
             writer.flush_batch()?;
             match &writer.backend {
                 super::types::WriteBackend::Mem(v) => {
@@ -258,7 +256,7 @@ impl Journal {
     pub fn recovery_scan(&self) -> std::io::Result<Vec<(Vec<u8>, AllocatedOffset)>> {
         // Plan 42: ephemeral 模式无文件——直接从内存 Vec 解帧
         if self.is_ephemeral() {
-            let mut writer = self.writer.lock();
+            let mut writer = self.writer.write();
             writer.flush_batch()?;
             let bytes = match &writer.backend {
                 super::types::WriteBackend::Mem(v) => v.clone(),
@@ -336,7 +334,7 @@ impl Journal {
         F: FnMut(Vec<u8>, u64),
     {
         if self.is_ephemeral() {
-            let mut writer = self.writer.lock();
+            let mut writer = self.writer.write();
             writer.flush_batch()?;
             let bytes = match &writer.backend {
                 super::types::WriteBackend::Mem(v) => v.clone(),

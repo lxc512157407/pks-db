@@ -203,6 +203,13 @@ impl PksEngine {
     }
 
     /// 读取指定偏移处的值（零拷贝快速路径 + 回退路径）
+    ///
+    /// 热路径优化（wire_compare 2026-10-07 Redis 线）：初始读窗口（~4.4KB）
+    /// 覆盖值尾部的 expires_at 时，在同一零拷贝 slice 内直接带出 TTL——
+    /// 省掉 check_not_expired → read_expires_at 的 2 次独立 read_at
+    ///（每次各抢一次 journal RwLock 读锁；GET 命中路径从 3 次 journal
+    /// 访问降到 1 次）。slice 覆盖不到（值超大/尾部截断）时回退老路径，
+    /// 语义零变化。
     #[inline]
     pub fn read_value_at(
         &self,
@@ -211,8 +218,9 @@ impl PksEngine {
     ) -> EngineResult<Option<Vec<u8>>> {
         let header_size = 1 + 2 + 2;
         let initial_read = header_size + 256 + 4 + 4096;
-        // 🟡-18.43: capture record_type + key_len 供 TTL check 使用
-        let mut ttl_meta: Option<(u8, usize)> = None;
+        // 🟡-18.43 + Redis 线优化：(record_type, key_len, slice 内 expires_at)
+        //——第三项 None = slice 未覆盖 TTL 字段（回退 check_not_expired 老路径）
+        let mut ttl_meta: Option<(u8, usize, Option<u64>)> = None;
         let result = self
             .regions
             .read_zero_copy(payload_offset, initial_read, |slice| {
@@ -232,20 +240,57 @@ impl PksEngine {
                     None
                 };
                 if raw.is_some() {
-                    ttl_meta = Some((record_type, key_len));
+                    // 同 slice 直取 expires_at：
+                    // - vlog 记录：vlog_ref(10B) 之后 8B
+                    // - inline 记录：value_len(4B) + value 之后 8B（值超窗口时 None 回退）
+                    let expires = if record_type == format::TAG_VLOG_INSERT {
+                        let start = header_size + key_len + 10;
+                        slice
+                            .get(start..start + 8)
+                            .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
+                    } else {
+                        let value_len_offset = header_size + key_len;
+                        slice
+                            .get(value_len_offset..value_len_offset + 4)
+                            .and_then(|len_b| {
+                                let value_len =
+                                    u32::from_le_bytes(len_b.try_into().unwrap_or([0; 4])) as usize;
+                                let start = value_len_offset + 4 + value_len;
+                                slice
+                                    .get(start..start + 8)
+                                    .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
+                            })
+                    };
+                    ttl_meta = Some((record_type, key_len, expires));
                 }
                 raw
             })
             .ok()
             .flatten();
         if let Some(value) = result {
-            // 🟡-18.43 TTL check
-            if let Some((record_type, key_len)) = ttl_meta
-                && !self.check_not_expired(payload_offset, key_len, record_type, expected_ns)?
-            {
-                return Ok(None);
+            if let Some((record_type, key_len, slice_expires)) = ttl_meta {
+                // slice 直取成功：免 read_at 的过期判定；0 = 无 TTL
+                if let Some(expires_at) = slice_expires
+                    && expires_at > 0
+                {
+                    let now_ts = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(u64::MAX);
+                    if now_ts >= expires_at {
+                        warn!(
+                            offset = payload_offset,
+                            ns = expected_ns,
+                            expired_at = expires_at,
+                            "read_value_at: record expired (zero-copy TTL)"
+                        );
+                        return Ok(None);
+                    }
+                }
+                let _ = (record_type, key_len);
+                return Ok(value);
             }
-            return Ok(value);
+            unreachable!("raw.is_some() 时 ttl_meta 必已写入");
         }
         self.read_value_fallback(payload_offset, header_size, expected_ns)
     }

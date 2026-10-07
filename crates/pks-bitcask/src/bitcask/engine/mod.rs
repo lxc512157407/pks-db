@@ -105,6 +105,10 @@ pub struct PksEngine {
     /// create_namespace / rename_namespace / open 恢复时 store 全量快照。
     pub(crate) ns_lookup_cache: arc_swap::ArcSwap<HashMap<String, Arc<NamespaceRuntime>>>,
     pub(crate) next_ns_id: AtomicU64,
+    /// Redis 线优化（wire_compare 2026-10-07）：点查 madvise 惰性一次性记账——
+    /// get() 的 OPT-1 advise 全 region 遍历抢锁在 Windows/ephemeral 是纯损耗，
+    /// 首个 get 设置一次后本标记置位，后续命令零开销。
+    pub(crate) point_advise_done: std::sync::atomic::AtomicBool,
     /// A62: ZoneMap 自适应阈值学习器
     ///
     /// 当前最佳 ZoneMap 扫描阈值（匹配率超过该值时用 ZoneMap 纯扫描）
