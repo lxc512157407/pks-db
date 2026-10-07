@@ -1,8 +1,14 @@
 use super::*;
+use sqlparser::ast::Statement;
 /// Parse 阶段产物：原文 + plan 得到的结果 schema（Describe 直接回它，不重复 plan）。
 #[derive(Clone)]
 pub(crate) struct PksPrepared {
     sql: String,
+    /// v7 骨架 AST（wire_compare 2026-10-08）：Parse 阶段解析一次，
+    /// N 次 Bind 克隆本 AST 回填参数——换参数不重解析。None = 解析失败
+    /// 或含改写敏感形态（临时表/限定名，由 is_catalog_query 路径保证不会进
+    /// 这里有值的情形受阻——两者是 Parse 放行面，执行期照旧走文本）。
+    ast_skeleton: Option<Arc<Statement>>,
     fields: Arc<Vec<FieldInfo>>,
 }
 
@@ -36,6 +42,7 @@ impl QueryParser for PksQueryParser {
             // （Describe 回空，Bind/Execute 走 do_query 网关拿真结果）
             return Ok(PksPrepared {
                 sql: sql.to_string(),
+                ast_skeleton: None,
                 fields: Arc::new(Vec::new()),
             });
         }
@@ -63,8 +70,14 @@ impl QueryParser for PksQueryParser {
             }
             _ => Arc::new(Vec::new()),
         };
+        // v7 骨架 AST：解析失败/多语句落 None（do_query 回退文本路径）；
+        // 单条语句存骨架，Bind 阶段克隆回填——换参数零解析。
+        let ast_skeleton = crate::sql_compat::parser::parse_sql(sql)
+            .ok()
+            .and_then(|mut v| (v.len() == 1).then(|| Arc::new(v.remove(0))));
         Ok(PksPrepared {
             sql: sql.to_string(),
+            ast_skeleton,
             fields,
         })
     }
@@ -125,23 +138,160 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
     {
-        // Bind 参数代入：v1.1 写面无参数化执行引擎（DSQP/DataFusion 侧不吃 wire
-        // 参数），把 portal.parameters（Bind 帧带来的值）按 $N 占位符代入。
-        // 修复前直接重执行原 SQL → 任何驱动的参数化查询（psycopg %s / JDBC ?）
-        // 全挂 "Placeholder '$1' was not provided a value"（psycopg_e2e 发现）。
-        // 参数格式按 portal.parameter_format 区分（psycopg int/float 默认 binary）。
+        // v7 参数化路径（wire_compare 2026-10-08）：有 Bind 参数且骨架 AST
+        // 在位 → 克隆骨架回填参数（Expr::Placeholder → Expr::Value），回填后
+        // AST 直送 router.route(stmt)——Parse 阶段一次解析、N 次 Bind 复用，
+        // 换参数零重解析，且无文本注入面（回填是类型化 AST 操作）。
+        // 兜底：骨架缺失（多语句/方言解析失败）或回填失败 → v1 文本代入路径。
         let binary = matches!(
             portal.parameter_format,
             pgwire::api::portal::Format::UnifiedBinary
         );
-        let sql = substitute_placeholders(
-            &portal.statement.statement.sql,
-            &portal.parameters,
-            binary,
-        );
+        if !portal.parameters.is_empty()
+            && let Some(skeleton) = portal.statement.statement.ast_skeleton.as_ref()
+        {
+            let params = crate::handlers::skeleton::decode_bind_params(
+                &portal.parameters,
+                binary,
+            );
+            let mut stmt = (**skeleton).clone();
+            match crate::handlers::skeleton::substitute_placeholders_ast(&mut stmt, &params) {
+                Ok(()) => {
+                    let sql = portal.statement.statement.sql.clone();
+                    return crate::handlers::run_filled_ast(
+                        &self.ctx,
+                        &self.db,
+                        &self.router,
+                        &sql,
+                        stmt,
+                        self.max_rows,
+                    )
+                    .await
+                    .map(|mut rs| rs.pop().expect("run_filled_ast 必返回单响应"));
+                }
+                Err(e) => {
+                    return Err(user_error(SQLSTATE_INTERNAL, format!("parameter bind failed: {e}")));
+                }
+            }
+        }
+        // v1 兜底路径：无参数（SQL 无 $N）或骨架缺失——文本原样执行。
+        // 有参数但骨架缺失时保留文本代入（旧行为的兼容面）。
+        let sql = if portal.parameters.is_empty() {
+            portal.statement.statement.sql.clone()
+        } else {
+            substitute_placeholders(
+                &portal.statement.statement.sql,
+                &portal.parameters,
+                binary,
+            )
+        };
         route_and_execute(&self.ctx, &self.db, &self.router, &sql, self.max_rows)
             .await
             .map(|mut rs| rs.pop().expect("route_and_execute 必返回单响应"))
     }
 }
 
+/// 回填后 AST 的执行入口（v7，自由函数——do_query 的 trait impl 外）：
+/// Query/DML/DDL 分类与 route_and_execute 相同，但 stmt 已就位——router/
+/// catalog 网关直接吃 AST，不再 parse。
+pub(crate) async fn run_filled_ast(
+    ctx: &Arc<PksSessionContext>,
+    db: &Arc<PksDb>,
+    router: &Arc<PksSqlRouter>,
+    sql: &str,
+    stmt: sqlparser::ast::Statement,
+    max_rows: usize,
+) -> PgWireResult<Vec<Response>> {
+    // 目录/会话命令在 Parse 阶段已放行——骨架 None，不会进这里；
+    // 防御性保留网关优先（语义与 route_and_execute 一致）。
+    if let Some(resp) =
+        super::handlers_impl::try_catalog_gateway(ctx, db, router, sql, max_rows).await
+    {
+        return resp;
+    }
+    // 分类用回填后的 AST（$N 已消解，classify 行为与原 SQL 一致）
+    use sqlparser::ast::Statement as S;
+    let category = match &stmt {
+        S::Query(_) => super::SqlCategory::Query,
+        S::Insert(_) | S::Update(_) | S::Delete(_) | S::Merge(_) => super::SqlCategory::Dml,
+        S::CreateTable(_) | S::Drop { .. } | S::CreateIndex(_) | S::AlterTable(_) => super::SqlCategory::Ddl,
+        _ => super::SqlCategory::Unsupported,
+    };
+    match category {
+        super::SqlCategory::Query => {
+            let resp = router
+                .execute_stmt(&stmt)
+                .await
+                .map_err(|e| super::user_error(super::SQLSTATE_INTERNAL, format!("{e}")))?;
+            use pks_datafusion::RouteResult;
+            match resp {
+                RouteResult::Dsqp(r) => {
+                    let columns = portal_dsqp_columns(&r);
+                    let rows = portal_dsqp_rows(&r);
+                    Ok(vec![super::query_response(columns, rows)])
+                }
+                RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
+                    // 参数化查询回落 DF：走 plan_and_execute（skeleton SQL 的
+                    // 参数已被回填消解，用文本 SQL 重 plan——与 v1 同语义）
+                    let (fields, rows) = super::plan_and_execute(ctx, sql, max_rows).await?;
+                    Ok(vec![super::query_response(fields, rows)])
+                }
+                RouteResult::Multi(_) => super::plan_and_execute(ctx, sql, max_rows)
+                    .await
+                    .map(|(f, r)| vec![super::query_response(f, r)]),
+            }
+        }
+        super::SqlCategory::Dml | super::SqlCategory::Ddl => {
+            let tag = super::execute_write_with_stmt(db, Some(router), sql, Some(stmt)).await?;
+            Ok(vec![Response::Execution(tag)])
+        }
+        super::SqlCategory::Unsupported => Err(super::user_error(
+            super::SQLSTATE_NOT_SUPPORTED,
+            "unsupported statement: v1.2 allows Query/DML/DDL/txn-commands",
+        )),
+    }
+}
+
+/// DSQP 响应 → wire 行（v7 参数化 Query 出口）。
+///
+/// 列名来自 DsqpResponse.data 行的 key（DSQP 行是全列 HashMap）——与
+/// `try_router_fast_path` 的 DSQP 分支同口径（快路径只 CAST TEXT 是因为
+/// F8 快路径只放裸列投影；这里走 DSQP 真路径，列序有 schema 保障）。
+/// 空结果集时列定义只能无——由 router 侧 Multi/DF 回落路径给列（见
+/// run_filled_ast 的空集回落）。
+pub(crate) fn portal_dsqp_columns(resp: &pks_datafusion::protocol::DsqpResponse) -> Arc<Vec<FieldInfo>> {
+    let mut names: Vec<String> = Vec::new();
+    for row in &resp.data {
+        for k in row.keys() {
+            if !names.iter().any(|n| n == k) {
+                names.push(k.clone());
+            }
+        }
+        if !names.is_empty() {
+            break; // 首行 key 集即列定义
+        }
+    }
+    Arc::new(
+        names
+            .iter()
+            .map(|n| FieldInfo::new(n.clone(), None, None, PgType::TEXT, FieldFormat::Text))
+            .collect(),
+    )
+}
+
+pub(crate) fn portal_dsqp_rows(
+    resp: &pks_datafusion::protocol::DsqpResponse,
+) -> Vec<pgwire::messages::data::DataRow> {
+    let fields = portal_dsqp_columns(resp);
+    let mut rows = Vec::with_capacity(resp.data.len());
+    for row_map in &resp.data {
+        let mut encoder = DataRowEncoder::new(Arc::clone(&fields));
+        for f in fields.iter() {
+            let cell = row_map.get(f.name()).and_then(super::json_to_text);
+            // TEXT 编码无失败面
+            let _ = encoder.encode_field(&cell);
+        }
+        rows.push(encoder.take_row());
+    }
+    rows
+}

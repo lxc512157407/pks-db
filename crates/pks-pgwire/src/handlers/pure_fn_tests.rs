@@ -487,3 +487,36 @@ fn user_error_carries_sqlstate() {
 
 }
 
+
+// === F8 快路径：simple_projection_names / json_to_text（镜像 mywire 修复①单测）===
+
+#[test]
+fn simple_projection_names_extraction() {
+    // 裸列 / 双引号标识符 / AS 别名 / 大小写混合 FROM / 尾分号
+    assert_eq!(
+        simple_projection_names("SELECT id, name FROM t;"),
+        Some(vec!["id".to_string(), "name".to_string()])
+    );
+    assert_eq!(
+        simple_projection_names(r#"select "a", b AS x from tbl"#),
+        Some(vec!["a".to_string(), "x".to_string()])
+    );
+    // 表达式 / * / 缺 FROM → None（回落 DF 原路）
+    assert_eq!(simple_projection_names("SELECT a + b FROM t"), None);
+    assert_eq!(simple_projection_names("SELECT * FROM t"), None);
+    assert_eq!(simple_projection_names("SELECT 1"), None);
+}
+
+#[test]
+fn json_to_text_pg_variants() {
+    assert_eq!(json_to_text(&serde_json::Value::Null), None);
+    assert_eq!(json_to_text(&serde_json::json!("hi")), Some("hi".to_string()));
+    assert_eq!(json_to_text(&serde_json::json!(42)), Some("42".to_string()));
+    // PG bool 文本 t/f（与 encode.rs value_to_text 对齐）
+    assert_eq!(json_to_text(&serde_json::json!(true)), Some("t".to_string()));
+    assert_eq!(json_to_text(&serde_json::json!(false)), Some("f".to_string()));
+    assert_eq!(
+        json_to_text(&serde_json::json!({"k": 1})),
+        Some("{\"k\":1}".to_string())
+    );
+}

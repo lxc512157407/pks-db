@@ -151,10 +151,37 @@ pub(crate) async fn execute_write(
     router: Option<&PksSqlRouter>,
     sql: &str,
 ) -> PgWireResult<Tag> {
-    let parsed = parse_sql(sql)
-        .map_err(|e| user_error(SQLSTATE_SYNTAX, format!("parse error: {e}")))?;
-    let Some(statement) = parsed.into_iter().next() else {
-        return Err(user_error(SQLSTATE_SYNTAX, "empty statement"));
+    execute_write_inner(db, router, sql, None).await
+}
+
+/// v7 带 AST 版写执行（参数化路径）：stmt 在位跳过解析（Parse 阶段已解析，
+/// Bind 阶段只回填参数），AST 直接进转译——无文本代入、无重复 parse。
+/// stmt 为空时自动解析（内部路径统一入口）。
+pub(crate) async fn execute_write_with_stmt(
+    db: &Arc<PksDb>,
+    router: Option<&PksSqlRouter>,
+    sql: &str,
+    stmt: Option<sqlparser::ast::Statement>,
+) -> PgWireResult<Tag> {
+    execute_write_inner(db, router, sql, stmt).await
+}
+
+async fn execute_write_inner(
+    db: &Arc<PksDb>,
+    router: Option<&PksSqlRouter>,
+    sql: &str,
+    stmt: Option<sqlparser::ast::Statement>,
+) -> PgWireResult<Tag> {
+    let statement = match stmt {
+        Some(s) => s,
+        None => {
+            let parsed = parse_sql(sql)
+                .map_err(|e| user_error(SQLSTATE_SYNTAX, format!("parse error: {e}")))?;
+            let Some(s) = parsed.into_iter().next() else {
+                return Err(user_error(SQLSTATE_SYNTAX, "empty statement"));
+            };
+            s
+        }
     };
     let command = write_command_name(&statement);
 
@@ -239,6 +266,187 @@ pub(crate) async fn plan_and_execute(
     let fields = schema_to_field_infos(&schema);
     let rows = record_batches_to_data_rows(&batches, &schema, max_rows)?;
     Ok((fields, rows))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SELECT 快路径：router 双路判定（wire_compare 2026-10-07 F8 尾款）
+// ─────────────────────────────────────────────────────────────────────────────
+
+use pks_datafusion::RouteResult;
+
+/// 裸标识符投影名提取：`SELECT a, b FROM t` → [a, b]。
+/// 快路径仅在能拿到投影名时启用（`*`/表达式投影列序不可恢复，回落 DF——
+/// 与 mywire 修复①/HTTP router_projection 的 simple_projection 同款约束）。
+pub(crate) fn simple_projection_names(sql: &str) -> Option<Vec<String>> {
+    let trimmed = sql.trim().trim_end_matches(';');
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("select") {
+        return None;
+    }
+    let start = 6;
+    let end = lower[start..].find(" from ").map(|i| start + i)?;
+    let list = trimmed[start..end].trim();
+    let mut names = Vec::new();
+    for item in split_top_level_commas(list) {
+        let item = item.trim();
+        // `expr AS alias` 取 alias；裸标识符取自身；其余（*/表达式）放弃
+        let name = match alias_of(item) {
+            Some(a) => a,
+            None => {
+                let bare = item.trim_matches(|c| c == '"' || c == '`');
+                if bare.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !bare.is_empty() {
+                    bare.to_string()
+                } else {
+                    return None;
+                }
+            }
+        };
+        names.push(name);
+    }
+    if names.is_empty() {
+        None
+    } else {
+        Some(names)
+    }
+}
+
+/// serde_json 值 → PG 文本（NULL/字符串/数字/bool 直出，容器 JSON 序列化）。
+pub(crate) fn json_to_text(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Bool(b) => Some(if *b { "t" } else { "f" }.into()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// 顶层逗号分割（括号/字符串引号深度感知；投影列表够用）。
+fn split_top_level_commas(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut cur = String::new();
+    let mut in_str: Option<char> = None;
+    for c in s.chars() {
+        match (in_str, c) {
+            (None, '(') => {
+                depth += 1;
+                cur.push(c);
+            }
+            (None, ')') => {
+                depth = depth.saturating_sub(1);
+                cur.push(c);
+            }
+            (None, '\'' | '"' | '`') => {
+                in_str = Some(c);
+                cur.push(c);
+            }
+            (Some(q), c) if c == q => {
+                in_str = None;
+                cur.push(c);
+            }
+            (Some(_), _) => cur.push(c),
+            (None, ',') if depth == 0 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+/// `AS alias` 别名（item 内最后一段）。
+fn alias_of(item: &str) -> Option<String> {
+    let lower = item.to_ascii_lowercase();
+    let pos = lower.rfind(" as ")?;
+    let alias = item[pos + 4..].trim().trim_matches(|c| c == '"' || c == '`');
+    if alias.is_empty() {
+        None
+    } else {
+        Some(alias.to_string())
+    }
+}
+
+/// 快路径主体：`router.execute` 成功产出可直出的结果集时返回 `Some`。
+///
+/// 回落条件（返回 None 走 DF 原路）：解析失败、Multi、DF 空 batches（空结果
+/// 仍需 plan 出列定义）、DSQP 数据行与投影名数量对不齐（防投影序漂移误值）。
+/// 镜像 mywire 903cbd25 的 try_router_fast_path（pgwire 版：FieldInfo 全 TEXT、
+/// bool 文本 t/f 与 encode.rs value_to_text 对齐）。
+async fn try_router_fast_path(
+    router: &Arc<PksSqlRouter>,
+    sql: &str,
+    max_rows: usize,
+) -> Option<PgWireResult<(Arc<Vec<FieldInfo>>, Vec<pgwire::messages::data::DataRow>)>> {
+    // 预筛：拿不到投影名（*/表达式/子查询投影）不进快路径
+    let names = simple_projection_names(sql)?;
+    let result = principal_context::scope_with_auth(
+        Some(Principal::super_admin("pgwire")),
+        None,
+        router.execute(sql),
+    )
+    .await;
+
+    let batches = match result {
+        Ok(RouteResult::DataFusion(b)) | Ok(RouteResult::DataFusionCacheHit(b)) => b,
+        Ok(RouteResult::Dsqp(resp)) => {
+            if resp.status != "success" {
+                return Some(Err(user_error(
+                    SQLSTATE_INTERNAL,
+                    resp.error.unwrap_or_else(|| "execution failed".into()),
+                )));
+            }
+            // DSQP 行是全列 HashMap；按投影名取值（快路径只放裸列投影，键必在）
+            let fields: Arc<Vec<FieldInfo>> = Arc::new(
+                names
+                    .iter()
+                    .map(|n| FieldInfo::new(n.clone(), None, None, PgType::TEXT, FieldFormat::Text))
+                    .collect(),
+            );
+                let mut rows = Vec::with_capacity(resp.data.len());
+                for row_map in &resp.data {
+                    let mut encoder = DataRowEncoder::new(Arc::clone(&fields));
+                    for n in &names {
+                        let cell = row_map.get(n).and_then(json_to_text);
+                        // TEXT 编码无失败面；防御性失败时放弃快路径回落 DF 原路
+                        encoder.encode_field(&cell).ok()?;
+                    }
+                    rows.push(encoder.take_row());
+                    if rows.len() >= max_rows {
+                        break;
+                    }
+                }
+            return Some(Ok((fields, rows)));
+        }
+        // 多结果集 / 复杂回落产物：DF 原路兜底（单 SELECT 不会出 Multi，防御性回落）
+        Ok(RouteResult::Multi(_)) => return None,
+        Err(_) => return None, // router 报错时让 DF 原路给出更准确的错误信息
+    };
+
+    // DF 产物：非空直出（省一次 plan），空回落原路拿列定义
+    if batches.is_empty() {
+        return None;
+    }
+    let schema = batches[0].schema();
+    let fields = schema_to_field_infos(&schema);
+    let rows = record_batches_to_data_rows(&batches, &schema, max_rows).ok()?;
+    Some(Ok((fields, rows)))
+}
+
+/// SELECT 双路执行入口（F8）：快路径先行，回落 DF 原路。
+pub(crate) async fn plan_and_execute_routed(
+    ctx: &PksSessionContext,
+    router: &Arc<PksSqlRouter>,
+    sql: &str,
+    max_rows: usize,
+) -> PgWireResult<(Arc<Vec<FieldInfo>>, Vec<pgwire::messages::data::DataRow>)> {
+    if let Some(out) = try_router_fast_path(router, sql, max_rows).await {
+        return out;
+    }
+    plan_and_execute(ctx, sql, max_rows).await
 }
 
 pub(crate) fn query_response(

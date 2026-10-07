@@ -597,21 +597,26 @@ impl PksSqlRouter {
             }
         }
 
-        // 2. 从同一 AST 预计算写/DDL 失效范围（AST 解析失败的方言 COPY——
-        // 如 DuckDB `DELIMITER '\t'` sqlparser 拒解析——用文本形态兜底，
-        // router_utils::copy_scope_from_text：SQL 文本键缓存感知不到 COPY
-        // 改写的外部文件，write_header_default line 36 实锤）
+        // 2. route_with_invalidation 内部从同一 AST 预计算写/DDL 失效范围
+        //    （AST 解析失败的方言 COPY——如 DuckDB `DELIMITER '\t'` sqlparser
+        //    拒解析——用文本形态兜底，router_utils::copy_scope_from_text：SQL
+        //    文本键缓存感知不到 COPY 改写的外部文件，write_header_default
+        //    line 36 实锤）
+        //
+        // 3-4. 路由执行 + 失效（BATCH-45 失败也失效）
+        self.route_with_invalidation(sql, stmt).await
+    }
+
+    /// route + 写/DDL 失效的执行尾段（v7：execute 与 execute_stmt 共用）
+    /// ——BATCH-45 语义（失败也失效）+ B8 事务注入均在 route 内完成。
+    pub(crate) async fn route_with_invalidation(
+        &self,
+        sql: &str,
+        stmt: Option<&sqlparser::ast::Statement>,
+    ) -> Result<RouteResult, RouterError> {
         let write_scope = stmt
             .and_then(write_invalidation_for_stmt)
             .or_else(|| super::super::router_utils::copy_scope_from_text(sql));
-
-        // 3. 路由执行（简单→DSQP，复杂/失败→DataFusion）
-        // BATCH-45：写语句执行失败也必须失效缓存——失败前存储状态可能已变
-        // （DDL 半程、分布式部分提交等），`?` 早退会让 SELECT 命中失效前
-        // 快照返回旧值（b45 探针断言①钉死）。注：最初归因"DSQP 半程写入
-        // （persist_insert_batch 撞键前同批行已落库）"已被 B47 探针证伪
-        // （混合批撞键后 pk 集不变，语句原子成立）——本失效是防御性正确，
-        // 不依赖该机制。BATCH-49 评审勘误注释。
         let result = match self.route(sql, stmt).await {
             Ok(r) => r,
             Err(e) => {
@@ -619,9 +624,24 @@ impl PksSqlRouter {
                 return Err(e);
             }
         };
-
-        // 4. 写/DDL 成功 → 失效（无重复解析）
+        // 写/DDL 成功 → 失效（无重复解析）
         self.apply_invalidation(write_scope);
         Ok(result)
+    }
+
+    /// v7 AST 直执行入口（wire_compare 2026-10-08）：pgwire 参数化路径 Bind
+    /// 阶段已把 `$N` 回填为字面量 AST，本入口跳过 execute 的文本缓存键判定
+    /// 与重解析直接进 route——同模式不同参数的 N 次 Bind 只付一次 Parse
+    /// （Parse 阶段完成，骨架存 `PksPrepared`）。
+    ///
+    /// 与 execute 的刻意差异：不查/不写 AST 模式缓存——回填后 AST 含具体
+    /// 参数，全文键下写缓存只产生 miss 垃圾；真复用在 pgwire 侧骨架 AST。
+    /// 失效语义与 execute 一致（route_with_invalidation）。
+    pub async fn execute_stmt(
+        &self,
+        stmt: &sqlparser::ast::Statement,
+    ) -> Result<RouteResult, RouterError> {
+        let sql = stmt.to_string();
+        self.route_with_invalidation(&sql, Some(stmt)).await
     }
 }

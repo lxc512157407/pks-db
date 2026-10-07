@@ -337,6 +337,26 @@ impl CompactValue {
             (CompactValue::F64(a), Value::String(s)) => {
                 s.parse::<f64>().is_ok_and(|f| f == *a)
             }
+            // 数值列 vs 字符串探针（wire_compare 2026-10-07 F12）：整数列对
+            // canonical 数字字符串按数值比较——pgwire 扩展协议文本参数代换产物
+            // 是 `'3797'`（带引号 SQL 字面量 → parse 后 JSON String "3797"），
+            // INT 列 $eq 若只走 I64-vs-Number 分支会静默零匹配。与 §7.1 的
+            // 字符串数字列 vs 数值探针方向对称（双向都按数值，SQL 语义）。
+            // 整数精确比较：先 parse i64，超域再落 f64（u64 大值同理）。
+            (CompactValue::I64(a), Value::String(s)) => {
+                if let Ok(i) = s.parse::<i64>() {
+                    i == *a
+                } else {
+                    s.parse::<f64>().is_ok_and(|f| f == *a as f64)
+                }
+            }
+            (CompactValue::U64(a), Value::String(s)) => {
+                if let Ok(u) = s.parse::<u64>() {
+                    u == *a
+                } else {
+                    s.parse::<f64>().is_ok_and(|f| f == *a as f64)
+                }
+            }
             (CompactValue::SmallStr(a), Value::String(b)) => a.as_str() == b.as_str(),
             (CompactValue::String(a), Value::String(b)) => a == b,
             // DSQP §7.1 类型自动转换：字符串数字列 vs 数值查询探针按数值比较
@@ -577,6 +597,23 @@ mod value_deep_tests {
         // 类型不匹配
         assert!(!CompactValue::Bool(true).eq_json(&serde_json::json!(1)));
         assert!(!CompactValue::I64(1).eq_json(&serde_json::json!("x")));
+    }
+
+    /// F12（wire_compare 2026-10-07）：数值列 vs 字符串数字探针——pgwire 扩展协议
+    /// 文本参数代换产物是带引号字面量（'3797' → JSON String "3797"），INT 列
+    /// $eq 必须按数值对齐，否则 pgbench/驱动文本参数静默零匹配。
+    #[test]
+    fn eq_json_numeric_column_vs_string_probe() {
+        // 整数列 vs 数字字符串探针（精确 i64 路径）
+        assert!(CompactValue::I64(3797).eq_json(&serde_json::json!("3797")));
+        assert!(!CompactValue::I64(3797).eq_json(&serde_json::json!("3798")));
+        // 带小数形态的字符串（落 f64 路径）
+        assert!(CompactValue::I64(7).eq_json(&serde_json::json!("7.0")));
+        // u64 大值（i64 域外）
+        assert!(CompactValue::U64(u64::MAX).eq_json(&serde_json::json!("18446744073709551615")));
+        // 非数字字符串不匹配（不误报）
+        assert!(!CompactValue::I64(5).eq_json(&serde_json::json!("five")));
+        assert!(!CompactValue::I64(5).eq_json(&serde_json::json!("")));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use pgwire::api::auth::cleartext::CleartextPasswordAuthStartupHandler;
 use pgwire::api::auth::{AuthSource, LoginInfo, Password, ServerParameterProvider, StartupHandler};
 use pgwire::api::portal::{Format, Portal};
 use pgwire::api::query::{ExtendedQueryHandler, SimpleQueryHandler};
-use pgwire::api::results::{FieldInfo, QueryResponse, Response, Tag};
+use pgwire::api::results::{DataRowEncoder, FieldFormat, FieldInfo, QueryResponse, Response, Tag};
 use pgwire::api::stmt::QueryParser;
 use pgwire::api::PgWireServerHandlers;
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
@@ -35,6 +35,8 @@ mod handlers_impl;
 mod prepared;
 // 占位符计数/替换/二进制解码
 mod placeholder;
+// 参数化骨架 + AST 回填（v7：Bind 参数结构化下推，替代文本代入）
+mod skeleton;
 
 pub use handlers_impl::*;
 pub use placeholder::*;

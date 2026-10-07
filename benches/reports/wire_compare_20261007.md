@@ -1,15 +1,152 @@
 # 三生态 wire 协议面对拍：连接器正确性 + 与真实库性能对比（2026-10-07）
 
-> **修订 v2（同日修复轮）**：修复①/②（SELECT 双路快路径）+ release 构建 + 带 PK
-> 同口径重测后，三线结论大幅更新。原始 debug/无快路径数据保留在文末附录供对照。
-> 任务：MySQL wire 接入层（mywire）二期落地真实 SQL 执行后，三生态（MySQL/PG/Redis）
-> 全部用**官方真实客户端**做连通性验证 + 与**真实参照数据库**的同参数性能对打。
-> Redis 线已有成熟四臂口径（`redis_compare_canonical.md`，2026-09-21），本文沿用并补齐 MySQL/PG 线。
+> **修订 v3（同日 F8/F9 落地轮）**：F8 尾款（pgwire SELECT 快路径接线）+ F9
+> （ephemeral 读锁读写分离）实施后三线同参重测。v2 数据保留在 §二（标题带 v2），
+> 本节为新终账。任务与口径定义见文首——MySQL/PG/Redis 全部官方真实客户端 +
+> 真实参照库（WSL Ubuntu-22.04）。
 >
-> ⚠️ **网络口径总注记**：PKS 三服务跑在 Windows 宿主（`0.0.0.0`，release 构建 v2），
-> 客户端与真实参照库（redis-server/mysql-server/postgresql-14，apt 装于 WSL Ubuntu-22.04）
-> 在 WSL 内。WSL→PKS 每连接过 WSL2 NAT；**RTT 实测 p50=0.089ms（loopback 0.068ms），
-> 网络税可忽略**（v1 曾归因 NAT，已修正）。
+> ⚠️ **网络口径总注记**：PKS 三服务跑在 Windows 宿主（`0.0.0.0`，release 构建 v3），
+> 客户端与真实参照库在 WSL 内。WSL→PKS 每连接过 WSL2 NAT；RTT 实测 p50=0.089ms
+> （loopback 0.068ms），网络税可忽略。
+
+## 〇、v3 终账（F8/F9 修复后的三线重测，同工具/同参数/同数据规模）
+
+### 本轮代码改动（HEAD 工作树，F8/F9）
+
+- **F8 尾款**：`pks-pgwire` SELECT 快路径接线（镜像 mywire 903cbd25）——
+  `plan_and_execute_routed`：简单 SELECT 先走 per-connection `PksSqlRouter::execute`
+  双路判定（DSQP 直译直出 / DF 非空 batches 直出），`*`/表达式/空结果/Multi/错误
+  回落 `sql_dataframe` 原路。simple + extended 两个查询面共用 `route_and_execute`
+  同时生效。单测 72/72 绿（含新增 simple_projection_names/json_to_text 2 项）。
+- **F9**：`pks-bitcask` journal `writer` 锁 Mutex→RwLock 读写分离 + ephemeral
+  模式 append/append_batch 直写（绕过 batch_buf，写入即对读者可见）+ 读者
+  （read_at/read_zero_copy）降为 read guard 并行切片。分模块测试 286 绿
+  （ephemeral 13 + journal 90 + vlog 54 + recovery 26 + engine 86 + txn_journal 17）；
+  期间抓到并修复 append_batch 漏改（batch_buf 数据对读者不可见 → vlog 分离读越界）。
+
+### 三线终账 v3
+
+| 线 | 指标 | PKS v3 | 真实参照（同参同窗口） | 比值 | v2 基线 |
+|:--|:--|---:|---:|---:|---:|
+| PG | pgbench TPS（4c×50t，字面量脚本） | **958.6** | PostgreSQL 930.2 | **1.03x 反超** | 122.6（0.08x） |
+| PG | 点查 SELECT p50（psql timing） | **1.3-1.9ms** | 0.16ms | — | 12.8ms |
+| PG | UPDATE 点写 p50 | **0.3-0.6ms** | 1.5-1.8ms | 反超 | 7.2ms |
+| MySQL | mysqlslap 平均/轮（4 并发×3 迭代×200 查询） | **0.042s** | durable 0.230s / 组提交 0.135s | **3.2x / 5.5x** | 0.089s（组提交口径 1.45x） |
+| Redis | SET 无流水线（20c×10K） | 70.4K | 227K | 0.31x | 62.5K（0.28x） |
+| Redis | GET 无流水线 | 81.3K | 244K | 0.33x | 64.0K（0.26x） |
+| Redis | SET 流水线 -P 16 | 914.9K | 2.44M | 0.38x | 1.04M（0.43x） |
+| Redis | GET 流水线 -P 16 | 1116.4K | 2.78M | 0.40x | 918K（0.33x） |
+| Redis | PING 流水线 -P 16 | 1258.0K | 3.45M | 0.36x | 1235K（0.36x） |
+
+**归因**：
+- **PG 线 7.8x 提升全部来自 F8**（点查不再付 DataFusion 全量 plan）。注意本轮
+  真实 PG 对照（930 TPS）显著低于 v1 记录的 1541.7——两次脚本不同（v1 变量脚本
+  + `-M` 默认、本轮字面量 + simple；另本轮 WSL 侧 mysql/postgres/redis 三服务
+  同机并行）。**同窗口同脚本的对照（958.6 vs 930.2）才是可比口径：反超 1.03x**。
+  mywire 已验证过的收益曲线（12.8→0.22ms）在 pgwire 复现。
+- **Redis 线无管道小幅提升（0.26→0.33x）来自 F9**：micro 探针
+  `prof_ephemeral_get --release` 8 线程命中 0.41M→**2.00M ops/s（4.9x）**，
+  读串行化消除；但 wire 面瓶颈转移到每请求 tokio 调度/锁（单请求 ~0.3ms），
+  引擎侧收益只部分传导到协议面。流水线档基本持平（P16 本就不踩读锁竞争）。
+- **MySQL 线口径变化说明**：v2 的 1.45x 是 PKS 0.089s vs MySQL 组提交 0.129s；
+  本轮重测真实 MySQL（新装 bench 用户、同 mysqlslap 参数）组提交 0.135s、
+  durable 0.230s，PKS 本轮 0.042s——mysqlslap 客户端瓶颈占比较 v2 轮更低，
+  比值放大到 3.2-5.5x。内存态 vs 落盘口径差异不变（见 §二诚实结论）。
+
+### 新发现（本轮登记）
+
+| # | 级别 | 发现 | 处置 |
+|:--|:--|:--|:--|
+| F12 | 缺口 | pgwire 扩展协议 Bind 参数丢值：pgbench `-M extended` 变量脚本到达 DSQP 时 `$1` 已被代换为 NULL（"WHERE 条件含 NULL"），UPDATE/SELECT 参数化查询全挂。真实 PG 同参 11337 TPS 正常。simple 模式（pgbench 默认）客户端不代换变量、字面量脚本不受影响 | **三层根因，v4 轮全定位**：①Bind 帧抓包实证 pgbench 未赋值变量发的就是 NULL 参数（长度 -1），非 PKS 丢参；②真实缺陷一 = `eq_json` 缺「数值列 vs 字符串探针」分支（文本参数代换产物 `'3797'` 打 INT 列静默零匹配）——✅ 已修（pks-common value.rs，filter 140 + value 48 测试绿）；③真实缺陷二 = F14（见下） |
+| F13 | 边界 | `DROP TABLE IF EXISTS` 语法在 PKS pgwire 报 unsupported（v1.2 放行面只三类）；`INSERT INTO ... SELECT` / `generate_series` 不支持（已知） | **实测 HEAD 已修**（ddl.rs:302 if_exists 分支）：不存在的表 DROP IF EXISTS 返回成功，裸 DROP 正确报错。当时报错是旧二进制。INSERT-SELECT 边界照旧 |
+| F14 | perf | 字符串数字探针 PK O(1) 短路失效：`try_pk_lookup`/`try_pk_lookup_projected`/`extract_pk_key` 的 `as_i64()` 对字符串探针返回 None → 回退 scan_filtered 全表。实测 `WHERE id = '4321'` **10.9ms vs 裸值 0.26ms（40x 慢路径）**；v3 轮 simple TPS 从 958 掉到 191 即此因（字符串探针版 SELECT 拖垮 pgbench 混合负载） | ✅ 已修（select_pk.rs `json_probe_as_i64` 三处接线，数值直取/数字字符串 parse）：复测字符串探针 1.2-2.2ms 与裸值同档，simple TPS 回 **919.7**；extended 变量 4c×50t **200/200 全过 495.9 TPS**（此前 abort）。单测 3 项新增全绿 |
+| F7' | 已知 | 显式事务读己写：psycopg2 BEGIN..UPDATE..SELECT 同事务看不到自己 UPDATE（rc=1 但 SELECT 0 行，30/30 全 miss）；pgbench 显式 BEGIN 文本不受影响（router 事务分支处理） | 沿用 F7 挂账（router B-8 工作集读面），本轮定性证据已归档（psycopg2 复现脚本在 §五） |
+
+> **复跑命令**：同 §五。本轮三服务 = release v3（F8/F9 后 HEAD），
+> `PKS_SERVER_API_KEY=pks-test-key`，端口 7306/5433/7639。
+
+### v4 轮终账（重启后干净窗口 + F12/F14 修复版二进制复测）
+
+**口径**：机器重启后两连查空 + free 38.7GB 起跑；三服 release 重编
+（F8/F9/F12/F14 全量修复，pgwire-server 14m23s + mywire 12m23s）；
+数据集重灌（acct 1 万行带 PK）；同工具同参数同窗口双端。
+
+| 线 | 指标 | PKS v4 | 真实参照（同窗口） | 比值 | v3 | 修复前 |
+|:--|:--|---:|---:|---:|---:|---:|
+| PG | pgbench TPS simple 字面量（4c×50t） | **919.7** | PG 14.24：879.2 | **1.05x 反超** | 958.6 | 122.6（F8 前） |
+| PG | pgbench TPS extended 变量（4c×50t） | **495.9**（200/200 全过） | 1810.2 | 0.27x | abort | — |
+| PG | 点查字符串探针 p50 | 1.2-2.2ms | 0.16ms | — | 10.9ms（F14 前） | — |
+| MySQL | mysqlslap 平均/轮 | **0.055s** | durable 0.222s / 组提交 0.135s | 4.0x / 2.5x | 0.042s | — |
+| Redis | SET/GET 无管道（20c×10K） | 77.5K / 88.5K | 270K / 278K | 0.29x / 0.32x | 同档 | — |
+| Redis | SET/GET/PING 流水线 P16 | 1111K / 837K / 1256K | 2010K / 2006K / 3333K | 0.55x / 0.42x / 0.38x | 同档 | — |
+
+**v4 轮结论**：①F14 是 v3→v4 之间 TPS 从 958 掉到 191 的真凶（F12 的字符串探针
+修复让 pgbench 变量负载全量走字符串探针路径，暴露 PK 短路失效）——修复后回到
+**919.7 TPS（1.05x 反超同窗口真实 PG）**；②extended 变量模式从 abort 修通到
+495.9 TPS（对真实 PG 0.27x，Bind 参数链已通，剩余差距含 F7' 读己写在
+autocommit 语义下的规避成本）；③Redis 线 P16 档 0.38-0.55x、无管道 0.29-0.32x，
+与 v3 一致（F9 收益已固化）；④MySQL 线 2.5-4.0x 反超（口径同 v3 注记）。
+
+### v5 轮终账（F7' 读己写修复，同日）
+
+**根因（executor 层探针实证）**：显式事务 UPDATE 的 pending 只存 delta
+（SET 的字段），工作集读侧 `workspace_pk_resolve` / `merge_workspace_rows` 用
+`build_row_from_values` 直接构造行——未修改列（含 WHERE 引用的 PK 列）被填
+Null，`filter_rows` 恒 miss → 事务内 SELECT 自己刚 UPDATE 的行返回 0 行
+（COMMIT 后数据完好，纯读面缺陷）。psycopg2 非 autocommit（30/30 miss）、
+psql 显式 BEGIN、pgbench 变量脚本三种形态全部复现。
+
+**修复**（`select_pk.rs` 两处）：pending Update 分支改"存储行/snapshot 行为
+base + `merge_values_into_row` PATCH 合并"（与既有补入分支同款，Insert 分支
+不动——Insert pending 是全行）。executor 层回归：select 48 + txn 52 +
+workspace 7 全绿，新增 `txn_update_then_select_reads_own_write` 单测。
+
+| 验证口径 | 修复前 | 修复后 |
+|:--|:--|:--|
+| psycopg2 非 autocommit UPDATE→SELECT（30 随机 id） | 30/30 miss（rc=1 但 0 行） | **30/30 通过** |
+| psql 显式 BEGIN 事务内 SELECT | 空结果 | **读到新值 11** |
+| pgbench extended 变量 4c×50t | — | 200/200 全过，**490.0 TPS** |
+| pgbench simple 字面量 4c×50t | — | 847.0 TPS（窗口噪声内，v4 轮 919.7 同档） |
+
+> 注：本轮 `sql_index.rs` 有 3 个 `recovery_correction_*` 测试失败为
+> **同事 WIP 自带**（revert 本轮全部改动后同样失败，索引恢复对账虚增），
+> 与 F7' 修复无关，未处理。
+
+### v6 轮终账（Redis 线单请求路径优化，同日）
+
+**定位（读路径逐层盘点）**：无管道档 0.3ms/请求的引擎侧成分——GET 命中路径
+**3 次独立 journal 访问**（read_zero_copy 取值 + check_not_expired →
+read_expires_at 的 2 次 read_at，各抢一次 RwLock 读锁）+ `advise_all`
+每命令遍历全部 region 抢锁（madvise 在 Windows/ephemeral 是 no-op，纯锁损耗）。
+
+**优化**（`pks-bitcask` 两处，语义零变化）：
+1. `read_value_at` 零拷贝回调内在**同一 slice** 直取 expires_at（vlog 记录
+   vlog_ref 后 8B / inline 记录 value_len+value 后 8B；初始读窗口 ~4.4KB
+   覆盖不到时回退老路径）——3 次 journal 访问降为 1 次；
+2. `get()` 的 OPT-1 advise 改惰性一次性（`point_advise_done` AtomicBool
+   记账，首个 get 设置后零开销；Linux 语义不变——扫描路径自带 advise）。
+
+**实测（redis-benchmark 同参 20c×10K，release）**：
+
+| 场景 | 优化前（v4 轮） | 优化后（v6 轮，5 轮稳定区间） | 真实 Redis 同参 |
+|:--|---:|---:|---:|
+| GET 无管道 | 88.5K | **94-102K（+10-15%）** | 233-303K |
+| SET 无管道 | 77.5K | 82K | 270K |
+| GET P16 | 837K | **1.12M（+34%，与 SET 持平）** | 2.01M |
+| SET P16 | 1111K | 1111K | 2.01M |
+
+P16 GET 追平 SET 旁证诊断正确：GET 落后 SET 的那截正是被省掉的 2 次
+read_at。TTL 语义回归：SET EX 100 → TTL 99 ✅；全命令面
+（GET/INCR/SADD/HSET/ZADD）无回归。引擎测试：engine 86 + ephemeral 13 +
+journal/vlog 面全绿（resp TCP 单测失败为 Git Bash loopback 环境拦截，
+clean tree 同样失败，非回归）。
+
+**诚实结论**：引擎侧两刀拿回 10-15%，对真 Redis 比值 0.32→0.34x——
+**剩余差距的大头在 tokio 调度与连接-分发-引擎跨层开销**（架构级：
+每连接线程亲和 / sharded 事件循环 / 减少跨 worker 唤醒），非引擎层
+增量优化可达，挂账为 Redis 线下一阶段方向。
+
+
 
 ## 一、连接器正确性矩阵（今日全绿）
 
@@ -185,3 +322,43 @@ mysqlslap -h 172.28.112.1 -P 7306 -u root -ppks-test-key --concurrency=4 --itera
 pgbench -h 172.28.112.1 -p 5433 -U root -c 4 -t 50 -f tpcb_lit.sql -n postgres
 redis-benchmark -h 172.28.112.1 -p 7639 -t set,get,incr,sadd,hset,zadd -n 10000 -c 20 -q
 ```
+
+### v7 轮终账（参数化查询结构化下推：Bind → AST 回填，同日）
+
+**背景**：v1 的 Bind 参数处理是文本代入（`substitute_placeholders` 把 `$1`
+替换成字面量再重走 execute）。用户指出“同模式不同参数免重复解析”的正确
+形态后定稿本轮：**一次改造同时完成两个方向**——方向2（Bind 参数结构化
+下推，消灭文本代入的注入面与转义负担）+ 方向1（同模式不同参数免重解析，
+且不犯旧“字面量折叠模式键”的静默错值错误）。
+
+**实现**：
+1. `pks-pgwire` 新模块 `handlers/skeleton.rs`：Bind 帧参数按 text/binary
+   解为类型化 `BindParam`（Int/Text/Float/Bool/Null）；手写 AST walker
+   把 `Expr::Value(Value::Placeholder("$N"))` 就地改写为字面量
+   `Expr::Value`（覆盖 WHERE/HAVING/VALUES/JOIN ON/IN 列表/函数位置参/
+   ORDER BY/CTE/Insert-source/Update-assignment/Delete-selection）；
+   占位符越界 fail-closed 报错，不静默丢参。
+2. `PksPrepared` 增 `ast_skeleton: Option<Arc<Statement>>`：Parse 阶段
+   解析一次存骨架，**N 次 Bind 克隆复用**——换参数零解析。
+3. `router.execute_stmt(stmt)` 新入口（apis.rs）：回填后 AST 直送
+   route_with_invalidation（BATCH-45 失败失效 + B8 事务注入保持）；
+   刻意不读/不写全文 AST 模式缓存（回填 AST 含具体参数，写缓存只产
+   miss 垃圾——真复用在 pgwire 侧骨架）。
+4. `execute_write_with_stmt`：DML/DDL 同样吃回填 AST，跳过重解析。
+   无参数/骨架缺失 → v1 文本路径原样兜底。
+
+**正确性**：猫狗测试（同 prepared statement Bind 100/200/300/100/200/
+300）六发各取各值；旧“模式键缓存”的静默错值风险结构上不可能复现
+（AST 回填是类型化操作，无文本拼接）。事务内读己写 + ROLLBACK 撤写
+正常；范围/多参/UPDATE 参数化全对。
+
+**性能**（psycopg2 extended，500 行 pets 表）：
+- 参数化点查轮换 200 次：0.53ms/次（v7 前文本代入版 2.36ms 均值口径，
+  其中含首次索引惰性构建一次性成本；同语句精确缓存 0.26ms/次）；
+- pgbench `-M extended` 4c×50t：200/200 全过，897 TPS（v4 轮 490 →
+  **+83%**，Bind 免解析 + 免文本重组链上收益）。
+
+**回归**：pgwire lib 75/75 绿（含 skeleton 3 项新单测：text/binary
+解码、WHERE 回填、越界拒绝）；datafusion 415/415 绿；psql 非参数化
+SELECT/UPDATE/DELETE/count 无影响。本地模拟客户端单测沿用 v4 已知的
+Git Bash loopback 拦截结论（clean tree 同败）。

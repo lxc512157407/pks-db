@@ -144,7 +144,9 @@ pub(crate) async fn route_and_execute(
     }
     match classify_sql(sql)? {
         SqlCategory::Query => {
-            let (fields, rows) = plan_and_execute(ctx, sql, max_rows).await?;
+            // F8 双路快路径：简单 SELECT 先走 router（DSQP 直译/DF 缓存直出），
+            // 复杂查询回落 plan_and_execute 的 DF 原路（见 core_exec.rs）
+            let (fields, rows) = plan_and_execute_routed(ctx, router, sql, max_rows).await?;
             Ok(vec![query_response(fields, rows)])
         }
         SqlCategory::Dml | SqlCategory::Ddl => {
@@ -240,7 +242,7 @@ pub(crate) fn is_catalog_query(sql: &str) -> bool {
 /// 实现口径：目录查询是低频路径，每次命中构建快照（entity_graph 遍历 +
 /// 数组构造，毫秒级）；结果全列直出（WHERE 过滤由调用方——sqlsmith 不
 /// 带 WHERE 拉全量目录）。
-async fn try_catalog_gateway(
+pub(crate) async fn try_catalog_gateway(
     ctx: &PksSessionContext,
     db: &Arc<PksDb>,
     router: &Arc<PksSqlRouter>,
