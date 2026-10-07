@@ -129,6 +129,10 @@ impl crate::storage::pks_backend::StorageBackend for EmptyStorageBackend {
             snapshot: std::collections::HashMap::new(),
             begin_ts: 0,
             commit_ts: None,
+            // plan61 P1.1 补全（无状态计算面空事务）：与同事同批
+            // integration_tests/wal_hook/failpoint_tests 写法一致，
+            // default = ReadCommitted——stateless 面无并发写冲突面。
+            isolation_level: pks_common::backend_utils::IsolationLevel::default(),
         })
     }
     fn commit(&self, _: &str) -> crate::error::PksResult<()> {

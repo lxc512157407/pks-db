@@ -67,6 +67,9 @@ impl PaxBackend {
             snapshot: HashMap::new(),
             begin_ts,
             commit_ts: None,
+            // plan61 P1.1：storage 层事务默认 RR（executor OCC 校验无条件
+            // 生效的历史语义保持；executor 侧按 SET TRANSACTION 覆写）。
+            isolation_level: pks_common::backend_utils::IsolationLevel::default(),
         };
         self.transactions
             .write()
@@ -80,6 +83,21 @@ impl PaxBackend {
             self.timestamp_oracle.commit(txn.begin_ts);
         }
         self.transactions.write().remove(txn_id);
+        Ok(())
+    }
+
+    /// plan61 P1.1：覆写已开始事务的隔离级别（SET TRANSACTION 在事务内
+    /// 声明的落点——PG 语义：事务内 SET 影响本事务后续语句）。
+    /// 事务不存在 = 静默 Ok（executor 侧权威存储 default_isolation_level；
+    /// storage 记录仅诊断/快照语义用，非权威判据）。
+    pub fn set_txn_isolation(
+        &self,
+        txn_id: &str,
+        level: pks_common::backend_utils::IsolationLevel,
+    ) -> PksResult<()> {
+        if let Some(mut txn) = self.transactions.write().get_mut(txn_id) {
+            txn.isolation_level = level;
+        }
         Ok(())
     }
 

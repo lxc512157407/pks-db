@@ -1,6 +1,6 @@
 use super::columns::{ColumnarChunk, RangeHint, SealedRegionMeta};
 use super::varlen::{VarLenBuffer, values_to_compact};
-use crate::transaction::Transaction;
+use crate::transaction::{IsolationLevel, Transaction};
 use crate::value::{CompactValue, Row};
 use std::collections::HashMap;
 /// 流式列扫描的 chunk 迭代器（`scan_columns_iter` 返回值）。
@@ -840,6 +840,7 @@ mod storage_trait_default_impl_tests {
                 snapshot: Default::default(),
                 begin_ts: 0,
                 commit_ts: None,
+            isolation_level: IsolationLevel::default(),
             })
         }
         fn commit(&self, _txn_id: &str) -> crate::error::PksResult<()> {
@@ -979,6 +980,7 @@ mod storage_trait_delegation_matrix_tests {
                 snapshot: HashMap::new(),
                 begin_ts: 0,
                 commit_ts: None,
+            isolation_level: IsolationLevel::default(),
             })
         }
         fn commit(&self, _id: &str) -> crate::error::PksResult<()> {

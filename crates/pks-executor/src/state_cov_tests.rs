@@ -355,3 +355,68 @@ fn batch_txn_unknown_table_err_propagates_and_rolls_back() {
         );
     })
 }
+
+// ===== plan61 P1.1：wait-for 死锁检测 =====
+
+#[test]
+fn deadlock_cross_lock_detected_immediately() {
+    let e = executor();
+    let e = Arc::new(e);
+    admin(&e, |e| {
+        // A 持 t1、B 持 t2（显式事务锁跨语句持有的经典死锁布局）——
+        // 两线程真实并发：顺序单线程无法构造互等边。
+        e.acquire_write_lock("t1", Some("txnA")).expect("A 获 t1");
+        e.acquire_write_lock("t2", Some("txnB")).expect("B 获 t2");
+    });
+    let e2 = Arc::clone(&e);
+    let e3 = Arc::clone(&e);
+    let a_done = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let b_done = std::sync::Arc::clone(&a_done);
+    // A 申请 t2（等 B）、B 申请 t1（等 A）——交叉即环
+    let ta = std::thread::spawn(move || {
+        admin(&e2, |e| {
+            a_done.wait();
+            e.acquire_write_lock("t2", Some("txnA"))
+                .err()
+                .map(|e| e.to_string())
+        })
+    });
+    let tb = std::thread::spawn(move || {
+        admin(&e3, |e| {
+            b_done.wait();
+            // 略迟于 A 起步保证 A 的等待边先落表（环检测从 B 侧发起）
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            e.acquire_write_lock("t1", Some("txnB"))
+                .err()
+                .map(|e| e.to_string())
+        })
+    });
+    let ea = ta.join().unwrap();
+    let eb = tb.join().unwrap();
+    // 至少一方（通常两方都）拿到死锁错误——判定的是环的存在
+    let detected = [ea.as_deref(), eb.as_deref()]
+        .iter()
+        .any(|m| m.is_some_and(|m| m.contains("deadlock detected")));
+    assert!(detected, "交叉持锁必须判死锁（A={ea:?} B={eb:?}）");
+    admin(&e, |e| {
+        e.release_all_write_locks("txnA");
+        e.release_all_write_locks("txnB");
+    })
+}
+
+#[test]
+fn deadlock_false_positive_free_when_holder_not_waiting() {
+    let e = executor();
+    admin(&e, |e| {
+        // A 持 t1 但**不在等任何表**——B 申请 t1 只是普通排队，不是死锁。
+        e.acquire_write_lock("t1", Some("txnA")).expect("A 获 t1");
+        // 直接调内部检测：waiter=txnB 等 t1（holder=txnA，A 无等待边）⇒ 无环
+        e.wait_for.insert("txnB".into(), "t1".into());
+        assert!(
+            e.check_wait_cycle("txnB").is_none(),
+            "holder 不在等待 ⇒ 无环（排队非死锁）"
+        );
+        e.wait_for.remove("txnB");
+        e.release_all_write_locks("txnA");
+    })
+}

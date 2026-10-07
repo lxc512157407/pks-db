@@ -10,7 +10,7 @@
 use pks_common::error::{PksError, PksResult};
 use crate::bitcask_backend::open::BitcaskBackend;
 use crate::bitcask_backend::serialize::deserialize_row_with_graph;
-use pks_common::backend_utils::Transaction;
+use pks_common::backend_utils::{IsolationLevel, Transaction};
 use pks_common::backend_utils::TransactionStatus;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -41,6 +41,7 @@ impl BitcaskBackend {
             snapshot: HashMap::new(),
             begin_ts,
             commit_ts: None,
+            isolation_level: IsolationLevel::default(),
         };
 
         txns.insert(txn_id.to_string(), txn.clone());

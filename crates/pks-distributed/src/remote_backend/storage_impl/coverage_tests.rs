@@ -185,6 +185,7 @@ impl StorageBackend for MemStorage {
             begin_ts: 0,
 
             commit_ts: None,
+            isolation_level: crate::storage::pks_backend::IsolationLevel::default(),
 
         })
 

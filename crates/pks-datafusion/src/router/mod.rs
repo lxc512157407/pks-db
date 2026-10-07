@@ -185,6 +185,8 @@ mod ctas_column_security_tests;
 #[cfg(test)]
 mod create_view_tests;
 #[cfg(test)]
+mod set_transaction_tests;
+#[cfg(test)]
 mod grant_revoke_tests;
 #[cfg(test)]
 mod update_returning_tests;

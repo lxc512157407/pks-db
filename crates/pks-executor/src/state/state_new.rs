@@ -103,6 +103,7 @@ impl DsqpExecutor {
                 }
             },
             txn_start_times: RwLock::new(HashMap::new()),
+            default_isolation_level: RwLock::new(pks_common::backend_utils::IsolationLevel::default()),
             txn_finalized: RwLock::new(HashMap::new()),
             diskann_indices: {
                 #[cfg(feature = "vector-search")]
@@ -222,6 +223,7 @@ impl DsqpExecutor {
             table_generations: Arc::new(DashMap::new()),
             txn_write_guards: parking_lot::Mutex::new(HashMap::new()),
             held_write_tables: RwLock::new(HashMap::new()),
+            wait_for: dashmap::DashMap::new(),
             txn_workspace: parking_lot::Mutex::new(HashMap::new()),
             txn_savepoints: parking_lot::Mutex::new(HashMap::new()),
             cdc_manager: {

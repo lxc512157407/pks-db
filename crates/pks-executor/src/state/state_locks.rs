@@ -18,6 +18,21 @@ impl DsqpExecutor {
         {
             return Ok(None);
         }
+        // plan61 P1.1 死锁检测：显式事务在阻塞前登记 wait-for 边（ waiter→table）
+        // 并做环检测——A 等 T（B 持）且 B 等 U（A 持）即死锁，立即 Deadlock
+        // 错误返回，不等 5s 超时。自动提交（txn None）无等待身份不登记。
+        let edge_guard = txn_id.map(|tid| {
+            self.wait_for.insert(tid.to_string(), table.to_string());
+            tid.to_string()
+        });
+        if let Some(ref tid) = edge_guard
+            && let Some(cycle) = self.check_wait_cycle(tid)
+        {
+            self.wait_for.remove(tid);
+            return Err(PksError::TransactionError(format!(
+                "deadlock detected: {cycle}"
+            )));
+        }
         let lock = self
             .table_locks
             .entry(table.to_string())
@@ -26,6 +41,10 @@ impl DsqpExecutor {
         let guard = lock
             .try_write_for(txn_id, Self::TABLE_LOCK_TIMEOUT)
             .map_err(|_| PksError::DatabaseError("timed out waiting for table write lock (possible deadlock)".into()))?;
+        // 拿到锁（或失败返回）后摘除等待边——此刻已非等待者
+        if let Some(tid) = edge_guard {
+            self.wait_for.remove(&tid);
+        }
         // 显式事务：持久持有到 commit/rollback
         if let Some(tid) = txn_id {
             self.store_write_guard(tid.to_string(), table.to_string(), guard);
@@ -70,6 +89,48 @@ impl DsqpExecutor {
         self.held_write_tables_for(txn_id)
             .map(|tables| tables.contains(table))
             .unwrap_or(false)
+    }
+
+    /// plan61 P1.1：表 → 当前写锁持有者（反转 held_write_tables）。
+    /// 无持有者（锁空闲）返回 None。活跃事务数小，线性扫可忍。
+    pub(crate) fn write_lock_holder_of(&self, table: &str) -> Option<String> {
+        let held = self
+            .held_write_tables
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        held.iter()
+            .find(|(_, tables)| tables.contains(table))
+            .map(|(txn, _)| txn.clone())
+    }
+
+    /// plan61 P1.1：wait-for 环检测。`waiter` 正要申请 `table`（其 wait_for 边
+    /// 已登记）——沿 holder 链走：holder 若也在等别的表，递归下钻；
+    /// 走到 `waiter` 自身 = 环（死锁）。返回 Some(环路径描述) 供错误消息。
+    ///
+    /// 有界迭代（上限 = 活跃事务数）防边表病态时空转；无环返回 None。
+    pub(crate) fn check_wait_cycle(&self, waiter: &str) -> Option<String> {
+        let mut path: Vec<String> = vec![waiter.to_string()];
+        let mut cursor = waiter.to_string();
+        // 上限：当前 wait_for 边数 + 2（环长 ≤ 边数；+2 容让并发插入）
+        let max_steps = self.wait_for.len() + 2;
+        for _ in 0..max_steps {
+            // cursor 在等哪张表？
+            let table = self.wait_for.get(&cursor).map(|v| v.clone())?;
+            // 那张表被谁持着？
+            let holder = self.write_lock_holder_of(&table)?;
+            if holder == waiter {
+                // holder 链条回到起点 ⇒ 环闭合
+                path.push(format!("{holder}(holds {table})"));
+                return Some(path.join(" -> "));
+            }
+            // holder 尚不在等待中（不在 wait_for）⇒ 链断，无环
+            if !self.wait_for.contains_key(&holder) {
+                return None;
+            }
+            path.push(format!("{holder}(holds {table})"));
+            cursor = holder;
+        }
+        None
     }
 
     /// 持久化写锁 guard 到事务范围（显式事务，commit/rollback 时由 release_* 释放）。

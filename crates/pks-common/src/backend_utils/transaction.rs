@@ -7,4 +7,4 @@
 //! （Plan34 S3-b：类型已下沉 pks-common::transaction，原位 re-export 保持
 //! `crate::storage::pks_backend::{Transaction, TransactionStatus}` 零改动。）
 
-pub use crate::transaction::{Transaction, TransactionStatus};
+pub use crate::transaction::{IsolationLevel, Transaction, TransactionStatus};

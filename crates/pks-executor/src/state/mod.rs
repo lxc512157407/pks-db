@@ -144,6 +144,11 @@ pub struct DsqpExecutor {
     pub(crate) embed_config: (),
     /// 事务开始时间映射 (txn_id -> Instant)
     pub(crate) txn_start_times: RwLock<HashMap<String, std::time::Instant>>,
+    /// plan61 P1.1：会话默认隔离级（SET TRANSACTION ISOLATION LEVEL 落点）。
+    /// begin 时继承进 Transaction；事务内 SET 覆写该值影响下次 begin。
+    /// RwLock 而非 AtomicU8——三值枚举，原子表达反而绕。
+    /// 默认 RR：与 OCC first-committer-wins 无条件校验的历史语义对齐。
+    pub(crate) default_isolation_level: RwLock<pks_common::backend_utils::IsolationLevel>,
     /// 已终结事务登记（txn_id -> finalize 时刻）——plan41 §11.20 幂等契约恢复：
     /// COMMIT 成功/失败清理后登记，二次 COMMIT 据此区分"已终结"（幂等成功）
     /// 与"从未开始"（拒绝）。TTL 扫描顺带清理防泄漏。
@@ -310,6 +315,11 @@ pub struct DsqpExecutor {
     /// 事务已持写锁的表名集合（txn_id → {table}）。与 `txn_write_guards` 配合：
     /// guards 持锁，此集合做重入/自跳过判断（guards 内无表名）。
     pub(crate) held_write_tables: RwLock<HashMap<String, std::collections::HashSet<String>>>,
+    /// plan61 P1.1：wait-for 死锁检测边表（waiter_txn → 正在等待的表）。
+    /// `acquire_write_lock` 阻塞**前**登记、拿到锁/失败后摘除；`check_wait_cycle`
+    /// 沿 holder 链走环：A 等 T（B 持）→ B 等 U（A 持）即死锁——
+    /// 立即返回 Deadlock 错误，不等 5s 超时。显式事务专用（自动提交无等锁身份）。
+    pub(crate) wait_for: dashmap::DashMap<String, String>,
     /// D6: 集群扩缩容调度器（None = 未启用）。dispatch_post 在 DML 成功后调 inc_requests。
     #[cfg(feature = "distributed")]
     pub(crate) cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>>,

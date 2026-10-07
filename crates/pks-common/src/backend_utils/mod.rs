@@ -10,5 +10,5 @@ pub mod transaction;
 pub mod utils;
 
 pub use timestamp::TimestampOracle;
-pub use transaction::{Transaction, TransactionStatus};
+pub use transaction::{IsolationLevel, Transaction, TransactionStatus};
 pub use utils::{apply_update_operation_to_value, eval_filter_op, eval_filter_op_logical, filter_rows, project_fields};

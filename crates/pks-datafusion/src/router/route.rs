@@ -920,11 +920,55 @@ impl PksSqlRouter {
             // find config namespace"。收编语义：隔离级别/只读等事务修饰按
             // no-op 接受（引擎事务模型不受这些提示影响，与 DuckDB 对未知
             // session 变量的宽松面一致），白名单会话变量静默接受。
+            //
+            // plan61 P1.1 修订（2026-10-08）：SET TRANSACTION ISOLATION LEVEL
+            // 由 no-op 升级为**落态**——合法值解析进 executor 会话默认隔离级
+            // （begin 继承 + commit 按级校验强度分级）；非法值拒绝（22023，
+            // PG semantics）而非静默接受——"接受即撒谎"违反诚实拒绝纪律。
+            // 同时保持 READ ONLY / 其他事务修饰的 no-op 收编（引擎无对应物）。
             if let Statement::Set(set) = stmt {
-                use sqlparser::ast::Set;
+                use sqlparser::ast::{Set, TransactionIsolationLevel, TransactionMode};
                 let accepted = match set {
-                    // SET [SESSION|LOCAL] TRANSACTION ISOLATION LEVEL ... / READ ONLY
-                    Set::SetTransaction { .. } => true,
+                    // SET [SESSION|LOCAL] TRANSACTION ISOLATION LEVEL ... / READ ONLY。
+                    // sqlparser 0.62 形状：modes: Vec<TransactionMode>（非字段化
+                    // isolation_level）；本内核只解析其中的 IsolationLevel 臂，
+                    // AccessMode（READ ONLY/WRITE）与其修饰保持 no-op 收编。
+                    Set::SetTransaction { modes, .. } => {
+                        use pks_common::backend_utils::IsolationLevel;
+                        // modes 里首个隔离级臂（合法 SQL 至多一个）
+                        let iso = modes.iter().find_map(|m| match m {
+                            TransactionMode::IsolationLevel(lvl) => Some(*lvl),
+                            TransactionMode::AccessMode(_) => None,
+                        });
+                        match iso {
+                            // sqlparser 枚举 → SQL 标准关键词串
+                            Some(TransactionIsolationLevel::ReadCommitted)
+                            | Some(TransactionIsolationLevel::RepeatableRead)
+                            | Some(TransactionIsolationLevel::Serializable) => {
+                                let level =
+                                    IsolationLevel::from_sql_keyword(&iso.unwrap().to_string())
+                                        .expect("已匹配的合法级");
+                                self.db.executor.set_isolation_level(level);
+                                tracing::debug!(
+                                    isolation = level.as_sql_keyword(),
+                                    sql, "SET TRANSACTION ISOLATION LEVEL 生效（会话默认）"
+                                );
+                                return Ok(RouteResult::DataFusion(vec![]));
+                            }
+                            // READ UNCOMMITTED：引擎无脏读实现——拒绝而非静默
+                            // 接受（静默 = 客户端以为生效了，违反诚实拒绝纪律）。
+                            // SNAPSHOT 等方言级同理保守拒绝。
+                            Some(other) => {
+                                return Err(datafusion::error::DataFusionError::Plan(format!(
+                                    "unsupported isolation level: {other} (supported: READ COMMITTED, REPEATABLE READ, SERIALIZABLE)"
+                                ))
+                                .into());
+                            }
+                            // 无隔离级臂（纯 READ ONLY / SET TRANSACTION SNAPSHOT=x）：
+                            // 维持 no-op 收编（引擎无对应物，DuckDB 同款宽松面）
+                            None => true,
+                        }
+                    }
                     // SET var = value：变量名（去 @@/点路径首段）在白名单
                     Set::SingleAssignment { variable, .. } => {
                         let name = variable
