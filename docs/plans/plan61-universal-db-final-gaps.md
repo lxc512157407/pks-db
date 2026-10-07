@@ -23,7 +23,7 @@
 ## 二、P1（接近生产必需）
 
 1. **隔离级可声明化 + 死锁检测**。【✅已收口 2026-10-08，commit ac5ed419】①SET TRANSACTION ISOLATION LEVEL 从 no-op 升级为落态（`IsolationLevel` 枚举 + route `Set::SetTransaction` modes 解析 + executor 会话默认态 + begin 回显；READ UNCOMMITTED/SNAPSHOT 诚实拒绝——引擎无脏读实现）；commit 分级（RC 跳 OCC first-committer-wins / RR·SR 执行；默认 RR 保持历史校验语义无倒退）。②wait-for 死锁检测（`wait_for` 边表 + `check_wait_cycle` holder 链走环）：交叉持锁**立即**返回 Deadlock 错误，不等 5s 超时；虚阴防护测试锚定（holder 不在等待=排队非死锁）。12 项测试（common 3 解析/默认/分级 + executor 4 落态/回显/分级/事务内SET + route 3 端到端 + 死锁并发 2）；executor 1070 / storage 1336 / common 802 全绿。
-2. **SQL 兼容长尾**：mtr v5 17305 err 中 Top30≈5000 已归类，约七成长尾待指纹归类；③⑤ 方法已验证可复制。点名小项：INSERT RETURNING、ALTER COLUMN TYPE 真实变更（G-02 storage 钩子）。
+2. **SQL 兼容长尾**。【✅归类已收口 2026-10-08】长尾 5648 全量归类完成（`scripts/slt_err_tail_classify.py` + 登记册 `docs/design/sql-compat-longtail-registry-20261008.md`）：三分 = A 可收编 3262（65%：未点名 Invalid function 1580 / sqltorel-ast 507 / 位运算 246 / string_agg 229 / 日期函数 89 等，收编样板=math_functions 16 处批量模式）/ B 合理拒绝 1211（24%：EXPLAIN 形态 468 / 锁服务 243 / 字符串 PK 79 / 正则方言 78 等）/ C 语料摩擦 553（11%：perf_schema 277 / CALL 浅层 80 / runner 事务 ~180）。与 Top30 归并：合理拒绝+摩擦过半，75.9%=诚实基线。点名小项转 §六 待办：INSERT RETURNING（A 小件）、ALTER COLUMN TYPE 真实变更（A 中件，G-02 钩子）、create.slt root-cause（C 但阻塞全量完整性）。
 3. **plan53 super-MVCC**：三项正解（OCC 乐观验证 / key 级写写验证 / 文件快照 AS OF）已定未施，排期在 plan46 batch-1 后。
 
 ## 三、P2（规模化与生态）
@@ -46,10 +46,11 @@ PG L3（追平 PG 通用 OLTP 水位）/ PAX v6 / SSI（省 2 人月）/ 替代�
 ## 六、执行顺序
 
 ~~测量门（已完成）→ P0.1 持久化索引 → P0.4 写并发缓解评估 → P0.3 Item1 收尾三件 → P0.2 Item2 收尾 → P1.1 隔离可声明化 → 其余按梯队。~~
-**2026-10-08 状态：P0 全批次 + P1.1 收口**（§一四项 ✅ + §二.1 ✅）。P0 剩余仅
-F9 案③（读读 journal 串行，阻塞于同事 journal WIP 脏面，不可预先做）。
-下一顺位：P1.2 SQL 长尾指纹归类（mtr v5 17305 err 约七成长尾，③⑤ 方法已验证
-可复制）；P1.3 plan53 super-MVCC 三正解（排期在 plan46 batch-1 后）；
+**2026-10-08 状态：P0 全批次 + P1.1 + P1.2 归类收口**（§一四项 ✅ + §二.1 ✅ + §二.2 ✅）。
+P0 剩余仅 F9 案③（读读 journal 串行，阻塞于同事 journal WIP 脏面，不可预先做）。
+下一顺位（§六 点名小项，按 A 类收编优先级）：①INSERT RETURNING（A 小件）；
+②ALTER COLUMN TYPE 真实变更（A 中件，G-02 storage 钩子）；③P1.3 plan53
+super-MVCC 三正解（排期 plan46 batch-1 后）；④create.slt root-cause（独立议题）。
 P2/P3 梯队见下。
 
 ## 七、执行日志（滚动追加）
