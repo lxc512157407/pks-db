@@ -62,6 +62,14 @@ impl PksTableProvider {
     /// 就地声明避免 datafusion→executor 循环依赖）。
     const UID_FIELD: &str = "_pks_uid";
 
+    /// 无主键表的代理主键列名（db_ddl 注入，plan61 P0.2）。注入时未标 hidden
+    /// （SELECT/WHERE 可定位行的意图），但 DataFusion 的 `INSERT ... VALUES`
+    /// 行宽校验用同一 schema——可见会让每张无 PK 表的 INSERT 全部报
+    /// "Inconsistent data length"（pg-regress v4 实测 480 处，2026-10-08）。
+    /// 与 `_pks_uid` 同款纪律：INSERT 是基本盘，DF 面剔除；存储/DSQP 面
+    /// 照常读写（insert_main 回填不受影响）。
+    const SEQ_FIELD: &str = "_pks_seq";
+
     pub fn new(
         storage: Arc<dyn StorageBackend>,
         table: impl Into<String>,
@@ -72,11 +80,14 @@ impl PksTableProvider {
             // 建表注入，V3 列序绑定不能回溯改 schema），但它是行身份实现细节
             // 不属于用户 schema——SQL 语义下 SELECT * 不应暴露（slt_good 多表
             // JOIN 实测 12 列 vs 期望 9 列，hash 值数不符 324 vs 243）。
+            // _pks_seq 同理剔除（见 SEQ_FIELD 注释：INSERT 行宽校验炸）。
             // GSI/后台回填走 storage 层不经此 provider，不受影响。
             visible_fields: entity
                 .fields
                 .iter()
-                .filter(|f| !f.hidden && f.name != Self::UID_FIELD)
+                .filter(|f| {
+                    !f.hidden && f.name != Self::UID_FIELD && f.name != Self::SEQ_FIELD
+                })
                 .cloned()
                 .collect(),
             storage,

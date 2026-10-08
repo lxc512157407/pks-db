@@ -112,7 +112,7 @@ mod mock_storage {
         fn flush(&self) -> PksResult<()> { Ok(()) }
         fn begin(&self, _: &str) -> PksResult<pks_distributed::storage::pks_backend::Transaction> {
             use pks_distributed::storage::pks_backend::{Transaction, TransactionStatus};
-            Ok(Transaction { txn_id: String::new(), status: TransactionStatus::Active, snapshot: std::collections::HashMap::new(), begin_ts: 0, commit_ts: None })
+            Ok(Transaction { txn_id: String::new(), status: TransactionStatus::Active, snapshot: std::collections::HashMap::new(), begin_ts: 0, commit_ts: None, isolation_level: Default::default() })
         }
         fn commit(&self, _: &str) -> PksResult<()> { Ok(()) }
         fn rollback(&self, _: &str) -> PksResult<()> { Ok(()) }
