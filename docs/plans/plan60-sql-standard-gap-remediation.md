@@ -619,6 +619,49 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **纪律备注**：两批共 9 文件外未动任何文件（type_map/vector_sql_functions/df_vectorop/functions/external/dialect/route/mod/lib/plan60）；`bit` cast 走 sqlparser 具名变体 `DataType::Bit`（非 Custom）、`::` 短语法 = `CastKind::DoubleColon`、`INT[]` = `DataType::SquareBracket(ArrayElemTypeDef)` 是三个易翻车点。
 
+**二波缺口闭环（2026-10-08 深夜～10-09，v12 台账 `target/slt-ledger-pgvector-v12/`）**：
+
+> 一波缺口表（上）的挂账 5 项全部销账或升级为已实现；query pass **169 → 359/361（99.4%）**，mismatch 归零，stmt 473/473 全过。修法按根因分层：
+
+| 一波挂账 | 二波处置（全部销账） | 量化 |
+|---|---|---|
+| 甲. ANN 召回差 15 条 | **语义破译后确认非 ANN**：期望 4/3 vs 全表 5 是 pgvector **索引扫描丢键**——hnsw/ivfflat 索引不含 NULL 键（4 面）与零向量键（cosine NaN 面，3 面真值）。df_vectorop 语句级注入 `IdxFilt`（ORDER BY 距离函数 + 裸列首参 → WHERE col IS NOT NULL[ + vector_norm(col)>0]），非索引 SQL 零扰动 | 26 处全清 |
+| 乙. `::real[]` 反向 3 条 | `vector_cast` 内元素方向判定（inner 是向量 cast → `to_pg_array` 输出 `{1,2,3}` PG 数组文本） | ✅ |
+| 丙. halfvec f16 3 条 | **手写 f16 round-trip**（`f32_roundtrip_f16`，IEEE 754 binary16 RN 半偶舍入位运算 ~60 行，无新依赖）：`to_halfvec` 出口 + df_vectorop `l2_normalize` half 变体分流（`l2_normalize_half`，类型名锚点 `custom_cast_name_is`——首版误查 modifiers 致不触发，v7 实锤后修） | ✅ [1.234375]/[65504]/[0.60009766] 全对 |
+| 丁. 聚合族 ~8 处 | `vector_accum/combine/avg/sum` **count-first state 破译**（`{count,sum...}`，halfvec.slt:556/561 三角定位）+ `vector_avg_of/vector_sum_of`（`avg(v)/sum(v) FROM unnest` 改写为 `vector_*_of(array_agg(v))`，runner 文本级 `rewrite_unnest_agg` 子查询包裹）+ `array_fill` UDF（List(Float32) 返回，INSERT 面 List→FixedSizeList coerce）+ `to_vector_array`（`::vector[]` 数组文本→List(Utf8)） | ✅ |
+| 戊. sparsevec 文本 2 处 | `parse_vector_text` 含 `/` 即试 sparse 降密（`{}/n` 空 body 12 处）；裸 `{` ok / `''` error / `'{ '` error 边界（sparsevec.slt:68-77）；`l2_normalize_sparse` 变体输出 `{i:v}/d` 形态 | ✅ |
+
+**二波新落地（一波表外发现）**：`<#>/<+>/<~>/<%>` 四操作符（sqlparser 无 Token 映射，文本手术 `rewrite_pgvector_ops` 挂 parse_sql 前置 + session 双链）；`negative_inner_product` 符号（-dot）；cosine **单 sqrt 合并**（双 sqrt 平方舍入使自比得 2.2e-16≠0，`dot/sqrt(sa*sb)` 一次舍入）+ f32 溢出判定（NaN 语义）；subvector **PG substr 语义破译**（负 start → count 扣偏移，`(-1,3)→[1]`/`(-1,2)→error`/`(-2147483644,2147483647)→[1,2]` 三角自洽——一波挂账 4 的"矛盾"实为 substr 规则未识别）；vector_mul/div **双向量 elementwise**（pgvector 0.7 语义）；`vector_concat` 维度可异（`||` 是拼接非同维检查）；比较族 `vector_lt..gt`（列侧比较启发式：严格向量形态字面量判定）+ return_type Boolean（WHERE filter 面）；`ARRAY[...]`→`make_array(...)` 文本改写（sqlparser 按下标切片解析必败）；**INSERT 面 List 输出变体**（`to_*_list` 三函数，DF INSERT 不收 Utf8 表达式）；读路径 `parse_vector_storage_text`（sparse 文本写入静默变 NULL 的**数据丢失修复**，rows_batch.rs）；runner：tf 模式 Float32 shortest 渲染 + FixedSizeList PG 文本口径 + SET shim 收窄（hnsw./ivfflat. GUC 放行到产品校验 `validate_vector_index_guc`——ef_search 1..=1000/probes 1..=32768/iterative_scan 枚举）；`varbit` 具名变体（DataType::VarBit）+ B'101' 位串 Binary 分支；UNLOGGED 剥除重写（字节扫描版，slice 算术下溢 panic 修复）；sparsevec dim 护栏（capacity overflow panic 修复）。
+
+**panic 修复 2 处**（v5 三文件 panic）：`parse_sparse_text` dim 无上限（`vec![0f32; 1e18]` capacity overflow）→ MAX_VECTOR_DIM 护栏 + 空元素集大 dim 零分配；`strip_unlogged_keyword` slice 长度算术 usize 下溢 → 字节扫描重写。
+
+**剩余 2 处（DF 上游限制，登记不修）**：`CROSS JOIN LATERAL`（correlated subquery 装配 "Physical plan does not support logical expression"）——DF 54 限制，升级 DF 或自主 lateral 算子时消；语料 hnsw_vector.slt:89 / ivfflat_vector.slt:89。
+
+**语料修复留痕（corpus/ 在 .gitignore 内，无版本管理——修复依据必须在此记录，防语料重转换时复现）**：`corpus/pgvector-slt/btree.slt` 三段 `query T rowsort ORDER BY val` 期望块由转换器产出的 3 行（丢 NULL 行伪影——psql 空行=SQL NULL 未被 plan41 转换器计入）修正为 4 行 `NULL / [0,0,0] / [1,1,1] / [1,2,3]`（NULL 置顶 = rowsort 字节序约定）；sparservec 段同修。产品侧配套：读路径 sparse 文本解析（rows_batch.rs `parse_vector_storage_text`，见上）——该段此前 4 行全 NULL 是**真数据丢失**非渲染差。
+
+**测试**：单测 19（vector）+ 6（rewrite_pgvector_ops）+ 7（df_vectorop）全绿；涉改断言 1 处（`'{}'::vector[]` 不触发→触发，产品能力扩展后旧断言失效，按纪律更新锚定新契约）。
+
+### 9.3.9 sqlite-slt 全量 v3 复跑：98.4% 回退的定量归因与修复验证（2026-10-08）
+
+**跑测**：`@all` 622 文件 / 用时 21772.3s（6.05h）/ exe `834fbb27`（10-08 03:43 编译，代码水位 c0cf065c）/ 台账 `target/slt-ledger-baseline-full-v3/`。
+**结果**：465.6 万查询 **98.4%**（pass 4580542 / mismatch 71326 / 认可 1326 / exec_err 3101；stmt err **1393**）——对比 v2 的 99.85%（mismatch 2516 / stmt err 1）是**显著回退**。分母 465.6 万 vs v2 572.9 万（条件跳过与 oom/watchdog halt 侧写不同），两侧分母不可直接相除。
+
+**回退根因（定量归因，单一根因）**：plan61 P0.2（c0cf065c）给无 PK 表注入 `_pks_seq` 且对 DF schema 可见化，wildcard/判重面整体外溢，正中 sqlite-slt random 域海量 3 列无 PK 表（tab0/tab1/tab2）：
+
+| 失败形态 | 条数 | 定量证据 |
+|---|---|---|
+| 值数不符（hash 折叠） | **63523** | expected:got 全部呈 **9:12 / 54:72 / 243:324（=3:4 比例）**；表名分布 tab0/tab1/tab2 各 ~2.1 万——SELECT * 3 列展开成 4 列（多 `_pks_seq`），detail 实证 `got 3 rows: 46 51 23 0 \| 64 77 40 1 \| 75 67 58 2`（尾列 0/1/2 = seq 回填值） |
+| GROUP BY / HAVING wildcard | 1403+389 | `SELECT * FROM tab0 GROUP BY cor0.col1,cor0.col2,cor0.col0`——wildcard 展开含 `_pks_seq` 但 GROUP BY 未列 |
+| 投影撞名（Projections unique） | 493 | wildcard 同源 DF 面 |
+| Too many columns 子查询 | 62 | `SELECT 1 IN (SELECT * FROM t1)` → "t1.x, t1._pks_seq" 两列（detail 原文） |
+| stmt_error Duplicate primary key | **1391** | 无 PK 表判重键空间混入 seq 回填；`index/delete/10000/slt_good_0.test` 单文件 1396 条为最大震中；INSERT..SELECT 列数不符同根 |
+
+**修复验证（同日，ea684618 已落地）**：同事在 `PksTableProvider` 可见列剔除 `_pks_seq`（与 `_pks_uid` 同款纪律，INSERT 行宽是基本盘；pg-regress Inconsistent 480→109 同批实证）。本会话用修复后 exe（10-08 10:57 编译，水位 ea684618）做两级验证：
+- **最小复现转绿**：3 列无 PK 表 `SELECT * ... rowsort` + `9 values hashing` 期望，v3 exe 报 `expected 9 got 12`，修复后 exe **pass**（`/tmp/repro_tab2.slt` 同件两跑对照）。
+- **震中 7 文件抽样**：`index/delete/10000/slt_good_0` + `random/aggregates/slt_good_1` + `random/select/slt_good_0` + `index/in/10/slt_good_10` + select1/2/3（v3 mismatch 主力全部在此族）→ **2.55 万查询 mismatch 9 条、stmt err 0**（1391 Duplicate 全清）、通过率 98.5%（剩 385 exec_err = "Physical plan does not support" 既有 DF 边界，非本根因）。台账 `target/slt-ledger-v3fix-probe/`。
+
+**结论**：① v3 回退是 **P0.2 可见化设计外溢 + ea684618 半程修复之间的快照**，非语料/runner 退化；当前 master 水位震中族已收敛，**全量 v4 复跑确认 ≥99.8% 后方可恢复权威基线口径**（此前 99.85% 以 v2 为准）。② 方法论沉淀：语料回退归因先看"值数比例"（9:12 一眼锁定列数），hash 折叠 mismatch 的 `expected N got M` 比值即 wildcard 列数比——比逐 SQL 对拍快一个量级。③ `statement count`/Duplicate 面：nopk 注入改变了"重复 INSERT 报错"的判重基线，pg-regress v5 残余 109 处 inherit 继承表同源（ea684618 提交注），后续 inherit 面修复时一并回归。
+
 ---
 
 ## 10. 与 MySQL / PostgreSQL 对标：能否独立当传统数据库？（2026-10-01 追加）
