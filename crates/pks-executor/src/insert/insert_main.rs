@@ -26,8 +26,29 @@ impl DsqpExecutor {
     /// 然后委托给 [`execute_insert_locked`]。显式事务下锁持久持有到 COMMIT/ROLLBACK；
     /// 自动提交下语句级释放。
     pub fn execute_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let _pk_write_guard = self.acquire_write_lock(&req.table, req.transaction_id())?;
+        // plan53 §2.2 快车道（2026-10-08）：取锁前提取本语句写集（JSON 行的
+        // PK 值集）传入锁仲裁——同表不同 key 的事务并行，不再整表排队。
+        // 仅 JSON data 面提取（arrow 载荷传 None=保守排队，正确性由 OCC
+        // 提交校验兜底）；PK 缺失（AUTO_ID 自增表用户不给 PK）同样 None。
+        let write_keys = self.insert_write_keys(req);
+        let _pk_write_guard =
+            self.acquire_write_lock_keys(&req.table, req.transaction_id(), &write_keys)?;
         self.execute_insert_locked(req)
+    }
+
+    /// 本语句将写入的 PK 值集（快车道 key 集；提取不到 → 空切片=保守排队）。
+    fn insert_write_keys(&self, req: &DsqpRequest) -> Vec<i64> {
+        let Some(pk_name) = self
+            .get_entity(&req.table)
+            .and_then(|e| e.primary_key().map(|f| f.name.clone()))
+        else {
+            return Vec::new();
+        };
+        let rows = req.data_array();
+        rows.iter()
+            .filter_map(|row| row.get(&pk_name))
+            .filter_map(|v| v.as_i64())
+            .collect()
     }
 
     /// [`execute_insert`] 的已持锁版本（假定调用方已取表写锁）。

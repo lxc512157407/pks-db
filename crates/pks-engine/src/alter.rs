@@ -242,6 +242,10 @@ impl super::PksDb {
             .invalidate_on_ddl(&format!("{prefix}::{old}"));
         self.cache_manager
             .invalidate_on_ddl(&format!("{prefix}::{new}"));
+        // DDL bump generation（plan53 §2.1 前置坑）：rename 后旧名凭据必须死
+        // ——进行中事务若仍持旧名快照，乐观验证须能检出（新名 bump 覆盖新凭据）
+        self.executor.bump_generation(&old);
+        self.executor.bump_generation(&new);
 
         // 7. 持久化 entity_graph 快照
         crate::executor::entity_persist::save_entity_graph(
@@ -328,6 +332,7 @@ impl super::PksDb {
         self.executor.clear_plan_cache();
         self.cache_manager
             .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
+        self.executor.bump_generation(&table);
         crate::executor::entity_persist::save_entity_graph(
             &self.persist_dir,
             &self.entity_graph,
@@ -392,6 +397,7 @@ impl super::PksDb {
         self.executor.clear_plan_cache();
         self.cache_manager
             .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
+        self.executor.bump_generation(&table);
         crate::executor::entity_persist::save_entity_graph(
             &self.persist_dir,
             &self.entity_graph,
@@ -518,6 +524,7 @@ impl super::PksDb {
         self.executor.clear_plan_cache();
         self.cache_manager
             .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
+        self.executor.bump_generation(&table);
         crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         if let Err(e) = self.executor.audit_manager.audit(
             "system",
@@ -618,6 +625,7 @@ impl super::PksDb {
         self.executor.clear_plan_cache();
         self.cache_manager
             .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
+        self.executor.bump_generation(&table);
         self.executor.invalidate_sql_index(table);
         if let Err(e) = self.executor.audit_manager.audit(
             "system",
@@ -713,6 +721,7 @@ impl super::PksDb {
         self.executor.clear_plan_cache();
         self.cache_manager
             .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, target_table));
+        self.executor.bump_generation(&target_table);
         self.executor.drop_sql_index_cache(&target_table);
         if let Err(e) = self.executor.audit_manager.audit(
             "system",
@@ -1279,6 +1288,13 @@ impl super::PksDb {
         self.executor.clear_plan_cache();
         self.cache_manager
             .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
+        // 🔴 DDL 路径补 bump generation（plan53 §2.1 前置坑，2026-10-08 填坑）：
+        // 此前 DDL 只清缓存不 bump `table_generations`（坑记录：plan51"失效
+        // 机制"节）——乐观验证快照（plan53 §2.1）拿 generation 当冲突凭据，
+        // DDL 改了表结构却不 bump = 进行中事务的快照凭据未失效，乐观验证
+        // 漏检 DDL↔事务并发。本函数是全部 12 个 alter 变体的公共收尾，
+        // 一处 bump 全覆盖。
+        self.executor.bump_generation(table);
         crate::executor::entity_persist::save_entity_graph(
             &self.persist_dir,
             &self.entity_graph,

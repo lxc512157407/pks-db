@@ -12,6 +12,35 @@ impl DsqpExecutor {
         table: &str,
         txn_id: Option<&str>,
     ) -> Result<Option<crate::table_lock::TableWriteGuard>, PksError> {
+        self.acquire_write_lock_impl(table, txn_id, None)
+    }
+
+    /// plan53 §2.2 快车道接线（2026-10-08）：带**本语句写集 key 集**的锁获取。
+    ///
+    /// `keys` 传本语句将写入的 PK 集合（insert=新行 PK；update/delete=WHERE
+    /// 命中 key 集需调用方预查）。锁层与全部现持有者的 key 集做交集仲裁，
+    /// 全无交集 → 并行获取（同表不同 key 不再排队）。**与隔离级正交**：
+    /// 快车道只影响排队粒度，提交校验强度由隔离级分级（plan61 P1.1）独立
+    /// 控制，两者互不触碰。注意：快车道命中后本事务 guard 的 key 集只登记
+    /// 本语句的——**同事务后续语句再写新 key 时，重入检查短路（已持锁），
+    /// 不会重复仲裁**；跨语句的 key 集累积放宽属后续演进（当前每事务首条
+    /// 写语句的 key 集即该表准入集合，保守但无正确性风险——OCC 提交校验
+    /// 兜底）。
+    pub fn acquire_write_lock_keys(
+        &self,
+        table: &str,
+        txn_id: Option<&str>,
+        keys: &[i64],
+    ) -> Result<Option<crate::table_lock::TableWriteGuard>, PksError> {
+        self.acquire_write_lock_impl(table, txn_id, Some(keys))
+    }
+
+    fn acquire_write_lock_impl(
+        &self,
+        table: &str,
+        txn_id: Option<&str>,
+        keys: Option<&[i64]>,
+    ) -> Result<Option<crate::table_lock::TableWriteGuard>, PksError> {
         // 重入检查：显式事务已持此表写锁则跳过
         if let Some(tid) = txn_id
             && self.holds_write_lock(tid, table)
@@ -39,7 +68,7 @@ impl DsqpExecutor {
             .or_insert_with(|| Arc::new(crate::table_lock::TxnTableLock::new()))
             .clone();
         let guard = lock
-            .try_write_for(txn_id, Self::TABLE_LOCK_TIMEOUT)
+            .try_write_for_keys(txn_id, Self::TABLE_LOCK_TIMEOUT, keys)
             .map_err(|_| PksError::DatabaseError("timed out waiting for table write lock (possible deadlock)".into()))?;
         // 拿到锁（或失败返回）后摘除等待边——此刻已非等待者
         if let Some(tid) = edge_guard {
@@ -191,7 +220,10 @@ impl DsqpExecutor {
     }
 
     /// 读取某表当前版本号（缓存 fencing）。无记录视为 0。
-    pub(crate) fn read_generation(&self, table: &str) -> u64 {
+    /// 读取某表当前版本号（缓存 fencing）。无记录视为 0。
+    /// pub：engine 层 DDL 收尾（finish_metadata_alter 等）bump 后，集成测试
+    /// 需直读凭据验证 DDL↔generation 契约（plan53 §2.1 前置坑回归，2026-10-08）。
+    pub fn read_generation(&self, table: &str) -> u64 {
         self.table_generations
             .get(table)
             .map(|g| g.load(Ordering::SeqCst))

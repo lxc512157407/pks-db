@@ -114,6 +114,9 @@ impl PksDb {
         // 的缓存响应（DROP+CREATE 后 SELECT * 仍返回旧列集）。
         self.cache_manager
             .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, entity.table_name));
+        // DDL bump generation（plan53 §2.1 前置坑填平，2026-10-08）：乐观验证
+        // 快照拿 table_generations 当冲突凭据，DDL 改结构不 bump = 凭据失效漏检
+        self.executor.bump_generation(&entity.table_name);
         // 持久化 entity_graph 到磁盘（reopen 时恢复）
         crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         // 持久化 per-table AUTO_ID，避免下次启动全表扫描
@@ -178,6 +181,8 @@ impl PksDb {
         // cache_table_key 才能命中——裸表名失效全部 miss（缓存服务旧 schema）。
         self.cache_manager
             .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
+        // DDL bump generation（同 create_table 处，plan53 §2.1 前置坑填平）
+        self.executor.bump_generation(table);
         // 持久化更新后的 entity_graph（覆盖写入最新快照）
         crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         // 🟡-1 修复：DDL 审计失败不阻塞删表，但需可观测。

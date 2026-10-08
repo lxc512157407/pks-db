@@ -167,6 +167,10 @@ mod select_postprocess;
 pub mod spatial_ops;
 mod state;
 mod table_lock;
+#[cfg(test)]
+mod table_lock_fastlane_contract_tests;
+#[cfg(test)]
+mod table_lock_fastlane_tests;
 mod transaction;
 mod update;
 mod utils;

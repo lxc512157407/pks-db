@@ -42,6 +42,12 @@ use std::time::Duration;
 struct LockState {
     /// 显式事务写锁持有者的 txn_id（None=空闲）
     txn_writer: Option<String>,
+    /// plan53 §2.2 快车道：显式事务写持有者的**写集 key 集合**（随持有登记，
+    /// 释放清空）。None 集合=持有者未提供 key（旧调用面），等待者照旧排队。
+    txn_writer_keys: Option<HashSet<i64>>,
+    /// 快车道并行持有者（txn_id → 写集 key 集）：与 txn_writer 并存，各自
+    /// key 集两两无交集（进场时判定）；与后续排队者/自动提交写互斥。
+    fastlane_writers: std::collections::HashMap<String, Option<HashSet<i64>>>,
     /// 显式事务读锁持有者的 txn_id 集合（共享读）
     txn_readers: HashSet<String>,
     /// 自动提交写者计数（0/1，语句级）
@@ -78,7 +84,34 @@ impl TxnTableLock {
         txn_id: Option<&str>,
         timeout: Duration,
     ) -> Result<TableWriteGuard, LockTimeout> {
+        self.try_write_for_keys(txn_id, timeout, None)
+    }
+
+    /// plan53 §2.2 快车道（2026-10-08）：带写集 key 集的写锁获取。
+    ///
+    /// 仲裁规则（写写串行化从"表级全串行"收紧为"key 交集串行"）：
+    /// - 持有者为显式事务且**双方都提供了 key 集**、且**无交集** → 等待者
+    ///   **立即并行获取**（快车道命中，两事务同表不同 key 不再排队）；
+    /// - 任一方未提供 key（旧调用面 `try_write_for`）/ 有交集 / 持有者是
+    ///   自动提交写（语句级原子，无 key 语义）→ 照旧排队（原语义零改动）。
+    ///
+    /// 正确性：RMW 串行化的残余风险（key 交集判定与实际写入 key 的偏差，
+    /// 如快车道判定后语句又写了新 key）由提交时 OCC 校验兜底
+    /// （`validate_occ_read_set` first-committer-wins 已有）；锁层只负责
+    /// 把无冲突事务的排队消掉。**与隔离级正交**（plan61 P1.1）：快车道只
+    /// 影响锁排队粒度，不触碰提交校验强度（RC 跳校验时快车道照常生效——
+    /// 并行安全由"写集在各自 workspace 缓冲、互不可见"保证）。
+    ///
+    /// `keys = None` 等价旧语义（调用方拿不到 key 集时全串行，保守正确）。
+    pub fn try_write_for_keys(
+        self: &Arc<Self>,
+        txn_id: Option<&str>,
+        timeout: Duration,
+        keys: Option<&[i64]>,
+    ) -> Result<TableWriteGuard, LockTimeout> {
         let key = txn_id.map(|s| s.to_string());
+        let my_keys: Option<HashSet<i64>> =
+            keys.map(|ks| ks.iter().copied().collect());
         let mut state = self.state.lock().unwrap_or_else(|e| {
             tracing::warn!("txn table lock poisoned; recovering (CR-A1)");
             e.into_inner()
@@ -89,14 +122,49 @@ impl TxnTableLock {
             let write_free = state.txn_writer.is_none() && !state.autocommit_writer;
             if write_free {
                 match &key {
-                    Some(id) => state.txn_writer = Some(id.clone()),
+                    Some(id) => {
+                        state.txn_writer = Some(id.clone());
+                        state.txn_writer_keys = my_keys;
+                    }
                     None => state.autocommit_writer = true,
                 }
                 return Ok(TableWriteGuard {
                     lock: Arc::clone(self),
                     txn_id: key,
                     released: false,
+                    fastlane: false,
                 });
+            }
+            // 🔴 快车道判定（plan53 §2.2）：显式事务 vs **全部现持有者**
+            // （主持有者 + 既有快车道持有者）——**每一方都提供了 key 集**且与
+            // 每一方都无交集 → 并行获取（追加 fastlane 持有者）。任一方无 key
+            // 集（None=旧调用面/拿不到写集）/ 有交集 / 自动提交写持锁 → 照旧
+            // 排队（保守正确）。
+            let fastlane = key.is_some()
+                && !state.autocommit_writer
+                && my_keys.is_some()
+                && state
+                    .txn_writer_keys
+                    .as_ref()
+                    .is_some_and(|held| my_keys.as_ref().unwrap().is_disjoint(held))
+                && state.fastlane_writers.values().all(|held_opt| {
+                    held_opt
+                        .as_ref()
+                        .is_some_and(|held| my_keys.as_ref().unwrap().is_disjoint(held))
+                });
+            if fastlane {
+                // 记入快车道持有者（独立集合，与主持有者并行；释放时对称摘除）
+                let id = key.clone().unwrap();
+                let guard = TableWriteGuard {
+                    lock: Arc::clone(self),
+                    txn_id: Some(id.clone()),
+                    released: false,
+                    fastlane: true,
+                };
+                state.fastlane_writers.insert(id, my_keys);
+                drop(state);
+                self.cv.notify_all();
+                return Ok(guard);
             }
             let now = std::time::Instant::now();
             if now >= deadline {
@@ -150,15 +218,19 @@ impl TxnTableLock {
         })
     }
 
-    fn release_write(&self, txn_id: &Option<String>) {
+    fn release_write(&self, txn_id: &Option<String>, fastlane: bool) {
         let mut state = self.state.lock().unwrap_or_else(|e| {
             tracing::warn!("txn table lock poisoned; recovering (CR-A1)");
             e.into_inner()
         });
         match txn_id {
             Some(id) => {
-                if state.txn_writer.as_deref() == Some(id.as_str()) {
+                if fastlane {
+                    // 快车道持有者：摘 fastlane 集合（不动 txn_writer 主持有者）
+                    state.fastlane_writers.remove(id);
+                } else if state.txn_writer.as_deref() == Some(id.as_str()) {
                     state.txn_writer = None;
+                    state.txn_writer_keys = None;
                 }
             }
             None => state.autocommit_writer = false,
@@ -208,6 +280,8 @@ pub struct TableWriteGuard {
     lock: Arc<TxnTableLock>,
     txn_id: Option<String>,
     released: bool,
+    /// plan53 §2.2 快车道持有者标记（release 走 fastlane 摘除分支）
+    fastlane: bool,
 }
 
 impl TableWriteGuard {
@@ -221,7 +295,7 @@ impl TableWriteGuard {
 impl Drop for TableWriteGuard {
     fn drop(&mut self) {
         if !self.released {
-            self.lock.release_write(&self.txn_id);
+            self.lock.release_write(&self.txn_id, self.fastlane);
         }
     }
 }
