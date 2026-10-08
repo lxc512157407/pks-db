@@ -6,7 +6,9 @@
 //! 3. 任一方无 key 集（旧调用面）→ 照旧排队（保守正确）；
 //! 4. 快车道持有者与**后续**有交集请求互斥（fastlane 集合参与仲裁）；
 //! 5. 自动提交写在持时，快车道不生效（语句级原子无 key 语义）；
-//! 6. 快车道 guard drop 后对称摘除，主持有者不受影响。
+//! 6. 快车道 guard drop 后对称摘除，主持有者不受影响；
+//! 7. **空切片 = 写集未知**（提取失败）→ 与 None 同义保守排队——空集与
+//!    任何集 disjoint 恒真，绝不能当"无冲突"放行。
 
 use crate::table_lock::TxnTableLock;
 use std::sync::Arc;
@@ -79,6 +81,27 @@ fn autocommit_writer_blocks_fastlane() {
         w.is_err(),
         "自动提交写持锁时快车道不生效（语句级原子无 key 语义，保守互斥）"
     );
+}
+
+#[test]
+fn empty_key_set_falls_back_to_serialize() {
+    let lock = Arc::new(TxnTableLock::new());
+    // 持有者带 key，等待者带**空切片**（提取失败：arrow 载荷/任一行缺 PK）
+    let _w1 = lock
+        .try_write_for_keys(Some("t1"), Duration::from_secs(1), Some(&[1]))
+        .unwrap();
+    let w2 = lock.try_write_for_keys(Some("t2"), Duration::from_millis(100), Some(&[]));
+    assert!(
+        w2.is_err(),
+        "空切片 = 写集未知，必须保守排队（不得因空集 disjoint 恒真误上快车道）"
+    );
+    // 反向：持有者空切片（写集未知）→ 等待者也不得快车道
+    drop(_w1);
+    let _w3 = lock
+        .try_write_for_keys(Some("t3"), Duration::from_secs(1), Some(&[]))
+        .unwrap();
+    let w4 = lock.try_write_for_keys(Some("t4"), Duration::from_millis(100), Some(&[9]));
+    assert!(w4.is_err(), "持有者写集未知 → 等待者保守排队");
 }
 
 #[test]

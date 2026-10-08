@@ -27,7 +27,9 @@ impl DsqpExecutor {
         // PK TOCTOU 修复：upsert 的 update 分支（read-existing → write）与 insert 分支
         // 都需表写锁保护。在入口取锁，覆盖两分支；insert 分支调 execute_insert_locked
         // 复用已持锁（不能调 execute_insert——自动提交下重入 acquire_write_lock 会自死锁）。
-        let _upsert_write_guard = self.acquire_write_lock(&req.table, req.transaction_id())?;
+        //
+        // filters 提取与写集预扫描上移到取锁前（纯读不依赖锁；plan53 §2.2 快车道
+        // 需要取锁时携带写集 key 集）。
         let mut filters = self.extract_table_filters(&req.filters, &req.table)?;
 
         // DSQP spec §2.1 upsert wire 形态：存在性键在 data（主键），不带 filters。
@@ -41,6 +43,42 @@ impl DsqpExecutor {
         {
             filters.insert(pk.name.clone(), pk_val.clone());
         }
+
+        // plan53 §2.2 快车道（2026-10-08）：显式事务先取写集 key 集作准入集合——
+        // data 主键值（insert 分支实际写入键）∪ WHERE 命中行 key（update 分支
+        // 写集，filters 含上方回填的点查）。data 主键不可提取（缺值/String PK →
+        // insert 分支键由 AUTO_ID 分配，不可预知）→ 整语句退回空切片=保守排队
+        // （部分覆盖比不覆盖危险：交集仲裁会漏检未声明 key）。自动提交语句级
+        // 天然串行（锁层 autocommit 不入快车道）。预扫描不持锁；分支判定与实际
+        // 写入的偏差由提交时 OCC 校验兜底（validate_occ_read_set）。
+        let write_keys: Vec<i64> = if req.transaction_id().is_some() {
+            let data_pk: Option<i64> = self
+                .get_entity(&req.table)
+                .and_then(|e| e.primary_key().map(|f| f.name.clone()))
+                .and_then(|pk| req.data_map().get(&pk).and_then(|v| v.as_i64()));
+            match data_pk {
+                Some(pk_val) => {
+                    let mut keys = vec![pk_val];
+                    if !filters.is_empty() {
+                        match self.try_pk_lookup(&req.table, &filters)? {
+                            Some(arc_row) => keys.push(arc_row.key),
+                            None => {
+                                let rows = self.storage.scan_filtered(&req.table, &filters)?;
+                                keys.extend(rows.iter().map(|r| r.key));
+                            }
+                        }
+                        keys.sort_unstable();
+                        keys.dedup();
+                    }
+                    keys
+                }
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        let _upsert_write_guard =
+            self.acquire_write_lock_keys(&req.table, req.transaction_id(), &write_keys)?;
 
         // 主键点查短路：避免 scan_filtered 全表扫描
         let existing = if filters.is_empty() {

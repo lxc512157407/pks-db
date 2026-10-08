@@ -11,6 +11,7 @@
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::Row;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -76,18 +77,26 @@ impl DsqpExecutor {
 
         // 脏读修复（Phase 3 表级 2PL）：取表写锁，覆盖 read-matching-rows → delete
         // 的完整流程。与 SELECT 读锁互斥，消除并发 DELETE 与 SELECT 间的脏读。
-        let _delete_write_guard = self.acquire_write_lock(&req.table, req.transaction_id())?;
-
-        // 3. 查找匹配的记录
-        let rows = if filters.is_empty() {
-            self.storage.scan(&req.table)?
+        //
+        // plan53 §2.2 快车道（2026-10-08）：显式事务先取 WHERE 命中 key 集作
+        // 准入集合——同表不同 key 的 DELETE 不再整表排队。预扫描不持锁（读侧
+        // 本不阻塞）；自动提交语句级天然串行（锁层 autocommit 不入快车道），
+        // 无需预扫描。key 集判定与实际写入的偏差（预扫描后并发提交引入新命中
+        // 行）由提交时 OCC 校验兜底（validate_occ_read_set）。
+        let write_keys: Vec<i64> = if req.transaction_id().is_some() {
+            self.scan_delete_matching_rows(req, &filters)?
+                .iter()
+                .map(|r| r.key)
+                .collect()
         } else {
-            // 主键点查短路：避免 scan_filtered 全表扫描（与 select/insert 对齐）
-            match self.try_pk_lookup(&req.table, &filters)? {
-                Some(arc_row) => vec![(*arc_row).clone()],
-                None => self.storage.scan_filtered(&req.table, &filters)?,
-            }
+            Vec::new()
         };
+        let _delete_write_guard =
+            self.acquire_write_lock_keys(&req.table, req.transaction_id(), &write_keys)?;
+
+        // 3. 查找匹配的记录（持锁后权威扫描；与预扫描同一 helper 保证命中集口径一致）。
+        // 预扫描在 TTL 过滤前（超声明过期 key 属保守），权威扫描按下方 TTL 过滤照旧。
+        let rows = self.scan_delete_matching_rows(req, &filters)?;
 
         // 4. TTL 过滤：跳过已过期数据
         let rows: Vec<_> = rows
@@ -190,6 +199,26 @@ impl DsqpExecutor {
                 r.old_values = Some(old);
             }
         resp
+    }
+
+    /// WHERE 命中行扫描（delete 主链与快车道预扫描共用——单一事实来源，
+    /// 防两处各自实现导致命中集口径漂移、快车道准入集合漏声明）。
+    /// TTL 过滤不在本函数内（主链持锁后单独 retain；预扫描含过期 key 属
+    /// 超声明，保守安全）。
+    fn scan_delete_matching_rows(
+        &self,
+        req: &DsqpRequest,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
+        if filters.is_empty() {
+            self.storage.scan(&req.table)
+        } else {
+            // 主键点查短路：避免 scan_filtered 全表扫描（与 select/insert 对齐）
+            match self.try_pk_lookup(&req.table, filters)? {
+                Some(arc_row) => Ok(vec![(*arc_row).clone()]),
+                None => self.storage.scan_filtered(&req.table, filters),
+            }
+        }
     }
 }
 

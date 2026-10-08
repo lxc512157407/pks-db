@@ -51,7 +51,23 @@ impl DsqpExecutor {
         // 脏读修复（Phase 3 表级 2PL）：取表写锁，覆盖 read-matching-rows → write
         // 的完整 RMW。与 SELECT 读锁互斥，消除并发 UPDATE 与 SELECT 间的脏读。
         // 显式事务下持久持有到 COMMIT/ROLLBACK；自动提交下语句级释放。
-        let _update_write_guard = self.acquire_write_lock(&req.table, req.transaction_id())?;
+        //
+        // plan53 §2.2 快车道（2026-10-08）：显式事务先取 WHERE 命中 key 集作
+        // 准入集合——同表不同 key 的 UPDATE 不再整表排队。预扫描不持锁（读侧
+        // 本不阻塞，与 SELECT 同等待遇）；自动提交语句级天然串行（锁层
+        // autocommit 不入快车道），无需预扫描。key 集判定与实际写入的偏差
+        // （预扫描后并发提交引入新命中行）由提交时 OCC 校验兜底
+        // （validate_occ_read_set first-committer-wins）。
+        let write_keys: Vec<i64> = if req.transaction_id().is_some() {
+            self.scan_matching_rows(req, &filters)?
+                .iter()
+                .map(|r| r.key)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let _update_write_guard =
+            self.acquire_write_lock_keys(&req.table, req.transaction_id(), &write_keys)?;
 
         // 2. 查找匹配的记录（含 TTL 过滤）
         let rows = self.scan_matching_rows(req, &filters)?;

@@ -28,8 +28,8 @@ impl DsqpExecutor {
     pub fn execute_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // plan53 §2.2 快车道（2026-10-08）：取锁前提取本语句写集（JSON 行的
         // PK 值集）传入锁仲裁——同表不同 key 的事务并行，不再整表排队。
-        // 仅 JSON data 面提取（arrow 载荷传 None=保守排队，正确性由 OCC
-        // 提交校验兜底）；PK 缺失（AUTO_ID 自增表用户不给 PK）同样 None。
+        // 提取面保守规则见 insert_write_keys：拿不全写集就退回空切片=保守排队
+        // （正确性由锁层仲裁与 OCC 提交校验双重兜底）。
         let write_keys = self.insert_write_keys(req);
         let _pk_write_guard =
             self.acquire_write_lock_keys(&req.table, req.transaction_id(), &write_keys)?;
@@ -37,7 +37,18 @@ impl DsqpExecutor {
     }
 
     /// 本语句将写入的 PK 值集（快车道 key 集；提取不到 → 空切片=保守排队）。
+    ///
+    /// 写集必须**全覆盖**才可上快车道——部分覆盖比不覆盖更危险：交集仲裁
+    /// 会漏检未声明的 key（如 AUTO_ID 分配键与并行事务显式键撞车）。故以下
+    /// 任一情形整语句退回空切片：
+    /// - Arrow 载荷（`data_arrow`）：行集未解码，`data_array()` 为空不代表
+    ///   无写入（CTAS 直灌路径）；
+    /// - 表无主键（nopk 表，key 由存储水位 `next_nopk_keys` 分配）；
+    /// - **任一行**提取不到 i64 主键（AUTO_ID 分配 / String PK）。
     fn insert_write_keys(&self, req: &DsqpRequest) -> Vec<i64> {
+        if req.data_arrow.is_some() {
+            return Vec::new();
+        }
         let Some(pk_name) = self
             .get_entity(&req.table)
             .and_then(|e| e.primary_key().map(|f| f.name.clone()))
@@ -45,10 +56,14 @@ impl DsqpExecutor {
             return Vec::new();
         };
         let rows = req.data_array();
-        rows.iter()
-            .filter_map(|row| row.get(&pk_name))
-            .filter_map(|v| v.as_i64())
-            .collect()
+        let mut keys = Vec::with_capacity(rows.len());
+        for row in &rows {
+            match row.get(&pk_name).and_then(|v| v.as_i64()) {
+                Some(k) => keys.push(k),
+                None => return Vec::new(),
+            }
+        }
+        keys
     }
 
     /// [`execute_insert`] 的已持锁版本（假定调用方已取表写锁）。
@@ -441,5 +456,103 @@ impl DsqpExecutor {
             values.insert("_pks_seq".to_string(), json!(key));
         }
         Ok((key, values))
+    }
+}
+
+// ═══ plan53 §2.2 快车道写集提取契约（2026-10-08）：保守规则钉死 ═══
+// 写集必须全覆盖才可上快车道——部分覆盖会漏检未声明 key，比不覆盖危险。
+#[cfg(test)]
+mod insert_write_keys_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
+        let e = DsqpExecutor::new(storage);
+        e.entity_graph.insert(
+            "wk".into(),
+            crate::entity::EntityDef {
+                table_name: "wk".into(),
+                fields: vec![
+                    crate::entity::FieldDef {
+                        name: "id".into(),
+                        field_type: crate::entity::FieldType::I64,
+                        primary_key: true,
+                        auto_increment: true,
+                        ..Default::default()
+                    },
+                    crate::entity::FieldDef {
+                        name: "v".into(),
+                        field_type: crate::entity::FieldType::I64,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+        let _ = e.storage.create_table(&e.entity_graph.get("wk").unwrap());
+        e
+    }
+
+    fn ins_req(data: serde_json::Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: crate::protocol::operation::DsqpOperation::Insert,
+            table: "wk".into(),
+            data,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn full_pk_extraction_declares_all_keys() {
+        let e = executor();
+        let req = ins_req(serde_json::json!([
+            {"id": 1, "v": 10},
+            {"id": 2, "v": 20}
+        ]));
+        assert_eq!(
+            e.insert_write_keys(&req),
+            vec![1, 2],
+            "全行主键可提取 → 全量声明（快车道准入集合）"
+        );
+    }
+
+    #[test]
+    fn any_row_missing_pk_is_conservative() {
+        let e = executor();
+        // 第二行缺 PK（AUTO_ID 分配）→ 键由 next_auto_id 产生，写集不可预知。
+        // 旧实现 filter_map 静默丢弃该行 → 声明 {1}（部分覆盖）→ 并行事务
+        // 显式写 id=2 时交集判定漏检（空/缺键路径曾误判为 disjoint 恒真）。
+        let req = ins_req(serde_json::json!([
+            {"id": 1, "v": 10},
+            {"v": 20}
+        ]));
+        assert!(
+            e.insert_write_keys(&req).is_empty(),
+            "部分覆盖比不覆盖危险：任一行缺 PK 必须整语句退回保守（空切片）"
+        );
+    }
+
+    #[test]
+    fn arrow_payload_is_conservative() {
+        let e = executor();
+        // Arrow 载荷行集未解码：data_array() 为空不代表无写入（CTAS 直灌路径）
+        let mut req = ins_req(serde_json::json!({}));
+        req.data_arrow = Some("ZmFrZQ==".into());
+        assert!(
+            e.insert_write_keys(&req).is_empty(),
+            "arrow 载荷写集不可见 → 保守排队"
+        );
+    }
+
+    #[test]
+    fn string_pk_is_conservative() {
+        let e = executor();
+        // 非 i64 主键（String PK）：键实际取自 next_auto_id（insert 主链 F1 注）
+        let req = ins_req(serde_json::json!([{"id": "abc", "v": 10}]));
+        assert!(
+            e.insert_write_keys(&req).is_empty(),
+            "非 i64 主键不可提取 → 保守排队"
+        );
     }
 }

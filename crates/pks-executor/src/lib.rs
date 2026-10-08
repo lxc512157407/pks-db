@@ -173,6 +173,8 @@ mod table_lock_fastlane_contract_tests;
 mod table_lock_fastlane_tests;
 mod transaction;
 mod update;
+#[cfg(test)]
+mod update_delete_fastlane_tests;
 mod utils;
 #[cfg(feature = "vector-search")]
 pub mod vector_ops;

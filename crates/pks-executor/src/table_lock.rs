@@ -102,7 +102,10 @@ impl TxnTableLock {
     /// 影响锁排队粒度，不触碰提交校验强度（RC 跳校验时快车道照常生效——
     /// 并行安全由"写集在各自 workspace 缓冲、互不可见"保证）。
     ///
-    /// `keys = None` 等价旧语义（调用方拿不到 key 集时全串行，保守正确）。
+    /// `keys = None` **或空切片**（调用方拿不到写集/无可提取）等价旧语义
+    /// ——全串行，保守正确。空集与任何集 disjoint 恒真：若让空切片直接参与
+    /// 仲裁，"写集未知"会被误判为"与谁都无冲突"而错误放行（fastlane 空集
+    /// 回归 `empty_key_set_falls_back_to_serialize` 钉死此语义）。
     pub fn try_write_for_keys(
         self: &Arc<Self>,
         txn_id: Option<&str>,
@@ -110,8 +113,11 @@ impl TxnTableLock {
         keys: Option<&[i64]>,
     ) -> Result<TableWriteGuard, LockTimeout> {
         let key = txn_id.map(|s| s.to_string());
-        let my_keys: Option<HashSet<i64>> =
-            keys.map(|ks| ks.iter().copied().collect());
+        // 🔴 空切片 = 写集未知（提取失败/无可提取），过滤为 None 走保守排队：
+        // 空集 is_disjoint(anything)=true，直接参与仲裁会把"未知"误判为"无冲突"。
+        let my_keys: Option<HashSet<i64>> = keys
+            .filter(|ks| !ks.is_empty())
+            .map(|ks| ks.iter().copied().collect());
         let mut state = self.state.lock().unwrap_or_else(|e| {
             tracing::warn!("txn table lock poisoned; recovering (CR-A1)");
             e.into_inner()
