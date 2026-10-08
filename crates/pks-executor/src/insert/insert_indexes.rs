@@ -128,12 +128,14 @@ impl DsqpExecutor {
         // B49 终版：默认【同线程串行】——实测异步+代际校验仍回潮
         // （u64 代际比较在"检查→写回"之间仍有微窗口；串行则窗口物理不存在）。
         // =async 保留异步路径（带代际防护）供压测对照。
+        // ⚠️ BATCH-53 修复：此处分支曾整体接反——默认走 spawn_blocking 异步、
+        // 而 =async 走同步直调（B49 终版重构 5f66e2bbb 落地即反，注释与代码
+        // 相反两个月无人触发：无测试引用该 env，默认路径语料全跑异步）。
+        // 现按契约修正：默认串行，仅显式 =async 才 spawn_blocking。
         let async_mode = std::env::var("PKS_UID_BACKFILL")
             .map(|v| v.eq_ignore_ascii_case("async"))
             .unwrap_or(false);
         if async_mode {
-            crate::executor::uid::backfill_uids(storage, table, keys, generation);
-        } else {
             match tokio::runtime::Handle::try_current() {
                 Ok(handle) => {
                     handle.spawn_blocking(move || {
@@ -144,6 +146,8 @@ impl DsqpExecutor {
                     crate::executor::uid::backfill_uids(storage, table, keys, generation);
                 }
             }
+        } else {
+            crate::executor::uid::backfill_uids(storage, table, keys, generation);
         }
     }
 }

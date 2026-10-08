@@ -29,13 +29,13 @@ PKS-DB 对外主张是**原生为 AI Agent 设计的数据库**：SQL 行与向�
 
 | 事实 | 证据 | 含义 |
 |---|---|---|
-| 耐久写只投影 **schema 字段**，`$vector` 非 schema 列 → **不随行落盘** | `pks-common/src/storage_backend/varlen.rs:174` `values_to_compact`（PAX 二进制路径）；`pks-bitcask/.../backend_impl/utils.rs:96` `hashmap_to_row`（bitcask 路径）；`pks-executor/src/select/select_pk.rs:298` `build_row_from_values`、`:313` `merge_values_into_row` | 行里没有向量，不能从行重建向量索引（曾实测重建为空，见 §9） |
+| 耐久写只投影 **schema 字段**，`$vector` 非 schema 列 → **不随行落盘** | `pks-common/src/storage_backend/varlen.rs` `values_to_compact`（PAX 二进制路径）；`pks-bitcask/.../backend_impl/utils.rs` `hashmap_to_row`（bitcask 路径）；`pks-executor/src/select/select_pk.rs` `build_row_from_values`、`:313` `merge_values_into_row` | 行里没有向量，不能从行重建向量索引（曾实测重建为空，见 §9） |
 | 向量检索响应只回 `_id` + `_score` | `vector_ops/search_ops.rs`、`vector_ops/text_hybrid_ops.rs`；全仓无 `with_vector`/`return_vector`/`include_vector` 开关 | 当前**不支持回读 `$vector`** |
 | 恢复靠 `.pksv` 回放，不在 commit 链路 | `db_construct.rs::recover_from_disk` → `vector_persist::load_vector_stores`；`vector_persist.rs` | 崩溃未 flush → 向量与行不一致 |
-| `Row` 是**位置式定长数组**：`field_names: Arc<Vec<String>>` + `values: SmallVec<CompactValue>`（一一对应） | `pks-common/src/value.rs:371` | `$vector` 不能简单 append 到 `values`，否则所有位置契约错位；A 须走**独立的系统列通道**（见 §6.1） |
-| 已存在 `CompactValue::Vector(Box<[f32]>)` 变体 | `pks-common/src/value.rs:120` | 系统列通道可直接承载 `$vector`，维度由长度推导，无需冗余存 dim |
-| 写入有**两条耐久表示**：`Row`（JSON/serde 路径）+ `&[CompactValue]`（bitcask 二进制快路径 / PAX） | `bitcask/backend_impl/write.rs:29` `insert_many_binary__shell`、`:39` `insert__shell`；`storage_trait.rs:141/154/178/208` | A 须**两路都改**且保持非向量行字节兼容 |
-| HNSW 支持按 id 取原向量 | `pks-vector/src/storage/vector/hnsw/types.rs:143` `get(id)`、`router_core.rs:306` `get(id)` | 回读与重建均可精确取向量 |
+| `Row` 是**位置式定长数组**：`field_names: Arc<Vec<String>>` + `values: SmallVec<CompactValue>`（一一对应） | `pks-common/src/value.rs` | `$vector` 不能简单 append 到 `values`，否则所有位置契约错位；A 须走**独立的系统列通道**（见 §6.1） |
+| 已存在 `CompactValue::Vector(Box<[f32]>)` 变体 | `pks-common/src/value.rs` | 系统列通道可直接承载 `$vector`，维度由长度推导，无需冗余存 dim |
+| 写入有**两条耐久表示**：`Row`（JSON/serde 路径）+ `&[CompactValue]`（bitcask 二进制快路径 / PAX） | `crates/pks-bitcask/src/bitcask_backend/backend_impl/write.rs` `insert_many_binary__shell`/`insert__shell`；`crates/pks-common/src/storage_backend/storage_trait.rs`（写入族 trait 方法多处） | A 须**两路都改**且保持非向量行字节兼容 |
+| HNSW 支持按 id 取原向量 | `pks-vector/src/storage/vector/hnsw/types.rs` `get(id)`、`router_core.rs:306` `get(id)` | 回读与重建均可精确取向量 |
 | 向量 store 键：`$vector` → `table`；命名向量 → `table::name` | `vector_ops/search_ops.rs::vector_store_key` | 多向量列需按 `table` / `table::name` 整体处理 |
 
 > ⚠️ 重要纠偏：曾一度据此推断"SELECT 不回带 `$vector` → 向量只活内部、不用耐久"。**该推断过度**——"当前代码未实现"≠"业务不需要"。回读是必要的（§3），故耐久化必须保证**回读向量与崩溃前逐位一致**。
@@ -143,7 +143,7 @@ commit 时把向量变更 append 进向量 WAL 并 fsync，与行的 fsync 同�
 
 ### 6.2 写入漏斗（两条耐久表示都改，保持非向量行字节兼容）
 - **bitcask Row 路径**：`hashmap_to_row`（`utils.rs:96`）与 `build_row_from_values`（`select_pk.rs:298`）在按 `field_names` 投影 `values` 之前，用 `extract_system_values(&mut values)` 把 `$vector*` 抽离 → 填入新建 `Row.system_values`。
-- **bitcask 二进制快路径 / PAX 路径**：`values_to_compact`（`varlen.rs:174`）与 `storage_trait.rs`（`:141/154/178/208`）、`insert_persist.rs:89` 同样在 compact 前抽出 `$vector*`；`&[CompactValue]` 二进制快路径（`insert_many_binary__shell`、`replace_binary__shell`）经 side 段承载。
+- **bitcask 二进制快路径 / PAX 路径**：`values_to_compact`（`crates/pks-common/src/storage_backend/varlen.rs`）与 `storage_trait.rs`、`insert_persist.rs` 同样在 compact 前抽出 `$vector*`；`&[CompactValue]` 二进制快路径（`insert_many_binary__shell`、`replace_binary__shell`）经 side 段承载。
 - **统一工具（单一事实来源）**：在 `pks-executor/src/utils.rs` 新增
   - `pub(crate) const VECTOR_SYSTEM_PREFIX: &str = "$vector";`（匹配 `$vector` 与 `$vector_*`）
   - `fn extract_system_values(values: &mut HashMap<String, Value>) -> HashMap<String, CompactValue>`：抽出所有 `$vector*` → `CompactValue::Vector`，返回并从原 map 删除，供三处写入漏斗共用。
@@ -233,10 +233,10 @@ commit 时把向量变更 append 进向量 WAL 并 fsync，与行的 fsync 同�
 |---|---|---|---|
 | 1 | `crates/pks-common/src/value.rs` | `Row` 增加 `system_values: HashMap<String, CompactValue>` 字段（+ serde 派生，若 Row 走 serde） | 系统列通道载体；不进 `field_names`/`values` |
 | 2 | `crates/pks-executor/src/utils.rs` | 新增 `VECTOR_SYSTEM_PREFIX` 常量 + `extract_system_values(&mut HashMap) -> HashMap<String, CompactValue>` | 单一事实来源，三处写入漏斗共用 |
-| 3 | `crates/pks-common/src/storage_backend/varlen.rs:174` `values_to_compact` | 调用 `extract_system_values` 抽出 `$vector*`，返回/附带 system 段 | PAX / `storage_trait` 写路径 |
-| 4 | `crates/pks-bitcask/src/bitcask_backend/utils.rs:96` `hashmap_to_row` | 投影前抽 `$vector*` 进 `Row.system_values` | bitcask Row 路径 |
-| 5 | `crates/pks-executor/src/select/select_pk.rs:298` `build_row_from_values`、`:313` `merge_values_into_row` | 路由 `$vector*` 到 `system_values`（修复 update 时因 key 不在 field_names 被静默丢弃） | 读 / PATCH 路径 |
-| 6 | `crates/pks-common/src/storage_backend/storage_trait.rs:141/154/178/208`、`crates/pks-executor/src/insert/insert_persist.rs:89` | 统一抽 system 段；设计 side-blob/envelope，**仅非空时写**，保持非向量行字节兼容 | 两路耐久表示都改 |
+| 3 | `crates/pks-common/src/storage_backend/varlen.rs` `values_to_compact` | 调用 `extract_system_values` 抽出 `$vector*`，返回/附带 system 段 | PAX / `storage_trait` 写路径 |
+| 4 | `crates/pks-bitcask/src/bitcask_backend/utils.rs` `hashmap_to_row` | 投影前抽 `$vector*` 进 `Row.system_values` | bitcask Row 路径 |
+| 5 | `crates/pks-executor/src/select/select_pk.rs` `build_row_from_values`、`:313` `merge_values_into_row` | 路由 `$vector*` 到 `system_values`（修复 update 时因 key 不在 field_names 被静默丢弃） | 读 / PATCH 路径 |
+| 6 | `crates/pks-common/src/storage_backend/storage_trait.rs`、`crates/pks-executor/src/insert/insert_persist.rs` | 统一抽 system 段；设计 side-blob/envelope，**仅非空时写**，保持非向量行字节兼容 | 两路耐久表示都改 |
 | 7 | bitcask 解码 / PAX 列解码 | 把 side 段/envelope 的 system 段还原进 `Row.system_values` | 读路径闭环 |
 | 8 | `crates/pks-executor/src/utils.rs` + `crates/pks-engine/src/db_construct.rs` | `rebuild_vector_indexes_on_recover`（从 `system_values` 重建 HNSW）；`recover_from_disk` 末尾调用 | 终态恢复，`.pksv` 退居可选检查点 |
 | 9 | `crates/pks-executor/src/vector_search.rs`、`vector_ops/*` + `protocol_types/request.rs` + `DsqpResponse` + MCP 层 | `with_vector: bool` 回读 API（默认 false） | 精确回读 |
