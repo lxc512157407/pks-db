@@ -117,6 +117,16 @@ impl PksSessionContext {
             let aliased = string_agg_udaf().as_ref().clone().with_aliases(["group_concat"]);
             ctx.register_udaf(aliased);
         }
+        // regexp_matches（pg-regress v5 指纹 19 处，2026-10-09）：PG 复数形
+        // 别名 = DF 55 内置单数形 regexp_match 标量 UDF（with_aliases 零包装，
+        // group_concat 同款模式）。PG 语义上 matches 返回 setof text[]，但语料
+        // 用法（regexp_matches(str, pattern) 标量位）与 match 签名一致——别名
+        // 即收编；setof 展开面如有残余按新缺口另立。
+        {
+            use datafusion::functions::regex::regexp_match;
+            let aliased = regexp_match().as_ref().clone().with_aliases(["regexp_matches"]);
+            ctx.register_udf(aliased);
+        }
         // etag（MySQL HeatWave 列指纹，确定性哈希；BATCH-28）
         ctx.register_udf(create_etag_udf().expect("etag_udf"));
         // like_range_min/max（MySQL 模式范围扫描边界；BATCH-28）

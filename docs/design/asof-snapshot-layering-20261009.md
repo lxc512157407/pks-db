@@ -71,10 +71,11 @@ manifest 登记先行（本轮），文件本体 retention（旧代文件保留�
 - sidecar 命名 `<table>.paxmanifest`（与 `.pax` 同目录同生命周期；旧版本/老表忽略 = 无 manifest 降级，无破坏）。
 - 测试：单元 3（登记单调断言 / AS OF 区间 / 往返保真）+ 集成 1（两次 flush 两代链、AS OF 命中、摘要随重写变化、与 v5 头 seq 对拍）。
 
-## 4. 第二步挂账（不属本轮）
+## 4. 第二步挂账（不属本轮；2026-10-09 深夜轮补实施路径评估）
 
-1. **热区行级提交序**：bitcask 行补 commit_seq（WAL LSN 映射），读路径 seq 过滤——方案 A 补全，热区 AS OF 生效；
-2. **rotate 同步点**：rotate 落盘时把"行 seq 区间 → 文件"写 manifest（代际链与行链拼接）；
+1. **热区行级提交序**：bitcask 行补 commit_seq，读路径 seq 过滤——方案 A 补全，热区 AS OF 生效。
+   **实施路径已评估（本轮实证）**：现成挂点 = 行尾 `expires_at: u64` 字段（engine/insert/single.rs:79 与 many.rs:176 恒传 0，"当前生产均传 0"——value_reader.rs:174 注释自认）。**不可挪用**（TTL 语义字段，未来 TTL 启用即冲突）；正确形态 = 行格式 V4 加 `commit_seq: u64` 尾字段（格式版本 bump），动 encode/decode/value_reader 三面 + WAL 回放/复制流/insert_binary 全直写路径兼容。**量级 = 周级格式演进，与 plan46 v5/v6 合并做（避免两次格式 bump）**——夜间收尾轮不做行格式变更（牵一发动全身，须专门轮次 + wire_compare 全量对拍）；
+2. **rotate 同步点**：rotate 落盘时把"行 seq 区间 → 文件"写 manifest（代际链与行链拼接）——依赖 1 的 commit_seq 存在；
 3. **retention 政策**：旧代 `.pax` 本体保留 N 代 / 按容量 GC（身份链保留，本体按需）；
 4. **AS OF SQL 面**：`SELECT ... AS OF seq N` / 事务级 `START TRANSACTION ... AS OF`，路由与 §2.3 正解对齐；
 5. **对象存储形态**：manifest 天然适配（文件集指针切换），存算分离时零改动。
