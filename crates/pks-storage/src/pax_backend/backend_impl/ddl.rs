@@ -269,6 +269,14 @@ impl PaxBackend {
                 eg.insert(new.to_string(), entity);
             }
         }
+        // 🔴 双通道 schema 同步（2026-10-08 簇 A 修复，add/drop column 同款修复序）：
+        // bitcask rename 只迁 namespace（行 bytes 随迁），但热区读路径的**字段
+        // 名映射**来自 ns schema——不重注册则新名点查命中行却反串化出 0 列
+        // （get Some(0 列)→DF eager 全表 0 行，rename_table_basic 实锤）。
+        // sync_entity_graph 把含新表名的 entity 重新注入 bitcask，update_ns_schema
+        // 按 entity 注册新 namespace 的字段映射。
+        self.sync_entity_graph();
+        self.bitcask.update_ns_schema(new)?;
         Ok(())
     }
 
@@ -324,6 +332,15 @@ impl PaxBackend {
     }
 
     pub(crate) fn alter_drop_column__shell(&self, table: &str, column: &str) -> PksResult<()> {
+        // 🔴 热区排干先行（2026-10-08 簇 B 修复）：热区行按 V3 **槽位**编码
+        // （第 i 槽 = 写入时 schema 第 i 列），摘列后 ns schema 变 N-1 列而
+        // 旧 bytes 仍 N 槽——按位反串化会把被删列之后的列整体错位前移
+        // （c 读到 b 的值，drop_middle_column 实锤 22/55/88 vs 33/66/99）。
+        // 摘列前 rotate 把热区行全部物化进 pax 块（列存可物理摘列，
+        // drop_column 逐块摘数组即正确），热区空 = 无错位 bytes 残留。
+        // 与 alter_column_type__shell 的排干序同款（那边防旧型遮蔽，
+        // 这里防槽位错位——同一"DDL 前排干热区"纪律）。
+        self.rotate_hot_to_cold_force(table)?;
         let table_arc = self
             .tables
             .get(table)

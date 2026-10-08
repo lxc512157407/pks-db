@@ -1409,26 +1409,33 @@ async fn g02_alter_column_type_change_honestly_rejected() {
         .await
         .expect("create tc");
     exec(&router, "INSERT INTO tc VALUES (1, 42)").await.expect("insert tc");
-    // 真实类型变更（拓宽也一样）：热区/块按槽位编解码，物理重编码未实现 → 诚实拒绝
-    let r = exec(
+    // plan60 G-02 storage 钩子落地（f9c82077，2026-10-08）：数值族 widening
+    // 真重编码成功（原"诚实拒绝"契约已升级——sql-compat 侧同款更新见
+    // compat_integration_tests g02_alter_column_type_honest_subset）。
+    exec(
         &router,
         "ALTER TABLE tc ALTER COLUMN c TYPE DOUBLE PRECISION",
     )
-    .await;
-    let err = format!("{:?}", r.err().expect("must error"));
-    assert!(err.contains("re-encoding"), "actual: {err}");
-    // 带 USING：方言已放行解析（PksDialect.supports_alter_column_type_using），
-    // 语句经翻译到达引擎的同一诚实拒绝（证明 USING 全链贯通，而非 parse 失败）
-    let r2 = exec(&router, "ALTER TABLE tc ALTER COLUMN c TYPE TEXT USING c::text")
-        .await;
-    let err2 = format!("{:?}", r2.err().expect("must error"));
-    assert!(
-        err2.contains("re-encoding"),
-        "USING must parse and translate to the engine gate, actual: {err2}"
-    );
-    // 数据未被破坏（fail-closed：拒绝即无副作用）
+    .await
+    .expect("widening 应真重编码成功");
     let rows = rows_of(&db, "tc");
-    assert_eq!(rows[0]["c"].as_i64(), Some(42), "data must stay intact");
+    assert_eq!(
+        rows[0]["c"].as_f64(),
+        Some(42.0),
+        "widening 后值应保真为 42.0（物理重编码）：{:?}",
+        rows[0]["c"]
+    );
+    // 带 USING 跨族（INT→TEXT）：USING 授权下成功（值串化）
+    exec(&router, "ALTER TABLE tc ALTER COLUMN c TYPE TEXT USING c::text")
+        .await
+        .expect("USING 跨族授权应成功");
+    let rows = rows_of(&db, "tc");
+    assert_eq!(
+        rows[0]["c"].as_str(),
+        Some("42.0"),
+        "跨族 USING 后串化：{:?}",
+        rows[0]["c"]
+    );
 }
 
 // ===== plan60 G-08：触发器端到端补齐（NEW 引用 / DROP TRIGGER / DROP TABLE

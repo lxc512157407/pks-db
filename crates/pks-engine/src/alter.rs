@@ -107,8 +107,12 @@ pub enum AlterOp {
 }
 
 /// 系统列保护：_pks_uid/_pks_owner 禁止改名（运行时身份/归属语义）。
+/// _pks_seq：plan61 P0.2 无主键表注入的代理主键列（db_ddl.rs create_table）——
+/// 同为系统列（注入物非用户数据）：ALTER 面禁改 + 单列保护不计入。
+/// 漏列后果实锤：单列表 (a) 注入 _pks_seq 后 user_fields=2，DROP a 被放行
+/// （drop_only_remaining_column_rejected 回归，2026-10-08 修）。
 fn is_system_column(name: &str) -> bool {
-    matches!(name, "_pks_uid" | "_pks_owner")
+    matches!(name, "_pks_uid" | "_pks_owner" | "_pks_seq")
 }
 
 impl super::PksDb {
