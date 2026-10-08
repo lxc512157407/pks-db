@@ -729,41 +729,6 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
-        // ===== 视图 DML 解析（plan60 ④ backlog，2026-10-09）=====
-        // UPDATE/DELETE/INSERT 目标是已注册视图时：简单视图改写为基表名 +
-        // WHERE 合并（防越权——视图行集外的行不得被改删），复杂视图诚实拒绝。
-        // AST+文本同源（同 df_compat 纪律）。非 DML/目标非视图零开销（前置
-        // contains 检查）。置于 RBAC 之前——改写后鉴权看到的是基表语义。
-        let viewdml_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
-            Some(s) => {
-                let views = &self.db.views;
-                if super::df_view_dml::is_dml_targeting_view(s, &|n| views.contains_key(n)) {
-                    let mut s2 = s.clone();
-                    let lookup = |n: &str| views.get(n).map(|v| v.value().clone());
-                    match super::df_view_dml::rewrite_view_dml(&mut s2, &lookup) {
-                        Ok(true) => {
-                            let text =
-                                super::df_compat::sanitize_rendered_sql(&s2.to_string());
-                            Some((text, s2))
-                        }
-                        Ok(false) => None,
-                        Err(msg) => {
-                            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
-                                msg,
-                            )))
-                        }
-                    }
-                } else {
-                    None
-                }
-            }
-            None => None,
-        };
-        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &viewdml_buf {
-            Some((s, st)) => (s.as_str(), Some(st)),
-            None => (sql, stmt),
-        };
-
         // #7 端到端鉴权联动：开启 RBAC 强制时，在每条数据操作执行前按当前 task-local
         // `Principal` 对照 `RoleRegistry` 做权限门——GRANT 后放行、REVOKE 后拒绝。
         // 超管直放行；匿名/未授权主体 fail-closed 拒绝。默认关闭，避免影响既有测试。

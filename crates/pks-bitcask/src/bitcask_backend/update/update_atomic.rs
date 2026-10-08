@@ -89,7 +89,7 @@ impl BitcaskBackend {
         // `update_with_txn_impl`——`Row::set` 对非 schema 字段会追加进位置数组）。
         crate::bitcask_backend::utils::merge_system_columns(&mut row, atomic_data);
         for (k, v) in atomic_data {
-            if pks_common::value::is_vector_system_column(k) {
+            if pks_common::value::is_vector_system_column(k) || k.starts_with("_pks_") {
                 continue;
             }
             if let Some(op) = parse_update_operation(v) {

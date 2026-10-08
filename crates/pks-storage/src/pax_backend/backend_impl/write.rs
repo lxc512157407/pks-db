@@ -358,11 +358,33 @@ impl PaxBackend {
     ) -> PksResult<()> {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         let had_old_row = old_row.is_some();
+        // PKS_UPDATE_PROBE=1 三态取证（wire_compare v11.6 定位单列残行）：
+        // 打 UPDATE 全链各层读态与 update_row 命中态
+        let probe = std::env::var("PKS_UPDATE_PROBE").is_ok();
+        let hot_pre = pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?;
+        let pax_pre = probe.then(|| self.tables.get(table)).flatten().and_then(|a| {
+            let t = a.lock();
+            t.get(key).map(|r| {
+                r.iter()
+                    .map(|(k, v)| format!("{k}={v:?}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+        });
+        if probe {
+            eprintln!(
+                "UPDATE-PROBE table={table} key={key} cols={:?} hot_pre={} pax_pre={:?} old_row={}",
+                values.keys().collect::<Vec<_>>(),
+                hot_pre.is_some(),
+                pax_pre,
+                had_old_row
+            );
+        }
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         // 热区同步更新（P2x，同 update_binary 的守卫理由：missing key 造新行）
-        if pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?.is_some() {
+        if hot_pre.is_some() {
             pks_common::storage_backend::StorageBackend::update_with_txn(
                 &self.bitcask,
                 table,
@@ -378,6 +400,25 @@ impl PaxBackend {
         // ① update_row 返回值此前被丢弃——key_index miss（rotate 与并发
         //    UPDATE 竞态窗口）= 静默丢更新。现在显式检查。
         let updated = table_arc.lock().update_row(key, &values);
+        if probe {
+            let pax_post = self.get(table, key)?.map(|r| {
+                r.iter()
+                    .map(|(k, v)| format!("{k}={v:?}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            });
+            let hot_post =
+                pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?;
+            let hot_row = hot_post.as_ref().map(|r| {
+                r.iter()
+                    .map(|(k, v)| format!("{k}={v:?}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            });
+            eprintln!(
+                "UPDATE-PROBE updated={updated} pax_post={pax_post:?} hot_post={hot_row:?}"
+            );
+        }
         if !updated && had_old_row {
             return Err(PksError::Internal(format!(
                 "pax update_row missed key {key} that was readable moments ago (rotate race window); refusing silent loss"
@@ -387,10 +428,18 @@ impl PaxBackend {
         //    分裂：get 是 bitcask 优先，若热区残留旧/半清理行会永久遮蔽
         //    pax 新值（线上实锤：UPDATE 1 后 PK 读恒空、scan 可见）。修复：
         //    以 pax 合并后的完整行回填热区，保证读优先层永远反映最新值。
+        //
+        //    v11.7 修复（探针实锤的 6 列残行根因）：回填 map 必须剔除
+        //    `_pks_uid`/`_pks_owner` 系统列——它们是 pax 侧 system_values
+        //    sidecar 的产物（get 挂载），bitcask schema 只注册 4 用户列；
+        //    带 6 列 map 写 bitcask → hashmap_to_row 对未知列走 Row::set
+        //    追加 → 6 列 Row 经 4 列 field_types 序列化 → 列位错乱 →
+        //    「aid/bid/filler 全 Null、仅 SET 列有值」的单列残行。
         if !updated || pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?.is_none() {
             if let Some(row) = self.get(table, key)? {
                 let m: HashMap<String, serde_json::Value> = row
                     .iter()
+                    .filter(|(k, _)| !k.starts_with("_pks_") && !pks_common::value::is_vector_system_column(k))
                     .map(|(k, v)| (k.to_string(), v.to_json_value()))
                     .collect();
                 pks_common::storage_backend::StorageBackend::insert_with_txn(

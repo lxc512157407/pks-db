@@ -87,10 +87,14 @@ impl BitcaskBackend {
         // AI 原生系统列（`$vector*`）：必须在位置列循环前并入 `system_values` 并从
         // 位置循环剔除——`Row::set` 对 `field_names` 未含字段会**追加**进位置数组
         // （value_impl.rs:134），既污染位置契约，又使向量无法随行耐久/回读。
+        // wire_compare v11.7：`_pks_*` 元数据列（_pks_uid/_pks_owner，pax 层
+        // system_values sidecar 承载）同理剥除——backfill_uids 的单列 patch
+        // 带此列写 bitcask 时，追加的第 5 列经 4 列 field_types 序列化 →
+        // 列位错乱成「单列残行」（探针实锤）。
         crate::bitcask_backend::utils::merge_system_columns(&mut row, &values);
         for (k, v) in values {
-            if pks_common::value::is_vector_system_column(&k) {
-                continue; // 已并入 system_values，勿再进位置数组
+            if pks_common::value::is_vector_system_column(&k) || k.starts_with("_pks_") {
+                continue; // 系统列不进位置数组
             }
             row.set(&k, CompactValue::from_json_value(v));
         }
@@ -212,7 +216,7 @@ impl BitcaskBackend {
         // `update_with_txn_impl`；批量路径经本函数，故此处为唯一必改点）
         crate::bitcask_backend::utils::merge_system_columns(&mut row, values);
         for (k, v) in values {
-            if pks_common::value::is_vector_system_column(k) {
+            if pks_common::value::is_vector_system_column(k) || k.starts_with("_pks_") {
                 continue;
             }
             row.set(k, CompactValue::from_json_value(v.clone()));

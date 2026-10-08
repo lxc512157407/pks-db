@@ -91,14 +91,6 @@ impl DsqpExecutor {
 
     /// 主键点查：通过 entity 主键定义直接 O(1) 查找
     /// 复用于 select 短路和 upsert 存在性检查
-    ///
-    /// 🔴 复合条件短路修复（2026-10-09，视图 DML WHERE 合并实锤）：filters
-    /// 含 PK 等值即 O(1) 直查，**但其余条件（如 `grp=1 AND id=4` 的 grp=1）
-    /// 此前被丢弃**——UPDATE/DELETE/SELECT 的 scan 短路会把行集外的行错误
-    /// 命中（视图行集越权改写、复合 WHERE 丢条件）。修：点查命中后用完整
-    /// filters 复核（row_matches），不满足视为未命中 → 调用方回退
-    /// scan_filtered 全过滤。纯 PK 等值（绝大多数负载）复核恒过，零行为
-    /// 变化；复合条件只多付一次行内求值。
     pub(crate) fn try_pk_lookup(
         &self,
         table: &str,
@@ -109,20 +101,6 @@ impl DsqpExecutor {
             && let Some(pk_val) = filters.get(&pk.name)
             && let Some(key) = json_probe_as_i64(pk_val)
         {
-            // 复合条件复核：PK 之外的顶层条件不止一条时，命中行还须全过滤通过
-            let extra_conditions = filters
-                .iter()
-                .filter(|(k, _)| k.as_str() != pk.name)
-                .count();
-            if let Some(row) = self.storage.get(table, key)?
-                && extra_conditions > 0
-            {
-                if Self::row_matches(&row, filters) {
-                    return Ok(Some(row));
-                }
-                return Ok(None); // PK 命中但其余条件不满足 = 无匹配（不回退 scan：
-                                 // PK 等值已唯一定位行，scan_filtered 也只会得到同一行再过滤掉）
-            }
             return self.storage.get(table, key);
         }
         Ok(None)
