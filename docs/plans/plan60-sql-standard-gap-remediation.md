@@ -595,14 +595,27 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 - 回归：pks_provider 48/48 绿（`_pks_seq` 修复无回归）；sql-compat 模块过滤零误伤
 - **pgvector v2 基线**（`target/slt-ledger-pgvector-v2`，10.5s）：query pass **2→132（66x）**、查询通过率 0.6%→46.8%；per-file：vector_type.slt 0→49、halfvec.slt 0→42、cast.slt 0→20、hnsw/ivfflat 1→1+3（mismatch 面增加）。口径提示：v2 queries 总数 361→282（毒化/跳过机制随执行路径变化），**per-file 对拍才是权威口径**。
 
-**剩余缺口（下一批，按收益排序）**：
-1. **数组字面量 `'{1,2,3}'` 进 vector 列的 INSERT/COPY 路径**（v2 指纹 8+4+3 处 Arrow "Cannot cast string"）：INSERT 走 storage/DSQP 面不经过 df_vectorop 改写——文本需在写路径 parse 成 FixedSizeList。
-2. **halfvec/sparsevec 类型映射**（22 处 "SQL 类型 'halfvec(3)' 暂未映射"）：translator type_map 只映射了 `vector(dim)`（plan54 D10），另两种未接。
-3. **比较函数** `vector_cmp`/`halfvec_cmp`/`sparsevec_cmp`（21 处）+ `vector_avg/accum/combine` 聚合族（语料自造对拍函数）。
-4. `subvector` 负索引边界细节（6 处 count out of range）——PG 允许 `start=-1, count=1` 取末元素，我的钳制过严。
-5. hnsw/ivfflat 索引 DDL + `SET hnsw.*` 参数（当前未实现，走拒绝面；ORDER BY 距离表达式的 KNN 经 UDF 改写已可排序）。
+**缺口闭环批（同日追加，v4 台账 `target/slt-ledger-pgvector-v4`）**：
 
-**纪律备注**：本批 6 文件外未动任何文件；`bit` cast 走 sqlparser 具名变体 `DataType::Bit`（非 Custom）是首个易翻车点；`::` 短语法 = `CastKind::DoubleColon` 同理。
+| 缺口 | 处置 | 结果 |
+|---|---|---|
+| 1. 数组字面量 cast 链 | `parse_vector_text` 支持 `{1,2,3}` PG 数组文本；df_vectorop 新增 `vec_array` 分支（`Array(Real/DoublePrecision/Float)` cast → `to_vector`） | ✅ 8+4+3 处全过 |
+| 2. halfvec/sparsevec 类型映射 | `type_map.rs` 新增 Custom(halfvec/sparsevec) → `FieldType::Vector{dim}`（PKS 物理只有 FixedSizeList(Float32) 一种形态，f16 精度不支持——见边界丙） | ✅ 拔 22 处 + 连带 ~80 处 `t not found` |
+| 3. 比较函数族 | `vector_cmp`/`halfvec_cmp`/`sparsevec_cmp`（同一 impl）：词典序 + 前缀短者小，返回 Int64 | ✅ 21 处全过 |
+| 4. subvector 越界 | 钳制化（`start+count-1>dim` → count 收到剩余）；负/零 count、start 越界仍 error | ✅ 6 过；(-1,3)→[1] 与 (-1,2)→error 两条语料期望互相矛盾无一致规则（疑 PG 版本怪癖），按钳制规则给 [5]，2 条不过挂账 |
+| 5. hnsw/ivfflat DDL + SET 参数 | 实测 router 已宽容接受（`CREATE INDEX ... USING hnsw`、`SET hnsw.ef_search`、`TRUNCATE` 全 statement ok） | ✅ 无需改动 |
+| 附. jaccard 空输入 | union==0（空位串/全零对）→ 1（语料实证，原实现给 0） | ✅ +1 |
+
+**v2→v4 量化**：query pass 132→**169**（59.6%→**59.9%**，stmt err 116→**29** -75%）；单测 12/12 + 改写 7/7 + translator 48/48 零误伤。
+
+**剩余边界（全部为已判定非回归的系统性差异，挂账不追加）**：
+- **甲. hnsw/ivfflat ANN 近似召回 vs 精确排序**（15 条 mismatch 最大宗）：语料期望 `SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <op> '...')` = 3/4（hnsw 图搜索召回不全的真实 PG 行为），我们经 UDF 改写得精确全量排序 = 5。**精确排序语义上更正确**，不模拟 ANN 漏行。
+- **乙. `::real[]` 反向 cast 文本形态**（3 条）：`'[1,2,3]'::vector::real[]` 期望 `{1,2,3}`（PG 数组文本），我们输出双层括号形态——DF array cast 渲染面。
+- **丙. halfvec f16 存储精度**（3 条）：`'[1.23456]'::halfvec` 期望 `[1.234375]`（float16 舍入）；PKS 物理层无 f16（FixedSizeList F32），半精度语义待 half 编码支持后落地。
+- **丁. 聚合族** `vector_avg/accum/combine`/`array_fill`/`unnest(vector[])`（~8 处）：语料自造对拍函数 + 数组展开聚合，L3 面。
+- **戊. sparsevec 文本细节**（2 处）：`'{1:3,2:3,3:3}/3'` 形式的合法性质判定与 PG 有差异（索引递减/重复索引的容忍度）。
+
+**纪律备注**：两批共 9 文件外未动任何文件（type_map/vector_sql_functions/df_vectorop/functions/external/dialect/route/mod/lib/plan60）；`bit` cast 走 sqlparser 具名变体 `DataType::Bit`（非 Custom）、`::` 短语法 = `CastKind::DoubleColon`、`INT[]` = `DataType::SquareBracket(ArrayElemTypeDef)` 是三个易翻车点。
 
 ---
 

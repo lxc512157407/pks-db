@@ -457,6 +457,18 @@ pub fn create_vector_mul_udf() -> Result<ScalarUDF, String> {
 pub fn create_vector_div_udf() -> Result<ScalarUDF, String> {
     Ok(vector_sql_functions::vector_div_udf())
 }
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_cmp_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_cmp_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_halfvec_cmp_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::halfvec_cmp_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_sparsevec_cmp_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::sparsevec_cmp_udf())
+}
 
 /// MySQL `GET_LOCK(name, timeout)`（③ 收编，2026-10-08）：进程级简化咨询锁，
 /// 返回 1=获取 / 0=争用 / NULL=非法入参。

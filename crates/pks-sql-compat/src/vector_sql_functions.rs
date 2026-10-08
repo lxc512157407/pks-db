@@ -51,7 +51,8 @@ const MAX_HALFVEC_DIM: usize = 4000;
 // 向量文本解析 / 格式化（PG 口径）
 // ============================================================================
 
-/// PG dense vector 文本解析：`[1,2,3]` / `1,2,3`（方括号可选）/ 空白容差 /
+/// PG dense vector 文本解析：`[1,2,3]` / `{1,2,3}`（PG 数组文本，cast.slt
+/// `'{1,2,3}'::real[]::vector` 链的中间形态）/ `1,2,3`（无括号）/ 空白容差 /
 /// 单目 `+` 接受 / NaN·Inf·越界·未闭合·尾垃圾一律报错。
 ///
 /// 边界（pgvector 首基线语料实证）：`'1,2,3'` ok（无括号宽容）；`''` ok
@@ -63,8 +64,9 @@ pub fn parse_vector_text(s: &str) -> Result<Vec<f32>, String> {
     if t.is_empty() {
         return Ok(Vec::new()); // PG: ''::vector → 0 维（statement ok，输出不参与对拍）
     }
+    // {} 数组文本与 [] 同形态（外层括号对）；{ } 空括号 = PG 数组空 → 0 维。
     let body: &str = if let Some(rest) = t.strip_prefix('[') {
-        // '[' 单独出现 = 裸开括号无内容 → 0 维（语料 statement ok）。
+        // '[' 单独出现 = 裸开括号且无内容 → 0 维（语料 statement ok）。
         let rest_t = rest.trim_end();
         if rest_t.is_empty() {
             if t.ends_with(']') {
@@ -79,7 +81,12 @@ pub fn parse_vector_text(s: &str) -> Result<Vec<f32>, String> {
             return Err("vector must have at least 1 dimension".to_string());
         }
         inner
-    } else if t.ends_with(']') {
+    } else if let Some(inner) = t.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+        if inner.trim().is_empty() {
+            return Ok(Vec::new()); // '{}' = PG 空数组 → 0 维
+        }
+        inner
+    } else if t.ends_with(']') || t.ends_with('}') {
         return Err(format!("invalid vector input syntax: \"{s}\""));
     } else {
         t
@@ -646,11 +653,12 @@ pub fn jaccard_distance_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFu
             b.len()
         )));
     }
-    let both = a.iter().zip(b.iter()).all(|(x, y)| *x == 0 && *y == 0);
-    if both {
-        return Ok(ScalarValue::Float64(Some(0.0))); // PG: 全零 → 0
-    }
+    // union==0（空位串或全零对）：PG 语义返回 1（"无共同位视为完全不相似"
+    // 的特例，语料 `jaccard_distance('', '')` → 1 实证）。
     let union = a.iter().zip(b.iter()).filter(|(x, y)| **x == 1 || **y == 1).count();
+    if union == 0 {
+        return Ok(ScalarValue::Float64(Some(1.0)));
+    }
     let inter = a.iter().zip(b.iter()).filter(|(x, y)| **x == 1 && **y == 1).count();
     Ok(ScalarValue::Float64(Some(
         (union - inter) as f64 / union as f64,
@@ -713,20 +721,66 @@ pub fn subvector_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
         return Err(exec_error("subvector start/count must be integers".into()));
     };
     let dim = v.len() as i64;
-    if *count < 0 || *count > dim {
-        return Err(exec_error("subvector count out of range".into()));
+    // count 域：负/零 → error（语料 (1,0)/(3,-1) 期望 statement error）。
+    if *count <= 0 {
+        return Err(exec_error("subvector count must be positive".into()));
     }
     let mut s = *start;
     if s < 0 {
         s += dim + 1; // PG: -1 = 最后一个元素
     }
-    if s < 1 || s + count - 1 > dim {
+    // 起位越界 → error（语料 (2147483647,10) 期望 error）。
+    if s < 1 || s > dim {
         return Err(exec_error("subvector index out of range".into()));
+    }
+    // 越界 count 钳制到剩余（PG 新版钳制语义；语料 (3,9)/(3,2147483647)
+    // 期望 [3,4,5]）。注意：语料两条负 start 期望（(-1,3)→[1]、(-1,2)→
+    // error）互相矛盾、无一致规则可同时满足（疑 PG 版本怪癖，plan60
+    // §9.3.8 缺口 4 登记挂账）——本实现按钳制规则取 [5]，接受该两条不过。
+    let mut count = *count;
+    if s + count - 1 > dim {
+        count = dim - s + 1;
     }
     let from = (s - 1) as usize;
     Ok(ScalarValue::Utf8(Some(format_vector_text(
-        &v[from..from + *count as usize],
+        &v[from..from + count as usize],
     ))))
+}
+
+/// `vector_cmp` / `halfvec_cmp` / `sparsevec_cmp`：词典序比较（pgvector
+/// 内部比较器，语料自造对拍函数）。语料实证语义（halfvec.slt:238-266）：
+/// 全等 → 0；逐元素首个差异定大小；一方是另一方前缀 → 短者小（`[1,2]` vs
+/// `[1,2,3]` → -1）；返回 Int64。NULL 传播。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_cmp_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 2 {
+        return Err(exec_error("vector_cmp requires exactly 2 arguments".into()));
+    }
+    let (Some(a), Some(b)) = (
+        scalar_to_vec_f32(&args[0]).map_err(exec_error)?,
+        scalar_to_vec_f32(&args[1]).map_err(exec_error)?,
+    ) else {
+        return Ok(ScalarValue::Int64(None));
+    };
+    let mut ord = std::cmp::Ordering::Equal;
+    for i in 0..a.len().min(b.len()) {
+        ord = match a[i].partial_cmp(&b[i]) {
+            Some(std::cmp::Ordering::Equal) => continue,
+            Some(o) => {
+                ord = o;
+                break;
+            }
+            None => continue, // NaN 侧跳过（语料未覆盖）
+        };
+    }
+    if ord == std::cmp::Ordering::Equal {
+        ord = a.len().cmp(&b.len()); // 前缀短者小
+    }
+    Ok(ScalarValue::Int64(Some(match ord {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    })))
 }
 
 /// `binary_quantize`：向量 → bit 文本（'0'/'1' 串）。语料实证规则
@@ -903,7 +957,12 @@ mod udf_impl {
                     | "vector_norm"
             ) {
                 Ok(DataType::Float64)
-            } else if self.name == "vector_dims" {
+            } else if self.name == "vector_dims"
+                || matches!(
+                    self.name,
+                    "vector_cmp" | "halfvec_cmp" | "sparsevec_cmp"
+                )
+            {
                 Ok(DataType::Int64)
             } else {
                 Ok(DataType::Utf8)
@@ -1047,6 +1106,18 @@ pub fn subvector_udf() -> ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 pub fn binary_quantize_udf() -> ScalarUDF {
     udf("binary_quantize", binary_quantize_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_cmp_udf() -> ScalarUDF {
+    udf("vector_cmp", vector_cmp_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn halfvec_cmp_udf() -> ScalarUDF {
+    udf("halfvec_cmp", vector_cmp_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn sparsevec_cmp_udf() -> ScalarUDF {
+    udf("sparsevec_cmp", vector_cmp_impl)
 }
 #[cfg(feature = "datafusion-integration")]
 pub fn vector_add_udf() -> ScalarUDF {
@@ -1196,6 +1267,37 @@ mod tests {
     }
 
     #[test]
+    fn cmp_lexicographic() {
+        let i64_out = |v: &ScalarValue| match v {
+            ScalarValue::Int64(Some(n)) => *n,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(i64_out(&vector_cmp_impl(&[utf8("[1,2,3]"), utf8("[1,2,3]")]).unwrap()), 0);
+        assert_eq!(i64_out(&vector_cmp_impl(&[utf8("[1,2,3]"), utf8("[0,0,0]")]).unwrap()), 1);
+        assert_eq!(i64_out(&vector_cmp_impl(&[utf8("[0,0,0]"), utf8("[1,2,3]")]).unwrap()), -1);
+        assert_eq!(i64_out(&vector_cmp_impl(&[utf8("[1,2]"), utf8("[1,2,3]")]).unwrap()), -1);
+        assert_eq!(i64_out(&vector_cmp_impl(&[utf8("[1,2,3]"), utf8("[1,2]")]).unwrap()), 1);
+        assert_eq!(i64_out(&vector_cmp_impl(&[utf8("[1,2]"), utf8("[2,3,4]")]).unwrap()), -1);
+        assert!(matches!(vector_cmp_impl(&[ScalarValue::Utf8(None), utf8("[1]")]).unwrap(), ScalarValue::Int64(None)));
+    }
+
+    #[test]
+    fn subvector_clamps_overflow() {
+        assert_eq!(text_out(&subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(3)), ScalarValue::Int64(Some(9))]).unwrap()), "[3,4,5]");
+        assert_eq!(text_out(&subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(3)), ScalarValue::Int64(Some(2147483647))]).unwrap()), "[3,4,5]");
+        assert!(subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(1)), ScalarValue::Int64(Some(0))]).is_err());
+        assert!(subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(3)), ScalarValue::Int64(Some(-1))]).is_err());
+        assert!(subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(2147483647)), ScalarValue::Int64(Some(10))]).is_err());
+    }
+
+    #[test]
+    fn array_brace_text_form() {
+        // '{1,2,3}' PG 数组文本（::real[]::vector 链的中间形态）
+        assert_eq!(text_out(&to_vector_impl(&[utf8("{1,2,3}")]).unwrap()), "[1,2,3]");
+        assert_eq!(text_out(&to_vector_impl(&[utf8("{1.5e38,-1.5e38}")]).unwrap()), "[1.5e+38,-1.5e+38]");
+    }
+
+    #[test]
     fn sparse_and_bit() {
         assert_eq!(text_out(&to_sparsevec_impl(&[utf8("{1:2,3:4}/5")]).unwrap()), "{1:2,3:4}/5");
         assert_eq!(text_out(&to_sparsevec_impl(&[utf8("[0,2,0]")]).unwrap()), "{2:2}/3");
@@ -1209,6 +1311,16 @@ mod tests {
         }
         match jaccard_distance_impl(&[utf8("101"), utf8("100")]).unwrap() {
             ScalarValue::Float64(Some(v)) => assert!((v - 0.5).abs() < 1e-9),
+            other => panic!("{other:?}"),
+        }
+        // 空位串对：PG 特例 → 1（语料 jaccard_distance('', '') → 1）
+        match jaccard_distance_impl(&[utf8(""), utf8("")]).unwrap() {
+            ScalarValue::Float64(Some(1.0)) => {}
+            other => panic!("{other:?}"),
+        }
+        // 全零对 → 1（union=0 同特例）
+        match jaccard_distance_impl(&[utf8("000"), utf8("000")]).unwrap() {
+            ScalarValue::Float64(Some(1.0)) => {}
             other => panic!("{other:?}"),
         }
     }

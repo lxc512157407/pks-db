@@ -175,6 +175,9 @@ impl PksSessionContext {
         ctx.register_udf(create_vector_sub_udf().expect("vector_sub_udf"));
         ctx.register_udf(create_vector_mul_udf().expect("vector_mul_udf"));
         ctx.register_udf(create_vector_div_udf().expect("vector_div_udf"));
+        ctx.register_udf(create_vector_cmp_udf().expect("vector_cmp_udf"));
+        ctx.register_udf(create_halfvec_cmp_udf().expect("halfvec_cmp_udf"));
+        ctx.register_udf(create_sparsevec_cmp_udf().expect("sparsevec_cmp_udf"));
     }
 }
 

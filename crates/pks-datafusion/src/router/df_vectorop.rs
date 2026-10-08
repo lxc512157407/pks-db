@@ -27,6 +27,7 @@
 //! `+`（如普通列加法）一律不动。
 
 use sqlparser::ast::{
+    ArrayElemTypeDef,
     BinaryOperator, CastKind, DataType, Expr, Function, FunctionArg, FunctionArgExpr,
     FunctionArgumentList, FunctionArguments, Ident, ObjectName, ObjectNamePart, Statement, Value,
     Visit, Visitor, VisitorMut,
@@ -63,6 +64,30 @@ fn vector_cast(expr: &Expr) -> Option<&'static str> {
     } = expr
     {
         return Some("bit");
+    }
+    // PG 数组文本 cast（`'{1,2,3}'::real[]`）：DF 不支持 string→list cast
+    // （"Cannot cast string ... to value of Float32"），改写为 to_vector
+    // （parse_vector_text 已支持 {} 数组文本形态）。
+    if let Expr::Cast {
+        kind: CastKind::DoubleColon,
+        data_type: DataType::Array(elem),
+        array: false,
+        format: None,
+        ..
+    } = expr
+    {
+        // `INT[]` 落 SquareBracket(Box<DataType>, None)；AngleBracket 形态
+        // （ARRAY<REAL>）同样接受。
+        let inner: &DataType = match elem {
+            ArrayElemTypeDef::SquareBracket(t, _) | ArrayElemTypeDef::AngleBracket(t) => t,
+            _ => return None,
+        };
+        if matches!(
+            inner,
+            DataType::Real | DataType::DoublePrecision | DataType::Float(_)
+        ) {
+            return Some("vec_array");
+        }
     }
     let Expr::Cast {
         kind: CastKind::DoubleColon,
@@ -186,6 +211,11 @@ pub(crate) fn rewrite_vectorop(stmt: &mut Statement) -> bool {
                         data_type: DataType::Bit(_),
                         ..
                     } => (*inner, Vec::new()),
+                    Expr::Cast {
+                        expr: inner,
+                        data_type: DataType::Array(_),
+                        ..
+                    } => (*inner, Vec::new()),
                     _ => unreachable!("vector_cast 已判定为向量 cast"),
                 };
                 let new = match tname {
@@ -206,6 +236,9 @@ pub(crate) fn rewrite_vectorop(stmt: &mut Statement) -> bool {
                     },
                     "sparsevec" => vcall("to_sparsevec", vec![inner]),
                     "bit" => vcall("to_bit", vec![inner]),
+                    // '{1,2,3}'::real[] → to_vector（数组文本 → 向量文本，
+                    // 外层 ::vector cast 的 to_vector(_dim) 再吃 Utf8/List）。
+                    "vec_array" => vcall("to_vector", vec![inner]),
                     _ => unreachable!(),
                 };
                 *expr = new;

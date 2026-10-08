@@ -236,6 +236,31 @@ pub fn sql_data_type_to_field_type(
             }
             FieldType::Vector { dim }
         }
+        // halfvec(dim) / sparsevec(dim) → FieldType::Vector（pgvector SQL 面
+        // §9.3.8 缺口 2，2026-10-08）：halfvec = float16 存储的 dense 向量，
+        // sparsevec = 稀疏 dense 向量——PKS 存储只有一种 FixedSizeList(Float32)
+        // 物理形态，两者在 SQL 面按 dense Vector 落地（文本规范/距离面由
+        // to_halfvec / to_sparsevec UDF 与 df_vectorop 改写承担）。dim 域与
+        // vector 同（u16；halfvec 理论上限 4000 由 UDF 侧拦）。
+        Dt::Custom(name, modifiers)
+            if name.to_string().eq_ignore_ascii_case("halfvec")
+                || name.to_string().eq_ignore_ascii_case("sparsevec") =>
+        {
+            let type_label = name.to_string().to_uppercase();
+            let dim_raw = modifiers.first().ok_or_else(|| {
+                format!("{type_label} 缺维度参数（写法 {type_label}(dim)，如 {type_label}(3))")
+            })?;
+            let dim: u16 = dim_raw.parse().map_err(|_| {
+                format!("{type_label} 维度 '{dim_raw}' 非法（须 1~65535 的整数）")
+            })?;
+            if dim == 0 {
+                return Err(pks_common::i18n::msg(
+                    "{label} dimension cannot be 0",
+                    &[&type_label],
+                ));
+            }
+            FieldType::Vector { dim }
+        }
         // 其余未覆盖 → 显式报错（注释撒谎清扫 2026-09-09：原注释称"兜底 String"，
         // 但实现直接 return Err；错误消息也自相矛盾。行为本身合理，但注释误导维护者）。
         _ => {

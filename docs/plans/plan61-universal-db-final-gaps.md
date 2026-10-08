@@ -48,9 +48,10 @@ PG L3（追平 PG 通用 OLTP 水位）/ PAX v6 / SSI（省 2 人月）/ 替代�
 ~~测量门（已完成）→ P0.1 持久化索引 → P0.4 写并发缓解评估 → P0.3 Item1 收尾三件 → P0.2 Item2 收尾 → P1.1 隔离可声明化 → 其余按梯队。~~
 **2026-10-08 状态：P0 全批次 + P1.1 + P1.2 归类收口**（§一四项 ✅ + §二.1 ✅ + §二.2 ✅）。
 P0 剩余仅 F9 案③（读读 journal 串行，阻塞于同事 journal WIP 脏面，不可预先做）。
-下一顺位（§六 点名小项，按 A 类收编优先级）：①INSERT RETURNING（A 小件）；
-②ALTER COLUMN TYPE 真实变更（A 中件，G-02 storage 钩子）；③P1.3 plan53
-super-MVCC 三正解（排期 plan46 batch-1 后）；④create.slt root-cause（独立议题）。
+**§六 点名小项进度**：✅①INSERT RETURNING（fa6b2efa，plugin 路径回读式：显式 PK 逐行 / 自增水位线 scan 侧求 max——聚合在 DSQP-only 不可用的坑已修）；
+✅②ALTER COLUMN TYPE 真实变更（f9c82077，G-02 storage 钩子：schema 驱动整块重建 + 兼容矩阵 + 热区残留清理；修掉 ColumnBlock::push 的 detect_target_type 数字 sniff 坑）。
+下一顺位：③P1.3 plan53 super-MVCC 三正解（排期 plan46 batch-1 后）；
+④create.slt root-cause（跨文件 catalog 泄漏，独立议题，阻塞全量跑批完整性）。
 P2/P3 梯队见下。
 
 ## 七、执行日志（滚动追加）
