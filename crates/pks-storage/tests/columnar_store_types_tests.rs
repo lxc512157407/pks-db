@@ -323,11 +323,12 @@ fn aggregation_serde_roundtrip_all_variants() {
 }
 
 // ════════════════════════════════════════════════════════════════════════
-// 28 变体 ColumnValue × serialize/deserialize roundtrip 全覆盖
+// ColumnValue × serialize/deserialize roundtrip（28/31 变体；Vector/List/
+// Struct 嵌套族不经 serde_json 标量往返，锚点在 pks-common
+// from_values_fill_family_tests 与 fill_binary.rs 的 Vector 定维校验）
 // ════════════════════════════════════════════════════════════════════════
 
-/// 全部 28 个变体逐个走 serde_json 往返。
-/// 覆盖 B 方案重构后的全部 ColumnValue 变体（types.rs:145-198）。
+/// 28 个标量变体逐个走 serde_json 往返（枚举现共 31 变体，嵌套族 3 个另测）。
 /// 注：128 位类型（Decimal128/Uuid/IPv6）serde_json 有精度限制，另走
 /// TypedColumn 物理存储路径验证（typed_column_roundtrip_25_variants /
 /// boundary_128bit_extremes）。
@@ -381,7 +382,9 @@ fn column_value_serde_roundtrip_28_variants() {
     }
 }
 
-/// TypedColumn 25 变体：from_values → get 反向物化完整 roundtrip。
+/// TypedColumn 25 变体 roundtrip：from_values → get 反向物化
+///（枚举现共 28 变体；Vector/List/Struct 嵌套族由 pks-common
+/// from_values_fill_family_tests 与 batch-4 嵌套专项覆盖，不在本测试）。
 ///
 /// 这是物理存储的真实路径（ColumnValue → TypedColumn typed buffer → ColumnValue），
 /// 验证 typed buffer ↔ ColumnValue 互转无损。

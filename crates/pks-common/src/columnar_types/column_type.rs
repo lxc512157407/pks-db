@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 // 列类型枚举（元数据层）
 // ========================================================================
 
-/// 列类型（25 变体，用于 Schema 元数据）
+/// 列类型（28 变体，用于 Schema 元数据）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ColumnType {
     I4,

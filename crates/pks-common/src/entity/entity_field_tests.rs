@@ -1,12 +1,14 @@
 //! entity/field.rs 覆盖率驱动测试
 //!
-//! 测试目标：FieldType 枚举 6 变体 + FieldDef struct 10 字段 + Default
+//! 测试目标：FieldType 枚举基础 6 变体（枚举现共 17 变体，日期时间/Decimal/
+//! Enum/Array/Struct/Uuid/Serial/Vector/Interval 由各自专项测试覆盖）+
+//! FieldDef struct 字段（现共 13 字段，本文件触碰其中 10 个基础字段）+ Default
 //! 铁律 16/17：集成测试放 tests/；AAA 三段式 + 精确断言
 
 use crate::entity::field::{FieldDef, FieldType};
 
 // ========================================================================
-// FieldType — 6 变体枚举
+// FieldType — 基础 6 变体（全枚举 17 变体的基础子集）
 // ========================================================================
 
 /// PartialEq：所有变体自等，跨变体不等

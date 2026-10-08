@@ -65,7 +65,7 @@ fn cv_consumed_sizes_exact() {
 
 #[test]
 fn cv_truncation_errors_not_panics() {
-    // 逐级截断六变体：绝不 panic（截断 → Err）
+    // 逐级截断五变体（write_cv 支持面 I64/F64/Str/Bool/Decimal128）：绝不 panic（截断 → Err）
     for cv in [
         ColumnValue::I64(7),
         ColumnValue::F64(7.0),

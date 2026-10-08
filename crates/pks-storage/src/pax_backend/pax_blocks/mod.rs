@@ -10,8 +10,9 @@ use std::sync::Arc;
 // typed buffer → CompactValue 直达（零 ColumnValue 中间层）
 // ========================================================================
 
-/// 物化快路径：typed buffer 按下标取值直接产 CompactValue（8 变体），
-/// 跳过 ColumnValue（28 变体）中转。null_bitmap 命中直接返回 Null。
+/// 物化快路径：typed buffer 按下标取值直接产 CompactValue（10 变体，
+/// 含 plan28 Decimal128 与 batch-3 Vector 原生承载），
+/// 跳过 ColumnValue（31 变体，含 Null）中转。null_bitmap 命中直接返回 Null。
 ///
 // 层级修正
 pub(super) use super::utils;

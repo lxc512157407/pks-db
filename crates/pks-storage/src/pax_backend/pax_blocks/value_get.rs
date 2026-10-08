@@ -20,7 +20,8 @@ pub fn column_get_compact(col: &ColumnBlock, offset: usize) -> CompactValue {
     typed_get_compact(&col.data, offset)
 }
 
-/// TypedColumn 下标 → CompactValue（27 变体 → 8 变体，一次 match）
+/// TypedColumn 下标 → CompactValue（28 变体 → 10 变体，一次 match；
+/// 产出侧含 plan28 Decimal128 与 batch-3 Vector 原生承载）
 #[inline]
 pub(crate) fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
     match data {
@@ -179,7 +180,7 @@ pub(crate) fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue 
 }
 
 // ========================================================================
-// 第十四批洼地清偿：typed_get_compact 27 变体直读矩阵。
+// 第十四批洼地清偿：typed_get_compact 28 变体直读矩阵。
 // ========================================================================
 #[cfg(test)]
 mod r25_typed_get_compact_matrix_tests {

@@ -1,16 +1,20 @@
 //! 统一钩子体系（PksHook）—— 管道-过滤器架构的横切面入口。
 //!
-//! 把写数据流 ③~节点 的九个挂载点统一成一个 `PksHook` trait + 一个 `HookRegistry`。
-//! 横切关注点（权限/审计/热区/RLS/缓存失效/分片变更/性能探针）只 override 关心的方法，
-//! 主路径不改。详见 [`docs/deep-dive/hook-system-design.md`]。
+//! 把写数据流 ③~节点 的十一个挂载点（含批量闸门变体 before_gate_many）与
+//! 读路径三个挂载点（plan40 P0）统一成一个 `PksHook` trait + 一个 `HookRegistry`
+//! （合计 14 挂载点）。横切关注点（权限/审计/热区/RLS/缓存失效/分片变更/性能
+//! 探针）只 override 关心的方法，主路径不改。
+//! 详见 [`docs/deep-dive/hook-system-design.md`]。
 //!
 //! # 挂载点 = 写数据流（architecture.md）
 //!
 //! ```text
-//!   ③ 闸门 → before_gate (可短路) / after_gate
+//!   ② 入口 → on_access (凡到即记，不可短路)
+//!   ③ 闸门 → before_gate (可短路) / before_gate_many (批量入口变体) / after_gate
 //!   ④ WAL  → before_wal / after_wal (热区注册 / 审计取值)
 //!   ⑤ 攒批 → before_batch / on_batch (Raft flow) / after_batch
 //!   节点   → before_node / after_node (观测/缓存失效/ACL/分片变更)
+//!   读路径 → on_query / before_scan (均可 Deny 短路) / on_result (可改写)
 //! ```
 //!
 //! # 对称原则

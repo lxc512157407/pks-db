@@ -32,7 +32,8 @@ fn block_of(col: ColumnBlock) -> crate::pax_backend::pax_blocks::PaxBlock {
     }
 }
 
-/// v4 族 12 变体 + FORBP 车道补钉：定宽 10（含 FORBP 可达的 8 车道）+ 变长 2。
+/// v4 族 16 项车道钉死 + FORBP 车道补钉：宽域 12（定宽 10 + Str/Bytes 变长 2）
+/// + 窄域补钉 4（I64/U64/Time/Timestamp）。
 ///
 /// r31-🔴-1 修复:原矩阵 I64/U64/Time/Timestamp 四项误配窄域数据却断言 FIXED——
 /// 窄域列 FORBP 优先胜出是 plan38 S1 的设计行为（span 位宽 < 原宽×0.75 即 FORBP），

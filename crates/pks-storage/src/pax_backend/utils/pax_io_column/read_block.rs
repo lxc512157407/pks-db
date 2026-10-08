@@ -195,7 +195,8 @@ pub(crate) fn fixed_raw_to_typed(
     }
     let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
     match phys {
-        // ── 原有 12 变体（PHYS 0-11）───────────────────────────────
+        // ── 基础定宽族（PHYS 0-9：I64/F64/I32/U64/U32/Date/Time/Timestamp/
+        //    Bool/Dec128；Time|Timestamp 共臂分派，10 臂覆盖 10 物理类型）──
         PHYS_I64 if width == 8 => {
             let mut v = Vec::with_capacity(n);
             for c in raw.chunks_exact(8) {
@@ -276,7 +277,7 @@ pub(crate) fn fixed_raw_to_typed(
             // scale 占位 0：schema 是 scale 权威来源（同老路径语义）
             Ok(TypedColumn::Decimal128(std::sync::Arc::new(v), 0))
         }
-        // ── Phase A-2 扩容：13 回退变体入帧（PHYS 12-24）───────────────
+        // ── Phase A-2 扩容：12 定宽回退变体入帧（PHYS 12-23；JSON=24 走变长帧）──
         // I4：盘上 1B 值流 → 重建 I4Buffer（nibble 打包）
         PHYS_I4 if width == 1 => {
             let mut buf = Vec::with_capacity(n / 2 + 1);

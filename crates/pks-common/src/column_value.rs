@@ -7,11 +7,12 @@
 
 use serde::{Deserialize, Serialize};
 
-/// 列值类型（28 变体，含 Null）
+/// 列值类型（31 变体，含 Null）
 ///
 /// 用途：DSQP/JSON 协议交互、SQL 参数绑定、单值内存计算。
 /// 物理存储不直接用这个 enum，而是经过 `TypedColumn::from_values` 归一化后
-/// 存入 `TypedColumn`（连续 typed buffer）。
+/// 存入 `TypedColumn`（连续 typed buffer；Xml/Wkb/List/Struct 归一化到
+/// Str/Bytes/Vector 等物理形态，变体数与 TypedColumn 不必相等）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ColumnValue {
     // ── 整数（有符号）──
