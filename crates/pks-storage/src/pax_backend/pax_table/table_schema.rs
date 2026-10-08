@@ -116,3 +116,236 @@ impl PaxTable {
         Ok(())
     }
 }
+
+/// 数值族归属（类型兼容矩阵判定用）。
+fn is_numeric_family(t: &pks_common::entity::FieldType) -> bool {
+    matches!(
+        t,
+        pks_common::entity::FieldType::I64
+            | pks_common::entity::FieldType::F64
+            | pks_common::entity::FieldType::Decimal { .. }
+    )
+}
+
+/// 字符族。
+fn is_string_family(t: &pks_common::entity::FieldType) -> bool {
+    matches!(t, pks_common::entity::FieldType::String)
+}
+
+impl PaxTable {
+    /// plan60 G-02 storage 钩子（plan61 §六.2 接线，2026-10-08）：
+    /// `ALTER COLUMN TYPE` 物理重编码——该列在**所有块 + 写缓冲区**逐值
+    /// cast 到新 FieldType，再更新 schema 类型槽。
+    ///
+    /// 兼容矩阵（fail-closed）：
+    /// - 同型重述：no-op（engine 层已短路，此处防御性再判）；
+    /// - 数值族内 widening（I64→F64/Decimal）或 F64↔Decimal 互转：放行；
+    /// - 数值族内 narrowing（F64→I64）与跨族（数值↔字符串）：**要求**
+    ///   `using_cast`（PG USING 子句授权）——值级 cast 可能截断/改语义，
+    ///   显式授权才执行；
+    /// - 其余（bool/时间族等）：诚实拒绝（防静默错值）。
+    ///
+    /// 逐值路径：CompactValue → json → 按新类型归一（数值互转 as_i64/as_f64；
+    /// 串→数值 parse 失败 = ValidationError 整体拒绝，无半程态）→ 新
+    /// ColumnBlock push/finalize（复用既有归一化管线，零手写位操作）。
+    /// deleted 位图/keys 不动（行身份不变）；全块标脏（checkpoint 整体覆盖，
+    /// 崩溃重放不会把旧类型装进新 schema——drop_column 同款纪律）。
+    pub fn alter_column_type(
+        &mut self,
+        column: &str,
+        new_type: &pks_common::entity::FieldType,
+        using_cast: bool,
+    ) -> PksResult<()> {
+        let idx = self
+            .field_names
+            .iter()
+            .position(|n| n == column)
+            .ok_or_else(|| PksError::FieldNotFound(column.to_string()))?;
+        let old_type = self.field_types[idx].clone();
+        if old_type == *new_type {
+            return Ok(()); // 同型重述 no-op（engine 层短路的防御性兜底）
+        }
+
+        // 兼容矩阵（宽化放行 / 收窄跨族需 USING / 未覆盖族拒绝）
+        let numeric_pair = is_numeric_family(&old_type) && is_numeric_family(new_type);
+        let widening = numeric_pair
+            && matches!(old_type, pks_common::entity::FieldType::I64)
+            && !matches!(new_type, pks_common::entity::FieldType::I64);
+        if !numeric_pair {
+            let cross = (is_numeric_family(&old_type) && is_string_family(new_type))
+                || (is_string_family(&old_type) && is_numeric_family(new_type));
+            if !(cross && using_cast) {
+                return Err(PksError::ValidationError(format!(
+                    "ALTER COLUMN {column} TYPE {new_type:?}: cast from {old_type:?} is \
+                     not in the supported matrix (numeric-family widening is automatic; \
+                     narrowing or cross-family requires USING; other families rejected)"
+                )));
+            }
+        } else if !widening && !using_cast {
+            // 数值族内收窄（F64→I64 等）：需 USING 授权
+            return Err(PksError::ValidationError(format!(
+                "ALTER COLUMN {column} TYPE {new_type:?}: narrowing from {old_type:?} \
+                 requires an explicit USING clause (value truncation risk)"
+            )));
+        }
+
+        // evicted 块防御（与 drop_column 同款）：Warm/冷层副本仍是旧类型，
+        // 回提会错型——诚实拒绝而非假装成功。
+        if self.blocks.iter().any(|b| b.evicted) {
+            return Err(PksError::NotImplemented(format!(
+                "ALTER COLUMN TYPE on '{}' is not supported while blocks are evicted to \
+                 the tiered store",
+                self.table_name
+            )));
+        }
+
+        // 值级 cast 单元（json 中转；失败 = 整体 ValidationError，零半程态）
+        let cast_one =
+            |v: &pks_common::value::CompactValue| -> PksResult<pks_common::value::CompactValue> {
+            use pks_common::value::CompactValue;
+            if matches!(v, CompactValue::Null) {
+                return Ok(CompactValue::Null);
+            }
+            let j = v.to_json_value();
+            let cast = match new_type {
+                    pks_common::entity::FieldType::I64 => {
+                        let i = j
+                            .as_i64()
+                            .or_else(|| j.as_f64().map(|f| f as i64))
+                            .or_else(|| j.as_str().and_then(|s| s.parse::<i64>().ok()))
+                            .ok_or_else(|| {
+                                PksError::ValidationError(format!(
+                                    "ALTER COLUMN TYPE: value {j} cannot be cast to I64"
+                                ))
+                            })?;
+                        serde_json::json!(i)
+                    }
+                    pks_common::entity::FieldType::F64 => {
+                        let f = j
+                            .as_f64()
+                            .or_else(|| j.as_str().and_then(|s| s.parse::<f64>().ok()))
+                            .ok_or_else(|| {
+                                PksError::ValidationError(format!(
+                                    "ALTER COLUMN TYPE: value {j} cannot be cast to F64"
+                                ))
+                            })?;
+                        serde_json::json!(f)
+                    }
+                    pks_common::entity::FieldType::String => serde_json::json!(j.to_string()),
+                    pks_common::entity::FieldType::Decimal { scale, .. } => {
+                        let d = j
+                            .as_f64()
+                            .or_else(|| j.as_str().and_then(|s| s.parse::<f64>().ok()))
+                            .ok_or_else(|| {
+                                PksError::ValidationError(format!(
+                                    "ALTER COLUMN TYPE: value {j} cannot be cast to Decimal"
+                                ))
+                            })?;
+                        serde_json::json!(format!("{:.*}", *scale as usize, d))
+                    }
+                    _ => {
+                        return Err(PksError::NotImplemented(format!(
+                            "ALTER COLUMN TYPE to {new_type:?} not covered by the cast matrix"
+                        )))
+                    }
+                };
+                Ok(CompactValue::from_json_value(cast))
+            };
+
+        // 1. 块级重编码（🔴 schema 驱动重建，勿用 ColumnBlock::push 直推）：
+        //    `TypedColumn::from_values` 的 `detect_target_type` 会把
+        //    `ColumnValue::Str("42")` 这类**可 parse 数字串** sniff 成 I64 槽
+        //    （conversion.rs Str 臂）——String 列改类型后值会静默变数值型。
+        //    既有 build 路径（build_block_generic/ColKind::from_field_type）
+        //    才是 schema 权威定型。故每块整体重建：收集该块全部行的
+        //    CompactValue（逐列原值 + 目标列 cast 值）→ build_block_generic。
+        let new_field_types: Vec<pks_common::entity::FieldType> = {
+            let mut ts = self.field_types.clone();
+            ts[idx] = new_type.clone();
+            ts
+        };
+        for block in self.blocks.iter_mut() {
+            if idx >= block.columns.len() {
+                continue; // 旧短块无此列（add 前旋转）：本就没有值，跳过
+            }
+            // 行值矩阵（n 行 × 全列）：非目标列取旧值，目标列 cast
+            let n = block.row_count;
+            let mut rows: Vec<Vec<pks_common::value::CompactValue>> = Vec::with_capacity(n);
+            let mut ok = true;
+            for off in 0..n {
+                let mut row_vals: Vec<pks_common::value::CompactValue> =
+                    Vec::with_capacity(block.columns.len());
+                for (c, col) in block.columns.iter().enumerate() {
+                    let old_v = super::super::pax_blocks::column_get_compact(col, off);
+                    row_vals.push(if c == idx {
+                        match cast_one(&old_v) {
+                            Ok(v) => v,
+                            Err(_) if block.deleted.get(off).copied().unwrap_or(false) => {
+                                pks_common::value::CompactValue::Null // 已删行不强转
+                            }
+                            Err(_) => {
+                                ok = false;
+                                pks_common::value::CompactValue::Null
+                            }
+                        }
+                    } else {
+                        old_v
+                    });
+                }
+                if !ok {
+                    break;
+                }
+                rows.push(row_vals);
+            }
+            if !ok {
+                // 有活行 cast 失败：整体拒绝（新块丢弃，原表未被修改）
+                return Err(PksError::ValidationError(format!(
+                    "ALTER COLUMN TYPE: existing value in column '{column}' cannot be cast \
+                     to {new_type:?} (add USING with an explicit expression or clean the \
+                     data first)"
+                )));
+            }
+            let keyed: Vec<(i64, Vec<pks_common::value::CompactValue>)> = block
+                .keys
+                .iter()
+                .copied()
+                .zip(rows.into_iter())
+                .collect();
+            let deleted = std::mem::take(&mut block.deleted);
+            let mut nb = Self::build_block_generic(
+                &keyed,
+                &self.field_names,
+                &new_field_types,
+            );
+            nb.deleted = deleted;
+            // bloom/zone_map 随重建刷新（ColKind 定型）；bloom 只服务字符串
+            // 剪枝，重建所产即当前列集合的权威快照。
+            *block = nb;
+        }
+
+        // 2. 写缓冲区：buffer（Value）/buffer_compact（CompactValue）逐行该槽 cast
+        for (_, vals) in &mut self.buffer {
+            if idx < vals.len() {
+                let old = vals[idx].clone();
+                let cv = pks_common::value::CompactValue::from_json_value(old);
+                vals[idx] = cast_one(&cv)?.to_json_value();
+            }
+        }
+        for (_, cvs) in &mut self.buffer_compact {
+            if idx < cvs.len() {
+                let old = cvs[idx].clone();
+                cvs[idx] = cast_one(&old)?;
+            }
+        }
+
+        // 3. schema 收口：类型槽更新（列名/位置/索引不变）
+        self.field_types[idx] = new_type.clone();
+
+        // 4. 全脏纪律（drop_column 同款）：已 checkpoint 的旧块仍是旧类型，
+        //    下次 checkpoint 必须被新类型版本整体覆盖。
+        self.dirty.mark_all_dirty();
+        self.block_dirty.mark_all_dirty(self.blocks.len());
+
+        Ok(())
+    }
+}

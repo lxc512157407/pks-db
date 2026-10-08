@@ -64,6 +64,8 @@ pub mod wal_codec;
 mod write_agg_tests;
 #[cfg(test)]
 mod cold_flush_sort_tests;
+#[cfg(test)]
+mod alter_col_type_tests;
 mod bulk_cluster_cost_tests;
 #[cfg(test)]
 mod pk_binary_search_benefit_tests;

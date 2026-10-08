@@ -1206,7 +1206,7 @@ impl super::PksDb {
         table: String,
         column: String,
         field_type: FieldType,
-        _using_cast: bool,
+        using_cast: bool,
     ) -> PksResult<()> {
         if !self.entity_graph.contains_key(&table) {
             return Err(PksError::TableNotFound(table.clone()));
@@ -1233,11 +1233,39 @@ impl super::PksDb {
             self.finish_metadata_alter(&table, "alter_change_column_type", &column, None)?;
             return Ok(());
         }
-        Err(PksError::ValidationError(format!(
-            "ALTER COLUMN {column} TYPE: changing type from {old_type:?} to {field_type:?} \
-             requires physical re-encoding of existing rows (PAX blocks + hot region + WAL), \
-             which is not yet implemented (Plan60 §3-G02 storage-layer work item)"
-        )))
+        // plan60 G-02 storage 钩子（plan61 §六.2 落地，2026-10-08）：真实类型
+        // 变更 = metadata 先行 + 物理重编码。顺序契约：**storage 钩子先跑**
+        //——它按 PaxTable 当前 field_types 读旧列值；若 entity 先行改类型，
+        // 而 PaxTable（entity_graph 注入的共享快照之外的另一份 field_types）
+        // 仍是旧型时语义混乱，更糟的是中途失败会留下「engine 说新型/存储旧型」
+        // 的撕裂态。storage 层兼容矩阵与 cast 失败会整体拒绝（零半程态，
+        // 不改任何东西）；成功返回后才落 entity metadata。
+        let storage = self.storage_handle().clone();
+        let Some(pax) = storage
+            .as_any()
+            .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+        else {
+            return Err(PksError::InvalidOperation(format!(
+                "ALTER COLUMN {column} TYPE requires a PaxBackend storage (physical \
+                 re-encoding not available on this backend)"
+            )));
+        };
+        pax.alter_column_type__shell(&table, &column, &field_type, using_cast)?;
+
+        // 物理重编码成功：落 entity metadata（FieldType 槽）+ 常规收尾。
+        {
+            let mut entity = self
+                .entity_graph
+                .get(&table)
+                .ok_or_else(|| PksError::TableNotFound(table.clone()))?
+                .clone();
+            if let Some(field) = entity.fields.iter_mut().find(|f| f.name == column) {
+                field.field_type = field_type.clone();
+            }
+            crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity);
+        }
+        self.finish_metadata_alter(&table, "alter_change_column_type", &column, None)?;
+        Ok(())
     }
 
     /// 元数据级 ALTER 的公共收尾：缓存失效 + entity_graph 持久化 + 审计。

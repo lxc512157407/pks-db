@@ -297,15 +297,26 @@ mod compat_integration_tests {
                 .and_then(|o| o.iter().find(|(k, _)| k.eq_ignore_ascii_case("c")).map(|(_, v)| v.clone()))
         });
         assert_eq!(c.as_ref().and_then(|v| v.as_i64()), Some(42), "got {c:?}");
-        // 真实类型变更：诚实拒绝（物理重编码未实现；USING 亦不豁免）
-        run_err(&p, "ALTER TABLE at_t ALTER COLUMN c TYPE DOUBLE PRECISION", "re-encoding");
-        run_err(&p, "ALTER TABLE at_t ALTER COLUMN c TYPE TEXT USING c::text", "re-encoding");
-        // 数据未被破坏
-        let r2 = run(&p, "SELECT * FROM at_t");
-        let c2 = r2.rows.iter().find_map(|row| {
-            row.as_object()
-                .and_then(|o| o.iter().find(|(k, _)| k.eq_ignore_ascii_case("c")).map(|(_, v)| v.clone()))
-        });
-        assert_eq!(c2.as_ref().and_then(|v| v.as_i64()), Some(42), "got {c2:?}");
+        // plan60 G-02 storage 钩子落地（plan61 §六.2，2026-10-08）：数值族
+        // widening 真重编码成功（原诚实拒绝语义已升级）。
+        run_ok(&p, "ALTER TABLE at_t ALTER COLUMN c TYPE DOUBLE PRECISION");
+        let r = run(&p, "SELECT c FROM at_t");
+        assert!(r.success, "select after widening failed: {:?}", r.message);
+        assert_eq!(
+            r.rows[0]["c"].as_f64(),
+            Some(42.0),
+            "widening 后值应为 42.0（物理重编码）：{:?}",
+            r.rows[0]["c"]
+        );
+        // USINGS 跨族授权路径仍工作（TEXT USING c::text）
+        run_ok(&p, "ALTER TABLE at_t ALTER COLUMN c TYPE TEXT USING c::text");
+        let r = run(&p, "SELECT c FROM at_t");
+        assert!(r.success, "select after cross-family failed: {:?}", r.message);
+        assert_eq!(
+            r.rows[0]["c"].as_str(),
+            Some("42.0"),
+            "跨族 USING 后串化：{:?}",
+            r.rows[0]["c"]
+        );
     }
 }

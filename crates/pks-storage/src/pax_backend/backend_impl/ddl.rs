@@ -353,4 +353,81 @@ impl PaxBackend {
             .get(table)
             .is_some_and(|e| e.fields.iter().any(|f| f.name == field))
     }
+
+    /// plan60 G-02（plan61 §六.2）：ALTER COLUMN TYPE backend 壳。
+    ///
+    /// 顺序契约（热区先行）：
+    /// 1. `rotate_hot_to_cold_force`：把 bitcask 热区该表行全部旋转进 pax 块
+    ///    ——热区行按旧类型编码，留在热区 = 漏网旧值（读侧混型）；
+    /// 2. PaxTable::alter_column_type：全块+写缓冲区重编码（含刚旋入的行）；
+    /// 3. sync_entity_graph + update_ns_schema：engine 侧 entity（PksDb 先行
+    ///    改 FieldType）与 bitcask 写路径缓存同步到新类型。
+    /// 事务拒绝：与 recluster_table_by_pk 同款（活跃事务的 workspace 快照
+    /// 按旧类型物化，重编码后 flush 会写回旧型值）——engine 层 alter_table
+    /// 持 schema_lock 已串行化 DDL，此处再守 storage 层事务面。
+    pub fn alter_column_type__shell(
+        &self,
+        table: &str,
+        column: &str,
+        new_type: &pks_common::entity::FieldType,
+        using_cast: bool,
+    ) -> PksResult<()> {
+        if !self.transactions.read().is_empty() {
+            return Err(PksError::TransactionError(format!(
+                "ALTER COLUMN TYPE on '{table}' rejected: active transaction in progress"
+            )));
+        }
+        // 1. 热区排干（行按旧类型编码，须先进 pax 统一重编码）
+        self.rotate_hot_to_cold_force(table)?;
+        // 2. 全块 + 写缓冲区重编码
+        let table_arc = self
+            .tables
+            .get(table)
+            .map(|t| t.clone())
+            .ok_or_else(|| PksError::TableNotFound(table.to_string()))?;
+        let mut pax = table_arc.lock();
+        pax.alter_column_type(column, new_type, using_cast)?;
+        // 热区残留键集（块 keys 权威清单，锁内一次性收集，见下）
+        let hot_keys: Vec<i64> = {
+            let mut keys: Vec<i64> = pax.blocks.iter().flat_map(|b| b.keys.iter().copied()).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            keys
+        };
+        drop(pax);
+        // 3. 🔴 热区残留清理（本操作的正确性要件，非可选优化）：
+        //    rotate 把行搬进 pax 后 **bitcask record_cache / 墓碑链上仍留着
+        //    旧型 Row**（rotate.rs:38「数据仍在 bitcask 墓碑清理链上」），而
+        //    `get__shell` 的 bitcask 命中（record_cache 优先于 engine）即返回
+        //    （read.rs:51-56，无 merge 覆写）——旧型行把重编码后的 pax 行遮死
+        //    （get 恒读旧型，scan 走 merge_rows_by_key LWW 却读新型，两侧撕裂）。
+        //    注：bitcask scan 已被 rotate 清空（count=0）拿不到键集——改用
+        //    lock 内收集的 pax 块 keys 为清单，逐键 StorageBackend::delete
+        //    （设 tombstone + 清 record_cache），pax 是重编码后唯一权威。
+        for key in hot_keys {
+            let _ = pks_common::storage_backend::StorageBackend::delete(&self.bitcask, table, key);
+        }
+        // 4. entity_graph 类型槽同步（storage 侧 graph 与 pax field_types
+        //    同源）：engine 层 PksDb alter 接线已改 PksDb 侧 graph，但
+        //    *storage 侧 graph* 是给 open_path 恢复（schemas/*.json）与
+        //    bitcask 反串化用的另一份快照——不更新则 a) save 落盘的 schema
+        //    是旧型（重启后 pax 块新数据 vs schema 旧型错配）；b) 本 backend
+        //    自身 graph 与 pax 撕裂。此处就地改字段类型槽（列名/索引不动）。
+        {
+            let eg = self.entity_graph_arc();
+            if let Some(mut entity) = eg.get(table).map(|e| (*e).clone())
+                && let Some(field) = entity
+                    .fields
+                    .iter_mut()
+                    .find(|f| f.name == column)
+            {
+                field.field_type = new_type.clone();
+                eg.insert(table.to_string(), entity);
+            }
+        }
+        // 5. 双通道 schema 同步（add/drop column 同款修复序）
+        self.sync_entity_graph();
+        self.bitcask.update_ns_schema(table)?;
+        Ok(())
+    }
 }

@@ -9,7 +9,7 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 
 ## ★ 核心开发范式：插件优先 + 钩子挂载（强制）
 
-钩子管道已建好：[`crates/pks-hooks/`](crates/pks-hooks/) 的 `PksHook` trait（14 挂载点：写路径 11 + 读路径 3；写路径含批量闸门变体 `before_gate_many`）+ `HookRegistry`（Plan34 拆分；root `src/hooks/` 仅余转发 shim）。
+钩子管道已建好：[`crates/pks-hooks/`](crates/pks-hooks/) 的 `PksHook` trait（18 挂载点，写路径含批量闸门变体 `before_gate_many`）+ `HookRegistry`（Plan34 拆分；root `src/hooks/` 仅余转发 shim）。
 
 **任何横切能力（权限/审计/加密/脱敏/CDC/监控/访问记录/热区/RLS…）默认做成 `PksHook` 插件，挂到挂载点，而不是写进主路径。**
 
