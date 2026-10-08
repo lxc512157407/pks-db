@@ -252,3 +252,68 @@ fn delete_by_non_pk_filter_fastlane() {
         assert_eq!(e.storage.scan("ud").unwrap().len(), 3, "删 key 2、5 后剩 3 行");
     });
 }
+
+fn ins(txn: &str, id: i64, v: i64) -> DsqpRequest {
+    DsqpRequest {
+        operation: DsqpOperation::Insert,
+        table: "ud".into(),
+        via: via_of(txn),
+        data: json!({"id": id, "v": v}),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn same_txn_second_statement_new_key_is_arbitrated() {
+    // plan53 §2.2 收尾（key 集累积）：同事务第二语句写**新 key** 必须过
+    // 累积仲裁——旧语义重入短路不仲裁，T2 快车道 {2} 存活时 T1 插 key=2
+    // 直过 → ensure_pk_unique 各自读存储互不可见 → 重复主键落库。
+    // 现契约：T1 第二语句阻塞至 T2 释放；T2 回滚后 T1 完成、key 2 恰一行。
+    let e = Arc::new(executor());
+    // T1：BEGIN + insert key=1（登记 {1}）——先删 seed 行避免干扰
+    as_admin(&e, |e| {
+        for k in 1..=5i64 {
+            let _ = e.storage.delete_with_txn("ud", k, None);
+        }
+    });
+    let t1 = as_admin(&e, |e| {
+        let t = begin(e);
+        let r = e.execute(&ins(&t, 1, 10)).expect("t1 insert 1");
+        assert!(r.error.is_none(), "{:?}", r.error);
+        t
+    });
+    // T2（独立事务）：insert key=2 → 与 {1} 无交集，快车道并行（合法）
+    let t2 = as_admin(&e, |e| {
+        let t = begin(e);
+        let r = e.execute(&ins(&t, 2, 20)).expect("t2 insert 2 快车道");
+        assert!(r.error.is_none(), "{:?}", r.error);
+        t
+    });
+    // T1 第二语句写 key=2：与 T2 的 {2} 交集 → 阻塞至 T2 释放
+    let e2 = Arc::clone(&e);
+    let t1c = t1.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let handle = std::thread::spawn(move || {
+        let _ = tx.send(());
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || e2.execute(&ins(&t1c, 2, 22)),
+        )
+    });
+    rx.recv_timeout(Duration::from_secs(5)).expect("t1 线程启动");
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        !handle.is_finished(),
+        "同事务第二语句的新 key 未过累积仲裁就会与快车道持有者撞键——必须排队"
+    );
+    // T2 回滚释放 {2} → T1 第二语句完成
+    as_admin(&e, |e| end_txn(e, DsqpOperation::Rollback, &t2));
+    let r = handle.join().expect("t1 join").expect("释放后完成");
+    assert!(r.error.is_none(), "{:?}", r.error);
+    as_admin(&e, |e| end_txn(e, DsqpOperation::Commit, &t1));
+    // key 2 恰一行（无重复主键）
+    let rows = as_admin(&e, |e| e.storage.scan("ud").unwrap());
+    let count2 = rows.iter().filter(|r| r.key == 2).count();
+    assert_eq!(count2, 1, "key=2 恰一行——重复 PK 漏检已封堵");
+}

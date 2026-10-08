@@ -323,16 +323,33 @@ mod tests {
                     )),
                 ));
 
-                exec.entity_graph.insert("t".into(), crate::entity::EntityDef {
+                let fixture_entity = crate::entity::EntityDef {
                     table_name: "t".into(),
-                    fields: vec![crate::entity::FieldDef {
-                        name: "id".into(),
-                        field_type: crate::entity::FieldType::I64,
-                        primary_key: true,
-                        ..Default::default()
-                    }],
+                    fields: vec![
+                        crate::entity::FieldDef {
+                            name: "id".into(),
+                            field_type: crate::entity::FieldType::I64,
+                            primary_key: true,
+                            ..Default::default()
+                        },
+                        // 2026-10-08 补：本夹具行带 v 列（insert data {id,v}），
+                        // entity 原只声明 id——存储行与 schema 天然不配对。生产
+                        // 行恒与 schema 配对（insert 路径强制），补声明使夹具
+                        // 自洽（update 路径 fail-closed 反序列化守卫拒写不配对
+                        // 行是正确行为，勿以夹具逼产品绕过）。
+                        crate::entity::FieldDef {
+                            name: "v".into(),
+                            field_type: crate::entity::FieldType::I64,
+                            ..Default::default()
+                        },
+                    ],
                     ..Default::default()
-                });
+                };
+                // 2026-10-08 补：生产表先建后写（create_table 注册存储侧
+                // ns schema）——原夹具只挂 entity_graph 不建表，行编码/
+                // 解码 schema 脱节，update 路径 fail-closed 拒写不配对行。
+                let _ = exec.storage.create_table(&fixture_entity);
+                exec.entity_graph.insert("t".into(), fixture_entity);
 
                 // 自动提交写基线行 v=100
                 let pre = DsqpRequest {
@@ -373,6 +390,12 @@ mod tests {
                         ("v".to_string(), serde_json::json!(200)),
                     ]))
                     .expect("concurrent update");
+                // plan53 §2.1 快路径不变量同构（2026-10-08）：产品并发提交
+                // 必推进 generation（dispatch 副作用 / 事务刷盘 / DDL 收尾 /
+                // GC 直删全量 bump——validate 快路径的成立前提）。夹具直写
+                // storage 绕过 executor 属测试捷径，补 bump 使"模拟一次并发
+                // 提交"与产品路径同构——断言（OCC 必拒）不变。
+                exec.bump_generation("t");
 
                 // txn A 内 update key=1（pending）
                 // filters 必须非空（全表保护），且带 txn 走缓冲

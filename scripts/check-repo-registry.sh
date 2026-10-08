@@ -40,7 +40,11 @@ reg() { echo "$1" >> "$REPORT"; }
 declare -A EXEMPT
 declare -A EXEMPT_USED
 if [ -f "$EXEMPT_FILE" ]; then
-  while IFS= read -r line; do
+  while IFS= read -r line || [ -n "$line" ]; do
+    # Windows CRLF 兼容（2026-10-09 杀虫）：CRLF 文件的"空行"实为 "\r"，
+    # 不剥 CR 会被 '' 分支漏掉、落进"缺理由"误报（REG-EXEMPT-FORMAT 假阳性
+    # 曾阻断合法提交）。豁免清单由多人多编辑器维护，CRLF 必然出现。
+    line="${line%$'\r'}"
     case "$line" in ''|\#*) continue ;; esac
     key="${line%% #*}"
     case "$line" in

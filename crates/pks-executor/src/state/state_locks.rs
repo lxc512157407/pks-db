@@ -44,10 +44,28 @@ impl DsqpExecutor {
         txn_id: Option<&str>,
         keys: Option<&[i64]>,
     ) -> Result<Option<crate::table_lock::TableWriteGuard>, PksError> {
-        // 重入检查：显式事务已持此表写锁则跳过
+        // 重入检查：显式事务已持此表写锁则跳过，但**新 key 须过累积仲裁**
+        // （plan53 §2.2 收尾，2026-10-08）：同事务后续语句的写集此前经重入
+        // 短路不仲裁（首条语句 key 集=准入集合），与并行快车道持有者撞同
+        // key 时 PK 唯一性检查双双漏检。现把新 key 并入登记集（与全部其他
+        // 持有者重仲裁，冲突则等其释放/超时）。空 key 集=未知写集不扩展
+        // （残余由提交时 OCC 校验兜底，见 extend_write_keys 语义）。
         if let Some(tid) = txn_id
             && self.holds_write_lock(tid, table)
         {
+            if let Some(ks) = keys.filter(|k| !k.is_empty()) {
+                let lock = self
+                    .table_locks
+                    .get(table)
+                    .map(|r| r.value().clone())
+                    .ok_or_else(|| PksError::Internal("held write lock vanished".into()))?;
+                lock.extend_write_keys(tid, ks, Self::TABLE_LOCK_TIMEOUT)
+                    .map_err(|_| {
+                        PksError::DatabaseError(
+                            "timed out extending write key set (key conflict with a concurrent fastlane writer; retry)".into(),
+                        )
+                    })?;
+            }
             return Ok(None);
         }
         // plan61 P1.1 死锁检测：显式事务在阻塞前登记 wait-for 边（ waiter→table）
@@ -231,6 +249,19 @@ impl DsqpExecutor {
             .get(table)
             .map(|g| g.load(Ordering::SeqCst))
             .unwrap_or(0)
+    }
+
+    /// plan53 §2.1 乐观验证（2026-10-08）：在存储读**之前**采样并登记本表
+    /// 读访问 generation（显式事务工作集）。返回采样值。
+    /// 时序硬约束：采样必须先于存储读——读后采样会把读窗口内落地的并发
+    /// 提交算进"未变"，快路径漏检；先采样则任何读窗口内提交都推进
+    /// generation ⇒ 落入逐键回落 ⇒ 仍被检出。
+    pub(crate) fn note_table_read(&self, txn_id: &str, table: &str) -> u64 {
+        let generation = self.read_generation(table);
+        let mut ws_guard = self.txn_workspace.lock();
+        let ws = ws_guard.entry(txn_id.to_string()).or_default();
+        ws.table_mut(table).note_read_generation(generation);
+        generation
     }
 
     /// 推进某表版本号（DML apply 后调用），返回新版本。

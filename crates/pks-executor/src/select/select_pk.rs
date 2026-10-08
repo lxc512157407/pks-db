@@ -226,7 +226,7 @@ impl DsqpExecutor {
             } else if let Some(snap) = tw.snapshot.get(&key) {
                 // 2. snapshot（repeatable read）
                 match snap {
-                    Some(row) => ResolveResult::Rows(filter_rows(vec![row.clone()], filters)),
+                    Some(row) => ResolveResult::Rows(filter_rows(vec![(**row).clone()], filters)),
                     None => ResolveResult::Deleted, // 读时不存在 = 不返回行
                 }
             } else {
@@ -253,13 +253,15 @@ impl DsqpExecutor {
         req: &DsqpRequest,
         filters: &HashMap<String, Value>,
     ) -> PksResult<Option<DsqpResponse>> {
+        // plan53 §2.1：采样先于存储读（时序硬约束，见 note_table_read 文档）
+        self.note_table_read(txn_id, table);
         let row_opt = self.storage.get(table, key)?;
-        // 建快照（首次读固定行内容）
+        // 建快照（首次读固定行内容；plan53 §2.1 Arc 零拷贝——同一行句柄
+        // 直接入快照，不再深拷贝整行）
         let mut ws_guard = self.txn_workspace.lock();
         let ws = ws_guard.entry(txn_id.to_string()).or_default();
         let tw = ws.table_mut(table);
-        tw.snapshot
-            .insert(key, row_opt.as_ref().map(|r| (**r).clone()));
+        tw.snapshot.insert(key, row_opt.clone());
         drop(ws_guard);
 
         match row_opt {
@@ -304,7 +306,7 @@ impl DsqpExecutor {
             for row in &storage_rows {
                 tw.snapshot
                     .entry(row.key)
-                    .or_insert_with(|| Some(row.clone()));
+                    .or_insert_with(|| Some(std::sync::Arc::new(row.clone())));
             }
             tw.scanned = true;
         }
@@ -349,7 +351,7 @@ impl DsqpExecutor {
                     if !storage_rows.iter().any(|r| r.key == *key)
                         && let Some(Some(snap_row)) = tw.snapshot.get(key)
                     {
-                        let mut merged = snap_row.clone();
+                        let mut merged = (**snap_row).clone();
                         Self::merge_values_into_row(&mut merged, values);
                         if Self::row_matches(&merged, filters) {
                             storage_rows.push(merged);

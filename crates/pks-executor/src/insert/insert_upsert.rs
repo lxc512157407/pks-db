@@ -213,6 +213,14 @@ impl DsqpExecutor {
         for row in existing {
             let key = row.key;
 
+            // 并发边界定性（plan53 §2.2，2026-10-08）：本分支经
+            // update_with_txn/update_atomic_with_txn **直写存储**（不经 OCC
+            // 工作集缓冲），并发安全由表锁保证——入口 acquire_write_lock_keys
+            // 的写集含命中行 key（快车道仲裁）+ 同 key 写写互斥（传统通道），
+            // 后续语句新 key 经 extend_write_keys 累积仲裁。直写本身对存储侧
+            // fail-closed 守卫（反序列化拒写不配对行）与 txn_journal undo
+            // 透明。显式事务下该写经 _with_txn(txn_id) 记 undo，崩溃恢复
+            // 语义与 update 主链一致。
             match clause {
                 UpsertClause::DoNothing => {
                     // 冲突时跳过写入：返回已存在行原样

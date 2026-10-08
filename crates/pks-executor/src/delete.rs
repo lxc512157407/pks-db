@@ -98,6 +98,26 @@ impl DsqpExecutor {
         // 预扫描在 TTL 过滤前（超声明过期 key 属保守），权威扫描按下方 TTL 过滤照旧。
         let rows = self.scan_delete_matching_rows(req, &filters)?;
 
+        // plan53 §2.2 读集登记（2026-10-08 补）：DELETE 的写集行必须进 OCC
+        // 快照（first-committer-wins 凭据）——此前 delete 不登记读集，
+        // validate 看不到被删行，"读行→决定删→并发改同一行→本方提交覆盖"
+        // 的丢失更新漏检。登记口径与 update 的 rows_for_occ 同款：存储原值、
+        // 跳过本事务 pending 键（已由写集凭据覆盖）。
+        if let Some(txn_id) = req.transaction_id() {
+            let mut ws_guard = self.txn_workspace.lock();
+            let ws = ws_guard.entry(txn_id.to_string()).or_default();
+            let tw = ws.table_mut(&req.table);
+            for row in &rows {
+                if tw.pending.contains_key(&row.key) {
+                    continue;
+                }
+                let k = row.key;
+                tw.snapshot
+                    .entry(k)
+                    .or_insert_with(|| Some(std::sync::Arc::new(row.clone())));
+            }
+        }
+
         // 4. TTL 过滤：跳过已过期数据
         let rows: Vec<_> = rows
             .into_iter()
@@ -210,6 +230,10 @@ impl DsqpExecutor {
         req: &DsqpRequest,
         filters: &HashMap<String, Value>,
     ) -> PksResult<Vec<Row>> {
+        // plan53 §2.1：采样先于存储读（快路径时序硬约束）。
+        if let Some(tid) = req.transaction_id() {
+            self.note_table_read(tid, &req.table);
+        }
         if filters.is_empty() {
             self.storage.scan(&req.table)
         } else {

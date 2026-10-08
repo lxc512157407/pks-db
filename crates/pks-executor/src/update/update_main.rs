@@ -278,6 +278,10 @@ impl DsqpExecutor {
         req: &DsqpRequest,
         filters: &HashMap<String, Value>,
     ) -> PksResult<Vec<Row>> {
+        // plan53 §2.1：采样先于存储读（快路径时序硬约束）。
+        if let Some(tid) = req.transaction_id() {
+            self.note_table_read(tid, &req.table);
+        }
         // 2. 查找匹配的记录
         let mut rows = if filters.is_empty() {
             self.storage.scan(&req.table)?
@@ -295,7 +299,13 @@ impl DsqpExecutor {
         // （Delete 移除 / Update 替换重查 / Insert 补入，语义与 SELECT 完全一致）。
         // 注意：OCC 登记必须用存储原始值（merge 之前），否则并发提交的行会被
         // merge 进来导致快照值错误，OCC 校验失效（lost_update 检测不到）。
-        let rows_for_occ = rows.clone();
+        // plan53 §2.1（2026-10-08）：仅显式事务保留预合并值副本（自动提交
+        // 不登记 OCC，克隆纯浪费）；登记时按值移入 Arc 快照（零逐行拷贝）。
+        let rows_for_occ: Vec<Row> = if req.transaction_id().is_some() {
+            rows.clone()
+        } else {
+            Vec::new()
+        };
         if let Some(txn_id) = req.transaction_id() {
             rows = self.merge_workspace_rows(txn_id, &req.table, rows, filters)?;
         }
@@ -311,11 +321,13 @@ impl DsqpExecutor {
             let mut ws_guard = self.txn_workspace.lock();
             let ws = ws_guard.entry(txn_id.to_string()).or_default();
             let tw = ws.table_mut(&req.table);
-            for row in &rows_for_occ {
+            for row in rows_for_occ {
                 if tw.pending.contains_key(&row.key) {
                     continue;
                 }
-                tw.snapshot.entry(row.key).or_insert_with(|| Some(row.clone()));
+                let k = row.key;
+                // plan53 §2.1：按值移入 Arc 快照（零逐行拷贝）
+                tw.snapshot.entry(k).or_insert(Some(std::sync::Arc::new(row)));
             }
         }
 

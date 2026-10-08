@@ -308,6 +308,10 @@ impl DsqpExecutor {
                     .is_some_and(|s| !content_pat.is_empty() && s.contains(&content_pat));
                 if matched {
                     self.storage.delete(&table, row.key)?;
+                    // plan53 §2.1 快路径成立前提（2026-10-08）：特权 GC 直删
+                    // 也必须 bump generation（Forget 不在写副作用 bump 清单，
+                    // 漏 bump 会让 OCC 快路径漏检并发遗忘 + SELECT 缓存过期）。
+                    self.bump_generation(&table);
                     // 索引同步清理：recall 走 BM25 文本索引——只删存储行不删
                     // 索引，遗忘后 recall 仍命中（与 id 分支同口径）
                     {
@@ -336,6 +340,8 @@ impl DsqpExecutor {
         match id {
             Some(id) => {
                 self.storage.delete(&table, id)?;
+                // plan53 §2.1 快路径成立前提：GC/特权直删必 bump（同上）
+                self.bump_generation(&table);
                 // 清理索引
                 let _index_write_guard = self
                     .index_rebuild_lock

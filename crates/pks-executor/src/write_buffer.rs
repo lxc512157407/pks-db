@@ -23,6 +23,7 @@
 use crate::storage::pks_backend::Row;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ── 待写入操作 ──────────────────────────────────────────────────────
 
@@ -72,12 +73,23 @@ pub enum PendingWrite {
 /// 需要间隙锁/predicate lock，当前架构未实现。注释已修正为 repeatable read 语义。
 #[derive(Debug, Default, Clone)]
 pub struct TableWorkspace {
-    /// 已读行快照：key → 读到的行（None=读时不存在）
-    pub snapshot: HashMap<i64, Option<Row>>,
+    /// 已读行快照：key → 读到的行（None=读时不存在）。
+    /// plan53 §2.1（2026-10-08）：行以 `Arc` 共享零拷贝——快照克隆/保存点
+    /// 克隆/校验读均为指针级（此前每次登记深拷贝整行，宽表事务读得越宽
+    /// 内存越重）。行本身不可变（只在登记时构造），共享安全。
+    pub snapshot: HashMap<i64, Option<Arc<Row>>>,
     /// 待写入缓冲：key → 最新操作
     pub pending: HashMap<i64, PendingWrite>,
     /// 是否已全表扫描（首次 scan 冻结行集 → 可重复读；非防幻读）
     pub scanned: bool,
+    /// plan53 §2.1 乐观验证（2026-10-08）：本表最早一次存储读**之前**采样
+    /// 的 generation。提交校验快路径判据：与当前 generation 相等 ⇒ 期间
+    /// 零提交 ⇒ 快照值必仍为存储现值，逐键点查整体跳过（无冲突时零校验
+    /// 成本）；不等 ⇒ 回落逐键点查（key 级 first-committer-wins 粒度不变
+    /// ——纯 generation 判冲突会把快车道不同 key 并行写误杀）。
+    /// 成立前提 = 一切存储变更必 bump `table_generations`（缓存 fencing
+    /// 同一不变量，见 `bump_generation` 文档）。
+    pub read_generation: Option<u64>,
 }
 
 impl TableWorkspace {
@@ -85,6 +97,16 @@ impl TableWorkspace {
     #[allow(dead_code)] // state.rs workspace_is_deleted 与内联测试消费
     pub fn is_deleted(&self, key: i64) -> bool {
         matches!(self.pending.get(&key), Some(PendingWrite::Delete { .. }))
+    }
+
+    /// 登记读访问 generation（取历次采样最小值——generation 单调增，只有
+    /// 最早样本能证明"零提交窗口"）。采样必须先于对应存储读。
+    pub fn note_read_generation(&mut self, generation: u64) {
+        match self.read_generation {
+            None => self.read_generation = Some(generation),
+            Some(existing) if generation < existing => self.read_generation = Some(generation),
+            _ => {}
+        }
     }
 }
 
@@ -191,7 +213,7 @@ mod tests {
             field_names: std::sync::Arc::new(vec!["balance".into()]),
             values: smallvec::smallvec![crate::storage::pks_backend::types::CompactValue::I64(100)],
          system_values: std::collections::HashMap::new()};
-        t.snapshot.insert(1, Some(row));
+        t.snapshot.insert(1, Some(Arc::new(row)));
 
         // 第二次读同一 key → 从快照取（即使存储已变，快照不变）
         assert!(t.snapshot.contains_key(&1));

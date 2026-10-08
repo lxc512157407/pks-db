@@ -124,8 +124,15 @@ impl TxnTableLock {
         });
         let deadline = std::time::Instant::now() + timeout;
         loop {
-            // 写只检查是否有其他写锁持有人（不检查读锁——读写不再互斥）
-            let write_free = state.txn_writer.is_none() && !state.autocommit_writer;
+            // 写只检查是否有其他写锁持有人（不检查读锁——读写不再互斥）。
+            // 🔴 快车道持有者也算现持有者（2026-10-08 旁路洞修复）：主槽释放后
+            // 若不把 fastlane_writers 计入占用判定，新写者会经 write_free 通道
+            // **绕过快车道持有者的 key 仲裁**直取主槽——快车道持有者的写集被架空
+            // （如 T2 fastlane {2} 存活时 T3 无仲裁写 key 2 → 撞键/丢失更新）。
+            // 计入后新写者必须走快车道判定（与全部持有者无交集才并行）或排队。
+            let write_free = state.txn_writer.is_none()
+                && !state.autocommit_writer
+                && state.fastlane_writers.is_empty();
             if write_free {
                 match &key {
                     Some(id) => {
@@ -149,10 +156,14 @@ impl TxnTableLock {
             let fastlane = key.is_some()
                 && !state.autocommit_writer
                 && my_keys.is_some()
-                && state
-                    .txn_writer_keys
-                    .as_ref()
-                    .is_some_and(|held| my_keys.as_ref().unwrap().is_disjoint(held))
+                // 主持有者维度：无主持有者=无冲突（txn_writer_keys=None 同时
+                // 表示"主槽空闲"与"主持有者未知写集"，须以 txn_writer 判有无）；
+                // 主持有者有登记 → 无交集才放行；未知写集 → 保守排队。
+                && match (&state.txn_writer, &state.txn_writer_keys) {
+                    (None, _) => true,
+                    (Some(_), Some(held)) => my_keys.as_ref().unwrap().is_disjoint(held),
+                    (Some(_), None) => false,
+                }
                 && state.fastlane_writers.values().all(|held_opt| {
                     held_opt
                         .as_ref()
@@ -184,6 +195,96 @@ impl TxnTableLock {
                     // guard 已被强制解锁，直接恢复数据继续
                     e.into_inner()
                 });
+            state = s;
+        }
+    }
+
+    /// plan53 §2.2 收尾（2026-10-08）：同事务多语句 **key 集累积**——已持锁
+    /// 事务的后续语句追加新 key 时，与全部**其他**持有者重仲裁后并入登记集。
+    ///
+    /// 封堵的缺口（v1.3 残余）：每表首条写语句的 key 集曾是该表准入集合，
+    /// 后续语句的新 key 经重入短路不仲裁——与快车道持有者撞同 key 时
+    /// `ensure_pk_unique` 双双漏检（各自读存储都看不到对方未提交行）→
+    /// 重复主键落库。累积后新 key 即刻参与仲裁，且更新后的登记集对后续
+    /// 仲裁者可见。
+    ///
+    /// 语义：
+    /// - 空 `new_keys`（提取失败：AUTO_ID/arrow 等未知写集）→ 不扩展直接
+    ///   Ok——该语句实际写入键不可预知，残余风险仍由提交时 OCC 校验兜底
+    ///   （与 plan53 §2.2 既定兜底口径一致）；
+    /// - 我的登记集为 None（未知写集）→ 保守姿态已覆盖一切 key，无需细化；
+    /// - 新 key 与任一**其他**持有者交集（对方 None=未知按冲突）→ 等其释放
+    ///   后重查，超时 `LockTimeout`（key 级等待不进表级 wait-for 图，互等
+    ///   死锁以超时兜底——两扩展会同时超时报错，客户端可重试恢复）；
+    /// - 全无交集 → 新 key 并入我的登记集（主槽→`txn_writer_keys`，
+    ///   快车道→`fastlane_writers[me]`）。
+    pub fn extend_write_keys(
+        self: &Arc<Self>,
+        txn_id: &str,
+        new_keys: &[i64],
+        timeout: Duration,
+    ) -> Result<(), LockTimeout> {
+        if new_keys.is_empty() {
+            return Ok(());
+        }
+        let new_set: HashSet<i64> = new_keys.iter().copied().collect();
+        let mut state = self.state.lock().unwrap_or_else(|e| {
+            tracing::warn!("txn table lock poisoned; recovering (CR-A1)");
+            e.into_inner()
+        });
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let is_main = state.txn_writer.as_deref() == Some(txn_id);
+            let is_fastlane = state.fastlane_writers.contains_key(txn_id);
+            if !is_main && !is_fastlane {
+                return Ok(()); // 已释放（防御）：无锁可扩
+            }
+            // 我的登记集为 None=未知写集 → 保守姿态已覆盖新 key，不细化
+            let mine_unknown = if is_main {
+                state.txn_writer_keys.is_none()
+            } else {
+                state
+                    .fastlane_writers
+                    .get(txn_id)
+                    .is_some_and(Option::is_none)
+            };
+            if mine_unknown {
+                return Ok(());
+            }
+            // 与其他持有者重仲裁：对方 None（未知）或与新 key 交集 = 冲突
+            let set_conflicts = |held: &Option<HashSet<i64>>| -> bool {
+                match held {
+                    None => true,
+                    Some(h) => !h.is_disjoint(&new_set),
+                }
+            };
+            let main_conflict = !is_main
+                && state.txn_writer.is_some()
+                && set_conflicts(&state.txn_writer_keys);
+            let fastlane_conflict = state
+                .fastlane_writers
+                .iter()
+                .filter(|(id, _)| id.as_str() != txn_id)
+                .any(|(_, held)| set_conflicts(held));
+            if !main_conflict && !fastlane_conflict {
+                if is_main {
+                    state
+                        .txn_writer_keys
+                        .get_or_insert_with(HashSet::new)
+                        .extend(new_set);
+                } else if let Some(slot) = state.fastlane_writers.get_mut(txn_id) {
+                    slot.get_or_insert_with(HashSet::new).extend(new_set);
+                }
+                return Ok(());
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return Err(LockTimeout);
+            }
+            let (s, _) = self
+                .cv
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|e| e.into_inner());
             state = s;
         }
     }

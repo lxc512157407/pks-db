@@ -172,6 +172,8 @@ mod table_lock_fastlane_contract_tests;
 #[cfg(test)]
 mod table_lock_fastlane_tests;
 mod transaction;
+#[cfg(test)]
+mod occ_fastpath_tests;
 mod update;
 #[cfg(test)]
 mod update_delete_fastlane_tests;

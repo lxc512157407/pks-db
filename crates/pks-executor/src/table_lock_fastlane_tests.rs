@@ -121,3 +121,93 @@ fn fastlane_drop_is_symmetric() {
     let w4 = lock.try_write_for_keys(Some("t4"), Duration::from_millis(100), Some(&[1]));
     assert!(w4.is_err(), "主持有者 t1 的交集仍排队（t1 未释放）");
 }
+
+// ═══ plan53 §2.2 收尾（2026-10-08）：仲裁洞修复 + 多语句 key 集累积 ═══
+
+#[test]
+fn main_release_does_not_open_bypass_for_fastlane_holders() {
+    // 旁路洞回归：主槽释放后，快车道持有者的 key 集**继续参与仲裁**——
+    // 新写者不得经 write_free 通道绕过快车道持有者直取主槽。
+    let lock = Arc::new(TxnTableLock::new());
+    let w1 = lock
+        .try_write_for_keys(Some("t1"), Duration::from_secs(1), Some(&[1]))
+        .unwrap();
+    let _w2 = lock
+        .try_write_for_keys(Some("t2"), Duration::from_secs(1), Some(&[2]))
+        .expect("t2 快车道");
+    drop(w1); // 主槽释放，t2 快车道持有者仍存活
+    // t3 写 key 2：与存活快车道持有者 t2 交集 → 必须排队（旧洞：write_free 直放）
+    let w3 = lock.try_write_for_keys(Some("t3"), Duration::from_millis(100), Some(&[2]));
+    assert!(w3.is_err(), "主槽空闲 ≠ 全锁空闲：快车道持有者的 key 仍受保护");
+    // t4 与存活持有者无交集 → 走快车道判定并行（不是整表互斥退化）
+    let w4 = lock.try_write_for_keys(Some("t4"), Duration::from_millis(100), Some(&[4]));
+    assert!(w4.is_ok(), "无交集者仍可并行（旁路修复不伤并行性）");
+}
+
+#[test]
+fn extend_write_keys_joins_admission_set() {
+    // 多语句累积：t1 首句 {1}，次句 extend {4} → 登记集 {1,4}。
+    // 后续 t2 写 {4} 必须排队（旧语义：重入短路不仲裁，t2 直上快车道）。
+    let lock = Arc::new(TxnTableLock::new());
+    let _w1 = lock
+        .try_write_for_keys(Some("t1"), Duration::from_secs(1), Some(&[1]))
+        .unwrap();
+    lock.extend_write_keys("t1", &[4], Duration::from_secs(1))
+        .expect("无交集扩展");
+    let w2 = lock.try_write_for_keys(Some("t2"), Duration::from_millis(100), Some(&[4]));
+    assert!(w2.is_err(), "累积后的新 key 须对后续仲裁者可见");
+    let w3 = lock.try_write_for_keys(Some("t3"), Duration::from_millis(100), Some(&[7]));
+    assert!(w3.is_ok(), "与累积集无交集者照常并行");
+}
+
+#[test]
+fn extend_write_keys_conflicts_with_fastlane_holder() {
+    // t1 主槽 {1}，t2 快车道 {2}；t1 次句要写 {2} → 与 t2 交集，扩展必须等待
+    // （旧语义：重入短路直过 → t1/t2 同写 key 2，撞键漏检）。
+    let lock = Arc::new(TxnTableLock::new());
+    let _w1 = lock
+        .try_write_for_keys(Some("t1"), Duration::from_secs(1), Some(&[1]))
+        .unwrap();
+    let w2 = lock
+        .try_write_for_keys(Some("t2"), Duration::from_secs(1), Some(&[2]))
+        .expect("t2 快车道");
+    let r = lock.extend_write_keys("t1", &[2], Duration::from_millis(100));
+    assert!(r.is_err(), "扩展与快车道持有者交集时必须等待/超时");
+    drop(w2); // t2 释放 → 扩展可完成
+    lock.extend_write_keys("t1", &[2], Duration::from_secs(1))
+        .expect("持有者释放后扩展成功");
+    // 扩展后的 key 对新仲裁者可见
+    let w4 = lock.try_write_for_keys(Some("t4"), Duration::from_millis(100), Some(&[2]));
+    assert!(w4.is_err(), "扩展登记后 t4 写 2 须排队");
+}
+
+#[test]
+fn extend_write_keys_empty_and_unknown_are_noop() {
+    let lock = Arc::new(TxnTableLock::new());
+    let _w1 = lock
+        .try_write_for_keys(Some("t1"), Duration::from_secs(1), Some(&[1]))
+        .unwrap();
+    // 空切片（写集未知）：不扩展直接 Ok——残余由 OCC 兜底
+    lock.extend_write_keys("t1", &[], Duration::from_millis(100))
+        .expect("空 key 集不扩展");
+    // 未知写集持有者（None 登记）扩展：保守姿态已覆盖一切，不细化
+    let lock2 = Arc::new(TxnTableLock::new());
+    let _t1 = lock2
+        .try_write_for(Some("t1"), Duration::from_secs(1))
+        .unwrap();
+    lock2
+        .extend_write_keys("t1", &[5], Duration::from_millis(100))
+        .expect("None 登记集不细化");
+}
+
+#[test]
+fn extend_after_release_is_defensive_noop() {
+    let lock = Arc::new(TxnTableLock::new());
+    let w1 = lock
+        .try_write_for_keys(Some("t1"), Duration::from_secs(1), Some(&[1]))
+        .unwrap();
+    drop(w1);
+    // 已释放的事务扩展：防御性 Ok（不 panic 不挂死）
+    lock.extend_write_keys("t1", &[9], Duration::from_millis(100))
+        .expect("无锁可扩 = 防御性通过");
+}

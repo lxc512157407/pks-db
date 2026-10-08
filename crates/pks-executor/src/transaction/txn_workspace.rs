@@ -49,6 +49,15 @@ impl DsqpExecutor {
     /// （存储当前值 ≠ 快照值），本事务基于过期快照计算的写值会覆盖对方成果
     /// （丢失更新）。检测到即拒绝提交（客户端可重读重算重试）。
     /// 只校验本事务**要写的表**——纯读表不参与写覆盖，无需校验。
+    ///
+    /// plan53 §2.1 乐观验证快路径（2026-10-08）：表的读访问 generation
+    /// （`note_table_read` 于存储读前采样）与当前值相等 ⇒ 读窗口内零提交
+    /// ⇒ 快照值必仍为存储现值，整表逐键点查跳过（无冲突时零校验成本）。
+    /// generation 推进（任意并发写——含快车道不同 key 并行提交）⇒ 回落
+    /// 既有逐键点查，**key 级仲裁粒度不变**（纯 generation 判冲突会把
+    /// 快车道并行写误杀，故 generation 只作快路径免检凭据、不作冲突判据）。
+    /// 快路径成立前提 = 一切存储变更必 bump generation（缓存 fencing 同款
+    /// 不变量；GC/特权直写路径均须 bump，见 bump_generation 文档）。
     pub(crate) fn validate_occ_read_set(
         &self,
         txn_id: &str,
@@ -57,6 +66,12 @@ impl DsqpExecutor {
         for (table, tw) in &workspace.tables {
             // 只校验有 pending 写入的表（写写冲突面）
             if tw.pending.is_empty() {
+                continue;
+            }
+            // 快路径：generation 未推进 ⇒ 零提交 ⇒ 无需逐键校验
+            if let Some(read_gen) = tw.read_generation
+                && self.read_generation(table) == read_gen
+            {
                 continue;
             }
             for (key, snap_row) in &tw.snapshot {
