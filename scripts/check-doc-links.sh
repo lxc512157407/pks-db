@@ -192,6 +192,28 @@ find AGENTS.md docs -name '*.md' -type f 2>/dev/null | tr -d '\r' | while IFS= r
     } | sort -u | while IFS= read -r ref; do
         check_ref "$doc" "${ref%/}"
     done
+    # pass2：裸引用（无反引号上下文，如表格单元格/正文里的 src/... 或 file:// 旧链）——
+    # 先剥 fenced code block（```...``` 内示例代码按写作时点判，不算引用），
+    # 再剥反引号 span（pass1 已覆盖），再剥 markdown 链接目标 ](...)
+    # （否则链接目标尾部的 src/... 会被误当裸引用——显示文字才是要查的）。
+    # 用 awk 逐字符游标避免 grep 无前看断言。
+    awk '
+        /^```/ { infence = !infence; next }
+        infence { next }
+        { gsub(/`[^`]*`/, ""); gsub(/\]\([^)]*\)/, "]"); print }
+    ' "$doc" 2>/dev/null | tr -d '\r' | awk '
+        {
+            s = $0
+            while (match(s, /(^|[^A-Za-z0-9_.\/-])(crates|src)\/[A-Za-z0-9_\/.-]+\.rs/)) {
+                m = substr(s, RSTART, RLENGTH)
+                sub(/^[^A-Za-z0-9_\/]/, "", m)
+                print m
+                s = substr(s, RSTART + RLENGTH)
+            }
+        }
+    ' | sort -u | while IFS= read -r ref; do
+        check_ref "$doc" "${ref%/}"
+    done
 done > "$OUT" 2>"$ERR" || true
 
 N=$(grep -c . "$OUT" || true)
@@ -203,4 +225,102 @@ if [ "$N" -gt 0 ]; then
     exit 1
 fi
 
-echo "[OK] 文档源码引用扫描通过（活文档 0 悬空；映射表 ${0##*/} 内维护，新 crate 拆分时记得加一行）。"
+# ── pass3：计数声称回归（文档声称数 vs 代码事实）──
+# 背景：2026-10-08 两轮核验发现文档计数系统性滞后（挂载点 13→14、适配器 16→18、
+# crate 29→31，均已被代码演进抛下）。此类偏差没有任何路径特征可查，只能对拍。
+# 代码事实（口径固定，写入此处防各人说各数）：
+#   挂载点 = PksHook trait 内数据流方法数（name/mutates_result/is_leader/leader_addr
+#            是 trait 元方法不是挂载点，故按 on_/before_/after_ 命名计数）
+#   适配器 = 全仓 impl PksHook for 且路径不含 test（engine 内 16 + engine 外 2）
+#   crate  = crates/ 一级目录数
+count_fail() {
+    echo "[FAIL] 计数声称与代码事实不符：$1"
+    echo "  修复：把文档声称改成上面的代码事实（这是代码现实，不是文档口径问题）。"
+    exit 1
+}
+
+TRAIT_BLOCK='awk "/pub trait PksHook/{inb=1; depth=0} inb{ o=gsub(/\{/,\"{\"); c=gsub(/\}/,\"}\"); depth+=o-c; if(depth==0 && (o>0||c>0) && NR>1) exit; print }"'
+MOUNT_ACTUAL="$(eval "$TRAIT_BLOCK" crates/pks-hooks/src/lib.rs 2>/dev/null | grep -cE '^[[:space:]]+fn (on_|before_|after_)[a-z_]*\(')"
+READ_ACTUAL="$(eval "$TRAIT_BLOCK" crates/pks-hooks/src/lib.rs 2>/dev/null | grep -cE '^[[:space:]]+fn (on_query|before_scan|on_result)\(')"
+WRITE_ACTUAL=$(( MOUNT_ACTUAL - READ_ACTUAL ))
+ADAPTER_ACTUAL="$(grep -rn "impl PksHook for" crates/ --include='*.rs' 2>/dev/null | grep -vE 'test' | wc -l)"
+ADAPTER_ENGINE="$(grep -rn "impl PksHook for" crates/pks-engine --include='*.rs' 2>/dev/null | grep -vE 'test' | wc -l)"
+ADAPTER_OUTER=$(( ADAPTER_ACTUAL - ADAPTER_ENGINE ))
+CRATE_ACTUAL="$(find crates -maxdepth 1 -mindepth 1 -type d 2>/dev/null | wc -l)"
+
+# 声称扫描（awk 逐数游标：数字前边界必须是行首或非字母数字——挡掉 "P2 挂载点"/
+# "plan34 crate" 这类把编号当计数的误匹配；限定词分类挡掉组件计数误判）。
+# ⚠️ awk 内不得用 exp 作变量名（exp 是内置函数，赋值=语法错，且 2>/dev/null 会把
+# 语法错吞掉导致整段静默恒过——2026-10-08 实锤踩坑，selftest 有针对探针）。
+# 故 awk 段不落 2>/dev/null，语法错会打到 stderr 被 ERR 捕获后判 FAIL。
+scan_claims() {
+    local doc="$1"
+    awk -v mount="$MOUNT_ACTUAL" -v write="$WRITE_ACTUAL" -v read="$READ_ACTUAL" \
+        -v adapt="$ADAPTER_ACTUAL" -v eng="$ADAPTER_ENGINE" -v outer="$ADAPTER_OUTER" \
+        -v crate="$CRATE_ACTUAL" -v doc="$doc" '
+        {
+            line = $0
+            # ── 挂载点声称：N 个?挂载点（限定词：写路径→write / 读路径→read / 无→mount）──
+            s = line
+            while (match(s, /(^|[^A-Za-z0-9_])(写路径 |读路径 )?[0-9]+ 个?挂载点/)) {
+                m = substr(s, RSTART, RLENGTH)
+                n = m; sub(/^[^0-9]*/, "", n); sub(/ .*/, "", n)
+                want = mount
+                if (m ~ /写路径/) want = write
+                else if (m ~ /读路径/) want = read
+                if (n + 0 != want + 0) printf "%s: 挂载点声称 %s，代码事实 %s\n", doc, n, want
+                s = substr(s, RSTART + RLENGTH)
+            }
+            # ── 适配器声称：仅查含适配器/impl PksHook 语境的 N 个（限定词分类）──
+            # 限定词紧邻判定：N 前最近 8 个字符含 "engine 侧/内/adapters" → engine 计数；
+            # 含 "engine 外" → outer；"全仓/合计" 或无限定词 → 全仓。pre 正则用宽松窗口
+            # （backtick/全角会打断 [^。\n] 窄窗——AGENTS:37/arch:342 实测踩坑）。
+            if (line ~ /适配器|impl PksHook/) {
+                s = line
+                consumed = 0   # 已消费字符数（RSTART 相对 s，pre 相对 line 需加回）
+                while (match(s, /(^|[^A-Za-z0-9_])[0-9]+ 个/)) {
+                    m = substr(s, RSTART, RLENGTH)
+                    n = m; gsub(/[^0-9]/, "", n)
+                    pre = substr(line, 1, RSTART - 1 + consumed)
+                    consumed = consumed + RSTART - 1 + RLENGTH
+                    tail = substr(pre, length(pre) - 39)
+                    want = adapt
+                    if (tail ~ /engine 外/) want = outer
+                    else if (tail ~ /engine 侧|engine adapters|engine 内|hooks\/adapters/) want = eng
+                    if (n + 0 != want + 0) printf "%s: 适配器声称 %s，代码事实 %s\n", doc, n, want
+                    s = substr(s, RSTART + RLENGTH)
+                }
+            }
+            # ── crate 数声称：仅 "现 N" 当前状态形态（引述历史 "现 29"/"复现 121" 不算：
+            # 前边界排除引号/中文动词，接受 **现 31** 粗体与裸 现N）──
+            s = line
+            while (match(s, /(^|[^A-Za-z0-9_"])[^"：]{0,4}现 [*]{0,2}[0-9]+[*]{0,2}/)) {
+                m = substr(s, RSTART, RLENGTH)
+                if (m ~ /复现|再现|体现|实现|呈现|现场/) { s = substr(s, RSTART + RLENGTH); continue }
+                n = m; gsub(/[^0-9]/, "", n)
+                if (n + 0 != crate + 0) printf "%s: crate 数声称 %s，代码事实 %s\n", doc, n, crate
+                s = substr(s, RSTART + RLENGTH)
+            }
+        }
+    ' "$doc"
+}
+
+# awk 段必须语法健康：先拿已知样本跑一遍，产出非空即证明扫描器活着（恒空=可疑）
+CLAIMS_SELFTEST="$(printf 'trait（99 挂载点）\n全仓 99 个生产 impl PksHook\n现 99\n' | scan_claims /dev/stdin)"
+if [ "$(echo "$CLAIMS_SELFTEST" | grep -c .)" -lt 3 ]; then
+    echo "[SELFCHECK-FAIL] 计数声称扫描器失灵（注入 99/99/99 应产出 3 条举报，实得 $(echo "$CLAIMS_SELFTEST" | grep -c .)）"
+    echo "  排查：awk 语法错被吞（exp 保留字/引号嵌套）；去掉 2>/dev/null 跑一遍看 stderr"
+    exit 2
+fi
+
+for doc in AGENTS.md docs/architecture.md docs/roadmap.md; do
+    [ -e "$doc" ] || continue
+    scan_claims "$doc"
+done > "$OUT" || true
+
+N=$(grep -c . "$OUT" || true)
+if [ "$N" -gt 0 ]; then
+    count_fail "$(cat "$OUT" | head -5)"
+fi
+
+echo "[OK] 文档源码引用 + 计数声称扫描通过（挂载点 ${MOUNT_ACTUAL}（写 ${WRITE_ACTUAL}+读 ${READ_ACTUAL}）/ 适配器 ${ADAPTER_ACTUAL}（engine ${ADAPTER_ENGINE}+外 ${ADAPTER_OUTER}）/ crate ${CRATE_ACTUAL}，均与活文档声称一致）。"

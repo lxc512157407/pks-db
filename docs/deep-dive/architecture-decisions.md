@@ -23,7 +23,7 @@ AI Agent 需要与数据库交互。传统方案是 SQL——但 SQL 是为人�
 1. **SQL 注入在 AI 生成场景下从根本上无解**：AI 通过字符串拼接生成 SQL，无论怎么转义/参数化，模型仍可能输出恶意或错误语句。DSQP 在协议层做类型检查与字段校验，从源头杜绝。
 2. **JSON 是 AI 模型的母语**：模型在 tool-use 训练中大量接触 JSON，生成准确率远高于 SQL。
 3. **结构化校验优于 ad-hoc 解析**：协议层即可校验字段类型、必填项、枚举值，无需脆弱的 SQL 文法解析。
-4. **9 个高层操作（v1.5）比 100+ SQL 关键字更简单**：见 [tools.rs](file:///f:/datachain/pks-db/src/mcp/server/tools.rs) 中的 9 个操作枚举。
+4. **9 个高层操作（v1.5）比 100+ SQL 关键字更简单**：见 [server/tools/](../../crates/pks-mcp/src/server/tools/) 中的 9 个操作枚举。
 
 ```rust
 // src/mcp/server/tools.rs — DSQP v1.5 的 9 个高层操作
@@ -400,7 +400,7 @@ pub fn from_env() -> Option<Self> {
 
 ### DSQP v1.5 路由层
 
-来源：[tools.rs](file:///f:/datachain/pks-db/src/mcp/server/tools.rs)。
+来源：[server/tools/](../../crates/pks-mcp/src/server/tools/)。
 
 ```rust
 /// 职责：

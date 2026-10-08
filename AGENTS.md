@@ -9,7 +9,7 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 
 ## ★ 核心开发范式：插件优先 + 钩子挂载（强制）
 
-钩子管道已建好：[`crates/pks-hooks/`](crates/pks-hooks/) 的 `PksHook` trait（18 挂载点，写路径含批量闸门变体 `before_gate_many`）+ `HookRegistry`（Plan34 拆分；root `src/hooks/` 仅余转发 shim）。
+钩子管道已建好：[`crates/pks-hooks/`](crates/pks-hooks/) 的 `PksHook` trait（14 挂载点：写路径 11 + 读路径 3，含批量闸门变体 `before_gate_many`；trait 另有 name/mutates_result/is_leader/leader_addr 四个元方法不算挂载点）+ `HookRegistry`（Plan34 拆分；root `src/hooks/` 仅余转发 shim）。
 
 **任何横切能力（权限/审计/加密/脱敏/CDC/监控/访问记录/热区/RLS…）默认做成 `PksHook` 插件，挂到挂载点，而不是写进主路径。**
 
@@ -93,7 +93,8 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 - **双触发点（本机快 + CI 兜底，缺一不可）**：
   - 本机 pre-commit：`bash scripts/check-doc-links.sh` 已与铁律 28 串联挂在 `.git/hooks/pre-commit`（漏装/新克隆时重跑 `powershell -File scripts/install-pre-commit.ps1`，幂等追加不覆盖）；
   - **CI 强制**：`.github/workflows/doc-link-guard.yml` 在 push/PR 上跑同一脚本，漏装钩子、`--no-verify`、全新克隆三条绕过路径全部封死——**以 CI 红为准，钩子只是提前反馈**。workflow 与 plan41-wiring-guard 同模式（`::error::` 注记、5min、blocking）。
-- **查什么**：活文档（AGENTS.md + docs/ 下非快照区）中指向 crate 源码路径（crates 前缀与根 src 前缀两类）的引用悬空——plan34 crate 拆分 + 多轮"单文件拆目录"重构后计划债，2026-10-08 全仓清 611 处后固化该门。
+- **查什么（三 pass）**：pass1 反引号/链接源码引用悬空；pass2 正文裸引用（剥 fenced code/链接目标后扫根 src 前缀的裸路径——文件名与链接文字是三种独立形态，2026-10-08 各抓出一批）；pass3 计数声称回归（挂载点 14/适配器 18/crate 31 与代码事实对拍——口径：挂载点=数据流方法数，trait 的 name/mutates_result/is_leader/leader_addr 四个元方法不算；此前 13→14、16→18、29→31 三次滞后均系无门禁裸奔）。
+- **门禁自身要杀虫**：扫描器恒空=可疑（awk 语法错被 2>/dev/null 吞掉曾让 pass3 静默恒过，`exp` 是 awk 保留函数名不能作变量——2026-10-08 实锤）；内置 claims-selftest 注入 99/99/99 应产出 3 条举报，不足 3 条报 SELFCHECK-FAIL exit=2。
 - **快照区豁免**（脚本内置判定，逐条豁免=造假）：`docs/plans/`、`docs/audit/`、`docs/audit-reports/`、`docs/reports/`、`docs/codeview/`、`docs/patents/`、`docs/review/`、`docs/research/`、`docs/archive/`、`docs/code-quality/`、DSQP_ALIGNMENT_*、ROADMAP1.md、safegcd-design、**文件名带 YYYYMMDD 的设计/评审文档**（时点记录，引用按写作时点判，勿改）。新豁免只走 EXEMPT 数组 + 理由注记。
 - **改动飞地时同步**：拆目录/搬 crate 后跑一次脚本，按报错补 `map_old_to_new` 一行映射（脚本头部有维护时机说明）；脚本自检两段（-e 恒真/恒假探针）先于扫描，报 SELFCHECK-FAIL=环境问题不是文档问题。
 - **杀过虫**：注入 `rls_gone.rs` 假引用，脚本 exit=1 抓出（2026-10-08 验证）。

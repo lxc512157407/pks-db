@@ -165,7 +165,7 @@ PKS_TEST_THREADS=4 scripts/run-tests-sharded.sh   # 覆盖并发度（默认 2�
   同名普通方法 `fn drop()`。`Arc<AuditLogManager>` 引用归零时走默认 Drop，导致 `pks-audit-writer`
   后台线程被 **detach**（JoinHandle drop = 不 join），且该线程持有的 `Arc<dyn StorageBackend>`
   强引用把整套存储后端（含 2.6MB `key_locks` / mmap / GC worker）**保活到 channel 断开**。
-  **每次 `open_memory()` 都会启动该线程**：build 路径 `crates/pks-engine/src/builder/builder_build.rs:73`
+  **每次 `open_memory()` 都会启动该线程**：build 路径 `crates/pks-engine/src/builder/builder_build.rs`
   调用 `audit_manager.attach_storage_with_retention(...)`，而 `open_memory()` 默认即走此 builder
   （`db_construct.rs:148`，默认 bitcask 引擎）。于是每个引擎实例都确定性泄漏一份后台线程 +
   一整套 storage；单进程并发存活大量实例时累积触发 mimalloc fail-fast / segfault。这与

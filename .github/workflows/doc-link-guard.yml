@@ -1,10 +1,14 @@
-# 文档↔代码一致性守卫：源码引用悬空扫描（2026-10-08 新增）
+# 文档↔代码一致性守卫：源码引用悬空 + 计数声称回归（2026-10-08 新增）
 #
 # 背景：pre-commit 钩子是"本机自觉"——漏装 hooks（git config core.hooksPath）、
-# --no-verify、CI  runner 新克隆，三种路径都能绕过。2026-10-08 两轮全仓核验
+# --no-verify、CI runner 新克隆，三种路径都能绕过。2026-10-08 两轮全仓核验
 # 清掉 plan34 crate 拆分 + 多轮"单文件拆目录"重构留下的 611 处悬空引用后，
 # 本 job 把同一套检查（scripts/check-doc-links.sh）搬进 CI，让"文档引用悬空"
 # 在任何 PR/推送上直接红，不依赖任何人的本地环境。
+#
+# 脚本三 pass：① 反引号/链接引用悬空 ② 正文裸引用（剥 fenced/链接目标）
+# ③ 计数声称回归（挂载点 14 / 适配器 18 / crate 31 vs 代码事实对拍，
+# 口径注记见脚本内注释；扫描器自带 claims-selftest 防静默恒过）。
 #
 # 与 local pre-commit 的关系：同一脚本两个触发点（钩子快、CI 兜底），
 # 脚本自身幂等且纯 bash 无外部依赖（Windows/Git Bash 与 ubuntu-latest 同语义）。

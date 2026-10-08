@@ -1011,7 +1011,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v3.0** | GPU 加速 — ash + Vulkan Compute Shader + GpuExecutor + WAL Group Commit + BM25 批量评分 + 扫描过滤 + 批量插入 | FlashANNS SIGMOD'26, IVF-RaBitQ, ARIES WAL | ✅ |
 | **v3.1** | 入口 GroupCommitWal（分布式）/ bitcask region（单节点）唯一 WAL + 列式压缩（LZ4） + 并行扫描（rayon）；引擎层 pax_wal 已删除（与入口重复） | ARIES WAL, LZ4 | ✅ 已完成（2026-06-12 交叉验证确认；引擎层 WAL 删除 2026-08-04） |
 | **v3.2** | Bloom Filter 索引（PAX + Bitcask Region 端已集成）+ OCC 事务（TxnWorkspace 写缓冲 + Repeatable Read + 写写 2PL；MVCC 版本链架构有意拒绝，见 `hot_region.rs:5`） | Bloom Filter, OCC | ✅ 已完成（OCC + RR + 2PL 等价覆盖 MVCC；架构有意拒绝版本链） |
-| **v3.3** | HNSW 持久化（save_store/load_store已集成到flush/recover路径） | DiskANN, FAISS on-disk | ✅ 已完成（src/engine/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk） |
+| **v3.3** | HNSW 持久化（save_store/load_store已集成到flush/recover路径） | DiskANN, FAISS on-disk | ✅ 已完成（crates/pks-engine/src/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk） |
 | **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | ✅ 已完成（auto_embed_if_needed 已集成到 insert/update 路径，支持schema和全局两种配置模式） |
 | **v3.5** | GraphRAG 融合 — 向量检索 + KG 推理联动 | Microsoft GraphRAG, Neo4j | ✅ 已完成（GraphRagInsert/Search/Communities 3 个 DSQP 操作已就绪） |
 | **v3.6** | Flash PQ HNSW 压缩 + 预过滤优化器 | Flash SIGMOD'25, FAVOR SIGMOD'26 | ✅ 已完成 |
@@ -1024,7 +1024,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v5.2** | IVF² + SVFusion + TranSQL+ + GPTuner | ICML'25, VLDB'26, SIGMOD'25 | ⚠️ 部分完成（SVFusion ⚠️[Stub]；IVF²/TranSQL+/GPTuner 未找到） |
 | **v5.3** | R-Tree 空间索引 + KG 统一架构（GraphStore CSR 底座） | Guttman 1984, Leutenegger 1997, SIGMOD'25 Atom | ✅ 已完成（R-Tree: STR 构建/窗口/KNN/半径 + DSQP 3 算子 + PostGIS SQL 兼容层；KG: GraphStore CSR 统一底座 + KgReasoner/GraphRAG/GraphStream 全换底 + Cypher 子集解析执行） |
 | **v3.2** | Bloom Filter 索引（PAX + Bitcask Region 端已集成）+ OCC 事务（见上） | Bloom Filter, OCC | ✅ 已完成 |
-| **v3.3** | HNSW 持久化（save_store/load_store已集成到flush/recover路径） | DiskANN, FAISS on-disk | ✅ 已完成（src/engine/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk） |
+| **v3.3** | HNSW 持久化（save_store/load_store已集成到flush/recover路径） | DiskANN, FAISS on-disk | ✅ 已完成（crates/pks-engine/src/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk） |
 | **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | ✅ 已完成（auto_embed_if_needed 已集成到 insert/update 路径，支持schema和全局两种配置模式） |
 | **v5.4** | 统一 PksHook trait（14 挂载点：写 11 含 before_gate_many + 读 3 + HookRegistry + 18 生产插件）+ 旧 4 trait 全删 | 插件优先开发范式 | ✅ 已完成（2026-08-08；挂载点/插件数按 2026-10-08 全仓 grep 实证回填，见下方对账注记） |
 | **v5.5** | crypto-gm feature 门控（国密整体按需编译）+ 存储层 8 组 feature 拆分 | 编译时按需打包 | ✅ 已完成（2026-08-08） |
@@ -1050,7 +1050,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 > **版本注记（batch-1 回写）**：上表版本号为**产品版本**；存储层的 **PAX 盘上格式版本 5**（**plan46 v1.12 冻结**，batch-1 落地；规格文档现行 v1.14，系封卷后勘误/消歧，不构成格式演进）是独立版本空间——产品 v5.x 与格式 version=5 撞名属巧合，格式演进走 plan46 §4.7 三通道（enc 挂载/PHYS 挂载/idx version bump），不随产品版本变化。
 > **上线终验回填（2026-09-24，plan0–57 全量核验后）**：
 > - **物化时序修正**：PAX 格式 v5 的**首次落地是 plan38-pax-v5**（2026-08-29，commit 22bd43f4：FORBP 写/读全链 + SF=300 e2e 验证）；plan46 冻结的是**后续 enc 车道扩展后的最终格式**（batch-1 起接管演进，FLOAT_XOR/FSST/DEC128 等车道）。上表未单列 plan38 的先行落地，特此补记。
-> - **crate 数演进**：plan34 拆分时点 27 crate，现 **29**（+pks-loom-models 2026-09-05、+pks-resp 2026-09-20）。
+> - **crate 数演进**：plan34 拆分时点 27 crate，当时（2026-09-24 核验时点）累计 **29**（+pks-loom-models 2026-09-05、+pks-resp 2026-09-20；后续 +pks-deterministic-sim、+pks-mywire 达 31，见上条）。
 > - **状态行滞后修正**（本轮已回填各 plan 头部）：plan32（已完成）/ plan38-pax-v5（S1 已落地）/ plan39（大量落账）/ plan47（B4 系列已 ✅）/ plan48（条目 1 已结案）/ plan50（WP3 已落地；WP2 soak 被机器重启杀掉未续跑）/ plan55（进行中，BATCH-40 后 101 全量 94.8%）/ plan57（v1.6 结案）。
 > - **BATCH-42 宪法合规修复完成（2026-09-25）**：①自学习红线（原 9 学习器纯内存）——快照/恢复全链落地（`self_learning_snapshot/restore` + `AdaptiveTokenizer export/restore` + `QueryTracker/AdaptiveRouter` 快照），挂进 `PksDb::flush()/recover_from_disk()` 生命周期（`persist_dir/learning/` 三件），roundtrip 三性测试绿；②二进制红线两违例点——CountDistinct 改类型化判等（`HashSet<Value>`，去热路径 JSON 文本；混型语义严格更保真：1/1.0/"1" 互异）、WAL Array/Object 改走 binary_codec 现成 Json 编码（容器 tag 0x07 薄委托，不重复造轮子；旧 0x05/0x06 帧保留兼容读）；③宪法条文两处修订（管道红线 Hook 口径 + 依赖白名单分层口径，见七大宪法节）；④顺带修复 binary_codec 编码/解码深度语义 off-by-one（超深 JSON 写入成功读取失败的不对称，降级阈值对齐，超深产物恢复可读）。验证门全绿（common 799/storage 1287/executor 1000 等，详见 `docs/audit/BATCH-42.md`）。
 > - **BATCH-45 遗留攻坚（2026-09-25；③④ 口径经 BATCH-46 勘误修正）**：①SM9 批量验签第一阶段落地（`batch_verify_signatures_cpu` rayon 并行逐个，语义等价；数学合并仍挂账待专项）；②plan49 Task 1 批量向量索引落地（按字段分组批量锁；Task 2 挂账前置缺口=列存 VECTOR 列无存储形态）；③plan46 嵌套帧实态修正（pks-format 参考读侧早已完成；**引擎侧集成亦已于 09-20 commit d5ff0c68 落地**——原"待 pax_io_v5 WIP 窗口"系 grep 二进制假阴性误判，plan46 v1.15 勘误）；④plan50 Multi-Raft 24h soak 出账确认丢失（单机 24h 已闭环 soak_24h_20260830.md；原"启动命令就绪"不实——`--test soak_multi_raft` 目标不存在，前置 Task 2.1 拓扑扩展，plan50 头注 BATCH-46 勘误）。详见 `docs/audit/BATCH-45.md` + `docs/audit/BATCH-46.md`。
@@ -1079,7 +1079,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 
 ### 关键 Bug 修复（铁律 9 真正修复）
 
-[src/executor/backup_helpers.rs](../crates/pks-executor/src/backup_helpers/) restore 读取 V2 行格式时字段名全部丢失：
+[crates/pks-executor/src/backup_helpers/](../crates/pks-executor/src/backup_helpers/) restore 读取 V2 行格式时字段名全部丢失：
 
 - **根因**：`deserialize_row` 传空 schema，V2 格式 `[FORMAT_V2 1B][key 8B][bitmap 8B][values...]` 不含字段名
 - **症状**：restore 后 Select 返回空行 `{}`（round10 旧测试只 `assert!(is_ok)` 漏检）
@@ -1617,7 +1617,7 @@ v4.x ─── DiskANN 十亿级 + 多 GPU 批量配对                📋 远�
 | **并行扫描（rayon）** | v3.1 | P1 | ✅ 已完成 | rayon | pax_parallel.rs 已集成到 pax_table_scan.rs |
 | **Bloom Filter 索引（引擎层）** | v3.2 | P2 | ⚠️ 部分完成 | Bloom Filter | PAX + Bitcask Region 端已集成 bloom_prune_regions；引擎层点查路径未集成 |
 | **OCC 事务（替代 MVCC）** | v3.2 | P2 | ✅ 已完成 | OCC, Snapshot Isolation | TxnWorkspace 写缓冲 + RR 快照 + 写写 2PL；MVCC 版本链架构有意拒绝（hot_region.rs:5），由 OCC + RR + 2PL 等价覆盖 |
-| **HNSW 持久化集成** | v3.3 | P0 | ✅ 已完成 | DiskANN, FAISS on-disk | src/engine/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk |
+| **HNSW 持久化集成** | v3.3 | P0 | ✅ 已完成 | DiskANN, FAISS on-disk | crates/pks-engine/src/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk |
 | **Auto-Embedding 集成** | v3.4 | P0 | ✅ 已完成 | Weaviate/Qdrant 参考设计 | auto_embed_if_needed 已集成到 insert/update 路径，支持 schema 和全局两种配置模式 |
 | **GraphRAG 融合** | v3.5 | P1 | ✅ 已完成 | Microsoft GraphRAG | GraphRagInsert/Search/Communities 3 个 DSQP 操作已就绪 |
 | **预过滤优化器** | v3.6 | P2 | ✅ 已采纳 v3.8 | FAVOR SIGMOD'26 | 选择性感知搜索策略（主链路自动触发） |

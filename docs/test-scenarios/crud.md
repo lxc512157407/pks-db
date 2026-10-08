@@ -108,8 +108,8 @@
 
 | # | bug 描述 | 位置 | 影响 | 当前处置 |
 |---|---------|------|------|---------|
-| KB-1 | `$not` 复合操作符在 Object 格式下解析错误：`parse_filter` 的 Object 分支用 `map.get("$not")` 查找 key，但传入的 map 内容是子条件本身（如 `{"age":{"$lt":30}}`），不包含 "$not" key，导致回退为 `FilterOp::Eq(整个对象)`，filter_rows None 分支落入 `_ => false` 丢弃所有行 | [src/protocol/filter.rs:166](../../src/protocol/filter.rs) | `$not` 顶层过滤器在 filter_rows 路径完全失效；executor 层若用 execute_compound_query 独立处理则不受影响（需验证） | `plan0_crud_coverage_tests.rs` 中 `filter_rows_not_negates_sub_condition_known_bug` 标 `#[ignore]` |
-| KB-2 | `parse_filter` 的 Object 分支无 `$eq` 显式处理：`{"$eq": v}` 会落入 `else { FilterOp::Eq(value.clone()) }`，把整个 `{"$eq": v}` 对象作为 Eq 值，导致等值匹配失败 | [src/protocol/filter.rs:257-259](../../src/protocol/filter.rs) | 用户无法用 `{"field": {"$eq": val}}` 语法做等值匹配，必须用裸值 `{"field": val}` | 文档说明，补测一律用裸值；非阻断，属 API 设计限制 |
+| KB-1 | `$not` 复合操作符在 Object 格式下解析错误：`parse_filter` 的 Object 分支用 `map.get("$not")` 查找 key，但传入的 map 内容是子条件本身（如 `{"age":{"$lt":30}}`），不包含 "$not" key，导致回退为 `FilterOp::Eq(整个对象)`，filter_rows None 分支落入 `_ => false` 丢弃所有行 | [filter.rs](../../src/protocol/filter.rs) | `$not` 顶层过滤器在 filter_rows 路径完全失效；executor 层若用 execute_compound_query 独立处理则不受影响（需验证） | `plan0_crud_coverage_tests.rs` 中 `filter_rows_not_negates_sub_condition_known_bug` 标 `#[ignore]` |
+| KB-2 | `parse_filter` 的 Object 分支无 `$eq` 显式处理：`{"$eq": v}` 会落入 `else { FilterOp::Eq(value.clone()) }`，把整个 `{"$eq": v}` 对象作为 Eq 值，导致等值匹配失败 | [filter.rs](../../src/protocol/filter.rs) | 用户无法用 `{"field": {"$eq": val}}` 语法做等值匹配，必须用裸值 `{"field": val}` | 文档说明，补测一律用裸值；非阻断，属 API 设计限制 |
 
 ## 变更日志
 
