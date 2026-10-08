@@ -248,3 +248,71 @@ fn pax_io_compression_algo_variants_distinct() {
         }
     }
 }
+
+// ═══ plan53 §2.3 地基（2026-10-09）：flush → manifest 代际链集成 ═══
+// 契约：每次 flush 成功登记 (seq, 内容摘要)；sidecar 随代际增长；
+// AS OF 查找命中对应代际；登记与 v5 头 seq 对拍一致。
+
+/// 两次 flush（不同内容）→ manifest 两代链 + AS OF 命中
+#[test]
+fn flush_registers_snapshot_manifest_chain() {
+    let temp_dir = TempDir::new().unwrap();
+    let path = temp_dir.path().join("snap_t.pax");
+    // 独立 entity（表名 = 登记名 = sidecar 查找名，三者一致是 manifest 契约）
+    let mut entity = make_test_entity();
+    entity.table_name = "snap_t".into();
+    let names = field_names(&entity);
+
+    // 第一代：10 行
+    let mut table = make_table_with_data(&entity);
+    flush_table_to_file(&mut table, &path, &names).unwrap();
+    assert_eq!(table.seq, 1, "首次 flush 后代际 = 1");
+
+    let manifest = crate::pax_backend::utils::snapshot_manifest::TableSnapshotManifest::load(
+        temp_dir.path(),
+        "snap_t",
+    )
+    .unwrap();
+    assert_eq!(manifest.entries.len(), 1, "第一代已登记");
+    assert_eq!(manifest.entries[0].seq, 1);
+    assert!(manifest.entries[0].file_bytes > 0);
+
+    // 第二代：加行后重 flush（文件重写，身份变化）
+    for i in 10..20 {
+        let row: Vec<CompactValue> = vec![
+            CompactValue::I64(i),
+            CompactValue::String(format!("user_{i}")),
+            CompactValue::F64(i as f64 * 1.5),
+        ];
+        table.insert_compact_row(i, &row);
+    }
+    flush_table_to_file(&mut table, &path, &names).unwrap();
+    assert_eq!(table.seq, 2, "第二次 flush 后代际 = 2");
+
+    let manifest = crate::pax_backend::utils::snapshot_manifest::TableSnapshotManifest::load(
+        temp_dir.path(),
+        "snap_t",
+    )
+    .unwrap();
+    assert_eq!(manifest.entries.len(), 2, "两代链完整");
+    assert_eq!(manifest.entries[1].seq, 2);
+
+    // AS OF：seq=1 命中第一代身份；seq≥2 命中第二代；seq=0 = 冷区未落盘
+    assert_eq!(manifest.entry_as_of(1).unwrap().seq, 1);
+    assert_eq!(manifest.entry_as_of(2).unwrap().seq, 2);
+    assert_eq!(manifest.entry_as_of(u64::MAX).unwrap().seq, 2);
+    assert!(manifest.entry_as_of(0).is_none());
+    // 两代内容摘要不同（文件被重写，身份确实变了）
+    assert_ne!(
+        manifest.entries[0].content_hash,
+        manifest.entries[1].content_hash,
+        "重写后内容摘要必须变化（身份链可分辨代际）"
+    );
+
+    // 与 v5 头 seq 对拍：加载回来的表，其 seq 与 manifest 最新登记一致
+    let loaded = load_table_from_file(&path, &entity).unwrap();
+    assert_eq!(
+        loaded.seq, table.seq,
+        "v5 头 seq（正确性凭据）与 manifest 最新登记（增强面）同值"
+    );
+}

@@ -3,6 +3,7 @@
 mod filter;
 mod pax_io;
 mod pax_io_column;
+pub mod snapshot_manifest;
 pub mod pax_io_read;
 #[cfg(test)]
 mod pax_io_read_tests;

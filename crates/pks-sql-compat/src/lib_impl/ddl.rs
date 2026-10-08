@@ -701,10 +701,57 @@ impl SqlCompatPlugin {
                     });
                 }
 
+                // 列级复合主键防线（2026-10-09，与表级 PRIMARY KEY(a,b) 拒绝同案）：
+                // `a INT PRIMARY KEY, b INT PRIMARY KEY`（多列各自标 PK）与表级
+                // 复合 PK 等价——旧实现静默建成"只认第一个 PK 字段"，第二个
+                // 字段判重失效。多于一处 PK 标记即拒绝（含表级+列级混用）。
+                {
+                    let pk_fields: Vec<&str> = fields
+                        .iter()
+                        .filter(|f| f.primary_key)
+                        .map(|f| f.name.as_str())
+                        .collect();
+                    if pk_fields.len() > 1 {
+                        return SqlResponse {
+                            success: false,
+                            rows: vec![],
+                            message: Some(format!(
+                                "composite PRIMARY KEY ({}) is not supported: storage keys rows by a single i64; declare a surrogate single-column primary key instead",
+                                pk_fields.join(", ")
+                            )),
+                            execution_time_us: Some(execution_time),
+                            batch: None,
+                        };
+                    }
+                }
+
                 // 表级约束（TableConstraint）：PRIMARY KEY / UNIQUE / CHECK / FOREIGN KEY / INDEX。
                 for constraint in &ct.constraints {
                     match constraint {
                         sqlparser::ast::TableConstraint::PrimaryKey(pk) => {
+                            // 复合主键诚实拒绝（2026-10-09，架构缺口清偿）：物理
+                            // key 是单 i64（Row.key / bitcask 热区键 / pax 行身份），
+                            // 复合 PK 无法无损承载。旧实现把每个字段都标
+                            // primary_key=true 而 EntityDef::primary_key() 只认
+                            // 第一个——第二字段可重复可 NULL，判重/外键/快车道
+                            // 全部静默失效（错误数据比拒绝更贵）。复合键支撑
+                            // 立项（行身份重设计）前，CREATE 面明示拒绝。
+                            if pk.columns.len() > 1 {
+                                return SqlResponse {
+                                    success: false,
+                                    rows: vec![],
+                                    message: Some(format!(
+                                        "composite PRIMARY KEY ({}) is not supported: storage keys rows by a single i64; declare a surrogate single-column primary key instead",
+                                        pk.columns
+                                            .iter()
+                                            .map(|c| c.column.expr.to_string())
+                                            .collect::<Vec<_>>()
+                                            .join(", ")
+                                    )),
+                                    execution_time_us: Some(execution_time),
+                                    batch: None,
+                                };
+                            }
                             for c in &pk.columns {
                                 // 裸列形态取其 expr 文本；去掉反引号/双引号包裹（与列名约定一致，不做大小写折叠）。
                                 let raw = c.column.expr.to_string();

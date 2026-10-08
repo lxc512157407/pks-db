@@ -135,6 +135,48 @@ pub(crate) async fn insert_into_impl(
         }
     }
 
+    // 4.5 PK 判重（2026-10-09 补，与 DSQP 通道 ensure_pk_unique 同语义）：
+    // insert_many 是 LWW 覆盖写（bitcask 同 key 后写盖前写），无判重时
+    // INSERT INTO ... SELECT 产出的重复 PK 静默吞行（DSQP 单行路径报
+    // DuplicateKey），双通道契约不一致。两级检查：
+    // - 批内 HashSet（SELECT 产出自重复，如自表 SELECT 缺 DISTINCT）；
+    // - 存量 storage.get（与已提交数据撞）。
+    // 豁免：nopk/自增分配通道（key 由水位分配，批内天然唯一）不判——
+    // 分配器保证不撞既有数据；Overwrite 已先 truncate，存量必空。
+    if let Some(pk) = &pk_name
+        && !matches!(insert_op, InsertOp::Overwrite)
+        && auto_pk.is_none()
+    {
+        let mut seen: std::collections::HashSet<i64> =
+            std::collections::HashSet::with_capacity(rows.len());
+        for (k, _) in &rows {
+            if !seen.insert(*k) {
+                return Err(DataFusionError::External(
+                    format!(
+                        "Duplicate primary key '{pk}': key {k} appears more than once in INSERT INTO result set (use DISTINCT or deduplicate the SELECT)"
+                    )
+                    .into(),
+                ));
+            }
+        }
+        for k in seen.iter() {
+            let exists = provider
+                .storage
+                .get(&provider.table, *k)
+                .map_err(|e| DataFusionError::External(e.into()))?
+                .is_some();
+            if exists {
+                return Err(DataFusionError::External(
+                    format!(
+                        "Duplicate primary key '{pk}': key {k} already exists in table '{}' (INSERT INTO does not overwrite; use INSERT OVERWRITE or delete first)",
+                        provider.table
+                    )
+                    .into(),
+                ));
+            }
+        }
+    }
+
     // 5. 写入（复用 CopyEngine 同款 storage.insert_many 路径）
     if !rows.is_empty() {
         provider.storage.insert_many(&provider.table, &rows).map_err(|e| {

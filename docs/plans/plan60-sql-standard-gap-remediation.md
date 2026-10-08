@@ -566,6 +566,9 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 | mysql-suite-sys_vars-norm（首跑） | 739 | 1822/3153 = 57.8% | （stmt-only） | 169.0s | `slt-ledger-suite-sysvars-v1` |
 | mysql-suite-innodb-norm（首跑） | 709 | 14558/22798 = 63.9% | （stmt-only） | 204.8s | `slt-ledger-suite-innodb-v1` |
 | pg-regress-slt-norm（复跑 v4） | 208 可执行（210 全跑，2 被 MTR 元指令跳过） | 11415/22487 = 50.8% | 378/8621 = **4.4%** | 188.3s | `slt-ledger-pgregress-v4` |
+| pg-regress-slt-norm（复跑 v5，2026-10-09 债清偿批） | 208 可执行 | 11672/22487 = 51.9% | 435/8621 = **5.0%** | 170.8s | `slt-ledger-pgregress-v5` |
+
+**v5 专项归因（2026-10-09，债③ 收口）**：pass 378→435（+57）、mismatch 1348→1310（-38）、exec_err 6894→6875、stmt_ok 11415→11672（+257）。定性：**小幅净改善，无回归**。①本轮新增的 DF insert_into PK 判重与复合主键诚实拒绝**零 mismatch 足迹**（ledger 指纹扫描 `Duplicate primary key`/`composite PRIMARY KEY` 均 0——判重只把重复形态 pass→exec_err 且本语料无该形态；复合 PK 拒绝落在 stmt_err 且语料无复合 PK 建表）；②mismatch Top15 族 = jsonb(86)/partition_join(71)/aggregates(69)/arrays(67)——与 v4 候选归因（浮点渲染、JSONB 交互）同域，主体是 PG 专有类型面（JSONB/jsonpath/nummultirange/pg_input_* 函数族）能力缺口，非本线引入；③v5 水位含同事 v11 轮（UPDATE fail-closed，54a280780）与 pgvector 二波（c8bba60c9）——stmt_ok +257 主要来自这两批。**结论**：查询面低通过率的主体是 PG 专有类型/系统表/函数族能力面（可立项收编），正确性无回归；债③ 以"专项定性完成"收口。
 
 **新发现（各库首跑/复跑的增量信息）**：
 1. **tidb `ddl.slt` @all 上下文卡死**（新毒文件）：@all 顺序跑批卡死于第 51 文件 ddl.slt（进程存活、增量台账 28min 零进展）；**单文件复跑 1.02s 干净完成**——与 create.slt 同款"单跑干净、@all 上下文挂死"模式（HANDOFF-10-06 判定的资源饥饿/跨文件状态类）。处置：`SLT_SKIP_FILES=ddl.slt` 绕过后 259 文件全程无卡死。tidb skip 清单建议与 mysql-mtr 分开维护（各自 norm 目录独立指定）。

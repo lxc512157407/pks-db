@@ -319,4 +319,37 @@ mod compat_integration_tests {
             r.rows[0]["c"]
         );
     }
+
+    // ═══ 复合主键诚实拒绝（2026-10-09，架构缺口清偿）═══
+    // 物理 key 是单 i64（Row.key / bitcask 热区键 / pax 行身份），复合 PK
+    // 无法无损承载。旧实现静默建成"只认第一个 PK 字段"，第二字段判重
+    // 失效（可重复可 NULL）——错误数据比拒绝更贵，CREATE 面明示拒绝。
+
+    #[test]
+    fn composite_pk_table_level_rejected() {
+        let p = plugin();
+        run_err(
+            &p,
+            "CREATE TABLE cp1 (a INT, b INT, v INT, PRIMARY KEY (a, b))",
+            "composite PRIMARY KEY",
+        );
+        run_err(
+            &p,
+            "CREATE TABLE cp1 (a INT, b INT, v INT, PRIMARY KEY (a, b))",
+            "surrogate single-column",
+        );
+    }
+
+    #[test]
+    fn composite_pk_column_level_multi_flag_rejected() {
+        let p = plugin();
+        // 两列各自标 PRIMARY KEY 与表级复合 PK 等价——同样拒绝
+        run_err(
+            &p,
+            "CREATE TABLE cp2 (a INT PRIMARY KEY, b INT PRIMARY KEY, v INT)",
+            "composite PRIMARY KEY",
+        );
+        // 单列 PK 照常建表（不误伤）
+        run_ok(&p, "CREATE TABLE cp3 (a INT PRIMARY KEY, b INT, v INT)");
+    }
 }

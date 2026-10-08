@@ -118,8 +118,53 @@ pub fn flush_table_to_file_with(
     });
     if result.is_ok() {
         table.seq = flushed_seq;
+        // plan53 §2.3 地基（2026-10-09）：flush 成功 → manifest 登记本代际的
+        // 文件身份（seq 单调链，AS OF 查找的持久凭据）。见 snapshot_manifest
+        // 模块头——登记失败不阻塞 flush（增强面非正确性面），仅 warn。
+        register_snapshot_manifest(table, path, flushed_seq);
     }
     result
+}
+
+/// flush 成功后的 manifest 登记：文件内容摘要（整文件字节哈希 + 长度）
+/// + seq 追加进 sidecar 并原子持久化。失败仅 warn——`.pax` 本体 + v5 头
+/// seq 才是正确性凭据，manifest 断链不破坏任何现有读写路径。
+fn register_snapshot_manifest(
+    table: &super::super::super::pax_table::PaxTable,
+    path: &Path,
+    seq: u64,
+) {
+    use super::super::snapshot_manifest::TableSnapshotManifest;
+    let Some(dir) = path.parent() else { return };
+    let file_bytes = match std::fs::metadata(path) {
+        Ok(m) => m.len(),
+        Err(_) => return,
+    };
+    // 内容摘要：整文件字节哈希（flush 刚写完，页缓存热；量级 = 表大小，
+    // checkpoint 频率下可忍。后续若成瓶颈再换"头 seq+长度"轻量身份——
+    // 摘要算法是 manifest 内部实现，不影响登记链语义）。
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            use std::hash::Hasher;
+            hasher.write(&bytes);
+            let content_hash = hasher.finish();
+            let mut manifest = match TableSnapshotManifest::load(dir, &table.table_name) {
+                Ok(m) => m,
+                Err(e) => {
+                    tracing::warn!(table = %table.table_name, error = %e, "snapshot manifest load failed; skip registration");
+                    return;
+                }
+            };
+            manifest.register(seq, content_hash, file_bytes);
+            if let Err(e) = manifest.persist(dir) {
+                tracing::warn!(table = %table.table_name, error = %e, "snapshot manifest persist failed (non-fatal)");
+            }
+        }
+        Err(e) => {
+            tracing::warn!(table = %table.table_name, error = %e, "snapshot manifest read-back failed; skip registration");
+        }
+    }
 }
 
 /// 同步父目录，保证文件 create/rename 的目录项更新落盘（POSIX 耐久性要求）。
