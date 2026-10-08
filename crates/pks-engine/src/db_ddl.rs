@@ -13,7 +13,32 @@ impl PksDb {
     pub fn create_table(&self, entity: EntityDef) -> PksResult<()> {
         // Schema 变更锁：序列化 DDL 操作，防止并发 create/drop 导致
         // entity_graph 与 relation_graph 分歧（register_entity 是组合操作）。
-        let _schema_guard = self.schema_lock.lock();
+        // 🔍 SLT_LOCK_DIAG=1 开启锁等待诊断（2026-10-08 create.slt 挂死排查）：
+        // try_lock 前哨——已被持有时打印等待再走阻塞 lock。背景：runner 是
+        // current_thread tokio，同步阻塞（含本锁的阻塞等待）会停摆 timer，
+        // `tokio::time::timeout` 60s 对阻塞语句**不生效**（挂死表象的机制）。
+        let wait_started = std::time::Instant::now();
+        let _schema_guard = if std::env::var("SLT_LOCK_DIAG").is_ok() {
+            match self.schema_lock.try_lock() {
+                Some(g) => g,
+                None => {
+                    eprintln!(
+                        "SLT_DIAG create_table('{}') schema_lock WAITING",
+                        entity.table_name
+                    );
+                    self.schema_lock.lock()
+                }
+            }
+        } else {
+            self.schema_lock.lock()
+        };
+        let waited = wait_started.elapsed().as_millis();
+        if std::env::var("SLT_LOCK_DIAG").is_ok() && waited > 100 {
+            eprintln!(
+                "SLT_DIAG create_table('{}') acquired after {waited}ms",
+                entity.table_name
+            );
+        }
         // 硬化：表名路径遍历校验（在进入存储层前拦截）。
         // 表名会进入 format!("{}.pax", name) 等路径拼接（见 pax_backend/mod.rs），
         // 含 ../ 或 / 会跨目录读写。PaxBackend::create_table 有同等校验（defense-in-depth）。

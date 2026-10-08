@@ -59,8 +59,25 @@
 
 **结论**：75.9% 通过率是"诚实基线"——过半 err 是定位性拒绝/语料摩擦；
 A 类缺口按点名可逐项收编（sql-compat math_functions 的 16 处批量模式是
-已验证的收编样板）。**剩余真阻塞**仍只有 create.slt 跨文件 catalog 死循环
-（SLT_SKIP_FILES 绕过中，root-cause 待立项）。
+已验证的收编样板）。**"create.slt 跨文件 catalog 死循环"已勘误**（见 §五.1）。
+
+### §五.1 挂死勘误（2026-10-08 二分定位，2026-10-08 深夜实证）
+
+plan60 §9.3.6 记录的「create.slt 在 @all 上下文死循环」**张冠李戴**：
+- create.slt **单文件 1.26s 跑完**（648 语句全过）；
+- 真实挂死点 = **`CREATE TABLE ... LIKE` 类语句**（@all 上下文挂死在
+  explain_dml.slt `create table t3 like t2` / 1..147+create-big_myisam
+  复现集挂死在 create-big_myisam.slt `create table t2 like t1`）；
+- **竞态非确定性**：同一文件集三跑两过一挂（诊断代码插入即消失）——
+  时序敏感，非确定性死锁；
+- **机制**（已证实的部分）：runner 是 current_thread tokio，`tokio::time::
+  timeout` 的 timer 依赖同线程推进——语句内同步阻塞（schema_lock 等待或
+  其余同步点）会让 60s timeout **永不触发**，表现为永久挂死；
+- **未决**：阻塞的持锁方是谁（单线程内何原语长期持有）需栈级证据
+  （SLT_LOCK_DIAG=1 已布点：create_table 锁等待前哨，方案
+  `scripts/check-doc-links.sh` 同款 env 开关纪律）；
+- **处置**：SLT_SKIP_FILES 三文件维持跳过（防跑批被打断）；root-cause
+  继续挂账为独立议题（非 create.slt 语义问题）。
 
 ## 六、点名小项（plan61 P1.2 挂账项，跨类）
 
