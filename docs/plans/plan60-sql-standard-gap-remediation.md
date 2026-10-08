@@ -597,6 +597,8 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **缺口闭环批（同日追加，v4 台账 `target/slt-ledger-pgvector-v4`）**：
 
+> **提交点说明**：L1 面本体 = `93f8e6e1`（cast/距离操作符/算术三层改写 + UDF 族，v2 基线 132 pass）；缺口闭环批的内容（本表 +222 行）随同事 `eb87899c`「docs(plan61): §六 收口」全树提交一并入库——其 commit message 未涵盖本批，实际内容以本节与本表为准（git show eb87899c 可核）。
+
 | 缺口 | 处置 | 结果 |
 |---|---|---|
 | 1. 数组字面量 cast 链 | `parse_vector_text` 支持 `{1,2,3}` PG 数组文本；df_vectorop 新增 `vec_array` 分支（`Array(Real/DoublePrecision/Float)` cast → `to_vector`） | ✅ 8+4+3 处全过 |
