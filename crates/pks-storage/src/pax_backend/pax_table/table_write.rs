@@ -130,7 +130,11 @@ impl PaxTable {
         // 新策略：先查 buffer（不 flush 也能命中），只在 buffer 未命中且
         // blocks 可能含该 key 时才 flush（保守：key_index 查不到才 flush）。
         // buffer 命中时跳过 flush——buffer 内原地改零块增长。
-        if let Some(pos) = self.buffer_compact.iter().position(|(k, _)| *k == key) {
+        //
+        // wire_compare v11.6：查找序改 rev（与 table_read.rs get 的 LWW 语义
+        // 对齐——get 用 `.rev()` 取同 key 最新写入；update 此前用 position
+        // 取最旧，同 key 双条目时读写分裂：读最新、改最旧 = 改到残行。
+        if let Some(pos) = self.buffer_compact.iter().rposition(|(k, _)| *k == key) {
             // buffer_compact 命中：原地改（values 列序与 field_names 对齐）
             let row = &mut self.buffer_compact[pos];
             for (fname, new_val) in updates {
@@ -142,7 +146,7 @@ impl PaxTable {
             }
             return true;
         }
-        if let Some(pos) = self.buffer.iter().position(|(k, _)| *k == key) {
+        if let Some(pos) = self.buffer.iter().rposition(|(k, _)| *k == key) {
             let row = &mut self.buffer[pos];
             for (fname, new_val) in updates {
                 if let Some(idx) = self.field_names_arc.iter().position(|n| n == fname)
@@ -302,11 +306,12 @@ impl PaxTable {
 
         // 🔴-13 修复（同 update_row）：buffer 命中直接删条目，跳过 flush——
         // 否则每 op delete 把少量 buffer 行转成独立 pax 块（blocks 无界增长）。
-        if let Some(pos) = self.buffer_compact.iter().position(|(k, _)| *k == key) {
+        // v11.6：rposition 与 get 的 rev LWW 对齐（同 key 双条目删最新）。
+        if let Some(pos) = self.buffer_compact.iter().rposition(|(k, _)| *k == key) {
             self.buffer_compact.remove(pos);
             return true;
         }
-        if let Some(pos) = self.buffer.iter().position(|(k, _)| *k == key) {
+        if let Some(pos) = self.buffer.iter().rposition(|(k, _)| *k == key) {
             self.buffer.remove(pos);
             return true;
         }

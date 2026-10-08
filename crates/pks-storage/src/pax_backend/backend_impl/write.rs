@@ -357,6 +357,7 @@ impl PaxBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        let had_old_row = old_row.is_some();
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
@@ -373,7 +374,34 @@ impl PaxBackend {
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
-        table_arc.lock().update_row(key, &values);
+        // wire_compare v11.5 修复（PK 读永久失效根因链）：
+        // ① update_row 返回值此前被丢弃——key_index miss（rotate 与并发
+        //    UPDATE 竞态窗口）= 静默丢更新。现在显式检查。
+        let updated = table_arc.lock().update_row(key, &values);
+        if !updated && had_old_row {
+            return Err(PksError::Internal(format!(
+                "pax update_row missed key {key} that was readable moments ago (rotate race window); refusing silent loss"
+            )));
+        }
+        // ② pax 更新成功而 bitcask 无行（行已 rotate 到冷区）时，此前两层
+        //    分裂：get 是 bitcask 优先，若热区残留旧/半清理行会永久遮蔽
+        //    pax 新值（线上实锤：UPDATE 1 后 PK 读恒空、scan 可见）。修复：
+        //    以 pax 合并后的完整行回填热区，保证读优先层永远反映最新值。
+        if !updated || pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?.is_none() {
+            if let Some(row) = self.get(table, key)? {
+                let m: HashMap<String, serde_json::Value> = row
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                    .collect();
+                pks_common::storage_backend::StorageBackend::insert_with_txn(
+                    &self.bitcask,
+                    table,
+                    key,
+                    m,
+                    txn_id,
+                )?;
+            }
+        }
         // 投机列失效：update 是部分列更新，预拼块作废该 key
         self.speculative_columns.invalidate(table, key);
         Ok(())
