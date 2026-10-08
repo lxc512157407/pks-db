@@ -125,11 +125,15 @@ pub(crate) fn row_matches_expr(row: &crate::storage::pks_backend::Row, expr: &Ex
                 let Some(v) = row_value_f64(row, &col.name) else {
                     return false;
                 };
+                // BATCH-54：元素不再只认 Literal——非字面量元素（列引用/
+                // 算术等）经 eval_expr_with_row 逐行求值后同口径比较，求值
+                // 失败（None/非数值）按"该元素不命中"处理（宁不删不误删）。
+                // Literal 快路径保留（与既有 inlist_regress_tests 契约一致）。
                 in_list.list.iter().any(|e| match e {
-                    Expr::Literal(s, _) => {
-                        scalar_f64(s).is_some_and(|lit| v == lit)
-                    }
-                    _ => false,
+                    Expr::Literal(s, _) => scalar_f64(s).is_some_and(|lit| v == lit),
+                    other => eval_expr_with_row(other, row)
+                        .and_then(|j| j.as_f64())
+                        .is_some_and(|lit| v == lit),
                 })
             } else {
                 false

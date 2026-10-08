@@ -196,7 +196,10 @@ mod fn_tail_impl {
                         let t = scalar_at(&rows, 2, i).to_string().trim().parse::<u32>().ok();
                         match (f, t) {
                             (Some(f), Some(t)) if (2..=36).contains(&f) && (2..=36).contains(&t) => {
-                                i64::from_str_radix(&x, f).ok().map(|v| format_radix(v, t))
+                                // BATCH-54：i64→i128——16 进制大数（>i64，如
+                                // FFFFFFFFFFFFFFFF）此前溢出静默 NULL；i128
+                                // 覆盖 64bit 无符号全域（CONV 语料上限）
+                                i128::from_str_radix(&x, f).ok().map(|v| format_radix(v, t))
                             }
                             _ => None,
                         }
@@ -372,24 +375,98 @@ mod fn_tail_impl {
         }
     }
 
-    fn format_radix(mut v: i64, radix: u32) -> String {
+    // BATCH-54：i64→i128（配合 conv 大数扩宽；i128::MIN 取负溢出按 i128::MAX 兜底）
+    pub(super) fn format_radix(mut v: i128, radix: u32) -> String {
         if v == 0 {
             return "0".into();
         }
         let neg = v < 0;
         if neg {
-            v = -v;
+            v = v.wrapping_neg();
         }
         const D: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
         let mut s = Vec::new();
         while v > 0 {
-            s.push(D[(v % radix as i64) as usize]);
-            v /= radix as i64;
+            s.push(D[(v % radix as i128) as usize]);
+            v /= radix as i128;
         }
         if neg {
             s.push(b'-');
         }
         s.reverse();
         String::from_utf8(s).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod fn_tail_conv_tests {
+    use super::fn_tail_impl::{format_radix, FnTailUdf};
+    use datafusion::arrow::array::Array as _;
+    use datafusion::common::ScalarValue;
+    use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDF};
+    use std::sync::Arc;
+
+    /// 单行 conv 调用：三参数全 Scalar（invoke 内部 len=1 路径）。
+    fn conv_one(x: &str, f: u32, t: u32) -> Option<String> {
+        let udf = ScalarUDF::new_from_impl(FnTailUdf::new("conv"));
+        let out = udf
+            .invoke_with_args(ScalarFunctionArgs {
+                args: vec![
+                    ColumnarValue::Scalar(ScalarValue::Utf8(Some(x.to_string()))),
+                    ColumnarValue::Scalar(ScalarValue::UInt32(Some(f))),
+                    ColumnarValue::Scalar(ScalarValue::UInt32(Some(t))),
+                ],
+                arg_fields: vec![],
+                number_rows: 1,
+                return_field: Arc::new(datafusion::arrow::datatypes::Field::new(
+                    "r",
+                    datafusion::arrow::datatypes::DataType::Utf8,
+                    true,
+                )),
+                config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+            })
+            .expect("conv invoke 失败");
+        let arr = out.into_array(1).expect("转 array");
+        let arr = arr
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::StringArray>()
+            .expect("utf8 出");
+        if arr.is_null(0) { None } else { Some(arr.value(0).to_string()) }
+    }
+
+    /// BATCH-54：16 进制大数（>i64）不再溢出 NULL——u64::MAX 十进制。
+    #[test]
+    fn conv_hex_bignum_beyond_i64() {
+        assert_eq!(
+            conv_one("FFFFFFFFFFFFFFFF", 16, 10).as_deref(),
+            Some("18446744073709551615")
+        );
+    }
+
+    /// 十进制大数转 16 进制（对称面；MySQL CONV 小写字母惯例）。
+    #[test]
+    fn conv_dec_bignum_to_hex() {
+        assert_eq!(
+            conv_one("18446744073709551615", 10, 16).as_deref(),
+            Some("ffffffffffffffff")
+        );
+    }
+
+    /// 常规小值不回归（i64 时代契约保持）。
+    #[test]
+    fn conv_small_value_unchanged() {
+        assert_eq!(conv_one("255", 10, 16).as_deref(), Some("ff"));
+    }
+
+    /// 负数带符号输出（MySQL CONV 把 from-base 字面量当有符号）。
+    #[test]
+    fn conv_negative_value_keeps_sign() {
+        assert_eq!(conv_one("-a", 16, 10).as_deref(), Some("-10"));
+    }
+
+    /// format_radix 直测：u64::MAX 转 36 进制。
+    #[test]
+    fn format_radix_u64_max_base36() {
+        assert_eq!(format_radix(18_446_744_073_709_551_615i128, 36), "3w5e11264sgsf");
     }
 }

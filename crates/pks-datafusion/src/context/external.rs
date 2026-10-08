@@ -106,6 +106,17 @@ impl PksSessionContext {
         // PG ordered-set 聚合补齐（OLAP 追评 gap1）：percentile_disc / mode
         // ——DF 55 内置只有 percentile_cont，PG 分析迁移三件套缺两个。
         crate::datafusion::mysql_type_bridge::ordered_set_udaf::register_ordered_set_aggs(ctx);
+        // group_concat（BATCH-54）：MySQL 口径别名，直接复用 DF 55 内置
+        // string_agg 聚合（with_aliases 零包装；分隔符走第二参，与
+        // string_agg(expr, delim) 同构）。BATCH-35/36 挂账销账。
+        {
+            use datafusion::functions_aggregate::string_agg::string_agg_udaf;
+            // string_agg_udaf() 返回 Arc<AggregateUDF>；with_aliases 按值收
+            // AggregateUDF——clone 出值、挂别名后交注册表（register_udaf 内部
+            // 自行 Arc 包回）。
+            let aliased = string_agg_udaf().as_ref().clone().with_aliases(["group_concat"]);
+            ctx.register_udaf(aliased);
+        }
         // etag（MySQL HeatWave 列指纹，确定性哈希；BATCH-28）
         ctx.register_udf(create_etag_udf().expect("etag_udf"));
         // like_range_min/max（MySQL 模式范围扫描边界；BATCH-28）
@@ -295,4 +306,77 @@ pub(crate) fn mask_error(msg: &str) -> String {
         }
     }
     result
+}
+
+#[cfg(all(test, feature = "sql-compat"))]
+mod group_concat_alias_tests {
+    use super::PksSessionContext;
+    use datafusion::prelude::*;
+
+    /// BATCH-54：group_concat 别名 = DF55 内置 string_agg（with_aliases 零包装）。
+    /// 无分隔符形态：MySQL group_concat(x) 默认逗号——string_agg 单参签名
+    /// 要求 (expr, delim)，无分隔符用法由 planner 层 coerce；此处钉两参契约。
+    #[tokio::test]
+    async fn group_concat_alias_two_arg() {
+        let ctx = datafusion::prelude::SessionContext::new();
+        PksSessionContext::register_custom_functions(&ctx);
+        ctx.sql("CREATE TABLE t(k INT, v VARCHAR)")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        for (k, v) in [(1, "a"), (1, "b"), (2, "c")] {
+            ctx.sql(&format!("INSERT INTO t VALUES ({k}, '{v}')"))
+                .await
+                .unwrap()
+                .collect()
+                .await
+                .unwrap();
+        }
+        let batches = ctx
+            .sql("SELECT k, group_concat(v, '|') FROM t GROUP BY k ORDER BY k")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        let pretty = datafusion::arrow::util::pretty::pretty_format_batches(&batches)
+            .unwrap()
+            .to_string();
+        assert!(pretty.contains("a|b"), "group 1 应拼出 a|b：\n{pretty}");
+        assert!(pretty.contains("c"), "group 2 应有 c：\n{pretty}");
+    }
+
+    /// 原名 string_agg 不受别名注册影响（同一 UDF 双名可达）。
+    #[tokio::test]
+    async fn string_agg_still_works() {
+        let ctx = datafusion::prelude::SessionContext::new();
+        PksSessionContext::register_custom_functions(&ctx);
+        ctx.sql("CREATE TABLE t2(k INT, v VARCHAR)")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        for (k, v) in [(1, "x"), (1, "y")] {
+            ctx.sql(&format!("INSERT INTO t2 VALUES ({k}, '{v}')"))
+                .await
+                .unwrap()
+                .collect()
+                .await
+                .unwrap();
+        }
+        let batches = ctx
+            .sql("SELECT string_agg(v, '-') FROM t2 GROUP BY k")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        let pretty = datafusion::arrow::util::pretty::pretty_format_batches(&batches)
+            .unwrap()
+            .to_string();
+        assert!(pretty.contains("x-y"), "string_agg 原名保持：\n{pretty}");
+    }
 }
