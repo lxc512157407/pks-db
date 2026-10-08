@@ -9,7 +9,7 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 
 ## ★ 核心开发范式：插件优先 + 钩子挂载（强制）
 
-钩子管道已建好：[`crates/pks-hooks/`](crates/pks-hooks/) 的 `PksHook` trait（13 挂载点：写路径 10 + 读路径 3）+ `HookRegistry`（Plan34 拆分；root `src/hooks/` 仅余转发 shim）。
+钩子管道已建好：[`crates/pks-hooks/`](crates/pks-hooks/) 的 `PksHook` trait（14 挂载点：写路径 11 + 读路径 3；写路径含批量闸门变体 `before_gate_many`）+ `HookRegistry`（Plan34 拆分；root `src/hooks/` 仅余转发 shim）。
 
 **任何横切能力（权限/审计/加密/脱敏/CDC/监控/访问记录/热区/RLS…）默认做成 `PksHook` 插件，挂到挂载点，而不是写进主路径。**
 
@@ -22,7 +22,7 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 | 挂载点 | 时机 | 可短路 | 谁执行 |
 |:---|:---|:---|:---|
 | `on_access` | ②认证前（凡到即记） | 否 | 入口层 |
-| `before_gate`/`after_gate` | ③闸门（WAL前） | before可 | Leader |
+| `before_gate`/`before_gate_many`/`after_gate` | ③闸门（WAL前；many=批量入口变体，Authz/Rls/OwnershipGate 双实现） | before可 | Leader |
 | `before_wal`/`after_wal` | ④WAL落盘前后 | 否 | Leader |
 | `before_batch`/`on_batch`/`after_batch` | ⑤攒批+Raft flow | on_batch可失败 | Leader |
 | `before_node`/`after_node` | 节点(apply)前后 | 否 | Leader+Follower |
@@ -34,7 +34,7 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 - ❌ 插件绕过挂载点直接改主路径状态
 
 ### 已有插件先例（`crates/pks-engine/src/hooks/adapters/`，按插件分文件）
-写路径先例：`AccessLogHook`(on_access) / `AuthzHook`·`FreshnessHook`(before_gate) / `HotRegionHook`·`AuditValueHook`(after_wal) / `AuditLeaderHook`·`AuditNodeHook`(after_gate/after_node) / `RaftFlowHook`(on_batch)；读路径先例（plan40 P0）：`QueryAuditHook`(on_query) / `MaskingHook`·`ColumnSecurityHook`(on_result——列级安全已从 select 主路径迁出，executor 装配点自注册)。现 16 个 `impl PksHook` 适配器。全量清册以 grep 为准（文档不写行号，防漂移）：`grep -rn "impl PksHook for" crates/pks-engine/src/hooks/adapters/`
+写路径先例：`AccessLogHook`·`JwtAuthHook`·`AlertWebhookHook`(on_access) / `AuthzHook`·`FreshnessHook`·`IntentDefenseHook`·`RlsHook`·`OwnershipGateHook`(before_gate) / `HotRegionHook`·`AuditValueHook`·`CdcHook`(after_wal) / `AuditLeaderHook`(after_gate)·`AuditNodeHook`(after_node) / `RaftFlowHook`(on_batch)；读路径先例（plan40 P0）：`QueryAuditHook`(on_query) / `MaskingHook`(on_result)。engine 侧 16 个 + engine 外 2 个（`pks-executor` ColumnSecurityHook(on_result，列级安全已从 select 主路径迁出)、`pks-distributed` ReconciliationHook(after_batch 对账)）= **全仓 18 个生产 `impl PksHook`**。全量清册以 grep 为准（文档不写行号，防漂移）：`grep -rn "impl PksHook for" crates/ --include="*.rs" | grep -v test`
 
 ### PR 自检
 新功能必须回答："能做成 PksHook 插件挂载吗？如果写进了主路径——为什么不能做成插件？" 答不上来就回退重做。
@@ -76,3 +76,24 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 - **SM9 两认证面不可混**：用户会话（`sm9_auth_middleware`，跳过每请求配对）vs 节点 Raft（`node_auth`，每消息配对，默认关）。
 - 权限闸门最终位置 = `RemoteShardBackend::leader_dml` 开头（WAL/Raft 之前）。
 - 错误消息多语言政策见 [`docs/i18n-design.md`](docs/i18n-design.md)（错误码 + 英文源码 + zh_CN 目录）。
+
+## ★ 构建产物（target/）治理纪律（2026-10-08 立）
+
+**先分清：target 目录 = 编译产物 = 源码+工具链+feature 组合的确定函数，删了可精确再生；测试记忆不在这里**（fuzz 语料/崩溃样本、mutants 存活报告、回归测试才是积累，清 target 不影响继续挖 bug）。
+
+- **一次性 target 外置 E 盘**（E: 余量 400G+，F: 常紧张）：fuzz 插桩、mutants scratch、隔离测试一律用独立 `CARGO_TARGET_DIR`（如 `E:\pks-fuzz-target`），用完即删；包装脚本 `scripts/fuzz_e_drive.sh` 已内置此约定。
+- **每项目集中单一主 target**（ pks-db = `D:\pks-cache\pks-db\target`，见 `.cargo/config.toml`），集中≠自动回收：每 ~30 天 `cargo sweep --time 30` 或删过期子目录 GC 一次。
+- **删 target 前双查**（防打断同事构建）：`tasklist` 查 cargo/rustc 连续两次（间隔 ≥10s，背靠背构建会造成秒级假空窗）+ 待删目录 30 分钟无写入；aptitude 拿不准归属的共享 target（如 `F:\datachain\pks-iso-target`，140G）宁留到深夜再清。
+- **mutants 完整链路 = 跑 → 存活变异报告落仓库 → 删 scratch**：先出报告再清，别把 `mutants-*-out` 结果目录当垃圾删。
+- **勿动**：`F:\rust\cargo`（CARGO_HOME 注册表，构建中在读）、`F:\rust\rustup`（工具链，stable/nightly 均活跃）。
+- 上游 target GC（rust-lang/cargo#5026）自 2018 开放至今未合入，无时间表——机器侧纪律就是我们的解。
+
+## ★ 文档↔代码一致性门禁（2026-10-08 立）
+
+- **双触发点（本机快 + CI 兜底，缺一不可）**：
+  - 本机 pre-commit：`bash scripts/check-doc-links.sh` 已与铁律 28 串联挂在 `.git/hooks/pre-commit`（漏装/新克隆时重跑 `powershell -File scripts/install-pre-commit.ps1`，幂等追加不覆盖）；
+  - **CI 强制**：`.github/workflows/doc-link-guard.yml` 在 push/PR 上跑同一脚本，漏装钩子、`--no-verify`、全新克隆三条绕过路径全部封死——**以 CI 红为准，钩子只是提前反馈**。workflow 与 plan41-wiring-guard 同模式（`::error::` 注记、5min、blocking）。
+- **查什么**：活文档（AGENTS.md + docs/ 下非快照区）中指向 crate 源码路径（crates 前缀与根 src 前缀两类）的引用悬空——plan34 crate 拆分 + 多轮"单文件拆目录"重构后计划债，2026-10-08 全仓清 611 处后固化该门。
+- **快照区豁免**（脚本内置判定，逐条豁免=造假）：`docs/plans/`、`docs/audit/`、`docs/audit-reports/`、`docs/reports/`、`docs/codeview/`、`docs/patents/`、`docs/review/`、`docs/research/`、`docs/archive/`、`docs/code-quality/`、DSQP_ALIGNMENT_*、ROADMAP1.md、safegcd-design、**文件名带 YYYYMMDD 的设计/评审文档**（时点记录，引用按写作时点判，勿改）。新豁免只走 EXEMPT 数组 + 理由注记。
+- **改动飞地时同步**：拆目录/搬 crate 后跑一次脚本，按报错补 `map_old_to_new` 一行映射（脚本头部有维护时机说明）；脚本自检两段（-e 恒真/恒假探针）先于扫描，报 SELFCHECK-FAIL=环境问题不是文档问题。
+- **杀过虫**：注入 `rls_gone.rs` 假引用，脚本 exit=1 抓出（2026-10-08 验证）。

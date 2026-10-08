@@ -552,6 +552,30 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **遗留**：create.slt 在 @all 上下文死循环（跨文件 catalog 状态 bug）仍靠 `SLT_SKIP_FILES` 绕过；真正 root-cause 应另立任务，后把 create.slt 移出跳过清单。
 
+### 9.3.7 语料矩阵补全批（2026-10-08：pgvector/tidb/suite×3 首跑 + pg-regress 复跑）
+
+**背景**：语料矩阵 9 库中仅 sqlite-slt 与 mysql-mtr 有可靠台账；pg-regress 上次成功全量在 2026-09-20（6.0%），tidb 只有 10pct 抽样，mysql-suite×3 / pgvector 从未跑过。本批用重建 exe（含 plan61 P0 + P1.1 共 8 commit 代码水位，`834fbb27`，独立 target `pks-iso-target`）逐库补齐。全部台账在 `target/slt-ledger-*`。
+
+**结果总表**（各库口径不同，单列不可横比）：
+
+| 库 | 文件 | 语句级 ok/总 | 查询级 | 用时 | 台账 |
+|---|---|---|---|---|---|
+| pgvector-slt（首跑） | 14 | 323/473 = 68.3% | 2/361 = **0.6%** | 5.9s | `slt-ledger-pgvector-v1` |
+| tidb-mtr-slt-norm（首跑全量） | 259/260 | 27445/37229 = **73.7%** | （0 query，stmt-only 形态） | 202.5s | `slt-ledger-tidb-full-v1` |
+| mysql-suite-engines_funcs-norm（首跑） | 291 | 94272/101939 = **92.5%** | （stmt-only） | 326.1s | `slt-ledger-suite-enginesfuncs-v1` |
+| mysql-suite-sys_vars-norm（首跑） | 739 | 1822/3153 = 57.8% | （stmt-only） | 169.0s | `slt-ledger-suite-sysvars-v1` |
+| mysql-suite-innodb-norm（首跑） | 709 | 14558/22798 = 63.9% | （stmt-only） | 204.8s | `slt-ledger-suite-innodb-v1` |
+| pg-regress-slt-norm（复跑 v4） | 208 可执行（210 全跑，2 被 MTR 元指令跳过） | 11415/22487 = 50.8% | 378/8621 = **4.4%** | 188.3s | `slt-ledger-pgregress-v4` |
+
+**新发现（各库首跑/复跑的增量信息）**：
+1. **tidb `ddl.slt` @all 上下文卡死**（新毒文件）：@all 顺序跑批卡死于第 51 文件 ddl.slt（进程存活、增量台账 28min 零进展）；**单文件复跑 1.02s 干净完成**——与 create.slt 同款"单跑干净、@all 上下文挂死"模式（HANDOFF-10-06 判定的资源饥饿/跨文件状态类）。处置：`SLT_SKIP_FILES=ddl.slt` 绕过后 259 文件全程无卡死。tidb skip 清单建议与 mysql-mtr 分开维护（各自 norm 目录独立指定）。
+2. **pg-regress v4 vs 09-20 v3norm**：查询级 6.0%→4.4% **下降**，主因 mismatch 876→1348 + exec_err 7203→6894 的结构迁移；耗时 3487.8s→188.3s（18.5x 提速，多为 tenk1 等共享 fixture 表 not found 快速失败，深跑量减少）。**不可解读为能力退化**——两侧分母构成不同（v4 的 stmt err 6604→10978 上涨与 parse/规划拒绝面变化混合），需按文件族对拍才能定责。mismatch Top 族待专项分析（候选：浮点渲染口径、序列/JSONB 交互）。
+3. **pgvector 指纹 = 纯能力面**：`Unsupported SQL type vector/halfvec/sparsevec`（166）+ 距离函数族（l2/l1/cosine/hamming/jaccard_distance、l2_normalize、subvector 等 ~90）——与 plan61「原生向量是差异化」战略直接对应，是 L2 向量面的完整工作项清单。
+4. **tidb 指纹**：`_tidb_rowid` 隐藏列（176）、`insert ... on clause`（88）、`space` 函数（134）、TiDB 专有 `batch` 语法（94）——TiDB 方言吸收面，与 MySQL 面独立。
+5. **suite 库价值分层**：engines_funcs 92.5% 说明函数面已厚；innodb 的 `json_extract`/`json_set` Invalid function（1110+366）是**最大单点可收编项**（MySQL JSON 函数族在 pks-sql-compat 已有 JSONB 基础，接函数即得）；sys_vars 57.8% 主因 performance_schema/mysql.user 系统表缺失（197+166+31+24+14+11）。
+
+**复跑纪律（沿 runbook）**：全部直接跑已构建 exe 绕过 cargo（同事背靠背构建期零干扰）；`SLT_MIN_AVAIL_COMMIT_MB=4096`；跑测批次独占不并行；每库独立 ledger 目录，`-partial` 增量台账防颗粒无收。
+
 ---
 
 ## 10. 与 MySQL / PostgreSQL 对标：能否独立当传统数据库？（2026-10-01 追加）

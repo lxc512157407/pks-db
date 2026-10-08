@@ -53,3 +53,33 @@ Write-Host "[OK] pre-commit hook installed at .git/hooks/pre-commit" -Foreground
 Write-Host "     Each 'git commit' now checks root cleanliness (Rule 28)" -ForegroundColor Cyan
 Write-Host "     Uninstall: delete .git/hooks/pre-commit" -ForegroundColor DarkGray
 Write-Host "     Bypass:    git commit --no-verify" -ForegroundColor DarkGray
+
+# ── 2026-10-08 追加：文档悬空引用检查（plan34/crate 拆分历史债务，check-doc-links.sh）──
+# 增量式：检测到已装钩子只含 Rule 28 时，追加 doc-links 段而非重写
+# （尊重用户可能的手工改动；幂等：重复安装不叠加）。
+$docLinkBlock = @'
+
+# --- 2026-10-08: doc link checker (scripts/check-doc-links.sh) ---
+if [ -f "$ROOT/scripts/check-doc-links.sh" ]; then
+    bash "$ROOT/scripts/check-doc-links.sh" || {
+        echo ""
+        echo "[BLOCKED] 文档存在悬空源码引用（旧布局 src/... 或已删文件）"
+        echo "Fix per scripts/check-doc-links.sh header: ①改现路径 ②补映射 ③EXEMPT登记"
+        echo "Bypass: git commit --no-verify"
+        exit 1
+    }
+fi
+'@
+
+# 读当前 hook 内容（可能是其他脚本写的），拼装后整体重写
+$current = ""
+if (Test-Path $hookPath) { $current = Get-Content $hookPath -Raw -ErrorAction SilentlyContinue }
+if ($current -notmatch 'check-doc-links') {
+    # 统一换行后追加
+    $merged = ($current.TrimEnd() + "`n" + $docLinkBlock) -replace "`r`n", "`n"
+    [System.IO.File]::WriteAllText($hookPath, $merged, (New-Object System.Text.UTF8Encoding $false))
+    try { chmod +x $hookPath 2>$null } catch {}
+    Write-Host "[OK] doc-links check appended to existing pre-commit hook" -ForegroundColor Green
+} else {
+    Write-Host "[OK] doc-links check already present in hook" -ForegroundColor Green
+}

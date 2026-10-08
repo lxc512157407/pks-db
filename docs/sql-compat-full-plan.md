@@ -3,6 +3,7 @@
 > 文档目的：承接 SQL 兼容性审计结论（10 项缺口），在「功能级真补齐」目标下，给出逐项架构设计、依赖关系、关键改动点、工期与风险。
 > 范围：HTTP `/sql`（PksSqlRouter，DSQP+DF 双路径）与 pgwire（`sql-compat` 插件）两个入口一致补齐。
 > 状态：本文为**计划文档**，不含功能代码实现。
+> **【2026-10-07 过时声明】**本文系 2026-09-29 规划快照，已被 `docs/plans/plan60-sql-standard-gap-remediation.md` 实质取代：#1 约束 / #2 RETURNING·UPDATE FROM / #3 二级索引（运行时面）/ #5 ALTER ADD·DROP CONSTRAINT / #6 MERGE·UPSERT / #8 SAVEPOINT / #10 CREATE VIEW 均已完成；#4 列类型变更挂账（G-02 诚实子集）、#7 GRANT/REVOKE 与 #9 存储过程仍部分。**勿将本文当现状缺口清单引用。**
 > 基线事实（已勘察确认）：sqlparser 实际锁定 **0.62.0**；PAX 后端 `BackendImpl` 已有按 key 的 `update/update_atomic/update_with_txn`，**无 `merge_insert`**；事务层已有 `DsqpOperation::Begin/Commit/Rollback` + `txn_id` 缓冲模型；RBAC 核心 `pks-auth/src/rbac/registry.rs` 已暴露 `create_role/drop_role/grant_permission/revoke_permission`。
 
 ---

@@ -1,0 +1,43 @@
+# 文档↔代码一致性守卫：源码引用悬空扫描（2026-10-08 新增）
+#
+# 背景：pre-commit 钩子是"本机自觉"——漏装 hooks（git config core.hooksPath）、
+# --no-verify、CI  runner 新克隆，三种路径都能绕过。2026-10-08 两轮全仓核验
+# 清掉 plan34 crate 拆分 + 多轮"单文件拆目录"重构留下的 611 处悬空引用后，
+# 本 job 把同一套检查（scripts/check-doc-links.sh）搬进 CI，让"文档引用悬空"
+# 在任何 PR/推送上直接红，不依赖任何人的本地环境。
+#
+# 与 local pre-commit 的关系：同一脚本两个触发点（钩子快、CI 兜底），
+# 脚本自身幂等且纯 bash 无外部依赖（Windows/Git Bash 与 ubuntu-latest 同语义）。
+#
+# 快照区豁免规则（时点记录勿改）与 EXEMPT 维护规则见脚本头部注释；
+# 新 crate 拆分/目录搬家后的映射维护也见脚本头部 map_old_to_new。
+name: Doc Link Guard
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: doc-link-guard-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  doc-link-guard:
+    name: Doc Link Guard (源码引用悬空, blocking)
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 断言活文档源码引用零悬空
+        run: |
+          if bash scripts/check-doc-links.sh; then
+            echo "[OK] 活文档源码引用扫描通过"
+          else
+            echo ""
+            echo "::error::文档存在悬空源码引用（旧布局 src/... / 已删文件 / 未登记搬家的目录）"
+            echo "::error::修复三选一：① 改文档指向现路径 ② 补 scripts/check-doc-links.sh 的 map_old_to_new 映射 ③ 确属历史坐标入 EXEMPT 并注理由"
+            echo "::error::快照区（plans/audit/audit-reports/reports/codeview/patents/review/research/archive/code-quality/带 YYYYMMDD 文件名）为时点记录，不修——新豁免只走 EXEMPT。"
+            exit 1
+          fi

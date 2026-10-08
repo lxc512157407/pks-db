@@ -36,6 +36,7 @@ paste -sd,                                                        # 拼成 SLT_F
   - `create.slt`、`create-big_myisam.slt`（都建 `t1` 等表，@all 跨文件 catalog 状态触发；单跑干净）
   - `join_nested.slt`（三表笛卡尔积 INSERT，BATCH-44 定案）
   - duckdb 4 文件（plan_cache / count assert，BATCH-43）
+  - 【2026-10-08 新增，tidb-mtr-slt-norm 库】`ddl.slt`——@all 上下文卡死于第 51 文件（增量台账 28min 零进展、进程存活）；单文件复跑 1.02s 干净，与 create.slt 同款模式；skip 后 259 文件全程无卡死（台账 `slt-ledger-tidb-full-v1`）。**各库 skip 清单独立维护**（SLT_SKIP_FILES 按文件名匹配，跨库同名文件会被误伤）。
 - **复跑纪律**：
   - 带 `SLT_SKIP_FILES` 跳过上述死循环清单
   - `SLT_MAX_ENTRIES_PER_FILE=200000` 防单文件台账过大
