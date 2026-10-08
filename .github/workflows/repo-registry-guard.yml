@@ -1,0 +1,45 @@
+# 仓库登记册一致性守卫：plan 索引 / crate 职责表 / 版本一致性（2026-10-08 新增）
+#
+# 背景：plan 编号驱动 + 31 crate + AI 高频协作形态下，三类漂移无声发生：
+# 新增 plan 文件忘登记、新增 crate 忘挂职责表、crate 版本悄悄漂离 workspace。
+# 与 doc-link-guard 同模式：本机脚本（scripts/check-repo-registry.sh）+ CI 兜底，
+# 三条绕过路径（漏装钩子/--no-verify/新克隆）全部封死。
+#
+# 三段对账：段1 版本 vs 根 Cargo.toml（豁免走 docs/registry-exempts.txt，理由必填）；
+# 段2 docs/plans/plan*.md ↔ docs/plan-index.md 双向 + done 证据检查；
+# 段3 crates/*、plugins/* ↔ docs/crate-responsibilities.md 双向。
+# 脚本自带 selfcheck（注入 6 类漂移 fixture，抓不全 = SELFCHECK-FAIL exit 2）。
+name: Repo Registry Guard
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: repo-registry-guard-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo-registry-guard:
+    name: Repo Registry (plan索引/crate职责/版本一致, blocking)
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 断言登记册与仓库事实闭合
+        run: |
+          if bash scripts/check-repo-registry.sh; then
+            echo "[OK] repo-registry 三段全绿"
+          else
+            rc=$?
+            if [ "$rc" -eq 2 ]; then
+              echo "::error::门禁 selfcheck 失败（扫描器失效）——环境问题，先修脚本再谈文档"
+            else
+              echo ""
+              echo "::error::仓库登记册存在漂移（plan 忘登记 / crate 忘挂职责表 / 版本漂移 / done 无证据 / 僵尸豁免）"
+              echo "::error::修复三选一：① 补登记（plan-index.md / crate-responsibilities.md）② 版本对齐根 Cargo.toml ③ 确属合理漂移到 docs/registry-exempts.txt 登记豁免+理由"
+              exit 1
+            fi
+          fi

@@ -66,7 +66,8 @@ case "$SCOPE" in
     ;;
   audit)
     for s in check-test-naming.sh check-comment-density.sh check-secrets.sh \
-             check-duplication.sh check-unimplemented.sh check-root-cleanliness.sh; do
+             check-duplication.sh check-unimplemented.sh check-root-cleanliness.sh \
+             check-repo-registry.sh; do
       echo "== $s =="
       bash "scripts/$s"
     done

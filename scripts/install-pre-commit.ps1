@@ -12,12 +12,15 @@ $root = git rev-parse --show-toplevel 2>$null
 if (-not $root) { Write-Error "Not in a git repo"; exit 1 }
 $hookPath = Join-Path $root ".git/hooks/pre-commit"
 
-# Idempotent: skip if already installed
+# Idempotent: hook 已含 Rule 28 段时不重写，但**不早退**——继续走到下方增量追加段
+# （2026-10-08 修：原版在此 exit 0，导致"已装机器永远追加不进 doc-links/registry 新段"，
+#  doc-links 当初就是被这个早退吞掉、靠手工补进钩子的；去掉早退靠各段幂等判断兜底）
+$needRule28 = $true
 if (Test-Path $hookPath) {
     $existing = Get-Content $hookPath -Raw -ErrorAction SilentlyContinue
     if ($existing -match 'check-root-cleanliness') {
         Write-Host "[OK] pre-commit hook already installed (Rule 28)" -ForegroundColor Green
-        exit 0
+        $needRule28 = $false
     }
 }
 
@@ -39,12 +42,15 @@ if [ -f "$ROOT/scripts/check-root-cleanliness.sh" ]; then
 fi
 '@
 
-# Write hook file (UTF-8 No BOM, LF line endings)
+# Write hook file (UTF-8 No BOM, LF line endings)——仅当钩子尚未含 Rule 28 段时整体写入，
+# 已装机器走下方增量追加，避免重写抹掉 doc-links/registry 段
+if ($needRule28) {
 [System.IO.File]::WriteAllText(
     $hookPath,
     ($hookContent -replace "`r`n", "`n"),
     (New-Object System.Text.UTF8Encoding $false)
 )
+}
 
 # Set executable (ignored on Windows but needed for Linux/macOS checkout)
 try { chmod +x $hookPath 2>$null } catch {}
@@ -82,4 +88,31 @@ if ($current -notmatch 'check-doc-links') {
     Write-Host "[OK] doc-links check appended to existing pre-commit hook" -ForegroundColor Green
 } else {
     Write-Host "[OK] doc-links check already present in hook" -ForegroundColor Green
+}
+
+# ── 2026-10-08 追加②：仓库登记册一致性（plan 索引/crate 职责表/版本，check-repo-registry.sh）──
+# 同增量模式：检测到未含 registry 段时追加，幂等不叠加。
+$registryBlock = @'
+
+# --- 2026-10-08: repo registry guard (scripts/check-repo-registry.sh) ---
+if [ -f "$ROOT/scripts/check-repo-registry.sh" ]; then
+    bash "$ROOT/scripts/check-repo-registry.sh" || {
+        echo ""
+        echo "[BLOCKED] 仓库登记册漂移（plan 忘登记 / crate 忘挂职责表 / 版本漂移 / done 无证据）"
+        echo "Fix: 补 docs/plan-index.md / docs/crate-responsibilities.md，或登记 docs/registry-exempts.txt"
+        echo "Bypass: git commit --no-verify"
+        exit 1
+    }
+fi
+'@
+
+$current = ""
+if (Test-Path $hookPath) { $current = Get-Content $hookPath -Raw -ErrorAction SilentlyContinue }
+if ($current -notmatch 'check-repo-registry') {
+    $merged = ($current.TrimEnd() + "`n" + $registryBlock) -replace "`r`n", "`n"
+    [System.IO.File]::WriteAllText($hookPath, $merged, (New-Object System.Text.UTF8Encoding $false))
+    try { chmod +x $hookPath 2>$null } catch {}
+    Write-Host "[OK] repo-registry check appended to existing pre-commit hook" -ForegroundColor Green
+} else {
+    Write-Host "[OK] repo-registry check already present in hook" -ForegroundColor Green
 }

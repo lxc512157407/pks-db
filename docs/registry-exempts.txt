@@ -1,0 +1,17 @@
+# registry-exempts.txt — check-repo-registry.sh 豁免登记（2026-10-08 立）
+#
+# 规则（照抄 check-doc-links.sh 的 EXEMPT 纪律：逐条豁免=逐条理由，无理由=造假）：
+#   每行：TYPE:key # 理由（理由必填，缺理由的行本身会被门禁举报）
+#   TYPE ∈ VERSION:<crate> | PLAN:<文件名> | CRATE:<crate>
+#   实体已删/已改名/已对齐 → 删对应行，僵尸豁免会被门禁举报（REG-EXEMPT-UNUSED）。
+#
+# 首批 6 条 = 2026-10-08 健康度清查实测发现的版本漂移（29 crate 0.9.2 为基准）：
+#   5 个 crate 停在 0.1.0（疑似 plan34 拆分时新起未随版）、pks-graph 独走 0.12。
+#   处置：逐步对齐到 workspace 版本；对齐一条删一条。版本策略讨论进 docs/plan-index.md 头注。
+
+VERSION:pks-deterministic-sim # plan34 拆分新起 0.1.0 未随版；对齐 0.9.2 后删此行
+VERSION:pks-format # plan34 拆分新起 0.1.0 未随版；对齐 0.9.2 后删此行
+VERSION:pks-loom-models # 确定性仿真模型独立演进 0.1.0；对齐后删此行
+VERSION:pks-mywire # MySQL wire 接入层新起 0.1.0 未随版；对齐后删此行
+VERSION:pks-resp # RESP 协议层新起 0.1.0 未随版；对齐后删此行
+VERSION:pks-graph # 独立版本线 0.12（历史原因待查）；对齐 0.9.2 后删此行
