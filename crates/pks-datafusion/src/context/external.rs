@@ -151,6 +151,30 @@ impl PksSessionContext {
         ctx.register_udf(create_get_lock_udf().expect("get_lock_udf"));
         ctx.register_udf(create_release_lock_udf().expect("release_lock_udf"));
         ctx.register_udf(create_extractvalue_udf().expect("extractvalue_udf"));
+
+        // pgvector SQL 面（plan60 §9.3.7 → §9.3.8，2026-10-08）：`::vector`
+        // 家族 cast 与 `<=>`/`<->` 由 df_vectorop 改写为下列 UDF 调用。
+        ctx.register_udf(create_to_vector_udf().expect("to_vector_udf"));
+        ctx.register_udf(create_to_vector_dim_udf().expect("to_vector_dim_udf"));
+        ctx.register_udf(create_to_halfvec_udf().expect("to_halfvec_udf"));
+        ctx.register_udf(create_to_sparsevec_udf().expect("to_sparsevec_udf"));
+        ctx.register_udf(create_to_bit_udf().expect("to_bit_udf"));
+        ctx.register_udf(create_l2_distance_udf().expect("l2_distance_udf"));
+        ctx.register_udf(create_cosine_distance_udf().expect("cosine_distance_udf"));
+        ctx.register_udf(create_inner_product_udf().expect("inner_product_udf"));
+        ctx.register_udf(create_l1_distance_udf().expect("l1_distance_udf"));
+        ctx.register_udf(create_hamming_distance_udf().expect("hamming_distance_udf"));
+        ctx.register_udf(create_jaccard_distance_udf().expect("jaccard_distance_udf"));
+        ctx.register_udf(create_l2_norm_udf().expect("l2_norm_udf"));
+        ctx.register_udf(create_vector_norm_udf().expect("vector_norm_udf"));
+        ctx.register_udf(create_l2_normalize_udf().expect("l2_normalize_udf"));
+        ctx.register_udf(create_vector_dims_udf().expect("vector_dims_udf"));
+        ctx.register_udf(create_subvector_udf().expect("subvector_udf"));
+        ctx.register_udf(create_binary_quantize_udf().expect("binary_quantize_udf"));
+        ctx.register_udf(create_vector_add_udf().expect("vector_add_udf"));
+        ctx.register_udf(create_vector_sub_udf().expect("vector_sub_udf"));
+        ctx.register_udf(create_vector_mul_udf().expect("vector_mul_udf"));
+        ctx.register_udf(create_vector_div_udf().expect("vector_div_udf"));
     }
 }
 

@@ -41,6 +41,8 @@ pub mod sql_compat {
     pub use crate::array_enum_uuid_functions;
     #[cfg(feature = "datafusion-integration")]
     pub use crate::jsonb_functions;
+    #[cfg(feature = "datafusion-integration")]
+    pub use crate::vector_sql_functions;
 }
 
 #[cfg(feature = "sql-compat")]
@@ -125,6 +127,10 @@ pub mod jsonb_functions;
 #[cfg(feature = "datafusion-integration")]
 pub mod date_functions;
 pub mod decimal_functions;
+/// pgvector SQL 面 UDF 族（plan60 §9.3.7 → §9.3.8）：`::vector` cast 与距离
+/// 操作符由 `pks-datafusion` 的 df_vectorop 改写为这些 UDF 调用。
+#[cfg(feature = "datafusion-integration")]
+pub mod vector_sql_functions;
 #[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]
 pub mod functions;
 #[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]

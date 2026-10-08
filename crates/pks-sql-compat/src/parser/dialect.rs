@@ -47,6 +47,14 @@ impl Dialect for PksDialect {
         true
     }
 
+    /// 开启几何/向量距离操作符 `<->` 的 token 化与解析（pgvector SQL 面）。
+    /// 无此前 `<->` 在 tokenizer 层落回 `Lt` → ParserError（pgvector 首基线 22 处）。
+    /// 影响面已核 sqlparser 0.62 tokenizer.rs:1560-1663：仅额外放开 5 个几何专属
+    /// token（`<->` `<^` `>^` `|&>` `|>>`），标准 SQL 运算符行为不变。
+    fn supports_geometric_types(&self) -> bool {
+        true
+    }
+
     // Dialect trait 的三个必需方法（无默认实现），行为与 PostgreSqlDialect 一致
     fn is_delimited_identifier_start(&self, ch: char) -> bool {
         PostgreSqlDialect {}.is_delimited_identifier_start(ch)

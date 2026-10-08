@@ -685,6 +685,25 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
+        // ===== pgvector 类型/距离操作符改写（plan60 §9.3.8，2026-10-08）=====
+        // `::vector` 家族 cast 与 `<=>`/`<->` 距离操作符 → UDF 调用。DF 54 的
+        // convert_data_type 对 Custom 类型落 "Unsupported SQL type" 兜底，
+        // 无法承载 PG 向量类型面。AST 与文本同源改写（同 df_compat 纪律）。
+        // 置于 jsonop 之后（cast 改写不依赖 JSON 操作符形态）。
+        let vectorop_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) if super::df_vectorop::needs_vectorop_rewrite(s) => {
+                let mut s2 = s.clone();
+                super::df_vectorop::rewrite_vectorop(&mut s2);
+                let text = super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                Some((text, s2))
+            }
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &vectorop_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
         // ===== 相关标量子查询 decorrelation（select1 主族，2026-10-05）=====
         // DF 54/55 物理计划器不支持相关标量子查询（collect_scalar_subqueries 只收
         // outer_ref_columns 为空的）。AST 级改写为「CTE 基座 + 聚合 CTE + LEFT JOIN

@@ -576,6 +576,34 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **复跑纪律（沿 runbook）**：全部直接跑已构建 exe 绕过 cargo（同事背靠背构建期零干扰）；`SLT_MIN_AVAIL_COMMIT_MB=4096`；跑测批次独占不并行；每库独立 ledger 目录，`-partial` 增量台账防颗粒无收。
 
+### 9.3.8 pgvector SQL 面落地（2026-10-08，对应 §9.3.7 发现 3 的能力面清单）
+
+**背景**：§9.3.7 首跑把 pgvector 缺口量化为「`Unsupported SQL type vector/halfvec/sparsevec`（166）+ 距离函数族（~90）」。本批按 handoff ② JSONB 同款两层模式（AST 改写 + UDF 家族）落地 L1 面。
+
+**实现清单**（6 文件，全部新增或窄改，无测试改动）：
+1. `crates/pks-sql-compat/src/parser/dialect.rs`：PksDialect 开 `supports_geometric_types()`——`<->` 才能 token 化/解析（此前落 `Lt` → ParserError 22 处）。影响面已核 sqlparser 0.62 tokenizer.rs:1560-1663：仅放开 5 个几何专属 token（`<->` `<^` `>^` `|&>` `|>>`）。
+2. `crates/pks-sql-compat/src/vector_sql_functions.rs`（新，~900 行）：pgvector UDF 族——
+   - cast：`to_vector` / `to_vector_dim` / `to_halfvec` / `to_sparsevec` / `to_bit`（PG 口径解析 + 规范化输出：整数不带小数点、`-0` 保留、`1.5e+38` 科学计数、下溢 `1e-46→0`；NaN/Inf/越界/未闭合/尾垃圾响亮报错）
+   - 距离：`l2_distance` / `cosine_distance` / `inner_product`（复用引擎 SIMD `pks_engine::storage::vector::distance`，L2/Cosine/InnerProduct 三度量）+ `l1_distance` / `hamming_distance` / `jaccard_distance`（本文件实现，引擎无此度量）；零向量 cosine → NaN（语料实证）；f32 溢出 → Infinity
+   - 向量运算：`l2_norm`/`vector_norm`/`l2_normalize`/`vector_dims`/`subvector`（1 基 + 负索引）/`binary_quantize`（**x>0→'1' 零与负→'0'**，语料 `[1,0,-1]→100` 实证）+ `vector_add/sub/mul/div`（pgvector 0.7+ 算术，溢出报错）
+   - UDF 壳 `VectorUdf`：泛型 name+fn+signature（JsonUdf 同款），**新增数组入参逐行求值**（JsonUdf 只吃标量；FixedSizeList 列引用必须支持 broadcast）；签名 variadic_any（Utf8 文本 / List 族数组 / 数值标量混排）
+3. `crates/pks-datafusion/src/router/df_vectorop.rs`（新，~290 行）：df_jsonop 同款 needs/rewrite 两层。`::vector`（**CastKind::DoubleColon**，非 Cast）+ `::halfvec`/`::sparsevec` → cast UDF；`<=>` → cosine_distance、`<->` → l2_distance；向量算术（一侧 cast 形态）→ vector_* UDF。数组 cast（`::vector[]`）与显式 `CAST(x AS vector)` 不改写（Tier 2）。
+4. 接线：`router/route.rs`（vectorop_buf 置于 jsonop 之后）+ `router/mod.rs` + `functions.rs`（22 个 create_*_udf 包装）+ `context/external.rs`（22 行注册）+ `sql-compat/src/lib.rs`（模块声明 + sql_compat 门面 re-export）。
+
+**验证**：
+- 单测：vector_sql_functions 9/9（parse/format 矩阵、距离矩阵含 NaN/Infinity/NULL 传播、subvector 负索引、算术溢出、sparse/bit）；df_vectorop 改写 7/7
+- 回归：pks_provider 48/48 绿（`_pks_seq` 修复无回归）；sql-compat 模块过滤零误伤
+- **pgvector v2 基线**（`target/slt-ledger-pgvector-v2`，10.5s）：query pass **2→132（66x）**、查询通过率 0.6%→46.8%；per-file：vector_type.slt 0→49、halfvec.slt 0→42、cast.slt 0→20、hnsw/ivfflat 1→1+3（mismatch 面增加）。口径提示：v2 queries 总数 361→282（毒化/跳过机制随执行路径变化），**per-file 对拍才是权威口径**。
+
+**剩余缺口（下一批，按收益排序）**：
+1. **数组字面量 `'{1,2,3}'` 进 vector 列的 INSERT/COPY 路径**（v2 指纹 8+4+3 处 Arrow "Cannot cast string"）：INSERT 走 storage/DSQP 面不经过 df_vectorop 改写——文本需在写路径 parse 成 FixedSizeList。
+2. **halfvec/sparsevec 类型映射**（22 处 "SQL 类型 'halfvec(3)' 暂未映射"）：translator type_map 只映射了 `vector(dim)`（plan54 D10），另两种未接。
+3. **比较函数** `vector_cmp`/`halfvec_cmp`/`sparsevec_cmp`（21 处）+ `vector_avg/accum/combine` 聚合族（语料自造对拍函数）。
+4. `subvector` 负索引边界细节（6 处 count out of range）——PG 允许 `start=-1, count=1` 取末元素，我的钳制过严。
+5. hnsw/ivfflat 索引 DDL + `SET hnsw.*` 参数（当前未实现，走拒绝面；ORDER BY 距离表达式的 KNN 经 UDF 改写已可排序）。
+
+**纪律备注**：本批 6 文件外未动任何文件；`bit` cast 走 sqlparser 具名变体 `DataType::Bit`（非 Custom）是首个易翻车点；`::` 短语法 = `CastKind::DoubleColon` 同理。
+
 ---
 
 ## 10. 与 MySQL / PostgreSQL 对标：能否独立当传统数据库？（2026-10-01 追加）

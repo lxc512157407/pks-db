@@ -8,7 +8,10 @@
 //! - UUID 生成函数：GENERATE_UUID
 
 // 重新导出各子模块的公共函数
-use super::{array_enum_uuid_functions, date_functions, decimal_functions, jsonb_functions};
+use super::{
+    array_enum_uuid_functions, date_functions, decimal_functions, jsonb_functions,
+    vector_sql_functions,
+};
 
 // 重新导出日期时间函数
 pub use date_functions::{
@@ -29,6 +32,15 @@ pub use array_enum_uuid_functions::{
 pub use jsonb_functions::{
     json_contains_impl, json_get_impl, json_get_text_impl, json_path_get_impl,
     json_path_get_text_impl,
+};
+
+// 重新导出 pgvector SQL 面函数（plan60 §9.3.8）
+pub use vector_sql_functions::{
+    binary_quantize_impl, cosine_distance_impl, hamming_distance_impl, inner_product_impl,
+    jaccard_distance_impl, l1_distance_impl, l2_distance_impl, l2_normalize_impl, l2_norm_impl,
+    parse_vector_text, subvector_impl, to_bit_impl, to_halfvec_impl, to_sparsevec_impl,
+    to_vector_dim_impl, to_vector_impl, vector_add_impl, vector_dims_impl, vector_div_impl,
+    vector_mul_impl, vector_sub_impl,
 };
 
 #[cfg(feature = "datafusion-integration")]
@@ -358,6 +370,92 @@ pub fn create_json_path_get_text_udf() -> Result<ScalarUDF, String> {
 #[cfg(feature = "datafusion-integration")]
 pub fn create_json_contains_udf() -> Result<ScalarUDF, String> {
     Ok(jsonb_functions::json_contains_udf())
+}
+
+/// pgvector SQL 面（plan60 §9.3.8）：cast/距离/算术 UDF 包装器簇。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_vector_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_vector_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_vector_dim_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_vector_dim_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_halfvec_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_halfvec_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_sparsevec_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_sparsevec_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_bit_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_bit_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_l2_distance_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::l2_distance_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_cosine_distance_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::cosine_distance_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_inner_product_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::inner_product_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_l1_distance_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::l1_distance_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_hamming_distance_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::hamming_distance_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jaccard_distance_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::jaccard_distance_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_l2_norm_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::l2_norm_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_norm_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_norm_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_l2_normalize_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::l2_normalize_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_dims_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_dims_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_subvector_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::subvector_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_binary_quantize_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::binary_quantize_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_add_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_add_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_sub_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_sub_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_mul_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_mul_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_div_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_div_udf())
 }
 
 /// MySQL `GET_LOCK(name, timeout)`（③ 收编，2026-10-08）：进程级简化咨询锁，
