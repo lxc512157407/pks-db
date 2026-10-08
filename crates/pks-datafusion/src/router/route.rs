@@ -989,7 +989,35 @@ impl PksSqlRouter {
                         }
                     }
                     // SET var = value：变量名（去 @@/点路径首段）在白名单
-                    Set::SingleAssignment { variable, .. } => {
+                    Set::SingleAssignment {
+                        variable,
+                        values,
+                        ..
+                    } => {
+                        // pgvector GUC 范围校验（hnsw.* / ivfflat.*，plan60
+                        // §9.3.8 二波）：PG 装 pgvector 后 GUC 注册带 check
+                        // 钩子，越界值/非法枚举报 22023——语料
+                        // `SET hnsw.ef_search = 0` 期望 statement error
+                        // （pgvector GUC 域语义，非方言宽松差）。合法值仍走
+                        // no-op 收编（引擎无扫描器参数实体，接受即文档化的
+                        // 声明面）。
+                        let full_name: String = variable
+                            .0
+                            .iter()
+                            .filter_map(|p| p.as_ident().map(|i| i.value.to_ascii_lowercase()))
+                            .collect::<Vec<_>>()
+                            .join(".");
+                        if full_name.starts_with("hnsw.") || full_name.starts_with("ivfflat.") {
+                            if let Err(msg) =
+                                validate_vector_index_guc(&full_name, values)
+                            {
+                                return Err(datafusion::error::DataFusionError::Plan(format!(
+                                    "invalid value for parameter \"{full_name}\": {msg}"
+                                ))
+                                .into());
+                            }
+                            return Ok(RouteResult::DataFusion(vec![]));
+                        }
                         let name = variable
                             .0
                             .last()
@@ -4589,4 +4617,54 @@ fn is_dml_stmt(s: &sqlparser::ast::Statement) -> bool {
             | sqlparser::ast::Statement::Update(_)
             | sqlparser::ast::Statement::Delete(_)
     )
+}
+
+/// pgvector GUC 域校验（hnsw.* / ivfflat.*）：范围/枚举对齐 pgvector 的
+/// check 钩子语义（ef_search 1..=1000、iterative_scan 枚举、probes
+/// 1..=32768 等）。越界 → Err(原因)，合法 → Ok(())。值面只取 values[0]
+/// 的字面量形态（SET 赋值单值）。
+fn validate_vector_index_guc(name: &str, values: &[sqlparser::ast::Expr]) -> Result<(), String> {
+    use sqlparser::ast::{Expr as E, Value};
+    let Some(v) = values.first() else {
+        return Err("missing value".to_string());
+    };
+    // 字面量提取（数字/单引号串/裸词）
+    let lit: Option<String> = match v {
+        E::Value(val) => match &val.value {
+            Value::Number(n, _) => Some(n.clone()),
+            Value::SingleQuotedString(t) => Some(t.clone()),
+            Value::Boolean(b) => Some(b.to_string()),
+            _ => None,
+        },
+        E::Identifier(id) => Some(id.value.clone()),
+        _ => None,
+    };
+    let Some(lit) = lit else {
+        return Err("value must be a literal".to_string());
+    };
+    let num: Option<i64> = lit.parse().ok();
+    match name {
+        "hnsw.ef_search" => range_check(num, 1, 1000, name),
+        "hnsw.max_scan_tuples" => range_check(num, 1, i64::MAX, name),
+        "hnsw.scan_mem_multiplier" => range_check(num, 1, 1000, name),
+        "ivfflat.probes" => range_check(num, 1, 32768, name),
+        "ivfflat.max_probes" => range_check(num, 1, 32768, name),
+        "hnsw.iterative_scan" | "ivfflat.iterative_scan" => {
+            // 枚举：off|strict_order|relaxed_order（"on" 非法，语料面）
+            match lit.to_ascii_lowercase().as_str() {
+                "off" | "strict_order" | "relaxed_order" => Ok(()),
+                _ => Err(format!("invalid value: {lit} (valid: off, strict_order, relaxed_order)")),
+            }
+        }
+        // 其他 hnsw./ivfflat. 参数（未来扩展）：接受（声明面 no-op）
+        _ => Ok(()),
+    }
+}
+
+fn range_check(num: Option<i64>, lo: i64, hi: i64, name: &str) -> Result<(), String> {
+    match num {
+        Some(n) if n >= lo && n <= hi => Ok(()),
+        Some(n) => Err(format!("{n} is out of range ({lo}..={hi}) for {name}")),
+        None => Err("value must be an integer".to_string()),
+    }
 }

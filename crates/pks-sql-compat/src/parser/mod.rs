@@ -17,6 +17,7 @@ pub mod rewrite_mode_within_group;
 pub mod rewrite_numeric_special;
 pub mod rewrite_mysql;
 pub mod rewrite_partition;
+pub mod rewrite_pgvector_ops;
 
 pub use dialect::*;
 pub use extract_table::*;
@@ -29,6 +30,7 @@ pub use rewrite_mode_within_group::*;
 pub use rewrite_numeric_special::*;
 pub use rewrite_mysql::*;
 pub use rewrite_partition::*;
+pub use rewrite_pgvector_ops::*;
 
 use rewrite_files::named_option_pair;
 

@@ -189,6 +189,35 @@ impl PksSessionContext {
         ctx.register_udf(create_vector_cmp_udf().expect("vector_cmp_udf"));
         ctx.register_udf(create_halfvec_cmp_udf().expect("halfvec_cmp_udf"));
         ctx.register_udf(create_sparsevec_cmp_udf().expect("sparsevec_cmp_udf"));
+        // 比较操作符族 + 拼接 + 聚合支撑（plan60 §9.3.8 二波，2026-10-08）：
+        // `< <= = != >= >` / `||` 由 df_vectorop 改写为 UDF（pgvector btree
+        // 词典序 + 拼接语义）；accum/combine/avg/sum 是 unnest 聚合面。
+        ctx.register_udf(create_array_fill_udf().expect("array_fill_udf"));
+        ctx.register_udf(create_negative_inner_product_udf().expect("negative_inner_product_udf"));
+        ctx.register_udf(create_to_vector_array_udf().expect("to_vector_array_udf"));
+        ctx.register_udf(create_to_vector_list_udf().expect("to_vector_list_udf"));
+        ctx.register_udf(create_to_halfvec_list_udf().expect("to_halfvec_list_udf"));
+        ctx.register_udf(create_to_sparsevec_list_udf().expect("to_sparsevec_list_udf"));
+        ctx.register_udf(create_vector_avg_of_udf().expect("vector_avg_of_udf"));
+        ctx.register_udf(create_vector_sum_of_udf().expect("vector_sum_of_udf"));
+        ctx.register_udf(create_to_pg_array_udf().expect("to_pg_array_udf"));
+        ctx.register_udf(create_l2_normalize_sparse_udf().expect("l2_normalize_sparse_udf"));
+        ctx.register_udf(create_halfvec_avg_udf().expect("halfvec_avg_udf"));
+        ctx.register_udf(create_halfvec_accum_udf().expect("halfvec_accum_udf"));
+        ctx.register_udf(create_halfvec_combine_udf().expect("halfvec_combine_udf"));
+        ctx.register_udf(create_halfvec_sum_udf().expect("halfvec_sum_udf"));
+        ctx.register_udf(create_l2_normalize_half_udf().expect("l2_normalize_half_udf"));
+        ctx.register_udf(create_vector_lt_udf().expect("vector_lt_udf"));
+        ctx.register_udf(create_vector_le_udf().expect("vector_le_udf"));
+        ctx.register_udf(create_vector_eq_udf().expect("vector_eq_udf"));
+        ctx.register_udf(create_vector_ne_udf().expect("vector_ne_udf"));
+        ctx.register_udf(create_vector_ge_udf().expect("vector_ge_udf"));
+        ctx.register_udf(create_vector_gt_udf().expect("vector_gt_udf"));
+        ctx.register_udf(create_vector_concat_udf().expect("vector_concat_udf"));
+        ctx.register_udf(create_vector_accum_udf().expect("vector_accum_udf"));
+        ctx.register_udf(create_vector_combine_udf().expect("vector_combine_udf"));
+        ctx.register_udf(create_vector_avg_udf().expect("vector_avg_udf"));
+        ctx.register_udf(create_vector_sum_udf().expect("vector_sum_udf"));
     }
 }
 

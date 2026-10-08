@@ -15,6 +15,15 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     if let Err(e) = depth_guard(sql) {
         return Err(e);
     }
+    // 文本规范化前置（parse 前，让三方言与 DF fallback 同源）：
+    // ① pgvector 独占距离操作符（`<#>`/`<+>`/`<~>`/`<%>` 无 Token 映射）
+    // ② ARRAY[a,b] 构造器（sqlparser 按下标切片解析报错）
+    // ③ FROM unnest() 别名 + avg/sum 聚合改写（DF 表函数列名面）
+    // 三者引号/注释感知、未命中零扰动（rewrite_pgvector_ops.rs）。
+    let sql = super::rewrite_pgvector_ops::rewrite_pgvector_ops(sql);
+    let sql = super::rewrite_pgvector_ops::rewrite_array_constructor(&sql);
+    let sql = super::rewrite_pgvector_ops::rewrite_unnest_agg(&sql);
+    let sql: &str = &sql;
     // 注意：MySQL 分区 DDL 语义校验（mysql_partition_violation）不在此层——
     // parse_sql 失败会让 route 落 DataFusion 兜底，而 DF 方言同样接受分区
     // 语法（建表照样成功，校验形同虚设，BATCH-20 首轮实证 ok -7）。校验改在
@@ -82,10 +91,43 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
                                     ));
                                 }
                             }
+                        } else if let Some(stripped) = strip_unlogged_keyword(sql) {
+                            // 第四级-c：CREATE UNLOGGED TABLE 剥除（pgvector 语料
+                            // hnsw_vector.slt:161 等）。sqlparser 0.62 的 CREATE
+                            // 分派链不认 UNLOGGED（只有 SELECT INTO 认）→ 三方言
+                            // 必败落此。PG 语义 = 不写 WAL；PKS 单机形态无引擎层
+                            // WAL（WAL 唯一在分布式入口），UNLOGGED 前缀是无差别
+                            // no-op，文本剥除后语义保真。
+                            match parse_with(&sqlparser::dialect::GenericDialect {}, &stripped) {
+                                Ok(stmts) => stmts,
+                                Err(e) => {
+                                    return Err(format!(
+                                        "SQL parsing failed (PostgreSQL: {pg_err}, MySQL: {mysql_err}, Generic: {generic_err}, Generic-unlogged-stripped: {e})"
+                                    ));
+                                }
+                            }
                         } else {
-                            return Err(format!(
-                                "SQL parsing failed (PostgreSQL: {pg_err}, MySQL: {mysql_err}, Generic: {generic_err})"
-                            ));
+                            // 第四级-d：pgvector 距离操作符文本手术（plan60 §9.3.8）。
+                            // `<#>`/`<+>`/`<~>`/`<%>` 任何方言无 Token 映射 →
+                            // 三方言必败落此。改写为已注册 UDF 调用后重 parse；
+                            // 不含这些形态时原样返回 → 诚实拒绝。
+                            let rewritten =
+                                super::rewrite_pgvector_ops::rewrite_pgvector_ops(sql);
+                            if rewritten != sql {
+                                match parse_with(&sqlparser::dialect::GenericDialect {}, &rewritten)
+                                {
+                                    Ok(stmts) => stmts,
+                                    Err(e) => {
+                                        return Err(format!(
+                                            "SQL parsing failed (PostgreSQL: {pg_err}, MySQL: {mysql_err}, Generic: {generic_err}, Generic-pgvector-ops: {e})"
+                                        ));
+                                    }
+                                }
+                            } else {
+                                return Err(format!(
+                                    "SQL parsing failed (PostgreSQL: {pg_err}, MySQL: {mysql_err}, Generic: {generic_err})"
+                                ));
+                            }
                         }
                     }
                 }
@@ -94,6 +136,43 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     };
     rewrite_order_by_all_in_stmts(&mut stmts);
     Ok(stmts)
+}
+
+/// `CREATE UNLOGGED TABLE` → `CREATE TABLE` 文本剥除（第四级-c 降级用）。
+/// 仅命中语句开头的 UNLOGGED 关键词（大小写不敏感），其余文本原样。
+fn strip_unlogged_keyword(sql: &str) -> Option<String> {
+    // 字节扫描定位（首版 slice 长度算术在混合大小写/前导空白下 usize 下溢
+    // panic——hnsw_vector.slt 实锤）。语句首（跳过前导空白）依次吞
+    // CREATE / UNLOGGED / TABLE 关键词（大小写不敏感），命中后输出
+    // "CREATE TABLE..."（UNLOGGED 段替换为单个空格，语义 no-op）。
+    let b = sql.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() && (b[i] as char).is_whitespace() {
+        i += 1;
+    }
+    let create_start = i;
+    let mut ends = Vec::new(); // 各关键词结束位置
+    for kw in ["CREATE", "UNLOGGED", "TABLE"] {
+        let kw_b = kw.as_bytes();
+        if i + kw_b.len() > b.len() {
+            return None;
+        }
+        if !b[i..i + kw_b.len()].eq_ignore_ascii_case(kw_b) {
+            return None;
+        }
+        i += kw_b.len();
+        ends.push(i);
+        while i < b.len() && (b[i] as char).is_whitespace() {
+            i += 1;
+        }
+    }
+    let _ = ends;
+    let unlogged_start = create_start + 6; // CREATE 后
+    Some(format!(
+        "{}{}",
+        &sql[..unlogged_start],
+        &sql[ends[1]..] // UNLOGGED 词尾起（含其后空白）= TABLE...
+    ))
 }
 
 #[cfg(test)]

@@ -146,6 +146,13 @@ impl PksSessionContext {
             // MySQL 方言表达式降级（BATCH-11 第二批：b'' 位串/EXPLAIN FORMAT/
             // CAST AS DATETIME/UCASE）先于 DATE±INTERVAL——两者作用面不相交
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
+            // pgvector 独占距离操作符（plan60 §9.3.8 二波）：<#>/<+>/<~>/<%>
+            // sqlparser 无 Token 映射，DF parser 同拒 → UDF 调用改写。
+            // 与 parse_sql 第四级-d 同源（DF 直连路径不经该入口）。
+            let s = crate::sql_compat::parser::rewrite_pgvector_ops(&s);
+            // ARRAY[a,b,c] → make_array(a,b,c)（pgvector/cast 语料 ARRAY 构
+            // 造器；sqlparser 按下标切片解析报 ParserError）
+            let s = crate::sql_compat::parser::rewrite_array_constructor(&s);
             let s = crate::sql_compat::parser::rewrite_match_against(&s);
             // numeric ±Infinity/NaN 降级（pg-olap-gap-map §修复路线②）：
             // Decimal128 无法表示 inf/nan，字面量 cast 折叠/执行双失败
@@ -213,6 +220,13 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
+            // pgvector 独占距离操作符（plan60 §9.3.8 二波）：<#>/<+>/<~>/<%>
+            // sqlparser 无 Token 映射，DF parser 同拒 → UDF 调用改写。
+            // 与 parse_sql 第四级-d 同源（DF 直连路径不经该入口）。
+            let s = crate::sql_compat::parser::rewrite_pgvector_ops(&s);
+            // ARRAY[a,b,c] → make_array(a,b,c)（pgvector/cast 语料 ARRAY 构
+            // 造器；sqlparser 按下标切片解析报 ParserError）
+            let s = crate::sql_compat::parser::rewrite_array_constructor(&s);
             let s = crate::sql_compat::parser::rewrite_match_against(&s);
             // OLAP 追评 gap1：mode() 无参 WITHIN GROUP 形态改写为带参（DF 55
             // 的 builtin ordered-set 名单拦无参形态，见 rewrite_mode_within_group.rs）

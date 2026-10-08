@@ -185,7 +185,13 @@ impl AsyncDB for PksSltDb {
             .next()
             .unwrap_or("")
             .to_ascii_uppercase();
-        if (first_word == "SET" && !sql.to_ascii_uppercase().contains(" TRANSACTION"))
+        // 收窄（plan60 §9.3.8，2026-10-08）：pgvector GUC 命名空间
+        //（hnsw./ivfflat.）不吞——它们有产品级范围校验（route.rs
+        // validate_vector_index_guc），语料期望越界 statement error；
+        // 全量吞 SET 会让产品契约永远测不到（"引擎执行成功"实为 shim 吞）。
+        let up = sql.to_ascii_uppercase();
+        let is_vector_guc = up.contains("HNSW.") || up.contains("IVFFLAT.");
+        if (first_word == "SET" && !up.contains(" TRANSACTION") && !is_vector_guc)
             || first_word == "RESET"
             || first_word == "PRAGMA"
             || first_word == "INSTALL"
@@ -360,6 +366,24 @@ fn json_cell(v: &serde_json::Value) -> String {
     }
 }
 
+/// PG float4out 元素口径（vector 文本元素）：整值无小数点（`0`/`1`/`-0`）、
+/// shortest round-trip（`0.60009766`）、科学计数 e±NN（`5e+37`/`1.5e+38`）。
+fn pg_vec_elem_fmt(v: f32) -> String {
+    if v == 0.0 {
+        return if v.is_sign_negative() { "-0".into() } else { "0".into() };
+    }
+    let s = format!("{v:?}"); // Rust f32 Debug = shortest round-trip
+    if let Some((m, e)) = s.split_once('e') {
+        let exp: i32 = e.parse().unwrap_or(0);
+        format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+    } else if v.fract() == 0.0 && v.abs() < 1.0e16 {
+        // 整值：去 ".0" 尾
+        format!("{}", v as i64)
+    } else {
+        s
+    }
+}
+
 /// SQLite `printf("%!.15g")` 仿真：15 位有效数字、去尾零、强制小数点/指数形态。
 /// 语料期望值是 2011 年前后 SQLite 用该口径 pin 的，渲染口径必须对齐才有可比性。
 /// 非有限值按语料源分流（2026-10-03 格式层二波）：SQLite 口径 NaN→NULL、
@@ -481,9 +505,29 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     };
                     if col.data_type() == &DataType::Float32 {
                         let arr = as_primitive_array::<Float32Type>(col.as_ref());
+                        // Tf（PG）模式：float4 用 shortest round-trip（Rust {:e}），
+                        // 对齐 PG float4out（vector_norm('[3e37,4e37]')::real
+                        // 期望 "5e+37"——%.15g 给 15 位 ≠ PG 6 位 shortest）。
+                        // Sqlite 口径维持 %.15g（既有 sqlite 语料对拍零扰动）。
+                        let pg_style = matches!(bool_style(), BoolStyle::Tf);
                         for i in 0..arr.len() {
                             let cell = if arr.is_null(i) {
                                 "NULL".to_string()
+                            } else if pg_style {
+                                let v = arr.value(i);
+                                if v == 0.0 {
+                                    if v.is_sign_negative() { "-0".into() } else { "0".into() }
+                                } else {
+                                    // Rust {:e} 无 '+'；PG float4out 是 5e+37
+                                    // 形态（vector_norm::real 语料面）
+                                    let sci = format!("{v:e}");
+                                    match sci.split_once('e') {
+                                        Some((m, e)) if !e.starts_with('-') => {
+                                            format!("{m}e+{e}")
+                                        }
+                                        _ => sci,
+                                    }
+                                }
                             } else {
                                 sqlite_real_fmt(arr.value(i) as f64)
                             };
@@ -499,6 +543,40 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                             };
                             rows[base + i].push(cell);
                         }
+                    }
+                }
+                DataType::FixedSizeList(..) => {
+                    // vector/halfvec/sparsevec 列（FixedSizedList<Float32>）：
+                    // PG vector 文本口径 `[0,0,0]`（float4out 元素 shortest、
+                    // 整值无小数点、逗号无空格——btree.slt 三段对拍面；
+                    // ArrayFormatter 默认 `[0.0, 0.0, 0.0]` 全量 mismatch）。
+                    use arrow_array::cast::AsArray;
+                    let list = col.as_fixed_size_list();
+                    for i in 0..list.len() {
+                        let cell = if col.is_null(i) {
+                            "NULL".to_string()
+                        } else {
+                            let inner = list.value(i);
+                            let f32s = inner.as_any().downcast_ref::<arrow_array::Float32Array>();
+                            match f32s {
+                                Some(a) => {
+                                    let elems: Vec<String> =
+                                        (0..a.len()).map(|j| pg_vec_elem_fmt(a.value(j))).collect();
+                                    format!("[{}]", elems.join(","))
+                                }
+                                None => {
+                                    let f64s = inner
+                                        .as_any()
+                                        .downcast_ref::<arrow_array::Float64Array>()
+                                        .unwrap();
+                                    let elems: Vec<String> = (0..f64s.len())
+                                        .map(|j| pg_vec_elem_fmt(f64s.value(j) as f32))
+                                        .collect();
+                                    format!("[{}]", elems.join(","))
+                                }
+                            }
+                        };
+                        rows[base + i].push(cell);
                     }
                 }
                 _ => {

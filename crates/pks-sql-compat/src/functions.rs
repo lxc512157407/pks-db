@@ -470,6 +470,111 @@ pub fn create_sparsevec_cmp_udf() -> Result<ScalarUDF, String> {
     Ok(vector_sql_functions::sparsevec_cmp_udf())
 }
 
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_vector_list_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_vector_list_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_halfvec_list_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_halfvec_list_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_sparsevec_list_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_sparsevec_list_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_vector_array_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_vector_array_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_avg_of_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_avg_of_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_sum_of_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_sum_of_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_pg_array_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::to_pg_array_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_l2_normalize_sparse_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::l2_normalize_sparse_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_negative_inner_product_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::negative_inner_product_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_halfvec_avg_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::halfvec_avg_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_halfvec_accum_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::halfvec_accum_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_halfvec_combine_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::halfvec_combine_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_halfvec_sum_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::halfvec_sum_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_array_fill_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::array_fill_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_l2_normalize_half_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::l2_normalize_half_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_lt_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_lt_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_le_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_le_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_eq_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_eq_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_ne_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_ne_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_ge_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_ge_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_gt_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_gt_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_concat_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_concat_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_accum_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_accum_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_combine_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_combine_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_avg_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_avg_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_vector_sum_udf() -> Result<ScalarUDF, String> {
+    Ok(vector_sql_functions::vector_sum_udf())
+}
+
 /// MySQL `GET_LOCK(name, timeout)`（③ 收编，2026-10-08）：进程级简化咨询锁，
 /// 返回 1=获取 / 0=争用 / NULL=非法入参。
 #[cfg(feature = "datafusion-integration")]

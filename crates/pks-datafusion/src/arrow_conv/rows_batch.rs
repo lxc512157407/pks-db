@@ -254,7 +254,7 @@ pub(super) fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> 
                         if let Some(f) = c.as_vector() {
                             return Some(f);
                         }
-                        serde_json::from_str::<Vec<f32>>(&c.to_string()).ok()
+                        parse_vector_storage_text(&c.to_string())
                     })
                 })
                 .collect();
@@ -383,4 +383,40 @@ pub(super) fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> 
             )
         }
     }
+}
+/// 向量存储文本三形态解析（rows_batch 读路径；btree.slt sparsevec 段
+/// 数据丢失实锤：`'{}/3'` 稀疏文本走 serde_json 失败 → 静默 NULL）：
+/// ① JSON dense 数组 `[0,0,0]`（既有）② PG dense 花括号 `{1,2,3}`
+/// ③ sparsevec `{idx:val,...}/dim` → dense 展开。
+fn parse_vector_storage_text(s: &str) -> Option<Vec<f32>> {
+    if let Ok(v) = serde_json::from_str::<Vec<f32>>(s) {
+        return Some(v);
+    }
+    let t = s.trim();
+    if let Some((body, dim_s)) = t.rsplit_once('/') {
+        let dim: usize = dim_s.trim().parse().ok()?;
+        let body = body.trim().strip_prefix('{')?.strip_suffix('}')?;
+        let mut out = vec![0f32; dim];
+        if !body.trim().is_empty() {
+            for pair in body.split(',') {
+                let (idx_s, val_s) = pair.split_once(':')?;
+                let idx: usize = idx_s.trim().parse().ok()?;
+                if idx < 1 || idx > dim {
+                    return None;
+                }
+                let val: f32 = val_s.trim().parse().ok()?;
+                out[idx - 1] = val;
+            }
+        }
+        return Some(out);
+    }
+    if t.starts_with('{') && t.ends_with('}') {
+        let inner = &t[1..t.len() - 1];
+        let out: Option<Vec<f32>> = inner
+            .split(',')
+            .map(|p| p.trim().parse::<f32>().ok())
+            .collect();
+        return out;
+    }
+    None
 }

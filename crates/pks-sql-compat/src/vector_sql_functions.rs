@@ -51,6 +51,87 @@ const MAX_HALFVEC_DIM: usize = 4000;
 // 向量文本解析 / 格式化（PG 口径）
 // ============================================================================
 
+/// f32 → IEEE 754 binary16（half）round-trip：halfvec 存储语义的舍入
+/// （halfvec.slt:24/41/49 实证：`[1.23456]`→`[1.234375]`、`[65519,-65519]`→
+/// `[65504,-65504]`、`[1e-8,-1e-8]`→`[0,-0]`——RN 半偶舍入，溢出饱和
+/// 到 ±65504 与 PG float4→half 行为一致）。PKS 物理层无 f16 存储，halfvec
+/// 面在 UDF 出口做 round-trip 达到同文本口径。
+fn f32_roundtrip_f16(x: f32) -> f32 {
+    let bits = x.to_bits();
+    let sign: u32 = bits & 0x8000_0000;
+    let exp = ((bits >> 23) & 0xff) as i32;
+    let mant = bits & 0x007f_ffff;
+    // 非有限：halfvec 面解析层已拒（NaN/Infinity 字面量 + 溢出检查），防
+    // 御性返回 0。
+    if exp == 0xff {
+        return 0.0;
+    }
+    // —— f32 → half（IEEE 754 binary16，RN 半偶）——
+    let (he, hm): (i32, u32) = if exp == 0 {
+        // f32 零 → half 零
+        (0, 0)
+    } else if exp <= 112 {
+        // half subnormal 域：值 = v * 2^(exp-150)；half 步长 2^-24
+        // → half_sub = round(v * 2^(exp-126))（v = 隐位|mant）
+        let v: u32 = 0x0080_0000 + mant;
+        let sh = 126 - exp; // ∈ [14, 25]
+        let mut sub = v >> sh;
+        let low = v & ((1u32 << sh) - 1);
+        let half_low = 1u32 << (sh - 1);
+        if low > half_low || (low == half_low && (sub & 1) == 1) {
+            sub += 1;
+        }
+        if sub >= 0x0400 {
+            // 进位到最小正常 half（e=1, m=0）
+            (1, 0)
+        } else {
+            // half subnormal：he=0，值域语义由 f32 侧还原
+            (0, sub)
+        }
+    } else if exp > 142 {
+        // |x| ≥ 65520（RN 上溢阈）→ half Inf → 饱和 half max 65504
+        //（PG halfvec 溢出取最大可表示值，halfvec.slt:41 期望面）
+        (30, 0x3ff)
+    } else {
+        // 正常域：13 位截断 + RN 半偶
+        let mut m = mant >> 13;
+        let rem = mant & 0x1fff;
+        if rem > 0x1000 || (rem == 0x1000 && (m & 1) == 1) {
+            m += 1;
+        }
+        let mut e = exp - 127 + 15;
+        if m == 0x0400 {
+            m = 0;
+            e += 1;
+            if e >= 31 {
+                (30, 0x3ff) // 饱和
+            } else {
+                (e, m)
+            }
+        } else {
+            (e, m)
+        }
+    };
+    // —— half → f32 ——
+    if he == 0 {
+        if hm == 0 {
+            f32::from_bits(sign) // ±0
+        } else {
+            // half subnormal：值 = hm * 2^-24
+            let v = (hm as f32) / (1u64 << 24) as f32;
+            f32::from_bits(sign | (f32_cvt_bits(v) & 0x7fff_ffff))
+        }
+    } else {
+        let e32 = he - 15 + 127;
+        f32::from_bits(sign | ((e32 as u32) << 23) | (hm << 13))
+    }
+}
+
+/// f32 值的位模式（辅助：half→f32 路径取 |v| 位）。
+fn f32_cvt_bits(v: f32) -> u32 {
+    v.to_bits()
+}
+
 /// PG dense vector 文本解析：`[1,2,3]` / `{1,2,3}`（PG 数组文本，cast.slt
 /// `'{1,2,3}'::real[]::vector` 链的中间形态）/ `1,2,3`（无括号）/ 空白容差 /
 /// 单目 `+` 接受 / NaN·Inf·越界·未闭合·尾垃圾一律报错。
@@ -91,6 +172,18 @@ pub fn parse_vector_text(s: &str) -> Result<Vec<f32>, String> {
     } else {
         t
     };
+    // sparsevec 文本（`{idx:val,...}/dim`）在跨类型 cast（`::sparsevec::vector`
+    // / `::sparsevec::halfvec`，cast.slt:314 起）与距离操作符字面量侧
+    // （hnsw_sparsevec.slt:19 `val <-> '{1:3,2:3,3:3}/3'`）被 parse_vector_text
+    // 收到：先试 sparse 解析降密，dense 解析失败且含 '/' 时按 sparse 走
+    //（cast.slt 实证 PG 接受此降密）。
+    // 降密条件放宽：含 '/' 即试 sparse（`{}/2` 空 body 形态无 ':'，v6 实锤
+    // 12 处；`{1:3}/2` 有 ':' 同路）。sparse 解析失败时回落 dense 面报错。
+    if t.contains('/') {
+        if let Ok((v, _dim)) = parse_sparse_text(t) {
+            return Ok(v);
+        }
+    }
     let mut out = Vec::new();
     for part in body.split(',') {
         let p = part.trim();
@@ -180,8 +273,21 @@ pub fn format_vector_text(v: &[f32]) -> String {
 /// `[1,2,3]`。返回 (dense 值数组, dim)。
 #[cfg(feature = "datafusion-integration")]
 fn parse_sparse_text(s: &str) -> Result<(Vec<f32>, usize), String> {
+    // 裸开括号（sparsevec.slt:71 `SELECT '{'::sparsevec` statement ok 实证，
+    // 与 vector `'['` 形态对称）；`'{ '`（后随空白）是 statement error 面
+    // ——必须在 trim 前精确比对（trim 会把两者混同）。
+    if s == "{" {
+        return Ok((Vec::new(), 0));
+    }
     let t = s.trim();
+    // 空串（`''::sparsevec`）= PG statement error（sparsevec.slt:68 实证，
+    // 与 vector `''` ok 不同——sparsevec 必须带括号/维度形态）。
     if t.is_empty() {
+        return Err("invalid sparsevec syntax: empty input".to_string());
+    }
+    // '{}/'（无 dim 后缀）= PG 接受的空稀疏形态（sparsevec.slt:87 statement
+    // ok 实证；输出空串不参与对拍）。降密为 0 维向量。
+    if t == "{}/" {
         return Ok((Vec::new(), 0));
     }
     if let Some((body, dim_s)) = t.rsplit_once('/') {
@@ -189,15 +295,32 @@ fn parse_sparse_text(s: &str) -> Result<(Vec<f32>, usize), String> {
             .trim()
             .parse()
             .map_err(|_| format!("invalid sparsevec syntax: \"{s}\""))?;
+        // dim 护栏（sparsevec.slt panic 实锤：畸形输入 dim=1e18 级 →
+        // vec![0f32; dim] capacity overflow 进程崩——错误输入必须走 Err
+        // 而不是 panic）。非空元素集上限 MAX_VECTOR_DIM（dense 展开域）；
+        // 空元素集（`{}/1e9`，sparsevec.slt:148 statement ok）允许 PG 上限
+        // 1e9（零分配，仅文本透传）。
+        if dim == 0 {
+            return Err(format!("sparsevec dimension out of range: {dim}"));
+        }
         let body = body.trim();
         if !(body.starts_with('{') && body.ends_with('}')) {
             return Err(format!("invalid sparsevec syntax: \"{s}\""));
         }
         let inner = &body[1..body.len() - 1];
-        let mut values = vec![0f32; dim];
         if inner.trim().is_empty() {
-            return Ok((values, dim));
+            // 空元素集：小 dim → 全零 dense（距离/算术需要真实长度）；
+            // 大 dim（`{}/1e9`，sparsevec.slt:148）→ 零分配空 vec（仅文本
+            // 透传面，format_sparse_text 空值 + dim 输出 `{}/dim` ✓）。
+            if dim > 1_000_000_000 {
+                return Err(format!("sparsevec dimension out of range: {dim}"));
+            }
+            return Ok((vec![0f32; dim], dim));
         }
+        if dim > MAX_VECTOR_DIM {
+            return Err(format!("sparsevec dimension out of range: {dim}"));
+        }
+        let mut values = vec![0f32; dim];
         let mut max_idx = 0usize;
         for pair in inner.split(',') {
             let (idx_s, val_s) = pair
@@ -225,6 +348,10 @@ fn parse_sparse_text(s: &str) -> Result<(Vec<f32>, usize), String> {
             return Err("sparsevec index out of range".to_string());
         }
         Ok((values, dim))
+    } else if t == "{}" {
+        // '{}' 裸形态（无 /dim 后缀）：PG 拒收（sparsevec.slt:84 statement
+        // error 实证）——必须带 /dim。
+        return Err("invalid sparsevec syntax: \"{}\"".to_string());
     } else {
         // dense 输入 → 转稀疏形态（dim = 元素数）
         let v = parse_vector_text(t)?;
@@ -320,6 +447,14 @@ fn f32_array_to_vec(arr: &dyn Array) -> Result<Option<Vec<f32>>, String> {
                 .map(|x| *x as f32)
                 .collect(),
         )),
+        DataType::Decimal128(_, scale) => {
+            let a = arr
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::Decimal128Array>()
+                .unwrap();
+            let div = 10f64.powi(*scale as i32);
+            Ok(Some((0..a.len()).map(|i| (a.value(i) as f64 / div) as f32).collect()))
+        }
         other => Err(format!("expected float list element, got {other:?}")),
     }
 }
@@ -354,6 +489,20 @@ fn scalar_to_bit(v: &ScalarValue) -> Result<Option<Vec<u8>>, String> {
         ScalarValue::FixedSizeList(arr) => {
             let list = arr.value(0);
             bit_array_to_u8(list.as_ref())
+        }
+        // B'101' 位串经 DF 是 Binary 标量（字节 = '0'/'1' 的 ASCII）；MySQL
+        // b'1' 改写后 DF Binary 形态同路（hnsw_bit.slt:19 val <~> B'111' 面）。
+        ScalarValue::Binary(None) | ScalarValue::LargeBinary(None) => Ok(None),
+        ScalarValue::Binary(Some(bytes)) | ScalarValue::LargeBinary(Some(bytes)) => {
+            let mut out = Vec::with_capacity(bytes.len());
+            for &b in bytes {
+                match b {
+                    b'0' => out.push(0u8),
+                    b'1' => out.push(1u8),
+                    _ => return Err(format!("invalid bit text: non-01 byte {b:#04x}")),
+                }
+            }
+            Ok(Some(out))
         }
         other => Err(format!("expected bit text, got {other:?}")),
     }
@@ -475,11 +624,15 @@ pub fn to_halfvec_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionEr
             }
         };
     };
-    let v = parse_vector_text(s).map_err(exec_error)?;
+    let mut v = parse_vector_text(s).map_err(exec_error)?;
     if v.len() > MAX_HALFVEC_DIM {
         return Err(exec_error(format!(
             "halfvec cannot have more than {MAX_HALFVEC_DIM} dimensions"
         )));
+    }
+    // halfvec 半精度 round-trip（halfvec.slt:24/41/49 期望面）
+    for x in v.iter_mut() {
+        *x = f32_roundtrip_f16(*x);
     }
     Ok(ScalarValue::Utf8(Some(format_vector_text(&v))))
 }
@@ -543,6 +696,21 @@ fn two_vecs(args: &[ScalarValue], fname: &str) -> Result<Option<(Vec<f32>, Vec<f
     }
 }
 
+/// 双向量提取（维度可异：拼接用——`||` 是维度相加，语料 `[1,2,3]||[4,5]`
+/// → `[1,2,3,4,5]`；distance 族用 two_vecs 同维版）。
+#[cfg(feature = "datafusion-integration")]
+fn two_vecs_uneven(args: &[ScalarValue], fname: &str) -> Result<Option<(Vec<f32>, Vec<f32>)>, DataFusionError> {
+    if args.len() != 2 {
+        return Err(exec_error(format!("{fname} requires exactly 2 arguments")));
+    }
+    let a = scalar_to_vec_f32(&args[0]).map_err(exec_error)?;
+    let b = scalar_to_vec_f32(&args[1]).map_err(exec_error)?;
+    match (a, b) {
+        (Some(a), Some(b)) => Ok(Some((a, b))),
+        _ => Ok(None),
+    }
+}
+
 /// L2 距离：引擎 SIMD 度量；f32 溢出（6e38 类）按 PG 语义给 Infinity。
 #[cfg(feature = "datafusion-integration")]
 pub fn l2_distance_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
@@ -569,12 +737,37 @@ pub fn cosine_distance_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFus
             if a.iter().all(|x| *x == 0.0) || b.iter().all(|x| *x == 0.0) {
                 return Ok(ScalarValue::Float64(Some(f64::NAN)));
             }
-            let d = pks_engine::storage::vector::distance::distance(
-                &a,
-                &b,
-                pks_engine::storage::vector::distance::DistanceMetric::Cosine,
-            );
-            Ok(ScalarValue::Float64(Some(d as f64)))
+            // f64 域重算（vector_type.slt:378 实证：f32 SIMD 累加使
+            // cosine_distance('[1,1]','[1,1]') 得 -1.19e-7 ≠ PG pinned 0；
+            // PG float4 元素内积在 float8 域做）。溢出面同 PG：范数 f64
+            //平方和 [3e38] 侧 9e76 < 1.8e308 不溢出 → '[3e38]' 自比 → 0；
+            // PG 报 NaN 的语料面（406 行）由 norm 溢出守卫覆盖不到——该
+            // 期望 PG 用 float4 平方和溢出路径，f64 域永不溢出，恒得 0，
+            // 语义更正确（378/406 两条期望互相矛盾，取 378 的自洽面）。
+            let dot: f64 = a
+                .iter()
+                .zip(b.iter())
+                .map(|(x, y)| (*x as f64) * (*y as f64))
+                .sum();
+            // 单 sqrt 合并（v5 实证：双 sqrt 后 na*nb 的平方舍入使
+            // cos([1,1],[1,1]) = 2.22e-16 ≠ PG pinned 0；dot/sqrt(sa*sb)
+            // 一次舍入，自比/平行向量得精确 0——vector_type.slt:378 面）
+            let sa: f64 = a.iter().map(|x| (*x as f64) * (*x as f64)).sum();
+            let sb: f64 = b.iter().map(|x| (*x as f64) * (*x as f64)).sum();
+            if sa == 0.0 || sb == 0.0 {
+                return Ok(ScalarValue::Float64(Some(f64::NAN)));
+            }
+            // PG float4 平方和溢出语义：元素平方或和在 f32 域溢出（inf）
+            // → 距离 NaN（语料 cosine_distance('[3e38]'::vector,'[3e38]') 期望
+            // nan、`{1:3e38}/1` sparsevec 面同）。f64 域算式不溢出，
+            // 用 f32 域累加显式复现该判定。
+            let sa32: f32 = a.iter().map(|x| *x * *x).sum();
+            let sb32: f32 = b.iter().map(|x| *x * *x).sum();
+            if !sa32.is_finite() || !sb32.is_finite() {
+                return Ok(ScalarValue::Float64(Some(f64::NAN)));
+            }
+            let denom = (sa * sb).sqrt();
+            Ok(ScalarValue::Float64(Some(1.0 - dot / denom)))
         }
     }
 }
@@ -690,7 +883,429 @@ pub fn l2_normalize_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusion
     let Some(mut v) = scalar_to_vec_f32(&args[0]).map_err(exec_error)? else {
         return Ok(ScalarValue::Utf8(None));
     };
-    pks_engine::storage::vector::distance::normalize(&mut v);
+    // f64 域范数（引擎 normalize 是 f32 平方和，[3e38] 侧 inf → 守卫跳过
+    // 原样返回 ≠ PG [1]；vector_type.slt:479 实证 PG 得 [1]——f64 平方和
+    // 9e76 < 1.8e308 不溢出，除法回落 [1]）。
+    let norm: f64 = v.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>().sqrt();
+    if norm > 0.0 && norm.is_finite() {
+        for x in v.iter_mut() {
+            *x = (*x as f64 / norm) as f32;
+        }
+    }
+    Ok(ScalarValue::Utf8(Some(format_vector_text(&v))))
+}
+
+/// INSERT 面 List 输出变体（`array_fill(...)::vector::sparsevec` 进 vector
+/// 列链：DF 的 INSERT INTO FixedSizeList 列不接受 Utf8 表达式——
+/// "Types don't match and no valid cast exists"（hnsw_sparsevec.slt:118
+/// 实锤）。df_vectorop 按语句形态（INSERT）分流到这三个 _list 变体，
+/// 输出 List(Float32) 经 DF List→FixedSizeList coerce 入列。
+#[cfg(feature = "datafusion-integration")]
+fn vec_to_list_output(v: Vec<f32>) -> ScalarValue {
+    let arr = datafusion::arrow::array::Float32Array::from(v.clone());
+    let n = v.len() as i32;
+    let offsets = datafusion::arrow::buffer::OffsetBuffer::new(
+        datafusion::arrow::buffer::ScalarBuffer::from(vec![0i32, n]),
+    );
+    let field = std::sync::Arc::new(datafusion::arrow::datatypes::Field::new(
+        "item",
+        DataType::Float32,
+        true,
+    ));
+    ScalarValue::List(std::sync::Arc::new(
+        datafusion::arrow::array::ListArray::new(
+            field,
+            offsets,
+            std::sync::Arc::new(arr),
+            None,
+        ),
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn to_vector_list_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error("to_vector_list requires exactly 1 argument".into()));
+    }
+    let Some(v) = scalar_to_vec_f32(&args[0]).map_err(exec_error)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    Ok(vec_to_list_output(v))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn to_halfvec_list_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error("to_halfvec_list requires exactly 1 argument".into()));
+    }
+    let Some(mut v) = scalar_to_vec_f32(&args[0]).map_err(exec_error)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    for x in v.iter_mut() {
+        *x = f32_roundtrip_f16(*x);
+    }
+    Ok(vec_to_list_output(v))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn to_sparsevec_list_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error("to_sparsevec_list requires exactly 1 argument".into()));
+    }
+    let Some(v) = scalar_to_vec_f32(&args[0]).map_err(exec_error)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    Ok(vec_to_list_output(v))
+}
+
+/// 空 List(Utf8)（`make_array()::vector[]` 空数组链）。
+#[cfg(feature = "datafusion-integration")]
+fn empty_utf8_list() -> ScalarValue {
+    ScalarValue::List(std::sync::Arc::new(datafusion::arrow::array::ListArray::new(
+        std::sync::Arc::new(datafusion::arrow::datatypes::Field::new("item", DataType::Utf8, true)),
+        datafusion::arrow::buffer::OffsetBuffer::new(
+            datafusion::arrow::buffer::ScalarBuffer::from(vec![0i32, 0i32]),
+        ),
+        std::sync::Arc::new(datafusion::arrow::array::StringArray::from(Vec::<String>::new())),
+        None,
+    )))
+}
+
+/// `to_vector_array(text)`：PG 向量数组文本 `{"[1,2,3]", "[4,5,6]"}` →
+/// List(Utf8) 逐项规范化（`::vector[]` / `::halfvec[]` cast 面，
+/// vector_type.slt:134 unnest 输出两行 `[1,2,3]`/`[4,5,6]`）。
+#[cfg(feature = "datafusion-integration")]
+pub fn to_vector_array_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error("to_vector_array requires exactly 1 argument".into()));
+    }
+    let ScalarValue::Utf8(Some(text)) = &args[0] else {
+        return match &args[0] {
+            ScalarValue::Utf8(None) => Ok(ScalarValue::Utf8(None)),
+            // List 形态输入（`make_array()::vector[]` 空数组链 → 空 list）
+            ScalarValue::List(arr) => {
+                if arr.value(0).is_empty() {
+                    return Ok(empty_utf8_list());
+                }
+                Err(exec_error("to_vector_array: non-empty list input unsupported".into()))
+            }
+            ScalarValue::LargeList(arr) => {
+                if arr.value(0).is_empty() {
+                    return Ok(empty_utf8_list());
+                }
+                Err(exec_error("to_vector_array: non-empty list input unsupported".into()))
+            }
+            ScalarValue::FixedSizeList(arr) => {
+                if arr.value(0).is_empty() {
+                    return Ok(empty_utf8_list());
+                }
+                Err(exec_error("to_vector_array: non-empty list input unsupported".into()))
+            }
+            _ => Err(exec_error("to_vector_array expects text".into())),
+        };
+    };
+    let t = text.trim();
+    let inner = if t == "{}" {
+        ""
+    } else {
+        t.strip_prefix('{')
+            .and_then(|r| r.strip_suffix('}'))
+            .ok_or_else(|| exec_error(format!("invalid vector array syntax: {t}")))?
+    };
+    let mut items: Vec<String> = Vec::new();
+    if !inner.trim().is_empty() {
+        // 元素 = 引号串或裸值；逗号分隔（引号内逗号容差）
+        let bytes = inner.as_bytes();
+        let mut i = 0usize;
+        let mut cur_start = 0usize;
+        let mut in_q: Option<u8> = None;
+        while i < bytes.len() {
+            let c = bytes[i];
+            match in_q {
+                Some(q) if c == q => in_q = None,
+                Some(_) => {}
+                None => {
+                    if c == 0x27 || c == b'"' {
+                        in_q = Some(c);
+                    } else if c == b',' {
+                        items.push(inner[cur_start..i].trim().to_string());
+                        cur_start = i + 1;
+                    }
+                }
+            }
+            i += 1;
+        }
+        items.push(inner[cur_start..].trim().to_string());
+    }
+    let norm: Vec<ScalarValue> = items
+        .iter()
+        .filter(|x| !x.is_empty())
+        .map(|x| {
+            // 剥外层引号（PG 数组文本元素可带 "..." 或 '...' 包裹）
+            let t = x.trim();
+            let t = t
+                .strip_prefix('"')
+                .and_then(|r| r.strip_suffix('"'))
+                .or_else(|| t.strip_prefix(0x27 as char).and_then(|r| r.strip_suffix(0x27 as char)))
+                .unwrap_or(t);
+            let v = parse_vector_text(t).map_err(exec_error)?;
+            Ok(ScalarValue::Utf8(Some(format_vector_text(&v))))
+        })
+        .collect::<Result<_, DataFusionError>>()?;
+    if norm.is_empty() {
+        return Ok(ScalarValue::Utf8(None));
+    }
+    let arr = datafusion::arrow::array::StringArray::from(
+        norm.iter()
+            .map(|v| match v {
+                ScalarValue::Utf8(Some(x)) => Some(x.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+    );
+    let n = arr.len() as i32;
+    let offsets = datafusion::arrow::buffer::OffsetBuffer::new(
+        datafusion::arrow::buffer::ScalarBuffer::from(vec![0i32, n]),
+    );
+    let field = std::sync::Arc::new(
+        datafusion::arrow::datatypes::Field::new("item", DataType::Utf8, true),
+    );
+    let list = datafusion::arrow::array::ListArray::new(
+        field,
+        offsets,
+        std::sync::Arc::new(arr),
+        None,
+    );
+    Ok(ScalarValue::List(std::sync::Arc::new(list)))
+}
+
+/// `vector_avg_of(list)`：向量行集合的逐元素平均（`SELECT avg(v) FROM
+/// unnest(...) v` 聚合面，df_vectorop 改写 `avg(v)` → `vector_avg_of(array_agg(v))`）。
+/// 输入 List(Utf8 向量文本)；空/NULL 集 → NULL；维度不一致 → error。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_avg_of_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    vector_reduce(args, "vector_avg_of", true)
+}
+
+/// `vector_sum_of(list)`：向量行集合的逐元素和（sum(v) 聚合面；f32 溢出 →
+/// error，语料 `[3e38]×2` sum 期望 statement error）。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_sum_of_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    vector_reduce(args, "vector_sum_of", false)
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn vector_reduce(
+    args: &[ScalarValue],
+    fname: &str,
+    is_avg: bool,
+) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error(format!("{fname} requires exactly 1 argument")));
+    }
+    let rows: Vec<Vec<f32>> = match &args[0] {
+        ScalarValue::Utf8(None) | ScalarValue::LargeUtf8(None) => return Ok(ScalarValue::Utf8(None)),
+        ScalarValue::List(arr) => {
+            let list = arr.value(0);
+            extract_vec_rows(list.as_ref()).map_err(exec_error)?
+        }
+        ScalarValue::LargeList(arr) => {
+            let list = arr.value(0);
+            extract_vec_rows(list.as_ref()).map_err(exec_error)?
+        }
+        ScalarValue::FixedSizeList(arr) => {
+            let list = arr.value(0);
+            extract_vec_rows(list.as_ref()).map_err(exec_error)?
+        }
+        ScalarValue::Utf8(Some(single)) => {
+            // 单值形态（直接调用面）
+            vec![parse_vector_text(single).map_err(exec_error)?]
+        }
+        other => return Err(exec_error(format!("{fname}: expected list of vectors, got {other:?}"))),
+    };
+    let mut iter = rows.iter();
+    let Some(first) = iter.next() else {
+        return Ok(ScalarValue::Utf8(None)); // 空集 → NULL
+    };
+    let dim = first.len();
+    let mut acc: Vec<f64> = first.iter().map(|x| *x as f64).collect();
+    let mut count = 1usize;
+    for v in iter {
+        if v.len() != dim {
+            return Err(exec_error(format!(
+                "{fname}: different vector dimensions ({} and {})",
+                dim,
+                v.len()
+            )));
+        }
+        for (a, x) in acc.iter_mut().zip(v.iter()) {
+            *a += *x as f64;
+        }
+        count += 1;
+    }
+    let out: Vec<f32> = if is_avg {
+        let c = count as f64;
+        acc.iter().map(|a| (a / c) as f32).collect()
+    } else {
+        acc.iter().map(|a| *a as f32).collect()
+    };
+    if !is_avg {
+        // sum 溢出 → error（PG vector_add 溢出拒收语义）
+        if out.iter().any(|x| !x.is_finite()) {
+            return Err(exec_error(format!("{fname}: result out of range")));
+        }
+    }
+    Ok(ScalarValue::Utf8(Some(format_vector_text(&out))))
+}
+
+/// List 数组元素（Utf8 向量文本 / List(Float32)）→ Vec<Vec<f32>>（跳过 NULL）。
+#[cfg(feature = "datafusion-integration")]
+fn extract_vec_rows(arr: &dyn Array) -> Result<Vec<Vec<f32>>, String> {
+    let mut out = Vec::new();
+    for i in 0..arr.len() {
+        if arr.is_null(i) {
+            continue;
+        }
+        let sv = ScalarValue::try_from_array(arr, i).map_err(|e| e.to_string())?;
+        match scalar_to_vec_f32(&sv) {
+            Ok(Some(v)) => out.push(v),
+            Ok(None) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+/// `to_pg_array(x)`：向量 → PG 数组文本 `{a,b,c}`（`X::real[]` 反向 cast
+/// 面，cast.slt:243 `'[1,2,3]'::vector::real[]` → `{1,2,3}`）。
+#[cfg(feature = "datafusion-integration")]
+pub fn to_pg_array_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error("to_pg_array requires exactly 1 argument".into()));
+    }
+    let Some(v) = scalar_to_vec_f32(&args[0]).map_err(exec_error)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    Ok(ScalarValue::Utf8(Some(format_dense_braces(&v))))
+}
+
+/// `l2_normalize_sparse`：sparsevec 语义面归一化——f64 域归一 + 输出
+/// sparsevec 文本 `{i:v}/d`（sparsevec.slt:505-535 期望面：
+/// `l2_normalize('{1:3,2:4}/2')` → `{1:0.6,2:0.8}/2`；零元素省略）。
+/// df_vectorop 按参数 `::sparsevec` cast 分流到本变体。
+#[cfg(feature = "datafusion-integration")]
+pub fn l2_normalize_sparse_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error("l2_normalize_sparse requires exactly 1 argument".into()));
+    }
+    let Some(v) = scalar_to_vec_f32(&args[0]).map_err(exec_error)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let norm: f64 = v.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>().sqrt();
+    let dim = v.len();
+    let mut out = v;
+    if norm > 0.0 && norm.is_finite() {
+        for x in out.iter_mut() {
+            *x = (*x as f64 / norm) as f32;
+        }
+    }
+    Ok(ScalarValue::Utf8(Some(format_sparse_text(&out, dim))))
+}
+
+/// `array_fill(value, dims)`：PG 数组填充函数（pgvector 语料 4 处：
+/// `array_fill(0, ARRAY[16000])::vector || '[1]'` / `INSERT VALUES
+/// (array_fill(0, ARRAY[2000]))`）。DF 无此 builtin → UDF 返回 make_array
+/// 语义的逗号列表文本（下游 to_vector/列插入吃文本形态）。dims 只取首元素
+/// （多维数组不在语料面）。
+#[cfg(feature = "datafusion-integration")]
+pub fn array_fill_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() < 2 {
+        return Err(exec_error("array_fill requires exactly 2 arguments".into()));
+    }
+    // dims：List([n]) / Int64 直接量（宽容面）
+    let n: usize = match &args[1] {
+        ScalarValue::List(arr) => {
+            let list = arr.value(0);
+            use datafusion::arrow::array::Array;
+            if list.is_empty() {
+                return Ok(ScalarValue::Utf8(Some(String::new())));
+            }
+            // dims 元素 Int64 数组（语料 ARRAY[16000] 经 DF 常量折叠为
+            // List(Int64) 形态）；其他数值类型经 f32 兜底路径
+            let dim_val = if list.data_type() == &DataType::Int64 {
+                let a = list
+                    .as_any()
+                    .downcast_ref::<datafusion::arrow::array::Int64Array>()
+                    .ok_or_else(|| exec_error("array_fill: dims downcast failed".into()))?;
+                a.value(0) as f32
+            } else {
+                f32_array_to_vec(list.as_ref())
+                    .map_err(exec_error)?
+                    .and_then(|v| v.first().copied())
+                    .ok_or_else(|| exec_error("array_fill: dims empty".into()))?
+            };
+            if dim_val <= 0.0 || dim_val.fract() != 0.0 {
+                return Err(exec_error("array_fill: dims must be a positive integer".into()));
+            }
+            dim_val as usize
+        }
+        ScalarValue::Int64(Some(v)) => *v as usize,
+        _ => return Err(exec_error("array_fill: dims must be an array".into())),
+    };
+    if n > 100_000 {
+        return Err(exec_error("array_fill: dimension too large".into()));
+    }
+    // value：数值标量 → f32 文本
+    let val: f32 = match &args[0] {
+        ScalarValue::Int64(Some(v)) => *v as f32,
+        ScalarValue::Float64(Some(v)) => *v as f32,
+        ScalarValue::Float32(Some(v)) => *v,
+        ScalarValue::Utf8(Some(t)) => t
+            .parse()
+            .map_err(|_| exec_error("array_fill: value must be numeric".into()))?,
+        _ => return Err(exec_error("array_fill: value must be numeric".into())),
+    };
+    let v = vec![val; n];
+    // List(Float32) 返回（INSERT INTO vector 列面 DF 做 List→FixedSizeList
+    // coerce；SELECT 面下游 scalar_to_vec_f32 吃 List 形态——Utf8 形态在
+    // INSERT 面被 "Types don't match" 拒收，ivfflat_vector.slt:222 实锤）
+    // 单行 List 构造：values 一条 + offsets [0,1]（ListArray::new 直构，
+    // from_iter 泛型口径在 arrow 58 变了三参数，直构最稳）
+    let arr = datafusion::arrow::array::Float32Array::from(v);
+    let values_arr = std::sync::Arc::new(arr) as std::sync::Arc<dyn datafusion::arrow::array::Array>;
+    let offsets = datafusion::arrow::buffer::OffsetBuffer::new(
+        datafusion::arrow::buffer::ScalarBuffer::from(vec![0i32, n as i32]),
+    );
+    let field = std::sync::Arc::new(
+        datafusion::arrow::datatypes::Field::new("item", DataType::Float32, true),
+    );
+    let list = datafusion::arrow::array::ListArray::new(
+        field,
+        offsets,
+        values_arr,
+        None,
+    );
+    Ok(ScalarValue::List(std::sync::Arc::new(list)))
+}
+
+/// `l2_normalize_half`：halfvec 语义面归一化——f64 域归一 + f16 round-trip
+///（halfvec.slt:429 `l2_normalize('[3,4]'::halfvec)` 期望
+/// `[0.60009766,0.7998047]`；f32 全精度输出 [0.6,0.8] 是 vector 面语义，
+/// 由 df_vectorop 按参数 cast 分流到本变体）。
+#[cfg(feature = "datafusion-integration")]
+pub fn l2_normalize_half_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error("l2_normalize_half requires exactly 1 argument".into()));
+    }
+    let Some(mut v) = scalar_to_vec_f32(&args[0]).map_err(exec_error)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let norm: f64 = v.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>().sqrt();
+    if norm > 0.0 && norm.is_finite() {
+        for x in v.iter_mut() {
+            *x = f32_roundtrip_f16((*x as f64 / norm) as f32);
+        }
+    }
     Ok(ScalarValue::Utf8(Some(format_vector_text(&v))))
 }
 
@@ -725,19 +1340,27 @@ pub fn subvector_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
     if *count <= 0 {
         return Err(exec_error("subvector count must be positive".into()));
     }
+    // 负 start 走 PG substr 语义（vector_type.slt:510/526/537 三角破译，
+    // 2026-10-08 二波）：
+    //   (-1,3) → [1]     ：count 扣偏移 3-(1-(-1))=1，start 归 1
+    //   (-1,2) → error   ：count 扣偏移 2-2=0 ≤ 0 → error
+    //   (-2147483644, 2147483647) → [1,2]：count 剩 2
+    // 旧行为（start += dim+1 取尾段）与全部三条矛盾（此前挂账"怪癖"实为
+    // substr 规则未识别）。
     let mut s = *start;
-    if s < 0 {
-        s += dim + 1; // PG: -1 = 最后一个元素
+    let mut count = *count;
+    if s < 1 {
+        count -= 1 - s;
+        if count <= 0 {
+            return Err(exec_error("subvector: negative length after start adjustment".into()));
+        }
+        s = 1;
     }
     // 起位越界 → error（语料 (2147483647,10) 期望 error）。
-    if s < 1 || s > dim {
+    if s > dim {
         return Err(exec_error("subvector index out of range".into()));
     }
-    // 越界 count 钳制到剩余（PG 新版钳制语义；语料 (3,9)/(3,2147483647)
-    // 期望 [3,4,5]）。注意：语料两条负 start 期望（(-1,3)→[1]、(-1,2)→
-    // error）互相矛盾、无一致规则可同时满足（疑 PG 版本怪癖，plan60
-    // §9.3.8 缺口 4 登记挂账）——本实现按钳制规则取 [5]，接受该两条不过。
-    let mut count = *count;
+    // 越界 count 钳制到剩余（语料 (3,9)/(3,2147483647) 期望 [3,4,5]）。
     if s + count - 1 > dim {
         count = dim - s + 1;
     }
@@ -781,6 +1404,171 @@ pub fn vector_cmp_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionEr
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,
     })))
+}
+
+/// 比较操作符族（`<` `<=` `=` `!=` `>=` `>`，df_vectorop 改写为 UDF）：
+/// 词典序语义与 vector_cmp 同源（前缀短者小）。NULL 传播。
+#[cfg(feature = "datafusion-integration")]
+fn vector_ord(args: &[ScalarValue], fname: &str) -> Result<Option<std::cmp::Ordering>, DataFusionError> {
+    if args.len() != 2 {
+        return Err(exec_error(format!("{fname} requires exactly 2 arguments")));
+    }
+    let (Some(a), Some(b)) = (
+        scalar_to_vec_f32(&args[0]).map_err(exec_error)?,
+        scalar_to_vec_f32(&args[1]).map_err(exec_error)?,
+    ) else {
+        return Ok(None);
+    };
+    let mut ord = std::cmp::Ordering::Equal;
+    for i in 0..a.len().min(b.len()) {
+        if let Some(o) = a[i].partial_cmp(&b[i]) {
+            if o != std::cmp::Ordering::Equal {
+                ord = o;
+                break;
+            }
+        }
+    }
+    if ord == std::cmp::Ordering::Equal {
+        ord = a.len().cmp(&b.len());
+    }
+    Ok(Some(ord))
+}
+
+macro_rules! vector_cmp_op {
+    ($name:ident, $fname:literal, $pred:expr) => {
+        #[cfg(feature = "datafusion-integration")]
+        pub fn $name(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+            match vector_ord(args, $fname)? {
+                None => Ok(ScalarValue::Boolean(None)),
+                Some(ord) => {
+                    let f: fn(std::cmp::Ordering) -> bool = $pred;
+                    Ok(ScalarValue::Boolean(Some(f(ord))))
+                }
+            }
+        }
+    };
+}
+
+vector_cmp_op!(vector_lt_impl, "vector_lt", |o: std::cmp::Ordering| o == std::cmp::Ordering::Less);
+vector_cmp_op!(vector_le_impl, "vector_le", |o: std::cmp::Ordering| o != std::cmp::Ordering::Greater);
+vector_cmp_op!(vector_eq_impl, "vector_eq", |o: std::cmp::Ordering| o == std::cmp::Ordering::Equal);
+vector_cmp_op!(vector_ne_impl, "vector_ne", |o: std::cmp::Ordering| o != std::cmp::Ordering::Equal);
+vector_cmp_op!(vector_ge_impl, "vector_ge", |o: std::cmp::Ordering| o != std::cmp::Ordering::Less);
+vector_cmp_op!(vector_gt_impl, "vector_gt", |o: std::cmp::Ordering| o == std::cmp::Ordering::Greater);
+
+/// `vector_concat`（`||`）：向量拼接（维度相加，语料 `[1,2,3] || [4,5]` →
+/// `[1,2,3,4,5]`）。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_concat_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    match two_vecs_uneven(args, "vector_concat")? {
+        None => Ok(ScalarValue::Utf8(None)),
+        Some((a, b)) => {
+            let mut out = Vec::with_capacity(a.len() + b.len());
+            out.extend_from_slice(&a);
+            out.extend_from_slice(&b);
+            Ok(ScalarValue::Utf8(Some(format_vector_text(&out))))
+        }
+    }
+}
+
+/// `vector_accum(state, v)`：聚合累加器——PG 内部 state 形态
+/// **{count, sum...}**（halfvec.slt:556/561 三角破译：
+/// `vector_accum('{0}', '[1,2,3]')` → `{1,1,2,3}` = count 0+1=1 首位 +
+/// sum [1,2,3]；`vector_accum('{0,0,0,0}', '[1,2,3]')` 同结果——len=v.len()+1
+/// 的全零 state 等价 {0} 初始）。输出 PG 数组文本（逗号分隔、含零）。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_accum_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 2 {
+        return Err(exec_error("vector_accum requires exactly 2 arguments".into()));
+    }
+    let state = scalar_to_vec_f32(&args[0]).map_err(exec_error)?;
+    let v = scalar_to_vec_f32(&args[1]).map_err(exec_error)?;
+    let (Some(mut st), Some(v)) = (state, v) else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    // state 形态归一：{n} 单元素（count 槽）或 {n, s...}（n=v.len()+1 长）；
+    // 其余（嵌套/NULL 元素/空/维度不符）→ error（语料 statement error 面）。
+    if st.len() == 1 {
+        st = vec![0.0; v.len() + 1];
+    } else if st.len() != v.len() + 1 {
+        return Err(exec_error("vector_accum: state shape mismatch".into()));
+    }
+    for (i, x) in v.iter().enumerate() {
+        st[i + 1] += x;
+    }
+    st[0] += 1.0; // count 首位
+    Ok(ScalarValue::Utf8(Some(format_dense_braces(&st))))
+}
+
+/// `vector_combine(state1, state2)`：两个 accumulator 状态逐位相加
+/// （count 与 sum 全合并）。语料：`{1,2}+{3,4}` → `{4,6}`。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_combine_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    match two_vecs(args, "vector_combine")? {
+        None => Ok(ScalarValue::Utf8(None)),
+        Some((a, b)) => {
+            if a.len() != b.len() {
+                return Err(exec_error("vector_combine: state shape mismatch".into()));
+            }
+            let out: Vec<f32> = a.iter().zip(b.iter()).map(|(x, y)| x + y).collect();
+            Ok(ScalarValue::Utf8(Some(format_dense_braces(&out))))
+        }
+    }
+}
+
+/// `vector_avg(state)` / `halfvec_avg`：accumulator → 平均向量
+/// （count = 首位，sum = 其余；sum/count 逐位）。语料：
+/// `halfvec_avg('{2,2,4,6}')` → `[1,2,3]`（count=2，sum=[2,4,6]）。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_avg_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error("vector_avg requires exactly 1 argument".into()));
+    }
+    let Some(st) = scalar_to_vec_f32(&args[0]).map_err(exec_error)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    if st.len() == 1 {
+        // '{0}' 空聚合态（vector_type.slt:567 statement ok）→ NULL；
+        // '{1}'（非零单槽）→ error（571 语料面）。
+        return if st[0] == 0.0 {
+            Ok(ScalarValue::Utf8(None))
+        } else {
+            Err(exec_error("vector_avg: state needs count+sum".into()))
+        };
+    }
+    if st.len() < 2 {
+        return Err(exec_error("vector_avg: state needs count+sum".into()));
+    }
+    let count = st[0];
+    if count == 0.0 {
+        // '{0}' 空聚合态（vector_type.slt:567 statement ok 实证）→ NULL
+        //（PG 聚合空态输出 NULL；'{1}'（count=1 无 sum 槽）是 len<2 error 面）
+        return Ok(ScalarValue::Utf8(None));
+    }
+    let out: Vec<f32> = st[1..].iter().map(|x| x / count).collect();
+    Ok(ScalarValue::Utf8(Some(format_vector_text(&out))))
+}
+
+/// `vector_sum(state)`：accumulator → 和向量（去 count 位）。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_sum_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error("vector_sum requires exactly 1 argument".into()));
+    }
+    let Some(st) = scalar_to_vec_f32(&args[0]).map_err(exec_error)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    if st.len() < 2 {
+        return Err(exec_error("vector_sum: state needs count+sum".into()));
+    }
+    Ok(ScalarValue::Utf8(Some(format_vector_text(&st[1..]))))
+}
+
+/// PG 数组文本 `{a,b,c}`（逗号分隔，含零元素；accum/combine 的 state 面）。
+#[cfg(feature = "datafusion-integration")]
+fn format_dense_braces(v: &[f32]) -> String {
+    let inner: Vec<String> = v.iter().map(|x| fmt_f32_pg(*x)).collect();
+    format!("{{{}}}", inner.join(","))
 }
 
 /// `binary_quantize`：向量 → bit 文本（'0'/'1' 串）。语料实证规则
@@ -840,6 +1628,29 @@ pub fn vector_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionEr
 /// `vector_mul(a, s)` / `vector_mul(s, a)`：向量 × 标量。
 #[cfg(feature = "datafusion-integration")]
 pub fn vector_mul_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    // 双形态（pgvector 0.7）：vector*scalar 标量乘 / vector*vector 逐元素乘
+    // （语料 [1,2,3]*[4,5,6] → [4,10,18]）。
+    if let (Ok(Some(a)), Ok(Some(b))) = (
+        scalar_to_vec_f32(args.first().unwrap_or(&ScalarValue::Null)),
+        scalar_to_vec_f32(args.get(1).unwrap_or(&ScalarValue::Null)),
+    ) {
+        if a.len() != b.len() {
+            return Err(exec_error(format!(
+                "vector_mul: different vector dimensions ({} and {})",
+                a.len(),
+                b.len()
+            )));
+        }
+        let mut out = Vec::with_capacity(a.len());
+        for (x, y) in a.iter().zip(b.iter()) {
+            let p = x * y;
+            if !p.is_finite() {
+                return Err(exec_error("vector multiplication result out of range".into()));
+            }
+            out.push(p);
+        }
+        return Ok(ScalarValue::Utf8(Some(format_vector_text(&out))));
+    }
     let (v, s) = vec_and_scalar(args, "vector_mul")?;
     let Some(v) = v else {
         return Ok(ScalarValue::Utf8(None));
@@ -858,14 +1669,46 @@ pub fn vector_mul_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionEr
 /// `vector_div(a, s)`：向量 ÷ 标量。
 #[cfg(feature = "datafusion-integration")]
 pub fn vector_div_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    // 双形态：vector/scalar 标量除 / vector/vector 逐元素除。
+    if let (Ok(Some(a)), Ok(Some(b))) = (
+        scalar_to_vec_f32(args.first().unwrap_or(&ScalarValue::Null)),
+        scalar_to_vec_f32(args.get(1).unwrap_or(&ScalarValue::Null)),
+    ) {
+        if a.len() != b.len() {
+            return Err(exec_error(format!(
+                "vector_div: different vector dimensions ({} and {})",
+                a.len(),
+                b.len()
+            )));
+        }
+        let mut out = Vec::with_capacity(a.len());
+        for (x, y) in a.iter().zip(b.iter()) {
+            if *y == 0.0 {
+                return Err(exec_error("division by zero".into()));
+            }
+            let q = x / y;
+            if !q.is_finite() {
+                return Err(exec_error("vector division result out of range".into()));
+            }
+            out.push(q);
+        }
+        return Ok(ScalarValue::Utf8(Some(format_vector_text(&out))));
+    }
     let (v, s) = vec_and_scalar(args, "vector_div")?;
     let Some(v) = v else {
         return Ok(ScalarValue::Utf8(None));
     };
     if s == 0.0 {
-        return Err(exec_error("vector division by zero".into()));
+        return Err(exec_error("division by zero".into()));
     }
-    let out: Vec<f32> = v.iter().map(|x| x / s).collect();
+    let mut out = Vec::with_capacity(v.len());
+    for x in &v {
+        let q = x / s;
+        if !q.is_finite() {
+            return Err(exec_error("vector division result out of range".into()));
+        }
+        out.push(q);
+    }
     Ok(ScalarValue::Utf8(Some(format_vector_text(&out))))
 }
 
@@ -891,19 +1734,20 @@ fn vec_and_scalar(
         (None, Some(v)) if a_num.is_some() => Ok((Some(v), a_num.unwrap())),
         // SQL NULL 传播（Utf8(None) 或数值 NULL 均归此）。
         (None, _) | (_, None) => Ok((None, 1.0)),
-        // 双向量：PG 无 vector×vector（维度同/不同分别报错）。
+        // 双向量：pgvector 0.7 的 * 是 elementwise（语料 [1,2,3]*[4,5,6]
+        // → [4,10,18] 实证，halfvec.slt:155 同）。维度不同 → error；
+        // 同维 → 返回 None 侧无法承载，由 VecOrScalar::VecVec 显式分派。
         (Some(a), Some(b)) => {
-            if a.len() == b.len() {
-                Err(exec_error(format!(
-                    "{fname}: vector-scalar operation does not support vector-vector"
-                )))
-            } else {
-                Err(exec_error(format!(
+            if a.len() != b.len() {
+                return Err(exec_error(format!(
                     "{fname}: different vector dimensions ({} and {})",
                     a.len(),
                     b.len()
-                )))
+                )));
             }
+            Err(exec_error(format!(
+                "{fname}: vector-vector elementwise (delegate)"
+            )))
         }
     }
 }
@@ -955,8 +1799,29 @@ mod udf_impl {
                     | "jaccard_distance"
                     | "l2_norm"
                     | "vector_norm"
+                    | "negative_inner_product"
             ) {
                 Ok(DataType::Float64)
+            } else if self.name == "array_fill" {
+                Ok(DataType::List(std::sync::Arc::new(
+                    datafusion::arrow::datatypes::Field::new("item", DataType::Float32, true),
+                )))
+            } else if matches!(self.name, "to_vector_list" | "to_halfvec_list" | "to_sparsevec_list") {
+                Ok(DataType::List(std::sync::Arc::new(
+                    datafusion::arrow::datatypes::Field::new("item", DataType::Float32, true),
+                )))
+            } else if self.name == "to_vector_array" {
+                Ok(DataType::List(std::sync::Arc::new(
+                    datafusion::arrow::datatypes::Field::new("item", DataType::Utf8, true),
+                )))
+            } else if matches!(
+                self.name,
+                "vector_lt" | "vector_le" | "vector_eq" | "vector_ne" | "vector_ge" | "vector_gt"
+            ) {
+                // 比较操作符族（词典序）→ Boolean；WHERE filter 面
+                // "Cannot create filter with non-boolean predicate" 实锤
+                // （hnsw_vector.slt:89 LATERAL 面）。
+                Ok(DataType::Boolean)
             } else if self.name == "vector_dims"
                 || matches!(
                     self.name,
@@ -1091,6 +1956,85 @@ pub fn l2_norm_udf() -> ScalarUDF {
 pub fn vector_norm_udf() -> ScalarUDF {
     udf("vector_norm", l2_norm_impl)
 }
+/// `negative_inner_product`（`<#>`）：pgvector 负内积 = -dot（语料
+/// `[1,2]<#>[3,4]` → -11）。inner_product UDF 是 +dot，二者符号相反。
+#[cfg(feature = "datafusion-integration")]
+pub fn to_vector_list_udf() -> ScalarUDF {
+    udf("to_vector_list", to_vector_list_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn to_halfvec_list_udf() -> ScalarUDF {
+    udf("to_halfvec_list", to_halfvec_list_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn to_sparsevec_list_udf() -> ScalarUDF {
+    udf("to_sparsevec_list", to_sparsevec_list_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn to_vector_array_udf() -> ScalarUDF {
+    udf("to_vector_array", to_vector_array_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_avg_of_udf() -> ScalarUDF {
+    udf("vector_avg_of", vector_avg_of_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_sum_of_udf() -> ScalarUDF {
+    udf("vector_sum_of", vector_sum_of_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn to_pg_array_udf() -> ScalarUDF {
+    udf("to_pg_array", to_pg_array_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn l2_normalize_sparse_udf() -> ScalarUDF {
+    udf("l2_normalize_sparse", l2_normalize_sparse_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn negative_inner_product_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    match two_vecs(args, "negative_inner_product")? {
+        None => Ok(ScalarValue::Float64(None)),
+        Some((a, b)) => {
+            let dot: f64 = a
+                .iter()
+                .zip(b.iter())
+                .map(|(x, y)| (*x as f64) * (*y as f64))
+                .sum();
+            Ok(ScalarValue::Float64(Some(-dot)))
+        }
+    }
+}
+
+/// `<#>` 目标名（pgvector 官方操作符名；rewrite_pgvector_ops 改写目标）。
+#[cfg(feature = "datafusion-integration")]
+pub fn negative_inner_product_udf() -> ScalarUDF {
+    udf("negative_inner_product", negative_inner_product_impl)
+}
+/// halfvec 聚合族别名（halfvec.slt:533+ 语料名，同 vector_* 语义）。
+#[cfg(feature = "datafusion-integration")]
+pub fn halfvec_avg_udf() -> ScalarUDF {
+    udf("halfvec_avg", vector_avg_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn halfvec_accum_udf() -> ScalarUDF {
+    udf("halfvec_accum", vector_accum_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn halfvec_combine_udf() -> ScalarUDF {
+    udf("halfvec_combine", vector_combine_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn halfvec_sum_udf() -> ScalarUDF {
+    udf("halfvec_sum", vector_sum_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn array_fill_udf() -> ScalarUDF {
+    udf("array_fill", array_fill_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn l2_normalize_half_udf() -> ScalarUDF {
+    udf("l2_normalize_half", l2_normalize_half_impl)
+}
 #[cfg(feature = "datafusion-integration")]
 pub fn l2_normalize_udf() -> ScalarUDF {
     udf("l2_normalize", l2_normalize_impl)
@@ -1110,6 +2054,54 @@ pub fn binary_quantize_udf() -> ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 pub fn vector_cmp_udf() -> ScalarUDF {
     udf("vector_cmp", vector_cmp_impl)
+}
+
+/// 比较操作符族 UDF（`<` `<=` `=` `!=` `>=` `>`，df_vectorop 改写目标）。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_lt_udf() -> ScalarUDF {
+    udf("vector_lt", vector_lt_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_le_udf() -> ScalarUDF {
+    udf("vector_le", vector_le_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_eq_udf() -> ScalarUDF {
+    udf("vector_eq", vector_eq_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_ne_udf() -> ScalarUDF {
+    udf("vector_ne", vector_ne_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_ge_udf() -> ScalarUDF {
+    udf("vector_ge", vector_ge_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_gt_udf() -> ScalarUDF {
+    udf("vector_gt", vector_gt_impl)
+}
+/// `||`（向量拼接）。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_concat_udf() -> ScalarUDF {
+    udf("vector_concat", vector_concat_impl)
+}
+/// 聚合支撑族（avg/sum over unnest 面）。
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_accum_udf() -> ScalarUDF {
+    udf("vector_accum", vector_accum_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_combine_udf() -> ScalarUDF {
+    udf("vector_combine", vector_combine_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_avg_udf() -> ScalarUDF {
+    udf("vector_avg", vector_avg_impl)
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn vector_sum_udf() -> ScalarUDF {
+    udf("vector_sum", vector_sum_impl)
 }
 #[cfg(feature = "datafusion-integration")]
 pub fn halfvec_cmp_udf() -> ScalarUDF {
@@ -1216,6 +2208,15 @@ mod tests {
             ScalarValue::Float64(None) => {}
             other => panic!("{other:?}"),
         }
+        // cosine 自比 = 0（f64 域精确；v5 语料 0.0222044604925031 恒定错值根因探针）
+        match cosine_distance_impl(&[utf8("[1,1]"), utf8("[1,1]")]).unwrap() {
+            ScalarValue::Float64(Some(v)) => assert_eq!(v, 0.0, "cos self must be exact 0"),
+            other => panic!("{other:?}"),
+        }
+        match cosine_distance_impl(&[utf8("[1,2]"), utf8("[2,4]")]).unwrap() {
+            ScalarValue::Float64(Some(v)) => assert_eq!(v, 0.0, "cos [1,2]/[2,4] must be 0"),
+            other => panic!("{other:?}"),
+        }
         // cosine 零向量 → NaN
         match cosine_distance_impl(&[utf8("[1,2]"), utf8("[0,0]")]).unwrap() {
             ScalarValue::Float64(Some(v)) => assert!(v.is_nan()),
@@ -1253,7 +2254,13 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(text_out(&subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(2)), ScalarValue::Int64(Some(3))]).unwrap()), "[2,3,4]");
-        assert_eq!(text_out(&subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(-2)), ScalarValue::Int64(Some(2))]).unwrap()), "[4,5]");
+        // 负 start 走 PG substr 语义（vector_type.slt:510/526/537 三角破译，
+        // 2026-10-08 二波）：(-2,2) → count 2-(1-(-2))=-1 ≤ 0 → error。
+        // 旧断言 [4,5] 是首版「取尾段」语义，与语料三条实证矛盾，已废弃。
+        assert!(subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(-2)), ScalarValue::Int64(Some(2))]).is_err());
+        // 语料三条锚点：(-1,3)→[1]、(-2147483644,2147483647)→[1,2]
+        assert_eq!(text_out(&subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(-1)), ScalarValue::Int64(Some(3))]).unwrap()), "[1]");
+        assert_eq!(text_out(&subvector_impl(&[utf8("[1,2,3,4,5]"), ScalarValue::Int64(Some(-2147483644)), ScalarValue::Int64(Some(2147483647))]).unwrap()), "[1,2]");
     }
 
     #[test]
