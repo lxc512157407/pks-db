@@ -143,6 +143,11 @@ impl SqlCompatPlugin {
         // 这些形态基础转译器无法表达为纯 DSQP；plugin 路径无 DataFusion，故在此用
         // 引擎原语等价实现（见 lib_impl/dml_enh.rs）。
         if let Statement::Insert { 0: insert } = &statement {
+            // plan61 §六.1：RETURNING 优先于 INSERT..SELECT 判定（select 源 +
+            // RETURNING 的组合走 readback 诚实拒绝分支，而非 select 路径静默丢 returning）
+            if insert.returning.is_some() {
+                return self.handle_insert_returning(insert.clone()).await;
+            }
             if crate::lib_impl::dml_enh::is_insert_select(insert) {
                 return self.handle_insert_select(insert.clone()).await;
             }

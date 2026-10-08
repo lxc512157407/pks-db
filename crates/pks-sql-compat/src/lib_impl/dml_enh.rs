@@ -37,6 +37,190 @@ impl SqlCompatPlugin {
     /// projection **显式提取列名序**作为权威 in_cols，行内**按列名**取值（HashMap
     /// 键序无关），只有 AST 拿不到显式列名（表达式投影）时回退单行首行键序并在
     /// 多行时不做跨行列序假设——按名对齐。
+
+    /// plan61 §六.1（2026-10-08）：INSERT ... RETURNING——插入后按主键回读投影。
+    ///
+    /// 与 DELETE RETURNING（捕获式：先 SELECT 将删行再删）不同，INSERT 的行在
+    /// 插入前不存在——用**回读式**：①从 VALUES 提取用户主键值（多行逐行提）；
+    /// ②执行原 INSERT（复用基础转译器——它忽略 returning 产出纯 INSERT）；
+    /// ③按主键逐行 `SELECT <投影> WHERE pk = v` 回读返回。
+    ///
+    /// 键提取的两种形态：
+    /// - 有显式 PK 列值（INSERT 列单含 PK）：直接取；
+    /// - 无 PK 值（自增/代理键分配）：INSERT 前取表 max(pk)，插入后回读
+    ///   `pk > max` 的全部新行（单语句并发窗内本连接语义足够；批内多行同取）。
+    ///
+    /// 限制（诚实边界）：INSERT...SELECT 带 RETURNING 不经此路径（is_insert_select
+    /// 先拦截）；无 PK 且无自增键的表拒绝（无法定位新行）。
+    pub(crate) async fn handle_insert_returning(&self, insert: Insert) -> SqlResponse {
+        let start = std::time::Instant::now();
+        let table_name = match insert_table_name(&insert.table) {
+            Ok(n) => n,
+            Err(e) => return SqlResponse::error(format!("INSERT RETURNING: {e}")),
+        };
+        let returning = insert.returning.clone().unwrap_or_default();
+        if returning.is_empty() {
+            return SqlResponse::error("INSERT RETURNING requires a projection (e.g. RETURNING * or column list)".into());
+        }
+        // RETURNING 投影：通配符 → "*"，否则逐项拼接（DELETE RETURNING 同款）
+        let proj_sql = if returning.iter().any(|i| {
+            matches!(i, SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(_, _))
+        }) {
+            "*".to_string()
+        } else {
+            returning
+                .iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
+        // 1) 主键列 + VALUES 行的 PK 值提取
+        let pk_cols: Vec<String> = self
+            .db
+            .entity_graph_handle()
+            .get(&table_name)
+            .map(|e| {
+                e.fields
+                    .iter()
+                    .filter(|f| f.primary_key)
+                    .map(|f| f.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        // VALUES 行（多行逐行）；非 Values 源已被 is_insert_select 先拦（plugin 分发序）
+        let values_rows: Vec<Vec<&Expr>> = match &insert.source {
+            Some(q) => match q.body.as_ref() {
+                SetExpr::Values(v) => v.rows.iter().map(|r| r.iter().collect()).collect(),
+                _ => {
+                    return SqlResponse::error(
+                        "INSERT RETURNING with INSERT...SELECT source is not supported on the plugin path; use the HTTP /sql router path".into(),
+                    )
+                }
+            },
+            None => vec![],
+        };
+        let insert_cols: Vec<String> = insert.columns.iter().map(extract_object_name).collect();
+        // 用户是否显式给了 PK 值（列单含 PK 列且每行该位有值）
+        let pk_given = pk_cols.len() == 1
+            && !insert_cols.is_empty()
+            && values_rows.iter().all(|r| {
+                insert_cols
+                    .iter()
+                    .position(|c| c == &pk_cols[0])
+                    .is_some_and(|i| r.get(i).is_some())
+            });
+        // 显式 PK 场景：借用阶段物化各行的 PK 字面量（String），此后 insert 可 move
+        // 进转译器不再被借用。
+        let pk_literals: Vec<String> = if pk_given {
+            let pk_idx = insert_cols.iter().position(|c| c == &pk_cols[0]).unwrap();
+            values_rows
+                .iter()
+                .filter_map(|row| row.get(pk_idx))
+                .map(|pk_expr| match pk_expr {
+                    Expr::Value(v) => match &v.value {
+                        sqlparser::ast::Value::Number(n, _) => n.clone(),
+                        sqlparser::ast::Value::SingleQuotedString(s) => s.clone(),
+                        _ => pk_expr.to_string(),
+                    },
+                    other => other.to_string(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        // 2) 无显式 PK 值：插入前捕获 max(pk)（自增/代理键定位新行的水位线）。
+        //    ⚠️ plugin 路径 DSQP-only 无聚合——`SELECT max(...)` 翻译失败被静默
+        //    吞成 0 曾致全表回读（3 测试实锤）。改：全表 scan 取 pk 列在 Rust
+        //    侧求 max（行数有界场景可忍；语义精确不依赖聚合面）。
+        let watermark = if !pk_given && pk_cols.len() == 1 {
+            match self
+                .run_select(&format!(
+                    "SELECT {} FROM {}",
+                    pk_cols[0], table_name
+                ))
+                .await
+            {
+                Ok(rows) => rows
+                    .iter()
+                    .filter_map(|r| r.get(&pk_cols[0]))
+                    .filter_map(|v| v.as_i64())
+                    .max()
+                    .unwrap_or(0),
+                Err(_) => 0,
+            }
+        } else {
+            0
+        };
+
+        // 3) 执行原 INSERT（基础转译器忽略 returning，产出纯 INSERT 语义）
+        let insert_req = match translate_statement_to_dsqp_with_schema(
+            Statement::Insert { 0: insert },
+            &self.schema_lookup(),
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                return SqlResponse::error(format!("INSERT RETURNING: translate insert failed: {e}"))
+            }
+        };
+        match self.db.execute_async(insert_req).await {
+            Ok(r) if r.status == "success" => {}
+            Ok(r) => {
+                return SqlResponse::error(
+                    r.error.unwrap_or_else(|| "INSERT RETURNING: insert failed".into()),
+                )
+            }
+            Err(e) => return SqlResponse::error(format!("INSERT RETURNING: insert failed: {e}")),
+        }
+
+        // 4) 回读：显式 PK 逐行精确回读（pk_literals 已物化，无借用）；
+        //    水位线 WHERE pk > watermark（自增单调）
+        let mut returned: Vec<HashMap<String, Value>> = Vec::new();
+        if pk_given {
+            for pk_lit in &pk_literals {
+                let sel = format!(
+                    "SELECT {} FROM {} WHERE {} = '{}'",
+                    proj_sql, table_name, pk_cols[0], pk_lit
+                );
+                match self.run_select(&sel).await {
+                    Ok(mut rows) => returned.append(&mut rows),
+                    Err(e) => {
+                        return SqlResponse::error(format!(
+                            "INSERT RETURNING: readback failed: {e}"
+                        ))
+                    }
+                }
+            }
+        } else if pk_cols.len() == 1 {
+            let sel = format!(
+                "SELECT {} FROM {} WHERE {} > {}",
+                proj_sql, table_name, pk_cols[0], watermark
+            );
+            match self.run_select(&sel).await {
+                Ok(mut rows) => returned.append(&mut rows),
+                Err(e) => {
+                    return SqlResponse::error(format!("INSERT RETURNING: readback failed: {e}"))
+                }
+            }
+        } else {
+            // 无 PK 表：本路径无法定位新行，诚实拒绝（DSQP Insert 响应不含行键清单）
+            return SqlResponse::error(
+                "INSERT RETURNING requires a primary key (explicit value or auto-increment); PK-less tables are not supported on the plugin path".into(),
+            );
+        }
+
+        let n = returned.len();
+        let rows: Vec<Value> = returned.into_iter().map(|m| serde_json::json!(m)).collect();
+        SqlResponse {
+            success: true,
+            rows,
+            message: Some(format!("INSERT RETURNING: {n} row(s) returned")),
+            execution_time_us: Some(start.elapsed().as_micros() as u64),
+
+            batch: None,
+        }
+    }
     pub(crate) async fn handle_insert_select(&self, insert: Insert) -> SqlResponse {
         let start = std::time::Instant::now();
         let table_name = match insert_table_name(&insert.table) {
