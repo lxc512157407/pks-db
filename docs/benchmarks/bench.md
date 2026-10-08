@@ -148,11 +148,11 @@ Rust 允许在模块内写 `#[cfg(test)] mod tests { #[test] fn ... }` 做单元
 
 | 文件 | 测试函数 | 内容 | 实测耗时 |
 |------|---------|------|---------|
-| [src/crypto/ec_rcb.rs](../src/crypto/ec_rcb.rs) | `rcb_scalar_mul_matches_legacy_on_random_points` | 1024 个随机标量 × SM2 生成元 G，断言 RCB `scalar_mul` 与 legacy `ec_add_affine` 逐点完全相等 | ~382s（release） |
+| [ec_rcb.rs](../../crates/pks-crypto/src/crypto/ec_rcb.rs) | `rcb_scalar_mul_matches_legacy_on_random_points` | 1024 个随机标量 × SM2 生成元 G，断言 RCB `scalar_mul` 与 legacy `ec_add_affine` 逐点完全相等 | ~382s（release） |
 
 **重要性**：这是 Plan 14 S14.2 RCB 完备公式切换的**数学等价性保险**。日常回归不需要跑，但以下场景必须手动跑：
 - 首次验收 Plan 14 S14.2
-- 修改 `ec_rcb.rs` / `src/crypto/ec.rs` 的标量乘法路径后
+- 修改 `ec_rcb.rs` / `crates/pks-crypto/src/crypto/ec_rcb.rs` 的标量乘法路径后
 - 怀疑 RCB 实现有回归
 
 **启动方法**：

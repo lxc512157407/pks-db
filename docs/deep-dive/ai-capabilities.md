@@ -18,7 +18,7 @@
 
 ## Agent Memory System
 
-**源码位置**: [`src/storage/agent_memory.rs`](../../src/storage/agent_memory.rs)
+**源码位置**: [`agent_memory.rs`](../../crates/pks-ai/src/agent_memory.rs)
 
 PKS-DB 实现了完整的双层级 AI Agent 记忆系统。其设计结合了两大顶会论文的思想：Generative Agents（Park et al., UIST 2023）的"记忆检索与衰减"机制，以及 MemGPT（Packer et al., ICLR 2024）的"LLM 操作系统式"分级记忆管理。
 
@@ -46,7 +46,7 @@ pub struct MemoryEntry {
 | **短期记忆 (ShortTerm)** | 会话级 | 内存 + TTL 自动过期 | 当前对话上下文、临时偏好 |
 | **长期记忆 (LongTerm)** | 持久化 | 自动 BM25 + 向量索引 | 用户画像、历史事实 |
 
-短期记忆复用 [`storage::ttl`](../../src/storage/ttl.rs) 的自动过期机制；长期记忆持久化到磁盘并自动建立双索引（关键词 + 语义），支持混合检索。
+短期记忆复用 [`storage::ttl`](../../crates/pks-storage/src/ttl.rs) 的自动过期机制；长期记忆持久化到磁盘并自动建立双索引（关键词 + 语义），支持混合检索。
 
 ### 重要性计算
 
@@ -158,7 +158,7 @@ pub fn merge(&mut self, other: &OrSet) {
 
 ## Saga 补偿事务
 
-**源码位置**: [`src/storage/saga/`](../../src/storage/saga/)
+**源码位置**: [`saga/`](../../crates/pks-storage/src/saga/)
 
 PKS-DB 用 Saga 模式实现跨表/跨操作的长事务，核心是"正向执行 + 反向补偿"。
 
@@ -170,7 +170,7 @@ PKS-DB 用 Saga 模式实现跨表/跨操作的长事务，核心是"正向执�
 
 ### 执行流程
 
-[`executor.rs`](../../src/storage/saga/executor.rs) 中的 `SagaExecutor` 按以下流程编排：
+[`executor.rs`](../../crates/pks-storage/src/saga/executor.rs) 中的 `SagaExecutor` 按以下流程编排：
 
 ```
 1. 按 steps 数组顺序执行每个 DSQP 操作
@@ -197,7 +197,7 @@ pub fn failure_with_compensation(
 
 ## Pipeline 工作流
 
-**源码位置**: [`src/storage/pipeline.rs`](../../src/storage/pipeline.rs) · [`pipeline_condition.rs`](../../src/storage/pipeline_condition.rs)
+**源码位置**: [`pipeline.rs`](../../crates/pks-executor/src/pipeline/) · [`pipeline_ops.rs`](../../crates/pks-executor/src/pipeline/pipeline_ops.rs)
 
 Pipeline 是比 Saga 更通用的操作编排机制，支持串行/并行/条件/重试/循环。
 
@@ -301,31 +301,31 @@ if state.policy.max_qps > 0 {
 
 ### KG Reasoner（知识图谱推理引擎）
 
-**源码位置**: [`src/storage/kg_reasoner/`](../../src/storage/kg_reasoner/)
+**源码位置**: [`kg_reasoner/`](../../crates/pks-graph/src/storage/kg_reasoner/)
 
 基于 SIGMOD'25 "Atom" 论文设计，核心是三元组存储（Subject-Predicate-Object）+ 嵌入式推理。
 
 | 模块 | 功能 |
 |------|------|
-| [`graph.rs`](../../src/storage/kg_reasoner/graph.rs) | `KnowledgeGraph` 三元组存储 |
-| [`query.rs`](../../src/storage/kg_reasoner/query.rs) | SPARQL-like 模式查询（TriplePattern 匹配） |
-| [`reasoning.rs`](../../src/storage/kg_reasoner/reasoning.rs) | 前向链接推理、传递闭包计算 |
-| [`batch.rs`](../../src/storage/kg_reasoner/batch.rs) | 算子级批处理（BatchOp + ScheduleMode） |
-| [`manager.rs`](../../src/storage/kg_reasoner/manager.rs) | KgManager 统一管理 |
+| [`graph.rs`](../../crates/pks-graph/src/storage/kg_reasoner/graph.rs) | `KnowledgeGraph` 三元组存储 |
+| [`query.rs`](../../crates/pks-graph/src/storage/kg_reasoner/query.rs) | SPARQL-like 模式查询（TriplePattern 匹配） |
+| [`reasoning.rs`](../../crates/pks-graph/src/storage/kg_reasoner/reasoning.rs) | 前向链接推理、传递闭包计算 |
+| [`batch.rs`](../../crates/pks-graph/src/storage/kg_reasoner/batch.rs) | 算子级批处理（BatchOp + ScheduleMode） |
+| [`manager.rs`](../../crates/pks-graph/src/storage/kg_reasoner/manager.rs) | KgManager 统一管理 |
 
 ### Graph RAG（图增强检索）
 
-**源码位置**: [`src/storage/graph_rag/`](../../src/storage/graph_rag/)
+**源码位置**: [`graph_rag/`](../../crates/pks-graph/src/storage/graph_rag/)
 
 Graph RAG 通过知识图谱结构增强传统向量检索。
 
 | 模块 | 功能 |
 |------|------|
-| [`extractor.rs`](../../src/storage/graph_rag/extractor.rs) | 实体/关系抽取（共现窗口 + 模式匹配） |
-| [`ripple.rs`](../../src/storage/graph_rag/ripple.rs) | 语义涟漪搜索（BFS 多跳扩展 + 热点加成） |
-| [`community.rs`](../../src/storage/graph_rag/community.rs) | 社区发现（简化 Louvain 算法）用于摘要 |
-| [`rerank.rs`](../../src/storage/graph_rag/rerank.rs) | 图感知重排序（社区 + 连接度 + 路径验证） |
-| [`engine.rs`](../../src/storage/graph_rag/engine.rs) | GraphRagEngine 统一编排 |
+| [`extractor.rs`](../../crates/pks-graph/src/storage/graph_rag/extractor.rs) | 实体/关系抽取（共现窗口 + 模式匹配） |
+| [`ripple.rs`](../../crates/pks-graph/src/storage/graph_rag/ripple.rs) | 语义涟漪搜索（BFS 多跳扩展 + 热点加成） |
+| [`community.rs`](../../crates/pks-graph/src/storage/graph_rag/community.rs) | 社区发现（简化 Louvain 算法）用于摘要 |
+| [`rerank.rs`](../../crates/pks-graph/src/storage/graph_rag/rerank.rs) | 图感知重排序（社区 + 连接度 + 路径验证） |
+| [`engine.rs`](../../crates/pks-graph/src/storage/graph_rag/engine.rs) | GraphRagEngine 统一编排 |
 
 涟漪搜索是核心创新点：从查询实体出发，沿图谱边做 BFS 扩散，结合节点热度做衰减加权，实现多跳推理。
 
@@ -333,7 +333,7 @@ Graph RAG 通过知识图谱结构增强传统向量检索。
 
 ## Auto-Embedding 自动向量化
 
-**源码位置**: [`src/storage/auto_embed/`](../../src/storage/auto_embed/)
+**源码位置**: [`auto_embed/`](../../crates/pks-graph/src/storage/auto_embed/)
 
 零侵入式的自动向量化管线，当字段标记为 auto-embed 时，插入文本自动生成并存储向量。
 
@@ -347,9 +347,9 @@ Graph RAG 通过知识图谱结构增强传统向量检索。
 
 ### 核心组件
 
-- [`config.rs`](../../src/storage/auto_embed/config.rs)：`EmbedConfig`（provider、model、dim、batch_size）
-- [`manager.rs`](../../src/storage/auto_embed/manager.rs)：`AutoEmbedManager` — 插入时检测文本字段 → `provider.embed(text)` → 自动生成向量
-- [`provider.rs`](../../src/storage/auto_embed/provider.rs)：`EmbeddingProvider` trait，支持 `embed_batch()` 攒批推理
+- [`config.rs`](../../crates/pks-graph/src/storage/auto_embed/config.rs)：`EmbedConfig`（provider、model、dim、batch_size）
+- [`manager.rs`](../../crates/pks-graph/src/storage/auto_embed/manager.rs)：`AutoEmbedManager` — 插入时检测文本字段 → `provider.embed(text)` → 自动生成向量
+- [`provider.rs`](../../crates/pks-graph/src/storage/auto_embed/provider.rs)：`EmbeddingProvider` trait，支持 `embed_batch()` 攒批推理
 
 写入路径集成：
 

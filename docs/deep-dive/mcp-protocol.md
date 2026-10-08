@@ -19,7 +19,7 @@
 
 ## MCP Server 架构总览
 
-**源码位置**: [`src/mcp/`](../../src/mcp/)
+**源码位置**: [`src/mcp`](../../crates/pks-mcp/src/)
 
 PKS-DB 自研了轻量级 MCP 服务端，零额外依赖（仅 serde_json + tokio + hyper），将全部 DSQP 能力暴露给 AI Agent。
 
@@ -45,7 +45,7 @@ src/mcp/
 
 ### McpServer 主结构
 
-[`server/mod.rs`](../../src/mcp/server/mod.rs) 中的 `McpServer` 是核心入口：
+[`server/mod.rs`](../../crates/pks-mcp/src/server/mod.rs) 中的 `McpServer` 是核心入口：
 
 ```rust
 pub struct McpServer {
@@ -89,7 +89,7 @@ PKS-DB MCP 服务端实现 **2025-11-25** 协议版本，相比旧版 2024-11-05
 | **Streamable HTTP 传输** | 替代旧版 HTTP+SSE 双端点，统一为单一 `/mcp` 端点 |
 | **会话管理** | 通过 `Mcp-Session-Id` Header 管理有状态会话 |
 
-工具注解示例（来自 [`registry.rs`](../../src/mcp/server/registry.rs)）：
+工具注解示例（来自 [`registry.rs`](../../crates/pks-mcp/src/server/registry.rs)）：
 
 ```json
 "_meta": {
@@ -106,7 +106,7 @@ PKS-DB MCP 服务端实现 **2025-11-25** 协议版本，相比旧版 2024-11-05
 
 ## DSQP v1.5 智能路由层
 
-**源码位置**: [`server/tools.rs`](../../src/mcp/server/tools.rs) · [`tools_route.rs`](../../src/mcp/server/tools_route.rs) · [`tools_translate.rs`](../../src/mcp/server/tools_translate.rs)
+**源码位置**: [`server/tools/`](../../crates/pks-mcp/src/server/tools/) · [`tools_route.rs`](../../crates/pks-mcp/src/server/tools_route.rs) · [`tools_translate.rs`](../../crates/pks-mcp/src/server/tools_translate.rs)
 
 这是 MCP 层最核心的设计：将 AI 友好的 9 个高层操作智能路由到 65+ 个内部 `DsqpOperation`。
 
@@ -164,7 +164,7 @@ let fields = parse_select(arr, &table);
 
 ## 5 个 MCP 工具
 
-完整定义见 [`registry.rs`](../../src/mcp/server/registry.rs)。
+完整定义见 [`registry.rs`](../../crates/pks-mcp/src/server/registry.rs)。
 
 | 工具 | 说明 | 注解 |
 |------|------|------|
@@ -199,7 +199,7 @@ let fields = parse_select(arr, &table);
 
 ## Streamable HTTP 传输
 
-**源码位置**: [`http.rs`](../../src/mcp/http.rs) · [`http_session.rs`](../../src/mcp/http_session.rs) · [`http_sse.rs`](../../src/mcp/http_sse.rs)
+**源码位置**: [`http/`](../../crates/pks-mcp/src/http/) · [`http_session.rs`](../../crates/pks-mcp/src/http_session.rs) · [`http/handle.rs`](../../crates/pks-mcp/src/http/http_handle_request.rs)
 
 基于 Hyper 1.x 实现的 2025-11-25 Streamable HTTP 传输，替代旧版 HTTP+SSE 双端点模式。
 

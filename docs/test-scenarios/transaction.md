@@ -2,7 +2,7 @@
 
 > 基于 `docs/feature-inventory/transaction.md` 功能点盘点，本清单列出当前测试覆盖的场景、分支、错误路径、边界条件。
 > 关联铁律：铁律 23（功能保全）、铁律 17（测试编写规范）、铁律 24（全量编译验证）。
-> 主测试位置：`tests/transaction.rs`、`tests/plan0_transaction_equiv_tests.rs`、`tests/wal_tests.rs`、`src/storage/saga/tests.rs`、`src/storage/wal/tests.rs`、`tests/round8_p2_security_tests.rs`。
+> 主测试位置：`tests/transaction.rs`、`tests/plan0_transaction_equiv_tests.rs`、`tests/wal_tests.rs`、`crates/pks-storage/src/saga/tests.rs`、`crates/pks-storage/src/wal/tests.rs`、`tests/round8_p2_security_tests.rs`。
 > 盘点范围：S0.10 指定的 saga.rs / txn.rs / wal.rs 三个原始文件及其当前实现。
 
 ## 当前覆盖率

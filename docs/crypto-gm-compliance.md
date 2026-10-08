@@ -163,11 +163,11 @@ SM9 身份密码密钥封装（GB/T 38635）
 
 | 模块 | 测试类型 | 文件 |
 |:---|:---|:---|
-| SM2 | 单元测试 + 属性测试 | `src/crypto/sm2/tests/` |
-| SM3 | 边界测试 + GPU 批量 | `src/crypto/sm3/sm3_sm4_boundary_tests.rs` |
-| SM4 | CBC 向量测试 + AVX2 | `src/crypto/sm4/` |
-| SM9 | 配对正确性 + wrap/unwrap | `src/crypto/sm9/tests/` |
-| 常量时间 | 自定义时序验证 | `src/crypto/constant_time.rs` |
+| SM2 | 单元测试 + 属性测试 | `crates/pks-crypto/src/crypto/`（crypto_sm2_*_tests.rs 系列） |
+| SM3 | 边界测试 + GPU 批量 | `crates/pks-crypto/src/crypto/crypto_sm34_boundary_tests.rs` |
+| SM4 | CBC 向量测试 + AVX2 | `crates/pks-crypto/src/crypto/sm4` |
+| SM9 | 配对正确性 + wrap/unwrap | `crates/pks-crypto/src/crypto/`（crypto_sm9_*_tests.rs 系列） |
+| 常量时间 | 自定义时序验证 | `crates/pks-crypto/src/crypto/constant_time.rs` |
 
 ---
 

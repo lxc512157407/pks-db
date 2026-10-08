@@ -156,10 +156,10 @@ pub fn optimize_revisiting_pg(&mut self) -> RevisitingPgStats
 ## 验证方法
 
 源码位置参考：
-- PLA: `src/storage/learned_index_pla/pla.rs:80-253`
-- CrackIVF: `src/storage/vector/crack_ivf/core.rs:63-164` + `search.rs:13-92`
-- DABS: `src/storage/vector/hnsw/search_adaptive.rs:37-164`
-- LITune: `src/storage/vector/litune/q_learning.rs:54-300`
-- FastHNSW: `src/storage/vector/hnsw/optimize.rs:16-119`
+- PLA: `crates/pks-learned-index/src/storage/learned_index_pla/pla.rs`
+- CrackIVF: `crates/pks-vector/src/storage/vector/crack_ivf/core.rs` + `search.rs:13-92`
+- DABS: `crates/pks-vector/src/storage/vector/hnsw/search_adaptive.rs`
+- LITune: `crates/pks-vector/src/storage/vector/litune/q_learning.rs`
+- FastHNSW: `crates/pks-vector/src/storage/vector/hnsw/optimize.rs`
 
 每个实现都包含完整的算法逻辑、错误处理、测试用例和生产路径集成。

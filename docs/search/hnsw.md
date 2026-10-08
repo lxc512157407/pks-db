@@ -2,7 +2,7 @@
 
 Hierarchical Navigable Small World 图算法实现。
 
-**源码**: `src/storage/hnsw.rs`
+**源码**: `crates/pks-vector/src/storage/vector/hnsw/`
 
 ## 特性
 

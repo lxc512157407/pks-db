@@ -81,7 +81,7 @@
 
 ### A1 — GPU OnceLock
 
-- **核查结论**：`get_gpu_ctx()` 仅 **1 个直接调用点** + `with_gpu_lock()` **2 个间接点**（共 3 处，[public_api.rs](../src/storage/gpu/public_api.rs)）。**当前无任何驱动崩溃恢复 / hot-reload 代码路径**（重建需求是假设性的）。
+- **核查结论**：`get_gpu_ctx()` 仅 **1 个直接调用点** + `with_gpu_lock()` **2 个间接点**（共 3 处，[public_api.rs](../crates/pks-gpu/src/gpu/public_api.rs)）。**当前无任何驱动崩溃恢复 / hot-reload 代码路径**（重建需求是假设性的）。
 - **建议**：降级为"可接受现状"——OnceLock + STATIC_OK 标注对当前需求足够；改为 `Arc<RwLock<Option<…>>>` 属 YAGNI，**推迟到真有重建需求时**。
 
 ### #87 / #110 / #111 — 外包加锁（已正确）

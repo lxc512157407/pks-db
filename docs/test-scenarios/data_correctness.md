@@ -1,6 +1,6 @@
 # 数据正确性 测试场景清单
 
-> 关联模块：`PaxBackend`（`src/storage/pax_backend/`）、`BitcaskBackend`（`src/storage/bitcask_backend/`）、`compute_zone_map`
+> 关联模块：`PaxBackend`（`crates/pks-storage/src/pax_backend`）、`BitcaskBackend`（`crates/pks-bitcask/src/bitcask_backend`）、`compute_zone_map`
 > 关联铁律：铁律 23（功能保全，PAX 数据流模式）、铁律 3（Plan 3 P0 数据正确性修复）
 > 测试文件：`tests/data_correctness_tests.rs`
 

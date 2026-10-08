@@ -315,7 +315,7 @@ noop 建立权威）。对应生产侧两条可 grep 的行为标记：
    - `crates/pks-distributed/src/membership.rs` → §2
    - `crates/pks-common/src/wal.rs` 及 storage 恢复逻辑 → §3
    - `crates/pks-common/src/transaction.rs` 及并发控制层 → §4
-   - `crates/pks-distributed/src/election.rs` + `src/replication/election.rs` → §5（含 pre-vote 缝隙）
+   - `crates/pks-distributed/src/election.rs` + `crates/pks-distributed/src/replication/election.rs` → §5（含 pre-vote 缝隙）
    - `crates/pks-deterministic-sim/src/raft.rs`（生产同构参考模型）→ §6（`RaftMultiSlot` Safety）
    - `crates/pks-deterministic-sim/src/raft.rs` + `crates/pks-distributed/src/replication/`
      （含 `replication/replicate/progress.rs` 的 Figure 8 检查）→ §7（`RaftMultiSlot_live` Liveness + 假设桥）

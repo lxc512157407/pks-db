@@ -29,7 +29,7 @@
 | 类别 | 性质 | 代表 | 状态（2026-08-22） |
 |:---|:---|:---|:---|
 | A. 前后端断点 | bug 级：前端调用 404 | `PUT /api/crypto/sign`、`GET /api/crypto/env`、`/api/storage/stats\|test` | ✅ 已修复（plan26 阶段 0.2/0.3/0.4） |
-| B. 假热切换 | bug 级：能保存不生效 | `apply_config`（`src/engine/config.rs`）只消费 bitcask 5 项；hnsw/bm25/semantic_cache/learning/security 段只打 warn | ✅ 已清零（plan26 阶段 1.2 增量 diff + 阶段 2 A 类接线 / C 类明确拒绝 / unwired 提示） |
+| B. 假热切换 | bug 级：能保存不生效 | `apply_config`（`crates/pks-engine/src/builder/builder_config.rs`）只消费 bitcask 5 项；hnsw/bm25/semantic_cache/learning/security 段只打 warn | ✅ 已清零（plan26 阶段 1.2 增量 diff + 阶段 2 A 类接线 / C 类明确拒绝 / unwired 提示） |
 | C. 无入口配置域 | 功能缺失 | 限流/监控/WAL 攒批窗口/分层阈值/RLS 运行时切换/会话策略/hook 挂载视图/审计保留期 | ✅ 已补齐（plan26 阶段 3.1-3.9） |
 | D. 结构性缺陷 | 地基问题 | apply_config 命令式早退无原子性；dashboard dist 无嵌入载体（仅 dev 代理可用）；配置层级遮蔽无可视化 | ✅ 已修复（plan26 阶段 0.1 嵌入 + 1.2 + 3.1/3.2） |
 
@@ -61,5 +61,5 @@
 
 ## 附：初版判断依据（2026-08-09，历史存档）
 
-- 后端配置面：`examples/pks.toml` + `src/config/subconfigs.rs` + `src/config/env_override.rs` + `src/mcp/http.rs` API 端点
+- 后端配置面：`examples/pks.toml` + `crates/pks-config/src/subconfigs.rs` + `crates/pks-config/src/env_override.rs` + `crates/pks-mcp/src/http_helpers.rs` API 端点
 - 前端现状：`dashboard/src/App.tsx` 路由 + `dashboard/src/pages/*.tsx` 逐页核验 + `dashboard/src/lib/api.ts`

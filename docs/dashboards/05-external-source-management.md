@@ -2,7 +2,7 @@
 
 > ✅ **已实现（2026-08-21 复核关闭）**：`ExternalSources.tsx` 已落地（注册/测试连接/编辑/注销/本地化/联邦查询）。本文转为历史规格参考。
 >
-> **优先级**：🟠 P1　|　**对应后端**：`src/mcp/admin/` foreign table API
+> **优先级**：🟠 P1　|　**对应后端**：`crates/pks-mcp/src/admin` foreign table API
 > **前端现状（2026-08-09 初版）**：`ExternalSources.tsx` 无编辑、无连接测试。
 
 ---

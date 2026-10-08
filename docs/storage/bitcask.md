@@ -2,7 +2,7 @@
 
 基于日志结构合并的 Key-Value 存储引擎。
 
-**源码**: `src/storage/bitcask/`
+**源码**: `crates/pks-bitcask/src/bitcask`
 
 ## 核心特性
 

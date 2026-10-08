@@ -2,7 +2,7 @@
 
 BM25 文本 + HNSW 向量 → RRF 融合。
 
-**源码**: `src/executor.rs` (execute_hybrid_search)
+**源码**: `crates/pks-executor/src/dispatch/` (execute_hybrid_search)
 
 ## 算法
 

@@ -3,7 +3,7 @@
 > **⚡ 当前状态（2026-08-09 更新）**：本设计已落地。`PksHook` trait + `HookRegistry`
 > 已是唯一钩子体系。下文 §1 的 6 trait 基线表中，**4 个已删**
 > （`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook`
-> + `HookManager`），逻辑内联进适配器（今 `src/hooks/adapters/` 目录，按插件分文件；
+> + `HookManager`），逻辑内联进适配器（今 `crates/pks-engine/src/hooks/adapters/` 目录，按插件分文件；
 > 当时 8 个 PksHook 实现，现全量清册 grep `impl PksHook for` 取得）；
 > §7 平替步骤 1-6 全部执行完毕。**仅保留** `WriteLogger`（审计 logger trait，被
 > 审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装，

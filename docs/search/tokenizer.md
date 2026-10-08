@@ -2,7 +2,7 @@
 
 AC 自动机 + 共现统计的自适应中文分词器。
 
-**源码**: `src/storage/bm25.rs` (CjkTokenizer)
+**源码**: `crates/pks-fulltext/src/tokenizer/` (CjkTokenizer)
 
 ## 工作原理
 

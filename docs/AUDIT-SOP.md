@@ -373,7 +373,7 @@ PR 作者自检(合入前打勾;答不上来就标"需审核者重点看",不要
 
 | # | 债项 | 门禁命令(在仓库根执行) | 通过标准 |
 |:---:|:---|:---|:---|
-| 1 | 注释撒谎 | `grep -rn "不需要保留" src/ crates/ --include='*.rs'` | 0 条(2026-09-05 修正:原命令指向的 `src/error.rs`/`src/mcp/server/mod.rs` 已随模块化消失,错误体系今在 `crates/pks-common/src/error.rs` 的 `PksError`——门禁曾空转;"not implemented" 移出本门,合法错误消息含此串,骨架标记归门 4) |
+| 1 | 注释撒谎 | `grep -rn "不需要保留" src/ crates/ --include='*.rs'` | 0 条(2026-09-05 修正:原命令指向的 `src/error.rs`/`crates/pks-mcp/src/server/mod.rs` 已随模块化消失,错误体系今在 `crates/pks-common/src/error.rs` 的 `PksError`——门禁曾空转;"not implemented" 移出本门,合法错误消息含此串,骨架标记归门 4) |
 | 2 | 错误链拍平 | `grep -rn 'StorageError(format!' src/ crates/ --include='*.rs' \| grep -E '\\{e\\}\|\\{err\\}\|\\{io_err\\}'` | 0 条(外部库错误必须走 `#[from]` 类型化变体;纯业务逻辑"表/任务/模板不存在"允许 `StorageError(format!`)。2026-09-05 全仓核验:`StorageError(format!` 共 19 处均为合法业务断言,违例 0——原命令只扫 `src/` 属范围失真,已修正为全仓) |
 | 3 | 测试命名 | `find src -name 'bughunt*'` | 0 个(新测试进 `tests/` 或用描述性模块名,如 `scan_columns_p0_regression.rs`) |
 | 4 | 死代码/skeleton | `grep -rn 'unimplemented!\|todo!\|panic!("not implemented"' src/ --include='*.rs'` | 0 条 |

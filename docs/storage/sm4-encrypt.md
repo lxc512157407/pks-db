@@ -2,7 +2,7 @@
 
 符合国密标准 GM/T 0009 的透明加密层。
 
-**源码**: `src/storage/sm4_encrypt.rs`
+**源码**: `crates/pks-crypto/src/crypto/sm4/gcm/`
 
 ## 密文格式
 

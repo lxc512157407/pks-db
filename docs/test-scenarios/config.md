@@ -1,6 +1,6 @@
 # 配置系统 测试场景清单
 
-> 关联模块：`src/config/`（`PksConfig` / `ConfigHierarchy` / `ConfigOverride` / 环境变量覆盖）
+> 关联模块：`src/config`（`PksConfig` / `ConfigHierarchy` / `ConfigOverride` / 环境变量覆盖）
 > 关联铁律：铁律 19（错误链 Display/Debug）、铁律 20（环境变量覆盖）、铁律 1（Plan 1 配置与错误处理）
 > 主测试文件：`tests/config_tests.rs`；交叉引用：`tests/config_env_override_tests.rs`、`tests/config_hierarchy_tests.rs`、`tests/config_merge_tests.rs`、`tests/config_migration_tests.rs`、`tests/config_override_tests.rs`、`tests/config_subconfigs_tests.rs`
 

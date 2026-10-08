@@ -29,11 +29,11 @@
 
 PKS-DB 的 Bitcask 引擎基于 **Append-Only Log + 内存哈希索引 + mmap 零拷贝读** 架构，借鉴 emdb 的设计思想并做了四项关键改进。
 
-> 源码目录：[`src/storage/bitcask/`](../../src/storage/bitcask/)
+> 源码目录：[`bitcask/`](../../crates/pks-bitcask/src/bitcask/)
 
 ### PksEngine 结构体
 
-引擎核心定义在 [`engine/mod.rs`](../../src/storage/bitcask/engine/mod.rs)：
+引擎核心定义在 [`engine/mod.rs`](../../crates/pks-bitcask/src/bitcask/engine/mod.rs)：
 
 ```rust
 pub struct PksEngine {
@@ -53,7 +53,7 @@ pub struct PksEngine {
 
 ### 二进制帧格式
 
-帧格式定义在 [`format/constants.rs`](../../src/storage/bitcask/format/constants.rs) 和 [`format/encode.rs`](../../src/storage/bitcask/format/encode.rs)：
+帧格式定义在 [`format/constants.rs`](../../crates/pks-bitcask/src/bitcask/format/constants.rs) 和 [`format/encode.rs`](../../crates/pks-bitcask/src/bitcask/format/encode.rs)：
 
 ```
 ┌──────────┬──────────────┬─────────────┬──────────┐
@@ -79,7 +79,7 @@ pub struct PksEngine {
 [tag:1][ns_id:2][key_len:2][key:N][value_len:4][value:M][expires_at:8]
 ```
 
-编码实现（[`encode.rs`](../../src/storage/bitcask/format/encode.rs)）：
+编码实现（[`encode.rs`](../../crates/pks-bitcask/src/bitcask/format/encode.rs)）：
 
 ```rust
 pub fn encode_insert_payload(
@@ -104,7 +104,7 @@ pub fn encode_insert_payload(
 
 ### 零拷贝读取
 
-读取路径定义在 [`engine/get.rs`](../../src/storage/bitcask/engine/get.rs)，核心是通过 mmap 直接操作映射的内存区域，无需分配额外缓冲：
+读取路径定义在 [`engine/get.rs`](../../crates/pks-bitcask/src/bitcask/engine/get.rs)，核心是通过 mmap 直接操作映射的内存区域，无需分配额外缓冲：
 
 ```rust
 pub fn get(&self, ns_name: &str, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
@@ -150,7 +150,7 @@ pub fn get(&self, ns_name: &str, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
 
 ### Group Commit 写入
 
-Journal 核心定义在 [`journal/core.rs`](../../src/storage/bitcask/journal/core.rs) 和 [`journal/types.rs`](../../src/storage/bitcask/journal/types.rs)。
+Journal 核心定义在 [`journal/`](../../crates/pks-bitcask/src/bitcask/journal/) 和 [`journal/types.rs`](../../crates/pks-bitcask/src/bitcask/journal/types.rs)。
 
 三种同步策略：
 
@@ -206,7 +206,7 @@ pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {
 
 ### Region 轮转机制
 
-Region 管理器定义在 [`region/manager/`](../../src/storage/bitcask/region/manager/) 目录。当 Region 文件达到 `DEFAULT_MAX_REGION_BYTES`（默认 **64MB**）时触发轮转：
+Region 管理器定义在 [`region/manager/`](../../crates/pks-bitcask/src/bitcask/region/manager/) 目录。当 Region 文件达到 `DEFAULT_MAX_REGION_BYTES`（默认 **64MB**）时触发轮转：
 
 ```rust
 pub(crate) fn rotate_if_needed(&self, region_id: u16, journal: &Journal) -> std::io::Result<()> {
@@ -249,7 +249,7 @@ pub struct RegionMeta {
 
 ### WiscKey KV 分离
 
-Value Log 管理器定义在 [`vlog/manager.rs`](../../src/storage/bitcask/vlog/manager.rs) 和 [`vlog/types.rs`](../../src/storage/bitcask/vlog/types.rs)。
+Value Log 管理器定义在 [`vlog/manager.rs`](../../crates/pks-bitcask/src/bitcask/vlog/manager.rs) 和 [`vlog/types.rs`](../../crates/pks-bitcask/src/bitcask/vlog/types.rs)。
 
 当 value 大小 **≥ 4096 字节**（`SEPARATION_THRESHOLD`）时，将 value 写入独立的 vLog segment，主日志只存储 10 字节的引用：
 
@@ -267,7 +267,7 @@ VLog 读取路径采用三级缓存策略：先查 **moka LRU 热值缓存**（�
 
 ### 字段索引与倒排
 
-字段索引管理器定义在 [`field_index/manager.rs`](../../src/storage/bitcask/field_index/manager.rs)：
+字段索引管理器定义在 [`field_index/manager.rs`](../../crates/pks-bitcask/src/bitcask/field_index/manager.rs)：
 
 ```rust
 pub struct FieldIndexManager {
@@ -288,7 +288,7 @@ pub struct FieldIndexManager {
 
 ### 分片哈希索引
 
-内存哈希索引定义在 [`index/shard.rs`](../../src/storage/bitcask/index/shard.rs)，采用 64 分片设计：
+内存哈希索引定义在 [`index/shard.rs`](../../crates/pks-bitcask/src/bitcask/index/shard.rs)，采用 64 分片设计：
 
 ```rust
 pub(crate) const NUM_SHARDS: usize = 64;
@@ -316,11 +316,11 @@ PKS-DB 采用级联过滤架构加速查询：**Bloom Filter**（快速负向查
 
 ## PAX 列存引擎
 
-PAX（Partition Attributes Across）是混合行列存储格式，将数据组织为列式块。源码在 [`src/storage/pax_backend/`](../../src/storage/pax_backend/)。
+PAX（Partition Attributes Across）是混合行列存储格式，将数据组织为列式块。源码在 [`crates/pks-storage/src/pax_backend`](../../crates/pks-storage/src/pax_backend/)。
 
 ### PaxTable 结构
 
-定义在 [`pax_table.rs`](../../src/storage/pax_backend/pax_table.rs)：
+定义在 [`pax_table/`](../../crates/pks-storage/src/pax_backend/pax_table/)：
 
 ```rust
 pub struct PaxTable {
@@ -337,7 +337,7 @@ pub struct PaxTable {
 }
 ```
 
-每个 PaxBlock 存储固定 1024 行的列式数据（定义在 [`pax_blocks.rs`](../../src/storage/pax_backend/pax_blocks.rs)）：
+每个 PaxBlock 存储固定 1024 行的列式数据（定义在 [`pax_blocks/`](../../crates/pks-storage/src/pax_backend/pax_blocks/)）：
 
 ```rust
 pub struct PaxBlock {
@@ -352,7 +352,7 @@ pub struct PaxBlock {
 
 ### 写入缓冲与旋转
 
-写入采用行格式缓冲，满后旋转为列式块（[`pax_table_write.rs`](../../src/storage/pax_backend/pax_table_write.rs)）：
+写入采用行格式缓冲，满后旋转为列式块（[`pax_table_write/`](../../crates/pks-storage/src/pax_backend/pax_table_write/)）：
 
 ```rust
 pub fn insert_row(&mut self, key: i64, values: HashMap<String, Value>) {
@@ -385,7 +385,7 @@ pub fn insert_row(&mut self, key: i64, values: HashMap<String, Value>) {
 
 ### 列扫描与延迟物化
 
-PAX 引擎支持列裁剪扫描（[`pax_table_scan.rs`](../../src/storage/pax_backend/pax_table_scan.rs)），只反序列化查询涉及的列：
+PAX 引擎支持列裁剪扫描（[`pax_table_scan/`](../../crates/pks-storage/src/pax_backend/pax_table_scan/)），只反序列化查询涉及的列：
 
 !!! info "延迟物化（Late Materialization）"
     传统行存需要组装完整行才能过滤。PAX 引擎先在列级别执行过滤条件，利用 Zone Map 快速跳过不匹配的块，只有满足条件的行才组装为完整记录。这大幅减少了不必要的数据读取和反序列化开销。

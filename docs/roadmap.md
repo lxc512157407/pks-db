@@ -24,7 +24,7 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 | **国密强制** | 必须支持 SM2/SM3/SM4/SM9，通过商用密码产品认证（密评） | ✅ 自研国密全栈 |
 | **全栈适配** | 从 CPU 到 OS 到 DB 全线自主可控（鲲鹏/飞腾/麒麟/统信） | ✅ 纯 Rust，跨平台 |
 | **供应链安全** | 关键技术不受制于人，建立自主性评估机制 | ✅ 无外国核心依赖 |
-| **等保 2.0** | 等保三级以上 + 关基安全保护 | ✅ SM4-XTS 磁盘加密（W9, [xts.rs](../src/crypto/sm4/xts.rs)）+ SM9-CP-ABE 属性基加密（W11, [cp_abe/mod.rs](../src/crypto/sm9/cp_abe/mod.rs)，[Partial] 简化实现：AND 门） |
+| **等保 2.0** | 等保三级以上 + 关基安全保护 | ✅ SM4-XTS 磁盘加密（W9, [xts.rs](../crates/pks-crypto/src/crypto/sm4/xts.rs)）+ SM9-CP-ABE 属性基加密（W11, [cp_abe/mod.rs](../crates/pks-crypto/src/crypto/sm9/cp_abe/mod.rs)，[Partial] 简化实现：AND 门） |
 
 ### 为什么核心组件必须自己实现
 
@@ -36,7 +36,7 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 | 全文检索 | Tantivy（Elastic）、Lucene | BM25 + Zone Map | ✅ 已实现 |
 | 图数据库 | Neo4j、Gremlin | GraphIndex + HNSW | ✅ 已实现 |
 | 查询引擎 | DataFusion（Apache）、Polars | DSQP 直译执行 | ✅ 已实现 |
-| 事务 | — | MVCC + Saga | ⚠️ Saga ✅ 已实现；MVCC 未实现（仅 snapshot HashMap 回滚，见 [transaction.rs](../src/storage/pks_backend/transaction.rs)） |
+| 事务 | — | MVCC + Saga | ⚠️ Saga ✅ 已实现；MVCC 未实现（仅 snapshot HashMap 回滚，见 [transaction/](../crates/pks-executor/src/transaction/)） |
 
 **允许使用的第三方 crate（分层口径，2026-09-25 宪法修订——BATCH-42）**：
 - **核心路径红线不变**：存储/检索/加密/事务引擎核心（bitcask、PAX、HNSW/BM25、国密、Raft、DSQP executor）零外国核心依赖，一律自研——这是信创红线，未动。
@@ -249,7 +249,7 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 | **Quake** | SIGMOD 2026 | 按查询负载自动 split/merge 分区 | ✅ v0.7.1 |
 | **PDX** | SIGMOD 2025 (CWI) | 维度垂直存储，比 SIMD 快 40% | ✅ v0.6.2 |
 | **MicroNN** | SIGMOD 2025 (Apple) | 嵌入式混合搜索优化器 | ✅ v0.6.2 |
-| **SVFusion** | VLDB 2026 | CPU-GPU-Disk 协同实时搜索，20.9x 吞吐 | ⚠️ v5.2 [Stub]（CPU 模拟实现，GPU/Disk 为占位代码，见 [svfusion/engine.rs:10-13](../src/storage/vector/svfusion/engine.rs#L10-L13)） |
+| **SVFusion** | VLDB 2026 | CPU-GPU-Disk 协同实时搜索，20.9x 吞吐 | ⚠️ v5.2 [Stub]（CPU 模拟实现，GPU/Disk 为占位代码，见 [svfusion/engine.rs:10-13](../crates/pks-vector/src/storage/vector/svfusion/engine.rs#L10-L13)） |
 | **DiskANN** | — | 磁盘向量索引（Vamana 图 + PQ） | ✅ v3.7 |
 | **Turbocharging** | VLDB 2025 (首尔大学) | SSD 批量预取 + 空间感知，11.1x 吞吐 | ✅ v3.7 |
 | **AlayaLaser** | SIGMOD 2026 | SSD 向量索引布局优化 | ✅ v4.0 |
@@ -294,7 +294,7 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 | **Lethe** | KDD 2026 | 防灾难性遗忘 | ✅ v0.8.0 |
 | **UTune** | arXiv 2026 (复旦+MSRA) | 不确定性索引调优 | ✅ v0.7.1 |
 
-> **实现说明**：上表"采纳状态"指**采纳论文核心思想**，源码标注为 `[Partial]`（简化实现），非完整论文算法复现。例如 ESTune 用线性外推替代贝叶斯传播、NeurDB 漂移检测用阈值比较替代分布距离度量。详见 `src/storage/vector/self_learning/` 各子模块注释。
+> **实现说明**：上表"采纳状态"指**采纳论文核心思想**，源码标注为 `[Partial]`（简化实现），非完整论文算法复现。例如 ESTune 用线性外推替代贝叶斯传播、NeurDB 漂移检测用阈值比较替代分布距离度量。详见 `crates/pks-vector/src/storage/vector/self_learning/` 各子模块注释。
 
 ### 全文检索与混合搜索（6 篇）
 
@@ -330,7 +330,7 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 
 | 论文 | 会议 | 核心思想 | 采纳状态 |
 |------|------|----------|----------|
-| **DBSP** | VLDB 2025 | 增量物化视图 | ✅ v3.8 [Full]（zset_view.rs [Full]：zero/add/neg/integrate/differentiate 完整代数 + 接入 DsqpExecutor；materialized_view.rs [Partial]：投影/过滤/聚合增量维护） |
+| **DBSP** | VLDB 2025 | 增量物化视图 | ✅ v3.8 [Full]（zset_view.rs [Full]：zero/add/neg/integrate/differentiate 完整代数 + 接入 DsqpExecutor；`crates/pks-matview`（plan34 拆分后原 materialized_view.rs）[Full]：投影/过滤/聚合三态增量维护 + 2026-10-03 router MATERIALIZED: marker 全链路接线，见 design/combo-route-execution-20261003.md） |
 | **FFX** | SIGMOD 2026 | 向量化 JOIN 执行 | ✅ v3.8 [Full]（ffx_engine.rs [Full]：位图引擎 + 向量化批量评估；join/mod.rs [Full]：FFX 位图预过滤 + Hash Join，target_filters 真实生效；columnar_join.rs [Full]：列式 key JOIN 算法） |
 | **TranSQL+** | SIGMOD 2025 | LLM 编译为关系查询 | ✅ v5.2 |
 | **SmartCache** | NeurIPS 2025 | 上下文感知多轮缓存 | ✅ v0.7.1 |
@@ -727,7 +727,7 @@ Select, Insert, **Upsert**, Update, Delete, Aggregate, VectorSearch, TextSearch,
 - `execute_insert()` — 单请求批量插入多行（支持 data 数组，自动索引向量 + BM25）
 - `execute_upsert()` — 基于 id/_id 判断存在性，存在则更新，不存在则插入
 
-**审计补救（W8, 2026-07-02）**：已新增独立的 `BulkInsert` / `BulkUpsert` DSQP 操作枚举变体（见 [operation.rs:18-25](../src/protocol/operation.rs#L18-L25)），dispatch 路由接入（[dispatch.rs:216-217](../src/executor/dispatch.rs#L216-L217)），ChangeEvent 分发覆盖（[dispatch_post.rs:300-301](../src/executor/dispatch_post.rs#L300-L301)）。当前复用 execute_insert/execute_upsert 批量路径，未来可做单次 WAL fsync 优化。新增 tests/bulk_operation_boundary_tests.rs（8 测试全绿）。
+**审计补救（W8, 2026-07-02）**：已新增独立的 `BulkInsert` / `BulkUpsert` DSQP 操作枚举变体（见 [operation.rs:18-25](../src/protocol/operation.rs#L18-L25)），dispatch 路由接入（[dispatch.rs:216-217](../crates/pks-executor/src/dispatch.rs#L216-L217)），ChangeEvent 分发覆盖（[dispatch_post.rs:300-301](../crates/pks-executor/src/dispatch_post.rs#L300-L301)）。当前复用 execute_insert/execute_upsert 批量路径，未来可做单次 WAL fsync 优化。新增 tests/bulk_operation_boundary_tests.rs（8 测试全绿）。
 
 **DSQP 请求示例**：
 ```json
@@ -748,12 +748,12 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 ```
 
 **实现**（IO 层，真实存在）：
-- `flush_table_to_file()` — PaxTable → .pax 文件，BufWriter 直接二进制写（见 [pax_io.rs:52](../src/storage/pax_backend/utils/pax_io.rs#L52)）
-- `load_table_from_file()` — .pax 文件 → PaxTable（见 [pax_io_table.rs:14](../src/storage/pax_backend/utils/pax_io_table.rs#L14)）
-- `PaxBackend::save()` — 保存所有表到目录（见 [mod.rs:199](../src/storage/pax_backend/mod.rs#L199)）
-- `write_pax_block()` / `read_pax_block()` — 块级读写（[pax_io.rs:120](../src/storage/pax_backend/utils/pax_io.rs#L120) / [pax_io_read.rs:14](../src/storage/pax_backend/utils/pax_io_read.rs#L14)）
+- `flush_table_to_file()` — PaxTable → .pax 文件，BufWriter 直接二进制写（见 [pax_io.rs:52](../crates/pks-storage/src/pax_backend/utils/pax_io.rs#L52)）
+- `load_table_from_file()` — .pax 文件 → PaxTable（见 [pax_io_table.rs:14](../crates/pks-storage/src/pax_backend/utils/pax_io_table.rs#L14)）
+- `PaxBackend::save()` — 保存所有表到目录（见 [mod.rs:199](../crates/pks-storage/src/pax_backend/mod.rs#L199)）
+- `write_pax_block()` / `read_pax_block()` — 块级读写（[pax_io.rs:120](../crates/pks-storage/src/pax_backend/utils/pax_io.rs#L120) / [pax_io_read.rs:14](../crates/pks-storage/src/pax_backend/utils/pax_io_read.rs#L14)）
 
-**W4 审计补救（2026-07-02）**：插件层标准持久化接口 `create_persistent_backend` 已连接至 IO 层（[plugin/storage.rs](../src/plugin/storage.rs)）：
+**W4 审计补救（2026-07-02）**：插件层标准持久化接口 `create_persistent_backend` 已连接至 IO 层（[plugin/storage.rs](../crates/pks-engine/src/plugin/storage.rs)）：
 `PaxBackend::open_path(path)` 一步完成 WAL 初始化 + schema 加载 + 列存数据重建。
 `create_persistent_backend_by("pax", path)` 现在返回 Ok，PAX 同时支持内存和持久化两种模式。
 
@@ -1026,7 +1026,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v3.2** | Bloom Filter 索引（PAX + Bitcask Region 端已集成）+ OCC 事务（见上） | Bloom Filter, OCC | ✅ 已完成 |
 | **v3.3** | HNSW 持久化（save_store/load_store已集成到flush/recover路径） | DiskANN, FAISS on-disk | ✅ 已完成（src/engine/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk） |
 | **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | ✅ 已完成（auto_embed_if_needed 已集成到 insert/update 路径，支持schema和全局两种配置模式） |
-| **v5.4** | 统一 PksHook trait（10 挂载点 + HookRegistry + 9 插件）+ 旧 4 trait 全删 | 插件优先开发范式 | ✅ 已完成（2026-08-08） |
+| **v5.4** | 统一 PksHook trait（14 挂载点：写 11 含 before_gate_many + 读 3 + HookRegistry + 18 生产插件）+ 旧 4 trait 全删 | 插件优先开发范式 | ✅ 已完成（2026-08-08；挂载点/插件数按 2026-10-08 全仓 grep 实证回填，见下方对账注记） |
 | **v5.5** | crypto-gm feature 门控（国密整体按需编译）+ 存储层 8 组 feature 拆分 | 编译时按需打包 | ✅ 已完成（2026-08-08） |
 | **v5.6** | RBAC 安全修复 3 项 + SM3 哈希链真实现（prev_hash + flush_batch 链式 + verify_audit_chain） | SM3 哈希链防篡改 | ✅ 已完成（2026-08-08） |
 | **v5.7** | Raft 安全修复 7 项（假成功/Election Restriction/截断分叉/noop/Snapshot 回退/StaleRead/Pre-Vote） | Jepsen, Raft Figure 8 | ✅ 已完成（2026-08-08） |
@@ -1038,9 +1038,15 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v5.13** | P0 冷恢复修复（ObjectStore/LocalFile 冷块读写一致）+ region 类型兼容 Breaking Change 入口 | 崩溃恢复 | ✅ 已完成（2026-08-09） |
 | **v5.14** | RESP 第四协议面：Redis 线协议服务器（plan43 P2/P3，126 命令面六族）+ ephemeral 持久双模式 + A.18 认证 + TTL 主动扫描 + chunk 化结构 | Redis 线协议, 多形态入口 | ✅ 已完成（2026-09-22 回写；plan43-47 批次） |
 | **v5.15** | 大 ZSet 三层加速（plan56）：member key O(1) 点写 + 分块有序表树缓存（512/块）+ pax v5 物化冷路径（zone map 剪枝 565x）+ 落盘重启恢复（版本键+三重校验防陈旧）+ MGET 批量合并读（region 分组单锁）。对拍 @10万：ZRANGEBYSCORE 29µs / ZADD 29µs，读写双轴反超 Redis 4x+ | Skiplist 替代形态, PAX 列存, 缓存层级 | ✅ 已完成（2026-09-22；plan56 P0+L2+L2.5+P1，详见 plans/plan56-resp-big-zset-pax.md） |
+| **v5.16** | MySQL wire 第五协议面（pks-mywire，2026-10-06 立 crate：文本协议 + mysql_native_password + SELECT 双路快路径，点查 ~13ms→2.9ms）+ wire 三线对拍修复轮（F8 pgwire 快路径 / F9 ephemeral 读锁读写分离，2026-10-07）：PG pgbench **958.6 vs 930.2 TPS 反超**、MySQL 线 3.2x/5.5x（durable/组提交口径）、Redis 线 0.31~0.40x 如实挂账 + pgwire 参数化结构化下推（Bind→AST 回填，pgbench extended 490→897 TPS +83%）；详见 benches/reports/wire_compare_20261007.md v3/v7 轮 | MySQL 线协议, 快路径双路判定 | ✅ 已完成（2026-10-07；对拍终账 v3 + 结构化下推 v7） |
+| **v5.17** | SQL 标准缺口收编（plan60，M1/M2/M3 推进：FK/事务语义/DEFERRED 诚实拒绝/声明面注册等 G-02~G-18 批量收口）+ 通用数据库残缺补充（plan61，2026-10-08 P0 全批次收口：权威持久化二级索引 delta 增量格式 / 代理主键 SQL 层接线 / auto_compaction 三通道 / 免 SortExec / P0.4 读写混合验收 + P1.1 隔离级可声明化 + wait-for 死锁检测 + P1.2 长尾指纹归类 5648 三分）+ 确定性模拟 crate（pks-deterministic-sim，2026-09-28） | SQL:2016 兼容面, 事务隔离 | 🔄 进行中（plan60 G-16 评估挂账/深语义子计划挂账；plan61 P1.2 执行中，详见各 plan 头部状态行） |
 | **v4.x** | DiskANN 十亿级 + 多 GPU 批量配对 | PathWeaver, CMANNS | 📋 远期规划（分布式 Multi-Raft 已在 v5.8-v5.11 完成） |
 
-> **当前版本**: v5.15（2026-09-22 确认 — v5.14 RESP 第四协议面 + v5.15 大 ZSet 三层加速；五形态全栈交付不变）。
+> **当前版本**: v5.17 进行中（v5.16 于 2026-10-07 收口；五协议面全栈：DSQP/HTTP/RESP(Redis)/pgwire(PostgreSQL)/mywire(MySQL)）。
+> **2026-10-08 文档对账回填（文档↔代码核验轮）**：
+> - **crate 数修正**：上轮注记"现 29"已过时——2026-09-28 +pks-deterministic-sim、2026-10-06 +pks-mywire，**现 31**（ls crates/ 实测）。
+> - **钩子计数修正（全仓 grep 实证）**：PksHook 挂载点 13→**14**（批量闸门变体 `before_gate_many` 已被 Authz/Rls/OwnershipGate 三适配器实现、`native_impl.rs` 批量入口调用）；生产 `impl PksHook` 16→**18**（engine adapters 16 + executor ColumnSecurityHook + distributed ReconciliationHook）。
+> - **architecture.md 同轮已修**：热区注册上提完成（旧文"仍在 PaxBackend 深处"滞后）、`backend_impl.rs` 等五个单文件引用已改目录形态。
 > **版本注记（batch-1 回写）**：上表版本号为**产品版本**；存储层的 **PAX 盘上格式版本 5**（**plan46 v1.12 冻结**，batch-1 落地；规格文档现行 v1.14，系封卷后勘误/消歧，不构成格式演进）是独立版本空间——产品 v5.x 与格式 version=5 撞名属巧合，格式演进走 plan46 §4.7 三通道（enc 挂载/PHYS 挂载/idx version bump），不随产品版本变化。
 > **上线终验回填（2026-09-24，plan0–57 全量核验后）**：
 > - **物化时序修正**：PAX 格式 v5 的**首次落地是 plan38-pax-v5**（2026-08-29，commit 22bd43f4：FORBP 写/读全链 + SF=300 e2e 验证）；plan46 冻结的是**后续 enc 车道扩展后的最终格式**（batch-1 起接管演进，FLOAT_XOR/FSST/DEC128 等车道）。上表未单列 plan38 的先行落地，特此补记。
@@ -1049,7 +1055,9 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 > - **BATCH-42 宪法合规修复完成（2026-09-25）**：①自学习红线（原 9 学习器纯内存）——快照/恢复全链落地（`self_learning_snapshot/restore` + `AdaptiveTokenizer export/restore` + `QueryTracker/AdaptiveRouter` 快照），挂进 `PksDb::flush()/recover_from_disk()` 生命周期（`persist_dir/learning/` 三件），roundtrip 三性测试绿；②二进制红线两违例点——CountDistinct 改类型化判等（`HashSet<Value>`，去热路径 JSON 文本；混型语义严格更保真：1/1.0/"1" 互异）、WAL Array/Object 改走 binary_codec 现成 Json 编码（容器 tag 0x07 薄委托，不重复造轮子；旧 0x05/0x06 帧保留兼容读）；③宪法条文两处修订（管道红线 Hook 口径 + 依赖白名单分层口径，见七大宪法节）；④顺带修复 binary_codec 编码/解码深度语义 off-by-one（超深 JSON 写入成功读取失败的不对称，降级阈值对齐，超深产物恢复可读）。验证门全绿（common 799/storage 1287/executor 1000 等，详见 `docs/audit/BATCH-42.md`）。
 > - **BATCH-45 遗留攻坚（2026-09-25；③④ 口径经 BATCH-46 勘误修正）**：①SM9 批量验签第一阶段落地（`batch_verify_signatures_cpu` rayon 并行逐个，语义等价；数学合并仍挂账待专项）；②plan49 Task 1 批量向量索引落地（按字段分组批量锁；Task 2 挂账前置缺口=列存 VECTOR 列无存储形态）；③plan46 嵌套帧实态修正（pks-format 参考读侧早已完成；**引擎侧集成亦已于 09-20 commit d5ff0c68 落地**——原"待 pax_io_v5 WIP 窗口"系 grep 二进制假阴性误判，plan46 v1.15 勘误）；④plan50 Multi-Raft 24h soak 出账确认丢失（单机 24h 已闭环 soak_24h_20260830.md；原"启动命令就绪"不实——`--test soak_multi_raft` 目标不存在，前置 Task 2.1 拓扑扩展，plan50 头注 BATCH-46 勘误）。详见 `docs/audit/BATCH-45.md` + `docs/audit/BATCH-46.md`。
 > - **遗留给排期（BATCH-46 处置轮 2026-09-25 刷新；①Task0-3/②/④Task2.1 同日落地）**：① SM9 G2 **数学合并**批量配对——plan58 Task 0-3 完成：**原案前提被推翻**（哈希等式无等式可合并，随机线性合并结构性不适用；另证伪"Ristenpart et al."引用），候选 D（per-ID 线表缓存批验）**已实现并验收绿**（`batch_verify_signatures_cached`，3 测 + SM9 回归 69/69），**仅余 Task 4 吞吐出账**（≥1.5x 门）；② 列存 VECTOR 列全链工程——**已立项并落地 [`plan59`](plans/plan59-columnar-vector-fullchain.md)**（Task 1-6 全落，五门验收绿，plan49 Task 2 随之闭环）；③ plan46 嵌套帧引擎侧集成——**结案**（09-20 commit d5ff0c68 已落地，BATCH-46 勘误：原"零消费 grep 实证"为二进制假阴性）；④ plan50 Multi-Raft 24h soak——**结案（2026-09-26 出账）**：24h 跑满，216 万行守恒 720 轮全过 + 可用率 100% + 零 panic；内存峰值 4312MB 超原预算 5%（锯齿非泄漏，负载校准后预算 6144MB）——M2 关闭；⑤ commit 哈希审计链**部分断裂**（B42 收尾轮实测 116 失效；**BATCH-46 ⑤轮考古完成**：同口径复现 121 失效，底账 `audit/HASH-CHAIN-116-ARCHAEOLOGY.md` + 候选映射 `audit/HASH-CHAIN-116-MAPPING.md`——112 条给出线索性候选、9 条无匹配，**替换引用待人工逐条确认**）。
-> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）；plan56 尾件仅余多键合盘/pax 增量刷新（触发条件=键量/写压上来再做；树分派补齐已由 29-🟠-20 落地，zset 命令面全量路径清零）；plan55 超集战役收尾（94.8% 后的残留：复合主键架构缺口等，见 BATCH-39 挂账）；plan48 条目 2 + plan49 待排期。
+> **下一步**: plan61 P1.2 长尾指纹三分落地（A 可收编 3262/B 拒绝 1211/C 摩擦 553，2026-10-08 已归类待处置）；plan60 挂账件（G-16 评估/深语义子计划/多结果集/行级恢复）；R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）；plan56 尾件仅余多键合盘/pax 增量刷新（触发条件=键量/写压上来再做；树分派补齐已由 29-🟠-20 落地，zset 命令面全量路径清零）；plan55 超集战役收尾（94.8% 后的残留：复合主键架构缺口等，见 BATCH-39 挂账）；plan48 条目 2 + plan49 待排期；Redis 线 0.31~0.40x 差距的协议面持续优化（wire_compare v3 挂账）。
+
+> **design/ 已实现项对账登记（BATCH-52，2026-10-08）**：plans/ 母计划之外的 `docs/design/` 目录另有 18 篇设计/验证文档，其中 12 项已实现（源码锚点逐条核验），此轮补登入版本表口径——①**cell 级 delta**（更新写放大：`.pax_delta` 载荷换 `CellPatchSet`，稀疏省 IO 57.6–99.9% + 20% 密度守卫，design/cell-delta-design-20261007 + benchmark）；②**冷区下刷主键排序**（`sort_cold_flush_by_pk` 默认 ON + `recluster_table_by_pk` 跨批压实，cold-flush-pk-sort ×2 + realworkload）；③**sorted run 读侧收益**（zone_map 剪枝 0→46.7% / 扫描行 -87.5% / 耗时 17.7x，sorted-run-validation-20261007；诚实边界见 orderliness-audit-20261007"随机到达序剪枝归零"）；④**bulk 聚类排序代价**（纯排序 34.5ns/行，rotate 基线仅 +7%，bulk-cluster-sort-cost-20261007）；⑤**$vector 随行耐久**（`Row.system_values` 系统列 + `.pax.sys` 旁车 + 崩溃一致回读，vector-durability.md）；⑥**combo-route 执行组合**（WAL 等待粒度 18.29→0.90ms + rotate 冷热合并旧让新 + 物化视图全链路，combo-route-execution-20261003）；⑦**PG OLAP 对拍矩阵**（32 项受理全绿 + percentile_disc/mode UDAF，olap-pg-parity-20261003）；⑧**OLTP 路线最小验证**（WAL 保序 D4 根治 5/5 + 热区重定向 61→330,734 ops/s，oltp-track-validation-20261002）；⑨**SLT 跑批 runbook**（契约全在 `tests/slt_corpus_runner.rs`，slt-corpus-runbook-20261007 ⚠️WIP）。剩余 3 篇按设计结论不实施/挂账：index-change-buffer（ADR 否决：无落盘二级索引页可省）、write-concurrency-mitigation（方案 B 撤销）、oltp-track-decision（战略决策文档）。架构侧已同轮补登 4 行缺口表（cell-delta / 冷区排序+sorted run / $vector / OLAP），详见 [docs/audit/BATCH-52.md](audit/BATCH-52.md)。
 
 ## Plan 10 完成总结（2026-06-21，Tier 1 收尾）
 
@@ -1067,11 +1075,11 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | Roadmap 同步 | D5 | ✅ | 本节 |
 | 最小 CLI 雏形 | C1-C5 | ✅ | `src/cli/mod.rs` + `src/cli/main.rs`（薄包装），10/10 测试通过 |
 | 二进制快照备份 | B1-B4 | ✅ | PKSB v3 格式 + 关键 bug 修复（`deserialize_row_with_graph`），4/4 测试通过 |
-| 基础监控埋点 | M1-M4 | ✅ | `src/monitoring/metrics.rs`（AtomicU64 无锁）+ executor/dispatch.rs 埋点 + executor/admin.rs 暴露，6/6 测试通过 |
+| 基础监控埋点 | M1-M4 | ✅ | `crates/pks-obs/src/metrics.rs`（AtomicU64 无锁）+ executor/dispatch.rs 埋点 + executor/admin.rs 暴露，6/6 测试通过 |
 
 ### 关键 Bug 修复（铁律 9 真正修复）
 
-[src/executor/backup_helpers.rs](../src/executor/backup_helpers.rs) restore 读取 V2 行格式时字段名全部丢失：
+[src/executor/backup_helpers.rs](../crates/pks-executor/src/backup_helpers/) restore 读取 V2 行格式时字段名全部丢失：
 
 - **根因**：`deserialize_row` 传空 schema，V2 格式 `[FORMAT_V2 1B][key 8B][bitmap 8B][values...]` 不含字段名
 - **症状**：restore 后 Select 返回空行 `{}`（round10 旧测试只 `assert!(is_ok)` 漏检）
@@ -1093,7 +1101,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 
 **论文支撑**: R-Tree (Guttman, SIGMOD 1984) + STR Packing (Leutenegger et al., VLDB 1997)
 
-**实现架构**（`src/storage/rtree/`）:
+**实现架构**（`crates/pks-spatial/src/rtree/`）:
 
 | 文件 | 行数 | 职责 |
 |------|------|------|
@@ -1102,13 +1110,13 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | build_str.rs | 247 | STR 批量加载算法（O(N log N) 自底向上打包） |
 | search.rs | 412 | 窗口查询 + 包含查询 + KNN(best-first) + 半径查询 |
 
-**插件层**（`src/plugin/index_impl/rtree.rs`）: `RTreeIndexPlugin` 实现 `IndexPlugin` trait，声明 `[Build, Search, Knn]` 能力。
+**插件层**（`crates/pks-engine/src/plugin/index_impl/rtree.rs`）: `RTreeIndexPlugin` 实现 `IndexPlugin` trait，声明 `[Build, Search, Knn]` 能力。
 
 **协议层**:
 - DSQP 3 算子: `SpatialBuildIndex` / `SpatialSearch` / `SpatialKnn`
 - FilterOp 3 谓词: `Within` / `Intersects` / `Near`（支持行级求值 + 索引加速双路径）
 
-**SQL 兼容层**（`src/sql_compat/spatial_functions.rs`）:
+**SQL 兼容层**（`crates/pks-sql-compat/src/spatial_functions.rs`）:
 - `ST_Intersects(col, xmin, ymin, xmax, ymax)` → `$intersects`
 - `ST_Within(col, xmin, ymin, xmax, ymax)` → `$within`
 - `ST_DWithin(col, x, y, radius)` → bbox 近似
@@ -1128,7 +1136,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 
 **核心思想**: 将 4 个独立图模块（KgReasoner / GraphRAG / GraphStream / 旧 GraphIndex）统一到 GraphStore CSR 底座上，零功能损失、全栈加速。
 
-**GraphStore CSR 底座**（`src/storage/graph_store/`，9 文件 3299 行）:
+**GraphStore CSR 底座**（`crates/pks-graph/src/storage/graph_store/`，9 文件 3299 行）:
 
 | 能力 | 文件 | 算法 |
 |------|------|------|
@@ -1450,7 +1458,7 @@ v5.1 ─── TigerVector + HONEYBEE + Watermarking          ⬜ 未实现
 v5.2 ─── IVF² + SVFusion + TranSQL+ + GPTuner           ⚠️ 部分完成（SVFusion ⚠️[Stub]）
 v5.3 ─── R-Tree 空间索引 + KG 统一架构（GraphStore CSR） ✅ 已完成
 ─────────── 以下为分布式 + 云原生 + 钩子统一 + 编译时按需打包（2026-08 完成） ───────────
-v5.4 ─── 统一 PksHook trait（10 挂载点 + 9 插件 + 旧 trait 全删） ✅ 已完成
+v5.4 ─── 统一 PksHook trait（14 挂载点 + 18 插件 + 旧 trait 全删） ✅ 已完成
 v5.5 ─── crypto-gm feature 门控 + 存储层 8 组 feature 拆分       ✅ 已完成
 v5.6 ─── RBAC 安全修复 3 项 + SM3 哈希链真实现              ✅ 已完成
 v5.7 ─── Raft 安全修复 7 项（对标 Jepsen/Figure8）         ✅ 已完成
@@ -1650,7 +1658,7 @@ v4.x ─── DiskANN 十亿级 + 多 GPU 批量配对                📋 远�
   - **OCC 写延迟**（`executor/write_buffer.rs`）：显式事务写在内存工作集（pending + snapshot + scanned），COMMIT 时刷盘走 txn_journal，写不阻塞读
   - **Repeatable Read 快照**（首次读冻结）：事务内首次 SELECT 冻结快照，后续读见一致视图
   - **写写 2PL**（`executor/table_lock.rs`）：跨请求表级锁保证写写串行化
-- **架构有意拒绝版本链**：`src/storage/pax_backend/hot_region.rs:5` 明确"用 ref+TTL 替代 MVCC 版本链，用更简单的方案"
+- **架构有意拒绝版本链**：`crates/pks-storage/src/pax_backend/hot_region/mod.rs:5` 明确"用 ref+TTL 替代 MVCC 版本链，用更简单的方案"
 - **OCC Commit 缓存失效**（2026-08-09 修复）：COMMIT 时调 `invalidate_table` 清 SELECT 缓存，避免空缓存窗口期
 
 ### 生态集成计划
@@ -1735,7 +1743,7 @@ v4.x ─── DiskANN 十亿级 + 多 GPU 批量配对                📋 远�
 3. **二进制红线** — 内部全链路 `[u8]`，只在接口层序列化
 4. **自学习红线** — 学习状态必须可序列化可迁移可回滚
 5. **微内核红线** — `TableHandle` 只是容器，不直接实现存储逻辑
-6. **管道红线（2026-09-25 宪法修订——BATCH-42）** — WAL/加密/压缩/审计/监控等横切关注点必须经 **PksHook 挂载点（插件优先范式）或单点封装函数**（如 `seal_value_bytes`/`open_value_bytes`、入口 `GroupCommitWal`）接入，**禁止散嵌 Engine/executor 主路径分支**。（原条文"必须 Layer 化（pipeline_core 装饰器栈）"系 2026-06 设计稿口径；pipeline_core 装饰器栈已裁决删除降级为原语库，横切能力实际由 13 挂载点 + 16 个 PksHook 适配器承担——条文随架构演进合法更新，非放宽：禁止散嵌的红线不变。）
+6. **管道红线（2026-09-25 宪法修订——BATCH-42）** — WAL/加密/压缩/审计/监控等横切关注点必须经 **PksHook 挂载点（插件优先范式）或单点封装函数**（如 `seal_value_bytes`/`open_value_bytes`、入口 `GroupCommitWal`）接入，**禁止散嵌 Engine/executor 主路径分支**。（原条文"必须 Layer 化（pipeline_core 装饰器栈）"系 2026-06 设计稿口径；pipeline_core 装饰器栈已裁决删除降级为原语库，横切能力实际由 14 挂载点 + 18 个 PksHook 适配器承担——条文随架构演进合法更新，非放宽：禁止散嵌的红线不变。）
 7. **控制面/数据面红线** — 数据面只转发和存储，所有策略在控制面决策
 
 ### 架构优化阶段计划

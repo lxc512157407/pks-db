@@ -146,7 +146,7 @@
 | SM4 对称加密 | ✅ 行级 GCM | ✅ TDE 表级 |
 | **SM9 密钥封装原语** | ⚠️ **代码已实现（[Partial] 成熟度）** | ❌ 学术论文有，工业界零实现 |
 
-**诚实边界**：SM9 当前状态是 **密钥封装原语 + 签名验证原语已实现**，但 G2/Fp2 配对运算存在已知 bug（[src/crypto/sm9/pairing/mod.rs:50](../../src/crypto/sm9/pairing/mod.rs#L50) `sm9_pairing_available()` 守卫），正常路径未充分验证。**"SM9 行级 IBE 权限路由层"尚未实现**——目前只有原语，没有数据库路由层。
+**诚实边界**：SM9 当前状态是 **密钥封装原语 + 签名验证原语已实现**，但 G2/Fp2 配对运算存在已知 bug（[src/crypto/sm9/pairing/mod.rs:50](../../crates/pks-crypto/src/crypto/sm9/pairing/mod.rs#L50) `sm9_pairing_available()` 守卫），正常路径未充分验证。**"SM9 行级 IBE 权限路由层"尚未实现**——目前只有原语，没有数据库路由层。
 
 **与 Tongsuo 的关系**：PKS-DB 底层调用 Tongsuo C 库（FFI 动态链接），速度等同；上层做 GPU 批量 + 列式协同 + SM9 数据库集成，**底层相同 + 上层超越**。详见 [docs/crypto-strategy-2026.md §3.4](crypto-strategy-2026.md)。
 
@@ -197,7 +197,7 @@
 | openGauss | ❌ | ⚠️ | ✅ CTR | ❌ | ❌ |
 | 达梦/人大金仓 | ⚠️ | ⚠️ | ✅ | ❌ | ❌ |
 
-**诚实说明**：SM9 密钥封装（wrap_key）+ 签名验证原语已实现（[src/crypto/sm9/wrap.rs](../../src/crypto/sm9/wrap.rs)），但 G2/Fp2 配对存在已知 bug（`sm9_pairing_available()` 返回 false 时降级到 SM4）。**"SM9 行级 IBE 权限路由层"目前是概念，未实现**。
+**诚实说明**：SM9 密钥封装（wrap_key）+ 签名验证原语已实现（[src/crypto/sm9/wrap.rs](../../crates/pks-crypto/src/crypto/sm9/wrap.rs)），但 G2/Fp2 配对存在已知 bug（`sm9_pairing_available()` 返回 false 时降级到 SM4）。**"SM9 行级 IBE 权限路由层"目前是概念，未实现**。
 
 ---
 

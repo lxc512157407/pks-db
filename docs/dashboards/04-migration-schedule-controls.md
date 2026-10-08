@@ -2,7 +2,7 @@
 
 > ⚠️ **仍为有效缺口（2026-08-21 复核确认）**：`MigrationSchedules.tsx` 的 enabled 仍仅为展示徽标（无启停开关/编辑/手动触发，grep 亲验零命中）；后端 `POST /api/migration/schedules/trigger` 已注册未用（`migration_scheduler.rs` 支持按 rule_id 立即触发，不受 enabled/cron 限制）。本篇继续作为有效规格输入，排期见 [plan26](../plans/plan26-dashboard-config-completion.md)。
 >
-> **优先级**：🟠 P1　|　**对应后端**：`src/mcp/admin/` migration schedules API
+> **优先级**：🟠 P1　|　**对应后端**：`crates/pks-mcp/src/admin` migration schedules API
 > **前端现状（2026-08-09 初版）**：`MigrationSchedules.tsx` **无 enable/disable 开关、无编辑、无手动触发**。
 
 ---

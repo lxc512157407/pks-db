@@ -1,6 +1,6 @@
 # TableHandle 组合 测试场景清单
 
-> 关联模块：`src/storage/table/handle.rs`（**Plan 5 S5.10-S5.16 目标，尚未实现**）
+> 关联模块：`crates/pks-storage/src/table/handle.rs`（**Plan 5 S5.10-S5.16 目标，尚未实现**）
 > 关联铁律：铁律 23（功能保全，Plan 5 前置）、铁律 14（智能适配器模式）
 > 测试文件：**❌ 无（零测试，组件尚未实现）**
 
@@ -19,7 +19,7 @@
 - 移除旧 `TableState` 上帝对象（S5.15）
 - 编写组合测试（S5.16）
 
-**当前状态**：`src/storage/table/handle.rs` **尚未创建**，`TableHandle` 仅存在于 Plan 5 文档定义中。`src/` 内无 `TableHandle` 符号。因此本清单是**前置测试规划**，用于 Plan 5 实现时同步落地测试（铁律 23 防线 0：先定义基线再改造）。
+**当前状态**：`crates/pks-storage/src/table/handle.rs` **尚未创建**，`TableHandle` 仅存在于 Plan 5 文档定义中。`src/` 内无 `TableHandle` 符号。因此本清单是**前置测试规划**，用于 Plan 5 实现时同步落地测试（铁律 23 防线 0：先定义基线再改造）。
 
 ## 2. 当前测试覆盖场景
 

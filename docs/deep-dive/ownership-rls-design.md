@@ -35,7 +35,7 @@
 一个用户身份的多个 agent 要互通（小王的 agent-1 写的数据，小王本人与 agent-2 都该能读写——都是小王的数据）。实现是**读侧组判定**，不动数据模型：
 
 - `_pks_owner` 仍是单值 = 创建者（B7 不变量不动）；判定从 `owner == me` 扩为 `owner ∈ owners_of(me)`，用现有 FilterOp `$in` 表达（`{"_pks_owner": {"$in": [...]}}`）。
-- 组 = **同一用户身份的整个等价类** `{user} ∪ {名下全部 agent}`（`src/auth/identity_group.rs` 双索引 DashMap：正向 agent→user + 反向 user→agents——兄弟互通与用户看全部 agent 都要反向查询，单正向不够，这是首版实现的实测坑）。一层即止：user 再被 link 不递归解析（环/长链防御）。
+- 组 = **同一用户身份的整个等价类** `{user} ∪ {名下全部 agent}`（`crates/pks-auth/src/identity_group/` 双索引 DashMap：正向 agent→user + 反向 user→agents——兄弟互通与用户看全部 agent 都要反向查询，单正向不够，这是首版实现的实测坑）。一层即止：user 再被 link 不递归解析（环/长链防御）。
 - **信任模型**：映射存系统表 `__pks_identity_links`（超管 DML：`db.link_identity/unlink_identity`），启动 clear+load 权威重载进内存注册表。agent→user 映射不信客户端（对齐 sm9_auth"客户端 roles 不可信"先例）——agent 不能自证归属，否则自称"我是 alice 的"即可读光 alice 数据。
 - **系统表引导路径**：storage 层 `create_table` 用 `validate_table_name_system`（SYSTEM_TABLES 精确白名单放行，仿冒 `__fake` 仍拒）——用户面 `validate_table_name` 的 B9 前缀拒绝会让审计表/映射表的内部 ensure 全部失败（这是 P1a 实测挖出的 pax 默认引擎下的既有断链，已一并修复）。
 - 写语义（定案）：**读写全互通**。组内互相 UPDATE/DELETE，归属保持原创建者（归属列=出身，操作者看审计——"写和更新不是同一个 agent 恰恰是特性"：责任链分离）；组内 key 碰撞 → Duplicate（同组=同用户=自己的数据，无预言机面），跨组 DENY_OR_MISSING 不变。
@@ -60,7 +60,7 @@ INSERT 数据 / UPDATE 数据 / 任何 filters
 
 ### 3.2 闸门（OwnershipGateHook，WAL 前）
 
-`crates/pks-engine/src/hooks/adapters/rls.rs`（`OwnershipGateHook`），挂 before_gate，钩子链第 2 位（权限→**归属**→新鲜度→审计→访问记录）。
+`crates/pks-engine/src/hooks/adapters/rls/`（`OwnershipGateHook`），挂 before_gate，钩子链第 2 位（权限→**归属**→新鲜度→审计→访问记录）。
 
 按 op 区分 owner 来源（红队修正 D1）：
 

@@ -23,7 +23,7 @@
 
 ### A1 — GPU OnceLock 全局单例无法释放/重建
 
-- **位置**：[public_api.rs](../src/storage/gpu/public_api.rs) L13-14 `static GPU_CTX: OnceLock<Result<Mutex<GpuContext>, String>>`，`// STATIC_OK` 标注；`get_gpu_ctx()` L19-24
+- **位置**：[public_api.rs](../crates/pks-gpu/src/gpu/public_api.rs) L13-14 `static GPU_CTX: OnceLock<Result<Mutex<GpuContext>, String>>`，`// STATIC_OK` 标注；`get_gpu_ctx()` L19-24
 - **问题**：`OnceLock` 一旦初始化就无法释放或重建。GPU 上下文在驱动崩溃/Hot-reload 场景无法重启
 - **当前状态**：标注 `STATIC_OK`，当前无重建需求
 - **建议方案**：改为 `Arc<RwLock<Option<GpuContext>>>` 支持 `release_gpu_ctx()` 显式释放（当前未实现）
@@ -35,14 +35,14 @@
 
 ### #72 — actuate 操作无用户身份鉴权
 
-- **位置**：[actuate.rs](../src/executor/actuate.rs) L83 MCP actuate 接口（仅 `validate_actuate_target` 字符串过滤）
+- **位置**：[actuate.rs](../crates/pks-executor/src/actuate/) L83 MCP actuate 接口（仅 `validate_actuate_target` 字符串过滤）
 - **问题**：当前仅有 target 字符串过滤（输入校验），无用户身份鉴权体系
 - **决策**：以插件形式后续实现完整的 MCP 权限体系
 - **临时缓解**：建议部署层网络隔离（如仅绑定 localhost），增加 `actuate_enabled` 配置开关默认 false（当前未实现）
 
 ### #74 — 环境变量白名单默认全开放
 
-- **位置**：[tools.rs](../src/mcp/server/tools.rs) L38-53 `PKS_MCP_ALLOWED_OPS`
+- **位置**：[tools.rs](../crates/pks-mcp/src/server/tools/) L38-53 `PKS_MCP_ALLOWED_OPS`
 - **问题**：当前默认行为允许所有操作类型，包括 delete/drop/actuate 等危险操作
 - **决策**：#72 插件体系同步解决，插件注册时声明所需操作权限
 - **当前**：默认行为维持不变，标注为技术债
@@ -62,7 +62,7 @@
 
 ### #115 — SM9 verify 在多消息连续调用场景间歇性失败
 
-- **位置**：[sign.rs](../src/crypto/sm9/sign.rs) L199 `verify()`，疑似 [precomputed.rs](../src/crypto/sm9/pairing/precomputed.rs) L35 的 MILLER_LINE_CACHE
+- **位置**：[sign.rs](../crates/pks-crypto/src/crypto/sm9/sign.rs) L199 `verify()`，疑似 [precomputed.rs](../crates/pks-crypto/src/crypto/sm9/pairing/mod.rs) L35 的 MILLER_LINE_CACHE
 - **现象**：单消息 sign+verify 全部通过；同一密钥对 5 条消息连续 sign+verify 时 verify 偶发 0/N 失败
 - **疑似根因**：SM9 配对模块有 3 个全局 `OnceLock<Mutex<Vec<...>>>` 缓存——
   - `MILLER_LINE_CACHE`（`pairing/precomputed.rs:35`）— 最大嫌疑
@@ -97,28 +97,28 @@
 
 ### #87 — KG 字段无内部锁，靠 `&mut self`
 
-- **位置**：[graph.rs](../src/storage/kg_reasoner/graph.rs) L26 `KnowledgeGraph`（结构体注释明确"非线程安全"）
+- **位置**：[graph.rs](../crates/pks-graph/src/storage/kg_reasoner/graph.rs) L26 `KnowledgeGraph`（结构体注释明确"非线程安全"）
 - **问题**：字段操作靠外部 `&mut self` 保证独占，非 Sync
 - **评估**：Rust 类型系统保证独占，可接受。但应在结构体文档中明确"非 Sync，跨线程共享需 `Arc<Mutex<>>`"
 - **状态**：文档约束可接受
 
 ### #89 — search 同时使用 `&mut self` + 内部 Mutex
 
-- **位置**：[search.rs](../src/storage/vector/store/search.rs) L7 `VectorStore::search(&mut self, ...)`
+- **位置**：[search.rs](../crates/pks-vector/src/storage/vector/store/search.rs) L7 `VectorStore::search(&mut self, ...)`
 - **问题**：`search` 签名用 `&mut self`（外部排他）同时内部还有 `Mutex`（双重锁），设计不一致
 - **评估**：可工作但设计不统一，长期应统一为内部锁（`&self`）
 - **状态**：标注为已知技术债
 
 ### #110 — EqualityIndex 靠外部 Mutex
 
-- **位置**：[equality.rs](../src/storage/secondary_index/equality.rs) L15 `EqualityIndex`（注释明确"非线程安全"，由 `DsqpExecutor` 的 `parking_lot::Mutex<GlobalSecondaryIndex>` 外层加锁）
+- **位置**：[equality.rs](../crates/pks-executor/src/secondary_index/equality.rs) L15 `EqualityIndex`（注释明确"非线程安全"，由 `DsqpExecutor` 的 `parking_lot::Mutex<GlobalSecondaryIndex>` 外层加锁）
 - **问题**：索引结构无内部锁，并发安全依赖调用方在外层加锁
 - **评估**：与 #87 同类，文档约束可接受
 - **状态**：文档约束
 
 ### #111 — RangeIndex 靠外部 Mutex
 
-- **位置**：[range.rs](../src/storage/secondary_index/range.rs) L52 `RangeIndex`（同 #110）
+- **位置**：[range.rs](../crates/pks-executor/src/secondary_index/range.rs) L52 `RangeIndex`（同 #110）
 - **问题**：同 #110
 - **状态**：文档约束
 
@@ -128,7 +128,7 @@
 
 ### #123 — `from_config` 插件加载失败 log-and-continue
 
-- **位置**：[registry.rs](../src/plugin/registry.rs) L143-166 `from_config`（`with_defaults` L123 用 `.expect()`）
+- **位置**：[registry.rs](../crates/pks-plugin-core/src/registry.rs) L143-166 `from_config`（`with_defaults` L123 用 `.expect()`）
 - **问题**：`from_config` 加载插件失败时记录日志继续运行，不暴露失败信息给调用方
 - **评估**：`with_defaults` 已用 expect，`from_config` 用于用户配置场景，log-and-continue 可接受（用户可能故意只注册部分插件）
 - **建议**：在返回的 registry 上暴露 `missing_plugins()` 方法供健康检查（当前未实现）

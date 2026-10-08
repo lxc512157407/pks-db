@@ -296,9 +296,9 @@ Environment: AMD Ryzen 9 5900X, 32GB DDR4, Windows 11, Rust 1.75
 | 项 | 状态 | 动作 |
 |:---|:---|:---|
 | `tests/scan_columns_p0_regression.rs` | ✅ 已入库 | 无 |
-| `src/storage/pax_backend/backend_impl.rs` J4 fix | ✅ 已入库 | 无 |
+| `crates/pks-bitcask/src/bitcask_backend/backend_impl.rs` J4 fix | ✅ 已入库 | 无 |
 | `src/executor/state.rs` ttl_secs | ✅ 已入库 | 无 |
-| `src/mcp/server/rmcp_engine.rs` skeleton | ✅ 已入库 | 待 Plan 24 spike 验证后启用 |
+| `crates/pks-mcp/src/server/rmcp_engine.rs` skeleton | ✅ 已入库 | 待 Plan 24 spike 验证后启用 |
 | `.cargo/config.toml.bak` | ⚠️ 未提交 | 备份文件，不影响代码，可删除 |
 | `tests/` 审计临时文件 | ⚠️ 待清理 | 移至 `tests/audit_archive/` |
 

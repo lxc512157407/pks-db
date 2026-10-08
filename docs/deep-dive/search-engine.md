@@ -29,11 +29,11 @@
 
 HNSW（Hierarchical Navigable Small World）是 PKS-DB 的核心向量检索算法，基于 Malkov & Yashunin (TPAMI 2018) 的论文实现。
 
-> 源码目录：[`src/storage/vector/hnsw/`](../../src/storage/vector/hnsw/)
+> 源码目录：[`crates/pks-vector/src/storage/vector/hnsw`](../../crates/pks-vector/src/storage/vector/hnsw/)
 
 ### 核心数据结构
 
-定义在 [`types.rs`](../../src/storage/vector/hnsw/types.rs)：
+定义在 [`types.rs`](../../crates/pks-vector/src/storage/vector/hnsw/types.rs)：
 
 ```rust
 /// HNSW 图中的一个节点
@@ -81,7 +81,7 @@ pub struct HnswIndex {
 
 ### 向量插入与图构建
 
-插入算法实现在 [`insert.rs`](../../src/storage/vector/hnsw/insert.rs)：
+插入算法实现在 [`insert.rs`](../../crates/pks-vector/src/storage/vector/hnsw/insert.rs)：
 
 ```rust
 pub fn insert(&mut self, id: VectorId, vector: Vec<f32>) {
@@ -143,7 +143,7 @@ Layer 0: [N3]─[N5]─[N8]─[N11]─[N15]─[N22]─[N30]...  ← 全量节点
 
 ### 搜索与 Ada-ef
 
-标准搜索实现在 [`search.rs`](../../src/storage/vector/hnsw/search.rs)，集成了 **Ada-ef 动态束宽**算法（SIGMOD 2026）：
+标准搜索实现在 [`search.rs`](../../crates/pks-vector/src/storage/vector/hnsw/search.rs)，集成了 **Ada-ef 动态束宽**算法（SIGMOD 2026）：
 
 ```rust
 pub fn compute_ada_ef(&self, query: &[f32], k: usize) -> usize {
@@ -200,11 +200,11 @@ PKS-DB 实现了 5 种高级搜索策略，适配不同场景：
 
 | 变体 | 源文件 | 论文来源 | 适用场景 |
 |---|---|---|---|
-| **DABS** | [`search_adaptive.rs`](../../src/storage/vector/hnsw/search_adaptive.rs) | NeurIPS 2025 | 距离自适应束搜索 |
-| **NaviX** | [`search_navi.rs`](../../src/storage/vector/hnsw/search_navi.rs) | VLDB 2025 | 极低选择率过滤搜索 |
-| **MIPS** | [`search_mips.rs`](../../src/storage/vector/hnsw/search_mips.rs) | SIGMOD 2026 | 内积搜索（非余弦） |
-| **LEANN** | [`search_leann.rs`](../../src/storage/vector/hnsw/search_leann.rs) | MLSys 2026 | 低存储模式 |
-| **SHG** | [`search_shg.rs`](../../src/storage/vector/hnsw/search_shg.rs) | VLDB 2025 | 快捷通道导航 |
+| **DABS** | [`search_adaptive.rs`](../../crates/pks-vector/src/storage/vector/hnsw/search_adaptive.rs) | NeurIPS 2025 | 距离自适应束搜索 |
+| **NaviX** | [`search_navi.rs`](../../crates/pks-vector/src/storage/vector/hnsw/search_navi.rs) | VLDB 2025 | 极低选择率过滤搜索 |
+| **MIPS** | [`search_mips.rs`](../../crates/pks-vector/src/storage/vector/hnsw/search_mips.rs) | SIGMOD 2026 | 内积搜索（非余弦） |
+| **LEANN** | [`search_leann.rs`](../../crates/pks-vector/src/storage/vector/hnsw/search_leann.rs) | MLSys 2026 | 低存储模式 |
+| **SHG** | [`search_shg.rs`](../../crates/pks-vector/src/storage/vector/hnsw/search_shg.rs) | VLDB 2025 | 快捷通道导航 |
 
 **DABS**（距离自适应束搜索）根据候选距离分布动态调整束宽，无需手动调参，比固定 ef HNSW 召回率提升约 **5.4%**。
 
@@ -230,7 +230,7 @@ where F: Fn(VectorId) -> bool {
 
 ### PQ 压缩
 
-PQ（Product Quantization）实现在 [`pq.rs`](../../src/storage/vector/hnsw/pq.rs)，将向量压缩到极小内存：
+PQ（Product Quantization）实现在 [`pq.rs`](../../crates/pks-vector/src/storage/vector/hnsw/pq.rs)，将向量压缩到极小内存：
 
 ```rust
 pub fn enable_pq(&mut self, pq_m: usize) {
@@ -259,7 +259,7 @@ pub fn enable_pq(&mut self, pq_m: usize) {
 
 ### 图优化
 
-实现在 [`optimize.rs`](../../src/storage/vector/hnsw/optimize.rs)，包含两种后置优化策略：
+实现在 [`optimize.rs`](../../crates/pks-vector/src/storage/vector/hnsw/optimize.rs)，包含两种后置优化策略：
 
 **FastHNSW**（VLDB 2025）：RNG+NSWG 混合图构建策略 + 新剪枝策略。当邻居数超过 M 时，优先保留"双向连接"的邻居，移除单向悬空边。
 
@@ -429,11 +429,11 @@ pub fn auto_select_mode(
 
 DiskANN 面向数据量超出内存容量的场景，使用 Vamana 图 + PQ 压缩实现磁盘友好的 ANN 检索。
 
-> 源码目录：[`src/storage/diskann/`](../../src/storage/diskann/)
+> 源码目录：[`src/storage/diskann/`](../../crates/pks-vector/src/storage/diskann/)
 
 ### Vamana 图
 
-Vamana 图是 DiskANN 的核心数据结构，定义在 [`vamana/graph.rs`](../../src/storage/diskann/vamana/graph.rs) 和 [`vamana/config.rs`](../../src/storage/diskann/vamana/config.rs)：
+Vamana 图是 DiskANN 的核心数据结构，定义在 [`vamana/graph.rs`](../../crates/pks-vector/src/storage/diskann/vamana/graph.rs) 和 [`vamana/config.rs`](../../crates/pks-vector/src/storage/diskann/vamana/config.rs)：
 
 ```rust
 pub struct VamanaConfig {
@@ -461,7 +461,7 @@ pub struct VamanaNode {
 !!! info "alpha 参数的作用"
     `alpha > 1` 时，Vamana 图允许添加比纯最近邻更远的边，从而提高图的连通性（recall）。`alpha = 1` 退化为标准 RNG 图，`alpha = 1.2` 是推荐值。
 
-**内存 vs 磁盘模式**（[`index.rs`](../../src/storage/diskann/index.rs)）：
+**内存 vs 磁盘模式**（[`index.rs`](../../crates/pks-vector/src/storage/diskann/index.rs)）：
 
 ```rust
 pub struct DiskAnnIndex {

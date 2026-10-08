@@ -90,10 +90,10 @@ pks-db/                            # 主仓库
 
 | 插件 | name() | 版本 | 文件 |
 |------|--------|------|------|
-| BitcaskEnginePlugin | `storage:pks.bitcask` | 0.6.0 | [src/plugin/storage.rs](../src/plugin/storage.rs) |
-| PaxEnginePlugin | `storage:pks.pax` | 0.6.0 | [src/plugin/storage.rs](../src/plugin/storage.rs) |
-| DsqpProtocolPlugin | `protocol:pks.dsqp` | 0.5.0 | [src/plugin/protocol.rs](../src/plugin/protocol.rs) |
-| SmCryptoPlugin | `security:pks.sm_crypto` | 0.1.0 | [src/plugin/security.rs](../src/plugin/security.rs) |
+| BitcaskEnginePlugin | `storage:pks.bitcask` | 0.6.0 | [src/plugin/storage.rs](../crates/pks-engine/src/plugin/storage.rs) |
+| PaxEnginePlugin | `storage:pks.pax` | 0.6.0 | [src/plugin/storage.rs](../crates/pks-engine/src/plugin/storage.rs) |
+| DsqpProtocolPlugin | `protocol:pks.dsqp` | 0.5.0 | [src/plugin/protocol.rs](../crates/pks-plugin-core/src/protocol.rs) |
+| SmCryptoPlugin | `security:pks.sm_crypto` | 0.1.0 | [src/plugin/security.rs](../crates/pks-plugin-core/src/security.rs) |
 | XinchuangPlugin | `security:pks.xinchuang` | 0.1.0 | [plugins/sec-xinchuang/src/plugin.rs](../plugins/sec-xinchuang/src/plugin.rs) |
 
 ## 3. 兼容层决策

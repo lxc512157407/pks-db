@@ -33,7 +33,7 @@ PKS-DB 内置 SM4-GCM 国密加密，并新增行级 SecureRecord 安全封装�
 
 SecureRecord 的默认后端是纯 Rust `gmcrypto-core` Provider；旧 `sm4-gcm = 0.1` 仅保留为 `internal` 兼容 Provider，不再作为默认 SecureRecord 后端。
 
-**源码**: `src/storage/secure_record/`、`src/storage/sm4_encrypt.rs`
+**源码**: `crates/pks-bitcask/src/secure_record`、`crates/pks-crypto/src/crypto/sm4/gcm/`
 
 ### 2.1 加密原理
 
@@ -119,7 +119,7 @@ PAX/DSQP 的列存覆盖采用独立 `ColumnChunkSecureRecord`：仅封装 `.pax
 
 沙箱模式为 AI Agent 提供操作级安全控制，防止 Agent 执行未授权操作。
 
-**源码**: `src/storage/sandbox.rs`
+**源码**: `crates/pks-storage/src/sandbox.rs`
 
 ### 3.1 控制维度
 
@@ -427,10 +427,10 @@ stdio 模式建议在受信任环境中使用
 
 | 算法 | 用途 | 源码位置 |
 |:---|:---|:---|
-| SM2 | 非对称加密/数字签名 | `src/crypto/sm2/` |
-| SM3 | 密码杂凑（哈希） | `src/crypto/sm3/` |
-| SM4 | 对称加密（GCM 模式） | `src/crypto/sm4.rs` |
-| SM9 | 标识加密（IBC） | `src/crypto/sm9/` |
+| SM2 | 非对称加密/数字签名 | `crates/pks-crypto/src/crypto/sm2` |
+| SM3 | 密码杂凑（哈希） | `crates/pks-crypto/src/crypto/sm3` |
+| SM4 | 对称加密（GCM 模式） | `crates/pks-crypto/src/crypto/sm4/` |
+| SM9 | 标识加密（IBC） | `crates/pks-crypto/src/crypto/sm9` |
 
 !!! info "信创合规场景"
     国密算法套件使 PKS-DB 适用于政府、金融等信创合规场景。SM4-GCM 满足 GM/T 0009 标准，SM2/SM3 满足 GM/T 0003/0004 标准。

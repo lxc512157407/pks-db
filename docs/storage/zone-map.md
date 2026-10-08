@@ -2,7 +2,7 @@
 
 列级 min/max 统计索引，用于快速跳过不相关数据块。
 
-**源码**: `src/storage/zone_map.rs`
+**源码**: `crates/pks-storage/src/zone_map.rs`
 
 ## 工作原理
 

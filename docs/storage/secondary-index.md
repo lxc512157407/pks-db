@@ -2,7 +2,7 @@
 
 字段级 B-Tree 索引，加速精确匹配和范围查询。
 
-**源码**: `src/storage/secondary_index.rs`
+**源码**: `crates/pks-executor/src/secondary_index/`
 
 ## 特性
 

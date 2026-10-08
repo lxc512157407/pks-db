@@ -3,7 +3,7 @@
 > 关联模块：`src/storage/pipeline.rs`（`PipelineStep` / `PipelineExecutor` / `WhenCondition` / `ErrorPolicy`）
 > 关联铁律：铁律 16（测试位置违规）、铁律 17（命名违规）、铁律 23（功能保全）
 > 测试文件：`tests/pipeline_tests.rs`（✅ 2026-06-19 已迁移）
-> **死文件待清理**：`src/storage/pipeline_tests.rs`（从未被 mod 引入，22 个测试从未运行——铁律 10 死代码）
+> **死文件待清理**：`crates/pks-executor/src/pipeline/`（从未被 mod 引入，22 个测试从未运行——铁律 10 死代码）
 
 ## 1. 模块概述
 
@@ -17,7 +17,7 @@ Pipeline 层负责多步骤工作流的编排，是 Plan 5（架构正交化）S
 
 ## 2. 当前测试覆盖场景（32 个集成测试，已迁移至 tests/）
 
-> **✅ 铁律 16 修复（2026-06-19）**：原 `src/storage/pipeline_tests.rs` 是死文件（未被任何 `mod` 声明引入，22 个测试从未运行）。已迁移到 `tests/pipeline_tests.rs`。
+> **✅ 铁律 16 修复（2026-06-19）**：原 `crates/pks-executor/src/pipeline/` 是死文件（未被任何 `mod` 声明引入，22 个测试从未运行）。已迁移到 `tests/pipeline_tests.rs`。
 > **✅ 铁律 17 修复（2026-06-19）**：全部迁移测试已去掉 `test_` 前缀，改为行为描述式命名。
 
 ### 2.1 Step 反序列化（6 个）

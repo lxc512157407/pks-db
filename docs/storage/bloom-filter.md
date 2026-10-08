@@ -2,7 +2,7 @@
 
 概率型数据结构，用于快速判断 key 是否不存在。
 
-**源码**: `src/storage/bloom.rs`
+**源码**: `crates/pks-bitcask/src/bloom.rs`
 
 ## 特性
 

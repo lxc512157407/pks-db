@@ -27,19 +27,19 @@
 
 | # | 论文 | 会议/年份 | 源码位置 | 核心贡献 |
 |---|------|-----------|----------|----------|
-| 1 | HNSW | TPAMI 2018 | [`vector/hnsw/`](../../src/storage/vector/hnsw/) | 近似最近邻搜索 |
-| 2 | RRF | SIGIR 2009 | [`bm25/rrf.rs`](../../src/storage/bm25/rrf.rs) | 混合检索融合 |
-| 3 | TurboQuant | ICLR 2026 | [`vector/turbo_quant/`](../../src/storage/vector/turbo_quant/) | 3-bit 数据无关量化 |
-| 4 | GNN-RAG | ACL Findings 2025 | [`vector/graph_gnn_rag/`](../../src/storage/vector/graph_gnn_rag/) | 图神经多跳推理 |
-| 5 | HIRE | SIGMOD 2026 | [`learned_index_pla/hire.rs`](../../src/storage/learned_index_pla/hire.rs) | 混合学习索引 |
-| 6 | Self-Designing | SIGMOD 2026 | [`learned_index_pla/self_designing.rs`](../../src/storage/learned_index_pla/self_designing.rs) | 自动索引选择 |
-| 7 | Ensemble LBF | ICML 2025 | [`vector/ensemble_bloom/bloom.rs`](../../src/storage/vector/ensemble_bloom/bloom.rs) | 学习型布隆过滤器 |
-| 8 | Lethe | KDD 2026 | [`vector/ensemble_bloom/learner.rs`](../../src/storage/vector/ensemble_bloom/learner.rs) | 持续学习防遗忘 |
-| 9 | DiskANN | — | [`diskann/`](../../src/storage/diskann/) | 十亿级磁盘 ANN |
-| 10 | Generative Agents | UIST 2023 | [`agent_memory.rs`](../../src/storage/agent_memory.rs) | 记忆衰减与检索 |
-| 11 | MemGPT | ICLR 2024 | [`agent_memory.rs`](../../src/storage/agent_memory.rs) | 分级 LLM 记忆 |
-| 12 | CRDT Framework | ICLP 2026 | [`crdt.rs`](../../src/storage/crdt.rs) | 无冲突多副本 |
-| 13 | GustANN | SIGMOD 2025 | [`gpu/`](../../src/storage/gpu/) | GPU+SSD 向量搜索 |
+| 1 | HNSW | TPAMI 2018 | [`vector/hnsw/`](../../crates/pks-vector/src/storage/vector/hnsw/) | 近似最近邻搜索 |
+| 2 | RRF | SIGIR 2009 | [`bm25/rrf.rs`](../../crates/pks-fulltext/src/bm25/rrf.rs) | 混合检索融合 |
+| 3 | TurboQuant | ICLR 2026 | [`vector/turbo_quant/`](../../crates/pks-vector/src/storage/vector/turbo_quant/) | 3-bit 数据无关量化 |
+| 4 | GNN-RAG | ACL Findings 2025 | [`vector/graph_gnn_rag/`](../../crates/pks-vector/src/storage/vector/graph_gnn_rag/) | 图神经多跳推理 |
+| 5 | HIRE | SIGMOD 2026 | [`learned_index_pla/hire.rs`](../../crates/pks-learned-index/src/storage/learned_index_pla/hire.rs) | 混合学习索引 |
+| 6 | Self-Designing | SIGMOD 2026 | [`learned_index_pla/self_designing.rs`](../../crates/pks-learned-index/src/storage/learned_index_pla/self_designing.rs) | 自动索引选择 |
+| 7 | Ensemble LBF | ICML 2025 | [`vector/ensemble_bloom/bloom.rs`](../../crates/pks-vector/src/storage/vector/ensemble_bloom/bloom.rs) | 学习型布隆过滤器 |
+| 8 | Lethe | KDD 2026 | [`vector/ensemble_bloom/learner.rs`](../../crates/pks-vector/src/storage/vector/ensemble_bloom/learner.rs) | 持续学习防遗忘 |
+| 9 | DiskANN | — | [`diskann/`](../../crates/pks-vector/src/storage/diskann/) | 十亿级磁盘 ANN |
+| 10 | Generative Agents | UIST 2023 | [`agent_memory.rs`](../../crates/pks-ai/src/agent_memory.rs) | 记忆衰减与检索 |
+| 11 | MemGPT | ICLR 2024 | [`agent_memory.rs`](../../crates/pks-ai/src/agent_memory.rs) | 分级 LLM 记忆 |
+| 12 | CRDT Framework | ICLP 2026 | [`crdt.rs`](../../crates/pks-bitcask/src/crdt.rs) | 无冲突多副本 |
+| 13 | GustANN | SIGMOD 2025 | [`gpu/`](../../crates/pks-gpu/src/) | GPU+SSD 向量搜索 |
 
 ---
 
@@ -47,7 +47,7 @@
 
 **论文**: Malkov & Yashunin, *"Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs"*, **TPAMI 2018**
 
-**源码**: [`src/storage/vector/hnsw/`](../../src/storage/vector/hnsw/)
+**源码**: [`hnsw/`](../../crates/pks-vector/src/storage/vector/hnsw/)
 
 ### 核心思想
 
@@ -55,7 +55,7 @@
 
 ### 实现细节
 
-模块拆分（见 [`mod.rs`](../../src/storage/vector/hnsw/mod.rs)）：
+模块拆分（见 [`mod.rs`](../../crates/pks-vector/src/storage/vector/hnsw/mod.rs)）：
 
 | 模块 | 功能 |
 |------|------|
@@ -84,7 +84,7 @@
 
 **论文**: Cormack et al., *"Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods"*, **SIGIR 2009**
 
-**源码**: [`src/storage/bm25/rrf.rs`](../../src/storage/bm25/rrf.rs)
+**源码**: [`crates/pks-fulltext/src/bm25/rrf.rs`](../../crates/pks-fulltext/src/bm25/rrf.rs)
 
 ### 核心思想
 
@@ -130,13 +130,13 @@ pub fn reciprocal_rank_fusion(
 
 **论文**: *"TurboQuant: Data-Independent Quantization for Ultra-Fast Vector Search"*, **ICLR 2026 (Google)**
 
-**源码**: [`src/storage/vector/turbo_quant/`](../../src/storage/vector/turbo_quant/)
+**源码**: [`turbo_quant/`](../../crates/pks-vector/src/storage/vector/turbo_quant/)
 
 ### 核心思想
 
 通过随机旋转向量使其分布均匀化，再做 3-bit 量化。**数据无关**：无需训练，直接可用。
 
-### 实现细节（[`quantizer.rs`](../../src/storage/vector/turbo_quant/quantizer.rs)）
+### 实现细节（[`quantizer.rs`](../../crates/pks-vector/src/storage/vector/turbo_quant/quantizer.rs)）
 
 四步流程：
 
@@ -170,13 +170,13 @@ pub fn quantize(&self, vector: &[f32]) -> (Vec<u8>, f32) {
 
 **论文**: *"GNN-RAG: Graph Neural Retrieval for Logical Reasoning"*, **ACL Findings 2025 (UMN)**
 
-**源码**: [`src/storage/vector/graph_gnn_rag/`](../../src/storage/vector/graph_gnn_rag/)
+**源码**: [`graph_gnn_rag/`](../../crates/pks-vector/src/storage/vector/graph_gnn_rag/)
 
 ### 核心思想
 
 用 GNN（图神经网络）消息传递学习节点重要性，查询时只检索高重要性节点，多跳推理 F1 提升 8.9–15.5%。
 
-### 实现细节（[`retriever.rs`](../../src/storage/vector/graph_gnn_rag/retriever.rs)）
+### 实现细节（[`retriever.rs`](../../crates/pks-vector/src/storage/vector/graph_gnn_rag/retriever.rs)）
 
 GNN 消息传递层：
 
@@ -200,7 +200,7 @@ pub fn forward(&self, node_embeddings: &mut HashMap<u64, Vec<f32>>, edges: &[Gra
 let importance = norm * degree.ln_1p();
 ```
 
-检索时 `similarity × importance` 联合排序。模块还包含 [`differentiable.rs`](../../src/storage/vector/graph_gnn_rag/differentiable.rs)（可微检索器）和 `digra.rs`（动态图索引）。
+检索时 `similarity × importance` 联合排序。模块还包含 [`differentiable.rs`](../../crates/pks-vector/src/storage/vector/graph_gnn_rag/differentiable.rs)（可微检索器）和 `digra.rs`（动态图索引）。
 
 ---
 
@@ -208,7 +208,7 @@ let importance = norm * degree.ln_1p();
 
 **论文**: *"HIRE: Hybrid Index for Range and Equality queries"*, **SIGMOD 2026**
 
-**源码**: [`src/storage/learned_index_pla/hire.rs`](../../src/storage/learned_index_pla/hire.rs)
+**源码**: [`crates/pks-learned-index/src/storage/learned_index_pla/hire.rs`](../../crates/pks-learned-index/src/storage/learned_index_pla/hire.rs)
 
 ### 核心思想
 
@@ -244,7 +244,7 @@ pub fn lookup(&mut self, key: f64, keys: &[f64]) -> (usize, bool) {
 
 **论文**: *"Self-Designing Data Structures"*, **SIGMOD 2026 (NUS)**
 
-**源码**: [`src/storage/learned_index_pla/self_designing.rs`](../../src/storage/learned_index_pla/self_designing.rs)
+**源码**: [`crates/pks-learned-index/src/storage/learned_index_pla/self_designing.rs`](../../crates/pks-learned-index/src/storage/learned_index_pla/self_designing.rs)
 
 ### 核心思想
 
@@ -277,7 +277,7 @@ pub fn auto_train(&mut self, keys: &[f64], positions: &[u64]) {
 
 **论文**: *"Optimistic Bloom Filters with Learned Components"*, **ICML 2025**
 
-**源码**: [`src/storage/vector/ensemble_bloom/bloom.rs`](../../src/storage/vector/ensemble_bloom/bloom.rs)
+**源码**: [`crates/pks-vector/src/storage/vector/ensemble_bloom/bloom.rs`](../../crates/pks-vector/src/storage/vector/ensemble_bloom/bloom.rs)
 
 ### 核心思想
 
@@ -287,9 +287,9 @@ pub fn auto_train(&mut self, keys: &[f64], positions: &[u64]) {
 
 | 模块 | 功能 |
 |------|------|
-| [`bloom.rs`](../../src/storage/vector/ensemble_bloom/bloom.rs) | 传统布隆过滤器层 + EnsembleLearnedBloomFilter 编排 |
-| [`learner.rs`](../../src/storage/vector/ensemble_bloom/learner.rs) | Lethe 持续学习模型层 |
-| [`mod.rs`](../../src/storage/vector/ensemble_bloom/mod.rs) | 模块导出 |
+| [`bloom.rs`](../../crates/pks-vector/src/storage/vector/ensemble_bloom/bloom.rs) | 传统布隆过滤器层 + EnsembleLearnedBloomFilter 编排 |
+| [`learner.rs`](../../crates/pks-vector/src/storage/vector/ensemble_bloom/learner.rs) | Lethe 持续学习模型层 |
+| [`mod.rs`](../../crates/pks-vector/src/storage/vector/ensemble_bloom/mod.rs) | 模块导出 |
 
 ---
 
@@ -297,7 +297,7 @@ pub fn auto_train(&mut self, keys: &[f64], positions: &[u64]) {
 
 **论文**: *"Lethe: Plasticity-Aware Continual Learning"*, **KDD 2026**
 
-**源码**: [`src/storage/vector/ensemble_bloom/learner.rs`](../../src/storage/vector/ensemble_bloom/learner.rs)
+**源码**: [`crates/pks-vector/src/storage/vector/ensemble_bloom/learner.rs`](../../crates/pks-vector/src/storage/vector/ensemble_bloom/learner.rs)
 
 ### 核心思想
 
@@ -330,7 +330,7 @@ pub fn learn_task(&mut self, task_id: &str, features: &[f32], target: f32) {
 
 ## 9. DiskANN — 磁盘向量索引
 
-**源码**: [`src/storage/diskann/`](../../src/storage/diskann/)
+**源码**: [`diskann/`](../../crates/pks-vector/src/storage/diskann/)
 
 ### 核心思想
 
@@ -340,9 +340,9 @@ pub fn learn_task(&mut self, task_id: &str, features: &[f32], target: f32) {
 
 | 模块 | 功能 |
 |------|------|
-| [`vamana/`](../../src/storage/diskann/vamana/) | Vamana 图构建（alpha 剪枝参数控制图质量） |
-| [`pq/`](../../src/storage/diskann/pq/) | PQ 压缩（32:1 压缩比，K-Means 训练码本） |
-| [`index.rs`](../../src/storage/diskann/index.rs) | 自适应索引选择 + DiskAnnIndex |
+| [`vamana/`](../../crates/pks-vector/src/storage/diskann/vamana/) | Vamana 图构建（alpha 剪枝参数控制图质量） |
+| [`pq/`](../../crates/pks-vector/src/storage/diskann/pq/) | PQ 压缩（32:1 压缩比，K-Means 训练码本） |
+| [`index.rs`](../../crates/pks-vector/src/storage/diskann/index.rs) | 自适应索引选择 + DiskAnnIndex |
 
 ### 自适应索引选择
 
@@ -362,7 +362,7 @@ pub enum VectorIndexType {
 
 **论文**: Park et al., *"Generative Agents: Interactive Simulacra of Human Behavior"*, **UIST 2023**
 
-**源码**: [`src/storage/agent_memory.rs`](../../src/storage/agent_memory.rs)
+**源码**: [`agent_memory.rs`](../../crates/pks-ai/src/agent_memory.rs)
 
 ### 核心思想
 
@@ -387,7 +387,7 @@ pub fn calculate_importance(access_count: u32, base: f32) -> f32 {
 
 **论文**: Packer et al., *"MemGPT: Towards LLMs as Operating Systems"*, **ICLR 2024**
 
-**源码**: [`src/storage/agent_memory.rs`](../../src/storage/agent_memory.rs)
+**源码**: [`agent_memory.rs`](../../crates/pks-ai/src/agent_memory.rs)
 
 ### 核心思想
 
@@ -408,7 +408,7 @@ PKS-DB 的 `MemoryType` 枚举对应 MemGPT 的两级模型：
 
 **论文**: *"A Datalog Framework for CRDTs"*, **ICLP 2026**（arXiv:2605.31569）
 
-**源码**: [`src/storage/crdt.rs`](../../src/storage/crdt.rs)
+**源码**: [`crdt.rs`](../../crates/pks-bitcask/src/crdt.rs)
 
 ### 核心思想
 
@@ -438,7 +438,7 @@ pub fn happens_before(&self, other: &VectorClock) -> bool {
 
 **论文**: *"GustANN"*, **SIGMOD 2025 (清华)**
 
-**源码**: [`src/storage/gpu/`](../../src/storage/gpu/)
+**源码**: [`gpu/`](../../crates/pks-gpu/src/)
 
 ### 核心思想
 
@@ -450,11 +450,11 @@ GPU 加速向量搜索，SSD 驻留数据 + GPU 缓存的协同调度。使用 V
 
 | 模块 | 功能 |
 |------|------|
-| [`context/`](../../src/storage/gpu/context/) | Vulkan 设备初始化 + Compute Pipeline |
-| [`distance_gpu.rs`](../../src/storage/gpu/distance_gpu.rs) | GPU 并行距离计算 |
-| [`topk_gpu.rs`](../../src/storage/gpu/topk_gpu.rs) | GPU Top-K 选择 |
-| [`executor.rs`](../../src/storage/gpu/executor.rs) | GpuExecutorRouter（GPU/CPU 自适应切换） |
-| [`thresholds.rs`](../../src/storage/gpu/thresholds.rs) | GPU 启用阈值（向量数/批大小自动判断） |
+| [`gpu/context/`](../../crates/pks-gpu/src/gpu/context/) | Vulkan 设备初始化 + Compute Pipeline |
+| [`distance_gpu.rs`](../../crates/pks-gpu/src/gpu/distance_gpu.rs) | GPU 并行距离计算 |
+| [`reduce_gpu.rs`](../../crates/pks-gpu/src/gpu/reduce_gpu.rs) | GPU Top-K 选择 |
+| [`executor.rs`](../../crates/pks-gpu/src/gpu/executor.rs) | GpuExecutorRouter（GPU/CPU 自适应切换） |
+| [`gpu_threshold_rl.rs`](../../crates/pks-gpu/src/gpu/gpu_threshold_rl.rs) | GPU 启用阈值（向量数/批大小自动判断） |
 
 自适应阈值切换：数据量超过阈值自动走 GPU，否则走 CPU，避免小查询的 GPU 启动开销。
 
