@@ -60,13 +60,18 @@ impl BitcaskBackend {
 
         let mut row = if let Some(ref bytes) = old_bytes {
             let plain = self.open_value_bytes(bytes)?;
-            deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).unwrap_or_else(
-                || Row {
-                    key,
-                    field_names: self.cached_field_names(table),
-                    values: SmallVec::new(),
-                 system_values: std::collections::HashMap::new()},
-            )
+            // wire_compare v11 fail-closed：deserialize 失败曾 fallback 空 values
+            // 行照常写回（全列 Null 覆盖原行 = 静默数据破坏；线上实锤 count(aid)
+            // 9999/10000、点查 0 行）。现在显式报错——半安全失败优于静默脏数据。
+            let old_row =
+                deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).ok_or_else(
+                    || {
+                        pks_common::error::PksError::Internal(format!(
+                            "update_atomic: existing row at key {key} failed to deserialize (refusing to overwrite)"
+                        ))
+                    },
+                )?;
+            old_row
         } else {
             // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
             // 否则后续 Row::set/Row::get_mut 按索引访问 values 会越界 panic。

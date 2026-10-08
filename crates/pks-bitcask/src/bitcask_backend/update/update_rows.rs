@@ -58,13 +58,19 @@ impl BitcaskBackend {
 
         let mut row = if let Some(ref bytes) = old_bytes {
             let plain = self.open_value_bytes(bytes)?;
-            deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).unwrap_or_else(
-                || Row {
-                    key,
-                    field_names: self.cached_field_names(table),
-                    values: SmallVec::new(),
-                 system_values: std::collections::HashMap::new()},
-            )
+            // wire_compare v11 fail-closed（与 update_atomic 同款）：deserialize
+            // 失败曾 fallback 空 values 行照常写回——后续 row.set 按 field 索引
+            // 找不到槽位会 push 到 values 尾部，serialize 后列错位（线上实锤
+            // aid=null 行）。现在显式报错，拒绝覆盖。
+            let old_row =
+                deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).ok_or_else(
+                    || {
+                        pks_common::error::PksError::Internal(format!(
+                            "update: existing row at key {key} failed to deserialize (refusing to overwrite)"
+                        ))
+                    },
+                )?;
+            old_row
         } else {
             // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
             // 否则后续 Row::set 会按 field 索引写入 values 导致越界 panic。
@@ -195,8 +201,12 @@ impl BitcaskBackend {
         // 保存事务快照
         self.maybe_save_snapshot(table, key, &old_bytes, txn_id)?;
 
-        // 反序列化旧行（无旧行则构造全 Null 行）
-        let mut row = self.deserialize_or_null_row(&old_bytes, table, key, field_names);
+        // 反序列化旧行（无旧行则构造全 Null 行）。
+        // wire_compare v11 fail-closed：旧行存在但 open/deserialize 失败时
+        // 曾静默回 null_row——后续 row.set 只填更新字段，序列化出
+        // 「全 Null + 单字段」的错位行（线上实锤：count(aid)=9999、
+        // 坏行 = `||-200|`）。现在显式报错，拒绝覆盖。
+        let mut row = self.deserialize_or_null_row(&old_bytes, table, key, field_names)?;
 
         // 应用更新（系统列先并入 system_values 并跳过位置循环，理由同
         // `update_with_txn_impl`；批量路径经本函数，故此处为唯一必改点）
@@ -242,16 +252,21 @@ impl BitcaskBackend {
         table: &str,
         key: i64,
         field_names: &Arc<Vec<String>>,
-    ) -> Row {
+    ) -> PksResult<Row> {
         let Some(bytes) = old_bytes else {
-            return Self::null_row(key, field_names);
+            return Ok(Self::null_row(key, field_names));
         };
-        let plain = match self.open_value_bytes(bytes) {
-            Ok(p) => p,
-            Err(_) => return Self::null_row(key, field_names),
-        };
-        deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
-            .unwrap_or_else(|| Self::null_row(key, field_names))
+        let plain = self.open_value_bytes(bytes).map_err(|e| {
+            pks_common::error::PksError::Internal(format!(
+                "update: existing row at key {key} open failed (refusing to overwrite): {e:?}"
+            ))
+        })?;
+        match deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()) {
+            Some(row) => Ok(row),
+            None => Err(pks_common::error::PksError::Internal(format!(
+                "update: existing row at key {key} failed to deserialize (refusing to overwrite)"
+            ))),
+        }
     }
 
     /// 构造全 Null 占位行（字段名共享同一 Arc，零拷贝）。

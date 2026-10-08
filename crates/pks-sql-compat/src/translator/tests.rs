@@ -874,3 +874,32 @@ fn test_update_arith_cross_column_and_non_numeric_rejected() {
         "unexpected error: {err}"
     );
 }
+
+// wire_compare v11：pgbench random 负区间代换产物 `col + -3000`（sqlparser
+// 落 UnaryOp{Minus, Value}）此前被拒——补负数常量折算子方向。
+#[test]
+fn test_update_arith_negative_literal_folds_direction() {
+    let req = translate_ok("UPDATE users SET age = age + -5 WHERE id = 1");
+    assert_eq!(req.data.get("age"), Some(&serde_json::json!({"$sub": 5})));
+    let req = translate_ok("UPDATE users SET age = age - -7 WHERE id = 1");
+    assert_eq!(req.data.get("age"), Some(&serde_json::json!({"$add": 7})));
+    // 乘除负数不猜语义——仍报既有错误
+    let err = translate_err("UPDATE users SET age = age * -2 WHERE id = 1");
+    assert!(err.contains("only literal values") || err.contains("non-constant"));
+}
+
+// v11 取证：生产坏行序列的 UPDATE 翻译产物逐字段检查
+#[test]
+fn probe_production_update_translation() {
+    // 字面量 SET（第 1 触碰）
+    let r1 = translate_ok("UPDATE pgbench_accounts SET abalance = 500 WHERE aid = 2;");
+    eprintln!("literal: data={:?}", r1.data);
+    // 负数算术（第 2 触碰）
+    let r2 = translate_ok("UPDATE pgbench_accounts SET abalance = abalance + -700 WHERE aid = 2;");
+    eprintln!("arith: data={:?}", r2.data);
+    // 纯减法
+    let r3 = translate_ok("UPDATE fc_t SET abalance = abalance - 700 WHERE aid = 3;");
+    eprintln!("plain-sub: data={:?}", r3.data);
+    // WHERE 只允许单条件 eq——filters 形态检查
+    eprintln!("filters1={:?} filters2={:?}", r1.filters, r2.filters);
+}

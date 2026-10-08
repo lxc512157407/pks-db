@@ -156,3 +156,50 @@ fn update_many_batch_equivalence_and_rollback() {
     // 空 keys → Ok no-op
     b.update_many_with_txn("umm", &[], &updates, None).unwrap();
 }
+
+// wire_compare v11 fail-closed：旧行字节 open/deserialize 失败时，UPDATE
+// 曾静默回 null_row → row.set 只填更新列 → 写回「全 Null + 单字段」错位行
+// （线上实锤 count(aid)=9999、坏行 `||-200|`）。现在必须显式报错且不覆盖。
+#[test]
+fn update_refuses_corrupted_existing_row() {
+    let b = backend();
+    b.create_table(&entity("ct")).unwrap();
+    seed_row(&b, "ct", 1, 10, "x");
+
+    // 直接把 journal 里的行字节改坏（写入一段无法反序列化的载荷）
+    let junk = b.seal_value_bytes(&[0xFF, 0x00, 0x01]).unwrap();
+    b.engine.insert("ct", &1i64.to_le_bytes(), &junk).unwrap();
+
+    let mut patch = HashMap::new();
+    patch.insert("v".to_string(), serde_json::json!(99));
+    let err = b.update_with_txn("ct", 1, patch.clone(), None).unwrap_err();
+    assert!(
+        err.to_string().contains("refusing to overwrite"),
+        "坏行 UPDATE 应显式拒绝，实际: {err}"
+    );
+    // 批量路径同款
+    let err2 = b.update_many_with_txn("ct", &[1], &patch, None).unwrap_err();
+    assert!(err2.to_string().contains("refusing to overwrite"), "批量路径: {err2}");
+    // 行未被覆盖成错位行（仍是坏字节本身，或至少不含 v=99 的伪行）
+    let row = b.get("ct", 1).unwrap();
+    assert!(
+        row.map(|r| r.iter().all(|(_, v)| !matches!(v, pks_common::value::CompactValue::I64(99))))
+            .unwrap_or(true),
+        "失败 UPDATE 不得写回伪行"
+    );
+}
+
+// 原子路径（$add）同款 fail-closed
+#[test]
+fn update_atomic_refuses_corrupted_existing_row() {
+    let b = backend();
+    b.create_table(&entity("ct2")).unwrap();
+    seed_row(&b, "ct2", 1, 10, "x");
+    let junk = b.seal_value_bytes(&[0xAB, 0xCD]).unwrap();
+    b.engine.insert("ct2", &1i64.to_le_bytes(), &junk).unwrap();
+
+    let mut ops = HashMap::new();
+    ops.insert("v".to_string(), serde_json::json!({"$add": 1}));
+    let err = b.update_atomic_with_txn("ct2", 1, &ops, None).unwrap_err();
+    assert!(err.to_string().contains("refusing to overwrite"), "原子路径: {err}");
+}

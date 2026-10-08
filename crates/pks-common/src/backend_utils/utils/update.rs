@@ -12,7 +12,13 @@ pub fn apply_update_operation_to_value(
         UpdateOperation::Set(v) => CompactValue::from_json_value(v.clone()),
         UpdateOperation::Unset => CompactValue::Null,
         UpdateOperation::Add(v) => numeric_update(value, |f| Ok(f + v))?,
-        UpdateOperation::Sub(v) => numeric_update(value, |f| checked_non_negative(f - v))?,
+        // Sub/Dec 负结果门（wire_compare v11）：有符号列（I64/F64）允许负数——
+        // SQL `SET x = x - 300` 越过 0 是合法语义（pgbench TPC-B delta ±5000
+        // 实锤，负区间此前被 checked_non_negative 拒绝）。仅**无符号列
+        // （U64）**保留非负门——numeric_update 的 U64 分支在结果 <0 时本就
+        // 无法落 u64（fract/范围检查），由该分支的显式报错兜底，此处不再
+        // 重复拦截。
+        UpdateOperation::Sub(v) => numeric_update(value, |f| Ok(f - v))?,
         UpdateOperation::Mul(v) => numeric_update(value, |f| Ok(f * v))?,
         UpdateOperation::Div(v) => {
             if *v == 0.0 {
@@ -21,7 +27,7 @@ pub fn apply_update_operation_to_value(
             numeric_update(value, |f| Ok(f / v))?
         }
         UpdateOperation::Inc => numeric_update(value, |f| Ok(f + 1.0))?,
-        UpdateOperation::Dec => numeric_update(value, |f| checked_non_negative(f - 1.0))?,
+        UpdateOperation::Dec => numeric_update(value, |f| Ok(f - 1.0))?,
     };
 
     *value = new_value;
@@ -70,6 +76,12 @@ where
             {
                 return Ok(CompactValue::U64(u));
             }
+            if result < 0.0 {
+                // Sub/Dec 负结果门保留在无符号面：U64 列落不了负数
+                return Err(PksError::ValidationError(
+                    "numeric operation on unsigned column must not go negative".into(),
+                ));
+            }
             Err(PksError::ValidationError(
                 "atomic arithmetic on unsigned integer column produced non-integer result; \
                  cast the column to a float type first"
@@ -102,13 +114,6 @@ fn float_to_u64_saturating(f: f64) -> Option<u64> {
     }
 }
 
-fn checked_non_negative(value: f64) -> PksResult<f64> {
-    if value < 0.0 {
-        Err(PksError::ValidationError("numeric operation result must not be negative".into()))
-    } else {
-        Ok(value)
-    }
-}
 
 /// 解析快照键
 pub fn parse_snapshot_key(key: &str) -> (&str, i64) {
@@ -160,10 +165,17 @@ mod tests {
     }
 
     #[test]
-    fn add_fractional_result_demotes_i64_to_f64() {
+    fn add_fractional_result_rejected_on_i64() {
+        // F1 连带（wire_compare 2026-10-08）：整数列非整数结果显式拒绝
+        // （V3 typeless 按 schema 解码，F64 位模式写 I64 列 = 位模式污染，
+        // 5.4 → 4617765877924338074 实锤）。旧断言"降级 F64"钉死的是污染路径。
         let mut v = CompactValue::I64(5);
-        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(0.5)).unwrap();
-        assert_eq!(v, CompactValue::F64(5.5), "非精确整数结果降级 F64");
+        let err = apply_update_operation_to_value(&mut v, &UpdateOperation::Add(0.5)).unwrap_err();
+        assert!(
+            err.to_string().contains("non-integer"),
+            "整数列非整数结果必须拒绝，实际: {err}"
+        );
+        assert_eq!(v, CompactValue::I64(5), "失败算子不得修改原值");
     }
 
     #[test]
@@ -174,14 +186,22 @@ mod tests {
     }
 
     #[test]
-    fn sub_producing_negative_is_rejected() {
+    fn sub_producing_negative_allowed_on_signed() {
+        // wire_compare v11 语义修正：有符号列（I64/F64）Sub/Dec 负结果合法
+        // （SQL `SET x = x - 5` 越过 0；pgbench TPC-B delta ±5000 实锤）。
+        // 旧断言（拒绝负数）钉死的是过严门，已废。
         let mut v = CompactValue::I64(3);
-        let err = apply_update_operation_to_value(&mut v, &UpdateOperation::Sub(5.0)).unwrap_err();
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Sub(5.0)).unwrap();
+        assert_eq!(v, CompactValue::I64(-2));
+
+        // U64 无符号面保留负门（落不了负数，显式报错非静默翻转）
+        let mut u = CompactValue::U64(3);
+        let err = apply_update_operation_to_value(&mut u, &UpdateOperation::Sub(5.0)).unwrap_err();
         assert!(
-            err.to_string().contains("must not be negative"),
-            "负结果必须拒绝，实际: {err}"
+            err.to_string().contains("must not go negative"),
+            "U64 负结果必须拒绝，实际: {err}"
         );
-        assert_eq!(v, CompactValue::I64(3), "失败算子不得修改原值");
+        assert_eq!(u, CompactValue::U64(3), "失败算子不得修改原值");
     }
 
     #[test]
@@ -203,14 +223,16 @@ mod tests {
     }
 
     #[test]
-    fn div_exact_keeps_i64_fractional_demotes() {
+    fn div_exact_keeps_i64_fractional_rejected() {
         let mut vi = CompactValue::I64(10);
         apply_update_operation_to_value(&mut vi, &UpdateOperation::Div(2.0)).unwrap();
         assert_eq!(vi, CompactValue::I64(5));
 
+        // F1 连带：整数列非整数除法显式拒绝（位模式污染防线，见上）
         let mut vf = CompactValue::I64(10);
-        apply_update_operation_to_value(&mut vf, &UpdateOperation::Div(4.0)).unwrap();
-        assert_eq!(vf, CompactValue::F64(2.5));
+        let err = apply_update_operation_to_value(&mut vf, &UpdateOperation::Div(4.0)).unwrap_err();
+        assert!(err.to_string().contains("non-integer"));
+        assert_eq!(vf, CompactValue::I64(10), "失败算子不得修改原值");
     }
 
     #[test]
@@ -224,31 +246,38 @@ mod tests {
     }
 
     #[test]
-    fn dec_at_zero_rejected() {
+    fn dec_at_zero_goes_negative_on_signed() {
+        // wire_compare v11：有符号列 Dec 过 0 = -1（旧"拒绝"为过严门，已废）
         let mut v = CompactValue::I64(0);
-        let err = apply_update_operation_to_value(&mut v, &UpdateOperation::Dec).unwrap_err();
-        assert!(err.to_string().contains("must not be negative"));
-        assert_eq!(v, CompactValue::I64(0));
+        apply_update_operation_to_value(&mut v, &UpdateOperation::Dec).unwrap();
+        assert_eq!(v, CompactValue::I64(-1));
+
+        // U64 列 Dec 过 0 仍拒绝
+        let mut u = CompactValue::U64(0);
+        let err = apply_update_operation_to_value(&mut u, &UpdateOperation::Dec).unwrap_err();
+        assert!(err.to_string().contains("must not go negative"));
+        assert_eq!(u, CompactValue::U64(0));
     }
 
     // ── 边界与拒绝面 ────────────────────────────────────────────
 
     #[test]
-    fn i64_overflow_falls_back_to_f64_instead_of_saturating() {
-        // I2 修复：i64::MAX+1 不得静默饱和为 i64::MAX，应落 F64
+    fn i64_overflow_rejected() {
+        // I2 + F1 连带语义合并：I64 列原子运算越界（i64::MAX+1）既不能饱和
+        // 也不能落 F64（位模式污染），显式拒绝（use F64 列承载大数）
         let mut v = CompactValue::I64(i64::MAX);
-        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap();
+        let err = apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap_err();
         assert!(
-            matches!(v, CompactValue::F64(_)),
-            "越界整数结果必须降级 F64，实际: {v:?}"
+            err.to_string().contains("non-integer"),
+            "越界整数必须拒绝，实际: {err}"
         );
     }
 
     #[test]
-    fn u64_overflow_falls_back_to_f64() {
+    fn u64_overflow_rejected() {
         let mut v = CompactValue::U64(u64::MAX);
-        apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap();
-        assert!(matches!(v, CompactValue::F64(_)));
+        let err = apply_update_operation_to_value(&mut v, &UpdateOperation::Add(1.0)).unwrap_err();
+        assert!(err.to_string().contains("non-integer"));
     }
 
     #[test]

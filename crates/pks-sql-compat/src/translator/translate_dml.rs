@@ -332,9 +332,13 @@ fn arith_self_assignment(
     if left_col.as_deref() != Some(key) {
         return Ok(None);
     }
-    // 右操作数必须是常量字面量（允许 Nested 包裹）
-    let right = match right {
-        E::Value(_) | E::Nested(_) => right,
+    // 右操作数必须是常量字面量（允许 Nested 包裹）；**负数常量**被 sqlparser
+    // 解析为 UnaryOp{Minus, Value}（`col = col + -3000`，pgbench random 负区间
+    // 客户端代换产物，wire_compare v11 实锤）——剥负号后取绝对值，把方向折进
+    // 算子（+(-n) ≡ $sub n / -(−n) ≡ $add n）。
+    let (neg, right) = match right {
+        E::Value(_) | E::Nested(_) => (false, right),
+        E::UnaryOp { op: UnaryOperator::Minus, expr } => (true, expr.as_ref()),
         _ => return Ok(None),
     };
     let operand = match extract_expr_value(right)? {
@@ -344,8 +348,17 @@ fn arith_self_assignment(
     // 负数常量：sqlparser 0.62 可能落 UnaryOp{Minus, Value}——解析其数值后
     // 折进算子（`col = col + (-1)` ≡ `$sub: 1` 让引擎统一做正数算子）
     let (op_name, magnitude) = match op {
-        BinaryOperator::Plus => ("$add", operand),
-        BinaryOperator::Minus => ("$sub", operand),
+        BinaryOperator::Plus => {
+            if neg { ("$sub", operand) } else { ("$add", operand) }
+        }
+        BinaryOperator::Minus => {
+            if neg { ("$add", operand) } else { ("$sub", operand) }
+        }
+        BinaryOperator::Multiply | BinaryOperator::Divide if neg => {
+            // 乘除负数：`col * -2` 语义 = 先乘绝对值再翻号，Mongo 算子面无
+            // 负乘子语义——回落调用方报既有错误（不猜）。
+            return Ok(None);
+        }
         BinaryOperator::Multiply => ("$mul", operand),
         BinaryOperator::Divide => ("$div", operand),
         _ => return Ok(None),
