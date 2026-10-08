@@ -161,6 +161,7 @@ mod df_compat;
 mod df_jsonop;
 mod df_vectorop;
 mod df_decorrelate;
+mod df_view_dml;
 mod judge;
 mod pivot;
 mod domains;
@@ -191,6 +192,7 @@ mod set_transaction_tests;
 mod grant_revoke_tests;
 #[cfg(test)]
 mod update_returning_tests;
+mod update_view_tests;
 #[cfg(test)]
 mod update_order_by_tests;
 #[cfg(test)]
