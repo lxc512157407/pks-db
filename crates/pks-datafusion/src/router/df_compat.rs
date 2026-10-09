@@ -590,41 +590,101 @@ fn is_aggregate_fn(name: &sqlparser::ast::ObjectName) -> bool {
 /// - AVG/SUM(float 字面量)/除法嵌套等可能为 float 的形态；
 /// - 已在 CAST 体内的除法（避免双包）。
 fn wrap_int_div_truncate(stmt: &mut Statement, changed: &mut bool) {
+    // 手写递归而非 VisitorMut：替换成 CAST 后 visitor 会继续下钻体内再次
+    // 命中同一除法 → 无限重包（实测 STATUS_STACK_OVERFLOW）。手写树可在
+    // 包裹后**不再下钻**该子树。
     struct IntDiv {
         changed: bool,
     }
-    impl VisitorMut for IntDiv {
-        type Break = ();
-        fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
-            let Expr::BinaryOp {
+    impl IntDiv {
+        fn walk(&mut self, expr: &mut Expr) {
+            if let Expr::BinaryOp {
                 op: BinaryOperator::Divide,
                 left,
                 right,
             } = expr
-            else {
-                return ControlFlow::Continue(());
-            };
-            if expr_is_sqlite_int_inner(left, false) && expr_is_sqlite_int_inner(right, true) {
-                // 分母放开 COALESCE/NULLIF 首参 int 面（运行时取首参 int 值，
-                // SQLite 即 int/int 整除）；分子保持严格面（首参语义在分子位
-                // 同样成立，但语料实测分子形态全为字面量/COUNT，先窄后宽）。
-                let inner = std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
-                *expr = Expr::Cast {
-                    kind: CastKind::Cast,
-                    expr: Box::new(inner),
-                    data_type: DataType::BigInt(None),
-                    format: None,
-                    array: false,
-                };
-                self.changed = true;
+            {
+                if expr_is_sqlite_int_inner(left, true) && expr_is_sqlite_int_inner(right, true) {
+                    // 两侧都放开 COALESCE/NULLIF 首参 int 面：NULLIF(a_int, b)
+                    // 在 SQLite 返回 int（a≠b）或 NULL（a=b，NULL 传播到除法，
+                    // 与 DF 一致）——两侧同语义，无分子/分母之分。v5 探针实锤
+                    // 分子 NULLIF(17,64) 形态真实存在（首版分子只放严格面漏掉）。
+                    let inner = std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
+                    *expr = Expr::Cast {
+                        kind: CastKind::Cast,
+                        expr: Box::new(inner),
+                        data_type: DataType::BigInt(None),
+                        format: None,
+                        array: false,
+                    };
+                    self.changed = true;
+                    return; // 已包：不再下钻体内（防重包）
+                }
             }
-            ControlFlow::Continue(())
+            // 未命中：下钻子表达式容器
+            let mut children: Vec<&mut Expr> = expr_sub_exprs_mut(expr);
+            for c in children.iter_mut() {
+                self.walk(c);
+            }
         }
     }
+    // 遍历入口：Statement → Query → Select 投影/其余子句的顶层表达式。
+    // 深度：仅投影位（语料该族全在 SELECT 输出表达式；WHERE/HAVING 里的
+    // 除法不影响输出值类型，不在此面）。
+    let Statement::Query(q) = stmt else { return };
+    let SetExpr::Select(sel) = &mut *q.body else { return };
     let mut v = IntDiv { changed: false };
-    let _ = sqlparser::ast::VisitMut::visit(stmt, &mut v);
+    for item in sel.projection.iter_mut() {
+        let expr = match item {
+            SelectItem::UnnamedExpr(e) => e,
+            SelectItem::ExprWithAlias { expr, .. } => expr,
+            _ => continue,
+        };
+        v.walk(expr);
+    }
     if v.changed {
         *changed = true;
+    }
+}
+
+/// 常见表达式容器的可变子表达式收集（整除改写下钻用；不覆盖的形态返回空）。
+fn expr_sub_exprs_mut(expr: &mut Expr) -> Vec<&mut Expr> {
+    match expr {
+        Expr::BinaryOp { left, right, .. } => vec![left, right],
+        Expr::UnaryOp { expr: inner, .. } | Expr::Nested(inner) => vec![inner],
+        Expr::Cast { expr: inner, .. } => vec![inner],
+        Expr::Function(f) => {
+            let FunctionArguments::List(list) = &mut f.args else {
+                return vec![];
+            };
+            list.args
+                .iter_mut()
+                .filter_map(|a| match a {
+                    FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => Some(e),
+                    _ => None,
+                })
+                .collect()
+        }
+        Expr::Case {
+            operand,
+            conditions,
+            else_result,
+            ..
+        } => {
+            let mut out: Vec<&mut Expr> = vec![];
+            if let Some(op) = operand {
+                out.push(op);
+            }
+            for w in conditions.iter_mut() {
+                out.push(&mut w.condition);
+                out.push(&mut w.result);
+            }
+            if let Some(el) = else_result {
+                out.push(el);
+            }
+            out
+        }
+        _ => vec![],
     }
 }
 
@@ -793,6 +853,48 @@ mod int_div_tests {
     }
 
     #[test]
+    fn nullif_numerator_wrapped() {
+        // v5 探针实锤的分子形态（首版只放分母侧漏掉）：NULLIF(17, 64) 在
+        // SQLite 返回 int（a≠b）或 NULL（a=b，NULL 传播与 DF 除法一致），
+        // 两侧同语义，分子/分母应同面放开。
+        let (out, changed) = apply("SELECT NULLIF(17, 64) / 4 FROM t");
+        assert!(changed, "分子 NULLIF(首参int) 应触发改写");
+        let s = out.to_string();
+        assert!(s.contains("CAST(NULLIF"), "分子应包 CAST: {s}");
+        assert_eq!(s.matches("CAST").count(), 1, "只包一层（防重包）: {s}");
+    }
+
+    #[test]
+    fn coalesce_numerator_wrapped() {
+        let (out, changed) = apply("SELECT COALESCE(-86, 5) / 7 FROM t");
+        assert!(changed, "分子 COALESCE(首参int) 应触发改写");
+        assert!(out.to_string().contains("CAST(COALESCE"), "分子包 CAST");
+    }
+
+    #[test]
+    fn nullif_numerator_negative_chain_wrapped() {
+        // 语料形态：一元负号链下钻到 NULLIF（walk 递归 UnaryOp）
+        let (out, changed) = apply("SELECT -NULLIF(17, 64) / 64 FROM t");
+        assert!(changed, "负号链分子应触发改写");
+        assert!(out.to_string().contains("CAST"), "应包 CAST");
+    }
+
+    #[test]
+    fn nullif_inside_function_arg_wrapped() {
+        // 下钻面：除法嵌在函数实参里（expr_sub_exprs_mut 的 Function 分支）
+        let (out, changed) = apply("SELECT ABS(NULLIF(17, 64) / 4) FROM t");
+        assert!(changed, "函数实参内的整除应触发改写");
+        assert!(out.to_string().contains("CAST(NULLIF"), "实参位包 CAST");
+    }
+
+    #[test]
+    fn nullif_numerator_first_arg_float_not_wrapped() {
+        // 首参浮点 = SQLite 语义本身 float 除，分子位同样不改写
+        let (_, changed) = apply("SELECT NULLIF(17.5, 64) / 4 FROM t");
+        assert!(!changed, "分子 NULLIF 首参浮点不改写");
+    }
+
+    #[test]
     fn float_literal_not_wrapped() {
         let (_, changed) = apply("SELECT 7.5 / 2 FROM t");
         assert!(!changed, "浮点字面量除法不改写");
@@ -816,3 +918,4 @@ mod int_div_tests {
         assert!(!changed, "AVG 返回 float，SQLite 语义即 float 除，不改写");
     }
 }
+
