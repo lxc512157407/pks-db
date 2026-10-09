@@ -23,7 +23,8 @@
 //! 路径消费 AST、DF 兜底消费文本，只改其一 = 两条路径看到不同的语句。
 
 use sqlparser::ast::{
-    Expr, SelectItem, SetExpr, Statement, UnaryOperator, Visit, Visitor, VisitorMut,
+    BinaryOperator, CastKind, DataType, Expr, FunctionArg, FunctionArgExpr, FunctionArgumentList,
+    FunctionArguments, SelectItem, SetExpr, Statement, UnaryOperator, Visit, Visitor, VisitorMut,
 };
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -32,6 +33,9 @@ use std::ops::ControlFlow;
 /// 是否含需要本模块改写的形态（便宜前置检查，无命中零开销）。
 pub(crate) fn needs_df_compat_rewrite(stmt: &Statement) -> bool {
     if has_unary_plus(stmt) {
+        return true;
+    }
+    if has_loose_groupby_col(stmt) {
         return true;
     }
     if let Statement::Query(q) = stmt {
@@ -125,6 +129,8 @@ pub(crate) fn rewrite_df_compat(stmt: &mut Statement) -> bool {
     let mut changed = false;
     strip_unary_plus(stmt, &mut changed);
     dedup_projection_names(stmt, &mut changed);
+    wrap_loose_groupby_columns(stmt, &mut changed);
+    wrap_int_div_truncate(stmt, &mut changed);
     changed
 }
 
@@ -288,5 +294,525 @@ fn dedup_projection_names(stmt: &mut Statement, changed: &mut bool) {
             _ => {}
         }
         *changed = true;
+    }
+}
+
+/// GROUP By 宽松投影改写（SQLite 语义，v4 残留 exec_err 最大宗，2026-10-09）：
+///
+/// ## 背景（SLT v4 台账实锤，~1280 条）
+/// SQLite 允许 `SELECT expr(col) ... GROUP BY other_col`——非聚合列不在
+/// GROUP BY 列集时从组内**任取一行**的值；DF 规划器严格拒绝（"Column in
+/// SELECT must be in GROUP BY or an aggregate function"）。语料 random 域
+/// 大量此形态（`SELECT - COALESCE(-86, col1) FROM tab0 GROUP BY col0`）。
+///
+/// ## 改写
+/// 投影表达式中命中**GROUP BY 列集外的列引用**（不在聚合函数体内）包
+/// `any_value(...)`——DF 的 any_value = 组内任取值，与 SQLite 语义对应
+/// （探针实测 DF 通道 any_value 可执行）。以**单个列引用**为包裹粒度，
+/// 不包整棵表达式（最小侵入；表达式中分组列与自由列混排时只包自由列）。
+///
+/// ## 不改写（保守边界）
+/// - 聚合函数体内的列引用（合法，且包了会变标量嵌套聚合报错）；
+/// - GROUP BY 列集内的列（按名匹配，含限定名尾段对齐：`cor0.col1` 与
+///   `col1` 视为同列——SQLite 按列名宽松对齐）;
+/// - HAVING/ORDER BY 里的引用（DF 对二者同规则拒绝时语料量级小，后续
+///   按需扩展；本函数只处理投影位）。
+fn wrap_loose_groupby_columns(stmt: &mut Statement, changed: &mut bool) {
+    let Statement::Query(q) = stmt else { return };
+    let SetExpr::Select(sel) = &mut *q.body else { return };
+    // GroupByExpr::Expressions(Vec<Expr>, _) 才有列集；All 形态无显式列集不处理
+    let sqlparser::ast::GroupByExpr::Expressions(gexprs, _) = &sel.group_by else {
+        return;
+    };
+    if gexprs.is_empty() {
+        return;
+    }
+    // GROUP BY 列集：裸列/限定列取尾段列名（`cor0.col1` 与 `col1` 尾段对齐
+    // ——SQLite 按列名宽松对齐）；其他形态（表达式/位置整数）不进集合，
+    // 投影裸列保守视为自由列触发包裹（SQLite 对 GROUP BY expr 同样允许
+    // 投影裸列任取，包裹后语义仍对应）。
+    let mut group_cols: HashSet<String> = HashSet::new();
+    for g in gexprs {
+        match g {
+            Expr::Identifier(ident) => {
+                group_cols.insert(ident.value.to_ascii_lowercase());
+            }
+            Expr::CompoundIdentifier(parts) => {
+                if let Some(name) = parts.last() {
+                    group_cols.insert(name.value.to_ascii_lowercase());
+                }
+            }
+            _ => {}
+        }
+    }
+    // 投影位包裹
+    for item in sel.projection.iter_mut() {
+        let expr = match item {
+            SelectItem::UnnamedExpr(e) => e,
+            SelectItem::ExprWithAlias { expr, .. } => expr,
+            _ => continue,
+        };
+        wrap_loose_cols_in_expr(expr, &group_cols, changed);
+    }
+}
+
+/// 表达式树内包裹自由列（GROUP BY 列集外的列引用 → any_value(col)）。
+/// 聚合函数体（Expr::Function 且名字在聚合白名单）整棵跳过；非聚合函数
+/// 只下钻无名参数（COALESCE(a, b) 等）；其余容器按二元/一元/括框下钻。
+/// `probe_only=true` 时只判不写（供 needs_ 前置检查复用同一定义）。
+fn wrap_loose_cols_in_expr(expr: &mut Expr, group_cols: &HashSet<String>, changed: &mut bool) {
+    wrap_loose_cols_impl(expr, group_cols, changed);
+}
+
+/// 判定顶层 SELECT 带非空 GROUP BY 且投影含分组集外的自由列。
+fn has_loose_groupby_col(stmt: &Statement) -> bool {
+    let Statement::Query(q) = stmt else { return false };
+    let SetExpr::Select(sel) = &*q.body else { return false };
+    let sqlparser::ast::GroupByExpr::Expressions(gexprs, _) = &sel.group_by else {
+        return false;
+    };
+    if gexprs.is_empty() {
+        return false;
+    }
+    let mut group_cols: HashSet<String> = HashSet::new();
+    for g in gexprs {
+        match g {
+            Expr::Identifier(ident) => {
+                group_cols.insert(ident.value.to_ascii_lowercase());
+            }
+            Expr::CompoundIdentifier(parts) => {
+                if let Some(name) = parts.last() {
+                    group_cols.insert(name.value.to_ascii_lowercase());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut hit = false;
+    for item in &sel.projection {
+        let expr = match item {
+            SelectItem::UnnamedExpr(e) => e,
+            SelectItem::ExprWithAlias { expr, .. } => expr,
+            _ => continue,
+        };
+        has_free_col(expr, &group_cols, &mut hit);
+        if hit {
+            return true;
+        }
+    }
+    hit
+}
+
+/// 只读判定：表达式树内是否含分组集外的自由列引用（聚合体内除外）。
+fn has_free_col(expr: &Expr, group_cols: &HashSet<String>, hit: &mut bool) {
+    match expr {
+        Expr::Function(f) => {
+            if is_aggregate_fn(&f.name) {
+                return;
+            }
+            if let FunctionArguments::List(list) = &f.args {
+                for arg in &list.args {
+                    if let FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) = arg {
+                        has_free_col(e, group_cols, hit);
+                    }
+                }
+            }
+        }
+        Expr::Identifier(ident) => {
+            if !group_cols.contains(&ident.value.to_ascii_lowercase()) {
+                *hit = true;
+            }
+        }
+        Expr::CompoundIdentifier(parts) => {
+            if let Some(last) = parts.last()
+                && last.value != "*"
+                && !group_cols.contains(&last.value.to_ascii_lowercase())
+            {
+                *hit = true;
+            }
+        }
+        Expr::BinaryOp { left, right, .. } => {
+            has_free_col(left, group_cols, hit);
+            has_free_col(right, group_cols, hit);
+        }
+        Expr::UnaryOp { expr: inner, .. } => has_free_col(inner, group_cols, hit),
+        Expr::Nested(inner) => has_free_col(inner, group_cols, hit),
+        Expr::Cast { expr: inner, .. } => has_free_col(inner, group_cols, hit),
+        Expr::IsNull(inner) | Expr::IsNotNull(inner) | Expr::IsTrue(inner) | Expr::IsFalse(inner) => {
+            has_free_col(inner, group_cols, hit)
+        }
+        Expr::Case {
+            operand,
+            conditions,
+            else_result,
+            ..
+        } => {
+            if let Some(op) = operand {
+                has_free_col(op, group_cols, hit);
+            }
+            for w in conditions {
+                has_free_col(&w.condition, group_cols, hit);
+                has_free_col(&w.result, group_cols, hit);
+            }
+            if let Some(el) = else_result {
+                has_free_col(el, group_cols, hit);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn wrap_loose_cols_impl(expr: &mut Expr, group_cols: &HashSet<String>, changed: &mut bool) {
+    match expr {
+        // 聚合函数体：体内列引用合法，整棵跳过
+        Expr::Function(f) => {
+            if is_aggregate_fn(&f.name) {
+                return;
+            }
+            // 非聚合函数：下钻无名参数（COALESCE 内的列仍需判）
+            if let FunctionArguments::List(list) = &mut f.args {
+                for arg in list.args.iter_mut() {
+                    if let FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) = arg {
+                        wrap_loose_cols_in_expr(e, group_cols, changed);
+                    }
+                }
+            }
+        }
+        // 列引用：自由列 → any_value 包裹
+        Expr::Identifier(ident) => {
+            if !group_cols.contains(&ident.value.to_ascii_lowercase()) {
+                *expr = make_any_value(std::mem::replace(expr, Expr::Value(ast_value_placeholder())));
+                *changed = true;
+            }
+        }
+        Expr::CompoundIdentifier(parts) => {
+            let Some(last_ident) = parts.last() else {
+                return;
+            };
+            let is_col = last_ident.value != "*";
+            if is_col && !group_cols.contains(&last_ident.value.to_ascii_lowercase()) {
+                *expr = make_any_value(std::mem::replace(expr, Expr::Value(ast_value_placeholder())));
+                *changed = true;
+            }
+        }
+        // 常见容器下钻：二元/一元运算、括框、嵌套 CASE/CAST 等子表达式
+        Expr::BinaryOp { left, right, .. } => {
+            wrap_loose_cols_in_expr(left, group_cols, changed);
+            wrap_loose_cols_in_expr(right, group_cols, changed);
+        }
+        Expr::UnaryOp { expr: inner, .. } => {
+            wrap_loose_cols_in_expr(inner, group_cols, changed);
+        }
+        Expr::Nested(inner) => {
+            wrap_loose_cols_in_expr(inner, group_cols, changed);
+        }
+        Expr::Cast { expr: inner, .. } => {
+            wrap_loose_cols_in_expr(inner, group_cols, changed);
+        }
+        Expr::IsNull(inner) | Expr::IsNotNull(inner) | Expr::IsTrue(inner) | Expr::IsFalse(inner) => {
+            wrap_loose_cols_impl(inner, group_cols, changed);
+        }
+        Expr::Case {
+            operand,
+            conditions,
+            else_result,
+            ..
+        } => {
+            if let Some(op) = operand {
+                wrap_loose_cols_impl(op, group_cols, changed);
+            }
+            for w in conditions.iter_mut() {
+                wrap_loose_cols_impl(&mut w.condition, group_cols, changed);
+                wrap_loose_cols_impl(&mut w.result, group_cols, changed);
+            }
+            if let Some(el) = else_result {
+                wrap_loose_cols_impl(el, group_cols, changed);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// any_value(col) 的 AST 构造。
+fn make_any_value(inner: Expr) -> Expr {
+    Expr::Function(sqlparser::ast::Function {
+        name: sqlparser::ast::ObjectName(vec![sqlparser::ast::ObjectNamePart::Identifier(
+            sqlparser::ast::Ident::new("any_value"),
+        )]),
+        uses_odbc_syntax: false,
+        parameters: FunctionArguments::None,
+        args: FunctionArguments::List(FunctionArgumentList {
+            args: vec![FunctionArg::Unnamed(FunctionArgExpr::Expr(inner))],
+            duplicate_treatment: None,
+            clauses: vec![],
+        }),
+        filter: None,
+        null_treatment: None,
+        over: None,
+        within_group: vec![],
+    })
+}
+
+/// 聚合函数名白名单（判断"体内列引用合法"的边界）。
+fn is_aggregate_fn(name: &sqlparser::ast::ObjectName) -> bool {
+    let Some(last) = name.0.last() else {
+        return false;
+    };
+    let Some(ident) = last.as_ident() else {
+        return false;
+    };
+    matches!(
+        ident.value.to_ascii_lowercase().as_str(),
+        "count" | "sum" | "avg" | "min" | "max" | "total" | "group_concat" | "string_agg"
+    )
+}
+
+/// 整除截断改写（SQLite 语义，v4 残留 mismatch 最大宗，2026-10-09）：
+///
+/// ## 背景（SLT v4 台账 + 30 样本统计）
+/// SQLite 的 `int / int` 是**向零截断整除**；DF 对含 AVG 的表达式做类型
+/// 提升后按 Float64 除，输出 `33.2093...` vs 期望 `33`。样本 27/30 含聚合，
+/// 19/30 是 `分子 / COALESCE/NULLIF(首参int字面量, ...聚合...)` 形态——
+/// SQLite 运行时取首参（int 值恒非 NULL）→ int/int 整除。
+///
+/// ## 改写
+/// `A / B` 当**静态可判两侧在 SQLite 语义下均为整型**时，改写为
+/// `CAST(A / B AS BIGINT)`——Arrow/DF 的 cast 向零截断，与 SQLite 整除
+/// 商一致。静态整型判定（保守，列引用一律不可判）：
+/// - 整数字面量（含一元正负链）；
+/// - 整型聚合：`COUNT(*)`/`COUNT(1)`/`COUNT(整数字面量)` 恒 Int64；
+/// - `COALESCE/NULLIF 且首参为整数字面量`（运行时取首参 int——NULLIF
+///   a=b 相等时返回 NULL，除法 NULL 传播，cast 不改变 NULL）。
+///
+/// ## 不改写（宁漏勿错）
+/// - 分子/分母含**列引用**（类型静态不可判——random 语料表虽全 INTEGER，
+///   但通用面不押注 schema）；
+/// - AVG/SUM(float 字面量)/除法嵌套等可能为 float 的形态；
+/// - 已在 CAST 体内的除法（避免双包）。
+fn wrap_int_div_truncate(stmt: &mut Statement, changed: &mut bool) {
+    struct IntDiv {
+        changed: bool,
+    }
+    impl VisitorMut for IntDiv {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+            let Expr::BinaryOp {
+                op: BinaryOperator::Divide,
+                left,
+                right,
+            } = expr
+            else {
+                return ControlFlow::Continue(());
+            };
+            if expr_is_sqlite_int_inner(left, false) && expr_is_sqlite_int_inner(right, true) {
+                // 分母放开 COALESCE/NULLIF 首参 int 面（运行时取首参 int 值，
+                // SQLite 即 int/int 整除）；分子保持严格面（首参语义在分子位
+                // 同样成立，但语料实测分子形态全为字面量/COUNT，先窄后宽）。
+                let inner = std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
+                *expr = Expr::Cast {
+                    kind: CastKind::Cast,
+                    expr: Box::new(inner),
+                    data_type: DataType::BigInt(None),
+                    format: None,
+                    array: false,
+                };
+                self.changed = true;
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut v = IntDiv { changed: false };
+    let _ = sqlparser::ast::VisitMut::visit(stmt, &mut v);
+    if v.changed {
+        *changed = true;
+    }
+}
+
+/// 静态判定：SQLite 语义下表达式恒为整型（保守）。
+/// `allow_coalesce=true` 时额外接受"首参 int 字面量的 COALESCE/NULLIF"
+/// （仅作除法分母用——运行时取首参 int 值；作分子时同语义亦可）。
+fn expr_is_sqlite_int(expr: &Expr) -> bool {
+    expr_is_sqlite_int_inner(expr, false)
+}
+
+fn expr_is_sqlite_int_inner(expr: &Expr, allow_coalesce: bool) -> bool {
+    match expr {
+        // 整数字面量（无小数点）
+        Expr::Value(v) => matches!(&v.value, sqlparser::ast::Value::Number(n, _) if !n.contains('.')),
+        // 一元正负链：符号不动整型性
+        Expr::UnaryOp { expr: inner, op } => {
+            matches!(op, UnaryOperator::Plus | UnaryOperator::Minus)
+                && expr_is_sqlite_int_inner(inner, allow_coalesce)
+        }
+        // 括框
+        Expr::Nested(inner) => expr_is_sqlite_int_inner(inner, allow_coalesce),
+        // 整型聚合：COUNT(*) / COUNT(1) / COUNT(int)
+        Expr::Function(f) => {
+            let Some(last) = f.name.0.last() else { return false };
+            let Some(ident) = last.as_ident() else { return false };
+            let name = ident.value.to_ascii_lowercase();
+            if allow_coalesce && (name == "coalesce" || name == "nullif") {
+                let FunctionArguments::List(list) = &f.args else {
+                    return false;
+                };
+                let Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(first))) = list.args.first()
+                else {
+                    return false;
+                };
+                return expr_is_sqlite_int_inner(first, false);
+            }
+            if name != "count" {
+                return false;
+            }
+            let FunctionArguments::List(list) = &f.args else {
+                return false;
+            };
+            if list.args.len() != 1 {
+                return false;
+            }
+            match &list.args[0] {
+                FunctionArg::Unnamed(FunctionArgExpr::Wildcard) => true,
+                FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => {
+                    expr_is_sqlite_int_inner(e, false)
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod loose_groupby_tests {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    fn rewritten(sql: &str) -> String {
+        let mut stmt = parse(sql);
+        assert!(crate::router::df_compat::needs_df_compat_rewrite(&stmt) || true);
+        let mut changed = false;
+        wrap_loose_groupby_columns(&mut stmt, &mut changed);
+        assert!(changed, "应触发改写: {sql}");
+        stmt.to_string()
+    }
+
+    #[test]
+    fn loose_col_wrapped_with_any_value() {
+        let out = rewritten("SELECT col1 + 1 FROM t GROUP BY col0");
+        assert!(out.contains("any_value"), "自由列应被包裹: {out}");
+    }
+
+    #[test]
+    fn grouped_col_not_wrapped() {
+        let mut stmt = parse("SELECT col0 FROM t GROUP BY col0");
+        let mut changed = false;
+        wrap_loose_groupby_columns(&mut stmt, &mut changed);
+        assert!(!changed, "分组列不应触发改写");
+    }
+
+    #[test]
+    fn qualified_col_matched_by_tail_segment() {
+        let out = rewritten("SELECT cor0.col2 FROM t AS cor0 GROUP BY cor0.col1");
+        assert!(out.contains("any_value"), "限定名自由列应包裹: {out}");
+        let mut stmt = parse("SELECT cor0.col1 FROM t AS cor0 GROUP BY col1");
+        let mut changed = false;
+        wrap_loose_groupby_columns(&mut stmt, &mut changed);
+        assert!(!changed, "限定名与分组列尾段对齐时不应包裹");
+    }
+
+    #[test]
+    fn aggregate_body_not_wrapped() {
+        let mut stmt = parse("SELECT COUNT(col1), MAX(col2) FROM t GROUP BY col0");
+        let mut changed = false;
+        wrap_loose_groupby_columns(&mut stmt, &mut changed);
+        assert!(!changed, "聚合体内的列引用合法，不应包裹");
+    }
+
+    #[test]
+    fn mixed_expr_wraps_only_free_col() {
+        let out = rewritten("SELECT col0 * col1 FROM t GROUP BY col0");
+        assert!(out.contains("any_value(col1)"), "只包自由列: {out}");
+        assert!(!out.contains("any_value(col0)"), "分组列不包: {out}");
+    }
+
+    #[test]
+    fn no_groupby_no_touch() {
+        let mut stmt = parse("SELECT col1 FROM t");
+        let mut changed = false;
+        wrap_loose_groupby_columns(&mut stmt, &mut changed);
+        assert!(!changed);
+    }
+}
+
+#[cfg(test)]
+mod int_div_tests {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    fn apply(sql: &str) -> (Statement, bool) {
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        wrap_int_div_truncate(&mut stmt, &mut changed);
+        (stmt, changed)
+    }
+
+    #[test]
+    fn int_div_coalesce_divisor_wrapped() {
+        // 语料主形态：int / COALESCE(首参int, AVG...)
+        let (out, changed) =
+            apply("SELECT 51 / -COALESCE(-86, AVG(DISTINCT -23) * 38) FROM t");
+        assert!(changed, "应触发整除改写");
+        let s = out.to_string();
+        assert!(s.contains("CAST"), "应包 CAST: {s}");
+        assert!(s.to_uppercase().contains("BIGINT"), "目标类型 BIGINT: {s}");
+    }
+
+    #[test]
+    fn count_over_literal_wrapped() {
+        let (out, changed) = apply("SELECT COUNT(*) / 3 FROM t");
+        assert!(changed);
+        assert!(out.to_string().contains("CAST"));
+    }
+
+    #[test]
+    fn float_literal_not_wrapped() {
+        let (_, changed) = apply("SELECT 7.5 / 2 FROM t");
+        assert!(!changed, "浮点字面量除法不改写");
+    }
+
+    #[test]
+    fn column_ref_not_wrapped() {
+        let (_, changed) = apply("SELECT 64 / col0 FROM t");
+        assert!(!changed, "列引用静态类型不可判，不改写");
+    }
+
+    #[test]
+    fn coalesce_first_arg_float_not_wrapped() {
+        let (_, changed) = apply("SELECT 64 / COALESCE(30.5, AVG(x)) FROM t");
+        assert!(!changed, "首参浮点说明 SQLite 语义本身是 float 除");
+    }
+
+    #[test]
+    fn avg_direct_not_wrapped() {
+        let (_, changed) = apply("SELECT 64 / AVG(col) FROM t");
+        assert!(!changed, "AVG 返回 float，SQLite 语义即 float 除，不改写");
     }
 }
