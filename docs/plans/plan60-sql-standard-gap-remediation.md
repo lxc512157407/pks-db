@@ -664,6 +664,8 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 - **最小复现转绿**：3 列无 PK 表 `SELECT * ... rowsort` + `9 values hashing` 期望，v3 exe 报 `expected 9 got 12`，修复后 exe **pass**（`/tmp/repro_tab2.slt` 同件两跑对照）。
 - **震中 7 文件抽样**：`index/delete/10000/slt_good_0` + `random/aggregates/slt_good_1` + `random/select/slt_good_0` + `index/in/10/slt_good_10` + select1/2/3（v3 mismatch 主力全部在此族）→ **2.55 万查询 mismatch 9 条、stmt err 0**（1391 Duplicate 全清）、通过率 98.5%（剩 385 exec_err = "Physical plan does not support" 既有 DF 边界，非本根因）。台账 `target/slt-ledger-v3fix-probe/`。
 
+**三生态验证轨道盘点 + ann-benchmarks 复验（2026-10-09 下午）**：应「三生态除了语料还跑什么」质询，全仓核查 8 条验证轨道（wire 对拍 / 性能基准 / ann 向量召回 / fuzz / mutants / 夜巡 / 五连绿门禁 / 8 族语料）。结论：①wire 三生态对拍 v11.8 全线闭环（残行悬案破案：rotate 清 journal 不失效 record_cache → invalidate_cached_row 修复，8 轮 6 commit，线上验证全绿）；②**ann-benchmarks 已接线**（此前评估"未接"系误判——`pks-vector/src/storage/vector/tests/sift1m_recall.rs` b19434c6 于 2026-09-07 落地，fvecs/ivecs reader + HNSW recall）；本日**全量复验**：SIFT1M 100 万向量（M=16, efC=200, efS=100, Ada-ef）**recall@10 = 99.13%（QPS 389，1000 查询，37min 全流程）**——与 2026-09-07 首跑数字一致（跨月零漂移），与 plan41-assets §第 22 轮登记对齐；③mysql-mtr/pg-regress "代码实测版"差距跑批同事在跑（ETA 当晚）。本节价值：外部向量召回 oracle 进入"每跑必可复现"状态，后续向量引擎改动（IVF/DiskANN/PQ）共用该 ground-truth。
+
 **v4 全量复跑（2026-10-09 收口，§9.3.9 验收达成）**：622 文件 5,728,944 查询 **pass 99.874%**（mismatch 2,561 / exec_err 3,301 / stmt_err 1,526；条件跳过 1,466,331）——对比 v3 98.40% 过线恢复权威基线。四段拼图（台账）：`slt-ledger-baseline-full-v4-partial`（@all 0-330，同事）+ `slt-ledger-v4-deadzone`（330-338，9 文件 100%）+ `slt-ledger-baseline-full-v4-relay-partial`（339-449，本会话接力①）+ `slt-ledger-v4-relay2`（450-622，接力②，独立 cmd 进程模式）。**同段对拍硬数据**（0-330 段）：v3 mismatch 54,949 → v4 592（**-98.9%**，其中 48,827 条 `_pks_seq` 值数不符伪影清零）——ea684618 修复有效性实锤。
 
 **v4 残余归因（三群 + 一个方法论发现）**：① hash 序/值差 ~1,900 条集中 `index/random` 家族（行数对、内容差）——`SELECT + col2 WHERE col3 IS NOT NULL` 型，疑排序字节序或 NULL 过滤差，待下轮归因；② 空表 0 行 ~50 条（`SELECT +24 col2 FROM tab1` 期望 3 行得 0）+ ③ MIN real 精度 ~10 条（`-61` vs `-61.5`）——引擎语义面。**方法论发现（重要）**：v4 stmt_err 1,526 中 50 条 Duplicate PK 全指 `index/delete/10000/slt_good_0.test`（v3 1,391 震中同文件），但该文件**单跑 100% 全过**（stmt 20,123/20,123，duplicate 0，台账 `slt-ledger-v4-del1w`）——@all 顺序跑批的**文件间状态污染**（前序文件残留），非产品 bug；v3 的 1,391 同理需重新定性（此前按产品回归解读是误判，修复 ea618 动的真身可能只是顺带缓解了污染触发条件）。后续 @all 跑批的 stmt_err 归因必须先做单文件复核再定责。
@@ -694,6 +696,13 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 - 回归：pks-datafusion lib 806 passed / 2 failed——**两失败经干净树对照实验（stash 掉本改动同样红）判定为既有失败**（`date_wide_window_no_false_pruning` 大窗口误剪 + `probe_ctas_null_list_end_to_end` CTAS 0 行，e47999f9d 同事 UPDATE 守卫线引入），非本改写所致，已在 BATCH 流程登记。
 
 **收益预估与验收口径**：改写器吃掉 v4 exec_err 3301 中的 ~1400（GROUP BY SELECT+HAVING 双面），全量 v5 复跑预期 **99.90% → ~99.93%**；整除族（②）为下一目标（`int/聚合表达式` 的 SQLite 整除语义，分母 COALESCE/NULLIF 首参 int 形态占比 47/89，修法=除法两侧静态整型判定后包整除改写，风险面=列类型不可静态判——语料该族分母全是字面量+聚合，可判面已覆盖）。
+
+**【整除族修复落地，同日】——`wrap_int_div_truncate`（df_compat 第四改写器）**：
+- **改写**：`A / B` 两侧静态可判 SQLite int（int 字面量含一元正负链 / `COUNT(*)/COUNT(1)/COUNT(int)` / **COALESCE·NULLIF 首参 int**——两侧同开，NULLIF a=b 时 NULL 传播与 DF 一致）→ 包 `CAST(A/B AS BIGINT)`（Arrow cast 向零截断 = SQLite 整除商）。首版分子只放严格面被 v5 探针实锤打回（残余全为 `NULLIF(17,64)/NULLIF(5,AVG...)` 分子形态）——**语料驱动先窄后宽**的窄版被语料证伪，直接两侧放开。
+- **两个实现坑（都已固化单测/注释）**：①VisitorMut 替换成 CAST 后继续下钻体内再次命中同一除法 → 无限重包栈溢出（STATUS_STACK_OVERFLOW 实锤）——改手写投影位递归，包裹后不再下钻该子树；②sqlparser 0.62 `Expr::Cast` 含 `array: bool` 字段、`Function.parameters` 是 `FunctionArguments` 枚举——字段集臆写必错，照 registry 源码写。
+- **验证**：单测 12/12（int/int 包、float/列/AVG 直除不碰、NULLIF 分子命中）；真语料 3 文件探针（同 §上节口径）：**pass 29994/30000 = 99.98%**，mismatch 9→4，`expected [int] got [float]` 族**零残留**；exec_err 2 为 GROUP BY JOIN 笛卡尔积挂账项。两改写叠加：v4 该 3 文件口径的失败（GROUP BY 拒绝 1278 族 + 整除族）→ 剩 6 条。
+- **回归**：pks-datafusion lib **812 passed** / 2 failed（干净树对照已定性既有失败，见上节）。主 target exe 链接被同事 v5 跑批占用（LNK1104）——按双门纪律改隔离 `CARGO_TARGET_DIR` 重建（`pks-tgt-v5fix`），未动同事进程。
+- 全量 v5 验收挂起：同事正在跑 sqlite v5 chunk03（台账实时写入），我的两修复在其水位**之后**——其结果不含本节收益，待其跑完后用隔离 exe 起自己的 v5（或合并登记）。
 
 ---
 
