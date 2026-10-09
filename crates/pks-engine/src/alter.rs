@@ -92,16 +92,18 @@ pub enum AlterOp {
     },
     /// plan60 G-02：`ALTER COLUMN ... TYPE`（PG 语法）列类型变更。
     ///
-    /// **诚实子集（fail-closed）**：同型重述（新旧 FieldType 相同）→ no-op 成功；
-    /// 真实类型变更 → 诚实拒绝——bitcask 热区与 PAX 块均按 `PaxTable.field_types`
-    /// 槽位编解码，忠实重编码必须动 storage 层（热区 + 块 + WAL + 崩溃安全
-    /// failpoint 验证），为 Plan60 §3-G02 后续 storage 钩子工作项。`USING` 授权
-    /// 已在方言/翻译层打通（`using_cast`），待 storage 钩子落地即启用 cast 语义。
+    /// **storage 钩子已落地（plan61 §六.2，`0dde234cc`，2026-10-08）**：同型重述
+    /// （新旧 FieldType 相同）→ no-op 成功；真实类型变更 → `PaxBackend::
+    /// alter_column_type__shell` 物理重编码（热区排干 + 全块 schema 驱动重建 +
+    /// bitcask 残留清理 + 双 graph 同步），storage 钩子成功返回后才落 entity
+    /// metadata（零半程态）。`USING` 授权语义（收窄/跨族 cast 放行）由
+    /// PaxTable 兼容矩阵消费（table_schema.rs）。剩余：failpoint 崩溃安全
+    /// 验证测试（G-02 台账挂账项）。
     ChangeColumnType {
         table: String,
         column: String,
         field_type: FieldType,
-        /// 用户是否显式提供 `USING` 子句（授权收窄/跨族 cast；待 storage 钩子启用）
+        /// 用户是否显式提供 `USING` 子句（授权收窄/跨族 cast）
         using_cast: bool,
     },
 }

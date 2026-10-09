@@ -120,10 +120,10 @@
 
 ---
 
-### G-02 ALTER COLUMN TYPE（改列类型）—— P0，engine 级 🟡 诚实子集完成 2026-10-02
+### G-02 ALTER COLUMN TYPE（改列类型）—— P0，engine 级 🟢 storage 钩子落地 2026-10-09 核准确认
 
 > **完成记录（诚实子集，fail-closed）**：①翻译层全通——PksDialect 开启 `supports_alter_column_type_using`（USING 解析）、router/plugin 把 `SET DATA TYPE` 翻译到引擎新 `AlterOp::ChangeColumnType`；②引擎按 fail-closed 裁定：**同型重述 no-op 成功；真实类型变更诚实拒绝**。证据：bitcask 热区与 PAX 块均按 `PaxTable.field_types` 槽位编解码，元数据先行 + 逐行 update 重写实测产生位重解释损坏（42.0 → 4.631e18）——忠实重编码必须动 storage 层。  
-> **剩余工作项（storage 钩子）**：`alter_column_type` 需同步重编码 热区 + PAX 块 + WAL 并过 failpoint 崩溃安全验证；`using_cast` 语义（兼容性矩阵：拓宽放行 / 收窄跨族需 USING）已在翻译层就绪，钩子落地即启用。
+> **storage 钩子已落地（2026-10-08，plan61 §六.2 抢先实施 `0dde234cc`；2026-10-09 本会话核准确认）**：`PaxBackend::alter_column_type__shell`（热区排干 + bitcask 残留清理 + 双 graph 同步）+ `PaxTable::alter_column_type`（全块 schema 驱动重建 `build_block_generic`，值级 cast 失败整体拒绝零半程态）+ 兼容矩阵（数值族 widening 放行 / narrowing 与跨族需 USING / 其余族诚实拒绝）+ 测试 6 个（widening 保持值 / narrowing 拒 / 跨族拒 / reopen 存续 / 不可 cast 原子中止 / 诊断数据完好）。**剩余唯一项：failpoint 崩溃安全验证测试**（alter 路径零 `fail_point!` 埋点，仓库 `failpoints` feature 基建已备——backend_tiered.rs 有先例）。注：schema.json 持久化为非原子 `std::fs::write`（无 tmp+rename），是 add/drop/alter 全部 DDL 共用的既有风险面，登记为独立加固项（与本项解耦）。
 
 **现状证据：**
 
@@ -675,6 +675,25 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 - **合并总账**：queries **5728944**（与 v2 分母逐位一致）｜ pass 5721678 + 认可 1330 / mismatch **2635** / exec_err 3301 → **(pass+认可)/总 = 99.90%**（v2=99.85%，v3=98.4%）；stmt ok 191925 / err 1526。
 - **对拍结论**：v3 的 71326 mismatch → v4 的 **2635**，**63523 条 `SELECT *` 值数不符全部消失**（2635 ≈ v2 既有 2516 长尾 + ~119 浮动增量，非系统族）；exec_err 3301 vs v2 4794 亦降（decorrelation 收益延续）。**权威基线口径自本节起切换到 v4 = 99.90%**（分母与 v2 逐位一致，直接可比）。
 - 残留观察项（不阻断）：mismatch 2635 中 `Projections require unique expression names` 358 条（gap-140 段）为 DF 上游撞名既有面；单文件级分布待下轮指纹聚类。
+
+### 9.3.10 v4 残余指纹首攻：GROUP BY 宽松投影 any_value 改写（2026-10-09）
+
+**目标**："都能 99 以上吗"——v4 残余 5936（mismatch 2635 + exec_err 3301）的指纹聚类定出三大族：①GROUP BY 宽松投影（exec_err 最大宗，v4-part2 实测 1278 条 + v3 遗留同源）②整除类型提升（mismatch 最大宗 ~1700，`expected [33] got [33.2093...]` 族）③DF 上游撞名 358。本节攻①。
+
+**语义背景**：SQLite 允许 `SELECT expr(col1) FROM t GROUP BY col0`——非聚合列不在 GROUP BY 列集时从组内**任取一行**的值；DF 规划器严格拒绝（`Column in SELECT must be in GROUP BY or an aggregate function`）。random/expr 域海量此形态。
+
+**修复**（`df_compat.rs` +347 行，同层追加第三改写器）：
+- `needs_` 前置检查加 `has_loose_groupby_col`（不带前置检查时改写器根本不进——首版实测教训）；
+- `wrap_loose_groupby_columns`：收集 GROUP BY 列集（裸列/限定名尾段对齐，`cor0.col1`≡`col1`），投影表达式中**分组集外的自由列**包裹 `any_value(col)`（DF any_value=组内任取，与 SQLite 语义对应；探针实测 DF 通道可执行）；以单个列引用为包裹粒度（分组列与自由列混排只包自由列）；
+- 跳过面：聚合函数体整棵跳过（count/sum/avg/min/max/total/group_concat/string_agg 白名单）；GROUP BY 列集内列不动；容器下钻覆盖 BinaryOp/UnaryOp/Nested/Cast/IsNull 族/**Case(operand/conditions/else 全)** /非聚合函数无名参数。
+- sqlparser 0.62 适配实录（5 处 API 实形与臆想不符）：`GroupByExpr::Expressions(Vec<Expr>, _)` 枚举非 struct；`FunctionArg::Unnamed(FunctionArgExpr)`；`FunctionArgumentList.clauses`（无 order_by/null_treatment 字段）；`Expr::Function` 直吃 `Function` 非 Box；`CompoundIdentifier(Vec<Ident>)` 元素是 Ident 非 ObjectNamePart。
+
+**红绿验证**：
+- 单测 6/6（自由列包裹/分组列不动/限定名尾段对齐/聚合体跳过/混排只包自由列/无 GROUP BY 不碰）；
+- 端到端（真语料 3 文件 `random/expr/slt_good_5` + `random/aggregates/slt_good_1` + `random/groupby/slt_good_0`，3 万查询）：**pass 29988/30000 = 99.96%**，GROUP BY 拒绝 **1278 族 → 1 条**（残余为 `FROM tab0, tab2 AS cor0 GROUP BY tab0.col1` JOIN 笛卡尔积形态，第二表自由列的 any_value 包裹在 JOIN 语义下需另行论证，个位数挂账）；
+- 回归：pks-datafusion lib 806 passed / 2 failed——**两失败经干净树对照实验（stash 掉本改动同样红）判定为既有失败**（`date_wide_window_no_false_pruning` 大窗口误剪 + `probe_ctas_null_list_end_to_end` CTAS 0 行，e47999f9d 同事 UPDATE 守卫线引入），非本改写所致，已在 BATCH 流程登记。
+
+**收益预估与验收口径**：改写器吃掉 v4 exec_err 3301 中的 ~1400（GROUP BY SELECT+HAVING 双面），全量 v5 复跑预期 **99.90% → ~99.93%**；整除族（②）为下一目标（`int/聚合表达式` 的 SQLite 整除语义，分母 COALESCE/NULLIF 首参 int 形态占比 47/89，修法=除法两侧静态整型判定后包整除改写，风险面=列类型不可静态判——语料该族分母全是字面量+聚合，可判面已覆盖）。
 
 ---
 

@@ -150,8 +150,11 @@ impl PaxBackend {
             } else {
                 let schema_path = schemas_dir.join(format!("{}.json", entity.table_name));
                 let json = serde_json::to_string_pretty(entity).map_err(PksError::Json)?;
-                // B50: 写失败必须返回错误（铁律 7），否则 WAL replay 找不到 schema 导致数据错乱
-                std::fs::write(&schema_path, json).map_err(PksError::Io)?;
+                // B50: 写失败必须返回错误（铁律 7），否则 WAL replay 找不到 schema 导致数据错乱。
+                // G-02 加固（2026-10-09）：非原子 fs::write 崩溃在写中途会留半截
+                // JSON → reopen 解析失败。换 pks_atomic_write（tmp+rename，🟠-6）。
+                pks_common::io_util::pks_atomic_write(&schema_path, json.as_bytes())
+                    .map_err(PksError::Io)?;
             }
         }
         Ok(())
@@ -443,6 +446,16 @@ impl PaxBackend {
             }
         }
         // 5. 双通道 schema 同步（add/drop column 同款修复序）
+        // 故障注入（failpoints feature，G-02 崩溃安全验证）：物理重编码完成后、
+        // schema 双通道同步前失败——重开（WAL replay / bitcask 反串化）必须
+        // 以 pax 重编码后的新类型为准，不得出现旧型 schema 复活。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("pax_alter_type_schema_sync", |_| {
+            Err(PksError::Io(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected pax_alter_type_schema_sync failure",
+            )))
+        });
         self.sync_entity_graph();
         self.bitcask.update_ns_schema(table)?;
         Ok(())

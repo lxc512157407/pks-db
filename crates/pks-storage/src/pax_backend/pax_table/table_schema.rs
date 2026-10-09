@@ -268,6 +268,17 @@ impl PaxTable {
             if idx >= block.columns.len() {
                 continue; // 旧短块无此列（add 前旋转）：本就没有值，跳过
             }
+            // 故障注入（failpoints feature，G-02 崩溃安全验证）：块重编码中途
+            // 失败 → 整体拒绝（零半程态——原表未触，内存块随函数 Err 丢弃）。
+            // 语义与 pax_flush_write/pax_block_write 对称，命名
+            // pax_alter_type_reencode。
+            #[cfg(feature = "failpoints")]
+            fail::fail_point!("pax_alter_type_reencode", |_| {
+                Err(PksError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "injected pax_alter_type_reencode failure",
+                )))
+            });
             // 行值矩阵（n 行 × 全列）：非目标列取旧值，目标列 cast
             let n = block.row_count;
             let mut rows: Vec<Vec<pks_common::value::CompactValue>> = Vec::with_capacity(n);
