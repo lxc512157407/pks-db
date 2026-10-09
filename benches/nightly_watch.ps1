@@ -66,7 +66,7 @@ function Wait-ForSlot {
 }
 
 function Run-Guarded {
-    param($Label, $Command)
+    param($Label, $Command, $TimeoutMin = 0)
     # P3: 返回值语义——'SKIPPED'=门/时限未跑；整数=命令退出码。夜巡循环据此做失败落表，
     # SKIPPED 不上报（防陈旧产物冒名当日 run）。
     if ((Get-Date) -ge $deadline) { return 'SKIPPED' }
@@ -97,6 +97,36 @@ function Run-Guarded {
     # 终止的是整个夜巡脚本（09-19~09-25 七夜连死于 mutation 组 `exit $ec`，state 冻结在 98 任务，
     # fuzz 尾部/proptest 新增/benches/tpch/slt_corpus 全组断供）。退出码回传一律 $global:LASTEXITCODE。
     $ErrorActionPreference='Continue'
+    if ($TimeoutMin -gt 0) {
+        # FIX 2026-10-09 任务级超时护栏：卡死只损失一个任务不再拖死整夜（10-09 凌晨门禁 executor
+        # 挂 1h42m 零输出需人工杀的同型风险）。实现=子 powershell 包一层 + 本进程定时器到点杀其进程树
+        # （taskkill /T 连 cargo/rustc 孙进程全清），exit 124 对齐 GNU timeout 语义。
+        # Start-Job 不用：job 内 Invoke-Expression 输出重定向语义与主进程不一致，且 job 清理脆弱。
+        $inner = "Set-Location 'F:\datachain\pks-db'; " + $Command
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $child = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-Command',$inner `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput $taskLog -RedirectStandardError "$taskLog.err"
+        while (-not $child.HasExited) {
+            if ($sw.Elapsed.TotalMinutes -ge $TimeoutMin) {
+                taskkill /F /T /PID $child.Id 2>$null | Out-Null
+                Start-Sleep -Seconds 3
+                if (-not $child.HasExited) { Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue }
+                $ErrorActionPreference='SilentlyContinue'
+                Write-Host "[$Label] TIMEOUT after $TimeoutMin min (exit 124) (log: $taskLog)"
+                Write-Host "=== $Label done: $(Get-Date -Format HH:mm:ss)"
+                Start-Sleep -Seconds 60
+                $global:LASTEXITCODE = 124
+                return 124
+            }
+            Start-Sleep -Seconds 15
+        }
+        $ErrorActionPreference='SilentlyContinue'
+        Write-Host "[$Label] exit code: $($child.ExitCode) (log: $taskLog)"
+        Write-Host "=== $Label done: $(Get-Date -Format HH:mm:ss)"
+        Start-Sleep -Seconds 60
+        if ($null -eq $child.ExitCode) { return 0 } else { return $child.ExitCode }
+    }
     Invoke-Expression $Command 2> "$taskLog.err" | Out-File -FilePath $taskLog -Width 400 -Encoding utf8
     $ErrorActionPreference='SilentlyContinue'
     # FIX 2026-08-28: 记录退出码，秒退/失败不再伪装成 done
@@ -123,7 +153,9 @@ $manifest = Get-Content $tasksFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $runId = "$(Get-Date -Format 'yyyy-MM-ddTHH:mm')-nightly"
 $gitRev = git rev-parse --short HEAD 2>$null
 if (-not $gitRev) { $gitRev = 'unknown' }
-$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'D:/pks-cache/pks-db/target' }
+# FIX 2026-10-09: 回退值从相对路径 'target' 改为 .cargo/config.toml 的真实主 target——
+# 旧写法把 reportBin 指到仓库根 target/debug（不存在），reportBin 永远 bin not found 的帮凶之一。
 $reportBin = Join-Path $targetDir 'debug/testhub-report.exe'
 $testhubKeyFile = 'F:/datachain/testhub-data/api_key.txt'
 
@@ -237,11 +269,19 @@ function Invoke-GroupSetup {
         'fuzz_env' {
             # FIX 2026-08-28: cargo fuzz 需在 fuzz/ 目录用 nightly 跑；-c 指定 nightly 免依赖默认工具链
             # FIX 2026-08-28b: ASan 动态库缺失会 STATUS_DLL_NOT_FOUND——每次 fuzz 批次前自动从 VS 复制
+            # FIX 2026-10-09: 诚实化——旧版目的地父目录不存在时 Copy-Item 静默失败仍打印"deployed"（谎报实锤：
+            # target/x86_64-pc-windows-msvc/release/ 整目录缺失，"deployed"连打数周而 dll 从未就位）。
+            # 现在先建父目录、复制后回验，失败如实报错不装绿。
             $asanSrc = 'C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/clang_rt.asan_dynamic-x86_64.dll'
             $asanDst = 'D:/pks-cache/pks-db/target/x86_64-pc-windows-msvc/release/clang_rt.asan_dynamic-x86_64.dll'
-            if ((Test-Path $asanSrc) -and -not (Test-Path $asanDst)) {
-                Copy-Item $asanSrc $asanDst -Force
-                Write-Host "asan dll deployed"
+            $asanDstDir = Split-Path $asanDst -Parent
+            if (-not (Test-Path $asanDstDir)) { New-Item -ItemType Directory -Force -Path $asanDstDir | Out-Null }
+            if (-not (Test-Path $asanSrc)) {
+                Write-Host "asan dll SOURCE MISSING: $asanSrc —— fuzz ASan 靶可能起不来（VS 路径漂移？）"
+            } else {
+                if (-not (Test-Path $asanDst)) { Copy-Item $asanSrc $asanDst -Force }
+                if (Test-Path $asanDst) { Write-Host "asan dll ok: $asanDst" }
+                else { Write-Host "asan dll DEPLOY FAILED（复制后回验不在）—— fuzz ASan 靶可能起不来" }
             }
             # 2026-08-29 护栏：nightly 08-27 起 sancov+MSVC 链接回归（LNK2001 段界标×4，
             # 挂靠与否无关，A/B 实证）。fuzz 批整体降级为 best-effort：失败不拖垮夜巡。
@@ -287,7 +327,7 @@ while ((Get-Date) -lt $deadline) {
                 Write-Host "[$($task.label)] skip (completed in previous run)"
                 continue
             }
-            $code = Run-Guarded $task.label $task.command
+            $code = Run-Guarded $task.label $task.command $task.timeout_min
             # 任务真正执行过（非 SKIPPED）才记 completed——单任务被内存门/deadline
             # 跳过的没跑成，重启后必须重试，不能冒名已完成
             if ($code -eq 'SKIPPED') { $script:roundFinished = $false }

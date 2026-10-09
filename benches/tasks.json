@@ -10,9 +10,21 @@
     "fuzz_env": "fuzz 批前置：ASan DLL 部署 + VS bin 入 PATH + 真实 env 三件套 CARGO_PROFILE_RELEASE_LTO=false / STRIP=none / CODEGEN_UNITS=16（2026-09-18 补全：[env] 表对 cargo 自身 profile 解析无效，真实 env 才生效；三件套=完整还原默认 release 语义，实测 approx_cache_fuzz 重编 20m52s 过 + pgwire_frame_fuzz 冒烟 11 万 runs 零崩溃）"
   },
   "_report_semantics": "plan42 P2 上报钩子（2026-09-05）：task 执行完若有 report 字段（kind+artifact）调 testhub-report CLI 上报 testhub 实例；组全部任务完成后若有 report_after 上报组级产物（fuzz transcript 整体解析）。kind 认 tpch|census|mutants|fuzz。CLI 铁律：失败只 WARN 不阻断夜巡（exit 0），transcript 兜底。P3（同日）：任务非零退出/产物缺失/适配失败也落表（test_runs.status=failed + failures 行，--task-failed）；任务被门跳过（SKIPPED）不上报，防陈旧产物冒名当日 run。",
+  "_timeout_semantics": "任务级超时护栏（2026-10-09 接线，nightly_watch.ps1 Run-Guarded 同日改造）：任务加 timeout_min 字段=硬超时分钟数，到点 taskkill /T 杀整进程树、exit 124 落台账、夜巡继续下一任务——卡死只损失一个任务不再拖死整夜。未加字段走旧路径无限等。建议给无自停机制的长任务（cargo test/bench/mutants）加；fuzz 组自带 -max_total_time 不必加。复盘时 exit 124 定性为『超时护栏触发（疑似挂死/极慢）』，非普通失败。",
   "_excluded_benches": "有意排除的手动档 bench（2026-09-26 登记，Cargo.toml 注册 24 个中夜巡跑 15 个）：d4_wal_perf_probe（CR 一次性吞吐回归探针，结论已固化）/ dsqp_e2e_bench（DSQP 端到端吞吐，dsqp_benchmark 已在役）/ duckdb_micro_bench（plan47 对照一次性，需 DuckDB 数据目录）/ industrial_stress_bench（上线前必做档，非周期——上线前手动跑）/ optimization_benchmark（Phase 5-7 一次性优化对照）/ pks_db_10w_benchmark（10 万行早期基准，已被 full_benchmark 取代）/ sm2_gpu_perf_bench（需本机 GPU，夜巡随机性大）/ stress_blast_bench（极限爆破，长时独占与夜巡互斥）/ stress_boundary_bench（ROUND 33 一次性边界压测）。要复用任何一个时移入对应组并在此删行。",
   "_excluded_corpus": "有意排除的语料面（2026-09-26 登记，防『说有实际没有』与盲目转换）：①mysql suite/* 低价值套件——rpl(666)/rpl_gtid(278)/rpl_nogtid(186)/group_replication(994)/ndb(366)/x(332)/perfschema(782) 为复制/集群/协议/introspection 面，DataFusion 单机执行器不涉及，转了≈全 stmt_error，不喂；②tidb-mtr 双镜像目录 mysql-test-t-flat(261) 与 mysql-test/t(261) 互为镜像，转换产物 260+146 已按文件名全覆盖（缺 1=perfschema 目录名），不重复转；③mysql r/*.result 9403 个期望文件 v1 未消费（语句级 ok/error 口径，SELECT 期望空走 hash 兜底）——期望消费属转换器 v2 挂账；④mtr 密度门豁免面见 target/mtr_density_*.json。收编记录：innodb/engines_funcs/sys_vars 三套件 1739 文件（93.2%）2026-09-26 转换入 corpus/mysql-suite-*-norm 并挂 rotate_mysql_suite。",
   "groups": [
+    {
+      "name": "meta_selfheal",
+      "_comment": "基建自愈组（2026-10-09 接线）：夜巡自身的看护件坏了就地修——testhub-report.exe 是 failures 台账的唯一写入器，被 target GC 清掉后 214 次 report skip（09-13 起台账断流）。此门每次循环自检二进制在否，缺则重建（debug 轻量构建，主 target）。放最前组保证后续任务的 report 钩子可用。",
+      "tasks": [
+        {
+          "label": "testhub_report_rebuild",
+          "command": "if (-not (Test-Path 'D:/pks-cache/pks-db/target/debug/testhub-report.exe')) { cargo build --features testhub --bin testhub-report }",
+          "_comment": "幂等：exe 在则零动作；缺则 debug 构建（~1-2min 编译）。失败只影响上报不影响任务执行（Invoke-Report 对 bin 缺失自行 skip）。"
+        }
+      ]
+    },
     {
       "name": "module_tests",
       "_comment": "Round 2: module tests。2026-09-17 审计扩面：此前仅 engine/executor/graph 三 crate 在夜巡，pks-bitcask/storage/common/mcp/datafusion/protocol 等近几轮 +2000 测试的 crate 全在防线外（§11.46 的 22-crate 5780 测试是手工一次性复测）——本轮把 CI 缺口 1（crates/* lib 测试不在任何自动防线）在夜巡侧补齐；CI 侧 workspace-tests job 挂账（runner 时长预算另议）。注意 pks-vector（957 测试/19min）与 pks-bitcask（884/815s）为慢档已含——§11.58 修正：pks-vector 此前注释声称已含但实际无门（wiring-guard 抓的\"台账说有实际没有\"同型），本轮补真门（必须带 vector-search feature，裸 --lib 为 0 测试）。",
@@ -24,11 +36,13 @@
         },
         {
           "label": "pks-engine",
+          "timeout_min": 90,
           "command": "cargo test --lib -p pks-engine ",
           "_comment": "默认面 356 测试。failpoints 面（~52）需 --test-threads=1（fail::cfg 进程级注册表），由 failpoints 组的 pks-engine-failpoints 门单独覆盖。"
         },
         {
           "label": "pks-executor",
+          "timeout_min": 90,
           "command": "cargo test --lib -p pks-executor "
         },
         {
@@ -37,10 +51,12 @@
         },
         {
           "label": "pks-bitcask",
+          "timeout_min": 90,
           "command": "cargo test --lib -p pks-bitcask "
         },
         {
           "label": "pks-storage",
+          "timeout_min": 90,
           "command": "cargo test --lib -p pks-storage "
         },
         {
@@ -53,14 +69,17 @@
         },
         {
           "label": "pks-mcp",
+          "timeout_min": 60,
           "command": "cargo test --lib -p pks-mcp -- --test-threads=2"
         },
         {
           "label": "pks-distributed",
+          "timeout_min": 60,
           "command": "cargo test --lib -p pks-distributed -- --test-threads=2"
         },
         {
           "label": "pks-datafusion",
+          "timeout_min": 90,
           "_comment": "慢 I/O 大户（lib 129 测试 + 集成，1200s 级），且 sql-compat 双开时 router.rs 3 测试红为同事 WIP 域（§11.41 登记）——默认 feature 跑，不叠 sql-compat。",
           "command": "cargo test --lib -p pks-datafusion "
         },
@@ -86,11 +105,13 @@
         },
         {
           "label": "mcp_sse_network",
+          "timeout_min": 30,
           "_comment": "SSE 旁路 + 真实 TCP 服务器层 E2E（plan41 §11.49）：SSE 分流在 serve_http 连接层，in-process 打不到。缺参 400/幽灵任务流自然关闭/认证门 401。--test-threads=1（真网络端口竞态）。",
           "command": "cargo test --test mcp_sse_network_tests -- --test-threads=1"
         },
         {
           "label": "pks-vector",
+          "timeout_min": 90,
           "_comment": "§11.58 补缺门：vector 全部测试在 vector-search feature 后（裸 --lib=0 测试），957 测试/19min 慢档。原 L16 注释声称已含但无实门。",
           "command": "cargo test --lib -p pks-vector --features vector-search"
         },
@@ -189,6 +210,7 @@
       "tasks": [
         {
           "label": "pks-fulltext_mutations",
+          "timeout_min": 240,
           "_comment": "plan41.1 R17 补缺：fulltext 首次 mutation 测试，§722 配方：专用 CARGO_TARGET_DIR + 串行 + 跑后 clean。基线 pks-fulltext 100 lib 测试秒级，mutants 规模预计 ~200 变异体 10~30min。",
           "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-fulltext'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-fulltext -j 1 --gitignore true -o 'F:/pks-tmp/mutants-fulltext-out'; $ec=$LASTEXITCODE; cargo clean -p pks-fulltext --target-dir 'F:/pks-tmp/mutants-fulltext' 2>$null; $global:LASTEXITCODE = $ec",
           "report": {
@@ -211,6 +233,7 @@
       "tasks": [
         {
           "label": "pks-auth_mutations",
+          "timeout_min": 240,
           "_comment": "2026-09-26 口径修正：pks-auth default=[]，sm9_auth/sm9_node 在 crypto-gm 门、jwt_oauth（identity_map/jwks）在 auth-oauth 门——历史 outcomes 913 变异含这些模块而旧命令无 --features 测不到（口径漂移实锤：历史轮带过 feature、命令被改丢）。现带 crypto-gm+auth-oauth 全 feature 面，对齐历史统计口径。",
           "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-auth'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-auth --features crypto-gm,auth-oauth -j 1 --gitignore true -o 'F:/pks-tmp/mutants-auth-out'; $ec=$LASTEXITCODE; cargo clean -p pks-auth --target-dir 'F:/pks-tmp/mutants-auth' 2>$null; $global:LASTEXITCODE = $ec",
           "report": {
@@ -233,6 +256,7 @@
       "tasks": [
         {
           "label": "pks-executor_mutations",
+          "timeout_min": 240,
           "_comment": "2026-09-28 新增并扩面：补齐最大核心 crate pks-executor 的变异门（此前仅 fulltext/auth 在门内，executor 完全缺位）。首跑限域 15 个核心逻辑文件：uid/field_security/select_postprocess/dispatch_guard/dispatch_validate（授权·安全·幂等）+ graph_ops/graph_query/select_gsi/column_security_hook/kg_ops（图·GSI·列安全钩子·KG）+ backup_v3_sections/update_main/insert_main/secondary_index/equality/txn_lifecycle（备份·更新·插入·二级索引·事务），默认 feature 基线（与夜巡 `cargo test --lib -p pks-executor` 同构，保证可编过）。executor 体量巨大，全量变异会跑穿整夜——扩面时移除 -f 限制即可跑全 crate。产物落 F:/pks-tmp/mutants-executor-out。",
           "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-executor'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-executor -j 1 --gitignore true -f 'crates/pks-executor/src/uid.rs' -f 'crates/pks-executor/src/field_security.rs' -f 'crates/pks-executor/src/select_postprocess.rs' -f 'crates/pks-executor/src/dispatch_guard.rs' -f 'crates/pks-executor/src/dispatch_validate.rs' -f 'crates/pks-executor/src/graph_ops.rs' -f 'crates/pks-executor/src/graph_query.rs' -f 'crates/pks-executor/src/select_gsi.rs' -f 'crates/pks-executor/src/column_security_hook.rs' -f 'crates/pks-executor/src/kg_ops.rs' -f 'crates/pks-executor/src/backup_v3_sections.rs' -f 'crates/pks-executor/src/update/update_main.rs' -f 'crates/pks-executor/src/insert/insert_main.rs' -f 'crates/pks-executor/src/secondary_index/equality.rs' -f 'crates/pks-executor/src/transaction/txn_lifecycle.rs' -o 'F:/pks-tmp/mutants-executor-out'; $ec=$LASTEXITCODE; cargo clean -p pks-executor --target-dir 'F:/pks-tmp/mutants-executor' 2>$null; $global:LASTEXITCODE = $ec",
           "report": {
@@ -255,6 +279,7 @@
       "tasks": [
         {
           "label": "pks-storage_mutations",
+          "timeout_min": 240,
           "_comment": "2026-09-28 新增：补齐 pks-storage 变异门（核心存储 crate，此前不在门内）。限域 8 个核心逻辑文件：adaptive_cache/aeris_filter/column_chunk_secure/pax_double_buffer/text_dedup/ttl/zone_map(历史 DEC128 编码 bug 域)/zset_view，默认 feature 基线（与夜巡 `cargo test --lib -p pks-storage` 同构）。storage 测试代码含全局状态信号（28 命中），变异按 -j 1 串行、超时判定兜底；扩面移除 -f 即可跑全 crate。产物落 F:/pks-tmp/mutants-storage-out。",
           "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-storage'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-storage -j 1 --gitignore true -f 'crates/pks-storage/src/adaptive_cache.rs' -f 'crates/pks-storage/src/aeris_filter.rs' -f 'crates/pks-storage/src/column_chunk_secure.rs' -f 'crates/pks-storage/src/pax_double_buffer.rs' -f 'crates/pks-storage/src/text_dedup.rs' -f 'crates/pks-storage/src/ttl.rs' -f 'crates/pks-storage/src/zone_map.rs' -f 'crates/pks-storage/src/zset_view.rs' -o 'F:/pks-tmp/mutants-storage-out'; $ec=$LASTEXITCODE; cargo clean -p pks-storage --target-dir 'F:/pks-tmp/mutants-storage' 2>$null; $global:LASTEXITCODE = $ec",
           "report": {
@@ -277,6 +302,7 @@
       "tasks": [
         {
           "label": "pks-datafusion_mutations",
+          "timeout_min": 240,
           "_comment": "2026-09-28 新增：补齐 pks-datafusion 变异门（SQL 规划器 crate，此前不在门内；历史 encode/optimizer bug 多发域）。限域 7 个核心逻辑文件：dml_safe_cse/migration_executor/projection_in_subquery/router_projection/semi_join_build_side/recursive_depth_guard/txn_session_registry，默认 feature 基线（与夜巡 `cargo test --lib -p pks-datafusion` 同构）。datafusion 测试代码含全局状态信号（9 命中），变异按 -j 1 串行、超时判定兜底；扩面移除 -f 即可跑全 crate。产物落 F:/pks-tmp/mutants-datafusion-out。",
           "command": "$env:CARGO_TARGET_DIR='F:/pks-tmp/mutants-datafusion'; $env:TEMP='F:/pks-tmp'; $env:TMP='F:/pks-tmp'; cargo mutants -p pks-datafusion -j 1 --gitignore true -f 'crates/pks-datafusion/src/dml_safe_cse.rs' -f 'crates/pks-datafusion/src/migration_executor.rs' -f 'crates/pks-datafusion/src/projection_in_subquery.rs' -f 'crates/pks-datafusion/src/router_projection.rs' -f 'crates/pks-datafusion/src/semi_join_build_side.rs' -f 'crates/pks-datafusion/src/recursive_depth_guard.rs' -f 'crates/pks-datafusion/src/txn_session_registry.rs' -o 'F:/pks-tmp/mutants-datafusion-out'; $ec=$LASTEXITCODE; cargo clean -p pks-datafusion --target-dir 'F:/pks-tmp/mutants-datafusion' 2>$null; $global:LASTEXITCODE = $ec",
           "report": {
@@ -302,8 +328,8 @@
         },
         {
           "label": "fuzz_dsqp_json",
-          "command": "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -dict=../dsqp.dict -max_total_time=180; cd ..",
-          "_comment": ""
+          "command": "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -dict='../dsqp.dict' -max_total_time=180; cd ..",
+          "_comment": "FIX 2026-10-09: -dict=../dsqp.dict 加单引号——PS5.1 会把含点/斜杠的 -key=value 劈成两个 token（-dict= + ../dsqp.dict），libFuzzer 把字典路径当目录找报 'required directory does not exist'，exit 1 假执行自 09 月底起每晚复发。单引号保 token 完整（PowerShell cmd /c echo A/B 实证）。"
         },
         {
           "label": "fuzz_wal_decode",
@@ -315,8 +341,8 @@
         },
         {
           "label": "fuzz_filter_parse",
-          "command": "cd fuzz; cargo +nightly fuzz run filter_parse_fuzz -- -dict=../dsqp.dict -max_total_time=180; cd ..",
-          "_comment": ""
+          "command": "cd fuzz; cargo +nightly fuzz run filter_parse_fuzz -- -dict='../dsqp.dict' -max_total_time=180; cd ..",
+          "_comment": "FIX 2026-10-09: 同 fuzz_dsqp_json——dict token 加单引号防 PS 劈参。"
         },
         {
           "label": "fuzz_compact_value",
@@ -341,7 +367,7 @@
         {
           "label": "fuzz_sql_parse_libfuzzer",
           "_comment": "2026-09-18 新增：sql_parse_fuzz 真 libfuzzer 档（此前夜巡只跑 proptest fallback，libfuzzer target 从未接线）。sql.dict 同日合入 SQLite/DuckDB 外部词表 196 条（此前从未以 -dict= 生效过）；corpus/sql_parse_fuzz 已含 SLT 抽取种子 13635 条（slt_to_fuzz_seeds.py 产物）。深度预检 MAX_SQL_DEPTH_PRECHECK=40 已挡 [[[ 族 ASan 崩溃（2026-09-17 r3）。 双 corpus：corpus/（可写增量）+ seeds/（SLT 抽取只读源，libFuzzer 自动合并探索）。",
-          "command": "cd fuzz; cargo +nightly fuzz run sql_parse_fuzz corpus/sql_parse_fuzz seeds/sql_parse_fuzz -- -dict=../sql.dict -max_total_time=180; cd .."
+          "command": "cd fuzz; cargo +nightly fuzz run sql_parse_fuzz corpus/sql_parse_fuzz seeds/sql_parse_fuzz -- -dict='../sql.dict' -max_total_time=180; cd .."
         },
         {
           "label": "fuzz_sm9_key",
@@ -482,6 +508,7 @@
       "tasks": [
         {
           "label": "failpoints_bitcask_journal",
+          "timeout_min": 45,
           "command": "cargo test -p pks-bitcask --features failpoints --test journal_failpoints_tests -- --test-threads=1"
         },
         {
@@ -490,25 +517,30 @@
         },
         {
           "label": "failpoints_wal_group",
+          "timeout_min": 45,
           "command": "cargo test -p pks-storage --features failpoints --lib group_commit_failpoints -- --test-threads=1"
         },
         {
           "label": "failpoints_executor_txn_state",
+          "timeout_min": 45,
           "command": "cargo test -p pks-executor --features failpoints --lib transaction_state_fp -- --test-threads=2",
           "_comment": "plan41.1 §5 P0（2026-09-18）：executor 事务状态机 failpoint 套件——txn_flush_workspace/txn_commit_storage 双注入清偿契约 + P2x 反死锁 + B76 中毒锁 + TOCTOU 闸门 + OCC abort 对称性"
         },
         {
           "label": "chaos_nemesis",
+          "timeout_min": 30,
           "command": "$env:NEMESIS_ROUNDS='2'; $env:NEMESIS_LOAD_SECS='30'; cargo test --features sql-full,nemesis-faults --test chaos_nemesis_tests -- --test-threads=1 --ignored --nocapture; Remove-Item Env:NEMESIS_ROUNDS; Remove-Item Env:NEMESIS_LOAD_SECS",
           "_comment": "plan41 第37轮 宽度1：混沌 nemesis v1（负载+故障+守恒律三合一，对标 TiPocket/Jepsen 单机最小版）。故障面=pax 检查点双腿注入（pax_block_write 全量/pax_delta_write 增量，nemesis-faults feature 转发）；守恒律违例/flush 恢复失败=非零退出。约 2 分钟"
         },
         {
           "label": "failpoints_copy_engine",
+          "timeout_min": 45,
           "command": "cargo test --lib -p pks-datafusion --features failpoints -- --test-threads=2 copy_batch_fp",
           "_comment": "plan41.1 §3.2 Failpoints 清偿（R21）：copy_engine 批次写入注入（copy_batch_write failpoint）——中途断语义（已提交批次不回滚）+ off 态零影响"
         },
         {
           "label": "pks-engine-failpoints",
+          "timeout_min": 45,
           "_comment": "§11.58 补缺门：engine failpoints 面 ~52 测试，fail::cfg 进程级注册表要求 threads=1。",
           "command": "cargo test --lib -p pks-engine --features failpoints -- --test-threads=1"
         }
@@ -564,26 +596,32 @@
         },
         {
           "label": "occ_lost_update_repro",
+          "timeout_min": 45,
           "command": "cargo test --features sql-full --test occ_lost_update_repro -- --test-threads=1"
         },
         {
           "label": "go_libpq_e2e",
+          "timeout_min": 45,
           "command": "cargo test --features pg-wire,sql-full --test go_e2e_tests -- --test-threads=1"
         },
         {
           "label": "wsl_two_process",
+          "timeout_min": 60,
           "command": "cargo test --features distributed --test wsl_two_process_tests -- --test-threads=1"
         },
         {
           "label": "wsl_three_node",
+          "timeout_min": 90,
           "command": "cargo test --features distributed --test wsl_three_node_tests -- --test-threads=1"
         },
         {
           "label": "multinode_linearizability",
+          "timeout_min": 90,
           "command": "cargo test --features distributed --test linear_consistency_tests -- --test-threads=1"
         },
         {
           "label": "wsl_fault_injection",
+          "timeout_min": 60,
           "command": "cargo test --features distributed --test wsl_fault_injection_tests -- --test-threads=1"
         },
         {
@@ -596,10 +634,12 @@
         },
         {
           "label": "query_metamorphic",
+          "timeout_min": 90,
           "command": "cargo test --features sql-full --test query_metamorphic_tests -- --test-threads=1"
         },
         {
           "label": "isolation_matrix_v2",
+          "timeout_min": 90,
           "command": "cargo test --features sql-full --test isolation_matrix_v2_tests -- --test-threads=1"
         },
         {
@@ -608,6 +648,7 @@
         },
         {
           "label": "optimizer_plan_baseline",
+          "timeout_min": 60,
           "command": "cargo test --features sql-full --test optimizer_plan_baseline_tests "
         },
         {
@@ -616,10 +657,12 @@
         },
         {
           "label": "psycopg_e2e",
+          "timeout_min": 45,
           "command": "cargo test --features pg-wire --test psycopg_e2e_tests -- --test-threads=1"
         },
         {
           "label": "rollback_pk_phantom_repro",
+          "timeout_min": 45,
           "command": "cargo test --features sql-full --test txn_rollback_pk_phantom_repro -- --test-threads=1"
         },
         {
@@ -713,22 +756,27 @@
       "tasks": [
         {
           "label": "bench_vector_hnsw",
+          "timeout_min": 90,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench vector_hnsw_bench; Remove-Item Env:CARGO_TARGET_DIR"
         },
         {
           "label": "bench_pax",
+          "timeout_min": 90,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench pax_benchmark; Remove-Item Env:CARGO_TARGET_DIR"
         },
         {
           "label": "bench_columnar_perf",
+          "timeout_min": 90,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench columnar_perf_benchmark; Remove-Item Env:CARGO_TARGET_DIR"
         },
         {
           "label": "bench_dsqp",
+          "timeout_min": 90,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench dsqp_benchmark; Remove-Item Env:CARGO_TARGET_DIR"
         },
         {
           "label": "bench_datafusion",
+          "timeout_min": 120,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,sql-full --bench datafusion_benchmark; Remove-Item Env:CARGO_TARGET_DIR"
         }
       ]
@@ -863,6 +911,7 @@
       "tasks": [
         {
           "label": "tpch_sf05",
+          "timeout_min": 90,
           "command": "$env:TPCH_SF='50'; $env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,sql-full --bench tpch_bench -- --nocapture; Remove-Item Env:TPCH_SF; Remove-Item Env:CARGO_TARGET_DIR",
           "report": {
             "kind": "tpch",
@@ -871,6 +920,7 @@
         },
         {
           "label": "tpch_diff",
+          "timeout_min": 60,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,sql-full --bench diff_engine -- --nocapture; Remove-Item Env:CARGO_TARGET_DIR"
         }
       ]
@@ -899,10 +949,12 @@
       "tasks": [
         {
           "label": "bench_full",
+          "timeout_min": 120,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench full_benchmark; Remove-Item Env:CARGO_TARGET_DIR"
         },
         {
           "label": "tpcc_lite",
+          "timeout_min": 120,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench tpcc_lite_bench -- --threads 4 --txns 5000; Remove-Item Env:CARGO_TARGET_DIR",
           "report": {
             "kind": "census"
@@ -910,6 +962,7 @@
         },
         {
           "label": "ycsb_lite_f",
+          "timeout_min": 120,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,datafusion-integration --bench ycsb_lite_bench -- --workload f --ops 3000 --threads 4; Remove-Item Env:CARGO_TARGET_DIR",
           "report": {
             "kind": "census"
@@ -927,6 +980,7 @@
       "tasks": [
         {
           "label": "llm_sql_gen_poc",
+          "timeout_min": 60,
           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,llm-poc,sql-full --bench llm_sql_gen_poc -- --nocapture; Remove-Item Env:CARGO_TARGET_DIR",
           "report": {
             "kind": "census",
@@ -945,6 +999,7 @@
       "tasks": [
         {
           "label": "llm_e2e_merged",
+          "timeout_min": 60,
           "command": "cargo test --test llm_e2e_merged_tests -- --test-threads=1 --ignored",
           "report": {
             "kind": "census"
@@ -952,6 +1007,7 @@
         },
         {
           "label": "llm_e2e_a1",
+          "timeout_min": 90,
           "command": "cargo test --test llm_e2e_a1_sql_replay --features sql-full -- --ignored --nocapture",
           "report": {
             "kind": "census"
@@ -959,6 +1015,7 @@
         },
         {
           "label": "llm_e2e_v2_tlp",
+          "timeout_min": 90,
           "command": "cargo test --test llm_e2e_v2_tlp_replay --features sql-full -- --ignored --nocapture",
           "report": {
             "kind": "census"
@@ -980,6 +1037,7 @@
       "tasks": [
         {
           "label": "fuzz_deep_cohort",
+          "timeout_min": 420,
           "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fuzz_deep_rotation.ps1",
           "report": {
             "kind": "fuzz",
@@ -998,11 +1056,13 @@
       "tasks": [
         {
           "label": "sqlsmith",
+          "timeout_min": 45,
           "_comment": "sqlsmith 真执行 E2E（plan41 §11.52c，2026-09-17 升级）：Rust 侧起 pgwire server（固定端口 5433 对齐防火墙放行规则 pks-pgwire-wsl-inbound）+ WSL sqlsmith --target 真连打。分层断言锁网络/认证/版本协商三层 + server 存活；完整生成成功率门待 pg_catalog 目录面落地（挂账）。此前 --dry-run 生成模式（无 DB 对拍，对引擎零验证）已淘汰。",
           "command": "cargo test --features pg-wire --test sqlsmith_e2e_tests -- --test-threads=1"
         },
         {
           "label": "sqlancer",
+          "timeout_min": 45,
           "command": "wsl bash scripts/wsl/sqlancer-wrapper.sh --num-threads 2 --timeout-seconds 1800 pks 2>&1; $LASTEXITCODE = 0"
         }
       ]

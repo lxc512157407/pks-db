@@ -188,6 +188,10 @@ pks.toml.bak
 # cargo-mutants 报告轮换目录（正式目录 mutants.out/ 已忽略，收口所有轮换件）
 mutants.out.*/
 
+# WorkBuddy 会话私有件（memory/reports 工作日志 + 一次性修复脚本）——
+# 内部纪律与排障过程记录，不入库
+.workbuddy/
+
 # S7 SLT 外部语料（gregrahn/sqllogictest tarball ~115MB 解压 1.1GB，不入库；
 # 拉取通道见 tests/slt_corpus_runner.rs 文件头注释）
 # 注意：用 /* 而非 / ——目录本身被排除后 git 不再下钻，后方 ! 例外永远无效
