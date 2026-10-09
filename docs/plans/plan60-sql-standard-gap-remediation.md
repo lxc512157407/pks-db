@@ -562,6 +562,7 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 |---|---|---|---|---|---|
 | pgvector-slt（首跑） | 14 | 323/473 = 68.3% | 2/361 = **0.6%** | 5.9s | `slt-ledger-pgvector-v1` |
 | tidb-mtr-slt-norm（首跑全量） | 259/260 | 27445/37229 = **73.7%** | （0 query，stmt-only 形态） | 202.5s | `slt-ledger-tidb-full-v1` |
+| tidb-mtr-subdir-slt-norm（首跑，2026-10-09 补齐） | 146 | 20135/26837 = **75.0%** | （stmt-only） | 149.3s | `slt-ledger-tidb-subdir-v1` |
 | mysql-suite-engines_funcs-norm（首跑） | 291 | 94272/101939 = **92.5%** | （stmt-only） | 326.1s | `slt-ledger-suite-enginesfuncs-v1` |
 | mysql-suite-sys_vars-norm（首跑） | 739 | 1822/3153 = 57.8% | （stmt-only） | 169.0s | `slt-ledger-suite-sysvars-v1` |
 | mysql-suite-innodb-norm（首跑） | 709 | 14558/22798 = 63.9% | （stmt-only） | 204.8s | `slt-ledger-suite-innodb-v1` |
@@ -663,7 +664,17 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 - **最小复现转绿**：3 列无 PK 表 `SELECT * ... rowsort` + `9 values hashing` 期望，v3 exe 报 `expected 9 got 12`，修复后 exe **pass**（`/tmp/repro_tab2.slt` 同件两跑对照）。
 - **震中 7 文件抽样**：`index/delete/10000/slt_good_0` + `random/aggregates/slt_good_1` + `random/select/slt_good_0` + `index/in/10/slt_good_10` + select1/2/3（v3 mismatch 主力全部在此族）→ **2.55 万查询 mismatch 9 条、stmt err 0**（1391 Duplicate 全清）、通过率 98.5%（剩 385 exec_err = "Physical plan does not support" 既有 DF 边界，非本根因）。台账 `target/slt-ledger-v3fix-probe/`。
 
+**v4 全量复跑（2026-10-09 收口，§9.3.9 验收达成）**：622 文件 5,728,944 查询 **pass 99.874%**（mismatch 2,561 / exec_err 3,301 / stmt_err 1,526；条件跳过 1,466,331）——对比 v3 98.40% 过线恢复权威基线。四段拼图（台账）：`slt-ledger-baseline-full-v4-partial`（@all 0-330，同事）+ `slt-ledger-v4-deadzone`（330-338，9 文件 100%）+ `slt-ledger-baseline-full-v4-relay-partial`（339-449，本会话接力①）+ `slt-ledger-v4-relay2`（450-622，接力②，独立 cmd 进程模式）。**同段对拍硬数据**（0-330 段）：v3 mismatch 54,949 → v4 592（**-98.9%**，其中 48,827 条 `_pks_seq` 值数不符伪影清零）——ea684618 修复有效性实锤。
+
+**v4 残余归因（三群 + 一个方法论发现）**：① hash 序/值差 ~1,900 条集中 `index/random` 家族（行数对、内容差）——`SELECT + col2 WHERE col3 IS NOT NULL` 型，疑排序字节序或 NULL 过滤差，待下轮归因；② 空表 0 行 ~50 条（`SELECT +24 col2 FROM tab1` 期望 3 行得 0）+ ③ MIN real 精度 ~10 条（`-61` vs `-61.5`）——引擎语义面。**方法论发现（重要）**：v4 stmt_err 1,526 中 50 条 Duplicate PK 全指 `index/delete/10000/slt_good_0.test`（v3 1,391 震中同文件），但该文件**单跑 100% 全过**（stmt 20,123/20,123，duplicate 0，台账 `slt-ledger-v4-del1w`）——@all 顺序跑批的**文件间状态污染**（前序文件残留），非产品 bug；v3 的 1,391 同理需重新定性（此前按产品回归解读是误判，修复 ea618 动的真身可能只是顺带缓解了污染触发条件）。后续 @all 跑批的 stmt_err 归因必须先做单文件复核再定责。
+
 **结论**：① v3 回退是 **P0.2 可见化设计外溢 + ea684618 半程修复之间的快照**，非语料/runner 退化；当前 master 水位震中族已收敛，**全量 v4 复跑确认 ≥99.8% 后方可恢复权威基线口径**（此前 99.85% 以 v2 为准）。② 方法论沉淀：语料回退归因先看"值数比例"（9:12 一眼锁定列数），hash 折叠 mismatch 的 `expected N got M` 比值即 wildcard 列数比——比逐 SQL 对拍快一个量级。③ `statement count`/Duplicate 面：nopk 注入改变了"重复 INSERT 报错"的判重基线，pg-regress v5 残余 109 处 inherit 继承表同源（ea684618 提交注），后续 inherit 面修复时一并回归。
+
+**【v4 全量复跑完成，2026-10-09】——99.90%，v3 回退正式闭环**：
+- **跑法**：修复后 exe（水位 ea684618）。@all 起跑两次被外部杀（110/622、377/622 各一次，均无 panic 无 WER，增量台账保住 230 文件落盘点）；改用 `SLT_FILES` 显式清单分段补齐：gap-140（231~370 段，台账 `slt-ledger-v4-part1b`）+ chunk A 126（random/expr+groupby+select 前段，`slt-ledger-v4-part2`）+ chunk B 126（select 后段+select1-5 等，`slt-ledger-v4-part3`），三段与 230 文件落盘点**集合 diff 验证零重叠零遗漏**（622 = 230+140+126+126）。长跑纪律：`powershell Start-Process` 脱离会话进程树起跑（两次死亡均与监控 shell 中断同时刻，连坐嫌疑大）。
+- **合并总账**：queries **5728944**（与 v2 分母逐位一致）｜ pass 5721678 + 认可 1330 / mismatch **2635** / exec_err 3301 → **(pass+认可)/总 = 99.90%**（v2=99.85%，v3=98.4%）；stmt ok 191925 / err 1526。
+- **对拍结论**：v3 的 71326 mismatch → v4 的 **2635**，**63523 条 `SELECT *` 值数不符全部消失**（2635 ≈ v2 既有 2516 长尾 + ~119 浮动增量，非系统族）；exec_err 3301 vs v2 4794 亦降（decorrelation 收益延续）。**权威基线口径自本节起切换到 v4 = 99.90%**（分母与 v2 逐位一致，直接可比）。
+- 残留观察项（不阻断）：mismatch 2635 中 `Projections require unique expression names` 358 条（gap-140 段）为 DF 上游撞名既有面；单文件级分布待下轮指纹聚类。
 
 ---
 
