@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// 语料目录探测：环境变量 > 私有语料仓默认路径
-fn sift1m_dir() -> Option<PathBuf> {
+pub(crate) fn sift1m_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("SIFT1M_DIR") {
         let p = PathBuf::from(dir);
         return if p.is_dir() { Some(p) } else { None };
@@ -33,6 +33,10 @@ fn sift1m_dir() -> Option<PathBuf> {
 }
 
 /// 读 fvecs：返回 (向量列表, 维度)。每条记录 [dim:i32][dim×f32]。
+/// pub(crate)：sift1m_multi_engine（IVF-PQ/DiskANN 姊妹篇）复用同一 loader。
+pub(crate) fn read_fvecs_public(path: &std::path::Path) -> std::io::Result<(Vec<Vec<f32>>, usize)> {
+    read_fvecs(path)
+}
 fn read_fvecs(path: &std::path::Path) -> std::io::Result<(Vec<Vec<f32>>, usize)> {
     let bytes = std::fs::read(path)?;
     let mut vectors = Vec::new();
@@ -64,6 +68,10 @@ fn read_fvecs(path: &std::path::Path) -> std::io::Result<(Vec<Vec<f32>>, usize)>
 }
 
 /// 读 ivecs：返回每条变长 i32 列表。groundtruth 为 [n:i32][n×i32]。
+/// pub(crate)：sift1m_multi_engine 复用同一 loader。
+pub(crate) fn read_ivecs_public(path: &std::path::Path) -> std::io::Result<Vec<Vec<i32>>> {
+    read_ivecs(path)
+}
 fn read_ivecs(path: &std::path::Path) -> std::io::Result<Vec<Vec<i32>>> {
     let bytes = std::fs::read(path)?;
     let mut rows = Vec::new();

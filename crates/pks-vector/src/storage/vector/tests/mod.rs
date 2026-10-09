@@ -13,6 +13,7 @@ mod hnsw_ops;
 mod pgvector_distance;
 mod recall_eval;
 mod sift1m_recall;
+mod sift1m_multi_engine;
 mod tuner_integration;
 mod tuner_ivf2;
 mod v5_advantage_report;

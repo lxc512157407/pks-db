@@ -187,6 +187,8 @@
 
 **向量系第一刀建议**：#14（SIFT1M HDF5 loader + HNSW/IVF/DiskANN recall@10 硬断言）+ #15（pgvector 数值断言翻译），合计 ~1 人日，直接填掉总览表 24 项之外被遗漏的**第 25 项——向量检索正确性**（0%→试点）。
 
+> **【2026-10-09 #14 "全引擎"收口】**：SIFT1M 真值断言从 HNSW 单线扩到三引擎——`crates/pks-vector/src/storage/vector/tests/sift1m_multi_engine.rs` 新增 IVF-PQ（nlist=√N 自适应，rerank 口径门 0.60）与 DiskANN-Vamana（rerank 20x 口径门 0.75）两测试，与既有 `sift1m_recall.rs`（HNSW 门 0.90）共用 fvecs/ivecs loader 与真值过滤口径。冒烟（20k 截断域真值）三线：HNSW 100% / IVF-PQ 87.5% / DiskANN 86.7%（纯 PQ 路径仅 49.7% 且对 beam 无敏感——**Vamana search 深度缺陷实锤**，beam_width 为死参数，BATCH-56 56-🟠-4 挂账）。#14 剩余面：GIST/GloVe/DEEP 数据集 loader（同 HDF5/fvecs 形态，工装已就绪）；#16/#17（VIBE/VectorDBBench）未动。
+
 #### C. 结论修正（2026-09-06）
 
 - **"700 万只拿 161 万"的真相（2026-09-06 时点）**：不是下载缺口是重放缺口——该缺口已于 2026-09-07 由 sweep-v3 @all 全量（285 万条）补齐，mismatch 亦清零（§5.5d 口径总表）；
