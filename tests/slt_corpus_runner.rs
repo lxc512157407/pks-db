@@ -43,6 +43,10 @@
 //! - `SLT_GATE_MISMATCH` =1 时仅阻断 mismatch>0（正确性回归），exec_err 记录不阻断（DF 能力差距）
 //! - `SLT_GATE_PASS_RATE` 门禁 pass_rate 下限（浮点，如 "98.0"），低于则阻断（能力回归）
 //! - `SLT_LEDGER_DIR`  台账输出目录（默认 `target/slt-ledger`）
+//! - `SLT_RESUME`      =1 断点续跑：回载本台账目录（含 -partial）上轮 latest.json，
+//!   已完成文件跳过、旧账并入本轮总账——跑批中途被杀后**原命令重跑即接力**，
+//!   无需手工算文件段（2026-10-09，v4 全量三次手工接力 339→110→173 的教训）。
+//!   注意：语义是"同一代码水位的续跑"，改完源码要重验的文件不要挂此开关。
 //!
 //! 跑法（sql-full feature 门控，与骨架 runner 同款）：
 //! `cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1 --nocapture`
@@ -790,16 +794,18 @@ fn find_top_level_as(s: &str) -> Option<usize> {
 // 台账
 // ============================================================================
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct LedgerEntry {
     file: String,
     line: u32,
-    kind: &'static str,
+    // String（非 &'static str）：断点续跑要从上轮台账 JSON 回载 entries，
+    // 字面量生命周期无法覆盖反序列化产物（2026-10-09 resume 改造）
+    kind: String,
     sql: String,
     detail: String,
 }
 
-#[derive(serde::Serialize, Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 struct FileStats {
     file: String,
     bytes: u64,
@@ -834,17 +840,17 @@ struct Ledger {
     entries: Vec<LedgerEntry>,
     files: Vec<FileStats>,
     /// kind → 计数（含只计数不记明细的事件）
-    kind_counts: BTreeMap<&'static str, u64>,
+    kind_counts: BTreeMap<String, u64>,
     /// 错误指纹（kind + 报错首行归一化）→ 次数，主拦路虎一目了然
     fingerprints: BTreeMap<String, u64>,
 }
 
 impl Ledger {
-    fn bump(&mut self, kind: &'static str) {
-        *self.kind_counts.entry(kind).or_insert(0) += 1;
+    fn bump(&mut self, kind: &str) {
+        *self.kind_counts.entry(kind.to_string()).or_insert(0) += 1;
     }
 
-    fn add(&mut self, file: &str, line: u32, kind: &'static str, sql: &str, detail: String) {
+    fn add(&mut self, file: &str, line: u32, kind: &str, sql: &str, detail: String) {
         self.bump(kind);
         // SLT_DETAIL_CHARS 环境变量放开明细截断（差集溯源用：B47 需要
         // 引擎侧全量 pk 集；默认 200 不变）
@@ -855,13 +861,13 @@ impl Ledger {
         self.entries.push(LedgerEntry {
             file: file.to_string(),
             line,
-            kind,
+            kind: kind.to_string(),
             sql: one_line(sql, 160),
             detail: one_line(&detail, detail_cap),
         });
     }
 
-    fn fingerprint(&mut self, kind: &'static str, err: &str) {
+    fn fingerprint(&mut self, kind: &str, err: &str) {
         let first = err.lines().next().unwrap_or("").trim();
         let fp = format!("{kind}|{}", one_line(first, 100));
         *self.fingerprints.entry(fp).or_insert(0) += 1;
@@ -3841,7 +3847,7 @@ struct LedgerJson<'a> {
     elapsed_secs: f64,
     pass_rate: f64,
     global: &'a FileStats,
-    kind_counts: &'a BTreeMap<&'static str, u64>,
+    kind_counts: &'a BTreeMap<String, u64>,
     fingerprints: &'a BTreeMap<String, u64>,
     files: &'a [FileStats],
     entries: &'a [LedgerEntry],
@@ -3856,6 +3862,98 @@ struct LedgerJson<'a> {
 /// 而 stdout 打印的真实汇总是另一套（实测同一次 RUN：stdout 数千 queries，
 /// 台账 0）。后果：任何基于台账的通过率门禁/趋势对比全部失真（0 < 任何下限
 /// → 门禁恒红，或人工看台账误判"语料没跑"）。现在由调用方传入真汇总值。
+/// 断点续跑状态回载（2026-10-09，v4 三次手工接力 339→110→173 的教训）：
+/// `SLT_RESUME=1` 时读上轮台账——本跑 `SLT_LEDGER_DIR` 的 latest.json 与其
+/// `-partial` 兄弟目录（增量快照落盘处），取 `generated_unix` 较新者。
+/// 返回已完成文件（相对路径，正斜杠口径）集合，主循环跳过不重跑；
+/// 上轮 FileStats 与错误指纹并入本轮 ledger——续跑跑完后的正式 latest
+/// 即**全集总账**，无需再手工聚合分段。
+/// 合并面刻意收窄：只合 `files`（逐文件精确计数）与 `fingerprints`（仅
+/// run_file 产生，无跨轮重复风险）；**不合** entries/kind_counts——过滤
+/// 阶段的 file_too_large/oom_test_skipped 每轮对同一批文件重复记条目，
+/// 合并即双计（明细留在各自分段目录，agg 脚本仍可跨段聚合）。
+fn load_resume_state(manifest: &Path, ledger: &mut Ledger) -> std::collections::HashSet<String> {
+    let base = env_or("SLT_LEDGER_DIR", "target/slt-ledger");
+    let candidates = [
+        manifest.join(format!("{base}-partial")).join("slt-ledger-latest.json"),
+        manifest.join(&base).join("slt-ledger-latest.json"),
+    ];
+    let mut best: Option<(u64, ResumeLedger)> = None;
+    for c in &candidates {
+        let Ok(text) = std::fs::read_to_string(c) else { continue };
+        let Ok(js) = serde_json::from_str::<ResumeLedger>(&text) else {
+            eprintln!("[slt-corpus] RESUME: 台账解析失败，忽略 [{}]", c.display());
+            continue;
+        };
+        let ts = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("generated_unix").and_then(|v| v.as_u64()))
+            .unwrap_or(0);
+        let newer = best.as_ref().map_or(true, |(t, _)| ts >= *t);
+        if newer {
+            best = Some((ts, js));
+        }
+    }
+    let Some((ts, js)) = best else {
+        eprintln!(
+            "[slt-corpus] RESUME: 未找到上轮台账（{base} 与 {base}-partial 均无 latest.json），按全新跑批处理"
+        );
+        return Default::default();
+    };
+    let mut done = std::collections::HashSet::new();
+    for s in js.files {
+        done.insert(s.file.clone());
+        ledger.files.push(s);
+    }
+    for (fp, n) in js.fingerprints {
+        *ledger.fingerprints.entry(fp).or_insert(0) += n;
+    }
+    eprintln!(
+        "[slt-corpus] RESUME: 回载上轮台账（unix={ts}，{} 个文件已完成），已并入本轮总账；重跑同一命令即可接力",
+        done.len()
+    );
+    done
+}
+
+/// `load_resume_state` 的回载视图（只取关心的字段，缺字段按默认空处理）
+#[derive(serde::Deserialize, Default)]
+struct ResumeLedger {
+    #[serde(default)]
+    files: Vec<FileStats>,
+    #[serde(default)]
+    fingerprints: BTreeMap<String, u64>,
+}
+
+/// 逐文件 FileStats 累加为全局汇总——partial 快照 / RESUME 全完成收尾 /
+/// 正常收尾三处共用同一口径（口径分叉 = 总账对不上，2026-10-09 resume
+/// 改造时收拢）。
+fn fold_global(files: &[FileStats]) -> FileStats {
+    files.iter().fold(FileStats::default(), |mut acc, s| {
+        acc.bytes += s.bytes;
+        acc.stmts += s.stmts;
+        acc.stmts_ok += s.stmts_ok;
+        acc.stmts_err += s.stmts_err;
+        acc.queries += s.queries;
+        acc.queries_pass += s.queries_pass;
+        acc.queries_mismatch += s.queries_mismatch;
+        acc.queries_corpus_error += s.queries_corpus_error;
+        acc.queries_exec_err += s.queries_exec_err;
+        acc.queries_skipped += s.queries_skipped;
+        acc.queries_poisoned += s.queries_poisoned;
+        acc
+    })
+}
+
+/// 认可语料错误也算"通过"（与收尾汇总同口径）：经 SQLite 实跑复核确认
+/// pinned 期望本身有误的条目，根因在语料不在引擎。
+fn pass_rate_of(g: &FileStats) -> f64 {
+    if g.queries > 0 {
+        (g.queries_pass + g.queries_corpus_error) as f64 / g.queries as f64 * 100.0
+    } else {
+        0.0
+    }
+}
+
 fn write_ledger_files(
     manifest: &Path,
     ledger: &Ledger,
@@ -4090,6 +4188,14 @@ async fn slt_corpus_sweep() {
     // 内容炸弹检测：过滤意图制造 OOM 的测试用例（如 range(10^16)），这类测试
     // 用于验证 DB 正确 abort/拒绝，不应在常规 sweep 里跑（会吃掉 100GB+ commit）。
     let mut ledger = Ledger::default();
+    // 断点续跑（SLT_RESUME=1）：回载上轮台账在主循环前完成——已完成文件
+    // 在下方过滤循环即跳过，旧账（files/fingerprints）已并入 ledger。
+    let resume_done: std::collections::HashSet<String> =
+        if std::env::var("SLT_RESUME").as_deref() == Ok("1") {
+            load_resume_state(&manifest, &mut ledger)
+        } else {
+            Default::default()
+        };
     let mut runnable: Vec<PathBuf> = Vec::new();
 
     // 检测危险 SQL 模式：range(N)/generate_series(N) 中 N >= 10^9。
@@ -4113,12 +4219,18 @@ async fn slt_corpus_sweep() {
         false
     }
 
+    let mut resume_skipped: usize = 0;
     for f in &files {
         let rel = f
             .strip_prefix(&corpus_root)
             .unwrap_or(f)
             .to_string_lossy()
             .replace('\\', "/");
+        // 断点续跑：上轮已完成（files 有账）的文件跳过，旧账已并入 ledger
+        if resume_done.contains(&rel) {
+            resume_skipped += 1;
+            continue;
+        }
         let mb = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0) / (1024 * 1024);
         if mb > max_file_mb {
             ledger.add(
@@ -4143,6 +4255,20 @@ async fn slt_corpus_sweep() {
         } else {
             runnable.push(f.clone());
         }
+    }
+    // 断点续跑特殊态：本轮没有任何新文件要跑（上轮已全集跑完）——直接以
+    // 回载总账落正式台账收尾。必须先于下方的 runnable 非空断言（全跳过时
+    // runnable 为空，assert 会先炸——selftest 实测抓出，2026-10-09）。
+    if resume_done.len() > 0 && resume_skipped == files.len() {
+        let g = fold_global(&ledger.files);
+        let pr = pass_rate_of(&g);
+        println!(
+            "[slt-corpus] RESUME: 全部 {} 个文件上轮已完成，直接落全集总账（queries={} pass_rate={pr:.2}%）",
+            files.len(),
+            g.queries
+        );
+        write_ledger_files(&manifest, &ledger, &corpus_root, &spec, &g, 0.0, pr, "");
+        return;
     }
     assert!(
         !runnable.is_empty(),
@@ -4206,28 +4332,8 @@ async fn slt_corpus_sweep() {
         // 语义，最终跑完的正式台账不受影响（.partial 前缀可区分）。
         let ledger_every: usize = env_or("SLT_LEDGER_EVERY", "10").parse().unwrap_or(10);
         if ledger_every > 0 && (i + 1) % ledger_every == 0 {
-            let partial_g = ledger
-                .files
-                .iter()
-                .fold(FileStats::default(), |mut acc, s| {
-                    acc.bytes += s.bytes;
-                    acc.stmts += s.stmts;
-                    acc.stmts_ok += s.stmts_ok;
-                    acc.stmts_err += s.stmts_err;
-                    acc.queries += s.queries;
-                    acc.queries_pass += s.queries_pass;
-                    acc.queries_mismatch += s.queries_mismatch;
-                    acc.queries_corpus_error += s.queries_corpus_error;
-                    acc.queries_exec_err += s.queries_exec_err;
-                    acc.queries_skipped += s.queries_skipped;
-                    acc.queries_poisoned += s.queries_poisoned;
-                    acc
-                });
-            let pr = if partial_g.queries > 0 {
-                partial_g.queries_pass as f64 / partial_g.queries as f64 * 100.0
-            } else {
-                0.0
-            };
+            let partial_g = fold_global(&ledger.files);
+            let pr = pass_rate_of(&partial_g);
             // "-partial" 目录后缀：与正式 latest 区分；被杀后从 partial 续读进度
             let _ = write_ledger_files(
                 &manifest,
@@ -4269,35 +4375,18 @@ async fn slt_corpus_sweep() {
     let elapsed = t0.elapsed();
 
     // ---- 汇总 ----
-    let g = ledger
-        .files
-        .iter()
-        .fold(FileStats::default(), |mut acc, s| {
-            acc.bytes += s.bytes;
-            acc.stmts += s.stmts;
-            acc.stmts_ok += s.stmts_ok;
-            acc.stmts_err += s.stmts_err;
-            acc.queries += s.queries;
-            acc.queries_pass += s.queries_pass;
-            acc.queries_mismatch += s.queries_mismatch;
-            acc.queries_corpus_error += s.queries_corpus_error;
-            acc.queries_exec_err += s.queries_exec_err;
-            acc.queries_skipped += s.queries_skipped;
-            acc.queries_poisoned += s.queries_poisoned;
-            acc
-        });
-    // 认可语料错误也算"通过"：经 SQLite 实跑复核确认 pinned 期望本身有误，
-    // 我们的引擎输出与真 SQLite 一致——mismatch 的根因在语料不在引擎。
-    let pass_rate = if g.queries > 0 {
-        (g.queries_pass + g.queries_corpus_error) as f64 / g.queries as f64 * 100.0
-    } else {
-        0.0
-    };
+    let g = fold_global(&ledger.files);
+    let pass_rate = pass_rate_of(&g);
     println!("[slt-corpus] ====== SLT 语料搬运汇总 =======");
     println!(
-        "[slt-corpus] 文件 {} 个（可执行）/ 用时 {:.1}s",
+        "[slt-corpus] 文件 {} 个（可执行）/ 用时 {:.1}s{}",
         runnable.len(),
-        elapsed.as_secs_f64()
+        elapsed.as_secs_f64(),
+        if resume_done.len() > 0 {
+            format!("（RESUME：跳过上轮已完成 {} 个，含回载总账）", resume_done.len())
+        } else {
+            String::new()
+        }
     );
     println!(
         "[slt-corpus] queries: 总 {} | pass {} | mismatch {} | 语料错误 {} | exec_err {} | 条件跳过 {} | 毒化跳过 {}",
