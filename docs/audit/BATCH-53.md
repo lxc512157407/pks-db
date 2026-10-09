@@ -27,7 +27,7 @@
 | group_concat 4（B35/B36） | 全仓无 UDF/别名实现（仅 `dml_enh.rs:719` 聚合名识别） | ❌ 属实 |
 | mbrintersects 2（B36） | `.rs` 零命中，仅 ST_ 家族注册 | ❌ 属实 |
 | 复合主键撞键 22（B39） | `entity_def.rs:203-205` `find(primary_key)` 仍取第一个，无 `primary_keys()`，键仍单 i64 | ❌ 属实 |
-| row_matches_expr InList 只认 Literal（B44） | `expr_eval.rs:123-138` 逐字同登记册描述 | ❌ 属实 |
+| row_matches_expr InList 只认 Literal（B44） | `expr_eval.rs:123-138` 逐字同登记册描述 | ❌ 属实 → **2026-10-09 勘误收口**：pks_provider 侧已被 BATCH-54 收编（inlist_regress_tests 6 项锚定）；翻译层非字面量元素诚实回退 DF（translator_filters/entry.rs:352）；sql_index_expr.rs:133 eval_expr_value 支持表达式元素。router 级 2 项契约测试锚定（inlist_expr_tests）|
 | DF insert_into 无判重（B48） | `insert_impl.rs:15-147` 无 exists 检查；DSQP 通道 `insert_row_prep.rs:43` 有 DuplicateKey——两通道语义不一致仍在 | ❌ 属实 |
 | UPDATE 视图 12（B38） | `updatable` 零命中，route UPDATE 无视图分支 | ❌ 属实 |
 | hex non-UTF8 常量折叠（B20/24/33/42+B43） | 无补偿（DF ExpressionSimplifier 上游限制） | ❌ 属实（上游） |
@@ -60,7 +60,7 @@
 
 1. ~~**复合主键架构缺口**（B39 撞键 22）~~——**已清偿（3c40690f1）**：诚实拒绝（表级 PRIMARY KEY(a,b) + 列级多 PK 双防线，明示 surrogate 建议）。
 2. ~~**DF 通道 insert_into 判重语义缺失**（B48）~~——**已清偿（3c40690f1）**：批内 HashSet + 存量 get 两级判重，与 DSQP ensure_pk_unique 同语义。
-3. **row_matches_expr InList 只认 Literal**（B44）——DSQP 行过滤对表达式 IN 元素漏过滤，正确性面（BATCH-54 部分收编 InList 元素，表达式面待续）。
+3. ~~**row_matches_expr InList 只认 Literal**（B44）~~——**已收口（2026-10-09 勘误+锚定，8d989cca5 后续批）**：实勘三层均已修复——①pks_provider expr_eval 侧 BATCH-54 收编（既有 inlist_regress_tests 6 项绿）；②翻译层对非字面量元素**诚实回退 DF**（不静默漏行，translator_filters/entry.rs:352）；③sql_index_expr eval_expr_value 支持表达式元素求值。新增 router 级契约测试 2 项（`+v IN` / `v+5 IN` 行集正确性 + 无命中 0 行防恒真）——挂账描述过时，现以回归锚点防回潮。
 4. ~~**幽灵行残余未归因 + 五连绿门禁挂起**（B48/49）~~——**已收口（2026-10-09 五连绿达成）**：uid 默认路径修正（本批 53-🟠-1）+ 同事 v11.6/v11.7 双层一致性加固后，harness v9（tests/slt-harness/b47_harness.test 三段 180765 行）**五连发全绿**：5×[stmt_err=0 / mm=0 / 60126 stmts ok / 36 queries pass]（每发约 200s，台账 D:/pks-cache/ghost-gate-ledger，exe 水位 834fbb2 含 6a6e27d66）。**转正条件达成**：v9 可移入正式回归集（SLT_FILES 冒烟清单或 CI 门禁——接线留待 CI 轮）。
 5. ~~**UPDATE 视图 12**（B38）~~——**已清偿（915c419de + 8d989cca5 复原）**：简单视图透传基表 + WHERE 合并防越权 + 复杂视图诚实拒绝；附带修 try_pk_lookup 复合 WHERE 丢条件真 bug。
 6. 函数长尾：~~group_concat~~（BATCH-54 已收）/ mbrintersects / ~~regexp~~（8d989cca5：regexp_matches 别名收编 19 处；md5 32 处链路验证自带）/ FROM_VECTOR / ~~conv 大数~~（f228f9d75）；方言面：tinyint 宽度——**零失败指纹不收编（定性）**。

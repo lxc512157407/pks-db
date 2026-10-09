@@ -194,6 +194,7 @@ mod grant_revoke_tests;
 mod update_returning_tests;
 mod update_view_tests;
 mod fn_tail_tests;
+mod inlist_expr_tests;
 #[cfg(test)]
 mod update_order_by_tests;
 #[cfg(test)]
