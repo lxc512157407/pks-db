@@ -112,6 +112,9 @@ impl VamanaGraph {
         if (self.entry_point as usize) >= n {
             return vec![];
         }
+        // 56-🟠-4 同款修复：L = max(beam_width, k)。build 自优化调用 k=2R=128
+        // 本就不窄，但统一口径防 k 较小时图优化同样被卡死。
+        let l = self.config.beam_width.max(k);
         let mut visited = HashSet::new();
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
         let mut candidates: BinaryHeap<(OrderedFloat, u32)> = BinaryHeap::new();
@@ -125,7 +128,7 @@ impl VamanaGraph {
         best.push(std::cmp::Reverse((OrderedFloat(-entry_dist), entry)));
         while let Some((OrderedFloat(neg_dist), node_idx)) = candidates.pop() {
             let dist = -neg_dist;
-            if best.len() >= k
+            if best.len() >= l
                 && let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek()
                 && dist > -*furthest
             {
@@ -145,10 +148,10 @@ impl VamanaGraph {
                         .nodes
                         .get(nb as usize)
                         .map_or(f32::MAX, |n| self.pq_distance(query_code, &n.pq_code));
-                    if best.len() < k || nb_dist < self.best_max_dist(&best) {
+                    if best.len() < l || nb_dist < self.best_max_dist(&best) {
                         candidates.push((OrderedFloat(-nb_dist), nb));
                         best.push(std::cmp::Reverse((OrderedFloat(-nb_dist), nb)));
-                        if best.len() > k {
+                        if best.len() > l {
                             best.pop();
                         }
                     }
@@ -158,6 +161,9 @@ impl VamanaGraph {
         best.into_sorted_vec()
             .into_iter()
             .map(|std::cmp::Reverse((OrderedFloat(d), idx))| (idx, -d))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .take(k)
             .collect()
     }
 
@@ -233,6 +239,12 @@ impl VamanaGraph {
     }
 
     /// Search using PQ code approximate distance
+    ///
+    /// 56-🟠-4 根修（2026-10-09）：原实现 best/candidates 双堆全按 k 截断——
+    /// 贪心搜索凑齐 k 个候选且最近前沿不优于第 k 远结果即终止，**有效波束宽 = k**
+    /// （k=10 时图几乎走不动，SIFT1M recall@10 仅 49.7% 且对 beam_width 50→400
+    /// 零敏感——该字段此前全模块零读取，死参数）。论文口径搜索队列大小 L ≥ k
+    /// （Algorithm 1 的 L），终止与截断均按 L 判，返回前再截 k。
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(u64, f32)> {
         let n = self.nodes.len();
         if n == 0 || k == 0 {
@@ -242,6 +254,7 @@ impl VamanaGraph {
         if (self.entry_point as usize) >= n {
             return vec![];
         }
+        let l = self.config.beam_width.max(k);
         let dist_table = self.pq_codec.distance_table(query);
         let mut visited = HashSet::new();
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
@@ -258,7 +271,7 @@ impl VamanaGraph {
         best.push(std::cmp::Reverse((OrderedFloat(-entry_dist), entry)));
         while let Some((OrderedFloat(neg_dist), node_idx)) = candidates.pop() {
             let dist = -neg_dist;
-            if best.len() >= k
+            if best.len() >= l
                 && let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek()
                 && dist > -*furthest
             {
@@ -280,10 +293,10 @@ impl VamanaGraph {
                         .map_or(f32::MAX, |n| {
                             PqCodec::distance_with_table(&dist_table, &n.pq_code)
                         });
-                    if best.len() < k || nb_dist < self.best_max_dist(&best) {
+                    if best.len() < l || nb_dist < self.best_max_dist(&best) {
                         candidates.push((OrderedFloat(-nb_dist), nb));
                         best.push(std::cmp::Reverse((OrderedFloat(-nb_dist), nb)));
-                        if best.len() > k {
+                        if best.len() > l {
                             best.pop();
                         }
                     }
@@ -302,6 +315,8 @@ impl VamanaGraph {
             })
             .collect();
         results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        // 56-🟠-4：best 按 L(≥k) 维护，返回前截到 k（原实现 L≡k 无需截断）
+        results.truncate(k);
         results
     }
 

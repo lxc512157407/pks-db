@@ -152,14 +152,16 @@ fn test_sift1m_ivfpq_recall() {
 
 /// SIFT1M 真值召回率：DiskANN（in-memory Vamana 图）recall@10。
 ///
-/// **断言门校准说明（2026-10-09 首跑实测）**：graph search（纯 PQ 距离引导）
-/// 冒烟 20k 实测 recall@10 = **49.7%**，且对 beam（L=50→400）完全无敏感
-/// （逐位不变）——beam_width 实为 VamanaConfig 的死参数（graph.rs search
-/// 不读它，见 BATCH-56 56-🟠-4），检索深度由 `best.len() >= k` 提前终止
-/// 支配，k=10 时图走不远。`search_and_rerank`（20x 超采样 + 原始向量
-/// 精确重排）实测 **86.7%**。据此断言门按**产品可用口径**（rerank 路径，
-/// 20x over-sample）定：全量 > 0.75、冒烟 > 0.75；纯 PQ 路径数字在
-/// 输出行留档（修复 56-🟠-4 后应显著回升并收窄与 rerank 的差距）。
+/// **断言门校准（2026-10-09 三轮实测）**：
+/// - 修复前（56-🟠-4，best 按 k 截断 + beam_width 死参数）：纯 PQ 49.7%（20k），
+///   beam 50→400 逐位零敏感；rerank(20x) 86.7%。
+/// - 修复后（L=max(beam,k) 队列）beam 敏感性恢复。20k 口径：
+///   50→72.0% / 150→83.8% / 200→91.6% / 400→95.6%。
+/// - **规模衰减实锤**（图连通性随 N 退化，DiskANN 本性，论文靠加 L 补偿）：
+///   100k 同 L=300 比 20k 低 ~12 个点（20k@150=83.8% ↔ 100k@300=72.4%）；
+///   100k 档实测 L=250→rerank 85.0% / 300→87.3% / 400→90.6%。
+/// 据此默认 L=300，双门按规模分档：冒烟(<1M) rerank>0.75 / 纯 PQ>0.65；
+/// 全量(1M) rerank>0.85（夜巡口径，~1h，常规验证靠 SIFT1M_MAX_BASE 截小）。
 #[test]
 fn test_sift1m_diskann_recall() {
     let Some(dir) = sift1m_dir() else {
@@ -206,7 +208,7 @@ fn test_sift1m_diskann_recall() {
         std::env::var("SIFT1M_DISKANN_L")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(50), // L: 搜索 beam（可 env 调参诊断）
+            .unwrap_or(300), // L: 搜索 beam（默认 300=100k 档校准值；env 可调诊断）
         1.2, // alpha
         DistanceMetric::L2,
     ));
@@ -220,9 +222,6 @@ fn test_sift1m_diskann_recall() {
 
     let k = 10usize;
     let nq = queries.len().min(1000);
-    let mut hits = 0usize;
-    let mut total = 0usize;
-    let t_search = std::time::Instant::now();
     // 纯 PQ 路径留档（现状基线，修复 56-🟠-4 后对照）
     let mut hits_pq = 0usize;
     let mut total_pq = 0usize;
@@ -241,8 +240,7 @@ fn test_sift1m_diskann_recall() {
     // 断言口径：search_and_rerank（20x 超采样 + 原始向量精确重排）
     let mut hits = 0usize;
     let mut total = 0usize;
-    let t_search = std::time::Instant::now();
-    for (qi, q) in queries.iter().take(nq).enumerate() {
+    let t_search = std::time::Instant::now();    for (qi, q) in queries.iter().take(nq).enumerate() {
         let res = index.search_and_rerank(q, k, 20);
         recall_at_k(&res, &gt[qi], base_n, k, &mut hits, &mut total);
     }
@@ -253,11 +251,21 @@ fn test_sift1m_diskann_recall() {
     );
     eprintln!("[sift1m-diskann] Recall@{k}: {:.2}%  QPS: {qps:.0}", recall * 100.0);
 
-    let gate = 0.75;
+    // 规模分档门：冒烟（截断域真值口径）与全量 1M（夜巡口径）分开校准——
+    // 图连通性随 N 退化，单一门要么放走全量回归要么误杀冒烟
+    let (gate_rerank, gate_pq) = if smoke { (0.75, 0.65) } else { (0.85, 0.70) };
     assert!(
-        recall > gate,
+        recall > gate_rerank,
         "SIFT1M DiskANN recall@{k} = {:.1}% 低于 {:.0}%（rerank 口径）",
         recall * 100.0,
-        gate * 100.0
+        gate_rerank * 100.0
+    );
+    // L 队列回归门：56-🟠-4 修复前纯 PQ 路径 49.7% 且对 beam 无敏感——
+    // 跌破 gate_pq 即搜索深度修复被回退/劣化
+    assert!(
+        recall_pq > gate_pq,
+        "SIFT1M DiskANN 纯 PQ recall@{k} = {:.1}% 低于 {:.0}%——L 队列修复（56-🟠-4）疑似回退",
+        recall_pq * 100.0,
+        gate_pq * 100.0
     );
 }
