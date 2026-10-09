@@ -254,7 +254,14 @@ impl PaxBackend {
             // 下轮 rotate 重扫。版本一致才落墓碑删除。
             let expected = scan_ptrs.get(&key).copied().unwrap_or(u64::MAX);
             match engine.remove_if_ptr(&table_name, &key.to_le_bytes(), expected) {
-                Ok(true) => {}
+                Ok(true) => {
+                    // wire_compare v11.8 根因修复：engine 层删净后，bitcask
+                    // backend 层 record_cache 仍残留旧行——trait 层 get 命中
+                    // 缓存误判行存在，pax update 热区守卫放行，bitcask
+                    // update_with_txn_impl 的 engine.get 判 None → 造
+                    // 「全 Null+单列」残行（v11.7 探针实锤）。同步失效缓存。
+                    self.bitcask.invalidate_cached_row(&table_name, key);
+                }
                 Ok(false) => {
                     stale_skipped += 1;
                     tracing::debug!(table = %table_name, key, "rotate cleanup CAS skip: version changed");

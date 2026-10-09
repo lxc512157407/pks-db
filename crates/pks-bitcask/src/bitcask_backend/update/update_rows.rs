@@ -85,14 +85,22 @@ impl BitcaskBackend {
             }
             old_row
         } else {
-            // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
-            // 否则后续 Row::set 会按 field 索引写入 values 导致越界 panic。
+            // 行不存在（engine 层）→ 全 Null 占位行 + 应用更新（UPSERT 语义
+            // 契约，update_deep_tests/update_nonexistent_key_creates_null_
+            // based_row 与系统列/txn 生命周期测试钉住；field_names/values 等
+            // 长防越界）。
+            //
+            // 注（wire_compare v11.8）：本分支曾是「单列残行」的产生点——
+            // rotate 清 journal 后 record_cache 残留使调用方误判行存在而
+            // 进此路径。根修复在 rotate cleanup 侧（invalidate_cached_row），
+            // 此处造行语义保持不变（UPSERT 契约）。
             let names = self.cached_field_names(table);
-            let values = names.iter().map(|_| CompactValue::Null).collect();
+            let values_row: smallvec::SmallVec<[CompactValue; 8]> =
+                names.iter().map(|_| CompactValue::Null).collect();
             Row {
                 key,
                 field_names: names,
-                values,
+                values: values_row,
                 system_values: std::collections::HashMap::new(),
              }
         };

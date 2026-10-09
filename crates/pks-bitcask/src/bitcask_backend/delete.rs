@@ -47,3 +47,20 @@ impl BitcaskBackend {
         Ok(())
     }
 }
+
+impl BitcaskBackend {
+    /// wire_compare v11.8：按 key 失效 backend 层读缓存与墓碑登记。
+    ///
+    /// 供 PaxBackend rotate 清理（spawn_hot_region_cleanup → engine.remove_if_ptr）
+    /// 后调用：engine 层删 journal/索引，但本层 `record_cache` 与 `deleted_keys`
+    /// tombstone 若不失效，trait 层 `get` 仍命中旧条目——调用方（pax update
+    /// shell 的热区守卫）误判行存在，随后 bitcask `update_with_txn_impl` 的
+    /// engine.get 判 None → 造「全 Null+单列」残行（v11.7 探针实锤）。
+    pub fn invalidate_cached_row(&self, table: &str, key: i64) {
+        self.record_cache
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .remove(&key);
+    }
+}
