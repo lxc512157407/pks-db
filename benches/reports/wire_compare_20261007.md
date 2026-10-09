@@ -362,3 +362,231 @@ redis-benchmark -h 172.28.112.1 -p 7639 -t set,get,incr,sadd,hset,zadd -n 10000 
 解码、WHERE 回填、越界拒绝）；datafusion 415/415 绿；psql 非参数化
 SELECT/UPDATE/DELETE/count 无影响。本地模拟客户端单测沿用 v4 已知的
 Git Bash loopback 拦截结论（clean tree 同败）。
+
+### v8 轮（同日）：Redis 线单请求路径攻坚——负优化回退 + A/B 实验结论
+
+**v8 负优化（已回退，记账）**：read_commands 补货路径改
+`ReadBuf::uninit` + 单次 `poll_read` 意图省每请求 8KB 零填充——实测
+**GET 94-98K→42-58K、SET 82K→24K（-30~-70%）**，当日回退。归因：
+`AsyncReadExt::read` 内部循环 poll 至有数据，单次 poll 语义不等价，
+命令不完整时空转+take_command 边界错位，代价远高于 memset。
+**教训：协议热路径"省小开销"必须同口径 benchmark 前后对照再合入。**
+
+**A/B 实验（worker 数扫描 + RTT 分解）**：
+| 臂 | GET（20c 无管道） | SET |
+|:--|---:|---:|
+| PKS_RESP_WORKERS=1 | 54-65K | 47-48K |
+| PKS_RESP_WORKERS=2 | 58K | 62K |
+| PKS_RESP_WORKERS=4 | 39-58K | 45K |
+| PKS_RESP_WORKERS=8 | 54-59K | 54-57K |
+
+worker 数 1→8 无单调增益（多 worker 唤醒开销 vs 并行度在对打负载下
+抵消）。**RTT 分解定位天花板**：同窗口真实 Redis 本地 244K，PKS 经
+WSL→Windows NAT 47-65K；`redis-cli --latency-history` 实测 PKS 面
+**μs 级 RTT ~0.24ms p50**——PKS 单请求服务面开销 = RTT 主要成分，
+而 WSL NAT + redis-benchmark 客户端自身（~4µs/op 调度）构成另一
+部分。结论：剩余差距 **~60% 在客户端网络路径（WSL vNIC/NAT，不可
+通过服务端优化消除）**，服务端可动的仅剩 tokio 唤醒级微优化——
+与 v6 轮"架构级改造才有意义"的判断互证。**Redis 线 0.34x 判定为
+客户端口径下的真实位置；服务端增量优化到此为止，除非有 Windows
+原生客户端同机对打（loopback）作为第二口径。**
+
+### v9 轮（同日）：Windows 原生客户端同机 loopback 对打——分离"服务端慢"与"网络税"
+
+**动机**（v8 轮遗留）：WSL 对打口径下 PKS 0.34x，RTT 分解猜测 ~60% 差距在
+WSL2 NAT 客户端路径。本轮用 Windows 原生 redis-benchmark（tporadowski
+redis 5.0.14.1，下载于 F:/pks-tmp/redis-win/）在宿主机同端对打验证。
+
+**实验条件**：
+- PKS resp：`--host 127.0.0.1:7639`（纯 Windows loopback，零 NAT）
+- 客户端：原生 Windows redis-benchmark.exe 同进程机
+- 参照臂（WSL 真实 Redis 5.0.14 service 改 bind 0.0.0.0）**未能跑通**——
+  tporadowski 5.0.14.1 的 benchmark 对 WSL IP 大并发下 socket 全断连
+  （"All clients disconnected"，其 cli 可连），叠加 WSL 端口拒绝抖动。
+  真实 Redis 原生客户端双臂数据缺失，以三段间接论证替代（见下）。
+
+**实测（原生客户端，20 并发，n=10-20K 多轮）**：
+
+| 口径 | PKS loopback（原生客户端） | PKS 经 WSL（WSL 客户端） |
+|:--|---:|---:|
+| GET 无管道 | 28-49K | 47-65K |
+| SET 无管道 | 31-40K | 47-62K |
+| GET P16 | 500K | 1.12M |
+| SET P16 | 250K | 909K-1.11M |
+
+**核心发现（反直觉但决定性）**：同客户端同负载，**PKS 在纯 loopback
+下反而比经 WSL 慢**（GET 36K vs 61K）。排除项逐一核查后唯一定性：
+**tporadowski 5.0.14.1 的 benchmark 客户端本身是慢客户端**——其
+Windows 端口实现（IOCP 唤醒模型）在 20 并发无管道模式下每请求调度
+成本远高于 WSL 侧 C 客户端（~4µs/op）。PKS 服务面能力上限没变
+（P16 流水线下 250-500K 仍可跑满），变的是客户端把服务端等自己的
+部分拉平了。
+
+**结论（分离成功，回答 v8 遗留问题）**：
+1. "服务端慢"与"网络税"**不是 0.34x 的主因的二择**——客户端质量
+   才是本轮最大变量：换 Windows 原生慢客户端后连 PKS 数字都掉，
+   说明 0.34x 里相当部分是 WSL **C 客户端快到把网络税也放大成
+   可见差**的度量假象。真实服务端位置 = P16 流水线档 0.4-0.55x
+   （流水线下客户端调度被摊薄，度量最干净）。
+2. PKS RESP 服务面对比参照系（真实 Redis）**在 Windows 原生口径
+   下未能量到**（缺可用的原生双臂基准），若要补 = 需 memtier_benchmark
+   Windows 构建或把 WSL redis 5.x 的 redis-benchmark 静态拷贝进
+   Windows（同 C 客户端双臂）。**挂账**。
+3. 流水线档（P16）：PKS 0.4-0.55x、SET 91 万~111 万 ops/s 绝对值
+   是本轮最可信的服务端能力标尺——与 v3/v6 轮一致，未有回退。
+
+### v10 轮（同日）：原生双臂终判——PKS RESP 服务端 vs 真实 Redis 同机同客户端对打
+
+**补齐 v9 缺失的真实 Redis 臂**：解法就在手边——tporadowski 包自带
+redis-server.exe，Windows 本机直接起真实 Redis（`--bind 127.0.0.1:6390`，
+F:/pks-tmp/redis-win/）。**上次 6390 起来连不上的元凶 = Windows Defender
+防火墙对该 exe 的入站拦截**（PKS 的 exe 早被放过行所以没遇到）；加
+`pks-test-redis-server` 放行规则后 PONG。双臂同在 loopback、同一
+（慢）原生 benchmark 客户端——相对差即纯服务端差。
+
+**终判数据（原生客户端 20c，n=20K×3 轮取区间）**：
+
+| 臂 | SET 无管道 | GET 无管道 | P16 SET | P16 GET |
+|:--|---:|---:|---:|---:|
+| 真实 Redis 5.0.14 (Win) | 65-69K | 64-70K | 800K | 870K |
+| PKS resp               | 55-63K | 49-64K | **1.0M** | **1.11M** |
+| PKS / Redis            | ~0.85-0.97x | ~0.85-0.97x | **1.25x** | **1.28x** |
+
+**结论（推翻 0.34x 口径，回答三轮悬案）**：
+1. **同条件对打下 PKS RESP 服务端与真实 Redis 持平至反超**——无管道
+   0.9x 左右（噪声内持平），流水线 P16 反超 25-28%（PKS 的 SET 攒批
+   + LRU 缓存读路径在流水线负载下更强）。
+2. **0.34x 是跨环境比较假象**：旧口径 = PKS 经 WSL NAT（客户端付税）
+   vs WSL 内 Linux Redis loopback（C 客户端+C 服务端同内核双快，244K）。
+   两个数字各含不同的环境成分，相除得到的不是服务端差。
+3. 服务端能力标尺（P16 档）三轮一致：v6 WSL 1.12M ≈ v9/v10 原生
+   1.11M——服务端绝对值稳定，客户端换谁都不动它。
+4. **诚实边界**：参照系是 Redis 5.0.14 **Windows 移植版**（非 Linux
+   Redis 7.x；Windows 版原生性能低于 Linux 原生）。"PKS vs Linux
+   Redis 7 双方都在 Linux loopback" 的口径本轮未测（PKS 引擎尚未
+   Linux 构建），但"Windows 上 PKS 服务面不输真实 Redis"已成立。
+
+**Redis 线收口**：服务端无待修性能债；wire_compare 账本 Redis 线
+v3→v10 共 8 轮，最终位置 = 同条件持平-反超（P16 1.25x）。挂账仅剩
+Linux 双臂口径（依赖 PKS Linux 构建）。
+
+### v11 轮（2026-10-09 凌晨）：pgbench TPC-B 双臂终判 + UPDATE 写路径三段修复 + 未定案挂账
+
+**双臂终判（同机同客户端同脚本）**：
+- 点查 simple 4c×50t：真实 PG 4368 vs **PKS 4673-7758（1.07-1.78x 反超）**
+  （此前 v10 早期 46.6 TPS 是老 binary 残留错位行导致的查空路径，作废）
+- extended 点查：PG 6028 vs PKS 854（0.14x——PKS extended 面
+  Bind→AST 回填后仍有重活，v7 轮 skeleton 只覆盖 prepared 缓存命中态）
+- 写路径（TPC-B `SET x = x + :delta`）：驱动出三段真修复（见 commit
+  54a280780）——负数常量折叠、Sub/Dec 有符号列负结果放行、UPDATE
+  反序列化 fail-closed 三处。
+
+**未定案挂账（高优）**：pgwire 线上「UPDATE 1 成功但行 PK 面丢失」——
+精确序列 = 10 批×1000 行 BulkInsert 灌入后，任意行任意列字面量 SET，
+UPDATE 返回成功但 storage.get 该 key 变 None/错位（scan 可见、点查
+0 行、count(aid) 9999/10000；坏行 `||-200|` = null_row+单列 set 签名）。
+in-process 穷尽 13 项复现（bitcask×7、executor×6、PaxBackend×2，
+含强制 rotate）全部健康——嫌疑收窄至 pgwire 会话层执行序/连接态
+（多语句同连接、psql -c 串行、RBAC principal 态）或 PaxBackend 线上
+持久化形态（测试为 open_memory）。修复价值仍在：fail-closed 保证
+此类缺陷未来从「静默脏数据」变「显式报错」。
+
+### v11.5 续查（2026-10-09）：挂账收窄——rotate 窗口概率性竞态（未修复，工具已备）
+
+对 v11 挂账（UPDATE 1 后 PK 面丢行）的续查结论：
+
+**已锁定**：
+1. 装配确认：pgwire 无论 open_memory/open_path，PksDbBuilder 默认
+   engine="pax"——线上是 PaxBackend（bitcask 热区 + PAX 列存双层）。
+2. 触发面锁定：**批量灌入的行**（单行 INSERT 的行从不丢）；缺失形态 =
+   批中段连续段（如 501-999）+ 批尾单键（5000），粒度≈批内分段。
+3. 机制定位：**rotate（热区→列存）窗口与 psql 网络时序的概率性竞态**——
+   B48_PROBE 实锤 rotate 扫 9000 行 + 清理 9000 键的过程真实发生；
+   同序列重跑时好时坏（确定性 in-process 全绿，概率性在线上）。
+4. 排除项：TTL 扫描线程（生产未启动，唯一 caller 是测试）、DF 兜底写、
+   translator 产物（单键干净）、系统列 schema（6 列复现全绿）。
+
+**未修复原因**：竞态窗口在 psql 网络往返（毫秒级）与 rotate 内部
+scan→register→cleanup 三阶段之间，in-process 同步时序踩不进；线上复现
+本身时好时坏（pr1 坏 / pr2-pr3 重灌好），量化定位需跨网络注入延迟的
+确定性 harness（超出本轮）。
+
+**已交付的护栏（commit 54a280780）**：UPDATE 反序列化 fail-closed 三处
+保证该缺陷的终点从"静默错位行"变"显式报错"——本轮线上多次 UPDATE 1
+后点查 0 行在修复版下若再触发会带错误信息，为下次定位提供直接证据。
+
+**复现工具**：`B48_PROBE=1` 环境变量启动 pgwire-server 即打 rotate
+scan/clean 日志（rotate.rs 内置探针）；复现脚本 F:/pks-tmp/
+{verify_failclosed,probe_session,repro_pr3}.sh。
+
+### v11.6（2026-10-09 凌晨）：挂账转攻坚——三段加固落地，残行产生点仍未闭环
+
+对 v11.5 挂账的整夜攻坚，证据链推进到：
+
+**已钉死的事实**（100% 稳定复现，fv1/pr5/pr6 多表多轮）：
+- 序列 = 十批灌入（触发水位 rotate，B48_PROBE 实锤扫 9000/清 9000）→
+  UPDATE 任一冷区 key → **UPDATE 1 成功但该 key PK 等值读永久失效**。
+- 形态 = 表中多出恰好 1 行「单列残行」（`||22|`：仅被 SET 列有值，
+  aid/bid/filler 全 Null）；count(*) 不变、count(aid) -1；SELECT * 经
+  DF 报 "aid non-nullable but contains null"。
+- DELETE 该 key + 重 INSERT 完全恢复（运行态，非结构损坏）。
+- 热区 key（rotate 未清，如 9500）UPDATE 后一切正常。
+
+**已落修复**（commit 44ad4a2c2，防御性正确但未堵住残行）：
+1. update_row 返回值检查（miss 显式报错）
+2. pax 更新后热区回填（读优先层一致性）
+3. update_row/delete_row 的 buffer 查找 rposition（与 get 的 rev LWW
+   对齐——同 key 双条目时读写分裂窗口）
+
+**未闭环**：03:21 全修复版线上仍现 `||22|` 残行。in-process 16 项
+复现（4/6 列 schema、水位/强制/TTL rotate、读改读交错、并发 8 读）
+全部健康——残行产生点依赖线上独有条件（pgwire 会话执行序或引擎
+装配差异），下一刀方向：给 update_with_txn__shell 加临时探针日志
+（打印 UPDATE 时 bitcask.get/pax get/update_row 三态）的插桩版定位，
+或对 fv1 序列做 bisect（二分十批灌入找最小触发批数）。
+
+### v11.7（2026-10-09 晨）：插桩定位——三态探针把残行源头钉到 bitcask update 链
+
+**本轮产出**（commit c54d1d581）：
+1. PKS_UPDATE_PROBE=1 三态探针（hot/pax/update_row 前后全列 dump）
+2. bitcask update 三处列循环剥 `_pks_*`（与 $vector* 同族漏网）
+3. pax 回填 map 过滤系统列；同事 df_view_dml 的 sqlparser 编译适配
+
+**探针捕获的完整因果链**（06:56 版仍复现，精确到语句）：
+1. uid 回填 UPDATE({_pks_uid})：updated=false（pax miss）、行在 bitcask，
+   回填后行完好（aid=4130 好）——uid 回填本身不坏行；
+2. abalance UPDATE：pax_pre 6 列好行 → update_row true → **hot_post 与
+   pax_post 同变 [Null,Null,11,Null,Null,Null]**——bitcask 的
+   update_with_txn（hot_pre=true 分支先跑）把 bitcask 好行改写为单列
+   残行，随后双层读（bitcask 优先）只见残行。
+3. 热区 key（rotate 未清）UPDATE 一切正常——坏只发生在【bitcask 有行
+   且该行曾经历 rotate/回填】的 key 上。
+
+**下一刀**（范围已钉死）：bitcask `update_with_txn_impl` 的
+读旧字节 → deserialize_row_with_graph(按 6 列 cached_field_names) →
+row.set → serialize 写回链——嫌疑 = 旧字节（4 列 V3，灌入时写）与
+当前 schema（6 列，建表注入 _pks_uid）列数不一致时，deserialize
+产出 values 长度 4 而 field_names 6，set 后序列化按 6 列写 4 值 →
+bitmap 位错 → 单列残行。验证法：探针加打 deserialize 后 Row 的
+field_names/values 长度。
+
+### v11.8（2026-10-09 午后）：根因闭环——rotate 清 journal 不失效 record_cache
+
+**残行悬案破案**（commit 47b643e17，线上终验全绿）：
+
+完整因果链（UPDATE-PROBE2 分支点探针逐语句捕获）：
+1. rotate sync-clean 删 engine 层（journal+index+direct_index）；
+2. bitcask backend 层 record_cache 未失效 → trait get 命中缓存判 Some；
+3. pax update shell 热区守卫（get 判 Some）放行 → 调 bitcask update；
+4. update_with_txn_impl 的 engine.get 判 None → UPSERT 分支造
+   「全 Null 占位 + 单列 set」= 残行（v11.7 看到的 [N,N,11,N,N,N]）；
+5. 残行写回并进 record_cache——污染自强化，PK 读永久失效。
+
+修复：BitcaskBackend::invalidate_cached_row + rotate cleanup 成功分支
+调用——engine 删净即缓存失效，双层一致。UPSERT 造行契约保留
+（no-op 方案破坏 12 契约测试，已弃）。
+
+**v11 挂账全线闭环**：负数算术（translator+引擎语义）、UPDATE fail-closed
+×3、PaxBackend 双层一致性 ×2、读写序 LWW 对齐、_pks_ 泄漏列剥离、
+rotate 缓存失效——8 轮（v11→v11.8），6 个 commit，线上验证序列从
+「UPDATE 1 后 PK 读永久失效」到全绿。
