@@ -237,3 +237,11 @@ target_fmt/
 TTrace_*.tla
 TTrace_*.bin
 states/
+
+# wire_compare v5 bench 分块清单与聚合脚本（本地运行时产物，SLT 语料分块输入；
+# 白名单外根目录文件会触发铁律 28 pre-commit 拦截——ignored 文件豁免扫描，
+# 见 scripts/check-root-cleanliness.sh is_gitignored 分支）
+v5_chunk*.txt
+agg_v5_ledger.py
+bench_v5*.sh
+run_bench.bat
