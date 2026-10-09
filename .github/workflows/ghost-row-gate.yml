@@ -1,0 +1,57 @@
+# 幽灵行门禁（B48/49 五连绿转正，2026-10-09 接线）：
+#
+# 背景：uid 回填幽灵行战役（B47→B49，harness v9 三段 180765 行）在
+# BATCH-53 修复 + v11.6/11.7/11.8 双层一致性加固后，本地五连发全绿
+# （5×[stmt_err=0 / mm=0 / 60126 stmts ok]，台账 D:/pks-cache/ghost-gate-ledger），
+# 达成 BATCH-48 §七的转正条件。本 job 把 harness v9 单发搬进 CI——
+# 单发约 200s（10 轮 INSERT/DELETE 交叠 + 三层断言：重建即查 COUNT=0 /
+# 每 2000 行 GH 哨兵计数 / 终检 COUNT+SUM 全量），CI 预算内。
+#
+# 门禁语义：**单发**（非五连发）——五连发是转正验证的置信度要求，
+# 常态回归用单发 + 哨兵断言（mismatch>0 即红）。竞态类回潮在单发下
+# 仍有漏检可能（v8 观测 >50%），红=确证回潮，绿=未检出（置信非零）——
+# 这是灵敏度与 CI 时长的折中，注释在此防"单发绿=安全"的过度解读。
+#
+# 依赖：tests/slt-harness/b47_harness.test（语料）+ tests/slt_corpus_runner
+# （runner，根包 test target，SLT_FILES/SLT_CORPUS_DIR 环境变量驱动）。
+# SLT_GATE_MISMATCH=1：mismatch>0 阻断（正确性回潮）；exec_err 不阻断
+# （能力面另行跟踪）。
+name: Ghost Row Gate
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ghost-gate-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ghost-row-gate:
+    name: Ghost Row Gate (harness v9, blocking)
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 cargo 构建产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ghost-gate-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: 跑 harness v9 单发（幽灵行哨兵门禁）
+        env:
+          SLT_CORPUS_DIR: tests/slt-harness
+          SLT_FILES: b47_harness.test
+          SLT_LEDGER_DIR: target/slt-ledger-ghost-gate
+          SLT_GATE_MISMATCH: "1"
+          SLT_MIN_AVAIL_COMMIT_MB: "2048"
+        run: |
+          cargo test --test slt_corpus_runner --features sql-compat -- --nocapture --test-threads=1
