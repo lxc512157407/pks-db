@@ -1,0 +1,84 @@
+# Converted from PostgreSQL regress: hnsw_bit.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SET enable_seqscan = off;
+
+statement ok
+CREATE TABLE t (val bit(3));
+
+statement ok
+INSERT INTO t (val) VALUES (B'000'), (B'100'), (B'111'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING hnsw (val bit_hamming_ops);
+
+statement ok
+INSERT INTO t (val) VALUES (B'110');
+
+statement ok
+SELECT * FROM t ORDER BY val <~> B'111';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <~> (SELECT NULL::bit)) t2;
+----
+4
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val bit(4));
+
+statement ok
+INSERT INTO t (val) VALUES (B'0000'), (B'1100'), (B'1111'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING hnsw (val bit_jaccard_ops);
+
+statement ok
+INSERT INTO t (val) VALUES (B'1110');
+
+statement ok
+SELECT * FROM t ORDER BY val <%> B'1111';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <%> (SELECT NULL::bit)) t2;
+----
+4
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val varbit(3));
+
+statement ok
+CREATE INDEX ON t USING hnsw (val bit_hamming_ops);
+
+statement ok
+CREATE INDEX ON t USING hnsw ((val::bit(3)) bit_hamming_ops);
+
+statement ok
+CREATE INDEX ON t USING hnsw ((val::bit(64001)) bit_hamming_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val bit(64000));
+
+statement ok
+CREATE INDEX ON t USING hnsw (val bit_hamming_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val bit(64001));
+
+statement ok
+CREATE INDEX ON t USING hnsw (val bit_hamming_ops);
+
+statement ok
+DROP TABLE t;

@@ -1,0 +1,141 @@
+# Converted from PostgreSQL regress: ivfflat_halfvec.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SET enable_seqscan = off;
+
+statement ok
+CREATE TABLE t (val halfvec(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('[0,0,0]'), ('[1,2,3]'), ('[1,1,1]'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val halfvec_l2_ops) WITH (lists = 1);
+
+statement ok
+INSERT INTO t (val) VALUES ('[1,2,4]');
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '[3,3,3]';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <-> (SELECT NULL::halfvec)) t2;
+----
+4
+
+query T rowsort
+SELECT COUNT(*) FROM t;
+----
+5
+
+statement ok
+TRUNCATE t;
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '[3,3,3]';
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val halfvec(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('[0,0,0]'), ('[1,2,3]'), ('[1,1,1]'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val halfvec_ip_ops) WITH (lists = 1);
+
+statement ok
+INSERT INTO t (val) VALUES ('[1,2,4]');
+
+statement ok
+SELECT * FROM t ORDER BY val <#> '[3,3,3]';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <#> (SELECT NULL::halfvec)) t2;
+----
+4
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val halfvec(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('[0,0,0]'), ('[1,2,3]'), ('[1,1,1]'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val halfvec_cosine_ops) WITH (lists = 1);
+
+statement ok
+INSERT INTO t (val) VALUES ('[1,2,4]');
+
+statement ok
+SELECT * FROM t ORDER BY val <=> '[3,3,3]';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <=> '[0,0,0]') t2;
+----
+3
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <=> (SELECT NULL::halfvec)) t2;
+----
+3
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val halfvec(4000));
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val halfvec_l2_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val halfvec(4001));
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val halfvec_l2_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+SET maintenance_work_mem = '1MB';
+
+statement ok
+CREATE TABLE t (val halfvec(4000));
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val halfvec_l2_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+RESET maintenance_work_mem;
+
+statement ok
+SET maintenance_work_mem = '6MB';
+
+statement ok
+CREATE TABLE t (val halfvec(4000));
+
+statement ok
+INSERT INTO t (val) VALUES (array_fill(0, ARRAY[4000]));
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val halfvec_l2_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+RESET maintenance_work_mem;

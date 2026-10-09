@@ -1,0 +1,232 @@
+# Converted from PostgreSQL regress: ivfflat_vector.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SET enable_seqscan = off;
+
+statement ok
+CREATE TABLE t (val vector(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('[0,0,0]'), ('[1,2,3]'), ('[1,1,1]'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_l2_ops) WITH (lists = 1);
+
+statement ok
+INSERT INTO t (val) VALUES ('[1,2,4]');
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '[3,3,3]';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <-> (SELECT NULL::vector)) t2;
+----
+4
+
+query T rowsort
+SELECT COUNT(*) FROM t;
+----
+5
+
+statement ok
+TRUNCATE t;
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '[3,3,3]';
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val vector(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('[0,0,0]'), ('[1,2,3]'), ('[1,1,1]'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_ip_ops) WITH (lists = 1);
+
+statement ok
+INSERT INTO t (val) VALUES ('[1,2,4]');
+
+statement ok
+SELECT * FROM t ORDER BY val <#> '[3,3,3]';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <#> (SELECT NULL::vector)) t2;
+----
+4
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val vector(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('[0,0,0]'), ('[1,2,3]'), ('[1,1,1]'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_cosine_ops) WITH (lists = 1);
+
+statement ok
+INSERT INTO t (val) VALUES ('[1,2,4]');
+
+statement ok
+SELECT * FROM t ORDER BY val <=> '[3,3,3]';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <=> '[0,0,0]') t2;
+----
+3
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <=> (SELECT NULL::vector)) t2;
+----
+3
+
+query TT rowsort
+SELECT * FROM t CROSS JOIN LATERAL (SELECT * FROM t t2 ORDER BY val <=> t.val LIMIT 1) t2 WHERE t.val != '[0,0,0]' ORDER BY t.val;
+----
+[1,1,1]	[1,1,1]
+[1,2,3]	[1,2,3]
+[1,2,4]	[1,2,4]
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val vector(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('[0,0,0]'), ('[1,2,3]'), ('[1,1,1]'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_l2_ops) WITH (lists = 3);
+
+statement ok
+SET ivfflat.iterative_scan = relaxed_order;
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '[3,3,3]';
+
+statement ok
+SET ivfflat.max_probes = 1;
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '[3,3,3]';
+
+statement ok
+SET ivfflat.max_probes = 2;
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '[3,3,3]';
+
+statement ok
+TRUNCATE t;
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '[3,3,3]';
+
+statement ok
+RESET ivfflat.iterative_scan;
+
+statement ok
+RESET ivfflat.max_probes;
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE UNLOGGED TABLE t (val vector(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('[0,0,0]'), ('[1,2,3]'), ('[1,1,1]'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_l2_ops) WITH (lists = 1);
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '[3,3,3]';
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val vector(3));
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_l2_ops) WITH (lists = 0);
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_l2_ops) WITH (lists = 32769);
+
+statement ok
+DROP TABLE t;
+
+statement error
+SET ivfflat.probes = 0;
+
+statement error
+SET ivfflat.probes = 32769;
+
+statement error
+SET ivfflat.iterative_scan = on;
+
+statement error
+SET ivfflat.max_probes = 0;
+
+statement error
+SET ivfflat.max_probes = 32769;
+
+statement ok
+CREATE TABLE t (val vector(2000));
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_l2_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val vector(2001));
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_l2_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+SET maintenance_work_mem = '1MB';
+
+statement ok
+CREATE TABLE t (val vector(2000));
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_l2_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+RESET maintenance_work_mem;
+
+statement ok
+SET maintenance_work_mem = '5MB';
+
+statement ok
+CREATE TABLE t (val vector(2000));
+
+statement ok
+INSERT INTO t (val) VALUES (array_fill(0, ARRAY[2000]));
+
+statement ok
+CREATE INDEX ON t USING ivfflat (val vector_l2_ops);
+
+statement ok
+DROP TABLE t;
+
+statement ok
+RESET maintenance_work_mem;

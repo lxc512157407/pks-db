@@ -63,7 +63,7 @@
 | plan57-sweep-isolation.md | sweep 跨文件状态泄漏与 @all 挂死排查 | planned | - | 2026-09-25 | B20~B33 十次观测立项 |
 | plan58-crypto-sm9-batch-pairing.md | SM9 数学合并批量配对 | planned | - | 2026-09-26 | 密码学专项 |
 | plan59-columnar-vector-fullchain.md | 列存 VECTOR 列全链工程 | planned | - | 2026-09-25 | |
-| plan60-sql-standard-gap-remediation.md | SQL 标准覆盖缺口收编（实施） | in-progress | - | 2026-10-08 | 工作区当前有未提交改动 |
+| plan60-sql-standard-gap-remediation.md | SQL 标准覆盖缺口收编（实施） | in-progress | - | 2026-10-09 | §9.3.8 pgvector 二波入库（359/361），plan 仍 in-progress（其余 G 项） |
 | plan61-universal-db-final-gaps.md | 通用数据库最终残缺补充 | in-progress | - | 2026-10-08 | §六 收口中（0dde234cc / 5bfc500ee） |
 
 ## 状态分布速记（2026-10-08 首建时点）

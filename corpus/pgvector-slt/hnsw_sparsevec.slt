@@ -1,0 +1,134 @@
+# Converted from PostgreSQL regress: hnsw_sparsevec.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SET enable_seqscan = off;
+
+statement ok
+CREATE TABLE t (val sparsevec(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('{}/3'), ('{1:1,2:2,3:3}/3'), ('{1:1,2:1,3:1}/3'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING hnsw (val sparsevec_l2_ops);
+
+statement ok
+INSERT INTO t (val) VALUES ('{1:1,2:2,3:4}/3');
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '{1:3,2:3,3:3}/3';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <-> (SELECT NULL::sparsevec)) t2;
+----
+4
+
+query T rowsort
+SELECT COUNT(*) FROM t;
+----
+5
+
+statement ok
+TRUNCATE t;
+
+statement ok
+SELECT * FROM t ORDER BY val <-> '{1:3,2:3,3:3}/3';
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val sparsevec(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('{}/3'), ('{1:1,2:2,3:3}/3'), ('{1:1,2:1,3:1}/3'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING hnsw (val sparsevec_ip_ops);
+
+statement ok
+INSERT INTO t (val) VALUES ('{1:1,2:2,3:4}/3');
+
+statement ok
+SELECT * FROM t ORDER BY val <#> '{1:3,2:3,3:3}/3';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <#> (SELECT NULL::sparsevec)) t2;
+----
+4
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val sparsevec(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('{}/3'), ('{1:1,2:2,3:3}/3'), ('{1:1,2:1,3:1}/3'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING hnsw (val sparsevec_cosine_ops);
+
+statement ok
+INSERT INTO t (val) VALUES ('{1:1,2:2,3:4}/3');
+
+statement ok
+SELECT * FROM t ORDER BY val <=> '{1:3,2:3,3:3}/3';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <=> '{}/3') t2;
+----
+3
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <=> (SELECT NULL::sparsevec)) t2;
+----
+3
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val sparsevec(3));
+
+statement ok
+INSERT INTO t (val) VALUES ('{}/3'), ('{1:1,2:2,3:3}/3'), ('{1:1,2:1,3:1}/3'), (NULL);
+
+statement ok
+CREATE INDEX ON t USING hnsw (val sparsevec_l1_ops);
+
+statement ok
+INSERT INTO t (val) VALUES ('{1:1,2:2,3:4}/3');
+
+statement ok
+SELECT * FROM t ORDER BY val <+> '{1:3,2:3,3:3}/3';
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT * FROM t ORDER BY val <+> (SELECT NULL::sparsevec)) t2;
+----
+4
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (val sparsevec(1001));
+
+statement ok
+INSERT INTO t (val) VALUES (array_fill(1, ARRAY[1001])::vector::sparsevec);
+
+statement ok
+CREATE INDEX ON t USING hnsw (val sparsevec_l2_ops);
+
+statement ok
+TRUNCATE t;
+
+statement ok
+CREATE INDEX ON t USING hnsw (val sparsevec_l2_ops);
+
+statement ok
+INSERT INTO t (val) VALUES (array_fill(1, ARRAY[1001])::vector::sparsevec);
+
+statement ok
+DROP TABLE t;

@@ -198,6 +198,10 @@ mutants.out.*/
 # plan55 自研语料（行为契约与回归锚点，规范 docs/PKS_SLT_CORPUS_SPEC.md 管辖；
 # 手写+生成器产物全量入库——CI fresh clone 轻量门与夜巡 slt_pks_native 门依赖它）
 !/corpus/pks-native/
+# plan60 §9.3.8 pgvector 断言语料（14 文件 100K，plan41 W1-2d 对照 pgvector expected
+# 手工保真转换——**无转换器脚本，删除即失传**，btree.slt 修复史只活在文件里；
+# 2026-10-09 入库。运行通道见 plan60 §9.3.8 / scripts/probe_sqlcompat_window.sh）
+!/corpus/pgvector-slt/
 
 # E3 A/B 数据集（SF=0.5 字典帧重物化，1.28GB，不入库；用 benches/tpch_gen_e3.sh 重建）
 /benches/tpch_data_e3/
