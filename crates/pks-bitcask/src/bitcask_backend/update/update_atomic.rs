@@ -87,9 +87,14 @@ impl BitcaskBackend {
 
         // AI 原生系统列（`$vector*`）：并入 `system_values` 并跳过位置循环（理由同
         // `update_with_txn_impl`——`Row::set` 对非 schema 字段会追加进位置数组）。
+        // `_pks_*` 剥除同 v11.8 收紧：只剥 schema 外泄漏列（is_meta_leak_column），
+        // schema 内 `_pks_uid`（uid 回填 patch）放行。
+        let schema_names = self.cached_field_names(table);
         crate::bitcask_backend::utils::merge_system_columns(&mut row, atomic_data);
         for (k, v) in atomic_data {
-            if pks_common::value::is_vector_system_column(k) || k.starts_with("_pks_") {
+            if pks_common::value::is_vector_system_column(k)
+                || crate::bitcask_backend::utils::is_meta_leak_column(k, &schema_names)
+            {
                 continue;
             }
             if let Some(op) = parse_update_operation(v) {

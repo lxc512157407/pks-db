@@ -383,6 +383,9 @@ impl PaxBackend {
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
+        if probe {
+            eprintln!("UPDATE-PROBE2 table={table} key={key} phase=pre-hot-branch hot={}", hot_pre.is_some());
+        }
         // 热区同步更新（P2x，同 update_binary 的守卫理由：missing key 造新行）
         if hot_pre.is_some() {
             pks_common::storage_backend::StorageBackend::update_with_txn(
@@ -392,6 +395,19 @@ impl PaxBackend {
                 values.clone(),
                 txn_id,
             )?;
+            if probe {
+                let hot_after =
+                    pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?;
+                eprintln!(
+                    "UPDATE-PROBE2 table={table} key={key} phase=after-bitcask-update hot_row={:?}",
+                    hot_after.map(|r| {
+                        r.iter()
+                            .map(|(k, v)| format!("{k}={}", if matches!(v, pks_common::value::CompactValue::Null) { "N".into() } else { format!("{v:?}") }))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                );
+            }
         }
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
@@ -419,7 +435,16 @@ impl PaxBackend {
                 "UPDATE-PROBE updated={updated} pax_post={pax_post:?} hot_post={hot_row:?}"
             );
         }
-        if !updated && had_old_row {
+        if !updated && had_old_row && hot_pre.is_none() {
+            // v11.8 假阳性修正（2026-10-09，BATCH-53 移交轮）：原判据
+            // `!updated && had_old_row` 在**纯热区形态**（行只在 bitcask、
+            // pax buffer/key_index 均无——open_memory 库全量如此）下必误报：
+            // had_old_row 来自合并读（bitcask 优先），update_row 只查 pax 层，
+            // 两层视野差被误判为 rotate 竞态。真竞态判据收紧为「pax miss
+            // **且** 热区分支未执行」：行不在热区（hot_pre=None）而 pax 又
+            // miss、合并读却可见过 = 行确实在 rotate 窗口里消失，才是
+            // v11.5 要拦的静默丢更新。纯热区行由上方 update_with_txn 已
+            // 正确更新，②的 pax→热区回填随后兜底——放行。
             return Err(PksError::Internal(format!(
                 "pax update_row missed key {key} that was readable moments ago (rotate race window); refusing silent loss"
             )));
@@ -430,16 +455,30 @@ impl PaxBackend {
         //    以 pax 合并后的完整行回填热区，保证读优先层永远反映最新值。
         //
         //    v11.7 修复（探针实锤的 6 列残行根因）：回填 map 必须剔除
-        //    `_pks_uid`/`_pks_owner` 系统列——它们是 pax 侧 system_values
-        //    sidecar 的产物（get 挂载），bitcask schema 只注册 4 用户列；
-        //    带 6 列 map 写 bitcask → hashmap_to_row 对未知列走 Row::set
-        //    追加 → 6 列 Row 经 4 列 field_types 序列化 → 列位错乱 →
-        //    「aid/bid/filler 全 Null、仅 SET 列有值」的单列残行。
+        //    `_pks_uid`/`_pks_owner` **泄漏列**——它们是 pax 侧 system_values
+        //    sidecar 的产物（get 挂载），若 bitcask schema 未含此列，带它写
+        //    bitcask → hashmap_to_row 对未知列走 Row::set 追加 → N 列 Row 经
+        //    M 列 field_types 序列化 → 列位错乱 →「aid/bid/filler 全 Null、
+        //    仅 SET 列有值」的单列残行。
+        //    v11.8 收紧（同 bitcask 三处 is_meta_leak_column 判定）：只剥
+        //    **schema 外**泄漏列；bitcask schema 声明过的 `_pks_uid`（uid
+        //    回填落点）正常带值回填——v11.7 无差别剥除使 uid 值在 rotate
+        //    回填链上丢失。
         if !updated || pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?.is_none() {
             if let Some(row) = self.get(table, key)? {
+                // bitcask schema = 同一 entity_graph（PksDb 注入双方），据此
+                // 判定 `_pks_*` 是否 schema 内声明列（uid 回填落点）。
+                let bitcask_schema: Vec<String> = self
+                    .entity_graph_arc()
+                    .get(table)
+                    .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+                    .unwrap_or_default();
                 let m: HashMap<String, serde_json::Value> = row
                     .iter()
-                    .filter(|(k, _)| !k.starts_with("_pks_") && !pks_common::value::is_vector_system_column(k))
+                    .filter(|(k, _)| {
+                        !(k.starts_with("_pks_") && !bitcask_schema.iter().any(|n| n == k))
+                            && !pks_common::value::is_vector_system_column(k)
+                    })
                     .map(|(k, v)| (k.to_string(), v.to_json_value()))
                     .collect();
                 pks_common::storage_backend::StorageBackend::insert_with_txn(

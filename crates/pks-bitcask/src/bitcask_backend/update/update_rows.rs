@@ -70,6 +70,19 @@ impl BitcaskBackend {
                         ))
                     },
                 )?;
+            // PKS_UPDATE_PROBE 取证（v11.7 假说验证）：旧字节反序列化出的 Row
+            // 长度态——field_names 与 values 不等长 / 与 schema 列数不一致即
+            // 错位前兆。
+            if std::env::var("PKS_UPDATE_PROBE").is_ok() {
+                eprintln!(
+                    "BC-PROBE table={table} key={key} row.names={} row.values={} schema.names={} fmt=0x{:02X} plain_len={}",
+                    old_row.field_names.len(),
+                    old_row.values.len(),
+                    self.cached_field_names(table).len(),
+                    plain.first().copied().unwrap_or(0),
+                    plain.len()
+                );
+            }
             old_row
         } else {
             // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
@@ -87,14 +100,18 @@ impl BitcaskBackend {
         // AI 原生系统列（`$vector*`）：必须在位置列循环前并入 `system_values` 并从
         // 位置循环剔除——`Row::set` 对 `field_names` 未含字段会**追加**进位置数组
         // （value_impl.rs:134），既污染位置契约，又使向量无法随行耐久/回读。
-        // wire_compare v11.7：`_pks_*` 元数据列（_pks_uid/_pks_owner，pax 层
-        // system_values sidecar 承载）同理剥除——backfill_uids 的单列 patch
-        // 带此列写 bitcask 时，追加的第 5 列经 4 列 field_types 序列化 →
-        // 列位错乱成「单列残行」（探针实锤）。
+        // wire_compare v11.7→v11.8：`_pks_*` 元数据**泄漏列**（schema 外的）
+        // 剥除（pax system_values sidecar 挂载带出、追加列经 N 列 field_types
+        // 序列化 → 列位错乱「单列残行」）；但 **schema 内声明的 `_pks_uid` 是
+        // 正常业务列**（uid 回填单列 patch 依赖）——v11.7 无差别剥列把回填
+        // patch 剥空（uid 恒 Null，executor 两测试实锤），v11.8 收紧为只剥泄漏列。
+        let schema_names = self.cached_field_names(table);
         crate::bitcask_backend::utils::merge_system_columns(&mut row, &values);
         for (k, v) in values {
-            if pks_common::value::is_vector_system_column(&k) || k.starts_with("_pks_") {
-                continue; // 系统列不进位置数组
+            if pks_common::value::is_vector_system_column(&k)
+                || crate::bitcask_backend::utils::is_meta_leak_column(&k, &schema_names)
+            {
+                continue; // 系统列/泄漏元数据列不进位置数组
             }
             row.set(&k, CompactValue::from_json_value(v));
         }
@@ -213,18 +230,40 @@ impl BitcaskBackend {
         let mut row = self.deserialize_or_null_row(&old_bytes, table, key, field_names)?;
 
         // 应用更新（系统列先并入 system_values 并跳过位置循环，理由同
-        // `update_with_txn_impl`；批量路径经本函数，故此处为唯一必改点）
+        // `update_with_txn_impl`；批量路径经本函数，故此处为唯一必改点）。
+        // `_pks_*` 剥除同 v11.8 收紧：只剥 schema 外泄漏列（is_meta_leak_column），
+        // schema 内 `_pks_uid`（uid 回填 patch）放行。
+        let schema_names = self.cached_field_names(table);
         crate::bitcask_backend::utils::merge_system_columns(&mut row, values);
         for (k, v) in values {
-            if pks_common::value::is_vector_system_column(k) || k.starts_with("_pks_") {
+            if pks_common::value::is_vector_system_column(k)
+                || crate::bitcask_backend::utils::is_meta_leak_column(k, &schema_names)
+            {
                 continue;
             }
             row.set(k, CompactValue::from_json_value(v.clone()));
         }
         row.key = key;
 
+        // PKS_UPDATE_PROBE 取证（v11.7 批量路径）：serialize 前的行值全貌
+        if std::env::var("PKS_UPDATE_PROBE").is_ok() {
+            let vals = row
+                .iter()
+                .map(|(k, v)| format!("{k}={}", if matches!(v, pks_common::value::CompactValue::Null) { "N".into() } else { format!("{v:?}") }))
+                .collect::<Vec<_>>()
+                .join(",");
+            eprintln!("BC2-PROBE table={table} key={key} pre-serialize row=[{vals}]");
+        }
+
         // 序列化
         let plain = serialize_row_safe(&row, schema_available);
+        if std::env::var("PKS_UPDATE_PROBE").is_ok() {
+            eprintln!(
+                "BC2-PROBE table={table} key={key} post-serialize len={} fmt=0x{:02X}",
+                plain.len(),
+                plain.first().copied().unwrap_or(0)
+            );
+        }
         let row_for_cache = row.clone();
 
         // 延迟 seal 到阶段2

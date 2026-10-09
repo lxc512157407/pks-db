@@ -157,6 +157,18 @@ pub(crate) fn hashmap_to_row(
 }
 }
 
+/// `_pks_` 元数据**泄漏列**判定（v11.8 修正，2026-10-09）：update 路径的
+/// 剥列守卫用。只剥「schema 外泄漏进 PATCH 的 `_pks_*` 列」（如回填行
+/// system_values 挂载带出的 `_pks_owner`——`Row::set` 会把它们追加进
+/// 位置数组造成 schema 列数错位 = v11.7 修的"单列残行"根因）；
+/// **schema 内声明的 `_pks_uid`/`_pks_owner` 等是正常业务列**（engine 建
+/// 表注入、uid 回填 `backfill_uids` 用单列 patch `{_pks_uid}` 写值）——
+/// 必须放行。v11.7 的无差别 `k.starts_with("_pks_")` 剥列把 uid 回填的
+/// 唯一一列剥空（patch 空写、uid 恒 Null，executor 两测试实锤）。
+pub(crate) fn is_meta_leak_column(k: &str, schema_field_names: &[String]) -> bool {
+    k.starts_with("_pks_") && !schema_field_names.iter().any(|n| n == k)
+}
+
 /// 把 PATCH 语义的 AI 原生系统列（`$vector` / `$vector_*`）合并进 `Row.system_values`。
 ///
 /// **必须在任何位置列 `Row::set` 之前调用**：`Row::set` 对不在 `field_names` 的字段会
