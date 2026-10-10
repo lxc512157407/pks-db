@@ -68,10 +68,19 @@ impl BitcaskBackend {
         if field_indices.is_empty() {
             return Ok(Vec::new());
         }
+        // 🔴 列值互换修复（select1.test:4593 实锤，2026-10-11）：V2/V3/BINCODE
+        // 三个投影解码分支的 values 都按 schema 位序（bitmap/流序 i 升）产出，
+        // projected_fn 此前按 field_indices（请求序）构建——投影序 ≠ schema 序
+        // 时名值错配（SELECT d,c → {d:102,c:101}，c/d 值互换）。投影序=字母序
+        // 时两者恰好重合，故长期潜伏。修复：名表与值序同源，按 shared_fn（schema）
+        // 序过滤构建。上游 translate_select 已拒重复投影列，按集合过滤安全。
+        let requested: std::collections::HashSet<&str> =
+            fields.iter().map(|s| s.as_str()).collect();
         let projected_fn: Arc<Vec<String>> = Arc::new(
-            field_indices
+            shared_fn
                 .iter()
-                .map(|&i| shared_fn[i].clone())
+                .filter(|s| requested.contains(s.as_str()))
+                .cloned()
                 .collect(),
         );
         // P2: V3 格式 typeless 编码需要 field_types 才能投影解码（与
