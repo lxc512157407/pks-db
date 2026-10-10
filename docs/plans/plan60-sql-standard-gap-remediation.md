@@ -738,7 +738,7 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **验收链**：e38aaf32d（内存 compact shadow 原子换入）红绿对照——`random/select/slt_good_26` 旧 binary 2/2 复现漂移空表 vs 新 binary 3/3 全净 → §9.3.11 登记的"修复后 v6 复跑"前提成立。
 
-**v6 终账（15 块，3,936,487 queries，单一 binary 4ef5772 含 390 新锚点）**：pass 3,933,087 + 认可 1,713 / mismatch 1,687 / exec_err 670 → **(pass+认可)/总 = 99.9177%**（v5=99.9083%，+0.01pp；v4=99.874%）。
+**v6 终账（15 块，3,936,487 queries，单一 binary 4ef5772 含 390 新锚点）**：pass 3,931,535 + 认可 1,713 / mismatch 1,687 / exec_err 1,551 → **(pass+认可)/总 = 99.9177%**（v5=99.9083%，+0.01pp；v4=99.874%）。
 
 **v5↔v6 逐块对拍（两个独立维度的改善叠加）**：
 - **裸 mismatch 消退 2101 → 1687（-414）**：批跑态漂移伪影清除（chunk09 15→2、chunk10 13→5、chunk11 41→32；chunk06 的 -390 见下）。chunk12-14 逐位一致（64/50/40）——该三块 mismatch 为确定性语料缺陷，与运行态无关。
@@ -748,6 +748,8 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 **残余 1,687 的构成定论**：确定性语料缺陷 ~1,570（B45 三态已归档）+ 撞名渲染 40 + 零星 flake ~75（单跑即消，与 §9.3.12 chunk09 对照实验同域）。**引擎侧数值正确性：无待修项。**
 
 **watchdog 事故记录（v6 轮）**：19:11-19:13 chunk06/07 连续两熔断（可用提交内存瞬时跌破 8GB 门）——归因并行会话编译高峰叠加，驱动脚本 RESUME 重跑即恢复；chunk06 曾以 5/30 文件残账通过 ≥5KB 账本门（熔断账升级假完整），已归档 `archive-v6-chunk06-incomplete` 后整块重跑。**编排层教训：熔断续跑后要校验文件数=清单数，账本体积门挡不住"部分完成"。**
+
+**chunk05 截断补账（2026-10-11 凌晨发现，上述教训的漏网案例）**：chunk05 首跑实际也被熔断——`index/orderby_nosort/100/slt_good_0.test` L13047 触发 oom_guard（<6144MB 中断本文件）+ 文件边界 watchdog（26/30 文件，剩 4 个未执行），且因残账 253,002/300,606 queries 体量大（账本 >5KB）通过体积门，被当"真账本"复用进终账——**本节 v6 终账分母因此少 47,604 条（3,936,487 < v5 的 3,984,091），上方 99.9177% 为截断分母口径**。v5 同 30 文件（index/orderby_nosort 全目录）历史全绿 300,606/300,606，属环境性截断非引擎回归。处置：截断账本归档 `archive-v6-chunk05-truncated-*` 后整块重跑（`scripts/v6-chunk05-repair.sh`，等独占窗口自动执行），补齐后 15/15 干净终账另记。
 
 ---
 
