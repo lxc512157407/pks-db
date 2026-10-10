@@ -14,6 +14,8 @@ datafusion = { version = "55" }
 pks-datafusion = { path = "../pks-datafusion", features = ["sql-compat"] }
 pks-sql-compat = { path = "../pks-sql-compat", features = ["sql-compat"] }
 pks-auth = { path = "../pks-auth" }
+# 认证盐 CSPRNG（gen_salt，与 pks-auth 口令盐同源）
+pks-crypto = { path = "../pks-crypto" }
 pks-executor = { path = "../pks-executor" }
 sqlparser = { version = "0.62" }
 serde_json = { version = "1", features = ["float_roundtrip"] }

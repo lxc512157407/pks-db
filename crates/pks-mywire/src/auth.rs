@@ -10,10 +10,25 @@
 
 use sha1::{Digest, Sha1};
 
-/// 生成 20 字节盐。熵源：std RandomState（OS 种子 + 进程级随机推进）混入
-/// pid/纳秒时钟——连接间不重复（可预测盐会让同一口令的 scramble 可重放）。
-/// 生产级安全随机按 handoff ④ 二期换 crypto-gm。
+/// 生成 20 字节盐。熵源：项目 CSPRNG（`pks_crypto::crypto::rng::fill_random`，
+/// 与 pks-auth 口令盐同源）——可预测盐会让同一口令的 scramble 可重放。
+/// CSPRNG 不可用时降级时间戳+RandomState hash 链（可用性优先，连接线程不因
+/// 盐源故障 panic）；盐内零字节置 1（mysql 协议按 NUL 截断解析 part-2）。
 pub fn gen_salt() -> [u8; 20] {
+    let mut salt = [0u8; 20];
+    if pks_crypto::crypto::rng::fill_random(&mut salt).is_err() {
+        fallback_salt(&mut salt);
+    }
+    for b in salt.iter_mut() {
+        if *b == 0 {
+            *b = 1;
+        }
+    }
+    salt
+}
+
+/// 降级熵源（原实现）：std RandomState（OS 种子）混入 pid/纳秒时钟推进。
+fn fallback_salt(salt: &mut [u8; 20]) {
     use std::hash::{BuildHasher, Hasher};
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -27,18 +42,13 @@ pub fn gen_salt() -> [u8; 20] {
         h.write_usize(std::process::id() as usize);
         h.finish()
     };
-    let mut salt = [0u8; 20];
     for (i, b) in salt.iter_mut().enumerate() {
         let mut h = state.build_hasher();
         h.write_u64(x);
         h.write_usize(i);
         x = h.finish();
         *b = (x >> 32) as u8;
-        if *b == 0 {
-            *b = 1; // 盐内零字节会截断按 NUL 串解析 part-2 的客户端
-        }
     }
-    salt
 }
 
 /// 服务端校验客户端回复。空密码约定：两端均空才通过。
@@ -91,5 +101,17 @@ mod tests {
         let salt = gen_salt();
         assert!(verify_native_password(&salt, b"", &[]));
         assert!(!verify_native_password(&salt, b"x", &[]));
+    }
+
+    #[test]
+    fn salt_is_csprng_quality() {
+        // 无零字节（mysql NUL 截断约束）+ 连续两次不重复（熵活性）。
+        for _ in 0..16 {
+            let a = gen_salt();
+            assert!(a.iter().all(|&b| b != 0), "盐含零字节: {a:?}");
+        }
+        let a = gen_salt();
+        let b = gen_salt();
+        assert_ne!(a, b, "连续两盐相同——熵源失效");
     }
 }

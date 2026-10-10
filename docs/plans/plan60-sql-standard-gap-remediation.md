@@ -765,6 +765,8 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **残余 1,591 构成（修正后定论）**：chunk06 确定性语料缺陷 1,415（B45 已三态归档）+ 其他块零星语料缺陷 + DF 撞名渲染 ~40 + **COALESCE 折叠族（AVG 恒 NULL 运行时折叠，静态不可判，挂账）** + **NULLIF-REAL 类型提升族（17429 型，挂账）** + 零星 flake。**chunk07-11 未随本轮重跑**（残量 71/8/2/5/32 中含少量同类整除形态，下次全量自动收益）。
 
+**折叠族收口（2026-10-11 晨，ec8fbcf39）**：上述"静态不可判"折叠挂账**再翻案**——AVG/SUM/MIN/MAX 的参数为**常量 NULL 表达式**（无列引用）时聚合恒产出 NULL，COALESCE 必然折叠取后续参数，静态可证。`agg_always_null` 判定（含一元负号/括框剥壳，`-AVG(NULL-only)=-NULL=NULL`）跳过恒 NULL 前缀递归判定；全参恒 NULL → 恒 NULL 输出保守不改写；AVG(列) 面保持宁漏勿错。红绿：+2 单测（18/18），端到端 slt_good_111 四级收敛 4（v6.0）→2（be9b1e5db）→1（折叠规则）→**0**（负号剥壳，全量 10,000 queries 无 mismatch）。**残余挂账仅剩 NULLIF-REAL 类型提升族 + 撞名渲染**。
+
 **编排教训追加（v6.1 轮）**：①归档账本必须**主目录与 `-partial` 一起移**——残留 partial 被 SLT_RESUME 回载后 2 秒产出"30 文件假完整账"（`archive-v6-fake-resume-artifacts/` 留证）；②归档目标目录勿复用旧名——mv 遇同名子目录静默嵌套/失败（`2>/dev/null` 吞错），归档一律用唯一命名；③chunk14 一次 watchdog 熔断后 RESUME 补齐（12/20→20/20）。
 
 ---

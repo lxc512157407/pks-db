@@ -6440,6 +6440,7 @@ dependencies = [
  "bytes",
  "datafusion 55.1.0",
  "pks-auth",
+ "pks-crypto",
  "pks-datafusion",
  "pks-engine",
  "pks-executor",
