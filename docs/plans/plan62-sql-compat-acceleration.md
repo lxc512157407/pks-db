@@ -1,7 +1,7 @@
 # plan62：SQL 快速兼容优化与缺口收编——实施方案
 
 > 日期：2026-10-10（依据 2026-10-09/10 调研轮 + 逐锚点代码核验）
-> 状态：**实施中**（2026-10-10 三批：M1 全清 + M2 全清 + M3 F-04①/F-05 落地 + F-02 余量归因/runner 预拆；详见 §六 收编进展）
+> 状态：**实施中**（2026-10-11 五批：M1 全清 + M2 全清（含 X'FF'/runner 预拆/MySQL CAST 面三追加根修）+ M3 F-04①/F-05 落地 + F-02 余量两轮归因收口 + decorrelate 协作缺口根修；详见 §六 收编进展）
 > 关联：plan60（SQL 标准缺口收编，主战场）/ plan61（通用残缺补充，长尾归类）/ architecture.md SQL 兼容章节 / AUDIT-SOP
 > 基线来源：plan60/plan61 状态行 + 本会话逐文件实证（`df_decorrelate.rs` / `information_schema_ext.rs` / `jsonb_functions.rs` / pgwire handlers / Cargo.toml 版本锚）+ 2026 顶会官网抓取实录（SIGMOD/VLDB 官方 accepted papers 与 program 页，PG 官方协议文档）
 
