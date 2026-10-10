@@ -44,6 +44,9 @@ pub(crate) fn needs_df_compat_rewrite(stmt: &Statement) -> bool {
     if has_binary_typedstring(stmt) {
         return true;
     }
+    if has_collate(stmt) {
+        return true;
+    }
     if has_loose_groupby_col(stmt) {
         return true;
     }
@@ -130,6 +133,107 @@ fn has_binary_typedstring(stmt: &Statement) -> bool {
     let mut v = Has(Cell::new(false));
     let _ = sqlparser::ast::Visit::visit(stmt, &mut v);
     v.0.get()
+}
+
+/// 是否含 COLLATE 面（plan62 第六批 needs 前置）：表达式 `Expr::Collate`
+/// （visitor 可达）或列定义 `ColumnOption::Collation`（visitor 无该钩子，
+/// 对 CREATE TABLE/ALTER 手动扫）。
+fn has_collate(stmt: &Statement) -> bool {
+    use sqlparser::ast::{ColumnOption, ColumnOptionDef, Expr, Statement as S, Visitor};
+    struct Has(Cell<bool>);
+    impl Visitor for Has {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+            if matches!(expr, Expr::Collate { .. }) {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut v = Has(Cell::new(false));
+    let _ = sqlparser::ast::Visit::visit(stmt, &mut v);
+    if v.0.get() {
+        return true;
+    }
+    // 列定义面：DDL 语句手动扫（visitor 无 ColumnOption 钩子）
+    fn opts_have_collation(cols: &[ColumnOptionDef]) -> bool {
+        cols.iter()
+            .any(|o| matches!(o.option, ColumnOption::Collation(_)))
+    }
+    match stmt {
+        S::CreateTable(ct) => ct.columns.iter().any(|c| opts_have_collation(&c.options)),
+        S::AlterTable(at) => at.operations.iter().any(|op| match op {
+            sqlparser::ast::AlterTableOperation::AddColumn { column_def, .. } => {
+                opts_have_collation(&column_def.options)
+            }
+            _ => false,
+        }),
+        S::CreateDomain(cd) => cd.collation.is_some(),
+        _ => false,
+    }
+}
+
+/// COLLATE 剥除（plan62 第六批，pgregress 台账 26 条 not_impl + 8 条列定义）：
+/// 本引擎无 collation 语义（文本承载 + 默认 binary 排序）——剥除是诚实等价
+/// （json 家族 cast 剥除同款套路）：
+/// - 表达式面：`b COLLATE "C" >= 'abc'` → `b >= 'abc'`（内层表达式顶替）
+/// - 列定义面：`b text COLLATE "C" NOT NULL` → `b text NOT NULL`（摘 option）
+/// 注意：剥除后排序/比较语义回到引擎默认序（binary）——collate.slt 的
+/// ORDER BY 期望面 mismatch（md 台账 360-366 行）是 collation 排序语义差，
+/// 不在本剥除的回收面（那些是语料期望面，不是执行错误面）。
+fn rewrite_strip_collate(stmt: &mut Statement, changed: &mut bool) {
+    use sqlparser::ast::{ColumnOption, Expr, Statement as S, VisitorMut};
+    struct StripRw<'a> {
+        changed: &'a mut bool,
+    }
+    impl VisitorMut for StripRw<'_> {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+            if let Expr::Collate { expr: inner, .. } = expr {
+                *self.changed = true;
+                *expr = (**inner).clone();
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let _ = sqlparser::ast::VisitMut::visit(stmt, &mut StripRw { changed });
+    // 列定义面
+    fn strip_opts(cols: &mut [sqlparser::ast::ColumnDef], changed: &mut bool) {
+        for c in cols.iter_mut() {
+            let before = c.options.len();
+            c.options.retain(|o| !matches!(o.option, ColumnOption::Collation(_)));
+            if c.options.len() != before {
+                *changed = true;
+            }
+        }
+    }
+    match stmt {
+        S::CreateTable(ct) => {
+            let mut ch = false;
+            strip_opts(&mut ct.columns, &mut ch);
+            if ch {
+                *changed = true;
+            }
+        }
+        S::AlterTable(at) => {
+            for op in at.operations.iter_mut() {
+                if let sqlparser::ast::AlterTableOperation::AddColumn { column_def, .. } = op {
+                    let mut ch = false;
+                    strip_opts(std::slice::from_mut(column_def), &mut ch);
+                    if ch {
+                        *changed = true;
+                    }
+                }
+            }
+        }
+        S::CreateDomain(cd) => {
+            if cd.collation.take().is_some() {
+                *changed = true;
+            }
+        }
+        _ => {}
+    }
 }
 
 /// 是否含 MySQL CAST 类型面（plan62 第四批 needs 前置）：SIGNED/UNSIGNED/
@@ -230,6 +334,7 @@ pub(crate) fn rewrite_df_compat(stmt: &mut Statement) -> bool {
     rewrite_group_concat_separator(stmt, &mut changed);
     rewrite_mysql_cast_types(stmt, &mut changed);
     rewrite_binary_typedstring(stmt, &mut changed);
+    rewrite_strip_collate(stmt, &mut changed);
     dedup_projection_names(stmt, &mut changed);
     wrap_loose_groupby_columns(stmt, &mut changed);
     wrap_int_div_truncate(stmt, &mut changed);
@@ -1008,6 +1113,51 @@ fn expr_is_sqlite_int(expr: &Expr) -> bool {
     expr_is_sqlite_int_inner(expr, false)
 }
 
+/// 静态判定：聚合表达式恒产出 NULL。参数为**常量 NULL 表达式**（无列引用、
+/// 无非常量运算）时，聚合忽略 NULL 且无行可聚合 → AVG/SUM/MIN/MAX 恒 NULL
+/// （COUNT 恒 0 不属此面；TOTAL 恒 0.0 也不属）。折叠族改写的可证前提。
+/// 一元正负/括框包裹透传恒 NULL 性（-AVG(NULL-only) = -NULL = NULL）。
+fn agg_always_null(expr: &Expr) -> bool {
+    match expr {
+        Expr::UnaryOp { expr: inner, op }
+            if matches!(op, UnaryOperator::Plus | UnaryOperator::Minus) =>
+        {
+            return agg_always_null(inner);
+        }
+        Expr::Nested(inner) => return agg_always_null(inner),
+        _ => {}
+    }
+    let Expr::Function(f) = expr else {
+        return false;
+    };
+    let Some(last) = f.name.0.last() else {
+        return false;
+    };
+    let Some(ident) = last.as_ident() else {
+        return false;
+    };
+    if !matches!(ident.value.to_ascii_lowercase().as_str(), "avg" | "sum" | "min" | "max") {
+        return false;
+    }
+    let FunctionArguments::List(list) = &f.args else {
+        return false;
+    };
+    list.args.iter().all(|a| match a {
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => expr_is_const_null(e),
+        _ => false,
+    })
+}
+
+/// 常量 NULL 表达式：NULL 字面量 / 一元与括框包裹的 NULL / CAST(NULL AS X)。
+fn expr_is_const_null(expr: &Expr) -> bool {
+    match expr {
+        Expr::Value(v) => matches!(v.value, sqlparser::ast::Value::Null),
+        Expr::UnaryOp { expr: inner, .. } | Expr::Nested(inner) => expr_is_const_null(inner),
+        Expr::Cast { expr: inner, .. } => expr_is_const_null(inner),
+        _ => false,
+    }
+}
+
 fn expr_is_sqlite_int_inner(expr: &Expr, allow_coalesce: bool) -> bool {
     match expr {
         // 整数字面量（无小数点）
@@ -1038,13 +1188,29 @@ fn expr_is_sqlite_int_inner(expr: &Expr, allow_coalesce: bool) -> bool {
                 let FunctionArguments::List(list) = &f.args else {
                     return false;
                 };
-                let Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(first))) = list.args.first()
-                else {
+                // 折叠族（slt_good_111:61961 语料实锤）：跳过「恒 NULL 聚合」
+                // 前缀——AVG/SUM/MIN/MAX 的参数为常量 NULL 表达式（无列引用）
+                // 时聚合忽略 NULL 且无行可聚合，恒产出 NULL，COALESCE 运行时
+                // 必然折叠到后续参数，静态可证。全为恒 NULL 聚合 → 恒 NULL
+                // 输出（NULL 除法与 DF 一致），不改写也无害，保守返回 false。
+                let mut first: Option<&Expr> = None;
+                for a in list.args.iter() {
+                    let FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) = a else {
+                        return false;
+                    };
+                    if agg_always_null(e) {
+                        continue;
+                    }
+                    first = Some(e);
+                    break;
+                }
+                let Some(first) = first else {
                     return false;
                 };
-                // 首参判定透传 allow_coalesce：首参是 -NULLIF(36,..) 或
-                // COALESCE(30, AVG(..)) 嵌套形态时（v6 chunk12 语料实锤），
-                // 运行时取首参语义递归成立；掐成 false 会漏掉整族。
+                // 首个非恒 NULL 参数判定透传 allow_coalesce：首参是
+                // -NULLIF(36,..) 或 COALESCE(30, AVG(..)) 嵌套形态时
+                // （v6 chunk12 语料实锤），运行时取首参语义递归成立；
+                // 掐成 false 会漏掉整族。
                 return expr_is_sqlite_int_inner(first, allow_coalesce);
             }
             // 整型闭包聚合：MIN/MAX 返回参数类型、SUM(int) 在 SQLite 返回
@@ -1266,12 +1432,21 @@ mod int_div_tests {
     }
 
     #[test]
-    fn coalesce_first_arg_neg_coalesce_not_wrapped() {
-        // 首参是 COALESCE(聚合, 字面量)：AVG 恒 NULL 时折叠取后备值，但静态
-        // 无法证明运行时取哪个——保守不改写（挂账：B45 复核 COALESCE 折叠族）
-        let (_, changed) =
+    fn coalesce_avg_const_null_folds_wrapped() {
+        // v6 残余真 bug 折叠族（slt_good_111:61961）：AVG(常量 NULL) 恒产出
+        // NULL（聚合忽略 NULL 且无行可聚合），COALESCE 运行时必然折叠取
+        // -29——可静态证明，应触发改写（CAST 截断与 SQLite 整除语义对齐）。
+        let (out, changed) =
             apply("SELECT -76 / COALESCE(AVG(CAST(NULL AS INTEGER)), -29, -65) * 2 FROM t");
-        assert!(!changed, "COALESCE 首参含聚合不可静态判，不改写");
+        assert!(changed, "COALESCE 恒 NULL 聚合前缀折叠后可判 int，应改写");
+        assert!(out.to_string().contains("CAST"), "应包 CAST");
+    }
+
+    #[test]
+    fn coalesce_avg_over_column_not_wrapped() {
+        // AVG(列) 运行时可能取到 REAL 值（列非恒 NULL），静态不可判——保守不改写
+        let (_, changed) = apply("SELECT -76 / COALESCE(AVG(col0), -29, -65) * 2 FROM t");
+        assert!(!changed, "COALESCE 首参 AVG(列) 不可静态判，不改写");
     }
 
     #[test]
@@ -1320,3 +1495,65 @@ mod int_div_tests {
     }
 }
 
+
+#[cfg(test)]
+mod collate_strip_tests {
+    use super::*;
+
+    /// plan62 第六批：表达式面剥除——`b COLLATE "C" >= 'abc'` → `b >= 'abc'`
+    #[test]
+    fn strip_expr_collate() {
+        let mut s = crate::sql_compat::parser::parse_sql(
+            "SELECT * FROM t WHERE b COLLATE \"C\" >= 'abc'",
+        )
+        .unwrap();
+        let mut changed = false;
+        rewrite_strip_collate(&mut s, &mut changed);
+        assert!(changed);
+        let text = s.to_string();
+        assert!(!text.contains("COLLATE"), "剥除后不应残留 COLLATE: {text}");
+        assert!(text.contains("b >= 'abc'"), "内层表达式保留: {text}");
+    }
+
+    /// 列定义面剥除——`b text COLLATE "C" NOT NULL` → `b text NOT NULL`
+    #[test]
+    fn strip_column_def_collate() {
+        let mut s = crate::sql_compat::parser::parse_sql(
+            "CREATE TABLE t (a int, b text COLLATE \"C\" NOT NULL)",
+        )
+        .unwrap();
+        let mut changed = false;
+        rewrite_strip_collate(&mut s, &mut changed);
+        assert!(changed);
+        let text = s.to_string();
+        assert!(!text.contains("COLLATE"), "剥除后不应残留 COLLATE: {text}");
+        assert!(text.contains("NOT NULL"), "其余 option 保留: {text}");
+    }
+
+    /// 无 COLLATE 语句零改动（幂等）
+    #[test]
+    fn no_collate_noop() {
+        let mut s = crate::sql_compat::parser::parse_sql(
+            "SELECT * FROM t WHERE b >= 'abc'",
+        )
+        .unwrap();
+        let mut changed = false;
+        rewrite_strip_collate(&mut s, &mut changed);
+        assert!(!changed);
+    }
+
+    /// needs 前置与剥除闭环：has_collate 判定两形态都可达
+    #[test]
+    fn needs_gate_covers_both() {
+        let s1 = crate::sql_compat::parser::parse_sql(
+            "SELECT * FROM t WHERE b COLLATE \"C\" >= 'abc'",
+        )
+        .unwrap();
+        let s2 = crate::sql_compat::parser::parse_sql(
+            "CREATE TABLE t (a int, b text COLLATE \"C\")",
+        )
+        .unwrap();
+        assert!(has_collate(&s1));
+        assert!(has_collate(&s2));
+    }
+}
