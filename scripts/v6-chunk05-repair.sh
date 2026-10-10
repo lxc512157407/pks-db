@@ -44,9 +44,12 @@ if [ -d target/slt-ledger-v6-sqlite-chunk05-partial ]; then
   mv target/slt-ledger-v6-sqlite-chunk05-partial "$ARCH/slt-ledger-v6-sqlite-chunk05-partial"
 fi
 mkdir -p target/slt-ledger-v6-sqlite-chunk05 target/slt-ledger-v6-sqlite-chunk05-partial
-log "归档至 $ARCH, 起跑 bench_v6.sh(只跑 chunk05)"
-
-bash scripts/bench_v6.sh >> "$LOG" 2>&1
+# 单一 binary 口径（§9.3.12）：钉死与其余 14 块同一 binary（4ef5772，2026-10-10
+# 19:14 构建）。并行会话若重编 runner，ls -t 会选错——补跑禁止跟随新 binary。
+PIN=/f/datachain/pks-iso-target/debug/deps/slt_corpus_runner-4ef57720084a4f10.exe
+if [ ! -x "$PIN" ]; then log "FATAL: 钉定 binary 不存在: $PIN"; exit 1; fi
+log "钉定 BIN=$PIN"
+SLT_BIN="$PIN" bash scripts/bench_v6.sh >> "$LOG" 2>&1
 rc=$?
 log "=== bench_v6.sh rc=$rc ==="
 

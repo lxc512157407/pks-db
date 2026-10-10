@@ -12,7 +12,7 @@ LOG="$REPO/target/bench_v6_runner.log"
 : > "$LOG"
 echo "===== bench_v6 start $(date) =====" | tee -a "$LOG"
 
-BIN=$(ls -t /f/datachain/pks-iso-target/debug/deps/slt_corpus_runner-*.exe | head -1)
+BIN=${SLT_BIN:-$(ls -t /f/datachain/pks-iso-target/debug/deps/slt_corpus_runner-*.exe | head -1)}
 BT=$(ls --time-style=full-iso -l "$BIN" | awk '{print $6, $7}')
 echo "$(date) | BIN=$BIN (built $BT)" | tee -a "$LOG"
 
