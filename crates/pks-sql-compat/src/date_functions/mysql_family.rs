@@ -29,15 +29,30 @@ pub(crate) mod mysql_date_family {
     pub(crate) fn materialize_rows(
         args: &ScalarFunctionArgs,
     ) -> Result<Vec<Vec<ScalarValue>>> {
-        let len = args
-            .args
-            .iter()
-            .map(|a| match a {
-                ColumnarValue::Array(arr) => arr.len(),
-                ColumnarValue::Scalar(_) => 1,
-            })
-            .max()
-            .unwrap_or(0);
+        let len = {
+                // 行数口径（if.rs 2026-10-07 先例，locate.rs insert.slt panic 同族
+                // 批量加固 2026-10-10）：数组侧真实最大长度；有数组参数但全为
+                // 空数组 → 0 行；全标量 → 广播 1 行。取 max 会把「标量×空数组」
+                // 混参撑成 1 行 → 数组侧 rows 越界 panic。
+                let array_max = args
+                    .args
+                    .iter()
+                    .filter_map(|a| match a {
+                        ColumnarValue::Array(arr) => Some(arr.len()),
+                        ColumnarValue::Scalar(_) => None,
+                    })
+                    .max()
+                    .unwrap_or(0);
+                if array_max == 0 {
+                    if args.args.iter().any(|a| matches!(a, ColumnarValue::Array(_))) {
+                        0
+                    } else {
+                        1
+                    }
+                } else {
+                    array_max
+                }
+            };
         args.args
             .iter()
             .map(|a| match a {
@@ -361,6 +376,124 @@ pub(crate) mod mysql_date_family {
             Some(format_time_span_micros(ma + delta))
         }
     }
+
+    // ── plan62 F-02② 日期函数批量收编（登记册 A 类 MySQL 日期族 ~100 条）──
+    // 值语义全部按 MySQL 手册手工锚定；NULL 传播三值逻辑。
+
+    /// dayname(d)：星期名（'Monday'…'Sunday'）。锚：'2026-10-10' 是 Saturday。
+    pub(crate) fn dayname_of(d: Option<&str>) -> Option<String> {
+        const NAMES: [&str; 7] = [
+            "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+        ];
+        let (days, _, has_date) = parse_dt(d?)?;
+        if !has_date {
+            return None;
+        }
+        // 1970-01-01 是 Thursday（MySQL DAYNAME 口径；Zeller/历法常量锚）
+        let idx = days.rem_euclid(7);
+        // days=0 → Thursday：Thursday 在 NAMES 数组（Mon 起）下标 3
+        let offset = (idx + 3).rem_euclid(7) as usize;
+        NAMES.get(offset).map(|s| s.to_string())
+    }
+
+    /// dayofweek(d)：周日=1 … 周六=7（MySQL/ODBC 口径，与 ISO 相反）。
+    /// 锚：'2026-10-10' Saturday → 7。
+    pub(crate) fn dayofweek_of(d: Option<&str>) -> Option<i64> {
+        let (days, _, has_date) = parse_dt(d?)?;
+        if !has_date {
+            return None;
+        }
+        // days=0（1970-01-01 Thursday）→ ODBC dow=5；rem_euclid(7)+5 后
+        // 落 5..=11，>7 折回 1..=4（负天数由 rem_euclid 防住）
+        let shifted = days.rem_euclid(7) + 5;
+        Some(if shifted > 7 { shifted - 7 } else { shifted })
+    }
+
+    /// dayofyear(d)：年内序数（1 起）。锚：'2026-01-01' → 1。
+    pub(crate) fn dayofyear_of(d: Option<&str>) -> Option<i64> {
+        let s = d?;
+        let mut it = s.trim().split('-');
+        let y: i32 = it.next()?.parse().ok()?;
+        let m: u32 = it.next()?.parse().ok()?;
+        let dd: u32 = it.next()?.parse().ok()?;
+        if !(1600..=9999).contains(&y) || m == 0 || m > 12 || dd == 0 {
+            return None;
+        }
+        let mut doy: i64 = dd as i64;
+        for mm in 1..m {
+            doy += month_last_day(y, mm) as i64;
+        }
+        Some(doy)
+    }
+
+    /// weekday(d)：周一=0 … 周日=6（MySQL 口径）。锚：'2026-10-10' Saturday → 5。
+    pub(crate) fn weekday_of(d: Option<&str>) -> Option<i64> {
+        let (days, _, has_date) = parse_dt(d?)?;
+        if !has_date {
+            return None;
+        }
+        // days=0 Thursday → weekday=3；Mon 起 0-6
+        Some((days + 3).rem_euclid(7))
+    }
+
+    /// monthname(d)：'January'…'December'。
+    pub(crate) fn monthname_of(d: Option<&str>) -> Option<String> {
+        const MONTHS: [&str; 12] = [
+            "January", "February", "March", "April", "May", "June", "July", "August",
+            "September", "October", "November", "December",
+        ];
+        let s = d?;
+        let m: usize = s.trim().split('-').nth(1)?.parse().ok()?;
+        MONTHS.get(m.checked_sub(1)?).map(|s| s.to_string())
+    }
+
+    /// quarter(d)：1-4。锚：10 月 → 4。
+    pub(crate) fn quarter_of(d: Option<&str>) -> Option<i64> {
+        let s = d?;
+        let m: i64 = s.trim().split('-').nth(1)?.parse().ok()?;
+        if !(1..=12).contains(&m) {
+            return None;
+        }
+        Some((m - 1) / 3 + 1)
+    }
+
+    /// last_day(d)：当月最后一天日期文本。锚：'2026-02' → '2026-02-28'。
+    pub(crate) fn last_day_of(d: Option<&str>) -> Option<String> {
+        let s = d?;
+        let mut it = s.trim().split('-');
+        let y: i32 = it.next()?.parse().ok()?;
+        let m: u32 = it.next()?.parse().ok()?;
+        if !(1600..=9999).contains(&y) || m == 0 || m > 12 {
+            return None;
+        }
+        Some(format!("{y:04}-{m:02}-{:02}", month_last_day(y, m)))
+    }
+
+    /// time_to_sec(t)：日内秒数（0-86399）。锚：'01:02:03' → 3723。
+    pub(crate) fn time_to_sec_of(t: Option<&str>) -> Option<i64> {
+        let micros = parse_hms_micros(t?)?;
+        // parse_hms_micros 允许 h≥24（时间差形态）；TIME_TO_SEC MySQL 口径
+        // 对 '01:02:03' → 3723；超 24h 的 time 值按实际秒数给（MySQL 同）
+        Some(micros / 1_000_000)
+    }
+
+    /// sec_to_time 已在 fn_tail（ok 块语境）。period_add(p, n)：YYMM + n 月。
+    pub(crate) fn period_add_of(p: Option<i64>, n: Option<i64>) -> Option<i64> {
+        let p = p?;
+        let n = n?;
+        if !(1..=99_9912).contains(&p) {
+            return None;
+        }
+        let yy = p / 100;
+        let mm = p % 100;
+        if mm == 0 || mm > 12 {
+            return None;
+        }
+        let total = yy * 12 + (mm - 1) + n;
+        let ny = total.div_euclid(12);
+        let nm = total.rem_euclid(12) + 1;
+        Some(ny * 100 + nm)
+    }
 }
 
 /// 日期族 UDF 出参类型。
@@ -398,6 +531,10 @@ impl MysqlDateFamilyUdf {
             "sysdate" | "curdate" => &[0],
             "from_days" => &[1],
             "datediff" | "timediff" | "makedate" | "addtime" | "subtime" => &[2],
+            // plan62 F-02② 日期族新员（单参日期标量）
+            "dayname" | "dayofweek" | "dayofyear" | "weekday" | "monthname" | "quarter"
+            | "last_day" | "time_to_sec" => &[1],
+            "period_add" => &[2],
             _ => &[2],
         }
     }

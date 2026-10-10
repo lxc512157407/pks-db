@@ -30,6 +30,9 @@ pub fn fn_tail_udfs() -> Vec<(&'static str, datafusion::logical_expr::ScalarUDF)
         ("soundex", mk("soundex")),
         ("export_set", mk("export_set")),
         ("utc_time", mk("utc_time")),
+        // plan62 F-02③ 日期残余：curtime()/utc_date()
+        ("curtime", mk("curtime")),
+        ("utc_date", mk("utc_date")),
         ("adddate", mk("adddate")),
         ("subdate", mk("subdate")),
         ("weekofyear", mk("weekofyear")),
@@ -102,15 +105,30 @@ mod fn_tail_impl {
             })
         }
         fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
-            let len = args
-                .args
-                .iter()
-                .map(|a| match a {
-                    ColumnarValue::Array(arr) => arr.len(),
-                    ColumnarValue::Scalar(_) => 1,
-                })
-                .max()
-                .unwrap_or(0);
+            let len = {
+                // 行数口径（if.rs 2026-10-07 先例，locate.rs insert.slt panic 同族
+                // 批量加固 2026-10-10）：数组侧真实最大长度；有数组参数但全为
+                // 空数组 → 0 行；全标量 → 广播 1 行。取 max 会把「标量×空数组」
+                // 混参撑成 1 行 → 数组侧 rows 越界 panic。
+                let array_max = args
+                    .args
+                    .iter()
+                    .filter_map(|a| match a {
+                        ColumnarValue::Array(arr) => Some(arr.len()),
+                        ColumnarValue::Scalar(_) => None,
+                    })
+                    .max()
+                    .unwrap_or(0);
+                if array_max == 0 {
+                    if args.args.iter().any(|a| matches!(a, ColumnarValue::Array(_))) {
+                        0
+                    } else {
+                        1
+                    }
+                } else {
+                    array_max
+                }
+            };
             let rows = args
                 .args
                 .iter()
@@ -296,6 +314,10 @@ mod fn_tail_impl {
                         })
                     }
                     "utc_time" => Some(chrono::Utc::now().format("%H:%M:%S").to_string()),
+                    // plan62 F-02③：curtime()/utc_date()（UTC 服务器时区口径，
+                    // 与 utc_time 同源；CURTIME()=HH:MM:SS / UTC_DATE()=YYYY-MM-DD）
+                    "curtime" => Some(chrono::Utc::now().format("%H:%M:%S").to_string()),
+                    "utc_date" => Some(chrono::Utc::now().format("%Y-%m-%d").to_string()),
                     "adddate" | "subdate" => {
                         let sign = if name == "adddate" { 1 } else { -1 };
                         let ts = scalar_at(&rows, 0, i).to_string();

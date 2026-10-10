@@ -99,15 +99,30 @@ mod locate_udf_impl {
                 )));
             }
 
-            let len = args
+            // 行数口径（与 if.rs 同款，2026-10-07 先例）：数组侧真实最大长度；
+            // 有数组参数但全为空数组 → 0 行；全标量 → 广播 1 行。不能对
+            // "Scalar=1 与数组行长"取 max：标量字面量 × 0 行数组混参时
+            // （如 locate('@', email) 且 email 空集）max=1 会按 1 行展开，
+            // 数组侧 rows[i][0] 越界 panic（mysql-mtr insert.slt 实锤，
+            // 2026-10-10）；也不能取 min（标量×多行数组会被错误截成 1 行）。
+            let array_max = args
                 .args
                 .iter()
-                .map(|a| match a {
-                    ColumnarValue::Array(arr) => arr.len(),
-                    ColumnarValue::Scalar(_) => 1,
+                .filter_map(|a| match a {
+                    ColumnarValue::Array(arr) => Some(arr.len()),
+                    ColumnarValue::Scalar(_) => None,
                 })
                 .max()
                 .unwrap_or(0);
+            let len = if array_max == 0 {
+                if args.args.iter().any(|a| matches!(a, ColumnarValue::Array(_))) {
+                    0
+                } else {
+                    1
+                }
+            } else {
+                array_max
+            };
 
             let rows: Vec<Vec<ScalarValue>> = args
                 .args
@@ -177,6 +192,61 @@ mod locate_udf_impl {
 #[cfg(all(test, feature = "datafusion-integration"))]
 mod locate_udf_tests {
     use super::locate_udf_impl::{locate_of_scalar, locate_of_bytes};
+
+    #[test]
+    fn locate_scalar_x_empty_array_no_panic() {
+        // mysql-mtr insert.slt 实锤的 panic 形态（2026-10-10）：
+        // locate('@', email) 首参字面量、次参 0 行数组——旧 len 口径
+        // max(Scalar=1, Array=0)=1 按一行展开 → rows[1][0] 越界 panic。
+        // 修后口径：有数组参数且全空 → 0 行结果。
+        use super::locate_udf_impl::LocateUdf;
+        use datafusion::arrow::array::{Array, ArrayRef, StringArray};
+        use datafusion::arrow::datatypes::{DataType, Field};
+        use datafusion::common::ScalarValue;
+        use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl};
+        use std::sync::Arc;
+        let udf = LocateUdf::new();
+        let empty_utf8: ArrayRef = Arc::new(StringArray::from(Vec::<Option<String>>::new()));
+        let out = udf
+            .invoke_with_args(ScalarFunctionArgs {
+                args: vec![
+                    ColumnarValue::Scalar(ScalarValue::Utf8(Some("@".to_string()))),
+                    ColumnarValue::Array(empty_utf8),
+                ],
+                arg_fields: vec![
+                    Arc::new(Field::new("substr", DataType::Utf8, true)),
+                    Arc::new(Field::new("s", DataType::Utf8, true)),
+                ],
+                number_rows: 0,
+                return_field: Arc::new(Field::new("o", DataType::Int64, true)),
+                config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+            })
+            .expect("标量×空数组混参不得 panic");
+        match out {
+            ColumnarValue::Array(a) => assert_eq!(a.len(), 0, "空数组入参必须产长度 0 数组"),
+            ColumnarValue::Scalar(_) => panic!("空数组入参不得产出标量"),
+        }
+        // 全标量（无数组参数）仍应正常产 1 行结果（广播语义不回归）
+        let out2 = udf
+            .invoke_with_args(ScalarFunctionArgs {
+                args: vec![
+                    ColumnarValue::Scalar(ScalarValue::Utf8(Some("bc".to_string()))),
+                    ColumnarValue::Scalar(ScalarValue::Utf8(Some("abcd".to_string()))),
+                ],
+                arg_fields: vec![
+                    Arc::new(Field::new("substr", DataType::Utf8, true)),
+                    Arc::new(Field::new("s", DataType::Utf8, true)),
+                ],
+                number_rows: 1,
+                return_field: Arc::new(Field::new("o", DataType::Int64, true)),
+                config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+            })
+            .expect("全标量入参不得 panic");
+        match out2 {
+            ColumnarValue::Array(a) => assert_eq!(a.len(), 1),
+            ColumnarValue::Scalar(_) => {}
+        }
+    }
 
     #[test]
     fn locate_basic_cases() {
