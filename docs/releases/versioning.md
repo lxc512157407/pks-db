@@ -361,7 +361,7 @@
 
 - [发布策略](release-strategy.md) - 发布详细流程
 - [签名流程](signing.md) - 签名和验证
-- [changelog生成](../../scripts/generate-changelog.sh) - 自动化changelog
+- changelog 生成（`scripts/generate-changelog.sh`，仓库根） - 自动化changelog
 
 ### 工具
 

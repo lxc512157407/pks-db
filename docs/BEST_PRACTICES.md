@@ -456,9 +456,9 @@ pks-db --data-dir /var/lib/pks-db
 
 ## 下一步
 
-- [监控指南](docs/MONITORING.md)
-- [故障排查](docs/TROUBLESHOOTING.md)
-- [迁移指南](docs/MIGRATION.md)
+- [监控指标](benchmarks/bench.md)
+- [故障排查](TROUBLESHOOTING.md)
+- [迁移指南](guides/migration.md)
 
 ---
 

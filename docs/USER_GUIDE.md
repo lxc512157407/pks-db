@@ -398,10 +398,10 @@ curl "http://localhost:8080/api/migration/versions?target_table=orders"
 
 ## 更多信息
 
-- [完整 API 参考](docs/API_REFERENCE.md)
-- [部署指南](docs/DEPLOYMENT.md)
-- [故障排查](docs/TROUBLESHOOTING.md)
-- [FAQ](FAQ.md)
+- [完整 API 参考](reference/api.md)
+- 安装指南（仓库根 INSTALL.md）
+- [故障排查](TROUBLESHOOTING.md)
+- [FAQ](faq.md)
 
 ---
 

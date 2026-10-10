@@ -1,0 +1,49 @@
+# mkdocs 站点构建守卫（2026-10-10 新增，DOCS_STANDARD §7 声称的落地）
+#
+# 背景：DOCS_STANDARD.md 曾声称 "CI 中通过 doc-check job 自动验证 mkdocs build
+# --strict"，但该 job 从未存在（2026-10-10 文档对齐轮证伪并修正文档）。本 job 把
+# 声称变成事实：PR/推送上真跑一次站点构建，nav 配置错误 / 首页缺失 / 主题配置
+# 损坏直接红。
+#
+# 分层分工（与 doc-link-guard.yml 不重复拦同一类问题）：
+#   - 源码引用悬空 + 计数声称回归 → doc-link-guard.yml（check-doc-links.sh，blocking）
+#   - 站点可构建性 + nav 正确性   → 本 job（mkdocs build --strict，blocking）
+#   - 链接/锚级偏差               → mkdocs.yml validation 分层（info，理由见配置内注释）
+#
+# 注意：docs/plans/ 下同事的未追踪 WIP 若含让 html.parser 崩溃的内容，本地验证时
+# 会挡路——CI 检出的是提交树，未提交文件不进 runner，天然免疫。
+name: Docs Site Build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: docs-site-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mkdocs-strict:
+    name: mkdocs build --strict
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install mkdocs-material
+        run: pip install mkdocs-material
+
+      - name: Strict build (nav 错误 / 配置损坏即红)
+        run: mkdocs build --strict --site-dir /tmp/pks-site
+
+      - name: 首页与功能地图存在性抽检
+        run: |
+          for p in index.html feature-inventory/crate-map/index.html; do
+            [ -f "/tmp/pks-site/$p" ] || { echo "::error::站点缺产物 $p"; exit 1; }
+          done
+          echo "[OK] 站点产物抽检通过"

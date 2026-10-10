@@ -1,13 +1,13 @@
 # 操作总览
 
-PKS-DB 通过 **MCP（Model Context Protocol）** 对外暴露能力。AI Agent 连接后使用 `dsqp_execute` 工具，以 **DSQP v1.5（Declarative System Query Protocol）** 协议与数据库交互——只需一段 JSON 描述意图，系统自动路由到内部引擎执行，**全程不写 SQL**。
+PKS-DB 通过 **MCP（Model Context Protocol）** 对外暴露能力。AI Agent 连接后使用 `dsqp_execute` 工具，以 **DSQP v1.6（Declarative System Query Protocol）** 协议与数据库交互——只需一段 JSON 描述意图，系统自动路由到内部引擎执行，**全程不写 SQL**。
 
-!!! info "DSQP v1.5 核心理念"
-    v1.5 将 60+ 内部引擎收敛为 **9 个高层操作**。调用者只需声明"做什么"，系统自动选择最优执行引擎。
+!!! info "DSQP v1.6 核心理念"
+    v1.6 将 60+ 内部引擎收敛为 **9 个高层操作**。调用者只需声明"做什么"，系统自动选择最优执行引擎。
 
 ---
 
-## 一、9 个 DSQP v1.5 操作
+## 一、9 个 DSQP v1.6 操作
 
 | 操作 | 说明 | 路由到的内部引擎 | 详细文档 |
 |------|------|------------------|----------|
@@ -19,15 +19,15 @@ PKS-DB 通过 **MCP（Model Context Protocol）** 对外暴露能力。AI Agent 
 | `memory` | AI 记忆 | Agent 记忆引擎（remember/recall/forget） | [AI 记忆（memory）](memory.md) |
 | `watch` | 实时订阅 | 观察者引擎（observe/subscribe） | [实时订阅（watch）](observe.md) |
 | `graph` | 图与知识图谱 | 图流索引（Graph Stream）、知识图谱推理（Atom） | [图查询（graph）](graph.md) |
-| `actuate` | 触发动作 | 设备控制、外部服务调用 | [实时订阅（watch）](observe.md#actuate) |
+| `actuate` | 触发动作 | 设备控制、外部服务调用 | [触发响应动作（actuate）](observe.md#七actuate--触发响应动作) |
 
 ---
 
 ## 二、操作路由映射
 
-DSQP v1.5 操作如何映射到旧版操作名：
+DSQP v1.6 操作如何映射到旧版操作名：
 
-| DSQP v1.5 操作 | 替代的旧操作 | 关键参数 |
+| DSQP v1.6 操作 | 替代的旧操作 | 关键参数 |
 |----------------|-------------|----------|
 | `query` | `select`、`aggregate`、`vectorsearch`、`textsearch`、`hybridsearch` | `filters`、`select`、`aggregate`、`vector`、`query_text` |
 | `insert` | `insert`、`upsert` | `data`、`mode: "upsert"`、`ttl` |
@@ -88,10 +88,10 @@ DSQP v1.5 操作如何映射到旧版操作名：
 }
 ```
 
-!!! warning "v1.5 重要变更"
-    - **过滤运算符**使用数学符号 `>` `>=` `<` `<=` `=` `!=`，不再使用 `$gt` `$gte` 等 `$` 前缀。
-    - **字段投影**使用 `select` 数组，不再使用 `fields` HashMap。
-    - **分页**使用 `page` / `page_size`，不再使用 `limit` / `offset`。
+!!! warning "协议演进要点（v1.1–v1.6，详见 dsqp.md 版本历史）"
+    - **过滤运算符**（v1.1）使用数学符号 `>` `>=` `<` `<=` `=` `!=`，不再使用 `$gt` `$gte` 等 `$` 前缀。
+    - **字段投影**（v1.4）使用 `select` 数组点号格式，不再使用 `fields` HashMap。
+    - **分页**（v1.6 收口）使用 `page` / `page_size`，不再使用 `limit` / `offset`。
     - **排序**使用 `order_by[].dir`，不再使用 `direction`。
 
 ---

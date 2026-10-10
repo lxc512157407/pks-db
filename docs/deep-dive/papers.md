@@ -19,7 +19,7 @@
 - [10. Generative Agents — 生成式智能体记忆](#10-generative-agents--生成式智能体记忆)
 - [11. MemGPT — LLM 即操作系统](#11-memgpt--llm-即操作系统)
 - [12. CRDT Framework — 无冲突复制](#12-crdt-framework--无冲突复制)
-- [13. GustANN — GPU+SSD 协同搜索](#13-gustann--gpusd-协同搜索)
+- [13. GustANN — GPU+SSD 协同搜索](#13-gustann--gpussd-协同搜索)
 
 ---
 

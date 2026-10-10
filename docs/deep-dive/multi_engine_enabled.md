@@ -342,4 +342,4 @@ pub fn bench_engine_comparison(&mut self) {
 
 *启用完成日期：2026-06-12*  
 *基准测试：`cargo run --release --bin bench_vector`*  
-*完整报告：[benchmark_vector_results.md](./benchmark_vector_results.md)*
+*完整报告：[benchmark_vector_results.md](../benchmarks/benchmark_vector_results.md)*

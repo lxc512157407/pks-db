@@ -70,7 +70,7 @@ PKS-DB 涵盖从嵌入式存储到 AI Agent 记忆、从向量检索到信创加
 5. **[二级索引](storage/secondary-index.md)** — 字段级精确索引
 6. **[Saga 事务编排](features/saga.md)** — 跨表补偿事务
 7. **[SM4-GCM 加密](storage/sm4-encrypt.md)** — 国密合规
-8. **[性能指标](benchmark_results.md)** — 基准测试数据
+8. **[性能指标](benchmarks/benchmark_results.md)** — 基准测试数据
 
 !!! info "性能一览"
     | 场景 | 延迟 |
@@ -100,7 +100,7 @@ PKS-DB 涵盖从嵌入式存储到 AI Agent 记忆、从向量检索到信创加
 3. **[研究方向总览](research/overview.md)** — 论文实现全景
 4. **[Learned Index](features/learned-index.md)** — HIRE / Self-Designing 学习索引
 5. **[HNSW 向量检索](search/hnsw.md)** — HNSW 优化（Ada-ef、RNG 剪枝、质量早停）
-6. **[版本历史](changelog.md)** — 60+ 篇论文的演进历程
+6. **版本历史（仓库根 CHANGELOG.md）** — 60+ 篇论文的演进历程
 7. **[版本路线图](roadmap.md)** — 未来规划与论文调研
 
 !!! abstract "论文实现规模"
@@ -160,7 +160,7 @@ PKS-DB 涵盖从嵌入式存储到 AI Agent 记忆、从向量检索到信创加
 3. **[SM4-GCM 加密](storage/sm4-encrypt.md)** — 国密合规详情
 4. **[安全沙箱](features/sandbox.md)** — 操作白名单与表级权限
 5. **[架构设计](architecture.md)** — 整体架构可维护性
-6. **[版本历史](changelog.md)** — 项目成熟度与迭代速度
+6. **版本历史（仓库根 CHANGELOG.md）** — 项目成熟度与迭代速度
 7. **[常见问题 FAQ](faq.md)** — 选型决策常见疑问
 
 !!! note "核心选型价值"

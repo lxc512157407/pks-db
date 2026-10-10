@@ -396,7 +396,7 @@
 
 ### 文档
 
-- [备份验证脚本](../../scripts/verify-backup.sh) - 备份验证自动化
+- 备份验证脚本（`scripts/verify-backup.sh`，仓库根） - 备份验证自动化
 - [应急响应手册](../runbooks/incident-response.md) - 故障处理流程
 - [健康检查规范](../observability/health-checks.md) - 健康检查端点
 

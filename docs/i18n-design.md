@@ -1,6 +1,6 @@
 # i18n 设计：错误消息多语言架构（Plan 25 · B0-4）
 
-> 状态：**方案 A 已确认（用户拍板 2026-08-21）**。S1 已实施：`PksError::code()` 错误码表（14 类前缀、25 变体全映射）+ 唯一性/格式测试已写入 `crates/pks-common/src/error.rs`（待构建排空后 cargo check 验证）。配套：[plan25.md](plan25.md) B2-2。
+> 状态：**方案 A 已确认（用户拍板 2026-08-21）**。S1 已实施：`PksError::code()` 错误码表（14 类前缀、25 变体全映射）+ 唯一性/格式测试已写入 `crates/pks-common/src/error.rs`（待构建排空后 cargo check 验证）。配套：`plan25.md`（`docs/plans/`，时点台账） B2-2。
 > 原则一句话：**错误码是稳定契约，文本是本地化叶子。**
 
 ## 1. 背景与现状（2026-08-21 实测）

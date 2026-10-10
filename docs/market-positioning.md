@@ -4,7 +4,7 @@
 > **状态**：基于 2026 最新市场调研 + 真实代码验证的对外宣传定位文档
 > **适用场景**：信创答辩、开源社区宣传、技术白皮书、README 主页
 > **定位原则**：不做第一，但必须有唯一
-> **诚实化说明**：本次更新基于对 [docs/dsqp.md](dsqp.md)、[docs/ARCHITECTURE_OPTIMIZATION.md](ARCHITECTURE_OPTIMIZATION.md)、[src/protocol/operation.rs](../src/protocol/operation.rs) 的真实代码验证，修正了原版中的水分数字（3700×/4000×/全面超越 PG/SM9 行级 IBE 已实现/双引擎智能混合路由 等）。所有声明必须可溯源到代码或文档。
+> **诚实化说明**：本次更新基于对 [docs/dsqp.md](dsqp.md)、[docs/ARCHITECTURE_OPTIMIZATION.md](archive/old-reports/reports/ARCHITECTURE_OPTIMIZATION.md)、[src/protocol/operation.rs](../src/protocol/operation.rs) 的真实代码验证，修正了原版中的水分数字（3700×/4000×/全面超越 PG/SM9 行级 IBE 已实现/双引擎智能混合路由 等）。所有声明必须可溯源到代码或文档。
 
 ---
 
@@ -12,10 +12,10 @@
 
 新对话窗口进入本项目时，按顺序阅读：
 
-1. [.trae/rules/session-context.md](../.trae/rules/session-context.md) — 审核者角色定位
-2. [docs/crypto-strategy-2026.md](crypto-strategy-2026.md) — 密码学主线战略（如做密码学）
+1. ~~.trae/rules/session-context.md~~（文件已随工程规约迁移删除）— 审核者角色定位
+2. [docs/crypto-strategy-2026.md（202606 归档）](archive/old-reports/crypto-strategy-2026.md) — 密码学主线战略（如做密码学）
 3. **本文档** — 市场定位（如做产品宣传/选型）
-4. [docs/crypto-selection-guide.md](crypto-selection-guide.md) — 密码学选型指南
+4. [docs/crypto-selection-guide.md（202606 归档）](archive/old-reports/crypto-selection-guide.md) — 密码学选型指南
 5. [docs/deep-dive/mcp-protocol.md](deep-dive/mcp-protocol.md) — MCP 实现细节
 
 ---
@@ -148,7 +148,7 @@
 
 **诚实边界**：SM9 当前状态是 **密钥封装原语 + 签名验证原语已实现**，但 G2/Fp2 配对运算存在已知 bug（[sm9/pairing/mod.rs](../../crates/pks-crypto/src/crypto/sm9/pairing/mod.rs) `sm9_pairing_available()` 守卫），正常路径未充分验证。**"SM9 行级 IBE 权限路由层"尚未实现**——目前只有原语，没有数据库路由层。
 
-**与 Tongsuo 的关系**：PKS-DB 底层调用 Tongsuo C 库（FFI 动态链接），速度等同；上层做 GPU 批量 + 列式协同 + SM9 数据库集成，**底层相同 + 上层超越**。详见 [docs/crypto-strategy-2026.md §3.4](crypto-strategy-2026.md)。
+**与 Tongsuo 的关系**：PKS-DB 底层调用 Tongsuo C 库（FFI 动态链接），速度等同；上层做 GPU 批量 + 列式协同 + SM9 数据库集成，**底层相同 + 上层超越**。详见 [docs/crypto-strategy-2026.md §3.4](archive/old-reports/crypto-strategy-2026.md)。
 
 ### 🥉 第三护城河：嵌入式 + 双引擎共存
 
@@ -491,11 +491,11 @@ A：Text-to-SQL 是概率性翻译，Snowflake 真实负载准确率只有 45%�
 
 | 文档 | 内容 |
 |------|------|
-| [docs/crypto-strategy-2026.md](crypto-strategy-2026.md) | 密码学主线战略（Plan 14-19）|
-| [docs/crypto-selection-guide.md](crypto-selection-guide.md) | 密码学选型指南（SM2/SM3/SM4/SM9 何时用）|
+| [docs/crypto-strategy-2026.md（202606 归档）](archive/old-reports/crypto-strategy-2026.md) | 密码学主线战略（Plan 14-19）|
+| [docs/crypto-selection-guide.md（202606 归档）](archive/old-reports/crypto-selection-guide.md) | 密码学选型指南（SM2/SM3/SM4/SM9 何时用）|
 | [docs/deep-dive/mcp-protocol.md](deep-dive/mcp-protocol.md) | MCP 实现细节（5 工具 + 3 资源 + 2 提示）|
 | [docs/dsqp.md](dsqp.md) | DSQP 协议规范 |
-| [plans/README.md](../plans/README.md) | Plan 体系全貌 |
+| `plans/README.md`（仓库根） | Plan 体系全貌 |
 
 ---
 
@@ -517,7 +517,7 @@ A：Text-to-SQL 是概率性翻译，Snowflake 真实负载准确率只有 45%�
 | SM9 密钥封装原语 | 🟡 中 | 代码已实现 [Partial] | G2/Fp2 配对有 bug；行级 IBE 路由未实现 |
 | 嵌入式双引擎共存 | 🟡 组合 | 组合独家 | 单点有对标；不是智能混合路由 |
 | Aeris Filter 集成 | 🟢 强 | SIGMOD 2026 清华/Redpanda | 非加密列专用 |
-| GPU 加速国密 | 🟡 方向 | 学术验证 | 赛道衰退；见 [crypto-strategy-2026.md](crypto-strategy-2026.md) |
+| GPU 加速国密 | 🟡 方向 | 学术验证 | 赛道衰退；见 [crypto-strategy-2026.md（202606 归档）](archive/old-reports/crypto-strategy-2026.md) |
 | GraphRAG 内置 | 🟠 弱 | 热词泡沫 | 需跑赢组合方案 |
 
 ---
@@ -600,13 +600,13 @@ PKS-DB 在以下场景**确实显著优于 PostgreSQL**（有真实代码和基�
 | 产出 | 文档 | 状态 |
 |------|------|------|
 | 市场定位文档 | [docs/market-positioning.md](market-positioning.md) | ✅ 本文档 |
-| 密码学选型指南 | [docs/crypto-selection-guide.md](crypto-selection-guide.md) | ✅ 已完成 |
-| 密码学战略文档 | [docs/crypto-strategy-2026.md](crypto-strategy-2026.md) | ✅ 已完成 |
-| Plan 14 重写（P0 安全红线）| [plans/plan14.md](../plans/plan14.md) | ✅ 已重写 |
-| Plan 15 重写（Tongsuo 分层）| [plans/plan15.md](../plans/plan15.md) | ✅ 已重写 |
-| Plan 16 重写（SM9 合规级）| [plans/plan16.md](../plans/plan16.md) | ✅ 已重写 |
-| Plan 17 重写（PQC 转型）| [plans/plan17.md](../plans/plan17.md) | ✅ 已重写 |
-| Plan 19（GM/T 0044.5-2025）| [plans/plan19.md](../plans/plan19.md) | ✅ 已创建 |
+| 密码学选型指南 | [docs/crypto-selection-guide.md（202606 归档）](archive/old-reports/crypto-selection-guide.md) | ✅ 已完成 |
+| 密码学战略文档 | [docs/crypto-strategy-2026.md（202606 归档）](archive/old-reports/crypto-strategy-2026.md) | ✅ 已完成 |
+| Plan 14 重写（P0 安全红线）| `plans/plan14.md`（仓库根） | ✅ 已重写 |
+| Plan 15 重写（Tongsuo 分层）| `plans/plan15.md`（仓库根） | ✅ 已重写 |
+| Plan 16 重写（SM9 合规级）| `plans/plan16.md`（仓库根） | ✅ 已重写 |
+| Plan 17 重写（PQC 转型）| `plans/plan17.md`（仓库根） | ✅ 已重写 |
+| Plan 19（GM/T 0044.5-2025）| `plans/plan19.md`（仓库根） | ✅ 已创建 |
 
 ### D.2 待实现工作量（按模块汇总）
 

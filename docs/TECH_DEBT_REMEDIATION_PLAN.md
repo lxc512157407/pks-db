@@ -58,7 +58,7 @@
   - `MILLER_LINE_CACHE`（[precomputed.rs:35](../src/crypto/sm9/pairing/precomputed.rs#L35)）：key = EcPoint2 全部 16 个 u64 word（无截断），value = `Arc<MillerLineTable>`（不可变，hit/miss 都 `Arc::clone`）。**verify 路径用的是这个**（`cached_miller_lines(ppub)`，ppub 在同一 master key 下跨消息一致）。
   - `GT_FIXED_POW_CACHE`（[wrap.rs:35](../src/crypto/sm9/wrap.rs#L35)）：key = Fp12 全部 48 word，value = `Arc<>`。**仅在 sign 路径**，不在 verify。
   - `G_PRECOMP_CACHE`（[key.rs:23](../src/crypto/sm9/key.rs#L23)）：value 是裸 `Fp12`（非 Arc），hit 时 `remove → insert → return value` 有可疑 move 语义——**但该缓存只在 key 生成 / wrap 用，不在 verify 路径**，故**不是 verify 失败的直接原因**。
-  - 现有测试 [sm9_signature_coverage_tests.rs:404](../tests/sm9_signature_coverage_tests.rs#L404) **只断言 `sign_ok >= 3`，不验证 verify**——即"间歇失败"目前**没有可复现的断言**。
+  - 现有测试 `tests/sm9_signature_coverage_tests.rs:404`（仓库根） **只断言 `sign_ok >= 3`，不验证 verify**——即"间歇失败"目前**没有可复现的断言**。
 - **结论**：根因**未确认**，现有证据不足以支持直接打补丁（避免投机性修改密码学代码）。
 - **方案（调查先行）**：
   1. 写一个**严格断言 verify** 的复现测试：同一 master key 对 N 条消息 sign+verify，全部 `assert!(verify)`，循环跑多轮 / 多 seed

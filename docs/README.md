@@ -43,7 +43,7 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 |:---|:---|:---|
 | [3 分钟 Hello World](hello-world.md) | ⏱️ 3 分钟 | 新手，想快速体验 |
 | [快速开始](getting-started.md) | ⏱️ 10 分钟 | 想深入了解核心概念 |
-| [安装指南](install.md) | ⏱️ 5 分钟 | 想编译/部署项目 |
+| [安装指南](../INSTALL.md) | ⏱️ 5 分钟 | 想编译/部署项目 |
 
 ---
 
@@ -53,8 +53,8 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 
 | 文档 | 阅读时间 | 说明 |
 |:---|:---|:---|
-| [MCP 集成指南](guides/mcp-integration.md) | ⏱️ 5 分钟 | Trae / VS Code / Cursor 接入 |
-| [框架集成](guides/integrations.md) | ⏱️ 10 分钟 | LangChain / LlamaIndex / 魔搭 / Dify 接入 |
+| [MCP 总览与快速接入](mcp/quickstart.md) | ⏱️ 5 分钟 | MCP 协议接入 |
+| [MCP 框架集成](mcp/frameworks.md) | ⏱️ 10 分钟 | LangChain / LlamaIndex 等框架接入 |
 | [Schema 设计](guides/schema.md) | ⏱️ 5 分钟 | 表结构与字段定义 |
 | [性能调优](guides/performance.md) | ⏱️ 10 分钟 | 缓存配置、批量操作 |
 | [安全与加密](guides/security.md) | ⏱️ 5 分钟 | SM4 加密、权限控制 |
@@ -68,9 +68,9 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 
 | 文档 | 说明 |
 |:---|:---|
-| [DSQP 协议规范](dsqp.md) | DSQP v1.5 完整协议定义 |
-| [架构设计](architecture.md) | 五层存储架构详解 |
-| [事务设计](TRANSACTION_DESIGN.md) | 四种事务模式详解 |
+| [DSQP 协议规范](dsqp.md) | DSQP v1.6 完整协议定义 |
+| [架构设计](architecture.md) | 分层 + 横切面架构详解 |
+| [事务设计](deep-dive/TRANSACTION_DESIGN.md) | 四种事务模式详解 |
 
 ### 功能指南
 
@@ -90,11 +90,11 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 
 | 文档 | 说明 |
 |:---|:---|
-| [Bitcask 存储引擎](storage/bitcask.md) | 自研 Bitcask 引擎实现 |
+| [Bitcask 存储引擎](storage/bitcask.md) | Bitcask L0 热区行缓冲实现 |
 | [Zone Map 索引](storage/zone-map.md) | 列级统计索引 |
 | [Bloom Filter 布隆过滤器](storage/bloom-filter.md) | 快速 key 不存在判断 |
-| [自适应缓存](storage/adaptive-cache.md) | TinyLFU + LITune 智能调优 |
-| [学习索引](deep-dive/learned-index.md) | LAI 学习索引研究 |
+| [自适应缓存](features/adaptive-cache.md) | TinyLFU + LITune 智能调优 |
+| [学习索引](features/learned-index.md) | LAI 学习索引 |
 | [归属章 RLS 深度设计](deep-dive/ownership-rls-design.md) | 默认行级安全的攻击向量反证与决策依据 |
 
 ---
@@ -115,10 +115,13 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 | 文档 | 说明 |
 |:---|:---|
 | [贡献指南](../CONTRIBUTING.md) | 如何参与贡献代码 |
-| [代码规范](CODE_OF_CONDUCT.md) | 行为准则 |
-| [安全政策](SECURITY.md) | 漏洞报告流程 |
-| [开发状态总览](development-status.md) | 各模块开发进度 |
-| [技术路线图](ROADMAP1.md) | 长期规划与论文研究 |
+| [行为准则（仓库根）](../CODE_OF_CONDUCT.md) | 行为准则 |
+| [安全政策（仓库根）](../SECURITY.md) | 漏洞报告流程 |
+| [开发治理](GOVERNANCE.md) | 代码质量门禁 / 测试分层 / 发布节奏 |
+| [版本路线图](roadmap.md) | 维护中的版本路线图 |
+| [Crate 职责登记册](crate-responsibilities.md) | 每个 crate 一句职责（31+3） |
+| [Plan 编号登记册](plan-index.md) | 全部 plan 文件状态台账 |
+| [功能与文件定位地图](feature-inventory/crate-map.md) | crate → 模块 → 文件功能速查 |
 
 ---
 
@@ -151,10 +154,11 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 | 指标 | 数值 | 测量口径 |
 |:---|:---|:---|
 | MCP 协议版本 | 2025-11-25 | — |
-| DSQP 协议版本 | v1.5 | — |
-| 底层引擎数 | 60+ | — |
-| 存储模块 | 15+ | — |
-| 测试用例 | 865+ | — |
+| DSQP 协议版本 | v1.6 | `DsqpOperation::SUPPORTED_PROTOCOL_VERSION`（`crates/pks-common/src/protocol_types/operation/mod.rs`） |
+| 协议面 | 5 | DSQP/HTTP · RESP(Redis) · pgwire(PostgreSQL) · mywire(MySQL) · MCP |
+| Workspace crate | 31 + 3 插件 | `ls crates/` + `ls plugins/`（2026-10-09 实测） |
+| 底层引擎数 | 60+ | `docs/roadmap.md` 论文采纳口径 |
+| 测试用例 | 31000+ | `#[test]` 30340 + `#[tokio::test]` 838（2026-10-09 grep 实测，含集成 tests/） |
 | 单条 INSERT 延迟 | ~500ns | DSQP 端到端（含解析+校验+存储） |
 | 行写批量吞吐 | ~15.6M rows/s | DSQP 行写 batch=1000（3列） |
 | **PAX 列写吞吐（3列）** | **~1.8亿 rows/s** | insert_many_typed batch=1000 |

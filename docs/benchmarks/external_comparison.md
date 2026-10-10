@@ -378,6 +378,6 @@ cargo bench --features manual-bench,sql-full,duckdb-bench --bench duckdb_micro_b
 |:--|:--|
 | [`docs/comparison/redis.md`](../comparison/redis.md) | Redis 定性对比（架构/功能/场景选型），本文补其性能证据线 |
 | [`docs/benchmarks/bench.md`](bench.md) | 全部性能测试/基准的总索引与启动方法 |
-| [`benches/reports/tpch_compare_sf10_20260906.md`](../../benches/reports/tpch_compare_sf10_20260906.md) | TPC-H 三方对拍账本（含漂移分层归因） |
-| [`benches/reports/tpch_v5_sf10_20260920.md`](../../benches/reports/tpch_v5_sf10_20260920.md) | PAX v5 迁移的 TPC-H 影响记录 |
+| `benches/reports/tpch_compare_sf10_20260906.md`（仓库根） | TPC-H 三方对拍账本（含漂移分层归因） |
+| `benches/reports/tpch_v5_sf10_20260920.md`（仓库根） | PAX v5 迁移的 TPC-H 影响记录 |
 | [`docs/plans/plan44-duckdb-informed-perf.md`](../plans/plan44-duckdb-informed-perf.md) | DuckDB 考古方法论（"哪里慢，看 DuckDB 怎么做"） |

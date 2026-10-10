@@ -1,8 +1,8 @@
 # 插件命名规范（铁律 25）
 
 > **版本**：v1.0（Plan 18 Phase 1）
-> **铁律来源**：[.trae/rules/project_rules.md §铁律 25](../.trae/rules/project_rules.md#铁律-25-详解插件命名规范强制)
-> **设计来源**：[Plan 18 §18.1](../plans/plan18.md)
+> **铁律来源**：工程规约 §铁律 25（原 .trae/rules/project_rules.md，该文件已随规约迁移删除）
+> **设计来源**：Plan 18 §18.1（`plans/plan18.md`，仓库根）
 
 ## 1. 三层命名体系
 

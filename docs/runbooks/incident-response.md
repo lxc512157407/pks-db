@@ -444,7 +444,7 @@
 ### 文档
 
 - [灾难恢复计划](../business-continuity/disaster-recovery.md) - 灾难恢复详细流程
-- [备份验证脚本](../../scripts/verify-backup.sh) - 备份验证自动化
+- 备份验证脚本（`scripts/verify-backup.sh`，仓库根） - 备份验证自动化
 - [健康检查规范](../observability/health-checks.md) - 健康检查端点
 
 ### 工具

@@ -158,4 +158,4 @@ PKS-DB 采用快照隔离（Snapshot Isolation）级别：
 - [操作总览](overview.md)
 - [Saga 补偿事务](saga.md) — `transact` + `mode: "saga"` 带补偿的跨表事务
 - [Pipeline 工作流](pipeline.md) — `transact` + `mode: "pipeline"` 条件路由与并行执行
-- [事务设计文档](../TRANSACTION_DESIGN.md) — 事务引擎内部实现
+- [事务设计文档](../deep-dive/TRANSACTION_DESIGN.md) — 事务引擎内部实现

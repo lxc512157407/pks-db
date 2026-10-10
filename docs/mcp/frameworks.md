@@ -320,6 +320,6 @@ result = db.execute({
 
 ## 下一步
 
-- 接入编辑器？→ [MCP 集成指南](mcp-integration.md)
+- 接入编辑器？→ [MCP 集成指南](quickstart.md)
 - 想学习如何跟 AI 对话操作数据库？→ [渐进式教程](../tutorial/index.md)
 - 手动调 DSQP？→ [DSQP API 参考](../reference/api.md)

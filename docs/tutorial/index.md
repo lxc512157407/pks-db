@@ -1,7 +1,7 @@
 # 渐进式教程：构建你的第一个 AI 助手
 
 > **时间**：约 30 分钟  
-> **前提**：已接入 PKS-DB MCP（[5 分钟接入指南](../guides/mcp-integration.md)）  
+> **前提**：已接入 PKS-DB MCP（[5 分钟接入指南](../mcp/quickstart.md)）  
 > **方式**：在 AI 编辑器中对话即可，全程不需要写代码
 
 ---
@@ -270,8 +270,8 @@ AI 会调用多次 DSQP 操作（recall → hybrid_search → vector_search → 
 
 ## 相关文档
 
-- [MCP 集成指南](../guides/mcp-integration.md) — 学会在编辑器中对话使用
+- [MCP 快速接入](../mcp/quickstart.md) — 学会在编辑器中对话使用
 - [Why PKS-DB](../why.md) — 理解为什么选择 PKS-DB
-- [Thinking in PKS-DB](../thinking.md) — 深入理解心智模型
+- [快速开始](../getting-started.md) — 深入理解心智模型
 - [完整 API 参考](../reference/api.md) — 所有操作的类型签名
 - [DSQP 协议规范](../dsqp.md) — 协议细节

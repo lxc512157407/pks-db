@@ -161,7 +161,7 @@ PKS-DB 的最佳场景：**AI Agent 需要一个能存数据 + 搜向量 + 查�
 
 ## 下一步
 
-- 想立即体验？→ [MCP 集成指南](guides/mcp-integration.md)（5 分钟接入编辑器）
-- 想理解设计哲学？→ [Thinking in PKS-DB](thinking.md)
+- 想立即体验？→ [MCP 快速接入](mcp/quickstart.md)（5 分钟接入编辑器）
+- 想理解设计哲学？→ [快速开始](getting-started.md)
 - 想动手写代码？→ [渐进式教程](tutorial/index.md)
 - 想查 API？→ [完整 API 参考](reference/api.md)

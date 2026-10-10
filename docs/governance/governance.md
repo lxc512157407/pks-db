@@ -438,8 +438,8 @@
 ### 文档
 
 - [RFC流程](../rfcs/0001-rfc-process.md) - RFC详细流程
-- [行为准则](../CODE_OF_CONDUCT.md) - 社区行为准则
-- [贡献指南](../CONTRIBUTING.md) - 贡献流程
+- 行为准则（仓库根 CODE_OF_CONDUCT.md） - 社区行为准则
+- 贡献指南（仓库根 CONTRIBUTING.md） - 贡献流程
 
 ### 外部参考
 

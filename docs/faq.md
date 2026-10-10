@@ -178,7 +178,7 @@
     | 混合搜索（BM25 + HNSW，50K 数据） | ~2.4ms |
     | 列存扫描（PAX） | < 50ms |
 
-    完整基准测试数据见 [性能指标](benchmark_results.md)。
+    完整基准测试数据见 [性能指标](benchmarks/benchmark_results.md)。
 
 ??? question "Montgomery 域优化是什么？为什么能加速？"
     Montgomery 域（Montgomery domain）是一种模乘加速技术，PKS-DB 在 SM2/SM9 椭圆曲线运算中使用：
@@ -498,7 +498,7 @@
     | **API Stability** | `api-stability.yml` | SemVer 兼容性（cargo-semver-checks）+ 文档覆盖 |
     | **Security Audit** | `security-audit.yml` | cargo-audit + cargo-deny + unsafe 审计 |
 
-    详见 [CONTRIBUTING.md](../CONTRIBUTING.md) 的 CI 门禁章节。
+    详见 CONTRIBUTING.md（仓库根） 的 CI 门禁章节。
 
 ??? question "cargo-semver-checks 在 Windows 安装失败怎么办？"
     **症状**：`cargo install cargo-semver-checks` 在 Windows MSVC 上编译 build script 报错。

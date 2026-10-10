@@ -514,8 +514,8 @@ jobs:
 - [GitHub Actions 文档](https://docs.github.com/actions)
 - [Gitee Go 文档](https://gitee.com/help/categories/84)
 - [Clippy Lints 列表](https://rust-lang.github.io/rust-clippy/master/index.html)
-- [PKS-DB 工程铁律](./IRON-RULES.md)
-- [PKS-DB 测试规范](../tests/README.md)
+- [PKS-DB 工程铁律](security.md)
+- [PKS-DB 测试规范](../TEST_STANDARDS.md)
 
 ---
 

@@ -13,7 +13,7 @@
 
 ## 目录
 
-- [底层 KV 性能](#底层-kv-性能)
+- [底层 KV 性能](#底层-kv-性能pks-db-vs-emdb-vs-hashmap)
 - [DSQP 协议层性能](#dsqp-协议层性能)
 - [HNSW 向量搜索](#hnsw-向量搜索)
 - [BM25 全文检索](#bm25-全文检索)

@@ -361,7 +361,7 @@ gpg --detach-sign --verify pks-db-v${VERSION}.tar.gz.asc
 
 - [发布策略](release-strategy.md) - 发布详细流程
 - [版本策略](versioning.md) - 版本号规则
-- [changelog生成](../../scripts/generate-changelog.sh) - 自动化changelog
+- changelog 生成（`scripts/generate-changelog.sh`，仓库根） - 自动化changelog
 
 ### 工具
 

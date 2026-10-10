@@ -9,18 +9,13 @@
 ```
 docs/
 ├── README.md              ← 门户入口，所有文档的导航起点
-├── install.md             ← 安装指南
-├── CONTRIBUTING.md        ← 贡献指南
-├── CODE_OF_CONDUCT.md     ← 行为准则
-├── SECURITY.md            ← 安全政策
 ├── DOCS_STANDARD.md       ← 本文档，文档治理标准（自引用）
 ├── hello-world.md         ← 3 分钟快速体验
 ├── getting-started.md     ← 完整入门教程
 ├── architecture.md        ← 架构设计
 ├── dsqp.md                ← DSQP 协议规范
-├── roadmap.md             ← 版本路线图
+├── roadmap.md             ← 版本路线图（维护中）
 ├── faq.md                 ← 常见问题
-├── changelog.md           ← 版本历史
 ├── glossary.md            ← 术语表
 ├── audiences.md           ← 目标用户画像
 │
@@ -35,13 +30,15 @@ docs/
 ├── benchmarks/            ← 性能基准报告
 ├── deep-dive/             ← 深度技术分析
 ├── comparison/            ← 竞品对比
-├── plans/                 ← 规划文档
+├── plans/                 ← 规划文档（含 plan 台账）
+├── feature-inventory/     ← 功能清单（crate→模块→文件定位地图）
 ├── test-scenarios/        ← 测试场景
-├── feature-inventory/     ← 功能清单
 ├── research/              ← 研究文档
 ├── code-quality/          ← 代码质量报告
 └── archive/               ← 历史归档
 ```
+
+> 注：安装指南在仓库根 `INSTALL.md`，版本历史在仓库根 `CHANGELOG.md`（2026-10-09 对齐时点）。
 
 ---
 
@@ -54,13 +51,13 @@ docs/
 | 文档 | 维护频率 | 责任人 |
 |------|----------|--------|
 | README.md | 每次大版本 | 项目负责人 |
-| install.md | 平台/依赖变更时 | 构建负责人 |
+| INSTALL.md（仓库根） | 平台/依赖变更时 | 构建负责人 |
 | CONTRIBUTING.md | CI/规范变更时 | 技术负责人 |
 | CODE_OF_CONDUCT.md | 很少 | 社区负责人 |
 | SECURITY.md | 加密实现变更时 | 安全负责人 |
 | DOCS_STANDARD.md | 文档体系变更时 | 文档负责人 |
 | faq.md | 每个 Release 审视 | 所有贡献者 |
-| changelog.md | 每个 Release | 发布负责人 |
+| CHANGELOG.md（仓库根） | 每个 Release | 发布负责人 |
 | roadmap.md | 每季度 | 项目负责人 |
 
 ### 2.2 专题文档（子目录）
@@ -207,7 +204,7 @@ fn main() {
 
 1. 归类到正确的目录（见第 2 节）
 2. 遵循命名规范（见第 3 节）
-3. 在 [docs/README.md](README.md) 文档中心添加链接
+3. 在 docs/README.md（GitHub 门户） 文档中心添加链接
 4. 如果属于当前活跃领域，同步更新 `mkdocs.yml` 导航
 
 ### 5.2 审视
@@ -276,16 +273,13 @@ mkdocs build --strict
 mkdocs serve
 ```
 
-CI 中通过 `doc-check` job 自动验证：
-
-```yaml
-# .github/workflows/ci.yml
-doc-check:
-  runs-on: ubuntu-latest
-  steps:
-    - run: pip install mkdocs-material
-    - run: mkdocs build --strict
-```
+> **CI 现状（2026-10-10 更新）**：`mkdocs build --strict` 已由
+> `.github/workflows/docs-site.yml` 纳入 CI（push/PR blocking）——本节此前的
+> "doc-check job" 声称在 2026-10-10 对齐轮被证伪后补实。文档门禁双层分工：
+> 源码引用悬空/计数声称 → `doc-link-guard.yml`（`scripts/check-doc-links.sh`）；
+> 站点可构建性/nav 正确性 → `docs-site.yml`。链接/锚级偏差的告警分级理由见
+> `mkdocs.yml` validation 段注释。`docs/README.md` 是 GitHub 门户（exclude_docs
+> 排除出站点），`docs/index.md` 是站点首页。
 
 ---
 
@@ -306,3 +300,4 @@ doc-check:
 | 版本 | 日期 | 变更 |
 |------|------|------|
 | v1.0 | 2026-06-26 | 初始版本，定义文档分类、命名、格式、生命周期、质量门禁 |
+| v1.1 | 2026-10-10 | 文档↔代码对齐轮：目录树/维护表与实况对齐（install/changelog 移仓库根注明）；§7 修正 CI 声称（doc-check job 实不存在，门禁实况 = doc-link-guard + cargo doc）；新立 feature-inventory/crate-map.md 功能定位地图 |

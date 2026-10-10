@@ -7,9 +7,9 @@
 ## 📚 快速导航
 
 ### 新手入门
-- **[快速开始](../QUICKSTART.md)** - 5分钟体验 PKS-DB
-- **[安装指南](../INSTALL.md)** - 详细的安装说明
-- **[FAQ 常见问题](../FAQ.md)** - 解答常见疑问
+- **[快速开始](getting-started.md)** - 5分钟体验 PKS-DB
+- **[安装指南（仓库根 INSTALL.md）](getting-started.md)** - 详细的安装说明
+- **[FAQ 常见问题](faq.md)** - 解答常见疑问
 - **[术语表](glossary.md)** - 理解专业术语
 
 ### 用户文档
@@ -23,7 +23,7 @@
 
 ### 系统设计
 - **[架构概览](architecture.md)** - 系统架构设计
-- **[API 稳定性](api-stability.md)** - API 兼容性保证
+- **[API 稳定性](archive/old-reports/api-stability.md)** - API 兼容性保证
 - **[稳定性](stability.md)** - 系统稳定性设计
 
 ### 协议规范
@@ -116,11 +116,11 @@
 ## 🔐 安全与密码学
 
 ### 密码学策略
-- **[密码学策略 2026](crypto-strategy-2026.md)** - 密码学总览
-- **[算法选择指南](crypto-selection-guide.md)** - 算法选择
+- **[密码学策略 2026](archive/old-reports/crypto-strategy-2026.md)** - 密码学总览
+- **[算法选择指南](archive/old-reports/crypto-selection-guide.md)** - 算法选择
 
 ### 国密实现
-- **[SM9 CP-ABE 研究](sm9_cp_abe_research.md)** - SM9 密码学
+- **[国密合规](crypto-gm-compliance.md)** - SM9/CP-ABE 合规实现
 - **[国密标准对比](standards/GMT_0044.5_diff_2016_vs_2025.md)** - 标准分析
 
 ---
@@ -179,7 +179,7 @@
 - **[源代码审计](code-quality/SOURCE_CODE_AUDIT.md)** - 审计报告
 
 ### 覆盖率报告
-- **[测试覆盖率](coverage-report-2026-07-04.md)** - 覆盖率统计
+- **[测试覆盖率](test-system-audit-20260928.md)** - 覆盖率统计
 
 ---
 
@@ -195,19 +195,19 @@
 ## 📦 历史归档
 
 ### 重要历史
-- **[启动硬化总结](archive/important/launch-hardening-2026-07-11.md)** - 上线准备
-- **[Bug 猎杀总结](archive/reports/BUG_HUNTING_FINAL_SUMMARY.md)** - Bug 修复
-- **[部署总结](archive/reports/FINAL_DEPLOYMENT_SUMMARY.md)** - 部署记录
+- **[启动硬化总结](archive/old-reports/launch-hardening-2026-07-12.md)** - 上线准备
+- **[Bug 猎杀总结](archive/old-reports/reports/BUG_HUNTING_FINAL_SUMMARY.md)** - Bug 修复
+- **[部署总结](archive/old-reports/reports/FINAL_DEPLOYMENT_SUMMARY.md)** - 部署记录
 
 ### 性能优化
-- **[性能优化记录](archive/performance/)** - 优化历史
+- **[性能优化记录](archive/old-reports/performance/)** - 优化历史
 
 ---
 
 ## 🎓 学习路径
 
 ### 新手路径
-1. [快速开始](../QUICKSTART.md) - 5 分钟体验
+1. [快速开始](getting-started.md) - 5 分钟体验
 2. [用户手册](USER_GUIDE.md) - 学习基础操作
 3. [最佳实践](BEST_PRACTICES.md) - 了解生产建议
 
@@ -218,7 +218,7 @@
 4. [源代码](../src/) - 阅读实现代码
 
 ### 运维路径
-1. [安装指南](../INSTALL.md) - 部署安装
+1. [安装指南（仓库根 INSTALL.md）](getting-started.md) - 部署安装
 2. [最佳实践](BEST_PRACTICES.md) - 生产优化
 3. [备份恢复](operations/backup-restore.md) - 运维操作
 4. [监控指标](operations/metrics.md) - 系统监控

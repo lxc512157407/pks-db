@@ -69,7 +69,7 @@
   - `GT_FIXED_POW_CACHE`（`wrap.rs:35`）
   - `G_PRECOMP_CACHE`（`key.rs:23`）
   缓存 key 碰撞或值被意外修改，导致后续调用返回错误的配对值
-- **复现**：[sm9_signature_coverage_tests.rs](../tests/sm9_signature_coverage_tests.rs) L404 `sm9_multiple_signatures_are_all_verifiable`
+- **复现**：`tests/sm9_signature_coverage_tests.rs:404`（仓库根） `sm9_multiple_signatures_are_all_verifiable`
   （当前测试已放宽为只断言 sign_ok >= 3，不依赖 verify 成功）
 - **影响**：SM9 签名验签的可靠性，可能影响生产环境批量验证
 - **状态**：待调查（需 debug MILLER_LINE_CACHE 的 key 匹配与并发安全）
@@ -138,12 +138,12 @@
 
 ## 六、供应链/依赖类
 
-> **来源**：[quality-assessment-2026-06-25.md](code-quality/quality-assessment-2026-06-25.md) §2.6 供应链安全（40/100）
+> **来源**：quality-assessment-2026-06-25.md（`docs/code-quality/`，时点记录） §2.6 供应链安全（40/100）
 > **标注规则**：认领修复前在此声明「🔧 修复中（会话/日期）」，避免重复处理；完成后改为「✅ 已实施」。
 
 ### #DEP-3 — 传递依赖总数偏多
 
-- **位置**：[Cargo.lock](../Cargo.lock) 共 365 个 crate
+- **位置**：`Cargo.lock`（仓库根） 共 365 个 crate
 - **问题**：直接依赖 57 个（`[dependencies]` 38 + `[dev-dependencies]` 17 + `[build-dependencies]` 2，对一个数据库项目算克制），传递依赖膨胀至 ~308。主要来自 tokio / reqwest+hyper+rustls / naga(gpu) / criterion+proptest+loom(dev)
 - **当前影响**：低。Rust 生态细粒度 crate 拆分的正常结果，不等于过度依赖；但增加编译时间与供应链审计面
 - **建议**：可选清理（关闭非必要 default feature 如 gpu），不做强制要求
@@ -151,10 +151,10 @@
 
 ### #FUZZ-1 — cargo-fuzz 在 Windows MSVC 下因 sancov 符号链接失败无法运行
 
-- **位置**：[fuzz/Cargo.toml](../fuzz/Cargo.toml)、[fuzz/fuzz_targets/protocol_filter.rs](../fuzz/fuzz_targets/protocol_filter.rs)
+- **位置**：`fuzz/Cargo.toml`（仓库根）、`fuzz/fuzz_targets/protocol_filter.rs`（仓库根）
 - **问题**：`cargo +nightly fuzz run -s none protocol_filter` 在 Windows MSVC 下链接失败。libfuzzer-sys 运行时未提供 sancov 覆盖率符号（`__stop___sancov_pcs`、`__sanitizer_cov_pcs_init`），导致 LNK2001/LNK1120（17 个未解析外部命令）。移除 `cdylib` crate-type 后仍失败（fuzz binary 自身缺符号）。
 - **当前影响**：铁律 29 阶段 4 的标准 cargo-fuzz smoke run 无法在本机 Windows MSVC 环境执行。这是 **Windows MSVC + libfuzzer-sys 已知平台限制**，非 PKS-DB 代码缺陷；Linux/WSL 下 cargo-fuzz 可正常运行。
-- **缓解措施（已实施）**：fuzz harness 逻辑已固化为确定性对抗性语料库测试 [protocol_fuzz_corpus_tests.rs](../tests/protocol_fuzz_corpus_tests.rs)，覆盖深度嵌套/数值边界/非法 UTF-8/随机字节等对抗性输入，stable toolchain + Windows CI 可运行。
+- **缓解措施（已实施）**：fuzz harness 逻辑已固化为确定性对抗性语料库测试 `tests/protocol_fuzz_corpus_tests.rs`（仓库根），覆盖深度嵌套/数值边界/非法 UTF-8/随机字节等对抗性输入，stable toolchain + Windows CI 可运行。
 - **建议方案**：长期在 WSL/Linux CI 节点运行 `cargo +nightly fuzz run protocol_filter -- -max_total_time=60`（fuzz harness 已就绪、已通过 check 编译验证，仅需 Linux 链接环境）。
 - **状态**：📋 待排期（CI Linux 节点）
 

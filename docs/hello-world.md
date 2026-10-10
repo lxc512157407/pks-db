@@ -168,23 +168,23 @@ Claude 回复：*"根据记忆，用户偏好中文交流。"*
 
 ## 不用 Claude？用 curl 也行
 
-如果你不用 Claude Desktop，也可以直接用 HTTP 调用 MCP 端点：
+直接用 HTTP 调用。注意两个端点的协议区别：**`/dsqp` 收原生 DSQP JSON**（顶层 `operation` 字段，带 JSON-RPC 信封会被 -32600 拒绝）；JSON-RPC 信封（`method` 字段）请发 **`/mcp`**。
 
 ```bash
-# 建表
-curl -X POST http://localhost:3000/dsqp \
+# 建表（走 /mcp，JSON-RPC 信封 + tools/call）
+curl -X POST http://localhost:3000/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_table","arguments":{"table_name":"users","fields":[{"name":"id","field_type":"i64","primary_key":true},{"name":"name","field_type":"string"},{"name":"age","field_type":"i64"}]}}}'
 
-# 插入
+# 插入（走 /dsqp，原生 DSQP JSON）
 curl -X POST http://localhost:3000/dsqp \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"dsqp_execute","arguments":{"operation":"insert","table":"users","data":{"name":"Alice","age":28}}}}'
+  -d '{"operation":"insert","table":"users","data":{"name":"Alice","age":28}}'
 
-# 查询
+# 查询（走 /dsqp，原生 DSQP JSON）
 curl -X POST http://localhost:3000/dsqp \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dsqp_execute","arguments":{"operation":"query","table":"users","select":["name","age"],"filters":{"age":{">":25}}}}}'
+  -d '{"operation":"query","table":"users","select":["name","age"],"filters":{"age":{">":25}}}'
 ```
 
 ---
@@ -206,8 +206,8 @@ curl -X POST http://localhost:3000/dsqp \
 
 | 你想了解… | 推荐阅读 |
 |:---|:---|
-| DSQP v1.5 的 9 个操作详解 | [快速开始](getting-started.md) |
-| MCP 工具完整列表 | [MCP 工具参考](reference/mcp-tools.md) |
+| DSQP v1.6 的 9 个操作详解 | [快速开始](getting-started.md) |
+| MCP 工具完整列表 | [MCP 工具详解](mcp/tools.md) |
 | 向量检索 / 全文检索 / 混合搜索 | [检索引擎](search/hnsw.md) |
 | AI Agent 记忆系统 | [Agent Memory](features/agent-memory.md) |
 | 底层存储引擎原理 | [架构设计](architecture.md) |

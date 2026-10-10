@@ -163,4 +163,4 @@
 
 - [操作总览](overview.md)
 - [查询数据（query）](select.md)
-- [过滤运算符参考](select.md#二、过滤条件数学运算符)
+- [过滤运算符参考](select.md#二过滤条件数学运算符)

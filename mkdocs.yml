@@ -38,18 +38,56 @@ theme:
 plugins:
   - search
 
+# docs/README.md 是 GitHub 门户（浏览器看仓库时显示），index.md 是 mkdocs 站点首页。
+# 站点范围 = 产品文档。快照区目录（工程时点记录：审计批次/计划台账/测量报告/评审
+# 快照）不发布到站点——与 scripts/check-doc-links.sh 的 is_snapshot 定义同口径，
+# 逐目录列出（勿用通配，防误伤活文档）：
+#   archive/ reports/ codeview/ audit/ audit-reports/ patents/ review/ research/
+#   plans/ code-quality/
+# 这些目录仍在仓库内正常维护与门禁（doc-link-guard 按同一快照口径豁免），
+# 只是不再是站点页面；活文档指向它们的链接在站点上 404（GitHub 上可跳），
+# 构建时报 info 级"link to excluded"，属已知边界。
+exclude_docs: |
+  /README.md
+  archive/
+  reports/
+  codeview/
+  audit/
+  audit-reports/
+  patents/
+  review/
+  research/
+  plans/
+  code-quality/
+
+# 链接验证分层（2026-10-10 立，配合 doc-link-guard CI job）：
+# - absolute_links / anchors / unrecognized_links 保持 warn（真实问题）
+# - not_found 降 info：docs/ 快照区（archive/reports/plans/audit 等 500+ 时点文档）
+#   按门禁纪律不改内容，其历史坐标链接会大量告警——源码级悬空已由
+#   .github/workflows/doc-link-guard.yml（check-doc-links.sh 三 pass）严格把关，
+#   站点构建不重复拦同一类问题，只拦 nav 配置错误（not_in_nav 仍 warn）。
+validation:
+  nav:
+    omitted_files: info
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: info
+    # anchors 保持 warn（strict 下红）：站点范围已收敛为产品文档（见 exclude_docs），
+    # 已发布文档的锚错误是真实断跳，必须修而不是降级。中文锚由 slugify_unicode 兜底。
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: info   # 指向 crates/ 源码目录的引导链接（文档→代码走读）是合法用法
+
 nav:
-  - 文档中心: README.md
+  - 文档中心: index.md
 
   - 快速开始:
       - Hello World（3 分钟）: hello-world.md
-      - 安装指南: install.md
       - 为什么选择 PKS-DB: why.md
-      - Thinking in PKS-DB: thinking.md
       - 你是谁？: audiences.md
       - 常见问题 FAQ: faq.md
       - 术语表: glossary.md
-      - 版本历史: changelog.md
 
   - 用户指南:
       - 用户指南: user-guide/index.md
@@ -129,6 +167,7 @@ nav:
       - Rust API (rustdoc): reference/rustdoc.md
       - 过滤运算符: reference/operators.md
       - 错误代码参考: reference/error-codes.md
+      - 功能定位地图: feature-inventory/crate-map.md
       - 性能基准: benchmarks/index.md
       - 数据库对比: comparison/database_comparison_report.md
       - 向量数据库对比: comparison/performance_comparison.md
@@ -139,12 +178,9 @@ nav:
       - Python SDK: guides/python-sdk.md
 
   - 社区 & 贡献:
-      - 贡献指南: CONTRIBUTING.md
-      - 代码规范: CODE_OF_CONDUCT.md
-      - 安全政策: SECURITY.md
       - 文档治理标准: DOCS_STANDARD.md
-      - 开发状态总览: development-status.md
-      - 技术路线图: ROADMAP1.md
+      - 开发治理: GOVERNANCE.md
+      - 版本路线图: roadmap.md
 
 extra:
   social:
@@ -171,3 +207,7 @@ markdown_extensions:
   - md_in_html
   - toc:
       permalink: true
+      # 中文标题锚 + GitHub 口径：内置 slugify_unicode 会把 `—`、`/` 折叠成单 `-`，
+      # 与 GitHub 算法（剥除留双 `--`）不一致，导致同一锚 GitHub 能跳站点 404。
+      # scripts/md_slug.py 实现 GitHub 同款算法，站点锚与 GitHub 锚完全一致。
+      slugify: !!python/name:scripts.md_slug.github_slugify

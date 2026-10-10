@@ -1,6 +1,6 @@
 # 组合路线三件套执行报告：WAL 粒度 / rotate 合并 / 物化视图（2026-10-03）
 
-> 前序：[`oltp-track-validation-20261003.md`](oltp-track-validation-20261003.md)（§5 fsync 归因）、
+> 前序：[`oltp-track-validation-20261002.md`](oltp-track-validation-20261002.md)（§5 fsync 归因）、
 > [`olap-pg-parity-20261003.md`](olap-pg-parity-20261003.md)（OLAP 追评）。
 > 本报告收口三项待办：① WAL 单线程延迟 ② rotate 冷热合并 ③ 物化视图接线，
 > 并追加遗留失败清零（§追加）。全部判据达成、回归全绿、`cargo check --lib` 全仓零错误。

@@ -1,5 +1,9 @@
 # SQL 兼容长尾指纹分类登记册（plan61 P1.2，2026-10-08）
 
+> 状态行（changelog）：v1 2026-10-08 初版三分；v2 2026-10-10 plan62 F-02①②
+> 部分收编翻账（位运算族移位解析+位非 UDF 已收、49R bytes_bitop 死代码
+> 修复生效；string_agg SEPARATOR 42 条已收、日期族 9 函数已收；明细见
+> docs/plans/plan62 §收编进展）。B/C 类与未点名 A 类状态不变。
 > 对象：mtr v5 基线（`target/slt-ledger-mtr-baseline-v5/`）17305 stmt err 中
 > **Top30 之外的约七成长尾**。上游 Top30≈5000 归类见 plan60 §9.3.6（catalog
 > 跨文件摩擦 / 方言解析拒绝 / 未实现函数 / 类型强制 / info_schema）。
@@ -18,13 +22,23 @@
 
 ## 二、A 类域明细（收编路径 + 主文件）
 
+> v2 翻账（2026-10-10，plan62 F-02①②）：位运算族**部分收编**——`<<`/`>>`
+> 移位（PksDialect supports_bitwise_shift_operators）+ `~` 位非（bit_not/
+> bytes_bitnot UDF 文本桥）已通；49R bytes_bitop 三处死代码修复（uniform
+> 签名不匹配静默折 NULL / 列形态直出 NULL / hex 文本出参双重编码）。挂账：
+> X'FF' 十六进制字面量落库 Utf8 文本形态（insert 侧，hex(b)="4646" 双重
+> 编码实锤）。string_agg SEPARATOR 子句 42 条已收（df_compat AST 改写折
+> 第二参）；LargeUtf8 显示兜底已修（to_json 分支）。日期族 9 函数已收
+> （dayname/monthname/last_day/dayofweek/dayofyear/weekday/quarter/
+> time_to_sec/period_add）。A 类其余域状态不变。
+
 | 域 | entries | 收编路径 | 主文件 |
 |---|---|---|---|
 | 未点名 Invalid function | 1580 | 按点名逐函数过白名单（sql-compat math_functions 同款 16 处批量模式） | gis-precise/gis/locking_service |
 | sqltorel-ast 节点缺口 | 507 | DF planner 节点逐个接线（按点名） | func_str/ctype_collate/ctype_utf8 |
-| 位运算/BINARY 类型 | 246 | V3 typed 位运算接线 + BitwiseNot 一元 | func_bitwise_ops/varbinary |
-| string_agg 类型强制 | 229 | 聚合函数签名对齐（Utf8→分隔符参数） | func_gconcat/ctype_uca |
-| MySQL 日期函数缺口 | 89 | sql-compat date_functions 域逐函数 | func_time/time_zone |
+| 位运算/BINARY 类型 | 246 | ~~V3 typed 位运算接线 + BitwiseNot 一元~~ → v2 已收编（移位+位非），残余 X'FF' 落库形态挂账 insert 侧 | func_bitwise_ops/varbinary |
+| string_agg 类型强制 | 229 | ~~聚合函数签名对齐~~ → v2 SEPARATOR 42 条已收；delimiter 非字面量维持诚实拒绝 | func_gconcat/ctype_uca |
+| MySQL 日期函数缺口 | 89 | ~~sql-compat date_functions 域逐函数~~ → v2 已收 9 函数（~76 条指纹面） | func_time/time_zone |
 | 时间字面量解析 | 81 | temporal literal 形态补全 | temporal_literal/strict |
 | 物理计划-算子缺口 | 67 | DF 物理算子逐个接线（按点名） | group_by/derived_correlated |
 | 窗口函数 RESPECT/IGNORE NULLS | 52 | DF 窗口子句接线 | lead_lag |

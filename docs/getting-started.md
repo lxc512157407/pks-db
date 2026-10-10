@@ -219,4 +219,4 @@ AI 看到建议直接修正，不用自己猜。
 | 混合检索 RRF 算法 | [混合检索](search/hybrid.md) |
 | AI Agent 记忆系统 | [Agent Memory](features/agent-memory.md) |
 | Saga 事务编排 | [Saga 补偿事务](features/saga.md) |
-| MCP 工具完整列表 | [MCP 工具参考](reference/mcp-tools.md) |
+| MCP 工具完整列表 | [MCP 工具详解](mcp/tools.md) |

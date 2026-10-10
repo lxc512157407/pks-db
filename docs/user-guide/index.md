@@ -50,7 +50,7 @@ PKS-DB 通过 AI 对话操作（MCP 模式），不需要写代码。直接告�
 
 ## 下一步
 
-- 还没安装？→ [安装指南](../get-started/install.md)
+- 还没安装？→ [安装指南](../getting-started.md)
 - 想了解 MCP 接入？→ [MCP 快速接入](../mcp/quickstart.md)
 - 查完整 API 签名？→ [API 参考](../reference/api.md)
 - 看实战案例？→ [场景案例](../examples/ai-agent.md)

@@ -6,7 +6,7 @@
 
 ## 目录
 
-- [Agent Memory System（Agent 记忆系统）](#agent-memory-systemagent-记忆系统)
+- [Agent Memory System](#agent-memory-system)
 - [CRDT 多副本](#crdt-多副本)
 - [Saga 补偿事务](#saga-补偿事务)
 - [Pipeline 工作流](#pipeline-工作流)

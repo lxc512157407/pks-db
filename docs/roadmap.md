@@ -85,7 +85,7 @@ Phase 3E：分层缓存/预计算体系；只缓存确定性公开中间结果�
 Phase 4：仅在批量验签吞吐需求明确时推进 GPU 批量配对
 ```
 
-详见：[Plan 20：SM9 性能优化方案](../plans/plan20.md) 与 [SM9 benchmark 对比](../plans/sm9_benchmark_comparison.md)。
+详见：Plan 20：SM9 性能优化方案（`plans/plan20.md`，仓库根） 与 SM9 benchmark 对比（`plans/sm9_benchmark_comparison.md`，仓库根）。
 
 ### 零包袱优势：为什么"从零开始"是护城河
 
@@ -446,7 +446,7 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 
 ### P1 - DSQP 协议优化 ✅ 已完成
 
-**来源**: 2026-06-05 架构讨论，详见 [DSQP_V05_DESIGN.md](./DSQP_V05_DESIGN.md)
+**来源**: 2026-06-05 架构讨论，详见 [DSQP_V05_DESIGN.md](deep-dive/DSQP_V05_DESIGN.md)
 
 **核心变更**：
 - **多表 filters**：表名→字段条件，跨表支持 `$or`/`$and`/`$not`
@@ -1061,7 +1061,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 
 ## Plan 10 完成总结（2026-06-21，Tier 1 收尾）
 
-> **计划文档**: [plans/plan10.md](../plans/plan10.md)
+> **计划文档**: `plans/plan10.md`（仓库根）
 > **依赖**: Plan 5（Pipeline，已关闭）、Plan 6（插件化，已关闭）
 
 ### 完成清单
@@ -1693,8 +1693,8 @@ v4.x ─── DiskANN 十亿级 + 多 GPU 批量配对                📋 远�
 
 ## 架构优化方案（2026-06-19 启动）
 
-> **详细方案**: 详见 [ARCHITECTURE_OPTIMIZATION.md](./ARCHITECTURE_OPTIMIZATION.md)
-> **落地计划**: 详见 [LANDING_PLAN.md](../LANDING_PLAN.md)
+> **详细方案**: 详见 [ARCHITECTURE_OPTIMIZATION.md](archive/old-reports/reports/ARCHITECTURE_OPTIMIZATION.md)
+> **落地计划**: 详见 [LANDING_PLAN.md（202606 归档）](archive/old-reports/reports/landing-plan-202606.md)
 
 ### 调研参考：2025-2026 顶级 Rust 数据库项目
 
@@ -1760,7 +1760,7 @@ v4.x ─── DiskANN 十亿级 + 多 GPU 批量配对                📋 远�
 | Phase 7 | ~~插件化架构：trait + registry，现有模块插件化改造~~ **实际：Plugin trait + PluginRegistry 已存在** | 22 | ✅ 已完成（2026-07-10确认） |
 | **合计** | | **104** | **75%**（Phase 0/1/2/3/6/7 已完成或部分完成） |
 
-> 远期创意（Tier 2/3）已写入 [`docs/ARCHITECTURE_OPTIMIZATION.md`](../docs/ARCHITECTURE_OPTIMIZATION.md) 第十一章"创意冰柜"，当前不进入开发计划。
+> 远期创意（Tier 2/3）已写入 [`docs/ARCHITECTURE_OPTIMIZATION.md`](archive/old-reports/reports/ARCHITECTURE_OPTIMIZATION.md) 第十一章"创意冰柜"，当前不进入开发计划。
 
 ### 验收标准
 

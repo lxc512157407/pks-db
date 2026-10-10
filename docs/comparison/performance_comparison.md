@@ -301,4 +301,4 @@ PKS-DB 是**唯一同时具备高性能向量搜索、全文检索、混合搜�
 
 *报告生成时间：2026-06-12*  
 *测试工具：cargo run --release --bin bench_vector*  
-*基准报告：[benchmark_vector_results.md](./benchmark_vector_results.md)*
+*基准报告：[benchmark_vector_results.md](../benchmarks/benchmark_vector_results.md)*

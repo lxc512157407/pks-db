@@ -5,7 +5,7 @@
 > 三角定位：**AI (智能内核) + 性能 (极致吞吐) + DSQP安全 (Agent沙箱)**
 > 三层研究方法论审计：论文覆盖度 + 经典算法使用度 + AI 加速点 + Agent-First 安全
 >
-> **最新更新**: 2026-06-05 — v0.5 DSQP 协议优化（多表过滤、关系自动推导、统一 data/atomic_data），详见 [DSQP_V05_DESIGN.md](./DSQP_V05_DESIGN.md)
+> **最新更新**: 2026-06-05 — v0.5 DSQP 协议优化（多表过滤、关系自动推导、统一 data/atomic_data），详见 [DSQP_V05_DESIGN.md](deep-dive/DSQP_V05_DESIGN.md)
 
 ## 零、PKS-DB 核心定位
 

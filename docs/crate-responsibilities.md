@@ -24,7 +24,7 @@
 | pks-sql-compat | SQL 方言兼容层（方言归一、math_functions 等兼容函数） | 无 description，本行即事实登记 |
 | pks-datafusion | DataFusion 集成（PksTableProvider 扫描接入/表达式下推） | 无 description，本行即事实登记 |
 | pks-engine | 引擎装配层（builder/HookRegistry 挂载/16 个钩子适配器/leader 通路） | 无 description，本行即事实登记 |
-| pks-distributed | 分布式层（Raft/CDC/分片/扩缩容；GroupCommitWal 在此） | Cargo description；AGENTS.md 技术事实 |
+| pks-distributed | 分布式层（Raft/CDC/分片/扩缩容） | Cargo description；AGENTS.md 技术事实。注：GroupCommitWal 物理在 pks-storage（`crates/pks-storage/src/wal/group_commit.rs`），本 crate 经 shared_wal/wal_hook 消费 |
 | pks-fulltext | 全文检索（BM25/RRF/分词器） | Cargo description |
 | pks-vector | 向量检索（HNSW/DiskANN/IVF/SQ） | Cargo description |
 | pks-graph | 图索引与图查询 | 0.12 独立版本线漂移豁免中 |

@@ -339,7 +339,7 @@
 
 ### 文档
 
-- [RFC模板](../docs/rfcs/0000-rfc-template.md) - RFC模板
+- RFC 模板（待建 `docs/rfcs/0000-rfc-template.md`）
 - [已接受RFC](../docs/rfcs/accepted/) - 已接受RFC列表
 - [已拒绝RFC](../docs/rfcs/rejected/) - 已拒绝RFC列表
 
