@@ -328,8 +328,8 @@
         },
         {
           "label": "fuzz_dsqp_json",
-          "command": "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -dict='../dsqp.dict' -max_total_time=180; cd ..",
-          "_comment": "FIX 2026-10-09: -dict=../dsqp.dict 加单引号——PS5.1 会把含点/斜杠的 -key=value 劈成两个 token（-dict= + ../dsqp.dict），libFuzzer 把字典路径当目录找报 'required directory does not exist'，exit 1 假执行自 09 月底起每晚复发。单引号保 token 完整（PowerShell cmd /c echo A/B 实证）。"
+          "command": "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -dict='dsqp.dict' -max_total_time=180; cd ..",
+          "_comment": "FIX 2026-10-10: ../dsqp.dict → dsqp.dict。fuzz 目标进程 cwd=fuzz/（corpus/ 相对路径一直有效即为证），../ 解析到仓库根——字典实际在 fuzz/ 下。引号修复（10-09）让 token 完整后暴露真根因：ParseDictionaryFile file does not exist。此 -dict 自接线起从未生效过。"
         },
         {
           "label": "fuzz_wal_decode",
@@ -341,8 +341,8 @@
         },
         {
           "label": "fuzz_filter_parse",
-          "command": "cd fuzz; cargo +nightly fuzz run filter_parse_fuzz -- -dict='../dsqp.dict' -max_total_time=180; cd ..",
-          "_comment": "FIX 2026-10-09: 同 fuzz_dsqp_json——dict token 加单引号防 PS 劈参。"
+          "command": "cd fuzz; cargo +nightly fuzz run filter_parse_fuzz -- -dict='dsqp.dict' -max_total_time=180; cd ..",
+          "_comment": "FIX 2026-10-10: 同 fuzz_dsqp_json——路径 ../→当前目录（cwd=fuzz/）。"
         },
         {
           "label": "fuzz_compact_value",
@@ -367,7 +367,7 @@
         {
           "label": "fuzz_sql_parse_libfuzzer",
           "_comment": "2026-09-18 新增：sql_parse_fuzz 真 libfuzzer 档（此前夜巡只跑 proptest fallback，libfuzzer target 从未接线）。sql.dict 同日合入 SQLite/DuckDB 外部词表 196 条（此前从未以 -dict= 生效过）；corpus/sql_parse_fuzz 已含 SLT 抽取种子 13635 条（slt_to_fuzz_seeds.py 产物）。深度预检 MAX_SQL_DEPTH_PRECHECK=40 已挡 [[[ 族 ASan 崩溃（2026-09-17 r3）。 双 corpus：corpus/（可写增量）+ seeds/（SLT 抽取只读源，libFuzzer 自动合并探索）。",
-          "command": "cd fuzz; cargo +nightly fuzz run sql_parse_fuzz corpus/sql_parse_fuzz seeds/sql_parse_fuzz -- -dict='../sql.dict' -max_total_time=180; cd .."
+          "command": "cd fuzz; cargo +nightly fuzz run sql_parse_fuzz corpus/sql_parse_fuzz seeds/sql_parse_fuzz -- -dict='sql.dict' -max_total_time=180; cd .."
         },
         {
           "label": "fuzz_sm9_key",

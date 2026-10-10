@@ -102,16 +102,30 @@ function Run-Guarded {
         # 挂 1h42m 零输出需人工杀的同型风险）。实现=子 powershell 包一层 + 本进程定时器到点杀其进程树
         # （taskkill /T 连 cargo/rustc 孙进程全清），exit 124 对齐 GNU timeout 语义。
         # Start-Job 不用：job 内 Invoke-Expression 输出重定向语义与主进程不一致，且 job 清理脆弱。
+        # FIX 2026-10-10 退出码捕获改用 .NET Process API：PS5.1 Start-Process -PassThru 的 ExitCode
+        # 实测恒 null（WaitForExit/Handle/-Wait 三路探针全空），昨夜 mutants 组 5 任务退出码假绿
+        # （exit code: 空 → 按 0 上报 testhub）。System.Diagnostics.Process 直连 ExitCode 精确
+        # （探针：exit 42 → 读回 42）。
         $inner = "Set-Location 'F:\datachain\pks-db'; " + $Command
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        $child = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-Command',$inner `
-            -PassThru -WindowStyle Hidden `
-            -RedirectStandardOutput $taskLog -RedirectStandardError "$taskLog.err"
+        # FIX 2026-10-10 退出码捕获：.NET Process + cmd /c 原生重定向（cmd 直接写文件，无 PS5.1 管道/
+        # 事件闭包坑——事件处理器闭包方案探针实测挂死；Start-Process -PassThru ExitCode 恒 null）。
+        # 引号方案（探针 7 实证）：powershell -Command "<inner>"，inner 中双引号 Replace('"','\"')
+        # 转义；tasks.json command 字段已核无 % 无裸双引号，cmd 语境安全。cmd /c 透传内层退出码
+        # （探针：exit 3 → 读回 3；含管道/分号/单引号命令全对）。
+        $innerEscaped = $inner.Replace('"', '\"')
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'cmd.exe'
+        $psi.Arguments = '/c powershell -NoProfile -ExecutionPolicy Bypass -Command "' + $innerEscaped + '" 1>"' + $taskLog + '" 2>"' + $taskLog + '.err"'
+        $psi.WorkingDirectory = 'F:\datachain\pks-db'
+        $psi.UseShellExecute = $false
+        $child = [System.Diagnostics.Process]::Start($psi)
         while (-not $child.HasExited) {
             if ($sw.Elapsed.TotalMinutes -ge $TimeoutMin) {
                 taskkill /F /T /PID $child.Id 2>$null | Out-Null
                 Start-Sleep -Seconds 3
                 if (-not $child.HasExited) { Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue }
+                try { $child.WaitForExit() } catch {}
                 $ErrorActionPreference='SilentlyContinue'
                 Write-Host "[$Label] TIMEOUT after $TimeoutMin min (exit 124) (log: $taskLog)"
                 Write-Host "=== $Label done: $(Get-Date -Format HH:mm:ss)"
@@ -121,6 +135,7 @@ function Run-Guarded {
             }
             Start-Sleep -Seconds 15
         }
+        try { $child.WaitForExit() } catch {}
         $ErrorActionPreference='SilentlyContinue'
         Write-Host "[$Label] exit code: $($child.ExitCode) (log: $taskLog)"
         Write-Host "=== $Label done: $(Get-Date -Format HH:mm:ss)"
