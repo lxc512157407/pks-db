@@ -805,6 +805,16 @@ fn expr_is_sqlite_int_inner(expr: &Expr, allow_coalesce: bool) -> bool {
     match expr {
         // 整数字面量（无小数点）
         Expr::Value(v) => matches!(&v.value, sqlparser::ast::Value::Number(n, _) if !n.contains('.')),
+        // 整型闭包算术：int×int / int±int 在 SQLite 恒 int（v6 chunk12-14
+        // B45 复核实锤的真 bug 族——乘法链分子 73*NULLIF(...)/38 漏判）。
+        // 除法不进闭包（整除语义正是本改写器要处理的，进闭包=自吞噬）。
+        Expr::BinaryOp { left, op, right } => {
+            matches!(
+                op,
+                BinaryOperator::Multiply | BinaryOperator::Plus | BinaryOperator::Minus
+            ) && expr_is_sqlite_int_inner(left, allow_coalesce)
+                && expr_is_sqlite_int_inner(right, allow_coalesce)
+        }
         // 一元正负链：符号不动整型性
         Expr::UnaryOp { expr: inner, op } => {
             matches!(op, UnaryOperator::Plus | UnaryOperator::Minus)
@@ -825,7 +835,27 @@ fn expr_is_sqlite_int_inner(expr: &Expr, allow_coalesce: bool) -> bool {
                 else {
                     return false;
                 };
-                return expr_is_sqlite_int_inner(first, false);
+                // 首参判定透传 allow_coalesce：首参是 -NULLIF(36,..) 或
+                // COALESCE(30, AVG(..)) 嵌套形态时（v6 chunk12 语料实锤），
+                // 运行时取首参语义递归成立；掐成 false 会漏掉整族。
+                return expr_is_sqlite_int_inner(first, allow_coalesce);
+            }
+            // 整型闭包聚合：MIN/MAX 返回参数类型、SUM(int) 在 SQLite 返回
+            // 整数（v6 残余真 bug 族 COUNT(*)/MIN(14) 实锤）。AVG/TOTAL 恒
+            // REAL 不进面；参数必须本身是 int 闭包（列引用仍不押注）。
+            if matches!(name.as_str(), "min" | "max" | "sum") {
+                let FunctionArguments::List(list) = &f.args else {
+                    return false;
+                };
+                if list.args.len() != 1 {
+                    return false;
+                }
+                return match &list.args[0] {
+                    FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => {
+                        expr_is_sqlite_int_inner(e, allow_coalesce)
+                    }
+                    _ => false,
+                };
             }
             if name != "count" {
                 return false;
@@ -998,6 +1028,64 @@ mod int_div_tests {
         // 首参浮点 = SQLite 语义本身 float 除，分子位同样不改写
         let (_, changed) = apply("SELECT NULLIF(17.5, 64) / 4 FROM t");
         assert!(!changed, "分子 NULLIF 首参浮点不改写");
+    }
+
+    #[test]
+    fn mul_chain_numerator_wrapped() {
+        // v6 真实语料形态（chunk12 B45 复核实锤的引擎真 bug 族）：
+        // 73 * NULLIF(COALESCE(30, AVG(20)), -6) / 38——乘法链分子内嵌
+        // int 面 COALESCE/NULLIF，SQLite 整型闭包下整条链恒 int。
+        let (out, changed) = apply("SELECT 73 * NULLIF(COALESCE(30, AVG(20)), -6) / 38 FROM t");
+        assert!(changed, "乘法链分子（int 闭包）应触发改写");
+        let s = out.to_string();
+        assert!(s.contains("CAST"), "应包 CAST: {s}");
+        assert_eq!(s.matches("CAST").count(), 1, "只包一层: {s}");
+    }
+
+    #[test]
+    fn mul_chain_with_float_not_wrapped() {
+        // 乘法链含浮点 → SQLite 语义即 float 除，不改写
+        let (_, changed) = apply("SELECT 7.5 * 3 / 38 FROM t");
+        assert!(!changed, "浮点乘法链不改写");
+    }
+
+    #[test]
+    fn coalesce_first_arg_neg_nullif_wrapped() {
+        // v6 真实语料形态：COALESCE 首参是 -NULLIF(36, 7*59)——首参判定
+    // 不能把 allow_coalesce 掐死（负号下钻到 NULLIF 首参仍是 int 面）
+        let (out, changed) = apply("SELECT -74 / COALESCE(-NULLIF(36, 7 * 59), 10 - 5) FROM t");
+        assert!(changed, "COALESCE 首参负号包 NULLIF 应触发改写");
+        assert!(out.to_string().contains("CAST"), "应包 CAST");
+    }
+
+    #[test]
+    fn coalesce_first_arg_neg_coalesce_not_wrapped() {
+        // 首参是 COALESCE(聚合, 字面量)：AVG 恒 NULL 时折叠取后备值，但静态
+        // 无法证明运行时取哪个——保守不改写（挂账：B45 复核 COALESCE 折叠族）
+        let (_, changed) =
+            apply("SELECT -76 / COALESCE(AVG(CAST(NULL AS INTEGER)), -29, -65) * 2 FROM t");
+        assert!(!changed, "COALESCE 首参含聚合不可静态判，不改写");
+    }
+
+    #[test]
+    fn min_aggregate_int_wrapped() {
+        // v6 残余真 bug（slt_good_111:38919）：COUNT(*) / -NULLIF(MIN(14), ...)
+        // ——MIN(int 闭包) 在 SQLite 恒 int（返回参数类型），分母 NULLIF
+        // 首参 MIN(14) 可静态判定。
+        let (out, changed) =
+            apply("SELECT COUNT(*) / -NULLIF(MIN(14), 97 - 41) FROM t");
+        assert!(changed, "分母 NULLIF 首参 MIN(int) 应触发改写");
+        assert!(out.to_string().contains("CAST"), "应包 CAST");
+    }
+
+    #[test]
+    fn sum_int_aggregate_numerator_wrapped() {
+        // SUM(int) 在 SQLite 返回整数；SUM(float 字面量) 返回 REAL 不应命中
+        let (out, changed) = apply("SELECT SUM(14 + 6) / 4 FROM t");
+        assert!(changed, "SUM(int 闭包) 分子应触发改写");
+        let (_, changed2) = apply("SELECT SUM(1.5) / 4 FROM t");
+        assert!(!changed2, "SUM(float) 不改写");
+        assert!(out.to_string().contains("CAST"));
     }
 
     #[test]
