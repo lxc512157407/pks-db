@@ -183,16 +183,108 @@ impl AsyncDB for PksSltDb {
         // 直接报错毒化文件。这类指令只影响 DuckDB 本地行为口径（NULL 排序等
         // 语料期望已 pinned 在期望值里），对对拍语义无影响——吞吐为
         // StatementComplete（catalog sweep 实证 16 条/文件级毒化）。
+        // 收窄（plan60 §9.3.8，2026-10-08）：pgvector GUC 命名空间
+        //（hnsw./ivfflat.）不吞——它们有产品级范围校验（route.rs
+        // validate_vector_index_guc），语料期望越界 statement error；
+        // 全量吞 SET 会让产品契约永远测不到（"引擎执行成功"实为 shim 吞）。
+        // 块级预拆（plan62 F-02 余量，2026-10-10）：PG regress 语料的
+        // statement ok 块常含多条语句（`SELECT ...;\nSET extra_float_digits
+        // = 0;`——getenv 替换产物与原语句同块），下方吞口只看**首词**，
+        // SET 在块内第二位时吞不到——子语句进 router 拆分逐条执行，
+        // SET 落 DF 报 "could not find config namespace"（aggregates.slt:4
+        // 复现实锤）。预拆后逐条过同款吞口：SET/RESET/PRAGMA/INSTALL/LOAD
+        // 吞吐，其余拼回真实执行（保留原文与顺序，末条语句决定返回形态）。
+        let sql_owned: String = {
+            let head = sql.trim_start();
+            if head.chars().filter(|c| *c == ';').count() == 0 {
+                sql.to_string()
+            } else {
+                // 顶层分号切分（跳过引号/注释内的分号）——与 router 层
+                // AST 拆分（apis.rs 多语句分支）语义对齐的文本级近似；
+                // 切错最坏后果 = 多吞一条真 SET（其产品语义本就是会话级
+                // 配置，吞吐与 DF 拒绝同为"未生效"，无静默语义差）。
+                let mut parts = Vec::new();
+                let mut cur = String::new();
+                let mut in_squote = false;
+                let mut in_dquote = false;
+                let mut in_line_comment = false;
+                let mut in_block_comment = false;
+                for ch in sql.chars() {
+                    match ch {
+                        '\'' if !in_dquote && !in_line_comment && !in_block_comment => {
+                            in_squote = !in_squote;
+                            cur.push(ch);
+                        }
+                        '"' if !in_squote && !in_line_comment && !in_block_comment => {
+                            in_dquote = !in_dquote;
+                            cur.push(ch);
+                        }
+                        '-' if !in_squote && !in_dquote && !in_block_comment
+                            && cur.ends_with('-') =>
+                        {
+                            in_line_comment = true;
+                            cur.push(ch);
+                        }
+                        '\n' if in_line_comment => {
+                            in_line_comment = false;
+                            cur.push(ch);
+                        }
+                        '/' if !in_squote && !in_dquote && !in_line_comment
+                            && cur.ends_with('*') =>
+                        {
+                            in_block_comment = true;
+                            cur.push(ch);
+                        }
+                        '*' if in_block_comment && cur.ends_with('/') => {
+                            // 保持 in_block_comment，等 '/' 收尾
+                            cur.push(ch);
+                        }
+                        '/' if in_block_comment && cur.ends_with('*') => {
+                            in_block_comment = false;
+                            cur.push(ch);
+                        }
+                        ';' if !in_squote && !in_dquote && !in_line_comment && !in_block_comment => {
+                            parts.push(std::mem::take(&mut cur));
+                        }
+                        _ => cur.push(ch),
+                    }
+                }
+                if !cur.trim().is_empty() {
+                    parts.push(cur);
+                }
+                // 逐条过吞口后拼回（吞掉的子语句以空占位保持位次稳定不必要，
+                // 直接过滤即可——语句间顺序保留）
+                let kept: Vec<String> = parts
+                    .into_iter()
+                    .filter(|p| {
+                        let t = p.trim();
+                        if t.is_empty() {
+                            return false;
+                        }
+                        let fw = t.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+                        let pu = t.to_ascii_uppercase();
+                        let vec_guc = pu.contains("HNSW.") || pu.contains("IVFFLAT.");
+                        !((fw == "SET" && !pu.contains(" TRANSACTION") && !vec_guc)
+                            || fw == "RESET"
+                            || fw == "PRAGMA"
+                            || fw == "INSTALL"
+                            || fw == "LOAD")
+                    })
+                    .map(|p| p.trim().to_string())
+                    .collect();
+                if kept.is_empty() {
+                    return Ok(DBOutput::StatementComplete(0));
+                }
+                kept.join(";\n")
+            }
+        };
+        let sql: &str = &sql_owned;
         let first_word = sql
             .trim_start()
             .split_whitespace()
             .next()
             .unwrap_or("")
             .to_ascii_uppercase();
-        // 收窄（plan60 §9.3.8，2026-10-08）：pgvector GUC 命名空间
-        //（hnsw./ivfflat.）不吞——它们有产品级范围校验（route.rs
-        // validate_vector_index_guc），语料期望越界 statement error；
-        // 全量吞 SET 会让产品契约永远测不到（"引擎执行成功"实为 shim 吞）。
         let up = sql.to_ascii_uppercase();
         let is_vector_guc = up.contains("HNSW.") || up.contains("IVFFLAT.");
         if (first_word == "SET" && !up.contains(" TRANSACTION") && !is_vector_guc)

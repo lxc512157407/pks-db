@@ -1,7 +1,7 @@
 # plan62：SQL 快速兼容优化与缺口收编——实施方案
 
 > 日期：2026-10-10（依据 2026-10-09/10 调研轮 + 逐锚点代码核验）
-> 状态：**实施中**（2026-10-10 两批：M1 全清 + M2 全清 + M3 F-04 第一步/F-05 落地；详见 §六 收编进展）
+> 状态：**实施中**（2026-10-10 三批：M1 全清 + M2 全清 + M3 F-04①/F-05 落地 + F-02 余量归因/runner 预拆；详见 §六 收编进展）
 > 关联：plan60（SQL 标准缺口收编，主战场）/ plan61（通用残缺补充，长尾归类）/ architecture.md SQL 兼容章节 / AUDIT-SOP
 > 基线来源：plan60/plan61 状态行 + 本会话逐文件实证（`df_decorrelate.rs` / `information_schema_ext.rs` / `jsonb_functions.rs` / pgwire handlers / Cargo.toml 版本锚）+ 2026 顶会官网抓取实录（SIGMOD/VLDB 官方 accepted papers 与 program 页，PG 官方协议文档）
 
@@ -283,3 +283,30 @@ pks-sql-compat 366 绿；pks-pgwire 75 绿（一次 flaky 疑似共享 target �
   按点名逐族评估；
 - F-05 余量：改写对拍器（decorrelation 前后对拍挂 CI 可选档）；
 - M4（F-06/07/08）按触发条件，不占本期。
+
+### 2026-10-10 第三批：F-02 余量 sqltorel-ast 507 归因 + runner 块级预拆（57-🟡-5）
+
+**归因终判（台账时点对拍，防旧账立项）**：507 条指纹的主体 = 501 条
+"The context currently only supports a single SQL statement"。夜巡台账
+生成于 **09-25**，而 router 多语句拆分逻辑 **09-30**（3e7ad0d3c）才引入
+——该指纹是**已修缺陷的旧账快照**。当前代码单文件复跑（aggregates.slt）
+实证：拆分正常工作，同 SQL 报的是新形态 "could not find config namespace
+for key \"extra_float_digits\""（DF 不认 PG GUC）。**归因纪律：对台账
+指纹立项前先查台账 generated_unix vs 相关修复 commit 日期**——本批立项
+时即翻车一次（先按"拆分缺失"假设走了半程复现）。
+
+**真活账与修复（57-🟡-5）**：runner 的 SET/RESET/PRAGMA 吞口只看**块首词**
+——pgregress norm 语料的 statement ok 块常含多条语句（`\getenv` 替换产物
+`SELECT ...;` 与 `SET extra_float_digits = 0;` 同块），SET 在第二位时
+吞不到，透传 DF 报 config namespace 错。修：run() 块级预拆——顶层分号
+切分（引号/行注释/块注释感知），逐段过同款吞口（SET 非事务 + vector GUC
+收窄口径原样保留）后拼回执行。验收：aggregates + 00_test_setup 复跑
+single-statement 残留 0、SET GUC 残留 0；runner 25 测试全绿。
+
+**残余移交（语料治理面）**：`COPY aggtest FROM :'filename'`（psql 变量
+插值 `:'var'`）——SET filename 已被吞吐，报错推进到 COPY 段。这属
+normalizer 预处理层职责（`:'var'` 替换为实际路径），与 runner 吞口
+无关，登记为 F-02 B 类语料治理，不在本批范围。
+
+**验收对账（第三批）**：slt_corpus_runner 25 绿（含默认冒烟 sweep）；
+probe 探针文件与临时台账目录已清；BATCH-57 增 57-🟡-5。
