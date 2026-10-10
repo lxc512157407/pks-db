@@ -1,7 +1,7 @@
 # plan62：SQL 快速兼容优化与缺口收编——实施方案
 
 > 日期：2026-10-10（依据 2026-10-09/10 调研轮 + 逐锚点代码核验）
-> 状态：**实施中**（2026-10-10 首批：M1 全清 + M2 半清；详见 §六 收编进展）
+> 状态：**实施中**（2026-10-10 两批：M1 全清 + M2 全清 + M3 F-04 第一步/F-05 落地；详见 §六 收编进展）
 > 关联：plan60（SQL 标准缺口收编，主战场）/ plan61（通用残缺补充，长尾归类）/ architecture.md SQL 兼容章节 / AUDIT-SOP
 > 基线来源：plan60/plan61 状态行 + 本会话逐文件实证（`df_decorrelate.rs` / `information_schema_ext.rs` / `jsonb_functions.rs` / pgwire handlers / Cargo.toml 版本锚）+ 2026 顶会官网抓取实录（SIGMOD/VLDB 官方 accepted papers 与 program 页，PG 官方协议文档）
 
@@ -223,10 +223,63 @@
 pre-existing：`date_wide_window_no_false_pruning` / `probe_ctas_null_list`，
 与本批改动无关）；pks-pgwire 75 绿；pks-sql-compat 352 绿；pks-mywire 26 绿。
 
-**下批入口**（M2 余量 + M3）：
-- F-02③ Invalid function A 类候选收编（`std` 53 / `convert_tz` 41 /
-  `timestampdiff` 38 / `strcmp` 30 / `from_base64`+`to_base64` 54 /
-  `json_objectagg`+`json_arrayagg` 53 / `week` 21 / `space` 15 / `quote` 15 /
-  `sha2` 17 / `variance` 15——粗算 ~350 条，B 类 1024 条维持拒绝）；
-- F-02 挂账：X'FF' 落库形态（insert 侧）；
-- F-01（操作符部分依赖 F-04 ExprPlanner）、F-04/F-05（M3）未启动。
+### 2026-10-10 第二批：M2 全清 + M3 首两项（F-02③ / F-01 / F-05 / F-04①）
+
+**挂账① X'FF' 落库形态（F-02 挂账，insert 侧）**：根因 `decode_hex_literal`
+的 `String::from_utf8` 猜测——X'0F' 解码出 U+000F（合法 UTF-8）保真、X'FF'
+非法回退文本 "FF"，同列形态分裂（`dbg_xff_raw_bytes` 实锤 hex(b)="4646"
+双重编码）。修：**Latin-1 映射往返**（字节 → 同码位字符，JSON/UTF-8 全域
+保真）——写侧 `bytes → b as char`、读侧 `rows_batch.rs` Bytes 列含 latin1
+高半区字符时逐字符转回字节。验收 `hex_literal_bytes_roundtrip`
+（hex(X'FF')='FF'、~X'FF'=0x00 手工锚定）。
+
+**F-02③ Invalid function A 类批量（~280 条指纹面）**：
+- 聚合别名：`std`→stddev_udaf / `variance`→var_samp_udaf（with_aliases 零包装）；
+- 标量族 11 函数（`plan62_fn_batch.rs`）：strcmp/space/quote/to_base64/
+  from_base64/sha2/is_uuid/week/timestampdiff/time_format/convert_tz——
+  值语义 MySQL 手册/官方示例/NIST 向量锚定（WEEK('2008-02-20',3)=8 ISO
+  公历、TIMESTAMPDIFF(QUARTER,'2002-05-01','2001-01-01')=-5 向零截断、
+  SHA2(x'FF',224) NIST 向量 func_digest.slt:2）；
+- 日期残余：curtime/utc_date（fn_tail 批量组）。
+- 修复教训：14 位数字日期位权差一位（10^10 非 10^11）、timestampdiff
+  div_euclid 向负无穷 vs MySQL 向零截断、is_uuid hex 校验误含连字符、
+  quote 断言字面量转义——四坑均靠值级锚定测试抓出。
+
+**F-01 JSONB 类型面收编（373 条 Unsupported SQL type 指纹面）**：
+- `df_jsonop.rs` 扩展 **JSON 家族 cast 剥除**（`::jsonb`/`::json`/
+  `::jsonpath`/`::tsvector` → 剥内层表达式；JSON 文本即存储终态恒等语义）；
+- `jsonb_set`/`jsonb_insert` UDF（20+21 条指纹，PG 口径 create_missing/
+  键存在不覆盖）值级锚定；jsonpath 族按计划维持诚实拒绝。
+
+**F-05 等价语料基建（M3 首项落地）**：
+- `tests/sql_equiv_corpus.rs`：17 族等价语句对 ≥100 对（交换律/谓词等价类/
+  一元+剥除/撞名投影/JSON 操作符/GROUP_CONCAT SEPARATOR/子查询/ORDER BY
+  位置/聚合面/BETWEEN 边界/LIKE 冗余），4 测试全绿；
+- **对拍器抓出真 bug 并修复**：SQL 三值 NULL 逻辑缺口——`<>`/`NOT IN`/
+  `NOT LIKE`/`NOT (expr)` 对 NULL 行错放（引擎 `$ne`/`$not` Mongo 语义含
+  NULL，SQL 应排除）。修 SQL 翻译层（`translator_filters/entry.rs`）：
+  负谓词 merge_filter 加 `$is_null:false` 护栏 + `NOT` 叶子取反下推互补
+  比较（`>`→`<=`，德摩根到叶子）；AND/OR 组合 fail-closed 回退 DF；
+- **挂账（上游）**：DF 55 `negate_clause`（expr_simplifier.rs:1429）德摩根
+  变形对三值 NULL 不保真（NOT(A AND B)→(NOT A) OR (NOT B) 在 NULL 参与时
+  语义分裂，`dbg_not_and_explain` 实锤）——NOT(AND/OR) 对拍面整体排除，
+  等 DF 上游修正后重新纳入。
+
+**F-04 第一步：JSON 操作符 ExprPlanner 迁移（P1 架构性启动）**：
+- `router/pks_expr_planner.rs`：`PksExprPlanner::plan_binary_op` 拦截
+  `->`/`->>`/`#>`/`#>>`/`@>`/`<@` 六算子 → jsonb UDF 调用（官方扩展点路线）；
+- 注册：`SessionStateBuilder::with_expr_planners`（取默认列表+追加）；
+- **迁移纪律**：df_jsonop AST 文本改写保留为 fallback 一个版本周期，
+  planner 与 fallback 幂等共存（改写产物同形），df_jsonop 13 测试零回退。
+
+**验收对账（第二批）**：pks-datafusion lib 831 绿（2 pre-existing 同首批）；
+pks-sql-compat 366 绿；pks-pgwire 75 绿（一次 flaky 疑似共享 target 干扰，
+重跑 2 次稳定）；pks-mywire 26 绿；sql_equiv_corpus 4 绿；文档门禁过。
+
+**下批入口**（M3 余量 + M4）：
+- F-04 第二三步：TypePlanner（DATETIME/TINYINT 映射）+ RelationPlanner
+  （PIVOT/UNPIVOT 接通，DF 55 上游就绪）；df_jsonop fallback 观察期后删除；
+- F-02 余量：sqltorel-ast 507 / 物理算子 67 / 窗口 RESPECT NULLS 52——
+  按点名逐族评估；
+- F-05 余量：改写对拍器（decorrelation 前后对拍挂 CI 可选档）；
+- M4（F-06/07/08）按触发条件，不占本期。
