@@ -337,14 +337,50 @@ impl PksEngine {
         })?;
 
         if self.regions.memory {
-            // 内存模式：无文件语义，沿用原地重建（清空索引 + 按 live 重放）。
-            // 内存模式无崩溃恢复语义，进程退出即数据全失，不构成持久化丢库。
-            self.reset_index_only()?;
+            // 内存模式：**shadow 重建 + 原子换入**（56-🔴-1 根修，2026-10-10）。
+            //
+            // 旧实现 reset_index_only() 先清全部 ns 的 index/record_count，再逐条
+            // 重放——重放窗口（数万条 payload IO，秒级）内读路径（get/scan/count
+            // 均不取 write_barrier 读锁，只有写路径取）看到的是空/半建索引：
+            // SLT 长只读序列随机漂移空表（BATCH-56 56-🔴-1，~60s GC 周期性爆发）。
+            //
+            // 新实现对齐磁盘模式"产物先行、原子换入"哲学：先为每表新建
+            // shadow NamespaceRuntime（读路径不可见——尚未挂进 namespaces），
+            // live 重放全部进 shadow（recovery 同款内核，不写 journal 不触碰
+            // 旧索引），完成后一次写锁换入 + 刷新 lookup cache。
+            // 读路径任意瞬间要么见旧完整索引、要么见新完整索引，永无中间态。
+            // 内存模式无崩溃恢复语义的注释保留：本修不改持久化语义，只改
+            // 并发可见性。
+            use std::sync::atomic::Ordering;
+            let num_shards = self.index_shard_count();
+            // shadow 集：(ns_id, name, 全新 runtime)。以当前权威映射为基准——
+            // 旧 runtime 不可变字段（id/name/indexed_fields）原样携带。
+            let mut shadows: Vec<(u16, String, Arc<NamespaceRuntime>)> = Vec::new();
+            {
+                let namespaces = self.namespaces.read();
+                for ns in namespaces.values() {
+                    shadows.push((
+                        ns.id,
+                        ns.name.clone(),
+                        Arc::new(NamespaceRuntime::new_with_indexed_fields(
+                            ns.id,
+                            ns.name.clone(),
+                            &ns.indexed_fields,
+                            num_shards,
+                        )),
+                    ));
+                }
+            }
+            // id → shadow 直查表（重放热路径免线性扫）
+            let mut by_id: HashMap<u16, Arc<NamespaceRuntime>> =
+                HashMap::with_capacity(shadows.len());
+            for (_, _, rt) in &shadows {
+                by_id.insert(rt.id, Arc::clone(rt));
+            }
+            // live 重放进 shadow（复用 recovery 内核语义：index.replace +
+            // live_keys + record_count + field_indexes，不写 journal）
             for ((ns_id, key), (ptr, len)) in &live {
-                let name = match self.namespace_current_name(*ns_id) {
-                    Some(n) => n,
-                    None => continue,
-                };
+                let Some(ns) = by_id.get(ns_id) else { continue };
                 let payload = match self.regions.read_payload_at(*ptr, *len) {
                     Ok(p) => p,
                     Err(e) => {
@@ -352,33 +388,62 @@ impl PksEngine {
                         continue;
                     }
                 };
-                if let Ok(rec) = format::decode_record(&payload) {
-                    match rec {
-                        format::Record::Insert { value, .. } => {
-                            let _ = self.insert_unlocked(&name, key, &value);
+                match format::decode_record(&payload) {
+                    Ok(format::Record::Insert { value, .. }) => {
+                        let result = ns.index.replace(key, *ptr, |_| None);
+                        ns.live_keys.insert(key.clone());
+                        if matches!(result, crate::bitcask::index::ReplaceResult::Inserted) {
+                            ns.record_count.fetch_add(1, Ordering::AcqRel);
                         }
-                        format::Record::VLogInsert {
-                            vlog_segment,
-                            vlog_offset,
-                            vlog_value_len,
-                            ..
-                        } => {
-                            let vref = crate::bitcask::vlog::VLogRef {
-                                segment_id: vlog_segment,
-                                offset: vlog_offset,
-                                value_len: vlog_value_len,
-                            };
-                            if let Ok(v) = self.vlog.read(&vref) {
-                                let _ = self.insert_unlocked(&name, key, &v);
+                        ns.field_indexes.write().insert_record(&value, *ptr);
+                    }
+                    Ok(format::Record::VLogInsert {
+                        vlog_segment,
+                        vlog_offset,
+                        vlog_value_len,
+                        ..
+                    }) => {
+                        let vref = crate::bitcask::vlog::VLogRef {
+                            segment_id: vlog_segment,
+                            offset: vlog_offset,
+                            value_len: vlog_value_len,
+                        };
+                        match self.vlog.read(&vref) {
+                            Ok(v) => {
+                                let result = ns.index.replace(key, *ptr, |_| None);
+                                ns.live_keys.insert(key.clone());
+                                if matches!(
+                                    result,
+                                    crate::bitcask::index::ReplaceResult::Inserted
+                                ) {
+                                    ns.record_count.fetch_add(1, Ordering::AcqRel);
+                                }
+                                ns.field_indexes.write().insert_record(&v, *ptr);
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, "compact vlog re-read failed; record skipped");
                             }
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
             }
+            // 原子换入：一次写锁内替换全部 runtime + 权威名映射 + 无锁读缓存。
+            // 换入前读路径见旧索引（完整），换入后见新索引（完整）。
+            {
+                let mut namespaces = self.namespaces.write();
+                namespaces.clear();
+                let mut names = self.namespace_names.write();
+                names.clear();
+                for (id, name, rt) in shadows {
+                    names.insert(name, id);
+                    namespaces.insert(id, rt);
+                }
+            }
+            self.refresh_ns_lookup_cache();
             self.regions.sync()?;
             self.vlog.sync()?;
-            tracing::info!("compact(A-44): space reclamation completed (memory mode)");
+            tracing::info!("compact(A-44): space reclamation completed (memory mode, shadow-swap)");
             return Ok(());
         }
 

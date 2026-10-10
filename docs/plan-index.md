@@ -65,6 +65,7 @@
 | plan59-columnar-vector-fullchain.md | 列存 VECTOR 列全链工程 | planned | - | 2026-09-25 | |
 | plan60-sql-standard-gap-remediation.md | SQL 标准覆盖缺口收编（实施） | in-progress | - | 2026-10-09 | §9.3.8 pgvector 二波入库（359/361），plan 仍 in-progress（其余 G 项） |
 | plan61-universal-db-final-gaps.md | 通用数据库最终残缺补充 | in-progress | - | 2026-10-08 | §六 收口中（0dde234cc / 5bfc500ee） |
+| plan62-sql-compat-acceleration.md | SQL 快速兼容优化与缺口收编（F-01~F-06） | in-progress | - | 2026-10-10 | 首批 M1 全清 + M2 半清（§六 收编进展）；登记行系代录 plan62 文件头（同事 WIP 提交被注册簿门拦，信息照抄其头部无增删） |
 
 ## 状态分布速记（2026-10-08 首建时点）
 
