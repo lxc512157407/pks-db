@@ -153,7 +153,9 @@
 | 模块 | 职责 |
 |:---|:---|
 | `crates/pks-sql-compat/src/parser/` + `translator/` + `translator_filters/` | SQL 解析 → DSQP 方言归一翻译 |
+| `crates/pks-sql-compat/src/functions.rs` + 函数族模块 | SQL 函数扩展主模块（类型系统配套函数面入口） |
 | `crates/pks-sql-compat/src/math_functions/` / `date_functions/` / `decimal_functions.rs` / `jsonb_functions.rs` / `array_enum_uuid_functions.rs` / `spatial_functions.rs` / `vector_sql_functions.rs` | 兼容函数族（数学/日期/Decimal/JSONB/数组枚举 UUID/空间/向量） |
+| `crates/pks-sql-compat/src/lib_impl/` | lib.rs 实现域（plugin 路径 = pgwire/MCP，只有 DSQP 执行层无 DataFusion）：`ddl` / `dml_enh`（转译器表达不了的 DML 引擎原语等价编排）/ `merge`（MERGE INTO 编排）/ `update_semantics`（plan62 F-03：0 行命中 no-op + 赋值列校验）/ `plugin` / 集成测试 |
 
 ### pks-datafusion — DataFusion 集成
 
