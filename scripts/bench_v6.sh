@@ -18,7 +18,19 @@ echo "$(date) | BIN=$BIN (built $BT)" | tee -a "$LOG"
 
 valid_ledger() {
   local d="$1"
-  [ -f "$d/slt-ledger-latest.json" ] && [ "$(wc -c < "$d/slt-ledger-latest.json")" -ge 5000 ]
+  [ -f "$d/slt-ledger-latest.json" ] || return 1
+  [ "$(wc -c < "$d/slt-ledger-latest.json")" -ge 5000 ] || return 1
+  # §9.3.13/§9.3.14 编排教训固化（体积门曾连放 5 次残账/假账）：
+  # ①文件数=清单数（挡截断：chunk05 26/30、chunk06 5/30 漏检）
+  # ②elapsed_secs>=60（挡假账：残留 -partial 被 SLT_RESUME 回载 2 秒
+  #   产出 elapsed=0 的"满额假完整账"，见 archive-v6-fake-resume-artifacts）
+  node -e '
+    const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const spec = (j.files_spec || "").split(",").filter(s => s.trim()).length;
+    const files = (j.files || []).length;
+    const ok = spec > 0 && files === spec && (j.elapsed_secs || 0) >= 60;
+    process.exit(ok ? 0 : 1);
+  ' "$d/slt-ledger-latest.json" 2>/dev/null
 }
 
 export SLT_RESUME=1
