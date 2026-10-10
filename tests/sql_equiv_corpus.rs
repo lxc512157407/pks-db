@@ -336,10 +336,12 @@ async fn equiv_corpus_120_pairs() {
     }
     // NOT 组合（AND/OR）：**明确排除出对拍面**——DF 55 negate_clause 德摩根
     // 规则对三值 NULL 不保真（上游行为：NOT(a>k AND b=j) → a<=k OR b!=j，
-    // dbg_not_and_explain 实锤 NULL 行语义分裂），且 DSQP 侧 NOT(AND/OR)
-    // 已 fail-closed 回退 DF，但回退后仍命中同一上游规则——两形态无论走
-    // 哪条路径都命中同一不保真变形，对拍必失配。这是 DF 上游语义缺口
-    // （挂账：datafusion-optimizer negate_clause 三值 NULL），非本仓可修。
+    // 复现：EXPLAIN SELECT ... WHERE NOT (a > 0 AND b = 1) 的 logical_plan
+    // 直接显示变形产物；最小集 (NULL,NULL)/(5,1)/(5,0) 三行两形态结果
+    // 分裂为 [0,2] vs []），且 DSQP 侧 NOT(AND/OR) 已 fail-closed 回退 DF，
+    // 但回退后仍命中同一上游规则——两形态无论走哪条路径都命中同一不保真
+    // 变形，对拍必失配。这是 DF 上游语义缺口（挂账：datafusion-optimizer
+    // negate_clause 三值 NULL，BATCH-57 57-🟠-2），非本仓可修。
     // 保留 NOT 叶子族（13 上半）验证 DSQP 侧修复；AND/OR 组合面等待上游。
 
     // ── 族 14：IS NULL 互换（NOT IS NULL ↔ IS NOT NULL）──

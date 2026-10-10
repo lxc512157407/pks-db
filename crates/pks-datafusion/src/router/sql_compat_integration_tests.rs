@@ -3050,8 +3050,8 @@ async fn bytes_bitnot_end_to_end() {
     // ~vbin → bytes_bitnot(hex(vbin))：0x0F 按字节取反 = 0xF0。
     // 大写口径 = MySQL HEX()（对字节串产大写 hex；hex.rs Binary 分支大写）。
     // 注：X'0F' 落库为 Binary（D9 raw=[15] 实证）；X'FF' 形态经 parser 落
-    // Utf8 文本是 insert 侧缺口（dbg_btj_columns：hex(b)="4646" 双重编码
-    // 实锤）——挂账 F-02 收尾批，不在本断言面。
+    // Utf8 文本是 insert 侧缺口（曾实测 hex(b)="4646" 双重编码——latin1
+    // 往返修复前的旧行为，已修）——挂账 F-02 收尾批，不在本断言面。
     let rows = query_rows_as(
         &router,
         "SELECT HEX(~vbin) AS r FROM bt WHERE id = 1",

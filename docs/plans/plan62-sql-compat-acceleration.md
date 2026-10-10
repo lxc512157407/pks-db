@@ -227,11 +227,11 @@ pre-existing：`date_wide_window_no_false_pruning` / `probe_ctas_null_list`，
 
 **挂账① X'FF' 落库形态（F-02 挂账，insert 侧）**：根因 `decode_hex_literal`
 的 `String::from_utf8` 猜测——X'0F' 解码出 U+000F（合法 UTF-8）保真、X'FF'
-非法回退文本 "FF"，同列形态分裂（`dbg_xff_raw_bytes` 实锤 hex(b)="4646"
-双重编码）。修：**Latin-1 映射往返**（字节 → 同码位字符，JSON/UTF-8 全域
-保真）——写侧 `bytes → b as char`、读侧 `rows_batch.rs` Bytes 列含 latin1
-高半区字符时逐字符转回字节。验收 `hex_literal_bytes_roundtrip`
-（hex(X'FF')='FF'、~X'FF'=0x00 手工锚定）。
+非法回退文本 "FF"，同列形态分裂（曾实测 hex(b)="4644" 双重编码——
+X'FF' 文本化后 hex 再编码的旧行为）。修：**Latin-1 映射往返**（字节 →
+同码位字符，JSON/UTF-8 全域保真）——写侧 `bytes → b as char`、读侧
+`rows_batch.rs` Bytes 列含 latin1 高半区字符时逐字符转回字节。验收
+`hex_literal_bytes_roundtrip`（hex(X'FF')='FF'、~X'FF'=0x00 手工锚定）。
 
 **F-02③ Invalid function A 类批量（~280 条指纹面）**：
 - 聚合别名：`std`→stddev_udaf / `variance`→var_samp_udaf（with_aliases 零包装）；
@@ -262,8 +262,8 @@ pre-existing：`date_wide_window_no_false_pruning` / `probe_ctas_null_list`，
   比较（`>`→`<=`，德摩根到叶子）；AND/OR 组合 fail-closed 回退 DF；
 - **挂账（上游）**：DF 55 `negate_clause`（expr_simplifier.rs:1429）德摩根
   变形对三值 NULL 不保真（NOT(A AND B)→(NOT A) OR (NOT B) 在 NULL 参与时
-  语义分裂，`dbg_not_and_explain` 实锤）——NOT(AND/OR) 对拍面整体排除，
-  等 DF 上游修正后重新纳入。
+  语义分裂；EXPLAIN 计划泄露 + 最小集三行复现，BATCH-57 57-🟠-2）——
+  NOT(AND/OR) 对拍面整体排除，等 DF 上游修正后重新纳入。
 
 **F-04 第一步：JSON 操作符 ExprPlanner 迁移（P1 架构性启动）**：
 - `router/pks_expr_planner.rs`：`PksExprPlanner::plan_binary_op` 拦截
