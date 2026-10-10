@@ -8,4 +8,6 @@ pub mod dml_enh;
 pub mod merge;
 #[cfg(all(test, feature = "datafusion-integration"))]
 pub mod compat_integration_tests;
+#[cfg(feature = "sql-compat")]
+pub mod update_semantics;
 pub mod plugin;

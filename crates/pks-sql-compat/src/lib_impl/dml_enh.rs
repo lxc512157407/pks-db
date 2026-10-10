@@ -377,6 +377,36 @@ impl SqlCompatPlugin {
             None => return SqlResponse::error("UPDATE must include a WHERE clause (to prevent full-table update)".into()),
         };
 
+        // F-03② 表达式赋值路径的列存在性校验（plan62）：与直译路径
+        // （translator entry.rs UPDATE 分支）同语义——SET 引用 schema 外列
+        // 显式拒绝，而非 eval 后静默写偏。
+        {
+            let schema_cols = self
+                .db
+                .entity_graph_handle()
+                .get(&table_name)
+                .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+            let mut set_cols = std::collections::HashSet::new();
+            for a in &update.assignments {
+                match extract_target_column(&a.target) {
+                    Ok(c) => {
+                        set_cols.insert(c);
+                    }
+                    Err(e) => return SqlResponse::error(format!("UPDATE: {e}")),
+                }
+            }
+            let data = serde_json::Map::from_iter(
+                set_cols.into_iter().map(|c| (c, serde_json::Value::Null)),
+            );
+            if let Err(e) = crate::lib_impl::update_semantics::validate_update_columns(
+                &table_name,
+                &data,
+                schema_cols.as_deref(),
+            ) {
+                return SqlResponse::error(e);
+            }
+        }
+
         // 1) 取匹配行（SELECT * FROM t WHERE <sel>）
         let select_sql = format!("SELECT * FROM {} WHERE {}", table_name, where_sql);
         let rows = match self.run_select(&select_sql).await {

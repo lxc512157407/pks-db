@@ -55,6 +55,15 @@ impl Dialect for PksDialect {
         true
     }
 
+    /// 开启 `<<` / `>>` 移位操作符解析（plan62 F-02①，mysql-mtr func_op/
+    /// parser_precedence/func_bitwise_ops 语料 246 条族）。PG 方言默认关——
+    /// sqlparser 把该 token 映射为 `PGBitwiseShiftLeft/Right` AST，DF 55
+    /// `parse_sql_binary_op` 对这两个变体有映射臂（→ `Operator::BitwiseShift*`，
+    /// 整数域 coercion 由 DF 收口），开起来零副作用；不开则 `1 << 2` 解析即炸。
+    fn supports_bitwise_shift_operators(&self) -> bool {
+        true
+    }
+
     // Dialect trait 的三个必需方法（无默认实现），行为与 PostgreSqlDialect 一致
     fn is_delimited_identifier_start(&self, ch: char) -> bool {
         PostgreSqlDialect {}.is_delimited_identifier_start(ch)

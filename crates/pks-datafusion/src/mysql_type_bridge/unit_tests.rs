@@ -324,16 +324,19 @@ fn bytes_bitop_udf_semantics() {
         ],
         arg_fields: vec![],
         number_rows: 1,
-        return_field: Arc::new(Field::new("o", DataType::Utf8, true)),
+        return_field: Arc::new(Field::new("o", DataType::Binary, true)),
         config_options: Arc::new(datafusion::config::ConfigOptions::default()),
     };
+    // plan62 F-02① 出参改 Binary（MySQL 字节串语义，修 HEX() 双重编码：
+    // 0x31 | 0x3139 = 0x3139 → 字节 [0x31, 0x39]；HEX(字节串) 才产 "3139"，
+    // 首版 hex 文本出参被外层 HEX 再编码为 "33313339"）
     match udf.invoke_with_args(mk(Some("31"), Some("3139"), 1)).expect("invoke") {
-        ColumnarValue::Scalar(ScalarValue::Utf8(Some(h))) => assert_eq!(h, "3139"),
-        o => panic!("hex 文本出参: {o:?}"),
+        ColumnarValue::Scalar(ScalarValue::Binary(Some(bs))) => assert_eq!(bs, vec![0x31, 0x39]),
+        o => panic!("字节串出参: {o:?}"),
     }
     // NULL 传播
     match udf.invoke_with_args(mk(None, Some("31"), 0)).expect("null") {
-        ColumnarValue::Scalar(ScalarValue::Utf8(None)) => {}
+        ColumnarValue::Scalar(ScalarValue::Binary(None)) => {}
         o => panic!("NULL 入 NULL 出: {o:?}"),
     }
 }
@@ -406,5 +409,39 @@ fn text_bridge_strnum_bitop() {
     assert_eq!(
         rewrite_bit_arith_text_sql("select 0+x''", &cols),
         "select 0+CAST(CONV('',16,10) AS BIGINT)"
+    );
+}
+
+/// plan62 F-02① 一元位非文本桥改写（~atom → bit_not/bytes_bitnot）。
+/// 期望值手工锚定（MySQL 语义）：~5 = -6（i64 取反 -x-1）；
+/// ~0x0F = bytes_bitnot('0f')；~vbin = bytes_bitnot(hex(vbin))。
+#[test]
+fn bitnot_text_rewrite_forms() {
+    use super::rewrite_bit_arith_text_sql;
+    let cols = vec!["vbin".to_string()];
+    // 整数字面量 → bit_not
+    assert_eq!(
+        rewrite_bit_arith_text_sql("select ~5", &cols),
+        "select bit_not(5)"
+    );
+    // Bytes 列 → bytes_bitnot(hex(col))
+    assert_eq!(
+        rewrite_bit_arith_text_sql("select ~vbin from t", &cols),
+        "select bytes_bitnot(hex(vbin)) from t"
+    );
+    // 0x 前缀 → bytes_bitnot
+    assert_eq!(
+        rewrite_bit_arith_text_sql("select ~0x0F", &cols),
+        "select bytes_bitnot('0f')"
+    );
+    // b'位串' → bytes_bitnot（位值 hex 化）
+    assert_eq!(
+        rewrite_bit_arith_text_sql("select ~b'101'", &cols),
+        "select bytes_bitnot('5')"
+    );
+    // 无 Bytes 语境的通用兜底（cols 为空）：~col → bit_not(col)
+    assert_eq!(
+        rewrite_bit_arith_text_sql("select ~icol from t", &[]),
+        "select bit_not(icol) from t"
     );
 }

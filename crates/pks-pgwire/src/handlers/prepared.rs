@@ -29,7 +29,7 @@ impl QueryParser for PksQueryParser {
     where
         C: pgwire::api::ClientInfo + Unpin + Send + Sync,
     {
-        // v1.1：Query/DML/DDL 三类放行（EXPLAIN/SHOW/BEGIN 仍拒），真正执行在
+        // v1.1：Query/DML/DDL 三类放行，真正执行在
         // do_query 的 route_and_execute；Parse 阶段只做分类校验。
         // v1.2：目录查询（pg_catalog/information_schema/version）在 Parse 阶段
         // 放行——classify 对带 ::regnamespace cast/format() 等目录专用语法会
@@ -37,7 +37,12 @@ impl QueryParser for PksQueryParser {
         // 扩展协议客户端（sqlsmith/libpq）就到不了执行阶段。
         // SET/RESET 同理（sqlsmith dut 连接先打 3 条 SET；执行阶段网关已兜，
         // Parse 阶段必须同步放行——扩展协议的 SET 也过这里）。
-        if is_catalog_query(sql) || is_session_command(sql) {
+        // plan62 F-03③：SHOW/EXPLAIN 同道放行（执行阶段 SHOW 网关直出 /
+        // EXPLAIN 走 DF 计划直出，事务内 EXPLAIN 执行期拒绝）。
+        if is_catalog_query(sql)
+            || is_session_command(sql)
+            || lower_starts_with_any(sql, &["show ", "explain ", "desc ", "describe "])
+        {
             // 目录/会话命令的结果 schema 由网关直出时构造；Parse 阶段留空列集
             // （Describe 回空，Bind/Execute 走 do_query 网关拿真结果）
             return Ok(PksPrepared {
@@ -50,12 +55,13 @@ impl QueryParser for PksQueryParser {
         if matches!(category, SqlCategory::Unsupported) {
             return Err(user_error(
                 SQLSTATE_NOT_SUPPORTED,
-                "unsupported statement: v1.1 allows Query/DML/DDL only",
+                "unsupported statement: v1.1 allows Query/DML/DDL/EXPLAIN only",
             ));
         }
         // plan-only（不执行）：与 PG Parse 语义对齐（analyze 拿目标列）。
         // 写语句（DML/DDL）无结果集 schema，fields 留空——Describe 回空列集，
-        // CommandComplete 由执行阶段产出。
+        // CommandComplete 由执行阶段产出。EXPLAIN/SHOW 的 schema 由执行阶段
+        // 直出（Parse 留空，同目录网关口径）。
         let fields: Arc<Vec<FieldInfo>> = match category {
             SqlCategory::Query => {
                 let df = principal_context::scope_with_auth(
@@ -215,6 +221,7 @@ pub(crate) async fn run_filled_ast(
         S::Query(_) => super::SqlCategory::Query,
         S::Insert(_) | S::Update(_) | S::Delete(_) | S::Merge(_) => super::SqlCategory::Dml,
         S::CreateTable(_) | S::Drop { .. } | S::CreateIndex(_) | S::AlterTable(_) => super::SqlCategory::Ddl,
+        S::Explain { .. } => super::SqlCategory::Explain,
         _ => super::SqlCategory::Unsupported,
     };
     match category {
@@ -245,9 +252,21 @@ pub(crate) async fn run_filled_ast(
             let tag = super::execute_write_with_stmt(db, Some(router), sql, Some(stmt)).await?;
             Ok(vec![Response::Execution(tag)])
         }
+        // plan62 F-03③：EXPLAIN 放行（MVP 只放自动提交，事务内拒绝——
+        // 与 simple 路径 route_and_execute 的 Explain 臂同语义）。
+        super::SqlCategory::Explain => {
+            if router.active_txn().is_some() {
+                return Err(super::user_error(
+                    super::SQLSTATE_NOT_SUPPORTED,
+                    "EXPLAIN inside a transaction block is not supported yet",
+                ));
+            }
+            let (fields, rows) = super::plan_and_execute(ctx, sql, max_rows).await?;
+            Ok(vec![super::query_response(fields, rows)])
+        }
         super::SqlCategory::Unsupported => Err(super::user_error(
             super::SQLSTATE_NOT_SUPPORTED,
-            "unsupported statement: v1.2 allows Query/DML/DDL/txn-commands",
+            "unsupported statement: v1.3 allows Query/DML/DDL/EXPLAIN/txn-commands",
         )),
     }
 }

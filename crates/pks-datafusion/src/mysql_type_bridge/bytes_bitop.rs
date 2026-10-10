@@ -61,40 +61,78 @@ impl ScalarUDFImpl for BytesBitopUdf {
     fn signature(&self) -> &Signature {
         static SIG: std::sync::OnceLock<Signature> = std::sync::OnceLock::new();
         SIG.get_or_init(|| {
-            Signature::uniform(
-                3,
-                vec![DataType::Utf8, DataType::Utf8, DataType::Int64],
+            // plan62 F-02① 修正：uniform(3, [Utf8, Utf8, Int64]) 是「三参同型」
+            // 语义——('hex','hex',0) 混合型永不匹配 → 规划期被常量折叠为 NULL
+            //（EXPLAIN 实锤 Projection: Utf8(NULL)，49R 首版只断言改写文本
+            // 未跑执行，死代码冒充修复）。改 one_of：前两参 Utf8、第三参 Int64。
+            Signature::one_of(
+                vec![datafusion::logical_expr::TypeSignature::Exact(vec![
+                    DataType::Utf8,
+                    DataType::Utf8,
+                    DataType::Int64,
+                ])],
                 Volatility::Immutable,
             )
         })
     }
     fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
-        Ok(DataType::Utf8)
+        // plan62 F-02①：字节串出参（Binary）——HEX() 消费字节串产 hex 文本，
+        // 裸位运算输出=字节串本体（MySQL VARBINARY 语义）。
+        Ok(DataType::Binary)
     }
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
-        let pick = |i: usize| -> Option<String> {
-            match args.args.get(i)? {
-                ColumnarValue::Scalar(ScalarValue::Utf8(s)) => s.clone(),
-                ColumnarValue::Scalar(ScalarValue::Int64(k)) => {
-                    Some(k.as_ref().map(|v| v.to_string()).unwrap_or_default()) // op 参防御（不会走到）
+        // plan62 F-02① 补列形态：hex(col) 作为参数是 Array（标量-only 首版
+        // 对列值直出 NULL——dbg_column_hex_feed 实锤）。逐行求值后统一产出。
+        let utf8_inner =
+            |v: ScalarValue| -> Option<String> {
+                match v {
+                    ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => Some(s),
+                    _ => None,
                 }
-                _ => None,
+            };
+        let text_at = |i: usize| -> (usize, Box<dyn Fn(usize) -> Option<String> + '_>) {
+            match args.args.get(i) {
+                Some(ColumnarValue::Array(arr)) => {
+                    let n = arr.len();
+                    let arr2 = Arc::clone(arr);
+                    (n, Box::new(move |r: usize| {
+                        ScalarValue::try_from_array(arr2.as_ref(), r)
+                            .ok()
+                            .and_then(utf8_inner)
+                    }))
+                }
+                Some(ColumnarValue::Scalar(s)) => {
+                    let sv = utf8_inner(s.clone());
+                    (1usize, Box::new(move |_r: usize| sv.clone()))
+                }
+                None => (1usize, Box::new(|_r: usize| None)),
             }
         };
+        let (len_a, at_a) = text_at(0);
+        let (len_b, at_b) = text_at(1);
+        let len = len_a.max(len_b);
         let op = match args.args.get(2) {
             Some(ColumnarValue::Scalar(ScalarValue::Int64(Some(k)))) => *k,
-            _ => return Ok(ColumnarValue::Scalar(ScalarValue::Utf8(None))),
+            _ => return Ok(ColumnarValue::Scalar(ScalarValue::Binary(None))),
         };
-        let (Some(a), Some(b)) = (pick(0), pick(1)) else {
-            return Ok(ColumnarValue::Scalar(ScalarValue::Utf8(None)));
-        };
-        let (Some(ab), Some(bb)) = (hex_to_bytes(&a), hex_to_bytes(&b)) else {
-            return Ok(ColumnarValue::Scalar(ScalarValue::Utf8(None)));
-        };
-        let out = bytes_bitop(&ab, &bb, op.clamp(0, 2) as u8);
-        Ok(ColumnarValue::Scalar(ScalarValue::Utf8(Some(bytes_to_hex(
-            &out,
-        )))))
+        // plan62 F-02① 出参改 Binary（MySQL 字节串语义）：HEX(bytes_bitop(...))
+        // 消费字节串产 hex 文本（hex.rs ScalarValue::Binary 分支）——首版产
+        // hex 文本被外层 HEX 再编码（ATOM=30303036，期望 0F；49R 只断言改写
+        // 文本未跑执行的双重编码实锤）。
+        let mut outs: Vec<Option<Vec<u8>>> = Vec::with_capacity(len);
+        for i in 0..len {
+            let out = at_a(i)
+                .and_then(|a| hex_to_bytes(&a))
+                .zip(at_b(i).and_then(|b| hex_to_bytes(&b)))
+                .map(|(ab, bb)| bytes_bitop(&ab, &bb, op.clamp(0, 2) as u8));
+            outs.push(out);
+        }
+        if len == 1 {
+            return Ok(ColumnarValue::Scalar(ScalarValue::Binary(outs.remove(0))));
+        }
+        let vals: Vec<ScalarValue> = outs.into_iter().map(ScalarValue::Binary).collect();
+        let arr = ScalarValue::iter_to_array(vals)?;
+        Ok(ColumnarValue::Array(arr))
     }
 }
 
@@ -180,3 +218,137 @@ pub(crate) fn is_numeric(dt: Option<&DataType>) -> bool {
 // —— 规则实现完毕（无占位；is_binary 判定随 BIT 分支移交文本层删除）——
 
 // —— 文本层 BIT 算术桥接（BATCH-49 双层架构的另一半）—————————————
+
+// ── 位非 UDF 对（plan62 F-02①，mysql-mtr func_bitwise_ops 语料 ~ 面 15 条
+// + Bytes 列 ~vbin coercion 面）—————————————————————————————
+// DF 55 无 BitwiseNot 一元（"Unsupported SQL unary operator BitwiseNot"），
+// 文本桥把 `~atom` 改写为本 UDF 调用：
+// - bit_not(x)：整数域。MySQL `~x` = 64 位取反（u64 语义），i64 解释下
+//   = Rust `!x`（-x-1）；NULL 入 → NULL 出。
+// - bytes_bitnot(hex)：字节串域。按字节取反（VARBINARY 语义），hex 文本
+//   入 → hex 文本出；非 hex 文本 → NULL（防御面，与 bytes_bitop 同口径）。
+
+/// 整数域位非（`~x` 改写目标）。
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) struct BitNotUdf;
+
+impl ScalarUDFImpl for BitNotUdf {
+    fn name(&self) -> &str {
+        "bit_not"
+    }
+    fn signature(&self) -> &Signature {
+        static SIG: std::sync::OnceLock<Signature> = std::sync::OnceLock::new();
+        SIG.get_or_init(|| Signature::numeric(1, Volatility::Immutable))
+    }
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Int64)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let Some(arg) = args.args.first() else {
+            return plan_err!("bit_not() requires exactly 1 argument");
+        };
+        let len = match arg {
+            ColumnarValue::Array(arr) => arr.len(),
+            ColumnarValue::Scalar(_) => 1,
+        };
+        let mut out = Vec::with_capacity(len);
+        for i in 0..len {
+            let v = match arg {
+                ColumnarValue::Scalar(s) => s.clone(),
+                ColumnarValue::Array(arr) => ScalarValue::try_from_array(arr, i)?,
+            };
+            let n = match &v {
+                ScalarValue::Int8(Some(x)) => Some(*x as i64),
+                ScalarValue::Int16(Some(x)) => Some(*x as i64),
+                ScalarValue::Int32(Some(x)) => Some(*x as i64),
+                ScalarValue::Int64(Some(x)) => Some(*x),
+                ScalarValue::UInt8(Some(x)) => Some(*x as i64),
+                ScalarValue::UInt16(Some(x)) => Some(*x as i64),
+                ScalarValue::UInt32(Some(x)) => Some(*x as i64),
+                ScalarValue::UInt64(Some(x)) => Some(*x as i64),
+                _ => None,
+            };
+            out.push(ScalarValue::Int64(n.map(|x| !x)));
+        }
+        if len == 1 {
+            Ok(ColumnarValue::Scalar(out.remove(0)))
+        } else {
+            let arr = ScalarValue::iter_to_array(out.into_iter())?;
+            Ok(ColumnarValue::Array(arr))
+        }
+    }
+}
+
+/// 字节串域位非（`~vbin` 改写目标）：hex 文本入 → 按字节取反 → hex 文本出。
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) struct BytesBitnotUdf;
+
+impl ScalarUDFImpl for BytesBitnotUdf {
+    fn name(&self) -> &str {
+        "bytes_bitnot"
+    }
+    fn signature(&self) -> &Signature {
+        static SIG: std::sync::OnceLock<Signature> = std::sync::OnceLock::new();
+        SIG.get_or_init(|| Signature::uniform(1, vec![DataType::Utf8], Volatility::Immutable))
+    }
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        // plan62 F-02①：字节串出参（与 bytes_bitop 同改——HEX() 消费字节串）。
+        Ok(DataType::Binary)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        // 列形态（hex(col) 产出数组）逐行求值；标量形态直出。
+        // Box<dyn Fn> 统一两分支闭包类型；Utf8 变体解双层 Option。
+        let utf8_inner =
+            |v: ScalarValue| -> Option<String> {
+                match v {
+                    ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => Some(s),
+                    _ => None,
+                }
+            };
+        let (len, at): (usize, Box<dyn Fn(usize) -> Option<String> + '_>) = match args.args.first()
+        {
+            Some(ColumnarValue::Array(arr)) => {
+                let n = arr.len();
+                let arr2 = Arc::clone(arr);
+                (
+                    n,
+                    Box::new(move |i: usize| {
+                        ScalarValue::try_from_array(arr2.as_ref(), i)
+                            .ok()
+                            .and_then(utf8_inner)
+                    }),
+                )
+            }
+            Some(ColumnarValue::Scalar(s)) => {
+                let sv = utf8_inner(s.clone());
+                (1usize, Box::new(move |_i: usize| sv.clone()))
+            }
+            None => return Ok(ColumnarValue::Scalar(ScalarValue::Binary(None))),
+        };
+        let mut outs: Vec<Option<Vec<u8>>> = Vec::with_capacity(len);
+        for i in 0..len {
+            let flipped = at(i)
+                .and_then(|h| hex_to_bytes(&h))
+                .map(|h| h.iter().map(|b| !b).collect::<Vec<u8>>());
+            outs.push(flipped);
+        }
+        if len == 1 {
+            return Ok(ColumnarValue::Scalar(ScalarValue::Binary(outs.remove(0))));
+        }
+        let vals: Vec<ScalarValue> = outs.into_iter().map(ScalarValue::Binary).collect();
+        let arr = ScalarValue::iter_to_array(vals)?;
+        Ok(ColumnarValue::Array(arr))
+    }
+}
+
+/// 会话注册构造器（plan62 F-02①：文本桥 `~atom` 改写按名引用）。
+#[cfg(feature = "sql-compat")]
+pub fn bit_not_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(BitNotUdf)
+}
+
+/// 会话注册构造器（plan62 F-02①：Bytes 列 `~col` 改写按名引用）。
+#[cfg(feature = "sql-compat")]
+pub fn bytes_bitnot_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(BytesBitnotUdf)
+}

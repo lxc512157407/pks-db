@@ -158,7 +158,8 @@ fn first_projection_expr(sql: &str) -> sqlparser::ast::Expr {
 
 fn hex_literal_decodes_to_string() {
 
-    // 0x41 → "A"（MySQL：十六进制字面量是二进制字节串，非 NULL）
+    // 0x41 → "A"（MySQL：十六进制字面量是二进制字节串，非 NULL；
+    // ASCII 字节 = 同码位字符，latin1 往返对 ASCII 无感）
 
     let e = first_projection_expr("SELECT 0x41");
 
@@ -172,7 +173,7 @@ fn hex_literal_decodes_to_string() {
 
     );
 
-    // 0x00 → NUL 字节串（ctype_ujis_ucs2.slt:46 的 PK 列实锤形态）
+    // 0x00 → NUL 字节（ctype_ujis_ucs2.slt:46 的 PK 列实锤形态；U+0000 同码位）
 
     let e = first_projection_expr("SELECT 0x00");
 
@@ -184,17 +185,18 @@ fn hex_literal_decodes_to_string() {
 
     );
 
-    // 多字节 UTF-8："中" = U+4E2D → UTF-8 字节 E4 B8 AD → hex "E4B8AD"
+    // plan62 挂账①：0xFF → U+00FF（latin1 映射，读侧逆映射还原 [0xFF]；
+    // 旧 from_utf8 失败回落 "FF" 文本 → 读侧 [0x46,0x46] 双重编码）
 
-    let e = first_projection_expr("SELECT 0xE4B8AD");
+    let e = first_projection_expr("SELECT 0xFF");
 
-    assert_eq!(extract_expr_value(&e).unwrap(), Some(serde_json::json!("中")));
+    assert_eq!(extract_expr_value(&e).unwrap(), Some(serde_json::json!("\u{FF}")));
 
-    // 纯 ASCII 双字节：0x4E2D → 字节 4E 2D → "N-"（逐字节，非码位）
+    // 非 hex / 奇数位 → 原文本兜底（不猜、不静默 NULL）
 
-    let e = first_projection_expr("SELECT 0x4E2D");
+    let e = first_projection_expr("SELECT 0x4");
 
-    assert_eq!(extract_expr_value(&e).unwrap(), Some(serde_json::json!("N-")));
+    assert_eq!(extract_expr_value(&e).unwrap(), Some(serde_json::json!("4")));
 
 }
 
@@ -434,7 +436,7 @@ fn test_filter_operator_mapping_all_six() {
 
         where_filters("age != 18").unwrap().get("age"),
 
-        Some(&json!({"$ne": 18}))
+        Some(&json!({"$ne": 18, "$is_null": false}))
 
     );
 
@@ -865,7 +867,7 @@ fn test_extract_not_in_list_translates_to_nin_operator() {
 
         f.get("cat"),
 
-        Some(&json!({ "$nin": ["a", "b", "c"] })),
+        Some(&json!({ "$nin": ["a", "b", "c"], "$is_null": false })),
 
         "NOT IN 列表应转译为 $nin 算子对象"
 
@@ -877,7 +879,7 @@ fn test_extract_not_in_list_translates_to_nin_operator() {
 
     let f = where_filters("id NOT IN (1, 2, 3)").expect("NOT IN 应被直译为 $nin 而非回退");
 
-    assert_eq!(f.get("id"), Some(&json!({ "$nin": [1, 2, 3] })));
+    assert_eq!(f.get("id"), Some(&json!({ "$nin": [1, 2, 3], "$is_null": false })));
 
 }
 
@@ -906,7 +908,7 @@ fn test_ilike_translates_to_case_insensitive_operator() {
     let f = where_filters("name NOT ILIKE 'abc%'").unwrap();
     assert_eq!(
         f.get("name"),
-        Some(&json!({"$not_ilike": "abc%"})),
+        Some(&json!({"$not_ilike": "abc%", "$is_null": false})),
         "NOT ILIKE 应映射 $not_ilike"
     );
 }
@@ -925,9 +927,15 @@ fn test_or_not_between_similar_to_translate() {
     // OR → 顶层 $or
     let f = where_filters("a = 1 OR b = 2").unwrap();
     assert!(f.contains_key("$or"), "OR 应生成顶层 $or");
-    // NOT (expr) → 顶层 $not
+    // NOT (expr) → plan62 F-05 三值逻辑修复：可取反叶子德摩根下推为互补
+    // 比较（NOT (a = 1) → a <> 1 + $is_null 护栏），NULL 行三值语义自动
+    // 补偿（UNKNOWN 行两侧都不出行）；不可取反形态维持顶层 $not。
     let f = where_filters("NOT (a = 1)").unwrap();
-    assert!(f.contains_key("$not"), "NOT 应生成顶层 $not");
+    assert_eq!(
+        f.get("a"),
+        Some(&json!({"$ne": 1, "$is_null": false})),
+        "NOT (a=1) 应德摩根为互补比较 + NULL 护栏"
+    );
     // BETWEEN → 范围算子
     let f = where_filters("age BETWEEN 10 AND 20").unwrap();
     assert_eq!(

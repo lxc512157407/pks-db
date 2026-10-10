@@ -1,9 +1,10 @@
 use super::*;
 use datafusion::arrow::array::{
     Array, BinaryArray, BooleanArray, Date32Array, Decimal128Array, FixedSizeBinaryArray,
-    Float32Array, Float64Array, Int64Array, StringArray, Time64MicrosecondArray,
-    TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
-    TimestampSecondArray, UInt16Array, UInt32Array, UInt64Array, UInt8Array,
+    Float32Array, Float64Array, Int64Array, LargeStringArray, StringArray,
+    Time64MicrosecondArray, TimestampMicrosecondArray, TimestampMillisecondArray,
+    TimestampNanosecondArray, TimestampSecondArray, UInt16Array, UInt32Array, UInt64Array,
+    UInt8Array,
 };
 use datafusion::arrow::datatypes::DataType;
 use datafusion::arrow::record_batch::RecordBatch;
@@ -309,6 +310,10 @@ pub(super) fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Valu
     } else if let Some(a) = any.downcast_ref::<UInt8Array>() {
         serde_json::json!(a.value(i))
     } else if let Some(a) = any.downcast_ref::<StringArray>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<LargeStringArray>() {
+        // plan62 F-02②：string_agg/group_concat 出 LargeUtf8（DF 内置聚合
+        // 返回类型），此前落兜底渲染类型名 "LargeUtf8" 字符串。
         serde_json::json!(a.value(i))
     } else if let Some(a) = any.downcast_ref::<BooleanArray>() {
         serde_json::json!(a.value(i))

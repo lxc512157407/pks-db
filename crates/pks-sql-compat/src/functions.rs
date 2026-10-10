@@ -122,6 +122,52 @@ pub fn create_subtime_udf() -> Result<ScalarUDF, String> {
     Ok(date_functions::subtime_udf())
 }
 
+// plan62 F-02② 日期函数批量收编（登记册 A 类 MySQL 日期族 ~100 条）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_dayname_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::dayname_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_monthname_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::monthname_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_last_day_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::last_day_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_dayofweek_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::dayofweek_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_dayofyear_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::dayofyear_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_weekday_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::weekday_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_quarter_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::quarter_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_time_to_sec_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::time_to_sec_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_period_add_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::period_add_udf())
+}
+
 /// MySQL `time(x)`/`date(x)`/`timestamp(d[,t])`（BATCH-21）：
 /// 日期时间抽取/拼合——func_sapdb 语料 `Invalid function` 17 条根因
 #[cfg(feature = "datafusion-integration")]
@@ -370,6 +416,17 @@ pub fn create_json_path_get_text_udf() -> Result<ScalarUDF, String> {
 #[cfg(feature = "datafusion-integration")]
 pub fn create_json_contains_udf() -> Result<ScalarUDF, String> {
     Ok(jsonb_functions::json_contains_udf())
+}
+
+/// plan62 F-01：jsonb_set/jsonb_insert（jsonb_set 20 / jsonb_insert 21 指纹面）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_set_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::jsonb_set_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_insert_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::jsonb_insert_udf())
 }
 
 /// pgvector SQL 面（plan60 §9.3.8）：cast/距离/算术 UDF 包装器簇。
@@ -625,6 +682,8 @@ mod coverage_tests {
             (create_json_path_get_udf, "json_path_get"),
             (create_json_path_get_text_udf, "json_path_get_text"),
             (create_json_contains_udf, "json_contains"),
+            (create_jsonb_set_udf, "jsonb_set"),
+            (create_jsonb_insert_udf, "jsonb_insert"),
             (create_if_udf, "if"),
             (create_truncate_udf, "truncate"),
             (create_etag_udf, "etag"),

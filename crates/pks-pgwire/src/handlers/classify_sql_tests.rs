@@ -90,13 +90,16 @@ fn ddl_statements_classified() {
 
 fn unsupported_statements_rejected() {
 
+    // plan62 F-03③ 契约变更：EXPLAIN 改分类 Explain（放行，走 DF 计划直出），
+    // 从本清单除名；SHOW 在 classify 层仍 Unsupported（执行由目录网关在
+    // classify 之前拦截直出，不经 classify）。BEGIN/COMMIT/SET search_path
+    // 维持拒绝。
+
     for sql in [
 
         "BEGIN",
 
         "COMMIT",
-
-        "EXPLAIN SELECT 1",
 
         "SHOW server_version",
 
@@ -113,6 +116,16 @@ fn unsupported_statements_rejected() {
         );
 
     }
+
+    // plan62 F-03③：EXPLAIN 新分类 Explain
+
+    assert!(
+
+        matches!(classify_sql("EXPLAIN SELECT 1").unwrap(), SqlCategory::Explain),
+
+        "EXPLAIN 应分类 Explain（F-03③ 放行）"
+
+    );
 
     // 语法错误 → Err
 

@@ -2786,6 +2786,24 @@ impl PksSqlRouter {
                         let row_ctx = self.capture_dml_row_ctx(stmt).await;
                         self.fire_dml_triggers_from_stmt(stmt, true, Some(&row_ctx)).await?;
                         let resp = self.db.execute_async(req).await?;
+                        // plan62 F-03①：UPDATE 0 行命中（引擎 NotFound error 响应）
+                        // 在 SQL 语义下是 no-op 成功（CommandComplete UPDATE 0），
+                        // 翻转后走 Dsqp 成功出口（rows_affected=0 由消费方读 total）。
+                        let resp = if crate::sql_compat::update_semantics::is_no_match_update_response(
+                            &resp.operation,
+                            &resp.status,
+                            resp.error_code.as_ref(),
+                        ) {
+                            crate::protocol::DsqpResponse {
+                                status: "success".into(),
+                                total: Some(0),
+                                operation: resp.operation.clone(),
+                                table: resp.table.clone(),
+                                ..Default::default()
+                            }
+                        } else {
+                            resp
+                        };
                         // DML 成功后触发匹配的 AFTER 触发器（复用写前捕获的上下文：
                         // AFTER 触发器看到的 OLD 仍是变更前的值，符合 SQL 语义）。
                         self.fire_dml_triggers_from_stmt(stmt, false, Some(&row_ctx)).await?;

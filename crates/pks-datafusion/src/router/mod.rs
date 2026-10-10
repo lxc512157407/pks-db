@@ -162,6 +162,8 @@ mod df_jsonop;
 mod df_vectorop;
 mod df_decorrelate;
 mod df_view_dml;
+/// plan62 F-04 第一步：JSON 操作符 ExprPlanner（迁移面，df_jsonop 保留 fallback）
+pub mod pks_expr_planner;
 mod judge;
 mod pivot;
 mod domains;

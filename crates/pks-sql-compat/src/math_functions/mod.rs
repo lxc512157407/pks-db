@@ -45,5 +45,7 @@ mod lock_functions;
 pub use lock_functions::*;
 mod mod_op;
 pub use mod_op::*;
+mod plan62_fn_batch;
+pub use plan62_fn_batch::*;
 mod xml_functions;
 pub use xml_functions::*;

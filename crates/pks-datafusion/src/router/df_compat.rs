@@ -35,6 +35,9 @@ pub(crate) fn needs_df_compat_rewrite(stmt: &Statement) -> bool {
     if has_unary_plus(stmt) {
         return true;
     }
+    if has_group_concat_separator(stmt) {
+        return true;
+    }
     if has_loose_groupby_col(stmt) {
         return true;
     }
@@ -102,6 +105,43 @@ fn has_unary_plus(stmt: &Statement) -> bool {
     v.0.get()
 }
 
+/// 是否含 GROUP_CONCAT 的 SEPARATOR 子句（plan62 F-02② needs 前置）。
+fn has_group_concat_separator(stmt: &Statement) -> bool {
+    use sqlparser::ast::{
+        Function, FunctionArgumentClause, FunctionArguments, ObjectName, ObjectNamePart,
+    };
+    struct HasSep(Cell<bool>);
+    impl Visitor for HasSep {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+            let Expr::Function(Function {
+                name: ObjectName(parts),
+                args: FunctionArguments::List(list),
+                ..
+            }) = expr
+            else {
+                return ControlFlow::Continue(());
+            };
+            let [ObjectNamePart::Identifier(id)] = parts.as_slice() else {
+                return ControlFlow::Continue(());
+            };
+            if id.value.eq_ignore_ascii_case("group_concat")
+                && list
+                    .clauses
+                    .iter()
+                    .any(|c| matches!(c, FunctionArgumentClause::Separator(_)))
+            {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut v = HasSep(Cell::new(false));
+    let _ = stmt.visit(&mut v);
+    v.0.get()
+}
+
 /// 单个投影项的输出名（显式别名 > 隐式列名 > None）。
 fn output_name(item: &SelectItem) -> Option<String> {
     match item {
@@ -128,10 +168,76 @@ fn subquery_first_field_name(expr: &Expr) -> String {
 pub(crate) fn rewrite_df_compat(stmt: &mut Statement) -> bool {
     let mut changed = false;
     strip_unary_plus(stmt, &mut changed);
+    rewrite_group_concat_separator(stmt, &mut changed);
     dedup_projection_names(stmt, &mut changed);
     wrap_loose_groupby_columns(stmt, &mut changed);
     wrap_int_div_truncate(stmt, &mut changed);
     changed
+}
+
+/// GROUP_CONCAT(x SEPARATOR ',') → string_agg 语义改写（plan62 F-02②）：
+/// DF 55 sql 层对 FunctionArgumentClause::Separator 硬 `not_impl`
+///（"SEPARATOR not supported in function arguments" 42 条指纹）。SEPARATOR
+/// 的语义 = string_agg 第二参 delimiter——AST 级把子句摘出、折为字面量
+/// 第二参。`GROUP_CONCAT(x ORDER BY o SEPARATOR ',')` 形态（语料 95-107 行）
+/// 的 ORDER BY 子句 DF 同样不支持——本改写只摘 SEPARATOR，ORDER BY 面
+/// 维持诚实报错（不静默丢排序语义）。
+fn rewrite_group_concat_separator(stmt: &mut Statement, changed: &mut bool) {
+    use sqlparser::ast::{Expr as SE, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause, FunctionArgumentList, FunctionArguments, ObjectName, ObjectNamePart, Value as SV, ValueWithSpan};
+    struct Gc<'a> {
+        changed: &'a mut bool,
+    }
+    impl VisitorMut for Gc<'_> {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+            let Expr::Function(Function {
+                name: ObjectName(parts),
+                args: FunctionArguments::List(list),
+                ..
+            }) = expr
+            else {
+                return ControlFlow::Continue(());
+            };
+            let [ObjectNamePart::Identifier(id)] = parts.as_slice() else {
+                return ControlFlow::Continue(());
+            };
+            if !id.value.eq_ignore_ascii_case("group_concat") {
+                return ControlFlow::Continue(());
+            }
+            // 找 SEPARATOR 子句；摘出为字面量第二参。
+            // FunctionArguments::List(list) 模式绑定后 list 即 &mut FunctionArgumentList。
+            let FunctionArgumentList { args, clauses, .. } = list;
+            let Some(pos) = clauses
+                .iter()
+                .position(|c| matches!(c, FunctionArgumentClause::Separator(_)))
+            else {
+                return ControlFlow::Continue(());
+            };
+            let FunctionArgumentClause::Separator(sep) = clauses.remove(pos) else {
+                unreachable!("position 已判定 Separator");
+            };
+            // Separator(ValueWithSpan)：值面（字符串/数字字面量）直接折参数；
+            // 非字面量形态（罕见）不折，恢复子句并放弃（诚实报错原路）。
+            let sep_text = match sep.value {
+                SV::SingleQuotedString(s) => s,
+                SV::DoubleQuotedString(s) | SV::SingleQuotedByteStringLiteral(s) => s,
+                _ => {
+                    clauses.push(FunctionArgumentClause::Separator(sep));
+                    return ControlFlow::Continue(());
+                }
+            };
+            args.push(FunctionArg::Unnamed(FunctionArgExpr::Expr(SE::Value(
+                ValueWithSpan {
+                    value: SV::SingleQuotedString(sep_text),
+                    span: sqlparser::tokenizer::Span::empty(),
+                },
+            ))));
+            *self.changed = true;
+            ControlFlow::Continue(())
+        }
+    }
+    let mut v = Gc { changed };
+    let _ = sqlparser::ast::VisitMut::visit(stmt, &mut v);
 }
 
 /// AST 重渲染文本的粘连防护：sqlparser 0.62 的 UnaryOp Display 无空格

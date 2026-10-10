@@ -531,6 +531,160 @@ mod tests {
     }
 }
 
+/// `jsonb_set`（plan62 F-01，指纹 jsonb_set 20 条）：target 中按路径替换值。
+/// PG 口径：路径缺失且 create_missing=true 时创建；4 参省略 = create_missing
+/// 默认 true。返回 JSON 文本（Utf8 承载口径与 json_get 家族一致）；路径为空
+/// 或非法 JSON → NULL。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_set_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 3 && args.len() != 4 {
+        return Err(exec_error("jsonb_set requires 3 or 4 arguments".to_string()));
+    }
+    let ScalarValue::Utf8(Some(target)) = &args[0] else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let ScalarValue::Utf8(Some(path)) = &args[1] else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let Some(new_val) = scalar_to_json(&args[2]) else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let create_missing = match args.get(3) {
+        Some(ScalarValue::Boolean(Some(b))) => *b,
+        Some(ScalarValue::Utf8(Some(s))) => !matches!(s.to_ascii_lowercase().as_str(), "false" | "f" | "0"),
+        _ => true,
+    };
+    let Ok(mut root) = serde_json::from_str::<serde_json::Value>(target) else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let segs = parse_path(path);
+    if segs.is_empty() {
+        return Ok(ScalarValue::Utf8(None));
+    }
+    match set_path(&mut root, &segs, new_val, create_missing) {
+        Ok(()) => Ok(ScalarValue::Utf8(Some(
+            serde_json::to_string(&root).unwrap_or_default(),
+        ))),
+        Err(_) => Ok(ScalarValue::Utf8(Some(target.clone()))), // 路径不可达且不建 → 原样返回（PG 口径）
+    }
+}
+
+/// `jsonb_insert`（plan62 F-01，指纹 jsonb_insert 21 条）：键不存在才插入；
+/// 键已存在 → 原样返回（PG jsonb_insert 对象键语义）。4 参 insert_after 数组
+/// 面从简（数组面按尾插），对对象键面与 PG 一致。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_insert_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 3 && args.len() != 4 {
+        return Err(exec_error("jsonb_insert requires 3 or 4 arguments".to_string()));
+    }
+    let ScalarValue::Utf8(Some(target)) = &args[0] else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let ScalarValue::Utf8(Some(path)) = &args[1] else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let Some(new_val) = scalar_to_json(&args[2]) else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let Ok(mut root) = serde_json::from_str::<serde_json::Value>(target) else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let segs = parse_path(path);
+    if segs.is_empty() {
+        return Ok(ScalarValue::Utf8(None));
+    }
+    // 叶键已存在 → 原样返回（不覆盖，与 jsonb_set 的区别）
+    if navigate(&root, &segs).is_some() {
+        return Ok(ScalarValue::Utf8(Some(target.clone())));
+    }
+    match set_path(&mut root, &segs, new_val, true) {
+        Ok(()) => Ok(ScalarValue::Utf8(Some(
+            serde_json::to_string(&root).unwrap_or_default(),
+        ))),
+        Err(_) => Ok(ScalarValue::Utf8(Some(target.clone()))),
+    }
+}
+
+/// 标量 → JSON 值（jsonb_set/new_value 入参）：Utf8 文本按 JSON 解析（数/
+/// 串/对象/数组字面量皆可），解析失败按 JSON 字符串字面量。
+#[cfg(feature = "datafusion-integration")]
+fn scalar_to_json(sv: &ScalarValue) -> Option<serde_json::Value> {
+    match sv {
+        ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => Some(
+            serde_json::from_str::<serde_json::Value>(s)
+                .unwrap_or_else(|_| serde_json::Value::String(s.clone())),
+        ),
+        ScalarValue::Int8(Some(x)) => Some(serde_json::json!(*x)),
+        ScalarValue::Int16(Some(x)) => Some(serde_json::json!(*x)),
+        ScalarValue::Int32(Some(x)) => Some(serde_json::json!(*x)),
+        ScalarValue::Int64(Some(x)) => Some(serde_json::json!(*x)),
+        ScalarValue::Float64(Some(x)) => Some(serde_json::json!(*x)),
+        ScalarValue::Boolean(Some(x)) => Some(serde_json::json!(*x)),
+        _ => None,
+    }
+}
+
+/// 可变路径写入：沿路径建中间对象（create_missing 时），尾段赋值。
+/// 路径为 Index 且目标是数组 → 下标赋值/尾插（越界尾插）；Key 写对象键。
+#[cfg(feature = "datafusion-integration")]
+fn set_path(
+    cur: &mut serde_json::Value,
+    segs: &[PathSeg],
+    val: serde_json::Value,
+    create_missing: bool,
+) -> Result<(), ()> {
+    if segs.is_empty() {
+        *cur = val;
+        return Ok(());
+    }
+    let (head, rest) = segs.split_first().expect("segs 非空");
+    match head {
+        PathSeg::Key(k) => {
+            if !cur.is_object() {
+                if create_missing {
+                    *cur = serde_json::json!({});
+                } else {
+                    return Err(());
+                }
+            }
+            let obj = cur.as_object_mut().ok_or(())?;
+            // create_missing=false 且键缺失 → Err（调用方原样返回，PG 口径）
+            if !obj.contains_key(k) && !create_missing {
+                return Err(());
+            }
+            let entry = obj.entry(k.clone()).or_insert_with(|| {
+                if rest.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::json!({})
+                }
+            });
+            if !rest.is_empty() && !entry.is_object() {
+                if create_missing {
+                    *entry = serde_json::json!({});
+                } else {
+                    return Err(());
+                }
+            }
+            set_path(entry, rest, val, create_missing)
+        }
+        PathSeg::Index(i) => {
+            if *i < 0 {
+                return Err(());
+            }
+            let idx = *i as usize;
+            if !cur.is_array() && create_missing {
+                *cur = serde_json::json!([]);
+            }
+            let arr = cur.as_array_mut().ok_or(())?;
+            while arr.len() <= idx {
+                arr.push(serde_json::Value::Null);
+            }
+            set_path(&mut arr[idx], rest, val, create_missing)
+        }
+    }
+}
+
 #[cfg(feature = "datafusion-integration")]
 mod udf_impl {
     use super::*;
@@ -644,4 +798,100 @@ pub fn json_contains_udf() -> ScalarUDF {
         json_contains_impl,
         Signature::uniform(2, vec![DataType::Utf8], Volatility::Immutable),
     ))
+}
+
+/// `jsonb_set` UDF（plan62 F-01）：JSON 文本承载，3/4 参（create_missing 可选）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_set_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "jsonb_set",
+        jsonb_set_impl,
+        Signature::variadic_any(Volatility::Immutable),
+    ))
+}
+
+/// `jsonb_insert` UDF（plan62 F-01）：键不存在才插入。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_insert_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "jsonb_insert",
+        jsonb_insert_impl,
+        Signature::variadic_any(Volatility::Immutable),
+    ))
+}
+
+#[cfg(test)]
+#[cfg(feature = "datafusion-integration")]
+mod plan62_jsonb_set_tests {
+    use super::*;
+    use datafusion::common::ScalarValue;
+
+    fn utf8(s: &str) -> ScalarValue {
+        ScalarValue::Utf8(Some(s.to_string()))
+    }
+
+    fn out(v: ScalarValue) -> Option<String> {
+        match v {
+            ScalarValue::Utf8(s) => s,
+            _ => None,
+        }
+    }
+
+    /// jsonb_set 值级锚定（PG jsonb_set 语义手工锚定）：
+    /// - 已有键替换：'{"a":1}' + path '{a}' + 2 → '{"a":2}'
+    /// - 缺失键创建（默认 create_missing=true）：+ path '{b}' → '{"a":1,"b":3}'
+    /// - 嵌套路径：'{"a":{"x":1}}' + '{a,x}' + 9 → '{"a":{"x":9}}'
+    /// - 路径不可达且不建（create_missing=false）→ 原样返回
+    #[test]
+    fn jsonb_set_anchored() {
+        assert_eq!(
+            out(jsonb_set_impl(&[utf8(r#"{"a":1}"#), utf8("{a}"), utf8("2")]).unwrap()),
+            Some(r#"{"a":2}"#.to_string()),
+            "已有键替换"
+        );
+        assert_eq!(
+            out(jsonb_set_impl(&[utf8(r#"{"a":1}"#), utf8("{b}"), utf8("3")]).unwrap()),
+            Some(r#"{"a":1,"b":3}"#.to_string()),
+            "缺失键创建"
+        );
+        assert_eq!(
+            out(jsonb_set_impl(&[
+                utf8(r#"{"a":{"x":1}}"#),
+                utf8("{a,x}"),
+                utf8("9")
+            ])
+            .unwrap()),
+            Some(r#"{"a":{"x":9}}"#.to_string()),
+            "嵌套路径替换"
+        );
+        // create_missing=false + 缺失路径 → 原样
+        assert_eq!(
+            out(jsonb_set_impl(&[
+                utf8(r#"{"a":1}"#),
+                utf8("{zz}"),
+                utf8("0"),
+                ScalarValue::Boolean(Some(false))
+            ])
+            .unwrap()),
+            Some(r#"{"a":1}"#.to_string()),
+            "不建 → 原样返回"
+        );
+    }
+
+    /// jsonb_insert 值级锚定（键存在不覆盖、键缺失插入）：
+    /// - 已有键 → 原样返回
+    /// - 缺失键 → 插入
+    #[test]
+    fn jsonb_insert_anchored() {
+        assert_eq!(
+            out(jsonb_insert_impl(&[utf8(r#"{"a":1}"#), utf8("{a}"), utf8("9")]).unwrap()),
+            Some(r#"{"a":1}"#.to_string()),
+            "键存在不覆盖"
+        );
+        assert_eq!(
+            out(jsonb_insert_impl(&[utf8(r#"{"a":1}"#), utf8("{b}"), utf8("5")]).unwrap()),
+            Some(r#"{"a":1,"b":5}"#.to_string()),
+            "键缺失插入"
+        );
+    }
 }

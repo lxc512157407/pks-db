@@ -45,6 +45,115 @@ pub(crate) fn expr_depth(expr: &Expr) -> usize {
     }
 }
 
+/// SQL `NOT` 的叶子取反（plan62 F-05 三值逻辑修复）：
+/// 可取反形态返回取反后的表达式（德摩根下推到叶子），否则 None（调用方
+/// 维持 `$not` 直译）。德摩根定律 + 互补比较算子对 NULL 行同为 UNKNOWN，
+/// 求假排除——三值语义自动补偿。
+/// - NOT (a op k) → a <op'> k（op' = 互补比较）
+/// - NOT (a IN l) → a NOT IN l；NOT (a LIKE p) → a NOT LIKE p（同 ILIKE）
+/// - NOT (a BETWEEN lo AND hi) → a NOT BETWEEN lo AND hi
+/// - NOT (a AND b) → NOT a OR NOT b；NOT (a OR b) → NOT a AND NOT b（递归）
+/// - NOT (a IS NULL) → a IS NOT NULL（互换）
+/// - NOT (a SIMILAR TO p) → a NOT SIMILAR TO p
+fn negate_expr_leaf(expr: &Expr) -> Option<Expr> {
+    use sqlparser::ast::{BinaryOperator as BO, UnaryOperator as UO};
+    match expr {
+        Expr::Nested(e) => negate_expr_leaf(e),
+        Expr::BinaryOp { op, left, right } => {
+            let complement = match op {
+                BO::Eq => BO::NotEq,
+                BO::NotEq => BO::Eq,
+                BO::Lt => BO::GtEq,
+                BO::GtEq => BO::Lt,
+                BO::Gt => BO::LtEq,
+                BO::LtEq => BO::Gt,
+                _ => return None,
+            };
+            Some(Expr::BinaryOp {
+                op: complement,
+                left: Box::new(left.as_ref().clone()),
+                right: Box::new(right.as_ref().clone()),
+            })
+        }
+        Expr::InList {
+            expr: inner,
+            list,
+            negated,
+        } => Some(Expr::InList {
+            expr: inner.clone(),
+            list: list.clone(),
+            negated: !negated,
+        }),
+        Expr::Like {
+            negated,
+            any,
+            expr: inner,
+            pattern,
+            escape_char,
+        } => Some(Expr::Like {
+            negated: !negated,
+            any: *any,
+            expr: inner.clone(),
+            pattern: pattern.clone(),
+            escape_char: escape_char.clone(),
+        }),
+        Expr::ILike {
+            negated,
+            any,
+            expr: inner,
+            pattern,
+            escape_char,
+        } => Some(Expr::ILike {
+            negated: !negated,
+            any: *any,
+            expr: inner.clone(),
+            pattern: pattern.clone(),
+            escape_char: escape_char.clone(),
+        }),
+        Expr::SimilarTo {
+            negated,
+            expr: inner,
+            pattern,
+            escape_char,
+        } => Some(Expr::SimilarTo {
+            negated: !negated,
+            expr: inner.clone(),
+            pattern: pattern.clone(),
+            escape_char: escape_char.clone(),
+        }),
+        Expr::Between {
+            expr: inner,
+            negated,
+            low,
+            high,
+        } => Some(Expr::Between {
+            expr: inner.clone(),
+            negated: !negated,
+            low: low.clone(),
+            high: high.clone(),
+        }),
+        Expr::IsNull(inner) => Some(Expr::IsNotNull(inner.clone())),
+        Expr::IsNotNull(inner) => Some(Expr::IsNull(inner.clone())),
+        // AND/OR 组合**不做德摩根下推**（plan62 F-05 等价对拍实锤）：
+        // SQL 三值逻辑下 NOT(A AND B) ≠ NOT A OR NOT B——NULL 参与时左侧
+        // UNKNOWN→UNKNOWN（排除），右侧 NOT UNKNOWN OR NOT FALSE = UNKNOWN OR
+        // TRUE = TRUE（放行），语义分裂。且引擎 $not 为 Mongo 风格（NULL 视为
+        // 不满足，取反放行），与 SQL NOT UNKNOWN = UNKNOWN 相悖。组合形态
+        // 返回 None → 调用方维持 $not 直译；$not 仍不保真（NULL 行放行 vs
+        // SQL 排除），故调用方对 AND/OR 组合**整体回退 DataFusion**（见
+        // translate_expr_to_fragment 的 UnaryOp 臂）。
+        Expr::BinaryOp {
+            op: BO::And | BO::Or,
+            ..
+        } => None,
+        Expr::UnaryOp {
+            op: UO::Not,
+            expr: inner,
+        } => Some((**inner).clone()), // NOT NOT a ≡ a
+        _ => None,
+    }
+}
+
 /// 递归转译 WHERE 表达式为 filter 片段（JSON 对象）。
 ///
 /// 与旧版 `translate_expr_to_filters`（`&mut HashMap` 平铺合并）不同，本函数返回一棵
@@ -102,13 +211,41 @@ pub fn translate_expr_to_fragment(
             Ok(json!({ "$or": [l, r] }))
         }
 
-        // 表达式级 `NOT (expr)`：生成顶层 `$not` 片段。
+        // 表达式级 `NOT (expr)`（plan62 F-05 等价对拍实锤的三值逻辑修复）：
+        // SQL `NOT (a > k)` 对 NULL 行必须**排除**（NULL > k = UNKNOWN，NOT
+        // UNKNOWN = UNKNOWN → 不出行）。引擎 `$not` 是 Mongo 风格（NULL 视为
+        // 不满足 → 取反放行，tests.rs:685 锚定），直译即 NULL 行错放。修复：
+        // 可取反的叶子比较走**互补算子**（> → <=、= → <>、IN → NOT IN…）——
+        // 互补比较算子对 NULL 行同为 UNKNOWN → 求假排除，三值语义自动补偿；
+        // NOT IN/NOT LIKE 同理加 `$is_null:false` 护栏。
+        // AND/OR 组合**整体回退 DataFusion**：德摩根在三值逻辑下不保真
+        // （NOT UNKNOWN ≠ UNKNOWN 的取反），引擎 $not 的 Mongo 语义也与之
+        // 相悖——fail-closed 正确性优先。
         Expr::UnaryOp {
             op: sqlparser::ast::UnaryOperator::Not,
             expr,
         } => {
-            let inner = translate_expr_to_fragment(expr)?;
-            Ok(json!({ "$not": inner }))
+            let is_logical_combo = matches!(
+                expr.as_ref(),
+                Expr::BinaryOp {
+                    op: sqlparser::ast::BinaryOperator::And
+                        | sqlparser::ast::BinaryOperator::Or,
+                    ..
+                }
+            );
+            if is_logical_combo {
+                return Err(pks_common::i18n::msg(
+                    "NOT over AND/OR cannot be translated to DSQP filters with SQL three-valued-NULL semantics; falling back to DataFusion",
+                    &[],
+                ));
+            }
+            match negate_expr_leaf(expr) {
+                Some(negated) => translate_expr_to_fragment(&negated),
+                None => {
+                    let inner = translate_expr_to_fragment(expr)?;
+                    Ok(json!({ "$not": inner }))
+                }
+            }
         }
 
         // `col [NOT] BETWEEN lo AND hi`：
@@ -494,6 +631,15 @@ fn merge_filter(
     // 注意：DSQP filter 解析器（protocol::parse_filter / PaxBackend）**不识别 `$eq`**——
     // 等值必须用**裸值** `{field: val}`；范围/集合算子（$gt/$gte/$lt/$lte/$ne/$in）用对象形式。
     // value 在调用方保证为 Some（NULL/非常量 → 已 Err 交 DataFusion）。
+    //
+    // plan62 F-05 三值逻辑护栏：SQL 负谓词（`<>`/`NOT IN`/`NOT LIKE`/`NOT ILIKE`）
+    // 对 NULL 行必须排除（NULL 比较 = UNKNOWN → 不出行），而引擎 `$ne`/`$nin`/
+    // `$not_like`/`$not_ilike` 是 Mongo 风格（NULL 视为不满足 → 取反放行，
+    // pks-common filter tests.rs:686 锚定）。对负算子**同对象追加 `$is_null:
+    // false`**（同字段多算子 = AllOf AND，NULL 行被 `$is_null:false` 排除，
+    // 非 NULL 行不影响），SQL 三值语义在 SQL 翻译层闭环、引擎 Mongo 契约不动。
+    const NEGATED_OPS: [&str; 4] = ["$ne", "$nin", "$not_like", "$not_ilike"];
+    let needs_null_guard = NEGATED_OPS.contains(&op_str);
     let existing = filters.get(field);
     match (op_str == "$eq", existing) {
         // 字段无条件：$eq 用裸值，其余开对象
@@ -501,7 +647,12 @@ fn merge_filter(
             filters.insert(field.to_string(), value);
         }
         (false, None) => {
-            filters.insert(field.to_string(), json!({ op_str.to_string(): value }));
+            let mut obj = serde_json::Map::new();
+            obj.insert(op_str.to_string(), value);
+            if needs_null_guard {
+                obj.insert("$is_null".to_string(), json!(false));
+            }
+            filters.insert(field.to_string(), serde_json::Value::Object(obj));
         }
         // 已有裸值（$eq）再叠加任何条件，或已有对象再叠加 $eq → 交 DataFusion
         (true, Some(_)) => {
@@ -520,6 +671,10 @@ fn merge_filter(
             let entry = filters.get_mut(field).expect("刚查过");
             if let Some(obj) = entry.as_object_mut() {
                 obj.insert(op_str.to_string(), value);
+                if needs_null_guard {
+                    obj.entry("$is_null".to_string())
+                        .or_insert_with(|| json!(false));
+                }
             }
         }
         // 已有裸值（$eq）+ 范围/集合条件 → 交 DataFusion（裸值与对象无法并存）

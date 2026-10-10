@@ -248,6 +248,15 @@ async fn exec_dml(exec: &mut ConnExec, stmt: &Statement) -> Result<ExecOutcome, 
     )
     .await
     .map_err(|e| MyErr::internal(format!("execution failed: {e}")))?;
+    // plan62 F-03①：UPDATE 0 行命中（引擎 NotFound error 响应）在 SQL 语义下是
+    // no-op 成功（MySQL 对齐 affected_rows=0），不作为错误上抛。
+    if pks_sql_compat::update_semantics::is_no_match_update_response(
+        &resp.operation,
+        &resp.status,
+        resp.error_code.as_ref(),
+    ) {
+        return Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 });
+    }
     if resp.status != "success" {
         return Err(MyErr::from_exec(
             resp.error.unwrap_or_else(|| "execution failed".into()),

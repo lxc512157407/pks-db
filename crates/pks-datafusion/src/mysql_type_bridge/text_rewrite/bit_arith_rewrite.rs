@@ -159,6 +159,73 @@ pub(crate) fn rewrite_bit_arith_text_sql(sql: &str, bytes_cols: &[String]) -> St
                 })
                 .into_owned();
         }
+        // ③'' 一元位非 `~atom`（plan62 F-02①）：DF 55 无 BitwiseNot 一元
+        //（"Unsupported SQL unary operator BitwiseNot" 15 条 + Bytes 列
+        // `~vbin` coercion 实面）。atom 分域改写：
+        // - Bytes 列 / 0xHEX / b'位串' / X'hex' → bytes_bitnot('<hex>')
+        //   （VARBINARY 按字节取反，与 ③ atom 对同语义面）；
+        // - 整数字面量 → bit_not(n)（i64 域取反）。
+        // 负向词边界防误吃：`a~b` 的波浪线在其他语境（正则匹配符）不存在
+        // 于本 SQL 面；`~` 前是词字符时（如 `a~`）MySQL 语义也是位非，但
+        // 为保守只放开「行首/非词字符后」的 `~`。
+        if let Ok(re) = Regex::new(&format!(
+            r#"(?P<pre>^|[^\w.'"])[~](?P<atom>0x[0-9a-fA-F]+|0[bB][01]+|[bB]'[01]*'|[xX]'[0-9a-fA-F]*'|{cols_pat}|\d+)"#
+        )) {
+            out = re
+                .replace_all(&out, |c: &regex::Captures| {
+                    let atom = &c["atom"];
+                    let target = if atom.eq_ignore_ascii_case("NULL") {
+                        return format!("{}NULL", &c["pre"]);
+                    } else if let Some(h) = atom.strip_prefix("0x").or_else(|| atom.strip_prefix("0X")) {
+                        format!("bytes_bitnot('{}')", h.to_lowercase())
+                    } else if let Some(bits) = atom.strip_prefix("0b").or_else(|| atom.strip_prefix("0B")) {
+                        let v = u64::from_str_radix(bits, 2).unwrap_or(0);
+                        format!("bytes_bitnot('{:x}')", v)
+                    } else if let Some(rest) = atom
+                        .strip_prefix("b'")
+                        .or_else(|| atom.strip_prefix("B'"))
+                        .and_then(|r| r.strip_suffix('\''))
+                    {
+                        let v = u64::from_str_radix(if rest.is_empty() { "0" } else { rest }, 2)
+                            .unwrap_or(0);
+                        format!("bytes_bitnot('{:x}')", v)
+                    } else if atom.starts_with('x') || atom.starts_with('X') {
+                        let h = atom
+                            .strip_prefix("X'")
+                            .or_else(|| atom.strip_prefix("x'"))
+                            .and_then(|r| r.strip_suffix('\''))
+                            .unwrap_or("");
+                        format!("bytes_bitnot('{}')", h.to_lowercase())
+                    } else if bytes_cols.iter().any(|col| col == atom) {
+                        format!("bytes_bitnot(hex({atom}))")
+                    } else {
+                        // 整数字面量（\d+ 命中）
+                        format!("bit_not({atom})")
+                    };
+                    format!("{}{}", &c["pre"], target)
+                })
+                .into_owned();
+        }
+    }
+    // ③''' 一元位非通用形态（Bytes 列语境之外：`~5` / `~(1+1)` / `~col`
+    // 任意非 Bytes 列标识符——func_op.slt `~` 面与 parser_precedence 组合面）。
+    // 标识符版保守限定「无 Bytes 语境时」也可走 bit_not（整型列的位非）；
+    // Bytes 列已在 ③'' 覆盖（bytes_cols 非空时先跑），此处兜剩余。
+    if let Ok(re) = Regex::new(
+        r#"(?P<pre>^|[^\w.'"])[~](?P<atom>\d+|[a-zA-Z_][a-zA-Z0-9_]*)"#,
+    ) {
+        out = re
+            .replace_all(&out, |c: &regex::Captures| {
+                let atom = &c["atom"];
+                if atom.chars().all(|ch| ch.is_ascii_digit()) {
+                    format!("{}bit_not({})", &c["pre"], atom)
+                } else {
+                    // 整型列位非（Int64 域；Bytes 列已在 ③'' 先行改写，
+                    // 走不到这里）
+                    format!("{}bit_not({})", &c["pre"], atom)
+                }
+            })
+            .into_owned();
     }
     // ③' 字符串数值位运算（49R-🟠-17 的 `'12' | '12'`/`'12' | 1` 面）：
     // MySQL 位运算操作数字符串→数值（前缀解析 '12'→12），DF 字符串不参与

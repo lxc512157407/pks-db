@@ -82,7 +82,10 @@ pub(crate) enum SqlCategory {
     Dml,
     /// CREATE / DROP / ALTER 等
     Ddl,
-    /// 其他（EXPLAIN / SHOW / BEGIN 等）
+    /// EXPLAIN / DESC <query>（plan62 F-03③：放行走 DataFusion 计划直出；
+    /// MVP 只放自动提交——事务内执行期拒绝，见 route_and_execute）
+    Explain,
+    /// 其他（SHOW / BEGIN 等未放行面）
     Unsupported,
 }
 
@@ -110,8 +113,10 @@ pub(crate) fn classify_sql(sql: &str) -> PgWireResult<SqlCategory> {
                     | Statement::AlterTable { .. }
             ) {
                 Ok(SqlCategory::Ddl)
+            } else if matches!(stmt, Statement::Explain { .. }) {
+                Ok(SqlCategory::Explain)
             } else {
-                // EXPLAIN / SHOW / BEGIN 等仍拒绝
+                // SHOW / BEGIN 等仍拒绝（SHOW 由目录网关在 classify 之前拦截）
                 Ok(SqlCategory::Unsupported)
             }
         }
@@ -212,6 +217,15 @@ async fn execute_write_inner(
             )
             .await
             .map_err(|e| user_error(SQLSTATE_INTERNAL, format!("execution failed: {e}")))?;
+            // plan62 F-03①：UPDATE 0 行命中（引擎 NotFound error 响应）在 SQL 语义
+            // 下是 no-op 成功（PG 对齐 CommandComplete UPDATE 0），不作为错误上抛。
+            if crate::sql_compat::update_semantics::is_no_match_update_response(
+                &resp.operation,
+                &resp.status,
+                resp.error_code.as_ref(),
+            ) {
+                return Ok(Tag::new(&command).with_rows(0));
+            }
             if resp.status != "success" {
                 return Err(user_error(
                     SQLSTATE_INTERNAL,

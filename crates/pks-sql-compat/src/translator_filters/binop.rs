@@ -53,11 +53,17 @@ pub(crate) fn is_binary_family_literal(expr: &Expr) -> bool {
     }
 }
 
-/// MySQL 十六进制字面量 `0x41` / `X'42'` 的hex 解码（BATCH-13 第十批）。
+/// MySQL 十六进制字面量 `0x41` / `X'42'` 的值提取（BATCH-13 第十批立、
+/// plan62 挂账① 重修 2026-10-10）。
 ///
-/// 正常路径：偶数位 hex → 字节串 → UTF-8 字符串（`0x41` → `"A"`）。
-/// 兜底路径：奇数位 / 非 hex 字符 / 非 UTF-8 字节序列 → 原样返回hex 文本
-/// （不猜二进制表示、不静默变 NULL——调用方拿到的永远是一个可存的值）。
+/// 正常路径：偶数位 hex → 字节串。字节串到 JSON 字符串的承载用
+/// **Latin-1 映射**（每字节 → 同码位 Unicode 字符，0x00-0xFF 全域可表示，
+/// UTF-8 序列化保真）——旧实现 from_utf8 成功才保字节、失败回落原 hex
+/// 文本，同列形态分裂：X'0F'→U+000F 保真（hex()="0F" ✓）、X'FF'→"FF"
+/// 文本（读侧 as_bytes=[0x46,0x46]，hex()="4646" 双重编码 ✗）。
+/// 读侧 rows_batch Bytes 列按 latin1 逆映射（码位 ≤0xFF 逐字符转回字节，
+/// 纯 ASCII 文本不受影响），字节级往返保真。
+/// 兜底不变：奇数位 / 非 hex 字符 → 原样返回（不猜、不静默 NULL）。
 pub(crate) fn decode_hex_literal(hex: &str) -> String {
     let cleaned: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
     if cleaned.len() % 2 != 0 || cleaned.is_empty() {
@@ -72,5 +78,6 @@ pub(crate) fn decode_hex_literal(hex: &str) -> String {
         };
         bytes.push(byte);
     }
-    String::from_utf8(bytes).unwrap_or(cleaned)
+    // Latin-1 映射：字节 → 同码位字符（JSON/UTF-8 全域保真，读侧可逆）
+    bytes.into_iter().map(|b| b as char).collect()
 }

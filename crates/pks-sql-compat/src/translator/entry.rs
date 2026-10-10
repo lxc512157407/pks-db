@@ -51,7 +51,18 @@ pub fn translate_statement_to_dsqp_with_schema(
             let assignments = update.assignments;
             let selection = update.selection;
 
-            translate_update(table, assignments, selection)
+            let req = translate_update(table, assignments, selection)?;
+            // F-03② 赋值列存在性校验（plan62）：表有 schema 时 SET 引用未知列
+            // 显式拒绝（对齐 SQLite no-such-column 语义；引擎 merge_patch_row
+            // 无校验会静默成功）。校验在转译产物 data 上做——单点覆盖四消费面
+            // （router/plugin/pgwire/mywire 均经本入口）。
+            if let Some(cols) = schema_columns(&req.table) {
+                let data = req.data.as_object().cloned().unwrap_or_default();
+                crate::lib_impl::update_semantics::validate_update_columns(
+                    &req.table, &data, Some(&cols),
+                )?;
+            }
+            Ok(req)
         }
 
         // DELETE

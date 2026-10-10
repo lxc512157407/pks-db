@@ -132,3 +132,66 @@ mod mysql_date_family_tests {
         );
     }
 }
+
+// ══ plan62 F-02② 日期函数批量收编：值级断言（MySQL 手工锚定）══
+// 锚点真值核对来源：2026-10-10 = Saturday（公历历算）；
+// 1970-01-01 = Thursday（Unix 纪元历法常量）。
+#[cfg(test)]
+mod plan62_f02_date_batch {
+    use crate::date_functions::*;
+
+    #[test]
+    fn dayname_and_weekday_anchored() {
+        // '2026-10-10' = Saturday
+        assert_eq!(dayname_of(Some("2026-10-10")).as_deref(), Some("Saturday"));
+        assert_eq!(dayname_of(Some("1970-01-01")).as_deref(), Some("Thursday"));
+        assert_eq!(dayname_of(Some("2026-10-11")).as_deref(), Some("Sunday"));
+        // NULL 传播
+        assert_eq!(dayname_of(None), None);
+        // 纯时间串无日期部分 → NULL
+        assert_eq!(dayname_of(Some("01:02:03")), None);
+        // weekday: Mon=0 … Sun=6
+        assert_eq!(weekday_of(Some("2026-10-10")), Some(5), "Saturday → 5");
+        assert_eq!(weekday_of(Some("1970-01-01")), Some(3), "Thursday → 3");
+    }
+
+    #[test]
+    fn dayofweek_and_dayofyear_quarter() {
+        // ODBC 口径：Sun=1 … Sat=7
+        assert_eq!(dayofweek_of(Some("2026-10-10")), Some(7), "Saturday → 7");
+        assert_eq!(dayofweek_of(Some("2026-10-11")), Some(1), "Sunday → 1");
+        assert_eq!(dayofweek_of(Some("1970-01-01")), Some(5), "Thursday → 5");
+        // dayofyear
+        assert_eq!(dayofyear_of(Some("2026-01-01")), Some(1));
+        assert_eq!(dayofyear_of(Some("2026-10-10")), Some(283), "平年 10-10 = 31+28+31+30+31+30+31+31+30+10");
+        assert_eq!(dayofyear_of(Some("2024-03-01")), Some(61), "闰年 1-31+2-29+1");
+        // quarter
+        assert_eq!(quarter_of(Some("2026-10-10")), Some(4));
+        assert_eq!(quarter_of(Some("2026-01-15")), Some(1));
+        assert_eq!(quarter_of(Some("2026-06-30")), Some(2));
+    }
+
+    #[test]
+    fn monthname_last_day_time_to_sec() {
+        assert_eq!(monthname_of(Some("2026-10-10")).as_deref(), Some("October"));
+        assert_eq!(monthname_of(Some("2026-01-01")).as_deref(), Some("January"));
+        assert_eq!(monthname_of(Some("2026-13-01")), None, "月越界 → NULL");
+        // last_day
+        assert_eq!(last_day_of(Some("2026-02-10")).as_deref(), Some("2026-02-28"), "平年 2 月");
+        assert_eq!(last_day_of(Some("2024-02-10")).as_deref(), Some("2024-02-29"), "闰年 2 月");
+        assert_eq!(last_day_of(Some("2026-10-10")).as_deref(), Some("2026-10-31"));
+        // time_to_sec
+        assert_eq!(time_to_sec_of(Some("01:02:03")), Some(3723), "1*3600+2*60+3");
+        assert_eq!(time_to_sec_of(Some("00:00:00")), Some(0));
+    }
+
+    #[test]
+    fn period_add_anchored() {
+        // PERIOD_ADD(202610, 3) = 202701
+        assert_eq!(period_add_of(Some(202610), Some(3)), Some(202701));
+        // 跨年回退：PERIOD_ADD(202601, -2) = 202511
+        assert_eq!(period_add_of(Some(202601), Some(-2)), Some(202511));
+        // 非法月 → NULL
+        assert_eq!(period_add_of(Some(202613), Some(1)), None);
+    }
+}

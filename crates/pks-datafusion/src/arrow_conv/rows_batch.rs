@@ -115,14 +115,27 @@ pub(super) fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> 
             Arc::new(BooleanArray::from(v))
         }
         FieldType::Bytes => {
-            // CompactValue 无原生二进制变体，字符串类型按 UTF-8 字节退化处理。
+            // CompactValue 无原生二进制变体。承载口径（plan62 挂账①）：
+            // - 纯 ASCII 文本 → UTF-8 bytes（与旧口径一致，普通字符串值不受影响）；
+            // - 含 latin1 高半区字符（码位 0x80..=0xFF）→ 逐字符转回同值字节
+            //   （写侧 decode_hex_literal 的 latin1 映射逆变换——X'FF' 落库
+            //   U+00FF 单字符，读侧还原 [0xFF]；旧 as_bytes 会产出 UTF-8 双字节
+            //   [0xC3,0xBF]，hex() 双重编码 "C3BF" ≠ 期望 "FF"）。
+            // - 多字节 UTF-8 文本（码位 >0xFF）→ as_bytes（文本透传）。
             let v: Vec<Option<Vec<u8>>> = values
                 .iter()
                 .map(|opt| {
-                    opt.map(|c| match c {
-                        CompactValue::SmallStr(s) => s.as_bytes().to_vec(),
-                        CompactValue::String(s) => s.clone().into_bytes(),
-                        other => other.to_string().into_bytes(),
+                    opt.map(|c| {
+                        let s = match c {
+                            CompactValue::SmallStr(s) => s.as_str().to_string(),
+                            CompactValue::String(s) => s.clone(),
+                            other => other.to_string(),
+                        };
+                        if s.chars().any(|ch| ('\u{80}'..='\u{FF}').contains(&ch)) {
+                            s.chars().map(|ch| ch as u32 as u8).collect::<Vec<u8>>()
+                        } else {
+                            s.into_bytes()
+                        }
                     })
                 })
                 .collect();

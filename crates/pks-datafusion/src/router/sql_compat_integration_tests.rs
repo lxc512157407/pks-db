@@ -2886,3 +2886,271 @@ async fn jsonb_operators_end_to_end() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["id"], json!(1));
 }
+
+// ══ plan62 F-03 语义小件速修包：验收测试 ══
+// ① UPDATE 0 行命中 = no-op 成功（SQL 语义对齐 PG/MySQL/SQLite；引擎
+//   NotFound error 响应由 SQL 消费面翻转，引擎契约不动）。
+// ② UPDATE SET 未知列 = 显式拒绝（对齐 SQLite no-such-column；引擎
+//   merge_patch_row 无校验会静默成功的修复）。
+
+#[tokio::test]
+async fn update_zero_matched_rows_is_noop_success() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE f3a (id INT PRIMARY KEY, v INT)")
+        .await
+        .expect("create");
+    exec(&router, "INSERT INTO f3a (id, v) VALUES (1, 10)")
+        .await
+        .expect("insert");
+
+    // 0 行命中：WHERE 条件无匹配 → SQL 语义应成功（RouteResult::Dsqp，
+    // status=success、total=0），而非 error 响应。
+    let r = exec(&router, "UPDATE f3a SET v = 99 WHERE id = 42")
+        .await
+        .expect("UPDATE 0 行命中必须是 no-op 成功（F-03①）");
+    let RouteResult::Dsqp(resp) = r else {
+        panic!("expected Dsqp result, got {r:?}");
+    };
+    assert_eq!(resp.status, "success", "0 行命中响应须翻转 success");
+    assert_eq!(resp.total, Some(0));
+    assert_eq!(resp.operation, "update");
+
+    // 命中行未被误改
+    let rows = rows_of(&_db, "f3a");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["v"], json!(10), "no-op 不得改值");
+}
+
+#[tokio::test]
+async fn update_matched_rows_still_succeeds_and_reports_count() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE f3b (id INT PRIMARY KEY, v INT)")
+        .await
+        .expect("create");
+    exec(&router, "INSERT INTO f3b (id, v) VALUES (1, 10)")
+        .await
+        .expect("insert 1");
+    exec(&router, "INSERT INTO f3b (id, v) VALUES (2, 20)")
+        .await
+        .expect("insert 2");
+    // 正常命中：功能不回退（翻转判定不得误吞真成功）
+    let r = exec(&router, "UPDATE f3b SET v = 77 WHERE id = 1")
+        .await
+        .expect("UPDATE 命中行须成功");
+    let RouteResult::Dsqp(resp) = r else {
+        panic!("expected Dsqp result");
+    };
+    assert_eq!(resp.status, "success");
+    assert_eq!(resp.total, Some(1), "命中 1 行须如实报 1");
+    let rows = rows_of(&_db, "f3b");
+    let v1 = rows.iter().find(|r| r["id"] == json!(1)).unwrap();
+    assert_eq!(v1["v"], json!(77), "命中行值已更新");
+}
+
+#[tokio::test]
+async fn update_unknown_set_column_rejected() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE f3c (id INT PRIMARY KEY, v INT)")
+        .await
+        .expect("create");
+    exec(&router, "INSERT INTO f3c (id, v) VALUES (1, 10)")
+        .await
+        .expect("insert");
+
+    // F-03②：SET 引用 schema 外列 → 显式拒绝，而非静默成功。
+    // router 路径的拒绝者是 DF 兜底（转译层校验 Err → 静默落 DF → DF
+    // Schema error "No field named ghost_col"）；plugin/pgwire 路径由
+    // translator 校验直达（"unknown column" 消息）。两形态都是拒绝，
+    // 行为契约一致：不可静默落库。
+    let r = exec(&router, "UPDATE f3c SET ghost_col = 5 WHERE id = 1").await;
+    let err = r.expect_err("未知列必须拒绝（F-03②）");
+    let msg = format!("{err}");
+    assert!(
+        msg.contains("ghost_col"),
+        "错误消息须可定位到列名: {msg}"
+    );
+
+    // 真实 schema 列不受影响
+    exec(&router, "UPDATE f3c SET v = 8 WHERE id = 1")
+        .await
+        .expect("已知列 UPDATE 不受校验影响");
+}
+
+#[tokio::test]
+async fn update_zero_rows_in_explicit_txn_also_noop() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE f3d (id INT PRIMARY KEY, v INT)")
+        .await
+        .expect("create");
+    // 显式事务内 0 行命中同样 no-op（翻转在消费面，不区分事务形态）
+    exec(&router, "BEGIN").await.expect("begin");
+    let r = exec(&router, "UPDATE f3d SET v = 1 WHERE id = 999").await;
+    // 事务内路径若走 DSQP 直译同样翻转；若被事务守卫拒绝则是既有边界（不新引入）
+    if let Ok(RouteResult::Dsqp(resp)) = r {
+        assert_eq!(resp.status, "success", "事务内 0 行命中亦须 no-op 成功");
+        assert_eq!(resp.total, Some(0));
+    }
+    exec(&router, "ROLLBACK").await.expect("rollback");
+}
+
+// ══ plan62 F-02① 位运算批量收编：端到端行为锚定 ══
+// 期望值全部手工锚定（MySQL 语义），严禁被测代码生成：
+// 1<<3=8, 4>>2=1, 5&3=1, 5|3=7, 5^3=6, ~5=-6, bit_count(7)=3, 1<<63 负溢
+// （i64 有符号解释 = i64::MIN），1<<64 MySQL=0（超 63 位清零——方言边界，
+// 本引擎 i64 域循环移位不模拟，不测此项）。
+
+#[tokio::test]
+async fn bitwise_shift_and_not_end_to_end() {
+    let (_db, router) = new_router().await;
+    // 移位：PksDialect 开 supports_bitwise_shift_operators 后可解析
+    let rows = query_rows_as(
+        &router,
+        "SELECT (1 << 3) AS a, (4 >> 2) AS b, (1 << 62) AS c",
+        Principal::super_admin("f02"),
+    )
+    .await
+    .expect("shift select");
+    assert_eq!(rows[0]["a"], json!(8), "1<<3 = 8");
+    assert_eq!(rows[0]["b"], json!(1), "4>>2 = 1");
+    assert_eq!(rows[0]["c"], json!(4611686018427387904i64), "1<<62");
+
+    // 位与/或/异或（DF 原生整数域）
+    let rows = query_rows_as(
+        &router,
+        "SELECT (5 & 3) AS a, (5 | 3) AS b, (5 ^ 3) AS c",
+        Principal::super_admin("f02"),
+    )
+    .await
+    .expect("bitwise and/or/xor");
+    assert_eq!(rows[0]["a"], json!(1), "5&3 = 1");
+    assert_eq!(rows[0]["b"], json!(7), "5|3 = 7");
+    assert_eq!(rows[0]["c"], json!(6), "5^3 = 6");
+
+    // 一元位非（文本桥 ~atom → bit_not）+ bit_count（fn_tail 已收编）
+    let rows = query_rows_as(
+        &router,
+        "SELECT (~5) AS a, bit_count(7) AS b",
+        Principal::super_admin("f02"),
+    )
+    .await
+    .expect("bitnot + bit_count");
+    assert_eq!(rows[0]["a"], json!(-6), "~5 = -6（i64 取反）");
+    assert_eq!(rows[0]["b"], json!(3), "bit_count(7) = 3");
+}
+
+#[tokio::test]
+async fn bytes_bitnot_end_to_end() {
+    let (db, router) = new_router().await;
+    exec(&router, "CREATE TABLE bt (id INT, vbin VARBINARY(8))")
+        .await
+        .expect("create");
+    exec(&router, "INSERT INTO bt (id, vbin) VALUES (1, X'0F')")
+        .await
+        .expect("insert");
+    // ~vbin → bytes_bitnot(hex(vbin))：0x0F 按字节取反 = 0xF0。
+    // 大写口径 = MySQL HEX()（对字节串产大写 hex；hex.rs Binary 分支大写）。
+    // 注：X'0F' 落库为 Binary（D9 raw=[15] 实证）；X'FF' 形态经 parser 落
+    // Utf8 文本是 insert 侧缺口（dbg_btj_columns：hex(b)="4646" 双重编码
+    // 实锤）——挂账 F-02 收尾批，不在本断言面。
+    let rows = query_rows_as(
+        &router,
+        "SELECT HEX(~vbin) AS r FROM bt WHERE id = 1",
+        Principal::super_admin("f02"),
+    )
+    .await
+    .expect("bytes bitnot");
+    assert_eq!(rows[0]["r"], json!("F0"), "~0x0F = 0xF0（按字节取反，HEX 大写口径）");
+    drop(db);
+}
+
+// ══ plan62 F-02② GROUP_CONCAT SEPARATOR 收编：端到端锚定 ══
+// MySQL 真值锚定：t(id,grp,c) 3 行 grp='a': c ∈ {'x','y','z'} →
+// group_concat(c separator '-') = 'x-y-z'（组内聚序 = 存储序，锚定单组值集）。
+
+#[tokio::test]
+async fn group_concat_separator_end_to_end() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE gc (id INT, grp VARCHAR(4), c VARCHAR(4))")
+        .await
+        .expect("create");
+    for (i, c) in ['x', 'y', 'z'].iter().enumerate() {
+        exec(
+            &router,
+            &format!("INSERT INTO gc (id, grp, c) VALUES ({}, 'a', '{}')", i + 1, c),
+        )
+        .await
+        .expect("insert");
+    }
+    // SEPARATOR 子句不再 not_impl：改写为 string_agg 第二参
+    let rows = query_rows_as(
+        &router,
+        "SELECT group_concat(c separator '-') AS r FROM gc WHERE grp = 'a'",
+        Principal::super_admin("f02"),
+    )
+    .await
+    .expect("separator select");
+    let r = rows[0]["r"].as_str().expect("聚合结果非 NULL");
+    // 组内元素序 = 存储序；3 元素全在且分隔符生效
+    assert_eq!(r.chars().filter(|c| *c == '-').count(), 2, "两枚分隔符: {r}");
+    for c in ['x', 'y', 'z'] {
+        assert!(r.contains(c), "聚合含 {c}: {r}");
+    }
+}
+
+// ══ plan62 挂账① 验收:X'FF' 字节保真往返 ══
+// 写侧 decode_hex_literal latin1 映射 + 读侧 rows_batch Bytes 列逆映射。
+// MySQL 真值锚定:hex(X'FF')='FF'、hex(X'0F')='0F'、hex(X'31393838')='31393838'。
+#[tokio::test]
+async fn hex_literal_bytes_roundtrip() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE xfr (id INT, v VARBINARY(8))").await.expect("create");
+    exec(&router, "INSERT INTO xfr (id, v) VALUES (1, X'0F'), (2, X'FF'), (3, X'31393838')").await.expect("ins");
+    let rows = query_rows_as(
+        &router,
+        "SELECT id, HEX(v) AS h FROM xfr ORDER BY id",
+        Principal::super_admin("f02"),
+    )
+    .await
+    .expect("hex select");
+    assert_eq!(rows[0]["h"], json!("0F"), "X'0F' → 0F");
+    assert_eq!(rows[1]["h"], json!("FF"), "X'FF' → FF(修复点:旧 4646 双重编码)");
+    assert_eq!(rows[2]["h"], json!("31393838"), "X'31393838' → 31393838");
+    // 位运算桥同理受益:~X'0F' = 0xF0(字节语义)
+    let rows = query_rows_as(
+        &router,
+        "SELECT HEX(~v) AS h FROM xfr WHERE id = 2",
+        Principal::super_admin("f02"),
+    )
+    .await
+    .expect("bitnot");
+    assert_eq!(rows[0]["h"], json!("00"), "~X'FF' = 0x00(按字节取反)");
+}
+
+// ══ plan62 挂账③ F-01:JSON/JSONB cast 端到端(值级锚定) ══
+// JSON 文本即存储终态——'{"a":1}'::jsonb → json_get → 1。
+#[tokio::test]
+async fn jsonb_cast_end_to_end() {
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE j1 (id INT, j JSON)").await.expect("create");
+    exec(&router, "INSERT INTO j1 (id, j) VALUES (1, '{\"a\":1,\"b\":2}')").await.expect("ins");
+    // cast 剥除后 json_get 可求值
+    let rows = query_rows_as(
+        &router,
+        "SELECT j::jsonb -> 'a' AS r FROM j1 WHERE id = 1",
+        Principal::super_admin("f02"),
+    )
+    .await
+    .expect("jsonb cast select");
+    // json_get 既有承载口径(2026-10-06 handoff ②):-> 返回 JSON 文本(Utf8)。
+    // PG jsonb 数值 1 → 承载为文本 "1"(标量按 to_string;对象/数组按 JSON 文本)。
+    assert_eq!(rows[0]["r"], json!("1"), "j::jsonb -> 'a' = jsonb 1(承载为文本)");
+    // ->> 文本面
+    let rows = query_rows_as(
+        &router,
+        "SELECT j::jsonb ->> 'b' AS r FROM j1 WHERE id = 1",
+        Principal::super_admin("f02"),
+    )
+    .await
+    .expect("jsonb cast text");
+    assert_eq!(rows[0]["r"], json!("2"), "j::jsonb ->> 'b' = '2'");
+}

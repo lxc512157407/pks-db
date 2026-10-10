@@ -160,6 +160,23 @@ impl PksSessionContext {
         );
         let builder = builder.with_analyzer_rules(analyzer_rules);
 
+        // plan62 F-04 第一步：JSON 操作符 ExprPlanner（官方扩展点路线——
+        // 表达式级 `->`/`->>`/`#>`/`#>>`/`@>`/`<@` 在 plan 期改写为 jsonb
+        // UDF 调用；df_jsonop AST 文本改写保留为 fallback 一个版本周期，
+        // 两者幂等共存：改写产物同形）。`with_expr_planners` 会**替换**默认
+        // 列表——先取 builder 现有 expr_planners 再追加。
+        #[cfg(feature = "sql-compat")]
+        let builder = {
+            use datafusion::logical_expr::planner::ExprPlanner as _;
+            let mut planners: Vec<
+                std::sync::Arc<dyn datafusion::logical_expr::planner::ExprPlanner>,
+            > = builder.clone().build().expr_planners().to_vec();
+            planners.push(std::sync::Arc::new(
+                crate::datafusion::router::pks_expr_planner::PksExprPlanner,
+            ));
+            builder.with_expr_planners(planners)
+        };
+
         builder
             .with_optimizer_rules(logical_rules)
             .with_physical_optimizer_rules(rules)
@@ -173,6 +190,9 @@ impl PksSessionContext {
         #[cfg(feature = "sql-compat")]
         {
             Self::register_custom_functions(&ctx);
+            // plan62 F-04：ExprPlanner 的 JSON UDF 句柄缓存（须在
+            // register_custom_functions 之后——句柄与注册同源）
+            crate::datafusion::router::pks_expr_planner::init_json_planner_udfs(&ctx);
             // read_csv/read_csv_auto + read_arrow + read_parquet + read_json(_auto)
             // 表函数（DuckDB 语料 226 条；DF 55 内置 UDTF 只有 generate_series/range）
             // ——ListingTable + DF 原生类型推断

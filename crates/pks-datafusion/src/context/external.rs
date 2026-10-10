@@ -93,12 +93,28 @@ impl PksSessionContext {
         ctx.register_udf(create_from_days_udf().expect("from_days_udf"));
         ctx.register_udf(create_sysdate_udf().expect("sysdate_udf"));
         ctx.register_udf(create_curdate_udf().expect("curdate_udf"));
+        // plan62 F-02② 日期函数批量收编（登记册 A 类 MySQL 日期族 ~100 条；
+        // 值语义 MySQL 手工锚定——dayname/dayofweek/dayofyear/weekday/
+        // monthname/quarter/last_day/time_to_sec/period_add）
+        ctx.register_udf(create_dayname_udf().expect("dayname_udf"));
+        ctx.register_udf(create_monthname_udf().expect("monthname_udf"));
+        ctx.register_udf(create_last_day_udf().expect("last_day_udf"));
+        ctx.register_udf(create_dayofweek_udf().expect("dayofweek_udf"));
+        ctx.register_udf(create_dayofyear_udf().expect("dayofyear_udf"));
+        ctx.register_udf(create_weekday_udf().expect("weekday_udf"));
+        ctx.register_udf(create_quarter_udf().expect("quarter_udf"));
+        ctx.register_udf(create_time_to_sec_udf().expect("time_to_sec_udf"));
+        ctx.register_udf(create_period_add_udf().expect("period_add_udf"));
         // BATCH-49：BIT 算术文本桥的值语义件（rewrite_bit_arith_text 产出
         // 的 SQL 按名引用 bin_to_num——必须会话可解析）
         ctx.register_udf(crate::datafusion::mysql_type_bridge::bin_to_num_udf());
         // BATCH-49R：Bytes 字节串位运算件（③ atom 对改写按名引用
         // bytes_bitop——VARBINARY 按字节 & | ^，短侧左补零）
         ctx.register_udf(crate::datafusion::mysql_type_bridge::bytes_bitop_udf());
+        // plan62 F-02①：位非件（文本桥 `~atom` 改写按名引用——整数域
+        // bit_not / Bytes 列域 bytes_bitnot；DF 55 无 BitwiseNot 一元）
+        ctx.register_udf(crate::datafusion::mysql_type_bridge::bit_not_udf());
+        ctx.register_udf(crate::datafusion::mysql_type_bridge::bytes_bitnot_udf());
         // time/date/timestamp（MySQL 口径日期时间抽取/拼合；BATCH-21）
         ctx.register_udf(create_time_udf().expect("time_udf"));
         ctx.register_udf(create_date_udf().expect("date_udf"));
@@ -115,6 +131,19 @@ impl PksSessionContext {
             // AggregateUDF——clone 出值、挂别名后交注册表（register_udaf 内部
             // 自行 Arc 包回）。
             let aliased = string_agg_udaf().as_ref().clone().with_aliases(["group_concat"]);
+            ctx.register_udaf(aliased);
+        }
+        // plan62 F-02③ 聚合别名批量（Invalid function 指纹 std 53 / variance 15）：
+        // MySQL `STD(x)` = stddev_samp、`VARIANCE(x)` = var_samp——DF 55 内置
+        // stddev/var_samp 同语义聚合挂别名零包装（group_concat 同款模式）。
+        {
+            use datafusion::functions_aggregate::stddev::stddev_udaf;
+            let aliased = stddev_udaf().as_ref().clone().with_aliases(["std"]);
+            ctx.register_udaf(aliased);
+        }
+        {
+            use datafusion::functions_aggregate::variance::var_samp_udaf;
+            let aliased = var_samp_udaf().as_ref().clone().with_aliases(["variance"]);
             ctx.register_udaf(aliased);
         }
         // regexp_matches（pg-regress v5 指纹 19 处，2026-10-09）：PG 复数形
@@ -138,6 +167,12 @@ impl PksSessionContext {
         ctx.register_udf(create_format_udf().expect("format_udf"));
         // MySQL 函数长尾第一组（BATCH-35）：11 函数批量注册
         for (_name, udf) in crate::sql_compat::math_functions::fn_tail_udfs() {
+            ctx.register_udf(udf);
+        }
+        // plan62 F-02③ MySQL 标量函数批量（Invalid function A 类候选：
+        // strcmp/space/quote/to_base64/from_base64/sha2/is_uuid/week/
+        // timestampdiff/time_format/convert_tz——指纹面 ~280 条）
+        for (_name, udf) in crate::sql_compat::math_functions::plan62_fn_batch_udfs() {
             ctx.register_udf(udf);
         }
         // ST_* 空间函数族最小收编（BATCH-32；构造直通 + 谓词简化，真几何挂 pks-spatial）
@@ -168,6 +203,9 @@ impl PksSessionContext {
             "json_path_get_text_udf",
         ));
         ctx.register_udf(create_json_contains_udf().expect("json_contains_udf"));
+        // plan62 F-01：jsonb_set/jsonb_insert（jsonb_set 20 / jsonb_insert 21 指纹面）
+        ctx.register_udf(create_jsonb_set_udf().expect("jsonb_set_udf"));
+        ctx.register_udf(create_jsonb_insert_udf().expect("jsonb_insert_udf"));
         // MySQL 咨询锁 / XML 抽取（③ 收编，2026-10-08）
         ctx.register_udf(create_get_lock_udf().expect("get_lock_udf"));
         ctx.register_udf(create_release_lock_udf().expect("release_lock_udf"));

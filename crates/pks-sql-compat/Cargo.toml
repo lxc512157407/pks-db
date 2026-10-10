@@ -18,6 +18,10 @@ chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
 csv = "1"
+# plan62 F-02③ MySQL 函数批量收编：sha2 哈希（func_digest 语料 412 处）+
+# base64 编解码（to/from_base64 语料面）；版本对齐 workspace 根既有声明
+sha2 = "0.10"
+base64 = "0.22"
 # G-18：FULLTEXT/SPATIAL 约束注册的 warn 日志（与 route 侧同款语义分层日志）
 tracing = "0.1"
 

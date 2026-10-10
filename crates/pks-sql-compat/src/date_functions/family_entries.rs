@@ -114,3 +114,50 @@ pub fn timestamp_udf() -> ScalarUDF {
         DateFamilyRet::Utf8,
     ))
 }
+
+// ── plan62 F-02② 日期函数批量收编（登记册 A 类 MySQL 日期族 ~100 条）──
+
+#[cfg(feature = "datafusion-integration")]
+pub fn dayname_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("dayname", DateFamilyRet::Utf8))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn monthname_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("monthname", DateFamilyRet::Utf8))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn last_day_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("last_day", DateFamilyRet::Utf8))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn dayofweek_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("dayofweek", DateFamilyRet::Int64))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn dayofyear_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("dayofyear", DateFamilyRet::Int64))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn weekday_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("weekday", DateFamilyRet::Int64))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn quarter_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("quarter", DateFamilyRet::Int64))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn time_to_sec_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("time_to_sec", DateFamilyRet::Int64))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn period_add_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("period_add", DateFamilyRet::Int64))
+}

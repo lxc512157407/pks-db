@@ -37,6 +37,10 @@ pub mod sql_compat {
     pub use crate::spatial_functions;
     #[cfg(feature = "sql-compat")]
     pub use crate::translator_filters;
+    /// plan62 F-03 UPDATE 语义对齐件：0 行命中 no-op 判定 + 赋值列存在性校验
+    /// （四 SQL 消费面共用单点，防口径漂移）。
+    #[cfg(feature = "sql-compat")]
+    pub use crate::lib_impl::update_semantics;
     #[cfg(feature = "datafusion-integration")]
     pub use crate::array_enum_uuid_functions;
     #[cfg(feature = "datafusion-integration")]
@@ -118,6 +122,12 @@ impl SqlResponse {
 mod lib_impl;
 #[cfg(feature = "sql-compat")]
 pub use lib_impl::plugin::*;
+/// plan62 F-03 UPDATE 语义对齐件（跨 crate 消费面：pks-datafusion/pks-pgwire/
+/// pks-mywire 的 0 行命中翻转 + 赋值列校验共用单点）。crate root 层 re-export——
+/// 消费方 `use pks_sql_compat as sql_compat` 别名解析到 crate root，内部
+/// `pub mod sql_compat` 命名空间对它们不可见（2026-10-10 E0433 实锤）。
+#[cfg(feature = "sql-compat")]
+pub use lib_impl::update_semantics;
 #[cfg(all(test, feature = "sql-compat"))]
 pub(crate) use lib_impl::ddl::{extract_column_name, extract_column_name_from_order_by};
 

@@ -46,14 +46,16 @@ impl ScalarUDFImpl for MysqlDateFamilyUdf {
         }
         use datafusion::arrow::array::{Int64Array, StringArray};
         use crate::date_functions::{
-            addsubtime_of, date_of, datediff_of, from_days_of, makedate_of, maketime_of,
-            materialize_rows, sv_to_i64, sv_to_string, time_of, timediff_of, timestamp_of,
+            addsubtime_of, date_of, datediff_of, dayname_of, dayofweek_of, dayofyear_of,
+            from_days_of, last_day_of, makedate_of, maketime_of, materialize_rows,
+            monthname_of, period_add_of, quarter_of, sv_to_i64, sv_to_string, time_of,
+            time_to_sec_of, timediff_of, timestamp_of, weekday_of,
         };
         let rows = materialize_rows(&args)?;
         let len = if rows.is_empty() { 1 } else { rows[0].len() };
         match self.ret {
             DateFamilyRet::Int64 => {
-                // 仅 datediff 走 Int64 出参
+                // Int64 出参族：datediff + plan62 F-02② 数值日期函数
                 let mut outs: Vec<Option<i64>> = Vec::with_capacity(len);
                 for i in 0..len {
                     let a = sv_to_string(&rows[0][i]);
@@ -62,7 +64,19 @@ impl ScalarUDFImpl for MysqlDateFamilyUdf {
                     } else {
                         None
                     };
-                    outs.push(datediff_of(a.as_deref(), b.as_deref()));
+                    let out = match self.name {
+                        "datediff" => datediff_of(a.as_deref(), b.as_deref()),
+                        "dayofweek" => dayofweek_of(a.as_deref()),
+                        "dayofyear" => dayofyear_of(a.as_deref()),
+                        "weekday" => weekday_of(a.as_deref()),
+                        "quarter" => quarter_of(a.as_deref()),
+                        "time_to_sec" => time_to_sec_of(a.as_deref()),
+                        "period_add" => {
+                            period_add_of(sv_to_i64(&rows[0][i]), sv_to_i64(&rows[1][i]))
+                        }
+                        _ => datediff_of(a.as_deref(), b.as_deref()),
+                    };
+                    outs.push(out);
                 }
                 Ok(ColumnarValue::Array(Arc::new(Int64Array::from(outs))))
             }
@@ -79,6 +93,10 @@ impl ScalarUDFImpl for MysqlDateFamilyUdf {
                             };
                             timediff_of(a.as_deref(), b.as_deref())
                         }
+                        // plan62 F-02②：dayname/monthname/last_day（Utf8 出参族）
+                        "dayname" => dayname_of(sv_to_string(&rows[0][i]).as_deref()),
+                        "monthname" => monthname_of(sv_to_string(&rows[0][i]).as_deref()),
+                        "last_day" => last_day_of(sv_to_string(&rows[0][i]).as_deref()),
                         "makedate" => {
                             let y = sv_to_i64(&rows[0][i]);
                             let d = if rows.len() > 1 {

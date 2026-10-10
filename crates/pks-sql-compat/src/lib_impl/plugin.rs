@@ -214,6 +214,21 @@ impl SqlCompatPlugin {
         match self.db.execute_async(dsqp_request).await {
             Ok(response) => {
                 let execution_time = start.elapsed().as_micros() as u64;
+                // plan62 F-03①：UPDATE 0 行命中（引擎 NotFound error 响应）在 SQL
+                // 语义下是 no-op 成功（PG/MySQL/SQLite 对齐），单点判定翻转。
+                if crate::lib_impl::update_semantics::is_no_match_update_response(
+                    &response.operation,
+                    &response.status,
+                    response.error_code.as_ref(),
+                ) {
+                    return SqlResponse {
+                        success: true,
+                        rows: vec![],
+                        message: None,
+                        execution_time_us: Some(execution_time),
+                        batch: None,
+                    };
+                }
                 // 将 DsqpResponse.data 转换为 JSON rows
                 let rows: Vec<serde_json::Value> = response
                     .data

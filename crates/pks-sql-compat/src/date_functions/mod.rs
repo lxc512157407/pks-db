@@ -154,8 +154,10 @@ pub use typeof_udf::*;
 
 #[cfg(feature = "datafusion-integration")]
 pub(crate) use mysql_family::mysql_date_family::{
-    addsubtime_of, date_of, datediff_of, from_days_of, makedate_of, maketime_of,
-    materialize_rows, sv_to_i64, sv_to_string, time_of, timediff_of, timestamp_of,
+    addsubtime_of, date_of, datediff_of, dayname_of, dayofweek_of, dayofyear_of,
+    from_days_of, last_day_of, makedate_of, maketime_of, materialize_rows, monthname_of,
+    period_add_of, quarter_of, sv_to_i64, sv_to_string, time_of, time_to_sec_of,
+    timediff_of, timestamp_of, weekday_of,
 };
 #[cfg(feature = "datafusion-integration")]
 pub(crate) use mysql_family::{DateFamilyRet, MysqlDateFamilyUdf};

@@ -37,11 +37,14 @@ mod prepared;
 mod placeholder;
 // 参数化骨架 + AST 回填（v7：Bind 参数结构化下推，替代文本代入）
 mod skeleton;
+// SHOW 命令网关（plan62 F-03③）：SHOW TABLES/SCHEMAS/<var> 快照直出
+mod show_gateway;
 
 pub use handlers_impl::*;
 pub use placeholder::*;
 pub(crate) use core_exec::*;
 pub(crate) use prepared::*;
+pub(crate) use show_gateway::handle_show_command;
 
 #[cfg(test)]
 mod pure_fn_tests;

@@ -393,11 +393,14 @@ fn classify_unsupported_statements() {
 
     ));
 
+    // plan62 F-03③ 契约变更：EXPLAIN 改分类 Explain（放行）；SHOW 在
+    // classify 层仍 Unsupported（执行由目录网关在 classify 之前拦截直出）。
+
     assert!(matches!(
 
         classify_sql("EXPLAIN SELECT 1").unwrap(),
 
-        SqlCategory::Unsupported
+        SqlCategory::Explain
 
     ));
 

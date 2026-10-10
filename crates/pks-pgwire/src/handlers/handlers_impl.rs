@@ -153,13 +153,26 @@ pub(crate) async fn route_and_execute(
             let tag = execute_write(db, Some(router), sql).await?;
             Ok(vec![Response::Execution(tag)])
         }
+        // plan62 F-03③：EXPLAIN 放行（MVP 只放自动提交——事务内 EXPLAIN 的
+        // 可见性边界未定义，维持拒绝）。DataFusion 55 原生支持 EXPLAIN，
+        // 产出 logical_plan/physical_plan 文本列。
+        SqlCategory::Explain => {
+            if router.active_txn().is_some() {
+                return Err(user_error(
+                    SQLSTATE_NOT_SUPPORTED,
+                    "EXPLAIN inside a transaction block is not supported yet",
+                ));
+            }
+            let (fields, rows) = plan_and_execute(ctx, sql, max_rows).await?;
+            Ok(vec![query_response(fields, rows)])
+        }
         SqlCategory::Unsupported => {
             if std::env::var("PKS_PGWIRE_DEBUG").is_ok() {
                 eprintln!("[pgwire-debug] Unsupported 被拒 SQL: {sql:.200}");
             }
             Err(user_error(
                 SQLSTATE_NOT_SUPPORTED,
-                "unsupported statement: v1.2 allows Query/DML/DDL/txn-commands (EXPLAIN/SHOW are rejected)",
+                "unsupported statement: v1.3 allows Query/DML/DDL/EXPLAIN/txn-commands (SHOW is handled by the catalog gateway)",
             ))
         }
     }
@@ -206,6 +219,12 @@ pub(crate) fn is_session_command(sql: &str) -> bool {
         || lower.starts_with("savepoint")
         || lower.starts_with("release savepoint")
         || lower.starts_with("release ")
+}
+
+/// 小写前缀批量判定（plan62 F-03③ Parse 放行面用）。
+pub(crate) fn lower_starts_with_any(sql: &str, prefixes: &[&str]) -> bool {
+    let lower = sql.trim_start().to_ascii_lowercase();
+    prefixes.iter().any(|p| lower.starts_with(p))
 }
 
 /// 目录查询判定（Parse 放行 + 网关粗筛共用）：
@@ -270,6 +289,19 @@ pub(crate) async fn try_catalog_gateway(
         }
         // SET/RESET：接受即成功（v1 会话无状态）
         return Some(Ok(vec![Response::Execution(pgwire::api::results::Tag::new("SET"))]));
+    }
+
+    // ── SHOW 面（plan62 F-03③）：psql/JDBC 探查命令直出。
+    //    sqlparser 0.62 PksDialect（PG 基座）可解析 SHOW TABLES/VIEWS/SCHEMAS/
+    //    DATABASES 与 SHOW <variable>；此前落 classify Unsupported 整批被拒，
+    //    psql `\dt` 系探查与 JDBC 元数据探测全部报错。映射：
+    //    - SHOW TABLES → information_schema.tables 表名清单（内存库单 schema）
+    //    - SHOW VIEWS → 空集（v1 目录无视图快照，诚实空表非错误）
+    //    - SHOW SCHEMAS/DATABASES → pg_namespace 快照
+    //    - SHOW <variable> → 单行单列（值面未建模，回 variable 名——PG 对
+    //      未知 variable 报错，这里宽放避免 JDBC 连接参数探测炸连接）
+    if lower.starts_with("show ") {
+        return handle_show_command(db, trimmed, max_rows);
     }
 
     // ── 版本面（sqlsmith 连上即查）──
