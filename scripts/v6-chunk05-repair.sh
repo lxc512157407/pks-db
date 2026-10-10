@@ -18,23 +18,25 @@ log "=== chunk05 repair watcher start ==="
 procs_cnt(){ tasklist | grep -icE "cargo|rustc|slt_corpus" || true; }
 free_mb(){ powershell -NoProfile -Command "[math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1KB)"; }
 
-# 独占窗口判定：连续两次(间隔 12s)查空 + free≥10GB；最长等 3h
+# 独占窗口判定（纪律 ③+⑥ 本义：测试批次互斥、编译类可并行——chunk12 重跑
+# 与 cargo 共存的同事实践同款）：无其他测试批次进程（slt_corpus 等）+
+# free≥10GB，连续两次(间隔 12s)；最长等 3h。runner 自带 oom_guard+RESUME 兜底。
 DEADLINE=$(( $(date +%s) + 10800 ))
 WINDOW=0
 while :; do
-  p1=$(procs_cnt); f1=$(free_mb)
+  p1=$(tasklist | grep -icE "slt_corpus|test|fuzz|pks_|sqlsmith|proptest" || true); f1=$(free_mb)
   if [ "$p1" = "0" ] && [ "$f1" -ge 10240 ]; then
     sleep 12
-    p2=$(procs_cnt); f2=$(free_mb)
+    p2=$(tasklist | grep -icE "slt_corpus|test|fuzz|pks_|sqlsmith|proptest" || true); f2=$(free_mb)
     if [ "$p2" = "0" ] && [ "$f2" -ge 10240 ]; then WINDOW=1; break; fi
     log "假窗口(12s 后复现 p=$p2 free=${f2}MB), 继续等"
   else
-    log "等待中 procs=$p1 free=${f1}MB"
+    log "等待中 test_batch=$p1 free=${f1}MB"
   fi
   if [ "$(date +%s)" -ge "$DEADLINE" ]; then log "3h 无独占窗口, 放弃退出"; exit 1; fi
   sleep 60
 done
-log "独占窗口确认, 归档截断账本"
+log "独占窗口确认(无测试批次+内存足), 归档截断账本"
 
 TS=$(date +%H%M)
 ARCH="target/archive-v6-chunk05-truncated-$TS"

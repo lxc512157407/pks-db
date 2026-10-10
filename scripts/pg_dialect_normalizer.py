@@ -180,6 +180,20 @@ def normalize_file(path: Path) -> dict:
         converted_lines, n_meta = convert_sql_lines(block)
         stat["converted_meta"] += n_meta
 
+        # T7（plan62 第四批，BATCH-57 补登）：psql 变量插值 COPY 块治理。
+        # `SET filename = '${abs_srcdir} '/data/agg.data''; COPY t FROM :'filename';`
+        # 形态——psql 会话变量 :'var' 引用与 COPY FROM 文件加载在本引擎均无
+        # 对应物（COPY 是 psql 客户端能力，引号嵌套产物对任何 SQL 方言都不可
+        # 解析）。整块**删除 + 注释**（T4 同款原则：无等价物，删比留干净——
+        # 留 ok 期望必报错 = 假失败；转 error 期望会被 runner 吞口（首词 SET）
+        # 吞成"无报错"同样假失败；两形态都不可锚）。
+        joined_conv = "\n".join(converted_lines)
+        if "FROM :'" in joined_conv and "COPY" in joined_conv.upper():
+            out.append("# plan62 T7: psql 变量插值 COPY 块（引擎无 COPY FROM 文件能力，整块删除）")
+            out.append("")
+            i = j
+            continue
+
         out.append(rhead)
         out.extend(converted_lines)
         out.append("")
