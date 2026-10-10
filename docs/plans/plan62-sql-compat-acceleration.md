@@ -337,10 +337,36 @@ ScalarSubquery）；pks-datafusion lib 837 绿（2 pre-existing 同前两批）�
 decorr 值级锚点 + jsonop 13 + sql_compat 集成 97 全绿。BATCH-57 增
 57-🟠-6（协作缺口，已修复）。
 
+### 2026-10-11 第五批：COPY 变量块治理 + MySQL CAST 类型面收编
+
+**COPY 变量块治理（F-02 B 类语料面，normalizer T7）**：pgregress norm
+语料 32 行 `COPY t FROM :'var'` 分布 12 文件——psql 会话变量插值与 COPY
+FROM 文件加载在本引擎均无对应物，引号嵌套产物对任何方言不可解析。处置：
+normalizer T7 整块删除 + 注释（T4 同款原则：无等价物删比留干净——留 ok
+期望必报错=假失败；转 error 期望会被 runner 吞口吞成"无报错"同假失败，
+两形态都不可锚）。验收：`FROM :'` 残留零、T7 块 32、受影响 4 文件复跑绿。
+
+**MySQL CAST 类型面收编（57-🟡-7，mtr v5 ~40 条 Unsupported SQL type）**：
+三档语义——
+1. `SIGNED`/`UNSIGNED` → `CAST(x AS BIGINT)` 纯映射（df_compat 改写器
+   rewrite_mysql_cast_types）；
+2. `BINARY` → `arrow_cast(x, 'Binary')`——含 `binary '12'` TypedString
+   形态（PksDialect supports_binary_kw_as_cast=false 落 TypedString 而非
+   Cast，首版漏 TypedString 臂——visitor 解构两轮修正：TypedString 是
+   Box 单元变体 + value 是 ValueWithSpan→Value 双层嵌套）；
+3. `DATETIME(p)`/`TIME(p)` → `cast_datetime_mysql`/`cast_time_mysql` UDF
+   （plan62_fn_batch）——MySQL 数值日期**位长分档解析**（14/12/8/6 位，
+   非epoch cast；12 位双年 49→2049/71→1971），精度**截断**非四舍五入、
+   恒定补零（.456 AS TIME(6) → .789000）、TIME 上限 838 超限 NULL。
+
+**验收对账（第五批）**：mtr v5 四文件复跑 Unsupported SQL type 残留零
+（JSON 9 条维持文本承载面登记不扩）；pks-datafusion lib 837 绿（2
+pre-existing）；plan62_cast 锚定 15 全绿。BATCH-57 增 57-🟡-7。
+
 **下批入口（M3 余量 + M4）**：
-- F-04 第二三步：TypePlanner（DATETIME/TINYINT）+ RelationPlanner
-  （PIVOT/UNPIVOT）；df_jsonop fallback 观察期后删除；
-- F-02 余量：sqltorel-ast 旧账核销后残余按新台账重归因；COPY `:'var'`
-  语料治理（normalizer 层）；窗口 RESPECT NULLS 已消需在登记册核销口径；
+- F-04 第二三步：TypePlanner 收编后观察（剩余 JSON 列类型面 9 条 +
+  `Unsupported ast node in sqltorel: Collate` 32 条——Collate 属
+  COLLATE 语义挂账不扩）；RelationPlanner（PIVOT/UNPIVOT 本仓 G-19 已
+  AST 级翻译，RelationPlanner 为架构替代，按 plan62 §〇 裁定非必需）；
 - F-05 余量：改写对拍器 CI 可选档；
 - M4（F-06/07/08）按触发条件。

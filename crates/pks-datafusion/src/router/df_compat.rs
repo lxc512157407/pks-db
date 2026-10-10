@@ -38,6 +38,12 @@ pub(crate) fn needs_df_compat_rewrite(stmt: &Statement) -> bool {
     if has_group_concat_separator(stmt) {
         return true;
     }
+    if has_mysql_cast_type(stmt) {
+        return true;
+    }
+    if has_binary_typedstring(stmt) {
+        return true;
+    }
     if has_loose_groupby_col(stmt) {
         return true;
     }
@@ -105,6 +111,59 @@ fn has_unary_plus(stmt: &Statement) -> bool {
     v.0.get()
 }
 
+/// 是否含 `binary 'x'` TypedString{Binary} 形态（plan62 第四批 needs 前置）。
+fn has_binary_typedstring(stmt: &Statement) -> bool {
+    use sqlparser::ast::{DataType, Expr, Visitor};
+    struct Has(Cell<bool>);
+    impl Visitor for Has {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+            if let Expr::TypedString(ts) = expr {
+                if matches!(ts.data_type, DataType::Binary(_)) {
+                    self.0.set(true);
+                    return ControlFlow::Break(());
+                }
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut v = Has(Cell::new(false));
+    let _ = sqlparser::ast::Visit::visit(stmt, &mut v);
+    v.0.get()
+}
+
+/// 是否含 MySQL CAST 类型面（plan62 第四批 needs 前置）：SIGNED/UNSIGNED/
+/// BINARY/DATETIME/TIME 目标（DF planner 落 not_impl 的面）。
+fn has_mysql_cast_type(stmt: &Statement) -> bool {
+    use sqlparser::ast::{DataType, Expr, Visitor};
+    use std::ops::ControlFlow;
+    struct Has(Cell<bool>);
+    impl Visitor for Has {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+            if let Expr::Cast { data_type, .. } = expr {
+                if matches!(
+                    data_type,
+                    DataType::Signed
+                        | DataType::SignedInteger
+                        | DataType::Unsigned
+                        | DataType::UnsignedInteger
+                        | DataType::Binary(_)
+                        | DataType::Datetime(_)
+                        | DataType::Time(_, _)
+                ) {
+                    self.0.set(true);
+                    return ControlFlow::Break(());
+                }
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut v = Has(Cell::new(false));
+    let _ = sqlparser::ast::Visit::visit(stmt, &mut v);
+    v.0.get()
+}
+
 /// 是否含 GROUP_CONCAT 的 SEPARATOR 子句（plan62 F-02② needs 前置）。
 fn has_group_concat_separator(stmt: &Statement) -> bool {
     use sqlparser::ast::{
@@ -169,10 +228,158 @@ pub(crate) fn rewrite_df_compat(stmt: &mut Statement) -> bool {
     let mut changed = false;
     strip_unary_plus(stmt, &mut changed);
     rewrite_group_concat_separator(stmt, &mut changed);
+    rewrite_mysql_cast_types(stmt, &mut changed);
+    rewrite_binary_typedstring(stmt, &mut changed);
     dedup_projection_names(stmt, &mut changed);
     wrap_loose_groupby_columns(stmt, &mut changed);
     wrap_int_div_truncate(stmt, &mut changed);
     changed
+}
+
+/// MySQL CAST 类型面归一（plan62 第四批，mtr v5 指纹 ~40 条）：
+/// - `CAST(x AS SIGNED [INTEGER])` / `AS UNSIGNED [INTEGER]` → `CAST(x AS BIGINT)`
+///   （DF planner 对 Signed/Unsigned 落 not_impl；UNSIGNED 超 i63 溢出语料面
+///   零命中，BIGINT 映射覆盖全部实际形态）
+/// - `CAST(x AS BINARY)` / `binary x` → `arrow_cast(x, 'Binary')`
+///   （DF 内置，字节串语义）
+/// - `CAST(x AS DATETIME(p))` / `CAST(x AS TIME(p))` → `cast_datetime_mysql(x, p)` /
+///   `cast_time_mysql(x, p)`——MySQL 把数值按位长分档解析（非 epoch cast），
+///   语义 UDF 在 plan62_fn_batch（值级锚定 MySQL 手册）。整条 Cast 替换为
+///   UDF 调用（Custom 类型名进 DF planner 仍报 not_impl，首版误把 UDF 名
+///   塞 DataType::Custom——对 call 路径无效）。不认识的类型不动。
+fn rewrite_mysql_cast_types(stmt: &mut Statement, changed: &mut bool) {
+    use sqlparser::ast::{CastKind, DataType, Expr as E, Function, FunctionArg, FunctionArgExpr,
+        FunctionArgumentList, FunctionArguments, ObjectName, ObjectNamePart, Value};
+
+    fn udf_call(name: &'static str, inner: Box<Expr>, prec: Option<u64>) -> E {
+        let mut args = vec![FunctionArg::Unnamed(FunctionArgExpr::Expr(*inner))];
+        if let Some(p) = prec {
+            args.push(FunctionArg::Unnamed(FunctionArgExpr::Expr(
+                E::Value(Value::Number(p.to_string(), false).into()),
+            )));
+        }
+        E::Function(Function {
+            name: ObjectName(vec![ObjectNamePart::Identifier(sqlparser::ast::Ident::new(name))]),
+            uses_odbc_syntax: false,
+            parameters: FunctionArguments::None,
+            args: FunctionArguments::List(FunctionArgumentList {
+                duplicate_treatment: None,
+                args,
+                clauses: vec![],
+            }),
+            filter: None,
+            null_treatment: None,
+            over: None,
+            within_group: vec![],
+        })
+    }
+
+    struct CastRw<'a> {
+        changed: &'a mut bool,
+    }
+    impl VisitorMut for CastRw<'_> {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+            let replaced = std::mem::replace(
+                expr,
+                E::Value(Value::Number("0".to_string(), false).into()),
+            );
+            let new_expr = match replaced {
+                E::Cast { kind, expr: inner, data_type, format, array } => {
+                    // array 形态（AS DATETIME(6)[]）不动——数组类型面另案
+                    if array {
+                        *expr = E::Cast { kind, expr: inner, data_type, format, array };
+                        return ControlFlow::Continue(());
+                    }
+                    match &data_type {
+                        DataType::Signed | DataType::SignedInteger
+                        | DataType::Unsigned | DataType::UnsignedInteger => {
+                            *self.changed = true;
+                            E::Cast {
+                                kind: CastKind::Cast,
+                                expr: inner,
+                                data_type: DataType::BigInt(None),
+                                format,
+                                array: false,
+                            }
+                        }
+                        DataType::Binary(_) => {
+                            *self.changed = true;
+                            udf_call("arrow_cast", inner, None)
+                        }
+                        DataType::Datetime(prec) => {
+                            *self.changed = true;
+                            udf_call("cast_datetime_mysql", inner, *prec)
+                        }
+                        DataType::Time(prec, _) => {
+                            *self.changed = true;
+                            udf_call("cast_time_mysql", inner, *prec)
+                        }
+                        _ => {
+                            *expr = E::Cast { kind, expr: inner, data_type, format, array };
+                            return ControlFlow::Continue(());
+                        }
+                    }
+                }
+                other => other,
+            };
+            *expr = new_expr;
+            ControlFlow::Continue(())
+        }
+    }
+    let _ = sqlparser::ast::VisitMut::visit(stmt, &mut CastRw { changed });
+}
+
+/// `binary '12'`（PksDialect 落 TypedString{Binary}——supports_binary_kw_as_cast
+/// =false，PG 基座默认）→ arrow_cast(value, 'Binary')。plan62 第四批 BINARY
+/// 残留 2 条的面（varbinary.slt 205/241）。
+fn rewrite_binary_typedstring(stmt: &mut Statement, changed: &mut bool) {
+    use sqlparser::ast::{DataType, Expr as E, Function, FunctionArg, FunctionArgExpr,
+        FunctionArgumentList, FunctionArguments, ObjectName, ObjectNamePart, Value};
+    struct BinRw<'a> {
+        changed: &'a mut bool,
+    }
+    impl VisitorMut for BinRw<'_> {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+            let replaced = std::mem::replace(
+                expr,
+                E::Value(Value::Number("0".to_string(), false).into()),
+            );
+            match replaced {
+                E::TypedString(ts) if matches!(ts.data_type, DataType::Binary(_)) => {
+                    *self.changed = true;
+                    // TypedString.value 是 ValueWithSpan→Value；取内层字符串字面量
+                    let v = match &ts.value.value {
+                        Value::SingleQuotedString(s) => s.clone(),
+                        Value::DoubleQuotedString(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    *expr = E::Function(Function {
+                        name: ObjectName(vec![ObjectNamePart::Identifier(
+                            sqlparser::ast::Ident::new("arrow_cast"),
+                        )]),
+                        uses_odbc_syntax: false,
+                        parameters: FunctionArguments::None,
+                        args: FunctionArguments::List(FunctionArgumentList {
+                            duplicate_treatment: None,
+                            args: vec![FunctionArg::Unnamed(FunctionArgExpr::Expr(
+                                E::Value(Value::SingleQuotedString(v).into()),
+                            ))],
+                            clauses: vec![],
+                        }),
+                        filter: None,
+                        null_treatment: None,
+                        over: None,
+                        within_group: vec![],
+                    });
+                }
+                other => *expr = other,
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let _ = sqlparser::ast::VisitMut::visit(stmt, &mut BinRw { changed });
 }
 
 /// GROUP_CONCAT(x SEPARATOR ',') → string_agg 语义改写（plan62 F-02②）：

@@ -22,6 +22,10 @@ pub fn plan62_fn_batch_udfs() -> Vec<(&'static str, datafusion::logical_expr::Sc
         |name: &'static str| ScalarUDF::new_from_impl(plan62_fn_impl::Plan62FnBatchUdf::new(name));
     vec![
         ("strcmp", mk("strcmp")),
+        // plan62 第四批：MySQL CAST 类型面（DATETIME(p)/TIME(p) 数值解析语义
+        // ——非 epoch cast，MySQL 把数值按 YYYYMMDDHHMMSS 位长分档解析）
+        ("cast_datetime_mysql", mk("cast_datetime_mysql")),
+        ("cast_time_mysql", mk("cast_time_mysql")),
         ("space", mk("space")),
         ("quote", mk("quote")),
         ("to_base64", mk("to_base64")),
@@ -884,5 +888,391 @@ mod sha2_nist_tests {
             ),
             o => panic!("unexpected: {o:?}"),
         }
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod plan62_cast_impl {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::common::{DataFusionError, Result, ScalarValue};
+    use datafusion::logical_expr::{
+        ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility,
+    };
+    use std::sync::Arc;
+
+    /// plan62 第四批：MySQL `CAST(x AS DATETIME(p))` / `CAST(x AS TIME(p))`
+    /// 语义 UDF——MySQL 把数值/字符串输入按**位长分档**解析（非 epoch cast）：
+    /// - DATETIME：14 位 YYYYMMDDHHMMSS / 12 位 YYMMDDHHMMSS（<70→20xx）/
+    ///   8 位 YYYYMMDD / 6 位 YYMMDD；小数部分 = 秒小数
+    /// - TIME：6 位 HHMMSS / 5 位 HMMSS / 4 位 MMSS / 3 位 MSS；可超 24h
+    /// - 精度 p：秒小数**截断**（非四舍五入）到 p 位；p 省略 = 0
+    /// - 输出 'YYYY-MM-DD HH:MM:SS[.fff]' / '[-]HH:MM:SS[.fff]' 文本（Utf8
+    ///   承载口径与函数族一致）；非法输入 → NULL
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    pub struct MysqlCastUdf {
+        name: &'static str,
+        signature: Signature,
+    }
+
+    impl MysqlCastUdf {
+        pub fn new(name: &'static str) -> Self {
+            MysqlCastUdf {
+                name,
+                signature: Signature::variadic_any(Volatility::Immutable),
+            }
+        }
+    }
+
+    fn text_of(sv: &ScalarValue) -> Option<String> {
+        match sv {
+            ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => Some(s.clone()),
+            ScalarValue::Int8(Some(x)) => Some(x.to_string()),
+            ScalarValue::Int16(Some(x)) => Some(x.to_string()),
+            ScalarValue::Int32(Some(x)) => Some(x.to_string()),
+            ScalarValue::Int64(Some(x)) => Some(x.to_string()),
+            ScalarValue::UInt8(Some(x)) => Some(x.to_string()),
+            ScalarValue::UInt16(Some(x)) => Some(x.to_string()),
+            ScalarValue::UInt32(Some(x)) => Some(x.to_string()),
+            ScalarValue::UInt64(Some(x)) => Some(x.to_string()),
+            ScalarValue::Float32(Some(x)) => Some(x.to_string()),
+            ScalarValue::Float64(Some(x)) => Some(x.to_string()),
+            ScalarValue::Decimal128(Some(v), _, scale) => {
+                Some(format_decimal(*v, *scale as i32))
+            }
+            _ => None,
+        }
+    }
+
+    /// Decimal128 unscaled → 可读文本（复用 to_json 语义：按 scale 还原）。
+    fn format_decimal(raw: i128, scale: i32) -> String {
+        if scale <= 0 {
+            return raw.to_string();
+        }
+        let neg = raw < 0;
+        let abs = raw.unsigned_abs().to_string();
+        let scale = scale as usize;
+        let (int_part, frac_part) = if abs.len() > scale {
+            (
+                abs[..abs.len() - scale].to_string(),
+                abs[abs.len() - scale..].to_string(),
+            )
+        } else {
+            ("0".to_string(), format!("{:0>width$}", abs, width = scale))
+        };
+        let frac_trim = frac_part.trim_end_matches('0');
+        let frac = if frac_trim.is_empty() {
+            String::new()
+        } else {
+            format!(".{frac_trim}")
+        };
+        format!("{}{}{}", if neg { "-" } else { "" }, int_part, frac)
+    }
+
+    /// 拆整数/小数部分（输入文本按 MySQL 语义：数值即位长编码）。
+    fn split_int_frac(s: &str) -> Option<(String, String)> {
+        let t = s.trim();
+        let (ip, fp) = match t.find('.') {
+            Some(pos) => (&t[..pos], Some(&t[pos + 1..])),
+            None => (t, None),
+        };
+        if ip.is_empty() || !ip.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let frac: String = fp
+            .map(|f| {
+                f.chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+        Some((ip.to_string(), frac))
+    }
+
+    fn is_leap(y: i64) -> bool {
+        (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+    }
+
+    fn month_days(y: i64, m: u32) -> u32 {
+        match m {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => {
+                if is_leap(y) {
+                    29
+                } else {
+                    28
+                }
+            }
+            _ => 0,
+        }
+    }
+
+    fn valid_ymd(y: i64, m: u32, d: u32) -> bool {
+        (1000..=9999).contains(&y) && (1..=12).contains(&m) && d >= 1 && d <= month_days(y, m)
+    }
+
+    pub(crate) fn cast_datetime_of(s: &str, precision: usize) -> Option<String> {
+        let out = cast_datetime_inner(s, precision);
+        eprintln!("[DT] s={s:?} p={precision} -> {out:?}");
+        out
+    }
+
+    fn cast_datetime_inner(s: &str, precision: usize) -> Option<String> {
+        let (int_part, frac) = split_int_frac(s)?;
+        // 位长分档解析（MySQL 手册 §9.1.3 数值日期）
+        let (y, mo, d, h, mi, se) = match int_part.len() {
+            14 => {
+                let b = int_part.as_bytes();
+                (
+                    int_part[0..4].parse().ok()?,
+                    int_part[4..6].parse().ok()?,
+                    int_part[6..8].parse().ok()?,
+                    int_part[8..10].parse().ok()?,
+                    int_part[10..12].parse().ok()?,
+                    int_part[12..14].parse().ok()?,
+                )
+            }
+            12 => {
+                let b = int_part.as_bytes();
+                let mut yy: i64 = int_part[0..2].parse().ok()?;
+                yy += if yy < 70 { 2000 } else { 1900 };
+                (
+                    yy,
+                    int_part[2..4].parse().ok()?,
+                    int_part[4..6].parse().ok()?,
+                    int_part[6..8].parse().ok()?,
+                    int_part[8..10].parse().ok()?,
+                    int_part[10..12].parse().ok()?,
+                )
+            }
+            8 => {
+                let b = int_part.as_bytes();
+                (
+                    int_part[0..4].parse().ok()?,
+                    int_part[4..6].parse().ok()?,
+                    int_part[6..8].parse().ok()?,
+                    0,
+                    0,
+                    0,
+                )
+            }
+            6 => {
+                let mut yy: i64 = int_part[0..2].parse().ok()?;
+                yy += if yy < 70 { 2000 } else { 1900 };
+                (
+                    yy,
+                    int_part[2..4].parse().ok()?,
+                    int_part[4..6].parse().ok()?,
+                    0,
+                    0,
+                    0,
+                )
+            }
+            _ => return None,
+        };
+        let (y, mo, d, h, mi, se) = (y, mo, d, h, mi, se);
+        if !valid_ymd(y, mo, d) || h > 23 || mi > 59 || se > 59 {
+            return None;
+        }
+        // 精度截断（MySQL 语义：截断非四舍五入；p=0 无小数）
+        let frac = frac.chars().take(precision).collect::<String>();
+        let base = format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{se:02}");
+        if precision == 0 || frac.is_empty() {
+            Some(base)
+        } else {
+            let padded = format!("{:0<p$}", frac, p = precision);
+            Some(format!("{base}.{}", &padded[..precision]))
+        }
+    }
+
+    pub(crate) fn cast_time_of(s: &str, precision: usize) -> Option<String> {
+        // 冒号文本形态（'HH:MM:SS[.f]'）先短路——split_int_frac 按 '.' 拆分
+        // 会把 "12:34:56" 判为非数字拒绝。
+        if s.contains(':') {
+            let t = s.trim();
+            let (hms, frac_raw) = match t.find('.') {
+                Some(pos) => (&t[..pos], Some(&t[pos + 1..])),
+                None => (t, None),
+            };
+            let mut it = hms.split(':');
+            let h: i64 = it.next()?.parse().ok()?;
+            let mi: i64 = it.next().unwrap_or("0").parse().unwrap_or(0);
+            let se: i64 = it.next().unwrap_or("0").parse().unwrap_or(0);
+            if !(0..=59).contains(&mi) || !(0..=59).contains(&se) || h.abs() > 838 {
+                return None;
+            }
+            let frac: String = frac_raw
+                .map(|f| f.chars().take_while(|c| c.is_ascii_digit()).collect())
+                .unwrap_or_default();
+            let base = format!("{h:02}:{mi:02}:{se:02}");
+            if precision == 0 || frac.is_empty() {
+                return Some(base);
+            }
+            let padded = format!("{:0<p$}", frac, p = precision);
+            return Some(format!("{base}.{}", &padded[..precision]));
+        }
+        let (int_part, frac) = split_int_frac(s)?;
+        // 允许 'HH:MM:SS[.f]' 文本形态
+        let (h, mi, se) = if int_part.contains(':') {
+            let mut it = int_part.split(':');
+            let h: i64 = it.next()?.parse().ok()?;
+            let mi: i64 = it.next().unwrap_or("0").parse().unwrap_or(0);
+            let se: i64 = it.next().unwrap_or("0").parse().unwrap_or(0);
+            (h, mi, se)
+        } else {
+            // 位长分档：6=HHMMSS 5=HMMSS 4=MMSS 3=MSS 1-2=HH
+            let (h, m, s) = match int_part.len() {
+                6 => {
+                    (
+                        int_part[0..2].parse().ok()?,
+                        int_part[2..4].parse().ok()?,
+                        int_part[4..6].parse().ok()?,
+                    )
+                }
+                5 => (
+                    int_part[0..1].parse().ok()?,
+                    int_part[1..3].parse().ok()?,
+                    int_part[3..5].parse().ok()?,
+                ),
+                4 => (0, int_part[0..2].parse().ok()?, int_part[2..4].parse().ok()?),
+                3 => (0, int_part[0..1].parse().ok()?, int_part[1..3].parse().ok()?),
+                1 | 2 => (int_part.parse().ok()?, 0, 0),
+                _ => return None,
+            };
+            (h, m, s)
+        };
+        if !(0..=59).contains(&mi) || !(0..=59).contains(&se) || h.abs() > 838 {
+            return None;
+        }
+        // 精度截断（MySQL 语义：截断非四舍五入）
+        let frac = frac.chars().take(precision).collect::<String>();
+        let base = format!("{h:02}:{mi:02}:{se:02}");
+        if precision == 0 || frac.is_empty() {
+            Some(base)
+        } else {
+            let padded = format!("{:0<p$}", frac, p = precision);
+            Some(format!("{base}.{}", &padded[..precision]))
+        }
+    }
+
+    impl ScalarUDFImpl for MysqlCastUdf {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+            let len = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Array(arr) => arr.len(),
+                    ColumnarValue::Scalar(_) => 1,
+                })
+                .max()
+                .unwrap_or(0);
+            let rows: Vec<Vec<ScalarValue>> = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Scalar(s) => {
+                        (0..len).map(|_| Ok(s.clone())).collect::<Result<Vec<_>>>()
+                    }
+                    ColumnarValue::Array(arr) => (0..arr.len())
+                        .map(|i| ScalarValue::try_from_array(arr, i))
+                        .collect(),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let mut outs: Vec<Option<String>> = Vec::with_capacity(len);
+            for i in 0..len {
+                let sv = rows
+                    .first()
+                    .and_then(|c| c.get(i))
+                    .cloned()
+                    .unwrap_or(ScalarValue::Null);
+                let precision = rows
+                    .get(1)
+                    .and_then(|c| c.get(i))
+                    .and_then(|sv| match sv {
+                        ScalarValue::Int64(Some(p)) => Some(*p as usize),
+                        ScalarValue::Int32(Some(p)) => Some(*p as usize),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let text = text_of(&sv);
+                let out = match self.name {
+                    "cast_datetime_mysql" => {
+                        text.and_then(|s| cast_datetime_of(&s, precision))
+                    }
+                    _ => text.and_then(|s| cast_time_of(&s, precision)),
+                };
+                outs.push(out);
+            }
+            if len == 1 {
+                return Ok(ColumnarValue::Scalar(ScalarValue::Utf8(outs.remove(0))));
+            }
+            let vals: Vec<ScalarValue> = outs.into_iter().map(ScalarValue::Utf8).collect();
+            Ok(ColumnarValue::Array(ScalarValue::iter_to_array(vals)?))
+        }
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod plan62_cast_tests {
+    use super::plan62_cast_impl::*;
+
+    /// MySQL 手册锚定：CAST(20010101235959.456 AS DATETIME(6)) =
+    /// '2001-01-01 23:59:59.456000'——DATETIME(p)/TIME(p) 精度恒定，小数
+    /// 不足 p 位尾零补齐（.456 → .456000）
+    #[test]
+    fn cast_datetime_anchor() {
+        assert_eq!(
+            cast_datetime_of("20010101235959.456", 6).as_deref(),
+            Some("2001-01-01 23:59:59.456000")
+        );
+        // 精度截断（非四舍五入）
+        assert_eq!(
+            cast_datetime_of("20010101235959.456", 2).as_deref(),
+            Some("2001-01-01 23:59:59.45")
+        );
+        // 8 位纯日期
+        assert_eq!(
+            cast_datetime_of("20010101", 0).as_deref(),
+            Some("2001-01-01 00:00:00")
+        );
+        // 12 位双年：49→2049，71→1971（MySQL 边界 70）
+        assert_eq!(
+            cast_datetime_of("490101235959", 0).as_deref(),
+            Some("2049-01-01 23:59:59")
+        );
+        assert_eq!(
+            cast_datetime_of("710101235959", 0).as_deref(),
+            Some("1971-01-01 23:59:59")
+        );
+        // 非法日期 → NULL
+        assert_eq!(cast_datetime_of("20011301000000", 0), None);
+    }
+
+    #[test]
+    fn cast_time_anchor() {
+        // MySQL 手册：CAST('123456.789' AS TIME(3)) = '12:34:56.789'（恰 3 位）
+        assert_eq!(
+            cast_time_of("123456.789", 3).as_deref(),
+            Some("12:34:56.789")
+        );
+        // TIME(6)：小数不足 6 位尾零补齐（.789 → .789000）
+        assert_eq!(
+            cast_time_of("12:34:56.789", 6).as_deref(),
+            Some("12:34:56.789000")
+        );
+        // MySQL TIME 范围 [-838:59:59, 838:59:59]：超限 NULL
+        assert_eq!(cast_time_of("840:00:00", 0), None);
+        assert_eq!(cast_time_of("100:00:00", 0).as_deref(), Some("100:00:00"));
+        // 精度截断
+        assert_eq!(cast_time_of("123456.789", 2).as_deref(), Some("12:34:56.78"));
     }
 }
