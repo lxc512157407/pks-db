@@ -257,7 +257,13 @@ pub(crate) fn has_decorrelatable_subquery(stmt: &Statement) -> bool {
         return false;
     }
     sel.projection.iter().any(|item| match item {
+        // plan62 F-04② 协作形态：df_compat 撞名改写（跑在本模块之前）会把
+        // 无名标量子查询投影变成 ExprWithAlias{Subquery, __pks_dupN}——两种
+        // 形态都可改写（别名回填到改写投影）。
         SelectItem::UnnamedExpr(Expr::Subquery(sq)) => {
+            CorrelatedAggregate::parse(sq, &outer).is_some()
+        }
+        SelectItem::ExprWithAlias { expr: Expr::Subquery(sq), .. } => {
             CorrelatedAggregate::parse(sq, &outer).is_some()
         }
         _ => false,
@@ -293,23 +299,30 @@ pub(crate) fn rewrite_decorrelated(stmt: &mut Statement) -> bool {
 
     let mut cte_defs: Vec<String> = Vec::new();
     let mut join_clauses: Vec<String> = Vec::new();
-    let mut proj_texts: Vec<String> = Vec::new();
+    // plan62 F-04②：投影改写产物拆 (表达式, 别名) 两元——ORDER BY 位置
+    // 引用展开只取表达式（别名进 ORDER BY 是语法错误，产物 parse 失败实锤）。
+    let mut proj_items: Vec<(String, Option<String>)> = Vec::new();
 
     for item in &sel.projection {
-        let subq = match item {
-            SelectItem::UnnamedExpr(Expr::Subquery(sq)) => sq.as_ref(),
+        // plan62 F-04②：兼容 df_compat 撞名改写后的别名形态——别名回填到
+        // 改写投影（`... AS __pks_dupN`），与撞名机制协作（别名不同名不撞）。
+        let (subq, alias): (&sqlparser::ast::Query, Option<&sqlparser::ast::Ident>) = match item {
+            SelectItem::UnnamedExpr(Expr::Subquery(sq)) => (sq.as_ref(), None),
+            SelectItem::ExprWithAlias { expr: Expr::Subquery(sq), alias } => {
+                (sq.as_ref(), Some(alias))
+            }
             other => {
                 let t = other.to_string();
                 if t.contains('\'') {
                     return false; // 字符串字面量：保守放弃整条改写
                 }
-                proj_texts.push(t.replace(&format!("{outer_qual}."), "b."));
+                proj_items.push((t.replace(&format!("{outer_qual}."), "b."), None));
                 continue;
             }
         };
         let Some(corr) = CorrelatedAggregate::parse(subq, &outer) else {
             // 解析中途失败（与 has 判定不一致的防御）：保持原样
-            proj_texts.push(item.to_string());
+            proj_items.push((item.to_string(), None));
             continue;
         };
         let sq_name = format!("__pks_sq{}", cte_defs.len());
@@ -350,11 +363,14 @@ pub(crate) fn rewrite_decorrelated(stmt: &mut Statement) -> bool {
         join_clauses.push(format!(
             "LEFT JOIN {sq_name} ON {sq_name}.{rn_alias} = b.{RN_COL}"
         ));
-        if corr.agg == "count" {
-            proj_texts.push(format!("COALESCE({sq_name}.{sq_name}, 0)"));
+        let expr_text = if corr.agg == "count" {
+            format!("COALESCE({sq_name}.{sq_name}, 0)")
         } else {
-            proj_texts.push(format!("{sq_name}.{sq_name}"));
-        }
+            format!("{sq_name}.{sq_name}")
+        };
+        // plan62 F-04②：df_compat 别名形态回填（表达式/别名分离存储，
+        // ORDER BY 位置引用展开只取表达式）
+        proj_items.push((expr_text, alias.map(|a| a.value.clone())));
     }
 
     if cte_defs.is_empty() {
@@ -396,10 +412,10 @@ pub(crate) fn rewrite_decorrelated(stmt: &mut Statement) -> bool {
             );
             let base_text = if is_pos_ref {
                 let idx: usize = o.expr.to_string().parse().unwrap_or(0);
-                if idx == 0 || idx > proj_texts.len() {
+                if idx == 0 || idx > proj_items.len() {
                     return false; // 越界位置引用：放弃改写
                 }
-                proj_texts[idx - 1].clone()
+                proj_items[idx - 1].0.clone()
             } else {
                 let t = o.expr.to_string();
                 if t.contains('\'') {
@@ -429,7 +445,14 @@ pub(crate) fn rewrite_decorrelated(stmt: &mut Statement) -> bool {
          SELECT {projs} FROM {BASE_CTE} b {joins}{tail}",
         table = outer.table,
         ctes = cte_defs.join(", "),
-        projs = proj_texts.join(", "),
+        projs = proj_items
+            .iter()
+            .map(|(e, a)| match a {
+                Some(name) => format!("{e} AS {name}"),
+                None => e.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
         joins = join_clauses.join(" "),
         tail = format!("{where_text}{order_text}{limit_text}"),
     );
@@ -440,6 +463,9 @@ pub(crate) fn rewrite_decorrelated(stmt: &mut Statement) -> bool {
             *stmt = stmts.swap_remove(0);
             true
         }
-        _ => false, // 改写产物不可解析：放弃改写，保持原语句（诚实报错）
+        other => {
+            let _ = other;
+            false // 改写产物不可解析：放弃改写，保持原语句（诚实报错）
+        }
     }
 }

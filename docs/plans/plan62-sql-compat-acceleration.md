@@ -310,3 +310,37 @@ normalizer 预处理层职责（`:'var'` 替换为实际路径），与 runner �
 
 **验收对账（第三批）**：slt_corpus_runner 25 绿（含默认冒烟 sweep）；
 probe 探针文件与临时台账目录已清；BATCH-57 增 57-🟡-5。
+
+### 2026-10-11 第四批：F-02 余量收口——decorrelate × df_compat 协作缺口（57-🟠-6）
+
+**归因终判（两族指纹对时点后仅剩活账）**：plan62 §〇 的"物理算子 67"与
+"窗口 RESPECT NULLS 52"旧口径对账——全台账扫描（10-10 sqlite 权威台账
+phy=81 / RESPECT 面 0）：RESPECT NULLS 52 **已消**（零命中）；phy=81 全部
+ScalarSubquery、全部 select1.test。分步探针（has 四形态全 true /
+rewrite 单独跑 true）钉死根因不在约束判定而在**改写器协作**：
+
+- df_compat 的撞名改写跑在 decorrelate 之前——select1 语料无名标量子查询
+  投影 ≥2 时第 2 个起加 `__pks_dupN` 别名，decorrelate 主体只认裸
+  `UnnamedExpr(Subquery)`，别名项原样保留 → 子查询残留 → DF 物理不支持；
+- 次生坑：别名回填进投影文本后，ORDER BY 位置引用展开（`ORDER BY 3,5,4,1,2`
+  → proj_texts[idx-1]）把含 `AS __pks_dup0` 的整段搬进 ORDER BY → 产物
+  parse 失败（打点实锤）。
+
+**修复（decorrelate 协作重构）**：has 判定 + rewrite 循环兼容
+`ExprWithAlias{Subquery}` 形态（别名回填改写投影）；投影产物拆
+`(表达式, Option<别名>)` 两元组——SELECT 拼 `expr AS alias`，ORDER BY
+位置引用**只取表达式**（别名进 ORDER BY 是语法错误）。清理首批遗留
+6 处 DECORR-FALSE 临时打点。
+
+**验收对账（第四批）**：select1 232 形态端到端 route OK（此前必报
+ScalarSubquery）；pks-datafusion lib 837 绿（2 pre-existing 同前两批）；
+decorr 值级锚点 + jsonop 13 + sql_compat 集成 97 全绿。BATCH-57 增
+57-🟠-6（协作缺口，已修复）。
+
+**下批入口（M3 余量 + M4）**：
+- F-04 第二三步：TypePlanner（DATETIME/TINYINT）+ RelationPlanner
+  （PIVOT/UNPIVOT）；df_jsonop fallback 观察期后删除；
+- F-02 余量：sqltorel-ast 旧账核销后残余按新台账重归因；COPY `:'var'`
+  语料治理（normalizer 层）；窗口 RESPECT NULLS 已消需在登记册核销口径；
+- F-05 余量：改写对拍器 CI 可选档；
+- M4（F-06/07/08）按触发条件。
