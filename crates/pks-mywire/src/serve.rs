@@ -20,10 +20,14 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::auth::{gen_salt, verify_caching_sha2_fast, verify_native_password};
 use pks_engine::PksDb;
-use crate::exec::{execute as exec_execute, split_statements, ConnExec, ExecOutcome};
+use crate::exec::{
+    count_placeholders, interpolate_placeholders, execute as exec_execute, split_statements,
+    ConnExec, ExecOutcome, PreparedStmt,
+};
 use crate::protocol::{
-    auth_switch_request, column_definition, decode_packet, eof_packet, encode_packet, err_packet,
-    ok_packet, parse_com, parse_handshake_response, put_lenenc_int, resultset_row,
+    auth_switch_request, binary_row, column_definition, decode_packet, eof_packet, encode_packet,
+    err_packet, ok_packet, param_definition_packet, parse_com, parse_execute_params,
+    parse_handshake_response, prepare_ok_packet, put_lenenc_int, resultset_row,
     resultset_terminator, ColMeta, Com, AUTH_PLUGIN_NAME, CHARSET_UTF8, CLIENT_DEPRECATE_EOF,
     CLIENT_SSL, MAX_PAYLOAD, MYSQL_TYPE_VAR_STRING, SERVER_CAPABILITIES, SERVER_MORE_RESULTS_EXISTS,
     SERVER_STATUS_AUTOCOMMIT, SERVER_STATUS_IN_TRANS,
@@ -223,6 +227,10 @@ async fn handle_conn(
     if let Some(d) = resp.database {
         exec.current_db = d;
     }
+    // prepared statement 会话表（stmt-id → 语句状态；连接生命周期内有效）
+    let mut stmts: std::collections::HashMap<u32, PreparedStmt> =
+        std::collections::HashMap::new();
+    let mut next_stmt_id: u32 = 1;
 
     loop {
         let Some((cmd_seq, body)) = read_packet(&mut sock, &mut rbuf).await? else {
@@ -242,6 +250,93 @@ async fn handle_conn(
                 {
                     return Ok(());
                 }
+            }
+            Com::StmtPrepare(sql) => {
+                let stmts = &mut stmts;
+                handle_stmt_prepare(
+                    &mut sock,
+                    &mut exec,
+                    stmts,
+                    &mut next_stmt_id,
+                    max_rows,
+                    cmd_seq,
+                    &sql,
+                    client_deprecate_eof,
+                )
+                .await?;
+            }
+            Com::StmtExecute(exec_body) => {
+                let stmt_id = exec_body.stmt_id;
+                // 参数需结合 stmt 已知 param_count 才能解（协议层无该上下文）
+                let Some(stmt) = stmts.get(&stmt_id) else {
+                    write_one(
+                        &mut sock,
+                        cmd_seq.wrapping_add(1),
+                        &err_packet(1243, "HY000", "Unknown prepared statement handler given to mysqld_stmt_execute"),
+                    )
+                    .await?;
+                    continue;
+                };
+                let pc = stmt.param_count;
+                let ld = stmt.long_data.clone();
+                let params: Vec<Option<crate::protocol::StmtParamValue>> =
+                    match crate::protocol::parse_execute_params(&body, pc) {
+                        Some(p) => p,
+                        None => {
+                            write_one(
+                                &mut sock,
+                                cmd_seq.wrapping_add(1),
+                                &err_packet(1210, "HY000", "Incorrect arguments to mysqld_stmt_execute"),
+                            )
+                            .await?;
+                            continue;
+                        }
+                    };
+                let sql = stmts.get(&stmt_id).map(|s| s.sql.clone()).unwrap_or_default();
+                let interpolated = match interpolate_placeholders(&sql, &params, &ld) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        write_one(
+                            &mut sock,
+                            cmd_seq.wrapping_add(1),
+                            &err_packet(1210, "HY000", &e),
+                        )
+                        .await?;
+                        continue;
+                    }
+                };
+                if !handle_query(
+                    &mut sock,
+                    &mut exec,
+                    max_rows,
+                    cmd_seq,
+                    &interpolated,
+                    client_deprecate_eof,
+                )
+                .await?
+                {
+                    return Ok(());
+                }
+            }
+            Com::StmtClose(id) => {
+                stmts.remove(&id); // 官方语义：无应答
+            }
+            Com::StmtReset(id) => {
+                if let Some(s) = stmts.get_mut(&id) {
+                    s.long_data.clear();
+                }
+                write_one(
+                    &mut sock,
+                    cmd_seq.wrapping_add(1),
+                    &ok_packet(0, 0, status_flags(&exec)),
+                )
+                .await?;
+            }
+            Com::StmtSendLongData { stmt_id, param_id, data } => {
+                if let Some(s) = stmts.get_mut(&stmt_id) {
+                    s.long_data.entry(param_id).or_default().extend_from_slice(&data);
+                }
+                // 官方语义：无应答
             }
             Com::Ping => {
                 write_one(
@@ -358,6 +453,93 @@ async fn handle_query(
     sock.write_all(&pb.buf).await?;
     Ok(true)
 }
+
+/// COM_STMT_PREPARE：登记语句 → 应答 INTERMEDIATE 包 + 参数定义 N 条 +
+/// （SELECT 时）列定义 N 条。列数/列元由 dry 路径求（v1 简化：仅对
+/// SELECT 类解析投影名——执行成功路径的列元会与 prepare 应答一致由
+/// 插值保真保证；非 SELECT 列数 0）。
+#[allow(clippy::too_many_arguments)]
+async fn handle_stmt_prepare(
+    sock: &mut TcpStream,
+    exec: &mut ConnExec,
+    stmts: &mut std::collections::HashMap<u32, PreparedStmt>,
+    next_stmt_id: &mut u32,
+    _max_rows: usize,
+    cmd_seq: u8,
+    sql: &str,
+    _client_deprecate_eof: bool,
+) -> std::io::Result<()> {
+    use crate::protocol::eof_packet;
+    // 多语句 prepare 拒绝（官方语义：单语句）
+    if split_statements(sql).len() > 1 {
+        write_one(
+            sock,
+            cmd_seq.wrapping_add(1),
+            &err_packet(1295, "HY000", "This command is not supported in the prepared statement protocol yet"),
+        )
+        .await?;
+        return Ok(());
+    }
+    let param_count = count_placeholders(sql);
+    // SELECT/SHOW/EXPLAIN 估列元：v1 按简单投影名解析（与 FieldList 同源
+    // entity_graph 不可用——prepare 时表可能未建，执行才是真值面；这里
+    // 给 0 列结果集头是错误做法——正确做法是 prepare 应答列数与执行一致。
+    // 简化：对 SELECT 先用 simple_projection_names 粗取，执行侧以实际为准
+    // （Connector 系客户端按 prepare 列数预读，executed 行包按实际列发——
+    // 两者不一致时客户端报错，此为 v1 已知边界：DDL 后列变不自洽）。
+    let col_names = crate::exec::simple_projection_names(sql).unwrap_or_default();
+    // 列定义数必须与应答头 col_count 严格一致（客户端按头预读 N 条列定义，
+    // 少发=永久等待挂死——`SELECT 1` 表达式投影拿不到名字时的实锤坑）：
+    // 拿不到投影名的 SELECT 用 "?" 占位列定义兜底（Connector 按 name 取列，
+    // 占位名不阻断读取；真列名在执行结果集里）。
+    let col_count = if sql.trim_start().to_uppercase().starts_with("SELECT") {
+        col_names.len().max(1)
+    } else {
+        0
+    };
+    let col_defs: Vec<&String> = if col_count > 0 && col_names.is_empty() {
+        vec![&QUESTION_COL; col_count]
+    } else {
+        col_names.iter().collect()
+    };
+    let stmt_id = *next_stmt_id;
+    *next_stmt_id += 1;
+    stmts.insert(
+        stmt_id,
+        PreparedStmt {
+            sql: sql.to_string(),
+            param_count,
+            long_data: std::collections::HashMap::new(),
+        },
+    );
+    let mut pb = PacketBuf::new(cmd_seq);
+    pb.push(&prepare_ok_packet(stmt_id, col_count as u16, param_count as u16));
+    // 参数定义区（官方：param_count>0 时必带，EOF 终结；deprecate_eof=false
+    // 老形态——与结果集同理全客户端兼容）
+    if param_count > 0 {
+        for _ in 0..param_count {
+            pb.push(&param_definition_packet());
+        }
+        pb.push(&eof_packet(status_flags(exec)));
+    }
+    // 列定义区（SELECT 时；数量与头严格一致）
+    if col_count > 0 {
+        for name in &col_defs {
+            if name.as_str() == "?" || name.is_empty() {
+                pb.push(&param_definition_packet()); // "?" 列（binary charset 占位）
+            } else {
+                pb.push(&column_definition(&ColMeta::text(name.as_str())));
+            }
+        }
+        pb.push(&eof_packet(status_flags(exec)));
+    }
+    sock.write_all(&pb.buf).await?;
+    Ok(())
+}
+
+/// prepare 应答占位列名（`SELECT 1` 等表达式投影拿不到名字时的兜底）。
+static QUESTION_COL: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| "?".to_string());
 
 /// 结果集：列数 → N 列定义 → 终结包 → 行包 → 终结包。
 fn encode_resultset(

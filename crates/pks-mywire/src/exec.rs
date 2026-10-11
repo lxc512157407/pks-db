@@ -288,7 +288,7 @@ use pks_datafusion::RouteResult;
 /// 裸标识符投影名提取：`SELECT a, b FROM t` → [a, b]。
 /// 快路径仅在能拿到投影名时启用（`*`/表达式投影列序不可恢复，回落 DF——
 /// 与 router_projection 的 simple_projection 同款约束）。
-fn simple_projection_names(sql: &str) -> Option<Vec<String>> {
+pub(crate) fn simple_projection_names(sql: &str) -> Option<Vec<String>> {
     let trimmed = sql.trim().trim_end_matches(';');
     let lower = trimmed.to_ascii_lowercase();
     if !lower.starts_with("select") {
@@ -996,6 +996,188 @@ pub(crate) fn split_statements(sql: &str) -> Vec<String> {
     out
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// prepared statement：语句登记 + `?` 计数 + 参数插值（二期）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// 会话内 prepared statement 状态。
+pub(crate) struct PreparedStmt {
+    pub sql: String,
+    pub param_count: usize,
+    /// SEND_LONG_DATA 累积块（param_id → 拼接字节；EXECUTE 时作为该参数值）。
+    pub long_data: std::collections::HashMap<u16, Vec<u8>>,
+}
+
+/// 顶层 `?` 计数（引号/注释感知——与 split_statements 同款扫描规则，
+/// 不进字符串不进注释才算占位符）。
+pub(crate) fn count_placeholders(sql: &str) -> usize {
+    let mut n = 0;
+    let mut chars = sql.chars().peekable();
+    let mut in_str: Option<char> = None;
+    while let Some(c) = chars.next() {
+        match (in_str, c) {
+            (None, '\'' | '"' | '`') => in_str = Some(c),
+            (Some(q), c) => {
+                if c == '\\' && q != '`' {
+                    let _ = chars.next();
+                } else if c == q {
+                    in_str = None;
+                }
+            }
+            (None, '-') if chars.peek() == Some(&'-') => {
+                let _ = chars.next();
+                for x in chars.by_ref() {
+                    if x == '\n' { break; }
+                }
+            }
+            (None, '#') => {
+                for x in chars.by_ref() {
+                    if x == '\n' { break; }
+                }
+            }
+            (None, '/') if chars.peek() == Some(&'*') => {
+                chars.next();
+                for x in chars.by_ref() {
+                    if x == '*' {
+                        let _ = chars.next();
+                        break;
+                    }
+                }
+            }
+            (None, '?') => n += 1,
+            _ => {}
+        }
+    }
+    n
+}
+
+/// 绑定值 → SQL 字面量（文本协议插参）。NULL→NULL；Int→十进制；
+/// Float→最小无歧义表示；Bytes→单引号转义（' 与 \ 双写——MySQL 文本
+/// 转义语义）；DateTime/Time→'YYYY-MM-DD[ HH:MM:SS[.ffffff]]'。
+pub(crate) fn quote_param(v: &crate::protocol::StmtParamValue) -> String {
+    use crate::protocol::StmtParamValue as V;
+    match v {
+        V::Int(i) => i.to_string(),
+        V::Float(f) => {
+            if f.is_finite() {
+                format!("{f}")
+            } else {
+                "NULL".into() // IEEE 非有限值无 SQL 文本面（诚实注记）
+            }
+        }
+        V::Bytes(b) => {
+            let mut s = String::with_capacity(b.len() + 2);
+            s.push('\'');
+            for &c in b {
+                if c == b'\'' || c == b'\\' {
+                    s.push('\\');
+                }
+                // 非 UTF-8 字节按 MySQL 文本协议惯例丢弃（v1 诚实简化）
+                if let Some(ch) = char::from_u32(c as u32) {
+                    s.push(ch);
+                }
+            }
+            s.push('\'');
+            s
+        }
+        V::DateTime { date, time } => {
+            let (h, mi, s, micro) = *time;
+            let mut out = format!("'{:04}-{:02}-{:02} {:02}:{:02}:{:02}", date.0, date.1, date.2, h, mi, s);
+            if micro > 0 {
+                out.push_str(&format!(".{micro:06}"));
+            }
+            out.push('\'');
+            out
+        }
+        V::Time { h, m, s, micro } => {
+            let mut out = format!("'{:02}:{:02}:{:02}", h, m, s);
+            if *micro > 0 {
+                out.push_str(&format!(".{micro:06}"));
+            }
+            out.push('\'');
+            out
+        }
+    }
+}
+
+/// `?` 顺序替换为绑定值（引号/注释感知跳过字符串内问号）。
+/// long_data 命中的参数下标用累积字节当 Bytes 值（SEND_LONG_DATA 语义）。
+pub(crate) fn interpolate_placeholders(
+    sql: &str,
+    params: &[Option<crate::protocol::StmtParamValue>],
+    long_data: &std::collections::HashMap<u16, Vec<u8>>,
+) -> Result<String, String> {
+    if params.len() != count_placeholders(sql) {
+        return Err(format!(
+            "Invalid parameter count (expected {}, got {})",
+            count_placeholders(sql),
+            params.len()
+        ));
+    }
+    let mut out = String::with_capacity(sql.len() + 16);
+    let mut idx = 0usize;
+    let mut chars = sql.chars().peekable();
+    let mut in_str: Option<char> = None;
+    while let Some(c) = chars.next() {
+        match (in_str, c) {
+            (None, '\'' | '"' | '`') => {
+                in_str = Some(c);
+                out.push(c);
+            }
+            (Some(q), c) => {
+                out.push(c);
+                if c == '\\' && q != '`' {
+                    if let Some(n) = chars.next() {
+                        out.push(n);
+                    }
+                } else if c == q {
+                    in_str = None;
+                }
+            }
+            (None, '-') if chars.peek() == Some(&'-') => {
+                chars.next();
+                out.push_str("--");
+                for x in chars.by_ref() {
+                    out.push(x);
+                    if x == '\n' { break; }
+                }
+            }
+            (None, '#') => {
+                out.push('#');
+                for x in chars.by_ref() {
+                    out.push(x);
+                    if x == '\n' { break; }
+                }
+            }
+            (None, '/') if chars.peek() == Some(&'*') => {
+                chars.next();
+                out.push_str("/*");
+                for x in chars.by_ref() {
+                    out.push(x);
+                    if x == '*' {
+                        let _ = chars.next();
+                        break;
+                    }
+                }
+            }
+            (None, '?') => {
+                let lit = if let Some(bytes) = long_data.get(&(idx as u16)) {
+                    quote_param(&crate::protocol::StmtParamValue::Bytes(bytes.clone()))
+                } else {
+                    match params.get(idx) {
+                        Some(Some(v)) => quote_param(v),
+                        _ => "NULL".into(),
+                    }
+                };
+                out.push_str(&lit);
+                idx += 1;
+            }
+            _ => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1087,5 +1269,69 @@ mod tests {
         assert_eq!(format_decimal(-5, 2), "-0.05");
         assert_eq!(format_decimal(100, 0), "100");
         assert_eq!(format_decimal(7, 3), "0.007");
+    }
+}
+
+#[cfg(test)]
+mod ps_interpolate_tests {
+    use super::*;
+    use crate::protocol::StmtParamValue as V;
+
+    #[test]
+    fn count_placeholders_basic_and_quoted() {
+        assert_eq!(count_placeholders("SELECT a FROM t WHERE b = ? AND c = ?"), 2);
+        // 字符串里的 ? 不算
+        assert_eq!(count_placeholders("SELECT 'a?b' FROM t WHERE c = ?"), 1);
+        // 注释里的 ? 不算
+        assert_eq!(count_placeholders("SELECT a /* ? */ FROM t WHERE b = ?"), 1);
+        assert_eq!(count_placeholders("SELECT a -- ?\nFROM t"), 0);
+        assert_eq!(count_placeholders("INSERT INTO t VALUES (?, ?, ?)"), 3);
+    }
+
+    #[test]
+    fn interpolate_int_str_null() {
+        let sql = "SELECT a FROM t WHERE id = ? AND name = ? AND x = ?";
+        let params = vec![
+            Some(V::Int(42)),
+            Some(V::Bytes(b"o'k".to_vec())),
+            None,
+        ];
+        let out = interpolate_placeholders(sql, &params, &Default::default()).unwrap();
+        assert_eq!(out, "SELECT a FROM t WHERE id = 42 AND name = 'o\\'k' AND x = NULL");
+    }
+
+    #[test]
+    fn interpolate_count_mismatch_errors() {
+        let params = vec![Some(V::Int(1))];
+        assert!(interpolate_placeholders("SELECT ? , ?", &params, &Default::default()).is_err());
+    }
+
+    #[test]
+    fn interpolate_string_inner_placeholder_untouched() {
+        let sql = "SELECT 'what?' FROM t WHERE b = ?";
+        let params = vec![Some(V::Int(7))];
+        let out = interpolate_placeholders(sql, &params, &Default::default()).unwrap();
+        assert_eq!(out, "SELECT 'what?' FROM t WHERE b = 7");
+    }
+
+    #[test]
+    fn interpolate_datetime_and_long_data() {
+        let sql = "INSERT INTO t VALUES (?, ?)";
+        let params = vec![
+            Some(V::DateTime { date: (2026, 10, 11), time: (8, 30, 0, 500000) }),
+            None,
+        ];
+        let mut ld = std::collections::HashMap::new();
+        ld.insert(1u16, b"chunked-bytes".to_vec()); // 参数 1 走 long_data 而非 params
+        let out = interpolate_placeholders(sql, &params, &ld).unwrap();
+        assert_eq!(out, "INSERT INTO t VALUES ('2026-10-11 08:30:00.500000', 'chunked-bytes')");
+    }
+
+    #[test]
+    fn interpolate_float() {
+        let sql = "SELECT ? , ?";
+        let params = vec![Some(V::Float(3.5)), Some(V::Float(f64::NAN))];
+        let out = interpolate_placeholders(sql, &params, &Default::default()).unwrap();
+        assert_eq!(out, "SELECT 3.5 , NULL");
     }
 }

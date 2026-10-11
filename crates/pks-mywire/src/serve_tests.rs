@@ -364,3 +364,166 @@ async fn auth_reject_wrong_password() {
     let code = u16::from_le_bytes([reply[1], reply[2]]);
     assert_eq!(code, 1045, "Access denied 码");
 }
+
+// ── prepared statement 端到端（二期 2026-10-11）─────────────────────────────
+
+impl RawClient {
+    /// COM_STMT_PREPARE → (stmt_id, param_count, col_count)。
+    async fn stmt_prepare(&mut self, sql: &str) -> (u32, u16, u16) {
+        let mut payload = vec![0x16u8];
+        payload.extend_from_slice(sql.as_bytes());
+        payload.push(0);
+        write_packet(&mut self.sock, 0, &payload).await.unwrap();
+        let (_, pkt) = read_packet(&mut self.sock).await.unwrap();
+        assert_eq!(pkt[0], 0x00, "prepare 应答 INTERMEDIATE OK, got {pkt:?}");
+        let stmt_id = u32::from_le_bytes([pkt[1], pkt[2], pkt[3], pkt[4]]);
+        let col_count = u16::from_le_bytes([pkt[5], pkt[6]]);
+        let param_count = u16::from_le_bytes([pkt[7], pkt[8]]);
+        // 参数定义区（param_count>0 时：N 条 ColumnDefinition41 + EOF）
+        for _ in 0..param_count {
+            let _ = read_packet(&mut self.sock).await.unwrap();
+        }
+        if param_count > 0 {
+            let (_, eof) = read_packet(&mut self.sock).await.unwrap();
+            assert_eq!(eof[0], 0xfe, "参数区终结 EOF");
+        }
+        // 列定义区（SELECT 时）
+        for _ in 0..col_count {
+            let _ = read_packet(&mut self.sock).await.unwrap();
+        }
+        if col_count > 0 {
+            let (_, eof) = read_packet(&mut self.sock).await.unwrap();
+            assert_eq!(eof[0], 0xfe, "列区终结 EOF");
+        }
+        (stmt_id, param_count, col_count)
+    }
+
+    /// COM_STMT_EXECUTE（单参数集，类型全 VAR_STRING 的 lenenc 值）。
+    async fn stmt_execute(&mut self, stmt_id: u32, param_count: u16, vals: &[Option<&[u8]>]) -> QueryResult {
+        let mut payload = vec![0x17u8];
+        payload.extend_from_slice(&stmt_id.to_le_bytes());
+        payload.push(0); // flags: CURSOR_TYPE_NO_CURSOR
+        payload.extend_from_slice(&1u32.to_le_bytes());
+        // null-bitmap（vals 里 None 置位）
+        let bitmap_len = param_count.div_ceil(8) as usize;
+        let mut bitmap = vec![0u8; bitmap_len];
+        for (i, v) in vals.iter().enumerate() {
+            if v.is_none() {
+                bitmap[i / 8] |= 1 << (i % 8);
+            }
+        }
+        payload.extend_from_slice(&bitmap);
+        payload.push(1); // new-params-bound-flag
+        for _ in 0..param_count {
+            payload.push(0xfd); // MYSQL_TYPE_VAR_STRING
+            payload.push(0); // unsigned flag
+        }
+        for v in vals.iter().flatten() {
+            // lenenc 字节串
+            let n = v.len();
+            if n < 251 {
+                payload.push(n as u8);
+            } else {
+                payload.push(0xfc);
+                payload.extend_from_slice(&(n as u16).to_le_bytes());
+            }
+            payload.extend_from_slice(v);
+        }
+        write_packet(&mut self.sock, 0, &payload).await.unwrap();
+        // 应答面与 COM_QUERY 同构：复用 query() 的解包逻辑需重发接口——
+        // 直接读首包分派（拷贝 query() 尾部）
+        let (_, first) = read_packet(&mut self.sock).await.unwrap();
+        match first[0] {
+            0x00 => {
+                let mut pos = 1usize;
+                let affected = read_lenenc(&first, &mut pos).unwrap_or(0);
+                QueryResult::Ok { affected }
+            }
+            0xff => QueryResult::Err(String::from_utf8_lossy(&first[9..]).into_owned()),
+            _ => {
+                let mut pos = 0usize;
+                let n_cols = read_lenenc(&first, &mut pos).unwrap() as usize;
+                let mut columns = Vec::with_capacity(n_cols);
+                for _ in 0..n_cols {
+                    let (_, col) = read_packet(&mut self.sock).await.unwrap();
+                    columns.push(parse_column_name(&col));
+                }
+                let _ = read_packet(&mut self.sock).await.unwrap();
+                let mut rows = Vec::new();
+                loop {
+                    let (_, pkt) = read_packet(&mut self.sock).await.unwrap();
+                    if pkt[0] == 0xfe && pkt.len() < 9 {
+                        break;
+                    }
+                    rows.push(parse_row(&pkt, n_cols));
+                }
+                QueryResult::Rows { columns, rows }
+            }
+        }
+    }
+}
+
+/// PREPARE→EXECUTE 闭环：占位符插值 + 结果集同构 COM_QUERY。
+#[tokio::test]
+async fn stmt_prepare_execute_select() {
+    let mut c = setup_client().await;
+    let (stmt_id, pc, cc) = c.stmt_prepare("SELECT name, score FROM t WHERE id = ?").await;
+    assert_eq!(pc, 1, "一个占位符");
+    assert_eq!(cc, 2, "两列投影");
+    match c.stmt_execute(stmt_id, pc, &[Some(b"2")]).await {
+        QueryResult::Rows { columns, rows } => {
+            assert_eq!(columns, vec!["name", "score"]);
+            assert_eq!(rows, vec![vec![Some("bob".into()), Some("75.0".into())]]);
+        }
+        other => panic!("expected Rows, got {other:?}"),
+    }
+}
+
+/// NULL 绑定 + DML 语句 prepare。
+#[tokio::test]
+async fn stmt_execute_null_and_dml() {
+    let mut c = setup_client().await;
+    let (stmt_id, pc, _cc) = c.stmt_prepare("INSERT INTO t VALUES (?, ?, ?)").await;
+    assert_eq!(pc, 3);
+    c.stmt_execute(stmt_id, pc, &[Some(b"4"), Some(b"dave"), Some(b"60.5")])
+        .await
+        .expect_ok();
+    // NULL：字符串列插 NULL
+    let (sid2, pc2, _) = c.stmt_prepare("INSERT INTO t VALUES (?, ?, ?)").await;
+    c.stmt_execute(sid2, pc2, &[Some(b"5"), None, Some(b"70")]).await.expect_ok();
+    match c.query("SELECT name FROM t WHERE id = 5").await {
+        QueryResult::Rows { rows, .. } => {
+            assert_eq!(rows, vec![vec![None]], "None 绑定 → SQL NULL");
+        }
+        other => panic!("expected Rows, got {other:?}"),
+    }
+}
+
+/// 参数个数不符 → 1210 错。
+#[tokio::test]
+async fn stmt_execute_count_mismatch_err() {
+    let mut c = setup_client().await;
+    let (stmt_id, pc, _) = c.stmt_prepare("SELECT id FROM t WHERE id = ?").await;
+    assert_eq!(pc, 1);
+    // 发 2 个值（客户端协议面谎报）——协议层按 stmt param_count=1 解析后
+    // 发现残余字节 → 1210 Incorrect arguments（拒绝而非静默吞参数）
+    match c.stmt_execute(stmt_id, pc, &[Some(b"1"), Some(b"2")]).await {
+        QueryResult::Err(msg) => assert!(msg.contains("Incorrect arguments"), "got {msg}"),
+        other => panic!("expected Err, got {other:?}"),
+    }
+}
+
+/// CLOSE 后 EXECUTE → 1243 Unknown handler。
+#[tokio::test]
+async fn stmt_close_then_execute_unknown() {
+    let mut c = setup_client().await;
+    let (stmt_id, pc, _) = c.stmt_prepare("SELECT 1").await;
+    // COM_STMT_CLOSE（无应答）
+    let mut payload = vec![0x19u8];
+    payload.extend_from_slice(&stmt_id.to_le_bytes());
+    write_packet(&mut c.sock, 0, &payload).await.unwrap();
+    match c.stmt_execute(stmt_id, pc, &[]).await {
+        QueryResult::Err(msg) => assert!(msg.contains("Unknown prepared"), "got {msg}"),
+        other => panic!("expected Err, got {other:?}"),
+    }
+}
