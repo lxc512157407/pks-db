@@ -197,6 +197,33 @@ def main():
             else:
                 stats['corpus_error'].append((f, ln))
             continue
+        # pinned 为 hash 折叠记录（"N values hashing to <md5>"，expected_lines 单行）
+        # 的形态——detail 呈"值数不符: hash 记录 expected N got M"（行数数字非
+        # hash）。此前两个 regex 都失配被静默丢（index/view 族 50 条盲区）。
+        # 三态口径与 runner 折叠路径对齐：actual 值序（rowsort 行序 + 行内列序）
+        # norm_line 逐值 + "\n" 分隔 md5，与 pinned hash 比对；引擎 got 的 hash
+        # 在"hash 不符"形态可从 detail 直接取，值数形态用值数比对辅助。
+        if not (m_exp and m_got) and expected \
+                and len(expected) == 1 \
+                and re.fullmatch(r'\d+ values hashing to [0-9a-f]{32}', expected[0].strip()):
+            m_pin = re.fullmatch(r'(\d+) values hashing to ([0-9a-f]{32})', expected[0].strip())
+            pin_n, pin_hash = int(m_pin.group(1)), m_pin.group(2)
+            # 与既有 slt_hash 同口径（rowsort 行字典序 + norm_line + \n → MD5）：
+            # 首版分支漏排序导致 index/view 族整族误落 render_gap（实测
+            # L30105 行字典序口径 hash == pinned，排序口径差不是引擎行为差）。
+            sq_hash = slt_hash([render_cell(v) for r in got for v in r])
+            m_eng_hash = re.search(r'got ([0-9a-f]{32})', d)
+            eng_hash = m_eng_hash.group(1) if m_eng_hash else None
+            if sq_hash == pin_hash:
+                # SQLite 实跑 == 语料 pinned，引擎输出与之不符 → 引擎真 bug
+                stats['engine_bug'].append((f, ln, sql[:70]))
+            elif sq_hash == eng_hash:
+                # SQLite 实跑 == 引擎 got → 语料错（认可域）
+                stats['corpus_error'].append((f, ln))
+            else:
+                stats['render_gap'].append((f, ln, sq_hash[:12], pin_hash[:12],
+                                            (eng_hash[:12] if eng_hash else '-')))
+            continue
         if not (m_exp and m_got):
             continue
         exp_hash, got_hash = m_exp.group(1), m_got.group(1)
