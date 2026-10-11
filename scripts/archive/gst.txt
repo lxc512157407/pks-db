@@ -1,0 +1,23 @@
+On branch master
+Your branch is up to date with 'origin/master'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   crates/pks-datafusion/src/router/df_compat.rs
+	modified:   crates/pks-executor/src/hybrid_search.rs
+	modified:   crates/pks-executor/src/vector_ops/text_hybrid_ops.rs
+	modified:   crates/pks-vector/src/storage/bm25/hybrid.rs
+	modified:   crates/pks-vector/src/storage/bm25/tests.rs
+	modified:   docs/plans/plan61-universal-db-final-gaps.md
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	dfc.diff
+	gst.txt
+	scripts/bench_v7.sh
+	scripts/bench_v7_resume.ps1
+	scripts/v5-chunks/
+	tl3.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")

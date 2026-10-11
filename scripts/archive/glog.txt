@@ -1,0 +1,5 @@
+34391eb84 docs(audit): BATCH-56 回填 56-🟢-6 根修②（4647cde15）+ 1M 待跑账；归档重启后调试快照六件
+4647cde15 feat(vector): 56-🟢-6 根修②——Vamana 全精度建图（论文口径：压缩只发生在存储/搜索侧）
+873f1dad4 docs(plan61): 状态行补 §四.3 销账口径(10-08 后首笔护城河侧进展)
+06bc99152 bench(storage): plan61 §四.3 销账——向量×OLTP 同表写放大首份实测
+3c2669577 feat(vector): BATCH-56 56-🟢-6/🟢-7 双根修——IVF-PQ rerank 池解锁 1M 收口 + Vamana 建图深度随 N 缩放（部分修复保留）

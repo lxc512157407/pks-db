@@ -1,0 +1,1 @@
+error: cannot spawn .git/hooks/pre-commit: No such device
