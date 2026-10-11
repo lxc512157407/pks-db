@@ -60,7 +60,10 @@ impl VamanaGraph {
         let max_degree = self.config.max_degree;
         let mut rng = SimpleRng::new();
         self.random_init_neighbors(n, max_degree, &mut rng);
-        self.optimize_neighbors(n, max_degree);
+        // 56-🟢-6 根修②：建图期持有全精度向量（1M×128×4B=512MB，本机可容），
+        // optimize_neighbors 全精度选边；PQ 压缩只发生在存储/在线搜索侧
+        //（论文口径）。all_vecs 此前仅供 PQ 训练即弃，现延至建图尾释放。
+        self.optimize_neighbors(n, max_degree, &all_vecs);
         self.entry_point = self.find_medoid();
     }
 
@@ -87,29 +90,91 @@ impl VamanaGraph {
         }
     }
 
-    fn optimize_neighbors(&mut self, n: usize, max_degree: usize) {
+    fn optimize_neighbors(&mut self, n: usize, max_degree: usize, full_vecs: &[Vec<f32>]) {
         // H55: 迭代轮数可配置（默认 2，高维数据可增大以提升收敛性）
         let rounds = self.config.optimize_rounds.unwrap_or(2);
-        // 56-🟢-6 根修：建图搜索深度此前恒为 2R（=128），与 N 无关——N=1M 时
-        // 构建期贪心搜索走不出局部区域，图连通性随规模退化（rerank 恢复力
-        // 100k +14pt → 1M +4pt 塌缩的实测根因；论文口径 build L 应随 N 增长，
-        // Vamana 论文 SIFT1M 用 L_build=200/R=64 量级）。按 N 缩放并钳上限：
-        //   N=20k → 128（维持既有 20k/100k 行为，回归不回归一眼可判）
-        //   N=100k → 256 / N=1M → 512（平方根缩放，上限防内存/时长爆炸）
-        let l_build = ((max_degree * 2) as f64
-            * ((n as f64 / 20_000.0).sqrt().max(1.0)))
-        .min(512.0) as usize;
+        // 56-🟢-6 根修②（全精度建图）：Vamana 论文口径建图用全精度向量、PQ 压缩
+        // 只发生在存储/在线搜索侧。此前建图贪心搜索（search_with_pq）与多样性
+        // 选择（is_diverse）全程在 PQ 码空间，1M 档码本近似误差污染边结构本身
+        // ——rerank 恢复力塌缩（候选池真缺失）的深层根因。l_build 深度缩放
+        // （根修①）只能缓解走不远，救不了边选错。
+        //
+        // 深度缩放保留：l_build 随 N 平方根增长并钳上限（N≤20k 维持 2R 原行为，
+        // 1M 档 2R·√50≈905→钳 512）。
+        let l_build = ((max_degree * 2) as f64 * ((n as f64 / 20_000.0).sqrt().max(1.0)))
+            .min(512.0) as usize;
+        let metric = self.config.metric();
         for _round in 0..rounds {
             for i in 0..n {
-                let query_code = self.nodes.get(i).map(|n| n.pq_code.clone());
-                let Some(code) = query_code else { continue; };
-                let candidates = self.search_with_pq(&code, l_build);
-                let new_neighbors = self.alpha_select(i as u32, &candidates);
+                let Some(query) = full_vecs.get(i) else { continue };
+                let candidates = self.search_full(query, n, l_build, full_vecs, metric);
+                let new_neighbors =
+                    self.alpha_select_full(i as u32, &candidates, full_vecs, metric);
                 if let Some(node) = self.nodes.get_mut(i) {
                     node.neighbors = new_neighbors;
                 }
             }
         }
+    }
+
+    /// 建图期全精度贪心搜索：结构与 search_with_pq 一致，距离换全精度 distance()。
+    /// 仅 optimize_neighbors（建图）调用；在线搜索仍走 PQ（盘上压缩态）。
+    fn search_full(
+        &self,
+        query: &[f32],
+        n: usize,
+        l: usize,
+        full_vecs: &[Vec<f32>],
+        metric: crate::vector::distance::DistanceMetric,
+    ) -> Vec<(u32, f32)> {
+        if n == 0 || (self.entry_point as usize) >= n {
+            return vec![];
+        }
+        let full_dist =
+            |idx: u32| -> f32 { full_vecs.get(idx as usize).map_or(f32::MAX, |v| crate::vector::distance::distance(query, v, metric)) };
+        let mut visited = HashSet::new();
+        let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
+        let mut candidates: BinaryHeap<(OrderedFloat, u32)> = BinaryHeap::new();
+        let entry = self.entry_point;
+        let entry_dist = full_dist(entry);
+        visited.insert(entry);
+        candidates.push((OrderedFloat(-entry_dist), entry));
+        best.push(std::cmp::Reverse((OrderedFloat(-entry_dist), entry)));
+        while let Some((OrderedFloat(neg_dist), node_idx)) = candidates.pop() {
+            let dist = -neg_dist;
+            if best.len() >= l
+                && let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek()
+                && dist > -*furthest
+            {
+                break;
+            }
+            if (node_idx as usize) >= n {
+                continue;
+            }
+            for &nb in self
+                .nodes
+                .get(node_idx as usize)
+                .map_or(&[] as &[u32], |n| &n.neighbors)
+            {
+                if (nb as usize) >= n {
+                    continue;
+                }
+                if visited.insert(nb) {
+                    let nb_dist = full_dist(nb);
+                    if best.len() < l || nb_dist < self.best_max_dist(&best) {
+                        candidates.push((OrderedFloat(-nb_dist), nb));
+                        best.push(std::cmp::Reverse((OrderedFloat(-nb_dist), nb)));
+                        if best.len() > l {
+                            best.pop();
+                        }
+                    }
+                }
+            }
+        }
+        best.into_sorted_vec()
+            .into_iter()
+            .map(|std::cmp::Reverse((OrderedFloat(d), idx))| (idx, -d))
+            .collect()
     }
 
     fn search_with_pq(&self, query_code: &[u8], k: usize) -> Vec<(u32, f32)> {
@@ -227,6 +292,46 @@ impl VamanaGraph {
             }
         }
         true
+    }
+
+    /// 建图期全精度版 alpha-select（56-🟢-6 根修②）：选边与多样性判定全部用
+    /// 全精度 distance()，与 search_full 配套。逻辑镜像 alpha_select/is_diverse，
+    /// 仅距离源不同（PQ 码 → 原始向量）。
+    fn alpha_select_full(
+        &self,
+        query_idx: u32,
+        candidates: &[(u32, f32)],
+        full_vecs: &[Vec<f32>],
+        metric: crate::vector::distance::DistanceMetric,
+    ) -> Vec<u32> {
+        let alpha = self.config.alpha;
+        let max_degree = self.config.max_degree;
+        let n = self.nodes.len();
+        let mut selected: Vec<u32> = Vec::with_capacity(max_degree);
+        for &(cand_idx, cand_dist) in candidates {
+            if selected.len() >= max_degree {
+                break;
+            }
+            if cand_idx == query_idx || (cand_idx as usize) >= n {
+                continue;
+            }
+            // 全精度多样性判定：与所有已选点的真距离 >= alpha * cand_dist
+            let diverse = full_vecs.get(cand_idx as usize).is_some_and(|cv| {
+                selected.iter().all(|&sel_idx| {
+                    full_vecs.get(sel_idx as usize).is_none_or(|sv| {
+                        let inter = crate::vector::distance::distance(cv, sv, metric);
+                        inter >= alpha * cand_dist
+                    })
+                })
+            });
+            if diverse {
+                selected.push(cand_idx);
+            }
+        }
+        if selected.len() < max_degree.min(candidates.len()) {
+            Self::fill_to_max_degree(&mut selected, candidates, query_idx, max_degree);
+        }
+        selected
     }
 
     /// 多样性选取不足时，用尚未入选的候选填充至最大度数
