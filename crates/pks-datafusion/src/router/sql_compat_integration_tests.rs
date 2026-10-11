@@ -3154,3 +3154,57 @@ async fn jsonb_cast_end_to_end() {
     .expect("jsonb cast text");
     assert_eq!(rows[0]["r"], json!("2"), "j::jsonb ->> 'b' = '2'");
 }
+
+// 列序装反根因探针（2026-10-11，v6.1 残余 5 条 col-pair 实锤）：
+// SELECT col2, + col0 输出成 (col0,col2)——剥离 + 后投影应保持 [col2,col0]。
+#[tokio::test]
+async fn df_compat_unary_plus_projection_order_probe() {
+    let sql = "SELECT col2, + col0 FROM tab2 AS cor0";
+    let stmts = crate::sql_compat::parser::parse_sql(sql).expect("parse");
+    let mut st = stmts.into_iter().next().expect("one statement");
+    super::df_compat::rewrite_df_compat(&mut st);
+    let text = st.to_string();
+    eprintln!("[PROBE] rewritten sql: {text}");
+    assert!(
+        text.contains("SELECT col2, col0"),
+        "剥离 + 后投影列序必须保持 col2, col0: {text}"
+    );
+
+    // 执行级：3 行表 (col0,col1,col2)=(64,77,40)(75,67,58)(46,51,23)，
+    // SELECT col2, col0 正确结果 rowsort 后 = (23,46)(40,64)(58,75)。
+    // 期望第一列是 col2 的值（小），第二列 col0（大）——装反则首列大。
+    let (_db, router) = new_router().await;
+    exec(&router, "CREATE TABLE tab2(col0 INTEGER, col1 INTEGER, col2 INTEGER)")
+        .await
+        .expect("create");
+    for v in ["(64,77,40)", "(75,67,58)", "(46,51,23)"] {
+        exec(&router, &format!("INSERT INTO tab2 VALUES {v}"))
+            .await
+            .expect("insert");
+    }
+    let rows = query_rows_as(&router, sql, Principal::super_admin("f02"))
+        .await
+        .expect("select");
+    eprintln!("[PROBE] rows: {rows:?}");
+    // 列对位断言：execute_rows 出口为投影序 JSON Object（col2 在前）——
+    // 直接断言每行首键 = "col2"（装反/回退字母序则 col0 在前）。
+    for (i, r) in rows.iter().enumerate() {
+        let first_key = r
+            .as_object()
+            .and_then(|o| o.keys().next())
+            .map(|k| k.to_string())
+            .unwrap_or_default();
+        assert_eq!(
+            first_key, "col2",
+            "第 {i} 行首键必须是 col2（投影序）；装反则为 col0"
+        );
+    }
+    // 值对位：col2 的值集 = {23,40,58}
+    let col2_vals: Vec<i64> = rows
+        .iter()
+        .filter_map(|r| r.get("col2").and_then(|v| v.as_i64()))
+        .collect();
+    let mut sorted = col2_vals.clone();
+    sorted.sort();
+    assert_eq!(sorted, vec![23, 40, 58]);
+}

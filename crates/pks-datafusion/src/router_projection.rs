@@ -205,7 +205,15 @@ fn simple_projection(sql: &str) -> Option<Vec<String>> {
         let name = if let Some(pos) = find_top_level_as(item) {
             item[pos + 2..].trim().to_string()
         } else {
-            item.clone()
+            // SQLite 宽松形态：一元 `+ col` / `- col` 是列引用的 no-op 包裹
+            //（SLT random 语料高频形态；列序恢复 v6.1 残余 5 条实锤——不剥
+            // 则 ident 判定失败回退字母序，`SELECT col2, + col0` 列装反）。
+            // 循环剥（`+ + col0` 同语义），剥完非空才进入 ident 判定。
+            let mut n = item.trim();
+            while let Some(rest) = n.strip_prefix(['+', '-']) {
+                n = rest.trim_start();
+            }
+            n.to_string()
         };
         if !ident_ok(&name) {
             return None; // 表达式/`*` → 回退
@@ -246,6 +254,28 @@ fn find_top_level_as(s: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simple_projection_unary_plus_minus_cols() {
+        // SQLite 宽松形态：一元 +/- 包裹的列引用（v6.1 残余 5 条列装反实锤——
+        // 不剥则 ident 判定失败，DSQP 出口回退字母序，`SELECT col2, + col0`
+        // 输出列序装反）。
+        assert_eq!(
+            simple_projection("SELECT col2, + col0 FROM tab2 AS cor0"),
+            Some(vec!["col2".into(), "col0".into()])
+        );
+        assert_eq!(
+            simple_projection("SELECT - col1, col2 FROM t"),
+            Some(vec!["col1".into(), "col2".into()])
+        );
+        // 嵌套一元（`+ + col0`）同剥
+        assert_eq!(
+            simple_projection("SELECT + + col0, col1 FROM t"),
+            Some(vec!["col0".into(), "col1".into()])
+        );
+        // 真表达式仍回退（二元运算不剥）
+        assert_eq!(simple_projection("SELECT a + b FROM t"), None);
+    }
 
     #[test]
     fn simple_projection_bare_cols() {
