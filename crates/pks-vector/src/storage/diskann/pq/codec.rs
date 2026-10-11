@@ -26,7 +26,7 @@ impl PqCodec {
                 .iter()
                 .filter_map(|v| v.get(offset..offset + sub_dim))
                 .collect();
-            let centroids = kmeans(&sub_vectors, sub_dim, num_centroids, 10);
+            let centroids = kmeans(&sub_vectors, sub_dim, num_centroids, self.config.kmeans_iters);
             if let Some(book) = self.codebooks.get_mut(s) {
                 *book = centroids;
             }

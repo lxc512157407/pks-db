@@ -11,7 +11,15 @@ pub struct PqConfig {
     pub num_subspaces: usize,
     pub centroids_per_subspace: usize,
     pub dim: usize,
+    /// kmeans 训练迭代数（BATCH-56 56-🟢-5）：此前 train 内写死 10 轮，高维码本
+    /// 质量受限；现可配，默认 25 对齐 ivf_pq 侧口径（IvfPqConfig::kmeans_iters）。
+    #[serde(default = "default_kmeans_iters")]
+    pub kmeans_iters: usize,
     pub(crate) metric_code: u8,
+}
+
+fn default_kmeans_iters() -> usize {
+    25
 }
 
 impl PqConfig {
@@ -19,6 +27,7 @@ impl PqConfig {
         PqConfig {
             num_subspaces: num_subspaces.min(dim),
             centroids_per_subspace: 256,
+            kmeans_iters: default_kmeans_iters(),
             dim,
             metric_code: match metric {
                 DistanceMetric::Cosine => 0,
