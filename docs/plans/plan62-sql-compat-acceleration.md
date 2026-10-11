@@ -363,10 +363,35 @@ normalizer T7 整块删除 + 注释（T4 同款原则：无等价物删比留干
 （JSON 9 条维持文本承载面登记不扩）；pks-datafusion lib 837 绿（2
 pre-existing）；plan62_cast 锚定 15 全绿。BATCH-57 增 57-🟡-7。
 
+### 2026-10-11 第六批：COLLATE 面两形态剥除（57-🟢-8）
+
+**归因**：pgregress 09-25 夜巡台账 26 条 "Unsupported ast node in
+sqltorel: Collate"（表达式面）+ 8 条列定义形态——DF sql crate 对
+`Expr::Collate` 无处理臂（expr/mod.rs default not_impl）。本引擎无
+collation 语义（文本承载 + binary 默认序），剥除是诚实等价（json 家族
+cast 剥除同款套路）。
+
+**实施**：`rewrite_strip_collate`（df_compat 链新成员）——表达式面
+visitor pre_visit_expr 内层顶替；列定义面 CREATE TABLE / ALTER TABLE ADD
+COLUMN 摘 `ColumnOption::Collation`（visitor 无 ColumnOption 钩子，DDL
+手动扫）+ CreateDomain.collation 置空。needs 前置 `has_collate` 双形态
+判定。边界声明：collate.slt 的 ORDER BY result_mismatch（C/POSIX locale
+序 vs 引擎 binary 序）是语料期望面，不在剥除回收面。
+
+**验收**：collate_strip_tests 4 锚定绿（剥除/幂等/needs 双形态）；
+两文件复验 `sqltorel: Collate` 残留零、通过 9→12 / 17→20；全量 842 绿
+（2 pre-existing）。代码与登记随同事代提交管线入库（ec8fbcf39 /
+f105dc634——HEAD 竞争时暂存被吸收）。
+
+**过程翻车两笔（留档）**：①pre-commit 钩子被安装器 GBK 转码损坏
+（中文消息损引号）阻断提交——同事 f105dc634 已根修（安装器去中文），
+本批诊断（安装器幂等重装恢复）与之吻合；②门禁 python 探测在 bash 会
+话 PATH 无 WindowsApps 时误报"找不到 python"——本机 python 3.13 在
+WindowsApps 目录，会话 PATH 环境件非脚本缺陷。
+
 **下批入口（M3 余量 + M4）**：
-- F-04 第二三步：TypePlanner 收编后观察（剩余 JSON 列类型面 9 条 +
-  `Unsupported ast node in sqltorel: Collate` 32 条——Collate 属
-  COLLATE 语义挂账不扩）；RelationPlanner（PIVOT/UNPIVOT 本仓 G-19 已
-  AST 级翻译，RelationPlanner 为架构替代，按 plan62 §〇 裁定非必需）；
-- F-05 余量：改写对拍器 CI 可选档；
+- select1 全量回退验证（57-🟠-6 回收率量化——内存挤压两轮挂起，待
+  空闲时段跑）；
+- F-04 第二三步按观察期推进（JSON 列类型面 9 条评估）；
+- F-05 改写对拍器 CI 可选档；
 - M4（F-06/07/08）按触发条件。
