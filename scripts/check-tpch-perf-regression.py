@@ -143,10 +143,18 @@ def check(
     current: dict[int, float],
     baseline: dict[str, dict],
     user_thr: float,
-) -> tuple[list[str], list[str], list[float]]:
-    """返回 (passed, failed, ratios)；ratios = 各查询 got/基线中位数（守卫2用）。"""
+) -> tuple[list[str], list[str], list[str], list[float]]:
+    """返回 (passed, failed, too_fast, ratios)；ratios = 各查询 got/基线中位数（守卫2用）。
+
+    failed = 慢侧越界（got > cap）或查询缺失——真回归，exit 1。
+    too_fast = 快侧越界（got < floor）——闲置夜机器空载常态，⚡ 提示不判失败：
+      旧版双向都 exit 1 + 守卫1 红不回写 → 基线永锁 contention 期慢值、
+      空闲夜每晚假红（2026-10-11 夜实锤 8 项全为快侧），真回归被噪音淹没。
+      快侧绿场下 --update-baseline 棘轮自然下调基线（守卫2 仍拦整体漂移）。
+    """
     passed: list[str] = []
     failed: list[str] = []
+    too_fast: list[str] = []
     ratios: list[float] = []
     for q_str, info in sorted(baseline.items(), key=lambda x: int(x[0][1:])):
         q = int(q_str[1:])
@@ -159,10 +167,13 @@ def check(
             failed.append(f"{q_str}: 当前运行未包含该查询（基线 {med:.1f}ms）")
             continue
         ratios.append(got / med)
-        ok = floor <= got <= cap
-        detail = f"{q_str}: {got:.1f}ms（基线 {med:.1f}ms ±{thr*100:.0f}% → [{floor:.1f}, {cap:.1f}]）{'✅' if ok else '❌'}"
-        (passed if ok else failed).append(detail)
-    return passed, failed, ratios
+        if got > cap:
+            failed.append(f"{q_str}: {got:.1f}ms（基线 {med:.1f}ms ±{thr*100:.0f}% → [{floor:.1f}, {cap:.1f}]）❌ 慢于上限")
+        elif got < floor:
+            too_fast.append(f"{q_str}: {got:.1f}ms（基线 {med:.1f}ms ±{thr*100:.0f}% → [{floor:.1f}, {cap:.1f}]）⚡ 优于下限")
+        else:
+            passed.append(f"{q_str}: {got:.1f}ms（基线 {med:.1f}ms ±{thr*100:.0f}% → [{floor:.1f}, {cap:.1f}]）✅")
+    return passed, failed, too_fast, ratios
 
 
 # ── 回写（V5 新增，#9 baseline auto-writeback） ────────────────────────────────
@@ -261,22 +272,28 @@ def main() -> None:
     meta, baseline = load_baseline(baseline_path)
     current = parse_input(paths)
 
-    passed, failed, ratios = check(current, baseline, args.threshold)
+    passed, failed, too_fast, ratios = check(current, baseline, args.threshold)
 
     print(f"\n📊 TPC-H SF=0.5 性能回归报告（用户阈值 ±{args.threshold*100:.0f}%, 基线 {baseline_path}）")
     print(f"   当前查询数: {len(current)} / 基线查询数: {len(baseline)}")
     for line in passed:
         print(f"  {line}")
+    for line in too_fast:
+        print(f"  {line}")
     for line in failed:
         print(f"  {line}")
 
     if failed:
-        print(f"\n❌ {len(failed)} 个查询超出阈值，性能回归")
+        print(f"\n❌ {len(failed)} 个查询慢于上限，性能回归")
+        if too_fast:
+            print(f"⚡ 另有 {len(too_fast)} 个查询快于下限（闲置空载常态，不计失败；绿场 --update-baseline 会棘轮下调基线）")
         if args.update_baseline:
             print("🛡 守卫1: 红 → 基线未动（回归不固化进基线）")
         sys.exit(1)
 
-    print(f"\n✅ {len(passed)} 个查询全绿，无性能回归")
+    print(f"\n✅ {len(passed)} 个查询在带内，无性能回归")
+    if too_fast:
+        print(f"⚡ {len(too_fast)} 个查询快于下限（不计失败；如持续偏快属环境性变化，绿场 --update-baseline 会自然棘轮下调基线）")
 
     if not args.update_baseline:
         sys.exit(0)
