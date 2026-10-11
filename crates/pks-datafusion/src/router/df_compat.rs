@@ -1179,6 +1179,13 @@ fn expr_is_sqlite_int_inner(expr: &Expr, allow_coalesce: bool) -> bool {
         }
         // 括框
         Expr::Nested(inner) => expr_is_sqlite_int_inner(inner, allow_coalesce),
+        // CAST(expr AS INTEGER)：显式声明整型结果（语料 CAST(-91 AS INTEGER)
+        // / CAST(COUNT(*) AS INTEGER) 面实锤——CAST 体内整型闭包即可判）。
+        // CAST AS REAL/浮点目标不进面（结果恒 REAL）。
+        Expr::Cast { data_type, expr: inner, .. } => {
+            matches!(data_type, DataType::Integer(_))
+                && expr_is_sqlite_int_inner(inner, allow_coalesce)
+        }
         // 整型聚合：COUNT(*) / COUNT(1) / COUNT(int)
         Expr::Function(f) => {
             let Some(last) = f.name.0.last() else { return false };
@@ -1188,17 +1195,18 @@ fn expr_is_sqlite_int_inner(expr: &Expr, allow_coalesce: bool) -> bool {
                 let FunctionArguments::List(list) = &f.args else {
                     return false;
                 };
-                // 折叠族（slt_good_111:61961 语料实锤）：跳过「恒 NULL 聚合」
-                // 前缀——AVG/SUM/MIN/MAX 的参数为常量 NULL 表达式（无列引用）
-                // 时聚合忽略 NULL 且无行可聚合，恒产出 NULL，COALESCE 运行时
-                // 必然折叠到后续参数，静态可证。全为恒 NULL 聚合 → 恒 NULL
+                // 折叠族（slt_good_111:61961 语料实锤）：跳过「恒 NULL 表达式」
+                // 前缀——常量 NULL 字面量/CAST(NULL)（slt_good_16:30076 实锤）
+                // 与恒 NULL 聚合（AVG/SUM/MIN/MAX 参数为常量 NULL 表达式，无
+                // 列引用，聚合忽略 NULL 且无行可聚合）都恒产出 NULL，COALESCE
+                // 运行时必然折叠到后续参数，静态可证。全为恒 NULL → 恒 NULL
                 // 输出（NULL 除法与 DF 一致），不改写也无害，保守返回 false。
                 let mut first: Option<&Expr> = None;
                 for a in list.args.iter() {
                     let FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) = a else {
                         return false;
                     };
-                    if agg_always_null(e) {
+                    if expr_is_const_null(e) || agg_always_null(e) {
                         continue;
                     }
                     first = Some(e);
@@ -1503,10 +1511,11 @@ mod collate_strip_tests {
     /// plan62 第六批：表达式面剥除——`b COLLATE "C" >= 'abc'` → `b >= 'abc'`
     #[test]
     fn strip_expr_collate() {
-        let mut s = crate::sql_compat::parser::parse_sql(
+        let mut s__v = crate::sql_compat::parser::parse_sql(
             "SELECT * FROM t WHERE b COLLATE \"C\" >= 'abc'",
         )
         .unwrap();
+        let mut s = s__v.swap_remove(0);
         let mut changed = false;
         rewrite_strip_collate(&mut s, &mut changed);
         assert!(changed);
@@ -1518,10 +1527,11 @@ mod collate_strip_tests {
     /// 列定义面剥除——`b text COLLATE "C" NOT NULL` → `b text NOT NULL`
     #[test]
     fn strip_column_def_collate() {
-        let mut s = crate::sql_compat::parser::parse_sql(
+        let mut s__v = crate::sql_compat::parser::parse_sql(
             "CREATE TABLE t (a int, b text COLLATE \"C\" NOT NULL)",
         )
         .unwrap();
+        let mut s = s__v.swap_remove(0);
         let mut changed = false;
         rewrite_strip_collate(&mut s, &mut changed);
         assert!(changed);
@@ -1533,10 +1543,11 @@ mod collate_strip_tests {
     /// 无 COLLATE 语句零改动（幂等）
     #[test]
     fn no_collate_noop() {
-        let mut s = crate::sql_compat::parser::parse_sql(
+        let mut s__v = crate::sql_compat::parser::parse_sql(
             "SELECT * FROM t WHERE b >= 'abc'",
         )
         .unwrap();
+        let mut s = s__v.swap_remove(0);
         let mut changed = false;
         rewrite_strip_collate(&mut s, &mut changed);
         assert!(!changed);
@@ -1545,14 +1556,16 @@ mod collate_strip_tests {
     /// needs 前置与剥除闭环：has_collate 判定两形态都可达
     #[test]
     fn needs_gate_covers_both() {
-        let s1 = crate::sql_compat::parser::parse_sql(
+        let mut s1 = crate::sql_compat::parser::parse_sql(
             "SELECT * FROM t WHERE b COLLATE \"C\" >= 'abc'",
         )
         .unwrap();
-        let s2 = crate::sql_compat::parser::parse_sql(
+        let s1 = s1.swap_remove(0);
+        let mut s2 = crate::sql_compat::parser::parse_sql(
             "CREATE TABLE t (a int, b text COLLATE \"C\")",
         )
         .unwrap();
+        let s2 = s2.swap_remove(0);
         assert!(has_collate(&s1));
         assert!(has_collate(&s2));
     }

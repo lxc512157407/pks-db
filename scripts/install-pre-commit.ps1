@@ -116,3 +116,32 @@ if ($current -notmatch 'check-repo-registry') {
 } else {
     Write-Host "[OK] repo-registry check already present in hook" -ForegroundColor Green
 }
+
+# ── 2026-10-11 追加③：crate-map 功能定位地图双向对拍（check-crate-map.sh）──
+$crateMapBlock = @'
+
+# --- 2026-10-11: crate-map coverage guard (scripts/check-crate-map.sh) ---
+# NOTE: keep messages ASCII-only. PowerShell here-string -> file write goes through
+# the console codepage (GBK on this machine) and mangles CJK quotes into bytes that
+# break bash string parsing (2026-10-11 real incident: line-43 unexpected EOF).
+if [ -f "$ROOT/scripts/check-crate-map.sh" ]; then
+    bash "$ROOT/scripts/check-crate-map.sh" || {
+        echo ""
+        echo "[BLOCKED] crate-map drifted from code structure (missing modules / dangling paths)"
+        echo "Fix: docs/feature-inventory/crate-map.md (read module //! headers for duties)"
+        echo "Bypass: git commit --no-verify"
+        exit 1
+    }
+fi
+'@
+
+$current = ""
+if (Test-Path $hookPath) { $current = Get-Content $hookPath -Raw -ErrorAction SilentlyContinue }
+if ($current -notmatch 'check-crate-map') {
+    $merged = ($current.TrimEnd() + "`n" + $crateMapBlock) -replace "`r`n", "`n"
+    [System.IO.File]::WriteAllText($hookPath, $merged, (New-Object System.Text.UTF8Encoding $false))
+    try { chmod +x $hookPath 2>$null } catch {}
+    Write-Host "[OK] crate-map check appended to existing pre-commit hook" -ForegroundColor Green
+} else {
+    Write-Host "[OK] crate-map check already present in hook" -ForegroundColor Green
+}

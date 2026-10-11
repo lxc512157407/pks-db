@@ -1,0 +1,41 @@
+# crate-map 功能定位地图守卫：地图↔代码结构双向对拍（2026-10-11 新增）
+#
+# 背景：docs/feature-inventory/crate-map.md 的登记面只做正向抽验必漏——
+# 写图与检查同源（铁律 10）。2026-10-11 首轮反向集合 diff 抓出 331 个
+# 未登记模块（补齐后清零）。本 job 把同一套双向检查（scripts/check-crate-map.sh）
+# 搬进 CI，让"crate 拆分/目录搬家后地图忘了同步"在任何 PR/推送上直接红。
+#
+# 脚本三 pass：① 反向覆盖（src/ 一~三级目录 vs 地图登记面，相对名匹配）
+# ② 正向悬空（地图提到的路径必须存在）③ 自检（真名/假名探针防判定器恒真恒假）。
+#
+# 与 local pre-commit 的关系：同一脚本两个触发点（钩子快、CI 兜底），
+# doc-link-guard.yml 同模式。需要 python3（ubuntu-latest 自带）。
+name: Crate Map Guard
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: crate-map-guard-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  crate-map-guard:
+    name: Crate Map Guard (地图↔代码双向对拍, blocking)
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 断言 crate-map 双向对拍零漂移
+        run: |
+          if bash scripts/check-crate-map.sh; then
+            echo "[OK] crate-map 反向覆盖 0 缺口 / 正向 0 悬空"
+          else
+            echo ""
+            echo "::error::crate-map 与代码结构漂移（新模块未登记 / 已删模块未清行）"
+            echo "::error::修复：docs/feature-inventory/crate-map.md 按模块族补行（职责读该模块 //! 头注释实证，勿凭记忆）；已删模块删行；测试目录豁免规则见脚本头部 SKIP/NONGAP（新增豁免必须注理由）。"
+            exit 1
+          fi

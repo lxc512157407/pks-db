@@ -180,10 +180,23 @@ fuzz_target!(|data: &[u8]| {
         roles: vec!["role_0".to_string(), "role_deny".to_string()],
         enabled: true,
     };
-    let decision = authorizer.authorize(&deny_allow_principal, &ctx);
+    // 🔴 不变式作用域修复（2026-10-11）：产品 deny 语义是**操作级**——deny 规则
+    // 命中 (privilege==needed + 覆盖表 + 非 grantable) 才 Deny（authorizer.rs
+    // evaluate_permissions 注释即契约）。role_deny 只有 Select 权限，而共享 ctx
+    // 的 operation 是 fuzz 随机的——非 Select 操作下 deny 规则不覆盖，allow 合法
+    // 胜出，旧断言"无条件必须 Deny"恒与契约相悖（I9 修复后 I3 顶上崩溃实锤）。
+    // 修复：I3 用 Select 专属 ctx（deny 规则必覆盖）——测的是"deny 与 allow
+    // 同时命中时 deny 胜出"的本意，而非跨操作全拒。
+    let deny_ctx = AuthorizationContext {
+        operation: op_from_byte(0), // 0 → Select（与 role_deny 的 deny 规则同面）
+        table: ctx.table.clone(),
+        row_keys: Vec::new(),
+        row_owner_values: Vec::new(),
+    };
+    let decision = authorizer.authorize(&deny_allow_principal, &deny_ctx);
     assert!(decision.is_ok(), "deny+allow 主体授权不应 panic");
     if let Ok(d) = decision {
-        assert!(!d.is_allow(), "I3: deny 优先必须 Deny");
+        assert!(!d.is_allow(), "I3: deny 优先必须 Deny（Select 面上 deny 胜 allow）");
     }
 
     // ── 测试 I4: 无角色主体恒 Deny ─────────────────────────────────
@@ -242,7 +255,11 @@ fuzz_target!(|data: &[u8]| {
     // ── 测试 ColumnSecurity ────────────────────────────────────────
 
     let mut policy = ColumnSecurityPolicy::new();
-    policy = policy.allow_role("role_1", "secret_col", "role_1");
+    // 🔴 参数序修复（2026-10-11）：allow_role(table, column, role)——首参是表名。
+    // 旧写法把表名填成 "role_1"，策略注册在 (role_1, secret_col) 下，而 I9 按
+    // ("test_table", secret_col) 查询 → 永远 None → secret_col 永不过滤 → I9
+    // 恒假（自 09-25 接线起夜巡 10 次全 exit 1，每晚被当噪音漏看）。
+    policy = policy.allow_role("test_table", "secret_col", "role_1");
     let security = ColumnSecurity::new(policy);
 
     // I8: 超管可见所有列
