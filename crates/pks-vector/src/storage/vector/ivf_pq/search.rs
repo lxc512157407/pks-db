@@ -66,8 +66,11 @@ impl IvfPqIndex {
             extra_rounds += 1;
         }
 
-        // Step 3: 取 top-k*4 候选做 rerank（用原始向量精确距离）
-        let rerank_count = (k * 4).min(candidates.len());
+        // Step 3: 取 top 候选做 rerank（用原始向量精确距离）
+        // 56-🟢-7 根修：rerank 池此前恒 k*4（=40），被 k 锁死——1M 档 nprobe 扫
+        // 数万候选但只精排 40 条，PQ 粗排误差直接渗入结果。池与探簇规模挂钩：
+        // max(k*4, nprobe*32)（1M 档 nprobe=62 → 池 1984；小档 nprobe=8 → 维持 40 行为）。
+        let rerank_count = (k * 4).max(self.config.nprobe * 32).min(candidates.len());
         candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         candidates.truncate(rerank_count);
 
@@ -147,7 +150,8 @@ impl IvfPqIndex {
         }
 
         // Step 3: rerank
-        let rerank_count = (k * 4).min(candidates.len());
+        // 56-🟢-7 同款根修（tribase 变体）：rerank 池与探簇规模挂钩，防 k 锁死。
+        let rerank_count = (k * 4).max(self.config.nprobe * 32).min(candidates.len());
         candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         candidates.truncate(rerank_count);
 

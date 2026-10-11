@@ -90,11 +90,20 @@ impl VamanaGraph {
     fn optimize_neighbors(&mut self, n: usize, max_degree: usize) {
         // H55: 迭代轮数可配置（默认 2，高维数据可增大以提升收敛性）
         let rounds = self.config.optimize_rounds.unwrap_or(2);
+        // 56-🟢-6 根修：建图搜索深度此前恒为 2R（=128），与 N 无关——N=1M 时
+        // 构建期贪心搜索走不出局部区域，图连通性随规模退化（rerank 恢复力
+        // 100k +14pt → 1M +4pt 塌缩的实测根因；论文口径 build L 应随 N 增长，
+        // Vamana 论文 SIFT1M 用 L_build=200/R=64 量级）。按 N 缩放并钳上限：
+        //   N=20k → 128（维持既有 20k/100k 行为，回归不回归一眼可判）
+        //   N=100k → 256 / N=1M → 512（平方根缩放，上限防内存/时长爆炸）
+        let l_build = ((max_degree * 2) as f64
+            * ((n as f64 / 20_000.0).sqrt().max(1.0)))
+        .min(512.0) as usize;
         for _round in 0..rounds {
             for i in 0..n {
                 let query_code = self.nodes.get(i).map(|n| n.pq_code.clone());
                 let Some(code) = query_code else { continue; };
-                let candidates = self.search_with_pq(&code, max_degree * 2);
+                let candidates = self.search_with_pq(&code, l_build);
                 let new_neighbors = self.alpha_select(i as u32, &candidates);
                 if let Some(node) = self.nodes.get_mut(i) {
                     node.neighbors = new_neighbors;
