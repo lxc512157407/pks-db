@@ -777,7 +777,9 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **① 证据链（1415 条无截断全明细，`SLT_MAX_ENTRIES_PER_FILE=5000`）**：逐条 SQLite 前缀重放（重放原始 .test 的全部前导写语句进官方 SQLite，实跑取值三方对拍）——**1,410 条 SQLite 实跑值 = 引擎输出 ≠ 语料 pinned 期望**（语料生成器缺陷，b833 族扩大确认：撞名双别名/NOT IN/NOT NULL IS NOT NULL/row-N 值形态全覆盖），分四批入册 `VERIFIED_CORPUS_ERRORS`（累计 1,811 锚点）。**引擎真 bug：0 条**。剩 5 条 IN (col0) 族单跑 pass（批跑态漂移）。"上游为何不修"的答案：gregrahn 上游 2018 年后停更，错误 pinned 期望永久留在语料里——认可清单是我们的隔离层。
 
-**② 列序装反根修（本轮新真 bug，mini 三行表最小复现）**：`SELECT col2, + col0` 输出列对调——根因在 `simple_projection`（DSQP 出口列序恢复）对一元 `+/-` 包裹的列引用 ident 判定失败 → 回退**字母序**（col0<col2 恰好装反）。修：投影项循环剥前导 +/- 再判（双侧同修 router_projection.rs + runner 副本；真表达式 a+b 仍回退）。chunk07 重跑 **71 → 1** 实证。
+**② 列序装反根修（本轮新真 bug，mini 三行表最小复现）**：`SELECT col2, + col0` 输出列对调——根因在 `simple_projection`（DSQP 出口列序恢复）对一元 `+/-` 包裹的列引用 ident 判定失败 → 回退**字母序**（col0<col2 恰好装反）。修：投影项循环剥前导 +/- 再判（双侧同修 router_projection.rs + runner 副本；真表达式 a+b 仍回退）。chunk07 重跑 **71 → 1** 实证（该轮重跑含 57-🔴-9 GPU 投影根修：index/view 族 50→0、mm 73→1，归档 archive-v6-chunk07-pregpufix-1656；同签名扫其余 14 块 0 残留）。
+
+**chunk07 残留 1 条归属（57-🔴-9 收尾补注，2026-10-11 晚）**：`random/aggregates/slt_good_108.test:80302` `SELECT DISTINCT - COUNT(*), COUNT(*)/MIN(-CAST(48 AS REAL))`——SQLite 真库实跑 `(-9, -0.1875)` = 引擎输出，语料 pinned `(-9, 0)` 为生成器整数截断缺陷（与 VERIFIED_CORPUS_ERRORS 已认可族 `COUNT(*)/CAST(REAL)` 同域：slt_good_70:62284 等锚点同款）。**语料错候选，非引擎缺陷**——B45 未自动归类因 detail 为"行数不符"明文形态（非 hash 记录），工具最后一种形态盲区，认可入册走既有管线。
 
 **③ B45 slt_hash 行序口径根修（复核管线自身 bug）**：旧版对扁平值流 sorted()——多列时值流序≠行序，撞名/NOT-IN 族 130 条整族误落 render_gap。修为 `row_list_hash`（行按值元组字典序 → 行内列序扁平，与 runner rows_match 同款；slt_good_0:16539 逐位锚定）。修正后 render_gap 清零、语料错全转正。
 

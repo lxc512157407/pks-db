@@ -25,8 +25,8 @@ use crate::exec::{
     ConnExec, ExecOutcome, PreparedStmt,
 };
 use crate::protocol::{
-    auth_switch_request, binary_row, column_definition, decode_packet, eof_packet, encode_packet,
-    err_packet, ok_packet, param_definition_packet, parse_com, parse_execute_params,
+    auth_switch_request, column_definition, decode_packet, eof_packet, encode_packet,
+    err_packet, ok_packet, param_definition_packet, parse_com,
     parse_handshake_response, prepare_ok_packet, put_lenenc_int, resultset_row,
     resultset_terminator, ColMeta, Com, AUTH_PLUGIN_NAME, CHARSET_UTF8, CLIENT_DEPRECATE_EOF,
     CLIENT_SSL, MAX_PAYLOAD, MYSQL_TYPE_VAR_STRING, SERVER_CAPABILITIES, SERVER_MORE_RESULTS_EXISTS,
