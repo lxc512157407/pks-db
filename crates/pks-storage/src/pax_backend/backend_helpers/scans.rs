@@ -110,8 +110,16 @@ impl PaxBackend {
             return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
-        // GPU 路径暂不支持投影组合，退化为全列过滤（buffer 补扫同上）
-        if let Some(mut gpu_rows) = self.gpu_scan_filtered(&t, filters) {
+        // 🔴 57-🔴-9 根修（2026-10-11，sqlite index/view 族 50 条投影丢失实锤）：
+        // GPU 快路径（≥5000 行激活）不接投影参数，build_rows_from_gpu_indices
+        // 恒整行组装——带投影调用时此处抢先 return 直接丢弃 fields，SELECT pk
+        // 返回整行（v6 账本 index/view/10000 的 45,780 vs 6,540 值数错）。
+        // 修法：fields 非空时绕过 GPU 交回 CPU 投影扫描（语义等价，裁列在
+        // scan_single_block 的 ProjectionSpec 完成）；GPU 投影下推留待后续
+        // （把 proj 传进 build_rows_from_gpu_indices 裁列）。
+        if fields.is_empty()
+            && let Some(mut gpu_rows) = self.gpu_scan_filtered(&t, filters)
+        {
             gpu_rows.extend(t.scan_buffer_filtered(filters));
             t.attach_system_values_batch(&mut gpu_rows);
             return Ok(gpu_rows);

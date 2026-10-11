@@ -47,6 +47,8 @@ mod filter_optimizer_wiring_tests;
 #[cfg(test)]
 mod select_deep_tests;
 #[cfg(test)]
+mod select_index_projection_tests;
+#[cfg(test)]
 mod select_more_tests;
 #[cfg(test)]
 mod select_route_tests;
