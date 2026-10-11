@@ -6447,6 +6447,7 @@ dependencies = [
  "pks-sql-compat",
  "serde_json",
  "sha1",
+ "sha2 0.10.9",
  "sqlparser",
  "tokio",
  "tracing",

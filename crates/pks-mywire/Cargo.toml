@@ -22,4 +22,6 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 tokio = { version = "1", features = ["net", "rt-multi-thread", "io-util", "macros", "time"] }
 bytes = "1"
 sha1 = "0.10"
+# caching_sha2_password fast path（SCRAM 变换校验，mywire ② 一期）
+sha2 = "0.10"
 tracing = "0.1"

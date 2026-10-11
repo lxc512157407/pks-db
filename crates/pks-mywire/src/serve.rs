@@ -18,7 +18,7 @@ use bytes::{BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::auth::{gen_salt, verify_native_password};
+use crate::auth::{gen_salt, verify_caching_sha2_fast, verify_native_password};
 use pks_engine::PksDb;
 use crate::exec::{execute as exec_execute, split_statements, ConnExec, ExecOutcome};
 use crate::protocol::{
@@ -161,7 +161,13 @@ async fn handle_conn(
 
     // ── 认证：插件协商（异插件 → AuthSwitchRequest 降到 native）+ 口令校验。
     //    fail-closed：未配置 API Key 拒绝所有登录（与 pgwire 同一安全模型）。
-    let auth_reply = if resp.plugin.as_deref() == Some(AUTH_PLUGIN_NAME) {
+    //    caching_sha2_password：fast path（SCRAM proof）本地校验；客户端
+    //    要求 full path（RSA/TLS 通道传明文）时 fail-closed 拒绝——不实现
+    //    明文降级（mywire ② 一期边界，auth.rs 注记）。
+    const PLUGIN_CACHING_SHA2: &str = "caching_sha2_password";
+    let auth_reply = if resp.plugin.as_deref() == Some(AUTH_PLUGIN_NAME)
+        || resp.plugin.as_deref() == Some(PLUGIN_CACHING_SHA2)
+    {
         resp.auth_reply.clone()
     } else {
         write_one(&mut sock, seq.wrapping_add(1), &auth_switch_request(&salt)).await?;
@@ -173,7 +179,15 @@ async fn handle_conn(
     };
     let authed = api_key
         .as_ref()
-        .map(|key| verify_native_password(&salt, key.as_bytes(), &auth_reply))
+        .map(|key| {
+            if resp.plugin.as_deref() == Some(PLUGIN_CACHING_SHA2) {
+                // 32 字节 = fast-auth proof；非 32 字节形态（full path 意图 /
+                // 空口令边界）按 fast 校验式裁决（空串走空口令约定）
+                verify_caching_sha2_fast(&salt, key.as_bytes(), &auth_reply)
+            } else {
+                verify_native_password(&salt, key.as_bytes(), &auth_reply)
+            }
+        })
         .unwrap_or(false);
     if !authed {
         let hint = if api_key.is_none() {

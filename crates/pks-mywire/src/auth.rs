@@ -75,6 +75,52 @@ fn sha1_hash(input: &[u8]) -> Vec<u8> {
     h.finalize().to_vec()
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// caching_sha2_password：fast path（SCRAM 变换，无 RSA）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// caching_sha2_password 的 fast path 校验。
+///
+/// 客户端无缓存时的完整 exchange（mysql 官方 caching_sha2_password 协议）：
+/// reply = XOR(SHA256(password), SHA256(SHA256(SHA256(password)) || salt))
+/// ——服务端持口令（本仓模型=API Key），可同式重算比对。客户端有缓存时
+/// 发送的是 `salt` 的一次性 scramble，复用同一校验式（缓存命中的 reply
+/// 形态=fast auth proof，官方 doc 的 fast path 同公式）。
+///
+/// full path（客户端要求 RSA-OAEP 加密通道传输明文口令）本仓不实现：
+/// 需要 TLS 或服务器 RSA 私钥面，二期——上层收到 full-path 意图
+/// （`perform_full_authentication` 请求）时 fail-closed 拒绝，不降级明文。
+pub fn verify_caching_sha2_fast(salt: &[u8], password: &[u8], client_reply: &[u8]) -> bool {
+    use sha2::{Digest, Sha256};
+    if password.is_empty() {
+        return client_reply.is_empty();
+    }
+    let sha256 = |b: &[u8]| -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(b);
+        h.finalize().into()
+    };
+    let stage1 = sha256(password); // SHA256(password)
+    let stage2 = sha256(&stage1); // SHA256(SHA256(password))
+    let mut concat = Vec::with_capacity(64);
+    concat.extend_from_slice(&stage2);
+    concat.extend_from_slice(salt);
+    let mask = sha256(&concat); // SHA256(stage2 || salt)
+    let mut expected = stage1;
+    for (e, m) in expected.iter_mut().zip(mask.iter()) {
+        *e ^= m;
+    }
+    // 比对（长度不等直接 false）
+    client_reply.len() == 32 && client_reply == expected
+}
+
+/// caching_sha2_password 客户端缓存命中的 fast-auth proof 校验。
+/// proof = SHA256(password) XOR SHA256(SHA256(SHA256(password)) || nonce)
+/// 与 [verify_caching_sha2_fast] 同式（nonce=本次连接盐）。
+pub fn verify_caching_sha2_scramble(nonce: &[u8], password: &[u8], proof: &[u8]) -> bool {
+    verify_caching_sha2_fast(nonce, password, proof)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +159,38 @@ mod tests {
         let a = gen_salt();
         let b = gen_salt();
         assert_ne!(a, b, "连续两盐相同——熵源失效");
+    }
+
+    #[test]
+    fn caching_sha2_fast_accepts_correct_proof() {
+        // 客户端侧官方公式：proof = SHA256(p) XOR SHA256(SHA256(SHA256(p)) || nonce)
+        let nonce = gen_salt();
+        let pass = b"hunter2";
+        let mut proof = {
+            use sha2::{Digest, Sha256};
+            let s1: [u8; 32] = Sha256::digest(pass).into();
+            let s2: [u8; 32] = Sha256::digest(s1).into();
+            let mut concat = Vec::with_capacity(52);
+            concat.extend_from_slice(&s2);
+            concat.extend_from_slice(&nonce);
+            let mask: [u8; 32] = Sha256::digest(&concat).into();
+            let mut e = s1;
+            for (x, m) in e.iter_mut().zip(mask.iter()) {
+                *x ^= m;
+            }
+            e
+        };
+        assert!(verify_caching_sha2_fast(&nonce, pass, &proof));
+        assert!(verify_caching_sha2_scramble(&nonce, pass, &proof));
+        proof[0] ^= 1; // 单比特翻转即拒
+        assert!(!verify_caching_sha2_fast(&nonce, pass, &proof));
+        assert!(!verify_caching_sha2_fast(&nonce, pass, &[0u8; 20])); // 长度形态拒
+    }
+
+    #[test]
+    fn caching_sha2_empty_password() {
+        let nonce = gen_salt();
+        assert!(verify_caching_sha2_fast(&nonce, b"", &[]));
+        assert!(!verify_caching_sha2_fast(&nonce, b"x", &[]));
     }
 }
