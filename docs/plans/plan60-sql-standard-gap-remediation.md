@@ -785,20 +785,20 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 | 复制 / HA    | `pks-distributed`：Raft（election/leader lease/redirect/membership/CDC），统一日志流（Raft Log = WAL）                                                                                       | **强于** MySQL 异步主从  |
 | 备份 / PITR  | `db_backup.rs` + PITR 版本提取 + backup/restore failpoints 测试                                                                                                                         | ✅                  |
 | 分析引擎       | router→DataFusion（JOIN/窗口/CTE/聚合/GROUPING SETS/CUBE/ROLLUP）                                                                                                                       | **超出** MySQL，对齐 PG |
-| 多协议        | HTTP /sql、MCP、RESP（Redis）——超出传统 DB 的接入面                                                                                                                                           | 独有                 |
+| 多协议        | HTTP /sql、MCP、RESP（Redis）、MySQL wire（`pks-mywire`，2026-10-07 接真实执行）——超出传统 DB 的接入面                                                                                                                              | 独有                 |
 | 其他         | AUTO_INCREMENT（BATCH-31）、部分索引、表达式索引、序列、执行缓存、成本路由                                                                                                                                  | ✅                  |
 
 ### 10.2 与 MySQL/PG 的差距（按大件排序）
 
-1. **MySQL 线协议 ❌**（最大件）：MySQL 客户端/驱动生态完全无法直连（仅有把 MySQL 当外部数据源**读**的能力，`external_register.rs`）。平替 MySQL 需协议网关（大工程）或生态迁移到 PG 协议。
+1. **MySQL 线协议 ❌→🟡（mywire 已通，2026-10-07 接真实执行）**：~~MySQL 客户端/驱动生态完全无法直连~~ **`pks-mywire` 已落地**——文本协议（COM_QUERY）+ `mysql_native_password` 认证 + SQL 四臂路由镜像 pgwire 执行链（SELECT→DataFusion / DML→DSQP / DDL→plugin / 事务→per-connection router），SELECT 双路快路径点查 ~13ms→2.9ms（bb61fb47），wire 对拍 MySQL 线 v8-v10 见 df9366405。**残余边界（二期欠账）**：`caching_sha2_password`（MySQL 8 默认认证插件，不补则新版 mysql-client 拒连）与二进制 prepared statement（COM_STMT_PREPARE，JDBC/ORM 默认路径，不补则 Java/MyBatis/Prisma 系进不来）。2026-10-11 复核：grep protocol.rs/exec.rs 零命中，二期未动工。外读面（MySQL 当外部数据源，`external_register.rs`）照旧。
 2. **pgwire 无事务 ❌→✅（G-17 ①，2026-10-02 收口）**：~~`core_exec.rs:109` BEGIN/COMMIT/EXPLAIN/SHOW 仍拒~~ 事务命令现经 per-connection `PksSqlRouter` 真执行（详见 §10.4 G-17 收口注记）。EXPLAIN/SHOW 仍拒（v1.2 边界维持）。
 3. **pgwire 不放行 MERGE ❌（接线缺口，速修级）**：`classify_sql`（`core_exec.rs:95-99`）只认 Insert/Update/Delete，MERGE 落 Unsupported——plugin 路径已实现的 MERGE（#76）在 pgwire 够不着。
 4. **认证/安全 🟡**：cleartext 密码（=PKS_SERVER_API_KEY）、连接即 super_admin、无 TLS/SCRAM、无 per-user RBAC 映射（PG user→PKS Principal 留 v2）。PG/MySQL 均有完整 user/role/密码/TLS 体系。
 5. **过程式语言 🟡**：PL/pgSQL / MySQL 存储过程+触发器 vs 我们 CALL 浅层（`procedural.rs:687`，G-09）+ 触发器 INSERT 端到端已通（G-08 ✅：AFTER/BEFORE + NEW 引用 + 持久化；UPDATE/DELETE 的 OLD/NEW 与 INSTEAD OF 挂账）。
 6. **FULLTEXT/SPATIAL 索引 🟡→🟢 声明面（G-18 ✅）**：建表 FULLTEXT/SPATIAL 约束已注册进 schema（using: fulltext/rtree），fulltext 白名单列有真索引（写路径自动维护）；spatial 执行语义挂账（R-Tree 仅 columnar 表）。
-7. Core SQL 缺口：DEFERRABLE INITIALLY DEFERRED / COLLATE 执行语义（§9.2 G-13/G-16 收编中——G-14 FK MATCH ✅ / G-15 TEMPORARY 诚实拒绝 ✅）。
-8. **运维生态 🟡**：`pks-obs` 有 metrics/监控/k8s；缺 LOCK TABLE、在线 DDL、逻辑复制消费端、pg_dump 级 dump 工具。
-9. **文档债务（速修级）**：`pks-pgwire/src/lib.rs` 头注释仍写"v1 纯只读 / Bind 不支持"——与代码（v1.1 已支持写、v1.2 目录网关）矛盾，已过时需更新。
+7. Core SQL 缺口：DEFERRABLE INITIALLY DEFERRED / ~~COLLATE 执行语义~~（**2026-10-11 注记**：COLLATE 面已按"无 collation 语义引擎的诚实等价"收编——表达式面+列定义面剥除，BATCH-57 57-🟢-8；locale 排序语义仍是外置面）（§9.2 G-13/G-16 收编中——G-14 FK MATCH ✅ / G-15 TEMPORARY 诚实拒绝 ✅）。
+8. **运维生态 🟡**：`pks-obs` 有 metrics/监控/k8s；缺 LOCK TABLE、在线 DDL、逻辑复制消费端、pg_dump 级 dump 工具（2026-10-11 复核：grep 零命中，欠账属实）。
+9. **文档债务（速修级）**：~~`pks-pgwire/src/lib.rs` 头注释仍写"v1 纯只读 / Bind 不支持"~~ ✅ 已随 G-17 ④ 同步 v1.3 实况。**本节自身的教训（2026-10-11 补）**：条目 1 与 §10.3 场景 C 的"无 MySQL 线协议"结论在 mywire 落地（10-07）后未回头更新，滞留 4 天、两轮误导读（含对外口径）——"该写没写"类缺账是文档门禁（查引用悬空）的盲区，差距清单类文档必须在能力落地 commit 里同步销账。
 
 ### 10.3 结论：能否"单独一个库"满足传统数据库需求？分层回答
 
@@ -806,7 +806,7 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 | ------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------- |
 | A. 现代架构：HTTP/MCP 读写 + pgwire 供 BI/psql 分析接入 | ✅ **今天基本可以**           | 全部支柱已具备                                                                                |
 | B. 传统应用主库：JDBC/ORM 直连读写+事务                  | 🟡→**基本可 ✅（G-17 ① 后）** | 事务语义已通（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 真执行+回滚真撤写）；余 SCRAM/TLS、per-user 认证面（挂账，不阻塞功能验收） |
-| C. 平替 MySQL                                 | ❌ 当前不可行                | 无 MySQL 线协议                                                                            |
+| C. 平替 MySQL                                 | ❌→**🟡 协议已通（mywire）** | COM_QUERY+native_password+四臂路由已落地；欠 caching_sha2（MySQL 8 客户端）与 prepared statement（JDBC/ORM）二期；方言 76.4% 长尾在 plan62 滚动收编 |
 | D. 企业级 DBA 运维体系                             | 🟡 部分具备                | Raft/备份/obs 有，工具链成熟度待验证                                                                |
 
 ### 10.4 新增工作项（编号接续 §9.2）
