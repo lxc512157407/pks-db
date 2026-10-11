@@ -36,7 +36,7 @@
 
 1. **limit-aware 预算分配**：差异化三件套唯一未落地件（RRF 融合、pre/post-filter 选择器已在生产路径）。
 2. HNSW 批量构建 + 100 万向量验收（plan49 Task 3）；Flat 索引本体（现映射回 HNSW）。
-3. 向量×OLTP 同表写放大实测（全 docs 无数据）。
+3. 【✅ 2026-10-11 销账】向量×OLTP 同表写放大实测——`benches/reports/vector_oltp_write_amp_20261011.md` + `crates/pks-storage/tests/vector_oltp_write_amplification.rs`（PKS_VEC_AMP_BENCH=1 门控）：同表三臂 PaxBackend::insert 产品路径——**dim=1536 吞吐 0.29x（净荷 6KB/行，瓶颈是字节量非架构税）、dim=64 无损 0.97x**（小向量列近零代价 = "业务表直接带向量列"卖点直接证据）；批量 insert 与含 HNSW 端到端另账（plan59 Task 1 / plan49 Task 3）。
 4. `hybrid_search.rs` 统一入口 dead_code 双实现：接线或删（与 text_hybrid_ops 收敛为一套）。
 
 ## 五、明确不做（勿再入清单）
