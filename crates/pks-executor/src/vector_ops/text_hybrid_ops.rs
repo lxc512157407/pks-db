@@ -93,9 +93,12 @@ impl DsqpExecutor {
         let rrf_k = req.rrf_k.unwrap_or(60);
         let _index_read_guard = self.index_rebuild_lock().read();
 
-        let sparse = self.bm25_search(&req.table, query_text, k)?;
+        // plan61 §四.1：limit-aware 预算分配——按 k 分档两路不对称预算
+        //（小 k 加密候选保双命中 / 大 k 绝对增量防倍数浪费），替代固定 k*3。
+        let (sparse_budget, dense_budget) = crate::hybrid_search::per_way_budgets(k);
+        let sparse = self.bm25_search(&req.table, query_text, sparse_budget)?;
         let (query_vector, search_mode) = self.resolve_query_vector(req, query_text)?;
-        let dense = self.dense_search(&req.table, req.vector_field.as_deref(), &query_vector, k)?;
+        let dense = self.dense_search(&req.table, req.vector_field.as_deref(), &query_vector, dense_budget)?;
 
         let fused = reciprocal_rank_fusion(
             &sparse,
@@ -145,13 +148,13 @@ impl DsqpExecutor {
         })
     }
 
-    fn bm25_search(&self, table: &str, query_text: &str, k: usize) -> PksResult<Vec<(u64, f32)>> {
+    fn bm25_search(&self, table: &str, query_text: &str, budget: usize) -> PksResult<Vec<(u64, f32)>> {
         let indexes = self
             .text_indexes()
             .read()
             .map_err(|e| PksError::Internal(format!("failed to acquire text-index read lock: {}", e)))?;
         Ok(match indexes.get(table) {
-            Some(idx) => idx.search(query_text, k * 3),
+            Some(idx) => idx.search(query_text, budget),
             None => vec![],
         })
     }
@@ -199,7 +202,7 @@ impl DsqpExecutor {
         table: &str,
         field: Option<&str>,
         query_vector: &Option<Vec<f32>>,
-        k: usize,
+        budget: usize,
     ) -> PksResult<Vec<(u64, f32)>> {
         match query_vector {
             Some(vector) => {
@@ -214,7 +217,7 @@ impl DsqpExecutor {
                 Ok(match stores.get(&store_key) {
                     Some(store) => store
                         .lock()
-                        .search(vector, k * 3)
+                        .search(vector, budget)
                         .into_iter()
                         .map(|r| (r.id, r.score))
                         .collect(),

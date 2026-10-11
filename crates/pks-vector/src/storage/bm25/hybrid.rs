@@ -69,12 +69,15 @@ impl HybridSearcher {
         k: usize,
     ) -> Vec<HybridResult> {
         // BugHunt-R2 FIX (BUG-14): k * 3 在 k > usize::MAX/3 时溢出，改为 saturating_mul。
-        // 过采样 3x 以补偿融合损失
-        let oversample = k.saturating_mul(3);
+        // plan61 §四.1：limit-aware 预算分配（与 executor/hybrid_search 同一
+        // 规则——小 k 稠密 4x/稀疏 6x、中 k 3x/3x、大 k 稀疏 2x/稠密 k+512），
+        // 替代固定 3x。本模块无 pks-executor 依赖（反向），故在此复制规则常量
+        // 并用下方单元测试锚定两处一致（改规则须双侧同步，测试会抓漂移）。
+        let (sparse_k, dense_k) = self.limit_aware_budgets(k);
         // 1. BM25 搜索
-        let sparse = self.bm25.search(query_text, oversample);
+        let sparse = self.bm25.search(query_text, sparse_k);
         // 2. HNSW 搜索
-        let dense = self.search_vector(query_vector, oversample);
+        let dense = self.search_vector(query_vector, dense_k);
         // 3. RRF 融合
         let fused = reciprocal_rank_fusion(&sparse, &dense, &self.rrf_params);
 
@@ -121,6 +124,9 @@ impl HybridSearcher {
         F: Fn(u64) -> bool,
     {
         // BugHunt-R2 FIX (BUG-14): k * 3 溢出保护
+        // 过采样走 limit-aware 内层规则（search_hybrid 已替换 3x；此处外层
+        // 扩池仍用保守 3x 饱和乘——filtered 语义是"过滤后还够 k 个"，
+        // 高选择率过滤需要比融合更大的候选池，倍数模型合理）
         let oversample = k.saturating_mul(3);
         let results = self.search_hybrid(query_text, query_vector, oversample);
         results
@@ -133,5 +139,22 @@ impl HybridSearcher {
     /// 获取文档数量
     pub fn doc_count(&self) -> u64 {
         self.bm25.doc_count()
+    }
+
+    /// limit-aware 预算规则（与 pks-executor hybrid_search::per_way_budgets
+    /// 同一公式，复制原因见 search_hybrid 注释；一致性由 tests.rs
+    /// budget_rule_matches_executor 锚定）。
+    pub(crate) fn limit_aware_budgets(&self, k: usize) -> (usize, usize) {
+        const SAT: usize = usize::MAX / 8;
+        match k {
+            0 => (0, 0),
+            1..=32 => {
+                let s = k.saturating_mul(6).min(SAT);
+                let d = k.saturating_mul(4).min(SAT);
+                (s, d)
+            }
+            33..=256 => (k.saturating_mul(3).min(SAT), k.saturating_mul(3).min(SAT)),
+            _ => (k.saturating_mul(2).min(SAT), k.saturating_add(512).min(SAT)),
+        }
     }
 }

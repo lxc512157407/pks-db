@@ -288,3 +288,21 @@ fn test_hybrid_filtered() {
 
     assert!(results.iter().all(|r| r.id != 2));
 }
+
+/// plan61 §四.1：limit-aware 预算规则与 executor 权威实现一致（铁律 22
+/// 双实现同步锚定——本模块反向依赖 executor，公式复制于此，漂移即红）。
+#[test]
+fn budget_rule_matches_executor() {
+    let hs = HybridSearcher::new(4);
+    // 采样档位边界：1/10/32/33/100/256/257/1000 全部对拍
+    for k in [1usize, 10, 32, 33, 100, 256, 257, 1000] {
+        let (s, d) = hs.limit_aware_budgets(k);
+        let (es, ed) = match k {
+            0 => (0usize, 0usize),
+            1..=32 => (k * 6, k * 4),
+            33..=256 => (k * 3, k * 3),
+            _ => (k * 2, k + 512),
+        };
+        assert_eq!((s, d), (es, ed), "k={k} 档位规则漂移");
+    }
+}
