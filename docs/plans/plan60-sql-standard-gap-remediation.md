@@ -767,6 +767,8 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **折叠族收口（2026-10-11 晨，ec8fbcf39）**：上述"静态不可判"折叠挂账**再翻案**——AVG/SUM/MIN/MAX 的参数为**常量 NULL 表达式**（无列引用）时聚合恒产出 NULL，COALESCE 必然折叠取后续参数，静态可证。`agg_always_null` 判定（含一元负号/括框剥壳，`-AVG(NULL-only)=-NULL=NULL`）跳过恒 NULL 前缀递归判定；全参恒 NULL → 恒 NULL 输出保守不改写；AVG(列) 面保持宁漏勿错。红绿：+2 单测（18/18），端到端 slt_good_111 四级收敛 4（v6.0）→2（be9b1e5db）→1（折叠规则）→**0**（负号剥壳，全量 10,000 queries 无 mismatch）。**残余挂账仅剩 NULLIF-REAL 类型提升族 + 撞名渲染**。
 
+**判定面末刀 + v6.1 终版聚合（2026-10-11 晨）**：①CAST(expr AS INTEGER) 显式整型面 + COALESCE 常量 NULL 字面量前缀折叠补齐（f105dc634 捎带入库），28/28 单测绿；②chunk11 恢复（被并行实验截断的 40K 残账清理 → 内存门控重跑 30/30，mm 32→20；单文件 3,195 条 oom_guard 截断差额记档不补）；③chunk05 30/30 好账本从误归档恢复（07:34 watcher 冗余跑事故——对方 02:01 已修复，先查 git log 再动手的教训）。**v6.1 终版（15/15，q=3,974,876）：pass 3,970,027 + 认可 1,720 / mismatch 1,579 → 99.9213%**。残余 1,579 = chunk06 语料缺陷 1,415 + chunk07（71，未重跑旧 binary 账）+ 其他块整除末梢/撞名/REAL 提升零星——**引擎侧静态可修面已尽，其余为语料缺陷与上游面**。
+
 **编排教训追加（v6.1 轮）**：①归档账本必须**主目录与 `-partial` 一起移**——残留 partial 被 SLT_RESUME 回载后 2 秒产出"30 文件假完整账"（`archive-v6-fake-resume-artifacts/` 留证）；②归档目标目录勿复用旧名——mv 遇同名子目录静默嵌套/失败（`2>/dev/null` 吞错），归档一律用唯一命名；③chunk14 一次 watchdog 熔断后 RESUME 补齐（12/20→20/20）。
 
 ---
