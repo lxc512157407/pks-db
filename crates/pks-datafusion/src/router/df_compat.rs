@@ -1255,6 +1255,28 @@ fn expr_is_sqlite_int_inner(expr: &Expr, allow_coalesce: bool) -> bool {
                 _ => false,
             }
         }
+        // CASE 全分支整型闭包（v7 残余 57 条族，slt_good_0:78718 深挖后收窄）：
+        // 仅各分支均为 **可静态证 int 闭包**（字面量/整型闭包算术/恒 NULL 聚合
+        // 折叠面）时判 int。AVG(字面量) 类**动态类型面不进**——实测：空表
+        // AVG=NULL→COALESCE 取 int（74/77=0 整除），非空表 AVG=REAL→浮点除
+        // （0.61），结果类型取决于表数据，静态不可证 → 保守不改写。
+        // NULL 分支跳过（NULL 传播不动整型性）；无 ELSE 保守 false；
+        // WHEN-condition 不影响输出类型不判。
+        Expr::Case {
+            conditions,
+            else_result,
+            ..
+        } => {
+            let Some(else_result) = else_result else {
+                return false;
+            };
+            let branch_int = |e: &Expr| -> bool {
+                matches!(e, Expr::Value(v) if matches!(v.value, sqlparser::ast::Value::Null))
+                    || expr_is_sqlite_int_inner(e, allow_coalesce)
+            };
+            branch_int(else_result)
+                && conditions.iter().all(|w| branch_int(&w.result))
+        }
         _ => false,
     }
 }
@@ -1349,6 +1371,43 @@ mod int_div_tests {
         let mut changed = false;
         wrap_int_div_truncate(&mut stmt, &mut changed);
         (stmt, changed)
+    }
+
+    #[test]
+    fn case_all_int_branches_wrapped() {
+        // v7 残余 57 条族中真可静态证的面：CASE 全 WHEN-result/ELSE 为纯
+        // int 闭包（字面量算术）→ SQLite supremum = int。
+        let (out, changed) =
+            apply("SELECT CASE 14 WHEN 18 THEN NULL WHEN 27 THEN 3 + 4 ELSE 15 END / 77 FROM t");
+        assert!(changed, "CASE 全分支纯 int 闭包应触发改写");
+        assert!(out.to_string().contains("CAST"), "应包 CAST");
+    }
+
+    #[test]
+    fn case_avg_branch_dynamic_type_not_wrapped() {
+        // AVG(字面量) 动态类型面（slt_good_0:78718 深挖实证）：空表
+        // COALESCE(AVG(47),74) 折叠 int → 整除；非空表 AVG=REAL → 浮点除。
+        // 结果类型取决于表数据，静态不可证 → 保守不改写（宁漏勿错）。
+        let (_, changed) = apply(
+            "SELECT CASE 14 WHEN 18 THEN NULL WHEN 27 THEN COALESCE(AVG(47), 74) ELSE 15 END / 77 FROM t",
+        );
+        assert!(!changed, "AVG 动态类型分支不可静态判，不改写");
+    }
+
+    #[test]
+    fn case_float_branch_not_wrapped() {
+        // 任一分支 float → supremum = REAL，不改写
+        let (_, changed) = apply(
+            "SELECT CASE 14 WHEN 18 THEN NULL WHEN 27 THEN 2.5 ELSE 15 END / 77 FROM t",
+        );
+        assert!(!changed, "含 float 分支的 CASE 不改写");
+    }
+
+    #[test]
+    fn case_no_else_not_wrapped() {
+        // 无 ELSE：缺省分支值未知面，保守不改写
+        let (_, changed) = apply("SELECT CASE 14 WHEN 18 THEN 3 WHEN 27 THEN 5 END / 77 FROM t");
+        assert!(!changed, "无 ELSE 的 CASE 保守不改写");
     }
 
     #[test]
