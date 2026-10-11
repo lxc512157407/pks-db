@@ -126,11 +126,32 @@ def parse_file(path: Path):
 
 
 def slt_hash(values) -> str:
-    """runner 口径：rowsort 行字典序 → 逐值 norm_line+\n → MD5。"""
+    """runner 口径：rowsort **行**字典序（整行字符串排序）→ 逐值 norm_line+\\n → MD5。
+
+    v3.1 修正（2026-10-11）：旧版对扁平值流 sorted()——值流序 ≠ 行序（多列时
+    [a1,b2,c1],[a2,b1,c1] 的行序 ≠ a1,a2,b1,b2,c1,c1 的值流序），撞名投影族
+    40 条因此整族误落 render_gap（sq_hash 算错）。调用方传**行列表**（每行 =
+    空格连接的已渲染字符串），此处排序后再逐值扁平。
+    """
     rendered = sorted(values)
     h = hashlib.md5()
     for v in rendered:
         h.update((norm_line(v) + '\n').encode())
+    return h.hexdigest()
+
+
+def row_list_hash(rows: list) -> str:
+    """rowsort 精确口径（runner rows_match 同款，v3.1 终版）：行按**值元组
+    字典序**排序 → 行内列序扁平 → 逐值 norm_line+\\n → MD5。
+
+    注意排序粒度是行元组（不是行字符串拼接——拼接排序在同前缀行上与元组序
+    一致，但元组序是 sqllogictest rowsort 的字面语义，且实测与引擎 hash
+    逐位一致：index/random/10 slt_good_0:16539 撞名族 cae379c3 复核锚定）。
+    """
+    h = hashlib.md5()
+    for row in sorted(tuple(render_cell(v) for v in r) for r in rows):
+        for v in row:
+            h.update((norm_line(v) + '\n').encode())
     return h.hexdigest()
 
 
@@ -188,7 +209,7 @@ def main():
         except Exception:
             continue
         cells = [render_cell(v) for r in got for v in r]
-        sq = slt_hash(cells)
+        sq = row_list_hash(got)
 
         if exp_plain is not None:
             got_plain = sorted(norm_line(c) for c in cells)
@@ -208,10 +229,10 @@ def main():
                 and re.fullmatch(r'\d+ values hashing to [0-9a-f]{32}', expected[0].strip()):
             m_pin = re.fullmatch(r'(\d+) values hashing to ([0-9a-f]{32})', expected[0].strip())
             pin_n, pin_hash = int(m_pin.group(1)), m_pin.group(2)
-            # 与既有 slt_hash 同口径（rowsort 行字典序 + norm_line + \n → MD5）：
+            # rowsort 行字典序口径（row_list_hash，v3.1 修正同主路径）：
             # 首版分支漏排序导致 index/view 族整族误落 render_gap（实测
             # L30105 行字典序口径 hash == pinned，排序口径差不是引擎行为差）。
-            sq_hash = slt_hash([render_cell(v) for r in got for v in r])
+            sq_hash = row_list_hash(got)
             m_eng_hash = re.search(r'got ([0-9a-f]{32})', d)
             eng_hash = m_eng_hash.group(1) if m_eng_hash else None
             if sq_hash == pin_hash:
