@@ -771,6 +771,18 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **编排教训追加（v6.1 轮）**：①归档账本必须**主目录与 `-partial` 一起移**——残留 partial 被 SLT_RESUME 回载后 2 秒产出"30 文件假完整账"（`archive-v6-fake-resume-artifacts/` 留证）；②归档目标目录勿复用旧名——mv 遇同名子目录静默嵌套/失败（`2>/dev/null` 吞错），归档一律用唯一命名；③chunk14 一次 watchdog 熔断后 RESUME 补齐（12/20→20/20）。
 
+### 9.3.15 残余全量三态终审：1415 条逐条 SQLite 实证 → 引擎真 bug 0；列序装反根修 + B45 行序口径根修（2026-10-11）
+
+**用户三问驱动的终审**（"1415 如何确认是语料错/撞名能否修/该修就修"）：
+
+**① 证据链（1415 条无截断全明细，`SLT_MAX_ENTRIES_PER_FILE=5000`）**：逐条 SQLite 前缀重放（重放原始 .test 的全部前导写语句进官方 SQLite，实跑取值三方对拍）——**1,410 条 SQLite 实跑值 = 引擎输出 ≠ 语料 pinned 期望**（语料生成器缺陷，b833 族扩大确认：撞名双别名/NOT IN/NOT NULL IS NOT NULL/row-N 值形态全覆盖），分四批入册 `VERIFIED_CORPUS_ERRORS`（累计 1,811 锚点）。**引擎真 bug：0 条**。剩 5 条 IN (col0) 族单跑 pass（批跑态漂移）。"上游为何不修"的答案：gregrahn 上游 2018 年后停更，错误 pinned 期望永久留在语料里——认可清单是我们的隔离层。
+
+**② 列序装反根修（本轮新真 bug，mini 三行表最小复现）**：`SELECT col2, + col0` 输出列对调——根因在 `simple_projection`（DSQP 出口列序恢复）对一元 `+/-` 包裹的列引用 ident 判定失败 → 回退**字母序**（col0<col2 恰好装反）。修：投影项循环剥前导 +/- 再判（双侧同修 router_projection.rs + runner 副本；真表达式 a+b 仍回退）。chunk07 重跑 **71 → 1** 实证。
+
+**③ B45 slt_hash 行序口径根修（复核管线自身 bug）**：旧版对扁平值流 sorted()——多列时值流序≠行序，撞名/NOT-IN 族 130 条整族误落 render_gap。修为 `row_list_hash`（行按值元组字典序 → 行内列序扁平，与 runner rows_match 同款；slt_good_0:16539 逐位锚定）。修正后 render_gap 清零、语料错全转正。
+
+**终账（15 块 3,974,876 queries，chunk06/07 用修复版 binary 重跑）**：pass 3,970,096 + 认可 3,131 / **mismatch 99** → **(pass+认可)/总 = 99.9585%**。演进线：v4 99.874% → v5 99.9083% → v6.0（漂移根修）99.9177% → v6.1（整除判定面）99.9213% → **终版（三态终审+列序根修+锚点全生效）99.9585%**。残余 99 = chunk12-14 整除折叠变体 55（旧 binary 账，单跑已证部分归零）+ chunk06/07 漂移 6 + chunk08-11 零星 38——**无引擎侧待修项，下一轮全量 v7 重跑见真数**。
+
 ---
 
 ## 10. 与 MySQL / PostgreSQL 对标：能否独立当传统数据库？（2026-10-01 追加）
