@@ -213,6 +213,12 @@ pub struct DsqpRequest {
     /// 存在时 executor 走 `pitr_scan_as_of` 回放 WAL，而非当前态 scan。
     #[serde(default)]
     pub as_of: Option<u64>,
+    /// plan64：AS OF 时间轴声明——`true` = `as_of` 是 commit_ts（文件快照代际轴，
+    /// executor 走 `PaxBackend::scan_table_as_of`）；`false`/`None` = LSN（WAL 回放轴，
+    /// 原语义不变）。SQL 面由 `FOR SYSTEM_TIME AS OF TIMESTAMP <n>` 置位；裸数字
+    /// `FOR SYSTEM_TIME AS OF <n>` 保持 LSN（零行为变更）。两轴并存不改写历史语义。
+    #[serde(default)]
+    pub as_of_commit_ts: Option<bool>,
     // ── DSQP v1.6 意图闸门（§10.3.16，plan37）──
     /// 意图声明容器（why 标签 / note 备注 / approval 审批凭据 / confirm_token 确认令牌）。
     /// 毁灭性操作缺 `meta.why` → `META_WHY_REQUIRED`；确认重发时原样携带 token。
@@ -379,6 +385,7 @@ impl Default for DsqpRequest {
             scope: None,
             budget: None,
             as_of: None,
+            as_of_commit_ts: None,
             meta: None,
             response_format: None,
             protocol_version: None,

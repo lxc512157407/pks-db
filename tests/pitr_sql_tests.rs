@@ -7,6 +7,8 @@
 //!    `TableFactor::Table.version`，无需文本预处理
 //! 3. extract_pitr_version 从 AST 提取 (table, lsn)
 //! 4. AS OF LSN 语义：返回指定 LSN 时刻的状态（不含后续变更）
+//! 5. plan64 双轴：`TIMESTAMP AS OF <n>` = commit_ts 轴（文件快照代际），
+//!    裸数字 FOR SYSTEM_TIME AS OF 保持 LSN 轴零变更
 
 use std::collections::HashMap;
 
@@ -182,27 +184,41 @@ mod sql_tests {
     #[test]
     fn extract_pitr_version_basic() {
         let stmt = first_stmt("SELECT * FROM users FOR SYSTEM_TIME AS OF 1234");
-        let (table, lsn) = extract_pitr_version(&stmt).expect("应提取出 (table, lsn)");
+        let (table, lsn, commit_ts) = extract_pitr_version(&stmt).expect("应提取出 (table, lsn, axis)");
         assert_eq!(table, "users");
         assert_eq!(lsn, 1234);
+        assert!(!commit_ts, "裸数字 = LSN 轴");
     }
 
     #[test]
     fn extract_pitr_version_preserves_where() {
         // WHERE 子句由 translator 处理，extract_pitr_version 只关心 version
         let stmt = first_stmt("SELECT * FROM users FOR SYSTEM_TIME AS OF 500 WHERE age > 20");
-        let (table, lsn) = extract_pitr_version(&stmt).expect("应提取出 (table, lsn)");
+        let (table, lsn, _) = extract_pitr_version(&stmt).expect("应提取出 (table, lsn, axis)");
         assert_eq!(table, "users");
         assert_eq!(lsn, 500);
     }
 
     #[test]
     fn extract_pitr_version_version_as_of_databricks() {
-        // Databricks 语法 VERSION AS OF <n> 也应被识别
+        // Databricks 语法 VERSION AS OF <n> 也应被识别（LSN 轴）
         let stmt = first_stmt("SELECT * FROM t VERSION AS OF 99");
-        let (table, lsn) = extract_pitr_version(&stmt).expect("VERSION AS OF 也应被提取");
+        let (table, lsn, commit_ts) = extract_pitr_version(&stmt).expect("VERSION AS OF 也应被提取");
         assert_eq!(table, "t");
         assert_eq!(lsn, 99);
+        assert!(!commit_ts);
+    }
+
+    #[test]
+    fn extract_pitr_version_timestamp_as_of_is_commit_ts_axis() {
+        // plan64：Databricks 语法 TIMESTAMP AS OF <n> = commit_ts 轴
+        // （文件快照代际水位）
+        let stmt = first_stmt("SELECT * FROM t TIMESTAMP AS OF 77");
+        let (table, v, commit_ts) =
+            extract_pitr_version(&stmt).expect("TIMESTAMP AS OF 应被提取为 commit_ts 轴");
+        assert_eq!(table, "t");
+        assert_eq!(v, 77);
+        assert!(commit_ts, "TIMESTAMP AS OF = commit_ts 轴（plan64）");
     }
 
     #[test]
@@ -217,5 +233,117 @@ mod sql_tests {
         // 非 SELECT 语句 → None
         let stmt = first_stmt("INSERT INTO users VALUES (1)");
         assert!(extract_pitr_version(&stmt).is_none());
+    }
+
+    // ── plan64 路由级 e2e：SQL → route_pitr → executor 双轴分支 ────────────
+    // （落本文件不落 datafusion_integration_tests：彼处同事 WIP 编译红，
+    //  实证 = stash 裸树 4×E0004 依旧；此处门控独立可跑。）
+
+    use pks_db::PksDb;
+    use pks_db::auth::Principal;
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    use pks_db::datafusion::{PksSqlRouter, RouteResult};
+    use pks_db::entity::EntityDef;
+    use pks_db::entity::field::{FieldDef, FieldType};
+    use pks_db::engine::PksDbBuilder;
+    use pks_db::protocol::{DsqpOperation, DsqpRequest};
+
+    /// 建 PksDb 持久化实例（pax 引擎 + users 表）——快照采集需要 data_dir。
+    async fn persisted_users_db(tag: &str) -> (tempfile::TempDir, PksDb, String) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = PksDbBuilder::persistent(dir.path().join(tag))
+            .build()
+            .expect("build pax db failed");
+        let entity = EntityDef {
+            table_name: "users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        db.create_table(entity).expect("create_table");
+        (dir, db, "users".to_string())
+    }
+
+    /// super_admin 身份下 DSQP Insert（S23.0 fail-closed：anonymous DML 被拒）
+    fn insert_user(db: &PksDb, table: &str, id: i64, name: &str) {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: table.to_string(),
+            data: serde_json::json!({"id": id, "name": name}),
+            ..Default::default()
+        };
+        let resp = scope_with_auth_sync(Some(Principal::super_admin("pitr-test")), None, || {
+            db.execute(&req)
+        })
+        .expect("insert");
+        assert_eq!(resp.status, "success", "insert error: {:?}", resp.error);
+    }
+
+
+    #[tokio::test]
+    async fn router_timestamp_as_of_reads_snapshot_generation() {
+        let (_dir, db, table) = persisted_users_db("ts_asof").await;
+        insert_user(&db, &table, 1, "Alice");
+        insert_user(&db, &table, 2, "Bob");
+
+        // 采集快照代（水位 = SNAPSHOT TABLE 返回值）
+        let wm = db.snapshot_table(&table, None).await.expect("snapshot_table");
+
+        // 快照后写入（commit_ts > 水位）——TIMESTAMP AS OF 视图不可见
+        insert_user(&db, &table, 3, "Carol");
+
+        let router = PksSqlRouter::new(std::sync::Arc::new(db));
+        // TIMESTAMP AS OF <水位>：文件快照代际轴 → 快照时点 2 行
+        let res = router
+            .execute(&format!("SELECT * FROM {table} TIMESTAMP AS OF {wm}"))
+            .await
+            .expect("TIMESTAMP AS OF select failed");
+        match res {
+            RouteResult::Dsqp(resp) => {
+                assert_eq!(resp.data.len(), 2, "AS OF 快照水位应见 2 行（Carol 不可见）");
+            }
+            RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) | RouteResult::Multi(_) => {
+                panic!("TIMESTAMP AS OF 应被 route_pitr 拦截走 DSQP 快照轴")
+            }
+        }
+
+        // 早于首代：显式拒绝（不静默降级为当前态全表）
+        let err = router
+            .execute(&format!("SELECT * FROM {table} TIMESTAMP AS OF {}", wm.saturating_sub(1)))
+            .await;
+        assert!(err.is_err(), "早于首代必须显式报错");
+    }
+
+    /// 裸数字 FOR SYSTEM_TIME AS OF <n> 保持 LSN 轴（WAL 回放）——零行为变更回归。
+    #[tokio::test]
+    async fn router_bare_number_system_time_stays_lsn_axis() {
+        let (_dir, db, table) = persisted_users_db("lsn_axis").await;
+        insert_user(&db, &table, 1, "Alice");
+
+        // 新库 WAL LSN 从小值起步；大上界 = 全量回放可见
+        let router = PksSqlRouter::new(std::sync::Arc::new(db));
+        let res = router
+            .execute(&format!("SELECT * FROM {table} FOR SYSTEM_TIME AS OF {}", u64::MAX / 4))
+            .await
+            .expect("FOR SYSTEM_TIME AS OF select failed");
+        match res {
+            RouteResult::Dsqp(resp) => {
+                assert_eq!(resp.data.len(), 1, "LSN 轴大上界回放应见 1 行");
+            }
+            RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) | RouteResult::Multi(_) => {
+                panic!("FOR SYSTEM_TIME AS OF 应走 DSQP（LSN 轴，原语义）")
+            }
+        }
     }
 }

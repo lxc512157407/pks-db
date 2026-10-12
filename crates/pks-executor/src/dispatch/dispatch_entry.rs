@@ -192,14 +192,20 @@ impl DsqpExecutor {
         self.crypto_pre_check(req)?;
 
         // PITR 时间旅行：FOR SYSTEM_TIME AS OF 经 PksDialect 解析 → router 注入 as_of。
-        // 检测到 as_of 时走 WAL 回放（pitr_scan_as_of），不读当前态。仅 Select。
-        if let Some(lsn) = req.as_of {
+        // 检测到 as_of 时走历史视图，不读当前态。仅 Select。
+        // plan64 双语法：as_of_commit_ts=true → 文件快照代际轴（scan_table_as_of）；
+        // 默认 false → WAL 回放轴（pitr_scan_as_of，原语义）。
+        if let Some(as_of_value) = req.as_of {
             if req.operation != DsqpOperation::Select {
                 return Err(crate::error::PksError::Internal(
                     "AS OF only supports Select operation".into(),
                 ));
             }
-            let result = self.execute_pitr_select(req, lsn);
+            let result = if req.as_of_commit_ts.unwrap_or(false) {
+                self.execute_snapshot_as_of_select(req, as_of_value)
+            } else {
+                self.execute_pitr_select(req, as_of_value)
+            };
             // PITR 分支提前 return，须手动补 on_access（与正常路径对齐，凡到即记）。
             // sentinel 不替换为结果（PITR 已跳过幂等缓存，见 check_idempotency_and_cache），
             // 由 RAII guard 清理 pending 占位。
@@ -306,6 +312,33 @@ impl DsqpExecutor {
         lsn: u64,
     ) -> PksResult<DsqpResponse> {
         let rows = self.storage.pitr_scan_as_of(&req.table, lsn)?;
+        let filters = self.extract_table_filters(&req.filters, &req.table)?;
+        let rows = if filters.is_empty() {
+            rows
+        } else {
+            crate::storage::pks_backend::utils::filter::filter_rows(rows, &filters)
+        };
+        self.post_process_select(rows, req, true)
+    }
+
+    /// plan64：文件快照 AS OF Select（commit_ts 轴）——`TIMESTAMP AS OF <watermark>`
+    /// 的执行分支。`PaxBackend::scan_table_as_of` 重建代际基线 + 热区戳过滤
+    /// 增量；WHERE 过滤/后处理与 PITR 分支同构（保证输出形态一致）。
+    /// 非 PaxBackend 存储或时点早于首代 → 显式报错（拒绝降级为当前态全表扫）。
+    pub(crate) fn execute_snapshot_as_of_select(
+        &self,
+        req: &DsqpRequest,
+        ts: u64,
+    ) -> PksResult<DsqpResponse> {
+        let rows = self.storage.as_any().downcast_ref::<
+            crate::storage::pax_backend::PaxBackend,
+        >()
+        .ok_or_else(|| {
+            crate::error::PksError::InvalidOperation(
+                "TIMESTAMP AS OF (snapshot generation axis) requires a PaxBackend storage".into(),
+            )
+        })?
+        .scan_table_as_of(&req.table, ts)?;
         let filters = self.extract_table_filters(&req.filters, &req.table)?;
         let rows = if filters.is_empty() {
             rows

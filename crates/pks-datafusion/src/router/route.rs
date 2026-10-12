@@ -4550,38 +4550,41 @@ impl PksSqlRouter {
         Ok(None)
     }
 
-    /// PITR 时间旅行拦截（FOR SYSTEM_TIME AS OF）。
-    async fn route_pitr(
-        &self,
-        stmt: Option<&sqlparser::ast::Statement>,
-    ) -> Result<Option<RouteResult>, RouterError> {
-        // PITR 时间旅行（FOR SYSTEM_TIME AS OF）：sqlparser（PksDialect）把该子句解析进
-        // `TableFactor::Table.version`。DataFusion 54 的 TableProvider 不消费 version 字段，
-        // 所以在进入 DataFusion 之前拦截：从 AST 提取 version → 注入 DsqpRequest.as_of
-        // → executor 检测 as_of 走 pitr_scan_as_of 回放分支。
-        if let Some(stmt) = stmt {
-            if let Some((table, lsn)) = extract_pitr_version(stmt) {
-                // 复用 translator 转译 WHERE 等其余部分，再覆盖 table + as_of
-                // P2x 修复（吞错回退全表扫描）：原实现转译失败（JOIN/表达式
-                // ORDER BY 等必 Err）时 unwrap_or_else 回退成**无 fields 无 filters
-                // 的裸 Select**——COUNT(*) FOR SYSTEM_TIME 等复杂查询静默返回该
-                // LSN 整表所有行。改为显式报错拒绝。
-                let mut req =
-                    crate::sql_compat::translator::translate_statement_to_dsqp(stmt.clone())
-                        .map_err(|e| {
-                            datafusion::error::DataFusionError::Execution(format!(
-                                "PITR (FOR SYSTEM_TIME AS OF) statement could not be translated; refusing to fall back to a full-table scan: {e}"
-                            ))
-                        })?;
-                req.table = table;
-                req.as_of = Some(lsn);
-                let resp = self.db.execute_async(req).await?;
-                return Ok(Some(RouteResult::Dsqp(resp)));
+        // PITR 时间旅行拦截（FOR SYSTEM_TIME AS OF / TIMESTAMP AS OF）。
+        async fn route_pitr(
+            &self,
+            stmt: Option<&sqlparser::ast::Statement>,
+        ) -> Result<Option<RouteResult>, RouterError> {
+            // PITR 时间旅行：sqlparser（PksDialect）把该子句解析进
+            // `TableFactor::Table.version`。DataFusion 54 的 TableProvider 不消费 version 字段，
+            // 所以在进入 DataFusion 之前拦截：从 AST 提取 version → 注入 DsqpRequest.as_of
+            // → executor 检测 as_of 走 PITR 分支。
+            // plan64 双语法：裸数字 = LSN（WAL 回放）；TIMESTAMP AS OF = commit_ts
+            // 轴（as_of_commit_ts=true，文件快照代际读）。
+            if let Some(stmt) = stmt {
+                if let Some((table, as_of_value, commit_ts_axis)) = extract_pitr_version(stmt) {
+                    // 复用 translator 转译 WHERE 等其余部分，再覆盖 table + as_of
+                    // P2x 修复（吞错回退全表扫描）：原实现转译失败（JOIN/表达式
+                    // ORDER BY 等必 Err）时 unwrap_or_else 回退成**无 fields 无 filters
+                    // 的裸 Select**——COUNT(*) FOR SYSTEM_TIME 等复杂查询静默返回该
+                    // LSN 整表所有行。改为显式报错拒绝。
+                    let mut req =
+                        crate::sql_compat::translator::translate_statement_to_dsqp(stmt.clone())
+                            .map_err(|e| {
+                                datafusion::error::DataFusionError::Execution(format!(
+                                    "PITR (FOR SYSTEM_TIME AS OF) statement could not be translated; refusing to fall back to a full-table scan: {e}"
+                                ))
+                            })?;
+                    req.table = table;
+                    req.as_of = Some(as_of_value);
+                    req.as_of_commit_ts = Some(commit_ts_axis);
+                    let resp = self.db.execute_async(req).await?;
+                    return Ok(Some(RouteResult::Dsqp(resp)));
+                }
             }
-        }
 
-        Ok(None)
-    }
+            Ok(None)
+        }
 }
 
 /// P0-X2：从逻辑计划顶层（或其单输入链上的首个）Projection 抽取
