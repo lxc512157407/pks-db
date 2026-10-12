@@ -104,12 +104,17 @@ impl VamanaGraph {
         let l_build = ((max_degree * 2) as f64 * ((n as f64 / 20_000.0).sqrt().max(1.0)))
             .min(512.0) as usize;
         let metric = self.config.metric();
-        for _round in 0..rounds {
+        // 56-🟢-6 实验①（两段式 alpha 调度，Vamana 论文 Algorithm 2 口径）：
+        // 首轮 alpha=1.0（收紧局部边，提高邻居精度），后续轮用 config.alpha
+        //（默认 1.2，放长程边）。此前所有轮统一 1.2，首轮即追求多样性导致
+        // 局部边质量不足——1M 档算法层缺口的首要补法。
+        for round in 0..rounds {
+            let alpha = if round == 0 { 1.0 } else { self.config.alpha };
             for i in 0..n {
                 let Some(query) = full_vecs.get(i) else { continue };
                 let candidates = self.search_full(query, n, l_build, full_vecs, metric);
                 let new_neighbors =
-                    self.alpha_select_full(i as u32, &candidates, full_vecs, metric);
+                    self.alpha_select_full(i as u32, &candidates, full_vecs, metric, alpha);
                 if let Some(node) = self.nodes.get_mut(i) {
                     node.neighbors = new_neighbors;
                 }
@@ -296,15 +301,15 @@ impl VamanaGraph {
 
     /// 建图期全精度版 alpha-select（56-🟢-6 根修②）：选边与多样性判定全部用
     /// 全精度 distance()，与 search_full 配套。逻辑镜像 alpha_select/is_diverse，
-    /// 仅距离源不同（PQ 码 → 原始向量）。
+    /// 仅距离源不同（PQ 码 → 原始向量）。alpha 由调用方传入（两段式调度）。
     fn alpha_select_full(
         &self,
         query_idx: u32,
         candidates: &[(u32, f32)],
         full_vecs: &[Vec<f32>],
         metric: crate::vector::distance::DistanceMetric,
+        alpha: f32,
     ) -> Vec<u32> {
-        let alpha = self.config.alpha;
         let max_degree = self.config.max_degree;
         let n = self.nodes.len();
         let mut selected: Vec<u32> = Vec::with_capacity(max_degree);

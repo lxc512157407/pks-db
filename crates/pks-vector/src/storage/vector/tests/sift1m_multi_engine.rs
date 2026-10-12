@@ -204,7 +204,10 @@ fn test_sift1m_diskann_recall() {
 
     let mut index = DiskAnnIndex::new_in_memory(VamanaConfig::new(
         dim,
-        64,  // R: 论文默认最大度
+        std::env::var("SIFT1M_DISKANN_R")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(64), // R: 论文默认最大度（env 可调，56-🟢-6 实验②诊断口）
         std::env::var("SIFT1M_DISKANN_L")
             .ok()
             .and_then(|v| v.parse().ok())
