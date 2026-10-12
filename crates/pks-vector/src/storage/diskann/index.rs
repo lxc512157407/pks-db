@@ -36,7 +36,15 @@ pub struct DiskAnnIndex {
 impl DiskAnnIndex {
     /// Create in-memory DiskANN index
     pub fn new_in_memory(config: VamanaConfig) -> Self {
-        let pq_config = PqConfig::new(config.dim, (config.dim / 4).clamp(1, 64), config.metric());
+        // 56-🟢-6 b 项诊断口：PQ 子空间数默认 dim/4（SIFT1M=32，sub_dim=4），
+        // SIFT1M_DISKANN_M env 可提（如 64→sub_dim=2，量化误差减半）。
+        // 仅建图训练/编码用，在线存储码型随之变化——生产默认不动。
+        let num_subspaces = std::env::var("SIFT1M_DISKANN_M")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| (config.dim / 4).clamp(1, 64))
+            .clamp(1, 64);
+        let pq_config = PqConfig::new(config.dim, num_subspaces, config.metric());
         let pq_codec = PqCodec::new(pq_config);
         DiskAnnIndex {
             graph: VamanaGraph::new(config.clone(), pq_codec),
