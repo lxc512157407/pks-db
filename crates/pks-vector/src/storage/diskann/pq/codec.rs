@@ -16,13 +16,35 @@ impl PqCodec {
             self.trained = false;
             return;
         }
+        // 56-🟢-6 架构战役 b′：OPQ PCA 预旋转（env 口 SIFT1M_DISKANN_OPQ=1 启用）。
+        // 旋转使各段方差均衡后，各段 kmeans 误差量级对齐——单字节码架构内
+        // 降低总 MSE 的正道（M 加倍实验已证码字分配维度不是精度杠杆）。
+        // 抽样上限 10k：协方差估计 10k 样本已稳，全量只费时。
+        if std::env::var("SIFT1M_DISKANN_OPQ").as_deref() == Ok("1") && self.rotation.is_none() {
+            let stride = (vectors.len() / 10_000).max(1);
+            let sample: Vec<Vec<f32>> = vectors.iter().step_by(stride).cloned().collect();
+            match super::opq::learn_rotation(&sample, self.config.dim) {
+                Some(r) => self.rotation = Some(r),
+                None => {
+                    tracing::warn!("OPQ rotation learn failed (degenerate covariance), falling back to identity");
+                }
+            }
+        }
+        // 旋转空间训练集（rotation=None 时零拷贝路径直接用原向量）
+        let rotated: Option<Vec<Vec<f32>>> = self.rotation.as_ref().and_then(|r| {
+            vectors
+                .iter()
+                .map(|v| super::opq::apply_rotation(r, v))
+                .collect()
+        });
+        let train_space = rotated.as_deref().unwrap_or(vectors);
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let num_centroids = self.config.centroids_per_subspace;
         for s in 0..num_subspaces {
             let offset = s * sub_dim;
             // 安全切片：get 过滤越界（顶部已保证 v.len() >= dim >= offset+sub_dim，正常不丢元素）
-            let sub_vectors: Vec<&[f32]> = vectors
+            let sub_vectors: Vec<&[f32]> = train_space
                 .iter()
                 .filter_map(|v| v.get(offset..offset + sub_dim))
                 .collect();
@@ -51,6 +73,14 @@ impl PqCodec {
         if !self.trained || self.config.num_subspaces == 0 || vector.len() < self.config.dim {
             return Vec::new();
         }
+        // OPQ：编码在旋转空间进行（码本即旋转空间训练的）
+        let rotated;
+        let vector: &[f32] = if let Some(r) = &self.rotation {
+            rotated = super::opq::apply_rotation(r, vector).unwrap_or_default();
+            &rotated
+        } else {
+            vector
+        };
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         // 审计21 🔴-1 修复：Cosine(0)/IP(2) 都走点积路径；仅 L2(1) 走平方差。
@@ -134,6 +164,14 @@ impl PqCodec {
                 return f32::MAX;
             }
         }
+        // OPQ：距离计算在旋转空间进行（与码本同一空间）
+        let rotated;
+        let query: &[f32] = if let Some(r) = &self.rotation {
+            rotated = super::opq::apply_rotation(r, query).unwrap_or_default();
+            &rotated
+        } else {
+            query
+        };
         if self.config.metric_code != 1 {
             // 审计21 🔴-1: Cosine(0) 与 IP(2) 走点积；仅 L2(1) 走平方差
             return self.asymmetric_distance_ip(query, code);
@@ -193,6 +231,14 @@ impl PqCodec {
         if !self.trained || self.config.num_subspaces == 0 || query.len() < self.config.dim {
             return Vec::new();
         }
+        // OPQ：查表在旋转空间进行（与 encode/码本同一空间）
+        let rotated;
+        let query: &[f32] = if let Some(r) = &self.rotation {
+            rotated = super::opq::apply_rotation(r, query).unwrap_or_default();
+            &rotated
+        } else {
+            query
+        };
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let mut table = Vec::with_capacity(num_subspaces);

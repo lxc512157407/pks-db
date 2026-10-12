@@ -62,6 +62,11 @@ pub struct PqCodec {
     pub config: PqConfig,
     pub(crate) codebooks: Vec<Vec<Vec<f32>>>,
     pub(crate) trained: bool,
+    /// OPQ 旋转矩阵（56-🟢-6 架构战役）：dim×dim，None=恒等（不旋转，历史
+    /// 快照兼容）。启用时 encode/distance_table 输入先经 y=R·x 变换到旋转
+    /// 空间，码本也在旋转空间训练——距离语义 L2 保距（正交变换）。
+    #[serde(default)]
+    pub(crate) rotation: Option<Vec<Vec<f32>>>,
 }
 
 impl PqCodec {
@@ -74,6 +79,7 @@ impl PqCodec {
             config,
             codebooks: (0..num_sub).map(|_| empty_codebook()).collect(),
             trained: false,
+            rotation: None,
         }
     }
 
