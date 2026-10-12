@@ -29,7 +29,8 @@ impl BitcaskBackend {
         row: &Row,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        let plain = self.serialize_row_for_table(row, table);
+        // plan64：replace 落盘行打戳（PUT 覆盖 = 新版本）
+        let plain = self.serialize_row_stamped(row, table);
         let data = self.seal_value_bytes(&plain)?;
         let key_bytes = row.key.to_le_bytes();
 
@@ -81,6 +82,8 @@ impl BitcaskBackend {
         }
         let schema_available = self.is_schema_registered(table);
         let _field_names = self.cached_field_names(table);
+        // plan64：批量同戳
+        let batch_ts = self.next_commit_ts();
 
         // 阶段1：批量序列化 + 保存事务快照
         let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(rows.len());
@@ -99,7 +102,8 @@ impl BitcaskBackend {
                 self.save_insert_to_snapshot(table, *key, txn_id)?;
             }
 
-            let data = serialize_row_safe(row, schema_available);
+            let mut data = serialize_row_safe(row, schema_available);
+            crate::bitcask_backend::serialize::append_commit_stamp(&mut data, batch_ts);
             let sealed = self.seal_value_bytes(&data)?;
             pairs.push((key_bytes.to_vec(), sealed));
         }
@@ -177,12 +181,15 @@ impl BitcaskBackend {
         }
         let schema_available = self.is_schema_registered(table);
         let field_names = self.cached_field_names(table);
+        // plan64：批量同戳
+        let batch_ts = self.next_commit_ts();
 
         // 零 clone 快路径：直接序列化 CompactValue → bytes，跳过 Row 构造
         let pairs: Vec<(Vec<u8>, Vec<u8>)> = rows
             .iter()
             .map(|(key, values)| {
-                let data = serialize_values_safe(*key, &field_names, values, schema_available);
+                let mut data = serialize_values_safe(*key, &field_names, values, schema_available);
+                crate::bitcask_backend::serialize::append_commit_stamp(&mut data, batch_ts);
                 let sealed = self.seal_value_bytes(&data)?;
                 Ok((key.to_le_bytes().to_vec(), sealed))
             })

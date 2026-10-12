@@ -25,7 +25,8 @@ impl BitcaskBackend {
         row: &Row,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        let plain = self.serialize_row_for_table(row, table);
+        // plan64：打戳后落盘（戳在 seal 层之内，open 后可 peek）
+        let plain = self.serialize_row_stamped(row, table);
         let data = self.seal_value_bytes(&plain)?;
         let key_bytes = row.key.to_le_bytes();
         // DirectIndex 由 engine.insert 内部 refresh_direct_index 自动维护（engine/insert.rs:122），
@@ -46,6 +47,8 @@ impl BitcaskBackend {
             .entry(table.to_string())
             .or_default()
             .remove(&row.key);
+        // plan64：行复活，同步清墓碑时刻
+        self.clear_deleted_stamp(table, row.key);
         Ok(())
     }
 
@@ -69,10 +72,13 @@ impl BitcaskBackend {
         // 多核扩展性急剧退化。序列化是 CPU-bound 轻量操作，
         // spawn + join 的开销（~10μs/线程）远大于序列化收益。
         // 改为调用线程内同步完成，让真正的并行度交由外层写入线程控制。
+        // plan64：批量取一次戳（同批同戳——批内原子序，AS OF 语义足够）
+        let batch_ts = self.next_commit_ts();
         let pairs: Vec<(Vec<u8>, Vec<u8>)> = rows
             .iter()
             .map(|(key, row)| {
-                let data = serialize_row_safe(row, schema_available);
+                let mut data = serialize_row_safe(row, schema_available);
+                crate::bitcask_backend::serialize::append_commit_stamp(&mut data, batch_ts);
                 (key.to_le_bytes().to_vec(), data)
             })
             .collect();
@@ -112,6 +118,8 @@ impl BitcaskBackend {
                 .entry(table.to_string())
                 .or_default()
                 .clear();
+            // plan64：行复活，同步清本表墓碑时刻
+            self.deleted_stamps.write().remove(table);
         }
 
         Ok(())
@@ -193,12 +201,15 @@ impl BitcaskBackend {
         }
         let schema_available = self.is_schema_registered(table);
         let field_names = self.cached_field_names(table);
+        // plan64：批量同戳
+        let batch_ts = self.next_commit_ts();
 
         // 零 clone 快路径：直接序列化 CompactValue → bytes，跳过 Row 构造
         let pairs: Vec<(Vec<u8>, Vec<u8>)> = rows
             .iter()
             .map(|(key, values)| {
-                let data = serialize_values_safe(*key, &field_names, values, schema_available);
+                let mut data = serialize_values_safe(*key, &field_names, values, schema_available);
+                crate::bitcask_backend::serialize::append_commit_stamp(&mut data, batch_ts);
                 let sealed = self.seal_value_bytes(&data)?;
                 Ok((key.to_le_bytes().to_vec(), sealed))
             })

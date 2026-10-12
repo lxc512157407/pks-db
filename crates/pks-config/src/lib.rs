@@ -199,6 +199,8 @@ pub struct PksConfig {
     pub monitoring: MonitoringConfig,
     /// 定时备份（`[backup]` 段，plan61 §三.2 补线：enabled 默认关，opt-in）
     pub backup: BackupConfig,
+    /// 文件级快照调度（`[snapshot]` 段，plan64：enabled 默认关，opt-in）
+    pub snapshot: SnapshotConfig,
 }
 
 impl Default for PksConfig {
@@ -221,6 +223,7 @@ impl Default for PksConfig {
             tls: TlsSection::default(),
             monitoring: MonitoringConfig::default(),
             backup: BackupConfig::default(),
+            snapshot: SnapshotConfig::default(),
         }
     }
 }

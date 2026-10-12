@@ -43,7 +43,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             ?;
 
-        let (row, data) = self.assemble_binary_row(table, key, updates, &old_bytes)?;
+        let (row, mut data) = self.assemble_binary_row(table, key, updates, &old_bytes)?;
 
         // 新旧值相同则跳过 WAL 空更新（Plan 3 S3.2：禁止无意义的 WAL 写入）
         // BATCH14-🟡-5 排除备注：save_to_snapshot 在 insert 之前已调用（第 233-235 行），
@@ -51,7 +51,19 @@ impl BitcaskBackend {
         // 副作用：record_cache 不更新（仍保留旧 Row），但 get() 会从 engine 读取新值，
         // 下次 scan/update 会刷新缓存。对 autocommit 无影响；对显式事务，
         // 同一 key 再次 update 时 save_to_snapshot 已存在旧值，不会覆盖。
-        if old_bytes.as_ref() == Some(&data) {
+        // plan64：值比较前剥掉两侧行戳（新行必带新戳，整行比较恒不等——
+        // noop 短路会失效，实测实锤：update_binary_noop_skip 0≠1）。
+        let values_equal = match &old_bytes {
+            Some(old) => {
+                let mut old_plain = self.open_value_bytes_for_compare(old);
+                let mut new_plain = data.clone();
+                crate::bitcask_backend::serialize::strip_commit_stamp(&mut old_plain);
+                crate::bitcask_backend::serialize::strip_commit_stamp(&mut new_plain);
+                old_plain == new_plain
+            }
+            None => false,
+        };
+        if values_equal {
             self.noop_skip_count
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return Ok(());

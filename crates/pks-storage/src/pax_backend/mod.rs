@@ -10,6 +10,7 @@
 //!   - 全扫: 只读目标列 + zone_map 跳过不匹配块 → 延迟物化
 
 #[cfg(test)]
+#[cfg(test)]
 mod backend_helper_more_tests;
 mod backend_helpers;
 mod backend_impl;
@@ -341,11 +342,14 @@ mod backend_wal;
 mod backend_tiered;
 // 快照保存/写入/打开路径/GPU 扫描
 mod backend_persist;
+// plan64：文件级快照 AS OF（采集/代际读/链维护）
+mod backend_snapshot;
 // 增量 delta 应用与索引重建 + Default
 mod backend_delta;
 
 pub use backend_delta::*;
 pub(crate) use backend_lifecycle::*;
+pub(crate) use backend_snapshot::*;
 pub(crate) use backend_tiered::*;
 pub(crate) use backend_wal::*;
 // StorageBackend trait 实现已移至 backend_impl.rs

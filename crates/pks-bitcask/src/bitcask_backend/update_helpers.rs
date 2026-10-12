@@ -203,7 +203,8 @@ impl BitcaskBackend {
         }
 
         row.key = key;
-        let plain = self.serialize_row_for_table(&row, table);
+        // plan64：update 落盘行打戳（覆盖旧行 = 新版本，戳换新）
+        let plain = self.serialize_row_stamped(&row, table);
         let data = self.seal_value_bytes(&plain)?;
         Ok((row, data))
     }

@@ -373,6 +373,32 @@ impl Default for BackupConfig {
     }
 }
 
+/// 文件级快照调度（`[snapshot]` 段，plan64）。
+///
+/// 快照间隔内中间态不可查（plan53 §3 粒度声明）：AS OF 粒度 = 文件快照级，
+/// 高频快照 = 更细回溯粒度 + 更多代际文件，运营权衡。**默认关**——opt-in
+/// 纪律与 `[backup]` 同款；显式 `SNAPSHOT TABLE` 语句不受本开关约束。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SnapshotConfig {
+    /// 是否启用周期快照（默认 false）
+    pub enabled: bool,
+    /// 快照间隔（秒，默认 300）
+    pub interval_secs: u64,
+    /// 匿名代保留代数（超限裁链删代际文件；显名代不参与裁剪；0 = 永不裁）
+    pub retention: usize,
+}
+
+impl Default for SnapshotConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_secs: 300,
+            retention: 8,
+        }
+    }
+}
+
 /// 速率限制配置（`[rate_limit]` 段，plan26 3.4）。
 ///
 /// 与 `protocol::rate_limiter::RateLimitConfig` 的关系：本段是 TOML 声明面，

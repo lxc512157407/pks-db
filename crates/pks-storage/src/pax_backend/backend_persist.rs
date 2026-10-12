@@ -352,6 +352,52 @@ impl PaxBackend {
         // 在返回前补注入一次，确保所有表都有 persistence。
         backend.inject_block_persistence_to_tables();
 
+        // plan64 旧库自动迁移：无 manifest 的表幂等登记首代（seq 轴对齐
+        // `.pax` 头 seq；无水位——本代只可 seq 轴/降级查询，commit_ts 轴从
+        // 下一次显式/周期快照起有界）。manifest 存在（哪怕空）即跳过——
+        // 幂等：重启重复 open 不重复登记。失败仅 warn（迁移是增强面）。
+        if !backend.data_dir.as_os_str().is_empty() {
+            let names: Vec<String> = backend.tables.iter().map(|e| e.key().clone()).collect();
+            for name in names {
+                let manifest_path = crate::pax_backend::utils::snapshot_manifest::
+                    TableSnapshotManifest::sidecar_path(&backend.data_dir, &name);
+                if manifest_path.exists() {
+                    continue;
+                }
+                let Some(entity) = backend.entity_graph.read().get(&name).map(|e| e.value().clone())
+                else {
+                    continue;
+                };
+                let pax_path = backend.data_dir.join(format!("{name}.pax"));
+                if !pax_path.exists() {
+                    continue;
+                }
+                let (content_hash, file_bytes) = match std::fs::read(&pax_path) {
+                    Ok(bytes) => {
+                        let mut h = std::collections::hash_map::DefaultHasher::new();
+                        use std::hash::Hasher;
+                        h.write(&bytes);
+                        (h.finish(), bytes.len() as u64)
+                    }
+                    Err(_) => continue,
+                };
+                let seq = match utils::load_table_from_file(&pax_path, &entity) {
+                    Ok(t) => t.seq,
+                    Err(e) => {
+                        tracing::warn!(table = %name, error = %e, "snapshot first-gen migration: header seq read failed, skip");
+                        continue;
+                    }
+                };
+                let mut manifest = crate::pax_backend::utils::snapshot_manifest::
+                    TableSnapshotManifest::load(&backend.data_dir, &name)
+                    .unwrap_or_default();
+                manifest.register(seq, content_hash, file_bytes);
+                if let Err(e) = manifest.persist(&backend.data_dir) {
+                    tracing::warn!(table = %name, error = %e, "snapshot first-gen migration persist failed (non-fatal)");
+                }
+            }
+        }
+
         Ok(backend)
     }
 

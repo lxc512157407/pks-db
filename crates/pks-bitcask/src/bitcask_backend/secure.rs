@@ -50,6 +50,18 @@ impl BitcaskBackend {
         }
     }
 
+    /// plan64 调试面：open 管线（open+decompress）单步验证（铁律 17 同款
+    /// #[doc(hidden)] pub——戳可见性问题的实证入口）。
+    #[doc(hidden)]
+    pub fn open_value_bytes_for_test(&self, data: &[u8]) -> Vec<u8> {
+        self.open_value_bytes(data).unwrap_or_default()
+    }
+
+    /// plan64：noop 值比较用的 open 管线（失败返回哨兵，比较自然不等）。
+    pub(crate) fn open_value_bytes_for_compare(&self, data: &[u8]) -> Vec<u8> {
+        self.open_value_bytes(data).unwrap_or_else(|_| data.to_vec())
+    }
+
     /// 压缩是否启用
     #[allow(dead_code)] // 与 backend_impl::get_compression_enabled 同源；保留本模块自检入口
     fn compression_enabled(&self) -> bool {

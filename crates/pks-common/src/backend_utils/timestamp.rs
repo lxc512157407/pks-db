@@ -77,6 +77,25 @@ impl TimestampOracle {
         let active = self.active_txns.read().unwrap_or_else(|p| p.into_inner());
         active.len()
     }
+
+    /// 当前 counter 快照（已分配的最大 ts；不分配新值）。
+    ///
+    /// plan64：快照采集的提交水位——登记后 `counter ≤ watermark` 的写都
+    /// 已包含在本代基线内（采集与登记同线程串行），AS OF(ts ≤ watermark)
+    /// 选此代。**仅单调读**：不 bump，热路径零成本。
+    pub fn current_ts(&self) -> u64 {
+        self.counter.load(Ordering::SeqCst)
+    }
+
+    /// 分配一个新 ts（counter bump），不登记活跃集。
+    ///
+    /// plan64：autocommit 写路径的行戳打点。显式事务的行戳也走这里——
+    /// 事务首写时戳即定（早于 commit_ts 分配），对 AS OF 语义安全：戳 ≤
+    /// 真实提交序 ⇒ 回溯宁可晚收该行（下代基线兜底），不会把未提交数据
+    /// 提前暴露成"已提交时点"（回滚行物理删除，无残留面）。
+    pub fn next_ts(&self) -> u64 {
+        self.counter.fetch_add(1, Ordering::SeqCst)
+    }
 }
 
 impl Default for TimestampOracle {

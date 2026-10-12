@@ -48,6 +48,10 @@ pub struct BitcaskBackend {
     /// Layer 5 缓存更新：delete/update 时记录被删 key，get_impl 在 engine.get 前拦截。
     /// 避免已删 key 被 stale record_cache 或并发 insert 复活。
     pub(crate) deleted_keys: parking_lot::RwLock<HashMap<String, HashSet<i64>>>,
+    /// plan64：墓碑删除时刻（commit_ts）——`deleted_keys` 的时间维度伴随表。
+    /// AS OF(ts) 合并基线时，`deleted_ts ≤ ts` 的 key 从基线剔除；`deleted_ts > ts`
+    /// 的 key 行回溯可见。insert 清墓碑时同步清本表（行已复活，无删除语义）。
+    pub(crate) deleted_stamps: parking_lot::RwLock<HashMap<String, HashMap<i64, u64>>>,
     /// B49：表代际（DROP 递增）——异步后台写跨 DDL 竞态防护
     pub(crate) table_generations: parking_lot::RwLock<HashMap<String, u64>>,
     /// GC 触发阈值（运行时可被 CAMAL 调整）
@@ -171,6 +175,7 @@ impl BitcaskBackend {
             transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             deleted_keys: parking_lot::RwLock::new(HashMap::new()),
+            deleted_stamps: parking_lot::RwLock::new(HashMap::new()),
             table_generations: parking_lot::RwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: parking_lot::RwLock::new(load_secure_provider()),
@@ -261,6 +266,7 @@ impl BitcaskBackend {
             transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             deleted_keys: parking_lot::RwLock::new(HashMap::new()),
+            deleted_stamps: parking_lot::RwLock::new(HashMap::new()),
             table_generations: parking_lot::RwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: parking_lot::RwLock::new(load_secure_provider()),

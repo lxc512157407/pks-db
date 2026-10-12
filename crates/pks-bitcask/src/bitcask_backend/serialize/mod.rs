@@ -31,8 +31,9 @@ pub(crate) use types::decode_self_describing_payload;
 
 // 从 row_codec 重导出
 pub use row_codec::{
-    deserialize_row, deserialize_row_prepared, deserialize_row_shared, deserialize_row_with_graph,
-    serialize_row, serialize_row_safe, serialize_values_safe,
+    append_commit_stamp, deserialize_row, deserialize_row_prepared, deserialize_row_shared,
+    deserialize_row_with_graph, peek_commit_stamp, serialize_row, serialize_row_safe,
+    serialize_values_safe, strip_commit_stamp,
 };
 
 // 从 fast_scan 重导出

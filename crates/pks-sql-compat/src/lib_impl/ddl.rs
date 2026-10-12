@@ -438,8 +438,64 @@ impl SqlCompatPlugin {
                     rows: vec![],
                     message: Some("DESCRIBE operation received (concrete behavior not yet implemented)".into()),
                     execution_time_us: Some(execution_time),
-                
+
                 batch: None,
+                }
+            }
+
+            // SNAPSHOT TABLE t [AS name]（plan64）：显式采集文件级快照代。
+            // sqlparser 无原生 Statement——raw SQL 前缀拦截（与 DESCRIBE 同款）。
+            // 返回本代 commit 水位（AS OF ts 的时点凭据）。
+            _ if sql.to_lowercase().starts_with("snapshot table") => {
+                let execution_time = start.elapsed().as_micros() as u64;
+                // 语法：SNAPSHOT TABLE <name> [AS <snap_name>]
+                let lower = sql.to_lowercase();
+                let body = lower.strip_prefix("snapshot table").unwrap_or("").trim();
+                let (table_raw, snap_name) = match body.split_once(" as ") {
+                    Some((t, n)) => (t.trim(), Some(n.trim())),
+                    None => (body.trim(), None),
+                };
+                // 表名去引号（原 SQL 大小写被 lowercase 吞——从原串重取）
+                let upper_sql = sql.trim_start();
+                let orig_body = upper_sql
+                    .trim_start_matches("SNAPSHOT TABLE")
+                    .trim_start_matches("snapshot table")
+                    .trim();
+                let table = match orig_body.split_once(' ') {
+                    Some((t, rest)) if rest.trim_start().to_uppercase().starts_with("AS") => {
+                        t.trim()
+                    }
+                    Some((t, _)) if snap_name.is_some() => t.trim(),
+                    _ => orig_body.trim(),
+                };
+                if table_raw.is_empty() {
+                    return SqlResponse {
+                        success: false,
+                        rows: vec![],
+                        message: Some("SNAPSHOT TABLE requires a table name".into()),
+                        execution_time_us: Some(execution_time),
+                        batch: None,
+                    };
+                }
+                let table = table.trim_matches('"').trim_matches('`');
+                match self.db.snapshot_table(table, snap_name).await {
+                    Ok(watermark) => SqlResponse {
+                        success: true,
+                        rows: vec![],
+                        message: Some(format!(
+                            "SNAPSHOT TABLE {table} completed: commit watermark = {watermark} \
+                             (SELECT ... FOR SYSTEM_TIME AS OF {watermark} reads this generation)"
+                        )),
+                        execution_time_us: Some(execution_time),
+                        batch: None,
+                    },
+                    Err(e) => SqlResponse {
+                        success: false,
+                        rows: vec![],
+                        message: Some(format!("SNAPSHOT TABLE {table} failed: {e}")),
+                        execution_time_us: Some(execution_time),
+                        batch: None,
+                    },
                 }
             }
 

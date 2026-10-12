@@ -296,6 +296,8 @@ mod db_distributed;
 mod db_api;
 mod db_async;
 mod db_drop;
+// plan64：文件级快照 AS OF（采集/时间旅行/清单）
+mod db_snapshot;
 pub(crate) use db_drop::build_hook_registry;
 
 pub(crate) use db_api::*;
@@ -304,4 +306,5 @@ pub(crate) use db_backup::*;
 pub(crate) use db_construct::*;
 pub(crate) use db_ddl::*;
 pub(crate) use db_distributed::*;
+pub(crate) use db_snapshot::*;
 

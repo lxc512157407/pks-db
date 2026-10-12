@@ -88,6 +88,40 @@ fn serialize_values_inner(
 /// （0x00-0x08）均不冲突——它位于整行缓冲末尾，不被值解码器消费。
 const SYSTEM_SECTION_MARKER: u8 = 0xFE;
 
+// ===== plan64：行级提交戳段（与系统段同构的行尾旁路）=====
+
+/// 戳段标记：`[0xFD][commit_ts u64 LE]`，追加在行字节末尾（系统段之后，
+/// 若两段并存）。无戳行字节与旧格式逐位一致——旧库零迁移。
+const STAMP_MARKER: u8 = 0xFD;
+
+/// plan64：行字节末尾追加 commit_ts 戳段。
+/// 幂等：已带戳的行重新打戳 = 覆盖旧戳（同 key 重写本就该换新戳）。
+pub fn append_commit_stamp(data: &mut Vec<u8>, commit_ts: u64) {
+    strip_commit_stamp(data);
+    data.push(STAMP_MARKER);
+    data.extend_from_slice(&commit_ts.to_le_bytes());
+}
+
+/// plan64：剥掉行字节末尾的戳段，返回戳值。无戳 = None（plan64 前旧数据）。
+/// 从末尾定长探测（9B），不做全扫——戳段恒在缓冲末尾。
+pub fn strip_commit_stamp(data: &mut Vec<u8>) -> Option<u64> {
+    if data.len() < 9 || data[data.len() - 9] != STAMP_MARKER {
+        return None;
+    }
+    let ts = u64::from_le_bytes(data[data.len() - 8..].try_into().ok()?);
+    data.truncate(data.len() - 9);
+    Some(ts)
+}
+
+/// plan64：只读探测戳值（不动缓冲）。无戳 = None。
+pub fn peek_commit_stamp(data: &[u8]) -> Option<u64> {
+    if data.len() < 9 || data[data.len() - 9] != STAMP_MARKER {
+        return None;
+    }
+    let bytes: [u8; 8] = data[data.len() - 8..].try_into().ok()?;
+    Some(u64::from_le_bytes(bytes))
+}
+
 /// 将系统列（`$vector` 等）追加到行字节末尾。
 ///
 /// 仅在非空时写入，保证"无系统列的行"字节与旧格式**逐位一致**（向后兼容、

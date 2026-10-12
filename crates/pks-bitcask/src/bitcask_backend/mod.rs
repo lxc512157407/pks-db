@@ -1,6 +1,7 @@
 //! Bitcask 存储后端模块
 //!
 //! 自研 Bitcask 引擎后端，实现 StorageBackend trait
+mod asof;
 mod backend_helpers;
 mod backend_impl;
 #[cfg(test)]

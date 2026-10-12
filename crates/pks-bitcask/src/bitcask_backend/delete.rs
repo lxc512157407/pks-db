@@ -37,6 +37,15 @@ impl BitcaskBackend {
             .entry(table.to_string())
             .or_default()
             .insert(key);
+        // plan64：墓碑带删除时刻（commit_ts）——AS OF 合并时基线行按此剔除
+        // （deleted_ts ≤ ts ⇒ 该时点行已不存在）。insert 路径清墓碑时同步清。
+        // next_ts bump：与行戳同轴（current_ts 不递增会让墓碑/行戳撞值）。
+        let del_ts = self.next_commit_ts();
+        self.deleted_stamps
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .insert(key, del_ts);
 
         self.engine
             .remove(table, &key_bytes)

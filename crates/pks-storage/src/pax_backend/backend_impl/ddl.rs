@@ -163,6 +163,12 @@ impl PaxBackend {
     pub(crate) fn drop_table__shell(&self, table: &str) -> PksResult<()> {
         // 硬化：表名路径遍历校验（defense-in-depth）
         pks_protocol::validate::validate_table_name(table)?;
+        // plan64：DROP 清快照链（manifest 清空 + 代际文件删除）。失败仅 warn
+        // ——表本体删除是正确性面，快照链是回溯增强面；残留 manifest 指向已
+        // 消失的表，AS OF 读会因基线缺失报错而非静默错数。
+        if let Err(e) = self.drop_table_snapshot_chain(table) {
+            tracing::warn!(table, error = %e, "drop_table: snapshot chain cleanup failed (orphan manifests remain)");
+        }
         // B48：纪元递增先于一切清理——此后任何持有旧纪元的在途 rotate 都会
         // 在注册前被首尾校验拦截（旧行进新表的幽灵行竞态，BATCH-47 🔴-3）
         {

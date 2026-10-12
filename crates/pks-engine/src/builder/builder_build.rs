@@ -258,6 +258,9 @@ impl PksDbBuilder {
         // 定时备份线程（只持久实例有意义——内存实例备份无意义）。放 recover
         // 之后：首轮备份须含恢复的数据。
         Self::start_auto_backup_if_enabled(&db);
+        // plan64 装配：`[snapshot].enabled` 开 ⇒ build 末起周期快照线程
+        // （只持久实例有意义）。放 recover 之后：首轮快照须含恢复的表。
+        Self::start_auto_snapshot_if_enabled(&db);
         Ok(db)
     }
 
@@ -353,6 +356,63 @@ impl PksDbBuilder {
             });
         if let Err(e) = spawned {
             tracing::error!(error = %e, "auto-backup thread spawn failed (memory/thread exhaustion?), scheduled backup unavailable");
+        }
+    }
+
+    /// plan64：按 `[snapshot]` 段装配周期快照线程（backup 调度器同款纪律：
+    /// 默认关 ⇒ 零行为变更；Weak upgrade 自动退出）。每 `interval_secs` 对
+    /// 全库采集一代（匿名），随后按 `retention` 裁各表匿名代链。
+    fn start_auto_snapshot_if_enabled(db: &PksDb) {
+        let cfg = db.config_holder.load();
+        let section = &cfg.snapshot;
+        if !section.enabled {
+            return;
+        }
+        if !db
+            .storage
+            .as_any()
+            .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+            .is_some()
+        {
+            tracing::debug!("auto_snapshot enabled but engine is not PaxBackend; skipping");
+            return;
+        }
+        // 线程持 storage 整弧（PaxBackend 无 Weak 面；db 释放后线程成为唯一
+        // 持有者，下一轮对空表集 no-op，进程退出时回收——与 backup 持
+        // executor 弱引用的差异已在此注释声明，见上方函数 doc）。
+        let storage: Arc<dyn crate::storage::pks_backend::StorageBackend> =
+            db.storage_handle().clone();
+        let interval = std::time::Duration::from_secs(section.interval_secs.max(1));
+        let retention = section.retention;
+        let spawned = std::thread::Builder::new()
+            .name("pks-auto-snapshot".into())
+            .spawn(move || loop {
+                std::thread::sleep(interval);
+                let Some(pax) = storage
+                    .as_any()
+                    .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+                else {
+                    return;
+                };
+                match pax.snapshot_all_tables() {
+                    Ok(gens) => {
+                        let tables: usize = gens.len();
+                        tracing::info!(tables, "auto-snapshot generation collected ([snapshot].enabled)");
+                        if retention > 0 {
+                            for (table, _) in gens {
+                                if let Err(e) = pax.enforce_snapshot_retention(&table, retention) {
+                                    tracing::warn!(table = %table, error = %e, "snapshot retention trim failed");
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "auto-snapshot failed, will retry next round")
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "auto-snapshot thread spawn failed (memory/thread exhaustion?), scheduled snapshots unavailable");
         }
     }
 }
