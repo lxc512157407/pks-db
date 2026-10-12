@@ -262,6 +262,7 @@
 | `crates/pks-engine/src/builder/` | PksDb builder（HookRegistry 挂载 + `enable_unified_hooks()`） |
 | `crates/pks-engine/src/hooks/adapters/` | 16 个 PksHook 适配器（Authz/Freshness/IntentDefense/AuditLeader/AuditNode/AuditValue/RaftFlow/AccessLog/HotRegion/Cdc/JwtAuth/Rls/OwnershipGate/AlertWebhook/QueryAudit/Masking） |
 | `crates/pks-engine/src/db_api.rs` / `db_async.rs` / `db_construct.rs` / `db_ddl.rs` / `db_drop.rs` / `db_backup.rs` / `db_distributed.rs` | PksDb API 面（执行/DDL/删表/备份/分布式） |
+| `crates/pks-engine/src/db_snapshot.rs` | 文件级快照 AS OF（plan64：snapshot_table/snapshot_all 显式采集 + scan_table_as_of 快照读 + 周期调度装配） |
 | `crates/pks-engine/src/plugin/` | 插件安装（storage.rs / index_impl/ 含 rtree） |
 | `crates/pks-engine/src/vector_persist.rs` | HNSW 持久化接线（flush/recover_from_disk） |
 | `crates/pks-engine/src/learner.rs` / `learning_persist.rs` / `memory_arbiter.rs` / `sequence.rs` / `alter.rs` / `table_handles.rs` / `config_holder.rs` / `engine_config/` | 学习器 / 学习快照持久化 / 内存仲裁 / 序列 / 加列改名 / 表句柄 / 配置持有 / 引擎配置域 |

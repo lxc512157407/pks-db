@@ -215,6 +215,15 @@ fn test_sift1m_diskann_recall() {
         1.2, // alpha
         DistanceMetric::L2,
     ));
+    // 56-🟢-6 c 项诊断口：optimize_rounds 默认 2，SIFT1M_DISKANN_ROUNDS 可调
+    //（论文口径迭代至收敛；VamanaGraph::optimize_neighbors 两段式 alpha 首轮
+    // 1.0 后续 1.2，加轮=更多 1.2 pass 改善长程边）
+    if let Some(rounds) = std::env::var("SIFT1M_DISKANN_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        index.graph.config.optimize_rounds = Some(rounds);
+    }
     let t_build = std::time::Instant::now();
     index.build(&vectors);
     eprintln!(
