@@ -254,6 +254,10 @@ impl PksDbBuilder {
         // 之后：首轮扫描须看得见恢复注册的表。downcast 非 PaxBackend
         // （bitcask 引擎/RemoteShard）⇒ 跳过（冷区块概念仅 PAX 有）。
         Self::start_auto_compaction_if_enabled(&db);
+        // plan61 §三.2 装配：`[backup].auto_backup_enabled` 开 ⇒ build 末起
+        // 定时备份线程（只持久实例有意义——内存实例备份无意义）。放 recover
+        // 之后：首轮备份须含恢复的数据。
+        Self::start_auto_backup_if_enabled(&db);
         Ok(db)
     }
 
@@ -284,4 +288,98 @@ impl PksDbBuilder {
             "auto PK-compaction scheduler started ([storage].auto_compaction)"
         );
     }
+
+    /// plan61 §三.2：按 `[backup].auto_backup_enabled` 装配定时备份线程。
+    ///
+    /// 读 config_holder 当前生效配置；**默认关 ⇒ 零行为变更**（与
+    /// auto_compaction 同纪律）。每 `backup_interval_hours` 调 `PksDb::backup`
+    /// 落 `backup_dir/<YYYYMMDD-HHMMSS>/`；每轮备份后清理超过
+    /// `backup_retention_days` 的旧备份目录（按目录名时间戳判龄，0 = 不清）。
+    /// db 释放后线程自动退出（Weak upgrade 失败即 return）。
+    fn start_auto_backup_if_enabled(db: &PksDb) {
+        let cfg = db.config_holder.load();
+        let section = &cfg.backup;
+        if !section.auto_backup_enabled {
+            return;
+        }
+        let interval = std::time::Duration::from_secs(section.backup_interval_hours.max(1) * 3600);
+        let backup_dir = section.backup_dir.clone();
+        let retention_days = section.backup_retention_days;
+        let weak = Arc::downgrade(&db.executor);
+        let spawned = std::thread::Builder::new()
+            .name("pks-auto-backup".into())
+            .spawn(move || loop {
+                std::thread::sleep(interval);
+                let Some(executor) = weak.upgrade() else {
+                    tracing::debug!("PksDb released, auto-backup thread exiting");
+                    return;
+                };
+                // 本轮快照目录：backup_dir/<unix_secs>/——纯 std 口径（engine
+                // 不依赖 chrono），目录名即备份龄判据（字典序=时间序）
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                if stamp == 0 {
+                    tracing::warn!("clock before UNIX_EPOCH, skipping this backup round");
+                    continue;
+                }
+                let dest = std::path::Path::new(&backup_dir).join(stamp.to_string());
+                // backup 的实现 = executor.execute(DsqpRequest{Backup})（db_backup.rs
+                // 同款）——PksDb 是裸值 builder 产物无从 Weak，线程持 executor
+                // 弱引用（executor 是 PksDb 最后释放的字段之一，Drop 顺序保证
+                // 线程不再触发新备份后 PksDb 才完全释放）。
+                let request = crate::protocol::DsqpRequest {
+                    operation: crate::protocol::DsqpOperation::Backup,
+                    backup_path: Some(dest.to_string_lossy().into_owned()),
+                    ..Default::default()
+                };
+                match executor.execute(&request) {
+                    Ok(_) => tracing::info!(
+                        dest = %dest.display(),
+                        "auto-backup completed ([backup].auto_backup_enabled)"
+                    ),
+                    Err(e) => tracing::warn!(
+                        error = %e,
+                        "auto-backup failed, will retry next round"
+                    ),
+                }
+                // 保留期清理：超龄目录删除（判据=目录名 unix 秒 < cutoff）
+                if retention_days > 0 {
+                    if let Err(e) = cleanup_expired_backups(&backup_dir, retention_days) {
+                        tracing::warn!(error = %e, "auto-backup retention cleanup failed");
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "auto-backup thread spawn failed (memory/thread exhaustion?), scheduled backup unavailable");
+        }
+    }
+}
+
+/// 清理超过保留天数的备份目录（目录名须为本调度器写入的 unix 秒格式——
+/// 非数字命名的目录**不动**：可能是用户手工放的文件，误删不可逆）。
+pub(crate) fn cleanup_expired_backups(root: &str, retention_days: u64) -> std::io::Result<()> {
+    let cutoff = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs().saturating_sub(retention_days * 86400))
+        .unwrap_or(0);
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // 只删纯数字名目录（本调度器命名格式），且龄超保留期
+        if let Ok(dir_stamp) = name.parse::<u64>() {
+            if dir_stamp < cutoff {
+                if let Err(e) = std::fs::remove_dir_all(entry.path()) {
+                    tracing::warn!(dir = %name, error = %e, "failed to remove expired backup dir");
+                } else {
+                    tracing::info!(dir = %name, "expired backup removed (retention {}d)", retention_days);
+                }
+            }
+        }
+    }
+    Ok(())
 }

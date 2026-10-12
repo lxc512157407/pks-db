@@ -70,6 +70,64 @@ fn auto_compaction_enabled_build_smoke() {
     drop(db);
 }
 
+/// plan61 §三.2 装配：`[backup]` 默认关 ⇒ build 成功零后台（冒烟，同
+/// auto_compaction_disabled 契约——备份线程默认不启）。
+#[test]
+fn auto_backup_disabled_by_default_builds_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = PksDbBuilder::persistent(dir.path())
+        .build()
+        .expect("默认配置 build 应成功");
+    drop(db);
+}
+
+/// plan61 §三.2 装配：auto_backup_enabled=true 的持久实例 build 成功
+///（装配函数真跑通：config_holder → 线程 spawn 不 panic；interval 拉满
+/// 3600h 不在本测试窗口内触发真备份）。真实备份行为由 db_backup/executor
+/// 侧测试覆盖（避免墙钟 flaky + O(库) 备份进单测）。
+#[test]
+fn auto_backup_enabled_build_smoke() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = crate::config::PksConfig::default();
+    cfg.backup.auto_backup_enabled = true;
+    cfg.backup.backup_interval_hours = 3600; // 不在本测试窗口内触发
+    cfg.backup.backup_dir = dir.path().join("bk").to_string_lossy().into_owned();
+    let db = PksDbBuilder::persistent(dir.path())
+        .with_pks_config(cfg)
+        .build()
+        .expect("auto_backup enabled build 应成功");
+    drop(db);
+}
+
+/// plan61 §三.2：retention 清理只删本调度器命名格式（纯数字 unix 秒目录）
+/// 且龄超保留期的目录——非数字名目录（用户手工件）必须原样保留。
+#[test]
+fn cleanup_expired_backups_only_removes_stale_numeric_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // 老备份（10 天前）+ 新备份（现在）+ 用户手工目录 + 普通文件
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let old_stamp = now - 10 * 86400;
+    std::fs::create_dir_all(root.join(old_stamp.to_string())).unwrap();
+    std::fs::create_dir_all(root.join(now.to_string())).unwrap();
+    std::fs::create_dir_all(root.join("user-manual-dir")).unwrap();
+    std::fs::write(root.join("notes.txt"), b"x").unwrap();
+
+    super::builder_build::cleanup_expired_backups(
+        &root.to_string_lossy(),
+        5, // 保留 5 天：10 天前的删，现在的不动
+    )
+    .expect("清理应成功");
+
+    assert!(!root.join(old_stamp.to_string()).exists(), "超龄数字目录应被删");
+    assert!(root.join(now.to_string()).exists(), "保留期内的不删");
+    assert!(root.join("user-manual-dir").exists(), "非数字名目录不动");
+    assert!(root.join("notes.txt").exists(), "文件不动");
+}
+
 /// memory() build 冒烟（轻量：默认 registry + 内存引擎可直接构建）
 #[test]
 fn memory_build_smoke() {

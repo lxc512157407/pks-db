@@ -29,7 +29,7 @@
 ## 三、P2（规模化与生态）
 
 1. 【✅ 2026-10-12 销账】用户可见**兼容性矩阵页**——`docs/compatibility-matrix.md`：按 crate 聚合源码 `实现成熟度` 文件级标记（62 Full + 126 Partial + 1 Phase，grep 实测可复核），三态语义表（含 `[Stub]` 全仓 0 的实证）+ SLT 双口径（标准语料 99.9599% plan60 §9.3.16 / 长尾 5648 三分 75.9% 诚实基线）+ 明确不做清单 + 复核命令。数字漂移防线：页首声明"快照不是承诺"+ §六 给出复扫命令对拍口径。
-2. 生态四空白：语言 SDK（仅 118 行 Python ctypes）、原生 JDBC/ODBC、告警系统（alert_* 死配置）、定时备份调度器（auto_backup_enabled 死配置）。
+2. 【◐ 2026-10-12 部分销账】生态四空白：语言 SDK（仅 118 行 Python ctypes）、原生 JDBC/ODBC 仍空白（人周级另案）；**定时备份调度器落地**——`[backup]` 段从死配置激活（pks-config BackupConfig 五键 + builder `start_auto_backup_if_enabled` 后台线程：每 interval_hours 调 `executor.execute(Backup)` 落 `backup_dir/<unix_secs>/`，retention 超龄目录清理只删数字名防误删用户件；默认关 opt-in，模板 true 为生产推荐档）；**告警**归因修正：`alert_*` env 钩子装配早已接通（db_drop.rs AlertWebhookHook），模板 `[monitoring]` 四水位键新增 MonitoringConfig 解析面（pks-obs 水位采集器另账）。测试：config 205/205（含模板键↔解析面对拍 2 项防死配置复发）+ engine builder 16/16。
 3. 工程化：真实引擎挂上 pks-deterministic-sim（现仅参考模型）、跨进程混沌注入、plan45 S4a `memory_arbiter.rs` 接线或删。
 
 ## 四、护城河侧（多模态）

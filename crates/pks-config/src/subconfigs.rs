@@ -295,6 +295,84 @@ impl Default for AutoCompactionConfig {
     }
 }
 
+/// 监控告警阈值配置（`[monitoring]` 段，plan61 §三.2 生态空白补线）。
+///
+/// 背景：production.toml.example 一直声明这四个阈值键，但源码零解析
+/// （"死配置"）。语义收敛为**资源水位阈值**——当前由 AlertWebhookHook
+/// 消费的是 DML 失败率告警（threshold/window/cooldown 三键），资源水位
+/// （CPU/内存/磁盘/延迟）是另一类告警源；本段先把键面解析落态（诚实化），
+/// 水位采集器接入另账（pks-obs 面汇总）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MonitoringConfig {
+    /// Prometheus 指标导出开关（pks-obs 面已自活 /metrics；此键为声明面，
+    /// 默认 true 与模板一致）
+    pub prometheus_enabled: bool,
+    /// Prometheus 导出端口（pks-obs /metrics 挂载口读取）
+    pub prometheus_port: u16,
+    /// 健康检查开关（/healthz 已常驻；声明面键）
+    pub health_check_enabled: bool,
+    /// 健康检查端口
+    pub health_check_port: u16,
+    /// CPU 使用率告警阈值（百分比）
+    pub alert_cpu_usage_percent: u32,
+    /// 内存使用率告警阈值（百分比）
+    pub alert_memory_usage_percent: u32,
+    /// 磁盘使用率告警阈值（百分比）
+    pub alert_disk_usage_percent: u32,
+    /// P99 延迟告警阈值（毫秒）
+    pub alert_latency_ms_p99: u64,
+}
+
+impl Default for MonitoringConfig {
+    fn default() -> Self {
+        Self {
+            prometheus_enabled: true,
+            prometheus_port: 9090,
+            health_check_enabled: true,
+            health_check_port: 8081,
+            alert_cpu_usage_percent: 80,
+            alert_memory_usage_percent: 85,
+            alert_disk_usage_percent: 90,
+            alert_latency_ms_p99: 1000,
+        }
+    }
+}
+
+/// 定时备份配置（`[backup]` 段，plan61 §三.2 生态空白补线）。
+///
+/// 背景：production.toml.example 一直声明 `[backup]` 段，但源码零解析。
+/// enabled=true 时 builder 装配后台备份线程：每 `backup_interval_hours`
+/// 调 `PksDb::backup` 落 `backup_dir/<timestamp>/`，超过 `backup_retention_days`
+/// 的旧备份目录自动清理（按目录名时间戳判龄）。默认**关**——备份是 O(库) 
+/// 重操作，opt-in 开门（与 auto_compaction 同纪律）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BackupConfig {
+    /// 是否启用定时备份（默认 false）
+    pub auto_backup_enabled: bool,
+    /// 备份间隔（小时，默认 24）
+    pub backup_interval_hours: u64,
+    /// 备份保留天数（超龄目录清理，0 = 永不清理；默认 30）
+    pub backup_retention_days: u64,
+    /// 备份根目录
+    pub backup_dir: String,
+    /// 备份压缩（声明面键：当前 backup 快照为 JSON 序列化，压缩另账）
+    pub compression_enabled: bool,
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            auto_backup_enabled: false,
+            backup_interval_hours: 24,
+            backup_retention_days: 30,
+            backup_dir: "/backup/pks-db".into(),
+            compression_enabled: true,
+        }
+    }
+}
+
 /// 速率限制配置（`[rate_limit]` 段，plan26 3.4）。
 ///
 /// 与 `protocol::rate_limiter::RateLimitConfig` 的关系：本段是 TOML 声明面，
@@ -452,6 +530,50 @@ mod coverage_tests {
         let c = RateLimitSection::default();
         // 结构合法（具体值随版本演进，锁非负域）
         let _ = &c;
+    }
+
+    /// plan61 §三.2：[monitoring] 模板键面与解析面对拍（production.toml.example
+    /// 的键名逐个进 TOML 解析——防"模板声明了键、源码没字段"的死配置复发）。
+    #[test]
+    fn monitoring_template_keys_parse() {
+        let toml_str = r#"
+prometheus_enabled = true
+prometheus_port = 9090
+health_check_enabled = true
+health_check_port = 8081
+alert_cpu_usage_percent = 80
+alert_memory_usage_percent = 85
+alert_disk_usage_percent = 90
+alert_latency_ms_p99 = 1000
+"#;
+        let c: MonitoringConfig = toml::from_str(toml_str).expect("模板键全解析");
+        assert_eq!(c.prometheus_port, 9090);
+        assert_eq!(c.health_check_port, 8081);
+        assert_eq!(c.alert_cpu_usage_percent, 80);
+        assert_eq!(c.alert_latency_ms_p99, 1000);
+        // serde(default)：空段 = 全默认（模板缺段不炸）
+        let d: MonitoringConfig = toml::from_str("").expect("empty");
+        assert_eq!(d, MonitoringConfig::default());
+    }
+
+    /// plan61 §三.2：[backup] 模板键面与解析面对拍 + 默认关语义锚。
+    #[test]
+    fn backup_template_keys_parse_and_default_off() {
+        let toml_str = r#"
+auto_backup_enabled = true
+backup_interval_hours = 24
+backup_retention_days = 30
+backup_dir = "/backup/pks-db"
+compression_enabled = true
+"#;
+        let c: BackupConfig = toml::from_str(toml_str).expect("模板键全解析");
+        assert!(c.auto_backup_enabled, "生产模板推荐档");
+        assert_eq!(c.backup_interval_hours, 24);
+        // 代码默认关（builder 装配契约：默认零行为变更，opt-in 开门）
+        let d = BackupConfig::default();
+        assert!(!d.auto_backup_enabled, "BackupConfig::default 默认关");
+        let e: BackupConfig = toml::from_str("").expect("empty");
+        assert!(!e.auto_backup_enabled, "空段 = 默认关");
     }
 
     #[test]

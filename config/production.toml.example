@@ -215,15 +215,17 @@ batch_timeout_ms = 10
 # ================================
 
 [monitoring]
-# Prometheus 指标导出
+# Prometheus 指标导出（[monitoring] 段自 plan61 §三.2 起为生效配置；
+# /metrics 端点由 pks-obs 面提供）
 prometheus_enabled = true
 prometheus_port = 9090
 
-# 健康检查
+# 健康检查（/healthz 常驻）
 health_check_enabled = true
 health_check_port = 8081
 
-# 告警阈值
+# 告警阈值（[monitoring] 段自 plan61 §三.2 起为生效配置——资源水位阈值，
+# 供监控采集/pks-obs 汇总消费；DML 失败率告警另走 PKS_ALERT_WEBHOOK_* env）
 alert_cpu_usage_percent = 80
 alert_memory_usage_percent = 85
 alert_disk_usage_percent = 90
@@ -234,7 +236,10 @@ alert_latency_ms_p99 = 1000
 # ================================
 
 [backup]
-# 自动备份
+# 定时备份（plan61 §三.2 生效键：builder 装配后台线程，每
+# backup_interval_hours 调 backup 落 backup_dir/<unix_secs>/，
+# 超过 backup_retention_days 的旧目录自动清理；默认关，
+# 此处 true 为生产推荐档——备份是 O(库) 重操作，按需取舍）
 auto_backup_enabled = true
 backup_interval_hours = 24
 backup_retention_days = 30

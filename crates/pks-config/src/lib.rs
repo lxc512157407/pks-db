@@ -195,6 +195,10 @@ pub struct PksConfig {
     pub rate_limit: RateLimitSection,
     /// 进程内 TLS 终止配置（`[tls]` 段，F59；默认关=明文+API Key 或反代终止）
     pub tls: TlsSection,
+    /// 监控告警阈值（`[monitoring]` 段，plan61 §三.2 补线：模板键先落解析面）
+    pub monitoring: MonitoringConfig,
+    /// 定时备份（`[backup]` 段，plan61 §三.2 补线：enabled 默认关，opt-in）
+    pub backup: BackupConfig,
 }
 
 impl Default for PksConfig {
@@ -215,6 +219,8 @@ impl Default for PksConfig {
             storage: StorageConfig::default(),
             rate_limit: RateLimitSection::default(),
             tls: TlsSection::default(),
+            monitoring: MonitoringConfig::default(),
+            backup: BackupConfig::default(),
         }
     }
 }

@@ -97,6 +97,9 @@ impl ConfigOverride {
             rate_limit: base.rate_limit.clone(),
             // tls 不支持环境覆盖（证书路径属部署声明面）
             tls: base.tls.clone(),
+            // monitoring/backup 不支持环境覆盖（plan61 §三.2 新段，部署声明面）
+            monitoring: base.monitoring.clone(),
+            backup: base.backup.clone(),
         }
     }
 }
