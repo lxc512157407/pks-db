@@ -172,6 +172,7 @@
 | `crates/pks-datafusion/src/arrow_conv/` / `file_reader/`（文件解析，Phase 2-1）/ `read_csv_table_fn/`（含 `promote/`：类型推断与 schema 提升） / `read_parquet_table_fn.rs` / `read_arrow_table_fn.rs` / `read_json_table_fn.rs`（read_json/_auto UDTF） | Arrow 转换 / 文件读取 / CSV·Parquet·Arrow·JSON 表函数 |
 | `crates/pks-datafusion/src/pks_scan_exec/`（plan29 PKS 列直出流式 ExecutionPlan）/ `context/`（PksSessionContext 封装 DataFusion 并注册 PKS 表）/ `semi_join_build_side.rs`（plan38 S7 semi/anti join build 侧纠正）/ `projection_in_subquery.rs`（uncorrelated IN→LeftMark 上提）/ `dml_safe_cse.rs`（DML 安全 CSE 包装） | 流式扫描 / 会话上下文 / join 优化规则 ×3 |
 | `crates/pks-datafusion/src/mysql_type_bridge/`（MySQL 类型桥，含 `text_rewrite/` 文本预处理）/ `foreign_provider.rs` / `txn_session_registry.rs` / `context/`（PksSessionContext）/ `cache.rs` / `recursive_depth_guard.rs`（递归深度护栏） | MySQL 类型桥 / 外部表 provider / 事务会话注册 / Context / 缓存 / 递归护栏 |
+| `crates/pks-datafusion/src/check_estimated_rows_table_fn.rs` | PG 回归辅助表函数 `check_estimated_rows`（plan63 批 E：SQL→(estimated, actual) 单行对拍，pg-regress 扩展统计验证用） |
 
 ### feature crate 一览（一行一 crate）
 

@@ -240,17 +240,23 @@ fn test_sift1m_diskann_recall() {
         recall_pq * 100.0
     );
 
-    // 断言口径：search_and_rerank（20x 超采样 + 原始向量精确重排）
+    // 断言口径：search_and_rerank（超采样默认 20x + 原始向量精确重排；
+    // SIFT1M_DISKANN_OS 可调——56-🟢-6 第四域 a 项诊断口：L 饱和实验的
+    // 池恒 20x=200，beam 600 挖到的深域候选未进池即弃）
+    let over_sample = std::env::var("SIFT1M_DISKANN_OS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20);
     let mut hits = 0usize;
     let mut total = 0usize;
     let t_search = std::time::Instant::now();    for (qi, q) in queries.iter().take(nq).enumerate() {
-        let res = index.search_and_rerank(q, k, 20);
+        let res = index.search_and_rerank(q, k, over_sample);
         recall_at_k(&res, &gt[qi], base_n, k, &mut hits, &mut total);
     }
     let recall = hits as f32 / total as f32;
     let qps = nq as f64 / t_search.elapsed().as_secs_f64();
     eprintln!(
-        "\n=== SIFT1M DiskANN(Vamana, in-memory) recall@{k}（L2, R=64, rerank 20x）==="
+        "\n=== SIFT1M DiskANN(Vamana, in-memory) recall@{k}（L2, R=64, rerank {over_sample}x）==="
     );
     eprintln!("[sift1m-diskann] Recall@{k}: {:.2}%  QPS: {qps:.0}", recall * 100.0);
 
