@@ -37,7 +37,7 @@
 1. 【✅ 2026-10-12 销账】limit-aware 预算分配——差异化三件套收口（RRF 融合、pre/post-filter 选择器此前已在生产路径）。`per_way_budgets(k)`（executor/hybrid_search.rs 权威 + bm25/hybrid.rs 同步副本，铁律 22 锚定测试防漂移）：小 k≤32 稠密 4x/稀疏 6x（保双路命中）、中 k≤256 双 3x（旧基线）、大 k>256 稀疏 2x/稠密 k+512（绝对增量防倍数浪费——k=1000 档 1512 vs 旧 3000 反而更省）。接线：execute_hybrid_search 生产路径 + HybridSearcher 备用实现（filtered 外层扩池保持 3x 饱和乘，语义注记）。测试：executor hybrid_search_tests 6/6 + vector budget_rule_matches_executor 锚定 1/1（8 档位全对拍）。
 2. HNSW 批量构建 + 100 万向量验收（plan49 Task 3）；Flat 索引本体（现映射回 HNSW）。
 3. 【✅ 2026-10-11 销账】向量×OLTP 同表写放大实测——`benches/reports/vector_oltp_write_amp_20261011.md` + `crates/pks-storage/tests/vector_oltp_write_amplification.rs`（PKS_VEC_AMP_BENCH=1 门控）：同表三臂 PaxBackend::insert 产品路径——**dim=1536 吞吐 0.29x（净荷 6KB/行，瓶颈是字节量非架构税）、dim=64 无损 0.97x**（小向量列近零代价 = "业务表直接带向量列"卖点直接证据）；批量 insert 与含 HNSW 端到端另账（plan59 Task 1 / plan49 Task 3）。
-4. `hybrid_search.rs` 统一入口 dead_code 双实现：接线或删（与 text_hybrid_ops 收敛为一套）。
+4. 【✅ 2026-10-12 销账】`hybrid_search.rs` 收敛——归因修正：§四.4 所指"双实现"实为死 API 与真实路径并存（RRF 本体无重复：唯一实现在 pks-fulltext/bm25/rrf.rs，executor 经 `crate::storage::bm25` re-export、pks-vector 经同源依赖共享）。已删死 API（fuse_rrf/HybridSearchParams/oversample_count/limit_aware_oversample，生产消费者=0 实证）及配套死测试、`#![allow(dead_code)]` 掩护；模块收敛为 `per_way_budgets(k)` 预算规则权威定义（生产路径 text_hybrid_ops 直调），头注释重写实况（原注释引用的两个不存在测试文件一并清除）。验证：check 零 error、hybrid_search 无任何警告、测试 2/2 绿。
 
 ## 五、明确不做（勿再入清单）
 
