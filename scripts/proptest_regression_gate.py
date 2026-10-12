@@ -20,6 +20,14 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import List, Dict
 
+# 🔴 GBK 控制台打印崩溃修复（2026-10-12，夜巡 03:34 实锤）：print 输出 ❌/✅ 等
+# 字符时 Python 在 Windows 默认 GBK stdout 下 UnicodeEncodeError——gate 在失败
+# 汇总段崩溃，failures.txt 落表中断（与 install-pre-commit GBK 事故同族）。
+# stdout/stderr 统一重包为 UTF-8（errors=replace 容忍残余杂字节）。
+if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 REPO_ROOT = Path(__file__).parent.parent
 TESTS_DIR = REPO_ROOT / "tests"
 CRATES_DIR = REPO_ROOT / "crates"
