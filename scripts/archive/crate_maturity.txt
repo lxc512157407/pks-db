@@ -1,0 +1,11 @@
+| pks-vector | 24 | 73 | 97 |
+| pks-crypto | 26 | 6 | 32 |
+| pks-graph | 0 | 13 | 13 |
+| pks-bitcask | 1 | 9 | 10 |
+| pks-storage | 2 | 6 | 8 |
+| pks-learned-index | 0 | 8 | 8 |
+| pks-executor | 4 | 2 | 6 |
+| pks-fulltext | 5 | 1 | 6 |
+| pks-approx | 0 | 6 | 6 |
+| pks-matview | 0 | 1 | 1 |
+| pks-spatial | 0 | 1 | 1 |
