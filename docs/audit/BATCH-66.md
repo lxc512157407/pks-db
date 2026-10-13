@@ -1,0 +1,36 @@
+# BATCH-66 登记册（B60：sqlite random/ 182 文件 v6b 复跑收口，2026-10-14）
+
+- 编号说明：语料批次内部代号 B60（承接 BATCH-65=B59 序列）
+- 基线：10-13 深夜盘错已证 random/ 391 文件 09-25 `night-sqlite` 全量入账（本批次非补缺口，是**新引擎代际复跑**——10-14 引擎含 BATCH-64/65 判定与列清单收编后的行为快照）
+- 跑批：2026-10-13 23:28 ~ 10-14 02:25，182 文件（random 四子目录 177 + 根下 select1~5），7 片 × 26 文件，`SLT_RESUME=1` 断点续跑 + 外驱 PowerShell 内存门（commit 余量与物理 free 双口径 ≥12GB）
+- 台账：`target/slt-ledger-v6b-sqlite-chunk00~06`（七片 latest.json，并集 182 零重叠；对拍清单 `target/v6_sqlite_ran_files.txt` / `target/v6b_sqlite_ran_files.txt`）
+
+## 一、总账
+
+- **stmts 3,930/3,930 = 100%；queries 1,678,504/1,679,268 = 99.95%**（mismatch 20 / corpus_err 7 / exec_err 726 / 条件跳过 414,542 / 毒化 0 / parse_error 0）
+- 零 panic 文件、零 file_timeout_halt；进程级熔断 13 次（同事 rustc 内存挤压，最低 phys 178MB）全部被 resume 接力兜住，**零成果损失**——分片+断点续跑对内存挤压免疫的实证（runbook §1 已同步）
+- 耗时模型修正：random/ 大文件实测 **26 s/MB**（260.4MB 纯跑 ~1.9h），比全库 18 s/MB 模型慢 44%（random/ 单文件 1~2MB、45~57s/个；原标定混有 evidence/index 小文件）。全库口径不变。
+
+## 二、失败指纹家族（725 entries 全量归类，7 片 entries 并集）
+
+| 家族 | 条数 | 形态与代表 | 归属 |
+|---|---|---|---|
+| HAVING 列不在 GROUP BY | 391 | `SELECT - col2 AS col1 FROM tab1 GROUP BY col2 HAVING ... + col1 ...`——HAVING 引用非分组非聚合列，sqlite 放行（将其视作裸行值），DF 严格校验拒绝 | 引擎语义决策面（放宽 or 语料侧降级） |
+| 标量子查询/EXISTS 不支持 | 237 | `SELECT CASE WHEN c>(SELECT avg(c) FROM t1) ...`——`Physical plan does not support logical expression ScalarSubquery`，全部集中在 select1~5（人写语料） | 引擎面缺口：标量子查询提升（decorrelation） |
+| 投影列重名 | 60 | `SELECT - col2, -(++col2)` / `SELECT col2, CAST(col2 AS INT)`——同表达式重复投影无别名，DF 要求唯一名 | 引擎面：投影重名自动去重 or 匿名化 |
+| SELECT 列不在 GROUP BY | 12 | 同 HAVING 族同根，位置在 SELECT | 同 HAVING 族一并决策 |
+| Schema 限定名歧义 | 5 | `SELECT DISTINCT - tab1.col0 AS col0, tab1.col0 ...`——别名与原名同现，DF schema 歧义拒绝 | 低频，挂账 |
+| 除零 | 2 | `col1 / +col1` 恒零分母——sqlite 除零返 NULL，DF 报错 | 引擎面：除零→NULL（sqlite 方言） |
+| **mismatch：整型除法/浮点精度** | 10 | `3/CASE...END` expected 0 got −0.00157（**整型除法语义**：语料期望 sqlite 的整数/整数→整数截断，引擎返回了实数）；`5851 vs 5851.6875`（聚合混合精度：MIN/MAX 走 REAL 后整体上浮） | 引擎面：sqlite 方言整除语义 + REAL 传播口径。**注意与 10-10 chunk11~14 的 preintdivfix 归档呼应：整除修复后 random/expr/groupby 仍有残余，说明不是同一处** |
+| corpus_error_verified | 7 | `col2 / CAST(32 AS REAL)` 族——语料自带结果行即错误值（sqlite 官方 generator 的浮点截断表示），runner 判"语料错误已核实"，非引擎错 | 语料固有噪声，不修 |
+| oom_guard_skip | 1 | select5.test L21965 64 列投影语句，语句级 OOM 守卫（6GB）触发跳过，文件其余部分正常跑完 | 守卫正常工作，不修 |
+
+## 三、方法论沉淀（runbook §1 已同步，此处只列锚点）
+
+1. **分片+SLT_RESUME 接力对内存挤压免疫**：外驱脚本每片起跑前自测 commit 余量+物理 free（≥12GB 双门槛），不达标等 60s 重试；runner 侧 8GB watchdog 是最后防线。13 次熔断全部无损恢复。
+2. **跑批前必须核对同事并发面**：本轮起跑前发现 innodb/sys_vars 两线同事正在跑（23:10/23:18 起的 runner 进程），语料根/台账目录均独立不冲突——`tasklist` 查 runner 进程 + 台账目录 mtime 应成为起跑前固定动作。
+3. **机器 Git Bash coreutils 损坏事故（10-12 02:14 重装异常中止，grep/sed/find 等 15 件丢失）**：本批次期间发现并修复——PortableGit 2.53.0.3 同版本对拍还原 15 件（cygpath/tac 补齐 + 9 件 busybox 临时替身清除 + sh.exe hash 对拍一致）。门禁脚本在缺件环境下会**静默漏判**（busybox grep 不认 `--include`、pass3 计数恒 0），修复后四段门禁复绿才落的 runbook 提交（13ad993ca）。
+
+## 四、覆盖面更新
+
+sqlite-slt 线维持 622/622（100%）口径不变；本轮为 10-14 引擎代际的 random/ 子集复跑快照，查询对账口径 99.95% 可作为**新代际回归基线**（对比 09-25 night-sqlite 同域 98.8%，+1.15pp 主要来自 mismatch 族 10 条与 exec_err 量级差异——跨代际对比须锚定引擎提交，runbook §2 归因警示同款纪律）。
