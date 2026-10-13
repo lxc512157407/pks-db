@@ -236,6 +236,78 @@ impl PaxBackend {
         manifest.persist(&self.data_dir).map_err(PksError::Io)?;
         Ok(removed.len())
     }
+
+    /// 备份导出（plan64 全链清单"备份=文件集复制"）：把 snapshots/ 目录树 +
+    /// 全部 `*.paxmanifest` sidecar 复制进 `dst`（`.pksb` 旁挂目录，二进制
+    /// 格式零改动）。返回复制的文件数；无快照（内存模式/从未采集）= 0。
+    pub fn export_snapshots_to(&self, dst: &Path) -> PksResult<usize> {
+        let Some(root) = self.snapshots_root() else {
+            return Ok(0);
+        };
+        let mut count = 0usize;
+        // 1) snapshots/ 整树
+        if root.exists() {
+            copy_tree(&root, &dst.join("snapshots"), &mut count)?;
+        }
+        // 2) *.paxmanifest sidecar（data_dir 顶层）
+        if let Ok(rd) = std::fs::read_dir(&self.data_dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("paxmanifest") {
+                    let target = dst.join(entry.file_name());
+                    std::fs::copy(&p, &target).map_err(PksError::Io)?;
+                    count += 1;
+                }
+            }
+        }
+        Ok(count)
+    }
+
+    /// 备份导入：从 `src`（export_snapshots_to 的产物）把快照目录树与
+    /// manifest sidecar 复制回 data_dir（幂等覆盖——restore 后旧链可回溯）。
+    /// 仅持久实例有意义；`src` 不存在 = 无快照可导，静默 0（旧备份兼容）。
+    pub fn import_snapshots_from(&self, src: &Path) -> PksResult<usize> {
+        if self.data_dir.as_os_str().is_empty() {
+            return Err(PksError::InvalidOperation(
+                "import_snapshots requires a persistent backend (data_dir empty)".into(),
+            ));
+        }
+        let mut count = 0usize;
+        let snap_src = src.join("snapshots");
+        if snap_src.exists() {
+            let Some(root) = self.snapshots_root() else {
+                return Ok(0);
+            };
+            copy_tree(&snap_src, &root, &mut count)?;
+        }
+        if let Ok(rd) = std::fs::read_dir(src) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("paxmanifest") {
+                    let target = self.data_dir.join(entry.file_name());
+                    std::fs::copy(&p, &target).map_err(PksError::Io)?;
+                    count += 1;
+                }
+            }
+        }
+        Ok(count)
+    }
+}
+
+/// 递归复制目录树（文件级；快照树无符号链接面——产物全部由本引擎写出）。
+fn copy_tree(src: &Path, dst: &Path, count: &mut usize) -> PksResult<()> {
+    std::fs::create_dir_all(dst).map_err(PksError::Io)?;
+    for entry in std::fs::read_dir(src).map_err(PksError::Io)?.flatten() {
+        let p = entry.path();
+        let target = dst.join(entry.file_name());
+        if p.is_dir() {
+            copy_tree(&p, &target, count)?;
+        } else {
+            std::fs::copy(&p, &target).map_err(PksError::Io)?;
+            *count += 1;
+        }
+    }
+    Ok(())
 }
 
 /// 文件身份摘要（字节哈希 + 长度；与 flush.rs 登记口径一致）。

@@ -189,6 +189,26 @@ impl DsqpExecutor {
             return Err(PksError::Internal(format!("failed to atomically replace backup file: {}", e)));
         }
 
+        // plan64：快照代际文件集旁挂导出（"<path>.snapshots/" 目录——.pksb
+        // 是逻辑备份不含 data_dir 物理文件；AS OF 回溯链随备份走文件集复制）。
+        // 失败仅 warn：主备份（.pksb）已原子落盘成功，快照链是增强面——
+        // 缺席的后果是恢复后 AS OF 旧水位显式报错，不是数据损坏。
+        let mut snapshot_files = 0usize;
+        if let Some(pax) = self
+            .storage
+            .as_any()
+            .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+        {
+            let snap_dir = path.with_extension("snapshots");
+            match pax.export_snapshots_to(&snap_dir) {
+                Ok(n) => snapshot_files = n,
+                Err(e) => tracing::warn!(
+                    error = %e,
+                    "snapshot generation export failed (AS OF chain not in this backup)"
+                ),
+            }
+        }
+
         tracing::info!(
             entities = entity_count,
             rows = total_kv_rows,
@@ -207,6 +227,7 @@ impl DsqpExecutor {
                 ("kg_triples".into(), json!(kg_triples)),
                 ("text_tables".into(), json!(text_tables)),
                 ("graph_edges".into(), json!(graph_edges)),
+                ("snapshot_files".into(), json!(snapshot_files)),
             ])],
             Some(stores.len() as u64),
         ))
@@ -357,6 +378,27 @@ impl DsqpExecutor {
             }
         }
 
+        // plan64：快照代际文件集回导（备份时旁挂的 "<path>.snapshots/"）。
+        // 恢复后的库重建 entity/KV，但 AS OF 回溯链靠文件集——不回导则
+        // 恢复库的旧水位 AS OF 显式报错。旧备份无此目录 = 静默跳过（兼容）。
+        let mut snapshot_files = 0usize;
+        if let Some(pax) = self
+            .storage
+            .as_any()
+            .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+        {
+            let snap_dir = path.with_extension("snapshots");
+            if snap_dir.exists() {
+                match pax.import_snapshots_from(&snap_dir) {
+                    Ok(n) => snapshot_files = n,
+                    Err(e) => tracing::warn!(
+                        error = %e,
+                        "snapshot generation import failed (AS OF chain not restored)"
+                    ),
+                }
+            }
+        }
+
         Ok(DsqpResponse::ok(
             "restore",
             &req.table,
@@ -367,6 +409,7 @@ impl DsqpExecutor {
                 ("kg_triples".into(), json!(total_kg_triples)),
                 ("text_tables_rebuilt".into(), json!(total_text_rebuilt)),
                 ("graph_edges".into(), json!(total_graph_edges)),
+                ("snapshot_files".into(), json!(snapshot_files)),
             ])],
             Some(num_tables as u64),
         ))

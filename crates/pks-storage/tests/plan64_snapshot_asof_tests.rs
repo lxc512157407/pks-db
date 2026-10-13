@@ -241,3 +241,81 @@ fn named_snapshot_idempotent() {
     assert_eq!(gens[0].name.as_deref(), Some("daily"));
     assert_eq!(gens[0].seq, 2, "取最新代 seq");
 }
+
+/// 备份文件集导出/导入（plan64 全链清单"备份=文件集复制"）：
+/// 采集两代 → export → 全新空目录 import → manifest 与代际文件可回放 AS OF。
+#[test]
+fn backup_snapshot_fileset_roundtrip() {
+    let src_dir = tempfile::tempdir().unwrap();
+    let db = PaxBackend::open_path(src_dir.path()).unwrap();
+    db.create_table(&entity()).unwrap();
+    insert_rows(&db, &[1], "g1");
+    let wm1 = db.snapshot_table("orders", None).unwrap();
+    insert_rows(&db, &[2], "g2");
+    db.snapshot_table("orders", None).unwrap();
+
+    // 导出（模拟 backup 旁挂目录）。4 = 2 代际文件 + data_dir 顶层 manifest
+    // + snapshots/orders/ 内 flush.rs 副产物 sidecar（代际 flush 顺手登记）。
+    let backup_dir = tempfile::tempdir().unwrap();
+    let n = db.export_snapshots_to(backup_dir.path()).unwrap();
+    assert!(n >= 3, "至少两个代际文件 + manifest sidecar（实际 {n}）");
+
+    // 全新目录导入（模拟 restore 到新库位）
+    let dst_dir = tempfile::tempdir().unwrap();
+    let db2 = PaxBackend::open_path(dst_dir.path()).unwrap();
+    let m = db2.import_snapshots_from(backup_dir.path()).unwrap();
+    assert_eq!(m, n, "导入等量文件");
+    let gens = db2.snapshot_generations("orders").unwrap();
+    assert_eq!(gens.len(), 2, "manifest 链完整恢复");
+
+    // 导入后代际可回放（AS OF 一代水位）——但 db2 无 entity/数据，AS OF
+    // 完整链路需 entity；此处验证代际文件本体可定位（不缺文件）。
+    assert!(gens[0].generation_path(dst_dir.path()).unwrap().exists());
+    assert!(gens[1].generation_path(dst_dir.path()).unwrap().exists());
+    let _ = wm1;
+
+    // 空库 export（无快照）= 0，不报错
+    let empty = tempfile::tempdir().unwrap();
+    let db3 = PaxBackend::open_path(empty.path()).unwrap();
+    assert_eq!(db3.export_snapshots_to(backup_dir.path()).unwrap(), 0);
+}
+
+/// 周期调度等价验证（builder 调度器本体的线程循环不引入测试—— sleeps
+/// 拉长测试且 CI 抖动；此处验证调度器每轮做的两件事的产品语义即
+/// snapshot_all_tables + enforce_snapshot_retention 的组合行为）：
+/// 多表采集 + 各表独立裁链 + 显名代保留。
+#[test]
+fn scheduler_semantics_snapshot_all_then_retention() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = PaxBackend::open_path(dir.path()).unwrap();
+    let mut e2 = entity();
+    e2.table_name = "metrics".into();
+    db.create_table(&entity()).unwrap();
+    db.create_table(&e2).unwrap();
+    insert_rows(&db, &[1], "o1");
+    for k in 1..=2i64 {
+        let mut row = HashMap::new();
+        row.insert("id".to_string(), serde_json::json!(k));
+        row.insert("status".to_string(), serde_json::json!("m"));
+        db.insert("metrics", k, row).unwrap();
+    }
+    // 调度器一轮：全库采集
+    let gens = db.snapshot_all_tables().unwrap();
+    assert_eq!(gens.len(), 2, "两表各一代");
+    // 再采两轮（orders 只采）模拟多代
+    insert_rows(&db, &[2], "o2");
+    db.snapshot_table("orders", None).unwrap();
+    insert_rows(&db, &[3], "o3");
+    db.snapshot_table("orders", Some("anchor")).unwrap();
+    insert_rows(&db, &[4], "o4");
+    db.snapshot_table("orders", None).unwrap();
+
+    // 调度器 retention 步（retain=1）：orders 匿名 3 代裁 2 留 1，anchor 保留
+    let removed = db.enforce_snapshot_retention("orders", 1).unwrap();
+    assert_eq!(removed, 2);
+    let gens = db.snapshot_generations("orders").unwrap();
+    assert_eq!(gens.len(), 2, "anchor + 最新匿名");
+    assert!(gens.iter().any(|g| g.name.as_deref() == Some("anchor")));
+    // metrics 未动（单代）
+    assert_eq!(db.snapshot_generations("metrics").unwrap().len(), 1);
+}
