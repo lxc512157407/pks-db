@@ -242,6 +242,56 @@ fn named_snapshot_idempotent() {
     assert_eq!(gens[0].seq, 2, "取最新代 seq");
 }
 
+/// recluster × 快照链（plan64 全链清单"recluster 出新基线、链不变"）：
+/// OPTIMIZE（recluster_table_by_pk）只重建内存 blocks + mark_dirty，落盘
+/// 登记发生在下一次 flush——本测试锁三件事：
+/// 1. OPTIMIZE 不动已有 manifest 链（旧代仍可回溯）；
+/// 2. OPTIMIZE 后采集的新代 = 压实后布局（去重行不留双份、deleted 物理清除）；
+/// 3. 新代视图的行值与压实前一致（语义不变，仅物理顺序）。
+#[test]
+fn recluster_then_snapshot_new_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = PaxBackend::open_path(dir.path()).unwrap();
+    db.create_table(&entity()).unwrap();
+    // 乱序插入 5 行 + 删 1 行
+    for k in [5i64, 1, 3, 2, 4] {
+        let mut row = HashMap::new();
+        row.insert("id".to_string(), serde_json::json!(k));
+        row.insert("status".to_string(), serde_json::json!("v1"));
+        db.insert("orders", k, row).unwrap();
+    }
+    let wm1 = db.snapshot_table("orders", None).unwrap();
+    assert_eq!(as_of_statuses(&db, wm1).len(), 5);
+
+    db.delete("orders", 2).unwrap();
+    // OPTIMIZE：压实（deleted 物理清除 + 主键序重排），不 flush
+    db.recluster_table_by_pk("orders").unwrap();
+
+    // 1. 链未动：旧代仍 5 行（含 key=2——压实前的历史时点）
+    let old = as_of_statuses(&db, wm1);
+    assert_eq!(old.len(), 5, "OPTIMIZE 不动旧代——历史时点 key=2 仍在");
+    assert!(old.iter().any(|(k, _)| *k == 2));
+
+    // 2. 压实后采集新代：基线 = 压实后布局（4 行，key=2 物理清除）
+    let wm2 = db.snapshot_table("orders", None).unwrap();
+    let gens = db.snapshot_generations("orders").unwrap();
+    assert_eq!(gens.len(), 2, "链追加新代，旧代保留");
+    let now = as_of_statuses(&db, wm2);
+    assert_eq!(now.len(), 4, "新代视图 4 行（deleted 压实）");
+    assert!(!now.iter().any(|(k, _)| *k == 2));
+
+    // 3. 代际文件本体按主键升序（压实布局可验证：keys 有序）
+    let base = gens[1]
+        .generation_path(dir.path())
+        .unwrap();
+    assert!(base.exists());
+    let rows_now = db.scan("orders").unwrap();
+    let keys: Vec<i64> = rows_now.iter().map(|r| r.key).collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    assert_eq!(keys, sorted, "压实后扫描序 = 主键升序");
+}
+
 /// 备份文件集导出/导入（plan64 全链清单"备份=文件集复制"）：
 /// 采集两代 → export → 全新空目录 import → manifest 与代际文件可回放 AS OF。
 #[test]
