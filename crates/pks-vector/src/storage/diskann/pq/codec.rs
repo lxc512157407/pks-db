@@ -37,7 +37,22 @@ impl PqCodec {
                 .map(|v| super::opq::apply_rotation(r, v))
                 .collect()
         });
-        let train_space = rotated.as_deref().unwrap_or(vectors);
+        // 56-🟢-6 降采样训练（env 口 SIFT1M_DISKANN_TRAIN_SAMPLE=样本上限）：
+        // 码本训练只需代表性子集（CENT=65536 档全量 1M 训练外推 ~24h 不可行；
+        // 均匀 stride 抽样 10 万级已够铺满质心）。encode 仍走全量向量。
+        let train_cap = std::env::var("SIFT1M_DISKANN_TRAIN_SAMPLE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(usize::MAX);
+        let owned_sample: Vec<Vec<f32>>;
+        let full_space: &[Vec<f32>] = rotated.as_deref().unwrap_or(vectors);
+        let train_space: &[Vec<f32>] = if full_space.len() > train_cap {
+            let stride = full_space.len() / train_cap;
+            owned_sample = full_space.iter().step_by(stride).cloned().collect();
+            &owned_sample
+        } else {
+            full_space
+        };
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let num_centroids = self.config.centroids_per_subspace;
