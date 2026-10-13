@@ -5,23 +5,28 @@
 
 ## 0 全语料库跑批总览（2026-10-13 盘点口径）
 
-九条线合计约 8,352 个可执行文件，已跑过至少一轮 ≈6,549（**≈78%**）。各线最近全量台账：
+九条线合计 8,352 个可执行文件，已跑过至少一轮 8,352 − 12（mysql-mtr 挂死清单）− 2（pg-regress MTR 元指令跳过）= **8,338（≈99.8%）**；10-13 深夜三例盘错纠正后口径，详见下方纠正条目。各线最近全量台账：
 
 | 语料线 | 可执行文件 | 已跑 | 覆盖 | stmt 通过率 | 最近台账 |
 |---|---|---|---|---|---|
-| mysql-mtr 主线（本表 §2） | 1,321 | 1,309 | 98.9% | **85.74%**（60,561/70,637） | 10-13 `slt-ledger-v15-mysql-mtr-b58` |
+| mysql-mtr 主线（本表 §2） | 1,321 | 1,321 | **100%**（2026-10-14 solo 13 目录单跑收账：12 个挂死清单/临时跳过文件全部"单跑干净"复证实锚，func_str panic 中断算跑过未完成） | v15 主集 **85.74%**（60,561/70,637）+ solo 12 文件合计 3,034/3,391（89.5%；单文件态与 @all 态不可比，见第五例） | 10-13 `slt-ledger-v15-mysql-mtr-b58` + 10-14 `slt-ledger-mtr-solo-*` 13 目录 |
 | mysql suite·engines_funcs | 291 | 291 | 100% | 92.5%（94,272/101,939） | `suite-enginesfuncs-v1` |
-| mysql suite·innodb | 709 | **0（整线未跑）** | 0% | — | 无台账 |
-| mysql suite·sys_vars | 739 | **0（整线未跑）** | 0% | — | 无台账 |
-| sqlite-slt（§1） | 622 | 440 | 70.7% | ~100%（语句收编口径；random/ 大文件留夜巡） | 10-12 `v6-sqlite-chunk00~14` |
-| duckdb-slt | 4,040 | 4,030 | 99.8% | stmt 86.0% / 查询对账 37.6% | 10-11 三分片（1791665895/…596/…7490） |
-| pg-regress | 210 | 208 | 99.0% | 55.9%（12,779/22,856，plan63 进行时） | 10-13 `pgregress-v13-seg1~4` |
+| mysql suite·innodb | 709（10-13 晚重生成后 697） | 709（v1 代际全量）；697 新代际 695 跑完（10-14，v3-clean；毒文件 1 + filter 疑点 1，见 §2） | 100%（v1 代际）/ 99.7%（v3-clean） | v1 代际 63.9% → 新代际（B59 列清单后）**70.4%**（14,953/21,225） | 10-14 `suite-innodb-v3-clean` 合成（主体 620 + 尾段 seg0b/1/2/3）；注：`suite-innodb-v1/v2` 目录曾两会话撞名混写，v3-clean 为干净代际 |
+| mysql suite·sys_vars | 739（norm 10-13 晚重写） | 739 | 100% | v1 代际 57.8% → 新代际（B59 列清单后）**78.3%**（2,267/2,894；err 813→150、pfs not-found 197→0、No-field-named 114→0） | 10-14 `suite-sysvars-v3-clean`（85s 单轮直通） |
+| sqlite-slt（§1） | 622 | 622 | 100%（evidence 12+index 214+random 391+select1~5） | random/ **98.8%**（3,818,532/3,865,685 查询口径，mismatch 仅 578；夜跑台账总览假零、成绩系逐文件行重算）；非 random 部分语句收编口径 ~100% | random: 09-25 `night-sqlite`；增量复核: 10-12 `v6-sqlite-chunk00~14`（覆盖 214 交集） |
+| duckdb-slt | 4,040（含 10 个 OOM 用例设计排除） | 4,040 | 100%（10 个 `oom_test_skipped` 见下方第三例纠正；2026-10-14 patch10 其中 4 个误伤文件已真跑入账，见第四例） | stmt 86.0% / 查询对账 37.6% | 09-25 `night-duckdb-v2` + 10-11 三分片（1791665895/…596/…7490）+ 10-14 `slt-ledger-duckdb-patch10c/d` |
+| pg-regress | 210 | 210 | **100%**（2026-10-14 patch2b 补 rangetypes+window） | 55.9%（12,779/22,856，plan63 进行时；patch2b 两文件 416 查询 11 pass 系 range 类型深水区，未入大盘） | 10-13 `pgregress-v13-seg1~4` + 10-14 `slt-ledger-pgregress-patch2b` |
 | pgvector | 14 | 14 | 100% | 100%（473/473） | 10-09 `pgvector-v12` |
-| tidb-mtr | 406（260 主线+146 子目录） | 257 | 63.3% | 73.7%（27,445/37,229） | 10-08 `tidb-full-v1`（子目录线无台账） |
+| tidb-mtr | 406（260 主线+146 子目录） | 406 | 100% | 主线 73.7%（27,445/37,229）+ 子目录 75.4%（20,651/27,400）= 合计 74.4%（48,096/64,629） | 主线 10-08 `tidb-full-v1` / 子目录 10-13 `tidb-subdir-v1+v2`（见 §2 毒文件区收口条目） |
 
 - **口径警示**：各线"通过率"不可直接横比——sqlite 100% 是语句收编口径（查询对账另算）、duckdb 查询对账 37.6%、pg-regress 是共享 catalog 根修后的进行时数字。
-- **待开垦大块**：innodb suite（709）+ sys_vars suite（739）= 1,448 文件整线未跑；sqlite random/ 182 个大文件；tidb 子目录 146 个。
+- **【2026-10-13 深夜盘错纠正】innodb/sys_vars 并非"整线未跑"**：两线 10-08 04:19/04:22 已有 v1 全量台账（innodb 709 文件 63.9%、sys_vars 739 文件 57.8%，与 plan60 首跑表一致）。当日早间盘点写成"0 跑/无台账"是**只读上一版盘点、未核 `target/slt-ledger-suite-*` 目录实数**所致——同款"文档↔现实偏差，自查查不出"陷阱（铁律 10 同族）。教训：盘点覆盖面必须数台账目录 latest.md 的每文件行数对拍语料文件数，不能转录任何二手结论（含本表自身旧版本）。
+- **【2026-10-13 深夜同族第二例：sqlite random/ "182 个待跑"亦错】**：random/ 391 文件 9-25 夜跑 `night-sqlite` 已全量入账（391/391 集合精确对拍，键形 `random/<sub>/<file>.test`）。两个坑叠加：①**台账键带 `random/` 前缀而磁盘相对路径不带**，前缀不归一的对拍会误报"全未跑"；②该台账总览**假零**（10-02 前落盘 bug，见 §2 口径警示），成绩须从逐文件行重算——random/ 真实查询 pass **98.8%**（3.87M 查询、mismatch 仅 578、exec_err 46,568）。
+- **【random/ mismatch 收编矿点（2026-10-13 深夜 386 样本归类，night-sqlite JSON）】**两大族：①**表扫描族 261**——最大单体是 `SELECT ALL col5 col0 FROM tabX` 双列投影 110 个（源文件集中于 `index/random/10/slt_good_*.test`，注意**不在 random/ 目录**——归类时别按目录过滤）；`WHERE ±colX IS [NOT] NULL` 130 个（一元 +/- 前缀表达式作谓词，269/386 样本含 +/- 算术嵌套）；零散 IN()/BETWEEN/CASE/DISTINCT 共 ~130。②**纯表达式族 125**——`NULLIF/COALESCE/CAST/AVG` 深度嵌套整数/REAL 混算（如 `NULLIF(+-COALESCE(--63, +(++AVG(+3)))*-(+69)…)`）。修复优先级建议：一元 +/- 谓词与 IS NULL 组合语义 > 双列投影列序 > NULLIF/COALESCE 嵌套求值。
+- **待开垦大块（两例盘错纠正后，整块级缺口已清零）**：仅剩零头——mysql-mtr 12（挂死清单/临时跳过，§2）、pg-regress 2。（tidb 子目录 146 个已于 10-13 收口，见上表与 §2。）
+- **【2026-10-13 深夜第三例：duckdb "缺 10 个"亦为口径误报】**：10 个文件（`test_limit0`、`create_table_as_abort`、`cte_filter_pusher`、`test_cte_hash_join_exchange`、`virtual/group_by`、`test_range_function` 等）在 9-25 `night-duckdb-v2` 台账 JSON 里均有条目，kind 统一为 **`oom_test_skipped`**——含 ≥10^9 行 range/generate_series 大生成器、意图制造 OOM 的用例，runner **设计性排除**，非待跑缺口。duckdb 线实为 4,040/4,040 全覆盖（10 个 OOM 用例除外）。教训补充：**覆盖对拍不能只数 md 每文件表行**——skip 类条目（`oom_test_skipped` 等）只落 JSON 明细、不进 md 表，md 行数 < JSON files 数 ≠ 有缺口；对拍以 JSON `"file"` 键集合为准。
 - **mysql-mtr 主线九波改写曲线**（v6→v15，同集可比口径）：76.40% → 80.29%（v8，IS 恒空派生表）→ 80.77%（v9，类型强制面）→ 82.94%（v10，ParserError 四层清剿）→ 83.91%（v11，系统表读面）→ 84.22%（v12，会话用户函数）→ 85.02%（v13，--error CREATE 镜像）→ 85.30%（v14，时间函数+rlike）→ **85.74%**（v15，引擎函数注册+服务面映射）。累计 +9.34pp、err 17,027→9,417（-45%）。各波登记册：`docs/audit/BATCH-58.md` ~ `BATCH-64.md`（对应内部代号 B52~B58）。
+- **【B59 suite 两线 IS 列清单收编（2026-10-14）】**两 suite 线用主线管线重生成后，`_INFO_SCHEMA_COLS` 补 13 表（innodb_metrics 族/data_locks/tablespaces 等，MySQL 官方列定义）：sys_vars 57.8%→**78.3%**、innodb 63.9%→**70.4%**。innodb 残余主宗为引擎面：json_extract/json_set 未注册 1,476 + ENUM 值域校验过严 999 + MemberAccess 291——后续引擎侧立项候选。跑批事故三则入 §2。
 - mysql-mtr 主线未跑 12 文件 = §2 skip 清单 10 个 + v15 当轮临时 2 个（variables_community/variables_debug）；另 func_str.slt 中途 panic（行 1811 `repeat('hello', 4294967296)` 内存炸弹，v8 同点非新引入）。
 
 ## 1 sqlite-slt 语料与耗时模型
@@ -61,11 +66,13 @@ paste -sd,                                                        # 拼成 SLT_F
   - `union.slt`——2026-10-13 v9 挂死 @1245 位（首跑卡死，CPU 8s 零推进双采实锤；单跑 3.5s 干净 769/929）
   - duckdb 4 文件（plan_cache / count assert，BATCH-43）
   - 【挂死规律，2026-10-13 更新至 18 例】v8×2（402/212）+ v9×1（1245）+ v10×2（809/1248）+ v11×5 + v13×5 + v15×2（variables 区段，第 17/18 例）——挂死位置分散、候选文件单跑全干净 → **进程长跑态随机踩中**而非特定文件毒。
+  - 【B59 suite 线跑批事故三则（2026-10-14，suite-innodb v3-clean）】①**台账目录撞名**：`slt-ledger-suite-innodb-v1/v2` 与同事 10-08 产线同名，两会话并发混写 partial——收尾数字必须换名重跑（v3-clean sysvars 78.3% 与撞名代际一致纯属侥幸，innodb 侧已不可信）；**台账目录名带会话后缀是纪律**。②**新死相 rc=0xC0000409（栈溢出崩溃）**：与挂死不同族，长跑态三连崩同点，二分定位毒文件 `transportable_tbsp-debug.slt`（solo 复现：`set session debug="+d,ib_discard_before_commit_crash"` 崩溃注入点 324 语句，超看门狗+语句级 timeout 兜不住）——入 suite 线毒文件清单。③**python 接力器自身 MemoryError 阵亡**：系统内存挤压期监控进程也吃紧，接力器应捕获 MemoryError 优雅降级。另 `alter_tablespace_partition.slt` 单跑 expand=1→filter=0 无打印路径被拒（`range(col1 * 2)` 表达式参数经源码走查不应判炸弹——runner filter 面疑点，低价值不深挖，已登记）。
   - 【BATCH-64 看门狗边界，2026-10-13 实测】runner 已加文件级看门狗（`SLT_FILE_TIMEOUT_SECS` 默认 300s，超时落账 `file_timeout_halt` 继续下一文件），但 v15 两例挂死**未被兜住**——挂死形态阻塞在 await 点之外，tokio 协作式取消无法中断。**真根修需语句执行线程与看门狗线程分离（硬杀）或独立子进程**，已挂账。过渡方案：外部 python 接力器（CPU 双采 + 台账停滞判定 → taskkill → SLT_RESUME 接力 + 挂点后首文件临时 skip；每轮起跑前**清空主目录台账**防"回载态假快照"短路——taskkill 收尾钩子会把含 done 集的回载总账落主目录，下轮 RESUME 读到即全跳过假完成，BATCH-61 实锚）。
   - tidb `ddl.slt`（2026-10-08，见下）
   - 【口径警示（BATCH-59）】跨批次 pass 率对比必须用**同文件集**（common set）；全量口径受 skip 清单扩容/全 skip 文件移除影响不可直接比（v10 移除 25 个 MTR 指令密集全 skip 文件）
   - 【2026-10-12 排查沉淀：duckdb 台账"全零"≠没跑】台账总览零 + 错误指纹有数 = 10-02 前落盘 bug（`tests/slt_corpus_runner.rs` 台账归零修复，见该函数注释）的假零，真实产出在**同轮日志 stdout 汇总**（target 下 night-corpus 系列 duckdb 日志）与逐文件表（假零总览不影响 files 数组真值，slt-ledger-night-duckdb-v2 即证）。duckdb 真成绩看 10-02 后台账：10-11 三分片并集 27466 查询 pass 37.6% / stmt ok 86.0%（台账 1791665895、1791666596、1791667490 三份）。**归因警示（同文件对拍实证）**：runner 本就每文件新建内存库（run_file 内 PksSltDb::new，无跨文件共享 catalog）；parallelism 目录 09-25 全错（2121 查询全 exec_err）→ 10-05 全对（2121 全 pass）是**引擎版本差**（concurrent_checkpoint_insert.test 用 loop+ATTACH 自造 db0~db100，09-25 引擎不支持，10-05 前已修），不是"分片 vs @all 跑批模式"差异——判读跨轮成绩必须锚定引擎提交时间，别把引擎进步错记成跑批模式收益。
   - 【2026-10-08 新增，tidb-mtr-slt-norm 库】`ddl.slt`——@all 上下文卡死于第 51 文件（增量台账 28min 零进展、进程存活）；单文件复跑 1.02s 干净，与 create.slt 同款模式；skip 后 259 文件全程无卡死（台账 `slt-ledger-tidb-full-v1`）。**各库 skip 清单独立维护**（SLT_SKIP_FILES 按文件名匹配，跨库同名文件会被误伤）。
+  - 【2026-10-13 子目录线收口（tidb-mtr-subdir-slt-norm 库）】v1（10-09）@all 跑至 118/146 `planner_core_plan_cache.slt` 时 `mod_op.rs:84` 越界 panic（`mod(a,5)` 标量×空数组混参广播）——runner 恢复继续但 **panic 文件不入账**，台账只收 145/146；10-10 提交 `4a8ee313d`（UDF 行数口径同族加固 15 处）已根修，10-13 单文件复跑干净（563 stmt / 516 ok / 47 err，无 panic，台账 `slt-ledger-tidb-subdir-v2`）。**全量口径 = v1 145 + v2 补 1 = 146/146，20,651/27,400 = 75.4%**。三个教训：①**plan60 首跑表曾记"146 已跑"实为 145 入账**——panic 文件不落账，"文件集 @all"声称必须对拍台账 files 数组实数（文档↔代码一致性门禁 pass3 同理）；②补跑验证 panic 根修后**不必整线重跑**（单文件即证修复，其余 145 个无 panic 足迹）；③v2 复跑 @all 时在 27/130 `executor_infoschema_reader.slt` 处挂死（CPU 双采冻结，与同事 release 跑批同时段竞争）——该文件 v1 已入账且单跑干净，判"长跑态随机踩中"（挂死规律第 19 例，佐证 §2 看门狗边界条目：await 点外阻塞，文件级看门狗兜不住）；另注意同事 WIP runner（tests/slt_corpus_runner.rs MM 态）filter 口径 146→130（16 文件判不可执行），**跑批引用 runner 行为前先核对该 WIP 归属与口径**。
 - **复跑纪律**：
   - 带 `SLT_SKIP_FILES` 跳过上述死循环清单
   - `SLT_MAX_ENTRIES_PER_FILE=200000` 防单文件台账过大

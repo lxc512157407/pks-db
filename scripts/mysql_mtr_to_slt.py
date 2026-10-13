@@ -1045,6 +1045,43 @@ _SYS_TABLE_COLS = {
 # （`from (select null as unused) tbl` 行内列引用）回填 29 表清单；空列表表
 # （character_sets 等）语料只查存在性，`unused` 一列足够。
 _INFO_SCHEMA_COLS = {
+    # BATCH-59（2026-10-13）：suite 线（sys_vars/innodb）首跑主宗——mysql.innodb_metrics
+    # 族 223 引用走 unused 单列兜底 → 后续真列名全炸（"No field named name" 114+
+    # 条）。按 MySQL 官方 IS/IS 列定义补清单（多列无害，少列即 Schema error）。
+    "innodb_metrics": [
+        "name", "subsystem", "type", "comment", "status", "count", "max_count",
+        "min_count", "count_reset", "max_count_reset", "min_count_reset",
+    ],
+    "innodb_foreign": ["id", "for_name", "ref_name", "n_cols", "type"],
+    "innodb_foreign_cols": ["id", "for_name", "ref_name", "pos", "for_col_name", "ref_col_name"],
+    "innodb_index_stats": [
+        "database_name", "table_name", "index_name", "last_update",
+        "stat_name", "stat_value", "sample_size", "stat_description",
+    ],
+    "innodb_table_stats": [
+        "database_name", "table_name", "last_update", "n_rows",
+        "clustered_index_size", "sum_of_other_index_sizes",
+    ],
+    "innodb_tablestats": [
+        "database_name", "table_name", "last_update", "n_rows",
+        "clustered_index_size", "sum_of_other_index_sizes",
+    ],
+    "innodb_datafiles": ["space", "name", "path", "engine", "file_name", "file_type", "status", "total_extents", "initial_size", "maximum_size", "autoextend_size", "creation_time", "last_update_time", "last_access_time"],
+    "innodb_buffer_page": [
+        "pool_id", "block_id", "space", "page_number", "page_type", "flush_type",
+        "fix_count", "is_hashed", "newest_modification", "oldest_modification",
+        "access_time", "table_name", "index_name", "number_records", "data_size",
+        "compressed_size", "page_state", "io_fix", "is_old", "free_page_clock",
+        "is_stale",
+    ],
+    "innodb_session_temp_tablespaces": ["id", "space", "path", "size", "state", "purpose"],
+    "innodb_ddl_log": ["id", "thread_id", "type", "space_id", "old_page_no", "new_page_no", "code", "metadata", "retry_count"],
+    "data_locks": [
+        "engine", "engine_lock_id", "lock_type", "lock_mode", "lock_status",
+        "engine_transaction_id", "thread_id", "event_id", "owner_thread_id",
+        "object_schema", "object_name", "index_name", "lock_data",
+    ],
+    "tablespaces": ["name", "comment", "engine", "is_default"],
     "partitions": [
         "partition_name", "table_rows", "partition_method", "partition_expression",
         "partition_description", "table_name", "table_schema",
