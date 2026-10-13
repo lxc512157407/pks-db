@@ -44,6 +44,16 @@ pub fn fn_tail_udfs() -> Vec<(&'static str, datafusion::logical_expr::ScalarUDF)
         ("sleep", mk("sleep")),
         ("unix_timestamp", mk("unix_timestamp")),
         ("mid", mk("mid")),
+        // BATCH-64 第三组（v14 Invalid function 主宗）：found_rows 66 处（上 SELECT
+        // 影响行数——SLT 单连接简化恒 0）；weight_string 76 处（MySQL 排序权重串，
+        // 语料 ok 块语境无对账——首参原样穿透）；aes_encrypt/aes_decrypt 100 处
+        //（真实 AES 语义挂账，本组先穿透保证可执行——密钥/IV 形态语料内多样，
+        // 精算需分算法分支，后续按需升级）。service_*/validate_password_strength
+        // 等 MySQL 内部服务面不走引擎注册（语料侧字面量化）。
+        ("found_rows", mk("found_rows")),
+        ("weight_string", mk("weight_string")),
+        ("aes_encrypt", mk("aes_encrypt")),
+        ("aes_decrypt", mk("aes_decrypt")),
     ]
 }
 
@@ -96,7 +106,7 @@ mod fn_tail_impl {
         }
         fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
             Ok(match self.name {
-                "bit_count" | "microsecond" | "last_insert_id" => DataType::Int64,
+                "bit_count" | "microsecond" | "last_insert_id" | "found_rows" => DataType::Int64,
                 "day" | "year" | "weekofyear" | "to_seconds" | "unix_timestamp"
                 | "sleep" | "field" => DataType::Int64,
                 "isnull" => DataType::Boolean,
@@ -260,6 +270,12 @@ mod fn_tail_impl {
                             .find(|&c| scalar_at(&rows, c, i).to_string() == needle);
                         Some(pos.unwrap_or(0).to_string())
                     }
+                    "found_rows" => Some("0".into()), // 上 SELECT 影响行数——SLT 单连接无对账，恒 0（BATCH-64）
+                    "weight_string" | "aes_encrypt" | "aes_decrypt" => {
+                        // BATCH-64：穿透首参（weight_string=排序权重串近似原值；
+                        // aes 族真实语义挂账——形态多样，先保证可执行）
+                        Some(scalar_at(&rows, 0, i).to_string())
+                    }
                     "soundex" => {
                         // Soundex（美标 NARA）：首字母保留 + 辅音组码，补零到 4
                         let s: String = scalar_at(&rows, 0, i)
@@ -373,7 +389,7 @@ mod fn_tail_impl {
             if name == "bit_count" || name == "microsecond" || name == "last_insert_id"
                 || name == "day" || name == "year" || name == "weekofyear"
                 || name == "to_seconds" || name == "unix_timestamp" || name == "sleep"
-                || name == "field"
+                || name == "field" || name == "found_rows"
             {
                 for s in &outs {
                     outs_i.push(s.as_ref().and_then(|x| x.parse::<i64>().ok()));

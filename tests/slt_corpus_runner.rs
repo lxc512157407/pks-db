@@ -6210,15 +6210,51 @@ async fn slt_corpus_sweep() {
         // 无台账可查，无此行则只能盲二分）
         eprintln!("[slt-corpus] ({}/{}) RUN {rel}", i + 1, runnable.len());
         let file_t0 = Instant::now();
-        // BATCH-44：文件级 panic 隔离（7 毒文件同根的结构性修复）——单文件
-        // panic（如 DataFusion 上游 count assert）不再炸掉整个 sweep。panic
-        // 落账 file_panicked 后继续下一文件；注意共享会话状态可能残留脏态，
-        // 隔离粒度=进程内能做到的最小单位（死等类卡死仍需脚本层 skip）。
-        let file_panicked = futures::FutureExt::catch_unwind(AssertUnwindSafe(
-            run_file(f, &rel, &corpus_root, &mut ledger, &caps),
-        ))
+        // BATCH-64：文件级挂死看门狗（16 例长跑态挂死根修）。语句级 60s timeout
+        // 对"drop future 后底层仍阻塞"场景无效（挂死时 CPU 零推进但进程存活，
+        // run_file 的 future 永不 resolve——tokio timeout 只能取消**协作式**等待，
+        // 但 run_file 是 async fn，超时即放弃等待、其 future 被丢弃）。
+        // 超时即放弃该文件（落账 file_timeout_halt），继续下一文件——文件级
+        // 隔离粒度与 BATCH-44 panic 隔离同款；放弃文件的**部分台账不保全**
+        // （挂死文件本来未跑完，SLT_RESUME 下轮重跑覆盖）。默认 300s（正常
+        // 大文件 <10s，5 分钟零完成=挂死实锤；SLT_FILE_TIMEOUT_SECS 可调）。
+        let file_timeout = Duration::from_secs(
+            env_or("SLT_FILE_TIMEOUT_SECS", "300").parse().unwrap_or(300),
+        );
+        let file_panicked = match tokio::time::timeout(
+            file_timeout,
+            futures::FutureExt::catch_unwind(AssertUnwindSafe(run_file(
+                f,
+                &rel,
+                &corpus_root,
+                &mut ledger,
+                &caps,
+            ))),
+        )
         .await
-        .is_err();
+        {
+            Ok(Ok(())) => false, // 正常完成
+            Ok(Err(_)) => true,  // panic
+            Err(_elapsed) => {
+                // 挂死：落账放弃标记后继续（本文件部分结果随 future 丢弃，
+                // 台账 files 不收该文件行 → SLT_RESUME 下轮重跑）
+                eprintln!(
+                    "[slt-corpus] ⏱ 文件级看门狗触发：{rel} 超过 {}s 未完成，放弃并继续",
+                    file_timeout.as_secs()
+                );
+                ledger.add(
+                    &rel,
+                    0,
+                    "file_timeout_halt",
+                    "",
+                    format!(
+                        "文件执行 {}s 未完成（长跑态挂死，BATCH-64 看门狗放弃该文件继续）",
+                        file_timeout.as_secs()
+                    ),
+                );
+                false
+            }
+        };
         if file_panicked {
             ledger.add(
                 &rel,
