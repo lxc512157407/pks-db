@@ -66,6 +66,8 @@
 | plan60-sql-standard-gap-remediation.md | SQL 标准覆盖缺口收编（实施） | in-progress | - | 2026-10-09 | §9.3.8 pgvector 二波入库（359/361），plan 仍 in-progress（其余 G 项） |
 | plan61-universal-db-final-gaps.md | 通用数据库最终残缺补充 | in-progress | - | 2026-10-08 | §六 收口中（0dde234cc / 5bfc500ee） |
 | plan62-sql-compat-acceleration.md | SQL 快速兼容优化与缺口收编（F-01~F-06） | in-progress | - | 2026-10-10 | 首批 M1 全清 + M2 半清（§六 收编进展）；登记行系代录 plan62 文件头（同事 WIP 提交被注册簿门拦，信息照抄其头部无增删） |
+| plan63-pg-regress-absorption.md | pg-regress 语料收编（共享 catalog 根修 + 类型/函数分批） | planned | - | 2026-10-12 | v6 账本 fingerprints 全量聚类立项，修正"主体是类型面"为"最大杠杆是 fixture 级联"（plan60 §9.3.12"维持不动"结论的展开修订） |
+| plan64-file-snapshot-asof.md | 文件级快照 AS OF（基线+代际文件+行级 commit_ts） | in-progress | - | 2026-10-13 | plan53 §2.3 全链实施（用户拍板 Iceberg 全款+一步到位，跳过独立设计文档直接实现）：五提交 0ae97a965/0e5326f8b/0a1af2126/7d3b23376/b34e7abd2；设计决策与锚点全量记 plan53 v1.6（本行无独立文档——中途拍板变更） |
 
 ## 状态分布速记（2026-10-08 首建时点）
 
