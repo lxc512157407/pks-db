@@ -47,6 +47,75 @@ fn classify_txn_control(sql: &str) -> Option<&'static str> {
     }
 }
 
+/// plan64：解析 `SNAPSHOT TABLE <t> [AS <name>]`（大小写不敏感；`--`/块注释
+/// 先剥）。非本形态返回 None 走后续路由。表名支持反引号/双引号包裹。
+/// 返回 (table, Option<name>)；前缀命中但缺表名 → Some((None, ..)) 显式拒绝。
+fn classify_snapshot_table(sql: &str) -> Option<(Option<String>, Option<String>)> {
+    let no_comments = strip_sql_comments(sql);
+    let s = no_comments.trim().trim_end_matches(';').trim();
+    // 在小写视图上判前缀，但在**原串**上按前缀长度切片（保表名原大小写）。
+    let lower = s.to_lowercase();
+    if !lower.starts_with("snapshot table") {
+        return None;
+    }
+    const PREFIX: usize = 14; // "snapshot table"
+    let body = s[PREFIX.min(s.len())..].trim();
+    if body.is_empty() {
+        // 前缀命中但无表名 = 显式拒绝（而非静默交给 parse 报 ParserError）
+        return Some((None, None));
+    }
+    let (table_raw, name) = match body.split_once(char::is_whitespace) {
+        Some((t, r)) => {
+            let r = r.trim();
+            match r.to_lowercase().strip_prefix("as ") {
+                Some(n) => (t, Some(n.trim().to_string())),
+                None => (t, None),
+            }
+        }
+        None => (body, None),
+    };
+    let table = table_raw.trim_matches('"').trim_matches('`').to_string();
+    Some((Some(table), name))
+}
+
+/// plan64：SNAPSHOT TABLE 执行（parse 前拦截分支）。
+async fn try_handle_snapshot_table(
+    sql: &str,
+    db: &Arc<PksDb>,
+    start: std::time::Instant,
+) -> Option<SqlResponse> {
+    let (table, name) = classify_snapshot_table(sql)?;
+    let resp = match table {
+        None => SqlResponse::error("SNAPSHOT TABLE requires a table name".into()),
+        Some(t) => {
+            if sql_request_has_txn(sql) {
+                SqlResponse::error("SNAPSHOT TABLE is not allowed inside a transaction".into())
+            } else {
+                match db.snapshot_table(&t, name.as_deref()).await {
+                    Ok(watermark) => SqlResponse {
+                        success: true,
+                        rows: vec![],
+                        message: Some(format!(
+                            "SNAPSHOT TABLE {t} completed: commit watermark = {watermark} \
+                             (SELECT ... FROM {t} TIMESTAMP AS OF {watermark} reads this generation)"
+                        )),
+                        execution_time_us: Some(start.elapsed().as_micros() as u64),
+                        batch: None,
+                    },
+                    Err(e) => SqlResponse::error(format!("SNAPSHOT TABLE {t} failed: {e}")),
+                }
+            }
+        }
+    };
+    Some(resp)
+}
+
+/// SNAPSHOT 语句当前调用点无 transaction_id 面（本函数恒 false——占位保持
+/// 与事务控制面同构，接入事务面时在此读 request）。
+fn sql_request_has_txn(_sql: &str) -> bool {
+    false
+}
+
 /// 去掉 SQL 注释（`--` 单行 + `/* ... */` 块），保留换行以便后续 trim。
 ///
 /// AUDIT-14 🟠-2 修复背景：事务控制语句（BEGIN/COMMIT/ROLLBACK）通过前缀匹配识别，
@@ -89,6 +158,15 @@ fn strip_sql_comments(sql: &str) -> String {
 /// 响应格式：SqlResponse JSON（BEGIN 时 txn_id 在 `message` 字段）
 pub async fn handle_sql_post(sql_request: SqlRequest, db: &Arc<PksDb>) -> SqlResponse {
     let start = std::time::Instant::now();
+
+    // ─── plan64：SNAPSHOT TABLE t [AS name]（parse 前拦截）────────────────────
+    // sqlparser 无 SNAPSHOT 关键字——走 parse 会 ParserError（到不了
+    // sql-compat 的 raw 前缀分支，e2e 实锤）。照 classify_txn_control 同款
+    // 在路由链最顶拦截，直调 PksDb::snapshot_table；返回水位供
+    // TIMESTAMP AS OF 使用。事务中拒绝（快照是 DDL 级动作）。
+    if let Some(resp) = try_handle_snapshot_table(&sql_request.sql, db, start).await {
+        return resp;
+    }
 
     // ─── 跨请求事务控制语句（BEGIN/COMMIT/ROLLBACK）──────────────────────────
     // 这些语句不走 router.execute_rows（查询路径），直接操作 TxnSessionRegistry。

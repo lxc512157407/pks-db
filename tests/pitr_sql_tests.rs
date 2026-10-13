@@ -346,4 +346,94 @@ mod sql_tests {
             }
         }
     }
+
+    // ── plan64：SNAPSHOT TABLE 语句面（sql-compat raw-SQL 拦截分支）────────
+    // 语句实现是 ddl.rs 的前缀拦截（sqlparser 无原生 Statement），解析
+    // （表名/AS 名/大小写/无表名拒绝）必须锁测试——raw 解析最怕静默坏。
+
+    use pks_db::mcp::sql_http_handler::handle_sql_post;
+    use pks_db::sql_compat::SqlRequest;
+
+    async fn exec_sql(db: &std::sync::Arc<PksDb>, sql: &str) -> pks_db::sql_compat::SqlResponse {
+        handle_sql_post(
+            SqlRequest {
+                sql: sql.to_string(),
+                transaction_id: None,
+            },
+            db,
+        )
+        .await
+    }
+
+    /// 从 SNAPSHOT TABLE 响应 message 提取水位（"...commit watermark = <n> ..."）。
+    fn watermark_of(resp: &pks_db::sql_compat::SqlResponse) -> u64 {
+        let msg = resp.message.as_deref().unwrap_or_default();
+        let marker = "commit watermark = ";
+        let start = msg.find(marker).expect("message 含水位") + marker.len();
+        let digits: String = msg[start..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().expect("水位是数字")
+    }
+
+    #[tokio::test]
+    async fn snapshot_table_statement_e2e() {
+        let (_dir, db, table) = persisted_users_db("snap_stmt").await;
+        insert_user(&db, &table, 1, "Alice");
+        insert_user(&db, &table, 2, "Bob");
+
+        // 基本形态：水位可从响应提取，随后 TIMESTAMP AS OF 读到该时点
+        let adb = std::sync::Arc::new(db);
+        let resp = exec_sql(&adb, &format!("SNAPSHOT TABLE {table}")).await;
+        assert!(resp.success, "SNAPSHOT TABLE 失败: {:?}", resp.message);
+        let wm = watermark_of(&resp);
+
+        insert_user(&adb, &table, 3, "Carol");
+
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&adb));
+        let res = router
+            .execute(&format!("SELECT * FROM {table} TIMESTAMP AS OF {wm}"))
+            .await
+            .expect("as of failed");
+        match res {
+            RouteResult::Dsqp(r) => assert_eq!(r.data.len(), 2, "语句水位 = 快照轴水位"),
+            _ => panic!("应走 DSQP"),
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_table_as_name_registers_named_generation() {
+        let (_dir, db, table) = persisted_users_db("snap_named").await;
+        insert_user(&db, &table, 1, "Alice");
+        let adb = std::sync::Arc::new(db);
+
+        // AS 名形态（小写 as 也应命中）
+        let resp = exec_sql(&adb, &format!("SNAPSHOT TABLE {table} as daily")).await;
+        assert!(resp.success, "AS 名形态失败: {:?}", resp.message);
+
+        let gens = adb.snapshot_generations(&table).await.expect("generations");
+        assert_eq!(gens.len(), 1, "一条显名代");
+        assert_eq!(gens[0].name.as_deref(), Some("daily"));
+
+        // 同名重登幂等（覆盖不追加）
+        insert_user(&adb, &table, 2, "Bob");
+        let resp = exec_sql(&adb, &format!("SNAPSHOT TABLE {table} AS daily")).await;
+        assert!(resp.success);
+        let gens = adb.snapshot_generations(&table).await.expect("generations");
+        assert_eq!(
+            gens.iter().filter(|g| g.name.as_deref() == Some("daily")).count(),
+            1,
+            "daily 只有一条（幂等取新）"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_table_without_name_rejected() {
+        let (_dir, db, _table) = persisted_users_db("snap_reject").await;
+        let resp = exec_sql(&std::sync::Arc::new(db), "SNAPSHOT TABLE").await;
+        assert!(!resp.success, "无表名必须拒绝");
+        assert!(
+            resp.message.as_deref().unwrap_or_default().contains("table name"),
+            "拒绝消息指向表名缺失: {:?}",
+            resp.message
+        );
+    }
 }

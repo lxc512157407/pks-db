@@ -264,6 +264,21 @@ overlap_threshold = 0.1
 # 事务会自动跳过下轮再试
 
 # ================================
+# 文件级快照调度（plan64：TIMESTAMP AS OF 时间旅行）
+# ================================
+
+[snapshot]
+# 周期快照（builder 装配后台线程：每 interval_secs 全库采集一代，
+# 匿名代超 retention 自动裁链删代际文件；显名代不裁——SNAPSHOT TABLE
+# t AS name 的用户资产）。默认关，此处 true 为生产推荐档。
+# AS OF 语义：SELECT ... FROM t TIMESTAMP AS OF <水位> 读快照时点；
+# 快照间隔内的中间态不可回溯（代间取前代基线）。快照代文件集随
+# backup 旁挂导出（<path>.snapshots/），restore 自动回导。
+enabled = true
+interval_secs = 300
+retention = 8
+
+# ================================
 # 环境变量建议
 # ================================
 #
