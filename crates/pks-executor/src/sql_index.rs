@@ -2873,7 +2873,11 @@ mod tests {
     /// 1. 稳态写后**盘上快照不重写**（delta 追加了条目，快照仍旧 10 行）；
     /// 2. 加载 = 快照 + delta 重放（含新行）；
     /// 3. delta 超帽 ⇒ 全量快照收敛 + delta 清空。
+    // #[serial]：set_var → 断言链 → remove_var 全程是进程全局 env 的独占窗，
+    // 并发下 idx_cache_disabled_when_dir_unset 断言"未设"被污染——夜巡连续
+    // 6 晚红的根因（单跑绿/全套并发必红 100% 复现）。双方都加 serial 互斥。
     #[test]
+    #[serial_test::serial]
     fn delta_log_appends_instead_of_full_rewrite() {
         let dir_db = temp_idx_dir();
         let dir_idx = temp_idx_dir();
@@ -3040,8 +3044,11 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn idx_cache_disabled_when_dir_unset() {
         // 未设 PKS_INDEX_CACHE_DIR ⇒ 包装函数静默不落盘/不加载（零行为变更）。
+        // #[serial]：断言"未设目录"依赖进程级 env——与 set_var 方（上测）并发
+        // 即被污染；双方 serial 互斥（夜巡连续 6 晚红的另一半）。
         let cache = sample_cache();
         assert!(!persist_cache("t_nodir", &cache, 10));
         assert!(load_persisted_cache("t_nodir", 10).is_none());
