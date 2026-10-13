@@ -70,6 +70,16 @@ impl SqlCompatPlugin {
     pub async fn execute(&self, sql: &str) -> SqlResponse {
         let start = std::time::Instant::now();
 
+        // plan64：SNAPSHOT TABLE parse 前拦截——sqlparser 无 SNAPSHOT 关键字，
+        // 走 parse 恒 ParserError（raw 前缀分支永不可达，e2e 实锤后已从
+        // handle_ddl_statement 删除死分支）。此拦截与 handle_sql_post 的
+        // try_handle_snapshot_table 同语义（两条入口都可用），去注释逻辑
+        // 从简：plugin 单语句路径按 trim 前缀判。
+        let trimmed = sql.trim().trim_end_matches(';').trim();
+        if trimmed.len() >= 14 && trimmed[..14].eq_ignore_ascii_case("snapshot table") {
+            return self.handle_snapshot_table(trimmed, start).await;
+        }
+
         // Step 1: 解析 SQL（支持多语句）
         let statements = match crate::sql_compat::parser::parse_sql(sql) {
             Ok(stmts) => stmts,
@@ -110,6 +120,52 @@ impl SqlCompatPlugin {
             },
             execution_time_us: None,
             batch: Some(results),
+        }
+    }
+
+    /// plan64：SNAPSHOT TABLE 执行（parse 前拦截分支，plugin 路径）。
+    /// 解析 `SNAPSHOT TABLE <t> [AS <name>]`：大小写不敏感、表名支持反引号/
+    /// 双引号；无表名显式拒绝。语义与 mcp 的 try_handle_snapshot_table 一致
+    /// （两条入口 router /sql 与 pgwire/MCP plugin 都可用）。
+    async fn handle_snapshot_table(&self, trimmed_sql: &str, start: std::time::Instant) -> SqlResponse {
+        let execution_time = start.elapsed().as_micros() as u64;
+        // 表名体 = 前缀之后的部分（原串切片保大小写；前缀 14 字节 "snapshot table"）
+        let body = trimmed_sql[14..].trim();
+        if body.is_empty() {
+            return SqlResponse {
+                success: false,
+                rows: vec![],
+                message: Some("SNAPSHOT TABLE requires a table name".into()),
+                execution_time_us: Some(execution_time),
+                batch: None,
+            };
+        }
+        let (table_raw, name) = match body.split_once(char::is_whitespace) {
+            Some((t, r)) => match r.trim().to_lowercase().strip_prefix("as ") {
+                Some(n) => (t, Some(n.trim().to_string())),
+                None => (t, None),
+            },
+            None => (body, None),
+        };
+        let table = table_raw.trim_matches('"').trim_matches('`');
+        match self.db.snapshot_table(table, name.as_deref()).await {
+            Ok(watermark) => SqlResponse {
+                success: true,
+                rows: vec![],
+                message: Some(format!(
+                    "SNAPSHOT TABLE {table} completed: commit watermark = {watermark} \
+                     (SELECT ... FROM {table} TIMESTAMP AS OF {watermark} reads this generation)"
+                )),
+                execution_time_us: Some(execution_time),
+                batch: None,
+            },
+            Err(e) => SqlResponse {
+                success: false,
+                rows: vec![],
+                message: Some(format!("SNAPSHOT TABLE {table} failed: {e}")),
+                execution_time_us: Some(execution_time),
+                batch: None,
+            },
         }
     }
 
