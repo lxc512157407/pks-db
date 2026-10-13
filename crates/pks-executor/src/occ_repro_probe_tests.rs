@@ -1,24 +1,24 @@
 //! occ 快照 None 假红根因诊断固化（plan41.1 R16 补8 挂账项结案证据）。
 //!
-//! ## 根因链（2026-09-19 专项轮次实锤）
+//! ## 根因链（2026-09-19 专项轮次实锤；2026-10-13 勘误见下）
 //!
 //! 1. **测试夹具陷阱**：executor 测试只把 EntityDef 注册进 executor 侧
 //!    `entity_graph`，未 `inject_entity_graph` 注入 storage（bitcask）侧——
 //!    生产路径由 `PksDb` 同步注入两侧，测试夹具极易漏掉 storage 侧。
 //! 2. **K9 批量直灌**：executor 侧 schema 判定 `v3_layout_compatible` 通过后
 //!    走 `insert_many_binary` 写 V3（schema-aware typeless）布局。
-//! 3. **读不回**：get/scan 反序列化需要 **storage 侧** entity_graph 的
-//!    field_names/field_types（`fast_scan_values_v3`）；storage 侧无 schema →
-//!    解码失败 → get 返回 None / scan 静默丢行（`if let Some(row)` 吞掉）。
-//!    **count 走 engine key 计数不受影响**——`count=1` + `get=None` 是本
-//!    陷阱的决定性指纹。
-//! 4. **occ 假红机制**：显式事务点查（workspace_pk_from_storage）用
-//!    storage.get 建 OCC 快照 → get=None → 快照条目 None → 诊断断言
-//!    `snap.is_some()` 假红；OCC 契约本身（first-committer-wins）不受影响。
+//! 3. ~~**读不回**：get/scan 反序列化需要 storage 侧 entity_graph~~
+//!    **（2026-10-13 勘误：该指纹已被 plan64 时代链路自然治愈）**——
+//!    storage 侧无 schema 时 `serialize_values_safe(schema_available=false)`
+//!    落盘的是**自描述 BINCODE**（非 V3），自描述格式按内嵌字段名解码、
+//!    不依赖 storage 侧 schema → get/scan 均可读回。旧"count=1 + get=None
+//!    决定性指纹"不再成立；executor-only schema 下全链路可见。
+//! 4. **occ 假红机制**（历史）：显式事务点查用 storage.get 建 OCC 快照 →
+//!    当时 get=None → 快照 None → 诊断断言假红。occ 契约本身不受影响。
 //!
-//! ## 本文件钉死两个行为
-//! - storage 侧无 schema 时 insert 数据 get/scan 不可见（count 可见）——
-//!   夹具陷阱指纹，防后人重查；
+//! ## 本文件钉死的行为（2026-10-13 按新语义改写）
+//! - storage 侧无 schema 时 insert 数据 get/scan **可见**（自描述 BINCODE
+//!   兜底）——旧陷阱形态已治愈，锚定防回归；
 //! - 注入 storage 侧 schema 后全链路可见——正确夹具形态的参照。
 
 use crate::protocol::operation::DsqpOperation;
@@ -96,15 +96,17 @@ fn insert_one(e: &DsqpExecutor) -> (Option<u64>, Vec<i64>, bool, u64) {
 
 #[test]
 fn executor_only_schema_insert_invisible_fingerprint() {
-    // 夹具陷阱指纹钉死：executor-only schema → insert 报成功（total=1）但
-    // get/scan 均不可见，count 可见（engine key 计数不走 schema 反序列化）。
-    // —— occ 快照 None 假红的根因（R16 补8 结案证据）
+    // 夹具陷阱指纹（2026-10-13 按新语义改写）：executor-only schema → insert
+    // 报成功（total=1）且 get/scan 均可见——storage 侧无 schema 时落盘自描述
+    // BINCODE（serialize_values_safe schema_available=false 分支），按内嵌
+    // 字段名解码不依赖 storage 侧 entity_graph，旧"读不回"陷阱已治愈。
+    // 旧指纹（count=1 + get=None + scan 丢行）留存于 git 历史本文件 v<本次>。
     let e = executor_only_schema();
     let (total, keys, get_ok, count) = insert_one(&e);
     assert_eq!(total, Some(1), "insert 自身必须报成功");
-    assert_eq!(count, 1, "engine key 计数可见（指纹之一）");
-    assert!(!get_ok, "storage 侧无 schema → get 读不回（指纹之二）");
-    assert!(keys.is_empty(), "storage 侧无 schema → scan 丢行（指纹之三）");
+    assert_eq!(count, 1, "engine key 计数可见");
+    assert!(get_ok, "无 schema 落盘走自描述 BINCODE，get 应读回（新契约）");
+    assert_eq!(keys.len(), 1, "scan 应可见（自描述行按内嵌名解码，新契约）");
 }
 
 #[test]
