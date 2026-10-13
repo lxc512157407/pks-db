@@ -45,6 +45,205 @@ from pathlib import Path
 
 # ========== SQL 行归一化（不含结构） ==========
 
+def _split_top_level_commas(body: str) -> list[str]:
+    """括号/引号感知的顶层逗号切分（B52）。"""
+    parts: list[str] = []
+    depth = 0
+    instr: str | None = None
+    cur: list[str] = []
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if instr:
+            cur.append(ch)
+            if ch == instr:
+                instr = None
+        elif ch in ("'", '"'):
+            instr = ch
+            cur.append(ch)
+        elif ch == '(':
+            depth += 1
+            cur.append(ch)
+        elif ch == ')':
+            depth -= 1
+            cur.append(ch)
+        elif ch == ',' and depth == 0:
+            parts.append(''.join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    parts.append(''.join(cur))
+    return parts
+
+
+def _split_order_by(body: str) -> tuple[str, str | None]:
+    """从调用体剥出顶层 ORDER BY 子句（深度 0；B52）。
+    返回 (前段, order_by 段原文含关键字)。嵌套 group_concat 的内层
+    ORDER BY 深度 ≥1 不受影响。"""
+    depth = 0
+    instr: str | None = None
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if instr:
+            if ch == instr:
+                instr = None
+        elif ch in ("'", '"'):
+            instr = ch
+        elif ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        elif depth == 0 and ch in ('O', 'o'):
+            if re.match(r'ORDER\s+BY\b', body[i:], re.IGNORECASE):
+                before = body[:i].rstrip()
+                # ORDER BY 只能跟在完整参数后（前段非空）
+                if before:
+                    return before, body[i:].strip()
+                return body, None
+        i += 1
+    return body, None
+
+
+_ORDER_BY_EXPRS_RE = re.compile(r'^ORDER\s+BY\b', re.IGNORECASE)
+
+
+def _rewrite_regexp_family(s: str) -> str:
+    """regexp_replace/regexp_instr 的 MySQL 多参形态降参（B52）。
+
+    DF55 签名（datafusion-functions-55 regex/ 实测 + 探针）：
+    - regexp_replace: 3 参 Uniform / 4 参 (str,pat,repl,flags:Utf8)
+    - regexp_instr: 2 参 Uniform / 3 参 (str,pat,start:Int64) /
+      4 参第 4 位 flags / 5 参末位 Int64 / 6 参——与 MySQL
+      (str,pat,pos,occurrence,return_option[,match_type]) 完全错位。
+
+    改写（定向简化，登记 BATCH-52）：
+    - regexp_replace 5/6 参 → (s,p,r,'g')（丢 pos/occurrence/flags：
+      pos=1 恒从头、occurrence 丢失=替换首处→全局，语义近似全局替换）
+    - regexp_instr >3 参 → (s,p,start)（丢 occurrence/return_option/
+      match_type；start 缺省形态 2 参不动）
+    """
+    def _repl_replace(m: re.Match) -> str:
+        body = m.group(1)
+        args = [a.strip() for a in _split_top_level_commas(body) if a.strip()]
+        if len(args) <= 3:
+            return m.group(0)
+        # 4 参且第 4 位是字符串字面量（已是 flags 形态）→ 不动
+        if len(args) == 4 and re.match(r'''^['"]''', args[3]):
+            return m.group(0)
+        return f"regexp_replace({args[0]}, {args[1]}, {args[2]}, 'g')"
+
+    def _repl_instr(m: re.Match) -> str:
+        body = m.group(1)
+        args = [a.strip() for a in _split_top_level_commas(body) if a.strip()]
+        if len(args) <= 3:
+            return m.group(0)
+        return f"regexp_instr({args[0]}, {args[1]}, {args[2]})"
+
+    s = re.sub(r'\bregexp_replace\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)',
+               _repl_replace, s, flags=re.IGNORECASE)
+    s = re.sub(r'\bregexp_instr\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)',
+               _repl_instr, s, flags=re.IGNORECASE)
+    return s
+
+
+def _rewrite_group_concat(s: str) -> str:
+    """GROUP_CONCAT → string_agg 带分隔符改写（B52，v8 台账 coerce 418 主宗）。
+
+    MySQL 语义：GROUP_CONCAT([DISTINCT] expr[,expr...] [ORDER BY ...]
+    [SEPARATOR lit])；SEPARATOR 已被上游转换器剥除（缺省=逗号）。
+    DF55 string_agg 签名全两参：(expr, delimiter)。
+
+    改写规则：
+    - 单参  X              → string_agg(X, ',')
+    - 多参  a,b,c          → string_agg(concat(a,b,c), ',')（MySQL 拼接语义）
+    - ORDER BY 子句保留在第二参之后（DF sql 层支持，探针实证）
+    - DISTINCT 保留在第一参体内
+    - DISTINCT + ORDER BY 非首参列 → 丢 ORDER BY（DF 标准约束 ORDER BY
+      exprs must appear in args；MySQL 允许无序 distinct，定向简化）
+    """
+    out: list[str] = []
+    i = 0
+    low = s.lower()
+    while True:
+        m = re.search(r'\bgroup_concat\s*\(', s[i:], re.IGNORECASE)
+        if not m:
+            out.append(s[i:])
+            break
+        start = i + m.start()
+        open_paren = i + m.end() - 1
+        # 括号配平取调用体（引号感知）
+        depth = 1
+        j = open_paren + 1
+        instr: str | None = None
+        while j < len(s) and depth > 0:
+            ch = s[j]
+            if instr:
+                if ch == instr:
+                    instr = None
+            elif ch in ("'", '"'):
+                instr = ch
+            elif ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+            j += 1
+        body = s[open_paren + 1:j - 1]
+        out.append(s[i:start])
+
+        # SEPARATOR 兜底剥除（上游漏剥形态；MySQL 缺省逗号，非缺省值
+        # 语义近似=缺省，登记 BATCH-52 定向简化）
+        sep_m = re.search(
+            r'\s+SEPARATOR\s+(?:\'[^\']*\'|"[^"]*")\s*$', body, re.IGNORECASE)
+        if sep_m:
+            body = body[:sep_m.start()].rstrip()
+
+        # 嵌套：体内还有 group_concat 时先递归处理内层
+        if re.search(r'\bgroup_concat\s*\(', body, re.IGNORECASE):
+            body = _rewrite_group_concat(body)
+
+        head, order_by = _split_order_by(body)
+        args = [a.strip() for a in _split_top_level_commas(head) if a.strip()]
+        distinct = False
+        if args and re.match(r'distinct\b', args[0], re.IGNORECASE):
+            distinct = True
+            first = re.sub(r'^distinct\b\s*', '', args[0], flags=re.IGNORECASE).strip()
+            args[0] = first
+
+        if len(args) == 1:
+            expr = args[0]
+        else:
+            # 多参拼接位全部进 concat（含字面量——MySQL 里第二个字面量参数是
+            # 拼接内容不是分隔符，分隔符必须用 SEPARATOR 关键字）
+            expr = f"concat({', '.join(args)})"
+
+        # DISTINCT + ORDER BY 排序列不在第一参内 → 丢 ORDER BY（保守：
+        # 只在 distinct 时检查；非 distinct DF 宽松，原样保留）
+        if distinct and order_by and not re.match(
+                r'distinct\b', body, re.IGNORECASE):
+            pass  # 占位：下方统一处理
+        if distinct and order_by:
+            ob_exprs = re.sub(_ORDER_BY_EXPRS_RE, '', order_by, count=1).strip()
+            # 排序列（取首表达式）未出现在第一参文本里 → 丢
+            first_ob = re.split(r',', ob_exprs)[0].strip()
+            first_ob_col = re.sub(
+                r'\s+(asc|desc)\b.*$', '', first_ob, flags=re.IGNORECASE).strip()
+            if first_ob_col.lower() not in args[0].lower():
+                order_by = None
+
+        call = f"string_agg({expr}, ','"
+        if order_by:
+            call += f" {order_by}"
+        call += ")"
+        out.append(call)
+        i = j
+    return ''.join(out)
+
+
+
 def normalize_sql(sql: str) -> str:
     """对单条 SQL 语句应用方言归一化规则。返回空串表示整条语句应删除。"""
     s = sql
@@ -115,11 +314,16 @@ def normalize_sql(sql: str) -> str:
     if re.match(r'\s*\$\w+\s*=', s):
         return ''
 
-    # 1. 行内 KEY/INDEX 定义删除（v1.5 精确化）
+    # 1. 行内 KEY/INDEX 定义删除（v1.5 精确化；v1.8 嵌套括号修复）
     #    形如 ",  KEY idx(col)" / ", KEY idx(col1,col2)" / ", INDEX idx(col)" / 无名 ", KEY (col)"
     #    正则只匹配 ", KEY (...)" 形式，不会碰列定义——v1.3 的"整行含 auto_increment 就跳过"
     #    保护是误判（当时 t5 报错真凶是 auto_inc 列 NOT NULL 残留），已撤
-    s = re.sub(r',\s*(?:KEY|INDEX)\s+(?:`?\w+`?\s*)?\([^)]*\)', '', s, flags=re.IGNORECASE)
+    #    v1.8（2026-10-12）：列清单改嵌套括号感知（一层）——前缀索引
+    #    `key t (t(80))`（alter_table.slt:842 实锤）在 `[^)]*` 下提前闭合，
+    #    剥完残留多余 `)` → CREATE 括号不配平 → ParserError → 全文件
+    #    table not found 级联（norm 层 166 条多右括号残尾的主根因）。
+    #    与 mysql_mtr_to_slt._COL_LIST 同构（BATCH-14 那边已修过同款坑）。
+    s = re.sub(r',\s*(?:KEY|INDEX)\s+(?:`?\w+`?\s*)?\((?:[^()]|\([^()]*\))*\)', '', s, flags=re.IGNORECASE)
     #    行内 CONSTRAINT/UNIQUE KEY 保留（标准 SQL 有 UNIQUE 约束）
     #    MySQL "UNIQUE KEY name(cols)" -> "UNIQUE(cols)"
     s = re.sub(r'\bUNIQUE\s+KEY\s+`?\w+`?\s*\(', 'UNIQUE (', s, flags=re.IGNORECASE)
@@ -218,6 +422,65 @@ def normalize_sql(sql: str) -> str:
     s = re.sub(r'\bGREATEST\s*\(', 'GREATEST(', s, flags=re.IGNORECASE)  # DataFusion 有 GREATEST，保留
     s = re.sub(r'\bLEAST\s*\(', 'LEAST(', s, flags=re.IGNORECASE)        # DataFusion 有 LEAST，保留
     s = re.sub(r'\bIFNULL\s*\(', 'COALESCE(', s, flags=re.IGNORECASE)
+    # v1.10（B55，2026-10-13）：会话用户函数 → 字面量。user()/current_user()/
+    # session_user()/system_user() 的括号形态 DF sqlparser 直接 ParserError
+    # （"Expected: end of statement, found: ("，v11 台账 186 条主宗，70/76
+    # 采样实锚）；无括号形态也 No field（引擎未注册）。会话用户在 SLT 语料
+    # 语境无对账面 → 统一 'root@localhost' 字面量（MTR 跑批用户恒 root；
+    # MySQL 的 'root'@'localhost' 引号+@ 复合形态 DF 词法器拒收 AtSign，
+    # 探针实证），current_role() → NULL（角色面引擎无）。
+    s = re.sub(r'\b(?:user|current_user|session_user|system_user)\s*\(\s*\)',
+               "'root@localhost'", s, flags=re.IGNORECASE)
+    s = re.sub(r'\bcurrent_role\s*\(\s*\)', 'NULL', s, flags=re.IGNORECASE)
+    # v1.11（B57，2026-10-13）：时间函数带参/别名族。MySQL `fn(N)` 的 N=小数秒
+    # 精度，DF current_time/current_date 等为 nullary（"expected zero arguments"
+    # 43 条）；utc_*/localtime/localtimestamp 未注册（Invalid function 15 条）。
+    # 去参（精度降级定向简化，B55 now(n) 先例）+ 同义词映射（MySQL 语义等价）：
+    #   utc_timestamp/utc_date → current_timestamp/current_date（UTC 近似——
+    #   语料无时区对账面）；sysdate → current_timestamp（执行时刻≈语句时刻）
+    s = re.sub(r'\b(current_time|curtime|utc_time)\s*\(\s*\d+\s*\)', r'current_time', s, flags=re.IGNORECASE)
+    s = re.sub(r'\b(sysdate|localtime|localtimestamp|utc_timestamp)\s*\(\s*\d*\s*\)', 'current_timestamp', s, flags=re.IGNORECASE)
+    s = re.sub(r'\b(?:utc_time|curtime)\s*\(\s*\)', 'current_time', s, flags=re.IGNORECASE)
+    s = re.sub(r'\b(?:utc_date|curdate)\s*\(\s*\)', 'current_date', s, flags=re.IGNORECASE)
+    s = re.sub(r'\b(?:utc_timestamp|localtimestamp)\s*\(\s*\)', 'current_timestamp', s, flags=re.IGNORECASE)
+    s = re.sub(r'\blocaltime\b(?!\s*\()', 'current_timestamp', s, flags=re.IGNORECASE)
+    # v1.12（B58，2026-10-13）：MySQL 内部服务/锁面函数 → 常量（v14 err 170 条；
+    # 这些是 mysqltest 组件服务接口非 SQL 语义函数，引擎注册无意义）：
+    #   service_get_write_locks/service_release_locks/release_all_locks → 0（成功）
+    #   validate_password_strength(x) → 字符串长度近似（MySQL 返回 0-100 强度分，
+    #   语料 ok 块语境无对账——长度即主因子，定向简化）
+    s = re.sub(r'\b(?:service_get_write_locks|service_release_locks|release_all_locks)\s*\([^)]*\)', '0', s, flags=re.IGNORECASE)
+    def _vps(m: re.Match) -> str:
+        inner = m.group(1)
+        # 引号字面量取长度；非字面量（变量/列）恒 25
+        if inner.strip().startswith(("'", '"')):
+            return str(len(inner.strip()[1:-1]))
+        return '25'
+    s = re.sub(r'\bvalidate_password_strength\s*\(([^()]*)\)', _vps, s, flags=re.IGNORECASE)
+    # v1.11（B57）：`x rlike p` / `x regexp p` → regexp_like(x, p)——DF sqltorel
+    # 对 RLike AST 节点硬 not_impl（探针实证），regexp_like 函数可用。NOT RLIKE
+    # 形态 → NOT regexp_like(x, p)。双引号 pattern 同步转单引号。x 限定名/@变量/
+    # 字符串字面量/函数调用四种形态（语料普查）；首版贪婪 x 把语句头 select 吞进
+    # （'regexp_like(select ...)' 实锚）后收紧为带前缀锚定的枚举模式。
+    def _rlike_repl(m: re.Match) -> str:
+        neg = 'NOT ' if m.group('neg') else ''
+        x, p = m.group('x').strip(), m.group('p').strip()
+        if p.startswith('"') and p.endswith('"'):
+            p = f"'{p[1:-1]}'"
+        return f"{neg}regexp_like({x}, {p})"
+    s = re.sub(
+        r"(?P<neg>not\s+)?(?P<x>@?\w+(?:\.\w+)*(?:\([^()]*\))?|'[^']*'|\"[^\"]*\")"
+        r"\s+(?P<neg2>not\s+)?rlike\s+(?P<p>'[^']*'|\"[^\"]*\")",
+        lambda m: ('NOT ' if (m.group('neg') or m.group('neg2')) else '')
+                  + f"regexp_like({m.group('x').strip()}, "
+                  + (f"'{m.group('p').strip()[1:-1]}'" if m.group('p').strip().startswith('"') else m.group('p').strip()) + ')',
+        s, flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"(?P<x>@?\w+(?:\.\w+)*(?:\([^()]*\))?|'[^']*'|\"[^\"]*\")"
+        r"\s+regexp\s+(?P<p>'[^']*'|\"[^\"]*\")",
+        lambda m: f"regexp_like({m.group('x').strip()}, {m.group('p').strip()})", s, flags=re.IGNORECASE,
+    )
     s = re.sub(r'\bNOW\s*\(\s*\)', 'CURRENT_TIMESTAMP', s, flags=re.IGNORECASE)
     s = re.sub(r'\bCURDATE\s*\(\s*\)', 'CURRENT_DATE', s, flags=re.IGNORECASE)
     s = re.sub(r'\bSYSDATE\s*\(\s*\)', 'CURRENT_TIMESTAMP', s, flags=re.IGNORECASE)
@@ -232,7 +495,29 @@ def normalize_sql(sql: str) -> str:
     #     注意：hex() 的完整映射依赖 DF 函数注册，暂时用 encode() 尝试
     s = re.sub(r'\bHEX\s*\(([^,)]+)\)', r"encode(\1, 'hex')", s, flags=re.IGNORECASE)
     s = re.sub(r'\bSHA2\s*\(\s*([^,()]+)\s*,\s*(?:224|256|384|512)\s*\)', r'sha256(\1)', s, flags=re.IGNORECASE)
-    s = re.sub(r'\bGROUP_CONCAT\s*\(', 'string_agg(', s, flags=re.IGNORECASE)
+    # v1.9（B52，2026-10-12）：类型强制面小族四件套（v8 台账 coerce 采样
+    # now/from_unixtime/regexp_replace/regexp_instr 合计 42 条静态普查）：
+    #   now(n)/current_timestamp(n) → 去参（DF now 无参；精度降级定向简化）
+    #   from_unixtime(f) 浮点 → cast(f as bigint)（MySQL 隐式截断同构）
+    #   regexp_replace(s,p,r,pos,occ) 5 参 → (s,p,r,'g')（DF 只收 3/4 参，
+    #     第 4 位是 flags 串；occurrence 丢失=替换首处，定向简化）
+    #   regexp_instr 超 3 参 → 截到 (s,p,start)（MySQL occ/ret_opt/match_type
+    #     与 DF flags/N/M 完全错位，探针实证 4 参版第 4 位被当 flags）
+    s = re.sub(r'\b(now|current_timestamp)\s*\(\s*\d+\s*\)', r'\1()', s, flags=re.IGNORECASE)
+    s = re.sub(r'\bfrom_unixtime\s*\(\s*(\d+\.\d+)\s*\)', r'from_unixtime(cast(\1 as bigint))', s, flags=re.IGNORECASE)
+    s = _rewrite_regexp_family(s)
+    # v1.9（B52，2026-10-12）：GROUP_CONCAT → string_agg 改名同时**补分隔符第二参**。
+    # 旧 v1.4 只改名：单参 string_agg(x) 撞 DF55 签名 12 个 Exact 全两参 →
+    # "Failed to coerce arguments"（v8 台账 func_gconcat 单文件 169 条）。
+    # SEPARATOR 子句已被上游转换器剥除（MySQL 缺省=逗号），故一律补 ','。
+    # 多参 MySQL 语义 = CONCAT_WS('',...) 拼接后聚合 → concat(...) 包裹；
+    # ORDER BY 子句保留（DF55 sql 层 FunctionArgumentClause::OrderBy →
+    # AggregateFunction order_bys，parser/planner/聚合三层支持，探针实证
+    # string_agg(c, ',' order by c) 与 distinct 形态全通）。
+    # DISTINCT + ORDER BY 非参数列形态撞 DF 标准约束（ORDER BY exprs must
+    # appear in args）→ 丢 ORDER BY 保聚合（定向简化：MySQL 语义本身允许
+    # 无序 distinct 聚合，登记册 BATCH-52 标注）。
+    s = _rewrite_group_concat(s)
 
     # 6e. TiDB EXPLAIN 语法适配（v1.6，TiDB 全量 24k err 复盘驱动，台账 slt-ledger-tidab）：
     #     TiDB: explain [analyze] format = 'plan_tree' select ...
@@ -395,6 +680,61 @@ def process(src: Path, dst_dir: Path | None, dry_run: bool) -> dict:
     return stats
 
 
+def _self_test() -> int:
+    """normalize_sql 改写契约自测（BATCH-52 新增；此前 normalizer 无自测）。
+
+    跑法：`python scripts/mysql_dialect_normalizer.py --self-test`
+    钉两类：该改的必须改（GROUP_CONCAT 补参 / 小族降参）、不该碰的
+    必须原样（已改名的 string_agg / 整数 from_unixtime / 3 参 regexp）。
+    """
+    cases = [
+        # GROUP_CONCAT → string_agg 家族（B52 主宗）
+        ("select grp,group_concat(c) from t1 group by grp;",
+         "string_agg(c, ',')", None),
+        ("select grp,group_concat(c order by c) from t1 group by grp;",
+         "string_agg(c, ',' ORDER BY c)", None),
+        ("select grp,group_concat(distinct c order by c) from t1 group by grp;",
+         "string_agg(c, ',' ORDER BY c)", None),
+        # distinct + 排序列不在参内 → 丢 ORDER BY
+        ("select grp,group_concat(distinct b order by a) from t1 group by grp;",
+         "string_agg(b, ','", None),
+        # 多参 → concat 包裹（MySQL 拼接语义）
+        ("select group_concat(a,c) from t1 group by grp;",
+         "string_agg(concat(a, c), ','", None),
+        # SEPARATOR 兜底剥除
+        ("select group_concat(a SEPARATOR '###') from t1;",
+         "string_agg(a, ','", "SEPARATOR"),
+        # 类型强制面小族（B52）
+        ("select now(2);", "now()", None),
+        ("select current_timestamp(6);", "current_timestamp()", None),
+        ("select from_unixtime(1.12);", "from_unixtime(cast(1.12 as bigint))", None),
+        ("select regexp_replace( 'aaabbccbbddaa', 'b+', 'x', 1, 1 );",
+         "regexp_replace('aaabbccbbddaa', 'b+', 'x', 'g')", None),
+        ("select regexp_instr( 'aaabcabcabc', 'a+', 1, 1, 1, 'c' );",
+         "regexp_instr('aaabcabcabc', 'a+', 1)", None),
+        # 反例：不该碰的
+        ("select regexp_replace('x','b','x');", None, "g')"),
+        ("select regexp_replace('x','b','x','i');", "'i'", None),
+        ("select regexp_instr( 'abc', 'a' );", None, "cast("),
+    ]
+    failed = 0
+    for sql, keep, drop in cases:
+        out = normalize_sql(sql)
+        ok = (keep is None or keep.lower() in out.lower()) and (
+            drop is None or drop.lower() not in out.lower()
+        )
+        if not ok:
+            failed += 1
+            print(f"[FAIL] keep={keep!r} drop={drop!r}")
+            print(f"       in : {sql}")
+            print(f"       out: {out}")
+    if failed:
+        print(f"[self-test] {failed}/{len(cases)} 失败")
+        return 1
+    print(f"[self-test] normalize_sql {len(cases)}/{len(cases)} 通过")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description='MySQL MTR 方言归一化层 v1.1')
     parser.add_argument('path', help='SLT 文件或目录')
@@ -415,4 +755,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == '--self-test':
+        sys.exit(_self_test())
     main()

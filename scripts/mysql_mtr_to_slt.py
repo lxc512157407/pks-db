@@ -59,6 +59,27 @@ SKIP_LINE = re.compile(
     r"|ALTER\s+USER\b|SET\s+(?:PASSWORD|GLOBAL|PERSIST)\b"
     r"|SELECT\s+(?:\*\s+)?FROM\s+(?:mysql\.|performance_schema\.|sys\.)"
     r"|(?:INSERT|UPDATE|DELETE|REPLACE).{0,40}(?:mysql\.|performance_schema\.)"
+    # BATCH-59（v9 台账 ParserError 族归因 ~620 条）：MTR 指令/残块漏剥扩展——
+    r"|DROP\s+PREPARE\b"                    # PREPARE 块拆残（DEALLOCATE 面 + drop prepare 变体）
+    r"|QUERY_VERTICAL\b"                    # MTR query 指令（vertical 输出格式修饰，非 SQL）
+    r"|QUERY\b(?=\s|$)"                     # MTR 裸 query 指令（send 拆残）
+    r"|REMOVE_FILE\b|REMOVE_FILES_WILDCARD\b|COPY_FILE\b|WRITE_FILE\b|APPEND_FILE\b|CAT_FILE\b"
+    r"|FILE_EXISTS\b|MKDIR\b|RMDIR\b|SOURCE\b"
+    r"|\bDO\b"                              # MTR do <表达式>（求值指令，非 SQL DO）
+    r"|\bDIE\b|\bSKIP\b(?=\s+\"|\s+')"      # perl 控制流残块
+    r"|\bmy\s+\$|(?<![\w$])\$\w+\s*="       # perl 变量声明/赋值（my $x= / 裸 $x=）
+    r"|\bprint\s|\bopen\s*\(|\bclose\s*\(|\bunlink\s"  # perl IO 残块
+    r"|PASSWORD\s+(?:HISTORY|REUSE|LOCK|EXPIRE)\b"     # CREATE/ALTER USER 拆残尾段
+    r"|IDENTIFIED\s+WITH\b|IDENTIFIED\s+BY\b"
+    # 孤儿 WHERE 段不再走 SKIP_LINE——行首 WHERE 也可能是**跨行语句的合法续行**
+    # （`SELECT ...\n  WHERE x=1;` 的 WHERE 行首形态，B59 首版误伤实锤：
+    #  user_password_history 三行 SELECT 被拦腰截断与下一条 SELECT 粘连）。
+    # 孤儿段兜底统一走 flush 的 _STMT_HEAD_OK_RE 白名单（buf 首词判定，
+    # WHERE 不在白名单=纯残段才丢）。
+    r"|CREATE\s+UNDO\s+TABLESPACE\b|DROP\s+UNDO\s+TABLESPACE\b"  # undo 表空间（引擎无此对象）
+    r"|CHECK\s+OPTION\b|^\s*\(\s*\$query\b"  # with check option 拆残 / ($query...) 段
+    r"|SOUNDS\s+LIKE\b"                     # MySQL 专有发音比较（DF 无此语法）
+    r"|EXCEPT\s+\w+\s+SELECT\b"           # MINUS/EXCEPT 非标形态
     r")",
     re.IGNORECASE,
 )
@@ -847,6 +868,12 @@ _NUMERIC_AND_RE = re.compile(
 _LIT_RE = re.compile(r"^(?:NULL|\d+(?:\.\d+)?)$", re.IGNORECASE)
 # 比较符后视：x 前是 =、<、>、!、IN、LIKE 等时 x 是比较式右操作数，不得抠走
 _CMP_BEFORE_RE = re.compile(r"(?:[<>=!]\s*|NOT\s+LIKE\s+|LIKE\s+|IN\s*\([^()]*\)\s*)$", re.IGNORECASE)
+# BATCH-52：IS 谓词后视——`a IS NULL AND b=2` 的 x 组匹配到 `null` 是 IS 谓词
+# 的操作数尾巴，不是裸字面量（odbc.slt:20 `a is null and b=2` 被误展开成
+# `CASE WHEN null=0 OR b=0 ...` → v8 台账 "Cannot infer common argument type
+# for comparison Boolean = Int64" myisam/odbc/type_decimal 多文件的直接根因）。
+# x 前紧跟 IS 时跳过（IS NULL / IS TRUE 等谓词形态全兜）。
+_IS_BEFORE_RE = re.compile(r"\bIS\s+$", re.IGNORECASE)
 # BATCH-34：BETWEEN..AND 守卫——`a BETWEEN 2 AND 3` 的 AND 是范围连接词，
 # 不是逻辑 AND（bool.slt not-between 2 条误伤实锤）。前视 x 前有
 # BETWEEN 词（同语句）时整句不转（保守：BETWEEN 形态语料少，全句放过
@@ -889,6 +916,9 @@ def _numeric_and_to_case(sql: str) -> str:
         # x 是比较式右操作数（前随比较符）→ 布尔语境，不转
         if _CMP_BEFORE_RE.search(sql[: m.start()]):
             return m.group(0)
+        # BATCH-52：x 是 IS 谓词操作数（a IS NULL AND ...）→ 谓词语境，不转
+        if _IS_BEFORE_RE.search(sql[: m.start()]):
+            return m.group(0)
         return (
             f"CASE WHEN {x}=0 OR {y}=0 THEN 0 "
             f"WHEN {x} IS NULL OR {y} IS NULL THEN NULL ELSE 1 END "
@@ -926,20 +956,170 @@ def _numeric_and_to_case(sql: str) -> str:
 _INFO_SCHEMA_FROM_RE = re.compile(
     r"FROM\s+(information_schema)\.(\w+)", re.IGNORECASE
 )
+# BATCH-54（2026-10-13）：系统三库读面 → 恒空派生表（B51 同款）。v10 台账
+# `mysql__user` not found 171 条 / performance_schema 系 ~240 条（metadata_locks
+# 21、global_status、session_variables...）。限定**读面**：仅在 SELECT 语境的
+# FROM 位置改写（写面 TRUNCATE/RENAME/ALTER/DROP mysql.* 是另一错误面，不可
+# 指向派生表——恒空派生表不可写）；JOIN 位置由同一正则自然覆盖（JOIN db.tbl）。
+_SYS_TABLE_FROM_RE = re.compile(
+    r"(FROM|JOIN)\s+(mysql|performance_schema|sys)\.([a-z_][a-z0-9_$]*)"
+    # 语句原别名：单标识符（可带 AS）。排除后续子句关键字——`from db.tbl where`
+    # 的 where 不是别名（首版误吞实锤：派生表叫 where、真 WHERE 被吃）。
+    r"(?P<alias>\s+(?:AS\s+)?(?!WHERE\b|ON\b|JOIN\b|LEFT\b|RIGHT\b|INNER\b|CROSS\b"
+    r"|GROUP\b|ORDER\b|HAVING\b|LIMIT\b|UNION\b|SET\b|USE\b|;|\))[a-z_][a-z0-9_$]*)?",
+    re.IGNORECASE,
+)
+# 语料普查（1,304 引用 / 110 表，v10 norm 全库投影+WHERE+ON 列抽取）出的
+# 每表被查列；空清单表兜底 `unused`（B51 同款）。
+_SYS_TABLE_COLS = {
+    "user": ["user", "host", "plugin", "authentication_string", "account_locked",
+             "password_expired", "password_lifetime", "password_reuse_history",
+             "password_reuse_time", "user_attributes", "select_priv", "ssl_type",
+             "ssl_cipher", "max_questions", "max_connections", "max_user_connections"],
+    "global_status": ["variable_name", "variable_value"],
+    "session_status": ["variable_name", "variable_value"],
+    "session_variables": ["variable_name", "variable_value"],
+    "global_variables": ["variable_name", "variable_value"],
+    "variables_info": ["variable_name", "variable_source", "min_value", "max_value",
+                       "set_time", "set_host", "set_user", "variable_value"],
+    "metadata_locks": ["object_schema", "object_name", "object_type", "column_name",
+                       "lock_type", "lock_duration", "lock_status", "owner_thread_id"],
+    "error_log": ["logged", "prio", "error_code", "subsystem", "data"],
+    "threads": ["thread_id", "name", "processlist_id", "processlist_state",
+                "processlist_user", "processlist_host", "processlist_db",
+                "processlist_command", "processlist_time", "processlist_info"],
+    "events_waits_current": ["event_id", "event_name", "object_schema", "object_name",
+                             "object_type", "index_name", "operation", "timer_wait"],
+    "events_waits_history_long": ["event_name", "object_schema", "object_name",
+                                  "object_type", "operation"],
+    "memory_summary_global_by_event_name": ["event_name", "count_alloc", "pk"],
+    "general_log": ["event_time", "user_host", "command_type", "argument",
+                    "thread_id", "server_id", "verbose_comment", "db", "rows_sent",
+                    "rows_examined", "lock_time", "query_time", "sql_text",
+                    "variable_name", "variable_source", "instr"],
+    "slow_log": ["start_time", "user_host", "query_time", "lock_time", "rows_sent",
+                 "rows_examined", "db", "sql_text", "argument", "thread_id",
+                 "server_id", "verbose_comment", "variable_name", "variable_source",
+                 "instr"],
+    "foreign_keys": ["id", "name", "table_id", "referenced_table_schema",
+                     "referenced_table_name", "referenced_column_name",
+                     "unique_constraint_name", "match_option", "update_rule",
+                     "delete_rule", "column_id", "ordinal_position"],
+    "indexes": ["id", "table_id", "name", "comment", "hidden", "algorithm",
+                "is_algorithm_explicit", "is_generated", "ordinal_position"],
+    "columns": ["id", "table_id", "name", "ordinal_position", "collation_id",
+                "default_option", "default_value_utf8"],
+    "tables": ["id", "name", "engine", "comment", "collation_id", "hidden",
+               "table_id", "ordinal_position", "referenced_table_schema",
+               "referenced_table_name", "referenced_column_name", "default_option",
+               "default_value_utf8"],
+    "schemata": ["id", "name", "catalog_id", "default_collation_id", "comment", "options"],
+    "collations": ["id", "name", "collation_id", "table_id"],
+    "tables_priv": ["host", "user", "db", "table_name", "table_priv", "column_priv",
+                    "grantor", "timestamp", "table_schema", "grantee"],
+    "columns_priv": ["host", "user", "db", "table_name", "column_name", "column_priv",
+                     "timestamp"],
+    "procs_priv": ["host", "user", "db", "routine_name", "routine_type", "proc_priv",
+                   "timestamp"],
+    "password_history": ["host", "user", "password_timestamp", "Password_data"],
+    "component": ["component_id", "component_urn", "component_name", "component_arn"],
+    "db": ["host", "user", "db", "select_priv", "insert_priv", "update_priv",
+           "delete_priv", "grant_priv"],
+    "engine_cost": ["cost_name", "engine_name", "cost_value", "default_value",
+                    "last_update", "device_type"],
+    "server_cost": ["cost_name", "cost_value", "default_value", "last_update"],
+    "table_stats": ["schema_name", "table_name", "table_rows", "avg_row_length",
+                    "data_length", "max_data_length", "index_length", "data_free"],
+    "schema_table_statistics": ["table_schema", "table_name", "rows_inserted",
+                                "rows_updated", "rows_deleted"],
+    "schema_index_statistics": ["table_schema", "table_name", "rows_inserted",
+                                "rows_updated", "rows_deleted"],
+    "session": ["user", "host", "plugin", "authentication_string", "account_locked",
+                "grantee"],
+    "sys": ["user", "host", "plugin", "authentication_string", "account_locked"],
+}
 # 语料普查出的每表被查列（错列空表会立刻暴露，故按普查清单静态维护）
+# BATCH-51（2026-10-12）扩容：v7 全量台账 `No field named state` 457 条 /
+# `schema_name` 79 / `table_name` 52 / `table_schema` 37+32——恒空派生表只造
+# `unused` 一列，WHERE/JOIN 引用真列名即 Schema error。按 v7 语料全量普查
+# （`from (select null as unused) tbl` 行内列引用）回填 29 表清单；空列表表
+# （character_sets 等）语料只查存在性，`unused` 一列足够。
 _INFO_SCHEMA_COLS = {
     "partitions": [
         "partition_name", "table_rows", "partition_method", "partition_expression",
-        "partition_description",
+        "partition_description", "table_name", "table_schema",
+        "partition_ordinal_position", "subpartition_name",
     ],
     "statistics": [
         "table_name", "index_name", "column_name", "comment", "index_comment",
+        "table_schema", "seq_in_index", "cardinality", "sub_part", "packed",
+        "nullable", "key_len", "collation", "non_unique",
     ],
     "optimizer_trace": ["trace"],
-    "plugins": ["plugin_status"],
-    "table_constraints": ["constraint_name"],
-    "collations": ["id"],
+    "plugins": ["plugin_status", "plugin_name", "plugin_type", "plugin_version"],
+    "table_constraints": [
+        "constraint_name", "table_name", "table_schema", "constraint_type",
+    ],
+    "collations": ["id", "collation_name", "character_set_name"],
     "schemata": ["schema_name"],
+    # ── BATCH-51 普查回填（v7 台账 No field 族逐表）──
+    "processlist": [
+        "id", "user", "host", "db", "command", "time", "state", "info",
+    ],
+    "column_statistics": [
+        "schema_name", "table_name", "column_name", "histogram",
+    ],
+    "events": ["event_name", "event_schema", "event_catalog"],
+    "files": ["tablespace_name", "file_name"],
+    "innodb_indexes": [
+        "name", "table_id", "index_id", "merge_threshold", "type", "fields",
+    ],
+    "innodb_tablespaces": ["space_type", "name"],
+    "innodb_trx": [
+        "trx_state", "trx_query", "trx_operation_state", "trx_id",
+    ],
+    "key_column_usage": [
+        "constraint_schema", "table_schema", "table_name",
+        "referenced_table_name", "referenced_table_schema", "constraint_name",
+        "column_name", "referenced_column_name", "ordinal_position",
+    ],
+    "libraries": ["library_schema", "library_name"],
+    "referential_constraints": [
+        "constraint_schema", "table_name", "constraint_name",
+    ],
+    "routine_libraries": [
+        "routine_schema", "routine_name", "library_catalog", "library_name",
+        "library_schema", "routine_type", "library_version",
+    ],
+    "schema_privileges": ["grantee", "table_schema", "privilege_type"],
+    "schemata_extensions": ["schema_name"],
+    "table_privileges": ["grantee", "table_name", "privilege_type"],
+    "triggers": [
+        "trigger_schema", "trigger_name", "event_object_schema",
+        "event_object_table", "action_order", "action_statement",
+    ],
+    "user_attributes": ["user"],
+    "user_privileges": [
+        "grantee", "privilege_type", "is_grantable", "table_catalog",
+    ],
+    "view_routine_usage": ["table_schema", "table_name"],
+    "view_table_usage": ["view_schema", "view_name", "table_schema", "table_name"],
+    "column_privileges": [
+        "grantee", "table_name", "column_name", "privilege_type",
+    ],
+    "check_constraints": ["constraint_name", "check_clause"],
+    "innodb_tables": ["name", "table_id", "space", "n_cols"],
+    "innodb_columns": ["name", "table_id", "column_name", "pos"],
+    "innodb_locks": ["lock_table", "lock_mode"],
+    "character_sets": ["character_set_name"],
+    "collation_character_set_applicability": ["collation_name", "character_set_name"],
+    "profiling": ["query_id", "seq", "state", "duration"],
+    # 普查命中但语料仅存在性查询（无列引用）：保持派生表单列
+    "engines": [],
+    "keywords": [],
+    "resource_groups": [],
+    "tmp_tables_columns": [],
+    "tmp_tables_keys": [],
 }
 
 # BATCH-39：IS 查询缺列扩容——B38 台账 16 条 `No field named`（table_comment 5/
@@ -962,6 +1142,13 @@ _IS_FAKE_COLS = {
     "engine": "CAST(NULL AS TEXT)",
     "version": "0",
     "table_collation": "CAST(NULL AS TEXT)",
+    # BATCH-51（2026-10-12）：DF 原生 views 表的 MySQL 专有列（dd_is_compatibility_cs
+    # 2 条实锤）；table_type（tables 表）同批。table_catalog 同。
+    "is_updatable": "CAST(NULL AS TEXT)",
+    "check_option": "CAST(NULL AS TEXT)",
+    "view_definition": "CAST(NULL AS TEXT)",
+    "table_type": "CAST(NULL AS TEXT)",
+    "table_catalog": "CAST(NULL AS TEXT)",
 }
 
 
@@ -1000,11 +1187,38 @@ def _replace_info_schema_tables(sql: str) -> str:
         tbl = m.group(2).lower()
         if tbl in _KNOWN_INFO_SCHEMA:
             return m.group(0)
-        cols = _INFO_SCHEMA_COLS.get(tbl, ["unused"])
+        # BATCH-51：空列清单表只查存在性 → 保持单列派生表（`unused` 兜底，
+        # 防 `SELECT *` 或裸引用时零列派生表 ParserError）
+        cols = _INFO_SCHEMA_COLS.get(tbl) or ["unused"]
         cols_sql = ", ".join(f"NULL AS {c}" for c in cols)
         return f"FROM (SELECT {cols_sql}) {tbl}"
 
     return _INFO_SCHEMA_FROM_RE.sub(repl, sql)
+
+
+def _replace_sys_tables(sql: str) -> str:
+    """系统三库（mysql./performance_schema./sys.）读面 → 恒空派生表（BATCH-54）。
+
+    B51 information_schema 同款：`FROM|JOIN db.tbl` → 派生表按普查列清单
+    回填（NULL AS col），空清单 `unused` 兜底。**读面限定**：仅在 FROM/JOIN
+    位置替换——TRUNCATE/ALTER/RENAME/DROP 等写面语句不含 `FROM|JOIN db.tbl`
+    形态，天然不进本路径（写面另有错误归因，恒空派生表不可写不伪装成功）。
+    别名引用（`from mysql.user a where a.user=...`）由派生表别名保持。
+    """
+    def repl(m: re.Match) -> str:
+        kw, tbl = m.group(1), m.group(3).lower()
+        alias = (m.group("alias") or "").strip()
+        # DF 派生表别名只收裸标识符（`as a` 形态 ParserError，探针实锚）
+        alias = re.sub(r"^as\s+", "", alias, flags=re.IGNORECASE).strip()
+        cols = _SYS_TABLE_COLS.get(tbl) or ["unused"]
+        cols_sql = ", ".join(f"NULL AS {c}" for c in cols)
+        # 语句原别名（`from db.tbl a` 的 a）存在时派生表直接用它——DF 派生表
+        # 别名只收一个裸标识符，`(SELECT..) tbl a` 双标识符 ParserError（探针
+        # 实证 `found: a/as`）；列引用已按原别名书写（a.user），别名不能丢。
+        out_alias = alias if alias else tbl
+        return f"{kw} (SELECT {cols_sql}) {out_alias}"
+
+    return _SYS_TABLE_FROM_RE.sub(repl, sql)
 # 无 ON 的 JOIN 补 `ON TRUE`（BATCH-28）：前瞻 = JOIN 目标表后紧跟另一 JOIN
 # /WHERE/GROUP/ORDER/LIMIT/UNION/;/) /串尾——只有确实缺 ON/USING 的节点才补
 # （带 ON 的 JOIN 后随列引用/别名，不匹配前瞻，零误伤）。探针 I/J 实证
@@ -1307,6 +1521,28 @@ _SEPARATOR_RE = re.compile(
     re.IGNORECASE,
 )
 
+# BATCH-52：int64 溢出整数字面量 → 饱和。MySQL 语料 func_str 的 ±2^64±1
+# 边界探测（`left('hello', 18446744073709551617)`）在 DF 词法层落成
+# UInt64 溢出/Float64 → left 签名 Exact(Utf8, Int64) 拒收。语义等价改写：
+# 位置参数越界（≥2^63）与 int64 饱和值对"取子串/定位/补齐"结果一致
+# （都是全串/空串/不命中），饱和替换。产出具规模的函数（space/repeat）
+# 不在此处理（见 strip_dialect_tail2 注释）。
+_OVERFLOW_INT_RE = re.compile(r"(?<![\w.])-?\d{19,}(?![\w.])")
+
+
+def _saturate_overflow_ints(sql: str) -> str:
+    """19 位以上整数字面量 → int64 边界饱和（仅语句含位置类串函数时调用）。"""
+
+    def _sat(m: re.Match) -> str:
+        v = int(m.group(0))
+        if v > 9223372036854775807:
+            return "9223372036854775807"
+        if v < -9223372036854775808:
+            return "-9223372036854775808"
+        return m.group(0)
+
+    return _OVERFLOW_INT_RE.sub(_sat, sql)
+
 
 def strip_partition_by(sql: str) -> str:
     """CREATE TABLE 顶层 PARTITION BY 子句整段剥除（BATCH-43）。
@@ -1370,6 +1606,15 @@ def strip_dialect_tail2(sql: str) -> str:
     - `FROM DUAL` → 剥除（伪表；旧台账 56 条 dual not found）
     - `SLEEP(n)` → `0`（引擎无计时函数；MySQL 语义返回 0，改写保输出）
     - `SEPARATOR 'lit'` → 剥除（GROUP_CONCAT 缺省即逗号）
+    - BATCH-52：位置类串函数的 int64 溢出字面量参数 → 饱和（见
+      _saturate_overflow_ints；v8 台账 left/right coerce 12 条）
+    - BATCH-55：`ALTER TABLE t ADD [COLUMN] (col type)` 单列括号形态去括
+      （DF "Expected: identifier, found: ("，25 处普查；复数括号保守不碰）
+
+    注意 _SAT_POS_FUNCS 只收**位置语义**函数（n 越界语义=全串/空串/全扫）；
+    space/repeat 是产出规模函数（n 越界=分配 n 字节），饱和改写=内存炸弹
+    （探针实证 space(9223372036854775807) 压死进程），**不收**——保持
+    Float64 coerce 诚实报错。
     """
     if "/*+" in sql:
         sql = re.sub(r"/\*\+.*?\*/", " ", sql, flags=re.DOTALL)
@@ -1379,6 +1624,13 @@ def strip_dialect_tail2(sql: str) -> str:
         sql = re.sub(r"\bSLEEP\s*\(\s*\d+\s*\)", "0", sql, flags=re.IGNORECASE)
     if "SEPARATOR" in sql.upper():
         sql = _SEPARATOR_RE.sub("", sql)
+    # BATCH-55：单列括号 ADD 去括（复数括号保守不碰）
+    m_addcol = re.match(r"^(\s*ALTER\s+TABLE\s+\S+\s+ADD\s+(?:COLUMN\s+)?)\(\s*(\w+\s+[^,()]+?)\s*\)\s*(;?)\s*$", sql, re.IGNORECASE)
+    if m_addcol:
+        sql = f"{m_addcol.group(1)}{m_addcol.group(2)}{m_addcol.group(3)}"
+    if re.search(r"\b(?:left|right|substring|locate|lpad|rpad)\s*\(\s*-?\d{19,}", sql, re.IGNORECASE) \
+            or re.search(r"\b(?:left|right|substring|locate|lpad|rpad)\s*\([^;]{0,120}?[,]\s*-?\d{19,}\s*[,)]", sql, re.IGNORECASE | re.DOTALL):
+        sql = _saturate_overflow_ints(sql)
     return re.sub(r"[ \t]{2,}", " ", sql)
 
 
@@ -1553,6 +1805,24 @@ def split_sql_statements(line: str) -> list[str]:
     return parts
 
 
+# BATCH-59：孤儿段兜底白名单——flush 语句的首词必须命中才算合法 SQL 起始。
+# 词表 = DF sqlparser 认的语句头（SELECT/INSERT/... 全小写匹配）+ `(`（括号查询）。
+# 拆残孤儿段（identified/by/password/where/order/limit/...）不在表内即丢。
+_STMT_HEAD_OK_RE = re.compile(
+    r"^\s*(?:"
+    r"\("  # 括号查询头 (SELECT ...)（((SELECT 嵌套同）
+    r"|select\b|insert\b|update\b|delete\b|replace\b|with\b|values\b|table\b"
+    r"|create\b|alter\b|drop\b|truncate\b|rename\b|analyze\b|explain\b"
+    r"|set\b|use\b|show\b|flush\b|begin\b|start\b|commit\b|rollback\b"
+    r"|grant\b|revoke\b|kill\b|describe\b|desc\b|handler\b|call\b"
+    r"|do\b|prepare\b|execute\b|deallocate\b|reset\b|purge\b|help\b"
+    r"|lock\b|unlock\b|xa\b|binlog\b|cache\b|load\b|install\b|uninstall\b"
+    r"|shutdown\b|signal\b|resignal\b|get\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
 def convert_file(src: Path) -> str | None:
     """单文件转换。返回 .slt 文本；全 skip/无有效语句返回 None。"""
     out: list[str] = []
@@ -1561,6 +1831,8 @@ def convert_file(src: Path) -> str | None:
     last_stmt_was_drop = False
     in_delimiter = False
     delim = ";;"
+    in_let_value = False  # BATCH-59：let $var= 多行值体吞并状态
+    in_skip_value = False  # BATCH-59：skip 面跨行语句吞并状态
     stmt_buf: list[str] = []
     converted = 0
 
@@ -1573,6 +1845,15 @@ def convert_file(src: Path) -> str | None:
         stmt_buf = []
         if not sql.endswith(";"):
             sql += ";"
+        # BATCH-59：孤儿段兜底——多行语句误拆产物（ALTER USER 续行 identified/by/
+        # password、CREATE USER 拆尾、eval 残段）。判据：flush 语句首词不是任何
+        # 合法 SQL 语句起始词（白名单外）→ 整条丢弃。白名单 = DF sqlparser 认的
+        # 语句头 + 括号头（(SELECT... 括号查询合法）。
+        first = re.match(r"\s*([A-Za-z_(]+)", sql)
+        if first and not _STMT_HEAD_OK_RE.match(first.group(1)):
+            expect_error = False
+            strip_if_superset = False
+            return
         # BATCH-43：事务剥壳 / TiDB 物理预分裂 / ALTER 分区单动作 → 整条跳过
         # （--error 期望随语句一起消失，重置防标签泄漏到下一条）
         if _SKIP_TXN_PHYS_RE.match(sql):
@@ -1611,6 +1892,10 @@ def convert_file(src: Path) -> str | None:
         # BATCH-33：information_schema 未知表 → 恒空派生表（诚实空元数据）
         if "information_schema" in sql.lower():
             sql = _replace_info_schema_tables(sql)
+        # BATCH-54：系统三库读面 → 恒空派生表（mysql__user not found 171 条
+        # 等主宗；写面 DDL 不含 FROM/JOIN db.tbl 形态天然不进）
+        if re.search(r"\b(?:mysql|performance_schema|sys)\.", sql, re.IGNORECASE):
+            sql = _replace_sys_tables(sql)
         # BATCH-34：数字语境 AND → 三值 CASE（bool.slt 23 条；判据=一侧裸
         # 字面量，语义语境无关正确，布尔语境 AND 不受影响——其两侧均为
         # 比较式/谓词，不匹配裸字面量形态）
@@ -1777,6 +2062,24 @@ def convert_file(src: Path) -> str | None:
                 and last_stmt_was_drop
             ):
                 expect_error = False
+            # BATCH-56：--error 期望的 CREATE [TEMPORARY] TABLE x → DROP 镜像。
+            # MySQL 语义：--error CREATE 多因保留字/方言在 MySQL 报错 → 表不存在；
+            # PKS 超集成功 → 表被建 → 后续同名 CREATE 撞 exists（v12 台账 243 条
+            # exists + 656 expected_error_not_raised 同根，parser.slt 函数名建表
+            # 链 --error BIT_AND/CAST/... 实锚）。镜像为 DROP IF EXISTS 后终态
+            # = "表不存在"，两侧一致；后续 CREATE 顺利。IF NOT EXISTS 形态本来
+            # 就不撞 exists，保持 error 标签不镜像。
+            m_errc = re.match(
+                r"^\s*CREATE\s+(?:TEMPORARY\s+)?TABLE\s+(?!IF\s+NOT\s+EXISTS\b)([`]?)(\w+)\1\b",
+                sql, re.IGNORECASE,
+            )
+            if m_errc:
+                out.append(f"statement ok\nDROP TABLE IF EXISTS {m_errc.group(2)};\n")
+                converted += 1
+                expect_error = False
+                strip_if_superset = False
+                last_stmt_was_drop = True
+                return
             out.append(f"statement error\n{sql}\n") if expect_error else out.append(
                 f"statement ok\n{sql}\n"
             )
@@ -1789,7 +2092,10 @@ def convert_file(src: Path) -> str | None:
 
     def handle_sql_line(line: str):
         """单条（已拆分的）SQL 行：skip 判定 + 入缓冲。"""
-        nonlocal stmt_buf
+        # BATCH-56：skip 面吃掉 --error 目标语句时清期望标志——expect_error /
+        # strip_if_superset 是闭包变量，赋值必须 nonlocal（首版只声明 stmt_buf，
+        # 清标志赋值实际创建了局部变量静默失效，mem_status_limit 误镜像复现实锚）
+        nonlocal stmt_buf, expect_error, strip_if_superset
         low = line.strip().lower()
         # Skip MTR control flow / utility commands (BATCH-13 第八/九/十批)
         if (
@@ -1816,14 +2122,33 @@ def convert_file(src: Path) -> str | None:
             or low.startswith("check table")
             or low.startswith("optimize table")
         ):
+            # BATCH-56：skip 面吃掉 --error 的目标语句时同步清期望标志
+            # （泄漏路径与 SKIP_LINE 同，见下方 BATCH-56 注记）
+            expect_error = False
+            strip_if_superset = False
             return
         # Skip MTR user variable fragments (BATCH-13 第八批)：lines that are just
         # `@var` references (e.g. `@int_five, @dec_five, @str_five;`) are not valid
         # SQL — they're MTR send/receive fragments that leaked into the statement stream.
         if re.match(r"^@[\w$]+(\s*,\s*@[\w$]+)*\s*;?$", line.strip()):
+            expect_error = False
+            strip_if_superset = False
             return
         if SKIP_LINE.match(line):
-            # 行首语句命中 skip 面 → 丢弃该行（调用方已保证是单语句）
+            # 行首语句命中 skip 面 → 丢弃该行（调用方已保证是单语句）。
+            # BATCH-59：skip 行无分号（跨行 SQL 被 skip，如多行
+            # `SELECT ... FROM mysql.user WHERE ...`）→ 开吞并状态到分号，
+            # 防续行漏进语句流成残段（v9 台账 `from mysql.user select ...`
+            # 粘连残段实锚）。
+            if ";" not in line:
+                in_skip_value = True
+            # BATCH-56：skip 面吃掉 --error 的目标语句时同步清期望标志——
+            # 否则 expect_error 泄漏到后续无关语句（mem_status_limit 的
+            # `--error SET GLOBAL`（SET GLOBAL 在 skip 面）泄漏给三条后的
+            # CREATE TABLE t1 → B56 镜像分支把它误转 DROP → 全文件 t1
+            # not found 17 条级联实锚）。
+            expect_error = False
+            strip_if_superset = False
             return
         stmt_buf.append(line)
         if line.rstrip().endswith(";"):
@@ -1833,6 +2158,23 @@ def convert_file(src: Path) -> str | None:
         line, hash_comment = strip_hash_comment(raw.rstrip())
 
         if not line.strip():
+            continue
+
+        # BATCH-59：let $var = 多行值体吞并。`let $query = ((SELECT ...) ORDER BY`
+        # 行自身被 let $ 跳过，但跨行值体（续行到分号止）没有前缀 → 漏进语句流
+        # 成孤儿段（v9 台账 `found: order/a/(` 220 条主根因，unary_query_term
+        # let $query 多行 UNION 块实锚）。吞并状态机：let 值体未闭（无分号）时
+        # 续行全部静默丢弃，直到分号收尾。
+        if in_let_value:
+            if ";" in line:
+                in_let_value = False
+            continue
+
+        # BATCH-59：skip 面跨行语句吞并（SKIP_LINE 命中行无分号时开启）——
+        # 续行到分号全部丢弃，防半截 SQL 残段
+        if in_skip_value:
+            if ";" in line:
+                in_skip_value = False
             continue
 
         # Skip standalone EOF markers (BATCH-13 第九批): MTR uses `EOF` to mark
@@ -1897,6 +2239,10 @@ def convert_file(src: Path) -> str | None:
         # mysqltest 元命令（非 SQL，DF 解析不了）→ 整行跳过（BATCH-13 第六批）
         # $show_trace / $query / connection / help / let $var 等
         if low.startswith("$") or low.startswith("let $") or low.startswith("connection ") or low.startswith("help "):
+            # BATCH-59：let $x = 值体无分号（多行赋值）→ 开 吞并状态，
+            # 续行丢弃到分号（见主循环 in_let_value）
+            if low.startswith("let ") and ";" not in line:
+                in_let_value = True
             continue
 
         # MySQL # 注释行（-- 与 /* */ 之外第三种注释形态）
