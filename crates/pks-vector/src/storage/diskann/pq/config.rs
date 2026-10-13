@@ -26,7 +26,14 @@ impl PqConfig {
     pub fn new(dim: usize, num_subspaces: usize, metric: DistanceMetric) -> Self {
         PqConfig {
             num_subspaces: num_subspaces.min(dim),
-            centroids_per_subspace: 256,
+            // 56-🟢-6 架构战役 16bit 码字：段内质心数可配（默认 256=u8 码，
+            // env SIFT1M_DISKANN_CENT 提至 65536=u16 码需配合 u16 码存储——
+            // VamanaNode.pq_code 与 distance 签名已 u16 化，两档共存）。
+            centroids_per_subspace: std::env::var("SIFT1M_DISKANN_CENT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|&c| (1..=65536).contains(&c))
+                .unwrap_or(256),
             kmeans_iters: default_kmeans_iters(),
             dim,
             metric_code: match metric {

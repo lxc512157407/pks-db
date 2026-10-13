@@ -12,7 +12,7 @@ use std::collections::{BinaryHeap, HashSet};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VamanaNode {
     pub id: u64,
-    pub pq_code: Vec<u8>,
+    pub pq_code: Vec<u16>,
     pub neighbors: Vec<u32>,
 }
 
@@ -182,7 +182,7 @@ impl VamanaGraph {
             .collect()
     }
 
-    fn search_with_pq(&self, query_code: &[u8], k: usize) -> Vec<(u32, f32)> {
+    fn search_with_pq(&self, query_code: &[u16], k: usize) -> Vec<(u32, f32)> {
         let n = self.nodes.len();
         if n == 0 {
             return vec![];

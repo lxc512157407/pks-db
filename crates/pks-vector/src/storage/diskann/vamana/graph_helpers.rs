@@ -149,7 +149,7 @@ impl VamanaGraph {
     /// 根据度量类型（L2/InnerProduct/Cosine）查表计算两个 PQ 编码的距离。
     /// 审计21 🔴-1: 原代码仅 metric_code==2(IP) 走点积，Cosine(0) 误落 L2 平方差。
     /// 修：非 L2（Cosine+IP）走点积；仅 L2(1) 走平方差。归一化后 Cosine≡IP。
-    pub(crate) fn pq_distance(&self, code_a: &[u8], code_b: &[u8]) -> f32 {
+    pub(crate) fn pq_distance(&self, code_a: &[u16], code_b: &[u16]) -> f32 {
         let num_subspaces = self.pq_codec.config.num_subspaces;
         let sub_dim = self.pq_codec.config.sub_dim();
         if self.config.metric_code != 1 {

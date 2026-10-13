@@ -69,7 +69,7 @@ impl PqCodec {
     ///   小于 dim 返回空 Vec；大于 dim 时 `&vector[offset..offset + sub_dim]`
     ///   正常切片（不读取超出 dim 的部分）。精确相等检查非必需。
     /// - 修复方向：无需修复。
-    pub fn encode(&self, vector: &[f32]) -> Vec<u8> {
+    pub fn encode(&self, vector: &[f32]) -> Vec<u16> {
         if !self.trained || self.config.num_subspaces == 0 || vector.len() < self.config.dim {
             return Vec::new();
         }
@@ -93,7 +93,7 @@ impl PqCodec {
             let Some(sub_vec) = vector.get(offset..offset + sub_dim) else {
                 continue;
             };
-            let mut best_id = 0u8;
+            let mut best_id = 0u16;
             // IP 场景找最大点积；L2 场景找最小距离
             let mut best_score: f32 = if is_inner_product { f32::MIN } else { f32::MAX };
             for (cid, centroid) in self
@@ -103,7 +103,7 @@ impl PqCodec {
                 .flatten()
                 .enumerate()
             {
-                if cid >= 256 {
+                if cid >= self.config.centroids_per_subspace || cid > u16::MAX as usize {
                     break;
                 }
                 let score: f32 = if is_inner_product {
@@ -126,7 +126,7 @@ impl PqCodec {
                 };
                 if better {
                     best_score = score;
-                    best_id = cid as u8;
+                    best_id = cid as u16;
                 }
             }
             code.push(best_id);
@@ -135,7 +135,7 @@ impl PqCodec {
     }
 
     /// Batch encode
-    pub fn encode_batch(&self, vectors: &[Vec<f32>]) -> Vec<Vec<u8>> {
+    pub fn encode_batch(&self, vectors: &[Vec<f32>]) -> Vec<Vec<u16>> {
         vectors.iter().map(|v| self.encode(v)).collect()
     }
 
@@ -144,7 +144,7 @@ impl PqCodec {
     /// B100 全局修复（铁律 8）：非法量化码必须返回最大距离 f32::MAX，
     /// 使损坏向量不参与近邻排序。原实现静默跳过 → total_dist=0.0（最相似），
     /// 导致损坏数据被错误地排在最前。
-    pub fn asymmetric_distance(&self, query: &[f32], code: &[u8]) -> f32 {
+    pub fn asymmetric_distance(&self, query: &[f32], code: &[u16]) -> f32 {
         if !self.trained || self.config.num_subspaces == 0 || query.len() < self.config.dim {
             return f32::MAX;
         }
@@ -202,7 +202,7 @@ impl PqCodec {
     /// 内积距离的非对称距离估计（-dot product）
     ///
     /// 调用方已通过 asymmetric_distance 的 B100 检查，此处无需重复校验。
-    fn asymmetric_distance_ip(&self, query: &[f32], code: &[u8]) -> f32 {
+    fn asymmetric_distance_ip(&self, query: &[f32], code: &[u16]) -> f32 {
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let mut total_dot = 0.0f32;
@@ -282,7 +282,7 @@ impl PqCodec {
     }
 
     /// Fast distance estimate using precomputed table
-    pub fn distance_with_table(table: &[Vec<f32>], code: &[u8]) -> f32 {
+    pub fn distance_with_table(table: &[Vec<f32>], code: &[u16]) -> f32 {
         let mut total = 0.0f32;
         for (s, &cid) in code.iter().enumerate() {
             if let Some(sub_table) = table.get(s) {
@@ -365,7 +365,7 @@ mod pq_codec_tests {
         let codec = trained_l2_codec(8, 4, 50);
         let q = vec![0.0f32; 8];
         // 码长不足（take(num_subspaces) 只看前 2 位时合法——此处用空码验证防御）
-        let short_code = vec![0u8, 0];
+        let short_code = vec![0u16, 0];
         // 空码：take(4) 空转 → total 0.0（与实现一致），非法形态验证用未训练态
         let _ = codec.asymmetric_distance(&q, &short_code);
 
@@ -547,13 +547,13 @@ mod pq_proptests {
                 book.truncate(shrink_to);
             }
             // 码值 == 截短后长度即越界（合法索引 0..shrink_to-1）
-            let mut code = vec![0u8; num_sub];
-            code[idx] = shrink_to as u8;
+            let mut code = vec![0u16; num_sub];
+            code[idx] = shrink_to as u16;
             let d = codec.asymmetric_distance(&vec![0.0; dim], &code);
             proptest::prop_assert_eq!(d, f32::MAX, "B100: 越界码必须返回 MAX 排除出近邻");
 
             // 短码：部分距离语义，不 panic
-            let _ = codec.asymmetric_distance(&vec![0.0; dim], &[0u8]);
+            let _ = codec.asymmetric_distance(&vec![0.0; dim], &[0u16]);
         });
     }
 }

@@ -889,7 +889,7 @@ fn pq_asymmetric_distance_untrained_codec_returns_max() {
 
     // Act — 未训练时 asymmetric_distance 应安全降级
     let query: Vec<f32> = vec![1.0; dim];
-    let dist = codec.asymmetric_distance(&query, &[0u8, 0]);
+    let dist = codec.asymmetric_distance(&query, &[0u16, 0]);
 
     // Assert
     assert_eq!(
@@ -904,7 +904,7 @@ fn pq_asymmetric_distance_untrained_codec_returns_max() {
 fn pq_distance_with_table_truncated_code_sums_partial() {
     let table = vec![vec![1.0, 2.0, 3.0], vec![10.0, 20.0, 30.0]];
     // 码只有 1 字节（第二个子空间缺失）
-    let truncated_code = vec![1u8];
+    let truncated_code = vec![1u16];
 
     let total = PqCodec::distance_with_table(&table, &truncated_code);
 
@@ -927,7 +927,7 @@ fn pq_encode_batch_consistent_with_single() {
     codec.train(&vectors);
 
     let batch = codec.encode_batch(&vectors);
-    let single: Vec<Vec<u8>> = vectors.iter().map(|v| codec.encode(v)).collect();
+    let single: Vec<Vec<u16>> = vectors.iter().map(|v| codec.encode(v)).collect();
 
     assert_eq!(batch.len(), single.len(), "批量编码数量应与逐个编码一致");
     for (i, (b, s)) in batch.iter().zip(single.iter()).enumerate() {
