@@ -93,6 +93,15 @@ impl GpuContext {
         if dim == 0 {
             return Err("batch_distance_l2_pipelined: dim must be > 0".to_string());
         }
+        // BUG-15 GPU 面补齐（2026-10-13）：未对齐拒——与 batch_distance_l2/
+        // CPU 路径的"未对齐拒"语义对齐（残行混算防护）。
+        if !data.len().is_multiple_of(dim) {
+            return Err(format!(
+                "batch_distance_l2_pipelined: data length {} not a multiple of dim {}",
+                data.len(),
+                dim
+            ));
+        }
         let total_count = data.len() / dim;
         if total_count == 0 {
             return Ok(vec![]);

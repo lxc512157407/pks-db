@@ -87,6 +87,17 @@ impl GpuContext {
                 dim
             ));
         }
+        // BUG-15 GPU 面补齐（2026-10-13）：data.len() 非 dim 倍数时 count 向下
+        // 取整会把残行混算（与 CPU 路径 batch_distance_cpu 的"未对齐拒"语义
+        // 分叉——夜巡 GPU 机器上 boundary_matrix 恒红实锤）。回退语义与 dim=0
+        // 同构：Err → 调用方回退 CPU 防护版。
+        if !data.len().is_multiple_of(dim) {
+            return Err(format!(
+                "GPU batch_distance_l2: data length {} not a multiple of dim {}",
+                data.len(),
+                dim
+            ));
+        }
         let count = data.len() / dim;
         if count == 0 {
             return Ok(vec![]);
@@ -141,6 +152,14 @@ impl GpuContext {
             return Err(format!(
                 "GPU batch_distance_cosine: query length {} < dim {}",
                 query.len(),
+                dim
+            ));
+        }
+        // BUG-15 GPU 面补齐：同 batch_distance_l2（未对齐拒，与 CPU 语义对齐）。
+        if !data.len().is_multiple_of(dim) {
+            return Err(format!(
+                "GPU batch_distance_cosine: data length {} not a multiple of dim {}",
+                data.len(),
                 dim
             ));
         }
@@ -204,6 +223,14 @@ impl GpuContext {
     ) -> Result<Vec<f32>, String> {
         if dim == 0 {
             return Err("batch_distance_l2_chunked: dim must be > 0".to_string());
+        }
+        // BUG-15 GPU 面补齐：同 batch_distance_l2（未对齐拒，与 CPU 语义对齐）。
+        if !data.len().is_multiple_of(dim) {
+            return Err(format!(
+                "batch_distance_l2_chunked: data length {} not a multiple of dim {}",
+                data.len(),
+                dim
+            ));
         }
         let total_count = data.len() / dim;
         if total_count == 0 {
