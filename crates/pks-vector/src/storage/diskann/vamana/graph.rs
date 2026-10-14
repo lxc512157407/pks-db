@@ -16,7 +16,7 @@ pub struct VamanaNode {
     pub neighbors: Vec<u32>,
 }
 
-/// Vamana graph index - single-layer directed graph for disk-friendly ANN search
+    /// Vamana graph index - single-layer directed graph for disk-friendly ANN search
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VamanaGraph {
     pub(crate) nodes: Vec<VamanaNode>,
@@ -29,6 +29,11 @@ pub struct VamanaGraph {
     /// 起束——查询感知的动态入口，与 ENTRIES 的静态散布入口本质不同。
     #[serde(default)]
     pub(crate) cluster_medoids: Vec<u32>,
+    /// 56-🟢-10 上层图边（可选）：medoid 间稀疏图邻接（下标对 cluster_medoids）。
+    /// 空 = 未启用。上层贪心是"走路"不是线性扫——相邻 medoid 边提供连续
+    /// 下降路径（HNSW 上层同构）；底层束从上层终点 medoid 起跳。
+    #[serde(default)]
+    pub(crate) medoid_edges: Vec<Vec<u32>>,
 }
 
 impl VamanaGraph {
@@ -40,6 +45,7 @@ impl VamanaGraph {
             config,
             pq_codec,
             cluster_medoids: Vec::new(),
+            medoid_edges: Vec::new(),
         }
     }
 
@@ -192,6 +198,7 @@ impl VamanaGraph {
             config,
             pq_codec: codec,
             cluster_medoids: Vec::new(),
+            medoid_edges: Vec::new(),
         })
     }
 
@@ -659,7 +666,54 @@ impl VamanaGraph {
         // 56-🟢-9 层级粗定位（SIFT1M_DISKANN_HIER=1 且 medoids 已建）：
         // 线性扫 C 个簇 medoid 的 PQ 距离，最近者作入口——查询感知的动态
         // 入口，替代固定 medoid。C≈√N，粗扫代价微秒级。
+        // 56-🟢-10 上层图贪心（SIFT1M_DISKANN_HIER_EDGE=1 且 medoid_edges 已建）：
+        // 上层"走路"替代线性扫——贪心走 medoid 边到上层局部最近（连续下降
+        // 路径，HNSW 上层同构），底层束从终点 medoid 起跳。长程边的落点。
         let hier = std::env::var("SIFT1M_DISKANN_HIER").as_deref() == Ok("1");
+        let hier_edge = std::env::var("SIFT1M_DISKANN_HIER_EDGE").as_deref() == Ok("1");
+        let med_dq = |idx: u32| -> f32 {
+            self.nodes
+                .get(idx as usize)
+                .map_or(f32::MAX, |nd| PqCodec::distance_with_table(&dist_table, &nd.pq_code))
+        };
+        let entry = if hier_edge && !self.medoid_edges.is_empty() {
+            // 上层贪心：起点 = 当前 entry_point 所属最近 medoid 的下标
+            let c = self.cluster_medoids.len();
+            let start = (0..c)
+                .min_by(|&a, &b| {
+                    med_dq(self.cluster_medoids[a])
+                        .partial_cmp(&med_dq(self.cluster_medoids[b]))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0);
+            let mut cur = start;
+            let mut cur_d = med_dq(self.cluster_medoids[cur]);
+            let mut visited_up: std::collections::HashSet<u32> = std::collections::HashSet::new();
+            visited_up.insert(cur as u32);
+            loop {
+                let mut moved = false;
+                if let Some(nbs) = self.medoid_edges.get(cur) {
+                    for &nb in nbs {
+                        if (nb as usize) >= c || !visited_up.insert(nb) {
+                            continue;
+                        }
+                        let d = med_dq(self.cluster_medoids[nb as usize]);
+                        if d < cur_d {
+                            cur_d = d;
+                            cur = nb as usize;
+                            moved = true;
+                            break; // 贪心：接受首个改进（beam 变体在 C 小时收益边际）
+                        }
+                    }
+                }
+                if !moved {
+                    break;
+                }
+            }
+            self.cluster_medoids[cur]
+        } else {
+            self.entry_point
+        };
         let num_entries = std::env::var("SIFT1M_DISKANN_ENTRIES")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -673,10 +727,7 @@ impl VamanaGraph {
                 if (med as usize) >= n {
                     continue;
                 }
-                let d = self
-                    .nodes
-                    .get(med as usize)
-                    .map_or(f32::MAX, |nd| PqCodec::distance_with_table(&dist_table, &nd.pq_code));
+                let d = med_dq(med);
                 if d < best_d {
                     best_d = d;
                     best_medoid = med;
@@ -685,15 +736,13 @@ impl VamanaGraph {
             merged.extend(self.beam_query_from_entry(&dist_table, best_medoid, k));
         } else {
             for e in 0..num_entries {
-                let entry = if e == 0 {
-                    self.entry_point
-                } else {
+                let ent = if e == 0 { entry } else {
                     ((e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) % n as u64) as u32
                 };
-                if (entry as usize) >= n {
+                if (ent as usize) >= n {
                     continue;
                 }
-                merged.extend(self.beam_query_from_entry(&dist_table, entry, k));
+                merged.extend(self.beam_query_from_entry(&dist_table, ent, k));
             }
         }
         merged.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -827,6 +876,50 @@ impl VamanaGraph {
         medoids.sort_unstable();
         medoids.dedup();
         self.cluster_medoids = medoids;
+    }
+
+    /// 56-🟢-10 构建上层图边：medoid 间稀疏图。每 medoid 取码空间最近 K 个
+    /// medoid 为邻（K 钳 [4,32] 默认 16），双向对称化。C≈1000 @1M，构建
+    /// 代价 O(C²·M) ≈ 3200 万段距离，秒级。这是"长程边"的落点——底层
+    /// Vamana 图无跨盆地边，上层 medoid 边补上跨簇通路。
+    pub fn build_medoid_edges(&mut self, k_upper: usize) {
+        let c = self.cluster_medoids.len();
+        if c == 0 {
+            self.medoid_edges.clear();
+            return;
+        }
+        let m = self.pq_codec.config.num_subspaces;
+        let k = k_upper.clamp(4, 32).min(c - 1);
+        let mut edges: Vec<Vec<u32>> = vec![Vec::with_capacity(k); c];
+        for i in 0..c {
+            let code_i = &self.nodes[self.cluster_medoids[i] as usize].pq_code;
+            // 线性扫全 medoid 取 top-k（C 小，可承受；避免堆复杂度）
+            let mut cand: Vec<(f32, u32)> = Vec::with_capacity(c);
+            for j in 0..c {
+                if i == j {
+                    continue;
+                }
+                let code_j = &self.nodes[self.cluster_medoids[j] as usize].pq_code;
+                let mut d = 0.0f32;
+                for s in 0..m {
+                    if let (Some(&a), Some(&b)) = (code_i.get(s), code_j.get(s)) {
+                        d += self.code_pair_dist(s, a, b);
+                    }
+                }
+                cand.push((d, j as u32));
+            }
+            cand.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            edges[i] = cand.into_iter().take(k).map(|(_, j)| j).collect();
+        }
+        // 双向对称化：保证上层贪心从任意 medoid 可达全上层
+        let mut sym = vec![std::collections::HashSet::new(); c];
+        for i in 0..c {
+            for &j in &edges[i] {
+                sym[i].insert(j);
+                sym[j as usize].insert(i as u32);
+            }
+        }
+        self.medoid_edges = sym.into_iter().map(|s| s.into_iter().collect()).collect();
     }
 
     /// 码对段距离：段 s 上码 a 与码 b 的质心间欧氏距离（平方和，跨段可加）

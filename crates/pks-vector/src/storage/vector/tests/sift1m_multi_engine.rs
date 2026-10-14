@@ -278,7 +278,12 @@ fn test_sift1m_diskann_recall() {
     }
     // 56-🟢-9 层级入口层（SIFT1M_DISKANN_HIER=1）：码空间 k-means 簇 medoid
     // 构建（1M 档 C≈1000，构建 ~秒级），查询时粗定位最近 medoid 作入口
-    if std::env::var("SIFT1M_DISKANN_HIER").as_deref() == Ok("1") {
+    // 56-🟢-10 上层图边（SIFT1M_DISKANN_HIER_EDGE=1）：medoid 间真建边
+    //（SIFT1M_DISKANN_K_UPPER 默认 16），查询时上层贪心走路至近查询 medoid
+    // 再起底层束——长程边落点，HNSW 上层同构
+    if std::env::var("SIFT1M_DISKANN_HIER").as_deref() == Ok("1")
+        || std::env::var("SIFT1M_DISKANN_HIER_EDGE").as_deref() == Ok("1")
+    {
         let t_med = std::time::Instant::now();
         index.graph.build_cluster_medoids();
         eprintln!(
@@ -286,6 +291,19 @@ fn test_sift1m_diskann_recall() {
             index.graph.cluster_medoids.len(),
             t_med.elapsed().as_secs_f64()
         );
+        if std::env::var("SIFT1M_DISKANN_HIER_EDGE").as_deref() == Ok("1") {
+            let k_upper = std::env::var("SIFT1M_DISKANN_K_UPPER")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(16);
+            let t_edge = std::time::Instant::now();
+            index.graph.build_medoid_edges(k_upper);
+            eprintln!(
+                "[sift1m-diskann] 上层图边构建完成 K={}（{:.1}s）",
+                k_upper,
+                t_edge.elapsed().as_secs_f64()
+            );
+        }
     }
     eprintln!(
         "[sift1m-diskann] build 完成 {} 条，用时 {:.1}s（cache_hit={cache_hit}）",
