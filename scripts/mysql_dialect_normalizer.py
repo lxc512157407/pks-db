@@ -501,6 +501,12 @@ def normalize_sql(sql: str) -> str:
     #     （数值列报 requires Binary）。DF hex() 现已可用（探针 hex('abc')/
     #     hex(255) 双过），MySQL HEX 与 DF hex 语义同（参数转十六进制文本）。
     s = re.sub(r'\bHEX\s*\(', 'hex(', s, flags=re.IGNORECASE)
+    # v1.14（B64，2026-10-14）：LIKE 语境 hex literal → unhex('...')——MySQL 0x 串
+    # 是二进制串（与 Utf8 列 LIKE 合法），DF 解析 0x.. 为 Int64 →
+    # "There isn't a common type Utf8/Int64 in LIKE"（v17 台账 46 采样主宗）。
+    # 只动 LIKE 语境：算术/等值语境 hex literal 保持数值语义（0xff+1 探针过）。
+    s = re.sub(r"\b(like|not\s+like)\s+0[xX]([0-9a-fA-F]+)", r"\1 unhex('\2')", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b0[xX]([0-9a-fA-F]+)\s+(like|not\s+like)\b", r"unhex('\1') \2", s, flags=re.IGNORECASE)
     s = re.sub(r'\bSHA2\s*\(\s*([^,()]+)\s*,\s*(?:224|256|384|512)\s*\)', r'sha256(\1)', s, flags=re.IGNORECASE)
     # v1.9（B52，2026-10-12）：类型强制面小族四件套（v8 台账 coerce 采样
     # now/from_unixtime/regexp_replace/regexp_instr 合计 42 条静态普查）：
