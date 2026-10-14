@@ -646,17 +646,52 @@ impl VamanaGraph {
         if (self.entry_point as usize) >= n {
             return vec![];
         }
-        let l = self.config.beam_width.max(k);
+        // 56-🟢-8 多入口（与 search_with_pq 同构）：SIFT1M_DISKANN_ENTRIES
+        // 默认 1=单入口原行为；>1 时黄金比例散布额外入口，独立束合并。
         let dist_table = self.pq_codec.distance_table(query);
+        let num_entries = std::env::var("SIFT1M_DISKANN_ENTRIES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&e| e >= 1)
+            .unwrap_or(1usize);
+        let mut merged: Vec<(u32, f32)> = Vec::with_capacity(k * num_entries);
+        for e in 0..num_entries {
+            let entry = if e == 0 {
+                self.entry_point
+            } else {
+                ((e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) % n as u64) as u32
+            };
+            if (entry as usize) >= n {
+                continue;
+            }
+            merged.extend(self.beam_query_from_entry(&dist_table, entry, k));
+        }
+        merged.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        merged.dedup_by(|a, b| a.0 == b.0);
+        merged.truncate(k);
+        // 修复（2026-10-02）同源：显式距离升序，最近优先（ANN top-k 惯例）
+        merged
+            .into_iter()
+            .filter_map(|(idx, d)| {
+                // B13: 防御残留越界 idx
+                self.nodes.get(idx as usize).map(|node| (node.id, d))
+            })
+            .collect()
+    }
+
+    /// 查询侧单入口贪心束（distance_table 口径）：56-🟢-8 从 search 提出，
+    /// 多入口时逐入口调用后合并。束体与原 search 实现逐行一致。
+    fn beam_query_from_entry(&self, dist_table: &[Vec<f32>], entry: u32, k: usize) -> Vec<(u32, f32)> {
+        let n = self.nodes.len();
+        let l = self.config.beam_width.max(k);
         let mut visited = HashSet::new();
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
         let mut candidates: BinaryHeap<(OrderedFloat, u32)> = BinaryHeap::new();
-        let entry = self.entry_point;
         let entry_dist = self
             .nodes
             .get(entry as usize)
             .map_or(f32::MAX, |node| {
-                PqCodec::distance_with_table(&dist_table, &node.pq_code)
+                PqCodec::distance_with_table(dist_table, &node.pq_code)
             });
         visited.insert(entry);
         candidates.push((OrderedFloat(-entry_dist), entry));
@@ -683,7 +718,7 @@ impl VamanaGraph {
                         .nodes
                         .get(nb as usize)
                         .map_or(f32::MAX, |n| {
-                            PqCodec::distance_with_table(&dist_table, &n.pq_code)
+                            PqCodec::distance_with_table(dist_table, &n.pq_code)
                         });
                     if best.len() < l || nb_dist < self.best_max_dist(&best) {
                         candidates.push((OrderedFloat(-nb_dist), nb));
@@ -699,17 +734,13 @@ impl VamanaGraph {
         // 产出的是内部元组升序 = -dist 升序 = **距离降序**（最远优先），与
         // ANN top-k 惯例（最近优先）相反——diskann_build_multiple_search_topk
         // 断言 results[0] 应为最近邻时实锤。改为按距离显式升序排序。
-        let mut results: Vec<(u64, f32)> = best
+        best.into_sorted_vec()
             .into_iter()
-            .filter_map(|std::cmp::Reverse((OrderedFloat(d), idx))| {
-                // B13: 防御 best heap 中残留的越界 idx
-                self.nodes.get(idx as usize).map(|node| (node.id, -d))
-            })
-            .collect();
-        results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        // 56-🟠-4：best 按 L(≥k) 维护，返回前截到 k（原实现 L≡k 无需截断）
-        results.truncate(k);
-        results
+            .map(|std::cmp::Reverse((OrderedFloat(d), idx))| (idx, -d))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .take(k)
+            .collect()
     }
 
     pub fn len(&self) -> usize {
