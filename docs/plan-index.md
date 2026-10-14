@@ -61,7 +61,7 @@
 | plan55-superset-runner.md | 超集 Runner：sqllogictest-rs 基座 | planned | - | 2026-09-26 | |
 | plan56-resp-big-zset-pax.md | 大 ZSet PAX 化 | planned | - | 2026-09-22 | BATCH-29 遗留立项 |
 | plan57-sweep-isolation.md | sweep 跨文件状态泄漏与 @all 挂死排查 | planned | - | 2026-09-25 | B20~B33 十次观测立项 |
-| plan58-crypto-sm9-batch-pairing.md | SM9 数学合并批量配对 | planned | - | 2026-09-26 | 密码学专项 |
+| plan58-crypto-sm9-batch-pairing.md | SM9 数学合并批量配对 | done | a49d64a72 | 2026-10-14 | 全案结案（2026-09-26，文件头自证）：候选 D `batch_verify_signatures_cached` 落地，SM9 全域回归 69/69；登记行 2026-10-14 核准回填（原 planned 系未核验非未做） |
 | plan59-columnar-vector-fullchain.md | 列存 VECTOR 列全链工程 | planned | - | 2026-09-25 | |
 | plan60-sql-standard-gap-remediation.md | SQL 标准覆盖缺口收编（实施） | in-progress | - | 2026-10-09 | §9.3.8 pgvector 二波入库（359/361），plan 仍 in-progress（其余 G 项） |
 | plan61-universal-db-final-gaps.md | 通用数据库最终残缺补充 | in-progress | - | 2026-10-08 | §六 收口中（0dde234cc / 5bfc500ee） |

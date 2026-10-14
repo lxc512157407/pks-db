@@ -413,3 +413,110 @@ pub fn rewrite_order_by_all(sql: &str) -> String {
     }
     rendered
 }
+
+/// 剥聚合函数内 ORDER BY 子句（2026-10-14，duckdb group_by.test panic 根修）。
+///
+/// 形态：`count(bar ORDER BY foo DESC)` —— DuckDB 语法，ORDER BY 只影响
+/// order-sensitive 聚合（list/string_agg 族）；对 count/sum/avg/min/max 是
+/// no-op。DF 55.1 的 sql-to-plan 把聚合内 ORDER BY 的表达式**作为附加参数**
+/// 传给聚合 UDF → count 的 GroupsAccumulator 拿到 2 参命中上游断言
+/// `single argument to update_batch`（count.rs:655）**panic**（有 GROUP BY
+/// 走 GroupsAccumulator 才触发；无 GROUP BY 走普通 Accumulator 不炸）。
+/// panic 不可 catch（进程级），文本层剥除是唯一挂点——与 rewrite_order_by_all
+/// 同款 parse→AST 改写→Display 渲染。
+///
+/// 语义论证：order-sensitive 聚合（array_agg/list/string_agg）在 PKS 引擎
+/// 本就未收编（报 Invalid function），剥 ORDER BY 不改变任何已收编聚合的
+/// 结果；count(x ORDER BY y) ≡ count(x)。
+pub fn rewrite_strip_agg_order_by(sql: &str) -> String {
+    use sqlparser::ast::{Expr, FunctionArguments, VisitMut, VisitorMut};
+    // 快路径：无 ORDER BY 直接返回（零扰动）
+    if !sql.to_ascii_uppercase().contains("ORDER BY") {
+        return sql.to_string();
+    }
+    let Ok(mut stmts) = parse_sql(sql) else {
+        return sql.to_string();
+    };
+    struct StripAggOrderBy;
+    impl VisitorMut for StripAggOrderBy {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &mut Expr) -> std::ops::ControlFlow<()> {
+            if let Expr::Function(f) = expr {
+                if let FunctionArguments::List(list) = &mut f.args {
+                    // 只剥聚合函数（order-sensitive 聚合本就未收编，见函数头
+                    // 语义论证；非聚合函数不受影响）
+                    const AGG_FNS: &[&str] = &[
+                        "count", "sum", "avg", "min", "max", "median", "stddev",
+                        "stddev_pop", "stddev_samp", "var", "var_pop", "var_samp",
+                        "variance", "bit_and", "bit_or", "bool_and", "bool_or",
+                        "first_value", "last_value", "nth_value",
+                    ];
+                    let name = f.name.to_string().to_ascii_lowercase();
+                    if AGG_FNS.contains(&name.as_str()) {
+                        list.clauses.retain(|c| {
+                            !matches!(c, sqlparser::ast::FunctionArgumentClause::OrderBy(_))
+                        });
+                    }
+                }
+            }
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+    for stmt in stmts.iter_mut() {
+        let _ = stmt.visit(&mut StripAggOrderBy);
+    }
+    let rendered = stmts
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>()
+        .join(";\n");
+    rendered
+}
+
+#[cfg(test)]
+mod strip_agg_order_by_tests {
+    use super::rewrite_strip_agg_order_by;
+
+    /// duckdb group_by.test:59 panic 根修回归钉：count(bar ORDER BY foo DESC)
+    /// 的 ORDER BY 必须剥掉（DF 55.1 把它当附加参数 → GroupsAccumulator
+    /// 断言 panic，进程级不可 catch）。
+    #[test]
+    fn count_order_by_stripped() {
+        let out = rewrite_strip_agg_order_by(
+            "SELECT count(bar order by foo desc), count(bar) FROM t GROUP BY bar",
+        );
+        let upper = out.to_uppercase();
+        assert!(!upper.contains("ORDER BY FOO"), "{out}");
+        assert!(upper.contains("COUNT(BAR)"), "{out}");
+        // GROUP BY 保留（查询级 ORDER BY 不动）
+        assert!(upper.contains("GROUP BY BAR"), "{out}");
+    }
+
+    /// 查询级 ORDER BY 不受影响（只剥聚合体内子句）。
+    #[test]
+    fn query_level_order_by_kept() {
+        let out = rewrite_strip_agg_order_by("SELECT count(bar) FROM t ORDER BY bar DESC");
+        assert!(
+            out.to_uppercase().contains("ORDER BY BAR"),
+            "查询级 ORDER BY 保留: {out}"
+        );
+    }
+
+    /// 无 ORDER BY 快路径：零扰动（字节相同）。
+    #[test]
+    fn no_order_by_passthrough() {
+        let sql = "SELECT sum(v) FROM t";
+        assert_eq!(rewrite_strip_agg_order_by(sql), sql);
+    }
+
+    /// list_agg 等 order-sensitive 聚合不在剥除白名单（语义面保护——
+    /// 虽未收编，改写不得越权）。Display 会规范化大小写，语义判等即可。
+    #[test]
+    fn order_sensitive_agg_kept() {
+        let out = rewrite_strip_agg_order_by("SELECT list_agg(bar order by foo) FROM t");
+        assert!(
+            out.to_uppercase().contains("ORDER BY FOO"),
+            "list_agg 的 ORDER BY 不得剥: {out}"
+        );
+    }
+}

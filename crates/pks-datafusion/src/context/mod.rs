@@ -54,6 +54,7 @@ pub struct PksSessionContext {
 mod ctor;
 pub use ctor::*;
 mod information_schema_ext;
+mod pg_catalog_ext;
 mod external;
 mod external_lifecycle;
 mod external_meta;

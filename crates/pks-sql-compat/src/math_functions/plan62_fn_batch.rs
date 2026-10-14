@@ -464,9 +464,21 @@ mod plan62_fn_impl {
                         });
                     }
                     "space" => {
-                        // MySQL SPACE(n)：n 个空格；n<1 → 空串；NULL → NULL
+                        // MySQL SPACE(n)：n 个空格；n<1 → 空串；NULL → NULL。
+                        // max_allowed_packet 守卫（2026-10-14，func_str.slt 实锚）：
+                        // space(4294967295) 物化 4GB 字符串 → arrow StringArray
+                        // i32 offset 溢出 panic（offset.rs:167）——与 repeat() 的
+                        // BATCH-49 崩溃同族，超限报错而非物化（64MiB 同口径）。
+                        const SPACE_MAX_OUT_BYTES: i64 = 64 * 1024 * 1024;
                         let n = i64_of(&scalar_at(&rows, 0, i));
-                        texts.push(n.map(|n| " ".repeat(n.max(0) as usize)));
+                        texts.push(n.map(|n| {
+                            if n > SPACE_MAX_OUT_BYTES {
+                                return Err(DataFusionError::Execution(format!(
+                                    "space() result of {n} bytes exceeds max_allowed_packet ({SPACE_MAX_OUT_BYTES} bytes)"
+                                )));
+                            }
+                            Ok(" ".repeat(n.max(0) as usize))
+                        }).transpose()?);
                     }
                     "quote" => {
                         let s = text_of(&scalar_at(&rows, 0, i));
@@ -887,6 +899,62 @@ mod sha2_nist_tests {
                 "NIST SHA224(x'FF') 向量"
             ),
             o => panic!("unexpected: {o:?}"),
+        }
+    }
+
+    /// space() max_allowed_packet 守卫回归钉（2026-10-14，func_str.slt:1836
+    /// 实锚）：space(4294967295) 无守卫物化 4GB 字符串 → arrow StringArray
+    /// i32 offset 溢出 panic——修复后须报 max_allowed_packet 语义错误，
+    /// 与 repeat() BATCH-49 崩溃钉同族。
+    #[test]
+    fn space_huge_count_errors_not_allocates() {
+        let udf = Plan62FnBatchUdf::new("space");
+        let args = ScalarFunctionArgs {
+            args: vec![ColumnarValue::Scalar(ScalarValue::Int64(Some(4_294_967_295)))],
+            arg_fields: vec![],
+            number_rows: 1,
+            return_field: std::sync::Arc::new(datafusion::arrow::datatypes::Field::new(
+                "o",
+                datafusion::arrow::datatypes::DataType::Utf8,
+                true,
+            )),
+            config_options: std::sync::Arc::new(datafusion::config::ConfigOptions::default()),
+        };
+        let err = udf
+            .invoke_with_args(args)
+            .expect_err("space(4294967295) 超限必须报错（max_allowed_packet）");
+        assert!(
+            err.to_string().contains("max_allowed_packet"),
+            "错误须为 max_allowed_packet 语义: {err}"
+        );
+    }
+
+    /// space() 正常档回归：小 n 与负数/零语义不被守卫误伤。
+    #[test]
+    fn space_normal_and_negative_semantics_kept() {
+        let udf = Plan62FnBatchUdf::new("space");
+        for (n, expect) in [(3i64, "   "), (0, ""), (-1, "")] {
+            let args = ScalarFunctionArgs {
+                args: vec![ColumnarValue::Scalar(ScalarValue::Int64(Some(n)))],
+                arg_fields: vec![],
+                number_rows: 1,
+                return_field: std::sync::Arc::new(
+                    datafusion::arrow::datatypes::Field::new(
+                        "o",
+                        datafusion::arrow::datatypes::DataType::Utf8,
+                        true,
+                    ),
+                ),
+                config_options: std::sync::Arc::new(
+                    datafusion::config::ConfigOptions::default(),
+                ),
+            };
+            match udf.invoke_with_args(args).expect("invoke") {
+                ColumnarValue::Scalar(ScalarValue::Utf8(Some(s))) => {
+                    assert_eq!(s, expect, "space({n})")
+                }
+                o => panic!("unexpected: {o:?}"),
+            }
         }
     }
 }

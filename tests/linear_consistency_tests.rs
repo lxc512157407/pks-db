@@ -178,6 +178,7 @@ impl StorageBackend for ReadableStorage {
             snapshot: std::collections::HashMap::new(),
             begin_ts: 0,
             commit_ts: None,
+            isolation_level: Default::default(),
         })
     }
     fn commit(&self, _: &str) -> pks_db::error::PksResult<()> {

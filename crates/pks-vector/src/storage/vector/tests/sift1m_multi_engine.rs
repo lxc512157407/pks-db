@@ -233,10 +233,51 @@ fn test_sift1m_diskann_recall() {
     {
         index.graph.config.optimize_rounds = Some(rounds);
     }
+    // 56-🟢-8 图缓存（实验基建）：SIFT1M_DISKANN_GRAPH_CACHE=路径。存在则
+    // 载入跳过 build（12722s 级只烧一次，搜索侧杠杆实验降到分钟级）；不存在
+    // 则 build 后存出。缓存命中要求 R/REFINE 等 build 侧参数一致——header
+    // 校验 M/CENT/节点数，配置漂移由调用方保证（同名缓存只配同参实验）。
+    let cache_path = std::env::var("SIFT1M_DISKANN_GRAPH_CACHE").ok();
+    let mut cache_hit = false;
+    if let Some(cp) = &cache_path {
+        if std::path::Path::new(cp).exists() {
+            let t_load = std::time::Instant::now();
+            match crate::storage::diskann::vamana::VamanaGraph::load_graph_cache(
+                std::path::Path::new(cp),
+                index.graph.config.clone(),
+            ) {
+                Ok(g) => {
+                    index.graph = g;
+                    cache_hit = true;
+                    eprintln!(
+                        "[sift1m-diskann] 图缓存命中 {}，载入 {:.1}s（跳过 build）",
+                        cp,
+                        t_load.elapsed().as_secs_f64()
+                    );
+                }
+                Err(e) => eprintln!("[sift1m-diskann] 图缓存载入失败({e})，回退全量 build"),
+            }
+        }
+    }
     let t_build = std::time::Instant::now();
-    index.build(&vectors);
+    if !cache_hit {
+        index.build(&vectors);
+        if let Some(cp) = &cache_path {
+            match index
+                .graph
+                .save_graph_cache(std::path::Path::new(cp))
+            {
+                Ok(()) => eprintln!("[sift1m-diskann] 图缓存已存出 {cp}"),
+                Err(e) => eprintln!("[sift1m-diskann] 图缓存存出失败({e})"),
+            }
+        }
+    } else {
+        // 缓存命中跳过 build，但 rerank 依赖 index.vectors 全精度表——
+        // 该表只在 build 里填充，此处补齐（只填表不走建图）
+        index.vectors = vectors.iter().map(|(id, v)| (*id, v.clone())).collect();
+    }
     eprintln!(
-        "[sift1m-diskann] build 完成 {} 条，用时 {:.1}s",
+        "[sift1m-diskann] build 完成 {} 条，用时 {:.1}s（cache_hit={cache_hit}）",
         index.len(),
         t_build.elapsed().as_secs_f64()
     );

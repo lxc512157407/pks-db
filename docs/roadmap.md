@@ -1,10 +1,10 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-07-10 — 基于源码验证：100个[Partial]实现核心算法完整，充分够用（详见[实现充分性说明](./IMPLEMENTATION_ADEQUACY.md)）。
+> **最新更新**: 2026-10-14 — SM9 段对代码事实对齐（扩域测试失败已修复 69/69、plan58 结案回填）；论文实现标记数按 2026-10-14 实测刷新。历史更新：2026-07-10 源码验证 [Partial] 核心算法完整（见[实现充分性说明](./IMPLEMENTATION_ADEQUACY.md)）。
 > **完整论文调研**: 详见 [#2025-2026 顶会论文调研](#2025-2026-顶会论文调研)（8 轮调研，120+ 篇论文）。
 > **论文详解**: 详见 [deep-dive/papers.md](./deep-dive/papers.md)（13 篇核心论文实现细节）。
 > **全项目论文分布**: pks-db 90+ 篇 | pks-sandbox 17 篇 | pks-test-autonomy 12 篇 | pks-kernel 1 篇 | pks-self-healing 1 篇
-> **模块成熟度**: 134 个论文实现文件已标记 [Full] 33 / [Partial] 100 / [Stub] 1（详见下文 Plan 10 章节）
+> **模块成熟度**: 论文实现标记文件 2026-10-14 实测 196 个（[Full] 66 / [Partial] 132，`grep -rl "\[(Full|Partial|Stub)\]" crates/ --type rust` 口径）；Plan 10 时点（2026-06-21）为 134 个（33/100/1），增量系后续批次持续标记所致
 
 ## 项目定位
 
@@ -36,7 +36,7 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 | 全文检索 | Tantivy（Elastic）、Lucene | BM25 + Zone Map | ✅ 已实现 |
 | 图数据库 | Neo4j、Gremlin | GraphIndex + HNSW | ✅ 已实现 |
 | 查询引擎 | DataFusion（Apache）、Polars | DSQP 直译执行 | ✅ 已实现 |
-| 事务 | — | MVCC + Saga | ⚠️ Saga ✅ 已实现；MVCC 未实现（仅 snapshot HashMap 回滚，见 [transaction/](../crates/pks-executor/src/transaction/)） |
+| 事务 | — | MVCC + Saga | ✅ Saga 已实现；MVCC 按 plan53"超 MVCC"拼装路线等效收现（**不背行级版本链**，2026-10 拍板）：写写 2PL + OCC 工作集 + 提交时行级 first-committer-wins 校验（防丢失更新）+ 隔离级可声明（RC/RR/SR）+ wait-for 死锁检测 + 文件级快照 AS OF 时间旅行（commit_ts 轴），见 [transaction/](../crates/pks-executor/src/transaction/) 与[隔离级别声明](./isolation-level-declaration.md)；幻读/write-skew 无谓词锁（非 SSI，plan61 §五 明确不做） |
 
 **允许使用的第三方 crate（分层口径，2026-09-25 宪法修订——BATCH-42）**：
 - **核心路径红线不变**：存储/检索/加密/事务引擎核心（bitcask、PAX、HNSW/BM25、国密、Raft、DSQP executor）零外国核心依赖，一律自研——这是信创红线，未动。
@@ -53,7 +53,7 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 | Phase 1 Barrett | ✅ 已完成 | R-ate 配对从 1.18s 降到毫秒级；纯 Rust Barrett 历史稳定值约 18.4ms | 保留作为稳定基线 |
 | MSVC MULX/ADCX/ADOX Comba | ⚠️ 已接入但性能回退 | 正确性通过，但当前接入态 R-ate 配对约 23.9ms，慢于纯 Rust Barrett | 暂不回滚；Phase 3 后再决定继续调度优化或撤退 |
 | Phase 2 预计算配对 | ✅ 已完成 | 签名和 wrap 复用 `g_precomp`，端到端进入毫秒级 | 保留主路径 |
-| Phase 3 Montgomery CIOS | 🚧 Phase 3D 汇编第十二步 asm 崩溃已修复 | Word-by-Word 展开版通过核心测试（roundtrip/mul_match/micro_benchmark）；release 微基准约 1.6x 快于 Barrett；MSVC BMI2/ADX 实验路径已完成 fused round：`a×b[i] + m×p + c1+c2+carry` 闭合在 asm 内；asm 崩溃根因已定位并修复：`lateout(reg)` 允许编译器把 `lo`/`hi` 临时变量与 `a_ptr` 输入重叠到同一物理寄存器，第一条 `mulx` 输出覆盖指针导致 ACCESS_VIOLATION，修复方案是全部改为 `out(reg)`/`out(reg_byte)`；asm 实验路径与 Rust 展开版速度一致（~0.192ms vs 0.305ms Barrett） | Fp2/Fp6/Fp12 全扩域测试有预先存在的失败（走 Rust 展开版路径，与 asm 无关）；下一步调查扩域运算 bug、评估是否合并 4-round 超大 asm 块；默认 Fp 热路径暂不替换 |
+| Phase 3 Montgomery CIOS | 🚧 asm 实验路径同速收口；扩域测试失败已修复 | Word-by-Word 展开版通过核心测试（roundtrip/mul_match/micro_benchmark）；release 微基准约 1.6x 快于 Barrett；MSVC BMI2/ADX 实验路径已完成 fused round：`a×b[i] + m×p + c1+c2+carry` 闭合在 asm 内；asm 崩溃根因已定位并修复：`lateout(reg)` 允许编译器把 `lo`/`hi` 临时变量与 `a_ptr` 输入重叠到同一物理寄存器，第一条 `mulx` 输出覆盖指针导致 ACCESS_VIOLATION，修复方案是全部改为 `out(reg)`/`out(reg_byte)`；asm 实验路径与 Rust 展开版速度一致（~0.192ms vs 0.305ms Barrett） | 2026-10-14 对账：本行旧稿"Fp2/Fp6/Fp12 全扩域测试有预先存在的失败"已过时——G2 群运算已修复、配对正确性 + KAT 已验证（`crates/pks-crypto/src/crypto/sm9/` 各模块成熟度注记均 [Full]），SM9 全域回归 69/69；遗留：评估是否合并 4-round 超大 asm 块、默认 Fp 热路径暂不替换 |
 | Phase 3E 分层缓存/预计算 | 🚧 会话缓存增强版已落地 | 已实现进程级小容量 LRU：`master_public -> g_precomp=e(P1,Ppub)`；`Sm9Session` 已缓存 H1 与 `Q_ID=[H1]P2+Ppub`，会话内验签复用 Q_ID 并提供命中统计；已剔除未证明的截断 Final Exp 与过度理想化聚合签名公式 | 下一步评估 L2 ID TTL 与缓存 benchmark；私钥缓存、签名聚合、截断验证只做研究 |
 | Phase 4 GPU 批量配对 | ⬜ Phase 3 后吞吐专项 | 只适合批量验签/批量配对，不适合单次低延迟 | 先做 CPU batch API，再逐步 GPU 化 Fp/Fp12/Miller/final exp |
 

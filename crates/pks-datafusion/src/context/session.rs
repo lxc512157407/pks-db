@@ -19,6 +19,10 @@ use super::PksSessionContext;
 impl PksSessionContext {
 
     pub fn register_all(&self) -> datafusion::common::Result<()> {
+        // pg_catalog 目录表（plan63 批 B，2026-10-12）：裸名注册、每 SQL 前
+        // 从 entity_graph 现算重建（register_table 替换语义强制新鲜；共享
+        // catalog 下 DDL 后目录自动对齐）。用户表注册路径零变化。
+        super::pg_catalog_ext::register_pg_catalog(&self.ctx, &self.entity_graph);
         for entry in self.entity_graph.iter() {
             if self.ctx.table_exist(entry.key())? {
                 continue;
@@ -135,6 +139,11 @@ impl PksSessionContext {
             // （诚实拒绝 = DF 报真实 ParserError）。挂在 order_by_all 之前：后者
             // 内嵌 parse_sql 往返，EXCLUDE 在场时其 parse 必败改写失效
             let s = crate::sql_compat::parser::rewrite_frame_exclude(&s);
+            // 剥聚合内 ORDER BY（2026-10-14，duckdb group_by.test panic 根修）：
+            // DF 55.1 把 count(x ORDER BY y) 的 ORDER BY 表达式作为附加参数传
+            // count → GroupsAccumulator 断言 panic（进程级不可 catch）。挂在
+            // order_by_all 之前：后者内嵌 parse_sql 往返，须先剥干净。
+            let s = crate::sql_compat::parser::rewrite_strip_agg_order_by(&s);
             let s = crate::sql_compat::parser::rewrite_order_by_all(&s);
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
@@ -212,6 +221,8 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(&s);
             // 窗口帧 EXCLUDE 手术：见 sql() 同款注释（gap-map §仍缺-1）
             let s = crate::sql_compat::parser::rewrite_frame_exclude(&s);
+            // 剥聚合内 ORDER BY：见 sql() 同款注释（count.rs:655 panic 根修）
+            let s = crate::sql_compat::parser::rewrite_strip_agg_order_by(&s);
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
             let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);

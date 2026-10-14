@@ -213,4 +213,23 @@ mod tests {
         assert!(!err.contains("Generic-frame-exclude"), "{err}");
         assert!(err.contains("Generic:"), "{err}");
     }
+
+    /// 诊断钉（2026-10-14，duckdb group_by.test panic 复盘）：
+    /// `count(bar ORDER BY foo)` 在 sqlparser AST 里的 order_by 归属与
+    /// Display 渲染形态——确认它保留在 FunctionArgumentList.order_by
+    /// （不进 args），渲染回文本后 DF 侧解析的形态。
+    #[test]
+    fn agg_order_by_ast_shape_probe() {
+        let stmts = parse_sql(
+            "SELECT count(bar order by foo desc), count(bar) FROM t GROUP BY bar",
+        )
+        .expect("聚合内 ORDER BY 必须可 parse");
+        let rendered = stmts[0].to_string();
+        eprintln!("AGG_ORDER_BY_RENDERED: {rendered}");
+        // 不变量：渲染文本里 count 的参数个数必须是 1（ORDER BY 不进 args）
+        assert!(
+            !rendered.to_uppercase().contains("COUNT(BAR,"),
+            "ORDER BY 不得渗入参数位: {rendered}"
+        );
+    }
 }

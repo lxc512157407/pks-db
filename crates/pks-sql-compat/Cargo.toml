@@ -22,6 +22,8 @@ csv = "1"
 # base64 编解码（to/from_base64 语料面）；版本对齐 workspace 根既有声明
 sha2 = "0.10"
 base64 = "0.22"
+# duckdb 函数第四组（duckdb_fn_batch4）：regexp_extract_all 正则面
+regex = "1"
 # G-18：FULLTEXT/SPATIAL 约束注册的 warn 日志（与 route 侧同款语义分层日志）
 tracing = "0.1"
 

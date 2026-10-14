@@ -469,6 +469,32 @@ mod tests {
     }
 
     #[test]
+    fn functional_dependencies_table_not_swallowed() {
+        // plan63 批 E-2c 回归锚：裸 contains(" FUNCTION") 把 FUNCTIONAL_
+        // 表名前缀当关键字，CREATE TABLE 被吞成 no-op → 116 条 table not
+        // found 级联（stats_ext.slt:1179 实锤）。词边界收窄后必须放行。
+        let src = "statement ok\nCREATE TABLE functional_dependencies (a INT)\n\nquery I\nSELECT a FROM functional_dependencies\n----\n";
+        let (out, stats) = preprocess_ext(src, &root()).unwrap();
+        assert!(
+            out.contains("CREATE TABLE functional_dependencies"),
+            "CREATE TABLE 被误吞: out={out}"
+        );
+        assert_eq!(stats.dialect_ddl_swallowed, 0, "不应有吞计数");
+    }
+
+    #[test]
+    fn create_macro_and_function_still_swallowed() {
+        // 吞口正例（防收窄过度）：真 MACRO/FUNCTION DDL 仍吞吐。
+        let src = "statement ok\nCREATE MACRO one() AS 1\n\nstatement ok\nCREATE FUNCTION two() RETURNS INT AS 2\n";
+        let (out, stats) = preprocess_ext(src, &root()).unwrap();
+        assert_eq!(stats.dialect_ddl_swallowed, 2, "真 MACRO/FUNCTION 应被吞");
+        assert!(
+            out.contains("dialect DDL swallowed"),
+            "吞标记缺失: out={out}"
+        );
+    }
+
+    #[test]
     fn foreach_expands_body_per_value() {
         let src = "foreach type INTEGER VARCHAR\n\nstatement ok\nCREATE TABLE t(x {type})\n\nendloop\n";
         let (out, stats) = preprocess_ext(src, &root()).unwrap();
@@ -613,11 +639,40 @@ fn is_duckdb_dialect_ddl(sql: &str) -> bool {
         || upper.starts_with("ATTACH")
         || upper.starts_with("DETACH")
         || upper.starts_with("USE ")
-        || (upper.starts_with("CREATE ") && (upper.contains(" MACRO") || upper.contains(" FUNCTION")))
+        // 词边界收窄（plan63 批 E-2c，2026-10-12）：裸 `contains(" FUNCTION")`
+        // 误伤 FUNCTIONAL_DEPENDENCIES 类表名（stats_ext.slt:1179 实锤：
+        // CREATE TABLE functional_dependencies 被吞成 no-op → 116 条
+        // table not found 级联 + INSERT/索引全灭）。FUNCTION/MACRO 后须是
+        // 词边界（空白/`(`/`;`/行尾），不再匹配 FUNCTIONAL_xxx 标识符前缀。
+        || (upper.starts_with("CREATE ")
+            && (contains_kw_word(&upper, "FUNCTION") || contains_kw_word(&upper, "MACRO")))
         || upper.starts_with("DROP MACRO")
         || upper.starts_with("DROP FUNCTION")
         || (upper.starts_with("CREATE SCHEMA ") && s.contains('.'))
         || upper.starts_with("CALL PRAGMA_")
+}
+
+/// ` FUNCTION` 作为独立词出现（后随词边界：空白/`(`/`;`/行尾）。
+/// 裸 `contains(" FUNCTION")` 会匹配 ` FUNCTIONAL_DEPENDENCIES`——
+/// FUNCTION 作为标识符前缀不是关键字（见 is_duckdb_dialect_ddl 注释）。
+fn contains_kw_word(upper: &str, kw: &str) -> bool {
+    let pat: String = format!(" {kw}");
+    let bytes = upper.as_bytes();
+    let pb = pat.as_bytes();
+    let mut from = 0usize;
+    while let Some(rel) = upper[from..].find(pat.as_str()) {
+        let at = from + rel;
+        let end = at + pb.len();
+        let boundary = match bytes.get(end) {
+            None => true, // 行尾
+            Some(b) => matches!(b, b' ' | b'\t' | b'(' | b';' | b'\n' | b'\r'),
+        };
+        if boundary {
+            return true;
+        }
+        from = at + 1;
+    }
+    false
 }
 
 /// 事务壳/维护命令吞吐判定（BATCH-44 引入；BATCH-49 评审收窄为 **DuckDB

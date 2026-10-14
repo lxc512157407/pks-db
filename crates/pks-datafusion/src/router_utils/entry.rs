@@ -234,13 +234,28 @@ mod tests {
         assert!(statement_table_names(&stmt).is_empty(), "非 SELECT 语句返回空");
     }
 
-    // ── extract_pitr_version（时间旅行 LSN 提取）────────────────
+    // ── extract_pitr_version（时间旅行提取，plan64 双轴）────────────────
 
     #[test]
     fn test_pitr_system_time_as_of_numeric() {
         let sql = "SELECT * FROM t FOR SYSTEM_TIME AS OF 42";
         let stmt = parse_sql(sql).unwrap().pop().unwrap();
-        assert_eq!(extract_pitr_version(&stmt), Some(("t".to_string(), 42)));
+        assert_eq!(
+            extract_pitr_version(&stmt),
+            Some(("t".to_string(), 42, false)),
+            "裸数字 = LSN 轴（原语义）"
+        );
+    }
+
+    #[test]
+    fn test_pitr_timestamp_as_of_numeric_is_commit_ts_axis() {
+        let sql = "SELECT * FROM t TIMESTAMP AS OF 42";
+        let stmt = parse_sql(sql).unwrap().pop().unwrap();
+        assert_eq!(
+            extract_pitr_version(&stmt),
+            Some(("t".to_string(), 42, true)),
+            "TIMESTAMP AS OF 裸数字 = commit_ts 轴（plan64 文件快照代际）"
+        );
     }
 
     #[test]

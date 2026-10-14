@@ -201,6 +201,9 @@ impl PksSessionContext {
                 .chain(crate::datafusion::read_arrow_table_fn::table_functions())
                 .chain(crate::datafusion::read_parquet_table_fn::table_functions())
                 .chain(crate::datafusion::read_json_table_fn::table_functions())
+                // check_estimated_rows（plan63 批 E-1，2026-10-12）：PG 回归辅助
+                // UDTF，stats_ext.slt 380 条最大单项；恒等估算器口径见模块头。
+                .chain(crate::datafusion::check_estimated_rows_table_fn::table_functions())
             {
                 ctx.register_udtf(tf.name(), Arc::clone(tf.function()));
             }

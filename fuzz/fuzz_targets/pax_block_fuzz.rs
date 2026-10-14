@@ -74,6 +74,8 @@ fuzz_target!(|data: &[u8]| {
         columns,
         deleted: deleted.clone(),
         row_count,
+        // keys 由 fuzz 字节生成，无升序保证
+        sorted_by_pk: false,
         bloom: None,
         evicted: false,
         estimated_size: 0,

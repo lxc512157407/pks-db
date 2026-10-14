@@ -772,6 +772,14 @@ fn wrap_loose_groupby_columns(stmt: &mut Statement, changed: &mut bool) {
         };
         wrap_loose_cols_in_expr(expr, &group_cols, changed);
     }
+    // HAVING 子句包裹（B61 预研 BATCH-66 §二.4：SQLite 对 HAVING 引用非分组
+    // 非聚合裸列放行（组内任取值语义），DF 严格校验拒绝——v6b random/groupby
+    // 台账 391 条 exec_err 全族。改写 any_value(col) 与"任意行取值"对应；
+    // 改写等价性已逐条实证：352 条单行组无歧义 + 39 条多行组插入序全排列
+    // 扰动输出恒确定（NULL 谓词吸收任意行取值）。
+    if let Some(hv) = &mut sel.having {
+        wrap_loose_cols_in_expr(hv, &group_cols, changed);
+    }
 }
 
 /// 表达式树内包裹自由列（GROUP BY 列集外的列引用 → any_value(col)）。
@@ -818,6 +826,11 @@ fn has_loose_groupby_col(stmt: &Statement) -> bool {
             return true;
         }
     }
+    // HAVING 子句自由列（B61 预研：sqlite 放行非分组裸列，DF 校验拒绝；
+    // v6b 台账 391 条——批注见 wrap_loose_groupby_columns 的 having 臂）
+    if let Some(hv) = &sel.having {
+        has_free_col(hv, &group_cols, &mut hit);
+    }
     hit
 }
 
@@ -856,6 +869,18 @@ fn has_free_col(expr: &Expr, group_cols: &HashSet<String>, hit: &mut bool) {
         Expr::UnaryOp { expr: inner, .. } => has_free_col(inner, group_cols, hit),
         Expr::Nested(inner) => has_free_col(inner, group_cols, hit),
         Expr::Cast { expr: inner, .. } => has_free_col(inner, group_cols, hit),
+        // BETWEEN 三段都可能含自由列（v6b HAVING 族主力形态：
+        // `col2 NOT BETWEEN col1 AND col0`——漏下钻时判定/包裹全盲）
+        Expr::Between {
+            expr: inner,
+            low,
+            high,
+            ..
+        } => {
+            has_free_col(inner, group_cols, hit);
+            has_free_col(low, group_cols, hit);
+            has_free_col(high, group_cols, hit);
+        }
         Expr::IsNull(inner) | Expr::IsNotNull(inner) | Expr::IsTrue(inner) | Expr::IsFalse(inner) => {
             has_free_col(inner, group_cols, hit)
         }
@@ -926,6 +951,17 @@ fn wrap_loose_cols_impl(expr: &mut Expr, group_cols: &HashSet<String>, changed: 
         }
         Expr::Cast { expr: inner, .. } => {
             wrap_loose_cols_in_expr(inner, group_cols, changed);
+        }
+        // BETWEEN 三段下钻（与 has_free_col 的 Between 臂对齐，v6b HAVING 族主力形态）
+        Expr::Between {
+            expr: inner,
+            low,
+            high,
+            ..
+        } => {
+            wrap_loose_cols_impl(inner, group_cols, changed);
+            wrap_loose_cols_impl(low, group_cols, changed);
+            wrap_loose_cols_impl(high, group_cols, changed);
         }
         Expr::IsNull(inner) | Expr::IsNotNull(inner) | Expr::IsTrue(inner) | Expr::IsFalse(inner) => {
             wrap_loose_cols_impl(inner, group_cols, changed);
@@ -1349,6 +1385,74 @@ mod loose_groupby_tests {
         let mut changed = false;
         wrap_loose_groupby_columns(&mut stmt, &mut changed);
         assert!(!changed);
+    }
+
+    // ---- HAVING 臂（B61：v6b random/groupby 391 条 exec_err 的修复面）----
+
+    fn having_rewritten(sql: &str) -> String {
+        let mut stmt = parse(sql);
+        assert!(
+            crate::router::df_compat::needs_df_compat_rewrite(&stmt),
+            "needs 判定应触发改写（HAVING 自由列）: {sql}"
+        );
+        let mut changed = false;
+        wrap_loose_groupby_columns(&mut stmt, &mut changed);
+        assert!(changed, "应触发改写: {sql}");
+        stmt.to_string()
+    }
+
+    #[test]
+    fn having_free_col_wrapped() {
+        // v6b 台账 slt_good_10:1258 形态：HAVING 引用非分组非聚合裸列
+        let out = having_rewritten(
+            "SELECT col1 AS col2 FROM tab1 GROUP BY col1 HAVING NULL NOT BETWEEN (col1 + col1) AND (col2)",
+        );
+        assert!(out.contains("any_value(col2)"), "HAVING 自由列应被包裹: {out}");
+        assert!(!out.contains("any_value(col1)"), "分组列不包: {out}");
+    }
+
+    #[test]
+    fn having_needs_flag_triggers() {
+        // needs 判定闭环：仅 HAVING 含自由列（投影干净）也要触发改写
+        let stmt = parse("SELECT col0 FROM t GROUP BY col0 HAVING col1 > 5");
+        assert!(crate::router::df_compat::needs_df_compat_rewrite(&stmt));
+    }
+
+    #[test]
+    fn having_agg_body_not_wrapped() {
+        // HAVING 全合法引用（col2=分组列，col1 在 AVG 体内）不应触发改写
+        let mut stmt =
+            parse("SELECT col2 FROM t GROUP BY col2 HAVING NOT NULL BETWEEN col2 AND AVG(col1)");
+        let mut changed = false;
+        wrap_loose_groupby_columns(&mut stmt, &mut changed);
+        assert!(!changed, "合法 HAVING 不应触发改写");
+    }
+
+    #[test]
+    fn having_mixed_agg_and_free_col() {
+        // v6b 台账 slt_good_10:321 形态：HAVING 同时含裸自由列（col1）与聚合体（AVG(col1)）
+        // ——只包自由列，聚合参数不动
+        let out = having_rewritten(
+            "SELECT col2 AS col1 FROM tab1 GROUP BY col2 HAVING NOT NULL BETWEEN col2 AND AVG(col1) + -col1",
+        );
+        assert!(out.contains("any_value(col1)"), "裸自由列应被包裹: {out}");
+        assert!(!out.contains("any_value(AVG"), "聚合体不包: {out}");
+        assert!(!out.contains("any_value(col2)"), "分组列不包: {out}");
+    }
+
+    #[test]
+    fn having_qualified_free_col_wrapped() {
+        // v6b 形态：HAVING NULL < -cor0.col0（限定名自由列）
+        let out = having_rewritten("SELECT col2 AS col0 FROM tab2 cor0 GROUP BY col2 HAVING NULL < -cor0.col0");
+        assert!(out.contains("any_value(cor0.col0)"), "限定名自由列应包裹: {out}");
+    }
+
+    #[test]
+    fn having_all_grouped_not_wrapped() {
+        let mut stmt = parse("SELECT col0 FROM t GROUP BY col0 HAVING COUNT(*) > 1 AND col0 > 5");
+        let mut changed = false;
+        wrap_loose_groupby_columns(&mut stmt, &mut changed);
+        assert!(!changed, "HAVING 全合法引用不应触发改写");
     }
 }
 

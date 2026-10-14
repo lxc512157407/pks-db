@@ -41,7 +41,7 @@ fn field_type_value_size_exact_matrix() {
     assert_eq!(field_type_value_size(&FT::Bytes), 37);
     assert_eq!(field_type_value_size(&FT::Json), 69);
     assert_eq!(
-        field_type_value_size(&FT::Enum { values: vec!["abcd".into(), "xy".into()] }),
+        field_type_value_size(&FT::Enum { values: vec!["abcd".into(), "xy".into()], is_set: false }),
         1 + 4 + 4,
         "avg = 首个值长度"
     );

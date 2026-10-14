@@ -64,6 +64,8 @@ fn make_schema_3fields() -> EntityDef {
         relations: HashMap::new(),
         mode: Default::default(),
         indexes: Default::default(),
+        checks: HashMap::new(),
+        foreign_keys: HashMap::new(),
     }
 }
 
@@ -102,6 +104,8 @@ fn make_schema_5fields() -> EntityDef {
         relations: HashMap::new(),
         mode: Default::default(),
         indexes: Default::default(),
+        checks: HashMap::new(),
+        foreign_keys: HashMap::new(),
     }
 }
 
@@ -150,6 +154,8 @@ fn make_schema_7fields() -> EntityDef {
         relations: HashMap::new(),
         mode: Default::default(),
         indexes: Default::default(),
+        checks: HashMap::new(),
+        foreign_keys: HashMap::new(),
     }
 }
 

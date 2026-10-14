@@ -310,7 +310,8 @@ fn test_pitr_system_time_as_of_numeric() {
 
     let stmt = parse_sql(sql).unwrap().pop().unwrap();
 
-    assert_eq!(extract_pitr_version(&stmt), Some(("t".to_string(), 42)));
+    // plan64 双轴后签名为 (表, 值, commit_ts 轴)；SYSTEM_TIME AS OF = LSN 轴 → false
+    assert_eq!(extract_pitr_version(&stmt), Some(("t".to_string(), 42, false)));
 
 }
 

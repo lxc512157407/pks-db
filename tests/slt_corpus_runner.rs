@@ -47,6 +47,12 @@
 //!   已完成文件跳过、旧账并入本轮总账——跑批中途被杀后**原命令重跑即接力**，
 //!   无需手工算文件段（2026-10-09，v4 全量三次手工接力 339→110→173 的教训）。
 //!   注意：语义是"同一代码水位的续跑"，改完源码要重验的文件不要挂此开关。
+//! - `SLT_SHARED_CATALOG` =1 共享 catalog 模式（plan63 批 A，2026-10-12）：
+//!   sweep 级单实例 PksDb 贯穿全部文件，每文件仍新建 router/DF 会话
+//!   （catalog 共享、会话隔离）。为 PG regress（serial_schedule 同库顺序
+//!   语义）设；默认关，mysql/sqlite 线每文件独立库行为零变化。
+//!   与 SLT_RESUME 互斥（续跑=新库重放，共享语义下后半段必然大面积
+//!   not found，同设即 panic）。
 //!
 //! 跑法（sql-full feature 门控，与骨架 runner 同款）：
 //! `cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1 --nocapture`
@@ -106,6 +112,19 @@ struct PksSltDb {
 impl PksSltDb {
     fn new() -> Self {
         let db = Arc::new(PksDb::open_memory().expect("open in-memory db"));
+        Self {
+            router: PksSqlRouter::new(db),
+        }
+    }
+
+    /// 共享 catalog 模式（plan63 批 A，2026-10-12）：复用 sweep 级单实例
+    /// `Arc<PksDb>`，每文件仍新建 router/DF 会话——表真身在 entity_graph
+    /// （DashMap 内部可变），`register_all` 每会话从它重拉，catalog 跨文件
+    /// 可见、会话态（事务/缓存/GUC）文件级隔离。PG regress 语料按
+    /// serial_schedule 同库顺序执行设计（00_test_setup 建的 tenk1 等供
+    /// 后续 200+ 文件共用），默认每文件新库与其语义相反（v6 台账 2,143 条
+    /// 用户表 not found 的根）。mysql/sqlite 线不受影响：开关默认关。
+    fn with_db(db: Arc<PksDb>) -> Self {
         Self {
             router: PksSqlRouter::new(db),
         }
@@ -177,6 +196,32 @@ impl AsyncDB for PksSltDb {
                 sql
             }
         };
+        // PG 继承表 ONLY 限定剥除（plan63 批 E-2d，2026-10-12）：`FROM ONLY t` /
+        // `TABLE ONLY t` / `UPDATE ONLY t` 的 ONLY = 只扫父表不扫子表（继承语义）。
+        // PKS 无表继承，`ONLY t` ≡ `t`（降级无损）；而 sqlparser 0.62 TableFactor
+        // 无 ONLY 变体——不剥则 ONLY 被当**表名**（v12 残余 not found Top1 表名
+        // 'only' 50 条实锤，ihighway/shighway 级联全同根）。保守形态表：只剥
+        // FROM/JOIN/TABLE/UPDATE/INTO 五动词后的 ONLY（大小写不敏感、空白自适应）；
+        // 字符串字面量内的 ONLY 不在动词位不会被命中（'I- .*' 类正则字面量安全）。
+        static RE_ONLY_QUALIFIER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let re_only = RE_ONLY_QUALIFIER.get_or_init(|| {
+            regex::Regex::new(r"(?i)\b(FROM|JOIN|TABLE|UPDATE|INTO)(\s+)ONLY(\s+)")
+                .expect("only-qualifier regex")
+        });
+        let sql_owned_only: Option<String> = if re_only.is_match(sql) {
+            Some(
+                re_only
+                    .replace_all(sql, |caps: &regex::Captures| {
+                        format!("{}{}",
+                            caps.get(1).unwrap().as_str(),
+                            if caps.get(2).unwrap().as_str().contains('\n') { "\n" } else { " " })
+                    })
+                    .to_string(),
+            )
+        } else {
+            None
+        };
+        let sql: &str = sql_owned_only.as_deref().unwrap_or(sql);
         // DuckDB 方言配置吞吐（slt_ext 预处理层原则的执行侧补位）：
         // `SET default_null_order=...` / `PRAGMA ...` 等 DuckDB 会话配置指令
         // 在记录体内（statement ok 块）逐条透传到 SQL 层，DF 不认 config 键
@@ -194,6 +239,7 @@ impl AsyncDB for PksSltDb {
         // SET 落 DF 报 "could not find config namespace"（aggregates.slt:4
         // 复现实锤）。预拆后逐条过同款吞口：SET/RESET/PRAGMA/INSTALL/LOAD
         // 吞吐，其余拼回真实执行（保留原文与顺序，末条语句决定返回形态）。
+        let mut glue_parts: Option<Vec<String>> = None;
         let sql_owned: String = {
             let head = sql.trim_start();
             if head.chars().filter(|c| *c == ';').count() == 0 {
@@ -275,6 +321,12 @@ impl AsyncDB for PksSltDb {
                 if kept.is_empty() {
                     return Ok(DBOutput::StatementComplete(0));
                 }
+                // 多语句粘连标记（plan63 批 E-2b）：执行段逐条隔离执行——
+                // 一条不支持语句不再毒化整块（stats_ext:541 实锤：DROP FOREIGN
+                // DATA WRAPPER 拒 → 同块 CREATE TABLE ndistinct 跟着死）。
+                if kept.len() > 1 {
+                    glue_parts = Some(kept.clone());
+                }
                 kept.join(";\n")
             }
         };
@@ -305,6 +357,93 @@ impl AsyncDB for PksSltDb {
 
 
         // 7-🟠-5①: status=error 前置到写语句分支前（防止 UPDATE/DELETE 错误被吞）
+        // 多语句粘连块（plan63 批 E-2b，2026-10-12）：逐条隔离执行。首条报错
+        // 即返回（记录判失败诚实），但**不再拦后续语句**——先执行完剩余语句
+        // 再返回首错，DDL 副作用保留（对拍口径：statement ok 块的期望只关心
+        // "全部成功"，任一失败记录 stmts_err；后续查询能看到已建成对象）。
+        // 首错优先返回（非末错）：与单条执行报错形态一致，台账定位直指根因。
+        if let Some(parts) = glue_parts {
+            let mut first_err: Option<SltError> = None;
+            let mut last_result: Option<RouteResult> = None;
+            for p in &parts {
+                match scope_principal(Some(Principal::super_admin("slt-corpus")), async {
+                    self.router.execute(p).await
+                })
+                .await
+                {
+                    Ok(r) => {
+                        if let RouteResult::Dsqp(ref resp) = r {
+                            if resp.status == "error" {
+                                if first_err.is_none() {
+                                    first_err = Some(SltError(format!(
+                                        "DSQP status=error [{p}]: {}",
+                                        resp.error.as_deref().unwrap_or("<no message>")
+                                    )));
+                                }
+                                continue;
+                            }
+                        }
+                        last_result = Some(r);
+                    }
+                    Err(e) => {
+                        if first_err.is_none() {
+                            first_err = Some(SltError(format!("{e} | SQL: {p}")));
+                        }
+                    }
+                }
+            }
+            if let Some(e) = first_err {
+                return Err(e);
+            }
+            let result = match last_result {
+                Some(r) => r,
+                None => return Ok(DBOutput::StatementComplete(0)),
+            };
+            if !is_query_sql(sql) {
+                return Ok(DBOutput::StatementComplete(0));
+            }
+            return match result {
+                RouteResult::Dsqp(resp) => {
+                    if resp.status == "error" {
+                        Err(SltError(format!(
+                            "DSQP status=error [{sql}]: {}",
+                            resp.error.unwrap_or_else(|| "<no message>".into())
+                        )))
+                    } else {
+                        let (rows, n_cols) = render_dsqp_rows(&resp.data, sql);
+                        Ok(DBOutput::Rows {
+                            types: vec![DefaultColumnType::Text; n_cols],
+                            rows,
+                        })
+                    }
+                }
+                RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => {
+                    let (rows, n_cols) = render_batches(&batches);
+                    Ok(DBOutput::Rows {
+                        types: vec![DefaultColumnType::Text; n_cols],
+                        rows,
+                    })
+                }
+                RouteResult::Multi(sets) => match sets.first() {
+                    Some(RouteResult::Dsqp(resp)) => {
+                        let (rows, n_cols) = render_dsqp_rows(&resp.data, sql);
+                        Ok(DBOutput::Rows {
+                            types: vec![DefaultColumnType::Text; n_cols],
+                            rows,
+                        })
+                    }
+                    Some(RouteResult::DataFusion(batches))
+                    | Some(RouteResult::DataFusionCacheHit(batches)) => {
+                        let (rows, n_cols) = render_batches(&batches);
+                        Ok(DBOutput::Rows {
+                            types: vec![DefaultColumnType::Text; n_cols],
+                            rows,
+                        })
+                    }
+                    _ => Ok(DBOutput::StatementComplete(0)),
+                },
+            };
+        }
         let result: RouteResult = scope_principal(
             Some(Principal::super_admin("slt-corpus")),
             async { self.router.execute(sql).await },
@@ -1653,6 +1792,119 @@ fn is_mtr_meta_fragment(sql: &str) -> bool {
     false
 }
 
+/// PG dollar-quote 尸块（plan63 批 E-2，2026-10-12）：pg-regress 转换器把
+/// `CREATE FUNCTION ... AS $$..$$ language plpgsql;` 的残余切成独立 statement
+/// 块（122 处/36 文件实证）。两类形态与处置：
+/// ①闭合式（`$$ begin..end $$ language plpgsql;` / `$$ SELECT $1-$2; $$`）：
+///   完整函数体残尾，函数本体已被转换器丢弃——体不可独立执行（$1/$2 参数、
+///   plpgsql 语句），整块吞吐（skip_dollar_quote_corpse）；
+/// ②开放式（`$$;` / `$$);`）：`$$;` 后常粘连真语句（stats_ext.slt:541：
+///   `$$;\nDROP SCHEMA..\nCREATE TABLE ndistinct..`）——剥前缀后真语句必须
+///   执行（否则毒化整块 → ndistinct not found 91 条级联）。
+/// 判别：顶级 SQL 语句永不会以 `$$` 开头（dollar-quote 必是字符串残片）。
+fn is_dollar_quote_corpse(sql: &str) -> bool {
+    sql.trim_start().starts_with("$$")
+}
+
+/// 尸块拆离。Some(真语句) = 剥离后剩余 SQL（执行）；None = 纯尸块（整块吞）。
+fn strip_dollar_quote_corpse(sql: &str) -> Option<String> {
+    let t = sql.trim_start();
+    debug_assert!(t.starts_with("$$"), "caller must check is_dollar_quote_corpse");
+    let after_open = &t[2..];
+    match after_open.find("$$") {
+        Some(close) => {
+            // 闭合式：剥到闭合 $$ 之后，再剥可选的 `language xxx;` 尾
+            let mut rest = after_open[close + 2..].trim_start();
+            if rest.len() >= 9 && rest[..9].eq_ignore_ascii_case("language ") {
+                match rest.find(';') {
+                    Some(semi) => rest = rest[semi + 1..].trim_start(),
+                    None => rest = "",
+                }
+            }
+            if rest.is_empty() {
+                None
+            } else {
+                Some(rest.to_string())
+            }
+        }
+        None => {
+            // 开放式：剥 `$$` 后的收尾符（; ) 与空白），剩余即真语句
+            let rest = after_open.trim_start_matches([';', ')', ' ', '\t', '\r', '\n']);
+            if rest.is_empty() {
+                None
+            } else {
+                Some(rest.to_string())
+            }
+        }
+    }
+}
+
+/// 顶层分号拆分（引号/注释感知——与 PksSltDb::run 块级预拆同款状态机，
+/// 独立实现避免跨层借用）。空段丢弃，返回非空语句（各段已 trim）。
+fn split_top_level_statements(sql: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_squote = false;
+    let mut in_dquote = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    let b = sql.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        let ch = sql[i..].chars().next().unwrap();
+        let ch_len = ch.len_utf8();
+        match ch {
+            '\'' if !in_dquote && !in_line_comment && !in_block_comment => {
+                in_squote = !in_squote;
+                cur.push(ch);
+            }
+            '"' if !in_squote && !in_line_comment && !in_block_comment => {
+                in_dquote = !in_dquote;
+                cur.push(ch);
+            }
+            '-' if !in_squote && !in_dquote && !in_block_comment
+                && i + 1 < b.len() && b[i + 1] == b'-' =>
+            {
+                in_line_comment = true;
+                cur.push(ch);
+            }
+            '\n' if in_line_comment => {
+                in_line_comment = false;
+                cur.push(ch);
+            }
+            '/' if !in_squote && !in_dquote && !in_line_comment
+                && i + 1 < b.len() && b[i + 1] == b'*' =>
+            {
+                in_block_comment = true;
+                cur.push(ch);
+                cur.push('/');
+                i += 1;
+                continue;
+            }
+            '*' if in_block_comment && i + 1 < b.len() && b[i + 1] == b'/' => {
+                in_block_comment = false;
+                cur.push(ch);
+                cur.push('/');
+                i += 1;
+                continue;
+            }
+            ';' if !in_squote && !in_dquote && !in_line_comment && !in_block_comment => {
+                parts.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(ch),
+        }
+        i += ch_len;
+    }
+    if !cur.trim().is_empty() {
+        parts.push(cur);
+    }
+    parts
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
 /// MySQL SHOW 系列元命令（BATCH-12 第一批，2026-09-21）：DataFusion 不支持
 /// SHOW TABLES / SHOW COLUMNS / SHOW STATUS 等元命令（报 "not implemented"）。
 /// 语料中 SHOW 语句均位于 `statement ok` 块（只求不报错，不检查结果集内容），
@@ -1867,7 +2119,14 @@ struct FileCaps {
 }
 
 /// 逐记录容错执行一个 .test 文件。
-async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledger, caps: &FileCaps) {
+async fn run_file(
+    path: &Path,
+    rel: &str,
+    corpus_root: &Path,
+    ledger: &mut Ledger,
+    caps: &FileCaps,
+    shared_db: Option<&Arc<PksDb>>,
+) {
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let mut stats = FileStats {
         file: rel.to_string(),
@@ -1923,8 +2182,19 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
             return;
         }
     };
-    let mut runner = sqllogictest::Runner::new(|| async {
-        Ok::<_, SltError>(PksSltDb::new())
+    // 工厂闭包按 shared_db 分流（plan63 批 A）：Some = 共享 catalog 模式
+    // （每文件新 router 挂同一 PksDb），None = 既有每文件新库行为（默认）。
+    // 分流在闭包体内做——两个 Runner::new 泛型实例化的闭包类型不同，
+    // match/if 臂上各自构建会 E0308（单一闭包捕获 Option 再 clone 是唯一干净形）。
+    let shared_factory: Option<Arc<PksDb>> = shared_db.cloned();
+    let mut runner = sqllogictest::Runner::new(move || {
+        let db = shared_factory.clone();
+        async move {
+            Ok::<_, SltError>(match db {
+                Some(d) => PksSltDb::with_db(d),
+                None => PksSltDb::new(),
+            })
+        }
     });
     // 数值形态归一化：整值浮点渲染去 ".0" 尾（"35.0"→"35"，"10.5" 不动）
     // + 纯零符号统一（"-0.0"→"0"，IEEE 754 -0==+0，pinned 恒渲染 "0"）。
@@ -1949,7 +2219,19 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
     // （`onlyif sqlite` 直挂查询，不经 halt 配对）不进本计数、不受影响。
     let mut halt_orphan_conds: usize = 0;
 
-    for mut rec in records {
+    // 迭代器 + 追加队列（plan63 批 E-2）：尸块粘连拆出的多条真语句需作为
+    // 独立 Statement 记录逐条执行（保持与语料原生语句完全同构的计分/记账
+    // 路径）——`for` 消费迭代器无法插队，改 `next()` + pending 队列。
+    // 消费顺序：**queue 优先**——拆出语句必须紧跟其母语句（尸块）位次执行，
+    // 后续原语料语句才能看见其 DDL 副作用（corpse_split_test.slt 实锤：
+    // 迭代器优先时 SELECT 先跑，corpse_tmp not found）。
+    let mut rec_iter = records.into_iter();
+    let mut rec_queue: Vec<Record<DefaultColumnType>> = Vec::new();
+    while let Some(mut rec) = if rec_queue.is_empty() {
+        rec_iter.next()
+    } else {
+        Some(rec_queue.remove(0))
+    } {
         // 孤儿条件一次性剥离：烘焙条件只挂 halt 后**首条** statement/query
         // （parser 在该记录产出时 mem::take 清空累积）。若中间隔了纯
         // Condition 记录（`halt 对 / onlyif sqlite / query`），剥离保持挂起
@@ -1963,6 +2245,58 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
                     ledger.bump("halt_orphan_cond_stripped");
                 }
                 _ => {}
+            }
+        }
+        // PG dollar-quote 尸块预处理（plan63 批 E-2）：纯尸块整块移除（不计
+        // 分母——同 is_mtr_meta_fragment 口径）；粘连真语句剥前缀后按顶层
+        // 分号拆成多条独立 Statement 记录插队执行（stats_ext:541 的
+        // DROP SCHEMA/CREATE TABLE/INSERT 救援路径——不拆则 router 首条拒
+        // 整块死）。顶级 SQL 永不以 `$$` 开头，误伤面为零。
+        if let Record::Statement { .. } = rec {
+            let (corpse_sql, corpse_loc) = match &rec {
+                Record::Statement { sql, loc, .. } => (sql.clone(), loc.clone()),
+                _ => unreachable!(),
+            };
+            if is_dollar_quote_corpse(&corpse_sql) {
+                match strip_dollar_quote_corpse(&corpse_sql) {
+                    Some(rest) => {
+                        let parts = split_top_level_statements(&rest);
+                        match parts.len() {
+                            0 => {
+                                ledger.bump("skip_dollar_quote_corpse");
+                                continue;
+                            }
+                            1 => {
+                                if let Record::Statement { sql, .. } = &mut rec {
+                                    *sql = parts.into_iter().next().unwrap();
+                                }
+                                ledger.bump("dollar_quote_corpse_stripped");
+                            }
+                            _ => {
+                                // 多条：首条替换本记录，其余克隆原记录改 sql 插队
+                                //（expected/conditions/loc 原样继承——尸块源自
+                                // statement ok 块，expected 恒 Ok）
+                                let mut parts = parts.into_iter();
+                                let first = parts.next().unwrap();
+                                for p in parts {
+                                    let mut clone = rec.clone();
+                                    if let Record::Statement { sql: cs, .. } = &mut clone {
+                                        *cs = p;
+                                    }
+                                    rec_queue.push(clone);
+                                }
+                                if let Record::Statement { sql, .. } = &mut rec {
+                                    *sql = first;
+                                }
+                                ledger.bump("dollar_quote_corpse_split");
+                            }
+                        }
+                    }
+                    None => {
+                        ledger.bump("skip_dollar_quote_corpse");
+                        continue;
+                    }
+                }
             }
         }
         match rec {
@@ -6106,22 +6440,77 @@ async fn slt_corpus_sweep() {
         };
     let mut runnable: Vec<PathBuf> = Vec::new();
 
-    // 检测危险 SQL 模式：range(N)/generate_series(N) 中 N >= 10^9。
-    // 扫描全部出现（首处小、后文藏大的混合文件同样拦截），返回首个命中字面量。
+    // 检测危险 SQL 模式：range(a,b,s)/generate_series(a,b,s) 生成跨度 >= 10^9。
+    // 扫描全部出现（首处小、后文藏大的混合文件同样拦截）。
+    // 2026-10-13 修正（duckdb patch10 实锚）：旧判"首参字面量 >= 10 位即炸弹"
+    // 把 range(2147473647, 2147483647)（i32 边界对，跨度 1 万行）误伤成炸弹，
+    // 8/10 未跑文件全是此类边界值用例——判定改跨度感知：解析完整参数列表，
+    // 单参 N = 跨度 N；双参 (a,b) = |b-a|；三参 (a,b,s) = |b-a|/|s|。
+    // 数字字面量上限 20 位（超出按 u64 溢出计炸弹，如 1.8e19 逼近 u64::MAX）。
+    // 词边界（pgregress patch2 实锚）：numrange(/int4range(/int8range( 等函数
+    // 名以 range( 结尾，纯子串匹配误中其浮点/表达式参数——匹配点前一字符
+    // 为字母/数字/下划线即跳过（裸 range(/generate_series( 不受影响）。
+    // 非字面量参数（now()/g+10/浮点/列名）不再落保守拦分支：10 亿行级字面
+    // 炸弹只可能由纯数字字面量构成（duckdb create_table_as_abort 1e16 实锚
+    // 均为纯数字形态），表达式参数运行期才定值，由文件级看门狗兜底。
     fn is_dangerous_sql(content: &str) -> bool {
+        const SPAN_LIMIT: u128 = 1_000_000_000;
         for pat in ["range(", "generate_series("] {
             let mut from = 0usize;
             while let Some(rel) = content[from..].find(pat) {
-                let idx = from + rel + pat.len();
-                let digits: String = content[idx..]
-                    .chars()
-                    .take_while(|c| c.is_ascii_digit())
-                    .collect();
-                if digits.len() >= 10 {
-                    // 10 位以上数字字面量（>= 10^9）即炸弹形态
-                    return true;
+                let hit = from + rel;
+                let open = hit + pat.len();
+                // 词边界：命中起点（pat 首字符）前一字符是标识符字符 → 是
+                // numrange(/int4range( 一部分，跳过（pgregress patch2 实锚）
+                if hit >= 1 {
+                    let prev = content[..hit].chars().next_back();
+                    if let Some(c) = prev {
+                        if c.is_alphanumeric() || c == '_' {
+                            from = open;
+                            continue;
+                        }
+                    }
                 }
-                from = idx;
+                let Some(close_rel) = content[open..].find(')') else {
+                    from = open;
+                    continue;
+                };
+                let args_str = &content[open..open + close_rel];
+                // 带符号整数字面量（含负数，如 range(-999, 1000, 1)）；正负号
+                // 后全数字且 <= 20 位才解析，表达式/浮点/列名 → None（不拦，
+                // 见函数头注释）。
+                let nums: Vec<Option<i128>> = args_str
+                    .split(',')
+                    .map(|a| a.trim().trim_start_matches('+'))
+                    .filter(|a| !a.is_empty())
+                    .map(|a| {
+                        let body = a.strip_prefix('-').unwrap_or(a);
+                        if !body.is_empty()
+                            && body.chars().all(|c| c.is_ascii_digit())
+                            && body.len() <= 20
+                        {
+                            a.parse::<i128>().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                // 任一参数解析不出（表达式/浮点）→ 该调用不判炸弹，继续扫下一个
+                let span: Option<i128> = match nums.as_slice() {
+                    [Some(n)] => Some(n.unsigned_abs() as i128),
+                    [Some(a), Some(b)] => Some((*a - *b).abs()),
+                    [Some(a), Some(b), Some(s)] if *s != 0 => {
+                        Some(((*a - *b).abs() / s.abs()) + 1)
+                    }
+                    _ => None,
+                };
+                match span {
+                    // 全字面量且跨度 >= 10^9：拦（如 range(0, 2000000000)）
+                    Some(s) if (s as u128) >= SPAN_LIMIT => return true,
+                    // 表达式/浮点/步长0 → span=None：不拦，文件级看门狗兜底
+                    _ => {}
+                }
+                from = open + close_rel;
             }
         }
         false
@@ -6188,6 +6577,22 @@ async fn slt_corpus_sweep() {
     eprintln!("[slt-corpus] filter done: {} runnable", runnable.len());
 
     let t0 = Instant::now();
+    // 共享 catalog 模式（plan63 批 A，2026-10-12）：SLT_SHARED_CATALOG=1 时
+    // sweep 级单实例 PksDb 贯穿全部文件（PG regress 同库顺序语义）；默认关
+    // （mysql/sqlite 线每文件独立库行为零变化）。断点续跑（SLT_RESUME）与
+    // 共享态不兼容：续跑=新库重放，已完成文件的 DDL 副作用缺失，后半段
+    // 必然大量 not found——两开关同时设置时 fail-fast 防静默坏账。
+    let shared_catalog = std::env::var("SLT_SHARED_CATALOG").as_deref() == Ok("1");
+    if shared_catalog && std::env::var("SLT_RESUME").as_deref() == Ok("1") {
+        panic!("[slt-corpus] SLT_SHARED_CATALOG=1 与 SLT_RESUME=1 不兼容：续跑=新库重放，共享 catalog 语义下已完成文件的 DDL 副作用缺失，后半段必然大面积 not found（坏账）");
+    }
+    let shared_db: Option<Arc<PksDb>> = if shared_catalog {
+        let db = Arc::new(PksDb::open_memory().expect("open in-memory db (shared catalog)"));
+        eprintln!("[slt-corpus] SHARED_CATALOG on: 全部文件共用单实例 PksDb（PG regress 同库语义）");
+        Some(db)
+    } else {
+        None
+    };
     let mut halted_at: Option<usize> = None;
     let boundary_stats_on = std::env::var("SLT_BOUNDARY_STATS").is_ok();
     for (i, f) in runnable.iter().enumerate() {
@@ -6229,6 +6634,7 @@ async fn slt_corpus_sweep() {
                 &corpus_root,
                 &mut ledger,
                 &caps,
+                shared_db.as_ref(),
             ))),
         )
         .await
@@ -6370,9 +6776,15 @@ async fn slt_corpus_sweep() {
     // require 依赖不满足的文件级跳过（skip_ext_require，DuckDB SkipTest 同款
     // 语义）是合法出口：全部文件被 require 跳过时 0 记录是预期，不是 harness
     // 异常（timezone/tpch/tpcds/variant 全 require icu/tpch/parquet 曾误爆）。
-    let ext_require_skips = ledger.kind_counts.get("skip_ext_require").copied().unwrap_or(0);
+    // 同族豁免（2026-10-14，variables_community.slt 实锚）：skip_show/
+    // skip_variable 是语句级合法跳过（SHOW/SET 系列无对应语义，BATCH-12/17），
+    // 全部语句都被这两类跳过的文件 0 记录同样是预期出口，不算 harness 异常。
+    let legal_skips: u64 = ["skip_ext_require", "skip_show", "skip_variable"]
+        .iter()
+        .map(|k| ledger.kind_counts.get(*k).copied().unwrap_or(0))
+        .sum();
     assert!(
-        g.queries + g.stmts > 0 || ext_require_skips > 0,
+        g.queries + g.stmts > 0 || legal_skips > 0,
         "[slt-corpus] 一个记录都没执行到，harness 异常"
     );
     if env_or("SLT_STRICT", "0") == "1" {
@@ -6587,5 +6999,158 @@ mod expand_file_list_order_tests {
         mk_corpus(&dir, &["real.slt"]);
         let out = expand_file_list("ghost.slt,real.slt", dir.path());
         assert_eq!(out.len(), 1, "不存在的条目跳过");
+    }
+}
+
+/// is_dangerous_sql 跨度感知判定单测（2026-10-13 修正回归锚）：
+/// 旧口径"首参 >= 10 位即炸弹"误伤 range(2147473647, 2147483647)
+/// （i32 边界对，跨度 1 万行）——duckdb patch10 实锚 8/10 文件被误拦。
+#[cfg(test)]
+mod dangerous_sql_tests {
+    // 测试目标函数定义在 slt_corpus_sweep 体内的嵌套 fn，单测同体复制：
+    // 判定逻辑简单纯函数，双份维护风险 < 把它提到 sweep 外的改动面。
+    // （若改判定，请同步改本副本并跑本组测试。）
+    fn is_dangerous_sql(content: &str) -> bool {
+        const SPAN_LIMIT: u128 = 1_000_000_000;
+        for pat in ["range(", "generate_series("] {
+            let mut from = 0usize;
+            while let Some(rel) = content[from..].find(pat) {
+                let hit = from + rel;
+                let open = hit + pat.len();
+                if hit >= 1 {
+                    let prev = content[..hit].chars().next_back();
+                    if let Some(c) = prev {
+                        if c.is_alphanumeric() || c == '_' {
+                            from = open;
+                            continue;
+                        }
+                    }
+                }
+                let Some(close_rel) = content[open..].find(')') else {
+                    from = open;
+                    continue;
+                };
+                let args_str = &content[open..open + close_rel];
+                let nums: Vec<Option<i128>> = args_str
+                    .split(',')
+                    .map(|a| a.trim().trim_start_matches('+'))
+                    .filter(|a| !a.is_empty())
+                    .map(|a| {
+                        let body = a.strip_prefix('-').unwrap_or(a);
+                        if !body.is_empty()
+                            && body.chars().all(|c| c.is_ascii_digit())
+                            && body.len() <= 20
+                        {
+                            a.parse::<i128>().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                let span: Option<i128> = match nums.as_slice() {
+                    [Some(n)] => Some(n.unsigned_abs() as i128),
+                    [Some(a), Some(b)] => Some((*a - *b).abs()),
+                    [Some(a), Some(b), Some(s)] if *s != 0 => {
+                        Some(((*a - *b).abs() / s.abs()) + 1)
+                    }
+                    _ => None,
+                };
+                match span {
+                    Some(s) if (s as u128) >= SPAN_LIMIT => return true,
+                    _ => {}
+                }
+                from = open + close_rel;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn i32_boundary_pair_not_dangerous() {
+        // patch10 误伤实锚：跨度 1 万行，非炸弹
+        assert!(!is_dangerous_sql(
+            "INSERT INTO test SELECT {'a': i} FROM range(2147473647, 2147483647) tbl(i);"
+        ));
+    }
+
+    #[test]
+    fn single_big_arg_still_dangerous() {
+        assert!(is_dangerous_sql("SELECT * FROM range(10000000000);"));
+    }
+
+    #[test]
+    fn wide_span_pair_dangerous() {
+        assert!(is_dangerous_sql("SELECT * FROM range(0, 2000000000);"));
+    }
+
+    #[test]
+    fn step_narrows_span_to_safe() {
+        // 三参步长收敛：跨度 2e9 / 步长 1000 = 2e6 行，安全
+        assert!(!is_dangerous_sql("SELECT * FROM range(0, 2000000000, 1000);"));
+    }
+
+    #[test]
+    fn small_ranges_safe() {
+        assert!(!is_dangerous_sql(
+            "SELECT LIST(i) FROM range(0, 1000, 1) tbl(i); SELECT * FROM generate_series(1, 10);"
+        ));
+    }
+
+    #[test]
+    fn negative_args_parsed_not_conservative() {
+        // patch10d 误伤实锚：range(-999, 1000, 1) 跨度 2000 行，负数字面量
+        // 必须参与跨度计算而不是落保守炸弹分支
+        assert!(!is_dangerous_sql(
+            "INSERT INTO integers SELECT LIST(i) FROM range(-999, 1000, 1) tbl(i);"
+        ));
+    }
+
+    #[test]
+    fn negative_boundary_pair_safe() {
+        assert!(!is_dangerous_sql(
+            "INSERT INTO integers SELECT * FROM range(0, -1000, -1);"
+        ));
+    }
+
+    #[test]
+    fn u64_overflow_literal_dangerous() {
+        // 20 位以上字面量（逼近/超过 u64::MAX）按炸弹处理
+        assert!(is_dangerous_sql(
+            "SELECT * FROM range(0, 18446744073709551615);"
+        ));
+    }
+
+    #[test]
+    fn mixed_file_hides_big_range() {
+        // 首处小、后文藏大的混合文件同样拦截（旧口径回归保留）
+        assert!(is_dangerous_sql(
+            "SELECT * FROM range(10);\nSELECT * FROM range(0, 5000000000);\n"
+        ));
+    }
+
+    #[test]
+    fn non_numeric_arg_conservative_dangerous() {
+        // 负数超大跨度仍拦（解析得出但跨度超限）
+        assert!(is_dangerous_sql("SELECT * FROM range(-100000000000, 1);"));
+    }
+
+    #[test]
+    fn range_func_suffix_word_boundary() {
+        // pgregress patch2 实锚：numrange(/int4range( 以 range( 结尾，
+        // 词边界判定不得误中其浮点/字面量参数
+        assert!(!is_dangerous_sql("INSERT INTO numrange_test VALUES(numrange(1.1, 2.2));"));
+        assert!(!is_dangerous_sql("select int8range(10000000000::int8, 20000000000::int8,'(]');"));
+        assert!(!is_dangerous_sql(
+            "insert into test_range_gist select int4range(g, g+10) from generate_series(1,2000) g;"
+        ));
+    }
+
+    #[test]
+    fn expression_arg_not_conservative_dangerous() {
+        // 表达式参数运行期才定值，不落保守拦（pgregress window.slt:1224 实锚）
+        assert!(!is_dangerous_sql(
+            "FROM generate_series(now(), now()+'100 days'::interval, '1 hour') i;"
+        ));
+        assert!(!is_dangerous_sql("SELECT * FROM range(0, some_col);"));
     }
 }

@@ -62,7 +62,7 @@ pub mod storage {
         pub use pks_common::backend_utils::{serialize, timestamp};
         pub use pks_common::backend_utils::transaction;
         pub use pks_common::backend_utils::TimestampOracle;
-        pub use pks_common::backend_utils::{Transaction, TransactionStatus};
+        pub use pks_common::backend_utils::{IsolationLevel, Transaction, TransactionStatus};
     }
     // —— pks_common 转发（root storage 经 pks_backend/types 的等价路径）——
     pub use pks_common::binary_codec;

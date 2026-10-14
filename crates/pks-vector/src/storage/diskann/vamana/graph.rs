@@ -37,6 +37,157 @@ impl VamanaGraph {
         }
     }
 
+    /// 56-🟢-8 图缓存落盘（实验基建，非生产持久化路径）：紧凑二进制平铺，
+    /// 每节点段 = id(u64) + pq_code(u16×M) + neighbors(u32×D)。1M/R=96 档
+    /// 约 550MB，serde_json 会到数 GB 故手写。header 校验 R/M/CENT/dim/节点数，
+    /// 配置不匹配即报错——防错图复用。
+    pub fn save_graph_cache(&self, path: &std::path::Path) -> std::io::Result<()> {
+        use std::io::Write;
+        let m = self.pq_codec.config.num_subspaces;
+        let cent = self.pq_codec.config.centroids_per_subspace;
+        if self.nodes.iter().any(|n| n.pq_code.len() != m) {
+            return Err(std::io::Error::other("pq_code length inconsistent with M"));
+        }
+        let mut buf: Vec<u8> = Vec::with_capacity(32 + self.nodes.len() * (8 + 2 * m + 4 * 96));
+        buf.extend_from_slice(&[b'V', b'A', b'M', b'G']); // magic
+        buf.extend_from_slice(&(self.nodes.len() as u64).to_le_bytes());
+        buf.extend_from_slice(&(m as u32).to_le_bytes());
+        buf.extend_from_slice(&(cent as u32).to_le_bytes());
+        buf.extend_from_slice(&(self.pq_codec.config.dim as u32).to_le_bytes());
+        buf.extend_from_slice(&(self.entry_point as u32).to_le_bytes());
+        for node in &self.nodes {
+            buf.extend_from_slice(&node.id.to_le_bytes());
+            for &c in &node.pq_code {
+                buf.extend_from_slice(&c.to_le_bytes());
+            }
+            buf.extend_from_slice(&(node.neighbors.len() as u32).to_le_bytes());
+            for &nb in &node.neighbors {
+                buf.extend_from_slice(&nb.to_le_bytes());
+            }
+        }
+        // codebooks（训练产物，载入后 encode/建表才能工作）
+        buf.extend_from_slice(&(self.pq_codec.codebooks.len() as u32).to_le_bytes());
+        for book in &self.pq_codec.codebooks {
+            buf.extend_from_slice(&(book.len() as u32).to_le_bytes());
+            for cent_vec in book {
+                buf.extend_from_slice(&(cent_vec.len() as u32).to_le_bytes());
+                for &v in cent_vec {
+                    buf.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        let mut f = std::fs::File::create(path)?;
+        f.write_all(&buf)?;
+        Ok(())
+    }
+
+    /// 图缓存载入：与 save_graph_cache 配对。载入的是建好的图（跳过 12722s
+    /// 级 build），config 以缓存 header 为准重建（R/M/CENT 一致性由 magic
+    /// 段校验保证）。
+    pub fn load_graph_cache(
+        path: &std::path::Path,
+        config: VamanaConfig,
+    ) -> std::io::Result<Self> {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        std::fs::File::open(path)?.read_to_end(&mut buf)?;
+        let mut off = 0usize;
+        let mut rd_u32 = |off: &mut usize| -> std::io::Result<u32> {
+            let b: [u8; 4] = buf
+                .get(*off..*off + 4)
+                .ok_or_else(|| std::io::Error::other("cache truncated (u32)"))?
+                .try_into()
+                .map_err(|_| std::io::Error::other("cache align"))?;
+            *off += 4;
+            Ok(u32::from_le_bytes(b))
+        };
+        if buf.get(0..4) != Some(&[b'V', b'A', b'M', b'G'][..]) {
+            return Err(std::io::Error::other("bad magic (not a graph cache)"));
+        }
+        off = 4;
+        // header 与 save 侧对齐：n 是 u64（save 用 to_le_bytes::<u64>），
+        // 其后 M/CENT/dim/entry 各 u32
+        let n_b: [u8; 8] = buf
+            .get(off..off + 8)
+            .ok_or_else(|| std::io::Error::other("cache truncated (n)"))?
+            .try_into()
+            .map_err(|_| std::io::Error::other("cache align (n)"))?;
+        off += 8;
+        let n_nodes = u64::from_le_bytes(n_b) as usize;
+        let m = rd_u32(&mut off)? as usize;
+        let cent = rd_u32(&mut off)? as usize;
+        let _dim = rd_u32(&mut off)?;
+        let entry = rd_u32(&mut off)?;
+        let mut nodes = Vec::with_capacity(n_nodes);
+        let mut id_map = std::collections::HashMap::with_capacity(n_nodes);
+        for idx in 0..n_nodes {
+            let id_b: [u8; 8] = buf
+                .get(off..off + 8)
+                .ok_or_else(|| std::io::Error::other("cache truncated (id)"))?
+                .try_into()
+                .map_err(|_| std::io::Error::other("cache align (id)"))?;
+            off += 8;
+            let id = u64::from_le_bytes(id_b);
+            let mut pq_code = Vec::with_capacity(m);
+            for _ in 0..m {
+                let cb: [u8; 2] = buf
+                    .get(off..off + 2)
+                    .ok_or_else(|| std::io::Error::other("cache truncated (code)"))?
+                    .try_into()
+                    .map_err(|_| std::io::Error::other("cache align (code)"))?;
+                off += 2;
+                pq_code.push(u16::from_le_bytes(cb));
+            }
+            let deg = rd_u32(&mut off)? as usize;
+            let mut neighbors = Vec::with_capacity(deg);
+            for _ in 0..deg {
+                neighbors.push(rd_u32(&mut off)?);
+            }
+            nodes.push(VamanaNode {
+                id,
+                pq_code,
+                neighbors,
+            });
+            id_map.insert(id, idx as u32);
+        }
+        let n_books = rd_u32(&mut off)? as usize;
+        let mut codebooks = Vec::with_capacity(n_books);
+        for _ in 0..n_books {
+            let n_cent = rd_u32(&mut off)? as usize;
+            let mut book = Vec::with_capacity(n_cent);
+            for _ in 0..n_cent {
+                let vd = rd_u32(&mut off)? as usize;
+                let mut cv = Vec::with_capacity(vd);
+                for _ in 0..vd {
+                    let vb: [u8; 4] = buf
+                        .get(off..off + 4)
+                        .ok_or_else(|| std::io::Error::other("cache truncated (f32)"))?
+                        .try_into()
+                        .map_err(|_| std::io::Error::other("cache align (f32)"))?;
+                    off += 4;
+                    cv.push(f32::from_le_bytes(vb));
+                }
+                book.push(cv);
+            }
+            codebooks.push(book);
+        }
+        let mut codec = PqCodec::new(crate::storage::diskann::pq::PqConfig::new(
+            _dim as usize,
+            m,
+            config.metric(),
+        ));
+        codec.config.centroids_per_subspace = cent;
+        codec.codebooks = codebooks;
+        codec.trained = true;
+        Ok(VamanaGraph {
+            nodes,
+            id_map,
+            entry_point: entry,
+            config,
+            pq_codec: codec,
+        })
+    }
+
     /// Build graph from vectors (simplified Vamana algorithm)
     pub fn build(&mut self, vectors: &[(u64, Vec<f32>)]) {
         if vectors.is_empty() {
@@ -282,13 +433,44 @@ impl VamanaGraph {
         if (self.entry_point as usize) >= n {
             return vec![];
         }
-        // 56-🟠-4 同款修复：L = max(beam_width, k)。build 自优化调用 k=2R=128
-        // 本就不窄，但统一口径防 k 较小时图优化同样被卡死。
+        // 56-🟢-8 多入口搜索（env 口 SIFT1M_DISKANN_ENTRIES，默认 1=单入口
+        // 原行为逐位不变）：单 medoid 入口的贪心束从单一盆地出发，1M 尺度
+        // 下走不到其它盆地——L 饱和已证"单入口加深无效"，多入口=多起点=
+        // 多盆地并行探索。额外入口以黄金比例散列在 id 空间铺开（插入序≈
+        // 数据序，id 均匀铺开≈地理铺开），确定性可复现。各入口独立束
+        //（不共享 visited，保盆地独立性），结果合并去重取 top-k。
+        let num_entries = std::env::var("SIFT1M_DISKANN_ENTRIES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&e| e >= 1)
+            .unwrap_or(1usize);
+        let mut merged: Vec<(u32, f32)> = Vec::with_capacity(k * num_entries);
+        for e in 0..num_entries {
+            let entry = if e == 0 {
+                self.entry_point
+            } else {
+                ((e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) % n as u64) as u32
+            };
+            if (entry as usize) >= n {
+                continue;
+            }
+            merged.extend(self.beam_from_entry(query_code, entry, k));
+        }
+        // 合并去重：按距离升序，dedup 保留更近的首次出现
+        merged.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        merged.dedup_by(|a, b| a.0 == b.0);
+        merged.truncate(k);
+        merged
+    }
+
+    /// 单入口贪心束：56-🟢-8 从 search_with_pq 提出成独立束，多入口时逐入口
+    /// 调用后合并。束体与原实现逐行一致（L=max(beam,k) 队列口径 56-🟠-4）。
+    fn beam_from_entry(&self, query_code: &[u16], entry: u32, k: usize) -> Vec<(u32, f32)> {
+        let n = self.nodes.len();
         let l = self.config.beam_width.max(k);
         let mut visited = HashSet::new();
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
         let mut candidates: BinaryHeap<(OrderedFloat, u32)> = BinaryHeap::new();
-        let entry = self.entry_point;
         let entry_dist = self
             .nodes
             .get(entry as usize)
