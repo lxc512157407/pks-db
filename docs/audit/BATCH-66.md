@@ -38,6 +38,22 @@
 
 **1 条 replay_fail**（slt_good_10.test L1258 之外另有 1 条 no-query，脚本 tsv 可查）：非阻塞，开修时随引擎验证一并复核。
 
+### 二.2 全族终局表：SQLite 实跑三态 × pinned 对拍（2026-10-14，B61 预研续）
+
+**方法**：`scripts/family_verdict.py`（通用版，folded pinned 按 query 声明的排序模式选口径：`nosort`=行原序逐值 hash / `rowsort`=行字典序——select1.test 全域是 nosort，首版按 rowsort 算出 23 条假不等，修正后清零；nosort 口径锚点 select1:634 pinned 逐位复现）。
+
+| 族 | 条数 | SQLite 放行 | 值集与 pinned 全等 | 修复后预期 |
+|---|---|---|---|---|
+| HAVING 非分组列（§二.1） | 391 | 390（1 replay_fail） | 390/390 | exec_err→pass，零 mismatch |
+| 标量子查询/EXISTS | 237 | 237 | **237/237**（含 23 条 nosort 口径回填） | exec_err→pass，零 mismatch |
+| 投影列重名 | 60 | 60 | 60/60 | exec_err→pass，零 mismatch |
+| SELECT 非分组列 | 12 | 12 | 12/12 | exec_err→pass（与 HAVING 族同根同修） |
+| Schema 限定名歧义 | 5 | 5 | 5/5 | exec_err→pass |
+| 除零→NULL（sqlite 方言） | 2 | 2 | 2/2 | exec_err→pass |
+| mismatch 族复核 | 10 | 10 | **9/10** | 9 条引擎修复后转 pass；**1 条语料错**（slt_good_78:92000，sqlite 5851.6875 vs pinned 5851——生成器整数截断缺陷，VERIFIED_CORPUS_ERRORS 同域，认可候选） |
+
+**总口径**：七族 717 条中 **716 条"SQLite 放行且值集全等"**（1 replay_fail + 1 语料错）——全部是安全放宽面，修引擎无 mismatch 风险；预期 v6b 查询通过率 99.95% → **99.9994%**（exec_err 726→14 + mismatch 20→10+认可）。修复优先序（按条数 × 改动独立性）：HAVING+SELECT 同修 403 → 标量子查询扩面 237 → 投影重名 60 → 零头 7。引擎侧动手前置条件：同事 plan63 WIP（pks-sql-compat parser / pks-datafusion context 共 11 脏文件）收敛。
+
 ## 三、方法论沉淀（runbook §1 已同步，此处只列锚点）
 
 1. **分片+SLT_RESUME 接力对内存挤压免疫**：外驱脚本每片起跑前自测 commit 余量+物理 free（≥12GB 双门槛），不达标等 60s 重试；runner 侧 8GB watchdog 是最后防线。13 次熔断全部无损恢复。
