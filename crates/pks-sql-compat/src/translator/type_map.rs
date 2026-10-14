@@ -109,6 +109,7 @@ pub fn sql_data_type_to_field_type(
                     sqlparser::ast::EnumMember::NamedValue(n, _) => n.clone(),
                 })
                 .collect(),
+            is_set: false,
         },
         // JSON → String（plans/1 §1.1 "Json→Utf8"，存储层统一按字符串存 JSON 文本）
         Dt::JSON | Dt::JSONB => FieldType::String,
@@ -118,13 +119,16 @@ pub fn sql_data_type_to_field_type(
         // V3 位 packed 协议的 shift overflow——BATCH-11 第二批曾试用
         // BIT→I64 但触发 fast_scan.rs:287 panic，因 V3 仍按 1-bit/format
         // 解析 64-bit 整数）。
-        // MySQL SET('a','b') 是多值枚举集合；映射 Enum（成员即合法值域）。
+        // MySQL SET('a','b') 是多值枚举集合；映射 Enum（成员即合法值域）+
+        // is_set:true 标记（BATCH-68）——校验器按逗号子集判定，修复 SET 列
+        // 'a,d' 被单值枚举校验误拦（suite innodb 线 999 条主宗）。
         // 此前两者均落入 `_ => Err` 分支 → CREATE TABLE 报"暂未映射"
         // → 表建不出 → 后续语句 table not found 级联（partition_datatype
         // 等语料文件实锤，MySQL 台账 ~680 条 t1 not found 的组成部分）。
         Dt::Bit(_) | Dt::BitVarying(_) | Dt::VarBit(_) => FieldType::Bytes,
         Dt::Set(members) => FieldType::Enum {
             values: members.clone(),
+            is_set: true,
         },
         // MySQL YEAR（BATCH-11 第二批：partition_datatype 语料）——年份语义，
         // 存算均按数字（1901~2155），映射 I64
@@ -162,6 +166,60 @@ pub fn sql_data_type_to_field_type(
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("name") => FieldType::String,
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("oid") => FieldType::I64,
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("path") => FieldType::String,
+        // PG 专有基础类型族（plan63 批 C 第一波，2026-10-12）：pg-regress v7 台账
+        // 实证——各文件自建表因下列类型缺 Custom 臂 CREATE 失败 → 本文件
+        // table not found 级联（残余 1,281 条的主体，矿位清单见 plan63 §六）。
+        // 存储语义统一"文本同构"：这些类型在语料里的值形态即 PG 文本渲染
+        // （inet '192.168.1.0/24'、money '$1,234.56'、box '(1,2),(3,4)'、
+        //   macaddr '08:00:2b:01:02:03'、xml 文档），按 String 落库可承载
+        // DDL-插值-查询全链；数值/几何运算语义由 UDF 层按需补（同 GEOMETRY
+        // 族 Bytes 口径的取舍：表能建是级联链第一张骨牌，深语义不夹带）。
+        // - inet/cidr：网络地址（v7: inet_tbl 66 条级联）
+        // - money：货币定点（v7: money_data 55 条）
+        // - box/circle/lseg/line/polygon：几何族文本形态（v7: 五表合计 ~130 条）
+        // - macaddr/macaddr8：链路层地址（v7: 25 条）
+        // - xml：文档文本（v7: xmltest 17 条；XPath 面挂账不夹带）
+        // - tsvector/tsquery：FTS 文本形态（v7: test_tsvector 140 条级联——
+        //   建表能通即解锁 tsearch 文件的插值查询；检索语义归批 D 评估）
+        // - cidr/tid/xid/xid8/pg_lsn/regclass 等：标识符/位置类，文本或整
+        //   数承载。regclass 特注：语料形态 `'tbl'::regclass` 双向（int ↔
+        //   名），首版文本直存（名字形态），oid 数值化不夹带。
+        Dt::Custom(name, _)
+            if {
+                let n = name.to_string();
+                n.eq_ignore_ascii_case("inet")
+                    || n.eq_ignore_ascii_case("cidr")
+                    || n.eq_ignore_ascii_case("macaddr")
+                    || n.eq_ignore_ascii_case("macaddr8")
+                    || n.eq_ignore_ascii_case("money")
+                    || n.eq_ignore_ascii_case("box")
+                    || n.eq_ignore_ascii_case("circle")
+                    || n.eq_ignore_ascii_case("lseg")
+                    || n.eq_ignore_ascii_case("line")
+                    || n.eq_ignore_ascii_case("polygon")
+                    || n.eq_ignore_ascii_case("xml")
+                    || n.eq_ignore_ascii_case("tsvector")
+                    || n.eq_ignore_ascii_case("tsquery")
+            } =>
+        {
+            FieldType::String
+        }
+        // 整数语义族：tid（行位置 (block,offset)）/xid/xid8（事务号）/pg_lsn
+        // （WAL 位置，十六进制文本更常见但语义可比）/oid 家族扩展——v7 台账
+        // 散量（各 <15 条），按 I64 承载行标识与事务号；pg_lsn 按 String
+        // （'0/16B3748' 文本形态，数值化无收益）。
+        Dt::Custom(name, _)
+            if {
+                let n = name.to_string();
+                n.eq_ignore_ascii_case("tid")
+                    || n.eq_ignore_ascii_case("xid")
+                    || n.eq_ignore_ascii_case("xid8")
+            } =>
+        {
+            FieldType::I64
+        }
+        Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("pg_lsn") => FieldType::String,
+        Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("regclass") => FieldType::String,
         // NCHAR/NCHAR VARYING/NVARCHAR（国家标准字符集，fk_datatypes.slt）——sqlparser
         // 无对应枚举走 Custom；语义=定长/变长字符串 → String（BATCH-19）
         Dt::Custom(name, _)

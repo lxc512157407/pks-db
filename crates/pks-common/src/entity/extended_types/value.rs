@@ -350,7 +350,10 @@ impl ExtendedValue {
                 precision: *precision,
                 scale: *scale,
             },
-            ExtendedValue::Enum(_) => FieldType::Enum { values: vec![] }, // 需要外部提供
+            ExtendedValue::Enum(_) => FieldType::Enum {
+                values: vec![],
+                is_set: false,
+            }, // 需要外部提供
             ExtendedValue::Array(_) => FieldType::Array {
                 element_type: Box::new(FieldType::String), // 默认
                 length: None,

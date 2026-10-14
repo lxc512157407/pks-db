@@ -499,8 +499,14 @@ impl DsqpExecutor {
         }
         // ENUM 值域：列声明为 ENUM('a','b',...) 时，非 NULL 行值必须 ∈ 集合
         // （NULL 豁免——标准 SQL 语义，NOT NULL 由独立机制强制；严格区分大小写）。
+        // MySQL SET（BATCH-68，FieldType::Enum{is_set:true}）：合法值为成员的
+        // 逗号连接子集（'a,d'）——按 ',' 拆分逐段校验，空段拒绝。
         for f in &entity.fields {
-            let crate::entity::FieldType::Enum { values: allowed } = &f.field_type else {
+            let crate::entity::FieldType::Enum {
+                values: allowed,
+                is_set,
+            } = &f.field_type
+            else {
                 continue;
             };
             let Some(v) = values
@@ -526,6 +532,27 @@ impl DsqpExecutor {
                         .join(", ")
                 )));
             };
+            if *is_set {
+                // SET：每段 ∈ 成员集合（MySQL 拒绝含未知成员/空段的多值）；
+                // 空串 = 空集合合法（MySQL：SET 列 NOT NULL 之外可存 ''）
+                let ok = s.is_empty()
+                    || s.split(',')
+                        .all(|seg| !seg.is_empty() && allowed.iter().any(|a| a == seg));
+                if !ok {
+                    return Err(crate::error::PksError::ValidationError(format!(
+                        "SET value domain violation on table '{}': column '{}' received '{}' (allowed members: {})",
+                        table,
+                        f.name,
+                        s,
+                        allowed
+                            .iter()
+                            .map(|a| format!("'{a}'"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )));
+                }
+                continue;
+            }
             if !allowed.iter().any(|a| a == s) {
                 return Err(crate::error::PksError::ValidationError(format!(
                     "ENUM value domain violation on table '{}': column '{}' received '{}' (allowed: {})",

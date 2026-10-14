@@ -56,7 +56,7 @@ fn field_type_value_size(ft: &FieldType) -> usize {
         FieldType::String => 1 + 4 + 24, // 平均 24B（name/email/phone 等）
         FieldType::Bytes => 1 + 4 + 32,
         FieldType::Json => 1 + 4 + 64,
-        FieldType::Enum { values } => {
+        FieldType::Enum { values, .. } => {
             let avg = values.iter().map(|v| v.len()).next().unwrap_or(8);
             1 + 4 + avg
         }

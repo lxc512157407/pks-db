@@ -35,6 +35,11 @@ pub enum FieldType {
     #[serde(rename = "enum")]
     Enum {
         values: Vec<String>, // 允许的枚举值
+        /// MySQL SET 语义标记（BATCH-68）：true = 多值集合（合法值为成员的
+        /// 逗号连接子集，如 'a,d'），false = 单值枚举。serde default 兼容
+        /// 旧持久化数据（缺省即单值枚举行为不变）。
+        #[serde(default)]
+        is_set: bool,
     },
 
     // 🎯 新增：数组类型（P2 优先级）
@@ -106,9 +111,16 @@ impl PartialEq for FieldType {
                     scale: s2,
                 },
             ) => p1 == p2 && s1 == s2,
-            (Enum { values: v1 }, Enum { values: v2 }) => {
-                v1.len() == v2.len() && v1.iter().zip(v2.iter()).all(|(a, b)| a == b)
-            }
+            (
+                Enum {
+                    values: v1,
+                    is_set: s1,
+                },
+                Enum {
+                    values: v2,
+                    is_set: s2,
+                },
+            ) => s1 == s2 && v1.len() == v2.len() && v1.iter().zip(v2.iter()).all(|(a, b)| a == b),
             (
                 Array {
                     element_type: e1,
