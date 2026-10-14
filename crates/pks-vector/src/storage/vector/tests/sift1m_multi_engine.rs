@@ -276,6 +276,17 @@ fn test_sift1m_diskann_recall() {
         // 该表只在 build 里填充，此处补齐（只填表不走建图）
         index.vectors = vectors.iter().map(|(id, v)| (*id, v.clone())).collect();
     }
+    // 56-🟢-9 层级入口层（SIFT1M_DISKANN_HIER=1）：码空间 k-means 簇 medoid
+    // 构建（1M 档 C≈1000，构建 ~秒级），查询时粗定位最近 medoid 作入口
+    if std::env::var("SIFT1M_DISKANN_HIER").as_deref() == Ok("1") {
+        let t_med = std::time::Instant::now();
+        index.graph.build_cluster_medoids();
+        eprintln!(
+            "[sift1m-diskann] 层级 medoid 层构建完成 {} 个（{:.1}s）",
+            index.graph.cluster_medoids.len(),
+            t_med.elapsed().as_secs_f64()
+        );
+    }
     eprintln!(
         "[sift1m-diskann] build 完成 {} 条，用时 {:.1}s（cache_hit={cache_hit}）",
         index.len(),

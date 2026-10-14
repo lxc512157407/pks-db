@@ -24,6 +24,11 @@ pub struct VamanaGraph {
     entry_point: u32,
     pub(crate) config: VamanaConfig,
     pub(crate) pq_codec: PqCodec,
+    /// 56-🟢-9 层级入口层（可选）：C 个簇 medoid 的节点索引。空 = 未启用。
+    /// 查询时先在 medoid 集上 PQ 粗搜（贪心，C 很小 ≈√N），从最近 medoid
+    /// 起束——查询感知的动态入口，与 ENTRIES 的静态散布入口本质不同。
+    #[serde(default)]
+    pub(crate) cluster_medoids: Vec<u32>,
 }
 
 impl VamanaGraph {
@@ -34,6 +39,7 @@ impl VamanaGraph {
             entry_point: 0,
             config,
             pq_codec,
+            cluster_medoids: Vec::new(),
         }
     }
 
@@ -185,6 +191,7 @@ impl VamanaGraph {
             entry_point: entry,
             config,
             pq_codec: codec,
+            cluster_medoids: Vec::new(),
         })
     }
 
@@ -649,22 +656,45 @@ impl VamanaGraph {
         // 56-🟢-8 多入口（与 search_with_pq 同构）：SIFT1M_DISKANN_ENTRIES
         // 默认 1=单入口原行为；>1 时黄金比例散布额外入口，独立束合并。
         let dist_table = self.pq_codec.distance_table(query);
+        // 56-🟢-9 层级粗定位（SIFT1M_DISKANN_HIER=1 且 medoids 已建）：
+        // 线性扫 C 个簇 medoid 的 PQ 距离，最近者作入口——查询感知的动态
+        // 入口，替代固定 medoid。C≈√N，粗扫代价微秒级。
+        let hier = std::env::var("SIFT1M_DISKANN_HIER").as_deref() == Ok("1");
         let num_entries = std::env::var("SIFT1M_DISKANN_ENTRIES")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|&e| e >= 1)
             .unwrap_or(1usize);
         let mut merged: Vec<(u32, f32)> = Vec::with_capacity(k * num_entries);
-        for e in 0..num_entries {
-            let entry = if e == 0 {
-                self.entry_point
-            } else {
-                ((e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) % n as u64) as u32
-            };
-            if (entry as usize) >= n {
-                continue;
+        if hier && !self.cluster_medoids.is_empty() {
+            let mut best_medoid = self.entry_point;
+            let mut best_d = f32::MAX;
+            for &med in &self.cluster_medoids {
+                if (med as usize) >= n {
+                    continue;
+                }
+                let d = self
+                    .nodes
+                    .get(med as usize)
+                    .map_or(f32::MAX, |nd| PqCodec::distance_with_table(&dist_table, &nd.pq_code));
+                if d < best_d {
+                    best_d = d;
+                    best_medoid = med;
+                }
             }
-            merged.extend(self.beam_query_from_entry(&dist_table, entry, k));
+            merged.extend(self.beam_query_from_entry(&dist_table, best_medoid, k));
+        } else {
+            for e in 0..num_entries {
+                let entry = if e == 0 {
+                    self.entry_point
+                } else {
+                    ((e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) % n as u64) as u32
+                };
+                if (entry as usize) >= n {
+                    continue;
+                }
+                merged.extend(self.beam_query_from_entry(&dist_table, entry, k));
+            }
         }
         merged.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         merged.dedup_by(|a, b| a.0 == b.0);
@@ -679,7 +709,142 @@ impl VamanaGraph {
             .collect()
     }
 
-    /// 查询侧单入口贪心束（distance_table 口径）：56-🟢-8 从 search 提出，
+    /// 56-🟢-9 构建层级入口层：PQ 码空间 k-means 聚成 C 簇（C=√N 钳
+    /// [16,4096]），每簇取离质心最近的节点为 medoid。质心更新用簇均值
+    /// 向量的重新量化（码空间标准做法：均值 → 段内最近质心码）。
+    pub fn build_cluster_medoids(&mut self) {
+        let n = self.nodes.len();
+        if n == 0 || !self.pq_codec.trained {
+            self.cluster_medoids.clear();
+            return;
+        }
+        let c = ((n as f64).sqrt() as usize).clamp(16, 4096).min(n);
+        let m = self.pq_codec.config.num_subspaces;
+        let sub_dim = self.pq_codec.config.sub_dim();
+        // 初始质心：均匀 stride 抽 C 个节点的码
+        let stride = (n / c).max(1);
+        let mut cents: Vec<Vec<u16>> =
+            (0..c).map(|i| self.nodes[(i * stride).min(n - 1)].pq_code.clone()).collect();
+        let mut assign = vec![0usize; n];
+        for _round in 0..5 {
+            // 分配步：每节点找码空间最近质心
+            let mut changed = false;
+            for (i, node) in self.nodes.iter().enumerate() {
+                let mut best = 0usize;
+                let mut best_d = f32::MAX;
+                for (ci, cent) in cents.iter().enumerate() {
+                    let mut d = 0.0f32;
+                    for s in 0..m {
+                        if let (Some(&a), Some(&b)) = (node.pq_code.get(s), cent.get(s)) {
+                            d += self.code_pair_dist(s, a, b);
+                        }
+                    }
+                    if d < best_d {
+                        best_d = d;
+                        best = ci;
+                    }
+                }
+                if assign[i] != best {
+                    assign[i] = best;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+            // 更新步：簇均值向量 → 段内最近质心码（码空间重量化）
+            let mut sums: Vec<Vec<f32>> = vec![vec![0.0; sub_dim]; c];
+            let mut counts = vec![0usize; c];
+            for (i, node) in self.nodes.iter().enumerate() {
+                let ci = assign[i];
+                counts[ci] += 1;
+                let code = &node.pq_code;
+                for s in 0..m {
+                    let Some(codebook) = self.pq_codec.codebooks.get(s) else { continue };
+                    let Some(&a) = code.get(s) else { continue };
+                    let Some(cv) = codebook.get(a as usize) else { continue };
+                    let off = s * sub_dim;
+                    if let Some(slot) = sums[ci].get_mut(off..off + sub_dim) {
+                        for (acc, v) in slot.iter_mut().zip(cv.iter()) {
+                            *acc += v;
+                        }
+                    }
+                }
+            }
+            for ci in 0..c {
+                if counts[ci] == 0 {
+                    continue; // 空簇保留原质心
+                }
+                let inv = 1.0 / counts[ci] as f32;
+                for s in 0..m {
+                    let off = s * sub_dim;
+                    let Some(mean) = sums[ci].get(off..off + sub_dim) else { continue };
+                    let Some(codebook) = self.pq_codec.codebooks.get(s) else { continue };
+                    let mut best_code = 0u16;
+                    let mut best_d = f32::MAX;
+                    for (k, cv) in codebook.iter().enumerate() {
+                        let mut d = 0.0f32;
+                        for (x, y) in mean.iter().zip(cv.iter().take(sub_dim)) {
+                            let diff = x * inv - y;
+                            d += diff * diff;
+                        }
+                        if d < best_d {
+                            best_d = d;
+                            best_code = k as u16;
+                        }
+                    }
+                    if let Some(slot) = cents[ci].get_mut(s) {
+                        *slot = best_code;
+                    }
+                }
+            }
+        }
+        // 终 medoid：每簇取离质心码最近的成员节点
+        let mut medoids: Vec<u32> = Vec::with_capacity(c);
+        for ci in 0..c {
+            let cent = &cents[ci];
+            let mut best = u32::MAX;
+            let mut best_d = f32::MAX;
+            for (i, node) in self.nodes.iter().enumerate() {
+                if assign[i] != ci {
+                    continue;
+                }
+                let mut d = 0.0f32;
+                for s in 0..m {
+                    if let (Some(&a), Some(&b)) = (node.pq_code.get(s), cent.get(s)) {
+                        d += self.code_pair_dist(s, a, b);
+                    }
+                }
+                if d < best_d {
+                    best_d = d;
+                    best = i as u32;
+                }
+            }
+            if best != u32::MAX {
+                medoids.push(best);
+            }
+        }
+        medoids.sort_unstable();
+        medoids.dedup();
+        self.cluster_medoids = medoids;
+    }
+
+    /// 码对段距离：段 s 上码 a 与码 b 的质心间欧氏距离（平方和，跨段可加）
+    fn code_pair_dist(&self, s: usize, a: u16, b: u16) -> f32 {
+        let sub_dim = self.pq_codec.config.sub_dim();
+        let (Some(ca), Some(cb)) = (
+            self.pq_codec.codebooks.get(s).and_then(|b| b.get(a as usize)),
+            self.pq_codec.codebooks.get(s).and_then(|bb| bb.get(b as usize)),
+        ) else {
+            return 0.0;
+        };
+        let mut d = 0.0f32;
+        for (x, y) in ca.iter().zip(cb.iter()).take(sub_dim) {
+            d += (x - y) * (x - y);
+        }
+        d
+    }
+
     /// 多入口时逐入口调用后合并。束体与原 search 实现逐行一致。
     fn beam_query_from_entry(&self, dist_table: &[Vec<f32>], entry: u32, k: usize) -> Vec<(u32, f32)> {
         let n = self.nodes.len();
