@@ -71,6 +71,23 @@
 
 **开修排序修正**：形态分层后 CASE 内 131 条与 WHERE EXISTS 75 条共享"约束面扩围"这一改动主轴（同文件 df_decorrelate.rs，同款 CTE 基座改写），实际是**一个改动面吃两条主力**——修复序维持 HAVING 403 → subquery 扩围 237 → 投影 60，但 subquery 项的工作量按单扩围估（非两独立项）。
 
+### 二.4 HAVING 族改写安全性验证 + df_compat 落点（2026-10-14，B61 预研续三）
+
+**改写等价性判定（391 条逐条实证，决定"MAX 包装"改写是否安全）**：
+
+| 组结构 | 条数 | 判定 |
+|---|---|---|
+| 每组恰好 1 行（表 3 行 GROUP BY 3 组） | 352 | 裸列组内无歧义——MAX/MIN/ANY_VALUE 包装**恒等价** |
+| 多行组 | 33 + 6* | 全排列插入序扰动实验（≤6 行全排列 / >6 行随机 40 序）：**输出集合数恒 1，零不确定** |
+
+\* 6 条初判"异常"系验证 SQL 自身限定名歧义（合成 `GROUP BY cor0.col0` 包装句在 SQLite 报 no such column），以语料原句复验：全部放行、0 行输出（多行组+谓词含 NULL 恒假族）。
+
+**确定性根因**：多行组谓词全为 NULL 参与型（`col0 NOT BETWEEN NULL AND NULL` / `NULL = -col0` / `NOT col0 <= NULL`）——NULL 比较恒 NULL → NOT NULL 恒假/真与行取值无关，"任意行取值"的 SQLite 非确定性被谓词形态吸收。**结论：391/391 改写输出确定，MAX(col) 包装在全集上等价**（组内一致列 MAX=该值；NULL 谓词列取值不影响布尔结果）。
+
+**引擎落点：`crates/pks-datafusion/src/router/df_compat.rs`**（B 轨方言改写器先例：重复投影名 `__pks_dup<N>` 别名化 + SQLite 一元 `+` 剥除，同款 "AST 改写 + to_string 同源" 纪律）。HAVING 改写方案：SELECT 带 GROUP BY 且 HAVING 引用非分组非聚合裸列时，裸列改写 `MAX(col)`（进入聚合语义后 DF 校验放行）；投影重名 60 条漏网形态（一元 + 剥除后表达式显示名相撞）同文件补——`__pks_dup<N>` 触发面从"AST 撞名"扩到"改写后显示名相撞"。
+
+**风险边界注记**：MAX 包装对"裸列也出现在 SELECT 投影"的形态（如 `SELECT col0 ... GROUP BY col1 HAVING col0>5`，投影位 col0 同样非分组列，DF SELECT 校验同报错）需 SELECT/HAVING 同改——这类条目在 v6b 台账已被 select-gb 族 12 条覆盖，改写器一并处理即自洽。
+
 ## 三、方法论沉淀（runbook §1 已同步，此处只列锚点）
 
 1. **分片+SLT_RESUME 接力对内存挤压免疫**：外驱脚本每片起跑前自测 commit 余量+物理 free（≥12GB 双门槛），不达标等 60s 重试；runner 侧 8GB watchdog 是最后防线。13 次熔断全部无损恢复。
