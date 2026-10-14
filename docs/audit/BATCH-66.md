@@ -25,6 +25,19 @@
 | corpus_error_verified | 7 | `col2 / CAST(32 AS REAL)` 族——语料自带结果行即错误值（sqlite 官方 generator 的浮点截断表示），runner 判"语料错误已核实"，非引擎错 | 语料固有噪声，不修 |
 | oom_guard_skip | 1 | select5.test L21965 64 列投影语句，语句级 OOM 守卫（6GB）触发跳过，文件其余部分正常跑完 | 守卫正常工作，不修 |
 
+### 二.1 HAVING 族预研：SQLite 实跑三态判定（2026-10-14，B61 预研）
+
+**方法**：`scripts/having_family_verdict.py` / `having_family_verdict2.py`——复用 review_mismatch_v3 的前缀重放（写语句进真 SQLite 内存库）对 391 条全量实跑。
+
+**判定**：SQLite 官方**放行** 390/391（0 条同报错）——引擎拒绝是方言差距非语料带病。修复后预期面（全量对拍核实）：
+- **383 条 pinned 空集**（`----` 后空行），SQLite 输出 0 行——修复后"空对空"转 pass；
+- **7 条有实值**（SQLite 输出与 pinned 值集逐条一致；slt_good_11:36609 "1 行 vs 2 值"系 query II 值流口径同构，rowsort 下全等）——修复后转 pass；
+- 预期 **391 → 0 exec_err，0 新增 mismatch**（安全放宽面，"宁报错不误值"约束下零风险）。
+
+**SQLite 语义注记**：非分组非聚合列在 HAVING 中取分组内任意行值（非确定）；语料谓词多为常量型/NULL 型（恒假居多），输出确定。引擎修复方向=HAVING 校验对 sqlite 方言放宽裸列引用；改动面与同事 plan63 WIP（pks-sql-compat parser）无重叠但同 crate，动手前核对并发面。
+
+**1 条 replay_fail**（slt_good_10.test L1258 之外另有 1 条 no-query，脚本 tsv 可查）：非阻塞，开修时随引擎验证一并复核。
+
 ## 三、方法论沉淀（runbook §1 已同步，此处只列锚点）
 
 1. **分片+SLT_RESUME 接力对内存挤压免疫**：外驱脚本每片起跑前自测 commit 余量+物理 free（≥12GB 双门槛），不达标等 60s 重试；runner 侧 8GB watchdog 是最后防线。13 次熔断全部无损恢复。
