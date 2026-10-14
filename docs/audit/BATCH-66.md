@@ -34,6 +34,8 @@
 - **7 条有实值**（SQLite 输出与 pinned 值集逐条一致；slt_good_11:36609 "1 行 vs 2 值"系 query II 值流口径同构，rowsort 下全等）——修复后转 pass；
 - 预期 **391 → 0 exec_err，0 新增 mismatch**（安全放宽面，"宁报错不误值"约束下零风险）。
 
+**【2026-10-14 更正：391/391，原"1 replay_fail"系工具假象】**首跑 tsv 清单经 PowerShell `Set-Content -Encoding UTF8` 落盘带 BOM，首行文件名成 `\ufeffrandom/...` 误判 no-file。补验 slt_good_10:321：SQLite 放行、0 行 = pinned 空集（与 383 条空集族同形态）。HAVING 族终数 **391/391 放行且值集全等**。教训：跨进程清单交接统一用无 BOM 编码（`utf-8` 不带 signature），BOM 会粘在首个键上造成"恰好第一条缺失"的假象。
+
 **SQLite 语义注记**：非分组非聚合列在 HAVING 中取分组内任意行值（非确定）；语料谓词多为常量型/NULL 型（恒假居多），输出确定。引擎修复方向=HAVING 校验对 sqlite 方言放宽裸列引用；改动面与同事 plan63 WIP（pks-sql-compat parser）无重叠但同 crate，动手前核对并发面。
 
 **1 条 replay_fail**（slt_good_10.test L1258 之外另有 1 条 no-query，脚本 tsv 可查）：非阻塞，开修时随引擎验证一并复核。
@@ -44,7 +46,7 @@
 
 | 族 | 条数 | SQLite 放行 | 值集与 pinned 全等 | 修复后预期 |
 |---|---|---|---|---|
-| HAVING 非分组列（§二.1） | 391 | 390（1 replay_fail） | 390/390 | exec_err→pass，零 mismatch |
+| HAVING 非分组列（§二.1，含 BOM 更正） | 391 | 391 | **391/391** | exec_err→pass，零 mismatch |
 | 标量子查询/EXISTS | 237 | 237 | **237/237**（含 23 条 nosort 口径回填） | exec_err→pass，零 mismatch |
 | 投影列重名 | 60 | 60 | 60/60 | exec_err→pass，零 mismatch |
 | SELECT 非分组列 | 12 | 12 | 12/12 | exec_err→pass（与 HAVING 族同根同修） |
@@ -52,7 +54,7 @@
 | 除零→NULL（sqlite 方言） | 2 | 2 | 2/2 | exec_err→pass |
 | mismatch 族复核 | 10 | 10 | **9/10** | 9 条引擎修复后转 pass；**1 条语料错**（slt_good_78:92000，sqlite 5851.6875 vs pinned 5851——生成器整数截断缺陷，VERIFIED_CORPUS_ERRORS 同域，认可候选） |
 
-**总口径**：七族 717 条中 **716 条"SQLite 放行且值集全等"**（1 replay_fail + 1 语料错）——全部是安全放宽面，修引擎无 mismatch 风险；预期 v6b 查询通过率 99.95% → **99.9994%**（exec_err 726→14 + mismatch 20→10+认可）。修复优先序（按条数 × 改动独立性）：HAVING+SELECT 同修 403 → 标量子查询扩面 237 → 投影重名 60 → 零头 7。引擎侧动手前置条件：同事 plan63 WIP（pks-sql-compat parser / pks-datafusion context 共 11 脏文件）收敛。
+**总口径**：七族 717 条中 **716 条"SQLite 放行且值集全等" + 1 条 BOM 假象补验后亦全等 = 实际 717/717 放行，716 全等 + 1 语料错**——全部是安全放宽面，修引擎无 mismatch 风险；预期 v6b 查询通过率 99.95% → **99.9994%**（exec_err 726→14 + mismatch 20→10+认可）。修复优先序（按条数 × 改动独立性）：HAVING+SELECT 同修 403 → 标量子查询扩面 237 → 投影重名 60 → 零头 7。引擎侧动手前置条件：同事 plan63 WIP（pks-sql-compat parser / pks-datafusion context 共 11 脏文件）收敛。
 
 ### 二.3 修复点侦察：subquery 族形态分层 × 落点映射（2026-10-14，B61 预研续二）
 
