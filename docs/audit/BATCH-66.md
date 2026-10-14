@@ -54,6 +54,21 @@
 
 **总口径**：七族 717 条中 **716 条"SQLite 放行且值集全等"**（1 replay_fail + 1 语料错）——全部是安全放宽面，修引擎无 mismatch 风险；预期 v6b 查询通过率 99.95% → **99.9994%**（exec_err 726→14 + mismatch 20→10+认可）。修复优先序（按条数 × 改动独立性）：HAVING+SELECT 同修 403 → 标量子查询扩面 237 → 投影重名 60 → 零头 7。引擎侧动手前置条件：同事 plan63 WIP（pks-sql-compat parser / pks-datafusion context 共 11 脏文件）收敛。
 
+### 二.3 修复点侦察：subquery 族形态分层 × 落点映射（2026-10-14，B61 预研续二）
+
+**形态分层（237 条精确重分类，首版 EXISTS 粗分类已纠错）**：
+
+| 形态 | 条数 | 主力文件 | 引擎落点 |
+|---|---|---|---|
+| CASE 分支内标量子查询 | 131 | select1(42)/select2(31)/select3 主体 | `df_decorrelate.rs` 约束面扩围：改写触发位从"顶层投影裸子查询"扩到 CASE WHEN 表达式内（子查询形态仍限单表+单聚合） |
+| WHERE 内 EXISTS（含 AND 合取混合谓词） | 75 | select3 主体 | 同上扩围：WHERE 合取项允许 EXISTS 与普通谓词并存（现约束"纯相关合取"拒绝混合） |
+| 投影/WHERE 位标量子查询（多投影项共存） | 30 | select3/select1 | 现支持面的多子查询共存变体（§9.3.4 已支持单裸投影位，多投影项混合普通列的形态在约束外） |
+| EXISTS+CASE 混用 | 1 | select1:11109 | 上述两扩围的交集，随扩围自然覆盖 |
+
+**select3 代际对拍（排除回归疑虑）**：9-25 night-sqlite 台账 select3.test 3320q pass 2124（64.0%，exec_err 1194）→ 10-14 v6b 同文件 3320q pass 3156（**95.2%**，exec_err 164）——§9.3.4 decorrelation 主族 + 后续多波已收敛 1030 条，v6b 残余 164 全部是约束外变体（**收敛残余，非回归**）。扩围收益上限 = 237 条全部转 pass。
+
+**开修排序修正**：形态分层后 CASE 内 131 条与 WHERE EXISTS 75 条共享"约束面扩围"这一改动主轴（同文件 df_decorrelate.rs，同款 CTE 基座改写），实际是**一个改动面吃两条主力**——修复序维持 HAVING 403 → subquery 扩围 237 → 投影 60，但 subquery 项的工作量按单扩围估（非两独立项）。
+
 ## 三、方法论沉淀（runbook §1 已同步，此处只列锚点）
 
 1. **分片+SLT_RESUME 接力对内存挤压免疫**：外驱脚本每片起跑前自测 commit 余量+物理 free（≥12GB 双门槛），不达标等 60s 重试；runner 侧 8GB watchdog 是最后防线。13 次熔断全部无损恢复。
