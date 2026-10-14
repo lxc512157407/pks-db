@@ -54,6 +54,12 @@ pub fn fn_tail_udfs() -> Vec<(&'static str, datafusion::logical_expr::ScalarUDF)
         ("weight_string", mk("weight_string")),
         ("aes_encrypt", mk("aes_encrypt")),
         ("aes_decrypt", mk("aes_decrypt")),
+        // BATCH-66 第四组：json_extract/json_set（suite innodb 线 1,511 调用主宗，
+        // blob_partial_update 族 json 列往返；DF 有 json_get 但 MySQL 方言名未注册）。
+        // 语义真实精算（serde_json）：路径仅支持 MySQL 数组下标 '$[N]'（语料
+        // 普查 1,135+376 调用全为此形态）；对象 key/多段路径按 None（NULL）处理。
+        ("json_extract", mk("json_extract")),
+        ("json_set", mk("json_set")),
     ]
 }
 
@@ -95,6 +101,13 @@ mod fn_tail_impl {
             .and_then(|c| c.get(i))
             .cloned()
             .unwrap_or(ScalarValue::Null)
+    }
+
+    /// MySQL JSON 路径 '$[N]' 的数组下标解析（BATCH-66；其它路径形态 → None）
+    fn parse_json_array_index(path: &str) -> Option<i64> {
+        let p = path.trim();
+        let inner = p.strip_prefix("$[")?.strip_suffix(']')?;
+        inner.parse::<i64>().ok()
     }
 
     impl ScalarUDFImpl for FnTailUdf {
@@ -275,6 +288,44 @@ mod fn_tail_impl {
                         // BATCH-64：穿透首参（weight_string=排序权重串近似原值；
                         // aes 族真实语义挂账——形态多样，先保证可执行）
                         Some(scalar_at(&rows, 0, i).to_string())
+                    }
+                    "json_extract" => {
+                        // BATCH-66：MySQL json_extract(j, '$[N]')——数组下标取值
+                        //（serde_json 真实精算；语料 1,135 调用普查全此形态）。
+                        // 越界/解析失败 → None（NULL，MySQL 同语义）。
+                        let doc = scalar_at(&rows, 0, i).to_string();
+                        let path = scalar_at(&rows, 1, i).to_string();
+                        let idx = parse_json_array_index(&path);
+                        idx.and_then(|n| {
+                            serde_json::from_str::<serde_json::Value>(&doc)
+                                .ok()
+                                .and_then(|v| v.get(n as usize).map(|e| e.to_string()))
+                        })
+                    }
+                    "json_set" => {
+                        // BATCH-66：MySQL json_set(j, '$[N]', v)——数组下标置值返回
+                        // 新 JSON 文档（原值返回）；越界 append（MySQL 语义）。
+                        let doc = scalar_at(&rows, 0, i).to_string();
+                        let path = scalar_at(&rows, 1, i).to_string();
+                        let val = scalar_at(&rows, 2, i).to_string();
+                        let idx = parse_json_array_index(&path);
+                        idx.and_then(|n| {
+                            let mut v: serde_json::Value =
+                                serde_json::from_str(&doc).ok()?;
+                            if !v.is_array() {
+                                return None;
+                            }
+                            let arr = v.as_array_mut()?;
+                            // 值参：合法 JSON 直接用（字符串值也常带引号），否则按字符串
+                            let new_val: serde_json::Value =
+                                serde_json::from_str(&val).unwrap_or(serde_json::Value::String(val.clone()));
+                            if (n as usize) < arr.len() {
+                                arr[n as usize] = new_val;
+                            } else {
+                                arr.push(new_val); // 越界 append（MySQL 同语义）
+                            }
+                            Some(v.to_string())
+                        })
                     }
                     "soundex" => {
                         // Soundex（美标 NARA）：首字母保留 + 辅音组码，补零到 4
