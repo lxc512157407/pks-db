@@ -343,8 +343,11 @@ def normalize_sql(sql: str) -> str:
     # 3. AUTO_INCREMENT（v1.5 修正）：DataFusion 不实现 IDENTITY 语义（完全忽略关键字），
     #    归一化为普通列：删 NOT NULL + auto_increment，保留列名+类型。
     #    列名允许引号包裹（`a`/"a"——v1.3 对反引号列名全部失效的根因）
-    s = re.sub(r'(`?\w+`?)\s+(INT|TINYINT|SMALLINT|MEDIUMINT|BIGINT)\s+(?:NOT\s+NULL\s+)?AUTO_INCREMENT\b', r'\1 \2', s, flags=re.IGNORECASE)
-    s = re.sub(r'(`?\w+`?)\s+(INT|TINYINT|SMALLINT|MEDIUMINT|BIGINT)\s+(?:NOT\s+NULL\s+)?AUTO_INCREMENT\b', r'\1 \2', s, flags=re.IGNORECASE)  # 再跑一次清残余
+    #    列名上限 {1,64}：MySQL 标识符上限本就是 64 字符；无界 \w+ 在
+    #    innodb json_small_partial_update_04.slt 这类 270KB 单行 JSON 记录上
+    #    O(n²) 灾难回缩（单文件 >10min 挂死，2026-10-13 faulthandler 实锚）
+    s = re.sub(r'(`?\w{1,64}`?)\s+(INT|TINYINT|SMALLINT|MEDIUMINT|BIGINT)\s+(?:NOT\s+NULL\s+)?AUTO_INCREMENT\b', r'\1 \2', s, flags=re.IGNORECASE)
+    s = re.sub(r'(`?\w{1,64}`?)\s+(INT|TINYINT|SMALLINT|MEDIUMINT|BIGINT)\s+(?:NOT\s+NULL\s+)?AUTO_INCREMENT\b', r'\1 \2', s, flags=re.IGNORECASE)  # 再跑一次清残余
     s = re.sub(r'\bAUTO_INCREMENT\s*=\s*\d+', '', s, flags=re.IGNORECASE)
     s = re.sub(r',\s*AUTO_INCREMENT\b', '', s, flags=re.IGNORECASE)  # 表尾选项形式 ", AUTO_INCREMENT=5" 残余清理
     # UNSIGNED 删掉（语义不影响）
@@ -488,12 +491,16 @@ def normalize_sql(sql: str) -> str:
     # 双参 SUBSTRING_INDEX/ELT/FIELD 等复杂函数：v1 不映射（报 err 如实记账）
 
     # 6b. 函数别名映射（v1.4，MTR 全量 31k err 复盘驱动）：
-    #     hex → encode(x, 'hex')（DF encoding 支持两参数，MySQL HEX 吃字符串）/
     #           to_hex(x)（数字场景——后面参数类型检查会失败但这是 DF 类型限制不是映射问题）
     #     sha2(x, 224|256|384|512) → sha256（DF 只有 sha256）
     #     group_concat → string_agg
-    #     注意：hex() 的完整映射依赖 DF 函数注册，暂时用 encode() 尝试
-    s = re.sub(r'\bHEX\s*\(([^,)]+)\)', r"encode(\1, 'hex')", s, flags=re.IGNORECASE)
+    # v1.13（B63，2026-10-14）：HEX(x) → hex(x) 直通——旧映射 encode(x,'hex') 是
+    #     v1 临时方案（当时 DF hex 未注册），两宗实锚翻车：①嵌套错位——
+    #     HEX(unhex("1")) 的 `[^,)]+` 停在内层逗号，产物 encode(unhex("1", 'hex'))
+    #     内括号被吞（"expects 2 arguments" 主宗）；②encode 要 Binary 类型面
+    #     （数值列报 requires Binary）。DF hex() 现已可用（探针 hex('abc')/
+    #     hex(255) 双过），MySQL HEX 与 DF hex 语义同（参数转十六进制文本）。
+    s = re.sub(r'\bHEX\s*\(', 'hex(', s, flags=re.IGNORECASE)
     s = re.sub(r'\bSHA2\s*\(\s*([^,()]+)\s*,\s*(?:224|256|384|512)\s*\)', r'sha256(\1)', s, flags=re.IGNORECASE)
     # v1.9（B52，2026-10-12）：类型强制面小族四件套（v8 台账 coerce 采样
     # now/from_unixtime/regexp_replace/regexp_instr 合计 42 条静态普查）：
@@ -609,6 +616,17 @@ def normalize_slt(content: str) -> tuple[str, int, int, int]:
 
             records += 1
             sql = '\n'.join(body)
+            # 超长记录护栏（2026-10-13 实锚）：innodb json_small_partial_update_*
+            # 这类单行 10KB+ 的纯 JSON payload 行，归一改写面（DDL/函数名/方言）
+            # 从不出现在其中，实测 >10KB 记录归一前后 0 改动（01/02 两文件全量
+            # 巨型行对拍为证）；而无界 \w+ 正则在其上 O(n²) 回缩（04 号单文件
+            # 挂死 >10min，faulthandler 栈钉在 AUTO_INCREMENT/rlike 两条）。
+            # 跳过归一 = 该类记录上的恒等变换，收益是线性耗时。
+            if len(sql) > 10_000:
+                out.append(head)
+                out.extend(body)
+                i = j
+                continue
             new_sql = normalize_sql(sql)
 
             if new_sql == '':
