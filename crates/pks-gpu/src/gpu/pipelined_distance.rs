@@ -495,18 +495,27 @@ mod coverage_tests {
         }
     }
 
-    /// 尾部不完整向量截断语义：data.len() 非 dim 整数倍时静默丢弃尾部
+    /// 未对齐拒语义（2026-10-14 改写）：data.len() 非 dim 整数倍 → Err。
+    ///
+    /// 旧测试锁定"截断丢弃尾部"（total_count 向下取整）——与 public 面矛盾：
+    /// 生产唯一入口 public_api::batch_distance 的 CPU 版与 BUG-15 边界矩阵
+    /// 测试（boundary_matrix"未对齐拒"）都是拒收语义，同一输入两路径异果
+    /// 即语义分叉（夜巡 GPU 机器连红 3 晚的根因）。pipelined/chunked 无
+    /// 生产调用方，旧"截断"行为无人消费——本测试改锚 Err 语义，与
+    /// batch_distance_l2/cosine/chunked 四入口守卫（a81bfaab4）对齐。
     #[test]
     fn pipelined_distance_truncates_partial_tail_vector() {
         let ctx = GpuContext::new().expect("Vulkan 设备");
         let dim = 3usize;
         let query = [1.0f32, 1.0, 1.0];
-        // 2 个完整向量（6 元素）+ 2 个孤儿元素 → total_count = 2
+        // 2 个完整向量（6 元素）+ 2 个孤儿元素 → 未对齐，应 Err
         let data = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 9.9, 9.9];
-        let gpu = ctx
+        let err = ctx
             .batch_distance_l2_pipelined(&query, &data, dim, 8)
-            .expect("非整除输入应 Ok（截断语义）");
-        assert_eq!(gpu.len(), 2, "total_count=data.len()/dim 向下取整，尾部丢弃");
-        assert!(gpu[0].abs() < 1e-3 || (gpu[0] - 3f32.sqrt()).abs() < 1e-3);
+            .expect_err("未对齐输入应 Err（未对齐拒语义，2026-10-14 起）");
+        assert!(
+            err.contains("not a multiple"),
+            "Err 文案应指明未对齐：{err}"
+        );
     }
 }
