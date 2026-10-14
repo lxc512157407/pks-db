@@ -621,6 +621,10 @@ _NESTED_JOIN_RE = re.compile(
     r"\s+(ON\b.*?)(?=\s+(?:WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|LIMIT)\b|;?\s*$)",
     re.IGNORECASE | re.DOTALL,
 )
+# BATCH-71（B65，2026-10-15）：MySQL MTR `DROP TABLES`（复数变体，225 处/64 文件
+# 实锚）此前落 BATCH-13 utility skip 面整句丢弃 → 后续 CREATE 撞 already-exists
+# （v18 台账 89 采样主宗）。归一为单数 DROP TABLE 走正常路径。
+_DROP_TABLES_VARIANT_RE = re.compile(r"^(\s*DROP\s+)TABLES\b", re.IGNORECASE)
 _DROP_NO_IF_RE = re.compile(r"^(\s*DROP\s+TABLE\s+)(?!IF\s+EXISTS\b)", re.IGNORECASE)
 # BATCH-33 三条小方言转化：
 # 1. `national char(10)` / `NATIONAL VARCHAR` —— SQL 标准同义词前缀，剥
@@ -1320,6 +1324,7 @@ def normalize_mysql_ddl(sql: str) -> str:
     if not re.match(r"\s*(CREATE\s+TABLE|ALTER\s+TABLE)", sql, re.IGNORECASE):
         # DROP TABLE 无 IF EXISTS → 补（BATCH-18：MTR 开场 DROP 依赖
         # disable_warnings 语境，ok 块内表不存在报错毒化 + already exists 级联）
+        sql = _DROP_TABLES_VARIANT_RE.sub(r"\1TABLE ", sql)
         if _DROP_NO_IF_RE.match(sql):
             sql = _DROP_NO_IF_RE.sub(r"\1IF EXISTS ", sql)
         # 连接形态（第 4 类）对 SELECT 也生效
@@ -2152,7 +2157,6 @@ def convert_file(src: Path) -> str | None:
             or low.startswith("disable_query_log")
             or low.startswith("enable_query_log")
             or low.startswith("disconnect")
-            or low.startswith("drop tables")
             or low.startswith("create database")
             or low.startswith("drop database")
             or low.startswith("repair table")

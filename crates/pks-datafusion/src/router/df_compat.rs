@@ -881,6 +881,14 @@ fn has_free_col(expr: &Expr, group_cols: &HashSet<String>, hit: &mut bool) {
             has_free_col(low, group_cols, hit);
             has_free_col(high, group_cols, hit);
         }
+        // IN 列表：左操作数与每个列表项都可能是自由列（v6b 残留 34 条形态：
+        // `HAVING (NULL) IN (col1)` / `NOT NULL NOT IN (col0)`——B68 验收实锚）
+        Expr::InList { expr: inner, list, .. } => {
+            has_free_col(inner, group_cols, hit);
+            for e in list {
+                has_free_col(e, group_cols, hit);
+            }
+        }
         Expr::IsNull(inner) | Expr::IsNotNull(inner) | Expr::IsTrue(inner) | Expr::IsFalse(inner) => {
             has_free_col(inner, group_cols, hit)
         }
@@ -962,6 +970,13 @@ fn wrap_loose_cols_impl(expr: &mut Expr, group_cols: &HashSet<String>, changed: 
             wrap_loose_cols_impl(inner, group_cols, changed);
             wrap_loose_cols_impl(low, group_cols, changed);
             wrap_loose_cols_impl(high, group_cols, changed);
+        }
+        // IN 列表下钻（与 has_free_col 的 InList 臂对齐，B68 验收残留 34 条形态）
+        Expr::InList { expr: inner, list, .. } => {
+            wrap_loose_cols_impl(inner, group_cols, changed);
+            for e in list {
+                wrap_loose_cols_impl(e, group_cols, changed);
+            }
         }
         Expr::IsNull(inner) | Expr::IsNotNull(inner) | Expr::IsTrue(inner) | Expr::IsFalse(inner) => {
             wrap_loose_cols_impl(inner, group_cols, changed);
@@ -1453,6 +1468,30 @@ mod loose_groupby_tests {
         let mut changed = false;
         wrap_loose_groupby_columns(&mut stmt, &mut changed);
         assert!(!changed, "HAVING 全合法引用不应触发改写");
+    }
+
+    #[test]
+    fn having_inlist_free_col_wrapped() {
+        // B68 验收残留形态：HAVING (NULL) IN (col1)——IN 列表项是自由列
+        let out = having_rewritten("SELECT col2 col1 FROM tab2 cor0 GROUP BY col2 HAVING (NULL) IN (col1)");
+        assert!(out.contains("any_value(col1)"), "IN 列表自由列应被包裹: {out}");
+    }
+
+    #[test]
+    fn having_not_in_multi_item_wrapped() {
+        // v6b L26343 形态：NOT NULL NOT IN (col1, col1 - col1) 多项列表
+        let out = having_rewritten("SELECT col0 col1 FROM tab1 cor0 GROUP BY col0, col2 HAVING NOT NULL NOT IN (col1, col1 - col1)");
+        assert!(out.contains("any_value(col1)"), "多项 IN 自由列应被包裹: {out}");
+        assert!(!out.contains("any_value(col0)"), "分组列不包: {out}");
+        assert!(!out.contains("any_value(col2)"), "分组列不包: {out}");
+    }
+
+    #[test]
+    fn having_inlist_literal_only_not_wrapped() {
+        let mut stmt = parse("SELECT col0 FROM t GROUP BY col0 HAVING col0 IN (1, 2, 3)");
+        let mut changed = false;
+        wrap_loose_groupby_columns(&mut stmt, &mut changed);
+        assert!(!changed, "IN 纯字面量列表不应触发改写");
     }
 }
 
