@@ -612,12 +612,81 @@ pub(crate) fn rewrite_where_subqueries(stmt: &mut Statement) -> bool {
         None => String::new(),
     };
 
-    let proj_text = sel
-        .projection
-        .iter()
-        .map(|item| item.to_string().replace(&format!("{outer_qual}."), "b."))
-        .collect::<Vec<_>>()
-        .join(", ");
+    // 投影位逐项：裸相关标量子查询 → 同款 rn CTE + LEFT JOIN（主族逻辑并入——
+    // WHERE 含子查询的语句主族会弃改，第二波必须接管投影位，否则子查询文本
+    // 原样留在投影里引用 b. 作用域外别名 → type_coercion）；其他项文本透传。
+    let mut proj_parts: Vec<String> = Vec::new();
+    for item in &sel.projection {
+        let (subq, alias): (&sqlparser::ast::Query, Option<&sqlparser::ast::Ident>) = match item {
+            SelectItem::UnnamedExpr(Expr::Subquery(sq)) => (sq.as_ref(), None),
+            SelectItem::ExprWithAlias { expr: Expr::Subquery(sq), alias } => (sq.as_ref(), Some(alias)),
+            other => {
+                let t = other.to_string();
+                if t.contains('\'') {
+                    restore_selection(sel, &selection, &conjuncts);
+                    return false;
+                }
+                proj_parts.push(t.replace(&format!("{outer_qual}."), "b."));
+                continue;
+            }
+        };
+        // 只接管相关形态（CorrelatedAggregate::parse 主门槛）；
+        // 非相关投影子查询 DF 原生支持，原样透传（连同常量 CTE 无关）。
+        let Some(corr) = CorrelatedAggregate::parse(subq, &outer) else {
+            let t = item.to_string();
+            if t.contains('\'') {
+                restore_selection(sel, &selection, &conjuncts);
+                return false;
+            }
+            proj_parts.push(t.replace(&format!("{outer_qual}."), "b."));
+            continue;
+        };
+        let sq_name = format!("__pks_sq{}", cte_defs.len());
+        let rn_alias = format!("{sq_name}_rn");
+        let mut on_parts = Vec::new();
+        for c in &corr.conjuncts {
+            match render_with_base_refs(c, &outer_qual) {
+                Some(t) => on_parts.push(t),
+                None => {
+                    restore_selection(sel, &selection, &conjuncts);
+                    return false;
+                }
+            }
+        }
+        let on_text = if on_parts.is_empty() {
+            "TRUE".to_string()
+        } else {
+            on_parts.join(" AND ")
+        };
+        let join_target = if corr.inner_alias == corr.inner_table {
+            corr.inner_table.clone()
+        } else {
+            format!("{} {}", corr.inner_table, corr.inner_alias)
+        };
+        let agg_text = match (&corr.agg[..], &corr.agg_arg) {
+            ("count", None) => "count(*)".to_string(),
+            (_, Some(a)) => format!("{}({})", corr.agg, a),
+            _ => {
+                restore_selection(sel, &selection, &conjuncts);
+                return false;
+            }
+        };
+        cte_defs.push(format!(
+            "{sq_name} AS (SELECT b.{RN_COL} AS {rn_alias}, {agg_text} AS {sq_name} \
+             FROM {BASE_CTE} b JOIN {join_target} ON {on_text} GROUP BY b.{RN_COL})"
+        ));
+        join_clauses.push(format!("LEFT JOIN {sq_name} ON {sq_name}.{rn_alias} = b.{RN_COL}"));
+        let expr_text = if corr.agg == "count" {
+            format!("COALESCE({sq_name}.{sq_name}, 0)")
+        } else {
+            format!("{sq_name}.{sq_name}")
+        };
+        proj_parts.push(match alias {
+            Some(name) => format!("{expr_text} AS {name}"),
+            None => expr_text,
+        });
+    }
+    let proj_text = proj_parts.join(", ");
     if proj_text.contains('\'') {
         restore_selection(sel, &selection, &conjuncts);
         return false;
@@ -863,5 +932,51 @@ mod where_subquery_tests {
     fn no_subquery_where_untouched() {
         let mut stmt = parse("SELECT a FROM t1 WHERE a > 5 AND b < 3");
         assert!(!rewrite_where_subqueries(&mut stmt));
+    }
+
+    // 探针：PksDialect（route 链路真方言）+ v6b 真样本 select3:716 完整形态
+    #[test]
+    fn pks_dialect_v6b_real_sample() {
+        let sql = "SELECT (SELECT count(*) FROM t1 AS x WHERE x.b<t1.b), a+b*2+c*3, b-c, b, abs(a), a-b FROM t1 WHERE EXISTS(SELECT 1 FROM t1 AS x WHERE x.b<t1.b) AND d NOT BETWEEN 110 AND 150 AND a>b";
+        let mut stmt =
+            crate::sql_compat::parser::parse_sql(sql).expect("PksDialect 应解析").pop().unwrap();
+        let r = rewrite_where_subqueries(&mut stmt);
+        assert!(r, "PksDialect 下真样本应触发改写: {}", stmt.to_string());
+    }
+}
+
+#[cfg(test)]
+mod b63_df_probe_tests {
+    use crate::auth::{Principal, scope_principal};
+
+    /// B63 探针：走真 router（parse→route→改写链→DF），复刻 v6b select3:716
+    /// 最小形态，验证 EXISTS 改写产物能否在 DF 实跑（type_coercion 坑定位）。
+    #[tokio::test]
+    async fn b63_where_exists_end_to_end() {
+        let (_db, router) = crate::router::sql_compat_integration_tests::new_router().await;
+        let exec = |sql: &'static str| {
+            let r = &router;
+            scope_principal(Some(Principal::super_admin("b63")), async move {
+                r.execute(sql).await
+            })
+        };
+        exec("CREATE TABLE t1 (a INT, b INT, c INT, d INT, e INT)").await.expect("create");
+        exec("INSERT INTO t1 (a,b,c,d,e) VALUES (1,10,100,5,0),(2,20,50,6,0),(3,30,80,7,0)")
+            .await
+            .expect("insert");
+        // v6b select3:724 最小形态：WHERE EXISTS(相关) AND 普通谓词
+        let r = exec("SELECT a FROM t1 WHERE EXISTS(SELECT 1 FROM t1 AS x WHERE x.b<t1.b) AND d > 5").await;
+        match r {
+            Ok(_) => println!("B63 probe OK"),
+            Err(e) => panic!("B63 probe FAILED: {e}"),
+        }
+        // select3:716 完整形态：投影位相关标量 + WHERE EXISTS + 双谓词
+        // ——投影位主族会先改写（产 WITH），WHERE EXISTS 留给第二波，或主族
+        // 因 WHERE 含子查询放弃、整条交第二波。看实际走哪条、最终能否执行。
+        let r2 = exec("SELECT (SELECT count(*) FROM t1 AS x WHERE x.b<t1.b), a+b*2+c*3, b-c, b, abs(a), a-b FROM t1 WHERE EXISTS(SELECT 1 FROM t1 AS x WHERE x.b<t1.b) AND d NOT BETWEEN 110 AND 150 AND a>b").await;
+        match r2 {
+            Ok(_) => println!("B63 full probe OK"),
+            Err(e) => panic!("B63 full probe FAILED: {e}"),
+        }
     }
 }

@@ -47,7 +47,7 @@ fn rows_of(db: &Arc<PksDb>, table: &str) -> Vec<HashMap<String, serde_json::Valu
         .collect()
 }
 
-async fn new_router() -> (Arc<PksDb>, PksSqlRouter) {
+pub(crate) async fn new_router() -> (Arc<PksDb>, PksSqlRouter) {
     let db = Arc::new(PksDb::open_memory().expect("open_memory"));
     let router = PksSqlRouter::new(Arc::clone(&db));
     (db, router)
