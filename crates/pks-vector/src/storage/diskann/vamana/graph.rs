@@ -120,6 +120,97 @@ impl VamanaGraph {
                 }
             }
         }
+        // 56-🟢-7 邻居传播精修（NN-descent 思想，1M 图覆盖缺口的对症补法）：
+        // 贪心搜索只能沿当前图可达路径发现候选——1M 尺度 l_build 钳 512 的
+        // 视野走不到全局近邻域，边选择被初始图与迭代顺序偏置。邻居传播用
+        // 2 跳邻域交叉配对发现贪心漏掉的近邻：u 的邻居 v 的邻居 w 若比
+        // u 的现有边更近，则 w 是贪心盲区里的真近邻。env 口
+        // SIFT1M_DISKANN_REFINE 控制精修轮数（默认 0=关闭，保历史行为）。
+        let refine_rounds = std::env::var("SIFT1M_DISKANN_REFINE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        for _ in 0..refine_rounds {
+            self.neighbor_propagation_refine(n, max_degree, full_vecs, metric);
+        }
+    }
+
+    /// 邻居传播精修一轮：对每个节点，收集 2 跳邻域（邻居的邻居），
+    /// 其中比现有最远边更近者作为候选补边（经 alpha_select 全量重选保多样性）。
+    /// 复杂度 O(n · R²)——1M×96² ≈ 9.2e9 距离计算，单轮 ~10min 量级可承受。
+    fn neighbor_propagation_refine(
+        &mut self,
+        n: usize,
+        max_degree: usize,
+        full_vecs: &[Vec<f32>],
+        metric: crate::vector::distance::DistanceMetric,
+    ) {
+        // 先收集全部节点的补边候选（快照阶段，不可变借用），
+        // 再统一应用（变异阶段）——避免边更新次序影响本轮结果。
+        let mut pending: Vec<Vec<(u32, f32)>> = (0..n).map(|_| Vec::new()).collect();
+        for i in 0..n {
+            let Some(query) = full_vecs.get(i) else { continue };
+            let Some(node) = self.nodes.get(i) else { continue };
+            let furthest_edge = node
+                .neighbors
+                .iter()
+                .filter_map(|&nb| {
+                    full_vecs
+                        .get(nb as usize)
+                        .map(|v| crate::vector::distance::distance(query, v, metric))
+                })
+                .fold(f32::MAX, f32::max);
+            // 2 跳收集：邻居的邻居中未与自己相邻者
+            let direct: HashSet<u32> = node.neighbors.iter().copied().collect();
+            let mut seen: HashSet<u32> = HashSet::new();
+            seen.insert(i as u32);
+            let mut candidates: Vec<(u32, f32)> = Vec::with_capacity(max_degree * max_degree);
+            for &nb in &node.neighbors {
+                let Some(nb_node) = self.nodes.get(nb as usize) else { continue };
+                for &hop2 in &nb_node.neighbors {
+                    if !seen.insert(hop2) || direct.contains(&hop2) || (hop2 as usize) >= n {
+                        continue;
+                    }
+                    let Some(hv) = full_vecs.get(hop2 as usize) else { continue };
+                    let d = crate::vector::distance::distance(query, hv, metric);
+                    // 只收比现有最远边更近的 2 跳点（贪心盲区里的改进边）
+                    if d < furthest_edge {
+                        candidates.push((hop2, d));
+                    }
+                }
+            }
+            if candidates.is_empty() {
+                continue;
+            }
+            candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            // 合并现有边+新候选，全量重选保 alpha 多样性
+            let mut merged: Vec<(u32, f32)> = Vec::with_capacity(max_degree * 2);
+            merged.extend(candidates);
+            pending[i] = merged;
+        }
+        // 应用阶段：每节点用（现有边 ∪ 精修候选）重跑 alpha_select_full
+        for i in 0..n {
+            if pending[i].is_empty() {
+                continue;
+            }
+            let Some(query) = full_vecs.get(i) else { continue };
+            // 现有边距离重算（alpha_select 需要带距离的候选表）
+            let mut all_cands: Vec<(u32, f32)> = Vec::with_capacity(max_degree * 2);
+            if let Some(node) = self.nodes.get(i) {
+                for &nb in &node.neighbors {
+                    if let Some(v) = full_vecs.get(nb as usize) {
+                        all_cands.push((nb, crate::vector::distance::distance(query, v, metric)));
+                    }
+                }
+            }
+            all_cands.extend_from_slice(&pending[i]);
+            all_cands.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            all_cands.dedup_by(|a, b| a.0 == b.0);
+            let new_neighbors = self.alpha_select_full(i as u32, &all_cands, full_vecs, metric, self.config.alpha);
+            if let Some(node) = self.nodes.get_mut(i) {
+                node.neighbors = new_neighbors;
+            }
+        }
     }
 
     /// 建图期全精度贪心搜索：结构与 search_with_pq 一致，距离换全精度 distance()。
