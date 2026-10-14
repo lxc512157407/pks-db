@@ -729,6 +729,30 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
+        // ===== WHERE 内 EXISTS/标量子查询改写（B63 扩围，BATCH-66 §二.3）=====
+        // 主族（投影位）之后、同款文本管线：相关 EXISTS → rn 基座 count CTE +
+        // COALESCE(cnt,0)>0；WHERE 谓词里的非相关整表聚合标量子查询 → 常量 CTE
+        // CROSS JOIN。约束同主族（单表外层/无 CTE/无 GROUP/HAVING/DISTINCT），
+        // 但 WHERE 允许子查询与普通谓词合取混排（主族在此放弃）。改写产物
+        // parse 失败即放弃（诚实报错兜底不变）。
+        let where_sq_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) => {
+                let mut s2 = s.clone();
+                if super::df_decorrelate::rewrite_where_subqueries(&mut s2) {
+                    let text =
+                        super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                    Some((text, s2))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &where_sq_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
         // ===== 视图 DML 解析（plan60 ④ backlog，2026-10-09）=====
         // UPDATE/DELETE/INSERT 目标是已注册视图时：简单视图改写为基表名 +
         // WHERE 合并（防越权——视图行集外的行不得被改删），复杂视图诚实拒绝。

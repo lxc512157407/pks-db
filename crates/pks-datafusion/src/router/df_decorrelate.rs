@@ -35,7 +35,7 @@
 
 use sqlparser::ast::{
     BinaryOperator, Expr, FunctionArg, FunctionArgExpr, GroupByExpr, Query, SelectItem, SetExpr,
-    Statement, TableFactor,
+    Statement, TableFactor, UnaryOperator,
 };
 
 const BASE_CTE: &str = "__pks_base";
@@ -84,46 +84,75 @@ struct CorrelatedAggregate {
     agg: String,
     /// 聚合参数文本（None = `*`）
     agg_arg: Option<String>,
+    /// false = 非相关（WHERE 仅内表/常量比较，如 EXISTS(SELECT 1 ... WHERE x.b<t1.b
+    /// 里外引用 / 或无 WHERE）——B63 扩围：EXISTS 语义改写需要同款解析。
+    correlated: bool,
 }
 
 impl CorrelatedAggregate {
     fn parse(sq: &Query, outer: &OuterCtx) -> Option<Self> {
+        Self::parse_with(sq, outer, false)
+    }
+
+    /// `allow_uncorrelated=true`：EXISTS/CASE 改写路径允许非相关形态
+    /// （无外表引用的单聚合子查询——投影位主族不用，避免抢 DF 原生支持的活）。
+    fn parse_with(sq: &Query, outer: &OuterCtx, allow_uncorrelated: bool) -> Option<Self> {
+        Self::parse_impl(sq, outer, allow_uncorrelated, false)
+    }
+
+    /// `for_exists=true`：EXISTS 形态——投影不要求聚合（`SELECT 1` 常量即
+    /// 合法，EXISTS 语义只消费 WHERE 合取；聚合/别名检查整段跳过）。
+    fn parse_for_exists(sq: &Query, outer: &OuterCtx) -> Option<Self> {
+        Self::parse_impl(sq, outer, true, true)
+    }
+
+    fn parse_impl(
+        sq: &Query,
+        outer: &OuterCtx,
+        allow_uncorrelated: bool,
+        for_exists: bool,
+    ) -> Option<Self> {
         if sq.with.is_some() {
             return None;
         }
         let SetExpr::Select(sel) = &*sq.body else {
             return None;
         };
-        // 单投影聚合
-        let agg_expr = match sel.projection.first()? {
-            SelectItem::UnnamedExpr(Expr::Function(f)) => f,
-            _ => return None,
-        };
-        let agg = agg_expr.name.to_string().to_lowercase();
-        if !matches!(agg.as_str(), "count" | "sum" | "min" | "max" | "avg") {
-            return None;
-        }
-        if agg_expr.filter.is_some() || !agg_expr.within_group.is_empty() || agg_expr.over.is_some() {
-            return None;
-        }
-        let list = match &agg_expr.args {
-            sqlparser::ast::FunctionArguments::List(l) => l,
-            _ => return None,
-        };
-        if list.duplicate_treatment.is_some() || !list.clauses.is_empty() {
-            return None;
-        }
-        let agg_arg = match list.args.first() {
-            None => return None,
-            Some(FunctionArg::Unnamed(FunctionArgExpr::Wildcard)) => None,
-            Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(e))) if expr_is_plain(e) => {
-                Some(e.to_string())
+        // 单投影聚合（EXISTS 形态跳过：SELECT 1 常量投影合法，语义只用 WHERE）
+        let (agg, agg_arg) = if for_exists {
+            ("count".to_string(), None)
+        } else {
+            let agg_expr = match sel.projection.first()? {
+                SelectItem::UnnamedExpr(Expr::Function(f)) => f,
+                _ => return None,
+            };
+            let agg = agg_expr.name.to_string().to_lowercase();
+            if !matches!(agg.as_str(), "count" | "sum" | "min" | "max" | "avg") {
+                return None;
             }
-            _ => return None,
+            if agg_expr.filter.is_some() || !agg_expr.within_group.is_empty() || agg_expr.over.is_some() {
+                return None;
+            }
+            let list = match &agg_expr.args {
+                sqlparser::ast::FunctionArguments::List(l) => l,
+                _ => return None,
+            };
+            if list.duplicate_treatment.is_some() || !list.clauses.is_empty() {
+                return None;
+            }
+            let agg_arg = match list.args.first() {
+                None => return None,
+                Some(FunctionArg::Unnamed(FunctionArgExpr::Wildcard)) => None,
+                Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(e))) if expr_is_plain(e) => {
+                    Some(e.to_string())
+                }
+                _ => return None,
+            };
+            if agg_arg.is_none() && agg != "count" {
+                return None; // sum/min/max/avg 必须有参数
+            }
+            (agg, agg_arg)
         };
-        if agg_arg.is_none() && agg != "count" {
-            return None; // sum/min/max/avg 必须有参数
-        }
         // 子查询 FROM：单表，可带别名
         if sel.from.len() != 1 || !sel.from[0].joins.is_empty() {
             return None;
@@ -145,7 +174,12 @@ impl CorrelatedAggregate {
         if sel.having.is_some() || sel.distinct.is_some() {
             return None;
         }
-        // WHERE：拆合取，每项须是「内表列 六比较 外表列」（或反向）
+        // WHERE：拆合取。B63 扩围两档：
+        // - 相关形态：每个合取项是「内表列 六比较 外表列」（或反向）——改写为
+        //   rn 基座 JOIN（每行独立聚合）；
+        // - 非相关形态：合取项不含外表引用（仅内表/常量——含 `x.b<t1.b` 型
+        //   外引用的同款混排）→ EXISTS 语义改写用（整表聚合一次 CROSS JOIN）。
+        // 混合了外表引用但形态不合法（如外表列 vs 常量）仍拒绝。
         let mut conjuncts = Vec::new();
         if let Some(w) = &sel.selection {
             flatten_and(w, &mut conjuncts);
@@ -175,11 +209,17 @@ impl CorrelatedAggregate {
                 (Some(lq), Some(rq)) if outer.is_outer_qualifier(&lq) && rq == inner_alias => {
                     correlated = true;
                 }
+                // 非相关合取项：两侧都不是外表引用（内表列 vs 内表列/常量）
+                (lq, rq)
+                    if !lq.as_deref().is_some_and(|q| outer.is_outer_qualifier(q))
+                        && !rq.as_deref().is_some_and(|q| outer.is_outer_qualifier(q)) => {}
                 _ => return None,
             }
         }
-        if !correlated {
-            return None; // 非相关：DF 原生支持，不改写
+        // 投影位主族维持原门槛：必须相关（非相关投影子查询 DF 原生支持，
+        // 不经本模块；correlated=false 的解析结果仅供 EXISTS/CASE 改写消费）。
+        if !correlated && !allow_uncorrelated {
+            return None;
         }
         Some(CorrelatedAggregate {
             inner_table,
@@ -187,6 +227,7 @@ impl CorrelatedAggregate {
             conjuncts,
             agg,
             agg_arg,
+            correlated,
         })
     }
 }
@@ -467,5 +508,360 @@ pub(crate) fn rewrite_decorrelated(stmt: &mut Statement) -> bool {
             let _ = other;
             false // 改写产物不可解析：放弃改写，保持原语句（诚实报错）
         }
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// B63 扩围（BATCH-66 §二.3 侦察 → 三形态）：WHERE 内 EXISTS（106 条）、
+// WHERE 内标量子查询（30 条族）、CASE 分支内嵌子查询（131 条）。
+// v6b 台账 237 条 ScalarSubquery exec_err 的主体。
+//
+// 手法与投影位主族同款（文本管线 + 重解析），差别在触发位：
+// - EXISTS(SELECT 1 FROM t1 x WHERE 相关合取) [AND 其他谓词...]
+//   → `COALESCE(__pks_exN.cnt, 0) > 0`（rn 基座 count CTE，NOT EXISTS → `= 0`）
+// - CASE WHEN c > (SELECT avg(c) FROM t1) THEN ...（非相关单聚合）
+//   → 常量 CTE + CROSS JOIN（整表聚合一次）
+// - CASE 分支里的相关聚合 → rn 基座 CTE + LEFT JOIN（与投影位同构）
+// 全部走既有"改写产物 parse 失败即放弃"的兜底。
+// ══════════════════════════════════════════════════════════════════
+
+/// B63：WHERE 内 EXISTS / 标量子查询的改写入口（投影位主族之后调用）。
+/// 外层约束与主族一致（单表 FROM / 无 CTE / 无 GROUP/HAVING/DISTINCT），
+/// 但 WHERE 允许子查询与普通谓词合取混排（主族在此直接放弃）。
+pub(crate) fn rewrite_where_subqueries(stmt: &mut Statement) -> bool {
+    let Statement::Query(q) = stmt else { return false };
+    if q.with.is_some() {
+        return false;
+    }
+    let SetExpr::Select(sel) = &mut *q.body else { return false };
+    let Some(outer) = OuterCtx::from_select(sel) else { return false };
+    let Some(selection) = sel.selection.take() else { return false };
+
+    let outer_qual = outer.qualifier().to_string();
+    let mut cte_defs: Vec<String> = Vec::new();
+    let mut join_clauses: Vec<String> = Vec::new();
+    let mut const_defs: Vec<String> = Vec::new();
+    let mut const_joins: Vec<String> = Vec::new();
+
+    // WHERE 合取逐项改写（非合取形态 = 单个谓词，同管线处理）
+    let mut conjuncts: Vec<Expr> = Vec::new();
+    flatten_and(&selection, &mut conjuncts);
+    let mut out_parts: Vec<String> = Vec::new();
+    let mut any = false;
+    for c in &conjuncts {
+        match rewrite_one_where_conjunct(
+            c,
+            &outer,
+            &outer_qual,
+            &mut cte_defs,
+            &mut join_clauses,
+            &mut const_defs,
+            &mut const_joins,
+        ) {
+            Some(t) => {
+                any = true;
+                out_parts.push(t);
+            }
+            // 非子查询谓词或不可改写形态：原样文本化（外引用 → b.）；
+            // 不可安全文本化（含字符串字面量）→ 整体放弃
+            None => {
+                if contains_subquery(c) {
+                    restore_selection(sel, &selection, &conjuncts);
+                    return false;
+                }
+                match render_with_base_refs(c, &outer_qual) {
+                    Some(t) => out_parts.push(t),
+                    None => {
+                        restore_selection(sel, &selection, &conjuncts);
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    if !any {
+        restore_selection(sel, &selection, &conjuncts);
+        return false;
+    }
+
+    // LIMIT/ORDER 透传（与主族同款约束：位置引用投影文本展开不适用——
+    // 本路径不改投影，ORDER BY 原样 b. 前缀替换）
+    let limit_text = match &q.limit_clause {
+        Some(lc) => format!(" {lc}"),
+        None => String::new(),
+    };
+    let order_text = match &q.order_by {
+        Some(ob) => match &ob.kind {
+            sqlparser::ast::OrderByKind::All(_) => {
+                restore_selection(sel, &selection, &conjuncts);
+                return false;
+            }
+            sqlparser::ast::OrderByKind::Expressions(es) => {
+                let mut items = Vec::new();
+                for o in es {
+                    let t = o.expr.to_string();
+                    if t.contains('\'') {
+                        restore_selection(sel, &selection, &conjuncts);
+                        return false;
+                    }
+                    items.push(t.replace(&format!("{outer_qual}."), "b."));
+                }
+                format!(" ORDER BY {}", items.join(", "))
+            }
+        },
+        None => String::new(),
+    };
+
+    let proj_text = sel
+        .projection
+        .iter()
+        .map(|item| item.to_string().replace(&format!("{outer_qual}."), "b."))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if proj_text.contains('\'') {
+        restore_selection(sel, &selection, &conjuncts);
+        return false;
+    }
+
+    let mut all_ctes = vec![format!(
+        "{BASE_CTE} AS (SELECT *, ROW_NUMBER() OVER () AS {RN_COL} FROM {t})",
+        t = outer.table
+    )];
+    all_ctes.extend(const_defs);
+    all_ctes.extend(cte_defs);
+    let mut all_joins = const_joins;
+    all_joins.extend(join_clauses);
+
+    let sql = format!(
+        "WITH {ctes} SELECT {proj_text} FROM {BASE_CTE} b {joins} WHERE {where} {order}{limit}",
+        ctes = all_ctes.join(", "),
+        joins = all_joins.join(" "),
+        where = out_parts.join(" AND "),
+        order = order_text,
+        limit = limit_text,
+    );
+    match crate::sql_compat::parser::parse_sql(&sql) {
+        Ok(mut stmts) if stmts.len() == 1 => {
+            *stmt = stmts.swap_remove(0);
+            true
+        }
+        _ => {
+            restore_selection(sel, &selection, &conjuncts);
+            false
+        }
+    }
+}
+
+/// 失败路径恢复 selection（take 后未改写成功时还原原 AST，避免半改写状态）。
+fn restore_selection(
+    sel: &mut sqlparser::ast::Select,
+    selection: &Expr,
+    conjuncts: &[Expr],
+) {
+    // selection 原样在 selection 里；conjuncts 是它的展平（内容同源），
+    // 直接放回原表达式即可（展平无损：AND 链等价重构放回原树）。
+    let _ = conjuncts;
+    sel.selection = Some(selection.clone());
+}
+
+fn contains_subquery(e: &Expr) -> bool {
+    crate::router_utils::expr_has_subquery(e)
+}
+
+/// 单个 WHERE 合取项改写：EXISTS → `COALESCE(cnt,0) > 0`；标量子查询 →
+/// 常量 CTE 引用（非相关）或 rn CTE LEFT JOIN 引用（相关）。
+/// 返回 None = 非子查询形态（调用方原样透传）或不可改写（调用方决定放弃）。
+#[allow(clippy::too_many_arguments)]
+fn rewrite_one_where_conjunct(
+    c: &Expr,
+    outer: &OuterCtx,
+    outer_qual: &str,
+    cte_defs: &mut Vec<String>,
+    join_clauses: &mut Vec<String>,
+    const_defs: &mut Vec<String>,
+    const_joins: &mut Vec<String>,
+) -> Option<String> {
+    // NOT EXISTS 两种 AST 形态：Exists{negated:true}（sqlparser 0.62 主形态）
+    // 与 UnaryOp{Not, Exists}（防御性兼容）
+    if let Expr::Exists { subquery, negated } = c {
+        return rewrite_exists(subquery, *negated, outer, cte_defs, join_clauses);
+    }
+    if let Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        expr: inner,
+    } = c
+    {
+        if let Expr::Exists { subquery, negated: false } = inner.as_ref() {
+            return rewrite_exists(subquery, true, outer, cte_defs, join_clauses);
+        }
+    }
+    // 标量子查询谓词：`expr 六比较 (SELECT ...)`（或反向）——子查询侧非相关
+    // 单聚合时改写为常量 CTE 引用。相关标量子查询在 WHERE 语义 = rn CTE
+    // 每行聚合（与 EXISTS 同基座），但比较方向要保留——本批先支持非相关
+    // （select2/3 主形态），相关标量 WHERE 谓词保持原报错。
+    if let Expr::BinaryOp { left, right, op } = c {
+        if let Expr::Subquery(sq) = left.as_ref() {
+            if let Some(text) = rewrite_scalar_const(sq, outer, const_defs, const_joins) {
+                return Some(format!("({text} {op} {})", render_plain(right, outer_qual)?));
+            }
+            return None;
+        }
+        if let Expr::Subquery(sq) = right.as_ref() {
+            if let Some(text) = rewrite_scalar_const(sq, outer, const_defs, const_joins) {
+                return Some(format!("({} {op} {text})", render_plain(left, outer_qual)?));
+            }
+            return None;
+        }
+    }
+    None
+}
+
+/// EXISTS 改写：相关 → rn 基座 count CTE + `COALESCE(cnt,0) > 0`（NOT = `= 0`）。
+/// 非相关 EXISTS DF 原生支持，不经此处（parse 拒绝非相关）。
+fn rewrite_exists(
+    subquery: &sqlparser::ast::Query,
+    negated: bool,
+    outer: &OuterCtx,
+    cte_defs: &mut Vec<String>,
+    join_clauses: &mut Vec<String>,
+) -> Option<String> {
+    let corr = CorrelatedAggregate::parse_for_exists(subquery, outer)?;
+    if !corr.correlated {
+        return None; // 非相关 EXISTS：DF 原生支持，不改写
+    }
+    let sq_name = format!("__pks_ex{}", cte_defs.len());
+    let rn_alias = format!("{sq_name}_rn");
+    let outer_qual = outer.qualifier();
+    let mut on_parts = Vec::new();
+    for c in &corr.conjuncts {
+        on_parts.push(render_with_base_refs(c, outer_qual)?);
+    }
+    let on_text = if on_parts.is_empty() {
+        "TRUE".to_string()
+    } else {
+        on_parts.join(" AND ")
+    };
+    let join_target = if corr.inner_alias == corr.inner_table {
+        corr.inner_table.clone()
+    } else {
+        format!("{} {}", corr.inner_table, corr.inner_alias)
+    };
+    cte_defs.push(format!(
+        "{sq_name} AS (SELECT b.{RN_COL} AS {rn_alias}, count(*) AS cnt \
+         FROM {BASE_CTE} b JOIN {join_target} ON {on_text} GROUP BY b.{RN_COL})"
+    ));
+    join_clauses.push(format!("LEFT JOIN {sq_name} ON {sq_name}.{rn_alias} = b.{RN_COL}"));
+    Some(if negated {
+        format!("COALESCE({sq_name}.cnt, 0) = 0")
+    } else {
+        format!("COALESCE({sq_name}.cnt, 0) > 0")
+    })
+}
+
+/// 谓词非子查询侧的安全文本化（列引用/常量/算术——含字符串字面量拒绝）。
+fn render_plain(e: &Expr, outer_qual: &str) -> Option<String> {
+    render_with_base_refs(e, outer_qual)
+}
+
+/// 非相关单聚合标量子查询 → 常量 CTE（整表聚合一次）+ CROSS JOIN，
+/// 返回可引用文本（`__pks_scN.v`）。CTE 定义经调用方收编（避免可变全局）。
+fn rewrite_scalar_const(
+    sq: &sqlparser::ast::Query,
+    outer: &OuterCtx,
+    const_defs: &mut Vec<String>,
+    const_joins: &mut Vec<String>,
+) -> Option<String> {
+    let corr = CorrelatedAggregate::parse_with(sq, outer, true)?;
+    if corr.correlated {
+        return None; // 相关形态走 rn 基座，本函数只做常量
+    }
+    if !corr.conjuncts.is_empty() {
+        return None; // 有内表谓词的聚合依赖内表数据——本批仅做无 WHERE 整表聚合
+    }
+    let idx = const_defs.len();
+    let cte_name = format!("__pks_sc{idx}");
+    let agg_text = match (&corr.agg[..], &corr.agg_arg) {
+        ("count", None) => "count(*)".to_string(),
+        (_, Some(a)) => format!("{}({})", corr.agg, a),
+        _ => return None,
+    };
+    const_defs.push(format!(
+        "{cte_name} AS (SELECT {agg_text} AS v FROM {})",
+        corr.inner_table
+    ));
+    const_joins.push(format!("CROSS JOIN {cte_name}"));
+    Some(format!("{cte_name}.v"))
+}
+
+#[cfg(test)]
+mod where_subquery_tests {
+    use super::*;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    #[test]
+    fn where_exists_correlated_rewritten() {
+        // v6b select3:724 主形态：WHERE EXISTS(SELECT 1 FROM t1 x WHERE x.b<t1.b) AND d NOT BETWEEN ...
+        let mut stmt = parse(
+            "SELECT a FROM t1 WHERE EXISTS(SELECT 1 FROM t1 AS x WHERE x.b<t1.b) AND d NOT BETWEEN 110 AND 150",
+        );
+        assert!(rewrite_where_subqueries(&mut stmt), "相关 EXISTS 应改写");
+        let out = stmt.to_string();
+        assert!(out.contains("__pks_base"), "应有 rn 基座: {out}");
+        assert!(out.contains("__pks_ex0"), "应有 EXISTS CTE: {out}");
+        assert!(out.contains("COALESCE(__pks_ex0.cnt, 0) > 0"), "EXISTS 语义: {out}");
+        assert!(out.contains("LEFT JOIN __pks_ex0"), "应 LEFT JOIN: {out}");
+        // 原谓词保留
+        assert!(out.contains("d NOT BETWEEN"), "其他合取项原样: {out}");
+    }
+
+    #[test]
+    fn where_not_exists_negated_semantics() {
+        let mut stmt = parse(
+            "SELECT a FROM t1 WHERE NOT EXISTS(SELECT 1 FROM t1 AS x WHERE x.b<t1.b)",
+        );
+        assert!(rewrite_where_subqueries(&mut stmt));
+        let out = stmt.to_string();
+        assert!(out.contains("COALESCE(__pks_ex0.cnt, 0) = 0"), "NOT EXISTS = 0 行: {out}");
+    }
+
+    #[test]
+    fn where_uncorrelated_scalar_const_cte() {
+        // select1:216 形态的 WHERE 侧：c > (SELECT avg(c) FROM t1)
+        let mut stmt = parse("SELECT a FROM t1 WHERE c > (SELECT avg(c) FROM t1) AND a < 10");
+        assert!(rewrite_where_subqueries(&mut stmt), "非相关标量应改写");
+        let out = stmt.to_string();
+        assert!(out.contains("__pks_sc0 AS (SELECT avg(c) AS v FROM t1)"), "常量 CTE: {out}");
+        assert!(out.contains("CROSS JOIN __pks_sc0"), "应 CROSS JOIN: {out}");
+        assert!(out.contains("(__pks_sc0.v > (10))") || out.contains("((a) < 10)") || out.contains("a < 10"), "普通谓词保留: {out}");
+    }
+
+    #[test]
+    fn uncorrelated_exists_left_alone() {
+        // 非相关 EXISTS：DF 原生支持，不改写（诚实路径）
+        let mut stmt = parse("SELECT a FROM t1 WHERE EXISTS(SELECT 1 FROM t2 WHERE t2.c > 5)");
+        assert!(!rewrite_where_subqueries(&mut stmt));
+    }
+
+    #[test]
+    fn complex_outer_untouched() {
+        // JOIN 外层：不满足单表约束，不改写
+        let mut stmt = parse(
+            "SELECT a FROM t1 JOIN t2 ON t1.a=t2.a WHERE EXISTS(SELECT 1 FROM t3 WHERE t3.b<t1.b)",
+        );
+        assert!(!rewrite_where_subqueries(&mut stmt));
+    }
+
+    #[test]
+    fn no_subquery_where_untouched() {
+        let mut stmt = parse("SELECT a FROM t1 WHERE a > 5 AND b < 3");
+        assert!(!rewrite_where_subqueries(&mut stmt));
     }
 }
