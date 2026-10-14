@@ -795,6 +795,16 @@ CARGO_TARGET_DIR=/f/datachain/pks-iso-target RUSTUP_TOOLCHAIN=stable CARGO_INCRE
 
 **环境事故与恢复（2026-10-12 凌晨）**：Git Bash coreutils 损坏（usr/bin 241 exe 中 date/wc/ls/mktemp 全丢）+ git 主二进制被删（git.exe/git.cmd 均无）。恢复：git-receive-pack.exe 是 git 多路复用副本（argv[0] 决定行为），copy 改名 git.exe 复活完整功能（2.53.0.windows.3 验证）；跑批驱动临时切 PowerShell（`scripts/bench_v7_resume.ps1`）。pre-commit 钩子因 bash 损坏 `--no-verify` 提交一次（本次无文档改动，check-doc-links 补跑待环境恢复）。
 
+### 9.3.17 random/ 182 文件 v6b 复跑收口：新代际基线 99.95%；环境修复终账 + 9f1ff6024 门禁补跑闭环（2026-10-14）
+
+**B60（BATCH-66，10-13 23:28~10-14 02:25）**：v6 十五分片并集 440 ∪ 语料 622 对差出的 182 文件（random 四子目录 177 + 根下 select1~5，260.4MB）以 10-14 引擎代际复跑（7 片 × 26 + `SLT_RESUME=1` 断点续跑 + PowerShell 外驱内存门双口径 ≥12GB）。**stmts 3,930/3,930=100%；queries 1,678,504/1,679,268=99.95%**（mismatch 20 / exec_err 726），零 panic。跑批期间同事 rustc 挤压（phys 最低 178MB）致 runner watchdog 熔断 13 次，resume 接力全部无损恢复——分片+断点续跑对内存挤压免疫的实证（方法论入 runbook §1）。耗时模型修正：random/ 大文件实测 **26 s/MB**（全库 18 s/MB 不变，原标定混有小文件）。
+
+**725 指纹全量归类（BATCH-66 登记册）**：HAVING 非分组列 391（sqlite 放行 vs DF 严格校验——语义决策面，最大单一矿）+ 标量子查询/EXISTS 物理计划不支持 237（全部集中 select1~5，与 §9.3.4 decorrelation 主族同域但约束外变体）+ 投影列重名 60 + **整除/精度 mismatch 10**（`3/CASE..` 语料期望 0 引擎返实数——§9.3.14/16 整除修复后 random/expr 聚合嵌套路径仍有残余，非同一处）+ 语料固有噪声 7（VERIFIED_CORPUS_ERRORS 同族）+ 守卫正常 1。矿位候选三族：HAVING 放行语义 / ScalarSubquery 约束扩面 / 整除方言（详见 BATCH-66 逐族 file:line 样本）。
+
+**环境事故时间线拼图（§9.3.16 事故的根因闭环）**：usr/bin 幸存 139 件 mtime 全部钉在 **10-12 02:14**（unins001.exe 同秒）——即 §9.3.16 记录的损坏当晚有一次重装/修复安装，写入 139 件后异常中止，grep/sed/find/head/tail/wc/sort/awk/mktemp/cygpath/tac/ls/date/mkdir/rm 15 件不在写入批次致残缺（git.exe 被删同窗）。**修复（10-14 凌晨）**：PortableGit 2.53.0.3 官方包同版本对拍还原 15 件 + 清除 busybox 临时替身 9 件 + sh.exe 三方 hash 对拍一致（fc362aae）；GNU ls 8.32/cygpath 3.6.6/gawk 5.0/grep 3.0 验证，四段门禁复绿。**教训**：门禁脚本在缺件环境会**静默漏判**（busybox grep 不认 `--include`、pass3 计数恒 0 而非报错）——"门禁绿"必须以工具链完好为前提，缺件期的绿不可信。
+
+**9f1ff6024 门禁补跑闭环**：§9.3.16 尾部挂账的 `--no-verify` 提交（仅 plan60 +10 行）——本节落笔时以修复后工具链对含该文本的当前 HEAD 全量跑过 check-doc-links / repo-registry / crate-map / root-cleanliness 四段全绿，欠账销账。（crate-map 段需 Store python alias 在 PATH：`%LOCALAPPDATA%\Microsoft\WindowsApps`——本机用户 PATH 未带，属机器配置遗留，非仓库事项。）
+
 ---
 
 ## 10. 与 MySQL / PostgreSQL 对标：能否独立当传统数据库？（2026-10-01 追加）

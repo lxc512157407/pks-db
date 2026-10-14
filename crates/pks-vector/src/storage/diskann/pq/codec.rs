@@ -71,7 +71,8 @@ impl PqCodec {
         self.trained = true;
     }
 
-    /// Encode vector to PQ code (one uint8 per subspace)
+    /// Encode vector to PQ code (one u16 per subspace; CENT=256 时高 8 位恒 0
+    /// ——56-🟢-6 u16 迁移后统一码型，65536 质心档为真 16bit 码)
     ///
     /// H56 修复：根据 metric_code 选择距离函数。
     /// - L2 (metric_code=0/1)：选择 L2 距离最小的质心
