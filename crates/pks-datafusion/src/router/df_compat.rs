@@ -54,7 +54,11 @@ pub(crate) fn needs_df_compat_rewrite(stmt: &Statement) -> bool {
         if let SetExpr::Select(sel) = &*q.body {
             let mut seen: HashSet<String> = HashSet::new();
             for item in &sel.projection {
-                if let Some(name) = output_name(item) {
+                // 🔴 撞名判定用剥除一元+的归一化口径（B76）：`- col2, - (+ +col2)`
+                // AST 异名、剥除后同名撞 DF unique-names——原 output_name 漏判
+                //（v6b 残留 60 条）。注意与 strip_unary_plus 的执行顺序解耦：
+                // 判定发生在改写前，必须预判"剥除后"的名字。
+                if let Some(name) = output_name_for_dup(item) {
                     if !seen.insert(name) {
                         return true;
                     }
@@ -312,6 +316,41 @@ fn output_name(item: &SelectItem) -> Option<String> {
         SelectItem::UnnamedExpr(Expr::Identifier(id)) => Some(id.value.clone()),
         _ => None,
     }
+}
+
+/// 投影项的输出名（撞名判定口径）：显式别名 / 裸列之外，**表达式投影**按
+/// 「剥除一元 `+` 后的归一化文本」参与判定——B76 实锚：`- col2` 与
+/// `- (+ +col2)` 是不同 AST，strip_unary_plus 后渲染同名 `col2` 撞 DF
+/// unique-names；v6b 残留 60 条全此形态（needs 判定在 strip 前做，
+/// AST 异名 → 不触发改写 → 剥除后新撞名不被发现）。
+fn output_name_for_dup(item: &SelectItem) -> Option<String> {
+    match item {
+        SelectItem::ExprWithAlias { alias, .. } => Some(alias.value.clone()),
+        SelectItem::UnnamedExpr(Expr::Identifier(id)) => Some(id.value.clone()),
+        SelectItem::UnnamedExpr(expr) => Some(normalize_plus_text(expr)),
+        _ => None,
+    }
+}
+
+/// 归一化表达式文本（撞名判定口径，模拟 DF 显示名语义）：一元 `+` 全深度剥除、
+/// `CAST(x AS T)` 显示名=内表达式、Nested 括号不入名；`- (+ +col2)` 与 `- col2`
+/// 归一同名（DF 显示名均 `(- cor0.col2)`）。非 Plus 一元操作符保留、其内层递归
+/// 归一（Nested 内残留的 Plus 由内层递归剥净）。
+fn normalize_plus_text(expr: &Expr) -> String {
+    fn strip(e: &Expr) -> String {
+        match e {
+            Expr::UnaryOp {
+                op: UnaryOperator::Plus,
+                expr: inner,
+                ..
+            } => strip(inner),
+            Expr::UnaryOp { op, expr: inner, .. } => format!("({op} {})", strip(inner)),
+            Expr::Nested(inner) => strip(inner),
+            Expr::Cast { expr: inner, .. } => strip(inner),
+            other => other.to_string(),
+        }
+    }
+    strip(expr)
 }
 
 /// 近似 DF 54.1 对标量子查询的自动名（schema 首字段名，expr.rs:3096）：
@@ -690,7 +729,7 @@ fn dedup_projection_names(stmt: &mut Statement, changed: &mut bool) {
                 continue;
             }
         }
-        let Some(name) = output_name(item) else { continue };
+        let Some(name) = output_name_for_dup(item) else { continue };
         if seen.insert(name) {
             continue;
         }
@@ -1492,6 +1531,69 @@ mod loose_groupby_tests {
         let mut changed = false;
         wrap_loose_groupby_columns(&mut stmt, &mut changed);
         assert!(!changed, "IN 纯字面量列表不应触发改写");
+    }
+}
+
+#[cfg(test)]
+mod dup_name_norm_tests {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    // v6b 残留 60 条三类形态：一元+剥除后撞 / CAST 显示名=内列名撞 / 别名 vs 剥除列撞
+
+    #[test]
+    fn unary_plus_stripped_collision_detected() {
+        // slt_good_8:56471：SELECT - col2, - ( + + col2 )
+        let stmt = parse("SELECT - col2, - ( + + col2 ) FROM tab2 AS cor0");
+        assert!(needs_df_compat_rewrite(&stmt), "剥除后同名应触发改写");
+        let mut s2 = parse("SELECT - col2, - ( + + col2 ) FROM tab2 AS cor0");
+        let changed = rewrite_df_compat(&mut s2);
+        assert!(changed);
+        let out = s2.to_string();
+        assert!(out.contains("__pks_dup"), "撞名项应加后缀: {out}");
+    }
+
+    #[test]
+    fn cast_display_name_collision_detected() {
+        // slt_good_8:10641：SELECT ALL col2, CAST ( col2 AS INTEGER ) —— DF CAST 显示名=内列名
+        let stmt = parse("SELECT ALL col2, CAST ( col2 AS INTEGER ) FROM tab2 AS cor0");
+        assert!(needs_df_compat_rewrite(&stmt), "CAST 显示名撞应触发改写");
+        let mut s2 = parse("SELECT ALL col2, CAST ( col2 AS INTEGER ) FROM tab2 AS cor0");
+        assert!(rewrite_df_compat(&mut s2));
+        assert!(s2.to_string().contains("__pks_dup"));
+    }
+
+    #[test]
+    fn alias_vs_stripped_col_detected() {
+        // slt_good_80:90071：SELECT + + col0, col0 AS col0
+        let stmt = parse("SELECT + + col0, col0 AS col0 FROM tab0 AS cor0");
+        assert!(needs_df_compat_rewrite(&stmt));
+        let mut s2 = parse("SELECT + + col0, col0 AS col0 FROM tab0 AS cor0");
+        assert!(rewrite_df_compat(&mut s2));
+        assert!(s2.to_string().contains("__pks_dup"));
+    }
+
+    #[test]
+    fn distinct_distinct_cols_still_pass() {
+        // 不撞名的正常语句不应被新口径误伤：+(+col2) 归一为 col2，与 col3 不撞；
+        // 注意 needs 会因 has_unary_plus 触发（合法——剥 + 本身就是改写面），
+        // 断言只约束 dedup 不加 __pks_dup 后缀。
+        let mut s2 = parse("SELECT DISTINCT + ( + col2 ), col3 FROM tab1 AS cor0");
+        rewrite_df_compat(&mut s2);
+        assert!(
+            !s2.to_string().contains("__pks_dup"),
+            "不同列不撞不应加 dup 后缀: {}",
+            s2.to_string()
+        );
     }
 }
 
