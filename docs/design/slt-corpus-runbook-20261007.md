@@ -9,7 +9,7 @@
 
 | 语料线 | 可执行文件 | 已跑 | 覆盖 | stmt 通过率 | 最近台账 |
 |---|---|---|---|---|---|
-| mysql-mtr 主线（本表 §2） | 1,321 | 1,321 | **100%**（2026-10-14 solo 13 目录单跑收账：12 个挂死清单/临时跳过文件全部"单跑干净"复证实锚；func_str space-panic 根修后全文件跑通 702/967，见第六例） | v19 主集 **86.01%**（61,360/71,343 同集；B64 LIKE-hex +34 → B65 DROP TABLES +16，下跌 1 文件 -1）+ solo 12 文件合计 3,034/3,391（89.5%；单文件态与 @all 态不可比，见第五例）+ func_str4 全文件 702/967 | 10-15 `slt-ledger-v19-mysql-mtr-b65` + `slt-ledger-mtr-solo-*` 14 目录（挂死 skip 累计 gis-rtree/partition_debug_sync/gis 三文件） |
+| mysql-mtr 主线（本表 §2） | 1,321 | 1,321 | **100%**（2026-10-14 solo 13 目录单跑收账：12 个挂死清单/临时跳过文件全部"单跑干净"复证实锚；func_str space-panic 根修后全文件跑通 702/967，见第六例） | v20 主集 **85.96%**（61,561/71,620 全量口径；B65 DROP TABLES +16 → v20 同集 -24 归同事引擎漂移）→ v21 分段 937 文件零回归（B67 upsert 修复待主宗文件恢复收账后计入）+ solo 12 文件合计 3,034/3,391（89.5%；单文件态与 @all 态不可比，见第五例）+ func_str4 全文件 702/967 | 10-15 `slt-ledger-v19-mysql-mtr-b65` + `slt-ledger-mtr-solo-*` 14 目录（挂死 skip 累计 gis-rtree/partition_debug_sync/gis 三文件） |
 | mysql suite·engines_funcs | 291 | 291 | 100% | 92.5%（94,272/101,939） | `suite-enginesfuncs-v1` |
 | mysql suite·innodb | 709（10-13 晚重生成后 697） | 709（v1 代际全量）；697 新代际 695 跑完（10-14，v3-clean；毒文件 1 + filter 疑点 1，见 §2） | 100%（v1 代际）/ 99.7%（v3-clean） | v1 63.9% → B59 列清单 70.4% → B61 json UDF 75.8% → B62 SET 语义 **80.4%**（17,081/21,240） | 10-14 `suite-innodb-v5-set` 合成（主体+40 段+尾段逐跑；import 族大文件分段调度教训 §2）；注：`suite-innodb-v1/v2` 目录曾两会话撞名混写，v3-clean 为干净代际 |
 | mysql suite·sys_vars | 739（norm 10-13 晚重写） | 739 | 100% | v1 代际 57.8% → 新代际（B59 列清单后）**78.3%**（2,267/2,894；err 813→150、pfs not-found 197→0、No-field-named 114→0） | 10-14 `suite-sysvars-v3-clean`（85s 单轮直通） |
