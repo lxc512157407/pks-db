@@ -275,9 +275,41 @@ impl VamanaGraph {
         // 局部边质量不足——1M 档算法层缺口的首要补法。
         for round in 0..rounds {
             let alpha = if round == 0 { 1.0 } else { self.config.alpha };
+            // 56-🟢-11 RobustPrune 全局候选池（Vamana 论文 Algorithm 1 口径，
+            // SIFT1M_DISKANN_GLOBAL_POOL=1 启用，默认关保历史行为）：
+            // 候选池 = 当前邻居 ∪ 搜索结果的并集。此前只取搜索结果——贪心
+            // 搜索只走近点、返回全是近点，random_init 的随机长程边在第一轮
+            // 被近点顶掉后永远回不来（后续轮候选全为搜索产物）。论文口径下
+            // 旧邻居（含随机长程边）始终保留在被选资格里，alpha_select 的
+            // 多样性判定自然保留有用长程边——这正是 1M 缺口"建图期无跨盆地
+            // 边"（🟢-8/9/10 定谳）的建图期对症修法。
+            let global_pool =
+                std::env::var("SIFT1M_DISKANN_GLOBAL_POOL").as_deref() == Ok("1");
             for i in 0..n {
                 let Some(query) = full_vecs.get(i) else { continue };
-                let candidates = self.search_full(query, n, l_build, full_vecs, metric);
+                let mut candidates = self.search_full(query, n, l_build, full_vecs, metric);
+                if global_pool {
+                    if let Some(node) = self.nodes.get(i) {
+                        let searched: std::collections::HashSet<u32> =
+                            candidates.iter().map(|&(idx, _)| idx).collect();
+                        for &old_nb in &node.neighbors {
+                            if old_nb != i as u32
+                                && !searched.contains(&old_nb)
+                                && let (Some(&(_, od)), Some(ov)) = (
+                                    candidates.first(),
+                                    full_vecs.get(old_nb as usize),
+                                )
+                            {
+                                let d =
+                                    crate::vector::distance::distance(query, ov, metric);
+                                candidates.push((old_nb, d));
+                            }
+                        }
+                    }
+                    candidates.sort_by(|a, b| {
+                        a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                }
                 let new_neighbors =
                     self.alpha_select_full(i as u32, &candidates, full_vecs, metric, alpha);
                 if let Some(node) = self.nodes.get_mut(i) {
