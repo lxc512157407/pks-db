@@ -75,7 +75,7 @@ pub fn rewrite_frame_exclude(sql: &str) -> String {
             && !b.get(i + 4).copied().map(is_word_byte).unwrap_or(false)
         {
             let mut j = i + 4;
-            while j < b.len() && (b[j] as char).is_whitespace() {
+            while j < b.len() && b[j].is_ascii_whitespace() {
                 j += 1;
             }
             if b.get(j) == Some(&b'(') {
@@ -376,7 +376,7 @@ fn has_top_level_order_by(s: &str) -> bool {
             {
                 // 下一词须为 BY（ORDER BY 才算排序子句）
                 let mut j = i + 5;
-                while j < b.len() && (b[j] as char).is_whitespace() {
+                while j < b.len() && b[j].is_ascii_whitespace() {
                     j += 1;
                 }
                 if j + 2 <= b.len()
@@ -434,7 +434,7 @@ enum Side {
 fn first_word_len(s: &str) -> Result<usize, ()> {
     let b = s.as_bytes();
     let mut i = 0usize;
-    while i < b.len() && (b[i] as char).is_whitespace() {
+    while i < b.len() && b[i].is_ascii_whitespace() {
         i += 1;
     }
     let start = i;
@@ -485,7 +485,7 @@ fn tokenize_words(s: &str) -> Vec<String> {
     let mut i = 0usize;
     while i < b.len() {
         let c = b[i];
-        if (c as char).is_whitespace() {
+        if c.is_ascii_whitespace() {
             i += 1;
             continue;
         }
@@ -505,7 +505,7 @@ fn tokenize_words(s: &str) -> Vec<String> {
         let start = i;
         while i < b.len() {
             let c2 = b[i];
-            if (c2 as char).is_whitespace()
+            if c2.is_ascii_whitespace()
                 || c2 == b'\''
                 || c2 == b'"'
                 || c2 == b'`'
@@ -530,7 +530,7 @@ fn tokenize_words(s: &str) -> Vec<String> {
 fn extract_agg_call(sql: &str, over_start: usize) -> Result<(usize, String, &str), ()> {
     let b = sql.as_bytes();
     let mut j = over_start;
-    while j > 0 && (b[j - 1] as char).is_whitespace() {
+    while j > 0 && b[j - 1].is_ascii_whitespace() {
         j -= 1;
     }
     if j == 0 || b[j - 1] != b')' {
@@ -539,7 +539,7 @@ fn extract_agg_call(sql: &str, over_start: usize) -> Result<(usize, String, &str
     let close = j - 1;
     let open = matching_paren_rev(sql, close).ok_or(())?;
     let mut e = open;
-    while e > 0 && (b[e - 1] as char).is_whitespace() {
+    while e > 0 && b[e - 1].is_ascii_whitespace() {
         e -= 1;
     }
     let mut s = e;
@@ -869,5 +869,37 @@ mod tests {
         let sql = "SELECT sum(v) OVER (ORDER BY d EXCLUDE TIES) FROM t";
         let once = rewrite_frame_exclude(sql);
         assert_eq!(rewrite_frame_exclude(&once), once);
+    }
+
+    /// 多字节 token 不 panic（2026-10-15 fuzz 崩溃固化）：字节循环里
+    /// `(b as char).is_whitespace()` 把 UTF-8 续字节（Latin-1 映射 U+0085/
+    /// U+00A0 恰为空白）误判为空白 → 索引停在字符中间 → `s[start..i]`
+    /// 切片 char-boundary panic（sql_parse_fuzz crash 9f489434："end byte
+    /// index 41 is not a char boundary"）。修法=空白判定统一 ASCII 语义
+    /// （7 处 is_ascii_whitespace）；本测锚多字节 token 原样穿透整链
+    /// （OVER 定位→帧分析→EXCLUDE 改写→诚实拒绝路径）不崩。
+    #[test]
+    fn multibyte_token_no_char_boundary_panic() {
+        // 楗 = E6 A6 94：A6 是 U+00A0(NBSP) 的 Latin-1 误判源
+        let sql = "SELECT sum(楗) OVER (ORDER BY d EXCLUDE TIES) FROM t";
+        let out = rewrite_frame_exclude(sql);
+        assert!(out.contains('楗'), "多字节 token 应原样保留：{out}");
+        // 纯多字节无 OVER：tokenize 路径也不崩、原样返回
+        assert_eq!(rewrite_frame_exclude("SELECT 楗 FROM t"), "SELECT 楗 FROM t");
+    }
+
+    /// sql_parse_fuzz crash 9f489434 原样回放（确定性替代 cargo fuzz 链路，
+    /// 本机 LLVM AC 编译错阻断回放时的验证口）：27 字节括号流原字节喂入
+    /// rewrite_frame_exclude 整链，修前在帧分析词法回扫处 char-boundary
+    /// panic（"end byte index 41 is not a char boundary"），修后必须正常返回。
+    #[test]
+    fn crash_9f489434_replay_no_panic() {
+        let bytes: &[u8] = &[
+            0x0a, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x0a, 0x28, 0x28, 0x28,
+            0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x68, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28,
+            0x6d,
+        ];
+        let s = std::str::from_utf8(bytes).expect("artifact 应为合法 UTF-8");
+        let _ = rewrite_frame_exclude(s); // 只要不 panic 即可
     }
 }
