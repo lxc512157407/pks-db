@@ -35,7 +35,12 @@ if grep -q "$FAKE_DIR" "$MAP"; then
 fi
 
 # python3 → py -3 / python 兜底（Windows 本机无 python3 别名；CI ubuntu 有）
-PY=python3; command -v python3 >/dev/null 2>&1 || { PY=py; command -v py >/dev/null 2>&1 || PY=python; }
+# 2026-10-15 修：Windows Git Bash 里 anaconda 装的是 python.cmd（无 python.exe），
+# bash 的 command -v 不解析 .cmd 后缀 → 三连探测全空、钩子恒 BLOCKED（连续 4 笔
+# 提交被迫 --no-verify 绕过的实锤）。修法=兜底链再补 python.cmd 分支。
+PY=python3
+command -v python3 >/dev/null 2>&1 || { PY=py; command -v py >/dev/null 2>&1 || PY=python; }
+command -v "$PY" >/dev/null 2>&1 || { command -v python.cmd >/dev/null 2>&1 && PY=python.cmd; }
 
 python_probe() { "$PY" -3 2>/dev/null || "$PY"; }
 if ! "$PY" -3 -c "print('ok')" >/dev/null 2>&1 && ! "$PY" -c "print('ok')" >/dev/null 2>&1; then
