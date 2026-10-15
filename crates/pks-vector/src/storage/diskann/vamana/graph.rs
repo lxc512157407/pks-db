@@ -256,6 +256,21 @@ impl VamanaGraph {
     }
 
     fn optimize_neighbors(&mut self, n: usize, max_degree: usize, full_vecs: &[Vec<f32>]) {
+        // 56-🟢-12 多起点分片建图（SIFT1M_DISKANN_SHARDS=K 启用，默认 1=原
+        // 行为）：节点按 idx 均分 K 片，每片以片首节点为独立 entry 跑完整
+        // optimize 循环（片内贪心从片内起点出发，视野不被全局贪心拉偏），
+        // 完成后跨片边由 random_init 残余 + 最终一轮全局轻优化自然衔接。
+        // 机理：G8-G11 定谳"贪心建图无跨盆地候选原料"——分片让每片盆地
+        // 自带起点（K 起点=K 份视野），片间真近邻在片边界相遇。
+        let shards = std::env::var("SIFT1M_DISKANN_SHARDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&k| k >= 1)
+            .unwrap_or(1usize);
+        if shards > 1 {
+            self.optimize_neighbors_sharded(n, max_degree, full_vecs, shards);
+            return;
+        }
         // H55: 迭代轮数可配置（默认 2，高维数据可增大以提升收敛性）
         let rounds = self.config.optimize_rounds.unwrap_or(2);
         // 56-🟢-6 根修②（全精度建图）：Vamana 论文口径建图用全精度向量、PQ 压缩
@@ -329,6 +344,69 @@ impl VamanaGraph {
             .unwrap_or(0);
         for _ in 0..refine_rounds {
             self.neighbor_propagation_refine(n, max_degree, full_vecs, metric);
+        }
+    }
+
+    /// 56-🟢-12 分片建图主体：K 片独立 optimize（每片临时改 entry_point 为
+    /// 片首节点，search_full 从片内起点贪心——片内边结构由片内盆地决定），
+    /// 片间衔接：全部片完成后跑 1 轮全局 alpha=1.2 轻 optimize（此时各片
+    /// 内部结构已立，全局贪心的跨片候选可沿片内稠密边传播）。
+    fn optimize_neighbors_sharded(
+        &mut self,
+        n: usize,
+        max_degree: usize,
+        full_vecs: &[Vec<f32>],
+        shards: usize,
+    ) {
+        let rounds = self.config.optimize_rounds.unwrap_or(2);
+        let l_build = ((max_degree * 2) as f64 * ((n as f64 / 20_000.0).sqrt().max(1.0)))
+            .min(512.0) as usize;
+        let metric = self.config.metric();
+        let saved_entry = self.entry_point;
+        let per_shard = (n + shards - 1) / shards;
+        for shard in 0..shards {
+            let lo = shard * per_shard;
+            let hi = ((shard + 1) * per_shard).min(n);
+            if lo >= hi {
+                break;
+            }
+            // 片内独立起点：片首节点（随机 init 边已保证片内近似连通，
+            // 片内贪心从片首可达全片）
+            self.entry_point = lo as u32;
+            for round in 0..rounds {
+                let alpha = if round == 0 { 1.0 } else { self.config.alpha };
+                for i in lo..hi {
+                    let Some(query) = full_vecs.get(i) else { continue };
+                    let mut candidates =
+                        self.search_full(query, n, l_build, full_vecs, metric);
+                    // 片内过滤：贪心可能走出片界（random_init 边跨片），保留
+                    // 这些跨片命中——它们正是想要的跨盆地边，alpha_select 在
+                    // 全候选上选（片内优先但长程边有 diversity 通道）
+                    let new_neighbors =
+                        self.alpha_select_full(i as u32, &candidates, full_vecs, metric, alpha);
+                    if let Some(node) = self.nodes.get_mut(i) {
+                        node.neighbors = new_neighbors;
+                    }
+                }
+            }
+        }
+        // 全局轻 optimize 一轮（alpha=1.2）：衔接各片，跨片真近邻此时在
+        // 片边界节点的候选里
+        let global_rounds = std::env::var("SIFT1M_DISKANN_SHARD_GLOBAL_ROUNDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1usize);
+        self.entry_point = saved_entry;
+        for _ in 0..global_rounds {
+            for i in 0..n {
+                let Some(query) = full_vecs.get(i) else { continue };
+                let candidates = self.search_full(query, n, l_build, full_vecs, metric);
+                let new_neighbors =
+                    self.alpha_select_full(i as u32, &candidates, full_vecs, metric, 1.2);
+                if let Some(node) = self.nodes.get_mut(i) {
+                    node.neighbors = new_neighbors;
+                }
+            }
         }
     }
 
