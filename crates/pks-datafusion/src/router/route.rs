@@ -704,29 +704,6 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
-        // ===== CASE 内嵌子查询提升（B65 第三波，BATCH-66 §二.3）=====
-        // DF 只收集投影位顶层标量子查询，CASE 分支内嵌的非相关单聚合
-        // （`CASE WHEN c>(SELECT avg(c) FROM t1) ...`）不收集 → not implemented。
-        // 提升为 WITH 常量 CTE + 原位替换 __pks_scN.v，替换后主族/第二波照常
-        // 处理剩余顶层形态（挂主族之前）。132 条全非相关实锚（v6b 台账）。
-        let case_sq_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
-            Some(s) => {
-                let mut s2 = s.clone();
-                if super::df_decorrelate::rewrite_case_subqueries(&mut s2) {
-                    let text =
-                        super::df_compat::sanitize_rendered_sql(&s2.to_string());
-                    Some((text, s2))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &case_sq_buf {
-            Some((s, st)) => (s.as_str(), Some(st)),
-            None => (sql, stmt),
-        };
-
         // ===== 相关标量子查询 decorrelation（select1 主族，2026-10-05）=====
         // DF 54/55 物理计划器不支持相关标量子查询（collect_scalar_subqueries 只收
         // outer_ref_columns 为空的）。AST 级改写为「CTE 基座 + 聚合 CTE + LEFT JOIN
@@ -772,6 +749,32 @@ impl PksSqlRouter {
             _ => None,
         };
         let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &where_sq_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
+        // ===== CASE 内嵌子查询提升（B65 第三波，BATCH-66 §二.3）=====
+        // DF 只收集投影位顶层标量子查询，CASE 分支内嵌的非相关单聚合
+        // （`CASE WHEN c>(SELECT avg(c) FROM t1) ...`）不收集 → not implemented。
+        // 提升为 WITH 常量 CTE + 原位替换 __pks_scN.v。
+        // 🔴 必须挂在主族/第二波**之后**（B75 验收实锤回归：先行提升产 WITH 会
+        // 堵死后波对同句 WHERE EXISTS 的改写（with gate 拒绝）→ WITH+EXISTS 原样
+        // 进 DF → type_coercion，84→540 条回归）。挪到最后：前波已改写的（产 WITH）
+        // 自然跳过，本波只兜前波不碰的纯 CASE 形态。
+        let case_sq_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) => {
+                let mut s2 = s.clone();
+                if super::df_decorrelate::rewrite_case_subqueries(&mut s2) {
+                    let text =
+                        super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                    Some((text, s2))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &case_sq_buf {
             Some((s, st)) => (s.as_str(), Some(st)),
             None => (sql, stmt),
         };
