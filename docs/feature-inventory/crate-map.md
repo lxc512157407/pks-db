@@ -244,6 +244,7 @@
 |:---|:---|
 | `crates/pks-auth/src/rbac/` | RBAC 角色×操作矩阵 |
 | `crates/pks-auth/src/rls.rs` | RLS 租户过滤（apply_rls_filters） |
+| `crates/pks-auth/src/rls_policy.rs` | SQL 声明式行级安全策略（CREATE/DROP POLICY 注册表 + 编译后谓词树 `PolicyExpr` 存储求值；强制点在 pks-engine RlsHook，sqlparser 翻译桥在 pks-datafusion router） |
 | `crates/pks-auth/src/owner_stamp/` | 归属章默认行级安全（`_pks_owner` 系统列 + strip-then-inject） |
 | `crates/pks-auth/src/column_security.rs` | 列级权限（(table,column)→allowed_roles） |
 | `crates/pks-auth/src/sm9_auth/` / `sm9_node.rs` | SM9 用户会话认证 / 节点认证 |
