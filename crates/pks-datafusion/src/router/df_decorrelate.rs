@@ -563,17 +563,28 @@ pub(crate) fn rewrite_where_subqueries(stmt: &mut Statement) -> bool {
                 out_parts.push(t);
             }
             // 非子查询谓词或不可改写形态：原样文本化（外引用 → b.）；
-            // 不可安全文本化（含字符串字面量）→ 整体放弃
+            // 含子查询且顶层改写不了（OR 链嵌子查询等）→ 谓词树递归改写
+            //（B77：EXISTS/标量子查询在 AND/OR 树任意位置替换，与合取位置无关）；
+            // 递归也改不动（含字符串字面量/未知子查询形态）→ 整体放弃
             None => {
                 if contains_subquery(c) {
-                    restore_selection(sel, &selection, &conjuncts);
-                    return false;
-                }
-                match render_with_base_refs(c, &outer_qual) {
-                    Some(t) => out_parts.push(t),
-                    None => {
-                        restore_selection(sel, &selection, &conjuncts);
-                        return false;
+                    match rewrite_predicate_tree(c, &outer, &outer_qual, &mut cte_defs, &mut join_clauses, &mut const_defs, &mut const_joins) {
+                        Some(t) => {
+                            any = true;
+                            out_parts.push(t);
+                        }
+                        None => {
+                            restore_selection(sel, &selection, &conjuncts);
+                            return false;
+                        }
+                    }
+                } else {
+                    match render_with_base_refs(c, &outer_qual) {
+                        Some(t) => out_parts.push(t),
+                        None => {
+                            restore_selection(sel, &selection, &conjuncts);
+                            return false;
+                        }
                     }
                 }
             }
@@ -830,6 +841,55 @@ fn rewrite_exists(
 /// 谓词非子查询侧的安全文本化（列引用/常量/算术——含字符串字面量拒绝）。
 fn render_plain(e: &Expr, outer_qual: &str) -> Option<String> {
     render_with_base_refs(e, outer_qual)
+}
+
+/// WHERE 谓词树递归改写（B77）：合取项顶层改写不了（OR 链含子查询等）时，
+/// 按 AND/OR 谓词树递归下钻——EXISTS/标量子查询的替换与所在布尔位置无关
+///（语义 = 表达式替换，AND/OR 只是容器）。叶节点分派：
+/// - 含子查询叶 → rewrite_one_where_conjunct（EXISTS / 标量比较既有管线）
+/// - 无子查询叶 → render_with_base_refs 原样文本化
+/// - 未知形态/含字符串字面量 → None（整体放弃，诚实报错兜底）
+/// NOT 包裹下钻（NOT (a OR EXISTS..) = 德摩根后仍是 AND/OR 树；NOT 直接保留
+/// 在改写产物外层——`NOT (改写后表达式)`，布尔语义不变）。
+#[allow(clippy::too_many_arguments)]
+fn rewrite_predicate_tree(
+    c: &Expr,
+    outer: &OuterCtx,
+    outer_qual: &str,
+    cte_defs: &mut Vec<String>,
+    join_clauses: &mut Vec<String>,
+    const_defs: &mut Vec<String>,
+    const_joins: &mut Vec<String>,
+) -> Option<String> {
+    match c {
+        Expr::BinaryOp {
+            left,
+            right,
+            op: bo @ (BinaryOperator::And | BinaryOperator::Or),
+        } => {
+            let l = rewrite_predicate_tree(left, outer, outer_qual, cte_defs, join_clauses, const_defs, const_joins)?;
+            let r = rewrite_predicate_tree(right, outer, outer_qual, cte_defs, join_clauses, const_defs, const_joins)?;
+            Some(format!("({l} {bo} {r})"))
+        }
+        Expr::Nested(inner) => {
+            rewrite_predicate_tree(inner, outer, outer_qual, cte_defs, join_clauses, const_defs, const_joins)
+        }
+        Expr::UnaryOp {
+            op: UnaryOperator::Not,
+            expr: inner,
+        } => {
+            // NOT EXISTS 主形态已由顶层管线处理；到这里的 NOT 是布尔取反包裹
+            let t = rewrite_predicate_tree(inner, outer, outer_qual, cte_defs, join_clauses, const_defs, const_joins)?;
+            Some(format!("(NOT ({t}))"))
+        }
+        leaf => {
+            if contains_subquery(leaf) {
+                rewrite_one_where_conjunct(leaf, outer, outer_qual, cte_defs, join_clauses, const_defs, const_joins)
+            } else {
+                render_with_base_refs(leaf, outer_qual)
+            }
+        }
+    }
 }
 
 /// 非相关单聚合标量子查询 → 常量 CTE（整表聚合一次）+ CROSS JOIN，
