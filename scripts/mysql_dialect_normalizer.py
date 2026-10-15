@@ -244,6 +244,22 @@ def _rewrite_group_concat(s: str) -> str:
 
 
 
+def _add_missing_into(s: str) -> str:
+    """v1.15（B66）：语句头 INSERT 补 INTO（MySQL INTO 可省）。
+
+    仅在语句头改写（strip 后前缀匹配），字符串字面量里的 'insert t1' 不受影响。
+    省略 INTO 的 upsert 落 DF 兜底报 Insert-on clause not supported；带 INTO
+    的同形走 DSQP upsert（insert_update.slt 88 处实锚）。
+    """
+    stripped = s.lstrip()
+    leading_ws = s[: len(s) - len(stripped)]
+    if re.match(r'insert\s+(?!into\b)(?=[a-z_"`])', stripped, re.IGNORECASE):
+        return leading_ws + re.sub(
+            r'insert\s+', 'insert into ', stripped, count=1, flags=re.IGNORECASE
+        )
+    return s
+
+
 def normalize_sql(sql: str) -> str:
     """对单条 SQL 语句应用方言归一化规则。返回空串表示整条语句应删除。"""
     s = sql
@@ -507,6 +523,15 @@ def normalize_sql(sql: str) -> str:
     # 只动 LIKE 语境：算术/等值语境 hex literal 保持数值语义（0xff+1 探针过）。
     s = re.sub(r"\b(like|not\s+like)\s+0[xX]([0-9a-fA-F]+)", r"\1 unhex('\2')", s, flags=re.IGNORECASE)
     s = re.sub(r"\b0[xX]([0-9a-fA-F]+)\s+(like|not\s+like)\b", r"unhex('\1') \2", s, flags=re.IGNORECASE)
+    # v1.15（B66，2026-10-15，**已回退**）：曾加语句头 INSERT 补 INTO（MySQL INTO
+    # 可省，语料 161 处）。回退原因：受益前提是 DSQP upsert 直译路径可达——该
+    # 路径依赖根包 sql-compat → pks-datafusion/sql-compat 转发（feature 组合
+    # 修复），而转发引入 SELECT 直译空表 panic（math_functions.rs:1420，
+    # BATCH-72 挂账）已一并回退；无转发时 INTO 补齐不改变 upsert 落 DF 报错
+    # 的结局。v20 全量同集 -24、双 exe 对照实锤跌因在语料重生成而非 exe——
+    # v1.15 净贡献 ≈0（insert_update 族 +0）且关联文件 -27 无因果证据，按
+    # "不明净负即回退"处置。helper `_add_missing_into` 定义保留（转发修复
+    # 落地后可复用）。
     s = re.sub(r'\bSHA2\s*\(\s*([^,()]+)\s*,\s*(?:224|256|384|512)\s*\)', r'sha256(\1)', s, flags=re.IGNORECASE)
     # v1.9（B52，2026-10-12）：类型强制面小族四件套（v8 台账 coerce 采样
     # now/from_unixtime/regexp_replace/regexp_instr 合计 42 条静态普查）：
