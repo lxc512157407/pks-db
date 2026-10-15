@@ -1008,6 +1008,16 @@ pub(crate) fn rewrite_case_subqueries(stmt: &mut Statement) -> bool {
     {
         return false;
     }
+    // 🔴 WHERE 含子查询时跳过（B75 终验收实锚）：与第二波/主族的改写产物
+    // 交互会在 DF 规划期炸 type_coercion（44 条回归）；纯 CASE 形态（WHERE 无
+    // 子查询）才是安全面。混合形态保持原 not implemented（诚实报错）。
+    if sel
+        .selection
+        .as_ref()
+        .is_some_and(crate::router_utils::expr_has_subquery)
+    {
+        return false;
+    }
     let outer_qual = outer.qualifier().to_string();
     let mut const_defs: Vec<String> = Vec::new();
     let mut const_joins: Vec<String> = Vec::new();
