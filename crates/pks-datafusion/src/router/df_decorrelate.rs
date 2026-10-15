@@ -980,3 +980,306 @@ mod b63_df_probe_tests {
         }
     }
 }
+
+// ══════════════════════════════════════════════════════════════════
+// B65 第三波（BATCH-66 §二.3 CASE 形态，132 条全非相关实锚）：CASE 分支内
+// 嵌的非相关单聚合标量子查询（`CASE WHEN c>(SELECT avg(c) FROM t1) ...`）
+// ——DF 只收集投影位顶层标量子查询，表达式内部嵌套的不收集（not implemented）。
+//
+// 手法：整树遍历投影表达式，收集「表达式内部（非顶层）的 Subquery 节点」中
+// 可解析为非相关单聚合者 → WITH __pks_scN 常量 CTE 提升 + 原位替换为
+// `__pks_scN.v`。替换后 CASE 项变普通表达式，主族/第二波照常处理剩余形态。
+// 语句已有 WITH / 外层不满足 OuterCtx（多表 JOIN）→ 不改写（诚实报错）。
+// ══════════════════════════════════════════════════════════════════
+
+/// 第三波入口：投影表达式内部（含 CASE 分支）的非相关标量子查询提升。
+/// 挂在 df_compat 之后、主族之前（route.rs 链路）。
+pub(crate) fn rewrite_case_subqueries(stmt: &mut Statement) -> bool {
+    let Statement::Query(q) = stmt else { return false };
+    if q.with.is_some() {
+        return false; // 已有 CTE：不注入（避免与既有 WITH 名字空间冲突）
+    }
+    let SetExpr::Select(sel) = &mut *q.body else { return false };
+    let Some(outer) = OuterCtx::from_select(sel) else { return false };
+    // 外层须无 GROUP/HAVING/DISTINCT（与主族同约束——聚合语境下的提升语义待验）
+    if !matches!(&sel.group_by, GroupByExpr::Expressions(e, _) if e.is_empty())
+        || sel.having.is_some()
+        || sel.distinct.is_some()
+    {
+        return false;
+    }
+    let outer_qual = outer.qualifier().to_string();
+    let mut const_defs: Vec<String> = Vec::new();
+    let mut const_joins: Vec<String> = Vec::new();
+    let mut any = false;
+
+    for item in sel.projection.iter_mut() {
+        let expr = match item {
+            SelectItem::UnnamedExpr(e) => e,
+            SelectItem::ExprWithAlias { expr, .. } => expr,
+            _ => continue,
+        };
+        // 顶层裸 Subquery 交给主族（相关）/DF 原生（非相关）——本波只处理
+        // 表达式内部的嵌套形态；顶层包裹在 CASE/BinaryOp 里才是目标。
+        if matches!(expr, Expr::Subquery(_)) {
+            continue;
+        }
+        if rewrite_nested_subqueries_in_expr(expr, &outer, &outer_qual, &mut const_defs, &mut const_joins) {
+            any = true;
+        }
+    }
+    if !any {
+        return false;
+    }
+
+    // LIMIT/ORDER/WHERE 透传（与第二波同款：不改谓词，仅前缀替换）
+    let limit_text = match &q.limit_clause {
+        Some(lc) => format!(" {lc}"),
+        None => String::new(),
+    };
+    let order_text = match &q.order_by {
+        Some(ob) => match &ob.kind {
+            sqlparser::ast::OrderByKind::All(_) => return false,
+            sqlparser::ast::OrderByKind::Expressions(es) => {
+                let items: Vec<String> = es
+                    .iter()
+                    .map(|o| o.expr.to_string().replace(&format!("{outer_qual}."), "b."))
+                    .collect();
+                format!(" ORDER BY {}", items.join(", "))
+            }
+        },
+        None => String::new(),
+    };
+    let where_text = match &sel.selection {
+        Some(w) => match render_with_base_refs(w, &outer_qual) {
+            Some(t) => format!(" WHERE {t}"),
+            None => return false,
+        },
+        None => String::new(),
+    };
+
+    let proj_text = sel
+        .projection
+        .iter()
+        .map(|item| item.to_string().replace(&format!("{outer_qual}."), "b."))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if proj_text.contains('\'') {
+        return false;
+    }
+
+    let mut all_ctes = vec![format!(
+        "{BASE_CTE} AS (SELECT *, ROW_NUMBER() OVER () AS {RN_COL} FROM {t})",
+        t = outer.table
+    )];
+    all_ctes.extend(const_defs);
+    let all_joins = const_joins.join(" ");
+
+    let sql = format!(
+        "WITH {ctes} SELECT {proj_text} FROM {BASE_CTE} b {joins}{where}{order}{limit}",
+        ctes = all_ctes.join(", "),
+        joins = all_joins,
+        where = where_text,
+        order = order_text,
+        limit = limit_text,
+    );
+    match crate::sql_compat::parser::parse_sql(&sql) {
+        Ok(mut stmts) if stmts.len() == 1 => {
+            *stmt = stmts.swap_remove(0);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// 表达式树内的嵌套 Subquery 节点收集 + 原位替换（非相关单聚合 → __pks_scN.v）。
+/// 手写递归（sqlparser VisitorMut 的 post_visit 替换 expr 引用形态不顺手，
+/// 且这里需要「父节点是否 CASE/比较容器」的语境自由——全树任意嵌套位统一处理，
+/// 含 CASE 分支/算术/比较/函数参数）。聚合函数体内不下钻（聚合参数里的子查询
+/// 属另一形态，本波不碰）。
+fn rewrite_nested_subqueries_in_expr(
+    expr: &mut Expr,
+    outer: &OuterCtx,
+    outer_qual: &str,
+    const_defs: &mut Vec<String>,
+    const_joins: &mut Vec<String>,
+) -> bool {
+    let mut changed = false;
+    match expr {
+        Expr::Subquery(sq) => {
+            // 到达嵌套位（顶层已由调用方排除）：尝试非相关单聚合提升
+            if let Some(text) = rewrite_scalar_const(sq, outer, const_defs, const_joins) {
+                let unit = parse_unit_expr(&text);
+                *expr = unit;
+                changed = true;
+            }
+        }
+        Expr::Case {
+            operand,
+            conditions,
+            else_result,
+            ..
+        } => {
+            if let Some(op) = operand {
+                changed |=
+                    rewrite_nested_subqueries_in_expr(op, outer, outer_qual, const_defs, const_joins);
+            }
+            for w in conditions.iter_mut() {
+                changed |= rewrite_nested_subqueries_in_expr(
+                    &mut w.condition,
+                    outer,
+                    outer_qual,
+                    const_defs,
+                    const_joins,
+                );
+                changed |= rewrite_nested_subqueries_in_expr(
+                    &mut w.result,
+                    outer,
+                    outer_qual,
+                    const_defs,
+                    const_joins,
+                );
+            }
+            if let Some(el) = else_result {
+                changed |= rewrite_nested_subqueries_in_expr(
+                    el,
+                    outer,
+                    outer_qual,
+                    const_defs,
+                    const_joins,
+                );
+            }
+        }
+        Expr::BinaryOp { left, right, .. } => {
+            changed |=
+                rewrite_nested_subqueries_in_expr(left, outer, outer_qual, const_defs, const_joins);
+            changed |=
+                rewrite_nested_subqueries_in_expr(right, outer, outer_qual, const_defs, const_joins);
+        }
+        Expr::UnaryOp { expr: inner, .. } => {
+            changed |=
+                rewrite_nested_subqueries_in_expr(inner, outer, outer_qual, const_defs, const_joins);
+        }
+        Expr::Nested(inner) => {
+            changed |=
+                rewrite_nested_subqueries_in_expr(inner, outer, outer_qual, const_defs, const_joins);
+        }
+        Expr::Cast { expr: inner, .. } => {
+            changed |=
+                rewrite_nested_subqueries_in_expr(inner, outer, outer_qual, const_defs, const_joins);
+        }
+        Expr::Function(f) => {
+            // 聚合体不碰；非聚合函数下钻无名参数
+            if !is_aggregate_fn_name(&f.name.to_string().to_lowercase()) {
+                if let sqlparser::ast::FunctionArguments::List(list) = &mut f.args {
+                    for arg in list.args.iter_mut() {
+                        if let FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) = arg {
+                            changed |= rewrite_nested_subqueries_in_expr(
+                                e,
+                                outer,
+                                outer_qual,
+                                const_defs,
+                                const_joins,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+/// `__pks_scN.v` 文本 → AST 标识符（CompoundIdentifier）。
+fn parse_unit_expr(text: &str) -> Expr {
+    let parts: Vec<&str> = text.split('.').collect();
+    let idents = parts
+        .iter()
+        .map(|p| sqlparser::ast::Ident::new(p.to_string()))
+        .collect();
+    Expr::CompoundIdentifier(idents)
+}
+
+fn is_aggregate_fn_name(name: &str) -> bool {
+    matches!(name, "count" | "sum" | "min" | "max" | "avg")
+}
+
+#[cfg(test)]
+mod case_subquery_tests {
+    use super::*;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    #[test]
+    fn case_embedded_uncorrelated_lifted() {
+        // v6b select1:216 主形态：CASE WHEN c>(SELECT avg(c) FROM t1) THEN ...
+        let mut stmt = parse(
+            "SELECT CASE WHEN c > (SELECT avg(c) FROM t1) THEN a*2 ELSE b*10 END FROM t1",
+        );
+        assert!(rewrite_case_subqueries(&mut stmt), "CASE 内非相关子查询应提升");
+        let out = stmt.to_string();
+        assert!(out.contains("__pks_sc0"), "应有常量 CTE: {out}");
+        assert!(out.contains("CROSS JOIN __pks_sc0"), "应 CROSS JOIN: {out}");
+        // CASE 表达式内的子查询已替换为 __pks_sc0.v（CTE 定义体除外）
+        let after_select = out.split("SELECT").nth(2).unwrap_or("");
+        assert!(
+            !after_select.contains("(SELECT avg"),
+            "CASE 内子查询应已替换: {out}"
+        );
+    }
+
+    #[test]
+    fn top_level_subquery_left_to_main_family() {
+        // 顶层裸子查询（主族/DF 原生的职责）——第三波不碰
+        let sql = "SELECT (SELECT count(*) FROM t1 AS x WHERE x.b < t1.b) FROM t1";
+        let mut stmt = parse(sql);
+        assert!(!rewrite_case_subqueries(&mut stmt), "顶层裸子查询不属第三波");
+    }
+
+    #[test]
+    fn correlated_in_case_untouched() {
+        // CASE 内相关形态（引用外表）——非相关提升不适用，诚实不改
+        let sql = "SELECT CASE WHEN c > (SELECT avg(c) FROM t1 AS x WHERE x.b < t1.b) THEN 1 ELSE 2 END FROM t1";
+        let mut stmt = parse(sql);
+        assert!(!rewrite_case_subqueries(&mut stmt), "CASE 内相关形态不提升");
+    }
+
+    #[test]
+    fn existing_cte_untouched() {
+        let mut stmt = parse(
+            "WITH w AS (SELECT 1 AS v) SELECT CASE WHEN c > (SELECT avg(c) FROM t1) THEN 1 ELSE 2 END FROM t1, w",
+        );
+        assert!(!rewrite_case_subqueries(&mut stmt), "已有 WITH 不注入");
+    }
+
+    // 端到端探针：真 router→DF 实跑（BATCH-73 教训：AST 单测绿 ≠ 端到端绿）
+    #[tokio::test]
+    async fn b65_case_end_to_end() {
+        let (_db, router) = crate::router::sql_compat_integration_tests::new_router().await;
+        use crate::auth::{Principal, scope_principal};
+        let exec = |sql: &'static str| {
+            let r = &router;
+            scope_principal(Some(Principal::super_admin("b65")), async move {
+                r.execute(sql).await
+            })
+        };
+        exec("CREATE TABLE t1 (a INT, b INT, c INT, d INT, e INT)").await.expect("create");
+        exec("INSERT INTO t1 (a,b,c,d,e) VALUES (1,10,100,5,0),(2,20,50,6,0),(3,30,80,7,0)")
+            .await
+            .expect("insert");
+        // v6b select1:216 完整形态（含双 CASE + WHERE 普通谓词）
+        let r = exec("SELECT CASE WHEN c>(SELECT avg(c) FROM t1) THEN a*2 ELSE b*10 END, CASE WHEN a<b-3 THEN 111 WHEN a<=b THEN 222 ELSE 444 END FROM t1 WHERE a>b").await;
+        match r {
+            Ok(_) => println!("B65 probe OK"),
+            Err(e) => panic!("B65 probe FAILED: {e}"),
+        }
+    }
+}
