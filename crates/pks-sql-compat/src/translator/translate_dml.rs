@@ -230,15 +230,58 @@ fn resolve_upsert_assignments(
             _ => match extract_expr_value(&a.value)? {
                 Some(v) => v,
                 None => {
-                    return Err(format!(
-                        "upsert SET {col}: only literal values or excluded.<col> are supported; got a non-constant expression"
-                    ))
+                    // BATCH-73（B67，2026-10-15）：`ON DUPLICATE KEY UPDATE col =
+                    // col ± N` 算术自赋值（语料普查 62 处，主宗 `c=c+100`）——
+                    // 与 UPDATE 侧 F-01 同款走 arith_self_assignment → 引擎原子
+                    // 算子（read-modify-write）。此前该形态 Err → route 静默落
+                    // DF → "Insert-on clause not supported"（upsert 全宗根因，
+                    // 92 采样）。`values(col)` 引用面（16 处）语义=引用本行插入值
+                    // ——常量可取（excluded 对位），BATCH-73 补。
+                    if let Some(op_obj) = arith_self_assignment(&col, &a.value)? {
+                        op_obj
+                    } else if let Some(v) = resolve_values_ref(&a.value, excluded)? {
+                        v
+                    } else {
+                        return Err(format!(
+                            "upsert SET {col}: only literal values or excluded.<col> are supported; got a non-constant expression"
+                        ))
+                    }
                 }
             },
         };
         map.insert(col, value);
     }
     Ok(map)
+}
+
+/// `values(col)` 引用解析（BATCH-73）：MySQL ON DUPLICATE KEY UPDATE 的
+/// `VALUES(col)` 语义 = 引用本行**插入值**（excluded 对位）。仅支持字面量行值；
+/// 非字面量（表达式/子查询）返回 None 交上层报错。
+fn resolve_values_ref(
+    e: &sqlparser::ast::Expr,
+    excluded: &HashMap<String, serde_json::Value>,
+) -> Result<Option<serde_json::Value>, String> {
+    let sqlparser::ast::Expr::Function(f) = e else {
+        return Ok(None);
+    };
+    let name = f.name.to_string().to_ascii_lowercase();
+    if name != "values" {
+        return Ok(None);
+    }
+    let sqlparser::ast::FunctionArguments::List(list) = &f.args else {
+        return Ok(None);
+    };
+    let Some(arg) = list.args.first() else {
+        return Ok(None);
+    };
+    let sqlparser::ast::FunctionArg::Unnamed(sqlparser::ast::FunctionArgExpr::Expr(
+        sqlparser::ast::Expr::Identifier(col),
+    )) = arg
+    else {
+        return Ok(None);
+    };
+    let key = col.value.to_ascii_lowercase();
+    Ok(excluded.get(&key).cloned())
 }
 
 /// 转译 UPDATE

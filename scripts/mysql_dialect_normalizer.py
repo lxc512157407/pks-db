@@ -523,15 +523,13 @@ def normalize_sql(sql: str) -> str:
     # 只动 LIKE 语境：算术/等值语境 hex literal 保持数值语义（0xff+1 探针过）。
     s = re.sub(r"\b(like|not\s+like)\s+0[xX]([0-9a-fA-F]+)", r"\1 unhex('\2')", s, flags=re.IGNORECASE)
     s = re.sub(r"\b0[xX]([0-9a-fA-F]+)\s+(like|not\s+like)\b", r"unhex('\1') \2", s, flags=re.IGNORECASE)
-    # v1.15（B66，2026-10-15，**已回退**）：曾加语句头 INSERT 补 INTO（MySQL INTO
-    # 可省，语料 161 处）。回退原因：受益前提是 DSQP upsert 直译路径可达——该
-    # 路径依赖根包 sql-compat → pks-datafusion/sql-compat 转发（feature 组合
-    # 修复），而转发引入 SELECT 直译空表 panic（math_functions.rs:1420，
-    # BATCH-72 挂账）已一并回退；无转发时 INTO 补齐不改变 upsert 落 DF 报错
-    # 的结局。v20 全量同集 -24、双 exe 对照实锤跌因在语料重生成而非 exe——
-    # v1.15 净贡献 ≈0（insert_update 族 +0）且关联文件 -27 无因果证据，按
-    # "不明净负即回退"处置。helper `_add_missing_into` 定义保留（转发修复
-    # 落地后可复用）。
+    # v1.15（B66→B67 恢复，2026-10-15）：语句头 INSERT 补 INTO（MySQL INTO 可省，
+    # 语料 161 处，insert_update.slt 88 处居首）。受益前提 = DSQP upsert 直译
+    # 路径可达（根包 sql-compat → pks-datafusion/sql-compat 转发，B67 已落地）
+    # ——无转发时省略 INTO 的 upsert 落 DF 报 "Insert-on clause not supported"。
+    # 经语句头 helper（`_add_missing_into`）实现，字符串字面量里的 "insert t1"
+    # 不改写。
+    s = _add_missing_into(s)
     s = re.sub(r'\bSHA2\s*\(\s*([^,()]+)\s*,\s*(?:224|256|384|512)\s*\)', r'sha256(\1)', s, flags=re.IGNORECASE)
     # v1.9（B52，2026-10-12）：类型强制面小族四件套（v8 台账 coerce 采样
     # now/from_unixtime/regexp_replace/regexp_instr 合计 42 条静态普查）：

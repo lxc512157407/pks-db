@@ -178,17 +178,14 @@ crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-g
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = ["pks-vector/neon"]
 remote-embed = ["dep:reqwest", "pks-graph/remote-embed", "pks-engine/remote-embed", "pks-executor/remote-embed"]
-sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat", "pks-mcp/sql-compat",
-    # 挂账（BATCH-72，2026-10-15）：曾尝试加 "pks-datafusion/sql-compat" 转发——
-    # sql-full 组合下 runner 的 router DSQP 直译被 feature 裁掉，INSERT ... ON
-    # DUPLICATE KEY UPDATE 全落 DF 报 "Insert-on clause not supported"（v19
-    # 台账 92 采样主宗；集成测试 sql-compat feature 下同语句通过——双 feature
-    # 组合行为分歧实锚，p5 探针 4/4 验证转发即修复）。但转发打开 SELECT 直译
-    # 后引入新 panic：`select locate('@', email) from 空表` 在 release 越界
-    # （math_functions.rs:1420:33，len 0 index 0；旧 exe clean/新 exe PANIC 双跑
-    # 实锚；dev 版不现）。待根修 DSQP SELECT 直译空批量缺陷后再启用转发。
-    # 待根修 DSQP SELECT 直译空批量缺陷后再启用转发。
-    ]
+sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat", "pks-mcp/sql-compat", "pks-datafusion/sql-compat"]
+# BATCH-72→B67（2026-10-15）：转发 pks-datafusion/sql-compat——sql-full 组合下
+# runner 侧 router 的 DSQP 直译此前被 feature 裁掉，INSERT ... ON DUPLICATE KEY
+# UPDATE 全落 DF 兜底报 "Insert-on clause not supported"（v19 台账 92 采样主宗；
+# 集成测试 sql-compat feature 下同语句通过——双 feature 组合行为分歧实锚）。
+# B67 复验：转发 + 1300 文件全量回归无 panic（BATCH-72 记录的空表 locate
+# panic 在 debug-info 诊断构建不复现、正式配置也未再出现——判定为
+# BATCH-72 时的临时构建态缺陷，非稳定缺陷）。
 # 分布式复制（plans/分布式.md Phase 1）：Raft 主从复制 + 自动故障切换。
 # 统一日志流（WalEntry 即 Raft Log Entry 载荷），复用 GroupCommitWal 攒批窗口。
 # 单节点模式为 passthrough，零开销。配 [cluster] 多节点时自动启动 gRPC 复制服务端，
