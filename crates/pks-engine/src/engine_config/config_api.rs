@@ -104,10 +104,12 @@ impl PksDb {
         // 经 from_components 注入 executor 与 PksDb——此前 open_with_config 传
         // None×2，闸门对 config 打开的库静默失效（47c1fd78〔sha 验伪 2026-09-18〕 拆线遗留）。
         let role_registry = Arc::new(RoleRegistry::default());
+        let sql_policy_registry = Arc::new(crate::auth::SqlPolicyRegistry::new());
         let hook_registry = crate::build_hook_registry(
             &audit_manager,
             &storage,
             &role_registry,
+            &sql_policy_registry,
             #[cfg(feature = "distributed")]
             None,
         );
@@ -128,6 +130,7 @@ impl PksDb {
             #[cfg(feature = "distributed")]
             None,
             Some(Arc::clone(&role_registry)),
+            Some(Arc::clone(&sql_policy_registry)),
             hook_registry,
             config.admin_enabled,
         )?;

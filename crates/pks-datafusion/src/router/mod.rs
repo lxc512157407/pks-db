@@ -161,6 +161,7 @@ mod df_compat;
 mod df_jsonop;
 mod df_vectorop;
 mod df_decorrelate;
+mod df_enumop;
 mod df_view_dml;
 /// plan62 F-04 第一步：JSON 操作符 ExprPlanner（迁移面，df_jsonop 保留 fallback）
 pub mod pks_expr_planner;
@@ -192,6 +193,8 @@ mod create_view_tests;
 mod set_transaction_tests;
 #[cfg(test)]
 mod grant_revoke_tests;
+#[cfg(test)]
+mod policy_tests;
 #[cfg(test)]
 mod update_returning_tests;
 mod update_view_tests;

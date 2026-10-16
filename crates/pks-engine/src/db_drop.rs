@@ -23,6 +23,7 @@ pub(crate) fn build_hook_registry(
     audit_manager: &Arc<crate::protocol::audit_log::AuditLogManager>,
     final_storage: &Arc<dyn StorageBackend>,
     role_registry: &Arc<crate::auth::RoleRegistry>,
+    sql_policy_registry: &Arc<crate::auth::SqlPolicyRegistry>,
     #[cfg(feature = "distributed")]
     cdc_manager: Option<&Arc<crate::distributed::cdc::DistributedCdcManager>>,
 ) -> Option<Arc<crate::hooks::HookRegistry>> {
@@ -32,7 +33,7 @@ pub(crate) fn build_hook_registry(
     #[cfg(not(feature = "distributed"))]
     {
         // 避免 unused 警告（参数仅在 distributed 路径引用）
-        let _ = (audit_manager, final_storage, role_registry);
+        let _ = (audit_manager, final_storage, role_registry, sql_policy_registry);
         None
     }
     #[cfg(feature = "distributed")]
@@ -40,7 +41,7 @@ pub(crate) fn build_hook_registry(
         use crate::auth::{AuditLogManagerLogger, WriteLogger};
         use crate::hooks::adapters::{
             AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook,
-            IntentDefenseHook, OwnershipGateHook, StorageRowOwnerResolver,
+            IntentDefenseHook, OwnershipGateHook, RlsHook, StorageRowOwnerResolver,
         };
         let attached = audit_manager.clone();
         let logger: Arc<dyn WriteLogger> = Arc::new(AuditLogManagerLogger::new(attached.clone()));
@@ -66,6 +67,13 @@ pub(crate) fn build_hook_registry(
             .with(Arc::new(AuthzHook::new(Arc::new(
                 crate::auth::rbac::RbacAuthorizer::new(Arc::clone(role_registry)),
             ))))
+            .with(Arc::new(RlsHook::with_sql_policies(
+                Arc::new(StorageRowOwnerResolver::new(Arc::clone(final_storage))),
+                // 构造期静态策略 AllowAll：表无 SQL 策略时零成本放行（既有行为）；
+                // CREATE POLICY 落注册表后当表即时切换为策略判定。
+                Arc::new(crate::hooks::adapters::RlsPolicy::AllowAll),
+                Arc::clone(sql_policy_registry),
+            )))
             .with(Arc::new(ownership))
             .with(Arc::new(FreshnessHook::new()))
             .with(Arc::new(AuditLeaderHook::new(vec![Arc::clone(&logger)])))

@@ -66,7 +66,11 @@ function Wait-ForSlot {
 }
 
 function Run-Guarded {
-    param($Label, $Command, $TimeoutMin = 0)
+    # TimeoutMin 缺省 180：tasks.json 117/165 任务无 timeout_min，旧默认 0=无限等——
+    # 2026-10-14 23:40 fuzz_sm9_key 编译风暴后管线卡死 6.5h（后经机器重启中断），
+    # 任务级超时护栏（2026-10-09 落地）对无声明任务不生效，违背"卡死只损失一个任务"
+    # 设计意图。180min 覆盖历史最长任务（pks-vector 90min）两倍余量；重任务显式声明更大值。
+    param($Label, $Command, $TimeoutMin = 180)
     # P3: 返回值语义——'SKIPPED'=门/时限未跑；整数=命令退出码。夜巡循环据此做失败落表，
     # SKIPPED 不上报（防陈旧产物冒名当日 run）。
     if ((Get-Date) -ge $deadline) { return 'SKIPPED' }

@@ -175,6 +175,17 @@ impl PksSessionContext {
         for (_name, udf) in crate::sql_compat::math_functions::plan62_fn_batch_udfs() {
             ctx.register_udf(udf);
         }
+        // pg-regress/duckdb 批 C：ENUM 函数族（enum_range/boundary/first/last/
+        // code——指纹面 23 条；labels 走进程级镜像，见 enum_functions.rs 头注）
+        for (_name, udf) in crate::sql_compat::math_functions::enum_fn_udfs() {
+            ctx.register_udf(udf);
+        }
+        // duckdb 函数第四组（2026-10-15）：strftime/strptime/try_strptime/
+        // regexp_extract_all/printf/prefix/suffix/damerau_levenshtein
+        // ——指纹面 ~450 条（strftime 101/regexp_extract_all 84/printf 44…）
+        for (_name, udf) in crate::sql_compat::math_functions::duckdb_fn_batch4_udfs() {
+            ctx.register_udf(udf);
+        }
         // ST_* 空间函数族最小收编（BATCH-32；构造直通 + 谓词简化，真几何挂 pks-spatial）
         ctx.register_udf(create_st_geom_from_text_udf().expect("st_geomfromtext"));
         ctx.register_udf(create_st_point_from_text_udf().expect("st_pointfromtext"));

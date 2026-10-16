@@ -16,11 +16,38 @@ use super::*;
 pub struct RlsHook {
     resolver: Arc<dyn RowOwnerResolver>,
     policy: Arc<RlsPolicy>,
+    /// SQL 声明策略门（CREATE/DROP POLICY 注册表；None = 未接 SQL 面）。
+    /// 有值且当表有策略 → SQL 策略优先（DDL 声明盖过构造期静态注入）；
+    /// 当表无策略 → 回退构造期静态策略（零成本路径不变）。
+    sql_gate: Option<SqlRlsGate>,
 }
 
 impl RlsHook {
     pub fn new(resolver: Arc<dyn RowOwnerResolver>, policy: Arc<RlsPolicy>) -> Self {
-        Self { resolver, policy }
+        Self { resolver, policy, sql_gate: None }
+    }
+
+    /// 带 SQL 策略注册表的构造（CREATE/DROP POLICY 即时生效路径）。
+    pub fn with_sql_policies(
+        resolver: Arc<dyn RowOwnerResolver>,
+        policy: Arc<RlsPolicy>,
+        registry: std::sync::Arc<pks_auth::SqlPolicyRegistry>,
+    ) -> Self {
+        Self {
+            resolver,
+            policy,
+            sql_gate: Some(SqlRlsGate::new(registry)),
+        }
+    }
+
+    /// 当表生效策略：SQL 注册表命中 → RowPredicate；否则构造期静态策略。
+    fn effective_policy(&self, table: &str) -> Arc<RlsPolicy> {
+        if let Some(gate) = &self.sql_gate
+            && let Some(p) = gate.policy_for(table)
+        {
+            return Arc::new(p);
+        }
+        Arc::clone(&self.policy)
     }
 }
 
@@ -41,11 +68,12 @@ impl PksHook for RlsHook {
                 )));
             }
         };
-        // 1. 策略短路（O(1)）
-        if let RlsPolicy::AllowAll = self.policy.as_ref() {
+        // 1. 策略短路（O(1)）——SQL 注册表命中表优先，否则构造期静态策略
+        let policy = self.effective_policy(&ctx.table);
+        if let RlsPolicy::AllowAll = policy.as_ref() {
             return GateAction::Continue;
         }
-        if let RlsPolicy::DenyAll = self.policy.as_ref() {
+        if let RlsPolicy::DenyAll = policy.as_ref() {
             return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
                 pks_common::i18n::msg(
                     "RLS denied: {0} denied on entire table {1}",
@@ -55,7 +83,7 @@ impl PksHook for RlsHook {
         }
         // 2. 行级策略：单行求值
         let owner = self.resolver.lookup(&ctx.table, ctx.key);
-        match self.policy.eval_row(principal, owner.as_ref()) {
+        match policy.eval_row(principal, owner.as_ref()) {
             RlsDecision::Allow => GateAction::Continue,
             RlsDecision::Deny(reason) => {
                 GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
@@ -100,7 +128,9 @@ impl PksHook for RlsHook {
         // - AllowAll：无 principal 也放行（超管/系统批量 import 场景）
         // - DenyAll：无论谁一律拒绝
         // - RowPredicate：才需要 principal（fail-closed 校验）
-        match self.policy.as_ref() {
+        // SQL 注册表策略同样在此短路（effective_policy 每批一次取表策略）。
+        let eff_policy = self.effective_policy(&first.table);
+        match eff_policy.as_ref() {
             RlsPolicy::AllowAll => return GateAction::Continue,
             RlsPolicy::DenyAll => {
                 return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
@@ -125,7 +155,7 @@ impl PksHook for RlsHook {
         let keys: Vec<i64> = entries.iter().map(|e| e.key).collect();
         let owners = self.resolver.lookup_many(&first.table, &keys);
         // 3. 逐行策略求值（预编译，O(1)/行）
-        let policy = self.policy.as_ref();
+        let policy = eff_policy.as_ref();
         let owner_slice: Vec<Option<serde_json::Value>> = match owners {
             Some(v) => v,
             None => return GateAction::Continue, // resolver 不可用 → 跳过行级（fail-open 仅限 owner 缺失）

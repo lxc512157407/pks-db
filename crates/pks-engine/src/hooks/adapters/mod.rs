@@ -44,7 +44,7 @@ pub use raft_flow::RaftFlowHook;
 pub use rls::{
     CompiledPolicyCache, NoopRowOwnerResolver, OwnerEqualsPredicate, OwnershipGateHook,
     RlsDecision, RlsHook, RlsPolicy, RowOwnerLookup, RowOwnerResolver, RowPredicate,
-    StorageRowOwnerResolver,
+    SqlPoliciesPredicate, SqlRlsGate, StorageRowOwnerResolver,
 };
 
 // tests 白盒访问的私有 helpers（原单文件同模块私有可见，目录化后经此保持可达）。

@@ -1,0 +1,335 @@
+### queryT(165) / err(69) / ok(75) / match(21)
+### ==== query T blocks ====
+:204[NAMED] select jsonb_path_exists('[{"a": 1}, {"a": 2}, 3]', 'lax $[*].a', silent => false); => ["t"]
+:209[NAMED] select jsonb_path_exists('[{"a": 1}, {"a": 2}, 3]', 'lax $[*].a', silent => true); => ["t"]
+:319[SHALLOW] select jsonb_path_query('{"a": 12, "b": {"a": 13}}', '$.a'); => ["12"]
+:324[SHALLOW] select jsonb_path_query('{"a": 12, "b": {"a": 13}}', '$.b'); => ["{\"a\": 13}"]
+:329[SHALLOW] select jsonb_path_query('{"a": 12, "b": {"a": 13}}', '$.*'); => ["12","{\"a\": 13}"]
+:335[SHALLOW] select jsonb_path_query('{"a": 12, "b": {"a": 13}}', 'lax $.*.a'); => ["13"]
+:340[SHALLOW] select jsonb_path_query('[12, {"a": 13}, {"b": 14}]', 'lax $[*].a'); => ["13"]
+:345[SHALLOW] select jsonb_path_query('[12, {"a": 13}, {"b": 14}]', 'lax $[*].*'); => ["13","14"]
+:356[SHALLOW] select jsonb_path_query('[12, {"a": 13}, {"b": 14}]', 'lax $[1].a'); => ["13"]
+:366[SHALLOW] select jsonb_path_query('[12, {"a": 13}, {"b": 14}]', 'lax $[0,1].a'); => ["13"]
+:371[SHALLOW] select jsonb_path_query('[12, {"a": 13}, {"b": 14}]', 'lax $[0 to 10].a'); => ["13"]
+:381[SHALLOW] select jsonb_path_query('[12, {"a": 13}, {"b": 14}, "ccc", true]', '$[2.5 - 1 to $.size() - 2]'); => ["{\"a\": 13}","{\"b\": 14}","\"ccc\""]
+:388[SHALLOW] select jsonb_path_query('1', 'lax $[0]'); => ["1"]
+:393[SHALLOW] select jsonb_path_query('1', 'lax $[*]'); => ["1"]
+:398[SHALLOW] select jsonb_path_query('[1]', 'lax $[0]'); => ["1"]
+:403[SHALLOW] select jsonb_path_query('[1]', 'lax $[*]'); => ["1"]
+:408[SHALLOW] select jsonb_path_query('[1,2,3]', 'lax $[*]'); => ["1","2","3"]
+:445[SHALLOW] select jsonb_path_query('[1]', '$[last]'); => ["1"]
+:450[SHALLOW] select jsonb_path_query('[1,2,3]', '$[last]'); => ["3"]
+:455[SHALLOW] select jsonb_path_query('[1,2,3]', '$[last - 1]'); => ["2"]
+:460[DEEP] select jsonb_path_query('[1,2,3]', '$[last ? (@.type() == "number")]'); => ["3"]
+:475[SHALLOW] select * from jsonb_path_query('{"a": 10}', '$'); => ["{\"a\": 10}"]
+:515[DEEP] select * from jsonb_path_query('{"a": 10}', '$.a ? (@ < $value)', '{"value" : 13}'); => ["10"]
+:520[DEEP] select * from jsonb_path_query('[10,11,12,13,14,15]', '$[*] ? (@ < $value)', '{"value" : 13}'); => ["10","11","12"]
+:527[DEEP] select * from jsonb_path_query('[10,11,12,13,14,15]', '$[0,1] ? (@ < $x.value)', '{"x": {"value" : 13}}'); => ["10","11"]
+:533[DEEP] select * from jsonb_path_query('[10,11,12,13,14,15]', '$[0 to 2] ? (@ < $value)', '{"value" : 15}'); => ["10","11","12"]
+:540[DEEP] select * from jsonb_path_query('[1,"1",2,"2",null]', '$[*] ? (@ == "1")'); => ["\"1\""]
+:545[DEEP] select * from jsonb_path_query('[1,"1",2,"2",null]', '$[*] ? (@ == $value)', '{"value" : "1"}'); => ["\"1\""]
+:550[DEEP] select * from jsonb_path_query('[1,"1",2,"2",null]', '$[*] ? (@ == $value)', '{"value" : null}'); => ["null"]
+:555[DEEP] select * from jsonb_path_query('[1, "2", null]', '$[*] ? (@ != null)'); => ["1","\"2\""]
+:561[DEEP] select * from jsonb_path_query('[1, "2", null]', '$[*] ? (@ == null)'); => ["null"]
+:576[SHALLOW] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**'); => ["{\"a\": {\"b\": 1}}","{\"b\": 1}","1"]
+:583[SHALLOW] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{0}'); => ["{\"a\": {\"b\": 1}}"]
+:588[SHALLOW] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{0 to last}'); => ["{\"a\": {\"b\": 1}}","{\"b\": 1}","1"]
+:595[SHALLOW] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{1}'); => ["{\"b\": 1}"]
+:600[SHALLOW] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{1 to last}'); => ["{\"b\": 1}","1"]
+:606[SHALLOW] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{2}'); => ["1"]
+:611[SHALLOW] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{2 to last}'); => ["1"]
+:621[SHALLOW] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{last}'); => ["1"]
+:626[DEEP] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**.b ? (@ > 0)'); => ["1"]
+:636[DEEP] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{1}.b ? (@ > 0)'); => ["1"]
+:641[DEEP] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{0 to last}.b ? (@ > 0)'); => ["1"]
+:646[DEEP] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{1 to last}.b ? (@ > 0)'); => ["1"]
+:651[DEEP] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{1 to 2}.b ? (@ > 0)'); => ["1"]
+:656[DEEP] select jsonb_path_query('{"a": {"c": {"b": 1}}}', 'lax $.**.b ? (@ > 0)'); => ["1"]
+:671[DEEP] select jsonb_path_query('{"a": {"c": {"b": 1}}}', 'lax $.**{0 to last}.b ? (@ > 0)'); => ["1"]
+:676[DEEP] select jsonb_path_query('{"a": {"c": {"b": 1}}}', 'lax $.**{1 to last}.b ? (@ > 0)'); => ["1"]
+:681[DEEP] select jsonb_path_query('{"a": {"c": {"b": 1}}}', 'lax $.**{1 to 2}.b ? (@ > 0)'); => ["1"]
+:686[DEEP] select jsonb_path_query('{"a": {"c": {"b": 1}}}', 'lax $.**{2 to 3}.b ? (@ > 0)'); => ["1"]
+:756[DEEP] select jsonb_path_query('{"g": {"x": 2}}', '$.g ? (exists (@.x))'); => ["{\"x\": 2}"]
+:766[DEEP] select jsonb_path_query('{"g": {"x": 2}}', '$.g ? (exists (@.x ? (@ >= 2) ))'); => ["{\"x\": 2}"]
+:771[DEEP] select jsonb_path_query('{"g": [{"x": 2}, {"y": 3}]}', 'lax $.g ? (exists (@.x))'); => ["{\"x\": 2}"]
+:781[DEEP] select jsonb_path_query('{"g": [{"x": 2}, {"y": 3}]}', 'lax $.g ? ((exists (@.x + "3")) is unknown)'); => ["{\"x\": 2}","{\"y\": 3}"]
+:787[DEEP] select jsonb_path_query('{"g": [{"x": 2}, {"y": 3}]}', 'strict $.g[*] ? (exists (@.x))'); => ["{\"x\": 2}"]
+:792[DEEP] select jsonb_path_query('{"g": [{"x": 2}, {"y": 3}]}', 'strict $.g[*] ? ((exists (@.x)) is unknown)'); => ["{\"y\": 3}"]
+:802[DEEP] select jsonb_path_query('{"g": [{"x": 2}, {"y": 3}]}', 'strict $.g ? ((exists (@[*].x)) is unknown)'); => ["[{\"x\": 2}, {\"y\": 3}]"]
+:807[DEEP] select x, y, jsonb_path_query( '[true, false, null]', '$[*] ? (@ == true  &&  ($x == true && $y == true) || @ == false && !($x ==  => ["true\ttrue\ttrue","true\tfalse\tfalse","true\t\"null\"\tnull","false\ttrue\tfalse","false\tfalse\tfalse","false\t\"null\"\tfalse","\"null\"\ttrue\tnull","\"null\"\tfalse\tfalse","\"null\"\t\"null\"\tnull"]
+:831[DEEP] select x, y, jsonb_path_query( '[true, false, null]', '$[*] ? (@ == true  &&  ($x == true || $y == true) || @ == false && !($x ==  => ["true\ttrue\ttrue","true\tfalse\ttrue","true\t\"null\"\ttrue","false\ttrue\ttrue","false\tfalse\tfalse","false\t\"null\"\tnull","\"null\"\ttrue\ttrue","\"null\"\tfalse\tnull","\"null\"\t\"null\"\tnull"]
+:890[DEEP] select jsonb_path_query('{"c": {"a": 2, "b":1}}', '$.** ? (@.a == 1 + 1)'); => ["{\"a\": 2, \"b\": 1}"]
+:895[DEEP] select jsonb_path_query('{"c": {"a": 2, "b":1}}', '$.** ? (@.a == (1 + 1))'); => ["{\"a\": 2, \"b\": 1}"]
+:900[DEEP] select jsonb_path_query('{"c": {"a": 2, "b":1}}', '$.** ? (@.a == @.b + 1)'); => ["{\"a\": 2, \"b\": 1}"]
+:905[DEEP] select jsonb_path_query('{"c": {"a": 2, "b":1}}', '$.** ? (@.a == (@.b + 1))'); => ["{\"a\": 2, \"b\": 1}"]
+:970[DEEP] select jsonb_path_query('[1,2,0,3]', '$[*] ? (2 / @ > 0)'); => ["1","2","3"]
+:977[DEEP] select jsonb_path_query('[1,2,0,3]', '$[*] ? ((2 / @ > 0) is unknown)'); => ["0"]
+:1032[NAMED] select jsonb_path_query('[1,"2",3]', '+$', silent => true); => ["1"]
+:1057[SHALLOW] select jsonb_path_query('{"a": [2]}', 'lax $.a * 3'); => ["6"]
+:1062[SHALLOW] select jsonb_path_query('{"a": [2]}', 'lax $.a + 3'); => ["5"]
+:1067[SHALLOW] select jsonb_path_query('{"a": [2, 3, 4]}', 'lax -$.a'); => ["-2","-3","-4"]
+:1084[SHALLOW] select jsonb_path_query('2', '$ > 1'); => ["true"]
+:1089[SHALLOW] select jsonb_path_query('2', '$ <= 1'); => ["false"]
+:1094[SHALLOW] select jsonb_path_query('2', '$ == "2"'); => ["null"]
+:1174[SHALLOW] select jsonb_path_query('[null,1,true,"a",[],{}]', '$.type()'); => ["\"array\""]
+:1179[SHALLOW] select jsonb_path_query('[null,1,true,"a",[],{}]', 'lax $.type()'); => ["\"array\""]
+:1184[SHALLOW] select jsonb_path_query('[null,1,true,"a",[],{}]', '$[*].type()'); => ["\"null\"","\"number\"","\"boolean\"","\"string\"","\"array\"","\"object\""]
+:1194[SHALLOW] select jsonb_path_query('null', 'null.type()'); => ["\"null\""]
+:1199[SHALLOW] select jsonb_path_query('null', 'true.type()'); => ["\"boolean\""]
+:1204[SHALLOW] select jsonb_path_query('null', '(123).type()'); => ["\"number\""]
+:1209[SHALLOW] select jsonb_path_query('null', '"123".type()'); => ["\"string\""]
+:1214[SHALLOW] select jsonb_path_query('{"a": 2}', '($.a - 5).abs() + 10'); => ["13"]
+:1219[SHALLOW] select jsonb_path_query('{"a": 2.5}', '-($.a * $.a).floor() % 4.3'); => ["-1.7"]
+:1224[DEEP] select jsonb_path_query('[1, 2, 3]', '($[*] > 2) ? (@ == true)'); => ["true"]
+:1229[SHALLOW] select jsonb_path_query('[1, 2, 3]', '($[*] > 3).type()'); => ["\"boolean\""]
+:1234[SHALLOW] select jsonb_path_query('[1, 2, 3]', '($[*].a > 3).type()'); => ["\"boolean\""]
+:1239[SHALLOW] select jsonb_path_query('[1, 2, 3]', 'strict ($[*].a > 3).type()'); => ["\"null\""]
+:1254[SHALLOW] select jsonb_path_query('[1,null,true,"11",[],[1],[1,2,3],{},{"a":1,"b":2}]', 'lax $[*].size()'); => ["1","1","1","1","0","1","3","1","1"]
+:1267[SHALLOW] select jsonb_path_query('[0, 1, -2, -3.4, 5.6]', '$[*].abs()'); => ["0","1","2","3.4","5.6"]
+:1276[SHALLOW] select jsonb_path_query('[0, 1, -2, -3.4, 5.6]', '$[*].floor()'); => ["0","1","-2","-4","5"]
+:1285[SHALLOW] select jsonb_path_query('[0, 1, -2, -3.4, 5.6]', '$[*].ceiling()'); => ["0","1","-2","-3","6"]
+:1294[SHALLOW] select jsonb_path_query('[0, 1, -2, -3.4, 5.6]', '$[*].ceiling().abs()'); => ["0","1","2","3","6"]
+:1303[SHALLOW] select jsonb_path_query('[0, 1, -2, -3.4, 5.6]', '$[*].ceiling().abs().type()'); => ["\"number\"","\"number\"","\"number\"","\"number\"","\"number\""]
+:1327[DEEP] select jsonb_path_query('{"a": 1, "b": [1, 2], "c": {"a": "bbb"}}', '$.keyvalue()'); => ["{\"id\": 0, \"key\": \"a\", \"value\": 1}","{\"id\": 0, \"key\": \"b\", \"value\": [1, 2]}","{\"id\": 0, \"key\": \"c\", \"value\": {\"a\": \"bbb\"}}"]
+:1334[DEEP] select jsonb_path_query('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]', '$[*].keyvalue()'); => ["{\"id\": 12, \"key\": \"a\", \"value\": 1}","{\"id\": 12, \"key\": \"b\", \"value\": [1, 2]}","{\"id\": 72, \"key\": \"c\", \"value\": {\"a\": \"bbb\"}}"]
+:1346[DEEP] select jsonb_path_query('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]', 'lax $.keyvalue()'); => ["{\"id\": 12, \"key\": \"a\", \"value\": 1}","{\"id\": 12, \"key\": \"b\", \"value\": [1, 2]}","{\"id\": 72, \"key\": \"c\", \"value\": {\"a\": \"bbb\"}}"]
+:1413[DEEP] select jsonb_path_query('1.23', '$.double()'); => ["1.23"]
+:1418[DEEP] select jsonb_path_query('"1.23"', '$.double()'); => ["1.23"]
+:1493[DEEP] select jsonb_path_query('["", "a", "abc", "abcabc"]', '$[*] ? (@ starts with "abc")'); => ["\"abc\"","\"abcabc\""]
+:1499[DEEP] select jsonb_path_query('["", "a", "abc", "abcabc"]', 'strict $ ? (@[*] starts with "abc")'); => ["[\"\", \"a\", \"abc\", \"abcabc\"]"]
+:1514[DEEP] select jsonb_path_query('["abc", "abcabc", null, 1]', 'strict $ ? ((@[*] starts with "abc") is unknown)'); => ["[\"abc\", \"abcabc\", null, 1]"]
+:1519[DEEP] select jsonb_path_query('[[null, 1, "abc", "abcabc"]]', 'lax $ ? (@[*] starts with "abc")'); => ["[null, 1, \"abc\", \"abcabc\"]"]
+:1524[DEEP] select jsonb_path_query('[[null, 1, "abd", "abdabc"]]', 'lax $ ? ((@[*] starts with "abc") is unknown)'); => ["[null, 1, \"abd\", \"abdabc\"]"]
+:1529[DEEP] select jsonb_path_query('[null, 1, "abd", "abdabc"]', 'lax $[*] ? ((@ starts with "abc") is unknown)'); => ["null","1"]
+:1535[DEEP] select jsonb_path_query('[null, 1, "abc", "abd", "aBdC", "abdacb", "babc", "adc\nabc", "ab\nadc"]', 'lax $[*] ? (@ like_regex "^ab => ["\"abc\"","\"abdacb\""]
+:1541[DEEP] select jsonb_path_query('[null, 1, "abc", "abd", "aBdC", "abdacb", "babc", "adc\nabc", "ab\nadc"]', 'lax $[*] ? (@ like_regex "^ab => ["\"abc\"","\"aBdC\"","\"abdacb\""]
+:1548[DEEP] select jsonb_path_query('[null, 1, "abc", "abd", "aBdC", "abdacb", "babc", "adc\nabc", "ab\nadc"]', 'lax $[*] ? (@ like_regex "^ab => ["\"abc\"","\"abdacb\"","\"adc\\nabc\""]
+:1555[DEEP] select jsonb_path_query('[null, 1, "abc", "abd", "aBdC", "abdacb", "babc", "adc\nabc", "ab\nadc"]', 'lax $[*] ? (@ like_regex "^ab => ["\"abc\"","\"abdacb\"","\"ab\\nadc\""]
+:1562[DEEP] select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ like_regex "a\\b" flag "q")'); => ["\"a\\\\b\"","\"^a\\\\b$\""]
+:1568[DEEP] select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ like_regex "a\\b" flag "")'); => ["\"a\\b\""]
+:1573[DEEP] select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ like_regex "^a\\b$" flag "q")'); => ["\"^a\\\\b$\""]
+:1583[DEEP] select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ like_regex "^a\\B$" flag "iq")'); => ["\"^a\\\\b$\""]
+:1588[DEEP] select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ like_regex "^a\\b$" flag "")'); => ["\"a\\b\""]
+:1643[DEEP] select jsonb_path_query('"10-03-2017"', '$.datetime("dd-mm-yyyy")'); => ["\"2017-03-10\""]
+:1648[DEEP] select jsonb_path_query('"10-03-2017"', '$.datetime("dd-mm-yyyy").type()'); => ["\"date\""]
+:1663[DEEP] select jsonb_path_query('"10-03-2017 12:34"', '       $.datetime("dd-mm-yyyy HH24:MI").type()'); => ["\"timestamp without time zone\""]
+:1668[DEEP] select jsonb_path_query('"10-03-2017 12:34 +05:20"', '$.datetime("dd-mm-yyyy HH24:MI TZH:TZM").type()'); => ["\"timestamp with time zone\""]
+:1673[DEEP] select jsonb_path_query('"12:34:56"', '$.datetime("HH24:MI:SS").type()'); => ["\"time without time zone\""]
+:1678[DEEP] select jsonb_path_query('"12:34:56 +05:20"', '$.datetime("HH24:MI:SS TZH:TZM").type()'); => ["\"time with time zone\""]
+:1683[DEEP] select jsonb_path_query('"10-03-2017T12:34:56"', '$.datetime("dd-mm-yyyy\"T\"HH24:MI:SS")'); => ["\"2017-03-10T12:34:56\""]
+:1713[DEEP] select jsonb_path_query('"10-03-2017 12:34 +05"', '$.datetime("dd-mm-yyyy HH24:MI TZH")'); => ["\"2017-03-10T12:34:00+05:00\""]
+:1718[DEEP] select jsonb_path_query('"10-03-2017 12:34 -05"', '$.datetime("dd-mm-yyyy HH24:MI TZH")'); => ["\"2017-03-10T12:34:00-05:00\""]
+:1723[DEEP] select jsonb_path_query('"10-03-2017 12:34 +05:20"', '$.datetime("dd-mm-yyyy HH24:MI TZH:TZM")'); => ["\"2017-03-10T12:34:00+05:20\""]
+:1728[DEEP] select jsonb_path_query('"10-03-2017 12:34 -05:20"', '$.datetime("dd-mm-yyyy HH24:MI TZH:TZM")'); => ["\"2017-03-10T12:34:00-05:20\""]
+:1733[DEEP] select jsonb_path_query('"12:34"', '$.datetime("HH24:MI")'); => ["\"12:34:00\""]
+:1743[DEEP] select jsonb_path_query('"12:34 +05"', '$.datetime("HH24:MI TZH")'); => ["\"12:34:00+05:00\""]
+:1748[DEEP] select jsonb_path_query('"12:34 -05"', '$.datetime("HH24:MI TZH")'); => ["\"12:34:00-05:00\""]
+:1753[DEEP] select jsonb_path_query('"12:34 +05:20"', '$.datetime("HH24:MI TZH:TZM")'); => ["\"12:34:00+05:20\""]
+:1758[DEEP] select jsonb_path_query('"12:34 -05:20"', '$.datetime("HH24:MI TZH:TZM")'); => ["\"12:34:00-05:20\""]
+:1778[DEEP] select jsonb_path_query('"10-03-2017 12:34 +05"', '$.datetime("dd-mm-yyyy HH24:MI TZH")'); => ["\"2017-03-10T12:34:00+05:00\""]
+:1783[DEEP] select jsonb_path_query('"10-03-2017 12:34 -05"', '$.datetime("dd-mm-yyyy HH24:MI TZH")'); => ["\"2017-03-10T12:34:00-05:00\""]
+:1788[DEEP] select jsonb_path_query('"10-03-2017 12:34 +05:20"', '$.datetime("dd-mm-yyyy HH24:MI TZH:TZM")'); => ["\"2017-03-10T12:34:00+05:20\""]
+:1793[DEEP] select jsonb_path_query('"10-03-2017 12:34 -05:20"', '$.datetime("dd-mm-yyyy HH24:MI TZH:TZM")'); => ["\"2017-03-10T12:34:00-05:20\""]
+:1798[DEEP] select jsonb_path_query('"12:34"', '$.datetime("HH24:MI")'); => ["\"12:34:00\""]
+:1808[DEEP] select jsonb_path_query('"12:34 +05"', '$.datetime("HH24:MI TZH")'); => ["\"12:34:00+05:00\""]
+:1813[DEEP] select jsonb_path_query('"12:34 -05"', '$.datetime("HH24:MI TZH")'); => ["\"12:34:00-05:00\""]
+:1818[DEEP] select jsonb_path_query('"12:34 +05:20"', '$.datetime("HH24:MI TZH:TZM")'); => ["\"12:34:00+05:20\""]
+:1823[DEEP] select jsonb_path_query('"12:34 -05:20"', '$.datetime("HH24:MI TZH:TZM")'); => ["\"12:34:00-05:20\""]
+:1838[DEEP] select jsonb_path_query('"2017-03-10"', '$.datetime()'); => ["\"2017-03-10\""]
+:1843[DEEP] select jsonb_path_query('"2017-03-10 12:34:56"', '$.datetime().type()'); => ["\"timestamp without time zone\""]
+:1848[DEEP] select jsonb_path_query('"2017-03-10 12:34:56"', '$.datetime()'); => ["\"2017-03-10T12:34:56\""]
+:1853[DEEP] select jsonb_path_query('"2017-03-10 12:34:56+3"', '$.datetime().type()'); => ["\"timestamp with time zone\""]
+:1858[DEEP] select jsonb_path_query('"2017-03-10 12:34:56+3"', '$.datetime()'); => ["\"2017-03-10T12:34:56+03:00\""]
+:1863[DEEP] select jsonb_path_query('"2017-03-10 12:34:56+3:10"', '$.datetime().type()'); => ["\"timestamp with time zone\""]
+:1868[DEEP] select jsonb_path_query('"2017-03-10 12:34:56+3:10"', '$.datetime()'); => ["\"2017-03-10T12:34:56+03:10\""]
+:1873[DEEP] select jsonb_path_query('"2017-03-10T12:34:56+3:10"', '$.datetime()'); => ["\"2017-03-10T12:34:56+03:10\""]
+:1888[DEEP] select jsonb_path_query('"2017-03-10T12:34:56.789+3:10"', '$.datetime()'); => ["\"2017-03-10T12:34:56.789+03:10\""]
+:1903[DEEP] select jsonb_path_query('"12:34:56"', '$.datetime()'); => ["\"12:34:56\""]
+:1908[DEEP] select jsonb_path_query('"12:34:56+3"', '$.datetime().type()'); => ["\"time with time zone\""]
+:1913[DEEP] select jsonb_path_query('"12:34:56+3"', '$.datetime()'); => ["\"12:34:56+03:00\""]
+:1918[DEEP] select jsonb_path_query('"12:34:56+3:10"', '$.datetime().type()'); => ["\"time with time zone\""]
+:1923[DEEP] select jsonb_path_query('"12:34:56+3:10"', '$.datetime()'); => ["\"12:34:56+03:10\""]
+:2172[DEEP] select jsonb_path_query('"1000000-01-01"', '$.datetime() > "2020-01-01 12:00:00".datetime()'::jsonpath); => ["true"]
+:2197[SHALLOW] SELECT jsonb_path_query('[{"a": 1}]', 'false'); => ["false"]
+:2207[SHALLOW] SELECT jsonb_path_query_array('[{"a": 1}, {"a": 2}]', '$[*].a'); => ["[1, 2]"]
+:2212[DEEP] SELECT jsonb_path_query_array('[{"a": 1}, {"a": 2}]', '$[*].a ? (@ == 1)'); => ["[1]"]
+:2217[DEEP] SELECT jsonb_path_query_array('[{"a": 1}, {"a": 2}]', '$[*].a ? (@ > 10)'); => ["[]"]
+:2222[NAMED+VARS+DEEP] SELECT jsonb_path_query_array('[{"a": 1}, {"a": 2}, {"a": 3}, {"a": 5}]', '$[*].a ? (@ > $min && @ < $max)', vars => '{"min": 1, " => ["[2, 3]"]
+:2227[NAMED+VARS+DEEP] SELECT jsonb_path_query_array('[{"a": 1}, {"a": 2}, {"a": 3}, {"a": 5}]', '$[*].a ? (@ > $min && @ < $max)', vars => '{"min": 3, " => ["[]"]
+:2237[NAMED] SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}, {}]', 'strict $[*].a', silent => true); => ["1"]
+:2242[SHALLOW] SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}]', '$[*].a'); => ["1"]
+:2247[DEEP] SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}]', '$[*].a ? (@ == 1)'); => ["1"]
+:2257[NAMED+VARS+DEEP] SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}, {"a": 3}, {"a": 5}]', '$[*].a ? (@ > $min && @ < $max)', vars => '{"min": 1, " => ["2"]
+:2272[SHALLOW] SELECT jsonb_path_query_first('[{"a": 1}]', 'false'); => ["false"]
+:2287[DEEP] SELECT jsonb_path_exists('[{"a": 1}, {"a": 2}]', '$[*].a ? (@ > 1)'); => ["t"]
+:2292[NAMED+VARS+DEEP] SELECT jsonb_path_exists('[{"a": 1}, {"a": 2}, {"a": 3}, {"a": 5}]', '$[*] ? (@.a > $min && @.a < $max)', vars => '{"min": 1, "max => ["t"]
+:2297[NAMED+VARS+DEEP] SELECT jsonb_path_exists('[{"a": 1}, {"a": 2}, {"a": 3}, {"a": 5}]', '$[*] ? (@.a > $min && @.a < $max)', vars => '{"min": 3, "max => ["f"]
+:2307[SHALLOW] SELECT jsonb_path_exists('[{"a": 1}]', 'false'); => ["t"]
+### ==== statement error blocks ====
+:104[SHALLOW] select jsonb_path_query('[1]', 'strict $[1]');
+:124[SHALLOW] select jsonb_path_query('[1]', 'lax $[10000000000000000]');
+:129[SHALLOW] select jsonb_path_query('[1]', 'strict $[10000000000000000]');
+:214[NAMED] select jsonb_path_exists('[{"a": 1}, {"a": 2}, 3]', 'strict $[*].a', silent => false);
+:229[SHALLOW] select jsonb_path_query('1', 'strict $.a');
+:234[SHALLOW] select jsonb_path_query('1', 'strict $.*');
+:254[SHALLOW] select jsonb_path_query('[]', 'strict $.a');
+:269[SHALLOW] select jsonb_path_query('{}', 'strict $.a');
+:279[SHALLOW] select jsonb_path_query('1', 'strict $[1]');
+:284[SHALLOW] select jsonb_path_query('1', 'strict $[*]');
+:289[SHALLOW] select jsonb_path_query('[]', 'strict $[1]');
+:294[SHALLOW] select jsonb_path_query('[]', 'strict $["a"]');
+:376[SHALLOW] select jsonb_path_query('[12, {"a": 13}, {"b": 14}]', 'lax $[0 to 10 / 0].a');
+:415[SHALLOW] select jsonb_path_query('[1,2,3]', 'strict $[*].a');
+:435[SHALLOW] select jsonb_path_query('[]', 'strict $[last]');
+:465[DEEP] select jsonb_path_query('[1,2,3]', '$[last ? (@.type() == "string")]');
+:480[DEEP] select * from jsonb_path_query('{"a": 10}', '$ ? (@.a < $value)');
+:495[DEEP] select * from jsonb_path_query('{"a": 10}', '$ ? (@.a < $value)', '1');
+:982[SHALLOW] select jsonb_path_query('0', '1 / $');
+:987[SHALLOW] select jsonb_path_query('0', '1 / $ + 2');
+:992[SHALLOW] select jsonb_path_query('0', '-(3 + 1 % $)');
+:997[SHALLOW] select jsonb_path_query('1', '$ + "2"');
+:1002[SHALLOW] select jsonb_path_query('[1, 2]', '3 * $');
+:1007[SHALLOW] select jsonb_path_query('"a"', '-$');
+:1012[SHALLOW] select jsonb_path_query('[1,"2",3]', '+$');
+:1074[SHALLOW] select jsonb_path_query('{"a": [1, 2]}', 'lax $.a * 3');
+:1244[SHALLOW] select jsonb_path_query('[1,null,true,"11",[],[1],[1,2,3],{},{"a":1,"b":2}]', 'strict $[*].size()');
+:1312[DEEP] select jsonb_path_query('[{},1]', '$[*].keyvalue()');
+:1341[DEEP] select jsonb_path_query('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]', 'strict $.keyvalue()');
+:1353[DEEP] select jsonb_path_query('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]', 'strict $.keyvalue().a');
+:1368[DEEP] select jsonb_path_query('null', '$.double()');
+:1373[DEEP] select jsonb_path_query('true', '$.double()');
+:1393[DEEP] select jsonb_path_query('[]', 'strict $.double()');
+:1398[DEEP] select jsonb_path_query('{}', '$.double()');
+:1423[DEEP] select jsonb_path_query('"1.23aaa"', '$.double()');
+:1428[DEEP] select jsonb_path_query('1e1000', '$.double()');
+:1433[DEEP] select jsonb_path_query('"nan"', '$.double()');
+:1438[DEEP] select jsonb_path_query('"NaN"', '$.double()');
+:1443[DEEP] select jsonb_path_query('"inf"', '$.double()');
+:1448[DEEP] select jsonb_path_query('"-inf"', '$.double()');
+:1463[SHALLOW] select jsonb_path_query('{}', '$.abs()');
+:1468[SHALLOW] select jsonb_path_query('true', '$.floor()');
+:1473[SHALLOW] select jsonb_path_query('"1.2"', '$.ceiling()');
+:1593[DEEP] select jsonb_path_query('null', '$.datetime()');
+:1598[DEEP] select jsonb_path_query('true', '$.datetime()');
+:1603[DEEP] select jsonb_path_query('1', '$.datetime()');
+:1613[DEEP] select jsonb_path_query('[]', 'strict $.datetime()');
+:1618[DEEP] select jsonb_path_query('{}', '$.datetime()');
+:1623[DEEP] select jsonb_path_query('"bogus"', '$.datetime()');
+:1633[DEEP] select jsonb_path_query('"aaaa"', '$.datetime("HH24")');
+:1653[DEEP] select jsonb_path_query('"10-03-2017 12:34"', '$.datetime("dd-mm-yyyy")');
+:1658[DEEP] select jsonb_path_query('"10-03-2017 12:34"', '$.datetime("dd-mm-yyyy").type()');
+:1688[DEEP] select jsonb_path_query('"10-03-2017t12:34:56"', '$.datetime("dd-mm-yyyy\"T\"HH24:MI:SS")');
+:1693[DEEP] select jsonb_path_query('"10-03-2017 12:34:56"', '$.datetime("dd-mm-yyyy\"T\"HH24:MI:SS")');
+:1708[DEEP] select jsonb_path_query('"10-03-2017 12:34"', '$.datetime("dd-mm-yyyy HH24:MI TZH")');
+:1738[DEEP] select jsonb_path_query('"12:34"', '$.datetime("HH24:MI TZH")');
+:1773[DEEP] select jsonb_path_query('"10-03-2017 12:34"', '$.datetime("dd-mm-yyyy HH24:MI TZH")');
+:1803[DEEP] select jsonb_path_query('"12:34"', '$.datetime("HH24:MI TZH")');
+:1878[DEEP] select jsonb_path_query('"2017-03-10t12:34:56+3:10"', '$.datetime()');
+:1893[DEEP] select jsonb_path_query('"2017-03-10t12:34:56.789+3:10"', '$.datetime()');
+:1980[DEEP] select jsonb_path_query( '["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03
+:2026[DEEP] select jsonb_path_query( '["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:
+:2074[DEEP] select jsonb_path_query( '["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03
+:2122[DEEP] select jsonb_path_query( '["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02",
+:2192[SHALLOW] SELECT jsonb_path_query('[{"a": 1}]', '$undefined_var');
+:2202[SHALLOW] SELECT jsonb_path_query_array('[{"a": 1}, {"a": 2}, {}]', 'strict $[*].a');
+:2232[SHALLOW] SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}, {}]', 'strict $[*].a');
+:2267[SHALLOW] SELECT jsonb_path_query_first('[{"a": 1}]', '$undefined_var');
+:2302[SHALLOW] SELECT jsonb_path_exists('[{"a": 1}]', '$undefined_var');
+### ==== statement ok blocks ====
+:109[NAMED] select jsonb_path_query('[1]', 'strict $[1]', silent => true);
+:219[NAMED] select jsonb_path_exists('[{"a": 1}, {"a": 2}, 3]', 'strict $[*].a', silent => true);
+:224[SHALLOW] select jsonb_path_query('1', 'lax $.a');
+:239[NAMED] select jsonb_path_query('1', 'strict $.a', silent => true);
+:244[NAMED] select jsonb_path_query('1', 'strict $.*', silent => true);
+:249[SHALLOW] select jsonb_path_query('[]', 'lax $.a');
+:259[NAMED] select jsonb_path_query('[]', 'strict $.a', silent => true);
+:264[SHALLOW] select jsonb_path_query('{}', 'lax $.a');
+:274[NAMED] select jsonb_path_query('{}', 'strict $.a', silent => true);
+:299[NAMED] select jsonb_path_query('1', 'strict $[1]', silent => true);
+:304[NAMED] select jsonb_path_query('1', 'strict $[*]', silent => true);
+:309[NAMED] select jsonb_path_query('[]', 'strict $[1]', silent => true);
+:314[NAMED] select jsonb_path_query('[]', 'strict $["a"]', silent => true);
+:351[SHALLOW] select jsonb_path_query('[12, {"a": 13}, {"b": 14}]', 'lax $[0].a');
+:361[SHALLOW] select jsonb_path_query('[12, {"a": 13}, {"b": 14}]', 'lax $[2].a');
+:420[NAMED] select jsonb_path_query('[1,2,3]', 'strict $[*].a', silent => true);
+:425[SHALLOW] select jsonb_path_query('[]', '$[last]');
+:430[DEEP] select jsonb_path_query('[]', '$[last ? (exists(last))]');
+:440[NAMED] select jsonb_path_query('[]', 'strict $[last]', silent => true);
+:470[NAMED+DEEP] select jsonb_path_query('[1,2,3]', '$[last ? (@.type() == "string")]', silent => true);
+:500[DEEP] select * from jsonb_path_query('{"a": 10}', '$ ? (@.a < $value)', '[{"value" : 13}]');
+:505[DEEP] select * from jsonb_path_query('{"a": 10}', '$ ? (@.a < $value)', '{"value" : 13}');
+:510[DEEP] select * from jsonb_path_query('{"a": 10}', '$ ? (@.a < $value)', '{"value" : 8}');
+:566[DEEP] select * from jsonb_path_query('{}', '$ ? (@ == @)');
+:571[DEEP] select * from jsonb_path_query('[]', 'strict $ ? (@ == @)');
+:616[SHALLOW] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{3 to last}');
+:631[DEEP] select jsonb_path_query('{"a": {"b": 1}}', 'lax $.**{0}.b ? (@ > 0)');
+:661[DEEP] select jsonb_path_query('{"a": {"c": {"b": 1}}}', 'lax $.**{0}.b ? (@ > 0)');
+:666[DEEP] select jsonb_path_query('{"a": {"c": {"b": 1}}}', 'lax $.**{1}.b ? (@ > 0)');
+:761[DEEP] select jsonb_path_query('{"g": {"x": 2}}', '$.g ? (exists (@.y))');
+:776[DEEP] select jsonb_path_query('{"g": [{"x": 2}, {"y": 3}]}', 'lax $.g ? (exists (@.x + "3"))');
+:797[DEEP] select jsonb_path_query('{"g": [{"x": 2}, {"y": 3}]}', 'strict $.g ? (exists (@[*].x))');
+:1017[NAMED] select jsonb_path_query('1', '$ + "2"', silent => true);
+:1022[NAMED] select jsonb_path_query('[1, 2]', '3 * $', silent => true);
+:1027[NAMED] select jsonb_path_query('"a"', '-$', silent => true);
+:1079[NAMED] select jsonb_path_query('{"a": [1, 2]}', 'lax $.a * 3', silent => true);
+:1249[NAMED] select jsonb_path_query('[1,null,true,"11",[],[1],[1,2,3],{},{"a":1,"b":2}]', 'strict $[*].size()', silent => true);
+:1317[NAMED+DEEP] select jsonb_path_query('[{},1]', '$[*].keyvalue()', silent => true);
+:1322[DEEP] select jsonb_path_query('{}', '$.keyvalue()');
+:1378[NAMED+DEEP] select jsonb_path_query('null', '$.double()', silent => true);
+:1383[NAMED+DEEP] select jsonb_path_query('true', '$.double()', silent => true);
+:1388[DEEP] select jsonb_path_query('[]', '$.double()');
+:1403[NAMED+DEEP] select jsonb_path_query('[]', 'strict $.double()', silent => true);
+:1408[NAMED+DEEP] select jsonb_path_query('{}', '$.double()', silent => true);
+:1453[NAMED+DEEP] select jsonb_path_query('"inf"', '$.double()', silent => true);
+:1458[NAMED+DEEP] select jsonb_path_query('"-inf"', '$.double()', silent => true);
+:1478[NAMED] select jsonb_path_query('{}', '$.abs()', silent => true);
+:1483[NAMED] select jsonb_path_query('true', '$.floor()', silent => true);
+:1488[NAMED] select jsonb_path_query('"1.2"', '$.ceiling()', silent => true);
+:1504[DEEP] select jsonb_path_query('["", "a", "abd", "abdabc"]', 'strict $ ? (@[*] starts with "abc")');
+:1509[DEEP] select jsonb_path_query('["abc", "abcabc", null, 1]', 'strict $ ? (@[*] starts with "abc")');
+:1578[DEEP] select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ like_regex "^a\\B$" flag "q")');
+:1608[DEEP] select jsonb_path_query('[]', '$.datetime()');
+:1628[DEEP] select jsonb_path_query('"12:34"', '$.datetime("aaa")');
+:1703[DEEP] select jsonb_path_query('"10-03-2017 12:34"', '$.datetime("dd-mm-yyyy HH24:MI")');
+:1768[DEEP] select jsonb_path_query('"10-03-2017 12:34"', '$.datetime("dd-mm-yyyy HH24:MI")');
+:1833[DEEP] select jsonb_path_query('"2017-03-10"', '$.datetime().type()');
+:1883[DEEP] select jsonb_path_query('"2017-03-10 12:34:56.789+3:10"', '$.datetime()');
+:1898[DEEP] select jsonb_path_query('"12:34:56"', '$.datetime().type()');
+:1933[DEEP] select jsonb_path_query( '["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10
+:1940[DEEP] select jsonb_path_query( '["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10
+:1947[DEEP] select jsonb_path_query( '["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10
+:1987[DEEP] select jsonb_path_query( '["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03
+:1994[DEEP] select jsonb_path_query( '["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03
+:2033[DEEP] select jsonb_path_query( '["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:
+:2040[DEEP] select jsonb_path_query( '["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:
+:2081[DEEP] select jsonb_path_query( '["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03
+:2088[DEEP] select jsonb_path_query( '["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03
+:2129[DEEP] select jsonb_path_query( '["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02",
+:2136[DEEP] select jsonb_path_query( '["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02",
+:2182[SHALLOW] SELECT jsonb_path_query('[{"a": 1}, {"a": 2}]', '$[*]');
+:2187[DEEP] SELECT jsonb_path_query('[{"a": 1}, {"a": 2}]', '$[*] ? (@.a > 10)');
+:2252[DEEP] SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}]', '$[*].a ? (@ > 10)');
+:2262[NAMED+VARS+DEEP] SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}, {"a": 3}, {"a": 5}]', '$[*].a ? (@ > $min && @ < $max)', vars => '{"min": 3, "
+:2397[NAMED+VARS] WITH str(j, num) AS ( SELECT jsonb_build_object('s', s), num FROM unnest('{"", "a", "ab", "abc", "abcd", "b", "A", "AB", "ABC", "A
+### ==== match blocks ====
+:1144[query T rowsort][DEEP] select jsonb_path_match('[[1, true], [2, false]]', 'strict $[*] ? (@[0] > $x) [1]', '{"x": 1}');
+:1149[query T rowsort][DEEP] select jsonb_path_match('[[1, true], [2, false]]', 'strict $[*] ? (@[0] < $x) [1]', '{"x": 2}');
+:1154[query T rowsort][NAMED] select jsonb_path_match('[{"a": 1}, {"a": 2}, 3]', 'lax exists($[*].a)', silent => false);
+:1159[query T rowsort][NAMED] select jsonb_path_match('[{"a": 1}, {"a": 2}, 3]', 'lax exists($[*].a)', silent => true);
+:1164[ok][NAMED] select jsonb_path_match('[{"a": 1}, {"a": 2}, 3]', 'strict exists($[*].a)', silent => false);
+:1169[ok][NAMED] select jsonb_path_match('[{"a": 1}, {"a": 2}, 3]', 'strict exists($[*].a)', silent => true);
+:2312[query T rowsort][NAMED] SELECT jsonb_path_match('true', '$', silent => false);
+:2317[query T rowsort][NAMED] SELECT jsonb_path_match('false', '$', silent => false);
+:2322[ok][NAMED] SELECT jsonb_path_match('null', '$', silent => false);
+:2327[ok][NAMED] SELECT jsonb_path_match('1', '$', silent => true);
+:2332[error][NAMED] SELECT jsonb_path_match('1', '$', silent => false);
+:2337[error][NAMED] SELECT jsonb_path_match('"a"', '$', silent => false);
+:2342[error][NAMED] SELECT jsonb_path_match('{}', '$', silent => false);
+:2347[error][NAMED] SELECT jsonb_path_match('[true]', '$', silent => false);
+:2352[error][NAMED] SELECT jsonb_path_match('{}', 'lax $.a', silent => false);
+:2357[error][NAMED] SELECT jsonb_path_match('{}', 'strict $.a', silent => false);
+:2362[ok][NAMED] SELECT jsonb_path_match('{}', 'strict $.a', silent => true);
+:2367[error][NAMED] SELECT jsonb_path_match('[true, true]', '$[*]', silent => false);
+:2382[query T rowsort][SHALLOW] SELECT jsonb_path_match('[{"a": 1}, {"a": 2}]', '$[*].a > 1');
+:2387[error][SHALLOW] SELECT jsonb_path_match('[{"a": 1}]', '$undefined_var');
+:2392[query T rowsort][SHALLOW] SELECT jsonb_path_match('[{"a": 1}]', 'false');

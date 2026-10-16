@@ -270,6 +270,9 @@ pub struct PksDb {
     /// plan31 2.1：实例持有 RoleRegistry 引用（管理面 CRUD 用；与
     /// executor/AuthzHook/state_machine 共享同一份实例）。
     pub(crate) role_registry: Arc<crate::auth::rbac::RoleRegistry>,
+    /// SQL 声明的 RLS 策略注册表（CREATE/DROP POLICY 落这里；RlsHook 经
+    /// SqlRlsGate 读同一份实例。plan63 权限面收尾，2026-10-15）。
+    pub sql_policy_registry: Arc<crate::auth::SqlPolicyRegistry>,
     /// 实例唯一 id（进程内单调递增，永不复用）。
     ///
     /// router 层静态目录（PROC_CATALOG / TRIGGERS / UDF_CATALOG / CURSORS /

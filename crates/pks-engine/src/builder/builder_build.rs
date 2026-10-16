@@ -94,6 +94,7 @@ impl PksDbBuilder {
         // RbacAuthorizer、state_machine 的 acl_change_hook 三方共用同一份实例
         // （ACL 变更经 Raft apply 后即时生效，无副本漂移）。F1 起提前构造。
         let role_registry = Arc::new(crate::auth::RoleRegistry::default());
+        let sql_policy_registry = Arc::new(crate::auth::SqlPolicyRegistry::new());
 
         // 统一钩子体系：enable_unified_hooks 时构造 HookRegistry（入口层共享实例）。
         // F1 修复：构造提前到分布式 runtime 之前，同一实例注入三处消费点——
@@ -109,6 +110,7 @@ impl PksDbBuilder {
                 &audit_manager,
                 &local_storage,
                 &role_registry,
+                &sql_policy_registry,
                 #[cfg(feature = "distributed")]
                 self.cdc_manager.as_ref(),
             )
@@ -206,6 +208,7 @@ impl PksDbBuilder {
             cluster_scaler,
             compute_node,
             Some(Arc::clone(&role_registry)),
+            Some(Arc::clone(&sql_policy_registry)),
             hook_registry,
             self.admin_enabled,
         )?;
@@ -216,6 +219,7 @@ impl PksDbBuilder {
             self.path,
             audit_manager.clone(),
             Some(Arc::clone(&role_registry)),
+            Some(Arc::clone(&sql_policy_registry)),
             hook_registry,
             self.admin_enabled,
         )?;

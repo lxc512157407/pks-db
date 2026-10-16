@@ -1150,6 +1150,9 @@ impl crate::storage::pks_backend::StorageBackend for OwnerBackend {
 
             commit_ts: None,
 
+            // plan61 P1.1 加字段时未同步本 mock，补默认 RR
+            isolation_level: Default::default(),
+
         })
 
     }

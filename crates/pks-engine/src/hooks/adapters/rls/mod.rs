@@ -14,11 +14,14 @@ mod resolver;
 mod ownership_hook;
 // 策略类型族：RlsPolicy/RlsDecision/RowOwnerLookup/Noop/OwnerEquals/CompiledPolicyCache
 mod policy_types;
+// SQL 声明策略（CREATE/DROP POLICY）的注册表适配门（plan63，2026-10-15）
+mod sql_policy_gate;
 
 pub use ownership_hook::*;
 pub use policy_types::*;
 pub use resolver::*;
 pub use rls_hook::*;
+pub use sql_policy_gate::*;
 
 // 顺手修复（codeview 2026-09-27）：`#[cfg(test)] mod tests;` 悬空引用——
 // tests.rs 不存在（拆分收官 5f66e2bb 遗留），distributed feature 的 test

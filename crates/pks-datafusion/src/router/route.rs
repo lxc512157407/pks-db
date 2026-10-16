@@ -357,6 +357,270 @@ fn grantee_role_name(g: &Grantee) -> Result<String, RouterError> {
     }
 }
 
+// ===== CREATE POLICY / DROP POLICY → SQL RLS 策略注册表直连（plan63 权限面）=====
+//
+// 分层：sqlparser AST → 谓词树（本函数区）→ `pks_auth::SqlPolicyRegistry`（存储）
+// → `RlsHook`（pks-engine，before_gate 强制）。支持面按钩子求值输入限定——
+// RlsHook 的 RowPredicate 契约是 `(principal, owner)` 二元输入，因此 USING
+// 只认：行侧 `_pks_owner` 列、主体侧 `current_user()`/`session_user()`/
+// `current_tenant()`、字面量；别的列引用（如 `tenant_id = 'a'` 的 tenant_id）
+// 钩子读不到整行，诚实拒绝（不静默放行，也不伪造语义）。
+
+/// USING/WITH CHECK 表达式 → `PolicyExpr` 编译桥。
+fn compile_policy_expr(e: &sqlparser::ast::Expr) -> Result<pks_auth::PolicyExpr, RouterError> {
+    use pks_auth::{PolicyCmpOp, PolicyExpr};
+    use sqlparser::ast::Expr;
+
+    let unsupported = |what: &str| {
+        RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+            "CREATE POLICY: unsupported USING expression: {what} \
+             (supported: _pks_owner / current_user() / current_tenant() / literals, \
+              = != < <= > >=, AND / OR / NOT, IS [NOT] NULL, TRUE / FALSE)"
+        )))
+    };
+
+    match e {
+        Expr::BinaryOp { left, op, right } => match op {
+            sqlparser::ast::BinaryOperator::And => Ok(PolicyExpr::And(
+                Box::new(compile_policy_expr(left)?),
+                Box::new(compile_policy_expr(right)?),
+            )),
+            sqlparser::ast::BinaryOperator::Or => Ok(PolicyExpr::Or(
+                Box::new(compile_policy_expr(left)?),
+                Box::new(compile_policy_expr(right)?),
+            )),
+            sqlparser::ast::BinaryOperator::Eq => cmp_expr(left, PolicyCmpOp::Eq, right, &unsupported),
+            sqlparser::ast::BinaryOperator::NotEq => {
+                cmp_expr(left, PolicyCmpOp::NotEq, right, &unsupported)
+            }
+            sqlparser::ast::BinaryOperator::Lt => cmp_expr(left, PolicyCmpOp::Lt, right, &unsupported),
+            sqlparser::ast::BinaryOperator::LtEq => {
+                cmp_expr(left, PolicyCmpOp::LtEq, right, &unsupported)
+            }
+            sqlparser::ast::BinaryOperator::Gt => cmp_expr(left, PolicyCmpOp::Gt, right, &unsupported),
+            sqlparser::ast::BinaryOperator::GtEq => {
+                cmp_expr(left, PolicyCmpOp::GtEq, right, &unsupported)
+            }
+            other => Err(unsupported(&format!("operator {other:?}"))),
+        },
+        Expr::IsFalse(e) => Ok(PolicyExpr::Not(Box::new(compile_policy_expr(e)?))),
+        Expr::IsTrue(e) => compile_policy_expr(e),
+        Expr::IsNull(e) => match policy_value_side(e, &unsupported)? {
+            Some(v) => Ok(PolicyExpr::IsNull(v, false)),
+            None => Err(unsupported("IS NULL on non-value expression")),
+        },
+        Expr::IsNotNull(e) => match policy_value_side(e, &unsupported)? {
+            Some(v) => Ok(PolicyExpr::IsNull(v, true)),
+            None => Err(unsupported("IS NOT NULL on non-value expression")),
+        },
+        Expr::Nested(e) => compile_policy_expr(e),
+        Expr::Value(v) => {
+            // 裸布尔/NULL 字面量在 USING 顶层（USING (true) 形态）
+            // v 是 ValueWithSpan，v.value 是内层 Value
+            match v.value {
+                sqlparser::ast::Value::Boolean(b) => Ok(PolicyExpr::Const(b)),
+                sqlparser::ast::Value::Null => Ok(PolicyExpr::Const(false)), // USING (NULL) = 恒拒（保守）
+                _ => Err(unsupported("bare literal at top level")),
+            }
+        }
+        Expr::Identifier(_) | Expr::CompoundIdentifier(_) | Expr::Function(_) => {
+            Err(unsupported("bare column/function at top level (wrap in comparison, e.g. _pks_owner = current_user())"))
+        }
+        other => Err(unsupported(&format!("{other:?}"))),
+    }
+}
+
+/// 值侧解析：行 owner 列 / 主体函数 / 字面量。
+/// RlsHook 的 RowPredicate 契约是 `(principal, owner)` 二元输入，USING 里
+/// 只认这两个来源 + 常量；其他列在闸门处读不到（行数据未加载），诚实拒绝。
+/// 返回 Ok(None) 表示该表达式不是值侧形态（布尔/比较等，由调用处分发）。
+fn policy_value_side(
+    e: &sqlparser::ast::Expr,
+    unsupported: &dyn Fn(&str) -> RouterError,
+) -> Result<Option<pks_auth::PolicyValue>, RouterError> {
+    use pks_auth::PolicyValue;
+    use sqlparser::ast::Expr;
+    match e {
+        Expr::Identifier(id) => {
+            let n = crate::router_utils::normalize_ident(id);
+            if n == crate::auth::OWNER_FIELD {
+                Ok(Some(PolicyValue::RowOwner))
+            } else {
+                Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!(
+                        "CREATE POLICY: column \"{n}\" is not readable at the RLS gate \
+                         (only {} is; the gate evaluates before row data is loaded)",
+                        crate::auth::OWNER_FIELD
+                    ),
+                )))
+            }
+        }
+        Expr::CompoundIdentifier(ids) => {
+            let Some(last) = ids.last() else {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    "CREATE POLICY: empty qualified identifier".into(),
+                )));
+            };
+            let n = crate::router_utils::normalize_ident(last);
+            if n == crate::auth::OWNER_FIELD {
+                Ok(Some(PolicyValue::RowOwner))
+            } else {
+                Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!(
+                        "CREATE POLICY: column \"{n}\" is not readable at the RLS gate \
+                         (only {} is)",
+                        crate::auth::OWNER_FIELD
+                    ),
+                )))
+            }
+        }
+        Expr::Function(f) => {
+            let name = f.name.to_string().to_ascii_lowercase();
+            match name.as_str() {
+                "current_user" | "session_user" | "user" => Ok(Some(PolicyValue::PrincipalId)),
+                "current_tenant" => Ok(Some(PolicyValue::PrincipalTenant)),
+                _ => Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!(
+                        "CREATE POLICY: function {name}() not supported in USING \
+                         (supported: current_user() / current_tenant())"
+                    ),
+                ))),
+            }
+        }
+        Expr::Value(v) => match &v.value {
+            // v 是 ValueWithSpan，v.value 是内层 Value
+            sqlparser::ast::Value::SingleQuotedString(s) => Ok(Some(PolicyValue::Literal(
+                serde_json::Value::String(s.clone()),
+            ))),
+            sqlparser::ast::Value::Number(n, _) => {
+                let num = n
+                    .parse::<i64>()
+                    .map(serde_json::Value::from)
+                    .or_else(|_| n.parse::<f64>().map(serde_json::Value::from))
+                    .map_err(|_| {
+                        RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            format!("CREATE POLICY: unparseable number literal {n}"),
+                        ))
+                    })?;
+                Ok(Some(PolicyValue::Literal(num)))
+            }
+            sqlparser::ast::Value::Boolean(b) => {
+                Ok(Some(PolicyValue::Literal(serde_json::Value::Bool(*b))))
+            }
+            sqlparser::ast::Value::Null => Ok(Some(PolicyValue::Literal(serde_json::Value::Null))),
+            other => Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                format!("CREATE POLICY: unsupported literal {other:?}"),
+            ))),
+        },
+        Expr::Nested(inner) => policy_value_side(inner, unsupported),
+        other => {
+            let _ = unsupported; // 非 Err 路径不使用
+            let _ = other;
+            Ok(None)
+        }
+    }
+}
+
+/// 比较表达式构造：两侧都必须是合法值侧。
+fn cmp_expr(
+    l: &sqlparser::ast::Expr,
+    op: pks_auth::PolicyCmpOp,
+    r: &sqlparser::ast::Expr,
+    unsupported: &dyn Fn(&str) -> RouterError,
+) -> Result<pks_auth::PolicyExpr, RouterError> {
+    let lv = policy_value_side(l, unsupported)?;
+    let rv = policy_value_side(r, unsupported)?;
+    match (lv, rv) {
+        (Some(l), Some(r)) => Ok(pks_auth::PolicyExpr::Cmp(l, op, r)),
+        _ => Err(unsupported("comparison operand")),
+    }
+}
+
+/// CREATE POLICY 处理：编译 USING → 落 `SqlPolicyRegistry`。
+/// RESTRICTIVE / WITH CHECK / TO 关键字面诚实拒绝（支持面见编译桥注释）。
+fn apply_sql_create_policy(
+    registry: &pks_auth::SqlPolicyRegistry,
+    cp: &sqlparser::ast::CreatePolicy,
+) -> Result<RouteResult, RouterError> {
+    use pks_auth::SqlPolicyDef;
+    // AS RESTRICTIVE：AND 语义需策略间交互记账，首版不接受（诚实拒绝）。
+    if matches!(
+        cp.policy_type,
+        Some(sqlparser::ast::CreatePolicyType::Restrictive)
+    ) {
+        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+            "CREATE POLICY: AS RESTRICTIVE is not supported (permissive-only; \
+             combine conditions with AND inside a single policy)"
+                .into(),
+        )));
+    }
+    let table = leaf_name(&cp.table_name).to_lowercase();
+    let name = cp.name.value.clone();
+    // WITH CHECK（写侧独立谓词）：首版不实现单独的写检查语义——诚实拒绝，
+    // 指引用户把条件并入 USING（读侧谓词在写路径同钩子强制，语义已覆盖
+    // "行可见即可写"；PG 的 USING/WITH CHECK 分离面留给后续批）。
+    if cp.with_check.is_some() {
+        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+            "CREATE POLICY: WITH CHECK is not supported yet \
+             (put write-side conditions into USING; the RLS gate enforces it on writes too)"
+                .into(),
+        )));
+    }
+    // TO 子句归一：CURRENT_USER/CURRENT_ROLE/SESSION_USER → 当前用户面在
+    // 求值期才知道，这里按 PG 语义落成 PUBLIC 等价（空集）不可行——这三个
+    // 关键字在 DDL 时刻语义即"策勒声明者自己"，落成特殊标记交求值侧。
+    let mut to: Vec<String> = Vec::new();
+    for owner in cp.to.iter().flatten() {
+        match owner {
+            sqlparser::ast::Owner::Ident(id) => {
+                let n = id.value.to_lowercase();
+                if n != "public" {
+                    to.push(n);
+                }
+                // public → 空集语义（受众过滤跳过）由 to 为空承担——但与其他
+                // 显式角色混合时 public 无意义，PG 亦忽略。
+            }
+            // CURRENT_USER/CURRENT_ROLE/SESSION_USER：首版诚实拒绝（求值侧
+            // 主体绑定语义未实现；显式角色/用户名已覆盖主用例）。
+            other => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!(
+                        "CREATE POLICY: TO {other:?} is not supported (use explicit role/user names)"
+                    ),
+                )));
+            }
+        }
+    }
+    let expr = match &cp.using {
+        Some(using) => compile_policy_expr(using)?,
+        // 无 USING = 恒真（PG：permissive 策略无 USING 即放行）
+        None => pks_auth::PolicyExpr::Const(true),
+    };
+    registry
+        .create(SqlPolicyDef { name, table, to, expr })
+        .map_err(|e| {
+            RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                "CREATE POLICY: {e}"
+            )))
+        })?;
+    Ok(RouteResult::DataFusion(vec![]))
+}
+
+/// DROP POLICY 处理：从注册表移除；无 IF EXISTS 且不存在 → 诚实报错。
+fn apply_sql_drop_policy(
+    registry: &pks_auth::SqlPolicyRegistry,
+    dp: &sqlparser::ast::DropPolicy,
+) -> Result<RouteResult, RouterError> {
+    let table = leaf_name(&dp.table_name).to_lowercase();
+    let name = dp.name.value.clone();
+    if !registry.drop_policy(&table, &name) && !dp.if_exists {
+        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+            format!("DROP POLICY: policy \"{name}\" for table \"{table}\" does not exist"),
+        )));
+    }
+    Ok(RouteResult::DataFusion(vec![]))
+}
+
 // ===== #3 索引 MVP：列名抽取辅助 =====
 
 /// 从表达式抽取「普通列名」（仅 Identifier / CompoundIdentifier 末段）。
@@ -704,6 +968,27 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
+        // ===== ENUM 类型/函数改写（plan63 批 C，2026-10-15）=====
+        // `null::rainbow` /`'x'::T` cast 与 enum_* 函数调用 → `__enum_fn`
+        // 桥调用。DF convert_data_type 对 Custom 类型 "Unsupported SQL type"
+        // 兜底（同 pgvector/jsonop 指纹面）；AST 与文本同源改写。
+        let enumop_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) if super::df_enumop::needs_enumop_rewrite(s) => {
+                let mut s2 = s.clone();
+                if super::df_enumop::rewrite_enumop(&mut s2) {
+                    let text = super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                    Some((text, s2))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &enumop_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
         // ===== 相关标量子查询 decorrelation（select1 主族，2026-10-05）=====
         // DF 54/55 物理计划器不支持相关标量子查询（collect_scalar_subqueries 只收
         // outer_ref_columns 为空的）。AST 级改写为「CTE 基座 + 聚合 CTE + LEFT JOIN
@@ -944,6 +1229,9 @@ impl PksSqlRouter {
                             // 内存态，内核 drop_table 不知情）——不然表重建后
                             // 幽灵触发器复活，旧触发器体打到新表上。
                             self.drop_triggers_for_table(&table);
+                            // plan63：级联清理该表的 SQL RLS 策略（CREATE POLICY
+                            // 注册表）——同因：表重建后旧策略复活打到新表。
+                            self.db.sql_policy_registry().drop_table_policies(&table);
                             // G-10：级联清理该表的生成列定义（运行期目录 + 持久化镜像），
                             // 避免同名表重建时旧生成表达式复活。
                             let gen_removed = super::procedural::take_generated_columns_for_table(
@@ -2474,6 +2762,12 @@ impl PksSqlRouter {
                 if let Err(msg) = reg.create_type(&key, def) {
                     return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(msg)));
                 }
+                // ENUM 函数族镜像（enum_functions.rs）：CREATE TYPE ... AS ENUM
+                // 时把 labels 同步到进程级镜像，供 enum_range/first/last/code UDF
+                // 查询（UDF 注册期拿不到 PksDb 槽，见该文件头注挂账）
+                if let Some(super::domains::TypeDef::Enum { labels }) = reg.user_type(&key) {
+                    crate::sql_compat::math_functions::mirror_enum_labels(&key, &labels);
+                }
                 tracing::info!(r#type = %key, "CREATE TYPE 已登记");
                 return Ok(RouteResult::DataFusion(vec![]));
             }
@@ -2504,12 +2798,14 @@ impl PksSqlRouter {
                 let reg = super::domains::type_registry_for(self.db.as_ref());
                 if !reg.drop_type(&name) {
                     if *if_exists {
+                        crate::sql_compat::math_functions::unmirror_enum_labels(&name);
                         return Ok(RouteResult::DataFusion(vec![]));
                     }
                     return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
                         format!("type \"{name}\" does not exist"),
                     )));
                 }
+                crate::sql_compat::math_functions::unmirror_enum_labels(&name);
                 return Ok(RouteResult::DataFusion(vec![]));
             }
 
@@ -2532,6 +2828,18 @@ impl PksSqlRouter {
             if let Statement::Revoke(revoke) = &stmt {
                 let reg = self.db.role_registry();
                 return apply_sql_revoke(&*reg, revoke);
+            }
+
+            // CREATE / DROP POLICY → SQL RLS 策略注册表直连（plan63 权限面）：
+            // 落 `PksDb.sql_policy_registry`（RlsHook 的 SqlRlsGate 读同一份，
+            // DDL 即时生效）。DROP TABLE 的级联清理在 Statement::Drop 表分支。
+            if let Statement::CreatePolicy(cp) = &stmt {
+                let reg = self.db.sql_policy_registry();
+                return apply_sql_create_policy(&*reg, cp);
+            }
+            if let Statement::DropPolicy(dp) = &stmt {
+                let reg = self.db.sql_policy_registry();
+                return apply_sql_drop_policy(&*reg, dp);
             }
 
             // UPDATE ... RETURNING（#2 补齐）：DF 不识别 RETURNING，须在兜底前拦截。

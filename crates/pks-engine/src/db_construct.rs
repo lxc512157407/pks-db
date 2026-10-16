@@ -23,6 +23,7 @@ impl PksDb {
             Arc<crate::distributed::stateless_compute::StatelessComputeNode>,
         >,
         role_registry: Option<Arc<crate::auth::rbac::RoleRegistry>>,
+        sql_policy_registry: Option<Arc<crate::auth::SqlPolicyRegistry>>,
         hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
         admin_enabled: bool,
     ) -> PksResult<Self> {
@@ -149,6 +150,8 @@ impl PksDb {
             instance_id: crate::next_instance_id(),
             role_registry: role_registry
                 .unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default())),
+            sql_policy_registry: sql_policy_registry
+                .unwrap_or_else(|| Arc::new(crate::auth::SqlPolicyRegistry::new())),
             admin_enabled,
         })
     }

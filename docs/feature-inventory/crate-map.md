@@ -244,7 +244,7 @@
 |:---|:---|
 | `crates/pks-auth/src/rbac/` | RBAC 角色×操作矩阵 |
 | `crates/pks-auth/src/rls.rs` | RLS 租户过滤（apply_rls_filters） |
-| `crates/pks-auth/src/rls_policy.rs` | SQL 声明式行级安全策略（CREATE/DROP POLICY 注册表 + 编译后谓词树 `PolicyExpr` 存储求值；强制点在 pks-engine RlsHook，sqlparser 翻译桥在 pks-datafusion router） |
+| `crates/pks-auth/src/rls_policy.rs` | SQL 声明式行级安全策略（CREATE/DROP POLICY 注册表 `SqlPolicyRegistry` + 编译后谓词树 `PolicyExpr` 存储求值；强制点在 pks-engine RlsHook（`SqlRlsGate` 查表盖静态策略），sqlparser 翻译桥 `compile_policy_expr` 在 pks-datafusion router，BATCH-78） |
 | `crates/pks-auth/src/owner_stamp/` | 归属章默认行级安全（`_pks_owner` 系统列 + strip-then-inject） |
 | `crates/pks-auth/src/column_security.rs` | 列级权限（(table,column)→allowed_roles） |
 | `crates/pks-auth/src/sm9_auth/` / `sm9_node.rs` | SM9 用户会话认证 / 节点认证 |
@@ -261,7 +261,7 @@
 | 模块 | 职责 |
 |:---|:---|
 | `crates/pks-engine/src/builder/` | PksDb builder（HookRegistry 挂载 + `enable_unified_hooks()`） |
-| `crates/pks-engine/src/hooks/adapters/` | 16 个 PksHook 适配器（Authz/Freshness/IntentDefense/AuditLeader/AuditNode/AuditValue/RaftFlow/AccessLog/HotRegion/Cdc/JwtAuth/Rls/OwnershipGate/AlertWebhook/QueryAudit/Masking） |
+| `crates/pks-engine/src/hooks/adapters/` | 16 个 PksHook 适配器（Authz/Freshness/IntentDefense/AuditLeader/AuditNode/AuditValue/RaftFlow/AccessLog/HotRegion/Cdc/JwtAuth/Rls/OwnershipGate/AlertWebhook/QueryAudit/Masking）；rls/ 目录另含 SQL 策略门 `sql_policy_gate.rs`（RlsHook 经 SqlRlsGate 读 CREATE POLICY 注册表，BATCH-78） |
 | `crates/pks-engine/src/db_api.rs` / `db_async.rs` / `db_construct.rs` / `db_ddl.rs` / `db_drop.rs` / `db_backup.rs` / `db_distributed.rs` | PksDb API 面（执行/DDL/删表/备份/分布式） |
 | `crates/pks-engine/src/db_snapshot.rs` | 文件级快照 AS OF（plan64：snapshot_table/snapshot_all 显式采集 + scan_table_as_of 快照读 + 周期调度装配） |
 | `crates/pks-engine/src/plugin/` | 插件安装（storage.rs / index_impl/ 含 rtree） |

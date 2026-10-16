@@ -90,6 +90,12 @@ impl PksDb {
         Arc::clone(&self.role_registry)
     }
 
+    /// 实例的 SQL RLS 策略注册表（CREATE/DROP POLICY 写面；RlsHook 的
+    /// SqlRlsGate 读面——与钩子共享同一份实例，DDL 即时生效）。
+    pub fn sql_policy_registry(&self) -> Arc<crate::auth::SqlPolicyRegistry> {
+        Arc::clone(&self.sql_policy_registry)
+    }
+
     /// P1a 身份组：注册 agent→user 映射（超管专用，写穿内存注册表 +
     /// `__pks_identity_links` 系统表；upsert 语义，首次调用自动建表）。
     /// 语义详见 [`crate::auth::identity_group`] 模块文档。

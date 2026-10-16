@@ -37,6 +37,7 @@ pub mod principal;
 pub mod principal_context;
 pub mod rbac;
 pub mod rls;
+pub mod rls_policy;
 pub mod session;
 /// 用户目录（plan31 2.1）：多用户凭证 + 身份↔角色绑定的系统表事实源与内存缓存。
 pub mod user_registry;
@@ -70,6 +71,10 @@ pub use rbac::{
 };
 /// 行级安全（RLS）：多租户行过滤 + 越权拒绝。
 pub use rls::{RlsConfig, apply_rls_filters, is_rls_active};
+/// SQL 声明的 RLS 策略（CREATE/DROP POLICY）：注册表 + 编译后谓词树。
+pub use rls_policy::{
+    PolicyCmpOp, PolicyExpr, PolicyValue, SqlPolicyDef, SqlPolicyRegistry,
+};
 pub use session::{DEFAULT_SESSION_TTL_SECS, Session, SessionStore, SessionView};
 pub use user_registry::{
     SYS_CREDENTIALS, SYS_ROLES, SYS_USERS, UserEntry, UserRegistry,

@@ -2203,6 +2203,9 @@ async fn run_file(
     // normalizer 输入可能是整行（expected，多值空白分隔）也可能是单单元格
     // （actual），故按词归一——与 rows_match 用的 norm_line 同一实现，口径不分叉。
     runner.with_normalizer(|s: &String| norm_line(s));
+    // 任务③：runner 所有权进出硬杀线程（&mut 借用无法 'static）——正常完成
+    // 经通道归还；挂死时随泄漏线程遗失，后续 take 不到即熔断本文件剩余语句。
+    let mut runner_opt = Some(runner);
     let mut poisoned: Option<u32> = None;
     let mut entries_this_file = 0usize;
     // halt 门控用 pending 条件队列（经典语义，见 conditions_skip_for_us 注释）
@@ -2343,24 +2346,68 @@ async fn run_file(
                     };
                     eprintln!("[STMT-START] sql={}", &sql[..end]);
                 }
-                let out = match tokio::time::timeout(
+                // 任务③（2026-10-15）：线程分离硬杀——future drop 取消不了
+                // 底层同步阻塞（DELETE/TRUNCATE 挂死实锚形态：CPU 零推进、
+                // future 永不 resolve），改专属 OS 线程执行 + 看门狗
+                // recv_timeout；超时泄漏线程计数，runner 随线程遗失。
+                let Some(runner_now) = runner_opt.take() else {
+                    // 前序硬杀已带走 runner：本文件剩余语句全部放弃
+                    ledger.add(
+                        rel,
+                        loc.line(),
+                        "file_runner_lost",
+                        sql,
+                        "前序语句硬杀后 runner 随泄漏线程遗失，本文件剩余语句熔断（任务③）".to_string(),
+                    );
+                    return;
+                };
+                let hk = run_record_hard_kill(
+                    runner_now,
+                    rec.clone(),
                     Duration::from_secs(STMT_TIMEOUT_SECS),
-                    runner.apply_record(rec.clone()),
-                )
-                .await
-                {
-                    Ok(out) => out,
-                    Err(_) => {
+                );
+                let out = match hk {
+                    HardKill::Done(out, runner_back) => {
+                        runner_opt = Some(runner_back);
+                        out
+                    }
+                    HardKill::TimedOut => {
                         stats.stmts_err += 1;
                         ledger.add(
                             rel,
                             loc.line(),
-                            "stmt_timeout",
+                            "stmt_timeout_hard",
                             sql,
-                            format!("语句执行超过 {}s 被取消（疑似无限递归 CTE）", STMT_TIMEOUT_SECS),
+                            format!(
+                                "语句执行超过 {}s 硬杀（线程泄漏计数 {}；底层同步阻塞，drop future 无法取消——任务③线程分离）",
+                                STMT_TIMEOUT_SECS,
+                                HARD_KILL_LEAKED.load(std::sync::atomic::Ordering::Relaxed)
+                            ),
                         );
-                        ledger.bump("stmt_timeout");
-                        continue;
+                        ledger.bump("stmt_timeout_hard");
+                        if HARD_KILL_LEAKED.load(std::sync::atomic::Ordering::Relaxed)
+                            >= HARD_KILL_LEAK_LIMIT
+                        {
+                            ledger.add(
+                                rel,
+                                loc.line(),
+                                "leak_limit_halt",
+                                "",
+                                format!(
+                                    "硬杀泄漏线程超限（{HARD_KILL_LEAK_LIMIT}），熔断本文件剩余语句",
+                                ),
+                            );
+                            return;
+                        }
+                        // runner 已随线程遗失：本文件剩余语句无法执行
+                        ledger.add(
+                            rel,
+                            loc.line(),
+                            "file_runner_lost",
+                            "",
+                            "挂死语句带走 runner，本文件剩余语句熔断（任务③）".to_string(),
+                        );
+                        return;
                     }
                 };
                 if is_commit_exhausted(STMT_OOM_GUARD_MB) {
@@ -2581,24 +2628,64 @@ async fn run_file(
                 pending_conds.clear(); // parser 已把条件挂进记录本体
                 stats.queries += 1;
                 // 语句级内存熔断：同 Statement 分支双守卫（timeout + 执行后内存检查）
-                let out = match tokio::time::timeout(
+                // 任务③：Query 面同款线程分离硬杀（runner 所有权进出）
+                let Some(runner_now) = runner_opt.take() else {
+                    ledger.add(
+                        rel,
+                        loc.line(),
+                        "file_runner_lost",
+                        sql,
+                        "前序语句硬杀后 runner 随泄漏线程遗失，本文件剩余语句熔断（任务③）".to_string(),
+                    );
+                    return;
+                };
+                let hk = run_record_hard_kill(
+                    runner_now,
+                    rec.clone(),
                     Duration::from_secs(STMT_TIMEOUT_SECS),
-                    runner.apply_record(rec.clone()),
-                )
-                .await
-                {
-                    Ok(out) => out,
-                    Err(_) => {
+                );
+                let out = match hk {
+                    HardKill::Done(out, runner_back) => {
+                        runner_opt = Some(runner_back);
+                        out
+                    }
+                    HardKill::TimedOut => {
                         stats.queries_exec_err += 1;
                         ledger.add(
                             rel,
                             loc.line(),
-                            "query_timeout",
+                            "query_timeout_hard",
                             sql,
-                            format!("查询执行超过 {}s 被取消（疑似无限递归 CTE）", STMT_TIMEOUT_SECS),
+                            format!(
+                                "查询执行超过 {}s 硬杀（线程泄漏计数 {}；底层同步阻塞——任务③线程分离）",
+                                STMT_TIMEOUT_SECS,
+                                HARD_KILL_LEAKED.load(std::sync::atomic::Ordering::Relaxed)
+                            ),
                         );
-                        ledger.bump("query_timeout");
-                        continue;
+                        ledger.bump("query_timeout_hard");
+                        if HARD_KILL_LEAKED.load(std::sync::atomic::Ordering::Relaxed)
+                            >= HARD_KILL_LEAK_LIMIT
+                        {
+                            ledger.add(
+                                rel,
+                                loc.line(),
+                                "leak_limit_halt",
+                                "",
+                                format!(
+                                    "硬杀泄漏线程超限（{HARD_KILL_LEAK_LIMIT}），熔断本文件剩余语句",
+                                ),
+                            );
+                            return;
+                        }
+                        // runner 已随线程遗失：本文件剩余语句无法执行
+                        ledger.add(
+                            rel,
+                            loc.line(),
+                            "file_runner_lost",
+                            "",
+                            "挂死查询带走 runner，本文件剩余语句熔断（任务③）".to_string(),
+                        );
+                        return;
                     }
                 };
                 if is_commit_exhausted(STMT_OOM_GUARD_MB) {
@@ -2742,7 +2829,12 @@ async fn run_file(
             }
             other => {
                 pending_conds.clear();
-                let _ = runner.apply_record(other).await;
+                // 任务③：Control 记录同步路径——硬杀线程化只对 Statement/Query
+                // 必要（挂死指纹全在数据面）；Control 面无挂死实证，留在
+                // 主上下文 await（runner 在 Option 通道内借出/归还）。
+                if let Some(r) = runner_opt.as_mut() {
+                    let _ = r.apply_record(other).await;
+                }
             }
         }
     }
@@ -2785,6 +2877,61 @@ const STMT_OOM_GUARD_MB: u64 = 6144;
 /// drop future 即停止 DF 协作式执行并释放中间结果。60s 对正常语料语句（毫秒级）
 /// 宽裕 3 个数量级，不误杀。
 const STMT_TIMEOUT_SECS: u64 = 60;
+
+/// 硬杀泄漏线程计数（任务③ 2026-10-15）：语句线程超时后放弃 join，线程
+/// 本体泄漏（Rust 无安全 kill）。超阈值整 RUN 熔断，防线程风暴。
+static HARD_KILL_LEAKED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+const HARD_KILL_LEAK_LIMIT: usize = 5;
+
+/// 硬杀结果：完成（带输出与归还的 runner）或超时（线程泄漏、runner 随线程
+/// 遗失——调用方须放弃本文件后续语句）。
+enum HardKill<T, R> {
+    Done(T, R),
+    TimedOut,
+}
+
+/// 语句执行线程与看门狗分离（任务③，2026-10-15 真根修）：
+/// apply_record 的 future 在**专属 OS 线程**跑（spawn 前抓 runtime Handle，
+/// 线程内 async 块就地构造 + block_on——借用发生在线程内部，绕开
+/// 「闭包返回值生命周期绑参数」的 HRTB 限制），看门狗 recv_timeout。
+/// 超时后不 join——底层阻塞（DELETE 20 万行 / TRUNCATE 实锚的挂死形态：
+/// future drop 无法取消同步阻塞）线程泄漏计数 +1，返回 TimedOut。
+/// runner 所有权随线程进出（`&mut` 借用无法跨线程 'static）：
+/// 正常完成经通道归还；挂死则 runner 留在泄漏线程里——调用方 take 不到
+/// 即熔断本文件（挂死本就该弃文件，且防后续语句二次踩同一毒资源）。
+fn run_record_hard_kill<D, M>(
+    runner: sqllogictest::Runner<D, M>,
+    rec: Record<D::ColumnType>,
+    timeout: Duration,
+) -> HardKill<RecordOutput<D::ColumnType>, sqllogictest::Runner<D, M>>
+where
+    D: AsyncDB + Send + 'static,
+    D::ColumnType: Send + 'static,
+    M: sqllogictest::MakeConnection<Conn = D> + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel::<(RecordOutput<D::ColumnType>, sqllogictest::Runner<D, M>)>();
+    let handle = tokio::runtime::Handle::current();
+    let leaked = &HARD_KILL_LEAKED;
+    let join = std::thread::Builder::new()
+        .name("slt-stmt-hardkill".into())
+        .spawn(move || {
+            let mut runner = runner;
+            let out = handle.block_on(async { runner.apply_record(rec).await });
+            // 看门狗已放弃时发送失败（rx 已 drop）——线程带着 runner 自然退出
+            let _ = tx.send((out, runner));
+        })
+        .expect("spawn hardkill thread");
+    match rx.recv_timeout(timeout) {
+        Ok((out, runner)) => HardKill::Done(out, runner),
+        Err(_) => {
+            leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // join 句柄丢弃即脱离管理（阻塞中 join 会把看门狗也拖挂）
+            drop(join);
+            HardKill::TimedOut
+        }
+    }
+}
 
 fn is_commit_exhausted(threshold_mb: u64) -> bool {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -6596,6 +6743,22 @@ async fn slt_corpus_sweep() {
     let mut halted_at: Option<usize> = None;
     let boundary_stats_on = std::env::var("SLT_BOUNDARY_STATS").is_ok();
     for (i, f) in runnable.iter().enumerate() {
+        // 任务③共享库毒化熔断（2026-10-15）：shared_catalog 模式下挂死线程
+        // 持有共享 PksDb 内部锁——后续文件全部连环挂死（row_group_fetch_bulk
+        // DELETE 20 万行 / TRUNCATE 跨四轮台账连环实锚）。泄漏 ≥1 且共享库
+        // → 直接熔断剩余文件（落账 shared_catalog_poisoned，坏账可查）。
+        if i > 0
+            && shared_db.is_some()
+            && HARD_KILL_LEAKED.load(std::sync::atomic::Ordering::Relaxed) > 0
+        {
+            halted_at = Some(i);
+            eprintln!(
+                "[slt-corpus] ☠️ 共享库毒化熔断：硬杀泄漏 {} 个挂死线程持有共享 PksDb，剩余 {} 个文件不再执行（连环挂死实锚形态）",
+                HARD_KILL_LEAKED.load(std::sync::atomic::Ordering::Relaxed),
+                runnable.len() - i
+            );
+            break;
+        }
         // 内存 watchdog（文件边界复查）：执行中内存爬升是 @all 事故的直接死因，
         // 起跑门挡不住。低于阈值即熔断：剩余文件记一笔 watchdog_halt，保留已跑结果。
         if i > 0 && is_commit_exhausted(min_avail_commit_mb) {
@@ -6783,8 +6946,21 @@ async fn slt_corpus_sweep() {
         .iter()
         .map(|k| ledger.kind_counts.get(*k).copied().unwrap_or(0))
         .sum();
+    // 任务③（2026-10-15）：硬杀熔断是合法出口——挂死语句触发 stmt_timeout_hard
+    // /file_runner_lost 后文件弃跑，全批 0 记录但台账有账可查（挂死本身是
+    // 被测引擎缺陷，runner 硬杀是隔离机制，非 harness 异常）
+    let hard_kills: u64 = [
+        "stmt_timeout_hard",
+        "query_timeout_hard",
+        "file_runner_lost",
+        "leak_limit_halt",
+        "shared_catalog_poisoned",
+    ]
+    .iter()
+    .map(|k| ledger.kind_counts.get(*k).copied().unwrap_or(0))
+    .sum();
     assert!(
-        g.queries + g.stmts > 0 || legal_skips > 0,
+        g.queries + g.stmts > 0 || legal_skips > 0 || hard_kills > 0,
         "[slt-corpus] 一个记录都没执行到，harness 异常"
     );
     if env_or("SLT_STRICT", "0") == "1" {
