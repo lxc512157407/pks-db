@@ -682,12 +682,20 @@ fn strip_unary_plus(stmt: &mut Statement, changed: &mut bool) {
                 ..
             } = expr
             {
-                if let Expr::UnaryOp { expr: inner, .. } =
-                    std::mem::replace(expr, Expr::Value(ast_value_placeholder()))
+                // 🔴 循环剥净（B78 实锚：替换后的子树不会被 revisit，单次替换
+                // 只剥一层——`+ + col5` 剥成 `+ col5`，text 列上残留的一元 +
+                // 让 DF 炸 "Unary operator '+' only supports numeric types"，
+                // index/random 语料 50 条/文件级主力残留）。while 直到顶层不是 Plus。
+                while let Expr::UnaryOp {
+                    op: UnaryOperator::Plus,
+                    expr: inner,
+                    ..
+                } = expr
                 {
-                    // inner 上位后 visitor 会继续遍历其子节点——嵌套一元 +
-                    //（`+ + 36`）由后续 pre_visit 命中，无需手动递归。
-                    *expr = *inner;
+                    *expr = std::mem::replace(
+                        inner.as_mut(),
+                        Expr::Value(ast_value_placeholder()),
+                    );
                     *self.changed = true;
                 }
             }
@@ -1872,5 +1880,41 @@ mod collate_strip_tests {
         let s2 = s2.swap_remove(0);
         assert!(has_collate(&s1));
         assert!(has_collate(&s2));
+    }
+}
+
+#[cfg(test)]
+mod strip_plus_loop_tests {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    // B78：嵌套一元+必须剥净（+ + col5 → col5），残留一层会让 DF 对 text 列炸
+    #[test]
+    fn nested_plus_stripped_to_bare() {
+        let mut stmt = parse("SELECT + + col5 AS col0 FROM tab0 AS cor0");
+        let mut changed = false;
+        strip_unary_plus(&mut stmt, &mut changed);
+        assert!(changed);
+        let out = stmt.to_string();
+        assert!(!out.contains("+ col5") && !out.contains("+col5"), "应剥净到裸列: {out}");
+        assert!(out.contains("col5"), "{out}");
+    }
+
+    #[test]
+    fn triple_plus_stripped() {
+        let mut stmt = parse("SELECT + + + 36 FROM t");
+        let mut changed = false;
+        strip_unary_plus(&mut stmt, &mut changed);
+        let out = stmt.to_string();
+        assert!(out.contains("36") && !out.replace("SELECT", "").contains('+'), "三层剥净: {out}");
     }
 }
