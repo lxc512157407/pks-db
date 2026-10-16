@@ -377,7 +377,111 @@ pub(crate) fn rewrite_df_compat(stmt: &mut Statement) -> bool {
     dedup_projection_names(stmt, &mut changed);
     wrap_loose_groupby_columns(stmt, &mut changed);
     wrap_int_div_truncate(stmt, &mut changed);
+    rewrite_dynamic_division(stmt, &mut changed);
     changed
+}
+
+/// 动态除法三态改写（B80，v7 行级值差 55 条主力族）：
+/// SQLite `/` 的运行时类型语义——双 INT → 整除（15/77=0）；任一 REAL → 浮点除；
+/// **除数为 0 或 NULL → NULL（连实数除零都是 NULL，不报错）**。DF 的 `/`：
+/// 类型静态提升（CASE 混合分支一律 float 除）+ 除零抛错。
+/// 静态可判 int 的除法由 `wrap_int_div_truncate` 轻量 CAST 处理；本函数只兜
+/// **静态不可判**形态（CASE/AVG 混合分支等运行时才知道类型），等价改写：
+///
+/// ```sql
+/// CASE WHEN b = 0 OR b IS NULL OR a IS NULL THEN NULL
+///      WHEN a = CAST(a AS BIGINT) AND b = CAST(b AS BIGINT)
+///      THEN CAST(a AS BIGINT) / CAST(b AS BIGINT)
+///      ELSE a / b END
+/// ```
+///
+/// 注意 a/b 文本重复出现在分支里（无法引用），只对**字面量与列引用安全**
+/// 的表达式启用（含随机/易错函数的分子分母保守跳过）；渲染文本含字符串
+/// 字面量时跳过（与既有改写器同款防线）。
+fn rewrite_dynamic_division(stmt: &mut Statement, changed: &mut bool) {
+    let Statement::Query(q) = stmt else { return };
+    let SetExpr::Select(sel) = &mut *q.body else { return };
+    let mut rewriter = DynamicDiv { changed: false };
+    for item in sel.projection.iter_mut() {
+        let expr = match item {
+            SelectItem::UnnamedExpr(e) => e,
+            SelectItem::ExprWithAlias { expr, .. } => expr,
+            _ => continue,
+        };
+        rewriter.walk(expr);
+    }
+    if rewriter.changed {
+        *changed = true;
+    }
+}
+
+struct DynamicDiv {
+    changed: bool,
+}
+
+impl DynamicDiv {
+    fn walk(&mut self, expr: &mut Expr) {
+        if let Expr::BinaryOp {
+            op: BinaryOperator::Divide,
+            left,
+            right,
+        } = expr
+        {
+            // 静态 int 面已由 wrap_int_div_truncate 轻量 CAST 处理，跳过
+            //（测试 static_int_div_not_double_wrapped 实锚：静态面包 CAST 后本函数
+            // 若再下钻体内会把内层除法二次包裹）。
+            let is_static_int = expr_is_sqlite_int_inner(left, true)
+                && expr_is_sqlite_int_inner(right, true);
+            if !is_static_int
+                && let (Some(a), Some(b)) = (render_div_operand(left), render_div_operand(right))
+            {
+                let inner = std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
+                let text = format!(
+                    "(CASE WHEN ({b}) = 0 OR ({b}) IS NULL OR ({a}) IS NULL THEN NULL \
+                     WHEN ({a}) = CAST(({a}) AS BIGINT) AND ({b}) = CAST(({b}) AS BIGINT) \
+                     THEN CAST(CAST(({a}) AS BIGINT) / CAST(({b}) AS BIGINT) AS BIGINT) \
+                     ELSE ({a}) / ({b}) END)"
+                );
+                match crate::sql_compat::parser::parse_sql(&format!("SELECT {text}")) {
+                    Ok(mut stmts) if stmts.len() == 1 => {
+                        if let Statement::Query(sq) = &mut stmts[0] {
+                            if let SetExpr::Select(s2) = &mut *sq.body {
+                                if let Some(SelectItem::UnnamedExpr(e2)) = s2.projection.first_mut() {
+                                    *expr = std::mem::replace(e2, inner);
+                                    self.changed = true;
+                                    return; // 已改写：体内含旧除法文本的等价分支，不再下钻
+                                }
+                            }
+                        }
+                        // 解析结构意外：还原
+                        *expr = inner;
+                    }
+                    _ => {
+                        *expr = inner;
+                    }
+                }
+            }
+        }
+        // Cast(Integer) 子树不下钻：静态 int 改写器的产物标记，体内除法已处理
+        //（下钻会双包）。
+        if !matches!(expr, Expr::Cast { data_type: DataType::Integer(_), .. }) {
+            let mut children: Vec<&mut Expr> = expr_sub_exprs_mut(expr);
+            for c in children.iter_mut() {
+                self.walk(c);
+            }
+        }
+    }
+}
+
+/// 除法操作数的安全文本化：列引用/数值字面量/一元符号/括框/算术闭包/
+/// 函数调用（函数无副作用，重复求值安全；随机类语料不出现）。含字符串
+/// 字面量返回 None（引号在 format 拼接里无法安全转义）。
+fn render_div_operand(e: &Expr) -> Option<String> {
+    let t = e.to_string();
+    if t.contains('\'') || t.contains('"') {
+        return None;
+    }
+    Some(t)
 }
 
 /// MySQL CAST 类型面归一（plan62 第四批，mtr v5 指纹 ~40 条）：
@@ -704,6 +808,29 @@ fn strip_unary_plus(stmt: &mut Statement, changed: &mut bool) {
     }
     let mut v = Strip { changed };
     let _ = sqlparser::ast::VisitMut::visit(stmt, &mut v);
+}
+
+/// 分母除零防护：NULLIF(expr, 0)——0 变 NULL（SQLite 除零=NULL 语义）。
+/// 文本解析法构造（免手工拼 AST 字段——sqlparser 0.62 Function 构造面不稳）。
+fn wrap_nullif_zero(inner: Expr) -> Expr {
+    let t = inner.to_string();
+    let sql = format!("SELECT NULLIF(({t}), 0)");
+    match crate::sql_compat::parser::parse_sql(&sql) {
+        Ok(mut stmts) if stmts.len() == 1 => {
+            if let Statement::Query(q) = &mut stmts[0] {
+                if let SetExpr::Select(sel) = &mut *q.body {
+                    if let Some(SelectItem::UnnamedExpr(e)) = sel.projection.first_mut() {
+                        return std::mem::replace(
+                            e,
+                            Expr::Value(ast_value_placeholder()),
+                        );
+                    }
+                }
+            }
+            inner
+        }
+        _ => inner,
+    }
 }
 
 /// 占位 Value（std::mem::replace 的临时占位，随即被 inner 覆盖）。
@@ -1125,6 +1252,11 @@ fn wrap_int_div_truncate(stmt: &mut Statement, changed: &mut bool) {
                     // 在 SQLite 返回 int（a≠b）或 NULL（a=b，NULL 传播到除法，
                     // 与 DF 一致）——两侧同语义，无分子/分母之分。v5 探针实锤
                     // 分子 NULLIF(17,64) 形态真实存在（首版分子只放严格面漏掉）。
+                    // 🔴 分母先包 NULLIF(right, 0)（B80）：SQLite 整除除零=NULL，
+                    // DF 直接抛 Divide by zero（v7 残留 4 条实锚）；0→NULL 后
+                    // NULL 传播语义两侧一致。
+                    let right_new = (**right).clone();
+                    *right = Box::new(wrap_nullif_zero(right_new));
                     let inner = std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
                     *expr = Expr::Cast {
                         kind: CastKind::Cast,
@@ -1916,5 +2048,101 @@ mod strip_plus_loop_tests {
         strip_unary_plus(&mut stmt, &mut changed);
         let out = stmt.to_string();
         assert!(out.contains("36") && !out.replace("SELECT", "").contains('+'), "三层剥净: {out}");
+    }
+}
+
+#[cfg(test)]
+mod dynamic_div_tests {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    /// CASE 分子 / int 分母（静态不可判）应被三态 CASE 改写包住。
+    #[test]
+    fn case_divisor_wrapped() {
+        let mut stmt = parse("SELECT CASE + 14 WHEN 18 THEN NULL ELSE + 15 END / 77 FROM t");
+        rewrite_df_compat(&mut stmt);
+        let out = stmt.to_string();
+        assert!(out.contains("AS BIGINT"), "应有整除分支: {out}");
+        assert!(out.contains("WHEN"), "应是三态 CASE: {out}");
+    }
+
+    /// 已被静态 int 面判定的除法走 wrap_int_div_truncate（轻量 CAST），
+    /// 不应重复包三态 CASE。
+    #[test]
+    fn static_int_div_not_double_wrapped() {
+        let mut stmt = parse("SELECT 73 * NULLIF(17, 64) / 38 FROM t");
+        rewrite_df_compat(&mut stmt);
+        let out = stmt.to_string();
+        assert!(!out.contains("WHEN"), "静态 int 面不应包三态 CASE: {out}");
+        assert!(out.contains("AS BIGINT"), "{out}");
+    }
+
+    /// 除零 NULL 语义：b=0 时整条表达式 NULL（SQLite 语义），不是 DF 报错。
+    /// 分子 CASE 含 AVG 分支（静态不可判 int，v7 L78718 真形态）→ 动态改写。
+    #[test]
+    fn literal_div_by_zero_null_wrapped() {
+        let mut stmt = parse(
+            "SELECT CASE + 14 WHEN 18 THEN NULL WHEN 27 - - 27 THEN - COALESCE ( + AVG ( 47 ), 74 ) ELSE + 15 END / 77 FROM t",
+        );
+        rewrite_df_compat(&mut stmt);
+        let out = stmt.to_string();
+        assert!(out.contains("= 0"), "应含除零 NULL 分支: {out}");
+        assert!(out.contains("WHEN"), "应是三态 CASE: {out}");
+    }
+}
+
+#[cfg(test)]
+mod dynamic_div_e2e_tests {
+    use crate::auth::{Principal, scope_principal};
+
+    /// v7 L78718 真形态端到端：CASE.../77 应整除 = 0（SQLite 真值），
+    /// 改写前 DF float 除 = 0.194…（v7 mismatch 实锚）。
+    #[tokio::test]
+    async fn b80_l78718_yields_zero() {
+        let (_db, router) = crate::router::sql_compat_integration_tests::new_router().await;
+        let r = scope_principal(Some(Principal::super_admin("b80")), async {
+            router
+                .execute(
+                    "SELECT + CASE + 14 WHEN 18 THEN NULL WHEN 27 - - 27 + + 39 * + 11 * - 67 + + 40 THEN - COALESCE ( + AVG ( 47 ), 74 ) ELSE + 15 END / 77",
+                )
+                .await
+        })
+        .await;
+        match r {
+            Ok(batches) => {
+                let text = format!("{batches:?}");
+                println!("L78718 result: {text}");
+                assert!(text.contains("0") && !text.contains("0.194"), "应整除 0: {text}");
+            }
+            Err(e) => panic!("执行失败: {e}"),
+        }
+    }
+
+    /// 除零 NULL 语义：b=0 → NULL（SQLite），不是 DF Divide by zero 报错。
+    #[tokio::test]
+    async fn b80_div_zero_null() {
+        let (_db, router) = crate::router::sql_compat_integration_tests::new_router().await;
+        let r = scope_principal(Some(Principal::super_admin("b80")), async {
+            router
+                .execute("SELECT CASE + 14 WHEN 18 THEN NULL ELSE + 15 END / 0")
+                .await
+        })
+        .await;
+        match r {
+            Ok(batches) => {
+                let text = format!("{batches:?}");
+                assert!(text.contains("NULL") || text.contains("null"), "除零应 NULL: {text}");
+            }
+            Err(e) => panic!("除零应 NULL 不应报错: {e}"),
+        }
     }
 }

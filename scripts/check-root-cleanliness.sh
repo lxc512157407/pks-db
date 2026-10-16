@@ -109,6 +109,13 @@ while IFS= read -r -d '' fpath; do
     if is_gitignored "$fpath"; then
         continue
     fi
+
+    # git 仓库元数据（主仓 .git 目录 / worktree gitdir 链接文件）合法，跳过
+    #（worktree 场景：toplevel 下 `.git` 是指向主仓 gitdir 的普通文件，
+    #  非铁律 28 管辖的归位对象——2026-10-16 worktree 提交被误拦实锚）。
+    if [ "$(basename "$fpath")" = ".git" ]; then
+        continue
+    fi
     fname="$(basename "$fpath")"
     if ! matches_whitelist "$fname"; then
         illegal_files+=("$fname")
@@ -119,6 +126,11 @@ done < <(find . -maxdepth 1 -type f -not -name '.*' -print0)
 # .unimplemented-ignore 是 check-unimplemented.sh 的白名单配置（同 .gitignore 惯例）
 while IFS= read -r -d '' fpath; do
     if is_gitignored "$fpath"; then
+        continue
+    fi
+
+    # worktree gitdir 链接文件（同上主循环注记）
+    if [ "$(basename "$fpath")" = ".git" ]; then
         continue
     fi
     fname="$(basename "$fpath")"
