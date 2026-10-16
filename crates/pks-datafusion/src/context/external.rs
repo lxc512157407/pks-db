@@ -122,6 +122,9 @@ impl PksSessionContext {
         // PG ordered-set 聚合补齐（OLAP 追评 gap1）：percentile_disc / mode
         // ——DF 55 内置只有 percentile_cont，PG 分析迁移三件套缺两个。
         crate::datafusion::mysql_type_bridge::ordered_set_udaf::register_ordered_set_aggs(ctx);
+        // DuckDB 专有聚合（plan63 duckdb 线方案 B 第二刀，2026-10-16）：
+        // quantile_disc（指纹 52 条）+ approx_top_k（5 条）
+        crate::datafusion::mysql_type_bridge::duckdb_aggs::register_duckdb_aggs(ctx);
         // group_concat（BATCH-54）：MySQL 口径别名，直接复用 DF 55 内置
         // string_agg 聚合（with_aliases 零包装；分隔符走第二参，与
         // string_agg(expr, delim) 同构）。BATCH-35/36 挂账销账。
