@@ -462,11 +462,116 @@ struct DynamicDiv {
 }
 
 impl DynamicDiv {
+    /// v9 链段共享三态：Divide 节点处沿右链收集扁平操作数整段改写。
+    /// 返回 true = 已改写（调用方不再下钻）。任一环节不可行返回 false。
+    fn try_chain_rewrite(&mut self, expr: &mut Expr) -> bool {
+        let Expr::BinaryOp {
+            op: BinaryOperator::Divide,
+            left,
+            right,
+        } = expr
+        else {
+            return false;
+        };
+        // 静态 int 面：交给 wrap_int_div_truncate（轻量 CAST），不走链段
+        if expr_is_sqlite_int_inner(left, true) && expr_is_sqlite_int_inner(right, true) {
+            return false;
+        }
+        // 连续多除链 a0/b1/b2/…/bn
+        //（左结合）逐个三态化时外层引用内层产物 → 深度 4^n 指数叠加（expr_91 L5298
+        // 两连除即爆 250）。改为**整段一次改写**：沿右链收集扁平操作数序列，
+        // 生成单一三态（文本 ×(n+2) 常数因子，非指数）。
+        // 语义正确性：SQLite 左结合下首个 REAL 出现后结果恒 REAL，全 int 则全程
+        // 整除——"全 int 才走整除分支"与逐级实际类型等价；任一除数 0/NULL → NULL。
+        // 🔴 左结合链生长在**左子树**（a/b/c = Divide(Divide(a,b),c)）——
+        // 首版沿右链收集方向反了（收到的是单除法），实测 CASE=6 仍指数。
+        let mut chain: Vec<&Expr> = vec![&*left, &*right];
+        while chain.len() < 8 {
+            let Some(first) = chain.first().copied() else { break };
+            match peel_to_divide_parent(first) {
+                Some((l, r)) => {
+                    chain.remove(0);
+                    chain.insert(0, r);
+                    chain.insert(0, l);
+                }
+                None => break,
+            }
+        }
+        // 链上任意操作数含嵌套 Divide 或不可渲染 → 放弃整段（回单除三态面）。
+        let mut texts: Vec<String> = Vec::with_capacity(chain.len());
+        let mut ok = true;
+        for e in &chain {
+            let mut has_div = false;
+            fn any_divide(e: &Expr, out: &mut bool) {
+                if *out { return; }
+                if matches!(e, Expr::BinaryOp { op: BinaryOperator::Divide, .. }) {
+                    *out = true;
+                    return;
+                }
+                for c in expr_sub_exprs_imm(e) { any_divide(c, out); }
+            }
+            any_divide(e, &mut has_div);
+            if has_div {
+                ok = false;
+                break;
+            }
+            match render_div_operand(e) {
+                Some(t) => texts.push(t),
+                None => { ok = false; break; }
+            }
+        }
+        if ok && texts.len() >= 2 {
+            let max_depth = chain.iter().map(|e| expr_depth_shared(e)).max().unwrap_or(0);
+            if max_depth <= 45 {
+                let head = &texts[0];
+                let divisors = &texts[1..];
+                let zero_checks: Vec<String> =
+                    divisors.iter().map(|d| format!("({d}) = 0")).collect();
+                let null_checks: Vec<String> =
+                    texts.iter().map(|t| format!("({t}) IS NULL")).collect();
+                let int_checks: Vec<String> =
+                    texts.iter().map(|t| format!("({t}) = CAST(({t}) AS BIGINT)")).collect();
+                let mut int_div = format!("CAST(({head}) AS BIGINT)");
+                for d in divisors {
+                    int_div = format!("CAST({int_div} / CAST(({d}) AS BIGINT) AS BIGINT)");
+                }
+                let float_div = texts.join(" / ");
+                let text = format!(
+                    "(CASE WHEN {} OR {} THEN NULL WHEN {} THEN {} ELSE ({}) END)",
+                    zero_checks.join(" OR "),
+                    null_checks.join(" OR "),
+                    int_checks.join(" AND "),
+                    int_div,
+                    float_div,
+                );
+                if let Some(new_expr) = parse_expr_text(&text) {
+                    let inner = std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
+                    *expr = std::mem::replace(&mut { new_expr }, inner);
+                    self.changed = true;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+
     fn walk(&mut self, expr: &mut Expr) {
-        // 🔴 先下钻子节点（B80 验收实锚）：嵌套除法（除法在 CASE/NULLIF 参数内
-        // 再嵌除法）必须**先改内层**——外层改写文本会引用内层产物，且内层除零
-        // 不防护会让外层 ELSE 分支求值时炸（expr_109 L77844 实锚）。
-        // Cast(Integer) 子树不下钻：静态 int 改写器产物标记，体内已处理（双包）。
+        // 🔴 v9 顺序：Divide 节点**先试链段收集**（右链整段共享三态，成功即返回，
+        // 不下钻——下钻会把链上内层 Divide 先单独三态化，外层收集到的操作数文本
+        // 含三态产物，展开仍指数，v9 首版实测 CASE 计数=6 实锚）；链段不可行
+        // 再下钻（CASE/NULLIF 参数内除法的内层除零防护，B80 L77844 实锚）+ 单除三态。
+        let is_divide = matches!(
+            expr,
+            Expr::BinaryOp {
+                op: BinaryOperator::Divide,
+                ..
+            }
+        );
+        if is_divide && self.try_chain_rewrite(expr) {
+            return;
+        }
+        // 下钻子节点。Cast(Integer) 子树不下钻：静态 int 改写器产物标记（双包防护）。
         if !matches!(expr, Expr::Cast { data_type: DataType::Integer(_), .. }) {
             let mut children: Vec<&mut Expr> = expr_sub_exprs_mut(expr);
             for c in children.iter_mut() {
@@ -492,74 +597,81 @@ impl DynamicDiv {
         // 首版用字符数 >400 误伤扁平长链（expr_91 L46185：(46*CASE…)/70 改写后
         // 文本 ~500 字符但 AST 浅——被 gate 挡掉留下浮点除 mm）——改 AST 深度判定：
         // 两侧深度和 ≤45 层才改写（4 倍展开后 ≤180 < 250 上限留余量）。
-        fn expr_depth(e: &Expr) -> u32 {
-            1 + match e {
-                Expr::BinaryOp { left, right, .. } => expr_depth(left).max(expr_depth(right)),
-                Expr::UnaryOp { expr: inner, .. } | Expr::Nested(inner) => expr_depth(inner),
-                Expr::Cast { expr: inner, .. } => expr_depth(inner),
-                Expr::Function(f) => {
-                    let FunctionArguments::List(list) = &f.args else { return 1 };
-                    list.args.iter().map(|a| match a {
-                        FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => expr_depth(e),
-                        _ => 0,
-                    }).max().unwrap_or(0)
-                }
-                Expr::Case { operand, conditions, else_result, .. } => {
-                    let mut d = 0;
-                    if let Some(op) = operand { d = d.max(expr_depth(op)); }
-                    for w in conditions { d = d.max(expr_depth(&w.condition)).max(expr_depth(&w.result)); }
-                    if let Some(el) = else_result { d = d.max(expr_depth(el)); }
-                    d
-                }
-                _ => 0,
-            }
+        if expr_depth_shared(left) + expr_depth_shared(right) > 45 {
+            return;
         }
         let (Some(a), Some(b)) = (render_div_operand(left), render_div_operand(right)) else {
             return;
         };
-        if expr_depth(left) + expr_depth(right) > 45 {
+        if expr_depth_shared(left) + expr_depth_shared(right) > 45 {
             return;
         }
-        // 🔴 除法链计数 gate（B81 验收实锚）：连续多除链（a/b/c/d）逐个三态化
-        // 时外层引用内层产物 → 深度 4^n 指数叠加（expr_91 L5298 两连除即爆 250）。
-        // 链内除法 >2 的整条投影表达式跳过三态（保持诚实浮点/报错）；
-        // 链段共享改写挂 v9。计数为整投影项内 Divide 节点数。
-        {
-            fn count_div(e: &Expr) -> u32 {
-                let mut n = 0;
-                let mut stack = vec![e];
-                while let Some(cur) = stack.pop() {
-                    if let Expr::BinaryOp { op: BinaryOperator::Divide, left, right } = cur {
-                        n += 1;
-                        stack.push(left); stack.push(right);
-                    } else {
-                        stack.extend(expr_sub_exprs_imm(cur));
-                    }
-                }
-                n
-            }
-            if count_div(expr) > 3 {
-                return;
-            }
-        }
+        // （链段逻辑已前置到 try_chain_rewrite）
+        // 链段路径放弃 → 回到单除三态（B80 既有面）
         let text = format!(
             "(CASE WHEN ({b}) = 0 OR ({b}) IS NULL OR ({a}) IS NULL THEN NULL              WHEN ({a}) = CAST(({a}) AS BIGINT) AND ({b}) = CAST(({b}) AS BIGINT)              THEN CAST(CAST(({a}) AS BIGINT) / CAST(({b}) AS BIGINT) AS BIGINT)              ELSE ({a}) / ({b}) END)"
         );
-        match crate::sql_compat::parser::parse_sql(&format!("SELECT {text}")) {
-            Ok(mut stmts) if stmts.len() == 1 => {
-                if let Statement::Query(sq) = &mut stmts[0] {
-                    if let SetExpr::Select(s2) = &mut *sq.body {
-                        if let Some(SelectItem::UnnamedExpr(e2)) = s2.projection.first_mut() {
-                            let inner =
-                                std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
-                            *expr = std::mem::replace(e2, inner);
-                            self.changed = true;
-                        }
-                    }
-                }
-            }
-            _ => {}
+        if let Some(new_expr) = parse_expr_text(&text) {
+            let inner = std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
+            *expr = std::mem::replace(&mut { new_expr }, inner);
+            self.changed = true;
         }
+    }
+}
+
+/// 表达式文本 → AST（三态产物解析辅助，v9 抽出共用）。
+fn parse_expr_text(text: &str) -> Option<Expr> {
+    let mut stmts = crate::sql_compat::parser::parse_sql(&format!("SELECT {text}")).ok()?;
+    if stmts.len() != 1 {
+        return None;
+    }
+    if let Statement::Query(sq) = &mut stmts[0] {
+        if let SetExpr::Select(s2) = &mut *sq.body {
+            if let Some(SelectItem::UnnamedExpr(e2)) = s2.projection.first_mut() {
+                return Some(std::mem::replace(
+                    e2,
+                    Expr::Value(ast_value_placeholder()),
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// 右链收集：表达式若（穿透括号/一元符号后）是 Divide，返回其两侧。
+fn peel_to_divide_parent(e: &Expr) -> Option<(&Expr, &Expr)> {
+    match e {
+        Expr::BinaryOp {
+            op: BinaryOperator::Divide,
+            left,
+            right,
+        } => Some((left, right)),
+        Expr::Nested(inner) | Expr::UnaryOp { expr: inner, .. } => peel_to_divide_parent(inner),
+        _ => None,
+    }
+}
+
+/// 链段深度 gate 共用（B80 expr_depth 同口径，提出为文件级函数）。
+fn expr_depth_shared(e: &Expr) -> u32 {
+    1 + match e {
+        Expr::BinaryOp { left, right, .. } => expr_depth_shared(left).max(expr_depth_shared(right)),
+        Expr::UnaryOp { expr: inner, .. } | Expr::Nested(inner) => expr_depth_shared(inner),
+        Expr::Cast { expr: inner, .. } => expr_depth_shared(inner),
+        Expr::Function(f) => {
+            let FunctionArguments::List(list) = &f.args else { return 1 };
+            list.args.iter().map(|a| match a {
+                FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => expr_depth_shared(e),
+                _ => 0,
+            }).max().unwrap_or(0)
+        }
+        Expr::Case { operand, conditions, else_result, .. } => {
+            let mut d = 0;
+            if let Some(op) = operand { d = d.max(expr_depth_shared(op)); }
+            for w in conditions { d = d.max(expr_depth_shared(&w.condition)).max(expr_depth_shared(&w.result)); }
+            if let Some(el) = else_result { d = d.max(expr_depth_shared(el)); }
+            d
+        }
+        _ => 0,
     }
 }
 
@@ -2286,5 +2398,43 @@ mod b81_l46185_probe {
         rewrite_dynamic_division(&mut stmt, &mut ch2);
         println!("dyn_changed={ch2}");
         println!("after={}", stmt.to_string());
+    }
+}
+
+#[cfg(test)]
+mod v9_chain_tests {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap().into_iter().next().unwrap()
+    }
+
+    /// L5298 真形态：两连除（COUNT/86/COALESCE(69,-94)/35）应走链段共享三态
+    ///（单一生成物，非嵌套三态），且不再爆 depth250。
+    #[test]
+    fn v9_two_div_chain_shared() {
+        let sql = "SELECT 55 - 11 + - ( - - ( - COUNT ( * ) ) ) / - - 86 / - COALESCE ( 69, - 94 ) / + 35 + + 90 AS col2";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        rewrite_dynamic_division(&mut stmt, &mut changed);
+        assert!(changed, "应改写");
+        let out = stmt.to_string();
+        let case_count = out.matches("CASE WHEN").count();
+        assert!(case_count == 1, "整段应单三态（含内层共享），CASE 计数={case_count}: {out}");
+    }
+
+    /// 链段语义：全 int 除链整除（SQLite 55/5/2 = 5，非 5.5）。
+    #[test]
+    fn v9_chain_all_int_semantics() {
+        // 借 e2e 环境在 dynamic_div_e2e 里验——本测只验证改写产物含逐级 CAST 整除分支
+        let sql = "SELECT CASE + 14 WHEN 18 THEN NULL ELSE + 15 END / 77 / 7";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        rewrite_dynamic_division(&mut stmt, &mut changed);
+        let out = stmt.to_string();
+        assert!(out.contains("BIGINT"), "整除分支在: {out}");
     }
 }
