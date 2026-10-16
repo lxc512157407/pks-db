@@ -421,54 +421,56 @@ struct DynamicDiv {
 
 impl DynamicDiv {
     fn walk(&mut self, expr: &mut Expr) {
-        if let Expr::BinaryOp {
-            op: BinaryOperator::Divide,
-            left,
-            right,
-        } = expr
-        {
-            // 静态 int 面已由 wrap_int_div_truncate 轻量 CAST 处理，跳过
-            //（测试 static_int_div_not_double_wrapped 实锚：静态面包 CAST 后本函数
-            // 若再下钻体内会把内层除法二次包裹）。
-            let is_static_int = expr_is_sqlite_int_inner(left, true)
-                && expr_is_sqlite_int_inner(right, true);
-            if !is_static_int
-                && let (Some(a), Some(b)) = (render_div_operand(left), render_div_operand(right))
-            {
-                let inner = std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
-                let text = format!(
-                    "(CASE WHEN ({b}) = 0 OR ({b}) IS NULL OR ({a}) IS NULL THEN NULL \
-                     WHEN ({a}) = CAST(({a}) AS BIGINT) AND ({b}) = CAST(({b}) AS BIGINT) \
-                     THEN CAST(CAST(({a}) AS BIGINT) / CAST(({b}) AS BIGINT) AS BIGINT) \
-                     ELSE ({a}) / ({b}) END)"
-                );
-                match crate::sql_compat::parser::parse_sql(&format!("SELECT {text}")) {
-                    Ok(mut stmts) if stmts.len() == 1 => {
-                        if let Statement::Query(sq) = &mut stmts[0] {
-                            if let SetExpr::Select(s2) = &mut *sq.body {
-                                if let Some(SelectItem::UnnamedExpr(e2)) = s2.projection.first_mut() {
-                                    *expr = std::mem::replace(e2, inner);
-                                    self.changed = true;
-                                    return; // 已改写：体内含旧除法文本的等价分支，不再下钻
-                                }
-                            }
-                        }
-                        // 解析结构意外：还原
-                        *expr = inner;
-                    }
-                    _ => {
-                        *expr = inner;
-                    }
-                }
-            }
-        }
-        // Cast(Integer) 子树不下钻：静态 int 改写器的产物标记，体内除法已处理
-        //（下钻会双包）。
+        // 🔴 先下钻子节点（B80 验收实锚）：嵌套除法（除法在 CASE/NULLIF 参数内
+        // 再嵌除法）必须**先改内层**——外层改写文本会引用内层产物，且内层除零
+        // 不防护会让外层 ELSE 分支求值时炸（expr_109 L77844 实锚）。
+        // Cast(Integer) 子树不下钻：静态 int 改写器产物标记，体内已处理（双包）。
         if !matches!(expr, Expr::Cast { data_type: DataType::Integer(_), .. }) {
             let mut children: Vec<&mut Expr> = expr_sub_exprs_mut(expr);
             for c in children.iter_mut() {
                 self.walk(c);
             }
+        }
+        let Expr::BinaryOp {
+            op: BinaryOperator::Divide,
+            left,
+            right,
+        } = expr
+        else {
+            return;
+        };
+        // 静态 int 面已由 wrap_int_div_truncate 轻量 CAST 处理，跳过。
+        let is_static_int =
+            expr_is_sqlite_int_inner(left, true) && expr_is_sqlite_int_inner(right, true);
+        if is_static_int {
+            return;
+        }
+        // 🔴 深度 gate（B80 验收实锚）：三态改写 a/b 文本各重复 4 次，嵌套宿主下
+        // 指数膨胀超 DF 解析器 250 表达式深度上限（expr_0 L56068 实锤）——
+        // 操作数文本过长时保持诚实报错（float 除）而非改写后 parse 失败。
+        let (Some(a), Some(b)) = (render_div_operand(left), render_div_operand(right)) else {
+            return;
+        };
+        if a.len() + b.len() > 400 {
+            return;
+        }
+        let text = format!(
+            "(CASE WHEN ({b}) = 0 OR ({b}) IS NULL OR ({a}) IS NULL THEN NULL              WHEN ({a}) = CAST(({a}) AS BIGINT) AND ({b}) = CAST(({b}) AS BIGINT)              THEN CAST(CAST(({a}) AS BIGINT) / CAST(({b}) AS BIGINT) AS BIGINT)              ELSE ({a}) / ({b}) END)"
+        );
+        match crate::sql_compat::parser::parse_sql(&format!("SELECT {text}")) {
+            Ok(mut stmts) if stmts.len() == 1 => {
+                if let Statement::Query(sq) = &mut stmts[0] {
+                    if let SetExpr::Select(s2) = &mut *sq.body {
+                        if let Some(SelectItem::UnnamedExpr(e2)) = s2.projection.first_mut() {
+                            let inner =
+                                std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
+                            *expr = std::mem::replace(e2, inner);
+                            self.changed = true;
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
