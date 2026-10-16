@@ -487,13 +487,37 @@ impl DynamicDiv {
         if is_static_int {
             return;
         }
-        // 🔴 深度 gate（B80 验收实锚）：三态改写 a/b 文本各重复 4 次，嵌套宿主下
-        // 指数膨胀超 DF 解析器 250 表达式深度上限（expr_0 L56068 实锤）——
-        // 操作数文本过长时保持诚实报错（float 除）而非改写后 parse 失败。
+        // 🔴 深度 gate（B80 验收实锚 + B81 修正）：三态改写 a/b 各重复 4 次，
+        // 深嵌套树指数膨胀超 DF 解析器 250 **AST 层数**上限（expr_0 L56068 实锤）。
+        // 首版用字符数 >400 误伤扁平长链（expr_91 L46185：(46*CASE…)/70 改写后
+        // 文本 ~500 字符但 AST 浅——被 gate 挡掉留下浮点除 mm）——改 AST 深度判定：
+        // 两侧深度和 ≤45 层才改写（4 倍展开后 ≤180 < 250 上限留余量）。
+        fn expr_depth(e: &Expr) -> u32 {
+            1 + match e {
+                Expr::BinaryOp { left, right, .. } => expr_depth(left).max(expr_depth(right)),
+                Expr::UnaryOp { expr: inner, .. } | Expr::Nested(inner) => expr_depth(inner),
+                Expr::Cast { expr: inner, .. } => expr_depth(inner),
+                Expr::Function(f) => {
+                    let FunctionArguments::List(list) = &f.args else { return 1 };
+                    list.args.iter().map(|a| match a {
+                        FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => expr_depth(e),
+                        _ => 0,
+                    }).max().unwrap_or(0)
+                }
+                Expr::Case { operand, conditions, else_result, .. } => {
+                    let mut d = 0;
+                    if let Some(op) = operand { d = d.max(expr_depth(op)); }
+                    for w in conditions { d = d.max(expr_depth(&w.condition)).max(expr_depth(&w.result)); }
+                    if let Some(el) = else_result { d = d.max(expr_depth(el)); }
+                    d
+                }
+                _ => 0,
+            }
+        }
         let (Some(a), Some(b)) = (render_div_operand(left), render_div_operand(right)) else {
             return;
         };
-        if a.len() + b.len() > 400 {
+        if expr_depth(left) + expr_depth(right) > 45 {
             return;
         }
         let text = format!(
@@ -2188,5 +2212,27 @@ mod dynamic_div_e2e_tests {
             }
             Err(e) => panic!("除零应 NULL 不应报错: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod b81_l46185_probe {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    #[test]
+    fn probe_l46185_chain() {
+        let sql = "SELECT DISTINCT - 44 + + 43, ( 2 ) * 60 + + 46 * CASE 11 WHEN - COUNT ( * ) THEN + 11 - + MIN ( 24 ) - - - 65 * 34 / - + AVG ( DISTINCT - + 84 ) ELSE + 44 END / + + 70 + + 60 AS col0";
+        let mut stmt = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap().into_iter().next().unwrap();
+        println!("needs={}", needs_df_compat_rewrite(&stmt));
+        let mut changed = false;
+        wrap_int_div_truncate(&mut stmt, &mut changed);
+        println!("static_changed={changed}");
+        let mut ch2 = false;
+        rewrite_dynamic_division(&mut stmt, &mut ch2);
+        println!("dyn_changed={ch2}");
+        println!("after={}", stmt.to_string());
     }
 }
