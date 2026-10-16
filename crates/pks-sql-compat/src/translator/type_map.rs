@@ -156,6 +156,12 @@ pub fn sql_data_type_to_field_type(
             FieldType::Bytes
         }
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("fixed") => FieldType::String,
+        // `TEXT(200)` 带长度形态（BATCH-85，2026-10-17）：sqlparser 0.62 对
+        // TEXT + 类型修饰符解析为 Custom("TEXT", [200])（无修饰才是 Dt::Text，
+        // 已在上文映射）——sysvars 线 query_prealloc_size_func.slt:4 实锚
+        // "SQL 类型 'TEXT(200)' 暂未映射" → 建表败 → 后续 insert/select 级联。
+        // MySQL 语义：TEXT 长度仅存储分档提示，值域无差异 → String（长度忽略）。
+        Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("text") => FieldType::String,
         // PG 专有基础类型别名（pg-regress fixture 根修二阶段，2026-10-03）：
         // `name`（63 字节内部标识符）/`path`/`point` 等几何文本/`oid`（无符号
         // 行标识）。sqlparser 走 Custom，此前落 `_ => Err` → test_setup.slt 的

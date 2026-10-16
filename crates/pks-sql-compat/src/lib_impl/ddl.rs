@@ -332,8 +332,33 @@ impl SqlCompatPlugin {
             // 绕开全表 DELETE 的 intent_gate 空 filters 守卫；无主键表退化为首个非系统
             // 列 `$ne: null`（极罕见，边界情形）。不再返回 success:false 的"未支持"误导。
             Statement::Truncate(tr) => {
+                eprintln!("[B85-TRACE] ddl.rs Truncate branch hit: {:?}", tr.table_names.iter().map(|t| extract_object_name(&t.name)).collect::<Vec<_>>());
                 let execution_time = start.elapsed().as_micros() as u64;
                 let mut failures: Vec<String> = Vec::new();
+                // mysql.slow_log / mysql.general_log 系统日志表 noop（BATCH-85，
+                // 2026-10-17）：PKS 无 MySQL 服务端日志面，truncate 预期成功
+                // （日志表"清空即语义"）。sysvars 线 5 条 stmt_error 实锚。
+                let noop_log_tables: Vec<String> = tr
+                    .table_names
+                    .iter()
+                    .filter(|t| {
+                        let q = extract_object_name(&t.name).to_ascii_lowercase();
+                        q == "mysql.slow_log" || q == "mysql.general_log"
+                    })
+                    .map(|t| extract_object_name(&t.name))
+                    .collect();
+                if !noop_log_tables.is_empty() {
+                    return SqlResponse {
+                        success: true,
+                        rows: vec![],
+                        message: Some(format!(
+                            "truncate noop (system log table): {}",
+                            noop_log_tables.join(", ")
+                        )),
+                        execution_time_us: Some(execution_time),
+                        batch: None,
+                    };
+                }
                 for tname in &tr.table_names {
                     let table = extract_object_name(&tname.name);
                     let entity = self.db.entity_graph_handle().get(&table);

@@ -357,6 +357,8 @@ fn grantee_role_name(g: &Grantee) -> Result<String, RouterError> {
     }
 }
 
+fn extract_object_name_dbg(n: &sqlparser::ast::ObjectName) -> String { n.0.iter().map(|p| match p { sqlparser::ast::ObjectNamePart::Identifier(i) => i.value.clone(), _ => format!("other") }).collect::<Vec<_>>().join(".") }
+
 // ===== CREATE POLICY / DROP POLICY → SQL RLS 策略注册表直连（plan63 权限面）=====
 //
 // 分层：sqlparser AST → 谓词树（本函数区）→ `pks_auth::SqlPolicyRegistry`（存储）
@@ -3045,7 +3047,37 @@ impl PksSqlRouter {
             // 真清空用「逐主键删除」绕开全表 DELETE 的 intent_gate，且不经 route 的
             // DELETE 触发器路径（避免 TRUNCATE 意外触发 DELETE 触发器）。
             if let Statement::Truncate(truncate) = stmt {
+                eprintln!("[B85-ROUTE-TRACE] route Truncate branch: tables={:?}", truncate.table_names.iter().map(|t| extract_object_name_dbg(&t.name)).collect::<Vec<String>>());
                 if let Some(target) = truncate.table_names.first() {
+                    // mysql.slow_log / mysql.general_log 系统日志表（BATCH-84，
+                    // 2026-10-17）：PKS 无 MySQL 服务端日志面——truncate 预期
+                    // 成功 noop（日志表"清空即语义"），表不存在不报错。
+                    // 语料实锚：sysvars 线 5 条 stmt_error 全此因。
+                    {
+                        let qualified = target
+                            .name
+                            .0
+                            .iter()
+                            .map(|p| match p {
+                                sqlparser::ast::ObjectNamePart::Identifier(i) => {
+                                    i.value.to_ascii_lowercase()
+                                }
+                                other => format!("{other}"),
+                            })
+                            .collect::<Vec<_>>();
+                        if matches!(
+                            qualified.as_slice(),
+                            [t] if (t == "mysql__slow_log" || t == "mysql__general_log")
+                        ) {
+                            eprintln!("[B85-MATCH-HIT] noop fired for {:?}", qualified);
+                            return Ok(RouteResult::Dsqp(crate::protocol::DsqpResponse {
+                                status: "ok".into(),
+                                operation: "truncate".into(),
+                                table: qualified.join("."),
+                                ..Default::default()
+                            }));
+                        }
+                    }
                     let table = leaf_name(&target.name);
                     // TRUNCATE 无行级上下文（标准里也不提供 OLD/NEW）→ 语句级触发
                     self.fire_dml_triggers_from_stmt(stmt, true, None).await?;
