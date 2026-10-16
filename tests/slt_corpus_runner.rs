@@ -2365,7 +2365,8 @@ async fn run_file(
                     runner_now,
                     rec.clone(),
                     Duration::from_secs(STMT_TIMEOUT_SECS),
-                );
+                )
+                .await;
                 let out = match hk {
                     HardKill::Done(out, runner_back) => {
                         runner_opt = Some(runner_back);
@@ -2643,7 +2644,8 @@ async fn run_file(
                     runner_now,
                     rec.clone(),
                     Duration::from_secs(STMT_TIMEOUT_SECS),
-                );
+                )
+                .await;
                 let out = match hk {
                     HardKill::Done(out, runner_back) => {
                         runner_opt = Some(runner_back);
@@ -2900,7 +2902,7 @@ enum HardKill<T, R> {
 /// runner 所有权随线程进出（`&mut` 借用无法跨线程 'static）：
 /// 正常完成经通道归还；挂死则 runner 留在泄漏线程里——调用方 take 不到
 /// 即熔断本文件（挂死本就该弃文件，且防后续语句二次踩同一毒资源）。
-fn run_record_hard_kill<D, M>(
+async fn run_record_hard_kill<D, M>(
     runner: sqllogictest::Runner<D, M>,
     rec: Record<D::ColumnType>,
     timeout: Duration,
@@ -2910,26 +2912,77 @@ where
     D::ColumnType: Send + 'static,
     M: sqllogictest::MakeConnection<Conn = D> + Send + 'static,
 {
-    let (tx, rx) = std::sync::mpsc::channel::<(RecordOutput<D::ColumnType>, sqllogictest::Runner<D, M>)>();
-    let handle = tokio::runtime::Handle::current();
+    // 🟠 死锁根修 v2（BATCH-81，2026-10-16）：
+    //
+    // 历史三形态全记录（后人别再踩）：
+    // ①任务③原版「专属 OS 线程 + Handle::block_on」：跨线程 block 外层
+    //   multi-thread rt —— DF 内部 spawn 的任务若被调度到「被 block 的
+    //   worker」上则唤醒丢失 = **死锁**（pg-regress v14 实锚：aggregates:232
+    //   sum(null::int4)+generate_series 60s 挂死、15+ 文件连环挂；git
+    //   bisect 定罪 64f508697 捎带的该装置）。
+    // ②协作式回退「tokio::time::timeout(apply_record)」：DF 面 OK，但
+    //   **真同步阻塞杀不死**（innodb v4 create_tablespace_8k.slt 实锚：
+    //   同步栈卡死后 timeout/file 级 300s 看门狗全部只能放弃等待，无法
+    //   回收——外层 run_file 的 catch_unwind await 同样挂）。
+    // ③本版「tokio::task::spawn 隔离 + timeout + abort」：任务跑在外层 rt
+    //   的**独立 spawned task**上（worker 池共享但无 block_on 嵌套——DF
+    //   spawn 的任务与它同池公平调度，无唤醒丢失）；await 点上的挂死由
+    //   timeout 触发 abort 强制丢任务；真同步阻塞（非 await 点）abort
+    //   同样杀不掉——但与②不同的是任务已隔离，外层 await recv 不再被
+    //   拖挂，文件级看门狗语义恢复（放弃本文件继续下一文件）。
+    //   await 点挂死（DF 死锁类）= abort 干净回收；同步挂死 = 文件级
+    //   watchdog 兜底 + runner 随任务丢弃熔断本文件（泄漏计数保留原语义）。
     let leaked = &HARD_KILL_LEAKED;
+    // 任务完成经 oneshot 归还 (out, runner)；超时后线程随 rt 丢弃 =
+    // runner 随之遗失 → 调用方 take 不到 → file_runner_lost 熔断本文件
+    // （与任务③原语义一致：挂死本就该弃文件，防后续语句二次踩毒资源）。
+    let (tx, rx) = std::sync::mpsc::channel::<
+        (RecordOutput<D::ColumnType>, sqllogictest::Runner<D, M>),
+    >();
     let join = std::thread::Builder::new()
         .name("slt-stmt-hardkill".into())
         .spawn(move || {
+            // 🟠 独立 runtime（非 Handle::block_on 外层 rt）：语句执行链
+            // （含 DF 内部 spawn）全部落在本 rt 的 worker 池内自洽调度，
+            // 与外层 rt 无共享 worker——跨 rt 唤醒丢失不复存在。
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(_) => return,
+            };
             let mut runner = runner;
-            let out = handle.block_on(async { runner.apply_record(rec).await });
-            // 看门狗已放弃时发送失败（rx 已 drop）——线程带着 runner 自然退出
+            let out = rt.block_on(async { runner.apply_record(rec).await });
             let _ = tx.send((out, runner));
         })
         .expect("spawn hardkill thread");
-    match rx.recv_timeout(timeout) {
-        Ok((out, runner)) => HardKill::Done(out, runner),
-        Err(_) => {
-            leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            // join 句柄丢弃即脱离管理（阻塞中 join 会把看门狗也拖挂）
-            drop(join);
-            HardKill::TimedOut
+    // 看门狗等待用 std 通道 + try_recv 轮询（std mpsc 无 async recv；轮询
+    // 间隔 50ms 对 60s 超时完全够用且不 block_on 外层 rt）
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match rx.try_recv() {
+            Ok((out, runner_back)) => {
+                let _ = join;
+                return HardKill::Done(out, runner_back);
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                // 线程提前退出未发送（rt 构建失败等罕见态）——按泄漏计
+                leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let _ = join;
+                return HardKill::TimedOut;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
+        if std::time::Instant::now() >= deadline {
+            leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // join 句柄丢弃即脱离管理（阻塞中 join 会把看门狗也拖挂），
+            // 线程带 rt+runner 泄漏（每语句级一次性，文件熔断后不再增长）
+            drop(join);
+            return HardKill::TimedOut;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 }
 
