@@ -2886,6 +2886,106 @@ static HARD_KILL_LEAKED: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 const HARD_KILL_LEAK_LIMIT: usize = 5;
 
+/// 常驻语句执行线程池（BATCH-86，2026-10-17 性能根修）：
+///
+/// BATCH-81 v3 形态每语句 spawn 线程 + 构建新 runtime（2 worker）+ 用完
+/// 丢弃——构建开销 × 每语句 = 同文件集 ~7 倍减速（BATCH-83 附录同事
+/// 实锚：expr_91 43.58s→300s+）。本池化形态：
+/// - 常驻 worker 线程（`HARD_KILL_POOL_SIZE` 个）循环取任务队列；runtime
+///   存 thread_local——worker 不销毁则**构建一次终身复用**；
+/// - 挂死（超时泄漏）时该 worker 随毒语句遗弃（不再回队列取活）——泄漏
+///   计数语义不变；池在下一次提交任务时按需**补充新 worker**（构建成本
+///   只在泄漏后支付，正常路径零构建）；
+/// - runner 所有权随任务闭包进出（会合通道归还），与 v3 相同。
+///
+/// 死锁安全性与 BATCH-81 v3 完全一致：每 worker 的 runtime 独立（无跨 rt
+/// 唤醒丢失），语句链（含 DF spawn）在所在 rt 内自洽调度；外层看门狗
+/// 轮询等待不 block_on。
+struct HardKillPool {
+    sender: std::sync::mpsc::Sender<PoolJob>,
+    rx: std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<PoolJob>>>,
+    /// 累计遗弃的 worker 数（挂死一次 +1）——提交时若「初始数+补养数 <
+    /// 初始数+遗弃数」则补足（懒补充：正常路径零构建）。
+    abandoned: std::sync::atomic::AtomicUsize,
+}
+
+type PoolJob = Box<dyn FnOnce(&tokio::runtime::Runtime) + Send + 'static>;
+
+/// 全局池懒初始化（sweep 级单实例，测试进程内共享）。
+static HARD_KILL_POOL: std::sync::OnceLock<HardKillPool> = std::sync::OnceLock::new();
+const HARD_KILL_POOL_SIZE: usize = 2;
+
+impl HardKillPool {
+    fn get() -> &'static HardKillPool {
+        HARD_KILL_POOL.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<PoolJob>();
+            let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+            for _ in 0..HARD_KILL_POOL_SIZE {
+                Self::spawn_worker(&rx);
+            }
+            HardKillPool {
+                sender: tx,
+                rx,
+                abandoned: std::sync::atomic::AtomicUsize::new(0),
+            }
+        })
+    }
+
+    /// 挂死遗弃计数 +1（worker 随毒语句遗失，不再回队列）。
+    fn note_abandoned(&self) {
+        self.abandoned
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 提交任务；先按遗弃数补足 worker（懒补充——挂死几次补几个）。
+    fn submit(&self, job: PoolJob) {
+        let abandoned = self.abandoned.swap(0, std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..abandoned {
+            Self::spawn_worker(&self.rx);
+        }
+        let _ = self.sender.send(job);
+    }
+
+    fn spawn_worker(rx: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<PoolJob>>>) {
+        let rx = std::sync::Arc::clone(rx);
+        std::thread::Builder::new()
+            .name("slt-hardkill-pool".into())
+            .spawn(move || {
+                // thread_local runtime：本线程首个任务构建，后续任务复用
+                thread_local! {
+                    static RT: std::cell::RefCell<Option<std::rc::Rc<tokio::runtime::Runtime>>> =
+                        const { std::cell::RefCell::new(None) };
+                }
+                loop {
+                    let job = {
+                        let guard = match rx.lock() {
+                            Ok(g) => g,
+                            Err(_) => return,
+                        };
+                        guard.recv()
+                    };
+                    match job {
+                        Ok(job) => RT.with(|cell| {
+                            let rt = cell.borrow_mut().get_or_insert_with(|| {
+                                std::rc::Rc::new(
+                                    tokio::runtime::Builder::new_multi_thread()
+                                        .worker_threads(2)
+                                        .enable_all()
+                                        .build()
+                                        .expect("pool worker runtime"),
+                                )
+                            })
+                            .clone();
+                            job(&rt);
+                        }),
+                        Err(_) => return, // 发送端全 drop = sweep 结束，worker 自然退出
+                    }
+                }
+            })
+            .expect("spawn pool worker");
+    }
+}
+
 /// 硬杀结果：完成（带输出与归还的 runner）或超时（线程泄漏、runner 随线程
 /// 遗失——调用方须放弃本文件后续语句）。
 enum HardKill<T, R> {
@@ -2912,9 +3012,9 @@ where
     D::ColumnType: Send + 'static,
     M: sqllogictest::MakeConnection<Conn = D> + Send + 'static,
 {
-    // 🟠 死锁根修 v2（BATCH-81，2026-10-16）：
+    // 🟠 死锁根修 v3 → 池化性能根修（BATCH-86，2026-10-17）：
     //
-    // 历史三形态全记录（后人别再踩）：
+    // 历史四形态全记录（后人别再踩）：
     // ①任务③原版「专属 OS 线程 + Handle::block_on」：跨线程 block 外层
     //   multi-thread rt —— DF 内部 spawn 的任务若被调度到「被 block 的
     //   worker」上则唤醒丢失 = **死锁**（pg-regress v14 实锚：aggregates:232
@@ -2924,65 +3024,48 @@ where
     //   **真同步阻塞杀不死**（innodb v4 create_tablespace_8k.slt 实锚：
     //   同步栈卡死后 timeout/file 级 300s 看门狗全部只能放弃等待，无法
     //   回收——外层 run_file 的 catch_unwind await 同样挂）。
-    // ③本版「tokio::task::spawn 隔离 + timeout + abort」：任务跑在外层 rt
-    //   的**独立 spawned task**上（worker 池共享但无 block_on 嵌套——DF
-    //   spawn 的任务与它同池公平调度，无唤醒丢失）；await 点上的挂死由
-    //   timeout 触发 abort 强制丢任务；真同步阻塞（非 await 点）abort
-    //   同样杀不掉——但与②不同的是任务已隔离，外层 await recv 不再被
-    //   拖挂，文件级看门狗语义恢复（放弃本文件继续下一文件）。
-    //   await 点挂死（DF 死锁类）= abort 干净回收；同步挂死 = 文件级
-    //   watchdog 兜底 + runner 随任务丢弃熔断本文件（泄漏计数保留原语义）。
+    // ③BATCH-81 v3「每语句独立线程 + 独立 runtime」：两害皆治但每语句
+    //   构建 runtime 的开销 = 同文件集 **~7 倍减速**（BATCH-83 附录同事
+    //   实锚：expr_91 43.58s→300s+）。
+    // ④本版「常驻池 + thread_local runtime 复用」：worker 终身持有一个
+    //   runtime（首任务构建，后续复用——正常路径零构建）；挂死时该 worker
+    //   随毒语句遗弃（泄漏计数原语义），池在下一次提交时补充新 worker
+    //   （构建成本只在泄漏后支付）。死锁安全性同③：runtime 独立无跨 rt
+    //   唤醒丢失，语句链（含 DF spawn）自洽调度。
     let leaked = &HARD_KILL_LEAKED;
-    // 任务完成经 oneshot 归还 (out, runner)；超时后线程随 rt 丢弃 =
-    // runner 随之遗失 → 调用方 take 不到 → file_runner_lost 熔断本文件
-    // （与任务③原语义一致：挂死本就该弃文件，防后续语句二次踩毒资源）。
+    let pool = HardKillPool::get();
     let (tx, rx) = std::sync::mpsc::channel::<
         (RecordOutput<D::ColumnType>, sqllogictest::Runner<D, M>),
     >();
-    let join = std::thread::Builder::new()
-        .name("slt-stmt-hardkill".into())
-        .spawn(move || {
-            // 🟠 独立 runtime（非 Handle::block_on 外层 rt）：语句执行链
-            // （含 DF 内部 spawn）全部落在本 rt 的 worker 池内自洽调度，
-            // 与外层 rt 无共享 worker——跨 rt 唤醒丢失不复存在。
-            let rt = match tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(_) => return,
-            };
-            let mut runner = runner;
-            let out = rt.block_on(async { runner.apply_record(rec).await });
-            let _ = tx.send((out, runner));
-        })
-        .expect("spawn hardkill thread");
-    // 看门狗等待用 std 通道 + try_recv 轮询（std mpsc 无 async recv；轮询
-    // 间隔 50ms 对 60s 超时完全够用且不 block_on 外层 rt）
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        match rx.try_recv() {
-            Ok((out, runner_back)) => {
-                let _ = join;
-                return HardKill::Done(out, runner_back);
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                // 线程提前退出未发送（rt 构建失败等罕见态）——按泄漏计
-                leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let _ = join;
-                return HardKill::TimedOut;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-        }
-        if std::time::Instant::now() >= deadline {
+    pool.submit(Box::new(move |rt: &tokio::runtime::Runtime| {
+        let mut runner = runner;
+        let out = rt.block_on(async { runner.apply_record(rec).await });
+        let _ = tx.send((out, runner));
+    }));
+    // 看门狗 v2（BATCH-86）：事件驱动等待——spawn_blocking 里 recv_timeout
+    // （阻塞线程被 send 唤醒，无轮询地板；外层 await 不 block_on 外层 rt）。
+    // v1 的 try_recv+50ms 轮询在 expr_91 实锚出 ~97s 地板（1,945 查询 ×
+    // 每条至少一轮空转 sleep）——池化后轮询成了剩余 3.3 倍差距主源。
+    let recv_task = tokio::task::spawn_blocking(move || rx.recv_timeout(timeout));
+    match recv_task.await {
+        Ok(Ok((out, runner_back))) => HardKill::Done(out, runner_back),
+        Ok(Err(std::sync::mpsc::RecvTimeoutError::Timeout)) => {
             leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            // join 句柄丢弃即脱离管理（阻塞中 join 会把看门狗也拖挂），
-            // 线程带 rt+runner 泄漏（每语句级一次性，文件熔断后不再增长）
-            drop(join);
-            return HardKill::TimedOut;
+            // 挂死 worker 随毒语句遗弃（不再回队列）；池在下次提交补足
+            pool.note_abandoned();
+            HardKill::TimedOut
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        Ok(Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) => {
+            // worker 提前退出未发送（rt 构建失败等罕见态）——按泄漏计
+            leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            HardKill::TimedOut
+        }
+        Err(_join_err) => {
+            // spawn_blocking 自身失败（罕见）——保守按超时处理
+            leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            pool.note_abandoned();
+            HardKill::TimedOut
+        }
     }
 }
 
