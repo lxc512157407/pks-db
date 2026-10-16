@@ -520,6 +520,28 @@ impl DynamicDiv {
         if expr_depth(left) + expr_depth(right) > 45 {
             return;
         }
+        // 🔴 除法链计数 gate（B81 验收实锚）：连续多除链（a/b/c/d）逐个三态化
+        // 时外层引用内层产物 → 深度 4^n 指数叠加（expr_91 L5298 两连除即爆 250）。
+        // 链内除法 >2 的整条投影表达式跳过三态（保持诚实浮点/报错）；
+        // 链段共享改写挂 v9。计数为整投影项内 Divide 节点数。
+        {
+            fn count_div(e: &Expr) -> u32 {
+                let mut n = 0;
+                let mut stack = vec![e];
+                while let Some(cur) = stack.pop() {
+                    if let Expr::BinaryOp { op: BinaryOperator::Divide, left, right } = cur {
+                        n += 1;
+                        stack.push(left); stack.push(right);
+                    } else {
+                        stack.extend(expr_sub_exprs_imm(cur));
+                    }
+                }
+                n
+            }
+            if count_div(expr) > 3 {
+                return;
+            }
+        }
         let text = format!(
             "(CASE WHEN ({b}) = 0 OR ({b}) IS NULL OR ({a}) IS NULL THEN NULL              WHEN ({a}) = CAST(({a}) AS BIGINT) AND ({b}) = CAST(({b}) AS BIGINT)              THEN CAST(CAST(({a}) AS BIGINT) / CAST(({b}) AS BIGINT) AS BIGINT)              ELSE ({a}) / ({b}) END)"
         );
@@ -538,6 +560,36 @@ impl DynamicDiv {
             }
             _ => {}
         }
+    }
+}
+
+/// 不可变子表达式迭代（除法链计数用，借用版 expr_sub_exprs_mut）。
+fn expr_sub_exprs_imm(e: &Expr) -> Vec<&Expr> {
+    match e {
+        Expr::BinaryOp { left, right, .. } => vec![left, right],
+        Expr::UnaryOp { expr: inner, .. } | Expr::Nested(inner) => vec![inner],
+        Expr::Cast { expr: inner, .. } => vec![inner],
+        Expr::Function(f) => {
+            let FunctionArguments::List(list) = &f.args else { return vec![] };
+            list.args
+                .iter()
+                .filter_map(|a| match a {
+                    FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => Some(e),
+                    _ => None,
+                })
+                .collect()
+        }
+        Expr::Case { operand, conditions, else_result, .. } => {
+            let mut out: Vec<&Expr> = vec![];
+            if let Some(op) = operand { out.push(op); }
+            for w in conditions {
+                out.push(&w.condition);
+                out.push(&w.result);
+            }
+            if let Some(el) = else_result { out.push(el); }
+            out
+        }
+        _ => vec![],
     }
 }
 
