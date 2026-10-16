@@ -42,3 +42,10 @@
 
 - v14 四段终版全量 + innodb v4 + sys_vars 重跑：等内存窗口（台账目录已备：pgregress-v14-seg1~4 / suite-innodb-v4 / suite-sysvars-v3-fixcheck）
 - 修复②→③的 file_runner_lost 语义恢复后，v13/v14 pass 口径需以③形态终跑为准
+
+## 六、遗留销账（2026-10-17 补）
+
+- ~~v14 四段终版全量~~：210/210 文件全覆盖——四段 pass 688（8.00%，vs v13 581/6.78%）+ seg1 尾 3 文件（join/join_hash/json，pass 23）= **711 pass**；**零 timeout 零毒化**（③形态终版实锚）
+- ~~innodb v4~~：697/697 全覆盖，stmt ok **80.6%**（v3 基线 70.4%，+10.2pt——ENUM/B68 SET 收编见效）
+- ~~sysvars 重跑~~：739/739 全覆盖，stmt ok **78.3%**（与 v3 持平零回归；150 条 err 分诊表见 BATCH-78 交接）
+- 注：pg resume 与 SHARED_CATALOG 互斥（runner 6733 行设计行为），seg1 尾 3 文件以独立台账 `pgregress-v14-seg1-tail` 补齐
