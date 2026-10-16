@@ -31,6 +31,42 @@ use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 /// 是否含需要本模块改写的形态（便宜前置检查，无命中零开销）。
+/// 投影位含除法判定（int div 改写触发面，B80 补钉）。
+fn has_divide_in_projection(stmt: &Statement) -> bool {
+    let Statement::Query(q) = stmt else { return false };
+    let SetExpr::Select(sel) = &*q.body else { return false };
+    struct HasDiv(Cell<bool>);
+    impl Visitor for HasDiv {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+            if matches!(
+                expr,
+                Expr::BinaryOp {
+                    op: BinaryOperator::Divide,
+                    ..
+                }
+            ) {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut v = HasDiv(Cell::new(false));
+    for item in &sel.projection {
+        let e = match item {
+            SelectItem::UnnamedExpr(e) => e,
+            SelectItem::ExprWithAlias { expr, .. } => expr,
+            _ => continue,
+        };
+        let _ = e.visit(&mut v);
+        if v.0.get() {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn needs_df_compat_rewrite(stmt: &Statement) -> bool {
     if has_unary_plus(stmt) {
         return true;
@@ -48,6 +84,12 @@ pub(crate) fn needs_df_compat_rewrite(stmt: &Statement) -> bool {
         return true;
     }
     if has_loose_groupby_col(stmt) {
+        return true;
+    }
+    // 投影含除法（B80 补钉实锚 random/expr/slt_good_16:61211：`20, NULLIF(75,..)/- -86`
+    // 无一元+不触发 needs → 整除改写没机会跑 → DF 浮点除 0.872≠期望 0）。
+    // 除法在 df_compat 有静态整除/动态三态两个改写面，触发面必须含它。
+    if has_divide_in_projection(stmt) {
         return true;
     }
     if let Statement::Query(q) = stmt {
