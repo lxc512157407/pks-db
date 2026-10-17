@@ -513,3 +513,25 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 **新挂死炸弹（登记，挂死族专项）**：`SELECT '10e400'::float8`（上溢 inf 的字符串 cast）单语句 60s 硬杀带走 runner（stmt_timeout_hard + file_runner_lost，float8.slt:34）——与 gin/identity/fast_default 同族新形态；setup+float8 双文件必炸、v15 全量 seg1 未触发（跨文件状态差异改变触发路径，同族漂移特征）。
 
 **待办**：float8.slt 全文件 A/B 与 v16 全量账本等 df_jsonop.rs（同事 WIP feature 门后 E0308）收口后补——engine/runner 侧修复已独立验证（f8t2/f8repro 双 100%）。
+
+### 2026-10-18 批 K 落地：row_to_json / array_to_json（json.slt 51→53 首刀，深水面递进）
+
+**立项**：json.slt 129 exec 聚类——populate 56（41 自定义类型深水区维持 §五登记）/ FTS 22（域外）/ to_record 14（UDTF schema 缺口）/ **row_to_json 8 + array_to_json 6 + to_json 6 + build_object 3 + json_object 3（本批可达 ~26）**。
+
+**交付**（jsonb_functions.rs 两 UDF + df_jsonop 两臂）：
+- **`row_to_json(row(...))`**：PG `ROW` 构造器 sqlparser PG 方言下解析为**普通函数 `row(...)`**（非 Expr::Struct——改写测试实锚，首版 Struct 臂空转）。df_jsonop 函数臂拦截 `row` 名：全字面量 → **JSON 数组文本直折叠** `'[1,"foo"]'`（make_array 混合类型常量折叠成单类型 Int64 数组 cast 炸——探针实锚 `'foo'`→Int64）；含表达式 → make_array 运行时承载。UDF 三形态到达消费（List 单行多值 / JSON 数组文本 / 裸标量单字段）→ `{"f1":1,"f2":"foo"}`（:145 锚，json 非 jsonb 紧凑无空格口径）。
+- **`array_to_json`**：参数位**数组 cast 剥除**（`'{{1,5}}'::int[]` 的 Int32 折叠 Cast error——cast 不在 json 家族名单，函数臂 while-let 剥；**Box<Expr> 三连编译坑**：`*e = *inner` 类型层级、E0614 裸 deref、最终 `mem::replace(inner, placeholder)` 穿 Box）。UDF 双形态：JSON 数组透传 / PG 数组文本剥解（`pg_elem_to_json` 递归嵌套 `{{1,5},{99,100}}`→`[[1,5],[99,100]]`，:140 锚——首版探针 pin 期望是错口径，PG16 已是 JSON 输出）。
+- needs 门扩 row_to_json/array_to_json 两函数名；`json_literal_to_json_text` 字面量→JSON 值 helper（**ValueWithSpan 时代 API**：`Expr::Value` 装的是 ValueWithSpan 非 Value——`From<Value>` 转 / `v.value` 解构 / Boolean 非 Option 三处适配）。
+
+**验证**：batch_k 改写锚 2（row 折叠文本 + cast 剥除）+ df_jsonop 全量 907→911、sql-compat 93/93 双绿；A/B json.slt 51→**53**（首刀字面量块；子查询 row 形态 `FROM (SELECT ... ) q` 需行对象多值投影承载，下刀）、jsonb 335 / jsonpath 251 / json_encoding 12 零倒退。
+
+**批 K 残差（下刀候选）**：子查询行 `row_to_json(q)` 多值行承载（8 条主体，需 DF Struct 列型投影）；`pretty=true` psql `+` 续行形态（挂账族同 jsonb_pretty）；to_json(timestamp/int 复合) 6 条；零参 build_object 3 条（DF does not support zero arguments——variadic_any 已承载仍报，DF55 侧 zero-arg 拦截需绕）。
+
+**运维**：主 target runner exe 同事跑批占锁三次（LNK1104），批 K 数据面 A/B 延至锁释放窗口收口；期间 df_jsonop test 块 `--features sql-compat` 组合 E0308 曾被默认 features 编译路径掩盖（**421 pass 假绿**——`use crate::sql_compat::parser` 无 feature 时 test 块整体未编），教训：新增 test 引用 feature 门内路径时必须 `--features <f> --no-run` 空跑验证编译。
+if [ "$__zcode_status" -eq 0 ]; then pwd -P > '/d/PKS-CA~1/temp/zcode-d9979cad-b8cf-438d-9c3a-ac8f669a9489-cwd'; fi
+exit "$__zcode_status"
+
+### 2026-10-18 凌晨批 I 续：'10e400' 挂死缩图（进行中）+ 装置冲突注记
+
+**缩图现状**：`SELECT '10e400'::float8` 单语句 0.3s 正常；+TEMP 表+5 条 INSERT 0.3s 正常；+真 00_test_setup 前置（共享 catalog）仍正常；**真 float8.slt L1-L30 上下文 + L34 挂死稳定复现**（f8ab3 旧二进制与 f8ab5 trim 修复后新二进制均炸，60s 硬杀带 runner）——触发条件在真文件前 30 行某语句组合（缩图挂起：同事 01:40 起 cargo-mutants 占 D 盘主 target，变异测试优先让路）。
+**修正此前登记**：批 I 首记"'10e400'::float8 上溢 cast 60s 硬杀"表述不准——语句本身不挂，挂死需真文件上下文（前 30 行含 INSERT 空白串已被 trim 修复、nan 语义块等）。
