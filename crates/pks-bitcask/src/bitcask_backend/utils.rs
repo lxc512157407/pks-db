@@ -110,7 +110,10 @@ pub(crate) fn hashmap_to_row(
             .is_some_and(|t| *t == pks_common::entity::FieldType::F64);
         if is_f64_col {
             if let Value::String(s) = v {
-                if let Ok(f) = s.parse::<f64>() {
+                // PG cast 语义：前后空白合法（同 insert_main 矫正层，
+                // float8.slt 实锚——Rust parse 不 trim 会把 ' 1.5 '
+                // 漏转落字符串）
+                if let Ok(f) = s.trim().parse::<f64>() {
                     return CompactValue::F64(f);
                 }
             }
@@ -263,4 +266,74 @@ mod schema_cache_tests {
         let b = BitcaskBackend::open_memory().unwrap();
         assert!(b.cached_field_names("ghost").is_empty());
     }
+}
+
+/// PG cast 语义回归锚：F64 列的字符串值带前后空白必须仍能转数值
+/// （float8.slt `'    0.0   '` 入列实锚——Rust parse 不 trim 曾把它漏转
+/// 落字符串，读侧全 NULL，2026-10-17 v15 矿）。
+#[cfg(test)]
+mod f64_trim_coerce_tests {
+    use super::hashmap_to_row;
+    use pks_common::value::CompactValue;
+use std::collections::HashMap;
+    use std::sync::Arc;
+
+    #[test]
+    fn padded_numeric_string_coerces_to_f64() {
+        let names = Arc::new(vec!["id".to_string(), "f".to_string()]);
+        let types = Arc::new(vec![
+            pks_common::entity::FieldType::I64,
+            pks_common::entity::FieldType::F64,
+        ]);
+        let mut map = HashMap::new();
+        map.insert("id".to_string(), serde_json::json!(1));
+        map.insert("f".to_string(), serde_json::json!("    0.0   "));
+        let row = hashmap_to_row(1, &map, &names, &types);
+        // CompactValue::F64(0.0) 而非字符串/Null
+        assert!(
+            matches!(row.values[1], pks_common::value::CompactValue::F64(f) if f == 0.0),
+            "带空白数字串应转 F64，got {:?}",
+            row.values[1]
+        );
+    }
+
+    #[test]
+    fn inf_string_coerces_to_infinite_f64() {
+        // Rust parse 认 INF/Infinity（= inf）——coerce 分支直产 F64(inf)，
+        // 与 2026-09-13 DuckDB infinity_test 契约一致（非有限值经本分支
+        // 直产 ±inf，绕开 serde_json 中转折叠 null）
+        let names = Arc::new(vec!["id".to_string(), "f".to_string()]);
+        let types = Arc::new(vec![
+            pks_common::entity::FieldType::I64,
+            pks_common::entity::FieldType::F64,
+        ]);
+        let mut map = HashMap::new();
+        map.insert("id".to_string(), serde_json::json!(1));
+        map.insert("f".to_string(), serde_json::json!("-INF"));
+        let row = hashmap_to_row(1, &map, &names, &types);
+        assert!(
+            matches!(row.values[1], pks_common::value::CompactValue::F64(f) if f == f64::NEG_INFINITY),
+            "INF 串应转 F64(-inf)，got {:?}",
+            row.values[1]
+        );
+    }
+
+    #[test]
+    fn garbage_string_stays_string() {
+        let names = Arc::new(vec!["id".to_string(), "f".to_string()]);
+        let types = Arc::new(vec![
+            pks_common::entity::FieldType::I64,
+            pks_common::entity::FieldType::F64,
+        ]);
+        let mut map = HashMap::new();
+        map.insert("id".to_string(), serde_json::json!(1));
+        map.insert("f".to_string(), serde_json::json!("abc"));
+        let row = hashmap_to_row(1, &map, &names, &types);
+        assert!(
+            !matches!(row.values[1], pks_common::value::CompactValue::F64(_)),
+            "垃圾串不应变 F64，got {:?}",
+            row.values[1]
+        );
+    }
+
 }

@@ -433,7 +433,10 @@ impl DsqpExecutor {
             for field in &entity.fields {
                 if field.field_type == crate::entity::field::FieldType::F64 {
                     if let Some(Value::String(s)) = values.get(&field.name) {
-                        if let Ok(f) = s.parse::<f64>() {
+                        // PG cast 语义：数字文本前后空白合法（float8.slt 实锚
+                        // `'    0.0   '` 入列应得 0；Rust parse 不 trim，未
+                        // 矫正的字符串落库读侧全 NULL——2026-10-17 v15 矿）
+                        if let Ok(f) = s.trim().parse::<f64>() {
                             if f.is_finite() {
                                 values.insert(field.name.clone(), json!(f));
                             }

@@ -475,3 +475,41 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 - **v6→v15 会话累计：pass 429→1,363（4.98%→15.82%，+217.7%）**。
 - **方法论教训（铁律级）**：口径变量（BOOL_STYLE/rowsort/渲染器）必须与功能变量同批入账对拍，否则 A/B 数字与全量账本不可比，反向制造"共享模式回归"假疑云（本次追查 ~1h）。
 - **v 系跑批口径自此修正**：PG regress 全量一律 `SLT_BOOL_STYLE=tf`（v16 起）。
+
+### 2026-10-17 夜 批 I 落地：jsonb 长尾标量件 + each/array_elements 族 UDTF（jsonb.slt 254→310，tf 口径）
+
+**立项（批 H+ 后 fingerprints 全量聚类定矿位）**：extract_path 族 24 / contains 函数面 14 / each 族 UDTF ~20 / delete 8 / array_length 4 / build_array+零参 build_object 5。
+
+**交付**：
+- **标量件八 UDF**（jsonb_functions.rs）：`jsonb_contains`（函数名形态，与改写层 json_contains 同义）、`jsonb_contained`（操作数交换 ≡ `<@`，:1660-:1690 锚）、`jsonb_extract_path(_text)` 变参（复用 parse_path/navigate，`0::text` 数字段、负下标同 `->` 口径）、`jsonb_delete`（对象键删/数组下标删双态，键缺失原样 :4660-:4680 锚）、`jsonb_delete_path`（递归剥路径）、`jsonb_array_length`（非数组诚实 Err——error 块契约 :2624 锚）、`jsonb_build_array`（variadic 零参合法）。json 同名经 with_aliases 收编。return_type Boolean 名单扩 contains/contained（批 D 坑防复发）。
+- **each 族双形态**：UDTF（FROM 直达——`jsonb_each(_text)` **双列** key/value 表 :1800 实锚、`object_keys` 单列、`array_elements(_text)` 单列；MemTable 模式复制批 C）+ 标量 each（SELECT 投影复合文本 `(f1,"[1, 2, 3]")`，CSV 引号转义 :1785/:1792 锚）。**SRF 归一名单只收 array_elements 族**——each 族投影期望是单列复合文本，归一成 FROM 双列表反而破坏期望。
+- **顺带**：`json_scalar_to_text` 容器子值出口挂 PG 渲染器（`->>` 数组/对象子值 `", "` 空格差 :1349/:1354/:1509 三锚）。
+
+**踩坑实录（Arrow List 语义，1.5h）**：`ScalarValue::List(arr)` 的 `arr.len()` 是**行数**不是元素数——单行多元素（debug `List([c, a])` 实锤）按行取 `value(0)` 拿到内层数组再 `try_from_array(_, 0)` 只得首元素（`?| ARRAY['c','a']` 判 f 的根因，批 H+ 残留 3 条值差在此收口）。修 `list_array_strings`：单行时下探 `values()` 平面取全元素。教训：**手造 ScalarValue 测试形态与 DF 实际到达不符（第一版 List(List) 构造双向跑偏），单测必须走 SessionContext 真链**（`exists_any_real_df_path` 锚测试）。
+
+**A/B（tf 口径三文件）**：jsonb.slt 254→**310（+56）**、jsonb_jsonpath 251 持平、json.slt 45→51（+6，extract_path 同名面；`->>` 渲染口径波及 json 面 -5 已并入净账）。sql-compat 89/89 绿。
+
+### 2026-10-17 深夜 批 J 落地：jsonb cast 规范化 + set/insert 深路径 + @> 数值相等性（jsonb.slt 310→327+，tf 口径）
+
+**立项（批 I 后 SLT_MAX_ENTRIES_PER_FILE=400 全量明细聚类）**：`'...'::jsonb` 裸字面量 54（mm 34 + exec 20）/ jsonb_set+insert 残差 35 / contains 10 / to_jsonb(timestamp·infinity) 7。
+
+**交付**：
+- **`jsonb_normalize` UDF**（`'...'::jsonb` cast 规范化）：PG jsonb 存储语义 = parse + 规范化渲染（`\u0024` 转义解码/键序空格重排），json 型**透传不包**（json_encoding.slt:91 vs :96 双向锚——json 保原文 / jsonb 规范化，json_encoding pass 10→12 mm 2→0）。剥除点分叉在 df_jsonop：cast 目标 jsonb **且内层是字面量**才包（列引用不包——防全表逐行 normalize 执行面塌陷）；TypedString `jsonb 'x'` 前缀形态同待遇。jsonb.slt 310→315。
+- **set_path 两处根修**：①`Index` 负下标从尾数（`{b,-1}` 替换尾元素 :4774 锚；此前直接 Err）+ **越界不建不扩**（此前 `while len<=idx` Null 填充产出 `[NULL,...]` 垃圾值 :4779 实锤——PG 语义越界即路径不可达原样返回）；②`Key` 臂中间段是**数组**时保留导航（此前 `!entry.is_object()` 强转 `{}` 毁型——`{b,-1}` 走不进数组，负下标锚首跑失败暴露）。
+- **`jsonb_insert` 数组元素位**：路径末端指元素时插入语义（`{a,1}` 下标 1 前插；`insert_after=true` 后插 :5015/:5025 双锚；此前 4 参从简尾插不生效）。`navigate_mut` 可变导航同构辅助。**API 踩坑**：`slice::split_last` 返回 `(末元素, 前导切片)`——与 split_first 绑定序相反，首版 `(init, last)` 写反编译器 E0308 拦下（横切注释已留）。
+- **`@>` 数值域相等**：PG jsonb 数值统一 numeric——`25 == 25.0`（:3358/:3363 计数 2 锚）；serde Number 整/浮表示互不相等，`json_deep_contains` 标量臂改 `as_f64` 归一比较。
+- **`jsonb_set_lax` 别名**（:4965 族 3 exec）：第 4 参语料全简形态，与 set 同构 with_aliases 收编；深 lax 语义（null_value_treatment 四态）挂账。
+
+**验证**：批 J 锚测试 4（normalize/set 深路径/insert 数组位/数值相等）+ 存量全绿，sql-compat 93/93；json.slt 51 / jsonb_jsonpath 251 零倒退。jsonb.slt 310→315（normalize）→**327**（set/insert/lax/数值域）。
+
+**残差（下波候选）**：to_jsonb(timestamp/infinity) 7 条（exec——timestamptz 无穷面，日期域）；`other` mm 37 条待下次聚类；jsonb_each SELECT 投影复合文本面 2 条（PG SRF 复合值单元格 SLT 表达力缺口，挂账族）。
+
+### 2026-10-18 凌晨批 I 落地：float8 双缺陷根修（引擎 INSERT trim + runner float8out 渲染）+ 新挂死炸弹登记
+
+**缺陷 1（引擎，insert 路径）**：带前后空白的数字字面量 INSERT 后读回全 NULL——`INSERT INTO t(f1) VALUES ('    0.0   ')`，裸 `SELECT ' 1.5 '::float8` 却正确。根因双处：`insert_main.rs` 矫正层与 `bitcask_backend/utils.rs hashmap_to_row` coerce 分支都用 `s.parse::<f64>()`，Rust parse 不 trim，PG cast 语义先剥空白。修：两处 `s.trim().parse()`。回归锚 3 件（f64_trim_coerce_tests：带空白转 0.0 / -INF 直产 -inf（Rust parse 认 INF，与 2026-09-13 infinity_test 契约一致）/ 垃圾串不变 F64）。f8t2（TEMP 表 + 三条带空白 INSERT）修复前 3 行全 NULL → **100%**。
+
+**缺陷 2（runner 渲染）**：Tf 模式 Float64 列无专属渲染——sqlite_real_fmt 15 位底盘输出 `-12345678901234.0e+200`（尾数无小数点、指数未归一）。修：float8out = shortest 尾数（Rust `{:e}`）+ %g 式判域（指数 < -4 或 ≥ 15 → `d.ddde±X`，否则定点 `{}`）。原型全形态对齐语料（0 / -34.84 / -1004.3 / 1e+15 / 3e+37 / 1.2345678901234e±200）。f8repro 5 行 INSERT 完整链 **100%**（修复前 mismatch 3）。
+
+**新挂死炸弹（登记，挂死族专项）**：`SELECT '10e400'::float8`（上溢 inf 的字符串 cast）单语句 60s 硬杀带走 runner（stmt_timeout_hard + file_runner_lost，float8.slt:34）——与 gin/identity/fast_default 同族新形态；setup+float8 双文件必炸、v15 全量 seg1 未触发（跨文件状态差异改变触发路径，同族漂移特征）。
+
+**待办**：float8.slt 全文件 A/B 与 v16 全量账本等 df_jsonop.rs（同事 WIP feature 门后 E0308）收口后补——engine/runner 侧修复已独立验证（f8t2/f8repro 双 100%）。

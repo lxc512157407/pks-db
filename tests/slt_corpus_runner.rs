@@ -770,9 +770,35 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                         }
                     } else {
                         let arr = as_primitive_array::<Float64Type>(col.as_ref());
+                        // Tf（PG）模式：float8out = shortest round-trip 尾数 +
+                        // %g 式判域（指数 < -4 或 ≥ 15 → 科学计数法 d.ddde±X，
+                        // 否则定点）——f8repro/f8t2 最小复现定案（2026-10-17）：
+                        // · sqlite_real_fmt 15 位底盘输出 -12345678901234.0e+200
+                        //   （尾数无小数点、指数未归一）；纯 {:e} 又把 -1004.3
+                        //   渲染成 -1.0043e+3（PG 对短数用定点）。
+                        let pg_style = matches!(bool_style(), BoolStyle::Tf);
                         for i in 0..arr.len() {
                             let cell = if arr.is_null(i) {
                                 "NULL".to_string()
+                            } else if pg_style {
+                                let v = arr.value(i);
+                                if v == 0.0 {
+                                    if v.is_sign_negative() { "-0".into() } else { "0".into() }
+                                } else {
+                                    // Rust {:e} 尾数即 shortest（round-trip）；
+                                    // 指数判域后择形（原型 /tmp/fmt2.rs 全形态
+                                    // 对齐语料：0/-34.84/-1004.3/1e+15/3e+37/
+                                    // 1.2345678901234e±200）
+                                    let sci = format!("{v:e}");
+                                    let (m, e) = sci.split_once('e').expect("{:e} 必有 e");
+                                    let exp: i32 = e.parse().expect("指数必为整数");
+                                    if exp < -4 || exp >= 15 {
+                                        if exp < 0 { sci } else { format!("{m}e+{exp}") }
+                                    } else {
+                                        // 定点域：Display 同为 shortest 且无 e 展开
+                                        format!("{v}")
+                                    }
+                                }
                             } else {
                                 sqlite_real_fmt(arr.value(i))
                             };
