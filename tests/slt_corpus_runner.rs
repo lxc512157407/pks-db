@@ -782,13 +782,23 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                                 "NULL".to_string()
                             } else if pg_style {
                                 let v = arr.value(i);
-                                if v == 0.0 {
+                                if v.is_nan() {
+                                    // PG 口径 NaN（sqlite_real_fmt Tf 分支同款）
+                                    "NaN".to_string()
+                                } else if v.is_infinite() {
+                                    if v > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
+                                } else if v == 0.0 {
                                     if v.is_sign_negative() { "-0".into() } else { "0".into() }
                                 } else {
                                     // Rust {:e} 尾数即 shortest（round-trip）；
                                     // 指数判域后择形（原型 /tmp/fmt2.rs 全形态
                                     // 对齐语料：0/-34.84/-1004.3/1e+15/3e+37/
-                                    // 1.2345678901234e±200）
+                                    // 1.2345678901234e±200）。
+                                    // ⚠ 非有限值不可走到这：inf 的 {:e} 是
+                                    // "inf"（无 'e' 字符）——split_once expect
+                                    // panic 曾被 BATCH-86 池化装置当挂死 60s
+                                    // 硬杀（'10e400'::float8 + tf 单语句最小对
+                                    // 实锚，2026-10-18 晨定案）
                                     let sci = format!("{v:e}");
                                     let (m, e) = sci.split_once('e').expect("{:e} 必有 e");
                                     let exp: i32 = e.parse().expect("指数必为整数");

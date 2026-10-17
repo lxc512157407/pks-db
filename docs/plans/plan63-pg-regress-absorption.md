@@ -559,3 +559,13 @@ exit "$__zcode_status"
 **缺陷 3（拒行）**：上一刀 trim 后坏数字串（`'5.0.0'`/`'5 . 0'`/`'- 3'`/`'123  5'`）parse 仍失败 → 静默落库成 F64 列字符串，读侧变 NULL 假行（f8t5 复现：4 条 PG 必拒的 INSERT 全入表 count=4，期望 0；float8.slt L188 "13 行 8 NULL" 之谜的主体即此）。根修：`insert_main.rs` 矫正层 parse 失败 → `PksError::ValidationError("invalid input syntax for type double precision")` 拒行（对齐 PG 报错文案）；inf/nan 家族 Rust parse 本身认（大小写不敏感），`Ok(非有限)` 分支保留字符串走 hashmap_to_row 直产 F64(±inf)——2026-09-13 infinity_test 契约不破坏。回归锚 3 件（executor f64_string_cast_tests：带空白入列 / 四种坏串全拒且零假行 / INF/-INF 直产无穷）。验证：f8t5 100%、mysql 冒烟白赚 `'2.0.'`/`'.'` 两条正确拒行、bitcask lib 1102 全绿、float8 渲染/trim/拒行三刀后 float8.slt 独立复跑 52 pass/34 mm（v15 60/16 的 delta 为渲染形态修正——旧账里 8 NULL 假行"pass"实为错误通过）。
 
 **挂死定性修正（诚实自纠）**：`'10e400'::float8` L34 挂死为**不稳定复现**——hang18/19/20（同内容 zz 文件×2 + 真名×1，02:37 新二进制）三次完整跑完 0 硬杀；f8final（03:0x 同二进制）同位置又挂。同二进制一过一挂 = 炸弹族"随机文件大额瞬态分配"定性成立（跨轮内存布局改变触发路径），非语句/文件名确定性缺陷。挂死专项（gin/identity/fast_default/float8 四案）继续挂账，排查方向维持"内存水位监控 + 分配溯源"。
+
+### 2026-10-18 晨批 I 终稿：'10e400' 挂死真相 = 渲染层 panic 回归（自纠三次的完整链）
+
+**真相**：L34 "挂死"既非引擎缺陷也非炸弹族随机触发，而是**批 I 渲染刀引入的 panic 回归**——Tf 分支 `format!("{:e}", inf)` 输出 `"inf"`（字符串里没有 'e' 字符），`split_once('e').expect("必有 e")` panic；BATCH-86 池化装置把 worker panic 当同步阻塞挂死处理（60s 硬杀 + runner 遗失），表象与炸弹族完全同形。
+
+**为什么自纠三次才定位**（方法论沉淀）：①首判"不稳定复现"（zz 文件名三次过、真名三次挂）——实际过/挂两组的唯一差异是**跑批命令带没带 `SLT_BOOL_STYLE=tf`**（bisect 时顺手写的命令丢了该 env，对照组被无声污染）；②次判"夜巡并发相关"（空窗过、并发挂）——时间巧合；③最小对实验（`'34.5'::float8`+tf 秒过 vs `'10e400'::float8`+tf 100% 挂，单语句级）才钉死变量。**教训：bisect 期间的对照命令必须逐 env 对齐，env 差异的对照组比没有对照更误导。**
+
+**修**：Tf 分支前置非有限分流（NaN→`NaN`、±inf→`Infinity`/`-Infinity`，与 sqlite_real_fmt Tf 口径一致），有限值才走 `{:e}` 判域。注释标注 panic 陷阱防复发。
+
+**float8.slt 终账（三刀全生效：trim/拒行/渲染+panic 修复）**：109 q → **78 pass / 8 mm / 23 exec_err（71.6%）**，v15 基线 70/16（其中含 NULL 假行错收的 pass）——净 +8 pass、mm 减半，全程零硬杀。残余 8 mm 为 `power(-inf)` 布尔/`exp(ln())` 精度真值差，另批矿。
