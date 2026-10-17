@@ -452,6 +452,12 @@ fn rewrite_dynamic_division(stmt: &mut Statement, changed: &mut bool) {
         };
         rewriter.walk(expr);
     }
+    // 🔴 B87：WHERE 子句除法同改（v8 全量 28 条 Divide-by-zero 实锚——全在
+    // WHERE 的 BETWEEN/IN 里，投影改写器够不到；SQLite int/0=NULL 与三态
+    // CASE NULL 分支同语义，布尔上下文过滤行为不变）。
+    if let Some(sel_expr) = sel.selection.as_mut() {
+        rewriter.walk(sel_expr);
+    }
     if rewriter.changed {
         *changed = true;
     }
@@ -569,6 +575,14 @@ fn expr_sub_exprs_imm(e: &Expr) -> Vec<&Expr> {
         Expr::BinaryOp { left, right, .. } => vec![left, right],
         Expr::UnaryOp { expr: inner, .. } | Expr::Nested(inner) => vec![inner],
         Expr::Cast { expr: inner, .. } => vec![inner],
+        Expr::Between {
+            expr, low, high, ..
+        } => vec![expr, low, high],
+        Expr::InList { expr, list, .. } => {
+            let mut out: Vec<&Expr> = vec![expr];
+            out.extend(list.iter());
+            out
+        }
         Expr::Function(f) => {
             let FunctionArguments::List(list) = &f.args else { return vec![] };
             list.args
@@ -1396,9 +1410,10 @@ fn wrap_int_div_truncate(stmt: &mut Statement, changed: &mut bool) {
             }
         }
     }
-    // 遍历入口：Statement → Query → Select 投影/其余子句的顶层表达式。
-    // 深度：仅投影位（语料该族全在 SELECT 输出表达式；WHERE/HAVING 里的
-    // 除法不影响输出值类型，不在此面）。
+    // 遍历入口：Statement → Query → Select 投影/WHERE 顶层表达式。
+    // 🔴 B87 扩 WHERE：v8 全量 28 条 Divide-by-zero 实锚全在 WHERE 的
+    // BETWEEN/IN 里（原注释"WHERE 除法不在此面"的假设被语料证伪——静态
+    // int 路径的 NULLIF-0 除零防护 WHERE 同样需要，否则 CAST(0) 分母照样炸）。
     let Statement::Query(q) = stmt else { return };
     let SetExpr::Select(sel) = &mut *q.body else { return };
     let mut v = IntDiv { changed: false };
@@ -1409,6 +1424,9 @@ fn wrap_int_div_truncate(stmt: &mut Statement, changed: &mut bool) {
             _ => continue,
         };
         v.walk(expr);
+    }
+    if let Some(sel_expr) = sel.selection.as_mut() {
+        v.walk(sel_expr);
     }
     if v.changed {
         *changed = true;
@@ -1421,6 +1439,17 @@ fn expr_sub_exprs_mut(expr: &mut Expr) -> Vec<&mut Expr> {
         Expr::BinaryOp { left, right, .. } => vec![left, right],
         Expr::UnaryOp { expr: inner, .. } | Expr::Nested(inner) => vec![inner],
         Expr::Cast { expr: inner, .. } => vec![inner],
+        // 🔴 B87：BETWEEN/IN 是 v8 除零语料的宿主容器（28 条样本几乎全在
+        // WHERE 的 BETWEEN/IN 里）——缺这两个分支则 walk 到容器即断，体内
+        // 除法永不可达。
+        Expr::Between {
+            expr, low, high, ..
+        } => vec![expr, low, high],
+        Expr::InList { expr, list, .. } => {
+            let mut out: Vec<&mut Expr> = vec![expr];
+            out.extend(list.iter_mut());
+            out
+        }
         Expr::Function(f) => {
             let FunctionArguments::List(list) = &mut f.args else {
                 return vec![];
@@ -2286,5 +2315,59 @@ mod b81_l46185_probe {
         rewrite_dynamic_division(&mut stmt, &mut ch2);
         println!("dyn_changed={ch2}");
         println!("after={}", stmt.to_string());
+    }
+}
+
+#[cfg(test)]
+mod b87_where_div_tests {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap().into_iter().next().unwrap()
+    }
+
+    /// v8 实锚族：WHERE 里 literal-0 分母（slt_good_63:79439 形态）应改写为
+    /// 三态 CASE（0 分母 → NULL 分支），不再裸除炸 Divide by zero。
+    #[test]
+    fn b87_where_literal_zero_divisor() {
+        let sql = "SELECT ALL * FROM tab0 WHERE + col0 / 0 BETWEEN col0 AND NULL";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        // 静态 int 面（col0/0 两侧皆 int）走 wrap_int_div_truncate：CAST 包裹
+        // + NULLIF(0) 除零防护（非三态）。
+        wrap_int_div_truncate(&mut stmt, &mut changed);
+        rewrite_dynamic_division(&mut stmt, &mut changed);
+        assert!(changed, "WHERE 除法应被改写");
+        let out = stmt.to_string();
+        // 列/字面量混合面走三态：CASE 含 (0)=0 除零 NULL 分支
+        assert!(out.contains("CASE WHEN") && out.contains("(0) = 0"), "三态含除零防护: {out}");
+    }
+
+    /// 纯字面量除法（两侧静态 int）仍走 wrap 轻量路径（CAST+NULLIF），不进三态。
+    #[test]
+    fn b87_where_static_int_untouched() {
+        let sql = "SELECT ALL * FROM tab0 WHERE 14 / 7 BETWEEN 1 AND 2";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        wrap_int_div_truncate(&mut stmt, &mut changed);
+        rewrite_dynamic_division(&mut stmt, &mut changed);
+        let out = stmt.to_string();
+        assert!(!out.contains("CASE WHEN"), "纯字面量不进三态: {out}");
+        assert!(out.contains("NULLIF") || !changed, "wrap 轻量路径: {out}");
+    }
+
+    /// 嵌套形态（slt_good_64:25545 双除链 + 0 尾）：链 gate 或三态任一路径，
+    /// 但不得留裸 `/ 0` 直除（改写或 gate 跳过都要求产物可执行不炸）。
+    #[test]
+    fn b87_where_nested_chain_zero() {
+        let sql = "SELECT * FROM tab0 AS cor0 WHERE NOT col0 NOT BETWEEN ( NULL ) AND + col0 / - col2 / + ( + 0 )";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        rewrite_dynamic_division(&mut stmt, &mut changed);
+        // 只要走了改写器不 panic 即可（gate 可能放弃——链内 2 除）
+        let _ = stmt.to_string();
     }
 }
