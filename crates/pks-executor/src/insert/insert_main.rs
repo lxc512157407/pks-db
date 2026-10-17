@@ -433,12 +433,27 @@ impl DsqpExecutor {
             for field in &entity.fields {
                 if field.field_type == crate::entity::field::FieldType::F64 {
                     if let Some(Value::String(s)) = values.get(&field.name) {
-                        // PG cast 语义：数字文本前后空白合法（float8.slt 实锚
-                        // `'    0.0   '` 入列应得 0；Rust parse 不 trim，未
-                        // 矫正的字符串落库读侧全 NULL——2026-10-17 v15 矿）
-                        if let Ok(f) = s.trim().parse::<f64>() {
-                            if f.is_finite() {
+                        // PG cast 语义（float8.slt 实锚，2026-10-18 两刀）：
+                        // ①前后空白合法（'  0.0 ' → 0；Rust parse 不 trim）；
+                        // ②parse 失败 = 非法数值文本（'5.0.0'/'5 . 0'/
+                        //   '- 3'/'123  5'）必须**报错拒行**——曾静默落库
+                        //   成 F64 列字符串，读侧变 NULL 假行（f8t5 复现
+                        //   count=4，PG 应 0 行）。注意 INF/NaN 家族 Rust
+                        //   parse 本身认（inf/nan 大小写不敏感），is_finite
+                        //   分流保 2026-09-13 infinity_test 契约。
+                        match s.trim().parse::<f64>() {
+                            Ok(f) if f.is_finite() => {
                                 values.insert(field.name.clone(), json!(f));
+                            }
+                            Ok(_) => {
+                                // inf/nan：保留字符串走 hashmap_to_row 直产
+                                // CompactValue::F64(±inf)/NaN（JSON 中转折叠 null 绕开）
+                            }
+                            Err(_) => {
+                                return Err(PksError::ValidationError(format!(
+                                    "invalid input syntax for type double precision: \"{s}\" ({}.{}",
+                                    req.table, field.name
+                                )));
                             }
                         }
                     }
@@ -557,5 +572,111 @@ mod insert_write_keys_tests {
             e.insert_write_keys(&req).is_empty(),
             "非 i64 主键不可提取 → 保守排队"
         );
+    }
+}
+
+// ═══ F64 列字符串值 PG cast 契约（plan63 批 I，2026-10-18）═══
+// 三态：带空白数字串矫正入列 / 坏数字串报错拒行 / inf-nan 保字符串走读侧归一。
+// 实锚 float8.slt（'  0.0 ' 得 0；'5.0.0' 拒行）与 DuckDB infinity_test
+// （'INF' 直产 F64(inf) 绕开 serde_json 非有限折叠）。
+#[cfg(test)]
+mod f64_string_cast_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn executor_f64() -> DsqpExecutor {
+        let storage = Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
+        let e = DsqpExecutor::new(storage);
+        e.entity_graph.insert(
+            "f8".into(),
+            crate::entity::EntityDef {
+                table_name: "f8".into(),
+                fields: vec![
+                    crate::entity::FieldDef {
+                        name: "id".into(),
+                        field_type: crate::entity::FieldType::I64,
+                        primary_key: true,
+                        auto_increment: true,
+                        ..Default::default()
+                    },
+                    crate::entity::FieldDef {
+                        name: "v".into(),
+                        field_type: crate::entity::FieldType::F64,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+        let _ = e.storage.create_table(&e.entity_graph.get("f8").unwrap());
+        e
+    }
+
+    #[test]
+    fn padded_numeric_string_inserts_as_number() {
+        let e = executor_f64();
+        let req = DsqpRequest {
+            operation: crate::protocol::operation::DsqpOperation::Insert,
+            table: "f8".into(),
+            data: serde_json::json!({"id": 1, "v": "    0.0   "}),
+            ..Default::default()
+        };
+        assert!(e.execute_insert(&req).is_ok(), "带空白数字串应按 PG cast 矫正入列");
+        let rows = e.storage.scan("f8").unwrap();
+        assert!(
+            matches!(rows[0].values[1], pks_common::value::CompactValue::F64(f) if f == 0.0),
+            "落库形态应为 F64(0.0)，got {:?}",
+            rows[0].values[1]
+        );
+    }
+
+    #[test]
+    fn garbage_numeric_string_is_rejected() {
+        let e = executor_f64();
+        for bad in ["5.0.0", "5 . 0", "    - 3", "123           5"] {
+            let req = DsqpRequest {
+                operation: crate::protocol::operation::DsqpOperation::Insert,
+                table: "f8".into(),
+                data: serde_json::json!({"id": 1, "v": bad}),
+                ..Default::default()
+            };
+            let r = e.execute_insert(&req);
+            assert!(
+                r.is_err(),
+                "坏数字串 {bad:?} 必须拒行（PG invalid input syntax），got ok"
+            );
+        }
+        let rows = e.storage.scan("f8").unwrap();
+        assert!(rows.is_empty(), "拒行后表应无假 NULL 行，got {} 行", rows.len());
+    }
+
+    #[test]
+    fn inf_string_bypasses_rejection() {
+        // DuckDB infinity_test 契约（2026-09-13）：'INF'/'-INF'/'NaN' 保字符串
+        // 落库，读侧归一直产 F64(±inf)——不能被坏串拒行误伤
+        let e = executor_f64();
+        for (i, (s, expect)) in [("INF", f64::INFINITY), ("-INF", f64::NEG_INFINITY)]
+            .into_iter()
+            .enumerate()
+        {
+            let req = DsqpRequest {
+                operation: crate::protocol::operation::DsqpOperation::Insert,
+                table: "f8".into(),
+                data: serde_json::json!({"id": i as i64 + 1, "v": s}),
+                ..Default::default()
+            };
+            assert!(e.execute_insert(&req).is_ok(), "{s} 不应被拒（非有限家族）");
+            let rows = e.storage.scan("f8").unwrap();
+            // scan 行序不保证插入序——按本条 id 定位（id 列在 values[0]）
+            let this = rows
+                .iter()
+                .find(|r| matches!(r.values[0], pks_common::value::CompactValue::I64(id) if id == i as i64 + 1))
+                .unwrap_or_else(|| panic!("id={} 行未落库", i + 1));
+            assert!(
+                matches!(this.values[1], pks_common::value::CompactValue::F64(f) if f == expect),
+                "{s} 读侧应归一 F64({expect})，got {:?}",
+                this.values[1]
+            );
+        }
     }
 }

@@ -553,3 +553,9 @@ exit "$__zcode_status"
 **A/B**：jsonb 336→**348（+12）**、json 54 持平（分叉回补 -1）、jsonpath 251 / json_encoding 12 零倒退；sql-compat 93/93。
 
 **json 域收官判词（批 C→L，全会话）**：jsonb 89→348、jsonb_jsonpath 0→251（98%）、json 21→54、json_encoding 10→12。可达面（函数/操作符/渲染口径/数据回填）已榨干；剩余三大块全部是登记在案的深水区/独立域——populate_record 56（CREATE TYPE 复合类型）、FTS 22（英文 stemming/停用词产品对拍）、to_record 14（DF55 UDTF 无 per-call schema 通道）+ json 原文 byte-span 面（serde 无 span，需换 span-preserving 解析器，涉及全部 json 函数重写，性价比负）。**v16 全量跑批是下一步**（本会话单文件累计预计 +150~200 pass 入账），非继续挖矿。
+
+### 2026-10-18 凌晨批 I 收口：F64 列坏串拒行（第三刀）+ 挂死定性修正
+
+**缺陷 3（拒行）**：上一刀 trim 后坏数字串（`'5.0.0'`/`'5 . 0'`/`'- 3'`/`'123  5'`）parse 仍失败 → 静默落库成 F64 列字符串，读侧变 NULL 假行（f8t5 复现：4 条 PG 必拒的 INSERT 全入表 count=4，期望 0；float8.slt L188 "13 行 8 NULL" 之谜的主体即此）。根修：`insert_main.rs` 矫正层 parse 失败 → `PksError::ValidationError("invalid input syntax for type double precision")` 拒行（对齐 PG 报错文案）；inf/nan 家族 Rust parse 本身认（大小写不敏感），`Ok(非有限)` 分支保留字符串走 hashmap_to_row 直产 F64(±inf)——2026-09-13 infinity_test 契约不破坏。回归锚 3 件（executor f64_string_cast_tests：带空白入列 / 四种坏串全拒且零假行 / INF/-INF 直产无穷）。验证：f8t5 100%、mysql 冒烟白赚 `'2.0.'`/`'.'` 两条正确拒行、bitcask lib 1102 全绿、float8 渲染/trim/拒行三刀后 float8.slt 独立复跑 52 pass/34 mm（v15 60/16 的 delta 为渲染形态修正——旧账里 8 NULL 假行"pass"实为错误通过）。
+
+**挂死定性修正（诚实自纠）**：`'10e400'::float8` L34 挂死为**不稳定复现**——hang18/19/20（同内容 zz 文件×2 + 真名×1，02:37 新二进制）三次完整跑完 0 硬杀；f8final（03:0x 同二进制）同位置又挂。同二进制一过一挂 = 炸弹族"随机文件大额瞬态分配"定性成立（跨轮内存布局改变触发路径），非语句/文件名确定性缺陷。挂死专项（gin/identity/fast_default/float8 四案）继续挂账，排查方向维持"内存水位监控 + 分配溯源"。
