@@ -294,3 +294,151 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 **会话累计（v6→v13）**：pass **+35.9%**（4.98→6.78%）、exec_err **-20%**、用户表 not found **-59.5%**、pg_* not found **-79%**、表名 only **-100%**。
 
 **ALTER INDEX ATTACH 定性（挂账）**：create_index.slt 的"397 条 CREATE INDEX ParserError"主体实为 `ALTER INDEX ... ATTACH PARTITION`（DF 只支持 RENAME；全语料 49 处：indexing.slt 34 / partition_info.slt 6 / create_index.slt 4 / tablespace.slt 4 / insert_conflict.slt 1）——分区索引挂接是 PG 分区体系深水区（我们分区索引本就未收编），**登记不修**，与 DROP 形态 218 条同入"解析面缺口"清单。下波大头确认为：CREATE INDEX 表达式形态、jsonb_path_query（批 C）、SAVEPOINT（转换器补 BEGIN 壳）。
+
+### 2026-10-16 批 C 落地：jsonb_path_* 五函数收编（jsonpath 求值器全量）
+
+**交付物**：
+- `crates/pks-sql-compat/src/jsonpath_functions.rs`（新）：PG jsonpath 词法/解析器 + 求值器 + i128 尾数+标度精确十进制 Dec（禁 f64，`:1219` `-1.7` 锚）+ PG jsonb 文本渲染器（键序=长度优先再字节序、`", "`/`": "` 分隔）+ 五 UDF 桥 + `jsonb_path_query` **表函数（UDTF）**。解析/求值/渲染非门控（handoff 决策 2 布局），UDF 桥 `datafusion-integration` 门控。
+- 接线：`lib.rs` 模块声明（无 cfg）；`functions.rs` 五包装器 + 覆盖率测试表 5 行；`external.rs` 五 `register_udf` + 一 `register_udtf`；`df_jsonop.rs` 三扩展——①`jsonb_path_*` 命名参数剥壳（`silent =>`/`vars =>` → 位置参，DF55 `resolve_function_arguments` 跳参即 `Missing required parameter` 必炸，剥壳后 UDF 按第 3 参值类型判别）；②SELECT 投影单表达式 `jsonb_path_query(...)` 归一为 `FROM jsonb_path_query(...)`（SRF 多行展开）；③needs 前置检查扩展。
+- 测试：jsonpath_functions 单测 14（Dec 精确运算/渲染键序/递归 `**`/filter 三值/`+$` silent 截断/starts 序列双模式/五函数契约/vars 语义）；df_jsonop 单测 +5（剥壳 2 / SRF 归一 1 / 非 SRF 不动 2）。
+
+**验证数字**（`SLT_CORPUS_DIR=corpus/pg-regress-slt-norm SLT_FILES=jsonb_jsonpath.slt SLT_BOOL_STYLE=tf cargo test --test slt_corpus_runner --features sql-full`）：
+
+| 轮 | 全文件 queries | 契约面（cases 330 块） |
+|---|---|---|
+| 首跑（五 UDF 落地） | pass 92 / mismatch 27 / exec 137 | — |
+| +表函数 + SRF 归一 | pass 112 / mismatch 17 / exec 127 | — |
+| +starts 序列语义 + 语料 rowsort 修正 | **pass 126 / mismatch 3 / exec 127（49.2%）** | **263/330 = 79.7%** |
+
+**契约面四段**：query **118/165**、statement error **69/69（100%）**、statement ok **55/75**、match **21/21（100%）**。
+
+**剩余 67 条失败 = 全部登记缺口（零非缺口失败）**：
+- `.datetime()` 族 + `_tz` 变体 **58**（决策 6 深形态不实现；error 块全绿、silent 可救面已绿；含 `:2172` datetime 比较 + `::jsonpath` cast）；
+- `.keyvalue()`（非空对象）**4**（PG byte-offset id 需二进制偏移对齐）；
+- `like_regex` 引擎语义差 **2**（`:1568`/`:1588` 的 `\b` 词边界与 PG ARE 不同；Rust regex best-effort，决策 7 本列为不做面）；
+- `:807`/`:831` 的 `values (jsonb 'true')` 前缀 cast **2**（`jsonb 'x'` TypedString 未剥壳，与 @? 面同根）；
+- `jsonb_build_object` + `unnest WITH ORDINALITY` **1**（`:2397`）。
+
+**非契约面登记**：`jsonb @?` / `@@` 操作符面 **97 块失败**（78 `jsonb 'x'` 前缀 cast + 15 `jsonb_path_query_tz` + 4 @@）——**不在批 C 契约**（cases 仅五函数），且 @? 的"错误全吞→f"语义与函数面 silent 泾渭（`:124` error vs `:114` ok 实锚）。如需收编建议独立批次：求值器可直接复用，最小增面 = 全吞包装 UDF + TypedString 剥壳 + `@?`/`@@` 操作符改写。
+
+**语料修正（重要）**：`corpus/pg-regress-slt-norm/jsonb_jsonpath.slt` 的 **23 个多行 rowsort 块 pinned 未按 crate`rows.sort_unstable()` 字节序排列**（crate 只排 actual、pinned 假定已排——runner :1425 契约）；修正 = 仅行序重排（multiset 断言通过、行号不变、cases 锚点不漂）。**全语料扫描 116 文件存在同类未排块**（window.slt 154 / geometry.slt 129 / inet.slt 33 …；v7 残差 24 条同源族）——**转换器（plan41 W1-2d v2）应按 crate 序补排序**。本地修正版备份 `%TEMP%\jsonb_jsonpath.slt.bak`（corpus/ 在 .gitignore，修正无 git 轨迹）。
+
+**关键语义决策（实现实证，handoff 决策之外的补充）**：
+1. **starts with / like_regex 双模式**：裸谓词位 any-T 聚合（`:1519` 保留数组）；`is unknown` 走序列模式任一 U → true（`:1514`）——两条锚点同时约束，单向聚合必错其一。
+2. **silent = 前缀截断**：软错误返回已产出前缀（`:2237` strict `$[*].a` silent → `1`）；`$var` 未定义硬错不救（`:2193`）。
+3. **比较操作数软错 → Unknown**（`:970` 除零丢项）；strict 结构错在比较/filter 上下文被吞（`:1239` strict 空集 → null），裸路径才抛（`:415`）。
+4. **SRF 缺口归零**：决策 4 的"~50 块 SRF 不可达"经 UDTF + SRF 归一后**全部可达**（仅 `:807` 族 FROM+非字面量参数残留）。
+5. **vars 数组包装**：单元素对象数组解包（`:500` 锚）；非对象标量 `'1'` → error（`:495`）。
+
+### 2026-10-16 批 D 落地：`jsonb @?` / `@@` 操作符面 + TypedString 剥壳 + `_tz` 别名
+
+**交付物**（`df_jsonop.rs` 三扩展 + `jsonpath_functions.rs` 增件 + 注册 2 内部 UDF）：
+- **TypedString 剥壳**：`jsonb 'x'` 前缀字面量 → 裸字符串 `'x'`（`@?` 面 78 块 `Unsupported SQL type JSONB` 指纹全消；`strip_json_typed_string`，与 cast 剥除同白名单）。
+- **`@?` / `@@` 操作符改写** → 内部 UDF `jsonpath_op_exists` / `jsonpath_op_match`（**吞软错**口径：strict 结构错/下标溢出/算术错全吞成 f/NULL，未定义变量硬错照报——PG16 `:99`/`:114`/`:159` 空输出 + `:486` error 实锚）。**不能复用函数面 silent**：silent=前缀截断（`:2237`），@? 只看存在性——首版误用 silent=true 被第七轮 A/B 抓出（`@? '-$[*]'` 在首错元素截断 → f，期望 t）。
+- **`jsonb_path_query_tz` 别名**：with_aliases 零包装（15 块 Invalid function 消）。
+- 一元序列算术双位语义：顶层直查严格（`+$` on `[1,"2",3]` error `:1012`）；谓词/存在性 lax 位**错误元素丢弃存活继续**（`@? '-$[*]'` → t `:1037`，PG16 .out 对拍实锚）；strict 位整体 error（`:1048`）。
+- 序列比较 lax/strict 分位：lax any-T（`:174` `[1,2,3] >= [3,4,"5"]` → t）、strict U 优先（`:179` 同数据 → f）。
+
+**批 D A/B（jsonb_jsonpath.slt 全文件 256 query + 177 stmt）**：批 C 末（126 pass / 49.2%）→ TypedString+@?/@@+tz（197 pass / 77.0%）→ return_type 修正后定稿 **197 pass / 5 mismatch / 54 exec_err / 77.0%**；stmt ok 150。**批 C+D 合并残差（全部登记缺口，零非缺口失败）**：mismatch 5 = keyvalue 2 + like_regex 词边界 2 + datetime 1；@?/@@ 面 17 = datetime 15（缺口）+ keyvalue 2（缺口）。
+
+**踩坑实录**：①内部 op UDF 落 JsonUdf 的 name 推导 return_type 分支——`jsonpath_op_*` 未列入 Boolean 分支被推成 Utf8，DF `result_data_type == expected_type` 断言炸（第八轮首跑 pass 倒退回 126 的根因，A/B 数字敏感度立功）；②同事 duckdb_aggs.rs WIP 两次挡根包编译（E0308 窗口），期间仅做单测与 docs；③timeout 杀 cargo 后 runner 子进程残留锁 exe（LNK1104）——杀 PID 后恢复，批内两次。
+
+**DF55 命名参数实证补记**（批 C 决策 8 定案依据）：sqlparser 0.62 PksDialect（PG 基座）`silent =>` 开箱解析为 `FunctionArg::Named{operator: RightArrow}`；DF55 `resolve_function_arguments` 支持命名重排但**跳参即 Missing**——转写层剥壳是唯一正确挂点（`arguments.rs:171`）。
+
+### 2026-10-17 批 D+ 收尾：like_regex ARE 转义翻译 + jsonb_build_object
+
+- **`\b` ARE 翻译**（`:1568`/`:1588` 收）：PG ARE 的 `\b` 是**退格符**（词边界是 `\y`，PG 文档 9.7.3.3），Rust regex 的 `\b` 是词边界——`translate_are_escapes` 撞车项翻译（`\b` → `\x08`），其余透传。同款坑：`\A`/`\Z` 两侧同义保留。
+- **`jsonb_build_object` UDF**（`:807`/`:831` 收，解锁 36 行三值逻辑真值表双锚；全语料 51 处共用面——json/jsonb.slt 各 24）：key/value 交替 variadic，键序走 PG jsonb 渲染器（长度优先再字节序），NULL value → null。
+- A/B：全文件 197→**199 pass / mismatch 5→3 / stmt ok 150→152 / 77.7%**；契约面 263→**265/330 = 80.3%**（query 120、err 69/69、match 21/21）。残差全为登记缺口：keyvalue 2（@? 面）+ datetime 16（15 @? + 1 query）。
+- 运维插曲：同事直接在 runner 二进制上跑全量 sweep（无 --test-threads 参数形态，创建时间判定非本会话产物）锁 exe 三次 LNK1104——按共享纪律不杀，改走 E 盘隔离 target（`CARGO_TARGET_DIR=/e/pks-jsonpath-target`，AGENTS.md target 治理路线）构建后直跑二进制绕锁；用毕即删。
+
+### 2026-10-17 批 E 落地：rowsort 行序缺口根修（转换器 + 全语料 115 文件）
+
+**根修（转换器）**：`scripts/pg_regress_to_slt.py` 的 query 块发射原样拷 PG `.out` 原序，而 rowsort 契约（sqllogictest 0.29 `runner.rs:980`）是 crate 只排 actual、pinned 必须已按同序（行级 UTF-8 字节序）写盘——多行块全量行序 mismatch。修为多行块 `sorted(rows, key=utf8-bytes)` 后写（单行块无感）。
+
+**存量修复（norm 原地）**：115 文件的未排 rowsort 块按同序规则修复（每文件 multiset 断言：期望块排序后集合不变、行数不变、SQL 段不变——纯序变）。批 C 时手工修的 jsonb_jsonpath.slt（23 块）天然收敛。**norm 51 文件的转换器外内容（pg_input_is_valid/pg_input_error_info 系列增补块等）完整保留**——重转目录对比确认这些是批 A 时代的手工增强，不可被纯转换器产物覆盖； hence 原地修而非重转。
+
+**A/B（window.slt + int8.slt，同一二进制前后对拍）**：pass 10→**34（+24）**、mismatch 67→58。残余 mismatch 为窗口函数真值差（NULL vs 值，引擎语义缺口非行序）。
+
+**待收尾**：行序修复的全量收益需下次 v 系全量跑批入账（208 文件重跑非本批范围；按 v7 口径 116 文件 / 残差 24 条同源族，预计 mismatch 面显著收缩）。备份：`%TEMP%/norm-backup-pre-rowsort`（210 文件修复前快照）。
+
+### 2026-10-17 批 F 落地：.datetime() 族全量 + json_build_object + `_tz` SRF
+
+**交付**（jsonpath_functions.rs 内增量，~500 行）：
+- **`JVal::DateTime`**：墙钟存储（`local_us` i128 微秒 + `tz_min` + msec），Howard Hinnant civil 算法双向（负年/大年，`:2172` 年 1000000 无压力）；渲染 PG 口径（`T` 连接、缺省秒补 `:00`、`+3`→`+03:00` 规范化、`.789` 毫秒保留）；`.type()` 五名（date/timestamp±tz/time±tz）。
+- **模板解析**（`dd/mm/yyyy/HH24/MI/SS/TZH/TZM` + `"…"` 字面量段——jsonpath 字符串层已解码 `\"T\"`→`"T"`，模板 tokenizer 认裸引号段）+ **ISO 自动检测**（无参，含 `+3` 短偏移与前导空格偏移 `:2033`）。
+- **比较**：date/timestamp 族互可比（tz 还原绝对时刻）；跨 date↔time 族不可比（Unknown）。**time 族跨 tz 比较挂账**（见下）。
+- **`json_build_object`**（json 非 jsonb 口径）：插入序 + `" : "` 分隔 + 合法 JSON value 原样透传（`:1660`/`:1696`/`:1698` 锚）——与 jsonb 版（排序+`": "`+重渲染）独立 UDF。
+- **`jsonb_path_query_tz` SRF 归一**：`_tz` 同为 set-returning（`:1961` 族 8 条 SELECT 列表被标量桥截首行——A/B 抓出），SRF 名单 + UDTF 同名注册。
+
+**A/B（jsonb_jsonpath.slt）**：批 D 末 197/256 → **245/256 = 95.7%**（mismatch 6 / exec_err 5 / stmt_err 3）。轮次：datetime 落地 238 → 模板 `"T"` 修复 239 → `_tz` SRF 247* → time 比较收紧 245（*247 含 2 条 timetz 序差误收，回退后净值）。
+
+**残差 11 条（全部登记）**：`.keyvalue()` 6（byte-offset id 挂账）；timetz 跨型比较 4（`:2008`/`:2017`/`:2054`/`:2065`——**PG 语义未定案**：timetz vs time 的比较序三种假设（墙钟/绝对/字典序）均与 `==`+`>=` 双锚矛盾，需 jsonpath_exec.c 源码级对拍，值域本身正确）；`:807`/`:831` 多列投影 SRF（需 lateral 语义改造，挂账）；`:1628` 全字面量模板单点；`:2397` unnest WITH ORDINALITY（引擎缺口）。
+
+**json.slt/jsonb.slt 首跑基线**（同轮 3 文件跑）：json.slt 21/205、jsonb.slt 89/598——两大文件主体是 `json_typeof`/`jsonb_array_elements`/`->`操作符面等**未收编函数族**（build_object 只是其中一小块），下波独立批次。
+
+**运维**：cargo feature-split 缓存陈旧 rlib 事故（check 绿/test 红、错误提示指向旧 functions.rs 行号）——`touch lib.rs` 强制重建即解，无源码问题；同事 WIP（duckdb_aggs/domains）三次挡编译窗口，等待恢复，零触碰。
+
+### 2026-10-17 批 G 落地：`#>` array 路径展开 + 负下标 + PG 渲染器（json/jsonb.slt +51）
+
+**三刀**（`->`/`#>` 族操作符面，json/jsonb.slt 双文件 A/B +51 pass）：
+1. **`#> array['f4','f6']` → `'{f4,f6}'` 路径文本**（df_jsonop `array_to_path_text`）：sqlparser 的 `ARRAY[..]` 在 parse 前已被 rewrite_pgvector_ops 文本层改成 `make_array(..)` 函数——改写器**双形态识别**（Expr::Array + make_array 函数），元素须字面量（串/数/带符号），`array['f2','1']` 混合段原样。`:729`-`:749` 族 NULL 全消。
+2. **`->` 负下标从尾数**（jsonb_functions `json_get_impl`）：`[{"f1":9}] -> -1` → `{"f1":9}`（json.slt:393）；越界负下标仍 NULL。
+3. **`->`/`->>`/`#>`/`#>>` 输出挂 PG jsonb 渲染器**（`render_pg_jsonb` 跨模块导出）：serde 紧凑 `{"b":"cc"}` → PG `{"b": "cc"}`（`:531`/`:586` 空格差全消）。jsonb_functions 三个旧断言按新口径更新。
+
+**A/B**：json.slt 21→**32**、jsonb.slt 89→**129**（合计 +51，mismatch 242→191）；df_jsonop 22/22、jsonb_functions 11/11、jsonpath 18/18 全绿。
+
+**批 G 残差定性**（登记，不做）：
+- **`@>` 计数面 90 条值差 = 语料数据缺失**：testjsonb 的 COPY FROM 文件块被 plan62 T7 删除（引擎无 COPY），**表为空表**——`count(*)` 期望 15/2/1 全得 0，非实现缺陷（`@>` 本身 `:2300` 族语义经 json_contains 已可用，收编需 COPY FROM 文件能力或语料 INSERT 化，独立批次）。
+- `json_to_tsvector`/`to_tsvector`/`ts_headline` 40+ 条：全文检索族，独立功能域。
+- `json_populate_record` 族 141 条（CREATE TYPE 复合类型深水区，批 F 已登记）。
+- `json_to_record`/`jsonb_to_record` 30 条（UDTF + AS 任意列定义形态，DF UDTF 无 per-call schema，挂账）。
+- `json_typeof`/`to_json`/`row_to_json`/`jsonb_strip_nulls`/`json_object` 等 ~60 条：**批 G+ 候选**（标量函数族，实现面小）。
+- ParserError 33 条 `found: ?`：`?` 操作符（jsonb 键存在）与 jsonpath 语法冲突面。
+
+### 2026-10-17 批 G+ 落地：json/jsonb 标量函数族七件 + set/insert PG 渲染（+49）
+
+**七函数**（jsonb_functions.rs，json.slt/jsonb.slt ~70 条面）：
+- `jsonb_typeof`/`json_typeof`（with_aliases 同义双名，:966-:1036 六名锚）；
+- `to_json`/`to_jsonb` 标量面（JSON 文本原样 / 非 JSON 字面量化 / 数值布尔承载；timestamp 面在改写层已剥为文本）；
+- `json_strip_nulls`/`jsonb_strip_nulls`（对象 null 键递归删、数组 null 保留 :3397 锚；json 紧凑 / jsonb PG 渲染双口径）；
+- `json_object`/`jsonb_object`（PG 数组文本解析：引号元素剥引号、嵌套 `{{..},{..}}` 深度计数；值是 text 数组成员→**纯字符串承载** `"1"` 非 JSON 数字 :1181 锚；json `" : "` 插入序 / jsonb PG 键序）；
+- `jsonb_pretty`（4 空格/层 PG 缩进；**3 条挂账**——SLT 期望块是 psql `+` 续行多行形态，单值多行单元格表达力缺口）。
+
+**顺带**：`jsonb_set`/`jsonb_insert` 全部出口（含原样返回路径）挂 PG 渲染器——`:3721`-`:3766` 族 8 条键序/空格差全消。
+
+**A/B**：json.slt 32→43、jsonb.slt 129→**167**（合计 161→**210，+49**；mismatch 194→186）。jsonb_functions 15/15（plan62 5 断言按 PG 口径更新）、batch_gplus 4/4 绿。
+
+**批次累计（plan63 批 C→G+，json 域四文件）**：jsonb_jsonpath 245/256=95.7%；json.slt 21→43；jsonb.slt 89→167。
+
+### 2026-10-17 批 E~G+ 全量入账：v14 四段+两补段（机器空闲窗口跑批）
+
+**跑法（与 v13 同口径：`corpus/pg-regress-slt-norm` + `SLT_SHARED_CATALOG=1`，不设 BOOL_STYLE，四段清单复用 v13 台账"文件集"行）**：seg1 95 文件 @all 顺跑到 watchdog 熔断（与 v13 同位：join.slt 后，v13 也停在 json.slt 前 95 个）→ seg1b 补 `00_test_setup+join_hash+json`、seg1c 补 `00_test_setup+join`（join.slt 在 seg1 半截账 pass 0/stmt_ok -374 是熔断伪影，补段完整账对拍 v13 同文件无回归）→ seg2~4 复用 v13 清单。台账：`target/slt-ledger-pgregress-v14-seg{1,1b,1c,2,3,4}/`（unix 1792223443~1792223988）。`rangetypes.slt`/`window.slt` 两文件 `oom_test_skipped`（is_dangerous_sql ≥10⁹ 行生成器，v13 同口径跳过），实际覆盖 208/208。
+
+**v14 总账（五段去重合并，00_test_setup 计 1 份）**：
+
+| 指标 | v13 (10-12) | v14 (10-17) | Δ | 归因 |
+|---|---|---|---|---|
+| pass | 581 / 6.78% | **922 / 10.69%** | **+341 / +58.7%** | 批 C~G+ json 域 +263（jsonpath 0→160 / jsonb 31→110 / json 17→41）；批 E rowsort 布全语料（int8 +22 / collate +15 / int4 +7 等十余文件 pass↑=mm↓等量） |
+| mismatch | 2,487 | 2,516 | +29 | json 域真值释放（mm 转换中的 pass 净增），int8/collate 等行序族 mm 净减 |
+| exec_err | 5,497 | **5,182** | -315 | jsonb_path_query 137 指纹归零等批 C 收编 |
+| stmt_ok | 12,779 | 12,929 | +150 | 批 E-2b 粘连块隔离执行 + json 域 DDL |
+| 用户表 not found | 868 | **~584** | -284 | 完整段口径（seg1 半截账指纹不计） |
+
+**会话累计（v6→v14）**：pass 429→**922（4.98%→10.69%，+114.9%）**；exec_err 6,873→5,182（**-24.5%**）；用户表 not found 2,143→584（**-72.7%**）；首次破 10%。
+
+**watchdog 熔断注记**：v14 触发点 join.slt 后（v13 同段同位），仍是"低水位随机文件大额瞬态分配"炸弹族行为——seg1b/1c 补段单跑无熔断，机制与 v10 fast_default 定性一致，专项不变。
+
+### 2026-10-17 批 H 落地：testjsonb 数据回填 + row-wise UDF 桥根修 + timetz 比较序源码定案
+
+**三刀**（jsonb.slt +75、jsonb_jsonpath.slt +4；v14 后单文件 A/B 口径 `SLT_BOOL_STYLE=tf`）：
+
+1. **testjsonb 数据回填**（语料侧）：批 G 挂账的 `@>` 计数面 90 条值差根因 = plan62 T7 删除 COPY 块后表空。从 PG16 官方 `src/test/regress/data/jsonb.data` 取 1012 行（三层计数对拍：wait=CC 15 / age=25 2 / public 194 与语料期望一致），INSERT 化（100 行/条 × 11 批）插回 T7 删除点。引擎多行 VALUES 上限 65536（`translate_dml.rs:511`）无阻。
+2. **row-wise UDF 桥根修**（`jsonb_functions.rs` `row_wise_invoke` + JsonUdf/JsonPathUdf 双 wrapper 接线）：数据回填首跑即暴露 wrapper 的 `invoke_with_args` 只支持标量参数——列参数位（`WHERE j @> '...'` 1012 行表）直接 "Cannot convert array with more than one element to scalar"（此前 pass 全是字面量参数，列位从未真跑）。修为标量广播 + 数组按行取逐行求值（`bin.rs` BATCH-49 先例；空 batch 返空数组边界同款）。**两 wrapper 全部 json UDF 共用此桥，列参数能力一次性补齐全家**。
+3. **timetz 比较序源码定案**（批 F 挂账 4 条 mismatch，`jsonpath_exec.c` + `date.c` 对拍）：PG 语义 = **GMT 主序 + zone 决胜**（`timetz_cmp_internal`：`t = local + zone×1e6` 主比，同 GMT 比 zone；PG zone 西正存储，东偏 tz_min 决胜反号）；time↔timetz 跨型仅 `_tz` 语境合法（`checkTimezoneIsUsedForCast`：非 tz 函数报 "cannot convert ... without time zone usage" → jsonpath 语境 Unknown）。批 F 三假设（墙钟/绝对/字典序）全错在缺 zone 决胜。实现：`Env.use_tz` 贯穿 + `compare_pair` Eq/Ne 补 DateTime 臂（同一复合键）+ `_tz` 拆独立 UDF/UDTF（撤批 D 的 with_aliases 零包装——时区语境真实分叉）。**语料本就正确**（PG13/PG16 `.out` 期望一致；中途误判 pin 1 行系 sed 误读，已当场还原零污染）。
+
+**A/B**：jsonb.slt 167（v14 前基线）→ 160（数据进、列位炸）→ **242**（桥修后）；jsonb_jsonpath.slt 247→**251（98.0%）**；json.slt 45 持平（v14 口径 43+2）。残差：jsonb_jsonpath mm 2（keyvalue/全字面量模板登记缺口）+ exec 3；jsonb.slt mm 100（`?`/`?|`/`?&` ParserError 与 jsonb_each 等未收编族）。
+
+**测试**：batch_h_row_wise 3 锚（列参/标量广播/空 batch）+ batch_h_timetz 4 锚（`>=`/`<`/`==` zone 决胜/裸 time 混合列表，PG `.out` 权威期望直锚）；sql-compat 89/89、datafusion json 面 11/11 绿。
+
+**批 H 残差定性**：`?` 操作符 ParserError 33 条（与 jsonpath 语法冲突，需转写层处理，登记下波）；`jsonb_each`/`jsonb_array_length` 族（批 G+ 候选延续）；timetz 非 tz 语境 error 块（PG 报错我们 Unknown → 空集，error 契约面已绿不追）。

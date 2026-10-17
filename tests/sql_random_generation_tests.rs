@@ -81,7 +81,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(150))]
     #[test]
     fn random_sql_reexecution_deterministic(
-        rows in prop::collection::vec(tlp_row(), 1..60),
+        rows in tlp_rows(1..60),
         sql in random_select(),
     ) {
         with_super_admin_result(|| {
@@ -108,7 +108,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(150))]
     #[test]
     fn random_predicate_tlp_partition(
-        rows in prop::collection::vec(tlp_row(), 1..60),
+        rows in tlp_rows(1..60),
         pred in predicate_strategy(),
     ) {
         with_super_admin_result(|| {
@@ -144,7 +144,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
     #[test]
     fn random_aggregate_cross_check(
-        rows in prop::collection::vec(tlp_row(), 1..60),
+        rows in tlp_rows(1..60),
     ) {
         with_super_admin_result(|| {
             let db = open_db_with(&tlp_entity());

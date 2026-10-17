@@ -77,7 +77,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(80))]
     #[test]
     fn predicate_commutation_plan_equivalence(
-        rows in prop::collection::vec(tlp_row(), 1..40),
+        rows in tlp_rows(1..40),
     ) {
         with_super_admin_result(|| {
             let db = open_db_with(&tlp_entity());
@@ -115,7 +115,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(60))]
     #[test]
     fn redundant_inner_query_noop(
-        rows in prop::collection::vec(tlp_row(), 1..30),
+        rows in tlp_rows(1..30),
     ) {
         with_super_admin_result(|| {
             let db = open_db_with(&tlp_entity());

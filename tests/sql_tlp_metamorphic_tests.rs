@@ -20,7 +20,7 @@ mod tlp {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(200))]
         #[test]
-        fn tlp_partition_covers_all(rows in prop::collection::vec(tlp_row(), 1..50)) {
+        fn tlp_partition_covers_all(rows in tlp_rows(1..50)) {
             with_super_admin_result(|| {
                 let db = open_db_with(&tlp_entity());
                 insert_rows(&db, "tlp_t", &rows);
@@ -81,11 +81,35 @@ mod value_semantics {
     }
 
     // ORDER BY 传递性：a<b<c 则排序后顺序必为 a,b,c。
+    // 三值排序后取严格递增三元组（eps 分隔保证非退化）：策略内排序取代
+    // prop_assume!（拒绝采样通过率 1/6，PROPTEST_CASES 加高到 256+ 时
+    // 期望 reject 数会撞爆 max_global_rejects=1024 上限——夜巡加重轮实测）。
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(100))]
         #[test]
-        fn order_by_transitivity(a in -1000.0..1000.0, b in -1000.0..1000.0, c in -1000.0..1000.0) {
-            prop_assume!(a < b && b < c);
+        fn order_by_transitivity(vals_in in prop::collection::vec(-1000.0..1000.0, 3)) {
+            let mut v = vals_in;
+            v.sort_by(|x: &f64, y: &f64| x.partial_cmp(y).unwrap());
+            let eps: f64 = 1.0;
+            let [a, b, c] = {
+                // 相邻差 > eps 的前三点（无则跳过本例：退化样本重抽）
+                let pts: Vec<f64> = {
+                    let mut acc: Vec<f64> = Vec::with_capacity(3);
+                    for x in v {
+                        if acc.is_empty() || x - acc[acc.len() - 1] > eps {
+                            acc.push(x);
+                        }
+                        if acc.len() == 3 { break; }
+                    }
+                    acc
+                };
+                if pts.len() < 3 {
+                    // 值域 2000 宽取 3 点相邻隔 >1：概率上极难全挤一起，偶发退化直接过
+                    return Ok(());
+                }
+                [pts[0], pts[1], pts[2]]
+            };
+            let _ = eps;
             with_super_admin_result(|| {
                 let db = open_db_with(&kv_entity("ord_t"));
                 let rows = vec![
@@ -147,7 +171,7 @@ mod join_equiv {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(100))]
         #[test]
-        fn inner_join_commutative(j1_rows in prop::collection::vec(j1_row(), 0..30), j2_rows in prop::collection::vec(j2_row(), 0..30)) {
+        fn inner_join_commutative(j1_rows in j1_rows(0..30), j2_rows in j2_rows(0..30)) {
             with_super_admin_result(|| {
                 let db = open_db_with_two(&join_t1_entity(), &join_t2_entity());
                 insert_rows(&db, "j1", &j1_rows);

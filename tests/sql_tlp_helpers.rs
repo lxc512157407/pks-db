@@ -228,8 +228,16 @@ pub fn diff_matrices(a: &[Vec<String>], b: &[Vec<String>]) -> Option<String> {
         }
         for (j, (ca, cb)) in ra.iter().zip(rb.iter()).enumerate() {
             let equal = if let (Ok(x), Ok(y)) = (ca.parse::<f64>(), cb.parse::<f64>()) {
-                let scale = x.abs().max(y.abs()).max(1.0);
-                (x - y).abs() <= 1e-9 * scale
+                // "NaN"/"inf" 等字符串也能 parse 成 f64（Rust 语义），而
+                // NaN-NaN=NaN、inf-inf=NaN 使容差比较恒 false——两个相同
+                // 渲染被误判不等（夜巡 random_sql_reexecution_deterministic
+                // 实锤：'NaN' vs 'NaN'）。相同浮点值（含 inf 同号）与双 NaN 判等。
+                (x.is_nan() && y.is_nan())
+                    || x == y
+                    || {
+                        let scale = x.abs().max(y.abs()).max(1.0);
+                        (x - y).abs() <= 1e-9 * scale
+                    }
             } else {
                 ca == cb
             };
@@ -253,25 +261,49 @@ pub fn non_null_f64() -> impl Strategy<Value = f64> {
     (-1000.0..1000.0).boxed()
 }
 
-/// TLP 表单行生成器（id, x, y）。
-pub fn tlp_row() -> impl Strategy<Value = Value> {
-    (0i64..10000, nullable_f64(), nullable_string()).prop_map(|(id, x, y)| {
-        json!({
-            "id": id,
-            "x": x,
-            "y": y,
+/// TLP 表批生成器（id, x, y）。PK 段必须是 0..10000 的无重复排列：引擎按
+/// PG COPY FROM 语义拒绝批内重复主键（insert_persist.rs persist_insert_batch），
+/// 有重复的输入是非法输入而非引擎缺陷。id 值域与原 `0i64..10000` 逐行独立
+/// 采样一致（无重复采样不改变值的分布宽度，x/y 独立性不变）。
+pub fn tlp_rows(n: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Value>> {
+    (
+        prop::collection::vec((nullable_f64(), nullable_string()), n),
+        proptest::strategy::Just((0..10000).collect::<Vec<i64>>()).prop_shuffle(),
+    )
+        .prop_map(|(rows, ids)| {
+            rows.into_iter()
+                .zip(ids)
+                .map(|((x, y), id)| json!({"id": id, "x": x, "y": y}))
+                .collect()
         })
-    })
 }
 
-/// JOIN 表 j1 单行生成器（a, b）。
-pub fn j1_row() -> impl Strategy<Value = Value> {
-    (0i64..1000, 0i64..1000).prop_map(|(a, b)| json!({"a": a, "b": b}))
+/// JOIN 表 j1 批生成器（a, b）。a 是主键，批内须无重复（同 tlp_rows 理由）。
+pub fn j1_rows(n: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Value>> {
+    (
+        prop::collection::vec(0i64..1000, n),
+        proptest::strategy::Just((0..1000).collect::<Vec<i64>>()).prop_shuffle(),
+    )
+        .prop_map(|(bs, ids)| {
+            bs.into_iter()
+                .zip(ids)
+                .map(|(b, a)| json!({"a": a, "b": b}))
+                .collect()
+        })
 }
 
-/// JOIN 表 j2 单行生成器（b, c）。
-pub fn j2_row() -> impl Strategy<Value = Value> {
-    (0i64..1000, 0i64..1000).prop_map(|(b, c)| json!({"b": b, "c": c}))
+/// JOIN 表 j2 批生成器（b, c）。b 是主键，批内须无重复（同 tlp_rows 理由）。
+pub fn j2_rows(n: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Value>> {
+    (
+        prop::collection::vec(0i64..1000, n),
+        proptest::strategy::Just((0..1000).collect::<Vec<i64>>()).prop_shuffle(),
+    )
+        .prop_map(|(cs, ids)| {
+            cs.into_iter()
+                .zip(ids)
+                .map(|(c, b)| json!({"b": b, "c": c}))
+                .collect()
+        })
 }
 
 fn nullable_string() -> impl Strategy<Value = Option<String>> {

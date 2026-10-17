@@ -108,7 +108,10 @@ fn run_dsqp_safe(db: &PksDb, mut req: DsqpRequest) -> pks_db::error::PksResult<p
 /// 这是引擎的正确反应（fuzz 只要求不 panic），不算失败。
 fn is_expected_conflict(op: &DsqpOperation, err: &pks_db::error::PksError) -> bool {
     matches!(op, DsqpOperation::Insert | DsqpOperation::BulkInsert)
-        && err.to_string().contains("already exists")
+        && (err.to_string().contains("already exists")
+            // 批内重复主键：insert_persist 对齐 PG COPY FROM 的合法拒绝
+            // （2026-09-27 固化语义），随机批撞键同属预期冲突非缺陷
+            || err.to_string().contains("batch contains duplicate primary key"))
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

@@ -41,7 +41,10 @@ use pks_db::distributed::transport::{
 };
 use pks_db::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId};
 use pks_db::storage::binary_codec::decoding::encode_compact_values;
-use pks_db::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction, TransactionStatus};
+use pks_common::backend_utils::IsolationLevel;
+use pks_db::storage::pks_backend::{
+    CompactValue, Row, StorageBackend, Transaction, TransactionStatus,
+};
 use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 // ═══════════════════════════════════════════════════════════════════════════════════
@@ -182,6 +185,7 @@ impl StorageBackend for ReadableStorage {
             snapshot: std::collections::HashMap::new(),
             begin_ts: 0,
             commit_ts: None,
+            isolation_level: IsolationLevel::default(),
         })
     }
     fn commit(&self, _: &str) -> pks_db::error::PksResult<()> {
