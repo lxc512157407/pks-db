@@ -984,6 +984,11 @@ _SYS_TABLE_COLS = {
     "session_status": ["variable_name", "variable_value"],
     "session_variables": ["variable_name", "variable_value"],
     "global_variables": ["variable_name", "variable_value"],
+    # BATCH-87（2026-10-17）：SET PERSIST 持久化变量表（sysvars 线
+    # debug_a_global_flagset_basic / table_open_cache_triggers_basic 4 条
+    # "No field named variable_name" 实锚——此前落 unused 兜底单列）。
+    # MySQL 8.0 官方列集：variable_name/variable_value/set_time/set_source。
+    "persisted_variables": ["variable_name", "variable_value", "set_time", "set_source"],
     "variables_info": ["variable_name", "variable_source", "min_value", "max_value",
                        "set_time", "set_host", "set_user", "variable_value"],
     "metadata_locks": ["object_schema", "object_name", "object_type", "column_name",
