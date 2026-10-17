@@ -32,3 +32,24 @@
 
 - 主仓最终合入待同事 jsonpath 批次编译窗口（本登记时点 jsonpath 已零错，可直接跑）
 - 跑批基线数字在新装置下恢复可比性（BATCH-83 附录的"不可比"注记可随本批撤销）
+
+## 六、看门狗五形态演化补记（v5 终版，duckdb 全量实战触发）
+
+BATCH-86 首版（池化+spawn_blocking 事件驱动）在 duckdb 全量跑批实战暴露新缺陷并迭代到 v5：
+
+| 形态 | expr_91 | 缺陷 |
+|---|---|---|
+| v1 固定 50ms 轮询 | 142s | 轮询地板 ~97s |
+| v2 spawn_blocking(std recv_timeout) | 57.4s | **每次超时泄漏一个阻塞 recv 线程**（std mpsc 无取消）→ 连续同步挂死后退出阶段 join 挂死 = 无声 exit 1（row_group_fetch_bulk DELETE 30 万行实锚） |
+| v3 指数退避 1→50ms | 177.5s | 爬坡曲线自身引入平均 ~17ms 检测延迟 |
+| v4 固定 2ms | 139s | 短语句（1-5ms）检测延迟翻倍 |
+| **v5 tokio::sync::mpsc recv().await + timeout** | **94.6s** | 无——纯异步零地板，超时仅 drop future 无任何泄漏 |
+
+配套修复：render 层 FixedSizeList 非浮点内层（duckdb Utf8 数组）的 unwrap 炸 → Debug 兜底（render 层永不许杀进程）。
+
+## 七、duckdb 全量并账终版（v5 装置，2026-10-17）
+
+- **4,034/4,036 文件**全覆盖（2 个为 RUN 途中进程退出遗留，RESUME 可再补）
+- **查询对账 10,682/27,518 = 38.8%**（基线 37.6% → +346 pass，batch4+quantile_disc/approx_top_k 两刀全量生效）
+- stmt 19,306/22,451 = **86.0%**（与基线持平）
+- 全程 ~576s（首跑 289s + 两次 resume 287s），零进程死亡零毒化熔断

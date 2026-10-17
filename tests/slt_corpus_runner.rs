@@ -785,6 +785,10 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     // PG vector 文本口径 `[0,0,0]`（float4out 元素 shortest、
                     // 整值无小数点、逗号无空格——btree.slt 三段对拍面；
                     // ArrayFormatter 默认 `[0.0, 0.0, 0.0]` 全量 mismatch）。
+                    // 🟠 B86 补钉（2026-10-17）：duckdb array_joins 产出
+                    // FixedSizeList<Utf8> 等非 float 内层——原 Float64 unwrap
+                    // 炸 worker 线程带走整个测试进程（types/nested/array 实锚，
+                    // resume 2300/2681 处 exit 1）。非 float 内层走 Debug 兜底。
                     use arrow_array::cast::AsArray;
                     let list = col.as_fixed_size_list();
                     for i in 0..list.len() {
@@ -799,16 +803,20 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                                         (0..a.len()).map(|j| pg_vec_elem_fmt(a.value(j))).collect();
                                     format!("[{}]", elems.join(","))
                                 }
-                                None => {
-                                    let f64s = inner
-                                        .as_any()
-                                        .downcast_ref::<arrow_array::Float64Array>()
-                                        .unwrap();
-                                    let elems: Vec<String> = (0..f64s.len())
-                                        .map(|j| pg_vec_elem_fmt(f64s.value(j) as f32))
-                                        .collect();
-                                    format!("[{}]", elems.join(","))
-                                }
+                                None => match inner
+                                    .as_any()
+                                    .downcast_ref::<arrow_array::Float64Array>()
+                                {
+                                    Some(f64s) => {
+                                        let elems: Vec<String> = (0..f64s.len())
+                                            .map(|j| pg_vec_elem_fmt(f64s.value(j) as f32))
+                                            .collect();
+                                        format!("[{}]", elems.join(","))
+                                    }
+                                    // 非 float 内层（duckdb Utf8 等）——Debug 兜底，
+                                    // 不 panic（render 层永不许杀进程）
+                                    None => format!("{inner:?}"),
+                                },
                             }
                         };
                         rows[base + i].push(cell);
@@ -3034,7 +3042,7 @@ where
     //   唤醒丢失，语句链（含 DF spawn）自洽调度。
     let leaked = &HARD_KILL_LEAKED;
     let pool = HardKillPool::get();
-    let (tx, rx) = std::sync::mpsc::channel::<
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<
         (RecordOutput<D::ColumnType>, sqllogictest::Runner<D, M>),
     >();
     pool.submit(Box::new(move |rt: &tokio::runtime::Runtime| {
@@ -3042,27 +3050,29 @@ where
         let out = rt.block_on(async { runner.apply_record(rec).await });
         let _ = tx.send((out, runner));
     }));
-    // 看门狗 v2（BATCH-86）：事件驱动等待——spawn_blocking 里 recv_timeout
-    // （阻塞线程被 send 唤醒，无轮询地板；外层 await 不 block_on 外层 rt）。
-    // v1 的 try_recv+50ms 轮询在 expr_91 实锚出 ~97s 地板（1,945 查询 ×
-    // 每条至少一轮空转 sleep）——池化后轮询成了剩余 3.3 倍差距主源。
-    let recv_task = tokio::task::spawn_blocking(move || rx.recv_timeout(timeout));
-    match recv_task.await {
-        Ok(Ok((out, runner_back))) => HardKill::Done(out, runner_back),
-        Ok(Err(std::sync::mpsc::RecvTimeoutError::Timeout)) => {
-            leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            // 挂死 worker 随毒语句遗弃（不再回队列）；池在下次提交补足
-            pool.note_abandoned();
-            HardKill::TimedOut
-        }
-        Ok(Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) => {
+    // 看门狗 v5 终版（BATCH-86 补钉，2026-10-17）：tokio::sync::mpsc 异步
+    // recv + tokio timeout 包装。演化五形态全记（后人别再踩）：
+    // v1 固定 50ms 轮询：expr_91 实锚 ~97s 地板（1,945 查询×每条一轮空转）。
+    // v2 spawn_blocking(std recv_timeout)：事件驱动最快（57.4s）但每次超时
+    //   **泄漏一个卡死在阻塞 recv 的 blocking 线程**（std mpsc 无取消）——
+    //   连续同步挂死后测试退出阶段 blocking pool join 挂死 = 无声 exit 1
+    //   （row_group_fetch_bulk DELETE 30 万行 + test_truncate_persistent 实锚）。
+    // v3 指数退避 1→50ms：爬坡曲线引入平均 ~17ms 检测延迟，177.5s 反而更慢。
+    // v4 固定 2ms：短语句（1-5ms 级）检测延迟翻倍，139s。
+    // v5 tokio mpsc：`recv().await` 由 send 即时唤醒（零地板）且**纯异步**——
+    //   超时后仅 future 被 drop，无任何线程/资源泄漏。send 侧在 worker 线程
+    //   （独立 rt 内），unbounded 通道无背压阻塞，跨 rt 发送安全（通道自持
+    //   waker 注册表，与哪个 rt 的线程无关）。
+    match tokio::time::timeout(timeout, rx.recv()).await {
+        Ok(Some((out, runner_back))) => HardKill::Done(out, runner_back),
+        Ok(None) => {
             // worker 提前退出未发送（rt 构建失败等罕见态）——按泄漏计
             leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             HardKill::TimedOut
         }
-        Err(_join_err) => {
-            // spawn_blocking 自身失败（罕见）——保守按超时处理
+        Err(_elapsed) => {
             leaked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // 挂死 worker 随毒语句遗弃（不再回队列）；池在下次提交补足
             pool.note_abandoned();
             HardKill::TimedOut
         }
