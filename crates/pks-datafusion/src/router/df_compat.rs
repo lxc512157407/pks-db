@@ -1043,6 +1043,28 @@ fn dedup_projection_names(stmt: &mut Statement, changed: &mut bool) {
 ///   `col1` 视为同列——SQLite 按列名宽松对齐）;
 /// - HAVING/ORDER BY 里的引用（DF 对二者同规则拒绝时语料量级小，后续
 ///   按需扩展；本函数只处理投影位）。
+/// GROUP BY 列集双轨视图（B87）：tails 供非限定名宽松匹配；full 供限定名
+/// 全名精确匹配（DF 校验口径，跨表限定列不得因尾段撞名被误判为分组列）。
+#[derive(Default)]
+struct GroupCols {
+    tails: HashSet<String>,
+    full: HashSet<String>,
+}
+
+impl GroupCols {
+    fn contains_ident(&self, name: &str) -> bool {
+        self.tails.contains(&name.to_ascii_lowercase())
+    }
+    fn contains_qualified(&self, parts: &[sqlparser::ast::Ident]) -> bool {
+        let full = parts
+            .iter()
+            .map(|p| p.value.to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join(".");
+        self.full.contains(&full)
+    }
+}
+
 fn wrap_loose_groupby_columns(stmt: &mut Statement, changed: &mut bool) {
     let Statement::Query(q) = stmt else { return };
     let SetExpr::Select(sel) = &mut *q.body else { return };
@@ -1057,16 +1079,25 @@ fn wrap_loose_groupby_columns(stmt: &mut Statement, changed: &mut bool) {
     // ——SQLite 按列名宽松对齐）；其他形态（表达式/位置整数）不进集合，
     // 投影裸列保守视为自由列触发包裹（SQLite 对 GROUP BY expr 同样允许
     // 投影裸列任取，包裹后语义仍对应）。
-    let mut group_cols: HashSet<String> = HashSet::new();
+    // 🔴 B87 双轨集合：全名集（限定名精确匹配）+ 尾段集（非限定名宽松匹配）。
+    // 原尾段单轨对限定名投影列误放行（GROUP BY tab0.col1 时投影 cor0.col1
+    // 尾段命中被跳过包裹，DF 全名严格校验直接拒——v8 全量 26 条全此形态）。
+    let mut group_cols: GroupCols = GroupCols::default();
     for g in gexprs {
         match g {
             Expr::Identifier(ident) => {
-                group_cols.insert(ident.value.to_ascii_lowercase());
+                group_cols.tails.insert(ident.value.to_ascii_lowercase());
             }
             Expr::CompoundIdentifier(parts) => {
                 if let Some(name) = parts.last() {
-                    group_cols.insert(name.value.to_ascii_lowercase());
+                    group_cols.tails.insert(name.value.to_ascii_lowercase());
                 }
+                let full = parts
+                    .iter()
+                    .map(|p| p.value.to_ascii_lowercase())
+                    .collect::<Vec<_>>()
+                    .join(".");
+                group_cols.full.insert(full);
             }
             _ => {}
         }
@@ -1094,7 +1125,7 @@ fn wrap_loose_groupby_columns(stmt: &mut Statement, changed: &mut bool) {
 /// 聚合函数体（Expr::Function 且名字在聚合白名单）整棵跳过；非聚合函数
 /// 只下钻无名参数（COALESCE(a, b) 等）；其余容器按二元/一元/括框下钻。
 /// `probe_only=true` 时只判不写（供 needs_ 前置检查复用同一定义）。
-fn wrap_loose_cols_in_expr(expr: &mut Expr, group_cols: &HashSet<String>, changed: &mut bool) {
+fn wrap_loose_cols_in_expr(expr: &mut Expr, group_cols: &GroupCols, changed: &mut bool) {
     wrap_loose_cols_impl(expr, group_cols, changed);
 }
 
@@ -1108,16 +1139,22 @@ fn has_loose_groupby_col(stmt: &Statement) -> bool {
     if gexprs.is_empty() {
         return false;
     }
-    let mut group_cols: HashSet<String> = HashSet::new();
+    let mut group_cols: GroupCols = GroupCols::default();
     for g in gexprs {
         match g {
             Expr::Identifier(ident) => {
-                group_cols.insert(ident.value.to_ascii_lowercase());
+                group_cols.tails.insert(ident.value.to_ascii_lowercase());
             }
             Expr::CompoundIdentifier(parts) => {
                 if let Some(name) = parts.last() {
-                    group_cols.insert(name.value.to_ascii_lowercase());
+                    group_cols.tails.insert(name.value.to_ascii_lowercase());
                 }
+                let full = parts
+                    .iter()
+                    .map(|p| p.value.to_ascii_lowercase())
+                    .collect::<Vec<_>>()
+                    .join(".");
+                group_cols.full.insert(full);
             }
             _ => {}
         }
@@ -1143,7 +1180,7 @@ fn has_loose_groupby_col(stmt: &Statement) -> bool {
 }
 
 /// 只读判定：表达式树内是否含分组集外的自由列引用（聚合体内除外）。
-fn has_free_col(expr: &Expr, group_cols: &HashSet<String>, hit: &mut bool) {
+fn has_free_col(expr: &Expr, group_cols: &GroupCols, hit: &mut bool) {
     match expr {
         Expr::Function(f) => {
             if is_aggregate_fn(&f.name) {
@@ -1158,14 +1195,14 @@ fn has_free_col(expr: &Expr, group_cols: &HashSet<String>, hit: &mut bool) {
             }
         }
         Expr::Identifier(ident) => {
-            if !group_cols.contains(&ident.value.to_ascii_lowercase()) {
+            if !group_cols.contains_ident(&ident.value) {
                 *hit = true;
             }
         }
         Expr::CompoundIdentifier(parts) => {
             if let Some(last) = parts.last()
                 && last.value != "*"
-                && !group_cols.contains(&last.value.to_ascii_lowercase())
+                && !group_cols.contains_qualified(parts)
             {
                 *hit = true;
             }
@@ -1221,7 +1258,7 @@ fn has_free_col(expr: &Expr, group_cols: &HashSet<String>, hit: &mut bool) {
     }
 }
 
-fn wrap_loose_cols_impl(expr: &mut Expr, group_cols: &HashSet<String>, changed: &mut bool) {
+fn wrap_loose_cols_impl(expr: &mut Expr, group_cols: &GroupCols, changed: &mut bool) {
     match expr {
         // 聚合函数体：体内列引用合法，整棵跳过
         Expr::Function(f) => {
@@ -1239,17 +1276,16 @@ fn wrap_loose_cols_impl(expr: &mut Expr, group_cols: &HashSet<String>, changed: 
         }
         // 列引用：自由列 → any_value 包裹
         Expr::Identifier(ident) => {
-            if !group_cols.contains(&ident.value.to_ascii_lowercase()) {
+            if !group_cols.contains_ident(&ident.value) {
                 *expr = make_any_value(std::mem::replace(expr, Expr::Value(ast_value_placeholder())));
                 *changed = true;
             }
         }
         Expr::CompoundIdentifier(parts) => {
-            let Some(last_ident) = parts.last() else {
-                return;
-            };
-            let is_col = last_ident.value != "*";
-            if is_col && !group_cols.contains(&last_ident.value.to_ascii_lowercase()) {
+            // 🔴 B87 限定名全名精确匹配（DF 校验口径）：跨表限定列
+            // （GROUP BY tab0.col1 投影 cor0.col1）尾段撞名不是分组列 → 包裹。
+            let is_col = parts.last().map(|p| p.value != "*").unwrap_or(false);
+            if is_col && !group_cols.contains_qualified(parts) {
                 *expr = make_any_value(std::mem::replace(expr, Expr::Value(ast_value_placeholder())));
                 *changed = true;
             }
@@ -1701,10 +1737,20 @@ mod loose_groupby_tests {
     fn qualified_col_matched_by_tail_segment() {
         let out = rewritten("SELECT cor0.col2 FROM t AS cor0 GROUP BY cor0.col1");
         assert!(out.contains("any_value"), "限定名自由列应包裹: {out}");
+        // 🔴 B87 契约变更（v8 全量 26 条实锚）：限定名与分组列**尾段对齐**不再
+        // 免包——B68 尾段单轨在多表场景把跨表限定列（GROUP BY tab0.col1 时
+        // 投影 cor0.col1）误判为分组列，DF 按全名严格校验直接拒。限定名改为
+        // **全名精确匹配**；同表别名对齐（投影 cor0.col1 + GROUP BY col1 单表）
+        // DF 也能按解析上下文消歧，但改写器看不到解析器上下文，保守包裹
+        // any_value（组内任取，SQLite 同语义，值不变）。
         let mut stmt = parse("SELECT cor0.col1 FROM t AS cor0 GROUP BY col1");
         let mut changed = false;
         wrap_loose_groupby_columns(&mut stmt, &mut changed);
-        assert!(!changed, "限定名与分组列尾段对齐时不应包裹");
+        assert!(changed, "限定名尾段撞名但全名不同 → 保守包裹（B87 契约）");
+        let mut stmt2 = parse("SELECT cor0.col1 FROM t AS cor0 GROUP BY cor0.col1");
+        let mut changed2 = false;
+        wrap_loose_groupby_columns(&mut stmt2, &mut changed2);
+        assert!(!changed2, "全名精确命中分组列 → 不包裹: {}", stmt2.to_string());
     }
 
     #[test]
