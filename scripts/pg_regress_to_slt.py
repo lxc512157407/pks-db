@@ -190,7 +190,15 @@ def convert_file(sql_path: Path, expected_map: dict[str, tuple[bool, list[str] |
             out.append("query T" + "T" * (ncols - 1) + " rowsort")
             out.append(sql)
             out.append("----")
-            for r in exp[1]:
+            # rowsort 契约（sqllogictest 0.29 runner.rs:980）：crate 只排 actual
+            # （rows.sort_unstable()，行级 UTF-8 字节序），pinned 期望块必须**已按
+            # 同序写盘**——转换器此前原样拷 PG 原序，多行块全量 mismatch（plan63
+            # 批 C 实锤：jsonb_jsonpath 23 块 / 全语料 116 文件受害；单行块无感）。
+            # 根修：多行块按行级 UTF-8 字节序排序后写（multiset 不变，仅序变）。
+            rows = exp[1]
+            if len(rows) > 1:
+                rows = sorted(rows, key=lambda r: r.encode("utf-8"))
+            for r in rows:
                 out.append(r)
             out.append("")
             queries += 1

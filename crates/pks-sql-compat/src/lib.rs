@@ -134,6 +134,10 @@ pub(crate) use lib_impl::ddl::{extract_column_name, extract_column_name_from_ord
 pub mod array_enum_uuid_functions;
 #[cfg(feature = "datafusion-integration")]
 pub mod jsonb_functions;
+/// PG jsonpath 函数族（plan63 批 C，2026-10-16）：jsonb_path_query/query_array/
+/// query_first/exists/match。解析器+求值器+PG jsonb 渲染器非门控（决策 2：
+/// 纯 check 下也被编译覆盖），UDF 桥在模块内 `datafusion-integration` 门控。
+pub mod jsonpath_functions;
 #[cfg(feature = "datafusion-integration")]
 pub mod date_functions;
 pub mod decimal_functions;

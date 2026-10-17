@@ -216,10 +216,154 @@ impl PksSessionContext {
         ctx.register_udf(create_json_path_get_text_udf().expect(
             "json_path_get_text_udf",
         ));
+        // plan63 批 L：json 型 `#>`/`#>>` 出口（df_jsonop 双型分叉——
+        // `::json` 左参走 raw 紧凑渲染，`::jsonb`/裸列走 PG 规范化）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::json_path_get_raw_udf(),
+        );
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::json_path_get_text_raw_udf(),
+        );
         ctx.register_udf(create_json_contains_udf().expect("json_contains_udf"));
+        // plan63 批 H+：`?`/`?|`/`?&` 键存在族（`?` 操作符由 df_jsonop 改写
+        // 到达；函数面 jsonb_exists/any/all 同名直收，jsonb.slt:1854-:2009）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_exists_udf(),
+        );
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_exists_any_udf(),
+        );
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_exists_all_udf(),
+        );
+        // plan63 批 I：jsonb 长尾标量件——contains 函数面（<@ 交换操作数）/
+        // extract_path 族（json 同名 with_aliases）/delete 族/array_length/
+        // build_array（零参合法，variadic_any 承载——D 批 build_object 零参
+        // 报错面同族）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_contains_fn_udf(),
+        );
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_contained_udf(),
+        );
+        {
+            let aliased = crate::sql_compat::jsonb_functions::jsonb_extract_path_udf()
+                .with_aliases(["json_extract_path"]);
+            ctx.register_udf(aliased);
+        }
+        {
+            let aliased = crate::sql_compat::jsonb_functions::jsonb_extract_path_text_udf()
+                .with_aliases(["json_extract_path_text"]);
+            ctx.register_udf(aliased);
+        }
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_delete_udf(),
+        );
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_delete_path_udf(),
+        );
+        {
+            let aliased = crate::sql_compat::jsonb_functions::jsonb_array_length_udf()
+                .with_aliases(["json_array_length"]);
+            ctx.register_udf(aliased);
+        }
+        {
+            let aliased = crate::sql_compat::jsonb_functions::jsonb_build_array_udf()
+                .with_aliases(["json_build_array"]);
+            ctx.register_udf(aliased);
+        }
+        // plan63 批 J：jsonb cast 规范化（`'...'::jsonb` 字面量折叠出口——
+        // PG jsonb 存储语义 parse+渲染，json 型透传不受影响）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_normalize_udf(),
+        );
+        // plan63 批 K：row_to_json（ROW 构造器经 df_jsonop 改写为 make_array
+        // 到达）/ array_to_json（PG 数组文本承载）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::row_to_json_udf(),
+        );
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::array_to_json_udf(),
+        );
+        // plan63 批 I-③：each/array_elements/object_keys 族 UDTF（FROM 形态
+        // 直接命中；SELECT 投影单表达式由 df_jsonop SRF 归一——仅
+        // array_elements 族，each 族投影走标量复合文本不归一）。
+        for (name, udtf) in crate::sql_compat::jsonb_functions::json_each_family_udtfs() {
+            ctx.register_udtf(name, udtf);
+        }
+        // each 标量形态（`(key,"value")` 复合文本承载，:1785/:1792 锚）。
+        {
+            let aliased = crate::sql_compat::jsonb_functions::jsonb_each_scalar_udf()
+                .with_aliases(["json_each"]);
+            ctx.register_udf(aliased);
+        }
         // plan62 F-01：jsonb_set/jsonb_insert（jsonb_set 20 / jsonb_insert 21 指纹面）
         ctx.register_udf(create_jsonb_set_udf().expect("jsonb_set_udf"));
+        // 批 J：jsonb_set_lax 别名（:4965 族——null_value_treatment 第 4 参
+        // 差异面语料全 true/false 简形态，与 set 同构收编；深 lax 语义挂账）
+        {
+            let aliased = create_jsonb_set_udf()
+                .expect("jsonb_set_udf")
+                .with_aliases(["jsonb_set_lax"]);
+            ctx.register_udf(aliased);
+        }
         ctx.register_udf(create_jsonb_insert_udf().expect("jsonb_insert_udf"));
+        // plan63 批 C：PG jsonpath 函数族（jsonb_path_query/query_array/
+        // query_first/exists/match，jsonb_jsonpath.slt 330 块语料）。命名参数
+        // （silent => / vars =>）由 df_jsonop 转写层剥成位置参数后到达。
+        ctx.register_udf(create_jsonb_path_query_udf().expect("jsonb_path_query_udf"));
+        ctx.register_udf(
+            create_jsonb_path_query_array_udf().expect("jsonb_path_query_array_udf"),
+        );
+        ctx.register_udf(
+            create_jsonb_path_query_first_udf().expect("jsonb_path_query_first_udf"),
+        );
+        ctx.register_udf(create_jsonb_path_exists_udf().expect("jsonb_path_exists_udf"));
+        ctx.register_udf(create_jsonb_path_match_udf().expect("jsonb_path_match_udf"));
+        // plan63 批 D：`@?`/`@@` 操作符内部 UDF（吞软错口径，df_jsonop 改写
+        // 按名引用 jsonpath_op_exists / jsonpath_op_match）。
+        ctx.register_udf(create_jsonpath_op_exists_udf().expect("jsonpath_op_exists_udf"));
+        ctx.register_udf(create_jsonpath_op_match_udf().expect("jsonpath_op_match_udf"));
+        // plan63 批 D+：jsonb_build_object（全语料 51 处；:807/:831 真值表 +
+        // json/jsonb.slt 各 24 处）。
+        ctx.register_udf(create_jsonb_build_object_udf().expect("jsonb_build_object_udf"));
+        // plan63 批 F：json_build_object（PG json 类型口径：插入序 + " : "）。
+        ctx.register_udf(create_json_build_object_udf().expect("json_build_object_udf"));
+        // plan63 批 G+：json/jsonb 标量函数族七件（typeof / to_json(b) /
+        // strip_nulls(b) / object(b) / pretty——json/jsonb.slt ~70 条面）。
+        // jsonb_typeof 同名别名收编 json_typeof（同语义单函数双名）。
+        {
+            let aliased = create_jsonb_typeof_udf()
+                .expect("jsonb_typeof_udf")
+                .with_aliases(["json_typeof"]);
+            ctx.register_udf(aliased);
+        }
+        ctx.register_udf(create_to_json_udf().expect("to_json_udf"));
+        ctx.register_udf(create_to_jsonb_udf().expect("to_jsonb_udf"));
+        ctx.register_udf(create_json_strip_nulls_udf().expect("json_strip_nulls_udf"));
+        ctx.register_udf(create_jsonb_strip_nulls_udf().expect("jsonb_strip_nulls_udf"));
+        ctx.register_udf(create_json_object_udf().expect("json_object_udf"));
+        ctx.register_udf(create_jsonb_object_udf().expect("jsonb_object_udf"));
+        ctx.register_udf(create_jsonb_pretty_udf().expect("jsonb_pretty_udf"));
+        // plan63 批 H：`jsonb_path_query_tz` 拆独立 UDF（原批 D with_aliases
+        // 零包装收编）——时区语境真实分叉：time↔timetz 跨型比较仅 `_tz`
+        // 语境合法（PG jsonpath_exec.c checkTimezoneIsUsedForCast：非 tz
+        // 函数报 "cannot convert ... without time zone usage"）。
+        ctx.register_udf(
+            crate::sql_compat::jsonpath_functions::jsonb_path_query_tz_udf(),
+        );
+        // plan63 批 C：`jsonb_path_query` 表函数（PG SRF 多行展开）——
+        // FROM 形态直接命中；SELECT 投影单表达式形态由 df_jsonop 归一为 FROM。
+        ctx.register_udtf(
+            "jsonb_path_query",
+            crate::sql_compat::jsonpath_functions::jsonb_path_query_table_udtf(),
+        );
+        // 批 F：`jsonb_path_query_tz` 同为 SRF（df_jsonop 归一保留原函数名，
+        // UDTF 须同名注册）；批 H：tz 位分叉（timetz GMT 序 + zone 决胜）。
+        ctx.register_udtf(
+            "jsonb_path_query_tz",
+            crate::sql_compat::jsonpath_functions::jsonb_path_query_tz_table_udtf(),
+        );
         // MySQL 咨询锁 / XML 抽取（③ 收编，2026-10-08）
         ctx.register_udf(create_get_lock_udf().expect("get_lock_udf"));
         ctx.register_udf(create_release_lock_udf().expect("release_lock_udf"));

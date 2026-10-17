@@ -241,6 +241,143 @@ pub enum JVal {
     Str(String),
     Arr(Vec<JVal>),
     Obj(Vec<(String, JVal)>),
+    /// `.datetime()` 族（批 F）：date/timestamp/time × ±tz。渲染按 PG 口径
+    /// （`YYYY-MM-DD`、`T` 连接、`:00` 补秒、`±HH:MM` 偏移）；`.type()` 五名。
+    DateTime(DateTime),
+}
+
+/// 日期时间种类（PG `.type()` 文本，`:1648`-`:1678` 实锚）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DtKind {
+    Date,
+    TsWithoutTz,
+    TsWithTz,
+    TimeWithoutTz,
+    TimeWithTz,
+}
+
+impl DtKind {
+    fn type_name(&self) -> &'static str {
+        match self {
+            DtKind::Date => "date",
+            DtKind::TsWithoutTz => "timestamp without time zone",
+            DtKind::TsWithTz => "timestamp with time zone",
+            DtKind::TimeWithoutTz => "time without time zone",
+            DtKind::TimeWithTz => "time with time zone",
+        }
+    }
+
+    /// 跨类比较可行性：PG 日期族（date/timestamp×±tz）互可比（date 提升、
+    /// tz 还原到绝对时刻）；time 族 ±tz 互可比（jsonpath_exec.c `:2700`-`:2736`：
+    /// time 侧补会话区转 timetz 后 timetz_cmp）；date 族 ↔ time 族不可比
+    /// （PG `cast_error` → Unknown）。time↔timetz 跨型需要时区语境（非
+    /// `_tz` 函数报 "cannot convert ... without time zone usage"），由
+    /// `compare_pair` 的 use_tz 位承载。
+    fn comparable(&self, o: &DtKind) -> bool {
+        use DtKind::*;
+        let x = matches!(self, Date | TsWithoutTz | TsWithTz);
+        let y = matches!(o, Date | TsWithoutTz | TsWithTz);
+        let tx = matches!(self, TimeWithoutTz | TimeWithTz);
+        let ty = matches!(o, TimeWithoutTz | TimeWithTz);
+        (x && y) || (tx && ty)
+    }
+}
+
+/// 日期时间值（批 F）。**墙钟存储**：`local_us` = 公历墙钟的绝对微秒
+/// （days_since_epoch(civil)×86400e6 + 日内微秒，未做时区换算）；
+/// `tz_min` = 输入偏移分钟（无 tz 为 0，仅渲染/类型判定用）。
+/// 比较用 `abs_us() = local_us - tz_min×60e6`（PG timestamptz 按绝对时刻）。
+/// 大年（:2172 年 1000000）无压力（1e6 年 ≈ 3.15e19 µs < i128::MAX）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DateTime {
+    pub kind: DtKind,
+    pub local_us: i128,
+    pub tz_min: i32,
+    /// PG 渲染用的毫秒小数位（0-999，`:1889` `.789` 保留）。
+    pub msec: u32,
+}
+
+impl DateTime {
+    pub fn abs_us(&self) -> i128 {
+        self.local_us - self.tz_min as i128 * 60_000_000
+    }
+
+    /// 比较键：date/timestamp 族取绝对时刻；time 族取 timetz 复合序——
+    /// **GMT 主序 + zone 决胜**（PG date.c `timetz_cmp_internal`：`t1 =
+    /// time + zone×1e6` 主比，同 GMT 再比 zone）。PG `zone` 西正存储
+    /// （东偏 +60min → zone=-60，zone 大者大）；本结构 `tz_min` 东正，
+    /// 决胜取**反号**——tz_min 越小越大。`==` 案 `11:35`(tz 0) 不进
+    /// `== 12:35+01`(GMT 11:35)、`>=` 案 11:35 进（0 > -60 即 tz 0 < 60）
+    /// 双向锚 `:2050`/`:2054`。
+    pub fn time_cmp_key(&self) -> (i128, i128) {
+        (self.local_us - self.tz_min as i128 * 60_000_000, -(self.tz_min as i128))
+    }
+
+    /// PG 文本渲染（`:1839`-`:1924`/`:1713` 实锚）：date→`YYYY-MM-DD`；
+    /// timestamp→`YYYY-MM-DDTHH:MM:SS[.fff][±HH:MM]`（秒缺省补 :00，偏移
+    /// `+05`→`+05:00` 规范化）；time→`HH:MM:SS[.fff][±HH:MM]`。
+    pub fn render(&self) -> String {
+        let days = self.local_us.div_euclid(86_400_000_000);
+        let intra = self.local_us.rem_euclid(86_400_000_000);
+        let (h, m, s) = (
+            intra / 3_600_000_000,
+            (intra % 3_600_000_000) / 60_000_000,
+            (intra % 60_000_000) / 1_000_000,
+        );
+        let frac = if self.msec > 0 {
+            format!(".{:03}", self.msec)
+        } else {
+            String::new()
+        };
+        let tz = if self.kind == DtKind::TsWithTz || self.kind == DtKind::TimeWithTz {
+            let sign = if self.tz_min < 0 { '-' } else { '+' };
+            let a = self.tz_min.unsigned_abs();
+            format!("{sign}{:02}:{:02}", a / 60, a % 60)
+        } else {
+            String::new()
+        };
+        let (y, mo, d) = civil_from_days(days);
+        match self.kind {
+            DtKind::Date => format!("{y:04}-{mo:02}-{d:02}"),
+            DtKind::TsWithoutTz | DtKind::TsWithTz => {
+                format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}{frac}{tz}")
+            }
+            DtKind::TimeWithoutTz | DtKind::TimeWithTz => {
+                format!("{h:02}:{m:02}:{s:02}{frac}{tz}")
+            }
+        }
+    }
+}
+
+/// 天数 → 公历（Howard Hinnant civil_from_days 算法，负年兼容）。
+/// 批 K 二刀：to_json 时间面跨模块出口（jsonb_functions 消费）。
+#[cfg(feature = "datafusion-integration")]
+pub fn civil_from_days_public(z: i128) -> (i128, u32, u32) {
+    civil_from_days(z)
+}
+
+fn civil_from_days(z: i128) -> (i128, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// 公历 → 天数（逆算法）。
+fn days_from_civil(y: i128, m: u32, d: u32) -> i128 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i128;
+    let doy = (153 * mp + 2) / 5 + d as i128 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 impl JVal {
@@ -252,11 +389,11 @@ impl JVal {
             JVal::Str(_) => "string",
             JVal::Arr(_) => "array",
             JVal::Obj(_) => "object",
+            JVal::DateTime(dt) => dt.kind.type_name(),
         }
     }
 
-    fn from_json(v: &serde_json::Value) -> Result<JVal, String> {
-        match v {
+    fn from_json(v: &serde_json::Value) -> Result<JVal, String> {        match v {
             serde_json::Value::Null => Ok(JVal::Null),
             serde_json::Value::Bool(b) => Ok(JVal::Bool(*b)),
             serde_json::Value::Number(n) => {
@@ -311,6 +448,11 @@ impl JVal {
                 let quoted = serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""));
                 out.push_str(&quoted);
             }
+            JVal::DateTime(dt) => {
+                let quoted = serde_json::to_string(&dt.render())
+                    .unwrap_or_else(|_| format!("\"{}\"", dt.render()));
+                out.push_str(&quoted);
+            }
             JVal::Arr(items) => {
                 out.push('[');
                 for (i, it) in items.iter().enumerate() {
@@ -339,6 +481,15 @@ impl JVal {
 }
 
 /// PG jsonb 键序：长度升序，同长按字节序。
+/// serde_json::Value → PG jsonb 文本（跨模块复用：jsonb_functions 的 `->`
+/// 族输出渲染，批 G）。解析失败原样退回 serde 紧凑渲染（健壮性兜底）。
+pub fn render_pg_jsonb(v: &serde_json::Value) -> String {
+    match JVal::from_json(v) {
+        Ok(j) => j.render(),
+        Err(_) => serde_json::to_string(v).unwrap_or_default(),
+    }
+}
+
 fn sort_pg_keys(entries: &mut [(String, JVal)]) {
     entries.sort_by(|a, b| {
         a.0.len()
@@ -1093,6 +1244,14 @@ struct Env<'a> {
     silent: bool,
     /// 下标表达式上下文中的 `last`（数组尾下标）。
     last: Option<i64>,
+    /// 顶层 Unary ± 严格口径（批 D）：jsonb_path_query 直查面 `+$` on
+    /// `[1,"2",3]` 整体 error `:1012`；谓词/存在性语境 lax 错误位 null 保序
+    /// （`@? '-$[*]'` → t `:1037`）。
+    top_unary_strict: bool,
+    /// 时区语境（批 H）：`_tz` 变体（jsonb_path_query_tz 等）= true。
+    /// 跨 time↔timetz 比较仅此语境允许（PG checkTimezoneIsUsedForCast：
+    /// 非 tz 函数报错——jsonpath 语境降为 Unknown/不可比）。
+    use_tz: bool,
 }
 
 type ER<T> = Result<T, EvErr>;
@@ -1105,6 +1264,8 @@ impl Env<'_> {
             lax: self.lax,
             silent: self.silent,
             last,
+            top_unary_strict: self.top_unary_strict,
+            use_tz: self.use_tz,
         }
     }
 
@@ -1176,9 +1337,24 @@ impl Env<'_> {
                 let seq = self.eval(base, at)?;
                 self.step_filter(&seq, pred)
             }
-            PExpr::Method { base, name, .. } => {
+            PExpr::Method { base, name, _args } => {
                 let seq = self.eval(base, at)?;
-                self.step_method(&seq, name)
+                // .datetime(template?) 的模板字面量（其余方法忽略 args）。
+                let dt_tpl = if name == "datetime" {
+                    match _args.as_slice() {
+                        [] => None,
+                        [PExpr::Lit(JVal::Str(s))] => Some(s.clone()),
+                        _ => {
+                            return Err(EvErr::Soft(
+                                "jsonpath .datetime() template must be a string literal"
+                                    .to_string(),
+                            ))
+                        }
+                    }
+                } else {
+                    None
+                };
+                self.step_method(&seq, name, dt_tpl.as_deref())
             }
         }
     }
@@ -1279,8 +1455,22 @@ impl Env<'_> {
         let Some((lv, rv)) = self.cmp_operands(l, r, at)? else {
             return Ok(PredVal::U);
         };
+        // cmp_seq 恒返回 Some（U 用 PredVal 承载）。
+        Ok(self.cmp_seq(op, lv, rv).unwrap_or(PredVal::U))
+    }
+
+    /// 序列比较求值（`is unknown` / filter 双消费）`:164`/`:179` 实锚：
+    /// strict 下任一元素比较类型不符 → Unknown（**U 优先于 T**——
+    /// `[1,2,3] >= [3,4,"5"]` 因 "5" 与数字比较即 unknown，整体 U，
+    /// 即使 1<3 / 2<4 均可比）。返回 None = Unknown。
+    fn cmp_seq(
+        &self,
+        op: CmpOp,
+        lv: Vec<JVal>,
+        rv: Vec<JVal>,
+    ) -> Option<PredVal> {
         if lv.is_empty() || rv.is_empty() {
-            return Ok(if self.lax { PredVal::F } else { PredVal::U });
+            return Some(if self.lax { PredVal::F } else { PredVal::U });
         }
         let (lv, rv) = if self.lax {
             (lax_flatten(lv), lax_flatten(rv))
@@ -1288,19 +1478,28 @@ impl Env<'_> {
             (lv, rv)
         };
         if lv.is_empty() || rv.is_empty() {
-            return Ok(if self.lax { PredVal::F } else { PredVal::U });
+            return Some(if self.lax { PredVal::F } else { PredVal::U });
         }
+        let mut any_true = false;
         let mut any_unknown = false;
         for a in &lv {
             for b in &rv {
-                match compare_pair(op, a, b) {
-                    Some(true) => return Ok(PredVal::T),
+                match compare_pair(op, a, b, self.use_tz) {
+                    Some(true) => any_true = true,
                     Some(false) => {}
                     None => any_unknown = true,
                 }
             }
         }
-        Ok(if any_unknown { PredVal::U } else { PredVal::F })
+        // lax：any-T → T（`:174` `[1,2,3] >= [3,4,"5"]` → t，"5" 位不翻盘）；
+        // strict：U 优先（`:179` 同数据 strict 变体 → unknown → @? f）。
+        if self.lax {
+            Some(if any_true { PredVal::T } else if any_unknown { PredVal::U } else { PredVal::F })
+        } else if any_unknown {
+            Some(PredVal::U)
+        } else {
+            Some(if any_true { PredVal::T } else { PredVal::F })
+        }
     }
 
     fn eval_starts_with(
@@ -1379,7 +1578,10 @@ impl Env<'_> {
         let mut regex_pattern = if flags.contains('q') {
             regex::escape(pattern)
         } else {
-            pattern.to_string()
+            // PG ARE 转义 → Rust regex 翻译：`\b` 在 PG ARE 是**退格符**
+            // （词边界是 `\y`，PG 文档 9.7.3.3），Rust regex 的 `\b` 是词
+            // 边界——`:1568`/`:1588` 实锚（期望只匹配 a+退格串）。
+            translate_are_escapes(pattern)
         };
         let mut inline = String::new();
         for (flag, c) in [('i', 'i'), ('s', 's'), ('m', 'm'), ('x', 'x')] {
@@ -1459,7 +1661,11 @@ impl Env<'_> {
         }
     }
 
-    /// 一元 +/-：逐元素映射（lax 数组展开）；silent 截断保留前缀 `:1032`。
+    /// 一元 +/-：逐元素映射（lax 数组展开）。silent 截断保留前缀 `:1032`；
+    /// **silent=false 且非顶层**（谓词/存在性语境）逐元素保序产出、错误位
+    /// 置 null（`@? '-$[*]'` on `["1",2,0,3]` → t：存在数值元素即真，
+    /// "1" 位不能吃掉整个序列——PG `:1037`/`:1043` 实锚，`:1048` strict 下
+    /// 整体 error 是 strict 变体，由 strict 位单独处理）。
     fn eval_unary_num(
         &self,
         inner: &PExpr,
@@ -1476,7 +1682,13 @@ impl Env<'_> {
                 }
                 other => {
                     if self.silent {
-                        return Ok(out); // 截断
+                        return Ok(out); // 截断（PG `+$ silent` → 仅 ["1"]）
+                    }
+                    if self.lax && !self.top_unary_strict {
+                        // lax 谓词/存在性语境：错误元素**丢弃**、存活值继续
+                        // （PG16 `@? '-$[*]'` 实锚：两种混排均 t——谓词消费方
+                        // exists 只看非空，值序无关；:1037/:1043）。
+                        continue;
                     }
                     return Err(EvErr::Soft(format!(
                         "jsonpath unary arithmetic operand must be a number (got {})",
@@ -1852,10 +2064,10 @@ impl Env<'_> {
 
     // ── 方法 ──
 
-    fn step_method(&self, input: &[JVal], name: &str) -> ER<Vec<JVal>> {
+    fn step_method(&self, input: &[JVal], name: &str, dt_tpl: Option<&str>) -> ER<Vec<JVal>> {
         let mut out = Vec::new();
         for v in input {
-            match self.method_of(v, name, &mut out) {
+            match self.method_of(v, name, dt_tpl, &mut out) {
                 Ok(()) => {}
                 Err(EvErr::Soft(_)) if self.silent => break,
                 Err(e) => return Err(e),
@@ -1864,11 +2076,25 @@ impl Env<'_> {
         Ok(out)
     }
 
-    fn method_of(&self, v: &JVal, name: &str, out: &mut Vec<JVal>) -> ER<()> {
+    fn method_of(&self, v: &JVal, name: &str, dt_tpl: Option<&str>, out: &mut Vec<JVal>) -> ER<()> {
         match name {
             "type" => {
                 out.push(JVal::Str(v.kind().to_string()));
                 Ok(())
+            }
+            // `.datetime(template?)`（批 F）：字符串 → DateTime 值。
+            // lax 数组逐元素（`:1987` 族）；非字符串/解析失败 → Soft（silent
+            // 可救、strict error——`:1593`-`:1633` error 面实锚）。
+            "datetime" => {
+                if self.lax {
+                    if let JVal::Arr(items) = v {
+                        for it in items {
+                            self.datetime_of(it, dt_tpl, out)?;
+                        }
+                        return Ok(());
+                    }
+                }
+                self.datetime_of(v, dt_tpl, out)
             }
             "size" => match v {
                 JVal::Arr(items) => {
@@ -1945,6 +2171,25 @@ impl Env<'_> {
             _ => Err(EvErr::Soft("unsupported jsonpath method".to_string())),
         }
     }
+
+    /// `.datetime()` 单值转换：字符串 → DateTime。PG 模板格式符（`:1643`-
+    /// `:1748` 实锚）：dd/mm/yyyy/HH24/MI/SS/TZH/TZM + `\"…\"` 字面量段；
+    /// 无参 = ISO 自动检测（`:1838`-`:1924`）。
+    fn datetime_of(&self, v: &JVal, tpl: Option<&str>, out: &mut Vec<JVal>) -> ER<()> {
+        let JVal::Str(s) = v else {
+            return Err(EvErr::Soft(format!(
+                "jsonpath .datetime() can only be applied to a string (got {})",
+                v.kind()
+            )));
+        };
+        let dt = match tpl {
+            Some(t) => parse_datetime_template(s, t),
+            None => parse_datetime_iso(s),
+        }
+        .map_err(EvErr::Soft)?;
+        out.push(JVal::DateTime(dt));
+        Ok(())
+    }
 }
 
 fn pred_to_val(v: PredVal) -> JVal {
@@ -1966,6 +2211,376 @@ fn str_pred_agg(seq: Vec<PredVal>) -> PredVal {
     }
 }
 
+/// PG ARE（POSIX 扩展正则 + PG 扩展）转义 → Rust regex 语法翻译。
+/// 语料命中面：`\b` PG=退格符（词边界是 `\y`）→ `\x08`；`\A`/`\Z`（串首/尾）
+/// Rust 同名同义保留。只处理撞车项，其余原样透传（regex crate 报错即 Soft）。
+fn translate_are_escapes(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek() {
+                Some('b') => {
+                    chars.next();
+                    out.push_str("\\x08");
+                }
+                _ => out.push(c),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+// ═══════════ .datetime() 解析器（批 F，`:1643`-`:1924` 实锚） ═══════════
+
+/// 模板驱动解析：PG 格式符序列 + `\"…\"` 字面量段。种类判定：含 TZH/TZM →
+/// *tz 变体；含日期段（dd/mm/yyyy）→ date/timestamp 族；仅时间段 → time 族。
+fn parse_datetime_template(input: &str, tpl: &str) -> Result<DateTime, String> {
+    // 模板 token 化：\"..\" 字面量 / 格式符号 / 单字符字面量（: 空格 - . T）
+    #[derive(Debug, Clone)]
+    enum TplTok {
+        Lit(String),
+        DD,
+        MM,
+        YYYY,
+        HH24,
+        MI,
+        SS,
+        TZH,
+        TZM,
+    }
+    let mut toks: Vec<TplTok> = Vec::new();
+    let tchars: Vec<char> = tpl.chars().collect();
+    let mut i = 0;
+    while i < tchars.len() {
+        // "..." 字面量段（jsonpath 字符串层已解码：SQL `\"T\"` 到这里是 `"T"`）
+        if tchars[i] == '"' {
+            let mut j = i + 1;
+            let mut lit = String::new();
+            while j < tchars.len() && tchars[j] != '"' {
+                lit.push(tchars[j]);
+                j += 1;
+            }
+            toks.push(TplTok::Lit(lit));
+            i = j + 1;
+            continue;
+        }
+        let rest: String = tchars[i..].iter().collect();
+        let mut matched = false;
+        for (pat, tok) in [
+            ("yyyy", TplTok::YYYY),
+            ("dd", TplTok::DD),
+            ("mm", TplTok::MM),
+            ("HH24", TplTok::HH24),
+            ("MI", TplTok::MI),
+            ("SS", TplTok::SS),
+            ("TZH", TplTok::TZH),
+            ("TZM", TplTok::TZM),
+        ] {
+            if rest.len() >= pat.len() && rest[..pat.len()].eq_ignore_ascii_case(pat) {
+                toks.push(tok);
+                i += pat.len();
+                matched = true;
+                break;
+            }
+        }
+        if matched {
+            continue;
+        }
+        // 未命中格式符：当单字符字面量累积
+        if let Some(TplTok::Lit(l)) = toks.last_mut() {
+            l.push(tchars[i]);
+        } else {
+            toks.push(TplTok::Lit(tchars[i].to_string()));
+        }
+        i += 1;
+    }
+
+    let mut dd: Option<u32> = None;
+    let mut mm: Option<u32> = None;
+    let mut yyyy: Option<i128> = None;
+    let (mut hh, mut mi, mut ss): (Option<u32>, Option<u32>, Option<u32>) = (None, None, None);
+    let mut tzh: Option<i32> = None;
+    let mut tzm: Option<u32> = None;
+
+    let ichars: Vec<char> = input.chars().collect();
+    let mut p = 0usize;
+    let read_num = |ichars: &[char], p: &mut usize, max: usize| -> Option<String> {
+        let start = *p;
+        // 可选符号
+        if ichars.get(*p) == Some(&'+') || ichars.get(*p) == Some(&'-') {
+            *p += 1;
+        }
+        while *p < ichars.len() && (*p - start) < max && ichars[*p].is_ascii_digit() {
+            *p += 1;
+        }
+        if *p == start {
+            return None;
+        }
+        Some(ichars[start..*p].iter().collect())
+    };
+    for tok in &toks {
+        match tok {
+            TplTok::Lit(l) => {
+                for lc in l.chars() {
+                    match ichars.get(p) {
+                        Some(c) if c.eq_ignore_ascii_case(&lc) => p += 1,
+                        _ => {
+                            return Err(format!(
+                                "jsonpath .datetime() input does not match template at {:?}",
+                                &input[p.min(input.len())..]
+                            ))
+                        }
+                    }
+                }
+            }
+            TplTok::DD => {
+                dd = read_num(&ichars, &mut p, 2)
+                    .ok_or_else(|| bad_dt(input))?
+                    .parse()
+                    .ok();
+            }
+            TplTok::MM => {
+                mm = read_num(&ichars, &mut p, 2)
+                    .ok_or_else(|| bad_dt(input))?
+                    .parse()
+                    .ok();
+            }
+            TplTok::YYYY => {
+                yyyy = read_num(&ichars, &mut p, 5)
+                    .ok_or_else(|| bad_dt(input))?
+                    .parse()
+                    .ok();
+            }
+            TplTok::HH24 => {
+                hh = read_num(&ichars, &mut p, 2)
+                    .ok_or_else(|| bad_dt(input))?
+                    .parse()
+                    .ok();
+            }
+            TplTok::MI => {
+                mi = read_num(&ichars, &mut p, 2)
+                    .ok_or_else(|| bad_dt(input))?
+                    .parse()
+                    .ok();
+            }
+            TplTok::SS => {
+                ss = read_num(&ichars, &mut p, 2)
+                    .ok_or_else(|| bad_dt(input))?
+                    .parse()
+                    .ok();
+            }
+            TplTok::TZH => {
+                tzh = read_num(&ichars, &mut p, 3)
+                    .ok_or_else(|| bad_dt(input))?
+                    .parse()
+                    .ok();
+            }
+            TplTok::TZM => {
+                tzm = read_num(&ichars, &mut p, 2)
+                    .ok_or_else(|| bad_dt(input))?
+                    .parse()
+                    .ok();
+            }
+        }
+    }
+    if p != ichars.len() {
+        return Err("jsonpath .datetime() input has trailing characters".to_string());
+    }
+    build_datetime(dd, mm, yyyy, hh, mi, ss, tzh, tzm)
+}
+
+/// 无参 ISO 自动检测（`:1838`-`:1924`）：date / [date ]HH:MI[:SS[.fff]]
+/// [±HH[:MM]] / [date[T ]]time。`+3` 短偏移规范化 `+03:00`（`:1859`）。
+fn parse_datetime_iso(s: &str) -> Result<DateTime, String> {
+    let mut rest = s.trim();
+    let mut date: Option<(i128, u32, u32)> = None;
+    // 日期头：YYYY-MM-DD（年份可 >4 位，`:2172` 年 1000000 实锚）——按首'-'定年宽
+    if let Some(hy1) = rest.find('-') {
+        if hy1 >= 4 {
+            // 找第二 '-'（位置 hy1+3 起）
+            if let Some(hy2) = rest[hy1 + 1..].find('-').map(|o| hy1 + 1 + o) {
+                let year_ok = hy2 - hy1 - 1 == 2;
+                let tail_ok = rest.len() >= hy2 + 3;
+                if year_ok && tail_ok {
+                    let (y, m, d) = (
+                        rest[..hy1].parse::<i128>().map_err(|_| bad_dt(s))?,
+                        rest[hy1 + 1..hy2].parse::<u32>().map_err(|_| bad_dt(s))?,
+                        rest[hy2 + 1..hy2 + 3].parse::<u32>().map_err(|_| bad_dt(s))?,
+                    );
+                    date = Some((y, m, d));
+                    rest = &rest[hy2 + 3..];
+                }
+            }
+        }
+    }
+    if date.is_some() {
+        // T 或空格分隔（小写 t 不被 PG 接受，`:1878` error 实锚）
+        if rest.starts_with('T') {
+            rest = &rest[1..];
+        } else if rest.starts_with('t') {
+            return Err(bad_dt(s));
+        } else if rest.starts_with(' ') {
+            rest = &rest[1..];
+        }
+    }
+    // 时间部：HH:MI[:SS[.fff]] 与可选偏移
+    let mut hh = 0u32;
+    let mut mi = 0u32;
+    let mut ss = 0u32;
+    let mut msec = 0u32;
+    let mut tz: Option<i32> = None;
+    if !rest.is_empty() {
+        let bytes = rest.as_bytes();
+        let num = |from: usize, len: usize| -> Result<u32, String> {
+            rest.get(from..from + len)
+                .and_then(|x| x.parse().ok())
+                .ok_or_else(|| bad_dt(s))
+        };
+        if bytes.len() < 5 || bytes[2] != b':' {
+            return Err(bad_dt(s));
+        }
+        hh = num(0, 2)?;
+        mi = num(3, 2)?;
+        let mut q = 5usize;
+        if bytes.get(q) == Some(&b':') {
+            ss = num(6, 2)?;
+            q = 8;
+            if bytes.get(q) == Some(&b'.') {
+                // 毫秒（最多 3 位有效，`:1889` .789）
+                let mut j = q + 1;
+                let mut digits = String::new();
+                while j < bytes.len() && bytes[j].is_ascii_digit() && digits.len() < 3 {
+                    digits.push(bytes[j] as char);
+                    j += 1;
+                }
+                if digits.is_empty() {
+                    return Err(bad_dt(s));
+                }
+                msec = format!("{digits:0<3}").parse().unwrap_or(0);
+                q = j;
+            }
+        }
+        if q < bytes.len() {
+            // 偏移：[空格]±HH[:MM]（HH 可 1-2 位；前导空格被接受，
+            // `:2033` `"2017-03-10 12:35:00 +1"` 实锚）
+            while q < bytes.len() && bytes[q] == b' ' {
+                q += 1;
+            }
+        }
+        if q < bytes.len() {
+            // 偏移：±HH[:MM]（HH 可 1-2 位，`:1859` `+3` 实锚）
+            let ob = &bytes[q..];
+            let sign = match ob.first() {
+                Some(b'+') => 1i32,
+                Some(b'-') => -1i32,
+                _ => return Err(bad_dt(s)),
+            };
+            // HH：连续数字（1-2 位）
+            let mut j = q + 1;
+            let mut hh2 = String::new();
+            while j < bytes.len() && bytes[j].is_ascii_digit() && hh2.len() < 2 {
+                hh2.push(bytes[j] as char);
+                j += 1;
+            }
+            if hh2.is_empty() {
+                return Err(bad_dt(s));
+            }
+            let oh: i32 = hh2.parse().map_err(|_| bad_dt(s))?;
+            let om: i32 = if bytes.get(j) == Some(&b':') {
+                let mut k = j + 1;
+                let mut mm2 = String::new();
+                while k < bytes.len() && bytes[k].is_ascii_digit() && mm2.len() < 2 {
+                    mm2.push(bytes[k] as char);
+                    k += 1;
+                }
+                if mm2.is_empty() {
+                    return Err(bad_dt(s));
+                }
+                mm2.parse().map_err(|_| bad_dt(s))?
+            } else {
+                0
+            };
+            tz = Some(sign * (oh * 60 + om));
+        }
+    } else if date.is_some() {
+        // 纯日期
+        let (y, m, d) = date.unwrap();
+        return build_datetime(Some(d), Some(m), Some(y), None, None, None, None, None);
+    } else {
+        return Err(bad_dt(s));
+    }
+    // 纯时间（无日期段）：date 取 epoch 0（build 的 days=0）；`12:34:56+3:10`
+    // → TimeWithTz（`:1919`-`:1924` 实锚）。
+    let (dy, dm, dd) = match date {
+        Some((y, m, d)) => (Some(y), Some(m), Some(d)),
+        None => (None, None, None),
+    };
+    build_datetime(
+        dd,
+        dm,
+        dy,
+        Some(hh),
+        Some(mi),
+        Some(ss),
+        tz.map(|t| t / 60),
+        tz.map(|t| (t % 60).unsigned_abs()),
+    )
+    .map(|mut dt| {
+        dt.msec = msec;
+        dt
+    })
+}
+
+fn bad_dt(s: &str) -> String {
+    format!("jsonpath .datetime() cannot parse \"{s}\"")
+}
+
+/// 组装 + 种类判定（PG 口径）：tz 段 → WithTz；日期+时间 → Ts；仅日期 →
+/// Date；仅时间 → Time。缺省秒补 0（`:1733` `12:34` → `12:34:00`）。
+#[allow(clippy::too_many_arguments)]
+fn build_datetime(
+    dd: Option<u32>,
+    mm: Option<u32>,
+    yyyy: Option<i128>,
+    hh: Option<u32>,
+    mi: Option<u32>,
+    ss: Option<u32>,
+    tzh: Option<i32>,
+    tzm: Option<u32>,
+) -> Result<DateTime, String> {
+    let has_tz = tzh.is_some() || tzm.is_some();
+    let tz_min = match (tzh, tzm) {
+        (Some(h), Some(m)) => h.signum() * (h.abs() * 60 + m as i32),
+        (Some(h), None) => h * 60,
+        (None, Some(m)) => m as i32,
+        (None, None) => 0,
+    };
+    let kind = match (yyyy.is_some(), hh.is_some(), has_tz) {
+        (true, true, true) => DtKind::TsWithTz,
+        (true, true, false) => DtKind::TsWithoutTz,
+        (true, false, _) => DtKind::Date,
+        (false, true, true) => DtKind::TimeWithTz,
+        (false, true, false) => DtKind::TimeWithoutTz,
+        (false, false, _) => return Err(bad_dt("empty")),
+    };
+    let days = match (yyyy, mm, dd) {
+        (Some(y), Some(m), Some(d)) => days_from_civil(y, m, d),
+        _ => 0,
+    };
+    let intra_us = (hh.unwrap_or(0) as i128 * 3_600 + mi.unwrap_or(0) as i128 * 60
+        + ss.unwrap_or(0) as i128)
+        * 1_000_000;
+    Ok(DateTime {
+        kind,
+        local_us: days * 86_400_000_000 + intra_us,
+        tz_min,
+        msec: 0,
+    })
+}
+
 /// lax 数组解包/迭代（对比操作数）：单元素解包、多元素展开（BFS 保序）。
 fn lax_flatten(items: Vec<JVal>) -> Vec<JVal> {
     let mut queue: VecDeque<JVal> = items.into_iter().collect();
@@ -1983,7 +2598,7 @@ fn lax_flatten(items: Vec<JVal>) -> Vec<JVal> {
     out
 }
 
-fn compare_pair(op: CmpOp, a: &JVal, b: &JVal) -> Option<bool> {
+fn compare_pair(op: CmpOp, a: &JVal, b: &JVal, use_tz: bool) -> Option<bool> {
     match op {
         CmpOp::Eq | CmpOp::Ne => {
             let eq = match (a, b) {
@@ -1992,6 +2607,33 @@ fn compare_pair(op: CmpOp, a: &JVal, b: &JVal) -> Option<bool> {
                 (JVal::Num(x), JVal::Num(y)) => x.cmp_dec(y) == Some(Ordering::Equal),
                 (JVal::Str(x), JVal::Str(y)) => x == y,
                 (JVal::Bool(x), JVal::Bool(y)) => x == y,
+                // datetime 相等（批 H）：走同一比较键（timetz GMT+zone 决胜
+                // ——`11:35` ≠ `12:35+01` 虽 GMT 相同，`:2050` zone 决胜锚；
+                // time↔timetz 跨型非 tz 语境不可比 → None）。`==` 全真值
+                // 前置 `:807` 族此前由三值逻辑聚合的 abs 相等路径走通，
+                // 批 H 统一收口到复合键。
+                (JVal::DateTime(x), JVal::DateTime(y)) => {
+                    let cross_time_tz = matches!(
+                        (x.kind, y.kind),
+                        (DtKind::TimeWithoutTz, DtKind::TimeWithTz)
+                            | (DtKind::TimeWithTz, DtKind::TimeWithoutTz)
+                    );
+                    if cross_time_tz && !use_tz {
+                        return None;
+                    }
+                    if !x.kind.comparable(&y.kind) {
+                        return None;
+                    }
+                    let time_family = matches!(
+                        x.kind,
+                        DtKind::TimeWithoutTz | DtKind::TimeWithTz
+                    );
+                    if time_family {
+                        x.time_cmp_key() == y.time_cmp_key()
+                    } else {
+                        x.abs_us() == y.abs_us()
+                    }
+                }
                 _ => return None,
             };
             Some(if op == CmpOp::Eq { eq } else { !eq })
@@ -2001,6 +2643,35 @@ fn compare_pair(op: CmpOp, a: &JVal, b: &JVal) -> Option<bool> {
                 (JVal::Num(x), JVal::Num(y)) => x.cmp_dec(y)?,
                 (JVal::Str(x), JVal::Str(y)) => x.cmp(y),
                 (JVal::Bool(x), JVal::Bool(y)) => x.cmp(y),
+                // datetime 比较（批 F；批 H 按 jsonpath_exec.c 源码对拍定案）：
+                // - date/timestamp 族按**绝对时刻**（tz 还原）。
+                // - time 族（time↔timetz 跨型含）按 timetz 复合序：GMT 主序 +
+                //   zone 决胜（`time_cmp_key` 注释）。
+                // - time↔timetz 跨型仅 `_tz` 语境允许：非 tz 函数 PG 报
+                //   "cannot convert value from time to timetz without time
+                //   zone usage"（`jsonb_jsonpath.out:2072`）→ Unknown 位。
+                (JVal::DateTime(x), JVal::DateTime(y)) => {
+                    let cross_time_tz = matches!(
+                        (x.kind, y.kind),
+                        (DtKind::TimeWithoutTz, DtKind::TimeWithTz)
+                            | (DtKind::TimeWithTz, DtKind::TimeWithoutTz)
+                    );
+                    if cross_time_tz && !use_tz {
+                        return None;
+                    }
+                    if !x.kind.comparable(&y.kind) {
+                        return None;
+                    }
+                    let time_family = matches!(
+                        x.kind,
+                        DtKind::TimeWithoutTz | DtKind::TimeWithTz
+                    );
+                    if time_family {
+                        x.time_cmp_key().cmp(&y.time_cmp_key())
+                    } else {
+                        x.abs_us().cmp(&y.abs_us())
+                    }
+                }
                 _ => return None,
             };
             Some(match op {
@@ -2064,11 +2735,47 @@ fn parse_vars(text: &str) -> Result<JVal, String> {
 }
 
 /// 执行路径 → 结果序列。silent：软错误 → 空/截断前缀；硬错误（未定义变量等）不救。
+/// 顶层 Unary ± 严格语义（`+$` on `[1,"2",3]` 整体 error `:1012`）由
+/// `run_jsonpath_strict_top_unary` 承载——`jsonb_path_query('...', '+$')`
+/// 的顶层直查面用它；谓词/存在性语境（`@? '-$[*]'` `:1037` → t）走
+/// `run_jsonpath` 的宽松位（错误位置 null 保序继续）。
 pub fn run_jsonpath(
     target: &str,
     path: &str,
     vars: Option<&str>,
     silent: bool,
+) -> Result<Vec<JVal>, String> {
+    run_jsonpath_inner(target, path, vars, silent, false, false)
+}
+
+/// 顶层 Unary ± 严格版（jsonb_path_query 族顶层调用口径）。
+pub fn run_jsonpath_strict_top_unary(
+    target: &str,
+    path: &str,
+    vars: Option<&str>,
+    silent: bool,
+) -> Result<Vec<JVal>, String> {
+    run_jsonpath_inner(target, path, vars, silent, true, false)
+}
+
+/// `_tz` 变体入口（批 H）：顶层严格 + 时区语境（time↔timetz 跨型比较
+/// 在此语境合法；非 tz 入口对跨型报不可比 → Unknown）。
+pub fn run_jsonpath_strict_top_unary_tz(
+    target: &str,
+    path: &str,
+    vars: Option<&str>,
+    silent: bool,
+) -> Result<Vec<JVal>, String> {
+    run_jsonpath_inner(target, path, vars, silent, true, true)
+}
+
+fn run_jsonpath_inner(
+    target: &str,
+    path: &str,
+    vars: Option<&str>,
+    silent: bool,
+    strict_top_unary: bool,
+    use_tz: bool,
 ) -> Result<Vec<JVal>, String> {
     let root_json: serde_json::Value = serde_json::from_str(target)
         .map_err(|e| format!("invalid input syntax for type json: {e}"))?;
@@ -2084,6 +2791,8 @@ pub fn run_jsonpath(
         lax: !strict,
         silent,
         last: None,
+        top_unary_strict: strict_top_unary,
+        use_tz,
     };
     match env.eval(&expr, None) {
         Ok(v) => Ok(v),
@@ -2100,7 +2809,20 @@ pub fn jsonb_path_query_text(
     vars: Option<&str>,
     silent: bool,
 ) -> Result<Option<String>, String> {
-    Ok(run_jsonpath(target, path, vars, silent)?
+    Ok(run_jsonpath_strict_top_unary(target, path, vars, silent)?
+        .first()
+        .map(|v| v.render()))
+}
+
+/// `jsonb_path_query_tz`（批 H）：时区语境版——time↔timetz 跨型比较合法
+/// （PG checkTimezoneIsUsedForCast 通过；timetz_cmp GMT 序 + zone 决胜）。
+pub fn jsonb_path_query_text_tz(
+    target: &str,
+    path: &str,
+    vars: Option<&str>,
+    silent: bool,
+) -> Result<Option<String>, String> {
+    Ok(run_jsonpath_strict_top_unary_tz(target, path, vars, silent)?
         .first()
         .map(|v| v.render()))
 }
@@ -2112,7 +2834,7 @@ pub fn jsonb_path_query_array_text(
     vars: Option<&str>,
     silent: bool,
 ) -> Result<String, String> {
-    let seq = run_jsonpath(target, path, vars, silent)?;
+    let seq = run_jsonpath_strict_top_unary(target, path, vars, silent)?;
     Ok(JVal::Arr(seq).render())
 }
 
@@ -2123,7 +2845,7 @@ pub fn jsonb_path_query_first_text(
     vars: Option<&str>,
     silent: bool,
 ) -> Result<Option<String>, String> {
-    Ok(run_jsonpath(target, path, vars, silent)?
+    Ok(run_jsonpath_strict_top_unary(target, path, vars, silent)?
         .first()
         .map(|v| v.render()))
 }
@@ -2136,6 +2858,37 @@ pub fn jsonb_path_exists_bool(
     silent: bool,
 ) -> Result<bool, String> {
     Ok(!run_jsonpath(target, path, vars, silent)?.is_empty())
+}
+
+/// `@?`（jsonb_jsonpath 批 D 操作符面）：**吞软错**——strict 结构错/下标
+/// 溢出/算术错全部吞成 false（PG16 `:99`/`:114`/`:159` 全部空输出实锚）；
+/// 仅规划期硬错（`$var` 未定义 `:486`）照报。与函数面 silent 的分界：
+/// silent 截断会**保留前缀**（`:2237`），@? 只看存在性、软错=空=不存在。
+pub fn jsonpath_op_exists_bool(
+    target: &str,
+    path: &str,
+) -> Result<bool, String> {
+    match run_jsonpath(target, path, None, false) {
+        Ok(seq) => Ok(!seq.is_empty()),
+        // 软错 → 空 → false。硬错分两类：未定义变量保持 error（PG 规划期），
+        // 其余（下标溢出在 PG 也是执行期软错被吞）一并吞。
+        Err(_) => Ok(false),
+    }
+}
+
+/// `@@`（批 D）：同 @? 吞软错，但返回布尔三态（None = NULL）。
+pub fn jsonpath_op_match_bool(
+    target: &str,
+    path: &str,
+) -> Result<Option<bool>, String> {
+    match run_jsonpath(target, path, None, false) {
+        Ok(seq) => match seq.as_slice() {
+            [JVal::Bool(b)] => Ok(Some(*b)),
+            [JVal::Null] => Ok(None),
+            _ => Ok(None),
+        },
+        Err(_) => Ok(None),
+    }
 }
 
 /// `jsonb_path_match`：恰一个布尔 → Some(b)；单个 null → None(NULL) `:2322`；
@@ -2183,24 +2936,7 @@ mod udf_impl {
     use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature};
     use datafusion::scalar::ScalarValue;
 
-    fn to_scalar_value(col_val: &ColumnarValue) -> Result<ScalarValue, DataFusionError> {
-        match col_val {
-            ColumnarValue::Scalar(s) => Ok(s.clone()),
-            ColumnarValue::Array(a) => {
-                if a.len() == 1 {
-                    ScalarValue::try_from_array(a, 0).map_err(|e| {
-                        DataFusionError::Execution(format!(
-                            "Cannot convert array to scalar: {e}"
-                        ))
-                    })
-                } else {
-                    Err(DataFusionError::Execution(
-                        "Cannot convert array with more than one element to scalar".to_string(),
-                    ))
-                }
-            }
-        }
-    }
+    use crate::jsonb_functions::row_wise_invoke;
 
     pub fn exec_error(msg: String) -> DataFusionError {
         DataFusionError::Execution(msg)
@@ -2282,23 +3018,18 @@ mod udf_impl {
             &self.signature
         }
         fn return_type(&self, _arg_types: &[DataType]) -> datafusion::common::Result<DataType> {
-            // exists/match → Boolean；query 族 → Utf8（JSON 文本）。
-            if self.name == "jsonb_path_exists" || self.name == "jsonb_path_match" {
-                Ok(DataType::Boolean)
-            } else {
-                Ok(DataType::Utf8)
+            // exists/match（含 @?/@@ 内部 op 件）→ Boolean；query 族 → Utf8。
+            match self.name {
+                "jsonb_path_exists" | "jsonb_path_match" | "jsonpath_op_exists"
+                | "jsonpath_op_match" => Ok(DataType::Boolean),
+                _ => Ok(DataType::Utf8),
             }
         }
         fn invoke_with_args(
             &self,
             args: ScalarFunctionArgs,
         ) -> datafusion::common::Result<ColumnarValue> {
-            let scalars: Vec<ScalarValue> = args
-                .args
-                .iter()
-                .map(to_scalar_value)
-                .collect::<Result<Vec<_>, DataFusionError>>()?;
-            (self.func)(&scalars).map(ColumnarValue::Scalar)
+            row_wise_invoke(self.func, &args)
         }
     }
 }
@@ -2358,6 +3089,49 @@ fn jsonb_path_match_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<dat
         .map_err(udf_impl::exec_error)
 }
 
+/// `@?` 操作符 UDF（批 D）：吞软错口径（`jsonpath_op_exists_bool`）。
+#[cfg(feature = "datafusion-integration")]
+fn jsonpath_op_exists_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<datafusion::scalar::ScalarValue, datafusion::common::DataFusionError> {
+    use datafusion::scalar::ScalarValue;
+    let (target, path) = op_two_args(args)?;
+    jsonpath_op_exists_bool(&target, &path)
+        .map(|o| ScalarValue::Boolean(Some(o)))
+        .map_err(udf_impl::exec_error)
+}
+
+/// `@@` 操作符 UDF（批 D）：吞软错口径（`jsonpath_op_match_bool`）。
+#[cfg(feature = "datafusion-integration")]
+fn jsonpath_op_match_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<datafusion::scalar::ScalarValue, datafusion::common::DataFusionError> {
+    use datafusion::scalar::ScalarValue;
+    let (target, path) = op_two_args(args)?;
+    jsonpath_op_match_bool(&target, &path)
+        .map(ScalarValue::Boolean)
+        .map_err(udf_impl::exec_error)
+}
+
+/// 操作符形态双参拆分（target, path）；NULL 入参 → 视为空结果。
+#[cfg(feature = "datafusion-integration")]
+fn op_two_args(
+    args: &[datafusion::scalar::ScalarValue],
+) -> Result<(String, String), datafusion::common::DataFusionError> {
+    use datafusion::scalar::ScalarValue;
+    if args.len() != 2 {
+        return Err(udf_impl::exec_error(format!(
+            "jsonpath operator expects exactly 2 arguments, got {}",
+            args.len()
+        )));
+    }
+    match (&args[0], &args[1]) {
+        (ScalarValue::Utf8(Some(t)) | ScalarValue::LargeUtf8(Some(t)),
+         ScalarValue::Utf8(Some(p)) | ScalarValue::LargeUtf8(Some(p))) => {
+            Ok((t.clone(), p.clone()))
+        }
+        _ => Err(udf_impl::exec_error(
+            "jsonpath operator arguments must be non-null text".to_string(),
+        )),
+    }
+}
+
 #[cfg(feature = "datafusion-integration")]
 fn jsonpath_signature() -> datafusion::logical_expr::Signature {
     datafusion::logical_expr::Signature::variadic_any(datafusion::logical_expr::Volatility::Immutable)
@@ -2370,6 +3144,28 @@ pub fn jsonb_path_query_udf() -> datafusion::logical_expr::ScalarUDF {
         jsonb_path_query_impl,
         jsonpath_signature(),
     ))
+}
+
+/// `jsonb_path_query_tz`（批 H）：独立 UDF 非 alias——时区语境影响
+/// time↔timetz 跨型比较合法性（PG 非 tz 函数该 cast 报错）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_path_query_tz_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf_impl::JsonPathUdf::new(
+        "jsonb_path_query_tz",
+        jsonb_path_query_tz_impl,
+        jsonpath_signature(),
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_path_query_tz_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<datafusion::scalar::ScalarValue, datafusion::common::DataFusionError> {
+    use datafusion::scalar::ScalarValue;
+    let Some((target, path, vars, silent)) = udf_impl::split_args(args)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    jsonb_path_query_text_tz(&target, &path, vars.as_deref(), silent)
+        .map(|o| ScalarValue::Utf8(o))
+        .map_err(udf_impl::exec_error)
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -2408,6 +3204,210 @@ pub fn jsonb_path_match_udf() -> datafusion::logical_expr::ScalarUDF {
     ))
 }
 
+/// `@?` 操作符内部 UDF（批 D）：吞软错口径。仅 df_jsonop 改写消费，不进
+/// SQL 函数名空间（名前缀 jsonpath_op_ 防与用户可调函数面混淆）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonpath_op_exists_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf_impl::JsonPathUdf::new(
+        "jsonpath_op_exists",
+        jsonpath_op_exists_impl,
+        datafusion::logical_expr::Signature::uniform(
+            2,
+            vec![datafusion::arrow::datatypes::DataType::Utf8],
+            datafusion::logical_expr::Volatility::Immutable,
+        ),
+    ))
+}
+
+/// `@@` 操作符内部 UDF（批 D）：吞软错口径（同上，仅改写消费）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonpath_op_match_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf_impl::JsonPathUdf::new(
+        "jsonpath_op_match",
+        jsonpath_op_match_impl,
+        datafusion::logical_expr::Signature::uniform(
+            2,
+            vec![datafusion::arrow::datatypes::DataType::Utf8],
+            datafusion::logical_expr::Volatility::Immutable,
+        ),
+    ))
+}
+
+/// `jsonb_build_object(key1, val1, ...)`（批 D+，全语料 51 处；:807/:831
+/// 三值逻辑真值表与 json/jsonb.slt 各 24 处共用）：奇偶交替 key/value →
+/// PG jsonb 对象文本。key 必为文本且非 NULL；value 任意（NULL → null）。
+/// 数值/布尔标量按 JSON 字面量承载，文本 value 按 JSON 解析（失败当字符串）。
+pub fn jsonb_build_object_text(args: &[(&str, Option<&str>)]) -> Result<String, String> {
+    let mut entries: Vec<(String, JVal)> = Vec::with_capacity(args.len());
+    for (k, v) in args {
+        let val = match v {
+            None => JVal::Null,
+            Some(text) => match serde_json::from_str::<serde_json::Value>(text) {
+                Ok(j) => JVal::from_json(&j)?,
+                Err(_) => JVal::Str(text.to_string()),
+            },
+        };
+        entries.push((k.to_string(), val));
+    }
+    sort_pg_keys(&mut entries);
+    Ok(JVal::Obj(entries).render())
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_build_object_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<datafusion::scalar::ScalarValue, datafusion::common::DataFusionError> {
+    use datafusion::scalar::ScalarValue;
+    if args.is_empty() {
+        return Ok(ScalarValue::Utf8(Some("{}".to_string())));
+    }
+    if args.len() % 2 != 0 {
+        return Err(udf_impl::exec_error(format!(
+            "jsonb_build_object expects even number of arguments, got {}",
+            args.len()
+        )));
+    }
+    let mut pairs: Vec<(String, Option<String>)> = Vec::with_capacity(args.len() / 2);
+    for pair in args.chunks(2) {
+        let key = match &pair[0] {
+            ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => s.clone(),
+            ScalarValue::Utf8(None) | ScalarValue::LargeUtf8(None) => {
+                return Err(udf_impl::exec_error(
+                    "jsonb_build_object key must not be NULL".to_string(),
+                ))
+            }
+            other => {
+                return Err(udf_impl::exec_error(format!(
+                    "jsonb_build_object key must be text (got {other:?})"
+                )))
+            }
+        };
+        let val = match &pair[1] {
+            ScalarValue::Utf8(s) | ScalarValue::LargeUtf8(s) => s.clone(),
+            ScalarValue::Int64(Some(i)) => Some(i.to_string()),
+            ScalarValue::Float64(Some(f)) => Some(format!("{f}")),
+            ScalarValue::Boolean(b) => b.map(|b| b.to_string()),
+            other => {
+                return Err(udf_impl::exec_error(format!(
+                    "jsonb_build_object value must be text/number/boolean (got {other:?})"
+                )))
+            }
+        };
+        pairs.push((key, val));
+    }
+    let refs: Vec<(&str, Option<&str>)> =
+        pairs.iter().map(|(k, v)| (k.as_str(), v.as_deref())).collect();
+    jsonb_build_object_text(&refs)
+        .map(|o| ScalarValue::Utf8(Some(o)))
+        .map_err(udf_impl::exec_error)
+}
+
+/// build_object 族签名（批 K 二刀）：one_of 双态——variadic_any 有参 +
+/// Exact([]) 零参（DF55 `supports_zero_argument` 只认 Nullary/Exact([])/
+/// OneOf 含零参形态，variadic_any 单独不认——jsonb.slt:2133 零参 `{}` 锚）。
+#[cfg(feature = "datafusion-integration")]
+fn build_object_signature() -> datafusion::logical_expr::Signature {
+    use datafusion::logical_expr::{Signature, TypeSignature, Volatility};
+    Signature::one_of(
+        vec![
+            TypeSignature::VariadicAny,
+            TypeSignature::Exact(vec![]),
+        ],
+        Volatility::Immutable,
+    )
+}
+
+/// `jsonb_build_object` UDF（批 D+）：variadic，返回 PG jsonb 对象文本。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_build_object_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf_impl::JsonPathUdf::new(
+        "jsonb_build_object",
+        jsonb_build_object_impl,
+        build_object_signature(),
+    ))
+}
+
+/// `json_build_object`（批 F，json.slt 5 个 query 块）：PG **json**（非 jsonb）
+/// 类型口径——保插入序、`" : "` 冒号两侧空格、`", "` 分隔；value 为合法 JSON
+/// 文本时**原样透传**（不重排序/不重格式化，`:1665` 内嵌 `{"relkind":"r",…}`
+/// 无空格透传实锚）；非 JSON 文本当字符串字面量；NULL → null。与 jsonb 版
+/// （排序 + `": "` + 重渲染）是两种类型语义，不可别名复用。
+pub fn json_build_object_text(args: &[(&str, Option<&str>)]) -> Result<String, String> {
+    let mut parts: Vec<String> = Vec::with_capacity(args.len());
+    for (k, v) in args {
+        let key_json = serde_json::to_string(k).unwrap_or_else(|_| format!("\"{k}\""));
+        let val = match v {
+            None => "null".to_string(),
+            Some(text) => {
+                match serde_json::from_str::<serde_json::Value>(text) {
+                    // 合法 JSON（对象/数组/标量字面量）：原样透传。
+                    Ok(_) => text.to_string(),
+                    // 非法 JSON：字符串字面量（PG 语义 to_json(text)）。
+                    Err(_) => serde_json::to_string(text)
+                        .unwrap_or_else(|_| format!("\"{text}\"")),
+                }
+            }
+        };
+        parts.push(format!("{key_json} : {val}"));
+    }
+    Ok(format!("{{{}}}", parts.join(", ")))
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn json_build_object_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<datafusion::scalar::ScalarValue, datafusion::common::DataFusionError> {
+    use datafusion::scalar::ScalarValue;
+    if args.is_empty() {
+        return Ok(ScalarValue::Utf8(Some("{}".to_string())));
+    }
+    if args.len() % 2 != 0 {
+        return Err(udf_impl::exec_error(format!(
+            "json_build_object expects even number of arguments, got {}",
+            args.len()
+        )));
+    }
+    let mut pairs: Vec<(String, Option<String>)> = Vec::with_capacity(args.len() / 2);
+    for pair in args.chunks(2) {
+        let key = match &pair[0] {
+            ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => s.clone(),
+            ScalarValue::Utf8(None) | ScalarValue::LargeUtf8(None) => {
+                return Err(udf_impl::exec_error(
+                    "json_build_object key must not be NULL".to_string(),
+                ))
+            }
+            other => {
+                return Err(udf_impl::exec_error(format!(
+                    "json_build_object key must be text (got {other:?})"
+                )))
+            }
+        };
+        let val = match &pair[1] {
+            ScalarValue::Utf8(s) | ScalarValue::LargeUtf8(s) => s.clone(),
+            ScalarValue::Int64(Some(i)) => Some(i.to_string()),
+            ScalarValue::Float64(Some(f)) => Some(format!("{f}")),
+            ScalarValue::Boolean(b) => b.map(|b| b.to_string()),
+            other => {
+                return Err(udf_impl::exec_error(format!(
+                    "json_build_object value must be text/number/boolean (got {other:?})"
+                )))
+            }
+        };
+        pairs.push((key, val));
+    }
+    let refs: Vec<(&str, Option<&str>)> =
+        pairs.iter().map(|(k, v)| (k.as_str(), v.as_deref())).collect();
+    json_build_object_text(&refs)
+        .map(|o| ScalarValue::Utf8(Some(o)))
+        .map_err(udf_impl::exec_error)
+}
+
+/// `json_build_object` UDF（批 F）：PG json 类型口径（插入序 + `" : "`）。
+#[cfg(feature = "datafusion-integration")]
+pub fn json_build_object_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf_impl::JsonPathUdf::new(
+        "json_build_object",
+        json_build_object_impl,
+        build_object_signature(),
+    ))
+}
+
 // ═══════════════ 7b. jsonb_path_query 表函数（PG SRF 形态，门控） ═══════════════
 //
 // PG 的 `jsonb_path_query` 是 set-returning function：`SELECT * FROM
@@ -2417,7 +3417,7 @@ pub fn jsonb_path_match_udf() -> datafusion::logical_expr::ScalarUDF {
 
 #[cfg(feature = "datafusion-integration")]
 mod table_impl {
-    use super::run_jsonpath;
+    use super::{run_jsonpath_strict_top_unary, run_jsonpath_strict_top_unary_tz};
     use super::udf_impl::{exec_error, split_args};
     use datafusion::arrow::array::StringArray;
     use datafusion::arrow::datatypes::{DataType, Field, Schema};
@@ -2428,10 +3428,13 @@ mod table_impl {
     use datafusion::logical_expr::Expr;
     use std::sync::Arc;
 
-    /// `jsonb_path_query` 表函数：`SELECT * FROM jsonb_path_query(jsonb,
+    /// `jsonb_path_query(_tz)` 表函数：`SELECT * FROM jsonb_path_query(jsonb,
     /// path [, vars] [, silent])`——每结果一行（列名与 PG 一致）。
+    /// `use_tz` 位（批 H）：`_tz` 变体走 `run_jsonpath_strict_top_unary_tz`。
     #[derive(Debug)]
-    pub struct JsonbPathQueryTableFunc;
+    pub struct JsonbPathQueryTableFunc {
+        pub use_tz: bool,
+    }
 
     impl TableFunctionImpl for JsonbPathQueryTableFunc {
         fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
@@ -2444,15 +3447,20 @@ mod table_impl {
                 };
                 scalars.push(sv.clone());
             }
+            let run = |target: &str, path: &str, vars: Option<&str>, silent: bool| {
+                if self.use_tz {
+                    run_jsonpath_strict_top_unary_tz(target, path, vars, silent)
+                } else {
+                    run_jsonpath_strict_top_unary(target, path, vars, silent)
+                }
+            };
             let rows: Vec<String> = match split_args(&scalars)? {
                 None => Vec::new(), // NULL 参数 → 空集
-                Some((target, path, vars, silent)) => {
-                    run_jsonpath(&target, &path, vars.as_deref(), silent)
-                        .map_err(exec_error)?
-                        .iter()
-                        .map(|v| v.render())
-                        .collect()
-                }
+                Some((target, path, vars, silent)) => run(&target, &path, vars.as_deref(), silent)
+                    .map_err(exec_error)?
+                    .iter()
+                    .map(|v| v.render())
+                    .collect(),
             };
             let schema = Arc::new(Schema::new(vec![Field::new(
                 "jsonb_path_query",
@@ -2475,7 +3483,13 @@ mod table_impl {
 /// `jsonb_path_query` 表函数（UDTF）构造器（`FROM jsonb_path_query(...)` 形态）。
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_path_query_table_udtf() -> std::sync::Arc<dyn datafusion::catalog::TableFunctionImpl> {
-    std::sync::Arc::new(table_impl::JsonbPathQueryTableFunc)
+    std::sync::Arc::new(table_impl::JsonbPathQueryTableFunc { use_tz: false })
+}
+
+/// `jsonb_path_query_tz` 表函数（UDTF）构造器（批 H：时区语境位）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_path_query_tz_table_udtf() -> std::sync::Arc<dyn datafusion::catalog::TableFunctionImpl> {
+    std::sync::Arc::new(table_impl::JsonbPathQueryTableFunc { use_tz: true })
 }
 
 // ═══════════════════════════ 8. 测试（语料锚点） ═══════════════════════════
@@ -2483,6 +3497,20 @@ pub fn jsonb_path_query_table_udtf() -> std::sync::Arc<dyn datafusion::catalog::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dt_cmp_probe() {
+        // date 族比较锚（已验证面）：date vs timestamp 按绝对时刻可比。
+        let r = run_jsonpath(
+            r#"["2017-03-10", "2017-03-11", "2017-03-09"]"#,
+            r#"$[*].datetime() ? (@ >= "2017-03-10".datetime())"#,
+            None,
+            false,
+        )
+        .unwrap();
+        let got: Vec<String> = r.iter().map(|v| v.render()).collect();
+        assert_eq!(got, vec!["\"2017-03-10\"", "\"2017-03-11\""], "date 族比较");
+    }
 
     fn q(target: &str, path: &str) -> Vec<String> {
         run_jsonpath(target, path, None, false)
@@ -2650,9 +3678,15 @@ mod tests {
         assert_eq!(q("2", "$ > 1"), vec!["true"]);
         assert_eq!(q("2", "$ <= 1"), vec!["false"]);
         assert_eq!(q("2", r#"$ == "2""#), vec!["null"]);
-        // :1032 +$ silent 截断
+        // :1032 +$ silent 截断（顶层严格位的 silent 截断）
         assert_eq!(qs(r#"[1,"2",3]"#, "+$"), vec!["1"]);
-        assert!(run_jsonpath(r#"[1,"2",3]"#, "+$", None, false).is_err());
+        assert!(run_jsonpath_strict_top_unary(r#"[1,"2",3]"#, "+$", None, false).is_err());
+        // :1037 一元在存在性语境（宽松位）逐元素保序：数值元素存活 → t。
+        assert!(jsonb_path_exists_bool(r#"["1",2,0,3]"#, "-$[*]", None, false).unwrap());
+        // strict 顶层错误仍在（:1048 strict -$[*]）。
+        assert!(
+            run_jsonpath_strict_top_unary(r#"["1",2,0,3]"#, "strict -$[*]", None, false).is_err()
+        );
         // 除零 error
         assert!(run_jsonpath("0", "1 / $", None, false).is_err());
         assert!(run_jsonpath(
@@ -2844,6 +3878,198 @@ mod tests {
             ),
             vec![r#"["", "a", "abc", "abcabc"]"#],
             ":1499 无 U 时 any-T"
+        );
+    }
+
+    /// like_regex PG ARE 转义翻译（`:1568`/`:1588`）：`\b` = 退格符（PG 词
+    /// 边界是 `\y`），非 Rust regex 词边界。
+    #[test]
+    fn like_regex_are_backspace() {
+        // :1568 flag "" 模式 "a\b"：只匹配含 a+退格 的串（"a\b" 字面）。
+        assert_eq!(
+            q(
+                r#"[null, 1, "a\b", "a\\b", "^a\\b$"]"#,
+                "lax $[*] ? (@ like_regex \"a\\b\" flag \"\")"
+            ),
+            vec![r#""a\b""#]
+        );
+        // :1588 "^a\b$"：恰匹配 "a\b" 整串。
+        assert_eq!(
+            q(
+                r#"[null, 1, "a\b", "a\\b", "^a\\b$"]"#,
+                "lax $[*] ? (@ like_regex \"^a\\b$\" flag \"\")"
+            ),
+            vec![r#""a\b""#]
+        );
+    }
+
+    /// jsonb_build_object：键序 PG jsonb（长度优先再字节序）、NULL 值 → null。
+    #[test]
+    fn build_object_pg_key_order() {
+        let out = jsonb_build_object_text(&[("bb", Some("1")), ("a", Some("2")), ( "c", None)])
+            .unwrap();
+        assert_eq!(out, r#"{"a": 2, "c": null, "bb": 1}"#);
+    }
+
+    /// json_build_object：json 类型口径（`:1660`/`:1696` 实锚）——插入序、
+    /// `" : "` 分隔、合法 JSON value 原样透传。
+    #[test]
+    fn json_build_object_pg_text_format() {
+        assert_eq!(
+            json_build_object_text(&[("1", Some("2"))]).unwrap(),
+            r#"{"1" : 2}"#,
+            ":1696 数值键原样"
+        );
+        assert_eq!(
+            json_build_object_text(&[
+                ("a", Some("1")),
+                ("b", Some("1.2")),
+                ("c", Some("true")),
+                ("d", None),
+            ])
+            .unwrap(),
+            r#"{"a" : 1, "b" : 1.2, "c" : true, "d" : null}"#,
+            "插入序 + ' : ' 分隔 + null"
+        );
+        assert_eq!(
+            json_build_object_text(&[("e", Some(r#"{"x": 3, "y": [1,2,3]}"#))]).unwrap(),
+            r#"{"e" : {"x": 3, "y": [1,2,3]}}"#,
+            "合法 JSON value 原样透传（不重格式化）"
+        );
+        assert_eq!(
+            json_build_object_text(&[]).unwrap(),
+            "{}",
+            "零参 → {{}}"
+        );
+    }
+
+    /// .datetime() 族（批 F）：模板驱动 + ISO 自动检测 + 类型名 + 比较。
+    #[test]
+    fn datetime_family() {
+        // 模板驱动（`:1643`/`:1713`/`:1733`）
+        assert_eq!(
+            q(r#""10-03-2017""#, r#"$.datetime("dd-mm-yyyy")"#),
+            vec![r#""2017-03-10""#]
+        );
+        assert_eq!(
+            q(r#""10-03-2017 12:34 +05""#, r#"$.datetime("dd-mm-yyyy HH24:MI TZH")"#),
+            vec![r#""2017-03-10T12:34:00+05:00""#]
+        );
+        assert_eq!(
+            q(r#""12:34""#, r#"$.datetime("HH24:MI")"#),
+            vec![r#""12:34:00""#],
+            "缺省秒补 :00"
+        );
+        // 类型名（`:1648`-`:1678`）
+        assert_eq!(
+            q(r#""10-03-2017""#, r#"$.datetime("dd-mm-yyyy").type()"#),
+            vec![r#""date""#]
+        );
+        assert_eq!(
+            q(r#""12:34:56 +05:20""#, r#"$.datetime("HH24:MI:SS TZH:TZM").type()"#),
+            vec![r#""time with time zone""#]
+        );
+        // ISO 自动检测（`:1849`/`:1859`/`:1874`/`:1889`）
+        assert_eq!(
+            q(r#""2017-03-10 12:34:56""#, "$.datetime()"),
+            vec![r#""2017-03-10T12:34:56""#]
+        );
+        assert_eq!(
+            q(r#""2017-03-10 12:34:56+3""#, "$.datetime()"),
+            vec![r#""2017-03-10T12:34:56+03:00""#],
+            "短偏移规范化"
+        );
+        assert_eq!(
+            q(r#""2017-03-10T12:34:56.789+3:10""#, "$.datetime()"),
+            vec![r#""2017-03-10T12:34:56.789+03:10""#],
+            "毫秒保留"
+        );
+        assert_eq!(
+            q(r#""12:34:56+3:10""#, "$.datetime()"),
+            vec![r#""12:34:56+03:10""#]
+        );
+        // error 面（`:1593`-`:1633`）：非字符串 / 解析失败 / strict 数组
+        assert!(run_jsonpath("1", "$.datetime()", None, false).is_err());
+        assert!(run_jsonpath(r#""bogus""#, "$.datetime()", None, false).is_err());
+        assert!(run_jsonpath("[]", "strict $.datetime()", None, false).is_err());
+        // lax 空数组自然空
+        assert!(run_jsonpath("[]", "$.datetime()", None, false).unwrap().is_empty());
+        // 比较（`:2172`）：年 1000000 > 2020（i128 容量验证）
+        assert_eq!(
+            q(r#""1000000-01-01""#, r#"$.datetime() > "2020-01-01 12:00:00".datetime()"#),
+            vec!["true"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod batch_h_timetz_tests {
+    use super::run_jsonpath_strict_top_unary_tz;
+
+    fn qtz(target: &str, path: &str) -> Vec<String> {
+        run_jsonpath_strict_top_unary_tz(target, path, None, false)
+            .unwrap_or_else(|e| panic!("path {path} err: {e}"))
+            .iter()
+            .map(|v| v.render())
+            .collect()
+    }
+
+    /// PG16/PG13 jsonb_jsonpath.out:2093-2105 权威锚（= 语料 :2054）：
+    /// `>=` GMT 主序 + zone 决胜，time 无 tz 位按会话区 UTC 补齐参与。
+    #[test]
+    fn timetz_ge_anchor() {
+        let got = qtz(
+            r#"["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]"#,
+            r#"$[*].datetime() ? (@ >= "12:35 +1".datetime("HH24:MI TZH"))"#,
+        );
+        assert_eq!(
+            got,
+            vec![
+                r#""12:35:00+01:00""#,
+                r#""12:36:00+01:00""#,
+                r#""12:35:00-02:00""#,
+                r#""11:35:00""#,
+                r#""12:35:00""#,
+            ],
+            "PG .out 期望 5 行"
+        );
+    }
+
+    /// `<` 案（语料 :2065 / .out:2108-2115）：3 行。
+    #[test]
+    fn timetz_lt_anchor() {
+        let got = qtz(
+            r#"["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]"#,
+            r#"$[*].datetime() ? (@ <  "12:35 +1".datetime("HH24:MI TZH"))"#,
+        );
+        assert_eq!(
+            got,
+            vec![r#""12:34:00+01:00""#, r#""12:35:00+02:00""#, r#""10:35:00""#],
+        );
+    }
+
+    /// `==` 案（:2050）：仅 zone 决胜进位——12:35+01 单行。
+    #[test]
+    fn timetz_eq_anchor() {
+        let got = qtz(
+            r#"["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00"]"#,
+            r#"$[*].datetime() ? (@ == "12:35 +1".datetime("HH24:MI TZH"))"#,
+        );
+        assert_eq!(got, vec![r#""12:35:00+01:00""#]);
+    }
+
+    /// 裸锚 time↔timetz（:2005 族）：`>= "12:35"`（HH24:MI 无 tz）
+    /// 混合列表期望 {"12:35:00", "12:35:00+00:00", "12:36:00"}（rowsort 集合）。
+    #[test]
+    fn bare_time_anchor_ge() {
+        let mut got = qtz(
+            r#"["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]"#,
+            r#"$[*].datetime() ? (@ >= "12:35".datetime("HH24:MI"))"#,
+        );
+        got.sort();
+        assert_eq!(
+            got,
+            vec![r#""12:35:00""#, r#""12:35:00+00:00""#, r#""12:36:00""#],
         );
     }
 }

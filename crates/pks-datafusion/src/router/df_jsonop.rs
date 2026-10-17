@@ -21,13 +21,14 @@
 
 use sqlparser::ast::{
     BinaryOperator, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentList,
-    FunctionArguments, Ident, ObjectName, ObjectNamePart, Statement, Value, Visit, Visitor,
-    VisitorMut,
+    FunctionArguments, Ident, ObjectName, ObjectNamePart, SelectItem, SetExpr, Statement,
+    TableFactor, TableWithJoins, TypedString, Value, Visit, Visitor, VisitorMut,
+    WildcardAdditionalOptions,
 };
 use std::cell::Cell;
 use std::ops::ControlFlow;
 
-/// 是否为需改写的 JSON 操作符。
+/// 是否为需改写的 JSON 操作符（含批 D 的 @? / @@）。
 fn is_json_op(op: &BinaryOperator) -> bool {
     matches!(
         op,
@@ -37,7 +38,38 @@ fn is_json_op(op: &BinaryOperator) -> bool {
             | BinaryOperator::HashLongArrow
             | BinaryOperator::AtArrow
             | BinaryOperator::ArrowAt
+            | BinaryOperator::AtQuestion
+            | BinaryOperator::AtAt
+            | BinaryOperator::Question
+            | BinaryOperator::QuestionPipe
+            | BinaryOperator::QuestionAnd
     )
+}
+
+/// `jsonb 'x'` TypedString 剥壳判定（plan63 批 D）：JSON 家族前缀字面量 →
+/// 裸字符串（`JSONB '{"a": 1}'` DF planner 落 "Unsupported SQL type JSONB"，
+/// 71+9 条指纹面）。返回 Some(裸字符串 Expr)。
+fn strip_json_typed_string(expr: &Expr) -> Option<Expr> {
+    match expr {
+        Expr::TypedString(ts @ TypedString { data_type, .. })
+            if json_family_data_type(data_type) =>
+        {
+            let TypedString { value, .. } = ts;
+            Some(Expr::Value(value.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// JSON 家族 DataType 判定（与 json_family_cast 同一白名单）。
+fn json_family_data_type(dt: &sqlparser::ast::DataType) -> bool {
+    match dt {
+        sqlparser::ast::DataType::JSON | sqlparser::ast::DataType::JSONB => true,
+        sqlparser::ast::DataType::Custom(ObjectName(parts), _) => {
+            matches!(parts.as_slice(), [ObjectNamePart::Identifier(id)] if is_json_family_cast(&id.value))
+        }
+        _ => false,
+    }
 }
 
 /// 是否为 JSON 家族 cast 目标类型（plan62 F-01：`::jsonb`/`::json`/
@@ -69,8 +101,195 @@ fn json_family_cast(expr: &Expr) -> bool {
     }
 }
 
+/// jsonpath 五函数名单（plan63 批 C）：命名参数需剥壳为位置参数。
+const JSONPATH_FNS: [&str; 5] = [
+    "jsonb_path_query",
+    "jsonb_path_query_array",
+    "jsonb_path_query_first",
+    "jsonb_path_exists",
+    "jsonb_path_match",
+];
+
+/// 是否为 jsonpath 函数调用。
+fn is_jsonpath_fn(name: &ObjectName) -> bool {
+    matches!(
+        name.0.as_slice(),
+        [ObjectNamePart::Identifier(id)]
+            if JSONPATH_FNS
+                .iter()
+                .any(|f| id.value.eq_ignore_ascii_case(f))
+    )
+}
+
+/// 调用是否含命名参数（`silent => true` / `vars => '...'`）。
+fn has_named_jsonpath_arg(f: &Function) -> bool {
+    let FunctionArguments::List(list) = &f.args else {
+        return false;
+    };
+    list.args.iter().any(|a| {
+        matches!(
+            a,
+            FunctionArg::Named { .. } | FunctionArg::ExprNamed { .. }
+        )
+    })
+}
+
+/// 命名参数剥壳为位置参数（plan63 批 C）：`jsonb_path_*(target, path,
+/// silent => true)` → `jsonb_path_*(target, path, true)`。
+///
+/// 必须转写层剥壳的理由：DF55 的 `resolve_function_arguments` 只支持
+/// **连续**可选参——参数表 [target, path, vars, silent] 下只给
+/// `silent =>`（跳过 vars）会落 `Missing required parameter 'vars'`
+/// （datafusion-expr-55 `arguments.rs:171`）。剥壳后 UDF 侧按值类型判别
+/// 第 3 参（Boolean → silent、Utf8 → vars；handoff 决策 8）。
+/// 返回是否发生改动。
+fn strip_jsonpath_named_args(f: &mut Function) -> bool {
+    // 第一趟探测：不认识的参数形态整体不动（零风险早退）。
+    let FunctionArguments::List(list) = &f.args else {
+        return false;
+    };
+    let mut changed = false;
+    for arg in &list.args {
+        match arg {
+            FunctionArg::Unnamed(FunctionArgExpr::Expr(_)) => {}
+            FunctionArg::Named {
+                arg: FunctionArgExpr::Expr(_),
+                ..
+            }
+            | FunctionArg::ExprNamed {
+                arg: FunctionArgExpr::Expr(_),
+                ..
+            } => changed = true,
+            _ => return false,
+        }
+    }
+    if !changed {
+        return false;
+    }
+    // 第二趟搬迁：位置参保留在前；vars / silent 按 PG 签名序追加。
+    let FunctionArguments::List(list) = &mut f.args else {
+        unreachable!("第一趟已确认 List");
+    };
+    let old = std::mem::take(&mut list.args);
+    let mut positional: Vec<Expr> = Vec::new();
+    let mut vars: Option<Expr> = None;
+    let mut silent: Option<Expr> = None;
+    for arg in old {
+        match arg {
+            FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => positional.push(e),
+            FunctionArg::Named {
+                name,
+                arg: FunctionArgExpr::Expr(e),
+                ..
+            }
+            | FunctionArg::ExprNamed {
+                name: Expr::Identifier(name),
+                arg: FunctionArgExpr::Expr(e),
+                ..
+            } => {
+                if name.value.eq_ignore_ascii_case("vars") {
+                    vars = Some(e);
+                } else if name.value.eq_ignore_ascii_case("silent") {
+                    silent = Some(e);
+                } else {
+                    positional.push(e);
+                }
+            }
+            _ => unreachable!("第一趟已排除混合形态"),
+        }
+    }
+    let mut out: Vec<FunctionArg> = positional
+        .into_iter()
+        .map(|e| FunctionArg::Unnamed(FunctionArgExpr::Expr(e)))
+        .collect();
+    if let Some(v) = vars {
+        out.push(FunctionArg::Unnamed(FunctionArgExpr::Expr(v)));
+    }
+    if let Some(s) = silent {
+        out.push(FunctionArg::Unnamed(FunctionArgExpr::Expr(s)));
+    }
+    list.args = out;
+    true
+}
+
+/// `jsonb_path_query(_tz)` 表函数名单（SRF 形态；批 F 扩 `_tz`：pg-regress
+/// 的 `_tz` 变体同为 set-returning，`:1961` 族 SELECT 列表多行被标量桥
+/// 截首行——A/B 实锚）。`_array`/`_first`/`_exists`/`_match` 标量语义不动。
+/// 批 I-③：`jsonb_array_elements(_text)` 同为裸值 SRF（:2587/:2609 SELECT
+/// 投影多行），入名单；each 族**不入**（投影期望是复合文本单列，归一为
+/// FROM 双列表反而破坏期望——标量 UDF 承载）。
+fn is_srf_jsonpath_fn(name: &ObjectName) -> bool {
+    matches!(
+        name.0.as_slice(),
+        [ObjectNamePart::Identifier(id)]
+            if id.value.eq_ignore_ascii_case("jsonb_path_query")
+                || id.value.eq_ignore_ascii_case("jsonb_path_query_tz")
+                || id.value.eq_ignore_ascii_case("jsonb_array_elements")
+                || id.value.eq_ignore_ascii_case("jsonb_array_elements_text")
+                || id.value.eq_ignore_ascii_case("json_array_elements")
+                || id.value.eq_ignore_ascii_case("json_array_elements_text")
+    )
+}
+
+/// SELECT 投影恰为单个无别名 `jsonb_path_query(...)` 且无 FROM（plan63 批 C）？
+/// 命中 → `rewrite_jsonpath_srf` 归一为 `SELECT * FROM jsonb_path_query(...)`，
+/// 由 UDTF 表函数展开多行（PG SRF 语义；`:329`/`:577`/`:1184` 族多行块）。
+fn needs_jsonpath_srf_rewrite(stmt: &Statement) -> bool {
+    let Statement::Query(q) = stmt else {
+        return false;
+    };
+    let SetExpr::Select(sel) = q.body.as_ref() else {
+        return false;
+    };
+    if !sel.from.is_empty() {
+        return false;
+    }
+    let [SelectItem::UnnamedExpr(Expr::Function(f))] = sel.projection.as_slice() else {
+        return false;
+    };
+    is_srf_jsonpath_fn(&f.name)
+}
+
+/// `SELECT jsonb_path_query(a, b, ...)` → `SELECT * FROM jsonb_path_query(a, b, ...)`。
+/// 必须在命名参数剥壳**之后**执行（同一次改写内按序调用）。返回是否发生改动。
+fn rewrite_jsonpath_srf(stmt: &mut Statement) -> bool {
+    if !needs_jsonpath_srf_rewrite(stmt) {
+        return false;
+    }
+    let Statement::Query(q) = stmt else {
+        unreachable!()
+    };
+    let SetExpr::Select(sel) = q.body.as_mut() else {
+        unreachable!()
+    };
+    let [SelectItem::UnnamedExpr(Expr::Function(f))] = sel.projection.as_slice() else {
+        unreachable!()
+    };
+    let name = f.name.clone();
+    let args: Vec<FunctionArg> = match &f.args {
+        FunctionArguments::List(list) => list.args.clone(),
+        _ => return false,
+    };
+    sel.projection = vec![SelectItem::Wildcard(WildcardAdditionalOptions::default())];
+    sel.from = vec![TableWithJoins {
+        relation: TableFactor::Function {
+            lateral: false,
+            name,
+            args,
+            with_ordinality: false,
+            alias: None,
+        },
+        joins: vec![],
+    }];
+    true
+}
+
 /// 是否含需改写的 JSON 操作符/cast（便宜前置检查，无命中零开销）。
 pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
+    // JSON 操作符/cast 检查走 visitor；jsonpath 形态（命名参数剥壳 + SRF 归一）直接看结构。
+    if needs_jsonpath_srf_rewrite(stmt) {
+        return true;
+    }
     struct Has(Cell<bool>);
     impl Visitor for Has {
         type Break = ();
@@ -84,6 +303,30 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
             if json_family_cast(expr) {
                 self.0.set(true);
                 return ControlFlow::Break(());
+            }
+            // plan63 批 D：`jsonb 'x'` TypedString 前缀字面量。
+            if strip_json_typed_string(expr).is_some() {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
+            if let Expr::Function(f) = expr {
+                if is_jsonpath_fn(&f.name) && has_named_jsonpath_arg(f) {
+                    self.0.set(true);
+                    return ControlFlow::Break(());
+                }
+            }
+            // 批 K：row_to_json/array_to_json 调用（ROW 构造器改写为
+            // make_array 后 UDF 直达，needs 只认这两个函数名即可触发链路）。
+            if let Expr::Function(f) = expr {
+                if matches!(
+                    f.name.0.as_slice(),
+                    [ObjectNamePart::Identifier(id)]
+                        if id.value.eq_ignore_ascii_case("row_to_json")
+                            || id.value.eq_ignore_ascii_case("array_to_json")
+                ) {
+                    self.0.set(true);
+                    return ControlFlow::Break(());
+                }
             }
             ControlFlow::Continue(())
         }
@@ -99,11 +342,43 @@ fn ast_value_placeholder() -> Expr {
 }
 
 /// 构造无修饰的函数调用 `name(arg0, arg1, ...)`。
+/// 批 K：字面量 → JSON 文本值（`1` → `1`，`'foo'` → `"foo"`，NULL → null）。
+fn json_literal_to_json_text(e: &Expr) -> String {
+    let Expr::Value(v) = e else {
+        return "null".into();
+    };
+    match &v.value {
+        sqlparser::ast::Value::SingleQuotedString(s)
+        | sqlparser::ast::Value::DoubleQuotedString(s) => {
+            serde_json::to_string(s).unwrap_or_else(|_| "null".into())
+        }
+        sqlparser::ast::Value::Number(n, _) => n.clone(),
+        sqlparser::ast::Value::Null => "null".into(),
+        sqlparser::ast::Value::Boolean(b) => b.to_string(),
+        _ => "null".into(),
+    }
+}
+
+/// 批 L：`#>` 左参是否 json 型（`'...'::json` TypedString/Cast 目标判定；
+/// jsonb 与裸列均 false → PG 渲染路径）。
+fn left_is_json_typed(e: &Expr) -> bool {
+    match e {
+        Expr::Cast { data_type, .. } => matches!(data_type, sqlparser::ast::DataType::JSON),
+        Expr::TypedString(ts) => ts.data_type == sqlparser::ast::DataType::JSON,
+        _ => false,
+    }
+}
+
+/// `make_array(v1, v2, ...)` 调用（批 K ROW 构造器承载；与
+/// rewrite_pgvector_ops 文本层改写同款函数名，DF 内置求值）。
+fn make_array_call(values: Vec<Expr>) -> Expr {
+    json_call("make_array", values)
+}
+
 fn json_call(name: &str, args: Vec<Expr>) -> Expr {
     Expr::Function(Function {
         name: ObjectName(vec![ObjectNamePart::Identifier(Ident::new(name))]),
-        uses_odbc_syntax: false,
-        parameters: FunctionArguments::None,
+        uses_odbc_syntax: false,        parameters: FunctionArguments::None,
         args: FunctionArguments::List(FunctionArgumentList {
             duplicate_treatment: None,
             args: args
@@ -117,6 +392,93 @@ fn json_call(name: &str, args: Vec<Expr>) -> Expr {
         over: None,
         within_group: vec![],
     })
+}
+
+/// `array['f4','f6']` / `ARRAY['f2','1']` → PG 路径文本字面量 `'{f4,f6}'` /
+/// `'{f2,1}'`（plan63 批 G）。**两种右形态**：`Expr::Array`（AST 原生）与
+/// `make_array(...)` 函数调用（parse 前 rewrite_pgvector_ops 文本层已改写，
+/// jsonpath 前置检查实测命中此形态）。元素须为字面量，表达式退回 None。
+fn array_to_path_text(right: &Expr) -> Option<Expr> {
+    fn push_seg(segs: &mut Vec<String>, e: &Expr) -> bool {
+        match e {
+            Expr::Value(v) => match &v.value {
+                Value::SingleQuotedString(s) => {
+                    segs.push(s.clone());
+                    true
+                }
+                Value::Number(n, _) => {
+                    segs.push(n.clone());
+                    true
+                }
+                _ => false,
+            },
+            Expr::UnaryOp { op, expr } => {
+                let sign = match op {
+                    sqlparser::ast::UnaryOperator::Minus => "-",
+                    sqlparser::ast::UnaryOperator::Plus => "+",
+                    _ => return false,
+                };
+                match expr.as_ref() {
+                    Expr::Value(v) => match &v.value {
+                        Value::Number(n, _) => {
+                            segs.push(format!("{sign}{n}"));
+                            true
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    let elems: &[Expr] = match right {
+        Expr::Array(arr) => &arr.elem,
+        Expr::Function(f) => {
+            let is_make_array = matches!(
+                f.name.0.as_slice(),
+                [ObjectNamePart::Identifier(id)] if id.value.eq_ignore_ascii_case("make_array")
+            );
+            if !is_make_array {
+                return None;
+            }
+            let FunctionArguments::List(list) = &f.args else {
+                return None;
+            };
+            let mut out = Vec::new();
+            for a in &list.args {
+                match a {
+                    FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => out.push(e.clone()),
+                    _ => return None,
+                }
+            }
+            if out.is_empty() {
+                return None;
+            }
+            let mut segs = Vec::new();
+            for e in &out {
+                if !push_seg(&mut segs, e) {
+                    return None;
+                }
+            }
+            return Some(Expr::Value(
+                Value::SingleQuotedString(format!("{{{}}}", segs.join(","))).into(),
+            ));
+        }
+        _ => return None,
+    };
+    if elems.is_empty() {
+        return None;
+    }
+    let mut segs = Vec::new();
+    for e in elems {
+        if !push_seg(&mut segs, e) {
+            return None;
+        }
+    }
+    Some(Expr::Value(
+        Value::SingleQuotedString(format!("{{{}}}", segs.join(","))).into(),
+    ))
 }
 
 /// 就地改写：把 JSON 操作符 BinaryOp 替换为对应 UDF 调用；
@@ -135,13 +497,58 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 let new = match op {
                     BinaryOperator::Arrow => json_call("json_get", vec![*left, *right]),
                     BinaryOperator::LongArrow => json_call("json_get_text", vec![*left, *right]),
-                    BinaryOperator::HashArrow => json_call("json_path_get", vec![*left, *right]),
+                    // `#>`/`#>>`（plan63 批 G）：右侧 `array['f4','f6']` → 文本
+                    // 路径字面量 `'{f4,f6}'`（json_path_get 的解析口径）；
+                    // 混合 int 元素原样进段（`array['f2','1']` → `{f2,1}`）。
+                    // 批 L 双型分叉：json 型保原文（紧凑 serde 渲染近似
+                    // byte-span 原文语义，json.slt:754-:894 锚）；jsonb 型
+                    // PG 规范化渲染（jsonb.slt:2353-:2428 锚）。裸列（test
+                    // 表 j 列）按 jsonb（存终态已规范化）。
+                    BinaryOperator::HashArrow => {
+                        let r = array_to_path_text(&right).unwrap_or_else(|| (*right).clone());
+                        let raw = left_is_json_typed(&left);
+                        json_call(
+                            if raw { "json_path_get_raw" } else { "json_path_get" },
+                            vec![*left, r],
+                        )
+                    }
                     BinaryOperator::HashLongArrow => {
-                        json_call("json_path_get_text", vec![*left, *right])
+                        let r = array_to_path_text(&right).unwrap_or_else(|| (*right).clone());
+                        let raw = left_is_json_typed(&left);
+                        json_call(
+                            if raw { "json_path_get_text_raw" } else { "json_path_get_text" },
+                            vec![*left, r],
+                        )
                     }
                     BinaryOperator::AtArrow => json_call("json_contains", vec![*left, *right]),
                     // `a <@ b` ≡ `b @> a`：交换操作数。
                     BinaryOperator::ArrowAt => json_call("json_contains", vec![*right, *left]),
+                    // `a @? p`（plan63 批 D）→ jsonpath_op_exists：**吞软错**
+                    // 口径——strict 结构错/溢出/算术错全吞成 false（PG16
+                    // `:99`/`:114`/`:159` 空输出实锚）；未定义变量硬错照报
+                    // （`:486`）。不能复用 jsonb_path_exists(silent)：silent
+                    // 是前缀截断（`:2237`），@? 只看存在性。
+                    BinaryOperator::AtQuestion => {
+                        json_call("jsonpath_op_exists", vec![*left, *right])
+                    }
+                    // `a @@ p`（plan63 批 D）→ jsonpath_op_match：同吞软错，
+                    // 谓词单布尔三态（null → NULL）。
+                    BinaryOperator::AtAt => {
+                        json_call("jsonpath_op_match", vec![*left, *right])
+                    }
+                    // `?`/`?|`/`?&` 键存在族（plan63 批 H+）→ jsonb_exists 族。
+                    // PksDialect 解析可达（supports_geometric_types 开 →
+                    // Token::Question 进 BinaryOperator，tokenizer.rs:1849），
+                    // 但 DF55 方言不认 → 须改写成函数（`?|` 右参 ARRAY[..] 已被
+                    // rewrite_array_constructor 前置改写为 make_array，UDF 按值
+                    // 类型分列单键/列表）。
+                    BinaryOperator::Question => json_call("jsonb_exists", vec![*left, *right]),
+                    BinaryOperator::QuestionPipe => {
+                        json_call("jsonb_exists_any", vec![*left, *right])
+                    }
+                    BinaryOperator::QuestionAnd => {
+                        json_call("jsonb_exists_all", vec![*left, *right])
+                    }
                     other => {
                         // 非 JSON 操作符：原样放回，不改动。
                         *expr = Expr::BinaryOp {
@@ -156,16 +563,145 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 self.changed = true;
                 // 注意：visitor 随后会下降进入新函数调用的参数（即原 left/right），
                 // 若其中还含 JSON 操作符会被继续改写（自底向上嵌套正确）。
+            } else if let Expr::Struct { values, .. } = replaced {
+                // plan63 批 K：PG `ROW(v1, v2, ...)` 构造器（sqlparser
+                // `Expr::Struct`，PksDialect 下可达）→ `make_array(v1, v2)`
+                // ——row_to_json UDF 把到达的数组文本转 `{"f1":..,"f2":..}`
+                // 匿名字段对象（json.slt:145 锚）。非 JSON 语境的 Struct
+                // 同改写无害：DF55 无原生 Struct 值语义，make_array 是唯一
+                // 可执行承载。
+                let arr = make_array_call(values);
+                *expr = arr;
+                self.changed = true;
             } else if json_family_cast(&replaced) {
                 // JSON 家族 cast 剥除：x::jsonb → x（文本终态恒等；
                 // plan62 F-01 373 条 Unsupported SQL type 指纹面）。
-                let inner = match replaced {
-                    Expr::Cast { expr: inner, .. } => *inner,
-                    _ => unreachable!("json_family_cast 已判定"),
+                // 批 J 分叉：目标 jsonb 且内层**字面量** → 包 jsonb_normalize
+                //（PG jsonb 存储语义 = parse + 规范化：`\u0024` 解码/键序空格
+                // 重排，json_encoding.slt:91/:96 锚；`json` 型透传不包、
+                // 列引用不包——防全表逐行 normalize 的执行面塌陷）。
+                let Expr::Cast { expr: inner, data_type, .. } = replaced else {
+                    unreachable!("json_family_cast 已判定")
                 };
-                *expr = inner;
+                let is_jsonb_target = match &data_type {
+                    sqlparser::ast::DataType::JSONB => true,
+                    sqlparser::ast::DataType::Custom(ObjectName(parts), _) => {
+                        matches!(
+                            parts.as_slice(),
+                            [ObjectNamePart::Identifier(id)]
+                                if id.value.eq_ignore_ascii_case("jsonb")
+                        )
+                    }
+                    _ => false,
+                };
+                let is_literal = matches!(
+                    inner.as_ref(),
+                    Expr::Value(_)
+                        | Expr::TypedString(_)
+                        | Expr::UnaryOp {
+                            op: sqlparser::ast::UnaryOperator::Minus,
+                            ..
+                        }
+                );
+                if is_jsonb_target && is_literal {
+                    *expr = json_call("jsonb_normalize", vec![*inner]);
+                } else {
+                    *expr = *inner;
+                }
                 self.changed = true;
                 // visitor 下降进入内层继续处理嵌套 JSON 操作符。
+            } else if strip_json_typed_string(&replaced).is_some() {
+                // plan63 批 D：`jsonb 'x'` 前缀字面量 → 裸字符串。
+                // 批 J：TypedString 目标是 jsonb 时同样包 jsonb_normalize
+                //（`jsonb 'x'` ≡ `'x'::jsonb` 存储语义一致；json 前缀透传）。
+                let normalized = match &replaced {
+                    Expr::TypedString(ts)
+                        if ts.data_type == sqlparser::ast::DataType::JSONB =>
+                    {
+                        let Expr::Value(v) =
+                            strip_json_typed_string(&replaced).expect("已判定 Some")
+                        else {
+                            unreachable!("strip 返回 Value")
+                        };
+                        json_call("jsonb_normalize", vec![Expr::Value(v)])
+                    }
+                    _ => strip_json_typed_string(&replaced).expect("已判定 Some"),
+                };
+                *expr = normalized;
+                self.changed = true;
+            } else if let Expr::Function(mut f) = replaced {
+                // plan63 批 C：jsonb_path_* 命名参数剥壳（silent => / vars =>）。
+                if is_jsonpath_fn(&f.name) && strip_jsonpath_named_args(&mut f) {
+                    self.changed = true;
+                }
+                // plan63 批 K：PG `ROW(v1, v2)` 构造器——sqlparser PG 方言下
+                // 解析为普通函数 `row(...)`（非 Expr::Struct，改写测试实锚）。
+                // 全字面量 → **JSON 数组文本常量**直折叠（make_array 对混合
+                // 类型 1/'foo' 常量折叠成单类型数组 cast 炸——探针实锚）；
+                // 含表达式 → make_array（运行时承载，row_to_json 消费）。
+                if matches!(
+                    f.name.0.as_slice(),
+                    [ObjectNamePart::Identifier(id)]
+                        if id.value.eq_ignore_ascii_case("row")
+                ) {
+                    let fargs = match std::mem::replace(
+                        &mut f.args,
+                        FunctionArguments::None,
+                    ) {
+                        FunctionArguments::List(list) => list.args,
+                        _ => vec![],
+                    };
+                    let exprs: Vec<Expr> = fargs
+                        .into_iter()
+                        .filter_map(|a| match a {
+                            FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => Some(e),
+                            _ => None,
+                        })
+                        .collect();
+                    if exprs.iter().all(|e| {
+                        matches!(e, Expr::Value(_) | Expr::TypedString(_))
+                    }) {
+                        let items: Vec<String> = exprs
+                            .iter()
+                            .map(json_literal_to_json_text)
+                            .collect();
+                        let text = format!("[{}]", items.join(","));
+                        let v: sqlparser::ast::ValueWithSpan =
+                            sqlparser::ast::Value::SingleQuotedString(text).into();
+                        *expr = Expr::Value(v);
+                    } else {
+                        *expr = make_array_call(exprs);
+                    }
+                    self.changed = true;
+                    return ControlFlow::Continue(());
+                }
+                // plan63 批 K：row_to_json/array_to_json 参数位的**数组 cast**
+                // 剥除（`'{{1,5}}'::int[]` 的 cast 在 DF 规划层 Int32 折叠炸
+                // ——Cast error 实锚；文本承载是 UDF 唯一可食形态）。
+                if matches!(
+                    f.name.0.as_slice(),
+                    [ObjectNamePart::Identifier(id)]
+                        if id.value.eq_ignore_ascii_case("array_to_json")
+                            || id.value.eq_ignore_ascii_case("row_to_json")
+                ) {
+                    if let FunctionArguments::List(list) = &mut f.args {
+                        for a in list.args.iter_mut() {
+                            if let FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) = a {
+                                // e: &mut Expr；Cast.expr 是 Box<Expr>
+                                while let Expr::Cast { expr: inner, .. } = e {
+                                    let taken = std::mem::replace(
+                                        inner,
+                                        Box::new(ast_value_placeholder()),
+                                    );
+                                    *e = *taken;
+                                    self.changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                *expr = Expr::Function(f);
+                // visitor 下降进入参数继续处理嵌套 JSON 形态。
             } else {
                 *expr = replaced;
             }
@@ -175,7 +711,10 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
     let mut v = Rw { changed: false };
     // VisitorMut 入口方法是 `VisitMut::visit`（区别于 Visitor 的 `visit`，见 df_compat.rs）。
     let _ = sqlparser::ast::VisitMut::visit(stmt, &mut v);
-    v.changed
+    // plan63 批 C：SELECT 投影单表达式 jsonb_path_query → FROM 表函数（SRF 多行展开）。
+    // 置于表达式 visitor 之后——命名参数剥壳（silent => / vars =>）先行。
+    let srf = rewrite_jsonpath_srf(stmt);
+    v.changed || srf
 }
 
 #[cfg(test)]
@@ -199,10 +738,129 @@ mod tests {
         assert!(out.contains("json_get(data, 'a')"), "got: {out}");
     }
 
+    /// 解析形态探针（批 D 前置，转正回归）：@? / @@ / TypedString / _tz 均可达
+    /// AST（sqlparser 0.62 PG 方言原生支持，实测 2026-10-16）。
+    #[test]
+    fn jsonpath_op_parse_shapes() {
+        for sql in [
+            "select jsonb '{\"a\": 12}' @? '$'",
+            "select jsonb '[1]' @@ '$[*] > 0'",
+            "select jsonb_path_query_tz('\"2020\"', '$')",
+        ] {
+            let stmts = parse_sql(sql).unwrap_or_else(|e| panic!("parse {sql}: {e}"));
+            let text = stmts[0].to_string();
+            let ok = text.contains("@?") || text.contains("@@") || text.contains("_tz")
+                || text.contains("JSONB");
+            assert!(ok, "形态丢失: {sql} => {text}");
+        }
+    }
+
+    /// plan63 批 D：`jsonb 'x'` TypedString → 裸字符串。
+    #[test]
+    fn jsonb_typed_string_stripped() {
+        let out = rewrite_text("SELECT jsonb '{\"a\": 1}' @? '$'");
+        assert!(out.contains("'{\"a\": 1}'"), "TypedString 应剥成裸串: {out}");
+        assert!(!out.contains("JSONB"), "前缀类型应剥净: {out}");
+        assert!(
+            out.contains("jsonpath_op_exists("),
+            "@? 应改写为 op exists UDF: {out}"
+        );
+    }
+
+    /// plan63 批 D：`@?` → exists(silent=false 软错吸收位)；`@@` → match。
+    /// `:1037` 实锚：`@? '-$[*]'` on `["1",2,0,3]` → t（一元错误元素丢弃、
+    //  存活值继续——silent=true 会在首错元素截断成空 → f，故必须 false）。
+    #[test]
+    fn at_question_at_at_rewritten() {
+        let out = rewrite_text("SELECT '[1]' @? '$[0]'");
+        assert!(
+            out.contains("jsonpath_op_exists('[1]', '$[0]')"),
+            "got: {out}"
+        );
+        let out2 = rewrite_text("SELECT '[1]' @@ '$[*] > 0'");
+        assert!(
+            out2.contains("jsonpath_op_match('[1]', '$[*] > 0')"),
+            "got: {out2}"
+        );
+    }
+
+    /// plan63 批 C：`silent => true` 剥壳为第 3 位置参（跳过 vars 的形态，
+    /// DF55 命名参数 resolve 会落 Missing 'vars'，必须在转写层剥）。
+    #[test]
+    fn jsonpath_silent_named_arg_stripped() {
+        let out = rewrite_text("SELECT jsonb_path_query('1', 'strict $[1]', silent => true)");
+        assert!(
+            out.contains("jsonb_path_query('1', 'strict $[1]', true)"),
+            "got: {out}"
+        );
+        assert!(!out.contains("=>"), "命名参数应剥净: {out}");
+    }
+
+    /// `vars =>` 剥壳为第 3 位置参；vars + silent 同给时按 PG 签名序排列。
+    #[test]
+    fn jsonpath_vars_named_arg_stripped() {
+        let out = rewrite_text(
+            "SELECT jsonb_path_query('1', '$', vars => '{\"a\":1}', silent => false)",
+        );
+        assert!(
+            out.contains("jsonb_path_query('1', '$', '{\"a\":1}', false)"),
+            "got: {out}"
+        );
+        let out2 = rewrite_text("SELECT jsonb_path_exists('1', '$', vars => '{}')");
+        assert!(out2.contains("jsonb_path_exists('1', '$', '{}')"), "got: {out2}");
+    }
+
+    /// 无命名参数且非 SRF 形态时不改（needs 前置检查不命中即零开销，直通既有链路）。
+    #[test]
+    fn jsonpath_positional_untouched() {
+        let mut stmts =
+            parse_sql("SELECT jsonb_path_query(t.j, '$') FROM t").expect("parse");
+        let stmt = stmts.remove(0);
+        assert!(
+            !needs_jsonop_rewrite(&stmt),
+            "带 FROM 的位置参数形态不应命中前置检查"
+        );
+    }
+
+    /// plan63 批 C：SELECT 投影单表达式 jsonb_path_query → FROM 表函数（SRF 多行展开）。
+    #[test]
+    fn jsonpath_select_list_normalized_to_from() {
+        let out = rewrite_text("SELECT jsonb_path_query('[1,2,3]', '$[*]')");
+        assert!(out.contains("SELECT *"), "got: {out}");
+        assert!(out.contains("FROM jsonb_path_query("), "got: {out}");
+    }
+
+    /// 标量语义面（query_array/first/exists/match）与多列投影不改写。
+    #[test]
+    fn jsonpath_non_srf_shapes_untouched() {
+        let mut stmts =
+            parse_sql("SELECT jsonb_path_query_array('[1,2,3]', '$[*]')").expect("parse");
+        assert!(!rewrite_jsonop(&mut stmts[0]), "query_array 不应改写为 FROM");
+        let mut stmts2 =
+            parse_sql("SELECT 1, jsonb_path_query('[1]', '$')").expect("parse");
+        assert!(!rewrite_jsonop(&mut stmts2[0]), "多列投影不应改写");
+    }
+
     #[test]
     fn long_arrow_rewrites_to_json_get_text() {
         let out = rewrite_text("SELECT data ->> 'a' FROM t");
         assert!(out.contains("json_get_text(data, 'a')"), "got: {out}");
+    }
+
+    /// plan63 批 G：`#> array['f4','f6']` → 路径文本字面量。
+    #[test]
+    fn hash_arrow_array_literal() {
+        let out = rewrite_text(
+            "SELECT '{\"f2\":{\"f3\":1},\"f4\":{\"f5\":99,\"f6\":\"stringy\"}}' #> array['f4','f6']",
+        );
+        assert!(
+            out.contains("json_path_get("),
+            "应改写为 json_path_get: {out}"
+        );
+        assert!(out.contains("'{f4,f6}'"), "数组应转路径文本: {out}");
+        // 混合 int 段
+        let out2 = rewrite_text("SELECT j #> array['f2','1']");
+        assert!(out2.contains("'{f2,1}'"), "got: {out2}");
     }
 
     #[test]
@@ -307,5 +965,51 @@ mod cast_strip_tests {
     fn plain_cast_untouched() {
         let stmts = parse_sql("SELECT a::bigint FROM t").expect("parse");
         assert!(!needs_jsonop_rewrite(&stmts[0]), "bigint cast 不触发");
+    }
+}
+
+#[cfg(test)]
+mod batch_k_tests {
+    use super::*;
+
+    /// ROW 构造器 → make_array 改写 + row_to_json needs 门（json.slt:145 锚）。
+    #[test]
+    fn row_ctor_rewrites_to_make_array() {
+        let mut stmts = crate::sql_compat::parser::parse_sql(
+            "SELECT row_to_json(row(1,'foo'))",
+        )
+        .expect("parse");
+        assert!(
+            needs_jsonop_rewrite(&stmts[0]),
+            "row_to_json 应触发 needs 门"
+        );
+        rewrite_jsonop(&mut stmts[0]);
+        let out = stmts[0].to_string();
+        // 全字面量 ROW → JSON 数组文本直折叠（make_array 混合类型常量折叠
+        // cast 炸——探针实锚；断言按批 K 终设计）
+        assert!(
+            out.contains("[1,\"foo\"]"),
+            "ROW 字面量 → JSON 数组文本，got: {out}"
+        );
+        assert!(
+            out.contains("row_to_json"),
+            "函数名保留，got: {out}"
+        );
+    }
+
+    /// array_to_json 参数位数组 cast 剥除（json.slt:140 锚）。
+    #[test]
+    fn array_cast_stripped_for_array_to_json() {
+        let mut stmts = crate::sql_compat::parser::parse_sql(
+            "SELECT array_to_json('{{1,5}}'::int[])",
+        )
+        .expect("parse");
+        assert!(needs_jsonop_rewrite(&stmts[0]));
+        rewrite_jsonop(&mut stmts[0]);
+        let out = stmts[0].to_string();
+        assert!(
+            !out.contains(":: INT"),
+            "cast 应剥除，got: {out}"
+        );
     }
 }

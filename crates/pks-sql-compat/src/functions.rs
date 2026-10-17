@@ -10,7 +10,7 @@
 // 重新导出各子模块的公共函数
 use super::{
     array_enum_uuid_functions, date_functions, decimal_functions, jsonb_functions,
-    vector_sql_functions,
+    jsonpath_functions, vector_sql_functions,
 };
 
 // 重新导出日期时间函数
@@ -429,6 +429,102 @@ pub fn create_jsonb_insert_udf() -> Result<ScalarUDF, String> {
     Ok(jsonb_functions::jsonb_insert_udf())
 }
 
+/// PG jsonpath 函数族（plan63 批 C，2026-10-16）：jsonb_path_query/
+/// query_array/query_first/exists/match 五 UDF。命名参数（`silent =>` /
+/// `vars =>`）由 df_jsonop 转写层剥成位置参数（DF55 的 resolve 机制不支持
+/// 跳过中间可选参，见 df_jsonop.rs 剥壳注记）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_path_query_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::jsonb_path_query_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_path_query_array_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::jsonb_path_query_array_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_path_query_first_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::jsonb_path_query_first_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_path_exists_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::jsonb_path_exists_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_path_match_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::jsonb_path_match_udf())
+}
+
+/// `@?` / `@@` 操作符内部 UDF（plan63 批 D）：吞软错口径，仅 df_jsonop
+/// 改写消费（不进用户函数名空间语义，但需注册进 DF 会话才可解析）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonpath_op_exists_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::jsonpath_op_exists_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonpath_op_match_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::jsonpath_op_match_udf())
+}
+
+/// `jsonb_build_object`（plan63 批 D+，全语料 51 处）：key/value 交替 →
+/// PG jsonb 对象文本。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_build_object_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::jsonb_build_object_udf())
+}
+
+/// `json_build_object`（plan63 批 F）：PG json 类型口径（插入序 + `" : "`）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_json_build_object_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::json_build_object_udf())
+}
+
+/// 批 G+：json/jsonb 标量函数族七件（typeof/to_json(b)/strip_nulls(b)/
+/// object(b)/pretty，json/jsonb.slt ~70 条）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_typeof_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::jsonb_typeof_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_json_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::to_json_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_jsonb_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::to_jsonb_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_json_strip_nulls_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::json_strip_nulls_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_strip_nulls_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::jsonb_strip_nulls_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_json_object_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::json_object_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_object_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::jsonb_object_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_jsonb_pretty_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonb_functions::jsonb_pretty_udf())
+}
+
 /// pgvector SQL 面（plan60 §9.3.8）：cast/距离/算术 UDF 包装器簇。
 #[cfg(feature = "datafusion-integration")]
 pub fn create_to_vector_udf() -> Result<ScalarUDF, String> {
@@ -684,6 +780,11 @@ mod coverage_tests {
             (create_json_contains_udf, "json_contains"),
             (create_jsonb_set_udf, "jsonb_set"),
             (create_jsonb_insert_udf, "jsonb_insert"),
+            (create_jsonb_path_query_udf, "jsonb_path_query"),
+            (create_jsonb_path_query_array_udf, "jsonb_path_query_array"),
+            (create_jsonb_path_query_first_udf, "jsonb_path_query_first"),
+            (create_jsonb_path_exists_udf, "jsonb_path_exists"),
+            (create_jsonb_path_match_udf, "jsonb_path_match"),
             (create_if_udf, "if"),
             (create_truncate_udf, "truncate"),
             (create_etag_udf, "etag"),

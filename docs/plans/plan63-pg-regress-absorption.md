@@ -535,3 +535,21 @@ exit "$__zcode_status"
 
 **缩图现状**：`SELECT '10e400'::float8` 单语句 0.3s 正常；+TEMP 表+5 条 INSERT 0.3s 正常；+真 00_test_setup 前置（共享 catalog）仍正常；**真 float8.slt L1-L30 上下文 + L34 挂死稳定复现**（f8ab3 旧二进制与 f8ab5 trim 修复后新二进制均炸，60s 硬杀带 runner）——触发条件在真文件前 30 行某语句组合（缩图挂起：同事 01:40 起 cargo-mutants 占 D 盘主 target，变异测试优先让路）。
 **修正此前登记**：批 I 首记"'10e400'::float8 上溢 cast 60s 硬杀"表述不准——语句本身不挂，挂死需真文件上下文（前 30 行含 INSERT 空白串已被 trim 修复、nan 语义块等）。
+
+### 2026-10-18 批 K 二刀：零参 build_object + to_jsonb 时间面（jsonb 336 / json 54）
+
+- **零参 build_object**：DF55 `supports_zero_argument` 只认 `Nullary`/`Exact([])`/`OneOf` 含零参（`datafusion-expr-common-55 signature.rs:863` 实锚）——variadic_any 单独即炸 "does not support zero arguments"。`build_object_signature()` = `one_of([VariadicAny, Exact([])])` 双名（jsonb/json_build_object）换装；两 impl 零参分支输出 `{}`（jsonb.slt:2133 / json.slt:1691 锚）。
+- **to_json(b) 时间面**：timestamp/date TypedString 到 DF 转 Timestamp/Date32 标量进 UDF（此前 `unsupported argument type: TimestampNanosecond`）——`to_json_impl` 加 TimestampMicro/Nano + Date32 臂：PG JSON 口径空格→`T` 连接（`"2014-05-28T12:22:35.614298"` :1192 锚）、date `YYYY-MM-DD`、i64::MIN/MAX 哨兵 → `"±infinity"`（:1222-:1237 锚）。timestamptz 面语料全 statement ok 无期望（SET TIME ZONE 10.5/-8 会话态不追），不炸即收。`civil_from_days_public` 跨模块薄封装。
+- **A/B**：jsonb 335→**336**、json 53→**54**、jsonpath 251 / json_encoding 12 零倒退；sql-compat 93/93。
+- **批 K 三刀候选**：json.slt BARE_LITERAL 7 mm（json 型字面量原样透传 vs 期望已规范化——json_encoding :91 是 json 保原文，json.slt 7 条待逐条定性：可能是 pg_array_to_json 递归/键序口径而非 cast 规范化）；exec 残差 126 条主体仍为 populate 56 / FTS 22 / to_record 14 深水区。
+
+### 2026-10-18 批 L 落地：`#>` 负下标 + 双型渲染分叉（jsonb 348 / json 54）
+
+**两刀**（jsonb.slt BARE 聚类 29 条 + json.slt 7 条定性后落刀）：
+1. **`navigate` 负下标从尾数**：`'{c,-1}'` → 尾元素（jsonb.slt:4354/:4359 锚，`->`/extract_path 同口径统一；此前 Index<0 直接 None）。
+2. **`#>`/`#>>` 双型渲染分叉**：事故重建时批 G 的 json_path_get PG 渲染挂钩丢失，回补时发现 json/jsonb 期望**反向**（jsonb 要规范化 `{"b": "c"}`、json 要原文 `{"b":"c"}`——json.slt:754/:769 vs jsonb.slt:2353/:2388 对拍）。改写层 `left_is_json_typed`（左参 `::json` Cast/TypedString 判定）分叉：json → `json_path_get_raw`（serde 紧凑渲染，byte-span 原文语义的可达近似——serde 无 span，**真原文保留挂账**同 keyvalue 族）；jsonb/裸列 → `json_path_get`（PG 规范化）。首版统一 PG 渲染使 json -1，分叉后收复（**A/B 方向敏感度再次立功**）。
+- plan62 旧断言按 PG 渲染口径更新 1 处（test_json_path_get）。
+
+**A/B**：jsonb 336→**348（+12）**、json 54 持平（分叉回补 -1）、jsonpath 251 / json_encoding 12 零倒退；sql-compat 93/93。
+
+**json 域收官判词（批 C→L，全会话）**：jsonb 89→348、jsonb_jsonpath 0→251（98%）、json 21→54、json_encoding 10→12。可达面（函数/操作符/渲染口径/数据回填）已榨干；剩余三大块全部是登记在案的深水区/独立域——populate_record 56（CREATE TYPE 复合类型）、FTS 22（英文 stemming/停用词产品对拍）、to_record 14（DF55 UDTF 无 per-call schema 通道）+ json 原文 byte-span 面（serde 无 span，需换 span-preserving 解析器，涉及全部 json 函数重写，性价比负）。**v16 全量跑批是下一步**（本会话单文件累计预计 +150~200 pass 入账），非继续挖矿。
