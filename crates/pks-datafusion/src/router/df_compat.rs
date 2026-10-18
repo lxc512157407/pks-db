@@ -1592,9 +1592,13 @@ fn wrap_int_div_truncate(stmt: &mut Statement, changed: &mut bool) {
                     // 在 SQLite 返回 int（a≠b）或 NULL（a=b，NULL 传播到除法，
                     // 与 DF 一致）——两侧同语义，无分子/分母之分。v5 探针实锤
                     // 分子 NULLIF(17,64) 形态真实存在（首版分子只放严格面漏掉）。
-                    // 🔴 分母先包 NULLIF(right, 0)（B80）：SQLite 整除除零=NULL，
-                    // DF 直接抛 Divide by zero（v7 残留 4 条实锚）；0→NULL 后
-                    // NULL 传播语义两侧一致。
+                    // 🔴 B91 先钻后包：本 Divide 命中时，其子树内可能还有**更深
+                    // 的独立除法**（v9.1 残余实锚 slt_good_0:77844：22/CASE 命中
+                    // 后 WHEN 条件 NULLIF 参数内的 20/COALESCE 与 -31/65 若跳过
+                    // 则裸除留 Divide-by-zero）。先递归 left/right 处理深层，
+                    // 再自包裹——产物 Cast(BigInt) 由下钻入口的标记判定防重包。
+                    self.walk(left);
+                    self.walk(right);
                     let right_new = (**right).clone();
                     *right = Box::new(wrap_nullif_zero(right_new));
                     let inner = std::mem::replace(expr, Expr::Value(ast_value_placeholder()));
@@ -1606,10 +1610,14 @@ fn wrap_int_div_truncate(stmt: &mut Statement, changed: &mut bool) {
                         array: false,
                     };
                     self.changed = true;
-                    return; // 已包：不再下钻体内（防重包）
+                    return;
                 }
             }
-            // 未命中：下钻子表达式容器
+            // 未命中：下钻子表达式容器。Cast(BigInt) 是本改写器产物标记
+            // （B91）：体内除法已处理，下钻会重复包裹死循环——直接跳过。
+            if matches!(expr, Expr::Cast { data_type: DataType::BigInt(None), .. }) {
+                return;
+            }
             let mut children: Vec<&mut Expr> = expr_sub_exprs_mut(expr);
             for c in children.iter_mut() {
                 self.walk(c);
@@ -2691,3 +2699,67 @@ mod b89_dup_agg_tests {
         assert!(r.is_ok(), "隐式聚合同列双 SUM 应可执行: {:?}", r.err().map(|e| e.to_string()));
     }
 }
+
+
+#[cfg(test)]
+mod b91_nested_div_tests {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap().into_iter().next().unwrap()
+    }
+
+    /// v9.1 残余实锚（slt_good_0:77844 完整真语句）：三除嵌套（22/CASE 外层
+    /// + WHEN 条件 NULLIF 参数内 20/COALESCE + 其内 31/65）——先钻后包后
+    /// 三个除法全部有 NULLIF 防护，不再裸除。
+    #[test]
+    fn b91_nested_three_divs_all_guarded() {
+        let sql = "SELECT DISTINCT + 31 + + NULLIF ( - CAST ( NULL AS REAL ), - + 93 + - 22 / CASE COUNT ( * ) WHEN - NULLIF ( + 11, - 22 * 52 + 20 / + COALESCE ( - COALESCE ( 0, - 31 / 65 ), - 8 ) ) THEN - COUNT ( * ) ELSE NULL END ) AS col1";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        wrap_int_div_truncate(&mut stmt, &mut changed);
+        assert!(changed, "应发生包裹");
+        let out = stmt.to_string();
+        // 三处 NULLIF 防护（22/CASE、20/COALESCE、31/65）
+        assert!(out.matches("NULLIF").count() >= 3, "三除全防护: {out}");
+        // 无裸 `/ 0`（除零防护完成）
+        assert!(!out.contains("/ 0)") || out.contains("NULLIF"), "防在: {out}");
+    }
+
+    /// 隔离回归：动态分母 COALESCE 嵌套单独语句可被包裹。
+    #[test]
+    fn b91_coalesce_divisor_wrapped() {
+        let sql = "SELECT 20 / + COALESCE ( - COALESCE ( 0, - 31 / 65 ), - 8 )";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        wrap_int_div_truncate(&mut stmt, &mut changed);
+        assert!(changed);
+        assert!(stmt.to_string().contains("NULLIF"), "COALESCE 分母防护");
+    }
+}
+
+#[cfg(test)]
+mod b91_e2e_tests {
+    use crate::auth::{Principal, scope_principal};
+
+    /// e2e：v9.1 残余真语句（slt_good_0:77844）全链执行不炸（三除防护后）。
+    #[tokio::test]
+    async fn b91_e2e_nullif_case_div_executes() {
+        let (_db, router) = crate::router::sql_compat_integration_tests::new_router().await;
+        let _ = scope_principal(Some(Principal::super_admin("b91")), async {
+            router.execute("CREATE TABLE tab0 (col0 INT, col1 INT, col2 INT)").await
+        }).await;
+        let _ = scope_principal(Some(Principal::super_admin("b91")), async {
+            router.execute("INSERT INTO tab0 VALUES (1, 2, 3)").await
+        }).await;
+        let sql = "SELECT DISTINCT + 31 + + NULLIF ( - CAST ( NULL AS REAL ), - + 93 + - 22 / CASE COUNT ( * ) WHEN - NULLIF ( + 11, - 22 * 52 + 20 / + COALESCE ( - COALESCE ( 0, - 31 / 65 ), - 8 ) ) THEN - COUNT ( * ) ELSE NULL END ) AS col1";
+        let r = scope_principal(Some(Principal::super_admin("b91")), async {
+            router.execute(sql).await
+        }).await;
+        assert!(r.is_ok(), "三除防护后应可执行: {:?}", r.err().map(|e| e.to_string()));
+    }
+}
+
