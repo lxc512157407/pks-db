@@ -594,6 +594,22 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                     }
                     _ => false,
                 };
+                // 批 M（2026-10-18）：`::jsonpath` → `jsonpath()` UDF——PG 把
+                // jsonpath 文本解析后按规范形态重渲染（键引号 `$."a"`/算术
+                // 括号 `($ + 1)`/filter 紧贴/lax 省略；jsonpath.slt ~40 条
+                // 纯渲染口径差）。恒等透传曾是权宜（jsonb 无存储映射），
+                // 渲染语义即 jsonpath_out。列引用不包（无字面量可规范化，
+                // 全表逐行 UDF 执行面塌陷——批 J jsonb_normalize 同款守卫）。
+                let is_jsonpath_target = match &data_type {
+                    sqlparser::ast::DataType::Custom(ObjectName(parts), _) => {
+                        matches!(
+                            parts.as_slice(),
+                            [ObjectNamePart::Identifier(id)]
+                                if id.value.eq_ignore_ascii_case("jsonpath")
+                        )
+                    }
+                    _ => false,
+                };
                 let is_literal = matches!(
                     inner.as_ref(),
                     Expr::Value(_)
@@ -605,6 +621,8 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 );
                 if is_jsonb_target && is_literal {
                     *expr = json_call("jsonb_normalize", vec![*inner]);
+                } else if is_jsonpath_target && is_literal {
+                    *expr = json_call("jsonpath", vec![*inner]);
                 } else {
                     *expr = *inner;
                 }

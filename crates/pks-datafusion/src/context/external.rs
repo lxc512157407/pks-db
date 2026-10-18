@@ -277,6 +277,9 @@ impl PksSessionContext {
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::jsonb_normalize_udf(),
         );
+        // plan63 批 M：jsonpath cast 规范化（`'...'::jsonpath` → PG
+        // jsonpath_out 规范形态：键引号/算术括号/lax 省略/filter 紧贴）。
+        ctx.register_udf(crate::sql_compat::jsonpath_functions::jsonpath_udf());
         // plan63 批 K：row_to_json（ROW 构造器经 df_jsonop 改写为 make_array
         // 到达）/ array_to_json（PG 数组文本承载）。
         ctx.register_udf(

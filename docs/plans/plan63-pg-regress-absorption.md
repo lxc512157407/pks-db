@@ -587,3 +587,19 @@ exit "$__zcode_status"
 - 对 v15 同 208 文件：**pass +183**、mm -66。赢家：jsonb +95（同事批 C→L 收益全量入账）、numeric +11、json +9、float8 +8（批 I 三刀）、union +6、int8 +1；**零文件 pass 下跌**。
 - **v6→v16 会话累计：pass 429→1,546（4.98%→17.81%，+260.4%）**；exec_err 6,873→5,042（-26.7%）。
 - inf panic 根修的连带红利全量兑现：挂死零化 + 跑批时间从分段拼接 ~25min 收敛到 7min 直通。
+
+### 2026-10-18 午后批 M 落地：jsonpath_out 规范化渲染器（jsonpath.slt 32→139 pass）
+
+**根因**：`'X'::jsonpath` 在 df_jsonop cast 剥除点恒等透传（plan62 F-01 权宜），而 PG 语义是解析后按 jsonpath_out 规范形态重渲染——键引号 `$."a"`、算术括号 `($ + 1)`、filter 紧贴 `?(...)`、lax 前缀省略、`$a`→`$"a"`、`**{2 to 2}`归一`**{2}`、OR 渲染为空格。jsonpath.slt 172 q 里 49 条 mm 的主体即此（v16 归类 ~40 条纯渲染差）。
+
+**四刀**（`jsonpath_functions.rs` 新增 §7b 渲染器 + lexer 补丁，df_jsonop/external.rs 接线）：
+1. **render_pexpr**（PExpr AST → PG 文本，ParentCtx 三态上下文：Top/Chain/Expr 决定括号与紧贴形态）+ `jsonpath()` UDF + cast 面改写（批 J jsonb_normalize 同款"字面量才包"守卫，防列引用全表逐行 UDF 塌陷）。
+2. **Dec::render_normalized**：忽略 src 原文按 mant/scale 还原（`.1e1`→`1`；jsonb 渲染的 src 优先策略在 jsonpath_out 语境不适用，~12 条）。
+3. **一元符号链剥**：`+-1`（UnaryPlus(UnaryMinus(Lit))）→ `-1`——外层符号丢弃、负号奇偶定终值（+6 条）。
+4. **lexer `.数字`**：`.1` 无整数部小数此前 lex 成 Dot+Num(1) parse 失败走恒等兜底（整族 got=输入原样的真相，~24 条）。
+
+**A/B 五轮**：32 → 106 → 113 → 126 → 138 → **139 pass（31 mm / 2 exec_err）**。回归锚 5 件（batch_m_jsonpath_render_tests：键引号+lax/`$a`+filter 紧贴/算术括号+数字归一/递归层级归一/恒等兜底）。
+
+**回归验证**：jsonb_jsonpath.slt 251/256 持平最优（lexer 改动零执行面回归）；json_encoding 12/13 持平；sql-compat 全量单测 98/98 绿。
+
+**残差 31 条定性**（登记不追）：`\x50\u{53}` 转义串原样（lexer 未解码 ~2）；`$.datetime("template")` 参数丢弃（Method _args 渲染丢参 ~1）；like_regex flag 序（"ism" vs "isim" 归一序 ~2）；filter 内层 `(x||y) && z` 顶层括号（~2）；`(+@.a)` 语境保留 + 深嵌套形态差（~4）；其余为数字/转义复合长尾。

@@ -228,6 +228,36 @@ impl Dec {
             format!("{int_part}.{frac_part}")
         }
     }
+
+    /// jsonpath_out 规范化渲染（批 M）：**忽略 src 原文**，按 mant/scale
+    /// 还原十进制——`.1e1`/`+.1e+1` 等源形态归一为 `1`/`0.1`（PG 把数字
+    /// 解析为 numeric 后按值渲染，源文本形态丢弃；jsonpath.slt 数字族
+    /// ~30 条 mm 根源即 src 优先策略在 jsonpath_out 语境不适用）。
+    fn render_normalized(&self) -> String {
+        if self.scale == 0 {
+            return self.mant.to_string();
+        }
+        let neg = self.mant < 0;
+        let mag = self.mant.unsigned_abs().to_string();
+        let s = self.scale as usize;
+        let (int_part, frac_part) = if mag.len() > s {
+            (mag[..mag.len() - s].to_string(), mag[mag.len() - s..].to_string())
+        } else {
+            ("0".to_string(), format!("{}{}", "0".repeat(s - mag.len()), mag))
+        };
+        let frac_part = frac_part.trim_end_matches('0').to_string();
+        if frac_part.is_empty() {
+            if neg && int_part != "0" {
+                format!("-{int_part}")
+            } else {
+                int_part
+            }
+        } else if neg {
+            format!("-{int_part}.{frac_part}")
+        } else {
+            format!("{int_part}.{frac_part}")
+        }
+    }
 }
 
 // ═══════════════════════════ 2. JVal：求值域 + PG 渲染 ═══════════════════════════
@@ -550,8 +580,31 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 i += 1;
             }
             '.' => {
-                out.push(Tok::Dot);
-                i += 1;
+                // 批 M：`.1` 无整数部小数（jsonpath 语法合法：`@.a < .1`）。
+                // 后跟数字 → 与数字 lex 一体（含指数）；否则成员 Dot。
+                if cs.get(i + 1).is_some_and(|c| c.is_ascii_digit()) {
+                    let mut j = i + 1;
+                    while j < cs.len() && cs[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    if j < cs.len() && (cs[j] == 'e' || cs[j] == 'E') {
+                        let mut k = j + 1;
+                        if k < cs.len() && (cs[k] == '+' || cs[k] == '-') {
+                            k += 1;
+                        }
+                        if k < cs.len() && cs[k].is_ascii_digit() {
+                            while k < cs.len() && cs[k].is_ascii_digit() {
+                                k += 1;
+                            }
+                            j = k;
+                        }
+                    }
+                    out.push(Tok::Num(cs[i..j].iter().collect()));
+                    i = j;
+                } else {
+                    out.push(Tok::Dot);
+                    i += 1;
+                }
             }
             '*' => {
                 if cs.get(i + 1) == Some(&'*') {
@@ -3492,6 +3545,291 @@ pub fn jsonb_path_query_tz_table_udtf() -> std::sync::Arc<dyn datafusion::catalo
     std::sync::Arc::new(table_impl::JsonbPathQueryTableFunc { use_tz: true })
 }
 
+// ═════════════════ 7b. jsonpath 类型 PG 渲染（plan63 批 M，2026-10-18） ═════════════════
+// `'X'::jsonpath` 的 PG 语义：解析后按规范形态重渲染（float8out 同族口径问题）——
+// 键名带双引号 `$."a"`、算术括号包裹 `($ + 1)`、filter 紧贴 `?(...)`、lax 前缀
+// 省略、`$a`→`$"a"`、`**{2 to 2}` 归一 `**{2}`、索引逗号去空格、OR 渲染为空格
+// （PG 的 || 语法糖展开）。jsonpath.slt 49 mm 中 ~40 条纯渲染口径差（v16 归类）。
+
+/// jsonpath 文本 → PG 规范形态。解析失败原样返回（恒等兜底：非 jsonpath
+/// 文本不受影响——与 cast 剥除点的恒等语义一致）。
+pub fn render_pg_jsonpath(text: &str) -> String {
+    match parse_jsonpath(text) {
+        Ok((strict, e)) => {
+            let mut out = String::new();
+            if strict {
+                out.push_str("strict ");
+            }
+            render_pexpr(&e, &mut out, ParentCtx::Top);
+            out
+        }
+        Err(_) => text.to_string(),
+    }
+}
+
+/// 渲染父上下文：决定子表达式形态。
+#[derive(Clone, Copy, PartialEq)]
+enum ParentCtx {
+    /// 顶层（path 位置）。
+    Top,
+    /// path 成员链内部（`.`/`[...]` 宿主位）。
+    Chain,
+    /// 谓词/算术上下文。
+    Expr,
+}
+
+fn render_pexpr(e: &PExpr, out: &mut String, ctx: ParentCtx) {
+    match e {
+        PExpr::Root => out.push('$'),
+        PExpr::At => out.push('@'),
+        PExpr::Var(name) => {
+            out.push('$');
+            out.push_str(&serde_json::to_string(name).unwrap_or_else(|_| format!("\"{name}\"")));
+        }
+        PExpr::LastIndex => out.push_str("last"),
+        PExpr::Lit(v) => {
+            // 数字：jsonpath_out 规范化（忽略 src 原文——`.1e1`→`1`）
+            // 字符串/布尔等原样；方法链宿主位的数字字面量需括号
+            // `(1).type()`/`(1.2).type()`（PG 要求与小数点歧义隔离）。
+            let s = match v {
+                JVal::Num(d) => d.render_normalized(),
+                _ => v.render(),
+            };
+            let starts_digit = s.chars().next().is_some_and(|c| c.is_ascii_digit());
+            if ctx == ParentCtx::Chain && starts_digit {
+                out.push('(');
+                out.push_str(&s);
+                out.push(')');
+            } else {
+                out.push_str(&s);
+            }
+        }
+        PExpr::Exists(inner) => {
+            out.push_str("exists (");
+            render_pexpr(inner, out, ParentCtx::Expr);
+            out.push(')');
+        }
+        PExpr::IsUnknown(inner) => {
+            out.push('(');
+            render_pexpr(inner, out, ParentCtx::Expr);
+            out.push_str(") is unknown");
+        }
+        PExpr::Not(inner) => {
+            out.push_str("!(");
+            render_pexpr(inner, out, ParentCtx::Expr);
+            out.push(')');
+        }
+        PExpr::And(l, r) => {
+            render_pexpr(l, out, ParentCtx::Expr);
+            out.push_str(" && ");
+            render_pexpr(r, out, ParentCtx::Expr);
+        }
+        PExpr::Or(l, r) => {
+            // PG 渲染 OR 为空格分隔（`@.a == 1 @.a == 4`）
+            render_pexpr(l, out, ParentCtx::Expr);
+            out.push(' ');
+            render_pexpr(r, out, ParentCtx::Expr);
+        }
+        PExpr::Cmp { op, l, r } => {
+            let op_s = match op {
+                CmpOp::Eq => " == ",
+                CmpOp::Ne => " != ",
+                CmpOp::Lt => " < ",
+                CmpOp::Le => " <= ",
+                CmpOp::Gt => " > ",
+                CmpOp::Ge => " >= ",
+            };
+            render_pexpr(l, out, ParentCtx::Expr);
+            out.push_str(op_s);
+            render_pexpr(r, out, ParentCtx::Expr);
+        }
+        PExpr::StartsWith { l, r } => {
+            render_pexpr(l, out, ParentCtx::Expr);
+            out.push_str(" starts with ");
+            render_pexpr(r, out, ParentCtx::Expr);
+        }
+        PExpr::LikeRegex { e, pattern, flags } => {
+            render_pexpr(e, out, ParentCtx::Expr);
+            out.push_str(" like_regex ");
+            out.push_str(
+                &serde_json::to_string(pattern).unwrap_or_else(|_| format!("\"{pattern}\"")),
+            );
+            if !flags.is_empty() {
+                out.push_str(" flag ");
+                out.push_str(
+                    &serde_json::to_string(flags).unwrap_or_else(|_| format!("\"{flags}\"")),
+                );
+            }
+        }
+        PExpr::Arith { op, l, r } => {
+            let op_s = match op {
+                AOp::Add => " + ",
+                AOp::Sub => " - ",
+                AOp::Mul => " * ",
+                AOp::Div => " / ",
+                AOp::Rem => " % ",
+            };
+            out.push('(');
+            render_pexpr(l, out, ParentCtx::Expr);
+            out.push_str(op_s);
+            render_pexpr(r, out, ParentCtx::Expr);
+            out.push(')');
+        }
+        PExpr::UnaryMinus(inner) => {
+            // PG：`-1` 负号并入字面量渲染（非 `- +1`）；表达式 `-$[0] * 2`
+            // 类在非字面量时需括号。嵌套一元链（`- +1`）剥正负号取终值符号。
+            let mut sign = '-';
+            let mut cur = inner.as_ref();
+            let inner_lit = loop {
+                match cur {
+                    PExpr::Lit(JVal::Num(_)) => break true,
+                    PExpr::UnaryPlus(next) => cur = next,
+                    PExpr::UnaryMinus(next) => {
+                        sign = if sign == '-' { '+' } else { '-' };
+                        cur = next;
+                    }
+                    _ => break false,
+                }
+            };
+            if inner_lit {
+                out.push(sign);
+                render_pexpr(cur, out, ParentCtx::Expr);
+            } else {
+                out.push('-');
+                out.push('(');
+                render_pexpr(inner, out, ParentCtx::Expr);
+                out.push(')');
+            }
+        }
+        PExpr::UnaryPlus(inner) => {
+            // PG：一元 + 不渲染（`+1`→`1`、`+@.x`→`+@.x` 保留 @ 语境）。
+            // 嵌套一元链（`+-1`：UnaryPlus(UnaryMinus(Lit))）同 UnaryMinus
+            // 剥链取终值符号——外层 + 不写、遇 - 翻负。
+            let mut sign = '+';
+            let mut cur = inner.as_ref();
+            let inner_lit = loop {
+                match cur {
+                    PExpr::Lit(JVal::Num(_)) => break true,
+                    PExpr::UnaryPlus(next) => cur = next,
+                    PExpr::UnaryMinus(next) => {
+                        sign = if sign == '-' { '+' } else { '-' };
+                        cur = next;
+                    }
+                    _ => break false,
+                }
+            };
+            if inner_lit {
+                if sign == '-' {
+                    out.push('-');
+                }
+                render_pexpr(cur, out, ctx);
+            } else {
+                out.push('+');
+                render_pexpr(inner, out, ParentCtx::Expr);
+            }
+        }
+        PExpr::Member { base, key } => {
+            render_pexpr(base, out, ParentCtx::Chain);
+            out.push('.');
+            match key.as_ref() {
+                PExpr::Var(name) => out.push_str(
+                    &serde_json::to_string(name).unwrap_or_else(|_| format!("\"{name}\"")),
+                ),
+                other => render_pexpr(other, out, ParentCtx::Chain),
+            }
+        }
+        PExpr::WildcardM(base) => {
+            render_pexpr(base, out, ParentCtx::Chain);
+            out.push_str(".*");
+        }
+        PExpr::Recursive { base, levels } => {
+            render_pexpr(base, out, ParentCtx::Chain);
+            match levels {
+                None => out.push_str(".**"),
+                Some((None, None)) => out.push_str(".**{last}"),
+                Some((Some(lo), None)) => out.push_str(&format!(".**{{{lo} to last}}")),
+                Some((None, Some(hi))) => out.push_str(&format!(".**{{last to {hi}}}")),
+                Some((Some(lo), Some(hi))) => {
+                    if lo == hi {
+                        // `**{2 to 2}` 归一 `**{2}`
+                        out.push_str(&format!(".**{{{lo}}}"));
+                    } else {
+                        out.push_str(&format!(".**{{{lo} to {hi}}}"));
+                    }
+                }
+            }
+        }
+        PExpr::Subscript { base, subs } => {
+            render_pexpr(base, out, ParentCtx::Chain);
+            out.push('[');
+            for (i, s) in subs.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                match s {
+                    SubItem::Wildcard => out.push('*'),
+                    SubItem::Index(e) => render_pexpr(e, out, ParentCtx::Expr),
+                    SubItem::Slice(lo, hi) => {
+                        if let Some(l) = lo {
+                            render_pexpr(l, out, ParentCtx::Expr);
+                        }
+                        out.push_str(" to ");
+                        if let Some(h) = hi {
+                            render_pexpr(h, out, ParentCtx::Expr);
+                        }
+                    }
+                    SubItem::FilterLast(pred) => {
+                        out.push_str("last ? (");
+                        render_pexpr(pred, out, ParentCtx::Expr);
+                        out.push(')');
+                    }
+                }
+            }
+            out.push(']');
+        }
+        PExpr::Filter { base, pred } => {
+            render_pexpr(base, out, ParentCtx::Chain);
+            out.push_str("?(");
+            render_pexpr(pred, out, ParentCtx::Expr);
+            out.push(')');
+        }
+        PExpr::Method { base, name, .. } => {
+            render_pexpr(base, out, ParentCtx::Chain);
+            out.push('.');
+            out.push_str(name);
+            out.push_str("()");
+        }
+    }
+}
+
+/// `jsonpath(x)` 求值（批 M）：cast 面出口——返回 PG jsonpath_out 规范形态。
+#[cfg(feature = "datafusion-integration")]
+fn jsonpath_render_impl(
+    args: &[datafusion::scalar::ScalarValue],
+) -> Result<datafusion::scalar::ScalarValue, datafusion::common::DataFusionError> {
+    use datafusion::scalar::ScalarValue;
+    match args.first() {
+        Some(ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s))) => {
+            Ok(ScalarValue::Utf8(Some(render_pg_jsonpath(s))))
+        }
+        Some(ScalarValue::Utf8(None) | ScalarValue::LargeUtf8(None)) => Ok(ScalarValue::Utf8(None)),
+        Some(other) => Err(udf_impl::exec_error(format!(
+            "jsonpath: first argument must be text (got {other:?})"
+        ))),
+        None => Err(udf_impl::exec_error("jsonpath: 需要字符串参数".into())),
+    }
+}
+
+/// `jsonpath(x)` UDF 构造器（批 M）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonpath_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf_impl::JsonPathUdf::new(
+        "jsonpath",
+        jsonpath_render_impl,
+        jsonpath_signature(),
+    ))
+}
+
 // ═══════════════════════════ 8. 测试（语料锚点） ═══════════════════════════
 
 #[cfg(test)]
@@ -4071,5 +4409,49 @@ mod batch_h_timetz_tests {
             got,
             vec![r#""12:35:00""#, r#""12:35:00+00:00""#, r#""12:36:00""#],
         );
+    }
+}
+
+// ═══ 批 M 回归锚：jsonpath_out 规范化渲染（jsonpath.slt 实锚形态） ═══
+#[cfg(test)]
+mod batch_m_jsonpath_render_tests {
+    use super::render_pg_jsonpath;
+
+    #[test]
+    fn member_keys_quoted_and_lax_omitted() {
+        // 键引号 + lax 前缀省略（jsonpath.slt L15/L24 锚）
+        assert_eq!(render_pg_jsonpath("lax $"), "$");
+        assert_eq!(render_pg_jsonpath("$.a"), "$.\"a\"");
+        assert_eq!(render_pg_jsonpath("$.a.v"), "$.\"a\".\"v\"");
+        assert_eq!(render_pg_jsonpath("strict $"), "strict $");
+    }
+
+    #[test]
+    fn var_member_and_filter_tight() {
+        // $a → $"a"；filter 紧贴 ?(...)（L230/L165 锚）
+        assert_eq!(render_pg_jsonpath("$a"), "$\"a\"");
+        assert_eq!(render_pg_jsonpath("$.g ? (@ == 1)"), "$.\"g\"?(@ == 1)");
+    }
+
+    #[test]
+    fn arithmetic_parenthesized_and_number_normalized() {
+        // 算术括号 + 数字源形态归一（L119/L485 族锚：'.1e1'→'1'、'10'）
+        assert_eq!(render_pg_jsonpath("$+1"), "($ + 1)");
+        assert_eq!(render_pg_jsonpath("$.a/+-1"), "($.\"a\" / -1)");
+        assert_eq!(render_pg_jsonpath("$ ? (@.a < .1e1)"), "$?(@.\"a\" < 1)");
+        assert_eq!(render_pg_jsonpath("$ ? (@.a < 0.1)"), "$?(@.\"a\" < 0.1)");
+    }
+
+    #[test]
+    fn recursive_levels_normalized() {
+        // **{2 to 2} → **{2}（L89 锚）
+        assert_eq!(render_pg_jsonpath("$.a.**{2 to 2}.b"), "$.\"a\".**{2}.\"b\"");
+        assert_eq!(render_pg_jsonpath("$.a.**.b"), "$.\"a\".**.\"b\"");
+    }
+
+    #[test]
+    fn non_jsonpath_text_passthrough() {
+        // 恒等兜底：非法 jsonpath 文本原样返回（cast 剥除语义不变）
+        assert_eq!(render_pg_jsonpath("not a path"), "not a path");
     }
 }
