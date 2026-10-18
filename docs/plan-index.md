@@ -68,6 +68,7 @@
 | plan62-sql-compat-acceleration.md | SQL 快速兼容优化与缺口收编（F-01~F-06） | in-progress | - | 2026-10-10 | 首批 M1 全清 + M2 半清（§六 收编进展）；登记行系代录 plan62 文件头（同事 WIP 提交被注册簿门拦，信息照抄其头部无增删） |
 | plan63-pg-regress-absorption.md | pg-regress 语料收编（共享 catalog 根修 + 类型/函数分批） | planned | - | 2026-10-12 | v6 账本 fingerprints 全量聚类立项，修正"主体是类型面"为"最大杠杆是 fixture 级联"（plan60 §9.3.12"维持不动"结论的展开修订） |
 | plan63-batchC-jsonpath-handoff.md | plan63 批 C：PG jsonpath 函数面（jsonb_path_*）交接文档 | planned | - | 2026-10-15 | 研究完成、实现 0 行交接（语料 330 块契约在 plan63-batchC-jsonpath-cases.txt）；登记行系代录（同事提交被注册簿门拦，信息照抄文件头无增删） |
+| plan64-sql-gate-ecosystem.md | SQL 门生态补齐：COPY 子协议/读己写/SQL↔VectorSearch 桥/列级统计 | in-progress | - | 2026-10-18 | 切片1+2（COPY 双向）+切片3（事务内读己写单表 SELECT 强制 DSQP）已落地，97/97 测试绿；切片4 桥探针施工中（同事线） |
 | plan53-super-mvcc-txn-roadmap.md §2.3（plan64 文件级快照 AS OF） | 文件级快照 AS OF（基线+代际文件+行级 commit_ts） | in-progress | 0ae97a965/0e5326f8b/b34e7abd2 | 2026-10-13 | plan53 §2.3 全链实施（用户拍板 Iceberg 全款+一步到位，无独立设计文档直接实现）：五提交 0ae97a965/0e5326f8b/0a1af2126/7d3b23376/b34e7abd2；设计决策与锚点全量记 plan53 v1.6（本行挂靠 plan53——中途拍板变更，防 REG-PLAN-GHOST 误报真实工程状态） |
 
 ## 状态分布速记（2026-10-08 首建时点）
