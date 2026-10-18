@@ -624,3 +624,16 @@ exit "$__zcode_status"
 **回归验证**：json 域五文件全跑——jsonb_jsonpath 251/256、json_encoding 12/13、json 54/205、jsonb 348/598 全部持平（lexer/Dec 双改动零执行面回归）；sql-compat 98/98 + 批 M 回归锚 5/5 绿。
 
 **jsonpath.slt 累计（批 M+M+）**：32 → **169/172 = 98.3%**（+137）。
+
+### 2026-10-18 晚矿位登记（批 M+ 后盘点）
+
+v16 剩余 0% 文件矿位排序（q≥30，均为类型域深水区独立批次）：
+
+| 矿 | 规模 | 定性 | 前置 |
+|---|---|---|---|
+| multirangetypes.slt | 427q 全 err | nummultirange 单函数族（102 指纹 v16 Top），面大条规整 | 无 |
+| geometry.slt | 144q | 几何类型函数族（distance/area/contained 等） | 无 |
+| timestamptz.slt | 152q | 特殊字面量 17 条全在 INSERT 无 cast 语境（today/tomorrow/now/epoch/±infinity + asctime 8 条）——文本改写器不可行（mysql 'now' 字符串误伤面）；'now' 依赖运行时钟与相对断言，需真 now() 支持；正道 = 引擎 Timestamp 列 INSERT 矫正层（F64 trim 同款挂点），DF arrow cast 报错路径待与 plan64 读己写协同 | plan64 时钟基建 |
+| partition_join 84q / guc 38q / misc_functions 63q 等 | 中小 | 各自独立族 | — |
+
+timestamptz 矿评估细节（防重复调研）：特殊字面量在 PG 里对 date/timestamp/timestamptz 三类型同名同义；mysql/sqlite 语料无 'today'/'epoch'/'allballs' 用法但 'now' 有大量普通字符串用法（alter_sync 等 6 文件）——全局文本改写器有误伤面，只能窄化到显式 cast 语境（收益 0 条，17 条全在 INSERT）。
