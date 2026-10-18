@@ -23,6 +23,15 @@ impl DsqpExecutor {
         } else {
             self.acquire_read_lock(&req.table, req.transaction_id())?
         };
+        // plan64 切片3（读己写路由配套采样）：显式事务 SELECT 在存储读**之前**
+        // 采样 generation（plan53 §2.1 时序硬约束；note_read_generation 取历次
+        // 最小值——最早样本即有效样本，重复采样幂等）。此前只有 PK 点查/
+        // UPDATE/DELETE 路径采样；router 现把事务内 SELECT 强制路由 DSQP
+        // （读己写），全表/过滤扫描形态必须补采样，否则 OCC 提交校验快路径
+        // 漏检读窗口内的并发提交。
+        if let Some(txn_id) = req.transaction_id() {
+            self.note_table_read(txn_id, &req.table);
+        }
         // plan51 P0 存储列式直通：全表裸 select + arrow 出口的零绕路快路径
         //（ColumnarChunk 直组 Arrow，省行旋转 + HashMap 中间态）。任何非裸
         // select 特性（过滤/排序/去重/分页/事务/投影/TTL）或改写型 on_result

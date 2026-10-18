@@ -3123,8 +3123,28 @@ impl PksSqlRouter {
         }
 
         // 简单查询 → 尝试 DSQP 转译
+        // plan64 切片3（读己写）：活跃事务内单表 SELECT 例外放行——is_complex_statement
+        // 把 Wildcard 投影判复杂（DF 出口列序随机漂移防护，SLT 语料锚定），但 DF 原路
+        // 无工作集可见性，事务内 SELECT * 读不到本事务未提交写。放行理由：
+        // ① translator 对 `*` 留空 fields → executor 全列读；② execute_rows 的
+        // project/reorder 对无投影名语句原样保留全列行（键序随机仅影响列序，
+        // 行数/键值语义正确，读己写硬语义优先于列序美观）；③ 仅本 router 的
+        // 活跃事务内生效，DF 主路径（自动提交）行为零变化。
         if let Some(stmt) = stmt {
-            if !is_complex_statement(stmt) {
+            let txn_select_exception = self.active_txn_id.lock().is_some()
+                && matches!(stmt, Statement::Query(_))
+                && {
+                    // 单表、无 CTE、无 JOIN 的 SELECT 才放行（多表/JOIN 的读己写
+                    // 合并语义 executor 未覆盖，维持 DF 原路）
+                    if let Statement::Query(q) = stmt {
+                        !q.with.is_some()
+                            && matches!(&*q.body, sqlparser::ast::SetExpr::Select(s)
+                                if s.from.len() == 1 && s.from[0].joins.is_empty())
+                    } else {
+                        false
+                    }
+                };
+            if !is_complex_statement(stmt) || txn_select_exception {
                 // 无列清单 INSERT 需要 schema 列序对位 VALUES（🔴 静默丢数据修复）。
                 let schema_lookup = |table: &str| -> Option<Vec<String>> {
                     self.db
@@ -3168,7 +3188,20 @@ impl PksSqlRouter {
                             .executor
                             .sql_index_probe_keys(&req.table, &req.filters)
                             .is_some();
-                    if self.should_route_to_dsqp(&req) || index_usable {
+                    // plan64 切片3（读己写）：活跃事务内的 SELECT 强制走 DSQP——
+                    // executor 的 merge_workspace_rows 有完整工作集合并（pending
+                    // Insert/Update/Delete + snapshot），而 DF 原路读存储快照读不到
+                    // 本事务未提交写（此前 `SELECT *` 无 WHERE 时成本仲裁判大表落
+                    // DF，事务内读己写 0 行，探针实证）。正确性优先于性能：事务内
+                    // 读己写是 SQL 语义的硬要求，DF 通道无工作集可见性，永不可走。
+                    // 边界：非 DSQP 表（视图/CTE）维持原仲裁落 DF（与
+                    // should_route_to_dsqp 的表存在性检查同口径）。
+                    let txn_select =
+                        req.transaction_id().is_some() && req.operation == DsqpOperation::Select;
+                    if self.should_route_to_dsqp(&req)
+                        || index_usable
+                        || (txn_select && self.db.get_entity(&req.table).is_some())
+                    {
                         // #9 触发器真挂载：DML 执行**前**触发 BEFORE 触发器
                         // （失败则中止原 DML，不执行 execute_async）。
                         // G-08 深语义：行上下文（OLD/NEW）必须在**写执行前**捕获——

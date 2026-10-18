@@ -21,10 +21,12 @@
 //! - ✅ G-17 v2 事务语义：BEGIN/COMMIT/ROLLBACK/SAVEPOINT/ROLLBACK TO/RELEASE
 //!   经 per-connection `PksSqlRouter` 真执行——写缓冲挂 executor `txn_workspace`，
 //!   ROLLBACK 真撤写、COMMIT 落盘、保存点可嵌套回滚；协议 TxnStatus 字节由
-//!   框架按 Response 变体维护。已知边界（诚实注记）：事务内 SELECT 走 DataFusion
-//!   读存储层快照，读不到本事务未提交写（读己写挂账）；事务内 DDL 即时生效
-//!   （ROLLBACK 不撤 DDL）；连接断开未提交的工作集缓冲随 executor 生命周期清理
-//! - ❌ EXPLAIN/SHOW / COPY 子协议 / 游标挂起恢复 / 流复制：NoopHandler（pgwire 默认 FATAL）
+//!   框架按 Response 变体维护。事务内 SELECT 读己写已通（plan64 切片3，2026-10-18：
+//!   单表 SELECT 在活跃事务内强制走 DSQP 工作集读——含 `SELECT *`；多表/JOIN
+//!   SELECT 仍走 DF 原路无工作集可见性）；事务内 DDL 即时生效（ROLLBACK 不撤
+//!   DDL）；连接断开未提交的工作集缓冲随 executor 生命周期清理
+//! - ✅ COPY 子协议（plan64 切片1+2）：`COPY ... FROM STDIN` 文本/CSV 流式导入
+//!   + `COPY ... TO STDOUT` 流式导出（游标挂起恢复 / 流复制仍为 NoopHandler）
 //!
 //! # 安全模型
 //!

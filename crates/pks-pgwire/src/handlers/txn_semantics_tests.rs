@@ -183,3 +183,49 @@ async fn g17_set_session_command_still_accepted() {
         "SET",
     );
 }
+
+/// plan64 切片3（读己写）：事务内 SELECT 读己写全链验收。
+/// 根因链（探针定位）：executor 工作集读完整（merge_workspace_rows），但
+/// router 层 `SELECT *` 被 complexity.rs Wildcard 判复杂落 DF（列序防护）+
+/// 无 WHERE 大表落成本仲裁 → DF 原路读存储快照，读不到未提交写。
+/// 修复：活跃事务内单表 SELECT 例外放行进 DSQP + 仲裁强制 DSQP。
+#[tokio::test]
+async fn s3_read_your_writes_full_chain() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t_probe (a INT PRIMARY KEY, b TEXT)").await.expect("create");
+    exec(&h, "BEGIN").await.expect("begin");
+    exec(&h, "INSERT INTO t_probe (a, b) VALUES (1, 'uncommitted')").await.expect("insert");
+    // 全表 SELECT *（修复前 0 行——Wildcard 判复杂落 DF）
+    let rows = row_count(&h.2, "SELECT * FROM t_probe").await;
+    assert_eq!(rows, 1, "事务内 SELECT * 必须读到本事务未提交写");
+    // WHERE PK 点查（既有路径回归守护）
+    let rows2 = row_count(&h.2, "SELECT a, b FROM t_probe WHERE a = 1").await;
+    assert_eq!(rows2, 1, "事务内 WHERE-PK 读己写");
+    // 列显式投影（无 *）
+    let rows3 = row_count(&h.2, "SELECT a, b FROM t_probe").await;
+    assert_eq!(rows3, 1, "事务内显式列投影读己写");
+    // ROLLBACK 后不可见（读己写不能泄漏到事务外）
+    exec(&h, "ROLLBACK").await.expect("rollback");
+    let after = row_count(&h.2, "SELECT * FROM t_probe").await;
+    assert_eq!(after, 0, "ROLLBACK 后未提交行必须不可见");
+}
+
+/// plan64 切片3：读己写含 UPDATE/DELETE 合并语义（pending 覆盖存储行）。
+#[tokio::test]
+async fn s3_read_your_writes_update_delete_visibility() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t_ud (a INT PRIMARY KEY, b TEXT)").await.expect("create");
+    exec(&h, "INSERT INTO t_ud (a, b) VALUES (1, 'base')").await.expect("seed");
+    exec(&h, "BEGIN").await.expect("begin");
+    // UPDATE 后读新值
+    exec(&h, "UPDATE t_ud SET b = 'updated' WHERE a = 1").await.expect("update");
+    let rows = row_count(&h.2, "SELECT * FROM t_ud WHERE b = 'updated'").await;
+    assert_eq!(rows, 1, "事务内必须读到 UPDATE 后的新值");
+    // DELETE 后读不到
+    exec(&h, "DELETE FROM t_ud WHERE a = 1").await.expect("delete");
+    let gone = row_count(&h.2, "SELECT * FROM t_ud").await;
+    assert_eq!(gone, 0, "事务内 DELETE 后行必须不可见");
+    exec(&h, "ROLLBACK").await.expect("rollback");
+    let restored = row_count(&h.2, "SELECT * FROM t_ud").await;
+    assert_eq!(restored, 1, "ROLLBACK 恢复被删行");
+}
