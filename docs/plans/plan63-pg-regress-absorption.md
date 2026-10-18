@@ -569,3 +569,21 @@ exit "$__zcode_status"
 **修**：Tf 分支前置非有限分流（NaN→`NaN`、±inf→`Infinity`/`-Infinity`，与 sqlite_real_fmt Tf 口径一致），有限值才走 `{:e}` 判域。注释标注 panic 陷阱防复发。
 
 **float8.slt 终账（三刀全生效：trim/拒行/渲染+panic 修复）**：109 q → **78 pass / 8 mm / 23 exec_err（71.6%）**，v15 基线 70/16（其中含 NULL 假行错收的 pass）——净 +8 pass、mm 减半，全程零硬杀。残余 8 mm 为 `power(-inf)` 布尔/`exp(ln())` 精度真值差，另批矿。
+
+### 2026-10-18 午 v16 全量入账：tf 口径正式定基（1,546 pass / 17.81%，零硬杀）
+
+**跑法**：v14 同四段清单 + `SLT_BOOL_STYLE=tf`（v15 起定基口径）。四段 13:48-13:55 一次跑通 **rc=0 ×4、零 stmt_timeout_hard**——批 I inf panic 根修连带根治了 v13 以来每轮必炸的 seg1 挂死（此前每轮要 1-2 个补段拼账）。seg1 在 int8.slt L500 处 oom_guard_skip（可用内存 <6144MB 内存黑洞守卫，非挂死）中断尾 4 文件 → seg1b 补段（setup+interval/join/join_hash/json）；int8 半截账由 seg1c（setup+int8）覆盖。台账 `target/slt-ledger-pgregress-v16-seg{1,1b,1c,2,3,4}/`。
+
+**v16 总账（208/208）**：
+
+| 指标 | v13 (01) | v15 (tf) | **v16 (tf 定基)** |
+|---|---|---|---|
+| pass | 581 / 6.78% | 1,363 / 15.82% | **1,546 / 17.81%** |
+| mismatch | 2,487 | 2,156 | 2,090 |
+| exec_err | 5,497 | 5,097 | 5,042 |
+| stmt_ok | 12,779 | 12,948 | 12,959 |
+| 硬杀 | 每轮 1-2 次 | 多次 | **0** |
+
+- 对 v15 同 208 文件：**pass +183**、mm -66。赢家：jsonb +95（同事批 C→L 收益全量入账）、numeric +11、json +9、float8 +8（批 I 三刀）、union +6、int8 +1；**零文件 pass 下跌**。
+- **v6→v16 会话累计：pass 429→1,546（4.98%→17.81%，+260.4%）**；exec_err 6,873→5,042（-26.7%）。
+- inf panic 根修的连带红利全量兑现：挂死零化 + 跑批时间从分段拼接 ~25min 收敛到 7min 直通。
