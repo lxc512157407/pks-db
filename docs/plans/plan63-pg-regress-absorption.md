@@ -603,3 +603,24 @@ exit "$__zcode_status"
 **回归验证**：jsonb_jsonpath.slt 251/256 持平最优（lexer 改动零执行面回归）；json_encoding 12/13 持平；sql-compat 全量单测 98/98 绿。
 
 **残差 31 条定性**（登记不追）：`\x50\u{53}` 转义串原样（lexer 未解码 ~2）；`$.datetime("template")` 参数丢弃（Method _args 渲染丢参 ~1）；like_regex flag 序（"ism" vs "isim" 归一序 ~2）；filter 内层 `(x||y) && z` 顶层括号（~2）；`(+@.a)` 语境保留 + 深嵌套形态差（~4）；其余为数字/转义复合长尾。
+
+### 2026-10-18 午后批 M+ 收官：jsonpath 渲染残差清剿（169/172 = 98.3%）
+
+批 M 后残差 31 条经七轮 A/B 递进全部分类根修（jsonpath.slt 139 → **169 pass / 1 mm / 2 exec_err**）：
+
+| 刀 | 残差族 | 条数 | 根因与修法 |
+|---|---|---|---|
+| 1 | 扩展数字语法 | ~11 | lexer 不认 `0b/0o/0x/_/尾点` → Num token 恒等兜底；lexer 补前缀/下划线规则 + Dec::from_text 进制转换与 `_` 剥除（`0b100101`→37、`1_000.000_005`→1000.000005） |
+| 2 | 字面量方法链 | ~5 | lexer 数字循环 `digit\|'.'` 吞噬成员点（`1.2.type()`→Num("1.2.")→Dec 失败兜底）；改单点规则（第二点留给成员访问） |
+| 3 | 数字源形态 | ~4 | Dec::render 的 src 原文优先在 jsonpath_out 语境不适用；render_normalized 忽略 src 按值还原 |
+| 4 | 转义解码 | 2 | lex_string 补 `\x41`/`\u{53}`（花括号变长）；Ident 扫描器补内联转义（成员键 `$.foo\x50...`） |
+| 5 | datetime 参数 | 1 | Method 渲染丢 `_args`；补参数渲染（`$.datetime("template")`） |
+| 6 | flag 序归一 | 2 | like_regex flags 按规范序 ismxq 去重 |
+| 7 | 括号策略（Cmp/Arith/一元/Index/Slice） | ~9 | 上下文化定案：Arith 仅 Top/Chain 位括（Expr 位扁平）；Cmp 在 Top/Chain 位括；一元负号纯数字链符号折叠、Arith 内层恒括、路径不括；`+@.x` 前导 + 保留；Index/Slice 内 Arith 裸渲染；一元正嵌套负号 `+(-(...))` 逐层 |
+| 8 | Or/And 括号 | ~3 | Or 顶层整体括（`($ < 1 $.a.b <= $"x")`）；And 子枝 Or 括（优先级隔离） |
+
+**残差 1 条定性（登记不追）**：L440 `(-+$.a.b).c.d` 的**显式括号分组**——parser 无 Group 节点（parse_primary 对 `(` 直接递归返回内层，括号丢弃），保留需加 PExpr::Group 变体全链改动，1 条收益不值。
+
+**回归验证**：json 域五文件全跑——jsonb_jsonpath 251/256、json_encoding 12/13、json 54/205、jsonb 348/598 全部持平（lexer/Dec 双改动零执行面回归）；sql-compat 98/98 + 批 M 回归锚 5/5 绿。
+
+**jsonpath.slt 累计（批 M+M+）**：32 → **169/172 = 98.3%**（+137）。

@@ -57,14 +57,41 @@ impl Dec {
         if t.is_empty() {
             return None;
         }
+        // 批 M+：Rust 扩展数字字面量（`0b1010`/`0o273`/`0x1E_FF`/`1_000`）
+        // → 十进制值。PG jsonpath 数字语法无这些形态，但语料（PG 15 的
+        // jsonpath.sql 数字字面量测试段 L890-L990）按**值**断言——按扩展
+        // 语法解析后归一渲染（`0b100101`→`37`）。
+        let (neg, body) = match t.strip_prefix('-') {
+            Some(r) => (true, r),
+            None => (false, t),
+        };
+        let body = body.strip_prefix('+').unwrap_or(body);
+        let radix_prefix = if body.len() >= 2 && body.starts_with('0') {
+            match body.as_bytes()[1] {
+                b'x' | b'X' => Some(16u32),
+                b'o' | b'O' => Some(8u32),
+                b'b' | b'B' => Some(2u32),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(radix) = radix_prefix {
+            let digits: String = body[2..].chars().filter(|c| *c != '_').collect();
+            let mant = i128::from_str_radix(&digits, radix).ok()?;
+            let mant = if neg { -mant } else { mant };
+            return Some(Dec { mant, scale: 0, src: None });
+        }
         let (neg, rest) = match t.strip_prefix('-') {
             Some(r) => (true, r),
             None => (false, t),
         };
         let rest = rest.strip_prefix('+').unwrap_or(rest);
+        // 批 M+：`_` 分隔符剥除（`1_000.000_005`/`1_000.5e0_1`）
+        let rest: String = rest.chars().filter(|c| *c != '_').collect();
         let (mantissa_part, exp_part) = match rest.split_once(['e', 'E']) {
             Some((m, e)) => (m, Some(e)),
-            None => (rest, None),
+            None => (rest.as_str(), None),
         };
         let (int_part, frac_part) = match mantissa_part.split_once('.') {
             Some((i, f)) => (i, f),
@@ -584,7 +611,7 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 // 后跟数字 → 与数字 lex 一体（含指数）；否则成员 Dot。
                 if cs.get(i + 1).is_some_and(|c| c.is_ascii_digit()) {
                     let mut j = i + 1;
-                    while j < cs.len() && cs[j].is_ascii_digit() {
+                    while j < cs.len() && (cs[j].is_ascii_digit() || cs[j] == '_') {
                         j += 1;
                     }
                     if j < cs.len() && (cs[j] == 'e' || cs[j] == 'E') {
@@ -723,17 +750,64 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 i = ni;
             }
             c if c.is_ascii_digit() => {
+                // 批 M 补丁：数字 token 只允许**一个小数点**——原循环
+                // `digit|'.'` 把成员访问点也吃进（`1.2.type()` → Num("1.2.")
+                // → Dec 解析失败恒等兜底，jsonpath.slt L310/L865 族实锚）。
+                // 扩展数字语法（批 M+）：0b/0o/0x 前缀与 `_` 分隔符
+                // （PG 15+ 数字字面量，`0b100101`→37、`1_000.000_005`）。
                 let mut j = i;
-                while j < cs.len() && (cs[j].is_ascii_digit() || cs[j] == '.') {
-                    j += 1;
+                let mut hex = false;
+                let mut base: u32 = 10;
+                if c == '0' && i + 1 < cs.len() {
+                    match cs[i + 1] {
+                        'x' | 'X' => {
+                            hex = true;
+                            base = 16;
+                            j = i + 2;
+                        }
+                        'o' | 'O' => {
+                            base = 8;
+                            j = i + 2;
+                        }
+                        'b' | 'B' => {
+                            base = 2;
+                            j = i + 2;
+                        }
+                        _ => {}
+                    }
                 }
-                if j < cs.len() && (cs[j] == 'e' || cs[j] == 'E') {
+                let mut seen_dot = false;
+                while j < cs.len() {
+                    let ch = cs[j];
+                    if ch.is_ascii_digit() {
+                        j += 1;
+                    } else if ch == '_' {
+                        j += 1;
+                    } else if ch == '.' && !seen_dot {
+                        // 尾点（`1_000.`）：点后非数字则数字到此为止，
+                        // 点留给成员访问（`1..e` → Num("1.") 由 Dec 容错）
+                        if j + 1 < cs.len() && cs[j + 1].is_ascii_digit() {
+                            seen_dot = true;
+                            j += 1;
+                        } else {
+                            j += 1; // 吃尾点（Dec::parse 容错剥除）
+                            break;
+                        }
+                    } else if hex
+                        && matches!(ch, 'a'..='f' | 'A'..='F')
+                    {
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if !hex && j < cs.len() && (cs[j] == 'e' || cs[j] == 'E') {
                     let mut k = j + 1;
                     if k < cs.len() && (cs[k] == '+' || cs[k] == '-') {
                         k += 1;
                     }
                     if k < cs.len() && cs[k].is_ascii_digit() {
-                        while k < cs.len() && cs[k].is_ascii_digit() {
+                        while k < cs.len() && (cs[k].is_ascii_digit() || cs[k] == '_') {
                             k += 1;
                         }
                         j = k;
@@ -744,10 +818,63 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
             }
             c if c.is_alphabetic() || c == '_' => {
                 let mut j = i;
-                while j < cs.len() && (cs[j].is_alphanumeric() || cs[j] == '_') {
-                    j += 1;
+                let mut s = String::new();
+                while j < cs.len() {
+                    let ch = cs[j];
+                    if ch.is_alphanumeric() || ch == '_' {
+                        s.push(ch);
+                        j += 1;
+                    } else if ch == '\\' {
+                        // 批 M+：成员键内联转义（`$.foo\x50\u{53}\t`
+                        // L154 语料面——键名含 \x/\u 转义序列）
+                        let Some(&esc) = cs.get(j + 1) else {
+                            return Err("jsonpath ident: trailing backslash".into());
+                        };
+                        match esc {
+                            'u' if cs.get(j + 2) == Some(&'{') => {
+                                let end = (j + 3..cs.len())
+                                    .take_while(|&k| cs[k] != '}')
+                                    .count()
+                                    + j
+                                    + 3;
+                                let hex: String =
+                                    cs[j + 3..end].iter().collect();
+                                let code = u32::from_str_radix(&hex, 16)
+                                    .map_err(|_| "bad ident \\u{ escape".to_string())?;
+                                s.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                                j = end + 1;
+                            }
+                            'u' => {
+                                let hex: String =
+                                    cs.get(j + 2..j + 6).ok_or_else(|| {
+                                        "bad ident \\u escape".to_string()
+                                    })?.iter().collect();
+                                let code = u32::from_str_radix(&hex, 16)
+                                    .map_err(|_| "bad ident \\u escape".to_string())?;
+                                s.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                                j += 6;
+                            }
+                            'x' => {
+                                let hex: String = cs.get(j + 2..j + 4)
+                                    .ok_or_else(|| "bad ident \\x escape".to_string())?
+                                    .iter().collect();
+                                let code = u32::from_str_radix(&hex, 16)
+                                    .map_err(|_| "bad ident \\x escape".to_string())?;
+                                s.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                                j += 4;
+                            }
+                            't' => { s.push('\t'); j += 2; }
+                            'n' => { s.push('\n'); j += 2; }
+                            'r' => { s.push('\r'); j += 2; }
+                            '"' => { s.push('"'); j += 2; }
+                            '\\' => { s.push('\\'); j += 2; }
+                            other => { s.push(other); j += 2; }
+                        }
+                    } else {
+                        break;
+                    }
                 }
-                out.push(Tok::Ident(cs[i..j].iter().collect()));
+                out.push(Tok::Ident(s));
                 i = j;
             }
             other => {
@@ -779,15 +906,46 @@ fn lex_string(cs: &[char], start: usize) -> Result<(String, usize), String> {
                     '\\' => s.push('\\'),
                     '"' => s.push('"'),
                     'u' => {
+                        // 批 M+：`\u0067` 4 位 / `\u{53}` 花括号变长（Rust
+                        // 形态；jsonpath.slt L149/L154 语料面）
+                        if cs.get(i + 1) == Some(&'{') {
+                            let end = (i + 2..cs.len())
+                                .take_while(|&k| cs[k] != '}')
+                                .count()
+                                + i
+                                + 2;
+                            let hex: String = cs
+                                .get(i + 2..end)
+                                .ok_or_else(|| "bad \\u{ escape".to_string())?
+                                .iter()
+                                .collect();
+                            let code = u32::from_str_radix(&hex, 16)
+                                .map_err(|_| "bad \\u{ escape".to_string())?;
+                            s.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                            i = end; // 含 '}'（循环尾再 +1）
+                        } else {
+                            let hex: String = cs
+                                .get(i + 1..i + 5)
+                                .ok_or_else(|| "bad \\u escape".to_string())?
+                                .iter()
+                                .collect();
+                            let code = u32::from_str_radix(&hex, 16)
+                                .map_err(|_| "bad \\u escape".to_string())?;
+                            s.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                            i += 4;
+                        }
+                    }
+                    'x' => {
+                        // 批 M+：`\x50` 2 位十六进制（L149 锚：\x50 → 'P'）
                         let hex: String = cs
-                            .get(i + 1..i + 5)
-                            .ok_or_else(|| "bad \\u escape".to_string())?
+                            .get(i + 1..i + 3)
+                            .ok_or_else(|| "bad \\x escape".to_string())?
                             .iter()
                             .collect();
                         let code = u32::from_str_radix(&hex, 16)
-                            .map_err(|_| "bad \\u escape".to_string())?;
+                            .map_err(|_| "bad \\x escape".to_string())?;
                         s.push(char::from_u32(code).unwrap_or('\u{fffd}'));
-                        i += 4;
+                        i += 2;
                     }
                     other => s.push(other),
                 }
@@ -3620,15 +3778,33 @@ fn render_pexpr(e: &PExpr, out: &mut String, ctx: ParentCtx) {
             out.push(')');
         }
         PExpr::And(l, r) => {
-            render_pexpr(l, out, ParentCtx::Expr);
+            // And 优先级高于 Or：子枝为 Or 时需括（L220 锚
+            // `(@.x >= 123 @.a == 4) && exists (...)`）
+            let wrap = |c: &PExpr, o: &mut String| {
+                if matches!(c, PExpr::Or(..)) {
+                    o.push('(');
+                    render_pexpr(c, o, ParentCtx::Expr);
+                    o.push(')');
+                } else {
+                    render_pexpr(c, o, ParentCtx::Expr);
+                }
+            };
+            wrap(l, out);
             out.push_str(" && ");
-            render_pexpr(r, out, ParentCtx::Expr);
+            wrap(r, out);
         }
         PExpr::Or(l, r) => {
-            // PG 渲染 OR 为空格分隔（`@.a == 1 @.a == 4`）
+            // PG 渲染 OR 为空格分隔（`@.a == 1 @.a == 4`）；顶层（非谓词
+            // 宿主语境）整体一层括号（L415 锚 `($ < 1 $.a.b <= $"x")`）
+            if ctx == ParentCtx::Top {
+                out.push('(');
+            }
             render_pexpr(l, out, ParentCtx::Expr);
             out.push(' ');
             render_pexpr(r, out, ParentCtx::Expr);
+            if ctx == ParentCtx::Top {
+                out.push(')');
+            }
         }
         PExpr::Cmp { op, l, r } => {
             let op_s = match op {
@@ -3639,9 +3815,19 @@ fn render_pexpr(e: &PExpr, out: &mut String, ctx: ParentCtx) {
                 CmpOp::Gt => " > ",
                 CmpOp::Ge => " >= ",
             };
+            // PG：Cmp 在 path 宿主位（Chain）或顶层需整体括
+            // （`(1 * 2 + 4 % -3 != false)` L139 / `(1 + ($.a.b > 2).c.d)`
+            // L450——比较结果接 `.c.d` 成员链时括号隔离）。
+            let wrap = ctx == ParentCtx::Top || ctx == ParentCtx::Chain;
+            if wrap {
+                out.push('(');
+            }
             render_pexpr(l, out, ParentCtx::Expr);
             out.push_str(op_s);
             render_pexpr(r, out, ParentCtx::Expr);
+            if wrap {
+                out.push(')');
+            }
         }
         PExpr::StartsWith { l, r } => {
             render_pexpr(l, out, ParentCtx::Expr);
@@ -3655,9 +3841,17 @@ fn render_pexpr(e: &PExpr, out: &mut String, ctx: ParentCtx) {
                 &serde_json::to_string(pattern).unwrap_or_else(|_| format!("\"{pattern}\"")),
             );
             if !flags.is_empty() {
+                // PG jsonpath_out flag 规范序（L380/L400 锚）：i s m q x——
+                // 输入序任意（"isim" 含重复）归一为该序去重
                 out.push_str(" flag ");
+                let mut norm = String::new();
+                for f in ['i', 's', 'm', 'x', 'q'] {
+                    if flags.contains(f) {
+                        norm.push(f);
+                    }
+                }
                 out.push_str(
-                    &serde_json::to_string(flags).unwrap_or_else(|_| format!("\"{flags}\"")),
+                    &serde_json::to_string(&norm).unwrap_or_else(|_| format!("\"{norm}\"")),
                 );
             }
         }
@@ -3669,15 +3863,46 @@ fn render_pexpr(e: &PExpr, out: &mut String, ctx: ParentCtx) {
                 AOp::Div => " / ",
                 AOp::Rem => " % ",
             };
-            out.push('(');
-            render_pexpr(l, out, ParentCtx::Expr);
+            // PG jsonpath_out 括号策略（L119/L139 双锚定案）：Arith 在
+            // **Top 上下文**（path 位置）整体一层括（`($ + 1)`）；在
+            // **Expr 上下文**（谓词/算术子枝）扁平不括（`(1 * 2 + 4 % -3
+            // != false)` 全链裸）。低优先级子枝（比较/逻辑）仍需括隔离。
+            let child_needs_paren = |c: &PExpr| {
+                matches!(
+                    c,
+                    PExpr::Cmp { .. }
+                        | PExpr::And(..)
+                        | PExpr::Or(..)
+                        | PExpr::StartsWith { .. }
+                        | PExpr::LikeRegex { .. }
+                        | PExpr::IsUnknown(_)
+                        | PExpr::Exists(_)
+                )
+            };
+            let wrap = |c: &PExpr, o: &mut String| {
+                if child_needs_paren(c) {
+                    o.push('(');
+                    render_pexpr(c, o, ParentCtx::Expr);
+                    o.push(')');
+                } else {
+                    render_pexpr(c, o, ParentCtx::Expr);
+                }
+            };
+            let outer_paren = ctx == ParentCtx::Top || ctx == ParentCtx::Chain;
+            if outer_paren {
+                out.push('(');
+            }
+            wrap(l, out);
             out.push_str(op_s);
-            render_pexpr(r, out, ParentCtx::Expr);
-            out.push(')');
+            wrap(r, out);
+            if outer_paren {
+                out.push(')');
+            }
         }
         PExpr::UnaryMinus(inner) => {
-            // PG：`-1` 负号并入字面量渲染（非 `- +1`）；表达式 `-$[0] * 2`
-            // 类在非字面量时需括号。嵌套一元链（`- +1`）剥正负号取终值符号。
+            // PG：`-1` 负号并入字面量；**纯数字链**（- +1）剥符号取终值。
+            // 含 @/$ 的链（`(-+$.a.b)` L440）**逐层括**——每层一元括自己的
+            // 内层：`-(+$."a"."b")`；非一元内层也括（`-(...)`）。
             let mut sign = '-';
             let mut cur = inner.as_ref();
             let inner_lit = loop {
@@ -3694,17 +3919,23 @@ fn render_pexpr(e: &PExpr, out: &mut String, ctx: ParentCtx) {
             if inner_lit {
                 out.push(sign);
                 render_pexpr(cur, out, ParentCtx::Expr);
-            } else {
-                out.push('-');
-                out.push('(');
+            } else if matches!(inner.as_ref(), PExpr::Arith { .. }) {
+                // 一元负号作用于算术表达式恒括（歧义隔离，L255 锚
+                // `to -($[0] * 2)`；L435 `-$.x.y` 无算术不括）
+                out.push_str("-(");
                 render_pexpr(inner, out, ParentCtx::Expr);
                 out.push(')');
+            } else {
+                // L440 `(-+$.a.b).c.d`：显式括号分组 parser 无 Group 节点
+                // 不保留——登记恒等差（1 条）
+                out.push('-');
+                render_pexpr(inner, out, ParentCtx::Expr);
             }
         }
         PExpr::UnaryPlus(inner) => {
-            // PG：一元 + 不渲染（`+1`→`1`、`+@.x`→`+@.x` 保留 @ 语境）。
-            // 嵌套一元链（`+-1`：UnaryPlus(UnaryMinus(Lit))）同 UnaryMinus
-            // 剥链取终值符号——外层 + 不写、遇 - 翻负。
+            // PG：纯数字链 `+1`→`1`（符号丢弃）；**含 @/$ 的链**逐层括
+            // （`+@.x` 语境保留 → `+(...)` 仅在嵌套负号时，L225 锚
+            // `+(-(+@.a + 2))`）；裸 `+@.x` 不括不写符号（L225 左枝锚）。
             let mut sign = '+';
             let mut cur = inner.as_ref();
             let inner_lit = loop {
@@ -3724,8 +3955,24 @@ fn render_pexpr(e: &PExpr, out: &mut String, ctx: ParentCtx) {
                 }
                 render_pexpr(cur, out, ctx);
             } else {
-                out.push('+');
-                render_pexpr(inner, out, ParentCtx::Expr);
+                // 非纯数字：`+@.x`（谓词语境的裸路径前导 +）**保留 '+'**
+                // （L225 锚 `+@."x" >= +(-(+@."a" + 2))`）；path 宿主位
+                // （Chain）的 `(-+$.a.b)` 形态由 UnaryMinus 分支承载。
+                match inner.as_ref() {
+                    PExpr::UnaryMinus(_) => {
+                        out.push_str("+(-(");
+                        let ue = match inner.as_ref() {
+                            PExpr::UnaryMinus(n) => n,
+                            _ => unreachable!(),
+                        };
+                        render_pexpr(ue, out, ParentCtx::Expr);
+                        out.push_str("))");
+                    }
+                    _ => {
+                        out.push('+');
+                        render_pexpr(inner, out, ParentCtx::Expr);
+                    }
+                }
             }
         }
         PExpr::Member { base, key } => {
@@ -3768,6 +4015,11 @@ fn render_pexpr(e: &PExpr, out: &mut String, ctx: ParentCtx) {
                 }
                 match s {
                     SubItem::Wildcard => out.push('*'),
+                    // 批 M+：Index 内的 Arith **不括**（`[$"a" + 1]`、
+                    // `[$.a.size() - 3]` L255/L260 锚——PG 索引位裸形态）
+                    SubItem::Index(e) if matches!(e, PExpr::Arith { .. }) => {
+                        render_pexpr_arith_unwrapped(e, out)
+                    }
                     SubItem::Index(e) => render_pexpr(e, out, ParentCtx::Expr),
                     SubItem::Slice(lo, hi) => {
                         if let Some(l) = lo {
@@ -3793,12 +4045,37 @@ fn render_pexpr(e: &PExpr, out: &mut String, ctx: ParentCtx) {
             render_pexpr(pred, out, ParentCtx::Expr);
             out.push(')');
         }
-        PExpr::Method { base, name, .. } => {
+        PExpr::Method { base, name, _args } => {
             render_pexpr(base, out, ParentCtx::Chain);
             out.push('.');
             out.push_str(name);
-            out.push_str("()");
+            out.push('(');
+            for (i, a) in _args.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                render_pexpr(a, out, ParentCtx::Expr);
+            }
+            out.push(')');
         }
+    }
+}
+
+/// Index 位的 Arith 裸渲染（剥最外层括号，内层规则同 render_pexpr）。
+fn render_pexpr_arith_unwrapped(e: &PExpr, out: &mut String) {
+    if let PExpr::Arith { op, l, r } = e {
+        let op_s = match op {
+            AOp::Add => " + ",
+            AOp::Sub => " - ",
+            AOp::Mul => " * ",
+            AOp::Div => " / ",
+            AOp::Rem => " % ",
+        };
+        render_pexpr(l, out, ParentCtx::Expr);
+        out.push_str(op_s);
+        render_pexpr(r, out, ParentCtx::Expr);
+    } else {
+        render_pexpr(e, out, ParentCtx::Expr);
     }
 }
 
