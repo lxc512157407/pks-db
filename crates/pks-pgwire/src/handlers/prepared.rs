@@ -114,6 +114,8 @@ pub(crate) struct PksExtendedQueryHandler {
     /// G-17 v2：连接级路由器（事务命令执行体 + DML 事务注入源）
     pub(crate) router: Arc<PksSqlRouter>,
     pub(crate) max_rows: usize,
+    /// plan64 切片1：COPY IN 会话槽（与 simple handler / CopyHandler 共用）
+    pub(crate) copy_slot: Arc<CopySlot>,
 }
 
 #[async_trait]
@@ -144,6 +146,19 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
     {
+        // plan64 切片1：COPY 网关（扩展协议同口径；COPY 无 $N 参数形态，
+        // 必须在 v7 参数化分支之前拦截）。
+        if let Some(resp) = try_copy_gateway(
+            &self.ctx,
+            &self.db,
+            &self.router,
+            &portal.statement.statement.sql,
+            &self.copy_slot,
+        )
+        .await
+        {
+            return resp;
+        }
         // v7 参数化路径（wire_compare 2026-10-08）：有 Bind 参数且骨架 AST
         // 在位 → 克隆骨架回填参数（Expr::Placeholder → Expr::Value），回填后
         // AST 直送 router.route(stmt)——Parse 阶段一次解析、N 次 Bind 复用，
@@ -267,6 +282,12 @@ pub(crate) async fn run_filled_ast(
         super::SqlCategory::Unsupported => Err(super::user_error(
             super::SQLSTATE_NOT_SUPPORTED,
             "unsupported statement: v1.3 allows Query/DML/DDL/EXPLAIN/txn-commands",
+        )),
+        // plan64 切片1：COPY 正常由 do_query 前置网关接管，本路径（v7 参数化
+        // 回填）不会出现 COPY；防御性诚实拒绝。
+        super::SqlCategory::Copy => Err(super::user_error(
+            super::SQLSTATE_NOT_SUPPORTED,
+            "COPY is handled by the COPY subprotocol gateway before routing",
         )),
     }
 }

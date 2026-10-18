@@ -494,7 +494,8 @@ pub(crate) fn register_generated_columns(
 }
 
 /// 取某表的生成列名列表（无生成列返回空 vec）。供 INSERT 显式写入校验使用。
-pub(crate) fn generated_columns_for(db: &Arc<PksDb>, table: &str) -> Vec<String> {
+/// plan64：COPY 子协议（pgwire 侧）亦据此拒绝含生成列表的 COPY。
+pub fn generated_columns_for(db: &Arc<PksDb>, table: &str) -> Vec<String> {
     GENERATED_COLUMNS
         .lock()
         .unwrap()

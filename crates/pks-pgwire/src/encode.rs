@@ -64,7 +64,8 @@ pub(crate) fn schema_to_field_infos(schema: &SchemaRef) -> Arc<Vec<FieldInfo>> {
 }
 
 /// 单个非空 Arrow 值 → PG 文本表示（与 psql 显示格式对齐：bool 用 t/f）。
-fn value_to_text(array: &dyn Array, dt: &DataType, row: usize) -> String {
+/// plan64：COPY TO STDOUT（copy_impl）复用本渲染器。
+pub(crate) fn value_to_text(array: &dyn Array, dt: &DataType, row: usize) -> String {
     use arrow::datatypes::{
         Float32Type, Float64Type, Int16Type, Int32Type, Int64Type, Int8Type, UInt16Type,
         UInt32Type, UInt64Type, UInt8Type,

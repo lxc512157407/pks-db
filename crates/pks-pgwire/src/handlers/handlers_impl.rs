@@ -19,6 +19,9 @@ pub struct PksPgWireHandlers {
     router: Arc<PksSqlRouter>,
     api_key: Option<Arc<str>>,
     max_rows: usize,
+    /// plan64 切片1：COPY IN 会话槽（语句阶段建会话 → CopyHandler 帧阶段消费；
+    /// 本结构与 copy_handler 每连接共用一个 Arc）
+    copy_slot: Arc<CopySlot>,
     server_version: String,
 }
 
@@ -42,6 +45,7 @@ impl PksPgWireHandlers {
             router,
             api_key,
             max_rows,
+            copy_slot: new_copy_slot(),
             // libpq 系驱动把 server_version 开头解析为 PG 主版本号，低于 9.0 直接
             // 拒连（sqlsmith 实测 "Unsupported server version; 9.0 is the minimum"）。
             // 故采用兼容格式：PG 协议目标版本打头，真实产品版本留在括号内。
@@ -68,6 +72,7 @@ impl PgWireServerHandlers for PksPgWireHandlers {
             db: Arc::clone(&self.db),
             router: Arc::clone(&self.router),
             max_rows: self.max_rows,
+            copy_slot: Arc::clone(&self.copy_slot),
         })
     }
 
@@ -77,10 +82,17 @@ impl PgWireServerHandlers for PksPgWireHandlers {
             db: Arc::clone(&self.db),
             router: Arc::clone(&self.router),
             max_rows: self.max_rows,
+            copy_slot: Arc::clone(&self.copy_slot),
         })
     }
-    // copy/cancel/error handler 用 pgwire 默认 Noop（COPY → FATAL not implemented，
-    // 符合 v1 边界）；error handler 默认实现足够。
+
+    fn copy_handler(&self) -> Arc<impl pgwire::api::copy::CopyHandler> {
+        Arc::new(PksCopyHandler {
+            slot: Arc::clone(&self.copy_slot),
+        })
+    }
+    // cancel/error handler 仍用 pgwire 默认 Noop；COPY 子协议（plan64 切片1）
+    // 已由 PksCopyHandler 接线。
 }
 
 // ── simple query ──
@@ -90,6 +102,7 @@ struct PksSimpleQueryHandler {
     db: Arc<PksDb>,
     router: Arc<PksSqlRouter>,
     max_rows: usize,
+    copy_slot: Arc<CopySlot>,
 }
 
 #[async_trait]
@@ -113,6 +126,12 @@ impl SimpleQueryHandler for PksSimpleQueryHandler {
         let sql = query.trim();
         if sql.is_empty() || sql == ";" {
             return Ok(vec![Response::EmptyQuery]);
+        }
+        // plan64 切片1：COPY 子协议网关前置（FROM STDIN 流式导入；非 COPY 返回 None 原路）
+        if let Some(resp) =
+            try_copy_gateway(&self.ctx, &self.db, &self.router, sql, &self.copy_slot).await
+        {
+            return resp.map(|r| vec![r]);
         }
         route_and_execute(&self.ctx, &self.db, &self.router, sql, self.max_rows).await
     }
@@ -175,6 +194,12 @@ pub(crate) async fn route_and_execute(
                 "unsupported statement: v1.3 allows Query/DML/DDL/EXPLAIN/txn-commands (SHOW is handled by the catalog gateway)",
             ))
         }
+        // plan64 切片1：COPY 正常由 do_query 前置网关接管（try_copy_gateway）；
+        // 走到这里说明绕过网关直调了 route_and_execute（测试/异常路径）——诚实拒绝。
+        SqlCategory::Copy => Err(user_error(
+            SQLSTATE_NOT_SUPPORTED,
+            "COPY is handled by the COPY subprotocol gateway before routing (psql \\copy / COPY ... FROM STDIN)",
+        )),
     }
 }
 

@@ -168,7 +168,8 @@ pub mod pks_expr_planner;
 mod judge;
 mod pivot;
 mod domains;
-mod procedural;
+// plan64：COPY 子协议（pgwire 侧）跨 crate 查询生成列（COPY 进含生成列表拒绝）
+pub mod procedural;
 mod route;
 mod schemas;
 mod temp_tables;

@@ -85,6 +85,10 @@ pub(crate) enum SqlCategory {
     /// EXPLAIN / DESC <query>（plan62 F-03③：放行走 DataFusion 计划直出；
     /// MVP 只放自动提交——事务内执行期拒绝，见 route_and_execute）
     Explain,
+    /// COPY 子协议（plan64 切片1）：语句由 do_query 层 COPY 网关接管；
+    /// 本分类只用于扩展协议 Parse 放行（classify 拒绝 Unsupported 会把 COPY
+    /// 挡在 Parse 阶段，到不了执行层的网关）。
+    Copy,
     /// 其他（SHOW / BEGIN 等未放行面）
     Unsupported,
 }
@@ -115,6 +119,8 @@ pub(crate) fn classify_sql(sql: &str) -> PgWireResult<SqlCategory> {
                 Ok(SqlCategory::Ddl)
             } else if matches!(stmt, Statement::Explain { .. }) {
                 Ok(SqlCategory::Explain)
+            } else if matches!(stmt, Statement::Copy { .. }) {
+                Ok(SqlCategory::Copy)
             } else {
                 // SHOW / BEGIN 等仍拒绝（SHOW 由目录网关在 classify 之前拦截）
                 Ok(SqlCategory::Unsupported)

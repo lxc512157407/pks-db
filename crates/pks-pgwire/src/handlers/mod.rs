@@ -39,9 +39,12 @@ mod placeholder;
 mod skeleton;
 // SHOW 命令网关（plan62 F-03③）：SHOW TABLES/SCHEMAS/<var> 快照直出
 mod show_gateway;
+// COPY 子协议（plan64 切片1）：COPY ... FROM STDIN 流式导入 + 连接级会话槽
+mod copy_impl;
 
 pub use handlers_impl::*;
 pub use placeholder::*;
+pub(crate) use copy_impl::*;
 pub(crate) use core_exec::*;
 pub(crate) use prepared::*;
 pub(crate) use show_gateway::handle_show_command;
