@@ -420,7 +420,177 @@ pub(crate) fn rewrite_df_compat(stmt: &mut Statement) -> bool {
     wrap_loose_groupby_columns(stmt, &mut changed);
     wrap_int_div_truncate(stmt, &mut changed);
     rewrite_dynamic_division(stmt, &mut changed);
+    rewrite_dup_agg_column(stmt, &mut changed);
     changed
+}
+
+
+
+/// 🔴 B89 隐式聚合同列 schema dup 改写：无 GROUP BY 聚合投影中，同一裸列
+/// 出现在 ≥2 个**不同聚合调用体**（直接引用或 CAST/一元符号一层内）时，DF
+/// 隐式聚合 schema 里 unqualified 列名注册两次 → "Schema contains duplicate
+/// unqualified field name"（v8 全量 14 条实锚，形态 SUM(-col1)*18 +
+/// SUM(CAST(-col1 AS INTEGER)) 混排）。SQLite 无此限制（单组多聚合同列合法）。
+///
+/// 探针定罪（B89 四连）：双 SUM 同列**同型**（p7 双 CAST）不炸；**异型混排**
+/// （直接引用 + CAST 包裹）炸——DF 对直接列引用注册裸 unqualified 名，
+/// CAST 表达式注册 cast(col) 名，两条路径对同一列各注册一次 → dup。
+///
+/// 修法：第 2+ 个聚合体内的该列引用包 `(col + 0)`——字段名变表达式名不再
+/// 撞；语义不变（+0 对 int/real 恒等，NULL 传播一致，探针 p5 验证 OK）。
+fn rewrite_dup_agg_column(stmt: &mut Statement, changed: &mut bool) {
+    let Statement::Query(q) = stmt else { return };
+    // 仅无 GROUP BY 的隐式聚合（探针口径；带 GROUP BY 的同列多聚合并测不炸）
+    let SetExpr::Select(sel) = &mut *q.body else { return };
+    if !matches!(sel.group_by, sqlparser::ast::GroupByExpr::Expressions(ref v, _) if v.is_empty()) {
+        return;
+    }
+    // 第一遍（只读）：收集「聚合体内直接/近直接引用的裸列名」出现于哪些投影位
+    // near-direct = Identifier 本身 / UnaryOp(Identifier) / Nested(Identifier) /
+    // Cast(Identifier|Unary|Nested)——探针实锚的炸点形态。
+    fn collect_agg_direct_cols(e: &Expr, out: &mut Vec<String>) {
+        match e {
+            Expr::Function(f) if is_aggregate_fn(&f.name) => {
+                let FunctionArguments::List(list) = &f.args else { return };
+                for a in &list.args {
+                    if let FunctionArg::Unnamed(FunctionArgExpr::Expr(inner)) = a {
+                        let mut cur = inner;
+                        loop {
+                            match cur {
+                                Expr::Identifier(id) => {
+                                    out.push(id.value.to_ascii_lowercase());
+                                    break;
+                                }
+                                // B89 残余 3 条实锚：COUNT/AVG(MIN) DISTINCT
+                                // CAST(NULL) 多实例——unqualified "null" 字段名
+                                // 注册两次同 dup（slt_good_19:35224 等）；Value
+                                // 也按名计数（NULL+0=NULL 语义恒等）。
+                                Expr::Value(v) => {
+                                    let key = match &v.value {
+                                        sqlparser::ast::Value::Null => "null".to_string(),
+                                        sqlparser::ast::Value::Number(n, _) => format!("num:{n}"),
+                                        _ => break,
+                                    };
+                                    out.push(key);
+                                    break;
+                                }
+                                Expr::UnaryOp { expr: c, .. }
+                                | Expr::Nested(c)
+                                | Expr::Cast { expr: c, .. } => cur = c,
+                                _ => break,
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {
+                for c in expr_sub_exprs_imm(e) {
+                    collect_agg_direct_cols(c, out);
+                }
+            }
+        }
+    }
+    let mut col_count: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    for item in &sel.projection {
+        let expr = match item {
+            SelectItem::UnnamedExpr(e) => e,
+            SelectItem::ExprWithAlias { expr, .. } => expr,
+            _ => continue,
+        };
+        let mut cols = Vec::new();
+        collect_agg_direct_cols(expr, &mut cols);
+        for c in cols {
+            *col_count.entry(c).or_insert(0) += 1;
+        }
+    }
+    let dup_cols: std::collections::HashSet<String> = col_count
+        .into_iter()
+        .filter(|(_, n)| *n >= 2)
+        .map(|(c, _)| c)
+        .collect();
+    if dup_cols.is_empty() {
+        return;
+    }
+    // 第二遍（改写）：dup 列的第 2+ 次聚合直接引用包 (col + 0)
+    let mut seen: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    fn wrap_dup_col_refs(
+        e: &mut Expr,
+        dup_cols: &std::collections::HashSet<String>,
+        seen: &mut std::collections::HashMap<String, u32>,
+        changed: &mut bool,
+    ) {
+        match e {
+            Expr::Function(f) if is_aggregate_fn(&f.name) => {
+                let FunctionArguments::List(list) = &mut f.args else { return };
+                for a in list.args.iter_mut() {
+                    if let FunctionArg::Unnamed(FunctionArgExpr::Expr(inner)) = a {
+                        // 找 near-direct 链并判定列名（与 collect 同口径）
+                        let mut name = None;
+                        let mut cur: &Expr = inner;
+                        loop {
+                            match cur {
+                                Expr::Identifier(id) => {
+                                    name = Some(id.value.to_ascii_lowercase());
+                                    break;
+                                }
+                                Expr::Value(v) => {
+                                    let key = match &v.value {
+                                        sqlparser::ast::Value::Null => Some("null".to_string()),
+                                        sqlparser::ast::Value::Number(n, _) => {
+                                            Some(format!("num:{n}"))
+                                        }
+                                        _ => None,
+                                    };
+                                    name = key;
+                                    break;
+                                }
+                                Expr::UnaryOp { expr: c, .. }
+                                | Expr::Nested(c)
+                                | Expr::Cast { expr: c, .. } => cur = c,
+                                _ => break,
+                            }
+                        }
+                        if let Some(n) = name {
+                            if dup_cols.contains(&n) {
+                                let cnt = seen.entry(n).or_insert(0);
+                                *cnt += 1;
+                                if *cnt >= 2 {
+                                    // 第 2+ 次：整参包 (param + 0)（含外层符号/CAST，
+                                    // 字段名彻底改变；+0 语义恒等）
+                                    let old = std::mem::replace(
+                                        inner,
+                                        Expr::Value(ast_value_placeholder()),
+                                    );
+                                    *inner = Expr::BinaryOp {
+                                        left: Box::new(old),
+                                        op: BinaryOperator::Plus,
+                                        right: Box::new(Expr::Value(ast_value_placeholder())),
+                                    };
+                                    *changed = true;
+                                    continue;
+                                }
+                            }
+                        }
+                        // 非 dup 列：仍下钻体内（嵌套 CASE 内聚合）
+                        wrap_dup_col_refs(inner, dup_cols, seen, changed);
+                    }
+                }
+            }
+            _ => {
+                for c in expr_sub_exprs_mut(e) {
+                    wrap_dup_col_refs(c, dup_cols, seen, changed);
+                }
+            }
+        }
+    }
+    for item in sel.projection.iter_mut() {
+        let expr = match item {
+            SelectItem::UnnamedExpr(e) => e,
+            SelectItem::ExprWithAlias { expr, .. } => expr,
+            _ => continue,
+        };
+        wrap_dup_col_refs(expr, &dup_cols, &mut seen, changed);
+    }
 }
 
 /// 动态除法三态改写（B80，v7 行级值差 55 条主力族）：
@@ -2415,5 +2585,109 @@ mod b87_where_div_tests {
         rewrite_dynamic_division(&mut stmt, &mut changed);
         // 只要走了改写器不 panic 即可（gate 可能放弃——链内 2 除）
         let _ = stmt.to_string();
+    }
+}
+
+#[cfg(test)]
+mod b89_dup_probe {
+    use crate::auth::{Principal, scope_principal};
+
+    /// 探针：DF implicit-agg（无 GROUP BY）同列多聚合引用是否 schema dup 炸，
+    /// 限定名 / CAST 变体 / 单聚合对照。
+    #[tokio::test]
+    async fn b89_probe_implicit_agg_dup() {
+        let (_db, router) = crate::router::sql_compat_integration_tests::new_router().await;
+        // 建表
+        let _ = scope_principal(Some(Principal::super_admin("b89")), async {
+            router.execute("CREATE TABLE tab0 (col0 INT, col1 INT, col2 INT)").await
+        }).await;
+        let _ = scope_principal(Some(Principal::super_admin("b89")), async {
+            router.execute("INSERT INTO tab0 VALUES (1, 2, 3), (4, 5, 6)").await
+        }).await;
+        for (tag, sql) in [
+            ("p1_bare", "SELECT SUM ( - col1 ) + SUM ( + col1 ) FROM tab0"),
+            ("p2_qual", "SELECT SUM ( - tab0.col1 ) + SUM ( + tab0.col1 ) FROM tab0"),
+            ("p3_cast", "SELECT SUM ( - col1 ) * - 18 + SUM ( + CAST ( - col1 AS INTEGER ) ) FROM tab0"),
+            ("p4_count", "SELECT COUNT ( * ) FROM tab0"),
+            ("p5_plus0", "SELECT SUM ( - col1 ) * - 18 + SUM ( + CAST ( - ( col1 + 0 ) AS INTEGER ) ) FROM tab0"),
+            ("p6_two_casts", "SELECT SUM ( CAST ( col1 AS INTEGER ) ) + SUM ( CAST ( col2 AS INTEGER ) ) FROM tab0"),
+            ("p7_same_cast", "SELECT SUM ( CAST ( col1 AS INTEGER ) ) + SUM ( CAST ( col1 AS INTEGER ) ) FROM tab0"),
+        ] {
+            let r = scope_principal(Some(Principal::super_admin("b89")), async {
+                router.execute(sql).await
+            }).await;
+            match r {
+                Ok(b) => {
+                    let t = format!("{b:?}");
+                    println!("PROBE {tag}: OK {}", &t[..80.min(t.len())]);
+                }
+                Err(e) => println!("PROBE {tag}: ERR {}", e.to_string().chars().take(90).collect::<String>()),
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod b89_dup_agg_tests {
+    use super::*;
+    use sqlparser::ast::Statement;
+    use sqlparser::dialect::GenericDialect;
+
+    fn parse(sql: &str) -> Statement {
+        sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap().into_iter().next().unwrap()
+    }
+
+    /// v8 实锚形态（slt_good_112:21454）：直接引用 + CAST 包裹混排双 SUM 同列
+    /// → 第 2 处包 (col + 0)。
+    #[test]
+    fn b89_dup_agg_wraps_second() {
+        let sql = "SELECT ( - SUM ( - col1 ) ) * - 18 + + SUM ( + CAST ( - col1 AS INTEGER ) ) AS col0 FROM tab0";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        rewrite_dup_agg_column(&mut stmt, &mut changed);
+        assert!(changed, "dup 聚合列应改写");
+        let out = stmt.to_string();
+        assert!(out.contains("+ 0"), "第 2 处包 (col + 0): {out}");
+        assert_eq!(out.matches("+ 0").count(), 1, "只包一次: {out}");
+    }
+
+    /// 单聚合/无 dup 不动。
+    #[test]
+    fn b89_single_agg_untouched() {
+        let sql = "SELECT SUM ( col1 ) + 18 FROM tab0";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        rewrite_dup_agg_column(&mut stmt, &mut changed);
+        assert!(!changed, "单聚合不改");
+    }
+
+    /// 带 GROUP BY 不进此面（探针 p6/p7 实测不炸）。
+    #[test]
+    fn b89_groupby_untouched() {
+        let sql = "SELECT SUM ( - col1 ) + SUM ( CAST ( col1 AS INTEGER ) ) FROM tab0 GROUP BY col0";
+        let mut stmt = parse(sql);
+        let mut changed = false;
+        rewrite_dup_agg_column(&mut stmt, &mut changed);
+        assert!(!changed, "GROUP BY 面不走此改写");
+    }
+
+    /// e2e：改写后隐式聚合双 SUM 同列可执行（DF schema dup 消除）。
+    #[tokio::test]
+    async fn b89_e2e_dup_agg_executes() {
+        let (_db, router) = crate::router::sql_compat_integration_tests::new_router().await;
+        use crate::auth::{Principal, scope_principal};
+        let _ = scope_principal(Some(Principal::super_admin("b89")), async {
+            router.execute("CREATE TABLE tab0 (col0 INT, col1 INT, col2 INT)").await
+        }).await;
+        let _ = scope_principal(Some(Principal::super_admin("b89")), async {
+            router.execute("INSERT INTO tab0 VALUES (1, 2, 3), (4, 5, 6)").await
+        }).await;
+        let sql = "SELECT ( - SUM ( - col1 ) ) * - 18 + + SUM ( + CAST ( - col1 AS INTEGER ) ) AS col0 FROM tab0";
+        let r = scope_principal(Some(Principal::super_admin("b89")), async {
+            router.execute(sql).await
+        }).await;
+        assert!(r.is_ok(), "隐式聚合同列双 SUM 应可执行: {:?}", r.err().map(|e| e.to_string()));
     }
 }
