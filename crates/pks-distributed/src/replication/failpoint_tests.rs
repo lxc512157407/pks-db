@@ -472,6 +472,7 @@ fn recover_from_log_store_restores_term() {
     let entries: Vec<RaftLogEntry> = (1..=3u64)
         .map(|i| RaftLogEntry {
             term: 7,
+            shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
             index: i,
             wal_entry: WalEntry::new(
                 WalLsn(i),
@@ -515,6 +516,7 @@ fn recover_filters_uncommitted_txn_mutations() {
     let mut log_store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |index: u64, txn: u64, op: WalOpType| RaftLogEntry {
         term: 1,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         index,
         wal_entry: WalEntry::new(
             WalLsn(index),
@@ -560,6 +562,7 @@ fn truncate_divergent_entries_test() {
     let mut log_store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |index: u64, term: u64| RaftLogEntry {
         term,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         index,
         wal_entry: WalEntry::new(
             WalLsn(index),
@@ -700,6 +703,7 @@ fn truncate_preserves_kept_range() {
     let mut store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |i: u64, t: u64| RaftLogEntry {
         term: t, index: i,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: None,
     };
@@ -750,6 +754,7 @@ fn recover_counts_membership() {
     let mut log_store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |i: u64, m| RaftLogEntry {
         term: 1, index: i,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: m,
     };
@@ -775,6 +780,7 @@ fn recover_all_uncommitted_applies_zero() {
     let mut log_store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |i: u64, t: u64| RaftLogEntry {
         term: 1, index: i,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(t), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: None,
     };
@@ -807,6 +813,7 @@ fn raft_log_membership_roundtrip_survives() {
     let mem = Some(MembershipChange { kind: MembershipChangeKind::AddNode, node });
     let plain = |i: u64| RaftLogEntry {
         term: 1, index: i,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: None,
     };
@@ -915,6 +922,7 @@ fn recover_equal_term_keeps_voted_for() {
     let mut log_store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |i: u64, t: u64| RaftLogEntry {
         term: t, index: i,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: None,
     };
@@ -955,6 +963,7 @@ fn truncate_divergent_residual_tail() {
     let mut log_store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |i: u64, t: u64| RaftLogEntry {
         term: t, index: i,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: None,
     };
@@ -1009,6 +1018,7 @@ fn prev_log_match_with_truncated_empty_store() {
     let mut log_store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |i: u64, t: u64| RaftLogEntry {
         term: t, index: i,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: None,
     };
@@ -1063,6 +1073,7 @@ fn install_snapshot_truncate_boundary() {
     let mut log_store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |i: u64, t: u64| RaftLogEntry {
         term: t, index: i,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: None,
     };
@@ -1114,6 +1125,7 @@ fn create_snapshot_truncate_boundary() {
     let mut log_store = RaftLogStore::open(dir.path()).unwrap();
     let mk = |i: u64, t: u64| RaftLogEntry {
         term: t, index: i,
+        shard_id: 0, // 单 group 测试场景默认；Multi-Raft 由 replicate_batch 显式填充（types.rs 同款默认）
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: None,
     };
