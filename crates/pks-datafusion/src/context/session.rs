@@ -201,6 +201,8 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_strip_agg_order_by(&s);
             let s = crate::sql_compat::parser::rewrite_order_by_all(&s);
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
+            // 顶层 TABLE t → SELECT * FROM t（BATCH-103，与 parse_sql 同源）
+            let s = crate::sql_compat::parser::rewrite_bare_table(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
             let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
             let s = crate::sql_compat::parser::rewrite_from_file_literal(&s);
@@ -284,6 +286,8 @@ impl PksSessionContext {
             // 剥聚合内 ORDER BY：见 sql() 同款注释（count.rs:655 panic 根修）
             let s = crate::sql_compat::parser::rewrite_strip_agg_order_by(&s);
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
+            // 顶层 TABLE t → SELECT * FROM t（BATCH-103，与 parse_sql 同源）
+            let s = crate::sql_compat::parser::rewrite_bare_table(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
             let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
             let s = crate::sql_compat::parser::rewrite_from_file_literal(&s);

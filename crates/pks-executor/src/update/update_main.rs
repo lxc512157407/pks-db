@@ -89,6 +89,14 @@ impl DsqpExecutor {
                 }
                 let dv = entity.as_ref().and_then(|e| {
                     e.fields.iter().find(|f| f.name == col).and_then(|f| {
+                        // 自增列的 DEFAULT = 重新分配自增值（PG identity 语义：
+                        // BY DEFAULT 身份列 SET col = DEFAULT 取新序列值）。
+                        // 落 NULL 会违反非空声明（identity.slt itest1 实锚）。
+                        if f.auto_increment {
+                            return Some(serde_json::json!(
+                                self.next_auto_id(&req.table) as i64
+                            ));
+                        }
                         f.default.clone().or_else(|| {
                             f.default_expr
                                 .as_ref()

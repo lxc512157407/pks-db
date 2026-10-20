@@ -762,3 +762,14 @@ COPY 语句 DF 报错 + 数据丢弃 → 表空成片 mismatch）。块结构三
 注释化形态/三处头管理/裸语句补头）由单测钉住。四文件 COPY 指纹清零，
 identity itest9 拿到真数据；BIT 十六进制位串渲染差为独立类型域登记。
 详见 `docs/audit/BATCH-102.md`。
+
+### 2026-10-21 凌晨 BATCH-103：identity 分配链三修 + 顶层 TABLE 语句改写
+
+B99 的验证边界不够深（只验了 identity 建表成功）：CREATE/ALTER 两处
+`Generated{expr:None}` 分支实际把 identity 列建成普通空值 int，
+`INSERT DEFAULT VALUES` 落 NULL；本批两处置 auto_increment +
+`UPDATE SET identity=DEFAULT` 改为分配新自增值（B101 通用回填对自增列
+是陷阱）。identity.slt query pass 0→3；bit.slt TABLE 改写后 ok 34→35。
+残差：identity 序列选项分配语义（7,12 期望 vs 1,2 实得）、ALWAYS 显式值
+拒绝、sequences/pg_sequence 目录、CREATE TABLE OF/PARTITION OF。详见
+`docs/audit/BATCH-103.md`。

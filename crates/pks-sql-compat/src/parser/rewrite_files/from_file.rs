@@ -405,3 +405,56 @@ pub(crate) fn binary_op_chain_len(sql: &str) -> Option<usize> {
     }
     if ops > 0 { Some(ops) } else { None }
 }
+
+/// 顶层 `TABLE name [ORDER BY ...]` → `SELECT * FROM name [ORDER BY ...]`
+/// （BATCH-103）。
+///
+/// PG 的 `TABLE t` 是 `SELECT * FROM t` 的简写；sqlparser 0.62 只在**查询体**
+/// 内支持 `SetExpr::Table`（`INSERT ... TABLE x` 等），顶层 `TABLE t;` 语句
+/// 不认 → parse 失败 → DF 同样拒（`Expected: an SQL statement, found: TABLE`，
+/// bit/identity/generated 等 29 站点实锚）。文本改写保守窄化：
+/// - 只认语句**首个词** TABLE（前导空白后，词边界）；
+/// - 排除 `TABLE` 后紧跟 `(`（`TABLE(...)` 函数形态不存在，防御）；
+/// - 尾部（ORDER BY/LIMIT 等）原样保留——SELECT 语义完全等价。
+pub fn rewrite_bare_table(sql: &str) -> String {
+    let head = sql.trim_start();
+    let up = head.to_ascii_uppercase();
+    if !up.starts_with("TABLE") {
+        return sql.to_string();
+    }
+    // 词边界：TABLE 后必须空白（排除 TABLESAMPLE 之类标识符片段）
+    let rest = &head[5..];
+    if !rest.starts_with(|c: char| c.is_whitespace()) {
+        return sql.to_string();
+    }
+    format!("SELECT * FROM {}", rest.trim_start())
+}
+
+#[cfg(test)]
+mod bare_table_tests {
+    use super::rewrite_bare_table;
+
+    #[test]
+    fn rewrites_plain_table() {
+        assert_eq!(rewrite_bare_table("TABLE bit_defaults;"), "SELECT * FROM bit_defaults;");
+    }
+
+    #[test]
+    fn rewrites_table_with_order_by() {
+        assert_eq!(
+            rewrite_bare_table("TABLE information_schema.enabled_roles ORDER BY role_name COLLATE \"C\";"),
+            "SELECT * FROM information_schema.enabled_roles ORDER BY role_name COLLATE \"C\";"
+        );
+    }
+
+    #[test]
+    fn leaves_other_statements_untouched() {
+        for sql in [
+            "SELECT * FROM t",
+            "TABLESAMPLE (10)",
+            "CREATE TABLE t (a int)",
+        ] {
+            assert_eq!(rewrite_bare_table(sql), sql, "sql: {sql}");
+        }
+    }
+}

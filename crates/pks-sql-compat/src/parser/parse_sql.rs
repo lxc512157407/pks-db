@@ -26,6 +26,9 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // ③ FROM unnest() 别名 + avg/sum 聚合改写（DF 表函数列名面）
     // 三者引号/注释感知、未命中零扰动（rewrite_pgvector_ops.rs）。
     let sql = super::rewrite_pgvector_ops::rewrite_pgvector_ops(sql);
+    // ⑤ 顶层  → （BATCH-103；sqlparser 仅支持
+    // 查询体内 TABLE，顶层语句拒收）。
+    let sql = super::rewrite_files::rewrite_bare_table(&sql);
     let sql = super::rewrite_pgvector_ops::rewrite_array_constructor(&sql);
     let sql = super::rewrite_pgvector_ops::rewrite_unnest_agg(&sql);
     // ④ GENERATED ... AS IDENTITY (opts) 括号内选项顺序归一（BATCH-99）：

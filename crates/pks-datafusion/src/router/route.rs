@@ -1813,6 +1813,17 @@ impl PksSqlRouter {
                                             nullable = false;
                                         }
                                     }
+                                    // BATCH-103：ALTER ADD COLUMN ... GENERATED
+                                    // ALWAYS|BY DEFAULT AS IDENTITY（无生成表达式）
+                                    // = 自增列（与 CREATE 循环同口径）。此前落
+                                    // `_ => {}` 静默忽略 → 列建成普通 int、INSERT
+                                    // 缺列不分配（identity.slt itest17 实锚）。
+                                    Generated {
+                                        generation_expr: None, ..
+                                    } => {
+                                        auto_increment = true;
+                                        nullable = false;
+                                    }
                                     _ => {}
                                 }
                             }
@@ -2721,10 +2732,15 @@ impl PksSqlRouter {
                                 if let Some(expr) = generation_expr {
                                     pending_generated.push((col_name.clone(), expr.to_string()));
                                     nullable = false;
+                                } else {
+                                    // GENERATED ALWAYS|BY DEFAULT AS IDENTITY（无生成
+                                    // 表达式）= 自增列（BATCH-103，与 ALTER 分支
+                                    // 同口径）。此前注释"暂不支持默认忽略"→ 列建成
+                                    // 普通可空 int，INSERT 缺列落 NULL（identity.slt
+                                    // itest2/3/4 SELECT * 空值实锚）。
+                                    auto_increment = true;
+                                    nullable = false;
                                 }
-                                // GENERATED ALWAYS AS IDENTITY 形态（无表达式）→ 本引擎
-                                // 暂不支持，交由下方默认忽略（不静默接受，但也不强制报错，
-                                // 与既有宽松面保持一致；如需严格可在此转 ValidationError）。
                             }
                             _ => {}
                         }
