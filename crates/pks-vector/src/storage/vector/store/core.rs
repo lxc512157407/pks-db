@@ -172,6 +172,29 @@ impl VectorStore {
         store
     }
 
+    /// plan64 切片4c（度量面）：指定距离度量的 featured 构造——pgvector
+    /// `CREATE INDEX ... (col vector_l2_ops|vector_ip_ops|vector_cosine_ops)`
+    /// 声明的度量族落进 store（搜索/量化/PDX 全链按该度量计算）。
+    /// 与 new_featured 同款优化面，仅 RouterConfig.metric 覆盖。
+    pub fn new_featured_with_metric(
+        dim: usize,
+        metric: crate::storage::vector::distance::DistanceMetric,
+    ) -> Self {
+        let mut store = Self::with_router(VectorEngineRouter::new(RouterConfig {
+            dim,
+            metric,
+            ..Default::default()
+        }));
+        store.enable_bloom_filter();
+        store.enable_turbo_quant();
+        store.enable_pdx();
+        store.enable_gptuner();
+        store.enable_graph_vector();
+        store.enable_ivf2();
+        store.enable_svfusion();
+        store
+    }
+
     /// 使用自定义路由器配置创建
     pub fn with_router_config(config: RouterConfig) -> Self {
         Self::with_router(VectorEngineRouter::new(config))

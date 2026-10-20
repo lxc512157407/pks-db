@@ -1,4 +1,6 @@
 use super::*;
+// plan64 切片3b：txn_pending_rows 行视图构造用（Row/field_names/values 形态）
+use pks_common::value::Row;
 impl DsqpExecutor {
     /// 缓冲一条 Insert 到显式事务的工作集。
     ///
@@ -150,6 +152,81 @@ impl DsqpExecutor {
     /// 闸门拒绝时事务保持活跃（workspace 未取走），用户可 ROLLBACK，不丢缓冲。
     pub(crate) fn peek_workspace(&self, txn_id: &str) -> Option<crate::write_buffer::TxnWorkspace> {
         self.txn_workspace.lock().get(txn_id).cloned()
+    }
+
+    /// plan64 切片3b（JOIN 读己写）：某事务在某表的 pending 写**行视图**。
+    ///
+    /// 返回该表全部 pending 行（Insert=新行、Update=存储旧行 PATCH 合并、
+    /// Delete 不出行）——DataFusion 通道（pks_provider scan）把它合并进
+    /// 存储扫描结果，使事务内 JOIN/复杂查询也能读到本事务未提交写（此前
+    /// 仅 DSQP 单表路径有工作集可见性）。无该事务/该表无 pending → None
+    /// （调用方零开销原路）。
+    pub fn txn_pending_rows(&self, txn_id: &str, table: &str) -> Option<Vec<Row>> {
+        let ws = self.txn_workspace.lock();
+        let tw = ws.get(txn_id)?.tables.get(table)?;
+        if tw.pending.is_empty() {
+            return None;
+        }
+        let mut rows = Vec::with_capacity(tw.pending.len());
+        for (key, pw) in &tw.pending {
+            match pw {
+                crate::write_buffer::PendingWrite::Insert { values, .. } => {
+                    // 按 entity 字段序构造（缺列 Null——读侧语义，与 DSQP
+                    // build_row_from_values 同源；DF 侧 overlay schema 全
+                    // nullable，容忍进行中数据）
+                    rows.push(self.build_row_from_values(table, *key, values.clone()));
+                }
+                crate::write_buffer::PendingWrite::Update { values, .. } => {
+                    // delta 语义：存储旧行为 base PATCH（F7' 同款——缺列
+                    // 填 Null 会丢 WHERE 命中）
+                    let mut row = match self.storage.get(table, *key) {
+                        Ok(Some(r)) => (*r).clone(),
+                        _ => self.build_row_from_values(table, *key, values.clone()),
+                    };
+                    Self::merge_values_into_row(&mut row, values);
+                    rows.push(row);
+                }
+                crate::write_buffer::PendingWrite::Delete { .. } => {}
+            }
+        }
+        if rows.is_empty() {
+            None
+        } else {
+            Some(rows)
+        }
+    }
+
+    /// merge_values_into_row 的 pub 转发（切片3b 跨 crate 消费；逻辑同源）。
+    pub fn merge_values_into_row_pub(row: &mut Row, values: &HashMap<String, Value>) {
+        Self::merge_values_into_row(row, values);
+    }
+
+    /// plan64 切片3b：某事务在某表的 pending Delete 主键集（DF 读路径
+    /// overlay 剔除存储扫描结果里的被删行）。无 → 空。
+    pub fn txn_deleted_keys(&self, txn_id: &str, table: &str) -> Vec<i64> {
+        let ws = self.txn_workspace.lock();
+        ws.get(txn_id)
+            .and_then(|w| w.tables.get(table))
+            .map(|tw| {
+                tw.pending
+                    .iter()
+                    .filter(|(_, pw)| {
+                        matches!(pw, crate::write_buffer::PendingWrite::Delete { .. })
+                    })
+                    .map(|(k, _)| *k)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// plan64 切片6c：只读标志设置（PksDb::set_read_only 转发；引擎内单向）。
+    pub fn set_read_only_flag(&self, value: bool) {
+        self.read_only.store(value, std::sync::atomic::Ordering::Release);
+    }
+
+    /// 只读标志查询（观测面/SQL 门提示用）。
+    pub fn is_read_only(&self) -> bool {
+        self.read_only.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// 批量写闸门：整批 (op, table, key) 一次过 `run_before_gate_many`。

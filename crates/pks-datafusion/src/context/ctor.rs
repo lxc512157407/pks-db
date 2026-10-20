@@ -18,6 +18,29 @@ use crate::sql_compat::functions::*;
 use super::PksSessionContext;
 
 impl PksSessionContext {
+    /// plan64 切片3b：设置/清除会话级活跃事务 id（router BEGIN/COMMIT/
+    /// ROLLBACK 调用；provider scan 据此合并事务 pending 行）。
+    pub fn set_txn_overlay(&self, txn_id: Option<String>) {
+        *self.txn_overlay.write() = txn_id;
+    }
+
+    /// 当前活跃事务 id（overlay 通道读侧）。
+    pub fn txn_overlay_id(&self) -> Option<String> {
+        self.txn_overlay.read().clone()
+    }
+
+    /// overlay RwLock 的 Arc 句柄（provider 闭包捕获用——读侧零拷贝共享）。
+    pub fn txn_overlay_arc(
+        &self,
+    ) -> Arc<parking_lot::RwLock<Option<String>>> {
+        Arc::clone(&self.txn_overlay)
+    }
+
+    /// executor 句柄（provider scan 事务 overlay 用）。
+    pub fn executor(&self) -> Option<&Arc<pks_executor::DsqpExecutor>> {
+        self.executor.as_ref()
+    }
+
     /// 从 `PksDb` 构建：取只读 storage 引用 + entity 注册表。新建空 DataFusion 会话。
     ///
     /// **Phase 1-4**：自动从 `__foreign_tables` 系统表恢复外部表本地化进度。
@@ -244,6 +267,10 @@ impl PksSessionContext {
             foreign_providers: Arc::new(dashmap::DashMap::new()),
             views: db.views.clone(),
             views_bootstrapped: Arc::new(AtomicBool::new(false)),
+            table_stats: db.table_stats.clone(),
+            sequences: db.sequences.clone(),
+            executor: Some(Arc::clone(&db.executor)),
+            txn_overlay: Arc::new(parking_lot::RwLock::new(None)),
         }
     }
 
@@ -297,7 +324,22 @@ impl PksSessionContext {
     ) -> datafusion::common::Result<()> {
         // 已存在先摘除（不存在时忽略——deregister 对缺失表是 no-op）
         let _ = self.ctx.deregister_table(table);
-        let provider = PksTableProvider::new(Arc::clone(&self.storage), table, entity);
+        // plan64 切片3b/5：统一走 with_stats + 事务 overlay 通道（与
+        // register_all 面同款装配——此前两处构造面漂移：register_table
+        // 漏 overlay，JOIN 读己写在 CREATE 后注册的表上失效）。
+        let mut provider = PksTableProvider::with_stats(
+            Arc::clone(&self.storage),
+            table,
+            entity,
+            Some(Arc::clone(&self.table_stats)),
+        );
+        if let Some(exec) = self.executor() {
+            let overlay_fn: Arc<dyn Fn() -> Option<String> + Send + Sync> = {
+                let lock = self.txn_overlay_arc();
+                Arc::new(move || lock.read().clone())
+            };
+            provider = provider.with_txn_overlay(overlay_fn, Arc::clone(exec));
+        }
         self.ctx.register_table(
             table.to_string(),
             Arc::new(provider) as Arc<dyn TableProvider>,

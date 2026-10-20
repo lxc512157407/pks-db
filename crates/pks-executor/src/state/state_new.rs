@@ -226,6 +226,7 @@ impl DsqpExecutor {
             wait_for: dashmap::DashMap::new(),
             txn_workspace: parking_lot::Mutex::new(HashMap::new()),
             txn_savepoints: parking_lot::Mutex::new(HashMap::new()),
+            read_only: std::sync::atomic::AtomicBool::new(false),
             cdc_manager: {
                 #[cfg(feature = "distributed")]
                 {

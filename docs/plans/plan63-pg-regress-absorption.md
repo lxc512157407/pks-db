@@ -1,6 +1,6 @@
 # plan63：pg-regress 语料收编——共享 catalog 根修 + 类型/函数分批
 
-> 状态：**进行中**（2026-10-12 立项；批 A 共享 catalog 已收口=pgregress-v13 现行口径；批 B pg_catalog 接线 WIP 见工作区 pg_catalog_ext.rs；批 C ENUM 臂 WIP 见工作区 enum_functions.rs；**权限臂已收口——CREATE/DROP POLICY 语句桥全链路落地 BATCH-78（2026-10-16），router 9 项+engine 钩子链 5 项测试全绿**，§四.115 行"RBAC/对象体系不为语料分改产品"语义不变：本批按产品需要立项，非为语料分）
+> 状态：**进行中**（2026-10-12 立项；批 A 共享 catalog 已收口=pgregress-v13 现行口径；**批 B 信息面二刀已落地（2026-10-20，BATCH-93）——information_schema 可更新性三列（views.is_updatable/is_insertable_into/is_trigger_updatable + columns/tables.is_insertable_into）+ pg_timezone 两表 + 8 张运行时目录表（pg_settings/pg_config/pg_locks/pg_stat_slru/pg_stat_wal/pg_backend_memory_contexts/pg_hba_file_rules/pg_ident_file_mappings）+ 序列注册进 DF 会话（ro_view19）；sysviews.slt 19/19 全绿**；批 C ENUM 臂 WIP 见工作区 enum_functions.rs；**权限臂已收口——CREATE/DROP POLICY 语句桥全链路落地 BATCH-78（2026-10-16），router 9 项+engine 钩子链 5 项测试全绿**，§四.115 行"RBAC/对象体系不为语料分改产品"语义不变：本批按产品需要立项，非为语料分；**函数面 pg_input_* 已收口（BATCH-95：探针 201 条 pass 199/99.0%，65 类型校验器 + 标量 UDF + 4 列 SRF；aclitem role 存在性 2 条诚实降级）**）
 > 基线：v6 全量账本（2026-10-10，208 文件 / 187.3s，`target/slt-ledger-v5-pg-regress/`，unix 1791624259——**目录名带 v5 但内容即 plan60 §9.3.12 的 v6 口径**，命名错位防迷路注记）：
 > queries 8,621 → pass 429 = **4.98%** / mismatch 1,318 / exec_err 6,873；statements 22,487 → ok 11,768 / err 10,623。
 > 上游：plan60 §9.3.12（"维持诚实低分不动"结论）、plan62 F-01（JSONB 族已立项）。本计划 = 该结论的修正与展开，与 plan62 分工边界见 §二批 C。
@@ -214,6 +214,23 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 
 - pass 持平的解读：目录查询从"报错"换挡到"真值比对"（mismatch 口径），符合批 B 定位——它是后续语义收编的**前置地基**（表名能解析，语义面才轮得到被修）。
 - 残余 pg_* Top：pg_indexes 17 / pg_amop 14 / pg_trigger 10 / pg_enum 8 / pg_opclass 8 / pg_roles 8——下波候选（视图类 pg_indexes/pg_views/pg_roles 需索引/视图元数据投影；amop/opclass 是 AM 子目录，语料低频可挂"收编性价比低"）。
+
+### 2026-10-20 批 B 二刀：信息面上层（可更新性 + 运行时目录面）——BATCH-93
+
+**矿**：updatable_views.slt（35 处 is_updatable）+ sysviews.slt（utc_offset 4 处 + 运行时目录 8 处）。
+
+**代码**：
+- `context/view_updatable.rs`（新增）：PG 语义镜像判定器——表级自动可更新（单基表纯 SELECT，无 DISTINCT/GROUP BY/HAVING/LIMIT/OFFSET/集合/WITH/JOIN；表达式列不否决表级）、列级（裸列/别名裸列 YES、表达式/系统列 NO）；非 sql-compat 降级恒 NO。
+- `information_schema_ext.rs`：views +is_updatable/is_insertable_into/is_trigger_updatable（后二者与 is_updatable 同值/恒 NO）；columns +列级 is_updatable；tables +is_insertable_into（基表/临时表 YES，视图按分析器）。
+- `pg_catalog_ext.rs`：pg_timezone_names（41 行 IANA 代表，Interval(MonthDayNano)）/pg_timezone_abbrevs（40 行）具体化；新增 8 张运行时目录具体 builder（pg_config/pg_settings/pg_locks/pg_stat_slru/pg_stat_wal/pg_backend_memory_contexts/pg_hba_file_rules/pg_ident_file_mappings）。**arm 顺序教训**：catch-all 守卫 arm 在具体 arm 之前会吞掉后者（`No field named utc_offset` 实锤），具体 arm 必须前置。
+- `session.rs::register_all`：序列注册进 DF catalog（last_value/log_cnt/is_called，PG 语义）——`CREATE VIEW ... AS SELECT * FROM seq` 可用（ro_view19）。
+
+**实测（SLT_BOOL_STYLE=tf，PG 文本布尔口径；共享 catalog）**：
+- **sysviews.slt 19/19 全绿**（含 4 处 utc_offset 断言、pg_settings enable_* 21 键、pg_config >20、pg_locks/pg_stat_slru/pg_stat_wal 行数、memory_contexts level=0 单行、hba/ident error 全 NULL）。
+- updatable_views.slt：68 查询 7 pass / 44 mm / 17 exec_err（基线查询面 42/69 由"缺列报错"转为"正常执行+值对拍"）。**残留三件已定性**：
+  1. **rw_view14 `ctid`**（期望 20 视图/39 列，实得 19/36）——PG 系统列独立特性（provider 需按名注入虚拟列且不进 SELECT *），独立批；
+  2. 下游 **DML-through-view 状态分叉**（line 180/284 表态偏离；probe3 实证 `INSERT INTO ... SELECT i ... FROM generate_series(...) g(i)` 别名绑定本身正确——是视图 DML 语义面，df_view_dml 域）；
+  3. **runner rowsort 口径**：pinned 侧按 PG 数值序写、actual 按字典序排（"-1"<"-2"），负数多行结果系统性 mismatch——harness 口径问题（影响全 pg-regress 线，需独立批全量验证，勿夹带）。
 
 ### 2026-10-12 批 E-1 落地：check_estimated_rows UDTF（最大单项 380→0）
 
@@ -637,3 +654,62 @@ v16 剩余 0% 文件矿位排序（q≥30，均为类型域深水区独立批次
 | partition_join 84q / guc 38q / misc_functions 63q 等 | 中小 | 各自独立族 | — |
 
 timestamptz 矿评估细节（防重复调研）：特殊字面量在 PG 里对 date/timestamp/timestamptz 三类型同名同义；mysql/sqlite 语料无 'today'/'epoch'/'allballs' 用法但 'now' 有大量普通字符串用法（alter_sync 等 6 文件）——全局文本改写器有误伤面，只能窄化到显式 cast 语境（收益 0 条，17 条全在 INSERT）。
+
+> **2026-10-20 收口**：本矿两刀已由 plan64 时钟批落地——① INSERT 矫正层
+> （executor insert_main）+ 表名折叠根修；② 查询侧 typed-string/postfix
+> 特殊字面量改写（`rewrite_temporal_special`，窄化到显式 cast 语境，正是
+> 本表所判定的唯一安全面）。timestamptz.slt 实测 pass 0→2、exec_err 97→94，
+> typed 语境解析错误清零；剩余为 'tomorrow EST'/'zulu' 时区后缀、asctime、
+> ±infinity 读侧渲染等深水区。详见 plan64 §五 2026-10-20 两条。
+
+### 2026-10-20 晚 BATCH-95 落地：pg_input_* 函数族（65 类型 + 4 列 SRF）
+
+**范围**：`pg_input_is_valid(text,text)->bool`（标量 UDF）+
+`pg_input_error_info(text,text)`（4 列 SRF：message/detail/hint/
+sql_error_code）。HEAD 语料 217 query 站点（B94 基线 query_exec_error
+Top1+2）、65 个类型名。
+
+**实现**：`pks-sql-compat/src/math_functions/pg_input_functions.rs` 纯逻辑
+校验器按类型分派（PG 文案逐字：整型/oid/money 带 `value ` 前缀，浮点族
+不带；numeric 指数上界 10^131072；char/varchar 尾部空格不判长；bit 先字符
+后长度；date 复用 parse_pg_date_literal；timestamp 未知时区 22023；bytea
+hex/escape 双形态；几何 8 类；range/multirange 结构+离散上界溢出；
+tsquery/tsvector/aclitem/enum 等）。DataFusion 侧 UDF + UDTF 薄壳，注册于
+`context/external.rs`。
+
+**验证**：单测 199 条语料期望逐字钉住（109 is_valid + 90 error_info）全绿；
+独立探针 `target/probe_pg_input.slt`（201 query，不写 corpus/）
+**pass 199 / mismatch 2 / exec_err 0 = 99.0%**。2 条 residual = aclitem
+role 存在性（标量 UDF 无 catalog，诚实降级）；jsonpath LATERAL 列参数
+2 条属批 M 域。
+
+**harness 口径**：PG pinned 来自 psql 文本输出（NULL=空串），runner 全局
+渲染 `NULL` → 90 条 error_info 空列全 mismatch。修 `null_cell()`：仅
+`SLT_BOOL_STYLE=tf`（PG 口径开关）下 NULL 渲染空串，产品仍返回 SQL NULL。
+
+**交接项（语料重转覆盖）**：日期批 15:54 全量重转把转换器 SKIP_LINE
+跳过的手工增补清掉——`pg_input_is_valid` 132→1、`check_estimated_rows`
+380→0。两函数均已实现，待日期批收口后删除 SKIP_LINE 四条再重转恢复覆盖；
+本批未动该 WIP 文件，改用独立探针 + 单测。详见 `docs/audit/BATCH-95.md`。
+
+### 2026-10-20 晚 BATCH-96：collate.windows.win1252 "挂死"根因（temporal 改写器非 ASCII panic）
+
+BATCH-93 §八.1 的挂死文件不是死循环：日期批新代码
+`rewrite_temporal_special::strip_kw` 用 `split_at(len-kw.len())` 判关键字
+结尾，非 ASCII 文本（win1252 残留 U+FFFD）使偏移落进多字节字符 → panic；
+硬杀池 worker 崩溃不发送结果，看门狗 60s 后误记"超时挂死"并遗失 runner。
+修法 = char-boundary 守卫（非边界必不以 ASCII 关键字结尾，返回 None 语义
+正确）+ 回归测试。整文件修复后 1.1s 跑完（HEAD 62q/47 pass；当前重转版
+67q/47 pass），**全量跑可移除该文件的 SLT_SKIP_FILES**（此前 62~67 query
+永久退出分母）。详见 `docs/audit/BATCH-96.md`。
+
+### 2026-10-20 深夜 BATCH-97：fixture 三连根修（INSERT 缺列默认值 / DROP·FK 标识符折叠 / FK 缺省主键）
+
+从 B94 statement_error 最大指纹（`Inconsistent data length` 209）逆查，
+三处产品语义缺口逐级修复：①无列清单 INSERT 允许尾部缺列、由引擎 DEFAULT
+层补齐；②DROP TABLE 与 plugin 路径的裸标识符折叠（此前只有 CREATE 折叠，
+`DROP TABLE T` 查 "T" 而表是 "t" → not found/already exists 级联）；
+③FK 引用表名折叠 + `REFERENCES parent` 省略列时引用父表主键（建表装配
+解析 + 执行期懒回退）。foreign_key.slt（HEAD 内容）statement ok
+408→527 / err 423→287；6 文件 HEAD 探针 query pass 1→4；fast_default
+同指纹 28→0。详见 `docs/audit/BATCH-97.md`。

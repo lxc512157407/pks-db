@@ -87,8 +87,17 @@ east 组 sum=360（id1..8）、全表 3000、递归 CTE sum=15、FILTER 计数=8
 
 ## 5. 待办与边界
 
-- **EXPLAIN ANALYZE / CBO / 物化视图接线**不在本次范围（matview crate 自成
-  一体未挂 router，CREATE MATERIALIZED VIEW 无分发）——组合路线 §四 ③ 的活。
+> **2026-10-20 核验更正**：本条“EXPLAIN ANALYZE / CBO / 物化视图接线不在本次
+> 范围”是 2026-10-03 时点结论，现状已变（以代码为准）：
+> - 物化视图**已接**：`router/route.rs:3219` CREATE MATERIALIZED VIEW（CTAS
+>   真表 + views 存 `MATERIALIZED:` marker）、`router/apis.rs:499` REFRESH
+>   MATERIALIZED VIEW 前置拦截；
+> - CBO 统计**已接**：`pks_provider/provider_trait.rs` `statistics()` 填实时
+>   num_rows + ANALYZE 列级 ColumnStatistics（plan64 切片5）；
+> - EXPLAIN ANALYZE **可用**：pgwire Explain 分类放行给 DF 原生执行，
+>   PksScanExec 的 output_rows/elapsed_compute 指标可读（回归锚
+>   `explain_analyze_runs_and_reports_metrics`）。
+> 仍成立的边界：pks-matview 独立 crate 未被 router 调用（路由侧走 CTAS 语义）。
 - **既有失败隔离**：`slt_correctness_regression_tests::delete_mixed_predicate_
   no_truncate_escalation` 当前红——定责为同事在途 WIP（失败路径的
   filter/mod.rs +42 行、select_core.rs +83 行全在未提交脏面；逐一 stash 本

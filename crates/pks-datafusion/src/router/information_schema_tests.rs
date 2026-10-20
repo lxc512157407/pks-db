@@ -347,3 +347,227 @@ async fn g06_schemata_and_views_still_work() {
     let views = col_strings(&result, "table_name");
     assert!(views.contains(&"v_emp".to_string()), "视图必须在 views 视图: {views:?}");
 }
+
+// ────────────────── 批 B：视图可更新性 + pg_timezone（updatable_views.slt 矿） ──────────────────
+
+/// 表级三列：简单视图（含表达式投影）YES，复杂形态视图 NO。
+#[tokio::test]
+async fn batch_b_views_updatable_columns() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE base_t (a INTEGER PRIMARY KEY, b VARCHAR(32))")
+        .await
+        .expect("create base");
+    // rw：单基表裸列（PG 同款：表达式列不否决表级）
+    router
+        .execute("CREATE VIEW rw_v15 AS SELECT a, upper(b) FROM base_t")
+        .await
+        .expect("create rw");
+    // rw：重复列（别名裸列）
+    router
+        .execute("CREATE VIEW rw_v16 AS SELECT a, b, a AS aa FROM base_t")
+        .await
+        .expect("create rw16");
+    // ro 族：DISTINCT / GROUP BY / LIMIT / UNION / WITH / 无 FROM / 双基表 / 子查询
+    router.execute("CREATE VIEW ro_v1 AS SELECT DISTINCT a FROM base_t").await.expect("ro1");
+    router.execute("CREATE VIEW ro_v2 AS SELECT a FROM base_t GROUP BY a").await.expect("ro2");
+    router.execute("CREATE VIEW ro_v3 AS SELECT a FROM base_t LIMIT 1").await.expect("ro3");
+    router.execute("CREATE VIEW ro_v4 AS SELECT a FROM base_t UNION SELECT -a FROM base_t").await.expect("ro4");
+    router.execute("CREATE VIEW ro_v5 AS WITH t AS (SELECT a FROM base_t) SELECT * FROM t").await.expect("ro5");
+    router.execute("CREATE VIEW ro_v6 AS SELECT 1 AS one").await.expect("ro6");
+    router.execute("CREATE VIEW ro_v7 AS SELECT x.a, y.b FROM base_t x, base_t y").await.expect("ro7");
+    router.execute("CREATE VIEW ro_v8 AS SELECT * FROM (SELECT a FROM base_t) sub").await.expect("ro8");
+
+    let result = router
+        .execute(
+            "SELECT table_name, is_updatable, is_insertable_into, is_trigger_updatable \
+             FROM information_schema.views ORDER BY table_name",
+        )
+        .await
+        .expect("views 可查");
+    let names = col_strings(&result, "table_name");
+    let upds = col_strings(&result, "is_updatable");
+    let ins = col_strings(&result, "is_insertable_into");
+    let upd_of = |n: &str| -> String {
+        names
+            .iter()
+            .position(|x| x == n)
+            .map(|i| upds[i].clone())
+            .unwrap_or_else(|| panic!("视图 {n} 不在结果: {names:?}"))
+    };
+    assert_eq!(upd_of("rw_v15"), "YES", "表达式列不否决表级可更新（PG 同款）");
+    assert_eq!(upd_of("rw_v16"), "YES", "重复/别名列不否决表级");
+    for n in ["ro_v1", "ro_v2", "ro_v3", "ro_v4", "ro_v5", "ro_v6", "ro_v7", "ro_v8"] {
+        assert_eq!(upd_of(n), "NO", "{n} 复杂形态必须 NO");
+    }
+    // is_insertable_into 与 is_updatable 同值（无独立 INSERT-only 通道）
+    let ins_idx = names.iter().position(|x| x == "rw_v15").unwrap();
+    assert_eq!(ins[ins_idx], "YES");
+    let ins_idx = names.iter().position(|x| x == "ro_v1").unwrap();
+    assert_eq!(ins[ins_idx], "NO");
+    // is_trigger_updatable 恒 NO
+    let trig = col_strings(&result, "is_trigger_updatable");
+    assert!(trig.iter().all(|v| v == "NO"), "无触发器可更新通道，恒 NO: {trig:?}");
+}
+
+/// 列级：裸基表列 YES，表达式列 NO；实表恒 YES。
+#[tokio::test]
+async fn batch_b_columns_updatable_flag() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE base_c (a INTEGER PRIMARY KEY, b VARCHAR(32))")
+        .await
+        .expect("create base");
+    router
+        .execute("CREATE VIEW v_mix AS SELECT a, upper(b) AS ub FROM base_c")
+        .await
+        .expect("create view");
+
+    let result = router
+        .execute(
+            "SELECT table_name, column_name, is_updatable FROM information_schema.columns \
+             WHERE table_name IN ('base_c', 'v_mix') ORDER BY table_name, ordinal_position",
+        )
+        .await
+        .expect("columns 可查");
+    let cols: Vec<(String, String)> = {
+        let tables = col_strings(&result, "table_name");
+        let columns = col_strings(&result, "column_name");
+        let upds = col_strings(&result, "is_updatable");
+        tables
+            .into_iter()
+            .zip(columns)
+            .zip(upds)
+            .map(|((t, c), u)| (format!("{t}.{c}"), u))
+            .collect()
+    };
+    let flag = |k: &str| -> String {
+        cols.iter()
+            .find(|(kk, _)| kk == k)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| panic!("列 {k} 不在结果: {cols:?}"))
+    };
+    assert_eq!(flag("base_c.a"), "YES", "实表恒 YES");
+    assert_eq!(flag("base_c.b"), "YES", "实表恒 YES");
+    assert_eq!(flag("v_mix.a"), "YES", "视图裸基表列 YES");
+    assert_eq!(flag("v_mix.ub"), "NO", "表达式列 NO（PG 同款）");
+}
+
+/// pg_timezone_names/abbrevs：distinct utc_offset >= 24（sysviews.slt 断言口径）。
+#[tokio::test]
+async fn batch_b_pg_timezone_offsets() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    for t in ["pg_timezone_names", "pg_timezone_abbrevs"] {
+        let result = router
+            .execute(&format!(
+                "SELECT CASE WHEN count(DISTINCT utc_offset) >= 24 THEN 'true' ELSE 'false' END \
+                 AS ok FROM {t}"
+            ))
+            .await
+            .unwrap_or_else(|e| panic!("{t} 必须可查: {e}"));
+        let ok = col_strings(&result, "ok");
+        assert_eq!(ok.first().map(String::as_str), Some("true"), "{t} distinct utc_offset >= 24");
+    }
+}
+
+/// 批 B 续刀：tables.is_insertable_into（基表 YES / 复杂视图 NO / 可更新视图 YES）
+/// + 运行时目录表（pg_settings/pg_config/pg_locks/pg_stat_slru/pg_stat_wal/
+/// pg_backend_memory_contexts/pg_hba_file_rules/pg_ident_file_mappings）。
+#[tokio::test]
+async fn batch_b_tables_insertable_and_runtime_catalogs() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE base_i (a INTEGER PRIMARY KEY, b VARCHAR(32))")
+        .await
+        .expect("create base");
+    router
+        .execute("CREATE VIEW v_simple_i AS SELECT a FROM base_i")
+        .await
+        .expect("create simple view");
+    router
+        .execute("CREATE VIEW v_complex_i AS SELECT DISTINCT a FROM base_i")
+        .await
+        .expect("create complex view");
+
+    // tables.is_insertable_into：基表 YES、简单视图 YES、复杂视图 NO
+    let r = router
+        .execute(
+            "SELECT table_name, is_insertable_into FROM information_schema.tables \
+             WHERE table_name IN ('base_i', 'v_simple_i', 'v_complex_i') \
+             ORDER BY table_name",
+        )
+        .await
+        .expect("tables.is_insertable_into 必须可查");
+    let names = col_strings(&r, "table_name");
+    let flags = col_strings(&r, "is_insertable_into");
+    let flag = |n: &str| -> String {
+        names
+            .iter()
+            .position(|x| x == n)
+            .map(|i| flags[i].clone())
+            .unwrap_or_else(|| panic!("表 {n} 不在结果: {names:?}"))
+    };
+    assert_eq!(flag("base_i"), "YES", "基表可插入");
+    assert_eq!(flag("v_simple_i"), "YES", "简单视图可插入（自动可更新）");
+    assert_eq!(flag("v_complex_i"), "NO", "DISTINCT 视图不可插入");
+
+    // 运行时目录表：pg_settings 的 enable_* 逐键、pg_config >20 行、
+    // pg_locks/pg_stat_slru >0 行、pg_stat_wal =1 行、memory_contexts level=0 单行、
+    // hba/ident 的 error 列为 NULL。
+    for (sql, want) in [
+        ("SELECT count(*) FROM pg_settings WHERE name LIKE 'enable%'", "21"),
+        ("SELECT count(*) FROM pg_config", "25"),
+        ("SELECT count(*) FROM pg_locks", "1"),
+        ("SELECT count(*) FROM pg_stat_slru", "10"),
+        ("SELECT count(*) FROM pg_stat_wal", "1"),
+        (
+            "SELECT count(*) FROM pg_backend_memory_contexts WHERE level = 0",
+            "1",
+        ),
+        (
+            "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL",
+            "0",
+        ),
+        (
+            "SELECT count(*) FROM pg_ident_file_mappings WHERE error IS NOT NULL",
+            "0",
+        ),
+    ] {
+        let res = router
+            .execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql} 必须可执行: {e}"));
+        // count(*) 返回 UInt64/Int64——按首列取数（不依赖 StringArray）
+        let got = {
+            let batches = match &res {
+                RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => b,
+                RouteResult::Dsqp(resp) => {
+                    panic!("期望 DataFusion 路径，实际 DSQP: {:?}", resp.data.len())
+                }
+                RouteResult::Multi(_) => unreachable!("multi-result-set 仅由 CALL 产出"),
+            };
+            let mut v = Vec::new();
+            if let Some(batch) = batches.first() {
+                let col = batch.column(0);
+                use datafusion::arrow::array::{
+                    as_primitive_array, Int64Array, StringArray, UInt64Array,
+                };
+                if let Some(arr) = col.as_any().downcast_ref::<UInt64Array>() {
+                    v.push(arr.value(0).to_string());
+                } else if let Some(arr) = col.as_any().downcast_ref::<Int64Array>() {
+                    v.push(arr.value(0).to_string());
+                } else if let Some(arr) = col.as_any().downcast_ref::<StringArray>() {
+                    v.push(arr.value(0).to_string());
+                } else {
+                    let _ = as_primitive_array::<datafusion::arrow::datatypes::Int64Type>;
+                }
+            }
+            v.pop().unwrap_or_default()
+        };
+        assert_eq!(got, want, "{sql} 期望 {want}");
+    }
+}

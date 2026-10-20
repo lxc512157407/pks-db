@@ -39,6 +39,15 @@ pub struct PksTableProvider {
     storage: Arc<dyn StorageBackend>,
     table: String,
     entity: Arc<EntityDef>,
+    /// plan64 切片5：ANALYZE 统计注册表句柄（statistics() 列级填充源）。
+    /// None = 旁路构造（foreign_provider 本地表等），列级维持 Absent。
+    stats: Option<Arc<crate::engine::table_stats::TableStatsMap>>,
+    /// plan64 切片3b：会话事务 overlay 通道（活跃 txn_id 读取器）。Some =
+    /// scan 时问 executor 要本事务 pending 行合并（JOIN 读己写）；
+    /// None = 旁路构造（无事务语义）。
+    txn_overlay: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
+    /// overlay 行来源：executor 句柄（与 txn_overlay 成对注入）。
+    overlay_executor: Option<Arc<pks_executor::DsqpExecutor>>,
     /// hidden 列（`FieldDef.hidden`，含归属列 `_pks_owner`）对 DataFusion 不可见：
     /// schema/投影/`SELECT *` 全部基于此列表。**DataFusion 的 projection 索引
     /// 针对 schema()（即 visible_fields），不能直接映射回 entity.fields**
@@ -75,6 +84,16 @@ impl PksTableProvider {
         table: impl Into<String>,
         entity: Arc<EntityDef>,
     ) -> Self {
+        Self::with_stats(storage, table, entity, None)
+    }
+
+    /// plan64 切片5：带统计注册表的构造（PksSessionContext 侧传入 db.table_stats）。
+    pub fn with_stats(
+        storage: Arc<dyn StorageBackend>,
+        table: impl Into<String>,
+        entity: Arc<EntityDef>,
+        stats: Option<Arc<crate::engine::table_stats::TableStatsMap>>,
+    ) -> Self {
         Self {
             // hidden 列之外再剔除 _pks_uid：它注入时未标 hidden（engine lib.rs
             // 建表注入，V3 列序绑定不能回溯改 schema），但它是行身份实现细节
@@ -93,7 +112,22 @@ impl PksTableProvider {
             storage,
             table: table.into(),
             entity,
+            stats,
+            txn_overlay: None,
+            overlay_executor: None,
         }
+    }
+
+    /// plan64 切片3b：接入事务 overlay 通道（活跃 txn_id 读取器 + executor
+    /// 句柄）。PksSessionContext register_all 面调用；未接入 = 无事务语义。
+    pub fn with_txn_overlay(
+        mut self,
+        overlay: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+        executor: Arc<pks_executor::DsqpExecutor>,
+    ) -> Self {
+        self.txn_overlay = Some(overlay);
+        self.overlay_executor = Some(executor);
+        self
     }
 }
 impl PksTableProvider {

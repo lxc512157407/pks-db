@@ -124,7 +124,8 @@ pub mod secondary_index;
 pub mod sql_index;
 pub mod sql_index_expr;
 /// 父表侧外键参照动作强制（ON DELETE / ON UPDATE，#45 FK 体系的父表半边）。
-mod referential;
+/// router（pks-datafusion）MERGE 直写分支也走同闸门，故 pub。
+pub mod referential;
 pub mod cache;
 /// FFX 执行引擎（Plan34 S4-2 折叠入 executor）
 pub mod execution;
@@ -182,7 +183,9 @@ mod utils;
 pub mod vector_ops;
 #[cfg(feature = "vector-search")]
 mod vector_search;
-mod write_buffer;
+/// plan64 切片3b：工作集类型面转 pub（TxnWorkspace/PendingWrite 经
+/// engine::executor::write_buffer 导出给 pks-datafusion overlay 消费）。
+pub mod write_buffer;
 
 // 从 state.rs 导出 DsqpExecutor
 pub use state::DsqpExecutor;

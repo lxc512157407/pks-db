@@ -182,10 +182,17 @@ impl DsqpExecutor {
         // 带 $vector 的 insert 若被"表无索引"门挡住，向量会静默丢失
         // （写入 success、VectorSearch 永远空结果）。text 索引同理由，
         // 一并放行。
+        // plan64 切片4：schema 声明的具名 VECTOR 列同理由放行（SQL 建表
+        // `embedding VECTOR(3)` 的行存 INSERT 需进向量索引，探针实锚
+        // rows=0 缺口）。
         let batch_has_index_fields = batch_refs.iter().any(|(_, values)| {
             values
                 .keys()
                 .any(|k| k.starts_with("$vector") || k == "$text")
+        }) || self.get_entity(&req.table).is_some_and(|e| {
+            e.fields
+                .iter()
+                .any(|f| matches!(f.field_type, crate::entity::FieldType::Vector { .. }))
         });
         if self.table_has_secondary_indexes(&req.table) || batch_has_index_fields {
             self.rebuild_insert_secondary_indexes(req, batch_refs)?;

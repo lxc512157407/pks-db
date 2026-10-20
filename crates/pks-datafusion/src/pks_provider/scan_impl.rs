@@ -16,6 +16,71 @@ pub(crate) async fn scan_impl(
     filters: &[Expr],
     limit: Option<usize>,
 ) -> datafusion::common::Result<Arc<dyn ExecutionPlan>> {
+    // plan64 切片3b（JOIN 读己写）：会话活跃事务 + 本表有 pending 写 →
+    // 走 overlay 路径：storage 全行 → 内存应用 pending（Delete 剔/Update
+    // PATCH 替换/Insert 补入）→ 单 MemTable。绕开点查/过滤下推/流式快
+    // 路径（谓词由 DataFusion FilterExec 兜底——filters 下声明见返回处）。
+    // 事务内 JOIN 是低频路径，正确性优先于性能。无 pending → None 原路。
+    if let (Some(overlay), Some(exec)) = (&provider.txn_overlay, &provider.overlay_executor)
+        && let Some(txn_id) = overlay()
+    {
+        if let Some(pending_rows) = exec.txn_pending_rows(&txn_id, &provider.table) {
+            let deleted: std::collections::HashSet<i64> =
+                exec.txn_deleted_keys(&txn_id, &provider.table).into_iter().collect();
+            // 存储现行（剔除被删行）+ pending 行（Insert 新行 / Update 已合并旧行）
+            let mut rows: Vec<Row> = provider
+                .storage
+                .scan(&provider.table)
+                .map_err(|e| {
+                    DataFusionError::External(format!("PKS scan failed: {e}").into())
+                })?
+                .into_iter()
+                .filter(|r| !deleted.contains(&r.key))
+                // pending 覆盖的行由 overlay 版本顶替（Update/Insert 都已
+                // 含全字段；旧存储版本不能同时出现——key 冲突双行）
+                .filter(|r| {
+                    !pending_rows
+                        .iter()
+                        .any(|p| p.key == r.key)
+                })
+                .collect();
+            rows.extend(pending_rows);
+            // schema 面与下方 target_fields 逻辑一致（投影子集或全字段）。
+            // overlay 行是"进行中"数据：pending Insert 缺列 = NULL（V3 短行
+            // 语义），schema 侧必须全列 nullable——PK 列声明 non-nullable 会
+            // 在 rows_to_record_batch 的 Arrow 校验上炸（"declared as
+            // non-nullable but contains null values"，s3b 测试实锚）。
+            let projected: Option<Vec<FieldDef>> = projection.and_then(|idx| {
+                if idx.is_empty() {
+                    return None;
+                }
+                let f: Vec<FieldDef> = idx
+                    .iter()
+                    .filter_map(|&i| provider.visible_fields.get(i).cloned())
+                    .collect();
+                if f.len() == idx.len() { Some(f) } else { None }
+            });
+            let (target_fields, schema, mem_projection): (
+                &[FieldDef],
+                SchemaRef,
+                Option<&Vec<usize>>,
+            ) = match &projected {
+                Some(fields) => (fields.as_slice(), nullable_schema(fields), None),
+                None => (
+                    provider.visible_fields.as_slice(),
+                    nullable_schema(provider.visible_fields.as_slice()),
+                    projection,
+                ),
+            };
+            let _ = target_fields;
+            let batch = rows_to_record_batch(&rows, target_fields).map_err(|e| {
+                DataFusionError::External(format!("Arrow conversion failed: {e}").into())
+            })?;
+            let mem_table = MemTable::try_new(schema, vec![vec![batch]])?;
+            // 谓词不声明精确（DF 保留 FilterExec 过滤 pending 行——未下推）
+            return mem_table.scan(state, mem_projection, &[], limit).await;
+        }
+    }
     // 投影子集（仅 Some 非空才下推；None/Some([]) 交 MemTable）。
     // 索引针对 schema()（= visible_fields），映射必须用 visible_fields。
     let projected: Option<Vec<FieldDef>> = projection.and_then(|idx| {
@@ -315,4 +380,20 @@ pub(crate) async fn scan_impl(
 fn pk_ordering_column(provider: &PksTableProvider) -> Option<String> {
     let pk = provider.visible_fields.iter().find(|f| f.primary_key)?;
     Some(pk.name.clone())
+}
+
+/// plan64 切片3b：事务 overlay 路径的全 nullable schema（进行中数据缺列
+/// = NULL；fields_to_schema 会按 FieldDef.nullable 声明 PK 列 non-null）。
+fn nullable_schema(fields: &[FieldDef]) -> SchemaRef {
+    let arrow_fields: Vec<datafusion::arrow::datatypes::Field> = fields
+        .iter()
+        .map(|f| {
+            datafusion::arrow::datatypes::Field::new(
+                &f.name,
+                crate::datafusion::arrow_conv::field_type_to_arrow(&f.field_type),
+                true,
+            )
+        })
+        .collect();
+    std::sync::Arc::new(Schema::new(arrow_fields))
 }

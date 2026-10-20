@@ -171,6 +171,8 @@ impl PksDb {
 
         // 删除 storage 中的表
         self.storage.drop_table(table)?;
+        // plan64 切片5：级联清理统计（ANALYZE 快照；残留无害但整洁）
+        self.remove_table_stats(table);
         // 删除内存中的 entity 和 relation
         crate::entity::remove_entity(&self.entity_graph, &self.relation_graph, table);
         self.remove_table_handle(table);

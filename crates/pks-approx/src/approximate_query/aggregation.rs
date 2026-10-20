@@ -73,19 +73,26 @@ fn zero_result(confidence: f64, total_size: usize) -> ApproxResult {
     }
 }
 
-struct HyperLogLog {
+/// plan64 切片5b：HyperLogLog 转 pub——engine 的 ANALYZE 大表 distinct 近似
+/// 消费（同一实现单一事实源；JSON 值入口保留，另加 u64 hash 入口）。
+pub struct HyperLogLog {
     registers: Vec<u8>,
 }
 
 impl HyperLogLog {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             registers: vec![0; HLL_REGISTER_COUNT],
         }
     }
 
-    fn insert(&mut self, value: &serde_json::Value) {
+    pub fn insert(&mut self, value: &serde_json::Value) {
         let hash = hash_json_value(value);
+        self.insert_hash(hash);
+    }
+
+    /// 直接喂预哈希值（engine 侧 CompactValue 域：serde_json 序列化后哈希）。
+    pub fn insert_hash(&mut self, hash: u64) {
         let idx = (hash >> (64 - HLL_PRECISION)) as usize;
         let remaining = hash << HLL_PRECISION;
         let rank = (remaining.leading_zeros() + 1).min(64 - HLL_PRECISION as u32 + 1) as u8;
@@ -96,7 +103,7 @@ impl HyperLogLog {
         }
     }
 
-    fn estimate(&self) -> f64 {
+    pub fn estimate(&self) -> f64 {
         let m = HLL_REGISTER_COUNT as f64;
         let sum: f64 = self.registers.iter().map(|&r| 2f64.powi(-(r as i32))).sum();
         let raw = HLL_ALPHA * m * m / sum;
@@ -107,6 +114,12 @@ impl HyperLogLog {
         } else {
             raw
         }
+    }
+}
+
+impl Default for HyperLogLog {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

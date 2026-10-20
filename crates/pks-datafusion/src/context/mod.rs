@@ -49,11 +49,26 @@ pub struct PksSessionContext {
     views: Arc<dashmap::DashMap<String, String>>,
     /// 视图是否已在本会话重注册（一次性守卫，避免每次查询重复注册）。
     views_bootstrapped: Arc<AtomicBool>,
+    /// plan64 切片5：ANALYZE 统计注册表（`PksDb.table_stats` Arc 共享）——
+    /// PksTableProvider::with_stats 传入，statistics() 列级填充源。
+    table_stats: Arc<crate::engine::table_stats::TableStatsMap>,
+    /// 序列注册表（`PksDb.sequences` Arc 共享，BATCH-93）：会话每 SQL 前
+    /// 把序列注册进 DF catalog（PG 语义：序列是可查询关系，视图可基于序列
+    /// 创建——updatable_views.slt ro_view19 实锚）。
+    sequences: Arc<dashmap::DashMap<String, crate::engine::sequence::SequenceDef>>,
+    /// plan64 切片3b（JOIN 读己写）：executor 句柄（provider scan 取事务
+    /// pending 行用）。与 router 共享同一 PksDb 的 executor。
+    executor: Option<Arc<pks_executor::DsqpExecutor>>,
+    /// 会话级活跃事务 id 通道：router BEGIN/COMMIT/ROLLBACK 时填/清，
+    /// provider scan 据此把本事务 pending 写合并进 DF 读路径（overlay）。
+    /// 共享 Arc 形态（provider 闭包捕获需要 'static 句柄）。
+    txn_overlay: Arc<parking_lot::RwLock<Option<String>>>,
 }
 
 mod ctor;
 pub use ctor::*;
 mod information_schema_ext;
+mod view_updatable;
 mod pg_catalog_ext;
 mod external;
 mod external_lifecycle;

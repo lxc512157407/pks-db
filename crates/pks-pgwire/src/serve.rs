@@ -17,6 +17,11 @@ pub struct PgWireConfig {
     pub api_key: Option<Arc<str>>,
     /// 单查询返回行数上限（内存保护；超出静默截断，psql 端显示 SELECT n）。
     pub max_rows: usize,
+    /// 最大并发连接数（plan64 切片6B：内存保护——每连接一份 handlers/ctx，
+    /// 无界 accept 可被连接风暴压垮）。达到上限即立即关闭新连接（PG 对齐：
+    /// "sorry, too many clients already"）。`None` 时回退 `PKS_MAX_CONNECTIONS`
+    /// 环境变量，再缺省 200。0 = 无限制（不建议）。
+    pub max_connections: Option<usize>,
 }
 
 impl Default for PgWireConfig {
@@ -25,6 +30,7 @@ impl Default for PgWireConfig {
             addr: "127.0.0.1:7432".to_string(),
             api_key: None,
             max_rows: 10_000,
+            max_connections: None,
         }
     }
 }
@@ -35,6 +41,18 @@ impl PgWireConfig {
         self.api_key
             .clone()
             .or_else(|| std::env::var("PKS_SERVER_API_KEY").ok().map(Arc::from))
+    }
+
+    /// 解析生效的最大连接数：显式配置 > `PKS_MAX_CONNECTIONS` 环境变量 > 200。
+    /// 0 = 无限制。
+    fn effective_max_connections(&self) -> usize {
+        self.max_connections
+            .or_else(|| {
+                std::env::var("PKS_MAX_CONNECTIONS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+            })
+            .unwrap_or(200)
     }
 }
 
@@ -58,6 +76,7 @@ mod tests {
             addr: "127.0.0.1:7432".to_string(),
             api_key: Some(Arc::from("explicit_key")),
             max_rows: 100,
+            max_connections: None,
         };
 
         let key = cfg.effective_api_key();
@@ -71,6 +90,7 @@ mod tests {
             addr: "127.0.0.1:7432".to_string(),
             api_key: None,
             max_rows: 100,
+            max_connections: None,
         };
 
         // 注意：此测试依赖环境变量，运行时会读取实际环境
@@ -85,6 +105,7 @@ mod tests {
             addr: "0.0.0.0:9999".to_string(),
             api_key: Some(Arc::from("clone_test")),
             max_rows: 5000,
+            max_connections: None,
         };
 
         let cloned = cfg.clone();
@@ -123,6 +144,18 @@ pub async fn serve_listener(db: Arc<PksDb>, cfg: &PgWireConfig, listener: TcpLis
     }
     tracing::info!(addr = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(), "PG wire server listening");
 
+    // plan64 切片6B：连接数闸门——活跃连接计数（Guard Drop 自动减）。达到
+    // 上限立即 shutdown 新 socket（不 spawn handler，客户端读到连接重置；
+    // PG 同款语义 "too many clients"）。0 = 无限制。
+    let max_conn = cfg.effective_max_connections();
+    let live_conns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct ConnGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for ConnGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        }
+    }
+
     loop {
         let (socket, peer) = match listener.accept().await {
             Ok(v) => v,
@@ -131,6 +164,18 @@ pub async fn serve_listener(db: Arc<PksDb>, cfg: &PgWireConfig, listener: TcpLis
                 tracing::warn!(error = %e, "PG wire accept failed");
                 continue;
             }
+        };
+        if max_conn != 0 {
+            let live = live_conns.load(std::sync::atomic::Ordering::Acquire);
+            if live >= max_conn {
+                tracing::warn!(peer = %peer, live, max_conn, "PG wire connection limit reached, dropping new connection");
+                drop(socket);
+                continue;
+            }
+        }
+        let _guard = {
+            live_conns.fetch_add(1, std::sync::atomic::Ordering::Release);
+            ConnGuard(std::sync::Arc::clone(&live_conns))
         };
         // G-17 pgwire v2：每连接独立 handlers（连接级 PksSessionContext +
         // PksSqlRouter）——事务命令（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 族）的

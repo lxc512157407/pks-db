@@ -52,6 +52,34 @@ impl DsqpExecutor {
 
     /// 实际执行链：预处理 → 路由 → 后置（不含埋点）
     pub(crate) fn execute_dispatch(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // plan64 切片6c（只读副本形态）：read_only 置位时拒绝全部写/事务/
+        // 管理面——只读副本的契约是"数据面可读、零变更"（含无 Begin——
+        // 只读事务在 SQL 门由 router 侧空事务承接，DSQP 面直接拒）。
+        // 放行 = is_write_op 之外的读面 + 观测（Metrics/Explain/status 族）。
+        if self.read_only.load(std::sync::atomic::Ordering::Acquire)
+            && (super::is_write_op(&req.operation)
+                || matches!(
+                    req.operation,
+                    DsqpOperation::Begin
+                        | DsqpOperation::Commit
+                        | DsqpOperation::Rollback
+                        | DsqpOperation::Savepoint
+                        | DsqpOperation::RollbackToSavepoint
+                        | DsqpOperation::ReleaseSavepoint
+                        | DsqpOperation::Saga
+                        | DsqpOperation::Pipeline
+                        | DsqpOperation::Actuate
+                        | DsqpOperation::Call
+                        | DsqpOperation::Admin
+                ))
+        {
+            return Err(crate::error::PksError::ValidationError(
+                pks_common::i18n::msg(
+                    "this replica is read-only (opened with open_readonly); write/transaction/admin operations are rejected",
+                    &[],
+                ),
+            ));
+        }
         validate_request(req, self.max_limit)?;
 
         // v1.6 S4：response_format 载荷协商校验（None|"json"|"arrow"；非法值拒）。

@@ -8,6 +8,9 @@ publish = false
 [dependencies]
 pks-common = { path = "../pks-common" }
 pks-engine = { path = "../pks-engine" }
+# plan64 切片3b：JOIN 读己写——provider scan 经 DsqpExecutor::txn_pending_rows
+# 合并事务 pending 行（executor 不反向依赖本 crate，无环）。
+pks-executor = { path = "../pks-executor" }
 # fail-rs 故障注入（仅 failpoints feature；与 pks-storage/pks-engine 同款门控，R21）
 fail = { version = "0.5", optional = true }
 pks-storage = { path = "../pks-storage" }
@@ -79,6 +82,11 @@ sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat"
 # 含 datafusion-integration 兜底：根包 crypto-gm 的 "pks-datafusion/crypto-gm" 转发会
 # 隐式激活本 crate，若无此兜底，default-features=false 下源码 use datafusion:: 全线编译失败
 crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm", "datafusion-integration"]
+# plan64 切片4（SQL↔VectorSearch 桥）：转发 executor/engine 的向量 feature——
+# 根包 default 已开（vector-search = … pks-engine/vector-search），但 pks-datafusion
+# 单独编译/测试（-p pks-datafusion）时 feature 不传递，VectorSearch dispatch 落
+# "not yet implemented"。KNN 转译层（router 侧）需要此 feature 下的可观测形态。
+vector-search = ["pks-engine/vector-search"]
 
 [dev-dependencies]
 # router 属性测试（plan41 §11.18 proptest 扩面）：转写幂等性/路由不变式

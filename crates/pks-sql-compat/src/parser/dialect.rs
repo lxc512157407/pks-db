@@ -24,6 +24,14 @@ impl Dialect for PksDialect {
         true
     }
 
+    /// 开启 `LISTEN`/`UNLISTEN`/`NOTIFY` 解析（plan64 收尾批，PG 兼容）。
+    /// SQL 语义挂 ObserverSystem 订阅线：LISTEN 建 push 订阅（通道名即
+    /// 订阅键，客户端经 `/dsqp/events/{id}` SSE 拉取）；NOTIFY 向通道投递
+    /// 变更事件（data.payload 携带载荷）。
+    fn supports_listen_notify(&self) -> bool {
+        true
+    }
+
     /// 开启 DuckDB `ORDER BY ALL` / `GROUP BY ALL` 语法（2026-09-13，全库 sweep
     /// 出账 `No field named all` 185 条）。PG 方言默认关——开启后 ALL 进
     /// `OrderByKind::All` AST（不再误解析成列引用），由 [`rewrite_order_by_all`]

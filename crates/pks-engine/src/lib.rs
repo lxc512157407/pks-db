@@ -28,6 +28,9 @@ pub mod executor {
     pub use pks_executor::*;
     #[cfg(feature = "distributed")]
     pub use pks_executor::init_distributed_hlc;
+    /// plan64 切片3b：工作集类型面（TxnWorkspace/PendingWrite）跨 crate 导出，
+    /// 供 pks-datafusion 的事务 overlay 消费。
+    pub use pks_executor::write_buffer;
 }
 pub mod execution {
     pub use pks_executor::execution::*;
@@ -138,6 +141,8 @@ mod config_holder;
 mod table_handles;
 pub mod alter;
 pub mod sequence;
+/// plan64 切片5：ANALYZE 表级/列级统计注册表（table_stats.json 持久化）。
+pub mod table_stats;
 pub mod learner;
 pub use learner::{NoopUnifiedLearner, TableStatsSnapshot, UnifiedLearner};
 /// plan45 S4a：全局内存仲裁记账骨架（零降级，只可观测；S4b/c 分期接降级）。
@@ -193,6 +198,9 @@ pub struct PksDb {
     /// SEQUENCE 注册表（#9 可编程性分期子项）：序列名 → 定义。
     /// 与 views 同属 schema 元数据，落 `sequences.json`，受 schema_lock 保护。
     pub sequences: Arc<dashmap::DashMap<String, crate::sequence::SequenceDef>>,
+    /// 表级/列级统计（plan64 切片5：ANALYZE 语句）。ANALYZE 时点快照，
+    /// 落 `table_stats.json`；消费方 = DF provider statistics() 列级填充。
+    pub table_stats: Arc<crate::table_stats::TableStatsMap>,
     /// 关系图实例（实例级隔离，Plan 4 P4.R1：替代全局 RELATION_GRAPH）
     ///
     /// 与 entity_graph 同源，由 PksDb 持有共享 Arc，所有衍生 executor 注入同一份引用。

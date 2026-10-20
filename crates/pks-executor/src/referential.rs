@@ -48,7 +48,7 @@ impl DsqpExecutor {
     /// `parent_rows`：本批将被删除的父行。任何 `Restrict`/`NoAction` 违例返回
     /// `Err`（整个 DELETE 被拒绝）；`Cascade`/`SetNull`/`SetDefault` 的子行
     /// 修正在此直接执行。
-    pub(crate) fn enforce_referential_actions_on_delete(
+    pub fn enforce_referential_actions_on_delete(
         &self,
         parent_table: &str,
         parent_rows: &[Row],
@@ -157,7 +157,7 @@ impl DsqpExecutor {
     /// `Restrict`/`NoAction` 违例返回 `Err`：父行更新已写入，无法原子回滚——
     /// 与既有 UPDATE 路径「约束错误中断、已写行为不回退」的边界一致（自动
     /// 提交语句级）；显式事务由外层 ROLLBACK 收口。
-    pub(crate) fn enforce_referential_actions_on_update(
+    pub fn enforce_referential_actions_on_update(
         &self,
         parent_table: &str,
         changed_rows: &[(HashMap<String, Value>, HashMap<String, Value>)],
@@ -263,7 +263,7 @@ impl DsqpExecutor {
 
     /// 是否有任何表的 FK 引用 `table`（父表侧动作的快速门槛：无人引用时
     /// DELETE/UPDATE 无需任何参照动作处理，零扫描）。
-    pub(crate) fn is_referenced_by_any(&self, table: &str) -> bool {
+    pub fn is_referenced_by_any(&self, table: &str) -> bool {
         self.entity_graph.iter().any(|entry| {
             entry
                 .value()
@@ -411,7 +411,7 @@ impl DsqpExecutor {
 }
 
 /// 行 → 完整值 map（field → JSON value）。与 `select_core.rs` 约束口径一致。
-pub(crate) fn row_to_value_map(row: &Row) -> HashMap<String, Value> {
+pub fn row_to_value_map(row: &Row) -> HashMap<String, Value> {
     row.iter()
         .map(|(n, v)| (n.to_string(), v.to_json_value()))
         .collect()

@@ -46,6 +46,8 @@ impl PksSessionContext {
         // 注册日期函数
         ctx.register_udf(create_now_udf().expect("now_udf"));
         ctx.register_udf(create_current_date_udf().expect("current_date_udf"));
+        // plan64 日期批续：PG isfinite（±infinity 哨兵判定，date/timestamp）
+        ctx.register_udf(create_isfinite_udf().expect("isfinite_udf"));
         ctx.register_udf(create_date_add_udf().expect("date_add_udf"));
         ctx.register_udf(create_date_sub_udf().expect("date_sub_udf"));
         ctx.register_udf(create_date_format_udf().expect("date_format_udf"));
@@ -371,6 +373,20 @@ impl PksSessionContext {
         ctx.register_udf(create_get_lock_udf().expect("get_lock_udf"));
         ctx.register_udf(create_release_lock_udf().expect("release_lock_udf"));
         ctx.register_udf(create_extractvalue_udf().expect("extractvalue_udf"));
+        // PG 咨询锁族（plan64 收尾批）：与 GET_LOCK 同一进程级锁表，函数名/
+        // 键形态对齐 PG（bigint 单键 / int,int 双键）。简化为非阻塞 try 语义
+        //（返回 1/0），真实阻塞见 lock_functions.rs 文件头声明。
+        ctx.register_udf(crate::sql_compat::math_functions::pg_advisory_lock_udf());
+        ctx.register_udf(crate::sql_compat::math_functions::pg_try_advisory_lock_udf());
+        ctx.register_udf(crate::sql_compat::math_functions::pg_advisory_unlock_udf());
+        ctx.register_udf(crate::sql_compat::math_functions::pg_advisory_is_locked_udf());
+        // BATCH-95：PG 输入校验函数族（pg-regress 210 query 站点）。
+        // is_valid = 标量布尔；error_info = 4 列 SRF（UDTF，常量入参）。
+        ctx.register_udf(crate::sql_compat::math_functions::pg_input_is_valid_udf());
+        ctx.register_udtf(
+            "pg_input_error_info",
+            crate::sql_compat::math_functions::pg_input_error_info_udtf(),
+        );
 
         // pgvector SQL 面（plan60 §9.3.7 → §9.3.8，2026-10-08）：`::vector`
         // 家族 cast 与 `<=>`/`<->` 由 df_vectorop 改写为下列 UDF 调用。

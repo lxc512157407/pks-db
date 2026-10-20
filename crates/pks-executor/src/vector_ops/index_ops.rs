@@ -44,11 +44,56 @@ impl DsqpExecutor {
         table: &str,
         batch_refs: &[(i64, HashMap<String, Value>)],
     ) -> PksResult<()> {
+        // plan64 切片4：schema 声明的具名 VECTOR 列清单（行存 SQL INSERT 的
+        // `embedding VECTOR(3)` 列此前不进索引——`$vector` 前缀判定只覆盖
+        // DSQP 数据湖形态，探针实锚 VectorSearch rows=0）。store 键 = 列名，
+        // 与列存 index_columnar_vectors 的 `table::col` 键规则对齐（vector_field
+        // 参数同名解析）。
+        let schema_vector_columns: Vec<String> = self
+            .get_entity(table)
+            .map(|e| {
+                e.fields
+                    .iter()
+                    .filter(
+                        |f| matches!(f.field_type, crate::entity::FieldType::Vector { .. }),
+                    )
+                    .map(|f| f.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        // plan64 切片4c（度量面）：pgvector `CREATE INDEX USING hnsw (col <ops>)`
+        // 登记的 ops_class → store 距离度量（建 store 时生效——首个 INSERT
+        // 建 store 前索引 DDL 已登记则按声明建；DDL 后于首批写入时，重建
+        // 钩子（TransQL 漂移/崩溃恢复）按同声明重建）。未声明 = Cosine 默认。
+        let declared_metric = |col: &str| -> crate::storage::vector::DistanceMetric {
+            use crate::storage::vector::DistanceMetric;
+            let ops_class: Option<String> = self.get_entity(table).and_then(|e| {
+                e.indexes
+                    .values()
+                    .find(|ix| {
+                        ix.using.as_deref().is_some_and(|m| m == "hnsw" || m == "ivfflat")
+                            && matches!(
+                                ix.keys.first(),
+                                Some(crate::entity::IndexKeyPart::Column(c)) if c == col
+                            )
+                    })
+                    .and_then(|ix| ix.with_options.get("ops_class").cloned())
+            });
+            ops_class
+                .map(|ops| match ops.as_str() {
+                    "vector_l2_ops" => DistanceMetric::L2,
+                    "vector_ip_ops" => DistanceMetric::InnerProduct,
+                    _ => DistanceMetric::Cosine,
+                })
+                .unwrap_or(DistanceMetric::Cosine)
+        };
         // 第一遍（无锁）：按字段分组提取 (key, vector, meta)——提取逻辑与逐条版同源
         let mut groups: HashMap<String, Vec<(i64, Vec<f32>, Option<String>)>> = HashMap::new();
         for (key, data) in batch_refs {
             for field_name in data.keys() {
-                if field_name == "$vector" || field_name.starts_with("$vector_") {
+                let is_system = field_name == "$vector" || field_name.starts_with("$vector_");
+                let is_schema_column = schema_vector_columns.iter().any(|c| c == field_name);
+                if is_system || is_schema_column {
                     if let Some((vector, meta)) =
                         Self::extract_vector_with_meta(data, field_name)?
                     {
@@ -72,9 +117,14 @@ impl DsqpExecutor {
         for (field_name, items) in groups {
             let dim = items[0].1.len();
             let store_key = Self::vector_store_key(table, Some(&field_name));
+            let metric = declared_metric(&field_name);
             let store = stores
                 .entry(store_key)
-                .or_insert_with(|| Arc::new(PLMutex::new(VectorStore::new_featured(dim))));
+                .or_insert_with(move || {
+                    Arc::new(PLMutex::new(VectorStore::new_featured_with_metric(
+                        dim, metric,
+                    )))
+                });
             let mut s = store.lock();
             let expected = s.dim();
             for (key, vector, meta) in items {
@@ -155,6 +205,26 @@ impl DsqpExecutor {
         let vector_val = match data.get(field_name) {
             Some(v) => v,
             None => return Ok(None),
+        };
+        // plan64 切片4：SQL INSERT 的 VECTOR 列值是 pgvector 文本字面量形态
+        // `'[1,2,3]'`（translator 把字符串字面量原样传行存，探针实锚
+        // String("[0, 0, 0]")）；DSQP 数据湖形态是 JSON 数组。两形态都解析。
+        let parsed_owned: Option<Value>;
+        let vector_val = match vector_val.as_array() {
+            Some(_) => vector_val,
+            None => {
+                let s = match vector_val.as_str() {
+                    Some(s) => s,
+                    None => return Ok(None),
+                };
+                match serde_json::from_str::<Value>(s.trim()) {
+                    Ok(v @ Value::Array(_)) => {
+                        parsed_owned = Some(v);
+                        parsed_owned.as_ref().expect("just assigned")
+                    }
+                    _ => return Ok(None),
+                }
+            }
         };
         let vector: Vec<f32> = match vector_val.as_array() {
             Some(arr) => arr

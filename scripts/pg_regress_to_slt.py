@@ -91,29 +91,75 @@ def parse_expected(out_path: Path) -> dict[str, tuple[bool, list[str] | None]]:
     text = out_path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
     mapping: dict[str, tuple[bool, list[str] | None]] = {}
+    # 重复语句文本登记（plan64 日期批 2026-10-20 实锤修复）：同文本语句在
+    # expected 里出现多次（date.slt 三段 `SELECT date '01/02/03'` 跨
+    # datestyle 段各自期望不同）——dict 覆盖语义会让后段值覆盖前段，转换
+    # 出的 SLT 期望与 PG 原始 expected 矛盾（v 实测三段全拍平成 dmy 值）。
+    # 修法：首次出现登记期望；重复出现把 key 标记为"不可校验"（None），
+    # convert 侧降级 statement ok（诚实不校验优于错值校验）。
+    seen_dup: set[str] = set()
+    conflict_dropped: set[str] = set()
+    # 重复出现语句的后续期望值收集（plan64 日期批二修：值全同保留可校验）
+    dup_values: dict[str, list[tuple[bool, list[str] | None]]] = {}
     i = 0
     n = len(lines)
     while i < n:
         line = lines[i]
-        # 语句回显检测：非空、不以 ERROR/WARNING/LINE/NOTE/CONTEXT/白空格开头
+        # 语句回显检测：非空、不以 ERROR/WARNING/LINE/NOTE/CONTEXT/HINT/白空格开头
+        # （HINT 前缀漏拦的实证：date.out:107 的 HINT 行被当语句开头吞掉下一行
+        # 真语句——首个 `SELECT date '01/02/03'` 并进 HINT key，ymd 段期望
+        # 被挂错键，干净的 dmy 段键值上位=拍平根因，plan64 日期批实锤）
         if (
             line
-            and not line.startswith(("ERROR:", "WARNING:", "LINE ", "NOTE:", "CONTEXT:", " "))
+            and not line.startswith(("ERROR:", "WARNING:", "LINE ", "NOTE:", "CONTEXT:", "HINT:", " ", "\t"))
             and not ROWCOUNT_RE.match(line.strip())
             and not line.startswith("--")
         ):
             # 收集完整语句回显（到分号结尾）
+            # 行中注释防护（plan64 日期批三修）：`SET ...;  -- comment` 的
+            # 行尾注释让 rstrip().endswith(";") 恒 False——回显吞行跨过
+            # 真语句边界，把下一语句并进 SET 键（date.out:73 实锤吞掉
+            # 首个 `SELECT date 'January 8, 1999'`）。剥行尾注释后再判。
+            def _ends_stmt(s: str) -> bool:
+                code = s
+                # 简易剥注释：只处理无引号内 "--" 的常见形态（语句回显行
+                # 出现引号内 -- 的概率为零——psql 回显的是已提交 SQL 文本，
+                # 引号内 -- 属于字符串常量，语句本身仍以 ; 结尾在注释前）
+                if "--" in code:
+                    # 引号感知：引号外的 -- 才是注释
+                    in_q = False
+                    for pos, ch in enumerate(code):
+                        if ch == "'":
+                            in_q = not in_q
+                        elif ch == "-" and not in_q and code[pos:pos + 2] == "--":
+                            code = code[:pos]
+                            break
+                return code.rstrip().endswith(";")
             echo_lines = [line]
             stmt_text = line
-            while not stmt_text.rstrip().endswith(";") and i + 1 < n:
+            while not _ends_stmt(stmt_text) and i + 1 < n:
                 i += 1
                 echo_lines.append(lines[i])
                 stmt_text += "\n" + lines[i]
             key = norm(stmt_text)
             i += 1
+            # 重复出现检测：首次登记不覆盖；重复出现把该次期望收进
+            # dup_values（终段按"值是否互相矛盾"决定降级与否）
+            is_dup = bool(key) and key in mapping
+            if is_dup:
+                seen_dup.add(key)
             # 期望块首行
             if i < n and lines[i].startswith("ERROR:"):
-                mapping[key] = (True, None)
+                if is_dup:
+                    dup_values.setdefault(key, []).append((True, None))
+                else:
+                    mapping[key] = (True, None)
+            elif i < n and _ends_stmt(lines[i]):
+                # 下一行已是新语句回显（分号结尾）：本语句无期望块
+                # （INSERT/SET/UPDATE 等无 psql 输出）——不登记，让 convert
+                # 按无期望处理（statement ok）。此前会把下条语句吞成空 rows
+                # 登记 (False, [])→错转 query 校验空结果（plan64 日期批四修）。
+                pass
             else:
                 # 结果块：表头行（可无）+ 分隔线（---+---）+ 数据行
                 rows: list[str] = []
@@ -142,6 +188,14 @@ def parse_expected(out_path: Path) -> dict[str, tuple[bool, list[str] | None]]:
                     if l.startswith("ERROR:"):
                         clean = False
                         break
+                    # 下一语句回显终止（plan64 日期批四修）：无期望块的语句
+                    # （SET 等无 psql 输出）之后，紧随的下一条语句回显行会被
+                    # `^\S.*$` 当数据行吞掉（RESULT_LINE_RE 匹配一切非空白
+                    # 行——date.out:74 'SET datestyle TO ymd;' 吞掉 75 行
+                    # `SELECT date 'January 8, 1999'` 实锤）。语句回显特征 =
+                    # 以分号结尾的行（数据行从不带分号）。
+                    if l.rstrip().endswith(";"):
+                        break
                     # 数据行：允许 | 分列或整行单值；不允许制表对齐续行
                     vals = [v.strip() for v in l.split("|")] if "|" in l else [l.strip()]
                     if all(RESULT_LINE_RE.match(v) or v == "" for v in vals):
@@ -151,9 +205,28 @@ def parse_expected(out_path: Path) -> dict[str, tuple[bool, list[str] | None]]:
                     j += 1
                 if key and key not in mapping:
                     mapping[key] = (False, rows if clean else None)
+                elif is_dup:
+                    dup_values.setdefault(key, []).append(
+                        (False, rows if clean else None)
+                    )
                 i = j
                 continue
         i += 1
+    # 重复语句处置（plan64 日期批二修）：值全同的重复出现无害（首份期望
+    # 对所有段都成立）——保留可校验；只有期望互相矛盾（error/success 混排
+    # 或结果行不同）才降级不可校验（诚实不校验优于错值校验）。
+    for k in seen_dup:
+        first = mapping.get(k)
+        if first is None:
+            mapping[k] = (False, None)
+            continue
+        conflict = False
+        for (e, r) in dup_values.get(k, []):
+            if e != first[0] or r != first[1]:
+                conflict = True
+                break
+        if conflict:
+            mapping[k] = (False, None)
     return mapping
 
 

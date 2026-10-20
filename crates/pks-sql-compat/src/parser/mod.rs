@@ -15,6 +15,7 @@ pub mod rewrite_frame_exclude;
 pub mod rewrite_match_against;
 pub mod rewrite_mode_within_group;
 pub mod rewrite_numeric_special;
+pub mod rewrite_temporal_special;
 pub mod rewrite_mysql;
 pub mod rewrite_partition;
 pub mod rewrite_pgvector_ops;
@@ -28,6 +29,7 @@ pub use rewrite_frame_exclude::*;
 pub use rewrite_match_against::*;
 pub use rewrite_mode_within_group::*;
 pub use rewrite_numeric_special::*;
+pub use rewrite_temporal_special::*;
 pub use rewrite_mysql::*;
 pub use rewrite_partition::*;
 pub use rewrite_pgvector_ops::*;
@@ -743,6 +745,58 @@ mod mysql_dialect_rewrite_tests {
     }
 
     #[test]
+    fn time_literal_full_timestamp_extracts_time_part() {
+        // plan64 时钟三刀：PG 语义 TIME '完整时间戳' = 取时间部分
+        // （time.slt:128-136 实锚，EXTRACT 族 8 条）
+        let out = rw(
+            "SELECT EXTRACT(MICROSECOND FROM TIME '2020-05-26 13:30:25.575401')",
+        );
+        assert!(
+            out.contains("arrow_cast('13:30:25.575401', 'Time64(Microsecond)')"),
+            "完整时间戳须截取时间部分: {out}"
+        );
+        // 纯时间段零扰动
+        let plain = rw("SELECT TIME '13:30:25'");
+        assert!(
+            plain.contains("arrow_cast('13:30:25', 'Time64(Microsecond)')"),
+            "纯时间段原样: {plain}"
+        );
+        // T 分隔形态
+        let iso = rw("SELECT TIME '2020-05-26T08:05:00'");
+        assert!(
+            iso.contains("arrow_cast('08:05:00', 'Time64(Microsecond)')"),
+            "T 分隔同样截取: {iso}"
+        );
+        // 非 HH:MM 形态（垃圾文本）原样交下游报错
+        let junk = rw("SELECT TIME 'not-a-time'");
+        assert!(
+            junk.contains("arrow_cast('not-a-time', 'Time64(Microsecond)')"),
+            "垃圾文本不截取: {junk}"
+        );
+    }
+
+    #[test]
+    fn time_literal_horology_compact_forms_normalized() {
+        // plan64 horology 批：紧凑 HHMMSS[.f] / T 前缀 / 尾部偏移
+        // （horology.slt `time without time zone '040506.789+08'` 族实锚）
+        for (src, expect) in [
+            ("040506.789", "04:05:06.789"),
+            ("T040506.07", "04:05:06.07"),
+            ("040506.789+08", "04:05:06.789"),
+            ("T04:05:06-08", "04:05:06"),
+            ("T0405", "04:05"),
+        ] {
+            let out = rw(&format!("SELECT time without time zone '{src}'"));
+            assert!(
+                out.contains(&format!(
+                    "arrow_cast('{expect}', 'Time64(Microsecond)')"
+                )),
+                "src={src} expect={expect} got={out}"
+            );
+        }
+    }
+
+    #[test]
     fn match_against_rewrite_covers_corpus_forms() {
         use super::rewrite_match_against as ma;
         // 自然语言模式（WHERE 面补 > 0——DF 拒绝非布尔 filter 谓词）
@@ -997,3 +1051,8 @@ mod b49r_xor_tests {
         assert!(out.contains("AND (NOT (B))") && out.contains("AND (B))"), "{out}");
     }
 }
+
+
+
+
+

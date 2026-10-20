@@ -277,3 +277,84 @@ mod date_format_udf_impl {
         }
     }
 }
+
+// ── plan64 日期批续：PG isfinite（date/timestamp 无穷判定）──
+// 语料锚 date.slt:876 `isfinite('infinity'::date)=f / isfinite('today'::date)=t`。
+// 哨兵口径与 parse_pg_date_literal / insert_main ±infinity 哨兵一致：
+// date = Date32 天数 i32::MAX/MIN 邻域（chrono 域端点 262142-12-31 →
+// i32 域内且正常数据不可达）；timestamp = µs i64::MAX/MIN（写入侧哨兵）。
+#[cfg(feature = "datafusion-integration")]
+pub fn isfinite_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(isfinite_udf_impl::IsFiniteUdf::new())
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod isfinite_udf_impl {
+    use super::*;
+    use datafusion::common::{DataFusionError, Result};
+    use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
+    use datafusion::scalar::ScalarValue;
+
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    pub struct IsFiniteUdf {
+        signature: Signature,
+    }
+
+    impl IsFiniteUdf {
+        pub fn new() -> Self {
+            IsFiniteUdf {
+                // date 与 timestamp 两形态都可收（统一宽收，运行时按
+                // ScalarValue 变体分派）；interval 形态暂不收（语料无）
+                signature: Signature::variadic_any(Volatility::Immutable),
+            }
+        }
+    }
+
+    impl ScalarUDFImpl for IsFiniteUdf {
+        fn name(&self) -> &str {
+            "isfinite"
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Boolean)
+        }
+
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+            if args.args.len() != 1 {
+                return Err(DataFusionError::Execution(
+                    "isfinite requires exactly 1 argument".into(),
+                ));
+            }
+            let sv = to_scalar_value(&args.args.into_iter().next().unwrap())?;
+            let out = match sv {
+                ScalarValue::Null => ScalarValue::Boolean(None),
+                // date 哨兵 = parse_pg_date_literal 的 ±infinity ISO 文本对应
+                // 的 Date32 天数（9999-12-31=2932896 / 0001-01-01=-719162，
+                // 1970-01-01 纪元）。改写层把 'infinity'::date 规范化为哨兵
+                // 字面量后才到本 UDF——判据必须跟哨兵值走（i32::MAX/MIN 是
+                // 写入侧 timestamp 哨兵口径，date 读侧域端点不同）。
+                ScalarValue::Date32(d) => ScalarValue::Boolean(Some(
+                    !matches!(d, Some(2_932_896) | Some(-719_162)),
+                )),
+                ScalarValue::Date64(d) => ScalarValue::Boolean(Some(
+                    !matches!(d, Some(i64::MAX) | Some(i64::MIN)),
+                )),
+                ScalarValue::TimestampSecond(t, _)
+                | ScalarValue::TimestampMillisecond(t, _)
+                | ScalarValue::TimestampMicrosecond(t, _)
+                | ScalarValue::TimestampNanosecond(t, _) => ScalarValue::Boolean(Some(
+                    !matches!(t, Some(i64::MAX) | Some(i64::MIN)),
+                )),
+                other => {
+                    return Err(DataFusionError::Execution(format!(
+                        "isfinite requires date/timestamp argument, got {}",
+                        other.data_type()
+                    )))
+                }
+            };
+            Ok(to_columnar_value(out))
+        }
+    }
+}

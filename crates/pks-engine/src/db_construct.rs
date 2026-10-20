@@ -120,6 +120,7 @@ impl PksDb {
             triggers: Arc::new(dashmap::DashMap::new()),
             generated_columns: Arc::new(dashmap::DashMap::new()),
             sequences: Arc::new(dashmap::DashMap::new()),
+            table_stats: Arc::new(dashmap::DashMap::new()),
             schema_lock: Arc::new(parking_lot::Mutex::new(())),
             persist_dir,
             registry,
@@ -183,6 +184,25 @@ impl PksDb {
         Ok(db)
     }
 
+    /// plan64 切片6c（只读副本形态）：只读打开持久化目录。
+    ///
+    /// 恢复面与 open_path 完全一致（catalog/索引/AUTO_ID），差别是 executor
+    /// 置 read_only 标志——dispatch 入口拒绝全部写/事务/管理操作（数据面
+    /// 只读），用于：灾备副本、分析型只读分流、生产快照诊断。SQL 门的
+    /// SELECT 路由照常（DF 读 storage），DDL/DML 在 executor 层统一拒绝。
+    pub fn open_readonly(path: &std::path::Path) -> PksResult<Self> {
+        let db = Self::open_path_lazy(path)?;
+        db.set_read_only(true);
+        Ok(db)
+    }
+
+    /// 只读标志运行期设置（`open_readonly` 内部用；单向设计——置 true 后
+    /// 无公开面改回 false，副本升级主库 = 重启进程走 open_path，防误改）。
+    pub fn set_read_only(&self, value: bool) {
+        self.executor
+            .set_read_only_flag(value);
+    }
+
     /// 从持久化目录恢复向量索引 / entity_graph / storage 表注册 / AUTO_ID。
     ///
     /// F8/F18: `open_path` 与 `open_with_config` 共用此方法，保证两条打开路径的
@@ -219,6 +239,7 @@ impl PksDb {
         // 恢复 SEQUENCE 注册表（#9 可编程性子项）：落 sequences.json，
         // 使 nextval() 跨重启不回退。
         self.load_sequences();
+        self.load_table_stats();
 
         let path = match self.persist_dir.as_ref() {
             Some(p) => p.as_path(),

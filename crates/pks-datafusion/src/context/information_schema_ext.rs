@@ -143,17 +143,34 @@ impl PksInformationSchemaProvider {
     // ────────────────── 原生面复刻 ──────────────────
 
     /// information_schema.tables（1:1 原生：枚举 catalog_list 全部表 + 自身 11 张 View）。
+    /// 视图"自动可更新"判定（views.is_updatable 与 tables.is_insertable_into
+    /// 共用口径，BATCH-93）：定义分析器在 view_updatable.rs（PG 语义镜像）。
+    fn view_auto_updatable(&self, t: &Arc<dyn datafusion::catalog::TableProvider>) -> bool {
+        let def_sql = t.get_table_definition().unwrap_or_default();
+        if def_sql.is_empty() {
+            return false;
+        }
+        let entity_graph = &self.entity_graph;
+        let base_updatable = |base: &str| entity_graph.contains_key(base);
+        super::view_updatable::analyze_view_updatability(&def_sql, &base_updatable)
+            .auto_updatable
+    }
+
     async fn build_tables(&self) -> datafusion::common::Result<Vec<RecordBatch>> {
         let schema = Arc::new(Schema::new(vec![
             Field::new("table_catalog", DataType::Utf8, false),
             Field::new("table_schema", DataType::Utf8, false),
             Field::new("table_name", DataType::Utf8, false),
             Field::new("table_type", DataType::Utf8, false),
+            // 批 B（updatable_views.slt）：PG 标准列——基表/临时表 YES；
+            // 视图按定义分析（自动可更新视图 YES）；information_schema 自表 NO。
+            Field::new("is_insertable_into", DataType::Utf8, false),
         ]));
         let mut catalogs = StringBuilder::new();
         let mut schemas = StringBuilder::new();
         let mut tables = StringBuilder::new();
         let mut types = StringBuilder::new();
+        let mut insertables = StringBuilder::new();
 
         let list = self.catalog_list()?;
         for catalog_name in list.catalog_names() {
@@ -164,11 +181,17 @@ impl PksInformationSchemaProvider {
                 }
                 let Some(s) = catalog.schema(&schema_name) else { continue };
                 for table_name in s.table_names() {
-                    let table_type = match s.table(&table_name).await? {
+                    let (table_type, insertable) = match s.table(&table_name).await? {
                         Some(t) => match t.table_type() {
-                            TableType::Base => "BASE TABLE",
-                            TableType::View => "VIEW",
-                            TableType::Temporary => "LOCAL TEMPORARY",
+                            TableType::Base => ("BASE TABLE", "YES"),
+                            TableType::Temporary => ("LOCAL TEMPORARY", "YES"),
+                            TableType::View => {
+                                if self.view_auto_updatable(&t) {
+                                    ("VIEW", "YES")
+                                } else {
+                                    ("VIEW", "NO")
+                                }
+                            }
                         },
                         None => continue,
                     };
@@ -176,6 +199,7 @@ impl PksInformationSchemaProvider {
                     schemas.append_value(&schema_name);
                     tables.append_value(&table_name);
                     types.append_value(table_type);
+                    insertables.append_value(insertable);
                 }
             }
             // 自身 11 张（原生行为：information_schema 自表列为 View 型）
@@ -184,6 +208,7 @@ impl PksInformationSchemaProvider {
                 schemas.append_value("information_schema");
                 tables.append_value(*t);
                 types.append_value("VIEW");
+                insertables.append_value("NO");
             }
         }
 
@@ -194,22 +219,31 @@ impl PksInformationSchemaProvider {
                 Arc::new(schemas.finish()),
                 Arc::new(tables.finish()),
                 Arc::new(types.finish()),
+                Arc::new(insertables.finish()),
             ],
         )?])
     }
 
-    /// information_schema.views（1:1 原生：全表枚举 + get_table_definition）。
+    /// information_schema.views（原生 4 列 + 批 B 可更新性 3 列：
+    /// is_updatable/is_insertable_into/is_trigger_updatable——updatable_views.slt 矿，
+    /// 判定器见 view_updatable.rs）。
     async fn build_views(&self) -> datafusion::common::Result<Vec<RecordBatch>> {
         let schema = Arc::new(Schema::new(vec![
             Field::new("table_catalog", DataType::Utf8, false),
             Field::new("table_schema", DataType::Utf8, false),
             Field::new("table_name", DataType::Utf8, false),
             Field::new("definition", DataType::Utf8, true),
+            Field::new("is_updatable", DataType::Utf8, false),
+            Field::new("is_insertable_into", DataType::Utf8, false),
+            Field::new("is_trigger_updatable", DataType::Utf8, false),
         ]));
         let mut catalogs = StringBuilder::new();
         let mut schemas = StringBuilder::new();
         let mut tables = StringBuilder::new();
         let mut definitions = StringBuilder::new();
+        let mut updatables = StringBuilder::new();
+        let mut insertables = StringBuilder::new();
+        let mut trigger_upds = StringBuilder::new();
 
         let list = self.catalog_list()?;
         for catalog_name in list.catalog_names() {
@@ -227,7 +261,13 @@ impl PksInformationSchemaProvider {
                     catalogs.append_value(&catalog_name);
                     schemas.append_value(&schema_name);
                     tables.append_value(&table_name);
-                    definitions.append_option(t.get_table_definition());
+                    let definition = t.get_table_definition();
+                    definitions.append_option(definition.as_deref());
+                    // 可更新性：与 tables.is_insertable_into 同口径
+                    let updatable = self.view_auto_updatable(&t);
+                    updatables.append_value(if updatable { "YES" } else { "NO" });
+                    insertables.append_value(if updatable { "YES" } else { "NO" });
+                    trigger_upds.append_value("NO");
                 }
             }
         }
@@ -239,6 +279,9 @@ impl PksInformationSchemaProvider {
                 Arc::new(schemas.finish()),
                 Arc::new(tables.finish()),
                 Arc::new(definitions.finish()),
+                Arc::new(updatables.finish()),
+                Arc::new(insertables.finish()),
+                Arc::new(trigger_upds.finish()),
             ],
         )?])
     }
@@ -261,6 +304,9 @@ impl PksInformationSchemaProvider {
             Field::new("numeric_scale", DataType::UInt64, true),
             Field::new("datetime_precision", DataType::UInt64, true),
             Field::new("interval_type", DataType::Utf8, true),
+            // 批 B：列级可更新性（updatable_views.slt 列矿）——实表恒 YES；
+            // 视图按定义分析（裸基表列 YES，表达式/系统列 NO）。
+            Field::new("is_updatable", DataType::Utf8, false),
         ]));
         let mut b = ColumnsBuilder::new(schema);
 
@@ -280,12 +326,39 @@ impl PksInformationSchemaProvider {
                         .entity_graph
                         .get(&table_name)
                         .map(|e| e.fields.iter().map(|f| (f.name.clone(), f.clone())).collect());
+                    // 批 B：视图列的可更新性——按投影序分析（裸基表列 YES，
+                    // 表达式/系统列 NO）。视图列数与 schema 列数以 schema 为准
+                    // 对齐（Wildcard 投影的分析器单 flag 展开到实际列数）。
+                    let mut view_flags: Option<Vec<bool>> = None;
+                    if t.table_type() == TableType::View {
+                        let def_sql = t.get_table_definition().unwrap_or_default();
+                        let entity_graph = &self.entity_graph;
+                        let base_updatable = |base: &str| entity_graph.contains_key(base);
+                        let r = super::view_updatable::analyze_view_updatability(
+                            &def_sql,
+                            &base_updatable,
+                        );
+                        let n_cols = t.schema().fields().len();
+                        let mut flags = r.column_flags;
+                        if r.auto_updatable && flags.len() == 1 && n_cols > 1 {
+                            // Wildcard 投影：单 flag 展开为基表列数（全 YES）
+                            let f0 = flags[0];
+                            flags = vec![f0; n_cols];
+                        }
+                        flags.resize(n_cols, false);
+                        view_flags = Some(flags);
+                    }
                     for (pos, field) in t.schema().fields().iter().enumerate() {
                         // 系统列不暴露（归属列 _pks_owner 等——hidden 列已被
                         // Arrow schema 过滤，此为第二道防线）
                         if field.name().starts_with("_pks_") {
                             continue;
                         }
+                        // 实表恒 YES；视图按投影序 flag（越界防御 NO）
+                        let is_updatable = match &view_flags {
+                            None => true,
+                            Some(flags) => flags.get(pos).copied().unwrap_or(false),
+                        };
                         b.add_column(
                             &catalog_name,
                             &schema_name,
@@ -293,6 +366,7 @@ impl PksInformationSchemaProvider {
                             pos,
                             field,
                             pks_fields.as_ref().and_then(|m| m.get(field.name())),
+                            is_updatable,
                         );
                     }
                 }
@@ -793,6 +867,7 @@ struct ColumnsBuilder {
     num_scale: UInt64Builder,
     dt_prec: UInt64Builder,
     interval_types: StringBuilder,
+    updatables: StringBuilder,
 }
 
 impl ColumnsBuilder {
@@ -814,6 +889,7 @@ impl ColumnsBuilder {
             num_scale: UInt64Builder::new(),
             dt_prec: UInt64Builder::new(),
             interval_types: StringBuilder::new(),
+            updatables: StringBuilder::new(),
         }
     }
 
@@ -826,6 +902,7 @@ impl ColumnsBuilder {
         pos: usize,
         field: &datafusion::arrow::datatypes::FieldRef,
         pks: Option<&FieldDef>,
+        is_updatable: bool,
     ) {
         self.catalogs.append_value(catalog);
         self.schemas.append_value(schema);
@@ -873,6 +950,7 @@ impl ColumnsBuilder {
             Some(it) => self.interval_types.append_value(it),
             None => self.interval_types.append_null(),
         }
+        self.updatables.append_value(if is_updatable { "YES" } else { "NO" });
     }
 
     fn finish(mut self) -> datafusion::common::Result<Vec<RecordBatch>> {
@@ -894,6 +972,7 @@ impl ColumnsBuilder {
                 Arc::new(self.num_scale.finish()),
                 Arc::new(self.dt_prec.finish()),
                 Arc::new(self.interval_types.finish()),
+                Arc::new(self.updatables.finish()),
             ],
         )?])
     }

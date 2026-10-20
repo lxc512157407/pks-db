@@ -181,26 +181,17 @@ impl PksEngine {
     }
 
     pub fn open_memory() -> EngineResult<Self> {
-        let regions = RegionManager::open_memory()?;
-        let vlog = VLogManager::open_memory()?;
-        let namespaces = Arc::new(RwLock::new(HashMap::new()));
-        Ok(Self {
-            regions,
-            vlog,
-            namespaces,
-            namespace_names: RwLock::new(HashMap::new()),
-            ns_lookup_cache: arc_swap::ArcSwap::from_pointee(HashMap::new()),
-            next_ns_id: AtomicU64::new(1),
-            point_advise_done: std::sync::atomic::AtomicBool::new(false),
-            // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
-            zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
-            zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
-            camal_cache: std::sync::OnceLock::new(),
-            // 🔴-2: compact 互斥锁初始化
-            compact_lock: std::sync::Mutex::new(()),
-            // F-1（BATCH-46）：compact↔前台写竞态屏障
-            write_barrier: std::sync::RwLock::new(()),
-        })
+        // BATCH-92：open_memory 内部切换为 ephemeral 底座（WriteBackend::Mem）。
+        // 原实现 = RegionManager::open_memory（**临时文件 + SyncPolicy::OnFlush**）——
+        // append 先写 batch_buf 缓冲、返回"将来位置"的 offset；flush 前并发读该
+        // offset 读到的是**文件里的陈旧字节**（索引 ptr 与 journal 内容错位 →
+        // read_value_at ns 校验失败 → 行静默丢失，BATCH-92 update_from 并行
+        // 测试 ~20% 丢行实锤）。ephemeral 底座 append 直写 Vec（F9 语义：
+        // 写入即对读者可见），读写一致；无临时文件/mmap/杀软扫描面，关闭即丢——
+        // 与 open_memory 的既有语义承诺（内存库，无崩溃恢复需求）一致。
+        // 差异：OnFlush 的 flush 链不再有临时文件可写——内存库本就无崩溃恢复
+        // 消费方（open_path 才有），无语义损失。
+        Self::open_ephemeral()
     }
 
     /// ephemeral 模式（Plan 42：全链纯内存，打开 µs 级）

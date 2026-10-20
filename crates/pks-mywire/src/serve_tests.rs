@@ -209,6 +209,7 @@ async fn start_server() -> (String, tokio::task::JoinHandle<()>) {
         addr: addr.clone(),
         api_key: Some(Arc::from(API_KEY)),
         max_rows: 1000,
+        max_connections: None,
     };
     let handle = tokio::spawn(async move {
         let _ = serve_listener(Arc::new(db), &cfg, listener).await;

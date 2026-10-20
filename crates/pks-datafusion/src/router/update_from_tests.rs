@@ -199,3 +199,149 @@ async fn update_from_requires_primary_key() {
     .await;
     assert!(r.is_err(), "无主键表的 UPDATE ... FROM 必须报错");
 }
+
+// ────────────────── UPDATE ... FROM 写路径约束闸门（与主路径 UPDATE 同闸门） ──────────────────
+
+/// UPDATE ... FROM 违 CHECK（合并后完整行判定）：整条语句拒绝，原值保持。
+#[tokio::test]
+async fn update_from_rejects_check_violation() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE t_ufc (id INTEGER PRIMARY KEY, v INTEGER CHECK (v > 0))")
+        .await
+        .expect("create t");
+    router
+        .execute("CREATE TABLE u_ufc (id INTEGER, delta INTEGER)")
+        .await
+        .expect("create u");
+    let storage = db.storage();
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), json!(1));
+    row.insert("v".to_string(), json!(10));
+    storage.insert("t_ufc", 1, row).expect("seed t");
+    // delta = -100 会让 v = 10 + (-100) = -90 违 CHECK (v > 0)
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), json!(1));
+    row.insert("delta".to_string(), json!(-100));
+    storage.insert("u_ufc", 1, row).expect("seed u");
+
+    let r = scope_principal(Some(super_admin()), async {
+        router
+            .execute("UPDATE t_ufc SET v = t_ufc.v + u_ufc.delta FROM u_ufc WHERE t_ufc.id = u_ufc.id")
+            .await
+    })
+    .await;
+    let err = r.expect_err("UPDATE FROM 违 CHECK 必须拒绝");
+    assert!(err.to_string().contains("CHECK"), "须报 CHECK 违例：{err}");
+    // 原值未被破坏
+    let v = t_col_of(&db, "t_ufc", 1);
+    assert_eq!(v, Some(10), "违例时原值保持");
+}
+
+/// UPDATE ... FROM 改引用键被 RESTRICT 拒绝（父表侧 ON UPDATE 参照动作）。
+#[tokio::test]
+async fn update_from_rejects_referenced_key_change() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE p_ufr (id INTEGER PRIMARY KEY, code INTEGER)")
+        .await
+        .expect("create parent");
+    router
+        .execute(
+            "CREATE TABLE c_ufr (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p_ufr(code))",
+        )
+        .await
+        .expect("create child");
+    router
+        .execute("CREATE TABLE u_ufr (id INTEGER, new_code INTEGER)")
+        .await
+        .expect("create source");
+    let storage = db.storage();
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), json!(1));
+    row.insert("code".to_string(), json!(100));
+    storage.insert("p_ufr", 1, row).expect("seed parent");
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), json!(10));
+    row.insert("pid".to_string(), json!(100));
+    storage.insert("c_ufr", 10, row).expect("seed child");
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), json!(1));
+    row.insert("new_code".to_string(), json!(999));
+    storage.insert("u_ufr", 1, row).expect("seed source");
+
+    let r = scope_principal(Some(super_admin()), async {
+        router
+            .execute("UPDATE p_ufr SET code = u_ufr.new_code FROM u_ufr WHERE p_ufr.id = u_ufr.id")
+            .await
+    })
+    .await;
+    let err = r.expect_err("UPDATE FROM 改被引用键必须被拒");
+    assert!(
+        err.to_string().contains("FOREIGN KEY"),
+        "须报 FK 参照违例：{err}"
+    );
+    let code = t_col_of(&db, "p_ufr", 1);
+    assert_eq!(code, Some(100), "父行 code 未被改");
+}
+
+/// UPDATE ... FROM 合法路径回归（防闸门误伤）。
+#[tokio::test]
+async fn update_from_valid_path_still_works_with_constraint() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE t_ufok (id INTEGER PRIMARY KEY, v INTEGER CHECK (v > 0))")
+        .await
+        .expect("create t");
+    router
+        .execute("CREATE TABLE u_ufok (id INTEGER, delta INTEGER)")
+        .await
+        .expect("create u");
+    let storage = db.storage();
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), json!(1));
+    row.insert("v".to_string(), json!(10));
+    storage.insert("t_ufok", 1, row).expect("seed t");
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), json!(1));
+    row.insert("delta".to_string(), json!(5));
+    storage.insert("u_ufok", 1, row).expect("seed u");
+
+    scope_principal(Some(super_admin()), async {
+        router
+            .execute("UPDATE t_ufok SET v = t_ufok.v + u_ufok.delta FROM u_ufok WHERE t_ufok.id = u_ufok.id")
+            .await
+    })
+    .await
+    .expect("合法 UPDATE FROM 应成功");
+
+    assert_eq!(t_col_of(&db, "t_ufok", 1), Some(15), "合法更新应落盘");
+}
+
+/// 通用：读表某行指定数值列（id 列定位，取 col 名列值）。
+fn t_col_of(db: &Arc<PksDb>, table: &str, id: i64) -> Option<i64> {
+    for r in db.storage().scan(table).expect("scan") {
+        let rid = r
+            .field_names
+            .iter()
+            .position(|f| f == "id")
+            .and_then(|i| r.values.get(i))
+            .and_then(compact_value_to_json)
+            .and_then(|v| v.as_i64());
+        if rid == Some(id) {
+            let pos = r
+                .field_names
+                .iter()
+                .position(|f| f == "v" || f == "code")?;
+            return r
+                .values
+                .get(pos)
+                .and_then(compact_value_to_json)
+                .and_then(|v| v.as_i64());
+        }
+    }
+    None
+}

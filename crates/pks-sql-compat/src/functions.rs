@@ -75,6 +75,12 @@ pub fn create_current_date_udf() -> Result<ScalarUDF, String> {
     Ok(date_functions::current_date_udf())
 }
 
+// plan64 日期批续：PG isfinite（date/timestamp ±infinity 判定）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_isfinite_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::isfinite_udf())
+}
+
 // MySQL 日期族（BATCH-13 第三批：datediff/timediff/makedate/maketime/addtime/subtime）
 #[cfg(feature = "datafusion-integration")]
 pub fn create_datediff_udf() -> Result<ScalarUDF, String> {

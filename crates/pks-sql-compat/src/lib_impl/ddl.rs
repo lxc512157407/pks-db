@@ -296,6 +296,17 @@ impl SqlCompatPlugin {
                         .rsplit_once('.')
                         .map(|(_, b)| b.to_string())
                         .unwrap_or(full);
+                    // PG 折叠对称性（与 router/CREATE TABLE 侧同口径）：裸标识符
+                    // 小写、带引号保留——否则 `CREATE TABLE T` 存 "t" 而
+                    // `DROP TABLE T` 查 "T" 报 not found（foreign_key.slt 实锚）。
+                    let table = match name.0.last() {
+                        Some(sqlparser::ast::ObjectNamePart::Identifier(i))
+                            if i.quote_style.is_none() =>
+                        {
+                            i.value.to_ascii_lowercase()
+                        }
+                        _ => table,
+                    };
                     match self.db.drop_table(&table) {
                         Ok(()) => {}
                         // IF EXISTS：表不存在时静默跳过（SQL 语义）

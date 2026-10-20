@@ -460,6 +460,38 @@ impl DsqpExecutor {
                 }
             }
         }
+        // plan64 时钟基建（挂账矿，plan63 timestamptz 17 条交接）：Timestamp 列
+        // 的 PG 特殊字面量矫正——today/yesterday/tomorrow/now/epoch 在 iso_ts
+        // 解析前被拦（None → 脏值 null 位），±infinity 则直接产 i64 哨兵
+        //（读侧渲染 "±infinity"，与 to_json 无穷面同族，plan63 :1222 先例）。
+        // 与 F64 trim 同款挂点（schema 驱动、INSERT 前）；'tomorrow EST'/
+        // 'zulu' 等带时区后缀形态不受理（时区深水区挂账），原样走 iso_ts
+        // 解析由下游报错。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.field_type == crate::entity::field::FieldType::Timestamp {
+                    if let Some(Value::String(s)) = values.get(&field.name) {
+                        let t = s.trim();
+                        match t.to_ascii_lowercase().as_str() {
+                            "infinity" | "+infinity" => {
+                                values.insert(field.name.clone(), json!(i64::MAX));
+                            }
+                            "-infinity" => {
+                                values.insert(field.name.clone(), json!(i64::MIN));
+                            }
+                            _ => {
+                                if let Some(norm) =
+                                    pks_common::entity::ExtendedValue::resolve_pg_timestamp_literal(t)
+                                {
+                                    values.insert(field.name.clone(), json!(norm));
+                                }
+                                // None = 普通字面量，原样走 iso_ts 解析
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Auto-embed：缺失 $vector 时自动生成（统一入口）。
         // fail-fast：嵌入失败则整条 insert 失败，保证 SQL 行与向量同事务一致。
         self.auto_embed_if_needed(&req.table, &mut values)?;

@@ -326,6 +326,11 @@ pub struct DsqpExecutor {
     #[cfg(not(feature = "distributed"))]
     #[allow(dead_code)]
     pub(crate) cluster_scaler: (),
+    /// plan64 切片6c（只读副本形态）：只读模式标志——true 时 dispatch 入口
+    /// 拒绝全部写操作族（INSERT/UPDATE/DELETE/DDL/事务/管线等），只放行
+    /// 读面（Select/VectorSearch/TextSearch/Metrics/Explain…）。
+    /// 由 `PksDb::open_readonly` 构造后置位（AtomicBool，运行期不可逆）。
+    pub(crate) read_only: std::sync::atomic::AtomicBool,
     /// 事务私有工作集（OCC 写延迟 + 快照隔离）：txn_id → 该事务的工作集。
     ///
     /// 显式事务的写操作缓冲在 pending 里（不写存储），读操作建快照（防不可重复读）。

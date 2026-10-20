@@ -47,8 +47,9 @@ impl DsqpExecutor {
         security: &FieldSecurity,
     ) -> Vec<HashMap<String, Value>> {
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        let ts_cols = self.timestamp_columns(&req.table);
         rows.iter()
-            .map(|row| row_to_map(row, field_list, security))
+            .map(|row| row_to_map(row, field_list, security, ts_cols.as_ref()))
             .collect()
     }
 
@@ -56,19 +57,26 @@ impl DsqpExecutor {
     pub(super) fn apply_security_filter(
         &self,
         rows: Vec<Row>,
+        req: &DsqpRequest,
         security: &FieldSecurity,
     ) -> Vec<HashMap<String, Value>> {
+        let ts_cols = self.timestamp_columns(&req.table);
         if security.is_empty() {
             rows.iter()
                 .map(|row| {
+                    // 与 row_to_map 同款哨兵渲染（security 空时此内联路径
+                    // 原本直出 to_json_value——plan64 时钟三刀补齐）
                     row.iter()
-                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                        .map(|(k, v)| {
+                            let j = render_ts_sentinel(k, v, ts_cols.as_ref());
+                            (k.to_string(), j)
+                        })
                         .collect()
                 })
                 .collect()
         } else {
             rows.iter()
-                .map(|row| row_to_map(row, None, security))
+                .map(|row| row_to_map(row, None, security, ts_cols.as_ref()))
                 .collect()
         }
     }
@@ -81,7 +89,20 @@ impl DsqpExecutor {
         security: &FieldSecurity,
     ) -> HashMap<String, Value> {
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
-        row_to_map(row, field_list, security)
+        let ts_cols = self.timestamp_columns(&req.table);
+        row_to_map(row, field_list, security, ts_cols.as_ref())
+    }
+
+    /// plan64 时钟三刀：表内 Timestamp 列名集合（±infinity 哨兵渲染判别用）。
+    /// None = 表无 Timestamp 列（零开销直通）。
+    fn timestamp_columns(&self, table: &str) -> Option<std::collections::HashSet<String>> {
+        self.get_entity(table).map(|e| {
+            e.fields
+                .iter()
+                .filter(|f| f.field_type == crate::entity::field::FieldType::Timestamp)
+                .map(|f| f.name.clone())
+                .collect()
+        })
     }
 
     /// P0-X2：为 `on_result` 列安全钩子构建 输出列 -> 源列（base column）映射。
@@ -119,11 +140,31 @@ impl DsqpExecutor {
     }
 }
 
+/// Timestamp 列 ±infinity 哨兵 → PG 文本（plan64 时钟三刀；正常 µs 时间戳
+/// 到不了 i64 端点，零误伤）。非 Timestamp 列恒直通。
+fn render_ts_sentinel(
+    k: &str,
+    v: &CompactValue,
+    ts_cols: Option<&std::collections::HashSet<String>>,
+) -> Value {
+    if let Some(cols) = ts_cols
+        && cols.contains(k)
+    {
+        match v {
+            CompactValue::I64(i64::MAX) => return Value::String("infinity".into()),
+            CompactValue::I64(i64::MIN) => return Value::String("-infinity".into()),
+            _ => {}
+        }
+    }
+    v.to_json_value()
+}
+
 /// Row to Map helper (projection + hidden filter + sensitive mask)
 pub(super) fn row_to_map(
     row: &Row,
     field_list: Option<&Vec<String>>,
     security: &FieldSecurity,
+    ts_cols: Option<&std::collections::HashSet<String>>,
 ) -> HashMap<String, Value> {
     row.iter()
         .filter(|(k, _)| {
@@ -144,7 +185,8 @@ pub(super) fn row_to_map(
             true
         })
         .filter_map(|(k, v): (&str, &CompactValue)| {
-            let json_val = v.to_json_value();
+            // plan64 时钟三刀：Timestamp 列 ±infinity 哨兵渲染（见 render_ts_sentinel）
+            let json_val = render_ts_sentinel(k, v, ts_cols);
             security
                 .apply(k, &json_val)
                 .map(|secured| (k.to_string(), secured))

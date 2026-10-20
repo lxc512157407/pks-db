@@ -101,6 +101,12 @@ scan_impl(self, state, projection, filters, limit).await
     ///
     /// **归属遮蔽（B6）**：受归属过滤约束的表（决策 ≠ Skip）不返回全表行数——
     /// 否则跨 owner 的行数变化经 EXPLAIN/计划形态间接外泄（计数侧信道）。
+    ///
+    /// plan64 切片5：ANALYZE 收集过的表（`table_stats` 注册表有快照）填充列级
+    /// ColumnStatistics（null_count/distinct_count/min/max）；未 ANALYZE 的表
+    /// 维持 Absent（精确行数仍来自 storage.count——统计快照行数可能与实时行数
+    /// 漂移，行数用实时值，列级用快照值，PG 同款口径）。归属遮蔽对列级同样
+    /// 生效（constrained 表整列 Absent）。
     fn statistics(&self) -> Option<Statistics> {
         use datafusion::common::stats::Precision;
         let constrained = crate::auth::owner_read_decision(
@@ -118,6 +124,25 @@ scan_impl(self, state, projection, filters, limit).await
         };
         let mut stats = Statistics::new_unknown(self.schema().as_ref());
         stats.num_rows = num_rows;
+        if !constrained
+            && let Some(stats_map) = self.stats.as_ref()
+            && let Some(ts) = stats_map.get(&self.table)
+        {
+            let ts = ts.value().clone();
+            drop(stats_map);
+            let arrow_schema = self.schema();
+            for (i, field) in arrow_schema.fields().iter().enumerate() {
+                if let Some(cs) = ts.columns.get(field.name()) {
+                    stats.column_statistics[i] = datafusion::common::stats::ColumnStatistics {
+                        null_count: Precision::Exact(cs.null_count),
+                        distinct_count: Precision::Exact(cs.distinct_count),
+                        min_value: json_minmax(&cs.min, field.data_type()),
+                        max_value: json_minmax(&cs.max, field.data_type()),
+                        ..Default::default()
+                    };
+                }
+            }
+        }
         Some(stats)
     }
 
@@ -198,6 +223,34 @@ update_impl(self, state, assignments, filters).await
         let count = self.storage.count(&self.table).unwrap_or(0);
         self.truncate_table()?;
         Ok(count_plan(state, count).await?)
+    }
+}
+
+/// plan64 切片5：ANALYZE 快照的 JSON min/max → DF `Precision<ScalarValue>`。
+/// 按 Arrow 列类型转换（I64/F64/Utf8/Bool 基本面；其他类型 Absent——
+/// 精确性优先，宁可 Absent 不给错型值）。
+fn json_minmax(
+    v: &Option<serde_json::Value>,
+    dt: &datafusion::arrow::datatypes::DataType,
+) -> datafusion::common::stats::Precision<datafusion::common::ScalarValue> {
+    use datafusion::common::ScalarValue;
+    use datafusion::common::stats::Precision;
+    use datafusion::arrow::datatypes::DataType;
+    let Some(v) = v else {
+        return Precision::Absent;
+    };
+    let sv = match dt {
+        DataType::Int64 => v.as_i64().map(|x| ScalarValue::Int64(Some(x))),
+        DataType::Float64 => v.as_f64().map(|x| ScalarValue::Float64(Some(x))),
+        DataType::Utf8 => v
+            .as_str()
+            .map(|s| ScalarValue::Utf8(Some(s.to_string()))),
+        DataType::Boolean => v.as_bool().map(|x| ScalarValue::Boolean(Some(x))),
+        _ => None,
+    };
+    match sv {
+        Some(sv) => Precision::Exact(sv),
+        None => Precision::Absent,
     }
 }
 

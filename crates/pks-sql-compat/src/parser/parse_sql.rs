@@ -15,6 +15,11 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     if let Err(e) = depth_guard(sql) {
         return Err(e);
     }
+    // plan64 时钟二刀：PG 时间特殊字面量（today/yesterday/tomorrow/now/epoch）
+    // 在 typed-string / postfix cast 语境下规范化为 ISO 文本——DSQP 路径与 DF
+    // path 同源（DF 侧另有 session.rs 同款接线；两入口都须过此层）。
+    let sql = super::rewrite_temporal_special::rewrite_temporal_special_literals(sql);
+    let sql: &str = &sql;
     // 文本规范化前置（parse 前，让三方言与 DF fallback 同源）：
     // ① pgvector 独占距离操作符（`<#>`/`<+>`/`<~>`/`<%>` 无 Token 映射）
     // ② ARRAY[a,b] 构造器（sqlparser 按下标切片解析报错）

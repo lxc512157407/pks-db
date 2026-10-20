@@ -341,16 +341,25 @@ pub(super) fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Valu
     ) {
         // 时间戳 → "YYYY-MM-DD HH:MM:SS[.ffffff]"（秒精度省略小数）
         let us = a.value(i);
-        let days = (us.div_euclid(86_400_000_000)) as i32;
-        let day_us = us.rem_euclid(86_400_000_000);
-        let (y, m, d) = civil_from_days(days);
-        let (h, mi, s, frac) = time_parts_from_us(day_us);
-        if frac == 0 {
-            serde_json::json!(format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}"))
+        // plan64 时钟三刀：±infinity 哨兵（写入侧 insert_main 存 i64::MAX/MIN
+        // 裸值）→ PG 文本渲染 "infinity"/"-infinity"（f64_to_json 无穷面同族
+        // 先例）。正常微秒时间戳（±9.2e15µs ≈ ±29 万年）到不了 i64 端点。
+        if us == i64::MAX {
+            serde_json::json!("infinity")
+        } else if us == i64::MIN {
+            serde_json::json!("-infinity")
         } else {
-            serde_json::json!(format!(
-                "{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}.{frac:06}"
-            ))
+            let days = (us.div_euclid(86_400_000_000)) as i32;
+            let day_us = us.rem_euclid(86_400_000_000);
+            let (y, m, d) = civil_from_days(days);
+            let (h, mi, s, frac) = time_parts_from_us(day_us);
+            if frac == 0 {
+                serde_json::json!(format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}"))
+            } else {
+                serde_json::json!(format!(
+                    "{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}.{frac:06}"
+                ))
+            }
         }
     } else if let Some(a) = any.downcast_ref::<TimestampNanosecondArray>() {
         // DF 55 默认时间戳精度是 Nanosecond（`::timestamptz`/`now()` 等），
@@ -366,6 +375,16 @@ pub(super) fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Valu
             format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}.{frac:09}")
         };
         serde_json::json!(base)
+    } else if let Some(a) = any.downcast_ref::<datafusion::arrow::array::IntervalMonthDayNanoArray>() {
+        // plan64 interval 批：Interval(MonthDayNano) → PG 传统格式
+        //（`@ 29 days 23 hours`——interval.slt/horology.slt pinned 全为此
+        // 格式；此前落 Debug 兜底渲染类型名 "Interval(MonthDayNano)"，
+        // interval 域 query 整族 mm 的主因）。
+        // 格式规则（PG traditional）：@ 前缀 + 非零段 + 零段全零时 "@ 0"；
+        // 负 interval 全段前缀负号 + 尾缀 " ago"；months 拆 years+mons；
+        // days/nanos 拆 days+hours+mins+secs（纳秒余数进秒小数）。
+        let v = a.value(i);
+        serde_json::json!(format_pg_interval(v.months, v.days, v.nanoseconds))
     } else if let Some(a) = any.downcast_ref::<TimestampSecondArray>() {
         let (y, m, d, h, mi, s, _) = ts_parts_from_ns(a.value(i) as i64 * 1_000_000_000);
         serde_json::json!(format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}"))
@@ -382,5 +401,140 @@ pub(super) fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Valu
         // 兜底用 DataType 的 Debug 字符串，避免丢列。
         // Decimal128 已在上方单独处理（还原为精度安全的字符串）。
         serde_json::json!(format!("{:?}", col.data_type()))
+    }
+}
+
+/// Interval(MonthDayNano) → PG traditional 文本（plan64 interval 批）。
+/// 规则（interval.slt pinned 实证，非 ISO 也非 @ 前缀体）：
+/// - 纯时间量（无月/日）→ `HH:MM:SS[.f]`（负：`-00:00:14`）
+/// - 含月 → `N years[ M mons]`（`34 years`/`3 mons`）
+/// - 月+时间 → `5 mons 12:00:00`；日+时间 → `1 day 02:03:04`
+/// - 零 → `00:00:00`
+pub fn format_pg_interval(months: i32, days: i32, nanos: i64) -> String {
+    let neg_time = nanos < 0;
+    let m = months.unsigned_abs();
+    let mut d = days.unsigned_abs();
+    let mut n = nanos.unsigned_abs();
+    // hours≥24 拆进 days（pinned `1.5 weeks` 期望 `10 days 12:00:00`：
+    // 上游把 10.5d 存成 days=7 + nanos=84h——渲染端归一到 PG 输出语义）
+    let spill_days = (n / 3_600_000_000_000) / 24;
+    if spill_days > 0 {
+        d += spill_days as u32;
+        n -= spill_days * 24 * 3_600_000_000_000;
+    }
+    let years = m / 12;
+    let mons = m % 12;
+    let hours = n / 3_600_000_000_000;
+    let rem = n % 3_600_000_000_000;
+    let mins = rem / 60_000_000_000;
+    let rem2 = rem % 60_000_000_000;
+    let secs = rem2 / 1_000_000_000;
+    let subnanos = rem2 % 1_000_000_000;
+    // 时间段文本 HH:MM:SS[.f]（零时间在含月/日时省略）
+    let time_txt = if hours > 0 || mins > 0 || secs > 0 || subnanos > 0 || (m == 0 && d == 0) {
+        let core = if subnanos > 0 {
+            let frac = format!("{subnanos:09}");
+            format!("{hours:02}:{mins:02}:{secs:02}.{}", frac.trim_end_matches('0'))
+        } else {
+            format!("{hours:02}:{mins:02}:{secs:02}")
+        };
+        core
+    } else {
+        String::new()
+    };
+    // 逐段带号（PG traditional 混合符号口径）：
+    //   `9 years 1 mon -12 days +13:14:00` / `-1 days +02:03:00` / 纯时间
+    //   `-00:00:14`（单段负）。复数怪癖：负值恒复数（`-1 days`），正值 1 单数
+    //   （`1 day`）——pinned:19/39 实锚。
+    let mut parts: Vec<String> = Vec::new();
+    if years > 0 {
+        let neg = months < 0;
+        parts.push(format!(
+            "{}{} {}{}",
+            if neg { "-" } else { "" },
+            years,
+            "year",
+            if years == 1 && !neg { "" } else { "s" }
+        ));
+    }
+    if mons > 0 {
+        let neg = months < 0;
+        parts.push(format!(
+            "{}{} mon{}",
+            if neg { "-" } else { "" },
+            mons,
+            if mons == 1 && !neg { "" } else { "s" }
+        ));
+    }
+    if d > 0 {
+        let neg = days < 0;
+        parts.push(format!(
+            "{}{} day{}",
+            if neg { "-" } else { "" },
+            d,
+            if d == 1 && !neg { "" } else { "s" }
+        ));
+    }
+    if !time_txt.is_empty() {
+        if neg_time {
+            parts.push(format!("-{time_txt}"));
+        } else if months < 0 || days < 0 {
+            // 混合符号：正时间显式 +（`-1 days +02:03:00`）
+            parts.push(format!("+{time_txt}"));
+        } else {
+            parts.push(time_txt);
+        }
+    }
+    if parts.is_empty() {
+        return "00:00:00".to_string();
+    }
+    parts.join(" ")
+}
+
+
+#[cfg(test)]
+mod interval_format_tests {
+    use super::format_pg_interval;
+
+    /// plan64 interval 批：Interval(MonthDayNano) → PG traditional 文本
+    ///（interval.slt pinned 实证规则）。
+    #[test]
+    fn format_pg_interval_pinned_forms() {
+        // 纯时间量
+        assert_eq!(format_pg_interval(0, 0, 3_600_000_000_000), "01:00:00");
+        assert_eq!(format_pg_interval(0, 0, -14_000_000_000), "-00:00:14");
+        assert_eq!(format_pg_interval(0, 0, 5 * 3_600_000_000_000), "05:00:00");
+        // 年/月
+        assert_eq!(format_pg_interval(34 * 12, 0, 0), "34 years");
+        assert_eq!(format_pg_interval(3, 0, 0), "3 mons");
+        assert_eq!(format_pg_interval(6 * 12, 0, 0), "6 years");
+        // 混合
+        assert_eq!(
+            format_pg_interval(5, 0, 12 * 3_600_000_000_000),
+            "5 mons 12:00:00"
+        );
+        assert_eq!(
+            format_pg_interval(
+                0,
+                1,
+                2 * 3_600_000_000_000 + 3 * 60_000_000_000 + 4_000_000_000
+            ),
+            "1 day 02:03:04"
+        );
+        // 零
+        assert_eq!(format_pg_interval(0, 0, 0), "00:00:00");
+        // 混合符号（pinned:19/39）：负段逐段带号、正时间显式 +、负值恒复数
+        assert_eq!(
+            format_pg_interval(0, -1, 2 * 3_600_000_000_000 + 3 * 60_000_000_000),
+            "-1 days +02:03:00"
+        );
+        assert_eq!(
+            format_pg_interval(
+                9 * 12 + 1,
+                -12,
+                13 * 3_600_000_000_000 + 14 * 60_000_000_000
+            ),
+            "9 years 1 mon -12 days +13:14:00"
+        );
     }
 }

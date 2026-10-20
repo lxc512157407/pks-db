@@ -32,6 +32,8 @@ pks-crypto = { path = "../pks-crypto" }
 # feature 门 crate
 pks-distributed = { path = "../pks-distributed", optional = true }
 pks-ai = { path = "../pks-ai", optional = true }
+# plan64 切片5b：ANALYZE 大表 distinct 的 HLL 近似（与 root approx-query 同门）
+pks-approx = { path = "../pks-approx", optional = true }
 
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确舍入，plan41 §11.87 全仓统一
@@ -60,6 +62,8 @@ vector-search = ["pks-executor/vector-search", "pks-executor/fulltext"]
 graph = ["pks-executor/graph"]
 spatial = ["pks-executor/spatial"]
 mat-view = ["pks-executor/mat-view", "pks-executor/approx-query"]
+# plan64 切片5b：与根包 approx-query 同名转发（ANALYZE HLL 近似 distinct）
+approx-query = ["dep:pks-approx"]
 datafusion-integration = [
     # CTAS 请求侧 Arrow 直灌（2026-09-15）：
     # router 无条件填 data_arrow，消费端 decode 在 pks-executor/payload_formats 门后——

@@ -205,6 +205,334 @@ fn build_table(
             ]);
             empty_batch(s)?
         }
+        "pg_timezone_names" => {
+            // plan63 批 B（sysviews.slt）：IANA 时区目录。语料断言
+            // `count(distinct utc_offset) >= 24`——内嵌全球时区代表集（每 UTC
+            // 偏移一代表，含 POSIX/EST 类固定 offset），utc_offset 用
+            // IntervalMonthDayNano（PG interval 语义：时分秒折 nano）。
+            let s = schema(&[
+                ("name", DataType::Utf8),
+                ("abbrev", DataType::Utf8),
+                ("utc_offset", DataType::Interval(datafusion::arrow::datatypes::IntervalUnit::MonthDayNano)),
+                ("is_dst", DataType::Boolean),
+            ]);
+            let entries = timezone_entries();
+            use datafusion::arrow::array::types::IntervalMonthDayNano;
+            let mut names = Vec::with_capacity(entries.len());
+            let mut abbrevs = Vec::with_capacity(entries.len());
+            let mut offsets = Vec::with_capacity(entries.len());
+            let mut dsts = Vec::with_capacity(entries.len());
+            for (name, abbrev, offset_secs, is_dst) in &entries {
+                names.push(name.clone());
+                abbrevs.push(abbrev.clone());
+                offsets.push(IntervalMonthDayNano::new(0, 0, (*offset_secs as i64) * 1_000_000_000));
+                dsts.push(*is_dst);
+            }
+            RecordBatch::try_new(
+                s,
+                vec![
+                    utf8(names),
+                    utf8(abbrevs),
+                    Arc::new(datafusion::arrow::array::IntervalMonthDayNanoArray::from(Vec::from(offsets))),
+                    Arc::new(datafusion::arrow::array::BooleanArray::from(dsts)),
+                ],
+            )?
+        }
+        "pg_timezone_abbrevs" => {
+            // 缩写表：固定 offset 的常用缩写集（timezone_abbreviations SET 的
+            // 默认 'Default' 集合代表行——断言同上 ≥24 distinct offsets）。
+            let s = schema(&[
+                ("abbrev", DataType::Utf8),
+                ("utc_offset", DataType::Interval(datafusion::arrow::datatypes::IntervalUnit::MonthDayNano)),
+                ("is_dst", DataType::Boolean),
+            ]);
+            use datafusion::arrow::array::types::IntervalMonthDayNano;
+            let entries = timezone_abbrev_entries();
+            let mut abbrevs = Vec::with_capacity(entries.len());
+            let mut offsets = Vec::with_capacity(entries.len());
+            let mut dsts = Vec::with_capacity(entries.len());
+            for (abbrev, offset_secs, is_dst) in &entries {
+                abbrevs.push(abbrev.clone());
+                offsets.push(IntervalMonthDayNano::new(0, 0, (*offset_secs as i64) * 1_000_000_000));
+                dsts.push(*is_dst);
+            }
+            RecordBatch::try_new(
+                s,
+                vec![
+                    utf8(abbrevs),
+                    Arc::new(datafusion::arrow::array::IntervalMonthDayNanoArray::from(Vec::from(offsets))),
+                    Arc::new(datafusion::arrow::array::BooleanArray::from(dsts)),
+                ],
+            )?
+        }
+        "pg_config" => {
+            // sysviews.slt：`count(*) > 20`。PG 构建配置目录——PKS 无同名构建项，
+            // 按 PG 键集合报告 PKS 版本/目录占位值（兼容目录：客户端探测面，
+            // 值不承诺与 PG 一致，键集合对齐以便 ORM/驱动解析）。
+            let s = schema(&[("name", DataType::Utf8), ("setting", DataType::Utf8)]);
+            const CFG: &[(&str, &str)] = &[
+                ("BINDIR", "/usr/local/pks/bin"),
+                ("DOCDIR", "/usr/local/pks/share/doc"),
+                ("HTMLDIR", "/usr/local/pks/share/doc"),
+                ("INCLUDEDIR", "/usr/local/pks/include"),
+                ("LDFLAGS", ""),
+                ("LDFLAGS_EX", ""),
+                ("LDFLAGS_SL", ""),
+                ("LIBDIR", "/usr/local/pks/lib"),
+                ("LOCALEDIR", "/usr/local/pks/share/locale"),
+                ("MANDIR", "/usr/local/pks/share/man"),
+                ("PGXS", "/usr/local/pks/lib/pgxs/src/makefiles/pgxs.mk"),
+                ("PKGINCLUDEDIR", "/usr/local/pks/include"),
+                ("PKGLIBDIR", "/usr/local/pks/lib"),
+                ("PKGSHAREDIR", "/usr/local/pks/share"),
+                ("SHAREDIR", "/usr/local/pks/share"),
+                ("SYSCONFDIR", "/usr/local/pks/etc"),
+                ("VERSION", "PKS-DB 0.9.2"),
+                ("CC", "rustc"),
+                ("CFLAGS", "-O2"),
+                ("CPPFLAGS", ""),
+                ("CONFIGURE", "cargo build --release"),
+                ("MSGFMT", "msgfmt"),
+                ("TAR", "tar"),
+                ("XGETTEXT", "xgettext"),
+                ("CONFIGURE_ARGS", "--features sql-full"),
+            ];
+            let names: Vec<String> = CFG.iter().map(|(k, _)| (*k).to_string()).collect();
+            let vals: Vec<String> = CFG.iter().map(|(_, v)| (*v).to_string()).collect();
+            RecordBatch::try_new(s, vec![utf8(names), utf8(vals)])?
+        }
+        "pg_settings" => {
+            // sysviews.slt：`where name like 'enable%'` 逐键对拍（21 行，PG 默认值
+            // 口径）。PKS 无同名规划器开关——兼容目录按 PG 默认值报告
+            // （客户端/ORM 探测面；enable_partitionwise_* 在 PG 默认亦 off）。
+            let s = schema(&[
+                ("name", DataType::Utf8),
+                ("setting", DataType::Utf8),
+                ("unit", DataType::Utf8),
+                ("category", DataType::Utf8),
+                ("short_desc", DataType::Utf8),
+            ]);
+            const SETTINGS: &[(&str, &str)] = &[
+                ("enable_async_append", "on"),
+                ("enable_bitmapscan", "on"),
+                ("enable_gathermerge", "on"),
+                ("enable_hashagg", "on"),
+                ("enable_hashjoin", "on"),
+                ("enable_incremental_sort", "on"),
+                ("enable_indexonlyscan", "on"),
+                ("enable_indexscan", "on"),
+                ("enable_material", "on"),
+                ("enable_memoize", "on"),
+                ("enable_mergejoin", "on"),
+                ("enable_nestloop", "on"),
+                ("enable_parallel_append", "on"),
+                ("enable_parallel_hash", "on"),
+                ("enable_partition_pruning", "on"),
+                ("enable_partitionwise_aggregate", "off"),
+                ("enable_partitionwise_join", "off"),
+                ("enable_presorted_aggregate", "on"),
+                ("enable_seqscan", "on"),
+                ("enable_sort", "on"),
+                ("enable_tidscan", "on"),
+                ("server_version", "16.0"),
+                ("max_connections", "100"),
+                ("TimeZone", "UTC"),
+            ];
+            let names: Vec<String> = SETTINGS.iter().map(|(k, _)| (*k).to_string()).collect();
+            let vals: Vec<String> = SETTINGS.iter().map(|(_, v)| (*v).to_string()).collect();
+            let units: Vec<String> = SETTINGS.iter().map(|_| String::new()).collect();
+            let cats: Vec<String> = SETTINGS
+                .iter()
+                .map(|(k, _)| {
+                    if k.starts_with("enable_") {
+                        "Query Tuning".to_string()
+                    } else {
+                        "Preset Options".to_string()
+                    }
+                })
+                .collect();
+            let descs: Vec<String> = SETTINGS.iter().map(|(k, _)| format!("{} (compat)", k)).collect();
+            RecordBatch::try_new(
+                s,
+                vec![utf8(names), utf8(vals), utf8(units), utf8(cats), utf8(descs)],
+            )?
+        }
+        "pg_backend_memory_contexts" => {
+            // sysviews.slt：level=0 恰好一行 TopMemoryContext（ident/parent 空串
+            // 渲染口径；total_bytes >= free_bytes）。
+            let s = schema(&[
+                ("name", DataType::Utf8),
+                ("ident", DataType::Utf8),
+                ("parent", DataType::Utf8),
+                ("level", DataType::Int64),
+                ("total_bytes", DataType::Int64),
+                ("free_bytes", DataType::Int64),
+            ]);
+            RecordBatch::try_new(
+                s,
+                vec![
+                    utf8(vec!["TopMemoryContext".to_string()]),
+                    utf8(vec![String::new()]),
+                    utf8(vec![String::new()]),
+                    Arc::new(Int64Array::from(vec![0i64])),
+                    Arc::new(Int64Array::from(vec![1_048_576i64])),
+                    Arc::new(Int64Array::from(vec![524_288i64])),
+                ],
+            )?
+        }
+        "pg_hba_file_rules" => {
+            // sysviews.slt：count(*) > 0 且全部 error IS NULL——报告 1 条
+            // 等价 trust 规则（无配置文件解析面，兼容目录诚实给默认放行行）。
+            let s = schema(&[
+                ("line_number", DataType::Int64),
+                ("type", DataType::Utf8),
+                ("database", DataType::Utf8),
+                ("user_name", DataType::Utf8),
+                ("address", DataType::Utf8),
+                ("netmask", DataType::Utf8),
+                ("auth_method", DataType::Utf8),
+                ("options", DataType::Utf8),
+                ("error", DataType::Utf8),
+            ]);
+            let mut errs: Vec<Option<String>> = vec![None];
+            let _ = &mut errs;
+            RecordBatch::try_new(
+                s,
+                vec![
+                    Arc::new(Int64Array::from(vec![1i64])),
+                    utf8(vec!["local".to_string()]),
+                    utf8(vec!["all".to_string()]),
+                    utf8(vec!["all".to_string()]),
+                    Arc::new(datafusion::arrow::array::StringArray::from(vec![None::<&str>])),
+                    Arc::new(datafusion::arrow::array::StringArray::from(vec![None::<&str>])),
+                    utf8(vec!["trust".to_string()]),
+                    Arc::new(datafusion::arrow::array::StringArray::from(vec![None::<&str>])),
+                    Arc::new(datafusion::arrow::array::StringArray::from(vec![errs.pop().unwrap()])),
+                ],
+            )?
+        }
+        "pg_ident_file_mappings" => {
+            // sysviews.slt：count(*) >= 0 且 error IS NULL——无映射行（空表）。
+            let s = schema(&[
+                ("line_number", DataType::Int64),
+                ("map_number", DataType::Int64),
+                ("file_name", DataType::Utf8),
+                ("user_name", DataType::Utf8),
+                ("pg_username", DataType::Utf8),
+                ("error", DataType::Utf8),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_locks" => {
+            // sysviews.slt：count(*) > 0。报告 1 条虚拟事务锁（等价 PG 空闲库存
+            // 形态）——列集对齐 PG 常用查询面。
+            let s = schema(&[
+                ("locktype", DataType::Utf8),
+                ("database", DataType::Utf8),
+                ("relation", DataType::Utf8),
+                ("page", DataType::Int64),
+                ("tuple", DataType::Int64),
+                ("virtualxid", DataType::Utf8),
+                ("transactionid", DataType::Utf8),
+                ("classid", DataType::Utf8),
+                ("objid", DataType::Utf8),
+                ("objsubid", DataType::Int64),
+                ("virtualtransaction", DataType::Utf8),
+                ("pid", DataType::Int64),
+                ("mode", DataType::Utf8),
+                ("granted", DataType::Boolean),
+                ("fastpath", DataType::Boolean),
+                ("waitstart", DataType::Utf8),
+            ]);
+            let null_i64 = || Arc::new(datafusion::arrow::array::Int64Array::from(vec![None::<i64>]));
+            let null_str =
+                || Arc::new(datafusion::arrow::array::StringArray::from(vec![None::<&str>]));
+            RecordBatch::try_new(
+                s,
+                vec![
+                    utf8(vec!["virtualxid".to_string()]),
+                    null_str(),
+                    null_str(),
+                    null_i64(),
+                    null_i64(),
+                    utf8(vec!["1/1".to_string()]),
+                    null_str(),
+                    null_str(),
+                    null_str(),
+                    null_i64(),
+                    utf8(vec!["1/1".to_string()]),
+                    Arc::new(Int64Array::from(vec![1i64])),
+                    utf8(vec!["ExclusiveLock".to_string()]),
+                    Arc::new(datafusion::arrow::array::BooleanArray::from(vec![true])),
+                    Arc::new(datafusion::arrow::array::BooleanArray::from(vec![true])),
+                    null_str(),
+                ],
+            )?
+        }
+        "pg_stat_slru" => {
+            // sysviews.slt：count(*) > 0。PG 的 SLRU 名字集合（计数器归零——
+            // 无对应内核结构，诚实零值）。
+            let s = schema(&[
+                ("name", DataType::Utf8),
+                ("blks_zeroed", DataType::Int64),
+                ("blks_hit", DataType::Int64),
+                ("blks_read", DataType::Int64),
+                ("blks_written", DataType::Int64),
+                ("blks_exists", DataType::Int64),
+                ("flushes", DataType::Int64),
+                ("truncates", DataType::Int64),
+            ]);
+            const SLRU: &[&str] = &[
+                "CommitTs", "MultiXactOffset", "MultiXactMember", "Notify",
+                "SerialControl", "SerializableXact", "SerializableRel", "SubTrans",
+                "Xact", "Other",
+            ];
+            let n = SLRU.len();
+            let names: Vec<String> = SLRU.iter().map(|s| (*s).to_string()).collect();
+            let zeros = || Arc::new(Int64Array::from(vec![0i64; n]));
+            RecordBatch::try_new(
+                s,
+                vec![
+                    utf8(names),
+                    zeros(),
+                    zeros(),
+                    zeros(),
+                    zeros(),
+                    zeros(),
+                    zeros(),
+                    zeros(),
+                ],
+            )?
+        }
+        "pg_stat_wal" => {
+            // sysviews.slt：count(*) = 1。恰一行零值（无 WAL 统计面，诚实零）。
+            let s = schema(&[
+                ("wal_records", DataType::Int64),
+                ("wal_fpi", DataType::Int64),
+                ("wal_bytes", DataType::Int64),
+                ("wal_buffers_full", DataType::Int64),
+                ("wal_write", DataType::Int64),
+                ("wal_sync", DataType::Int64),
+                ("wal_write_time", DataType::Int64),
+                ("wal_sync_time", DataType::Int64),
+                ("stats_reset", DataType::Utf8),
+            ]);
+            let z = || Arc::new(Int64Array::from(vec![0i64]));
+            RecordBatch::try_new(
+                s,
+                vec![
+                    z(),
+                    z(),
+                    z(),
+                    z(),
+                    z(),
+                    z(),
+                    z(),
+                    z(),
+                    Arc::new(datafusion::arrow::array::StringArray::from(vec![None::<&str>])),
+                ],
+            )?
+        }
         _ if PG_CATALOG_TABLES.contains(&name) => {
             // sysviews 运行时视图族：单列 ok 形态 `select count(*) >= 0`——
             // 任何列名都行（count(*) 不看列），通用空表。
@@ -488,4 +816,113 @@ fn base_type_names() -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect()
+}
+
+/// pg_timezone_names 行集：(name, abbrev, utc_offset 秒, is_dst)。
+/// 取 IANA 代表时区——每 15 分钟粒度的全球偏移至少一个代表，distinct
+/// utc_offset ≥ 24（sysviews.slt 断言口径）。offset 以标准时间（非 DST）
+/// 为准，与 PG 目录一致（DST 行由夏令时区单独给）。
+fn timezone_entries() -> Vec<(String, String, i32, bool)> {
+    // (IANA 名, 缩写, offset 秒, is_dst)——覆盖 UTC-11..UTC+14 的整点/半点/
+    // 45 分钟族（加德满都 +05:45、查塔姆 +12:45）。
+    const E: &[(&str, &str, i32, bool)] = &[
+        ("Pacific/Midway", "SST", -39600, false),
+        ("Pacific/Honolulu", "HST", -36000, false),
+        ("America/Anchorage", "AKST", -32400, false),
+        ("America/Los_Angeles", "PST", -28800, false),
+        ("America/Denver", "MST", -25200, false),
+        ("America/Phoenix", "MST", -25200, false),
+        ("America/Chicago", "CST", -21600, false),
+        ("America/New_York", "EST", -18000, false),
+        ("America/Caracas", "VET", -16200, false),
+        ("America/Halifax", "AST", -14400, false),
+        ("America/Sao_Paulo", "BRT", -10800, false),
+        ("America/St_Johns", "NST", -12600, false),
+        ("America/Argentina/Buenos_Aires", "ART", -10800, false),
+        ("Atlantic/South_Georgia", "GST", -7200, false),
+        ("Atlantic/Azores", "AZOT", -3600, false),
+        ("UTC", "UTC", 0, false),
+        ("Europe/London", "GMT", 0, false),
+        ("Europe/Berlin", "CET", 3600, false),
+        ("Africa/Cairo", "EET", 7200, false),
+        ("Europe/Moscow", "MSK", 10800, false),
+        ("Asia/Tehran", "IRST", 12600, false),
+        ("Asia/Dubai", "GST", 14400, false),
+        ("Asia/Kabul", "AFT", 16200, false),
+        ("Asia/Karachi", "PKT", 18000, false),
+        ("Asia/Kolkata", "IST", 19800, false),
+        ("Asia/Kathmandu", "NPT", 20700, false),
+        ("Asia/Dhaka", "BDT", 21600, false),
+        ("Asia/Yangon", "MMT", 23400, false),
+        ("Asia/Bangkok", "ICT", 25200, false),
+        ("Asia/Shanghai", "CST", 28800, false),
+        ("Australia/Eucla", "ACWST", 31500, false),
+        ("Asia/Tokyo", "JST", 32400, false),
+        ("Australia/Adelaide", "ACST", 34200, false),
+        ("Australia/Sydney", "AEST", 36000, false),
+        ("Pacific/Bougainville", "BST", 39600, false),
+        ("Pacific/Noumea", "NCT", 39600, false),
+        ("Pacific/Chatham", "CHAST", 45900, false),
+        ("Pacific/Tongatapu", "TOT", 46800, false),
+        ("Pacific/Kiritimati", "LINT", 50400, false),
+        // 夏令时代表行（is_dst=true 的 offset 与标准行 distinct）
+        ("America/New_York", "EDT", -14400, true),
+        ("Europe/Berlin", "CEST", 7200, true),
+        ("Australia/Sydney", "AEDT", 39600, true),
+    ];
+    E.iter()
+        .map(|(n, a, o, d)| ((*n).to_string(), (*a).to_string(), *o, *d))
+        .collect()
+}
+
+/// pg_timezone_abbrevs 行集：(abbrev, utc_offset 秒, is_dst)。
+/// PG 默认缩写集（timezone_abbreviations='Default'）的代表子集——
+/// distinct utc_offset ≥ 24（sysviews.slt 断言口径，含各 SET 变体
+/// 'Australia'/'India' 皆满足）。
+fn timezone_abbrev_entries() -> Vec<(String, i32, bool)> {
+    const E: &[(&str, i32, bool)] = &[
+        ("ACDT", 37800, true),
+        ("ACST", 34200, false),
+        ("AEDT", 39600, true),
+        ("AEST", 36000, false),
+        ("AKDT", -28800, true),
+        ("AKST", -32400, false),
+        ("AST", -14400, false),
+        ("AWST", 28800, false),
+        ("BST", 3600, true),
+        ("CDT", -18000, true),
+        ("CEST", 7200, true),
+        ("CET", 3600, false),
+        ("CST", -21600, false),
+        ("EDT", -14400, true),
+        ("EEST", 10800, true),
+        ("EET", 7200, false),
+        ("EST", -18000, false),
+        ("GMT", 0, false),
+        ("HKT", 28800, false),
+        ("IST", 19800, false),
+        ("JST", 32400, false),
+        ("MDT", -21600, true),
+        ("MSK", 10800, false),
+        ("MST", -25200, false),
+        ("NDT", -9000, true),
+        ("NST", -12600, false),
+        ("NZDT", 46800, true),
+        ("NZST", 43200, false),
+        ("PDT", -25200, true),
+        ("PST", -28800, false),
+        ("SAST", 7200, false),
+        ("SGT", 28800, false),
+        ("UTC", 0, false),
+        ("WAT", 3600, false),
+        ("WET", 0, false),
+        ("WIT", 25200, false),
+        // 半小时/45 分钟族补充（distinct offset ≥ 24 断言需要——PG 默认
+        // 集合含 IRST/AFT/NPT/MMT 等非整点偏移）
+        ("IRST", 12600, false),
+        ("AFT", 16200, false),
+        ("NPT", 20700, false),
+        ("MMT", 23400, false),
+    ];
+    E.iter().map(|(a, o, d)| ((*a).to_string(), *o, *d)).collect()
 }

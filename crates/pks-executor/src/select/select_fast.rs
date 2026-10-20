@@ -98,7 +98,7 @@ impl DsqpExecutor {
         let mut data = if need_projection {
             self.apply_projection(sorted_rows, req, &security)
         } else {
-            self.apply_security_filter(sorted_rows, &security)
+            self.apply_security_filter(sorted_rows, req, &security)
         };
         // 3. distinct 去重（分页前执行，避免截断后行数不足）
         if req.distinct {

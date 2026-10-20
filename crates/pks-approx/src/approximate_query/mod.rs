@@ -13,7 +13,9 @@
 mod aggregation;
 mod sampling;
 
-pub use aggregation::{ApproxResult, approx_avg, approx_count, approx_count_distinct, approx_sum};
+pub use aggregation::{
+    ApproxResult, HyperLogLog, approx_avg, approx_count, approx_count_distinct, approx_sum,
+};
 pub use sampling::{
     ApproxParams, SamplingStrategy, calculate_sample_size, reservoir_sample,
     reservoir_sample_with_seed, sample_with_strategy, stratified_sample,

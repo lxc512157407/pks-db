@@ -133,7 +133,30 @@ impl SimpleQueryHandler for PksSimpleQueryHandler {
         {
             return resp.map(|r| vec![r]);
         }
-        route_and_execute(&self.ctx, &self.db, &self.router, sql, self.max_rows).await
+        let responses = route_and_execute(&self.ctx, &self.db, &self.router, sql, self.max_rows).await?;
+        // 挂账③（plan64 附加批）：LISTEN 通知 piggyback——本会话有活跃
+        // LISTEN 通道时，语句响应后把待投递通知作为 NotificationResponse
+        //（'A' 帧）直写 client sink（pgwire 0.40 的 Response 枚举无 A 帧
+        // 变体，框架级只能经底层消息层——查询间隙 piggyback 是无框架钩子
+        // 下的正确降级；客户端下次语句/空闲轮询时收到）。
+        if self.router.has_listen_channels() {
+            let notes = self.router.drain_pending_notifications();
+            if !notes.is_empty() {
+                use futures::SinkExt;
+                for (channel, payload) in notes {
+                    let msg = pgwire::messages::PgWireBackendMessage::NotificationResponse(
+                        // #[non_exhaustive] 结构走 derive(new) 构造器
+                        pgwire::messages::response::NotificationResponse::new(
+                            std::process::id() as i32,
+                            channel,
+                            payload,
+                        ),
+                    );
+                    let _ = _client.send(msg).await;
+                }
+            }
+        }
+        Ok(responses)
     }
 }
 

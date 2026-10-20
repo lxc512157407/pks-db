@@ -603,6 +603,31 @@ fn test_insert_no_columns_schema_alignment() {
 }
 
 #[test]
+fn test_insert_no_columns_trailing_columns_take_defaults() {
+    // 无列清单 + VALUES 少于用户列：只对位前 N 列，缺列由 executor 的
+    // DEFAULT 填充层补齐（PG 语义；fast_default.slt 实锚：两列表
+    // `INSERT INTO T VALUES (1)` 两行批量同形）。
+    let schema = |_: &str| -> Option<Vec<String>> {
+        Some(vec!["pk".to_string(), "c_int".to_string()])
+    };
+    let stmt = first_stmt("INSERT INTO t VALUES (1)");
+    let req = translate_statement_to_dsqp_with_schema(stmt, &schema).unwrap();
+    assert_eq!(
+        req.data,
+        serde_json::json!({"pk": 1}),
+        "缺列不得在 translator 侧补 null/默认字面量，交给引擎 DEFAULT 层"
+    );
+
+    // 多行同样只对位前 N 列
+    let stmt = first_stmt("INSERT INTO t VALUES (1), (2)");
+    let req = translate_statement_to_dsqp_with_schema(stmt, &schema).unwrap();
+    assert_eq!(
+        req.data,
+        serde_json::json!([{"pk": 1}, {"pk": 2}])
+    );
+}
+
+#[test]
 fn test_insert_no_columns_mismatch_or_absent_schema() {
     // schema 列数与 VALUES 不匹配 → Err（不静默吞数据）
     let stmt = first_stmt("INSERT INTO t VALUES (1, 'x')");

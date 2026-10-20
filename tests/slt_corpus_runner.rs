@@ -80,7 +80,7 @@ use futures::FutureExt;
 use std::panic::AssertUnwindSafe;
 use sqllogictest::{
     AsyncDB, Condition, DBOutput, DefaultColumnType, ExpectedError, QueryExpect, Record,
-    RecordOutput, StatementExpect, parse,
+    RecordOutput, SortMode, StatementExpect, parse,
 };
 
 /// SLT 扩展指令预处理层（tests/slt_ext/mod.rs）——"超级 SLT"第一刀：
@@ -519,7 +519,10 @@ impl AsyncDB for PksSltDb {
 // ============================================================================
 
 /// serde_json 单元格 → SLT 文本协议：
-/// - null → `NULL`（SQLite 口径）
+/// - null → `NULL`（SQLite/SLT 标准口径）；PG regress 的 pinned 来自 psql
+///   文本输出（NULL 打印为空串）→ `SLT_BOOL_STYLE=tf` 时渲染空串，
+///   见 `null_cell`（BATCH-95 实锚：pg_input_error_info 的 detail/hint
+///   空列全量 mismatch 的根因）
 /// - bool → 按语料源分流（SLT_BOOL_STYLE）：`1`/`0`（默认，SQLite 无布尔，
 ///   pinned 语料按整数渲染）/ `t`/`f`（PG regress pinned）/ `true`/`false`
 ///   （DuckDB pinned）——同引擎真值，三源期望渲染口径不同
@@ -529,6 +532,17 @@ fn bool_style() -> BoolStyle {
         "tf" => BoolStyle::Tf,
         "truefalse" => BoolStyle::TrueFalse,
         _ => BoolStyle::ZeroOne,
+    }
+}
+
+/// NULL 单元格文本：SQLite/SLT 标准为字面 `NULL`；PG regress pinned 的
+/// psql 文本输出把 NULL 打印成空串——`tf`（PG 口径开关）下跟空串。
+/// 产品侧仍返回 SQL NULL（语义不变），只改 harness 渲染口径。
+fn null_cell() -> &'static str {
+    if matches!(bool_style(), BoolStyle::Tf) {
+        ""
+    } else {
+        "NULL"
     }
 }
 
@@ -545,7 +559,7 @@ enum BoolStyle {
 fn json_cell(v: &serde_json::Value) -> String {
     use serde_json::Value;
     match v {
-        Value::Null => "NULL".to_string(),
+        Value::Null => null_cell().to_string(),
         Value::Bool(b) => match bool_style() {
             BoolStyle::Tf => {
                 if *b {
@@ -697,13 +711,33 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
             // 布尔/浮点走 SLT 口径定制渲染，其余类型交给 arrow ArrayFormatter
             // （Decimal/Date/Timestamp 等由 formatter 保证正确形态）。
             match col.data_type() {
+                // plan64 interval 批：Interval(MonthDayNano) 用 PG traditional
+                // 渲染（pinned 期望 `10 days 12:00:00`/`1 mon 15 days`；arrow
+                // ArrayFormatter 默认 `7 days 84 hours` 不做日 spill）——与
+                // to_json 的 API 面渲染同函数，保证两通道口径一致。
+                DataType::Interval(arrow_schema::IntervalUnit::MonthDayNano) => {
+                    use arrow_array::cast::as_primitive_array;
+                    use arrow_array::types::IntervalMonthDayNanoType;
+                    let arr = as_primitive_array::<IntervalMonthDayNanoType>(col.as_ref());
+                    for i in 0..arr.len() {
+                        let cell = if arr.is_null(i) {
+                            null_cell().to_string()
+                        } else {
+                            let v = arr.value(i);
+                            pks_datafusion::arrow_conv::format_pg_interval(
+                                v.months, v.days, v.nanoseconds,
+                            )
+                        };
+                        rows[base + i].push(cell);
+                    }
+                }
                 DataType::Boolean => {
                     use arrow_array::cast::as_boolean_array;
                     let arr = as_boolean_array(col.as_ref());
                     let style = bool_style();
                     for i in 0..arr.len() {
                         let cell = if arr.is_null(i) {
-                            "NULL".to_string()
+                            null_cell().to_string()
                         } else {
                             let v = arr.value(i);
                             match style {
@@ -726,7 +760,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     let arr = as_primitive_array::<Float16Type>(col.as_ref());
                     for i in 0..arr.len() {
                         let cell = if arr.is_null(i) {
-                            "NULL".to_string()
+                            null_cell().to_string()
                         } else {
                             sqlite_real_fmt(arr.value(i).to_f64())
                         };
@@ -747,7 +781,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                         let pg_style = matches!(bool_style(), BoolStyle::Tf);
                         for i in 0..arr.len() {
                             let cell = if arr.is_null(i) {
-                                "NULL".to_string()
+                                null_cell().to_string()
                             } else if pg_style {
                                 let v = arr.value(i);
                                 if v == 0.0 {
@@ -779,7 +813,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                         let pg_style = matches!(bool_style(), BoolStyle::Tf);
                         for i in 0..arr.len() {
                             let cell = if arr.is_null(i) {
-                                "NULL".to_string()
+                                null_cell().to_string()
                             } else if pg_style {
                                 let v = arr.value(i);
                                 if v.is_nan() {
@@ -829,7 +863,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     let list = col.as_fixed_size_list();
                     for i in 0..list.len() {
                         let cell = if col.is_null(i) {
-                            "NULL".to_string()
+                            null_cell().to_string()
                         } else {
                             let inner = list.value(i);
                             let f32s = inner.as_any().downcast_ref::<arrow_array::Float32Array>();
@@ -864,7 +898,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     let fmt = ArrayFormatter::try_new(col.as_ref(), &opts).ok();
                     for i in 0..col.len() {
                         let cell = if col.is_null(i) {
-                            "NULL".to_string()
+                            null_cell().to_string()
                         } else if let Some(f) = fmt.as_ref() {
                             f.value(i).to_string()
                         } else {
@@ -1375,7 +1409,58 @@ fn timestamp_zero_normalize(s: &str) -> String {
 /// hash 记录，则对 actual 明文行做 crate 同款 md5 重折叠再比**（防两侧折叠
 /// 时机差异：apply_record 折叠发生在 rowsort 之后，与 crate 一致，但保守起见
 /// 双路径验证）。crate 口径：每值一行 `\n` 结尾，`{:2x}` 小写十六进制。
-fn rows_match(rows: &[Vec<String>], expected: &[String]) -> Option<String> {
+fn rows_match(
+    rows: &[Vec<String>],
+    expected: &[String],
+    sort_mode: Option<SortMode>,
+) -> Option<String> {
+    // BATCH-94：pinned 侧排序口径对齐——crate 的 apply_record 只对 actual 排序
+    // （RowSort=行向量字典序 / ValueSort=展平值排序），pinned 侧按原样参与比较。
+    // PG regress 转换语料的 pinned 块是 PG 数值序（"-2 < -1"），与字典序
+    // （"-1" < "-2"）在负数/多位数结果上系统性错位——必须把 pinned 侧按与
+    // actual 相同的比较器预排序后再逐行比。仅 sort 模式生效（NoSort/None
+    // 保持顺序敏感语义）；pinned 是 hash 记录时不动（hash 已按排序后内容算）。
+    let is_hash = expected.len() == 1 && is_hash_record(&expected[0]);
+    if !is_hash {
+        match sort_mode {
+            Some(SortMode::RowSort) => {
+                let mut ours: Vec<Vec<String>> = rows.to_vec();
+                let mut exp: Vec<String> = expected.to_vec();
+                // 同一比较器：norm_line 归一后的行串（字典序）
+                ours.sort_unstable_by_key(|r| norm_line(&r.join(" ")));
+                exp.sort_unstable_by_key(|l| norm_line(l));
+                return rows_match_sorted(&ours, &exp);
+            }
+            Some(SortMode::ValueSort) => {
+                // 值序：两侧展平成归一值序列再排（与 crate flatten 同语义）。
+                // pinned 明文每行可含多 token，按空白拆值。
+                let mut ours: Vec<String> = rows
+                    .iter()
+                    .flat_map(|r| r.iter().map(|v| norm_line(v)))
+                    .collect();
+                let mut exp: Vec<String> = expected
+                    .iter()
+                    .flat_map(|l| l.split_ascii_whitespace().map(norm_word))
+                    .collect();
+                ours.sort_unstable();
+                exp.sort_unstable();
+                if ours == exp {
+                    return None;
+                }
+                return Some(format!(
+                    "值序不符（ValueSort 双侧同排）: expected {} 值 got {} 值",
+                    exp.len(),
+                    ours.len()
+                ));
+            }
+            _ => {}
+        }
+    }
+    rows_match_sorted(rows, expected)
+}
+
+/// 逐行/展平比较主体（rows_match 的排序与 hash 前置统一后进入）。
+fn rows_match_sorted(rows: &[Vec<String>], expected: &[String]) -> Option<String> {
     // 快路径：行数一致时逐行比对
     if rows.len() == expected.len() {
         let mut first_diff = None;
@@ -2767,7 +2852,8 @@ async fn run_file(
                             }
                         } else {
                             match expected {
-                                QueryExpect::Results { results, .. } => {
+                                QueryExpect::Results { results, sort_mode, .. } => {
+                                    let sort_mode = *sort_mode;
                                     // actual 被 hash 折叠成单行记录而 pinned 是明文多行
                                     // （两侧折叠时机不同）→ 对称折叠路径先行
                                     let diff = if rows.len() == 1
@@ -2778,9 +2864,9 @@ async fn run_file(
                                         && !(results.len() == 1 && is_hash_record(&results[0]))
                                     {
                                         rows_match_actual_collapsed(&rows, results)
-                                            .or_else(|| rows_match(&rows, results))
+                                            .or_else(|| rows_match(&rows, results, sort_mode))
                                     } else {
-                                        rows_match(&rows, results)
+                                        rows_match(&rows, results, sort_mode)
                                     };
                                     if let Some(diff) = diff {
                                         // SLT_PREVIEW_CHARS 环境变量放开预览截断

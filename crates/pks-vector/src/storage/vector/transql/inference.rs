@@ -254,12 +254,30 @@ impl TransqlEngine {
     ///
     /// v2: 使用在线学习的权重替代静态配置权重
     /// 权重会随 feedback_rerank() 自动优化
+    ///
+    /// plan64 切片4 修复：features_map 为空（调用方无特征——executor
+    /// search_ops.rs 当前传空 map）时**只按距离质量分排序**（score =
+    /// 1/(1+dist)，输出域与有特征路径同为 score），不注入位置/属性
+    /// 常量分。原实现 feat=None 记 pos/attr 双 0.5 常量分：默认权重
+    /// [0.6,0.1,0.3] 下常量贡献 0.2 抬底，余弦距离域（0~2）里
+    /// dist_score 压缩在 [0.33,1]，近邻间分差被噪声级化——实测
+    /// top-3 集合偏离真近邻（[6,3,9] ≠ {7,8,9}）。纯距离分保住输出
+    /// 契约（score 降序 + 全 id 保留，coverage_tests 断言）。
     pub fn rerank(
         &mut self,
         results: &[(VectorId, f32)],
         features_map: &HashMap<VectorId, RerankFeatures>,
     ) -> Vec<(VectorId, f32)> {
         self.inference_count += 1;
+        if features_map.is_empty() {
+            let mut by_quality: Vec<(VectorId, f32)> = results
+                .iter()
+                .map(|&(id, dist)| (id, 1.0f32 / (1.0 + dist.max(0.0))))
+                .collect();
+            by_quality
+                .sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            return by_quality;
+        }
         let w = self.rerank_learner.weights;
 
         let mut reranked: Vec<(VectorId, f32)> = results

@@ -53,3 +53,5 @@ mod enum_functions;
 pub use enum_functions::*;
 mod xml_functions;
 pub use xml_functions::*;
+mod pg_input_functions;
+pub use pg_input_functions::*;

@@ -33,7 +33,15 @@ pub(crate) fn translate_insert(
                 .collect()
         });
         match user_cols {
-            Some(user_cols) if user_cols.len() == row_width => user_cols,
+            // PG 语义：无列清单时 VALUES 可省略**尾部列**（省略列取 DEFAULT）。
+            // fast_default.slt 实锚：`CREATE TABLE T(pk INT PRIMARY KEY,
+            // c_int INT DEFAULT 1)` + `INSERT INTO T VALUES (1)`——旧实现
+            // 严格要求列数相等 → 转译拒绝 → router 回落 DF → "Inconsistent
+            // data length across values list"。缺列由 executor insert_main
+            // 的 DEFAULT 填充层补齐，translator 只负责前 N 列对位。
+            Some(user_cols) if row_width > 0 && user_cols.len() >= row_width => {
+                user_cols.into_iter().take(row_width).collect()
+            }
             _ => {
                 return Err(pks_common::i18n::msg(
                     "INSERT INTO {0} has no column list and the column order cannot be determined (schema user column count does not match VALUES, VALUES has {1} columns)",

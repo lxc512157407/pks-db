@@ -184,6 +184,42 @@ async fn g17_set_session_command_still_accepted() {
     );
 }
 
+/// plan64 切片3b：事务内 JOIN 读己写（DF 通道 overlay）——此前复杂查询/
+/// JOIN 走 DF 原路读不到本事务未提交写，切片 3b 经 ctx overlay 通道合并。
+#[tokio::test]
+async fn s3b_join_reads_uncommitted_writes() {
+    let h = new_handles();
+    exec(&h, "CREATE TABLE t_ord (id INT PRIMARY KEY, cust_id INT, amt INT)")
+        .await
+        .expect("create");
+    exec(&h, "CREATE TABLE t_cust (cid INT PRIMARY KEY, name TEXT)")
+        .await
+        .expect("create");
+    // 存量数据：cust 1 已提交；订单表空
+    exec(&h, "INSERT INTO t_cust (cid, name) VALUES (1, 'alice')").await.expect("seed cust");
+    exec(&h, "BEGIN").await.expect("begin");
+    // 事务内写订单 + 新客户（均未提交）
+    exec(&h, "INSERT INTO t_ord (id, cust_id, amt) VALUES (100, 1, 500)").await.expect("insert ord");
+    exec(&h, "INSERT INTO t_cust (cid, name) VALUES (2, 'bob')").await.expect("insert cust");
+    // JOIN 必须读到两表的未提交写
+    let n = row_count(
+        &h.2,
+        "SELECT o.id, c.name FROM t_ord o JOIN t_cust c ON o.cust_id = c.cid",
+    )
+    .await;
+    assert_eq!(n, 1, "事务内 JOIN 必须读到本事务未提交订单（与已提交客户 join）");
+    let n2 = row_count(&h.2, "SELECT * FROM t_cust WHERE cid = 2").await;
+    assert_eq!(n2, 1, "事务内 WHERE 查询必须读到未提交新客户");
+    // ROLLBACK 后 JOIN 归零
+    exec(&h, "ROLLBACK").await.expect("rollback");
+    let after = row_count(
+        &h.2,
+        "SELECT o.id, c.name FROM t_ord o JOIN t_cust c ON o.cust_id = c.cid",
+    )
+    .await;
+    assert_eq!(after, 0, "ROLLBACK 后 JOIN 必须不可见未提交写");
+}
+
 /// plan64 切片3（读己写）：事务内 SELECT 读己写全链验收。
 /// 根因链（探针定位）：executor 工作集读完整（merge_workspace_rows），但
 /// router 层 `SELECT *` 被 complexity.rs Wildcard 判复杂落 DF（列序防护）+

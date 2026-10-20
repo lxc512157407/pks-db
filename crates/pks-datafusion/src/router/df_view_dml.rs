@@ -215,7 +215,8 @@ fn nested_and(a: Expr, b: Expr) -> Expr {
 }
 
 /// 从 TableFactor 提取裸表名（别名/CTE 等非表形态返回 None）。
-fn table_factor_name(f: &TableFactor) -> Option<String> {
+/// information_schema 可更新性判定（批 B）与 DML 改写共用。
+pub(crate) fn table_factor_name(f: &TableFactor) -> Option<String> {
     match f {
         TableFactor::Table { name, alias, .. } if alias.is_none() => object_name_leaf(name),
         _ => None,

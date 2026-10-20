@@ -48,6 +48,9 @@ pub struct MyWireConfig {
     pub api_key: Option<Arc<str>>,
     /// 单查询返回行数上限（内存保护；超出静默截断）。
     pub max_rows: usize,
+    /// 最大并发连接数（plan64 切片6B，与 PgWireConfig 同语义）。None 时回退
+    /// `PKS_MAX_CONNECTIONS`，再缺省 200；0 = 无限制。
+    pub max_connections: Option<usize>,
 }
 
 impl Default for MyWireConfig {
@@ -56,6 +59,7 @@ impl Default for MyWireConfig {
             addr: "127.0.0.1:7306".to_string(),
             api_key: None,
             max_rows: 10_000,
+            max_connections: None,
         }
     }
 }
@@ -65,6 +69,16 @@ impl MyWireConfig {
         self.api_key
             .clone()
             .or_else(|| std::env::var("PKS_SERVER_API_KEY").ok().map(Arc::from))
+    }
+
+    fn effective_max_connections(&self) -> usize {
+        self.max_connections
+            .or_else(|| {
+                std::env::var("PKS_MAX_CONNECTIONS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+            })
+            .unwrap_or(200)
     }
 }
 
@@ -92,6 +106,16 @@ pub async fn serve_listener(
         "MySQL wire server listening"
     );
     let max_rows = cfg.max_rows;
+    // plan64 切片6B：连接数闸门（与 pgwire 同款：Guard Drop 自动减，达上限
+    // 立即关闭新连接；0 = 无限制）。
+    let max_conn = cfg.effective_max_connections();
+    let live_conns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct ConnGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for ConnGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        }
+    }
     loop {
         let (sock, peer) = match listener.accept().await {
             Ok(v) => v,
@@ -99,6 +123,18 @@ pub async fn serve_listener(
                 tracing::warn!(error = %e, "MySQL wire accept failed");
                 continue;
             }
+        };
+        if max_conn != 0 {
+            let live = live_conns.load(std::sync::atomic::Ordering::Acquire);
+            if live >= max_conn {
+                tracing::warn!(peer = %peer, live, max_conn, "MySQL wire connection limit reached, dropping new connection");
+                drop(sock);
+                continue;
+            }
+        }
+        let _guard = {
+            live_conns.fetch_add(1, std::sync::atomic::Ordering::Release);
+            ConnGuard(std::sync::Arc::clone(&live_conns))
         };
         let api_key = api_key.clone();
         let db = Arc::clone(&db);

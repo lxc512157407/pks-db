@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn enum_field_type_serde_roundtrip() {
-        let ft = FieldType::Enum { values: vec!["low".into(), "high".into()] };
+        let ft = FieldType::Enum { values: vec!["low".into(), "high".into()], is_set: false };
         let v: serde_json::Value = serde_json::to_value(&ft).unwrap();
         assert!(v.get("enum").is_some());
         assert_eq!(v["enum"]["values"], serde_json::json!(["low", "high"]));
@@ -335,11 +335,11 @@ mod tests {
 
     #[test]
     fn enum_eq_is_order_sensitive() {
-        let a = FieldType::Enum { values: vec!["low".into(), "high".into()] };
-        let b = FieldType::Enum { values: vec!["high".into(), "low".into()] };
+        let a = FieldType::Enum { values: vec!["low".into(), "high".into()], is_set: false };
+        let b = FieldType::Enum { values: vec!["high".into(), "low".into()], is_set: false };
         assert_ne!(a, b, "枚举值集合按序比较（zip 语义）");
 
-        let c = FieldType::Enum { values: vec!["low".into(), "high".into(), "mid".into()] };
+        let c = FieldType::Enum { values: vec!["low".into(), "high".into(), "mid".into()], is_set: false };
         assert_ne!(a, c, "长度不同必须不等");
     }
 

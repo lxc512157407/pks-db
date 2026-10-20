@@ -28,11 +28,66 @@ impl PksSessionContext {
                 continue;
             }
             let entity = Arc::new(entry.value().clone());
-            let provider = PksTableProvider::new(Arc::clone(&self.storage), entry.key(), entity);
+            // plan64 切片5：带 ANALYZE 统计注册表构造（statistics() 列级填充）。
+            // plan64 切片3b：接入会话事务 overlay 通道（JOIN 读己写——
+            // provider scan 合并本事务 pending 行）。
+            let mut provider = PksTableProvider::with_stats(
+                Arc::clone(&self.storage),
+                entry.key(),
+                entity,
+                Some(Arc::clone(&self.table_stats)),
+            );
+            if let Some(exec) = self.executor() {
+                let overlay_fn: Arc<dyn Fn() -> Option<String> + Send + Sync> = {
+                    let lock = Arc::clone(&self.txn_overlay_arc());
+                    Arc::new(move || lock.read().clone())
+                };
+                provider = provider.with_txn_overlay(overlay_fn, Arc::clone(exec));
+            }
+            let provider = provider;
             let _replaced = self.ctx.register_table(
                 entry.key().to_string(),
                 Arc::new(provider) as Arc<dyn TableProvider>,
             )?;
+        }
+        // BATCH-93：序列注册进 DF catalog——PG 语义下序列是可查询关系
+        // （last_value/log_cnt/is_called 三列），视图可基于序列创建
+        // （updatable_views.slt ro_view19 实锚：此前 `SELECT * FROM uv_seq`
+        // 报 table not found，连带同语句块的 ro_view20 创建也不执行）。
+        // 每 SQL 前重建（nextval 后 last_value 新鲜）；与实体表同名时让位
+        // （PG 同 schema 不允许表/序列重名）。
+        for entry in self.sequences.iter() {
+            let name = entry.key();
+            if self.entity_graph.contains_key(name.as_str()) {
+                continue;
+            }
+            use datafusion::arrow::array::{BooleanArray, Int64Array};
+            use datafusion::arrow::datatypes::{DataType, Field, Schema};
+            use datafusion::arrow::record_batch::RecordBatch;
+            use datafusion::catalog::MemTable;
+            let def = entry.value();
+            // PG 语义：last_value = 最近返回的值（未取过则为 START）；
+            // is_called = 是否已返回过 last_value；log_cnt 为 WAL 预写计数
+            // （PKS 无对应内核，诚实零值）。
+            let last_value = def.last.unwrap_or(def.start);
+            let is_called = def.last.is_some();
+            let schema = Arc::new(Schema::new(vec![
+                Field::new("last_value", DataType::Int64, false),
+                Field::new("log_cnt", DataType::Int64, false),
+                Field::new("is_called", DataType::Boolean, false),
+            ]));
+            let batch = RecordBatch::try_new(
+                Arc::clone(&schema),
+                vec![
+                    Arc::new(Int64Array::from(vec![last_value])),
+                    Arc::new(Int64Array::from(vec![0i64])),
+                    Arc::new(BooleanArray::from(vec![is_called])),
+                ],
+            )?;
+            let table = MemTable::try_new(schema, vec![vec![batch]])?;
+            let _ = self.ctx.deregister_table(name.as_str());
+            self.ctx
+                .register_table(name.as_str(), Arc::new(table) as Arc<dyn TableProvider>)?;
         }
         Ok(())
     }
@@ -168,6 +223,11 @@ impl PksSessionContext {
             // （pg-regress 580+）。语义论证：特殊值无数字精度可言，降级
             // Float64 不丢有效数字且 inf/NaN 算术与 PG numeric 特殊值一致。
             let s = crate::sql_compat::parser::rewrite_numeric_special_literals(&s);
+            // plan64 时钟二刀：查询侧 PG 时间特殊字面量（today/yesterday/
+            // tomorrow/'now'/epoch）在 typed-string / postfix cast 语境下规范化
+            // 为 ISO——DF 的 Arrow cast 不认识这些词。放在 numeric 特殊字面量之后：
+            // 两者作用面不相交（时间 vs 数字），顺序无耦合。
+            let s = crate::sql_compat::parser::rewrite_temporal_special_literals(&s);
             // OLAP 追评 gap1：mode() 无参 WITHIN GROUP 形态改写为带参（DF 55
             // 的 builtin ordered-set 名单拦无参形态，见 rewrite_mode_within_group.rs）
             let s = crate::sql_compat::parser::rewrite_mode_within_group(&s);

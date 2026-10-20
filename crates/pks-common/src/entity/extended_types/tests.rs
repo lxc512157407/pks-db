@@ -29,6 +29,129 @@ fn time_str_to_us_four_forms_and_dirty_values() {
     assert_eq!(ExtendedValue::time_str_to_us("1970-01-01"), None, "日期串不落时间通道");
 }
 
+/// plan64 horology 批：PG time 文本规范化（horology.slt 语料形态）。
+#[test]
+fn normalize_pg_time_text_horology_forms() {
+    // 紧凑 HHMMSS[.f]（语料 040506.789 / 040506.07）
+    assert_eq!(ExtendedValue::normalize_pg_time_text("040506.789"), "04:05:06.789");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("040506.07"), "04:05:06.07");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("040506"), "04:05:06");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("0405"), "04:05");
+    // T 前缀（T040506 / T04:05:06 / T04:05）
+    assert_eq!(ExtendedValue::normalize_pg_time_text("T040506.789"), "04:05:06.789");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("T04:05:06.07"), "04:05:06.07");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("T040506"), "04:05:06");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("T04:05"), "04:05");
+    // 尾部时区偏移（timetz→time 语义丢偏移；PG 7.4 起接受）
+    assert_eq!(ExtendedValue::normalize_pg_time_text("040506.789+08"), "04:05:06.789");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("040506.789-08"), "04:05:06.789");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("T040506.789+08"), "04:05:06.789");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("04:05:06-08"), "04:05:06");
+    // 标准形态零扰动
+    assert_eq!(ExtendedValue::normalize_pg_time_text("04:05:06"), "04:05:06");
+    assert_eq!(ExtendedValue::normalize_pg_time_text("01:23:45 PM"), "01:23:45 PM");
+    // 未知形态原样（诚实报错交下游）
+    assert_eq!(ExtendedValue::normalize_pg_time_text("not-a-time"), "not-a-time");
+}
+
+/// plan64 horology 批 B：PG 紧凑时间戳规范化（horology.slt 8 条实锚）。
+#[test]
+fn normalize_pg_timestamp_text_horology_forms() {
+    // 紧凑 + 偏移（±HH）
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("20011227 040506+08").as_deref(),
+        Some("2001-12-26 20:05:06")
+    );
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("20011227 040506-08").as_deref(),
+        Some("2001-12-27 12:05:06")
+    );
+    // 带亚秒 + T 分隔
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("20011227T040506.789+08").as_deref(),
+        Some("2001-12-26 20:05:06.789")
+    );
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("20011227T040506.789-08").as_deref(),
+        Some("2001-12-27 12:05:06.789")
+    );
+    // 点/斜杠分隔日期（PG 输入格式族）
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("2001.12.27 04:05:06.789-08").as_deref(),
+        Some("2001-12-27 12:05:06.789")
+    );
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("2001/12/27 04:05:06.789-08").as_deref(),
+        Some("2001-12-27 12:05:06.789")
+    );
+    // 标准形态零扰动
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("2001-12-27 04:05:06").as_deref(),
+        Some("2001-12-27 04:05:06")
+    );
+    // 不可解析原样 None（诚实报错交下游）
+    assert_eq!(ExtendedValue::normalize_pg_timestamp_text("not-a-ts"), None);
+}
+
+/// plan64 horology 批 B：iso_ts_to_secs/micros 端到端（写路径真实入口）。
+#[test]
+fn iso_ts_compact_offset_e2e() {
+    // +08 偏移折算 UTC：2001-12-27 04:05:06+08 = 2001-12-26 20:05:06 UTC
+    let secs = ExtendedValue::iso_ts_to_secs("20011227 040506+08").unwrap();
+    assert_eq!(
+        ExtendedValue::iso_ts_to_secs("2001-12-26 20:05:06").unwrap(),
+        secs
+    );
+    let us = ExtendedValue::iso_ts_to_micros("20011227T040506.789-08").unwrap();
+    assert_eq!(
+        ExtendedValue::iso_ts_to_micros("2001-12-27 12:05:06.789").unwrap(),
+        us
+    );
+}
+
+/// plan64 horology 续批：Julian 时间戳族 + allballs。
+#[test]
+fn julian_timestamp_and_allballs_forms() {
+    // J2452271 = 2001-12-27（UTC 零点）
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("J2452271").as_deref(),
+        Some("2001-12-27 00:00:00")
+    );
+    // +08 偏移：2001-12-27T00:00+08 = 2001-12-26 16:00 UTC
+    //（PG 期望 Wed Dec 26 08:00:00 2001 PST = 同一时刻）
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("J2452271+08").as_deref(),
+        Some("2001-12-26 16:00:00")
+    );
+    // .5 小数日 = 12:00
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("J2452271.5-08").as_deref(),
+        Some("2001-12-27 20:00:00")
+    );
+    // J + 时间体 + 偏移：J2452271 04:05:06+08 = 2001-12-26 20:05:06 UTC
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("J2452271 04:05:06+08").as_deref(),
+        Some("2001-12-26 20:05:06")
+    );
+    // 紧凑时间体
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("J2452271T040506-08").as_deref(),
+        Some("2001-12-27 12:05:06")
+    );
+    // allballs：日期+allballs = 该日零点（2001-12-27 00:00 UTC 渲染 PST=16:00 前日）
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("2001-12-27 allballs").as_deref(),
+        Some("2001-12-27 00:00:00"),
+    );
+    // 独立 allballs（time 域语义 00:00:00）
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("allballs").as_deref(),
+        Some("1970-01-01 00:00:00"),
+    );
+    // 非 Julian 域（普通 J 开头文本）
+    assert_eq!(ExtendedValue::normalize_pg_timestamp_text("J2451187x"), None);
+}
+
 #[test]
 fn iso_date_to_days_matches_epoch_semantics() {
     // 与 Arrow Date32 / ExtendedValue::date 同构：days since 1970-01-01

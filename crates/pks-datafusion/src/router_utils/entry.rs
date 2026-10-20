@@ -49,6 +49,21 @@ pub fn leaf_name(name: &ObjectName) -> String {
         .unwrap_or(full)
 }
 
+/// 叶子表名 + PG 折叠：裸标识符小写、带引号保留原样。
+///
+/// 与 `CREATE TABLE` 的建表名折叠和 translator 的 `extract_object_name`
+/// 同口径。此前 DROP 侧用 `leaf_name` 不折叠：`CREATE TABLE T` 存 "t"，
+/// `DROP TABLE T` 查 "T" → `table not found`，共享 catalog 下后续 CREATE
+/// 报 already exists、表 schema 不更新 → INSERT 全灭
+/// （foreign_key.slt 实锚：DROP TABLE FKTABLE 级联）。
+pub fn folded_leaf_name(name: &ObjectName) -> String {
+    match name.0.last() {
+        Some(sqlparser::ast::ObjectNamePart::Identifier(ident)) => normalize_ident(ident),
+        Some(other) => other.to_string().to_ascii_lowercase(),
+        None => leaf_name(name),
+    }
+}
+
 
 /// 表达式是否包含函数调用（递归 BinaryOp 两边）。
     /// 从 SELECT 语句中提取 WHERE 条件字符串（用于联邦查询按需本地化）。

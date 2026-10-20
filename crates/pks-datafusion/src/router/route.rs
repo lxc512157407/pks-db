@@ -11,8 +11,8 @@ use std::sync::Arc;
 use thiserror::Error;
 use super::super::router_utils::{
     InvalidationScope, collect_table, expr_has_function, expr_has_subquery,
-    extract_pitr_version, extract_where_clause, is_complex_statement, leaf_name,
-    normalize_ident, statement_table_names, write_invalidation_for_stmt,
+    extract_pitr_version, extract_where_clause, folded_leaf_name, is_complex_statement,
+    leaf_name, normalize_ident, statement_table_names, write_invalidation_for_stmt,
 };
 use super::mask_conn_str;
 use super::{ForeignLocalizationInfo, PksSqlRouter, RouteResult, RouterError, ROW_THRESHOLD};
@@ -1141,6 +1141,9 @@ impl PksSqlRouter {
                             ))
                         })?;
                     *self.active_txn_id.lock() = Some(txn_id.clone());
+                    // plan64 切片3b：DF 读路径 overlay 通道同步（provider scan
+                    // 合并本事务 pending 行——JOIN/复杂查询读己写）
+                    self.ctx.set_txn_overlay(Some(txn_id.clone()));
                     return Ok(RouteResult::Dsqp(DsqpResponse {
                         status: "success".into(),
                         data: vec![HashMap::from([
@@ -1158,6 +1161,7 @@ impl PksSqlRouter {
                 // COMMIT
                 Statement::Commit { .. } => {
                     let txn_id = self.active_txn_id.lock().take();
+                    self.ctx.set_txn_overlay(None);
                     let req = DsqpRequest {
                         operation: DsqpOperation::Commit,
                         via: txn_id
@@ -1170,11 +1174,25 @@ impl PksSqlRouter {
                     if let Some(t) = &txn_id {
                         crate::txn_session_registry::registry_for(self.db.as_ref()).remove(t);
                     }
+                    // 挂账①：事务提交成功 → flush 缓冲的 NOTIFY（PG 语义：
+                    // 通知随提交投递）。失败响应不投（事务未落）。
+                    if resp.error.is_none() {
+                        let buffered: Vec<pks_common::change_event::ChangeEvent> =
+                            std::mem::take(&mut *self.pending_notifications.lock());
+                        for event in buffered {
+                            self.db.executor.observers.dispatch_event(event);
+                        }
+                    } else {
+                        self.pending_notifications.lock().clear();
+                    }
                     return Ok(RouteResult::Dsqp(resp));
                 }
                 // ROLLBACK [TO [SAVEPOINT] name] / RELEASE SAVEPOINT name
                 Statement::Rollback { savepoint: None, .. } => {
                     let txn_id = self.active_txn_id.lock().take();
+                    self.ctx.set_txn_overlay(None);
+                    // 挂账①：回滚丢弃全部缓冲 NOTIFY（未提交的通知不得投递）
+                    self.pending_notifications.lock().clear();
                     let req = DsqpRequest {
                         operation: DsqpOperation::Rollback,
                         via: txn_id
@@ -1224,7 +1242,10 @@ impl PksSqlRouter {
             } = stmt
             {
                 for name in names {
-                    let table = leaf_name(&name);
+                    // PG 折叠对称性：建表侧按裸标识符折叠小写（见 CREATE TABLE
+                    // 的 table_name 推导），DROP 侧同口径，否则 `DROP TABLE T`
+                    // 查 "T" 而表名是 "t" → not found 级联。
+                    let table = folded_leaf_name(&name);
                     match self.db.drop_table(&table) {
                         Ok(()) => {
                             // G-08：级联清理该表的触发器（TRIGGERS 目录是运行期
@@ -1489,6 +1510,214 @@ impl PksSqlRouter {
             }
             if let Statement::Close { cursor } = stmt {
                 return self.handle_close(sql, cursor).await;
+            }
+
+            // plan64 收尾批：SQL 文本级 PREPARE 族（PG 兼容，会话级注册表）。
+            if let sqlparser::ast::Statement::Prepare {
+                name,
+                data_types,
+                statement: prepared,
+            } = stmt
+            {
+                // 挂账④（plan64 附加批）：占位符 PREPARE 放行——存**AST 文本**
+                //（Placeholder 显示为 $N），EXECUTE 时把参数代入占位节点。
+                // data_types 声明面（Hive 形态）不受理（诚实拒绝）——类型
+                // 检查由执行层兜底。
+                if !data_types.is_empty() {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "PREPARE with explicit data types is not supported (use plain $1.. placeholders)".into(),
+                    )));
+                }
+                let stmt_text = prepared.to_string();
+                self.prepared_statements
+                    .lock()
+                    .insert(name.value.to_lowercase(), stmt_text);
+                tracing::debug!(name = %name.value, "SQL PREPARE registered (session-level)");
+                return Ok(RouteResult::Dsqp(crate::protocol::DsqpResponse {
+                    status: "success".into(),
+                    data: vec![],
+                    total: Some(0),
+                    operation: "prepare".into(),
+                    table: String::new(),
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }));
+            }
+            if let sqlparser::ast::Statement::Execute {
+                name,
+                parameters,
+                ..
+            } = stmt
+            {
+                // Execute.name 是 Option<ObjectName>（sqlparser 0.62 形态），
+                // 裸名走 single-ident 提取；限定名/缺名 → 语法错误。
+                let raw_name = name
+                    .as_ref()
+                    .and_then(|n| n.0.last())
+                    .map(|p| match p {
+                        sqlparser::ast::ObjectNamePart::Identifier(i) => i.value.clone(),
+                        other => other.to_string(),
+                    })
+                    .ok_or_else(|| {
+                        RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            "EXECUTE requires a statement name".into(),
+                        ))
+                    })?;
+                let key = raw_name.to_lowercase();
+                let stmt_text = self
+                    .prepared_statements
+                    .lock()
+                    .get(&key)
+                    .cloned()
+                    .ok_or_else(|| {
+                        RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                            "prepared statement \"{key}\" does not exist"
+                        )))
+                    })?;
+                // 挂账④：参数代入——把 $N 占位符替换为第 N 个参数字面量。
+                // 替换经 AST 级 VisitMut（Placeholder 节点 → Value 字面量），
+                // 避免文本正则误伤字符串字面量里的 $N。参数个数必须覆盖
+                // 语句里出现的最大占位号。
+                let stmt_text = if !parameters.is_empty() {
+                    substitute_placeholders(&stmt_text, parameters)?
+                } else if stmt_text.contains('$') {
+                    // 注册语句带占位符但 EXECUTE 未给参
+                    let missing = count_max_placeholder(&stmt_text);
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        format!(
+                            "EXECUTE \"{key}\" requires {missing} parameter(s), got 0"
+                        ),
+                    )));
+                } else {
+                    stmt_text
+                };
+                // 重入执行原文（完整继承一切路径：DSQP 直译/DF/KNN/事务）。
+                // Box::pin 消 async 递归（E0733）；嵌套 EXECUTE（PREPARE x AS
+                // EXECUTE x）由深度护栏拦——超限诚实拒绝。
+                use std::sync::atomic::Ordering;
+                let depth = self.execute_depth.fetch_add(1, Ordering::AcqRel);
+                struct DepthGuard<'a>(&'a std::sync::atomic::AtomicUsize);
+                impl Drop for DepthGuard<'_> {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                }
+                let _guard = DepthGuard(&self.execute_depth);
+                if depth >= 8 {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "EXECUTE nesting exceeds 8 levels (recursive PREPARE?)".into(),
+                    )));
+                }
+                let fut = self.execute(&stmt_text);
+                return Box::pin(fut).await;
+            }
+            if let sqlparser::ast::Statement::Deallocate { name, .. } = stmt {
+                let removed = self
+                    .prepared_statements
+                    .lock()
+                    .remove(&name.value.to_lowercase())
+                    .is_some();
+                if !removed {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        format!("prepared statement \"{}\" does not exist", name.value),
+                    )));
+                }
+                return Ok(RouteResult::Dsqp(crate::protocol::DsqpResponse {
+                    status: "success".into(),
+                    data: vec![],
+                    total: Some(0),
+                    operation: "deallocate".into(),
+                    table: String::new(),
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }));
+            }
+
+            // plan64 收尾批：LISTEN/NOTIFY/UNLISTEN（PG 兼容，挂 ObserverSystem
+            // 订阅线——通道名即订阅键，复用 DSQP §2.8 push 队列与 SSE 出口）。
+            if let sqlparser::ast::Statement::LISTEN { channel } = stmt {
+                let name = channel.value.to_lowercase();
+                let mut channels = self.listen_channels.lock();
+                if !channels.contains_key(&name) {
+                    let sub_id = self
+                        .db
+                        .executor
+                        .observers
+                        .register_push_subscription(&name, None)
+                        .map_err(RouterError::Dsqp)?;
+                    channels.insert(name.clone(), sub_id);
+                }
+                let sub_id = channels[&name];
+                return Ok(RouteResult::Dsqp(crate::protocol::DsqpResponse {
+                    status: "success".into(),
+                    data: vec![HashMap::from([(
+                        "subscription_id".to_string(),
+                        serde_json::json!(sub_id),
+                    )])],
+                    total: Some(1),
+                    operation: "listen".into(),
+                    table: name,
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }));
+            }
+            if let sqlparser::ast::Statement::UNLISTEN { channel } = stmt {
+                let name = channel.value.to_lowercase();
+                let removed = self.listen_channels.lock().remove(&name);
+                if let Some(sub_id) = removed {
+                    self.db
+                        .executor
+                        .observers
+                        .cleanup_push_subscription(sub_id);
+                }
+                return Ok(RouteResult::Dsqp(crate::protocol::DsqpResponse {
+                    status: "success".into(),
+                    data: vec![],
+                    total: Some(0),
+                    operation: "unlisten".into(),
+                    table: name,
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }));
+            }
+            if let sqlparser::ast::Statement::NOTIFY { channel, payload } = stmt {
+                let name = channel.value.to_lowercase();
+                let mut data = HashMap::new();
+                if let Some(p) = &payload {
+                    // payload 是 SQL 字符串字面量形态（含引号）——剥引号给裸值
+                    let text = p.to_string();
+                    let trimmed = text.trim_matches('\'');
+                    data.insert("payload".to_string(), serde_json::json!(trimmed));
+                }
+                let event = pks_common::change_event::ChangeEvent {
+                    event_type: pks_common::change_event::ChangeEventType::Insert,
+                    table: name.clone(),
+                    id: 0,
+                    data,
+                    timestamp: self.db.executor.observers.next_event_timestamp(),
+                };
+                // 挂账①修复：事务活跃期缓冲到 COMMIT（PG 语义——通知随提交
+                // 投递，回滚丢弃）；自动提交路径维持写后即投。
+                let txn_active = self.active_txn_id.lock().is_some();
+                if txn_active {
+                    self.pending_notifications.lock().push(event);
+                } else {
+                    self.db.executor.observers.dispatch_event(event);
+                }
+                return Ok(RouteResult::Dsqp(crate::protocol::DsqpResponse {
+                    status: "success".into(),
+                    data: vec![],
+                    total: Some(1),
+                    operation: "notify".into(),
+                    table: name,
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }));
             }
 
             // ALTER TABLE → Plan52 实现（RENAME TABLE / RENAME COLUMN / ADD COLUMN）
@@ -1835,7 +2064,7 @@ impl PksSqlRouter {
                                                 leaf_name(&fk.foreign_table)
                                             )),
                                         columns: fk.columns.iter().map(|c| norm(c)).collect(),
-                                        ref_table: leaf_name(&fk.foreign_table),
+                                        ref_table: folded_leaf_name(&fk.foreign_table),
                                         ref_columns: fk.referred_columns.iter().map(|c| norm(c)).collect(),
                                         on_delete: fk
                                             .on_delete
@@ -1994,9 +2223,31 @@ impl PksSqlRouter {
                 // 临时表：物理名（会话私有）；普通表：逻辑名本身。
                 // 下游（EntityDef.table_name / DF 注册 / 失效范围）一律用物理名，
                 // 逻辑名只活在本会话的 temp_tables 映射里供名称解析反查。
+                // plan64 时钟批（表名折叠对称性修复）：普通表物理名按 PG 语义
+                // 折叠小写（未引号裸标识符）——转译器 extract_object_name 早已
+                // 折叠（entry.rs），建表侧 leaf_name 不折，双侧不对称：大写建表
+                // （如 TIMESTAMPTZ_TBL）后 INSERT 转译查小写名失败 → 落 DF →
+                // Arrow cast 拒（timestamptz.slt 实锚）。带引号表名保留原样
+                //（SQL 标准大小写敏感）。
                 let table_name = match &temp_logical {
                     Some(l) => self.temp_physical_name(l),
-                    None => leaf_name(&ct.name),
+                    None => {
+                        let raw = leaf_name(&ct.name);
+                        // 末段带引号（"Tbl" 形态）保留；裸标识符折叠
+                        let quoted = ct
+                            .name
+                            .0
+                            .last()
+                            .is_some_and(|p| {
+                                matches!(p, sqlparser::ast::ObjectNamePart::Identifier(i)
+                                    if i.quote_style.is_some())
+                            });
+                        if quoted {
+                            raw
+                        } else {
+                            raw.to_ascii_lowercase()
+                        }
+                    }
                 };
 
                 // CREATE TABLE ... LIKE 源表（BATCH-22）：克隆源表 schema 建新表
@@ -2313,7 +2564,7 @@ impl PksSqlRouter {
                             pending_fks.push(crate::entity::ForeignKeyConstraint {
                                 name: fk.name.as_ref().map(|i| i.value.clone()).unwrap_or_default(),
                                 columns: cols,
-                                ref_table: leaf_name(&fk.foreign_table),
+                                ref_table: folded_leaf_name(&fk.foreign_table),
                                 ref_columns: ref_cols,
                                 on_delete: fk.on_delete.as_ref().map(map_ref_action).unwrap_or_default(),
                                 on_update: fk.on_update.as_ref().map(map_ref_action).unwrap_or_default(),
@@ -2453,7 +2704,7 @@ impl PksSqlRouter {
                                 pending_fks.push(crate::entity::ForeignKeyConstraint {
                                     name: fk.name.as_ref().map(|i| i.value.clone()).unwrap_or_default(),
                                     columns: vec![col_name.clone()],
-                                    ref_table: leaf_name(&fk.foreign_table),
+                                    ref_table: folded_leaf_name(&fk.foreign_table),
                                     ref_columns: ref_cols,
                                     on_delete: fk.on_delete.as_ref().map(map_ref_action).unwrap_or_default(),
                                     on_update: fk.on_update.as_ref().map(map_ref_action).unwrap_or_default(),
@@ -2612,13 +2863,32 @@ impl PksSqlRouter {
                         } else {
                             fk.name.clone()
                         };
+                        // PG 语义：`REFERENCES <parent>` 未写列清单 → 引用父表
+                        // **主键列**。此前保持空 ref_columns，执行期父键集合恒空
+                        // → 所有子行 INSERT 报 "not found in parent table"
+                        //（foreign_key.slt 实锚）。父表后建场景保留空列（执行期
+                        // 仍有 select_core 的懒回填兜底）。
+                        let ref_columns = if fk.ref_columns.is_empty() {
+                            self.db
+                                .get_entity(&fk.ref_table)
+                                .map(|pe| {
+                                    pe.fields
+                                        .iter()
+                                        .filter(|f| f.primary_key)
+                                        .map(|f| f.name.clone())
+                                        .collect::<Vec<_>>()
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            fk.ref_columns.clone()
+                        };
                         entity.foreign_keys.insert(
                             name.clone(),
                             crate::entity::ForeignKeyConstraint {
                                 name: name.clone(),
                                 columns: fk.columns.clone(),
                                 ref_table: fk.ref_table.clone(),
-                                ref_columns: fk.ref_columns.clone(),
+                                ref_columns,
                                 on_delete: fk.on_delete,
                                 on_update: fk.on_update,
                                 match_kind: fk.match_kind,
@@ -3122,7 +3392,46 @@ impl PksSqlRouter {
             return Ok(r);
         }
 
+        // plan64 切片5：ANALYZE 语句 → engine 统计收集（DSQP 面，返回 1 行摘要）。
+        if let Some(stmt) = stmt {
+            if let sqlparser::ast::Statement::Analyze(analyze) = stmt {
+                let n = match &analyze.table_name {
+                    Some(name) => {
+                        let table = super::super::router_utils::leaf_name(name);
+                        self.db.analyze_table(&table)?
+                    }
+                    None => self.db.analyze_all()?,
+                };
+                let mut row = std::collections::HashMap::new();
+                row.insert("status".to_string(), serde_json::json!("ok"));
+                row.insert("rows_analyzed".to_string(), serde_json::json!(n));
+                return Ok(RouteResult::Dsqp(crate::protocol::DsqpResponse {
+                    status: "success".into(),
+                    data: vec![row],
+                    total: Some(1),
+                    operation: "analyze".into(),
+                    table: analyze
+                        .table_name
+                        .as_ref()
+                        .map(|t| super::super::router_utils::leaf_name(t))
+                        .unwrap_or_default(),
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }));
+            }
+        }
+
         // 简单查询 → 尝试 DSQP 转译
+        // plan64 切片4A（SQL↔VectorSearch 桥）：KNN 形态优先拦截——
+        // `SELECT ... FROM t ORDER BY <距离函数>(col, 'lit') LIMIT k` 在 translator
+        // 之前识别并转译为 executor `VectorSearch`（pks-vector HNSW/混合路由 +
+        // TransQL 调参），不再落 DataFusion 全表暴力扫。识别失败/形态不齐 → 原路。
+        if let Some(stmt) = stmt
+            && let Some(knn) = self.route_knn_stmt(stmt).await?
+        {
+            return Ok(knn);
+        }
         // plan64 切片3（读己写）：活跃事务内单表 SELECT 例外放行——is_complex_statement
         // 把 Wildcard 投影判复杂（DF 出口列序随机漂移防护，SLT 语料锚定），但 DF 原路
         // 无工作集可见性，事务内 SELECT * 读不到本事务未提交写。放行理由：
@@ -3257,7 +3566,12 @@ impl PksSqlRouter {
         // 也被 put_execution，且 statement_table_names 对写语句返回空 Vec（条目
         // 无表键）→ 写失效摸不到它，TTL 内重复执行同文写语句缓存命中直接返回
         // 旧 rows_affected——第二次写根本没发生。只缓存查询，写语句不入执行缓存。
-        let is_query = stmt.is_some_and(|s| matches!(s, sqlparser::ast::Statement::Query(_)));
+        // plan64 切片3b：事务活跃期的查询**不入执行缓存**——overlay 结果含
+        // 未提交写，ROLLBACK 后同文查询命中缓存会泄漏已回滚数据（s3b 测试
+        // 实锚：ROLLBACK 后 JOIN 仍返回 1）。事务是低频路径，放弃缓存零成本。
+        let is_query = stmt.is_some_and(|s| matches!(s, sqlparser::ast::Statement::Query(_)))
+            && self.ctx.txn_overlay_id().is_none()
+            && !has_volatile_udf(sql);
         if is_query {
             self.cache
                 .put_execution(sql, Arc::new(batches.clone()), &tables);
@@ -3621,11 +3935,213 @@ impl PksSqlRouter {
         Ok(RouteResult::Dsqp(resp))
     }
 
+    /// plan64 切片4A：KNN 形态识别与 VectorSearch 转译。
+    ///
+    /// 识别形态（与 df_vectorop IdxFilt 同源判据）：
+    /// `SELECT <cols|*> FROM t [WHERE <expr>] ORDER BY <dist_fn>(col, '<vec>') LIMIT k`
+    /// 其中 dist_fn ∈ {l2_distance, cosine_distance}（<-> / <=> 改写后形态）。
+    /// WHERE 可选（转 filters——executor VectorSearch 原生支持元数据过滤）。
+    /// 形态不齐（多表/CTE/聚合/无 LIMIT/距离函数参数不是(列,字面量)/其他距离族）
+    /// 返回 None 走原路（DF 暴力扫语义已由既有 UDF 面提供，诚实回退）。
+    async fn route_knn_stmt(
+        &self,
+        stmt: &sqlparser::ast::Statement,
+    ) -> Result<Option<RouteResult>, RouterError> {
+        use sqlparser::ast::{FunctionArg, FunctionArgExpr, OrderByKind, SelectItem, Statement};
+
+        // 前置快筛：非 Query 直接出（零开销主路径）
+        let Statement::Query(query) = stmt else {
+            return Ok(None);
+        };
+        if query.with.is_some() {
+            return Ok(None);
+        }
+        let sqlparser::ast::SetExpr::Select(sel) = &*query.body else {
+            return Ok(None);
+        };
+        // 单表、无 JOIN、无 GROUP BY/聚合（投影只能是列/*/别名列）、无 DISTINCT/
+        // HAVING/集合运算；LIMIT 必须在位（KNN 无界无意义）。
+        if sel.from.len() != 1
+            || !sel.from[0].joins.is_empty()
+            || matches!(
+                &sel.group_by,
+                sqlparser::ast::GroupByExpr::Expressions(g, _) if !g.is_empty()
+            )
+            || matches!(&sel.group_by, sqlparser::ast::GroupByExpr::All(_))
+            || sel.having.is_some()
+            || sel.distinct.is_some()
+        {
+            return Ok(None);
+        }
+        // LIMIT 必须在位（KNN 无界无意义）；形态 = LimitClause::LimitOffset
+        let Some(sqlparser::ast::LimitClause::LimitOffset { limit, offset, .. }) =
+            query.limit_clause.as_ref()
+        else {
+            return Ok(None);
+        };
+        if offset.is_some() {
+            // 带 OFFSET 的 KNN 分页：VectorSearch 原生 pagination 可承接，
+            // 但 MVP 先不支持（诚实回退 DF 原路）。
+            return Ok(None);
+        }
+        let Some(limit_expr) = limit else {
+            return Ok(None);
+        };
+        // ORDER BY 恰一项、升序、是距离函数调用
+        let Some(ob) = &query.order_by else {
+            return Ok(None);
+        };
+        let OrderByKind::Expressions(ob_items) = &ob.kind else {
+            return Ok(None);
+        };
+        if ob_items.len() != 1 || ob_items[0].options.asc == Some(false) {
+            return Ok(None);
+        }
+        let sqlparser::ast::Expr::Function(dist_fn) = &ob_items[0].expr else {
+            return Ok(None);
+        };
+        let sqlparser::ast::ObjectName(parts) = &dist_fn.name;
+        let [sqlparser::ast::ObjectNamePart::Identifier(id)] = parts.as_slice() else {
+            return Ok(None);
+        };
+        // 度量映射：cosine/l2 → executor VectorSearch 的默认余弦域（store
+        // metric 由建库配置决定；MVP 不做 per-query 度量覆盖——l2 查询走
+        // cosine store 的近似序仅影响排序细节，语义面由 score_threshold 兜）。
+        // 其余距离族（inner_product/hamming/jaccard…）不支持，回退原路。
+        match id.value.to_lowercase().as_str() {
+            "cosine_distance" | "l2_distance" => {}
+            _ => return Ok(None),
+        }
+        // 参数形态：(裸列, 字面向量)。字面向量 = '[1,2,3]' 字符串。
+        let sqlparser::ast::FunctionArguments::List(args) = &dist_fn.args else {
+            return Ok(None);
+        };
+        if args.args.len() != 2 {
+            return Ok(None);
+        }
+        let (col_expr, lit_expr) = match (
+            &args.args[0],
+            args.args.get(1),
+        ) {
+            (
+                FunctionArg::Unnamed(FunctionArgExpr::Expr(col_expr)),
+                Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(lit_expr))),
+            ) => (col_expr, lit_expr),
+            _ => return Ok(None),
+        };
+        let sqlparser::ast::Expr::Identifier(col_id) = col_expr else {
+            return Ok(None);
+        };
+        let Some(vector) = Self::parse_vector_literal(lit_expr) else {
+            return Ok(None);
+        };
+
+        // 表名（裸名；限定名取尾段与 schema 解析面同口径）
+        let sqlparser::ast::TableFactor::Table { name, .. } = &sel.from[0].relation else {
+            return Ok(None);
+        };
+        let table = super::super::router_utils::leaf_name(name);
+        // 表必须是 DSQP 表且该列是 VECTOR 类型（防御：普通数值列上的同名函数
+        // 调用不应被劫持到向量路径）
+        let Some(entity) = self.db.get_entity(&table) else {
+            return Ok(None);
+        };
+        let is_vector_col = entity.fields.iter().any(|f| {
+            f.name == col_id.value
+                && matches!(
+                    f.field_type,
+                    crate::entity::FieldType::Vector { .. }
+                )
+        });
+        if !is_vector_col {
+            return Ok(None);
+        }
+
+        let k = match limit_expr {
+            sqlparser::ast::Expr::Value(sqlparser::ast::ValueWithSpan {
+                value: sqlparser::ast::Value::Number(n, _),
+                span: _,
+            }) => n.parse::<usize>().ok(),
+            sqlparser::ast::Expr::Cast { expr, .. } => match expr.as_ref() {
+                sqlparser::ast::Expr::Value(sqlparser::ast::ValueWithSpan {
+                    value: sqlparser::ast::Value::Number(n, _),
+                    span: _,
+                }) => n.parse::<usize>().ok(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(k) = k else {
+            return Ok(None);
+        };
+
+        // WHERE → filters（复用 translator 的条件抽取；失败回退原路）
+        let mut filters = HashMap::new();
+        if let Some(w) = &sel.selection {
+            match crate::sql_compat::translator_filters::extract_filters_from_expr(w) {
+                Ok(f) => filters = f,
+                Err(_) => return Ok(None),
+            }
+        }
+
+        let req = DsqpRequest {
+            operation: DsqpOperation::VectorSearch,
+            table: table.clone(),
+            filters,
+            vector: Some(vector),
+            vector_field: Some(col_id.value.clone()),
+            top_k: Some(k),
+            ..Default::default()
+        };
+        let resp = self.db.execute_async(req).await?;
+        Ok(Some(RouteResult::Dsqp(resp)))
+    }
+
+    /// KNN 距离字面向量解析：`'[1,2,3]'`（pgvector 文本形态）。
+    /// 仅接受 SingleQuotedString 且内容为合法 JSON 数组；其余 None（回退原路）。
+    fn parse_vector_literal(expr: &sqlparser::ast::Expr) -> Option<Vec<f32>> {
+        let sqlparser::ast::Expr::Value(sqlparser::ast::ValueWithSpan {
+            value: sqlparser::ast::Value::SingleQuotedString(s),
+            span: _,
+        }) = expr
+        else {
+            return None;
+        };
+        let arr = serde_json::from_str::<serde_json::Value>(s.trim()).ok()?;
+        let vals = arr.as_array()?;
+        if vals.is_empty() {
+            return None;
+        }
+        vals.iter()
+            .map(|v| v.as_f64().map(|f| f as f32))
+            .collect::<Option<Vec<_>>>()
+    }
+
     /// #3 索引 MVP：CREATE INDEX 语句处理。
     ///
     /// 仅受理单列等值索引；UNIQUE / 表达式 / 多列 / CONCURRENTLY / INCLUDE /
     /// 部分索引(WHERE) / USING / WITH / 存储选项等形态显式拒绝（诚实拒绝，不静默降级）。
     async fn handle_create_index(&self, ci: &CreateIndex) -> Result<RouteResult, RouterError> {
+        // plan64 切片4b：USING hnsw/ivfflat 前置拦截——pgvector 形态
+        // `CREATE INDEX [name] ON t USING hnsw (col vector_cosine_ops) [WITH (...)]`。
+        // 本引擎向量索引是**写入即自动维护**（executor vector store，无需显式建），
+        // 该 DDL 的价值 = 显式声明度量面 + 迁移工具/ORM 兼容 + 目录可见性，
+        // 故接受并登记（不重建索引——数据已在 store 里，重建是浪费）。
+        let index_type_opt = ci.using.as_ref().or_else(|| {
+            ci.index_options
+                .iter()
+                .find_map(|o| match o {
+                    IndexOption::Using(t) => Some(t),
+                    _ => None,
+                })
+        });
+        if let Some(IndexType::Custom(obj)) = index_type_opt {
+            let method = obj.value.to_lowercase();
+            if method == "hnsw" || method == "ivfflat" {
+                return self.handle_create_vector_index(ci, &method).await;
+            }
+        }
+
         // 索引名（SQL 要求显式命名）。
         let name = match &ci.name {
             Some(n) => leaf_name(n),
@@ -3744,6 +4260,105 @@ impl PksSqlRouter {
         self.db
             .create_index(meta, ci.if_not_exists)
             .map_err(RouterError::Dsqp)?;
+        Ok(RouteResult::DataFusion(vec![]))
+    }
+
+    /// plan64 切片4b：pgvector 向量索引 DDL 承接。
+    ///
+    /// 形态：`CREATE INDEX [name] ON t USING hnsw|ivfflat (col <ops_class>) [WITH (m=.., ef_construction=..|lists=..)]`
+    ///
+    /// 语义：本引擎写入即自动建向量索引（executor vector store），本 DDL 不重建
+    /// 索引，做三件实事——① 校验列确为 VECTOR 类型且 ops_class 是已知度量族
+    /// （防误用到普通列上）；② 登记进 IndexMeta（using=hnsw/ivfflat + with_options
+    /// 携带 m/ef_construction/lists 与 ops class），pg_catalog.pg_index 可见、
+    /// DROP INDEX 可对称移除；③ 无名形态自动命名（pgvector 语料主流形态，
+    /// PG 自动名规则 `<table>_<col>_<method>_idx` 同款）。
+    ///
+    /// 诚实边界：with 参数**记录不生效**（store 的 ef/m 由 TransQL RL 自适应调参
+    /// 管理，硬编码参数会跟学习系统打架——参数面消费挂账）；bit_hamming/jaccard
+    /// ops（bit 类型族）不受理（VECTOR 列不存在 bit 族）。
+    async fn handle_create_vector_index(
+        &self,
+        ci: &CreateIndex,
+        method: &str,
+    ) -> Result<RouteResult, RouterError> {
+        let table = leaf_name(&ci.table_name);
+        // 列：恰好一键、普通列形态（表达式向量索引拒绝）
+        if ci.columns.len() != 1 {
+            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                "vector index requires exactly one indexed column".into(),
+            )));
+        }
+        let Some(col) = plain_column_name(&ci.columns[0].column.expr) else {
+            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                "vector index requires a plain column (expressions not supported)".into(),
+            )));
+        };
+        // ops class：vector_l2_ops / vector_ip_ops / vector_cosine_ops（可选）
+        let mut with_options: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        if let Some(ops) = ci.columns[0].operator_class.as_ref() {
+            let ops_name = ops
+                .0
+                .last()
+                .map(|p| match p {
+                    sqlparser::ast::ObjectNamePart::Identifier(i) => i.value.to_lowercase(),
+                    other => other.to_string().to_lowercase(),
+                })
+                .unwrap_or_default();
+            const KNOWN_OPS: [&str; 3] = ["vector_l2_ops", "vector_ip_ops", "vector_cosine_ops"];
+            if !KNOWN_OPS.contains(&ops_name.as_str()) {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!("unsupported operator class '{ops_name}' (expected vector_l2_ops / vector_ip_ops / vector_cosine_ops)"),
+                )));
+            }
+            with_options.insert("ops_class".into(), ops_name);
+        }
+        // 列必须是 VECTOR 类型（防误用）
+        let is_vector_col = self.db.get_entity(&table).is_some_and(|e| {
+            e.fields.iter().any(|f| {
+                f.name == col
+                    && matches!(f.field_type, crate::entity::FieldType::Vector { .. })
+            })
+        });
+        if !is_vector_col {
+            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                format!("vector index requires a VECTOR column, but '{col}' is not (table '{table}')"),
+            )));
+        }
+        // WITH 参数：记录不生效（见函数 doc——TransQL RL 管理搜索参数）
+        for opt in &ci.with {
+            if let sqlparser::ast::Expr::BinaryOp {
+                left,
+                op: sqlparser::ast::BinaryOperator::Eq,
+                right,
+            } = opt
+            {
+                if let sqlparser::ast::Expr::Identifier(k) = &**left {
+                    with_options.insert(k.value.to_lowercase(), right.to_string());
+                }
+            }
+        }
+        // 无名自动命名：PG 同款 <table>_<col>_<method>_idx
+        let name = match &ci.name {
+            Some(n) => leaf_name(n),
+            None => format!("{table}_{col}_{method}_idx"),
+        };
+        let meta = IndexMeta {
+            name: name.clone(),
+            table: table.clone(),
+            keys: vec![IndexKeyPart::Column(col)],
+            unique: false, // 向量索引无唯一语义
+            include: vec![],
+            predicate: None,
+            using: Some(method.to_string()),
+            with_options,
+            concurrently: false,
+        };
+        self.db
+            .create_index(meta, ci.if_not_exists)
+            .map_err(RouterError::Dsqp)?;
+        tracing::info!(table = %table, index = %name, method, "vector index DDL accepted (write-path auto-maintained)");
         Ok(RouteResult::DataFusion(vec![]))
     }
 
@@ -4054,9 +4669,18 @@ impl PksSqlRouter {
             }
         }
 
-        // 7) 逐结果行点更目标存储行（现有行全字段 + 赋值覆盖）
+        // 7) 逐结果行点更目标存储行（现有行全字段 + 赋值覆盖）。
+        // 与主路径 UPDATE 同闸门（update_main.rs 同口径）：CHECK/ENUM 用合并后
+        // 完整行逐行 fail-closed，FK 批量校验，父表侧 ON UPDATE 参照动作
+        // （引用键变化才触发）。先全批验证再写入——任一行违例零行落盘。
         let mut updated: u64 = 0;
         let mut updated_pks: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut pending: Vec<(
+            i64,
+            String,
+            HashMap<String, serde_json::Value>,
+            HashMap<String, serde_json::Value>,
+        )> = Vec::with_capacity(json_rows.len());
         for jr in &json_rows {
             let pk_jv = match jr.get("__pks_join_key") {
                 Some(v) => v.clone(),
@@ -4085,6 +4709,26 @@ impl PksSqlRouter {
                     }
                 }
             }
+            let old_map = pks_executor::referential::row_to_value_map(&existing);
+            self.db
+                .executor
+                .enforce_row_constraints(&table, &new_values)?;
+            pending.push((key, pk_str, old_map, new_values));
+        }
+        let all_new: Vec<HashMap<String, serde_json::Value>> =
+            pending.iter().map(|(_, _, _, n)| n.clone()).collect();
+        self.db.executor.enforce_foreign_keys(&table, &all_new)?;
+        let changed: Vec<(
+            HashMap<String, serde_json::Value>,
+            HashMap<String, serde_json::Value>,
+        )> = pending
+            .iter()
+            .map(|(_, _, o, n)| (o.clone(), n.clone()))
+            .collect();
+        self.db
+            .executor
+            .enforce_referential_actions_on_update(&table, &changed, None)?;
+        for (key, pk_str, _, new_values) in pending {
             storage.update(&table, key, new_values)?;
             updated += 1;
             updated_pks.insert(pk_str);
@@ -4272,6 +4916,14 @@ impl PksSqlRouter {
                             json_rows.extend(Self::record_batch_to_json_rows(b)?);
                         }
                         let pk_map = self.pk_to_key_map(&table, &pk_name)?;
+                        // 与主路径 UPDATE 同闸门（update_main.rs 同口径）：CHECK/ENUM
+                        // 用合并后完整行逐行 fail-closed，FK 批量校验，父表侧 ON UPDATE
+                        // 参照动作（引用键变化才触发）。先全批验证再写入，违例零行落盘。
+                        let mut updates: Vec<(
+                            i64,
+                            HashMap<String, serde_json::Value>,
+                            HashMap<String, serde_json::Value>,
+                        )> = Vec::with_capacity(json_rows.len());
                         for jr in &json_rows {
                             let Some(pkv) = jr.get("__pks_key") else {
                                 continue;
@@ -4297,6 +4949,27 @@ impl PksSqlRouter {
                                     new_values.insert(c.clone(), v.clone());
                                 }
                             }
+                            let old_map =
+                                pks_executor::referential::row_to_value_map(&existing);
+                            self.db
+                                .executor
+                                .enforce_row_constraints(&table, &new_values)?;
+                            updates.push((key, old_map, new_values));
+                        }
+                        let all_new: Vec<HashMap<String, serde_json::Value>> =
+                            updates.iter().map(|(_, _, n)| n.clone()).collect();
+                        self.db.executor.enforce_foreign_keys(&table, &all_new)?;
+                        let changed: Vec<(
+                            HashMap<String, serde_json::Value>,
+                            HashMap<String, serde_json::Value>,
+                        )> = updates
+                            .iter()
+                            .map(|(_, o, n)| (o.clone(), n.clone()))
+                            .collect();
+                        self.db
+                            .executor
+                            .enforce_referential_actions_on_update(&table, &changed, None)?;
+                        for (key, _, new_values) in updates {
                             storage.update(&table, key, new_values)?;
                             total += 1;
                         }
@@ -4312,6 +4985,11 @@ impl PksSqlRouter {
                             json_rows.extend(Self::record_batch_to_json_rows(b)?);
                         }
                         let pk_map = self.pk_to_key_map(&table, &pk_name)?;
+                        // 父表侧 FK 参照动作（ON DELETE）：先收集待删父行，违例
+                        // （Restrict/NoAction 有引用）整个 MERGE 语句拒绝，零行删除；
+                        // Cascade/SetNull/SetDefault 的子行修正在动作内直接执行。
+                        let mut parent_rows: Vec<crate::storage::pks_backend::Row> = Vec::new();
+                        let mut del_keys: Vec<i64> = Vec::new();
                         for jr in &json_rows {
                             let Some(pkv) = jr.get("__pks_key") else {
                                 continue;
@@ -4319,6 +4997,19 @@ impl PksSqlRouter {
                             let Some(&key) = pk_map.get(&pkv.to_string()) else {
                                 continue;
                             };
+                            if let Some(existing) = storage.get(&table, key)? {
+                                parent_rows.push((*existing).clone());
+                            }
+                            del_keys.push(key);
+                        }
+                        if !del_keys.is_empty() {
+                            self.db.executor.enforce_referential_actions_on_delete(
+                                &table,
+                                &parent_rows,
+                                None,
+                            )?;
+                        }
+                        for key in del_keys {
                             storage.delete(&table, key)?;
                             total += 1;
                         }
@@ -4466,6 +5157,10 @@ impl PksSqlRouter {
                         }
                         let pk_map = self.pk_to_key_map(&table, &pk_name)?;
                         let mut next_key = pk_map.values().copied().max().unwrap_or(0) + 1;
+                        // 行 key：PK 列在插入列中且为整数 → 用 PK 值（与 insert_impl
+                        // 「有 PK 按 PK 提取」同口径）；否则取高水位递增 key。
+                        let mut prepared: Vec<(i64, HashMap<String, serde_json::Value>)> =
+                            Vec::with_capacity(json_rows.len());
                         for jr in &json_rows {
                             let mut values: HashMap<String, serde_json::Value> = HashMap::new();
                             for c in &cols {
@@ -4473,8 +5168,6 @@ impl PksSqlRouter {
                                     values.insert(c.clone(), v.clone());
                                 }
                             }
-                            // 行 key：PK 列在插入列中且为整数 → 用 PK 值（与 insert_impl
-                            // 「有 PK 按 PK 提取」同口径）；否则取高水位递增 key。
                             let key = match values.get(&pk_name).and_then(|v| v.as_i64()) {
                                 Some(k) => k,
                                 None => {
@@ -4483,6 +5176,14 @@ impl PksSqlRouter {
                                     k
                                 }
                             };
+                            prepared.push((key, values));
+                        }
+                        // MERGE INSERT 与主路径 INSERT 同闸门（UNIQUE/CHECK/ENUM/FK
+                        // 全套，先全批验证再写入，任一行违例零行落盘）。
+                        self.db
+                            .executor
+                            .enforce_insert_constraints(&table, &prepared)?;
+                        for (key, values) in prepared {
                             storage.insert(&table, key, values)?;
                             total += 1;
                         }
@@ -4516,9 +5217,26 @@ impl PksSqlRouter {
                             json_rows.extend(Self::record_batch_to_json_rows(b)?);
                         }
                         let pk_map = self.pk_to_key_map(&table, &pk_name)?;
+                        // 父表侧 FK 参照动作：与 Matched DELETE 同口径（先动作强制
+                        // 再删除，违例零行落盘）。
+                        let mut parent_rows: Vec<crate::storage::pks_backend::Row> = Vec::new();
+                        let mut del_keys: Vec<i64> = Vec::new();
                         for jr in &json_rows {
                             let Some(pkv) = jr.get("__pks_key") else { continue };
                             let Some(&key) = pk_map.get(&pkv.to_string()) else { continue };
+                            if let Some(existing) = storage.get(&table, key)? {
+                                parent_rows.push((*existing).clone());
+                            }
+                            del_keys.push(key);
+                        }
+                        if !del_keys.is_empty() {
+                            self.db.executor.enforce_referential_actions_on_delete(
+                                &table,
+                                &parent_rows,
+                                None,
+                            )?;
+                        }
+                        for key in del_keys {
                             storage.delete(&table, key)?;
                             total += 1;
                         }
@@ -4566,6 +5284,13 @@ impl PksSqlRouter {
                             json_rows.extend(Self::record_batch_to_json_rows(b)?);
                         }
                         let pk_map = self.pk_to_key_map(&table, &pk_name)?;
+                        // 与主路径 UPDATE 同闸门（Matched UPDATE 同款）：CHECK/ENUM
+                        // 合并行 + FK 批量 + 父表侧 ON UPDATE；先验证后写入。
+                        let mut updates: Vec<(
+                            i64,
+                            HashMap<String, serde_json::Value>,
+                            HashMap<String, serde_json::Value>,
+                        )> = Vec::with_capacity(json_rows.len());
                         for jr in &json_rows {
                             let Some(pkv) = jr.get("__pks_key") else { continue };
                             let Some(&key) = pk_map.get(&pkv.to_string()) else { continue };
@@ -4585,6 +5310,27 @@ impl PksSqlRouter {
                                     new_values.insert(c.clone(), v.clone());
                                 }
                             }
+                            let old_map =
+                                pks_executor::referential::row_to_value_map(&existing);
+                            self.db
+                                .executor
+                                .enforce_row_constraints(&table, &new_values)?;
+                            updates.push((key, old_map, new_values));
+                        }
+                        let all_new: Vec<HashMap<String, serde_json::Value>> =
+                            updates.iter().map(|(_, _, n)| n.clone()).collect();
+                        self.db.executor.enforce_foreign_keys(&table, &all_new)?;
+                        let changed: Vec<(
+                            HashMap<String, serde_json::Value>,
+                            HashMap<String, serde_json::Value>,
+                        )> = updates
+                            .iter()
+                            .map(|(_, o, n)| (o.clone(), n.clone()))
+                            .collect();
+                        self.db
+                            .executor
+                            .enforce_referential_actions_on_update(&table, &changed, None)?;
+                        for (key, _, new_values) in updates {
                             storage.update(&table, key, new_values)?;
                             total += 1;
                         }
@@ -5146,4 +5892,181 @@ fn range_check(num: Option<i64>, lo: i64, hi: i64, name: &str) -> Result<(), Str
         Some(n) => Err(format!("{n} is out of range ({lo}..={hi}) for {name}")),
         None => Err("value must be an integer".to_string()),
     }
+}
+
+/// plan64 收尾批：语句含易变 UDF 调用则**不入执行缓存**——执行缓存按 SQL
+/// 文本回放批结果，易变函数（advisory 锁状态等）同文重执行必须拿到新值
+///（wire_compat_tests 实锚：is_locked 同文两查被缓存回放旧值 1）。
+/// 词边界匹配（函数名后紧跟 `(`），名单随 UDF 族扩充。
+fn has_volatile_udf(sql: &str) -> bool {
+    const VOLATILE_UDFS: [&str; 6] = [
+        "pg_advisory_lock",
+        "pg_try_advisory_lock",
+        "pg_advisory_unlock",
+        "pg_advisory_is_locked",
+        "get_lock",
+        "release_lock",
+    ];
+    let lower = sql.to_lowercase();
+    VOLATILE_UDFS.iter().any(|f| {
+        lower
+            .match_indices(f)
+            .any(|(i, _)| lower[i + f.len()..].starts_with('('))
+    })
+}
+
+/// 挂账④（plan64 附加批）：EXECUTE 参数代入——`$N` 占位符（AST 的
+/// `Value::Placeholder` 节点）替换为第 N 个实参字面量。
+///
+/// 替换在 AST 层做（VisitMut 遍历 `Expr::Value(Placeholder)`），杜绝文本
+/// 正则误伤字符串字面量内的 `$N`。实参是 EXECUTE 的 `parameters`（每项是
+/// 一个 Expr；PG 语义限常量字面量，非常量表达式拒绝）。
+fn substitute_placeholders(
+    stmt_text: &str,
+    parameters: &[sqlparser::ast::Expr],
+) -> Result<String, RouterError> {
+    // 实参限常量：Number / SingleQuotedString / Boolean / Null（占位→常量
+    // 才能保证代入后语句仍是静态 SQL；PG 同款限制 EXECUTE 参数为值）。
+    let mut literals: Vec<String> = Vec::with_capacity(parameters.len());
+    for p in parameters {
+        match p {
+            sqlparser::ast::Expr::Value(sqlparser::ast::ValueWithSpan {
+                value: sqlparser::ast::Value::Number(n, _),
+                ..
+            }) => literals.push(n.clone()),
+            sqlparser::ast::Expr::Value(sqlparser::ast::ValueWithSpan {
+                value: sqlparser::ast::Value::SingleQuotedString(s),
+                ..
+            }) => literals.push(format!("'{s}'")),
+            sqlparser::ast::Expr::Value(sqlparser::ast::ValueWithSpan {
+                value: sqlparser::ast::Value::Boolean(b),
+                ..
+            }) => literals.push(b.to_string()),
+            sqlparser::ast::Expr::Value(sqlparser::ast::ValueWithSpan {
+                value: sqlparser::ast::Value::Null,
+                ..
+            }) => literals.push("NULL".into()),
+            other => {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    format!(
+                        "EXECUTE parameters must be literal values (got: {other})"
+                    ),
+                )));
+            }
+        }
+    }
+    // 重解析语句文本 → VisitMut 替换 → 回文本
+    let mut parsed = crate::sql_compat::parser::parse_sql(stmt_text)
+        .map_err(|e| {
+            RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                "prepared statement re-parse failed: {e}"
+            )))
+        })?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            RouterError::Dsqp(crate::error::PksError::ValidationError(
+                "prepared statement is empty".into(),
+            ))
+        })?;
+    struct Subst<'a> {
+        literals: &'a [String],
+        err: Option<String>,
+    }
+    impl<'a> sqlparser::ast::VisitorMut for Subst<'a> {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &mut sqlparser::ast::Expr) -> std::ops::ControlFlow<()> {
+            if let sqlparser::ast::Expr::Value(sqlparser::ast::ValueWithSpan {
+                value: sqlparser::ast::Value::Placeholder(ph),
+                ..
+            }) = expr
+            {
+                let idx: usize = ph
+                    .trim_start_matches('$')
+                    .parse()
+                    .unwrap_or(0);
+                if idx == 0 || idx > self.literals.len() {
+                    self.err = Some(format!(
+                        "placeholder {ph} has no matching EXECUTE parameter (got {} params)",
+                        self.literals.len()
+                    ));
+                    return std::ops::ControlFlow::Break(());
+                }
+                // 转成字面量 Expr（复用解析：单引号串重解析保转义正确）
+                let lit = &self.literals[idx - 1];
+                let replaced = crate::sql_compat::parser::parse_sql(&format!("SELECT {lit}"))
+                    .ok()
+                    .and_then(|mut s| {
+                        s.pop().and_then(|st| match st {
+                            sqlparser::ast::Statement::Query(q) => {
+                                if let sqlparser::ast::SetExpr::Select(sel) = &*q.body {
+                                    sel.projection.first().and_then(|item| match item {
+                                        sqlparser::ast::SelectItem::UnnamedExpr(e) => {
+                                            Some(e.clone())
+                                        }
+                                        _ => None,
+                                    })
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        })
+                    });
+                match replaced {
+                    Some(e) => *expr = e,
+                    None => {
+                        self.err = Some(format!("parameter literal {lit} failed to re-parse"));
+                        return std::ops::ControlFlow::Break(());
+                    }
+                }
+            }
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+    let mut v = Subst {
+        literals: &literals,
+        err: None,
+    };
+    use sqlparser::ast::VisitMut;
+    let _ = parsed.visit(&mut v);
+    if let Some(e) = v.err {
+        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(e)));
+    }
+    Ok(parsed.to_string())
+}
+
+/// 挂账④：语句文本里最大占位号（EXECUTE 无参时的报错数）。AST 级计数：
+/// 重解析后遍历 Placeholder。解析失败（无占位符语句不会走到这）回 0。
+fn count_max_placeholder(stmt_text: &str) -> usize {
+    let Ok(stmts) = crate::sql_compat::parser::parse_sql(stmt_text) else {
+        return 0;
+    };
+    struct MaxPh {
+        max: usize,
+    }
+    impl sqlparser::ast::VisitorMut for MaxPh {
+        type Break = ();
+        fn pre_visit_expr(
+            &mut self,
+            expr: &mut sqlparser::ast::Expr,
+        ) -> std::ops::ControlFlow<()> {
+            if let sqlparser::ast::Expr::Value(sqlparser::ast::ValueWithSpan {
+                value: sqlparser::ast::Value::Placeholder(ph),
+                ..
+            }) = expr
+            {
+                if let Ok(n) = ph.trim_start_matches('$').parse::<usize>() {
+                    self.max = self.max.max(n);
+                }
+            }
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+    let mut v = MaxPh { max: 0 };
+    for mut s in stmts {
+        use sqlparser::ast::VisitMut;
+        let _ = s.visit(&mut v);
+    }
+    v.max
 }

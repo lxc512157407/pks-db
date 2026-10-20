@@ -37,15 +37,81 @@ use super::rewrite_partition::{matching_paren, split_top_level_commas};
 ///    标准标识符用法（"my_col" 不动）；体内单引号按 SQL 标准翻倍转义。
 ///
 /// 全部词边界感知（前边界=非字母数字/下划线），字符串字面量内部的
+/// `TIME '...'` 字面量体的时间段截取（plan64 时钟三刀）。
+///
+/// PG 语义：`TIME '2020-05-26 13:30:25.575401'` = `13:30:25.575401`（日期
+/// 段丢弃）。识别形态：`[日期部分][ T]HH:MM[:SS[.f]]`——空格或 T 分隔的
+/// 前段含非时间段字符（`-`/年月日）即剥离；纯时间段（`13:30:25`）原样。
+/// 无法识别时间段（无 `HH:MM` 形态）返回原文（下游诚实报错）。
+fn extract_time_part(body: &str) -> &str {
+    let t = body.trim();
+    // 找最后一段 "HH:MM" 形态的边界：时间部分 = 从 HH 起（HH 是 1-2 位数字）
+    if let Some(pos) = t.rfind(|c: char| c == ' ' || c == 'T' || c == 't') {
+        let tail = t[pos + 1..].trim();
+        if looks_like_time(tail) {
+            return tail;
+        }
+    }
+    // horology 批：紧凑 HHMMSS[.f] 时间体（含 T 前缀/尾部偏移已由 caller 的
+    // normalize 面处理不了——此处按词法判：纯数字+可选小数点 = 时间体）
+    let (hms, _frac) = match t.find('.') {
+        Some(p) => (&t[..p], &t[p..]),
+        None => (t, ""),
+    };
+    if (hms.len() == 6 || hms.len() == 4)
+        && hms.bytes().all(|c| c.is_ascii_digit())
+    {
+        return t;
+    }
+    // 无分隔符：整体就是时间段？（`13:30:25`）或含日期前缀无分隔形态
+    // （`2020-05-2613:30`——非法定样，原样交下游报错）
+    t
+}
+
+/// 是否 `HH:MM[:SS[.ffffff]]` 形态（HH 1-2 位数字）。
+fn looks_like_time(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let mut digits = 0;
+    while i < b.len() && b[i].is_ascii_digit() && digits < 2 {
+        i += 1;
+        digits += 1;
+    }
+    if digits == 0 || i >= b.len() || b[i] != b':' {
+        return false;
+    }
+    let rest = &s[i + 1..];
+    // MM[:SS[.f]] 或 MM 单独
+    let mut j = 0;
+    let mut md = 0;
+    while j < rest.len() && rest.as_bytes()[j].is_ascii_digit() && md < 2 {
+        j += 1;
+        md += 1;
+    }
+    if md == 0 {
+        return false;
+    }
+    let after = &rest[j..];
+    after.is_empty()
+        || after.starts_with(':')
+        || (after.starts_with('.') && after.len() > 1)
+}
+
 /// `b'1'` 字样不误伤（扫描时跳过引号体）。快路径：不含任何目标关键字时零开销返回。
 pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
     let upper = sql.to_ascii_uppercase();
+    // plan64 时钟三刀：`TIME '`（带空格，time.slt 语料原句形态）同入慢路径；
+    // horology 批：`time with|without time zone '...'`（TIME 后跟 W 系词）
+    // 也入慢路径——此前门只认 TIME+空格+引号，TZ 形态被快路径整句放行
+    //（DBG 实证：TZ 语句从未进入慢路径，horology 批实锤）。
     if !upper.contains("B'")
         && !upper.contains("FORMAT=")
         && !upper.contains("DATETIME")
         && !upper.contains("UCASE(")
         && !upper.contains("LCASE(")
         && !upper.contains("TIME'")
+        && !upper.contains("TIME '")
+        && !upper.contains("TIME ZONE")
         && !sql.contains('"')
         && !upper.contains("XOR")
     {
@@ -170,9 +236,71 @@ pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
             && !is_write_path
             && i + 5 <= n
             && b[i..i + 4].eq_ignore_ascii_case(b"TIME")
-            && b[i + 4] == b'\''
+            && (b[i + 4] == b'\''
+                // horology 批：`time without time zone 'x'` / `time with
+                // time zone 'x'`（time.slt/horology.slt 语料原句）——TIME 后
+                // 跟 ` with|without time zone` 再接引号也受理（typed time）
+                || (b[i + 4].is_ascii_whitespace() && {
+                    let mut k = i + 5;
+                    while k < n && b[k].is_ascii_whitespace() {
+                        k += 1;
+                    }
+                    if k < n && b[k] == b'\'' {
+                        true
+                    } else {
+                        // 尝试 `with|without time zone '` 前缀（without 优先——
+                        // "with time zone" 不是 "without..." 的前缀，顺序无关但
+                        // 保持 without 先写防读者误解）
+                        let rest = &sql[k..];
+                        let lower_rest = rest.to_ascii_lowercase();
+                        let tz_strip = if lower_rest.starts_with("without time zone") {
+                            Some("without time zone".len())
+                        } else if lower_rest.starts_with("with time zone") {
+                            Some("with time zone".len())
+                        } else {
+                            None
+                        };
+                        if let Some(strip) = tz_strip {
+                            // strip 是 rest（sql[k..]）内偏移——转全局偏移
+                            // 再查 b[p]（首版偏移系混用致 b[strip] 恒非引号，
+                            // TZ 形态永不命中，horology 批实锤修复）
+                            let mut p = k + strip;
+                            while p < n && b[p].is_ascii_whitespace() {
+                                p += 1;
+                            }
+                            p < n && b[p] == b'\''
+                        } else {
+                            false
+                        }
+                    }
+                }))
         {
-            let start = i + 5;
+            // 锚定字面量开引号：跳空白，必要时越过 `with|without time zone`
+            let mut lit_open = i + 4;
+            loop {
+                while lit_open < n && b[lit_open].is_ascii_whitespace() {
+                    lit_open += 1;
+                }
+                if lit_open >= n || b[lit_open] == b'\'' {
+                    break;
+                }
+                // 尝试吃掉 `with time zone` / `without time zone`（不区分
+                // 大小写，词后须空白或引号）
+                let rest = &sql[lit_open..];
+                let lower_rest = rest.to_ascii_lowercase();
+                let matched = if lower_rest.starts_with("without time zone") {
+                    "without time zone".len()
+                } else if lower_rest.starts_with("with time zone") {
+                    "with time zone".len()
+                } else {
+                    0
+                };
+                if matched == 0 {
+                    break; // 非预期形态，交后续字面量定位失败路径
+                }
+                lit_open += matched;
+            }
+            let start = lit_open + 1;
             let mut end = start;
             while end < n && b[end] != b'\'' {
                 end += 1;
@@ -180,8 +308,20 @@ pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
             if end < n {
                 // 闭合字面量：'..'（体内单引号翻倍转义）
                 let body = &sql[start..end];
+                // plan64 时钟三刀（2026-10-20）：PG 语义允许 `TIME '完整时间戳'`
+                // （time.slt:128 实锚 `TIME '2020-05-26 13:30:25.575401'` =
+                // 取时间部分 13:30:25.575401）——Arrow Time64 cast 拒收带日期
+                // 文本。截取时间部分（日期段丢弃）；无法识别时间段的形态原样
+                // （下游报真实解析错误 = 诚实拒绝）。
+                // horology 批：读侧完整规范化（截取时间段 + 紧凑→标准 +
+                // T 前缀/尾部偏移剥离）——arrow_cast 的 DF cast 只认标准
+                // HH:MM[:SS[.f]]。写路径不走此分支（DSQP TypedString 走
+                // time_str_to_us，其内部已含同款 normalize）。
+                let time_norm = pks_common::entity::ExtendedValue::normalize_pg_time_text(
+                    extract_time_part(body),
+                );
                 out.push_str("arrow_cast('");
-                for bc in body.chars() {
+                for bc in time_norm.chars() {
                     out.push(bc);
                     if bc == '\'' {
                         out.push('\'');

@@ -97,6 +97,29 @@ pub struct PksSqlRouter {
     /// SAVEPOINT / ROLLBACK TO / RELEASE 以及 DML 缓冲都据此把写请求挂到对应
     /// 事务工作集上。
     active_txn_id: parking_lot::Mutex<Option<String>>,
+    /// plan64 收尾批：SQL 文本级 PREPARE 语句注册表（PG 兼容）。
+    /// `PREPARE name AS <stmt>` 存原文（名称小写规范化，PG 同款大小写不敏感）；
+    /// `EXECUTE name[(args)]` 取出重走 route（MVP：参数代入挂账——PG 的 $1
+    /// 参数替换需要 AST 级 placeholder 绑定，先用零参形态，带参 PREPARE 诚实
+    /// 报"not yet supported"）；`DEALLOCATE name` 移除。会话级（随 router
+    /// 实例生命周期，pgwire 每连接独立 router——语义恰好正确）。
+    prepared_statements: parking_lot::Mutex<std::collections::HashMap<String, String>>,
+    /// plan64 收尾批：SQL LISTEN 通道注册表（PG 兼容）。通道名（小写）→
+    /// ObserverSystem push subscription_id。NOTIFY 把通道名当 table 键投
+    /// ChangeEvent（id=0，data.payload 携带载荷），LISTEN 建的 push 队列
+    /// 自然收到；客户端经 `GET /dsqp/events/{subscription_id}` SSE 拉取
+    /// （复用 DSQP §2.8 出口）。pgwire A 帧下发随 pgwire 面接线（本批先
+    /// 落 SQL 语义 + HTTP/SSE 出口）。
+    listen_channels: parking_lot::Mutex<std::collections::HashMap<String, u64>>,
+    /// EXECUTE 重入深度护栏（防 PREPARE x AS EXECUTE x 无限循环）。
+    execute_depth: std::sync::atomic::AtomicUsize,
+    /// 挂账①（plan64 附加批）：事务内 NOTIFY 缓冲队列——PG 语义是通知
+    /// 随**事务提交**投递（回滚则丢弃）。当前实现写后即投，事务内的
+    /// NOTIFY 会在 ROLLBACK 后仍被监听者收到（语义违规）。本队列在事务
+    /// 活跃期接管 NOTIFY 入队，COMMIT 成功后 flush 投递、ROLLBACK 清空。
+    /// 元素 = 完整构造好的 ChangeEvent（投递时零再解析）。
+    pending_notifications:
+        parking_lot::Mutex<Vec<pks_common::change_event::ChangeEvent>>,
     /// #7 端到端鉴权联动开关：开启后 `route()` 在每条 DML/查询执行前，按当前
     /// task-local `Principal`（来自 `scope_principal`）对照 `RoleRegistry` 做
     /// RBAC 校验——GRANT 后放行、REVOKE 后拒绝。默认关闭，避免影响既有测试
@@ -162,7 +185,8 @@ mod df_jsonop;
 mod df_vectorop;
 mod df_decorrelate;
 mod df_enumop;
-mod df_view_dml;
+/// 视图 DML 改写（批 B：information_schema 可更新性判定共用 table_factor_name）。
+pub(crate) mod df_view_dml;
 /// plan62 F-04 第一步：JSON 操作符 ExprPlanner（迁移面，df_jsonop 保留 fallback）
 pub mod pks_expr_planner;
 mod judge;
@@ -178,6 +202,14 @@ pub(crate) use temp_tables::{TempTableMap, next_session_id};
 
 #[cfg(test)]
 mod cost_routing_tests;
+#[cfg(test)]
+mod knn_bridge_probe_tests;
+#[cfg(test)]
+mod analyze_stats_tests;
+#[cfg(test)]
+mod wire_compat_tests;
+#[cfg(test)]
+mod timestamp_literal_tests;
 #[cfg(test)]
 mod foreign_table_routing_tests;
 #[cfg(test)]

@@ -65,7 +65,7 @@
 
 | 值 | 渲染 | 示例 |
 |---|---|---|
-| NULL | `NULL`（大写，SQLite 口径） | `4 NULL` |
+| NULL | `NULL`（大写，SQLite/SLT 标准口径）；**PG regress 口径（`SLT_BOOL_STYLE=tf`）下渲染空串**——psql 文本输出把 NULL 打印为空，`(empty)` 与空列在 `norm_line` 后等价（BATCH-95：pg_input_error_info 的 detail/hint 空列 90 条 mismatch 的根因；产品仍返回 SQL NULL） | `4 NULL` / PG 模式 `4 ` |
 | 空字符串 | 空（**无** `(empty)` 包装） | 行 `3 ` 中第二列为空串 |
 | BOOLEAN | `1` / `0`（默认；`SLT_BOOL_STYLE` 可切 `t`/`f` 或 `true`/`false`） | `1` |
 | 整数 | 十进制 | `301` |

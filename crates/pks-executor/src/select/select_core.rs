@@ -579,6 +579,48 @@ impl DsqpExecutor {
         Ok(())
     }
 
+    /// 批量 INSERT 闸门（insert_main 同口径，仅验证不写入）：UNIQUE（逐行对
+    /// 存储 + 批内去重）→ CHECK/ENUM 逐行 → FK 批量。供 MERGE INSERT 等
+    /// router 侧直写存储的旁路调用，保证与主路径同一闸门强度。
+    pub fn enforce_insert_constraints(
+        &self,
+        table: &str,
+        rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+    ) -> PksResult<()> {
+        let unique_indexes: Vec<crate::entity::IndexMeta> = self
+            .get_entity(table)
+            .map(|e| e.indexes.values().filter(|idx| idx.unique).cloned().collect())
+            .unwrap_or_default();
+        let mut batch_seen: std::collections::HashMap<String, std::collections::HashSet<String>> =
+            std::collections::HashMap::new();
+        for (_, values) in rows {
+            for idx in &unique_indexes {
+                let Some(ck) = self.sql_indexes.compute_index_key_string(idx, values) else {
+                    continue; // 新行键为 NULL / 不可求值，UNIQUE 不计重复
+                };
+                let seen = batch_seen.entry(idx.name.clone()).or_default();
+                if seen.contains(&ck) {
+                    return Err(crate::error::PksError::DuplicateKey(format!(
+                        "UNIQUE constraint failed on index '{}' for table '{}' (duplicate within batch)",
+                        idx.name, table
+                    )));
+                }
+                if self.enforce_unique_index(table, idx, values, None)? {
+                    return Err(crate::error::PksError::DuplicateKey(format!(
+                        "UNIQUE constraint failed on index '{}' for table '{}'",
+                        idx.name, table
+                    )));
+                }
+                seen.insert(ck);
+            }
+            self.enforce_row_constraints(table, values)?;
+        }
+        let all_values: Vec<std::collections::HashMap<String, serde_json::Value>> =
+            rows.iter().map(|(_, v)| v.clone()).collect();
+        self.enforce_foreign_keys(table, &all_values)?;
+        Ok(())
+    }
+
     /// #45 延伸：写路径外键（FOREIGN KEY）强制（经 `entity.foreign_keys`）。
     ///
     /// 批量校验：每个 FK 扫描一次父表、构建引用键集合，再校验本批所有行——
@@ -598,12 +640,27 @@ impl DsqpExecutor {
         }
         for fk in entity.foreign_keys.values() {
             // 父表存在性预检（建表时未校验父表存在性，因父表可能后建）。
-            if self.get_entity(&fk.ref_table).is_none() {
-                return Err(crate::error::PksError::ValidationError(format!(
-                    "FOREIGN KEY '{}' references table '{}' which does not exist",
-                    fk.name, fk.ref_table
-                )));
-            }
+            let parent_entity = match self.get_entity(&fk.ref_table) {
+                Some(e) => e,
+                None => {
+                    return Err(crate::error::PksError::ValidationError(format!(
+                        "FOREIGN KEY '{}' references table '{}' which does not exist",
+                        fk.name, fk.ref_table
+                    )));
+                }
+            };
+            // PG 语义：`REFERENCES parent` 未写列清单 → 引用父表主键列。
+            // 建表时已尽量回填；父表后建/旧 schema 实体在此懒解析兜底。
+            let ref_cols: Vec<String> = if fk.ref_columns.is_empty() {
+                parent_entity
+                    .fields
+                    .iter()
+                    .filter(|f| f.primary_key)
+                    .map(|f| f.name.clone())
+                    .collect()
+            } else {
+                fk.ref_columns.clone()
+            };
             // G-14：MATCH PARTIAL 建表时已诚实拒绝（业界无实现，PG 同）；schema API
             // 直接设置的残留值在此防御降级 Simple——不静默假装实现了部分匹配。
             if matches!(fk.match_kind, crate::entity::FkMatchKind::Partial) {
@@ -614,9 +671,9 @@ impl DsqpExecutor {
             // 构建父表引用键集合（复合键以 U+001F 拼接；任一引用列 NULL → 该父行不计入）。
             let mut parent_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
             for prow in &parent_rows {
-                let mut parts: Vec<String> = Vec::with_capacity(fk.ref_columns.len());
+                let mut parts: Vec<String> = Vec::with_capacity(ref_cols.len());
                 let mut ok = true;
-                for rc in &fk.ref_columns {
+                for rc in &ref_cols {
                     match row_value(prow, rc) {
                         Some(v) if !v.is_null() => parts.push(v.to_string()),
                         _ => {
@@ -662,7 +719,7 @@ impl DsqpExecutor {
                         fk.name,
                         key,
                         fk.ref_table,
-                        fk.ref_columns.join(",")
+                        ref_cols.join(",")
                     )));
                 }
             }

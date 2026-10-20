@@ -236,3 +236,219 @@ async fn merge_requires_primary_key() {
     .await;
     assert!(r.is_err(), "无主键表的 MERGE 必须报错");
 }
+
+// ────────────────── MERGE 写路径约束闸门（与主路径 INSERT/UPDATE/DELETE 同闸门） ──────────────────
+
+/// MERGE INSERT 违 CHECK：整条语句拒绝，零行落盘（fail-closed）。
+#[tokio::test]
+async fn merge_insert_rejects_check_violation() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE t_mchk (id INTEGER PRIMARY KEY, v INTEGER CHECK (v > 0))")
+        .await
+        .expect("create t");
+    router
+        .execute("CREATE TABLE u_mchk (id INTEGER, v INTEGER)")
+        .await
+        .expect("create u");
+    let storage = db.storage();
+    // 源含一行合法 + 一行违例（v = -1）
+    for (id, v) in [(1i64, 10i64), (2, -1)] {
+        let mut row = HashMap::new();
+        row.insert("id".to_string(), serde_json::json!(id));
+        row.insert("v".to_string(), serde_json::json!(v));
+        storage.insert("u_mchk", id, row).expect("seed u");
+    }
+
+    let r = scope_principal(Some(super_admin()), async {
+        router
+            .execute(
+                "MERGE INTO t_mchk USING u_mchk ON t_mchk.id = u_mchk.id \
+                 WHEN NOT MATCHED THEN INSERT (id, v) VALUES (u_mchk.id, u_mchk.v)",
+            )
+            .await
+    })
+    .await;
+    let err = r.expect_err("MERGE INSERT 违 CHECK 必须拒绝");
+    assert!(
+        err.to_string().contains("CHECK"),
+        "须报 CHECK 违例：{err}"
+    );
+    // fail-closed：合法行也不落盘（整批拒绝，与主路径 INSERT 口径一致）
+    assert_eq!(row_count(&db, "t_mchk"), 0, "违例时零行落盘");
+}
+
+/// MERGE INSERT 违 FK（引用不存在的父行）：拒绝。
+#[tokio::test]
+async fn merge_insert_rejects_fk_violation() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE p_mfk (id INTEGER PRIMARY KEY)")
+        .await
+        .expect("create parent");
+    router
+        .execute("CREATE TABLE c_mfk (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p_mfk(id))")
+        .await
+        .expect("create child");
+    router
+        .execute("CREATE TABLE u_mfk (id INTEGER, pid INTEGER)")
+        .await
+        .expect("create source");
+    let storage = db.storage();
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), serde_json::json!(1));
+    row.insert("pid".to_string(), serde_json::json!(999));
+    storage.insert("u_mfk", 1, row).expect("seed u");
+
+    let r = scope_principal(Some(super_admin()), async {
+        router
+            .execute(
+                "MERGE INTO c_mfk USING u_mfk ON c_mfk.id = u_mfk.id \
+                 WHEN NOT MATCHED THEN INSERT (id, pid) VALUES (u_mfk.id, u_mfk.pid)",
+            )
+            .await
+    })
+    .await;
+    let err = r.expect_err("MERGE INSERT 违 FK 必须拒绝");
+    assert!(
+        err.to_string().contains("FOREIGN KEY"),
+        "须报 FK 违例：{err}"
+    );
+    assert_eq!(row_count(&db, "c_mfk"), 0, "违例时零行落盘");
+}
+
+/// MERGE UPDATE 违 CHECK（合并后完整行判定）：拒绝且不落盘。
+#[tokio::test]
+async fn merge_update_rejects_check_violation() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE t_muchk (id INTEGER PRIMARY KEY, v INTEGER CHECK (v > 0))")
+        .await
+        .expect("create t");
+    router
+        .execute("CREATE TABLE u_muchk (id INTEGER, v INTEGER)")
+        .await
+        .expect("create u");
+    let storage = db.storage();
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), serde_json::json!(1));
+    row.insert("v".to_string(), serde_json::json!(10));
+    storage.insert("t_muchk", 1, row).expect("seed t");
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), serde_json::json!(1));
+    row.insert("v".to_string(), serde_json::json!(-5));
+    storage.insert("u_muchk", 1, row).expect("seed u");
+
+    let r = scope_principal(Some(super_admin()), async {
+        router
+            .execute(
+                "MERGE INTO t_muchk USING u_muchk ON t_muchk.id = u_muchk.id \
+                 WHEN MATCHED THEN UPDATE SET v = u_muchk.v",
+            )
+            .await
+    })
+    .await;
+    let err = r.expect_err("MERGE UPDATE 违 CHECK 必须拒绝");
+    assert!(
+        err.to_string().contains("CHECK"),
+        "须报 CHECK 违例：{err}"
+    );
+    // 原值未被破坏
+    let vals = values_of(&db, "t_muchk");
+    assert_eq!(vals.get(&1).copied(), Some(10), "违例时原值保持");
+}
+
+/// MERGE DELETE 父表侧 ON DELETE RESTRICT（有子行引用）：拒绝且父行不删。
+#[tokio::test]
+async fn merge_delete_rejects_when_referenced_by_child() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE p_mrst (id INTEGER PRIMARY KEY)")
+        .await
+        .expect("create parent");
+    router
+        .execute(
+            "CREATE TABLE c_mrst (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p_mrst(id))",
+        )
+        .await
+        .expect("create child");
+    router
+        .execute("CREATE TABLE u_mrst (id INTEGER)")
+        .await
+        .expect("create source");
+    let storage = db.storage();
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), serde_json::json!(1));
+    storage.insert("p_mrst", 1, row).expect("seed parent");
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), serde_json::json!(10));
+    row.insert("pid".to_string(), serde_json::json!(1));
+    storage.insert("c_mrst", 10, row).expect("seed child");
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), serde_json::json!(1));
+    storage.insert("u_mrst", 1, row).expect("seed source");
+
+    let r = scope_principal(Some(super_admin()), async {
+        router
+            .execute(
+                "MERGE INTO p_mrst USING u_mrst ON p_mrst.id = u_mrst.id \
+                 WHEN MATCHED THEN DELETE",
+            )
+            .await
+    })
+    .await;
+    let err = r.expect_err("MERGE DELETE 被 RESTRICT 引用必须拒绝");
+    assert!(
+        err.to_string().contains("FOREIGN KEY"),
+        "须报 FK 参照违例：{err}"
+    );
+    assert_eq!(row_count(&db, "p_mrst"), 1, "父行未删");
+    assert_eq!(row_count(&db, "c_mrst"), 1, "子行未动");
+}
+
+/// MERGE 合法路径回归：约束满足时四分支照常工作（防闸门误伤）。
+#[tokio::test]
+async fn merge_valid_paths_still_work_with_constraints() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE t_mok (id INTEGER PRIMARY KEY, v INTEGER CHECK (v > 0))")
+        .await
+        .expect("create t");
+    router
+        .execute("CREATE TABLE u_mok (id INTEGER, v INTEGER)")
+        .await
+        .expect("create u");
+    let storage = db.storage();
+    let mut row = HashMap::new();
+    row.insert("id".to_string(), serde_json::json!(1));
+    row.insert("v".to_string(), serde_json::json!(5));
+    storage.insert("t_mok", 1, row).expect("seed t");
+    for (id, v) in [(1i64, 7i64), (2, 70)] {
+        let mut row = HashMap::new();
+        row.insert("id".to_string(), serde_json::json!(id));
+        row.insert("v".to_string(), serde_json::json!(v));
+        storage.insert("u_mok", id, row).expect("seed u");
+    }
+
+    scope_principal(Some(super_admin()), async {
+        router
+            .execute(
+                "MERGE INTO t_mok USING u_mok ON t_mok.id = u_mok.id \
+                 WHEN MATCHED THEN UPDATE SET v = u_mok.v \
+                 WHEN NOT MATCHED THEN INSERT (id, v) VALUES (u_mok.id, u_mok.v)",
+            )
+            .await
+    })
+    .await
+    .expect("合法 MERGE 应成功");
+
+    let vals = values_of(&db, "t_mok");
+    assert_eq!(vals.get(&1).copied(), Some(7), "匹配行更新");
+    assert_eq!(vals.get(&2).copied(), Some(70), "未匹配行插入");
+    assert_eq!(vals.len(), 2);
+}

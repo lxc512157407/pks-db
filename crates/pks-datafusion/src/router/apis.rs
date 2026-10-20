@@ -23,6 +23,10 @@ impl PksSqlRouter {
             cache: DataFusionCache::new(),
             column_security: None,
             active_txn_id: parking_lot::Mutex::new(None),
+            prepared_statements: parking_lot::Mutex::new(Default::default()),
+            listen_channels: parking_lot::Mutex::new(Default::default()),
+            execute_depth: std::sync::atomic::AtomicUsize::new(0),
+            pending_notifications: parking_lot::Mutex::new(Vec::new()),
             rbac_enforced: false,
             trigger_depth: parking_lot::Mutex::new(0),
             triggers_reregistered: std::sync::atomic::AtomicBool::new(false),
@@ -73,6 +77,10 @@ impl PksSqlRouter {
             cache: DataFusionCache::new(),
             column_security: None,
             active_txn_id: parking_lot::Mutex::new(None),
+            prepared_statements: parking_lot::Mutex::new(Default::default()),
+            listen_channels: parking_lot::Mutex::new(Default::default()),
+            execute_depth: std::sync::atomic::AtomicUsize::new(0),
+            pending_notifications: parking_lot::Mutex::new(Vec::new()),
             rbac_enforced: false,
             trigger_depth: parking_lot::Mutex::new(0),
             triggers_reregistered: std::sync::atomic::AtomicBool::new(false),
@@ -99,12 +107,42 @@ impl PksSqlRouter {
             cache: DataFusionCache::new(),
             column_security: None,
             active_txn_id: parking_lot::Mutex::new(Some(txn_id.into())),
+            prepared_statements: parking_lot::Mutex::new(Default::default()),
+            listen_channels: parking_lot::Mutex::new(Default::default()),
+            execute_depth: std::sync::atomic::AtomicUsize::new(0),
+            pending_notifications: parking_lot::Mutex::new(Vec::new()),
             rbac_enforced: false,
             trigger_depth: parking_lot::Mutex::new(0),
             triggers_reregistered: std::sync::atomic::AtomicBool::new(false),
             session_id: super::next_session_id(),
             temp_tables: parking_lot::Mutex::new(Default::default()),
         }
+    }
+
+    /// 挂账③（plan64 附加批）：drain 本会话所有 LISTEN 通道的待投递通知
+    /// （pgwire do_query 在每条语句响应后 piggyback A 帧用）。返回
+    /// (channel, payload) 列表；无监听/无事件 → 空。
+    pub fn drain_pending_notifications(&self) -> Vec<(String, String)> {
+        let channels: Vec<(String, u64)> =
+            self.listen_channels.lock().iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let mut out = Vec::new();
+        for (channel, sub_id) in channels {
+            for ev in self.db.executor.observers.drain_push_events(sub_id) {
+                let payload = ev
+                    .data
+                    .get("payload")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                out.push((channel.clone(), payload));
+            }
+        }
+        out
+    }
+
+    /// 挂账③：本会话是否有活跃 LISTEN（pgwire 空闲心跳轮询可用）。
+    pub fn has_listen_channels(&self) -> bool {
+        !self.listen_channels.lock().is_empty()
     }
 
     /// 自定义执行缓存参数（TTL 秒 / 最大条目数）。
@@ -449,6 +487,14 @@ impl PksSqlRouter {
     /// （原先最多解析 4 次：转译 + 表名 + 失效 + DataFusion 内部）。
     pub async fn execute(&self, sql: &str) -> Result<RouteResult, RouterError> {
         use super::super::router_utils::InvalidationScope;
+
+        // 挂账②（plan64 附加批）：咨询锁归属按语句执行主体注入——UDF 无
+        // 状态，经 thread_local（math_functions::set_lock_owner）语句级传递
+        // 当前 principal 名。无身份上下文（内嵌/测试）回退 "process"。
+        {
+            let owner = crate::auth::current_principal().map(|p| p.id);
+            crate::sql_compat::math_functions::set_lock_owner(owner);
+        }
 
         // REFRESH MATERIALIZED VIEW 前置拦截（2026-10-03 OLAP 追评 ③）：
         // sqlparser 0.62 无该 Statement 变体（parse 失败落 DF 兜底同样失败），

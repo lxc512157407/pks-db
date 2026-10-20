@@ -261,7 +261,7 @@ PKS-DB 是一款 **AI Agent 原生嵌入式数据库**，采用 **DSQP（Declara
 |--------|------|--------|
 | `PKS_DATA_DIR` | 数据目录 | `./data` |
 | `PKS_LOG_LEVEL` | 日志级别 | `info` |
-| `PKS_MAX_CONNECTIONS` | 最大连接数 | `1000` |
+| `PKS_MAX_CONNECTIONS` | wire 协议（pgwire/mywire）最大并发连接数；0 = 无限制 | `200` |
 | `PKS_CACHE_SIZE_MB` | 缓存大小 | `1024` |
 
 ### 配置文件
