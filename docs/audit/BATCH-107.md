@@ -31,9 +31,8 @@
   内建 SSLRequest 协商）。无 cert 时 cleartext+无 TLS 打警告。
 - `pgwire-server` bin：`--scram` / `--tls-cert a.pem --tls-key b.pem`
   旗标 + 启动横幅（认证模式/TLS 状态）。
-- 注意：PG 侧 TLS 端到端单测需证书材料，本批未做（证书生成器留下一批；
-  MySQL 侧已在 §七 用内联自签证书做了 TLS 全链路）。SCRAM 无 TLS 也可用
-  （密码仍不上线——SCRAM 本身防窃听重放）。
+- 注意：PG 侧 TLS 端到端单测已在本文件 §八 补齐（内联自签证书）；
+  SCRAM 无 TLS 也可用（密码仍不上线——SCRAM 本身防窃听重放）。
 
 ## 二、MySQL：真 prepared（AST 层占位符替换）
 
@@ -159,3 +158,23 @@ by this endpoint (terminate TLS at deployment layer)」——MySQL 客户端
 
 **已知边界**：不支持客户端证书（单向 TLS）；caching_sha2 full path 仍
 fail-closed（与 TLS 无关，见 §二一期边界）。
+
+## 八、追补：PG TLS 端到端（2026-10-21 晚）
+
+**此前**：PG TLS 只有编译面与配置装配（§一），没有端到端证据——"能编译"
+不等于"客户端真能经 TLS 完成认证"。
+
+**测试**（`crates/pks-pgwire/tests/pgwire_tls_tests.rs`，`#[cfg(feature = "tls")]`）：
+
+- `tls_upgrade_then_auth_and_simple_query`：PostgreSQL SSLRequest（8 字节，
+  code=80877103）→ 服务端单字节 `'S'` → 客户端 rustls 握手（内联自签
+  ECDSA P-256 证书 + NoVerify 校验器，仍执行 TLS1.2/1.3 签名验证）→
+  加密通道内 StartupMessage → cleartext 认证（AuthOk）→ ReadyForQuery →
+  simple query `SELECT 1` 到 CommandComplete。
+- `ssl_request_without_tls_gets_n`：未配置 TLS 时 SSLRequest 回 `'N'`
+  （PG 标准行为，不挂起、不静默升级）。
+
+**结果**：2/2 通过（`cargo test -p pks-pgwire --features tls --test pgwire_tls_tests`）。
+
+至此三个 wire 面的 TLS 全部有端到端证据：PG（§八）、MySQL（§七）；
+RESP 协议本身无 TLS 握手（Redis 惯例为反代/部署层终结，非协议面缺口）。
