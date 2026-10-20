@@ -315,6 +315,10 @@ pub(crate) fn translate_update(
     let table_name = extract_table_from_table_with_joins(&table)?;
 
     let mut data = HashMap::new();
+    // `SET col = DEFAULT`（BATCH-101）：PG 语义 = 重置列到建表默认值。
+    // translator 无 schema（拿不到默认值），列名登记进 reset_default_cols
+    // 由 executor（有 entity 访问）回填——经 DsqpRequest.via 透传。
+    let mut reset_default_cols: Vec<String> = Vec::new();
     for assignment in assignment_list {
         let key = extract_target_column(&assignment.target)?;
         // P2x 修复（UPDATE SET x = NULL 静默丢赋值）：原实现 extract_expr_value 对
@@ -334,6 +338,17 @@ pub(crate) fn translate_update(
                 if matches!(v.value, sqlparser::ast::Value::Null) =>
             {
                 serde_json::Value::Null
+            }
+            // 裸 DEFAULT（未引号）= 重置列默认值；带引号 "default" 是列引用（报错路径）
+            _ if matches!(
+                &assignment.value,
+                sqlparser::ast::Expr::Identifier(ident)
+                    if ident.quote_style.is_none()
+                        && ident.value.eq_ignore_ascii_case("default")
+            ) =>
+            {
+                reset_default_cols.push(key.clone());
+                continue;
             }
             _ => match extract_expr_value(&assignment.value)? {
                 Some(v) => v,
@@ -359,13 +374,22 @@ pub(crate) fn translate_update(
         return Err("UPDATE must include a WHERE clause (to prevent full-table update)".into());
     };
 
-    Ok(DsqpRequest {
+    let mut req = DsqpRequest {
         operation: DsqpOperation::Update,
         table: table_name,
         data: serde_json::json!(data),
         filters,
         ..Default::default()
-    })
+    };
+    if !reset_default_cols.is_empty() {
+        // via 是 HashMap<String, String>——列名数组序列化为逗号串（列名
+        // 不含逗号，FieldDef 名是标识符）。
+        req.via.insert(
+            "reset_default_cols".to_string(),
+            reset_default_cols.join(","),
+        );
+    }
+    Ok(req)
 }
 
 /// F1 修复（wire_compare 挂账，2026-10-08）：`SET col = col ± 常量` 算术

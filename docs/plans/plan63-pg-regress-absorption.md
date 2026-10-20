@@ -743,3 +743,13 @@ B99 挂起项收口：非 id 命名 serial 列自增失效的根因**不在** en
 probe_serial 系 3/3 全绿；identity.slt serial 域残差清零；bit 持平、
 truncate stmt_err 58→30。教训：探针须含最坏命名用例（`id` 命名恰好绕过
 缺陷）。详见 `docs/audit/BATCH-100.md`。
+
+### 2026-10-20 深夜 BATCH-101：identity 域三小面 + 守卫臂顺序回归修复
+
+OVERRIDING SYSTEM|USER VALUE 前缀剥除（sqlparser 不支持，PKS serial 不拒
+显式值、剥除等价；5 单测，两个实现坑由单测钉住）；UPDATE SET col=DEFAULT
+（translator via 透传 + executor 按列默认回填，探针 4/4）；
+pg_attribute+attidentity/attgenerated、information_schema.columns+
+is_identity/identity_generation。途中抓到 pg_catalog 守卫臂又排到具体臂
+之前的同型回归（BATCH-93 修过一次）——移正后 identity.slt statement ok
+85→105（+20），sysviews 19/19 维持无回归。详见 `docs/audit/BATCH-101.md`。

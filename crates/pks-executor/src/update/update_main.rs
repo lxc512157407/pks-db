@@ -73,7 +73,42 @@ impl DsqpExecutor {
         let rows = self.scan_matching_rows(req, &filters)?;
 
         // 4. 执行更新
-        let data_map = req.data_map();
+        let mut data_map = req.data_map();
+        // `SET col = DEFAULT`（BATCH-101）：translator 无 schema，列名经
+        // via["reset_default_cols"]（逗号串）透传到此处——按 entity 列默认值
+        // 物化进 data_map（字面量 default 直接填；default_expr 求值；无默认
+        // 值按 PG 语义落 NULL——NULL 会被既有 NOT NULL 校验拒绝，诚实行为）。
+        if let Some(cols_csv) = req.via.get("reset_default_cols").map(String::as_str)
+            && !cols_csv.is_empty()
+        {
+            let entity = self.get_entity(&req.table);
+            for col in cols_csv.split(',') {
+                let col = col.trim();
+                if col.is_empty() {
+                    continue;
+                }
+                let dv = entity.as_ref().and_then(|e| {
+                    e.fields.iter().find(|f| f.name == col).and_then(|f| {
+                        f.default.clone().or_else(|| {
+                            f.default_expr
+                                .as_ref()
+                                .and_then(|ex| {
+                                    pks_common::entity::ExtendedValue::eval_default_expr(ex)
+                                })
+                                .map(serde_json::Value::from)
+                        })
+                    })
+                });
+                match dv {
+                    Some(v) => {
+                        data_map.insert(col.to_string(), v);
+                    }
+                    None => {
+                        data_map.insert(col.to_string(), serde_json::Value::Null);
+                    }
+                }
+            }
+        }
         let txn_id = req.transaction_id();
 
         // Bug修复：获取主键字段名，用于检测 update 是否试图修改主键。
