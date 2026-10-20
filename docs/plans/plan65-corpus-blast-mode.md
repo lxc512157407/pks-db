@@ -212,3 +212,7 @@ rustc 峰值合计 ~29GB，free 跌到 2.7GB——按内存纪律杀掉自己发
 **验证**：pks-common interval 单测 9/9；sql-compat parser 142/142；pks-datafusion
 `interval_format_tests` 1/1；`cargo check -p pks-common -p pks-sql-compat
 -p pks-datafusion -p pks-executor --lib` exit=0。
+
+> **提交归属说明（2026-10-20）**：本 S4 改动集（上表 10 文件）因共享工作区的
+> 并发 `git add -A` 竞态，实际落在另一窗口的提交 `4578478aa`（plan66 S1）里，
+> 未单独成 commit；文件内容即本节所述，未被他窗口改动。
