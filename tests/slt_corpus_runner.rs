@@ -681,11 +681,20 @@ fn sqlite_real_fmt(x: f64) -> String {
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
     // %g 规则：指数 < -4 或 >= 精度(15) 用科学计数法
     if exp < -4 || exp >= 15 {
+        // 有效数字 = 尾数剥尾零（%.15g：≤15 位有效）；小数点恒插在**首位
+        // 数字之后**。BATCH-104 §四修复：原实现输出 "{digits}.0e"——把全部
+        // 有效位写在小数点前（1.2345678901234e20 渲染成 12345678901234.0e+20，
+        // 值错 10^13；1.5e20 渲染成 15.0e+19）。SQLite 口径：
+        // 1.2345678901234e+20 / 1.0e+30 / 1.5e-05（指数至少两位、带符号）。
         let trimmed = digits.trim_end_matches('0');
         let d = if trimmed.is_empty() { "1" } else { trimmed }; // 0.0 特例
-        // SQLite 形态：1.0e+30 / 1.5e-05（指数至少两位、带符号）
+        let mantissa = if d.len() == 1 {
+            format!("{d}.0")
+        } else {
+            format!("{}.{}", &d[..1], &d[1..])
+        };
         format!(
-            "{sign}{d}.0e{}{:02}",
+            "{sign}{mantissa}e{}{:02}",
             if exp < 0 { "-" } else { "+" },
             exp.abs()
         )
@@ -7840,5 +7849,34 @@ mod dangerous_sql_tests {
             "FROM generate_series(now(), now()+'100 days'::interval, '1 hour') i;"
         ));
         assert!(!is_dangerous_sql("SELECT * FROM range(0, some_col);"));
+    }
+}
+
+/// BATCH-104 §四：sqlite_real_fmt 科学计数分支——小数点必须在首位数字后。
+#[cfg(test)]
+mod sqlite_real_fmt_sci_tests {
+    use super::sqlite_real_fmt;
+
+    #[test]
+    fn sci_mantissa_point_after_first_digit() {
+        // 原缺陷形态：12345678901234.0e+20（有效位全在小数点前，值错 10^13）
+        assert_eq!(sqlite_real_fmt(1.2345678901234e20), "1.2345678901234e+20");
+        assert_eq!(sqlite_real_fmt(1.2345678901234e-20), "1.2345678901234e-20");
+    }
+
+    #[test]
+    fn sci_single_digit_keeps_one_decimal() {
+        // 整值有效位（SQLite 1.0e+30 口径）；1.5e20 不得变成 15.0e+19
+        assert_eq!(sqlite_real_fmt(1.0e30), "1.0e+30");
+        assert_eq!(sqlite_real_fmt(1.5e20), "1.5e+20");
+        assert_eq!(sqlite_real_fmt(-2.25e300), "-2.25e+300");
+        assert_eq!(sqlite_real_fmt(1.5e-5), "1.5e-05");
+    }
+
+    #[test]
+    fn sci_two_digit_exponent_padded() {
+        assert_eq!(sqlite_real_fmt(1.0e5 + 0.5), "100000.5"); // 指数 <15 走定点
+        assert_eq!(sqlite_real_fmt(9.9e15), "9.9e+15");
+        assert_eq!(sqlite_real_fmt(1.0e9), "1000000000.0"); // 定点分支不受影响
     }
 }
