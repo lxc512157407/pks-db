@@ -22,6 +22,33 @@ pub struct PgWireConfig {
     /// "sorry, too many clients already"）。`None` 时回退 `PKS_MAX_CONNECTIONS`
     /// 环境变量，再缺省 200。0 = 无限制（不建议）。
     pub max_connections: Option<usize>,
+    /// 认证模式（BATCH-107）。默认 `Cleartext`（v1 现状兼容）；`ScramSha256`
+    /// 走 pgwire 内建 SCRAM-SHA-256 服务端（密码面仍是 API Key 单凭证——
+    /// AuthSource 返回明文，盐/迭代/证明由框架计算，明文不再上线）。
+    pub auth_mode: PgWireAuthMode,
+    /// TLS 证书/私钥（PEM 字节）。`Some` 时启用 TLS：客户端发 SSLRequest
+    /// 即升级（pgwire process_socket 内建协商）；`None` = 纯明文（v1 现状）。
+    /// 生产部署建议 `tls` feature + 本字段。
+    pub tls: Option<PgWireTlsMaterial>,
+}
+
+/// PG wire 认证模式。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum PgWireAuthMode {
+    /// v1 现状：PasswordMessage 明文比对（仍需 TLS 保护，否则密码裸奔）。
+    #[default]
+    Cleartext,
+    /// SCRAM-SHA-256（SASL）：libpq 默认优先选择的认证方式，密码不明文上线。
+    ScramSha256,
+}
+
+/// TLS 材料（PEM 源）。文件系统延迟读取（启动时一次），避免 Clone 大字节。
+#[derive(Debug, Clone)]
+pub struct PgWireTlsMaterial {
+    /// 证书链 PEM 路径（PEM 内可多张，取全部为链）。
+    pub cert_pem: String,
+    /// 私钥 PEM 路径（PKCS#8；rustls-pemfile 解析）。
+    pub key_pem: String,
 }
 
 impl Default for PgWireConfig {
@@ -31,6 +58,8 @@ impl Default for PgWireConfig {
             api_key: None,
             max_rows: 10_000,
             max_connections: None,
+            auth_mode: PgWireAuthMode::Cleartext,
+            tls: None,
         }
     }
 }
@@ -142,7 +171,29 @@ pub async fn serve_listener(db: Arc<PksDb>, cfg: &PgWireConfig, listener: TcpLis
              (set PKS_SERVER_API_KEY or PgWireConfig::api_key)"
         );
     }
-    tracing::info!(addr = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(), "PG wire server listening");
+    // BATCH-107：TLS acceptor 装配（cert/key PEM 文件在启动时一次读取）。
+    #[cfg(feature = "tls")]
+    let tls_acceptor = match &cfg.tls {
+        Some(m) => {
+            let a = build_tls_acceptor(m).map_err(|e| {
+                std::io::Error::other(format!("PG wire TLS material invalid: {e}"))
+            })?;
+            tracing::info!("PG wire TLS enabled (SSLRequest upgrade supported)");
+            Some(a)
+        }
+        None => {
+            if cfg.auth_mode == PgWireAuthMode::Cleartext {
+                tracing::warn!(
+                    "PG wire running cleartext auth WITHOUT TLS: passwords transit in plaintext \
+                     (set PgWireConfig::tls or use auth_mode=ScramSha256)"
+                );
+            }
+            None
+        }
+    };
+    tracing::info!(addr = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(), auth = ?cfg.auth_mode, "PG wire server listening");
+    #[cfg(not(feature = "tls"))]
+    let tls_acceptor: Option<pgwire::tokio::TlsAcceptor> = None;
 
     // plan64 切片6B：连接数闸门——活跃连接计数（Guard Drop 自动减）。达到
     // 上限立即 shutdown 新 socket（不 spawn handler，客户端读到连接重置；
@@ -181,13 +232,52 @@ pub async fn serve_listener(db: Arc<PksDb>, cfg: &PgWireConfig, listener: TcpLis
         // PksSqlRouter）——事务命令（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 族）的
         // 活跃事务状态归属本连接，连接关闭即随连接消亡，跨连接零共享。
         // ctx/db 本就是 Arc 共享底层 storage，每连接初始化仅注册目录，开销可控。
-        let handlers = PksPgWireHandlers::new(Arc::clone(&db), api_key.clone(), cfg.max_rows);
+        let handlers = PksPgWireHandlers::with_auth_mode(
+            Arc::clone(&db),
+            api_key.clone(),
+            cfg.max_rows,
+            cfg.auth_mode.clone(),
+        );
+        let acceptor_for_conn = tls_acceptor.clone();
         tokio::spawn(async move {
-            if let Err(e) = pgwire::tokio::process_socket(socket, None, handlers).await {
+            if let Err(e) = pgwire::tokio::process_socket(socket, acceptor_for_conn, handlers).await {
                 tracing::debug!(peer = %peer, error = %e, "PG wire connection closed with error");
             }
         });
     }
     #[allow(unreachable_code)]
     Ok(())
+}
+/// TLS acceptor 装配（BATCH-107）：rustls ring provider（pgwire
+/// server-api-ring feature 已注册为进程默认 CryptoProvider 的同源实现），
+/// PEM 由 rustls-pemfile 解析；不支持客户端证书（单向 TLS）。
+#[cfg(feature = "tls")]
+fn build_tls_acceptor(
+    m: &PgWireTlsMaterial,
+) -> Result<tokio_rustls::TlsAcceptor, String> {
+    use std::io::BufReader;
+
+    let certs: Vec<rustls_pki_types::CertificateDer> = rustls_pemfile::certs(&mut BufReader::new(
+        std::fs::File::open(&m.cert_pem).map_err(|e| format!("open cert {}: {e}", m.cert_pem))?,
+    ))
+    .collect::<Result<_, _>>()
+    .map_err(|e| format!("parse cert pem: {e}"))?;
+    if certs.is_empty() {
+        return Err(format!("no certificate in {}", m.cert_pem));
+    }
+    let key = rustls_pemfile::private_key(&mut BufReader::new(std::fs::File::open(&m.key_pem)
+        .map_err(|e| format!("open key {}: {e}", m.key_pem))?))
+    .map_err(|e| format!("parse key pem: {e}"))?
+        .ok_or_else(|| format!("no private key in {}", m.key_pem))?;
+
+    // rustls 0.23 默认 builder：进程未装默认 provider 时退 ring（pgwire
+    // server-api-ring 同源 install；builder() 自带 provider 解析）。
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .ok();
+    let cfg = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|e| format!("cert/key mismatch: {e}"))?;
+    Ok(tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(cfg)))
 }

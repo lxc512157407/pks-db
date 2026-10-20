@@ -63,4 +63,4 @@ pub mod pg_catalog;
 pub mod serve;
 
 pub use handlers::PksPgWireHandlers;
-pub use serve::{serve, PgWireConfig};
+pub use serve::{serve, PgWireAuthMode, PgWireConfig, PgWireTlsMaterial};

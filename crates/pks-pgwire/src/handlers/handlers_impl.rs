@@ -19,6 +19,8 @@ pub struct PksPgWireHandlers {
     router: Arc<PksSqlRouter>,
     api_key: Option<Arc<str>>,
     max_rows: usize,
+    /// BATCH-107：启动/认证 handler（Cleartext 或 SCRAM-SHA-256 包装分发）。
+    startup: std::sync::Arc<PksStartupHandler>,
     /// plan64 切片1：COPY IN 会话槽（语句阶段建会话 → CopyHandler 帧阶段消费；
     /// 本结构与 copy_handler 每连接共用一个 Arc）
     copy_slot: Arc<CopySlot>,
@@ -31,6 +33,44 @@ static CONN_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 
 impl PksPgWireHandlers {
     pub fn new(db: Arc<PksDb>, api_key: Option<Arc<str>>, max_rows: usize) -> Self {
+        Self::with_auth_mode(db, api_key, max_rows, crate::serve::PgWireAuthMode::Cleartext)
+    }
+
+    /// BATCH-107：认证模式注入（serve 层按 PgWireConfig.auth_mode 分流）。
+    pub fn with_auth_mode(
+        db: Arc<PksDb>,
+        api_key: Option<Arc<str>>,
+        max_rows: usize,
+        auth_mode: crate::serve::PgWireAuthMode,
+    ) -> Self {
+        // BATCH-107：启动/认证 handler 构造时定型（PksStartupHandler
+        // 包装分发——trait RPIT 单型 + 非 dyn 兼容，见文件尾类型定义）。
+        let server_version = format!("16.4 (PKS-DB {} pgwire v1)", pks_executor::PKS_DB_VERSION);
+        let startup = std::sync::Arc::new(PksStartupHandler {
+            mode: auth_mode.clone(),
+            cleartext: CleartextPasswordAuthStartupHandler::new(
+                PksCleartextAuthSource {
+                    api_key: api_key.clone(),
+                },
+                PksParameterProvider {
+                    server_version: server_version.clone(),
+                },
+            ),
+            scram: (|| {
+                let mut s = pgwire::api::auth::sasl::scram::ScramAuth::new(Arc::new(
+                    PksAuthSource {
+                        api_key: api_key.clone(),
+                    },
+                ));
+                s.set_iterations(crate::handlers::core_exec::SCRAM_ITERATIONS as usize);
+                pgwire::api::auth::sasl::SASLAuthStartupHandler::new(Arc::new(
+                    PksParameterProvider {
+                        server_version: server_version.clone(),
+                    },
+                ))
+                .with_scram(s)
+            })(),
+        });
         let ctx = Arc::new(PksSessionContext::new(&db));
         // G-15：绑定连接级会话 id，使 `CREATE TEMPORARY TABLE` 在本连接内可用、
         // 跨连接不可见、连接关闭（router Drop）自动清理——PG 的会话级语义。
@@ -45,6 +85,7 @@ impl PksPgWireHandlers {
             router,
             api_key,
             max_rows,
+            startup,
             copy_slot: new_copy_slot(),
             // libpq 系驱动把 server_version 开头解析为 PG 主版本号，低于 9.0 直接
             // 拒连（sqlsmith 实测 "Unsupported server version; 9.0 is the minimum"）。
@@ -56,14 +97,8 @@ impl PksPgWireHandlers {
 
 impl PgWireServerHandlers for PksPgWireHandlers {
     fn startup_handler(&self) -> Arc<impl StartupHandler> {
-        Arc::new(CleartextPasswordAuthStartupHandler::new(
-            PksAuthSource {
-                api_key: self.api_key.clone(),
-            },
-            PksParameterProvider {
-                server_version: self.server_version.clone(),
-            },
-        ))
+        // BATCH-107：Cleartext/SCRAM 分发（PksStartupHandler 见 core_exec）。
+        Arc::clone(&self.startup)
     }
 
     fn simple_query_handler(&self) -> Arc<impl SimpleQueryHandler> {
@@ -569,3 +604,42 @@ async fn run_txn(router: &Arc<PksSqlRouter>, sql: &str) -> PgWireResult<()> {
 
 // ── extended query（tokio-postgres/psycopg3/JDBC 默认路径）──
 
+
+
+/// BATCH-107：启动/认证 handler 包装——trait 方法返回 Arc<impl StartupHandler>
+/// 是 RPIT 单型约束且 StartupHandler 非 dyn 兼容，按配置分支返回两种具体
+/// handler 只能经由本包装统一类型：on_startup 按模式分发到内建实现。
+pub(crate) struct PksStartupHandler {
+    mode: crate::serve::PgWireAuthMode,
+    cleartext:
+        CleartextPasswordAuthStartupHandler<PksCleartextAuthSource, PksParameterProvider>,
+    scram: pgwire::api::auth::sasl::SASLAuthStartupHandler<PksParameterProvider>,
+}
+
+#[async_trait]
+impl pgwire::api::auth::StartupHandler for PksStartupHandler {
+    async fn on_startup<C>(
+        &self,
+        client: &mut C,
+        message: pgwire::messages::PgWireFrontendMessage,
+    ) -> pgwire::error::PgWireResult<()>
+    where
+        C: pgwire::api::ClientInfo
+            + futures::Sink<pgwire::messages::PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::Error: std::fmt::Debug,
+        pgwire::error::PgWireError:
+            From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
+    {
+        match self.mode {
+            crate::serve::PgWireAuthMode::Cleartext => {
+                self.cleartext.on_startup(client, message).await
+            }
+            crate::serve::PgWireAuthMode::ScramSha256 => {
+                self.scram.on_startup(client, message).await
+            }
+        }
+    }
+}

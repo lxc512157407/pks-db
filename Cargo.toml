@@ -244,6 +244,8 @@ experimental-cxl = ["distributed", "pks-engine/experimental-cxl", "pks-distribut
 # 依赖 datafusion-integration（PksSessionContext 执行 SQL + arrow 类型映射）。
 # 关掉 = 无 PG 兼容入口，零依赖净增（pgwire/postgres-types 均不编译）。
 pg-wire = ["dep:pgwire", "dep:postgres-types", "datafusion-integration", "dep:pks-pgwire", "pks-pgwire/pg-wire", "pks-pgwire/datafusion-integration"]
+# BATCH-107：pg-wire 的 TLS 面（SCRAM 无需额外 feature——pgwire 内建）。
+pg-wire-tls = ["pg-wire", "pks-pgwire/tls"]
 # metrics feature 已移除（2026-06-26）：prometheus crate 为死依赖，metrics feature 启用即编译失败
 # （group_commit_batch.rs 调了不存在的 metrics::counter!）。obs-prometheus 插件零依赖手拼文本，不走此 crate。
 full = ["http-server", "remote-embed", "sec-xinchuang"]

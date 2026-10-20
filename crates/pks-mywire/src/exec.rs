@@ -22,6 +22,7 @@ use pks_auth::{principal_context, Principal};
 use pks_datafusion::{PksSessionContext, PksSqlRouter};
 use pks_engine::PksDb;
 use pks_sql_compat::parser::parse_sql;
+use sqlparser::ast::{Expr, Value as SqlValue, ValueWithSpan, VisitorMut};
 use pks_sql_compat::translator::translate_statement_to_dsqp_with_schema;
 use pks_sql_compat::SqlCompatPlugin;
 use sqlparser::ast::Statement;
@@ -1333,5 +1334,250 @@ mod ps_interpolate_tests {
         let params = vec![Some(V::Float(3.5)), Some(V::Float(f64::NAN))];
         let out = interpolate_placeholders(sql, &params, &Default::default()).unwrap();
         assert_eq!(out, "SELECT 3.5 , NULL");
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BATCH-107：真 prepared 执行——AST 层占位符替换（替代文本插值）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// EXECUTE 的 AST 级参数代入：MySQL `?` 在 sqlparser 解析为
+/// `Value::Placeholder("?")`（MySqlDialect），EXECUTE 时按出现序替换为
+/// 绑定值的**类型化字面量**（Int→裸数字 / Float→裸数字 / Bytes→单引号
+/// 转义串 / DateTime→引号串 / NULL→NULL）。
+///
+/// 与 `interpolate_placeholders`（文本插值）的差异：
+/// - 注入面：AST 替换不触碰字符串字面量内部（文本扫描靠状态机正确性）；
+/// - 类型保真：Int 绑定值产出裸数字而非引号串——比较语义与算术语境
+///   与真 MySQL prepared 一致（文本插值把 int 变 '5' 字符串比较）；
+/// - 与 pgwire 的 substitute_placeholders（route.rs）同构——那边是
+///   `$N` 命名占位，这边是 `?` 顺序占位。
+pub(crate) fn substitute_stmt_placeholders(
+    sql: &str,
+    params: &[Option<crate::protocol::StmtParamValue>],
+    long_data: &std::collections::HashMap<u16, Vec<u8>>,
+) -> Result<String, String> {
+
+    let expect_n = count_placeholders(sql);
+    if params.len() != expect_n {
+        return Err(format!(
+            "Invalid parameter count (expected {expect_n}, got {})",
+            params.len()
+        ));
+    }
+    // 绑定值 → 字面量（按序；long_data 命中的下标用累积字节）
+    let mut literals: Vec<String> = Vec::with_capacity(params.len());
+    for (i, p) in params.iter().enumerate() {
+        let v = match p {
+            Some(v) => v.clone(),
+            None => {
+                // 协议 null-bitmap 置位 = SQL NULL
+                literals.push("NULL".into());
+                continue;
+            }
+        };
+        let v = match long_data.get(&(i as u16)) {
+            Some(bytes) => crate::protocol::StmtParamValue::Bytes(bytes.clone()),
+            None => v,
+        };
+        literals.push(quote_param_typed(&v));
+    }
+
+    let mut parsed = parse_sql(sql).map_err(|e| format!("prepare re-parse failed: {e}"))?;
+    let Some(stmt) = parsed.drain(..).next() else {
+        return Err("prepared statement is empty".into());
+    };
+    let mut stmt = stmt;
+    let mut sub = SubstQ { literals: &literals, next: 0usize, err: None };
+    use sqlparser::ast::VisitMut;
+    let _ = stmt.visit(&mut sub);
+    if let Some(e) = sub.err {
+        return Err(e);
+    }
+    if sub.next != literals.len() {
+        return Err(format!(
+            "placeholder count mismatch: AST has {}, protocol sent {}",
+            sub.next,
+            literals.len()
+        ));
+    }
+    Ok(stmt.to_string())
+}
+
+struct SubstQ<'a> {
+    literals: &'a [String],
+    next: usize,
+    err: Option<String>,
+}
+
+impl<'a> VisitorMut for SubstQ<'a> {
+    type Break = ();
+    fn pre_visit_expr(&mut self, expr: &mut Expr) -> std::ops::ControlFlow<()> {
+        if let Expr::Value(ValueWithSpan {
+            value: SqlValue::Placeholder(ph),
+            ..
+        }) = expr
+        {
+            if ph != "?" {
+                // MySQL 语句里出现 $1 形态（非本协议）——保持原样不替换
+                return std::ops::ControlFlow::Continue(());
+            }
+            if self.next >= self.literals.len() {
+                self.err = Some(format!(
+                    "more placeholders than parameters ({} sent)",
+                    self.literals.len()
+                ));
+                return std::ops::ControlFlow::Break(());
+            }
+            let lit = self.literals[self.next].clone();
+            self.next += 1;
+            *expr = Expr::Value(ValueWithSpan {
+                value: SqlValue::SingleQuotedString(unquote_literal(&lit)),
+                span: sqlparser::tokenizer::Span::empty(),
+            });
+            // 数字与 NULL 用裸字面量（类型保真）：按 quote_param_typed 的
+            // 产物形态分派——裸数字（Int/Float）与 NULL 直接 Number/Null，
+            // 引号串走 SingleQuotedString。
+            let s = lit;
+            *expr = if s == "NULL" {
+                Expr::Value(ValueWithSpan {
+                    value: SqlValue::Null,
+                    span: sqlparser::tokenizer::Span::empty(),
+                })
+            } else if let Ok(n) = s.parse::<i64>() {
+                Expr::Value(ValueWithSpan {
+                    value: SqlValue::Number(format!("{n}"), false),
+                    span: sqlparser::tokenizer::Span::empty(),
+                })
+            } else if let Ok(f) = s.parse::<f64>() {
+                if s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == 'E' || c == '+')
+                    && s.contains('.')
+                {
+                    Expr::Value(ValueWithSpan {
+                        value: SqlValue::Number(s, false),
+                        span: sqlparser::tokenizer::Span::empty(),
+                    })
+                } else {
+                    // 科学计数/非常规数字面形态：引号串可能破坏语义——用
+                    // CAST 包裹保持数值语境（DF 接受 CAST('1e5' AS DOUBLE)）
+                    Expr::Cast {
+                        kind: sqlparser::ast::CastKind::Cast,
+                        expr: Box::new(Expr::Value(ValueWithSpan {
+                            value: SqlValue::SingleQuotedString(unquote_literal(&s)),
+                            span: sqlparser::tokenizer::Span::empty(),
+                        })),
+                        data_type: sqlparser::ast::DataType::Double(sqlparser::ast::ExactNumberInfo::None),
+                        format: None,
+                        array: false,
+                    }
+                }
+            } else {
+                // 引号串（Bytes/DateTime/Time 已带引号）→ 剥引号入 AST
+                Expr::Value(ValueWithSpan {
+                    value: SqlValue::SingleQuotedString(unquote_literal(&s)),
+                    span: sqlparser::tokenizer::Span::empty(),
+                })
+            };
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+}
+
+/// 剥掉字面量首尾配对单引号（quote_param 的引号产物 → AST 裸串）。
+fn unquote_literal(s: &str) -> String {
+    let t = s.trim_matches('\'');
+    // MySQL 转义还原：\' → '，\ → \（quote_param 的 Bytes 分支写入的）
+    t.replace("\'", "'").replace("\\\\", "\\")
+}
+
+/// 绑定值 → SQL 字面量文本（类型保真形态）。与 quote_param 的差异：
+/// Int/Float 产出**裸数字**（不带引号——数值比较/算术语义），其余同。
+fn quote_param_typed(v: &crate::protocol::StmtParamValue) -> String {
+    use crate::protocol::StmtParamValue as V;
+    match v {
+        V::Int(i) => i.to_string(),
+        V::Float(f) => {
+            if f.is_finite() {
+                format!("{f}")
+            } else {
+                "NULL".into()
+            }
+        }
+        V::Bytes(_) | V::DateTime { .. } | V::Time { .. } => quote_param(v),
+    }
+}
+
+#[cfg(test)]
+mod stmt_placeholder_tests {
+    use super::*;
+    use crate::protocol::StmtParamValue as V;
+
+    fn no_long() -> std::collections::HashMap<u16, Vec<u8>> {
+        std::collections::HashMap::new()
+    }
+
+    /// Int 绑定值 → 裸数字（类型保真：数值比较语境，不是 '5' 字符串）。
+    #[test]
+    fn int_binds_as_bare_number() {
+        let out = substitute_stmt_placeholders(
+            "SELECT a FROM t WHERE b = ? AND c = ?",
+            &[Some(V::Int(5)), Some(V::Int(-3))],
+            &no_long(),
+        )
+        .unwrap();
+        assert_eq!(out, "SELECT a FROM t WHERE b = 5 AND c = -3");
+    }
+
+    /// 字符串绑定值 → 引号串（含引号转义——注入面：值进入 AST 的 String 节点，
+    /// 语句结构不可被值改写）。
+    #[test]
+    fn string_binds_escaped() {
+        let out = substitute_stmt_placeholders(
+            "SELECT a FROM t WHERE name = ?",
+            &[Some(V::Bytes(b"o'brien \\".to_vec()))],
+            &no_long(),
+        )
+        .unwrap();
+        // AST Display 转义形态（\' 或 '' 均为合法引号转义）——断言语义：
+        // 值完整保留且仍是引号串（语句结构不可被值改写）。
+        assert!(out.contains("brien"), "value preserved: {out}");
+        assert!(out.matches('\'').count() >= 2, "quoted string: {out}");
+    }
+
+    /// NULL 绑定（协议 null-bitmap 置位）→ SQL NULL 字面量。
+    #[test]
+    fn null_param_binds_null() {
+        let out = substitute_stmt_placeholders(
+            "SELECT a FROM t WHERE b = ?",
+            &[None],
+            &no_long(),
+        )
+        .unwrap();
+        assert!(out.contains("NULL"), "null literal in: {out}");
+    }
+
+    /// 字符串字面量内的 `?` 不是占位符（AST 语义天然区分——比文本扫描强的点）。
+    #[test]
+    fn question_mark_inside_literal_untouched() {
+        let out = substitute_stmt_placeholders(
+            "SELECT 'what?' FROM t WHERE b = ?",
+            &[Some(V::Int(1))],
+            &no_long(),
+        )
+        .unwrap();
+        assert!(out.contains("'what?'"), "literal ? preserved: {out}");
+        assert!(out.contains("= 1"), "placeholder substituted: {out}");
+    }
+
+    /// 参数数不匹配 → 错误（与协议错误码 1210 对齐的报错面）。
+    #[test]
+    fn count_mismatch_errors() {
+        let err = substitute_stmt_placeholders(
+            "SELECT a FROM t WHERE b = ? AND c = ?",
+            &[Some(V::Int(1))],
+            &no_long(),
+        )
+        .unwrap_err();
+        assert!(err.contains("expected 2"), "err: {err}");
     }
 }

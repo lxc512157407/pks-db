@@ -3,6 +3,9 @@
 //! 用法：
 //!   cargo run --bin pks-pgwire-server --features pg-wire
 //!   PKS_SERVER_API_KEY=secret cargo run --bin pks-pgwire-server --features pg-wire -- --port 5432
+//! BATCH-107 生产面：
+//!   --scram                     SCRAM-SHA-256 认证（libpq 默认优先；密码不上线）
+//!   --tls-cert a.pem --tls-key b.pem   启用 TLS（需 --features pg-wire-tls）
 //!
 //! 默认监听 127.0.0.1:5433（避免与本地 PostgreSQL 冲突）。
 
@@ -55,8 +58,34 @@ async fn main() {
         });
     eprintln!("PKS-DB pgwire 服务器启动：{host}:{port}  (api_key={})", api_key.as_deref().unwrap_or("(无)"));
 
+    // BATCH-107：--scram 开 SCRAM-SHA-256；--tls-cert/--tls-key 开 TLS。
+    let auth_mode = if args.iter().any(|a| a == "--scram") {
+        pks_db::pgwire::serve::PgWireAuthMode::ScramSha256
+    } else {
+        pks_db::pgwire::serve::PgWireAuthMode::Cleartext
+    };
+    let tls = args
+        .iter()
+        .position(|a| a == "--tls-cert")
+        .zip(args.iter().position(|a| a == "--tls-key"))
+        .and_then(|(ci, ki)| {
+            Some(pks_db::pgwire::serve::PgWireTlsMaterial {
+                cert_pem: args.get(ci + 1)?.clone(),
+                key_pem: args.get(ki + 1)?.clone(),
+            })
+        });
+    if args.iter().any(|a| a == "--scram") {
+        eprintln!("认证模式：SCRAM-SHA-256");
+    }
+    if tls.is_some() {
+        eprintln!("TLS：已启用（SSLRequest 升级）");
+    } else {
+        eprintln!("TLS：未启用（明文连接；生产部署请 --tls-cert/--tls-key + --features pg-wire-tls）");
+    }
     let cfg = PgWireConfig {
         api_key: api_key.map(Arc::from),
+        auth_mode,
+        tls,
         ..Default::default()
     };
     let cfg: &'static PgWireConfig = Box::leak(Box::new(cfg));

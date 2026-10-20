@@ -329,7 +329,9 @@ async fn handle_conn(
                         }
                     };
                 let sql = stmts.get(&stmt_id).map(|s| s.sql.clone()).unwrap_or_default();
-                let interpolated = match interpolate_placeholders(&sql, &params, &ld) {
+                // BATCH-107：真 prepared——AST 层占位符替换（类型保真 +
+                // 不触碰字符串字面量；文本插值保留为 fallback 不再主路径）。
+                let interpolated = match crate::exec::substitute_stmt_placeholders(&sql, &params, &ld) {
                     Ok(s) => s,
                     Err(e) => {
                         write_one(

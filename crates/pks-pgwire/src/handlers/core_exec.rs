@@ -25,8 +25,62 @@ pub(crate) fn user_error(sqlstate: &str, message: impl Into<String>) -> PgWireEr
 ///
 /// 未配置 API Key 时拒绝所有登录（fail-closed，与 HTTP `insecure_dev` 语义不同：
 /// wire 协议面向网络，不提供免密模式）。
+/// SCRAM 稳定盐（BATCH-107）：pgwire 的 ScramAuth 要求 AuthSource 返回
+/// 带 salt 的 Password，且**约定 password() 返回的是已派生的 salted
+/// password**（Hi(password, salt, iterations)——框架注释明示"hashing in
+/// your AuthSource"）。盐从 Key 派生（SHA-256 前 16 字节）：同一 Key 恒同盐
+/// （客户端可复算），盐不保密（base64 上线是协议设计）。
+/// cleartext handler 只比对明文——两种模式因此需要不同派生，按调用侧
+/// 无法区分，故 cleartext 模式由 PksStartupHandler 用独立的明文 AuthSource。
+fn scram_salt_for(key: &str) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(key.as_bytes());
+    d[..16].to_vec()
+}
+
+/// PBKDF2-HMAC-SHA256 单块（RFC 5802 Hi；与客户端 libpq 同算法）。
+fn hi_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+        let mut k = [0u8; 64];
+        if key.len() <= 64 {
+            k[..key.len()].copy_from_slice(key);
+        } else {
+            let h = Sha256::digest(key);
+            k[..32].copy_from_slice(&h);
+        }
+        let ipad: Vec<u8> = k.iter().map(|b| b ^ 0x36).collect();
+        let opad: Vec<u8> = k.iter().map(|b| b ^ 0x5c).collect();
+        let mut inner = Sha256::new();
+        inner.update(ipad);
+        inner.update(data);
+        let ih = inner.finalize();
+        let mut outer = Sha256::new();
+        outer.update(opad);
+        outer.update(ih);
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&outer.finalize());
+        out
+    }
+    let mut input = salt.to_vec();
+    input.extend_from_slice(&1u32.to_be_bytes());
+    let mut u = hmac_sha256(password, &input);
+    let mut out = u;
+    for _ in 1..iterations {
+        u = hmac_sha256(password, &u);
+        for i in 0..32 {
+            out[i] ^= u[i];
+        }
+    }
+    out
+}
+
+/// SCRAM 迭代数（与 handlers_impl 的 scram.set_iterations 保持一致——
+/// 改一处必须同步另一处，pgwire 框架不做一致性校验）。
+pub(crate) const SCRAM_ITERATIONS: u32 = 4096;
+
 #[derive(Debug)]
-pub(crate) struct PksAuthSource {
+pub struct PksAuthSource {
     pub(crate) api_key: Option<Arc<str>>,
 }
 
@@ -34,8 +88,33 @@ pub(crate) struct PksAuthSource {
 impl AuthSource for PksAuthSource {
     async fn get_password(&self, _login: &LoginInfo) -> PgWireResult<Password> {
         match &self.api_key {
+            // pgwire 约定：password() = salted password（Hi 派生），salt 字段
+            // 进 server-first。cleartext 模式不适用本实现（明文比对会失败），
+            // cleartext 分支用 PksCleartextAuthSource。
+            Some(key) => {
+                let salt = scram_salt_for(key);
+                let salted = hi_sha256(key.as_bytes(), &salt, SCRAM_ITERATIONS);
+                Ok(Password::new(Some(salt), salted.to_vec()))
+            }
+            None => Err(user_error(
+                SQLSTATE_INVALID_AUTH,
+                "no API key configured: set PKS_SERVER_API_KEY to enable PG wire login",
+            )),
+        }
+    }
+}
+
+/// cleartext 专用 AuthSource（v1 语义：明文比对）。
+#[derive(Debug)]
+pub(crate) struct PksCleartextAuthSource {
+    pub(crate) api_key: Option<Arc<str>>,
+}
+
+#[async_trait]
+impl AuthSource for PksCleartextAuthSource {
+    async fn get_password(&self, _login: &LoginInfo) -> PgWireResult<Password> {
+        match &self.api_key {
             Some(key) => Ok(Password::new(None, key.as_bytes().to_vec())),
-            // pgwire 的 cleartext handler 拿到 Err 会以 invalid password 拒绝登录
             None => Err(user_error(
                 SQLSTATE_INVALID_AUTH,
                 "no API key configured: set PKS_SERVER_API_KEY to enable PG wire login",

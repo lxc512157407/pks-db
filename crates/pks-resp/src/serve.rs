@@ -132,6 +132,8 @@ async fn connection_loop(
     let mut rbuf = crate::codec::RespReadBuf::new();
     let mut cmds: Vec<crate::codec::Command> = Vec::with_capacity(64);
     let mut replies: Vec<crate::codec::Reply> = Vec::with_capacity(64);
+    // BATCH-107：per-connection 协议版本（HELLO 3 协商后切 RESP3 帧型）
+    let mut proto = crate::codec::Protocol::Resp2;
 
     // A.17：把本连接的 Pub/Sub receiver 从 Mutex 取出由本 loop 独占——
     // select! 的 recv() 需 &mut 跨 await，parking_lot 守卫不可跨 await 持有。
@@ -150,7 +152,7 @@ async fn connection_loop(
                 msg = pubsub_rx.recv() => {
                     match msg {
                         Some(m) => {
-                            crate::codec::write_replies(&mut wr, &[m]).await?;
+                            crate::codec::write_replies(&mut wr, &[m], proto).await?;
                             continue;
                         }
                         // sender 由 handler 持有，连接存活期内不会关闭
@@ -184,6 +186,32 @@ async fn connection_loop(
             }
             cmds.push(c);
         }
+        // BATCH-107：HELLO 协议协商拦截（RESP3 开关）——必须在 dispatch 前：
+        // HELLO 不进命令表（语义是连接级握手），且后续命令立即按新协议编码。
+        // 无参 HELLO = 只回服务器信息（协议不变）；HELLO 3 = 切 RESP3。
+        // HELLO 2 = 回信息并回退 RESP2（官方语义）。AUTH 参数形式接受但
+        // 凭证校验仍走既有 AUTH 面（HELLO 内嵌 AUTH 简化为报错——现有部署
+        // 用 requirepass 面，不在握手里塞密码）。
+        {
+            let mut i = 0;
+            while i < cmds.len() {
+                if cmds[i].name() == "hello" {
+                    let c = cmds.remove(i);
+                    let rest: Vec<Vec<u8>> = c.args.iter().skip(1).cloned().collect();
+                    match hello_reply(&rest, proto) {
+                        HelloOutcome::Reply(r, new_proto) => {
+                            proto = new_proto;
+                            replies.push(r);
+                        }
+                        HelloOutcome::Error(msg) => {
+                            replies.push(crate::codec::Reply::Error(msg));
+                        }
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
         // 攒批分发（连续 SET 批量化；单测路径 drain Mutex 内 receiver）
         // + 订阅态补收分发期间新到的推送 + 一次写出
         replies.clear();
@@ -191,7 +219,7 @@ async fn connection_loop(
         while let Ok(m) = pubsub_rx.try_recv() {
             replies.push(m);
         }
-        if let Err(e) = crate::codec::write_replies(&mut wr, &replies).await {
+        if let Err(e) = crate::codec::write_replies(&mut wr, &replies, proto).await {
             break Err(e);
         }
         if saw_quit {
@@ -457,5 +485,111 @@ mod p1_acceptance_tests {
         let s = String::from_utf8_lossy(&chunk[..n]).to_string();
         assert!(s.contains("$1\r\n0\r\n"), "游标 0：{s}");
         assert!(s.contains("$1\r\na\r\n") && s.contains("$1\r\nb\r\n"), "键集：{s}");
+    }
+}
+
+/// HELLO 命令结果（BATCH-107）。
+enum HelloOutcome {
+    Reply(crate::codec::Reply, crate::codec::Protocol),
+    Error(String),
+}
+
+/// HELLO 握手应答（服务器信息 + 协议协商）。字段面与真 Redis 对齐的
+/// 最小集：server/version/proto/id/mode/role/modules。
+fn hello_reply(rest: &[Vec<u8>], current: crate::codec::Protocol) -> HelloOutcome {
+    use crate::codec::{Protocol, Reply};
+    // 参数：可选 protover + [AUTH user pass]（本面不接受内嵌 AUTH）
+    let mut new_proto = current;
+    if let Some(v) = rest.first() {
+        let ver = String::from_utf8_lossy(v);
+        match &*ver {
+            "3" => new_proto = Protocol::Resp3,
+            "2" => new_proto = Protocol::Resp2,
+            _other => {
+                return HelloOutcome::Error("NOPROTO unsupported protocol version".into());
+            }
+        }
+        if rest.len() >= 3 {
+            let kw = String::from_utf8_lossy(&rest[1]).to_lowercase();
+            if kw == "auth" {
+                return HelloOutcome::Error(
+                    "HELLO with AUTH is not supported; use AUTH command".into(),
+                );
+            }
+        }
+        if rest.len() == 2 {
+            return HelloOutcome::Error(
+                "wrong number of arguments for 'hello'".into(),
+            );
+        }
+    }
+    let make_map = |p: Protocol| -> Reply {
+        Reply::Map(vec![
+            (Reply::Bulk(Some(b"server".to_vec())), Reply::Bulk(Some(b"pks-resp".to_vec()))),
+            (Reply::Bulk(Some(b"version".to_vec())), Reply::Bulk(Some(b"8.10.2-compatible".to_vec()))),
+            (Reply::Bulk(Some(b"proto".to_vec())), Reply::Integer(if p == Protocol::Resp3 { 3 } else { 2 })),
+            (Reply::Bulk(Some(b"id".to_vec())), Reply::Integer(1)),
+            (Reply::Bulk(Some(b"mode".to_vec())), Reply::Simple("standalone".into())),
+            (Reply::Bulk(Some(b"role".to_vec())), Reply::Simple("master".into())),
+            (Reply::Bulk(Some(b"modules".to_vec())), Reply::Array(vec![])),
+        ])
+    };
+    HelloOutcome::Reply(make_map(new_proto), new_proto)
+}
+
+#[cfg(test)]
+mod hello_tests {
+    use super::*;
+
+    fn b(s: &str) -> Vec<u8> {
+        s.as_bytes().to_vec()
+    }
+
+    /// HELLO 3 → Map 应答 + proto=3
+    #[test]
+    fn hello3_switches_protocol() {
+        match hello_reply(&[b("3")], crate::codec::Protocol::Resp2) {
+            HelloOutcome::Reply(r, p) => {
+                assert_eq!(p, crate::codec::Protocol::Resp3);
+                let enc = r.encode_proto(p);
+                assert!(enc.starts_with(b"%7\r\n"), "map frame: {enc:?}");
+                assert!(
+                    enc.windows(9).any(|w| w == b"$5\r\nproto"),
+                    "has proto key: {enc:?}"
+                );
+            }
+            _ => panic!("expect reply"),
+        }
+    }
+
+    /// 无参 HELLO → 信息应答，协议不变（RESP2）
+    #[test]
+    fn hello_noarg_keeps_protocol() {
+        match hello_reply(&[], crate::codec::Protocol::Resp2) {
+            HelloOutcome::Reply(r, p) => {
+                assert_eq!(p, crate::codec::Protocol::Resp2);
+                // RESP2 降级：平铺 Array
+                assert!(r.encode_proto(p).starts_with(b"*14\r\n"));
+            }
+            _ => panic!("expect reply"),
+        }
+    }
+
+    /// HELLO 99 → NOPROTO 错误
+    #[test]
+    fn hello_bad_proto_rejected() {
+        match hello_reply(&[b("99")], crate::codec::Protocol::Resp2) {
+            HelloOutcome::Error(msg) => assert!(msg.contains("NOPROTO"), "{msg}"),
+            _ => panic!("expect error"),
+        }
+    }
+
+    /// HELLO 内嵌 AUTH → 拒绝（走独立 AUTH 面）
+    #[test]
+    fn hello_with_auth_rejected() {
+        match hello_reply(&[b("3"), b("AUTH"), b("u"), b("p")], crate::codec::Protocol::Resp2) {
+            HelloOutcome::Error(msg) => assert!(msg.contains("AUTH"), "{msg}"),
+            _ => panic!("expect error"),
+        }
     }
 }

@@ -90,23 +90,57 @@ async fn read_inline_command<R: AsyncReadExt + Unpin>(
 }
 
 /// 响应编码：写端不再做零拷贝优化（P1 冒烟量级），统一 Vec 拼装
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
     Simple(String),
     Error(String),
     Integer(i64),
     Bulk(Option<Vec<u8>>),
     Array(Vec<Reply>),
+    // ── RESP3 扩展帧型（BATCH-107）：仅协议 ≥3 时由 encode 输出专属帧；
+    // RESP2 下分别降级为 Array/Bulk/Simple（官方降级语义）。
+    /// Map（key-value 对；RESP2 降级为平铺 Array）
+    Map(Vec<(Reply, Reply)>),
+    /// Set（成员；RESP2 降级为 Array）
+    Set(Vec<Reply>),
+    /// Double（浮点；RESP2 降级为 Bulk 文本）
+    Double(f64),
+    /// Boolean（RESP3 专帧；RESP2 降级为 Integer 0/1）
+    Boolean(bool),
+    /// RESP3 nil 专帧 `_`（RESP2 降级为 Bulk nil `$-1`）
+    Nil,
+    /// RESP3 verbatim string（RESP2 降级为 Bulk）
+    Verbatim(Vec<u8>),
+    /// RESP3 big number（RESP2 降级为 Bulk 文本）
+    BigNumber(String),
+}
+
+/// 连接协议版本（HELLO 协商结果；默认 RESP2）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    Resp2,
+    Resp3,
+}
+
+impl Default for Protocol {
+    fn default() -> Self {
+        Protocol::Resp2
+    }
 }
 
 impl Reply {
     pub fn encode(&self) -> Vec<u8> {
+        self.encode_proto(Protocol::Resp2)
+    }
+
+    /// 按连接协议编码（BATCH-107：RESP3 HELLO 后用专属帧型）。
+    pub fn encode_proto(&self, proto: Protocol) -> Vec<u8> {
         let mut out = Vec::with_capacity(64);
-        self.encode_into(&mut out);
+        self.encode_into(&mut out, proto);
         out
     }
 
-    fn encode_into(&self, out: &mut Vec<u8>) {
+    fn encode_into(&self, out: &mut Vec<u8>, proto: Protocol) {
         match self {
             Reply::Simple(s) => {
                 out.push(b'+');
@@ -123,7 +157,14 @@ impl Reply {
                 out.extend_from_slice(i.to_string().as_bytes());
                 out.extend_from_slice(b"\r\n");
             }
-            Reply::Bulk(None) => out.extend_from_slice(b"$-1\r\n"),
+            Reply::Bulk(None) => {
+                // RESP3 nil 专帧；RESP2 保持 $-1（libpq 式 null bulk）
+                if proto == Protocol::Resp3 {
+                    out.extend_from_slice(b"_\r\n");
+                } else {
+                    out.extend_from_slice(b"$-1\r\n");
+                }
+            }
             Reply::Bulk(Some(b)) => {
                 out.push(b'$');
                 out.extend_from_slice(b.len().to_string().as_bytes());
@@ -136,7 +177,101 @@ impl Reply {
                 out.extend_from_slice(items.len().to_string().as_bytes());
                 out.extend_from_slice(b"\r\n");
                 for item in items {
-                    item.encode_into(out);
+                    item.encode_into(out, proto);
+                }
+            }
+            // ── RESP3 帧型（含 RESP2 降级）──
+            Reply::Map(pairs) => {
+                if proto == Protocol::Resp3 {
+                    out.push(b'%');
+                    out.extend_from_slice(pairs.len().to_string().as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                    for (k, v) in pairs {
+                        k.encode_into(out, proto);
+                        v.encode_into(out, proto);
+                    }
+                } else {
+                    out.push(b'*');
+                    out.extend_from_slice((pairs.len() * 2).to_string().as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                    for (k, v) in pairs {
+                        k.encode_into(out, proto);
+                        v.encode_into(out, proto);
+                    }
+                }
+            }
+            Reply::Set(members) => {
+                if proto == Protocol::Resp3 {
+                    out.push(b'~');
+                    out.extend_from_slice(members.len().to_string().as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                    for m in members {
+                        m.encode_into(out, proto);
+                    }
+                } else {
+                    out.push(b'*');
+                    out.extend_from_slice(members.len().to_string().as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                    for m in members {
+                        m.encode_into(out, proto);
+                    }
+                }
+            }
+            Reply::Double(f) => {
+                if proto == Protocol::Resp3 {
+                    out.push(b',');
+                    out.extend_from_slice(format!("{f}").as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                } else {
+                    let s = format!("{f}");
+                    out.push(b'$');
+                    out.extend_from_slice(s.len().to_string().as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                    out.extend_from_slice(s.as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                }
+            }
+            Reply::Boolean(b) => {
+                if proto == Protocol::Resp3 {
+                    out.extend_from_slice(if *b { b"#t\r\n" } else { b"#f\r\n" });
+                } else {
+                    out.extend_from_slice(if *b { b":1\r\n" } else { b":0\r\n" });
+                }
+            }
+            Reply::Nil => {
+                if proto == Protocol::Resp3 {
+                    out.extend_from_slice(b"_\r\n");
+                } else {
+                    out.extend_from_slice(b"$-1\r\n");
+                }
+            }
+            Reply::Verbatim(b) => {
+                if proto == Protocol::Resp3 {
+                    out.push(b'=');
+                    // txt: 前缀 + payload（RESP3 verbatim 三字符前缀规范）
+                    out.extend_from_slice((b.len() + 4).to_string().as_bytes());
+                    out.extend_from_slice(b"\r\ntxt:");
+                    out.extend_from_slice(b);
+                    out.extend_from_slice(b"\r\n");
+                } else {
+                    out.push(b'$');
+                    out.extend_from_slice(b.len().to_string().as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                    out.extend_from_slice(b);
+                    out.extend_from_slice(b"\r\n");
+                }
+            }
+            Reply::BigNumber(n) => {
+                if proto == Protocol::Resp3 {
+                    out.push(b'(');
+                    out.extend_from_slice(n.as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                } else {
+                    out.push(b'$');
+                    out.extend_from_slice(n.len().to_string().as_bytes());
+                    out.extend_from_slice(b"\r\n");
+                    out.extend_from_slice(n.as_bytes());
+                    out.extend_from_slice(b"\r\n");
                 }
             }
         }
@@ -160,14 +295,17 @@ pub async fn write_reply<W: AsyncWriteExt + Unpin>(
     w.flush().await
 }
 
-/// 多条响应一次编码一次写出（流水线批写：N 条回复 1 次 syscall 而非 N 次）
+/// 多条响应一次编码一次写出（流水线批写：N 条回复 1 次 syscall 而非 N 次）。
+/// proto（BATCH-107）：per-connection 协议版本——HELLO 3 协商后批内全部
+/// 回复按 RESP3 帧型编码。
 pub async fn write_replies<W: AsyncWriteExt + Unpin>(
     w: &mut W,
     replies: &[Reply],
+    proto: Protocol,
 ) -> io::Result<()> {
     let mut out = Vec::with_capacity(replies.len() * 8);
     for r in replies {
-        r.encode_into(&mut out);
+        r.encode_into(&mut out, proto);
     }
     w.write_all(&out).await?;
     w.flush().await
@@ -575,5 +713,50 @@ mod tests {
             Reply::Array(vec![Reply::Bulk(Some(b"k1".to_vec()))]),
         ]);
         assert_eq!(r.encode(), b"*2\r\n$1\r\n0\r\n*1\r\n$2\r\nk1\r\n");
+    }
+}
+
+#[cfg(test)]
+mod resp3_tests {
+    use super::*;
+
+    /// RESP3 Map 帧（%N）与 RESP2 降级（平铺 *2N）
+    #[test]
+    fn map_encoding_both_protocols() {
+        let m = Reply::Map(vec![
+            (Reply::Bulk(Some(b"proto".to_vec())), Reply::Integer(3)),
+        ]);
+        assert_eq!(m.encode_proto(Protocol::Resp3), b"%1\r\n$5\r\nproto\r\n:3\r\n");
+        assert_eq!(m.encode_proto(Protocol::Resp2), b"*2\r\n$5\r\nproto\r\n:3\r\n");
+    }
+
+    /// RESP3 Set（~N）/ Double（,）/ Boolean（#t #f）/ nil（_）
+    #[test]
+    fn resp3_frame_types() {
+        assert_eq!(
+            Reply::Set(vec![Reply::Bulk(Some(b"a".to_vec()))]).encode_proto(Protocol::Resp3),
+            b"~1\r\n$1\r\na\r\n"
+        );
+        assert_eq!(Reply::Double(1.5).encode_proto(Protocol::Resp3), b",1.5\r\n");
+        assert_eq!(Reply::Double(1.5).encode_proto(Protocol::Resp2), b"$3\r\n1.5\r\n");
+        assert_eq!(Reply::Boolean(true).encode_proto(Protocol::Resp3), b"#t\r\n");
+        assert_eq!(Reply::Boolean(true).encode_proto(Protocol::Resp2), b":1\r\n");
+        assert_eq!(Reply::Nil.encode_proto(Protocol::Resp3), b"_\r\n");
+        // RESP2 下 nil bulk 语义保持
+        assert_eq!(Reply::Bulk(None).encode_proto(Protocol::Resp2), b"$-1\r\n");
+        assert_eq!(Reply::Bulk(None).encode_proto(Protocol::Resp3), b"_\r\n");
+    }
+
+    /// BigNumber 与 Verbatim 的双协议形态
+    #[test]
+    fn bignum_verbatim() {
+        assert_eq!(
+            Reply::BigNumber("12345678901234567890".into()).encode_proto(Protocol::Resp3),
+            b"(12345678901234567890\r\n"
+        );
+        assert_eq!(
+            Reply::Verbatim(b"hello".to_vec()).encode_proto(Protocol::Resp3),
+            b"=9\r\ntxt:hello\r\n"
+        );
     }
 }
