@@ -248,3 +248,16 @@ proptest! {
         let _ = pks_db::crypto::Sm9MasterKey::from_private_key(&bytes);
     }
 }
+
+// ═══════════════════════════════════════════════════════════
+//  11. SQL 解析字符边界回归（2026-10-20 proptest 种子固化：
+//  最小化输入 "''隆𦫂#''" 触发 char-boundary panic，
+//  修复前用于定位，修复后作为永久回归锚点）
+// ═══════════════════════════════════════════════════════════
+
+#[test]
+#[cfg(feature = "sql-compat")]
+fn fuzz_sql_parse_char_boundary_seed_regression() {
+    let s = "''隆\u{98b82}#''";
+    let _ = pks_db::sql_compat::parser::parse_sql(s);
+}
