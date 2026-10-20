@@ -1,6 +1,6 @@
 # Plan 66 — 自有语料批量生成：四条生成轨道（他库衍生 / CODD 扩面 / DSQP 矩阵 / 场景集）
 
-> 状态：planned（2026-10-20 立项）
+> 状态：in_progress（2026-10-20 立项；2026-10-21 S1 落地——证据见 §六）
 > 背景：我们长期跑别人的语料（pg-regress / MySQL mtr / TiDB / SQLite / pgvector），
 > 它们证明的是**兼容性**；我们自己的 DSQP+SQL 混合形态、AI 原生面、钩子体系、
 > 事务/多形态语义，外来语料**永远覆盖不到**。自有语料 `corpus/pks-native` 目前
@@ -123,7 +123,7 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 
 | 切片 | 内容 | 验收 |
 |:--|:--|:--|
-| **S1** | A1 双通道差分 MVP：`scripts/slt_dualpath_gen.py` + 4 族 300 对 | 300 对跑通；mismatch=0（或每条入 BATCH 为真 bug）；lint ERROR=0；入库 |
+| **S1** | A1 双通道差分 MVP：`scripts/slt_dualpath_gen.py` + 4 族 300 对 | ✅ 2026-10-21（证据见 §六：600/600=100%、pin 300/300、lint 0/0；首跑发现入 BATCH-104） |
 | **S2** | B 规则扩面 R8-R10：向量/JSON/时间 变体对 pairs_v3 | 全绿；每条规则有域论证 note；夜巡 100% |
 | **S3** | C DSQP 矩阵：读己写/回滚/保存点/错误码/记忆/图 六组不变量 | `cargo test` 全绿；每操作至少一条不变量；失败即 bug |
 | **S4** | A2 变换推导 + A3 方言白名单 | 变换规则表评审通过；双版本结果一致 |
@@ -144,3 +144,49 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 6. **边界**：不替代外来语料（兼容性由 plan63/65 负责）；不与另一窗口的
    rowsort/pg_input_*/ctid 施工面交叉——`tests/slt_corpus_runner.rs` 若需扩展
    （如 DSQP 摘要格式）错峰合入。
+
+## 六、执行日志
+
+### S1 · A1 双通道差分 MVP（2026-10-21 落地）
+
+**产物**：
+- `scripts/slt_dualpath_gen.py`：源语料行域提取（仅 `statement ok` INSERT）+
+  谓词三值逻辑求值 + 双形态发出（A=裸投影 DSQP / B=CTE·派生表·DISTINCT·表达式
+  别名 DF）+ 规则函数级单测（`--selftest`，生成前自动跑）+ 自检不过拒绝落盘
+  （spec §4.4 要素 1）。
+- `corpus/pks-native/differential/`：`diff_int.slt` / `diff_text.slt` /
+  `diff_date.slt` / `diff_float.slt`，四族各 75 对，共 **300 对 / 600 query**
+  （每文件自包含建表+插数——pks-native 每文件独立库）。
+- `tests/dualpath_route_pin_tests.rs`：双层 pin——A 记录 `!is_complex_statement`
+  且 `translate_statement_to_dsqp` 接受（防 translator 静默拒绝→DF 回退的假绿）；
+  B 记录命中 complexity 守卫。
+- `benches/tasks.json`：新增夜巡 `slt_pks_native_diff`（同 MISMATCH=1 +
+  PASS_RATE=100.0，独立台账 `target/slt-ledger-pks-native-diff`）；
+  `slt_pks_native` 的 `@all` 已递归含 differential/（分母自动扩，100% 口径不变）。
+
+**oracle 口径**：行数据 = 源语料 PG upstream 保真行（每表另构造 1 行 NULL）；
+期望值 = 谓词在行域上的三值逻辑求值（变换推导），**不跑引擎取输出**；两侧记录
+共享同一期望块——双通道必须同时命中外部真值，任一侧漂移即 red。浮点仅二元
+精确值（k/2^m，spec §1.4 例外三），非精确值只允许进入空集/仅 0.0 命中的谓词
+（生成侧机械化守卫）。
+
+**验证**（2026-10-21，本机）：
+- 差分 sweep：600/600 = **100%**（0 mismatch / 0 exec_err；22/22 statement ok）。
+- 全量 `slt_pks_native`（@all，含 differential）：16 文件 752/752 = **100%**。
+- 路由 pin：300/300 对通过（B 形态分布 expr 38 / cte 86 / derived 93 / distinct 83）。
+- 格式 lint：4 文件 ERROR 0 / WARN 0；生成确定性（两次生成逐字节一致）。
+- 生成器单测：`--selftest` 9 组断言（三值逻辑/二元精确守卫/LIKE 转义/投影列数/
+  有限性守卫/date 谓词类纪律）。
+
+**首跑发现（BATCH-104，四组）**：① date 列 WHERE 等值谓词双路径返回 0 行
+（投影上下文正常；IN/OR/NOT IN/退化 BETWEEN 同受影响）；② 无效历法日期
+'1997-02-29' 存储后 COUNT 可见/过滤不可见；③ float4 溢出字面量 '10e70' 静默
+存为 0.0；④ float4 科学计数渲染错位（双通道同错，差分盲区）。受影响行域/
+谓词类已在生成器显式裁剪（retire_when 指向 BATCH-104），非降门禁。
+
+**偏差与边界**（诚实登记）：
+- float 族源表（FLOAT4/FLOAT8）仅 0.0 可断言（其余值非二元精确），体量由构造的
+  DIFF_DYADIC8/4 表补齐——数据为构造，oracle 仍为行域求值，属 A1 派生面。
+- date 族等值类谓词缺席（BATCH-104 §一）；date 的安全面为 ne/范围/BETWEEN/
+  NOT BETWEEN/AND 区间。
+- 生成器与语料同批提交；扩面（全量可解析 SELECT / 更多族）按 §四 S2+ 推进。

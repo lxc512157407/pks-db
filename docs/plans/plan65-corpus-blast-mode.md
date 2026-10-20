@@ -119,9 +119,10 @@ time.slt 不回退；`cargo check --lib` 绿；单测：命名时区解析（MSK
   pg_input_* 注册行追加式共存，错峰合入）。
 - **S3**：innodb 套件 `json_extract` 1,110 + `json_set` 366 指纹（plan60 §9.3.7
   已定性「最大单点可收编项」，JSONB 基础已有）。先跑单文件对拍再全族，避免盲改。
-- **S4**：unit-clause（`INTERVAL '1-2' YEAR TO MONTH` → verbose 改写，含 day-to-hour
-  截断）、justify_interval/hours/days（含溢出报错）、写路径脏 interval 拒收
-  （block_build Interval 列解析校验）。
+- **S4**（2026-10-20 已落地，见 §九）：unit-clause 改写（`INTERVAL '1-2' YEAR TO
+  MONTH` 等 19 条）、写路径脏 interval 拒收 + 读写共享解析器（修 `SELECT *` 整列
+  NULL）、渲染端取消 day spill（`999 hour` pinned）。justify_* 7 条因期望
+  verbose 风格归 S1；precision `(2)`/ISO 8601 `P...` 维持深水。
 
 ## 六、门禁与诚实边界
 
@@ -160,3 +161,54 @@ S5 评估。每片单独入 plan64/plan65 执行日志，不混批提交说明�
 
 **遗留待核（S1 开工前）**：`19970710 173201` 紧凑形态为何仍失败（normalize 理论覆盖，
 需定位是 INSERT 路径还是带后缀形态）——1 小时探针可毕。
+
+## 九、执行日志
+
+### 2026-10-20 S4：interval 域三刀——unit-clause / 写路径校验与读写同源 / 渲染契约
+
+**A. unit-clause 改写**（新模块 `crates/pks-sql-compat/src/parser/interval_unit_clause.rs`，
+`rewrite_temporal_special` 前缀分支接线）：`INTERVAL '...' unit [TO unit]` 按 PG
+单位域重解读为 verbose 数量词（DF 的 SqlToRel 对该形态报 Unsupported Interval）：
+- `'1' year to month` → `1 mon`（**单字段落末位字段**，不是 1 year——pinned L513 实锚）；
+  `'1-2'` → `1 years 2 months`；
+- `'1 2' day to hour` → 1 天 2 小时；`'1 2:03' minute to second` → 1 天 + MM:SS 域；
+  混合符号逐段保号；`'1 2' hour to minute` / 冗余字段等 PG 报错形态**连尾缀原样保留**
+  （首版只拷到闭引号会把 ` day to hour` 吞掉，S4 首跑实锚后修）。
+**B. 读写共享解析器 + 写路径校验**（`crates/pks-common/.../extended_types/interval.rs`）：
+- INSERT 的 Interval 列文本先校验再归一（schema 驱动挂点，与 F64/Timestamp 同款），
+  非法文本报 `invalid input syntax for type interval: "..."`——`'badly formatted interval'`
+  与 `'@ 30 eons ago'` 两语句由「宽容落库」转为 pinned 期望的 error；
+- DF 读路径 `rows_batch` 改用同一解析器（旧本地短语法不认 `@ 1 minute` /
+  `5 mons 12:00:00` / `HH:MM:SS`，整列落 NULL——`SELECT * FROM INTERVAL_TBL`
+  12 行全空、与期望 10 行的根因）。
+**C. 渲染契约修正**（`arrow_conv/to_json.rs::format_pg_interval`）：删除无条件
+day spill——PG 只在输入侧折算周/小数日，输出保持原档位（`999 hour` → `999:00:00`；
+此前印 `41 days 15:00:00`）。`1.5 weeks` 的折算移到输入改写层（→ `10 days 12 hours`，
+Arrow 解析不认 `HH:MM:SS` 字面量，见 arrow-cast `split_interval_components`）。
+
+**效果**（`target/slt-ledger-intv8` → `target/slt-ledger-s4-post2`，同 115 query）：
+
+| 口径 | 前 | 后 |
+|:--|--:|--:|
+| pass | 21 | **52（45.2%）** |
+| result_mismatch | 15 | 1（余 1 条为 `@ ... secs` verbose 段，归 S1） |
+| query_exec_error | 79 | 60 |
+
+语句面 196 ok / 31 err（含 test_setup 40 条）；两个脏 interval INSERT 转为预期
+error（无 `expected_error_not_raised`）。**回归对拍**（`target/slt-ledger-s4-regress`，
+horology/timestamp/date/timestamptz/time：pass 22/4/65/4/6，均 ≥ 已记录水位
+18/无基线/65/2/4——无回归）。
+
+**残差归属**：justify_interval/hours/days 7 条（UDF 缺失 + 期望 verbose 风格，归 S1
+会话 IntervalStyle）；precision `interval(...)/second(2)` 8 条与 ISO 8601 `P1Y...`
+8 条约 → 改写层可继续收（precision 涉及截断/舍入语义，另批评估）；COPY FROM STDIN
+加载的表（muldiv 5 条）、`avg(interval)` 1 条、EXTRACT CENTURY/DECADE 11 条维持深水。
+
+**机器门事故（纪律记录）**：release 重编译用 `CARGO_BUILD_JOBS=4` 同时编 4 个 bin，
+rustc 峰值合计 ~29GB，free 跌到 2.7GB——按内存纪律杀掉自己发起的 cargo（确认
+命令行归属后 TaskStop），后续编译固定 `JOBS≤2`。另一窗口当时在编 pks_datafusion，
+未动其进程。
+
+**验证**：pks-common interval 单测 9/9；sql-compat parser 142/142；pks-datafusion
+`interval_format_tests` 1/1；`cargo check -p pks-common -p pks-sql-compat
+-p pks-datafusion -p pks-executor --lib` exit=0。

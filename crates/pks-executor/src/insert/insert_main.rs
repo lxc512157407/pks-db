@@ -492,6 +492,32 @@ impl DsqpExecutor {
                 }
             }
         }
+        // plan65 S4c：Interval 列文本校验 + 归一——PG 语义 INSERT 文本必须是
+        // 合法 interval（`badly formatted interval`/`@ 30 eons ago` 报
+        // invalid input syntax，不允许静默落 NULL 假行）。合法文本折算为
+        // verbose 规范形（N years N mons N days N hours N mins N secs），
+        // 读侧共享同一解析器（pks-common interval 模块），消除写侧收、
+        // 读侧不认的语法漂移。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if matches!(
+                    field.field_type,
+                    crate::entity::field::FieldType::Interval { .. }
+                ) && let Some(Value::String(s)) = values.get(&field.name).cloned()
+                {
+                    match pks_common::entity::extended_types::canonicalize_pg_interval_text(&s) {
+                        Some(norm) => {
+                            values.insert(field.name.clone(), json!(norm));
+                        }
+                        None => {
+                            return Err(PksError::ValidationError(format!(
+                                "invalid input syntax for type interval: \"{s}\""
+                            )));
+                        }
+                    }
+                }
+            }
+        }
         // Auto-embed：缺失 $vector 时自动生成（统一入口）。
         // fail-fast：嵌入失败则整条 insert 失败，保证 SQL 行与向量同事务一致。
         self.auto_embed_if_needed(&req.table, &mut values)?;

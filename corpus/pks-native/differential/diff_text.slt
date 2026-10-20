@@ -1,0 +1,1172 @@
+# ---
+# id: pks-native/differential/text
+# anchors:
+#   - plan66 S1（A1 双通道差分轨道）
+#   - tests/dualpath_route_pin_tests.rs（路由 pin 复验）
+# retire_when: router 仲裁（is_complex_statement / translate_statement_to_dsqp）
+#   语义变更、或源语料行域变更时，重跑生成器并复核 pin；BATCH-104 的行域/谓词类
+#   裁剪项随修复恢复（docs/audit/BATCH-104.md）
+# notes: 生成产物，勿手改——再生成：py scripts/slt_dualpath_gen.py
+# ---
+# oracle: 行数据 = 源语料（PG upstream 保真转换）；期望值 = 谓词在行域上的
+#   三值逻辑求值（变换推导，spec §4.4；不跑引擎取输出）。每对 = A 记录（裸投影
+#   → DSQP 快路径）+ B 记录（CTE/派生表/DISTINCT/表达式别名 → DataFusion 兜底），
+#   两侧共享同一期望块：双通道必须同时命中外部真值，任一侧漂移即 red。
+# route pin: 每条 query 前 `# route:` 行声明预期路由；记录级复验见 anchors。
+# 族：text 族（TEXT/VARCHAR/构造字符串域）（75 对）
+# 来源：corpus/pg-regress-slt-norm/00_test_setup.slt
+# 行域：源行 + 构造 NULL 行；VARCHAR 尾空格源行剔除；DIFF_TEXT_TBL 为构造表
+# 生成器：scripts/slt_dualpath_gen.py v1 (2026-10-21, plan66 S1)
+
+statement ok
+CREATE TABLE TEXT_TBL (f1 text)
+
+statement ok
+INSERT INTO TEXT_TBL VALUES ('doh!'), ('hi de ho neighbor'), (NULL)
+
+statement ok
+CREATE TABLE VARCHAR_TBL(f1 varchar(4))
+
+statement ok
+INSERT INTO VARCHAR_TBL VALUES ('a'), ('ab'), ('abcd'), (NULL)
+
+statement ok
+CREATE TABLE DIFF_TEXT_TBL(f1 text)
+
+statement ok
+INSERT INTO DIFF_TEXT_TBL VALUES ('alpha'), ('beta'), ('gamma'), ('delta'), ('omega'), ('Alpha'), ('zeta'), ('x y z'), (NULL)
+
+# pair text-001 table=TEXT_TBL pred=eq 'doh!' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 = 'doh!'
+----
+doh!
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 = 'doh!'
+----
+doh!
+
+# pair text-002 table=VARCHAR_TBL pred=eq 'a' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 = 'a'
+----
+a
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 = 'a'
+----
+a
+
+# pair text-003 table=DIFF_TEXT_TBL pred=eq 'Alpha' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'Alpha'
+----
+Alpha
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'Alpha'
+----
+Alpha
+
+# pair text-004 table=TEXT_TBL pred=eq 'hi de ho neighbor' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 = 'hi de ho neighbor'
+----
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 = 'hi de ho neighbor'
+----
+hi de ho neighbor
+
+# pair text-005 table=VARCHAR_TBL pred=eq 'ab' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 = 'ab'
+----
+ab
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 = 'ab'
+----
+ab
+
+# pair text-006 table=DIFF_TEXT_TBL pred=eq 'alpha' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'alpha'
+----
+alpha
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'alpha'
+----
+alpha
+
+# pair text-007 table=TEXT_TBL pred=eq miss 'zzz_nohit' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 = 'zzz_nohit'
+----
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 = 'zzz_nohit'
+----
+
+# pair text-008 table=VARCHAR_TBL pred=eq 'abcd' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 = 'abcd'
+----
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 = 'abcd'
+----
+abcd
+
+# pair text-009 table=DIFF_TEXT_TBL pred=eq 'beta' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'beta'
+----
+beta
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'beta'
+----
+beta
+
+# pair text-010 table=TEXT_TBL pred=eq miss 'AAA' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 = 'AAA'
+----
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 = 'AAA'
+----
+
+# pair text-011 table=VARCHAR_TBL pred=eq miss 'zzz_nohit' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 = 'zzz_nohit'
+----
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 = 'zzz_nohit'
+----
+
+# pair text-012 table=DIFF_TEXT_TBL pred=eq 'delta' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'delta'
+----
+delta
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'delta'
+----
+delta
+
+# pair text-013 table=TEXT_TBL pred=ne 'doh!' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 <> 'doh!'
+----
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 <> 'doh!'
+----
+hi de ho neighbor
+
+# pair text-014 table=VARCHAR_TBL pred=eq miss 'AAA' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 = 'AAA'
+----
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 = 'AAA'
+----
+
+# pair text-015 table=DIFF_TEXT_TBL pred=eq 'gamma' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'gamma'
+----
+gamma
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'gamma'
+----
+gamma
+
+# pair text-016 table=TEXT_TBL pred=ne 'hi de ho neighbor' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 <> 'hi de ho neighbor'
+----
+doh!
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 <> 'hi de ho neighbor'
+----
+doh!
+
+# pair text-017 table=VARCHAR_TBL pred=ne 'a' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 <> 'a'
+----
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 <> 'a'
+----
+ab
+abcd
+
+# pair text-018 table=DIFF_TEXT_TBL pred=eq 'omega' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'omega'
+----
+omega
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'omega'
+----
+omega
+
+# pair text-019 table=TEXT_TBL pred=like '%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 LIKE '%'
+----
+doh!
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 LIKE '%'
+----
+doh!
+hi de ho neighbor
+
+# pair text-020 table=VARCHAR_TBL pred=ne 'ab' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 <> 'ab'
+----
+a
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 <> 'ab'
+----
+a
+abcd
+
+# pair text-021 table=DIFF_TEXT_TBL pred=eq 'x y z' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'x y z'
+----
+x y z
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'x y z'
+----
+x y z
+
+# pair text-022 table=TEXT_TBL pred=like 'd%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 LIKE 'd%'
+----
+doh!
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 LIKE 'd%'
+----
+doh!
+
+# pair text-023 table=VARCHAR_TBL pred=like '%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 LIKE '%'
+----
+a
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 LIKE '%'
+----
+a
+ab
+abcd
+
+# pair text-024 table=DIFF_TEXT_TBL pred=eq 'zeta' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'zeta'
+----
+zeta
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'zeta'
+----
+zeta
+
+# pair text-025 table=TEXT_TBL pred=like '%a%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 LIKE '%a%'
+----
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 LIKE '%a%'
+----
+
+# pair text-026 table=VARCHAR_TBL pred=like 'a%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 LIKE 'a%'
+----
+a
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 LIKE 'a%'
+----
+a
+ab
+abcd
+
+# pair text-027 table=DIFF_TEXT_TBL pred=eq miss 'zzz_nohit' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'zzz_nohit'
+----
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'zzz_nohit'
+----
+
+# pair text-028 table=TEXT_TBL pred=like '%e' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 LIKE '%e'
+----
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 LIKE '%e'
+----
+
+# pair text-029 table=VARCHAR_TBL pred=like '%a%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 LIKE '%a%'
+----
+a
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 LIKE '%a%'
+----
+a
+ab
+abcd
+
+# pair text-030 table=DIFF_TEXT_TBL pred=eq miss 'AAA' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'AAA'
+----
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'AAA'
+----
+
+# pair text-031 table=TEXT_TBL pred=like '_oh!' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 LIKE '_oh!'
+----
+doh!
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 LIKE '_oh!'
+----
+doh!
+
+# pair text-032 table=VARCHAR_TBL pred=like '%e' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 LIKE '%e'
+----
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 LIKE '%e'
+----
+
+# pair text-033 table=DIFF_TEXT_TBL pred=ne 'Alpha' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 <> 'Alpha'
+----
+alpha
+beta
+gamma
+delta
+omega
+zeta
+x y z
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 <> 'Alpha'
+----
+alpha
+beta
+gamma
+delta
+omega
+zeta
+x y z
+
+# pair text-034 table=TEXT_TBL pred=in ('doh!','hi de ho neighbor') oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 IN ('doh!', 'hi de ho neighbor')
+----
+doh!
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 IN ('doh!', 'hi de ho neighbor')
+----
+doh!
+hi de ho neighbor
+
+# pair text-035 table=VARCHAR_TBL pred=like '_oh!' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 LIKE '_oh!'
+----
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 LIKE '_oh!'
+----
+
+# pair text-036 table=DIFF_TEXT_TBL pred=ne 'alpha' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 <> 'alpha'
+----
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+x y z
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 <> 'alpha'
+----
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+x y z
+
+# pair text-037 table=TEXT_TBL pred=not in ('doh!') oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 NOT IN ('doh!')
+----
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 NOT IN ('doh!')
+----
+hi de ho neighbor
+
+# pair text-038 table=VARCHAR_TBL pred=in ('a','abcd') oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 IN ('a', 'abcd')
+----
+a
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 IN ('a', 'abcd')
+----
+a
+abcd
+
+# pair text-039 table=DIFF_TEXT_TBL pred=like '%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE '%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+x y z
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE '%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+x y z
+
+# pair text-040 table=TEXT_TBL pred=lt 'hi de ho neighbor' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 < 'hi de ho neighbor'
+----
+doh!
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 < 'hi de ho neighbor'
+----
+doh!
+
+# pair text-041 table=VARCHAR_TBL pred=not in ('a') oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 NOT IN ('a')
+----
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 NOT IN ('a')
+----
+ab
+abcd
+
+# pair text-042 table=DIFF_TEXT_TBL pred=like 'A%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE 'A%'
+----
+Alpha
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE 'A%'
+----
+Alpha
+
+# pair text-043 table=TEXT_TBL pred=and 区间 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 >= 'doh!' AND f1 <= 'hi de ho neighbor'
+----
+doh!
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 >= 'doh!' AND f1 <= 'hi de ho neighbor'
+----
+doh!
+hi de ho neighbor
+
+# pair text-044 table=VARCHAR_TBL pred=lt 'abcd' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 < 'abcd'
+----
+a
+ab
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 < 'abcd'
+----
+a
+ab
+
+# pair text-045 table=DIFF_TEXT_TBL pred=like '%a%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE '%a%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE '%a%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+
+# pair text-046 table=TEXT_TBL pred=or 析取 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 = 'doh!' OR f1 = 'hi de ho neighbor'
+----
+doh!
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 = 'doh!' OR f1 = 'hi de ho neighbor'
+----
+doh!
+hi de ho neighbor
+
+# pair text-047 table=VARCHAR_TBL pred=and 区间 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 >= 'a' AND f1 <= 'abcd'
+----
+a
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 >= 'a' AND f1 <= 'abcd'
+----
+a
+ab
+abcd
+
+# pair text-048 table=DIFF_TEXT_TBL pred=like '%e' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE '%e'
+----
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE '%e'
+----
+
+# pair text-049 table=TEXT_TBL pred=not like '%z%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 NOT LIKE '%z%'
+----
+doh!
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 NOT LIKE '%z%'
+----
+doh!
+hi de ho neighbor
+
+# pair text-050 table=VARCHAR_TBL pred=or 析取 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 = 'a' OR f1 = 'abcd'
+----
+a
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 = 'a' OR f1 = 'abcd'
+----
+a
+abcd
+
+# pair text-051 table=DIFF_TEXT_TBL pred=like '_oh!' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE '_oh!'
+----
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 LIKE '_oh!'
+----
+
+# pair text-052 table=TEXT_TBL pred=not like 'h%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 NOT LIKE 'h%'
+----
+doh!
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 NOT LIKE 'h%'
+----
+doh!
+
+# pair text-053 table=VARCHAR_TBL pred=not like '%z%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 NOT LIKE '%z%'
+----
+a
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 NOT LIKE '%z%'
+----
+a
+ab
+abcd
+
+# pair text-054 table=DIFF_TEXT_TBL pred=in ('Alpha','zeta') oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 IN ('Alpha', 'zeta')
+----
+Alpha
+zeta
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 IN ('Alpha', 'zeta')
+----
+Alpha
+zeta
+
+# pair text-055 table=TEXT_TBL pred=not like '%x y%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 NOT LIKE '%x y%'
+----
+doh!
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 NOT LIKE '%x y%'
+----
+doh!
+hi de ho neighbor
+
+# pair text-056 table=VARCHAR_TBL pred=not like 'h%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 NOT LIKE 'h%'
+----
+a
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 NOT LIKE 'h%'
+----
+a
+ab
+abcd
+
+# pair text-057 table=DIFF_TEXT_TBL pred=not in ('Alpha') oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 NOT IN ('Alpha')
+----
+alpha
+beta
+gamma
+delta
+omega
+zeta
+x y z
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 NOT IN ('Alpha')
+----
+alpha
+beta
+gamma
+delta
+omega
+zeta
+x y z
+
+# pair text-058 table=TEXT_TBL pred=not like 'alph_' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 NOT LIKE 'alph_'
+----
+doh!
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 NOT LIKE 'alph_'
+----
+doh!
+hi de ho neighbor
+
+# pair text-059 table=VARCHAR_TBL pred=not like '%x y%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 NOT LIKE '%x y%'
+----
+a
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 NOT LIKE '%x y%'
+----
+a
+ab
+abcd
+
+# pair text-060 table=DIFF_TEXT_TBL pred=lt 'zeta' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 < 'zeta'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+x y z
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 < 'zeta'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+x y z
+
+# pair text-061 table=TEXT_TBL pred=eq miss 'mmm_nohit' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 = 'mmm_nohit'
+----
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 = 'mmm_nohit'
+----
+
+# pair text-062 table=VARCHAR_TBL pred=not like 'alph_' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 NOT LIKE 'alph_'
+----
+a
+ab
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 NOT LIKE 'alph_'
+----
+a
+ab
+abcd
+
+# pair text-063 table=DIFF_TEXT_TBL pred=and 区间 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 >= 'Alpha' AND f1 <= 'zeta'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+x y z
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 >= 'Alpha' AND f1 <= 'zeta'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+x y z
+
+# pair text-064 table=TEXT_TBL pred=eq miss 'beta2' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 = 'beta2'
+----
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 = 'beta2'
+----
+
+# pair text-065 table=VARCHAR_TBL pred=eq miss 'mmm_nohit' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 = 'mmm_nohit'
+----
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 = 'mmm_nohit'
+----
+
+# pair text-066 table=DIFF_TEXT_TBL pred=or 析取 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'Alpha' OR f1 = 'zeta'
+----
+Alpha
+zeta
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 = 'Alpha' OR f1 = 'zeta'
+----
+Alpha
+zeta
+
+# pair text-067 table=TEXT_TBL pred=ne 'doh!' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 <> 'doh!'
+----
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 <> 'doh!'
+----
+hi de ho neighbor
+
+# pair text-068 table=VARCHAR_TBL pred=eq miss 'beta2' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 = 'beta2'
+----
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 = 'beta2'
+----
+
+# pair text-069 table=DIFF_TEXT_TBL pred=not like '%z%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 NOT LIKE '%z%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 NOT LIKE '%z%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+
+# pair text-070 table=TEXT_TBL pred=ne 'hi de ho neighbor' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 <> 'hi de ho neighbor'
+----
+doh!
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 <> 'hi de ho neighbor'
+----
+doh!
+
+# pair text-071 table=VARCHAR_TBL pred=ne 'ab' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 <> 'ab'
+----
+a
+abcd
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 <> 'ab'
+----
+a
+abcd
+
+# pair text-072 table=DIFF_TEXT_TBL pred=not like 'h%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 NOT LIKE 'h%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+x y z
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 NOT LIKE 'h%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+x y z
+
+# pair text-073 table=TEXT_TBL pred=ge 域下界 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM TEXT_TBL WHERE f1 >= 'doh!'
+----
+doh!
+hi de ho neighbor
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM TEXT_TBL) SELECT f1 FROM g WHERE f1 >= 'doh!'
+----
+doh!
+hi de ho neighbor
+
+# pair text-074 table=VARCHAR_TBL pred=ne 'abcd' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM VARCHAR_TBL WHERE f1 <> 'abcd'
+----
+a
+ab
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM VARCHAR_TBL) AS sub WHERE f1 <> 'abcd'
+----
+a
+ab
+
+# pair text-075 table=DIFF_TEXT_TBL pred=not like '%x y%' oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DIFF_TEXT_TBL WHERE f1 NOT LIKE '%x y%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DIFF_TEXT_TBL WHERE f1 NOT LIKE '%x y%'
+----
+alpha
+beta
+gamma
+delta
+omega
+Alpha
+zeta

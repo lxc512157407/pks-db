@@ -1,0 +1,1214 @@
+# ---
+# id: pks-native/differential/float
+# anchors:
+#   - plan66 S1（A1 双通道差分轨道）
+#   - tests/dualpath_route_pin_tests.rs（路由 pin 复验）
+# retire_when: router 仲裁（is_complex_statement / translate_statement_to_dsqp）
+#   语义变更、或源语料行域变更时，重跑生成器并复核 pin；BATCH-104 的行域/谓词类
+#   裁剪项随修复恢复（docs/audit/BATCH-104.md）
+# notes: 生成产物，勿手改——再生成：py scripts/slt_dualpath_gen.py
+# ---
+# oracle: 行数据 = 源语料（PG upstream 保真转换）；期望值 = 谓词在行域上的
+#   三值逻辑求值（变换推导，spec §4.4；不跑引擎取输出）。每对 = A 记录（裸投影
+#   → DSQP 快路径）+ B 记录（CTE/派生表/DISTINCT/表达式别名 → DataFusion 兜底），
+#   两侧共享同一期望块：双通道必须同时命中外部真值，任一侧漂移即 red。
+# route pin: 每条 query 前 `# route:` 行声明预期路由；记录级复验见 anchors。
+# 族：float 族（二元精确值域）（75 对）
+# 来源：corpus/pg-regress-slt-norm/00_test_setup.slt（FLOAT8_TBL）; corpus/pg-regress-slt-norm/float4.slt（FLOAT4_TBL）
+# 行域：源表仅 0.0 行可断言；float4 溢出字面量行剔除（'10e70' 静默存 0.0，BATCH-104 §三）；DIFF_DYADIC8/4 为构造的二元精确表（k/2^m，spec §1.4 例外三）；构造 NULL 行
+# 生成器：scripts/slt_dualpath_gen.py v1 (2026-10-21, plan66 S1)
+
+statement ok
+CREATE TABLE FLOAT8_TBL(f1 float8)
+
+statement ok
+INSERT INTO FLOAT8_TBL VALUES (0.0), (-34.84), (-1004.30), (-1.2345678901234e+200), (-1.2345678901234e-200), (NULL)
+
+statement ok
+CREATE TABLE FLOAT4_TBL (f1 float4)
+
+statement ok
+INSERT INTO FLOAT4_TBL VALUES (0.0), (1004.30), (-34.84), (1.2345678901234e+20), (1.2345678901234e-20), (NULL)
+
+statement ok
+CREATE TABLE DIFF_DYADIC8_TBL(f1 float8)
+
+statement ok
+INSERT INTO DIFF_DYADIC8_TBL VALUES (0.0), (0.25), (0.5), (-0.5), (2.25), (-2.25), (64.0), (-128.0), (101.5), (NULL)
+
+statement ok
+CREATE TABLE DIFF_DYADIC4_TBL(f1 float4)
+
+statement ok
+INSERT INTO DIFF_DYADIC4_TBL VALUES (0.5), (1.0), (1.5), (2.5), (-4.75), (8.0), (NULL)
+
+# pair float-001 table=FLOAT8_TBL pred=eq 0.0（唯一二元精确行） oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM FLOAT8_TBL WHERE f1 = 0.0
+----
+0
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM FLOAT8_TBL WHERE f1 = 0.0
+----
+0
+
+# pair float-002 table=FLOAT4_TBL pred=eq 0.0（唯一二元精确行） oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM FLOAT4_TBL WHERE f1 = 0.0
+----
+0
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM FLOAT4_TBL) SELECT f1 FROM g WHERE f1 = 0.0
+----
+0
+
+# pair float-003 table=DIFF_DYADIC8_TBL pred=eq -128.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = -128.0
+----
+-128
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 = -128.0
+----
+-128
+
+# pair float-004 table=DIFF_DYADIC4_TBL pred=eq -4.75 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = -4.75
+----
+-4.75
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = -4.75
+----
+-4.75
+
+# pair float-005 table=FLOAT8_TBL pred=eq miss（空集） oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM FLOAT8_TBL WHERE f1 = 3.75
+----
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM FLOAT8_TBL WHERE f1 = 3.75
+----
+
+# pair float-006 table=FLOAT4_TBL pred=eq miss（空集） oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM FLOAT4_TBL WHERE f1 = 3.75
+----
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM FLOAT4_TBL) SELECT f1 FROM g WHERE f1 = 3.75
+----
+
+# pair float-007 table=DIFF_DYADIC8_TBL pred=eq -2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = -2.25
+----
+-2.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 = -2.25
+----
+-2.25
+
+# pair float-008 table=DIFF_DYADIC4_TBL pred=eq 0.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 0.5
+----
+0.5
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 0.5
+----
+0.5
+
+# pair float-009 table=FLOAT8_TBL pred=eq miss（空集） oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM FLOAT8_TBL WHERE f1 = -1000.5
+----
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM FLOAT8_TBL WHERE f1 = -1000.5
+----
+
+# pair float-010 table=FLOAT4_TBL pred=eq miss（空集） oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM FLOAT4_TBL WHERE f1 = -1000.5
+----
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM FLOAT4_TBL) SELECT f1 FROM g WHERE f1 = -1000.5
+----
+
+# pair float-011 table=DIFF_DYADIC8_TBL pred=eq -0.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = -0.5
+----
+-0.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 = -0.5
+----
+-0.5
+
+# pair float-012 table=DIFF_DYADIC4_TBL pred=eq 1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 1.0
+----
+1
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 1.0
+----
+1
+
+# pair float-013 table=FLOAT8_TBL pred=or 仅 0.0 命中 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM FLOAT8_TBL WHERE f1 = 0.0 OR f1 = 3.75
+----
+0
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM FLOAT8_TBL WHERE f1 = 0.0 OR f1 = 3.75
+----
+0
+
+# pair float-014 table=FLOAT4_TBL pred=or 仅 0.0 命中 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM FLOAT4_TBL WHERE f1 = 0.0 OR f1 = 3.75
+----
+0
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM FLOAT4_TBL) SELECT f1 FROM g WHERE f1 = 0.0 OR f1 = 3.75
+----
+0
+
+# pair float-015 table=DIFF_DYADIC8_TBL pred=eq 0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 0.0
+----
+0
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 = 0.0
+----
+0
+
+# pair float-016 table=DIFF_DYADIC4_TBL pred=eq 1.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 1.5
+----
+1.5
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 1.5
+----
+1.5
+
+# pair float-017 table=DIFF_DYADIC8_TBL pred=eq 0.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 0.25
+----
+0.25
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 0.25
+----
+0.25
+
+# pair float-018 table=DIFF_DYADIC4_TBL pred=eq 2.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 2.5
+----
+2.5
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 = 2.5
+----
+2.5
+
+# pair float-019 table=DIFF_DYADIC8_TBL pred=eq 0.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 0.5
+----
+0.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 = 0.5
+----
+0.5
+
+# pair float-020 table=DIFF_DYADIC4_TBL pred=eq 8.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 8.0
+----
+8
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 8.0
+----
+8
+
+# pair float-021 table=DIFF_DYADIC8_TBL pred=eq 2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 2.25
+----
+2.25
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 2.25
+----
+2.25
+
+# pair float-022 table=DIFF_DYADIC4_TBL pred=eq miss 3.75 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 3.75
+----
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 = 3.75
+----
+
+# pair float-023 table=DIFF_DYADIC8_TBL pred=eq 64.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 64.0
+----
+64
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 = 64.0
+----
+64
+
+# pair float-024 table=DIFF_DYADIC4_TBL pred=eq miss -1000.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = -1000.5
+----
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = -1000.5
+----
+
+# pair float-025 table=DIFF_DYADIC8_TBL pred=eq 101.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 101.5
+----
+101.5
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 101.5
+----
+101.5
+
+# pair float-026 table=DIFF_DYADIC4_TBL pred=eq miss 1000000000.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 = 1000000000.0
+----
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 = 1000000000.0
+----
+
+# pair float-027 table=DIFF_DYADIC8_TBL pred=eq miss 3.75 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 3.75
+----
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 = 3.75
+----
+
+# pair float-028 table=DIFF_DYADIC4_TBL pred=ne -4.75 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 <> -4.75
+----
+0.5
+1
+1.5
+2.5
+8
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 <> -4.75
+----
+0.5
+1
+1.5
+2.5
+8
+
+# pair float-029 table=DIFF_DYADIC8_TBL pred=eq miss -1000.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = -1000.5
+----
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 = -1000.5
+----
+
+# pair float-030 table=DIFF_DYADIC4_TBL pred=ne 0.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 <> 0.5
+----
+1
+1.5
+2.5
+-4.75
+8
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 <> 0.5
+----
+1
+1.5
+2.5
+-4.75
+8
+
+# pair float-031 table=DIFF_DYADIC8_TBL pred=eq miss 1000000000.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 = 1000000000.0
+----
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 = 1000000000.0
+----
+
+# pair float-032 table=DIFF_DYADIC4_TBL pred=lt 0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 < 0.0
+----
+-4.75
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 < 0.0
+----
+-4.75
+
+# pair float-033 table=DIFF_DYADIC8_TBL pred=ne -128.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 <> -128.0
+----
+0
+0.25
+0.5
+-0.5
+2.25
+-2.25
+64
+101.5
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 <> -128.0
+----
+0
+0.25
+0.5
+-0.5
+2.25
+-2.25
+64
+101.5
+
+# pair float-034 table=DIFF_DYADIC4_TBL pred=ge 0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 >= 0.0
+----
+0.5
+1
+1.5
+2.5
+8
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 >= 0.0
+----
+0.5
+1
+1.5
+2.5
+8
+
+# pair float-035 table=DIFF_DYADIC8_TBL pred=ne -2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 <> -2.25
+----
+0
+0.25
+0.5
+-0.5
+2.25
+64
+-128
+101.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 <> -2.25
+----
+0
+0.25
+0.5
+-0.5
+2.25
+64
+-128
+101.5
+
+# pair float-036 table=DIFF_DYADIC4_TBL pred=le 0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 <= 0.0
+----
+-4.75
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 <= 0.0
+----
+-4.75
+
+# pair float-037 table=DIFF_DYADIC8_TBL pred=lt 0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 < 0.0
+----
+-0.5
+-2.25
+-128
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 < 0.0
+----
+-0.5
+-2.25
+-128
+
+# pair float-038 table=DIFF_DYADIC4_TBL pred=gt 0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 > 0.0
+----
+0.5
+1
+1.5
+2.5
+8
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 > 0.0
+----
+0.5
+1
+1.5
+2.5
+8
+
+# pair float-039 table=DIFF_DYADIC8_TBL pred=ge 0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 >= 0.0
+----
+0
+0.25
+0.5
+2.25
+64
+101.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 >= 0.0
+----
+0
+0.25
+0.5
+2.25
+64
+101.5
+
+# pair float-040 table=DIFF_DYADIC4_TBL pred=lt 1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 < 1.0
+----
+0.5
+-4.75
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 < 1.0
+----
+0.5
+-4.75
+
+# pair float-041 table=DIFF_DYADIC8_TBL pred=le 0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 <= 0.0
+----
+0
+-0.5
+-2.25
+-128
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 <= 0.0
+----
+0
+-0.5
+-2.25
+-128
+
+# pair float-042 table=DIFF_DYADIC4_TBL pred=ge 1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 >= 1.0
+----
+1
+1.5
+2.5
+8
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 >= 1.0
+----
+1
+1.5
+2.5
+8
+
+# pair float-043 table=DIFF_DYADIC8_TBL pred=gt 0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 > 0.0
+----
+0.25
+0.5
+2.25
+64
+101.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 > 0.0
+----
+0.25
+0.5
+2.25
+64
+101.5
+
+# pair float-044 table=DIFF_DYADIC4_TBL pred=le 1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 <= 1.0
+----
+0.5
+1
+-4.75
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 <= 1.0
+----
+0.5
+1
+-4.75
+
+# pair float-045 table=DIFF_DYADIC8_TBL pred=lt 1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 < 1.0
+----
+0
+0.25
+0.5
+-0.5
+-2.25
+-128
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 < 1.0
+----
+0
+0.25
+0.5
+-0.5
+-2.25
+-128
+
+# pair float-046 table=DIFF_DYADIC4_TBL pred=gt 1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 > 1.0
+----
+1.5
+2.5
+8
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 > 1.0
+----
+1.5
+2.5
+8
+
+# pair float-047 table=DIFF_DYADIC8_TBL pred=ge 1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 >= 1.0
+----
+2.25
+64
+101.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 >= 1.0
+----
+2.25
+64
+101.5
+
+# pair float-048 table=DIFF_DYADIC4_TBL pred=lt 2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 < 2.25
+----
+0.5
+1
+1.5
+-4.75
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 < 2.25
+----
+0.5
+1
+1.5
+-4.75
+
+# pair float-049 table=DIFF_DYADIC8_TBL pred=le 1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 <= 1.0
+----
+0
+0.25
+0.5
+-0.5
+-2.25
+-128
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 <= 1.0
+----
+0
+0.25
+0.5
+-0.5
+-2.25
+-128
+
+# pair float-050 table=DIFF_DYADIC4_TBL pred=ge 2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 >= 2.25
+----
+2.5
+8
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 >= 2.25
+----
+2.5
+8
+
+# pair float-051 table=DIFF_DYADIC8_TBL pred=gt 1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 > 1.0
+----
+2.25
+64
+101.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 > 1.0
+----
+2.25
+64
+101.5
+
+# pair float-052 table=DIFF_DYADIC4_TBL pred=le 2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 <= 2.25
+----
+0.5
+1
+1.5
+-4.75
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 <= 2.25
+----
+0.5
+1
+1.5
+-4.75
+
+# pair float-053 table=DIFF_DYADIC8_TBL pred=lt 2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 < 2.25
+----
+0
+0.25
+0.5
+-0.5
+-2.25
+-128
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 < 2.25
+----
+0
+0.25
+0.5
+-0.5
+-2.25
+-128
+
+# pair float-054 table=DIFF_DYADIC4_TBL pred=gt 2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 > 2.25
+----
+2.5
+8
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 > 2.25
+----
+2.5
+8
+
+# pair float-055 table=DIFF_DYADIC8_TBL pred=ge 2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 >= 2.25
+----
+2.25
+64
+101.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 >= 2.25
+----
+2.25
+64
+101.5
+
+# pair float-056 table=DIFF_DYADIC4_TBL pred=between 0.0..1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 BETWEEN 0.0 AND 1.0
+----
+0.5
+1
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 BETWEEN 0.0 AND 1.0
+----
+0.5
+1
+
+# pair float-057 table=DIFF_DYADIC8_TBL pred=le 2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 <= 2.25
+----
+0
+0.25
+0.5
+-0.5
+2.25
+-2.25
+-128
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 <= 2.25
+----
+0
+0.25
+0.5
+-0.5
+2.25
+-2.25
+-128
+
+# pair float-058 table=DIFF_DYADIC4_TBL pred=between -1.0..0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 BETWEEN -1.0 AND 0.0
+----
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 BETWEEN -1.0 AND 0.0
+----
+
+# pair float-059 table=DIFF_DYADIC8_TBL pred=gt 2.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 > 2.25
+----
+64
+101.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 > 2.25
+----
+64
+101.5
+
+# pair float-060 table=DIFF_DYADIC4_TBL pred=between 0.0..101.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 BETWEEN 0.0 AND 101.5
+----
+0.5
+1
+1.5
+2.5
+8
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 BETWEEN 0.0 AND 101.5
+----
+0.5
+1
+1.5
+2.5
+8
+
+# pair float-061 table=DIFF_DYADIC8_TBL pred=between 0.0..1.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 BETWEEN 0.0 AND 1.0
+----
+0
+0.25
+0.5
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 BETWEEN 0.0 AND 1.0
+----
+0
+0.25
+0.5
+
+# pair float-062 table=DIFF_DYADIC4_TBL pred=between 2.0..3.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 BETWEEN 2.0 AND 3.0
+----
+2.5
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 BETWEEN 2.0 AND 3.0
+----
+2.5
+
+# pair float-063 table=DIFF_DYADIC8_TBL pred=between -1.0..0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 BETWEEN -1.0 AND 0.0
+----
+0
+-0.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 BETWEEN -1.0 AND 0.0
+----
+0
+-0.5
+
+# pair float-064 table=DIFF_DYADIC4_TBL pred=between -5.0..0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 BETWEEN -5.0 AND 0.0
+----
+-4.75
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 BETWEEN -5.0 AND 0.0
+----
+-4.75
+
+# pair float-065 table=DIFF_DYADIC8_TBL pred=between 0.0..101.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 BETWEEN 0.0 AND 101.5
+----
+0
+0.25
+0.5
+2.25
+64
+101.5
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 BETWEEN 0.0 AND 101.5
+----
+0
+0.25
+0.5
+2.25
+64
+101.5
+
+# pair float-066 table=DIFF_DYADIC4_TBL pred=between 64.0..101.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 BETWEEN 64.0 AND 101.5
+----
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 BETWEEN 64.0 AND 101.5
+----
+
+# pair float-067 table=DIFF_DYADIC8_TBL pred=between 2.0..3.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 BETWEEN 2.0 AND 3.0
+----
+2.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 BETWEEN 2.0 AND 3.0
+----
+2.25
+
+# pair float-068 table=DIFF_DYADIC4_TBL pred=in (-4.75,8.0) oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 IN (-4.75, 8.0)
+----
+-4.75
+8
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 IN (-4.75, 8.0)
+----
+-4.75
+8
+
+# pair float-069 table=DIFF_DYADIC8_TBL pred=between -5.0..0.0 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 BETWEEN -5.0 AND 0.0
+----
+0
+-0.5
+-2.25
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 BETWEEN -5.0 AND 0.0
+----
+0
+-0.5
+-2.25
+
+# pair float-070 table=DIFF_DYADIC4_TBL pred=in (0.5,2.5) oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 IN (0.5, 2.5)
+----
+0.5
+2.5
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 IN (0.5, 2.5)
+----
+0.5
+2.5
+
+# pair float-071 table=DIFF_DYADIC8_TBL pred=between 64.0..101.5 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 BETWEEN 64.0 AND 101.5
+----
+64
+101.5
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 BETWEEN 64.0 AND 101.5
+----
+64
+101.5
+
+# pair float-072 table=DIFF_DYADIC4_TBL pred=in (1.0,1.5) oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 IN (1.0, 1.5)
+----
+1
+1.5
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DYADIC4_TBL WHERE f1 IN (1.0, 1.5)
+----
+1
+1.5
+
+# pair float-073 table=DIFF_DYADIC8_TBL pred=in (-128.0,101.5) oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 IN (-128.0, 101.5)
+----
+-128
+101.5
+
+# route: b=df shape=expr
+query R rowsort
+SELECT f1 + 0 AS f1 FROM DIFF_DYADIC8_TBL WHERE f1 IN (-128.0, 101.5)
+----
+-128
+101.5
+
+# pair float-074 table=DIFF_DYADIC4_TBL pred=in (1.5,1.0) oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC4_TBL WHERE f1 IN (1.5, 1.0)
+----
+1
+1.5
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DYADIC4_TBL) SELECT f1 FROM g WHERE f1 IN (1.5, 1.0)
+----
+1
+1.5
+
+# pair float-075 table=DIFF_DYADIC8_TBL pred=in (-2.25,64.0) oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DYADIC8_TBL WHERE f1 IN (-2.25, 64.0)
+----
+-2.25
+64
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DYADIC8_TBL) AS sub WHERE f1 IN (-2.25, 64.0)
+----
+-2.25
+64

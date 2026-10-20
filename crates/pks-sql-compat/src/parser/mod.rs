@@ -10,6 +10,7 @@ pub mod rewrite_identity_options;
 pub mod rewrite_insert_overriding;
 pub mod dialect;
 pub mod extract_table;
+pub mod interval_unit_clause;
 pub mod parse_sql;
 pub mod rewrite_copy;
 pub mod rewrite_files;

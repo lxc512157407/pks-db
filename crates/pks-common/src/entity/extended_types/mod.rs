@@ -10,9 +10,11 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 mod converter;
+mod interval;
 mod value;
 
 pub use converter::*;
+pub use interval::*;
 pub use value::*;
 
 #[cfg(test)]

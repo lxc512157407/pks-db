@@ -413,15 +413,12 @@ pub(super) fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Valu
 pub fn format_pg_interval(months: i32, days: i32, nanos: i64) -> String {
     let neg_time = nanos < 0;
     let m = months.unsigned_abs();
-    let mut d = days.unsigned_abs();
-    let mut n = nanos.unsigned_abs();
-    // hours≥24 拆进 days（pinned `1.5 weeks` 期望 `10 days 12:00:00`：
-    // 上游把 10.5d 存成 days=7 + nanos=84h——渲染端归一到 PG 输出语义）
-    let spill_days = (n / 3_600_000_000_000) / 24;
-    if spill_days > 0 {
-        d += spill_days as u32;
-        n -= spill_days * 24 * 3_600_000_000_000;
-    }
+    let d = days.unsigned_abs();
+    let n = nanos.unsigned_abs();
+    // 时间段不按天溢出（plan65 S4）：PG 只在输入侧折算周/小数日，输出保持
+    // 原档位——`999 hours` 必须印 `999:00:00`（此前无条件 spill 印成
+    // `41 days 15:00:00`）。`1.5 weeks` 的输入折算改在 sql-compat 改写层
+    // 完成（折成 `10 days 12:00:00`），渲染端不再需要猜来源。
     let years = m / 12;
     let mons = m % 12;
     let hours = n / 3_600_000_000_000;
@@ -523,6 +520,15 @@ mod interval_format_tests {
         );
         // 零
         assert_eq!(format_pg_interval(0, 0, 0), "00:00:00");
+        // plan65 S4：时间段不按天溢出（PG 输出语义，999h pinned）
+        assert_eq!(
+            format_pg_interval(0, 0, 999 * 3_600_000_000_000),
+            "999:00:00"
+        );
+        assert_eq!(
+            format_pg_interval(0, 0, 25 * 3_600_000_000_000),
+            "25:00:00"
+        );
         // 混合符号（pinned:19/39）：负段逐段带号、正时间显式 +、负值恒复数
         assert_eq!(
             format_pg_interval(0, -1, 2 * 3_600_000_000_000 + 3 * 60_000_000_000),

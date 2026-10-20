@@ -891,6 +891,15 @@
           }
         },
         {
+          "label": "slt_pks_native_diff",
+          "_comment": "plan66 S1 双通道差分语料门禁（2026-10-21 接线）：corpus/pks-native/differential 四族 300 对（int/text/date/float，75 对/族）——每对 A 记录裸投影走 DSQP 快路径、B 记录 CTE/派生表/DISTINCT/表达式别名强制 DF 兜底，两侧共享源语料（PG upstream 保真）期望块，任一侧漂移即 red。门禁同 slt_pks_native：MISMATCH=1 + PASS_RATE=100.0。台账独立 target/slt-ledger-pks-native-diff（差分面单独归因）。注意：slt_pks_native 的 @all 已递归含 differential/（分母自动扩，100% 口径不变），本任务为差分面独立台账/快速定位用。路由 pin 由 tests/dualpath_route_pin_tests.rs 复验。",
+          "command": "$env:SLT_CORPUS_DIR='corpus/pks-native'; $env:SLT_FILES='differential'; $env:SLT_LEDGER_DIR='target/slt-ledger-pks-native-diff'; $env:SLT_GATE_MISMATCH='1'; $env:SLT_GATE_PASS_RATE='100.0'; cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1; $ec=$LASTEXITCODE; Remove-Item Env:SLT_CORPUS_DIR,Env:SLT_FILES,Env:SLT_LEDGER_DIR,Env:SLT_GATE_MISMATCH,Env:SLT_GATE_PASS_RATE -ErrorAction:SilentlyContinue; $global:LASTEXITCODE = $ec",
+          "report": {
+            "kind": "census",
+            "artifact": "target/slt-ledger-pks-native-diff/slt-ledger-latest.json"
+          }
+        },
+        {
           "label": "slt_corpus_format_gate",
           "_comment": "2026-09-25 补线：pks-native 语料格式 lint（spec v3.5 可机械判定项，E1~E9 ERROR/W1~W3 WARN）此前从未挂夜巡——sweep 绿≠格式合规（裸 query rowsort 排序落空曾 51/51 静默）。ERROR exit 1 阻断进 failures 台账。",
           "command": "py -3 scripts/check_slt_corpus_format.py corpus/pks-native"

@@ -331,42 +331,15 @@ pub(super) fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> 
             // plan54 D11①：Interval 值构建首版 = JSON 文本承载（PG interval
             // 字面量 "1 year 2 mons" / ISO 8601 "P1Y2M" 均可存），Arrow 侧
             // 以 IntervalArray(MonthDayNano) 承接：解析失败按 null 行处理。
-            // 解析器接受 "N unit" 序列（unit ∈ year/mon/day/hour/min/sec）
-            // 折算三元组：mon/day 直进，时分秒并折 nanos。
-            fn parse_interval_months_days_nanos(s: &str) -> Option<(i32, i32, i64)> {
-                let mut mons: i64 = 0;
-                let mut days: i64 = 0;
-                let mut nanos: i64 = 0;
-                let mut num: Option<i64> = None;
-                for tok in s.split_whitespace() {
-                    if let Ok(n) = tok.parse::<i64>() {
-                        if num.replace(n).is_some() {
-                            return None; // 连续两个裸数字 = 畸形
-                        }
-                    } else {
-                        let n = num.take()?;
-                        let t = tok.trim_end_matches(',');
-                        let t = t.strip_suffix('s').unwrap_or(t);
-                        match t.to_ascii_lowercase().as_str() {
-                            "year" | "yr" | "y" => mons += n * 12,
-                            "month" | "mon" => mons += n,
-                            "day" | "d" => days += n,
-                            "hour" | "h" => nanos += n * 3_600_000_000_000,
-                            "minute" | "min" | "m" => nanos += n * 60_000_000_000,
-                            "second" | "sec" => nanos += n * 1_000_000_000,
-                            _ => return None,
-                        }
-                    }
-                }
-                num?; // 尾悬数字 = 畸形
-                i32::try_from(mons).ok()?;
-                i32::try_from(days).ok()?;
-                Some((mons as i32, days as i32, nanos))
-            }
-            let rows: Vec<Option<(i32, i32, i64)>> = values
+            // plan65 S4：解析器与写路径共享（pks-common interval 模块）——
+            // 此前本地短语法不认 `@ 1 minute`/`5 mons 12:00:00`/`HH:MM:SS`，
+            // 整列落 NULL（interval.slt `SELECT * FROM INTERVAL_TBL` 12 空行）。
+            let rows: Vec<Option<pks_common::entity::extended_types::PgInterval>> = values
                 .iter()
                 .map(|opt| {
-                    opt.and_then(|c| parse_interval_months_days_nanos(&c.to_string()))
+                    opt.and_then(|c| {
+                        pks_common::entity::extended_types::parse_pg_interval_text(&c.to_string())
+                    })
                 })
                 .collect();
             // arrow 的 IntervalMonthDayNano 是 NativeType（经 arrow-array types
@@ -376,8 +349,8 @@ pub(super) fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> 
             let mut validity: Vec<bool> = Vec::with_capacity(rows.len());
             for row in &rows {
                 match row {
-                    Some((m, d, n)) => {
-                        vals.push(IntervalMonthDayNano::new(*m, *d, *n));
+                    Some(v) => {
+                        vals.push(IntervalMonthDayNano::new(v.months, v.days, v.nanos));
                         validity.push(true);
                     }
                     None => {

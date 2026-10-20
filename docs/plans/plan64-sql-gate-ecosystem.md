@@ -761,3 +761,7 @@ postgres 风格段不可同时满足；本批按 majority 的 default 风格实�
 **验证**：format_pg_interval_pinned 1/1（含混合符号）；interval_at_
 quantified 1/1；timestamp_literal 12/12；sql-compat 452/455（3 红同事
 既有）；`cargo check --lib` exit=0。
+
+> **2026-10-20 S4 修正（supersedes 本段 A 的「hours≥24 拆日」）**：渲染端
+> 不再按天溢出（PG 输出保持原档位，`999 hour` → `999:00:00`）；`1.5 weeks`
+> 的 days+time 折算移到输入改写层完成。详见 plan65 §九。

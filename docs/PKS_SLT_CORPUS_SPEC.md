@@ -5,7 +5,7 @@
 > 铁律：**本规范只写已实现的行为**。每条语义都标注出处（上游 crate / slt_ext / runner）；
 > 规划中的能力（plan55 的 `:var` 插值、ER_XXX 错误码表等）一律不在此出现——那些属于外部转换语料的元层，见 §6。
 >
-> 版本：**v3.5（2026-09-20）**——v1 初版；v2 补四形态/渲染口径/矩阵/生命周期 + §4 特性设计章；v3 外部评审收敛；v3.1 修三处口径偏差；v3.2 消内部矛盾 + 连带污染登记；v3.3 门禁可操作性定案；v3.4 可观测性收口；v3.4.1 全量自审补漏（§7 kind 词表补 `query_timeout`——runner 字面量 grep 出 24 个 kind、spec 只写了 23 个；§6 `Record::Let` 断言降级为"未验证"——runner 无 Let 分支、透传落 apply_record 兜底；§2.6 DROP 名单补全 16 项全集 + 透传白名单 11 项）；v3.5 存量合规对账（§1.4 补例外三"二元精确值直接投影"；新增 §4.4 自动生成变体语料章——生成器契约此前只在 plan55、规范侧欠账；§5 目录树补 `variant/`；§5.3 结构化头在 5 个锚点语料落地）；v3.6（2026-10-20）——§4.4 补 plan66 扩展轨道登记（differential/dsqp/scenario 规划态，未落地）。历史：演进与 plan55 对齐，变更摘要记入 plan55 日志，此处只留版本号；五轮评审的翻车模式与解药沉淀于 [`AUDIT-SOP.md` §10](AUDIT-SOP.md)（规范审核专章），本规范后续演进沿用其终检三项 + 集合 diff 门。
+> 版本：**v3.7（2026-10-21）**——v1 初版；v2 补四形态/渲染口径/矩阵/生命周期 + §4 特性设计章；v3 外部评审收敛；v3.1 修三处口径偏差；v3.2 消内部矛盾 + 连带污染登记；v3.3 门禁可操作性定案；v3.4 可观测性收口；v3.4.1 全量自审补漏（§7 kind 词表补 `query_timeout`——runner 字面量 grep 出 24 个 kind、spec 只写了 23 个；§6 `Record::Let` 断言降级为"未验证"——runner 无 Let 分支、透传落 apply_record 兜底；§2.6 DROP 名单补全 16 项全集 + 透传白名单 11 项）；v3.5 存量合规对账（§1.4 补例外三"二元精确值直接投影"；新增 §4.4 自动生成变体语料章——生成器契约此前只在 plan55、规范侧欠账；§5 目录树补 `variant/`；§5.3 结构化头在 5 个锚点语料落地）；v3.6（2026-10-20）——§4.4 补 plan66 扩展轨道登记（differential/dsqp/scenario 规划态，未落地）；**v3.7（2026-10-21）——§4.4 A1 双通道差分落地 S1**（`scripts/slt_dualpath_gen.py` + `corpus/pks-native/differential/` 四族 300 对 + 路由 pin 测试 + 夜巡 `slt_pks_native_diff`）；§5 目录树补 `differential/`；§8 清单补差分语料纪律；首跑发现四组入 `docs/audit/BATCH-104.md`。历史：演进与 plan55 对齐，变更摘要记入 plan55 日志，此处只留版本号；五轮评审的翻车模式与解药沉淀于 [`AUDIT-SOP.md` §10](AUDIT-SOP.md)（规范审核专章），本规范后续演进沿用其终检三项 + 集合 diff 门。
 
 ## 1. 基础语法（标准 SLT，上游 0.29.1 实测语义）
 
@@ -263,10 +263,16 @@ bug → 修 → 语料固化，SLT 层（黑盒、跨构建长期跑）与 Rust 
 
 **手写与生成隔离**：variant/ 下文件是生成产物，**不手改**（再生成即覆盖）——改期望的正确路径 = 改生成器规则 → 全绿 → 重发。手写语料不进 variant/。
 
-**后续扩展轨道（plan66 规划态，未落地，落成后本节升版并补 §5 目录树）**：
-- A1 **双通道差分**（`scripts/slt_dualpath_gen.py`）：抽外来语料可重放 SELECT →
-  同一语义强制 DSQP 快路径 / DF 兜底两形态，结果多重集必须一致（路由归属写入
-  结构化头 pin）；落 `corpus/pks-native/differential/`。
+**后续扩展轨道（plan66；A1 已落地 S1（2026-10-21），B/C/D 规划态）**：
+- A1 **双通道差分**（`scripts/slt_dualpath_gen.py`，✅ 落地）：抽外来语料行域
+  + 谓词变换推导出期望（不跑引擎取输出），同一语义强制 DSQP 快路径（裸投影）
+  / DF 兜底（CTE/派生表/DISTINCT/表达式别名）两形态，两侧共享同一期望块；
+  落 `corpus/pks-native/differential/`（int/text/date/float 四族 300 对）。路由
+  pin：每条 query 前 `# route:` 注释 + `tests/dualpath_route_pin_tests.rs` 用
+  真实仲裁代码复验（A 侧非复杂且 translator 接受 / B 侧命中 complexity 守卫）；
+  夜巡 `slt_pks_native_diff`（同 100% 门禁）。首跑发现见
+  `docs/audit/BATCH-104.md`（date 过滤等值失效等四组；受影响行域/谓词类已
+  裁剪，retire_when 随修复恢复）。
 - B **CODD 规则 R8-R11**：向量距离对 / JSON 路径对 / 时间函数对 / 窗口帧等价
   （沿用本轮规则论证纪律，逐条 note 防"域论证捏造"）。
 - C **DSQP 操作矩阵**（`cargo test --test dsqp_op_matrix`）：30+ 协议操作的
@@ -289,6 +295,7 @@ corpus/
 │   ├── txn/               # 事务语句行为面（basic_txn.slt，受限子集——头部有 harness 限制说明）
 │   ├── integration/       # 端到端场景（join_cte.slt：JOIN/子查询/CTE/UNION）
 │   ├── variant/           # 自动生成变体语料（§4.4 生成器产物，只进 sweep，不手改）
+│   ├── differential/      # 双通道差分语料（plan66 A1 生成产物：A=DSQP/B=DF 共享期望块 + 路由 pin，只进 sweep，不手改）
 │   └── (vector/ 未建)     # ⚠️ SQL 层无 vector 语法（sql_compat 零支持），待引擎落地；
 │                          #    不建占位目录（空目录毒化 sweep 台账）
 ├── pg-regress-slt-norm/   # 外部转换语料（PG regress）
@@ -392,6 +399,7 @@ corpus/
 - [ ] 对拍语料（模式 A）禁非整值浮点断言（§1.4 双通道叠加限制；例外三类见 §1.4）
 - [ ] 回归锚点语料优先放顶层 + 头部写 `anchors`；需扩展指令则双份（§5.1）
 - [ ] 自动生成语料（variant/）不手改——改规则改生成器、全绿后重发（§4.4）；生成记录必须带类型串 + rowsort（`query rowsort` 裸写 = 排序落空）
+- [ ] 差分语料（differential/）同 variant 纪律：不手改，改 `scripts/slt_dualpath_gen.py` 重生成；每条 query 前 `# route:` pin 必填，`tests/dualpath_route_pin_tests.rs` 复验（仲裁变更先红；日期等值类谓词待 BATCH-104 修复后恢复）
 - [ ] `require` 禁用（= 文件级无条件跳过）；`include` 无 glob、失败静默——改名全量 grep
 - [ ] dollar-quote 体内不留空行（更不留连续两行）
 - [ ] 已知限制在文件头注释声明

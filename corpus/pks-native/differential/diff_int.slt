@@ -1,0 +1,1160 @@
+# ---
+# id: pks-native/differential/int
+# anchors:
+#   - plan66 S1（A1 双通道差分轨道）
+#   - tests/dualpath_route_pin_tests.rs（路由 pin 复验）
+# retire_when: router 仲裁（is_complex_statement / translate_statement_to_dsqp）
+#   语义变更、或源语料行域变更时，重跑生成器并复核 pin；BATCH-104 的行域/谓词类
+#   裁剪项随修复恢复（docs/audit/BATCH-104.md）
+# notes: 生成产物，勿手改——再生成：py scripts/slt_dualpath_gen.py
+# ---
+# oracle: 行数据 = 源语料（PG upstream 保真转换）；期望值 = 谓词在行域上的
+#   三值逻辑求值（变换推导，spec §4.4；不跑引擎取输出）。每对 = A 记录（裸投影
+#   → DSQP 快路径）+ B 记录（CTE/派生表/DISTINCT/表达式别名 → DataFusion 兜底），
+#   两侧共享同一期望块：双通道必须同时命中外部真值，任一侧漂移即 red。
+# route pin: 每条 query 前 `# route:` 行声明预期路由；记录级复验见 anchors。
+# 族：int 族（INT2/INT4/INT8）（75 对）
+# 来源：corpus/pg-regress-slt-norm/00_test_setup.slt
+# 行域：源行 + 构造 NULL 行（三值逻辑覆盖）
+# 生成器：scripts/slt_dualpath_gen.py v1 (2026-10-21, plan66 S1)
+
+statement ok
+CREATE TABLE INT2_TBL(f1 int2)
+
+statement ok
+INSERT INTO INT2_TBL VALUES (0), (1234), (-1234), (32767), (-32767), (NULL)
+
+statement ok
+CREATE TABLE INT4_TBL(f1 int4)
+
+statement ok
+INSERT INTO INT4_TBL VALUES (0), (123456), (-123456), (2147483647), (-2147483647), (NULL)
+
+statement ok
+CREATE TABLE INT8_TBL(q1 int8, q2 int8)
+
+statement ok
+INSERT INTO INT8_TBL VALUES (123, 456), (123, 4567890123456789), (4567890123456789, 123), (4567890123456789, 4567890123456789), (4567890123456789, -4567890123456789), (NULL, NULL)
+
+# pair int-001 table=INT2_TBL pred=eq f1=-32767 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 = -32767
+----
+-32767
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT2_TBL WHERE f1 = -32767
+----
+-32767
+
+# pair int-002 table=INT4_TBL pred=eq f1=-2147483647 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 = -2147483647
+----
+-2147483647
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT4_TBL) SELECT f1 FROM g WHERE f1 = -2147483647
+----
+-2147483647
+
+# pair int-003 table=INT8_TBL pred=eq q1=123 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q1 = 123
+----
+123 456
+123 4567890123456789
+
+# route: b=df shape=derived
+query II rowsort
+SELECT q1, q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q1 = 123
+----
+123 456
+123 4567890123456789
+
+# pair int-004 table=INT2_TBL pred=eq f1=-1234 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 = -1234
+----
+-1234
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT2_TBL WHERE f1 = -1234
+----
+-1234
+
+# pair int-005 table=INT4_TBL pred=eq f1=-123456 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 = -123456
+----
+-123456
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT4_TBL WHERE f1 = -123456
+----
+-123456
+
+# pair int-006 table=INT8_TBL pred=eq q1=4567890123456789 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q1 = 4567890123456789
+----
+123
+4567890123456789
+-4567890123456789
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT8_TBL) SELECT q2 FROM g WHERE q1 = 4567890123456789
+----
+123
+4567890123456789
+-4567890123456789
+
+# pair int-007 table=INT2_TBL pred=eq f1=0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 = 0
+----
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT2_TBL) AS sub WHERE f1 = 0
+----
+0
+
+# pair int-008 table=INT4_TBL pred=eq f1=0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 = 0
+----
+0
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT4_TBL WHERE f1 = 0
+----
+0
+
+# pair int-009 table=INT8_TBL pred=eq q2=-4567890123456789 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q2 = -4567890123456789
+----
+4567890123456789 -4567890123456789
+
+# route: b=df shape=expr
+query II rowsort
+SELECT q1 + 0 AS q1, q2 + 0 AS q2 FROM INT8_TBL WHERE q2 = -4567890123456789
+----
+4567890123456789 -4567890123456789
+
+# pair int-010 table=INT2_TBL pred=eq f1=1234 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 = 1234
+----
+1234
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT2_TBL) SELECT f1 FROM g WHERE f1 = 1234
+----
+1234
+
+# pair int-011 table=INT4_TBL pred=eq f1=123456 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 = 123456
+----
+123456
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT4_TBL) AS sub WHERE f1 = 123456
+----
+123456
+
+# pair int-012 table=INT8_TBL pred=eq q2=123 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q2 = 123
+----
+123
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT q2 FROM INT8_TBL WHERE q2 = 123
+----
+123
+
+# pair int-013 table=INT2_TBL pred=eq f1=32767 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 = 32767
+----
+32767
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT2_TBL WHERE f1 = 32767
+----
+32767
+
+# pair int-014 table=INT4_TBL pred=eq f1=2147483647 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 = 2147483647
+----
+2147483647
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT4_TBL) SELECT f1 FROM g WHERE f1 = 2147483647
+----
+2147483647
+
+# pair int-015 table=INT8_TBL pred=eq q2=456 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q2 = 456
+----
+123 456
+
+# route: b=df shape=derived
+query II rowsort
+SELECT q1, q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q2 = 456
+----
+123 456
+
+# pair int-016 table=INT2_TBL pred=eq miss f1=-32768 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 = -32768
+----
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT2_TBL WHERE f1 = -32768
+----
+
+# pair int-017 table=INT4_TBL pred=eq miss f1=-2147483648 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 = -2147483648
+----
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT4_TBL WHERE f1 = -2147483648
+----
+
+# pair int-018 table=INT8_TBL pred=eq q2=4567890123456789 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q2 = 4567890123456789
+----
+4567890123456789
+4567890123456789
+
+# route: b=df shape=derived
+query I rowsort
+SELECT q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q2 = 4567890123456789
+----
+4567890123456789
+4567890123456789
+
+# pair int-019 table=INT2_TBL pred=eq miss f1=32768 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 = 32768
+----
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT2_TBL) AS sub WHERE f1 = 32768
+----
+
+# pair int-020 table=INT4_TBL pred=eq miss f1=2147483648 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 = 2147483648
+----
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT4_TBL WHERE f1 = 2147483648
+----
+
+# pair int-021 table=INT8_TBL pred=eq miss q1=122 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q1 = 122
+----
+
+# route: b=df shape=expr
+query II rowsort
+SELECT q1 + 0 AS q1, q2 + 0 AS q2 FROM INT8_TBL WHERE q1 = 122
+----
+
+# pair int-022 table=INT2_TBL pred=eq miss f1=999999999 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 = 999999999
+----
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT2_TBL) SELECT f1 FROM g WHERE f1 = 999999999
+----
+
+# pair int-023 table=INT4_TBL pred=eq miss f1=999999999 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 = 999999999
+----
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT4_TBL) AS sub WHERE f1 = 999999999
+----
+
+# pair int-024 table=INT8_TBL pred=eq miss q1=4567890123456790 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q1 = 4567890123456790
+----
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT q2 FROM INT8_TBL WHERE q1 = 4567890123456790
+----
+
+# pair int-025 table=INT2_TBL pred=ne f1=-32767 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 <> -32767
+----
+0
+1234
+-1234
+32767
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT2_TBL WHERE f1 <> -32767
+----
+0
+1234
+-1234
+32767
+
+# pair int-026 table=INT4_TBL pred=ne f1=-2147483647 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 <> -2147483647
+----
+0
+123456
+-123456
+2147483647
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT4_TBL) SELECT f1 FROM g WHERE f1 <> -2147483647
+----
+0
+123456
+-123456
+2147483647
+
+# pair int-027 table=INT8_TBL pred=eq miss q2 大整数 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q2 = 999999999999999999
+----
+
+# route: b=df shape=derived
+query II rowsort
+SELECT q1, q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q2 = 999999999999999999
+----
+
+# pair int-028 table=INT2_TBL pred=ne f1=-1234 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 <> -1234
+----
+0
+1234
+32767
+-32767
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT2_TBL WHERE f1 <> -1234
+----
+0
+1234
+32767
+-32767
+
+# pair int-029 table=INT4_TBL pred=ne f1=-123456 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 <> -123456
+----
+0
+123456
+2147483647
+-2147483647
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT4_TBL WHERE f1 <> -123456
+----
+0
+123456
+2147483647
+-2147483647
+
+# pair int-030 table=INT8_TBL pred=ne q1=123 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q1 <> 123
+----
+123
+4567890123456789
+-4567890123456789
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT8_TBL) SELECT q2 FROM g WHERE q1 <> 123
+----
+123
+4567890123456789
+-4567890123456789
+
+# pair int-031 table=INT2_TBL pred=lt f1<0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 < 0
+----
+-1234
+-32767
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT2_TBL) AS sub WHERE f1 < 0
+----
+-1234
+-32767
+
+# pair int-032 table=INT4_TBL pred=lt f1<0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 < 0
+----
+-123456
+-2147483647
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT4_TBL WHERE f1 < 0
+----
+-123456
+-2147483647
+
+# pair int-033 table=INT8_TBL pred=ne q1=4567890123456789 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q1 <> 4567890123456789
+----
+123 456
+123 4567890123456789
+
+# route: b=df shape=expr
+query II rowsort
+SELECT q1 + 0 AS q1, q2 + 0 AS q2 FROM INT8_TBL WHERE q1 <> 4567890123456789
+----
+123 456
+123 4567890123456789
+
+# pair int-034 table=INT2_TBL pred=ge f1>=0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 >= 0
+----
+0
+1234
+32767
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT2_TBL) SELECT f1 FROM g WHERE f1 >= 0
+----
+0
+1234
+32767
+
+# pair int-035 table=INT4_TBL pred=ge f1>=0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 >= 0
+----
+0
+123456
+2147483647
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT4_TBL) AS sub WHERE f1 >= 0
+----
+0
+123456
+2147483647
+
+# pair int-036 table=INT8_TBL pred=gt q1>0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q1 > 0
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+# route: b=df shape=derived
+query I rowsort
+SELECT q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q1 > 0
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+# pair int-037 table=INT2_TBL pred=le f1<=0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 <= 0
+----
+0
+-1234
+-32767
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT2_TBL WHERE f1 <= 0
+----
+0
+-1234
+-32767
+
+# pair int-038 table=INT4_TBL pred=le f1<=0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 <= 0
+----
+0
+-123456
+-2147483647
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT4_TBL) SELECT f1 FROM g WHERE f1 <= 0
+----
+0
+-123456
+-2147483647
+
+# pair int-039 table=INT8_TBL pred=ge q2>=0 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q2 >= 0
+----
+123 456
+123 4567890123456789
+4567890123456789 123
+4567890123456789 4567890123456789
+
+# route: b=df shape=derived
+query II rowsort
+SELECT q1, q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q2 >= 0
+----
+123 456
+123 4567890123456789
+4567890123456789 123
+4567890123456789 4567890123456789
+
+# pair int-040 table=INT2_TBL pred=gt f1>0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 > 0
+----
+1234
+32767
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT2_TBL WHERE f1 > 0
+----
+1234
+32767
+
+# pair int-041 table=INT4_TBL pred=gt f1>0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 > 0
+----
+123456
+2147483647
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT4_TBL WHERE f1 > 0
+----
+123456
+2147483647
+
+# pair int-042 table=INT8_TBL pred=gt q1>4567890123456789 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q1 > 4567890123456789
+----
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT8_TBL) SELECT q2 FROM g WHERE q1 > 4567890123456789
+----
+
+# pair int-043 table=INT2_TBL pred=lt f1<-1234 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 < -1234
+----
+-32767
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT2_TBL) AS sub WHERE f1 < -1234
+----
+-32767
+
+# pair int-044 table=INT4_TBL pred=lt f1<-123456 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 < -123456
+----
+-2147483647
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT4_TBL WHERE f1 < -123456
+----
+-2147483647
+
+# pair int-045 table=INT8_TBL pred=ge q2>=4567890123456789 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q2 >= 4567890123456789
+----
+123 4567890123456789
+4567890123456789 4567890123456789
+
+# route: b=df shape=expr
+query II rowsort
+SELECT q1 + 0 AS q1, q2 + 0 AS q2 FROM INT8_TBL WHERE q2 >= 4567890123456789
+----
+123 4567890123456789
+4567890123456789 4567890123456789
+
+# pair int-046 table=INT2_TBL pred=ge f1>=-1234 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 >= -1234
+----
+0
+1234
+-1234
+32767
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT2_TBL) SELECT f1 FROM g WHERE f1 >= -1234
+----
+0
+1234
+-1234
+32767
+
+# pair int-047 table=INT4_TBL pred=ge f1>=-123456 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 >= -123456
+----
+0
+123456
+-123456
+2147483647
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT4_TBL) AS sub WHERE f1 >= -123456
+----
+0
+123456
+-123456
+2147483647
+
+# pair int-048 table=INT8_TBL pred=between q1 123..4567890123456789 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q1 BETWEEN 123 AND 4567890123456789
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+# route: b=df shape=derived
+query I rowsort
+SELECT q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q1 BETWEEN 123 AND 4567890123456789
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+# pair int-049 table=INT2_TBL pred=le f1<=-1234 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 <= -1234
+----
+-1234
+-32767
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT2_TBL WHERE f1 <= -1234
+----
+-1234
+-32767
+
+# pair int-050 table=INT4_TBL pred=le f1<=-123456 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 <= -123456
+----
+-123456
+-2147483647
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT4_TBL) SELECT f1 FROM g WHERE f1 <= -123456
+----
+-123456
+-2147483647
+
+# pair int-051 table=INT8_TBL pred=between q2 -4567890123456789..123 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q2 BETWEEN -4567890123456789 AND 123
+----
+4567890123456789 123
+4567890123456789 -4567890123456789
+
+# route: b=df shape=derived
+query II rowsort
+SELECT q1, q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q2 BETWEEN -4567890123456789 AND 123
+----
+4567890123456789 123
+4567890123456789 -4567890123456789
+
+# pair int-052 table=INT2_TBL pred=gt f1>-1234 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 > -1234
+----
+0
+1234
+32767
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT2_TBL WHERE f1 > -1234
+----
+0
+1234
+32767
+
+# pair int-053 table=INT4_TBL pred=gt f1>-123456 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 > -123456
+----
+0
+123456
+2147483647
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT4_TBL WHERE f1 > -123456
+----
+0
+123456
+2147483647
+
+# pair int-054 table=INT8_TBL pred=in q1 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q1 IN (123, 4567890123456789)
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+# route: b=df shape=derived
+query I rowsort
+SELECT q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q1 IN (123, 4567890123456789)
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+# pair int-055 table=INT2_TBL pred=between -32767..-1234 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 BETWEEN -32767 AND -1234
+----
+-1234
+-32767
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT2_TBL) AS sub WHERE f1 BETWEEN -32767 AND -1234
+----
+-1234
+-32767
+
+# pair int-056 table=INT4_TBL pred=between -2147483647..-123456 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 BETWEEN -2147483647 AND -123456
+----
+-123456
+-2147483647
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT4_TBL WHERE f1 BETWEEN -2147483647 AND -123456
+----
+-123456
+-2147483647
+
+# pair int-057 table=INT8_TBL pred=in q2 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q2 IN (-4567890123456789, 4567890123456789)
+----
+123 4567890123456789
+4567890123456789 4567890123456789
+4567890123456789 -4567890123456789
+
+# route: b=df shape=expr
+query II rowsort
+SELECT q1 + 0 AS q1, q2 + 0 AS q2 FROM INT8_TBL WHERE q2 IN (-4567890123456789, 4567890123456789)
+----
+123 4567890123456789
+4567890123456789 4567890123456789
+4567890123456789 -4567890123456789
+
+# pair int-058 table=INT2_TBL pred=between -1234..0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 BETWEEN -1234 AND 0
+----
+0
+-1234
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT2_TBL) SELECT f1 FROM g WHERE f1 BETWEEN -1234 AND 0
+----
+0
+-1234
+
+# pair int-059 table=INT4_TBL pred=between -123456..0 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 BETWEEN -123456 AND 0
+----
+0
+-123456
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT4_TBL) AS sub WHERE f1 BETWEEN -123456 AND 0
+----
+0
+-123456
+
+# pair int-060 table=INT8_TBL pred=not in q1 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q1 NOT IN (123, 4567890123456789)
+----
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT q2 FROM INT8_TBL WHERE q1 NOT IN (123, 4567890123456789)
+----
+
+# pair int-061 table=INT2_TBL pred=between 0..1234 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 BETWEEN 0 AND 1234
+----
+0
+1234
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT2_TBL WHERE f1 BETWEEN 0 AND 1234
+----
+0
+1234
+
+# pair int-062 table=INT4_TBL pred=between 0..123456 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 BETWEEN 0 AND 123456
+----
+0
+123456
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT4_TBL) SELECT f1 FROM g WHERE f1 BETWEEN 0 AND 123456
+----
+0
+123456
+
+# pair int-063 table=INT8_TBL pred=and 双列合取 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q1 >= 123 AND q2 >= -4567890123456789
+----
+123 456
+123 4567890123456789
+4567890123456789 123
+4567890123456789 4567890123456789
+4567890123456789 -4567890123456789
+
+# route: b=df shape=derived
+query II rowsort
+SELECT q1, q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q1 >= 123 AND q2 >= -4567890123456789
+----
+123 456
+123 4567890123456789
+4567890123456789 123
+4567890123456789 4567890123456789
+4567890123456789 -4567890123456789
+
+# pair int-064 table=INT2_TBL pred=in (-32767,32767) oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 IN (-32767, 32767)
+----
+32767
+-32767
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT2_TBL WHERE f1 IN (-32767, 32767)
+----
+32767
+-32767
+
+# pair int-065 table=INT4_TBL pred=in (-2147483647,2147483647) oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 IN (-2147483647, 2147483647)
+----
+2147483647
+-2147483647
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT4_TBL WHERE f1 IN (-2147483647, 2147483647)
+----
+2147483647
+-2147483647
+
+# pair int-066 table=INT8_TBL pred=or 双列析取 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q1 = 123 OR q2 = -4567890123456789
+----
+456
+4567890123456789
+-4567890123456789
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT8_TBL) SELECT q2 FROM g WHERE q1 = 123 OR q2 = -4567890123456789
+----
+456
+4567890123456789
+-4567890123456789
+
+# pair int-067 table=INT2_TBL pred=in (-1234,1234) oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 IN (-1234, 1234)
+----
+1234
+-1234
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT2_TBL) AS sub WHERE f1 IN (-1234, 1234)
+----
+1234
+-1234
+
+# pair int-068 table=INT4_TBL pred=in (-123456,123456) oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 IN (-123456, 123456)
+----
+123456
+-123456
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM INT4_TBL WHERE f1 IN (-123456, 123456)
+----
+123456
+-123456
+
+# pair int-069 table=INT8_TBL pred=is null q1（构造 NULL 行） oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q1 IS NULL
+----
+NULL NULL
+
+# route: b=df shape=expr
+query II rowsort
+SELECT q1 + 0 AS q1, q2 + 0 AS q2 FROM INT8_TBL WHERE q1 IS NULL
+----
+NULL NULL
+
+# pair int-070 table=INT2_TBL pred=in (0,0) oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 IN (0, 0)
+----
+0
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT2_TBL) SELECT f1 FROM g WHERE f1 IN (0, 0)
+----
+0
+
+# pair int-071 table=INT4_TBL pred=in (0,0) oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 IN (0, 0)
+----
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM INT4_TBL) AS sub WHERE f1 IN (0, 0)
+----
+0
+
+# pair int-072 table=INT8_TBL pred=is not null q2 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT q2 FROM INT8_TBL WHERE q2 IS NOT NULL
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+# route: b=df shape=derived
+query I rowsort
+SELECT q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q2 IS NOT NULL
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+# pair int-073 table=INT2_TBL pred=not in (-32767,32767) oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT2_TBL WHERE f1 NOT IN (-32767, 32767)
+----
+0
+1234
+-1234
+
+# route: b=df shape=expr
+query I rowsort
+SELECT f1 + 0 AS f1 FROM INT2_TBL WHERE f1 NOT IN (-32767, 32767)
+----
+0
+1234
+-1234
+
+# pair int-074 table=INT4_TBL pred=not in (-2147483647,2147483647) oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM INT4_TBL WHERE f1 NOT IN (-2147483647, 2147483647)
+----
+0
+123456
+-123456
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM INT4_TBL) SELECT f1 FROM g WHERE f1 NOT IN (-2147483647, 2147483647)
+----
+0
+123456
+-123456
+
+# pair int-075 table=INT8_TBL pred=and 双列点查 oracle=变换推导
+# route: a=dsqp
+query II rowsort
+SELECT q1, q2 FROM INT8_TBL WHERE q1 = 123 AND q2 = -4567890123456789
+----
+
+# route: b=df shape=derived
+query II rowsort
+SELECT q1, q2 FROM (SELECT * FROM INT8_TBL) AS sub WHERE q1 = 123 AND q2 = -4567890123456789
+----

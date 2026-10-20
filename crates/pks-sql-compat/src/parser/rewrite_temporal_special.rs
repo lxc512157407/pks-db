@@ -351,6 +351,32 @@ pub fn rewrite_temporal_special_literals(sql: &str) -> String {
         // ① 前缀 typed-string 形态
         if let Some((type_start, kind)) = match_prefix(&sql[..start]) {
             debug_assert!(type_start <= start);
+            // plan65 S4a：`INTERVAL '...' unit [TO unit]` 量化尾缀——DF 拒收
+            // 该形态（Unsupported Interval），消费引号后的尾缀并按单位域
+            // 重解读内容为 verbose 数量词。**尾缀存在即接管**：apply 返回
+            // None（PG 报错形态）时保持整段原样，不得 fall-through 到
+            // 旧 normalizer 宽松解读（`'123 2:03 -2:04' day to hour` 在
+            // PG 是 error，宽松改写 = 伪造通过）。
+            if kind == TemporalKind::Interval
+                && let Some((u1, u2, tail_len)) =
+                    super::interval_unit_clause::match_tail(&sql[lit_end..])
+            {
+                if let Some(rewritten) = super::interval_unit_clause::apply(content, (u1, u2)) {
+                    out.truncate(out.len() - (start - type_start));
+                    out.push_str("interval '");
+                    out.push_str(&rewritten);
+                    out.push('\'');
+                    changed = true;
+                } else {
+                    // PG 报错形态：连尾缀一起原样保留（只拷贝到 lit_end 会把
+                    // ` day to hour` 吞掉，DF 见到残缺字面量——语义漂移，
+                    // 2026-10-20 S4 首跑实锚）
+                    out.push_str(&sql[start..lit_end + tail_len]);
+                }
+                i = lit_end + tail_len;
+                copied = i;
+                continue;
+            }
             if let Some(iso) = resolve_iso(content, kind, anchor) {
                 // out 中该类型前缀是逐字节原样拷贝的尾段，按字节截掉
                 out.truncate(out.len() - (start - type_start));
@@ -457,6 +483,48 @@ mod tests {
     fn date_special_rewritten_to_date_only() {
         let out = rewrite_temporal_special_literals("SELECT date 'today'");
         assert_eq!(out, format!("SELECT date '{}'", today()));
+    }
+
+    #[test]
+    fn interval_unit_clause_rewritten() {
+        // plan65 S4a：`INTERVAL '...' unit [TO unit]` 尾缀消费 + 单位域重解读
+        assert_eq!(
+            rewrite_temporal_special_literals("SELECT interval '1-2' year to month"),
+            "SELECT interval '1 years 2 months'"
+        );
+        assert_eq!(
+            rewrite_temporal_special_literals("SELECT interval '1 2:03' day to hour"),
+            "SELECT interval '1 days 2 hours'"
+        );
+        // minute-to-second 域 MM:SS + 逐段负号
+        assert_eq!(
+            rewrite_temporal_special_literals("SELECT interval '1 -2:03' minute to second"),
+            "SELECT interval '1 days -2 minutes -3 seconds'"
+        );
+        // 单位尾缀裸数
+        assert_eq!(
+            rewrite_temporal_special_literals("SELECT interval '999' hour"),
+            "SELECT interval '999 hours'"
+        );
+    }
+
+    #[test]
+    fn interval_unit_clause_errors_left_alone() {
+        // PG 报错形态保持原样（DF 仍报错 = statement error 兼容）
+        for sql in [
+            "SELECT interval '1 2' hour to minute",
+            "SELECT interval '1 2' minute to second",
+            "SELECT interval '123 2:03 -2:04' day to hour",
+        ] {
+            assert_eq!(rewrite_temporal_special_literals(sql), sql);
+        }
+    }
+
+    #[test]
+    fn interval_unit_suffix_no_false_positive() {
+        // `year_table` 等标识符不得误吞（尾缀后边界判定）
+        let sql = "SELECT interval 'x', year_table.col FROM t";
+        assert_eq!(rewrite_temporal_special_literals(sql), sql);
     }
 
     #[test]
@@ -614,6 +682,48 @@ fn normalize_pg_interval_quantified(content: &str) -> Option<String> {
                 continue;
             }
         }
+        // ①b 小数周折算（PG 输入语义：1.5 weeks = 10 days 12:00:00）。
+        // Arrow 把整数周留 days、小数周折 nanos（1.5w → 7 days + 84h），
+        // 渲染端既不能按天溢出（999h 必须是 999:00:00，PG 只在输入侧折算），
+        // 就必须在输入侧先按 PG 口径折成 days + 时间字段。
+        if let Ok(q) = tok.parse::<f64>()
+            && q.fract() != 0.0
+            && toks.get(i + 1).is_some_and(|u| {
+                matches!(
+                    u.trim_end_matches(',').to_ascii_lowercase().as_str(),
+                    "week" | "weeks" | "w"
+                )
+            })
+        {
+            let total = q * 7.0 * 86_400.0;
+            let days = (total / 86_400.0).trunc();
+            let rem = (total - days * 86_400.0).round();
+            let sign = if q < 0.0 { "-" } else { "" };
+            let rem_abs = rem.abs();
+            let hh = (rem_abs / 3600.0) as u64;
+            let mm = ((rem_abs % 3600.0) / 60.0) as u64;
+            let ss = rem_abs % 60.0;
+            // 时间字段必须量化输出（Arrow interval 解析不认 `HH:MM:SS`，
+            // 见 parse.rs split_interval_components——冒号会落进单位词）
+            let mut parts = vec![format!("{sign}{} days", days.abs())];
+            if hh != 0 {
+                parts.push(format!("{sign}{hh} hours"));
+            }
+            if mm != 0 {
+                parts.push(format!("{sign}{mm} mins"));
+            }
+            if ss != 0.0 {
+                if ss.fract() == 0.0 {
+                    parts.push(format!("{sign}{} secs", ss as u64));
+                } else {
+                    parts.push(format!("{sign}{ss} secs"));
+                }
+            }
+            out_parts.push(parts.join(" "));
+            changed = true;
+            i += 2;
+            continue;
+        }
         // ② 裸有符号整数（无单位）= days（PG 语义 `-1 +02:03` 的 -1）
         let next_is_unit = toks
             .get(i + 1)
@@ -723,6 +833,25 @@ mod interval_quantified_tests {
         assert_eq!(
             rw("SELECT INTERVAL '1 month -1 hour' AS v"),
             "SELECT INTERVAL '1 month -1 hour' AS v"
+        );
+    }
+
+    /// plan65 S4：小数周按 PG 输入语义折成 days + 时间字段（Arrow 会把
+    /// 整数周留 days、小数周折 nanos；渲染端保持 PG 不回溢 999h）。
+    #[test]
+    fn fractional_weeks_folded_to_days_time() {
+        assert_eq!(
+            rw("SELECT INTERVAL '1.5 weeks' AS v"),
+            "SELECT interval '10 days 12 hours' AS v"
+        );
+        assert_eq!(
+            rw("SELECT INTERVAL '0.5 week' AS v"),
+            "SELECT interval '3 days 12 hours' AS v"
+        );
+        // 整周/非周单位不扰动
+        assert_eq!(
+            rw("SELECT INTERVAL '2 weeks' AS v"),
+            "SELECT INTERVAL '2 weeks' AS v"
         );
     }
 }
