@@ -450,3 +450,61 @@ fn join_without_relation_path_errors() {
         "错误信息应包含 no association path，实际: {err}"
     );
 }
+
+/// BATCH-106 边界：点号过滤在 DELETE 上 fail-closed（跨表条件不可表达 →
+/// 显式拒绝，而不是静默零删或全表删）。归一化后主表过滤为空，命中
+/// delete.rs 的"filters provided but no matching conditions parsed"护栏。
+#[test]
+fn delete_with_dotted_filter_fails_closed() {
+    let db = setup();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Delete,
+        table: "users".to_string(),
+        filters: HashMap::from([("orders.amount".to_string(), json!({"$gte": 100}))]),
+        ..Default::default()
+    };
+    let resp = exec_dsqp(&db, &req).expect("DELETE 请求不应 panic");
+    assert_eq!(resp.status, "error", "点号过滤 DELETE 应拒绝: {resp:?}");
+    assert!(
+        resp.error.unwrap_or_default().contains("no matching conditions parsed"),
+        "应命中空过滤护栏"
+    );
+    let left = exec_dsqp(
+        &db,
+        &DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            ..Default::default()
+        },
+    )
+    .expect("复核 SELECT 失败");
+    assert_eq!(left.data.len(), 3, "拒绝删除后 users 应保持 3 行");
+}
+
+/// BATCH-106 边界：点号过滤在 UPDATE 上同样 fail-closed（update_main 全表保护）。
+#[test]
+fn update_with_dotted_filter_fails_closed() {
+    let db = setup();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Update,
+        table: "users".to_string(),
+        data: json!({"name": "mutated"}),
+        filters: HashMap::from([("orders.amount".to_string(), json!({"$gte": 100}))]),
+        ..Default::default()
+    };
+    let resp = exec_dsqp(&db, &req).expect("UPDATE 请求不应 panic");
+    assert_eq!(resp.status, "error", "点号过滤 UPDATE 应拒绝: {resp:?}");
+    let rows = exec_dsqp(
+        &db,
+        &DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters: HashMap::from([("users".to_string(), json!({"id": 1}))]),
+            fields: fields_map(&[("users", &["name"])]),
+            ..Default::default()
+        },
+    )
+    .expect("复核 SELECT 失败");
+    assert_eq!(rows.data.len(), 1);
+    assert_eq!(rows.data[0].get("name"), Some(&json!("alice")), "拒绝更新后数据不得变更");
+}

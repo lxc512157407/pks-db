@@ -68,6 +68,11 @@ filters 永远是扁平对象，只有一种格式：
   3. 前缀/字段部分非空。
 - **JOIN 触发面**：`detect_join_tables` 识别点号前缀——只按关联表过滤、
   不投影目标表时也触发 JOIN（半连接语义；一对多行膨胀符合文档 §3.2 声明）。
+- **DML 路径边界**：DELETE/UPDATE 也走 `extract_table_filters`。归一化后
+  点号过滤对主表解析为空 → 命中 `delete.rs` / `update_main.rs` 的空过滤护栏
+  （fail-closed 显式报错），不会误删/误改全表（修复前是"静默删 0 行"）；
+  回归用例见 join 驱动 `delete_with_dotted_filter_fails_closed` /
+  `update_with_dotted_filter_fails_closed`。
 - **范围说明**：逻辑运算符（`$or/$and/$not/$nor`）**内部**的点号键未做
   表级拆分——扁平模型下"跨表 OR"无可表达语义，顶层 AND 是文档示例形态；
   该限制已在代码注释注明。
@@ -80,9 +85,9 @@ filters 永远是扁平对象，只有一种格式：
 
 - `pks-executor --lib utils_tests`：8/8（新增 4 条归一化用例：主/目标表、
   嵌套 JSON 不拆、同表对象合并）。
-- `join_autoinfer_dualpath_tests`：**8/8**（点号过滤用例去 `#[ignore]`
-  转正；新增"仅过滤触发 JOIN"半连接用例；A=DSQP 图 JOIN / B=SQL JOIN(DF)
-  双侧与构造期望一致）。
+- `join_autoinfer_dualpath_tests`：**10/10**（点号过滤用例去 `#[ignore]`
+  转正；新增"仅过滤触发 JOIN"半连接用例；DELETE/UPDATE fail-closed 边界；
+  A=DSQP 图 JOIN / B=SQL JOIN(DF) 双侧与构造期望一致）。
 - `executor_utils_tests`：21/21；`aggregate`/`delete` 模块单测 38/43 全绿；
   `cargo check --lib` 0 error。
 
