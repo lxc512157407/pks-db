@@ -56,18 +56,37 @@ filters 永远是扁平对象，只有一种格式：
 0 行，调用方无法区分"没有匹配数据"与"过滤被丢弃"。AI 面（本特性的目标
 用户）尤其危险——返回空集会诱导模型改写查询或错误降级。
 
-## 五、修复方向（待做）
+## 五、修复方向（已实施，2026-10-21）
 
-- **首选**：在构造 `DsqpRequest` 前把 `表.列` 键按 Entity Graph 拆成执行器
-  原生多表格式 `{表: {列: 条件}}`（`translate_filters` 或
-  `tools_request.rs` 的归一化步）；`$or/$and/$not` 内层递归同规则；表前缀
-  无法解析时 fail-closed（返回 FIELD_NOT_FOUND 风格错误，而非静默）。
-- **备选**：`extract_table_filters` 识别点号键——需与 D6 的嵌套 JSON object
-  判别共存（`parse_select` 已有 `main_object_fields` 先例，可复用）。
-- **回归**：`join_with_dotted_target_filter_documented_format` 去 ignore；
-  BATCH-104 的差分语料机制不覆盖此面（DSQP 文档契约，非 SQL 面）。
+- **执行器单点归一化**（`crates/pks-executor/src/utils.rs`）：新增
+  `normalize_dotted_filter_keys`，在 `extract_table_filters` 入口把
+  `表.列` 键按 entity_graph 表前缀归一回多表格式 `{表: {列: 条件}}`，
+  与已存在的同表对象合并。三个判别条件：
+  1. 前缀是已注册实体表；
+  2. 前缀不是**当前表**字段名（D6 嵌套 JSON 路径优先，`address.city`
+     保留原串交存储层按嵌套路径求值）；
+  3. 前缀/字段部分非空。
+- **JOIN 触发面**：`detect_join_tables` 识别点号前缀——只按关联表过滤、
+  不投影目标表时也触发 JOIN（半连接语义；一对多行膨胀符合文档 §3.2 声明）。
+- **范围说明**：逻辑运算符（`$or/$and/$not/$nor`）**内部**的点号键未做
+  表级拆分——扁平模型下"跨表 OR"无可表达语义，顶层 AND 是文档示例形态；
+  该限制已在代码注释注明。
+- **顺带修正过期测试**：`tests/executor_utils_tests.rs` 的
+  `extract_filters_excludes_dollar_prefixed_keys`（2026-09-20 遗留）断言
+  过滤掉 `$or`，与 2026-10-03 逻辑键保留修复冲突（utils.rs 单测已断言
+  保留）→ 改为 `$or` 保留 + `$req` 排除。
 
-## 六、附注
+## 六、验证（2026-10-21）
+
+- `pks-executor --lib utils_tests`：8/8（新增 4 条归一化用例：主/目标表、
+  嵌套 JSON 不拆、同表对象合并）。
+- `join_autoinfer_dualpath_tests`：**8/8**（点号过滤用例去 `#[ignore]`
+  转正；新增"仅过滤触发 JOIN"半连接用例；A=DSQP 图 JOIN / B=SQL JOIN(DF)
+  双侧与构造期望一致）。
+- `executor_utils_tests`：21/21；`aggregate`/`delete` 模块单测 38/43 全绿；
+  `cargo check --lib` 0 error。
+
+## 七、附注
 
 - 多表 filters 格式工作正常 → 缺陷在"文档格式 → 内部格式"的归一化缺失，
   不在 join 执行器本体。

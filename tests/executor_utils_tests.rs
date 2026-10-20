@@ -84,17 +84,23 @@ fn extract_filters_single_table_keeps_field_keys() {
     assert_eq!(result["age"], json!(30));
 }
 
-/// 单表格式：$ 前缀 key 被过滤
+/// 单表格式：非逻辑 `$` 键（系统键）被过滤；逻辑键（$or/$and/$not/$nor）保留
+///
+/// 2026-10-03 语义修正（SLT delete_mixed 实锤）：逻辑键剥掉会让复合谓词
+/// DELETE/SELECT 沦为空 filters → 静默零匹配/零删。存储层对逻辑键有专门
+/// 求值分支（eval_filter_op_logical），必须原样下传。
 #[test]
-fn extract_filters_excludes_dollar_prefixed_keys() {
+fn extract_filters_keeps_logical_keys_excludes_system_keys() {
     let executor = make_executor();
     let mut filters: HashMap<String, serde_json::Value> = HashMap::new();
     filters.insert("$or".into(), json!([]));
+    filters.insert("$req".into(), json!("sys"));
     filters.insert("name".into(), json!("alice"));
     let result = executor.extract_table_filters(&filters, "users").unwrap();
-    assert_eq!(result.len(), 1);
+    assert_eq!(result.len(), 2, "{result:?}");
     assert_eq!(result["name"], json!("alice"));
-    assert!(!result.get("$or").is_some());
+    assert!(result.contains_key("$or"), "逻辑键必须保留（复合谓词求值依赖）");
+    assert!(!result.contains_key("$req"), "非逻辑系统键仍应排除");
 }
 
 /// 单表格式：与 table 同名的 key 被过滤

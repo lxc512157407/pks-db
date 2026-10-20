@@ -211,7 +211,13 @@ driver 形态同 `dsqp_op_matrix`）：
 - smart error 契约：`FIELD_NOT_FOUND` + `suggestion.corrected_query` + `join_path`；
 - 一对多行膨胀（不去重）、LEFT、多跳、`via` 消歧、target filters、join 上聚合、
   compound OR、无关联路径显式报错、`AccessLevel`（auto/explicit/private）。
-- 首轮驱动（`tests/join_autoinfer_dualpath_tests.rs`）已落地 7 组：INNER 单跳 /
-  主表过滤 / 目标过滤（多表格式）/ LEFT 孤儿行 + NULL / 多跳 / 无路径报错 6 组
-  双通道全绿；点号 filters 一组钉住 **BATCH-106**（文档 §3.3 承诺的点号跨表
-  filters 未归一化 → 主表未知字段判否 → JOIN 静默空集），修复后去 `#[ignore]`。
+- 首轮驱动（`tests/join_autoinfer_dualpath_tests.rs`）已落地 8 组：INNER 单跳 /
+  主表过滤 / 目标过滤（多表格式）/ LEFT 孤儿行 + NULL / 多跳 / 无路径报错 /
+  点号 filters（文档 §3.3）/ 点号过滤单独触发 JOIN——A=DSQP 图 JOIN 与 B=SQL
+  JOIN(DF) 双侧均与构造期望一致。
+- **BATCH-106 已修**（2026-10-21）：点号 filters 在执行器
+  `extract_table_filters` 入口归一回多表格式（D6 嵌套 JSON 路径例外），
+  `detect_join_tables` 识别点号前缀（过滤-only 也触发 JOIN）。验证：
+  executor utils 单测 8/8、join 驱动 8/8、executor_utils 集成 21/21、
+  `cargo check --lib` 0 error；同时修正 `executor_utils_tests` 中与
+  2026-10-03 逻辑键保留语义冲突的过期断言。

@@ -16,10 +16,11 @@
 //! 覆盖：INNER 单跳、主表过滤、目标表过滤（FFX 下推面）、LEFT JOIN 孤儿行、
 //! 多跳（users→orders→items）、无关联路径显式报错、一对多行膨胀。
 //!
-//! 已知缺陷（BATCH-106）：文档承诺的点号 filters（`{"orders.amount": ...}`）
-//! 在执行器 `extract_table_filters` 中不被拆分（只认 `{表: {...}}` 或裸字段），
-//! 存储层对未知字段静默忽略 → 跨表过滤变成"不过滤"。对应用例以 `#[ignore]`
-//! 钉住正确断言，BATCH-106 修复后去掉 ignore 即回归门禁。
+//! 已知缺陷修复（BATCH-106，2026-10-21）：文档承诺的点号 filters
+//! （`{"orders.amount": ...}`）此前在执行器 `extract_table_filters` 不被拆分
+//! （只认 `{表: {...}}` 或裸字段），主表扫描对未知字段按 SQL 语义判 false →
+//! JOIN 静默空集。已在执行器入口归一回多表格式（D6 嵌套 JSON 路径例外），
+//! 相关用例（点号过滤 / 点号过滤单独触发 JOIN）作为回归门禁常驻。
 //!
 //! 运行：cargo test --test join_autoinfer_dualpath_tests --features sql-full
 
@@ -308,11 +309,11 @@ fn join_with_target_table_filter_multi_table_format() {
 
 /// 文档 §3.3 承诺的点号 filters（`{"orders.amount": ...}`）。
 ///
-/// BATCH-106：MCP 层产出的点号键在执行器 `extract_table_filters` 不被拆分，
-/// 存储层对未知字段静默忽略 → 过滤失效（返回未过滤的 JOIN 全行）。修复后
-/// 去掉 `#[ignore]`，本用例即成为该契约的回归门禁。
+/// BATCH-106（已修）：此前 MCP 层产出的点号键在执行器 `extract_table_filters`
+/// 不被拆分，主表扫描对未知字段按 SQL 语义判 false → JOIN 静默空集。修复后
+/// 执行器把点号键归一回多表格式（D6 嵌套 JSON 路径例外），本用例是该契约的
+/// 回归门禁。
 #[test]
-#[ignore = "BATCH-106：点号 filters 未拆分，跨表过滤被静默忽略（见 docs/audit/BATCH-106.md）"]
 fn join_with_dotted_target_filter_documented_format() {
     let db = setup();
     let req = DsqpRequest {
@@ -324,11 +325,49 @@ fn join_with_dotted_target_filter_documented_format() {
     };
     let resp = exec_dsqp(&db, &req).expect("DSQP 自动 JOIN 失败");
     let a = norm(a_rows(&resp, &["name", "orders.id", "orders.amount"]));
+    let b = norm(b_rows(
+        &exec_df(
+            &db,
+            "SELECT u.name AS uname, o.id AS oid, o.amount AS amt \
+             FROM users u JOIN orders o ON u.id = o.user_id WHERE o.amount >= 100",
+        )
+        .expect("DF JOIN 失败"),
+        &["uname", "oid", "amt"],
+    ));
     let exp = expected(vec![
         vec![json!("alice"), json!(10), json!(100)],
         vec![json!("alice"), json!(11), json!(250)],
     ]);
     assert_eq!(a, exp, "点号 filters 应生效（文档 §3.3）");
+    assert_eq!(b, exp, "B 侧对照失配");
+}
+
+/// 点号 filters 单独触发 JOIN：select 只投影主表字段，过滤挂在关联表上。
+/// 语义 = 关联表条件过滤主表（JOIN 后一对多行膨胀，文档 §3.2 已声明）。
+#[test]
+fn join_triggered_by_dotted_filter_without_target_projection() {
+    let db = setup();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "users".to_string(),
+        fields: fields_map(&[("users", &["name"])]),
+        filters: HashMap::from([("orders.amount".to_string(), json!({"$gte": 100}))]),
+        ..Default::default()
+    };
+    let resp = exec_dsqp(&db, &req).expect("DSQP 点号过滤触发 JOIN 失败");
+    let a = norm(a_rows(&resp, &["name"]));
+    let b = norm(b_rows(
+        &exec_df(
+            &db,
+            "SELECT u.name AS uname FROM users u JOIN orders o ON u.id = o.user_id \
+             WHERE o.amount >= 100",
+        )
+        .expect("DF JOIN 失败"),
+        &["uname"],
+    ));
+    let exp = expected(vec![vec![json!("alice")], vec![json!("alice")]]);
+    assert_eq!(a, exp, "点号过滤应触发 JOIN（alice×2，carol/bob 不出现）: {a:?}");
+    assert_eq!(b, exp, "B 侧对照失配");
 }
 
 /// LEFT JOIN：主表孤儿订单（user_id=9 无对应用户）保留，目标列 NULL。

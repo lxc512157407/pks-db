@@ -39,6 +39,15 @@ pub fn extract_table_filters(
     // row_matches_filters 对逻辑键有专门求值分支（eval_filter_op_logical），
     // $ 前缀里只有这四个是过滤语义——其余（$req 级系统键）仍剥。
     const LOGICAL_KEYS: [&str; 4] = ["$or", "$and", "$not", "$nor"];
+    // 0. 点号跨表键归一化（BATCH-106）：文档 docs/dsqp.md §3.3 的
+    //    `{"orders.amount": cond}` / 自动推断产出的点号形态，在协议层不被拆分；
+    //    若按字面字段名下传，主表扫描对缺失字段按 SQL 语义判 false → JOIN
+    //    静默空集。这里按 entity_graph 判定表前缀，归一回多表格式
+    //    `{orders: {amount: cond}}`（执行器原生契约）。
+    //    D6 判别：点号前缀同时是**当前表字段**（嵌套 JSON 路径，如
+    //    `address.city`）时不拆，保留原串交存储层按嵌套路径处理。
+    let normalized = normalize_dotted_filter_keys(filters, table, entity_graph);
+    let filters = &normalized;
     // 1. 多表格式：filters 以表名为 key
     match filters.get(table) {
         Some(Value::Object(map)) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -55,6 +64,61 @@ pub fn extract_table_filters(
                 .collect()
         }
     }
+}
+
+/// 点号跨表键归一化（BATCH-106）：
+/// `{"orders.amount": cond}` → `{"orders": {"amount": cond}}`，与已存在的
+/// `{"orders": {...}}` 同表对象合并。三个条件同时成立才拆：
+/// 1. 前缀是已注册实体表（entity_graph 命中）；
+/// 2. 前缀不是**当前表**的字段名——嵌套 JSON 路径（D6，如 `address.city`）
+///    保留原串，交存储层按嵌套路径求值；
+/// 3. 前缀非空且字段部分非空。
+fn normalize_dotted_filter_keys(
+    filters: &HashMap<String, Value>,
+    table: &str,
+    entity_graph: &DashMap<String, EntityDef>,
+) -> HashMap<String, Value> {
+    let mut out: HashMap<String, Value> = HashMap::with_capacity(filters.len());
+    let mut nested: HashMap<String, serde_json::Map<String, Value>> = HashMap::new();
+    for (key, value) in filters {
+        if let Some(dot) = key.find('.') {
+            let (prefix, rest) = key.split_at(dot);
+            let field = &rest[1..];
+            let is_current_table_field = entity_graph
+                .get(table)
+                .is_some_and(|e| e.fields.iter().any(|f| f.name == prefix));
+            if !prefix.is_empty()
+                && !field.is_empty()
+                && !is_current_table_field
+                && entity_graph.contains_key(prefix)
+            {
+                nested
+                    .entry(prefix.to_string())
+                    .or_default()
+                    .insert(field.to_string(), value.clone());
+                continue;
+            }
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    for (t, obj) in nested {
+        match out.remove(&t) {
+            Some(Value::Object(mut existing)) => {
+                for (k, v) in obj {
+                    existing.insert(k, v);
+                }
+                out.insert(t, Value::Object(existing));
+            }
+            Some(other) => {
+                // 同表键已是非对象形态：保留原值，点号键不静默覆盖
+                out.insert(t, other);
+            }
+            None => {
+                out.insert(t, Value::Object(obj));
+            }
+        }
+    }
+    out
 }
 
 /// 独立函数：检测是否包含复合查询条件（不需要实例）
@@ -109,6 +173,20 @@ impl DsqpExecutor {
         for key in req.filters.keys() {
             if key != &req.table && !key.starts_with('$') && self.get_entity(key).is_some() {
                 join_tables.push(key.clone());
+                continue;
+            }
+            // 1b. 点号跨表过滤（BATCH-106，文档 §3.3）：`{"orders.amount": ...}`
+            //     的语义是"按关联表条件过滤"，即使 select 不投影目标表也需要
+            //     JOIN（否则过滤被丢弃/空集）。前缀须为已注册实体且非主表。
+            if let Some(dot) = key.find('.') {
+                let prefix = &key[..dot];
+                if !prefix.is_empty()
+                    && prefix != req.table
+                    && self.get_entity(prefix).is_some()
+                    && !join_tables.iter().any(|t| t.as_str() == prefix)
+                {
+                    join_tables.push(prefix.to_string());
+                }
             }
         }
 
@@ -558,6 +636,70 @@ mod utils_tests {
         // 查 users 时 orders 是表名键不进（留给 join 路径）
         assert!(!out.contains_key("orders"), "orders 在 graph 且值是 Object");
         assert!(out.contains_key("age"));
+    }
+
+    /// BATCH-106：点号跨表键归一回多表格式；主表提取不得收到字面点号键
+    #[test]
+    fn extract_dotted_table_key_normalized() {
+        let g = graph();
+        g.insert("users".into(), EntityDef::default());
+        g.insert("orders".into(), EntityDef::default());
+        let mut filters = HashMap::new();
+        filters.insert("orders.amount".to_string(), json!({"$gte": 100}));
+        filters.insert("age".to_string(), json!(20));
+        let main = extract_table_filters(&filters, "users", &g);
+        assert_eq!(main.get("age"), Some(&json!(20)));
+        assert!(
+            !main.contains_key("orders.amount"),
+            "点号键不得按字面字段名下传主表（会静默空集）: {main:?}"
+        );
+        assert!(!main.contains_key("orders"), "关联表过滤不得应用于主表: {main:?}");
+        let target = extract_table_filters(&filters, "orders", &g);
+        assert_eq!(
+            target.get("amount"),
+            Some(&json!({"$gte": 100})),
+            "目标表应收到归一化后的过滤: {target:?}"
+        );
+    }
+
+    /// BATCH-106/D6：点号前缀是当前表字段（嵌套 JSON 路径）→ 保留原串不拆
+    #[test]
+    fn extract_dotted_nested_json_path_not_split() {
+        let g = graph();
+        let users = EntityDef {
+            table_name: "users".to_string(),
+            fields: vec![crate::entity::FieldDef {
+                name: "address".to_string(),
+                field_type: crate::entity::FieldType::Json,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        g.insert("users".into(), users);
+        // 同名表存在也不得拆：D6（当前表字段优先）先于表名判定
+        g.insert("address".into(), EntityDef::default());
+        let mut filters = HashMap::new();
+        filters.insert("address.city".to_string(), json!("北京"));
+        let out = extract_table_filters(&filters, "users", &g);
+        assert_eq!(
+            out.get("address.city"),
+            Some(&json!("北京")),
+            "嵌套 JSON 路径应保留原串: {out:?}"
+        );
+        assert!(!out.contains_key("address"), "不得误拆成表对象: {out:?}");
+    }
+
+    /// BATCH-106：点号键与已有多表对象合并（同表多条件）
+    #[test]
+    fn extract_dotted_key_merges_with_table_object() {
+        let g = graph();
+        g.insert("orders".into(), EntityDef::default());
+        let mut filters = HashMap::new();
+        filters.insert("orders".to_string(), json!({"status": "paid"}));
+        filters.insert("orders.amount".to_string(), json!({"$gte": 100}));
+        let out = extract_table_filters(&filters, "orders", &g);
+        assert_eq!(out.get("status"), Some(&json!("paid")));
+        assert_eq!(out.get("amount"), Some(&json!({"$gte": 100})));
     }
 
     /// has_compound_filters 四操作符
