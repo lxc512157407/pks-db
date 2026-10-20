@@ -22,6 +22,7 @@
 
 - [什么是 PKS-DB？](#什么是-pks-db)
 - [五种部署形态](#五种部署形态)
+- [三种生态直连](#三种生态直连)
 - [核心特性](#核心特性)
 - [插件优先架构](#插件优先架构)
 - [快速开始](#快速开始)
@@ -121,6 +122,22 @@ cargo build --release --features crypto-gm
 - SM2 签名/验签 + SM3 哈希链审计日志
 - SM4-GCM 透明加密（列级/表级）
 - SM9 用户会话认证 + 节点 Raft 认证
+
+> 本节只展开三类代表形态；传统 C/S（MCP Server / HTTP+SSE）、AI 原生（向量检索 + GraphRAG）、云原生（S3/OSS/MinIO 存算分离 + 冷热分层）见上文形态表与核心特性。
+
+---
+
+## 三种生态直连（wire 协议兼容）
+
+除原生 API 外，同一内核可通过三个生态的标准 wire 协议直连，现有客户端、ORM、BI 工具无需更换驱动：
+
+| 生态 | 实现 | 已支持（代码实况） | 明确边界 |
+|---|---|---|---|
+| PostgreSQL | `pks-pgwire` | simple + extended query（Parse/Bind/Execute）、COPY 子协议（FROM STDIN 文本/CSV、TO STDOUT）、事务与保存点、pg_catalog / information_schema 网关 | cleartext 密码认证（API Key 单凭证）；SCRAM-SHA-256 与 TLS 留 v2 |
+| MySQL | `pks-mywire` | COM_QUERY 文本协议、COM_STMT_PREPARE/EXECUTE/CLOSE/RESET/SEND_LONG_DATA、mysql_native_password + caching_sha2 fast 认证 | prepared 以 `?` 文本插值复用查询链；二进制结果行列类型恒 VAR_STRING |
+| Redis | `pks-resp` | RESP2，126 命令（字符串/Hash/List/Set/ZSet/TTL/键管理/事务桥/PubSub/认证/Server），差分对拍真 Redis 8.10.2 | 不做 RESP3 / cluster / WATCH CAS / BLPOP 阻塞 / Lua / Streams / Bitmap / HLL |
+
+> 口径说明：wire 兼容解决的是"接入"，不改变 SQL 语义面——PostgreSQL 客户端的语义边界仍以 pg-regress 账本为准；认证与 TLS 是生产部署的前置项。
 
 ---
 
