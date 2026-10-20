@@ -1,0 +1,146 @@
+# Plan 66 — 自有语料批量生成：四条生成轨道（他库衍生 / CODD 扩面 / DSQP 矩阵 / 场景集）
+
+> 状态：planned（2026-10-20 立项）
+> 背景：我们长期跑别人的语料（pg-regress / MySQL mtr / TiDB / SQLite / pgvector），
+> 它们证明的是**兼容性**；我们自己的 DSQP+SQL 混合形态、AI 原生面、钩子体系、
+> 事务/多形态语义，外来语料**永远覆盖不到**。自有语料 `corpus/pks-native` 目前
+> 仅 12 文件 / 246 块 / 90 对变体（plan55 Phase 4a/4b），量级不足以守产品正确性。
+> 本计划建立四条可批量化、**oracle 不自证**的生成轨道，并全部接入既有门禁。
+> 与 plan65 关系：plan65 = 吸收外来语料（兼容性）；plan66 = 生成自有语料（正确性/
+> 差异化）。互不替代，语料矩阵并列。
+
+## 〇、现状盘点（2026-10-20 实锚）
+
+| 资产 | 位置 | 现状 |
+|:--|:--|:--|
+| 对拍生成器（R1-R7） | `examples/codd_variant_pairs.rs` | CODDTest 规则版，90 对变体，运行 `cargo run --example codd_variant_pairs --features sql-full --release` |
+| 变体语料 | `corpus/pks-native/variant/pairs_v1.slt` / `pairs_v2.slt` | 51 + 39 对，均入库 tracked |
+| 基础/场景语料 | `corpus/pks-native/{basis,pax,integration,txn,probe}/` | 10 文件 156 块（PAX 类型/聚合/join_cte/事务/repro） |
+| 门禁 | 夜巡 `slt_pks_native` | `SLT_GATE_MISMATCH=1 SLT_GATE_PASS_RATE=100.0`，v5 基线 145/145=100%（分母自动扩） |
+| 格式 lint | `scripts/check_slt_corpus_format.py` | E1-E9 ERROR / W1-W3 WARN，契约定序/rowsort/类型串 |
+| 语料规范 | `docs/PKS_SLT_CORPUS_SPEC.md` §4.4 / §5.3 | 生成器契约四要素 + 结构化头（id/anchors/retire_when/notes） |
+| DSQP 操作面 | `crates/pks-common/src/protocol_types/operation/mod.rs` | **30+ 操作**：Select/Insert/Upsert/Update/Delete/BulkInsert/BulkUpsert/Aggregate/VectorSearch/TextSearch/HybridSearch/Observe/Actuate/Subscribe/Remember/Recall/Forget/Saga/Pipeline/Call/Begin/Commit/Rollback/Savepoint/RollbackToSavepoint/ReleaseSavepoint/DedupCheck/DedupFind/GraphAddEdge/GraphQueryEdge |
+
+**缺口**：①量级（246 块 vs 外来语料 400 万）②覆盖面只在关系 SQL——DSQP 30+ 操作、
+向量/全文/混合检索、Agent 记忆（Remember/Recall/Forget）、钩子（RLS/脱敏/审计/
+CDC）、AS OF 时间旅行、国密、双方言混用、多形态部署全部零语料。
+
+## 一、核心纪律：oracle 不自证（本计划的生死线）
+
+**禁止**「跑自己引擎 → 把输出存成期望值」——那会把 bug 固化成契约（自证循环）。
+合法 oracle 只有三种：
+
+| oracle | 机制 | 适用 |
+|:--|:--|:--|
+| **变形关系（metamorphic）** | 生成语义等价对 (Q, Q')，两侧结果必须一致；零期望值 | 已有 R1-R7；扩 R8-R11 |
+| **双通道差分** | 同一语义强制走两条执行路径（DSQP 快路径 vs DataFusion 兜底），结果必须一致 | 他库语料衍生（A1）；R2 是单点先例 |
+| **变换推导** | 对已验证语料施加可证变换（改表名/列序/别名/类型安全字面量），期望值按变换规则同步迁移 | 他库语料衍生（A2） |
+
+任何一条新语料必须能回答「期望值从哪来」——答不上来不入库。
+
+## 二、四条生成轨道
+
+### A. 他库语料衍生（把外来语料转成自有对拍语料）
+
+**A1 双通道差分（主力，预计数千条）**：抽 `corpus/pg-regress-slt` / `mysql-mtr-slt`
+中可安全重放的 SELECT（无副作用、无系统表依赖），每条生成两个变体：
+- Q_dsqp：保持简单投影形态（router 走 DSQP 快路径）；
+- Q_df：加无害别名/表达式强制 DF 兜底（`is_complex_statement` 守卫面）；
+- 断言两侧结果多重集一致；路由归属写进结构化头（防仲裁变更后静默换路）。
+
+实现 `scripts/slt_dualpath_gen.py`：输入吸收语料 → 输出
+`corpus/pks-native/differential/<family>.slt`（带 provenance 头 + 路由 pin）。
+MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析 SELECT。
+
+**A2 变换推导（配套，低风险）**：对已验证期望施加可证变换——表名/列名重命名、
+投影列序交换、`WHERE a=1 AND b=2` ↔ `WHERE b=2 AND a=1`、整数列恒等复制列替换。
+期望值按变换规则同步（不调用引擎生成期望）。
+
+**A3 方言互译白名单（克制的跨方言）**：只在语义确定交集（整数/VARCHAR/BOOLEAN
+基础类型 + 基础 DML + 无排序依赖）生成 PG↔MySQL 双版本，验证同一语义两方言
+结果一致。超出白名单不生成（宁缺毋滥）。
+
+### B. CODD 规则扩面（现有生成器加规则）
+
+- **R8 向量距离对**：`ORDER BY vec <-> q LIMIT k` ↔ 手工 L2 计算排序；
+  归一化向量下 Cosine ↔ InnerProduct 排序一致；metric 配置（L2/IP/Cosine）互证。
+- **R9 JSON 路径对**：`j->>'a'` ↔ `json_extract(j,'$.a')`；`#>` 链式 ↔ 逐层 `->`。
+- **R10 时间函数对**：`date_part('year',d)` ↔ `extract(year from d)`；
+  `d + interval '1 day'` ↔ `d + 1`（date 域）；`date_trunc` 幂等。
+- **R11 窗口帧等价**：`ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` ↔ 手工累计子查询。
+输出 `pairs_v3.slt`+；规则论证逐条写 note（沿用 R7 域论证纪律，防"域论证捏造"）。
+
+### C. DSQP 原生操作矩阵（外来语料零覆盖，价值最高）
+
+新 `examples/dsqp_op_matrix.rs`：对 30+ `DsqpOperation` 按 **操作 × 事务上下文 ×
+载荷形态** 生成矩阵，断言的是**协议不变量**而非期望值：
+
+| 不变量 | 覆盖 |
+|:--|:--|
+| 读己写 | Begin → Insert → Select（同事务可见）→ Rollback → Select（不可见） |
+| 回滚清空 | Delete/Update 后 Rollback，全表恢复原状 |
+| 提交持久 | Commit 后重开连接可见（嵌入式 reopen） |
+| 幂等/重放 | Upsert 重复键、DedupCheck/DedupFind |
+| 保存点 | Savepoint → 写 → RollbackToSavepoint → 保留早期写、撤销晚于保存点的写 |
+| 错误码稳定 | 非法载荷 × 每操作 → 固定错误码（fail-closed） |
+| 向量/文本/混合 | VectorSearch/TextSearch/HybridSearch 结果的包含/排序关系 |
+| Agent 记忆 | Remember → Recall 命中 → Forget 后不可见（作用域隔离） |
+| 图操作 | GraphAddEdge → GraphQueryEdge 往返 |
+| Saga/Pipeline | 多步失败 → 补偿/中止（按状态机不变量） |
+
+生成的是 Rust 驱动脚本（非 SLT；DSQP 载荷不是 SQL 文本），结果落
+`corpus/pks-native/dsqp/` 的 SLT 摘要（每条不变量一个 query 块：`SELECT 1` 语义
+断言由驱动在断言失败时输出失败标记）——或直接作为 `cargo test` 集成测试。
+**选型**：先做 `cargo test --test dsqp_op_matrix`（断言即契约，CI 可跑），
+再把关键不变量转 SLT 摘要供夜巡。
+
+### D. 场景集（手写 + 排列填充，产品差异化）
+
+每条场景 = 手写骨架（人工核验期望）+ 生成器补排列（参数域组合）：
+
+1. **向量+SQL 混合**：KNN + 标量过滤 + JOIN + 聚合，验证"内置向量不是外挂"；
+2. **AS OF 时间旅行**：基线 + 多次写 → 各代快照读取一致性（旧值不可变）；
+3. **钩子体系**：RLS（跨主体不可见）、脱敏（MaskingHook 输出）、审计（AuditValueHook
+   Old/New）、CDC（变更流）——同一写入在四个钩子面的可观测性；
+4. **国密**：SM2 签名/SM3 链/SM4 加密列 往返 + 篡改检测；
+5. **双方言混用**：同一会话 PG 语法 + MySQL 语法交替，catalog 一致；
+6. **多形态**：嵌入式 vs HTTP 同一 SQL 结果一致（双入口对拍）。
+
+## 三、基础设施与门禁
+
+- **目录**：`corpus/pks-native/{differential,variant,dsqp,scenario}/`（`.gitignore`
+  已有 `!/corpus/pks-native/` 例外，自动入库）。
+- **provenance 头**（spec §5.3）：每文件/每块带 `id` / `anchors`（F-xx/SL-xx）/
+  `retire_when`（重构/行为变更时退休条件）/ `notes`（oracle 类型与论证）。
+- **lint**：`check_slt_corpus_format.py` ERROR=0 为入库门。
+- **门禁**：夜巡 `slt_pks_native` 100% 口径不变（分母自动扩）；新增
+  `slt_pks_native_diff` 任务（同 gate）；DSQP 矩阵作为 `cargo test` 入 CI。
+- **运行预算**：单文件 < 5s；差分全量 < 2min；超预算降采样（seed 固定可复现）。
+- **失败的处置**：任一 mismatch/断言失败 = **发现 bug**，入 BATCH 册归因
+  （规则编号 + 路由路径），修产品不修语料（铁律：源码问题修源码）。
+
+## 四、实施切片
+
+| 切片 | 内容 | 验收 |
+|:--|:--|:--|
+| **S1** | A1 双通道差分 MVP：`scripts/slt_dualpath_gen.py` + 4 族 300 对 | 300 对跑通；mismatch=0（或每条入 BATCH 为真 bug）；lint ERROR=0；入库 |
+| **S2** | B 规则扩面 R8-R10：向量/JSON/时间 变体对 pairs_v3 | 全绿；每条规则有域论证 note；夜巡 100% |
+| **S3** | C DSQP 矩阵：读己写/回滚/保存点/错误码/记忆/图 六组不变量 | `cargo test` 全绿；每操作至少一条不变量；失败即 bug |
+| **S4** | A2 变换推导 + A3 方言白名单 | 变换规则表评审通过；双版本结果一致 |
+| **S5** | D 场景集（混合/时间旅行/钩子/国密/双方言/多形态） | 每场景 ≥1 条人核验锚点；SLT 入库 |
+| **S6** | 文档收口：spec §4.4 更新生成器清单；plan65 §七 互引 | doc-link / repo-registry 绿 |
+
+## 五、风险与边界
+
+1. **自证循环**（最高风险）：只用变形/差分/变换三种 oracle；review 时逐条追问
+   "期望值从哪来"。违反者退回。
+2. **路由漂移**：差分对依赖路由归属（DSQP/DF），仲裁逻辑一变语料就假红——路由
+   形态写进结构化头并 pin；`is_complex_statement` 变更时同步复查。
+3. **浮点渲染漂移**：沿用整值过滤器（COUNT/MIN/MAX/整值 SUM/整数列投影），非整值
+   断言必须给出精确值论证（spec §1.4 例外三）。
+4. **生成器是代码也会坏**：生成器自身入 review + 自带单测（规则函数级）；生成
+   语料与生成器同批提交（可复现）。
+5. **运行成本**：DSQP 矩阵与全量差分不进 PR 门（夜巡/手动跑），避免拖慢日常。
+6. **边界**：不替代外来语料（兼容性由 plan63/65 负责）；不与另一窗口的
+   rowsort/pg_input_*/ctid 施工面交叉——`tests/slt_corpus_runner.rs` 若需扩展
+   （如 DSQP 摘要格式）错峰合入。
