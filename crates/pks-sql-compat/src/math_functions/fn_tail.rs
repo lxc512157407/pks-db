@@ -60,6 +60,17 @@ pub fn fn_tail_udfs() -> Vec<(&'static str, datafusion::logical_expr::ScalarUDF)
         // 普查 1,135+376 调用全为此形态）；对象 key/多段路径按 None（NULL）处理。
         ("json_extract", mk("json_extract")),
         ("json_set", mk("json_set")),
+        // plan65 S3（交叉验证后真实残差，v4 台账 42 条）：json_replace
+        // （存在的 '$[N]' 才替换，不存在不动——与 json_set 的越界 append 相反）；
+        // json_remove（'$[N]'/对象 key 删字段返回新文档）；json_storage_size/
+        // json_storage_free（存储字节数近似——序列化长度；free 恒 0：引擎无
+        // 部分更新 binlog 差额语义，MySQL 8 语义在 blob_partial_update 语料
+        // 是探查面非对账面）；json_overlaps（两 JSON 任意元素相等判定）。
+        ("json_replace", mk("json_replace")),
+        ("json_remove", mk("json_remove")),
+        ("json_storage_size", mk("json_storage_size")),
+        ("json_storage_free", mk("json_storage_free")),
+        ("json_overlaps", mk("json_overlaps")),
     ]
 }
 
@@ -103,6 +114,28 @@ mod fn_tail_impl {
             .unwrap_or(ScalarValue::Null)
     }
 
+    /// plan65 S3：MySQL `json_overlaps` 判定。规则（MySQL 8 文档语义）：
+    /// - 两标量：相等即重叠；
+    /// - 两数组：任一元素对相等；
+    /// - 数组 × 标量：数组含该标量即重叠；
+    /// - 两对象：存在共同键且值相等；对象 × 标量/数组：不重叠（MySQL 报
+    ///   语义为 false）。
+    pub(super) fn json_values_overlap(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+        use serde_json::Value;
+        match (a, b) {
+            (Value::Array(x), Value::Array(y)) => {
+                x.iter().any(|e| y.iter().any(|f| e == f))
+            }
+            (Value::Array(x), other) | (other, Value::Array(x)) => {
+                x.iter().any(|e| *e == *other)
+            }
+            (Value::Object(x), Value::Object(y)) => {
+                x.iter().any(|(k, v)| y.get(k) == Some(v))
+            }
+            _ => a == b,
+        }
+    }
+
     /// MySQL JSON 路径 '$[N]' 的数组下标解析（BATCH-66；其它路径形态 → None）
     fn parse_json_array_index(path: &str) -> Option<i64> {
         let p = path.trim();
@@ -122,6 +155,8 @@ mod fn_tail_impl {
                 "bit_count" | "microsecond" | "last_insert_id" | "found_rows" => DataType::Int64,
                 "day" | "year" | "weekofyear" | "to_seconds" | "unix_timestamp"
                 | "sleep" | "field" => DataType::Int64,
+                // plan65 S3：json_overlaps/storage_* 返回数值面
+                "json_overlaps" | "json_storage_size" | "json_storage_free" => DataType::Int64,
                 "isnull" => DataType::Boolean,
                 "json_array" => DataType::Utf8,
                 _ => DataType::Utf8,
@@ -326,6 +361,82 @@ mod fn_tail_impl {
                             }
                             Some(v.to_string())
                         })
+                    }
+                    "json_replace" => {
+                        // plan65 S3：MySQL json_replace(j, '$[N]', v)——**存在的
+                        // 下标才替换**，越界/不存在不动原样返回（与 json_set 的
+                        // append 相反；blob_partial_update 语料 pinned 语义）。
+                        let doc = scalar_at(&rows, 0, i).to_string();
+                        let path = scalar_at(&rows, 1, i).to_string();
+                        let val = scalar_at(&rows, 2, i).to_string();
+                        let idx = parse_json_array_index(&path);
+                        idx.and_then(|n| {
+                            let mut v: serde_json::Value =
+                                serde_json::from_str(&doc).ok()?;
+                            let arr = v.as_array_mut()?;
+                            if (n as usize) < arr.len() {
+                                let new_val: serde_json::Value = serde_json::from_str(&val)
+                                    .unwrap_or(serde_json::Value::String(val.clone()));
+                                arr[n as usize] = new_val;
+                            }
+                            Some(v.to_string())
+                        })
+                    }
+                    "json_remove" => {
+                        // plan65 S3：MySQL json_remove(j, path[, path…])——删字段
+                        // 返回新文档。路径受理 '$[N]'（数组下标）与 '$."key"'
+                        // / '$.key'（对象键，histogram-debug 语料形态）；
+                        // 不存在则原样（MySQL 同语义）。闭包承载 `?`（外层函数
+                        // 返回 Result，Option 的 `?` 只能在 Option 上下文用）。
+                        (|| -> Option<String> {
+                            let doc = scalar_at(&rows, 0, i).to_string();
+                            let mut v: serde_json::Value = serde_json::from_str(&doc).ok()?;
+                            for p in rows.iter().skip(1).map(|c| {
+                                c.get(i).map(|s| s.to_string()).unwrap_or_default()
+                            }) {
+                                let path = p.trim();
+                                if let Some(n) = parse_json_array_index(path) {
+                                    if let Some(arr) = v.as_array_mut() {
+                                        if n >= 0 && (n as usize) < arr.len() {
+                                            arr.remove(n as usize);
+                                        }
+                                    }
+                                } else if let Some(key) = path
+                                    .strip_prefix("$.")
+                                    .map(|k| k.trim_matches('"'))
+                                {
+                                    if let Some(obj) = v.as_object_mut() {
+                                        obj.remove(key);
+                                    }
+                                }
+                            }
+                            Some(v.to_string())
+                        })()
+                    }
+                    "json_storage_size" => {
+                        // plan65 S3：JSON 文档存储字节数——引擎无 MySQL 二进制
+                        // JSON 内部形态，用序列化长度近似（语料是探查语句，
+                        // statement ok 即过，无值对账面）。
+                        let doc = scalar_at(&rows, 0, i).to_string();
+                        serde_json::from_str::<serde_json::Value>(&doc)
+                            .ok()
+                            .map(|v| v.to_string().len().to_string())
+                    }
+                    "json_storage_free" => {
+                        // plan65 S3：部分更新释放的字节数——引擎无 binlog 差额
+                        // 语义，恒 0（MySQL 8 对无部分更新的列同值）。
+                        Some("0".into())
+                    }
+                    "json_overlaps" => {
+                        // plan65 S3：两 JSON 是否有公共元素（标量相等 / 数组任一
+                        // 元素相交 / 对象键值任一相等——MySQL 8 语义）。
+                        (|| -> Option<String> {
+                            let a = scalar_at(&rows, 0, i).to_string();
+                            let b = scalar_at(&rows, 1, i).to_string();
+                            let va: serde_json::Value = serde_json::from_str(&a).ok()?;
+                            let vb: serde_json::Value = serde_json::from_str(&b).ok()?;
+                            Some(if json_values_overlap(&va, &vb) { "1" } else { "0" }.into())
+                        })()
                     }
                     "soundex" => {
                         // Soundex（美标 NARA）：首字母保留 + 辅音组码，补零到 4
@@ -557,5 +668,159 @@ mod fn_tail_conv_tests {
     #[test]
     fn format_radix_u64_max_base36() {
         assert_eq!(format_radix(18_446_744_073_709_551_615i128, 36), "3w5e11264sgsf");
+    }
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod json_s3_tests {
+    use super::fn_tail_impl::{json_values_overlap, FnTailUdf};
+    use datafusion::arrow::array::Array as _;
+    use datafusion::common::ScalarValue;
+    use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDF};
+    use std::sync::Arc;
+
+    fn run(name: &str, args: Vec<ScalarValue>) -> Option<String> {
+        let udf = FnTailUdf::new(match name {
+            "json_replace" => "json_replace",
+            "json_remove" => "json_remove",
+            "json_storage_size" => "json_storage_size",
+            "json_storage_free" => "json_storage_free",
+            "json_overlaps" => "json_overlaps",
+            _ => unreachable!(),
+        });
+        let cols: Vec<ColumnarValue> = args.into_iter().map(ColumnarValue::Scalar).collect();
+        let out = ScalarUDF::new_from_impl(udf)
+            .invoke_with_args(ScalarFunctionArgs {
+                args: cols,
+                arg_fields: vec![],
+                number_rows: 1,
+                return_field: Arc::new(datafusion::arrow::datatypes::Field::new(
+                    "o",
+                    datafusion::arrow::datatypes::DataType::Utf8,
+                    true,
+                )),
+                config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+            })
+            .ok()?;
+        match out {
+            ColumnarValue::Scalar(ScalarValue::Utf8(v)) => v,
+            ColumnarValue::Array(a) => {
+                let s = a
+                    .as_any()
+                    .downcast_ref::<datafusion::arrow::array::StringArray>()?;
+                if a.is_empty() || !s.is_valid(0) {
+                    None
+                } else {
+                    Some(s.value(0).to_string())
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// plan65 S3：json_replace 存在才替换（blob_partial_update.slt 形态）
+    #[test]
+    fn json_replace_existing_index_only() {
+        assert_eq!(
+            run(
+                "json_replace",
+                vec![
+                    ScalarValue::Utf8(Some(r#"["a","b"]"#.into())),
+                    ScalarValue::Utf8(Some("$[0]".into())),
+                    ScalarValue::Utf8(Some("nath".into())),
+                ]
+            ),
+            Some(r#"["nath","b"]"#.into())
+        );
+        // 越界不 append（与 json_set 相反）
+        assert_eq!(
+            run(
+                "json_replace",
+                vec![
+                    ScalarValue::Utf8(Some(r#"["a"]"#.into())),
+                    ScalarValue::Utf8(Some("$[5]".into())),
+                    ScalarValue::Utf8(Some("x".into())),
+                ]
+            ),
+            Some(r#"["a"]"#.into())
+        );
+    }
+
+    /// plan65 S3：json_remove 数组下标 + 对象键（histogram-debug 形态）
+    #[test]
+    fn json_remove_paths() {
+        assert_eq!(
+            run(
+                "json_remove",
+                vec![
+                    ScalarValue::Utf8(Some(r#"{"a":1,"last-updated":2}"#.into())),
+                    ScalarValue::Utf8(Some(r#"$."last-updated""#.into())),
+                ]
+            ),
+            Some(r#"{"a":1}"#.into())
+        );
+        assert_eq!(
+            run(
+                "json_remove",
+                vec![
+                    ScalarValue::Utf8(Some(r#"["a","b","c"]"#.into())),
+                    ScalarValue::Utf8(Some("$[1]".into())),
+                ]
+            ),
+            Some(r#"["a","c"]"#.into())
+        );
+        // 不存在的键/下标原样
+        assert_eq!(
+            run(
+                "json_remove",
+                vec![
+                    ScalarValue::Utf8(Some(r#"{"a":1}"#.into())),
+                    ScalarValue::Utf8(Some("$.zzz".into())),
+                ]
+            ),
+            Some(r#"{"a":1}"#.into())
+        );
+    }
+
+    /// plan65 S3：storage 家族 + overlaps
+    #[test]
+    fn storage_and_overlaps() {
+        assert_eq!(
+            run("json_storage_size", vec![ScalarValue::Utf8(Some(r#"{"a":1}"#.into()))]),
+            Some("7".into()) // 序列化长度近似
+        );
+        assert_eq!(
+            run("json_storage_free", vec![ScalarValue::Utf8(Some(r#"{"a":1}"#.into()))]),
+            Some("0".into())
+        );
+        assert_eq!(
+            run(
+                "json_overlaps",
+                vec![
+                    ScalarValue::Utf8(Some(r#"[1,2,3]"#.into())),
+                    ScalarValue::Utf8(Some("[3,4]".into())),
+                ]
+            ),
+            Some("1".into())
+        );
+        assert_eq!(
+            run(
+                "json_overlaps",
+                vec![
+                    ScalarValue::Utf8(Some(r#"{"k":1}"#.into())),
+                    ScalarValue::Utf8(Some("[3,4]".into())),
+                ]
+            ),
+            Some("0".into())
+        );
+    }
+
+    #[test]
+    fn overlap_rules_unit() {
+        use serde_json::json;
+        assert!(json_values_overlap(&json!([1, 2]), &json!(2)));
+        assert!(!json_values_overlap(&json!({"a":1}), &json!([1])));
+        assert!(json_values_overlap(&json!({"a":1}), &json!({"a":1,"b":2})));
+        assert!(!json_values_overlap(&json!({"a":1}), &json!({"a":2})));
     }
 }

@@ -70,7 +70,7 @@ tz +2），约 1pp/天——线性扫楼的边际收益在降。而残差指纹�
 |:--|:--|:--|:--|:--|:--|
 | **S1** | **时区渲染会话化 + 命名时区解析** | **保守 80-150 query**（MSK 40 + tz cast 16 + DST/命名区 10 + asctime 渲染 mm 块；修正前误估 150-300） | 中高 | chrono-tz 需**新增** pks-common 依赖（0.10.4 本地 registry 可得）；SET 接线点已存在 | 本计划 |
 | S2 | 时间函数补件（make_timestamptz / date_subtract / pg_sleep / EXTRACT 部件 JULIAN·decade·timezone） | ~35 query（timestamptz+date 内） | 低 | UDF 注册通道 | 本计划 |
-| S3 | MySQL JSON 函数族（innodb 套件 json_extract/json_set） | **1,476 stmt**（跨语料最大单点） | 中 | pks-sql-compat JSONB 基础 | 本计划（S1 后） |
+| S3 | MySQL JSON 函数族（innodb 套件） | ~~1,476 stmt~~ **实测 42 条**（2026-10-21 交叉验证更正：json_extract/json_set 已于 BATCH-66/67 实现，v4 台账指纹清零；真实残差 = json_remove 14 / json_replace 8 / json_storage_free 8 / json_storage_size 8 / json_overlaps 1 + ALTER ADD COLUMN json 3） | 低 | pks-sql-compat JSONB 基础 | **已完成**（见 §九 S3） |
 | S4 | INTERVAL 三件套（unit-clause 19 / justify_* 7 / 脏值拒收 2） | 28 query | 低 | rewrite_temporal_special / block_build | 本计划（可穿插） |
 | S5 | CREATE TYPE AS 复合类型（populate_record/to_record） | ~70 query | 高（类型系统） | entity_graph 复合类型 | 暂缓（S1-S4 后评估） |
 
@@ -122,8 +122,11 @@ time.slt 不回退；`cargo check --lib` 绿；单测：命名时区解析（MSK
   （真 sleep 或限长 no-op，按调用方语义定，SLT 只要求不报错）、EXTRACT 补
   `JULIAN`/`decade`/`timezone` 部件。全部走 `date_functions` + 注册表（与另一窗口
   pg_input_* 注册行追加式共存，错峰合入）。
-- **S3**：innodb 套件 `json_extract` 1,110 + `json_set` 366 指纹（plan60 §9.3.7
-  已定性「最大单点可收编项」，JSONB 基础已有）。先跑单文件对拍再全族，避免盲改。
+- **S3**（2026-10-21 已完成，见 §九）：原前提「`json_extract` 1,110 + `json_set`
+  366 未实现」**已过时**——两函数 BATCH-66/67（`998e43acf`，10-14）落地，10-17
+  v4 台账指纹清零。实测真实残差 42 条（remove 14 / replace 8 / storage_* 16 /
+  overlaps 1 / ALTER ADD COLUMN json 3），已按 json_remove + json_replace +
+  storage_* + overlaps 补件；这条排产教训入 §八 交叉验证表。
 - **S4**（2026-10-20 已落地，见 §九）：unit-clause 改写（`INTERVAL '1-2' YEAR TO
   MONTH` 等 19 条）、写路径脏 interval 拒收 + 读写共享解析器（修 `SELECT *` 整列
   NULL）、渲染端取消 day spill（`999 hour` pinned）。justify_* 7 条因期望
@@ -358,3 +361,44 @@ WIP 文件，轮询其编译面转绿后完成验证；其转绿同时把 plpgsq
 
 **验证**：make_timestamptz 数字时区单测 1/1（15+5 断言）；pks-common
 timezone 6/6；`cargo check -p pks-sql-compat -p pks-datafusion --lib` 0 error。
+
+### 2026-10-21 S3：MySQL JSON 残差补件——交叉验证推翻原前提后按真实缺口实施
+
+**交叉验证（开工前，五处穷尽搜索）**：
+1. **指纹核对**：`slt-ledger-suite-innodb-v1`（10-13）确有
+   `Invalid function 'json_extract'` 1,110 + `json_set` 366；
+2. **但那是旧水位**：BATCH-66/67（`998e43acf`，10-14）已实现两函数
+   （`fn_tail.rs` 第四组，serde_json 精算，提交信息记 innodb 70.4%→75.8%）；
+3. **最新全量台账**（`slt-ledger-suite-innodb-v4` 末代 10-17 03:18，
+   21,471 stmt / 17,312 ok = 80.6%，BATCH-81 §六销账）中两指纹**均为 0**；
+4. 代码实搜：`fn_tail.rs` 现存 `json_extract`/`json_set` 分支 + 注册表；
+5. 结论：plan65 §三/§五 的 S3 数字是 10-13 转录旧数，**1,476 不成立**。
+   教训：排产表引用台账必须带生成时间与代数（v1 vs v4 差四代、215% 水位差）。
+
+**真实残差**（v4 末代指纹）：json_remove 14 / json_replace 8 /
+json_storage_free 8 / json_storage_size 8 / json_overlaps 1 + ALTER ADD
+COLUMN json 3（引擎 DDL 面，非函数面）。
+
+**实施**（`math_functions/fn_tail.rs` 第五组，五个函数）：
+- `json_replace`：**存在才替换**（越界不动——与 json_set 的 append 相反，
+  blob_partial_update pinned）；
+- `json_remove`：多路径删字段，受理 `$[N]` 与 `$."key"`/`$.key`
+  （histogram-debug 形态），不存在原样；
+- `json_storage_size`：序列化长度近似（语料为 statement ok 探查面）；
+  `json_storage_free`：恒 0（引擎无 binlog 部分更新差额语义）；
+- `json_overlaps`：标量相等 / 数组相交 / 对象共同键值相等（MySQL 8 语义）。
+- 单测 4 组（replace 越界、remove 两类路径、storage/overlaps、overlap 规则）。
+
+**效果**（四文件同口径对拍，`slt-ledger-s3-json` vs v4 per-file）：
+- `histogram-debug.slt`：**63→77 ok（+14，err 24→10）**——json_remove 14 条全清；
+- `blob_partial_update*.slt` / `multi_value_basic.slt`：ok/err 不变（25/24、
+  24/8、163/308）。**诚实归因**：这些文件里的 json_replace/json_storage_*/
+  json_overlaps 调用位于 `update … set j = json_replace(…)` 与
+  `explain format indent update` 中，函数已能解析，但语句止于引擎
+  `UPDATE operation on table 'tab'` / EXPLAIN 不支持的 UPDATE（**UPDATE
+  引擎面缺口**，非函数面）——错误形态从 Invalid function 换位为 UPDATE 缺口，
+  计数守恒。BATCH-67 已记同族（"update+json_set 赋值是引擎 UPDATE 面缺口"）。
+- 四文件 json_* 函数指纹归零（`json_audit` 扫描：仅剩 3 条 ALTER ADD COLUMN json）。
+
+**验证**：fn_tail json_s3 单测 4/4；`cargo check -p pks-sql-compat --lib
+--features sql-compat,datafusion-integration` 0 error；四文件对拍如上。
